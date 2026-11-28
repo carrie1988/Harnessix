@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 81
+version: 82
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -26,6 +26,7 @@ related_adrs:
   - docs/adr/0131-session-baseline-for-pre-existing-workspace-changes.md
   - docs/adr/0167-proactive-summary-request-reuses-the-main-request-prefix.md
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
+  - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
   - tests/context/test_pressure_window_candidates.py
   - tests/context/test_compaction_wire_prepay.py
@@ -60,6 +61,14 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：无人值守运行在开头告知上限（ADR 0180）
+
+- `AgentRuntime(limits_notice=True)`（默认关闭，产品Server只在无人值守时开启）：本Turn还没有发起过模型请求时，[`request_notes`](../../src/harnessix/agent/request_notes.py)在首个请求之前写一条上限说明（`limits_note`）：时限、模型调用上限，到上限立即中止、按失败结束、没有最终答复。身份`limits_note_item_id`（`harnessix.request-notes/v1:limits`），每个Turn至多一条；恢复重入不重复，中途才开启的Turn不补发。
+- 开启`limits_notice`而没有开启`history_notes`时，预算关口说明照ADR 0132的判定与正文落为历史Item（此前这类运行的模型收不到任何预算或时间信息）；目录说明仍由Provider映射逐请求附加，`ModelRequest.notes_in_history`保持为假。`append_request_notes`由`_due_notes`按两个开关判断。
+- 最后一个关口的建议写明后果：预算用完即中止、按失败结束、没有最终答复。一半与四分之一两条不变。
+- 上限说明登记进`request_note_ids`与`host_notice_identity`：工具视图、终端界面与公开投影都按宿主说明对待。
+- 只提醒，不收走工具、不强制收尾；预算准入、关口阈值、持久形状与`ModelRequest`合同不变。回归见[`test_request_notes.py`](../../tests/agent/test_request_notes.py)与[`test_host_notice_identity.py`](../../tests/agent/test_host_notice_identity.py)。
 
 ## 当前增量：摘要被截断后下一步换成写短的请求再试一次（ADR 0182）
 
@@ -1215,6 +1224,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 82 | ADR 0180增量 | 2026-11-28 | `limits_notice`：Turn首个请求之前写上限说明（时限、调用上限、到上限即中止且没有最终答复）；开启后预算关口说明在没有`history_notes`时也落为历史；最后一个关口写明后果；不做自动收尾 |
 | 81 | ADR 0182增量 | 2026-11-28 | 主动压缩的摘要第一次被截断后不按历史增长退避，下一步改用写明输出容量的请求重试（`concise_summary_text`、`_concise_summary_turns`）；写明容量仍被截断才退避；每个主步骤之前仍至多一次摘要请求 |
 | 80 | ADR 0177增量 | 2026-11-20 | 历史Artifact核对与Action输出投影的本层时限到了时稍等重做（`agent/host_stall.py`，等1秒、2秒，最多三次），整机短暂卡顿不再结束整轮；其他错误与取消不重做 |
 | 79 | ADR 0168第3版增量 | 2026-11-18 | 成功尝试的完整用量与“尝试完成”与响应终态同一事务提交（尝试开始仍单独先提交）；`_commit`拆成检查与追加，期望序号走轻查询（D3、D4） |

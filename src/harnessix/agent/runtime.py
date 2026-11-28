@@ -354,6 +354,7 @@ class AgentRuntime:
         step_notices: ToolStepNoticeSource | None = None,
         session_baseline: WorkspaceChangeObserver | None = None,
         history_notes: bool = False,
+        limits_notice: bool = False,
         compaction_window: CompactionTokenWindow | None = None,
     ) -> None:
         validate_runtime_switches(
@@ -409,6 +410,7 @@ class AgentRuntime:
         self._session_baseline = session_baseline
         # ADR 0132：宿主说明落为历史Item；压缩点按真实输入Token校准。
         self._history_notes = history_notes is True
+        self._limits_notice = limits_notice is True  # ADR 0180：Turn开头告知上限
         self._token_window = compaction_window
         # 用量未知的失败尝试是否按预留额计入后继续；默认停止，避免在费用不明时继续花钱。
         self._unknown_usage = unknown_usage
