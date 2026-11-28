@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 80
+version: 81
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -25,6 +25,7 @@ related_adrs:
   - docs/adr/0136-readable-tool-aliases-and-model-facing-feedback.md
   - docs/adr/0131-session-baseline-for-pre-existing-workspace-changes.md
   - docs/adr/0167-proactive-summary-request-reuses-the-main-request-prefix.md
+  - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
 related_tests:
   - tests/context/test_pressure_window_candidates.py
   - tests/context/test_compaction_wire_prepay.py
@@ -54,10 +55,20 @@ related_tests:
   - tests/context/test_turn_budget_compaction.py
   - tests/context/test_compaction_runtime.py
   - tests/context/test_shared_prefix_summary.py
+  - tests/agent/test_concise_summary_retry.py
   - tests/product_config/test_native_sandbox_profile.py
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：摘要被截断后下一步换成写短的请求再试一次（ADR 0182）
+
+- 主动压缩的摘要以`provider_summary_truncated`结束时，[`model_history_runtime`](../../src/harnessix/agent/model_history_runtime.py)把这个Turn记入`_concise_summary_turns`（只在内存里）。此后本Turn的摘要请求经`summary_request(..., concise=True)`写明输出容量并要求写短。
+- 第一次截断（被截断的请求没写明容量）不记按历史增长的退避：本步保留原历史继续，下一个主步骤之前照常判断并重试（`_record_skipped_compaction`）。写短的请求或预算压力压缩再被截断，照原规则在历史再增长四分之一前不规划。
+- 每个主步骤之前仍至多一次摘要请求：截断后同一步因Session变化重新准备时，`_proactive_compaction_paused`按“本步之前已发过摘要请求”跳过，不会再次规划而被`require_summary_slot`拒绝。
+- 写短的文字由[`compaction_summary_request.concise_summary_text`](../../src/harnessix/agent/compaction_summary_request.py)追加在原说明之后：共用前缀请求追加在`SHARED_PREFIX_SUMMARY_NOTE`后，独立请求追加在摘要指令后；容量取这次请求实际允许的输出Token数（配置上限与剩余Token预算的较小者）。预算压力压缩的指令本来就写明容量，不变。
+- 被动压缩被截断仍以原错误结束本轮；Turn已被记下时，它的独立请求一开始就是写短的形态。错误码、账本事件、记账、校验与激活不变。原因：NL2RepoBench回归里jinja连续3次摘要被截断，每次约3分钟。
+- 回归：`tests/agent/test_concise_summary_retry.py`；`tests/context/test_compaction_runtime.py`里“截断一次就退避”的用例改为“写短的重试再被截断才退避”。
 
 ## 当前增量：成功尝试的终态事实与响应终态合并提交（ADR 0168第3版D3、D4）
 
@@ -140,7 +151,7 @@ supersedes: []
 - 模型步骤的终态由[`truncation_recovery.settle_reply`](../../src/harnessix/agent/truncation_recovery.py)一处判定：回复可用、可补发提示继续，或按原错误失败。`AgentRuntime._sample_events`只调用它，不再自己写这三项检查。
 - 没有任何工具调用的步骤里，两种回复由宿主补发提示继续（开关`recover_truncated_replies`，产品服务端开启）：以输出上限结束的**截断**（有没有正文都算），和正常结束却没有正文的**空回复**（思考模型只推理、不作答）。两种合并计数，连续最多两次，之后按原错误失败（`provider_max_output_tokens`／`invalid_provider_output`）。
 - 空回复那一步不留下助手消息，用量照常记账；补发的提示是用户消息Item，按Steering语义重入下一步。Item身份沿用`harnessix.truncation-recovery/v1`加步骤号，重放确定。
-- 压缩摘要没有正文时不补发提示：正常结束的记为`provider_summary_empty`，用满上限的记为`provider_summary_truncated`，主动压缩时本步保留原历史继续（见[Context模块](context.md)）。
+- 压缩摘要没有正文时不补发提示：正常结束的记为`provider_summary_empty`，用满上限的记为`provider_summary_truncated`，主动压缩时本步保留原历史继续（见[Context模块](context.md)）；用满上限的那一种在下一步换成写短的请求再试一次（ADR 0182）。
 - 回归见`tests/agent/test_truncation_recovery.py`与`tests/agent/test_pressure_compaction_loop.py`。文档版本48～56由round-2与Beta反馈分支使用。
 
 ## 当前增量：恢复任务在开始执行前被取消（0.10.0b14）
@@ -1204,6 +1215,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 81 | ADR 0182增量 | 2026-11-28 | 主动压缩的摘要第一次被截断后不按历史增长退避，下一步改用写明输出容量的请求重试（`concise_summary_text`、`_concise_summary_turns`）；写明容量仍被截断才退避；每个主步骤之前仍至多一次摘要请求 |
 | 80 | ADR 0177增量 | 2026-11-20 | 历史Artifact核对与Action输出投影的本层时限到了时稍等重做（`agent/host_stall.py`，等1秒、2秒，最多三次），整机短暂卡顿不再结束整轮；其他错误与取消不重做 |
 | 79 | ADR 0168第3版增量 | 2026-11-18 | 成功尝试的完整用量与“尝试完成”与响应终态同一事务提交（尝试开始仍单独先提交）；`_commit`拆成检查与追加，期望序号走轻查询（D3、D4） |
 | 78 | ADR 0167第2版增量 | 2026-11-20 | 摘要流跳过工具参数进度（`ToolArgumentsProgress`），共用前缀的摘要回复里出现工具调用时照常跳过这次压缩，不再整轮失败 |

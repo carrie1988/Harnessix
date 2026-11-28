@@ -360,23 +360,33 @@ async def test_truncated_summary_is_settled_without_window_activation_or_retry(
     assert len(summary.requests) == 1
 
 
-async def test_truncated_proactive_summary_backs_off_until_history_grows(tmp_path: Path):
-    truncated = accounted_text("尚未闭合的摘要")
-    truncated[-1] = ResponseCompleted(
+def _truncated_summary(step: int) -> list[ProviderEvent]:
+    events = accounted_text("尚未闭合的摘要", step=step)
+    events[-1] = ResponseCompleted(
         finish_reason="max_output_tokens", usage=Usage(input_tokens=10, output_tokens=3)
     )
-    # 只脚本化一次摘要：退避失效时第二次摘要请求会耗尽脚本并使回合失败。
-    summary = ScriptedProvider([truncated])
-    read_step = accounted_text("先读取实现")
-    read_step.insert(-1, ToolCallCompleted(call_id="read-1", tool="test.read"))
-    read_step[-1] = ResponseCompleted(
+    return events
+
+
+def _read_step(step: int) -> list[ProviderEvent]:
+    events = accounted_text("先读取实现", step=step)
+    events.insert(-1, ToolCallCompleted(call_id=f"read-{step}", tool="test.read"))
+    events[-1] = ResponseCompleted(
         finish_reason="tool_calls", usage=Usage(input_tokens=10, output_tokens=3)
     )
+    return events
+
+
+async def test_truncated_proactive_summary_backs_off_after_the_concise_retry(tmp_path: Path):
+    """第一次截断后，下一步换成写短的请求再试一次（ADR 0182）；再被截断才按历史增长退避。"""
+    # 只脚本化两次摘要：退避失效时第三次摘要请求没有脚本，回合失败。
+    summary = ScriptedProvider([_truncated_summary(1), _truncated_summary(2)])
     normal = SequenceProvider(
         [
             accounted_text("解析器调查事实与失败恢复约束。\n" * 600),
-            read_step,
-            accounted_text("已完成后续修复。", step=2),
+            _read_step(1),
+            _read_step(2),
+            accounted_text("已完成后续修复。", step=3),
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.sqlite")
@@ -389,8 +399,9 @@ async def test_truncated_proactive_summary_backs_off_until_history_grows(tmp_pat
         turn = await runtime.run_turn(thread.thread_id, "继续修复", request_id="continue")
 
     assert turn.status == "completed", turn.error
-    assert [record.status for record in turn.compactions] == ["failed"]
-    assert len(summary.requests) == 1 and len(normal.requests) == 3
+    assert [record.status for record in turn.compactions] == ["failed", "failed"]
+    assert [record.plan.model_step for record in turn.compactions] == [1, 2]
+    assert len(summary.requests) == 2 and len(normal.requests) == 4
     restored = await store.get_thread(thread.thread_id)
     assert replay(await store.events(thread.thread_id)) == restored
 

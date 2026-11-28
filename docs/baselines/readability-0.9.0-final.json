@@ -17,13 +17,13 @@
   },
   "summary": {
     "source_files": 670,
-    "physical_lines": 139759,
-    "logical_lines": 120618,
+    "physical_lines": 139847,
+    "logical_lines": 120674,
     "documented_modules": 670,
     "classes": 1282,
     "documented_classes": 679,
-    "functions": 5624,
-    "documented_functions": 2048,
+    "functions": 5627,
+    "documented_functions": 2052,
     "public_exports": 359,
     "public_contract_types": 161,
     "undocumented_public_behavior": 0,
@@ -204,7 +204,7 @@
     },
     {
       "path": "src/harnessix/agent/runtime.py",
-      "lines": 3531
+      "lines": 3534
     },
     {
       "path": "src/harnessix/context/sources.py",
@@ -357,7 +357,7 @@
       "qualname": "AgentRuntime",
       "kind": "class",
       "line": 313,
-      "lines": 3219,
+      "lines": 3222,
       "documented": true
     },
     {
@@ -377,7 +377,7 @@
       "path": "src/harnessix/agent/runtime.py",
       "qualname": "AgentRuntime._drive",
       "kind": "function",
-      "line": 2334,
+      "line": 2337,
       "lines": 264,
       "documented": true,
       "decision_complexity": 49
@@ -388,7 +388,7 @@
       "path": "src/harnessix/agent/runtime.py",
       "qualname": "AgentRuntime._execute_calls",
       "kind": "function",
-      "line": 2599,
+      "line": 2602,
       "lines": 243,
       "documented": true,
       "decision_complexity": 51
@@ -399,7 +399,7 @@
       "path": "src/harnessix/agent/runtime.py",
       "qualname": "AgentRuntime._finish",
       "kind": "function",
-      "line": 3365,
+      "line": 3368,
       "lines": 154,
       "documented": true,
       "decision_complexity": 39
@@ -422,7 +422,7 @@
       "qualname": "AgentRuntime._run_compaction",
       "kind": "function",
       "line": 2057,
-      "lines": 150,
+      "lines": 153,
       "documented": true,
       "decision_complexity": 16
     },
@@ -432,7 +432,7 @@
       "path": "src/harnessix/agent/runtime.py",
       "qualname": "AgentRuntime._sample_events",
       "kind": "function",
-      "line": 3086,
+      "line": 3089,
       "lines": 267,
       "documented": true,
       "decision_complexity": 73
@@ -443,7 +443,7 @@
       "path": "src/harnessix/agent/runtime.py",
       "qualname": "AgentRuntime._select_model_tools",
       "kind": "function",
-      "line": 2286,
+      "line": 2289,
       "lines": 47,
       "documented": true,
       "decision_complexity": 23
