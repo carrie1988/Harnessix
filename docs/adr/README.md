@@ -324,3 +324,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 - [ADR 0129：文件工具的宽容与可改正的拒绝](0129-file-tool-leniency-and-correctable-rejections.md)：Patch提案阶段修复可唯一确定的写法，replace/delete缺SHA时补模型最近一次读到的摘要；拒绝说明改为英文并指出`files[i].edits[j]`与宿主核对到的事实；Grep单文件起点不应用`include`、无文件匹配时失败；界面按错误码保留原中文原因。第2版：编辑在逐字节匹配失败后忽略CRLF/LF差异再匹配，写入沿用被替换处的换行风格；被拒批次写明整批未写入。事务、SHA前置条件、审批绑定与公共Schema不变。
 
 - [ADR 0180：无人值守运行在开头告诉模型它的上限](0180-unattended-runs-tell-the-model-their-limits-at-the-start.md)：预算关口说明早已包含时间（ADR 0132），但NL2RepoBench里跑满2小时的19题收到最后一条说明后有17题仍做到被中止，而且Turn开头没有任何说明、云端Provider的无人值守运行收不到任何预算信息；`harnessix exec`的Turn在首个请求之前写明时限、调用上限与到上限即中止且没有最终答复，关口说明对所有Provider落为历史，最后一个关口写明后果；只提醒，自动收尾未获批准、不做。
+
+- [ADR 0179：补丁里无害的瑕疵不再让整批作废](0179-harmless-patch-defects-no-longer-reject-the-batch.md)：`old_text`与`new_text`相同的编辑改为跳过，成功结果新增v3、在`notes`里按下标点名；delete多带的`content`与`mode`在提案阶段去掉；受管Patch与整批原子不变。取代ADR 0129第2.3节对Workspace Patch的结论。
+
+- [ADR 0181：从头写新代码的默认做法，以及三种执行指令共用一条完成规则](0181-working-habits-for-writing-new-code-and-one-completion-rule.md)：工作习惯v3加一段按说明写新代码的做法（先搭结构、早写测试、首次运行自带短时限、交付前核对点名的接口、测试通过即结束）；ADR 0149的完成规则同步到通用与外部边界指令，本机指令正文不变。

@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 2
+version: 3
 code_revision: pending
 owners: [core]
 modules: [tools, agent, delivery, patches, trusted-actions, product-ui]
@@ -80,6 +80,8 @@ SWE-bench Multilingual（30题×2次，qwen3.8-flash-next，产品提交447fe024
   （合同只表达这两种；模型显式给出的`mode`不改）。Windows读取端没有该观察，照常拒绝。
 
 ### 2.3 `old_text`与`new_text`相同的编辑：仍然拒绝
+
+> 2026-11-28：对Workspace Patch，本节由[ADR 0179](0179-harmless-patch-defects-no-longer-reject-the-batch.md)取代——成功结果新增v3，可以携带说明，这类编辑改为跳过并在结果里点名。受管Patch仍按本节拒绝。
 
 不改为“去掉该编辑并让整批成功”。证据：babel-14532 VLJ5nVw第15步被拒后，第18步用同一`old_text`改了`new_text`
 ——模型本想修改，只是把新文本写进了两处。静默去掉会让它以为改动已应用；而成功结果

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 82
+version: 83
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -1224,6 +1224,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 83 | ADR 0179增量 | 2026-11-28 | 提案阶段的Patch结构修复：delete条目多带的`content`与任意`mode`去掉（`call_repair._repair_patch_file`；带值的`edits`不改，照常拒绝）；`AgentRuntime.__init__`的五个布尔开关改用`_switch`统一校验，错误码与说明不变 |
 | 82 | ADR 0180增量 | 2026-11-28 | `limits_notice`：Turn首个请求之前写上限说明（时限、调用上限、到上限即中止且没有最终答复）；开启后预算关口说明在没有`history_notes`时也落为历史；最后一个关口写明后果；不做自动收尾 |
 | 81 | ADR 0182增量 | 2026-11-28 | 主动压缩的摘要第一次被截断后不按历史增长退避，下一步改用写明输出容量的请求重试（`concise_summary_text`、`_concise_summary_turns`）；写明容量仍被截断才退避；每个主步骤之前仍至多一次摘要请求 |
 | 80 | ADR 0177增量 | 2026-11-20 | 历史Artifact核对与Action输出投影的本层时限到了时稍等重做（`agent/host_stall.py`，等1秒、2秒，最多三次），整机短暂卡顿不再结束整轮；其他错误与取消不重做 |

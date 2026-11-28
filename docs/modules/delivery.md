@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 65
+version: 66
 code_revision: f55a206d5609867665323e554cfe89f929495556
 owners:
   - core
@@ -1954,6 +1954,7 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 66 | ADR 0179增量 | 2026-11-28 | 补丁规划的路径类拒绝按模型所发参数定位到`files[i]`（[`patch_path_denial.py`](../../src/harnessix/delivery/patch_path_denial.py)，规则与`trusted_action._normalized_files`、`planner._protected`一致，只引用下标与固定保护名称）；成功结果在有说明时为`harnessix.workspace-patch-output/v3`（`transaction_action_executor._published_output`，说明来自`workspace_patch_notes`），没有说明时仍是v2、字节不变；事务、租约、游标与恢复不变 |
 | 63 | 第二轮合入 | 2026-11-14 | replace与delete缺`expected_sha256`时补本线程历史里最近读到的摘要；未执行拒绝的说明改为写给模型的英文并带`files[i]`、`edits[j]`下标与整批未应用的事实，目标是目录或缺失时各有改法（ADR 0129）；规划前的路径冲突与目标种类判断沿用主线的Windows实现 |
 | 62 | `33f91ad7` 增量 | 2026-11-13 | Windows事务端口新建文件时补建缺失的父目录，失败与回滚时按句柄清理本次补建的空目录；Windows批次的文件与父目录冲突在规划期拒绝（ADR 0137第2版，Beta Issue #16） |
 | 61 | `ce5b7386` 增量 | 2026-11-12 | 审批期间工作区里出现或消失无关的文件、目录，不再使已批准的补丁过期：快照对父目录只绑定对象与权限（ADR 0143） |

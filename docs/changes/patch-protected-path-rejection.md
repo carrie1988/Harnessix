@@ -1,7 +1,7 @@
 ---
 doc_type: change-design
 status: current
-version: 2
+version: 3
 code_revision: 9c6c60ac3954edbe8943493b8b1c07d313c807aa
 owners:
   - core
@@ -16,6 +16,8 @@ supersedes: []
 ---
 
 # 规划时写受保护路径只拒绝这次调用
+
+> 第3版（2026-11-28）：拒绝说明指出是哪一项。说明以`files[i]: its path contains the protected name ".gitattributes", which a patch cannot write`这样的句子开头（至多4项），随后是改法与“整批未写入”；只引用files下标与固定保护规则里的名称，不回显模型提交的路径。定位用与规划相同的纯路径规则（`delivery/patch_path_denial.py`），只看参数定位不到时沿用第1版的通用说明。原因：NL2RepoBench 2026-11-17 autojump一批6个文件里只有`.gitattributes`不能写，同一批连发了5次。见[本轮变更设计](nl2repo-badcase-round.md)。
 
 > 第2版（2026-11-18，ADR 0172）：密钥与证书文件（`.key`、`.pem`、`.p12`、`.pfx`）在所有平台上都可以由补丁写入，
 > 内容从不显示，见[补丁可以写密钥与证书文件](key-certificate-patch-writes.md)。受保护的只剩凭据目录与文件名
