@@ -21,8 +21,10 @@ from harnessix.domain.models import (
     utc_now,
 )
 from harnessix.execution.contracts import canonical_digest
+from harnessix.execution.public_tool_contracts import workspace_patch_notes
 from harnessix.mcp.schema import McpToolArguments
 from harnessix.trusted_actions.agent_gateway_output import terminal_result
+from harnessix.trusted_actions.builtin_success import validate_builtin_success
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     CodingActionInvocation,
@@ -287,3 +289,57 @@ async def test_builtin_success_requires_schema_and_plan_even_with_a_matching_dig
     finally:
         plans.close()
         audit.close()
+
+
+def _patch_plan(edits):
+    """只带公开边界核对要用的事实：参数、计划身份与唯一的Workspace写资源。"""
+    arguments = {
+        "files": [
+            {
+                "operation": "edit",
+                "path": "file.txt",
+                "expected_sha256": "a" * 64,
+                "edits": [{"old_text": old, "new_text": new} for old, new in edits],
+            }
+        ]
+    }
+    written = SimpleNamespace(
+        kind="workspace",
+        access="write",
+        identifier_sha256=canonical_digest({"location": "workspace", "path": "file.txt"}),
+    )
+    return SimpleNamespace(
+        invocation=SimpleNamespace(arguments=arguments),
+        execution=SimpleNamespace(plan_id=uuid4()),
+        resources=(written,),
+        binding=SimpleNamespace(tool="apply_patch_batch"),
+    )
+
+
+def test_patch_notes_must_be_exactly_the_notes_of_the_planned_arguments():
+    """v3的说明不是任意正文（ADR 0179）：必须等于由本计划参数算出的说明；
+    没有说明的计划只接受v1/v2。"""
+    noted_plan = _patch_plan([("x", "y"), ("same", "same")])
+    v2 = success_body("patch_v2", noted_plan)
+    notes = list(workspace_patch_notes(noted_plan.invocation.arguments))
+    assert len(notes) == 1 and notes[0].startswith("files[0].edits[1] changed nothing")
+    v3 = {**v2, "spec_version": "harnessix.workspace-patch-output/v3", "notes": notes}
+    validate_builtin_success(noted_plan, "patch", v3)
+    for wrong in (
+        v2,
+        {**v3, "notes": ["files[0].edits[0] changed nothing and was skipped"]},
+        {**v3, "notes": [*notes, "anything else"]},
+        {**v3, "transaction_id": str(uuid4())},
+    ):
+        with pytest.raises(ValueError):
+            validate_builtin_success(noted_plan, "patch", wrong)
+
+    plain_plan = _patch_plan([("x", "y")])
+    plain = success_body("patch_v2", plain_plan)
+    validate_builtin_success(plain_plan, "patch", plain)
+    with pytest.raises(ValueError):
+        validate_builtin_success(
+            plain_plan,
+            "patch",
+            {**plain, "spec_version": "harnessix.workspace-patch-output/v3", "notes": notes},
+        )

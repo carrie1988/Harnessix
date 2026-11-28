@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from harnessix.delivery.trusted_action import workspace_patch_descriptor
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
+from harnessix.execution.public_tool_contracts import workspace_patch_notes
 from harnessix.tools.argument_feedback import invalid_argument_message
 from harnessix.tools.contracts import READ_ARGUMENT_CONSTRAINT_HINTS
 
@@ -391,30 +392,38 @@ def test_unlisted_error_text_and_unsafe_keys_are_not_projected():
     assert "PRIVATE_FIELD" not in message
 
 
-def test_workspace_patch_no_change_edit_reports_the_fixed_reason_without_text() -> None:
+def test_workspace_patch_accepts_a_no_change_edit_and_names_it_in_the_result_notes() -> None:
+    """不改变内容的编辑不再让整批作废（ADR 0179）：合同接受，成功结果的说明按下标点名，
+    不回显文本。"""
     arguments = {
         "files": [
             {
                 "operation": "edit",
                 "path": "src/example.py",
                 "expected_sha256": "a" * 64,
-                "edits": [{"old_text": "PRIVATE_SAME", "new_text": "PRIVATE_SAME"}],
-            }
+                "edits": [
+                    {"old_text": "real", "new_text": "changed"},
+                    {"old_text": "PRIVATE_SAME", "new_text": "PRIVATE_SAME"},
+                ],
+            },
+            {"operation": "create", "path": "src/new.py", "content": "x\n", "mode": 420},
         ]
     }
-    with pytest.raises(ValidationError) as error:
-        WorkspacePatchInput.model_validate(arguments)
-    for contract in ("standard", "compact"):
-        message = invalid_argument_message(
-            workspace_patch_descriptor(contract).input_schema,
-            arguments,
-            trusted_action=True,
-            validation_errors=error.value.errors(
-                include_url=False, include_input=False, include_context=False
-            ),
-        )
-        assert "files[0].edits[0]: old_text and new_text are identical" in message
-        assert "PRIVATE_SAME" not in message and "after validation" not in message
+    checked = WorkspacePatchInput.model_validate(arguments)
+    (note,) = workspace_patch_notes(checked.model_dump(mode="json"))
+    assert note.startswith("files[0].edits[1] changed nothing and was skipped: ")
+    assert "PRIVATE_SAME" not in note and "src/example.py" not in note and len(note) <= 600
+    # 没有这类编辑、或参数不是补丁（如回滚）时没有说明。
+    arguments["files"][0]["edits"].pop()
+    assert workspace_patch_notes(arguments) == ()
+    assert workspace_patch_notes({"transaction_id": "0" * 32}) == ()
+    # 位置很多时只点名前6处，其余给出个数。
+    many = {"files": [{"edits": [{"old_text": "a", "new_text": "a"}] * 9}]}
+    (note,) = workspace_patch_notes(many)
+    assert note.startswith(
+        "files[0].edits[0], files[0].edits[1], files[0].edits[2], files[0].edits[3], "
+        "files[0].edits[4], files[0].edits[5] and 3 more changed nothing and were skipped: "
+    )
 
 
 def _patch_feedback(arguments: dict, contract: str = "standard") -> str:

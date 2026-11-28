@@ -361,6 +361,22 @@ def test_patch_v2_and_process_v3_render_digests_diff_and_stream_tails():
         "[diff: first part of 9000 bytes]\n"
         "--- a/a.py\n+++ b/a.py\n"
     )
+    # v3的说明排在文件摘要之后、Diff之前（ADR 0179）；其余与v2相同。
+    noted = {
+        **patch,
+        "spec_version": "harnessix.workspace-patch-output/v3",
+        "notes": ["files[0].edits[1] changed nothing and was skipped: identical."],
+    }
+    assert tool_result_text(succeeded(noted)) == (
+        "patch published: 2 files; transaction_id=b4c1ba3e-60b2-58af-9f63-4ee3d6786820\n"
+        f"a.py content_sha256={'3' * 64}\n"
+        "b.py deleted\n"
+        "note: files[0].edits[1] changed nothing and was skipped: identical.\n"
+        "[diff: first part of 9000 bytes]\n"
+        "--- a/a.py\n+++ b/a.py\n"
+    )
+    # 形状不符时退回JSON，不猜测字段含义。
+    assert tool_result_text(succeeded({**noted, "notes": "text"})).startswith("{")
     process = {
         "version": "trusted-process-output/v3",
         "state": "exited",

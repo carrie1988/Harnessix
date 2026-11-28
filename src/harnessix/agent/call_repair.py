@@ -9,8 +9,9 @@
 - apply_patch_batch（Workspace Patch合同）的结构修复：外层的单文件字段并入files；文件项上的
   old_text/new_text包成edits；只有edits（或operation误写为replace而没有content）时取edit；
   值为null的未知字段、文本"null"的mode视为未给出；create缺mode取默认0644，edit与delete去掉
-  默认mode；同一路径的多个edit项并成一项。带值的未知字段、edit同时给出content、
-  old_text与new_text相同的编辑等意图不明的写法不改；
+  默认mode，delete另去掉多带的content与任意mode；同一路径的多个edit项并成一项。带值的未知字段、
+  edit同时给出content、delete带edits等意图不明的写法不改；old_text与new_text相同的编辑也不改，
+  由规划跳过并在成功结果里点名（ADR 0179）；
 - 前置条件补全只用宿主已掌握的事实，规划与执行前仍按补上的值核对：
   edit的expected_sha256缺失或过期、而每段old_text都在当前文件中唯一出现（逐字，或只差CRLF/LF
   换行）时，补当前文件的SHA-256（唯一锚定已证明模型看到的是要改的当前内容）；replace与delete缺expected_sha256时，
@@ -243,6 +244,12 @@ def _repair_patch_file(entry: dict[str, JsonValue]) -> dict[str, JsonValue]:
         for name in ("content", "edits") if operation == "delete" else ("content",):
             if name in repaired and repaired[name] is None:
                 del repaired[name]
+        if operation == "delete":
+            # delete只凭路径与expected_sha256删除整个文件：content与mode对它没有含义，带值也去掉
+            # （ADR 0179；模型常填"delete"之类的占位内容）。带值的edits不改：可能是想删掉文件里的
+            # 一段，删除整个文件会丢数据，照常拒绝。
+            for name in ("content", "mode"):
+                repaired.pop(name, None)
     elif operation in ("create", "replace"):
         if repaired.get("edits") in (None, []):
             repaired.pop("edits", None)

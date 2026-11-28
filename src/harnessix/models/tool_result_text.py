@@ -257,8 +257,13 @@ def _process(output: dict[str, Any]) -> str | None:
     return "\n".join([head, *shown])
 
 
+_PATCH_OUTPUT_VERSIONS = frozenset(
+    {"harnessix.workspace-patch-output/v2", "harnessix.workspace-patch-output/v3"}
+)
+
+
 def _patch(output: dict[str, Any]) -> str | None:
-    if output.get("spec_version") != "harnessix.workspace-patch-output/v2":
+    if output.get("spec_version") not in _PATCH_OUTPUT_VERSIONS:
         return None
     lines = [
         f"patch {output['state']}: {_count(output['files'], 'file', 'files')}; "
@@ -268,6 +273,11 @@ def _patch(output: dict[str, Any]) -> str | None:
         digest = change["content_sha256"]
         state = "deleted" if digest is None else f"content_sha256={digest}"
         lines.append(f"{change['path']} {state}")
+    # v3的说明排在Diff之前：Diff可能很长，模型先读到哪些编辑没有生效（ADR 0179）。
+    notes = output.get("notes", [])
+    if not isinstance(notes, list) or not all(isinstance(note, str) for note in notes):
+        raise TypeError("patch notes")
+    lines.extend(f"note: {note}" for note in notes)
     preview = output["diff_preview"]
     if preview["truncated"]:
         lines.append(f"[diff: first part of {preview['total_bytes']} bytes]")

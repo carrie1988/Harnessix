@@ -13,8 +13,10 @@ from harnessix.execution.public_tool_contracts import (
     McpToolCallOutput,
     PublicWorkspacePatchOutput,
     PublicWorkspacePatchOutputV2,
+    PublicWorkspacePatchOutputV3,
     SkillContent,
     SkillResourceContent,
+    workspace_patch_notes,
 )
 from harnessix.trusted_actions.contracts import ActionRoutePlan
 
@@ -98,16 +100,22 @@ def _skill_content_is_planned(
 
 
 def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: str) -> None:
-    """按spec_version选择闭合v1/v2合同；v2每个文件路径须正好对应计划的一个Workspace写资源。"""
+    """按spec_version选择闭合v1/v2/v3合同；v2起每个文件路径须正好对应计划的一个Workspace写资源。
 
-    v2 = isinstance(output, dict) and output.get("spec_version") == (
-        "harnessix.workspace-patch-output/v2"
-    )
-    patch = (
-        PublicWorkspacePatchOutputV2.model_validate_json(encoded)
-        if v2
-        else PublicWorkspacePatchOutput.model_validate_json(encoded)
-    )
+    说明（v3的notes）必须等于由本计划参数算出的说明：有说明的计划只接受v3，没有说明的只接受v1/v2。
+    """
+
+    version = output.get("spec_version") if isinstance(output, dict) else None
+    patch: PublicWorkspacePatchOutput
+    if version == "harnessix.workspace-patch-output/v3":
+        patch = PublicWorkspacePatchOutputV3.model_validate_json(encoded)
+    elif version == "harnessix.workspace-patch-output/v2":
+        patch = PublicWorkspacePatchOutputV2.model_validate_json(encoded)
+    else:
+        patch = PublicWorkspacePatchOutput.model_validate_json(encoded)
+    notes = patch.notes if isinstance(patch, PublicWorkspacePatchOutputV3) else ()
+    if notes != workspace_patch_notes(plan.invocation.arguments):
+        raise ValueError("公开Patch说明不属于当前计划")
     written = sorted(
         resource.identifier_sha256
         for resource in plan.resources

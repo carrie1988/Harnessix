@@ -42,14 +42,9 @@ class ExactEdit(ReadContract):
 
     @model_validator(mode="after")
     def valid_edit(self) -> Self:
+        # old_text与new_text相同的编辑不改变文件：合同照常接受，规划时跳过（ADR 0179）。此前它让
+        # 整批作废，而模型重发时几乎总是只删掉这一条（NL2RepoBench 2026-11-17：21次里20次）。
         # 固定措辞的harnessix_错误可原样反馈给模型（参数反馈白名单），不含输入值。
-        if self.old_text == self.new_text:
-            raise PydanticCustomError(
-                "harnessix_exact_edit_no_change",
-                "old_text and new_text are identical, so this edit changes nothing; delete this "
-                "edit if the file already has the text you want, otherwise put the intended "
-                "text in new_text",
-            )
         if len(text_bytes(self.old_text)) + len(text_bytes(self.new_text)) > MAX_EDIT_BYTES:
             raise PydanticCustomError(
                 "harnessix_exact_edit_too_large",
@@ -67,6 +62,17 @@ class PatchProposal(ReadContract):
 
     @model_validator(mode="after")
     def bounded_proposal(self) -> Self:
+        # 受管Patch的成功结果没有可携带说明的字段：不改变内容的编辑在这里仍然拒绝，不静默跳过
+        # （ADR 0129第2.3节）。Workspace Patch改为跳过并在成功结果里点名（ADR 0179）。
+        for index, edit in enumerate(self.edits):
+            if edit.old_text == edit.new_text:
+                raise PydanticCustomError(
+                    "harnessix_exact_edit_no_change",
+                    "edits[{index}]: old_text and new_text are identical, so this edit changes "
+                    "nothing; delete this edit if the file already has the text you want, "
+                    "otherwise put the intended text in new_text",
+                    {"index": index},
+                )
         if (
             sum(len(e.old_text.encode()) + len(e.new_text.encode()) for e in self.edits)
             > MAX_PROPOSAL_BYTES

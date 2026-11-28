@@ -388,18 +388,93 @@ async def test_two_edit_entries_for_one_file_are_applied_as_one(tmp_path):
         assert (root / "src/modified.py").read_bytes() == b"new\nkept\n"
 
 
-async def test_an_edit_that_changes_nothing_is_reported_not_silently_dropped(tmp_path):
-    # babel-14532 VLJ5nVw：模型随后用同一old_text改了new_text，说明它本想修改；去掉该编辑
-    # 而让整批成功，会让它以为改动已经应用。
+async def test_an_edit_that_changes_nothing_is_skipped_and_named_in_the_result(tmp_path):
+    # NL2RepoBench 2026-11-17：这类编辑让整批作废21次，其中20次模型重发时只是删掉这一条。
+    # babel-14532 VLJ5nVw：也有模型本想修改的情况，所以不静默跳过——成功结果点名这一条，
+    # 并说明本想修改时怎么做（ADR 0179，取代ADR 0129第2.3节的“仍然拒绝”）。
     async with product(tmp_path) as (root, runtime, provider, *_):
-        entry = edit("old", "new")
-        entry["edits"].append({"old_text": "same", "new_text": "same"})
+        (root / "src/modified.py").write_bytes(b"old\nsame\n")
+        sha = hashlib.sha256(b"old\nsame\n").hexdigest()
+        entry = edit("old", "new", sha=sha)
+        # 不改变内容的编辑不定位锚点：文件里没有这段文字也不让整批作废。
+        entry["edits"] += [
+            {"old_text": "same", "new_text": "same"},
+            {"old_text": "absent", "new_text": "absent"},
+        ]
+        thread, waiting, call = await run_patch(runtime, provider, root, {"files": [entry]})
+
+        assert waiting.status is TurnStatus.WAITING_APPROVAL, result(waiting).error
+        # 记录、审批与审计的仍是模型发来的全部编辑，下标不变。
+        assert call.arguments["files"][0]["edits"] == entry["edits"]
+        completed = await approve(runtime, thread.thread_id, waiting)
+        output = result(completed)
+        assert output.outcome == "succeeded"
+        assert (root / "src/modified.py").read_bytes() == b"new\nsame\n"
+        assert output.output["spec_version"] == "harnessix.workspace-patch-output/v3"
+        assert output.output["notes"] == [
+            "files[0].edits[1], files[0].edits[2] changed nothing and were skipped: old_text and "
+            "new_text are identical. The rest of the patch was applied. If you meant to change "
+            "that text, send the edit again with the intended new_text."
+        ]
+        assert output.output["files"] == 1
+        assert output.output["changes"] == [
+            {
+                "path": "src/modified.py",
+                "content_sha256": hashlib.sha256(b"new\nsame\n").hexdigest(),
+            }
+        ]
+
+
+async def test_an_entry_whose_edits_all_change_nothing_is_still_rejected(tmp_path):
+    """整个文件项都不改变内容时没有可写的东西：照旧按无变化拒绝，并指出是哪一项。"""
+    async with product(tmp_path) as (root, runtime, provider, *_):
+        sha = hashlib.sha256(b"old\n").hexdigest()
+        _, turn, _ = await run_patch(runtime, provider, root, {"files": [edit("old", "old", sha)]})
+
+        output = result(turn)
+        assert output.outcome == "failed" and output.error.code == "patch_no_change"
+        assert output.error.message.startswith(
+            "files[0]: these edits leave the file exactly as it is"
+        )
+        assert (root / "src/modified.py").read_bytes() == b"old\n"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"content": "delete"}, {"content": "delete placeholder\n", "mode": 493}, {"mode": "0644"}],
+)
+async def test_delete_ignores_content_and_mode(tmp_path, extra):
+    # NL2RepoBench 2026-11-17：delete带着占位content被拒5次；意图由operation与expected_sha256
+    # 唯一确定，这两个字段对delete没有含义（ADR 0179）。
+    async with product(tmp_path) as (root, runtime, provider, *_):
+        sha = hashlib.sha256(b"remove\n").hexdigest()
+        entry = {"operation": "delete", "path": "tests/deleted.txt", "expected_sha256": sha}
+        arguments = {"files": [{**entry, **extra}]}
+        thread, waiting, call = await run_patch(runtime, provider, root, arguments)
+
+        assert waiting.status is TurnStatus.WAITING_APPROVAL, result(waiting).error
+        assert call.arguments == {"files": [entry]}
+        completed = await approve(runtime, thread.thread_id, waiting)
+        assert result(completed).outcome == "succeeded"
+        assert not (root / "tests/deleted.txt").exists()
+
+
+async def test_delete_with_edits_is_still_rejected(tmp_path):
+    """delete带edits可能是想删掉文件里的一段：删除整个文件会丢数据，不改写，照常拒绝。"""
+    async with product(tmp_path) as (root, runtime, provider, *_):
+        sha = hashlib.sha256(b"remove\n").hexdigest()
+        entry = {
+            "operation": "delete",
+            "path": "tests/deleted.txt",
+            "expected_sha256": sha,
+            "edits": [{"old_text": "remove\n", "new_text": ""}],
+        }
         _, turn, _ = await run_patch(runtime, provider, root, {"files": [entry]})
 
         output = result(turn)
         assert output.outcome == "failed" and output.error.code == "tool_invalid_arguments"
-        assert "files[0].edits[1]: old_text and new_text are identical" in output.error.message
-        assert (root / "src/modified.py").read_bytes() == b"old\n"
+        assert "files[0]: this delete entry must not include edits" in output.error.message
+        assert (root / "tests/deleted.txt").read_bytes() == b"remove\n"
 
 
 async def test_a_rejected_batch_says_which_entry_failed_and_that_no_file_was_written(tmp_path):
