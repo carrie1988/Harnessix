@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import os
+from typing import cast
+
 from harnessix.agent.approvals import remaining_seconds
 from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import ToolCallContent, ToolResultContent, Turn, TurnStatus
 from harnessix.agent.publication import PROTECTION_LIMIT_FAILURES
+from harnessix.delivery.patch_path_denial import denied_patch_entries
 from harnessix.delivery.workspace_patch_errors import (
     WorkspacePatchNoChangeError,
     WorkspacePatchPreconditionError,
@@ -25,6 +29,7 @@ from harnessix.trusted_actions.contracts import (
 )
 from harnessix.trusted_actions.operation_router import end_unstarted_plan
 from harnessix.trusted_actions.router import TrustedActionRouter
+from harnessix.workspace.contracts import PlatformKind
 
 # 规划期的确定性边界拒绝及其写给模型的英文说明；Router已按固定码表归一，这里不读取内部消息。
 _WORKSPACE_PATCH_PLANNING_FAILURES = {
@@ -80,8 +85,9 @@ def workspace_patch_planning_rejection(
         "product.workspace-patch",
     ) or code not in _WORKSPACE_PATCH_PLANNING_FAILURES:
         return None
-    # 码表不含出错的是哪一项（见上），但整批未应用是确定的事实，一并告诉模型。
-    message = _WORKSPACE_PATCH_PLANNING_FAILURES[code]
+    # 码表不含出错的是哪一项（见上）：路径类拒绝按模型所发参数重新定位；整批未应用是确定的事实，
+    # 一并告诉模型。
+    message = _located_path_denial(code, call) or _WORKSPACE_PATCH_PLANNING_FAILURES[code]
     return ToolResultContent(
         call_id=call.call_id,
         outcome="failed",
@@ -89,6 +95,29 @@ def workspace_patch_planning_rejection(
             code=code, message=f"{message}. {unapplied_batch_notice(_file_count(call))}"
         ),
     )
+
+
+# 路径类规划拒绝定位到具体文件项之后的改法；定位不到时沿用码表里的通用说明。
+_LOCATED_PATH_ADVICE = {
+    "delivery_path_denied": (
+        "Correct or remove the listed entries and resend the others; a protected file cannot be "
+        "written by a patch at all, so if the task needs one, say so in your final answer"
+    ),
+    "workspace_path_denied": (
+        "Correct the listed entries and resend; write files outside the workspace, such as "
+        "temporary directories, with the command tool"
+    ),
+}
+
+
+def _located_path_denial(code: str, call: ToolCallContent) -> str | None:
+    """路径不能写的文件项及其原因；不是路径类拒绝、平台未知或定位不到时为None。"""
+    advice = _LOCATED_PATH_ADVICE.get(code)
+    platform = {"posix": "posix", "nt": "windows"}.get(os.name)
+    if advice is None or platform is None:
+        return None
+    denied = denied_patch_entries(call.arguments.get("files"), cast(PlatformKind, platform))
+    return f"{'; '.join(denied)}. {advice}" if denied else None
 
 
 def _planning_failure_code(rejection: Exception) -> str | None:

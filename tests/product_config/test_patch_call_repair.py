@@ -345,7 +345,7 @@ async def test_a_rejected_edit_names_its_file_and_edit_and_what_the_file_has(
         (
             {"operation": "create", "path": "/tmp/scratch.py", "content": "x\n", "mode": 420},
             "workspace_path_denied",
-            "A path in files is not a workspace path",
+            "files[0]: its path is not a workspace path",
         ),
     ],
 )
