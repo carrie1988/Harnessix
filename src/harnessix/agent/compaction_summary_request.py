@@ -9,6 +9,9 @@
   请求放不下。
 
 两种形态的压缩计划、摘要来源摘要值、预留、校验与激活完全相同；只有发给模型的请求不同。
+
+写短的摘要请求（ADR 0182）：本Turn有摘要被输出上限截断之后，两种形态都在原说明后写明输出容量并要求
+写短（`concise_summary_text`）；预算压力压缩的指令本来就写明容量，不变。
 """
 
 from __future__ import annotations
@@ -49,6 +52,20 @@ SHARED_PREFIX_SUMMARY_NOTE = (
 )
 
 
+def concise_summary_text(base: str, capacity: int) -> str:
+    """原说明后写明输出容量并要求写短：摘要被截断过的Turn使用（ADR 0182）。
+
+    capacity是这次请求实际允许的输出Token数。此前共用前缀的说明不提容量，模型无从知道写多少会被截断。
+    """
+    return (
+        f"{base} An earlier summary in this task was cut off at the output limit and discarded. "
+        f"Output capacity: at most {capacity} tokens; write no more than about "
+        f"{max(1, capacity // 2)} and finish normally. Keep the three sections as compact factual "
+        "phrases with exact identifiers, observed outcomes and failed approaches; omit copied "
+        "source code, repeated logs and narrative."
+    )
+
+
 class SummaryRequestHost(Protocol):
     _compaction: CompactionRuntimeConfig | None
     _stable_tool_catalog: bool
@@ -78,31 +95,41 @@ async def summary_request(
     summary_instructions: str,
     budget_planned: bool,
     shared_prefix: bool,
+    concise: bool = False,
 ) -> ModelRequest:
-    """本次压缩发给摘要Provider的请求；共用前缀不成立时退回独立请求。"""
+    """本次压缩发给摘要Provider的请求；共用前缀不成立时退回独立请求。
+
+    concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）；预算压力压缩不受它影响。
+    """
     assert host._compaction is not None
     remaining = turn.budget.max_tokens - turn.usage.total_tokens
+    concise = concise and not budget_planned
     if shared_prefix and not budget_planned:
-        request = await _shared_prefix_request(host, thread, turn, planned, model_step, token)
+        request = await _shared_prefix_request(
+            host, thread, turn, planned, model_step, token, concise=concise
+        )
         if request is not None:
             return request
     source_item = summary_request_item(planned)
-    instructions = (
-        pressure_summary_instructions(summary_instructions, host._compaction, planned)
-        if budget_planned
-        else summary_instructions
-    )
+    if budget_planned:
+        capacity = summary_output_limit(host._compaction, planned)
+        instructions = pressure_summary_instructions(
+            summary_instructions, host._compaction, planned
+        )
+    else:
+        capacity = host._compaction.max_summary_output_tokens
+        instructions = (
+            concise_summary_text(summary_instructions, capacity)
+            if concise
+            else summary_instructions
+        )
     estimated_input_tokens = estimate_model_input_tokens((source_item,), (), instructions)
-    allowed_output_tokens = min(
-        remaining - estimated_input_tokens,
-        (
-            summary_output_limit(host._compaction, planned)
-            if budget_planned
-            else host._compaction.max_summary_output_tokens
-        ),
-    )
+    allowed_output_tokens = min(remaining - estimated_input_tokens, capacity)
     if allowed_output_tokens <= 0:
         raise KernelError("budget_exceeded", "摘要请求的保守输入与最小输出超过剩余Token预算")
+    if concise and allowed_output_tokens < capacity:
+        # 剩余预算压低了实际上限时写实际数字；数字不比原来长，上面的输入估算仍然成立。
+        instructions = concise_summary_text(summary_instructions, allowed_output_tokens)
     return ModelRequest(
         thread_id=thread.thread_id,
         turn_id=turn.turn_id,
@@ -128,11 +155,17 @@ def summary_tool_call_error(
     return KernelError("invalid_provider_output", "不支持的摘要Provider事件")
 
 
-def shared_prefix_note_item(planned: PreparedCompaction) -> Item:
+def shared_prefix_note_item(
+    planned: PreparedCompaction, concise_capacity: int | None = None
+) -> Item:
+    """共用前缀请求末尾的宿主说明；concise_capacity不为None时写明这个输出容量并要求写短。"""
+    text = SHARED_PREFIX_SUMMARY_NOTE
+    if concise_capacity is not None:
+        text = concise_summary_text(text, concise_capacity)
     return Item(
         item_id=uuid5(planned.plan.compaction_id, "harnessix.compaction-request/shared-prefix"),
         status=ItemStatus.COMPLETED,
-        content=TextContent(kind="user_message", text=SHARED_PREFIX_SUMMARY_NOTE),
+        content=TextContent(kind="user_message", text=text),
     )
 
 
@@ -143,8 +176,11 @@ async def _shared_prefix_request(
     planned: PreparedCompaction,
     model_step: int,
     token: CancelToken,
+    *,
+    concise: bool,
 ) -> ModelRequest | None:
     assert host._compaction is not None
+    capacity = host._compaction.max_summary_output_tokens
     selection = deepcopy(host._model_tools_for_turn(turn))
     try:
         # 与下一次主请求相同的Context准备：同样的历史与工具得到同样的系统指令。
@@ -154,16 +190,19 @@ async def _shared_prefix_request(
     except KernelError:
         return None
     instructions = context.instructions if context is not None else None
-    history = (*planned.model_history.history, shared_prefix_note_item(planned))
+    earlier = planned.model_history.history
+    history = (*earlier, shared_prefix_note_item(planned, capacity if concise else None))
     # 线上工具与主请求相同：有稳定目录时是整份目录，否则是本步视图选出的工具；本步一律不可执行。
     catalog = host._model_facing_definitions() if host._stable_tool_catalog else selection.tools
     estimated_input_tokens = estimate_model_input_tokens(history, catalog, instructions)
     allowed_output_tokens = min(
-        turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens,
-        host._compaction.max_summary_output_tokens,
+        turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens, capacity
     )
     if allowed_output_tokens <= 0:
         return None
+    if concise and allowed_output_tokens < capacity:
+        # 剩余预算压低了实际上限时写实际数字；数字不比原来长，上面的输入估算仍然成立。
+        history = (*earlier, shared_prefix_note_item(planned, allowed_output_tokens))
     return ModelRequest(
         thread_id=thread.thread_id,
         turn_id=turn.turn_id,

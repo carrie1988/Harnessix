@@ -375,7 +375,7 @@ class AgentRuntime:
         self._budget_pressure_compaction = budget_pressure_compaction
         # 主动压缩摘要截断后的退避点（Turn → 当时历史UTF-8字节）；仅调度用，不进入事件。
         self._compaction_backoff: dict[UUID, int] = {}
-        self._isolated_summary_turns: set[UUID] = set()
+        self._isolated_summary_turns, self._concise_summary_turns = set[UUID](), set[UUID]()
         if working_set_result_groups is not None and (
             type(working_set_result_groups) is not int or not 1 <= working_set_result_groups <= 64
         ):
@@ -2063,10 +2063,12 @@ class AgentRuntime:
         planned: PreparedCompaction | None = None,
         *,
         shared_prefix: bool = False,
+        concise: bool = False,
     ) -> Thread:
         """运行可恢复Compaction账本；摘要失败、取消和预算耗尽均先结算尝试事实。
 
         shared_prefix：主动压缩时摘要请求沿用主请求的前缀（ADR 0167）。
+        concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
         """
         assert self._compaction is not None and self._summary_provider is not None
         budget_planned = planned is not None
@@ -2116,6 +2118,7 @@ class AgentRuntime:
                     summary_instructions=SUMMARY_INSTRUCTIONS,
                     budget_planned=budget_planned,
                     shared_prefix=shared_prefix,
+                    concise=concise,
                 )
                 # 宿主说明头与时点写在正文前并从正文预留中扣除；说明头使摘要按纯文本投影。
                 # 预算压力压缩的容量已按带说明头、无时点的单段摘要精确预付。
