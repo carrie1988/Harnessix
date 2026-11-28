@@ -23,8 +23,8 @@ async def test_generic_context_preserves_task_rules_without_forced_repair_stages
     fragments = json.loads(prepared.instructions or "")["fragments"]
     runtime = [item for item in fragments if item["kind"] == "runtime_instruction"]
     assert [item["source"] for item in runtime] == [
-        "harnessix.generic-execution-instructions/v6",
-        "harnessix.working-habits/v2",
+        "harnessix.generic-execution-instructions/v7",
+        "harnessix.working-habits/v3",
     ]
     instructions = runtime[0]["content"]
     assert "exec_command.<profile>" in instructions
@@ -76,8 +76,8 @@ async def test_external_boundary_instructions_state_only_what_holds_there(tmp_pa
     external = await _runtime_fragment(
         tmp_path, generic_execution=True, external_boundary_execution=True
     )
-    assert generic["source"] == "harnessix.generic-execution-instructions/v6"
-    assert external["source"] == "harnessix.external-boundary-execution-instructions/v3"
+    assert generic["source"] == "harnessix.generic-execution-instructions/v7"
+    assert external["source"] == "harnessix.external-boundary-execution-instructions/v4"
     text = external["content"]
     for required in (
         "Commands run directly in the task environment, starting at the workspace root",
