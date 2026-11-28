@@ -10,9 +10,14 @@
   本Turn上一条目录说明不同时再发一条；没有工具视图时可执行集合整轮不变，不发；
 - 说明是已完成的用户消息Item，之后一直留在历史里，请求因而等于“上一请求＋新内容”。
 
+告知上限（AgentRuntime的limits_notice，ADR 0180，无人值守运行开启）：Turn的首个请求之前写一条
+上限说明（时限、调用上限、到上限即中止且没有最终答复）；预算关口说明即使没有开启history_notes
+也照样落为历史Item，否则这类运行的模型自始至终收不到任何预算或时间信息。未开启history_notes时
+目录说明仍由Provider映射逐请求附加。
+
 判定只读本Turn已持久化的事实与当前时刻；说明Item的身份由Turn与关口（或目录说明序号）派生，
 说明一经写入即是持久事实，重放不再读时钟。
-非职责：不做预算准入（仍由Runtime与Reducer负责），不改变可执行集合。
+非职责：不做预算准入（仍由Runtime与Reducer负责），不改变可执行集合，不替模型收尾。
 """
 
 from __future__ import annotations
@@ -57,9 +62,9 @@ _ADVICE = {
         "About a quarter of the budget is left. Finish the work now and verify it."
     ),
     BudgetLevel.FINAL: (
-        "The task stops when the budget runs out. Stop exploring: make sure your work is in "
-        "place, check it once with the most relevant test or command, then reply with your "
-        "final summary."
+        "When the budget runs out the task is cut off at once and ends as failed, without a "
+        "final answer. Stop exploring: make sure your work is in place, check it once with the "
+        "most relevant test or command, then reply with your final summary."
     ),
 }
 
@@ -67,6 +72,7 @@ _ADVICE = {
 class RequestNotesHost(Protocol):
     store: SessionStore
     _history_notes: bool
+    _limits_notice: bool
     _model_tool_view: ModelToolView | None
 
     def _model_tools_for_turn(self, turn: Turn) -> ModelToolSelection: ...
@@ -86,12 +92,18 @@ def catalog_note_item_id(turn_id: UUID, ordinal: int) -> UUID:
     return uuid5(turn_id, f"{REQUEST_NOTES_VERSION}:catalog:{ordinal}")
 
 
+def limits_note_item_id(turn_id: UUID) -> UUID:
+    """本Turn上限说明的稳定身份；每个Turn至多一条。"""
+    return uuid5(turn_id, f"{REQUEST_NOTES_VERSION}:limits")
+
+
 def request_note_ids(turn_id: UUID, item_ids: Iterable[UUID]) -> frozenset[UUID]:
-    """item_ids（本Turn的Item，按持久顺序）中属于预算或目录说明的身份。
+    """item_ids（本Turn的Item，按持久顺序）中属于上限、预算或目录说明的身份。
 
     目录说明按序号递增识别，所以要求顺序完整；界面与工具视图据此把说明与真实用户输入分开。
     """
     budget = {budget_note_item_id(turn_id, level) for level in BudgetLevel}
+    budget.add(limits_note_item_id(turn_id))
     ordinal = 0
     next_catalog = catalog_note_item_id(turn_id, ordinal)
     found: set[UUID] = set()
@@ -197,17 +209,38 @@ def _time_left(seconds: float, timeout: float) -> str:
     return f"about {round(seconds)} of {round(timeout)} seconds are left"
 
 
+def limits_note(turn: Turn) -> str:
+    """上限说明正文：本Turn的时限与调用上限、到上限的后果，以及之后还会有剩余量的说明。
+
+    只写整轮不变的预算事实，不读时钟。累计Token上限只提一句：数值对模型没有可操作的含义，
+    用紧时由关口说明给出剩余量。
+    """
+    timeout = turn.budget.timeout_seconds
+    duration = f"{round(timeout / 60)} minutes" if timeout >= 120 else f"{round(timeout)} seconds"
+    return (
+        f"{_HOST_NOTICE}This run has fixed limits: about {duration} and "
+        f"{turn.budget.max_steps} model calls (a token budget also applies). When a limit is "
+        "reached the run is cut off at once and ends as failed, without a final answer. Have "
+        "your work in place and give your final answer before then. Later notices will tell "
+        "you how much is left."
+    )
+
+
 def request_note_events(
-    turn: Turn, catalog: str | None, now: datetime | None = None
+    turn: Turn, catalog: str | None, now: datetime | None = None, *, limits: bool = False
 ) -> list[EventDraft]:
     """下一步模型请求之前到期的说明事件；没有到期的说明时为空。
 
     catalog是本步目录说明的完整正文（不需要说明时为None，见_catalog_note）：与本Turn上一条不同才发。
     更紧的预算关口已提醒过时，不再补发较松的关口。now为None时不看时间预算。
+    limits为真时，本Turn还没有发起过模型请求且没有上限说明，就先写一条：只在Turn开头写，
+    中途才开启（例如升级后续跑的Turn）不补发。
     """
     turn_id = turn.turn_id
     present = {item.item_id for item in turn.items}
     events: list[EventDraft] = []
+    if limits and turn.model_steps == 0 and limits_note_item_id(turn_id) not in present:
+        events += host_notice_events(turn_id, limits_note_item_id(turn_id), limits_note(turn))
     level = budget_level(turn, now)
     if level is not None and not any(
         budget_note_item_id(turn_id, seen) in present for seen in BudgetLevel if seen >= level
@@ -223,22 +256,32 @@ def request_note_events(
 
 
 async def append_request_notes(host: RequestNotesHost, thread_id: UUID, turn: Turn) -> None:
-    """为下一步模型请求补记到期的说明；宿主未开启history_notes时不做任何事。
+    """为下一步模型请求补记到期的说明；宿主两个开关（history_notes、limits_notice）都没开时不做任何事。
 
     先用调用方手里的Turn快照判断，绝大多数步骤没有到期的说明，不加锁也不读Session；
     有到期的说明时在线程CAS内重读并重判后追加。Turn已离开准备阶段（如正在取消）时不写。
     """
     now = utc_now()
-    if not host._history_notes or not request_note_events(turn, _catalog_note(host, turn), now):
+    if not _due_notes(host, turn, now):
         return
     async with host._lock(thread_id):
         thread = await host.store.get_thread(thread_id)
         current = get_turn(thread, turn.turn_id)
         if current.status != TurnStatus.PREPARING_CONTEXT:
             return
-        events = request_note_events(current, _catalog_note(host, current), now)
+        events = _due_notes(host, current, now)
         if events:
             await host.store.append(thread_id, events, expected_sequence=thread.sequence)
+
+
+def _due_notes(host: RequestNotesHost, turn: Turn, now: datetime) -> list[EventDraft]:
+    """按宿主开关判断本步到期的说明；只开limits_notice时不写目录说明（仍由Provider映射附加）。"""
+    if host._history_notes:
+        catalog = _catalog_note(host, turn)
+        return request_note_events(turn, catalog, now, limits=host._limits_notice)
+    if host._limits_notice:
+        return request_note_events(turn, None, now, limits=True)
+    return []
 
 
 def _tokens_left(turn: Turn) -> int:

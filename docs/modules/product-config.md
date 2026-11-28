@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 173
+version: 174
 code_revision: 1db45d3c93e42f25ad0ce6a22c675d170a2277b2
 owners:
   - core
@@ -20,6 +20,7 @@ related_adrs:
   - docs/adr/0134-default-working-habits-and-thin-eval-template.md
   - docs/adr/0135-command-ledger-step-notices.md
   - docs/adr/0168-host-overhead-per-model-step.md
+  - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
   - tests/product_config/test_closing_phase_budget.py
   - tests/product_config/test_optional_pre_edit_profile.py
@@ -127,6 +128,12 @@ related_tests:
   - tests/product_config/test_command_ledger.py
 supersedes: []
 ---
+
+## 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
+
+- [`server.run_product_stdio`](../../src/harnessix/product_config/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`AgentRuntime(limits_notice=True)`：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
+- 交互启动的Server（终端界面）不开启；是否有稳定前缀（`history_notes`）不影响这一项。配置与Schema不变。
+- 回归：`tests/product_config/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
 
 ## 当前增量：产品运行时的Supervisor保有待命Owner（ADR 0168第2版D6）
 
@@ -2444,6 +2451,7 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 174 | ADR 0180增量 | 2026-11-28 | 无人值守启动的Server以`limits_notice=True`构造Runtime：Turn开头告知时限与调用上限，预算关口说明对所有Provider落为历史；交互启动不变，配置与Schema不变 |
 | 173 | ADR 0168第2版D6增量 | 2026-11-18 | `action_runtime._process_supervisor`在POSIX上以`standby_owner=True`构造产品运行时的Supervisor，命令的Owner提前启动；Windows与直接构造的Supervisor不变，配置与Schema不变 |
 | 172 | ADR 0168增量 | 2026-11-16 | `wrap_up.WrapUpToolView.reads_turn_in_place`：没有内层视图时为`True`，Runtime不再为它深拷贝整个Turn；选择结果不变 |
 | 171 | `e2d758ef` 增量 | 2026-11-18 | Seatbelt沙箱的可写目录加入macOS用户临时目录（`_seatbelt_user_temp`，ADR 0111第2版，Beta Issue #44） |
