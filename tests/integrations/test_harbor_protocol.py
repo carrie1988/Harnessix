@@ -321,7 +321,8 @@ def test_server_command_binds_git_only_on_request_and_when_detected(
 
     monkeypatch.setattr(protocol_runner, "detected_git_executable", detect)
     plain = protocol_runner.server_command(arguments)
-    assert plain[1:4] == ["-m", "harnessix", "agent-server"]
+    # 与harnessix exec相同：无人值守方式启动，模型得到同样的上限说明与完成守卫（ADR 0180）。
+    assert plain[1:5] == ["-m", "harnessix", "agent-server", "--unattended"]
     assert "--git-executable" not in plain and probed == []
 
     arguments.git_read_tools = True

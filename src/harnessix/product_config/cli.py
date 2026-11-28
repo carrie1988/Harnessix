@@ -51,7 +51,8 @@ def _server_parser() -> argparse.ArgumentParser:
     parser.add_argument("--git-executable")
     # 仅由用户入口在未指定Action配置时传入（ADR 0111第2.2节）。
     parser.add_argument("--zero-config-actions", action="store_true")
-    # 仅由无人值守入口（harnessix exec）传入：开启完成守卫，费用未知时按预留额继续。
+    # 仅由无人值守入口（harnessix exec与评测协议运行器）传入：开启完成守卫与Turn开头的上限说明，
+    # 费用未知时按预留额继续。
     parser.add_argument("--unattended", action="store_true")
     return parser
 

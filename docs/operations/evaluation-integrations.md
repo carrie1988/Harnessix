@@ -359,8 +359,13 @@ E0及之后的SWE-bench运行都按“固定任务 → 冻结计划 → 运行 �
      （被重试吸收的次数），二者进入运行报告的`system_refs`。产品侧只认证新增事件的根治另行决策。
    - 配置：`harnessix_configs.py`按第一阶段本地组别生成Provider与命令Profile配置（同一模型、关闭思考、
      同一环境预设与900秒命令期限），模型经容器回环端口转发。命令走外部边界Profile，系统指令为
-     `harnessix.external-boundary-execution-instructions/v3`（ADR 0121第2版），其后附带产品默认的工作习惯片段
-     `harnessix.working-habits/v2`（ADR 0134第2版）。
+     `harnessix.external-boundary-execution-instructions/v4`（ADR 0121第2版；v4加入与本机指令相同的完成规则，
+     ADR 0181），其后附带产品默认的工作习惯片段`harnessix.working-habits/v3`（ADR 0134；v3加入按说明从头写
+     新代码的做法，ADR 0181）。
+   - 启动方式：协议运行器以`agent-server --unattended`启动产品服务，与`harnessix exec`相同（2026-11-28起）。
+     试次因此得到无人值守运行的全部产品行为，包括Turn开头的上限说明（时限、模型调用上限、到上限即中止
+     且没有最终答复，ADR 0180）。此前只靠下面的`completion_guard`覆盖开启完成守卫，其余无人值守行为
+     与`harnessix exec`不一致；该覆盖保留，与`--unattended`的效果相同。
    - 产品配置覆盖：product.json由产品向导生成，只允许`EVAL_ALLOWED_OVERRIDES`登记的字段，每项都是已知的评测与产品差异：
      只有`completion_guard`开启（无人值守）。压缩点自ADR 0132起沿用产品默认（`half_window`，有真实用量后按真实输入Token校准）：
      此前的`third_window`覆盖在Multilingual正式评测中实际于约5.3万Token（窗口的20%）触发，48次压缩约占全场12%的时间。
