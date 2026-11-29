@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from harnessix.product_config.session_key_codec import unavailable
+from harnessix.product_config.session_key.codec import unavailable
 from harnessix.workspace.windows_private_security import (
     PrivateWindowsSecurity,
 )

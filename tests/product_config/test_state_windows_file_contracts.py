@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config import state_backup_files as backup
-from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
+from harnessix.product_config.state_backup import files as backup
 from harnessix.workspace.windows import WindowsWorkspaceRoot
 
 

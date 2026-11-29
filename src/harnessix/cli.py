@@ -103,7 +103,7 @@ def _delegate_special_command(args: list[str]) -> bool:
         config_main(args[1:])
         return True
     if args[0] == "state":
-        from harnessix.product_config.state_backup_cli import state_main
+        from harnessix.product_config.state_backup.cli import state_main
 
         state_main(args[1:])
         return True

@@ -18,14 +18,14 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.evals.execution_fs import path_present
 from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.session_key import (
+from harnessix.product_config.session_key.binding import (
     KEY_LOAD_TIMEOUT_SECONDS,
     open_product_session_binding,
 )
-from harnessix.product_config.session_key_codec import OwnedSessionKey
-from harnessix.product_config.state_backup_files import PrivateStateTree
-from harnessix.product_config.state_backup_validation import original_key
-from harnessix.product_config.state_owner import ProductStateOwner, product_state_owner
+from harnessix.product_config.session_key.codec import OwnedSessionKey
+from harnessix.product_config.state_backup.files import PrivateStateTree
+from harnessix.product_config.state_backup.validation import original_key
+from harnessix.product_config.state_owner.owner import ProductStateOwner, product_state_owner
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore

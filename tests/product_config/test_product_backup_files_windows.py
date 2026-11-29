@@ -10,7 +10,7 @@ from contextlib import closing
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup_files import (
+from harnessix.product_config.state_backup.files import (
     PrivateStateTree,
     create_private_tree,
     publish_tree,
@@ -138,7 +138,7 @@ def test_private_reader_rejects_hardlink(tmp_path):
 
 @pytest.mark.parametrize("fault", ["none", "body", "verification"])
 def test_native_fd_and_file_handles_close_before_tree_exit(tmp_path, monkeypatch, fault):
-    from harnessix.product_config import state_backup_files as backup
+    from harnessix.product_config.state_backup import files as backup
 
     root = tmp_path / "private"
     create_private_tree(root)

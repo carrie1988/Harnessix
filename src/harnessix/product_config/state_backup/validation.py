@@ -20,21 +20,21 @@ from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.artifacts.reference import validate_artifact_reference
 from harnessix.artifacts.sqlite import records
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key_codec import (
+from harnessix.product_config.session_key.codec import (
     MAX_KEY_FILE_BYTES,
     POSIX_MAGIC,
     OwnedSessionKey,
     decode_payload,
 )
-from harnessix.product_config.state_backup_contracts import (
+from harnessix.product_config.state_backup.contracts import (
     DATABASES,
     KEY_FILE,
     MAX_STATE_PAYLOAD_BYTES,
     MAX_STATE_ROWS,
     PROCESS_DATABASE,
 )
-from harnessix.product_config.state_backup_files import PrivateStateTree, read_small
-from harnessix.product_config.state_backup_records import validate_state_records
+from harnessix.product_config.state_backup.files import PrivateStateTree, read_small
+from harnessix.product_config.state_backup.records import validate_state_records
 from harnessix.session.capacity import _protocol_capacity, load_thread_facts
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from harnessix.session.sqlite_publication import authenticated_events
@@ -105,7 +105,7 @@ def original_key(tree: PrivateStateTree) -> OwnedSessionKey:
             raise invalid_state()
         return decode_payload(body[len(POSIX_MAGIC) :])
     if os.name == "nt":
-        from harnessix.product_config.session_key_windows import _decode
+        from harnessix.product_config.session_key.windows import _decode
 
         return decode_payload(_decode(body))
     raise invalid_state()

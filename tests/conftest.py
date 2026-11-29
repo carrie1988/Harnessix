@@ -24,23 +24,68 @@ _UUID_TEXT = re.compile(
 
 _MAX_ID_CHARS = 200
 
-# 冻结的历史源码按移动前的模块名导入公共词汇。部分测试直接执行Git历史里的旧文件，或tests下
-# fixtures目录里逐字节冻结的原件，与当前实现做差分；它们写着harnessix.agent.errors等旧名。
-# 这里只在测试进程内把旧名指向现在的模块，产品代码不提供这些别名；当前源码不得再用旧名，
-# 由tests/governance/test_vocabulary_layer.py检查。
+# 冻结的历史源码按移动前的模块名导入。部分测试直接执行Git历史里的旧文件，或tests下fixtures目录里
+# 逐字节冻结的原件，与当前实现做差分；它们写着harnessix.agent.errors等旧名。这里只在测试进程内把旧名
+# 指向现在的模块，产品代码不提供这些别名；当前源码不得再用旧名，由
+# tests/governance/test_vocabulary_layer.py检查。
 LEGACY_VOCABULARY_MODULES = {
     f"harnessix.agent.{name}": f"harnessix.domain.{name}"
     for name in ("errors", "cancellation", "ids", "usage", "billing", "publication", "host_stall")
 }
+# product_config里收进子包的模块：旧名是`<子包>_<成员>`，新名是`<子包>.<成员>`。
+# 旧名与新子包同名的五个入口模块（如session_key）无法别名，不在表内。
+_PRODUCT_CONFIG_SUBPACKAGES = {
+    "preflight": {
+        "actions": "actions",
+        "configuration": "configuration",
+        "environment": "environment",
+        "support": "support",
+    },
+    "session_key": {
+        "codec": "codec",
+        "dpapi": "dpapi",
+        "posix": "posix",
+        "store": "loader",
+        "windows": "windows",
+        "windows_files": "windows_files",
+        "windows_security": "windows_security",
+    },
+    "state_backup": {
+        "cli": "cli",
+        "contracts": "contracts",
+        "files": "files",
+        "records": "records",
+        "validation": "validation",
+        "windows": "windows",
+    },
+    "state_owner": {"posix": "posix", "windows": "windows"},
+    "state_restore": {
+        "contracts": "contracts",
+        "flow": "flow",
+        "journal": "journal",
+        "prepare": "prepare",
+    },
+}
+LEGACY_PRODUCT_CONFIG_MODULES = {
+    f"harnessix.product_config.{package}_{old}": f"harnessix.product_config.{package}.{member}"
+    for package, members in _PRODUCT_CONFIG_SUBPACKAGES.items()
+    for old, member in members.items()
+}
+LEGACY_MODULE_NAMES = {**LEGACY_VOCABULARY_MODULES, **LEGACY_PRODUCT_CONFIG_MODULES}
 
 
-def _alias_legacy_vocabulary_modules() -> None:
-    for legacy, current in LEGACY_VOCABULARY_MODULES.items():
-        sys.modules.setdefault(legacy, importlib.import_module(current))
+def _alias_legacy_module_names() -> None:
+    for legacy, current in LEGACY_MODULE_NAMES.items():
+        try:
+            module = importlib.import_module(current)
+        except ImportError:
+            # 仅在其他平台可导入的模块（如Windows专用实现）不建立别名。
+            continue
+        sys.modules.setdefault(legacy, module)
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    _alias_legacy_vocabulary_modules()
+    _alias_legacy_module_names()
     config.addinivalue_line(
         "markers",
         "nightly: 每次推送的CI跳过、由nightly工作流每天运行的用例（单项耗时数分钟的容量用例）",

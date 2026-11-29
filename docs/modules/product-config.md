@@ -159,7 +159,7 @@ supersedes: []
 ## 当前增量：状态目录缺失的各级父目录都按0700创建
 
 - **现象。** 还没有运行过`harnessix code configure`就先用`harnessix exec --config <别处>`，`~/.harnessix`与`~/.harnessix/workspaces`被建成755，之后`configure`以“配置目录的权限是 755，需要 700”拒绝。
-- **原因。** POSIX上`Path.mkdir(mode=0o700, parents=True)`只把权限用在最后一级，缺失的父目录按umask创建。服务端启动时[`state_owner._state_address`](../../src/harnessix/product_config/state_owner.py)准备状态目录的上一级，是先用`exec`的用户第一次创建`~/.harnessix`的地方。Windows分支原本就逐级创建私有目录（`prepare_state_parent`）。
+- **原因。** POSIX上`Path.mkdir(mode=0o700, parents=True)`只把权限用在最后一级，缺失的父目录按umask创建。服务端启动时[`state_owner._state_address`](../../src/harnessix/product_config/state_owner/owner.py)准备状态目录的上一级，是先用`exec`的用户第一次创建`~/.harnessix`的地方。Windows分支原本就逐级创建私有目录（`prepare_state_parent`）。
 - **修改。** 新增[`private_directory.make_private_directories`](../../src/harnessix/product_config/private_directory.py)：逐级创建缺失的目录，每一级0700；已有的目录不改动；最终不是目录时抛出`OSError`。向上查找到文件系统根（上一级等于自己）就停止：Windows上不存在的盘符或共享由随后的`os.mkdir`报错，而不是无限循环。`_state_address`的POSIX分支改用它。
 - **边界。** 显式指定的状态目录（`--state-directory`、`HARNESSIX_PRODUCT_STATE_DIRECTORY`）缺失的父目录同样按0700创建，需要共享的上级目录应事先建好。已经是755的目录不自动修改，`configure`照旧给出`chmod 700`的提示。
 - 回归见`tests/product_config/test_private_directory.py`。
@@ -235,7 +235,7 @@ supersedes: []
 
 ## 当前增量：状态宿主锁不再阻止客户端状态改名（0.10.0b12）
 
-- Windows上服务端运行期间，[`state_owner_windows.open_state_owner`](../../src/harnessix/product_config/state_owner_windows.py)一直固定状态父目录（即工作区状态目录）；此前该句柄只共享读，TUI以“临时文件再改名”保存客户端状态时WinError 32，每次提交任务都报`client_state_write_failed`（2026-11-11实机）。现以`allow_renames_inside=True`固定：允许目录内改名，目录本身、锚点与锁文件的身份复核不变。
+- Windows上服务端运行期间，[`state_owner_windows.open_state_owner`](../../src/harnessix/product_config/state_owner/windows.py)一直固定状态父目录（即工作区状态目录）；此前该句柄只共享读，TUI以“临时文件再改名”保存客户端状态时WinError 32，每次提交任务都报`client_state_write_failed`（2026-11-11实机）。现以`allow_renames_inside=True`固定：允许目录内改名，目录本身、锚点与锁文件的身份复核不变。
 
 ## 当前增量：服务商菜单与智谱端点（0.10.0b11）
 
@@ -278,7 +278,7 @@ supersedes: []
   - `load_product_action_config(None, zero_config=True)` 才使用它；不传时仍是原内建配置。
 - **系统指令**：存在本机沙箱或沙箱外命令时，使用 `harnessix.native-execution-instructions/v5`（v4起要求工具调用之间的进度说明也使用用户的语言；提交时缺少Git作者身份就询问用户，不得沿用历史里其他人的身份；v5加入完成规则：只做被要求的事，用项目已有的检查验证一次，无法用现有工具验证的要求写进最终回答而不另造检查手段，做完立即给出最终回答，ADR 0149）；只有外部边界命令时使用 `harnessix.external-boundary-execution-instructions/v3`（ADR 0121第2版：命令直接在任务环境运行、改动保留，不断言网络，执行环境一段以外与通用指令逐字相同；v3按ADR 0134删除“临时文件只放/tmp”）；容器使用通用指令（`harnessix.generic-execution-instructions/v6`）。三者自2026-11-09起允许把同一文件最近一次成功`apply_patch_batch`结果中的`changes[].content_sha256`直接用作下一次修改的前置摘要，不必为取摘要重读（v1/v3只认完整read_file结果）。三者之后都附带同一份工作习惯片段（ADR 0134；自2026-11-28为`harnessix.working-habits/v3`，同日通用指令升为v7、外部边界指令升为v4并加入与本机指令相同的完成规则，ADR 0181）。
 - **诊断**：Doctor 为沙箱原因码给出修复动作标识，例如 `install_bubblewrap`、`enable_unprivileged_user_namespaces`、`run_outside_sandboxed_parent`。
-  - 零配置时 [`preflight_actions.py`](../../src/harnessix/product_config/preflight_actions.py) 用一次探测同时生成命令工具和建议性检查 `product_native_sandbox`（可用：`native_sandbox_<后端>`；不可用：原因码与修复标识），不影响能否启动；`run_product_preflight(sandbox_probe=...)` 可注入探测。可读说明在 `product_ui` 渲染时查表，报告合同不变。
+  - 零配置时 [`preflight_actions.py`](../../src/harnessix/product_config/preflight/actions.py) 用一次探测同时生成命令工具和建议性检查 `product_native_sandbox`（可用：`native_sandbox_<后端>`；不可用：原因码与修复标识），不影响能否启动；`run_product_preflight(sandbox_probe=...)` 可注入探测。可读说明在 `product_ui` 渲染时查表，报告合同不变。
 - 进度见[原生进程沙箱变更设计](../changes/native-process-sandbox.md)。
 
 ## 当前增量：Skill产品装配（ADR 0125）
@@ -608,6 +608,18 @@ Workspace之外。App Server只在配置、Provider、Session和Tool全部就绪
 - 事件链损坏后不得删除异常行并继续追加。
 
 ## 6. 包结构与推荐阅读顺序
+
+包内自成一体的功能簇各有子包，子包的`__init__.py`说明职责和文件分工（[ADR 0195](../adr/0195-product-config-clusters-become-sub-packages.md)）：
+
+| 子包 | 职责 | 入口 |
+|---|---|---|
+| [`session_key/`](../../src/harnessix/product_config/session_key) | Session签名密钥的按平台保管与读取 | `binding.open_product_session_binding` |
+| [`state_owner/`](../../src/harnessix/product_config/state_owner) | 整个状态目录的独占锁 | `owner.product_state_owner` |
+| [`state_backup/`](../../src/harnessix/product_config/state_backup) | 停机备份与只读验真 | `operations.backup_product_state`、`cli.state_main` |
+| [`state_restore/`](../../src/harnessix/product_config/state_restore) | 用备份整体替换状态目录，可中断后继续或回退 | `operations.restore_product_state` |
+| [`preflight/`](../../src/harnessix/product_config/preflight) | 启动前检查与`doctor` | `runner.run_product_preflight` |
+
+其余模块仍在包的顶层：配置合同与存储、Provider装配、组合根（`server.py`、`action_*`）、进程执行器、提示词与工具视图。
 
 | 顺序 | 文件 | 规模 | 阅读目标 |
 |---:|---|---:|---|
@@ -1914,10 +1926,10 @@ flowchart LR
 |---|---|---|
 | [`product_contracts.py`](../../src/harnessix/product_config/product_contracts.py) | `ConfigurationDraft`、`ConfigurationWriteReceipt`、`ProductPreflightCheck/Report` | 把产品就绪合同从基础配置图拆出，保持每个合同严格、冻结、摘要自校验 |
 | [`wizard.py`](../../src/harnessix/product_config/wizard.py) | `ConfigurationWriteRequest`、`build_product_config`、`write_product_config` | 只接收Secret引用；新建或显式`replace + expected_source_sha256`事务 |
-| [`preflight.py`](../../src/harnessix/product_config/preflight.py) | `ProductPreflightRequest`、`run_product_preflight` | 编排配置与环境检查并生成有序报告 |
-| [`preflight_configuration.py`](../../src/harnessix/product_config/preflight_configuration.py) | `inspect_configuration` | 文件、v2合同、Profile、Provider依赖和Secret引用检查 |
-| [`preflight_environment.py`](../../src/harnessix/product_config/preflight_environment.py) | `inspect_environment` | 平台、Workspace、State、TUI和Git检查 |
-| [`preflight_support.py`](../../src/harnessix/product_config/preflight_support.py) | `PreflightRecorder` | 稳定耗时、排序和路径脱敏指纹 |
+| [`preflight.py`](../../src/harnessix/product_config/preflight/runner.py) | `ProductPreflightRequest`、`run_product_preflight` | 编排配置与环境检查并生成有序报告 |
+| [`preflight_configuration.py`](../../src/harnessix/product_config/preflight/configuration.py) | `inspect_configuration` | 文件、v2合同、Profile、Provider依赖和Secret引用检查 |
+| [`preflight_environment.py`](../../src/harnessix/product_config/preflight/environment.py) | `inspect_environment` | 平台、Workspace、State、TUI和Git检查 |
+| [`preflight_support.py`](../../src/harnessix/product_config/preflight/support.py) | `PreflightRecorder` | 稳定耗时、排序和路径脱敏指纹 |
 | [`errors.py`](../../src/harnessix/product_config/errors.py) | `ProductConfigError` | 为产品调用方提供稳定错误边界，避免其直接依赖Agent内部包 |
 
 ### 43.5.3 Writer事务与失败语义
@@ -2214,7 +2226,7 @@ Python 3.12/3.13、macOS、Windows、PostgreSQL、固定镜像Container和Docume
 省略路径时构造版本化内建配置；显式路径失败不会降级内建配置。`ProductActionConfigSnapshot`同时保存原始来源摘要和规范配置摘要，
 不保存Secret值。
 
-[`preflight_actions.py`](../../src/harnessix/product_config/preflight_actions.py)先加载配置，再调用
+[`preflight_actions.py`](../../src/harnessix/product_config/preflight/actions.py)先加载配置，再调用
 [`diagnose_product_actions`](../../src/harnessix/product_config/action_diagnostics.py)。Patch诊断复用正式`workspace_patch_binding`；
 Process诊断通过`AttestedProductProcessProfile`验证Owner能力、Engine、固定镜像、Sandbox、资源和Secret版本，但不构造
 `ContainerProcessRuntime`、不创建Lease Store、不执行Profile命令。文件/目录错误属于Required；单项能力`omitted`属于Advisory，
@@ -2511,13 +2523,13 @@ Key和锁普通文件继续完整状态检查，原目录替换、权限或ACL�
 
 ## 完整产品停机备份与原来源验真
 
-[`state_backup.py`](../../src/harnessix/product_config/state_backup.py)在根外Owner下同时持有全部数据库的保留写锁，
+[`state_backup.py`](../../src/harnessix/product_config/state_backup/operations.py)在根外Owner下同时持有全部数据库的保留写锁，
 捕获六个固定库、可选Process事实、原独立Key和事务Blob。SQLite使用Backup API消费已提交WAL，
 候选不携带OS锁或SQLite生命周期文件。源文件身份、版本和清单前后复核，拒绝备份期间业务文件漂移。
 
-[`state_backup_validation.py`](../../src/harnessix/product_config/state_backup_validation.py)复用原认证Reader，
+[`state_backup_validation.py`](../../src/harnessix/product_config/state_backup/validation.py)复用原认证Reader，
 核对Schema、原Session/Event/Artifact证明及跨Store引用；不迁移、不补签、不初始化新Key。
-[`state_backup_contracts.py`](../../src/harnessix/product_config/state_backup_contracts.py)固定路径、容量、Manifest和根外回执合同。
+[`state_backup_contracts.py`](../../src/harnessix/product_config/state_backup/contracts.py)固定路径、容量、Manifest和根外回执合同。
 备份发布前先耐久写入原Root外的本机可信回执，再不可覆盖发布私有目录；仅备份自身的Manifest和Key不足以取得恢复来源授权。
 
 正式命令为`harnessix state backup`及`harnessix state verify`；原Root丢失时仍可沿原地址根外回执验真。
@@ -2528,7 +2540,7 @@ Windows端口测试不能替代Windows完整产品安装、升级和恢复验收
 
 ## 完整产品停机恢复与启动前未决保护
 
-[`state_restore.py`](../../src/harnessix/product_config/state_restore.py)取得根外Owner后先验原回执、
+[`state_restore.py`](../../src/harnessix/product_config/state_restore/operations.py)取得根外Owner后先验原回执、
 完整副本及当前Key，再通过耐久Plan/活动指针与同父目录Rename替换整个Root，原目录保留。
 回退决定先落盘且不可改向；客户端确认丢失按原UUID结算，不重复切换。
 
@@ -2542,7 +2554,7 @@ Windows原生安装、升级、完整恢复和R1整体保持开放。
 
 [`server.py`](../../src/harnessix/product_config/server.py)从原产品私有Root注入Git状态及公开输出保护，
 在Root Owner持有下、开放Agent协议前核对旧只读Git查询的原签名终态。
-[`preflight_environment.py`](../../src/harnessix/product_config/preflight_environment.py)只读检查实际EXE及Owner能力，
+[`preflight_environment.py`](../../src/harnessix/product_config/preflight/environment.py)只读检查实际EXE及Owner能力，
 不启动Git或新建Process数据库；模拟平台不能充当原生证明。
 完整设计和SDK/备份验收入口见[Windows Git读取设计](../changes/m09-r4-windows-native-git-read.md)。
 
@@ -2562,7 +2574,7 @@ Windows叶修订不混用Python的FD ChangeTime与路径兼容创建时间，改
 使用同一原生修订API比较，仍检查原权限、链接、身份及FD读前后变化。
 元数据观察无正文读写及DELETE共享，正常或异常退出均关闭；接口、字段和测试见同一详设第17节。
 数据库复制关闭全部SQLite连接后，Windows才独占打开可写私有FD同步；原只读端口和POSIX行为不变。
-备份目录、Root切换与Restore Journal发布由[state_backup_windows](../../src/harnessix/product_config/state_backup_windows.py)
+备份目录、Root切换与Restore Journal发布由[state_backup_windows](../../src/harnessix/product_config/state_backup/windows.py)
 复用原同目录NT句柄Rename；flags=0，不覆盖、不重试、不绕过权限，资源归原ExitStack回收。
 完整字段、流程、失败及测试映射见同一详设第18节；原生未通过前仍是实现候选。
 文件集合枚举在Windows只申请原元数据访问，不与原排他运行锁重新争用正文读权；仍逐项检查所有生命周期文件，
@@ -2577,9 +2589,9 @@ Windows叶修订不混用Python的FD ChangeTime与路径兼容创建时间，改
 证据和完整Job的实际状态见[原生集中报告](../validation/windows-business-state-recovery-2026-09-29-v1/README.md)。
 步骤成功不继承旧Wheel安装成绩，不等于Windows11消费者发行或整体R1/R4通过。
 
-[`session_key_windows_files.py`](../../src/harnessix/product_config/session_key_windows_files.py)
+[`session_key_windows_files.py`](../../src/harnessix/product_config/session_key/windows_files.py)
 的`_raise_open_failure`只在元数据观察模式中将Win32 2/3保留为无私有路径的FileNotFoundError。
-[`state_backup_files.py`](../../src/harnessix/product_config/state_backup_files.py)沿用原Transient规则，仅忽略已消失的SQLite生命周期文件；
+[`state_backup_files.py`](../../src/harnessix/product_config/state_backup/files.py)沿用原Transient规则，仅忽略已消失的SQLite生命周期文件；
 普通数据库、Key或Blob缺失仍拒绝，权限/共享错误不变成合法删除。原Root、父链、Reparse、单链及DACL检查不减少。
 Key正文读取仍保持固定错误；测试使用另一实例的合法原平台编码区分错Key与损坏DPAPI密文，不放宽错误码断言。
 
@@ -2589,10 +2601,10 @@ Key正文读取仍保持固定错误；测试使用另一实例的合法原平�
 
 ## Windows Process物理输出与完整备份验真
 
-[`state_backup_records.py`](../../src/harnessix/product_config/state_backup_records.py)继续对原输出文件的
+[`state_backup_records.py`](../../src/harnessix/product_config/state_backup/records.py)继续对原输出文件的
 完整物理字节比较原Lease长度/SHA及Receipt MAC，不使用可能文本转换的公开前缀读取规避失败。
 Process捕获及读取已改为显式二进制模式；旧摘要不符仍拒绝，不能自动转换或重新签名。
-[`state_backup_windows.py`](../../src/harnessix/product_config/state_backup_windows.py)改为复用Workspace
+[`state_backup_windows.py`](../../src/harnessix/product_config/state_backup/windows.py)改为复用Workspace
 共享原生IO，原不覆盖目录发布合同保持；
 [第20节详设](../changes/m09-r1-windows-private-state.md#20-原始字节持久化与windows回执并发发布)
 覆盖新捕获、Receipt并发、原生正反例及三平台恢复尚待验收的边界。
@@ -2651,13 +2663,13 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 
 ## Workspace引用记录的完整备份兼容（当前）
 
-[`state_backup_records._delivery`](../../src/harnessix/product_config/state_backup_records.py)复用正式
+[`state_backup_records._delivery`](../../src/harnessix/product_config/state_backup/records.py)复用正式
 `SQLiteWorkspaceTransactionStore.decode_payload`解码每条历史，不再直接假设SQL列永远内嵌领域Record v1。
 原sequence／state／transaction_id／完整Plan一致性校验保留；解码后的每个物理Plan引用，
 以及before／after镜像都必须存在于原私有树清单并逐件核对大小和SHA。
 缺引用、错字节或遗漏清单不能用“当前行可读”替代完整历史验真。
 
-[`state_backup_validation._schemas`](../../src/harnessix/product_config/state_backup_validation.py)
+[`state_backup_validation._schemas`](../../src/harnessix/product_config/state_backup/validation.py)
 仅为Workspace数据库接受Schema1／2；其他Store版本、Key、Owner、原64 MiB列累计、
 256 MiB单文件及2 GiB总量保护不变。备份只读验真不迁移原数据库、不补签旧MAC、不获得新根执行权。
 物理记录合同与联合兼容矩阵见[完整闭包详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)，

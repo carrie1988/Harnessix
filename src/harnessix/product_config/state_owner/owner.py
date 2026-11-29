@@ -36,7 +36,7 @@ def _state_address(path: Path) -> Path:
             raise OSError
     if os.name == "nt":
         # 在resolve扩展短名称之前先使用原生逐段Handle拒绝Reparse别名。
-        from harnessix.product_config.state_owner_windows import prepare_state_parent
+        from harnessix.product_config.state_owner.windows import prepare_state_parent
         from harnessix.workspace.windows import WindowsWorkspaceRoot
 
         prepare_state_parent(candidate)
@@ -116,9 +116,9 @@ def product_state_owner(state_root: Path) -> Iterator[ProductStateOwner]:
         try:
             root = _state_address(state_root)
             if os.name == "posix":
-                from harnessix.product_config.state_owner_posix import open_state_owner
+                from harnessix.product_config.state_owner.posix import open_state_owner
             elif os.name == "nt":
-                from harnessix.product_config.state_owner_windows import open_state_owner
+                from harnessix.product_config.state_owner.windows import open_state_owner
             else:
                 raise OSError
             descriptor, verify_files = resources.enter_context(

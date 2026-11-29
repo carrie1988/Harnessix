@@ -368,7 +368,7 @@ export BACKUP_DIRECTORY="$BACKUP_PARENT/pilot-before-restore-01"
 ```
 
 保存返回的 `backup_id`。同一停机窗口另行用受信本机备份方式保全 Workspace、配置、外层客户端身份/游标及原 Runtime 根外锚点。
-现有备份只接受[v1 闭合布局](../../src/harnessix/product_config/state_backup_contracts.py#L21-L49)，不是尚未落地的 Git 业务 Backup2；布局被拒绝时停止，不删除额外状态绕过校验。
+现有备份只接受[v1 闭合布局](../../src/harnessix/product_config/state_backup/contracts.py#L21-L49)，不是尚未落地的 Git 业务 Backup2；布局被拒绝时停止，不删除额外状态绕过校验。
 备份包含原独立 Key，属于敏感制品，不上传反馈；同机原用户恢复，不能当作跨机 Key 迁移。
 
 仅在确认备份可验证、源代码另有备份且批准整体替换后，填写真实备份 ID，并生成、保存本次恢复 UUID；中断重试沿用同一 UUID。
@@ -380,7 +380,7 @@ export RESTORE_ID="本次已保存的恢复UUID"
   --restore-id "$RESTORE_ID" --confirm-backup "$BACKUP_ID" --timeout 120
 ```
 
-仅当原恢复未决且明确选择完成时，执行 `"$PY" -I -m harnessix state recover --state-directory "$RUNTIME_STATE" --confirm-restore "$RESTORE_ID" --mode complete --timeout 120`；明确选择撤销未决恢复时使用 `--mode rollback`，不得顺序执行两个方向。入口见[状态 CLI](../../src/harnessix/product_config/state_backup_cli.py#L21-L42)。
+仅当原恢复未决且明确选择完成时，执行 `"$PY" -I -m harnessix state recover --state-directory "$RUNTIME_STATE" --confirm-restore "$RESTORE_ID" --mode complete --timeout 120`；明确选择撤销未决恢复时使用 `--mode rollback`，不得顺序执行两个方向。入口见[状态 CLI](../../src/harnessix/product_config/state_backup/cli.py#L21-L42)。
 保留 Previous、Journal、备份和根外锚点；不换 Key、不逐库覆盖、不补签历史。状态恢复不恢复 Workspace，见[恢复限制](recovery.md#完整产品停机恢复与明确结算)。
 恢复后先 Doctor，再重开原 Thread 核对历史和审批引用；有不一致即停止，不追加模型任务掩盖问题。
 

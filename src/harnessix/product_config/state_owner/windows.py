@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
 from harnessix.workspace.windows import WindowsWorkspaceRoot
 
 

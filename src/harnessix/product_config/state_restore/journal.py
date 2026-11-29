@@ -8,15 +8,15 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup import trusted_backup_manifest
-from harnessix.product_config.state_backup_files import (
+from harnessix.product_config.state_backup.files import (
     PrivateStateTree,
     publish_tree,
     read_small,
     write_new,
 )
-from harnessix.product_config.state_owner import ProductStateOwner, state_owner_anchor
-from harnessix.product_config.state_restore_contracts import (
+from harnessix.product_config.state_backup.operations import trusted_backup_manifest
+from harnessix.product_config.state_owner.owner import ProductStateOwner, state_owner_anchor
+from harnessix.product_config.state_restore.contracts import (
     ACTIVE_RESTORE_FILE,
     MAX_RESTORE_RECORD_BYTES,
     ProductStateRestorePlan,

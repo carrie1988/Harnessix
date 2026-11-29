@@ -11,8 +11,11 @@ from uuid import UUID
 
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
-from harnessix.product_config.state_backup import backup_product_state, verify_product_backup
-from harnessix.product_config.state_restore import (
+from harnessix.product_config.state_backup.operations import (
+    backup_product_state,
+    verify_product_backup,
+)
+from harnessix.product_config.state_restore.operations import (
     recover_product_state_restore,
     restore_product_state,
 )

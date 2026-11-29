@@ -12,8 +12,8 @@ import pytest
 
 from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key import open_product_session_binding
-from harnessix.product_config.session_key_store import load_session_key
+from harnessix.product_config.session_key.binding import open_product_session_binding
+from harnessix.product_config.session_key.loader import load_session_key
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.test_publication import protected
 
@@ -76,7 +76,7 @@ def test_material_key_is_independent_stable_and_cleared(tmp_path):
 def test_key_root_allows_ordinary_metadata_change_without_changing_identity(
     tmp_path, monkeypatch, change
 ):
-    from harnessix.product_config import session_key_posix
+    from harnessix.product_config.session_key import posix as session_key_posix
 
     root = state_root(tmp_path)
     first = load_session_key(root)
@@ -231,7 +231,7 @@ async def test_parent_cancel_waits_for_running_key_load_and_clears_returned_mate
         assert release.wait(5)
         return material
 
-    monkeypatch.setattr("harnessix.product_config.session_key.load_session_key", held_load)
+    monkeypatch.setattr("harnessix.product_config.session_key.binding.load_session_key", held_load)
 
     async def use(scope):
         async with open_product_session_binding(root, scope):
@@ -257,7 +257,7 @@ def test_actual_process_exit_keeps_original_identity_recoverable(tmp_path, point
     program = """
 from pathlib import Path
 import hashlib,json,os,sys
-from harnessix.product_config.session_key_store import load_session_key
+from harnessix.product_config.session_key.loader import load_session_key
 root=Path(sys.argv[1]);point=sys.argv[2]
 def fault(value):
     if value==point:os._exit(70)
@@ -344,7 +344,7 @@ async def test_missing_committed_key_refuses_reopen_without_replacing_original_h
 async def test_key_timeout_settles_single_worker_and_clears_material(tmp_path, monkeypatch):
     import threading
 
-    from harnessix.product_config import session_key
+    from harnessix.product_config.session_key import binding as session_key
 
     root = state_root(tmp_path)
     material = load_session_key(root)
@@ -390,7 +390,9 @@ async def test_key_timeout_settles_single_worker_and_clears_material(tmp_path, m
 async def test_closed_scope_never_publishes_binding_and_clears_loaded_key(tmp_path, monkeypatch):
     root = state_root(tmp_path)
     material = load_session_key(root)
-    monkeypatch.setattr("harnessix.product_config.session_key.load_session_key", lambda _: material)
+    monkeypatch.setattr(
+        "harnessix.product_config.session_key.binding.load_session_key", lambda _: material
+    )
     scope = protected()
     with scope:
         pass

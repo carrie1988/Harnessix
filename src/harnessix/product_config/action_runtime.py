@@ -51,7 +51,7 @@ from harnessix.product_config.process_profile import (
     probe_product_process_profile,
 )
 from harnessix.product_config.skill_composition import ProductSkills
-from harnessix.product_config.state_owner import ProductStateOwner
+from harnessix.product_config.state_owner.owner import ProductStateOwner
 from harnessix.product_config.task_dependencies import TaskDependencyEnvironments
 from harnessix.sandbox.process_runtime import ProcessSupervisor
 from harnessix.secrets.provider import SecretProvider

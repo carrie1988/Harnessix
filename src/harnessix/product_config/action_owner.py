@@ -7,7 +7,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_owner import ProductStateOwner, product_state_owner
+from harnessix.product_config.state_owner.owner import ProductStateOwner, product_state_owner
 
 
 @contextmanager

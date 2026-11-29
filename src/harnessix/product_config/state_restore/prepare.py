@@ -8,7 +8,20 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup import (
+from harnessix.product_config.state_backup.contracts import (
+    DATABASES,
+    MAX_BACKUP_MANIFEST_BYTES,
+    PROCESS_DATABASE,
+    ProductStateBackupManifest,
+)
+from harnessix.product_config.state_backup.files import (
+    PrivateStateTree,
+    absolute_address,
+    copy_file,
+    create_private_tree,
+    read_small,
+)
+from harnessix.product_config.state_backup.operations import (
     _cleanup_unpublished_candidate,
     _quiet_databases,
     _verify,
@@ -16,23 +29,10 @@ from harnessix.product_config.state_backup import (
     trusted_backup_manifest,
     verify_state_snapshot,
 )
-from harnessix.product_config.state_backup_contracts import (
-    DATABASES,
-    MAX_BACKUP_MANIFEST_BYTES,
-    PROCESS_DATABASE,
-    ProductStateBackupManifest,
-)
-from harnessix.product_config.state_backup_files import (
-    PrivateStateTree,
-    absolute_address,
-    copy_file,
-    create_private_tree,
-    read_small,
-)
-from harnessix.product_config.state_backup_validation import require_backup_outside_workspaces
-from harnessix.product_config.state_owner import ProductStateOwner, state_owner_anchor
-from harnessix.product_config.state_restore_contracts import ProductStateRestorePlan
-from harnessix.product_config.state_restore_journal import directory_identity
+from harnessix.product_config.state_backup.validation import require_backup_outside_workspaces
+from harnessix.product_config.state_owner.owner import ProductStateOwner, state_owner_anchor
+from harnessix.product_config.state_restore.contracts import ProductStateRestorePlan
+from harnessix.product_config.state_restore.journal import directory_identity
 from harnessix.session.maintenance_io import MaintenanceIOControl
 
 

@@ -15,7 +15,7 @@ from harnessix.product_config.action_contracts import (
     build_product_process_profile,
 )
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_config.preflight import ProductPreflightRequest, run_product_preflight
+from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import (
     ConfigurationDraft,
     ProductPreflightCheck,

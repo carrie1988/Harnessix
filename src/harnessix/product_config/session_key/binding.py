@@ -8,8 +8,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key_codec import OwnedSessionKey
-from harnessix.product_config.session_key_store import load_session_key
+from harnessix.product_config.session_key.codec import OwnedSessionKey
+from harnessix.product_config.session_key.loader import load_session_key
 from harnessix.session.publication_seal import PublicationScope
 from harnessix.session.store_publication import SessionPublicationBinding
 

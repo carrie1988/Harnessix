@@ -206,8 +206,8 @@ def test_a_missing_file_and_a_failed_read_are_told_apart(
 ) -> None:
     """0.10.0b39 Windows：几个进程同时首次启动，读配置偶尔失败，却提示“还没有配置模型”。"""
     from harnessix.product_config import codec
-    from harnessix.product_config.preflight_configuration import _read
-    from harnessix.product_config.preflight_support import PreflightRecorder
+    from harnessix.product_config.preflight.configuration import _read
+    from harnessix.product_config.preflight.support import PreflightRecorder
 
     with pytest.raises(KernelError) as missing:
         codec.read_product_config_bytes(tmp_path / "absent.json")

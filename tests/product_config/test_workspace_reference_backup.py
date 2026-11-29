@@ -23,16 +23,16 @@ from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.processes.supervision_store import SQLiteProcessLeaseStore
-from harnessix.product_config.state_backup import (
+from harnessix.product_config.state_backup.contracts import PROCESS_DATABASE
+from harnessix.product_config.state_backup.files import PrivateStateTree
+from harnessix.product_config.state_backup.operations import (
     _paths,
     backup_product_state,
     verify_product_backup,
 )
-from harnessix.product_config.state_backup_contracts import PROCESS_DATABASE
-from harnessix.product_config.state_backup_files import PrivateStateTree
-from harnessix.product_config.state_backup_validation import _schemas, validate_product_state
-from harnessix.product_config.state_owner import state_owner_anchor
-from harnessix.product_config.state_restore import restore_product_state
+from harnessix.product_config.state_backup.validation import _schemas, validate_product_state
+from harnessix.product_config.state_owner.owner import state_owner_anchor
+from harnessix.product_config.state_restore.operations import restore_product_state
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from tests.product_config.test_product_state_backup import complete_state as _complete_state
 

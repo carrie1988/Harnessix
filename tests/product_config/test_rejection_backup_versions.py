@@ -15,14 +15,17 @@ import pytest
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config import server as product
 from harnessix.product_config.runtime import build_provider_bundle
-from harnessix.product_config.state_backup import backup_product_state, verify_product_backup
-from harnessix.product_config.state_backup_files import PrivateStateTree
-from harnessix.product_config.state_backup_validation import (
+from harnessix.product_config.state_backup.files import PrivateStateTree
+from harnessix.product_config.state_backup.operations import (
+    backup_product_state,
+    verify_product_backup,
+)
+from harnessix.product_config.state_backup.validation import (
     _SESSION_MIGRATION_CHECKSUMS,
     _session_schema,
     original_key,
 )
-from harnessix.product_config.state_restore import restore_product_state
+from harnessix.product_config.state_restore.operations import restore_product_state
 from tests.product_config.conftest import write_config
 from tests.session.test_authenticated_history import binding, business_rows, read
 from tests.session.test_rejection_publication_versions import (

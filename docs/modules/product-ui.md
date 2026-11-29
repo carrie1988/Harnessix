@@ -1401,7 +1401,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 ## 停机状态命令与在线产品界面的边界
 
 顶层[`cli.py`](../../src/harnessix/cli.py)新增`state`懒加载分派，委派
-[`state_backup_cli.py`](../../src/harnessix/product_config/state_backup_cli.py)的`backup`、`verify`、`restore`和`recover`命令。
+[`state_backup_cli.py`](../../src/harnessix/product_config/state_backup/cli.py)的`backup`、`verify`、`restore`和`recover`命令。
 该入口是停机维护命令，不启动TUI、App Server或Provider，也不引入第二个Action服务。
 在线`code`和`agent-server`命令、Agent Protocol及TUI交互保持原合同，不新增在线备份按钮。
 

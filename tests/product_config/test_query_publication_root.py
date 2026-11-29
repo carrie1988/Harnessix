@@ -12,7 +12,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.contracts import SecretReference
 from harnessix.product_config.runtime import build_provider_bundle
 from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.session_key import open_product_session_binding
+from harnessix.product_config.session_key.binding import open_product_session_binding
 from harnessix.protocol.contracts import (
     EventsNextParams,
     EventsReplayParams,

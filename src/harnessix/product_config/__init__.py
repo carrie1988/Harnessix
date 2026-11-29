@@ -16,7 +16,7 @@ from harnessix.product_config.contracts import (
     ProviderFallbackDecision,
     SecretReference,
 )
-from harnessix.product_config.preflight import ProductPreflightRequest, run_product_preflight
+from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import (
     ConfigurationDraft,
     ConfigurationWriteReceipt,

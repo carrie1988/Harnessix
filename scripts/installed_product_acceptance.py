@@ -22,7 +22,7 @@ from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import harnessix
-from harnessix.product_config.state_restore_contracts import ProductStateRestoreResult
+from harnessix.product_config.state_restore.contracts import ProductStateRestoreResult
 from harnessix.sdk.agent_client import AgentClient
 from harnessix.sdk.subprocess import SubprocessAgentTransport
 

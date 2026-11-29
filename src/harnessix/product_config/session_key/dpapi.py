@@ -6,7 +6,7 @@ import ctypes
 import os
 from typing import Any
 
-from harnessix.product_config.session_key_codec import MAX_KEY_FILE_BYTES, unavailable
+from harnessix.product_config.session_key.codec import MAX_KEY_FILE_BYTES, unavailable
 
 
 class _Blob(ctypes.Structure):

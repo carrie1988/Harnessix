@@ -16,7 +16,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.product_config import server
 from harnessix.product_config.action_owner import product_action_runtime_lock
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_config.state_owner import (
+from harnessix.product_config.state_owner.owner import (
     ProductStateOwner,
     product_state_owner,
     state_owner_anchor,
@@ -130,7 +130,7 @@ def test_second_process_cannot_acquire_root_even_after_root_rename(tmp_path: Pat
     script = (
         "from pathlib import Path; import sys; "
         "from harnessix.domain.errors import KernelError; "
-        "from harnessix.product_config.state_owner import product_state_owner\n"
+        "from harnessix.product_config.state_owner.owner import product_state_owner\n"
         "try:\n  with product_state_owner(Path(sys.argv[1])): pass\n"
         "except KernelError as error:\n  print(error.code); raise SystemExit(0)\n"
         "raise SystemExit(2)"
@@ -154,7 +154,7 @@ async def test_process_death_releases_lock_without_deleting_anchor(tmp_path: Pat
     root = tmp_path / "state"
     script = (
         "from pathlib import Path; import sys; "
-        "from harnessix.product_config.state_owner import product_state_owner\n"
+        "from harnessix.product_config.state_owner.owner import product_state_owner\n"
         "with product_state_owner(Path(sys.argv[1])):\n"
         "  print('ready', flush=True); sys.stdin.buffer.read(1)\n"
     )

@@ -62,8 +62,8 @@ from harnessix.product_config.action_runtime import open_default_product_action_
 from harnessix.product_config.agent_context import build_product_agent_context
 from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
 from harnessix.product_config.process_action import decode_run_profile
-from harnessix.product_config.state_backup_files import PrivateStateTree
-from harnessix.product_config.state_owner import product_state_owner
+from harnessix.product_config.state_backup.files import PrivateStateTree
+from harnessix.product_config.state_owner.owner import product_state_owner
 from harnessix.product_config.workspace_patch_review import decode_workspace_patch_input
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.tools.runtime import CodingToolRuntime

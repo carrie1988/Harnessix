@@ -1,4 +1,4 @@
-"""公共词汇（错误、取消、ID、用量、计费、公开保护端口等）只在`harnessix.domain`里定义和导入。"""
+"""移动过的模块只有一个位置：公共词汇在`harnessix.domain`，product_config的功能簇在各自的子包。"""
 
 from __future__ import annotations
 
@@ -6,14 +6,17 @@ import importlib
 import re
 from pathlib import Path
 
-from tests.conftest import LEGACY_VOCABULARY_MODULES
+from tests.conftest import (
+    LEGACY_MODULE_NAMES,
+    LEGACY_PRODUCT_CONFIG_MODULES,
+    LEGACY_VOCABULARY_MODULES,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "src"
 _SCANNED_TREES = ("src", "tests", "scripts", "examples", "integrations", "packages")
 _LEGACY_NAME = re.compile(
-    r"\bharnessix\.agent\.(?:"
-    + "|".join(name.rsplit(".", 1)[1] for name in LEGACY_VOCABULARY_MODULES)
-    + r")\b"
+    "|".join(re.escape(name) + r"\b" for name in sorted(LEGACY_MODULE_NAMES, key=len, reverse=True))
 )
 # 旧名只允许出现在：别名表本身、本测试、以及针对旧版本源码运行的程序文本。
 _ALLOWED = {
@@ -23,7 +26,11 @@ _ALLOWED = {
 }
 
 
-def test_current_code_imports_the_vocabulary_from_domain_only() -> None:
+def _module_file(name: str) -> Path:
+    return SOURCE / (name.replace(".", "/") + ".py")
+
+
+def test_current_code_uses_only_the_new_module_names() -> None:
     offenders = []
     for tree in _SCANNED_TREES:
         for path in sorted((ROOT / tree).rglob("*.py")):
@@ -36,14 +43,18 @@ def test_current_code_imports_the_vocabulary_from_domain_only() -> None:
     assert offenders == []
 
 
-def test_the_kernel_package_no_longer_holds_the_vocabulary_modules() -> None:
-    for legacy, current in LEGACY_VOCABULARY_MODULES.items():
-        name = legacy.rsplit(".", 1)[1]
-        assert not (ROOT / "src/harnessix/agent" / f"{name}.py").exists()
-        assert (ROOT / "src/harnessix/domain" / f"{name}.py").is_file()
-        assert current == f"harnessix.domain.{name}"
+def test_every_moved_module_exists_only_at_its_new_location() -> None:
+    assert len(LEGACY_VOCABULARY_MODULES) == 7 and len(LEGACY_PRODUCT_CONFIG_MODULES) == 23
+    for legacy, current in LEGACY_MODULE_NAMES.items():
+        assert not _module_file(legacy).exists(), legacy
+        assert _module_file(current).is_file(), current
 
 
 def test_frozen_historical_sources_still_resolve_the_old_names_in_tests() -> None:
-    for legacy, current in LEGACY_VOCABULARY_MODULES.items():
-        assert importlib.import_module(legacy) is importlib.import_module(current)
+    for legacy, current in LEGACY_MODULE_NAMES.items():
+        try:
+            module = importlib.import_module(current)
+        except ImportError:
+            # 只在其他平台可导入的实现没有别名。
+            continue
+        assert importlib.import_module(legacy) is module

@@ -36,7 +36,7 @@ from harnessix.agent.tool_rejections import rejection_result
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup_validation import _SESSION_MIGRATION_CHECKSUMS
+from harnessix.product_config.state_backup.validation import _SESSION_MIGRATION_CHECKSUMS
 from harnessix.session import sqlite as sqlite_module
 from harnessix.session.publication_seal import EventPublicationSeal
 from harnessix.session.sqlite import SQLiteSessionStore

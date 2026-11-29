@@ -101,6 +101,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0192 | [未接入产品的功能移出主干，以标签归档](0192-parked-features-leave-main-and-stay-under-an-archive-tag.md) | 评审中 |
 | 0193 | [公共词汇定义在domain包](0193-shared-vocabulary-lives-in-the-domain-package.md) | 评审中 |
 | 0194 | [SQLite连接只有一个入口](0194-one-entry-point-for-sqlite-connections.md) | 评审中 |
+| 0195 | [product_config里自成一体的功能簇收进子包](0195-product-config-clusters-become-sub-packages.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复

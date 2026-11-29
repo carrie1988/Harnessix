@@ -8,8 +8,8 @@ import subprocess
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key_dpapi import transform
-from harnessix.product_config.session_key_store import load_session_key
+from harnessix.product_config.session_key.dpapi import transform
+from harnessix.product_config.session_key.loader import load_session_key
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="需要真实Windows原生API")
 

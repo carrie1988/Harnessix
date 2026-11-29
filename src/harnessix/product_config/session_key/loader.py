@@ -6,18 +6,18 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from harnessix.product_config.session_key_codec import OwnedSessionKey, decode_payload, unavailable
+from harnessix.product_config.session_key.codec import OwnedSessionKey, decode_payload, unavailable
 
 
 def load_session_key(root: Path, *, fault: Callable[[str], None] | None = None) -> OwnedSessionKey:
     trigger = fault or (lambda _: None)
     try:
         if os.name == "posix":
-            from harnessix.product_config.session_key_posix import load_posix_key
+            from harnessix.product_config.session_key.posix import load_posix_key
 
             body = load_posix_key(root, trigger)
         elif os.name == "nt":
-            from harnessix.product_config.session_key_windows import load_windows_key
+            from harnessix.product_config.session_key.windows import load_windows_key
 
             body = load_windows_key(root, trigger)
         else:

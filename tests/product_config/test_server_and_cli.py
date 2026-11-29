@@ -50,7 +50,7 @@ from harnessix.product_config.contracts import ProductConfigSnapshot, ProductCon
 from harnessix.product_config.model_identity import MODEL_IDENTITY_SOURCE
 from harnessix.product_config.process_profile import probe_product_process_profile
 from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.session_key import open_product_session_binding
+from harnessix.product_config.session_key.binding import open_product_session_binding
 from harnessix.product_config.store import SQLiteProductConfigStore
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
@@ -180,7 +180,10 @@ async def test_windows_product_sdk_git_diff_uses_private_redacted_owner(
     # 首次读取另有一次换行设置探测（tools/git_line_endings），之后复用其结果。
     assert len(captures) == 3 * 3 + 1
     assert all(CANARY.encode() not in capture.read_bytes() for capture in captures)
-    from harnessix.product_config.state_backup import backup_product_state, verify_product_backup
+    from harnessix.product_config.state_backup.operations import (
+        backup_product_state,
+        verify_product_backup,
+    )
     from tests.product_config.windows_backup_diagnostics import install_backup_diagnostics
 
     install_backup_diagnostics(monkeypatch)
@@ -200,8 +203,8 @@ async def test_windows_product_sdk_git_diff_uses_private_redacted_owner(
     from hashlib import sha256
     from uuid import uuid4
 
-    from harnessix.product_config.state_backup_files import PrivateStateTree, write_new
-    from harnessix.product_config.state_restore import restore_product_state
+    from harnessix.product_config.state_backup.files import PrivateStateTree, write_new
+    from harnessix.product_config.state_restore.operations import restore_product_state
 
     original_key = (state / "session-auth/key.v1").read_bytes()
     marker = b"post-backup-private-state"

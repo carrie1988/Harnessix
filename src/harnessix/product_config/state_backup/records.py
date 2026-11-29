@@ -22,8 +22,8 @@ from harnessix.processes.owner_receipt import (
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_store import SQLiteProcessLeaseStore
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
-from harnessix.product_config.state_backup_contracts import PROCESS_DATABASE
-from harnessix.product_config.state_backup_files import PrivateStateTree, file_digest, read_small
+from harnessix.product_config.state_backup.contracts import PROCESS_DATABASE
+from harnessix.product_config.state_backup.files import PrivateStateTree, file_digest, read_small
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from harnessix.sqlite_database import readonly_database
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

@@ -9,14 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from harnessix.domain.models import utc_now
-from harnessix.product_config.preflight_actions import inspect_product_actions
-from harnessix.product_config.preflight_configuration import inspect_configuration
-from harnessix.product_config.preflight_environment import (
+from harnessix.product_config.preflight.actions import inspect_product_actions
+from harnessix.product_config.preflight.configuration import inspect_configuration
+from harnessix.product_config.preflight.environment import (
     WorkspaceProbe,
     default_workspace_probe,
     inspect_environment,
 )
-from harnessix.product_config.preflight_support import (
+from harnessix.product_config.preflight.support import (
     MonotonicClock,
     PreflightRecorder,
     native_platform,

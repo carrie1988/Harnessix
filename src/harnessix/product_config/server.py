@@ -42,7 +42,7 @@ from harnessix.product_config.contracts import (
 from harnessix.product_config.extension_composition import product_extension_sources
 from harnessix.product_config.model_identity import model_identity_fragment
 from harnessix.product_config.native_process import native_tool_name
-from harnessix.product_config.preflight import ProductPreflightRequest, run_product_preflight
+from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import ProductPreflightReport
 from harnessix.product_config.read_time_limit import workspace_read_timeout
 from harnessix.product_config.runtime import (
@@ -52,12 +52,12 @@ from harnessix.product_config.runtime import (
     provider_secret_references,
     select_profile,
 )
-from harnessix.product_config.session_key import open_product_session_binding
+from harnessix.product_config.session_key.binding import open_product_session_binding
 from harnessix.product_config.skill_composition import (
     ProductSkills,
     skill_context_fragments,
 )
-from harnessix.product_config.state_owner import ProductStateOwner, product_state_owner
+from harnessix.product_config.state_owner.owner import ProductStateOwner, product_state_owner
 from harnessix.product_config.wrap_up import WrapUpToolView
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sandbox.contracts import DEFAULT_CONTAINER_WORKSPACE

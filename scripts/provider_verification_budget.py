@@ -14,7 +14,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.models._json import strict_json
 from harnessix.models.pricing import amount_units, format_amount
-from harnessix.product_config import session_key_posix as private_fs
+from harnessix.product_config.session_key import posix as private_fs
 from scripts.provider_reverification_binding import (
     VerificationReverificationBinding,
     validate_reverification_binding,

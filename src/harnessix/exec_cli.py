@@ -22,7 +22,7 @@ from uuid import UUID, uuid4
 
 from harnessix.agent_cli import ApprovalOutcome, ApprovalPolicy, ThinAgentCLI
 from harnessix.product_config.cli_json import print_json
-from harnessix.product_config.preflight import run_product_preflight
+from harnessix.product_config.preflight.runner import run_product_preflight
 from harnessix.product_ui.cli import (
     _action_config,
     _chain_pricing,

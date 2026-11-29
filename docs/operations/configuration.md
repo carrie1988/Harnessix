@@ -415,7 +415,7 @@ Owner、Sandbox和Secret版本可证明。若旧`pending_approval/ready`的Bindi
 |---|---|---|
 | 草案、写入收据、预检报告 | [`product_contracts.py`](../../src/harnessix/product_config/product_contracts.py) | [`test_product_contracts.py`](../../tests/product_config/test_product_contracts.py)、[`test_schemas.py`](../../tests/product_config/test_schemas.py) |
 | 原子创建与CAS替换 | [`wizard.py`](../../src/harnessix/product_config/wizard.py) | [`test_wizard.py`](../../tests/product_config/test_wizard.py) |
-| 配置与环境预检 | [`preflight.py`](../../src/harnessix/product_config/preflight.py)、[`preflight_configuration.py`](../../src/harnessix/product_config/preflight_configuration.py)、[`preflight_environment.py`](../../src/harnessix/product_config/preflight_environment.py) | [`test_preflight.py`](../../tests/product_config/test_preflight.py) |
+| 配置与环境预检 | [`preflight.py`](../../src/harnessix/product_config/preflight/runner.py)、[`preflight_configuration.py`](../../src/harnessix/product_config/preflight/configuration.py)、[`preflight_environment.py`](../../src/harnessix/product_config/preflight/environment.py) | [`test_preflight.py`](../../tests/product_config/test_preflight.py) |
 | CLI分派与无副作用边界 | [`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | [`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
 | Server重校验 | [`server.py`](../../src/harnessix/product_config/server.py) | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
 

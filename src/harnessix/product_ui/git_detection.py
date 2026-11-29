@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.preflight_environment import validate_windows_git
+from harnessix.product_config.preflight.environment import validate_windows_git
 
 
 def _git_runs(path: str) -> bool:

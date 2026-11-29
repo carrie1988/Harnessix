@@ -19,7 +19,7 @@ from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.endpoint_probe import EndpointProbe, probe_provider_endpoint
 from harnessix.product_config.errors import ProductConfigError
 from harnessix.product_config.mcp_status import mcp_doctor_lines
-from harnessix.product_config.preflight import ProductPreflightRequest, run_product_preflight
+from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import (
     PreflightMode,
     ProductPreflightReport,

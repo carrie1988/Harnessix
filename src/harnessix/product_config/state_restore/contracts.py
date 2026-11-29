@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, model_validator
 
 from harnessix.domain.models import ContractModel
-from harnessix.product_config.state_backup_contracts import (
+from harnessix.product_config.state_backup.contracts import (
     MAX_BACKUP_MANIFEST_BYTES,
     Digest,
     ProductStateBackupManifest,

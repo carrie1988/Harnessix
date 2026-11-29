@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup_contracts import MAX_STATE_FILE_BYTES, MAX_STATE_FILES
+from harnessix.product_config.state_backup.contracts import MAX_STATE_FILE_BYTES, MAX_STATE_FILES
 from harnessix.session.maintenance_io import MaintenanceIOControl
 
 
@@ -69,7 +69,7 @@ class PrivateStateTree:
         if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != self._identity:
             raise file_error()
         if os.name == "posix":
-            from harnessix.product_config.session_key_posix import _private, _private_acl
+            from harnessix.product_config.session_key.posix import _private, _private_acl
 
             _private(info, directory=True)
             _private_acl(self._root_fd)
@@ -135,7 +135,7 @@ class PrivateStateTree:
 def create_private_tree(path: Path) -> None:
     """只在已存在、受信父目录创建自有叶目录；不修复宽权限存量目录。"""
     if os.name == "posix":
-        from harnessix.product_config.state_owner_posix import _trusted_parent
+        from harnessix.product_config.state_owner.posix import _trusted_parent
 
         descriptor = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -145,7 +145,7 @@ def create_private_tree(path: Path) -> None:
         finally:
             os.close(descriptor)
     elif os.name == "nt":
-        from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+        from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
         from harnessix.workspace.windows import WindowsWorkspaceRoot
         from harnessix.workspace.windows_private_security import PrivateStateSecurity
 
@@ -240,7 +240,7 @@ def write_new(tree: PrivateStateTree, relative: str, body: bytes) -> None:
 def publish_tree(source: Path, target: Path) -> None:
     """平台原生不可覆盖目录Rename；不以exists检查加普通rename替代原子排他发布。"""
     if os.name == "nt":
-        from harnessix.product_config.state_backup_windows import publish_private_object
+        from harnessix.product_config.state_backup.windows import publish_private_object
 
         publish_private_object(source, target)
         return
@@ -276,7 +276,7 @@ def publish_tree(source: Path, target: Path) -> None:
 def _posix_directory(
     tree: PrivateStateTree, parts: tuple[str, ...], *, create: bool = False
 ) -> Iterator[int]:
-    from harnessix.product_config.session_key_posix import _private, _private_acl
+    from harnessix.product_config.session_key.posix import _private, _private_acl
 
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     with ExitStack() as resources:
@@ -316,7 +316,7 @@ def _open_private_file(
         tree.directory("/".join(parts[:-1]))
     with ExitStack() as resources:
         if os.name == "posix":
-            from harnessix.product_config.session_key_posix import _private, _private_acl
+            from harnessix.product_config.session_key.posix import _private, _private_acl
 
             parent = resources.enter_context(_posix_directory(tree, parts[:-1]))
             flags = os.O_RDWR if create or writable else os.O_RDONLY
@@ -468,7 +468,7 @@ def _initialize_tree(tree: PrivateStateTree) -> None:
         if os.name == "posix":
             tree._root_fd = tree._resources.enter_context(_posix_directory(tree, ()))
         elif os.name == "nt":
-            from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+            from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
             from harnessix.workspace.windows import WindowsWorkspaceRoot
             from harnessix.workspace.windows_private_security import PrivateStateSecurity
 

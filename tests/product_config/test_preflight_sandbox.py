@@ -11,13 +11,13 @@ from pathlib import Path
 import pytest
 
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_config.preflight import run_product_preflight
-from harnessix.product_config.preflight_actions import (
+from harnessix.product_config.preflight.actions import (
     _REMEDIATIONS,
     NATIVE_SANDBOX_CHECK_ID,
     inspect_product_actions,
 )
-from harnessix.product_config.preflight_support import PreflightRecorder
+from harnessix.product_config.preflight.runner import run_product_preflight
+from harnessix.product_config.preflight.support import PreflightRecorder
 from harnessix.product_config.product_contracts import ProductPreflightReport
 from harnessix.product_ui.cli import _render_preflight
 from harnessix.product_ui.controller import ProductControllerState
@@ -140,8 +140,8 @@ def _recorded_remediation_ids() -> set[str]:
     """预检源码里出现的所有修复标识：record的第6个参数、remediation_id关键字与映射表。"""
 
     found = set(_REMEDIATIONS.values()) | {"inspect_action_capability"}
-    package = Path(__file__).parents[2] / "src/harnessix/product_config"
-    for path in package.glob("preflight*.py"):
+    package = Path(__file__).parents[2] / "src/harnessix/product_config/preflight"
+    for path in package.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             values: list[ast.expr] = []
             if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "record":

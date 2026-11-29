@@ -46,8 +46,8 @@ from harnessix.evals.task_pack_publication import (
     open_task_pack_publication,
     provider_publication_scope,
 )
-from harnessix.product_config.session_key_codec import OwnedSessionKey
-from harnessix.product_config.state_owner import product_state_owner
+from harnessix.product_config.session_key.codec import OwnedSessionKey
+from harnessix.product_config.state_owner.owner import product_state_owner
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.evals.provider_suite_helpers import provider_suite_config
 from tests.evals.test_task_pack_evidence_stop import _write_fixture_trial

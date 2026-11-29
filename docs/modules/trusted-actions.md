@@ -1798,7 +1798,7 @@ Secret公开处理的父Task检查按本次进入时累计取消基线捕获，�
 不创建目录、不执行Schema初始化，也不推进Generation/Fence。原Route、Event及Operation Reader用于候选事实校验，
 不构造Router或Executor，不触发Reconcile。
 
-[`state_backup_records.py`](../../src/harnessix/product_config/state_backup_records.py)将原Session Action引用与Route双向核对，
+[`state_backup_records.py`](../../src/harnessix/product_config/state_backup/records.py)将原Session Action引用与Route双向核对，
 产品Route不得成为未引用的孤儿记录；Route中的执行计划必须与原Plan匹配。
 `UNKNOWN`等未知效果原样保留，可信备份不等于效果已确定成功，更不授权重放。
 完整领域与持久化边界见[产品备份详设](../changes/m09-r1-product-state-backup.md)。

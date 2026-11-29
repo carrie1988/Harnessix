@@ -17,7 +17,7 @@ from harnessix.product_config.contracts import (
     ProfileSelection,
     product_config_digest,
 )
-from harnessix.product_config.preflight_support import PreflightRecorder
+from harnessix.product_config.preflight.support import PreflightRecorder
 from harnessix.product_config.product_contracts import PreflightCategory
 from harnessix.product_config.runtime import (
     DependencyFinder,

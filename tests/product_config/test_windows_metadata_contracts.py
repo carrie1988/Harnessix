@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
 
 
 @pytest.fixture(params=[None, ctypes.c_void_p(-1).value])

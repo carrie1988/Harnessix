@@ -19,7 +19,7 @@ from pydantic import ValidationError
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.file_lock import acquire_exclusive_file_lock
-from harnessix.product_config.state_backup_contracts import (
+from harnessix.product_config.state_backup.contracts import (
     DATABASES,
     MAX_BACKUP_MANIFEST_BYTES,
     MAX_STATE_BYTES,
@@ -32,7 +32,7 @@ from harnessix.product_config.state_backup_contracts import (
     state_directory_allowed,
     state_file_kind,
 )
-from harnessix.product_config.state_backup_files import (
+from harnessix.product_config.state_backup.files import (
     PrivateStateTree,
     absolute_address,
     copy_file,
@@ -43,12 +43,12 @@ from harnessix.product_config.state_backup_files import (
     read_small,
     write_new,
 )
-from harnessix.product_config.state_backup_validation import (
+from harnessix.product_config.state_backup.validation import (
     original_key,
     require_backup_outside_workspaces,
     validate_product_state,
 )
-from harnessix.product_config.state_owner import (
+from harnessix.product_config.state_owner.owner import (
     ProductStateOwner,
     product_state_owner,
     state_owner_anchor,

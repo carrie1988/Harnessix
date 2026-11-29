@@ -12,24 +12,24 @@ from uuid import UUID
 from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup import (
+from harnessix.product_config.state_backup.operations import (
     _cleanup_unpublished_candidate,
     _controlled,
     _require_budget,
 )
-from harnessix.product_config.state_owner import (
+from harnessix.product_config.state_owner.owner import (
     ProductStateOwner,
     product_state_owner,
     state_owner_anchor,
 )
-from harnessix.product_config.state_restore_contracts import (
+from harnessix.product_config.state_restore.contracts import (
     ACTIVE_RESTORE_FILE,
     ProductStateRestoreResult,
     RestoreMode,
 )
-from harnessix.product_config.state_restore_flow import settle_restore
-from harnessix.product_config.state_restore_journal import activate_restore, read_plan, read_result
-from harnessix.product_config.state_restore_prepare import prepare_restore, restore_paths
+from harnessix.product_config.state_restore.flow import settle_restore
+from harnessix.product_config.state_restore.journal import activate_restore, read_plan, read_result
+from harnessix.product_config.state_restore.prepare import prepare_restore, restore_paths
 from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenance_io
 
 

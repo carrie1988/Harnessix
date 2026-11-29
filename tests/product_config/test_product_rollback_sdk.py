@@ -15,8 +15,11 @@ from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.state_backup import backup_product_state, verify_product_backup
-from harnessix.product_config.state_restore import restore_product_state
+from harnessix.product_config.state_backup.operations import (
+    backup_product_state,
+    verify_product_backup,
+)
+from harnessix.product_config.state_restore.operations import restore_product_state
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     ItemPublicEvent,

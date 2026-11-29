@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from harnessix.product_config.session_key_posix import (
+from harnessix.product_config.session_key.posix import (
     _directory_identity,
     _identity,
     _open_file,

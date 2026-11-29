@@ -1857,7 +1857,7 @@ Gateway核对Output SHA及ArtifactRef SHA，但Shape验证不替代Owner字节�
 [`SQLiteProcessLeaseStore`](../../src/harnessix/processes/supervision_store.py)新增只读构造模式，不准备目录或执行DDL。
 完整备份可携带原Process Lease库和受管Run目录；缺少相应库的输出文件不能被接纳。
 原Lease的执行计划、Owner身份、回执HMAC及stdout/stderr摘要由
-[`state_backup_records.py`](../../src/harnessix/product_config/state_backup_records.py)核验。
+[`state_backup_records.py`](../../src/harnessix/product_config/state_backup/records.py)核验。
 
 运行中Process事实拒绝形成停机备份；终态和`UNKNOWN`按原事实保存。
 验真不构造Supervisor，不读取历史PID的当前系统归属，不杀进程，也不再次执行命令。
@@ -1960,7 +1960,7 @@ Windows的`ProcessOutputObservation`仍描述脱敏后字节，不得用于原�
 
 [`Supervisor`](../../src/harnessix/processes/supervisor.py)的私有终态读取端口重新核验MAC，
 并与原退出Lease的身份、时间、退出原因、发布观察及已接受序号交叉核对；终态缓存不能代替原件认证。
-[`完整备份Reader`](../../src/harnessix/product_config/state_backup_records.py)共用双版本解析，
+[`完整备份Reader`](../../src/harnessix/product_config/state_backup/records.py)共用双版本解析，
 恢复保留原Receipt字节、只校验现有文件、不按PID控制或重放进程。含v2的新状态不能广告可供旧Reader降级恢复。
 
 总体及详细设计、字段、伪代码、失败矩阵和原生验收条件见

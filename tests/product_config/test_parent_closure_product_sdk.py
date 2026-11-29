@@ -14,8 +14,11 @@ from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionRecord
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.execution.versioned_contracts import ExecutionPlanV3
 from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.state_backup import backup_product_state, verify_product_backup
-from harnessix.product_config.state_restore import restore_product_state
+from harnessix.product_config.state_backup.operations import (
+    backup_product_state,
+    verify_product_backup,
+)
+from harnessix.product_config.state_restore.operations import restore_product_state
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     PublicApprovalDecision,

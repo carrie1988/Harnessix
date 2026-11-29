@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import cast
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
 from harnessix.workspace.windows import WindowsWorkspaceRoot
 from harnessix.workspace.windows_file_io import WindowsFileOperations
 from harnessix.workspace.windows_private_security import PrivateStateSecurity

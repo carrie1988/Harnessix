@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config import session_key_posix as backend
+from harnessix.product_config.session_key import posix as backend
 
 
 @pytest.fixture

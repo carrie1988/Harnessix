@@ -7,9 +7,9 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
-from harnessix.product_config.session_key_windows_security import _AclSize, _AllowedAce
-from harnessix.product_config.state_backup_contracts import DATABASES, KEY_FILE, PROCESS_DATABASE
+from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
+from harnessix.product_config.session_key.windows_security import _AclSize, _AllowedAce
+from harnessix.product_config.state_backup.contracts import DATABASES, KEY_FILE, PROCESS_DATABASE
 from harnessix.workspace.windows import WindowsWorkspaceRoot, _api_path
 
 

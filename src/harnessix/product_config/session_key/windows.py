@@ -8,14 +8,14 @@ from pathlib import Path
 
 from harnessix.domain.errors import KernelError
 from harnessix.file_lock import acquire_exclusive_file_lock
-from harnessix.product_config.session_key_codec import (
+from harnessix.product_config.session_key.codec import (
     WINDOWS_MAGIC,
     create_payload,
     decode_payload,
     unavailable,
 )
-from harnessix.product_config.session_key_dpapi import transform
-from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
+from harnessix.product_config.session_key.dpapi import transform
+from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
 from harnessix.workspace.windows import WindowsWorkspaceRoot
 
 

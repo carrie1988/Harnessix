@@ -17,7 +17,7 @@ from harnessix.product_config.action_contracts import (
 )
 from harnessix.product_config.action_diagnostics import diagnose_product_actions
 from harnessix.product_config.contracts import ProductConfigSnapshot
-from harnessix.product_config.preflight_support import PreflightRecorder
+from harnessix.product_config.preflight.support import PreflightRecorder
 from harnessix.product_config.product_contracts import PreflightPlatform
 from harnessix.product_config.runtime import environment_secret_provider
 from harnessix.sandbox.native_contracts import HostSandboxProbeV2

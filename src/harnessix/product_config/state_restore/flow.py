@@ -7,15 +7,18 @@ from pathlib import Path
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
-from harnessix.product_config.state_backup import _verify_current_key, verify_state_snapshot
-from harnessix.product_config.state_backup_files import PrivateStateTree, publish_tree
-from harnessix.product_config.state_owner import ProductStateOwner
-from harnessix.product_config.state_restore_contracts import (
+from harnessix.product_config.state_backup.files import PrivateStateTree, publish_tree
+from harnessix.product_config.state_backup.operations import (
+    _verify_current_key,
+    verify_state_snapshot,
+)
+from harnessix.product_config.state_owner.owner import ProductStateOwner
+from harnessix.product_config.state_restore.contracts import (
     ProductStateRestorePlan,
     ProductStateRestoreResult,
     RestoreMode,
 )
-from harnessix.product_config.state_restore_journal import (
+from harnessix.product_config.state_restore.journal import (
     clear_active_restore,
     directory_identity,
     finish_restore,
@@ -23,7 +26,7 @@ from harnessix.product_config.state_restore_journal import (
     request_rollback,
     rollback_requested,
 )
-from harnessix.product_config.state_restore_prepare import require_current_quiet, restore_paths
+from harnessix.product_config.state_restore.prepare import require_current_quiet, restore_paths
 from harnessix.session.maintenance_io import MaintenanceIOControl
 
 

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.preflight_support import PreflightRecorder
+from harnessix.product_config.preflight.support import PreflightRecorder
 from harnessix.product_config.product_contracts import PreflightPlatform, PreflightStatus
 from harnessix.product_config.runtime import DependencyFinder
 from harnessix.workspace.snapshot import SecureWorkspaceReader

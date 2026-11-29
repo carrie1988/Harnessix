@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any, NoReturn
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key_codec import MAX_KEY_FILE_BYTES, unavailable
-from harnessix.product_config.session_key_windows_security import PrivateKeySecurity
+from harnessix.product_config.session_key.codec import MAX_KEY_FILE_BYTES, unavailable
+from harnessix.product_config.session_key.windows_security import PrivateKeySecurity
 from harnessix.workspace.windows import WindowsWorkspaceRoot, _api_path
 from harnessix.workspace.windows_private_security import PrivateWindowsSecurity
 

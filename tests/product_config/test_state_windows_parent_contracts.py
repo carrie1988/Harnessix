@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup_files import (
+from harnessix.product_config.state_backup.files import (
     PrivateStateTree,
     _verify_windows_parent_chain,
 )

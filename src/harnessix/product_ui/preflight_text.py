@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Final
 
-from harnessix.product_config.preflight_actions import NATIVE_SANDBOX_CHECK_ID
+from harnessix.product_config.preflight.actions import NATIVE_SANDBOX_CHECK_ID
 from harnessix.product_config.product_contracts import ProductPreflightReport
 
 _REMEDIATION_TEXT: Final[Mapping[str, str]] = {

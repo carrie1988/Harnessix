@@ -12,7 +12,7 @@ _CONNECT = re.compile(r"\bsqlite3\.connect\(")
 # 例外及原因。条目对应的文件不再直接打开连接时，本测试失败，要求把条目删掉。
 _ALLOWED = {
     "sqlite_database.py": "连接入口本身",
-    "product_config/state_backup.py": "停机备份：只读源库和临时目标库的连接设置与运行时不同",
+    "product_config/state_backup/operations.py": "停机备份：源库只读、目标库临时，设置与运行时不同",
     "patches/managed.py": "受管Patch副本自带的账本文件，位于副本目录内，生命周期随副本",
 }
 
