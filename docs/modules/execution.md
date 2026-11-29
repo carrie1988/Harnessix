@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 9
+version: 10
 code_revision: 420f68f0fe78997bc38b7b8ec620772a16439cb9
 owners:
   - core
@@ -1207,6 +1207,7 @@ ADR和里程碑资料描述决策及当时增量；本文维护`execution`包与
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 10 | ADR 0179增量 | 2026-11-28 | 新增公开合同`PublicWorkspacePatchOutputV3`（v2加`notes`，1到4条、每条至多600字符）与`workspace_patch_notes`：由规范化参数算出“`old_text`与`new_text`相同的编辑被跳过”的说明，执行、恢复与公开边界用同一函数；v1、v2的Schema不变，新增`spec/workspace-patch-output-v3.schema.json` |
 | 3 | `e2d8c24b8a09518dc05a4ce113887800cbe4c9fa` | 2026-09-19 | 记录f2b Git Push直接消费Execution Approval、Action Audit及Remote事实由CI 35442924441验收关闭 |
 | 2 | `b835fcef06803bf0e957a59a50bd5535e127502b` | 2026-09-19 | 同步f2b Git Push直接消费Execution Approval、Action Audit状态及Remote事实的实现候选；等待全矩阵CI |
 | 1 | `8ab1d0380941206b7a5fddc52e780fe7b3f937bd` | 2026-09-12 | 建立Execution Plan现行事实源，覆盖v1/v2合同、规范摘要、环境/Secret、Sandbox/能力、Policy/Approval、SQLite持久化、消费方复核、恢复边界、安全、测试映射和已知限制 |

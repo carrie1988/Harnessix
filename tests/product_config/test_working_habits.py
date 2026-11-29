@@ -11,6 +11,7 @@ import pytest
 from harnessix.agent.cancellation import CancelToken
 from harnessix.context.contracts import ContextBuildInput
 from harnessix.product_config.agent_context import (
+    _COMPLETION_AND_DELIVERY,
     _EXTERNAL_BOUNDARY_INSTRUCTIONS,
     _GENERIC_EXECUTION_INSTRUCTIONS,
     _NATIVE_EXECUTION_INSTRUCTIONS,
@@ -18,7 +19,7 @@ from harnessix.product_config.agent_context import (
     build_product_agent_context,
 )
 
-HABITS_SOURCE = "harnessix.working-habits/v2"
+HABITS_SOURCE = "harnessix.working-habits/v3"
 # 指令按100列折行，断言按空白归一后的句子比较，不绑定折行位置。
 HABITS = " ".join(_WORKING_HABITS.content.split())
 MODEL_FACING_TEXTS = (
@@ -47,11 +48,11 @@ async def _runtime_sources(root: Path, **options: bool) -> list[str]:
 @pytest.mark.parametrize(
     ("backend", "execution_source"),
     [
-        ({}, "harnessix.generic-execution-instructions/v6"),
+        ({}, "harnessix.generic-execution-instructions/v7"),
         ({"native_execution": True}, "harnessix.native-execution-instructions/v5"),
         (
             {"external_boundary_execution": True},
-            "harnessix.external-boundary-execution-instructions/v3",
+            "harnessix.external-boundary-execution-instructions/v4",
         ),
     ],
 )
@@ -81,10 +82,11 @@ async def test_fixed_stage_workflow_without_command_tools_gets_no_habits(
     assert HABITS_SOURCE not in await _runtime_sources(tmp_path, **options)
 
 
-def test_habits_stay_under_twenty_lines_and_hold_for_any_user_task() -> None:
+def test_habits_stay_short_and_hold_for_any_user_task() -> None:
+    """v3加了“从头写新代码”一段（ADR 0181）：上限由20行、1800字节放宽到32行、2800字节。"""
     text = _WORKING_HABITS.content
     assert text.isascii()
-    assert len(text.encode()) <= 1800 and text.count("\n") <= 20
+    assert len(text.encode()) <= 2800 and text.count("\n") <= 32
     lowered = text.lower()
     for evaluation_only in (
         "benchmark",
@@ -174,3 +176,45 @@ def test_verification_ends_at_the_reported_case_and_the_nearest_tests() -> None:
     )
     for widening in ("variant", "other call paths", "edge case"):
         assert widening not in HABITS.lower(), widening
+
+
+def test_new_code_habits_cover_structure_tests_time_limit_interfaces_and_stopping() -> None:
+    """v3（ADR 0181）：按说明从头写新代码时的做法。NL2RepoBench 2026-11-17逐题复盘里的五类失败：
+    主模块到时限还没开始写；全程没有可重复运行的测试；包入口少导出一个名字、或用了自己起的
+    函数名，全部测试无法运行；新写的代码死循环，一条命令占满时限；做完之后继续改到时限用完。"""
+    for habit in (
+        "When the task is to write new code from a description or specification, not to fix "
+        "existing code:",
+        "first create the whole structure, with every module, public name and entry point the "
+        "request names in place and importable, then fill it in, most important parts first, "
+        "and keep everything importable and runnable as you go.",
+        "Early on, write a small test file for the new code and rerun it after each part; it is "
+        "part of the work, not an extra, so keep it.",
+        "Give the first run of freshly written code a short time limit of its own (a timeout "
+        "option or command), so that a hang costs seconds, not the whole command limit.",
+        "Before finishing, go through the request once more and confirm that every import path, "
+        "name, signature and file it specifies exists exactly as written, for example by "
+        "importing each one.",
+        "When your tests pass and all of that is in place, the work is done: do not keep "
+        "rewriting working code or adding tests for cases nobody asked for.",
+    ):
+        assert habit in HABITS, habit
+    # 修改已有代码的做法在前，新代码的做法在后，结束前的复查仍是最后一条，对两类任务都适用。
+    assert (
+        HABITS.index("the fix is done")
+        < HABITS.index("When the task is to write new code")
+        < HABITS.index("Before finishing, review your whole change")
+    )
+    # 不绑定某种语言、平台或工具：不写具体命令。
+    for specific in ("pytest", "python", "timeout 60", "npm", "cargo"):
+        assert specific not in HABITS.lower(), specific
+
+
+def test_the_test_file_for_new_code_is_not_an_extra_the_completion_rule_forbids() -> None:
+    """完成规则说“不加用户没要求的文件与检查”；新代码的测试文件是工作的一部分，习惯里明确写出，
+    两段不互相矛盾。完成规则在三种命令执行指令里是同一段（ADR 0181）。"""
+    rule = " ".join(_COMPLETION_AND_DELIVERY.split())
+    assert "do not add features, files, checks or tooling the user did not ask for" in rule
+    assert "it is part of the work, not an extra, so keep it" in HABITS
+    for text in MODEL_FACING_TEXTS[1:]:
+        assert text.endswith(rule)

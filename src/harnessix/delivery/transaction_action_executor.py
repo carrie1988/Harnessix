@@ -18,6 +18,7 @@ from harnessix.delivery.trusted_action_contracts import build_workspace_action_r
 from harnessix.execution.public_tool_contracts import (
     MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES,
     WORKSPACE_PATCH_DIFF_PREVIEW_MARKER,
+    workspace_patch_notes,
 )
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.workspace.leases import WorkspaceLeaseStore
@@ -73,7 +74,7 @@ class WorkspaceTransactionActionExecutor:
                 self._after_publish(plan, arguments, root)
         finally:
             self._leases.release(lease)
-        return self._outcome(record, origin="execution")
+        return self._outcome(record, plan, origin="execution")
 
     async def reconcile(
         self,
@@ -91,20 +92,23 @@ class WorkspaceTransactionActionExecutor:
             raise
         root = self._workspace_root(plan.execution.workspace.workspace_id)
         record = self._runtime.reconcile(record.transaction_id, root)
-        return self._outcome(record, origin="recovery")
+        return self._outcome(record, plan, origin="recovery")
 
     def _outcome(
         self,
         record: WorkspaceTransactionRecord,
+        plan: ActionRoutePlan,
         *,
         origin: str,
     ) -> ActionExecutionOutcome:
         if record.state == "published":
             diff = build_workspace_diff(record.plan, self._transactions)
             review = build_workspace_action_review(record.plan, diff.entries, diff.text)
+            # 说明由规范化参数唯一确定：执行与恢复得到相同的结果（回滚的参数没有编辑，恒为空）。
+            notes = workspace_patch_notes(plan.invocation.arguments)
             return ActionExecutionOutcome(
                 kind="succeeded",
-                output=_published_output(record, diff, origin),
+                output=_published_output(record, diff, origin, notes),
                 artifact_sha256=hashlib.sha256(review.to_jsonl()).hexdigest(),
             )
         if record.state == "prepared" or (record.state == "interrupted" and record.cursor == 0):
@@ -122,13 +126,30 @@ class WorkspaceTransactionActionExecutor:
 
 
 def _published_output(
-    record: WorkspaceTransactionRecord, diff: WorkspaceDiffDocument, origin: str
+    record: WorkspaceTransactionRecord,
+    diff: WorkspaceDiffDocument,
+    origin: str,
+    notes: tuple[str, ...] = (),
 ) -> dict[str, JsonValue]:
     """v2成功摘要：各文件发布后摘要与有界Diff预览，供下一次编辑直接作expected_sha256。
 
     published只在每个成员的磁盘观察（完整字节SHA、大小、权限）等于计划after版本后才会记录，
     因此after.sha256就是已发布字节的摘要，而不是前镜像或模型提交的正文。
+    有说明时是v3（多一个notes字段，ADR 0179）；没有说明时仍是v2，字节不变。
     """
+    output = _published_summary(record, diff, origin)
+    if not notes:
+        return output
+    return {
+        **output,
+        "spec_version": "harnessix.workspace-patch-output/v3",
+        "notes": list(notes),
+    }
+
+
+def _published_summary(
+    record: WorkspaceTransactionRecord, diff: WorkspaceDiffDocument, origin: str
+) -> dict[str, JsonValue]:
     return {
         "spec_version": "harnessix.workspace-patch-output/v2",
         "transaction_id": str(record.transaction_id),

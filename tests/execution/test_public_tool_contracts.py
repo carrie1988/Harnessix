@@ -19,6 +19,7 @@ from harnessix.execution.public_tool_contracts import (
     WORKSPACE_PATCH_DIFF_PREVIEW_MARKER,
     PublicWorkspacePatchOutput,
     PublicWorkspacePatchOutputV2,
+    PublicWorkspacePatchOutputV3,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +55,7 @@ def test_existing_output_schemas_are_unchanged():
         ("SkillResourceContent", "skill-resource-content-v1.schema.json"),
         ("PublicWorkspacePatchOutput", "workspace-patch-output-v1.schema.json"),
         ("PublicWorkspacePatchOutputV2", "workspace-patch-output-v2.schema.json"),
+        ("PublicWorkspacePatchOutputV3", "workspace-patch-output-v3.schema.json"),
     ]:
         expected = json.loads((ROOT / "spec" / filename).read_bytes())
         assert getattr(public_tool_contracts, name).model_json_schema() == expected
@@ -119,6 +121,33 @@ def test_patch_output_v2_keeps_the_five_fields_and_adds_per_file_digests_and_pre
         validate(PublicWorkspacePatchOutput, patch_v2())
     with pytest.raises(ValidationError):
         validate(PublicWorkspacePatchOutputV2, five)
+
+
+def test_patch_output_v3_is_v2_plus_bounded_notes():
+    """v3只多一个notes字段（ADR 0179）：没有说明的结果仍是v2，两个版本互不接受对方的正文。"""
+    noted = {
+        **patch_v2(),
+        "spec_version": "harnessix.workspace-patch-output/v3",
+        "notes": ["files[0].edits[1] changed nothing and was skipped"],
+    }
+    checked = validate(PublicWorkspacePatchOutputV3, noted)
+    assert checked.notes == ("files[0].edits[1] changed nothing and was skipped",)
+    assert [change.path for change in checked.changes] == ["a.py", "gone.txt"]
+    with pytest.raises(ValidationError):
+        validate(PublicWorkspacePatchOutputV2, noted)
+    for invalid in (
+        {**patch_v2(), "notes": noted["notes"]},
+        {key: value for key, value in noted.items() if key != "notes"},
+        {**noted, "notes": []},
+        {**noted, "notes": [""]},
+        {**noted, "notes": ["x" * 601]},
+        {**noted, "notes": ["note"] * 5},
+        {**noted, "notes": "note"},
+        # v2对文件摘要与Diff预览的一致性校验照旧生效。
+        {**noted, "files": 3},
+    ):
+        with pytest.raises(ValidationError):
+            validate(PublicWorkspacePatchOutputV3, invalid)
 
 
 def test_patch_output_v2_accepts_a_truncated_preview_with_the_fixed_marker():

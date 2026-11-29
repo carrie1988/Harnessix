@@ -247,6 +247,10 @@ def _located_ranges(
     for index, edit in enumerate(edits):
         _checkpoint(operation)
         texts = edit.old_text.encode(), edit.new_text.encode()
+        if texts[0] == texts[1]:
+            # 逐字节相同的编辑不改变文件，不定位锚点也不参与重叠判定（ADR 0179）；其余编辑的
+            # 下标仍是模型所发edits数组里的下标。全部编辑都是这种时由调用方按无变化拒绝。
+            continue
         start, stop = _anchor_range(
             before,
             folded,

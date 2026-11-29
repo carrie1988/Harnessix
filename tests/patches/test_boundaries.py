@@ -170,11 +170,26 @@ def test_proposal_rejects_unsafe_path_before_io(path):
 
 @pytest.mark.parametrize(
     "old,new",
-    [("", "a"), ("a", "a"), ("a", "\x00"), ("\x7f", "b"), ("a", "\ud800"), ("中" * 44000, "x")],
+    [("", "a"), ("a", "\x00"), ("\x7f", "b"), ("a", "\ud800"), ("中" * 44000, "x")],
 )
 def test_exact_edit_is_strict_and_byte_bounded(old, new):
     with pytest.raises(ValidationError):
         ExactEdit(old_text=old, new_text=new)
+
+
+def test_an_edit_that_changes_nothing_is_valid_alone_but_rejected_by_the_managed_proposal():
+    """Workspace Patch跳过这类编辑并在结果里点名（ADR 0179）；
+    受管Patch的结果没有说明字段，仍然拒绝。"""
+    same = ExactEdit(old_text="a", new_text="a")
+    with pytest.raises(ValidationError) as rejected:
+        PatchProposal(
+            path="main.py",
+            expected_revision="0" * 64,
+            edits=(ExactEdit(old_text="x", new_text="y"), same),
+        )
+    (error,) = rejected.value.errors(include_url=False, include_input=False, include_context=False)
+    assert error["type"] == "harnessix_exact_edit_no_change" and error["loc"] == ()
+    assert error["msg"].startswith("edits[1]: old_text and new_text are identical")
 
 
 @pytest.mark.parametrize("change", ["extra", "revision", "empty", "many", "total"])

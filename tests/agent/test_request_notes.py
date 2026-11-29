@@ -1,4 +1,7 @@
-"""请求只追加（ADR 0132）：预算与目录说明落为历史Item，请求等于上一请求加新内容。"""
+"""请求只追加（ADR 0132）：预算与目录说明落为历史Item，请求等于上一请求加新内容。
+
+告知上限（ADR 0180）：无人值守运行在Turn开头写明时限与调用上限，关口说明在所有Provider上落为历史。
+"""
 
 from __future__ import annotations
 
@@ -8,6 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from harnessix.agent.host_notice_identity import is_host_notice
 from harnessix.agent.models import (
     Budget,
     Item,
@@ -26,6 +30,8 @@ from harnessix.agent.request_notes import (
     budget_note,
     budget_note_item_id,
     catalog_note_item_id,
+    limits_note,
+    limits_note_item_id,
     request_note_events,
     request_note_ids,
     without_request_notes,
@@ -269,6 +275,74 @@ def test_request_notes_are_told_apart_from_user_input():
     assert visible.turn_id == noted.turn_id and len(noted.items) == 5
 
 
+def test_the_final_checkpoint_states_what_happens_when_the_budget_runs_out():
+    """NL2RepoBench 2026-11-17：跑满2小时的19题都收到了最后一条关口说明，17题仍继续做到被中止。
+    说明写明后果：预算用完即中止、按失败结束、没有最终答复。"""
+    note = budget_note(turn(model_steps=95), BudgetLevel.FINAL)
+    assert note == (
+        HOST_NOTICE + "Budget checkpoint: 5 of 100 model calls are left. "
+        "When the budget runs out the task is cut off at once and ends as failed, without a "
+        "final answer. Stop exploring: make sure your work is in place, check it once with the "
+        "most relevant test or command, then reply with your final summary."
+    )
+
+
+def limited(base: Turn, *, max_steps: int = 300, timeout_seconds: float = 7200) -> Turn:
+    budget = Budget(max_steps=max_steps, max_tokens=6_000_000, timeout_seconds=timeout_seconds)
+    return base.model_copy(update={"budget": budget})
+
+
+def test_the_limits_note_states_the_limits_and_what_reaching_one_means():
+    assert limits_note(limited(turn())) == (
+        HOST_NOTICE + "This run has fixed limits: about 120 minutes and "
+        "300 model calls (a token budget also applies). When a limit is reached the run is cut "
+        "off at once and ends as failed, without a final answer. Have your work in place and "
+        "give your final answer before then. Later notices will tell you how much is left."
+    )
+    # 短时限按秒写；说明只写整轮不变的预算事实，同一Turn任何时刻重算都相同。
+    short = limited(turn(), max_steps=16, timeout_seconds=90)
+    assert "about 90 seconds and 16 model calls" in limits_note(short)
+    assert limits_note(short.model_copy(update={"model_steps": 9})) == limits_note(short)
+
+
+def test_the_limits_note_is_written_once_and_only_at_the_start_of_the_turn():
+    start = limited(turn())
+    # 未开启（交互使用）时不写。
+    assert request_note_events(start, None) == []
+    events = request_note_events(start, None, limits=True)
+    assert note_texts(events) == [limits_note(start)]
+    assert [e.payload.item_id for e in events] == [limits_note_item_id(start.turn_id)] * 2
+    # 写入之后同一快照重判不再发：说明已落盘、首个请求还没发出时崩溃，恢复重入不会重复。
+    noted = with_events(start, events)
+    assert request_note_events(noted, None, limits=True) == []
+    later = noted.model_copy(update={"model_steps": 40})
+    assert request_note_events(later, None, limits=True) == []
+    # 中途才开启（升级后续跑的Turn）不补发“开头”的说明。
+    resumed = start.model_copy(update={"model_steps": 1})
+    assert request_note_events(resumed, None, limits=True) == []
+
+
+def test_the_limits_note_comes_before_a_checkpoint_due_at_the_same_request():
+    """排队很久才发出首个请求的Turn：先写上限，再写已经到期的关口。"""
+    start = limited(turn(), timeout_seconds=3600)
+    late = start.created_at + timedelta(minutes=31)
+    events = request_note_events(start, None, late, limits=True)
+    assert [e.payload.item_id for e in events if e.payload.type == "item_finished"] == [
+        limits_note_item_id(start.turn_id),
+        budget_note_item_id(start.turn_id, BudgetLevel.HALF),
+    ]
+
+
+def test_the_limits_note_is_a_host_notice_not_user_input():
+    base = limited(turn())
+    noted = with_events(base, request_note_events(base, None, limits=True))
+    limits_id = limits_note_item_id(noted.turn_id)
+    assert request_note_ids(noted.turn_id, (item.item_id for item in noted.items)) == {limits_id}
+    assert [item.content.text for item in without_request_notes(noted).items] == ["fix the bug"]
+    assert is_host_notice(noted.turn_id, limits_id)
+    assert not is_host_notice(uuid4(), limits_id)
+
+
 def wire_messages(request: ModelRequest) -> list[dict]:
     body, _ = build_request(request, STABLE_TAIL)
     return body["messages"]
@@ -340,6 +414,71 @@ async def test_without_the_switch_the_trailing_note_still_breaks_the_prefix(tmp_
     assert str(before[-1]["content"]).startswith("[Harness note] Current request tool catalog")
     assert after[: len(before)] != before
     assert not request_note_ids(completed.turn_id, (item.item_id for item in completed.items))
+
+
+def host_notes(request: ModelRequest) -> list[str]:
+    """请求历史里的宿主说明，各取开头的种类标识（上限说明或关口说明）。"""
+    kinds = ("This run has fixed limits", "Budget checkpoint")
+    texts = [
+        item.content.text.removeprefix(HOST_NOTICE)
+        for item in request.history
+        if isinstance(item.content, TextContent) and item.content.text.startswith(HOST_NOTICE)
+    ]
+    return [next(kind for kind in kinds if text.startswith(kind)) for text in texts]
+
+
+async def test_unattended_turns_are_told_their_limits_before_the_first_request(tmp_path: Path):
+    """没有稳定前缀的Provider（云端）：上限说明与关口说明落为历史，目录说明仍逐请求附加。
+
+    修改前这类运行的模型收不到任何预算或时间信息：逐请求预算说明只在Provider能估算输入时生成，
+    产品的Provider封装不属于这一类（ADR 0132第1.1节）。
+    """
+    provider, store, thread, completed = await run_tool_turn(tmp_path, 8, limits_notice=True)
+
+    first = provider.requests[0].history
+    assert [item.content.text for item in first] == ["fix the bug", limits_note(completed)]
+    assert first[-1].item_id == limits_note_item_id(completed.turn_id)
+    assert "8 model calls" in first[-1].content.text
+    # 每个请求里上限说明恰好一条；关口说明在第5、第7次请求之前各写一条，写入后不再变化。
+    limits, checkpoint = "This run has fixed limits", "Budget checkpoint"
+    assert [host_notes(request) for request in provider.requests] == [
+        *([[limits]] * 4),
+        *([[limits, checkpoint]] * 2),
+        *([[limits, checkpoint, checkpoint]] * 2),
+    ]
+    for previous, following in zip(provider.requests, provider.requests[1:], strict=False):
+        assert following.history[: len(previous.history)] == previous.history
+    # 没有开启请求只追加：Provider映射照旧逐请求附加目录说明。
+    assert not any(request.notes_in_history for request in provider.requests)
+    assert str(wire_messages(provider.requests[1])[-1]["content"]).startswith(
+        "[Harness note] Current request tool catalog"
+    )
+    note_ids = request_note_ids(completed.turn_id, (item.item_id for item in completed.items))
+    assert limits_note_item_id(completed.turn_id) in note_ids and len(note_ids) == 3
+    assert replay(await store.events(thread.thread_id)) == await store.get_thread(thread.thread_id)
+
+
+async def test_the_limits_note_keeps_append_only_requests_append_only(tmp_path: Path):
+    """稳定前缀的Provider（自托管）：上限说明是Turn开头的一条历史Item，之后的请求仍只追加。"""
+    provider, _, _, completed = await run_tool_turn(
+        tmp_path, 8, history_notes=True, limits_notice=True
+    )
+    assert all(request.notes_in_history for request in provider.requests)
+    assert [host_notes(request)[0] for request in provider.requests] == [
+        "This run has fixed limits"
+    ] * 8
+    for previous, following in zip(provider.requests, provider.requests[1:], strict=False):
+        before, after = wire_messages(previous), wire_messages(following)
+        assert after[: len(before)] == before and len(after) > len(before)
+    texts = [item.content.text for item in completed.items if isinstance(item.content, TextContent)]
+    assert texts.count(limits_note(completed)) == 1
+
+
+async def test_turns_without_the_switch_get_no_limits_note(tmp_path: Path):
+    """交互使用（终端界面）不开启：时限由运行时间检查点负责，用户在场。"""
+    provider, _, _, completed = await run_tool_turn(tmp_path, 8, history_notes=True)
+    assert not any("fixed limits" in note for r in provider.requests for note in host_notes(r))
+    assert limits_note_item_id(completed.turn_id) not in {item.item_id for item in completed.items}
 
 
 class PhasedView:
@@ -477,6 +616,7 @@ def test_request_notes_are_not_shown_in_the_transcript():
         durable_cursor=2,
         items=(
             entry(uuid4(), "fix the bug"),
+            entry(limits_note_item_id(turn_id), HOST_NOTICE + "This run has fixed limits"),
             entry(catalog_note_item_id(turn_id, 0), HOST_NOTICE + "Callable tools from now on"),
             entry(
                 budget_note_item_id(turn_id, BudgetLevel.HALF), HOST_NOTICE + "Budget checkpoint"

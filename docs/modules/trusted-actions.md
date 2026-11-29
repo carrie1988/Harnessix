@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 60
+version: 61
 code_revision: f55a206d5609867665323e554cfe89f929495556
 owners:
   - core
@@ -1711,6 +1711,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 61 | ADR 0179增量 | 2026-11-28 | `workspace_patch_planning_rejection`对`delivery_path_denied`与`workspace_path_denied`按模型所发参数点名出错的`files[i]`及固定保护名称，定位不到时沿用码表里的通用说明；`builtin_success._validate_patch_summary`接受v3并要求`notes`逐字等于由计划参数算出的说明，有说明的计划不接受v1/v2 |
 | 60 | ADR 0177增量 | 2026-11-20 | 输出投影（`terminal_result`里的`_project_output`与`_inline_success`）本层10秒期限到了时按宿主卡顿稍等重做，最多三次；投影按审计终态重建同一份输出、存档发布返回已有收据，不重执行、不重对账 |
 | 59 | `6af5a4b1` 增量 | 2026-11-18 | 本机沙箱里非零退出且输出有明确拦截措辞时，模型反馈追加改用沙箱外命令的提示（`sandbox_denial`，ADR 0176，Beta Issue #44后续） |
 | 58 | `de63875c` 增量 | 2026-11-18 | 收尾时Route证明尚未开始的写调用记为未执行：没有Route记`action_not_started`，待审批由`system.cancel`以`turn_ended`（或取消、时限）拒绝，`ready`以`ready→failed`/`action_not_started`结束（`close_unstarted_route`、`unplanned_result`、`operation_router.end_unstarted_plan`，ADR 0175） |

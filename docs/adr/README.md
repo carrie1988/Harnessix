@@ -301,6 +301,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 - [ADR 0167：主动压缩的摘要请求沿用主请求的前缀](0167-proactive-summary-request-reuses-the-main-request-prefix.md)：原摘要请求与主请求没有公共前缀，NL2RepoBench回归里每次要把约10万Token重新计算，平均148秒才收到第一个字；主动压缩改为发送与下一次主请求相同的指令、工具目录与历史，末尾加一条宿主说明（不调用工具，历史中的指令只是数据），服务端前缀缓存可以复用；被动压缩与预算压力压缩不变；模型在摘要请求里调用工具时这次压缩跳过、本轮之后改用独立请求；压缩计划与账本不变。
 - [ADR 0168：长历史下每个模型步骤的宿主开销（O4a）](0168-host-overhead-per-model-step.md)：不去掉检查、不改变模型看到的内容：移植模型视图逐项复用（ADR 0155）与Turn等客户端时立即唤醒长轮询，声明只读的工具视图不再拿深拷贝，Owner回执轮询从1毫秒起加倍；列出继续下降所需、要负责人决定的做法（写入方预填解析缓存、合并提交、少读一次Thread等）及其测得的代价。第2版按负责人决定加入待命Owner（D6）：POSIX产品运行时为下一条命令提前启动Owner，每条命令的宿主开销约减半，Windows不变。
 - [ADR 0169：出站请求的扫描容量加倍与四分之三窗口压缩点（未采纳）](0169-request-scan-capacity-and-three-quarter-compaction-point.md)：提议把出站请求的保护扫描容量加倍、新增窗口四分之三处触发的压缩点，先A/B再定默认；NL2RepoBench 39题同批A/B得分不劣（+0.03，标准误0.044）但耗时只降0.2%，未达到“至少降5%”的条件，两项都不合入，默认仍是`half_window`；记录实验条件、数据与重新提议所需的证据。
+- [ADR 0182：摘要被输出上限截断后，下一步换成写短的请求再试一次](0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md)：主动压缩的摘要写满输出上限被拒后，此前等历史增长四分之一再发同一份请求，可能连续失败（NL2RepoBench jinja连续3次，每次约3分钟）；共用前缀的说明也从不提容量。改为第一次截断后下一步就重试，请求写明输出容量并要求写到一半以内，本Turn之后的摘要请求都如此；写明容量仍被截断才按原规则退避。每个主步骤之前仍至多一次摘要请求，被动压缩被截断仍结束本轮，错误码、账本与记账不变。
 - [ADR 0177：宿主卡顿让内部核对超时时，稍等重做，不让整轮失败](0177-internal-checks-retry-after-a-host-stall.md)：历史Artifact核对（5秒）与Action输出投影（10秒）平时只需几毫秒，整机卡顿时超时会结束整轮（NL2RepoBench O3 box整机内存耗尽、golden dev23 sklearn审批卡51秒）；两者只读或按审计终态幂等重建，超时后等1秒、2秒各重做一次，三次都超时才按原错误失败；时限、错误码与持久形状不变，其他错误与取消不重做。
 - [ADR 0170：Windows上模型提交的读写路径拒绝8.3短名称](0170-windows-short-names-are-denied-for-model-paths.md)：`ENV~1`、`GIT~1`等短名称会被系统解析到`.env`、`.git`，绕过按名称的敏感读取拒绝与写入保护（0.10.0b48真机复现）；Windows读取端口与Patch、事务规划拒绝含“~数字”的路径段，POSIX不变。
 - [ADR 0171：输出在工具调用中途用满上限时，告诉模型拆成更小的调用](0171-a-tool-call-cut-off-by-the-output-limit-asks-to-split-it.md)：回复写满输出上限时被截断的工具调用按非法参数拒绝（ADR 0109第5版），模型只得到“请重发正确转义的JSON”而原样重写、再次被截断（NL2RepoBench wsgidav一次约9.5分钟）；适配器在终态标出截断，运行时补发一条说明（原因是输出上限，应拆成更小的调用），不计入连续补发次数、不使Turn失败；非法参数的英文反馈补上同样的建议；不新增事件类型或拒绝原因。
@@ -321,3 +322,9 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 - [ADR 0113：沙箱内命令免审批与沙箱外命令](0113-sandboxed-command-approval-and-host-escalation.md)：策略v2把`host_sandboxed`命令标记为由宿主以系统身份自动批准（Agent内核要求写调用先有批准记录）；联网等越界操作走必须逐条批准的`host_command`；零配置下沙箱不可用时只提供逐条批准且标注未隔离的沙箱外命令。
 
 - [ADR 0129：文件工具的宽容与可改正的拒绝](0129-file-tool-leniency-and-correctable-rejections.md)：Patch提案阶段修复可唯一确定的写法，replace/delete缺SHA时补模型最近一次读到的摘要；拒绝说明改为英文并指出`files[i].edits[j]`与宿主核对到的事实；Grep单文件起点不应用`include`、无文件匹配时失败；界面按错误码保留原中文原因。第2版：编辑在逐字节匹配失败后忽略CRLF/LF差异再匹配，写入沿用被替换处的换行风格；被拒批次写明整批未写入。事务、SHA前置条件、审批绑定与公共Schema不变。
+
+- [ADR 0180：无人值守运行在开头告诉模型它的上限](0180-unattended-runs-tell-the-model-their-limits-at-the-start.md)：预算关口说明早已包含时间（ADR 0132），但NL2RepoBench里跑满2小时的19题收到最后一条说明后有17题仍做到被中止，而且Turn开头没有任何说明、云端Provider的无人值守运行收不到任何预算信息；`harnessix exec`的Turn在首个请求之前写明时限、调用上限与到上限即中止且没有最终答复，关口说明对所有Provider落为历史，最后一个关口写明后果；只提醒，自动收尾未获批准、不做。
+
+- [ADR 0179：补丁里无害的瑕疵不再让整批作废](0179-harmless-patch-defects-no-longer-reject-the-batch.md)：`old_text`与`new_text`相同的编辑改为跳过，成功结果新增v3、在`notes`里按下标点名；delete多带的`content`与`mode`在提案阶段去掉；受管Patch与整批原子不变。取代ADR 0129第2.3节对Workspace Patch的结论。
+
+- [ADR 0181：从头写新代码的默认做法，以及三种执行指令共用一条完成规则](0181-working-habits-for-writing-new-code-and-one-completion-rule.md)：工作习惯v3加一段按说明写新代码的做法（先搭结构、早写测试、首次运行自带短时限、交付前核对点名的接口、测试通过即结束）；ADR 0149的完成规则同步到通用与外部边界指令，本机指令正文不变。

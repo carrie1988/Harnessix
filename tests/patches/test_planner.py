@@ -89,6 +89,32 @@ def test_invalid_matches_fail_without_modification(tmp_path, source, edits, code
     assert error.value.code == code and path.read_bytes() == source.encode()
 
 
+@pytest.mark.parametrize(
+    "same",
+    # 文件里有这段文字、没有这段文字、出现多处、与真实编辑重叠：都不影响结果，也不让其余编辑作废。
+    ["keep", "absent", "x", "before k"],
+)
+def test_edits_that_change_nothing_are_skipped_without_locating_their_anchor(tmp_path, same):
+    before = b"before keep x x\n"
+    edits = (
+        ExactEdit(old_text=same, new_text=same),
+        ExactEdit(old_text="before", new_text="after"),
+        ExactEdit(old_text=same, new_text=same),
+    )
+    assert planner.apply_exact_edits(before, edits, ReadOperation()) == b"after keep x x\n"
+    # 其余编辑的拒绝仍用模型所发edits数组里的下标。
+    with pytest.raises(KernelError) as error:
+        planner.apply_exact_edits(
+            before, (edits[0], ExactEdit(old_text="missing", new_text="y")), ReadOperation()
+        )
+    assert error.value.code == "patch_context_not_found"
+    assert error.value.message.startswith("edits[1]: ")
+    # 全部编辑都不改变内容时照旧按无变化拒绝。
+    with pytest.raises(KernelError) as unchanged:
+        planner.apply_exact_edits(before, edits[::2], ReadOperation())
+    assert unchanged.value.code == "patch_no_change"
+
+
 @pytest.mark.parametrize("change", ["content", "mode", "inode", "root", "policy", "deleted"])
 def test_verify_rejects_source_or_workspace_drift(tmp_path, change):
     root = tmp_path / "repo"

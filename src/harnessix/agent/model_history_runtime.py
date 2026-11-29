@@ -74,6 +74,7 @@ _PLANNING_INFEASIBLE = frozenset(
 )
 # 主动压缩遇到以下失败时，不压缩的原请求仍在窗口内：本步保留原历史继续，
 # 历史再增长 1/4 前不再触发；超窗触发的被动压缩仍按原错误终止。
+# 例外：本Turn第一次摘要截断不退避，下一步换成写短的请求再试一次（ADR 0182）。
 _PROACTIVE_SKIPPABLE = _PLANNING_INFEASIBLE | {SUMMARY_TRUNCATED, SUMMARY_EMPTY, SUMMARY_TOOL_CALL}
 _BACKOFF_GROWTH_NUMERATOR, _BACKOFF_GROWTH_DENOMINATOR = SKIPPED_COMPACTION_GROWTH
 
@@ -100,6 +101,8 @@ class ModelHistoryHost(Protocol):
     _compaction_backoff: dict[UUID, int]
     # 共用前缀的摘要请求里模型调用过工具的Turn：本轮之后的压缩改用独立请求（ADR 0167）。
     _isolated_summary_turns: set[UUID]
+    # 有摘要被输出上限截断过的Turn：本轮之后的摘要请求写明容量并要求写短（ADR 0182）。
+    _concise_summary_turns: set[UUID]
     _fault: Callable[[str], None]
 
     def _model_tools_for_turn(self, turn: Turn) -> ModelToolSelection: ...
@@ -115,6 +118,7 @@ class ModelHistoryHost(Protocol):
         planned: PreparedCompaction | None = None,
         *,
         shared_prefix: bool = False,
+        concise: bool = False,
     ) -> Thread: ...
 
     async def _prepare_budget_context(
@@ -165,6 +169,47 @@ def _compaction_backed_off(
     if ceiling is not None and history > ceiling:
         return False
     return history * _BACKOFF_GROWTH_DENOMINATOR < failed_at * _BACKOFF_GROWTH_NUMERATOR
+
+
+def _proactive_compaction_paused(
+    host: ModelHistoryHost, thread: Thread, turn: Turn, prepared: PreparedModelHistory
+) -> bool:
+    """主动压缩本步暂不规划：按历史增长的退避仍然有效，或写短的重试要等到下一步（ADR 0182）。
+
+    每个主步骤之前至多一次摘要请求（require_summary_slot与Reducer都这样核对），摘要第一次被截断后
+    的重试因此不在同一步发出。那一次不记退避点，这里挡住同一步里因Session变化而重新准备时的再次规划。
+    """
+    return _compaction_backed_off(host, thread, turn.turn_id, prepared) or (
+        turn.turn_id in host._concise_summary_turns and summary_requested(turn)
+    )
+
+
+def _record_skipped_compaction(
+    host: ModelHistoryHost,
+    turn_id: UUID,
+    code: str,
+    prepared: PreparedModelHistory,
+    *,
+    capacity_stated: bool,
+) -> None:
+    """主动压缩被跳过后记下调度事实（只在内存里）：之后的摘要请求形态，以及何时再试。
+
+    - 摘要请求里调用了工具：本Turn之后改用独立请求（ADR 0167）。
+    - 摘要被输出上限截断：本Turn之后的摘要请求写明容量并要求写短（ADR 0182）。被截断的请求没写明容量
+      时（本Turn第一次截断的历史阈值压缩）不记退避点，下一步就再试；请求已经写明容量
+      （capacity_stated：预算压力压缩的指令，或已经写短的请求）时与其余情况一样退避。
+    - 其余情况：历史再增长四分之一前不再规划。
+    """
+    if code == SUMMARY_TOOL_CALL:
+        host._isolated_summary_turns.add(turn_id)
+    if code == SUMMARY_TRUNCATED:
+        first = turn_id not in host._concise_summary_turns
+        host._concise_summary_turns.add(turn_id)
+        if first and not capacity_stated:
+            # 更早的退避点已被这次规划越过；清掉它，下一步只按触发点判断。
+            host._compaction_backoff.pop(turn_id, None)
+            return
+    host._compaction_backoff[turn_id] = _history_utf8_bytes(prepared)
 
 
 async def _budget_plan(
@@ -381,8 +426,8 @@ async def prepare_and_commit_model_history(
         budget_context = None
         budget_selection = None
         planned = None
-        backed_off = not reactive_compaction_required and _compaction_backed_off(
-            host, thread, turn_id, prepared
+        backed_off = not reactive_compaction_required and _proactive_compaction_paused(
+            host, thread, turn, prepared
         )
         required = not backed_off and _requires_compaction(
             host, thread, prepared, reactive_compaction_required
@@ -407,15 +452,16 @@ async def prepare_and_commit_model_history(
                     planned,
                     shared_prefix=not reactive_compaction_required
                     and turn_id not in host._isolated_summary_turns,
+                    concise=turn_id in host._concise_summary_turns,
                 )
             except KernelError as error:
                 if reactive_compaction_required or error.code not in _PROACTIVE_SKIPPABLE:
                     raise
-                if error.code == SUMMARY_TOOL_CALL:
-                    host._isolated_summary_turns.add(turn_id)
                 # 规划失败不留记录；摘要截断或没有正文的记录已按失败关闭且用量已记账。
                 # 本步保留原历史继续，不重复规划同一步。
-                host._compaction_backoff[turn_id] = _history_utf8_bytes(prepared)
+                _record_skipped_compaction(
+                    host, turn_id, error.code, prepared, capacity_stated=planned is not None
+                )
                 thread = await host.store.get_thread(thread_id)
                 budget_context = budget_selection = None
             else:

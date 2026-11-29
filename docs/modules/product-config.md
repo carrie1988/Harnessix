@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 173
+version: 175
 code_revision: 1db45d3c93e42f25ad0ce6a22c675d170a2277b2
 owners:
   - core
@@ -20,6 +20,7 @@ related_adrs:
   - docs/adr/0134-default-working-habits-and-thin-eval-template.md
   - docs/adr/0135-command-ledger-step-notices.md
   - docs/adr/0168-host-overhead-per-model-step.md
+  - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
   - tests/product_config/test_closing_phase_budget.py
   - tests/product_config/test_optional_pre_edit_profile.py
@@ -127,6 +128,12 @@ related_tests:
   - tests/product_config/test_command_ledger.py
 supersedes: []
 ---
+
+## 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
+
+- [`server.run_product_stdio`](../../src/harnessix/product_config/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`AgentRuntime(limits_notice=True)`：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
+- 交互启动的Server（终端界面）不开启；是否有稳定前缀（`history_notes`）不影响这一项。配置与Schema不变。
+- 回归：`tests/product_config/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
 
 ## 当前增量：产品运行时的Supervisor保有待命Owner（ADR 0168第2版D6）
 
@@ -320,7 +327,7 @@ supersedes: []
 - **零配置**：
   - [`zero_config.py`](../../src/harnessix/product_config/zero_config.py) 在用户入口显式请求时（预检请求的 `zero_config_actions`，App Server 的 `--zero-config-actions`），按本机探测生成命令工具：沙箱可用时为 `exec_command.shell` 加 `host_command.host-shell`，不可用时只有后者，并在说明中写明原因；
   - `load_product_action_config(None, zero_config=True)` 才使用它；不传时仍是原内建配置。
-- **系统指令**：存在本机沙箱或沙箱外命令时，使用 `harnessix.native-execution-instructions/v5`（v4起要求工具调用之间的进度说明也使用用户的语言；提交时缺少Git作者身份就询问用户，不得沿用历史里其他人的身份；v5加入完成规则：只做被要求的事，用项目已有的检查验证一次，无法用现有工具验证的要求写进最终回答而不另造检查手段，做完立即给出最终回答，ADR 0149）；只有外部边界命令时使用 `harnessix.external-boundary-execution-instructions/v3`（ADR 0121第2版：命令直接在任务环境运行、改动保留，不断言网络，执行环境一段以外与通用指令逐字相同；v3按ADR 0134删除“临时文件只放/tmp”）；容器使用通用指令（`harnessix.generic-execution-instructions/v6`）。三者自2026-11-09起允许把同一文件最近一次成功`apply_patch_batch`结果中的`changes[].content_sha256`直接用作下一次修改的前置摘要，不必为取摘要重读（v1/v3只认完整read_file结果）。三者之后都附带同一份工作习惯片段`harnessix.working-habits/v2`（ADR 0134）。
+- **系统指令**：存在本机沙箱或沙箱外命令时，使用 `harnessix.native-execution-instructions/v5`（v4起要求工具调用之间的进度说明也使用用户的语言；提交时缺少Git作者身份就询问用户，不得沿用历史里其他人的身份；v5加入完成规则：只做被要求的事，用项目已有的检查验证一次，无法用现有工具验证的要求写进最终回答而不另造检查手段，做完立即给出最终回答，ADR 0149）；只有外部边界命令时使用 `harnessix.external-boundary-execution-instructions/v3`（ADR 0121第2版：命令直接在任务环境运行、改动保留，不断言网络，执行环境一段以外与通用指令逐字相同；v3按ADR 0134删除“临时文件只放/tmp”）；容器使用通用指令（`harnessix.generic-execution-instructions/v6`）。三者自2026-11-09起允许把同一文件最近一次成功`apply_patch_batch`结果中的`changes[].content_sha256`直接用作下一次修改的前置摘要，不必为取摘要重读（v1/v3只认完整read_file结果）。三者之后都附带同一份工作习惯片段（ADR 0134；自2026-11-28为`harnessix.working-habits/v3`，同日通用指令升为v7、外部边界指令升为v4并加入与本机指令相同的完成规则，ADR 0181）。
 - **诊断**：Doctor 为沙箱原因码给出修复动作标识，例如 `install_bubblewrap`、`enable_unprivileged_user_namespaces`、`run_outside_sandboxed_parent`。
   - 零配置时 [`preflight_actions.py`](../../src/harnessix/product_config/preflight_actions.py) 用一次探测同时生成命令工具和建议性检查 `product_native_sandbox`（可用：`native_sandbox_<后端>`；不可用：原因码与修复标识），不影响能否启动；`run_product_preflight(sandbox_probe=...)` 可注入探测。可读说明在 `product_ui` 渲染时查表，报告合同不变。
 - 进度见[原生进程沙箱变更设计](../changes/native-process-sandbox.md)。
@@ -2444,6 +2451,8 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 175 | ADR 0181增量与两处拒绝说明 | 2026-11-28 | 工作习惯升为`harnessix.working-habits/v3`（加一段“按说明从头写新代码”的做法，片段移到[`working_habits.py`](../../src/harnessix/product_config/working_habits.py)）；通用指令v7、外部边界指令v4与本机指令v5以同一段完成规则结尾（`_COMPLETION_AND_DELIVERY`，本机正文逐字节不变）；命令超过16384字节的拒绝改为固定措辞的`harnessix_command_too_long`（实际字节数、上限与改法），空白或含NUL为`harnessix_command_invalid`，`decode_run_command`/`decode_host_command`原样抛出校验错误交给参数反馈；`agent-server --unattended`的注释写明评测协议运行器也传入 |
+| 174 | ADR 0180增量 | 2026-11-28 | 无人值守启动的Server以`limits_notice=True`构造Runtime：Turn开头告知时限与调用上限，预算关口说明对所有Provider落为历史；交互启动不变，配置与Schema不变 |
 | 173 | ADR 0168第2版D6增量 | 2026-11-18 | `action_runtime._process_supervisor`在POSIX上以`standby_owner=True`构造产品运行时的Supervisor，命令的Owner提前启动；Windows与直接构造的Supervisor不变，配置与Schema不变 |
 | 172 | ADR 0168增量 | 2026-11-16 | `wrap_up.WrapUpToolView.reads_turn_in_place`：没有内层视图时为`True`，Runtime不再为它深拷贝整个Turn；选择结果不变 |
 | 171 | `e2d758ef` 增量 | 2026-11-18 | Seatbelt沙箱的可写目录加入macOS用户临时目录（`_seatbelt_user_temp`，ADR 0111第2版，Beta Issue #44） |

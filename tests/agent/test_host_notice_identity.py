@@ -13,6 +13,7 @@ from uuid import uuid4
 from harnessix.agent.completion_guard import host_notice_events
 from harnessix.agent.host_notice_identity import is_host_notice
 from harnessix.agent.models import AgentEvent, ItemFinished, ItemStatus, TextContent
+from harnessix.agent.request_notes import limits_note_item_id
 from harnessix.agent.step_notices import step_notice_item_id
 from harnessix.agent.truncation_recovery import recovery_notice_item_id
 from harnessix.protocol.projection import project_event
@@ -72,3 +73,11 @@ def test_public_user_messages_say_where_they_came_from() -> None:
         content=TextContent(kind="assistant_message", text="好"),
     )
     assert _public(turn_id, reply).origin is None
+
+
+def test_the_limits_note_of_an_unattended_run_is_exported_as_a_harnessix_notice() -> None:
+    """ADR 0180：`exec --events-file`与导出里，Turn开头的上限说明不算操作者的输入。"""
+    turn_id = uuid4()
+    text = "[Harnessix host notice] This run has fixed limits"
+    for draft in host_notice_events(turn_id, limits_note_item_id(turn_id), text):
+        assert _public(turn_id, draft.payload).origin == "harnessix"

@@ -52,7 +52,11 @@ from harnessix.product_config.process_profile import probe_product_process_profi
 from harnessix.product_config.server import run_product_stdio
 from harnessix.product_config.session_key import open_product_session_binding
 from harnessix.product_config.store import SQLiteProductConfigStore
-from harnessix.protocol.contracts import ApprovalRespondParams, PublicApprovalDecision
+from harnessix.protocol.contracts import (
+    ApprovalRespondParams,
+    PublicApprovalDecision,
+    PublicBudget,
+)
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -1113,7 +1117,11 @@ async def test_product_server_compacts_declared_windows_at_the_configured_point(
 
 
 async def _served_runtime_options(
-    tmp_path: Path, config: ProductConfigV2, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    config: ProductConfigV2,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    unattended: bool = False,
 ) -> dict[str, object]:
     """启动产品Server并截获AgentRuntime的装配参数；协议循环不运行。"""
     from harnessix.product_config import server
@@ -1142,8 +1150,117 @@ async def _served_runtime_options(
         state_directory=tmp_path / "state",
         input_stream=io.BytesIO(),
         output_stream=io.BytesIO(),
+        unattended=unattended,
     )
     return captured
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+async def test_only_unattended_product_servers_tell_the_model_its_limits(
+    tmp_path: Path,
+    config: ProductConfigV2,
+    monkeypatch: pytest.MonkeyPatch,
+    unattended: bool,
+) -> None:
+    """`harnessix exec`到时限直接中止、没有最终答复：只有它在Turn开头告知上限（ADR 0180）。
+
+    终端界面的时限由运行时间检查点负责、用户在场，不告知；是否有稳定前缀不影响这一项。
+    """
+    options = await _served_runtime_options(tmp_path, config, monkeypatch, unattended=unattended)
+    assert options["limits_notice"] is unattended
+    assert options["history_notes"] is False
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+async def test_an_unattended_turn_starts_with_the_limits_the_client_set(
+    tmp_path: Path,
+    config: ProductConfigV2,
+    monkeypatch: pytest.MonkeyPatch,
+    unattended: bool,
+) -> None:
+    """真实产品Server：`harnessix exec`传入的时限与调用上限在首个模型请求之前告知模型（ADR 0180）。
+
+    说明在公开事件里是Harnessix发出的用户消息，不算操作者输入；交互的Server（终端界面）不写。
+    """
+    _credentials(monkeypatch)
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    path = write_config(tmp_path / "config.json", config)
+
+    class Bundle(ScriptedProvider):
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    # 没有改动就作答时，完成守卫可能再问一次：多备一步，两种模式都能正常结束。
+    bundle = Bundle([answer("完成"), answer("没有需要修改的内容，已完成")])
+    public_user_messages: list[tuple[str | None, str]] = []
+
+    async def build(*_args: object, **_kwargs: object) -> Bundle:
+        return bundle
+
+    async def drive(server: AgentProtocolServer, _input: object, _output: object) -> None:
+        client = AgentClient(InProcessAgentTransport(server))
+        await client.initialize()
+        thread = await client.create_thread(str(workspace), request_id="create-limits")
+        budget = PublicBudget(
+            max_steps=300,
+            max_tokens=6_000_000,
+            timeout_seconds=7200.0,
+            max_output_chars=65_536,
+            max_tool_calls_per_step=32,
+        )
+        await client.start_turn(
+            thread.thread_id, "实现需求", request_id="start-limits", budget=budget
+        )
+        for _ in range(200):
+            current = await client.get_thread(thread.thread_id)
+            if current.latest_turn is not None and current.latest_turn.status == "completed":
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("Turn未完成")
+        replayed = await client.replay_events(thread.thread_id, limit=256)
+        for event in replayed.events:
+            content = getattr(getattr(event.data, "item", None), "content", None)
+            if getattr(content, "kind", None) == "user_message":
+                public_user_messages.append((content.origin, content.text))
+        await client.close()
+
+    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    await run_product_stdio(
+        config_path=path,
+        profile_id=None,
+        workspace=workspace,
+        state_directory=tmp_path / "state",
+        input_stream=io.BytesIO(),
+        output_stream=io.BytesIO(),
+        unattended=unattended,
+    )
+
+    requests = bundle.requests
+    texts = [
+        item.content.text
+        for item in requests[0].history
+        if getattr(item.content, "kind", None) == "user_message"
+    ]
+    notice = (
+        "[Harnessix host notice] This run has fixed limits: about 120 minutes "
+        "and 300 model calls (a token budget also applies). When a limit is reached the run is "
+        "cut off at once and ends as failed, without a final answer. Have your work in place and "
+        "give your final answer before then. Later notices will tell you how much is left."
+    )
+    # 首个请求：操作者的任务之后紧跟上限说明（无人值守）；交互的Server只有任务本身。
+    assert texts == (["实现需求", notice] if unattended else ["实现需求"])
+    # 之后的请求里说明仍只有这一条；公开事件里它是Harnessix发出的，不是操作者输入。
+    later = [item.content.text for item in requests[-1].history if hasattr(item.content, "text")]
+    assert later.count(notice) == (1 if unattended else 0)
+    assert ("user", "实现需求") in public_user_messages
+    assert (("harnessix", notice) in public_user_messages) is unattended
+    assert ("user", notice) not in public_user_messages
 
 
 @pytest.mark.parametrize("stable_prefix", [False, True])
@@ -1257,9 +1374,9 @@ async def test_product_server_gives_external_boundary_commands_their_own_instruc
         for item in json.loads(prepared.instructions or "")["fragments"]
         if item["kind"] == "runtime_instruction"
     }
-    external_source = "harnessix.external-boundary-execution-instructions/v3"
+    external_source = "harnessix.external-boundary-execution-instructions/v4"
     if asserted:
-        assert external_source in sources and "harnessix.working-habits/v2" in sources
+        assert external_source in sources and "harnessix.working-habits/v3" in sources
         assert not any(
             "generic-execution" in item or "native-execution" in item for item in sources
         )

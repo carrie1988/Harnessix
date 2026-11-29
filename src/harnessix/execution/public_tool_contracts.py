@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
@@ -89,6 +90,65 @@ class PublicWorkspacePatchOutputV2(PublicWorkspacePatchOutput):
         if not valid:
             raise ValueError("公开Patch Diff预览与完整Diff摘要不一致")
         return self
+
+
+MAX_WORKSPACE_PATCH_NOTES = 4
+# 说明里逐个点名的位置上限；其余只给个数。
+_MAX_LISTED_UNCHANGED_EDITS = 6
+WorkspacePatchNote = Annotated[str, Field(min_length=1, max_length=600)]
+
+
+class PublicWorkspacePatchOutputV3(PublicWorkspacePatchOutputV2):
+    """v2之外带notes：补丁已经写入，另有模型需要知道的事实（ADR 0179）。
+
+    只在确有说明时使用，没有说明的结果仍是v2、字节不变。说明由规范化参数唯一确定
+    （workspace_patch_notes），公开边界按同一函数核对，不接受任意正文。
+    """
+
+    spec_version: Literal["harnessix.workspace-patch-output/v3"]  # type: ignore[assignment]
+    notes: tuple[WorkspacePatchNote, ...] = Field(
+        min_length=1, max_length=MAX_WORKSPACE_PATCH_NOTES
+    )
+
+
+def _edit_lists(files: JsonValue) -> list[tuple[int, list[JsonValue]]]:
+    """各文件项的edits数组及其在files中的下标；形状不符的项跳过。"""
+    if not isinstance(files, list):
+        return []
+    found: list[tuple[int, list[JsonValue]]] = []
+    for index, entry in enumerate(files):
+        edits = entry.get("edits") if isinstance(entry, dict) else None
+        if isinstance(edits, list):
+            found.append((index, edits))
+    return found
+
+
+def workspace_patch_notes(arguments: Mapping[str, JsonValue]) -> tuple[str, ...]:
+    """补丁成功结果附带的说明；没有需要说明的事实时为空。
+
+    目前只有一种：old_text与new_text相同的编辑不改变任何内容，规划时跳过。静默跳过会让模型以为
+    改动已经生效（ADR 0129第2.3节的证据），所以按模型调用里的下标点名，并给出本想修改时的做法。
+    只引用下标，不回显路径或文本。
+    """
+    unchanged = [
+        f"files[{file_index}].edits[{edit_index}]"
+        for file_index, edits in _edit_lists(arguments.get("files"))
+        for edit_index, edit in enumerate(edits)
+        if isinstance(edit, dict)
+        and isinstance(edit.get("old_text"), str)
+        and edit.get("old_text") == edit.get("new_text")
+    ]
+    if not unchanged:
+        return ()
+    listed = ", ".join(unchanged[:_MAX_LISTED_UNCHANGED_EDITS])
+    more = len(unchanged) - _MAX_LISTED_UNCHANGED_EDITS
+    where = f"{listed} and {more} more" if more > 0 else listed
+    return (
+        f"{where} changed nothing and "
+        f"{'was' if len(unchanged) == 1 else 'were'} skipped: old_text and new_text are "
+        "identical. The rest of the patch was applied. If you meant to change that text, send "
+        "the edit again with the intended new_text.",
+    )
 
 
 # Git Push正式观察收据；自身Hash不替代公开边界的批准意图比对。

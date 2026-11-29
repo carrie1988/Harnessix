@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 41
+version: 42
 code_revision: f55a206d5609867665323e554cfe89f929495556
 owners:
   - core
@@ -900,6 +900,7 @@ Provider协议、Usage和Cost事实属于本文；Agent Loop消费规则见[Agen
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 42 | ADR 0179增量 | 2026-11-28 | 补丁成功结果的文本渲染认得v3：`notes`逐条以`note: `开头，排在文件摘要之后、Diff之前；形状不符时照旧退回JSON |
 | 41 | `d82e71cc` 增量 | 2026-11-18 | 文本渲染按`artifact_omitted`的原因说明完整正文未保存，新增`protection_limit`（ADR 0174） |
 | 40 | ADR 0171增量 | 2026-11-18 | `ResponseCompleted.tool_call_truncated`标出输出上限截断的工具调用（`_chat_stream.finish`） |
 | 39 | `39e1e1bf` 增量 | 2026-11-15 | 正文开始与正文增量也算可作废事件，正文写到一半断开的请求照常有界重试（ADR 0144第5版） |

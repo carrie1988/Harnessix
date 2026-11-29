@@ -411,6 +411,10 @@ async def _run(arguments: argparse.Namespace, instruction: str) -> dict:
 def server_command(arguments: argparse.Namespace) -> list[str]:
     """App Server命令行。
 
+    与`harnessix exec`一样以无人值守方式启动（--unattended）：评测试次没有人接话，模型应当得到
+    无人值守运行的全部产品行为，包括Turn开头的上限说明（ADR 0180）。此前只在配置里开启完成守卫，
+    其余无人值守行为与`harnessix exec`不一致。
+
     --git-read-tools时与harnessix code、harnessix exec用同一探测：工作区在Git仓库内且git可运行
     才绑定Git只读能力（git_status等工具与会话基线）；探测不到按未配置启动，不让试次失败。
     """
@@ -419,6 +423,7 @@ def server_command(arguments: argparse.Namespace) -> list[str]:
         "-m",
         "harnessix",
         "agent-server",
+        "--unattended",
         "--config",
         arguments.server_config,
         "--workspace",

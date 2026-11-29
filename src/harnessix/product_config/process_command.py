@@ -6,11 +6,19 @@ import json
 from typing import Annotated
 
 from pydantic import BeforeValidator, ConfigDict, Field, JsonValue, ValidationError, field_validator
+from pydantic_core import PydanticCustomError
 
 from harnessix.domain.models import ContractModel
 
 PRODUCT_COMMAND_VERSION = "harnessix.product-command/v2"
 MAX_COMMAND_BYTES = 16_384
+# 固定措辞的harnessix_错误可原样反馈给模型（参数反馈白名单）：只含长度，不含命令正文。
+# 超长命令几乎都是把整份文件内容写进了命令；不说明原因时模型只会再发一条同样超长的命令。
+_COMMAND_TOO_LONG = (
+    "cmd is {size} UTF-8 bytes; the limit is {limit}. Do not embed file contents in a command: "
+    "create or edit files with apply_patch_batch and then run them with a short command, or "
+    "split the work into several shorter commands"
+)
 
 
 def _explicit_profile(value: object) -> object:
@@ -36,6 +44,23 @@ class RunCommandInput(ContractModel):
     profile: OptionalProfileId = None
     cmd: str = Field(min_length=1, max_length=MAX_COMMAND_BYTES)
 
+    @field_validator("cmd", mode="before")
+    @classmethod
+    def command_within_limit(cls, value: object) -> object:
+        """先于字符数上限判断UTF-8字节数：超长时给出实际长度、上限与改法，其余校验照旧。"""
+        if type(value) is str:
+            try:
+                size = len(value.encode("utf-8"))
+            except UnicodeError:
+                return value
+            if size > MAX_COMMAND_BYTES:
+                raise PydanticCustomError(
+                    "harnessix_command_too_long",
+                    _COMMAND_TOO_LONG,
+                    {"size": size, "limit": MAX_COMMAND_BYTES},
+                )
+        return value
+
     @field_validator("cmd")
     @classmethod
     def bounded_command(cls, value: str) -> str:
@@ -44,7 +69,12 @@ class RunCommandInput(ContractModel):
         except UnicodeError:
             raise ValueError("Command编码必须是有效UTF-8") from None
         if not value.strip() or "\x00" in value or size > MAX_COMMAND_BYTES:
-            raise ValueError("Command必须非空白、不含NUL且最多16384 UTF-8字节")
+            raise PydanticCustomError(
+                "harnessix_command_invalid",
+                "cmd must be a non-blank shell command without NUL characters, at most "
+                "{limit} UTF-8 bytes",
+                {"limit": MAX_COMMAND_BYTES},
+            )
         return value
 
 
@@ -83,7 +113,10 @@ def decode_run_command(
         checked = RunCommandInput.model_validate_json(
             json.dumps(arguments, ensure_ascii=False, allow_nan=False)
         )
-    except (ValidationError, ValueError, TypeError):
+    except ValidationError:
+        # 原样交给参数反馈：它只按白名单公开字段位置与固定措辞，不回显参数值。
+        raise
+    except (ValueError, TypeError):
         raise ValueError("Command Profile参数无效") from None
     if checked.profile not in (None, profile_id):
         raise ValueError("Command Profile不匹配")
@@ -130,7 +163,9 @@ def decode_host_command(profile_id: str, arguments: dict[str, JsonValue]) -> Hos
         checked = HostCommandInput.model_validate_json(
             json.dumps(arguments, ensure_ascii=False, allow_nan=False)
         )
-    except (ValidationError, ValueError, TypeError):
+    except ValidationError:
+        raise
+    except (ValueError, TypeError):
         raise ValueError("沙箱外命令参数无效") from None
     if checked.profile not in (None, profile_id):
         raise ValueError("Command Profile不匹配")

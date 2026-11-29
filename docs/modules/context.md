@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 24
+version: 25
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -14,6 +14,7 @@ related_adrs:
   - docs/adr/0058-compaction-windows-and-accounted-summary-attempts.md
   - docs/adr/0059-compaction-attempt-ledger-and-purpose-costs.md
   - docs/adr/0155-model-view-item-reuse.md
+  - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
 related_tests:
   - tests/product_config/test_optional_pre_edit_profile.py
   - tests/tools/test_grep_snapshot_runtime.py
@@ -65,6 +66,8 @@ supersedes: []
 摘要请求先核验尝试与用量，再按结束方式分类：用满输出上限的（有没有正文都算）以`provider_summary_truncated`结束压缩记录；
 正常结束却没有正文的（思考模型只推理、不作答）以新的独立代码`provider_summary_empty`结束。两者都是用量已对账、窗口未激活，
 主动压缩时本步保留原历史继续，历史再增长1/4前不再规划；Context Overflow触发的被动压缩仍按原错误终止。
+例外（[ADR-0182](../adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md)）：一个Turn里第一次用满输出上限时不退避，下一个主步骤之前改用写明输出容量、要求写短的请求再试一次，此后该Turn的摘要请求都写短；
+写短的请求再被截断才按上述规则退避。
 此前没有正文的摘要一律落到`invalid_provider_output`，整个Turn失败。回归见
 [`test_pressure_compaction_loop.py`](../../tests/agent/test_pressure_compaction_loop.py)。文档版本15～18由round-2与Beta反馈分支使用。
 
@@ -137,7 +140,7 @@ Provider生命周期，仍经过取消、deadline、凭据出站保护及完整�
 不是实际Token或账单节省保证。不再固定将摘要预留压到1024；实际输出容量进入摘要指令和SDK请求。
 截断响应先核验尝试与用量，再拒绝窗口激活；不接受半截摘要、不重试，不改变原Turn上限。
 截断以独立代码`provider_summary_truncated`结束压缩记录（[ADR-0109](../adr/0109-recoverable-truncation-and-read-guidance.md)）：
-规划阶段判定无法压缩（保留部分超预算、无进展、来源超限）时不写压缩记录。固定项与近期完整组超过目标时，Runtime的压缩规划允许把目标放宽到恰好容纳它们（不回填更早的组），至多到目标与触发点的中点（`plan_compaction`的`relaxed_target_limit`，ADR-0132第3版）；放宽后的目标写入Plan，重放与重开按Plan自带的策略校验。主动压缩（历史阈值或预算压力触发）遇到摘要截断、摘要超出字节预留或上述规划失败时，本步保留原历史继续，并在该Turn历史UTF-8字节再增长1/4前不再规划压缩，
+规划阶段判定无法压缩（保留部分超预算、无进展、来源超限）时不写压缩记录。固定项与近期完整组超过目标时，Runtime的压缩规划允许把目标放宽到恰好容纳它们（不回填更早的组），至多到目标与触发点的中点（`plan_compaction`的`relaxed_target_limit`，ADR-0132第3版）；放宽后的目标写入Plan，重放与重开按Plan自带的策略校验。主动压缩（历史阈值或预算压力触发）遇到摘要截断、摘要超出字节预留或上述规划失败时，本步保留原历史继续，并在该Turn历史UTF-8字节再增长1/4前不再规划压缩（历史阈值压缩第一次被截断时例外：下一步换成写短的请求再试一次，见ADR-0182），
 避免同一步重复规划；这个退避在后来的压缩成功后作废，校准后历史越过触发点的上限时也不再生效（ADR-0132第3版）；Context Overflow触发的被动压缩仍按原错误终止。正常结束却没有正文的摘要以`provider_summary_empty`结束，同样跳过（ADR-0109 v6修订，见上文“没有正文的摘要”）；摘要请求以`provider_invalid_provider_output`结束时仍按原错误终止。产品摘要输出上限为`min(max_output_tokens, 2048)`：上限过高时中文摘要会在中途超出12288字节预留，此时用量不完整、不能继续，见ADR-0109 v2修订。
 
 预付Context和实际Context使用相同的阶段工具目录及规范JSON编码，不把不可见注册项计入本步骤。
@@ -651,6 +654,7 @@ Context只在Session已持久引用且Artifact Store重新验证Thread、Workspa
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 25 | ADR 0182增量 | 2026-11-28 | 主动压缩的摘要第一次被输出上限截断后不退避，下一步改用写明输出容量的请求重试；写短的请求再被截断才按历史增长退避（实现见[Agent模块](agent.md)） |
 | 24 | ADR 0155增量 | 2026-11-16 | 模型视图按内容指纹复用逐Item的核对与序列化；只用来比对的视图不拷贝（`detached=False`）；请求字节、事件、摘要与校验结论不变（自`feat/r2-ctxprep`移植，原分支上为第18版） |
 | 23 | `3e2f83d8` 增量 | 2026-11-15 | 工具结果视图按整仓库Glob输出（`WholeRepositoryGlobOutput`，统计可超过10,000个条目）识别`paths`预览，存档引用照旧只省略`paths`（ADR 0165，Beta Issue #35） |
 | 22 | `882b96ea` 增量 | 2026-11-14 | 固定项与近期完整组超过目标时目标有限放宽（至多到目标与触发点的中点）；被跳过的主动压缩的退避在压缩成功后作废，且不越过触发点的上限（#33，ADR 0132第3版） |

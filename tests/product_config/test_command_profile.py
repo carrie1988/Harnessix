@@ -43,6 +43,7 @@ from harnessix.product_config.process_action import (
     process_profile_descriptor,
     product_process_binding,
 )
+from harnessix.product_config.process_command import decode_host_command
 from harnessix.product_config.process_profile import (
     ProductProcessProfileProbeResult,
     VerifiedProductProcessProfile,
@@ -306,6 +307,66 @@ def test_command_decoder_preserves_exact_text_and_utf8_boundary(cmd: str) -> Non
 def test_command_decoder_rejects_invalid_or_unfrozen_input(arguments: Any) -> None:
     with pytest.raises(ValueError):
         decode_run_command("workspace-command", arguments)
+
+
+@pytest.mark.parametrize(("cmd", "size"), [("x" * 16385, 16385), ("中" * 5462, 16386)])
+def test_over_long_command_rejection_states_its_size_the_limit_and_the_fix(
+    cmd: str, size: int
+) -> None:
+    """超长命令的拒绝写明实际字节数、上限与改法（NL2RepoBench 2026-11-17：同一原因连拒10次）。"""
+    for decode, arguments in (
+        (decode_run_command, {"cmd": cmd}),
+        (decode_host_command, {"cmd": cmd, "reason": "needs the network"}),
+    ):
+        with pytest.raises(ValidationError) as rejected:
+            decode("workspace-command", arguments)
+        (error,) = rejected.value.errors(
+            include_url=False, include_input=False, include_context=False
+        )
+        assert error["type"] == "harnessix_command_too_long" and error["loc"] == ("cmd",)
+        assert error["msg"].startswith(f"cmd is {size} UTF-8 bytes; the limit is 16384.")
+        # 参数反馈逐条最多公开320个字符：改法必须完整落在其中。
+        assert error["msg"].endswith("several shorter commands") and len(error["msg"]) <= 320
+        assert "apply_patch_batch" in error["msg"]
+
+
+@pytest.mark.parametrize("cmd", [" \t\n", "echo\x00unsafe"])
+def test_blank_or_nul_command_rejection_names_the_rule(cmd: str) -> None:
+    with pytest.raises(ValidationError) as rejected:
+        decode_run_command("workspace-command", {"cmd": cmd})
+    (error,) = rejected.value.errors(include_url=False, include_input=False, include_context=False)
+    assert error["type"] == "harnessix_command_invalid" and error["loc"] == ("cmd",)
+    assert error["msg"] == (
+        "cmd must be a non-blank shell command without NUL characters, at most 16384 UTF-8 bytes"
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="命令Profile使用POSIX Process Owner夹具")
+async def test_over_long_command_feedback_reaches_the_model_without_the_command_text(
+    tmp_path: Path,
+) -> None:
+    """规划边界把超长原因交给模型：此前只有字段清单，模型看不出问题在长度。"""
+    async with _command_case(tmp_path, "echo ok") as case:
+        planned = case.router.status(case.approval.plan_id).plan.invocation
+        script = "cat > big.py <<'EOF'\n" + "print('private-marker')\n" * 2000 + "EOF\n"
+        oversized = planned.model_copy(
+            update={
+                "invocation_id": uuid4(),
+                "idempotency_key": "oversized",
+                "arguments": {"cmd": script},
+            }
+        )
+        with pytest.raises(KernelError) as rejected:
+            case.router.plan(oversized, case.context())
+        assert rejected.value.code == "tool_invalid_arguments"
+        size = len(script.encode())
+        assert (
+            f"Problems: cmd: cmd is {size} UTF-8 bytes; the limit is 16384. Do not embed file "
+            "contents in a command" in rejected.value.message
+        )
+        assert "allowed fields: cmd, profile" in rejected.value.message
+        assert "private-marker" not in rejected.value.message
+        assert case.runtime.run_calls == 0
 
 
 def test_fixed_profile_decoder_still_rejects_dynamic_command() -> None:

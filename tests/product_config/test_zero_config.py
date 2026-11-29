@@ -99,7 +99,7 @@ async def _runtime_instruction(tmp_path: Path, **options: bool) -> dict[str, str
 async def test_native_instructions_are_separate_from_generic_ones(tmp_path: Path) -> None:
     generic = await _runtime_instruction(tmp_path, generic_execution=True)
     native = await _runtime_instruction(tmp_path, generic_execution=True, native_execution=True)
-    assert generic["source"] == "harnessix.generic-execution-instructions/v6"
+    assert generic["source"] == "harnessix.generic-execution-instructions/v7"
     assert native["source"] == "harnessix.native-execution-instructions/v5"
     assert "Inside execution containers" in generic["content"]
     assert "host_command.<profile>" in native["content"]
@@ -110,7 +110,8 @@ async def test_native_instructions_are_separate_from_generic_ones(tmp_path: Path
 
 async def test_local_mode_instructions_say_when_the_work_is_done(tmp_path: Path) -> None:
     """真实试用里网页早已做完，模型却又做了三轮验证并给页面加自检功能：指令此前只推着它验证，
-    没有一句说明什么算做完。完成规则只写进本机模式的指令，评测用的几套指令保持原样。"""
+    没有一句说明什么算做完。完成规则最初只写进本机模式的指令（ADR 0149）；自ADR 0181起
+    通用与外部边界指令带同一段，本机指令的正文逐字节不变。"""
     native = await _runtime_instruction(tmp_path, generic_execution=True, native_execution=True)
     rule = " ".join(native["content"].split())
     assert "Do what the request asks and stop there" in rule
@@ -120,9 +121,16 @@ async def test_local_mode_instructions_say_when_the_work_is_done(tmp_path: Path)
     # 原有的验证要求仍在：完成规则约束的是范围和次数，不是放弃验证。
     assert "Never weaken tests to obtain a pass" in rule
     assert "Report observed checks and any remaining environment or verification gaps" in rule
-    for options in ({"generic_execution": True}, {}):
-        other = await _runtime_instruction(tmp_path, **options)
-        assert "stop there" not in other["content"]
+    assert native["source"] == "harnessix.native-execution-instructions/v5"
+    for options in (
+        {"generic_execution": True},
+        {"generic_execution": True, "external_boundary_execution": True},
+    ):
+        shared = " ".join((await _runtime_instruction(tmp_path, **options))["content"].split())
+        assert rule[rule.index("Do what the request asks") :] in shared
+    # 固定阶段工作流没有命令工具，完成与否由宿主按阶段安排，不带这一段。
+    fixed = await _runtime_instruction(tmp_path)
+    assert "stop there" not in fixed["content"]
 
 
 def test_user_entry_requests_zero_config_explicitly_without_touching_environment(

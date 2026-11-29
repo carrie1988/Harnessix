@@ -14,7 +14,12 @@ from uuid import UUID
 
 from harnessix.agent.cancelled_turn_notice import cancelled_turn_notice_item_id
 from harnessix.agent.completion_guard import completion_notice_item_id
-from harnessix.agent.request_notes import BudgetLevel, budget_note_item_id, catalog_note_item_id
+from harnessix.agent.request_notes import (
+    BudgetLevel,
+    budget_note_item_id,
+    catalog_note_item_id,
+    limits_note_item_id,
+)
 from harnessix.agent.session_baseline import baseline_loss_item_id, session_baseline_item_id
 from harnessix.agent.step_notices import step_notice_item_id
 from harnessix.agent.truncation_recovery import (
@@ -35,6 +40,7 @@ _PER_TURN: tuple[Callable[[UUID], UUID], ...] = (
     session_baseline_item_id,
     baseline_loss_item_id,
     cancelled_turn_notice_item_id,
+    limits_note_item_id,
 )
 
 

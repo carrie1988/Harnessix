@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 3
+version: 4
 code_revision: pending
 owners: [core]
 modules: [agent, models, context, product_config, product_ui, evals]
@@ -10,6 +10,7 @@ related_adrs:
   - docs/adr/0120-system-neutral-evaluation-platform.md
   - docs/adr/0124-completion-guard-for-unattended-turns.md
   - docs/adr/0126-incremental-session-history-verification.md
+  - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
   - tests/agent/test_request_notes.py
   - tests/agent/test_compaction_calibration.py
@@ -278,3 +279,14 @@ Anthropic都不再逐请求附加说明；`explicit_tail`的第二个缓存标�
 目标；去掉任一修复该测试失败）、`tests/context/test_compaction.py`（放宽到恰好容纳近期组、不回填、可重放、
 超过上限仍失败）、`tests/agent/test_compaction_calibration.py`（#33第26步的数值：上限62813字节，上限以下退避、
 以上重试；中点在目标与触发点之间）。
+
+## 9. 第4版修订（2026-11-28）：无人值守运行在开头告知上限
+
+见[ADR 0180](0180-unattended-runs-tell-the-model-their-limits-at-the-start.md)。对本ADR的影响：
+
+- **第3节“Turn开始时就告知预算总量”**对无人值守运行改为采用（负责人2026-11-28批准“无人值守模式增加时间提醒”）：
+  `AgentRuntime(limits_notice=True)`在Turn的首个请求之前写一条上限说明。交互使用不变。没有做对照实验，效果由正式评测度量。
+- **第3节“所有Provider都开启持久说明”**仍不采用。但开启`limits_notice`的运行里，预算关口说明对所有Provider落为历史
+  （目录说明照旧逐请求附加），第1.1节记录的“产品路径上模型收不到预算说明”在无人值守运行里不再成立。
+- **第2.1节最后一个关口的建议**第一句改为写明后果：预算用完即中止、按失败结束、没有最终答复。阈值与身份不变。
+- 依据：2026-11-28 NL2RepoBench逐题分析，跑满2小时的19题都收到了最后一条关口说明，17题仍继续做到被中止。

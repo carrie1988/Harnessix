@@ -85,6 +85,8 @@ class _ProductRuntimeStartup:
     secrets: SecretProvider
     root_owner: ProductStateOwner
     completion_guard: bool = False
+    # 无人值守运行：Turn开头告知模型时限与调用上限，预算关口说明落为历史（ADR 0180）。
+    limits_notice: bool = False
     continue_after_unknown_usage: bool = False
     service_failure_retries: int = SERVICE_FAILURE_RETRIES
 
@@ -393,6 +395,7 @@ async def _serve_product_stdio(
                             step_notices=command_ledger_notices(verified),
                             session_baseline=tools,
                             history_notes=_append_only_requests(startup),
+                            limits_notice=startup.limits_notice,
                         ) as runtime:
                             # 全部组件就绪后才原子发布Product与Action活动指针并开放stdio。
                             config_store.activate_runtime(
@@ -553,6 +556,7 @@ async def run_product_stdio(
             secrets=secrets,
             root_owner=owner,
             completion_guard=unattended or loaded.config.completion_guard,
+            limits_notice=unattended,
             # 本地端点没有费用风险；付费交互模式下只对服务方故障自动重试有限次，其余停止并交给用户。
             continue_after_unknown_usage=(
                 unattended or loaded.config.chain_pricing(selection.selected_profile) == "free"

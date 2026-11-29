@@ -15,7 +15,10 @@ from uuid import uuid4
 
 import pytest
 
+from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TurnStatus
+from harnessix.delivery.patch_path_denial import denied_patch_entries, protected_path_reason
+from harnessix.delivery.planner import _protected
 from harnessix.delivery.trusted_action import workspace_patch_binding
 from harnessix.tools.contracts import ReadToolError
 from harnessix.trusted_actions.preparation_rejection import workspace_patch_planning_rejection
@@ -35,18 +38,45 @@ KEY = f"-----BEGIN {PEM}-----\nAAAA\n-----END {PEM}-----\n"
 
 @GENERATIONS
 @pytest.mark.parametrize(
-    "files",
+    ("files", "named"),
     [
-        [create(".ssh/config", "Host x\n")],
-        [create("src/ok.py", "x = 1\n"), create(".env", "TOKEN=x\n")],
-        [create(".env.local", "TOKEN=x\n")],
-        [create("id_rsa", KEY)],
-        [create("home/.aws/credentials", "[default]\n")],
-        [create("certs/ok.pem", KEY), create(".gnupg/pubring.kbx", "k\n")],
+        (
+            [create(".ssh/config", "Host x\n")],
+            'files[0]: its path contains the protected name ".ssh"',
+        ),
+        (
+            [create("src/ok.py", "x = 1\n"), create(".env", "TOKEN=x\n")],
+            'files[1]: its path contains the protected name ".env"',
+        ),
+        (
+            [create(".env.local", "TOKEN=x\n")],
+            "files[0]: its path contains a protected name (.env*)",
+        ),
+        ([create("id_rsa", KEY)], 'files[0]: its path contains the protected name "id_rsa"'),
+        (
+            [create("home/.aws/credentials", "[default]\n")],
+            'files[0]: its path contains the protected name ".aws"',
+        ),
+        (
+            [create("certs/ok.pem", KEY), create(".gnupg/pubring.kbx", "k\n")],
+            'files[1]: its path contains the protected name ".gnupg"',
+        ),
+        (
+            # NL2RepoBench 2026-11-17 autojump：一批6个文件里只有.gitattributes不能写，此前的说明
+            # 不指出是哪一项，模型把同一批连发了5次。
+            [
+                *(create(f"src/m{index}.py", "x = 1\n") for index in range(3)),
+                create(".gitattributes", "* text=auto\n"),
+                create("README.md", "# x\n"),
+                create("docs/.gitmodules", "\n"),
+            ],
+            'files[3]: its path contains the protected name ".gitattributes", which a patch '
+            'cannot write; files[5]: its path contains the protected name ".gitmodules"',
+        ),
     ],
-    ids=["ssh-dir", "mixed-env", "env-variant", "id-rsa", "aws-dir", "mixed-gnupg"],
+    ids=["ssh-dir", "mixed-env", "env-variant", "id-rsa", "aws-dir", "mixed-gnupg", "git-control"],
 )
-async def test_a_protected_path_rejects_only_this_call(tmp_path, closure, files):
+async def test_a_protected_path_rejects_only_this_call(tmp_path, closure, files, named):
     async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
         before = tree(root)
         _, turn = await run_patch(runtime, provider, root, files)
@@ -56,10 +86,11 @@ async def test_a_protected_path_rejects_only_this_call(tmp_path, closure, files)
     failed = result(turn)
     assert failed.outcome == "failed" and failed.error is not None
     assert failed.error.code == "delivery_path_denied"
-    assert ".git, .env, .ssh or id_rsa" in failed.error.message
-    # 密钥与证书文件已经可以写，说明不再把它们列为受保护（ADR 0172）。
+    # 说明点名出错的文件项与固定规则里的名称，模型只需去掉这一项。
+    assert named in failed.error.message
+    assert "Correct or remove the listed entries and resend the others" in failed.error.message
+    # 密钥与证书文件已经可以写，说明不把它们列为受保护（ADR 0172）。
     assert ".key" not in failed.error.message and ".pem" not in failed.error.message
-    assert "8.3 short name" in failed.error.message
     assert "Nothing was written" in failed.error.message
     # 整批原子：同批的其他文件（包括可写的证书文件）也没有写入。
     assert tree(root) == before
@@ -72,6 +103,93 @@ def test_only_the_built_in_patch_turns_a_protected_path_into_a_rejection():
     patch = workspace_patch_binding()
     rejected = workspace_patch_planning_rejection(patch, call, ReadToolError("path_denied"))
     assert rejected is not None and rejected.error.code == "delivery_path_denied"
+    assert rejected.error.message.startswith(
+        'files[0]: its path contains the protected name ".ssh"'
+    )
     other = patch.model_copy(update={"tool": "exec_command", "executor_id": "product.process"})
     assert workspace_patch_planning_rejection(other, call, ReadToolError("path_denied")) is None
     assert workspace_patch_planning_rejection(patch, call, ReadToolError("not_found")) is None
+
+
+def test_a_denial_that_the_arguments_cannot_locate_keeps_the_general_explanation():
+    """只看参数定位不到出错项时（例如路径穿过符号链接，或宿主另行配置的拒绝路径），沿用通用说明。"""
+    call = SimpleNamespace(
+        call_id=uuid4(), arguments={"files": [{"path": "src/a.py"}, {"path": "link/b.py"}]}
+    )
+    patch = workspace_patch_binding()
+    for error, fragment in (
+        (ReadToolError("path_denied"), ".git, .env, .ssh or id_rsa"),
+        (KernelError("workspace_path_denied", "x"), "A path in files is not a workspace path"),
+    ):
+        rejected = workspace_patch_planning_rejection(patch, call, error)
+        assert rejected is not None and fragment in rejected.error.message
+        assert "files[" not in rejected.error.message
+        assert "the other file entry was not applied either" in rejected.error.message
+
+
+def test_path_syntax_denials_name_their_entries():
+    call = SimpleNamespace(
+        call_id=uuid4(),
+        arguments={
+            "files": [
+                {"path": "src/a.py"},
+                {"path": "/tmp/out.txt"},
+                {"path": "../outside.py"},
+                {"path": "src/ok.py"},
+            ]
+        },
+    )
+    rejected = workspace_patch_planning_rejection(
+        workspace_patch_binding(), call, KernelError("workspace_path_denied", "x")
+    )
+    assert rejected is not None and rejected.error.code == "workspace_path_denied"
+    message = rejected.error.message
+    assert "files[1]: its path is not a workspace path" in message
+    assert "files[2]: its path is not a workspace path" in message
+    assert "files[0]" not in message and "files[3]" not in message
+    # 说明不回显模型提交的路径。
+    assert "/tmp/out.txt" not in message and "outside.py" not in message
+    assert message.endswith("the other 3 file entries were not applied either.")
+
+
+@pytest.mark.parametrize("platform", ["posix", "windows"])
+def test_located_denials_agree_with_the_planning_rules(platform):
+    """定位用的规则与规划的拒绝规则逐项一致：规划拒绝的路径都能点名，规划接受的路径不点名。"""
+    paths = [
+        "src/app.py",
+        ".git/config",
+        "a/.GIT/hooks/x",
+        ".gitattributes",
+        "docs/.gitmodules",
+        ".lfsconfig",
+        ".harnessix/state",
+        ".codex/x",
+        ".agents/x",
+        ".env",
+        ".ENV.production",
+        ".envrc",
+        "home/.ssh/config",
+        ".aws/credentials",
+        ".gnupg/x",
+        "id_rsa",
+        "keys/id_ed25519",
+        "certs/server.pem",
+        "GIT~1/config",
+        "env/settings.py",
+        "gitattributes",
+    ]
+    for path in paths:
+        assert (protected_path_reason(path, platform) is not None) == _protected(path, platform)
+    # 根目录、仅大小写不同的重复路径与规划（_normalized_files）一样被拒绝，并指向先出现的那一项。
+    denied = denied_patch_entries(
+        [{"path": "."}, {"path": "src/a.py"}, {"path": "src/a.py"}, {"path": "SRC/A.py"}], platform
+    )
+    assert denied[0] == "files[0]: its path is the workspace root, not a file"
+    assert denied[1] == "files[2]: its path names the same file as files[1]"
+    assert (len(denied) == 3) == (platform == "windows")
+    assert denied_patch_entries([{"path": f".env.{i}"} for i in range(9)], platform) == tuple(
+        f"files[{i}]: its path contains a protected name (.env*), which a patch cannot write"
+        for i in range(4)
+    )
+    for malformed in (None, "files", [None, 3, {"path": 7}, {}]):
+        assert denied_patch_entries(malformed, platform) == ()

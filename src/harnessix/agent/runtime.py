@@ -310,6 +310,13 @@ def _estimated_model_input_tokens(
 ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
 
 
+def _switch(value: object, name: str) -> bool:
+    """Runtime的显式开关只接受布尔值；其余类型按配置错误拒绝。"""
+    if type(value) is not bool:
+        raise KernelError("invalid_runtime_configuration", f"{name}开关必须是布尔值")
+    return value
+
+
 class AgentRuntime:
     """进程内 Kernel 宿主；不承担 CLI、模型 SDK、Shell 或 Sandbox 职责。"""
 
@@ -354,6 +361,7 @@ class AgentRuntime:
         step_notices: ToolStepNoticeSource | None = None,
         session_baseline: WorkspaceChangeObserver | None = None,
         history_notes: bool = False,
+        limits_notice: bool = False,
         compaction_window: CompactionTokenWindow | None = None,
     ) -> None:
         validate_runtime_switches(
@@ -376,32 +384,27 @@ class AgentRuntime:
         # 主动压缩摘要截断后的退避点（Turn → 当时历史UTF-8字节）；仅调度用，不进入事件。
         self._compaction_backoff: dict[UUID, int] = {}
         self._isolated_summary_turns: set[UUID] = set()
+        self._concise_summary_turns: set[UUID] = set()
         if working_set_result_groups is not None and (
             type(working_set_result_groups) is not int or not 1 <= working_set_result_groups <= 64
         ):
             raise KernelError("invalid_runtime_configuration", "工作集保留组数必须是1到64")
         # 显式开启时较旧工具结果正文只在模型视图中省略；默认保持完整历史视图。
         self._working_set_result_groups = working_set_result_groups
-        if type(report_affordable_requests) is not bool:
-            raise KernelError("invalid_runtime_configuration", "可负担请求提示开关必须是布尔值")
-        self._report_affordable_requests = report_affordable_requests
-        if type(budget_capped_truncation) is not bool:
-            raise KernelError("invalid_runtime_configuration", "预算截断归类开关必须是布尔值")
+        self._report_affordable_requests = _switch(report_affordable_requests, "可负担请求提示")
         # 显式开启时预算压低上限导致的截断归为预算耗尽；默认仍按Provider截断失败。
-        self._budget_capped_truncation = budget_capped_truncation
-        if type(normalize_stringified_arguments) is not bool:
-            raise KernelError("invalid_runtime_configuration", "参数字符串化还原开关必须是布尔值")
+        self._budget_capped_truncation = _switch(budget_capped_truncation, "预算截断归类")
         # 显式开启时按工具Schema还原被字符串化的数组/对象参数；默认保持Provider原样参数。
-        self._normalize_stringified_arguments = normalize_stringified_arguments
-        if type(stable_tool_catalog) is not bool:
-            raise KernelError("invalid_runtime_configuration", "稳定工具目录开关必须是布尔值")
+        self._normalize_stringified_arguments = _switch(
+            normalize_stringified_arguments, "参数字符串化还原"
+        )
         # 显式开启时整轮线上目录不变（前缀缓存不因阶段收窄而失效），本步可执行集仍由视图决定。
-        self._stable_tool_catalog = stable_tool_catalog
-        if type(reject_forced_choice_violations) is not bool:
-            raise KernelError("invalid_runtime_configuration", "强制工具违约拒绝开关必须是布尔值")
+        self._stable_tool_catalog = _switch(stable_tool_catalog, "稳定工具目录")
         # 显式开启时，强制选择下调用其他工具不再使Turn失败：这些调用不在本步可执行集，
         # 沿原目录拒绝路径记为无效果失败结果，模型在原预算内纠正；强制工具调用照常执行。
-        self._reject_forced_choice_violations = reject_forced_choice_violations
+        self._reject_forced_choice_violations = _switch(
+            reject_forced_choice_violations, "强制工具违约拒绝"
+        )
         # 开启时，不像完成的纯文本回复改为补发继续提示（completion_guard的两种模式）；默认照常完成。
         self._completion_guard = completion_guard_mode(completion_guard)
         self._recover_truncated_replies = recovery_switch(recover_truncated_replies)
@@ -409,6 +412,7 @@ class AgentRuntime:
         self._session_baseline = session_baseline
         # ADR 0132：宿主说明落为历史Item；压缩点按真实输入Token校准。
         self._history_notes = history_notes is True
+        self._limits_notice = limits_notice is True  # ADR 0180：Turn开头告知上限
         self._token_window = compaction_window
         # 用量未知的失败尝试是否按预留额计入后继续；默认停止，避免在费用不明时继续花钱。
         self._unknown_usage = unknown_usage
@@ -2063,10 +2067,12 @@ class AgentRuntime:
         planned: PreparedCompaction | None = None,
         *,
         shared_prefix: bool = False,
+        concise: bool = False,
     ) -> Thread:
         """运行可恢复Compaction账本；摘要失败、取消和预算耗尽均先结算尝试事实。
 
         shared_prefix：主动压缩时摘要请求沿用主请求的前缀（ADR 0167）。
+        concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
         """
         assert self._compaction is not None and self._summary_provider is not None
         budget_planned = planned is not None
@@ -2116,6 +2122,7 @@ class AgentRuntime:
                     summary_instructions=SUMMARY_INSTRUCTIONS,
                     budget_planned=budget_planned,
                     shared_prefix=shared_prefix,
+                    concise=concise,
                 )
                 # 宿主说明头与时点写在正文前并从正文预留中扣除；说明头使摘要按纯文本投影。
                 # 预算压力压缩的容量已按带说明头、无时点的单段摘要精确预付。
