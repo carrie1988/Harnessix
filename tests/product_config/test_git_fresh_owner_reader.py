@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import readonly_database
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
 

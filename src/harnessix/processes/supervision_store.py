@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from pathlib import Path
 from uuid import UUID
@@ -15,7 +14,12 @@ from harnessix.processes.supervision_contracts import (
     ProcessLeaseState,
     process_lease_binding,
 )
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import (
+    ensure_schema_version,
+    open_private_database,
+    prepare_private_parent,
+    readonly_database,
+)
 
 _SCHEMA_VERSION = "2"
 _TRANSITIONS: dict[ProcessLeaseState, frozenset[ProcessLeaseState]] = {
@@ -38,17 +42,9 @@ class SQLiteProcessLeaseStore:
         if read_only:
             self._db = readonly_database(self._path)
             return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
-            self._path.parent.chmod(0o700)
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
+        prepare_private_parent(self._path)
+        self._db = open_private_database(self._path)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self._path.chmod(0o600)
             self._initialize()
         except BaseException:
             self._db.close()
@@ -56,20 +52,12 @@ class SQLiteProcessLeaseStore:
             raise
 
     def _initialize(self) -> None:
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS process_store_metadata "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT"
+        ensure_schema_version(
+            self._db,
+            metadata_table="process_store_metadata",
+            current=_SCHEMA_VERSION,
+            mismatch=KernelError("process_store_version", "Process Lease存储版本不受支持"),
         )
-        row = self._db.execute(
-            "SELECT value FROM process_store_metadata WHERE key = 'schema_version'"
-        ).fetchone()
-        if row is None:
-            self._db.execute(
-                "INSERT INTO process_store_metadata VALUES ('schema_version', ?)",
-                (_SCHEMA_VERSION,),
-            )
-        elif row[0] != _SCHEMA_VERSION:
-            raise KernelError("process_store_version", "Process Lease存储版本不受支持")
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS process_leases (

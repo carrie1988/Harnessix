@@ -6,7 +6,7 @@ from contextlib import closing
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import readonly_database
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
 

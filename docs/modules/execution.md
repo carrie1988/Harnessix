@@ -1231,7 +1231,7 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
 ## 执行计划的只读备份核验
 
 [`SQLiteExecutionPlanStore`](../../src/harnessix/execution/store.py)新增显式`read_only=True`构造模式，
-复用[`readonly_database`](../../src/harnessix/sqlite_readonly.py)的`mode=ro`与`query_only`连接。
+复用[`readonly_database`](../../src/harnessix/sqlite_database.py)的`mode=ro`与`query_only`连接。
 该模式在目录准备、DDL、迁移及权限修改之前返回，不创建缺失数据库；默认运行模式保持原合同。
 
 完整备份先核验Schema，再使用原`load_plan`验证不可变Plan及指纹；Action Audit、Session引用、

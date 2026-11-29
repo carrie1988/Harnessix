@@ -25,7 +25,7 @@ from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStor
 from harnessix.product_config.state_backup_contracts import PROCESS_DATABASE
 from harnessix.product_config.state_backup_files import PrivateStateTree, file_digest, read_small
 from harnessix.session.maintenance_io import MaintenanceIOControl
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import readonly_database
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
 

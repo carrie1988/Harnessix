@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import math
-import os
-import sqlite3
 import time
 from collections.abc import Callable
 from pathlib import Path
 
 from harnessix.domain.errors import KernelError
+from harnessix.sqlite_database import open_private_database, prepare_private_parent
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import WorkspaceLease
 
@@ -21,13 +20,9 @@ class WorkspaceLeaseStore:
         self._path = Path(path)
         self._clock = clock
         self._closed = False
-        self._prepare_parent()
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
-        self._db.execute("PRAGMA busy_timeout = 5000")
-        self._db.execute("PRAGMA journal_mode = WAL")
-        self._db.execute("PRAGMA synchronous = FULL")
-        if os.name == "posix":
-            self._path.chmod(0o600)
+        prepare_private_parent(self._path)
+        # 本库只有一张表、没有外键；保持原有的连接设置。
+        self._db = open_private_database(self._path, foreign_keys=False)
         self._db.execute(
             """
             CREATE TABLE IF NOT EXISTS workspace_leases (
@@ -39,11 +34,6 @@ class WorkspaceLeaseStore:
             ) STRICT
             """
         )
-
-    def _prepare_parent(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
-            self._path.parent.chmod(0o700)
 
     def acquire(
         self, workspace_id: Revision, owner_id: str, *, ttl_seconds: float

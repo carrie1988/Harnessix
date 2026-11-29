@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-import os
-import sqlite3
 from pathlib import Path
 
 from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
 from harnessix.sandbox.contracts import ContainerSandboxProfile
+from harnessix.sqlite_database import (
+    ensure_schema_version,
+    open_private_database,
+    prepare_private_parent,
+)
 
 _SCHEMA_VERSION = "1"
 
@@ -20,16 +23,10 @@ class SQLiteSandboxProfileStore:
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
         self._closed = False
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
-            self._path.parent.chmod(0o700)
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
+        prepare_private_parent(self._path)
+        # 本库没有外键；保持原有的连接设置。
+        self._db = open_private_database(self._path, foreign_keys=False)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self._path.chmod(0o600)
             self._initialize()
         except BaseException:
             self._db.close()
@@ -37,20 +34,12 @@ class SQLiteSandboxProfileStore:
             raise
 
     def _initialize(self) -> None:
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS sandbox_store_metadata "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT"
+        ensure_schema_version(
+            self._db,
+            metadata_table="sandbox_store_metadata",
+            current=_SCHEMA_VERSION,
+            mismatch=KernelError("sandbox_store_version", "Sandbox Profile存储版本不受支持"),
         )
-        row = self._db.execute(
-            "SELECT value FROM sandbox_store_metadata WHERE key = 'schema_version'"
-        ).fetchone()
-        if row is None:
-            self._db.execute(
-                "INSERT INTO sandbox_store_metadata VALUES ('schema_version', ?)",
-                (_SCHEMA_VERSION,),
-            )
-        elif row[0] != _SCHEMA_VERSION:
-            raise KernelError("sandbox_store_version", "Sandbox Profile存储版本不受支持")
         self._db.execute(
             "CREATE TABLE IF NOT EXISTS sandbox_profiles ("
             "digest TEXT PRIMARY KEY, payload TEXT NOT NULL) STRICT"

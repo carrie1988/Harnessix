@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import sqlite3
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -18,6 +16,11 @@ from harnessix.skills.contracts import (
     SkillCatalogSnapshot,
     build_skill_access_event,
 )
+from harnessix.sqlite_database import (
+    ensure_schema_version,
+    open_private_database,
+    prepare_private_parent,
+)
 
 _SCHEMA_VERSION = "1"
 
@@ -28,41 +31,22 @@ class SQLiteSkillStore:
     def __init__(self, path: str | Path) -> None:
         self._path = Path(path)
         self._closed = False
-        self._prepare_parent()
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
+        prepare_private_parent(self._path)
+        self._db = open_private_database(self._path)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self._path.chmod(0o600)
             self._initialize()
         except BaseException:
             self._db.close()
             self._closed = True
             raise
 
-    def _prepare_parent(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        if os.name == "posix":
-            self._path.parent.chmod(0o700)
-
     def _initialize(self) -> None:
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS skill_metadata "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT"
+        ensure_schema_version(
+            self._db,
+            metadata_table="skill_metadata",
+            current=_SCHEMA_VERSION,
+            mismatch=KernelError("skill_store_version", "Skill存储版本不受支持"),
         )
-        row = self._db.execute(
-            "SELECT value FROM skill_metadata WHERE key = 'schema_version'"
-        ).fetchone()
-        if row is None:
-            self._db.execute(
-                "INSERT INTO skill_metadata VALUES ('schema_version', ?)",
-                (_SCHEMA_VERSION,),
-            )
-        elif row[0] != _SCHEMA_VERSION:
-            raise KernelError("skill_store_version", "Skill存储版本不受支持")
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS skill_catalogs (

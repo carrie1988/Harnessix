@@ -395,8 +395,9 @@ Session恢复只重建领域投影，不自动重放Provider、Tool、Patch或Pr
 ## 14. 并发、一致性、取消与超时
 
 - 读操作使用独立连接和`BEGIN`，写操作使用`BEGIN IMMEDIATE`；SQLite负责跨连接串行写；
-- 普通连接的`busy_timeout`取`session/sqlite.py`的`SESSION_LOCK_WAIT_MILLISECONDS`（60000毫秒，
-  ADR 0183），协议命令账本的连接用相同的值；WAL切换使用显式5秒Deadline；
+- 普通连接的`busy_timeout`取[`sqlite_database.py`](../../src/harnessix/sqlite_database.py)的
+  `SESSION_LOCK_WAIT_MILLISECONDS`（60000毫秒，ADR 0183）；协议命令账本的连接导入同一个常量
+  （[ADR 0194](../adr/0194-one-entry-point-for-sqlite-connections.md)）；WAL切换使用显式5秒Deadline；
 - Runtime Owner是进程级跨平台文件锁，进程异常退出由OS释放；对象Token只保护同实例退出清理；
 - Runtime Owner中的`storage_errors`只包围锁目录、打开、获取和关闭I/O，不跨越`yield`包围Runtime应用生命周期；
   该作用域内应用产生的`OSError`或`TimeoutError`保持原类型，不伪装成Session存储故障。Session连接作用域

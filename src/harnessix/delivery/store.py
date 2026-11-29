@@ -35,7 +35,7 @@ from harnessix.delivery.workspace_store_schema import (
 )
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionRecordV2
 from harnessix.domain.errors import KernelError
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import open_private_database, readonly_database
 from harnessix.workspace.blob_read_control import BlobErrorMarker
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from harnessix.workspace.snapshot_ports import (
@@ -84,14 +84,8 @@ class SQLiteWorkspaceTransactionStore:
             return
         _prepare_directory(self._root)
         _prepare_directory(self._blobs)
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
+        self._db = open_private_database(self._path)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self._path.chmod(0o600)
             initialize_workspace_store(self._db)
         except BaseException:
             self._db.close()

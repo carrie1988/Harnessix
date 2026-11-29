@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -20,7 +19,12 @@ from harnessix.execution.contracts import (
     ExecutionPlanV2,
 )
 from harnessix.execution.versioned_contracts import ExecutionPlanV3
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import (
+    ensure_schema_version,
+    open_private_database,
+    prepare_private_parent,
+    readonly_database,
+)
 from harnessix.workspace.blob_read_control import workspace_blob_read_boundary
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure
 
@@ -41,20 +45,13 @@ class _ExecutionStoreSchema:
     _db: sqlite3.Connection
 
     def _initialize(self) -> None:
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS execution_store_metadata "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT"
+        ensure_schema_version(
+            self._db,
+            metadata_table="execution_store_metadata",
+            current=_SCHEMA_VERSION,
+            accepted={_PARENT_CLOSURE_SCHEMA_VERSION},
+            mismatch=KernelError("execution_store_version", "Execution Plan存储版本不受支持"),
         )
-        row = self._db.execute(
-            "SELECT value FROM execution_store_metadata WHERE key = 'schema_version'"
-        ).fetchone()
-        if row is None:
-            self._db.execute(
-                "INSERT INTO execution_store_metadata VALUES ('schema_version', ?)",
-                (_SCHEMA_VERSION,),
-            )
-        elif row[0] not in {_SCHEMA_VERSION, _PARENT_CLOSURE_SCHEMA_VERSION}:
-            raise KernelError("execution_store_version", "Execution Plan存储版本不受支持")
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS execution_plans (
@@ -153,15 +150,9 @@ class SQLiteExecutionPlanStore(_ExecutionStoreSchema, _ExecutionPlanValidation):
                 self.close()
                 raise
             return
-        _prepare_parent(self._path)
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
+        prepare_private_parent(self._path)
+        self._db = open_private_database(self._path)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self._path.chmod(0o600)
             self._initialize()
         except BaseException:
             self._db.close()
@@ -273,9 +264,3 @@ class SQLiteExecutionPlanStore(_ExecutionStoreSchema, _ExecutionPlanValidation):
 
     def __exit__(self, *_: object) -> None:
         self.close()
-
-
-def _prepare_parent(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "posix":
-        path.parent.chmod(0o700)

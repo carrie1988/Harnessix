@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime
@@ -15,7 +14,12 @@ from pydantic import Field, TypeAdapter, ValidationError
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import (
+    ensure_schema_version,
+    open_private_database,
+    prepare_private_parent,
+    readonly_database,
+)
 from harnessix.trusted_actions.contracts import (
     ActionAuditEvent,
     ActionRoutePlan,
@@ -82,23 +86,13 @@ class _ActionAuditSchema:
     _db: sqlite3.Connection
 
     def _initialize(self) -> None:
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS action_audit_metadata "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT"
+        previous_version = ensure_schema_version(
+            self._db,
+            metadata_table="action_audit_metadata",
+            current=_SCHEMA_VERSION,
+            accepted={"1", _PARENT_CLOSURE_SCHEMA_VERSION},
+            mismatch=KernelError("action_audit_store_version", "Action审计存储版本不受支持"),
         )
-        row = self._db.execute(
-            "SELECT value FROM action_audit_metadata WHERE key = 'schema_version'"
-        ).fetchone()
-        previous_version: str | None = None
-        if row is None:
-            self._db.execute(
-                "INSERT INTO action_audit_metadata VALUES ('schema_version', ?)",
-                (_SCHEMA_VERSION,),
-            )
-        elif row[0] in {"1", _SCHEMA_VERSION, _PARENT_CLOSURE_SCHEMA_VERSION}:
-            previous_version = row[0]
-        else:
-            raise KernelError("action_audit_store_version", "Action审计存储版本不受支持")
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS action_route_plans (
@@ -295,15 +289,9 @@ class SQLiteActionAuditStore(
                 self.close()
                 raise
             return
-        _prepare_parent(self._path)
-        self._db = sqlite3.connect(self._path, isolation_level=None, timeout=5)
+        prepare_private_parent(self._path)
+        self._db = open_private_database(self._path)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self._path.chmod(0o600)
             self._initialize()
         except BaseException:
             self._db.close()
@@ -482,9 +470,3 @@ class SQLiteActionAuditStore(
 
     def __exit__(self, *_: object) -> None:
         self.close()
-
-
-def _prepare_parent(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if os.name == "posix":
-        path.parent.chmod(0o700)

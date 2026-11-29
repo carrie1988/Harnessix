@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import stat
 from collections.abc import Sequence
 from itertools import pairwise
@@ -24,6 +23,11 @@ from harnessix.product_config.contracts import (
     config_audit_event_digest,
     provider_fallback_decision_digest,
 )
+from harnessix.sqlite_database import (
+    ensure_schema_version,
+    open_private_database,
+    readonly_database,
+)
 
 _SCHEMA_VERSION = "1"
 
@@ -39,19 +43,11 @@ class SQLiteProductConfigStore:
         self.path = Path(path).absolute()
         self._closed = False
         if read_only:
-            from harnessix.sqlite_readonly import readonly_database
-
             self._db = readonly_database(self.path)
             return
         _prepare_path(self.path)
-        self._db = sqlite3.connect(self.path, isolation_level=None, timeout=5)
+        self._db = open_private_database(self.path)
         try:
-            self._db.execute("PRAGMA busy_timeout = 5000")
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            if os.name == "posix":
-                self.path.chmod(0o600)
             self._initialize()
         except BaseException:
             self._db.close()
@@ -59,20 +55,12 @@ class SQLiteProductConfigStore:
             raise
 
     def _initialize(self) -> None:
-        self._db.execute(
-            "CREATE TABLE IF NOT EXISTS product_config_metadata "
-            "(key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT"
+        ensure_schema_version(
+            self._db,
+            metadata_table="product_config_metadata",
+            current=_SCHEMA_VERSION,
+            mismatch=KernelError("product_config_store_version", "产品配置存储版本不受支持"),
         )
-        row = self._db.execute(
-            "SELECT value FROM product_config_metadata WHERE key = 'schema_version'"
-        ).fetchone()
-        if row is None:
-            self._db.execute(
-                "INSERT INTO product_config_metadata VALUES ('schema_version', ?)",
-                (_SCHEMA_VERSION,),
-            )
-        elif row[0] != _SCHEMA_VERSION:
-            raise KernelError("product_config_store_version", "产品配置存储版本不受支持")
         self._db.executescript(
             """
             CREATE TABLE IF NOT EXISTS product_config_snapshots (

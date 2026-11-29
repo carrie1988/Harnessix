@@ -39,7 +39,7 @@ from harnessix.session.capacity import _protocol_capacity, load_thread_facts
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from harnessix.session.sqlite_publication import authenticated_events
 from harnessix.session.store_publication import SessionPublicationBinding
-from harnessix.sqlite_readonly import readonly_database
+from harnessix.sqlite_database import readonly_database
 
 # 冻结已发布的完整v30/v31/v32迁移集合，不能用当前资源或任意旧前缀替代原合同。
 _SESSION_MIGRATION_CHECKSUMS = (

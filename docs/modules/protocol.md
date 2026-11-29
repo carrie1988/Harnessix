@@ -839,7 +839,8 @@ SHA-256用于发现意外损坏或越界改写，不是MAC或数字签名；能�
 | 连接异常 | 上下文管理器回滚 | 不保留半次Store事务 | 调用方获得原数据库异常或稳定ProtocolRequestError |
 
 该实现依赖SQLite单文件事务，没有进程内Lock；跨进程一致性来自SQLite写锁和主键/CHECK约束。`busy_timeout`
-为60秒（与Session的连接相同，ADR 0183），但没有应用级取消令牌或自动重试。阻塞、磁盘错误和`aiosqlite`异常不统一映射为
+为60秒（与Session的连接导入同一个常量`sqlite_database.SESSION_LOCK_WAIT_MILLISECONDS`，ADR 0183、
+[ADR 0194](../adr/0194-one-entry-point-for-sqlite-connections.md)），但没有应用级取消令牌或自动重试。阻塞、磁盘错误和`aiosqlite`异常不统一映射为
 `ProtocolRequestError`，可能最终由App Server清洗为`internal_error`。
 
 ## 17. 正常业务流程
