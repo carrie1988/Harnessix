@@ -449,7 +449,7 @@ wheels = [
 
 [[package]]
 name = "harnessix"
-version = "0.10.0b60"
+version = "0.10.0b61"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
