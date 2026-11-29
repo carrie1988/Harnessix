@@ -259,7 +259,7 @@ def validate_product_state(
         threads = asyncio.run(_session_facts(tree.path, binding, control))
         validate_state_records(tree, threads, paths, control)
         control.checkpoint()
-        return binding.git_verifier.identity()
+        return binding.artifact.identity()
 
 
 async def _workspaces(
