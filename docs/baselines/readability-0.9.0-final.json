@@ -17,8 +17,8 @@
   },
   "summary": {
     "source_files": 672,
-    "physical_lines": 140189,
-    "logical_lines": 120914,
+    "physical_lines": 140196,
+    "logical_lines": 120916,
     "documented_modules": 672,
     "classes": 1283,
     "documented_classes": 680,
@@ -272,7 +272,7 @@
     },
     {
       "path": "src/harnessix/session/sqlite.py",
-      "lines": 614
+      "lines": 618
     },
     {
       "path": "src/harnessix/skills/runtime.py",
@@ -1658,7 +1658,7 @@
       "path": "src/harnessix/protocol/requests.py",
       "qualname": "SQLiteProtocolRequestStore",
       "kind": "class",
-      "line": 93,
+      "line": 96,
       "lines": 161,
       "documented": true
     },
@@ -1773,7 +1773,7 @@
       "path": "src/harnessix/session/sqlite.py",
       "qualname": "SQLiteSessionStore",
       "kind": "class",
-      "line": 207,
+      "line": 211,
       "lines": 408,
       "documented": true
     },

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 16
+version: 17
 code_revision: 5e26f952ead508dcf003c73fc54e717c6a4169d7
 owners:
   - core
@@ -760,7 +760,8 @@ sequenceDiagram
     end
 ```
 
-`BEGIN IMMEDIATE`串行化同库写事务；连接设置`busy_timeout=5000`和外键检查，异常时回滚。每个Store
+`BEGIN IMMEDIATE`串行化同库写事务；连接设置与Session相同的等锁上限（60秒，ADR 0183）
+和外键检查，异常时回滚。每个Store
 操作创建独立连接，Store本身不持有长生命周期连接，也没有`initialize`/`close`方法。
 
 ### 15.4 与领域幂等的关系
@@ -839,7 +840,7 @@ SHA-256用于发现意外损坏或越界改写，不是MAC或数字签名；能�
 | 连接异常 | 上下文管理器回滚 | 不保留半次Store事务 | 调用方获得原数据库异常或稳定ProtocolRequestError |
 
 该实现依赖SQLite单文件事务，没有进程内Lock；跨进程一致性来自SQLite写锁和主键/CHECK约束。`busy_timeout`
-为5秒，但没有应用级取消令牌或自动重试。阻塞、磁盘错误和`aiosqlite`异常不统一映射为
+为60秒（与Session的连接相同，ADR 0183），但没有应用级取消令牌或自动重试。阻塞、磁盘错误和`aiosqlite`异常不统一映射为
 `ProtocolRequestError`，可能最终由App Server清洗为`internal_error`。
 
 ## 17. 正常业务流程
@@ -952,7 +953,7 @@ sequenceDiagram
 ### 18.4 取消和超时归属
 
 - Codec和合同校验是同步、有界计算，没有独立Cancel Token；
-- Request Store没有显式操作超时，SQLite忙等待上限为5秒；
+- Request Store没有显式操作超时，SQLite忙等待上限为60秒（与Session的连接相同，ADR 0183）；
 - `events/next.waitMs`是协议级长轮询时限，不取消Agent Turn；
 - `turn/cancel`是带账本的业务命令，确定终态由Agent Runtime负责；
 - stdio出站等待默认5秒，超时触发连接停止，但不把断连解释为Turn取消；
@@ -1561,6 +1562,7 @@ Params摘要、State、Outcome摘要和两个时间。执行时重新读取并�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 17 | ADR 0183增量 | 2026-11-29 | 协议命令账本连接的等锁上限从5秒改为与Session连接相同的60秒，两个常量的一致由测试核对；合同、Schema与账本语义不变 |
 | 16 | ADR 0168增量 | 2026-11-16 | `events/next`第14.2节：审批、提问和Turn结束由App Server立即唤醒，其余不产生Delta的事件仍以50毫秒轮询观察；合同与Schema不变 |
 | 15 | `3a97841b` 增量 | 2026-11-18 | `PublicTextContent.origin`（user/harnessix，只在user_message时出现），按派生身份判定（ADR 0173，Beta Issue #46） |
 | 14 | `6d0c6152` 增量 | 2026-11-13 | 新增`delta_streams.is_reasoning_delta`，供只依赖公共协议的客户端区分思考预览与正文增量；合同与Schema不变 |

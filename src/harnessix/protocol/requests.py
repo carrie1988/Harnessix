@@ -15,6 +15,9 @@ import aiosqlite
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 MAX_REQUEST_OUTCOME_BYTES = 1_048_576
+# 账本与Session共用sessions.db，等锁上限须与Session连接相同（ADR 0183）；Protocol不依赖Session包，
+# 两个值的一致由tests/session/test_lock_wait.py核对。
+_LOCK_WAIT_MILLISECONDS = 60_000
 
 
 class ProtocolRequestRecord(BaseModel):
@@ -101,7 +104,7 @@ class SQLiteProtocolRequestStore:
         async with aiosqlite.connect(self.path) as database:
             database.row_factory = aiosqlite.Row
             await database.execute("PRAGMA foreign_keys = ON")
-            await database.execute("PRAGMA busy_timeout = 5000")
+            await database.execute(f"PRAGMA busy_timeout = {_LOCK_WAIT_MILLISECONDS}")
             try:
                 yield database
             except BaseException:

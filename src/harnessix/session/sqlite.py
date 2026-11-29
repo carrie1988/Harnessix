@@ -41,6 +41,10 @@ from harnessix.session.verified_prefix_cache import VerifiedPrefixCache
 
 _APPLICATION_ID = 0x4858534B
 _WAL_TIMEOUT_SECONDS = 5.0
+# 另一个连接正在提交时，本连接最多等这么久再报storage_busy。同库的连接各自按操作打开；磁盘繁忙时一次
+# 提交（synchronous=FULL的落盘）可以拖到十几秒，等5秒就放弃会让正在运行的Turn失败或停在非终态
+# （ADR 0183）。协议命令账本与Session共库，它的连接用相同的值。
+SESSION_LOCK_WAIT_MILLISECONDS = 60_000
 
 
 async def _settle_connection_task(task: asyncio.Task[object]) -> bool:
@@ -82,7 +86,7 @@ async def _session_connection(
         try:
             database.row_factory = aiosqlite.Row
             await database.execute("PRAGMA foreign_keys = ON")
-            await database.execute("PRAGMA busy_timeout = 5000")
+            await database.execute(f"PRAGMA busy_timeout = {SESSION_LOCK_WAIT_MILLISECONDS}")
             await database.execute("PRAGMA synchronous = FULL")
             if read_only:
                 await database.execute("PRAGMA query_only = ON")
