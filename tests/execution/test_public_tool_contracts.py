@@ -47,7 +47,6 @@ def test_owner_contract_exports_reuse_one_canonical_class():
 
 def test_existing_output_schemas_are_unchanged():
     for name, filename in [
-        ("GitPushReceipt", "git-push-receipt-v1.schema.json"),
         ("McpToolCallOutput", "mcp-tool-call-output-v1.schema.json"),
         ("SkillContent", "skill-content-v1.schema.json"),
         ("SkillResourceContent", "skill-resource-content-v1.schema.json"),

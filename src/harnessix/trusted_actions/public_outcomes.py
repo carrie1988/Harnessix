@@ -33,7 +33,7 @@ from harnessix.trusted_actions.builtin_success import validate_builtin_success
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.public_errors import PublicActionStage
 
-FailureFamily = Literal["custom", "patch", "git", "process", "eval", "mcp", "skill"]
+FailureFamily = Literal["custom", "patch", "process", "eval", "mcp", "skill"]
 PUBLIC_FAILURE_POLICY_VERSION = "harnessix.public-action-failure/v2"
 
 # 内核生成的分类同样需要在恢复投影时保留；不接受任意error_code前缀。
@@ -101,34 +101,6 @@ _PATCH_RECONCILE = _PATCH_EXECUTE | frozenset(
         "delivery_source_changed",
     }
 )
-# 只来自Push及其实际仓库绑定/固定命令调用链，不借用Commit/Worktree错误全集。
-_GIT_SHARED = frozenset(
-    {
-        "git_push_action_mismatch",
-        "git_push_input_invalid",
-        "git_repository_changed",
-        "git_remote_changed",
-        "git_remote_url_invalid",
-        "git_remote_output_invalid",
-        "git_repository_invalid",
-        "git_config_unsupported",
-        "git_filter_unsupported",
-        "git_sparse_checkout_unsupported",
-        "git_tree_invalid",
-        "git_tree_unsupported",
-        "git_attributes_unsupported",
-        "git_object_format_unsupported",
-        "git_alternates_unsupported",
-        "delivery_dirty_conflict",
-        "git_executable_changed",
-        "git_executable_invalid",
-        "git_binding_changed",
-        "git_protocol_invalid",
-        "git_process_failed",
-        "git_command_failed",
-        "git_output_invalid",
-    }
-)
 _MCP_EXECUTE = frozenset(
     {
         "mcp_sandbox_binding_changed",
@@ -179,19 +151,6 @@ _SKILL_EXECUTE = frozenset(
 _FAILURE_CODES: dict[FailureFamily, dict[PublicActionStage, frozenset[str]]] = {
     "custom": {"execute": frozenset(), "reconcile": frozenset()},
     "patch": {"execute": _PATCH_EXECUTE, "reconcile": _PATCH_RECONCILE},
-    "git": {
-        "execute": _GIT_SHARED
-        | frozenset(
-            {
-                "git_push_local_changed",
-                "git_push_remote_changed",
-                "git_push_non_fast_forward",
-                "git_push_rejected",
-                "git_push_uncertain",
-            }
-        ),
-        "reconcile": _GIT_SHARED | frozenset({"git_push_not_applied", "git_push_remote_diverged"}),
-    },
     "process": {
         "execute": _PROCESS_CODES,
         "reconcile": _PROCESS_CODES
@@ -226,8 +185,6 @@ def failure_family(plan: ActionRoutePlan) -> FailureFamily:
             ("rollback_workspace_patch", "product.workspace-patch-rollback"),
         }:
             return "patch"
-        if identity == ("git.push", "delivery.git-push"):
-            return "git"
         if identity == ("run_tests", "eval.run-tests"):
             return "eval"
         # 通用命令有独立身份；仅扩大精确的产品配对，不让任意同前缀工具借用输出合同。
@@ -422,10 +379,8 @@ def validate_success_summary(
     try:
         if family in {"process", "eval"}:
             _validate_process_success(plan, output)
-        elif family in {"patch", "git", "mcp", "skill"}:
-            validate_builtin_success(
-                plan, cast(Literal["patch", "git", "mcp", "skill"], family), output
-            )
+        elif family in {"patch", "mcp", "skill"}:
+            validate_builtin_success(plan, cast(Literal["patch", "mcp", "skill"], family), output)
         else:
             schema = public_success_schema(plan, descriptor)
             assert schema is not None

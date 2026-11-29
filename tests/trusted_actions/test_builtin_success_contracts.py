@@ -18,7 +18,6 @@ from harnessix.domain.models import (
     ApprovalOutcome,
     EffectClass,
     RiskLevel,
-    utc_now,
 )
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.public_tool_contracts import workspace_patch_notes
@@ -41,7 +40,7 @@ from tests.trusted_actions.test_public_error_leakage import _assert_no_leak, _pa
 from tests.trusted_actions.test_router import context, router
 from tests.trusted_actions.test_success_projection_boundaries import output_reference
 
-FAMILIES = ["patch", "patch_v2", "git", "skill_load", "skill_resource", "mcp"]
+FAMILIES = ["patch", "patch_v2", "skill_load", "skill_resource", "mcp"]
 _DIFF = "diff --harnessix a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n"
 
 
@@ -49,16 +48,7 @@ def family_data(family):
     """夹具只代表合同边界；实际Delivery、Skill和MCP Owner另由既有集成验证。"""
     source, tool, executor = "builtin", "apply_patch_batch", "product.workspace-patch"
     arguments = {"files": [{"path": "file.txt"}]}
-    if family == "git":
-        tool, executor = "git.push", "delivery.git-push"
-        arguments = {
-            "push_id": str(uuid4()),
-            "remote_name": "origin",
-            "remote_ref": "refs/heads/main",
-            "local_oid": "a" * 40,
-            "remote_url_sha256": "d" * 64,
-        }
-    elif family.startswith("skill"):
+    if family.startswith("skill"):
         source = "skill"
         tool = "skill.load" if family == "skill_load" else "skill.read_resource"
         executor = tool
@@ -96,17 +86,6 @@ def success_body(family, plan):
             "changes": [{"path": "file.txt", "content_sha256": "c" * 64}],
             "diff_preview": {"text": _DIFF, "total_bytes": len(_DIFF), "truncated": False},
         }
-    if family == "git":
-        receipt = {
-            "spec_version": "harnessix.git-push-receipt/v1",
-            "push_id": arguments["push_id"],
-            "remote_name": arguments["remote_name"],
-            "remote_ref": arguments["remote_ref"],
-            "remote_oid": arguments["local_oid"],
-            "remote_url_sha256": arguments["remote_url_sha256"],
-            "observed_at": utc_now().isoformat().replace("+00:00", "Z"),
-        }
-        return {**receipt, "digest": canonical_digest(receipt)}
     if family == "mcp":
         return {
             "spec_version": "harnessix.mcp-tool-call-output/v1",
@@ -146,7 +125,6 @@ def mutate_body(family, body, case):
         field = {
             "patch": "transaction_id",
             "patch_v2": "changes",
-            "git": "remote_oid",
             "mcp": "is_error",
             "skill_load": "manifest_sha256",
             "skill_resource": "path",
@@ -155,14 +133,11 @@ def mutate_body(family, body, case):
             "patch": str(uuid4()),
             # 文件数相同，但路径不是计划冻结的Workspace写资源。
             "patch_v2": [{"path": "other.txt", "content_sha256": "c" * 64}],
-            "git": "b" * 40,
             "mcp": True,
             "skill_load": "d" * 64,
             "skill_resource": "OTHER.md",
         }[family]
         body = {**body, field: value}
-        if family == "git":
-            body["digest"] = canonical_digest({k: v for k, v in body.items() if k != "digest"})
     return body
 
 

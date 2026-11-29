@@ -971,48 +971,6 @@ Hook完整现行事实见[Hook模块设计](hooks.md)。当前需特别注意四
 Schema拒绝会使Action为`succeeded`而Hook为`failed`；启动恢复没有Owner Lease，也不查询底层Action状态。
 因此Port来源隔离、Hook授权和双账本恢复不能仅凭单个组件测试推断为默认产品安全闭环。
 
-## 26. Git Push外部非幂等写
-
-```mermaid
-sequenceDiagram
-    participant U as Host/UI
-    participant R as Trusted Action Router
-    participant A as Action Audit
-    participant G as GitPushActionExecutor
-    participant Git as Git Remote
-    U->>R: plan high-risk external_reconcile push
-    R->>A: persist frozen intent and resources
-    U->>R: approve exact plan
-    U->>R: execute
-    R->>A: ready -> running
-    R->>G: execute(route, GitPushIntent)
-    G->>G: revalidate binding, resources and repository
-    G->>Git: exact ref update with lease, once
-    alt response received
-        Git-->>G: resulting ref
-        G-->>R: succeeded/failed/unknown
-        R->>A: persist result
-    else response lost or host exits
-        G--xR: uncertain effect
-        R->>A: running -> unknown now or on reopen
-        U->>R: reconcile
-        R->>G: reconcile same route
-        G->>Git: ls-remote only
-        Git-->>G: actual OID
-        G-->>R: succeeded/failed/manual/unknown
-        R->>A: persist reconciled result
-    end
-```
-
-`git_push_descriptor`和`git_push_binding`固定Tool Schema、风险、恢复模式与Executor身份；Resolver把Remote URL摘要、
-目标Ref和Expected OID冻结为规范资源。`external_action_id`由Route确定生成并由Executor原样返回，不再投影为旧
-`ActionRequest.action_id`。Router负责批准与`ready → running`门禁；Executor负责执行前完整Route/Intent复核、exact lease
-更新和只读Reconcile。未批准执行由Router拒绝，错绑Route由Executor以`git_push_action_mismatch`失败关闭。
-
-响应丢失测试以调用计数证明只Push一次；真实子进程测试在Push完成点以`os._exit(97)`退出，父进程重开Store/Router后
-只调用`recover_interrupted`与`reconcile`。当前真实测试使用
-本地bare remote，不等于HTTPS/SSH凭据、网络代理或公网托管Git已完成产品验收。
-
 ## 27. 并发、幂等与顺序
 
 | 关注点 | 当前保证 | 边界/限制 |

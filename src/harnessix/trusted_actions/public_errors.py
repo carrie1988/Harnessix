@@ -67,9 +67,6 @@ _RESOLVER_ERRORS = {
         "路径中已有的父级不是目录，无法在其下创建文件。例如a.txt/b.py中a.txt是已有文件；"
         "请改用已有父级都是目录的路径，缺失的父目录会自动创建"
     ),
-    "git_workspace_mismatch": "Git Push与规划Workspace不一致",
-    "git_repository_changed": "Git仓库绑定已经变化",
-    "git_push_input_invalid": "Git Push输入无效",
     "process_profile_arguments_invalid": "Process Profile参数类型不一致",
     "process_profile_context_mismatch": "Process Profile规划上下文不匹配",
     "eval_test_profile_arguments_invalid": "Eval测试Profile参数不一致",

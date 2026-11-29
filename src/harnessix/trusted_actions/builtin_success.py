@@ -9,7 +9,6 @@ from pydantic import JsonValue
 
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.public_tool_contracts import (
-    GitPushReceipt,
     McpToolCallOutput,
     PublicWorkspacePatchOutput,
     PublicWorkspacePatchOutputV2,
@@ -33,7 +32,7 @@ def skill_name_resource_identifier(
 
 def validate_builtin_success(
     plan: ActionRoutePlan,
-    family: Literal["patch", "git", "mcp", "skill"],
+    family: Literal["patch", "mcp", "skill"],
     output: JsonValue,
 ) -> None:
     """只在上游原生预算后验证；使用原JSON计算审计摘要，不回写DTO默认字段。"""
@@ -42,24 +41,6 @@ def validate_builtin_success(
     arguments = plan.invocation.arguments
     if family == "patch":
         _validate_patch_summary(plan, output, encoded)
-    elif family == "git":
-        receipt = GitPushReceipt.model_validate_json(encoded)
-        expected = (
-            arguments.get("push_id"),
-            arguments.get("remote_name"),
-            arguments.get("remote_ref"),
-            arguments.get("local_oid"),
-            arguments.get("remote_url_sha256"),
-        )
-        actual = (
-            str(receipt.push_id),
-            receipt.remote_name,
-            receipt.remote_ref,
-            receipt.remote_oid,
-            receipt.remote_url_sha256,
-        )
-        if actual != expected:
-            raise ValueError("公开Git收据不属于当前Push意图")
     elif family == "mcp":
         result = McpToolCallOutput.model_validate_json(encoded)
         if result.is_error:

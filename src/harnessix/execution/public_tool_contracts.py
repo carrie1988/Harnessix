@@ -7,13 +7,12 @@ from collections.abc import Mapping
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, JsonValue, field_validator, model_validator
+from pydantic import Field, JsonValue, field_validator, model_validator
 
-from harnessix.execution.contracts import ExecutionContract, canonical_digest
+from harnessix.execution.contracts import ExecutionContract
 from harnessix.tools.contracts import Revision
 
 MAX_WORKSPACE_PATCH_FILES = 16
-GitObjectId = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
 
 
 def skill_relative_path(value: str) -> str:
@@ -149,26 +148,6 @@ def workspace_patch_notes(arguments: Mapping[str, JsonValue]) -> tuple[str, ...]
         "identical. The rest of the patch was applied. If you meant to change that text, send "
         "the edit again with the intended new_text.",
     )
-
-
-# Git Push正式观察收据；自身Hash不替代公开边界的批准意图比对。
-class GitPushReceipt(ExecutionContract):
-    spec_version: Literal["harnessix.git-push-receipt/v1"] = "harnessix.git-push-receipt/v1"
-    push_id: UUID
-    remote_name: str
-    remote_ref: str
-    remote_oid: GitObjectId
-    remote_url_sha256: Revision
-    observed_at: AwareDatetime
-    digest: Revision
-
-    @model_validator(mode="after")
-    def complete_receipt(self) -> Self:
-        if self.digest != canonical_digest(
-            self.model_dump(mode="json", exclude={"digest"}, warnings="error")
-        ):
-            raise ValueError("Git Push Receipt摘要不一致")
-        return self
 
 
 # MCP公开结果封套；动态Tool Schema和Secret处理仍属于捕获接入点。

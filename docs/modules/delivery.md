@@ -1164,27 +1164,21 @@ Worktree路径，不证明Windows普通目录发布。
 
 ## 39. Schema、版本与兼容
 
-当前生成以下v1 Schema：
+Delivery的公共合同在`spec/`下各有一份生成的JSON Schema，同一合同的各个版本并存：
 
-- [`workspace-file-version-v1`](../../spec/workspace-file-version-v1.schema.json)、
-  [`workspace-mutation-v1`](../../spec/workspace-mutation-v1.schema.json)；
-- [`workspace-transaction-plan-v1`](../../spec/workspace-transaction-plan-v1.schema.json)、
-  [`workspace-transaction-record-v1`](../../spec/workspace-transaction-record-v1.schema.json)；
-- [`workspace-diff-entry-v1`](../../spec/workspace-diff-entry-v1.schema.json)、
-  [`workspace-diff-v1`](../../spec/workspace-diff-v1.schema.json)；
-  `managed-git-worktree-binding-v1`、
-  `managed-git-worktree-record-v1`；
-  `git-commit-spec-v1`、
-  `git-commit-record-v1`；
-  `git-push-action-input-v1`、
-  [`git-push-receipt-v1`](../../spec/git-push-receipt-v1.schema.json)。
+| 合同 | 版本 |
+|---|---|
+| Workspace文件版本 | [`v1`](../../spec/workspace-file-version-v1.schema.json)、[`v2`](../../spec/workspace-file-version-v2.schema.json) |
+| Workspace Mutation | [`v1`](../../spec/workspace-mutation-v1.schema.json)、[`v2`](../../spec/workspace-mutation-v2.schema.json) |
+| Workspace事务Plan | [`v1`](../../spec/workspace-transaction-plan-v1.schema.json)、[`v2`](../../spec/workspace-transaction-plan-v2.schema.json)、[`v3`](../../spec/workspace-transaction-plan-v3.schema.json)、[`v4`](../../spec/workspace-transaction-plan-v4.schema.json) |
+| Workspace事务Record | [`v1`](../../spec/workspace-transaction-record-v1.schema.json)、[`v2`](../../spec/workspace-transaction-record-v2.schema.json)、[`v3`](../../spec/workspace-transaction-record-v3.schema.json)、[`v4`](../../spec/workspace-transaction-record-v4.schema.json) |
+| Workspace Diff条目 | [`v1`](../../spec/workspace-diff-entry-v1.schema.json) |
+| Workspace Diff文档 | [`v1`](../../spec/workspace-diff-v1.schema.json)、[`v2`](../../spec/workspace-diff-v2.schema.json) |
 
-Schema由[`scripts/generate_specs.py`](../../scripts/generate_specs.py)生成。当前自动合同测试只逐字比较Git Push
-三份Schema；其余Delivery Schema主要依赖人工运行生成脚本和Git Diff。SQLite Transaction/Git Store各自
-只有Schema v1和拒绝未知版本，没有Migration路径。`git-push-action-input-v1`只为旧Effect Journal数据读取保留；
-直接Trusted Action链以`git-push-intent-v1`作为输入，f3删除兼容内核时再评估历史Schema的归档位置。
+Schema由[`scripts/generate_specs.py`](../../scripts/generate_specs.py)从Python合同生成；`make contracts`与CI用
+`--check`逐字节比较生成结果与`spec/`中的文件，合同变化而未重新生成会失败。
 
-任何字段、排序、摘要输入、状态边、Git命令、实现Digest文件集合或错误语义变化，都需要判断是否升级公共
+任何字段、排序、摘要输入、状态边、实现Digest文件集合或错误语义变化，都需要判断是否升级公共
 Spec、SQLite Schema和Tool Version，不能只修改Python类型。
 
 ## 40. 部署与平台约束

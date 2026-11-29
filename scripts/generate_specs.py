@@ -131,7 +131,6 @@ from harnessix.execution.contracts import (
     ExecutionPlanV2,
 )
 from harnessix.execution.public_tool_contracts import (
-    GitPushReceipt,
     PublicWorkspacePatchOutputV2,
     PublicWorkspacePatchOutputV3,
 )
@@ -529,7 +528,6 @@ def generate_specs(output: Path) -> None:
         ("workspace-transaction-record", WorkspaceTransactionRecord),
         ("workspace-diff-entry", WorkspaceDiffEntry),
         ("workspace-diff", WorkspaceDiffDocument),
-        ("git-push-receipt", GitPushReceipt),
         ("action-resource", CanonicalActionResource),
         ("trusted-tool-binding", TrustedToolBinding),
         ("coding-action-invocation", CodingActionInvocation),
