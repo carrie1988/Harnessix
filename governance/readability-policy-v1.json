@@ -14,8 +14,6 @@
     "src/harnessix/agent/runtime.py": 3550,
     "src/harnessix/context/sources.py": 839,
     "src/harnessix/context/tool_result_view.py": 602,
-    "src/harnessix/delivery/git.py": 902,
-    "src/harnessix/delivery/git_push.py": 609,
     "src/harnessix/delivery/trusted_action.py": 622,
     "src/harnessix/evals/delivery.py": 937,
     "src/harnessix/evals/runner.py": 669,
@@ -25,8 +23,6 @@
     "src/harnessix/product_config/action_composition.py": 628,
     "src/harnessix/product_config/action_contracts.py": 616,
     "src/harnessix/product_config/coding_tool_view.py": 895,
-    "src/harnessix/product_config/contracts.py": 602,
-    "src/harnessix/product_config/native_process.py": 608,
     "src/harnessix/product_config/process_action.py": 768,
     "src/harnessix/protocol/contracts.py": 658,
     "src/harnessix/sandbox/container.py": 629,
@@ -195,36 +191,8 @@
       "max_lines": 132,
       "max_decision_complexity": 0
     },
-    "harnessix.delivery.git:GitDeliveryRuntime": {
-      "max_lines": 652,
-      "max_decision_complexity": 0
-    },
-    "harnessix.delivery.git:_GitRunner": {
-      "max_lines": 120,
-      "max_decision_complexity": 0
-    },
-    "harnessix.delivery.git_contracts:ManagedGitWorktreeRecord.complete_record": {
-      "max_lines": 34,
-      "max_decision_complexity": 21
-    },
-    "harnessix.delivery.git_push:GitPushActionExecutor": {
-      "max_lines": 267,
-      "max_decision_complexity": 0
-    },
-    "harnessix.delivery.git_push:canonical_git_remote_url": {
-      "max_lines": 65,
-      "max_decision_complexity": 31
-    },
-    "harnessix.delivery.git_store:SQLiteGitDeliveryStore": {
-      "max_lines": 396,
-      "max_decision_complexity": 0
-    },
     "harnessix.delivery.store:SQLiteWorkspaceTransactionStore": {
       "max_lines": 328,
-      "max_decision_complexity": 0
-    },
-    "harnessix.delivery.trusted_action_contracts:WorkspacePatchFile": {
-      "max_lines": 125,
       "max_decision_complexity": 0
     },
     "harnessix.evals.campaign:_require_evidence": {
@@ -283,22 +251,6 @@
       "max_lines": 143,
       "max_decision_complexity": 0
     },
-    "harnessix.hooks.runtime:HookRuntime": {
-      "max_lines": 294,
-      "max_decision_complexity": 0
-    },
-    "harnessix.hooks.runtime:HookRuntime.__init__": {
-      "max_lines": 76,
-      "max_decision_complexity": 23
-    },
-    "harnessix.hooks.runtime:HookRuntime._run": {
-      "max_lines": 133,
-      "max_decision_complexity": 16
-    },
-    "harnessix.hooks.store:SQLiteHookStore": {
-      "max_lines": 369,
-      "max_decision_complexity": 0
-    },
     "harnessix.mcp.runtime:McpClientConnection": {
       "max_lines": 257,
       "max_decision_complexity": 0
@@ -322,10 +274,6 @@
     "harnessix.models._anthropic_stream:AnthropicStream.feed": {
       "max_lines": 89,
       "max_decision_complexity": 47
-    },
-    "harnessix.models._anthropic_stream:AnthropicStream.finish": {
-      "max_lines": 52,
-      "max_decision_complexity": 22
     },
     "harnessix.models._bounded_http:BoundedStream._iterate": {
       "max_lines": 47,
@@ -499,30 +447,6 @@
       "max_lines": 48,
       "max_decision_complexity": 33
     },
-    "harnessix.product_config.git_approval_history_projection:interpret_git_approval_history": {
-      "max_lines": 73,
-      "max_decision_complexity": 22
-    },
-    "harnessix.product_config.git_business_associations:_verify_links": {
-      "max_lines": 103,
-      "max_decision_complexity": 12
-    },
-    "harnessix.product_config.git_decision_link_sources:session_event_refs": {
-      "max_lines": 51,
-      "max_decision_complexity": 29
-    },
-    "harnessix.product_config.git_prepared_approval_history:ProductGitPreparedApprovalHistoryReader": {
-      "max_lines": 112,
-      "max_decision_complexity": 0
-    },
-    "harnessix.product_config.git_prepared_link_ledger:_control": {
-      "max_lines": 113,
-      "max_decision_complexity": 6
-    },
-    "harnessix.product_config.git_user_source_files:GitUserSourceFiles._capture": {
-      "max_lines": 65,
-      "max_decision_complexity": 29
-    },
     "harnessix.product_config.process_action:ProductProcessActionExecutor": {
       "max_lines": 119,
       "max_decision_complexity": 0
@@ -691,8 +615,6 @@
     "artifacts->patches",
     "artifacts->processes",
     "artifacts->session",
-    "candidates->product_config",
-    "candidates->sandbox",
     "cli->agent_cli",
     "cli->evals",
     "cli->exec_cli",
@@ -735,12 +657,6 @@
     "execution->tools",
     "execution->workspace",
     "file_lock->domain",
-    "hooks->agent",
-    "hooks->domain",
-    "hooks->execution",
-    "hooks->secrets",
-    "hooks->tools",
-    "hooks->trusted_actions",
     "mcp->agent",
     "mcp->domain",
     "mcp->execution",
@@ -830,7 +746,6 @@
     "trusted_actions->domain",
     "trusted_actions->execution",
     "trusted_actions->processes",
-    "trusted_actions->product_config",
     "trusted_actions->sqlite_readonly",
     "trusted_actions->tools",
     "trusted_actions->workspace",
@@ -1024,24 +939,6 @@
       "write_eval_suite_execution_state",
       "write_eval_suite_plan",
       "write_eval_suite_report"
-    ],
-    "harnessix.hooks": [
-      "HookActionInput",
-      "HookActionOutput",
-      "HookDefinition",
-      "HookDispatch",
-      "HookDispatchResult",
-      "HookMatcher",
-      "HookRegistrySnapshot",
-      "HookRunEvent",
-      "HookRunPlan",
-      "HookRunSnapshot",
-      "HookRuntime",
-      "HookTrustGrant",
-      "SQLiteHookStore",
-      "build_hook_definition",
-      "build_hook_dispatch",
-      "build_hook_trust_grant"
     ],
     "harnessix.mcp": [
       "HarnessixMcpServer",

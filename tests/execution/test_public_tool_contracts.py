@@ -24,7 +24,6 @@ from harnessix.execution.public_tool_contracts import (
 
 ROOT = Path(__file__).resolve().parents[2]
 ALIASES = (
-    ("harnessix.delivery.git_contracts", "GitPushReceipt"),
     ("harnessix.mcp.contracts", "McpToolCallOutput"),
     ("harnessix.skills.contracts", "SkillContent"),
     ("harnessix.skills.contracts", "SkillResourceContent"),
@@ -35,7 +34,6 @@ ENTRIES = (
     "harnessix.skills",
     "harnessix.trusted_actions",
     "harnessix.product_config",
-    "harnessix.delivery.git_contracts",
     "harnessix.execution.public_tool_contracts",
 )
 

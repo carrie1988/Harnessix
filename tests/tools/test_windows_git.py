@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import shutil
@@ -16,7 +15,7 @@ import pytest
 from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.errors import KernelError
 from harnessix.execution.store import SQLiteExecutionPlanStore
-from harnessix.processes.contracts import MAX_CAPTURE_BYTES, ProcessRequest
+from harnessix.processes.contracts import ProcessRequest
 from harnessix.processes.git_read_windows import (
     WindowsGitReadProcess,
     _environment,
@@ -33,24 +32,17 @@ from harnessix.processes.owner_receipt import (
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_planner import build_process_spec
 from harnessix.processes.supervisor import SupervisedProcess, WindowsProcessSupervisor
-from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.git_baseline import _Queries
-from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
-from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.tools.contracts import ReadToolError
-from harnessix.tools.git import GitReadRuntime, _reject_git_helpers
+from harnessix.tools.git import GitReadRuntime
 from harnessix.tools.git_contracts import GitStatusInput
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.workspace.git_windows_binding import (
     pin_windows_git,
     validate_windows_git_executable,
 )
-from tests.agent.test_publication import CANARY, protected
+from tests.agent.test_publication import protected
 from tests.processes.child_ready import CHILD_READY_PROGRAM
 from tests.processes.test_windows_supervisor import _wait_stopped
-from tests.product_config.test_git_baseline import collect, repository
-from tests.product_config.test_git_delivery_source import edit
-from tests.product_config.test_product_patch_rollback import product
 from tests.tools.test_files import execute
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="真实Windows Git/Job Object契约")
@@ -414,170 +406,6 @@ print(json.dumps({'legacy_replace':legacy,'closed_pid_then_ready':complete,
     assert facts["closed_pid_then_ready"] is True
     assert facts["ready_error"] is None
     assert facts["legacy_replace"]["status"] in {"passed", "failed"}
-
-
-async def test_windows_git_protected_large_blob_and_unparsed_index_status_use_raw(tmp_path):
-    """真实Git和认证Patch生成基准；全量Index/Status不解析其脱敏正文。"""
-    async with product(tmp_path) as (root, runtime, provider, router, transactions, _, _):
-        size = MAX_CAPTURE_BYTES + 4096
-        prefix = b"\0LF\nCRLF\r\nCTRL-Z\x1a\xff" + CANARY.encode()
-        tail = CANARY.encode() + b"\x80END"
-        body = prefix + b"x" * (size - len(prefix) - len(tail)) + tail
-        (root / "src/modified.py").write_bytes(body)
-        unrelated = root / "src/model-value/+version-9"
-        unrelated.parent.mkdir()
-        unrelated.write_bytes(b"clean\n")
-        repository(root)
-        unrelated.write_bytes(b"unrelated dirty\n")
-        original_index = (root / ".git/index").read_bytes()
-        original_head = _command(root, "rev-parse", "HEAD")
-        thread = await runtime.create_thread(str(root))
-        target = await edit(
-            runtime,
-            provider,
-            thread.thread_id,
-            before=body,
-            # 大幅缩短的完整替换会被安全检查拒绝；删除同样要保存完整的原始字节。
-            after=None,
-            request="native-protected-large-blob",
-        )
-        state = tmp_path / "git-state"
-        with protected() as scope:
-            reader = GitReadRuntime(
-                root, _git(), state_directory=state, output_redaction=scope, for_delivery=True
-            )
-            baseline = await collect(
-                runtime, thread.thread_id, target, router, transactions, reader
-            )
-            cancel = CancelToken()
-            blob = await reader._run_baseline(
-                (*reader._global_arguments, "cat-file", "blob", baseline.members[0].oid), cancel
-            )
-            index = await reader._run_baseline(
-                (*reader._global_arguments, "ls-files", "--stage", "--debug", "-z"), cancel
-            )
-            status = await reader._run_baseline(
-                (
-                    *reader._global_arguments,
-                    "status",
-                    "--porcelain=v2",
-                    "--untracked-files=all",
-                    "--ignore-submodules=all",
-                    "-z",
-                ),
-                cancel,
-            )
-        expected_safe = body.replace(CANARY.encode(), b"[REDACTED]")
-        assert baseline.source.mutations[0].before.size == blob.raw_stdout.observed_bytes == size
-        assert (
-            baseline.source.mutations[0].before.sha256
-            == blob.raw_stdout.sha256
-            == hashlib.sha256(body).hexdigest()
-        )
-        assert blob.result.stdout.data() == expected_safe[:MAX_CAPTURE_BYTES]
-        assert (
-            blob.result.stdout.captured_bytes == MAX_CAPTURE_BYTES and blob.result.stdout.truncated
-        )
-        assert blob.result.stdout.observed_bytes == len(expected_safe)
-        assert blob.result.stdout.observed_sha256 == hashlib.sha256(expected_safe).hexdigest()
-        assert blob.result.stdout.observed_sha256 != blob.raw_stdout.sha256
-        assert CANARY not in baseline.model_dump_json()
-        assert baseline.index_observation_sha256 == index.raw_stdout.sha256
-        assert baseline.index_observation_bytes == index.raw_stdout.observed_bytes
-        assert baseline.status_sha256 == status.raw_stdout.sha256
-        for observation in (index, status):
-            assert b"[REDACTED]" in observation.result.stdout.data()
-            assert observation.raw_stdout.sha256 != observation.result.stdout.observed_sha256
-            assert observation.result.stdout.eof and observation.result.stderr.eof
-            assert observation.raw_stdout.eof and observation.raw_stderr.eof
-        assert (root / ".git/index").read_bytes() == original_index
-        assert _command(root, "rev-parse", "HEAD") == original_head
-        assert unrelated.read_bytes() == b"unrelated dirty\n"
-        leases = _leases(state)
-        assert leases and all(lease.state == "exited" and lease.returncode == 0 for lease in leases)
-        assert all(lease.stop_reason == "exited" for lease in leases)
-        assert all(lease.stdout.eof and lease.stderr.eof for lease in leases)
-        for lease in leases:
-            assert lease.pid is not None
-            await _wait_stopped(lease.pid)
-        for path in (state / "process-owner/runs").glob("*/*.bin"):
-            assert CANARY.encode() not in path.read_bytes()
-
-
-@pytest.mark.parametrize(
-    "metadata",
-    [
-        "root",
-        "config",
-        "head",
-        "tree",
-        "ref",
-        "selected-tree",
-        "selected-stage",
-        "selected-flags",
-        "selected-debug",
-    ],
-)
-async def test_windows_git_parsed_metadata_rejects_authenticated_redaction(tmp_path, metadata):
-    """原根和配置守卫照常执行；只对真实解析入口验证raw与安全正文一致性。"""
-    root, state = tmp_path / "repo", tmp_path / "state"
-    _repository(root)
-    _command(root, "config", "fixture.synthetickey", "benign")
-    head = _command(root, "rev-parse", "--verify", "HEAD^{commit}").strip().decode("ascii")
-    tree = _command(root, "rev-parse", "--verify", head + "^{tree}").strip().decode("ascii")
-    ref = _command(root, "rev-parse", "--symbolic-full-name", "HEAD").strip().decode("ascii")
-    value = {
-        "root": root.name,
-        "config": "fixture.synthetickey",
-        "head": head,
-        "tree": tree,
-        "ref": ref,
-    }.get(metadata, "main.py")
-    provider = EnvironmentSecretProvider(
-        (EnvironmentSecretSource("fixture", "1", "SYNTHETIC_OUTPUT_VALUE"),),
-        environment={"SYNTHETIC_OUTPUT_VALUE": value},
-    )
-    original_index = (root / ".git/index").read_bytes()
-    queries = {
-        "head": ("rev-parse", "--verify", "HEAD^{commit}"),
-        "tree": ("rev-parse", "--verify", head + "^{tree}"),
-        "ref": ("rev-parse", "--symbolic-full-name", "HEAD"),
-        "selected-tree": ("ls-tree", "-z", "--full-tree", tree, "--", "main.py"),
-        "selected-stage": ("ls-files", "--stage", "-z", "--", "main.py"),
-        "selected-flags": ("ls-files", "-v", "-z", "--", "main.py"),
-        "selected-debug": ("ls-files", "--debug", "-z", "--", "main.py"),
-    }
-    with SecretPublicationScope((SecretReference(name="fixture", version="1"),), provider) as scope:
-        reader = GitReadRuntime(
-            root, _git(), state_directory=state, output_redaction=scope, for_delivery=True
-        )
-        cancel = CancelToken()
-        with pytest.raises(KernelError) as denied:
-            await reader._require_repository_root(cancel)
-            await _reject_git_helpers(reader, cancel)
-            await _Queries(reader, cancel).full(*queries[metadata])
-        assert denied.value.code == "git_baseline_metadata_changed"
-    leases = _leases(state)
-    assert len(leases) == (1 if metadata == "root" else 2 if metadata == "config" else 3)
-    assert all(lease.state == "exited" and lease.returncode == 0 for lease in leases)
-    assert all(lease.stdout.eof and lease.stderr.eof for lease in leases)
-    lease = leases[-1]
-    directory = state / "process-owner/runs" / str(lease.process_id)
-    receipt = read_owner_receipt(
-        directory / "receipt.json",
-        process_id=lease.process_id,
-        owner_identity=lease.owner_identity,
-        owner_token=lease.owner_token,
-    )
-    assert isinstance(receipt, ProcessOwnerReceiptV2)
-    assert receipt.raw_stdout.eof and receipt.raw_stderr.eof
-    assert receipt.raw_stdout.sha256 != receipt.stdout.sha256
-    safe = (directory / "stdout.bin").read_bytes()
-    assert b"[REDACTED]" in safe and value.encode() not in safe
-    assert (root / ".git/index").read_bytes() == original_index
-    for item in leases:
-        assert item.pid is not None
-        await _wait_stopped(item.pid)
 
 
 @pytest.mark.parametrize("with_protection", [False, True])

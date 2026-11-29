@@ -13,7 +13,6 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -50,7 +49,6 @@ from harnessix.delivery.trusted_action_contracts import (
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
 from harnessix.domain.review_text import review_text_for_protection
 from harnessix.patches.contracts import ExactEdit
-from harnessix.product_config.git_delivery_source import _require_git_representable_modes
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step, _approval
@@ -422,18 +420,3 @@ def test_review_document_v2_round_trips_and_shows_preserved_mode(tmp_path):
     assert parsed == document and type(parsed) is WorkspaceActionReviewDocumentV2
     # 公开保护按已知Review重建完整正文再扫描；v2不能退化成只逐行扫描的未知格式。
     assert review_text_for_protection(document.to_jsonl(), checkpoint=lambda: None) == diff.text
-
-
-def test_git_delivery_rejects_preserved_mode_patches_with_a_clear_reason(tmp_path):
-    root = _workspace(tmp_path, {"a.txt": 0o664, "b.txt": 0o644})
-    preserved = prepare_workspace_transaction(
-        root, {"a.txt": DesiredWorkspaceFile(EDITED, 0o664)}, request_id="git-new"
-    ).plan
-    original = prepare_workspace_transaction(
-        root, {"b.txt": DesiredWorkspaceFile(EDITED, 0o644)}, request_id="git-old"
-    ).plan
-    _require_git_representable_modes(SimpleNamespace(record=SimpleNamespace(plan=original)))
-    with pytest.raises(KernelError) as rejected:
-        _require_git_representable_modes(SimpleNamespace(record=SimpleNamespace(plan=preserved)))
-    assert rejected.value.code == "git_delivery_source_mode_unsupported"
-    assert "0644/0755" in rejected.value.message

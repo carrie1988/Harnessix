@@ -41,7 +41,6 @@ from harnessix.product_config.extension_composition import (
     ProductExtensionSources,
     open_product_extensions,
 )
-from harnessix.product_config.git_review_identity import bind_product_audit_identity
 from harnessix.product_config.native_process import (
     NativeProcessProfileProbeResult,
     probe_native_process_profile,
@@ -203,7 +202,6 @@ async def _open_action_dependencies(
                 read_blob=history_reader,
             )
         )
-        resources.enter_context(bind_product_audit_identity(audit))
         fence = resources.enter_context(audit.runtime_owner())
         leases = resources.enter_context(WorkspaceLeaseStore(state_root / "workspace-leases.db"))
         process_profiles = {

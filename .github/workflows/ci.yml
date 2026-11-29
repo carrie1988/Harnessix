@@ -177,7 +177,7 @@ jobs:
         if: ${{ matrix.shard == 1 }}
 
   windows-git-native-material:
-    # 原27个选择器独立并行；失败不取消其余成员，也不忽略失败。
+    # Windows原生回执与Git读取工具的独立验收；失败不忽略。
     name: Windows Git 原生验收 (${{ matrix.group }})
     runs-on: windows-latest
     strategy:
@@ -187,8 +187,6 @@ jobs:
           - group: authenticated-raw
             selectors: >-
               tests/processes/test_windows_raw_receipt.py
-              tests/tools/test_windows_git.py::test_windows_git_protected_large_blob_and_unparsed_index_status_use_raw
-              tests/tools/test_windows_git.py::test_windows_git_parsed_metadata_rejects_authenticated_redaction
               tests/tools/test_windows_git.py::test_windows_git_authenticated_historical_v1_never_supplies_raw_baseline
               "tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[timeout-raw-baseline]"
               "tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[token-raw-baseline]"
@@ -198,25 +196,7 @@ jobs:
               tests/processes/test_raw_receipt_supervision.py
               tests/processes/test_git_raw_observation.py
               tests/tools/test_git_delivery_reader.py
-              tests/delivery/test_git_store_readonly.py
-              tests/product_config/test_git_delivery_process.py
-              tests/product_config/test_git_baseline.py::test_large_original_blob_uses_complete_observed_digest_not_prefix
-              tests/product_config/test_git_baseline.py::test_consumer_uses_raw_blob_index_and_status_not_redacted_observation
-          - group: object-input
-            selectors: >-
-              tests/product_config/test_git_object_material.py
-              tests/product_config/test_git_material_input.py
-              tests/product_config/test_git_material_snapshot_lifecycle.py
-              tests/product_config/test_git_material_native.py
-              tests/product_config/test_git_material_directory_access.py
-              tests/product_config/test_git_material_owner_exit.py
-          - group: cas-reference
-            selectors: >-
-              tests/delivery/test_git_material_cas.py
               tests/delivery/test_cas_write_authority.py
-              tests/delivery/test_git_object_references.py
-              tests/delivery/test_git_tree_closure.py
-              tests/product_config/test_git_material_cas_integration.py
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
@@ -225,7 +205,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
-      - name: 验证原生Git回执、完整对象输入与CAS引用
+      - name: 验证原生Git回执与只读观察
         run: >-
           uv run pytest ${{ matrix.selectors }} -vv -o faulthandler_timeout=60
         timeout-minutes: 5
@@ -251,15 +231,11 @@ jobs:
           tests/delivery/test_trusted_action_patch.py
           tests/product_config/test_product_patch_rollback.py
           tests/product_config/test_product_rollback_sdk.py
-          tests/product_config/test_git_delivery_source.py
-          tests/product_config/test_git_delivery_source_sdk.py
           tests/product_config/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch
         timeout-minutes: 10
       - name: 验证原生Git读取与取消回收
         run: >-
           uv run pytest tests/tools/test_windows_git.py
-          --deselect=tests/tools/test_windows_git.py::test_windows_git_protected_large_blob_and_unparsed_index_status_use_raw
-          --deselect=tests/tools/test_windows_git.py::test_windows_git_parsed_metadata_rejects_authenticated_redaction
           --deselect=tests/tools/test_windows_git.py::test_windows_git_authenticated_historical_v1_never_supplies_raw_baseline
           "--deselect=tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[timeout-raw-baseline]"
           "--deselect=tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[token-raw-baseline]"
@@ -271,7 +247,6 @@ jobs:
           tests/processes/test_output_binary_contracts.py
           tests/processes/test_windows_receipt_contracts.py
           tests/processes/test_receipt_snapshot_transition.py
-          tests/delivery/test_git_checkpoint_guard.py
           tests/processes/test_windows_supervisor.py::test_windows_fast_exit_keeps_verified_job_and_original_status
           tests/product_config/test_preflight.py::test_windows_doctor_accepts_native_git_without_creating_process_state
           tests/product_config/test_product_backup_files_windows.py

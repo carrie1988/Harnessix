@@ -53,18 +53,6 @@ from harnessix.delivery.contracts import (
     WorkspaceTransactionPlan,
     WorkspaceTransactionRecord,
 )
-from harnessix.delivery.git_contracts import (
-    GitCheckpoint,
-    GitCommitRecord,
-    GitCommitSpec,
-    GitPushActionInput,
-    GitPushIntent,
-    GitPushReceipt,
-    GitRepositoryBinding,
-    ManagedGitWorktreeBinding,
-    ManagedGitWorktreePlan,
-    ManagedGitWorktreeRecord,
-)
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceDiffDocumentV2,
     WorkspaceFileVersionV2,
@@ -143,23 +131,11 @@ from harnessix.execution.contracts import (
     ExecutionPlanV2,
 )
 from harnessix.execution.public_tool_contracts import (
+    GitPushReceipt,
     PublicWorkspacePatchOutputV2,
     PublicWorkspacePatchOutputV3,
 )
 from harnessix.execution.versioned_contracts import ExecutionPlanV3
-from harnessix.hooks.contracts import (
-    HookActionInput,
-    HookActionOutput,
-    HookDefinition,
-    HookDispatch,
-    HookDispatchResult,
-    HookMatcher,
-    HookRegistrySnapshot,
-    HookRunEvent,
-    HookRunPlan,
-    HookRunSnapshot,
-    HookTrustGrant,
-)
 from harnessix.mcp.contracts import (
     McpCatalogSnapshot,
     McpConnectionEvent,
@@ -239,28 +215,6 @@ from harnessix.product_config.contracts import (
     ProfileSelection,
     ProviderFallbackDecision,
 )
-from harnessix.product_config.git_baseline_contracts import ProductGitDeliveryBaseline
-from harnessix.product_config.git_delivery_observed_contracts import (
-    ProductGitDeliveryCoreV2,
-    ProductGitDeliveryPlanV2,
-)
-from harnessix.product_config.git_delivery_plan_contracts import (
-    ProductGitCheckpointInput,
-    ProductGitCommitInput,
-    ProductGitDeliveryCore,
-    ProductGitDeliveryPlan,
-)
-from harnessix.product_config.git_delivery_review_contracts import (
-    ProductGitActionReviewDocument,
-    ProductGitActionReviewSummary,
-)
-from harnessix.product_config.git_parent_contracts import (
-    ProductGitDeliveryBaselineV2,
-    ProductGitDeliverySourceV2,
-)
-from harnessix.product_config.git_prefix_catalog import GitPrefixCatalog
-from harnessix.product_config.git_prepared_link_contracts import ProductGitPreparedLink
-from harnessix.product_config.git_user_observation_contracts import ProductGitUserObservation
 from harnessix.product_config.product_contracts import (
     ConfigurationDraft,
     ConfigurationWriteReceipt,
@@ -376,19 +330,6 @@ def generate_specs(output: Path) -> None:
     """把当前Python合同确定性导出到指定目录。"""
 
     output.mkdir(parents=True, exist_ok=True)
-    for name, model in (
-        ("product-git-checkpoint-input-v1", ProductGitCheckpointInput),
-        ("product-git-commit-input-v1", ProductGitCommitInput),
-        ("product-git-delivery-core-v1", ProductGitDeliveryCore),
-        ("product-git-delivery-core-v2", ProductGitDeliveryCoreV2),
-        ("product-git-delivery-plan-v2", ProductGitDeliveryPlanV2),
-        ("product-git-prepared-link-v1", ProductGitPreparedLink),
-        ("product-git-delivery-plan-v1", ProductGitDeliveryPlan),
-        ("product-git-user-observation-v1", ProductGitUserObservation),
-        ("product-git-action-review-summary-v1", ProductGitActionReviewSummary),
-        ("product-git-action-review-document-v1", ProductGitActionReviewDocument),
-    ):
-        write_json(output / f"{name}.schema.json", model.model_json_schema())
     write_json(output / "agent-event-v22.schema.json", AgentEvent.model_json_schema())
     write_json(output / "agent-thread-v22.schema.json", Thread.model_json_schema())
     write_json(output / "thread-fork-v2.schema.json", ThreadForkSnapshotV2.model_json_schema())
@@ -401,10 +342,6 @@ def generate_specs(output: Path) -> None:
     write_json(
         output / "product-git-delivery-source-v1.schema.json",
         ProductGitDeliverySource.model_json_schema(),
-    )
-    write_json(
-        output / "product-git-baseline-v1.schema.json",
-        ProductGitDeliveryBaseline.model_json_schema(),
     )
     write_json(output / "product-config-v1.schema.json", ProductConfigV1.model_json_schema())
     write_json(output / "product-config-v2.schema.json", ProductConfigV2.model_json_schema())
@@ -478,7 +415,6 @@ def generate_specs(output: Path) -> None:
         TypeAdapter(WorkspaceActionReviewRecordV2).json_schema(),
     )
     for name, model in (
-        ("git-prefix-catalog", GitPrefixCatalog),
         ("compaction-anchor", CompactionAnchor),
         ("compaction-plan", CompactionPlan),
         ("compaction-policy", CompactionPolicy),
@@ -593,15 +529,6 @@ def generate_specs(output: Path) -> None:
         ("workspace-transaction-record", WorkspaceTransactionRecord),
         ("workspace-diff-entry", WorkspaceDiffEntry),
         ("workspace-diff", WorkspaceDiffDocument),
-        ("git-repository-binding", GitRepositoryBinding),
-        ("managed-git-worktree-plan", ManagedGitWorktreePlan),
-        ("managed-git-worktree-binding", ManagedGitWorktreeBinding),
-        ("managed-git-worktree-record", ManagedGitWorktreeRecord),
-        ("git-checkpoint", GitCheckpoint),
-        ("git-commit-spec", GitCommitSpec),
-        ("git-commit-record", GitCommitRecord),
-        ("git-push-intent", GitPushIntent),
-        ("git-push-action-input", GitPushActionInput),
         ("git-push-receipt", GitPushReceipt),
         ("action-resource", CanonicalActionResource),
         ("trusted-tool-binding", TrustedToolBinding),
@@ -638,17 +565,6 @@ def generate_specs(output: Path) -> None:
         ("skill-content", SkillContent),
         ("skill-resource-content", SkillResourceContent),
         ("skill-access-event", SkillAccessEvent),
-        ("hook-matcher", HookMatcher),
-        ("hook-definition", HookDefinition),
-        ("hook-trust-grant", HookTrustGrant),
-        ("hook-registry-snapshot", HookRegistrySnapshot),
-        ("hook-dispatch", HookDispatch),
-        ("hook-action-input", HookActionInput),
-        ("hook-action-output", HookActionOutput),
-        ("hook-run-plan", HookRunPlan),
-        ("hook-run-event", HookRunEvent),
-        ("hook-run-snapshot", HookRunSnapshot),
-        ("hook-dispatch-result", HookDispatchResult),
         ("product-config-snapshot", ProductConfigSnapshot),
         ("profile-selection", ProfileSelection),
         ("configuration-draft", ConfigurationDraft),
@@ -716,8 +632,6 @@ def generate_specs(output: Path) -> None:
         WorkspaceParentObservationChunk.model_json_schema(),
     )
     for name, model in (
-        ("product-git-delivery-source-v2", ProductGitDeliverySourceV2),
-        ("product-git-baseline-v2", ProductGitDeliveryBaselineV2),
         ("workspace-transaction-plan-v2", WorkspaceTransactionPlanV2),
         ("workspace-transaction-record-v2", WorkspaceTransactionRecordV2),
         ("workspace-stored-record-v3", WorkspaceStoredRecordV3),

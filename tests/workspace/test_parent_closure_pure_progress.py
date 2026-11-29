@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import subprocess
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -13,10 +12,6 @@ import pytest
 
 from harnessix.agent.cancellation import TurnCancelled
 from harnessix.agent.errors import KernelError
-from harnessix.delivery.git_authentication_control import (
-    GitAuthenticationControl,
-    same_task_pure_git_authentication,
-)
 from harnessix.workspace import parent_closure_codec as module
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from tests.workspace.test_parent_closure_reader import _two_chunks
@@ -152,100 +147,6 @@ def test_each_chunk_and_final_digest_first_failure_stops_at_exact_checkpoint(
     assert len(reads) == min(segment + 1, 3)
     assert progress.events[-1] == mode and progress.events.count(mode) == call
     assert progress.events.count("exit") == (segment if phase == "exit" else segment - 1)
-
-
-@pytest.mark.parametrize("boundary", ["manifest", "chunk", "after-pure"])
-def test_binding_change_fails_at_original_full_boundary_without_next_read(history, boundary):
-    reads, saved = [], []
-    changed = False
-    error = KernelError("git_source_owner_changed", boundary)
-
-    def full():
-        if changed:
-            raise error
-
-    control = GitAuthenticationControl(lambda: None, full)
-
-    @contextmanager
-    def pure():
-        nonlocal changed
-        with same_task_pure_git_authentication(control) as local:
-            saved.append(local)
-            yield local
-            if boundary == "after-pure":
-                changed = True
-
-    def read(digest):
-        nonlocal changed
-        reads.append(digest)
-        body = history.store._read_blob(digest)
-        if len(reads) == (1 if boundary == "manifest" else 2) and boundary != "after-pure":
-            changed = True
-        return body
-
-    with pytest.raises(KernelError) as caught:
-        module.read_workspace_parent_closure(
-            history.snapshot, read, checkpoint=control, pure_progress=pure
-        )
-    assert caught.value is error
-    assert len(reads) == (1 if boundary == "manifest" else 2)
-    assert bool(saved) is (boundary == "after-pure")
-
-
-@pytest.mark.parametrize("foreign", ["thread", "task"])
-def test_foreign_control_retains_complete_default_callback_count(history, foreign):
-    full_calls, local_calls = [], []
-    control = GitAuthenticationControl(lambda: local_calls.append(1), lambda: full_calls.append(1))
-
-    def run(layered):
-        full_calls.clear()
-        options = (
-            {"pure_progress": lambda: same_task_pure_git_authentication(control)} if layered else {}
-        )
-        result = module.read_workspace_parent_closure(
-            history.snapshot, history.store._read_blob, checkpoint=control, **options
-        )
-        return result, len(full_calls)
-
-    if foreign == "thread":
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            old = pool.submit(run, False).result()
-            current = pool.submit(run, True).result()
-    else:
-
-        async def other():
-            return run(False), run(True)
-
-        old, current = asyncio.run(other())
-    assert old == current and old[0] == history.parents
-    assert not local_calls
-
-
-def test_saved_local_is_revoked_and_late_chunk_corruption_never_returns_prefix(history):
-    history = _two_chunks(history)
-    full_calls, local_calls, saved, reads = [], [], [], []
-    control = GitAuthenticationControl(lambda: local_calls.append(1), lambda: full_calls.append(1))
-
-    @contextmanager
-    def pure():
-        with same_task_pure_git_authentication(control) as check:
-            saved.append(check)
-            yield check
-
-    def read(digest):
-        reads.append(digest)
-        body = history.store._read_blob(digest)
-        return body if len(reads) < 3 else body + b"corrupt"
-
-    with pytest.raises(KernelError) as caught:
-        module.read_workspace_parent_closure(
-            history.snapshot, read, checkpoint=control, pure_progress=pure
-        )
-    assert caught.value.code == "workspace_closure_corrupt"
-    assert len(reads) == 3 and len(saved) == 1 and local_calls
-    before = len(full_calls), len(local_calls)
-    saved[0]()
-    assert (len(full_calls), len(local_calls)) == (before[0] + 1, before[1])
 
 
 def test_default_trace_and_wire_match_frozen_reader(history):

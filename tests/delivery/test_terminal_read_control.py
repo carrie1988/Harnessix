@@ -8,9 +8,7 @@ from contextvars import copy_context
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.errors import KernelError
-from harnessix.delivery.git_material_cas import GitMaterialCAS
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.terminal_read_control import (
@@ -19,72 +17,7 @@ from harnessix.workspace.terminal_read_control import (
     terminal_parent_reader,
     terminal_read_scope,
 )
-from tests.delivery.test_git_material_cas import _material
 from tests.trusted_actions.test_parent_closure_store import parent_route
-
-
-def test_original_post_read_callback_cannot_remove_terminal_material(tmp_path):
-    """原 CAS 正常读的删后回调反例与末端路径对照，不替换原 Blob IO。"""
-    material = _material()
-    path = tmp_path / "store" / "blobs" / material.body_sha256
-    armed, visits = False, []
-
-    def callback():
-        if armed:
-            visits.append(True)
-            if len(visits) == 2:
-                path.unlink()
-
-    with SQLiteWorkspaceTransactionStore(tmp_path / "store", checkpoint=callback) as store:
-        cas = GitMaterialCAS(store)
-        reference = cas.persist(material)
-        armed = True
-        # 保留原正常 API 行为的具体反例；它不是终端读取的完成证明。
-        assert cas.read(reference) == material
-        assert len(visits) == 2 and not path.exists()
-        armed = False
-        store.put_blob(reference.cas_digest, material.body)
-        visits.clear()
-        armed = True
-        with terminal_read_scope(store, object(), store._read_blob, lambda: None):
-            assert cas.read(reference) == material
-            assert path.exists() and not visits
-            assert store._checkpoint is callback
-        assert cas.read(reference) == material
-        assert len(visits) == 2 and not path.exists()
-
-
-@pytest.mark.parametrize("phase", ["before", "after"])
-@pytest.mark.parametrize("kind", ["cancel", "deadline", "same_io_code"])
-def test_terminal_cas_preserves_exact_internal_control_exception(tmp_path, phase, kind):
-    token = CancelToken()
-    token.cancel()
-    try:
-        token.checkpoint()
-    except TurnCancelled as error:
-        cancelled = error
-    failure = {
-        "cancel": cancelled,
-        "deadline": KernelError("git_prepared_link_timeout", "期限测试"),
-        "same_io_code": KernelError("git_material_cas_read_failed", "控制来源测试"),
-    }[kind]
-    armed, visits = False, []
-
-    def control():
-        if armed:
-            visits.append(True)
-            if len(visits) == (1 if phase == "before" else 2):
-                raise failure
-
-    with SQLiteWorkspaceTransactionStore(tmp_path / "store") as store:
-        cas = GitMaterialCAS(store)
-        reference = cas.persist(_material())
-        with terminal_read_scope(store, object(), store._read_blob, control):
-            armed = True
-            with pytest.raises(type(failure)) as caught:
-                cas.read(reference)
-            assert caught.value is failure
-            armed = False
 
 
 def test_terminal_scope_rejects_writes_nesting_and_restores_after_failure(tmp_path):

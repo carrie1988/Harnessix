@@ -4,8 +4,6 @@
     "tests/benchmarks/test_soak_action_recovery.py": 57.0,
     "tests/benchmarks/test_soak_artifact_growth.py": 46.8,
     "tests/benchmarks/test_soak_restart.py": 20.6,
-    "tests/delivery/test_git_inventory_materials_capacity.py": 37.5,
-    "tests/delivery/test_git_parent_closure.py": 30.7,
     "tests/delivery/test_parent_closure_runtime.py": 829.3,
     "tests/evals/test_campaign_execution.py": 105.4,
     "tests/evals/test_delivery.py": 21.0,
@@ -15,7 +13,6 @@
     "tests/product_config/test_product_state_backup.py": 31.9,
     "tests/product_config/test_product_state_restore.py": 47.2,
     "tests/product_config/test_workspace_reference_backup.py": 43.4,
-    "tests/tools/test_recovery.py": 27.9,
-    "tests/unit/test_git_inventory_scope_materials.py": 56.6
+    "tests/tools/test_recovery.py": 27.9
   }
 }

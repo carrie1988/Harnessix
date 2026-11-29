@@ -6,7 +6,6 @@ import asyncio
 import hashlib
 import os
 import sys
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,22 +22,9 @@ from harnessix.processes.owner_receipt import (
 )
 from harnessix.processes.supervision_contracts import ProcessSpec
 from harnessix.processes.supervision_planner import build_process_spec
-from harnessix.processes.supervision_store import SQLiteProcessLeaseStore
 from harnessix.processes.supervisor import PosixProcessSupervisor, SupervisedProcess
-from harnessix.product_config.git_delivery_process import GitOperationBudget
 from tests.processes.helpers import stopped
 from tests.processes.test_supervisor import _plan
-from tests.product_config import test_git_delivery_process as _git_tests
-from tests.product_config.test_git_delivery_process import (
-    _marked_pids,
-    _tree_program,
-)
-from tests.product_config.test_git_delivery_process import (
-    _plan as _git_plan,
-)
-
-# 显式复用原真实端口夹具，避免另建一套进程或授权装配。
-git_process_case = _git_tests.make_process
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="需要真实 POSIX Process Owner")
 
@@ -369,66 +355,3 @@ async def test_raw_output_budget_cannot_be_bypassed_by_redaction_shrinkage(tmp_p
         assert await handle.output("stdout") == protected
         assert lease.pid is not None
         await stopped(lease.pid)
-
-
-async def test_cancellation_during_spawn_thread_drains_one_real_owner_and_process_tree(
-    git_process_case, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    case = git_process_case(python_code=_tree_program())
-    prepared = case.port.prepare(case.workspace, (), budget=GitOperationBudget(45))
-    plan = _git_plan(case, prepared)
-    from tests.product_config.test_git_delivery_process import _checkpoint
-
-    entered, release = threading.Event(), threading.Event()
-    original = PosixProcessSupervisor._spawn_owner
-    calls = 0
-
-    def delayed_spawn(supervisor, read_fd, run_directory):
-        nonlocal calls
-        calls += 1
-        entered.set()
-        if not release.wait(10):
-            raise TimeoutError("测试启动屏障未释放")
-        return original(supervisor, read_fd, run_directory)
-
-    # 只延迟原启动线程；释放后调用原真实 spawn，不替换 Owner 或进程执行。
-    monkeypatch.setattr(PosixProcessSupervisor, "_spawn_owner", delayed_spawn)
-    task = asyncio.create_task(
-        case.port.run(
-            prepared, plan, CancelToken(), budget=prepared.budget, checkpoint=_checkpoint(plan)
-        )
-    )
-    try:
-        assert await asyncio.to_thread(entered.wait, 5), "未进入原 Supervisor 启动线程"
-        task.cancel()
-        await asyncio.sleep(0)
-        assert not task.done(), "启动结算前不得交付外层取消"
-        release.set()
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(asyncio.shield(task), 10)
-        assert calls == 1
-        with SQLiteProcessLeaseStore(
-            case.state / "process-owner/process-leases.db", read_only=True
-        ) as store:
-            lease = store.load(prepared.spec.process_id)
-            assert not store.active()
-        assert lease.state == "exited" and lease.stop_reason == "cancelled"
-        assert lease.pid is not None
-        assert len(list((case.state / "process-owner/runs").iterdir())) == 1
-        receipt = read_owner_receipt(
-            case.state / "process-owner/runs" / str(lease.process_id) / "receipt.json",
-            owner_token=lease.owner_token,
-            process_id=lease.process_id,
-            owner_identity=lease.owner_identity,
-        )
-        assert isinstance(receipt, ProcessOwnerReceiptV2)
-        assert receipt.state == "exited" and receipt.stop_reason == "cancelled"
-        for pid in {lease.pid, *_marked_pids(case.workspace)}:
-            await stopped(pid)
-        # 已真正启动，取消不代表零效果；只验证已知进程终止及没有活动 Lease。
-    finally:
-        release.set()
-        await case.port.aclose()
-        if not task.done():
-            task.cancel()
-        await asyncio.gather(task, return_exceptions=True)

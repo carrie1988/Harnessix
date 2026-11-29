@@ -8,7 +8,6 @@ import importlib.util
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,11 +16,6 @@ import pytest
 
 from harnessix.agent.cancellation import TurnCancelled
 from harnessix.agent.errors import KernelError
-from harnessix.delivery.git_authentication_control import (
-    GitAuthenticationControl,
-    same_task_io_git_authentication,
-    same_task_pure_git_authentication,
-)
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.workspace import parent_closure_codec as codec
 from harnessix.workspace import snapshot as native
@@ -525,85 +519,6 @@ def test_every_original_full_checkpoint_stops_at_exact_first_error(
         assert progress.active is None
 
 
-@pytest.mark.parametrize("segment", ["native", "encode", "history-chunk", "history-digest"])
-@pytest.mark.parametrize("name", _ERROR_NAMES)
-def test_real_same_task_control_does_not_authenticate_exit_over_first_local_failure(
-    case, tmp_path, monkeypatch, segment, name
-):
-    error, exit_error = _error(name), KernelError("git_source_owner_changed", "later exit")
-    active, failed, pure_count = None, False, 0
-    saved, full_calls, local_calls = [], [], []
-    in_native_io = False
-    original = NativeReadOperation.checkpoint
-
-    def native_check(operation):
-        nonlocal in_native_io
-        in_native_io = True
-        try:
-            return original(operation)
-        finally:
-            in_native_io = False
-
-    monkeypatch.setattr(NativeReadOperation, "checkpoint", native_check)
-
-    def local():
-        nonlocal failed
-        local_calls.append(active)
-        if active == segment and (segment != "native" or in_native_io):
-            failed = True
-            raise error
-
-    def full():
-        full_calls.append(active)
-        if failed:
-            raise exit_error
-
-    control = GitAuthenticationControl(local, full)
-
-    @contextmanager
-    def native_progress():
-        nonlocal active
-        with same_task_io_git_authentication(control) as check:
-            active = "native"
-            saved.append(check)
-            try:
-                yield check
-            finally:
-                active = None
-
-    @contextmanager
-    def pure_progress():
-        nonlocal active, pure_count
-        pure_count += 1
-        with same_task_pure_git_authentication(control) as check:
-            active = ("encode", "history-chunk", "history-digest")[pure_count - 1]
-            saved.append(check)
-            try:
-                yield check
-            finally:
-                active = None
-
-    with SQLiteWorkspaceTransactionStore(tmp_path / "cas", checkpoint=control) as store:
-        with pytest.raises(BaseException) as caught:
-            module.capture_workspace_snapshot_v2(
-                case.root,
-                checkpoint=control,
-                write_blob=store.put_blob,
-                read_blob=store._read_blob,
-                **case.arguments(),
-                native_progress=native_progress(),
-                pure_progress=pure_progress,
-            )
-    assert caught.value is error and failed and active is None
-    assert segment in local_calls
-    # 首失败之后完整出口若被执行就会抛另一对象；保存端口随后必须恢复完整检查。
-    before = len(full_calls), len(local_calls)
-    with pytest.raises(KernelError) as revoked:
-        saved[-1]()
-    assert revoked.value is exit_error
-    assert (len(full_calls), len(local_calls)) == (before[0] + 1, before[1])
-
-
 @pytest.mark.parametrize("failure", ["stopped", "deadline"])
 def test_native_operation_keeps_original_stop_and_deadline_before_encode_or_cas(
     case, tmp_path, monkeypatch, failure
@@ -630,92 +545,6 @@ def test_native_operation_keeps_original_stop_and_deadline_before_encode_or_cas(
     assert not _cas_events(progress.events) and ("encode.start",) not in progress.events
     if failure == "deadline":
         assert caught.value.code == "workspace_timeout"
-
-
-@pytest.mark.parametrize(
-    "boundary",
-    [
-        "native-exit",
-        "encode-exit",
-        "write",
-        "immediate-read",
-        "historical-manifest",
-        "historical-pure",
-    ],
-)
-def test_owner_drift_is_rejected_at_next_full_boundary_without_next_cas(case, tmp_path, boundary):
-    changed, pure_count = False, 0
-    writes, reads, saved = [], [], []
-    error = KernelError("git_source_owner_changed", boundary)
-
-    def full():
-        if changed:
-            raise error
-
-    control = GitAuthenticationControl(lambda: None, full)
-
-    @contextmanager
-    def native_progress():
-        nonlocal changed
-        with same_task_io_git_authentication(control) as check:
-            saved.append(check)
-            yield check
-            if boundary == "native-exit":
-                changed = True
-
-    @contextmanager
-    def pure_progress():
-        nonlocal changed, pure_count
-        pure_count += 1
-        with same_task_pure_git_authentication(control) as check:
-            saved.append(check)
-            yield check
-            if (boundary == "encode-exit" and pure_count == 1) or (
-                boundary == "historical-pure" and pure_count == 2
-            ):
-                changed = True
-
-    with SQLiteWorkspaceTransactionStore(tmp_path / "cas", checkpoint=control) as store:
-
-        def write(digest, body):
-            nonlocal changed
-            writes.append(digest)
-            store.put_blob(digest, body)
-            if boundary == "write":
-                changed = True
-
-        def read(digest):
-            nonlocal changed
-            reads.append(digest)
-            body = store._read_blob(digest)
-            if (boundary == "immediate-read" and len(reads) == 1) or (
-                boundary == "historical-manifest" and len(reads) == 3
-            ):
-                changed = True
-            return body
-
-        with pytest.raises(KernelError) as caught:
-            module.capture_workspace_snapshot_v2(
-                case.root,
-                checkpoint=control,
-                write_blob=write,
-                read_blob=read,
-                **case.arguments(),
-                native_progress=native_progress(),
-                pure_progress=pure_progress,
-            )
-    assert caught.value is error and changed
-    assert (len(writes), len(reads)) == {
-        "native-exit": (0, 0),
-        "encode-exit": (0, 0),
-        "write": (1, 0),
-        "immediate-read": (1, 1),
-        "historical-manifest": (2, 3),
-        "historical-pure": (2, 4),
-    }[boundary]
-    with pytest.raises(KernelError) as revoked:
-        saved[-1]()
-    assert revoked.value is error
 
 
 @pytest.mark.parametrize(
@@ -754,80 +583,6 @@ def test_real_bad_cas_never_returns_snapshot_or_continues_after_corruption(
     assert len(reads) == read_index and len(writes) == min(read_index, 2)
     assert progress.counts == {"native": 1, "pure": 1}
     assert progress.active is None and ("history.end",) not in progress.events
-
-
-@pytest.mark.parametrize("foreign", ["thread", "task"])
-def test_foreign_task_or_thread_does_not_inherit_local_control_or_change_frozen_trace(
-    case, tmp_path, monkeypatch, frozen, foreign
-):
-    progress = _Progress()
-    local_calls = []
-    control = GitAuthenticationControl(lambda: local_calls.append(1), progress.full)
-    results = []
-
-    def run(api, label, layered):
-        progress.events.clear()
-        progress.saved.clear()
-        progress.counts = {"native": 0, "pure": 0}
-        options = (
-            {
-                "native_progress": same_task_io_git_authentication(control),
-                "pure_progress": lambda: same_task_pure_git_authentication(control),
-            }
-            if layered
-            else {}
-        )
-        with monkeypatch.context() as patch:
-            # foreign adapter 委托原 control；这里只旁观，不替换控制或成功返回。
-            original_observe = native._PosixRoot.observe
-            original_encode = api._encode_snapshot
-
-            def observe(root, path, *, access, checkpoint=None):
-                progress.record("native.observe", path, access)
-                return original_observe(root, path, access=access, checkpoint=checkpoint)
-
-            def encode(facts, checkpoint):
-                assert checkpoint is control
-                progress.record("encode.start")
-                result = original_encode(facts, checkpoint)
-                progress.record("encode.end")
-                return result
-
-            patch.setattr(native._PosixRoot, "observe", observe)
-            patch.setattr(api, "_encode_snapshot", encode)
-            with SQLiteWorkspaceTransactionStore(tmp_path / label, checkpoint=control) as store:
-                write, read = _store_ports(patch, store, progress)
-                result = api.capture_workspace_snapshot_v2(
-                    case.root,
-                    checkpoint=control,
-                    write_blob=write,
-                    read_blob=read,
-                    **case.arguments(),
-                    **options,
-                )
-                return result.model_dump_json().encode(), tuple(progress.events)
-
-    def pair():
-        results.append(run(frozen, "old", False))
-        results.append(run(module, "new", True))
-
-    if foreign == "thread":
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(pair).result()
-    else:
-
-        async def owner_task():
-            nonlocal control
-            control = GitAuthenticationControl(lambda: local_calls.append(1), progress.full)
-
-            async def other():
-                pair()
-
-            await asyncio.create_task(other())
-
-        asyncio.run(owner_task())
-    assert results[0] == results[1]
-    assert not local_calls
 
 
 @pytest.mark.parametrize("failure", ["resources", "path-depth", "external-grant", "symlink"])

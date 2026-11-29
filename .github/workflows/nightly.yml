@@ -1,8 +1,6 @@
 name: Nightly
 
-# 每次推送的CI跳过标记为nightly的用例，这里每天在main上补跑（Linux与macOS）：
-# - 单项耗时数分钟的容量用例；
-# - 尚未接入产品的内置Git交付测试族（tests/conftest.py的runs_nightly_only；1.1接入产品时移回每次推送）。
+# 每次推送的CI跳过标记为nightly的用例（单项耗时数分钟的容量用例），这里每天在main上补跑（Linux与macOS）。
 on:
   schedule:
     - cron: "0 18 * * *"

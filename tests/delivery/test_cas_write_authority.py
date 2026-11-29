@@ -5,14 +5,11 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 
 from harnessix.agent.errors import KernelError
 from harnessix.delivery import store as store_module
-from harnessix.delivery.git_material_cas import GitMaterialCAS
-from harnessix.delivery.git_object_material import GitObjectMaterial
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from tests.delivery.test_store import _prepared
 
@@ -147,31 +144,3 @@ def test_public_blob_accepts_exact_existing_capacity_and_reopens(tmp_path, body)
     with SQLiteWorkspaceTransactionStore(root, read_only=True) as reader:
         assert reader.blob(digest) == body
         assert reader._db.execute("SELECT count(*) FROM workspace_transactions").fetchone() == (0,)
-
-
-@pytest.mark.parametrize("entry", ["public-store", "typed-cas"])
-def test_exclusive_temporary_collision_preserves_unowned_file(tmp_path, monkeypatch, entry) -> None:
-    body = b"new-cas-material"
-    digest = hashlib.sha256(body).hexdigest()
-    nonce = UUID(int=1)
-    root = tmp_path / "state"
-    with SQLiteWorkspaceTransactionStore(root) as store:
-        temporary = root / "blobs" / f".{digest}.{nonce.hex}.tmp"
-        temporary.write_bytes(b"foreign-temporary")
-        before = temporary.stat()
-        monkeypatch.setattr(store_module, "uuid4", lambda: nonce)
-        with pytest.raises(KernelError) as failure:
-            if entry == "public-store":
-                store.put_blob(digest, body)
-            else:
-                oid = hashlib.sha1(f"blob {len(body)}\0".encode("ascii") + body).hexdigest()
-                GitMaterialCAS(store).persist(GitObjectMaterial("blob", oid, "sha1", body))
-        assert failure.value.code == (
-            "delivery_storage_unavailable"
-            if entry == "public-store"
-            else "git_material_cas_write_failed"
-        )
-        assert temporary.stat() == before
-        assert temporary.read_bytes() == b"foreign-temporary"
-        assert sorted((root / "blobs").iterdir()) == [temporary]
-        assert not (root / "blobs" / digest).exists()

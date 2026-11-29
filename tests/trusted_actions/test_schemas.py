@@ -5,7 +5,6 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from harnessix.delivery.git_contracts import GitPushActionInput, GitPushIntent, GitPushReceipt
 from harnessix.processes.public_output import (
     PublicEvalOutputSummary,
     PublicProcessOutputSummary,
@@ -35,9 +34,6 @@ def test_action_plane_public_schemas_match_generated_contracts() -> None:
         "action-execution-outcome": ActionExecutionOutcome,
         "action-audit-event": ActionAuditEvent,
         "action-route-snapshot": ActionRouteSnapshot,
-        "git-push-intent": GitPushIntent,
-        "git-push-action-input": GitPushActionInput,
-        "git-push-receipt": GitPushReceipt,
         "action-output-budget": ActionOutputBudget,
         "public-process-stream-summary": PublicProcessStreamSummary,
         "public-process-output-summary": PublicProcessOutputSummary,
