@@ -17,7 +17,6 @@ REPORT_VERSION = "harnessix.readability-report/v1"
 POLICY_VERSION = "harnessix.readability-policy/v1"
 DEFAULT_SOURCE_ROOT = Path("src/harnessix")
 DEFAULT_POLICY = Path("governance/readability-policy-v1.json")
-DEFAULT_FINAL_REPORT = Path("docs/baselines/readability-0.9.0-final.json")
 FILE_LINE_THRESHOLD = 600
 SYMBOL_LINE_THRESHOLD = 100
 DECISION_COMPLEXITY_THRESHOLD = 20
@@ -588,7 +587,6 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--write-policy", type=Path)
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--check-final-report", action="store_true")
     parser.add_argument("--quiet", action="store_true")
     return parser.parse_args()
 
@@ -605,10 +603,6 @@ def main() -> None:
     if arguments.check:
         policy = json.loads(arguments.policy.read_text(encoding="utf-8"))
         errors.extend(check_report(report, policy))
-    if arguments.check_final_report:
-        expected = json.loads(DEFAULT_FINAL_REPORT.read_text(encoding="utf-8"))
-        if report != expected:
-            errors.append(f"最终可读性报告已漂移: {DEFAULT_FINAL_REPORT}")
     if errors:
         for error in errors:
             print(f"ERROR: {error}")

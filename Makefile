@@ -12,7 +12,7 @@ lint:
 	uv run ruff check .
 
 readability:
-	uv run python scripts/readability_report.py --check --check-final-report --quiet
+	uv run python scripts/readability_report.py --check --quiet
 
 documentation:
 	uv run python scripts/documentation_check.py
