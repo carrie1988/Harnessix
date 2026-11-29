@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Item, Thread
-from harnessix.session.maintenance_contracts import (
+from harnessix.session.capacity_contracts import (
     StoreCapacityReport,
     StoreCapacitySnapshot,
 )

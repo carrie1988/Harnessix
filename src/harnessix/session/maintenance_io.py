@@ -10,12 +10,6 @@ from time import monotonic
 from harnessix.agent.errors import KernelError
 
 
-def require_legacy_maintenance(publication: object | None) -> None:
-    """旧Plan/Progress和数据库备份尚无独立认证，不得用于认证Store的维护授权。"""
-    if publication is not None:
-        raise KernelError("maintenance_authenticated_unavailable", "认证Store的清理与恢复暂不可用")
-
-
 class MaintenanceIOControl:
     """工作线程共享停止信号；SQLite进度回调和文件分块共同消费同一期限。"""
 

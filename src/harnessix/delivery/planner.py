@@ -16,7 +16,6 @@ from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
     PROTECTED_COMPONENTS,
-    FileMode,
     WorkspaceFileVersion,
     WorkspaceMutation,
     WorkspaceTransactionPlan,
@@ -234,18 +233,6 @@ def _file_version(body: bytes, mode: int | None) -> WorkspaceFileVersionV2:
             "mode": mode,
         }
     )
-
-
-def _read_existing(
-    root: Path, path: str, platform: PlatformKind, *, checkpoint: Callable[[], None] | None = None
-) -> tuple[bytes, FileMode]:
-    """Git交付等只认Git可表示权限的调用方：0644/0755以外的普通文件明确拒绝。"""
-    body, mode = _read_existing_file(root, path, platform, checkpoint=checkpoint)
-    if mode == 0o644:
-        return body, 0o644
-    if mode == 0o755:
-        return body, 0o755
-    raise KernelError("delivery_metadata_unsupported", "Workspace事务只支持0644或0755普通文件")
 
 
 def _read_existing_file(

@@ -44,7 +44,7 @@ supersedes: []
   `<思考字节数> <正文字节数> <工具参数字节数> <工具名或->`，每行都是本步骤到目前为止的累计值，客户端只需要最近一行，序号有缺口不影响。
   请求失败后重试时，行尾追加`<尝试序号> <失败类别或->`（类别为`network`、`rate_limit`、`server`、`other`之一）；解析方应同时接受四项与六项（Beta Issue #11）。
   不新增字段，未声明的客户端行为不变。
-- `protocol_json_size`移到[`codec.py`](../../src/harnessix/protocol/codec.py)：它没有调用方，属于编解码辅助；合同文件因此留出新增字段的空间。
+- 没有调用方的辅助函数`protocol_json_size`已删除；合同文件因此留出新增字段的空间。
 - 详见[ADR 0156](../adr/0156-generation-progress-and-live-usage-estimate.md)。
 
 ## 当前增量：思考预览能力（0.10.0b9）
@@ -1170,12 +1170,6 @@ Command联合和Query联合共14份Schema。`make spec`应在合同变化后重�
 `ProtocolRequestStore`，也不在Command热路径触发。实现者若新增后端，必须保持相同主键、指纹、终态和损坏拒绝语义，
 并明确并发线性化点与等价Maintenance保护。
 
-### 23.3 Public Protocol辅助函数
-
-`protocol_json_size`（位于`codec.py`）返回一个`ProtocolModel`按线上别名、键排序、紧凑JSON编码后的UTF-8字节数，可供传输
-门禁复用。生产编码不调用它，但`publish_frame`直接比较实际原帧字节与协商`maxMessageBytes`；它是已实现
-但尚未贯穿产品传输的辅助能力。
-
 ## 24. 重点数据结构与字段设计
 
 ### 24.1 Thread与Turn字段
@@ -1445,7 +1439,6 @@ Protocol包当前不直接记录日志、不创建Trace/Metric，也不注入Obs
 | P2 | 旧客户端只对未知字段兼容，未知判别联合成员仍会失败 | 新Item/Event类型扩展受限 | 为v2设计Unknown Item/Event Envelope或能力协商 |
 | P2 | 已知Server Notification集合与当前Pull-only Server能力脱节 | 阅读者可能误判推送能力 | 在SDK模块文档说明历史兼容用途；未来删除或正式实现需版本决策 |
 | P2 | `clientInfo`目前不持久、不参与策略；`clientInstanceId`由客户端自声明 | 无法作为安全身份 | 保持其仅幂等命名空间，禁止用于授权 |
-| P2 | `protocol_json_size`的规范排序与Server `_encode`非排序输出不完全同字节表示 | 辅助函数值不等于当前实际帧逐字节长度 | 统一单一编码器后再作为硬门禁 |
 | 已关闭 | Closing/Closed合法Notification | 有界Codec区分后不响应；请求返回固定null关闭错误 | 原关闭Frame回归 |
 
 上述差距是现行实现边界，不影响已有v1本地stdio合同的基本可运行性，但在1.0商用、多用户规模和远程

@@ -410,7 +410,7 @@ Secret、完整环境、Provider Header或不应公开的路径。未预期异�
 | Artifact | 仅在能力存在时路由 | 委托Scoped Reader | Thread归属、Workspace能力和Artifact读取 |
 
 Server返回Result时重新以Protocol模型的线上别名序列化，`publish_frame`比较完整UTF8含换行字节与
-协商`maxMessageBytes`，超限返回`response_too_large`，合规后继续检查原帧。`protocol_json_size`（在`protocol/codec.py`）不是生产门禁路径。
+协商`maxMessageBytes`，超限返回`response_too_large`，合规后继续检查原帧。
 
 ## 11. 写命令事务编排
 

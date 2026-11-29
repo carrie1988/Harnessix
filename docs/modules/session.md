@@ -605,84 +605,24 @@ Session中唯一终态Tool Result反向引用同一Artifact和Route效果摘要�
 旧库升级、WAL并发升级和输出用途回归由[`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py)、
 [`test_wal_initialization.py`](../../tests/agent/test_wal_initialization.py)与[`tests/artifacts`](../../tests/artifacts/)覆盖。
 
-## 24. 共库容量与Maintenance（0.9.3b）
+## 24. 共库容量扫描
 
-### 24.1 模块边界
-
-`SQLiteStoreMaintenance`在Session包内组合三类共库事实：Session Event/Thread、
-Protocol Request和Artifact。它不扩展`SessionStore`业务端口，也不被Agent Runtime在Turn热路径自动调用。宿主必须先排空同进程
-业务操作并持有`runtime_owner()`；Snapshot只读例外。
-认证Store的Snapshot先校验原Store及投影Seal再解析；Plan、Load/Progress、Execute和Restore固定返回
-`maintenance_authenticated_unavailable`，不能用无KeyAdapter绕过认证库身份。
-本节的Plan-first状态机只适用于未绑定认证的旧式Store，不是默认产品的清理或完整状态/Key恢复能力。
-
-```mermaid
-stateDiagram-v2
-    [*] --> Planned: plan and ordered items committed
-    Planned --> Running: verified backup digest committed
-    Running --> Running: business batch and cursor commit together
-    Running --> Completed: next ordinal equals total
-    Completed --> [*]
-```
-
-### 24.2 正式数据合同
+[`capacity.py`](../../src/harnessix/session/capacity.py)只读扫描`sessions.db`里共库的三类事实——Session Event/Thread、
+Protocol Request和Artifact——的行数、时间范围与字节水位。它不修改任何数据，不扩展`SessionStore`业务端口，也不在
+Turn热路径上运行。带来源认证的Store先校验Store身份和投影Seal，再解析投影。
 
 | 合同 | 用途 | 关键不变量 |
 |---|---|---|
-| `StoreCapacityReport` | 三类逻辑水位及DB/WAL字节 | Store顺序固定；不含业务ID、路径和正文 |
-| `RetentionPolicy` | Cutoff、最大Item和三类动作开关 | 1≤`max_items`≤10000 |
-| `MaintenancePlan` | 公开Dry Run | 候选计数不超过上限；集合摘要绑定全部Item |
-| `MaintenanceProgress` | 可恢复游标 | `applied+skipped=next_ordinal`；running必有Backup摘要 |
-| `MaintenanceExecutionReport` | 执行结果 | 返回原Plan、最终Progress和After容量 |
-| `StoreRestoreReport` | 完整回滚结果 | 备份摘要与恢复后容量可复核 |
+| `StoreCapacitySnapshot` | 单类事实的水位：分类行数、最早与最晚创建时间、活动/终态/未知行数、Artifact正文字节 | 行数非负；时间范围不倒置；不含业务ID、路径和正文 |
+| `StoreCapacityReport` | 同一读事务内的数据库与WAL字节、三类快照 | 快照按`session`、`protocol_request`、`artifact`的固定顺序排列 |
 
-内部`PlanItem`保存`kind/key/precondition_sha256`。Key只进入`store_maintenance_items`，不进入公开报告；Plan Payload、Key、候选
-顺序和Progress均在加载时重新校验。
+两个合同定义在[`capacity_contracts.py`](../../src/harnessix/session/capacity_contracts.py)。
 
-### 24.3 禁删与执行顺序
+当前调用方：状态备份校验（`product_config/state_backup_validation.py`）用`load_thread_facts`和Protocol Request的容量扫描
+核对备份内容；`capacity_report`给出完整报告，目前只有测试调用。
 
-- 未归档、活动、不确定效果、Fork来源或保留期内Thread禁止删除；
-- 任意`accepted` Protocol Request存在时，Session与Artifact全局保护；
-- Artifact只在Published、到期、Owner非活动且无不确定效果时清空正文；
-- Thread候选必须先包含其全部Published Artifact Body Item；容量不足时整组不选；
-- Protocol只删除满足Cutoff的completed/failed行；
-- 执行时事实变化不重选候选，只将原Item计为Skip。
-
-### 24.4 原子恢复伪代码
-
-```text
-execute(plan_id, backup):
-    require runtime owner and quiet window
-    validate immutable plan/items/progress
-    if planned:
-        create or reuse plan-bound verified backup
-        atomically mark running with backup sha256
-    for batch from next_ordinal:
-        begin immediate
-        reload and validate plan/items/progress
-        apply or skip each item after current protection checks
-        CAS advance ordinal and counts in the same transaction
-        commit
-    return after capacity
-
-restore(backup):
-    reject authenticated Store or authenticated Backup downgrade
-    owned single worker with original deadline and cancellation signal
-    verify bounded application id, quick_check and sha256
-    copy to exclusive temporary file; verify copied digest and fsync
-    initialize/migrate and validate candidate Session and capacity
-    recheck original Owner; require current WAL quiet
-    check cancellation/deadline; atomically replace once
-    finally clean only owned staging files after original worker settles
-    initialize and rescan capacity
-```
-
-完整字段、序列图、故障窗口和运维限制见
-[0.9.3b详细设计](../changes/m09-3b-persistent-capacity-and-retention.md)与
-[ADR 0090](../adr/0090-plan-first-store-maintenance-and-backup.md)。逻辑删除不保证文件缩小；自动Checkpoint/Vacuum仍不属于本模块
-当前热路径。
-候选预检、大小/期限、重复父取消、真实WAL读者及发布确认丢失的完整流程见
-[R1维护安全详设](../changes/m09-r1-store-maintenance-safety.md)。它不关闭认证产品完整备份和三平台恢复门禁。
+按计划清理旧数据的Store维护（Plan、Execute、Backup、Restore）不在1.0范围内，其实现已移出主干，保留在标签
+`archive/parked-features-b62`（[ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)）。
 
 ## 25. 变更记录
 

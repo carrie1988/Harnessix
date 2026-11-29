@@ -1077,3 +1077,8 @@ Chat/Anthropic声明Native JSON string投影；不会改变公共ModelRequest/Ev
 - 终态与工具调用不匹配、调用结构错误等仍由适配器判为协议错误，不变。测试见
   [`test_openai_chat.py`](../../tests/models/test_openai_chat.py)与[`test_anthropic.py`](../../tests/models/test_anthropic.py)的
   `test_empty_reply_is_a_completed_response_for_the_runtime_to_judge`。
+
+## 当前增量：删除没有调用方的`max_input_rate`
+
+- [`pricing.py`](../../src/harnessix/models/pricing.py)中的`max_input_rate`在源码、测试和脚本里都没有调用方，已删除。
+  价格合同、计价与估算的行为不变。

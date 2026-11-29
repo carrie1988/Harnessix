@@ -1632,8 +1632,7 @@ Transaction Store／Record Codec 的[可选归属读进度](../changes/m09-r4-gi
   Record v3/v4、stored-record v4、Diff v2、Review v2），否则无损转换为原v1/v2成员，字节与指纹不变。
   原Mutation/Plan拒绝夹带新代际成员。公开保护把Review v2按已知格式重建全文后扫描（`domain/review_text.py`）。
 - `edit`保留原权限，`replace`/`create`沿用模型给出的0644/0755，回滚恢复原权限；发布、复核与崩溃对账
-  按字段比较观察到的真实权限与记录（`filesystem.same_file_version`）。Git交付读取来源仍用只认0644/0755的
-  `planner._read_existing`。
+  按字段比较观察到的真实权限与记录（`filesystem.same_file_version`）。
 - 新代际记录在原业务事务内把账本升级为Schema4，旧程序打开时失败关闭；状态备份接受Schema4。
 - Git交付在`git_delivery_source`读入原Patch后以`git_delivery_source_mode_unsupported`拒绝新代际，不进入`git.py`。
 - Diff在保留0644/0755以外的权限时追加`preserved mode`行。
