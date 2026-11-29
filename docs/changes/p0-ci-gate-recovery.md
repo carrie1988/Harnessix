@@ -360,3 +360,4 @@ Windows完整测试集（2026-11-11）：CI的Windows任务只跑到一部分，
 
 一次性接受积压的结构债务，换来门禁重新生效。不这样做，只能先完成数周的重构，CI在此期间继续失效，代价更高。
 0.10.0b61发布：升版本带来的SBOM、许可证证据与锁文件变化随本说明一并提交。内容是NL2Repo bad-case一轮（db514ece，负责人2026-11-28批准的范围，变更设计见[nl2repo-badcase-round](nl2repo-badcase-round.md)）：超长命令被拒时给出实际字节数、上限和改法；补丁里不能写的路径指出`files[i]`与受保护名称；ADR 0179无害的补丁缺陷（前后文字相同的edit、delete多带的content/mode）不再让整批作废；ADR 0181从说明写新代码的默认做法与三套执行指令共用一条完成规则；ADR 0182摘要被输出上限截断后改用更短形式重试；ADR 0180无人值守运行从第一步起告知时限与调用上限，并在所有服务商上发剩余量提醒（只是提醒，到上限仍直接中止）；Harbor协议运行器以`--unattended`启动产品服务。新增`spec/workspace-patch-output-v3.schema.json`（只有带说明时才输出v3，否则v2字节不变）。
+0.10.0b62发布：升版本带来的SBOM、许可证证据与锁文件变化随本说明一并提交。内容是一项稳定性修复（656e3212，变更设计见[session-db-lock-wait](session-db-lock-wait.md)）：ADR 0183把Session Store与协议命令账本在`sessions.db`上的连接等锁上限从5秒提高到60秒，磁盘繁忙时一次慢提交不再让正在运行的Turn以`storage_busy`失败或停在`calling_model`；超过上限的错误码与语义不变，不自动重试。
