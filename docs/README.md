@@ -58,7 +58,6 @@ related_tests:
   - tests/product_ui/test_interactions.py
   - tests/product_ui/test_app_interactions.py
   - tests/product_ui/test_stdio_product.py
-  - tests/agent/test_store_maintenance.py
   - tests/product_config/test_action_recovery.py
 supersedes: []
 ---
@@ -84,7 +83,7 @@ supersedes: []
 从初始源码独立副本执行，原目录禁止写入；当前尚未运行，不计自主编码或 Beta 成功。
 
 [阶段无关用户观察复核](changes/m09-r4-git-user-observation.md#10-阶段无关的原观察只读复核)
-与[模块接口边界](modules/product-config.md#既有观察的阶段无关只读复核)说明 B3 必需只读依赖及共享 helper 的工作区实现：
+与模块接口边界（该节已随内置Git交付移出主干，见标签`archive/parked-features-b62`）说明 B3 必需只读依赖及共享 helper 的工作区实现：
 显式原 Session/transactions/ports，prepare 保留 pending Call，collector 保留原窗口；不重收集、写 CAS 或生成批准。
 [专项证据发布入口](validation/git-user-observation-verification-2026-10-07-v1/README.md)的结论以实际发布原件为准；
 [approved-link 草案](changes/m09-r4-git-approved-link.md)保持 `draft`，不代表完整 B3 认证或上线，B4/B7、同步响应性 P1 与 approved Writer 均未闭合。
@@ -184,7 +183,7 @@ R3新增[Profile观测分类与证据缺失停止详设](changes/m09-r3-profile-
 
 Git 产品接线已有原成功 Patch 来源、[只读 HEAD 基准](changes/m09-r4-product-git-baseline.md)、
 [完整 U 观察/复核](changes/m09-r4-git-user-observation.md)、Core2/Review、Checkpoint 准备及 prepared 认证/审批历史的内部组件，
-实际接口与未装配范围以[模块设计](modules/product-config.md#用户-git-完整只读观察边界)为准。
+实际接口与未装配范围以模块设计（该节已随内置Git交付移出主干，见标签`archive/parked-features-b62`）为准。
 [原基准验证](validation/git-baseline-2026-09-30-v1/README.md)只覆盖该固定阶段，不替代后继组件证据；
 原组件库 Commit/Checkpoint、只读依赖或历史 approved 事实均不能视为默认产品写流程已接通。
 

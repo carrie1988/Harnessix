@@ -26,59 +26,22 @@ related_tests:
   - tests/product_config/test_patch_missing_parents.py
   - tests/delivery/test_preserved_file_modes.py
   - tests/delivery/test_path_case_aliases.py
-  - tests/product_config/test_git_source_native_progress.py
-  - tests/product_config/test_git_user_native_control.py
-  - tests/product_config/test_git_checkpoint_scope_control.py
-  - tests/delivery/test_git_tree_projection_layered.py
-  - tests/product_config/test_git_authentication_origin.py
-  - tests/delivery/test_git_material_cas_control.py
-  - tests/delivery/test_git_prefix_sql_lifecycle.py
   - tests/product_config/test_git_delivery_core_store.py
-  - tests/product_config/test_git_delivery_route_core.py
   - tests/delivery/test_workspace_record_reference.py
-  - tests/delivery/test_git_private_source.py
-  - tests/delivery/test_git_store_schema_v2.py
-  - tests/delivery/test_git_material_trace2_contracts.py
-  - tests/product_config/test_git_material_trace2_binding.py
-  - tests/product_config/test_git_trace2_success_observation.py
-  - tests/governance/test_git_trace2_projection.py
-  - tests/delivery/test_git_inventory_materials.py
-  - tests/delivery/test_git_inventory_materials_capacity.py
-  - tests/delivery/test_git_inventory_contracts.py
-  - tests/delivery/test_git_inventory_wire.py
-  - tests/delivery/test_git_object_references.py
-  - tests/delivery/test_git_tree_closure.py
-  - tests/delivery/test_git_material_cas.py
   - tests/delivery/test_cas_write_authority.py
-  - tests/product_config/test_git_material_cas_integration.py
-  - tests/product_config/test_git_object_material.py
-  - tests/product_config/test_git_delivery_process.py
-  - tests/delivery/test_git_store_readonly.py
   - tests/product_config/test_product_patch_rollback.py
   - tests/product_config/test_product_rollback_sdk.py
-  - tests/delivery/test_git_checkpoint_guard.py
   - tests/delivery/test_windows_io_contracts.py
   - tests/delivery/test_planner.py
   - tests/delivery/test_store.py
-  - tests/product_config/test_git_material_stream_ownership.py
   - tests/delivery/test_diff.py
   - tests/delivery/test_filesystem.py
   - tests/delivery/test_rollback_binding.py
-  - tests/delivery/test_git.py
-  - tests/delivery/test_git_push.py
   - tests/product_config/test_preflight.py
   - tests/trusted_actions/test_schemas.py
   - tests/governance/test_product_runtime_convergence.py
 supersedes: []
 ---
-
-## 完整 Git 产品执行意图边界
-
-[完整 Git 交付计划设计](../changes/m09-r4-git-delivery-plan.md)已实现无绑定全对象范围、
-完整 Core→原 Route→Review 引用封套、严格实际类型快照及 512KiB 规范字节。
-材料入口复用原 CAS 全图、父历史、目标树、Diff 及提交编码，不能签发批准或执行 Git。
-默认产品工具未变化；正式 Artifact/Session/Router 归属、新批准、ProductLink/NativeBridge、
-A/T2/D 写阶段与 Backup2 仍须闭合，不将组件验证当作 R4 或商业发布验收。
 
 # Delivery模块设计
 
@@ -149,22 +112,22 @@ A/T2/D 写阶段与 Backup2 仍须闭合，不将组件验证当作 R4 或商业
 本文描述[`contracts.py`](../../src/harnessix/delivery/contracts.py)、
 [`planner.py`](../../src/harnessix/delivery/planner.py)、[`store.py`](../../src/harnessix/delivery/store.py)、
 [`filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`diff.py`](../../src/harnessix/delivery/diff.py)、
-[`git_contracts.py`](../../src/harnessix/delivery/git_contracts.py)、
-[`git_store.py`](../../src/harnessix/delivery/git_store.py)、[`git.py`](../../src/harnessix/delivery/git.py)和
-[`git_push.py`](../../src/harnessix/delivery/git_push.py)的当前实现。Workspace路径、Snapshot与Lease以
+`git_contracts.py`、
+`git_store.py`、`git.py`和
+`git_push.py`的当前实现。Workspace路径、Snapshot与Lease以
 [Workspace模块设计](workspace.md)为事实源；统一审批和外部效果恢复以
 [Trusted Actions模块设计](trusted-actions.md)为当前审批、路由与外部效果恢复事实源；[Action Plane子系统设计](../subsystems/action-plane.md)只保存已删除体系的冻结历史，不是当前实现或迁移兼容内核。
 
 Git账本新增显式`read_only=True`，复用既有SQLite只读端口，读取原v1模型、拒绝全部写入口，
 不创建目录、不初始化或迁移。原DDL职责唯一提取到
-[`git_store_schema.py`](../../src/harnessix/delivery/git_store_schema.py)，只读核验版本及原六表结构。
+`git_store_schema.py`，只读核验版本及原六表结构。
 完整接口、字段、流程、数据流、失败、WAL边界和验证见
 [`Git账本只读总体与详细设计`](../changes/m09-r4-git-store-readonly.md)。
 该模式不等于来源认证或全事件前缀核验，默认产品仍没有Commit/Checkpoint工具，
 Git对象材料和完整备份恢复闭合尚未接线，不将领域接口当作产品交付完成。
 
 GitDB v2的[精确结构合同](../changes/m09-r4-git-store-v2-schema.md)已实现于
-[`git_store_schema_v2.py`](../../src/harnessix/delivery/git_store_schema_v2.py)：
+`git_store_schema_v2.py`：
 原六表加七表、唯一13表DDL、23个PK/UNIQUE内部索引，拒绝VIEW/TRIGGER/额外索引与非UTF-8库。
 只读核验先结构后版本；创建helper仅在调用者已有同连接事务逐条DDL，不修改metadata或自行提交。
 正式363项新测试含UTF-16四项回归，连同原Git/readonly97项共460通过。
@@ -173,7 +136,7 @@ GitDB v2的[精确结构合同](../changes/m09-r4-git-store-v2-schema.md)已实�
 默认Store仍使用v1并拒绝v2；结构合同不是自动迁移、认证Writer/Loader、完整Git交付或备份恢复。
 
 Git 完整对象材料新增原 CAS 薄适配：
-[`git_material_cas.py`](../../src/harnessix/delivery/git_material_cas.py) 的
+`git_material_cas.py` 的
 `GitObjectMaterialReference` 固定类型、格式、OID、正文 SHA／长度及原 CAS 地址；
 `GitMaterialCAS.persist/read` 在原容量内完整写入／回读，不建立业务目录或授权。
 原 [`store.py`](../../src/harnessix/delivery/store.py) 的 `put_blob` 重新确认耐久，
@@ -204,7 +167,6 @@ Delivery把交付拆成四个可独立证明的层次：
 
 - **Workspace Transaction**：冻结选择资源、before/after版本、顺序和指纹；
 - **Durable Publish**：逐成员写入、持久游标和事实对账；
-- **Managed Git Delivery**：绑定来源仓库，在私有Worktree中生成Tree与确定性Commit；
 - **External Push**：单独风险路由、审批、远端CAS和`UNKNOWN → reconcile`。
 
 这些层次可组合，但不共享一个伪原子事务。每个效果必须由自己的事实和账本收敛。
@@ -259,7 +221,6 @@ Delivery把交付拆成四个可独立证明的层次：
 | Cursor | 已由账本确认达到after状态的Mutation前缀长度 |
 | Diverged | 当前事实可观察，但不再属于允许的before/after有序前缀 |
 | Unknown | 效果或持久事实无法可靠证明，需要人工处置或更强对账 |
-| Managed Worktree | 位于Git私有状态根、由Git common directory登记的detached Worktree |
 | Checkpoint | Base Commit/Tree、目标Tree、Mutation集合和Worktree绑定的不可变证明 |
 | Deterministic Commit | 原始Commit正文、SHA-256和预期Git OID在执行前已冻结的Commit |
 | Remote Lease | Push使用Expected Remote OID形成的Git `--force-with-lease`旧值条件 |
@@ -276,10 +237,7 @@ Delivery把交付拆成四个可独立证明的层次：
 | Windows本地NTFS普通文件发布 | 原生端口实现候选 | 同一`WorkspaceTransactionRuntime`选择`windows_filesystem` | 原生创建/替换/删除、硬退出、权限和Root身份验证；不以macOS跳过证明支持 |
 | Rollback新事务 | 默认产品实现候选；宿主API独立保留 | `rollback_workspace_patch` / `build_rollback` | 产品要求同Thread来源、新批准及原after精确匹配；宿主API第三内容语义不同；原生结果单独验收 |
 | Git Repository Binding | 已实现 | `bind_repository` | 干净状态与危险配置测试 |
-| Managed Worktree | 已实现 | `plan_worktree/create_worktree/reconcile_worktree` | 注册崩溃恢复测试 |
-| Git Checkpoint | 已实现 | `create_checkpoint` | Tree、Blob和来源不变测试 |
 | 确定性Commit | 已实现 | `plan_commit/commit/reconcile_commit` | 对象写入/Ref更新硬退出测试 |
-| 单Ref Git Push | 已实现/显式装配 | Trusted Action Router → GitPushActionExecutor | 本地bare remote审批、响应丢失、硬崩溃重开和UNKNOWN只对账测试 |
 | 公网Git认证 | 未实现 | Runner不继承完整宿主凭据环境 | 无真实GitHub/GitLab证据 |
 | 产品CLI/TUI写链 | POSIX及Windows本地NTFS候选装配 | 同一Catalog/Review/Approval，不支持的卷省略 | 完整Windows编码、Git及发行仍由R4关闭 |
 | Worktree/Blob GC | 未实现 | 无 | 长期运行容量风险 |
@@ -336,7 +294,6 @@ Router持久化批准与运行状态，Commit完成不构成网络授权。
 3. 不允许把Workspace Lease替代文件before/after复核；
 4. 不允许把Transaction Plan用于未绑定的Workspace Root；
 5. 不允许把Checkpoint批准、Commit批准或已配置Upstream推导为Push批准；
-6. 不允许Push绕过Trusted Action Route直接调用`GitPushActionExecutor`；
 7. 不允许Push异常后按同一Intent自动再次调用`git push`；
 8. 不允许把Git工作目录配置、Hook或Filter作为隐式执行能力；
 9. 不允许把POSIX直接发布能力外推为Windows普通目录安全写；
@@ -352,14 +309,8 @@ Router持久化批准与运行状态，Commit完成不构成网络授权。
 | 4 | [`store.py`](../../src/harnessix/delivery/store.py) | `SQLiteWorkspaceTransactionStore` | 理解Blob耐久写和事务事件CAS |
 | 5 | [`filesystem.py`](../../src/harnessix/delivery/filesystem.py) | `WorkspaceTransactionRuntime` | 理解逐成员发布、崩溃和对账 |
 | 6 | [`diff.py`](../../src/harnessix/delivery/diff.py) | `build_workspace_diff` | 理解文本/二进制/重命名投影 |
-| 7 | [`git_contracts.py`](../../src/harnessix/delivery/git_contracts.py) | `GitRepositoryBinding`、Worktree/Checkpoint/Commit合同 | 理解Git阶段绑定 |
-| 8 | [`git_store.py`](../../src/harnessix/delivery/git_store.py) | `SQLiteGitDeliveryStore` | 理解Worktree、Checkpoint和Commit账本 |
-| 9 | [`git.py`](../../src/harnessix/delivery/git.py) | `_GitRunner`、`GitDeliveryRuntime` | 理解固定Git环境与本地交付 |
-| 10 | [`git_push.py`](../../src/harnessix/delivery/git_push.py) | `GitPushActionExecutor` | 理解Remote URL、单Ref Push和对账 |
 | 11 | 同上 | `git_push_descriptor`、`git_push_binding`、`build_git_push_definition` | 理解Route如何直接绑定Executor、资源与恢复模式 |
 | 12 | [`test_filesystem.py`](../../tests/delivery/test_filesystem.py) | 效果切点和硬退出夹具 | 对照普通目录恢复语义 |
-| 13 | [`test_git.py`](../../tests/delivery/test_git.py) | Worktree/Commit硬退出夹具 | 对照Git本地恢复语义 |
-| 14 | [`test_git_push.py`](../../tests/delivery/test_git_push.py) | Route/Push/Remote夹具 | 对照外部效果不可重放边界 |
 
 包根[`__init__.py`](../../src/harnessix/delivery/__init__.py)只提供模块说明，不导出稳定公共API。当前调用者从
 具体子模块导入，说明Delivery仍是内部生产库，不是已经承诺兼容性的独立SDK。
@@ -888,415 +839,12 @@ flowchart LR
 审批UI、协议和日志边界避免直接暴露超大或敏感Diff。多个相同内容新增会使重命名推断保持保守，不选择
 歧义候选。重命名展示不改变执行时的两个Mutation及其中断语义。
 
-## 18. 固定Git Runner与Repository Binding
-
-### 18.1 Git Runner
-
-`_GitRunner`要求Git可执行文件为绝对、可执行普通文件，并记录路径、dev/inode、大小、mtime/ctime和模式
-摘要；每次命令前重新核对。固定全局参数关闭Pager、Optional Lock、颜色、Hook、Fsmonitor、外部
-Attributes和AutoCRLF，并设置私有HOME、TMP与空Hook目录。
-
-环境从空白Allowlist构造，不继承仓库选择变量、用户Git配置、交互Prompt或凭据环境。允许协议只能是
-排序唯一的`file/https/ssh`子集。命令使用`subprocess.run`固定argv，不经Shell；默认20秒、Remote读取
-60秒、Push 120秒，stdout/stderr各最多1 MiB。
-
-### 18.2 GitRepositoryBinding字段
-
-| 字段组 | 当前绑定事实 |
-|---|---|
-| Workspace | platform、workspace_id、Root路径摘要与对象身份 |
-| Git根 | 精确Repository Root、Common Directory路径摘要与对象身份 |
-| 基准 | HEAD Commit OID、HEAD Tree OID、SHA-1/SHA-256对象格式 |
-| 工作区 | 含Untracked的Porcelain v2状态摘要；绑定时必须为空 |
-| 配置 | 包含Origin的完整有效Config输出摘要 |
-| 执行实现 | Git可执行文件身份、Git版本、Delivery实现摘要 |
-| 完整性 | 全合同Digest |
-
-`bind_repository`要求传入绝对精确Top-level Root，拒绝脏状态和Object Alternates。当前
-`git_delivery_implementation_digest`只Hash `git.py/git_checkpoint.py/git_contracts.py/git_store.py`，不覆盖Planner、
-Workspace Store、Push实现或依赖库版本；相关变化仍可能需要显式合同版本升级。
-
-### 18.3 危险仓库配置拒绝
-
-- Local `include/includeIf`；
-- `filter.*.clean/smudge/process`；
-- `core.sparseCheckout=true`；
-- Object Alternates；
-- Git Tree中的Submodule、`.gitmodules`和`.lfsconfig`；
-- `.gitattributes`正文中的Filter或`working-tree-encoding`。
-
-此策略是保守能力收缩，不代表可安全执行任意Git仓库功能。
-
-## 19. Managed Git Worktree合同与状态
-
-### 19.1 ManagedGitWorktreePlan
-
-| 字段 | 语义 |
-|---|---|
-| `worktree_id` | Worktree稳定UUID |
-| `transaction_id/fingerprint` | 绑定Workspace Transaction与批准对象 |
-| `repository` | 完整GitRepositoryBinding |
-| `path` | 私有状态根下生成的绝对路径 |
-| `created_at/fingerprint` | 创建时间与完整Plan摘要 |
-
-合同只校验路径为对应平台绝对路径且无控制字符；“必须位于当前Git Store的`worktrees/`目录”由Runtime生成
-路径保证，未编码为合同不变量。持久Plan包含宿主绝对路径，属于机器敏感数据。
-
-### 19.2 Worktree Binding
-
-Ready后绑定：
-
-- Worktree目录对象身份；
-- `.git`普通文件正文摘要；
-- Admin Directory路径摘要与对象身份；
-- `commondir`解析结果和`gitdir`回链摘要；
-- Worktree HEAD Commit；
-- Plan Fingerprint与完整Binding Digest。
-
-### 19.3 状态机
-
-```mermaid
-stateDiagram-v2
-    [*] --> prepared
-    prepared --> creating: approval repository and lease valid
-    prepared --> diverged: path occupied or unowned registration
-    prepared --> unknown: fact unavailable
-    creating --> ready: registered reset and binding captured
-    creating --> diverged: registration or binding conflict
-    creating --> unknown: fact unavailable
-```
-
-`ready/diverged/unknown`为终态。Ready记录保存Binding；风险终态必须无Binding并带Error Code。
-
-## 20. Worktree创建与恢复
-
-`plan_worktree`加载Transaction，绑定来源仓库，验证Transaction Snapshot，并在Git Store私有
-`worktrees/<uuid>`下生成绝对路径。它当前不限制Transaction Record必须处于prepared状态，Git流程主要把
-Transaction Plan和Blob当作只读交付输入。
-
-`create_worktree`比较Transaction Plan Fingerprint，重绑来源仓库并校验Workspace Lease，然后：
-
-1. `prepared → creating`先落账；
-2. 要求目标路径不存在；
-3. 固定执行`git worktree add --detach --no-checkout <path> <head>`；
-4. 固定执行`git reset --hard --no-recurse-submodules <head>`；
-5. 捕获`.git`、Admin、Backlink、Path和HEAD绑定；
-6. `creating → ready`。
-
-```mermaid
-sequenceDiagram
-    participant H as Host
-    participant G as GitDeliveryRuntime
-    participant J as Git Store
-    participant R as Source Repository
-    participant W as Managed Worktree
-    H->>G: create worktree with transaction fingerprint and lease
-    G->>R: rebind clean repository
-    G->>J: prepared to creating
-    G->>R: git worktree add detached no checkout
-    R-->>W: registration and gitfile
-    G->>W: reset hard to approved HEAD
-    G->>W: capture admin backlink and identity
-    G->>J: creating to ready
-```
-
-### 20.1 Reconcile
-
-对非终态，`reconcile_worktree`比较目标路径是否存在和Git登记列表是否包含该绝对路径：
-
-- 两者都不存在：保持当前Record；
-- 只有一方存在：终结为diverged；
-- 两者都存在且状态为creating：再次`reset --hard`并捕获Binding；
-- 两者都存在但状态仍prepared：标记无账本效果diverged；
-- Binding捕获失败：diverged；
-- Ready状态：重新捕获并要求完全相等，否则抛`git_worktree_changed`。
-
-`reconcile_worktree`没有Lease或Approval参数，但在`creating`状态下可能执行`reset --hard`。从
-`create_worktree`内部进入对账前已完成授权；直接调用公开Reconcile则依赖宿主信任边界。生产API需要区分
-只读对账与可修复恢复，或为后者重新要求Owner/Fencing。
-
-### 20.2 当前清理边界
-
-模块没有`remove_worktree/prune/gc`生命周期。Ready、Diverged、Unknown和测试失败留下的Worktree及Git
-Admin记录需要外部运维处置；不能直接删除目录而忽略`git worktree remove/prune`的Common Directory状态。
-
-## 21. Git Checkpoint
-
-`create_checkpoint`要求Worktree为ready且Binding仍相等、来源Repository Binding仍相等、Transaction
-Fingerprint仍匹配，并在开始时校验Workspace Lease。相同Worktree最多保存一个Checkpoint。
-
-Checkpoint构建：
-
-1. 在Git私有TMP创建独立`GIT_INDEX_FILE`；
-2. `read-tree`载入批准时Base Tree；
-3. 对每个Mutation用`ls-tree/cat-file`证明before与Base Tree一致；
-4. 删除目标使用`update-index --force-remove`；
-5. 新正文从私有Blob读取，以`hash-object -w --stdin`写入Git Object Store；
-6. `update-index --cacheinfo`只加入计划路径；
-7. `write-tree`生成目标Tree；
-8. `diff-tree`证明Base到目标Tree只包含Mutation路径；
-9. 复核原Lease，要求已跟踪变化只涉及Manifest、Index为完整Base/目标Tree，原生成员为before/after并复核Snapshot；
-10. 物化前再次复核Lease，在Managed Worktree执行`read-tree --reset -u <tree>`；
-11. 核对Worktree Index Tree及每个目标文件正文/模式；
-12. 保存前复核Lease，保存不可变Checkpoint并删除临时Index。
-
-```mermaid
-sequenceDiagram
-    participant G as GitDeliveryRuntime
-    participant L as Lease Store
-    participant R as Source Object Database
-    participant I as Private Temporary Index
-    participant W as Managed Worktree
-    participant J as Git Store
-    G->>L: assert lease once at entry
-    G->>I: read approved base tree
-    loop each mutation
-        G->>R: verify base entry and blob
-        G->>R: write target blob when present
-        G->>I: update only planned path
-    end
-    G->>I: write target tree
-    G->>R: verify exact tree delta
-    G->>L: recheck lease before guard
-    G->>W: require known member images and index tree
-    G->>L: recheck lease before materialization
-    G->>W: reset index and files to target tree
-    G->>W: verify materialized mutations
-    G->>L: recheck lease before persistence
-    G->>J: save immutable checkpoint
-```
-
-`GitCheckpoint`绑定Worktree Plan/Binding、Transaction Plan、Repository Binding、Base Commit/Tree、目标Tree、
-Mutation摘要、时间和自身Digest。Checkpoint没有状态机：Git Blob/Tree或Worktree物化后、Checkpoint落盘前
-崩溃时，重新调用会重建确定内容。临时Index删除为best effort。
-
-当前Lease在入口、保护前、物化前和保存前复核，不自动续租。
-[来源保护详设](../changes/m09-r4-git-checkpoint-source-guard.md)与
-[`git_checkpoint.py`](../../src/harnessix/delivery/git_checkpoint.py)明确第三内容、计划外跟踪修改和未知Index拒绝，
-无关未跟踪文件保留，已知before/after镜像支持保存失败后的确定性重建。
-合作式Lease和离散Snapshot不提供OS原子锁；命令期间到期、观察后的外部编辑及不可达对象GC仍有边界。
-
-## 22. 确定性Git Commit
-
-### 22.1 GitCommitSpec
-
-| 字段组 | 绑定事实 |
-|---|---|
-| 身份 | Commit UUID、Checkpoint |
-| Ref | 新`refs/heads/...`、Parent OID、Tree OID |
-| 作者 | Name、Email、含时区Authored At |
-| 正文 | 末尾换行的Message、原始Commit正文SHA-256 |
-| 安全 | `hooks_policy=disabled`、Implementation Digest |
-| 结果 | Expected Commit OID、Spec Fingerprint |
-
-`plan_commit`先让Git `check-ref-format`校验Branch，并要求Ref不存在；规范化Message末尾换行；使用固定Tree、
-Parent、作者/提交者和时间生成原始Commit bytes；用不带`-w`的`hash-object -t commit --stdin`计算预期OID。
-规划不创建Branch，也不写Commit对象。
-
-### 22.2 Commit状态机
-
-```mermaid
-stateDiagram-v2
-    [*] --> prepared
-    prepared --> committing: fingerprint repository and lease valid
-    prepared --> diverged: unowned ref effect or conflict
-    prepared --> unknown: object fact unavailable
-    committing --> interrupted: object may exist ref absent
-    committing --> committed: object and ref exactly match
-    committing --> diverged: ref occupied by another oid
-    committing --> unknown: object or ref cannot be proven
-    interrupted --> committing: approved resume
-    interrupted --> committed: reconcile proves result
-    interrupted --> diverged: ref conflict
-    interrupted --> unknown: fact unavailable
-```
-
-### 22.3 Commit执行
-
-执行先比较Spec Fingerprint、Repository Binding和Workspace Lease。进入`committing`后：
-
-1. 重建并核对原始Commit正文SHA-256；
-2. 若预期OID对象不存在或正文不匹配，执行`hash-object -t commit -w --stdin`；
-3. 读取目标Ref；不存在时再次校验Lease；
-4. `update-ref --create-reflog ... <expected> <all-zero-old>`原子创建新Ref；
-5. 再次核对Commit对象完整正文和Ref OID；
-6. 进入`committed`并保存OID。
-
-来源HEAD、Index和当前Branch均不移动。所有Commit Hook被固定Runner禁用。目标Branch在规划时和提交时均
-要求不存在；`update-ref`零旧值条件防止并发创建覆盖。
-
-### 22.4 Commit对账
-
-| Ref事实 | Commit对象事实 | 结论 |
-|---|---|---|
-| Expected OID | 完整正文匹配 | 非prepared收敛committed；prepared标记unowned effect diverged |
-| Ref不存在 | 对象匹配或不存在 | prepared保持；committing转interrupted；interrupted保持 |
-| 其他OID | 任意 | diverged/git_ref_changed |
-| Expected OID | 正文不匹配/不可证明 | unknown或`git_commit_changed` |
-
-Commit对象写入是内容寻址幂等效果；Branch Ref更新是CAS效果。硬退出测试分别覆盖对象写入后和Ref更新后。
-
-## 23. Git Delivery Store
-
-```mermaid
-erDiagram
-    GIT_DELIVERY_METADATA {
-        text key PK
-        text value
-    }
-    GIT_WORKTREES {
-        text worktree_id PK
-        text transaction_id UK
-        text state
-        integer sequence
-        text payload
-    }
-    GIT_WORKTREE_EVENTS {
-        text worktree_id FK
-        integer sequence PK
-        text state
-        text payload
-    }
-    GIT_CHECKPOINTS {
-        text checkpoint_id PK
-        text worktree_id UK
-        text transaction_id UK
-        text digest
-        text payload
-    }
-    GIT_COMMITS {
-        text commit_id PK
-        text checkpoint_id UK
-        text branch_ref UK
-        text state
-        integer sequence
-        text payload
-    }
-    GIT_COMMIT_EVENTS {
-        text commit_id FK
-        integer sequence PK
-        text state
-        text payload
-    }
-    GIT_WORKTREES ||--o{ GIT_WORKTREE_EVENTS : appends
-    GIT_COMMITS ||--o{ GIT_COMMIT_EVENTS : appends
-```
-
-Git Store同样使用SQLite WAL、FULL、Foreign Key、5秒busy timeout和Schema v1；POSIX目录/DB收紧为0700/0600。
-Worktree和Commit当前投影与事件在单个`BEGIN IMMEDIATE`事务内CAS推进。Checkpoint单行自动提交，并以
-Worktree ID和Transaction ID双唯一保证幂等。
-
-完整性边界与Transaction Store相同：加载校验合同、冗余列、当前事件和事件数量，不验证历史事件Hash链。
-Git Store与Transaction Store是两个SQLite文件，与Lease DB也不共享事务。
-
-## 24. Git Push合同与Remote规范化
-
-### 24.1 Remote URL
-
-`canonical_git_remote_url`最多接受4096 UTF-8字节，拒绝首尾空白、控制字符、Query、Fragment、URL密码和
-不支持协议。支持：
-
-- `https://host/path`，不允许User Info；
-- `ssh://user@host/path`和受限SCP风格`user@host:path`；
-- 显式`allow_file_remote=True`时的绝对本地路径或`file://localhost/...`。
-
-Host经IDNA、小写、IPv4/IPv6规范化；Path先Percent Decode，拒绝空段、`.`、`..`、反斜线和控制字符，
-再按稳定Safe集合编码。Intent只保存规范URL的SHA-256，不保存URL原文。
-
-### 24.2 GitPushIntent
-
-| 字段 | 语义 |
-|---|---|
-| `push_id` | Push稳定身份 |
-| `repository_binding_digest` | 本地仓库完整绑定 |
-| `remote_name/url_sha256` | 固定Remote名称与规范URL身份 |
-| `local_ref/local_oid` | 只允许Branch Ref和计划本地OID |
-| `remote_ref` | 单个目标Branch Ref |
-| `expected_remote_oid` | 远端旧值；空表示必须不存在 |
-| `force_mode` | `fast_forward_only/force_with_lease` |
-| `idempotency_key/digest` | Action幂等身份与合同摘要 |
-
-`prepare_intent`只核对本地Repository Binding、Local Ref和Remote配置，不连接远端。Expected Remote OID由
-调用者提供；当前模块没有“经独立网络读取批准后生成Remote Observation”的正式端口，来源可信性依赖上层。
-
-### 24.3 Tool合同
-
-`git_push_descriptor`声明`git.push`为High Risk、Non-idempotent Write、必须Approval、必须Idempotency、
-支持Reconcile且禁止并发的Tool。Tool版本绑定Git Push实现Digest、`GitPushIntent`输入Schema和Receipt Schema。
-`git_push_binding`进一步固定`source=builtin`、`source_id=harnessix.product`、`recovery_mode=external_reconcile`与
-`executor_id=delivery.git-push`；`build_git_push_definition`只接受与Executor仓库根完全相同且`cwd=.`的规划上下文。
-
-## 25. Push统一Route与旁路防护
-
-```mermaid
-sequenceDiagram
-    participant H as Host
-    participant T as Trusted Action Router
-    participant P as Execution Plan Store
-    participant A as Action Audit Store
-    participant G as GitPushActionExecutor
-    participant R as Remote Ref
-    H->>T: plan GitPushIntent
-    T->>P: persist immutable execution plan
-    T->>A: persist pending approval route
-    H->>T: approve exact route fingerprint
-    T->>A: ready then running
-    T->>G: execute frozen route and intent
-    G->>R: observe expected oid then single push
-    R-->>G: resulting remote oid or lost response
-    G-->>T: receipt, failure or uncertain outcome
-    T->>A: persist terminal state or unknown
-```
-
-`TrustedActionRouter`是唯一批准与状态权威，不再把Route投影为第二个`ActionRequest`。规划时Resolver固定Remote URL摘要、
-Remote Ref/Expected OID两类规范资源；执行时`GitPushActionExecutor`重新核对以下事实：
-
-- Route Binding逐字段等于当前`git_push_binding`，恢复模式为`external_reconcile`；
-- Execution Plan ID与Invocation ID一致，External Action ID已经由Router稳定生成；
-- Route中的规范参数、Idempotency Key和持久`GitPushIntent`完全一致；
-- Route资源集合与根据Intent重新解析的Remote/Ref资源完全一致；
-- Router已经持久检查Execution Plan、Approval、当前Binding和`running`状态后才调用Executor。
-
-因此未批准Route由Router以`action_not_approved`拒绝，篡改Intent/资源/Binding由Executor失败关闭。直接调用
-`GitPushActionExecutor`或底层`_GitRunner`仍属于受信宿主代码能力；不受信扩展不能持有这些对象，OS级恶意同进程代码
-不在Python对象边界的防护范围内。
-
-## 26. Push执行、UNKNOWN与对账
-
-### 26.1 执行前检查
-
-1. 重绑本地仓库并要求等于Repository Binding；
-2. 核对Remote名称和当前Push URL摘要；
-3. 核对Local Ref仍指向Intent Local OID；
-4. `ls-remote --refs`读取Remote Ref并要求等于Expected OID；
-5. `fast_forward_only`且旧OID存在时，要求旧OID是Local OID祖先。
-
-### 26.2 单次Push
-
-两种Force Mode都使用显式
-`--force-with-lease=<remote-ref>:<expected-or-zero>`和单一`local-ref:remote-ref` Refspec。区别是
-`fast_forward_only`额外执行祖先检查；`force_with_lease`允许非快进，但仍要求旧OID精确匹配。固定
-`--no-verify`禁用Pre-push Hook。
-
-Push命令开始后，启动/等待异常、返回丢失或后续Remote读取失败都转为`UncertainEffectError`，由Trusted Action
-Router把Route推进为`unknown`。若命令返回后Remote为Local OID则成功并生成`GitPushReceipt`；命令失败且
-Remote仍为Expected OID则确定失败；第三OID为Unknown。Action Audit不复制第二份Effect Receipt，远端Ref是对账权威。
-
-### 26.3 Reconcile
-
-```mermaid
-flowchart TD
-    Start[reconcile persisted push intent] --> Bind[verify repository and remote binding]
-    Bind --> Read[ls-remote exact branch ref]
-    Read --> Target{current equals local oid}
-    Target -- yes --> Success[succeeded with receipt]
-    Target -- no --> Old{current equals expected oid}
-    Old -- yes --> Failed[failed not applied]
-    Old -- no --> Manual[manual intervention remote diverged]
-```
-
-对账不再执行Push。Remote为目标OID收敛成功；仍为旧OID收敛失败；第三OID进入人工处置。网络读取失败保持
-Unknown。Receipt保存Push ID、Remote名称/Ref/OID、URL摘要、观察时间和Digest，不保存Remote URL或凭据。
+## 18–26. 已移出主干的内置Git交付
+
+受管Git Worktree、Checkpoint、确定性Commit、Git Delivery Store与单Ref Push不在1.0范围内。其源码、测试和
+接口描述已自主干移除，完整保留在标签`archive/parked-features-b62`；决策见
+[ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)。本文其余章节只描述仍在
+主干的Workspace事务、Diff、回滚与受管Patch交付；用户提交代码经批准的沙箱外命令完成。
 
 ## 27. 跨Store一致性与事务边界
 
@@ -1307,7 +855,6 @@ Delivery路径涉及最多六个独立事实域：
 | Transaction Plan/Record/Event | `transactions.db` | 单SQLite事务 |
 | before/after正文 | `blobs/<sha256>` | 单文件原子替换；先于Plan记录 |
 | Workspace Owner/Fence | Lease DB | 单Lease行事务 |
-| Worktree/Checkpoint/Commit | `git-delivery.db` | 单Git记录事务 |
 | Git Object/Ref/Worktree | Git Common Directory与受管路径 | Git单命令或对象内容寻址语义 |
 | Push Route/外部Action | Execution Plan、Action Audit与Remote Ref | 两个SQLite Store分别事务；Remote使用Git CAS |
 
@@ -1437,7 +984,6 @@ Ref事实执行Reconcile，不能据取消异常推导“未发生效果”。�
 | Reconcile Worktree可执行Reset但无Lease | 直接恢复入口可修改受管路径 | 拆只读Observe与Authorized Repair |
 | Checkpoint仅入口校验Lease | 长操作可能越过Lease继续写 | 阶段复核/续租和可中断Owner |
 | Worktree路径仅合同绝对、不绑定Store Root | 私有DB被重写后可指向其他绝对路径 | 合同加入State Root摘要与运行时Containment复核 |
-| Managed Worktree不核对完整Status和计划外文件 | 同UID外部修改或未跟踪文件可能留在私有Worktree | 物化前后验证Index、Tracked和Untracked全量事实 |
 | Event无Hash链/签名 | 同UID篡改历史不一定被发现 | 前序Hash、Checkpoint签名或受控远端审计 |
 | 同UID宿主可改Store/Git对象 | 本地文件权限不抵御同UID恶意进程 | 进程隔离、独立Service身份和权限边界 |
 | Public Push认证未实现 | 无法安全使用真实私有Remote | Secret Scope、SSH Known Hosts、Agent/Keychain适配 |
@@ -1491,9 +1037,6 @@ Trace可在受限属性中记录Transaction/Plan/Route ID，但Metric Label保�
 | `WorkspaceTransactionRuntime` | POSIX发布与Rollback | 宿主装配生命周期 | 无内部Owner线程或取消Token |
 | `WorkspaceDiffDocument` | 完整Diff | 短生命周期/可外置Artifact | 最多64 MiB UTF-8 |
 | `_GitRunner` | 固定Git子进程能力 | Git/Push Runtime生命周期 | 身份每次复核；无进程树Owner |
-| `GitDeliveryRuntime` | Repo/Worktree/Checkpoint/Commit | 宿主装配生命周期 | Store和Lease由外部关闭 |
-| `SQLiteGitDeliveryStore` | Git阶段账本 | 长期连接，必须close | 两类事件CAS、Checkpoint唯一 |
-| `GitPushActionExecutor` | 单Ref外部写与对账 | Tool注册生命周期 | Async通过线程调用同步Git |
 | `git_push_descriptor/git_push_binding` | 固定模型合同、风险与恢复身份 | Definition构造时 | Tool版本绑定实现和Schema摘要 |
 | `build_git_push_definition` | 绑定仓库根、Resolver与Executor | 受信宿主装配生命周期 | 规划Workspace必须精确匹配 |
 
@@ -1509,13 +1052,9 @@ Trace可在受限属性中记录Transaction/Plan/Route ID，但Metric Label保�
 | `reconcile` | Transaction ID和Root | 事实收敛，不回退Cursor | 无 | 当前可推进Record |
 | `build_rollback` | 原Record published | 总是新Plan/新批准 | 无 | 不应自动执行 |
 | `bind_repository` | 绝对精确干净Git Root | 同事实确定Binding | 每命令20秒 | 固定Git能力 |
-| `plan/create/reconcile_worktree` | Transaction、Binding、指纹、Lease | Store ID幂等；Reconcile可能修复 | 命令20秒 | 私有Worktree Root |
-| `create_checkpoint` | Ready Worktree、Lease | Worktree唯一Checkpoint | 多命令无总Deadline | 写Git对象和Managed Worktree |
 | `plan_commit` | Checkpoint、新Branch和作者信息 | Commit正文确定 | 多命令 | 只读计算OID |
 | `commit/reconcile_commit` | Spec指纹、Binding、Lease | 对象内容寻址+Ref CAS | 多命令 | 创建本地Branch |
 | `prepare_intent` | Local Ref、Remote配置和旧OID | 构造不可变Intent | 本地命令 | 不连接Remote |
-| `GitPushActionExecutor.execute` | Router已把精确Plan推进为running | 单次Remote CAS | Push 120秒；取消不完善 | 外部网络写；仅受信Router持有 |
-| `GitPushActionExecutor.reconcile` | 持久Intent | 只读Remote事实 | 60秒 | 外部网络读 |
 
 ## 36. 核心业务逻辑伪代码
 
@@ -1564,52 +1103,6 @@ publish(transaction, root, approval, lease):
     persist published
 ```
 
-### 36.3 Git Checkpoint与Commit
-
-```text
-checkpoint(ready_worktree, transaction, lease):
-    verify worktree binding, repository binding and lease
-    load base tree into private index
-    for each mutation:
-        prove before equals base tree entry
-        write target blob and update only that index path
-    write tree and prove exact changed-path set
-    materialize tree into managed worktree
-    verify index tree and planned after images
-    persist immutable checkpoint
-
-commit(checkpoint, spec, approval, lease):
-    verify spec fingerprint, repository and lease
-    persist committing
-    reconstruct exact raw commit bytes
-    write content-addressed commit object when absent
-    assert lease again before ref effect
-    create new branch ref with all-zero expected old oid
-    prove object body and ref
-    persist committed
-```
-
-### 36.4 Push与对账
-
-```text
-push(intent):
-    verify repository, remote url digest and local ref oid
-    remote_before = ls_remote(exact remote branch)
-    require remote_before equals approved expected oid
-    if fast_forward and old exists: require old is ancestor of local
-    invoke exactly one push with force-with-lease old oid
-    after = ls_remote(exact remote branch)
-    if after equals local: return success receipt
-    if command rejected and after equals old: return failed
-    otherwise return unknown
-
-reconcile_push(intent):
-    current = ls_remote(exact remote branch)
-    if current equals local: succeeded
-    else if current equals expected: failed not applied
-    else: manual intervention
-```
-
 ## 37. 源码与测试映射
 
 | 设计元素 | 源码 | 关键符号 | 测试 | 测试符号/证明 |
@@ -1627,19 +1120,9 @@ reconcile_push(intent):
 | Lease中途过期 | 同上 | `_assert_lease` | 同上 | `test_expired_lease_stops_before_next_member_effect` |
 | Rollback新事务 | 同上 | `build_rollback` | 同上 | `test_rollback_is_a_new_approved_transaction_and_preserves_original` |
 | Approval/Fencing | 同上 | `WorkspaceTransactionRuntime.publish`、`WorkspaceTransactionRuntime._assert_lease` | 同上 | `test_approval_and_fencing_mismatch_fail_before_effect` |
-| Repo/Worktree/Checkpoint/Commit | [`git.py`](../../src/harnessix/delivery/git.py) | `GitDeliveryRuntime` | [`test_git.py`](../../tests/delivery/test_git.py) | `test_managed_worktree_checkpoint_and_commit_preserve_source` |
 | 危险Git配置 | 同上 | `_reject_unsafe_configuration` | 同上 | `test_dirty_repository_and_configured_filter_fail_closed`、`test_git_repository_control_planes_fail_closed` |
-| Worktree注册恢复 | 同上 | `GitDeliveryRuntime.create_worktree`、`GitDeliveryRuntime.reconcile_worktree` | 同上 | `test_worktree_registration_crash_reconciles_and_source_drift_is_rejected` |
-| Commit硬退出 | 同上 | `GitDeliveryRuntime.commit`、`GitDeliveryRuntime.reconcile_commit` | 同上 | `test_real_process_exit_reconciles_commit_without_duplicate` |
-| Branch/Commit批准 | 同上 | `GitDeliveryRuntime.plan_commit`、`GitDeliveryRuntime.commit` | 同上 | `test_commit_approval_and_existing_branch_are_rejected` |
-| Git Store损坏 | [`git_store.py`](../../src/harnessix/delivery/git_store.py) | `SQLiteGitDeliveryStore` | 同上 | `test_git_store_rejects_unknown_schema_and_corrupt_payload` |
-| Push审批与单Ref | [`git_push.py`](../../src/harnessix/delivery/git_push.py) | `build_git_push_definition`、`GitPushActionExecutor` | [`test_git_push.py`](../../tests/delivery/test_git_push.py) | `test_git_push_requires_route_approval_and_updates_one_remote_ref` |
-| Push响应丢失 | 同上 | `GitPushActionExecutor._execute`、`GitPushActionExecutor._reconcile` | 同上 | `test_push_response_loss_reconciles_without_second_push` |
 | 未批准旁路 | 同上 | `TrustedActionRouter.execute` | 同上 | `test_git_push_cannot_execute_before_router_approval` |
-| Push硬崩溃恢复 | 同上 | `TrustedActionRouter.recover_interrupted`、`GitPushActionExecutor._reconcile` | 同上 | `test_push_hard_crash_reopens_running_route_and_only_reconciles` |
-| Remote配置漂移 | 同上 | `GitPushActionExecutor._verify_binding`、`GitPushActionExecutor._remote_name` | 同上 | `test_remote_configuration_drift_after_approval_fails_closed` |
 | URL/argv/输出边界 | 同上 | `canonical_git_remote_url`、`_decode_single_line` | 同上 | `test_remote_url_rejects_protocol_credentials_and_ambiguous_paths`、`test_prepare_intent_rejects_unsafe_command_fields_before_git_runs` |
-| Push Schema | [`git_contracts.py`](../../src/harnessix/delivery/git_contracts.py) | `GitPushIntent`、`GitPushActionInput`、`GitPushReceipt` | [`test_schemas.py`](../../tests/trusted_actions/test_schemas.py) | `test_action_plane_public_schemas_match_generated_contracts` |
 
 ## 38. 测试设计与验证范围
 
@@ -1664,8 +1147,6 @@ Worktree路径，不证明Windows普通目录发布。
 - POSIX目标在最终observe与replace/unlink之间被外部替换的确定性竞态；
 - Rollback面对原after之外第三内容的产品语义；
 - Worktree创建前完整Workspace Snapshot漂移而Git Binding仍相等；
-- 未授权直接`reconcile_worktree`触发`reset --hard`；
-- Managed Worktree中计划外Tracked/Untracked内容和Index漂移的全量拒绝；
 - Checkpoint期间Lease过期、被新Owner接管或SQLite不可用；
 - 256 Mutation与父目录资源扩张后的稳定错误投影；
 - Blob写成功但Transaction DB失败后的GC；
@@ -1691,15 +1172,11 @@ Worktree路径，不证明Windows普通目录发布。
   [`workspace-transaction-record-v1`](../../spec/workspace-transaction-record-v1.schema.json)；
 - [`workspace-diff-entry-v1`](../../spec/workspace-diff-entry-v1.schema.json)、
   [`workspace-diff-v1`](../../spec/workspace-diff-v1.schema.json)；
-- [`git-repository-binding-v1`](../../spec/git-repository-binding-v1.schema.json)；
-- [`managed-git-worktree-plan-v1`](../../spec/managed-git-worktree-plan-v1.schema.json)、
-  [`managed-git-worktree-binding-v1`](../../spec/managed-git-worktree-binding-v1.schema.json)、
-  [`managed-git-worktree-record-v1`](../../spec/managed-git-worktree-record-v1.schema.json)；
-- [`git-checkpoint-v1`](../../spec/git-checkpoint-v1.schema.json)、
-  [`git-commit-spec-v1`](../../spec/git-commit-spec-v1.schema.json)、
-  [`git-commit-record-v1`](../../spec/git-commit-record-v1.schema.json)；
-- [`git-push-intent-v1`](../../spec/git-push-intent-v1.schema.json)、
-  [`git-push-action-input-v1`](../../spec/git-push-action-input-v1.schema.json)、
+  `managed-git-worktree-binding-v1`、
+  `managed-git-worktree-record-v1`；
+  `git-commit-spec-v1`、
+  `git-commit-record-v1`；
+  `git-push-action-input-v1`、
   [`git-push-receipt-v1`](../../spec/git-push-receipt-v1.schema.json)。
 
 Schema由[`scripts/generate_specs.py`](../../scripts/generate_specs.py)生成。当前自动合同测试只逐字比较Git Push
@@ -1724,7 +1201,6 @@ Workspace Transaction、Git Delivery、Lease、Execution Plan和Action Audit应�
 |---|---|---|---|
 | Transaction规划 | POSIX端口 | POSIX端口 | Windows Handle端口 |
 | 普通目录Publish | 支持 | 支持 | 明确拒绝 |
-| Managed Worktree/Commit | 支持 | 支持 | 支持，依赖Windows Git |
 | File Mode | 0644/0755 | 0644/0755 | Planner投影0644，Git模式由Tree语义控制 |
 | 私有权限 | chmod 0700/0600 | chmod 0700/0600 | 依赖宿主ACL |
 | Process隔离 | 无专用Owner | 无专用Owner | 无Job Object封装 |
@@ -1761,7 +1237,6 @@ OID长度识别SHA-1/SHA-256。Git二进制身份和版本进入Binding，但没
 ## 42. 生产化演进约束
 
 1. 默认产品开放写工具前，必须闭环P0提交竞态、Approval来源和执行前Snapshot复核；
-2. Windows普通目录写只有通过Handle-relative原生安全测试后才能声明支持，否则继续使用Managed Worktree；
 3. 所有本地写入口必须从统一Execution/Trusted Action边界获得批准，不接受“知道Fingerprint即可执行”；
 4. 任何Reconcile若可能写入或修复，必须重新验证Owner、Lease和权限；
 5. Checkpoint、Commit和Push的每个不可逆边界都必须有稳定故障切点和真实进程退出测试；
@@ -1815,13 +1290,10 @@ OID长度识别SHA-1/SHA-256。Git二进制身份和版本进入Binding，但没
 9. 阅读`build_workspace_diff`，区分Rename展示推断与实际两个Mutation；
 10. 阅读`_GitRunner`的固定参数、环境、协议、超时和输出上限；
 11. 阅读`bind_repository/_reject_unsafe_configuration`，理解来源仓库能力收缩；
-12. 跟踪`plan_worktree/create_worktree/reconcile_worktree`及Admin Backlink验证；
-13. 跟踪`create_checkpoint`从Base Tree、Private Index到Managed Worktree物化；
 14. 手工构造`_commit_bytes`，理解预期OID与`update-ref`零旧值CAS；
 15. 对照两个硬退出测试理解Object写入后与Ref更新后的不同恢复结论；
 16. 阅读Remote URL规范化和Git Push Intent合同；
 17. 从`git_push_descriptor/git_push_binding/build_git_push_definition`进入Trusted Router，验证合同、资源和恢复身份同源；
-18. 阅读`GitPushActionExecutor._execute/_reconcile`，确认调用后异常不会触发第二次Push；
 19. 最后检查默认Bootstrap/Product Config，区分已接线Patch/审批回滚与未接线Git Commit/Checkpoint；
 20. 按第38节运行测试，并用第41节审查尚未满足的生产门槛。
 
@@ -2031,86 +1503,11 @@ Owner Receipt和私有备份目录发布共享同一个类；原事务效果状�
 五次官方请求Usage完整、原周期结算无未决。该证据不计完整工程20 Trial，也不追认旧批准、旧FAIL或商用支持。
 
 
-## Git固定命令与受控IO边界
-
-[`git_command.py`](../../src/harnessix/delivery/git_command.py)提取原白名单环境与固定绑定，
-[`git_identity.py`](../../src/harnessix/delivery/git_identity.py)保留原目录/程序观察字段。原
-`_GitRunner.run`继续同步执行，但与新产品端共用不可变`GitCommand`，不再重复拼装环境。
-`prepare_command/verify_command`只生成和重验材料，不授予执行权；摘要区分关闭与开启空stdin。
-
-新增受控端口位于产品层，不新增Delivery到Process的依赖。领域实现摘要覆盖上述材料与Git Store结构文件；
-旧计划保持历史事实，不因提取自动迁移批准。新的
-[`完整IO详设`](../changes/m09-r4-git-supervised-command-io.md)给出契约、源码映射、三图和失败恢复边界。
-旧同步门面仍没有取消/进程树回收能力；受控端的完整8MiB对象读写及原 CAS 持久化已提供内部合同。
-默认Commit/Checkpoint产品接线、全前缀认证与业务备份闭包仍未完成，
-不能从内部命令退出零推出业务交付成功。
-
-## 36. 固定对象完整材料读取
-
-[总体与详设](../changes/m09-r4-git-object-material-read.md)与
-[`git_object_material.py`](../../src/harnessix/delivery/git_object_material.py)定义纯固定OID请求与完整对象材料。
-`GitObjectRead`绑定blob/tree/commit、明确SHA1/SHA256格式和原8MiB单文件容量；不接Ref、路径或任意参数。
-`decode_git_object_batch`验证唯一batch头、精确长度、尾LF及完整Git对象哈希，不能以正文SHA替代Git OID。
-材料正文不进入repr；原 CAS 类型适配已实现，未登记认证对象目录或业务关联的材料不是业务备份闭包。
-
-固定Runner额外设`GIT_NO_LAZY_FETCH=1`，禁自动补取缺失对象；与原禁replace、配置/Hook约束共用唯一环境。
-标准同步命令输出1MiB不变。产品受控端新增材料读取用途，原stdin1MiB不变；
-完整8MiB受信写入已有后继内部合同，认证对象目录、完整认证及业务备份恢复仍开放。
-保护后正文与raw不同或同一冻结保护模式命中即拒绝，
-包括等字节占位符替换，不关闭脱敏或将前缀冒充对象。
-
-
-## 固定完整对象输入契约
-
-[`GitMaterialInput`](../../src/harnessix/delivery/git_material_input_contracts.py)绑定三种对象、
-SHA1/SHA256、完整8MiB正文、原来源/目标/配置、nonce及同一绝对预算。
-canonical小manifest与生产者证明分别限64KiB/4096字节，不提高普通命令1MiB限额。
-[`native`](../../src/harnessix/delivery/git_material_native.py)在Git启动前取得完整RO普通文件；
-[`worker`](../../src/harnessix/delivery/git_material_worker.py)仅执行固定 `hash-object --no-filters`，
-不得通过管道前缀、`--literally`、自动fetch或Ref写入改变用途。
-
-宿主先用原Owner冻结的同一保护集合检查完整正文，再创建stage。
-`GitMaterialProof`认证的是受信生产者输出，不是Owner直接观察内层Git输入；
-必须新批准完整对象回读，不能把该证明当作业务Commit完成。
-Windows实际数据访问拒共享保护及快照关闭语义见[完整设计](../changes/m09-r4-git-object-material-input.md)。
-原`_snapshot`在`fdopen`之前将复制FD登记到同一Resources；FileIO以`closefd=False`借用FD。
-作用域正常退出先关闭流再关闭FD，封装审计／控制异常仍结算复制FD；不按路径重开或升级访问权利。
-提前关闭流只关闭流状态，复制FD仍由原作用域持有。真实审计回归与根因边界见
-[详设第13节](../changes/m09-r4-git-object-material-input.md#13-快照流封装的fd归属与失败清理)。
-此缺陷发生于Git启动前，不是已确认的Windows Git128根因或新的SDK成功证据。
-
-本内部能力没有新增默认写Tool或数据库。CAS业务来源关联、认证业务登记、双工作树、阶段崩溃恢复、
-完整Git备份闭包与新原生验收仍须完成，原R1/R4范围不缩减。
-
-## 完整对象直接引用与普通文件树只读验真
-
-[`GitMaterialCAS`](../../src/harnessix/delivery/git_material_cas.py)提供原 CAS 上的完整类型引用及回读。
-[`git_object_references.py`](../../src/harnessix/delivery/git_object_references.py)在重验原始完整材料后，
-解析原始二进制 tree 与 commit 的直接引用：目录以尾斜线比较排序，重复 basename、截断、
-零 OID、非规范模式及歧义必需头均拒绝；原扩展头与消息继续保存在原材料，不重新编码。
-tree 解析可表达 symlink／gitlink，但它们不是可物化的普通文件。
-
-[`verify_git_tree_closure`](../../src/harnessix/delivery/git_tree_closure.py)只从原 CAS 读取完整树及
-全部普通文件，包括没有修改的文件、空文件、二进制及可执行模式。
-OID 去重只减少重复正文读取；同一子树在不同路径仍完整展开，并分别占用条目预算。
-路径复用原 Workspace 规范化及平台比较键，不新增路径解释或绕过 Windows 保留名／ADS 限制。
-任一缺失、类型冲突、坏正文、链接类型、路径冲突、超限或取消都不返回部分树。
-
-对象数、唯一正文总量、展开条目和树深度由受信调用者显式给出，没有产品默认容量。
-协作 checkpoint 由调用者提供取消／期限检查；同步单对象 CAS IO 仍受原8MiB容量约束，
-不声称即时中断文件读取。输出只是本次完整内容观察，不是业务 MAC、跨库共同快照或批准。
-commit parent 按原顺序记录，不自动归类为外部历史或自动读取祖先。
-
-完整接口、字段、流程、时序、伪代码及失败矩阵见
-[总体与详细设计](../changes/m09-r4-git-tree-closure.md)。
-GitDB 认证目录、对象角色、完整 Diff、新批准、双工作树、Backup v2及新根重绑仍须完成；
-本增量不开放默认 Commit／Checkpoint，不改变完整产品交付和商用门禁范围。
-
 ## 完整目标文件树纯规划
 
-[`prepare_git_tree_projection`](../../src/harnessix/delivery/git_tree_projection.py)先从原CAS完整验真base，
+`prepare_git_tree_projection`先从原CAS完整验真base，
 再次按路径展开目录集合，核对每项首before，再回读全部必要末after，计算完整目标。
-对象工厂[`GitObjectMaterial.from_body`](../../src/harnessix/delivery/git_object_material.py)只计算完整正文/OID。
+对象工厂`GitObjectMaterial.from_body`只计算完整正文/OID。
 重复子树不共享可变目录，未修改成员与无关空tree保留；只有删除触及的空目录可以递归移除。
 目标路径仍用原POSIX/Windows合同，净Mutation镜像32MiB、单对象8MiB及四项显式限额不变。
 
@@ -2120,21 +1517,9 @@ GitDB 认证目录、对象角色、完整 Diff、新批准、双工作树、Bac
 [总体与详细设计](../changes/m09-r4-git-tree-projection.md)与[统一验证包](../validation/git-tree-projection-2026-10-01-v1/README.md)。
 完整Diff、新批准、认证目录/角色、GitDB全前缀、原Runtime及Backup v2仍需接通；默认Commit/Checkpoint未开放。
 
-## Windows材料目录的私有查询权限
-
-[`git_material_native_windows._chain`](../../src/harnessix/delivery/git_material_native_windows.py)
-仅在private终点按用途请求READ_CONTROL；普通祖先继续使用原最小只读权限。
-旧缓存句柄保持原路径守卫，不关闭后重开；缓存命中时另开私有读句柄重验OWNER/DACL，
-全部句柄由原作用域结算。权限查询失败不回退到普通句柄，不放宽身份、共享、Owner或UNKNOWN。
-[总体与详细设计](../changes/m09-r4-windows-material-directory-access.md)和
-[统一验证包](../validation/windows-material-directory-access-2026-10-01-v1/README.md)
-保留修复前负对照及原Windows25项失败；本机通过不代表原生收口。
-Git投影真实两格式差分同时复用已有PATH Git夹具，记录实际版本而不要求研究版本精确相等；
-完整hash-object/mktree/cat-file对比、命令失败和期限保持。
-
 ## 完整Git树与Diff同源内容规划
 
-[`prepare_git_tree_diff`](../../src/harnessix/delivery/git_tree_diff.py)先使用原严格验证器
+`prepare_git_tree_diff`先使用原严格验证器
 `snapshot_git_tree_mutations`深层重建净变化，完整目标树和Diff同时消费这一快照。
 原完整Projection检查全部base、after、路径、模式和四项限额；展示正文再次从原CAS完整回读。
 外部Mutation及内层版本别名不能在两阶段之间改变计划内容，坏正文也不能借缓存通过。
@@ -2148,215 +1533,6 @@ Git投影真实两格式差分同时复用已有PATH Git夹具，记录实际版
 [统一验证包](../validation/git-tree-diff-2026-10-01-v1/README.md)提供源码映射、接口与字段、
 四图、业务伪代码、原八项失败及修复对照、原版golden和实际候选证据。
 本实现没有CAS/SQL/Git/Ref写效果；新批准、认证目录、默认Checkpoint/Commit及Backup v2仍需接通。
-
-## 材料Worker有限失败观察与原清理语义
-
-[`git_material_failure.py`](../../src/harnessix/delivery/git_material_failure.py)提供内部有限帧，
-不持久化业务状态，也不授权Git效果或恢复。原Worker失败行、退出二、父端UNKNOWN和成功proof保持。
-清理前首次有限观察与最终handler类别分开；原finally、Popen及ExitStack仍按原顺序结算。
-Git谓词严格按is_alive、failed、退出码、输出长度短路，不补做未求值检查。
-
-新模块完整纳入实现摘要，每次源码身份读取由六份增至七份；不增加材料／Git输出／Owner业务读取。
-本机和源码外验证不等于Windows根因关闭。完整接口、字段、四图、伪代码及异常安全边界见
-[详细设计](../changes/m09-r4-git-worker-failure-observation.md)和
-[验证资料](../validation/git-worker-failure-observation-2026-10-01-v1/README.md)。
-
-## Git完整对象目录契约与规范字节
-
-### 需求与当前实现边界
-
-对象正文与普通文件树验真分别解决材料存在和内容可解析的问题，尚不能表达一个完整交付所需的
-base、target、delivery角色、来源声明、直接引用、历史边界及全部对象并集。
-新增 [`git_inventory_contracts.py`](../../src/harnessix/delivery/git_inventory_contracts.py) 和
-[`git_inventory_wire.py`](../../src/harnessix/delivery/git_inventory_wire.py) 把这些声明冻结为严格合同与唯一规范字节，
-使后继材料验真、业务签发、审查和备份能够比较同一内容身份。
-
-当前八个接口均为内部纯函数：不读CAS，不执行Git，不访问SQL、Key、Owner或Approval，
-不注册默认Commit／Checkpoint工具。`materials_ready`只是合法声明，不能证明正文已耐久；
-摘要、不可变模型及PrefixProjection均不是执行能力或完整认证账本。
-实际来源授权、全事件前缀及独立尾锚仍属于后继接线，不能由模型中的UUID／SHA占位替代。
-
-### 模型、字段与源码入口
-
-| 模型 | 重点字段与用途 | 不证明的事实 |
-|---|---|---|
-| `GitInventoryBinding`（16字段） | 九个UUID与七个SHA绑定Store、交付、会话、Turn、Call、Route、Epoch和来源／配方／对象范围声明 | 声明与真实受信调用者相符、Key可签发或Approval有效 |
-| `GitInventoryRoots`（4字段） | `base_commit`、`base_tree`、`target_tree`、可空`delivery_commit`规定所需根 | 根已存在于CAS／Git或已产生交付效果 |
-| `GitInventoryObject`（4字段） | 七字段`material`引用、规范`roles`、完整`tree_entries`和`commit_references`组成声明目录 | 对应正文与声明引用一致 |
-| `GitBaseHistoryBoundary`（4字段） | 原base父边的有序完整列表与唯一OID集合，划定外部历史边界 | 历史父正文已抓取或已验真 |
-| `GitInventoryMetrics`（8字段） | 唯一对象／字节、直接边、父边、base／target逐路径展开及深度，与声明图重新计算结果相等 | 实际IO次数、运行时SLO或产品默认容量 |
-| `GitObjectInventory`（15字段） | 版本、身份、Binding、用途、阶段、序号／前驱、平台、根、目录、历史、显式limits和metrics | 持久关联、角色授权及批准 |
-| `GitInventoryPrefixProjection`（8字段） | 交付／发布Epoch、两类最高序号与摘要声明，供后继前缀核验对照 | 独立认证尾锚或防截断证明 |
-
-完整字段名、严格类型、约束与来源见
-[总体与详细设计第4节](../changes/m09-r4-git-object-inventory-contract.md)。
-推荐先阅读原材料引用与tree／commit解析，再阅读上述七模型、两个snapshot函数和wire编码器：
-
-| 接口 | 源码模块 | 实际职责 |
-|---|---|---|
-| `snapshot_git_object_inventory` | [`git_inventory_contracts.py`](../../src/harnessix/delivery/git_inventory_contracts.py) | 严格白名单、标量、类型及嵌套快照；复核完整声明图、角色、前驱与指标 |
-| `snapshot_git_inventory_prefix_projection` | 同上 | 严格重建普通前缀投影，不赋予认证属性 |
-| `git_inventory_scope_digest` | [`git_inventory_wire.py`](../../src/harnessix/delivery/git_inventory_wire.py) | 对象范围规范字节摘要 |
-| `git_object_inventory_digest` | 同上 | 完整记录规范字节摘要 |
-| `encode_git_object_inventory`／`decode_git_object_inventory` | 同上 | 完整目录与唯一UTF-8规范JSON双向转换，拒绝非规范字节 |
-| `encode_git_inventory_prefix_projection`／`decode_git_inventory_prefix_projection` | 同上 | 普通前缀投影双向转换，拒绝扩展键及非规范表示 |
-
-### 流程、失败与取消
-
-```text
-不可信声明
-  → exact类型／字段白名单检查与深层重建
-  → 材料引用、模式／路径、树排序、父边顺序验证
-  → 根和角色完整并集、环／深度、逐路径展开与显式限额验证
-  → 八项指标和阶段／前驱一致性检查
-  → 唯一规范字节、scope或完整record摘要
-```
-
-`effect_closed`的前驱由对应`materials_ready`声明重建摘要核对，不读取持久账本。
-wire使用排序键、紧凑JSON、完整UTF-8及`name_hex`无损名称；完整记录上限为64MiB，
-原单对象8MiB和调用者显式图limits／max_parents保持，不新增产品默认预算。
-非法类型、扩展键、重复／遗漏目录、引用冲突、环、路径冲突、指标不符和超限整体拒绝，
-不返回部分目录或截断正文。解析器自身数字／递归错误转换为固定KernelError；
-调用者检查点抛出的同类异常保留原对象，不吞取消／超时。
-检查点为协作式，标准库JSON解码不可抢占，不能据此承诺硬实时取消。
-
-### 验证与后继产品接线
-
-[`test_git_inventory_contracts.py`](../../tests/delivery/test_git_inventory_contracts.py) 与
-[`test_git_inventory_wire.py`](../../tests/delivery/test_git_inventory_wire.py)覆盖完整声明图、
-两种对象格式、平台路径、阶段／指标、严格标量、规范回转及回调异常负例。
-同一候选源码和同Wheel源码外Python3.12／3.13各1914通过、23跳过；不是三平台原生或全仓覆盖。
-原复杂度／依赖拒绝及源码外缺失Schema的验证失败保留，不能由后继通过改写原结果。
-架构图、流程图、时序图、数据流图、伪代码、错误与实际输入身份见
-[总体与详细设计](../changes/m09-r4-git-object-inventory-contract.md)和
-[正式验证包](../validation/git-object-inventory-contract-2026-10-01-v1/README.md)。
-实际CAS全图验真的默认产品装配、受信来源装载、GitDB完整认证前缀、独立新批准、默认Commit／Checkpoint、
-Backup v2及新根重授权仍依照
-[完整产品设计](../changes/m09-r4-git-delivery-business-backup-closure.md)继续实施。
-本增量无数据库迁移、服务或依赖变更，不关闭Windows失败、R3真实质量或商用R1～R6。
-
-## Git完整对象目录实际材料验真
-
-[`verify_git_inventory_materials`](../../src/harnessix/delivery/git_inventory_materials.py)
-先沿原严格snapshot重建完整声明，逐个原CAS成员完整回读，从实际body重建Git类型头OID及七字段引用。
-原tree／commit解析结果必须与声明名称、mode、child、tree及有序重复parent逐项相等，
-不能用规范目录SHA替代真实正文。随后原两根闭包完整观察base与target，核对每个引用、正文量、
-逐路径展开与深度，两树加业务commit根精确等于完整catalog，末次snapshot再次核对角色、指标与原完整SHA。
-
-四个私有职责依次为`_read_object`、`_actual_closure`、`_complete_union`及入口编排；
-输入是原`GitMaterialCAS`、不可信普通Inventory与同一checkpoint，结果是新普通Inventory，
-没有body／nonce／MAC／批准，也不创建原Store。宿主负责正确Store装配和生命周期，
-精确包装器类型不是Store归属证明或Python同进程攻击者隔离。
-
-原CAS、解析、closure及W0固定错误直接传播；实际内容不符产生固定`git_inventory_materials_mismatch`，
-坏端口产生`git_inventory_materials_invalid`。同一个checkpoint贯穿前后IO及原接口，
-异常保留原对象，无新预算／重试／延长期限；系统IO不可抢占，跨对象观察不原子。
-函数无Git／Ref／CAS／SQL写入，外部历史父不fetch；材料准备发生在调用前，不算验真函数写效果。
-
-[`test_git_inventory_materials.py`](../../tests/delivery/test_git_inventory_materials.py)使用原真实SQLite CAS
-验证完整正反例、两类型同body、引用伪造、预算、取消身份与零写；
-[`test_git_inventory_materials_capacity.py`](../../tests/delivery/test_git_inventory_materials_capacity.py)
-补真实完整8MiB tree及全部叶路径，逻辑Windows参数不是原生Windows。
-总体方案、四图完整说明、接口／字段／伪代码／异常／部署与测试见
-[详细设计](../changes/m09-r4-git-object-inventory-materials.md)。
-本内容组件不验证产品来源、Owner、Key、完整账本或新批准，不代表耐久／效果／完整W1。
-实际受信装载、默认Commit／Checkpoint、Backup v2与Windows原生收口仍依原完整产品计划实施。
-
-## Git材料显式Trace2诊断与非权威观察边界
-
-[`GitCommand`](../../src/harnessix/delivery/git_command.py)及
-[`GitMaterialInput`](../../src/harnessix/delivery/git_material_input_contracts.py)
-增加内部`trace2_mode`和`trace2_profile_sha256`绑定。默认`off`保留原命令摘要v1、封闭环境和材料wire键；
-显式`stderr-event-v1`仅允许正式`material_write`用途，使用新版本声明及命令摘要，
-把固定profile摘要和唯一`GIT_TRACE2_EVENT="2"`纳入环境、实现、原ExecutionPlan及独立批准。
-新实现字节自然改变实现摘要，不宣称旧批准可跨实现复用。
-
-[`git_material_trace2_profile.py`](../../src/harnessix/delivery/git_material_trace2_profile.py)
-提供固定Git版本的30种封闭事件schema和9种静态错误格式，不是Git二进制认证或原生故障根因证明。
-新增三个普通error模板保持精确完整匹配，errno动态尾部仍UNKNOWN；失败Sibling仅同步固定enum。
-完整发行输入保留原16件并追加profile和失败发布器两件，原安全前置及成功门禁不变；
-来源、字段、流程、时序、数据流与失败边界见
-[静态格式接合详设](../changes/m09-r4-windows-trace2-role-input-binding.md#12-精确静态错误目录与失败发布接合)。
-原Worker仍消费完整材料、小manifest及原Owner控制通道；没有新增文件日志、文件描述符、
-任意Shell、额外Git命令、重试或超时预算。默认产品没有启用该诊断模式。
-
-低敏解释器位于验证侧
-[`git_trace2_projection.py`](../../tests/product_config/git_trace2_projection.py)，
-不是生产日志服务。原Owner终态MAC、PID、双流EOF、完整长度/SHA及protection先于解释器；
-成功路径只复用实际`GitProcessCompletion.stderr`和`input_proof.git_returncode`，
-不追加原始输出读取。缺少`input_proof`明确拒绝并标记诊断不完整，不能用普通成功结果绕过。
-失败路径仅复用原已授权的单次post观察，原UNKNOWN优先级不变。
-
-解释器先限定1MiB原始数据、64KiB帧、64个事件、严格UTF-8、重复键拒绝和16层深度，
-再核对固定事件、同一进程会话及完整22项argv。仅输出七个有限字段，
-不导出原SID、argv、路径、时间、正文或动态摘要；未知、超限、不匹配及返回不一致保持UNKNOWN，
-不修补、不猜测、不执行。原原生载体仍保留13个hook、20秒命令／45秒操作／5分钟step限额。
-
-实际接口P1负例、修复及独立复验，以及完整类／接口／字段／伪代码、四图和失败说明见
-[总体与详细设计](../changes/m09-r4-git-material-trace2.md)及
-[验证资料](../validation/git-material-trace2-2026-10-02-v1/README.md)。
-本机有限验证不关闭Windows原生失败、默认Git交付、R3真实质量或商用发布门禁。
-
-## Windows对象目录共享与文件保护的类型边界
-
-[`git_material_native_windows._held_share`](../../src/harnessix/delivery/git_material_native_windows.py#L236)
-只按明确的directory类型选择共享：目录FILE_SHARE_READ加FILE_SHARE_WRITE，既有文件只有FILE_SHARE_READ；
-两类都不允许FILE_SHARE_DELETE。原_held_access仍请求真实READ_DATA／LIST_DIRECTORY及READ_ATTRIBUTES，
-private查询仍只额外READ_CONTROL，不为当前句柄增加写权限。原_open核对reparse、类型、单链接、inode、
-完整最终路径及私有DACL；_chain缓存和原Resources清理保持。
-
-共享与权限是不同字段：目录WRITE共享兼容Git插入时新增链接所需的FILE_ADD_FILE目录打开，
-不授予用户NTFS ACL，不开放目录删除或已有文件写入。目录持有并非后代递归不可变封印，
-原真实创建控制已经证明只共享读的目录仍可创建子文件；正式Lease及worker前后namespace复核继续约束效果证明。
-
-固定ffc653e的真实NTFS共享反例证明历史share1拒绝链接并返回错误32，唯独share3变化后成功。
-后继修复测试以真实WINFUNCTYPE显式使能last-error、保持原DLL函数地址和同目录身份，
-原四格、同源fanout／blob、原SDK及Windows文件写／文件目录改名删除保护均继续执行。
-同seed集合在复制和重绑后用三方lstat拒绝文件或目录别名，实际POSIX符号链接负例不记为Windows成绩。
-
-需求、三幅架构／时序／数据流、接口／字段／伪代码、真实失败及恢复边界见
-[兼容详细设计第15节](../changes/m09-r4-windows-minimum-commit-probe.md#15-windows目录写共享兼容与原保护保留)；
-固定修复候选的结果见[验证资料](../validation/windows-directory-write-share-2026-10-03-v1/README.md)。
-新源字节自然改变实现摘要，旧批准不跨实现复用。消费者Windows、完整Git／Backup v2及商用R1～R6仍分别验收。
-
-固定244f9c2原生Run37132088623的四格、同源、真实创建／链接及原Windows保护步骤全部通过；
-SDK加诊断侧车聚合步骤失败，尚未分别验收业务case。源码确认其符号父根装配不一致，
-后继只修改工作流fresh基目录，不修改材料生产端口或原证明门；见
-[详细设计第16节](../changes/m09-r4-windows-minimum-commit-probe.md#16-原sdk诊断侧车的符号根装配一致性)。
-
-SDK符号根修复候选0583b53的Run37134072312已整体success，最低SHA256 Commit两个原SDK及侧车、
-全部对象写入控制与原保护步骤通过。材料生产代码仍是244f9c2的目录共享最小修复；
-完整Git交付、容量矩阵及Backup v2不由该专项替代，见同一验证资料第6节。
-
-## Windows完整Git材料并行原生验收（当前）
-
-本模块的Git材料Worker、Windows原生端口、对象输入合同及CAS引用验真保持现行实现；旧CI认证raw／Git
-合并的27个选择器迁至`windows-git-native-material`的三个独立Windows矩阵组，并完整保留为
-`authenticated-raw`（16项）、`object-input`（6项）和`cas-reference`（5项）。
-矩阵成员使用同一CI候选提交及锁定依赖，
-`fail-fast=false`，每个pytest步骤仍为5分钟；原`windows-trusted-execution` job其余所有步骤保持。
-
-本次是CI调度与验收边界调整，不是生产缺陷修复。原完整8MiB容量、对象格式和原断言不变，
-原材料源码与原最低专项18输入均不改。并行执行可能增加总runner分钟，不声称原CI总预算保持。
-
-固定`0f1948c3a258943698a8fe3e4309b81e78b8d5b3`的[CI Run37136790041](https://github.com/carrie1988/Harnessix/actions/runs/37136790041)、attempt 1中，
-三个矩阵Job均为`success`：[authenticated-raw Job111242837376](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837376)耗时141秒，
-[object-input Job111242837311](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837311)耗时180秒，
-[cas-reference Job111242837410](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837410)耗时119秒。
-27个selector保持不变；1306个参数化节点来自本地collect-only集合，不得表述为Windows原生1306节点无跳过通过。
-
-核心Windows [Job111242837353](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837353)的NTFS事务与审批编码写链、Git读取与取消回收、产品重启与State创建、
-完整业务状态备份、完整业务状态恢复五个步骤均为`success`，随后readability检查失败，整个Run仍为FAIL，后续广泛回归未运行。
-[容器沙箱Job111242837229](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837229)和[文档Job111242837340](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837340)为`success`。
-旧[Run37134036729](https://github.com/carrie1988/Harnessix/actions/runs/37134036729)及308秒失败保留，不认定308秒为唯一超时根因。
-
-当前Snapshot资源准入提取候选不改变Delivery材料流程、原8MiB/32MiB及其他容量策略；
-其三组本机回归为1283通过／23个Windows-only跳过／零失败错误，Snapshot相关测试现为12项，最终关联回归为58节点、54通过／4个Windows-only跳过／零失败或错误，见私有验证目录中的`snapshot-related-sequence.xml`；这些均属于候选源码本机证据，不是新的Windows原生结果。
-固定0f的原生`PASS`不证明该Snapshot候选的原生`PASS`。
-该候选的完整资源准入顺序与当前边界见[Workspace模块设计](workspace.md#12-snapshot捕获算法)；完整Git交付、默认完整Git／Backup v2及R4或R1～R6仍未关闭。
-
-分组边界、原选择器精确保留、依赖与超时约束、原生失败语义及回退范围见
-[Windows完整Git材料的并行原生验收详设](../changes/m09-r4-windows-native-material-acceptance.md)。
 
 ## Workspace完整Plan的版本化物理记录（当前）
 
@@ -2393,70 +1569,6 @@ Execution数据库首次新记录提升至2，Audit首次新Route提升至3，Wo
 [联合接入详细设计](../changes/m09-r4-workspace-parent-closure.md#13-联合接入的实现与源码阅读入口)。
 
 
-## Git领域的完整父历史复核
-
-完整总体与详细设计见[Git父历史消费者](../changes/m09-r4-git-parent-consumers.md)。
-默认Patch／Rollback的Record2进入来源2／基准2，宿主显式提供原唯一Workspace CAS端口，
-只追加不可变历史；旧Source1／Baseline1的纯只读入口、旧Schema和错误语义保持。
-原Git领域`plan_worktree`按实际Snapshot代际复核完整历史后才保存计划，缺失或错SHA不得重捕获补签。
-真实私有A中的T2保持prepared；原D物化、Checkpoint、Commit独立批准及Lease边界不变。
-该能力不表示默认认证GitBridge、业务Backup2或R3／R4发布门禁已经完成。
-
-
-## 空GitDB v2显式结构初始化
-
-[`git_store_genesis.py`](../../src/harnessix/delivery/git_store_genesis.py)的
-`initialize_git_store_v2`仅在调用者已有事务内复用原唯一DDL，接受新空库或精确空v1，
-拒绝已有v1业务记录、部分/未知结构及只读连接；不commit、不补签。
-[产品全前缀原语](../changes/m09-r4-git-prefix-ledger.md)持原Authority/Verifier显式完成空genesis、
-有限新增物理事实及独立尾锚；领域原`SQLiteGitDeliveryStore`仍保持v1装配。
-它不替代正式ProductLink、prepared T2/原生A/D、独立Commit及业务Backup2。
-
-## 共享Git仓库读取配方
-
-[`git_repository_recipe.py`](../../src/harnessix/delivery/git_repository_recipe.py)集中原精确根、配置、
-完整普通文件树、属性、HEAD/tree、clean、actual commonDir及alternates检查。
-`GitDeliveryRuntime`旧同步入口驱动同一配方，产品观察入口按原受控异步端口驱动，
-不重复校验算法；新配方进入原Git实现摘要，旧批准不能跨实现变化复用。
-详见[共享检查详细设计](../changes/m09-r4-git-repository-observation.md)；本增量不改变GitDB领域装配或实现产品写流程。
-
-
-## 正式Git Review与原Artifact审批链
-
-[完整详细设计](../changes/m09-r4-git-review.md)将完整Core2和同次全Diff接入正式Git审阅合同与原认证Artifact。
-生产者借同一原Session/Router/CAS/Scope/Owner，复核真实成功Patch连续链和当前Source2，
-按唯一JSONL及24KiB/200条/50页原算法预检。完整原文先保护，禁止跨正文块规避敏感材料检查。
-旧Workspace Review字节与公共审批形状保持，Git不虚构Workspace事务ID或新增存储。
-
-[组件验证](../validation/git-review-2026-10-07-v1/README.md)区分严格声明级测试与真实认证SDK发布、分页和审批回指。
-此组件没有默认注册Git写工具，没有业务Git写效果；默认Planner/Executor、业务关联、
-A/T2/D、独立Commit、Backup2及商业验收继续开放。CLI/UI当前显示原始JSONL，
-SDK没有用户必须阅读全部材料才可批准的强制规则。
-
-## Checkpoint 原范围字段编码兼容
-
-[实际规划详细设计](../changes/m09-r4-git-checkpoint-preparation.md)复用原完整对象材料、树闭包和同源Diff。
-`git_inventory_wire._wire`新增内部显式 `native_fields=True`，只在生成原Core2 JSON时保留其原 `name`
-字段及十六进制字节值；默认False继续产生旧Inventory规范 `name_hex`。没有新增Schema、范围合同、
-对象算法或执行权限。完整base提交及两树并集必须通过原CAS回读和材料验证，外部parent只为历史边界。
-
-
-## Git CAS 与 SQL 窗口的控制异常来源
-
-[`GitMaterialCAS.read`](../../src/harnessix/delivery/git_material_cas.py)不再按错误码猜测取消或期限。
-原 `SQLiteWorkspaceTransactionStore.blob` 的显式检查点分支将构造回调异常封装为
-`UpstreamCheckpointError`；CAS 先解包该标记并保留原异常实例，真正 IO、长度、SHA 或 OID
-错误继续归为 `git_material_cas_read_failed`。正常 Store 回调顺序和 `read` 方法签名不变，
-不引入新的授权或材料持久化格式。
-
-[`git_prefix_sql_window`](../../src/harnessix/product_config/git_prefix_sql.py)退出时先撤销原登记。
-活连接继续清除 progress 与 trace 回调；已关闭连接不重复释放失效的回调，以免底层
-`ProgrammingError` 遮盖原取消、期限或主体异常。该处理不提交、回滚或重新打开数据库。
-
-[真实 Store 控制回归](../../tests/delivery/test_git_material_cas_control.py)覆盖读前、读后取消、期限及
-一般回调失败，并以 IO 抛同名期限码作反例；[SQL 生命周期回归](../../tests/delivery/test_git_prefix_sql_lifecycle.py)
-覆盖关闭后首个检查点及主体异常身份。两者证明有限控制语义，不代替实际 Git 交付、商用质量或三平台验收。
-
 ## 原 CAS 与 Audit 的同步末端读取控制
 
 [终端只读控制](../../src/harnessix/workspace/terminal_read_control.py)只用于待审批 Git
@@ -2470,29 +1582,18 @@ Audit 父闭包在该作用域直接借原 Store 严格 CAS IO，避免任意构
 无共享回调对照、原父闭包缺失拒绝、控制异常实例保留及上下文生命周期。
 这不是认证收据、跨库快照、外部进程 CAS 文件锁或默认 Git 执行权；最终安装及完整业务验证仍独立。
 
-## Git连接任务准入与来源观察
-
-原prepared连接登记增加准确Task身份，公开连接准入拒绝同线程兄弟Task和loop callback。
-Ledger先在原Task准入，随后向受管U验证子Task传递固定来源观察闭包；闭包保留原登记、路径pin、
-连接存活、Owner及事务代际核验，不返回SQL能力。原取消及`preserve_failure`保持。
-PrefixSQL建立与消费时另核对产品连接的原登记，防止其他Task自建窗口或降为通用同步模式。
-未登记原始连接的通用同步窗口仍采用线程合同，不是Task认证证据。
-
-完整字段、正常/拒绝/恢复时序、数据流及取舍见[连接归属详设](../changes/m09-r4-git-connection-ownership.md)。
-本子项不证明实际SQLite FD、当前Task持协作锁、B4/B7整体、P1响应性或默认Git交付完成。
-
 ## Git 声明纯计算与材料 I/O 边界
 
-[`GitAuthenticationControl`](../../src/harnessix/delivery/git_authentication_control.py)为唯一轻量控制实现，
+`GitAuthenticationControl`为唯一轻量控制实现，
 由产品 Ledger 装配本地频检和完整来源认证；Delivery 不反向引用产品层。
-[`snapshot_git_inventory_scope`](../../src/harnessix/delivery/git_inventory_contracts.py)
+`snapshot_git_inventory_scope`
 仅对原控制确切类型启用同步声明图纯段，全部字段和图校验仍执行原算法。
 材料 verifier 的前后快照可以消费该边界，原 CAS 与实际双树读取不进入纯段。
 生命周期、异常首失败、跨所有者降级及源码映射复用[分层控制设计](../changes/m09-r4-git-approved-link.md#136-异常包装与纯算法边界)，
-实际 I/O 接线见[编解码负控](../../tests/product_config/test_git_layered_codec_control.py)。
+实际 I/O 接线见`编解码负控`。
 创建期 Task／线程／两闭包与实际段 token 固定在私有 slot，声明字段或实例方法 shadow 不能重绑定；
 先校验原生字典 items 的确切字符串键，再重建字典，避免稀疏复制执行键比较。失败清理不遮盖原异常。
-[创建绑定负控](../../tests/product_config/test_git_authentication_origin.py)已在非 editable 包通过；
+`创建绑定负控`已在非 editable 包通过；
 这不证明任意私有内存改写防护、深路径期限或默认 Git Writer 已通过。
 Projection 的净变更快照、无 CAS 目录 DFS、before／并集登记和 apply／namespace／tree 编码现已分段；
 树投影读后解析单独分段，CAS 与 after 仍保持完整认证，边界见[树投影详设](../changes/m09-r4-git-tree-projection.md#132-分层控制与实际-io-分界)。

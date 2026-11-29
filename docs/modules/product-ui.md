@@ -1425,6 +1425,6 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 Git审阅材料沿既有patch_batch审批映射和原diff_artifact字段，失败仍走原交互错误处理。
 实际SDK多页读完后拒绝的测试在
-[Git Review专项](../../tests/product_config/test_git_delivery_review.py)，UI原交互回归仍为
+`Git Review专项`，UI原交互回归仍为
 [interactions](../../tests/product_ui/test_interactions.py)。组件不证明所有设备显示SLO或
 默认Git执行能力；[完整设计](../changes/m09-r4-git-review.md)列出时序、部署和后续边界。

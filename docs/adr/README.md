@@ -96,6 +96,9 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0020 | [响应计费元数据与尝试绑定](0020-observed-billing-context.md) | 接受 |
 | 0021 | [并发 Session 初始化的 WAL 切换边界](0021-session-wal-initialization.md) | 接受 |
 | 0183 | [sessions.db上的连接等锁最多60秒](0183-session-database-connections-wait-up-to-sixty-seconds-for-a-lock.md) | 评审中 |
+| 0190 | [可读性门禁只校验策略，不再逐字节比对最终报告](0190-the-readability-gate-checks-the-policy-not-a-snapshot.md) | 评审中 |
+| 0191 | [时点型文档可以引用历史上存在过的代码路径](0191-point-in-time-documents-may-reference-removed-code-paths.md) | 评审中 |
+| 0192 | [未接入产品的功能移出主干，以标签归档](0192-parked-features-leave-main-and-stay-under-an-archive-tag.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复

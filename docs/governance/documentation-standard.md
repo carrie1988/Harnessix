@@ -1,7 +1,7 @@
 ---
 doc_type: documentation-standard
 status: current
-version: 6
+version: 7
 code_revision: ffdc6415dbc4d648b730556e06ad3ebc4d5bcedd
 owners:
   - core
@@ -9,6 +9,7 @@ modules:
   - documentation
 related_adrs:
   - docs/adr/0077-versioned-documentation-contract-and-gates.md
+  - docs/adr/0191-point-in-time-documents-may-reference-removed-code-paths.md
 related_tests:
   - tests/governance/test_documentation_policy.py
 supersedes: []
@@ -238,6 +239,10 @@ flowchart LR
 ### 9.3 链接有效性
 
 - 相对路径、大小写和目标文件必须存在；
+- 时点型文档（变更设计、ADR、源码调研、验证证据，以及状态为`historical`、`superseded`、`deprecated`的文档）
+  记录某个提交时的事实：它指向代码目录的相对路径在工作区已不存在、但在仓库历史上存在过时，是有效的
+  历史引用，不要求改写。活文档的断链、任何指向`docs/`的断链和从未存在过的路径仍然报错
+  （[ADR 0191](../adr/0191-point-in-time-documents-may-reference-removed-code-paths.md)）；
 - 禁止把本机绝对路径、临时工作树、私有服务器或凭据写入文档；
 - 外部研究链接应记录访问日期、参考版本/提交和许可证边界；
 - 锚点变更视为兼容性变化，重命名标题时同步所有引用。

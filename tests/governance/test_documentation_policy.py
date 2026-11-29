@@ -252,6 +252,162 @@ def test_markdown_links_validate_target_anchor_protocol_and_boundary(tmp_path: P
     }
 
 
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=doc-gate",
+            "-c",
+            "user.email=doc-gate@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _repository_with_removed_code(root: Path) -> None:
+    """真实Git历史：一个源文件、一个测试和一个包目录提交后被删除，`src/kept.py`仍在。"""
+    _git(root, "init", "-q")
+    for name in ("src/gone.py", "src/pkg/module.py", "src/kept.py", "tests/test_gone.py"):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# sample\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "add sources")
+    for name in ("src/gone.py", "src/pkg/module.py", "tests/test_gone.py"):
+        (root / name).unlink()
+    (root / "src/pkg").rmdir()
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "remove sources")
+
+
+_HISTORICAL_BODY = """# Sample
+
+[removed file](../src/gone.py)
+[removed package](../src/pkg)
+[never existed](../src/never_existed.py)
+[missing document](missing.md)
+"""
+_HISTORICAL_TESTS = "related_tests:\n  - tests/test_gone.py\n  - tests/test_never_existed.py"
+
+
+def _missing_targets(findings: list[object]) -> set[tuple[str, str]]:
+    return {
+        (finding.path, finding.message.split("：", 1)[1])
+        for finding in findings
+        if finding.code in {"link_target_missing", "metadata_target_missing"}
+    }
+
+
+def test_point_in_time_documents_may_reference_code_removed_later(tmp_path: Path) -> None:
+    module = _documentation_module()
+    _repository_with_removed_code(tmp_path)
+    documents = {}
+    for name, doc_type, status in (
+        ("docs/change.md", "change-design", "current"),
+        ("docs/retired.md", "module-design", "historical"),
+        ("docs/living.md", "module-design", "current"),
+    ):
+        frontmatter = _frontmatter(doc_type=doc_type, status=status, revision="a" * 40).replace(
+            "related_tests: []", _HISTORICAL_TESTS
+        )
+        document, _ = _write_document(
+            module, tmp_path, name, _HISTORICAL_BODY, frontmatter=frontmatter
+        )
+        assert document is not None
+        documents[document.path] = document
+    policy = _policy(module)
+
+    links = _missing_targets(module.validate_links(tmp_path, documents, policy))
+    metadata = _missing_targets(
+        module.validate_metadata(tmp_path, documents, policy, verify_git_revisions=True)
+    )
+
+    # 时点型文档（按类型或按状态）：历史上存在过的代码路径有效；写错的路径与docs内链接仍报错。
+    for name in ("docs/change.md", "docs/retired.md"):
+        assert {target for path, target in links if path == name} == {
+            "../src/never_existed.py",
+            "missing.md",
+        }
+        assert {target for path, target in metadata if path == name} == {
+            "tests/test_never_existed.py"
+        }
+    # 活文档描述当前工作区，不享受历史引用。
+    assert {target for path, target in links if path == "docs/living.md"} == {
+        "../src/gone.py",
+        "../src/pkg",
+        "../src/never_existed.py",
+        "missing.md",
+    }
+    assert {target for path, target in metadata if path == "docs/living.md"} == {
+        "tests/test_gone.py",
+        "tests/test_never_existed.py",
+    }
+
+
+def test_historical_reference_covers_uncommitted_removal_and_fails_closed_without_git(
+    tmp_path: Path,
+) -> None:
+    module = _documentation_module()
+    policy = _policy(module)
+    body = "# Sample\n\n[pending removal](../../src/pending.py)\n"
+    frontmatter = _frontmatter(doc_type="adr", status="reviewing")
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    _git(repository, "init", "-q")
+    (repository / "src").mkdir()
+    (repository / "src/pending.py").write_text("# sample\n", encoding="utf-8")
+    _git(repository, "add", "-A")
+    _git(repository, "commit", "-q", "-m", "add source")
+    (repository / "src/pending.py").unlink()
+    document, _ = _write_document(
+        module, repository, "docs/adr/0001-sample.md", body, frontmatter=frontmatter
+    )
+    assert document is not None
+    documents = {document.path: document}
+    assert module.validate_links(repository, documents, policy) == []
+    # 调用方声明不读Git时按原规则严格报错。
+    strict = module.validate_links(repository, documents, policy, verify_git_revisions=False)
+    assert _finding_codes(strict) == {"link_target_missing"}
+
+    # 目录不是Git仓库：读不到历史，失败关闭。
+    plain = tmp_path / "plain"
+    document, _ = _write_document(
+        module, plain, "docs/adr/0001-sample.md", body, frontmatter=frontmatter
+    )
+    assert document is not None
+    findings = module.validate_links(plain, {document.path: document}, policy)
+    assert _finding_codes(findings) == {"link_target_missing"}
+
+
+def test_policy_loader_rejects_widened_historical_reference_scope(tmp_path: Path) -> None:
+    module = _documentation_module()
+    original = json.loads((ROOT / module.DEFAULT_POLICY).read_text(encoding="utf-8"))
+
+    def load(change: dict[str, list[str]]) -> None:
+        candidate = tmp_path / "policy.json"
+        candidate.write_text(json.dumps({**original, **change}, ensure_ascii=False), "utf-8")
+        module.load_policy(tmp_path, candidate.name)
+
+    # 文档之间的链接必须始终指向现存文档；历史引用只覆盖docs之外的代码目录。
+    with pytest.raises(module.PolicyError, match="historical_target_prefixes"):
+        load({"historical_target_prefixes": [*original["historical_target_prefixes"], "docs/"]})
+    with pytest.raises(module.PolicyError, match="historical_target_prefixes"):
+        load({"historical_target_prefixes": ["src"]})
+    with pytest.raises(module.PolicyError, match="point_in_time_doc_types"):
+        load({"point_in_time_doc_types": ["adr", "unknown-type"]})
+    with pytest.raises(module.PolicyError, match="point_in_time_statuses"):
+        load({"point_in_time_statuses": ["archived"]})
+    assert "module-design" not in original["point_in_time_doc_types"]
+    assert "current" not in original["point_in_time_statuses"]
+
+
 def test_required_sections_only_accept_markdown_headings(tmp_path: Path) -> None:
     module = _documentation_module()
     document, _ = _write_document(

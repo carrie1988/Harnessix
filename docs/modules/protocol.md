@@ -22,7 +22,6 @@ related_tests:
   - tests/protocol/test_schemas.py
   - tests/app_server/test_server_sdk.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/agent/test_store_maintenance.py
 supersedes: []
 ---
 
@@ -1359,7 +1358,6 @@ Protocol包当前不直接记录日志、不创建Trace/Metric，也不注入Obs
 | 参数指纹 | [`requests.py`](../../src/harnessix/protocol/requests.py) | `request_fingerprint`、`_json` | [`test_requests.py`](../../tests/protocol/test_requests.py)前两项 | 方法与参数规范JSON绑定 |
 | SQLite账本 | [`requests.py`](../../src/harnessix/protocol/requests.py) | `SQLiteProtocolRequestStore` | [`test_requests.py`](../../tests/protocol/test_requests.py)全部 | Claim、终态、重开、损坏检测 |
 | Request表Migration | [`0020_protocol_requests.sql`](../../src/harnessix/session/migrations/0020_protocol_requests.sql) | `protocol_requests` | [`test_requests.py`](../../tests/protocol/test_requests.py) `_ledger` | Session初始化拥有Schema |
-| 终态离线保留 | [`maintenance_planning.py`](../../src/harnessix/session/maintenance_planning.py)、[`maintenance_execution.py`](../../src/harnessix/session/maintenance_execution.py) | `_protocol_candidates`、`_delete_protocol_request` | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | completed/failed按Cutoff删除；accepted保留且全局保护Session/Artifact |
 | 旧客户端结果兼容 | [`contracts.py`](../../src/harnessix/protocol/contracts.py) | `validate_server_output` | [`test_contracts.py`](../../tests/protocol/test_contracts.py) `test_old_client_ignores_unknown_outputs_but_known_fields_remain_strict` | 只忽略新增输出字段 |
 | 未知通知兼容 | [`compatibility.py`](../../src/harnessix/protocol/compatibility.py) | `decode_known_notification` | [`test_contracts.py`](../../tests/protocol/test_contracts.py) `test_unknown_notification_is_ignored_after_envelope_validation` | Envelope仍严格 |
 | Schema生成 | [`generate_specs.py`](../../scripts/generate_specs.py) | Protocol模型列表、`TypeAdapter`联合 | [`test_schemas.py`](../../tests/protocol/test_schemas.py) | 14份生成物防漂移 |
@@ -1528,7 +1526,7 @@ e3没有升级Agent Protocol版本或增加方法。内部`apply_patch_batch`继
 
 Command幂等端口负责`claim → completed/failed → get`，其调用发生在业务热路径。若在该端口增加TTL自动删除，响应丢失后的
 客户端重试可能失去原终态并重新产生业务意图。终态保留因此由
-[`SQLiteStoreMaintenance`](../../src/harnessix/session/maintenance.py)统一编排，先形成不可变Plan和备份，再在短事务内删除；
+`SQLiteStoreMaintenance`统一编排，先形成不可变Plan和备份，再在短事务内删除；
 Protocol公共v1、Schema和SDK均不变化。
 
 ### 34.2 accepted的保守语义
@@ -1610,6 +1608,6 @@ Git Review仍由原ArtifactRef和patch_batch审批公开映射消费，原私有
 审批回指、分页完整性、取消及期限按原协议和SDK处理，不能把Ref或正文SHA当成执行权。
 
 [详细设计](../changes/m09-r4-git-review.md)描述原Gateway回指与客户端完整读取时序；
-[实际SDK测试](../../tests/product_config/test_git_delivery_review.py)验证多页读取和原拒绝，
+`实际SDK测试`验证多页读取和原拒绝，
 [UI回归](../../tests/product_ui/test_interactions.py)保持原客户端期限。默认Git写接线及
 批准后执行没有由此门面实现，仍须后续单独验收。

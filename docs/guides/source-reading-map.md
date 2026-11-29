@@ -45,8 +45,6 @@ related_tests:
   - tests/agent/test_crash_recovery.py
   - tests/agent/test_trusted_action_runtime.py
   - tests/trusted_actions/test_agent_gateway.py
-  - tests/hooks/test_runtime.py
-  - tests/hooks/test_schemas.py
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
   - tests/governance/test_product_runtime_convergence.py
@@ -402,9 +400,8 @@ Sandbox顺序：
 9. [delivery/trusted_action_contracts.py](../../src/harnessix/delivery/trusted_action_contracts.py)：默认Workspace Patch输入和Review JSONL合同；
 10. [delivery/trusted_action.py](../../src/harnessix/delivery/trusted_action.py)：Action资源、事务同身份、Executor与Reconcile；
 11. [product_config/workspace_patch_review.py](../../src/harnessix/product_config/workspace_patch_review.py)：Review Artifact编排；
-12. [delivery/git.py](../../src/harnessix/delivery/git.py)与[git_push.py](../../src/harnessix/delivery/git_push.py)：Git交付。
 
-关键测试：[路径](../../tests/workspace/test_paths.py)、[Snapshot](../../tests/workspace/test_snapshot.py)、[Lease](../../tests/workspace/test_leases.py)、[文件事务](../../tests/delivery/test_filesystem.py)、[默认Patch纵向链](../../tests/delivery/test_trusted_action_patch.py)、[Git](../../tests/delivery/test_git.py)和[Push](../../tests/delivery/test_git_push.py)。
+关键测试：[路径](../../tests/workspace/test_paths.py)、[Snapshot](../../tests/workspace/test_snapshot.py)、[Lease](../../tests/workspace/test_leases.py)、[文件事务](../../tests/delivery/test_filesystem.py)、[默认Patch纵向链](../../tests/delivery/test_trusted_action_patch.py)、`Git`和`Push`。
 
 ### 8.5 Trusted Action与Execution Plan
 
@@ -470,15 +467,6 @@ flowchart LR
 用[Skill Runtime](../../tests/skills/test_runtime.py)和[Skill Schema](../../tests/skills/test_schemas.py)核对现有证明，
 同时对照模块设计中的未覆盖测试清单，不能把14个测试解释为产品完成。
 
-### 10.3 Hook
-
-先通读[Hook模块设计](../modules/hooks.md)，明确当前能力是受信宿主显式装配的声明式生命周期绑定，默认产品尚未接线。
-再按[contracts.py](../../src/harnessix/hooks/contracts.py) → [store.py](../../src/harnessix/hooks/store.py) →
-[runtime.py](../../src/harnessix/hooks/runtime.py)阅读，并用[Hook Runtime](../../tests/hooks/test_runtime.py)和
-[Hook Schema](../../tests/hooks/test_schemas.py)验证。重点跟踪Definition/Grant/Registry、Matcher、确定Run、Hook与Action
-双账本、Action执行Timeout和Interrupted恢复。Hook Executor是宿主预注册的受信代码，`READ_ONLY`是Binding声明而非
-静态副作用证明；Hook `allow`也不产生目标Action授权。
-
 ### 10.4 外部框架集成边界
 
 旧LangGraph/LangChain `StructuredTool` Adapter已随Action HTTP Client删除。当前唯一公共程序化入口是
@@ -529,7 +517,7 @@ flowchart LR
 | [domain](../../src/harnessix/domain/) | `models.py`、`errors.py` | 跨模块共享枚举和历史状态只读边界是什么 | [治理](../../tests/governance/test_product_runtime_convergence.py) |
 | [evals](../../src/harnessix/evals/) | `contracts.py`、`runner.py` | 真实任务结果如何分级 | [evals](../../tests/evals/) |
 | [execution](../../src/harnessix/execution/) | `contracts.py`、`planner.py` | 执行意图如何先持久化 | [execution](../../tests/execution/) |
-| [hooks](../../src/harnessix/hooks/) | [`contracts.py`](../../src/harnessix/hooks/contracts.py)、[`store.py`](../../src/harnessix/hooks/store.py)、[`runtime.py`](../../src/harnessix/hooks/runtime.py)；[模块设计](../modules/hooks.md) | Definition/Grant、Matcher、状态、双账本和恢复如何约束Hook执行 | [hooks](../../tests/hooks/) |
+| `hooks` | `contracts.py`、`store.py`、`runtime.py`；[模块设计](../modules/hooks.md) | Definition/Grant、Matcher、状态、双账本和恢复如何约束Hook执行 | `hooks` |
 | [mcp](../../src/harnessix/mcp/) | [`contracts.py`](../../src/harnessix/mcp/contracts.py)、[`store.py`](../../src/harnessix/mcp/store.py)、[`runtime.py`](../../src/harnessix/mcp/runtime.py)、[`actions.py`](../../src/harnessix/mcp/actions.py)；[模块设计](../modules/mcp.md) | Target、目录、Schema、连接状态与Trusted Action如何共同约束MCP调用 | [mcp](../../tests/mcp/) |
 | [models](../../src/harnessix/models/) | `contracts.py`、`config.py` | Provider如何被规范化 | [models](../../tests/models/) |
 | [observability](../../src/harnessix/observability/) | `core.py` | 业务身份如何进入观测 | [integration](../../tests/integration/) |
@@ -580,7 +568,7 @@ flowchart LR
 `TrustedActionRouter.execute`先原子提交`running`与带Owner Generation、Attempt和Deadline的Operation，Executor效果完成但最终Audit
 提交失败时保留Active Operation。新Owner把它标记Interrupted并把Route转为`unknown`，之后只能按稳定资源身份调用
 `reconcile`，不得再次`execute`。测试落点是[Router Operation与Audit故障](../../tests/trusted_actions/test_router.py)、
-[Git Push硬崩溃](../../tests/delivery/test_git_push.py)、[产品恢复](../../tests/product_config/test_action_runtime.py)和
+`Git Push硬崩溃`、[产品恢复](../../tests/product_config/test_action_runtime.py)和
 [跨Store扫描](../../tests/product_config/test_action_recovery.py)。
 
 ### 14.5 “写文件后宿主崩溃能否自动重试”

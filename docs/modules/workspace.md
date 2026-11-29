@@ -23,7 +23,6 @@ related_tests:
   - tests/workspace/test_snapshot_v2_capture_progress.py
   - tests/workspace/test_snapshot_v2_native_progress.py
   - tests/delivery/test_terminal_read_control.py
-  - tests/product_config/test_git_prepared_link_terminal_callbacks.py
   - tests/workspace/test_snapshot_parent_closure.py
   - tests/workspace/test_parent_closure_contracts.py
   - tests/workspace/test_parent_closure_reader.py
@@ -44,7 +43,6 @@ related_tests:
   - tests/trusted_actions/test_router.py
   - tests/delivery/test_planner.py
   - tests/delivery/test_filesystem.py
-  - tests/delivery/test_git.py
   - tests/sandbox/test_container.py
   - tests/processes/test_supervisor.py
   - tests/skills/test_runtime.py
@@ -1447,7 +1445,7 @@ ContextVar 保存同次 `_TerminalRead`；创建线程、Task 和 active 栅栏�
 控制异常在原 Reader 的来源标记边界传播，实际 CAS IO、长度、SHA 和父闭包损坏仍按原语义拒绝。
 
 [原 Store/Audit 专项](../../tests/delivery/test_terminal_read_control.py)验证回调失效反例、
-完整父闭包缺失、异常身份与作用域生命周期；[实际认证 SDK 回归](../../tests/product_config/test_git_prepared_link_terminal_callbacks.py)
+完整父闭包缺失、异常身份与作用域生命周期；`实际认证 SDK 回归`
 验证普通路径回调保留、末端静默及退出恢复。源码与专项不等于最终安装候选、跨库原子快照、
 对外部进程的 CAS 文件锁或商用 Git 交付验收。
 

@@ -27,13 +27,6 @@ related_adrs:
   - docs/adr/0089-bounded-local-transport-lifecycle.md
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
 related_tests:
-  - tests/product_config/test_git_decision_link_contracts.py
-  - tests/product_config/test_git_decision_recovery.py
-  - tests/product_config/test_git_decision_link_ledger_sdk.py
-  - tests/product_config/test_git_decision_commit_boundary.py
-  - tests/product_config/test_git_decision_recovery_observers.py
-  - tests/product_config/test_git_authority_pure_paths.py
-  - tests/product_config/test_git_link_user_observation_consumption.py
   - tests/product_config/test_coding_workflow_instructions.py
   - tests/product_config/test_product_patch_rollback.py
   - tests/product_config/test_product_rollback_sdk.py
@@ -60,7 +53,6 @@ related_tests:
   - tests/evals/test_provider_suite_evidence.py
   - tests/integration/test_task_pack_execution.py
   - tests/app_server/test_server_sdk.py
-  - tests/agent/test_store_maintenance.py
   - tests/tools/test_argument_feedback.py
 supersedes: []
 ---
@@ -2678,7 +2670,7 @@ R3 在独立干净源码候选 `3c9379fa` 完成原 Task Pack v2 的 10 Case／2
 付费 Suite 配置不含凭据值，真实费用授权、凭据及账本准入尚未执行，模型请求为0。
 
 R4 的成功 prepare 现在将原 SourceScope 和四库 reader 保留至原 Runtime 窗口，
-[`prepared_git_commit_scope`](../src/harnessix/product_config/git_prepared_runtime_thread.py)
+`prepared_git_commit_scope`
 在交付调用方 COMMIT 前同步复核原期限、Owner、完整前缀／尾锚和全集终端，
 长事务 trace 拒绝跨方法回滚后新 BEGIN 或 SAVEPOINT／RELEASE 对旧候选的复用。
 同一非 editable Wheel 安装候选完成新增实际 SDK 13 项、既有控制回归18项及相关原语148项；

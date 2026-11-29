@@ -1368,7 +1368,7 @@ Chunk边界也必须拒绝。未知旧通用审阅只沿原JSONL保护，不猜�
 失败保留原公开保护错误；纯重组不产生Session认证或执行权。完整接口、流程与时序见
 [Git Review详设](../changes/m09-r4-git-review.md)，
 [保护用例](../../tests/product_config/test_git_delivery_review_protection.py)和
-[实际认证读侧负例](../../tests/product_config/test_git_delivery_review_controls.py)分别记录证据等级。
+`实际认证读侧负例`分别记录证据等级。
 
 纯保护端口的入口与末端调度交接不计入同步扫描工作；入口仍交付既有父取消，
 末端仍交付扫描中排队的领域及父 Task 取消，不能用取消后的正文继续公开。

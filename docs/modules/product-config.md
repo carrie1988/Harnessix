@@ -27,61 +27,14 @@ related_tests:
   - tests/product_config/test_optional_pre_edit_runtime.py
   - tests/product_config/test_grep_snapshot_patch.py
   - tests/product_config/test_planning_workflow.py
-  - tests/product_config/test_git_user_collection_progress.py
-  - tests/product_config/test_git_source_capture_progress.py
-  - tests/product_config/test_git_review_layered_native.py
-  - tests/product_config/test_git_review_connection_identity.py
-  - tests/product_config/test_git_audit_identity_lifetime.py
-  - tests/product_config/test_git_user_native_control.py
-  - tests/product_config/test_git_source_native_progress.py
-  - tests/product_config/test_git_checkpoint_scope_control.py
-  - tests/delivery/test_git_tree_projection_layered.py
-  - tests/product_config/test_git_checkpoint_layered_control.py
-  - tests/product_config/test_git_core_store_layered_persist.py
-  - tests/product_config/test_git_prepared_link_connection.py
-  - tests/product_config/test_git_prepared_monitor_identity.py
-  - tests/product_config/test_git_decision_recovery.py
-  - tests/product_config/test_git_decision_link_ledger_sdk.py
-  - tests/product_config/test_git_business_associations.py
-  - tests/product_config/test_git_decision_commit_boundary.py
-  - tests/product_config/test_git_decision_recovery_observers.py
-  - tests/delivery/test_git_prefix_task_owner.py
-  - tests/product_config/test_git_decided_source_reader.py
   - tests/product_config/test_git_decision_link_sources.py
-  - tests/product_config/test_git_decision_link_rows.py
-  - tests/product_config/test_git_linked_decision_reader.py
-  - tests/product_config/test_git_linked_decision_sdk.py
-  - tests/product_config/test_git_decision_source_sdk.py
-  - tests/product_config/test_git_decision_link_contracts.py
-  - tests/product_config/test_git_authority_pure_paths.py
-  - tests/product_config/test_git_link_user_observation_consumption.py
-  - tests/product_config/test_git_user_observation_verification.py
-  - tests/product_config/test_git_observation_verification_recipe.py
-  - tests/product_config/test_git_review_fresh_owner.py
   - tests/product_config/test_git_fresh_owner_reader.py
   - tests/trusted_actions/test_runtime_owner_observer.py
-  - tests/product_config/test_git_review_runtime_fence.py
-  - tests/product_config/test_git_checkpoint_preparation_digest.py
   - tests/product_config/test_git_delivery_core_store.py
-  - tests/product_config/test_git_delivery_route_core.py
   - tests/product_config/test_workspace_reference_backup.py
-  - tests/product_config/test_git_material_snapshot_differential.py
-  - tests/governance/test_git_material_snapshot_differential.py
-  - tests/product_config/test_git_shared_process_pre_handoff.py
   - tests/product_config/test_session_key_acl_binding.py
-  - tests/product_config/test_git_shared_process_startup.py
-  - tests/product_config/test_git_shared_process_digest.py
-  - tests/product_config/test_git_shared_process_host.py
-  - tests/product_config/test_git_shared_process_capacity.py
-  - tests/product_config/test_git_material_trace2_binding.py
-  - tests/product_config/test_git_trace2_success_observation.py
-  - tests/product_config/test_git_object_material.py
-  - tests/product_config/test_git_delivery_process.py
-  - tests/product_config/test_git_baseline.py
   - tests/product_config/test_profile_argument_feedback.py
   - tests/product_config/test_profile_argument_feedback_sdk.py
-  - tests/product_config/test_git_delivery_source.py
-  - tests/product_config/test_git_delivery_source_sdk.py
   - tests/product_config/test_coding_workflow_instructions.py
   - tests/product_config/test_product_patch_rollback.py
   - tests/product_config/test_product_rollback_sdk.py
@@ -223,10 +176,6 @@ supersedes: []
 - Beta反馈HX-03：`configure --vendor bailian --model qwen3.8-flash --thinking off`把`thinking: off`写进了Profile，但百炼的qwen3.8系列没有思考协议，设置从未发给模型；该模型在服务端默认思考，首轮4096个输出Token全部是思考内容，没有任何产出。
 - [`explicit_thinking_switch`](../../src/harnessix/product_config/wizard.py)列出“服务端默认思考、但已求证可用参数开关”的模型族：百炼`dashscope.aliyuncs.com`上的`qwen3.8-max*`与`qwen3.8-flash*`使用`dashscope_enable_thinking`（百炼文档2026-11-11核对：两者为混合思考、默认开启；同系列另有只能思考的型号，因此按已核对的型号前缀列出）。
 - 它与[`thinking_preset`](../../src/harnessix/product_config/wizard.py)分工不同：预设在默认配置里就启用协议；开关只在用户显式写了`--thinking`时由配置命令启用。未写`--thinking`时这两个模型仍不发送思考参数，默认行为、已有配置的序列化与摘要都不变（见[`reasoning_models`](../../src/harnessix/product_config/reasoning_models.py)）。
-
-## 当前增量：Git来源读取的时限放宽到30秒（0.10.0b14）
-
-- 用户决定（2026-11-11）：[`git_user_source_files`](../../src/harnessix/product_config/git_user_source_files.py)复核`.git`里几个小文件的单次读取时限由5秒放宽到30秒（`SOURCE_READ_TIMEOUT_SECONDS`），只限这条路径；执行时快照复核仍为5秒。背景：0.10.0b11起超时已如实报告为`git_user_observation_timeout`，但5秒在系统繁忙或杀毒软件扫描时仍会到期，CI macOS负载下复现并挡住发布。
 
 ## 当前增量：命令文本的免询问判定（ADR 0128，0.10.0b14）
 
@@ -373,20 +322,11 @@ Profile、Patch和完整Review目录。模型可先调查、复现或修改，�
 [搜索快照设计](../changes/swebench-adapter-verified-25-pilot.md#搜索快照候选同次观察摘要默认关闭)。
 离线通过不代表真实质量改善，配对前不得推广。
 
-## 完整 Git 产品执行意图边界
-
-[完整 Git 交付计划设计](../changes/m09-r4-git-delivery-plan.md)已实现无绑定全对象范围、
-完整 Core→原 Route→Review 引用封套、严格实际类型快照及 512KiB 规范字节。
-材料入口复用原 CAS 全图、父历史、目标树、Diff 及提交编码，不能签发批准或执行 Git。
-[审批前准备与Core耐久恢复](../changes/m09-r4-git-agent-preplanning.md)已接入原Gateway：
-注册准备器仅在首次规划前运行，完整Core原CAS写入及回读，原Route资源寻址恢复并重验。
-原生实际Snapshot2必须等于完整预期，已存原Route不重新生成意图；这不证明Session归属或批准。
-默认产品工具未变化；当前 ProductLink 的 Artifact/Session/Router/Transaction/CAS 原归属已由
-[`git_business_associations.py`](../../src/harnessix/product_config/git_business_associations.py)只读交叉验真，
-不读取外部 Workspace，也不授予恢复后执行权。NativeBridge、A/T2/D 写阶段、实时一致捕获、恢复和默认 Writer
-仍须闭合，不将该关联验证当作 R4 或商业发布验收。
-
 # Product Config模块设计
+
+> **范围说明**：产品侧的内置Git交付装配（来源与基准绑定、Checkpoint准备、审批关联、Git Review等）不在1.0范围内，
+> 其源码与测试已自主干移除并保留在标签`archive/parked-features-b62`；决策见
+> [ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)。
 
 ## 可选规划装配（不改变默认产品入口）
 
@@ -2696,7 +2636,7 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 [`workspace_patch_source.py`](../../src/harnessix/product_config/workspace_patch_source.py)是唯一同Thread成功Patch归属Reader，
 既有[`Rollback入口`](../../src/harnessix/product_config/workspace_rollback.py)复用该Reader，原公开错误、新Diff、新批准与执行恢复保持。
 
-[`git_delivery_source.py`](../../src/harnessix/product_config/git_delivery_source.py)先完成整个显式选择集合的会话预检，
+`git_delivery_source.py`先完成整个显式选择集合的会话预检，
 再沿原Route和Transaction验证published来源；按成功Result持久顺序合并同路径before/after，遗漏中间修改拒绝。
 当前Workspace根在读成员前核验，成员完整存在性、SHA、长度与模式必须等于最终after，读取后再复核Snapshot。
 净零路径也核验；无关用户文件正文不读取，Model给出的事务顺序不影响合并顺序。
@@ -2708,225 +2648,6 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 
 [`统一验证材料`](../validation/git-delivery-source-2026-09-30-v1/README.md)包含真实产品Patch、默认认证SDK重开、
 原Git HEAD/Index不变、负对照、安装包字节与回归结果；离线ScriptedProvider不计为真实模型质量。
-
-## 43. 原认证来源与Git HEAD基准绑定
-
-[`git_baseline.py`](../../src/harnessix/product_config/git_baseline.py)先调用上述唯一来源Reader，
-再核对宿主Git端口与原Thread的原生Workspace根身份。没有来源归属或根身份一致性时，不发出Git查询。
-独立交付读取用途固定禁止对象替换、自动抓取及Git协议；不新增模型命令、配置开关或Catalog工具。
-
-流程为：固定Commit及其Tree → 完整Index/Status观察 → 各选中路径的stage、flags与HEAD普通blob
-→ 完整流SHA/长度/模式匹配首before → 再次Git观察与最终Workspace Snapshot核验。
-不把所有当前文件或用户Index作为交付集合，无关暂存/未暂存内容只观察摘要、不读正文进入凭证。
-[`git_baseline_contracts.py`](../../src/harnessix/product_config/git_baseline_contracts.py)定义严格冻结对象及规范Digest；
-SHA-1/256对象ID不代替Workspace内容SHA-256，凭证也不代替认证、新Diff或新批准。
-
-单命令仍为5秒、全流程60秒；超时、取消、完整流失败、配置拒绝或状态漂移不签发对象，不自动修复Index。
-前缀仍至多1MiB；交付专用停流护栏9MiB，仅用于完整观察原合法8MiB对象，不放宽镜像容量。
-Windows沿原Job Owner事实，不把本地模拟或平台skip视为原生验收。
-Windows pipe Owner已增加单一MAC覆盖的v2原始双流统计；正式基准通过同次句柄重验原认证事实。
-带保护源仍保持脱敏落盘，blob/全量Index/Status消费原始摘要，需要解析的正文须与原始长度及SHA一致。
-旧v1回执、缺少双EOF或非正常终态继续拒绝，ConPTY仍为v1，不授予pipe原始证明。
-完整合同与源码映射见[原始观察认证与安全发布分离](../changes/m09-r4-authenticated-raw-git-observation.md)。
-接线不代替原生Windows、完整产品交付或商用验收。
-该对象不新增业务持久化、迁移或备份路径；后续Git写入必须先完成正式备份闭合布局。
-
-总体图、数据流、时序、字段、伪代码、失败及部署边界见
-[`正式详设`](../changes/m09-r4-product-git-baseline.md)，真实Git与原产品Patch专项见
-[`test_git_baseline.py`](../../tests/product_config/test_git_baseline.py)。**本模块仍未接入产品Commit/Checkpoint，R4保持开放。**
-
-
-## 44. Git交付受控命令IO
-
-[`git_delivery_process.py`](../../src/harnessix/product_config/git_delivery_process.py)提供显式内部
-`GitDeliveryProcess`端口。`prepare`由原Runner固定材料派生新ProcessSpec；`run`消费原ExecutionPlan
-及批准，不生成ALLOW，不发布任意Git模型工具。命令、环境、stdin摘要、实现和原Owner能力全部绑定。
-
-一个`GitOperationBudget`共享整个操作的单调期限，旧材料不能换新对象刷新时间。启动、输入与等待期
-取消均先通知并排空原任务；原POSIX Session/Windows Job负责进程树回收，未知效果优先于普通取消/超时。
-原Plan与Lease按原目录持久化；正常结果必须原V2回执与完整原始双流等长同摘要，否则拒绝。
-
-[`总体与详细设计`](../changes/m09-r4-git-supervised-command-io.md)说明类/接口、字段、流程、
-时序、数据流、伪代码、持久化、安全、部署和测试。当前原stdin合同仍为1MiB，较大业务材料明确拒绝；
-8MiB对象通道和完整Git产品桥仍是后继必做项，不降低业务容量或把内部端口当默认产品能力。
-此模块未改默认Catalog、六库备份布局、Provider预算、评测器或R3成绩。
-
-## 45. 受控Git对象材料读取用途
-
-[完整对象读取详设](../changes/m09-r4-git-object-material-read.md)沿
-[`git_delivery_process.py`](../../src/harnessix/product_config/git_delivery_process.py)新增`prepare_object_read`。
-受信宿主仅提供明确类型、完整OID和格式；固定`cat-file --batch`和一个OID加LF，小输入仍沿原控制预算。
-`PreparedGitProcess.material`额外绑定原Plan及批准；普通prepare不能升级到更大捕获额度。
-材料stdout限额为原8MiB正文加有界框架，stderr仍1MiB；ProcessSpec全局64MiB与输入1MiB不变。
-
-运行仍先核验根cwd、同一总期限、原批准、物理绑定和Owner能力；原进程回收/未知优先级保持。
-只有正常退出、原MAC V2、双流EOF/完整长度/SHA一致后，纯解码才核对固定类型/格式及Git OID并返回内部材料。
-每次执行与原Owner共用一次性保护快照；正文改写或模式命中均拒绝，包括等字节占位符命中。
-不改原封套/MAC格式，没有新增模型Tool、业务写入、CAS登记或备份白名单。
-消费者Windows11、R3、8MiB输入、完整对象/业务恢复闭包须继续独立验收。
-
-固定Windows候选的原受控IO62项已原生通过；材料209项中208通过、1项输出保护测试先因控制输入竞争失败。
-响应注入夹具现按[输入完成合同](../changes/m09-r4-git-object-material-read.md#91-原生响应注入夹具的输入完成合同)
-消费唯一OID及EOF后输出，生产控制通道和保护断言不变。旧失败保持，新候选原生结果单独验证；
-不把夹具同步整改当作生产Git写入或Windows消费者验收。
-
-
-## 固定完整对象输入的产品装配
-
-[`GitMaterialPreparation`](../../src/harnessix/product_config/git_material_process.py)向原受控端口
-增加内部 `prepare_object_write`，不取得执行批准、不注册默认模型 Tool。
-`GitDeliveryProcess.run`仍核对原Plan、批准、环境和物理绑定；原Owner启动并冻结保护集合后，
-宿主才检查完整正文、创建私有stage并发送小manifest。线程取消必须排空，不能留下后台正文写入者。
-
-`input_sent`用途标志在原控制发送前设置，覆盖整个Supervisor退出。
-可能送达后的控制写失联、关闭异常、证明失败或清理失败统一保持 `git_material_effect_unknown`，
-不能被调用取消或超时降级。stage只按自有物理身份删除；拒绝清理陌生实体。
-原实际Lease与Owner回执不被业务错误码改写，原关闭失败不解释为回收成功。
-
-原1MiB普通输入、批准与Owner协议不变。对象过程证明与新批准完整回读分开；
-来源桥接、默认Commit/Checkpoint、CAS耐久业务登记和完整备份恢复仍未接线。
-接口、字段、三图及失败/恢复详见[完整对象输入设计](../changes/m09-r4-git-object-material-input.md)，
-不从内部能力推导R1/R4或商用门禁完成。
-
-## Git材料显式诊断装配
-
-[`GitDeliveryProcess`](../../src/harnessix/product_config/git_delivery_process.py)的内部构造参数
-`material_trace2_mode`默认`off`；它不是新增公共配置字段或模型参数。
-[`GitMaterialPreparation`](../../src/harnessix/product_config/git_material_process.py)只为
-完整对象写入派生固定模式／profile、原环境及原ProcessSpec。
-显式诊断必须消费同一原ExecutionPlan的`REQUIRE_APPROVAL`检查点；普通`ALLOW`、旧批准、
-模式或环境漂移均拒绝，不能将只读材料用途升级为写入或把观察信号当作授权。
-
-原prepare不签发批准，原run仍通过Owner、完整输入证明、输出保护和原未知效果规则。
-成功的验证侧观察消费真实Completion的`input_proof`，缺失证明不得假报诊断完整。
-诊断无新后台任务、数据库、服务、默认模型Tool或恢复重放；未改六库备份布局、
-Provider请求预算或固定R3评分。接口、装配时序、七字段投影、安全与测试范围见
-[Git材料Trace2总体与详细设计](../changes/m09-r4-git-material-trace2.md)。
-
-## Git IO原产品宿主共享候选
-
-`GitDeliveryProcess(...,runtime_host=GitProcessRuntimeHost(...))`显式借用原产品Owner、
-Process Supervisor、Execution Plan Store与同一个冻结SecretPublicationScope，不创建或关闭
-第二套共享资源。实际原计划、环境、能力、审批、原生回执和完整材料保护约束保持。
-端口关闭只排空自己的调用；Root、Store、Supervisor或Scope失效在原启动前或返回前拒绝，
-完整输入已可能送达后的不明结算仍拒绝自动重放。
-原Supervisor启动由托管Task持有，外层Task取消先shield排空本次交接；即使Owner已创建、
-请求已送达但句柄未登记，也不得提前结束回收。重复取消继续等待本次启动和停止任务。
-启动交接异常由`start_git_process`只回收本次新登记句柄；不得停止原同ID调用或
-关闭共享宿主。停止结算失败保持`git_process_unknown`，原异常与结算异常均保留在原因组。
-等待正常返回UNKNOWN也属未验真停止；外层取消或超时重抛已归一化的原强错误，不能丢失原因组。
-源码接口、完整流程/时序/数据流、字段、伪代码、失败、安全、部署和测试见
-[共享产品宿主总体与详细设计](../changes/m09-r4-git-shared-process-host.md)。
-该内部接缝不表示默认完整Git父意图/效果命令已装配，A/T/D、Checkpoint/Commit、
-业务Backup v2、消费者Windows及商用门禁仍按完整Git业务合同实施。
-
-
-### Windows材料诊断角色与固定源码身份
-
-内部原生探针复用原PE/PDB验真，将已验证wrapper/core关联到实际命令和请求物理身份。
-wrapper只改变Trace2解释器的预期首项，原Worker argv、批准、Owner及完整raw守卫不变。
-角色仅在当前fixture内存保存，结算清空；缺来源不猜测，原公开七字段与正式gate不扩充。
-原16件输入重新固定四件已知源码字节，整体冻结检查和旧失败保留。
-后继精确静态格式目录由六项增至九项；失败Sibling仅增加三个固定enum，不接受动态errno尾部。
-当前完整发行合同保留原16件身份并追加profile和失败发布器两件源码，共18件；
-原预算、selector、PE/PDB、13 hooks与正式成功门不变，旧角色阶段合同和失败保持。
-接口、字段、流程、时序、失败、源码映射及限定767项离线结果见
-[Windows Trace2角色与发行输入详设](../changes/m09-r4-windows-trace2-role-input-binding.md)。
-离线接线不证明Windows Git128已修复或消费者安装通过。
-
-
-固定9a0d84a的[原生结果](../validation/windows-trace2-role-native-2026-10-03-v1/README.md)
-已取得两Case的start、hash-object分派和仓库事件有限信号；仍Git128/Worker2、proof缺失及SDK未通过，
-不能将内部诊断接线标记为Windows材料写入完成。
-
-### Darwin私有ACL静态绑定
-
-`session_key_posix._private_acl`保留每次原FD/ACL/errno查询，只惰性复用同进程静态系统ABI。
-无Key、Root、权限结果或Owner缓存，原检查点和期限不变；实际ACL在一次成功后新增仍失败关闭。
-接口、选型、时序、字段、伪代码和异常边界见
-[托管Key设计4.1.2](../changes/m09-4a-managed-session-key-and-root.md#412-darwin静态ffi绑定与持续acl复核)。
-仪器化Git热点用于定位重复绑定，不构成材料超时已解决或商用性能SLA。
-
-### Git只读快照和对象写入的真实对照边界
-
-既有最低SHA256 Commit手动工作流增加四个独立测试步骤，分别比较原RO普通文件输入的无写／写入
-与原namespace持有／不额外持有。每格复用原材料fixture、_command、_snapshot和_git，
-仅无写臂删除唯一-w；stderr在同步调用范围内重定向空设备，stdout仍走原66字节和完整OID守卫。
-测试域_GitInvocation只描述直接helper读取的五项参数，不是正式GitMaterialInput或批准请求，
-不能交给worker握手或作为MAC／Owner证明。原操作期限与20秒命令期限取min，回读不重置预算。
-效果检查前后及最终发行身份复核后都检查同一剩余预算，防止尾部超时后仍报告成功。
-
-Windows现场先复用既有observe仅预检及固定官方PE／PDB；每格前后复核18输入和选中映像。
-符号根在步骤env解析runner.temp，job env只放显式诊断标志；GitHub语法拒绝不记为实际原生运行。
-只使用GitHub原步骤结论元数据，不增设采集器或读取业务日志。原两SDK及13接点继续独立执行，
-其五分钟和全部业务门不变；四格直接helper成功也不能替代原Supervisor链或默认Git交付。
-完整需求、架构、流程／时序／数据流、源码、字段、异常及测试见
-[最低Commit对照设计第13节](../changes/m09-r4-windows-minimum-commit-probe.md#13-真实快照输入与对象写入的单变量对照)。
-固定9dc4647原生三格步骤成功，持有写入和原SDK步骤失败；后继集中检查持有后的写入路径，
-不从步骤结论推断具体共享调用或两SDK各自退出码，不放宽生产权限。
-
-新增[同源控制设计第14节](../changes/m09-r4-windows-minimum-commit-probe.md#14-既有fanout目录与单对象持有的同源控制)
-复用_run_diagnostic保持原四格节点及真实I/O；一次seed仓库copy2到两份独立workspace，
-先验证完整对象字节、目录形状、单链接及非同inode，再分别直接写入和仅持有目标fanout／baseline blob。
-Windows单持有只调用原api.open，不增加父目录链；POSIX沿原有限目录／文件持有，不外推其共享效果。
-初始ffc653e不修改生产保护；真实NTFS创建、CreateHardLinkW和share1拒绝／仅补share3的测试域反例另列步骤，
-测试包装仍调用原真实DLL并保留原访问及路径／inode检查，初始控制没有生产代码或批准合同变更。
-新的两个配对步骤各二分钟，新OS控制各一分钟；原四格一分钟和原SDK五分钟保持。
-POSIX跳过三个Windows控制不记为成功；创建／链接反例的结果必须由固定原生候选实际证明。
-
-固定ffc653e原生创建及blob配对成功，目录配对和链接失败，共享因果反例成功。
-后继[目录兼容设计第15节](../changes/m09-r4-windows-minimum-commit-probe.md#15-windows目录写共享兼容与原保护保留)
-只在原Windows_open以_held_share区分目录3／文件1，不增加当前句柄写权限；文件禁写和双方禁删除共享保持。
-原reparse、类型、inode、完整路径、DACL、单链接和worker后验不变；三个原生控制保留历史share1真实错误32反例。
-原Windows写／改名／删除保护负例另列步骤，原SDK及所有旧节点不弱化。固定244f9c2控制与保护步骤通过，SDK加侧车仍失败；
-不将初始整体failure、具体链接机制或本机成绩改写为完整Windows产品通过。
-
-### 原SDK符号根的装配一致性
-
-最低Commit工作流的preflight将固定PDB放在RUNNER_TEMP下的git-minimum-identity加Run／Attempt私有根。
-[原侧车_bind_trace2_roles](../../tests/product_config/git_minimum_commit_probe.py#L526)只从pytest基目录父节点的symbols
-严格验真wrapper及core，且缺少完整观察仍由原pytest_sessionfinish拒绝成功退出。
-SDK基目录现为同一身份根的fresh子目录minimum-commit-fixture，原Test-Path异常／已存在拒绝段保持；
-pytest仅管理child，不删除存放符号的parent。没有新增搜索fallback、符号环境入口或插件改动。
-
-[治理路径测试](../../tests/governance/test_git_material_snapshot_differential.py)锁定同一父根及原Trace2模式，
-原两个业务selector、五分钟、13接点和18输入门不变。需求、架构／时序／数据流、字段及失败语义见
-[详细设计第16节](../changes/m09-r4-windows-minimum-commit-probe.md#16-原sdk诊断侧车的符号根装配一致性)。
-旧Run失败保留；本机路径通过不证明SDK业务或新的Windows原生通过，正式结论见
-[原生验证资料](../validation/windows-directory-write-share-2026-10-03-v1/README.md)。
-
-固定0583b53的Run37134072312整体及所有原节点success；原两SDK加侧车步骤通过，原插件完成门未更改。
-本专项的最低SHA256 Commit材料及CAS独立回读原生验收完成，旧聚合failure保持为历史事实。
-[正式验证范围](../validation/windows-directory-write-share-2026-10-03-v1/README.md#6-sdk符号根修复的固定原生通过)
-不外推完整容量、默认Git交付、消费者Windows或商用发布。
-
-## Windows完整Git材料并行原生验收（当前）
-
-本模块的既有材料准备、认证raw、Git基准及对象材料测试保持现行实现；旧CI认证raw／Git合并的27个选择器迁至
-`windows-git-native-material`的三个独立Windows矩阵组，且每个选择器恰好保留一次：
-`authenticated-raw`（16项）、`object-input`（6项）和`cas-reference`（5项）。
-三个成员使用同一CI候选提交、锁定依赖，
-`fail-fast=false`，每个pytest步骤仍为5分钟；原`windows-trusted-execution` job其余所有步骤保持。
-
-本次仅调整CI调度与验收边界，不改变生产材料流程。原完整8MiB容量、对象格式和原断言不变，
-原材料源码与原最低专项18输入均不改。并行矩阵可能增加总runner分钟，不声称原CI总预算保持。
-
-固定`0f1948c3a258943698a8fe3e4309b81e78b8d5b3`的[CI Run37136790041](https://github.com/carrie1988/Harnessix/actions/runs/37136790041)、attempt 1中，
-三个完整Windows材料Job均为`success`：authenticated-raw的[Job111242837376](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837376)为141秒，
-object-input的[Job111242837311](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837311)为180秒，
-cas-reference的[Job111242837410](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837410)为119秒。
-27个selector保持不变；1306个参数化节点是本地collect-only集合证据，不得表述为Windows原生1306节点无跳过通过。
-
-核心Windows [Job111242837353](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837353)的五个业务步骤均成功，随后readability检查失败，Run仍为FAIL，后续广泛回归未运行；
-[容器沙箱Job111242837229](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837229)和[文档Job111242837340](https://github.com/carrie1988/Harnessix/actions/runs/37136790041/job/111242837340)成功。
-旧[Run37134036729](https://github.com/carrie1988/Harnessix/actions/runs/37134036729)及308秒失败保留，不认定308秒为唯一超时根因。
-
-当前Snapshot候选不改变Product Config、Action Catalog、完整材料输入或原容量合同。修复后的三组本机回归为1283通过、23个Windows-only跳过、零失败／错误；Snapshot相关测试现为12项，最终关联回归为58节点、54通过／4个Windows-only跳过／零失败或错误，见私有验证目录中的`snapshot-related-sequence.xml`。
-这些结果仅证明候选源码本机行为；固定0f原生`PASS`不证明该Snapshot候选的原生`PASS`。新安装与升级治理2文件41项通过只覆盖门禁正反例，不构成实际安装或升级验收。
-本记录不据此关闭产品Commit/Checkpoint、完整Git／Backup v2、消费者Windows11或R4/R1～R6。
-
-完整的分组、选择器多重集合、步骤保持、失败语义、依赖锁定与验收边界见
-[Windows完整Git材料的并行原生验收详设](../changes/m09-r4-windows-native-material-acceptance.md)。
 
 ## Workspace引用记录的完整备份兼容（当前）
 
@@ -2956,68 +2677,6 @@ Execution数据库首次新记录提升至2，Audit首次新Route提升至3，Wo
 [联合接入详细设计](../changes/m09-r4-workspace-parent-closure.md#13-联合接入的实现与源码阅读入口)。
 
 
-## Git来源与基准的完整父历史消费者
-
-完整总体与详细设计见[Git父历史消费者](../changes/m09-r4-git-parent-consumers.md)。
-默认Patch／Rollback的Record2进入来源2／基准2，宿主显式提供原唯一Workspace CAS端口，
-只追加不可变历史；旧Source1／Baseline1的纯只读入口、旧Schema和错误语义保持。
-原Git领域`plan_worktree`按实际Snapshot代际复核完整历史后才保存计划，缺失或错SHA不得重捕获补签。
-真实私有A中的T2保持prepared；原D物化、Checkpoint、Commit独立批准及Lease边界不变。
-该能力不表示默认认证GitBridge、业务Backup2或R3／R4发布门禁已经完成。
-
-
-## GitDB v2完整物理认证前缀
-
-[总体与详细设计](../changes/m09-r4-git-prefix-ledger.md)实现专用SQL检查点、固定全部表/列/事件捕获、
-唯一epoch与连续MAC前缀、独立规范全集尾锚、同事务有限发布及只验真Reader。
-认证适配位于本产品包，不新增delivery到session依赖，不扩容量/期限，不导出Key。
-当前不解释完整ProductLink/Approval/CAS业务语义，拒绝新增原生桥接索引；
-默认GitBridge、业务Backup2及R1—R6商用门禁仍开放。
-
-## 原共享宿主下的Git仓库绑定观察
-
-[`observe_product_git_repository`](../../src/harnessix/product_config/git_repository_observation.py)
-只借原`GitProcessRuntimeHost`，不隐式创建Owner或Supervisor。
-宿主提供每条固定读取的正式`ExecutionPlanV2`与原批准检查点，原`prepare/run`完成完整参数、
-能力、保护和进程结算核验；计划等待及命令共用原`CancelToken`与绝对`GitOperationBudget`。
-观察结束核验根/commonDir、执行文件及实现身份；结果不是会话MAC、Git业务成功或原子快照。
-完整[总体与详细设计](../changes/m09-r4-git-repository-observation.md)同时列出尚未接入的产品写流程和Backup2。
-
-## 用户 Git 完整只读观察边界
-
-[用户 Git 观察详设](../changes/m09-r4-git-user-observation.md)新增原Session完整认证历史到Source2/
-Baseline2/物理Index/common/admin及完整配置值观察的内部入口。它冻结同一原Session/Router/CAS/
-Scope和固定Reader配方，保留全部父引用，来源只捕获一次，末端重验历史、HEAD、Index和完整来源。
-原干净A的RepositoryBinding及旧Core1字节不变；新观察合同不签发MAC、归属或批准，不替代
-正式规划/Review/ProductLink/NativeBridge、A/T2/D、独立Commit、Backup2和发布验收。
-
-### 既有观察的阶段无关只读复核
-
-[`verify_product_git_user_observation`](../../src/harnessix/product_config/git_user_observation.py#L188)
-已包含在 `7fca4a526bbbd3cde7e7c66552704126757171c2` 基线，现行 Ledger/审批历史消费者进一步接通该依赖；
-不代表正式决定 Writer、完整 B3 批准认证或正式上线。
-实际接口及完整时序见[观察详设第 10 节](../changes/m09-r4-git-user-observation.md#10-阶段无关的原观察只读复核)，
-不使用另一个 CoreStore 签名或独立认证算法。
-
-| 必需输入/输出 | 实际边界 |
-|---|---|
-| `expected`、`history` | 既有完整 U 与完整认证历史；深快照原观察，本次从原 Session 重读完整历史，传入历史只用于相等比对 |
-| `router`、`transactions: SQLiteWorkspaceTransactionStore`、`reader` | 原 Router、Workspace 事务 Store 与固定 Git Reader；不是 `ProductGitDeliveryCoreStore`，由原 Session/Router/Ports 共同绑定 |
-| keyword-only `session: SQLiteSessionStore`、`snapshot_ports` | 显式原 Session 与原唯一 CAS 端口，缺失不回退；`AuthenticatedThreadHistory` 不持有 Session 连接 |
-| keyword-only `cancel`、`budget`、`checkpoint` | 保留同一绝对期限、取消和父 Task 异常；外部检查点返回后重验控制及宿主，不刷新预算 |
-| `None` | 仅表示本次既有 U 复核未发现不一致，不生成新观察、批准或执行能力 |
-
-[`_verify_observed_git_state`](../../src/harnessix/product_config/git_user_observation.py#L376)
-是准备器与 verifier 共用的私有末轮配方：目录事实 → 逻辑 Git/完整配置 → 历史 → Source → 物理 Index → 控制检查。
-各入口以闭包保留原历史/Source 校验；helper 本身不承担独立来源认证。
-阶段无关 verifier 不要求准备阶段 pending Call，不重新 collect、写 CAS、发布 Artifact 或调用批准/执行入口。
-collector 保留原历史与物理前后观察窗口，不为复用该 helper 改变顺序。
-
-用例位置为[实际认证资源只读复核](../../tests/product_config/test_git_user_observation_verification.py)
-与[共享配方顺序/准备器委托](../../tests/product_config/test_git_observation_verification_recipe.py)；
-后者的模拟端口不是实际认证成功证据。结果以[专项证据发布原件](../validation/git-user-observation-verification-2026-10-07-v1/README.md)为准，
-不由源码或用例存在推导安装验收、测试通过数量、完整 B3、B4/B7、同步响应性 P1 或 approved Writer 已闭合。
-
 ## 完整用户观察的正式Core2与耐久恢复
 
 [完整详细设计](../changes/m09-r4-git-observed-core.md)定义独立Core2/Plan2。新代际唯一保存完整UserObservation，
@@ -3029,49 +2688,16 @@ collector 保留原历史与物理前后观察窗口，不为复用该 helper �
 声明合同/原CAS验证与真实认证SDK回归分别记录，不据此关闭默认Git业务或商业发布门禁。
 
 
-## 正式Git Review与原Artifact审批链
-
-[完整详细设计](../changes/m09-r4-git-review.md)将完整Core2和同次全Diff接入正式Git审阅合同与原认证Artifact。
-生产者借同一原Session/Router/CAS/Scope/Owner，复核真实成功Patch连续链和当前Source2，
-按唯一JSONL及24KiB/200条/50页原算法预检。完整原文先保护，禁止跨正文块规避敏感材料检查。
-旧Workspace Review字节与公共审批形状保持，Git不虚构Workspace事务ID或新增存储。
-
-[组件验证](../validation/git-review-2026-10-07-v1/README.md)区分严格声明级测试与真实认证SDK发布、分页和审批回指。
-此组件没有默认注册Git写工具，没有业务Git写效果；默认Planner/Executor、业务关联、
-A/T2/D、独立Commit、Backup2及商业验收继续开放。CLI/UI当前显示原始JSONL，
-SDK没有用户必须阅读全部材料才可批准的强制规则。
-
-## 实际 Checkpoint 可信准备入口
-
-[详细设计](../changes/m09-r4-git-checkpoint-preparation.md)落实 `ProductGitCheckpointPreparer`：
-原认证Session、成功Patch完整历史和同一用户观察进入有限全对象采集、原Scope/Diff与Core2耐久CAS；
-原首次Route入口、Git Review和认证Artifact继续使用既有实现。对象读取只用原受控
-`cat-file --batch`、正式ExecutionPlan、共享Owner/Lease完整回执，不遍历提交历史或修改用户Index。
-同一60秒覆盖观察、材料、持久化和首末事实复核；A/D原UUID首末都必须缺失。
-已有Route重试仍查询优先，不再次生成意图。原取消托管显式保留结算失败，公开错误仍按原固定码表处理。
-
-原准备器 `_verify_observation` 委托同一 `_verify_observed_git_state`，其历史闭包仍通过 `_history`
-调用 `ToolExecutionScope.for_pending_call`，Source 仍从原 `core_store.store` 核验。
-这不将准备器变为阶段无关入口，也不放宽 pending Call 或替换 collector 原窗口。
-
-准备实现摘要仅预计算原四份源码的固定字段名与安装路径；每次原控制点仍完整重读、SHA256及规范封签。
-不缓存字节或文件元数据，不改检查点频率，POSIX／Windows字段名沿原平台规则；
-参见[热路径设计与失败边界](../changes/m09-r4-git-checkpoint-preparation.md#13-同步准备热路径的候选整改)。
-原 60 秒及公开保护 10 秒期限保持，安装整套失败与单例通过必须分别登记。
-
-此组件尚未默认注册。验证中只读命令授权来自原正式Plan的合成批准夹具，不能视为默认策略
-或用户Git业务批准。Checkpoint业务执行、ProductLink/NativeBridge、独立Commit和Backup2仍未闭合。
-
 ## 待审批 Git 业务关联的实际认证边界
 
 [业务关联详设](../changes/m09-r4-git-prepared-link.md)新增内部
-[`ProductGitPreparedLinkLedger`](../../src/harnessix/product_config/git_prepared_link_ledger.py)。
+`ProductGitPreparedLinkLedger`。
 它从原实际资源形成完整 Plan2/审批请求，在原已有 GitDB v2 事务内写一条 prepared 事件及原 MAC/尾锚，
 不接受任意外部模型作为签发来源。调用方拥有原锁、连接及最终提交/回滚。
 
-[`业务证明`](../../src/harnessix/product_config/git_prepared_link_proof.py)使用真实认证等待审批历史、
+`业务证明`使用真实认证等待审批历史、
 首个 pending Call、唯一 started 审批项目、原 build_approval、完整 Core/CAS 和 Review 全页；
-[`业务回读`](../../src/harnessix/product_config/git_prepared_link_rows.py)先核验原全部物理认证，
+`业务回读`先核验原全部物理认证，
 再核对全部正文、所有冗余归属列及 claims。任意错误关联或未实现业务表均拒绝，不修复或补签。
 
 全集末端复核使用[操作局部同步只读控制](../../src/harnessix/workspace/terminal_read_control.py)，
@@ -3088,9 +2714,9 @@ SDK没有用户必须阅读全部材料才可批准的强制规则。
 [`_read_runtime_owner`](../../src/harnessix/trusted_actions/ownership_store.py#L48)算法；默认仍查询原 `_db`，
 新增 keyword-only `database` 仅用于内部观察视图，不赋值或替换原连接。原 `_assert_runtime_owner`
 仍先执行终端写保护，并在原 BEGIN IMMEDIATE 写事务内核验。
-[`Git Host`](../../src/harnessix/product_config/git_delivery_review_host.py#L64)首末验证原 Audit/连接/Fence/字段、
+`Git Host`首末验证原 Audit/连接/Fence/字段、
 原 Session/Scope 与显式事务门禁；先查原连接，再由
-[`短观察`](../../src/harnessix/product_config/git_delivery_review_host.py#L35)打开同路径原 `readonly_database`，
+`短观察`打开同路径原 `readonly_database`，
 在独立新快照中复用原算法，并在本次检查内关闭。已有文件的 dev/ino 门禁仅检测可观察路径替换，不证明原 DB FD 来源。
 
 观察初始化执行连接级 `query_only`、`foreign_keys` 两项 PRAGMA，随后唯一原 Owner SELECT；
@@ -3103,176 +2729,11 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
 这不证明查询后的永久 Owner、ABA、OS 锁/FD或完整 B7，也不启用 approved Writer 或关闭商业门禁。
 
 
-## 原 prepared Git 审批历史只读核验
-
-[完整详设](../changes/m09-r4-git-prepared-approval-history.md)新增独立
-[`历史 Reader`](../../src/harnessix/product_config/git_prepared_approval_history.py)，
-先复用原全前缀 Row Reader 验真全部 Git MAC 与尾锚，再通过
-[`原资源 Proof`](../../src/harnessix/product_config/git_approval_history_proof.py)读取原完整认证 Session、
-原 Route 全链、Execution 检查点、Core/CAS/Source 和 Review。
-[`纯解释器`](../../src/harnessix/product_config/git_approval_history_projection.py)不自行认证 MAC，
-只检查完整合法历史中唯一请求与原三方决定；不能单独作为认证或执行入口。
-
-原 pending-only Reader/Writer 不变。新 Reader 的结果并列保存原 prepared 与审批历史，
-已经决定但 Git 行仍是 sequence 0 时明确 `decision_not_linked`，不冒充 Git approved 事件。
-同一原控制窗口、四库无变化监视、全 SQL 行和尾锚、末端原材料及决定重验继续生效；
-pending/approved 还要求原 Turn 当前未超时，不刷新原预算。
-内部只读调用不补审批、不签发决定、不 execute/reconcile，不默认注册 Git 写工具。
-历史 `_read_all` 已在 `read_original_approval_evidence` 后逐关联调用原完整 U verifier；
-既有 U 异步复核到同步终端/COMMIT 的外部 Git 一致性 B4、全部宿主/dispatch 的 B7、协作锁与同步响应性 P1 仍开放。
-不据此启用决定 Writer、A/T2/D、Commit、Backup2 或正式发行。
-
-## 正式 Git 决定认证的待实施边界
-
-[approved-link 设计](../changes/m09-r4-git-approved-link.md)保持 `draft`；正式决定 Writer、发布 Proof 与审批后/重启恢复屏障仍为 `planned`；严格 Wire 和已存决定窄域只读 Reader 已实现。B3 的只读依赖落地不产生 Git approved 事件，也不改变原 prepared 的 pending-only 合同。
-决定事实接线必须显式复用原 Session/transactions/ports，不能重新准备或签发新材料继承原批准。
-B3 正式决定消费、B4、B7、P1 与 approved Writer 未闭合，不关闭默认 Git 写入、R3、三平台、独立 Beta 或 R1～R6 门禁。
-
-
-### 完整 U 消费的控制与失败边界
-
-两处协调层均传入原 `core_store.store`、Git Reader、显式 Session/snapshot_ports，与同次已有
-`GitOperationBudget`、CancelToken 和 `check`；不新增预算、Store、收集器、CAS 或 Review 发布。
-Ledger 返回原 Evidence，历史 Reader 保存原 Evidence 后仍走原同步终端/SQL 全集重验。
-verifier 原固定错误分类与外部控制异常直接传播；prepared 发布后失败由调用方回滚原事件、MAC、尾锚。
-历史 read_all 不写业务行、不 sync_decision，原 Router-first 恢复仍先原协调器补 Session 后再新读。
-完整 U 的异步观察不是同步终端/COMMIT 的锁或执行权，B4/B7 与 P1 继续开放。
-实际回归见[消费者测试](../../tests/product_config/test_git_link_user_observation_consumption.py)；源码通过不表示安装、三平台或 approved Writer 验收。
-
-### 核心链与原生工具完成门复核
-
-第四次[独立核心链读取计划](../validation/beta-001-readonly-analysis-2026-10-07-v4/README.md)在两次模型请求后Turn completed，
-但仅核心1/5文件首页，最后文字是工具标记而非分析；宿主技术门正确拒绝，未将文字执行为工具。
-四次共21请求、累计估算0.620748元、预留0、账单未确认；实际任务完成仍0。原失败保留，停止同类重复调用并先定位协议/模型行为。
-
-## Git 决定数据边界与纯值成本整改
-
-[决定数据详设](../changes/m09-r4-git-decision-data-contract.md)新增
-[`ProductGitApprovedLink/ProductGitDeniedLink/ProductGitCancelledLink`](../../src/harnessix/product_config/git_decision_link_contracts.py)。
-每个完整封套保留原 Plan2、原未决定审批请求、两域决定检查点及事件索引；
-approved使用approved存储投影，denied/cancelled使用failed，不更改GitDB v2 DDL。
-[`严格 Wire`](../../src/harnessix/product_config/git_decision_link_wire.py)沿原深快照及512KiB编码器，
-拒绝额外/缺失字段、重复键、非规范字节和保留在对象中的construct/copy篡改；控制异常保持原实例。
-这些是纯声明，不认证MAC/Session/Owner、无数据库效果，原prepared/v1仍只接受pending/sequence0。
-声明类型本身不接线认证或写入；当前内部 Ledger/恢复见文末，默认 Git 写工具仍未注册。
-
-[固定期望路径详设](../changes/m09-r4-git-authority-pure-paths.md)仅改变
-[`require_git_user_authority`](../../src/harnessix/product_config/git_user_authority.py)内四个纯右值Path：
-确切原生Path在原短路条件位置首次懒构造并于同closure复用；子类仍每次原构造。
-全部live左字段、Owner/短新连接/physical/MAC/SQL/callback与终端检查保持，URI和认证结果不缓存。
-单组候选完整回读35.719→31.602秒仍有约14.300秒事件循环间隔，不关闭P1或B4/B7。
-
-### Git决定声明的原字节来源依赖
-
-[`git_decision_link_sources`](../../src/harnessix/product_config/git_decision_link_sources.py)将同次`ApprovalHistoryEvidence`的原正文定位转换为闭合声明。
-先核对完整定位，再复用原全历史/Route语义解释和既有投影比对，保留原完整prepared编码及两域决定。
-三变体构造沿原模型context消费父控制；原异常载体保持宿主ValueError/TypeError等原对象，不新增批准状态机。
-[详细设计](../changes/m09-r4-git-decision-original-body-sources.md)与[验证交付](../validation/release-followup-2026-10-08-v4/README.md)绑定源位置及测试。
-一次实际本地SDK在原父读窗口消费approved证据并通过末端复核，Git行、源和业务状态不变；
-它发生于UUID比较前置整改前，最终纯负控覆盖收紧，未重复整链，不作为最终同候选SDK验收。
-这是测试内消费，产品Reader输出/`decision_not_linked`及默认装配不变。映射普通构造数据不认证MAC，Writer/恢复/B4/B7仍未完成。
-
-### 已存 Git 决定的来源核验
-
-[`read_linked_decision`](../../src/harnessix/product_config/git_prepared_approval_history.py#L217)
-借原全 Prefix/MAC/尾锚回读 prepared→决定，每个关联复用同一 `_read_evidence` 核对完整原审批及 U。
-缺失决定拒绝而不根据批准补造；坏的非目标决定拒绝全集，末端严格重建和新快照交付。
-原请求/Route/waiting/决定的跨域时间不可逆序，事件类型校验不改变原字节摘要。
-没有新 Store、签发权、SQL 写入、提交、Git 效果或默认装配。完整字段、失败与兼容边界见
-[决定设计第 7.5 节](../changes/m09-r4-git-approved-link.md#75-已存决定的实际只读回读)。
-
-### 原资源已决定事实读取入口
-
-[`ProductGitPreparedApprovalHistoryReader.read_decided`](../../src/harnessix/product_config/git_prepared_approval_history.py#L184)
-只接收原 Route UUID、CancelToken 和检查点。先复用全部原 Git MAC/尾锚、Session/Route/Execution/Core/CAS/Review/完整 U，
-再从同次私有读集合选目标、映射三种闭合声明，并在原同步终端成功后返回。
-目标缺失、pending 或任一坏关联均拒绝；不收调用方 Evidence/hash/批准对象作认证。
-返回仍是普通数据，不是发布 Token；没有新 Store、SQL 写入、事务提交、Key、缓存或默认装配。
-原 read_all、linkage_state、pending Reader 和120秒Turn/60秒consumer保持；内部 Writer/恢复复用该读集合，默认接线仍 planned。
-详设与反例见[来源设计](../changes/m09-r4-git-decision-original-body-sources.md)及[本次交付](../validation/release-followup-2026-10-08-v5/README.md)。
-
-新入口使用私有_DecidedReadSet，原read_all仍使用_ApprovalReadSet。最后外callback后原terminal成功，
-才以内部check重建原来源并严格深快照完整返回对象；合法摘要变化也拒绝，未知类型不进入foreign equality。
-原上下文完整退出后只交付实际核验的新快照，不交付末次回调之前构造的旧别名。
-最终同源码主仓SDK1项通过（完整夹具123.154秒）与12项末端绑定另记，不把新guard控制成本认定为P1通过或B4/B7关闭。
-
-## Git连接的任务准入与来源观察
-
-[`open_prepared_git_connection`](../../src/harnessix/product_config/git_prepared_link_connection.py)
-在原线程私有登记中增加准确Task身份；其他Task或loop callback不能借用原连接。
-原Task准入后签发固定无参数来源观察闭包，供合法U验证子Task检查原登记、路径pin和存活，
-不授予SQL消费、事务发布或工具执行能力。原Owner、Key、MAC、取消及绝对期限检查保持。
-
-[`git_prefix_sql_window`](../../src/harnessix/product_config/git_prefix_sql.py)建立和消费时绑定同一原产品连接登记；
-异步窗口还核对准确Task。消费checkpoint前后检查原控制实例及来源，回调正常返回但撤销原context仍拒绝。
-原首失败及checkpoint原异常实例优先；不增加上游回调。未登记同步通用窗口保持原线程兼容，产品连接不能降为通用模式。
-
-完整架构、时序、字段和失败恢复见[详设](../changes/m09-r4-git-connection-ownership.md)，
-候选绑定及实际SDK正控见[交付报告](../validation/r3-r4-connection-boundaries-2026-10-08-v1/README.md)。
-Task身份不是持锁证明，路径pin不是FD证明；本切片不关闭B4/B7/P1，不装配默认Git写工具。
-
-四库监视连接已统一从该工厂创建，各自保留来源闭包；显式原生启动时才检查各自实际主库身份，
-未启动则保持历史模式。Writer引用、路径、data_version和total_changes检查仍在；退出先撤销观察能力。
-Owner鲜读在显式原生模式下按原pin核验每条新连接；原Audit由ActionRuntime资源作用域持有同一令牌，
-完整边界复核不重复attach，退出先撤销、释放再关闭Store。不更改原Owner顺序，不将观察能力当作SQL授权。
-错误、清理及安装件反例见[原Audit生命周期接线](../research/git-sqlite-native-source.md#原-audit-接线宿主生命周期持有观察不重新签发)。
-这些接线不等于默认启用原生模式，WAL/SHM、历史ABA、内存与完整Writer门禁仍独立开放。
-
-## Git 原 Runtime Thread 临界区绑定
-
-[`bind_prepared_git_runtime_thread`](../../src/harnessix/product_config/git_prepared_runtime_thread.py)
-要求原 Task 已持实际 Runtime 的原 Thread 锁，并使用原连接工厂的活动登记连接。
-该 context 冻结原 Runtime／Owner、Session、TrustedActionSessionState 的原 bound lock factory、
-原 Gateway／Router、Artifact 及持锁代际。调用方窗口覆盖事务的 BEGIN、业务认证和 COMMIT／ROLLBACK，
-不由绑定组件自动获取锁、提交、回滚或重开资源。
-
-Ref／配置的[原生来源复核](../changes/m09-r4-git-terminal-source-files.md)在末轮 Git 查询前捕获，
-同次私有 `GitUserSourceScope` 只持有一个固定根集合，全部原 U 认证完成后逐条登记；
-消费者末次外部回调后同步重验，取消或失败关闭所有原生资源，不按关联数量累计句柄。
-该内部接线不替代原 U／历史认证，不提供外部 Git 写锁、连续 ABA 或 COMMIT 原子性。
-
-Ledger `_control`、HistoryReader `read_all/read_decided`强制消费上述登记。
-原 Task 签发的观察闭包允许受管 U 子 Task 检查原父 Task 的同次持锁，
-但新窗口、SQL 消费及发布仍只准入原 Task。释放后重新 acquire、替换原锁或装配引用均拒绝。
-prepare 发布前核对目标 Core Thread；read_all 保持全部原关联认证，不能借当前 Thread 筛掉其他行。
-
-架构、字段、时序、失败与恢复及核心伪代码见[总体与详细设计](../changes/m09-r4-git-runtime-thread-scope.md)。
-不改通用 Runtime prepare/execute/cancel，不对任意裸 `sqlite3.execute` 安装权限拦截，
-不关闭 SQLite FD、B4、P1、全部 dispatch 或完整 B7，不装配默认 Git Writer。
-
-## Git 纯计算与受信只读端口分层控制
-
-[`GitAuthenticationControl`](../../src/harnessix/delivery/git_authentication_control.py)
-将原取消、期限、锁／连接登记及资源代际的局部频检与完整来源认证分开。
-唯一控制实现位于 Delivery 层，产品层不持有第二份类型。
-纯段局部频检覆盖明确适配的同步快照、声明图、决定／Review 构建、规范 JSON 和 CAS 读取后的解析；
-普通调用、显式段首末、CAS、发布和原终端边界仍完整核验；原生根捕获只读进度的例外见[准备分段](../changes/m09-r4-git-checkpoint-preparation.md#15-引用纯规划与原生只读端口进度)，不缓存 Owner 或扩展操作期限。
-保存检查点、嵌套、跨 Task／线程及完整重入不能继承局部段；异常保持原首失败。
-正式边界与测试见[控制契约 v2](../changes/m09-r4-git-approved-link.md#135-p1-分层控制契约-v2)，
-不宣称逐叶认证等价或完整 P1／R4 通过。
-
-准备器在原父 Task 冻结资源，在实际受管 child 构造控制；局部检查先比较 planner 内存快照，
-再读取冻结的原对象，不解引用替换代理。Core 持久化仅将严格快照／编码及回读后解码设为纯段，
-CAS 和完整边界保持原认证。材料只在同创建 Task／线程借原局部闭包，Scope 分层入参声明及引用资格／完整并集规划，
-`_build` 保持 mixed；`_build_control` 只在原创建 Task／线程传递确切控制与一层异常标记，使声明／树算法可识别局部频检，CAS 不进入纯段。控制原 Task／线程／闭包与实际段 token 已固定在私有 slot，
-借用前及频检比较原绑定，声明键先验后重建，防止稀疏复制执行键比较；不接受当前字段作为新的创建证明。
-创建绑定机械缺陷已闭环，但深路径期限和完整 P1 仍开放。范围、错误身份与负控见[准备分层设计](../changes/m09-r4-git-checkpoint-preparation.md#14-原准备-task-与-core-持久化的分层控制)。
-
-## Git prepared 同步提交门
-
-[`prepared_git_commit_scope`](../../src/harnessix/product_config/git_prepared_runtime_thread.py)
-保留成功 prepare 的原来源和四库只读资源，交付调用方 COMMIT 前同步复核原期限、Owner、
-完整 SQL 前缀／尾锚及全集终端。调用方仍拥有 BEGIN／COMMIT／ROLLBACK，不提交、不自动重试。
-长事务 trace 覆盖方法间隙，回滚后新 BEGIN 或 SAVEPOINT／RELEASE 不能复用旧提交候选；
-短 SQL 窗口和发布能力仍各自撤销。失败、一次消费或 Runtime 退出均回收原资源。
-详见[资源交接与事务代际](../changes/m09-r4-git-runtime-thread-scope.md#86-原资源交接与跨方法事务代际)。
-该内部入口未接默认 Git Writer，不能拦截裸 COMMIT，不证明原生 SQLite FD、外部 ABA 或跨资源原子性。
-
 ## Git 原决定 Ledger 与同锁恢复
 
-[`ProductGitDecisionLinkLedger`](../../src/harnessix/product_config/git_decision_link_ledger.py)
+`ProductGitDecisionLinkLedger`
 借原 prepared Ledger 的全部资源，在原受控事务内认证、追加或精确复用决定，返回仍未提交。
-[`recover_decision_link`](../../src/harnessix/product_config/git_decision_recovery.py)
+`recover_decision_link`
 要求原 Task、原 Runtime 锁 acquire、原 factory/bind，且无调用方已有事务；先私有只读认证 prepared 目标，
 再在 Git 写事务外同锁同步原 Session，最后开启本次原事务、消费唯一 Ledger、原提交门和 COMMIT。
 失败不代管已有/替换事务，清理不遮盖首异常，确认丢失回读复用而非重新 decide；仅一个60秒绝对预算。
@@ -3374,13 +2835,6 @@ Sandbox Profile摘要不变；配置后路径进入两级摘要，变化需新�
 `ProductProcessProfile.environment`是按名称排序的非Secret环境预设（最多32项、单行、不超过1KB），以`--env 名=值`
 进入容器；不能覆盖受管网络代理、`HARNESSIX_*`、执行计划环境与Secret变量。两者默认值都不序列化，旧摘要不变；
 工具描述向模型公开快照语义与预设变量名。
-
-### 复现草稿目录
-
-[`coding_scratch`](../../src/harnessix/product_config/coding_scratch.py)只保留草稿命名约定（`test_harnessix_scratch*.py`文件或
-任意深度的`harnessix_scratch/`目录），目前仅供[候选交叉检查](candidates.md)叠加另一候选的草稿文件。编码工作流视图的草稿开关
-（`scratch_reproduction`）和SWE-bench补丁收集对草稿的排除已随旧本地SWE-bench路径于2026-11-10删除。
-
 
 ## 当前增量：工作流门禁说明（`explain_tool_gates`，默认关闭）
 

@@ -20,7 +20,6 @@ related_tests:
   - tests/agent/test_session_upgrade.py
   - tests/governance/test_legacy_action_archive.py
   - tests/product_config/test_migration_and_store.py
-  - tests/agent/test_store_maintenance.py
   - tests/trusted_actions/test_router.py
 supersedes: []
 ---
@@ -251,7 +250,6 @@ Agent Server通过`--expected-active-sha256`和`--expected-active-profile`对配
 | 领域 | 源码 | 测试 |
 |---|---|---|
 | Session Migration | [`session/sqlite.py`](../../src/harnessix/session/sqlite.py)、[`session/migrations`](../../src/harnessix/session/migrations/) | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) |
-| Session维护备份/回滚 | [`session/maintenance.py`](../../src/harnessix/session/maintenance.py)、[`session/maintenance_backup.py`](../../src/harnessix/session/maintenance_backup.py) | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) |
 | 旧SQLite Journal归档 | [`archive_legacy_action_state.py`](../../scripts/archive_legacy_action_state.py) | [`test_legacy_action_archive.py`](../../tests/governance/test_legacy_action_archive.py) |
 | 旧PostgreSQL Journal归档 | [归档手册](legacy-action-archive.md) | 停写后原生`pg_dump`与组织恢复演练 |
 | 配置Migration | [`product_config/migration.py`](../../src/harnessix/product_config/migration.py) | [`test_migration_and_store.py`](../../tests/product_config/test_migration_and_store.py) |

@@ -25,7 +25,6 @@ related_tests:
   - tests/processes/test_supervisor.py
   - tests/sandbox/test_container.py
   - tests/sandbox/test_process_runtime.py
-  - tests/delivery/test_git_push.py
   - tests/governance/test_product_runtime_convergence.py
 supersedes: []
 ---
@@ -155,7 +154,6 @@ flowchart LR
 | 5 | [`supervision_planner.py`](../../src/harnessix/processes/supervision_planner.py) | `build_process_launch_binding` | 理解Execution Plan如何继续绑定进程物化事实 |
 | 6 | [`supervisor.py`](../../src/harnessix/processes/supervisor.py) | `_start_bound` | 理解批准、能力、Workspace、环境和Secret如何在spawn前复核 |
 | 7 | [`container.py`](../../src/harnessix/sandbox/container.py) | `ContainerCommandBuilder.prepare` | 理解v2的Profile和Provider证据如何约束容器启动 |
-| 8 | [`git_push.py`](../../src/harnessix/delivery/git_push.py) | `git_push_binding`、`build_git_push_definition`、`GitPushActionExecutor` | 理解高风险外部副作用如何直接消费统一Route和Execution批准 |
 
 ## 6. 逻辑组成
 
@@ -1081,8 +1079,6 @@ plan_id
 | Process环境与Secret运行复核 | [`supervisor.py`](../../src/harnessix/processes/supervisor.py) | `_start_bound` | [`test_supervisor.py`](../../tests/processes/test_supervisor.py) | `test_pipe_process_uses_exact_environment_and_redacts_secret` |
 | Container重验Workspace/环境/Profile/Approval | [`container.py`](../../src/harnessix/sandbox/container.py) | `ContainerCommandBuilder.prepare` | [`test_container.py`](../../tests/sandbox/test_container.py) | `test_container_rechecks_workspace_environment_profile_and_approval` |
 | Container拒绝Owner或Plan漂移 | [`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime.prepare` | [`test_process_runtime.py`](../../tests/sandbox/test_process_runtime.py) | `test_container_execution_rejects_owner_or_plan_drift` |
-| Git Push要求统一批准 | [`git_push.py`](../../src/harnessix/delivery/git_push.py) | `build_git_push_definition`、`GitPushActionExecutor` | [`test_git_push.py`](../../tests/delivery/test_git_push.py) | `test_git_push_requires_route_approval_and_updates_one_remote_ref` |
-| Git Push结果丢失不二次发送 | [`git_push.py`](../../src/harnessix/delivery/git_push.py) | `GitPushActionExecutor._reconcile` | [`test_git_push.py`](../../tests/delivery/test_git_push.py) | `test_push_response_loss_reconciles_without_second_push` |
 | Git Push硬崩溃重开 | 同上 | `recover_interrupted`、`GitPushActionExecutor._reconcile` | 同上 | `test_push_hard_crash_reopens_running_route_and_only_reconciles` |
 
 ## 31. 测试设计与当前覆盖

@@ -38,7 +38,6 @@ related_tests:
   - tests/evals/test_provider_suite_cli.py
   - tests/evals/test_provider_suite_execution.py
   - tests/evals/test_provider_suite_evidence.py
-  - tests/agent/test_store_maintenance.py
   - tests/product_config/test_action_recovery.py
 supersedes: []
 ---
@@ -268,7 +267,7 @@ Process状态，并识别独立`session-auth/key.v1`的保护与可恢复性。�
 默认产品已强制认证Session；当前维护入口尚未装配托管Binding，也未完成认证证明的维护删除与恢复验收。
 以下是显式宿主的原维护合同，不是当前默认产品可直接执行的CLI流程；不得用无Binding的Store绕过认证。
 
-0.9.3b提供[`SQLiteStoreMaintenance`](../src/harnessix/session/maintenance.py)内部端口，但尚未发布最终用户CLI。生产宿主接入时
+0.9.3b提供`SQLiteStoreMaintenance`内部端口，但尚未发布最终用户CLI。生产宿主接入时
 必须遵循以下顺序：
 
 ```text
@@ -325,10 +324,8 @@ resume normal product traffic
 | Action配置与双CAS | [`product_config/action_codec.py`](../src/harnessix/product_config/action_codec.py)、[`product_config/action_store.py`](../src/harnessix/product_config/action_store.py) | `load_product_action_config`、`SQLiteProductRuntimeConfigStore` | [`test_action_config_runtime.py`](../tests/product_config/test_action_config_runtime.py) |
 | Agent协议服务 | [`app_server/stdio.py`](../src/harnessix/app_server/stdio.py) | `_StdioReader`、`_StdioWriter`、`run_stdio` | [`test_server_sdk.py`](../tests/app_server/test_server_sdk.py) |
 | Agent SDK Transport | [`sdk/subprocess.py`](../src/harnessix/sdk/subprocess.py) | `_RequestCapacity`、`_ResponseRouter`、`_ChildProcess`、`SubprocessAgentTransport` | [`test_server_sdk.py`](../tests/app_server/test_server_sdk.py) |
-| Session共库维护 | [`session/maintenance.py`](../src/harnessix/session/maintenance.py)、[`session/maintenance_backup.py`](../src/harnessix/session/maintenance_backup.py) | `SQLiteStoreMaintenance`、`create_or_reuse_backup`、`restore_database` | [`test_store_maintenance.py`](../tests/agent/test_store_maintenance.py) |
 | Trusted Action产品组合与恢复 | [`product_config/action_owner.py`](../src/harnessix/product_config/action_owner.py)、[`product_config/action_runtime.py`](../src/harnessix/product_config/action_runtime.py)、[`product_config/action_recovery.py`](../src/harnessix/product_config/action_recovery.py) | `product_action_runtime_lock`、`ProductActionRuntimeOwner`、`scan_product_action_recovery` | [`test_action_runtime.py`](../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../tests/product_config/test_action_recovery.py)、[真实Profile测试](../tests/integration/test_product_process_profile.py) |
 | 单一产品面门禁 | 生产源码树 | 旧内核Import精确集合 | [`test_product_runtime_convergence.py`](../tests/governance/test_product_runtime_convergence.py) |
-| 显式Git Push能力 | [`delivery/git_push.py`](../src/harnessix/delivery/git_push.py) | `build_git_push_definition`、`GitPushActionExecutor` | [`test_git_push.py`](../tests/delivery/test_git_push.py) |
 
 ## 13. 当前限制与后续工作
 

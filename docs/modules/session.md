@@ -35,7 +35,6 @@ related_tests:
   - tests/agent/test_trusted_action_runtime.py
   - tests/context/test_thread_lifecycle.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/agent/test_store_maintenance.py
   - tests/agent/test_store_maintenance_boundary.py
 supersedes: []
 ---
@@ -162,7 +161,6 @@ flowchart LR
 - [`apply_event/replay`](../../src/harnessix/agent/reducer.py)拥有领域合法性，Store不能放宽状态机；
 - Runtime先获取Owner，再执行`initialize`和活动Thread恢复，避免第二宿主边迁移边驱动；
 - Event表是重建输入，Snapshot表是带摘要的读取加速层。
-- [`SQLiteStoreMaintenance`](../../src/harnessix/session/maintenance.py)只在静默维护窗口组合共库容量、Plan、Backup和批次执行，不成为第二产品服务。
 
 ## 6. 组件职责与禁止边界
 
@@ -515,9 +513,7 @@ rebuild(thread):
 | 版本读取 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_parse_event`、`_snapshot` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | `test_old_transcript_migrates_without_rewriting_history`、`test_unknown_projection_version_fails_closed` | Event/投影兼容 |
 | 错误归一化 | [`errors.py`](../../src/harnessix/session/errors.py) | `storage_errors` | [`test_storage_failures.py`](../../tests/agent/test_storage_failures.py) | `test_actual_sqlite_readonly_and_full_errors_are_normalized`、`test_driver_error_mapping_never_exposes_raw_message` | 错误稳定与脱敏 |
 | 物理损坏 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_snapshot`、`_parse_event` | [`test_storage_failures.py`](../../tests/agent/test_storage_failures.py) | `test_physical_corruption_fails_closed`、`test_invalid_database_file_is_structured_error` | 不猜测损坏历史 |
-| 共库容量 | [`capacity.py`](../../src/harnessix/session/capacity.py) | `capacity_report`、`load_thread_facts` | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | `test_capacity_report_is_complete_and_low_sensitive` | 三类Store完整、低敏、读取损坏失败关闭 |
-| Plan与禁删集合 | [`maintenance_planning.py`](../../src/harnessix/session/maintenance_planning.py)、[`maintenance_records.py`](../../src/harnessix/session/maintenance_records.py) | `build_candidates`、`save_plan`、`load_plan_items` | 同上 | Owner/篡改、accepted保护、Plan后新增未决请求 | 不可变候选和保守保护 |
-| 批次与备份恢复 | [`maintenance_execution.py`](../../src/harnessix/session/maintenance_execution.py)、[`maintenance_backup.py`](../../src/harnessix/session/maintenance_backup.py) | `run_batches`、`create_or_reuse_backup`、`restore_database` | 同上 | Backup发布故障、批次提交故障、Changed Candidate Skip、Restore | 业务变更与游标同事务；完整回滚 |
+| 共库容量 | [`capacity.py`](../../src/harnessix/session/capacity.py) | `capacity_report`、`load_thread_facts` | `test_store_maintenance.py` | `test_capacity_report_is_complete_and_low_sensitive` | 三类Store完整、低敏、读取损坏失败关闭 |
 
 ### 18.1 推荐源码阅读路线
 
@@ -528,8 +524,7 @@ rebuild(thread):
 4. 按`append` → `_freeze_batch` → `_append_in_transaction` → `_save`阅读写链；
 5. 按`_snapshot` → `_parse_event` → `events` → `rebuild`阅读损坏与恢复；
 6. 最后读`fork`、`_validated_replay`和Thread Lifecycle测试，理解Fork不继承执行权。
-7. 再读[`maintenance.py`](../../src/harnessix/session/maintenance.py)及其四个职责模块，结合
-   [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py)理解Plan-first、禁删、批次和恢复。
+   `test_store_maintenance.py`理解Plan-first、禁删、批次和恢复。
 
 ## 19. 测试设计与验收标准
 
@@ -614,7 +609,7 @@ Session中唯一终态Tool Result反向引用同一Artifact和Route效果摘要�
 
 ### 24.1 模块边界
 
-[`SQLiteStoreMaintenance`](../../src/harnessix/session/maintenance.py)在Session包内组合三类共库事实：Session Event/Thread、
+`SQLiteStoreMaintenance`在Session包内组合三类共库事实：Session Event/Thread、
 Protocol Request和Artifact。它不扩展`SessionStore`业务端口，也不被Agent Runtime在Turn热路径自动调用。宿主必须先排空同进程
 业务操作并持有`runtime_owner()`；Snapshot只读例外。
 认证Store的Snapshot先校验原Store及投影Seal再解析；Plan、Load/Progress、Execute和Restore固定返回

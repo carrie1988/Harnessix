@@ -40,7 +40,6 @@ related_tests:
   - tests/tools/test_git_platform_contracts.py
   - tests/tools/test_git_delivery_reader.py
   - tests/tools/test_workspace_changes.py
-  - tests/product_config/test_git_baseline.py
   - tests/processes/test_git_raw_observation.py
   - tests/processes/test_raw_receipt_supervision.py
   - tests/tools/test_runtime.py
@@ -1203,11 +1202,11 @@ Windows复用原Process Owner，独立SDK需显式传入外部私有`git_state_d
 新用途以空值关闭fsmonitor，避免旧Git将false作为外部helper；普通用途原参数不变。
 前缀限额1MiB、单命令5秒不变，完整流护栏9MiB使原8MiB合法blob可达到EOF；镜像接受上限仍8MiB。
 
-[`产品基准Reader`](../../src/harnessix/product_config/git_baseline.py)只使用原认证来源路径和固定Tree/OID，
+`产品基准Reader`只使用原认证来源路径和固定Tree/OID，
 原始blob使用`cat-file blob`而非filter/textconv。选中Index及flags与HEAD不符时拒绝，
 无关Index不加入修改集合；基准对象不是执行凭证，也不放宽原干净来源Git宿主合同。
 [`离线契约测试`](../../tests/tools/test_git_delivery_reader.py)独立重建默认绑定载荷和专用用途限额；
-[`真实Git测试`](../../tests/product_config/test_git_baseline.py)验证完整摘要及Index保护。
+`真实Git测试`验证完整摘要及Index保护。
 完整设计及边界见[`基准详设`](../changes/m09-r4-product-git-baseline.md)，Windows模拟不构成原生验证。
 带输出保护源的Windows用途拒绝原始摘要证明，不能用脱敏后的观察或关闭保护替代原始对象统计。
 
@@ -1239,7 +1238,7 @@ Windows pipe 的 raw 数量、SHA 和 EOF 来自同次原 Owner v2 回执；
 [`终态句柄`](../../src/harnessix/processes/supervisor.py) 重验原 MAC、身份与 Lease 事实，
 旧 v1 回执不能用脱敏统计补齐。POSIX 使用原直接 capture 的完整原始统计。
 
-[`正式基准消费者`](../../src/harnessix/product_config/git_baseline.py) 对 blob 使用完整 raw 长度及 SHA，
+`正式基准消费者` 对 blob 使用完整 raw 长度及 SHA，
 全量 Index/Status 使用 raw 摘要作前后漂移观察；需要解析的根、配置键、对象和选中条目必须是
 完整且与 raw 等长同摘要的安全正文。被脱敏改写的可解析元数据失败关闭，不尝试还原秘密。
 原固定 Git 参数、环境、Workspace/可执行文件守卫、取消排空和限额不放宽；

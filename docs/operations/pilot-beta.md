@@ -43,7 +43,7 @@ supersedes: []
 
 已交付先导环境固定在提交 `e0c47ca2f96c4e87a055b3135ac6c3be883275d5` 的候选输入。后继[评分器反馈整改](../changes/m09-r3-final-patch-feedback.md)不自动替换该环境；换候选须另行固定版本与输入。
 
-Git 边界见[当前产品装配说明](../modules/product-config.md#正式git-review与原artifact审批链)。
+Git 边界见当前产品装配说明（该节已随内置Git交付移出主干，见标签`archive/parked-features-b62`）。
 [R5 当前门槛](../changes/m09-to-v1-release-scope-convergence.md#5-六个发布工作包与退出条件)为 **3～5 名独立开发者、至少 15 个真实任务、首发macOS实际使用**，并要求无未处置 P0/P1。2026-10-09按用户决定取消Linux/Windows首发交付及对应任务，不再作为退出条件或延期必做项；未来支持需另行立项。单人五任务不替代正式Beta门槛。
 
 ## 2. 开始前的范围与安全约束

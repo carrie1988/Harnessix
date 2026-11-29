@@ -161,6 +161,9 @@ class DocumentationPolicy:
     major_change_patterns: tuple[re.Pattern[str], ...]
     allowed_mermaid_diagram_types: frozenset[str]
     forbidden_patterns: tuple[tuple[str, re.Pattern[str], str], ...]
+    point_in_time_doc_types: frozenset[str]
+    point_in_time_statuses: frozenset[str]
+    historical_target_prefixes: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -225,6 +228,9 @@ def load_policy(root: Path, policy_path: str = DEFAULT_POLICY) -> DocumentationP
         "major_change_patterns",
         "allowed_mermaid_diagram_types",
         "forbidden_patterns",
+        "point_in_time_doc_types",
+        "point_in_time_statuses",
+        "historical_target_prefixes",
     }
     if set(data) != required_keys:
         raise PolicyError(f"策略字段不匹配，差异：{sorted(set(data) ^ required_keys)}")
@@ -318,6 +324,24 @@ def load_policy(root: Path, policy_path: str = DEFAULT_POLICY) -> DocumentationP
     unknown_section_types = set(sections) - allowed_types
     if unknown_section_types:
         raise PolicyError(f"章节规则引用未知文档类型：{sorted(unknown_section_types)}")
+    point_in_time_types = frozenset(
+        _string_list(data["point_in_time_doc_types"], "point_in_time_doc_types")
+    )
+    point_in_time_statuses = frozenset(
+        _string_list(data["point_in_time_statuses"], "point_in_time_statuses")
+    )
+    if not point_in_time_types <= allowed_types:
+        raise PolicyError("point_in_time_doc_types引用未知文档类型")
+    if not point_in_time_statuses <= allowed_statuses:
+        raise PolicyError("point_in_time_statuses引用未知文档状态")
+    historical_prefixes = _string_list(
+        data["historical_target_prefixes"], "historical_target_prefixes"
+    )
+    if not all(
+        prefix.endswith("/") and not prefix.startswith(("/", "docs/")) and ".." not in prefix
+        for prefix in historical_prefixes
+    ):
+        raise PolicyError("historical_target_prefixes必须是docs之外、以/结尾的仓库相对目录")
 
     return DocumentationPolicy(
         schema_version=POLICY_VERSION,
@@ -336,6 +360,9 @@ def load_policy(root: Path, policy_path: str = DEFAULT_POLICY) -> DocumentationP
             )
         ),
         forbidden_patterns=tuple(forbidden),
+        point_in_time_doc_types=point_in_time_types,
+        point_in_time_statuses=point_in_time_statuses,
+        historical_target_prefixes=historical_prefixes,
     )
 
 
@@ -572,6 +599,79 @@ def _safe_repository_target(root: Path, target: str) -> Path | None:
     return resolved
 
 
+@dataclass(frozen=True)
+class _MissingTarget:
+    """指向当前工作区不存在的仓库路径的一处引用，等待判定是否属于有效的历史引用。"""
+
+    finding: Finding
+    document: Document
+    repository_path: str
+
+
+def _is_point_in_time(document: Document, policy: DocumentationPolicy) -> bool:
+    """时点型文档记录某一提交时的事实：按类型（变更设计、ADR等）或按生命周期状态认定。"""
+
+    metadata = document.metadata or {}
+    return (
+        metadata.get("doc_type") in policy.point_in_time_doc_types
+        or metadata.get("status") in policy.point_in_time_statuses
+    )
+
+
+def _paths_removed_from_history(root: Path, timeout: int) -> frozenset[str] | None:
+    """仓库历史上被删除过的路径，以及相对HEAD尚未提交的删除；Git不可用时返回None。
+
+    不做重命名检测：改名在这里表现为旧路径被删除，旧路径同样是有效的历史引用。
+    """
+
+    removed: set[str] = set()
+    for args in (
+        ["log", "--no-renames", "--diff-filter=D", "--name-only", "--format=", "HEAD"],
+        ["diff", "--no-renames", "--diff-filter=D", "--name-only", "HEAD"],
+    ):
+        paths, error = _git_paths(root, args, timeout)
+        if error is not None:
+            return None
+        removed.update(paths)
+    return frozenset(removed)
+
+
+def _unresolved_missing_targets(
+    root: Path,
+    policy: DocumentationPolicy,
+    missing: list[_MissingTarget],
+    *,
+    verify_git_revisions: bool,
+) -> list[Finding]:
+    """返回仍然成立的"目标不存在"错误。
+
+    时点型文档引用的代码路径（策略登记的目录前缀之下）若在仓库历史上存在过，则是对当时代码的
+    有效引用，不因后来的删除或移动而报错。其余情况一律保留错误：活文档、docs内部链接、
+    从未存在过的路径，以及无法读取Git历史时（失败关闭）。
+    """
+
+    candidates = [
+        item
+        for item in missing
+        if verify_git_revisions
+        and _is_point_in_time(item.document, policy)
+        and item.repository_path.startswith(policy.historical_target_prefixes)
+    ]
+    if not candidates:
+        return [item.finding for item in missing]
+    removed = _paths_removed_from_history(root, policy.limits["git_timeout_seconds"])
+    if removed is None:
+        return [item.finding for item in missing]
+    accepted = {
+        id(item)
+        for item in candidates
+        # 目录引用：其下任一文件在历史上存在过即可。
+        if item.repository_path in removed
+        or any(path.startswith(item.repository_path.rstrip("/") + "/") for path in removed)
+    }
+    return [item.finding for item in missing if id(item) not in accepted]
+
+
 def validate_metadata(
     root: Path,
     documents: dict[str, Document],
@@ -582,6 +682,7 @@ def validate_metadata(
     """验证YAML字段、生命周期、关系目标和Git版本。"""
 
     findings: list[Finding] = []
+    missing: list[_MissingTarget] = []
     revisions: dict[str, list[Document]] = {}
     for document in documents.values():
         metadata = document.metadata
@@ -695,12 +796,16 @@ def validate_metadata(
                     )
                     continue
                 if not resolved.exists():
-                    findings.append(
-                        Finding(
-                            "metadata_target_missing",
-                            document.path,
-                            f"{field}目标不存在：{target}",
-                            _metadata_line(document, field),
+                    missing.append(
+                        _MissingTarget(
+                            Finding(
+                                "metadata_target_missing",
+                                document.path,
+                                f"{field}目标不存在：{target}",
+                                _metadata_line(document, field),
+                            ),
+                            document,
+                            _repository_path(root.resolve(), resolved),
                         )
                     )
                 if field == "related_adrs" and not NUMBERED_ADR.fullmatch(target):
@@ -742,6 +847,11 @@ def validate_metadata(
                     )
                 )
 
+    findings.extend(
+        _unresolved_missing_targets(
+            root, policy, missing, verify_git_revisions=verify_git_revisions
+        )
+    )
     if verify_git_revisions and revisions:
         findings.extend(_validate_revisions(root, revisions, policy))
     return findings
@@ -834,10 +944,13 @@ def validate_links(
     root: Path,
     documents: dict[str, Document],
     policy: DocumentationPolicy,
+    *,
+    verify_git_revisions: bool = True,
 ) -> list[Finding]:
     """验证Markdown相对目标、仓库边界和标题锚点。"""
 
     findings: list[Finding] = []
+    missing: list[_MissingTarget] = []
     anchor_cache = {
         document.absolute_path.resolve(): {heading.anchor for heading in document.headings}
         for document in documents.values()
@@ -851,12 +964,16 @@ def validate_links(
             if target is None:
                 continue
             if not target.exists():
-                findings.append(
-                    Finding(
-                        "link_target_missing",
-                        document.path,
-                        f"链接目标不存在：{link.destination}",
-                        link.line,
+                missing.append(
+                    _MissingTarget(
+                        Finding(
+                            "link_target_missing",
+                            document.path,
+                            f"链接目标不存在：{link.destination}",
+                            link.line,
+                        ),
+                        document,
+                        _repository_path(root.resolve(), target),
                     )
                 )
                 continue
@@ -871,6 +988,11 @@ def validate_links(
                             link.line,
                         )
                     )
+    findings.extend(
+        _unresolved_missing_targets(
+            root, policy, missing, verify_git_revisions=verify_git_revisions
+        )
+    )
     return findings
 
 
@@ -1250,7 +1372,9 @@ def check_repository(
             verify_git_revisions=verify_git_revisions,
         )
     )
-    findings.extend(validate_links(root, documents, policy))
+    findings.extend(
+        validate_links(root, documents, policy, verify_git_revisions=verify_git_revisions)
+    )
     findings.extend(validate_sections(documents, policy))
     findings.extend(validate_mermaid_structure(documents, policy))
     relation_findings, package_count = validate_repository_relations(root, documents, policy)

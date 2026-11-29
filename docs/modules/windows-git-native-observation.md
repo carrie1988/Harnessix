@@ -1,6 +1,6 @@
 ---
 doc_type: module-design
-status: current
+status: historical
 version: 1
 code_revision: b8123324908d1a27dee9a49dd52a0a23de49e6a3
 owners: [core]
@@ -12,6 +12,8 @@ supersedes: []
 ---
 
 # Windows Git 定点观察模块
+
+> **历史文档**：本模块不在1.0范围内，其源码与测试已自主干移除并保留在标签`archive/parked-features-b62`（见[ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)）。下文记录移除前的设计，不再随主干更新。
 
 ## 模块摘要：需求背景与设计目标
 

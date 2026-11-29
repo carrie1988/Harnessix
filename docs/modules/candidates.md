@@ -1,6 +1,6 @@
 ---
 doc_type: module-design
-status: current
+status: historical
 version: 4
 code_revision: 022bb9c0d061aabe669c7716fbdbdbaceddec2ea
 owners:
@@ -18,6 +18,8 @@ supersedes: []
 ---
 
 # Candidates模块设计
+
+> **历史文档**：本模块不在1.0范围内，其源码与测试已自主干移除并保留在标签`archive/parked-features-b62`（见[ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)）。下文记录移除前的设计，不再随主干更新。
 
 ## 1. 文档摘要
 

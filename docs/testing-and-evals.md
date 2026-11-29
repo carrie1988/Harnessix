@@ -56,7 +56,6 @@ related_tests:
   - tests/agent/test_session_upgrade.py
   - tests/protocol/test_projection.py
   - tests/app_server/test_server_sdk.py
-  - tests/agent/test_store_maintenance.py
 supersedes: []
 ---
 
@@ -734,7 +733,7 @@ Store维护不能以“删除后行数减少”作为唯一通过条件，必须
 | Migration 26 | 旧25数据库向前升级、Checksum固定、真进程提交前后原子、WAL竞争不重放Migration |
 | 既有回归 | Tool、Batch Diff、Action Review和Action Output全部写入`created_at`，旧Artifact/Event字节保持 |
 
-主要纵向测试为[`test_store_maintenance.py`](../tests/agent/test_store_maintenance.py)，升级证据来自Session与Artifact真进程测试。
+主要纵向测试为`test_store_maintenance.py`，升级证据来自Session与Artifact真进程测试。
 实现Revision `cb3f3ea834624d5a8f84396952eba212650065d1`的本地`make check`通过Ruff、可读性、文档、规格、Mypy和
 `3589 passed, 32 skipped`。[CI 35498012926](https://github.com/carrie1988/Harnessix/actions/runs/35498012926)随后通过Linux Python 3.12/3.13、macOS、Windows、固定Container和Documentation六实例，0.9.3b据此关闭。详细设计见
 [0.9.3b持久容量与保留](changes/m09-3b-persistent-capacity-and-retention.md)和

@@ -29,12 +29,10 @@ related_tests:
   - tests/product_config/test_patch_protected_paths.py
   - tests/product_config/test_stale_approved_plan.py
   - tests/trusted_actions/test_process_preview_projection.py
-  - tests/product_config/test_git_review_fresh_owner.py
   - tests/product_config/test_git_fresh_owner_reader.py
   - tests/trusted_actions/test_runtime_owner_observer.py
   - tests/trusted_actions/test_readonly_runtime_fence.py
   - tests/delivery/test_terminal_read_control.py
-  - tests/product_config/test_git_prepared_link_terminal_callbacks.py
   - tests/trusted_actions/test_agent_preplanning.py
   - tests/trusted_actions/test_argument_feedback.py
   - tests/product_config/test_profile_argument_feedback_sdk.py
@@ -52,8 +50,6 @@ related_tests:
   - tests/mcp/test_runtime_actions.py
   - tests/mcp/test_server.py
   - tests/skills/test_runtime.py
-  - tests/hooks/test_runtime.py
-  - tests/delivery/test_git_push.py
   - tests/governance/test_product_runtime_convergence.py
   - tests/product_config/test_action_recovery.py
   - tests/trusted_actions/test_sandboxed_command_policy.py
@@ -246,7 +242,6 @@ Workspace、环境摘要、Secret版本、Sandbox Profile和能力证据，并�
 | 宿主硬退出恢复 | 已实现 | 调用方必须在冷启动显式调用`recover_interrupted` | `os._exit`跨进程测试 |
 | MCP动态Schema | 已实现适配 | `McpActionGateway`显式装配 | MCP目录漂移、调用与Reconcile测试 |
 | Skill只读正文/资源 | 已实现适配 | 产品经`build_skill_agent_tools`与`CompositeAgentActionGateway`默认装配；`SkillActionGateway`供显式宿主使用 | `tests/skills` |
-| Hook只读处理器 | 已实现消费 | `HookRuntime`要求外部提供Port | Hook授权、超时、取消测试 |
 | Git Push外部写 | 已实现/显式装配 | Definition直接注册Router，不经过旧Action Plane | 真实本地bare remote、响应丢失和硬崩溃测试 |
 | 默认Agent Tool调度接线 | 已实现 | 产品Owner创建Router/Gateway；Patch与固定Process按能力广告 | e3～e5产品组合与启动恢复测试 |
 | 多Worker/分布式Claim | 未实现/非1.0范围 | 单SQLite连接、无Route Lease | 已删除体系不形成兼容承诺；1.x需独立设计 |
@@ -326,8 +321,6 @@ Route合同位于[`contracts.py`](../../src/harnessix/trusted_actions/contracts.
 | 11 | [`store.py`](../../src/harnessix/trusted_actions/store.py) | `SQLiteActionAuditStore` | 理解事务、CAS投影和完整性验证 |
 | 12 | [`mcp/actions.py`](../../src/harnessix/mcp/actions.py) | `build_mcp_action_definition`、`McpActionGateway` | 理解动态JSON Schema适配 |
 | 13 | [`skills/actions.py`](../../src/harnessix/skills/actions.py) | `build_skill_action_definitions`、`SkillActionGateway` | 理解只读扩展和Canary边界 |
-| 14 | [`hooks/runtime.py`](../../src/harnessix/hooks/runtime.py) | `HookRuntime._run` | 理解Hook如何消费来源受限Port |
-| 15 | [`delivery/git_push.py`](../../src/harnessix/delivery/git_push.py) | `git_push_binding`、`build_git_push_definition`、`GitPushActionExecutor` | 理解外部非幂等写如何直接绑定Route并只读对账 |
 | 16 | [`test_router.py`](../../tests/trusted_actions/test_router.py) | 核心正常、攻击、崩溃测试 | 对照当前保证和未覆盖边界 |
 
 `__init__.py`导出主要合同、Router、Policy和Store，但不导出`build_trusted_tool_binding`、
@@ -1300,13 +1293,8 @@ transition(plan_id, expected, target, details):
 | MCP反向导出边界 | [`mcp/server.py`](../../src/harnessix/mcp/server.py) | `HarnessixMcpServer._validate_binding` | [`test_server.py`](../../tests/mcp/test_server.py) | `test_optional_server_rejects_write_action_export` |
 | Skill只经Port加载 | [`skills/actions.py`](../../src/harnessix/skills/actions.py) | `SkillActionGateway` | [`test_runtime.py`](../../tests/skills/test_runtime.py) | `test_skill_body_and_resource_execute_only_through_action_port` |
 | Skill Canary阻断 | 同上 | `_SkillExecutor.execute` | 同上 | `test_secret_canary_in_skill_output_is_blocked_by_action_boundary` |
-| Hook安全Binding | [`hooks/runtime.py`](../../src/harnessix/hooks/runtime.py) | `_validate_binding` | [`test_runtime.py`](../../tests/hooks/test_runtime.py) | `test_hook_registry_rejects_non_readonly_or_wrong_schema_binding` |
-| Hook Timeout/取消 | 同上 | `HookRuntime._run` | 同上 | `test_hook_timeout_cancels_and_persists_underlying_action`、`test_outer_cancellation_persists_hook_and_action_cancellation` |
 | Hook不能提权 | 同上 | Dispatch与目标Policy分离 | 同上 | `test_allow_hook_cannot_override_target_action_policy` |
-| Git Push统一Route | [`git_push.py`](../../src/harnessix/delivery/git_push.py) | `git_push_binding`、`build_git_push_definition`、`GitPushActionExecutor` | [`test_git_push.py`](../../tests/delivery/test_git_push.py) | `test_git_push_requires_route_approval_and_updates_one_remote_ref` |
-| Git响应丢失零重放 | 同上 | `GitPushActionExecutor._reconcile` | 同上 | `test_push_response_loss_reconciles_without_second_push` |
 | 未批准Route拒绝 | 同上 | `TrustedActionRouter.execute` | 同上 | `test_git_push_cannot_execute_before_router_approval` |
-| Git宿主硬崩溃恢复 | 同上 | `recover_interrupted`、`GitPushActionExecutor._reconcile` | 同上 | `test_push_hard_crash_reopens_running_route_and_only_reconciles` |
 
 ## 36. 测试设计与当前证据
 
@@ -1940,9 +1928,9 @@ CAS 端口原观察的 Blob 同码来源反例仍开放，详见[归属读器边
 [`_read_runtime_owner`](../../src/harnessix/trusted_actions/ownership_store.py#L48)算法；默认仍查询原 `_db`，
 新增 keyword-only `database` 仅用于内部观察视图，不赋值或替换原连接。原 `_assert_runtime_owner`
 仍先执行终端写保护，并在原 BEGIN IMMEDIATE 写事务内核验。
-[`Git Host`](../../src/harnessix/product_config/git_delivery_review_host.py#L64)首末验证原 Audit/连接/Fence/字段、
+`Git Host`首末验证原 Audit/连接/Fence/字段、
 原 Session/Scope 与显式事务门禁；先查原连接，再由
-[`短观察`](../../src/harnessix/product_config/git_delivery_review_host.py#L35)打开同路径原 `readonly_database`，
+`短观察`打开同路径原 `readonly_database`，
 在独立新快照中复用原算法，并在本次检查内关闭。已有文件的 dev/ino 门禁仅检测可观察路径替换，不证明原 DB FD 来源。
 
 观察初始化执行连接级 `query_only`、`foreign_keys` 两项 PRAGMA，随后唯一原 Owner SELECT；

@@ -94,11 +94,8 @@ related_tests:
   - tests/governance/test_product_runtime_convergence.py
   - tests/governance/test_legacy_action_archive.py
   - tests/agent/test_legacy_process_compatibility.py
-  - tests/hooks/test_runtime.py
-  - tests/hooks/test_schemas.py
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
-  - tests/agent/test_store_maintenance.py
 supersedes: []
 ---
 

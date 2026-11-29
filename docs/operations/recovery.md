@@ -33,7 +33,6 @@ related_tests:
   - tests/delivery
   - tests/product_config/test_action_config_runtime.py
   - tests/product_config/test_action_runtime.py
-  - tests/agent/test_store_maintenance.py
   - tests/agent/test_store_maintenance_boundary.py
   - tests/product_config/test_action_recovery.py
 supersedes: []
@@ -308,8 +307,6 @@ Artifact事实，不是数据合并；相关Action/Delivery/Process等其他数�
 | Process | [`processes/supervisor.py`](../../src/harnessix/processes/supervisor.py) | [`tests/processes`](../../tests/processes/) |
 | 文件交付与默认Patch | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`delivery/trusted_action.py`](../../src/harnessix/delivery/trusted_action.py) | [`tests/delivery`](../../tests/delivery/)、[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
 | 产品Action冷启动恢复 | [`product_config/action_owner.py`](../../src/harnessix/product_config/action_owner.py)、[`product_config/action_runtime.py`](../../src/harnessix/product_config/action_runtime.py)、[`product_config/action_recovery.py`](../../src/harnessix/product_config/action_recovery.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、[`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
-| Session共库Maintenance | [`session/maintenance.py`](../../src/harnessix/session/maintenance.py)、[`session/maintenance_backup.py`](../../src/harnessix/session/maintenance_backup.py)、[`session/maintenance_execution.py`](../../src/harnessix/session/maintenance_execution.py) | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) |
-| Git Push | [`delivery/git_push.py`](../../src/harnessix/delivery/git_push.py) | [`tests/delivery/test_git_push.py`](../../tests/delivery/test_git_push.py) |
 
 ## 13. 已知限制
 

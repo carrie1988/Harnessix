@@ -101,6 +101,29 @@
     "^src/harnessix/(?:agent_cli|cli|licensing)\\.py$",
     "^pyproject\\.toml$"
   ],
+  "point_in_time_doc_types": [
+    "adr",
+    "change-design",
+    "source-research",
+    "validation-evidence"
+  ],
+  "point_in_time_statuses": [
+    "deprecated",
+    "historical",
+    "superseded"
+  ],
+  "historical_target_prefixes": [
+    ".github/",
+    "benchmarks/",
+    "examples/",
+    "integrations/",
+    "native/",
+    "packages/",
+    "scripts/",
+    "spec/",
+    "src/",
+    "tests/"
+  ],
   "allowed_mermaid_diagram_types": [
     "flowchart",
     "graph",

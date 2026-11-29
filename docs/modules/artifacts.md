@@ -45,10 +45,7 @@ related_tests:
   - tests/product_config/test_server_and_cli.py
   - tests/processes/test_trusted_output.py
   - tests/evals/test_runner.py
-  - tests/agent/test_store_maintenance.py
   - tests/product_config/test_action_recovery.py
-  - tests/product_config/test_git_prepared_link_ledger.py
-  - tests/product_config/test_git_prepared_link_controls.py
   - tests/product_config/test_action_user_interruptions.py
 supersedes: []
 ---
@@ -452,13 +449,13 @@ Fork快照记录原Artifact Owner，模型历史验证按原Owner Thread读取�
 
 ### 13.4 待审批 Git 关联的全集读集合与终端核验
 
-[`git_prepared_link_proof._review_body`](../../src/harnessix/product_config/git_prepared_link_proof.py)
+`git_prepared_link_proof._review_body`
 先调用原 `verify_reference(..., purpose="action_review", read_only=True)`，
 再用原 `read(..., limit=200, read_only=True)` 逐页核对完整正文、offset、next_offset 和原 ArtifactRef。
 最多 50 页，必须逐字节覆盖唯一规范 Review 正文；不只核对摘要，不采样、不刷新 TTL 或再次 publish。
 
 异步业务核验返回私有 `PreparedLinkEvidence(link, history, route, review_body)`。
-[`PreparedLinkReadSet`](../../src/harnessix/product_config/git_prepared_link_observation.py)
+`PreparedLinkReadSet`
 保存全部关联的 Evidence 和原 GitDB 全行、独立尾锚及 `total_changes`，
 不能因为正在核验后一个关联，就只保留最后一条 Review 的证据。
 
@@ -477,7 +474,7 @@ flowchart TD
     SQL --> Return[返回原 prepared Link 或全集]
 ```
 
-终端 [`verify_prepared_link_terminal`](../../src/harnessix/product_config/git_prepared_link_proof.py)
+终端 `verify_prepared_link_terminal`
 重新读取完整 Source/Core/CAS 材料并编码唯一 Review 正文，与保存的已核验正文比较，
 然后通过 `ARTIFACT_READ_SELECT` 的原有界查询同步取得原行，
 复用 [`matching_action_review`](../../src/harnessix/artifacts/action_review_store.py) 校验原 MAC、
@@ -670,7 +667,7 @@ collect(limit, after):
 | 读取与损坏 | [`sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `read`、`_reference`、`_body` | [`test_store.py`](../../tests/artifacts/test_store.py) | `test_archive_beyond_preview_reopen_integrity_and_replay`、`test_tampering_is_corruption_not_empty_success` | 分页、重开和反向绑定 |
 | 归属隐藏 | [`sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `read` | [`test_store.py`](../../tests/artifacts/test_store.py) | `test_unknown_and_cross_owner_have_same_failure` | Thread/Scope/Missing等价失败 |
 | 引用和覆盖验证 | [`sqlite.py`](../../src/harnessix/artifacts/sqlite.py)、[`batch_verify.py`](../../src/harnessix/artifacts/batch_verify.py) | `verify_reference`、`verify_references`、`_verify_page`、`_verify_coverage` | [`test_model_history.py`](../../tests/artifacts/test_model_history.py)、[`test_batch_verify.py`](../../tests/artifacts/test_batch_verify.py) | `test_artifact_verifier_checks_every_binding_and_body`、`test_batch_verify_rejects_same_errors_as_single`、`test_reduction_requires_actual_coverage_not_just_complete_manifest` | 发网前完整证据；批量入口共享连接与快照且语义等价 |
-| prepared 专用只读与终端 | [`sqlite.py`](../../src/harnessix/artifacts/sqlite.py)、[`proof`](../../src/harnessix/product_config/git_prepared_link_proof.py)、[`observation`](../../src/harnessix/product_config/git_prepared_link_observation.py)、[`connection`](../../src/harnessix/product_config/git_prepared_link_connection.py) | `read_only`、`PreparedLinkEvidence`、`PreparedLinkReadSet`、`verify_prepared_link_terminal` | [`关联测试`](../../tests/product_config/test_git_prepared_link_ledger.py)、[`故障控制`](../../tests/product_config/test_git_prepared_link_controls.py) | 显式只读、原 Artifact/CAS 损坏、原连接置换与全集漂移判定 | 设计要求与用例入口，不表示本候选最终验收已完成 |
+| prepared 专用只读与终端 | [`sqlite.py`](../../src/harnessix/artifacts/sqlite.py)、`proof`、`observation`、`connection` | `read_only`、`PreparedLinkEvidence`、`PreparedLinkReadSet`、`verify_prepared_link_terminal` | `关联测试`、`故障控制` | 显式只读、原 Artifact/CAS 损坏、原连接置换与全集漂移判定 | 设计要求与用例入口，不表示本候选最终验收已完成 |
 | TTL和回收 | [`sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `collect` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_gc_protects_active_thread_and_cursor_does_not_starve_others` | Active保护、游标与Tombstone |
 | Runtime装配 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `AgentRuntime.__init__`、`_record_tool_result` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_misconfigured_publisher_is_not_silently_used`、`test_default_definitions_unchanged_and_artifact_policy_is_versioned` | 同Session/Scoped绑定与工具版本 |
 | 搜索捕获和读取Tool | [`runtime.py`](../../src/harnessix/tools/runtime.py) | `execute_scoped`、`_read_artifact`、`artifact_workspace_scope` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_glob_archive_and_incomplete_grep_are_truthful`、`test_read_tool_uses_actual_thread_and_rebound_workspace` | 受信Scope和真实完整性 |
@@ -682,7 +679,7 @@ collect(limit, after):
 | 模型历史顺序 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_verify_history_artifacts` | [`test_model_history.py`](../../tests/artifacts/test_model_history.py) | `test_invalid_history_stops_before_provider`、`test_verifier_cancellation_timeout_drains_without_provider_or_decision` | 发网前验证与取消排空 |
 | 协议读取 | [`artifacts.py`](../../src/harnessix/app_server/artifacts.py) | `ScopedProtocolArtifactReader.read` | [`test_sdk.py`](../../tests/artifacts/test_sdk.py) | `test_real_sdk_reads_beyond_preview_without_exposing_host_scope` | SDK分页不暴露内部Scope |
 | 数据库迁移 | [`0006_artifacts.sql`](../../src/harnessix/session/migrations/0006_artifacts.sql)、[`0009_batch_diff_artifacts.sql`](../../src/harnessix/session/migrations/0009_batch_diff_artifacts.sql)、[`0011_process_output_artifacts.sql`](../../src/harnessix/session/migrations/0011_process_output_artifacts.sql) | Artifact表v6/v9/v11 | [`test_batch_diff_upgrade.py`](../../tests/artifacts/test_batch_diff_upgrade.py)、[`test_process_output_upgrade.py`](../../tests/artifacts/test_process_output_upgrade.py) | `test_real_migration9_exit_preserves_original_artifact_and_events`、`test_migration11_exit_is_atomic_and_preserves_existing_artifact` | 迁移原子性和旧字节保持 |
-| 发布时间与共库维护 | [`persistence.py`](../../src/harnessix/artifacts/persistence.py)、[`0026_store_maintenance.sql`](../../src/harnessix/session/migrations/0026_store_maintenance.sql)、[`maintenance_execution.py`](../../src/harnessix/session/maintenance_execution.py) | `insert_artifact`、`_expire_artifact`、`_delete_session_thread` | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py)及Artifact升级测试 | 容量、accepted保护、批次恢复、Restore | 显式列写入、Body先Tombstone、整Thread后删Manifest |
+| 发布时间与共库维护 | [`persistence.py`](../../src/harnessix/artifacts/persistence.py)、[`0026_store_maintenance.sql`](../../src/harnessix/session/migrations/0026_store_maintenance.sql)、`maintenance_execution.py` | `insert_artifact`、`_expire_artifact`、`_delete_session_thread` | `test_store_maintenance.py`及Artifact升级测试 | 容量、accepted保护、批次恢复、Restore | 显式列写入、Body先Tombstone、整Thread后删Manifest |
 | Fork Owner | [`lifecycle.py`](../../src/harnessix/agent/lifecycle.py) | `_artifact_owners` | [`test_thread_lifecycle.py`](../../tests/context/test_thread_lifecycle.py) | `test_nested_fork_keeps_original_artifact_owner_and_inherited_history` | 嵌套Fork保留原归属 |
 
 ### 20.1 推荐源码阅读路线
@@ -695,8 +692,7 @@ collect(limit, after):
 6. 读`processes/output_artifact.py`与`artifacts/sqlite.py`，理解历史`process_output`为何只读；
 7. 读`action_output_store.py`，区分当前可信Process终态正文、Router审计摘要和Session结果引用；
 8. 最后读Agent Runtime、Tool Runtime、Context模型视图和App Server读取器，建立端到端调用链。
-9. 读[`session/maintenance_planning.py`](../../src/harnessix/session/maintenance_planning.py)和
-   [`session/maintenance_execution.py`](../../src/harnessix/session/maintenance_execution.py)，理解离线Plan为何比`collect`更保守。
+   `session/maintenance_execution.py`，理解离线Plan为何比`collect`更保守。
 
 ## 21. 测试设计与验收标准
 
@@ -930,8 +926,8 @@ action_review分支调用原[`protect_review_jsonl`](../../src/harnessix/agent/p
 保持原24KiB及200记录裁切。Git生产者使用同一算法预检真实50页，不另建正文或分页存储。
 稳定ID发布、确认丢失查询先行恢复、原TTL及无审批回指孤立Artifact不可读保持不变，
 没有迁移或新表。详见[完整设计](../changes/m09-r4-git-review.md)、
-[实际认证发布恢复](../../tests/product_config/test_git_delivery_review_controls.py)与
-[实际SDK消费](../../tests/product_config/test_git_delivery_review.py)。默认Git执行仍待独立接线验收。
+`实际认证发布恢复`与
+`实际SDK消费`。默认Git执行仍待独立接线验收。
 
 ## Action Artifact发布与用户介入：Steering和取消（0.10.0b16）
 

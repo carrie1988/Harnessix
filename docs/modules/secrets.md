@@ -25,7 +25,6 @@ related_tests:
   - tests/integration/test_container_sandbox.py
   - tests/mcp/test_runtime_actions.py
   - tests/skills/test_runtime.py
-  - tests/hooks/test_runtime.py
   - tests/product_config/test_provider_credentials.py
   - tests/product_config/test_runtime.py
   - tests/governance/test_product_runtime_convergence.py
@@ -196,7 +195,7 @@ Provider实现或控制操作系统的主体。它也不对Secret Source和值�
 | 8 | [`processes/owner_output.py`](../../src/harnessix/processes/owner_output.py) | `CapturedProcessOutput` | 理解先脱敏、再计量、摘要和落盘 |
 | 9 | [`sandbox/container.py`](../../src/harnessix/sandbox/container.py) | `PreparedContainerLaunch`、`ContainerCommandBuilder.prepare` | 理解值不进argv和Container CLI环境边界 |
 | 10 | [`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py) | `_normalize_call_result` | 理解MCP结果的有界JSON替换 |
-| 11 | [`skills/actions.py`](../../src/harnessix/skills/actions.py)、[`hooks/runtime.py`](../../src/harnessix/hooks/runtime.py) | `SecretLeakGuard`消费点 | 理解扩展输出为何选择阻断而非替换 |
+| 11 | [`skills/actions.py`](../../src/harnessix/skills/actions.py)、`hooks/runtime.py` | `SecretLeakGuard`消费点 | 理解扩展输出为何选择阻断而非替换 |
 | 12 | [`tests/secrets/test_provider.py`](../../tests/secrets/test_provider.py)及跨模块测试 | 稳定测试函数 | 对照当前保证与未覆盖边界 |
 
 ## 7. 三套Secret引用合同
@@ -944,7 +943,6 @@ on later construction failure:
 | 真实Container注入与输出 | Container/Process组合 | `PreparedContainerLaunch` | [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) | `test_real_container_enforces_read_only_no_network_limits_and_secret_boundary` |
 | MCP结果替换 | [`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py) | `_normalize_call_result` | [`test_runtime_actions.py`](../../tests/mcp/test_runtime_actions.py) | `test_tool_result_is_redacted_before_crossing_action_boundary` |
 | Skill输出阻断 | [`skills/actions.py`](../../src/harnessix/skills/actions.py) | `_SkillExecutor.execute` | [`skills/test_runtime.py`](../../tests/skills/test_runtime.py) | `test_secret_canary_in_skill_output_is_blocked_by_action_boundary` |
-| Hook输出阻断 | [`hooks/runtime.py`](../../src/harnessix/hooks/runtime.py) | `HookRuntime._run` | [`hooks/test_runtime.py`](../../tests/hooks/test_runtime.py) | `test_hook_receives_only_digests_and_secret_output_is_fail_closed` |
 | Hook不获得Secret能力 | Trusted Action Policy/Hook组合 | `TrustedCodingPolicy.evaluate` | 同上 | `test_hook_action_requiring_secret_or_approval_fails_closed` |
 | Product API Key显式注入 | [`product_config/runtime.py`](../../src/harnessix/product_config/runtime.py) | `_resolve_provider`、`default_provider_factory` | [`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py) | OpenAI/Anthropic显式凭据且事件无Canary |
 | 离线诊断不暴露值 | 同上 | `diagnose_configuration` | [`product_config/test_runtime.py`](../../tests/product_config/test_runtime.py) | `test_diagnostics_are_offline_bounded_and_do_not_expose_secret` |

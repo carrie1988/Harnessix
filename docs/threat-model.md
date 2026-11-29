@@ -44,7 +44,6 @@ related_tests:
   - tests/tools/test_windows_native_runtime.py
   - tests/mcp
   - tests/skills
-  - tests/hooks
   - tests/product_ui/test_workspace_trust.py
   - tests/product_ui/test_controller_interactions.py
   - tests/product_config/test_native_host_command.py
@@ -888,8 +887,8 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 - **剩余风险**：`asyncio.to_thread`取消不能终止同步Git及后代进程；Router会保守标记unknown，但线程可能继续写。公网凭据、SSH Host Key、
   代理、限流、进程Owner、恶意同UID进程与远端服务一致性仍未由本地bare remote测试关闭。
 
-源码与回归见[`git_push.py`](../src/harnessix/delivery/git_push.py)、
-[`test_git_push.py`](../tests/delivery/test_git_push.py)与
+源码与回归见`git_push.py`、
+`test_git_push.py`与
 [`test_product_runtime_convergence.py`](../tests/governance/test_product_runtime_convergence.py)。完整设计见
 [0.9.1f单一产品运行时收敛](changes/m09-1f-single-product-runtime-convergence.md)。实现Revision `e2d8c24b8a09518dc05a4ce113887800cbe4c9fa`已由
 [CI 35442924441](https://github.com/carrie1988/Harnessix/actions/runs/35442924441)完成Linux Python 3.12/3.13、macOS、Windows、PostgreSQL、固定镜像Container和Documentation七任务全矩阵验收，f2b据此关闭。
