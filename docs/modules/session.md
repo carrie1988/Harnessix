@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 23
+version: 24
 code_revision: af16bc871ed3f5809e992c587fde00479d42d870
 owners:
   - core
@@ -397,7 +397,8 @@ Session恢复只重建领域投影，不自动重放Provider、Tool、Patch或Pr
 ## 14. 并发、一致性、取消与超时
 
 - 读操作使用独立连接和`BEGIN`，写操作使用`BEGIN IMMEDIATE`；SQLite负责跨连接串行写；
-- `busy_timeout=5000`应用于普通连接，WAL切换使用显式5秒Deadline；
+- 普通连接的`busy_timeout`取`session/sqlite.py`的`SESSION_LOCK_WAIT_MILLISECONDS`（60000毫秒，
+  ADR 0183），协议命令账本的连接用相同的值；WAL切换使用显式5秒Deadline；
 - Runtime Owner是进程级跨平台文件锁，进程异常退出由OS释放；对象Token只保护同实例退出清理；
 - Runtime Owner中的`storage_errors`只包围锁目录、打开、获取和关闭I/O，不跨越`yield`包围Runtime应用生命周期；
   该作用域内应用产生的`OSError`或`TimeoutError`保持原类型，不伪装成Session存储故障。Session连接作用域
@@ -693,6 +694,7 @@ restore(backup):
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
 | 21 | ADR 0133增量 | 2026-11-11 | 投影解析结果按原字节摘要复用：每次读取的摘要、MAC与SQL校验不变，原字节未变时不再解析；启动恢复扫描不经过缓存；Reducer改为结构共享见Agent模块设计 |
+| 24 | ADR 0183增量 | 2026-11-29 | 同库连接的等锁上限从5秒提高到60秒（`SESSION_LOCK_WAIT_MILLISECONDS`），协议命令账本的连接用相同的值；超过上限仍是`storage_busy`，不自动重试 |
 | 23 | ADR 0168第3版增量 | 2026-11-18 | 认证读取只算一次投影摘要；写入方预填解析结果（抽样严格核对）；追加的期望序号取自投影行（D1、D2、D4） |
 | 22 | ADR 0168增量 | 2026-11-16 | 追加提交后经`AppendSignal`在进程内通知订阅者；`append`/`fork`的提交收拢为`_commit`，持久化顺序与故障注入点不变 |
 | 20 | `f3f93a54108406bb2df7cca5d5716bc62aeaaefc` | 2026-11-10 | 增量历史校验（ADR 0126）：游标读取命中进程内已验证的链前缀缓存时，只校验本次返回的事件；增量不成立时不信任缓存，回到从根全量校验；全量读取行为不变 |

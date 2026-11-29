@@ -95,6 +95,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0019 | [受控模型 Smoke 与白名单诊断](0019-controlled-model-smoke.md) | 接受 |
 | 0020 | [响应计费元数据与尝试绑定](0020-observed-billing-context.md) | 接受 |
 | 0021 | [并发 Session 初始化的 WAL 切换边界](0021-session-wal-initialization.md) | 接受 |
+| 0183 | [sessions.db上的连接等锁最多60秒](0183-session-database-connections-wait-up-to-sixty-seconds-for-a-lock.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复
