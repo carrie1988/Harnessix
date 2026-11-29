@@ -9,11 +9,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ItemDelta
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.service import AgentApplicationService, AgentServiceError
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.contracts import (
     ArtifactReadParams,
@@ -314,7 +314,7 @@ async def test_resume_checks_public_snapshot_before_background_recovery_and_clos
 async def test_query_guard_failures_and_parent_cancel_do_not_mutate_session(
     tmp_path, monkeypatch, phase, fault
 ):
-    from harnessix.agent import publication
+    from harnessix.domain import publication
     from harnessix.secrets import publication as secret_publication
 
     with protected() as scope:

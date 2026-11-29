@@ -16,10 +16,10 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore

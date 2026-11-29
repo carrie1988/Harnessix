@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Budget
+from harnessix.domain.errors import KernelError
 from harnessix.evals.contracts import CodingEvalTask, EvalRepository
 
 

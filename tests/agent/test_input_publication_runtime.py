@@ -7,11 +7,11 @@ import base64
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.input_publication import protect_input
 from harnessix.agent.models import TextContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, TraceContext
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -263,7 +263,7 @@ async def test_approval_rejection_precedes_decision_and_execution(tmp_path, fiel
 async def test_input_failure_and_cancel_never_commit_partial_acceptance(
     tmp_path, monkeypatch, mode
 ):
-    from harnessix.agent import publication as boundary
+    from harnessix.domain import publication as boundary
     from harnessix.secrets import publication
 
     with protected() as scope:
@@ -421,7 +421,7 @@ async def test_trusted_approval_rejection_precedes_owner_and_action_audit(tmp_pa
     ],
 )
 def test_input_failure_categories_remain_stable(code, category):
-    from harnessix.agent.errors import AgentFailure
+    from harnessix.domain.errors import AgentFailure
 
     assert AgentFailure(code=code, message="输入未通过公开数据保护校验").category.value == category
 

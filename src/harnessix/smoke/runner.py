@@ -8,8 +8,6 @@ from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import FailureCategory, KernelError
 from harnessix.agent.models import (
     ApprovalRequestContent,
     TextContent,
@@ -22,6 +20,8 @@ from harnessix.agent.models import (
 from harnessix.agent.ports import NoTools
 from harnessix.agent.reducer import get_turn, replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

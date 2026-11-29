@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
@@ -20,6 +19,7 @@ from harnessix.context import (
     ProjectInstructionSource,
     SourcedContextEngine,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 

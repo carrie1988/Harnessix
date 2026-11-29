@@ -1683,3 +1683,9 @@ Target可能长期保存Prepared对象，旧Probe与transport文字字段都不�
 
 验证见[`test_mcp_product.py`](../../tests/product_config/test_mcp_product.py)：真实stdio夹具上，自称只读的工具仍需审批，
 批准前无副作用，批准后执行，环境变量值不进入结果，会话结束后进程退出；定义变化后信任失效；连接失败不阻塞会话。
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

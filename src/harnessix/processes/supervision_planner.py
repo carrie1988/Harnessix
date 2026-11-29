@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from pydantic import JsonValue, ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import ExecutionPlanV2, canonical_digest
 from harnessix.execution.planner import bind_environment
 from harnessix.processes.supervision_contracts import (

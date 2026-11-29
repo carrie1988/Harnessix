@@ -8,9 +8,9 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft, Thread, ThreadArchived, ThreadCreated
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import answer

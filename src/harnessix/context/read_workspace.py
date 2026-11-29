@@ -7,7 +7,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools import files
 from harnessix.tools.contracts import (
     ListFilesInput,

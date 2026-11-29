@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.session_key_codec import OwnedSessionKey
 from harnessix.product_config.session_key_store import load_session_key
 from harnessix.session.publication_seal import PublicationScope

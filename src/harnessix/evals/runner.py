@@ -14,8 +14,6 @@ from pathlib import Path, PurePosixPath
 from uuid import UUID
 
 from harnessix.agent.approvals import remaining_seconds
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemStatus,
     PatchApprovalRequestContent,
@@ -27,6 +25,8 @@ from harnessix.agent.models import (
 from harnessix.agent.reducer import get_turn
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, utc_now
 from harnessix.evals.catalog import HistoricalCodingEval
 from harnessix.evals.checks import (

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 from uuid import uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sdk.agent_client import AgentClient
 from harnessix.sdk.subprocess import SubprocessAgentTransport, SubprocessTransportSnapshot
 from scripts.soak_attempt import attempt_scope

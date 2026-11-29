@@ -1670,3 +1670,9 @@ Smoke模块当前实现只有同时满足以下条件，才可维持“当前受
 其核心价值是用最小真实协议路径验证Model Runtime与Agent Runtime的组合正确性，同时把外部副作用限制为受控模型请求。
 当前最关键的生产差距不是增加更多场景，而是关闭配置对象安全、Endpoint—凭据绑定、金额预算、持久证据和Provider认证
 矩阵。完成这些前，Smoke应被描述为受控验证工具，不应被描述为通用生产健康检查或费用安全边界。
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

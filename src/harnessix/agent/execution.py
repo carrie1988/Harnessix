@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from harnessix.agent.approvals import execution_fingerprint, request_fingerprint
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent, TurnStatus
 from harnessix.agent.reducer import get_turn, pending_calls
+from harnessix.domain.errors import KernelError
 
 
 @dataclass(frozen=True, slots=True)

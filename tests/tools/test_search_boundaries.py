@@ -7,7 +7,7 @@ from threading import Event
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.tools import search
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.tools.test_files import call, execute

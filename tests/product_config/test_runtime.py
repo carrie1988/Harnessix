@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import Budget, Usage
-from harnessix.agent.usage import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,

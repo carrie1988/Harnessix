@@ -9,11 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import new_transaction_record, transition_transaction_record
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_record_contracts import MAX_STORED_RECORD_BYTES
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.snapshot import verify_workspace_snapshot
 
 

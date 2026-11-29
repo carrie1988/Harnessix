@@ -6,7 +6,7 @@ from hashlib import sha256
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_attempt import SoakAttemptStartV2, read_attempt
 from scripts.soak_evidence import SoakCommit, read_published_run
 from scripts.soak_manifest import SoakManifestV4, SoakProfileReference

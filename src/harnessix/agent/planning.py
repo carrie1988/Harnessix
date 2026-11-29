@@ -12,8 +12,6 @@ from uuid import UUID, uuid5
 from pydantic import Field
 
 from harnessix.agent.approvals import remaining_seconds, tool_fingerprint
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import (
     EventDraft,
     EventPayload,
@@ -29,12 +27,14 @@ from harnessix.agent.models import (
     TurnStateChanged,
     TurnStatus,
 )
-from harnessix.agent.publication import PublicOutputProtection, protect_json
 from harnessix.agent.reducer import get_turn, pending_calls
 from harnessix.artifacts.ports import BatchDiffPublisher
 from harnessix.context.compaction_contracts import CompactionAnchor
 from harnessix.context.tool_result_view import history_document, history_items
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
+from harnessix.domain.publication import PublicOutputProtection, protect_json
 from harnessix.models.contracts import ToolCallCompleted, ToolCallRejected
 from harnessix.session.ports import SessionStore
 

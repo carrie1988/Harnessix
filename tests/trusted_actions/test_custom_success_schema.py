@@ -7,8 +7,8 @@ import copy
 import pytest
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.domain.test_public_output_schema import rich_schema
@@ -192,7 +192,7 @@ async def test_custom_validation_stays_inside_gateway_deadline_and_cancellation(
     import asyncio
 
     import harnessix.domain.public_output_schema as contracts
-    from harnessix.agent.cancellation import TurnCancelled
+    from harnessix.domain.cancellation import TurnCancelled
     from harnessix.trusted_actions import agent_gateway_output, output_budget
 
     root = tmp_path / "workspace"

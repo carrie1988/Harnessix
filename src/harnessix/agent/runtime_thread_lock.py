@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Literal
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 
 class RuntimeThreadLock(asyncio.Lock):

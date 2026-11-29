@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import workspace as workspace_io
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS, ReadToolError
 from harnessix.tools.workspace import ReadOperation, revision_state

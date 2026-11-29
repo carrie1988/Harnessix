@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel
 from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan, CodingEvalCampaignReport
 from harnessix.evals.campaign_execution_contracts import CodingEvalCampaignExecutionState

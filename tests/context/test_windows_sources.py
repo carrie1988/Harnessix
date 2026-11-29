@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.context.sources import ContextSourceError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.product_config.agent_context import build_product_agent_context
 from harnessix.tools.windows_read import WindowsReadRuntime
 from tests.context.test_sources import request, sourced

@@ -11,8 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.processes.contracts import ProcessLimits, ProcessRequest, ProcessResult
 from harnessix.processes.runtime import HostProcessRuntime
 from tests.processes.helpers import cleanup, ready, request, runtime, stopped

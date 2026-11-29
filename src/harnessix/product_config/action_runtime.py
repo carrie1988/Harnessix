@@ -9,12 +9,12 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.ports import TrustedActionGateway
 from harnessix.agent.runtime import ApprovalResponder
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_patch_compact import WorkspacePatchContract
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.processes.owner_protocol import OutputRedactionSource

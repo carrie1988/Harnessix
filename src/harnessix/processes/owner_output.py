@@ -7,7 +7,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.owner_protocol import ProcessOwnerStart
 from harnessix.processes.owner_receipt import (
     MAX_RAW_PROCESS_OUTPUT_BYTES,

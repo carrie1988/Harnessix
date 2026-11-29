@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.tools import git as git_tools
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.runtime import CodingToolRuntime

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.usage import ModelAttempt, ModelAttemptFinished, ModelUsageObserved
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttempt, ModelAttemptFinished, ModelUsageObserved
 
 
 def settle_observation(

@@ -133,8 +133,8 @@ async def test_an_overdue_host_command_approval_ends_the_turn_on_resume(
     此前原样返回等待，exec一直等下去；现在与重启恢复相同，按时限失败收尾，命令不执行。"""
     from datetime import timedelta
 
-    from harnessix.agent.errors import KernelError
     from harnessix.agent.models import TurnStatus
+    from harnessix.domain.errors import KernelError
     from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 
     async with _native_case(

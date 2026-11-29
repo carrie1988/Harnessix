@@ -6,7 +6,7 @@ import json
 
 from pydantic import BaseModel, JsonValue
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.secrets.redaction import REDACTION_MARKER, secret_patterns
 
 MAX_GUARD_NODES = 100_000

@@ -8,10 +8,10 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread
 from harnessix.artifacts.contracts import ArtifactRef, CollectionReport
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
+from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
 
 

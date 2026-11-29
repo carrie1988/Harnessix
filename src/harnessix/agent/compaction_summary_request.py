@@ -20,8 +20,6 @@ from copy import deepcopy
 from typing import Protocol
 from uuid import uuid5
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import Item, ItemStatus, TextContent, Thread, Turn
 from harnessix.agent.ports import ModelToolSelection
@@ -34,6 +32,8 @@ from harnessix.context.compaction import PreparedCompaction
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.context.contracts import PreparedContext
 from harnessix.context.tool_result_view import PreparedModelHistory
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import ModelRequest, ToolCallCompleted, ToolCallRejected
 

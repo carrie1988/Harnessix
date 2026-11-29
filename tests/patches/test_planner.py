@@ -5,8 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.patches import planner
 from harnessix.patches.contracts import ExactEdit, PatchManifest, PatchProposal
 from harnessix.patches.planner import prepare_patch, verify_prepared

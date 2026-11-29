@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
@@ -18,6 +17,7 @@ from harnessix.app_server.service import AgentApplicationService
 from harnessix.app_server.stdio import run_stdio
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.contracts import ContextFragment
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_codec import (
     load_product_action_config,
     product_action_config_snapshot,

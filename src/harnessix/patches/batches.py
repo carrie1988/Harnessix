@@ -2,7 +2,7 @@
 
 import json
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.patches.batch_contracts import (
     MAX_BATCH_IMAGE_BYTES,
     PatchBatchManifest,

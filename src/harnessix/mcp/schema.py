@@ -9,7 +9,7 @@ from typing import cast
 from jsonschema import Draft202012Validator, SchemaError
 from pydantic import ConfigDict, JsonValue, RootModel
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 MAX_MCP_SCHEMA_BYTES = 128 * 1024
 MAX_MCP_SCHEMA_DEPTH = 32

@@ -673,3 +673,9 @@ Context只在Session已持久引用且Artifact Store重新验证Thread、Workspa
 Windows宿主可显式提供`git_state_directory`，不创建另一套Git查询、解析或恢复机制。
 当前默认产品并未自动增加Git Source；模型通过已注册Git Tool主动检查实际仓库。
 接口、失败与宿主状态边界见[Windows Git读取设计](../changes/m09-r4-windows-native-git-read.md)。
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

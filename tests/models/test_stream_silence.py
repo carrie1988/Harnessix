@@ -14,8 +14,8 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models._history import tool_alias
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

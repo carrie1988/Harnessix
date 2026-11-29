@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.compaction_calibration import (
     SKIPPED_COMPACTION_GROWTH,
     backoff_ceiling,
@@ -21,8 +20,6 @@ from harnessix.agent.compaction_input_budget import (
     prepare_compaction_input_budget,
 )
 from harnessix.agent.compaction_summary_request import SUMMARY_TOOL_CALL
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import (
     EventDraft,
@@ -57,6 +54,9 @@ from harnessix.context.contracts import PreparedContext
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import PreparedModelHistory, history_document
 from harnessix.context.working_set_view import prepare_model_view
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.models.contracts import ModelProvider
 from harnessix.session.ports import SessionStore
 

@@ -8,8 +8,8 @@ from dataclasses import FrozenInstanceError, fields
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.processes.contracts import ProcessResult, ProcessStream
 from harnessix.processes.git_observation import GitBaselineReadResult
 from harnessix.processes.owner_receipt import RawProcessOutputObservation

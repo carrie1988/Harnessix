@@ -9,8 +9,6 @@ import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -24,12 +22,6 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import (
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-    UsageObservation,
-)
 from harnessix.context.compaction import plan_compaction, validate_compaction
 from harnessix.context.compaction_contracts import (
     CompactionPolicy,
@@ -43,6 +35,14 @@ from harnessix.context.compaction_ledger_contracts import (
     CompactionUsageObserved,
 )
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import (
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+    UsageObservation,
+)
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseStarted,

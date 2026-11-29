@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts import run_long_session_soak_release
 
 _ZERO_FAULTS = {

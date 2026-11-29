@@ -10,9 +10,9 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.models import Budget, Item, ItemStatus, TextContent, Usage
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models.contracts import (
     ModelProvider,
     ModelRequest,

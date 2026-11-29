@@ -8,7 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.supervision_contracts import ProcessCapabilityProbe
 from harnessix.processes.supervision_planner import build_process_capability

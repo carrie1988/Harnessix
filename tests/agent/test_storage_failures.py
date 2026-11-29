@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import FailureCategory, KernelError
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.errors import storage_errors
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -132,8 +132,8 @@ async def test_corrupt_idempotency_lookup_is_not_raw_validation_error(tmp_path: 
 
 
 async def test_invalid_batch_is_structured_and_atomic(tmp_path: Path) -> None:
-    from harnessix.agent.ids import new_id
     from harnessix.agent.models import EventDraft, ThreadCreated
+    from harnessix.domain.ids import new_id
 
     store = SQLiteSessionStore(tmp_path / "s.db")
     await store.initialize()

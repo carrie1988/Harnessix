@@ -6,15 +6,15 @@
 
 from __future__ import annotations
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import ToolCallContent, ToolResultContent
-from harnessix.agent.publication import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.models import EffectClass
+from harnessix.domain.publication import (
     PROTECTION_LIMIT_FAILURES,
     PublicOutputProtection,
     protect_json,
 )
-from harnessix.domain.models import EffectClass
 
 PROTECTION_LIMIT_FEEDBACK = (
     "The result of this call was too large to check for protected values before it could be "

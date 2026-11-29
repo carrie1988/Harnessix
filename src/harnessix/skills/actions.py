@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import ExecutionContract, canonical_digest
 from harnessix.secrets.guard import SecretLeakGuard

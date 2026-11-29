@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Thread,
     ToolCallContent,
@@ -13,6 +11,8 @@ from harnessix.agent.models import (
     TrustedActionApprovalRequestContent,
     Turn,
 )
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 from harnessix.trusted_actions.agent_gateway_output import (
     SecretOutputProtection,

@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import Field, StrictInt
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel
 
 

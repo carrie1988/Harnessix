@@ -18,8 +18,6 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent, ToolResultContent, Turn, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
@@ -30,6 +28,8 @@ from harnessix.artifacts.contracts import (
     ArtifactToolResult,
 )
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

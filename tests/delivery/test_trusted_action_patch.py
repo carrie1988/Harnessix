@@ -13,7 +13,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
@@ -42,6 +41,7 @@ from harnessix.delivery.trusted_action_contracts import (
     WorkspacePatchInput,
     parse_workspace_action_review,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore

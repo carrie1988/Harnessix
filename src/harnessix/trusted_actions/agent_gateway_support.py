@@ -11,8 +11,6 @@ from harnessix.agent.approvals import (
     tool_fingerprint,
     trusted_action_invocation_id,
 )
-from harnessix.agent.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Thread,
     ToolCallContent,
@@ -21,6 +19,8 @@ from harnessix.agent.models import (
     Turn,
 )
 from harnessix.agent.trusted_action_contracts import TrustedActionReview
+from harnessix.domain.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

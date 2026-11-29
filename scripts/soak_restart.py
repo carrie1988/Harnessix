@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_contracts import ProductActionStartupRecoveryReport
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
 from harnessix.product_config.codec import canonical_product_config_bytes

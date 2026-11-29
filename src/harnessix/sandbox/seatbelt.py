@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.native_contracts import NativeSandboxPolicy
 
 SEATBELT_EXECUTABLE = "/usr/bin/sandbox-exec"

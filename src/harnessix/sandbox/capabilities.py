@@ -13,7 +13,7 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
 from harnessix.sandbox.contracts import SandboxContract
 from harnessix.tools.contracts import Revision

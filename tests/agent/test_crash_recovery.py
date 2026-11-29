@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     EventDraft,
     ItemStatus,
@@ -16,6 +15,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import pending_calls
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.ids import new_id
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 

@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.owner_output import CapturedProcessOutput, capture_process_streams
 from harnessix.processes.owner_protocol import (
     ProcessOwnerStart,

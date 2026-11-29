@@ -13,8 +13,6 @@ from uuid import UUID
 import pytest
 
 from harnessix.agent import approvals
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     EventDraft,
     ItemStarted,
@@ -27,6 +25,8 @@ from harnessix.agent.models import (
 from harnessix.agent.planning import execute_plan_update
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore

@@ -12,7 +12,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ToolResultContent,
     TrustedActionApprovalRequestContent,
@@ -21,6 +20,7 @@ from harnessix.agent.models import (
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted

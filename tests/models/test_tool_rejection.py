@@ -12,8 +12,6 @@ import pytest
 from openai.types.chat import ChatCompletionChunk
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, FailureCategory
 from harnessix.agent.models import (
     Item,
     ItemContent,
@@ -25,8 +23,10 @@ from harnessix.agent.models import (
     Usage,
 )
 from harnessix.agent.tool_rejections import rejection_feedback
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, FailureCategory
 from harnessix.domain.models import EffectClass
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models import _history
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._anthropic_stream import AnthropicStream, validate_event

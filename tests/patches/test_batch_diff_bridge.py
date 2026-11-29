@@ -4,8 +4,8 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.patches import batch_agent_bridge, managed
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge

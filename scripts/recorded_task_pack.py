@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,

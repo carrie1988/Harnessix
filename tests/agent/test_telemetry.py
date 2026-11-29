@@ -508,7 +508,7 @@ async def test_cancellation_closes_spans_and_provider_failure_retains_category(
 
 
 async def test_export_failure_does_not_mask_original_storage_error(tmp_path: Path, caplog) -> None:
-    from harnessix.agent.errors import KernelError
+    from harnessix.domain.errors import KernelError
 
     class FailingStore(SQLiteSessionStore):
         async def append(self, *args, **kwargs):

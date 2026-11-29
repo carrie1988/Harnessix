@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.run_restart_soak_release import _revision
 from scripts.soak_attempt import read_attempt
 from scripts.soak_evidence import read_published_run

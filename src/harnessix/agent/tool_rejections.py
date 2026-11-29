@@ -6,7 +6,6 @@ from collections.abc import Iterable
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.errors import AgentFailure, FailureCategory, KernelError
 from harnessix.agent.models import (
     Item,
     ItemStatus,
@@ -15,6 +14,7 @@ from harnessix.agent.models import (
     ToolCallRejectionContent,
     ToolResultContent,
 )
+from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
 
 RejectionReason = Literal["unregistered_tool", "invalid_arguments_json"]
 # 每种拒绝原因唯一允许的固定结果；文本只陈述合同，不含调用名称或参数值。

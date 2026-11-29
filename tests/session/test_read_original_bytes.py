@@ -16,8 +16,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent, EventDraft, Thread, ThreadArchived
+from harnessix.domain.errors import KernelError
 from harnessix.session import publication_seal as event_publication_module
 from harnessix.session import sqlite as sqlite_module
 from harnessix.session import sqlite_publication as publication_module

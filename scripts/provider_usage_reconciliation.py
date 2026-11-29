@@ -9,8 +9,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field
 
-from harnessix.agent.usage import TokenCount
 from harnessix.domain.models import ContractModel
+from harnessix.domain.usage import TokenCount
 from harnessix.models.pricing import Amount, Digest, amount_units
 from harnessix.tools.workspace import digest
 

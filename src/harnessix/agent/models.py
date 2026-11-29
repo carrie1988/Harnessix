@@ -20,18 +20,10 @@ from pydantic import (
     model_validator,
 )
 
-from harnessix.agent.errors import AgentFailure as AgentFailure
-from harnessix.agent.ids import new_id
 from harnessix.agent.trusted_action_contracts import (
     TrustedActionApprovalRequestContent as TrustedActionApprovalRequestContent,
 )
 from harnessix.agent.trusted_action_contracts import TrustedActionEffect as TrustedActionEffect
-from harnessix.agent.usage import (
-    ModelAttempt,
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-)
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction_ledger_contracts import (
     COMPACTION_OPEN,
@@ -47,6 +39,8 @@ from harnessix.context.tool_result_contracts import (
     ToolResultViewDecision,
     ToolResultViewPolicy,
 )
+from harnessix.domain.errors import AgentFailure as AgentFailure
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ActionStatus,
     ApprovalOutcome,
@@ -55,6 +49,12 @@ from harnessix.domain.models import (
     EffectClass,
     TraceContext,
     utc_now,
+)
+from harnessix.domain.usage import (
+    ModelAttempt,
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
 )
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchCallPlan
 from harnessix.patches.batch_run_contracts import BatchExecutionResult
@@ -556,8 +556,8 @@ class _ThreadForkSnapshotBase(ContractModel):
         if calls != settled:
             raise ValueError("Fork历史不能继承未结算Tool Call")
         if self._allow_rejections:
-            from harnessix.agent.errors import KernelError
             from harnessix.agent.tool_rejections import require_closed_rejection_items
+            from harnessix.domain.errors import KernelError
 
             try:
                 require_closed_rejection_items(self.items)
@@ -699,8 +699,8 @@ class Thread(ContractModel):
 
     @model_validator(mode="after")
     def closed_tool_rejections(self) -> Self:
-        from harnessix.agent.errors import KernelError
         from harnessix.agent.tool_rejections import require_closed_rejections
+        from harnessix.domain.errors import KernelError
 
         try:
             require_closed_rejections(self)

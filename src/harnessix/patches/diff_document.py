@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from typing import Literal
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalRecord
 from harnessix.patches.batch_bridge_contracts import (
     ManagedPatchBatchCallPlan,

@@ -5,7 +5,6 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent import batch_patching
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     EventDraft,
     ItemFinished,
@@ -16,6 +15,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.patches import managed

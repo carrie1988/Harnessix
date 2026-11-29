@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import stat
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 _SPECIAL_BITS = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
 

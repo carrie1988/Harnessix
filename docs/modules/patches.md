@@ -1251,3 +1251,9 @@ ADR说明历史决策及当时分片状态；本文维护当前代码事实。�
 | 5 | 第二轮合入 | 2026-11-14 | 精确编辑的三类拒绝改为写给模型的英文，以`edits[j]`开头并带宿主核对到的行号（ADR 0129，预留的文档版本2）；换行处理即第4版的ADR 0141，第二轮分支上的同一实现（预留的文档版本3）不重复记录 |
 | 4 | ADR 0141增量 | 2026-11-12 | 精确编辑在逐字节匹配失败后忽略CRLF/LF差异再匹配；写入沿用被替换处的换行风格；此前保存的计划按保存时的语义复核（文档版本2、3由round-2与Beta反馈分支使用） |
 | 1 | `5db59f1ae4c5632ba6a9aec4b7ea3869fac1c0d1` | 2026-09-12 | 建立Managed Patch Runtime现行事实源，覆盖精确计划、受管副本、单文件/批次状态机、审批、落盘、崩溃恢复、Diff Artifact、持久化、安全和源码测试映射 |
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

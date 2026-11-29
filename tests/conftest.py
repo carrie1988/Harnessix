@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import functools
+import importlib
 import json
 import logging
 import os
 import re
 import subprocess
+import sys
 import zlib
 from pathlib import Path
 
@@ -22,8 +24,23 @@ _UUID_TEXT = re.compile(
 
 _MAX_ID_CHARS = 200
 
+# 冻结的历史源码按移动前的模块名导入公共词汇。部分测试直接执行Git历史里的旧文件，或tests下
+# fixtures目录里逐字节冻结的原件，与当前实现做差分；它们写着harnessix.agent.errors等旧名。
+# 这里只在测试进程内把旧名指向现在的模块，产品代码不提供这些别名；当前源码不得再用旧名，
+# 由tests/governance/test_vocabulary_layer.py检查。
+LEGACY_VOCABULARY_MODULES = {
+    f"harnessix.agent.{name}": f"harnessix.domain.{name}"
+    for name in ("errors", "cancellation", "ids", "usage", "billing", "publication", "host_stall")
+}
+
+
+def _alias_legacy_vocabulary_modules() -> None:
+    for legacy, current in LEGACY_VOCABULARY_MODULES.items():
+        sys.modules.setdefault(legacy, importlib.import_module(current))
+
 
 def pytest_configure(config: pytest.Config) -> None:
+    _alias_legacy_vocabulary_modules()
     config.addinivalue_line(
         "markers",
         "nightly: 每次推送的CI跳过、由nightly工作流每天运行的用例（单项耗时数分钟的容量用例）",

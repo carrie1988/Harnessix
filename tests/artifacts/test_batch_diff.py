@@ -6,7 +6,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -20,6 +19,7 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.batch_diff import SQLiteBatchDiffPublisher
 from harnessix.artifacts.contracts import ArtifactPolicy
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.models._history import messages_for, tool_alias
 from harnessix.models.scripted import ScriptedProvider

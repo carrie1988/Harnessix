@@ -10,8 +10,8 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.processes.contracts import (
     MAX_CAPTURE_BYTES,
     ProcessLimits,

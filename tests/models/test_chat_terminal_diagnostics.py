@@ -9,7 +9,6 @@ import httpx
 import pytest
 from openai import APIConnectionError
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     ToolCallContent,
     ToolCallRejectionContent,
@@ -19,7 +18,8 @@ from harnessix.agent.models import (
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_rejections import rejection_result
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models._chat_errors import ChatProtocolError, ChatProtocolReason, diagnostic_failure
 from harnessix.models._provider_io import finish_attempt
 from harnessix.models.contracts import (

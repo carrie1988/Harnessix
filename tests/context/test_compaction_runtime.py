@@ -8,18 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.compaction_summary_request import SHARED_PREFIX_SUMMARY_NOTE
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import Budget, TextContent, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

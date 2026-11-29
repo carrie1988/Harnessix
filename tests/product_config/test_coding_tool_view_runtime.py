@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import AgentFailure, ToolCallContent, ToolResultContent, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider

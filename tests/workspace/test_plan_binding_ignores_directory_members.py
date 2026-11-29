@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
 from harnessix.workspace.snapshot_v2 import (

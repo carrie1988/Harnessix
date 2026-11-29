@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes import owner_receipt as reader
 from harnessix.processes.owner_receipt import read_owner_receipt, write_owner_receipt
 from tests.processes.test_windows_receipt_contracts import _receipt

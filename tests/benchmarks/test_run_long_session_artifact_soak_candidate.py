@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts import run_artifact_growth_soak_candidate, run_long_session_soak_candidate
 
 

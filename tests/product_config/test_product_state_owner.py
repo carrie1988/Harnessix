@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config import server
 from harnessix.product_config.action_owner import product_action_runtime_lock
 from harnessix.product_config.contracts import ProductConfigV2
@@ -129,7 +129,7 @@ def test_second_process_cannot_acquire_root_even_after_root_rename(tmp_path: Pat
     root.mkdir(mode=0o700)
     script = (
         "from pathlib import Path; import sys; "
-        "from harnessix.agent.errors import KernelError; "
+        "from harnessix.domain.errors import KernelError; "
         "from harnessix.product_config.state_owner import product_state_owner\n"
         "try:\n  with product_state_owner(Path(sys.argv[1])): pass\n"
         "except KernelError as error:\n  print(error.code); raise SystemExit(0)\n"

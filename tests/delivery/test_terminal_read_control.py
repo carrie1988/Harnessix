@@ -8,8 +8,8 @@ from contextvars import copy_context
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.terminal_read_control import (
     require_terminal_read_scope,

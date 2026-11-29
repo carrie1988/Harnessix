@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.codec import decode_product_config_bytes, load_product_config
 from harnessix.product_config.contracts import (
     ModelCapabilities,

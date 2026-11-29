@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.runtime import (

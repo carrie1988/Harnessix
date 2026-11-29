@@ -9,10 +9,10 @@ from uuid import UUID
 import aiosqlite
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent, EventDraft, Thread
 from harnessix.agent.reducer import apply_event
 from harnessix.agent.tool_rejections import require_closed_rejections
+from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite_publication import checkpoint, persist_event, verified_event
 from harnessix.session.store_publication import EMPTY_PREFIX, SessionPublicationBinding
 

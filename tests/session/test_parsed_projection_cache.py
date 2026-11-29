@@ -11,7 +11,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -23,6 +22,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session import sqlite as sqlite_module
 from harnessix.session import sqlite_publication as publication_module

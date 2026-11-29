@@ -15,12 +15,12 @@ from harnessix.agent.compaction_summary_request import (
     SHARED_PREFIX_SUMMARY_NOTE,
     SUMMARY_TOOL_CALL,
 )
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TextContent, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

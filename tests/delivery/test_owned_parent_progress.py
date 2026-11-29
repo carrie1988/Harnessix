@@ -7,10 +7,10 @@ from contextlib import contextmanager
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_record_codec import decode_workspace_record
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from tests.delivery.test_workspace_record_v3 import _prepared

@@ -88,7 +88,7 @@ def test_policy_is_case_insensitive_component_prefix_not_string_prefix(tmp_path)
 
 
 def test_deadline_and_stop_are_distinct(tmp_path):
-    from harnessix.agent.cancellation import TurnCancelled
+    from harnessix.domain.cancellation import TurnCancelled
 
     with Workspace(tmp_path) as workspace:
         operation = ReadOperation()

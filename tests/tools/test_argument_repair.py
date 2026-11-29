@@ -7,8 +7,8 @@ from typing import Any, cast
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.artifacts.contracts import ReadArtifactInput
+from harnessix.domain.cancellation import CancelToken
 from harnessix.tools import runtime as tool_runtime
 from harnessix.tools import search, windows_search
 from harnessix.tools.argument_repair import repair_read_arguments

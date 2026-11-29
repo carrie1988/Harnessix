@@ -9,8 +9,6 @@ import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -27,6 +25,8 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import plan_compaction, validate_compaction
 from harnessix.context.compaction_contracts import CompactionPolicy, CompactionSummary
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseStarted,
@@ -118,18 +118,18 @@ async def main(mode, root):
         print("当前wheel仅追加migration16-22；v13历史原字节保留且Replay一致")
         return
     assert mode == "append"
-    from harnessix.agent.usage import (
-        ModelAttemptFinished,
-        ModelAttemptStarted,
-        ModelUsageObserved,
-        UsageObservation,
-    )
     from harnessix.context.compaction_ledger_contracts import (
         CompactionAttemptFinished,
         CompactionAttemptStarted,
         CompactionPlanned,
         CompactionSummarized,
         CompactionUsageObserved,
+    )
+    from harnessix.domain.usage import (
+        ModelAttemptFinished,
+        ModelAttemptStarted,
+        ModelUsageObserved,
+        UsageObservation,
     )
     from harnessix.models.costs import COST_REPORT_ADAPTER, build_cost_report
 

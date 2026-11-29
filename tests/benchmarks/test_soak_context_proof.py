@@ -5,7 +5,7 @@ from hashlib import sha256
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_context_proof import (
     CONTEXT_PROOF_FILENAME,
     SoakContextProof,

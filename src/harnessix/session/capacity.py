@@ -13,8 +13,8 @@ from uuid import UUID
 import aiosqlite
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Item, Thread
+from harnessix.domain.errors import KernelError
 from harnessix.session.capacity_contracts import (
     StoreCapacityReport,
     StoreCapacitySnapshot,

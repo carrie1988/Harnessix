@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable
 from importlib import metadata
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.search_contracts import GrepInput, GrepSnapshotInput, RegexGrepInput
 from harnessix.tools.workspace import ReadOperation
 

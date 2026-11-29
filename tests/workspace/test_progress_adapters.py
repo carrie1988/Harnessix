@@ -6,7 +6,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from harnessix.workspace.snapshot_ports import (
     observed_workspace_pure_progress,

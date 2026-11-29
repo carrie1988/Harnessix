@@ -6,7 +6,6 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     ApprovalRequestContent,
     ToolCallContent,
@@ -15,6 +14,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

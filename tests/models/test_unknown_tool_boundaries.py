@@ -7,8 +7,6 @@ from contextlib import ExitStack
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import AgentFailure
 from harnessix.agent.models import (
     Budget,
     ItemStatus,
@@ -21,6 +19,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import EffectClass
 from harnessix.models._chat_errors import ChatProtocolError, ChatProtocolReason
 from harnessix.models._chat_stream import CallParts, _complete_calls

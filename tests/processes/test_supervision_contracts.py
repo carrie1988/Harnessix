@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 import harnessix.processes.owner_receipt as owner_receipt_module
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, PolicyDecisionKind, RiskLevel
 from harnessix.execution.contracts import (
     ExecutionIntent,

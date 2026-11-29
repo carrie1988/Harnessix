@@ -8,7 +8,6 @@ from uuid import UUID
 
 from pydantic import JsonValue, ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.app_server.frame_publication import (
     admit_message,
     closing_response,
@@ -24,6 +23,7 @@ from harnessix.app_server.handshake import (
 from harnessix.app_server.preview_streams import NO_PREVIEWS
 from harnessix.app_server.query_runtime import UnexpectedQueryError
 from harnessix.app_server.service import AgentApplicationService, AgentServiceError
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.codec import ProtocolDecodeError, decode_client_frame
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,

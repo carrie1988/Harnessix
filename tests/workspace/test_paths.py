@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
 
 

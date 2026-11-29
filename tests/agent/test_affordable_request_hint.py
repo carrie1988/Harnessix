@@ -73,7 +73,7 @@ def test_hint_is_absent_without_complete_usage(tmp_path):
 
 @pytest.mark.parametrize("value", [None, 1, "true"])
 def test_runtime_switch_requires_literal_boolean(tmp_path, value):
-    from harnessix.agent.errors import KernelError
+    from harnessix.domain.errors import KernelError
 
     with pytest.raises(KernelError):
         AgentRuntime(

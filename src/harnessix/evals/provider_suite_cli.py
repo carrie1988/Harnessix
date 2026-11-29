@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import NoReturn
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.cli_config import read_private_eval_config
 from harnessix.evals.provider_suite_contracts import (
     CodingEvalProviderSuiteRunConfig,

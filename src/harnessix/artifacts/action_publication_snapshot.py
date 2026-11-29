@@ -10,8 +10,8 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent, ItemFinished, ItemStarted, TextContent, Thread
+from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
 
 

@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 import harnessix
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.task_pack import builtin_coding_eval_task_pack
 from harnessix.evals.task_pack_suite import build_task_pack_suite_config
 from scripts import run_engineering_provider_suite_budgeted as host

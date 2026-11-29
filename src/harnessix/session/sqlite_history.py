@@ -12,10 +12,10 @@ from time import monotonic
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent, Thread
 from harnessix.agent.reducer import replay
+from harnessix.domain.cancellation import CancelToken, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.session.event_body_refs import EventBodyRef
 from harnessix.session.sqlite_publication import authenticated_events
 from harnessix.session.store_publication import SessionPublicationBinding, unproven

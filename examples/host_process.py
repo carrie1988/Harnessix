@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.processes.contracts import ProcessLimits, ProcessRequest
 from harnessix.processes.runtime import HostProcessRuntime
 

@@ -9,8 +9,6 @@ from uuid import UUID, uuid5
 from pydantic import ValidationError
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent, Turn
 from harnessix.agent.trusted_action_contracts import TrustedActionReview
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -30,6 +28,8 @@ from harnessix.delivery.workspace_patch_errors import (
     is_workspace_patch_preparation_error,
     is_workspace_patch_sha_mismatch,
 )
+from harnessix.domain.cancellation import CancelToken, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.contracts import ActionRouteSnapshot
 from harnessix.trusted_actions.preparation_rejection import OfficialWorkspacePatchReview
 from harnessix.workspace.paths import normalize_workspace_path

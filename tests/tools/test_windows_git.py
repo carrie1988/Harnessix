@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.processes.contracts import ProcessRequest
 from harnessix.processes.git_read_windows import (

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.contracts import NetworkDestination, NetworkPolicy
 from harnessix.sandbox.network import authorized_addresses, resolve_network_policy
 

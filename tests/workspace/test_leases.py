@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
 
 WORKSPACE = "a" * 64
@@ -54,7 +54,7 @@ def test_lease_is_enforced_by_an_independent_process(tmp_path: Path) -> None:
         store.acquire(WORKSPACE, "parent", ttl_seconds=60)
         program = """
 import sys
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
 try:
     with WorkspaceLeaseStore(sys.argv[1]) as store:

@@ -17,7 +17,6 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TurnStatus
 from harnessix.delivery import filesystem, workspace_record_codec, workspace_store_schema
 from harnessix.delivery.contracts import (
@@ -47,6 +46,7 @@ from harnessix.delivery.trusted_action_contracts import (
     parse_workspace_action_review,
 )
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
+from harnessix.domain.errors import KernelError
 from harnessix.domain.review_text import review_text_for_protection
 from harnessix.patches.contracts import ExactEdit
 from harnessix.workspace.leases import WorkspaceLeaseStore

@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.public_tool_contracts import MAX_WORKSPACE_PATCH_FILES
 
 _SHA_MISMATCH_ORIGIN = object()

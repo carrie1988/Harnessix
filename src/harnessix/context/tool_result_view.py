@@ -11,7 +11,6 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Item,
     ItemStatus,
@@ -38,6 +37,7 @@ from harnessix.context.tool_result_contracts import (
     ToolResultViewDecision,
     ToolResultViewPolicy,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.tools.search_contracts import (
     GlobOutput,
     GrepOutput,

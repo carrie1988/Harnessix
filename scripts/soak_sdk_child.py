@@ -11,11 +11,11 @@ from pathlib import Path
 if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.app_server.stdio import run_stdio
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.contracts import ProtocolLimits, ThreadListParams, ThreadListResult
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.session.sqlite import SQLiteSessionStore

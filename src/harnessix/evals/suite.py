@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     TERMINAL_TURNS,
     ApprovalRequestContent,
@@ -22,6 +21,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatusV18,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ActionStatus
 from harnessix.evals.campaign import (
     CompletedCodingEvalTrial,

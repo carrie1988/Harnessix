@@ -8,10 +8,10 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import TurnStatus, Usage
-from harnessix.agent.usage import UsageObservation
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ContractModel
+from harnessix.domain.usage import UsageObservation
 from harnessix.evals.campaign import (
     CompletedCodingEvalTrial,
     build_coding_eval_campaign_report,

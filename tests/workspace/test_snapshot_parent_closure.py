@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure
 from harnessix.workspace.snapshot import capture_workspace_snapshot

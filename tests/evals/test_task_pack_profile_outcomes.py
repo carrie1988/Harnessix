@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import (
     ItemStatus,
     PatchBatchEffect,
@@ -15,6 +14,7 @@ from harnessix.agent.models import (
     TrustedActionEffect,
 )
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ActionStatus
 from harnessix.evals.task_pack_trial import _profile_observations
 from harnessix.product_config.process_action import decode_run_profile

@@ -14,7 +14,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from harnessix.agent.errors import AgentFailure
 from harnessix.agent.generation_progress import (
     GenerationCounts,
     GenerationProgress,
@@ -23,7 +22,8 @@ from harnessix.agent.generation_progress import (
 )
 from harnessix.agent.models import ItemDelta
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.product_ui.activity_indicator import activity_text

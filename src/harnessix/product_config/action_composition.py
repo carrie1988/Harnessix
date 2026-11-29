@@ -9,7 +9,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent
 from harnessix.agent.runtime import ApprovalResponder
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -30,6 +29,7 @@ from harnessix.delivery.trusted_action import (
     workspace_patch_supported,
 )
 from harnessix.delivery.workspace_patch_compact import WorkspacePatchContract
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import (
     ExecutionCapabilityEvidenceV2,
     SandboxBindingV2,

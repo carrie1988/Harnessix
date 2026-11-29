@@ -7,9 +7,9 @@ from hashlib import sha256
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.service import AgentApplicationService
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.contracts import ThreadListResult
 from scripts.soak_attempt import read_attempt
 from scripts.soak_evidence import COMMIT_FILENAME, MANIFEST_FILENAME, read_published_run

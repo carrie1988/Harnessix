@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, ExitStack, contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.state_backup_contracts import MAX_STATE_FILE_BYTES, MAX_STATE_FILES
 from harnessix.session.maintenance_io import MaintenanceIOControl
 

@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_codec import load_product_action_config
 from harnessix.product_config.action_contracts import (
     ProductActionCapabilityReport,

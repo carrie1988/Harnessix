@@ -8,8 +8,6 @@ from uuid import UUID
 import pytest
 
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.models import (
     TERMINAL_TURNS,
@@ -28,6 +26,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, TraceContext
 from harnessix.models.contracts import (
     ModelRequest,
@@ -523,7 +523,7 @@ async def test_followup_turn_loads_completed_history(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("outcome", ["wrong_id", "unknown"])
 async def test_untrusted_tool_result_stops_loop(tmp_path: Path, outcome: str) -> None:
-    from harnessix.agent.ids import new_id
+    from harnessix.domain.ids import new_id
 
     class BadResultTools(RecordingTools):
         async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:

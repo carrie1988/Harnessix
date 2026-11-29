@@ -10,10 +10,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent
-from harnessix.agent.publication import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import (
     PUBLIC_PROTECTION_POLICY,
     PublicOutputProtection,
     protect_json,

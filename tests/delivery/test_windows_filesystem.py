@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import filesystem, windows_filesystem
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
@@ -16,6 +15,7 @@ from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import workspace_patch_supported
 from harnessix.delivery.windows_filesystem import _parent
 from harnessix.delivery.windows_io import WindowsFileOperations, _rename_buffer
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.windows import _last_error
 

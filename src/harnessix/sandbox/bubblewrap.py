@@ -13,7 +13,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.native_contracts import NativeSandboxPolicy, path_within
 from harnessix.sandbox.native_policy import is_workspace_env_file
 

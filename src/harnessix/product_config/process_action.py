@@ -14,10 +14,10 @@ from uuid import UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent, Turn
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.planner import bind_environment

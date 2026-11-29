@@ -3,8 +3,8 @@ import signal
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.processes.contracts import ProcessLimits
 from tests.processes.helpers import cleanup, ready, request, running, runtime, stopped
 

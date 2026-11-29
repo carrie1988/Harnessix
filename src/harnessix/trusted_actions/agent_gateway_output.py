@@ -13,9 +13,6 @@ from uuid import uuid5
 from pydantic import JsonValue
 
 from harnessix.agent.approvals import trusted_action_request_fingerprint
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import AgentFailure, KernelError
-from harnessix.agent.host_stall import retry_after_host_stall
 from harnessix.agent.models import (
     Thread,
     ToolCallContent,
@@ -30,6 +27,9 @@ from harnessix.artifacts.contracts import (
     ARTIFACT_PROTECTION_LIMIT,
     ARTIFACT_STORAGE_FULL,
 )
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.host_stall import retry_after_host_stall
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor, utc_now
 from harnessix.execution.contracts import SecretVersionBinding, canonical_digest
 from harnessix.trusted_actions.contracts import (

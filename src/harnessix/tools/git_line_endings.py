@@ -17,7 +17,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from typing import Final, Protocol
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.processes.contracts import ProcessRequest, ProcessResult
 from harnessix.tools.contracts import ReadToolError
 

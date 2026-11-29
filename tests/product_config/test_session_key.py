@@ -10,8 +10,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft, ThreadCreated
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.session_key import open_product_session_binding
 from harnessix.product_config.session_key_store import load_session_key
 from harnessix.session.sqlite import SQLiteSessionStore

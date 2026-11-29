@@ -9,7 +9,6 @@ from uuid import UUID, uuid4
 
 from pydantic import JsonValue
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     Budget,
     CompactionWindow,
@@ -25,6 +24,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.step_notices import step_notice_item_id
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor, utc_now
 from harnessix.models.contracts import (
     ModelRequest,

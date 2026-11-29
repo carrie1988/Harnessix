@@ -17,7 +17,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.preflight import run_product_preflight
 from harnessix.product_config.state_owner import product_state_owner, state_owner_anchor

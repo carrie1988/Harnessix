@@ -9,11 +9,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.command_runtime import AgentServiceError, execute_command
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.contracts import ThreadCreateParams, ThreadResult, TurnCancelParams
 from harnessix.protocol.projection import project_thread

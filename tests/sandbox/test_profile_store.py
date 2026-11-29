@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.contracts import NetworkPolicy
 from harnessix.sandbox.network import resolve_network_policy
 from harnessix.sandbox.planner import build_container_sandbox_profile

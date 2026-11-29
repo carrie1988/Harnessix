@@ -8,7 +8,7 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.preflight_support import PreflightRecorder
 from harnessix.product_config.product_contracts import PreflightPlatform, PreflightStatus
 from harnessix.product_config.runtime import DependencyFinder

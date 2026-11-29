@@ -1748,3 +1748,9 @@ Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Pat
 专项167项包含原48项Owner矩阵及119项新增；独立旧版35个未拒绝负例已复现。
 六种入口分别在新Python进程导入，复用DTO不引入反向包依赖或新增依赖环，不放宽可读性门禁。
 custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完整发布门禁仍开放，不据此关闭0.9.4a。
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

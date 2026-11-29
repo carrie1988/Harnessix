@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -22,6 +21,7 @@ from harnessix.agent.models import (
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_rejections import require_closed_rejections
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ProviderEvent,
     ResponseCompleted,

@@ -8,8 +8,8 @@ import stat
 from collections.abc import Callable
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import MAX_TRANSACTION_FILE_BYTES
+from harnessix.domain.errors import KernelError
 
 
 def read_blob_body(path: Path, digest: str) -> bytes:

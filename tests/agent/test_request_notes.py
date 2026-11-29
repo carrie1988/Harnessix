@@ -37,8 +37,8 @@ from harnessix.agent.request_notes import (
     without_request_notes,
 )
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttempt, UsageObservation
 from harnessix.domain.models import ToolDescriptor, utc_now
+from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.models._chat_mapping import build_request
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.contracts import ModelRequest

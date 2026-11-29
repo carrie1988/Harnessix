@@ -12,8 +12,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.context.contracts import (
     ContextBuildInput,
     ContextConsistencySnapshot,
@@ -27,6 +25,8 @@ from harnessix.context.contracts import (
 )
 from harnessix.context.engine import ContextEngine
 from harnessix.context.read_workspace import ContextReadWorkspace
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import (
     ListFilesInput,
     ListFilesOutput,

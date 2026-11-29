@@ -7,11 +7,11 @@ import logging
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import Budget
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models.config import ChatCapabilities
 from harnessix.models.contracts import (
     ResponseCompleted,

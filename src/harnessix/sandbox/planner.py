@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.supervision_contracts import ProcessSpec
 from harnessix.sandbox.contracts import (

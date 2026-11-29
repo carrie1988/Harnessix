@@ -7,7 +7,7 @@ from typing import cast
 
 from pydantic import BaseModel, ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.contracts import ActionRouteSnapshot, CanonicalActionResource
 from harnessix.trusted_actions.planning import _canonical_resources
 from harnessix.trusted_actions.router import ActionPlanningContext, ResolvedAction

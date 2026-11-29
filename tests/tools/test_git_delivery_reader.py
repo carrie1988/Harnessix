@@ -19,8 +19,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.processes import git_read_windows as windows_reader
 from harnessix.processes.capture import CaptureProtocol
 from harnessix.processes.contracts import ProcessRequest, ProcessResult, ProcessStream

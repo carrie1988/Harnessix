@@ -21,7 +21,7 @@ from mcp.types import (
     ToolAnnotations,
 )
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

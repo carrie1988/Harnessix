@@ -9,8 +9,6 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent import model_history_runtime
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.model_history_runtime import _budget_plan, _prepaid_pressure_plan
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import Usage
@@ -28,6 +26,8 @@ from harnessix.context.compaction_ledger_contracts import CompactionRecord
 from harnessix.context.compaction_window import prepare_active_model_history
 from harnessix.context.contracts import ContextFragment, ContextFragmentKind, ContextLimits
 from harnessix.context.engine import ContextEngine
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.models._chat_mapping import build_request
 from harnessix.models._history import encode_json
 from tests.context.test_compaction import anchor, assert_paired_partition, change_turn

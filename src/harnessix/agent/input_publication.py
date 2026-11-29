@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pydantic import JsonValue
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import PublicOutputProtection, protect_json
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import PublicOutputProtection, protect_json
 
 INPUT_FAILURE_CODES = {
     "public_output_secret_leak": "public_input_secret_leak",

@@ -3,8 +3,8 @@ from threading import Event
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.patches import batch_agent_bridge, managed
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge
 from harnessix.tools.workspace import ReadOperation

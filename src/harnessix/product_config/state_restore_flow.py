@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.product_config.state_backup import _verify_current_key, verify_state_snapshot
 from harnessix.product_config.state_backup_files import PrivateStateTree, publish_tree

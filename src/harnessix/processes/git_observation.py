@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.contracts import ProcessResult, ProcessStream
 from harnessix.processes.owner_receipt import RawProcessOutputObservation

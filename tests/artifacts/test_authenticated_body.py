@@ -7,11 +7,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource

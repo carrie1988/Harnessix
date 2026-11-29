@@ -17,8 +17,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -36,6 +34,8 @@ from harnessix.agent.models import (
     UsageRecorded,
 )
 from harnessix.artifacts.contracts import ArtifactToolResult
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.evals import provider_suite_execution, task_pack_publication, task_pack_trial
 from harnessix.evals.provider_suite_execution import TaskPackOpenAIChatProviderFactory

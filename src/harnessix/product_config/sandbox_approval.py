@@ -7,9 +7,9 @@
 from __future__ import annotations
 
 from harnessix.agent.approvals import SYSTEM_APPROVAL_ACTOR_PREFIX
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TrustedActionApprovalRequestContent
 from harnessix.agent.runtime import ApprovalResponder
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.trusted_actions.policy import SANDBOXED_COMMAND_POLICY_ID
 from harnessix.trusted_actions.router import TrustedActionRouter

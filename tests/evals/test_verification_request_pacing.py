@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from scripts.provider_verification_budget import VerificationBudgetLedger
 from scripts.provider_verification_guard import (
     GuardedVerificationProvider,

@@ -10,10 +10,10 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft, Thread, ThreadCreated
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.attempt_helpers import accounted_answer

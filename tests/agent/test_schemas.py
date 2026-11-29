@@ -115,13 +115,13 @@ def test_event_version_and_unknown_fields_fail_closed() -> None:
 
 
 def test_approval_features_require_v2() -> None:
-    from harnessix.agent.ids import new_id
     from harnessix.agent.models import (
         ApprovalRequestContent,
         ItemStarted,
         TurnStateChanged,
         TurnStatus,
     )
+    from harnessix.domain.ids import new_id
 
     for payload in [
         TurnStateChanged(status=TurnStatus.WAITING_APPROVAL),

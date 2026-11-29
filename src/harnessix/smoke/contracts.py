@@ -6,8 +6,8 @@ from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from harnessix.agent.errors import FailureCategory
 from harnessix.agent.models import Budget, TurnStatusV18
+from harnessix.domain.errors import FailureCategory
 from harnessix.domain.models import ContractModel
 from harnessix.models.config import (
     AnthropicConfig,

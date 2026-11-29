@@ -13,11 +13,11 @@ from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI, As
 from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.completion_create_params import CompletionCreateParamsStreaming
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.ids import new_id
 from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
 from harnessix.agent.models import Item
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models._bounded_http import BoundedStream, BoundedTransport, InvalidWireData
 from harnessix.models._chat_errors import diagnostic_failure
 from harnessix.models._chat_input_anchor import CompletedChatInput

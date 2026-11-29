@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_sample_file import SAMPLE_FILENAME, read_sample_file, write_sample_file
 from scripts.soak_samples import SoakSample
 

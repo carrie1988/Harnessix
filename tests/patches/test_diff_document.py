@@ -4,10 +4,10 @@ from dataclasses import replace
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES, MAX_PAGE_BYTES
 from harnessix.artifacts.sqlite import records
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.patches.batch_bridge_contracts import BatchFileOutput, ManagedPatchBatchOutput
 from harnessix.patches.batch_contracts import PatchBatchProposal
 from harnessix.patches.batch_run_contracts import member_effect

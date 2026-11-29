@@ -8,9 +8,9 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, utc_now
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.trusted_actions.test_agent_gateway import (

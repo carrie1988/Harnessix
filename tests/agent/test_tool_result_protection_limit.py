@@ -12,11 +12,11 @@ from typing import Any
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ToolResultContent, Turn, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_result_protection import PROTECTION_LIMIT_FEEDBACK
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.models.tool_result_text import tool_result_text

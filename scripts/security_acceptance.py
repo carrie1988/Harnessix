@@ -27,7 +27,7 @@ from typing import Any
 
 from scripted_openai_server import start_scripted_model
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_contracts import (
     build_product_action_config,
     build_product_process_profile,

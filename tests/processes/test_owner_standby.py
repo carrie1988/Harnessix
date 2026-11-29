@@ -20,8 +20,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.processes import owner_standby, posix_owner
 from harnessix.processes import supervisor as process_module
 from harnessix.processes.owner_protocol import ProcessOwnerStart, protected_owner_start

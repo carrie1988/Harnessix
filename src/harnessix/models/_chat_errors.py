@@ -7,7 +7,7 @@ from enum import StrEnum
 import httpx
 from openai import APIConnectionError, APIError, APIStatusError
 
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models._bounded_http import InvalidWireData
 
 

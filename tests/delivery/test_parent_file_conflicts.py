@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.path_case import CASE_CONFLICT, reject_parent_file_conflicts
+from harnessix.domain.errors import KernelError
 from harnessix.workspace import snapshot
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot import _Observed, observe_creatable_resource

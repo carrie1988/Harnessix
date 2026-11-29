@@ -15,7 +15,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.catalog import HistoricalCodingEval
 from harnessix.evals.contracts import CodingEvalMaterialization
 

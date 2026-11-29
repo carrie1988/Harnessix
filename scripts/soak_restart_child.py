@@ -12,7 +12,7 @@ from uuid import uuid4
 if __name__ == "__main__" and __package__ is None:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.server import run_product_stdio
 from scripts.soak_evidence import _sync_directory
 from scripts.soak_restart_proof import SoakRestartChildResult

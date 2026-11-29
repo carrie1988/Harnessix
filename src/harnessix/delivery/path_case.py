@@ -16,7 +16,7 @@ from collections.abc import Iterable
 from contextlib import ExitStack
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.workspace import Workspace, identity
 from harnessix.workspace.contracts import PlatformKind

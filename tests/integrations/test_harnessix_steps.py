@@ -16,18 +16,18 @@ from evalkit.files import read_model, write_model
 from evalkit.harbor import import_harbor_job
 from evalkit.steps import Step, StepTrace
 
-from harnessix.agent.errors import AgentFailure
 from harnessix.agent.models import Usage
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import (
+from harnessix.app_server.server import AgentProtocolServer
+from harnessix.app_server.service import AgentApplicationService
+from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
     UsageObservation,
 )
-from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
-from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config import server as product

@@ -10,8 +10,6 @@ from uuid import RFC_4122
 import aiosqlite
 import pytest
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     AgentEvent,
     Budget,
@@ -26,6 +24,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 

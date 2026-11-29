@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
     WorkspaceTransactionRecord,
@@ -21,6 +20,7 @@ from harnessix.delivery.contracts import (
 )
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.processes.supervision_store import SQLiteProcessLeaseStore
 from harnessix.product_config.state_backup import (

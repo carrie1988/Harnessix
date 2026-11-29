@@ -916,7 +916,7 @@ Snapshot、重放、恢复、Fork、重建和Artifact混合事务中的Session�
 ## 正式 Git Review与现行完整原文保护
 
 原[`ArtifactPublicationGuard.check_body`](../../src/harnessix/artifacts/publication.py)的
-action_review分支调用原[`protect_review_jsonl`](../../src/harnessix/agent/publication.py)。
+action_review分支调用原[`protect_review_jsonl`](../../src/harnessix/domain/publication.py)。
 已知Workspace/Git规范正文在发布及每次读取时验证记录连续性、完整UTF8大小与SHA，
 重组完整原文后接受当前Scope检查；其他purpose及未知旧通用Review行为保持。
 该检查不替代原持久MAC、Session反向引用、Workspace Scope、TTL与Owner核验。

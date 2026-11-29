@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from pydantic import Field, ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel
 from scripts.soak_action_proof import (
     ACTION_PROOF_FILENAME,

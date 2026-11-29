@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -17,6 +16,7 @@ from harnessix.agent.models import (
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import plan_compaction
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.scripted import ScriptedProvider
 from tests.agent.helpers import answer
 from tests.context.test_compaction import policy

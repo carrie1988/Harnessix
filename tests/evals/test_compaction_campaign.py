@@ -6,10 +6,10 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import UsageObservation
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.usage import UsageObservation
 from harnessix.evals.campaign import build_coding_eval_campaign_report
 from harnessix.evals.report import eval_report_sha256
 from harnessix.models.costs import bind_price, build_cost_report

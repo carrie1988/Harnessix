@@ -11,7 +11,6 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue
 
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import (
     Budget,
     Item,
@@ -30,8 +29,9 @@ from harnessix.agent.models import (
 from harnessix.agent.planning import _decode_plan, planning_history_anchors
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ProviderEvent,
     ResponseCompleted,

@@ -13,13 +13,13 @@ from __future__ import annotations
 from collections import OrderedDict
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.context.contracts import (
     ContextBuildInput,
     ContextFragmentKind,
     ContextSourceObservation,
 )
 from harnessix.context.sources import ContextSource
+from harnessix.domain.cancellation import CancelToken
 
 # 一个产品进程同时活跃的Thread很少；超出时淘汰最久未用的，被淘汰的Thread下一步重新观察。
 _MAX_THREADS = 32

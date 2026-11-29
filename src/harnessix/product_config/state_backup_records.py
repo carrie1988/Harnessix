@@ -8,10 +8,10 @@ from collections.abc import Callable
 from contextlib import closing
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolResultContent, TrustedActionApprovalRequestContent
 from harnessix.delivery.contracts import MAX_TRANSACTION_FILE_BYTES
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.processes.owner_receipt import (

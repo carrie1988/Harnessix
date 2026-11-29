@@ -4,7 +4,6 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent import batch_patching
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     ItemStarted,
@@ -13,6 +12,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.patches.agent_bridge import ManagedPatchBridge
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge

@@ -9,9 +9,9 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.reducer import replay
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import search
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.runtime import CodingToolRuntime

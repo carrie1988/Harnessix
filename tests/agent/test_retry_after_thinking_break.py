@@ -17,8 +17,6 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.model_text import ModelTextPublication, restart_attempt
 from harnessix.agent.models import Budget, ItemDelta, ItemFinished, TextContent
@@ -26,7 +24,9 @@ from harnessix.agent.reasoning_preview import ReasoningPreview, reasoning_item_i
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import (

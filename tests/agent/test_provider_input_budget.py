@@ -14,8 +14,8 @@ from harnessix.agent.model_input_budget import (
 )
 from harnessix.agent.models import Budget, TurnStatus, Usage
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptStarted, ModelUsageObserved
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain.usage import ModelAttemptStarted, ModelUsageObserved
 from harnessix.models._history import budget_instruction
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import OpenAIChatConfig

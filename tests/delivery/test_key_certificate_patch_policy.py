@@ -15,7 +15,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import WorkspaceFileVersion, WorkspaceMutation
 from harnessix.delivery.diff_content import build_diff_content
 from harnessix.delivery.planner import (
@@ -25,6 +24,7 @@ from harnessix.delivery.planner import (
 )
 from harnessix.delivery.trusted_action import _normalized_files
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
+from harnessix.domain.errors import KernelError
 from harnessix.patches.contracts import ExactEdit
 from harnessix.patches.planner import apply_exact_edits
 from harnessix.tools.contracts import ReadToolError

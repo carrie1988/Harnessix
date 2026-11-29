@@ -5,8 +5,8 @@ from collections.abc import Callable
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
+from harnessix.domain.errors import KernelError
 
 
 def assert_unowned(action: Callable[[], object]) -> None:

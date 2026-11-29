@@ -4,7 +4,7 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ResponseCompleted

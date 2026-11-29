@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.preflight_environment import validate_windows_git
 from harnessix.product_ui.git_detection import bindable_windows_git
 from harnessix.tools import git as git_tools

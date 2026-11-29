@@ -2454,3 +2454,9 @@ Session内部10秒事件读取上限及Key加载5秒合同保持。认证读取�
 ### 当前增量：固定审批策略的拒绝也须正式结算
 
 `_require_allowed_approval`的允许集合、文件／选择器校验不变；`_approval_decision`将其确定`eval_approval_denied`转为原Runtime的指纹绑定REJECTED，持久回复后继续原预算内Turn。异常身份、损坏投影、取消与持久化失败仍中止，不批准回滚或扩大Task Pack；详见[第14节调用顺序与恢复负控](../changes/m09-r3-coding-workflow-instructions.md#14-固定审批拒绝不得扩大成suite宿主崩溃)。
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

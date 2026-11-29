@@ -13,9 +13,9 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread
 from harnessix.agent.tool_rejections import require_closed_rejections
+from harnessix.domain.errors import KernelError
 from harnessix.session.projection_identity import identical
 from harnessix.session.store_publication import require_projection_content_version
 

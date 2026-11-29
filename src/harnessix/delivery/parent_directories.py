@@ -12,9 +12,9 @@ import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import WorkspaceTransactionPlan
 from harnessix.delivery.filesystem import _parent
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.workspace import Workspace
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure

@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.evals.catalog import HistoricalCodingEval
 from harnessix.evals.contracts import EvalTestObservation
 from harnessix.evals.materializer import MaterializedCodingEval

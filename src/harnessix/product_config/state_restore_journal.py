@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.state_backup import trusted_backup_manifest
 from harnessix.product_config.state_backup_files import (
     PrivateStateTree,

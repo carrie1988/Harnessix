@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.state_owner import product_state_owner, state_owner_anchor
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="需要真实Windows原生Handle和DACL")

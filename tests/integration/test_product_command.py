@@ -9,7 +9,6 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
@@ -18,6 +17,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.contracts import (
     ModelRequest,

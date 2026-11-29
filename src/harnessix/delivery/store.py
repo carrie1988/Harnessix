@@ -12,7 +12,6 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
     TransactionState,
@@ -35,6 +34,7 @@ from harnessix.delivery.workspace_store_schema import (
     initialize_workspace_store,
 )
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionRecordV2
+from harnessix.domain.errors import KernelError
 from harnessix.sqlite_readonly import readonly_database
 from harnessix.workspace.blob_read_control import BlobErrorMarker
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError

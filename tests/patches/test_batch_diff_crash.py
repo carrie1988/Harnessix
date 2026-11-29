@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge
 from harnessix.patches.managed_batches import ManagedPatchBatches
 from harnessix.tools.workspace import ReadOperation

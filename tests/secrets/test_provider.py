@@ -6,7 +6,7 @@ from urllib.parse import quote_from_bytes
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import SecretVersionBinding
 from harnessix.secrets.guard import SecretLeakGuard
 from harnessix.secrets.provider import (

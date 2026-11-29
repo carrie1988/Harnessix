@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from harnessix.agent.billing import ResponseBillingMetadata
+from harnessix.domain.billing import ResponseBillingMetadata
 
 
 def merge_billing(

@@ -8,7 +8,7 @@ import logging
 from collections.abc import Sequence
 from typing import NoReturn
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.campaign_execution import run_coding_eval_campaign
 from harnessix.evals.campaign_execution_contracts import (
     CodingEvalCampaignRunConfig,

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.contracts import CommandParams, ProtocolModel, validate_protocol_input
 from harnessix.protocol.requests import ProtocolRequestError, ProtocolRequestStore
 

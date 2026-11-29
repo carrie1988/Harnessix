@@ -7,7 +7,7 @@ import json
 import shlex
 from urllib.parse import quote_from_bytes
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 REDACTION_MARKER = b"[REDACTED]"
 MIN_REDACTABLE_SECRET_BYTES = 4

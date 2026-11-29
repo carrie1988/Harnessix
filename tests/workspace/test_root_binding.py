@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.snapshot import capture_workspace_snapshot
 from harnessix.workspace.snapshot_capture import capture_workspace_binding
 

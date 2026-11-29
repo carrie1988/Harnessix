@@ -12,8 +12,8 @@ from types import TracebackType
 from typing import Self
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, PolicyDecisionKind, RiskLevel
 from harnessix.execution.contracts import (
     ExecutionIntent,

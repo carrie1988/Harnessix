@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import PlatformKind, ResourceAccess, WorkspaceResourceRequest
 from harnessix.workspace.parent_closure_codec import (
     encode_parent_closure,

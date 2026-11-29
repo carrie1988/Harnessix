@@ -9,9 +9,9 @@ from urllib.parse import quote
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import protect_json, protect_jsonl, protect_request_json
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import protect_json, protect_jsonl, protect_request_json
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
@@ -87,7 +87,7 @@ async def test_public_protection_resource_and_capability_failure(tmp_path, monke
 
 @pytest.mark.parametrize("mode", ["token", "parent", "timeout", "consumed"])
 async def test_public_protection_observes_new_cancel_and_sync_deadline(monkeypatch, mode):
-    from harnessix.agent import publication as boundary
+    from harnessix.domain import publication as boundary
     from harnessix.secrets import publication
 
     token = CancelToken()

@@ -29,7 +29,6 @@ from harnessix.agent.approvals import (
 from harnessix.agent.argument_normalization import normalize_proposal
 from harnessix.agent.attempt_fact_commits import AttemptFact, AttemptFactCommits
 from harnessix.agent.call_repair import fill_patch_preconditions, repair_proposal
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.cancelled_turn_notice import cancelled_turn_notice_payloads
 from harnessix.agent.compaction_calibration import calibrated_limit
 from harnessix.agent.compaction_reducer import compaction_source
@@ -41,11 +40,8 @@ from harnessix.agent.completion_guard import (
     completion_notice_events,
     step_reply,
 )
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.generation_progress import announce_compaction
-from harnessix.agent.host_stall import retry_after_host_stall
-from harnessix.agent.ids import new_id
 from harnessix.agent.input_publication import protect_input
 from harnessix.agent.lifecycle import prepare_fork_snapshot
 from harnessix.agent.model_history_runtime import (
@@ -118,14 +114,6 @@ from harnessix.agent.ports import (
     TrustedActionGateway,
 )
 from harnessix.agent.provider_stop import service_failure_stop, unknown_usage_stop
-from harnessix.agent.publication import (
-    PublicOutputProtection,
-    PublicTextStep,
-    begin_text_step,
-    close_text_step,
-    protect_json,
-    protect_jsonl,
-)
 from harnessix.agent.question_events import question_answer_events
 from harnessix.agent.reducer import get_turn, pending_calls
 from harnessix.agent.request_notes import append_request_notes, tool_view_turn
@@ -191,12 +179,6 @@ from harnessix.agent.turn_budget_compaction import (
     summary_stamp_bytes,
 )
 from harnessix.agent.turn_budget_hint import MAX_AFFORDABLE_REQUESTS, affordable_request_hint
-from harnessix.agent.usage import (
-    ModelAttempt,
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-)
 from harnessix.artifacts.batch_verify import verify_history_references
 from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.artifacts.ports import (
@@ -243,6 +225,10 @@ from harnessix.context.tool_result_view import (
     history_document,
 )
 from harnessix.context.working_set_view import previous_model_view
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.host_stall import retry_after_host_stall
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,
@@ -252,6 +238,20 @@ from harnessix.domain.models import (
     ToolDescriptor,
     TraceContext,
     utc_now,
+)
+from harnessix.domain.publication import (
+    PublicOutputProtection,
+    PublicTextStep,
+    begin_text_step,
+    close_text_step,
+    protect_json,
+    protect_jsonl,
+)
+from harnessix.domain.usage import (
+    ModelAttempt,
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
 )
 from harnessix.models.contracts import (
     ModelInputTokenEstimator,

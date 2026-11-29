@@ -13,9 +13,9 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ToolResultContent
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.evals.catalog import historical_coding_eval
 from harnessix.evals.contracts import CodingEvalEnvironment
 from harnessix.evals.run_state import read_eval_run_state

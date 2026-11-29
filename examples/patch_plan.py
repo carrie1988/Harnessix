@@ -3,7 +3,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.patches.contracts import ExactEdit, PatchProposal
 from harnessix.patches.planner import prepare_patch, verify_prepared
 from harnessix.tools.contracts import ReadFileInput

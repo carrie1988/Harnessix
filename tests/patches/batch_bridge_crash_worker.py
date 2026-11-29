@@ -7,9 +7,9 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import ToolCallContent
+from harnessix.domain.cancellation import CancelToken
 from harnessix.patches import batch_execution, managed, managed_batches
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchCallPlan

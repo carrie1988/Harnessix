@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord
 from harnessix.execution.contracts import ExecutionApprovalCheckpoint, ExecutionPlan
 from harnessix.execution.planner import build_execution_plan

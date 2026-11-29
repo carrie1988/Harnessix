@@ -10,10 +10,7 @@ from uuid import UUID
 
 from harnessix.agent.approvals import approval_for, approval_matches
 from harnessix.agent.batch_patching import validate_effect
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     AgentEvent,
     EventDraft,
@@ -28,6 +25,9 @@ from harnessix.agent.reducer import apply_event, get_turn, pending_calls
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.persistence import insert_artifact
 from harnessix.artifacts.sqlite import SQLiteArtifactStore, records
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import utc_now
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge
 from harnessix.patches.diff_document_contracts import BatchDiffDocumentOptions

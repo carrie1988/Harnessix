@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.billing import ResponseBillingMetadata
 from harnessix.agent.models import EventDraft
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.billing import ResponseBillingMetadata
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.attempt_helpers import accounted_answer, attempt_start, observed

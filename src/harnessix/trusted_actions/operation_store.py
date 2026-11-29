@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, utc_now
 from harnessix.trusted_actions.contracts import (
     ActionRouteSnapshot,

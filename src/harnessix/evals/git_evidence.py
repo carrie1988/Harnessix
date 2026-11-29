@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.contracts import EvalGitEvidence
 from harnessix.tools.git import GitReadRuntime
 from harnessix.tools.git_contracts import (

@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

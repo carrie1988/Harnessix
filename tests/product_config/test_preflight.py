@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_codec import canonical_product_action_config_bytes
 from harnessix.product_config.action_contracts import (
     build_product_action_config,

@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from harnessix.agent.approvals import approval_for
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import (
     EventDraft,
     ItemFinished,
@@ -25,6 +23,8 @@ from harnessix.agent.models import (
 from harnessix.agent.ports import TrustedActionGateway
 from harnessix.agent.reducer_support import get_turn, pending_calls
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 from harnessix.session.ports import SessionStore
 

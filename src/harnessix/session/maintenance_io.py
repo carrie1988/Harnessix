@@ -7,7 +7,7 @@ from collections.abc import Callable
 from threading import Event
 from time import monotonic
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 
 class MaintenanceIOControl:

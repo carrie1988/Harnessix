@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.errors import AgentFailure
 from harnessix.agent.host_notice_identity import is_host_notice
 from harnessix.agent.models import (
     AgentEvent,
@@ -40,6 +39,7 @@ from harnessix.agent.models import (
     UsageRecorded,
 )
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ApprovalRecord
 from harnessix.protocol.contracts import (
     EventsReplayResult,

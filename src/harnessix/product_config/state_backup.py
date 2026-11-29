@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.product_config.state_backup_contracts import (

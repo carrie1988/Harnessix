@@ -6,8 +6,8 @@ import sqlite3
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.patches import batch_runs, ledger
 from harnessix.patches.batch_run_contracts import BatchExecutionResult, BatchRunRecord, StopReason
 from harnessix.patches.batches import verify_patch_batch

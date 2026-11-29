@@ -28,11 +28,11 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttempt, ModelAttemptFinished, UsageObservation
 from harnessix.context.compaction_runtime_contracts import CompactionTokenWindow
 from harnessix.context.contracts import ContextInspection, ContextLimits
 from harnessix.context.tool_result_view import history_document
 from harnessix.domain.models import utc_now
+from harnessix.domain.usage import ModelAttempt, ModelAttemptFinished, UsageObservation
 from harnessix.models.contracts import (
     ProviderEvent,
     ResponseCompleted,

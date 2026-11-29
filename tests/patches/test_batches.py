@@ -3,8 +3,8 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.patches import batches
 from harnessix.patches.batch_contracts import (
     MAX_BATCH_FILES,

@@ -11,8 +11,8 @@ from uuid import UUID
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.contracts import CodingEvalEnvironment
 from harnessix.evals.suite_execution_contracts import CodingEvalSuiteRunReport
 from harnessix.evals.task_pack import builtin_coding_eval_task_pack

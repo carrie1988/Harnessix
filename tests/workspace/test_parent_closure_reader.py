@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.workspace.contracts import WorkspaceResourceObservation, WorkspaceResourceRequest
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure

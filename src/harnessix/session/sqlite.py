@@ -15,11 +15,11 @@ from uuid import UUID
 import aiosqlite
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.lifecycle import validate_fork_snapshot
 from harnessix.agent.models import AgentEvent, EventDraft, Thread, ThreadForked
 from harnessix.agent.reducer import replay
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.session import sqlite_history
 from harnessix.session.append_signal import AppendSignal

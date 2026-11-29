@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import WorkspaceTransactionPlan, WorkspaceTransactionRecord
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceStoredRecordV4,
@@ -28,6 +27,7 @@ from harnessix.delivery.workspace_v2_contracts import (
     WorkspaceTransactionPlanV2,
     WorkspaceTransactionRecordV2,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.blob_read_control import read_workspace_blob
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure

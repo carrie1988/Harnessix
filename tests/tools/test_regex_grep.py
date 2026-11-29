@@ -10,7 +10,7 @@ from importlib import metadata
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import TurnCancelled
+from harnessix.domain.cancellation import TurnCancelled
 from harnessix.tools import grep_matcher, search, windows_search
 from harnessix.tools.contracts import MAX_LINE_BYTES, READ_TIMEOUT_SECONDS, ReadToolError
 from harnessix.tools.search_contracts import (

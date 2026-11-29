@@ -14,8 +14,8 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import TurnCancelled
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.cancellation import TurnCancelled
 from harnessix.tools import search
 from harnessix.tools.contracts import MAX_LINE_BYTES, ReadToolError
 from harnessix.tools.files import _decode

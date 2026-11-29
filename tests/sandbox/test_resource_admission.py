@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.sandbox.container import ContainerCommandBuilder
 from harnessix.sandbox.process_runtime import ContainerProcessRuntime

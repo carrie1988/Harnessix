@@ -12,7 +12,7 @@ import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
 
 Activation = tuple[str | None, str | None, str | None]

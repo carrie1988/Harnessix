@@ -10,8 +10,6 @@ from uuid import uuid4, uuid5
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     Item,
@@ -24,7 +22,6 @@ from harnessix.agent.models import (
     TurnStatus,
     Usage,
 )
-from harnessix.agent.usage import ModelAttempt
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction import (
     plan_compaction,
@@ -39,7 +36,10 @@ from harnessix.context.compaction_contracts import (
 )
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import history_document, prepare_model_history
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
+from harnessix.domain.usage import ModelAttempt
 from harnessix.models._history import messages_for
 from harnessix.models.contracts import ModelRequest
 

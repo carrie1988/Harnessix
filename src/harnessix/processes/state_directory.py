@@ -6,7 +6,7 @@ import os
 import stat
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 
 def _safe_state_root(value: str | Path) -> Path:

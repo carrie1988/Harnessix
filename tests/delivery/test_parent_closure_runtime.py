@@ -7,8 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import filesystem, planner
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
@@ -18,6 +16,8 @@ from harnessix.delivery.workspace_v2_contracts import (
     WorkspaceTransactionPlanV2,
     WorkspaceTransactionRecordV2,
 )
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure
 

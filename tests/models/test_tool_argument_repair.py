@@ -78,8 +78,8 @@ def test_index_gaps_are_closed_only_when_enabled():
 def test_rejection_results_are_paired_by_reason():
     from uuid import uuid4
 
-    from harnessix.agent.errors import KernelError
     from harnessix.agent.tool_rejections import rejection_result, require_rejection_result
+    from harnessix.domain.errors import KernelError
 
     call_id = uuid4()
     json_result = rejection_result(call_id, "invalid_arguments_json")

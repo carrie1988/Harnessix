@@ -5,9 +5,9 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.ids import new_id
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.product_config.action_owner import product_action_runtime_lock
@@ -34,7 +34,7 @@ class _NoSecrets:
 
 def test_product_action_runtime_lock_rejects_competing_process(tmp_path: Path) -> None:
     script = (
-        "from pathlib import Path; from harnessix.agent.errors import KernelError; "
+        "from pathlib import Path; from harnessix.domain.errors import KernelError; "
         "from harnessix.product_config.action_owner import product_action_runtime_lock; "
         "import sys; "
         "\ntry:\n  with product_action_runtime_lock(Path(sys.argv[1])): pass\n"

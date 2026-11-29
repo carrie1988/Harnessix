@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from tests.trusted_actions import test_plan_error_boundaries as boundaries
 from tests.trusted_actions.test_plan_error_boundaries import (
     _assert_preflight_stores,

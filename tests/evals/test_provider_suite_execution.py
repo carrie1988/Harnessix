@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals import provider_suite_execution
 from harnessix.evals.provider_suite_execution import run_task_pack_provider_suite
 from harnessix.evals.suite_execution_contracts import (

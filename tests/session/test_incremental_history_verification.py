@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Budget, EventDraft, ItemStarted, TextContent, TurnStarted
+from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import SessionPublicationBinding
 from harnessix.session.verified_prefix_cache import VerifiedPrefix, VerifiedPrefixCache

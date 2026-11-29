@@ -5,7 +5,6 @@ from __future__ import annotations
 from uuid import UUID
 
 from harnessix.agent.approvals import approval_for, approval_matches
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     PROCESS_RESOLVED_STATUSES,
     Item,
@@ -19,6 +18,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ALLOWED_ACTION_TRANSITIONS,
     ActionStatus,

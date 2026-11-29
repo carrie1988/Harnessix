@@ -15,12 +15,12 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.planner import (
     DesiredWorkspaceFile,
     PreparedWorkspaceTransaction,
     prepare_workspace_transaction,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceResourceRequest, WorkspaceSnapshot
 from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
 

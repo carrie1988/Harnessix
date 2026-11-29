@@ -14,16 +14,16 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import (
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
+from harnessix.domain.models import ContractModel, utc_now
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
     UsageObservation,
 )
-from harnessix.domain.models import ContractModel, utc_now
 from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
 from harnessix.evals.campaign_execution import run_coding_eval_campaign
 from harnessix.evals.campaign_execution_contracts import (

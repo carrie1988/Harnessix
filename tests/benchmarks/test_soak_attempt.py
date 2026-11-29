@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_attempt import (
     FINAL_FILENAME,
     STARTED_FILENAME,

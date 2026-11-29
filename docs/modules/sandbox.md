@@ -1479,3 +1479,9 @@ Sandbox构造逻辑，但只接收平台Owner能力证明，不创建Process Lea
 [资源准入总体与详细设计](../changes/m09-r1-container-resource-admission.md)定义固定字段、类型及大小限制、
 Profile省略原因、启动前复核、MCP取消结算和真实cgroup验收。不新增Probe字段、Store或Migration；旧Probe
 不能越过实时准入。资源能力失效不阻断按标签清理。Podman v1及不完整控制器响应拒绝使用，不静默回退Host。
+
+## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
+
+- 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
+  现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
+  见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import trusted_action, windows_io
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.trusted_action import resolve_workspace_patch
@@ -18,6 +17,7 @@ from harnessix.delivery.windows_io import (
     _rename_buffer,
     _RenameInfo,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
 
 

@@ -671,7 +671,7 @@ Result和终态均先进入Session，再向后推进。流式Delta可提前显�
 每个模型步骤前的历史Artifact引用验证由Runtime委托`artifacts/batch_verify.py`执行：`SQLiteArtifactStore`
 经批量入口共享只读连接与每归属一次快照，其他Verifier回退逐条路径；5秒预算、错误码与首个失败优先级
 与逐条语义一致（见[Artifact模块设计](artifacts.md)第13.2节）。5秒到了时经
-[`retry_after_host_stall`](../../src/harnessix/agent/host_stall.py)稍等重做，三次都超时才以`context_artifact_timeout`
+[`retry_after_host_stall`](../../src/harnessix/domain/host_stall.py)稍等重做，三次都超时才以`context_artifact_timeout`
 失败（ADR 0177）。
 
 ## 12. 多Tool调度
@@ -946,7 +946,7 @@ Upcast旧Event；`rebuild`从完整Event Log重新投影，可发现快照与历
 
 ### 18.1 错误分类
 
-[`agent/errors.py`](../../src/harnessix/agent/errors.py)将稳定错误映射为`input`、`provider`、`tool`、
+[`agent/errors.py`](../../src/harnessix/domain/errors.py)将稳定错误映射为`input`、`provider`、`tool`、
 `approval`、`budget`、`cancelled`、`interrupted`、`storage`、`conflict`和`internal`。`KernelError`
 只携带可公开code、message和retryable；第三方异常原文、请求头、Token或SDK对象不得写入Session。
 
@@ -1056,7 +1056,7 @@ recover(thread):
 | Item状态 | [`item_reducer.py`](../../src/harnessix/agent/item_reducer.py) | `_start_item`、`_finish_item` | [`test_store.py`](../../tests/agent/test_store.py) | `test_tool_result_pairing_and_order_in_reducer` | Item不可错配/重开 |
 | Provider流 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_sample` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_invalid_provider_stream_never_dispatches_tools`、`test_text_deltas_idempotency_and_trace_context` | 协议校验和Delta |
 | Tool调度 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_execute_calls`、`_execute_tool` | [`test_tool_scheduling.py`](../../tests/agent/test_tool_scheduling.py) | `test_parallel_read_results_commit_in_provider_order`、`test_non_opt_in_reads_remain_serial_barrier` | 有界并行和稳定顺序 |
-| 取消 | [`cancellation.py`](../../src/harnessix/agent/cancellation.py) | `CancelToken`、`TurnCancelled` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_user_cancel_during_provider_and_active_turn_conflict`、`test_cancel_during_tool_stops_follow_up_model` | 取消和子Task回收 |
+| 取消 | [`cancellation.py`](../../src/harnessix/domain/cancellation.py) | `CancelToken`、`TurnCancelled` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_user_cancel_during_provider_and_active_turn_conflict`、`test_cancel_during_tool_stops_follow_up_model` | 取消和子Task回收 |
 | Retry | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `retry_turn` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_terminal_turn_retry_creates_new_turn_and_is_idempotent`、`test_retry_rejects_completed_and_non_latest_turns` | 新Turn与安全限制 |
 | 审批 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `reply_approval` | [`test_approval_crash_recovery.py`](../../tests/agent/test_approval_crash_recovery.py) | `test_approval_crash_boundaries` | 各提交边界恢复 |
 | 交互与历史并发 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`model_history_runtime.py`](../../src/harnessix/agent/model_history_runtime.py) | `steer_turn`、`prepare_and_commit_model_history` | [`test_interactions.py`](../../tests/agent/test_interactions.py) | `test_steering_during_history_verification_restarts_preparation`及Steering、Question、错配与恢复用例 | Steering在历史验证竞态中不会提交过期检查或误失败 |
@@ -1065,7 +1065,7 @@ recover(thread):
 | 历史Process兼容 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover`、`resume_turn`、`_reply_approval` | [`test_legacy_process_compatibility.py`](../../tests/agent/test_legacy_process_compatibility.py) | `test_historical_process_state_is_readable_but_never_mutated_or_replayed` | 旧等待事实可读、启动零改写、命令稳定拒绝 |
 | Patch恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover_patch`、`_recover_patch_batch` | [`test_kernel_patch_crash.py`](../../tests/patches/test_kernel_patch_crash.py) | Patch崩溃边界参数化用例 | 稳定计划对账 |
 | Session CAS/重放 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `SQLiteSessionStore.append`、`rebuild` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | 旧Schema升级和重放用例 | 迁移、CAS、投影一致 |
-| 公开错误 | [`errors.py`](../../src/harnessix/agent/errors.py) | `failure_category`、`KernelError` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_raw_exception_not_persisted`、`test_provider_failure_is_classified_without_retry` | 错误脱敏和分类 |
+| 公开错误 | [`errors.py`](../../src/harnessix/domain/errors.py) | `failure_category`、`KernelError` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_raw_exception_not_persisted`、`test_provider_failure_is_classified_without_retry` | 错误脱敏和分类 |
 
 ### 21.1 推荐源码阅读路线
 
@@ -1350,7 +1350,7 @@ Snapshot、重放、恢复、Fork、重建和Artifact混合事务中的Session�
 
 ## 认证历史内部读取的错误分类
 
-[`failure_category`](../../src/harnessix/agent/errors.py)将新增内部历史选择器错误
+[`failure_category`](../../src/harnessix/domain/errors.py)将新增内部历史选择器错误
 `invalid_history_request`归入原INPUT分类；没有新增协议命令、模型Tool或错误重试策略。
 [Session同事务历史读取](../changes/m09-r4-authenticated-thread-history.md)保留原Owner异常对象、
 驱动存储失败及父Task取消的原结算边界。普通认证历史不是当前执行授权，不能凭返回对象恢复外部效果。
@@ -1358,7 +1358,7 @@ Snapshot、重放、恢复、Fork、重建和Artifact混合事务中的Session�
 
 ## 正式审阅完整原文的公开保护
 
-[`protect_review_jsonl`](../../src/harnessix/agent/publication.py)先调用原Scope的JSONL校验，
+[`protect_review_jsonl`](../../src/harnessix/domain/publication.py)先调用原Scope的JSONL校验，
 再由纯[`review_text_for_protection`](../../src/harnessix/domain/review_text.py)识别已知
 Workspace/Git审阅并重组完整原文，以同一原Scope执行JSON保护。两步共享原10秒同步扫描期限，
 不重置取消/期限、不要求二进制输出能力，也不改变JSONL、正文Hash或授权。

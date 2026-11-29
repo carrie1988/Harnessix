@@ -22,9 +22,9 @@ from anthropic.types import (
 )
 from pydantic import TypeAdapter
 
-from harnessix.agent.billing import ResponseBillingMetadata
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import ModelUsageObserved, UsageObservation
+from harnessix.domain.billing import ResponseBillingMetadata
+from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.models._billing import merge_billing
 from harnessix.models._bounded_http import InvalidWireData
 from harnessix.models._json import json_object_or_none

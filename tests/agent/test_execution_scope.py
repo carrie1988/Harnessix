@@ -7,12 +7,12 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.approvals import request_fingerprint
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import FakeProvider, ScriptedProvider

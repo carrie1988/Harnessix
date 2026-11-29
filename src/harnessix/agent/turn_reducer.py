@@ -6,7 +6,6 @@ from datetime import timedelta
 
 from harnessix.agent.approvals import approval_for
 from harnessix.agent.attempt_accounting import settle_observation
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     PROCESS_RESOLVED_STATUSES,
     TERMINAL_TURNS,
@@ -35,12 +34,6 @@ from harnessix.agent.reducer_support import (
     require,
 )
 from harnessix.agent.tool_rejections import require_closed_rejection_items
-from harnessix.agent.usage import (
-    ModelAttempt,
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-)
 from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
 from harnessix.context.contracts import ContextPrepared
 from harnessix.context.tool_result_contracts import (
@@ -49,6 +42,13 @@ from harnessix.context.tool_result_contracts import (
 )
 from harnessix.context.tool_result_view import history_items
 from harnessix.context.working_set_view import prepare_model_view
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import (
+    ModelAttempt,
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+)
 
 
 def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged) -> Turn:

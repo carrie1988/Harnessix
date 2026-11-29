@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_store import SQLiteProcessLeaseStore
 

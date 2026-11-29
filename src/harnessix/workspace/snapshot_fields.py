@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import ExternalRoot, PlatformKind, WorkspaceResourceObservation
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
 

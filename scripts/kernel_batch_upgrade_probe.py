@@ -7,7 +7,6 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ApprovalRequestContent,
     Budget,
@@ -17,6 +16,7 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

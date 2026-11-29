@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemContent,
     PatchApprovalRequestContent,
@@ -13,6 +12,7 @@ from harnessix.agent.models import (
     TrustedActionApprovalRequestContent,
 )
 from harnessix.artifacts.ports import ArtifactReferenceVerifier
+from harnessix.domain.errors import KernelError
 from harnessix.session.ports import SessionStore
 
 

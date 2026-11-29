@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Budget, ToolCallContent, TurnStatus, Usage
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools

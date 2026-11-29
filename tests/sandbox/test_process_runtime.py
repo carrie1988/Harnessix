@@ -12,7 +12,7 @@ from typing import Any, Literal
 import pytest
 from pydantic import JsonValue
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, PolicyDecisionKind, RiskLevel
 from harnessix.execution.contracts import (
     ExecutionIntent,

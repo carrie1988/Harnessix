@@ -8,8 +8,8 @@ from urllib.parse import quote
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.secrets import publication
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.secrets.publication import SecretPublicationScope

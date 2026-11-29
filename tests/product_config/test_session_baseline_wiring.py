@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.contracts import ProductConfigV2
 from harnessix.product_config.server import run_product_stdio
 from harnessix.tools.git_contracts import GitStatusOutput

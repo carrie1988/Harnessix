@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import planner
 from harnessix.delivery.contracts import WorkspaceTransactionRecord
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
 
 

@@ -8,7 +8,7 @@ import subprocess
 from ctypes import wintypes
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.windows_job import WindowsJobObject
 
 _PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D

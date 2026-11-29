@@ -9,10 +9,10 @@ from threading import Event
 import httpx
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ApprovalRequestContent, ToolResultContent, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models._history import tool_alias
 from harnessix.models.config import OpenAIChatConfig

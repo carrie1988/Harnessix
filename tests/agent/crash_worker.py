@@ -6,9 +6,9 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import ToolCallContent, ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore

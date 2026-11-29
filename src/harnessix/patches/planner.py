@@ -9,7 +9,7 @@ import stat
 from bisect import bisect_left
 from functools import cached_property
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.patches.contracts import (
     MAX_PATCH_BYTES,
     ExactEdit,

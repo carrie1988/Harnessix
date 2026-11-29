@@ -13,8 +13,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.cli_config import read_private_eval_config
 from harnessix.models.contracts import ResponseCompleted
 from harnessix.models.openai_chat import OpenAIChatProvider

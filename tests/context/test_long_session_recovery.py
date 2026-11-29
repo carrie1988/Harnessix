@@ -3,20 +3,20 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import TextContent, TurnStatus, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
-from harnessix.agent.usage import (
+from harnessix.context.compaction_contracts import CompactionPolicy
+from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
+from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
     UsageObservation,
 )
-from harnessix.context.compaction_contracts import CompactionPolicy
-from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
-from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

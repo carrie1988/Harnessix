@@ -329,7 +329,7 @@ async def test_third_content_is_preserved_and_no_inverse_plan_saved(tmp_path, ch
         call = next(
             item.content for item in completed.items if isinstance(item.content, ToolCallContent)
         )
-        from harnessix.agent.errors import KernelError
+        from harnessix.domain.errors import KernelError
 
         with pytest.raises(KernelError) as missing:
             transactions.load(trusted_action_invocation_id(thread_id, completed.turn_id, call))
@@ -414,8 +414,8 @@ async def test_cancel_unapproved_original_patch_has_no_effect_and_closes_route(t
 
 @pytest.mark.parametrize("field", ["workspace", "files", "approved", "mode"])
 def test_rollback_input_rejects_caller_supplied_authority(field):
-    from harnessix.agent.errors import KernelError
     from harnessix.delivery.rollback_action import decode_workspace_rollback_input
+    from harnessix.domain.errors import KernelError
 
     with pytest.raises(KernelError) as invalid:
         decode_workspace_rollback_input({"transaction_id": str(uuid4()), field: "forbidden"})

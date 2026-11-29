@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent import host_stall
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain import host_stall
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.trusted_actions import agent_gateway_output
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome

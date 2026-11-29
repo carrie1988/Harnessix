@@ -7,16 +7,9 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import EventDraft, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import (
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-    UsageObservation,
-)
 from harnessix.context.compaction import validate_compaction
 from harnessix.context.compaction_ledger_contracts import (
     CompactionAttemptFinished,
@@ -24,6 +17,13 @@ from harnessix.context.compaction_ledger_contracts import (
     CompactionPlanned,
     CompactionSummarized,
     CompactionUsageObserved,
+)
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import (
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+    UsageObservation,
 )
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore

@@ -9,13 +9,13 @@ from typing import Literal, cast
 
 from pydantic import JsonValue
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.artifacts.contracts import (
     ARTIFACT_OMISSIONS,
     ARTIFACT_OMITTED_KEY,
     ArtifactRef,
 )
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
 from harnessix.domain.public_output_schema import (
     capture_public_output_schema,

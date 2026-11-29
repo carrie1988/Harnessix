@@ -5,11 +5,11 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import TextContent, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models._history import tool_alias
 from harnessix.models.contracts import (
     ResponseCompleted,

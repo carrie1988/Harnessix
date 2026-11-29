@@ -10,8 +10,6 @@ from dataclasses import dataclass, field
 from typing import cast
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     TERMINAL_TURNS,
     Item,
@@ -38,6 +36,8 @@ from harnessix.context.tool_result_view import (
     history_document,
     history_items,
 )
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 
 
 @dataclass(frozen=True, slots=True)

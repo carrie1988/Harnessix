@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -23,6 +22,7 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import plan_compaction, validate_compaction
 from harnessix.context.compaction_contracts import CompactionPlan, CompactionSummary
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

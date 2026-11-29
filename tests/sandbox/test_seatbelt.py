@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.native_policy import NativeSandboxFacts, build_native_sandbox_policy
 from harnessix.sandbox.seatbelt import seatbelt_argv, seatbelt_policy
 

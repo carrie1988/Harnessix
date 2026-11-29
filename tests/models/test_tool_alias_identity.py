@@ -12,7 +12,6 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     ItemStatus,
     TextContent,
@@ -22,6 +21,7 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models import _anthropic_mapping, _chat_mapping
 from harnessix.models._history import (
     InvalidModelRequest,

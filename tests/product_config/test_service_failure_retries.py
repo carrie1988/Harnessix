@@ -10,8 +10,8 @@ import io
 
 import pytest
 
-from harnessix.agent.errors import AgentFailure
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.product_config.server import SERVICE_FAILURE_RETRIES, run_product_stdio
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from tests.agent.attempt_helpers import accounted_answer, attempt_start

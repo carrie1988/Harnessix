@@ -12,7 +12,6 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.models import (
     ApprovalRequestContent,
     Budget,
@@ -22,8 +21,9 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelUsageObserved, UsageObservation
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.models._provider_io import retry_after_seconds
 from harnessix.models.config import ChatCapabilities, OpenAIChatConfig
 from harnessix.models.contracts import (

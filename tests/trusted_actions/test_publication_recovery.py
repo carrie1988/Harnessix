@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import PROTECTION_LIMIT_FAILURES
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import PROTECTION_LIMIT_FAILURES
 from harnessix.trusted_actions.public_errors import (
     PUBLIC_OUTPUT_REJECTIONS,
     sanitize_gateway_exception,

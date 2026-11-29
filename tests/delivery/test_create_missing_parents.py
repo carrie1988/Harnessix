@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import filesystem
 from harnessix.delivery.contracts import WorkspaceTransactionRecord
 from harnessix.delivery.diff import build_workspace_diff
@@ -26,6 +25,7 @@ from harnessix.delivery.parent_directories import (
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.workspace.contracts import WorkspaceLease
 from harnessix.workspace.leases import WorkspaceLeaseStore

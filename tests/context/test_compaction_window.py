@@ -6,8 +6,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     AgentEvent,
     CompactionWindowActivated,
@@ -17,12 +15,6 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import apply_event
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import (
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-    UsageObservation,
-)
 from harnessix.context.compaction import validate_compaction
 from harnessix.context.compaction_ledger_contracts import (
     CompactionAttemptFinished,
@@ -39,6 +31,14 @@ from harnessix.context.compaction_window import (
 from harnessix.context.tool_result_contracts import (
     ModelHistoryInspectionV2,
     ToolResultViewPolicy,
+)
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import (
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+    UsageObservation,
 )
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore

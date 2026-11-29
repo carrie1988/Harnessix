@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Literal, Protocol, cast
 
 from harnessix.agent.approvals import approval_matches, trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     Thread,
     ToolCallContent,
@@ -13,6 +12,7 @@ from harnessix.agent.models import (
     TrustedActionApprovalRequestContent,
     Turn,
 )
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel
 from harnessix.trusted_actions.agent_gateway_output import build_result
 from harnessix.trusted_actions.contracts import (

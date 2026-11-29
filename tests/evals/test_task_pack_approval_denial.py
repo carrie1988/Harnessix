@@ -8,8 +8,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemStatus,
     Thread,
@@ -19,6 +17,8 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
 from harnessix.evals.task_pack import builtin_coding_eval_task_pack
 from harnessix.evals.task_pack_trial import _approval_decision, _drive_turn

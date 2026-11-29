@@ -6,9 +6,9 @@ import hashlib
 import json
 from typing import Literal
 
-from harnessix.agent.errors import KernelError
 from harnessix.context.compaction import PreparedCompaction, ValidatedCompaction
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain.errors import KernelError
 from harnessix.evals.compaction_contracts import (
     CompactionSemanticCheck,
     CompactionSemanticEvalCase,

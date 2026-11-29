@@ -7,7 +7,7 @@ from subprocess import check_output
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.run_restart_soak_release import main as release_main
 from scripts.soak_attempt import read_attempt
 from scripts.soak_evidence import read_published_run

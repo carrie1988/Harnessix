@@ -9,8 +9,8 @@ from typing import Protocol, cast
 
 from pydantic import JsonValue
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.domain.review_text import review_text_for_protection
 
 PUBLIC_PROTECTION_POLICY = "harnessix.public-output-protection/v1"

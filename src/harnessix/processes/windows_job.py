@@ -7,7 +7,7 @@ import os
 from ctypes import wintypes
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9

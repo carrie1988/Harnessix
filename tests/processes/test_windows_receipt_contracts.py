@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes import windows_receipt as port
 from harnessix.processes.owner_receipt import (
     ProcessOwnerReceipt,

@@ -3,8 +3,8 @@ import sqlite3
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.patches import managed
 from harnessix.patches.agent_bridge import ManagedPatchBridge

@@ -8,7 +8,6 @@ from dataclasses import replace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ApprovalRequestContent,
     Budget,
@@ -26,9 +25,10 @@ from harnessix.agent.tool_call_groups import (
     validate_exclusive_tool_groups,
 )
 from harnessix.agent.tool_rejections import require_closed_rejections
-from harnessix.agent.usage import ModelAttemptFinished
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore

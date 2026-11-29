@@ -11,9 +11,9 @@ import pytest
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.models import ToolResultContent, TurnStatus, Usage
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished, ModelUsageObserved, UsageObservation
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
+from harnessix.domain.usage import ModelAttemptFinished, ModelUsageObserved, UsageObservation
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseStarted,

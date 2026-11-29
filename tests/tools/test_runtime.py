@@ -6,8 +6,8 @@ from threading import Event
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.tools import files
 from harnessix.tools.contracts import ListFilesOutput

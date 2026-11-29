@@ -14,7 +14,7 @@ from uuid import uuid4
 import pytest
 
 import harnessix.evals.delivery as delivery_module
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord
 from harnessix.evals.catalog import historical_coding_eval
 from harnessix.evals.checks import run_historical_checks

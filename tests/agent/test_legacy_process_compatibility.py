@@ -7,8 +7,6 @@ from uuid import UUID, uuid5
 import pytest
 
 from harnessix.agent.approvals import request_fingerprint
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -27,6 +25,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import get_turn
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ActionStatus,
     ApprovalDecision,

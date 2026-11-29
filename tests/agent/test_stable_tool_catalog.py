@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ToolCallContent, ToolCallRejectionContent, TurnStatus
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models._chat_mapping import build_request
 from harnessix.models.config import OpenAIChatConfig

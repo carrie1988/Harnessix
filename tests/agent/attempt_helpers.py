@@ -1,4 +1,3 @@
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -12,7 +11,8 @@ from harnessix.agent.models import (
     TurnStatus,
     Usage,
 )
-from harnessix.agent.usage import (
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,

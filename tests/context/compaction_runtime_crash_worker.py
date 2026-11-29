@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ModelRequest
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore

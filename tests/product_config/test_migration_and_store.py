@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.codec import decode_product_config_bytes, load_product_config
 from harnessix.product_config.contracts import (
     ConfigMigrationReceipt,

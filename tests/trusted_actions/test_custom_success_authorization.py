@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.approvals import tool_fingerprint, trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

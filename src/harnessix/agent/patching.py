@@ -10,7 +10,6 @@ from harnessix.agent.approvals import (
     remaining_seconds,
     request_fingerprint,
 )
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import (
     ItemStatus,
@@ -22,6 +21,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
+from harnessix.domain.errors import KernelError
 
 if TYPE_CHECKING:
     from harnessix.patches.agent_bridge import PatchCallResult

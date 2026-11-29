@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
@@ -22,6 +21,7 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.agent.reducer import replay
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.trusted_actions.contracts import UNSTARTED_PLAN_CODE
 from tests.agent.test_publication import CANARY, protected

@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import TextContent, ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ModelRequest, ProviderEvent
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.wrap_up import (

@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.processes.contracts import ProcessRequest
 from harnessix.processes.runtime import HostProcessRuntime
 from tests.processes.helpers import _ready

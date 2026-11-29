@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TrustedActionApprovalRequestContent
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.supervisor_capabilities import probe_posix_process_capability

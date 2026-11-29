@@ -21,7 +21,7 @@ from typing import Final, NamedTuple
 from uuid import UUID, uuid5
 
 from harnessix.agent.models import ItemDelta
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models.contracts import ModelRequest, ProviderEvent, ToolArgumentsProgress
 
 GENERATION_PROGRESS_VERSION: Final = "harnessix.generation-progress/v1"

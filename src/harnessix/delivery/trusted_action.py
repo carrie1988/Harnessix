@@ -11,7 +11,6 @@ from uuid import UUID
 from pydantic import BaseModel, JsonValue
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.action_transaction_planning import (
     ACTION_PLANNING_READ_TIMEOUT_SECONDS,
     prepare_action_workspace_transaction,
@@ -53,6 +52,7 @@ from harnessix.delivery.workspace_patch_errors import (
     workspace_patch_preparation_error,
     workspace_patch_preparation_timeout_error,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
 from harnessix.patches.contracts import ExactEdit

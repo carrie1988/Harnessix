@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
-from harnessix.agent.usage import ModelAttemptStarted, UsageObservation
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttemptStarted, UsageObservation
 from harnessix.models.contracts import ResponseCompleted
 from harnessix.models.pricing import amount_units
 from scripts.provider_verification_guard import (

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.planner import build_execution_plan_v2

@@ -10,8 +10,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft, ThreadCreated
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config import server as product
 from harnessix.product_config.runtime import build_provider_bundle

@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.paths import normalize_workspace_path
 from harnessix.workspace.windows import (
     _FILE_ATTRIBUTE_DIRECTORY,

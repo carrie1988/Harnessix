@@ -1,4 +1,7 @@
-"""持久Agent状态机：解析Provider计费上下文并形成领域观测。"""
+"""计费相关的响应元数据：Provider在响应里报告的服务档位、推理地域和缓存写入分项。
+
+只记录观测到的原生事实，不推断平台或价格；价格绑定与费用估算在`models/pricing.py`和`models/costs.py`。
+"""
 
 from __future__ import annotations
 
@@ -9,7 +12,7 @@ from pydantic import Field
 from harnessix.domain.models import ContractModel
 
 if TYPE_CHECKING:
-    from harnessix.agent.usage import UsageObservation
+    from harnessix.domain.usage import UsageObservation
 
 BillingLabel = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:/-]+$")]
 _LABELS = ("service_tier", "inference_geo")
@@ -26,9 +29,15 @@ class ResponseBillingMetadata(ContractModel):
 
     @property
     def observed(self) -> bool:
+        """响应是否报告了任何计费属性。"""
         return any(getattr(self, field) is not None for field in (*_LABELS, *_COUNTS))
 
     def validate_successor(self, previous: ResponseBillingMetadata) -> None:
+        """核对同一次尝试的后续观测没有改写或丢失已知事实。
+
+        Raises:
+            ValueError: 已知的档位或地域发生变化，或缓存写入累计值回退、丢失。
+        """
         for field in _LABELS:
             before, after = getattr(previous, field), getattr(self, field)
             if before is not None and before != after:
@@ -39,6 +48,11 @@ class ResponseBillingMetadata(ContractModel):
                 raise ValueError("缓存 TTL 累计分项不可回退或丢失")
 
     def validate_usage(self, usage: UsageObservation) -> None:
+        """核对缓存写入的TTL分项不超过用量里已知的缓存写入总量。
+
+        Raises:
+            ValueError: 分项之和超过总量。
+        """
         subtotal = (self.cache_creation_5m_tokens or 0) + (self.cache_creation_1h_tokens or 0)
         if (
             usage.cache_creation_input_tokens is not None

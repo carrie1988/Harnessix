@@ -6,13 +6,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Item,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
 )
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.product_config.action_runtime_types import ProductProcessSupervisor

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Self
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.models._json import strict_json
 from harnessix.models.pricing import amount_units, format_amount

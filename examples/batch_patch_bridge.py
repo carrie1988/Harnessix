@@ -6,9 +6,9 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from harnessix.agent.approvals import execution_fingerprint, tool_fingerprint
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import ToolCallContent
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord
 from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge
 from harnessix.patches.batch_contracts import PatchBatchProposal

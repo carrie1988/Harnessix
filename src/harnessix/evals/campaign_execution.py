@@ -11,10 +11,10 @@ from contextlib import AbstractAsyncContextManager, contextmanager
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Turn
 from harnessix.agent.reducer import get_turn
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.evals.campaign import CompletedCodingEvalTrial, build_coding_eval_campaign_report
 from harnessix.evals.campaign_execution_contracts import (

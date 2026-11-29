@@ -27,15 +27,15 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
 from uuid import uuid4
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import (
+from harnessix.app_server.server import AgentProtocolServer
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
     UsageObservation,
 )
-from harnessix.app_server.server import AgentProtocolServer
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

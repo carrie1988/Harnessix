@@ -8,11 +8,11 @@ import json
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import protect_binary_jsonl, protect_jsonl
 from harnessix.artifacts.binary_projection import decode_process_artifact
 from harnessix.artifacts.publication import ArtifactPublicationGuard
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import protect_binary_jsonl, protect_jsonl
 from harnessix.processes.contracts import ProcessResult, ProcessStream
 from harnessix.processes.output_artifact import process_output_document
 from harnessix.processes.trusted_output import build_trusted_process_output
@@ -130,7 +130,7 @@ async def test_decoder_return_budget_is_exact_and_bounded(value):
 
 @pytest.mark.parametrize("mode", ["work", "cancel", "timeout", "diagnostic", "closed"])
 async def test_original_and_decoded_bytes_share_work_cancel_and_time(monkeypatch, mode):
-    from harnessix.agent import publication as boundary
+    from harnessix.domain import publication as boundary
     from harnessix.secrets import publication
 
     token = CancelToken()

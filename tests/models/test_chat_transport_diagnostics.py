@@ -11,10 +11,10 @@ import httpx
 import pytest
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models import _provider_io
 from harnessix.models._bounded_http import InvalidWireData
 from harnessix.models._chat_errors import ChatProtocolError, ChatProtocolReason, diagnostic_failure

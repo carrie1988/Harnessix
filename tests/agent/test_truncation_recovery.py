@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     TextContent,
@@ -24,6 +23,7 @@ from harnessix.agent.truncation_recovery import (
     tool_call_written_as_text,
     truncated_call_notice_item_id,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseStarted,

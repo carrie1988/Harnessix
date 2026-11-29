@@ -7,8 +7,8 @@ import sys
 
 import pytest
 
-from harnessix.agent import publication as boundary
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
+from harnessix.domain import publication as boundary
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from tests.agent.test_publication_scheduling import Guard, scan
 
 

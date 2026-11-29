@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.task_pack_contracts import CodingEvalTaskPack
 from harnessix.product_config.action_contracts import (
     ProductProcessProfile,

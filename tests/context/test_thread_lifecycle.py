@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -18,6 +16,8 @@ from harnessix.agent.models import (
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.tools.runtime import CodingToolRuntime

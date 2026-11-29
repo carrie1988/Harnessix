@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 
 # 第一次超时后等1秒、第二次后等2秒；整机卡顿通常几秒内恢复，持续变慢仍在约20秒内报错。
 STALL_RETRY_DELAYS_SECONDS: tuple[float, ...] = (1.0, 2.0)

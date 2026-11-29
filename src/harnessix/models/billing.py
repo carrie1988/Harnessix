@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from harnessix.agent.usage import ModelAttempt
+from harnessix.domain.usage import ModelAttempt
 from harnessix.models.pricing import BillingContext
 
 

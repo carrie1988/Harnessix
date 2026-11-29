@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.patches import ledger
 from harnessix.patches.managed_batches import ManagedPatchBatches
 from harnessix.tools.workspace import ReadOperation

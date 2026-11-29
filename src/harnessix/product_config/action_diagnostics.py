@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.rollback_action import WORKSPACE_ROLLBACK_TOOL, workspace_rollback_binding
 from harnessix.delivery.trusted_action import (
     WORKSPACE_PATCH_TOOL,
@@ -13,6 +12,7 @@ from harnessix.delivery.trusted_action import (
     workspace_patch_executor_evidence,
     workspace_patch_supported,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.processes.supervisor_capabilities import (
     probe_posix_process_capability,
     probe_windows_process_capability,

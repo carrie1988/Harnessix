@@ -21,8 +21,8 @@ from harnessix.agent.compaction_summary_request import (
 from harnessix.agent.models import Budget, TextContent, Usage
 from harnessix.agent.reducer import get_turn, replay
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

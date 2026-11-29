@@ -12,12 +12,10 @@ import httpx2
 import pytest
 
 from harnessix.agent import model_history_runtime
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.compaction_input_budget import (
     prepare_compaction_input_budget,
     reserved_summary_item,
 )
-from harnessix.agent.errors import KernelError
 from harnessix.agent.model_history_runtime import _budget_plan, _prepaid_pressure_plan
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import Usage
@@ -38,6 +36,8 @@ from harnessix.context.compaction_projection import (
 )
 from harnessix.context.compaction_window import prepare_active_model_history
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models._history import budget_instruction, encode_json, messages_for, tool_alias

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.supervision_contracts import ProcessSpec
 from harnessix.sandbox.bubblewrap import (
     PROCESS_ARGV_LIMIT,

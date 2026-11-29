@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Thread,
     ToolCallContent,
@@ -12,6 +10,8 @@ from harnessix.agent.models import (
     Turn,
 )
 from harnessix.agent.ports import TrustedActionGateway
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 
 

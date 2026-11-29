@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
-from harnessix.agent.usage import ModelAttemptFinished, UsageObservation
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttemptFinished, UsageObservation
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.contracts import ResponseCompleted
 from harnessix.models.openai_chat import OpenAIChatProvider

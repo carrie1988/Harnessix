@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import planner
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.domain.errors import KernelError
 
 
 @pytest.mark.skipif(not hasattr(Path, "chmod"), reason="需要本地文件系统")

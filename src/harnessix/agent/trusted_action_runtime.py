@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ApprovalContent,
     Thread,
@@ -30,6 +28,8 @@ from harnessix.agent.trusted_action_session import (
     resume_action_execution,
     sync_action_decision,
 )
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 from harnessix.session.ports import SessionStore
 

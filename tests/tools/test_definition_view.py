@@ -13,9 +13,9 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.approvals import execution_fingerprint
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import definition_view, files
 from harnessix.tools.contracts import (
     MAX_LINE_BYTES,

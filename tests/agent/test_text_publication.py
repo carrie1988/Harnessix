@@ -8,9 +8,9 @@ from urllib.parse import quote
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import begin_text_step, close_text_step, protect_text
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import begin_text_step, close_text_step, protect_text
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
@@ -160,7 +160,7 @@ async def test_optional_stream_capability_is_fail_closed_and_diagnostics_fixed(c
 
 @pytest.mark.parametrize("case", ["token", "parent", "timeout", "consumed"])
 async def test_stream_scans_observe_cancel_and_operation_time_budget(monkeypatch, case):
-    from harnessix.agent import publication as boundary
+    from harnessix.domain import publication as boundary
     from harnessix.secrets import publication
 
     token = CancelToken()
@@ -206,7 +206,7 @@ async def test_stream_scans_observe_cancel_and_operation_time_budget(monkeypatch
 
 
 async def test_network_wait_is_not_part_of_synchronous_guard_deadline(monkeypatch):
-    from harnessix.agent import publication as boundary
+    from harnessix.domain import publication as boundary
 
     clock = [boundary.monotonic()]
     monkeypatch.setattr(boundary, "monotonic", lambda: clock[0])
@@ -274,7 +274,7 @@ async def test_no_protection_preserves_original_compatibility():
 
 
 async def test_binary_capability_descriptor_uses_same_diagnostic_boundary():
-    from harnessix.agent.publication import protect_binary_jsonl
+    from harnessix.domain.publication import protect_binary_jsonl
 
     class Host:
         @property

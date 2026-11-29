@@ -1,4 +1,9 @@
-"""持久Agent状态机：定义模型尝试、观测用量与结算事件合同。"""
+"""模型用量词汇：一次模型尝试的生命周期事件、累计用量观测和投影后的尝试记录。
+
+用量是“观测”而不是账单：数字来自Provider响应，可能未知、部分或完整，三种状态不能互相冒充
+（未知不得填零）。同一次尝试的后续观测只能补充或增大，不能回退——这些规则由本模块的校验器保证，
+计价与估算在`models/`里另做，不在这里。
+"""
 
 from __future__ import annotations
 
@@ -7,8 +12,8 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from harnessix.agent.billing import ResponseBillingMetadata
-from harnessix.agent.errors import AgentFailure
+from harnessix.domain.billing import ResponseBillingMetadata
+from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ContractModel
 
 TokenCount = Annotated[int, Field(ge=0, strict=True)]
@@ -80,6 +85,8 @@ class UsageObservation(ContractModel):
                 raise ValueError("累计用量回退或修改了已知终值")
 
 
+# 以下三个事件按顺序记录一次模型尝试：开始 → 零到多次用量观测 → 结束。
+# 开始事件在发出HTTP请求之前写入，因此崩溃后仍能看到“可能已计费”的尝试。
 class ModelAttemptStarted(ContractModel):
     type: Literal["model_attempt_started"] = "model_attempt_started"
     attempt_id: UUID
@@ -117,6 +124,8 @@ class ModelAttemptFinished(ContractModel):
         return self
 
 
+# 由上面三个事件归约出的尝试记录，保存在Turn里。成功的尝试必须有完整用量、实际模型和响应ID；
+# 其他终态允许用量未知或部分，预算判断据此区分“确定没花钱”和“可能花了钱”。
 class ModelAttempt(ContractModel):
     attempt_id: UUID
     step: int = Field(ge=1)

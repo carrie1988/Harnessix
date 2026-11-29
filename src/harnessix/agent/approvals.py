@@ -9,7 +9,6 @@ from uuid import UUID, uuid5
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ApprovalContent,
     ApprovalRequestContent,
@@ -24,6 +23,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

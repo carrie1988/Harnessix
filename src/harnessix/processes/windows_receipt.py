@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.windows import WindowsWorkspaceRoot
 from harnessix.workspace.windows_file_io import WindowsFileOperations
 

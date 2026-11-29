@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config import server as product
 from harnessix.product_config.state_backup import backup_product_state, verify_product_backup
 from harnessix.product_config.state_backup_files import PrivateStateTree, write_new

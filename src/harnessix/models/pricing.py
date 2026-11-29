@@ -8,8 +8,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
-from harnessix.agent.usage import ModelIdentifier, TokenCount
 from harnessix.domain.models import ContractModel
+from harnessix.domain.usage import ModelIdentifier, TokenCount
 from harnessix.models.config import ModelHTTPConfig
 
 Identifier = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:/-]+$")]

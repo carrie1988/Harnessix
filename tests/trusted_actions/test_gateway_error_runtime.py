@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.requests import SQLiteProtocolRequestStore

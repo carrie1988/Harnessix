@@ -9,9 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.completion_guard import NO_CHANGE_NOTICE
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     EventDraft,
@@ -42,6 +40,8 @@ from harnessix.agent.session_baseline import (
     recorded_baseline,
     session_baseline_item_id,
 )
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_ui.projection import ProductViewState, ProjectedItem

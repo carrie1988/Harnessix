@@ -12,9 +12,9 @@ from anthropic import APIConnectionError, APIError, APIStatusError, AsyncAnthrop
 from anthropic.types import RawMessageStreamEvent
 from anthropic.types.message_create_params import MessageCreateParamsStreaming
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.ids import new_id
-from harnessix.agent.usage import ModelAttemptStarted
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import ModelAttemptStarted
 from harnessix.models._anthropic_http import AnthropicTransport
 from harnessix.models._anthropic_mapping import build_request
 from harnessix.models._anthropic_stream import AnthropicStream

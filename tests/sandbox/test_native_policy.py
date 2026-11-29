@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.native_contracts import NativeSandboxPolicy
 from harnessix.sandbox.native_policy import (
     NativeSandboxFacts,

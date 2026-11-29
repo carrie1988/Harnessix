@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.contracts import CodingEvalEnvironment
 from harnessix.evals.task_pack import LoadedCodingEvalTaskPack, builtin_coding_eval_task_pack
 from harnessix.evals.task_pack_suite import (

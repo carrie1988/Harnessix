@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.trusted_actions import operation_router, outcome_validation, output_budget
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome

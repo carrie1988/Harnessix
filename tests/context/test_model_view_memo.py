@@ -9,7 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     Item,
@@ -31,6 +30,7 @@ from harnessix.context.tool_result_view import (
     prepare_model_history,
     view_history_sha256,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
 
 POLICY = ToolResultViewPolicy(max_inline_utf8_bytes=2048)

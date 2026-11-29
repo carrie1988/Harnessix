@@ -8,8 +8,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.context.contracts import ContextBuildInput
+from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.agent_context import (
     _COMPLETION_AND_DELIVERY,
     _EXTERNAL_BOUNDARY_INSTRUCTIONS,

@@ -30,8 +30,8 @@ from evalkit.files import read_artifact, read_model, write_model
 from evalkit.steps import Step, StepTrace, step_text
 
 from harnessix.agent.models import ItemFinished, ToolCallContent, ToolResultContent, Turn
-from harnessix.agent.usage import ModelAttempt
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
+from harnessix.domain.usage import ModelAttempt
 from harnessix.product_config.state_backup_files import PrivateStateTree
 from harnessix.product_config.state_backup_validation import verification_publication_binding
 from harnessix.protocol.contracts import (

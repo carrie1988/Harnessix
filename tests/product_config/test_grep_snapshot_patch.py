@@ -7,8 +7,8 @@ import hashlib
 import pytest
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TrustedActionApprovalRequestContent, TurnStatus
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.delivery.test_trusted_action_patch import _approval, _proposal

@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.model_input_budget import estimate_request_input_tokens
 from harnessix.agent.models import Item, Thread, Turn, Usage
 from harnessix.agent.ports import ModelToolSelection
@@ -20,6 +19,7 @@ from harnessix.context.compaction_projection import (
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.context.contracts import PreparedContext
 from harnessix.context.tool_result_view import PreparedModelHistory, history_document
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     CompactionSummaryProjection,
     ModelInputTokenEstimator,

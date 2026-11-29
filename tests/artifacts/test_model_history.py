@@ -9,9 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent import host_stall
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ModelHistoryPrepared, ToolResultContent, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
@@ -22,6 +20,8 @@ from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context import ContextEngine, ContextLimits
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain import host_stall
+from harnessix.domain.errors import KernelError
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

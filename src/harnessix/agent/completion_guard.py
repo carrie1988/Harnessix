@@ -28,7 +28,6 @@ from collections.abc import Iterable, Sequence
 from typing import Literal
 from uuid import UUID, uuid5
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     EventDraft,
     Item,
@@ -49,6 +48,7 @@ from harnessix.agent.reply_shape import (
     reply_text,
 )
 from harnessix.agent.trusted_action_contracts import TrustedActionApprovalRequestContent
+from harnessix.domain.errors import KernelError
 
 COMPLETION_GUARD_VERSION = "harnessix.completion-guard/v1"
 CompletionGuardMode = Literal["off", "interactive", "full"]

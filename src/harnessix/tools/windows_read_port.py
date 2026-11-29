@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, Protocol, cast
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import MAX_SCAN_BYTES, ReadErrorCode, ReadToolError
 from harnessix.tools.workspace import ReadOperation, WorkspaceReadPolicy, digest
 from harnessix.workspace.paths import has_windows_short_name

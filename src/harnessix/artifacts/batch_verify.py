@@ -15,8 +15,6 @@ from weakref import WeakKeyDictionary
 
 import aiosqlite
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import (
@@ -28,6 +26,8 @@ from harnessix.artifacts.contracts import (
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
 from harnessix.artifacts.ports import ArtifactAccessScope, ArtifactReferenceVerifier
 from harnessix.artifacts.sqlite import _HISTORY_ARTIFACT_PURPOSES, SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 
 _ROW_CHUNK = 100
 # 每个存储对象最多记住这么多份已完整核对的引用；超出时全部忘掉，之后按首次核对重做。

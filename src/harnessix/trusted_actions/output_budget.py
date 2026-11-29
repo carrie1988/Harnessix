@@ -10,8 +10,8 @@ from typing import Literal, cast
 
 from pydantic import Field, JsonValue
 
-from harnessix.agent.cancellation import CancelToken, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import ExecutionContract
 
 

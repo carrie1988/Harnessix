@@ -15,7 +15,7 @@ from typing import Any, cast
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.windows_read_port import WindowsReadPort, directory_scope
 from harnessix.tools.workspace import ReadOperation

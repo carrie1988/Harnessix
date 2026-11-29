@@ -10,7 +10,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.patches.planner import _read_image
 from harnessix.tools.workspace import ReadOperation, Workspace, digest, identity, revision_state
 

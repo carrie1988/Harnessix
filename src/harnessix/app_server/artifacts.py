@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Protocol
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.artifacts.contracts import ArtifactPage
 from harnessix.artifacts.ports import ArtifactAccessScope
+from harnessix.domain.cancellation import CancelToken
 from harnessix.protocol.contracts import ArtifactPageResult, PublicArtifactRef
 from harnessix.session.ports import SessionStore
 

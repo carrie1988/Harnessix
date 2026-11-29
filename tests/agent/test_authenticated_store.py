@@ -10,8 +10,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft, ThreadCreated
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
@@ -300,7 +300,7 @@ async def test_scope_loss_during_new_body_guard_rolls_back_batch(tmp_path, monke
 async def test_parent_cancel_at_body_guard_has_no_committed_proof(tmp_path, monkeypatch):
     import asyncio
 
-    from harnessix.agent import publication
+    from harnessix.domain import publication
 
     with binding(uuid4(), uuid4()) as proof:
         store = SQLiteSessionStore(tmp_path / "state.db", publication=proof)

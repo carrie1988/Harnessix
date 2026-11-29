@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, utc_now
 from harnessix.trusted_actions.contracts import (
     ALLOWED_ROUTE_TRANSITIONS,

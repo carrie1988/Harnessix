@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.models.pricing import amount_units
 from scripts.provider_verification_budget import VerificationBudgetLedger
 from tests.evals.test_provider_verification_budget import PERIOD, ledger_file, period

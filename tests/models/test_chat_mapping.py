@@ -4,7 +4,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import AgentFailure, FailureCategory
 from harnessix.agent.models import (
     Item,
     ItemContent,
@@ -15,6 +14,7 @@ from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
 )
+from harnessix.domain.errors import AgentFailure, FailureCategory
 from harnessix.domain.models import EffectClass
 from harnessix.models._chat_mapping import build_request
 from harnessix.models._history import InvalidModelRequest, messages_for, tool_alias

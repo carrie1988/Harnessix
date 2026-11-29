@@ -7,10 +7,10 @@ import sys
 
 import pytest
 
-from harnessix.agent import publication as boundary
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.input_publication import protect_input
+from harnessix.domain import publication as boundary
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 
 
 class Guard:

@@ -6,7 +6,7 @@ import hashlib
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.patches import planner
 from harnessix.patches.batch_contracts import PatchBatchProposal
 from harnessix.patches.batches import prepare_patch_batch

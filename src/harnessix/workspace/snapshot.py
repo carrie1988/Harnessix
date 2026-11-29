@@ -13,7 +13,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Literal, Protocol, Self
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS, ReadToolError
 from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 from harnessix.workspace.contracts import (

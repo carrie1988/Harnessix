@@ -10,8 +10,8 @@ from threading import Event
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import files
 from harnessix.tools.contracts import (
     MAX_SCAN_BYTES,

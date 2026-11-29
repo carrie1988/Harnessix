@@ -10,9 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import workspace as read_module
 from harnessix.workspace import snapshot as native_module
 from harnessix.workspace import snapshot_v2 as module

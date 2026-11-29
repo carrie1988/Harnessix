@@ -11,8 +11,6 @@ from time import monotonic
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import AgentFailure, FailureCategory, KernelError
 from harnessix.agent.models import Turn, Usage
 from harnessix.context.contracts import (
     ContextInspectionRecord,
@@ -20,6 +18,8 @@ from harnessix.context.contracts import (
     ContextInspectionV3,
 )
 from harnessix.context.tool_result_contracts import ModelHistoryInspectionRecord
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
 from harnessix.domain.models import TraceContext
 from harnessix.observability.core import Observability, ObservabilitySpan
 

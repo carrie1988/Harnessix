@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.provider_suite_evidence import (
     build_provider_suite_evidence_manifest,
     distinct_evidence_roots,

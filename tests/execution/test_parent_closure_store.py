@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord, PolicyDecisionKind
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,

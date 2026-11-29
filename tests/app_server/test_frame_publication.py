@@ -11,11 +11,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer, ConnectionState
 from harnessix.app_server.service import AgentApplicationService, AgentServiceError
 from harnessix.app_server.stdio import run_stdio
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.contracts import ProtocolLimits
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
@@ -354,7 +354,7 @@ async def test_frame_failure_after_completed_command_preserves_receipt_and_does_
 async def test_frame_guard_failure_and_cancel_leave_handshake_uncommitted(
     tmp_path, monkeypatch, stage, mode
 ):
-    from harnessix.agent import publication as boundary
+    from harnessix.domain import publication as boundary
     from harnessix.secrets import publication
 
     with protected() as scope:

@@ -6,10 +6,10 @@ import json
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.context.contracts import ContextBuildInput
 from harnessix.context.sources import WorkspaceContextSource
 from harnessix.context.turn_stable_source import _MAX_THREADS, TurnStableContextSource
+from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.agent_context import build_product_agent_context
 
 

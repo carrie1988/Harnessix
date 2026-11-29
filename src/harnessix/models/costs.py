@@ -8,9 +8,9 @@ from uuid import UUID
 from pydantic import AwareDatetime, Field, TypeAdapter, model_validator
 
 from harnessix.agent.models import TERMINAL_TURNS, Turn, TurnStatus, TurnStatusV18
-from harnessix.agent.usage import ModelAttempt, ModelIdentifier, TokenCount, UsageObservation
 from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
 from harnessix.domain.models import ContractModel
+from harnessix.domain.usage import ModelAttempt, ModelIdentifier, TokenCount, UsageObservation
 from harnessix.models.billing import resolve_billing_context
 from harnessix.models.pricing import (
     Amount,

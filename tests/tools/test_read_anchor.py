@@ -8,7 +8,7 @@ from typing import Any, cast
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
+from harnessix.domain.cancellation import TurnCancelled
 from harnessix.tools import files
 from harnessix.tools.contracts import (
     MAX_LINE_BYTES,

@@ -16,8 +16,8 @@ from harnessix.artifacts.contracts import (
 from harnessix.session.ports import SessionStore
 
 if TYPE_CHECKING:
-    from harnessix.agent.cancellation import CancelToken
     from harnessix.agent.ports import PatchBatchRuntime
+    from harnessix.domain.cancellation import CancelToken
 
 
 @runtime_checkable

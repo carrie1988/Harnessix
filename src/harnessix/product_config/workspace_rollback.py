@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent, Turn
 from harnessix.agent.trusted_action_contracts import TrustedActionReview
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -13,6 +11,8 @@ from harnessix.delivery.rollback_action import (
     decode_workspace_rollback_input,
 )
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import CancelToken, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.workspace_patch_review import publish_workspace_review
 from harnessix.product_config.workspace_patch_source import load_owned_workspace_patch
 from harnessix.trusted_actions.contracts import ActionRouteSnapshot

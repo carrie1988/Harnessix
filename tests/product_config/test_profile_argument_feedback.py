@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.product_config.action_contracts import build_product_process_profile
 from harnessix.product_config.process_action import (

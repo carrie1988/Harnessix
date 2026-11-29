@@ -7,18 +7,18 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, model_validator
 
-from harnessix.agent.errors import AgentFailure
-from harnessix.agent.usage import (
+from harnessix.context.compaction_contracts import CompactionPlan, CompactionSummary
+from harnessix.context.contracts import Digest
+from harnessix.context.tool_result_contracts import ToolResultViewDecision
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.models import ContractModel
+from harnessix.domain.usage import (
     ModelAttempt,
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
     TokenCount,
 )
-from harnessix.context.compaction_contracts import CompactionPlan, CompactionSummary
-from harnessix.context.contracts import Digest
-from harnessix.context.tool_result_contracts import ToolResultViewDecision
-from harnessix.domain.models import ContractModel
 
 COMPACTION_OPEN = frozenset({"planned", "sampling"})
 

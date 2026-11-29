@@ -8,7 +8,6 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ApprovalRequestContent,
     EventDraft,
@@ -19,6 +18,7 @@ from harnessix.agent.models import (
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore

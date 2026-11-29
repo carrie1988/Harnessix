@@ -12,10 +12,10 @@ from typing import Literal, Self
 from pydantic import ValidationError
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import ToolCallContent, ToolResultContent
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

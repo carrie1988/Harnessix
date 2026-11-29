@@ -16,7 +16,7 @@ from pathlib import Path
 from evalkit.errors import EvalkitError
 from evalkit.files import write_model
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.report import read_eval_suite_report
 from integrations.harnessix_eval.steps import export_protocol_steps
 from integrations.harnessix_eval.suite import suite_run_report

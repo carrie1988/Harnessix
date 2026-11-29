@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from harnessix.agent.errors import KernelError
 from harnessix.artifacts.contracts import ArtifactPage, ReadArtifactInput
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.tools import git
 from harnessix.tools.contracts import (

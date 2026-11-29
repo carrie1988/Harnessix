@@ -10,8 +10,6 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     Thread,
@@ -22,6 +20,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.trusted_action_contracts import TrustedActionReview
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

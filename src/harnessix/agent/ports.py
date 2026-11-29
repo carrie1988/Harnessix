@@ -5,8 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import (
     Thread,
@@ -16,6 +14,8 @@ from harnessix.agent.models import (
     Turn,
 )
 from harnessix.artifacts.contracts import ArtifactToolResult
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ApprovalDecision, ApprovalRecord, ToolDescriptor
 from harnessix.patches.batch_approval_contracts import ManagedPatchBatchApproval
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchCallPlan

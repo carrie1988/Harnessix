@@ -10,10 +10,10 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.cancellation import parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent, Thread
 from harnessix.agent.tool_rejections import require_closed_rejections
+from harnessix.domain.cancellation import parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.session.event_body_refs import EventBodyRef
 from harnessix.session.parsed_projection_cache import (
     ParsedProjectionCache,

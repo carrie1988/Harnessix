@@ -7,9 +7,9 @@ import os
 import pytest
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import ToolCallContent
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.ids import new_id
 from harnessix.tools import files
 from harnessix.tools.contracts import MAX_LINE_BYTES, MAX_SCAN_BYTES, MAX_TEXT_BYTES
 from harnessix.tools.runtime import CodingToolRuntime

@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel
 from harnessix.evals import task_pack as task_pack_module
 from harnessix.evals.task_pack import (

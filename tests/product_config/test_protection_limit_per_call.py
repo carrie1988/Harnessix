@@ -15,7 +15,6 @@ from typing import Any
 import pytest
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ToolResultContent,
     TrustedActionApprovalRequestContent,
@@ -23,6 +22,7 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.agent.reducer import replay
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.models.tool_result_text import tool_result_text
 from harnessix.secrets import publication

@@ -13,8 +13,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     WorkspaceTransactionPlan,
     WorkspaceTransactionRecord,
@@ -35,6 +33,8 @@ from harnessix.delivery.workspace_v2_contracts import (
     WorkspaceTransactionPlanV2,
     WorkspaceTransactionRecordV2,
 )
+from harnessix.domain.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot_v2 import capture_workspace_snapshot_v2

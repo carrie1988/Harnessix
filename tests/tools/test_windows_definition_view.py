@@ -11,8 +11,8 @@ from typing import Literal
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import windows_file_read
 from harnessix.tools.contracts import (
     MAX_LINE_BYTES,

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from harnessix import cli
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_ui import cli as product_cli
 from harnessix.product_ui import git_detection
 from tests.product_config.conftest import product_config, write_config

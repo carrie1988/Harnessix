@@ -11,8 +11,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.context.contracts import ContextBuildInput
+from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.action_codec import load_product_action_config
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.product_config.agent_context import build_product_agent_context

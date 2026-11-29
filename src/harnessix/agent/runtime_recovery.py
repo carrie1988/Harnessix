@@ -7,8 +7,6 @@ from uuid import UUID
 
 from harnessix.agent import batch_patching
 from harnessix.agent.approvals import approval_for, approval_matches
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import (
     ItemStatus,
     PatchApprovalRequestContent,
@@ -29,6 +27,8 @@ from harnessix.agent.trusted_action_runtime import (
     recover_trusted_action,
 )
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import EffectClass
 
 type ToolContractValidator = Callable[[ToolCallContent], None]

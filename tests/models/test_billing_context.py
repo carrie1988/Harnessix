@@ -1,7 +1,7 @@
 import pytest
 
-from harnessix.agent.billing import ResponseBillingMetadata
-from harnessix.agent.usage import UsageObservation
+from harnessix.domain.billing import ResponseBillingMetadata
+from harnessix.domain.usage import UsageObservation
 from harnessix.models.billing import resolve_billing_context
 from harnessix.models.costs import CostReport, bind_price, build_cost_report, estimate_attempt
 from harnessix.models.pricing import BillingContext

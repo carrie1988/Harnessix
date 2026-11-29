@@ -6,9 +6,9 @@ import asyncio
 
 import pytest
 
-from harnessix.agent import host_stall
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.host_stall import retry_after_host_stall
+from harnessix.domain import host_stall
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.host_stall import retry_after_host_stall
 
 
 @pytest.fixture(autouse=True)

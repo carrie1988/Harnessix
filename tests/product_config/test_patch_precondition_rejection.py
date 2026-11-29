@@ -11,8 +11,6 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
@@ -34,6 +32,8 @@ from harnessix.delivery.workspace_patch_errors import (
     is_workspace_patch_preparation_error,
     is_workspace_patch_sha_mismatch,
 )
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.patches.contracts import ExactEdit

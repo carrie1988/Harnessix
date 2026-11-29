@@ -10,7 +10,6 @@ from typing import Any, Literal
 from uuid import UUID
 
 from harnessix.agent.completion_guard import without_non_answers
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemStatus,
     TextContent,
@@ -23,6 +22,7 @@ from harnessix.agent.tool_rejections import (
     rejection_feedback,
     require_rejection_result,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ModelRequest
 
 # encode_json在tool_result_text中定义，此处显式再导出供既有调用方使用。

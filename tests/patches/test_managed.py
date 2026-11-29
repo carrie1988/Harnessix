@@ -9,8 +9,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.patches import ledger, managed
 from harnessix.patches.contracts import ExactEdit, PatchProposal

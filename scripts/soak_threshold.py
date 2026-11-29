@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from pydantic import Field, StrictInt, model_validator
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel
 from scripts.soak_attempt import read_attempt
 from scripts.soak_evidence import (

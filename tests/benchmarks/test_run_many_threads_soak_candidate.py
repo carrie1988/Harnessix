@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts import run_many_threads_soak_candidate as candidate_script
 from scripts.soak_environment import read_environment
 from scripts.soak_manifest import SoakProfileReference

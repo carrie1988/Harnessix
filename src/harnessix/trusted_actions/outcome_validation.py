@@ -9,8 +9,8 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from harnessix.trusted_actions.output_budget import DEFAULT_OUTPUT_BUDGET, bounded_projection
 

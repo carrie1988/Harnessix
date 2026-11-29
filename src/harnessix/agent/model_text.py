@@ -7,10 +7,7 @@ from contextlib import aclosing
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.generation_progress import GenerationProgress
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     EventPayload,
     ItemDelta,
@@ -20,14 +17,17 @@ from harnessix.agent.models import (
     TextContent,
     Thread,
 )
-from harnessix.agent.publication import (
+from harnessix.agent.reasoning_preview import ReasoningPreview
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.ids import new_id
+from harnessix.domain.publication import (
     PublicOutputProtection,
     PublicTextStep,
     protect_request_json,
     protect_text,
 )
-from harnessix.agent.reasoning_preview import ReasoningPreview
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

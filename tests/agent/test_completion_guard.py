@@ -29,7 +29,6 @@ from harnessix.agent.completion_guard import (
     without_non_answers,
     workspace_patched,
 )
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     Item,
@@ -49,6 +48,7 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.trusted_action_contracts import TrustedActionApprovalRequestContent
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.models._history import messages_for
 from harnessix.models.scripted import ScriptedProvider

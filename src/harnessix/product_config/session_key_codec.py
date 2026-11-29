@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 PAYLOAD_MAGIC = b"HXSK\x01"
 POSIX_MAGIC = b"HXKP\x01"

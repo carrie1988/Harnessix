@@ -6,7 +6,7 @@ import pytest
 from harnessix.agent.models import ToolCallContent
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseFailed,

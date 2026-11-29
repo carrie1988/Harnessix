@@ -7,8 +7,6 @@ from uuid import uuid4
 import pytest
 
 import harnessix.context.compaction_projection as compaction_projection
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.model_history_runtime import _budget_plan, _prepaid_pressure_plan
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import Budget, Thread, TurnStatus, Usage
@@ -26,7 +24,6 @@ from harnessix.agent.turn_budget_compaction import (
     summary_request_item,
     summary_requested,
 )
-from harnessix.agent.usage import ModelAttempt, UsageObservation
 from harnessix.context.compaction import (
     plan_compaction,
     replay_compaction_plan,
@@ -47,7 +44,10 @@ from harnessix.context.engine import ContextEngine
 from harnessix.context.sources import EnvironmentContextSource, ProjectInstructionSource
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import utc_now
+from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.attempt_helpers import attempt_start

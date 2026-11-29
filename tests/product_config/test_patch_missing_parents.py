@@ -15,7 +15,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -23,6 +22,7 @@ from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import workspace_patch_binding
 from harnessix.delivery.trusted_action_contracts import parse_workspace_action_review
 from harnessix.delivery.windows_io import windows_transaction_supported
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.scripted import ScriptedProvider

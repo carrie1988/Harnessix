@@ -17,7 +17,7 @@ from threading import Event
 from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
-from harnessix.agent.cancellation import TurnCancelled
+from harnessix.domain.cancellation import TurnCancelled
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS, ReadToolError
 
 if TYPE_CHECKING:

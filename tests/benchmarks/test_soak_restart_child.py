@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
 from harnessix.product_config.codec import canonical_product_config_bytes
 from harnessix.product_config.contracts import (

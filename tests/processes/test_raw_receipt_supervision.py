@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes import windows_owner, windows_owner_observation
 from harnessix.processes.owner_receipt import (
     ProcessOwnerReceiptV2,

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals import provider_suite_execution
 from scripts import run_engineering_provider_suite_budgeted as host
 from tests.evals.test_provider_source_checkout import PERIOD, forbidden

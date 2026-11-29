@@ -8,7 +8,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     AgentEvent,
     Budget,
@@ -27,6 +26,7 @@ from harnessix.agent.reducer import apply_event
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.tool_result_contracts import ToolResultViewDecision, ToolResultViewPolicy
 from harnessix.context.tool_result_view import prepare_model_history
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
 
 

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts import soak_action_recovery
 from scripts.soak_action_proof import ACTION_PROOF_FILENAME, SoakActionProof
 from scripts.soak_action_recovery import UnknownOutcomeExecutor, run_action_recovery

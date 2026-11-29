@@ -13,12 +13,12 @@ from pydantic import ValidationError
 from pydantic_core import PydanticCustomError
 
 from harnessix.agent.approvals import execution_fingerprint
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models._history import tool_alias
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig

@@ -10,8 +10,6 @@ from typing import Never
 from uuid import UUID, uuid5
 
 from harnessix.agent.approvals import remaining_seconds
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     TERMINAL_TURNS,
     ItemStatus,
@@ -23,6 +21,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import get_turn
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, utc_now
 from harnessix.evals.contracts import (
     CodingEvalEnvironment,

@@ -12,9 +12,9 @@ from contextlib import closing, contextmanager
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config import server as product

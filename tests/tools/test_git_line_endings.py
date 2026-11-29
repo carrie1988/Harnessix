@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.tools import git as git_tools
 from harnessix.tools import git_line_endings as line_endings_module
 from harnessix.tools.git import GitReadRuntime

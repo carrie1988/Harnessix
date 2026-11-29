@@ -12,8 +12,6 @@ import pytest
 from pydantic import JsonValue
 
 from harnessix.agent.approvals import tool_fingerprint, trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     Budget,
     Thread,
@@ -23,6 +21,8 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor, utc_now
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.contracts import (

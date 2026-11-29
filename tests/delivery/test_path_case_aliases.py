@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TurnStatus
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, WorkspacePatchInput
+from harnessix.domain.errors import KernelError
 from harnessix.patches.contracts import ExactEdit
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step

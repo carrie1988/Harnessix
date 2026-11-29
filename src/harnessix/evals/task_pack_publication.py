@@ -12,10 +12,10 @@ from time import monotonic
 from typing import Never
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.execution_fs import path_present
 from harnessix.product_config.contracts import SecretReference
 from harnessix.product_config.session_key import (

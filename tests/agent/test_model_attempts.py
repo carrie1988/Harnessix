@@ -8,8 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.errors import AgentFailure, KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import Budget, EventDraft, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
@@ -18,7 +16,9 @@ from harnessix.agent.turn_budget_compaction import (
     require_reserved_unknown_usage,
     unknown_usage_reservation,
 )
-from harnessix.agent.usage import ModelAttempt, ModelAttemptFinished, UsageObservation
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import ModelAttempt, ModelAttemptFinished, UsageObservation
 from harnessix.models._provider_io import unbilled_usage
 from harnessix.models.contracts import (
     ResponseCompleted,

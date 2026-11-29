@@ -13,11 +13,11 @@ from datetime import timedelta
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.batch_verify import verify_references
 from harnessix.artifacts.contracts import ArtifactRef, HistoryReferenceCheck
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.tools.runtime import CodingToolRuntime

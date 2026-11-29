@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.model_input_budget import (
     _history_digest,
     estimate_rewritten_request_input_tokens,
 )
 from harnessix.agent.models import ToolResultContent, Usage
-from harnessix.agent.usage import (
+from harnessix.context.tool_result_view import history_document
+from harnessix.context.working_set_view import previous_model_view
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
     UsageObservation,
 )
-from harnessix.context.tool_result_view import history_document
-from harnessix.context.working_set_view import previous_model_view
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools, answer

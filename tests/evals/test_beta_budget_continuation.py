@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.models.pricing import amount_units
 from scripts.provider_task_continuation import (
     VerificationBetaBudgetContinuation,

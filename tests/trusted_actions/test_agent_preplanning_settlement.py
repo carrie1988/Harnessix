@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.router import ResolvedAction
 from tests.support.agent_preplanning import (
     RecordingPreparer,

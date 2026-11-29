@@ -15,10 +15,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent import attempt_fact_commits
-from harnessix.agent.errors import AgentFailure, KernelError
 from harnessix.agent.models import EventDraft, Thread, Usage
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import (
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,

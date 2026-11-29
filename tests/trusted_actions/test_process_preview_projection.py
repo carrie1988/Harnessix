@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.agent_gateway_output import terminal_result
 from tests.trusted_actions.test_agent_gateway import FixedOutput, agent_state
 from tests.trusted_actions.test_process_failure_projection import ProcessExecutor, process_route

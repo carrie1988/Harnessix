@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ForkArtifactOwner,
     Item,
@@ -26,6 +25,7 @@ from harnessix.context.tool_result_view import (
     history_items,
     prepare_model_history_items,
 )
+from harnessix.domain.errors import KernelError
 
 
 @dataclass(frozen=True, slots=True)

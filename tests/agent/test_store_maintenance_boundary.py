@@ -9,8 +9,8 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.capacity import capacity_report
 from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenance_io

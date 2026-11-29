@@ -12,7 +12,6 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
     PROTECTED_COMPONENTS,
@@ -30,6 +29,7 @@ from harnessix.delivery.preserved_mode_contracts import (
     needs_preserved_modes,
 )
 from harnessix.delivery.workspace_patch_errors import _no_change_error
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.workspace import _DENIED_NAMES, ReadOperation, Workspace
 from harnessix.workspace.contracts import (

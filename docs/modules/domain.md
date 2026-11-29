@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 9
+version: 10
 code_revision: 3e108d7eddbdff01b952ad8a9c9e403ed58e57be
 owners:
   - core
@@ -29,14 +29,16 @@ supersedes: []
 
 ## 1. 文档摘要
 
-`harnessix.domain`只保存多个现行子系统共同依赖的最小基础类型和错误信号，不再承载独立Action服务的请求、快照、
-Journal端口、工具注册表或Executor合同。0.9.1f3删除了`ActionRequest`、`ActionSnapshot`、`EffectReceipt`、
+`harnessix.domain`保存多个现行子系统共同依赖的公共词汇：基础合同类型、错误、取消令牌、身份生成、模型用量与计费观测、
+公开结果保护端口。它不依赖`domain`之外的任何Harnessix包，因此任何包都可以导入它（[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)）。
+它不再承载独立Action服务的请求、快照、Journal端口、工具注册表或Executor合同。0.9.1f3删除了`ActionRequest`、`ActionSnapshot`、`EffectReceipt`、
 `ActionResult`等服务专用模型；当前执行领域合同位于`trusted_actions`与`execution`模块。
 
 | 项目 | 当前事实 |
 |---|---|
 | 源码 | [`src/harnessix/domain/models.py`](../../src/harnessix/domain/models.py)、[`errors.py`](../../src/harnessix/domain/errors.py)、[`file_lock.py`](../../src/harnessix/domain/file_lock.py) |
 | 当前共享类型/原语 | `ContractModel`、Tool风险元数据、审批记录、Trace Context、时间函数、跨平台文件描述符独占锁 |
+| 公共词汇 | 错误（`errors.py`）、取消（`cancellation.py`）、身份（`ids.py`）、用量与计费观测（`usage.py`、`billing.py`）、公开结果保护端口（`publication.py`）、宿主卡顿重试（`host_stall.py`） |
 | 历史兼容类型 | `ActionStatus`和转移图，仅用于读取旧Process Session事件 |
 | 已删除 | Action Service请求/结果/快照、Journal/Policy/Executor端口、Tool Registry |
 | 新执行事实源 | [`trusted_actions/contracts.py`](../../src/harnessix/trusted_actions/contracts.py)、[`execution/contracts.py`](../../src/harnessix/execution/contracts.py) |
@@ -227,7 +229,14 @@ Domain本身不连接数据库。值类型通过上层Event、Plan或Config合�
 4. [`agent/reducer_support.py`](../../src/harnessix/agent/reducer_support.py)：历史Action转移一致性；
 5. [`trusted_actions/contracts.py`](../../src/harnessix/trusted_actions/contracts.py)：当前Action Route合同；
 6. [`execution/contracts.py`](../../src/harnessix/execution/contracts.py)：当前Execution Plan和批准检查点；
-7. [`domain/errors.py`](../../src/harnessix/domain/errors.py)：Kernel错误基类与不确定效果信号。
+7. [`domain/errors.py`](../../src/harnessix/domain/errors.py)：错误基类、`KernelError`、失败分类`failure_category`、
+   可持久化的`AgentFailure`与不确定效果信号；
+8. [`domain/cancellation.py`](../../src/harnessix/domain/cancellation.py)：`CancelToken`与`TurnCancelled`，Turn内的协作式取消；
+9. [`domain/ids.py`](../../src/harnessix/domain/ids.py)：`new_id`（UUIDv7）；
+10. [`domain/usage.py`](../../src/harnessix/domain/usage.py)与[`billing.py`](../../src/harnessix/domain/billing.py)：
+    模型尝试事件、累计用量观测及响应里的计费属性；
+11. [`domain/publication.py`](../../src/harnessix/domain/publication.py)：公开结果保护的端口与期限；
+12. [`domain/host_stall.py`](../../src/harnessix/domain/host_stall.py)：宿主短暂卡顿时重做内部核对。
 
 ## 13. 限制、风险与后续差距
 
@@ -240,6 +249,7 @@ Domain本身不连接数据库。值类型通过上层Event、Plan或Config合�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 10 | 结构整理第二阶段 | 2026-11-29 | 错误、取消、身份、用量、计费、公开保护端口、宿主卡顿重试七个模块由`harnessix.agent`移入本包；`HarnessixError`去掉从未被读取的`status_code`（[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)） |
 | 9 | `458dda3e` 增量 | 2026-11-13 | 新增`release_exclusive_file_lock`（Windows `LK_UNLCK`、POSIX `LOCK_UN`），供私有记录的读改写串行使用（Beta Issue #15） |
 | 6 | `17e20691cf38c5dd1e2130de5f31c002dd6ac261` | 2026-09-20 | 将既有跨平台文件描述符锁下沉为Domain原语，根级导入保持兼容，供Campaign与Suite复用 |
 | 5 | `3f37fe8ae0646d3327254ce9677110b94f7c5e80` | 2026-09-19 | 按单一Coding Agent边界移除退役Action Service领域合同并保留历史事件兼容 |

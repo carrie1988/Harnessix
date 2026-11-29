@@ -8,10 +8,10 @@ from pathlib import Path
 
 from textual.widgets import Input
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

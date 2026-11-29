@@ -6,7 +6,7 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import ExternalRoot, PlatformKind, WorkspaceContract
 from harnessix.workspace.parent_closure_paths import MAX_PARENT_PATHS, decode_path_nodes

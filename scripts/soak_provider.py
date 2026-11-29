@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from uuid import uuid4
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,

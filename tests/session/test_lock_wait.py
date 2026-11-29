@@ -10,9 +10,9 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TurnStatus
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.session import sqlite as session_sqlite

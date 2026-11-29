@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Turn
-from harnessix.agent.usage import ModelAttempt
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttempt
 
 # 模型适配器标为可重试的服务端失败。
 SERVICE_FAILURE_CODES = frozenset(

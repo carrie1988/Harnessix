@@ -11,8 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.provider_suite_contracts import CodingEvalProviderSuiteRunConfig
 from harnessix.evals.suite_execution import Fault, run_coding_eval_suite
 from harnessix.evals.suite_execution_contracts import CodingEvalSuiteRunReport

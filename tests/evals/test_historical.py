@@ -9,8 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.evals.catalog import (
     HistoricalCodingEval,
     historical_coding_eval,

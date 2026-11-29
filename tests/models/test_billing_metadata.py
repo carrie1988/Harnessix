@@ -5,11 +5,11 @@ import json
 
 import pytest
 
-from harnessix.agent.billing import ResponseBillingMetadata
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelUsageObserved, UsageObservation
+from harnessix.domain.billing import ResponseBillingMetadata
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.attempt_helpers import attempt_start, observed, prepare_attempt
 from tests.models.billing_helpers import billing_frames

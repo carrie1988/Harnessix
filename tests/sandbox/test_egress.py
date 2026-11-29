@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.sandbox.contracts import NetworkDestination, NetworkPolicy
 from harnessix.sandbox.egress import ManagedEgressGateway, parse_tls_server_name
 from harnessix.sandbox.network import resolve_network_policy

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.tools.test_files import execute
 

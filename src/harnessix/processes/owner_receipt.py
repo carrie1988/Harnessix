@@ -16,7 +16,7 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field, ValidationError, model_validator
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.supervision_contracts import (
     ProcessOutputObservation,
     ProcessStopReason,

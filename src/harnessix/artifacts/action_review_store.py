@@ -11,7 +11,6 @@ from uuid import UUID
 import aiosqlite
 
 from harnessix.agent.approvals import approval_for
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import (
     ToolCallContent,
@@ -23,6 +22,7 @@ from harnessix.artifacts.action_publication_snapshot import action_publication_s
 from harnessix.artifacts.contracts import ArtifactPolicy, ArtifactRef
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT, insert_artifact
 from harnessix.artifacts.publication import ArtifactPublicationGuard
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
 from harnessix.session.sqlite import SQLiteSessionStore
 

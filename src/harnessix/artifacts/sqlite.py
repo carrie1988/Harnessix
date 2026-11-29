@@ -12,9 +12,7 @@ from uuid import UUID
 import aiosqlite
 
 from harnessix.agent.approvals import approval_for, request_fingerprint
-from harnessix.agent.errors import KernelError
 from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     ApprovalRequestContent,
     ItemStatus,
@@ -22,7 +20,6 @@ from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
 )
-from harnessix.agent.publication import PROTECTION_LIMIT_FAILURES, PublicOutputProtection
 from harnessix.agent.reducer import get_turn
 from harnessix.artifacts.action_output_store import (
     ActionOutputArtifactMixin,
@@ -49,10 +46,13 @@ from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT, insert_artifac
 from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.artifacts.result_batches import result_batches
 from harnessix.domain.artifact_pagination import paginate_artifact_lines
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import ApprovalOutcome, EffectClass
 
 # 显式导出：批量核对用同一个时钟判断过期，测试替换它时两条路径一致。
 from harnessix.domain.models import utc_now as utc_now
+from harnessix.domain.publication import PROTECTION_LIMIT_FAILURES, PublicOutputProtection
 from harnessix.processes.output_artifact import parse_process_output_document
 from harnessix.session.sqlite import SQLiteSessionStore
 

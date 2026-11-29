@@ -9,10 +9,10 @@ from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Literal, Self, cast
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models._provider_io import validate_key
 from harnessix.models.config import AnthropicConfig, ChatCapabilities, OpenAIChatConfig
 from harnessix.models.contracts import (

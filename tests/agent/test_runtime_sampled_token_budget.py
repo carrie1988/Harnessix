@@ -12,8 +12,6 @@ import pytest
 
 from harnessix.agent import runtime as runtime_module
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure
 from harnessix.agent.models import (
     ApprovalRequestContent,
     Budget,
@@ -28,8 +26,10 @@ from harnessix.agent.models import (
 from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_rejections import require_closed_rejections
-from harnessix.agent.usage import ModelAttemptFinished, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.domain.usage import ModelAttemptFinished, ModelUsageObserved
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

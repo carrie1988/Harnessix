@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     TransactionState,
     WorkspaceFileVersion,
@@ -21,6 +20,7 @@ from harnessix.delivery.contracts import (
 from harnessix.delivery.file_modes import observed_permission_mode
 from harnessix.delivery.preserved_mode_contracts import WorkspaceFileVersionV2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.errors import KernelError
 
 # 事务只服务内置补丁与回滚：成员观察与发布都按写目标策略，密钥与证书文件可写（ADR 0172）。
 from harnessix.tools.workspace import Workspace, identity, revision_state

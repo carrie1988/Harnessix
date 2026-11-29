@@ -2,8 +2,8 @@
 
 from typing import Protocol
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.context.contracts import ContextBuildInput, PreparedContext
+from harnessix.domain.cancellation import CancelToken
 
 
 class ContextPlanner(Protocol):

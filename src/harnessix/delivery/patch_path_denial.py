@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import PROTECTED_COMPONENTS
+from harnessix.domain.errors import KernelError
 from harnessix.tools.workspace import _DENIED_NAMES
 from harnessix.workspace.contracts import PlatformKind
 from harnessix.workspace.paths import (

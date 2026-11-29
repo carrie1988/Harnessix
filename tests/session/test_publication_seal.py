@@ -11,10 +11,10 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import AgentEvent, Budget, ThreadCreated, TurnStarted
-from harnessix.agent.publication import protect_jsonl
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import protect_jsonl
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
@@ -234,7 +234,7 @@ async def test_explicit_cancel_prevents_issue():
 
 
 async def test_parent_cancel_during_real_guard_has_no_receipt(monkeypatch):
-    from harnessix.agent import publication
+    from harnessix.domain import publication
 
     with scope() as s:
         a = EventPublicationAuthority(uuid4(), KEY, s)
@@ -270,7 +270,7 @@ async def test_owned_mutable_key_is_cleared_without_mutating_caller_copy():
 
 @pytest.mark.parametrize("fault", ["limit", "timeout", "extension"])
 async def test_real_original_guard_fault_does_not_produce_seal(fault, monkeypatch):
-    from harnessix.agent import publication
+    from harnessix.domain import publication
     from harnessix.secrets import publication as secret_publication
 
     with scope() as s:

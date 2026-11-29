@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceContract, WorkspaceResourceObservation
 from harnessix.workspace.parent_closure_contracts import (
     WorkspaceParentChunkReference,

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.input_publication import INPUT_FAILURE_CODES
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.codec import ProtocolDecodeError, decode_client_frame
 from harnessix.protocol.contracts import (
     JsonRpcError,

@@ -13,8 +13,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import FailureCategory, KernelError
 from harnessix.agent.models import ToolCallContent, ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context import (
@@ -36,6 +34,8 @@ from harnessix.context import (
     SourcedContextEngine,
     WorkspaceContextSource,
 )
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.tools import files

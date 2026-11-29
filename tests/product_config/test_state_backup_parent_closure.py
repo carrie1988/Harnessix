@@ -11,11 +11,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import transition_transaction_record
 from harnessix.delivery.planner import PreparedWorkspaceTransaction
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalOutcome,
     ApprovalRecord,

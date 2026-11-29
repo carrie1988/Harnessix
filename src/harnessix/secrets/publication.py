@@ -11,8 +11,8 @@ from uuid import UUID, uuid4
 
 from pydantic import JsonValue
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import BinaryStreamDecoder, PublicTextStep
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import BinaryStreamDecoder, PublicTextStep
 from harnessix.execution.contracts import SecretVersionBinding
 from harnessix.secrets.provider import MAX_SECRET_BYTES, SecretMaterial, SecretProvider
 from harnessix.secrets.redaction import secret_patterns

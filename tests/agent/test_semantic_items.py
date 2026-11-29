@@ -5,8 +5,6 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import AgentFailure, FailureCategory, KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     Budget,
     CompactionContent,
@@ -26,6 +24,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
+from harnessix.domain.ids import new_id
 from harnessix.models.contracts import ResponseFailed
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore

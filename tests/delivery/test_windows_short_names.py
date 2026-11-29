@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.trusted_action import _normalized_files
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.paths import has_windows_short_name
 
 

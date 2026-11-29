@@ -5,10 +5,10 @@ from dataclasses import replace
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.context.compaction import validate_compaction
 from harnessix.context.compaction_contracts import CompactionSummary
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.compaction import grade_compaction_semantics
 from harnessix.evals.compaction_contracts import (
     CompactionSemanticEvalCase,

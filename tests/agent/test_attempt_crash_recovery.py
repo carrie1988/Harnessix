@@ -9,7 +9,7 @@ import pytest
 from harnessix.agent.models import EventDraft
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.attempt_helpers import attempt_start, observed, prepare_attempt

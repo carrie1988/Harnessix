@@ -11,12 +11,12 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
 from harnessix.agent.models import ApprovalRequestContent, Budget, TurnStatus, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.usage import ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.domain.usage import ModelUsageObserved
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, ChatCapabilities, OpenAIChatConfig
 from harnessix.models.contracts import (

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.owner_receipt import OwnerReceipt, read_owner_receipt
 from harnessix.processes.supervision_contracts import ProcessLease
 

@@ -10,13 +10,13 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import (
     ToolCallContent,
     ToolCallRejectionContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
 )
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalOutcome, utc_now
 from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
 from harnessix.evals.contracts import CodingEvalEnvironment

@@ -8,8 +8,8 @@ from time import monotonic
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.output_budget import ActionOutputBudget, bounded_projection
 
 

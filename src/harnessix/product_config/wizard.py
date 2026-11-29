@@ -12,7 +12,7 @@ from typing import Literal, Never, cast
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.models.config import LOOPBACK_HOSTS

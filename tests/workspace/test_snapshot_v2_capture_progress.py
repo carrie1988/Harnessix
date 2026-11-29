@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.workspace import parent_closure_codec as codec
 from harnessix.workspace import snapshot as native
 from harnessix.workspace import snapshot_v2 as module

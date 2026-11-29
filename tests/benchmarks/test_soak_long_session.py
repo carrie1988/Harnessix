@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from scripts.soak_attempt import read_attempt
 from scripts.soak_evidence import read_published_run
 from scripts.soak_long_session import run_long_session, run_long_session_context

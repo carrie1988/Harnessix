@@ -12,7 +12,6 @@ import pytest
 from pydantic import BaseModel
 
 from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
@@ -20,6 +19,7 @@ from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.delivery.trusted_action import resolve_workspace_patch
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, WorkspacePatchInput
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore

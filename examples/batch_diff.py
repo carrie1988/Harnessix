@@ -4,7 +4,6 @@ import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.models import (
     PatchBatchApprovalRequestContent,
@@ -15,6 +14,7 @@ from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.batch_diff import SQLiteBatchDiffPublisher
 from harnessix.artifacts.sqlite import SQLiteArtifactStore, records
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.contracts import (
     ResponseCompleted,

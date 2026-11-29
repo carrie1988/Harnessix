@@ -6,7 +6,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.product_config.session_key_codec import (
     WINDOWS_MAGIC,

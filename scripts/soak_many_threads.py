@@ -11,9 +11,9 @@ from time import perf_counter_ns
 from typing import Literal
 from uuid import uuid4
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.service import AgentApplicationService
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.contracts import ThreadListParams
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.session.sqlite import SQLiteSessionStore

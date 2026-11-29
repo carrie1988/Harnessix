@@ -28,7 +28,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from harnessix.agent.models import Usage
-from harnessix.agent.usage import ModelUsageObserved, UsageObservation
+from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

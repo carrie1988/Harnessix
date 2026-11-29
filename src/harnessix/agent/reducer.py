@@ -6,7 +6,6 @@ from collections.abc import Iterable
 from uuid import UUID
 
 from harnessix.agent.compaction_reducer import activate_compaction_window, apply_compaction
-from harnessix.agent.errors import KernelError
 from harnessix.agent.item_reducer import _finish_item, _start_item
 from harnessix.agent.models import (
     TERMINAL_TURNS,
@@ -37,14 +36,15 @@ from harnessix.agent.turn_reducer import (
     _prepare_context,
     _prepare_model_history,
 )
-from harnessix.agent.usage import (
+from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN, CompactionEvent
+from harnessix.context.contracts import ContextPrepared
+from harnessix.context.tool_result_view import history_items
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
     ModelUsageObserved,
 )
-from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN, CompactionEvent
-from harnessix.context.contracts import ContextPrepared
-from harnessix.context.tool_result_view import history_items
 
 
 def apply_event(thread: Thread | None, event: AgentEvent) -> Thread:

@@ -7,9 +7,9 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
 from harnessix.agent.models import TextContent, ToolResultContent
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models import openai_chat
 from harnessix.models._chat_input_anchor import CompletedChatInput
 from harnessix.models._chat_mapping import build_request

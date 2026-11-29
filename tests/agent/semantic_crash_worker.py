@@ -5,8 +5,6 @@ import os
 import sys
 from uuid import UUID
 
-from harnessix.agent.errors import AgentFailure
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     CompactionContent,
     ErrorContent,
@@ -19,6 +17,8 @@ from harnessix.agent.models import (
     TurnStateChanged,
     TurnStatus,
 )
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.ids import new_id
 from harnessix.session.sqlite import SQLiteSessionStore
 
 

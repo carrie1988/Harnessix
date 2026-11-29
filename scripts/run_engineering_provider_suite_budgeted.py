@@ -19,8 +19,8 @@ from uuid import UUID
 import httpx
 
 import harnessix
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.evals.cli_config import read_private_eval_config
 from harnessix.evals.provider_suite_contracts import CodingEvalProviderSuiteRunConfig
 from harnessix.evals.provider_suite_execution import (

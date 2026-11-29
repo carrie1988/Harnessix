@@ -15,8 +15,8 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.test_publication import protected
 from tests.artifacts.helpers import latest_migration

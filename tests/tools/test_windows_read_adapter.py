@@ -10,8 +10,8 @@ from typing import Any, Literal, cast
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.tools import runtime as tool_runtime
 from harnessix.tools.contracts import (
     MAX_SCAN_BYTES,

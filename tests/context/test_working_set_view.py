@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.event_compatibility import validate_event_boundary
 from harnessix.agent.models import (
     Budget,
@@ -35,6 +34,7 @@ from harnessix.context.working_set_view import (
     prepare_model_view,
     previous_model_view,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import require_projection_content_version
 from tests.agent.helpers import answer

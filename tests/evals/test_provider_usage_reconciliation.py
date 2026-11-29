@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.models.pricing import amount_units
 from harnessix.tools.workspace import digest
 from scripts.provider_task_continuation import parse_task_continuation

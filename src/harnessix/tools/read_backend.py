@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.processes.owner_protocol import OutputRedactionSource
 from harnessix.tools import files, git
 from harnessix.tools.workspace import ReadOperation, Workspace

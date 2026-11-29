@@ -20,7 +20,7 @@ from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_rejections import rejection_result, require_closed_rejections
-from harnessix.agent.usage import ModelAttemptFinished
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseFailed,

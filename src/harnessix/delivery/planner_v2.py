@@ -8,7 +8,6 @@ from pathlib import Path
 from types import MappingProxyType
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import workspace_transaction_plan_fingerprint
 from harnessix.delivery.path_case import reject_path_conflicts
 from harnessix.delivery.planner import (
@@ -23,6 +22,7 @@ from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceTransactionPlanV4,
 )
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import PlatformKind, WorkspaceResourceRequest
 from harnessix.workspace.snapshot_v2 import (
     capture_workspace_snapshot_v2,

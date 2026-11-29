@@ -1,5 +1,5 @@
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import ToolCallContent, ToolResultContent
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import (
     ProviderEvent,

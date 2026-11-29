@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.models import TurnStatus
-from harnessix.agent.usage import UsageObservation
+from harnessix.domain.usage import UsageObservation
 from harnessix.models.costs import (
     COST_REPORT_ADAPTER,
     CostReport,

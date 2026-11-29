@@ -15,8 +15,8 @@ from types import TracebackType
 from typing import Self
 from uuid import UUID, uuid4
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision
 from harnessix.patches import batch_ledger, batch_run_migrations, ledger, ledger_migrations
 from harnessix.patches.contracts import PreparedPatch

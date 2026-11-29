@@ -9,8 +9,6 @@ from uuid import uuid4
 import pytest
 
 import harnessix.evals.task_pack_execution as case_execution
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ErrorContent,
     EventDraft,
@@ -25,7 +23,9 @@ from harnessix.agent.models import (
     Usage,
     UsageRecorded,
 )
-from harnessix.agent.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.evals.grader import grade_coding_eval
 from harnessix.evals.report import (
     eval_report_sha256,

@@ -10,7 +10,6 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Callable, Sequence
 from pathlib import Path
 
-from harnessix.agent.cancellation import CancelToken
 from harnessix.agent.models import TextContent, ToolResultContent, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
@@ -20,6 +19,7 @@ from harnessix.agent.session_baseline import (
     baseline_loss_item_id,
     session_baseline_item_id,
 )
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.tools.workspace import ReadOperation
 from harnessix.workspace.contracts import ResourceAccess, WorkspaceSnapshot
 from harnessix.workspace.snapshot import verify_workspace_snapshot

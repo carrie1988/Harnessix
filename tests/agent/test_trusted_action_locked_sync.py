@@ -10,7 +10,6 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     AgentEvent,
     ApprovalRequestContent,
@@ -30,6 +29,7 @@ from harnessix.agent.ports import TrustedActionGateway
 from harnessix.agent.reducer import apply_event
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
 from harnessix.agent.trusted_action_runtime import TrustedActionSessionRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord, EffectClass, ToolDescriptor
 from harnessix.session.ports import SessionStore
 

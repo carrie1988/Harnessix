@@ -7,14 +7,14 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Item, Turn
-from harnessix.agent.usage import ModelAttempt
 from harnessix.context.contracts import ContextInspectionRecord
 from harnessix.context.engine import estimate_tokens
 from harnessix.context.tool_result_contracts import ModelHistoryInspectionRecord
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
+from harnessix.domain.usage import ModelAttempt
 from harnessix.models.contracts import (
     ModelInputTokenEstimator,
     ModelProvider,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 _SCHEMA_VERSION = "2"
 SUPPORTED_SCHEMA_VERSIONS = frozenset({"1", _SCHEMA_VERSION, "3", "4"})

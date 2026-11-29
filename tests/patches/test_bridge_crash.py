@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.patches import agent_bridge
 from harnessix.patches.agent_bridge import ManagedPatchBridge
 from harnessix.patches.bridge_contracts import ManagedPatchCallPlan

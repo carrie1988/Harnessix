@@ -10,8 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import WorkspaceFileVersion, WorkspaceMutation
 from harnessix.delivery.diff import build_workspace_diff
 from harnessix.delivery.diff_content import (
@@ -21,6 +19,8 @@ from harnessix.delivery.diff_content import (
 )
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 
 GOLDEN = Path(__file__).with_name("fixtures") / "workspace-diff-content-d3175f7-v1.json"
 MAX_DIFF = 64 * 1024 * 1024

@@ -9,11 +9,11 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import EventDraft, ToolResultContent
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore

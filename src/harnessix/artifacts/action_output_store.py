@@ -12,7 +12,6 @@ import aiosqlite
 from pydantic import JsonValue
 
 from harnessix.agent.approvals import approval_for, approval_matches
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemStatus,
     Thread,
@@ -33,6 +32,7 @@ from harnessix.artifacts.contracts import (
 )
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT, insert_artifact
 from harnessix.artifacts.publication import ArtifactPublicationGuard
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
 from harnessix.processes.trusted_output import (
     LEGACY_PREVIEW_VERSIONS,

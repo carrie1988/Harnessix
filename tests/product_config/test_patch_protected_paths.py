@@ -15,11 +15,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import TurnStatus
 from harnessix.delivery.patch_path_denial import denied_patch_entries, protected_path_reason
 from harnessix.delivery.planner import _protected
 from harnessix.delivery.trusted_action import workspace_patch_binding
+from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.trusted_actions.preparation_rejection import workspace_patch_planning_rejection
 from tests.product_config.test_patch_missing_parents import (

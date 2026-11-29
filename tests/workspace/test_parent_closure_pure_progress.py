@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.workspace import parent_closure_codec as module
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from tests.workspace.test_parent_closure_reader import _two_chunks

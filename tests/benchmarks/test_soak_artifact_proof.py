@@ -5,8 +5,8 @@ from hashlib import sha256
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES
+from harnessix.domain.errors import KernelError
 from scripts.soak_artifact_proof import (
     ARTIFACT_PROOF_FILENAME,
     SoakArtifactCleanup,

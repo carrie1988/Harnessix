@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemStatus,
     QuestionAnswerContent,
@@ -21,6 +19,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ModelRequest,
     ProviderEvent,

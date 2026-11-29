@@ -7,12 +7,12 @@ from collections.abc import Callable
 
 import pytest
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.lifecycle import prepare_fork_snapshot
 from harnessix.agent.models import Budget, EventDraft, ThreadCreated, ThreadForked, TurnStarted
 from harnessix.agent.reducer import replay
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.session.ports import SessionStore
 
 StoreFactory = Callable[[str], SessionStore]

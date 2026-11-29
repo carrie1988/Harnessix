@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,
@@ -902,7 +902,7 @@ def test_runtime_fence_rejects_stale_owner_and_competing_process(tmp_path: Path)
     with first.runtime_owner() as old_fence:
         script = (
             "from harnessix.trusted_actions.store import SQLiteActionAuditStore; "
-            "from harnessix.agent.errors import KernelError; import sys; "
+            "from harnessix.domain.errors import KernelError; import sys; "
             "store=SQLiteActionAuditStore(sys.argv[1], require_runtime_owner=True); "
             "\ntry:\n  with store.runtime_owner(): pass\n"
             "except KernelError as error:\n  print(error.code)\n  raise SystemExit(0)\n"

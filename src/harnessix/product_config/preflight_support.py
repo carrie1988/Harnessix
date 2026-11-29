@@ -6,7 +6,7 @@ import hashlib
 import os
 from collections.abc import Callable
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.product_contracts import (
     PreflightCategory,
     PreflightPlatform,

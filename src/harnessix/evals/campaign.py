@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.errors import FailureCategory, KernelError
 from harnessix.agent.models import TERMINAL_TURNS, Turn, TurnStatusV18
+from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.evals.campaign_contracts import (
     CodingEvalCampaignPlan,
     CodingEvalCampaignReport,

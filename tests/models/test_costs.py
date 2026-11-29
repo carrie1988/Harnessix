@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from harnessix.agent.usage import UsageObservation
+from harnessix.domain.usage import UsageObservation
 from harnessix.models.costs import CostReport, bind_price, build_cost_report
 from tests.models.pricing_helpers import attempt, context, price, turn
 

@@ -4,8 +4,8 @@ from uuid import uuid4
 import httpx2
 import pytest
 
-from harnessix.agent.errors import AgentFailure, FailureCategory
 from harnessix.agent.models import Item, ItemStatus, TextContent, ToolResultContent
+from harnessix.domain.errors import AgentFailure, FailureCategory
 from harnessix.models._anthropic_mapping import build_request
 from harnessix.models._history import InvalidModelRequest, tool_alias
 from harnessix.models.anthropic import AnthropicProvider

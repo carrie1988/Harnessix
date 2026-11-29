@@ -6,10 +6,10 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.command_runtime import AgentServiceError, service_error
+from harnessix.domain.errors import KernelError
 from harnessix.protocol.contracts import (
     EventsNextParams,
     EventsNextResult,

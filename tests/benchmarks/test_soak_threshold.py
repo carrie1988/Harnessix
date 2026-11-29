@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_attempt import SoakAttemptStartV2, attempt_scope, read_attempt
 from scripts.soak_environment import read_environment
 from scripts.soak_manifest import (

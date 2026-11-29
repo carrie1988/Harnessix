@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.mcp.schema import (
     MAX_MCP_OUTPUT_BYTES,
     bounded_mcp_output,

@@ -4,10 +4,10 @@ from threading import Event
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Budget, TurnStatus
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.patches import managed
 from harnessix.patches.agent_bridge import ManagedPatchBridge

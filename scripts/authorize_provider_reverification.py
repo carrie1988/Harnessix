@@ -6,7 +6,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.cli_config import read_private_eval_config
 from scripts.provider_reverification_binding import VerificationReverificationBinding
 from scripts.provider_reverification_chain import VerificationCandidateBinding

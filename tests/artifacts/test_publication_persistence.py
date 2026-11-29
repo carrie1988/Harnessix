@@ -9,13 +9,13 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import PUBLIC_PROTECTION_POLICY
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.persistence import insert_artifact
 from harnessix.artifacts.publication import ArtifactPublicationGuard
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
+from harnessix.domain.publication import PUBLIC_PROTECTION_POLICY
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.test_publication import CANARY, protected

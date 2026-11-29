@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
     WorkspaceFileVersion,
@@ -17,6 +16,7 @@ from harnessix.delivery.contracts import (
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.windows_io import WindowsFileOperations, windows_transaction_supported
 from harnessix.delivery.windows_metadata import WindowsFileSecurity, check_regular_file
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
 from harnessix.workspace.contracts import WorkspaceSnapshot
 from harnessix.workspace.paths import normalize_workspace_path

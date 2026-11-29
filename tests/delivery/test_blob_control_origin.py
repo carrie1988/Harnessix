@@ -12,10 +12,10 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery import store as delivery_store
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_record_codec import decode_workspace_record
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

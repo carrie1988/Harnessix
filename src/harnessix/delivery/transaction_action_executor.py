@@ -9,12 +9,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, JsonValue
 
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.contracts import WorkspaceDiffDocument, WorkspaceTransactionRecord
 from harnessix.delivery.diff import build_workspace_diff
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action_contracts import build_workspace_action_review
+from harnessix.domain.errors import KernelError
 from harnessix.execution.public_tool_contracts import (
     MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES,
     WORKSPACE_PATCH_DIFF_PREVIEW_MARKER,

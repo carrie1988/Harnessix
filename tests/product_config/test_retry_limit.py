@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
+from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ResponseFailed
 from harnessix.product_config import runtime as product_runtime
 from harnessix.product_config.codec import ProductConfigSnapshot, load_product_config

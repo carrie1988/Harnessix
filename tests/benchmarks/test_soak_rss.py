@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_rss import _linux_peak_kib, _unit_from_probe, read_peak_rss
 
 

@@ -8,7 +8,7 @@ from types import ModuleType
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot import _snapshot_resource_requests, capture_workspace_snapshot
 from tests.governance.test_readability_policy import ROOT

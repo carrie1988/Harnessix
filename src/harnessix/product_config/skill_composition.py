@@ -11,8 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
-from harnessix.agent.errors import KernelError
 from harnessix.context.contracts import ContextFragment, ContextFragmentKind
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_composition import FixedProductActionEnvironment
 from harnessix.skills import SkillCatalogSnapshot, SkillRegistry, SkillSource, SQLiteSkillStore
 from harnessix.skills.actions import build_skill_agent_tools

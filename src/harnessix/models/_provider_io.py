@@ -7,9 +7,9 @@ import os
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import AgentFailure
-from harnessix.agent.usage import ModelAttemptFinished, ModelUsageObserved, UsageObservation
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.usage import ModelAttemptFinished, ModelUsageObserved, UsageObservation
 from harnessix.models._bounded_http import TRANSFER_ACTIVITY
 from harnessix.models.config import ModelHTTPConfig
 from harnessix.models.contracts import (

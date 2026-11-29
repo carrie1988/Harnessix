@@ -5,9 +5,9 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread, ToolCallContent, Turn
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.trusted_actions.agent_gateway_invocation import build_agent_action_invocation
 from harnessix.trusted_actions.contracts import ActionRouteSnapshot, CodingActionInvocation

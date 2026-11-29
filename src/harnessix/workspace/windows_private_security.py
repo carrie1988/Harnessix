@@ -6,7 +6,7 @@ import ctypes
 from collections.abc import Callable
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 
 class SecurityAttributes(ctypes.Structure):

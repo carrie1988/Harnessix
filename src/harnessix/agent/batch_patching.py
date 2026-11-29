@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import ValidationError
 
 from harnessix.agent.approvals import approval_for, approval_matches, remaining_seconds
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import (
     ItemStatus,
     PatchBatchApprovalRequestContent,
@@ -19,6 +18,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchOutput
 

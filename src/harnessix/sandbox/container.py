@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
     ExecutionPlanV2,

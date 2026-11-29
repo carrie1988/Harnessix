@@ -7,17 +7,17 @@ from uuid import UUID, uuid4
 
 import aiosqlite
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
-from harnessix.agent.publication import (
+from harnessix.artifacts.binary_projection import decode_process_artifact
+from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.publication import (
     PUBLIC_PROTECTION_POLICY,
     PublicOutputProtection,
     protect_binary_jsonl,
     protect_jsonl,
     protect_review_jsonl,
 )
-from harnessix.artifacts.binary_projection import decode_process_artifact
-from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES
 from harnessix.session.store_publication import (
     EMPTY_PREFIX,
     ArtifactPublicationSeal,

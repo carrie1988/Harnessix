@@ -8,8 +8,8 @@ from urllib.parse import quote
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.contracts import SecretVersionBinding, canonical_digest
 from harnessix.secrets.provider import (
@@ -191,7 +191,7 @@ async def test_secret_owner_prepublication_and_hash_only_restore(tmp_path, case)
 async def test_secret_scan_is_inside_deadline_and_cancel_before_owner(tmp_path, monkeypatch, mode):
     import asyncio
 
-    from harnessix.agent.cancellation import TurnCancelled
+    from harnessix.domain.cancellation import TurnCancelled
     from harnessix.secrets import publication
     from harnessix.trusted_actions import agent_gateway_output, output_budget
 

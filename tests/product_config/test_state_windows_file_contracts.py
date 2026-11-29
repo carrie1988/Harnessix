@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config import state_backup_files as backup
 from harnessix.product_config.session_key_windows_files import WindowsKeyFiles
 from harnessix.workspace.windows import WindowsWorkspaceRoot

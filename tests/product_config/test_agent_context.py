@@ -6,8 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
 from harnessix.agent.model_text import protect_request
 from harnessix.agent.models import Budget, Item, ItemStatus, TextContent, Turn
 from harnessix.agent.runtime import AgentRuntime
@@ -15,6 +13,8 @@ from harnessix.context.contracts import ContextBuildInput, ContextInspectionV3
 from harnessix.context.engine import ContextPreparationError
 from harnessix.context.sources import ContextSourceError
 from harnessix.context.tool_result_view import history_document
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import ModelRequest
 from harnessix.product_config.agent_context import (

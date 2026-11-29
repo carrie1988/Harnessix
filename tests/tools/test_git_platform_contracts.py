@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.processes.git_read_windows import (
     _environment,

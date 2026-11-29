@@ -15,7 +15,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.models.pricing import amount_units
 from harnessix.tools.workspace import digest

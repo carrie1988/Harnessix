@@ -6,7 +6,7 @@ import ctypes
 from pathlib import Path
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.windows import _INVALID_HANDLE, _api_path, _last_error
 
 _DELETE = 0x00010000

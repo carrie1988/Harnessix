@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Iterable
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 
 
 def validate_exclusive_tool_groups(

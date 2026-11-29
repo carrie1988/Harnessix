@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from scripts.soak_samples import ScenarioId, SoakQuantiles, SoakSample, validate_sample_series
 
 SAMPLE_FILENAME = "samples.jsonl"

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from uuid import uuid4
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.evals.execution_fs import ensure_private_directory
 from harnessix.evals.provider_suite_contracts import (
     CodingEvalProviderSuiteEvidenceManifest,

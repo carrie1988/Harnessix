@@ -9,9 +9,9 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken
-from harnessix.agent.errors import KernelError
-from harnessix.agent.usage import UsageObservation
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import UsageObservation
 from harnessix.models.contracts import ResponseCompleted
 from harnessix.models.pricing import amount_units
 from harnessix.tools.workspace import digest

@@ -13,7 +13,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.models.pricing import amount_units, format_amount
 from harnessix.tools.workspace import digest
 from scripts import authorize_provider_reverification as management

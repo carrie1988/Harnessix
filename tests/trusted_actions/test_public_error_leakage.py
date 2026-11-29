@@ -10,8 +10,7 @@ from typing import NoReturn
 import pytest
 from pydantic import BaseModel
 
-from harnessix.agent.errors import KernelError
-from harnessix.domain.errors import UncertainEffectError
+from harnessix.domain.errors import KernelError, UncertainEffectError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception

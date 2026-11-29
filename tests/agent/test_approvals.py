@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.approvals import request_fingerprint, tool_fingerprint
-from harnessix.agent.errors import KernelError
-from harnessix.agent.ids import new_id
 from harnessix.agent.models import (
     ApprovalRequestContent,
     Budget,
@@ -23,6 +21,8 @@ from harnessix.agent.models import (
 )
 from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,

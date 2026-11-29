@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.product_config import state_backup_windows as port
 
 # Windows上无盘符的“/private”不算绝对路径，发布会在校验路径时提前拒绝；按当前平台取绝对路径。

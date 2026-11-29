@@ -9,12 +9,12 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ItemStatus, Thread, ToolCallContent, ToolResultContent
 from harnessix.delivery.contracts import WorkspaceTransactionRecord
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import WORKSPACE_PATCH_TOOL, WorkspacePatchTransactionPlanner
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.workspace_patch_source_contracts import WorkspacePatchSourceReference
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory

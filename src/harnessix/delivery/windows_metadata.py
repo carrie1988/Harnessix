@@ -6,7 +6,7 @@ import ctypes
 import hashlib
 from typing import Any
 
-from harnessix.agent.errors import KernelError
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.windows import _ByHandleFileInformation
 
 

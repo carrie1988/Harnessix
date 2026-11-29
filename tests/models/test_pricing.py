@@ -4,7 +4,7 @@ from decimal import getcontext, localcontext
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.usage import UsageObservation
+from harnessix.domain.usage import UsageObservation
 from harnessix.models.costs import bind_price, estimate_attempt
 from harnessix.models.pricing import PriceSnapshot
 from tests.models.pricing_helpers import NOW, attempt, context, price

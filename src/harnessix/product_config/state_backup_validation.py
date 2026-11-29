@@ -14,12 +14,12 @@ from uuid import UUID
 import aiosqlite
 from pydantic import JsonValue
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import Thread
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
 from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.artifacts.reference import validate_artifact_reference
 from harnessix.artifacts.sqlite import records
+from harnessix.domain.errors import KernelError
 from harnessix.product_config.session_key_codec import (
     MAX_KEY_FILE_BYTES,
     POSIX_MAGIC,

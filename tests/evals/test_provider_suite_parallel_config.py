@@ -9,9 +9,9 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.errors import KernelError
 from harnessix.agent.models import ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
 from harnessix.evals.provider_suite_contracts import CodingEvalProviderSuiteRunConfig
 from harnessix.evals.suite_execution import run_coding_eval_suite, suite_execution_fingerprint
 from harnessix.evals.suite_execution_contracts import CodingEvalSuiteCaseRunResult

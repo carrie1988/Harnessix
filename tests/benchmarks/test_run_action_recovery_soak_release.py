@@ -89,7 +89,7 @@ async def test_release_rejects_inconsistent_attempt(
         lambda path: (None, SimpleNamespace(outcome="committed", manifest_sha256="d" * 64)),
     )
 
-    from harnessix.agent.errors import KernelError
+    from harnessix.domain.errors import KernelError
 
     with pytest.raises(KernelError) as caught:
         await run_action_recovery_soak_release.run_release(tmp_path)

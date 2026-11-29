@@ -7,9 +7,9 @@ import hashlib
 
 import pytest
 
-from harnessix.agent.cancellation import TurnCancelled
-from harnessix.agent.errors import KernelError
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.errors import KernelError
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 from tests.product_config.git_delivery_plan_support import (
     canonical_bytes,

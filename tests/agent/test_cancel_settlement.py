@@ -8,8 +8,8 @@ from collections.abc import Awaitable
 
 import pytest
 
-from harnessix.agent.cancellation import CancelToken, TurnCancelled
-from harnessix.agent.errors import KernelError
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
 
 
 class SimulatedSettlementFailure(KernelError):
