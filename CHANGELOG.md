@@ -43,6 +43,16 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   它们保存在标签 `archive/parked-features-b62`。
 - 删除从未开启过的工作集模型视图（只给模型保留最近几组工具结果正文的实验选项）及其 v3 模型历史检查记录。
   开启过它的 Session（如果有）不再能打开，报 `projection_corrupt`；没有兼容处理。
+- 删除读取较早版本会话数据的代码（ADR 0200）：事件格式 v1–v21、Thread 投影 1–21、来源证明里的版本 20、21
+  与缺省值、第一版 Fork 快照，以及只应用了一部分迁移的 `sessions.db` 的原地升级。当前格式（事件与投影 22、
+  完整的 32 个迁移）不变，0.10.0b1 起写下的会话照常打开；较早的会话库由启动前的检查说明如何导出和清理，Store
+  自身遇到只有一部分迁移的库时报 `schema_too_old`、投影版本低于 22 时报 `projection_too_old`，库不改动。
+- 删除已删除功能留在会话里的内容：受管副本补丁的审批与效果、0.5 时期进程操作的审批、状态观察与
+  `waiting_action` 状态、早期的上下文压缩摘要条目；错误码 `legacy_process_state_archived`、`patch_not_enabled`、
+  `patch_batch_not_enabled` 不再出现。公开协议的 Item 种类 `process_action_state`、`context_compaction` 与
+  `approval_type` 的 `patch` 随之删除（协议版本不变），终端界面对应的状态文字与显示也删除。
+- 删除 39 个冻结的历史 Schema：`spec/agent-event-v1`–`v21`、`agent-thread-v1`–`v21` 与 `thread-fork-v1`；
+  当前生成的 Schema 只去掉上述已删除的定义。
 
 #### 面向直接导入内部模块的代码
 

@@ -11,7 +11,7 @@
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
-    "src/harnessix/agent/runtime.py": 1236,
+    "src/harnessix/agent/runtime.py": 1230,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651
   },
@@ -56,7 +56,7 @@
     },
     "harnessix.agent.runtime:AgentRuntime": {
       "kind": "class",
-      "max_lines": 1075
+      "max_lines": 1074
     },
     "harnessix.agent.runtime:AgentRuntime.__init__": {
       "kind": "function",

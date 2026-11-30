@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 2
+version: 3
 code_revision: 595d730e0158fb2ed85dc4f87545aeae292cec39
 owners:
   - core
@@ -9,6 +9,7 @@ modules:
   - thread
 related_adrs:
   - docs/adr/0198-thread-model-and-reducers-become-their-own-package.md
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0193-shared-vocabulary-lives-in-the-domain-package.md
 related_tests:
   - tests/agent/test_schemas.py
@@ -22,6 +23,16 @@ supersedes: []
 ---
 
 # Thread模块设计
+
+## 当前增量：删除旧数据兼容（ADR 0200）
+
+- 事件只有当前格式v22：删除`event_compatibility.py`（按版本拒绝新语义、按版本导出删字段）与Reducer里
+  12处按事件版本的守卫；`schema_version`收窄为`Literal[22]`，其他版本的事件解析失败。
+- 删除已删除功能的内容：单文件Patch审批与效果、0.5时期Process状态观察与`WAITING_ACTION`、早期Compaction
+  摘要Item、`patch_batch_effects.py`，以及第一版Fork快照。整组Patch审批、Process审批与`patch_batch`、
+  `process`效果字段的类型暂留给`artifacts`尚未删除的读取分支，校验器一律拒绝。
+- 当前格式不变：Item与Thread的JSON形状、`ToolCallContent`全部字段、Fork快照v2都逐字不变。分批计划见
+  [变更设计](../changes/beta-drops-old-data-compatibility.md)第14节。
 
 ## 1. 模块摘要
 

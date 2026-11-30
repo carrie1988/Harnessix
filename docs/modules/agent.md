@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 85
+version: 86
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -12,6 +12,7 @@ modules:
   - models
   - tools
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0006-thread-turn-item-event-model.md
   - docs/adr/0007-agent-loop-and-cancellation.md
@@ -58,6 +59,16 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：删除旧数据兼容（ADR 0200）
+
+- 删除只为较早版本会话存在的内核分支：`require_no_legacy_process_approval`、
+  `interaction_replies.require_decidable_by_kernel`、`ensure_approval_runtime`的Patch与Process分支（错误码
+  `legacy_process_state_archived`、`patch_not_enabled`、`patch_batch_not_enabled`随之消失）、恢复规则里的
+  `waiting_action`与旧Process审批、`apply_patch`/`apply_patch_batch`的未知结算（不归Trusted Action所有的写
+  调用照常由Turn收尾记为未知），以及整组运行停止原因与完成判断里的旧补丁效果。
+- Fork只写也只读快照v2，`_fork_spec_version`删除；Session只接受完整的32个迁移。较早版本的会话由启动前的
+  旧数据检查拒绝，见[变更设计](../changes/beta-drops-old-data-compatibility.md)。
 
 ## 当前增量：摘要超过字节预留按截断处理（ADR 0182第2版）
 
@@ -1224,6 +1235,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 86 | ADR 0200删除兼容 | 2026-11-30 | 删除历史Process审批、`WAITING_ACTION`、受管副本Patch与第一版Fork快照的内核分支；文档的版本与迁移说明改为只认当前格式 |
 | 85 | ADR 0182第2版增量 | 2026-11-30 | 摘要超过字节预留与被截断同样处理：摘要流读完再拒绝、用量照常记账，主动压缩跳过并在下一步写短重试（`SUMMARY_TOO_LONG`） |
 | 84 | 输出上限取值修复 | 2026-11-30 | 有Context Planner时主请求的输出上限只取`reserved_output_tokens`，`max_output_chars`（字符数）不再压低它；未配置Planner的内核用法不变 |
 | 83 | ADR 0179增量 | 2026-11-28 | 提案阶段的Patch结构修复：delete条目多带的`content`与任意`mode`去掉（`call_repair._repair_patch_file`；带值的`edits`不改，照常拒绝）；`AgentRuntime.__init__`的五个布尔开关改用`_switch`统一校验，错误码与说明不变 |

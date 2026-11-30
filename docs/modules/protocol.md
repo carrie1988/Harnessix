@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 17
+version: 18
 code_revision: 5e26f952ead508dcf003c73fc54e717c6a4169d7
 owners:
   - core
 modules:
   - protocol
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0009-app-server-protocol.md
   - docs/adr/0070-agent-protocol-v1-boundaries.md
   - docs/adr/0072-durable-interaction-and-pull-live-stream.md
@@ -26,6 +27,13 @@ supersedes: []
 ---
 
 # Protocol模块设计
+
+## 当前增量：删除只存在于较早会话里的公开Item（ADR 0200）
+
+- `PublicItemContent`删除`process_action_state`（`PublicProcessStateContent`）与`context_compaction`
+  （`PublicCompactionContent`），`approval_type`删除`patch`；`patch_batch`、`process`仍由Trusted Action的
+  `presentation`产生。`agent-protocol-*-v2`只删除这些定义，其余逐字不变；协议版本不变。
+- 这些形状只出现在较早版本的会话里，那些会话由启动前的旧数据检查拒绝（[变更设计](../changes/beta-drops-old-data-compatibility.md)）。
 
 ## 当前增量：用户消息注明是否由Harnessix发出（ADR 0173，Beta Issue #46）
 
@@ -1552,6 +1560,7 @@ Params摘要、State、Outcome摘要和两个时间。执行时重新读取并�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 18 | ADR 0200删除兼容 | 2026-11-30 | 删除公开Item `process_action_state`、`context_compaction`与`approval_type=patch`及其投影 |
 | 17 | ADR 0183增量 | 2026-11-29 | 协议命令账本连接的等锁上限从5秒改为与Session连接相同的60秒，两个常量的一致由测试核对；合同、Schema与账本语义不变 |
 | 16 | ADR 0168增量 | 2026-11-16 | `events/next`第14.2节：审批、提问和Turn结束由App Server立即唤醒，其余不产生Delta的事件仍以50毫秒轮询观察；合同与Schema不变 |
 | 15 | `3a97841b` 增量 | 2026-11-18 | `PublicTextContent.origin`（user/harnessix，只在user_message时出现），按派生身份判定（ADR 0173，Beta Issue #46） |

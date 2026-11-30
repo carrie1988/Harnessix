@@ -400,7 +400,7 @@ exact lease和稳定远端Ref，响应丢失后只`ls-remote`对账。
 | Session结果提交丢确认 | 读取原Plan/Audit/效果后补投影 | 创建第二个Action或Process |
 | Workspace漂移 | 执行前失败关闭 | 使用已失效审批继续写入 |
 | Process清理失败 | 显式cleanup_failed/unknown | 把非零退出与清理失败混为一谈 |
-| 旧Process Session恢复 | `legacy_process_state_archived`且不写库 | 启动已删除Worker或伪造失败终态 |
+| 较早版本的Session（含旧Process等待） | 启动前以`product_state_version_unsupported`拒绝且不写库（ADR 0200） | 启动已删除Worker或伪造失败终态 |
 | 旧Effect Journal | 离线只读检查/归档 | 当前产品自动导入或消费READY记录 |
 
 ## 13. 安全与信任边界

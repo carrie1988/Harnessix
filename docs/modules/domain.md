@@ -142,18 +142,19 @@ sequenceDiagram
     A->>A: 核对名称、版本、效果和指纹
 ```
 
-### 6.2 历史事件读取流
+### 6.2 较早版本的事件
 
 ```mermaid
 flowchart LR
-    DB[(Session DB)] --> Codec[Agent Event Codec]
-    Codec --> Legacy[Process历史内容]
-    Legacy --> Reducer[Reducer一致性校验]
-    Reducer --> View[只读Thread/Turn投影]
-    View -.resume/approve.-> Archived[legacy_process_state_archived]
+    DB[(Session DB)] --> Check[启动前旧数据检查]
+    Check -->|较早版本写入| Refuse[product_state_version_unsupported]
+    Check -->|当前格式| Codec[Agent Event Codec]
+    Codec --> Reducer[Reducer一致性校验]
 ```
 
-历史事件可以读取、投影和经Agent Protocol展示；恢复执行或作出新审批会返回稳定错误，数据库保持不变。
+0.5时期的Process审批、状态观察与`WAITING_ACTION`已不再读取（ADR 0200）：含它们的会话由启动前的旧数据检查
+拒绝并说明导出与清理办法，数据库保持不变。`ActionStatus`现在只被Thread里为`artifacts`尚未删除的历史读取分支
+保留的两个类型引用，`ALLOWED_ACTION_TRANSITIONS`已没有调用方，留待分批删除的第4批一并处理。
 
 ## 7. 接口设计与核心伪代码
 
@@ -162,13 +163,6 @@ register_tool(descriptor):
     validate descriptor is strict and immutable
     require parallel => effect_class == READ_ONLY
     freeze a deep copy in runtime catalog
-
-read_historical_process_event(event):
-    decode Process approval/effect with ActionStatus
-    validate identity, approval and monotonic transition
-    project into Thread/Turn view
-    if caller requests resume or decision:
-        raise legacy_process_state_archived
 ```
 
 根包`harnessix.__all__`为空；公共客户端只能从`harnessix.sdk`导入。该边界由治理测试固定，避免删除后的Action合同被重新包装为公共API。
@@ -180,8 +174,6 @@ read_historical_process_event(event):
 | 合同出现未知字段 | Pydantic验证失败 | 调用方按当前Schema重建 |
 | Tool定义声明可并行写 | 定义构造失败 | 修正宿主定义，不允许运行时降级 |
 | 审批指纹与调用不一致 | `approval_mismatch` | 重新读取当前审批事实 |
-| 旧Process审批尝试决定 | `legacy_process_state_archived` | 只读查看；需要处置旧库时使用归档手册 |
-| 旧Process等待尝试恢复 | `legacy_process_state_archived` | 不自动重放、不写失败终态 |
 | Trace Context缺失 | 允许为空 | 新建本地遥测上下文，不伪造业务身份 |
 
 Domain不拥有计时器或取消令牌。取消、Turn截止时间和Executor超时分别由Agent Runtime、Process/Sandbox和Provider层实现。
@@ -191,7 +183,7 @@ Domain不拥有计时器或取消令牌。取消、Turn截止时间和Executor�
 Domain本身不连接数据库。值类型通过上层Event、Plan或Config合同序列化。兼容规则：
 
 1. 当前合同字段修改必须产生新版本或迁移证据；
-2. 旧Process事件字段不得删除，直到正式数据保留策略允许停止读取；
+2. beta阶段只读写当前格式（ADR 0200），旧Process事件已停止读取；
 3. 旧Action Service请求Schema已从`spec/`删除，只能从删除前Git版本获取；
 4. 绝不把旧Effect Journal自动转换为当前Action Audit，因为两者批准权威和身份模型不同。
 
