@@ -223,8 +223,48 @@ def _decode(
     *,
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> DecodedWorkspaceRecord:
-    """解码的主体：读壳，回读并核对计划Blob，重建领域记录，再读完父目录历史。"""
+    """解码的主体：读壳，回读并核对计划Blob，重建领域记录，再读完父目录历史。
+
+    步骤：
+    1. 解析行里存的JSON（`_parse_stored_payload`）：第1版记录本身就是完整记录，直接返回，
+       不引用任何Blob；其余版本是只引用计划Blob的壳。
+    2. 按壳里的引用读出计划Blob（`_read_plan_blob`）。
+    3. 核对Blob的大小、摘要与计划指纹，把壳的字段与计划合成领域记录（`_rebuild_record`）。
+    4. 带父目录历史的记录（`WorkspaceTransactionRecordV2`）再读完父目录历史，收集它引用的Blob。
+
+    每一步之前与最后都调用`check`。数据本身损坏时抛出`delivery_store_corrupt`；`check`与读端口
+    抛出的其他异常原样传出。
+    """
     check()
+    stored = _parse_stored_payload(payload)
+    if isinstance(stored, WorkspaceTransactionRecord):
+        return DecodedWorkspaceRecord(stored, ())
+    reference = stored.plan_ref
+    check()
+    body = _read_plan_blob(read_blob, reference.sha256)
+    check()
+    record = _rebuild_record(stored, body)
+    references: tuple[WorkspaceRecordReference, ...] = (reference,)
+    if isinstance(record, WorkspaceTransactionRecordV2):
+        if pure_progress is None:
+            references += _closure_references(record.plan.source, read_blob, check)
+        else:
+            references += _closure_references(
+                record.plan.source, read_blob, check, pure_progress=pure_progress
+            )
+    check()
+    return DecodedWorkspaceRecord(record, references)
+
+
+def _parse_stored_payload(payload: str) -> WorkspaceTransactionRecord | WorkspaceStoredRecord:
+    """解析账本行里存的JSON：第1版是完整记录，其余版本按`spec_version`解析成对应的壳。
+
+    没有`spec_version`的JSON按第1版处理。
+
+    Raises:
+        KernelError: `delivery_store_corrupt`，超过大小上限、不是JSON对象、版本未登记，
+            或内容不合该版本的合同。
+    """
     try:
         _bounded_payload(payload)
         value = json.loads(payload)
@@ -232,24 +272,43 @@ def _decode(
             raise ValueError
         version = value.get("spec_version", "harnessix.workspace-transaction-record/v1")
         if version == "harnessix.workspace-transaction-record/v1":
-            return DecodedWorkspaceRecord(
-                WorkspaceTransactionRecord.model_validate_json(payload, strict=True), ()
-            )
+            return WorkspaceTransactionRecord.model_validate_json(payload, strict=True)
         envelope_type = _ENVELOPE_TYPES.get(version)
         if envelope_type is None:
             raise ValueError
-        envelope = envelope_type.model_validate_json(payload, strict=True)
+        return envelope_type.model_validate_json(payload, strict=True)
     except _INVALID_DATA:
         raise KernelError("delivery_store_corrupt", "Workspace事务账本损坏") from None
-    reference = envelope.plan_ref
-    check()
+
+
+def _read_plan_blob(read_blob: Callable[[str], bytes], digest: str) -> bytes:
+    """按摘要读出计划Blob；Blob损坏或摘要不合法时按账本损坏报告。
+
+    Raises:
+        KernelError: `delivery_store_corrupt`，读端口报出`delivery_blob_corrupt`或
+            `delivery_blob_invalid`。读端口的其他异常原样传出。
+    """
     try:
-        body = read_blob(reference.sha256)
+        return read_blob(digest)
     except KernelError as error:
         if error.code in {"delivery_blob_corrupt", "delivery_blob_invalid"}:
             raise KernelError("delivery_store_corrupt", "Workspace事务账本损坏") from None
         raise
-    check()
+
+
+def _rebuild_record(envelope: WorkspaceStoredRecord, body: bytes) -> WorkspaceTransactionRecord:
+    """核对计划Blob并把壳的字段与计划合成领域记录。
+
+    计划Blob的类型必须是bytes，大小与摘要等于壳里引用记录的值，解出的计划指纹也等于引用记录的
+    指纹。领域记录的`spec_version`取壳的`domain_spec_version`，其余字段（除壳自己的版本与计划
+    引用）原样取自壳。
+
+    Raises:
+        KernelError: `delivery_store_corrupt`，Blob与引用不符，或合成的记录不合合同。
+        KeyError: 壳的`domain_spec_version`不在`_DOMAIN_TYPES`里；各版本壳合同只允许登记过的值，
+            所以实际不会发生。
+    """
+    reference = envelope.plan_ref
     try:
         if (
             type(body) is not bytes
@@ -268,22 +327,12 @@ def _decode(
         )
         metadata["spec_version"] = envelope.domain_spec_version
         metadata["plan"] = plan.model_dump(mode="json", warnings="error")
-        record = record_type.model_validate_json(
+        return record_type.model_validate_json(
             json.dumps(metadata, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
             strict=True,
         )
     except _INVALID_DATA:
         raise KernelError("delivery_store_corrupt", "Workspace事务账本损坏") from None
-    references: tuple[WorkspaceRecordReference, ...] = (reference,)
-    if isinstance(record, WorkspaceTransactionRecordV2):
-        if pure_progress is None:
-            references += _closure_references(record.plan.source, read_blob, check)
-        else:
-            references += _closure_references(
-                record.plan.source, read_blob, check, pure_progress=pure_progress
-            )
-    check()
-    return DecodedWorkspaceRecord(record, references)
 
 
 def validate_workspace_record(record: WorkspaceTransactionRecord) -> WorkspaceTransactionRecord:

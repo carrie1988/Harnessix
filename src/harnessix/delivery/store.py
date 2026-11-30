@@ -56,8 +56,17 @@ from harnessix.workspace.terminal_read_control import (
     run_store_read_checkpoint,
 )
 
-# 事务记录的状态机：键是当前状态，值是允许的下一状态。published、diverged、unknown是终态；
-# publishing可以迁到自身，每确认一个成员推进一次游标。
+# 事务记录的状态机：键是当前状态，值是允许的下一状态。`published`、`diverged`、`unknown`是终态；
+# `publishing`可以迁到自身，每确认一个成员推进一次游标。迁移的触发方（`filesystem.py`）：
+# - `prepared`→`publishing`：发布开始，来源快照复核通过。
+# - `publishing`→`publishing`：一个成员写入并观察到后像，游标加1。
+# - `publishing`/`interrupted`→`published`：最后一个成员确认，或核对发现全部成员已是后像。
+# - `publishing`→`interrupted`：核对发现前若干个成员已是后像、其余是前像。
+# - `interrupted`→`publishing`：从游标处继续发布。
+# - 任一非终态→`diverged`：磁盘与成员的前后像都对不上，或已写成员不是计划顺序的前缀，
+#   或`prepared`的事务被发现已全部是后像（`delivery_unowned_effect`）。
+# - `publishing`→`unknown`：成员写完却观察不到后像（`delivery_effect_unknown`）。
+# 表里另外允许的`prepared`→`unknown`与`interrupted`→`unknown`在`filesystem.py`里没有触发方。
 _TRANSITIONS: dict[TransactionState, frozenset[TransactionState]] = {
     "prepared": frozenset({"publishing", "diverged", "unknown"}),
     "publishing": frozenset({"publishing", "interrupted", "published", "diverged", "unknown"}),
@@ -66,6 +75,23 @@ _TRANSITIONS: dict[TransactionState, frozenset[TransactionState]] = {
     "diverged": frozenset(),
     "unknown": frozenset(),
 }
+
+
+def _is_direct_successor(
+    before: WorkspaceTransactionRecord, after: WorkspaceTransactionRecord
+) -> bool:
+    """判断`after`是否是`before`的直接后继记录。
+
+    条件全部成立才是：同一事务ID与同一计划；序号正好加1；状态迁移在`_TRANSITIONS`里；
+    游标不回退。
+    """
+    return (
+        after.transaction_id == before.transaction_id
+        and after.plan == before.plan
+        and after.sequence == before.sequence + 1
+        and after.state in _TRANSITIONS[before.state]
+        and after.cursor >= before.cursor
+    )
 
 
 class SQLiteWorkspaceTransactionStore:
@@ -204,29 +230,13 @@ class SQLiteWorkspaceTransactionStore:
         self._check()
         before = self._validate(current)
         after = self._validate(updated)
-        if (
-            after.transaction_id != before.transaction_id
-            or after.plan != before.plan
-            or after.sequence != before.sequence + 1
-            or after.state not in _TRANSITIONS[before.state]
-            or after.cursor < before.cursor
-        ):
+        if not _is_direct_successor(before, after):
             raise KernelError("delivery_transition_invalid", "Workspace事务状态迁移无效")
         payload = self._encode(after)
         try:
             self._db.execute("BEGIN IMMEDIATE")
             self._admit(after)
-            stored = self._db.execute(
-                "SELECT state, sequence, payload FROM workspace_transactions "
-                "WHERE transaction_id=?",
-                (str(before.transaction_id),),
-            ).fetchone()
-            if (
-                stored is None
-                or stored[:2] != (before.state, before.sequence)
-                or self.decode_payload(stored[2]).record != before
-            ):
-                raise KernelError("delivery_transaction_stale", "Workspace事务已由其他owner推进")
+            stored_payload = self._require_current_record(before)
             self._db.execute(
                 "UPDATE workspace_transactions SET state=?, sequence=?, payload=? "
                 "WHERE transaction_id=? AND sequence=? AND payload=?",
@@ -236,7 +246,7 @@ class SQLiteWorkspaceTransactionStore:
                     payload,
                     str(after.transaction_id),
                     before.sequence,
-                    stored[2],
+                    stored_payload,
                 ),
             )
             self._db.execute(
@@ -253,6 +263,28 @@ class SQLiteWorkspaceTransactionStore:
             if self._db.in_transaction:
                 self._db.execute("ROLLBACK")
             raise
+
+    def _require_current_record(self, expected: WorkspaceTransactionRecord) -> str:
+        """在调用方的事务里确认库里的当前记录仍是`expected`，返回它存储的JSON。
+
+        比较状态与序号两列，并把存储的JSON解码后与`expected`整体比较。
+
+        Raises:
+            KernelError: `delivery_transaction_stale`，记录不存在或已被别的持有者推进；
+                解码失败的错误见`decode_payload`。
+        """
+        stored = self._db.execute(
+            "SELECT state, sequence, payload FROM workspace_transactions WHERE transaction_id=?",
+            (str(expected.transaction_id),),
+        ).fetchone()
+        if (
+            stored is None
+            or stored[:2] != (expected.state, expected.sequence)
+            or self.decode_payload(stored[2]).record != expected
+        ):
+            raise KernelError("delivery_transaction_stale", "Workspace事务已由其他owner推进")
+        stored_payload: str = stored[2]
+        return stored_payload
 
     def load(
         self,
@@ -519,14 +551,19 @@ def _write_blob_body(
     read_blob: Callable[[str], bytes],
     checkpoint: Callable[[], None],
 ) -> None:
-    """原 CAS 写入算法及限额不变；控制异常穿过文件错误转换边界。"""
-    if (
-        not _valid_digest(digest)
-        or type(body) is not bytes
-        or len(body) > MAX_TRANSACTION_FILE_BYTES
-        or hashlib.sha256(body).hexdigest() != digest
-    ):
-        raise KernelError("delivery_blob_invalid", "Workspace事务Blob与摘要不一致")
+    """原 CAS 写入算法及限额不变；控制异常穿过文件错误转换边界。
+
+    步骤：
+    1. 摘要格式合法、正文是不超过单文件上限的bytes且摘要相符，否则抛出`delivery_blob_invalid`。
+    2. 同名Blob已存在时只回读比较：相同则直接返回（写入幂等），不同则抛出
+       `delivery_blob_conflict`。
+    3. 以`O_EXCL`与0600权限新建同目录的临时文件，分块写完正文并刷盘（`_write_body`）。
+    4. 用`os.replace`原子改名为摘要文件名，刷CAS目录项，再回读确认内容相同。
+
+    第3、4步的`OSError`转换为`delivery_storage_unavailable`；检查点与回读端口抛出的异常原样传出。
+    临时文件只在本次`O_EXCL`创建成功后才删除，不会删掉同名的别人的文件。
+    """
+    _require_valid_blob(digest, body)
     target = blobs / digest
     if target.exists():
         if read_blob(digest) != body:
@@ -545,15 +582,7 @@ def _write_blob_body(
     try:
         descriptor = os.open(temporary, flags, 0o600)
         temporary_owned = True
-        offset = 0
-        while offset < len(body):
-            _controlled_io(checkpoint)
-            written = os.write(descriptor, body[offset : offset + 65_536])
-            if written <= 0:
-                raise OSError
-            offset += written
-        _controlled_io(checkpoint)
-        os.fsync(descriptor)
+        _write_body(descriptor, body, checkpoint)
         os.close(descriptor)
         descriptor = None
         os.replace(temporary, target)
@@ -573,6 +602,43 @@ def _write_blob_body(
                 temporary.unlink()
             except OSError:
                 pass
+
+
+def _require_valid_blob(digest: str, body: bytes) -> None:
+    """要求摘要格式合法、正文是不超过单文件上限的bytes，且正文的SHA-256等于摘要。
+
+    Raises:
+        KernelError: `delivery_blob_invalid`，任一条件不成立。
+    """
+    if (
+        not _valid_digest(digest)
+        or type(body) is not bytes
+        or len(body) > MAX_TRANSACTION_FILE_BYTES
+        or hashlib.sha256(body).hexdigest() != digest
+    ):
+        raise KernelError("delivery_blob_invalid", "Workspace事务Blob与摘要不一致")
+
+
+# 写入临时Blob时每次`os.write`最多写出的字节数（64 KiB）。
+_WRITE_CHUNK_BYTES = 65_536
+
+
+def _write_body(descriptor: int, body: bytes, checkpoint: Callable[[], None]) -> None:
+    """分块写完正文并刷盘；每块之前与刷盘之前各调用一次检查点。
+
+    Raises:
+        OSError: 写入返回0或负数字节，或写入、刷盘失败。
+        UpstreamCheckpointError: 检查点抛出的异常（经`_controlled_io`包装）。
+    """
+    offset = 0
+    while offset < len(body):
+        _controlled_io(checkpoint)
+        written = os.write(descriptor, body[offset : offset + _WRITE_CHUNK_BYTES])
+        if written <= 0:
+            raise OSError
+        offset += written
+    _controlled_io(checkpoint)
+    os.fsync(descriptor)
 
 
 def _valid_digest(value: str) -> bool:
