@@ -1,4 +1,8 @@
-"""把显式白名单内的低风险只读Trusted Action导出为本地MCP stdio服务。"""
+"""把显式白名单内的低风险只读Trusted Action导出为本地MCP stdio服务。
+
+每次调用都重新核对导出项与当前的可信Binding一致，再经Trusted Action路由规划与执行；需要审批或
+被拒绝的计划不执行。成功结果返回之前另经字段授权、秘密扫描与大小限制；失败只向客户端返回错误码。
+"""
 
 from __future__ import annotations
 
@@ -48,7 +52,15 @@ from harnessix.trusted_actions.router import ExtensionActionPort
 
 @dataclass(frozen=True, slots=True)
 class McpExportedTool:
-    """MCP Server向客户端公开的脱敏Tool定义。"""
+    """MCP Server向客户端公开的脱敏Tool定义。
+
+    Attributes:
+        public_name: 向MCP客户端公开的Tool名称。
+        binding_name: 它对应的Trusted Action工具名。
+        description: 向客户端展示的说明。
+        input_schema: 输入Schema；构造时校验并规范化，须与Binding登记的Schema摘要一致。
+        descriptor: 可选的工具描述；给出时须与Binding的名称、版本和指纹一致，并提供输出Schema。
+    """
 
     public_name: str
     binding_name: str
@@ -78,6 +90,19 @@ class HarnessixMcpServer:
         version: str = "0.8.4",
         secret_scope: SecretPublicationScope | None = None,
     ) -> None:
+        """登记导出项，并确认每一项都对应一个已注册、低风险、只读的Action。
+
+        Args:
+            port: Trusted Action的规划与执行入口。
+            exports: 导出的Tool，至少一个，公开名称不得重复。
+            name: 向客户端报告的服务端名称。
+            version: 向客户端报告的服务端版本。
+            secret_scope: 检查输出里秘密值的保护范围；计划带有Secret而没有给出时，调用失败。
+
+        Raises:
+            KernelError: `mcp_export_invalid`、`mcp_export_not_registered`、
+                `mcp_export_policy_invalid`、`mcp_export_contract_invalid`。
+        """
         if not exports:
             raise KernelError("mcp_export_invalid", "MCP Server至少需要一个导出Tool")
         if len({item.public_name for item in exports}) != len(exports):
@@ -102,9 +127,11 @@ class HarnessixMcpServer:
 
     @property
     def low_level_server(self) -> Server[dict[str, object]]:
+        """底层的MCP SDK Server对象，供调用方接到stdio之外的传输上。"""
         return self._server
 
     async def serve_stdio(self) -> None:
+        """在本进程的标准输入输出上提供服务，直到对端关闭连接。"""
         async with stdio_server() as (read_stream, write_stream):
             await self._server.run(
                 read_stream,
@@ -117,6 +144,7 @@ class HarnessixMcpServer:
         _: ServerRequestContext[dict[str, object]],
         __: PaginatedRequestParams | None,
     ) -> ListToolsResult:
+        """列出当前仍已注册的导出Tool；每次都按当前Binding重新核对，并声明结果不可缓存。"""
         current = {binding.tool: binding for binding in self._port.bindings()}
         tools: list[Tool] = []
         for exported in self._exports:
@@ -143,6 +171,11 @@ class HarnessixMcpServer:
         _: ServerRequestContext[dict[str, object]],
         params: CallToolRequestParams,
     ) -> CallToolResult:
+        """处理一次Tool调用：核对导出项与Binding、校验参数、规划并执行。
+
+        计划不是ready（需要审批或被拒绝）时不执行。成功结果经公开检查后返回；任何失败都只返回
+        错误码，不带异常文本。
+        """
         exported = self._by_public_name.get(params.name)
         if exported is None:
             return _tool_error("mcp_export_not_found")
@@ -215,6 +248,10 @@ async def _validate_export_output(
 
 
 def _validate_export_binding(binding: TrustedToolBinding, exported: McpExportedTool) -> None:
+    """导出项对应的Binding必须低风险、只读、没有恢复方式，且输入Schema一致。
+
+    导出项带工具描述时，描述还必须与Binding的名称、版本和指纹一致。
+    """
     if (
         binding.effect_class is not EffectClass.READ_ONLY
         or binding.risk_level is not RiskLevel.LOW
@@ -235,6 +272,7 @@ def _validate_export_binding(binding: TrustedToolBinding, exported: McpExportedT
 
 
 def _tool_success(outcome: ActionExecutionOutcome) -> CallToolResult:
+    """把成功的输出限界后，同时作为文本内容与结构化内容返回。"""
     output = bounded_mcp_output(outcome.output)
     text = json.dumps(
         output,
@@ -251,6 +289,7 @@ def _tool_success(outcome: ActionExecutionOutcome) -> CallToolResult:
 
 
 def _tool_error(code: str) -> CallToolResult:
+    """构造只含错误码的错误结果；不是规范错误码的文本换成`mcp_export_failed`，不带给客户端。"""
     safe_code = code if re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code) else "mcp_export_failed"
     return CallToolResult(
         content=[TextContent(type="text", text=f"Harnessix Tool执行失败：{safe_code}")],

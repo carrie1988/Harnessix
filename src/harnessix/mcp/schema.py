@@ -1,4 +1,9 @@
-"""MCP工具接入：规范化并校验外部JSON Schema参数。"""
+"""MCP工具接入：规范化并校验外部JSON Schema参数。
+
+服务端给出的Schema、模型给出的参数、服务端返回的结果都是不可信输入。这里把它们往返成规范JSON，
+限制字节数、嵌套深度与节点数，并只接受不会让校验器执行外来正则或解析外部引用的Schema，然后才
+交给JSON Schema校验器。
+"""
 
 from __future__ import annotations
 
@@ -11,28 +16,39 @@ from pydantic import ConfigDict, JsonValue, RootModel
 
 from harnessix.domain.errors import KernelError
 
+# 服务端给出的一份Tool Schema的上限：规范JSON字节数、嵌套深度、节点数。
 MAX_MCP_SCHEMA_BYTES = 128 * 1024
 MAX_MCP_SCHEMA_DEPTH = 32
 MAX_MCP_SCHEMA_NODES = 2048
+# 一次调用参数的上限；其中深度与节点数的上限也用于调用结果。
 MAX_MCP_ARGUMENT_BYTES = 256 * 1024
 MAX_MCP_ARGUMENT_DEPTH = 64
 MAX_MCP_ARGUMENT_NODES = 10_000
+# 一次调用结果的规范JSON字节上限。
 MAX_MCP_OUTPUT_BYTES = 1024 * 1024
 
+# 接受的`$schema`取值；Schema没有声明方言时同样按2020-12处理。
 _DRAFT_2020_12 = frozenset(
     {
         "https://json-schema.org/draft/2020-12/schema",
         "https://json-schema.org/draft/2020-12/schema#",
     }
 )
+# 会让校验器执行服务端所给正则表达式的关键字；出现在Schema的任何层级都拒绝。
 _UNBOUNDED_REGEX_KEYWORDS = frozenset({"pattern", "patternProperties"})
 
 
+# 已按捕获的输入Schema校验并规范化过的MCP调用参数（一个JSON对象）。只由validate_mcp_arguments
+# 构造，作为Trusted Action的输入模型在规划与执行之间传递；不可变、严格类型、不接受NaN与无穷。
 class McpToolArguments(RootModel[dict[str, JsonValue]]):
     model_config = ConfigDict(frozen=True, strict=True, allow_inf_nan=False)
 
 
 def canonical_json_object(value: Mapping[str, object], *, error_code: str) -> dict[str, JsonValue]:
+    """把映射往返成规范JSON对象并返回副本，以确认它是纯JSON（不含NaN、无穷或非JSON类型）。
+
+    不是JSON对象或无法序列化时按`error_code`失败。
+    """
     try:
         encoded = json.dumps(
             value,
@@ -50,6 +66,15 @@ def canonical_json_object(value: Mapping[str, object], *, error_code: str) -> di
 
 
 def validate_mcp_input_schema(value: Mapping[str, object]) -> dict[str, JsonValue]:
+    """校验服务端给出的一份JSON Schema，返回可以安全交给校验器的规范副本。
+
+    要求：根类型是object；方言是2020-12或没有声明；字节数、嵌套深度与节点数在上限之内；不含
+    `pattern`、`patternProperties`与`$id`，`$ref`只能指向文档内部；符合2020-12的元Schema。
+    Tool的输出Schema也用它校验。
+
+    Raises:
+        KernelError: `mcp_tool_schema_invalid`。
+    """
     schema = canonical_json_object(value, error_code="mcp_tool_schema_invalid")
     encoded = _json_bytes(schema, "mcp_tool_schema_invalid")
     if len(encoded) > MAX_MCP_SCHEMA_BYTES:
@@ -78,7 +103,12 @@ def validate_mcp_input_schema(value: Mapping[str, object]) -> dict[str, JsonValu
 def validate_mcp_arguments(
     schema: Mapping[str, object], arguments: Mapping[str, object]
 ) -> McpToolArguments:
-    """按固定MCP输入Schema校验并规范化参数。"""
+    """按固定MCP输入Schema校验并规范化参数。
+
+    Raises:
+        KernelError: `tool_invalid_arguments`（参数不是规范JSON对象、超过大小或复杂度上限，或
+            不符合Schema）、`mcp_tool_schema_invalid`（Schema本身不合规）。
+    """
     checked_schema = validate_mcp_input_schema(schema)
     checked_arguments = canonical_json_object(arguments, error_code="tool_invalid_arguments")
     if len(_json_bytes(checked_arguments, "tool_invalid_arguments")) > MAX_MCP_ARGUMENT_BYTES:
@@ -102,6 +132,12 @@ def validate_mcp_arguments(
 def validate_mcp_structured_output(
     schema: Mapping[str, object], value: object
 ) -> dict[str, JsonValue]:
+    """按Tool的输出Schema校验结构化结果，返回限界后的结果对象。
+
+    Raises:
+        KernelError: `mcp_result_schema_invalid`（不是对象或不符合Schema）、`mcp_result_invalid`、
+            `mcp_result_too_large`、`mcp_tool_schema_invalid`。
+    """
     checked_schema = validate_mcp_input_schema(schema)
     checked_value = bounded_mcp_output(value)
     if not isinstance(checked_value, dict):
@@ -116,6 +152,11 @@ def validate_mcp_structured_output(
 
 
 def bounded_mcp_output(value: object) -> JsonValue:
+    """确认值是规范JSON且在字节数、深度与节点数的上限之内，返回往返后的副本。
+
+    Raises:
+        KernelError: `mcp_result_too_large`（超过字节上限）、`mcp_result_invalid`。
+    """
     try:
         encoded = _json_bytes(value, "mcp_result_invalid")
         if len(encoded) > MAX_MCP_OUTPUT_BYTES:
@@ -136,6 +177,7 @@ def bounded_mcp_output(value: object) -> JsonValue:
 
 
 def _json_bytes(value: object, error_code: str) -> bytes:
+    """值的规范JSON字节（键排序、紧凑分隔符、不含NaN）；无法序列化时按`error_code`失败。"""
     try:
         return json.dumps(
             value,
@@ -156,6 +198,10 @@ def _inspect_json_tree(
     error_code: str,
     inspect_schema: bool,
 ) -> None:
+    """用显式栈遍历JSON树，限制节点数、深度以及键与字符串的字节数。
+
+    `inspect_schema`为真时把它当作JSON Schema，另外拒绝正则关键字、`$id`与指向文档之外的`$ref`。
+    """
     stack = [(value, 0)]
     nodes = 0
     while stack:

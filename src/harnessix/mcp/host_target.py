@@ -47,6 +47,7 @@ class McpHostStdioTarget:
 
     @property
     def target_sha256(self) -> str:
+        """目标摘要：由服务端标识与配置定义的摘要构成，配置有变化即不同。"""
         return canonical_digest(
             {
                 "kind": self.transport,
@@ -57,13 +58,16 @@ class McpHostStdioTarget:
 
     @property
     def sandbox_profile_digest(self) -> None:
+        """本机目标不在Sandbox里运行，恒为`None`。"""
         return None
 
     @property
     def sandbox_network(self) -> None:
+        """本机目标不在Sandbox里运行，恒为`None`。"""
         return None
 
     def build_client(self, stack: AsyncExitStack) -> Client:
+        """以配置的绝对命令、参数、工作目录与给定的环境经stdio启动服务端。"""
         # Server的stderr常含调试信息，可能带出配置值；丢弃而不转给终端或日志。
         stderr = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
         parameters = StdioServerParameters(
@@ -80,8 +84,10 @@ class McpHostStdioTarget:
         )
 
     async def cleanup(self) -> None:
+        """没有额外的资源需要清理。"""
         # SDK退出stdio上下文时已终止子进程（Windows经Job Object回收进程树）。
         return None
 
     def redaction_values(self) -> tuple[bytes, ...]:
+        """配置里声明的秘密值（UTF-8字节），用来抹去调用结果里的回显。"""
         return tuple(value.encode() for value in self.secret_values if value)
