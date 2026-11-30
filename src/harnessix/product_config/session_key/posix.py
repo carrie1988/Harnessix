@@ -21,10 +21,15 @@ from harnessix.product_config.session_key.codec import (
     unavailable,
 )
 
+# 每次打开都附带：不让子进程继承描述符，不跟随末段的符号链接。
 _FLAGS = os.O_CLOEXEC | os.O_NOFOLLOW if os.name == "posix" else 0
 
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:
+    """文件的身份与修订：设备、inode、权限、属主、链接数、大小和两个时间戳。
+
+    两次取值相同，说明是同一个文件且其间没有被改动。
+    """
     return (
         info.st_dev,
         info.st_ino,
@@ -44,6 +49,10 @@ def _directory_identity(info: os.stat_result) -> tuple[int, ...]:
 
 
 def _private(info: os.stat_result, *, directory: bool = False, links: int = 1) -> None:
+    """要求对象属于当前用户、类型相符、权限恰为0600（目录0700），文件的硬链接数恰为`links`。
+
+    不符合时直接拒绝，不尝试修正权限。
+    """
     if (
         info.st_uid != os.getuid()
         or stat.S_IMODE(info.st_mode) != (0o700 if directory else 0o600)
@@ -81,6 +90,10 @@ def _private_acl(descriptor: int) -> None:
 
 
 def _open_file(parent: int, name: str, *, create: bool = False) -> int:
+    """在目录描述符`parent`下打开（可创建）一个私有文件，返回描述符，由调用方关闭。
+
+    打开后核对权限与ACL，并确认描述符与目录项指向同一个对象；失败时描述符已关闭。
+    """
     flags = os.O_RDWR | _FLAGS | (os.O_CREAT if create else 0)
     descriptor = os.open(name, flags, 0o600, dir_fd=parent)
     try:
@@ -96,6 +109,10 @@ def _open_file(parent: int, name: str, *, create: bool = False) -> int:
 
 
 def _read(parent: int, name: str) -> bytes:
+    """读出一个密钥文件的全部字节（含`POSIX_MAGIC`），并确认它完整、合法且读取期间未变。
+
+    载荷只试解析一次用来校验，解析出的副本随即清零。
+    """
     descriptor = _open_file(parent, name)
     try:
         before = os.fstat(descriptor)
@@ -124,6 +141,11 @@ def _exists(parent: int, name: str) -> bool:
 
 
 def _settle_published(parent: int) -> None:
+    """删除发布后留下的候选名`key.v1.pending`。
+
+    硬链接发布之后、删除候选之前中断，会留下两个名字指向同一个inode；只有确认是这种状态
+    才删除候选，其他情况拒绝。
+    """
     if not _exists(parent, "key.v1.pending"):
         return
     key = os.stat("key.v1", dir_fd=parent, follow_symlinks=False)
@@ -137,6 +159,11 @@ def _settle_published(parent: int) -> None:
 
 
 def _publish(root: int, parent: int, fault: Callable[[str], None]) -> None:
+    """首次创建密钥并发布为`key.v1`。
+
+    状态目录里已有Session库却没有密钥时拒绝：不为旧库生成新的身份。候选先写入
+    `key.v1.pending`并落盘（上次中断留下的候选校验后沿用），再用硬链接发布，最后删除候选名。
+    """
     if any(_exists(root, name) for name in ("sessions.db", "sessions.db-wal", "sessions.db-shm")):
         raise unavailable()
     if _exists(parent, "key.v1.pending"):
@@ -168,6 +195,7 @@ def _publish(root: int, parent: int, fault: Callable[[str], None]) -> None:
 
 
 def _load_locked(root: int, parent: int, fault: Callable[[str], None]) -> bytes:
+    """持有`.lock`独占锁期间读取密钥，必要时先创建或完成上次未结束的发布；返回载荷原文。"""
     descriptor = _open_file(parent, ".lock", create=True)
     try:
         acquire_exclusive_file_lock(descriptor)
@@ -183,7 +211,23 @@ def _load_locked(root: int, parent: int, fault: Callable[[str], None]) -> bytes:
 
 
 def load_posix_key(path: Path, fault: Callable[[str], None]) -> bytes:
-    """全部操作锚定私有目录FD；危险权限不静默chmod修复。"""
+    """全部操作锚定私有目录FD；危险权限不静默chmod修复。
+
+    读取（必要时首次创建）`path/session-auth/key.v1`里的密钥载荷。状态目录、`session-auth`
+    与密钥文件都必须属于当前用户且权限恰为0700/0600（macOS上还不能带扩展ACL）；读取前后
+    各核对一次，期间目录被替换或权限变化都会拒绝。
+
+    Args:
+        path: 产品状态目录，必须已存在。
+        fault: 故障注入钩子，仅测试使用。
+
+    Returns:
+        载荷原文（不可变`bytes`），交给`decode_payload`解析。
+
+    Raises:
+        KernelError: `publication_key_busy`，另一个进程正持有初始化锁；其余任何失败都是
+            `publication_key_unavailable`。
+    """
     root = os.open(path, os.O_RDONLY | os.O_DIRECTORY | _FLAGS)
     parent: int | None = None
     try:

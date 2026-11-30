@@ -13,10 +13,12 @@ from harnessix.product_config.session_key.loader import load_session_key
 from harnessix.session.publication_seal import PublicationScope
 from harnessix.session.store_publication import SessionPublicationBinding
 
+# 等待密钥加载的时间上限（秒）。
 KEY_LOAD_TIMEOUT_SECONDS = 5.0
 
 
 async def _load_owned(root: Path) -> OwnedSessionKey:
+    """在线程里加载密钥；本协程被取消时，等加载线程结束并清零它返回的密钥后再传播取消。"""
     task = asyncio.create_task(asyncio.to_thread(load_session_key, root))
     try:
         return await asyncio.shield(task)
@@ -38,6 +40,20 @@ async def _load_owned(root: Path) -> OwnedSessionKey:
 async def open_product_session_binding(
     root: Path, protection: PublicationScope
 ) -> AsyncIterator[SessionPublicationBinding]:
+    """加载状态目录的Session密钥，并在上下文内提供用它签发与验证的Binding。
+
+    Binding与密钥都归本上下文所有：退出时先关闭Binding，再清零加载到的密钥；调用方不得在
+    上下文之外继续使用Binding。加载线程无法中途终止，所以超时或取消后仍会等它结束并清零
+    它返回的密钥，然后才抛出。
+
+    Args:
+        root: 产品状态目录。
+        protection: 签发新事件时使用的公开保护作用域。
+
+    Raises:
+        KernelError: `publication_key_timeout`，加载超过`KEY_LOAD_TIMEOUT_SECONDS`；
+            以及`load_session_key`抛出的`publication_key_unavailable`、`publication_key_busy`。
+    """
     try:
         async with asyncio.timeout(KEY_LOAD_TIMEOUT_SECONDS):
             material = await _load_owned(root)

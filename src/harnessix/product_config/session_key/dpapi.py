@@ -10,10 +10,13 @@ from harnessix.product_config.session_key.codec import MAX_KEY_FILE_BYTES, unava
 
 
 class _Blob(ctypes.Structure):
+    """Win32的`DATA_BLOB`：字节数与数据指针。"""
+
     _fields_ = [("size", ctypes.c_uint32), ("data", ctypes.c_void_p)]
 
 
 def _api() -> tuple[Any, Any]:
+    """加载`crypt32`与`kernel32`并声明所用函数的签名；非Windows平台直接拒绝。"""
     if os.name != "nt":
         raise unavailable()
     crypt = ctypes.__dict__["WinDLL"]("crypt32", use_last_error=True)
@@ -37,7 +40,22 @@ def _api() -> tuple[Any, Any]:
 
 
 def transform(body: bytes, *, unprotect: bool) -> bytes:
-    """固定应用用途熵不是额外Secret；只使用用户作用域与UI_FORBIDDEN。"""
+    """固定应用用途熵不是额外Secret；只使用用户作用域与UI_FORBIDDEN。
+
+    用DPAPI保护（`unprotect=False`）或解除保护（`unprotect=True`）一段字节。输入的工作副本
+    和系统返回的缓冲区在函数返回前清零；返回值是不可变`bytes`，无法清零，由调用方尽快丢弃。
+
+    Args:
+        body: 待处理的字节，长度1到`MAX_KEY_FILE_BYTES`。
+        unprotect: 方向。
+
+    Returns:
+        保护后的密文，或解除保护后的原文。
+
+    Raises:
+        KernelError: `publication_key_unavailable`，输入不合法、不在Windows上，或系统调用
+            失败（例如密文无法解除保护）。失败后不换用其他身份或明文重试。
+    """
     if type(body) is not bytes or not 1 <= len(body) <= MAX_KEY_FILE_BYTES:
         raise unavailable()
     crypt, kernel = _api()
