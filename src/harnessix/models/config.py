@@ -1,4 +1,11 @@
-"""模型Provider适配：定义Provider连接、重试与HTTP限制配置。"""
+"""模型Provider的连接配置：端点、凭据来源、期限与重试、HTTP大小限制，以及OpenAI-compatible端点的扩展开关。
+
+Provider构造时深拷贝并重新校验配置；导出的Schema冻结在`spec/openai-chat-config-v1.schema.json`与
+`spec/anthropic-config-v1.schema.json`。多数扩展字段取默认值时不进入序列化，已有配置的序列化与恢复
+指纹因此不变。配置只记录API Key所在的环境变量名，不保存凭据。
+
+不负责：按环境选择代理（`models.proxy`）。
+"""
 
 from __future__ import annotations
 
@@ -21,6 +28,7 @@ class ChatCapabilities(ContractModel):
 
     @model_validator(mode="after")
     def validate_tools(self) -> Self:
+        """并行工具调用要求开启工具调用。"""
         if self.parallel_tool_calls and not self.tool_calls:
             raise ValueError("并行工具能力要求工具调用能力")
         return self
@@ -96,6 +104,10 @@ LoopbackProxyUrl = Annotated[
 ]
 
 
+# 两种Provider共用的HTTP配置。timeout_seconds是一次请求（含全部重试）的总期限；io_timeout_seconds是
+# 连接、写入与流式读取静默的期限；max_attempts含首次尝试。max_request_bytes限制出站请求体，
+# max_response_bytes、max_frame_bytes与max_chunks限制响应流（models._bounded_http）。base_url必须是
+# HTTPS；明文HTTP只限本机回环，或private_network_endpoint显式声明的内网自托管端点。
 class ModelHTTPConfig(ContractModel):
     base_url: str = Field(max_length=2048)
     model: str = Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_.:/-]+$")
@@ -122,9 +134,12 @@ class ModelHTTPConfig(ContractModel):
     @model_validator(mode="before")
     @classmethod
     def validated_base_url(cls, data: object) -> object:
+        """按同一对象上的private_network_endpoint声明校验并规范base_url。"""
         return with_validated_base_url(data, private_network_field="private_network_endpoint")
 
 
+# OpenAI Chat Completions及兼容端点（DashScope、DeepSeek、vLLM等）的配置。思考、前缀缓存、工具选择与
+# 结果格式等扩展开关各有说明，组合约束由下方两个校验器保证。
 class OpenAIChatConfig(ModelHTTPConfig):
     base_url: str = Field(default="https://api.openai.com/v1", max_length=2048)
     api_key_env: str = Field(default="OPENAI_API_KEY", pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
@@ -177,6 +192,7 @@ class OpenAIChatConfig(ModelHTTPConfig):
 
     @model_validator(mode="after")
     def validate_implicit_cache_usage(self) -> Self:
+        """隐式缓存用量口径只能配合stable_tail；按工具步骤开启思考要求显式开启思考。"""
         if self.implicit_cache_usage and self.prompt_cache != "stable_tail":
             raise ValueError("隐式缓存用量口径只用于不打缓存标记的自动前缀缓存")
         if self.thinking_tool_steps_only and self.enable_thinking is not True:
@@ -185,6 +201,11 @@ class OpenAIChatConfig(ModelHTTPConfig):
 
     @model_validator(mode="after")
     def validate_thinking_budget(self) -> Self:
+        """校验思考参数的组合，任一不满足即校验失败。
+
+        思考预算要求开启思考且低于输出上限；显式思考格式要求显式开关，且不能与预算或强度档位同用；
+        强度档位要求开启思考，且不能与预算同用。
+        """
         if self.thinking_budget is not None and (
             self.enable_thinking is not True or self.thinking_budget >= self.max_output_tokens
         ):
@@ -199,6 +220,8 @@ class OpenAIChatConfig(ModelHTTPConfig):
         return self
 
 
+# Anthropic Messages API的配置：在ModelHTTPConfig之上只加默认端点、凭据变量与本机代理；请求固定关闭
+# thinking（models._anthropic_mapping）。
 class AnthropicConfig(ModelHTTPConfig):
     base_url: str = Field(default="https://api.anthropic.com", max_length=2048)
     api_key_env: str = Field(default="ANTHROPIC_API_KEY", pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")

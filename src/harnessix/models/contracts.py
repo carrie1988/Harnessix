@@ -1,4 +1,11 @@
-"""模型Provider适配：定义版本化数据合同及其跨字段一致性校验。"""
+"""Provider中立的模型端口合同：模型请求、流式Provider事件与Provider协议。
+
+Runtime把一个模型步骤交给Provider时构造`ModelRequest`；Provider以`ProviderEvent`流回报：响应开始、
+正文增量与终值、工具调用提案或拒绝、终态，以及尝试账本事件（`domain.usage`）。事件流的合同冻结在
+`spec/provider-event-v4.schema.json`。
+
+不负责：具体服务的线协议映射（`openai_chat`、`anthropic`及其私有模块）、事件的持久化（`agent.runtime`）。
+"""
 
 from __future__ import annotations
 
@@ -14,6 +21,10 @@ from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, Mo
 from harnessix.thread.models import Budget, Item, Usage
 
 
+# 一个模型步骤交给Provider的请求：模型历史、本步可执行的工具、指令与Turn预算，以及只影响说明文字
+# 与调度的提示字段。consumed_usage、input_tokens_upper_bound、remaining_calls与affordable_requests
+# 只用于给模型的预算说明，不是准入；remaining_tokens是本次请求的输出上限，缺省时取
+# Budget.max_tokens。
 class ModelRequest(ContractModel):
     thread_id: UUID
     turn_id: UUID
@@ -40,10 +51,16 @@ class ModelRequest(ContractModel):
 
     @property
     def wire_tools(self) -> tuple[ToolDescriptor, ...]:
+        """线上广告的工具目录：设置了catalog_tools时用它，否则就是tools。"""
         return self.tools if self.catalog_tools is None else self.catalog_tools
 
     @model_validator(mode="after")
     def validate_tool_choice(self) -> Self:
+        """校验工具选择，任一不满足即校验失败。
+
+        可执行工具必须逐字属于线上目录；required至少要有一个可执行工具；强制工具只能配合required，
+        且必须可执行。
+        """
         if self.catalog_tools is not None:
             catalog = {tool.name: tool for tool in self.catalog_tools}
             if len(catalog) != len(self.catalog_tools) or any(
@@ -60,16 +77,19 @@ class ModelRequest(ContractModel):
         return self
 
 
+# 响应开始，携带服务端的响应ID。
 class ResponseStarted(ContractModel):
     type: Literal["response_started"] = "response_started"
     response_id: str = Field(min_length=1, max_length=256)
 
 
+# 一段正文开始；content_id在本次响应内标识这段正文，后续增量与终值都引用它。
 class TextStarted(ContractModel):
     type: Literal["text_started"] = "text_started"
     content_id: str = Field(min_length=1, max_length=256)
 
 
+# 正文增量，只用于实时展示；请求断开重试时可以作废，持久正文以TextCompleted为准。
 class TextDelta(ContractModel):
     type: Literal["text_delta"] = "text_delta"
     content_id: str = Field(min_length=1, max_length=256)
@@ -94,12 +114,15 @@ class ToolArgumentsProgress(ContractModel):
     tool: str | None = Field(default=None, min_length=1, max_length=256)
 
 
+# 一段正文的终值；适配器只在完整回复后与工具调用、终态一起交出。
 class TextCompleted(ContractModel):
     type: Literal["text_completed"] = "text_completed"
     content_id: str = Field(min_length=1, max_length=256)
     text: str = Field(max_length=1_000_000)
 
 
+# 一个结构完整、名称在本次目录内、参数是JSON对象的工具调用提案。call_id是服务端给出的调用ID；
+# tool是还原后的原工具名，不是线上别名。
 class ToolCallCompleted(ContractModel):
     type: Literal["tool_call_completed"] = "tool_call_completed"
     call_id: str = Field(min_length=1, max_length=256)
@@ -117,6 +140,7 @@ class ToolCallRejected(ContractModel):
     argument_chars: int = Field(ge=0, le=1_000_000, strict=True)
 
 
+# 响应正常结束：结束原因与本次响应的用量；tool_calls表示响应以工具调用结束。
 class ResponseCompleted(ContractModel):
     type: Literal["response_completed"] = "response_completed"
     finish_reason: Literal[
@@ -129,6 +153,8 @@ class ResponseCompleted(ContractModel):
     tool_call_truncated: bool = Field(default=False, strict=True)
 
 
+# 响应以失败结束：Provider中立的失败分类；retryable表示同一请求再试可能成功。适配器内部只在尚未交出
+# 不可作废的输出时重试，交出这个事件即本次请求结束。
 class ResponseFailed(ContractModel):
     type: Literal["response_failed"] = "response_failed"
     code: Literal[
@@ -147,6 +173,7 @@ class ResponseFailed(ContractModel):
     retryable: bool = False
 
 
+# Provider事件流的判别联合，按type区分。
 ProviderEvent = Annotated[
     ResponseStarted
     | TextStarted
@@ -166,9 +193,19 @@ ProviderEvent = Annotated[
 
 
 class ModelProvider(Protocol):
+    """模型Provider端口：把一个模型请求变成Provider事件流。"""
+
     def stream(
         self, request: ModelRequest, cancel: CancelToken
-    ) -> AsyncGenerator[ProviderEvent, None]: ...
+    ) -> AsyncGenerator[ProviderEvent, None]:
+        """为一个模型步骤发起请求并流式交出事件，以ResponseCompleted或ResponseFailed结束。
+
+        可重试的失败可能产生多个尝试，每个尝试由ModelAttemptStarted开始、ModelAttemptFinished结束。
+
+        Raises:
+            TurnCancelled: 请求被取消。
+        """
+        ...
 
 
 @runtime_checkable
@@ -176,6 +213,13 @@ class ModelInputTokenEstimator(Protocol):
     """可选纯能力：完整输入或已证明不变的前缀之外的输入上界，零 I/O。"""
 
     @property
-    def input_token_identity(self) -> tuple[str, str]: ...
+    def input_token_identity(self) -> tuple[str, str]:
+        """估算口径的身份（Provider种类, 模型）；Runtime只在身份相同时复用已观测的输入用量。"""
+        ...
 
-    def estimate_input_tokens(self, request: ModelRequest, *, prefix_items: int = 0) -> int: ...
+    def estimate_input_tokens(self, request: ModelRequest, *, prefix_items: int = 0) -> int:
+        """估算请求输入Token的上界，不做I/O。
+
+        prefix_items大于0时只计前prefix_items个历史Item之外的部分，以及能证明重复发送的封装之外的部分。
+        """
+        ...
