@@ -116,8 +116,8 @@ def parse_tls_server_name(handshake: bytes) -> str:
     """
 
     try:
-        body = _client_hello_body(handshake)
-        for extension_type, value in _client_hello_extensions(body):
+        body = _extract_client_hello_body(handshake)
+        for extension_type, value in _iterate_client_hello_extensions(body):
             if extension_type == _SERVER_NAME_EXTENSION_TYPE:
                 return _parse_server_name_extension(value)
     except (IndexError, UnicodeError, ValueError):
@@ -125,7 +125,7 @@ def parse_tls_server_name(handshake: bytes) -> str:
     raise KernelError("network_tls_identity_denied", "TLS ClientHello缺少SNI")
 
 
-def _client_hello_body(handshake: bytes) -> memoryview:
+def _extract_client_hello_body(handshake: bytes) -> memoryview:
     """检查4字节握手消息头，返回ClientHello的消息体。
 
     消息头是1字节类型（ClientHello为1）加3字节大端长度；长度必须恰好等于消息头之后的字节数，
@@ -142,7 +142,7 @@ def _client_hello_body(handshake: bytes) -> memoryview:
     return memoryview(handshake)[4:]
 
 
-def _client_hello_extensions(body: memoryview) -> Iterator[tuple[int, memoryview]]:
+def _iterate_client_hello_extensions(body: memoryview) -> Iterator[tuple[int, memoryview]]:
     """按顺序产出ClientHello消息体里的每个扩展：`(扩展类型, 扩展内容)`。
 
     消息体的布局依次是：`legacy_version`（2字节）与`random`（32字节）；1字节长度的会话ID；2字节
@@ -359,7 +359,7 @@ class ManagedEgressGateway:
                 await self._response(writer, 405, "CONNECT Required")
                 return
             host, port = _authority(target)
-            protocol = self._destination_protocol(host, port)
+            protocol = self._choose_destination_protocol(host, port)
             addresses = authorized_addresses(self.snapshot, host, port, protocol)
             upstream_reader, upstream_writer = await self._open(addresses, port)
             writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -385,7 +385,7 @@ class ManagedEgressGateway:
             writer.close()
             await writer.wait_closed()
 
-    def _destination_protocol(self, host: str, port: int) -> DestinationProtocol:
+    def _choose_destination_protocol(self, host: str, port: int) -> DestinationProtocol:
         """决定用哪种协议的规则授权目标：域名目标一律按`https`；IP字面量见`_ip_protocol`。
 
         域名目标只能经TLS访问，网关随后核对ClientHello里的SNI；IP字面量没有可核对的名字。

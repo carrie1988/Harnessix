@@ -224,7 +224,7 @@ def supported_by_re2(pattern: str) -> bool:
             in_class = char != "]"
             index += 1
         elif char == "[":
-            index = _class_body_start(pattern, index)
+            index = _find_class_body_start(pattern, index)
             in_class = True
         elif _is_unsupported_construct(pattern, index):
             return False
@@ -241,7 +241,7 @@ def _is_backtracking_escape(following: str) -> bool:
     return bool(following) and following in "gkK123456789"
 
 
-def _class_body_start(pattern: str, index: int) -> int:
+def _find_class_body_start(pattern: str, index: int) -> int:
     """返回字符类`[`之后第一个普通成员的位置。
 
     紧跟`[`的`^`表示取反，紧随其后（或紧跟`[`）的`]`是字面量成员而不是字符类的结尾，

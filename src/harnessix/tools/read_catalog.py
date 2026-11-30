@@ -240,10 +240,10 @@ def _binding_rules(
         "timeout": read_timeout_seconds,
     }
     if issubclass(binding.output_model, ReadFileSnapshotOutput):
-        rules.update(_read_file_snapshot_rules())
+        rules.update(_build_read_file_snapshot_rules())
     if issubclass(binding.input_model, SearchInput):
         # 新键追加在末尾；`output`已存在，绑定了Artifact存储时只替换它的值，位置不变。
-        rules.update(_search_rules(binding, artifacts))
+        rules.update(_build_search_rules(binding, artifacts))
     if binding in _GIT_BINDINGS:
         assert git_runtime is not None
         rules.update(
@@ -252,7 +252,7 @@ def _binding_rules(
     return rules
 
 
-def _read_file_snapshot_rules() -> dict[str, object]:
+def _build_read_file_snapshot_rules() -> dict[str, object]:
     """快照式read_file的附加规则：随机访问的含义与整文件摘要的算法、输入和上限。"""
     return {
         "random_access": "start_line_without_revision_is_a_fresh_observation",
@@ -266,7 +266,7 @@ def _read_file_snapshot_rules() -> dict[str, object]:
     }
 
 
-def _search_rules(
+def _build_search_rules(
     binding: _ReadBinding, artifacts: SQLiteArtifactStore | None
 ) -> dict[str, object]:
     """glob与grep的附加规则，按键的顺序依次是：
@@ -292,11 +292,11 @@ def _search_rules(
         }
     if artifacts is not None:
         rules["artifacts"] = artifacts.contract()
-        rules["output"] = _archived_output_model(binding).model_json_schema()
+        rules["output"] = _select_archived_output_model(binding).model_json_schema()
     return rules
 
 
-def _archived_output_model(binding: _ReadBinding) -> type[ReadContract]:
+def _select_archived_output_model(binding: _ReadBinding) -> type[ReadContract]:
     """绑定了Artifact存储时搜索工具使用的输出合同：在原输出之上增加存档字段的版本。"""
     if binding.output_model is WholeRepositoryGlobOutput:
         return ArchivedWholeRepositoryGlobOutput

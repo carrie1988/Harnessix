@@ -149,11 +149,11 @@ def _verify_managed_internal_network(
         or not isinstance(containers, dict)
     ):
         raise ValueError
-    if _attached_container_names(containers) != ["harnessix-egress"]:
+    if _list_attached_container_names(containers) != ["harnessix-egress"]:
         raise ValueError
 
 
-def _attached_container_names(containers: dict[str, Any]) -> list[str]:
+def _list_attached_container_names(containers: dict[str, Any]) -> list[str]:
     """按出现顺序列出网络描述里每个已接入容器的`Name`。
 
     Raises:

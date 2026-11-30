@@ -372,7 +372,7 @@ def _declare_create_process(kernel32: Any) -> None:
     kernel32.CreateProcessW.restype = wintypes.BOOL
 
 
-def _conpty_startup_info(attribute_pointer: ctypes.c_void_p) -> _STARTUPINFOEXW:
+def _build_conpty_startup_info(attribute_pointer: ctypes.c_void_p) -> _STARTUPINFOEXW:
     """构造ConPTY目标进程的扩展启动信息。
 
     三个标准句柄都设为无效句柄并带`STARTF_USESTDHANDLES`：目标进程的输入输出只经伪控制台，
@@ -484,7 +484,7 @@ def spawn_conpty(
         ):
             raise KernelError("process_job_assignment_failed", "Windows Job启动属性设置失败")
 
-        startup = _conpty_startup_info(attribute_pointer)
+        startup = _build_conpty_startup_info(attribute_pointer)
         process_information = _PROCESS_INFORMATION()
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         environment_block = _environment_block(environment)

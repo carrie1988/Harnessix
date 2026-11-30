@@ -492,7 +492,7 @@ def grep_line_matches(
     if whole_text_decides(args) and matcher(text) < 0:
         # 整份文本都不命中：不必逐行扫描、不必计算摘要，其中也没有可能藏着命中的超长行。
         return
-    builder = _match_builder(path, revision, text, args, operation, content)
+    builder = _prepare_match_builder(path, revision, text, args, operation, content)
     before: deque[str] = deque(maxlen=args.context_lines)
     ahead: deque[str] = deque()
     # 滚动窗口：`before`保存当前行之前至多`context_lines`行，`ahead`保存当前行及其后的
@@ -586,7 +586,7 @@ class _MatchBuilder:
         )
 
 
-def _match_builder(
+def _prepare_match_builder(
     path: str,
     revision: str,
     text: str,

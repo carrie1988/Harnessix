@@ -322,7 +322,7 @@ async def _execute_git(
         pin_windows_git_state(config.state),
         pin_windows_git(config.root, config.executable) as binding,
     ):
-        if _current_binding_fingerprint(config, binding.fingerprint) != config.fingerprint:
+        if _compute_current_binding_fingerprint(config, binding.fingerprint) != config.fingerprint:
             raise KernelError("process_binding_changed", "Git只读绑定已变化")
         async with WindowsProcessSupervisor(
             config.state / "process-owner", output_redaction=config.output_redaction
@@ -332,7 +332,7 @@ async def _execute_git(
                 for_delivery=config.for_delivery,
                 user_config=config.user_config,
             )
-            spec = _git_process_spec(config, request)
+            spec = _build_git_process_spec(config, request)
             plan = _git_read_plan(config, spec, environment)
             # 与正式备份共用原Plan/Process目录；不能留下只有Lease摘要的孤立事实。
             with SQLiteExecutionPlanStore(config.state / "execution-plans.db") as plans:
@@ -373,7 +373,7 @@ async def _execute_git(
             return observed
 
 
-def _current_binding_fingerprint(config: _GitReadConfiguration, native_binding: str) -> str:
+def _compute_current_binding_fingerprint(config: _GitReadConfiguration, native_binding: str) -> str:
     """按当前固定住的原生句柄重新计算绑定指纹，与构造时记录的`config.fingerprint`比较。
 
     指纹覆盖原生句柄的指纹、Owner能力摘要、Git可执行文件与状态目录（按Windows规则规范大小写），
@@ -390,7 +390,7 @@ def _current_binding_fingerprint(config: _GitReadConfiguration, native_binding: 
     )
 
 
-def _git_process_spec(config: _GitReadConfiguration, request: ProcessRequest) -> ProcessSpec:
+def _build_git_process_spec(config: _GitReadConfiguration, request: ProcessRequest) -> ProcessSpec:
     """构造这次Git读取的ProcessSpec：直接以argv运行固定的Git可执行文件，不经过Shell。
 
     两路输出合计的落盘预算是`MAX_CAPTURE_BYTES`的 8 倍；用于交付时是 9 倍，与POSIX端

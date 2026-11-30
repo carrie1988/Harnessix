@@ -471,26 +471,30 @@ def _read_receipt_with_retries(path: Path) -> OwnerReceipt:
                 raise
             if index < last_attempt:
                 continue
-            raise _corrupt_receipt_error(f"receipt_snapshot_changed:attempt={index + 1}") from None
+            raise _build_corrupt_receipt_error(
+                f"receipt_snapshot_changed:attempt={index + 1}"
+            ) from None
         except OSError as error:
             if _is_windows_sharing_error(error) and index != last_attempt:
                 continue
-            raise _corrupt_receipt_error(_receipt_io_note(error, attempt=index + 1)) from None
+            raise _build_corrupt_receipt_error(
+                _format_receipt_io_note(error, attempt=index + 1)
+            ) from None
         except (ValidationError, ValueError, TypeError):
-            raise _corrupt_receipt_error("receipt_stage=content_or_file_binding") from None
+            raise _build_corrupt_receipt_error("receipt_stage=content_or_file_binding") from None
     # 循环只会以`break`、`return`或抛错结束：最后一次尝试的每个失败分支都会抛错。
     assert receipt is not None
     return receipt
 
 
-def _corrupt_receipt_error(note: str) -> KernelError:
+def _build_corrupt_receipt_error(note: str) -> KernelError:
     """构造“回执损坏”错误（`process_owner_receipt_invalid`），把失败阶段`note`记在异常的notes里。"""
     failure = KernelError("process_owner_receipt_invalid", "Process owner回执损坏")
     failure.add_note(note)
     return failure
 
 
-def _receipt_io_note(error: OSError, *, attempt: int) -> str:
+def _format_receipt_io_note(error: OSError, *, attempt: int) -> str:
     """读取回执的IO失败说明：`receipt_io=<winerror>:<errno>:attempt=<第几次尝试>`，缺失的码记为0。"""
     return (
         f"receipt_io={getattr(error, 'winerror', None) or 0}:{error.errno or 0}:attempt={attempt}"
