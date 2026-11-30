@@ -46,7 +46,8 @@ from harnessix.product_ui.turn_pacing import wrap_up
 
 # 自动弹窗的种类；取值同时是打开它的应用动作名。
 PromptKind = Literal["approval", "question"]
-# 审批出现后等待片刻再弹窗：沙箱策略或“自动接受修改”通常在这之前就已决定，避免弹窗一闪而过。
+# 审批出现后等待片刻（单位秒）再弹窗：沙箱策略或“自动接受修改”通常在这之前就已决定，避免弹窗
+# 一闪而过。
 AUTO_PROMPT_DELAY_SECONDS = 2.0
 
 
@@ -56,7 +57,18 @@ async def _apply_approval_reply(
     reply: ApprovalScreenResult | WrapUpFromApproval | None,
     wrap_up_turn: Callable[[], Awaitable[None]],
 ) -> None:
-    """审批窗口的结果：收尾、批准或拒绝；关闭窗口不产生结果。"""
+    """执行审批窗口的结果：收尾、批准或拒绝；关闭窗口不产生结果。
+
+    Args:
+        controller: 产品控制器，审批决定经它提交。
+        binding: 打开窗口时的审批身份；提交时Controller会再与当前审批比对。
+        reply: 窗口返回值：`WrapUpFromApproval`表示收尾，`ApprovalScreenResult`表示批准或拒绝，
+            None表示用户关闭了窗口。
+        wrap_up_turn: 发送收尾说明的协程函数（`PendingDecisions.wrap_up`）。
+
+    Raises:
+        ProductUIError: Controller执行审批或收尾的失败（如`approval_stale`、`turn_control_stale`）。
+    """
 
     if isinstance(reply, WrapUpFromApproval):
         # 窗口本身就在一次交互里，再经应用动作会被“交互进行中”挡掉；与主界面Ctrl+F共用同一发送。
@@ -80,10 +92,24 @@ class PendingDecisions:
     """
 
     def __init__(self, controller: ProductController) -> None:
+        """创建判定器。
+
+        Args:
+            controller: 产品控制器，读取它最近发布的快照。
+        """
         self._controller = controller
+        # 本界面已发出（或正在发出）收尾说明的Turn；发送失败时撤销。只在内存中。
         self._wrapping_up: set[UUID] = set()
 
     def _wrap_up_requested(self, view: ProductViewState | None) -> bool:
+        """判断当前Turn是否已要求收尾：会话记录里已有收尾说明，或本界面已经发出。
+
+        Args:
+            view: 当前Thread视图。
+
+        Returns:
+            已要求收尾时为True。
+        """
         turn = None if view is None else view.current_turn
         return wrap_up_requested(view) or (turn is not None and turn.turn_id in self._wrapping_up)
 
@@ -92,6 +118,9 @@ class PendingDecisions:
 
         本轮已要求收尾时不再返回审批；交互状态暂时不一致（事件分页之间）时也返回`None`，
         等下一次更新再判断。
+
+        Returns:
+            （种类，身份）：种类是`approval`或`question`，同时是打开它的应用动作名；没有时为None。
         """
         view = self._controller.state.thread_view
         try:
@@ -106,7 +135,14 @@ class PendingDecisions:
         return None
 
     def awaits_decision(self, binding: ApprovalBinding) -> bool:
-        """这条审批仍是当前待决的审批，本轮也没有要求收尾。"""
+        """判断这条审批是否仍在等用户决定：它仍是当前待决的审批，本轮也没有要求收尾。
+
+        Args:
+            binding: 审批窗口打开时的审批身份。
+
+        Returns:
+            仍在等待时为True；交互状态暂时无法唯一确定时也返回True，等下一次更新再判断。
+        """
 
         view = self._controller.state.thread_view
         try:
@@ -118,7 +154,13 @@ class PendingDecisions:
         )
 
     async def wrap_up(self) -> None:
-        """一键收尾：先记下本轮已要求收尾，再发送收尾说明；同一轮只发一次，没有送达时撤销记录。"""
+        """一键收尾：先记下本轮已要求收尾，再发送收尾说明；同一轮只发一次，没有送达时撤销记录。
+
+        先记录再发送，是为了在收尾说明回到界面之前就不再为这一轮弹审批窗口。
+
+        Raises:
+            ProductUIError: `turn_control_stale`——当前没有可以补充说明的Turn；以及发送失败。
+        """
 
         control = active_turn_control(self._controller.state.thread_view)
         if control is None:
@@ -136,18 +178,35 @@ class PendingDecisions:
 
 
 class InteractionPresenter:
-    """读取Controller快照并驱动一次性Modal，不持有协议或持久化端口。"""
+    """读取Controller快照并驱动一次性Modal，不持有协议或持久化端口。
+
+    由`ProductApp`创建并持有；它的方法在应用的交互工作线程里运行，同一时刻只有一个交互（由
+    应用的交互门闩保证）。
+    """
 
     def __init__(self, app: App[Any], controller: ProductController) -> None:
+        """创建编排器。
+
+        Args:
+            app: 主应用，用来推入弹窗、设置定时器与执行应用动作。
+            controller: 产品控制器，弹窗的结果作为Intent交给它。
+        """
         self._app = app
         self._controller = controller
         self._decisions = PendingDecisions(controller)
         # 已经弹出过（自动或用户手动打开）的审批与提问；每项只自动弹出一次。
         self._prompted: set[ApprovalBinding | QuestionBinding] = set()
+        # 已安排的自动弹窗定时器；没有安排时为None。同一时刻最多安排一个。
         self._prompt_timer: Timer | None = None
 
     def prompt_later(self, can_open: Callable[[], bool]) -> None:
-        """有尚未弹出过的审批或提问时稍后自动弹窗；届时仍在等待且界面空闲才打开。"""
+        """有尚未弹出过的审批或提问时稍后自动弹窗；届时仍在等待且界面空闲才打开。
+
+        已经安排了定时器时不重复安排。
+
+        Args:
+            can_open: 定时器到点时调用，返回界面是否空闲（没有操作在进行、不在退出、没有弹窗）。
+        """
 
         pending = self._decisions.next_prompt()
         if self._prompt_timer is None and pending is not None and pending[1] not in self._prompted:
@@ -156,7 +215,11 @@ class InteractionPresenter:
             )
 
     async def _prompt_now(self, can_open: Callable[[], bool]) -> None:
-        """定时器到点：仍有同一项待处理、此前没有弹过、界面空闲时，执行对应的应用动作打开它。"""
+        """定时器到点：仍有待处理项、它此前没有弹过、界面空闲时，执行对应的应用动作打开它。
+
+        Args:
+            can_open: 判断界面是否空闲的函数。
+        """
         self._prompt_timer = None
         pending = self._decisions.next_prompt()
         if pending is None or pending[1] in self._prompted or not can_open():
@@ -244,7 +307,14 @@ class InteractionPresenter:
             await self._controller.dispatch(SteerTurnIntent(control.binding, text))
 
     async def help(self, code: str | None = None) -> None:
-        """有错误时显示原因和处理办法（含本会话最近一轮的任务失败），否则显示使用说明。"""
+        """有错误时显示原因和处理办法（含本会话最近一轮的任务失败），否则显示使用说明。
+
+        选条目的顺序：显式给出的错误码（状态栏上正显示的操作错误），否则Controller的最近通知；
+        都没有时看当前Turn是否以失败或中断结束（见`current_error_help`）。
+
+        Args:
+            code: 状态栏上正显示的错误码（`ProductMainView.error_code`）；None表示没有。
+        """
 
         state = self._controller.state
         turn = None if state.thread_view is None else state.thread_view.current_turn
