@@ -63,7 +63,7 @@ supersedes: []
 ## 当前增量：无人值守运行在开头告知上限（ADR 0180）
 
 - `AgentRuntime(limits_notice=True)`（默认关闭，产品Server只在无人值守时开启）：本Turn还没有发起过模型请求时，[`request_notes`](../../src/harnessix/agent/request_notes.py)在首个请求之前写一条上限说明（`limits_note`）：时限、模型调用上限，到上限立即中止、按失败结束、没有最终答复。身份`limits_note_item_id`（`harnessix.request-notes/v1:limits`），每个Turn至多一条；恢复重入不重复，中途才开启的Turn不补发。
-- 开启`limits_notice`而没有开启`history_notes`时，预算关口说明照ADR 0132的判定与正文落为历史Item（此前这类运行的模型收不到任何预算或时间信息）；目录说明仍由Provider映射逐请求附加，`ModelRequest.notes_in_history`保持为假。`append_request_notes`由`_due_notes`按两个开关判断。
+- 开启`limits_notice`而没有开启`history_notes`时，预算关口说明照ADR 0132的判定与正文落为历史Item（此前这类运行的模型收不到任何预算或时间信息）；目录说明仍由Provider映射逐请求附加，`ModelRequest.notes_in_history`保持为假。`append_request_notes`由`_build_due_notes`按两个开关判断。
 - 最后一个关口的建议写明后果：预算用完即中止、按失败结束、没有最终答复。一半与四分之一两条不变。
 - 上限说明登记进`request_note_ids`与`host_notice_identity`：工具视图、终端界面与公开投影都按宿主说明对待。
 - 只提醒，不收走工具、不强制收尾；预算准入、关口阈值、持久形状与`ModelRequest`合同不变。回归见[`test_request_notes.py`](../../tests/agent/test_request_notes.py)与[`test_host_notice_identity.py`](../../tests/agent/test_host_notice_identity.py)。

@@ -1018,7 +1018,7 @@ class AgentRuntime:
                 self._services.fault("runtime.after_turn_started")
             async with asyncio.timeout(remaining):
                 if turn.status == TurnStatus.ACCEPTED:
-                    await self._notices.session_baseline_notice(
+                    await self._notices.publish_session_baseline_notice(
                         baseline_announcement, thread_id, turn_id, token
                     )
                 result = await self._drive(thread_id, turn_id, token)
@@ -1505,7 +1505,7 @@ class AgentRuntime:
         """
         token.checkpoint()
         if recovery is None:
-            await self._notices.session_baseline_notice(
+            await self._notices.publish_session_baseline_notice(
                 baseline_loss_notice, thread_id, turn_id, token
             )
         next_status = await self._step_closer.close_model_step(request, recovery=recovery)
