@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, NoReturn
 from uuid import UUID, uuid4
 
 from harnessix.delivery.contracts import (
@@ -47,6 +47,7 @@ from harnessix.workspace.contracts import (
     ResourceAccess,
     WorkspaceResourceObservation,
     WorkspaceResourceRequest,
+    WorkspaceSnapshot,
 )
 from harnessix.workspace.native_observation_io import NativeReadOperation, UpstreamCheckpointError
 from harnessix.workspace.paths import (
@@ -55,6 +56,12 @@ from harnessix.workspace.paths import (
     path_comparison_key,
 )
 from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
+
+# 打开Workspace路径时允许的最大UTF-8字节数与最大路径段数。
+_PATH_MAX_BYTES = 4096
+_PATH_MAX_PARTS = 128
+# 读取现有文件时每次`os.read`最多读取的字节数（64 KiB）。
+_READ_CHUNK_BYTES = 65_536
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,16 +131,9 @@ def prepare_workspace_transaction(
         raise KernelError("delivery_plan_invalid", "Workspace事务规划参数无效")
     normalized = _normalized_targets(desired, selected_platform)
     reject_path_conflicts(root, normalized, selected_platform)
-    resources: dict[tuple[str, str], WorkspaceResourceRequest] = {}
-    for path in normalized:
-        resources[(path, "write")] = WorkspaceResourceRequest(path=path, access="write")
-        parts = path.split("/")[:-1]
-        for index in range(len(parts) + 1):
-            parent = "/".join(parts[:index]) or "."
-            resources[(parent, "read")] = WorkspaceResourceRequest(path=parent, access="read")
     snapshot = capture_workspace_snapshot(
         root,
-        resources=tuple(resources[key] for key in sorted(resources)),
+        resources=_snapshot_requests(normalized),
         platform=selected_platform,
         patch_targets=True,
     )
@@ -144,6 +144,46 @@ def prepare_workspace_transaction(
     }
     mutations, blobs = _prepare_mutations(Path(root), normalized, observations, selected_platform)
     verify_workspace_snapshot(snapshot, root, patch_targets=True)
+    plan = _build_plan(
+        transaction_id or uuid4(), request_id, snapshot, mutations, created_at=checked_now
+    )
+    return PreparedWorkspaceTransaction(plan=plan, blobs=MappingProxyType(blobs))
+
+
+def _snapshot_requests(
+    normalized: Mapping[str, DesiredWorkspaceFile],
+) -> tuple[WorkspaceResourceRequest, ...]:
+    """列出规划要捕获的快照资源：每个目标路径（写），以及它的每一级父目录直到根（读）。
+
+    同一路径与访问方式只列一次；结果按(路径, 访问方式)排序，快照因此与目标的给出顺序无关。
+    例如目标`a/b/c.txt`产生`a/b/c.txt`（写）与`.`、`a`、`a/b`（读）。
+    """
+    resources: dict[tuple[str, str], WorkspaceResourceRequest] = {}
+    for path in normalized:
+        resources[(path, "write")] = WorkspaceResourceRequest(path=path, access="write")
+        parts = path.split("/")[:-1]
+        for index in range(len(parts) + 1):
+            parent = "/".join(parts[:index]) or "."
+            resources[(parent, "read")] = WorkspaceResourceRequest(path=parent, access="read")
+    return tuple(resources[key] for key in sorted(resources))
+
+
+def _build_plan(
+    transaction_id: UUID,
+    request_id: str,
+    snapshot: WorkspaceSnapshot,
+    mutations: tuple[WorkspaceMutation, ...],
+    *,
+    created_at: datetime,
+) -> WorkspaceTransactionPlan:
+    """组装事务计划并写入指纹；成员是保留权限代际时生成保留权限代际的计划。
+
+    指纹覆盖除`fingerprint`外的全部字段：先用占位指纹构造一份不经校验的候选计划算出指纹，
+    再构造经过完整校验的正式计划。
+
+    Raises:
+        pydantic.ValidationError: 计划不合合同（路径、顺序、容量或指纹）。
+    """
     plan_type: type[WorkspaceTransactionPlan] = (
         WorkspaceTransactionPlanV3
         if type(mutations[0]) is WorkspaceMutationV2
@@ -151,22 +191,21 @@ def prepare_workspace_transaction(
     )
     candidate = plan_type.model_construct(
         _fields_set=None,
-        transaction_id=transaction_id or uuid4(),
+        transaction_id=transaction_id,
         request_id=request_id,
         source=snapshot,
         mutations=tuple(mutations),
-        created_at=checked_now,
+        created_at=created_at,
         fingerprint="0" * 64,
     )
-    plan = plan_type(
+    return plan_type(
         transaction_id=candidate.transaction_id,
         request_id=request_id,
         source=snapshot,
         mutations=tuple(mutations),
-        created_at=checked_now,
+        created_at=created_at,
         fingerprint=workspace_transaction_plan_fingerprint(candidate),
     )
-    return PreparedWorkspaceTransaction(plan=plan, blobs=MappingProxyType(blobs))
 
 
 def _prepare_mutations(
@@ -190,41 +229,88 @@ def _prepare_mutations(
         if checkpoint is not None:
             checkpoint()
         observed = observations[(path, "write")]
-        before_body: bytes | None = None
         if observed.kind == "directory":
             raise KernelError("delivery_path_denied", "Workspace事务目标不能是目录")
-        if observed.kind == "file":
-            before_body, before_mode = _read_existing_file(
-                root, path, selected_platform, checkpoint=checkpoint, patch_targets=True
-            )
-            before = _file_version(before_body, before_mode)
-            if before.sha256 != observed.content_sha256 or before.size != observed.size:
-                raise KernelError("delivery_source_changed", "Workspace事务来源读取期间变化")
-            if before.sha256 is None:
-                raise KernelError("delivery_source_changed", "Workspace事务来源摘要缺失")
-            blobs[before.sha256] = before_body
-        else:
-            before = WorkspaceFileVersionV2(presence="absent", size=0)
-        if target.content is None:
-            after = WorkspaceFileVersionV2(presence="absent", size=0)
-        else:
-            after = _file_version(target.content, target.mode)
-            if after.sha256 is None:
-                raise KernelError("delivery_plan_invalid", "Workspace事务目标摘要缺失")
-            blobs[after.sha256] = target.content
+        before, before_body = _before_image(
+            root, path, observed, selected_platform, blobs, checkpoint=checkpoint
+        )
+        after = _after_image(target, blobs)
         if before == after:
-            if (
-                before.presence == "file"
-                and before.sha256 is not None
-                and before.mode is not None
-                and before_body == target.content
-            ):
-                raise _no_change_error(path, before.sha256, before.mode)
-            raise KernelError("delivery_no_change", "Workspace事务包含无变化文件")
+            _raise_no_change(path, before, before_body, target)
         mutations.append(WorkspaceMutationV2(path=path, before=before, after=after))
     if needs_preserved_modes([v.mode for item in mutations for v in (item.before, item.after)]):
         return tuple(mutations), blobs
     return tuple(_original_mutation(item) for item in mutations), blobs
+
+
+def _before_image(
+    root: Path,
+    path: str,
+    observed: WorkspaceResourceObservation,
+    platform: PlatformKind,
+    blobs: dict[str, bytes],
+    *,
+    checkpoint: Callable[[], None] | None,
+) -> tuple[WorkspaceFileVersionV2, bytes | None]:
+    """给出一个目标的前像及其正文；现有文件的正文登记进`blobs`。
+
+    快照里不存在的目标，前像是“不存在”，正文为None。现有文件经`_read_existing_file`读出正文与
+    真实权限，必须与快照记录的摘要和大小一致。
+
+    Raises:
+        KernelError: `delivery_source_changed`，读出的内容与快照不一致，或摘要缺失；
+            其余见`_read_existing_file`与`_file_version`。
+    """
+    if observed.kind != "file":
+        return WorkspaceFileVersionV2(presence="absent", size=0), None
+    body, mode = _read_existing_file(
+        root, path, platform, checkpoint=checkpoint, patch_targets=True
+    )
+    before = _file_version(body, mode)
+    if before.sha256 != observed.content_sha256 or before.size != observed.size:
+        raise KernelError("delivery_source_changed", "Workspace事务来源读取期间变化")
+    if before.sha256 is None:
+        raise KernelError("delivery_source_changed", "Workspace事务来源摘要缺失")
+    blobs[before.sha256] = body
+    return before, body
+
+
+def _after_image(target: DesiredWorkspaceFile, blobs: dict[str, bytes]) -> WorkspaceFileVersionV2:
+    """给出一个目标的后像；要写入的正文登记进`blobs`。内容为None（删除）时后像是“不存在”。
+
+    Raises:
+        KernelError: `delivery_plan_invalid`，后像缺少摘要；其余见`_file_version`。
+    """
+    if target.content is None:
+        return WorkspaceFileVersionV2(presence="absent", size=0)
+    after = _file_version(target.content, target.mode)
+    if after.sha256 is None:
+        raise KernelError("delivery_plan_invalid", "Workspace事务目标摘要缺失")
+    blobs[after.sha256] = target.content
+    return after
+
+
+def _raise_no_change(
+    path: str,
+    before: WorkspaceFileVersionV2,
+    before_body: bytes | None,
+    target: DesiredWorkspaceFile,
+) -> NoReturn:
+    """前像等于后像时拒绝这一项：现有文件的内容不变时抛出带文件摘要与权限的无变化拒绝。
+
+    Raises:
+        WorkspacePatchNoChangeError: 现有文件的正文与目标正文相同（由`_no_change_error`构造，
+            错误码`delivery_no_change`，带文件的路径、摘要与权限）。
+        KernelError: `delivery_no_change`，其余无变化的情况。
+    """
+    if (
+        before.presence == "file"
+        and before.sha256 is not None
+        and before.mode is not None
+        and before_body == target.content
+    ):
+        raise _no_change_error(path, before.sha256, before.mode)
+    raise KernelError("delivery_no_change", "Workspace事务包含无变化文件")
 
 
 def _original_mutation(mutation: WorkspaceMutationV2) -> WorkspaceMutation:
@@ -291,47 +377,81 @@ def _read_existing_file(
     补丁与回滚的规划都传True。
     """
     if platform == "posix" and os.name == "posix":
-        try:
-            with Workspace(
-                root, path_max_bytes=4096, path_max_parts=128, patch_targets=patch_targets
-            ) as workspace:
-                operation = (
-                    ReadOperation() if checkpoint is None else NativeReadOperation(checkpoint)
-                )
-                with workspace.open(path, operation, directory=False) as descriptor:
-                    info = os.fstat(descriptor)
-                    body = _read_all(
-                        descriptor,
-                        checkpoint=operation.checkpoint if checkpoint is not None else None,
-                    )
-                    return body, observed_permission_mode(info.st_mode)
-        except UpstreamCheckpointError as error:
-            raise error.error from None
-        except OSError:
-            raise KernelError("delivery_source_changed", "Workspace事务来源读取失败") from None
+        return _read_existing_posix_file(
+            root, path, checkpoint=checkpoint, patch_targets=patch_targets
+        )
     if platform == "windows" and os.name == "nt":
-        from harnessix.delivery.windows_filesystem import observe_windows_file
-        from harnessix.workspace.windows import WindowsWorkspaceRoot
+        return _read_existing_windows_file(root, path, checkpoint=checkpoint)
+    raise KernelError("workspace_platform_unsupported", "Workspace事务平台与宿主不一致")
 
-        # 写计划先验证原生文件元数据边界，不能把只读或带ADS的文件当作普通0644文件。
+
+def _read_existing_posix_file(
+    root: Path,
+    path: str,
+    *,
+    checkpoint: Callable[[], None] | None,
+    patch_targets: bool,
+) -> tuple[bytes, int]:
+    """在POSIX上经`Workspace`无链接跟随地打开文件，读出正文与真实普通权限位。
+
+    Raises:
+        KernelError: `delivery_source_changed`，打开或读取时出现`OSError`；
+            `delivery_plan_limit`，文件超过单文件上限。检查点抛出的异常原样传出。
+    """
+    try:
+        with Workspace(
+            root,
+            path_max_bytes=_PATH_MAX_BYTES,
+            path_max_parts=_PATH_MAX_PARTS,
+            patch_targets=patch_targets,
+        ) as workspace:
+            operation = ReadOperation() if checkpoint is None else NativeReadOperation(checkpoint)
+            with workspace.open(path, operation, directory=False) as descriptor:
+                info = os.fstat(descriptor)
+                body = _read_all(
+                    descriptor,
+                    checkpoint=operation.checkpoint if checkpoint is not None else None,
+                )
+                return body, observed_permission_mode(info.st_mode)
+    except UpstreamCheckpointError as error:
+        raise error.error from None
+    except OSError:
+        raise KernelError("delivery_source_changed", "Workspace事务来源读取失败") from None
+
+
+def _read_existing_windows_file(
+    root: Path, path: str, *, checkpoint: Callable[[], None] | None
+) -> tuple[bytes, int]:
+    """在Windows上读出文件正文；权限固定记为0644（Windows没有POSIX权限位）。
+
+    先用`observe_windows_file`检查原生元数据边界，再经`WindowsWorkspaceRoot`读出正文，两次
+    观察的摘要必须相同。
+
+    Raises:
+        KernelError: `delivery_source_changed`，对象已不是普通文件、没有正文，或两次观察的摘要不同；
+            其余见`observe_windows_file`与`WindowsWorkspaceRoot.observe`。
+    """
+    from harnessix.delivery.windows_filesystem import observe_windows_file
+    from harnessix.workspace.windows import WindowsWorkspaceRoot
+
+    # 写计划先验证原生文件元数据边界，不能把只读或带ADS的文件当作普通0644文件。
+    if checkpoint is not None:
+        checkpoint()
+    version = observe_windows_file(root, path)
+    native = WindowsWorkspaceRoot(root)
+    try:
+        observed = native.observe(path, access="write", checkpoint=checkpoint)
         if checkpoint is not None:
             checkpoint()
-        version = observe_windows_file(root, path)
-        native = WindowsWorkspaceRoot(root)
-        try:
-            observed = native.observe(path, access="write", checkpoint=checkpoint)
-            if checkpoint is not None:
-                checkpoint()
-            if (
-                observed.kind != "file"
-                or observed.content is None
-                or version.sha256 != hashlib.sha256(observed.content).hexdigest()
-            ):
-                raise KernelError("delivery_source_changed", "Windows事务来源不再是普通文件")
-            return observed.content, 0o644
-        finally:
-            native.close()
-    raise KernelError("workspace_platform_unsupported", "Workspace事务平台与宿主不一致")
+        if (
+            observed.kind != "file"
+            or observed.content is None
+            or version.sha256 != hashlib.sha256(observed.content).hexdigest()
+        ):
+            raise KernelError("delivery_source_changed", "Windows事务来源不再是普通文件")
+        return observed.content, 0o644
+    finally:
+        native.close()
 
 
 def _target_kind(
@@ -343,36 +463,60 @@ def _target_kind(
     """
 
     if platform == "posix" and os.name == "posix":
-        try:
-            with Workspace(
-                root, path_max_bytes=4096, path_max_parts=128, patch_targets=True
-            ) as workspace:
-                try:
-                    with workspace.open(path, ReadOperation(), directory=False):
-                        return "file"
-                except ReadToolError as error:
-                    if error.code != "wrong_file_type":
-                        return None
-                with workspace.open(path, ReadOperation(), directory=True):
-                    return "directory"
-        except FileNotFoundError:
-            return "missing"
-        except (OSError, ReadToolError):
-            return None
+        return _posix_target_kind(root, path)
     if platform == "windows" and os.name == "nt":
-        from harnessix.workspace.windows import WindowsWorkspaceRoot
-
-        native = WindowsWorkspaceRoot(root)
-        try:
-            return native.observe(path, access="read", include_content=False).kind
-        except KernelError as error:
-            # 父目录不存在时目标同样不存在，与POSIX的FileNotFoundError一致。
-            return "missing" if error.code == "workspace_parent_missing" else None
-        except (OSError, ValueError):
-            return None
-        finally:
-            native.close()
+        return _windows_target_kind(root, path)
     return None
+
+
+# 补丁目标的种类：普通文件、目录、不存在；None表示无法判定（其他类型、被拒路径或观察失败）。
+type _TargetKind = Literal["file", "directory", "missing"] | None
+
+
+def _posix_target_kind(root: Path, path: str) -> _TargetKind:
+    """在POSIX上先按文件打开目标，类型不是文件时再按目录打开，判断目标的种类。
+
+    `FileNotFoundError`（目标或父目录不存在）判为`missing`；其余`OSError`、被拒路径与
+    `wrong_file_type`以外的读取错误判为None。
+    """
+    try:
+        with Workspace(
+            root,
+            path_max_bytes=_PATH_MAX_BYTES,
+            path_max_parts=_PATH_MAX_PARTS,
+            patch_targets=True,
+        ) as workspace:
+            try:
+                with workspace.open(path, ReadOperation(), directory=False):
+                    return "file"
+            except ReadToolError as error:
+                if error.code != "wrong_file_type":
+                    return None
+            with workspace.open(path, ReadOperation(), directory=True):
+                return "directory"
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ReadToolError):
+        return None
+
+
+def _windows_target_kind(root: Path, path: str) -> _TargetKind:
+    """在Windows上经`WindowsWorkspaceRoot`观察目标（不读正文），判断目标的种类。
+
+    父目录不存在（`workspace_parent_missing`）判为`missing`；其余观察错误判为None。
+    """
+    from harnessix.workspace.windows import WindowsWorkspaceRoot
+
+    native = WindowsWorkspaceRoot(root)
+    try:
+        return native.observe(path, access="read", include_content=False).kind
+    except KernelError as error:
+        # 父目录不存在时目标同样不存在，与POSIX的FileNotFoundError一致。
+        return "missing" if error.code == "workspace_parent_missing" else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        native.close()
 
 
 def _read_all(descriptor: int, *, checkpoint: Callable[[], None] | None = None) -> bytes:
@@ -380,7 +524,10 @@ def _read_all(descriptor: int, *, checkpoint: Callable[[], None] | None = None) 
     while True:
         if checkpoint is not None:
             checkpoint()
-        chunk = os.read(descriptor, min(65_536, MAX_TRANSACTION_FILE_BYTES + 1 - len(body)))
+        # 最多比上限多读1字节：读到这1字节就说明文件超过上限，不必读完整个文件。
+        chunk = os.read(
+            descriptor, min(_READ_CHUNK_BYTES, MAX_TRANSACTION_FILE_BYTES + 1 - len(body))
+        )
         if not chunk:
             return bytes(body)
         body.extend(chunk)
