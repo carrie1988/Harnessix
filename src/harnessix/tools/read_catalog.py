@@ -56,6 +56,11 @@ from harnessix.tools.search_execution_contract import (
 
 @dataclass(frozen=True)
 class _ReadBinding:
+    """一个只读工具的绑定：工具名、写给模型的说明，以及输入与输出合同。
+
+    `description`与输入合同的JSON Schema原样发给模型；输出合同只用于核验结果和计算版本。
+    """
+
     name: str
     description: str
     input_model: (
@@ -78,6 +83,7 @@ class _ReadBinding:
     )
 
 
+# 默认（字面量搜索）模式下的四个文件读取工具。
 _BINDINGS = (
     _ReadBinding(
         "list_files",
@@ -111,6 +117,7 @@ _BINDINGS = (
 )
 
 # ADR 0162：读取时限到了而已有命中时返回这些命中（Beta Issue #24）。
+# 只附在正则搜索模式的grep说明之后。
 _TIME_LIMIT_NOTE = (
     "读取时限内没搜完时返回已找到的命中，truncation_reason为time_limit："
     "其余文件没有搜过，需要完整结果时缩小path或收窄include再搜"
@@ -151,6 +158,7 @@ def _read_bindings(enable_regex_search: bool = False) -> tuple[_ReadBinding, ...
     return tuple(replacements.get(b.name) or b for b in _BINDINGS)
 
 
+# 宿主绑定了Git可执行文件时追加的三个Git只读工具。
 _GIT_BINDINGS = (
     _ReadBinding(
         "git_status",
@@ -179,6 +187,10 @@ def _descriptor(
     *,
     require_approval: bool,
 ) -> ToolDescriptor:
+    """生成一个只读工具的定义，版本为“主版本.规则摘要”。
+
+    主版本按合同代际固定：正则搜索的grep为4，带完整摘要的read_file与默认grep为2，其余为1。
+    """
     major = 1
     if binding.input_model is RegexGrepInput:
         major = 4
@@ -208,6 +220,11 @@ def _binding_rules(
     git_runtime: git.GitReadRuntime | None,
     read_timeout_seconds: int = READ_TIMEOUT_SECONDS,
 ) -> dict[str, object]:
+    """汇总决定一个工具行为的全部规则：实现、范围、输入输出合同、并发、上限与时限。
+
+    规则的摘要成为Tool版本的后半段，所以其中任何一项改变都会让之前记录的调用不再匹配当前定义
+    （`tool_contract_changed`）。绑定了Artifact存储时，glob与grep的输出合同换成带存档字段的版本。
+    """
     rules: dict[str, object] = {
         "implementation": implementation,
         "scope": scope,
@@ -269,6 +286,7 @@ def _artifact_descriptor(
     *,
     require_approval: bool,
 ) -> ToolDescriptor:
+    """生成read_artifact的定义；版本同样由范围、存储合同与输入输出合同的摘要决定。"""
     contract = digest(
         {
             "scope": scope,
@@ -304,6 +322,7 @@ def _build_definitions(
     read_bindings: tuple[_ReadBinding, ...] = _BINDINGS,
     read_timeout_seconds: int = READ_TIMEOUT_SECONDS,
 ) -> dict[str, ToolDescriptor]:
+    """按工具名返回全部只读工具的定义：文件读取工具，绑定Git时加Git工具，绑定存储时加read_artifact。"""
     bindings = (*read_bindings, *(_GIT_BINDINGS if git_runtime is not None else ()))
     definitions = {
         binding.name: _descriptor(

@@ -18,6 +18,15 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class _ReadBackend:
+    """按平台选定的只读后端：`workspace`与`windows`恰有一个不为None。
+
+    Attributes:
+        workspace: POSIX上的工作区读取能力。
+        windows: Windows上的工作区读取能力。
+        implementation: 读取实现标识，进入Tool定义的规则摘要。
+        git_runtime: Git只读端口；宿主未给出Git可执行文件时为None。
+    """
+
     workspace: Workspace | None
     windows: WindowsReadRuntime | None
     implementation: str
