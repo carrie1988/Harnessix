@@ -1,4 +1,15 @@
-"""模型Context规划：规划有预算约束的多步Context压缩。"""
+"""Compaction的纯规划与候选核对：选出由摘要替代的历史前缀，并核对摘要候选满足预算。
+
+历史按闭合组切分：用户消息单独成组；助手消息与它发出的工具调用及全部结果连成一组。保留首条用户
+消息、当前Turn的全部用户消息、锚点所在的组与最近`retain_recent_groups`组，再从近到远回填更早的组，
+直到第一个放不下的组；其余组由摘要替代。候选窗口依次是首条用户消息、摘要Item与其余保留Item。
+大小一律按历史文档的UTF-8字节数估算。
+
+同一套步骤既可取消地异步运行（`plan_compaction`、`validate_compaction`，步与步之间让出事件循环），
+也在Reducer里同步重放（`replay_compaction_plan`、`replay_compaction_candidate`），两者结果相同。
+
+不负责：调用摘要模型、核对Artifact、写入账本事件（`agent.runtime`、`thread.compaction_reducer`）。
+"""
 
 from __future__ import annotations
 
@@ -167,6 +178,7 @@ def _current_users(thread: Thread, model_step: int) -> tuple[UUID, ...]:
 
 
 def _summary_source(items: tuple[Item, ...]) -> str:
+    """被覆盖Item的摘要来源文档：每种Item只取摘要需要的字段，并标明内容不可信、不授予权限。"""
     documents = []
     for item in items:
         content = item.content
@@ -395,6 +407,7 @@ def _validation_steps(
 
 
 def _collect[T](steps: Generator[None, None, T]) -> T:
+    """同步跑完一个步骤生成器并返回它的结果。"""
     try:
         while True:
             try:
@@ -406,6 +419,7 @@ def _collect[T](steps: Generator[None, None, T]) -> T:
 
 
 async def _iterate[T](steps: Generator[None, None, T], cancel: CancelToken) -> T:
+    """逐步运行步骤生成器，每步之前检查取消并让出事件循环。"""
     try:
         while True:
             await _checkpoint(cancel)
@@ -418,6 +432,12 @@ async def _iterate[T](steps: Generator[None, None, T], cancel: CancelToken) -> T
 
 
 def replay_compaction_plan(thread: Thread, plan: CompactionPlan) -> PreparedCompaction:
+    """在Reducer里同步重算计划：用计划自带的参数重新规划，结果必须与计划逐字相同。
+
+    Raises:
+        KernelError: `context_compaction_source_changed`，重算结果与计划不同；以及规划本身的错误
+            （见`plan_compaction`）。
+    """
     prepared = _collect(
         _plan_steps(
             thread,
@@ -438,6 +458,7 @@ def replay_compaction_candidate(
     plan: CompactionPlan,
     summary: CompactionSummary,
 ) -> ValidatedCompaction:
+    """在Reducer里同步核对摘要候选并返回候选窗口；规则与错误同`validate_compaction`。"""
     return _collect(_validation_steps(thread, plan, summary))
 
 
@@ -457,6 +478,15 @@ async def plan_compaction(
 
     给出relaxed_target_limit时，固定项与近期完整组超过目标的情况下，目标可放宽到恰好容纳它们，
     但不超过该上限；超过上限仍以context_compaction_retained_overflow失败。
+
+    Raises:
+        KernelError: `context_compaction_unsafe_state`，Thread不在可压缩的准备状态；
+            `budget_exceeded`，Turn的步骤或Token预算已耗尽；`context_compaction_invalid_policy`、
+            `context_compaction_anchor_mismatch`、`context_compaction_invalid_history`，参数、锚点或
+            历史不合规；`context_compaction_retained_overflow`，必须保留的部分放不进目标；
+            `context_compaction_no_progress`，没有可压缩前缀或省不下最小缩减量；
+            `context_compaction_source_overflow`，摘要来源超过输入预算；以及准备模型历史的错误。
+        TurnCancelled: 规划期间被取消。
     """
     return await _iterate(
         _plan_steps(
@@ -479,4 +509,15 @@ async def validate_compaction(
     summary: CompactionSummary,
     cancel: CancelToken,
 ) -> ValidatedCompaction:
+    """可取消地核对摘要候选，返回候选窗口；候选尚未计费结算，也尚未发布。
+
+    重新规划必须得出同一计划；摘要的完整投影不超过预留；候选窗口不超过目标且达到最小缩减量。
+
+    Raises:
+        KernelError: `context_compaction_candidate_invalid`，计划或摘要不符合合同，或摘要身份与已有
+            Item冲突；`context_compaction_source_changed`，来源快照或选择已变化；
+            `context_compaction_summary_overflow`，摘要超过预留；`context_compaction_no_progress`，
+            候选未达到目标或缩减量；以及重新规划的错误。
+        TurnCancelled: 核对期间被取消。
+    """
     return await _iterate(_validation_steps(thread, plan, summary), cancel)

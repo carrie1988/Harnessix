@@ -1,4 +1,10 @@
-"""模型Context规划：选择并激活可审计的模型历史窗口。"""
+"""活动Compaction窗口：构造待发布的窗口，并据已发布的窗口准备此后的模型历史。
+
+窗口发布后，模型历史 = 窗口记录的Item（首条用户消息、摘要与保留Item）+ 发布后新增的原始Item。每次
+使用前都核对原始历史的前缀没有变化，且窗口与摘要候选的证据一致。
+
+不负责：规划或核对摘要候选（`context.compaction`）、发布窗口事件（`thread.compaction_reducer`）。
+"""
 
 from __future__ import annotations
 
@@ -43,6 +49,11 @@ def _history_digest(items: tuple[Item, ...]) -> str:
 
 
 def compaction_record(thread: Thread, compaction_id: UUID) -> CompactionRecord:
+    """返回Thread里该Compaction的唯一账本记录。
+
+    Raises:
+        KernelError: `context_compaction_window_invalid`，记录不存在或不唯一。
+    """
     records = [
         record
         for turn in thread.turns
@@ -55,6 +66,11 @@ def compaction_record(thread: Thread, compaction_id: UUID) -> CompactionRecord:
 
 
 def active_window(thread: Thread) -> CompactionWindow | None:
+    """返回当前活动窗口；没有时返回None。
+
+    Raises:
+        KernelError: `context_compaction_window_invalid`，活动窗口不是窗口链的链尾。
+    """
     identity = thread.active_compaction_window_id
     if identity is None:
         return None
@@ -73,6 +89,11 @@ def build_compaction_window(
     activated_event_sequence: int,
     activated_at: datetime,
 ) -> CompactionWindow:
+    """用已摘要的账本记录与核对过的候选构造待发布窗口，并记下此刻原始历史的长度、末项与身份摘要。
+
+    Raises:
+        KernelError: `context_compaction_window_invalid`，没有原始历史或记录尚未结束。
+    """
     raw = history_items(thread)
     if not raw or record.finished_event_sequence is None:
         raise KernelError("context_compaction_window_invalid", "窗口缺少原历史或候选序号")
@@ -94,6 +115,15 @@ def build_compaction_window(
 
 
 def _window_source(thread: Thread, window: CompactionWindow) -> tuple[Item, ...]:
+    """活动窗口生效后的模型历史来源：窗口Item加上发布后新增的原始Item。
+
+    先核对原始历史前缀未变，再按窗口记录的身份取出Item（摘要Item由账本重建），并核对它们的视图
+    摘要与大小与窗口一致。
+
+    Raises:
+        KernelError: `context_compaction_window_source_changed`，原始前缀变化；
+            `context_compaction_window_invalid`，窗口与证据不一致。
+    """
     raw = history_items(thread)
     if (
         len(raw) < window.raw_history_items
@@ -144,6 +174,14 @@ def prepare_active_model_history(
     decisions: tuple[ToolResultViewDecision, ...] | None = None,
     detached: bool = True,
 ) -> PreparedModelHistory:
+    """为下一模型步骤准备模型历史视图。
+
+    没有活动窗口时用完整原始历史（检查记录v1）；有活动窗口时用窗口来源，检查记录为v2并绑定窗口。
+    decisions与detached的含义同`tool_result_view.prepare_model_history_items`。
+
+    Raises:
+        KernelError: 窗口核对失败的`context_compaction_window_*`错误，以及准备模型历史的错误。
+    """
     window = active_window(thread)
     if window is None:
         from harnessix.context.tool_result_view import prepare_model_history
@@ -176,6 +214,9 @@ def prepare_active_model_history(
 
 
 def active_model_history_source(thread: Thread) -> tuple[Item, ...]:
-    """返回活动窗口背后的原始模型历史；供Fork在不复制私有Turn状态时冻结边界。"""
+    """返回当前模型历史的来源Item；供Fork冻结历史边界，不复制Turn的私有状态。
+
+    没有活动窗口时是完整原始历史；有活动窗口时是窗口Item加发布后新增的原始Item。
+    """
     window = active_window(thread)
     return history_items(thread) if window is None else _window_source(thread, window)

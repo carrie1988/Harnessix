@@ -43,9 +43,10 @@ def prepare_model_view(
     decisions: tuple[ToolResultViewDecision, ...] | None = None,
     detached: bool = True,
 ) -> PreparedModelHistory:
-    """未启用工作集时与原活动历史完全一致；活动摘要窗口内不叠加遮蔽。
+    """准备下一模型步骤的模型视图：活动历史视图，按需叠加工作集遮蔽。
 
-    detached为False时视图可能直接引用Session里的Item，只供读完即弃的核对使用。
+    未启用工作集（retain_recent_result_groups为None）时与原活动历史完全一致；活动摘要窗口内不叠加
+    遮蔽。detached为False时视图可能直接引用Session里的Item，只供读完即弃的核对使用。
     """
     prepared = prepare_active_model_history(
         thread, model_step, policy, decisions=decisions, detached=detached
@@ -60,6 +61,14 @@ def prepare_model_view(
 def apply_working_set(
     prepared: PreparedModelHistory, retain_recent_result_groups: int
 ) -> PreparedModelHistory:
+    """把较旧调用组的结果输出换成占位，返回检查记录为v3的视图。
+
+    只保留最近retain_recent_result_groups组的结果正文；占位只在比原输出短时替换。Tool Result决定与
+    Artifact引用不变。
+
+    Raises:
+        ValueError: 基础视图来自摘要窗口（检查记录不是v1）。
+    """
     base = prepared.inspection
     if not isinstance(base, ModelHistoryInspection):
         raise ValueError("工作集只叠加在无摘要窗口的基础视图上")
@@ -105,6 +114,7 @@ def _stale_call_ids(history: tuple[Item, ...], retain: int) -> frozenset[object]
 
 
 def _stale_output(output: object) -> dict[str, object]:
+    """旧结果的占位：原输出大小、固定说明，以及原输出顶层里不换行的短标量字段。"""
     placeholder: dict[str, object] = {
         "spec_version": STALE_TOOL_RESULT_VERSION,
         "source_utf8_bytes": len(canonical_json_bytes(output)),

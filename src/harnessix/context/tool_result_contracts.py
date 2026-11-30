@@ -1,4 +1,12 @@
-"""模型Context规划：定义Tool Result模型视图决定与检查合同。"""
+"""Tool Result模型视图与模型历史检查的合同。
+
+每个Tool Result首次进入模型历史时冻结一条视图决定：公开字段的规范JSON不超过`max_inline_utf8_bytes`
+的原样放入（inline），超过的换成预览加完整Artifact引用（artifact_reference）。决定写入Session后不再
+改变，之后的步骤与重放都按它得出相同的视图。每个模型步骤另记一份模型历史检查（`ModelHistoryPrepared`），
+记录视图的计数、大小与摘要。已发布版本冻结在`spec/`。
+
+不负责：生成与核对决定（`context.tool_result_view`）。
+"""
 
 from __future__ import annotations
 
@@ -10,6 +18,8 @@ from pydantic import Field, JsonValue, model_validator
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.models import ContractModel
 
+# 各合同的spec_version取值。TOOL_RESULT_OMISSION_VERSION标记替换正文里的省略说明，
+# STALE_TOOL_RESULT_VERSION标记工作集视图里旧结果的占位。
 TOOL_RESULT_VIEW_VERSION: Literal["harnessix.tool-result-model-view/v1"] = (
     "harnessix.tool-result-model-view/v1"
 )
@@ -30,11 +40,14 @@ STALE_TOOL_RESULT_VERSION: Literal["harnessix.stale-tool-result/v1"] = (
 )
 
 
+# Tool Result模型视图策略：公开字段的规范JSON不超过max_inline_utf8_bytes时原样放入，否则换成引用。
 class ToolResultViewPolicy(ContractModel):
     spec_version: Literal["harnessix.tool-result-model-view/v1"] = TOOL_RESULT_VIEW_VERSION
     max_inline_utf8_bytes: int = Field(default=64 * 1024, ge=1024, le=1_000_000, strict=True)
 
 
+# Tool Result引用的一个Artifact及其用途：tool_result是完整结果，process_output与action_output是命令
+# 或Action的输出，batch_effect与action_review是差异，artifact_page是read_artifact返回的一页。
 class ToolResultArtifactBinding(ContractModel):
     purpose: Literal[
         "tool_result",
@@ -47,6 +60,9 @@ class ToolResultArtifactBinding(ContractModel):
     artifact: ArtifactRef
 
 
+# 对一个Tool Result冻结的模型视图决定：策略、冻结时的上限、原正文与视图的摘要和字节数、引用的
+# Artifact，以及artifact_reference时的替换输出。inline时视图与原正文相同；artifact_reference时原正文
+# 必须超过上限，并恰有一个完整的tool_result Artifact。
 class ToolResultViewDecision(ContractModel):
     spec_version: Literal["harnessix.tool-result-model-view/v1"] = TOOL_RESULT_VIEW_VERSION
     item_id: UUID
@@ -62,6 +78,11 @@ class ToolResultViewDecision(ContractModel):
 
     @model_validator(mode="after")
     def strategy_is_consistent(self) -> Self:
+        """校验决定自洽，任一不满足即校验失败。
+
+        引用的用途与Artifact不重复，视图不超过上限；inline没有替换且摘要相同；artifact_reference的
+        替换正文只含预览、Artifact与省略说明，并与决定的字段一致。
+        """
         purposes = [binding.purpose for binding in self.references]
         artifact_ids = [binding.artifact.artifact_id for binding in self.references]
         if len(set(purposes)) != len(purposes) or len(set(artifact_ids)) != len(artifact_ids):
@@ -113,6 +134,8 @@ class ToolResultViewDecision(ContractModel):
         return self
 
 
+# 一个模型步骤的模型历史检查v1（v13起）：历史Item数、两种策略的结果数、Artifact引用数、结果原正文与
+# 视图的总字节，以及原历史、视图历史与所用决定的摘要。
 class ModelHistoryInspection(ContractModel):
     spec_version: Literal["harnessix.model-history-inspection/v1"] = (
         MODEL_HISTORY_INSPECTION_VERSION
@@ -132,6 +155,7 @@ class ModelHistoryInspection(ContractModel):
 
     @model_validator(mode="after")
     def counts_are_consistent(self) -> Self:
+        """两种策略的结果数之和等于结果数且不超过Item数，视图总字节不超过原正文。"""
         if self.tool_results != self.inline_results + self.artifact_reference_results:
             raise ValueError("Tool Result模型视图策略计数不一致")
         if self.tool_results > self.history_items:
@@ -165,6 +189,7 @@ class ModelHistoryInspectionV2(ContractModel):
 
     @model_validator(mode="after")
     def counts_are_consistent(self) -> Self:
+        """两种策略的结果数之和等于结果数且不超过Item数，视图总字节不超过原正文。"""
         if self.tool_results != self.inline_results + self.artifact_reference_results:
             raise ValueError("Tool Result模型视图策略计数不一致")
         if self.tool_results > self.history_items:
@@ -200,6 +225,7 @@ class ModelHistoryInspectionV3(ContractModel):
 
     @model_validator(mode="after")
     def counts_are_consistent(self) -> Self:
+        """同v1，另外旧结果占位数不超过结果数。"""
         if self.tool_results != self.inline_results + self.artifact_reference_results:
             raise ValueError("Tool Result模型视图策略计数不一致")
         if self.tool_results > self.history_items or self.stale_results > self.tool_results:
@@ -209,6 +235,7 @@ class ModelHistoryInspectionV3(ContractModel):
         return self
 
 
+# 三版模型历史检查。
 ModelHistoryInspectionRecord = (
     ModelHistoryInspection | ModelHistoryInspectionV2 | ModelHistoryInspectionV3
 )

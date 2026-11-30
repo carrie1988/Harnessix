@@ -1,4 +1,12 @@
-"""模型Context规划：构造有界模型历史并归档被替换的Tool Result。"""
+"""模型历史视图：从Session的模型历史得出发给模型的有界视图，并冻结、核对各Tool Result的视图决定。
+
+超过上限的Tool Result必须在首次提交时已绑定完整Artifact，视图换成预览加引用；已冻结的决定在之后的
+步骤与重放里逐项核对，结果、调用、决定与策略的内容都没变时复用进程内的核对结果（`model_view_memo`）。
+没有模型历史检查记录的旧Turn里的结果不能改换成引用：模型已经看过原文。
+
+不负责：写入Artifact、发布决定事件、Compaction窗口与工作集投影（`compaction_window`、
+`working_set_view`）。
+"""
 
 from __future__ import annotations
 
@@ -45,6 +53,7 @@ from harnessix.tools.search_contracts import (
     WholeRepositoryGlobOutput,
 )
 
+# 计入模型视图大小与摘要的Tool Result字段；宿主私有的效果证据不在其中。
 _PUBLIC_RESULT_FIELDS = {"outcome", "output", "error", "diff_artifact"}
 # 进程内共用：键是内容指纹，不含Thread身份，同一Item在Fork、重放与各步骤之间都能复用。
 _MEMO = ModelViewMemo()
@@ -52,6 +61,15 @@ _MEMO = ModelViewMemo()
 
 @dataclass(frozen=True, slots=True)
 class ModelHistoryArtifactReference:
+    """模型视图引用的一个Artifact；使用视图前调用方据此核对Artifact仍然可读。
+
+    Attributes:
+        call_id: 引用它的Tool Result所属的调用。
+        binding: Artifact及其用途。
+        omitted_field: 结果被替换时预览里省略的字段；只用于tool_result引用，其余为None。
+        owner_thread_id: Fork继承的Artifact所属的来源Thread；属于本Thread时为None。
+    """
+
     call_id: UUID
     binding: ToolResultArtifactBinding
     omitted_field: Literal["preview", "matches", "paths"] | None = None
@@ -60,6 +78,16 @@ class ModelHistoryArtifactReference:
 
 @dataclass(frozen=True, slots=True)
 class PreparedModelHistory:
+    """准备好的模型历史视图。
+
+    Attributes:
+        history: 发给模型的Item，Tool Result已按决定换成视图正文。
+        inspection: 本步骤的模型历史检查记录。
+        new_decisions: 本次新冻结的决定，须随ModelHistoryPrepared、CompactionPlanned或Fork快照写入
+            Session。
+        references: 视图引用的全部Artifact。
+    """
+
     history: tuple[Item, ...]
     inspection: ModelHistoryInspectionRecord
     new_decisions: tuple[ToolResultViewDecision, ...]
@@ -97,6 +125,7 @@ def view_history_sha256(history: tuple[Item, ...]) -> str:
 
 
 def history_items(thread: Thread) -> tuple[Item, ...]:
+    """Thread的原始模型历史：Fork继承的历史，加各Turn里已完成的文本、调用、拒绝与结果Item，按顺序。"""
     inherited = thread.fork_snapshot.items if thread.fork_snapshot is not None else ()
     local = tuple(
         item
@@ -112,6 +141,10 @@ def history_items(thread: Thread) -> tuple[Item, ...]:
 
 
 def history_document(item: Item) -> str:
+    """一个Item的规范JSON文档；Compaction与窗口用它的UTF-8字节数估算大小。
+
+    输出与参数取原值放入，非有限数字因此被拒绝，而不是被JSON模式静默写成null。
+    """
     data = item.model_dump(mode="json")
     if isinstance(item.content, ToolResultContent):
         data["content"]["output"] = item.content.output
@@ -140,6 +173,10 @@ def _artifact(value: object) -> ArtifactRef:
 def _bindings(
     content: ToolResultContent, call: ToolCallContent | ToolCallRejectionContent
 ) -> tuple[ToolResultArtifactBinding, ...]:
+    """Tool Result引用的Artifact：输出里的artifact（按调用与效果判定用途）与diff_artifact。
+
+    目录拒绝的结果没有引用，且必须是固定结果。
+    """
     if isinstance(call, ToolCallRejectionContent):
         require_rejection_result(content)
         return ()
@@ -181,6 +218,7 @@ def _bindings(
 
 
 def _preview_metadata(preview: object) -> tuple[object, Literal["preview", "matches", "paths"]]:
+    """替换后保留的预览元数据：搜索类预览去掉matches或paths列表、保留其余字段；其他预览整体省略。"""
     if isinstance(preview, dict):
         for field, model in (
             ("matches", GrepSnapshotOutput),
@@ -207,6 +245,13 @@ def _replacement(
     source_utf8_bytes: int,
     bindings: tuple[ToolResultArtifactBinding, ...],
 ) -> ToolResultContent:
+    """超限结果的替换正文：预览元数据、省略说明与完整Artifact引用。
+
+    Raises:
+        KernelError: `context_tool_result_unsupported`，结果带旧专用效果或结构不能安全替换；
+            `context_tool_result_artifact_required`，没有唯一的结果Artifact；
+            `context_tool_result_artifact_incomplete`，Artifact不完整。
+    """
     result_bindings = [binding for binding in bindings if binding.purpose == "tool_result"]
     if content.process is not None or content.patch is not None or content.patch_batch is not None:
         raise KernelError(
@@ -255,6 +300,7 @@ def _new_decision(
     *,
     legacy: bool,
 ) -> tuple[ToolResultViewDecision, ToolResultContent]:
+    """为首次进入模型历史的结果新建视图决定与视图正文；legacy结果超限时不能替换，直接失败。"""
     assert isinstance(item.content, ToolResultContent)
     content = item.content
     source = _canonical(_public_result(content))
@@ -414,6 +460,10 @@ def prepare_model_history(
     decisions: tuple[ToolResultViewDecision, ...] | None = None,
     detached: bool = True,
 ) -> PreparedModelHistory:
+    """用完整原始模型历史准备视图（不套用Compaction窗口），并要求已有决定全部属于这段历史。
+
+    参数与错误同`prepare_model_history_items`。
+    """
     return prepare_model_history_items(
         thread,
         history_items(thread),
@@ -470,7 +520,23 @@ def prepare_model_history_items(
     detached: bool = True,
 ) -> PreparedModelHistory:
     """准备显式活动历史；调用方必须证明被省略的旧事实来自已发布窗口。detached为False时未改写的
-    视图Item就是传入的Item本身，只供读完即弃的核对使用：不得修改、保留或交给模型请求。"""
+    视图Item就是传入的Item本身，只供读完即弃的核对使用：不得修改、保留或交给模型请求。
+
+    Args:
+        thread: 提供已冻结决定、Fork继承信息与旧Turn判定的Thread。
+        source_history: 要准备的历史，例如窗口来源或Fork边界之前的历史。
+        model_step: 写入检查记录的模型步骤。
+        policy: 视图策略。
+        decisions: None表示为没有决定的结果新建决定；给出时是随事件提交的新决定，每个缺少决定的
+            结果都必须恰有一条，不能多出。
+        require_all_prior_decisions: 是否要求Thread里已有的决定全部属于source_history。
+        detached: 见上文。
+
+    Raises:
+        KernelError: `empty_transcript`，历史为空；`context_budget_exceeded`，超过8192项或8 MiB；
+            `context_tool_result_decision_mismatch`，决定与事实不符、重复或引用未知Item；以及新建
+            替换时的`context_tool_result_*`错误。
+    """
     fingerprints, facts = _bounded_sources(source_history)
     prior = [
         *(thread.fork_snapshot.tool_result_view_decisions if thread.fork_snapshot else ()),
@@ -569,6 +635,7 @@ def prepare_model_history_items(
 def _references(
     thread: Thread, used: list[ToolResultViewDecision]
 ) -> tuple[ModelHistoryArtifactReference, ...]:
+    """视图引用的全部Artifact，按决定顺序；Fork继承的Artifact带上历史所有者。"""
     return tuple(
         ModelHistoryArtifactReference(
             decision.call_id,
