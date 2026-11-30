@@ -42,6 +42,8 @@ from harnessix.trusted_actions.public_errors import PublicActionStage
 
 # 决定公开合同的Tool来源族；由`failure_family`从冻结的绑定判定。
 FailureFamily = Literal["custom", "patch", "process", "mcp", "skill"]
+# 本模块公开失败策略的版本标识；产品代码不读取它，安全治理证据（`tests/governance/
+# test_security_governance_evidence.py`核对的证据包）记录的就是这个值。
 PUBLIC_FAILURE_POLICY_VERSION = "harnessix.public-action-failure/v2"
 
 # 任何来源都可以公开的失败码：由Router自身产生，不来自执行器的自由文本。
@@ -92,6 +94,8 @@ _PROCESS_STOPS = {
     "unknown": "process_state_unknown",
     "launch_failed": "process_launch_failed",
 }
+# Process来源在执行阶段可公开的失败码：各停止原因的码，加上非零退出、通用失败、输出或状态不可用、
+# 预检失败与效果未知。
 _PROCESS_CODES = frozenset(
     {
         *_PROCESS_STOPS.values(),
@@ -103,7 +107,9 @@ _PROCESS_CODES = frozenset(
         "process_effect_unknown",
     }
 )
+# 内置补丁与回滚在执行阶段可公开的失败码：确定未应用、效果未知。
 _PATCH_EXECUTE = frozenset({"delivery_not_applied", "delivery_effect_unknown"})
+# 内置补丁与回滚在对账阶段可公开的失败码：执行阶段的码，加上部分生效、计划缺失、来源已变化。
 _PATCH_RECONCILE = _PATCH_EXECUTE | frozenset(
     {
         "delivery_partial_effect",
@@ -111,6 +117,8 @@ _PATCH_RECONCILE = _PATCH_EXECUTE | frozenset(
         "delivery_source_changed",
     }
 )
+# MCP来源在执行阶段可公开的失败码：Sandbox绑定、连接、目录与Schema变化、超时、结果不合合同与
+# Tool自身报错；对账阶段只有`mcp_reconciliation_not_supported`。
 _MCP_EXECUTE = frozenset(
     {
         "mcp_sandbox_binding_changed",
@@ -131,6 +139,9 @@ _MCP_EXECUTE = frozenset(
         "mcp_tool_error",
     }
 )
+# Skill来源（`skill.load`、`skill.read_resource`）在执行阶段可公开的失败码：目录、清单、来源、
+# 路径、大小、编码与前置元数据错误，以及Secret脱敏失败；对账阶段只有
+# `skill_reconciliation_not_supported`。
 _SKILL_EXECUTE = frozenset(
     {
         "skill_catalog_not_found",
@@ -182,7 +193,23 @@ _FALLBACK_CODES = {
 
 
 def failure_family(plan: ActionRoutePlan) -> FailureFamily:
-    """从宿主已冻结Binding选择合同，不从错误码、正文或模型参数选择公开权限。"""
+    """从宿主已冻结Binding选择合同，不从错误码、正文或模型参数选择公开权限。
+
+    判定规则（先命中者生效）：
+    - `patch`：来源`builtin`/`harnessix.product`，(Tool, 执行器)为补丁或回滚的固定配对；
+    - `process`：同一来源，执行器与Tool是`product.process-profile.<p>`↔`run_profile.<p>`、
+      `product.command-profile.<p>`↔`exec_command.<p>`或`product.host-command.<p>`↔
+      `host_command.<p>`，`<p>`为小写字母开头、最长64个字符的Profile名；
+    - `mcp`：来源`mcp`且执行器ID为`mcp.`加32位小写十六进制；
+    - `skill`：来源`skill`且(Tool, 执行器)为`skill.load`或`skill.read_resource`的同名配对；
+    - 其余为`custom`。
+
+    Args:
+        plan: Route计划。
+
+    Returns:
+        来源族。
+    """
 
     binding = plan.binding
     if binding.source == "builtin" and binding.source_id == "harnessix.product":
@@ -218,7 +245,16 @@ def failure_family(plan: ActionRoutePlan) -> FailureFamily:
 def _registered_code(
     plan: ActionRoutePlan, code: str | None, stage: PublicActionStage | None
 ) -> bool:
-    """失败码是否在通用码表或该来源族此阶段的码表里；阶段未知时两个阶段的码都接受。"""
+    """判断失败码是否在通用码表或该来源族此阶段的码表里；阶段未知时两个阶段的码都接受。
+
+    Args:
+        plan: Route计划，决定来源族。
+        code: 结论的错误码；None不在任何码表里。
+        stage: `execute`、`reconcile`，或None（重投影，两个阶段都接受）。
+
+    Returns:
+        已登记时为True。
+    """
     policy = _FAILURE_CODES[failure_family(plan)]
     allowed = policy[stage] if stage is not None else policy["execute"] | policy["reconcile"]
     return code in _COMMON_CODES or code in allowed
@@ -229,7 +265,22 @@ def _validate_process_failure(
     outcome: ActionExecutionOutcome,
     output: JsonValue,
 ) -> None:
-    """严格验证摘要及计划/状态事实；不把验证模型的默认字段重写进原JSON。"""
+    """校验Process失败的输出摘要与结论的失败分类相符；不把校验模型的默认字段写回原JSON。
+
+    对应关系：摘要状态`unknown`↔结论`unknown`或`manual_intervention`、错误码
+    `process_state_unknown`；状态`failed`（启动失败）↔`failed`、`process_launch_failed`；其余状态
+    ↔`failed`，错误码由停止原因决定（正常退出为`process_nonzero_exit`且退出码不为0，其他停止原因
+    查`_PROCESS_STOPS`，未登记的为`process_failed`）。
+
+    Args:
+        plan: Route计划。
+        outcome: 失败、未知或转人工的结论。
+        output: Process输出摘要（不含存档键）。
+
+    Raises:
+        ValueError: 摘要与计划身份或失败分类不符。
+        pydantic.ValidationError: 输出不符合Process摘要合同（它也是`ValueError`的子类）。
+    """
 
     summary = _process_summary(plan, output)
     if summary.state == "unknown":
@@ -271,6 +322,11 @@ def normalize_failure_outcome(
         stage: 结论来自`execute`还是`reconcile`；None表示重投影，两个阶段的码都接受。
         allow_pending_output: 为True时，“只有存档摘要、没有正文”的Process失败保留存档摘要，
             正文稍后由输出Provider重建并校验。
+
+    Returns:
+        成功结论原样返回；否则返回副本：错误码为登记过的原码或通用码（`action_failed`、
+        `action_effect_unknown`、`action_manual_intervention`），Process失败的附带内容见
+        `_process_failure_attachments`，其余来源的输出与存档摘要置为None。
     """
 
     if outcome.kind == "succeeded":
@@ -308,6 +364,15 @@ def _process_failure_attachments(
        正文稍后由Owner重建再校验；否则两者都不保留，错误码不变。
     3. 只有其中一项（第2种以外）：两者都丢弃，错误码换成`action_failure_output_invalid`。
     4. 两项都没有：错误码不变，没有可保留的内容。
+
+    Args:
+        plan: Process来源的Route计划。
+        outcome: 非成功结论。
+        code: 已确认登记的错误码。
+        allow_pending_output: 是否允许只有存档摘要的失败暂时保留存档摘要。
+
+    Returns:
+        (错误码, 是否保留正文, 是否保留存档摘要)。
     """
     if outcome.output is not None and outcome.artifact_sha256 is not None:
         try:
@@ -337,6 +402,23 @@ def validate_public_projection(
 
     存储已满或完整输出太大、检查做不完时以``artifact_omitted``代替``artifact``，二者恰有其一
     （ADR 0163、0174）。
+
+    流程：投影必须是JSON对象；去掉存档键后的摘要部分按结论校验（`_validate_projected_summary`），
+    其规范摘要等于审计记录的输出摘要；投影恰好多一个存档键；存档键合法（`_validate_archive_entry`）。
+
+    Args:
+        plan: Route计划。
+        outcome: 归一后的结论。
+        projected: 输出Provider返回、已有界复制的投影。
+        expected_output_sha256: 审计事件记录的输出摘要。
+        expected_artifact_sha256: 审计事件记录的存档摘要。
+        descriptor: 当前Tool描述；`custom`来源的成功摘要以它声明的Schema校验。
+        checkpoint: 校验期间的取消与期限检查；None表示不检查。
+
+    Raises:
+        KernelError: `trusted_action_output_timeout`校验超时；其余任何不符都是
+            `trusted_action_output_mismatch`。
+        TurnCancelled: 本轮被取消。
     """
 
     try:
@@ -374,6 +456,13 @@ def _validate_projected_summary(
     成功结论按该来源族的成功合同校验（`validate_success_summary`）；失败结论只有Process来源
     可以带正文，且正文须与失败分类相符（`_validate_process_failure`）。
 
+    Args:
+        plan: Route计划。
+        outcome: 归一后的结论。
+        summary: 投影去掉存档键后的部分。
+        descriptor: 当前Tool描述。
+        checkpoint: 校验期间的取消与期限检查；None表示不检查。
+
     Raises:
         ValueError: 非Process来源的失败结论带了正文，或摘要与失败分类不符。
         KernelError: 成功摘要不合合同，见`validate_success_summary`。
@@ -388,6 +477,10 @@ def _validate_projected_summary(
 
 def _validate_archive_entry(projected: dict[str, JsonValue], expected_artifact_sha256: str) -> None:
     """校验投影里的存档键：`artifact_omitted`须是登记过的未存档原因，否则`artifact`须是摘要相符的引用。
+
+    Args:
+        projected: 投影对象，调用方已确认它恰好有一个存档键。
+        expected_artifact_sha256: 审计事件记录的存档摘要。
 
     Raises:
         ValueError: 未存档原因未登记，或Artifact引用的摘要不等于`expected_artifact_sha256`。
@@ -406,7 +499,23 @@ def _validate_archive_entry(projected: dict[str, JsonValue], expected_artifact_s
 def public_success_schema(
     plan: ActionRoutePlan, descriptor: ToolDescriptor | None
 ) -> dict[str, JsonValue] | None:
-    """custom公开授权必须来自与冻结Binding精确匹配的宿主描述。"""
+    """custom公开授权必须来自与冻结Binding精确匹配的宿主描述。
+
+    描述必须声明公开输出Schema，名称、版本与绑定相同，且整个描述的规范摘要等于绑定的
+    `tool_fingerprint`；Schema先经`capture_public_output_schema`限制后再计算描述摘要。
+
+    Args:
+        plan: Route计划。
+        descriptor: 当前Tool描述；None表示没有描述。
+
+    Returns:
+        `custom`来源时为受限复制的公开输出Schema；其他来源族为None（它们使用固定合同）。
+
+    Raises:
+        KernelError: `trusted_action_output_mismatch`，`custom`来源没有与绑定精确匹配的描述
+            或Schema。
+        TurnCancelled: 本轮被取消。
+    """
 
     if failure_family(plan) != "custom":
         return None
@@ -438,7 +547,19 @@ def validate_success_summary(
     descriptor: ToolDescriptor | None = None,
     checkpoint: Callable[[], None] | None = None,
 ) -> None:
-    """正式来源不可被扩展Schema放宽；custom无显式、精确绑定合同则拒绝正文。"""
+    """校验成功正文符合该来源族的公开合同；正式来源不可被扩展Schema放宽，custom无合同则拒绝。
+
+    Args:
+        plan: Route计划。
+        output: 成功正文（或投影去掉存档键后的部分）。
+        descriptor: 当前Tool描述，只用于`custom`来源。
+        checkpoint: 校验期间的取消与期限检查；None表示不检查。
+
+    Raises:
+        KernelError: `trusted_action_output_timeout`校验超时；其余任何不符都是
+            `trusted_action_output_mismatch`。
+        TurnCancelled: 本轮被取消。
+    """
 
     family = failure_family(plan)
     try:
@@ -461,7 +582,15 @@ def validate_success_summary(
 
 
 def _validate_process_success(plan: ActionRoutePlan, output: JsonValue) -> None:
-    """Process成功要求正常退出且退出码为零。"""
+    """Process成功要求正常退出且退出码为零。
+
+    Args:
+        plan: Process来源的Route计划。
+        output: 成功正文。
+
+    Raises:
+        ValueError: 摘要与计划身份不符，或不是正常退出且退出码为0。
+    """
 
     summary = _process_summary(plan, output)
     if summary.state != "exited" or summary.stop_reason != "exited" or summary.returncode != 0:
@@ -476,7 +605,22 @@ def _process_summary(
     | PublicProcessOutputSummaryV3
     | PublicProcessOutputSummaryV4
 ):
-    """成功与失败共用正式DTO及计划身份检查，不重写用于摘要的原JSON。"""
+    """按`version`选用v1～v4的Process摘要合同解码，并核对摘要属于本次计划；成功与失败共用。
+
+    不把解码出的对象写回原JSON：审计摘要按原JSON计算。身份核对：参数里给了`profile`时须等于
+    摘要的Profile；摘要的`process_id`等于计划ID；(Tool, 执行器)是摘要Profile对应的三种产品配对之一。
+
+    Args:
+        plan: Process来源的Route计划。
+        output: Process输出摘要；`version`缺失或未知时按v1解码。
+
+    Returns:
+        解码出的摘要对象。
+
+    Raises:
+        ValueError: 摘要与计划身份不符。
+        pydantic.ValidationError: 不符合所选版本的合同。
+    """
 
     version = output.get("version") if isinstance(output, dict) else None
     model: (
