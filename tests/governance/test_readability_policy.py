@@ -75,10 +75,13 @@ def test_reducer_facade_preserves_established_imports_after_split() -> None:
         callable(symbol) for symbol in (apply_event, get_turn, pending_calls, replay, require)
     )
     assert apply_event.__module__ == replay.__module__ == "harnessix.thread.reducer"
-    assert (
-        len((ROOT / "src/harnessix/thread/reducer.py").read_text(encoding="utf-8").splitlines())
-        < 300
-    )
+    # 归约入口保持精简：按门禁的代码行口径计（不含注释与文档字符串，ADR 0190第2版），
+    # 补充说明不算变长。
+    import ast
+
+    source = (ROOT / "src/harnessix/thread/reducer.py").read_text(encoding="utf-8")
+    code_lines = _governance_module()._code_line_numbers(source, ast.parse(source))
+    assert len(code_lines) < 300
 
 
 def test_size_counts_code_lines_and_ignores_documentation() -> None:
