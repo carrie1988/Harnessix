@@ -157,29 +157,44 @@ class SkillCatalogSnapshot(ExecutionContract):
     @model_validator(mode="after")
     def canonical_catalog(self) -> Self:
         """核对各列表的规范顺序与唯一性、Skill的来源归属、冲突索引以及`catalog_sha256`。"""
-        source_ids = [item.source_id for item in self.sources]
-        qualified = [item.qualified_name for item in self.skills]
-        issues = [(item.source_id, item.path_sha256, item.code) for item in self.issues]
-        if (
-            source_ids != sorted(source_ids)
-            or len(set(source_ids)) != len(source_ids)
-            or qualified != sorted(qualified)
-            or len(set(qualified)) != len(qualified)
-            or [item.name for item in self.conflicts]
-            != sorted(item.name for item in self.conflicts)
-            or issues != sorted(issues)
-            or any(item.source_id not in source_ids for item in self.skills)
-            or self.catalog_sha256 != skill_catalog_snapshot_digest(self)
-        ):
+        if not _catalog_is_canonical(self):
             raise ValueError("Skill目录快照不规范")
-        expected_conflicts = {
-            name: tuple(sorted(item.qualified_name for item in self.skills if item.name == name))
-            for name in {item.name for item in self.skills}
-            if sum(item.name == name for item in self.skills) > 1
-        }
-        if {item.name: item.qualified_names for item in self.conflicts} != expected_conflicts:
+        recorded_conflicts = {item.name: item.qualified_names for item in self.conflicts}
+        if recorded_conflicts != _expected_conflicts(self.skills):
             raise ValueError("Skill同名冲突索引不一致")
         return self
+
+
+def _is_sorted_unique(values: list[str]) -> bool:
+    """列表按升序排列且没有重复。"""
+    return values == sorted(values) and len(set(values)) == len(values)
+
+
+def _catalog_is_canonical(catalog: SkillCatalogSnapshot) -> bool:
+    """目录是否规范：各列表按规范顺序排列、来源与Skill不重复、每个Skill的来源都在目录里、摘要一致。"""
+    source_ids = [item.source_id for item in catalog.sources]
+    qualified = [item.qualified_name for item in catalog.skills]
+    issues = [(item.source_id, item.path_sha256, item.code) for item in catalog.issues]
+    conflict_names = [item.name for item in catalog.conflicts]
+    return (
+        _is_sorted_unique(source_ids)
+        and _is_sorted_unique(qualified)
+        and conflict_names == sorted(conflict_names)
+        and issues == sorted(issues)
+        and all(item.source_id in source_ids for item in catalog.skills)
+        and catalog.catalog_sha256 == skill_catalog_snapshot_digest(catalog)
+    )
+
+
+def _expected_conflicts(
+    skills: tuple[SkillManifestSnapshot, ...],
+) -> dict[str, tuple[str, ...]]:
+    """由Skill列表推导的同名冲突索引：出现不止一次的普通名称到它的全部限定名称（升序）。"""
+    return {
+        name: tuple(sorted(item.qualified_name for item in skills if item.name == name))
+        for name in {item.name for item in skills}
+        if sum(item.name == name for item in skills) > 1
+    }
 
 
 def skill_catalog_snapshot_digest(catalog: SkillCatalogSnapshot) -> str:
