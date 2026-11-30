@@ -142,10 +142,6 @@
       "max_lines": 100,
       "max_decision_complexity": 35
     },
-    "harnessix.delivery.filesystem:WorkspaceTransactionRuntime": {
-      "max_lines": 118,
-      "max_decision_complexity": 0
-    },
     "harnessix.delivery.store:SQLiteWorkspaceTransactionStore": {
       "max_lines": 294,
       "max_decision_complexity": 0

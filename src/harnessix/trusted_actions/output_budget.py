@@ -95,7 +95,7 @@ def _inspect_projection(
 
     stack: list[tuple[object, int, bool]] = [(value, 1, False)]
     open_container_ids: set[int] = set()
-    scheduled_node_count, encoded_bytes = 1, 0
+    scheduled_node_count, size = 1, 0
     while stack:
         projection_checkpoint(cancel, deadline)
         item, depth, is_exit_marker = stack.pop()
@@ -108,10 +108,10 @@ def _inspect_projection(
             scheduled_node_count, container_bytes = _enter_container(
                 item, depth, stack, open_container_ids, scheduled_node_count, budget
             )
-            encoded_bytes += container_bytes
+            size += container_bytes
         else:
-            encoded_bytes += _scalar_bytes(item, budget.max_bytes - encoded_bytes)
-        if encoded_bytes > budget.max_bytes:
+            size += _scalar_bytes(item, budget.max_bytes - size)
+        if size > budget.max_bytes:
             raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
 
 
