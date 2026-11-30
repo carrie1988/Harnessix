@@ -63,29 +63,46 @@ def original_bytes(value: object, maximum: int) -> bytes:
     return body
 
 
+# 投影内容版本：v21起可以含工具调用拒绝事实（以及v2 Fork快照），v22起可以含工作集视图；
+# 当前最高版本是v22。
+_REJECTION_FACTS_VERSION = 21
+_WORKING_SET_VIEW_VERSION = 22
+_LATEST_PROJECTION_CONTENT_VERSION = 22
+
+
 def require_projection_content_version(thread: Thread, version: int) -> None:
-    """投影没有内嵌版本；旧声明不得容纳v21拒绝事实或v22工作集视图，包括继承历史。"""
-    if type(version) is not int or not 1 <= version <= 22:
+    """投影没有内嵌版本；旧声明不得容纳v21拒绝事实或v22工作集视图，包括继承历史。
+
+    `version`必须是 1 到 22 的整数。声明的版本低于22时，投影里不得有使用工作集视图（v3模型历史
+    检查记录）的Turn；低于21时，投影与继承来的Fork历史里都不得有工具调用拒绝，Fork快照也必须是
+    v1格式。任一条件不成立都抛出`unproven()`的错误。
+    """
+    if type(version) is not int or not 1 <= version <= _LATEST_PROJECTION_CONTENT_VERSION:
         raise unproven()
-    if version < 22 and _uses_working_set_view(thread):
+    if version < _WORKING_SET_VIEW_VERSION and _uses_working_set_view(thread):
         raise unproven()
-    if version < 21:
-        if (
-            thread.fork_snapshot is not None
-            and thread.fork_snapshot.spec_version != "harnessix.thread-fork/v1"
-        ):
-            raise unproven()
-        groups = (turn.items for turn in thread.turns)
-        if any(
-            isinstance(item.content, ToolCallRejectionContent) for items in groups for item in items
-        ) or (
-            thread.fork_snapshot is not None
-            and any(
-                isinstance(item.content, ToolCallRejectionContent)
-                for item in thread.fork_snapshot.items
-            )
-        ):
-            raise unproven()
+    if version < _REJECTION_FACTS_VERSION and _uses_rejection_facts(thread):
+        raise unproven()
+
+
+def _uses_rejection_facts(thread: Thread) -> bool:
+    """投影是否用到了v21引入的内容：非v1格式的Fork快照，或者本Thread的Turn、继承来的Fork历史里
+    有工具调用拒绝。"""
+    if (
+        thread.fork_snapshot is not None
+        and thread.fork_snapshot.spec_version != "harnessix.thread-fork/v1"
+    ):
+        return True
+    groups = (turn.items for turn in thread.turns)
+    return any(
+        isinstance(item.content, ToolCallRejectionContent) for items in groups for item in items
+    ) or (
+        thread.fork_snapshot is not None
+        and any(
+            isinstance(item.content, ToolCallRejectionContent)
+            for item in thread.fork_snapshot.items
+        )
+    )
 
 
 def _uses_working_set_view(thread: Thread) -> bool:

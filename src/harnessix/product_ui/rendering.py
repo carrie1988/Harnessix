@@ -42,6 +42,12 @@ _REJECTION_REASONS = {
 # 一轮结束后“修改之后没有检查”提示的稳定身份（由轮次派生）。
 _COMPLETION_NOTICE_VERSION: Final = "harnessix.completion-evidence-notice/v1"
 _PLAN_MARKS: Final = {"completed": "✓", "in_progress": "▸", "pending": "○"}
+# 文本Item按种类显示的角色标签。
+_TEXT_ROLES: Final = {
+    "user_message": "你",
+    "assistant_message": "Harnessix",
+    "reasoning_summary": "推理摘要",
+}
 # 宿主在Turn中途补发给模型的英文说明。它们是持久的用户消息Item，但不是用户说的话：
 # 界面各用一行中文交代发生了什么，不显示英文正文。按派生的Item身份识别，不看正文前缀。
 _HOST_NOTICE_TEXT: Final = (
@@ -179,32 +185,13 @@ def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
     item_id = item.item_id
     content = item.content
     if isinstance(content, PublicTextContent):
-        if item.status == "failed" and not content.text:
-            # 断开后作废的半截回复（ADR 0144第5版）或失败时尚无正文：没有可显示的内容。
-            return ()
-        role = {
-            "user_message": "你",
-            "assistant_message": "Harnessix",
-            "reasoning_summary": "推理摘要",
-        }[content.kind]
-        return (TranscriptLine(item_id, role, content.text),)
+        return _text_lines(item, content)
     if isinstance(content, PublicPlanContent):
-        return tuple(
-            TranscriptLine(
-                item_id,
-                "计划",
-                f"{index}. {_PLAN_MARKS[step.status]} {step.description}",
-            )
-            for index, step in enumerate(content.steps, 1)
-        )
+        return _plan_lines(item_id, content)
     if isinstance(content, PublicToolCallRejectionContent):
-        return (
-            TranscriptLine(
-                item_id,
-                "工具调用拒绝",
-                f"第 {content.model_step} 步：{_REJECTION_REASONS[content.reason]}，调用已拒绝",
-            ),
-        )
+        reason = _REJECTION_REASONS[content.reason]
+        text = f"第 {content.model_step} 步：{reason}，调用已拒绝"
+        return (TranscriptLine(item_id, "工具调用拒绝", text),)
     if isinstance(content, PublicToolResultContent):
         # 对应的操作不在投影里时单独显示结果。
         return (TranscriptLine(item_id, "结果", tool_result_text(content)),)
@@ -216,62 +203,112 @@ def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
     if isinstance(content, PublicProcessStateContent):
         return (TranscriptLine(item_id, "进程", f"{content.status} · {content.origin}"),)
     if isinstance(content, PublicErrorContent):
-        if content.failure.code == "cancelled":
-            # 用户主动取消不是错误。
-            return (TranscriptLine(item_id, "提示", "任务已取消"),)
-        failure = content.failure
-        text = _FAILURE_TEXT.get(failure.code) or f"{failure.message}（{failure.code}）"
-        return (TranscriptLine(item_id, "错误", text),)
+        return _error_lines(item_id, content)
     assert isinstance(content, PublicCompactionContent)
-    return (
-        TranscriptLine(
-            item_id,
-            "上下文",
-            f"已压缩 {content.source_items} 项 · "
-            f"{content.tokens_before}→{content.tokens_after} tokens",
-        ),
+    text = (
+        f"已压缩 {content.source_items} 项 · {content.tokens_before}→{content.tokens_after} tokens"
+    )
+    return (TranscriptLine(item_id, "上下文", text),)
+
+
+def _text_lines(item: PublicItem, content: PublicTextContent) -> tuple[TranscriptLine, ...]:
+    """文本Item显示为一行，角色按文本种类取`_TEXT_ROLES`；失败且没有正文的文本Item不显示。"""
+    if item.status == "failed" and not content.text:
+        # 断开后作废的半截回复（ADR 0144第5版）或失败时尚无正文：没有可显示的内容。
+        return ()
+    return (TranscriptLine(item.item_id, _TEXT_ROLES[content.kind], content.text),)
+
+
+def _plan_lines(item_id: UUID, content: PublicPlanContent) -> tuple[TranscriptLine, ...]:
+    """计划的每一步显示为一行：从1起的序号、状态符号（见`_PLAN_MARKS`）与步骤说明。"""
+    return tuple(
+        TranscriptLine(item_id, "计划", f"{index}. {_PLAN_MARKS[step.status]} {step.description}")
+        for index, step in enumerate(content.steps, 1)
     )
 
 
+def _error_lines(item_id: UUID, content: PublicErrorContent) -> tuple[TranscriptLine, ...]:
+    """错误Item显示为一行：用户主动取消显示为“任务已取消”提示；其余失败优先显示`_FAILURE_TEXT`
+    里的白话说明，没有对应说明时显示原始说明并附错误码。"""
+    failure = content.failure
+    if failure.code == "cancelled":
+        # 用户主动取消不是错误。
+        return (TranscriptLine(item_id, "提示", "任务已取消"),)
+    text = _FAILURE_TEXT.get(failure.code) or f"{failure.message}（{failure.code}）"
+    return (TranscriptLine(item_id, "错误", text),)
+
+
 def transcript_lines(view: ProductViewState | None) -> tuple[TranscriptLine, ...]:
-    """按持久Item顺序输出正文，再附加尚未持久完成的临时流。"""
+    """按持久Item顺序输出正文，再附加尚未持久完成的临时流。
+
+    输出顺序：先是按持久Item顺序展开的展示行（已并入操作行的结果、只给模型看的宿主说明与
+    会话基线说明不显示），再是还没有被持久Item取代的实时流，最后是一轮完成后的检查提示。
+    """
 
     if view is None:
         return ()
-    calls = {
-        entry.item.content.call_id
-        for entry in view.items
-        if isinstance(entry.item.content, PublicToolCallContent)
-    }
-    results = {
-        entry.item.content.call_id: entry
-        for entry in view.items
-        if isinstance(entry.item.content, PublicToolResultContent)
-    }
+    paired_call_ids = _tool_call_ids(view)
+    results = _tool_results_by_call_id(view)
     model_only = _model_only_item_ids(view)
     host_notices = _host_notice_texts(view)
     lines = [
         line
         for entry in view.items
-        if not (
-            isinstance(entry.item.content, PublicToolResultContent)
-            and entry.item.content.call_id in calls
-        )
-        and entry.item.item_id not in model_only
-        # 会话基线的两条英文说明同样只给模型看，不当作用户发言显示。
-        and not is_session_baseline_notice(entry.turn_id, entry.item.item_id)
+        if _is_entry_shown(entry, paired_call_ids, model_only)
         for line in _shown_lines(entry, results, host_notices)
     ]
     final_ids = {entry.item.item_id for entry in view.items if entry.final}
     lines.extend(
-        _stream_line(stream)
-        for stream in view.streams
-        if stream.item_id not in final_ids
-        and not (stream.reasoning and stream.gap)
-        and not stream.progress
+        _stream_line(stream) for stream in view.streams if _is_stream_shown(stream, final_ids)
     )
     lines.extend(_completion_notice(view))
     return tuple(lines)
+
+
+def _tool_call_ids(view: ProductViewState) -> set[UUID]:
+    """收集投影里全部工具调用的调用身份。"""
+    return {
+        entry.item.content.call_id
+        for entry in view.items
+        if isinstance(entry.item.content, PublicToolCallContent)
+    }
+
+
+def _tool_results_by_call_id(view: ProductViewState) -> dict[UUID, ProjectedItem]:
+    """按调用身份索引投影里的工具结果条目；同一调用有多个结果时保留最后一个。"""
+    return {
+        entry.item.content.call_id: entry
+        for entry in view.items
+        if isinstance(entry.item.content, PublicToolResultContent)
+    }
+
+
+def _is_entry_shown(
+    entry: ProjectedItem, paired_call_ids: set[UUID], model_only: set[UUID]
+) -> bool:
+    """判断持久条目是否单独显示。
+
+    这三类条目不单独显示：调用也在投影里的工具结果（结果已并入调用那一行）；只给模型看的宿主
+    说明；会话基线的两条英文说明（同样只给模型看，不当作用户发言显示）。
+    """
+    content = entry.item.content
+    is_paired_result = (
+        isinstance(content, PublicToolResultContent) and content.call_id in paired_call_ids
+    )
+    return (
+        not is_paired_result
+        and entry.item.item_id not in model_only
+        and not is_session_baseline_notice(entry.turn_id, entry.item.item_id)
+    )
+
+
+def _is_stream_shown(stream: TransientItemStream, final_ids: set[UUID]) -> bool:
+    """判断实时流是否显示：对应Item已经定稿、有缺口的思考预览与生成进度都不显示。"""
+    return (
+        stream.item_id not in final_ids
+        and not (stream.reasoning and stream.gap)
+        and not stream.progress
+    )
 
 
 def _completion_notice(view: ProductViewState) -> tuple[TranscriptLine, ...]:

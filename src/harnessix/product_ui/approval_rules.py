@@ -30,6 +30,8 @@ _HOST_COMMAND_PREFIX: Final = "host_command."
 # 一个工作区最多读取和保存的规则条数。
 MAX_RULES: Final = 200
 READ_ONLY_REASON: Final = "只读命令，无需询问（内置规则）"
+# `rule_prefix`给出的前缀至多 3 个词；文件里为空或更长的前缀按损坏处理并跳过。
+_MAX_PREFIX_WORD_COUNT: Final = 3
 
 
 def rules_path(state_root: Path) -> Path:
@@ -43,8 +45,10 @@ def native_shell() -> ShellFamily:
 
 
 def _entries(store: Path) -> list[Any]:
-    """文件里的全部规则条目（各Shell都在）；文件缺失或损坏时为空表。"""
+    """读出规则文件里的全部条目（各Shell的条目都在）。
 
+    文件缺失、不是合法JSON、版本不符或没有规则列表时返回空列表，调用方按“没有规则”处理。
+    """
     try:
         document = json.loads(store.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -56,19 +60,33 @@ def _entries(store: Path) -> list[Any]:
 
 
 def load_rules(store: Path, shell: ShellFamily) -> tuple[tuple[str, ...], ...]:
-    """读取当前Shell的规则；文件缺失或损坏都按没有规则处理，回到逐条询问。"""
+    """读取当前Shell的规则；文件缺失或损坏都按没有规则处理，回到逐条询问。
 
+    只读取文件里的前`MAX_RULES`条，其中不合法或属于其他Shell的条目逐条跳过；重复的前缀只保留
+    第一次出现的那条。
+    """
     rules: list[tuple[str, ...]] = []
     for entry in _entries(store)[:MAX_RULES]:
-        prefix = entry.get("prefix") if isinstance(entry, dict) else None
-        if (
-            isinstance(prefix, list)
-            and 1 <= len(prefix) <= 3
-            and all(isinstance(word, str) and word for word in prefix)
-            and entry.get("shell") == shell
-        ):
-            rules.append(tuple(prefix))
+        prefix = _read_rule_prefix(entry, shell)
+        if prefix is not None:
+            rules.append(prefix)
     return tuple(dict.fromkeys(rules))
+
+
+def _read_rule_prefix(entry: Any, shell: ShellFamily) -> tuple[str, ...] | None:
+    """读取规则文件里一条规则的前缀。
+
+    条目不是对象、前缀不是 1 到 3 个非空字符串组成的列表，或规则属于其他Shell时返回None。
+    """
+    prefix = entry.get("prefix") if isinstance(entry, dict) else None
+    if (
+        isinstance(prefix, list)
+        and 1 <= len(prefix) <= _MAX_PREFIX_WORD_COUNT
+        and all(isinstance(word, str) and word for word in prefix)
+        and entry.get("shell") == shell
+    ):
+        return tuple(prefix)
+    return None
 
 
 def save_rules(store: Path, shell: ShellFamily, rules: tuple[tuple[str, ...], ...]) -> None:

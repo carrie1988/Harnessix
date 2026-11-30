@@ -225,6 +225,127 @@ async def _scan_recovery_threads(
     return tuple(active)
 
 
+def _require_thread_page_arguments(after: UUID | None, archived: bool | None, limit: int) -> None:
+    """校验`list_thread_page`的参数：页大小是 1 到 200 的整数，游标是UUID，归档筛选是布尔值。
+
+    Raises:
+        KernelError: `invalid_limit`、`invalid_cursor`、`invalid_filter`。
+    """
+    if type(limit) is not int or not 1 <= limit <= 200:
+        raise KernelError("invalid_limit", "Thread列表页大小无效")
+    if after is not None and not isinstance(after, UUID):
+        raise KernelError("invalid_cursor", "Thread列表游标无效")
+    if archived is not None and type(archived) is not bool:
+        raise KernelError("invalid_filter", "Thread归档筛选无效")
+
+
+def _thread_page_filter(after: UUID | None, archived: bool | None) -> tuple[str, list[str | int]]:
+    """构造Thread列表查询的`WHERE`子句与参数；两个筛选都没有给出时子句为空串。
+
+    `after`只取标识大于它的Thread；`archived`按快照JSON里`archive`字段是否为非null筛选。
+    """
+    clauses: list[str] = []
+    parameters: list[str | int] = []
+    if after is not None:
+        clauses.append("thread_id > ?")
+        parameters.append(str(after))
+    if archived is not None:
+        clauses.append("COALESCE(json_type(snapshot_json, '$.archive') NOT IN ('null'), 0) = ?")
+        parameters.append(int(archived))
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    return where, parameters
+
+
+def _create_database_file(path: Path) -> None:
+    """库文件不存在时以`0o600`独占创建一个空文件；文件已存在时什么都不做。"""
+    try:
+        descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        os.close(descriptor)
+
+
+async def _claim_application_id(database: aiosqlite.Connection) -> None:
+    """在调用方的写事务内把库标记为Harnessix Session库。
+
+    `application_id`为本程序的值时库已经属于本程序；为0时库是新的，但只有在没有任何非系统表时
+    才认领，避免把别的应用的SQLite库改成Session库。
+
+    Raises:
+        KernelError: `wrong_database`——`application_id`属于其他应用，或0号库里已有表。
+    """
+    cursor = await database.execute("PRAGMA application_id")
+    row = await cursor.fetchone()
+    assert row is not None
+    app_id = row[0]
+    if app_id not in (0, _APPLICATION_ID):
+        raise KernelError("wrong_database", "该文件不是 Harnessix Session 数据库")
+    if app_id == 0:
+        cursor = await database.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        )
+        if await cursor.fetchone() is not None:
+            raise KernelError("wrong_database", "不能在其他应用数据库中初始化 Session")
+    await database.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
+
+
+async def _apply_migrations(database: aiosqlite.Connection) -> None:
+    """在调用方的写事务内按版本号顺序应用`harnessix.session.migrations`里尚未应用的迁移。
+
+    迁移文件名形如`<版本号>_<说明>.sql`，按文件名排序后依次处理。`agent_migrations`表记下每个
+    已应用版本的SQL文本SHA-256；已应用的版本只核对摘要，未应用的版本执行后登记摘要。
+
+    Raises:
+        KernelError: `schema_too_new`——库里有本程序不认识的版本；`invalid_migration`——已应用的
+            版本不是从1起的连续整数；`migration_changed`——已应用版本的SQL内容变了。
+    """
+    await database.execute(
+        "CREATE TABLE IF NOT EXISTS agent_migrations "
+        "(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL)"
+    )
+    cursor = await database.execute("SELECT version, checksum FROM agent_migrations")
+    applied = {row["version"]: row["checksum"] for row in await cursor.fetchall()}
+    root = files("harnessix.session.migrations")
+    migrations = sorted(
+        (m for m in root.iterdir() if m.name.endswith(".sql")), key=lambda m: m.name
+    )
+    versions = {int(m.name.split("_", 1)[0]) for m in migrations}
+    if set(applied) - versions:
+        raise KernelError("schema_too_new", "Session Schema 高于当前程序支持版本")
+    if list(sorted(applied)) != list(range(1, len(applied) + 1)):
+        raise KernelError("invalid_migration", "Session Migration 历史存在缺口")
+    for migration in migrations:
+        version = int(migration.name.split("_", 1)[0])
+        sql = migration.read_text(encoding="utf-8")
+        checksum = hashlib.sha256(sql.encode()).hexdigest()
+        if version in applied:
+            if applied[version] != checksum:
+                raise KernelError("migration_changed", "已应用的 Migration 内容发生变化")
+            continue
+        await _execute_migration(database, sql)
+        await database.execute("INSERT INTO agent_migrations VALUES (?, ?)", (version, checksum))
+
+
+async def _execute_migration(database: aiosqlite.Connection, sql: str) -> None:
+    """按`;`切分迁移SQL，逐条执行非空语句。
+
+    迁移资源只允许普通DDL；不用`executescript`，因为它会先隐式提交当前事务，破坏迁移的原子性。
+    """
+    for statement in sql.split(";"):
+        if statement.strip():
+            await database.execute(statement)
+
+
+async def _require_quick_check(database: aiosqlite.Connection) -> None:
+    """运行`PRAGMA quick_check`，结果不是`ok`时抛出`database_corrupt`。"""
+    cursor = await database.execute("PRAGMA quick_check")
+    row = await cursor.fetchone()
+    assert row is not None
+    if row[0] != "ok":
+        raise KernelError("database_corrupt", "Session 数据库完整性检查失败")
+
+
 class SQLiteSessionStore:
     """事件与聚合投影原子提交；多连接 CAS，单 Runtime 宿主。
 
@@ -289,65 +410,24 @@ class SQLiteSessionStore:
             await self._initialize()
 
     async def _initialize(self) -> None:
-        """`initialize`的主体；驱动与文件系统故障由`initialize`统一映射。"""
+        """`initialize`的主体；驱动与文件系统故障由`initialize`统一映射。
+
+        步骤（第2到第5步在同一个`BEGIN IMMEDIATE`写事务里，任一步失败时事务回滚，库保持原样）：
+
+        1. 创建私有目录；库文件不存在时以`0o600`独占创建。
+        2. 认领库：`application_id`必须为0（新库）或本程序的值，新库还必须没有任何表。
+        3. 依次应用尚未应用的迁移，并核对已应用的迁移内容没有变化。
+        4. 运行`PRAGMA quick_check`。
+        5. 核对并登记认证状态（`verify_store(enroll=True)`），提交，再把库文件权限收为`0o600`。
+        6. 释放迁移连接后切换到WAL日志模式。
+        """
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        try:
-            descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            os.close(descriptor)
+        _create_database_file(self.path)
         async with self._connection(authenticate=False) as database:
             await database.execute("BEGIN IMMEDIATE")
-            cursor = await database.execute("PRAGMA application_id")
-            row = await cursor.fetchone()
-            assert row is not None
-            app_id = row[0]
-            if app_id not in (0, _APPLICATION_ID):
-                raise KernelError("wrong_database", "该文件不是 Harnessix Session 数据库")
-            if app_id == 0:
-                cursor = await database.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table' "
-                    "AND name NOT LIKE 'sqlite_%'"
-                )
-                if await cursor.fetchone() is not None:
-                    raise KernelError("wrong_database", "不能在其他应用数据库中初始化 Session")
-            await database.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
-            await database.execute(
-                "CREATE TABLE IF NOT EXISTS agent_migrations "
-                "(version INTEGER PRIMARY KEY, checksum TEXT NOT NULL)"
-            )
-            cursor = await database.execute("SELECT version, checksum FROM agent_migrations")
-            applied = {row["version"]: row["checksum"] for row in await cursor.fetchall()}
-            root = files("harnessix.session.migrations")
-            migrations = sorted(
-                (m for m in root.iterdir() if m.name.endswith(".sql")), key=lambda m: m.name
-            )
-            versions = {int(m.name.split("_", 1)[0]) for m in migrations}
-            if set(applied) - versions:
-                raise KernelError("schema_too_new", "Session Schema 高于当前程序支持版本")
-            if list(sorted(applied)) != list(range(1, len(applied) + 1)):
-                raise KernelError("invalid_migration", "Session Migration 历史存在缺口")
-            for migration in migrations:
-                version = int(migration.name.split("_", 1)[0])
-                sql = migration.read_text(encoding="utf-8")
-                checksum = hashlib.sha256(sql.encode()).hexdigest()
-                if version in applied:
-                    if applied[version] != checksum:
-                        raise KernelError("migration_changed", "已应用的 Migration 内容发生变化")
-                    continue
-                # 资源仅允许普通 DDL；避免 executescript 隐式提交破坏迁移原子性。
-                for statement in sql.split(";"):
-                    if statement.strip():
-                        await database.execute(statement)
-                await database.execute(
-                    "INSERT INTO agent_migrations VALUES (?, ?)", (version, checksum)
-                )
-            cursor = await database.execute("PRAGMA quick_check")
-            row = await cursor.fetchone()
-            assert row is not None
-            if row[0] != "ok":
-                raise KernelError("database_corrupt", "Session 数据库完整性检查失败")
+            await _claim_application_id(database)
+            await _apply_migrations(database)
+            await _require_quick_check(database)
             await verify_store(database, self._publication, enroll=True)
             await database.commit()
             self.path.chmod(0o600)
@@ -495,23 +575,22 @@ class SQLiteSessionStore:
     async def list_thread_page(
         self, *, after: UUID | None, archived: bool | None, limit: int
     ) -> tuple[tuple[Thread, ...], bool]:
-        """先按归档与游标筛选，再在同一事务中校验并读取有界一页。"""
+        """先按归档与游标筛选，再在同一事务中校验并读取有界一页。
 
-        if type(limit) is not int or not 1 <= limit <= 200:
-            raise KernelError("invalid_limit", "Thread列表页大小无效")
-        if after is not None and not isinstance(after, UUID):
-            raise KernelError("invalid_cursor", "Thread列表游标无效")
-        if archived is not None and type(archived) is not bool:
-            raise KernelError("invalid_filter", "Thread归档筛选无效")
-        clauses: list[str] = []
-        parameters: list[str | int] = []
-        if after is not None:
-            clauses.append("thread_id > ?")
-            parameters.append(str(after))
-        if archived is not None:
-            clauses.append("COALESCE(json_type(snapshot_json, '$.archive') NOT IN ('null'), 0) = ?")
-            parameters.append(int(archived))
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        在一个读事务内：按Thread标识升序取出至多`limit + 1`个标识（多取的一个只用来判断后面是否
+        还有），再逐个读取并校验前`limit`个Thread的快照；快照缺失或归档状态与索引筛选不符时
+        抛出`projection_corrupt`。
+
+        Returns:
+            （这一页的Thread，后面是否还有更多Thread）。
+
+        Raises:
+            KernelError: `invalid_limit`（不是 1 到 200 的整数）、`invalid_cursor`、
+                `invalid_filter`、`event_corrupt`（索引里有无效标识）、`projection_corrupt`，
+                以及读取快照时的错误码。
+        """
+        _require_thread_page_arguments(after, archived, limit)
+        where, parameters = _thread_page_filter(after, archived)
         async with self._connection() as database:
             await database.execute("BEGIN")
             cursor = await database.execute(

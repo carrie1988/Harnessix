@@ -133,6 +133,14 @@ async def verify_snapshot(
 
     同一次读取的行内摘要核对复用这个摘要，不再对同一份原字节重算（ADR 0168 D2）；parsed只省去对
     同一份原字节的重复解析（ADR 0133）。
+
+    无认证Store直接返回None。认证Store依次核对，任一步不成立都抛出`unproven()`的错误：
+
+    1. 库的认证状态与本Store的Binding相符（`verify_store`），读出并验证签名检查点。
+    2. 没有投影行时也不得有检查点（返回None）；有投影行时检查点必须存在，投影版本与序号相同。
+    3. 投影原字节的SHA-256等于检查点记录的摘要，且原字节能按检查点的投影版本解析。
+    4. 已认证事件的条数等于检查点的序号，最后一个事件的链前缀等于检查点记录的前缀
+       （见`_require_event_chain_tail`）。
     """
     if publication is None:
         return None
@@ -148,6 +156,24 @@ async def verify_snapshot(
         or row["sequence"] != proof.sequence
     ):
         raise unproven()
+    digest = _verify_projection_bytes(row, thread_id, proof, parsed)
+    await _require_event_chain_tail(database, thread_id, proof)
+    return digest
+
+
+def _verify_projection_bytes(
+    row: aiosqlite.Row,
+    thread_id: UUID,
+    proof: ProjectionPublicationSeal,
+    parsed: ParsedProjectionCache | None,
+) -> str:
+    """核对投影原字节与检查点一致，并按检查点的投影版本解析；返回原字节的SHA-256。
+
+    原字节不超过`MAX_PROJECTION_BYTES`，摘要用常数时间比较。
+
+    Raises:
+        KernelError: `unproven()`的错误——原字节超限、摘要不符或解析失败。
+    """
     body = original_bytes(row["snapshot_json"], MAX_PROJECTION_BYTES)
     digest = hashlib.sha256(body).hexdigest()
     if not hmac.compare_digest(proof.snapshot_sha256, digest):
@@ -156,6 +182,20 @@ async def verify_snapshot(
         parse_projection(parsed, thread_id, row["snapshot_json"], digest, proof.projection_version)
     except ValueError:
         raise unproven() from None
+    return digest
+
+
+async def _require_event_chain_tail(
+    database: aiosqlite.Connection, thread_id: UUID, proof: ProjectionPublicationSeal
+) -> None:
+    """要求Thread已认证的事件恰好有`proof.sequence`条，且序号为`proof.sequence`的事件的链前缀
+    等于检查点记录的前缀。
+
+    这里只比对条数与链尾，不逐个重验事件的MAC。
+
+    Raises:
+        KernelError: `unproven()`的错误。
+    """
     cursor = await database.execute(
         "SELECT COUNT(*) FROM agent_events e JOIN agent_event_publications p "
         "ON e.event_id=p.event_id WHERE e.thread_id=?",
@@ -172,7 +212,6 @@ async def verify_snapshot(
     tail = await cursor.fetchone()
     if tail is None or tail[0] != proof.prefix_sha256:
         raise unproven()
-    return digest
 
 
 async def verified_event(
@@ -346,7 +385,17 @@ async def _verified_events(
     *,
     verified_prefixes: VerifiedPrefixCache | None = None,
 ) -> list[AgentEvent]:
-    """从第start个事件之后的已验证前缀起逐个验MAC并串链，与签名检查点一致才返回after之后的事件。"""
+    """从第start个事件之后的已验证前缀起逐个验MAC并串链，与签名检查点一致才返回after之后的事件。
+
+    每读一行：先检查取消与事件条数上限，要求序号连续；验证这一行的Seal与正文（`verified_event`），
+    累计历史字节数并检查上限，把Seal接到链前缀上，记下这一步的已验证前缀；再要求事件身份与索引
+    一致。序号大于`after`的事件放进返回值，给出`body_refs`时同时记下原字节的摘要。全部读完后，
+    条数、链前缀与历史字节数必须都等于签名检查点，之后才把这些已验证前缀记入`verified_prefixes`。
+
+    Raises:
+        KernelError: `publication_history_limit`——事件条数或历史字节数超过上限；`unproven()`的
+            错误——序号不连续、事件与索引不符或与检查点不符；以及`check_cancel`抛出的错误。
+    """
     cursor = await database.execute(
         "SELECT thread_id,sequence,event_id,substr(event_json,1,1048577) AS event_json "
         "FROM agent_events WHERE thread_id=? AND sequence>? ORDER BY sequence",
@@ -367,31 +416,46 @@ async def _verified_events(
             raise KernelError("publication_history_limit", "Session历史认证超过资源上限")
         prefix = extend_prefix(prefix, seal)
         entries.append(VerifiedPrefix(prefix, size))
-        # 复用MAC成功后唯一解析的事件，索引与原Body身份也必须一致。
-        if (
-            str(event.thread_id) != row["thread_id"]
-            or str(event.event_id) != row["event_id"]
-            or event.sequence != count
-        ):
-            raise unproven()
+        _require_event_matches_row(event, row, count)
         if count > after:
             selected.append(event)
             if body_refs is not None:
-                # 摘要来自刚完成 MAC 核验的原字节，禁止以模型重编码代替。
-                body_refs.append(
-                    EventBodyRef(
-                        event.thread_id,
-                        event.event_id,
-                        event.sequence,
-                        hashlib.sha256(body).hexdigest(),
-                    )
-                )
+                body_refs.append(_build_body_ref(event, body))
         check_cancel()
     if count != proof.sequence or prefix != proof.prefix_sha256 or size != proof.history_bytes:
         raise unproven()
     if verified_prefixes is not None:
         verified_prefixes.record(publication, thread_id, start, entries)
     return selected
+
+
+def _require_event_matches_row(event: AgentEvent, row: aiosqlite.Row, sequence: int) -> None:
+    """要求MAC验证后解析出的事件与它所在的索引行一致：Thread、事件ID与序号都相同。
+
+    复用的是MAC成功后唯一一次解析的事件，所以索引与原Body身份也必须一致。
+
+    Raises:
+        KernelError: `unproven()`的错误。
+    """
+    if (
+        str(event.thread_id) != row["thread_id"]
+        or str(event.event_id) != row["event_id"]
+        or event.sequence != sequence
+    ):
+        raise unproven()
+
+
+def _build_body_ref(event: AgentEvent, body: bytes) -> EventBodyRef:
+    """记下事件原字节的摘要。
+
+    摘要来自刚完成 MAC 核验的原字节，禁止以模型重编码代替。
+    """
+    return EventBodyRef(
+        event.thread_id,
+        event.event_id,
+        event.sequence,
+        hashlib.sha256(body).hexdigest(),
+    )
 
 
 async def save_projection(

@@ -275,7 +275,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.product_ui.controller:ProductController": {
-      "max_lines": 337,
+      "max_lines": 331,
       "max_decision_complexity": 0
     },
     "harnessix.product_ui.session:RecoverableAgentSession": {
@@ -311,7 +311,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.session.sqlite:SQLiteSessionStore": {
-      "max_lines": 368,
+      "max_lines": 305,
       "max_decision_complexity": 0
     },
     "harnessix.skills.runtime:SkillRegistry": {
@@ -319,7 +319,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.skills.store:SQLiteSkillStore": {
-      "max_lines": 222,
+      "max_lines": 189,
       "max_decision_complexity": 0
     },
     "harnessix.thread.compaction_reducer:apply_compaction": {

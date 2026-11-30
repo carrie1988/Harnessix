@@ -162,6 +162,7 @@ async def load_thread_facts(
 
 
 def _time_bounds(values: list[datetime]) -> tuple[datetime | None, datetime | None]:
+    """返回时间列表的（最早，最晚）；列表为空时返回（None，None）。"""
     return (min(values), max(values)) if values else (None, None)
 
 
@@ -216,27 +217,9 @@ def _request_fact(row: aiosqlite.Row) -> RequestFact:
     outcome_sha256 = row["outcome_sha256"]
     try:
         UUID(row["client_instance_id"])
-        valid_identity = (
-            isinstance(row["request_id"], str)
-            and 1 <= len(row["request_id"]) <= 256
-            and isinstance(row["method"], str)
-            and 1 <= len(row["method"]) <= 128
-            and isinstance(row["params_sha256"], str)
-            and len(row["params_sha256"]) == 64
-        )
-        if not valid_identity or state not in {"accepted", "completed", "failed"}:
+        if not _has_valid_request_identity(row) or state not in {"accepted", "completed", "failed"}:
             raise ValueError("请求身份无效")
-        if state == "accepted":
-            if outcome is not None or outcome_sha256 is not None:
-                raise ValueError("未决请求包含结果")
-        elif (
-            not isinstance(outcome, str)
-            or not isinstance(outcome_sha256, str)
-            or hashlib.sha256(outcome.encode()).hexdigest() != outcome_sha256
-        ):
-            raise ValueError("终态请求结果损坏")
-        else:
-            json.loads(outcome)
+        _validate_request_outcome(state, outcome, outcome_sha256)
     except (ValueError, TypeError, json.JSONDecodeError, RecursionError):
         raise KernelError("request_corrupt", "协议请求容量扫描发现记录损坏") from None
     created_at = _parse_time(row["created_at"], code="request_corrupt")
@@ -244,6 +227,42 @@ def _request_fact(row: aiosqlite.Row) -> RequestFact:
     if updated_at < created_at:
         raise KernelError("request_corrupt", "协议请求更新时间早于创建时间")
     return RequestFact(state=state, created_at=created_at)
+
+
+def _has_valid_request_identity(row: aiosqlite.Row) -> bool:
+    """判断请求行的身份字段是否合法：`request_id`为 1 到 256 个字符的字符串，`method`为 1 到 128
+    个字符的字符串，`params_sha256`为 64 个字符的字符串。"""
+    return (
+        isinstance(row["request_id"], str)
+        and 1 <= len(row["request_id"]) <= 256
+        and isinstance(row["method"], str)
+        and 1 <= len(row["method"]) <= 128
+        and isinstance(row["params_sha256"], str)
+        and len(row["params_sha256"]) == 64
+    )
+
+
+def _validate_request_outcome(state: str, outcome: object, outcome_sha256: object) -> None:
+    """校验请求行的结果与状态相符。
+
+    未决请求（`accepted`）不得带结果或结果摘要；终态请求的结果与摘要都必须是字符串，结果的
+    SHA-256等于所记摘要，且结果是合法JSON。
+
+    Raises:
+        ValueError: 不相符，或结果不是合法JSON（`json.JSONDecodeError`）。
+        RecursionError: 结果JSON嵌套过深。
+    """
+    if state == "accepted":
+        if outcome is not None or outcome_sha256 is not None:
+            raise ValueError("未决请求包含结果")
+        return
+    if (
+        not isinstance(outcome, str)
+        or not isinstance(outcome_sha256, str)
+        or hashlib.sha256(outcome.encode()).hexdigest() != outcome_sha256
+    ):
+        raise ValueError("终态请求结果损坏")
+    json.loads(outcome)
 
 
 async def _protocol_capacity(database: aiosqlite.Connection) -> StoreCapacitySnapshot:

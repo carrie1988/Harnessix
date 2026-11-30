@@ -130,7 +130,22 @@ _KNOWN_UNBILLED_CODES = frozenset({"provider_authentication", "provider_rate_lim
 
 
 def _known_unbilled(error: PublicFailure | None) -> bool:
+    """判断错误是否属于可以确定未计费的服务商错误（鉴权失败或限流）。"""
     return error is not None and error.code in _KNOWN_UNBILLED_CODES
+
+
+def _is_model_call_cut_short(
+    previous_status: str, status: str, error: PublicFailure | None
+) -> bool:
+    """判断Turn是否从`calling_model`直接进入结束类状态，且不能确定那次模型请求未计费。
+
+    这时服务商没有报告那次请求的用量，请求却可能已经计费，费用栏需要提示另有未计入的费用。
+    """
+    return (
+        previous_status == "calling_model"
+        and status in _ENDED_DURING_MODEL_CALL
+        and not _known_unbilled(error)
+    )
 
 
 def _turn_from_snapshot(thread: ThreadView) -> TurnProjection | None:
@@ -184,10 +199,8 @@ def _carry_interruption(state: ProductViewState, thread: ThreadView) -> TurnProj
     refreshed, previous = _turn_from_snapshot(thread), state.current_turn
     if refreshed is None or previous is None or previous.turn_id != refreshed.turn_id:
         return refreshed
-    interrupted = previous.interrupted_model_call or (
-        previous.status == "calling_model"
-        and refreshed.status in _ENDED_DURING_MODEL_CALL
-        and not _known_unbilled(refreshed.error)
+    interrupted = previous.interrupted_model_call or _is_model_call_cut_short(
+        previous.status, refreshed.status, refreshed.error
     )
     return replace(
         refreshed, interrupted_model_call=refreshed.interrupted_model_call or interrupted
@@ -243,71 +256,110 @@ def _added_usage(total: PublicUsage | None, step: PublicUsage) -> PublicUsage:
 def _apply_event(state: ProductViewState, event: PublicEvent) -> ProductViewState:
     """把一条持久事件应用到视图：Item事件更新条目并清掉对应的实时流，Turn与用量事件更新摘要。
 
+    其余类型的事件不影响产品视图，原样返回`state`。
+
     Raises:
         ProductUIError: `projection_event_invalid`、`projection_item_conflict`、
             `projection_turn_conflict`——事件不属于当前Turn；`projection_usage_rollback`。
     """
     data = event.data
     if isinstance(data, ItemPublicEvent):
-        items = _replace_item(state.items, event, data)
-        streams = state.streams
-        if data.type == "item_finished":
-            streams = tuple(entry for entry in streams if entry.item_id != data.item.item_id)
-        return replace(state, items=items, streams=streams)
+        return _apply_item_event(state, event, data)
     if isinstance(data, TurnStartedPublicEvent):
-        if event.turn_id is None:
-            raise ProductUIError("projection_event_invalid", "Turn事件缺少Turn ID")
-        return replace(
-            state,
-            current_turn=TurnProjection(
-                turn_id=event.turn_id,
-                request_id=data.request_id,
-                status="accepted",
-                budget=data.budget,
-                usage=None,
-                model_step=0,
-                usage_cursor=event.cursor,
-            ),
-        )
+        return _apply_turn_started(state, event, data)
     if isinstance(data, TurnStatePublicEvent):
-        if event.turn_id is None:
-            raise ProductUIError("projection_event_invalid", "Turn事件缺少Turn ID")
-        current = state.current_turn
-        if current is None or current.turn_id != event.turn_id:
-            raise ProductUIError("projection_turn_conflict", "Turn状态事件与当前Turn不匹配")
-        interrupted = current.interrupted_model_call or (
-            current.status == "calling_model"
-            and data.status in _ENDED_DURING_MODEL_CALL
-            and not _known_unbilled(data.error)
-        )
-        return replace(
-            state,
-            current_turn=replace(
-                current, status=data.status, error=data.error, interrupted_model_call=interrupted
-            ),
-        )
+        return _apply_turn_state(state, event, data)
     if isinstance(data, UsagePublicEvent):
-        if event.turn_id is None:
-            raise ProductUIError("projection_event_invalid", "Usage事件缺少Turn ID")
-        current = state.current_turn
-        if current is None or current.turn_id != event.turn_id:
-            raise ProductUIError("projection_turn_conflict", "Usage事件与当前Turn不匹配")
-        if data.step < current.model_step:
-            raise ProductUIError("projection_usage_rollback", "Usage步骤发生回退")
-        if event.cursor <= current.usage_cursor:
-            # 快照已含这一步的用量，重放时不再累加。
-            return replace(state, current_turn=replace(current, model_step=data.step))
-        return replace(
-            state,
-            last_request_tokens=data.usage.total_tokens,
-            current_turn=replace(
-                current,
-                usage=_added_usage(current.usage, data.usage),
-                usage_cursor=event.cursor,
-                model_step=data.step,
-            ),
-        )
+        return _apply_usage(state, event, data)
     return state
+
+
+def _apply_item_event(
+    state: ProductViewState, event: PublicEvent, data: ItemPublicEvent
+) -> ProductViewState:
+    """更新持久Item；Item结束时删除同一Item的实时文本流，结束后的内容以持久Item为准。"""
+    items = _replace_item(state.items, event, data)
+    streams = state.streams
+    if data.type == "item_finished":
+        streams = tuple(entry for entry in streams if entry.item_id != data.item.item_id)
+    return replace(state, items=items, streams=streams)
+
+
+def _apply_turn_started(
+    state: ProductViewState, event: PublicEvent, data: TurnStartedPublicEvent
+) -> ProductViewState:
+    """以新Turn替换当前Turn摘要：状态为`accepted`，还没有用量，用量从这条事件的游标之后累计。"""
+    turn_id = _require_turn_id(event, "Turn事件缺少Turn ID")
+    return replace(
+        state,
+        current_turn=TurnProjection(
+            turn_id=turn_id,
+            request_id=data.request_id,
+            status="accepted",
+            budget=data.budget,
+            usage=None,
+            model_step=0,
+            usage_cursor=event.cursor,
+        ),
+    )
+
+
+def _apply_turn_state(
+    state: ProductViewState, event: PublicEvent, data: TurnStatePublicEvent
+) -> ProductViewState:
+    """更新当前Turn的状态与错误；“模型请求中途结束”的标记一旦置上，同一Turn后续的状态事件不会清除它。"""
+    turn_id = _require_turn_id(event, "Turn事件缺少Turn ID")
+    current = _require_current_turn(state, turn_id, "Turn状态事件与当前Turn不匹配")
+    interrupted = current.interrupted_model_call or _is_model_call_cut_short(
+        current.status, data.status, data.error
+    )
+    return replace(
+        state,
+        current_turn=replace(
+            current, status=data.status, error=data.error, interrupted_model_call=interrupted
+        ),
+    )
+
+
+def _apply_usage(
+    state: ProductViewState, event: PublicEvent, data: UsagePublicEvent
+) -> ProductViewState:
+    """把一步的用量累加进当前Turn，并记下这一步的Token数供下一次请求的估算使用。
+
+    步骤号不得回退（否则抛出`projection_usage_rollback`）。事件游标不大于`usage_cursor`时，
+    Thread快照已经包含这一步的用量：重放时只更新步骤号，不再累加。
+    """
+    turn_id = _require_turn_id(event, "Usage事件缺少Turn ID")
+    current = _require_current_turn(state, turn_id, "Usage事件与当前Turn不匹配")
+    if data.step < current.model_step:
+        raise ProductUIError("projection_usage_rollback", "Usage步骤发生回退")
+    if event.cursor <= current.usage_cursor:
+        return replace(state, current_turn=replace(current, model_step=data.step))
+    return replace(
+        state,
+        last_request_tokens=data.usage.total_tokens,
+        current_turn=replace(
+            current,
+            usage=_added_usage(current.usage, data.usage),
+            usage_cursor=event.cursor,
+            model_step=data.step,
+        ),
+    )
+
+
+def _require_turn_id(event: PublicEvent, message: str) -> UUID:
+    """返回事件所属的Turn；事件没有Turn时以`message`抛出`projection_event_invalid`。"""
+    if event.turn_id is None:
+        raise ProductUIError("projection_event_invalid", message)
+    return event.turn_id
+
+
+def _require_current_turn(state: ProductViewState, turn_id: UUID, message: str) -> TurnProjection:
+    """返回当前Turn摘要；没有当前Turn或它不是`turn_id`时以`message`抛出`projection_turn_conflict`。"""
+    current = state.current_turn
+    if current is None or current.turn_id != turn_id:
+        raise ProductUIError("projection_turn_conflict", message)
+    return current
 
 
 def apply_replay_page(state: ProductViewState, page: EventsReplayResult) -> ProductViewState:
@@ -365,35 +417,62 @@ def apply_item_delta(state: ProductViewState, delta: PublicItemDelta) -> Product
         return _with_progress(state, delta, compaction=True)
     persisted = state.item_for(delta.item_id)
     if persisted is not None and persisted.final:
+        # Item已经结束，持久内容就是最终文本，迟到的增量直接丢弃。
         return state
     current = state.stream_for(delta.item_id)
-    if current is not None:
-        if current.turn_id != delta.turn_id or current.model_step != delta.model_step:
-            raise ProductUIError("projection_delta_conflict", "Delta流身份发生变化")
-        if delta.stream_sequence <= current.last_sequence or current.gap:
-            return state
-        if delta.stream_sequence != current.last_sequence + 1:
-            stream = replace(current, gap=True)
-        else:
-            stream = replace(
-                current,
-                last_sequence=delta.stream_sequence,
-                text=current.text + delta.delta,
-            )
-    else:
-        stream = TransientItemStream(
-            item_id=delta.item_id,
-            turn_id=delta.turn_id,
-            model_step=delta.model_step,
-            last_sequence=delta.stream_sequence if delta.stream_sequence == 1 else 0,
-            text=delta.delta if delta.stream_sequence == 1 else "",
-            gap=delta.stream_sequence != 1,
-            reasoning=delta.item_id == reasoning_item_id(delta.turn_id, delta.model_step),
-        )
-    streams = tuple(entry for entry in state.streams if entry.item_id != delta.item_id)
+    if current is None:
+        return _with_stream(state, _start_stream(delta))
+    advanced = _advance_stream(current, delta)
+    return state if advanced is None else _with_stream(state, advanced)
+
+
+def _start_stream(delta: PublicItemDelta) -> TransientItemStream:
+    """为一个Item收到的第一条增量创建文本流。
+
+    序号为1时文本就是这条增量；序号大于1说明前面的增量没有收到，流从一开始就标记为有缺口，
+    文本留空，等持久Item覆盖。
+    """
+    is_first_delta = delta.stream_sequence == 1
+    return TransientItemStream(
+        item_id=delta.item_id,
+        turn_id=delta.turn_id,
+        model_step=delta.model_step,
+        last_sequence=delta.stream_sequence if is_first_delta else 0,
+        text=delta.delta if is_first_delta else "",
+        gap=not is_first_delta,
+        reasoning=delta.item_id == reasoning_item_id(delta.turn_id, delta.model_step),
+    )
+
+
+def _advance_stream(
+    current: TransientItemStream, delta: PublicItemDelta
+) -> TransientItemStream | None:
+    """把一条增量接到已有的文本流上，返回更新后的流；增量应当忽略时返回None。
+
+    若增量序号不大于已接收的最大序号（重复或过期），或这条流已经有缺口，则忽略增量；若序号跳过了
+    下一个，则只把流标记为有缺口；否则把增量文本追加到流末尾。
+
+    Raises:
+        ProductUIError: `projection_delta_conflict`——同一条流的Turn或模型步骤变了。
+    """
+    if current.turn_id != delta.turn_id or current.model_step != delta.model_step:
+        raise ProductUIError("projection_delta_conflict", "Delta流身份发生变化")
+    if delta.stream_sequence <= current.last_sequence or current.gap:
+        return None
+    if delta.stream_sequence != current.last_sequence + 1:
+        return replace(current, gap=True)
     return replace(
-        state,
-        streams=tuple(sorted((*streams, stream), key=lambda entry: str(entry.item_id))),
+        current,
+        last_sequence=delta.stream_sequence,
+        text=current.text + delta.delta,
+    )
+
+
+def _with_stream(state: ProductViewState, stream: TransientItemStream) -> ProductViewState:
+    """用`stream`替换视图里同一Item的文本流（没有则加入），文本流按Item身份的字符串排序。"""
+    others = tuple(entry for entry in state.streams if entry.item_id != stream.item_id)
+    return replace(
+        state, streams=tuple(sorted((*others, stream), key=lambda entry: str(entry.item_id)))
     )
 
 
@@ -415,10 +494,7 @@ def _with_progress(
         progress=True,
         compaction=compaction,
     )
-    others = tuple(entry for entry in state.streams if entry.item_id != delta.item_id)
-    return replace(
-        state, streams=tuple(sorted((*others, stream), key=lambda entry: str(entry.item_id)))
-    )
+    return _with_stream(state, stream)
 
 
 def apply_events_next(state: ProductViewState, page: EventsNextResult) -> ProductViewState:

@@ -89,11 +89,25 @@ class _KeepExisting(Exception):
     """用户选择保留现有配置。"""
 
 
-def _parser() -> argparse.ArgumentParser:
+def _build_parser() -> argparse.ArgumentParser:
+    """构造`harnessix code configure`的参数解析器。
+
+    参数分四组依次登记，`--help`按登记顺序列出：模型端点与密钥、思考与工具调用、上下文窗口与
+    网络、写入与输出方式。
+    """
     parser = argparse.ArgumentParser(
         prog="harnessix code configure",
         description="选择模型服务商和模型，生成不含API Key值的Harnessix Code配置",
     )
+    _add_endpoint_arguments(parser)
+    _add_thinking_arguments(parser)
+    _add_network_arguments(parser)
+    _add_output_arguments(parser)
+    return parser
+
+
+def _add_endpoint_arguments(parser: argparse.ArgumentParser) -> None:
+    """登记模型端点与密钥的参数：配置文件、服务商、Provider、Profile、端点、模型与API Key来源。"""
     parser.add_argument("--config")
     parser.add_argument(
         "--vendor",
@@ -115,6 +129,10 @@ def _parser() -> argparse.ArgumentParser:
         "--output-token-parameter",
         choices=("max_completion_tokens", "max_tokens"),
     )
+
+
+def _add_thinking_arguments(parser: argparse.ArgumentParser) -> None:
+    """登记思考与工具调用的参数：思考协议、思考时机、思考强度、思考Token上限与工具选择。"""
     # auto：已求证端点与模型族默认开启思考（只在工具步骤）；none：不发送任何思考参数。
     parser.add_argument(
         "--thinking-protocol",
@@ -133,6 +151,10 @@ def _parser() -> argparse.ArgumentParser:
         help="思考Token上限（高级选项，256起）：到达后模型停止思考并作答；设置后不再发送思考强度",
     )
     parser.add_argument("--tool-choice", choices=("auto", "send", "omit"), default="auto")
+
+
+def _add_network_arguments(parser: argparse.ArgumentParser) -> None:
+    """登记上下文窗口与网络的参数：上下文窗口、自托管端点、HTTP代理与失败重试次数。"""
     parser.add_argument(
         "--context-window-tokens",
         type=int,
@@ -155,11 +177,14 @@ def _parser() -> argparse.ArgumentParser:
             "（最多6次）；不设置时沿用配置里的尝试次数，0为不重试"
         ),
     )
+
+
+def _add_output_arguments(parser: argparse.ArgumentParser) -> None:
+    """登记写入与输出方式的参数：是否覆盖、期望的原文件摘要、非交互模式与JSON输出。"""
     parser.add_argument("--replace", action="store_true")
     parser.add_argument("--expected-source-sha256")
     parser.add_argument("--non-interactive", action="store_true")
     parser.add_argument("--json", action="store_true", help="输出JSON回执与JSON错误，供脚本使用")
-    return parser
 
 
 def configure_main(argv: Sequence[str]) -> None:
@@ -174,7 +199,7 @@ def configure_main(argv: Sequence[str]) -> None:
     Raises:
         SystemExit: 退出码2——参数不完整或不合法、配置无法写入，或用户中断。
     """
-    arguments = _parser().parse_args(argv)
+    arguments = _build_parser().parse_args(argv)
     path = Path(arguments.config).absolute() if arguments.config else _default_config()
     try:
         replacement = _replacement(arguments, path)

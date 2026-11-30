@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from uuid import UUID
 
@@ -75,3 +76,41 @@ async def insert_artifact(
             "UPDATE agent_artifacts SET publication_seal = ? WHERE artifact_id = ?",
             (seal, str(ref.artifact_id)),
         )
+
+
+def is_stored_action_row(
+    row: aiosqlite.Row,
+    *,
+    purpose: str,
+    thread_id: UUID,
+    turn_id: UUID,
+    call_id: UUID,
+    workspace_scope: str,
+    artifact_id: UUID,
+) -> bool:
+    """判断存档行是否正是这次Action发布要的那一行。
+
+    只有行已发布（`published`），用途是`purpose`，且Thread、Turn、调用、Workspace作用域与
+    Artifact身份都与给出的值相同时才返回True。
+    """
+    return bool(
+        row["state"] == "published"
+        and row["purpose"] == purpose
+        and row["thread_id"] == str(thread_id)
+        and row["turn_id"] == str(turn_id)
+        and row["call_id"] == str(call_id)
+        and row["workspace_scope"] == workspace_scope
+        and row["artifact_id"] == str(artifact_id)
+    )
+
+
+def is_manifest_of_body(
+    ref: ArtifactRef, *, artifact_id: UUID, body: bytes, record_count: int
+) -> bool:
+    """判断Manifest是否描述这份正文：Artifact身份、SHA-256、字节数与记录数都相同。"""
+    return (
+        ref.artifact_id == artifact_id
+        and ref.sha256 == hashlib.sha256(body).hexdigest()
+        and ref.size_bytes == len(body)
+        and ref.records == record_count
+    )

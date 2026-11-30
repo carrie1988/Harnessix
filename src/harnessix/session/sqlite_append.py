@@ -82,31 +82,9 @@ async def append_in_transaction(
     Returns:
         追加后的Thread（幂等重放时是当前投影），以及本次是否写入了新事件。
     """
-    matched: list[AgentEvent] = []
-    for draft in batch:
-        fields = (
-            "thread_id,sequence,event_id,substr(event_json,1,1048577) AS event_json"
-            if store._publication is not None
-            else "*"
-        )
-        cursor = await database.execute(
-            "SELECT " + fields + " FROM agent_events WHERE event_id=?", (str(draft.event_id),)
-        )
-        row = await cursor.fetchone()
-        if row is not None:
-            if store._publication is not None:
-                _, event, _ = await verified_event(database, store._publication, row)
-            else:
-                event = parse_event_row(row)
-            stored = EventDraft.model_validate(event.model_dump(exclude={"thread_id", "sequence"}))
-            if stored != draft or event.thread_id != thread_id:
-                raise KernelError("event_conflict", "同一事件 ID 已绑定不同载荷")
-            matched.append(event)
+    matched = await _read_stored_duplicates(store, database, thread_id, batch)
     if matched:
-        if len(matched) != len(batch) or any(
-            event.sequence != expected_sequence + index for index, event in enumerate(matched, 1)
-        ):
-            raise KernelError("event_conflict", "事件批次部分重复或顺序冲突")
+        _require_whole_batch_replayed(matched, batch, expected_sequence)
         thread = await store._snapshot(database, thread_id)
         assert thread is not None
         return thread, False
@@ -114,11 +92,7 @@ async def append_in_transaction(
     sequence = thread.sequence if thread else 0
     if sequence != expected_sequence:
         raise KernelError("sequence_conflict", "Thread 已更新，请重新读取 sequence")
-    prefix, history_bytes = EMPTY_PREFIX, 0
-    if store._publication is not None and thread is not None:
-        proof = await checkpoint(database, store._publication, thread_id)
-        assert proof is not None
-        prefix, history_bytes = proof.prefix_sha256, proof.history_bytes
+    prefix, history_bytes = await _read_history_tip(store, database, thread_id, thread)
     for draft in batch:
         sequence += 1
         event = AgentEvent(**draft.model_dump(), thread_id=thread_id, sequence=sequence)
@@ -133,3 +107,74 @@ async def append_in_transaction(
     await store._save(database, thread, prefix=prefix, history_bytes=history_bytes)
     store._fault("session.after_projection")
     return thread, True
+
+
+async def _read_stored_duplicates(
+    store: AppendStore,
+    database: aiosqlite.Connection,
+    thread_id: UUID,
+    batch: tuple[EventDraft, ...],
+) -> list[AgentEvent]:
+    """按批内顺序读出事件ID已经存在的事件，并要求每一个都与批内的草稿完全相同。
+
+    认证Store只取`event_json`的前 1048577 个字符，交给`verified_event`读取并核对Seal；无认证Store
+    读取整行并用`parse_event_row`解析。
+
+    Raises:
+        KernelError: `event_conflict`——同一事件ID已经绑定了不同的载荷或其他Thread；以及读取与
+            核对事件时的错误码。
+    """
+    matched: list[AgentEvent] = []
+    for draft in batch:
+        fields = (
+            "thread_id,sequence,event_id,substr(event_json,1,1048577) AS event_json"
+            if store._publication is not None
+            else "*"
+        )
+        cursor = await database.execute(
+            "SELECT " + fields + " FROM agent_events WHERE event_id=?", (str(draft.event_id),)
+        )
+        row = await cursor.fetchone()
+        if row is None:
+            continue
+        if store._publication is not None:
+            _, event, _ = await verified_event(database, store._publication, row)
+        else:
+            event = parse_event_row(row)
+        stored = EventDraft.model_validate(event.model_dump(exclude={"thread_id", "sequence"}))
+        if stored != draft or event.thread_id != thread_id:
+            raise KernelError("event_conflict", "同一事件 ID 已绑定不同载荷")
+        matched.append(event)
+    return matched
+
+
+def _require_whole_batch_replayed(
+    matched: list[AgentEvent], batch: tuple[EventDraft, ...], expected_sequence: int
+) -> None:
+    """幂等重放必须是整批重放：批内事件全部已经存在，且序号恰好是`expected_sequence`之后的连续区间。
+
+    Raises:
+        KernelError: `event_conflict`——只有部分事件已经存在，或已存在事件的序号不连续。
+    """
+    if len(matched) != len(batch) or any(
+        event.sequence != expected_sequence + index for index, event in enumerate(matched, 1)
+    ):
+        raise KernelError("event_conflict", "事件批次部分重复或顺序冲突")
+
+
+async def _read_history_tip(
+    store: AppendStore,
+    database: aiosqlite.Connection,
+    thread_id: UUID,
+    thread: Thread | None,
+) -> tuple[str, int]:
+    """读出新事件要接续的认证链前缀与已累计的历史字节数。
+
+    无认证Store或Thread还不存在时从空前缀`EMPTY_PREFIX`与 0 字节开始；否则取该Thread最近的
+    签名检查点。
+    """
+    if store._publication is None or thread is None:
+        return EMPTY_PREFIX, 0
+    proof = await checkpoint(database, store._publication, thread_id)
+    assert proof is not None
+    return proof.prefix_sha256, proof.history_bytes
