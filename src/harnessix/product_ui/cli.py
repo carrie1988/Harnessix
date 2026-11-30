@@ -338,20 +338,9 @@ def _doctor(argv: Sequence[str]) -> None:
             )
         )
         probes = _probe_model(arguments) if arguments.probe_model else []
-        if arguments.json:
-            document = json.loads(_report_json(report))
-            if arguments.probe_model:
-                document["model_probe"] = [asdict(item) for item in probes]
-            print_json(document, sort_keys=True)
-        else:
-            print(_render_preflight(report))
-            for item in probes:
-                print(
-                    f"- 端点探测 {item.check}：{item.status}（{item.detail}，{item.seconds:.1f}s）"
-                )
-            sys.stdout.writelines(f"{line}\n" for line in mcp_doctor_lines(os.environ))
-        healthy = all(item.status != "failed" for item in probes)
-        raise SystemExit(0 if report.ready and healthy else 2)
+        _print_doctor_report(arguments, report, probes)
+        is_healthy = all(item.status != "failed" for item in probes)
+        raise SystemExit(0 if report.ready and is_healthy else 2)
     except SystemExit:
         raise
     except ProductConfigError as error:
@@ -362,7 +351,113 @@ def _doctor(argv: Sequence[str]) -> None:
         raise SystemExit(2) from None
 
 
+def _print_doctor_report(
+    arguments: argparse.Namespace, report: ProductPreflightReport, probes: Sequence[EndpointProbe]
+) -> None:
+    """把预检报告与端点探测结果写到stdout。
+
+    `--json`时输出一份按键排序的JSON文档，带`--probe-model`时文档另有`model_probe`列表；否则输出
+    预检的文字报告，每个端点探测一行，最后是MCP服务器的检查行。
+    """
+    if arguments.json:
+        document = json.loads(_report_json(report))
+        if arguments.probe_model:
+            document["model_probe"] = [asdict(item) for item in probes]
+        print_json(document, sort_keys=True)
+        return
+    print(_render_preflight(report))
+    for item in probes:
+        print(f"- 端点探测 {item.check}：{item.status}（{item.detail}，{item.seconds:.1f}s）")
+    sys.stdout.writelines(f"{line}\n" for line in mcp_doctor_lines(os.environ))
+
+
+def _run_subcommand(values: list[str]) -> bool:
+    """`values`以子命令`configure`、`doctor`或`approvals`开头时运行它并返回True，否则返回False。
+
+    子命令的退出码由子命令自己以`SystemExit`给出；返回False时由调用方打开终端界面。
+    """
+    if values and values[0] == "configure":
+        from harnessix.product_ui.configure_cli import configure_main
+
+        configure_main(values[1:])
+        return True
+    if values and values[0] == "doctor":
+        _doctor(values[1:])
+        return True
+    if values and values[0] == "approvals":
+        from harnessix.product_ui.approvals_cli import approvals_main
+
+        approvals_main(values[1:])
+        return True
+    return False
+
+
+def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
+    """运行启动预检，通过后打开全屏终端界面，直到界面关闭。
+
+    步骤：
+
+    1. 运行启动预检；未通过时把给用户的说明写到stderr，抛出`SystemExit(2)`。
+    2. 确定工作区与状态目录，组装Agent Server子进程的启动命令。
+    3. 打开`ClientStateStore`（界面运行期间持有状态目录的排他锁），创建可恢复的Session与
+       Controller，运行界面；Agent Server子进程随界面关闭而回收。
+    4. 界面报告没有安全关闭时抛出`SystemExit(2)`。
+
+    其余异常原样上抛，由`code_main`转成单行JSON错误。
+    """
+    preflight = run_product_preflight(
+        _preflight_request(
+            arguments,
+            mode="startup",
+            require_tui=True,
+        )
+    )
+    if not preflight.ready:
+        print(startup_failure_text(preflight, config), file=sys.stderr)
+        raise SystemExit(2)
+    app_type = _product_app_type()
+    workspace = _workspace(arguments.workspace)
+    state_root = (
+        Path(arguments.state_directory).absolute()
+        if arguments.state_directory
+        else _default_state_directory(workspace)
+    )
+    command = _server_command(
+        config=config,
+        action_config=_action_config(arguments.action_config),
+        profile=arguments.profile,
+        workspace=workspace,
+        runtime_state=state_root / "runtime",
+        git_executable=arguments.git_executable,
+        expected_active_sha256=arguments.expected_active_sha256,
+        expected_active_profile=arguments.expected_active_profile,
+        expected_active_action_sha256=arguments.expected_active_action_sha256,
+    )
+    with ClientStateStore(state_root, workspace_identity=str(workspace)) as store:
+        session = RecoverableAgentSession(store, lambda: SubprocessAgentTransport(command))
+        controller = ProductController(
+            session,
+            pricing=_chain_pricing(config, arguments.profile),
+            list_price=chain_list_price(config, arguments.profile),
+            sandbox=sandbox_status_line(preflight),
+            model=chain_model_name(config, arguments.profile),
+            automation=ApprovalAutomation(
+                command_rules=CommandRules(workspace, rules_path(state_root))
+            ),
+        )
+        report = app_type(
+            controller,
+            StartRequest(
+                workspace=str(workspace),
+                resume_thread_id=arguments.resume,
+            ),
+        ).run()
+    if report is not None and not report.clean:
+        raise SystemExit(2)
+
+
 def _remediation_suffix(remediation_id: str | None) -> str:
+    """修复动作的说明后缀：没有修复动作时为空串；有说明文字时附在动作标识之后的括号里。"""
     if remediation_id is None:
         return ""
     text = remediation_text(remediation_id)
@@ -383,18 +478,7 @@ def code_main(argv: Sequence[str] | None = None) -> None:
             预检未通过时stderr是给用户的说明文字，其余错误是单行JSON。
     """
     values = list(sys.argv[1:] if argv is None else argv)
-    if values and values[0] == "configure":
-        from harnessix.product_ui.configure_cli import configure_main
-
-        configure_main(values[1:])
-        return
-    if values and values[0] == "doctor":
-        _doctor(values[1:])
-        return
-    if values and values[0] == "approvals":
-        from harnessix.product_ui.approvals_cli import approvals_main
-
-        approvals_main(values[1:])
+    if _run_subcommand(values):
         return
     arguments = _start_parser().parse_args(values)
     if not confirm_workspace_trust(Path(arguments.workspace).absolute()):
@@ -404,55 +488,7 @@ def code_main(argv: Sequence[str] | None = None) -> None:
     )
     config = Path(arguments.config).absolute() if arguments.config else _default_config()
     try:
-        preflight = run_product_preflight(
-            _preflight_request(
-                arguments,
-                mode="startup",
-                require_tui=True,
-            )
-        )
-        if not preflight.ready:
-            print(startup_failure_text(preflight, config), file=sys.stderr)
-            raise SystemExit(2)
-        app_type = _product_app_type()
-        workspace = _workspace(arguments.workspace)
-        state_root = (
-            Path(arguments.state_directory).absolute()
-            if arguments.state_directory
-            else _default_state_directory(workspace)
-        )
-        command = _server_command(
-            config=config,
-            action_config=_action_config(arguments.action_config),
-            profile=arguments.profile,
-            workspace=workspace,
-            runtime_state=state_root / "runtime",
-            git_executable=arguments.git_executable,
-            expected_active_sha256=arguments.expected_active_sha256,
-            expected_active_profile=arguments.expected_active_profile,
-            expected_active_action_sha256=arguments.expected_active_action_sha256,
-        )
-        with ClientStateStore(state_root, workspace_identity=str(workspace)) as store:
-            session = RecoverableAgentSession(store, lambda: SubprocessAgentTransport(command))
-            controller = ProductController(
-                session,
-                pricing=_chain_pricing(config, arguments.profile),
-                list_price=chain_list_price(config, arguments.profile),
-                sandbox=sandbox_status_line(preflight),
-                model=chain_model_name(config, arguments.profile),
-                automation=ApprovalAutomation(
-                    command_rules=CommandRules(workspace, rules_path(state_root))
-                ),
-            )
-            report = app_type(
-                controller,
-                StartRequest(
-                    workspace=str(workspace),
-                    resume_thread_id=arguments.resume,
-                ),
-            ).run()
-        if report is not None and not report.clean:
-            raise SystemExit(2)
+        _open_interface(arguments, config)
     except SystemExit:
         raise
     except AgentSDKError as error:
