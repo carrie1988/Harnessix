@@ -101,6 +101,9 @@ jobs:
       # 可读性与结构门禁（`governance/readability-policy-v1.json`），同 `make readability`。
       - run: uv run python scripts/readability_report.py --check --quiet
         if: ${{ !cancelled() }}
+      # 源码注释门禁：函数、类、字段、常量和模块级变量都要有完整注释，同 `make comments`。
+      - run: uv run python scripts/code_comment_check.py
+        if: ${{ !cancelled() }}
       # 全部文档的元数据、链接与 Mermaid 结构门禁，同 `make documentation`。
       - run: uv run python scripts/documentation_check.py
         if: ${{ !cancelled() }}

@@ -4,7 +4,7 @@
 # 注意：配方（以 Tab 开头的行）里的 `#` 行会交给 Shell 执行，注释只写在第 0 列。
 
 # 下列目标都不对应同名文件，每次调用都执行配方。
-.PHONY: install format lint readability documentation contracts taskpacks supply-chain typecheck test check run spec
+.PHONY: install format lint readability comments documentation contracts taskpacks supply-chain typecheck test check run spec
 
 # 按 `uv.lock` 安装全部依赖：`--locked` 在锁文件与 `pyproject.toml` 不一致时失败而不是改写锁文件；
 # `--all-extras` 安装全部 Extra（含 OpenTelemetry）；`--dev` 安装测试与静态检查工具。
@@ -26,6 +26,11 @@ lint:
 # 一级包依赖边与依赖环、公共 `__all__` 快照和必需的文档字符串；出现策略未批准的超限或变化时失败。
 readability:
 	uv run python scripts/readability_report.py --check --quiet
+
+# 源码注释门禁（`docs/governance/documentation-standard.md` 第 15 节）：`src/harnessix` 与两个评测包里的
+# 每个函数、类、字段、常量和模块级变量都要有完整注释；有任何缺失时列出问题并失败。
+comments:
+	uv run python scripts/code_comment_check.py
 
 # 文档门禁：按 `governance/documentation-policy-v1.json` 检查全部文档的元数据、链接与 Mermaid 图结构（不渲染图）。
 documentation:
@@ -62,7 +67,7 @@ test:
 	uv run pytest
 
 # 提交前的完整检查：按顺序执行以上全部门禁与测试，任何一步失败即停止。
-check: lint readability documentation contracts taskpacks supply-chain typecheck test
+check: lint readability comments documentation contracts taskpacks supply-chain typecheck test
 
 # 在当前目录启动产品终端界面（等同于运行 `harnessix code`）。
 run:
