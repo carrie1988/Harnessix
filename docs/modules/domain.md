@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 10
+version: 11
 code_revision: 3e108d7eddbdff01b952ad8a9c9e403ed58e57be
 owners:
   - core
@@ -16,6 +16,7 @@ related_adrs:
   - docs/adr/0069-unified-coding-action-risk-route.md
   - docs/adr/0081-single-coding-agent-product-boundary.md
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
 related_tests:
   - tests/agent/test_session_contract.py
   - tests/trusted_actions/test_router.py
@@ -38,8 +39,7 @@ supersedes: []
 | 源码 | [`src/harnessix/domain/models.py`](../../src/harnessix/domain/models.py)、[`errors.py`](../../src/harnessix/domain/errors.py)、[`file_lock.py`](../../src/harnessix/domain/file_lock.py) |
 | 当前共享类型/原语 | `ContractModel`、Tool风险元数据、审批记录、Trace Context、时间函数、跨平台文件描述符独占锁 |
 | 公共词汇 | 错误（`errors.py`）、取消（`cancellation.py`）、身份（`ids.py`）、用量与计费观测（`usage.py`、`billing.py`）、公开结果保护端口（`publication.py`）、宿主卡顿重试（`host_stall.py`） |
-| 历史兼容类型 | `ActionStatus`和转移图，仅用于读取旧Process Session事件 |
-| 已删除 | Action Service请求/结果/快照、Journal/Policy/Executor端口、Tool Registry |
+| 已删除 | Action Service请求/结果/快照、Journal/Policy/Executor端口、Tool Registry；只为读取旧Process Session事件保留的`ActionStatus`与转移图（ADR 0200） |
 | 新执行事实源 | [`trusted_actions/contracts.py`](../../src/harnessix/trusted_actions/contracts.py)、[`execution/contracts.py`](../../src/harnessix/execution/contracts.py) |
 
 ## 2. 需求背景
@@ -56,8 +56,7 @@ supersedes: []
 1. 给Agent、Model、Tool、Sandbox和Trusted Action提供稳定、无基础设施依赖的值类型；
 2. 所有Pydantic合同默认`extra=forbid`且冻结，拒绝未知字段和隐式修改；
 3. 风险、效果、审批和Trace字段在进程内与持久事件中保持同义；
-4. 保留旧Session反序列化需要的Action状态枚举和转移验证；
-5. 通过导入方向阻止独立服务合同重新进入根包。
+4. 通过导入方向阻止独立服务合同重新进入根包。
 
 ### 3.2 非目标
 
@@ -65,7 +64,7 @@ supersedes: []
 - 不拥有Session、Action Audit或Execution Plan持久化；
 - 不注册工具或选择Executor；
 - 不执行Policy、审批、外部调用或Reconcile；
-- 不把历史`ActionStatus`作为新Trusted Action状态机使用。
+- 不读取较早版本写下的事件（ADR 0200）。
 
 ## 4. 模块上下文与总体架构
 
@@ -78,8 +77,6 @@ flowchart TD
     Domain --> Trusted[Trusted Action合同]
     Errors[domain/errors.py] --> Kernel[KernelError]
     Errors --> Executors[受信Executor]
-    Historical[旧Process Session事件] --> ActionStatus[ActionStatus + 转移图]
-    ActionStatus -.只读兼容.-> Agent
     Trusted --> Plans[(Execution Plan / Action Audit)]
 ```
 
@@ -118,11 +115,13 @@ flowchart TD
 `ApprovalDecision`是客户端提交的意图，只含结论、actor和可选原因；`ApprovalRecord`是持久事实，增加
 `request_fingerprint`与`decided_at`。两者分离，防止调用者自行构造已持久化时间或绑定指纹。
 
-### 5.4 历史Action状态
+### 5.4 历史Action状态（ADR 0200删除）
 
-`ActionStatus`和`ALLOWED_ACTION_TRANSITIONS`仍由Agent Reducer读取，用于验证旧
-`ProcessApprovalRequestContent/ProcessActionStateContent`事件没有倒退、伪造终态或跨Action错绑。新运行不会创建这些事件。
-类型保留不表示旧Action Service仍可启动。
+`ActionStatus`、`TERMINAL_ACTION_STATUSES`与`ALLOWED_ACTION_TRANSITIONS`原用于验证0.5时期的
+`ProcessApprovalRequestContent`/`ProcessActionStateContent`事件没有倒退、伪造终态或跨Action错绑。这些事件已不再
+读取，Thread里引用它们的类型也已删除，三个名字随之删除。可信Action的Route状态见
+`trusted_actions.contracts.ActionRouteState`；`PolicyDecisionKind`的三种裁决分别让Route进入`ready`、`denied`、
+`pending_approval`。
 
 ## 6. 流程、状态与数据流
 
@@ -153,8 +152,7 @@ flowchart LR
 ```
 
 0.5时期的Process审批、状态观察与`WAITING_ACTION`已不再读取（ADR 0200）：含它们的会话由启动前的旧数据检查
-拒绝并说明导出与清理办法，数据库保持不变。`ActionStatus`现在只被Thread里为`artifacts`尚未删除的历史读取分支
-保留的两个类型引用，`ALLOWED_ACTION_TRANSITIONS`已没有调用方，留待分批删除的第4批一并处理。
+拒绝并说明导出与清理办法，数据库保持不变。`ActionStatus`与转移图随最后的引用者一起删除。
 
 ## 7. 接口设计与核心伪代码
 
@@ -193,7 +191,6 @@ Domain本身不连接数据库。值类型通过上层Event、Plan或Config合�
 - `TraceContext`只用于遥测关联，不能作为租户、用户或授权身份；
 - `ApprovalDecision.actor`是审计字段，不替代上层身份认证；
 - Domain类型不得包含Secret正文；产品配置只保存Secret引用；
-- 历史兼容类型不能被当前Catalog注册为执行入口；
 - 错误消息不得拼接参数正文、环境值或外部响应。
 
 ## 11. 测试、验证与验收
@@ -230,15 +227,15 @@ Domain本身不连接数据库。值类型通过上层Event、Plan或Config合�
 
 ## 13. 限制、风险与后续差距
 
-- `ActionStatus`命名仍容易被误认为当前状态机；保留原因是历史事件兼容，后续可迁入显式legacy codec包；
 - `ToolDescriptor.input_schema`仍是通用字典，Schema语义由注册方和生成测试保证；
 - 根包不再重导出共享类型，内部开发者必须从明确模块导入；
-- 当前只保证旧Process Session读取，不恢复已退役Worker Queue；旧数据库按独立归档流程处置。
+- 不读取旧Process Session，也不恢复已退役Worker Queue；较早版本的数据由启动前的旧数据检查拒绝（ADR 0200）。
 
 ## 14. 变更记录
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 11 | ADR 0200增量 | 2026-11-30 | 删除只为读取旧Process Session事件保留的`ActionStatus`、`TERMINAL_ACTION_STATUSES`与`ALLOWED_ACTION_TRANSITIONS`；`PolicyDecisionKind`的成员注释改为指向Route状态 |
 | 10 | 结构整理第二阶段 | 2026-11-29 | 错误、取消、身份、用量、计费、公开保护端口、宿主卡顿重试七个模块由`harnessix.agent`移入本包；`HarnessixError`去掉从未被读取的`status_code`（[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)） |
 | 9 | `458dda3e` 增量 | 2026-11-13 | 新增`release_exclusive_file_lock`（Windows `LK_UNLCK`、POSIX `LOCK_UN`），供私有记录的读改写串行使用（Beta Issue #15） |
 | 6 | `17e20691cf38c5dd1e2130de5f31c002dd6ac261` | 2026-09-20 | 将既有跨平台文件描述符锁下沉为Domain原语，根级导入保持兼容，供Campaign与Suite复用 |

@@ -279,10 +279,10 @@ sequenceDiagram
 | 1（本次） | 预检、提示、备份只接受当前版本、配置版本提示、B5提示 | — |
 | 2 | 存储与计划的旧版本接纳：A1、A2、B1、B2、B4、B6、C11（部分迁移集合原地升级改为拒绝）、P5；除P5外已完成（见下） | 审计库"1"、事务库"1"与旧形状、迁移真子集 |
 | 3 | 事件v1–v21兼容层、投影1–21、Seal 20–21的范围与缺省值（C1、C2、C8、C9）与对应spec；已完成（见下） | 首个事件与检查点的版本规则 |
-| 4 | 已删除功能的历史合同：C4、C5、C6、C10、受管副本Patch、旧Process审批链、`process_output`（跨thread、patches、processes、artifacts、protocol、product_ui同步）；会话侧已完成，artifacts的历史读取分支与相关合同未完成（见下） | 历史Artifact用途规则；读取路径对旧内容类型的确切错误 |
+| 4 | 已删除功能的历史合同：C4、C5、C6、C10、受管副本Patch、旧Process审批链、`process_output`（跨thread、patches、processes、artifacts、protocol、product_ui同步）；已完成（见下） | 历史Artifact用途规则；读取路径对旧内容类型的确切错误 |
 | 5 | 配置v1与`config migrate`（P1）、旧Action Plane归档（P6/R2）、协议旧通知解码、HostSandboxProbe v1（S1）；另一工作线并行进行，已完成（见下） | `product_config_version_unsupported` |
 | 6 | 事务领域v1/v3代际（B3，单独一轮）、Process输出v1–v3（C1 actions区）、Execution Plan v1（A3）、`legacy_projection`（A4）、B5的旧语义复核；除B3外已完成（见下） | 执行计划v1、事务旧壳、`workspace_patch_recorded_by_old_version` |
-| 7 | 仓库层：升级探针、0.1.0升级验收、`generate_specs`严格模式、测试夹具、文档改写；仓库外正式验收的升级标记同步 | — |
+| 7 | 仓库层：升级探针、0.1.0升级验收、`generate_specs`严格模式、测试夹具、文档改写；仓库外正式验收的升级标记同步；除仓库外的同步外已完成（见下） | — |
 
 第5批与第7批中的升级探针（R1）、0.1.0升级验收（R3）已由另一工作线的[第一批独立删除](beta-compat-removal-batch-q.md)
 完成，它还删除了不依赖旧数据提示的条目（配置按字面生效P2a/P2b、旧PowerShell参数P3、协议1.0冻结Schema C3、Git交付残留U3、
@@ -301,6 +301,19 @@ sequenceDiagram
 `process_action_state`与`context_compaction`、`approval_type=patch`以及第一版Fork快照删除。artifacts对历史
 `process_output`与整组Patch的读取分支、它们引用的Thread历史类型（构造即拒绝）与patches、processes里的历史合同
 留给后续批次。
+
+第4批的artifacts侧与第7批的`generate_specs`严格模式由最后一批删除完成（C1）：
+- artifacts不再读取`process_output`、`batch_plan`、`batch_effect`三种用途（引用证明、正文校验与模型历史用途），
+  `ArtifactPublicationSeal.artifact_purpose`只剩`tool_result`、`action_review`、`action_output`；Thread里为它们保留的
+  `PatchBatchApprovalRequestContent`、`ProcessApprovalRequestContent`、`PatchBatchEffect`、`ProcessActionEffect`与
+  `ToolResultContent.patch_batch`、`process`字段，domain里只剩它们使用的`ActionStatus`与转移图，processes的
+  `bridge_contracts`、`test_contracts`、`output_artifact`，patches的六个受管副本合同模块与单文件准备入口
+  （`prepare_patch`等）全部删除，连同17份Schema。当前格式不变：用删除前的源码生成的状态目录，在删除前后逐行
+  重新序列化事件、投影与Artifact Seal，字节、`thread_sha256`与MAC输入逐字相同，删除后的源码能完整导出它。
+- `scripts/generate_specs.py --check`遇到`spec/`里生成器不产出的文件即失败；删除7份只描述旧数据的Schema
+  （`provider-event-v1`–`v3`、`grep-input-v1`、`grep-output-v1`、`archived-grep-output-v1`、`artifact-policy-v1`）。
+  `context-inspection-v2`是单个动态来源时仍会写出的当前格式，改由生成器产出（字节不变）。
+- 迁移文件里`agent_artifacts.purpose`的CHECK约束不变（迁移冻结）；含历史用途的行仍由启动前的旧数据检查拒绝。
 
 兼容性：b1–b63写下的当前格式数据升级后照常可用；只有b1之前的开发数据与（B5删除之后）b1–b40里CRLF文件的单行锚点
 edit的回滚受影响。回退：本批不写任何数据，回到上一版本不需要额外步骤。

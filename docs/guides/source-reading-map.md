@@ -322,9 +322,8 @@ flowchart LR
 
 1. [artifacts/contracts.py](../../src/harnessix/artifacts/contracts.py)与[ports.py](../../src/harnessix/artifacts/ports.py)：Artifact身份和读写端口；
 2. [artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)：持久化与恢复；
-3. `artifacts/batch_diff.py`和[action_output_store.py](../../src/harnessix/artifacts/action_output_store.py)：Patch与Trusted Process专用证据；
-4. [processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)：仅用于读取历史`process_output`正文，不存在当前发布器；
-5. [app_server/artifacts.py](../../src/harnessix/app_server/artifacts.py)：Thread授权下的协议分页读取。
+3. [action_review_store.py](../../src/harnessix/artifacts/action_review_store.py)和[action_output_store.py](../../src/harnessix/artifacts/action_output_store.py)：Trusted Action的审阅材料与Process输出证据；
+4. [app_server/artifacts.py](../../src/harnessix/app_server/artifacts.py)：Thread授权下的协议分页读取。
 
 测试从[Artifact合同](../../tests/artifacts/test_contracts.py)、[Store](../../tests/artifacts/test_store.py)、[恢复](../../tests/artifacts/test_recovery.py)到[SDK读取](../../tests/artifacts/test_sdk.py)依次阅读。
 
@@ -360,11 +359,13 @@ flowchart TD
 
 阅读顺序：
 
-1. [patches/contracts.py](../../src/harnessix/patches/contracts.py)定义Patch输入、计划和结果；
-2. [patches/planner.py](../../src/harnessix/patches/planner.py)生成稳定计划与指纹；
-5. Batch从[batch_contracts.py](../../src/harnessix/patches/batch_contracts.py)、`batches.py`到`batch_execution.py`；
+1. [patches/contracts.py](../../src/harnessix/patches/contracts.py)定义一条精确编辑`ExactEdit`；
+2. [patches/planner.py](../../src/harnessix/patches/planner.py)的`apply_exact_edits`在完整前镜像上定位锚点、
+   拒绝重叠并按原处换行风格拼出后像；
+3. [delivery/trusted_action.py](../../src/harnessix/delivery/trusted_action.py)读取文件、复核并以Workspace事务写入。
 
-关键测试：[边界](../../tests/patches/test_boundaries.py)、`审批取消`、`崩溃`、`Kernel Patch`和`Batch崩溃`。
+关键测试：[编辑算法](../../tests/patches/test_planner.py)、[换行](../../tests/patches/test_planner_newlines.py)与
+[Workspace Patch](../../tests/delivery/test_trusted_action_patch.py)。
 
 ### 8.3 Process与Sandbox
 
@@ -429,9 +430,9 @@ Sandbox顺序：
 
 历史Process等待状态与审批已不再读取（ADR 0200）：较早版本写下的这类会话由启动前的旧数据检查拒绝，并说明如何
 导出与清理，对应测试是[旧数据格式检查](../../tests/product_config/test_old_state_format.py)。
-[artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)与
-[processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)目前仍可验证历史`process_output`正文
-（分批删除中），当前运行只发布`action_output`。
+历史`process_output`、`batch_plan`与`batch_effect`正文的读取分支也已删除（ADR 0200）：含它们的会话同样由启动前
+检查拒绝，[artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)只读写`tool_result`、`action_review`与
+`action_output`。
 旧SQLite/PostgreSQL Journal不进入产品Runtime；归档脚本已删除，见[归档手册（历史）](../operations/legacy-action-archive.md)。
 
 ```mermaid

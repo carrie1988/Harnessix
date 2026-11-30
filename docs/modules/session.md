@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 27
+version: 28
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -47,6 +47,10 @@ supersedes: []
 - 新模块[`migration_catalog.py`](../../src/harnessix/session/migration_catalog.py)：`session_migrations()`按文件名顺序读出随程序发布的迁移（版本号、SQL文本、SHA-256），`current_migration_checksums()`给出当前完整集合；`CURRENT_EVENT_SCHEMA_VERSION`与`CURRENT_PROJECTION_VERSION`都是22。[`_apply_migrations`](../../src/harnessix/session/sqlite.py)改用这份清单，版本号、摘要算法与执行顺序都不变。
 - beta阶段当前格式冻结（32个迁移、事件v22、投影与Seal 22），不压缩迁移、不重新编号。产品打开`sessions.db`之前由[`product_config/state_format/session_store.py`](../../src/harnessix/product_config/state_format/session_store.py)只读判断，命中下列任一条即以`product_state_version_unsupported`拒绝、库不改动：已应用的迁移不是完整的32个（真子集或摘要不同；含更高版本时仍由本模块报`schema_too_new`）；签名检查点的投影版本低于22或缺少该字段；某个Thread序号1的事件低于v22；含`process_output`、`batch_plan`、`batch_effect`用途的Artifact。
 - 本模块的兼容读取已删除（[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节）：只登记了前若干个迁移的库由Store以`schema_too_old`拒绝、库不改动（见12.1）；投影行版本不是22时，高于22报`projection_too_new`、低于22报`projection_too_old`；事件Seal的`event_schema_version`与检查点的`projection_version`只能是22（字段仍参与MAC，名字与取值不变），缺少字段或取其他值的Seal按`publication_history_unproven`拒绝；解析缓存不再按投影版本区分。
+- Artifact的来源认证（[`ArtifactPublicationSeal`](../../src/harnessix/session/store_publication.py)）的`artifact_purpose`只剩
+  `tool_result`、`action_review`、`action_output`：已删除功能的`batch_plan`、`batch_effect`、`process_output`不再接受，
+  带它们的Seal解析失败、按来源无法证明拒绝。MAC输入只含字段取值，当前三种用途的Seal字节与MAC不变；迁移里
+  `purpose`的CHECK约束不变。
 
 ## 当前增量：投影读取少算一次摘要、写入方预填解析结果（ADR 0168第3版D1、D2、D4）
 
@@ -670,6 +674,7 @@ Turn热路径上运行。带来源认证的Store先校验Store身份和投影Sea
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 28 | ADR 0200删除兼容读取 | 2026-11-30 | Artifact Seal的`artifact_purpose`去掉已删除功能的`batch_plan`、`batch_effect`、`process_output`，当前用途的Seal字节与MAC不变 |
 | 27 | ADR 0200删除兼容读取 | 2026-11-30 | 删除部分迁移集合的原地升级（`schema_too_old`）、投影1～21与事件v1～v21的读取（`projection_too_old`）、Seal版本字段的20～21范围与缺省值20；解析缓存去掉投影版本维度 |
 | 26 | ADR 0200增量 | 2026-11-30 | 迁移清单收进`migration_catalog`（`_apply_migrations`行为不变）；记录当前格式冻结与产品打开`sessions.db`之前的旧数据预检规则 |
 | 21 | ADR 0133增量 | 2026-11-11 | 投影解析结果按原字节摘要复用：每次读取的摘要、MAC与SQL校验不变，原字节未变时不再解析；启动恢复扫描不经过缓存；Reducer改为结构共享见Agent模块设计 |
