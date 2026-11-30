@@ -1,3 +1,11 @@
+# 评测包 `harnessix-evals`（导入名 `harnessix_evals`）的项目定义文件。
+# 这个包保存工程 Task Pack、离线 Suite、成本核算与 Compaction 语义评测的代码（ADR 0196）。它依赖产品包，
+# 但不进入产品 Wheel、`uv.lock` 和 SBOM，根 `uv sync` 也不安装它。仓库内的使用方式：
+# - pytest 经根 `pyproject.toml` 的 `pythonpath` 直接从 `packages/harnessix-evals/src` 导入；
+# - `scripts/` 下直接运行的脚本先导入 `scripts/_source_packages.py`，把同一源码目录加入模块搜索路径；
+# - `make typecheck` 与 CI 的 lint 任务用 mypy 检查 `packages/harnessix-evals/src`。
+
+# 包元数据；只有单独构建这个包（例如 `uv build packages/harnessix-evals`）时才会用到。
 [project]
 name = "harnessix-evals"
 version = "0.1.0"
@@ -6,13 +14,17 @@ requires-python = ">=3.12"
 license = "AGPL-3.0-only"
 authors = [{ name = "Zhang Jinhui" }]
 dependencies = [
+    # 产品包 `harnessix`：评测代码导入 `harnessix.domain`、`harnessix.product_config`、`harnessix.thread` 等产品模块。
+    # 这里不限定版本范围。
     "harnessix",
     "pydantic>=2.11,<3",
 ]
 
+# 构建后端：hatchling。
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Wheel 只打包 `src/harnessix_evals`。
 [tool.hatch.build.targets.wheel]
 packages = ["src/harnessix_evals"]

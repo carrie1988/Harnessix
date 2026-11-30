@@ -1,34 +1,70 @@
+# Harnessix Code 产品包的项目定义文件。
+# 使用方：
+# - `uv sync`、`uv lock` 按本文件解析依赖，结果固定在 `uv.lock`；
+# - `uv build`（构建后端 hatchling）按本文件构建发布到 PyPI 的 Wheel；
+# - pytest、ruff、mypy 读取本文件里对应的 `[tool.*]` 段；
+# - `scripts/release_check.py` 核对 `version` 与版本标签、`CHANGELOG.md` 一致；
+# - `scripts/sbom_generate.py` 与 `scripts/license_scan.py` 把本文件的 SHA-256 写入
+#   `governance/sbom.cyclonedx.json` 与 `governance/license-scan-v2.json`。改动本文件（包括只改注释）后
+#   必须重新运行这两个脚本生成报告，否则 `make supply-chain` 与 CI 的 supply-chain 任务中的 `--check` 失败。
+
+# 发布到 PyPI 的包元数据。
 [project]
+# PyPI 项目名，也是 `uv tool install harnessix` 安装时使用的名字。
 name = "harnessix"
+# 产品版本号，使用 PEP 440 规范形式（预览期为 `0.10.0bN`）。发布时版本标签必须等于 `v` 加这个值，
+# `CHANGELOG.md` 必须有同名小节（见 `docs/operations/release.md`）。改动后要运行 `uv lock`，
+# 并重新生成 SBOM 与许可证报告。
 version = "0.10.0b63"
 description = "在本机终端运行、模型自选、每一步受控的 Coding Agent"
 readme = "README.md"
+# 最低支持的 Python 版本；`[tool.ruff]` 的 `target-version` 与 `[tool.mypy]` 的 `python_version` 取同一个下限。
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
+# 随 Wheel 分发的许可证文件。
 license-files = ["LICENSE"]
 authors = [{ name = "Zhang Jinhui" }]
+# 安装产品时一定安装的运行时依赖。终端界面（`textual`）和两个模型 SDK（`openai`、`anthropic`）都在这里，
+# 使 `uv tool install harnessix` 一条命令装好后即可运行 `harnessix code`，不需要再选 Extra。
 dependencies = [
+    # Session、Artifact 等 SQLite 存储的异步访问。
     "aiosqlite>=0.21,<1",
+    # Anthropic Messages 协议的 Provider 适配器（`harnessix.models.anthropic`）。
     "anthropic>=1.3,<2",
     # google-re2没有Python 3.15的预编译包（Beta Issue #10）；3.15起正则搜索改用regex，见grep_matcher。
+    # 版本精确固定：`tools/grep_matcher.py` 运行时核对已安装版本等于 `RE2_VERSION`，不相等时搜索返回
+    # `tool_regex_unavailable`，不回退到其他正则引擎。
     "google-re2==1.1.20251105; python_version < '3.15'",
+    # 模型请求的 HTTP 客户端（OpenAI 兼容协议适配器、有界响应读取与代理设置）。
     "httpx>=0.28,<1",
+    # 用户级 MCP Server（`~/.harnessix/mcp.json`）的客户端。
     "mcp>=2.2,<3",
+    # OpenAI Chat Completions 及兼容端点的 Provider 适配器（`harnessix.models.openai_chat`）。
     "openai>=2.54,<3",
+    # 配置、协议与持久化合同的校验，以及 `spec/` 下 JSON Schema 的生成。
     "pydantic>=2.11,<3",
     # PyYAML只有3.14及以下的预编译包（Beta Issue #10）；3.15起Frontmatter改用纯Python的ruamel.yaml。
     "pyyaml>=6,<7; python_version < '3.15'",
+    # Python 3.15 起的正则搜索引擎；版本精确固定，`grep_matcher.py` 运行时核对已安装版本等于 `REGEX_VERSION`。
     "regex==2026.11.9; python_version >= '3.15'",
+    # Python 3.15 起解析 Skill 文件的 Frontmatter（`skills/frontmatter_yaml.py`）。
     "ruamel.yaml==0.19.1; python_version >= '3.15'",
+    # `harnessix code` 的终端界面。
     "textual>=8.2,<9",
 ]
 
+# 可选依赖（Extra），用 `harnessix[名字]` 的写法安装。
 [project.optional-dependencies]
+# `harnessix.observability.opentelemetry` 经 OTLP/HTTP 导出 Trace 与 Metric 时需要的依赖；
+# 没有安装时 `build_observability` 在给出导出地址的情况下抛出 `RuntimeError`。Docker 镜像安装了这个 Extra；
+# `deploy/otel-collector.debug.yaml` 是配套的本地调试 Collector 配置。
 observability = [
     "opentelemetry-api>=1.30,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "opentelemetry-sdk>=1.30,<2",
 ]
+# 下面三个 Extra 的内容与基础依赖中的同名包和版本范围完全相同：基础依赖已经包含这些包，
+# 用 `harnessix[openai]`、`harnessix[anthropic]`、`harnessix[tui]` 安装时不会多装任何包。
 openai = [
     "openai>=2.54,<3",
 ]
@@ -39,51 +75,69 @@ tui = [
     "textual>=8.2,<9",
 ]
 
+# 只在开发与 CI 中使用、不写入 Wheel 依赖的工具；`uv sync --dev` 安装（`make install` 与 CI 都带 `--dev`）。
 [dependency-groups]
 dev = [
+    # 发布与许可证脚本（`release_check.py`、`license_contracts.py`、`license_decisions.py`）解析版本号。
     "packaging>=26.3,<27",
     "mypy>=1.17,<2",
     "pytest>=8.4,<9",
+    # 运行 `async def` 测试（见 `[tool.pytest.ini_options]` 的 `asyncio_mode`）。
     "pytest-asyncio>=1.1,<2",
+    # `pytest -n` 多进程并行；CI 把它与 `tests/conftest.py` 提供的 `--shard` 分片一起使用。
     "pytest-xdist>=3.8,<4",
     # 在3.12～3.14上也能测试3.15用的regex与ruamel.yaml路径；文档门禁与治理测试仍用PyYAML。
     "pyyaml>=6,<7",
     "regex==2026.11.9",
     "ruamel.yaml==0.19.1",
     "ruff>=0.12,<1",
+    # mypy 严格模式检查时使用的第三方类型存根。
     "types-PyYAML>=6,<7",
     "types-jsonschema>=4.26,<5",
 ]
 
+# 安装后生成的命令行入口：`harnessix` 命令调用 `harnessix.cli:main`。
 [project.scripts]
 harnessix = "harnessix.cli:main"
 
+# PyPI 项目页上显示的链接。
 [project.urls]
 Homepage = "https://github.com/carrie1988/Harnessix"
 Repository = "https://github.com/carrie1988/Harnessix"
 Issues = "https://github.com/carrie1988/Harnessix/issues"
 
+# 构建后端：`uv build` 调用 hatchling 生成 Wheel 与源码包。
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Wheel 只打包产品源码 `src/harnessix`；`packages/` 下的 `evalkit` 与 `harnessix-evals` 不进入产品 Wheel
+# （ADR 0120、ADR 0196）。
 [tool.hatch.build.targets.wheel]
 packages = ["src/harnessix"]
 
+# 源码包（sdist）的内容范围；发布流程只上传 Wheel（见 `docs/operations/release.md`）。
 [tool.hatch.build.targets.sdist]
 # 验证制品保留在Git原件中，不递归打入源码制品；仓库Secret扫描仍覆盖它们。
 exclude = ["benchmarks/taskpacks/*/solutions", "docs/validation/**/artifacts"]
 
+# pytest 的默认设置；`make test` 与 CI 都在仓库根目录运行 pytest。
 [tool.pytest.ini_options]
 addopts = "-q"
+# 不加标记即可运行 `async def` 测试函数与异步 Fixture（pytest-asyncio 的自动模式）。
 asyncio_mode = "auto"
+# 异步 Fixture 默认使用测试函数级的事件循环，不在测试之间共享循环。
 asyncio_default_fixture_loop_scope = "function"
 # evalkit与harnessix-evals不进入产品锁文件与SBOM，测试直接从源码目录导入（ADR 0120、ADR 0196）。
+# 第一项 `.`（仓库根目录）使测试能以 `scripts.<模块名>` 导入 `scripts/` 下的脚本。
 pythonpath = [".", "packages/evalkit/src", "packages/harnessix-evals/src"]
 testpaths = ["tests"]
 
+# ruff 格式化与静态检查的公共设置（`make format`、`make lint` 与 CI 的 lint 任务使用）。
 [tool.ruff]
+# 单行最多 100 个字符。
 line-length = 100
+# 按 Python 3.12 的语法检查与改写，与 `requires-python` 的下限一致。
 target-version = "py312"
 # 已冻结的诊断脚本是原始证据，不自动改写；活动源码与Secret扫描仍完整覆盖。
 extend-exclude = [
@@ -97,14 +151,20 @@ extend-exclude = [
     "docs/validation/r3-authenticated-host-integration-2026-10-02-v1/validate_documents.py",
 ]
 
+# 启用的 ruff 规则集：`ASYNC`（异步代码中的阻塞调用）、`B`（bugbear 常见缺陷）、`E`（pycodestyle 错误）、
+# `F`（pyflakes：未定义名字、未使用的导入）、`I`（导入排序）、`UP`（改用目标 Python 版本的新语法）。
 [tool.ruff.lint]
 select = ["ASYNC", "B", "E", "F", "I", "UP"]
 
+# mypy 类型检查设置；`make typecheck` 与 CI 显式传入 `src`、`packages/evalkit/src`、`packages/harnessix-evals/src`。
 [tool.mypy]
 python_version = "3.12"
+# 启用 mypy 的全部严格检查（例如禁止未注解的函数、禁止隐式 `Any`）。
 strict = true
+# 不带路径参数运行 `mypy` 时检查的包。
 packages = ["harnessix"]
 
+# 对 `aiosqlite` 的子模块：mypy 找不到类型信息时不报错。
 [[tool.mypy.overrides]]
 module = ["aiosqlite.*"]
 ignore_missing_imports = true
