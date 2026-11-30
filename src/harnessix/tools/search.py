@@ -213,6 +213,8 @@ def _collect(
             raise
 
     def visit(path: str, depth: int, expected: _Candidate | None = None) -> Iterator[_Candidate]:
+        # 先列完一个目录并关闭它，再按名称顺序给出文件、递归子目录：同时打开的目录描述符不随深度
+        # 累积。`expected`是父目录遍历时看到的条目，重新打开时据此确认子目录未被替换。
         operation.checkpoint()
         if depth > MAX_SEARCH_DEPTH:
             raise ReadToolError("limit_exceeded")

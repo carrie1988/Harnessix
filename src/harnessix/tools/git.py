@@ -232,6 +232,7 @@ class GitReadRuntime:
         *,
         repository_check: bool = False,
     ) -> ProcessResult:
+        """在新进程端口里执行一条Git命令，返回捕获的结果，见`_run_git_process`。"""
         result = await _run_git_process(
             self._runtime(), self._process_fingerprint, arguments, cancel, repository_check
         )
@@ -245,6 +246,8 @@ class GitReadRuntime:
         *,
         repository_check: bool = False,
     ) -> GitBaselineReadResult:
+        """执行一条Git命令并返回带原始输出统计的结果；只有交付基准端口可用，否则报
+        `git_baseline_reader_required`。"""
         if not self._for_delivery:
             raise KernelError("git_baseline_reader_required", "Git基准需要固定交付读取端口")
         return await _run_git_baseline(
@@ -378,6 +381,7 @@ async def _run_git_baseline(
     cancel: CancelToken,
     repository_check: bool,
 ) -> GitBaselineReadResult:
+    """`_run_git_process`的交付基准版本：结果带stdout与stderr的原始字节统计。"""
     result = await _run_git_process(
         process, fingerprint, arguments, cancel, repository_check, baseline=True
     )

@@ -188,6 +188,7 @@ def _collect(
     require_kind(observed, "directory")
 
     def visit(path: str, depth: int) -> Iterator[_Candidate]:
+        # 子目录无法读取（io_failed）时计入unreadable_entries并跳过，不让整次搜索失败。
         operation.checkpoint()
         if depth > MAX_SEARCH_DEPTH:
             raise ReadToolError("limit_exceeded")

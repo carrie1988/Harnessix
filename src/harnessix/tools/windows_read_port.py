@@ -150,6 +150,12 @@ class WindowsReadPort:
         denied_paths: tuple[str, ...],
         root_factory: Callable[[Path], WindowsRoot] = session_workspace_root,
     ) -> None:
+        """打开工作区根并计算`scope`；根Handle在`close()`之前一直持有。
+
+        Raises:
+            KernelError: 根无法打开或不是安全的目录（错误码由`root_factory`给出）。
+            ReadToolError: `path_denied`，`denied_paths`中有不合法的条目。
+        """
         self.policy = WorkspaceReadPolicy(denied_paths)
         self.root_handle = root_factory(root)
         self.root = self.root_handle.path
