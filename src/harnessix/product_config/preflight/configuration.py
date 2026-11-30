@@ -27,19 +27,36 @@ from harnessix.product_config.runtime import (
 )
 
 # 本地端点的占位Key同样按机密保护；local这类短值会命中普通提示词，使整个Turn被拒绝。
+# 单位是字节；短于它的Key由预检`product_self_hosted_key_length`报告。
 _MIN_SELF_HOSTED_KEY_BYTES = 16
 
 
 @dataclass(frozen=True, slots=True)
 class ConfigurationPreflight:
-    """供后续环境检查和最终报告使用的配置检查结果。"""
+    """供后续环境检查和最终报告使用的配置检查结果。
+
+    Attributes:
+        snapshot: 解析出的配置快照；配置文件读不到、不合法或仍是v1时为None。
+        diagnostics: 配置诊断报告；快照或Profile选择不可用、或诊断出现内部错误时为None。
+    """
 
     snapshot: ProductConfigSnapshot | None
     diagnostics: ConfigurationDiagnosticReport | None
 
 
 def _read(path: Path, recorder: PreflightRecorder) -> bytes | None:
-    """读取配置文件的原字节并登记`product_config_file`检查；失败时返回None。"""
+    """读取配置文件的原字节并登记`product_config_file`检查；失败时返回None。
+
+    失败时的修复建议：配置文件不存在（`product_config_missing`）为`run_configure`，其他读取
+    失败为`retry_config_read`。
+
+    Args:
+        path: 产品配置文件路径。
+        recorder: 登记检查结果的记录器。
+
+    Returns:
+        配置文件的原字节；读取失败时为None。
+    """
     began = recorder.started()
     try:
         body = read_product_config_bytes(path)
@@ -77,7 +94,14 @@ def _read(path: Path, recorder: PreflightRecorder) -> bytes | None:
 def _decode(body: bytes | None, recorder: PreflightRecorder) -> ProductConfigSnapshot | None:
     """解析配置并登记`product_config_contract`检查；成功时返回带摘要的快照。
 
-    v1配置能被识别，但要求先迁移，记为失败。
+    v1配置能被识别，但要求先迁移，记为失败（`product_config_migration_required`）。
+
+    Args:
+        body: 配置文件原字节；None表示读取已失败，本检查记为跳过。
+        recorder: 登记检查结果的记录器。
+
+    Returns:
+        配置快照；跳过或失败时为None。
     """
     began = recorder.started()
     if body is None:
@@ -139,7 +163,16 @@ def _select(
     profile_id: str | None,
     recorder: PreflightRecorder,
 ) -> ProfileSelection | None:
-    """选择Profile并登记`product_profile_selection`检查；配置不可用时记为跳过。"""
+    """选择Profile并登记`product_profile_selection`检查；配置不可用时记为跳过。
+
+    Args:
+        snapshot: 配置快照；None表示配置不可用。
+        profile_id: 命令行指定的Profile；None表示活动Profile。
+        recorder: 登记检查结果的记录器。
+
+    Returns:
+        Profile选择；跳过或失败时为None。
+    """
     began = recorder.started()
     if snapshot is None:
         recorder.record(
@@ -201,6 +234,17 @@ def _provider_check(
     """把配置诊断里属于`scopes`的各项汇总成一项检查。
 
     至少有一项且全部通过才算通过；没有诊断结果时记为跳过，诊断自身出错时记为内部失败。
+    通过时原因码为`<check_id>_ready`。
+
+    Args:
+        recorder: 登记检查结果的记录器。
+        diagnostics: 配置诊断报告；None表示没有诊断结果。
+        internal_failure: 诊断过程是否抛出了异常。
+        check_id: 要登记的检查标识。
+        category: 检查类别。
+        scopes: 汇总哪些诊断对象种类，例如`{"dependency"}`或`{"secret", "provider"}`。
+        failure_code: 未通过时的原因码。
+        remediation_id: 未通过或跳过时的修复建议标识。
     """
     began = recorder.started()
     if internal_failure:
@@ -243,7 +287,22 @@ def _self_hosted_key_is_short(
     selection: ProfileSelection,
     environment: Mapping[str, str] | None,
 ) -> bool:
-    """活动Provider链中的自托管端点是否使用了过短的占位Key；值只比较长度，用后清零。"""
+    """判断回退链上计价为`free`的端点是否使用了过短的占位Key；值只比较长度，用后清零。
+
+    计价为`free`的端点只能是本机回环或已声明的内网自托管端点（见`ProviderDefinition`）。
+    Key少于`_MIN_SELF_HOSTED_KEY_BYTES`字节时，它作为机密会命中普通提示词而使整个Turn被拒绝。
+
+    Args:
+        snapshot: 配置快照。
+        selection: Profile选择，提供回退链上各Profile引用的端点。
+        environment: 读取凭据用的环境；None表示进程环境。
+
+    Returns:
+        链上有一个`free`端点的Key短于 16 字节时为真。
+
+    Raises:
+        KernelError: 某个凭据无法解析（例如环境变量缺失）。
+    """
 
     config = snapshot.config
     secrets = environment_secret_provider(config, environment=environment)
@@ -267,12 +326,19 @@ def _self_hosted_key_check(
     selection: ProfileSelection | None,
     environment: Mapping[str, str] | None,
 ) -> None:
-    """登记自托管端点占位Key的长度检查；配置、Profile或Secret不可用时记为跳过。"""
+    """登记自托管端点占位Key的长度检查；配置、Profile或Secret不可用时记为跳过。
+
+    Args:
+        recorder: 登记检查结果的记录器。
+        snapshot: 配置快照；None表示配置不可用。
+        selection: Profile选择；None表示选择失败。
+        environment: 读取凭据用的环境；None表示进程环境。
+    """
     check_id = "product_self_hosted_key_length"
     remediation_id = "use_long_self_hosted_key"
     began = recorder.started()
     try:
-        if snapshot is None or selection is None:
+        if snapshot is None or selection is None:  # 前置检查失败，本项跳过
             raise KernelError("product_config_prerequisite_failed", "配置或Profile不可用")
         short = _self_hosted_key_is_short(snapshot, selection, environment)
     except KernelError:
@@ -309,6 +375,16 @@ def inspect_configuration(
     """检查配置读取、合同、Profile和Provider运行前依赖。
 
     各项结果登记到`recorder`；前一步失败时，依赖它的后续检查记为跳过而不是中止。
+
+    流程：读取配置文件 → 解析为快照 → 选择Profile → 离线诊断（依赖与凭据）→ 登记依赖、凭据
+    两项汇总检查 → 登记自托管端点Key长度检查。
+
+    Args:
+        path: 产品配置文件路径。
+        profile_id: 命令行指定的Profile；None表示活动Profile。
+        dependency_finder: 查找SDK模块的函数。
+        environment: 读取凭据用的环境；None表示进程环境。
+        recorder: 登记检查结果的记录器。
 
     Returns:
         解析出的配置快照与配置诊断报告；对应步骤没有成功时为None。
