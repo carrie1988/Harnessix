@@ -22,22 +22,39 @@ from harnessix.execution.contracts import NetworkMode, canonical_digest
 from harnessix.processes.supervision_contracts import ProcessSpec
 from harnessix.tools.contracts import Revision
 
+# 出口放行规则的目标种类：`domain`按规范域名放行（经DNS快照冻结地址并核对TLS SNI），`cidr`按IP
+# 网段放行。
 DestinationKind = Literal["domain", "cidr"]
 # 域名规则只能用https，出口网关会核对其TLS SNI；CIDR规则可用https或tcp，都只按地址与端口放行。
 DestinationProtocol = Literal["https", "tcp"]
-# snapshot：每次执行把工作区写时复制为一次性可写副本挂入容器，结束即丢弃；真实工作区只读取。
+# 工作区在容器内的挂载方式：`read_only`只读绑定真实工作区；`read_write`
+# 可写绑定真实工作区；`snapshot`每次执行把工作区写时复制为一次性可写副本挂入容器，结束即丢弃，
+# 真实工作区只读取。
 WorkspaceMountMode = Literal["read_only", "read_write", "snapshot"]
 
 # 工作区在容器内的默认挂载点；Profile取这个值时不序列化该字段。
 DEFAULT_CONTAINER_WORKSPACE = "/workspace"
 # 容器工作区路径的一段：只允许字母、数字、点、下划线和连字符，最长64个字符。
 _CONTAINER_PATH_SEGMENT = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
-# 宿主受管挂载与内核伪文件系统；工作区不能覆盖或嵌套在它们之下。
+# 宿主受管挂载与内核伪文件系统；工作区不能覆盖或嵌套在它们之下。`/tmp`是受管的tmpfs，`/harnessix`
+# 放任务依赖等宿主挂载，`/proc`、`/sys`、`/dev`是内核接口；
+# 工作区挂到这些位置会遮住受管挂载或内核接口，或被它们遮住。
 _RESERVED_CONTAINER_ROOTS = ("/tmp", "/harnessix", "/proc", "/sys", "/dev")
 
 
 def container_workspace_path_problem(path: str) -> str | None:
-    """返回容器内工作区路径的违规原因；合法时返回None。"""
+    """检查容器内工作区路径是否合法。
+
+    合法的条件：以`/`开头、总长不超过 256 个字符、至少一段；每段只含字母、数字、`.`、`_`、`-`，
+    1 到 64 个字符，且不是`.`或`..`（因此也没有空段、重复或结尾的斜杠）；不等于、
+    也不位于`_RESERVED_CONTAINER_ROOTS`的任一目录之下。
+
+    Args:
+        path: 容器内的工作区挂载点。
+
+    Returns:
+        不合法时返回固定的中文违规原因（写法不规范、或位于保留目录），合法时返回`None`。
+    """
 
     segments = path.split("/")[1:]
     if (
@@ -55,15 +72,28 @@ def container_workspace_path_problem(path: str) -> str | None:
     return None
 
 
+# 容器环境预设变量名的格式：字母或`_`开头，后接字母、数字或`_`，总长 1 到 128 个字符。
 _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-# 受管网络、凭据与平台身份变量不能由环境预设覆盖。
+# 代理变量由Harnessix按受管出口网关设置（选择性网络时指向`harnessix-egress`），环境预设不能覆盖，
+# 否则命令的流量可能不经出口网关；比较时不区分大小写。`HARNESSIX_`前缀另行保留。
 _RESERVED_ENVIRONMENT = frozenset(
     {"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "FTP_PROXY"}
 )
 
 
 def container_environment_problem(environment: tuple[tuple[str, str], ...]) -> str | None:
-    """容器环境预设须按名称排序且唯一、名称合法、值为有界单行文本；返回违规原因。"""
+    """检查容器环境预设：按名称排序且唯一、名称合法且不是保留名、值为有界单行文本。
+
+    检查顺序：项数不超过 32、名称升序且唯一；每个名称符合`_ENVIRONMENT_NAME`，不是代理变量
+    （不区分大小写），不以`HARNESSIX_`开头（不区分大小写）；每个值的UTF-8编码不超过 1024 字节，
+    且不含NUL、回车与换行。
+
+    Args:
+        environment: （变量名，值）序列，来自容器Sandbox Profile。
+
+    Returns:
+        第一项违规的固定中文原因；全部合法时返回`None`。
+    """
 
     names = [name for name, _ in environment]
     if len(environment) > 32 or names != sorted(names) or len(set(names)) != len(names):
@@ -95,6 +125,17 @@ def canonical_domain(value: str) -> str:
     规范形式是IDNA编码后的小写ASCII：不带结尾的点，至少两段，每段符合`_DOMAIN_LABEL`，
     总长不超过253。IP地址字面量不是域名，必须改用CIDR规则。
 
+    流程：
+    1. 拒绝非字符串、空串与以`.`结尾的值；
+    2. IDNA编码并转小写；编码失败时拒绝；编码结果能解析为IP地址时拒绝；
+    3. 检查总长、段数与每一段的写法。
+
+    Args:
+        value: 待规范化的主机名，可以含非ASCII字符（按IDNA编码）。
+
+    Returns:
+        规范域名（小写ASCII）。
+
     Raises:
         ValueError: 不是规范域名，或传入的是IP地址字面量。
     """
@@ -124,10 +165,13 @@ def canonical_domain(value: str) -> str:
 # 不变量：端口唯一、升序、在1–65535内；域名规则的值必须已是规范域名且协议只能是https；
 # CIDR必须写成带前缀长度的网络地址（主机位为0）。
 class NetworkDestination(SandboxContract):
+    # 目标种类，决定`value`按域名还是CIDR解释。
     kind: DestinationKind
     # 规范域名或CIDR文本，取决于kind。
     value: str = Field(min_length=1, max_length=253)
+    # `https`或`tcp`；域名规则只能是`https`（见`DestinationProtocol`）。
     protocol: DestinationProtocol
+    # 放行的目标端口，1 到 32 个，去重升序，每个在 1 到 65535 之间。
     ports: tuple[int, ...] = Field(min_length=1, max_length=32)
 
     @model_validator(mode="after")
@@ -155,8 +199,11 @@ class NetworkDestination(SandboxContract):
 # 不变量：目标唯一并按(kind, value, protocol, ports)升序；none/full不能带目标，选择性模式必须带；
 # 只有restricted可以显式允许非公网地址。
 class NetworkPolicy(SandboxContract):
+    # 合同版本，固定为`harnessix.network-policy/v1`。
     spec_version: Literal["harnessix.network-policy/v1"] = "harnessix.network-policy/v1"
+    # 网络模式：`none`、`full`、`limited`或`restricted`。
     mode: NetworkMode
+    # 选择性模式放行的目标，至多 64 个；`none`与`full`模式必须为空。
     destinations: tuple[NetworkDestination, ...] = Field(default=(), max_length=64)
     # 是否放行回环、私网等非公网地址（域名解析结果与IP目标都适用）。
     allow_private_addresses: bool = False
@@ -182,9 +229,13 @@ class NetworkPolicy(SandboxContract):
 # 出口授权只认这里列出的地址，执行期间不再重新解析。
 # 不变量：主机名是规范域名；地址去重、取压缩写法并升序；两个时间都带时区，过期晚于解析。
 class NetworkResolution(SandboxContract):
+    # 规范域名，与策略中的一个域名目标相同。
     hostname: str = Field(min_length=1, max_length=253)
+    # 解析得到的IP地址，1 到 16 个，取压缩写法，去重升序。
     addresses: tuple[str, ...] = Field(min_length=1, max_length=16)
+    # 解析时间，必须带时区。
     resolved_at: datetime
+    # 有效期截止时间，必须带时区且晚于`resolved_at`；之后该域名的地址不再被授权。
     expires_at: datetime
 
     @model_validator(mode="after")
@@ -211,11 +262,15 @@ class NetworkResolution(SandboxContract):
 # 审批与执行绑定的是这份快照，而不是会随DNS变化的策略本身。
 # 不变量：解析记录的主机名恰好等于策略中域名目标的升序列表，且互不重复；摘要与内容一致。
 class NetworkPolicySnapshot(SandboxContract):
+    # 合同版本，固定为`harnessix.network-policy-snapshot/v1`。
     spec_version: Literal["harnessix.network-policy-snapshot/v1"] = (
         "harnessix.network-policy-snapshot/v1"
     )
+    # 被冻结的网络策略。
     policy: NetworkPolicy
+    # 策略中每个域名目标一条解析记录，按主机名升序，至多 64 条；没有域名目标时为空。
     resolutions: tuple[NetworkResolution, ...] = Field(default=(), max_length=64)
+    # 除本字段以外全部内容的规范摘要（`network_policy_snapshot_digest`）。
     digest: Revision
 
     @model_validator(mode="after")
@@ -247,7 +302,9 @@ class SandboxResourceLimits(SandboxContract):
 # `ContainerCommandBuilder`据它设置`--network`与代理环境变量。
 # 不变量：网络名与代理地址符合受管命名，代理端口不超过65535。
 class ManagedEgressBinding(SandboxContract):
+    # 受管内部网络的名字：`harnessix-internal-`加 12 到 64 位小写字母或数字。
     network_name: str = Field(pattern=r"^harnessix-internal-[a-z0-9]{12,64}$")
+    # 容器内访问出口代理的地址：`http://harnessix-egress:<端口>`，端口由校验器限制在 65535 以内。
     proxy_url: str = Field(pattern=r"^http://harnessix-egress:[1-9][0-9]{0,4}$")
     # 该内部网络标签上声明的网络策略快照摘要。
     policy_digest: Revision
@@ -271,10 +328,14 @@ class ManagedEgressBinding(SandboxContract):
 # 任务依赖挂载不能与read_write工作区同用；环境预设与工作区路径通过本模块的两个`*_problem`检查；
 # 摘要与内容一致。
 class ContainerSandboxProfile(SandboxContract):
+    # 合同版本，固定为`harnessix.container-sandbox-profile/v1`。
     spec_version: Literal["harnessix.container-sandbox-profile/v1"] = (
         "harnessix.container-sandbox-profile/v1"
     )
+    # 容器镜像引用，必须以`@sha256:<64 位小写十六进制>`固定，71 到 512 个字符；
+    # 固定摘要防止同名标签被替换成另一个镜像。
     image: str = Field(min_length=71, max_length=512)
+    # 工作区挂载方式，见`WorkspaceMountMode`。
     workspace_mode: WorkspaceMountMode
     # 是否另挂一个宿主绑定的任务依赖目录（容器内/harnessix/deps）；为False时不序列化，
     # 旧Profile摘要不变。
@@ -288,10 +349,13 @@ class ContainerSandboxProfile(SandboxContract):
     run_as: str = Field(default="65532:65532", pattern=r"^[1-9][0-9]{0,9}:[1-9][0-9]{0,9}$")
     # 宿主固定的容器环境预设（非Secret）；为空时不序列化，旧Profile摘要不变。
     environment: tuple[tuple[str, str], ...] = Field(default=(), exclude_if=lambda value: not value)
+    # 资源上限；缺省为`SandboxResourceLimits`的各项默认值。
     limits: SandboxResourceLimits = Field(default_factory=SandboxResourceLimits)
+    # 冻结的网络策略快照。
     network: NetworkPolicySnapshot
     # 选择性网络所用出口网关的摘要；none与full模式下必须为None。
     egress_gateway_digest: Revision | None = None
+    # 除本字段以外全部内容的规范摘要（`container_sandbox_profile_digest`）。
     digest: Revision
 
     @model_validator(mode="after")
@@ -321,9 +385,13 @@ class ContainerSandboxProfile(SandboxContract):
 # 不变量：每项非空、不含NUL、是合法UTF-8；全部参数连同各自的结尾分隔符不超过65536字节；
 # 摘要与内容一致。
 class ContainerCommandSpec(SandboxContract):
+    # 合同版本，固定为`harnessix.container-command/v1`。
     spec_version: Literal["harnessix.container-command/v1"] = "harnessix.container-command/v1"
+    # 容器内的命令，1 到 128 项；`argv[0]`是entrypoint。
     argv: tuple[str, ...] = Field(min_length=1, max_length=128)
+    # 所绑定的容器Sandbox Profile的摘要。
     profile_digest: Revision
+    # 除本字段以外全部内容的规范摘要（`container_command_digest`）。
     digest: Revision
 
     @model_validator(mode="after")
@@ -345,11 +413,15 @@ class ContainerCommandSpec(SandboxContract):
 # `digest`写入容器标签；清理与崩溃恢复靠这两项确认查到的容器就是这一次执行。
 # 不变量：进程规格是argv调用、不带终端，且argv与容器命令相同；摘要与内容一致。
 class ContainerExecutionSpec(SandboxContract):
+    # 合同版本，固定为`harnessix.container-execution/v1`。
     spec_version: Literal["harnessix.container-execution/v1"] = "harnessix.container-execution/v1"
+    # 要执行的容器命令。
     command: ContainerCommandSpec
     # 容器内命令的进程规格；实际交给Process Owner的是把它的argv换成引擎argv后的另一份规格。
     process: ProcessSpec
+    # 拉起容器的Process Owner的能力摘要；Owner能力变化时执行身份随之变化。
     owner_capability_digest: Revision
+    # 除本字段以外全部内容的规范摘要（`container_execution_digest`），也写入容器标签。
     digest: Revision
 
     @model_validator(mode="after")
@@ -367,20 +439,60 @@ class ContainerExecutionSpec(SandboxContract):
 
 
 def network_policy_snapshot_digest(snapshot: NetworkPolicySnapshot) -> str:
-    """重算快照的内容摘要：策略与全部解析记录（不含`digest`字段本身）的规范JSON的SHA-256。"""
+    """重算快照的内容摘要：策略与全部解析记录（不含`digest`字段本身）的规范JSON的SHA-256。
+
+    Args:
+        snapshot: 网络策略快照；可以是`model_construct`构造、尚未校验的候选。
+
+    Returns:
+        64 位小写十六进制摘要。
+
+    Raises:
+        PydanticSerializationError: 导出时出现序列化警告（`warnings="error"`）。
+    """
     return canonical_digest(snapshot.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
 def container_sandbox_profile_digest(profile: ContainerSandboxProfile) -> str:
-    """重算Profile的内容摘要；取默认值而不序列化的字段不参与，所以旧Profile的摘要保持不变。"""
+    """重算Profile的内容摘要；取默认值而不序列化的字段不参与，所以旧Profile的摘要保持不变。
+
+    Args:
+        profile: 容器Sandbox Profile；可以是尚未校验的候选。
+
+    Returns:
+        64 位小写十六进制摘要。
+
+    Raises:
+        PydanticSerializationError: 导出时出现序列化警告。
+    """
     return canonical_digest(profile.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
 def container_command_digest(command: ContainerCommandSpec) -> str:
-    """重算容器命令的内容摘要，覆盖argv与所绑定的Profile摘要。"""
+    """重算容器命令的内容摘要，覆盖argv与所绑定的Profile摘要。
+
+    Args:
+        command: 容器命令；可以是尚未校验的候选。
+
+    Returns:
+        64 位小写十六进制摘要。
+
+    Raises:
+        PydanticSerializationError: 导出时出现序列化警告。
+    """
     return canonical_digest(command.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
 def container_execution_digest(execution: ContainerExecutionSpec) -> str:
-    """重算执行合同的内容摘要，覆盖命令、进程规格与Owner能力摘要；它也是容器标签里的执行身份。"""
+    """重算执行合同的内容摘要，覆盖命令、进程规格与Owner能力摘要；它也是容器标签里的执行身份。
+
+    Args:
+        execution: 容器执行合同；可以是尚未校验的候选。
+
+    Returns:
+        64 位小写十六进制摘要。
+
+    Raises:
+        PydanticSerializationError: 导出时出现序列化警告。
+    """
     return canonical_digest(execution.model_dump(mode="json", exclude={"digest"}, warnings="error"))
