@@ -386,54 +386,117 @@ def _open_private_file(
         tree.directory("/".join(parts[:-1]))
     with ExitStack() as resources:
         if os.name == "posix":
-            from harnessix.product_config.session_key.posix import _private, _private_acl
-
-            parent = resources.enter_context(_posix_directory(tree, parts[:-1]))
-            flags = os.O_RDWR if create or writable else os.O_RDONLY
-            if create:
-                flags |= os.O_CREAT | os.O_EXCL
-            descriptor = os.open(
-                parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent
+            parent, descriptor = _open_posix_file(
+                tree, parts, resources, create=create, writable=writable
             )
-            resources.callback(os.close, descriptor)
-            _private(os.fstat(descriptor))
-            _private_acl(descriptor)
         else:
-            import msvcrt
-
-            chain, _ = tree._windows.root._open_chain("/".join(parts[:-1]) or ".", data=False)
-            resources.callback(tree._windows.root._close_all, chain)
-            _verify_windows_parent_chain(tree, parts, chain, resources)
-            files = tree._windows_port(relative)
-            handle = files.open(
-                tree.path / relative,
-                create=1 if create else 3,
-                writable=create or writable,
-                exclusive=create or writable,
+            descriptor, handle = _open_windows_file(
+                tree,
+                relative,
+                parts,
+                resources,
+                create=create,
+                writable=writable,
                 metadata_only=metadata_only,
             )
-            try:
-                descriptor = int(
-                    msvcrt.open_osfhandle(  # type: ignore[attr-defined]
-                        handle,
-                        getattr(os, "O_BINARY", 0)
-                        | (os.O_RDWR if create or writable else os.O_RDONLY),
-                    )
-                )
-            except BaseException:
-                tree._windows.kernel.CloseHandle(handle)
-                raise
-            resources.callback(os.close, descriptor)
         yield descriptor
         tree.checkpoint()
         if os.name == "posix":
-            if _revision(os.fstat(descriptor)) != _revision((tree.path / relative).lstat()):
-                raise file_error()
-            _private(os.fstat(descriptor))
-            _private_acl(descriptor)
-            os.fsync(parent) if create else None
+            _verify_posix_file(tree, relative, descriptor, parent, created=create)
         else:
             _verify_windows_file(tree, relative, handle)
+
+
+def _open_posix_file(
+    tree: PrivateStateTree,
+    parts: tuple[str, ...],
+    resources: ExitStack,
+    *,
+    create: bool,
+    writable: bool,
+) -> tuple[int, int]:
+    """经逐级目录描述符打开（或独占新建）叶文件，不跟随符号链接，并核对它私有。
+
+    两个描述符都登记到`resources`，随上下文一起关闭。
+
+    Returns:
+        父目录描述符与文件描述符。
+    """
+    from harnessix.product_config.session_key.posix import _private, _private_acl
+
+    parent = resources.enter_context(_posix_directory(tree, parts[:-1]))
+    flags = os.O_RDWR if create or writable else os.O_RDONLY
+    if create:
+        flags |= os.O_CREAT | os.O_EXCL
+    descriptor = os.open(parts[-1], flags | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+    resources.callback(os.close, descriptor)
+    _private(os.fstat(descriptor))
+    _private_acl(descriptor)
+    return parent, descriptor
+
+
+def _verify_posix_file(
+    tree: PrivateStateTree, relative: str, descriptor: int, parent: int, *, created: bool
+) -> None:
+    """退出前确认描述符与路径仍指向同一个未被改动的私有文件；新建的文件再把父目录落盘。"""
+    from harnessix.product_config.session_key.posix import _private, _private_acl
+
+    if _revision(os.fstat(descriptor)) != _revision((tree.path / relative).lstat()):
+        raise file_error()
+    _private(os.fstat(descriptor))
+    _private_acl(descriptor)
+    if created:
+        os.fsync(parent)
+
+
+# `WindowsKeyFiles.open`的Win32创建方式：只新建（已存在则失败）与只打开已有。
+_WINDOWS_CREATE_NEW = 1
+_WINDOWS_OPEN_EXISTING = 3
+
+
+def _open_windows_file(
+    tree: PrivateStateTree,
+    relative: str,
+    parts: tuple[str, ...],
+    resources: ExitStack,
+    *,
+    create: bool,
+    writable: bool,
+    metadata_only: bool,
+) -> tuple[int, int]:
+    """经原生句柄链打开（或新建）叶文件，核对父目录链身份后把句柄转成CRT描述符。
+
+    写入与新建都独占打开。父目录链与描述符登记到`resources`；描述符关闭时底层句柄随之释放，
+    转换失败时句柄在这里关闭。
+
+    Returns:
+        CRT文件描述符与它所拥有的原生句柄（退出前复核要用）。
+    """
+    import msvcrt
+
+    chain, _ = tree._windows.root._open_chain("/".join(parts[:-1]) or ".", data=False)
+    resources.callback(tree._windows.root._close_all, chain)
+    _verify_windows_parent_chain(tree, parts, chain, resources)
+    files = tree._windows_port(relative)
+    handle = files.open(
+        tree.path / relative,
+        create=_WINDOWS_CREATE_NEW if create else _WINDOWS_OPEN_EXISTING,
+        writable=create or writable,
+        exclusive=create or writable,
+        metadata_only=metadata_only,
+    )
+    try:
+        descriptor = int(
+            msvcrt.open_osfhandle(  # type: ignore[attr-defined]
+                handle,
+                getattr(os, "O_BINARY", 0) | (os.O_RDWR if create or writable else os.O_RDONLY),
+            )
+        )
+    except BaseException:
+        tree._windows.kernel.CloseHandle(handle)
+        raise
+    resources.callback(os.close, descriptor)
+    return descriptor, handle
 
 
 def _verify_windows_file(tree: PrivateStateTree, relative: str, handle: int) -> None:
@@ -491,47 +554,83 @@ def _tree_files(
         control.checkpoint()
         prefix = pending.pop()
         if prefix:
-            if os.name == "posix":
-                with _posix_directory(tree, _parts(prefix)):
-                    pass
-            else:
-                files = tree._windows_port(prefix)
-                handle = files.open(tree.path / prefix, directory=True)
-                files.kernel.CloseHandle(handle)
+            _verify_directory(tree, prefix)
         for name in sorted(os.listdir(tree.path / prefix)):
             count += 1
-            if count > MAX_STATE_FILES * 2:
+            if count > _MAX_LISTED_ENTRIES:
                 raise file_error()
             relative = f"{prefix}/{name}" if prefix else name
             _parts(relative)
-            try:
-                info = (tree.path / relative).lstat()
-            except FileNotFoundError:
-                if transient is not None and transient(relative):
-                    continue
-                raise
+            info = _entry_info(tree, relative, transient)
+            if info is None:
+                continue
             if stat.S_ISDIR(info.st_mode):
-                if directories is not None and not directories(relative):
-                    raise file_error()
+                _require_allowed_directory(directories, relative)
                 pending.append(relative)
             elif stat.S_ISREG(info.st_mode):
-                try:
-                    # 列举不读取正文；元数据Handle可在原排他锁存活时逐对象验权。
-                    with tree.open_file(relative, metadata_only=os.name == "nt"):
-                        pass
-                except FileNotFoundError:
-                    # 已识别的SQLite生命周期文件可由最后一个只读连接合法移除。
-                    # 仅容忍不存在；链接、宽权限、ACL和其他身份错误仍拒绝。
-                    if transient is not None and transient(relative):
-                        continue
-                    raise
-                output.append(relative)
+                if _verify_listed_file(tree, relative, transient):
+                    output.append(relative)
             else:
                 raise file_error()
     if len(output) > MAX_STATE_FILES:
         raise file_error()
     tree.checkpoint()
     return tuple(sorted(output))
+
+
+# 遍历途中见到的目录项（文件、目录和途中消失的项）总数上限：普通文件上限的两倍。
+_MAX_LISTED_ENTRIES = MAX_STATE_FILES * 2
+
+
+def _verify_directory(tree: PrivateStateTree, prefix: str) -> None:
+    """打开一次树内子目录以核对它（及途经的各级目录）私有，随即关闭。"""
+    if os.name == "posix":
+        with _posix_directory(tree, _parts(prefix)):
+            pass
+    else:
+        files = tree._windows_port(prefix)
+        handle = files.open(tree.path / prefix, directory=True)
+        files.kernel.CloseHandle(handle)
+
+
+def _require_allowed_directory(directories: Callable[[str], bool] | None, relative: str) -> None:
+    """子目录必须被`directories`允许出现（None表示不限制）；否则抛出统一的文件错误。"""
+    if directories is not None and not directories(relative):
+        raise file_error()
+
+
+def _is_transient(transient: Callable[[str], bool] | None, relative: str) -> bool:
+    """`relative`是否属于允许在列举途中消失的文件。"""
+    return transient is not None and transient(relative)
+
+
+def _entry_info(
+    tree: PrivateStateTree, relative: str, transient: Callable[[str], bool] | None
+) -> os.stat_result | None:
+    """目录项本身（不跟随链接）的属性；允许消失的项已不存在时返回None，其余缺失照常抛出。"""
+    try:
+        return (tree.path / relative).lstat()
+    except FileNotFoundError:
+        if _is_transient(transient, relative):
+            return None
+        raise
+
+
+def _verify_listed_file(
+    tree: PrivateStateTree, relative: str, transient: Callable[[str], bool] | None
+) -> bool:
+    """经受管端口打开一次普通文件来验权；返回False表示它是途中合法消失的文件，不计入结果。"""
+    try:
+        # 列举不读取正文；元数据Handle可在原排他锁存活时逐对象验权。
+        with tree.open_file(relative, metadata_only=os.name == "nt"):
+            pass
+    except FileNotFoundError:
+        # 已识别的SQLite生命周期文件可由最后一个只读连接合法移除。
+        # 仅容忍不存在；链接、宽权限、ACL和其他身份错误仍拒绝。
+        if _is_transient(transient, relative):
+            return False
+        raise
+    return True
 
 
 def _initialize_tree(tree: PrivateStateTree) -> None:
