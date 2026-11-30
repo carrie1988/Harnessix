@@ -75,7 +75,7 @@ async def scan_product_action_recovery(
     routes = audit.routes()
     repaired, invalid = _restore_missing_plans(plans, routes)
     session_refs = await _session_action_references(sessions)
-    session_orphans, routes_without_session = _route_reference_gaps(routes, session_refs)
+    session_orphans, routes_without_session = _count_route_reference_gaps(routes, session_refs)
     artifact_orphans = await _count_artifact_orphans(artifacts, session_refs)
     process_orphans = 0
     if supervisor is not None:
@@ -132,7 +132,7 @@ def _restore_missing_plans(
     return repaired, invalid
 
 
-def _route_reference_gaps(
+def _count_route_reference_gaps(
     routes: tuple[ActionRouteSnapshot, ...], session_refs: _SessionActionReferences
 ) -> tuple[int, int]:
     """会话与Route之间两个方向的断链。

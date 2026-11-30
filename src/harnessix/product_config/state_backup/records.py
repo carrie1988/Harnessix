@@ -30,7 +30,7 @@ from harnessix.thread.models import Thread, ToolResultContent, TrustedActionAppr
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
 # 只读Reader每执行这么多条SQLite虚拟机指令调用一次`control.interrupt`，长查询也能被取消或超时打断。
-_PROGRESS_INSTRUCTIONS = 1000
+_PROGRESS_HANDLER_INSTRUCTION_COUNT = 1000
 # Workspace事务库的Blob目录；Blob文件名就是内容的SHA-256。
 _BLOB_PREFIX = "workspace-transactions/blobs/"
 # 进程Owner的运行目录：`process-owner/runs/<进程ID>/`下是回执与两份输出。
@@ -38,14 +38,15 @@ _OWNER_RUNS_PREFIX = "process-owner/runs/"
 _OWNER_RUN_FILES = ("receipt.json", "stdout.bin", "stderr.bin")
 
 
-def _invalid() -> KernelError:
+def _invalid_state_error() -> KernelError:
+    """构造备份状态核验的统一错误（`product_backup_state_invalid`），不说明具体是哪一项。"""
     return KernelError("product_backup_state_invalid", "产品备份Schema、原来源或跨Store事实不完整")
 
 
-def _config(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
+def _validate_config_store(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
     """用配置库的只读Reader加载全部快照与各类记录；任何一条读不出来即失败。"""
     with SQLiteProductRuntimeConfigStore(tree.path / "product-config.db", read_only=True) as store:
-        store._db.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
+        store._db.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
         for (digest,) in store._db.execute("SELECT config_sha256 FROM product_config_snapshots"):
             control.checkpoint()
             store.load_snapshot(digest)
@@ -63,7 +64,7 @@ def _config(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
         store.action_recovery_scans()
 
 
-def _plans_and_routes(
+def _validate_plans_and_routes(
     tree: PrivateStateTree,
     threads: tuple[Thread, ...],
     paths: tuple[str, ...],
@@ -92,13 +93,15 @@ def _plans_and_routes(
             checkpoint=control.checkpoint,
         ) as audit,
     ):
-        plans._db.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
-        audit._db.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
-        _check_execution_plans(plans, control)
-        _check_routes(audit, plans, threads, control)
+        plans._db.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
+        audit._db.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
+        _validate_execution_plans(plans, control)
+        _validate_routes(audit, plans, threads, control)
 
 
-def _check_execution_plans(plans: SQLiteExecutionPlanStore, control: MaintenanceIOControl) -> None:
+def _validate_execution_plans(
+    plans: SQLiteExecutionPlanStore, control: MaintenanceIOControl
+) -> None:
     """每个执行计划都能完整加载、与索引列一致，已有的审批记录绑定的是该计划的指纹。"""
     for row in plans._db.execute(
         "SELECT plan_id,fingerprint,workspace_id,workspace_revision FROM execution_plans"
@@ -112,13 +115,13 @@ def _check_execution_plans(plans: SQLiteExecutionPlanStore, control: Maintenance
             plan.workspace.revision,
         )
         if row != loaded_columns:
-            raise _invalid()
+            raise _invalid_state_error()
         approval = plans.load_approval(plan.plan_id)
         if approval is not None and approval.plan_fingerprint != plan.fingerprint:
-            raise _invalid()
+            raise _invalid_state_error()
 
 
-def _check_routes(
+def _validate_routes(
     audit: SQLiteActionAuditStore,
     plans: SQLiteExecutionPlanStore,
     threads: tuple[Thread, ...],
@@ -134,7 +137,7 @@ def _check_routes(
         control.checkpoint()
         audit.events(route.plan.execution.plan_id)
         if plans.load_plan(route.plan.execution.plan_id) != route.plan.execution:
-            raise _invalid()
+            raise _invalid_state_error()
     audit.operations()
     referenced = _thread_route_ids(threads)
     product_routes = {
@@ -144,7 +147,7 @@ def _check_routes(
         and route.plan.binding.source_id == "harnessix.product"
     }
     if not referenced <= route_ids or not product_routes <= referenced:
-        raise _invalid()
+        raise _invalid_state_error()
 
 
 def _thread_route_ids(threads: tuple[Thread, ...]) -> set[UUID]:
@@ -164,7 +167,7 @@ def _thread_route_ids(threads: tuple[Thread, ...]) -> set[UUID]:
     return referenced
 
 
-def _delivery(
+def _validate_delivery_store(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
     """核对Workspace事务库与Blob。
@@ -172,19 +175,19 @@ def _delivery(
     Blob的文件名就是它的SHA-256；每个事务的事件序号连续、内容与事务一致；事件与变更引用
     的每个Blob都在清单里，大小与摘要相符。
     """
-    _check_blob_names(tree, paths, control)
+    _validate_blob_names(tree, paths, control)
     with SQLiteWorkspaceTransactionStore(
         tree.path / "workspace-transactions", read_only=True, checkpoint=control.checkpoint
     ) as store:
-        store._db.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
+        store._db.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
         for (identity,) in store._db.execute("SELECT transaction_id FROM workspace_transactions"):
             control.checkpoint()
             record = store.load(UUID(identity))
-            _check_transaction_events(store, identity, record, tree, paths, control)
-            _check_mutation_blobs(record, tree, paths, control)
+            _validate_transaction_events(store, identity, record, tree, paths, control)
+            _validate_mutation_blobs(record, tree, paths, control)
 
 
-def _check_blob_names(
+def _validate_blob_names(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
     """清单里的每个Blob不超过事务文件上限，文件名就是它内容的SHA-256。"""
@@ -193,10 +196,10 @@ def _check_blob_names(
             continue
         size, digest = file_digest(tree, path, control)
         if size > MAX_TRANSACTION_FILE_BYTES or digest != path.rsplit("/", 1)[1]:
-            raise _invalid()
+            raise _invalid_state_error()
 
 
-def _check_transaction_events(
+def _validate_transaction_events(
     store: SQLiteWorkspaceTransactionStore,
     identity: str,
     record: WorkspaceTransactionRecord,
@@ -214,20 +217,20 @@ def _check_transaction_events(
         control.checkpoint()
         decoded = store.decode_payload(payload)
         event = decoded.record
-        belongs_here = (
+        is_consistent_event = (
             sequence == index
             and event.sequence == index
             and event.state == state
             and event.plan == record.plan
             and event.transaction_id == record.transaction_id
         )
-        if not belongs_here:
-            raise _invalid()
+        if not is_consistent_event:
+            raise _invalid_state_error()
         for reference in decoded.references:
             _require_listed_blob(tree, paths, control, size=reference.size, sha256=reference.sha256)
 
 
-def _check_mutation_blobs(
+def _validate_mutation_blobs(
     record: WorkspaceTransactionRecord,
     tree: PrivateStateTree,
     paths: tuple[str, ...],
@@ -253,7 +256,7 @@ def _require_listed_blob(
     """被引用的Blob必须在受管清单里，且实际大小与摘要等于引用记载的值；否则抛出状态无效。"""
     path = _BLOB_PREFIX + sha256
     if path not in paths or file_digest(tree, path, control) != (size, sha256):
-        raise _invalid()
+        raise _invalid_state_error()
 
 
 def _inventory_reader(
@@ -269,29 +272,29 @@ def _inventory_reader(
         control.checkpoint()
         path = _BLOB_PREFIX + digest
         if path not in inventory:
-            raise _invalid()
+            raise _invalid_state_error()
         body = store.blob(digest)
         control.checkpoint()
         if len(body) > MAX_TRANSACTION_FILE_BYTES or file_digest(tree, path, control) != (
             len(body),
             digest,
         ):
-            raise _invalid()
+            raise _invalid_state_error()
         return body
 
     return read_blob
 
 
-def _leases(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
+def _validate_workspace_leases(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
     """核对Workspace租约表各行的形状；仍有持有者且未过期的租约说明产品没有停，拒绝。"""
     with closing(readonly_database(tree.path / "workspace-leases.db")) as database:
-        database.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
+        database.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
         for workspace, owner, token, expiry, updated in database.execute(
             "SELECT * FROM workspace_leases"
         ):
             control.checkpoint()
             if not _is_well_formed_lease(workspace, owner, token, expiry, updated):
-                raise _invalid()
+                raise _invalid_state_error()
             if owner is not None and expiry > utc_now().timestamp():
                 raise KernelError("product_backup_not_quiet", "产品状态仍有活跃Workspace租约")
 
@@ -315,7 +318,7 @@ def _is_well_formed_lease(
     )
 
 
-def _processes(
+def _validate_process_store(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
     """核对进程租约库（存在时）。
@@ -337,12 +340,12 @@ def _processes(
             checkpoint=control.checkpoint,
         ) as plans,
     ):
-        store._db.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
-        plans._db.set_progress_handler(control.interrupt, _PROGRESS_INSTRUCTIONS)
+        store._db.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
+        plans._db.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
         if store.active():
             raise KernelError("product_backup_not_quiet", "产品状态仍有活跃Process租约")
         leases = _load_process_leases(store, plans, control)
-        _process_files(tree, paths, leases, control)
+        _validate_process_files(tree, paths, leases, control)
         _require_owner_run_files(leases, paths)
 
 
@@ -355,13 +358,13 @@ def _load_process_leases(
         control.checkpoint()
         lease = store.load(UUID(identity))
         if plans.load_plan(lease.plan_id).fingerprint != lease.plan_fingerprint:
-            raise _invalid()
+            raise _invalid_state_error()
         leases[identity] = lease
-        _check_lease_events(store, identity, control)
+        _validate_lease_events(store, identity, control)
     return leases
 
 
-def _check_lease_events(
+def _validate_lease_events(
     store: SQLiteProcessLeaseStore, identity: str, control: MaintenanceIOControl
 ) -> None:
     """一条进程租约的事件序号从0连续，状态与索引列一致，且都属于这个进程。"""
@@ -373,14 +376,14 @@ def _check_lease_events(
     for index, (sequence, state, payload) in enumerate(rows):
         control.checkpoint()
         event = ProcessLease.model_validate_json(payload)
-        belongs_here = (
+        is_consistent_event = (
             sequence == index
             and event.sequence == index
             and event.state == state
             and str(event.process_id) == identity
         )
-        if not belongs_here:
-            raise _invalid()
+        if not is_consistent_event:
+            raise _invalid_state_error()
 
 
 def _require_owner_run_files(leases: dict[str, ProcessLease], paths: tuple[str, ...]) -> None:
@@ -392,10 +395,10 @@ def _require_owner_run_files(leases: dict[str, ProcessLease], paths: tuple[str, 
         prefix = _OWNER_RUNS_PREFIX + identity + "/"
         required = {prefix + name for name in _OWNER_RUN_FILES}
         if not required <= listed:
-            raise _invalid()
+            raise _invalid_state_error()
 
 
-def _process_files(
+def _validate_process_files(
     tree: PrivateStateTree,
     paths: tuple[str, ...],
     leases: dict[str, ProcessLease],
@@ -408,7 +411,7 @@ def _process_files(
         identity = path.split("/")[2]
         linked_lease = leases.get(identity)
         if linked_lease is None:
-            raise _invalid()
+            raise _invalid_state_error()
         if path.endswith("receipt.json"):
             receipt = parse_owner_receipt(read_small(tree, path, MAX_OWNER_RECEIPT_BYTES))
             verify_owner_receipt(
@@ -427,7 +430,7 @@ def _process_files(
                 observation.persisted_bytes,
                 observation.persisted_sha256,
             ):
-                raise _invalid()
+                raise _invalid_state_error()
 
 
 def validate_state_records(
@@ -451,8 +454,8 @@ def validate_state_records(
             `product_backup_not_quiet`，仍有未过期的租约或运行中的进程；以及各Reader
             自身抛出的错误。
     """
-    _config(tree, control)
-    _plans_and_routes(tree, threads, paths, control)
-    _delivery(tree, paths, control)
-    _leases(tree, control)
-    _processes(tree, paths, control)
+    _validate_config_store(tree, control)
+    _validate_plans_and_routes(tree, threads, paths, control)
+    _validate_delivery_store(tree, paths, control)
+    _validate_workspace_leases(tree, control)
+    _validate_process_store(tree, paths, control)

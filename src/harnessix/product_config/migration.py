@@ -108,7 +108,7 @@ def _lock(path: Path) -> int:
         KernelError: `product_config_busy`，另一个进程正在迁移；`product_config_lock`，锁文件
             不安全或无法打开。
     """
-    _check_existing_lock_file(path)
+    _validate_existing_lock_file(path)
     flags = os.O_RDWR | os.O_CREAT
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor: int | None = None
@@ -130,7 +130,7 @@ def _lock(path: Path) -> int:
         raise KernelError("product_config_lock", "配置迁移锁不可用") from None
 
 
-def _check_existing_lock_file(path: Path) -> None:
+def _validate_existing_lock_file(path: Path) -> None:
     """锁文件已存在（含悬空链接）时，核对它是普通文件，且在POSIX上组和其他用户没有任何权限。
 
     Raises:
@@ -143,8 +143,8 @@ def _check_existing_lock_file(path: Path) -> None:
     except OSError:
         raise KernelError("product_config_lock", "配置迁移锁不可用") from None
     is_regular = stat.S_ISREG(info.st_mode)
-    shared_with_others = os.name == "posix" and info.st_mode & 0o077
-    if not is_regular or shared_with_others:
+    is_shared_with_others = os.name == "posix" and bool(info.st_mode & 0o077)
+    if not is_regular or is_shared_with_others:
         raise KernelError("product_config_lock", "配置迁移锁不安全")
 
 
@@ -153,9 +153,9 @@ def _is_same_private_file(opened: os.stat_result, linked: os.stat_result) -> boo
 
     同一文件靠设备号加inode确认：打开之后路径被换成别的文件时两者不再相同。
     """
-    both_regular = stat.S_ISREG(opened.st_mode) and stat.S_ISREG(linked.st_mode)
-    same_file = opened.st_dev == linked.st_dev and opened.st_ino == linked.st_ino
-    if not (both_regular and same_file and opened.st_nlink == 1):
+    is_regular_pair = stat.S_ISREG(opened.st_mode) and stat.S_ISREG(linked.st_mode)
+    is_same_file = opened.st_dev == linked.st_dev and opened.st_ino == linked.st_ino
+    if not (is_regular_pair and is_same_file and opened.st_nlink == 1):
         return False
     if os.name != "posix":
         return True
@@ -200,12 +200,12 @@ def migrate_product_config_file(
     """
     if not _is_sha256_hex(expected_source_sha256):
         raise KernelError("product_config_migration_invalid", "迁移期望摘要无效")
-    parent, target = _migration_target(path)
+    parent, target = _resolve_migration_target(path)
     lock_descriptor = _lock(parent / f".{target.name}.migration.lock")
     temporary = parent / f".{target.name}.{uuid4().hex}.tmp"
     trigger = fault or (lambda _: None)
     try:
-        return _migrate_locked(parent, target, temporary, expected_source_sha256, trigger)
+        return _migrate_while_locked(parent, target, temporary, expected_source_sha256, trigger)
     except KernelError:
         raise
     except (OSError, ValueError, TypeError):
@@ -223,12 +223,12 @@ def _is_sha256_hex(value: str) -> bool:
     return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
-def _sha256_hex(data: bytes) -> str:
+def _compute_sha256(content: bytes) -> str:
     """字节内容的SHA-256十六进制摘要。"""
-    return hashlib.sha256(data).hexdigest()
+    return hashlib.sha256(content).hexdigest()
 
 
-def _migration_target(path: str | Path) -> tuple[Path, Path]:
+def _resolve_migration_target(path: str | Path) -> tuple[Path, Path]:
     """配置文件所在目录（解析掉符号链接后的真实路径）与位于该目录下的配置文件路径。
 
     只解析目录，文件名保持原样，锁文件、临时文件与备份都放在同一个真实目录里。
@@ -244,7 +244,7 @@ def _migration_target(path: str | Path) -> tuple[Path, Path]:
     return parent, parent / target.name
 
 
-def _migrate_locked(
+def _migrate_while_locked(
     parent: Path,
     target: Path,
     temporary: Path,
@@ -256,7 +256,7 @@ def _migrate_locked(
     已是v2的文件不做任何改动，直接返回`changed=False`的收据。临时文件由调用方清理。
     """
     source = read_product_config_bytes(target)
-    source_sha256 = _sha256_hex(source)
+    source_sha256 = _compute_sha256(source)
     if source_sha256 != expected_source_sha256:
         raise KernelError("product_config_conflict", "产品配置源摘要已变化")
     document = decode_product_config_bytes(source, allow_legacy=True)
@@ -270,14 +270,14 @@ def _migrate_locked(
         )
     migrated = migrate_v1(document)
     body = canonical_product_config_bytes(migrated)
-    target_sha256 = _sha256_hex(body)
+    target_sha256 = _compute_sha256(body)
     backup = parent / f"{target.name}.v1.{source_sha256}.bak"
     _write_new(temporary, body)
     trigger("migration.after_temporary_fsync")
-    _keep_v1_backup(parent, backup, source, source_sha256)
+    _ensure_v1_backup(parent, backup, source, source_sha256)
     trigger("migration.after_backup_fsync")
     # 锁内再次核对源字节，避免外部非协作写入覆盖新版本。
-    if _sha256_hex(read_product_config_bytes(target)) != source_sha256:
+    if _compute_sha256(read_product_config_bytes(target)) != source_sha256:
         raise KernelError("product_config_conflict", "产品配置在迁移期间发生变化")
     os.replace(temporary, target)
     _sync_directory(parent)
@@ -291,14 +291,14 @@ def _migrate_locked(
     )
 
 
-def _keep_v1_backup(parent: Path, backup: Path, source: bytes, source_sha256: str) -> None:
+def _ensure_v1_backup(parent: Path, backup: Path, source: bytes, source_sha256: str) -> None:
     """确保v1来源有一份备份：已有同名备份时核对内容相同（上次未完成的迁移留下的），否则新写一份。
 
     Raises:
         KernelError: `product_config_backup_conflict`，同名备份已存在但内容不同。
     """
     if backup.exists() or backup.is_symlink():
-        if _sha256_hex(read_product_config_bytes(backup)) != source_sha256:
+        if _compute_sha256(read_product_config_bytes(backup)) != source_sha256:
             raise KernelError("product_config_backup_conflict", "配置迁移备份发生冲突")
         return
     _write_new(backup, source)

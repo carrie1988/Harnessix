@@ -546,7 +546,15 @@ def _tree_files(
     directories: Callable[[str], bool] | None = None,
     transient: Callable[[str], bool] | None = None,
 ) -> tuple[str, ...]:
-    """`PrivateStateTree.files`的实现：迭代遍历整棵树，逐个目录、逐个文件验权。"""
+    """`PrivateStateTree.files`的实现：迭代遍历整棵树，逐个目录、逐个文件验权。
+
+    用显式栈做深度优先遍历（不递归，深树不会耗尽调用栈）：
+    1. 弹出一个目录，先经受管端口打开一次，核对它仍然私有；
+    2. 按名字排序列出它的目录项，每一项计数，超过`_MAX_LISTED_ENTRY_COUNT`即失败（列举有界）；
+    3. 子目录须被`directories`允许，压栈待访问；普通文件经受管端口打开一次验权后记入结果；
+       既非目录也非普通文件的项（符号链接、设备等）一律拒绝。
+    只有`transient`认可的文件可以在途中消失；最后结果数不超过`MAX_STATE_FILES`，并再复核一次树根。
+    """
     output: list[str] = []
     pending = [""]
     count = 0
@@ -557,18 +565,18 @@ def _tree_files(
             _verify_directory(tree, prefix)
         for name in sorted(os.listdir(tree.path / prefix)):
             count += 1
-            if count > _MAX_LISTED_ENTRIES:
+            if count > _MAX_LISTED_ENTRY_COUNT:
                 raise file_error()
             relative = f"{prefix}/{name}" if prefix else name
             _parts(relative)
-            info = _entry_info(tree, relative, transient)
-            if info is None:
+            entry_stat = _read_entry_stat(tree, relative, transient)
+            if entry_stat is None:
                 continue
-            if stat.S_ISDIR(info.st_mode):
+            if stat.S_ISDIR(entry_stat.st_mode):
                 _require_allowed_directory(directories, relative)
                 pending.append(relative)
-            elif stat.S_ISREG(info.st_mode):
-                if _verify_listed_file(tree, relative, transient):
+            elif stat.S_ISREG(entry_stat.st_mode):
+                if _is_present_and_private(tree, relative, transient):
                     output.append(relative)
             else:
                 raise file_error()
@@ -579,7 +587,7 @@ def _tree_files(
 
 
 # 遍历途中见到的目录项（文件、目录和途中消失的项）总数上限：普通文件上限的两倍。
-_MAX_LISTED_ENTRIES = MAX_STATE_FILES * 2
+_MAX_LISTED_ENTRY_COUNT = MAX_STATE_FILES * 2
 
 
 def _verify_directory(tree: PrivateStateTree, prefix: str) -> None:
@@ -604,7 +612,7 @@ def _is_transient(transient: Callable[[str], bool] | None, relative: str) -> boo
     return transient is not None and transient(relative)
 
 
-def _entry_info(
+def _read_entry_stat(
     tree: PrivateStateTree, relative: str, transient: Callable[[str], bool] | None
 ) -> os.stat_result | None:
     """目录项本身（不跟随链接）的属性；允许消失的项已不存在时返回None，其余缺失照常抛出。"""
@@ -616,10 +624,14 @@ def _entry_info(
         raise
 
 
-def _verify_listed_file(
+def _is_present_and_private(
     tree: PrivateStateTree, relative: str, transient: Callable[[str], bool] | None
 ) -> bool:
-    """经受管端口打开一次普通文件来验权；返回False表示它是途中合法消失的文件，不计入结果。"""
+    """经受管端口打开一次普通文件来验权，返回它是否仍在且验权通过。
+
+    返回False只表示它是`transient`认可、途中合法消失的文件，不计入结果；验权失败或其他文件
+    消失照常抛出。
+    """
     try:
         # 列举不读取正文；元数据Handle可在原排他锁存活时逐对象验权。
         with tree.open_file(relative, metadata_only=os.name == "nt"):

@@ -296,7 +296,7 @@ def test_workspace_current_and_all_history_references_are_inventory_closed(closu
     before = (root / "workspace-transactions/transactions.db").read_bytes()
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
-        records._delivery(tree, paths, control)
+        records._validate_delivery_store(tree, paths, control)
     assert (root / "workspace-transactions/transactions.db").read_bytes() == before
 
 
@@ -310,7 +310,9 @@ def test_workspace_plan_manifest_and_every_chunk_must_be_in_inventory(
     for tree, paths in _tree_paths(root, control):
         assert omitted in paths
         with pytest.raises(KernelError) as error:
-            records._delivery(tree, tuple(path for path in paths if path != omitted), control)
+            records._validate_delivery_store(
+                tree, tuple(path for path in paths if path != omitted), control
+            )
         assert error.value.code == "product_backup_state_invalid"
 
 
@@ -329,7 +331,7 @@ def test_workspace_references_reject_missing_or_changed_original_bytes(
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
         with pytest.raises(KernelError):
-            records._delivery(tree, paths, control)
+            records._validate_delivery_store(tree, paths, control)
 
 
 @pytest.mark.parametrize("reference_index", range(3))
@@ -357,7 +359,7 @@ def test_history_only_closure_damage_is_not_hidden_by_valid_current_record(
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
         with pytest.raises(KernelError) as error:
-            records._delivery(tree, paths, control)
+            records._validate_delivery_store(tree, paths, control)
         assert error.value.code in {"delivery_store_corrupt", "delivery_blob_corrupt"}
 
 
@@ -597,7 +599,7 @@ def test_independent_execution_and_route_readers_do_not_need_workspace_records(
     }
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
-        records._plans_and_routes(tree, (), paths, control)
+        records._validate_plans_and_routes(tree, (), paths, control)
     assert before == {path: (root / path).read_bytes() for path in before}
     with SQLiteWorkspaceTransactionStore(
         root / "workspace-transactions", read_only=True
@@ -618,7 +620,7 @@ def test_independent_execution_inventory_closure_is_not_skipped(
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
         with pytest.raises(KernelError) as error:
-            records._plans_and_routes(
+            records._validate_plans_and_routes(
                 tree, (), tuple(path for path in paths if path != omitted), control
             )
         assert error.value.code == "product_backup_state_invalid"
@@ -716,11 +718,13 @@ def test_process_cross_store_readonly_reader_uses_same_inventory(
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
         if reference_index is None:
-            records._processes(tree, paths, control)
+            records._validate_process_store(tree, paths, control)
         else:
             omitted = "workspace-transactions/blobs/" + digests[reference_index]
             with pytest.raises(KernelError) as error:
-                records._processes(tree, tuple(path for path in paths if path != omitted), control)
+                records._validate_process_store(
+                    tree, tuple(path for path in paths if path != omitted), control
+                )
             assert error.value.code == "product_backup_state_invalid"
 
 
@@ -735,7 +739,7 @@ def test_original_approval_binding_is_not_relaxed(tmp_path: Path) -> None:
     control = MaintenanceIOControl()
     for tree, paths in _tree_paths(root, control):
         with pytest.raises(KernelError) as error:
-            records._plans_and_routes(tree, (), paths, control)
+            records._validate_plans_and_routes(tree, (), paths, control)
         assert error.value.code == "execution_store_corrupt"
 
 
@@ -779,9 +783,9 @@ def test_all_cross_store_readers_share_maintenance_checkpoint_and_cas(
         records, "SQLiteActionAuditStore", consumer_factory("route", SQLiteActionAuditStore)
     )
     for tree, paths in _tree_paths(root, control):
-        records._plans_and_routes(tree, (), paths, control)
-        records._delivery(tree, paths, control)
-        records._processes(tree, paths, control)
+        records._validate_plans_and_routes(tree, (), paths, control)
+        records._validate_delivery_store(tree, paths, control)
+        records._validate_process_store(tree, paths, control)
     assert opened.count("workspace") == 3
     assert opened.count("execution") == 2
     assert opened.count("route") == 1
