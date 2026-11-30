@@ -87,7 +87,7 @@ class ActionOwnerFenceMixin:
         """核对内存里的所有权与库里记录的代次、Token摘要一致；不检查写准入。
 
         Args:
-            database: 读取元数据用的连接；None时用本Store的连接，宿主也可以传入一个短期只读连接。
+            database: 读取元数据用的连接；None时用本Store的连接。当前产品代码与测试都不传入。
 
         Returns:
             当前有效的所有权；没有持有所有权且Store不要求所有权时为None。
