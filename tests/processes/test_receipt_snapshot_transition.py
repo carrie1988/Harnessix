@@ -39,7 +39,7 @@ def test_changed_receipt_snapshot_reuses_original_bounded_read_budget(
     else:
         assert read_owner_receipt(path, owner_token="d" * 64, process_id=identity) == receipt
     assert calls == [path] * min(changes + 1, 7)
-    assert delays == list(reader._WINDOWS_RECEIPT_READ_DELAYS[1 : len(calls)])
+    assert delays == list(reader._WINDOWS_RECEIPT_READ_DELAYS_SECONDS[1 : len(calls)])
 
 
 @pytest.mark.parametrize("failure", ["json", "mac", "process", "owner", "root"])

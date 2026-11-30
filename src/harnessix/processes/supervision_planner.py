@@ -20,7 +20,7 @@ from uuid import UUID, uuid4
 from pydantic import JsonValue, ValidationError
 
 from harnessix.domain.errors import KernelError
-from harnessix.execution.contracts import ExecutionPlanV2, canonical_digest
+from harnessix.execution.contracts import EnvironmentBinding, ExecutionPlanV2, canonical_digest
 from harnessix.execution.planner import bind_environment
 from harnessix.processes.supervision_contracts import (
     ProcessCapabilityProbe,
@@ -184,26 +184,17 @@ def build_process_launch_binding(
         if intent_arguments is None
         else dict(intent_arguments)
     )
-    if (
-        plan.workspace.platform != capability.platform
-        or (kind == "host" and plan.sandbox.level == "container_strong")
-        or (kind == "container" and plan.sandbox.level != "container_strong")
-        or (
-            kind == "host"
-            and (
-                plan.intent.arguments != approved_arguments
-                or plan.capabilities.provider_evidence_digest != capability.digest
-                or bound_environment != plan.environment
-            )
-        )
+    if not _is_launch_consistent_with_plan(
+        plan, capability, kind, approved_arguments, bound_environment
     ):
         raise KernelError("process_capability_mismatch", "Process启动绑定与Execution Plan不一致")
+    intent_arguments_digest = canonical_digest(plan.intent.arguments)
     payload = {
         "spec_version": "harnessix.process-launch-binding/v1",
         "kind": kind,
         "platform": capability.platform,
         "plan_fingerprint": plan.fingerprint,
-        "intent_arguments_digest": canonical_digest(plan.intent.arguments),
+        "intent_arguments_digest": intent_arguments_digest,
         "process_spec_digest": spec.digest,
         "capability_digest": capability.digest,
         "environment": [item.model_dump(mode="json") for item in bound_environment],
@@ -213,7 +204,7 @@ def build_process_launch_binding(
             kind=kind,
             platform=capability.platform,
             plan_fingerprint=plan.fingerprint,
-            intent_arguments_digest=canonical_digest(plan.intent.arguments),
+            intent_arguments_digest=intent_arguments_digest,
             process_spec_digest=spec.digest,
             capability_digest=capability.digest,
             environment=bound_environment,
@@ -221,6 +212,35 @@ def build_process_launch_binding(
         )
     except (ValidationError, ValueError, TypeError):
         raise KernelError("process_binding_invalid", "Process启动绑定不符合契约") from None
+
+
+def _is_launch_consistent_with_plan(
+    plan: ExecutionPlanV2,
+    capability: ProcessCapabilityProbe,
+    kind: ProcessLaunchKind,
+    approved_arguments: dict[str, JsonValue],
+    bound_environment: tuple[EnvironmentBinding, ...],
+) -> bool:
+    """判断一次启动能否绑定到`plan`，条件见`build_process_launch_binding`的说明。
+
+    两种绑定都要求计划平台与能力平台相同。`container`绑定只要求计划使用`container_strong`沙箱：
+    容器内的命令行由容器运行时从已批准的计划物化，参数与环境已在那里核对过。`host`绑定要求计划
+    不是`container_strong`沙箱，并且意图参数、能力证据摘要与环境绑定都与计划记录的相同。
+    `kind`的其他取值不在这里拒绝，由`ProcessLaunchBinding`的合同校验报`process_binding_invalid`。
+    """
+    if plan.workspace.platform != capability.platform:
+        return False
+    is_container_plan = plan.sandbox.level == "container_strong"
+    if kind == "container":
+        return is_container_plan
+    if kind == "host":
+        return (
+            not is_container_plan
+            and plan.intent.arguments == approved_arguments
+            and plan.capabilities.provider_evidence_digest == capability.digest
+            and bound_environment == plan.environment
+        )
+    return True
 
 
 def prepare_process_lease(
@@ -250,17 +270,8 @@ def prepare_process_lease(
     if checked_now.tzinfo is None:
         raise KernelError("process_lease_invalid", "Process Lease时间必须包含时区")
     launch_binding = binding or build_process_launch_binding(plan, spec, capability, kind="host")
-    if (
-        launch_binding.plan_fingerprint != plan.fingerprint
-        or launch_binding.intent_arguments_digest != canonical_digest(plan.intent.arguments)
-        or launch_binding.process_spec_digest != spec.digest
-        or launch_binding.capability_digest != capability.digest
-        or launch_binding.platform != capability.platform
-        or plan.workspace.platform != capability.platform
-        or spec.invocation not in capability.invocation_modes
-        or (spec.terminal == "pty" and not capability.supports_pty)
-        or (spec.lifecycle == "background" and not capability.supports_background)
-        or not capability.supports_process_tree
+    if not _is_binding_for(launch_binding, plan, spec, capability) or not _is_spec_supported(
+        spec, capability
     ):
         raise KernelError("process_capability_mismatch", "ProcessSpec超出Execution Plan能力")
     try:
@@ -282,6 +293,41 @@ def prepare_process_lease(
         )
     except (ValidationError, ValueError, TypeError):
         raise KernelError("process_lease_invalid", "Process Lease不符合契约") from None
+
+
+def _is_binding_for(
+    binding: ProcessLaunchBinding,
+    plan: ExecutionPlanV2,
+    spec: ProcessSpec,
+    capability: ProcessCapabilityProbe,
+) -> bool:
+    """判断启动绑定是否正是为这份计划、Spec与能力生成的。
+
+    逐项比较绑定里记录的计划指纹、意图参数摘要、Spec摘要、能力摘要与平台；另外要求计划平台
+    与能力平台相同。调用方传入的绑定可能来自别的计划或旧的Spec，任一项不同都不能用来创建Lease。
+    """
+    return (
+        binding.plan_fingerprint == plan.fingerprint
+        and binding.intent_arguments_digest == canonical_digest(plan.intent.arguments)
+        and binding.process_spec_digest == spec.digest
+        and binding.capability_digest == capability.digest
+        and binding.platform == capability.platform
+        and plan.workspace.platform == capability.platform
+    )
+
+
+def _is_spec_supported(spec: ProcessSpec, capability: ProcessCapabilityProbe) -> bool:
+    """判断本平台的Owner能力能否运行这份Spec。
+
+    要求：Spec的调用方式在能力支持的调用方式里；Spec使用PTY时能力支持PTY；Spec是后台生命周期时
+    能力支持后台运行；能力支持整棵进程树的管理（Supervisor要靠它在结束时回收全部后代进程）。
+    """
+    return (
+        spec.invocation in capability.invocation_modes
+        and (spec.terminal != "pty" or capability.supports_pty)
+        and (spec.lifecycle != "background" or capability.supports_background)
+        and capability.supports_process_tree
+    )
 
 
 def build_host_process_binding(

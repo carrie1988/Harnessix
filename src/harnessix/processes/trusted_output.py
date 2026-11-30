@@ -61,26 +61,47 @@ class TrustedProcessStreamSummary(ReadContract):
         三层字节数逐层不增；两个截断标志与相邻两层的差一致；字节数相等的两层摘要相同；
         空前缀的摘要是空串的SHA-256。
         """
-        empty = hashlib.sha256(b"").hexdigest()
-        if (
-            self.archived_bytes > self.persisted_bytes
-            or self.persisted_bytes > self.observed_bytes
-            or self.truncated != (self.persisted_bytes < self.observed_bytes)
-            or self.archive_truncated != (self.archived_bytes < self.persisted_bytes)
-            or (self.observed_bytes == 0 and self.observed_sha256 != empty)
-            or (self.persisted_bytes == 0 and self.persisted_sha256 != empty)
-            or (self.archived_bytes == 0 and self.archived_sha256 != empty)
-            or (
-                self.persisted_bytes == self.observed_bytes
-                and self.persisted_sha256 != self.observed_sha256
-            )
-            or (
-                self.archived_bytes == self.persisted_bytes
-                and self.archived_sha256 != self.persisted_sha256
-            )
-        ):
+        if not _has_consistent_prefix_lengths(self) or not _has_consistent_prefix_digests(self):
             raise ValueError("Trusted Process输出前缀摘要不一致")
         return self
+
+
+def _has_consistent_prefix_lengths(summary: TrustedProcessStreamSummary) -> bool:
+    """判断三层前缀的字节数与两个截断标志是否一致。
+
+    归档前缀不长于落盘前缀，落盘前缀不长于观察到的输出；`truncated`为True当且仅当落盘前缀短于
+    观察到的输出；`archive_truncated`为True当且仅当归档前缀短于落盘前缀。
+    """
+    return (
+        summary.archived_bytes <= summary.persisted_bytes
+        and summary.persisted_bytes <= summary.observed_bytes
+        and summary.truncated == (summary.persisted_bytes < summary.observed_bytes)
+        and summary.archive_truncated == (summary.archived_bytes < summary.persisted_bytes)
+    )
+
+
+def _has_consistent_prefix_digests(summary: TrustedProcessStreamSummary) -> bool:
+    """判断三层前缀的摘要是否一致。
+
+    字节数为 0 的一层，摘要必须是空串的SHA-256；字节数相等的相邻两层是同一段字节，摘要必须相同。
+    """
+    empty = hashlib.sha256(b"").hexdigest()
+    layers = (
+        (summary.observed_bytes, summary.observed_sha256),
+        (summary.persisted_bytes, summary.persisted_sha256),
+        (summary.archived_bytes, summary.archived_sha256),
+    )
+    if any(size == 0 and digest != empty for size, digest in layers):
+        return False
+    if (
+        summary.persisted_bytes == summary.observed_bytes
+        and summary.persisted_sha256 != summary.observed_sha256
+    ):
+        return False
+    return (
+        summary.archived_bytes != summary.persisted_bytes
+        or summary.archived_sha256 == summary.persisted_sha256
+    )
 
 
 class TrustedProcessOutputSummary(ReadContract):

@@ -264,23 +264,12 @@ def build_native_sandbox_policy(facts: NativeSandboxFacts) -> NativeSandboxPolic
         if canonical_absolute_path_problem(path):
             raise KernelError("sandbox_path_invalid", "沙箱路径必须是规范的绝对路径")
     for root in (*writable, workspace):
-        if (
-            root == "/"
-            or path_within(home, root)
-            or any(path_within(root, item) for item in denied)
-        ):
+        if _is_in_protected_area(root, home, denied):
             raise KernelError(
                 "sandbox_root_overlaps_denied",
                 "工作区或可写目录不能是HOME及其上级，也不能位于拒读路径之内",
             )
-    read_only = {
-        str(path)
-        for path in facts.git_directories
-        if any(path_within(str(path), root) for root in writable)
-    }
-    if facts.workspace_mode == "read_only":
-        # 显式只读挂载：工作区位于/tmp、/run等被私有挂载覆盖的位置时，命令仍看到真实内容。
-        read_only.add(workspace)
+    read_only = _collect_read_only_roots(facts, writable, workspace)
     ports = tuple(sorted(set(facts.blocked_loopback_ports)))
     candidate = NativeSandboxPolicy.model_construct(
         backend=facts.backend,
@@ -300,6 +289,35 @@ def build_native_sandbox_policy(facts: NativeSandboxFacts) -> NativeSandboxPolic
         **candidate.model_dump(exclude={"digest"}),
         digest=native_sandbox_policy_digest(candidate),
     )
+
+
+def _is_in_protected_area(root: str, home: str, denied: tuple[str, ...]) -> bool:
+    """判断一个工作区或可写目录是否落在受保护的范围上。
+
+    受保护的范围是：根目录本身；HOME本身与HOME的上级（可写时命令能改写`~/.zshrc`、`~/.gitconfig`
+    一类文件，在用户之后打开终端或运行Git时于沙箱外执行，见ADR 0111）；
+    任一拒读路径之内。路径都已是规范绝对路径，所以包含关系按`path_within`的字符串前缀判断。
+    """
+    return root == "/" or path_within(home, root) or any(path_within(root, item) for item in denied)
+
+
+def _collect_read_only_roots(
+    facts: NativeSandboxFacts, writable: set[str], workspace: str
+) -> set[str]:
+    """列出必须保持只读的路径：位于任一可写目录之内的Git目录，以及只读模式下的工作区。
+
+    Git目录保持只读，是为了防止命令写入`.git/hooks`或`.git/config`：这些改动不出现在Git差异里，
+    却会在用户之后于沙箱外运行Git时以用户的完整权限执行（ADR 0112）。
+    """
+    read_only = {
+        str(path)
+        for path in facts.git_directories
+        if any(path_within(str(path), root) for root in writable)
+    }
+    if facts.workspace_mode == "read_only":
+        # 显式只读挂载：工作区位于/tmp、/run等被私有挂载覆盖的位置时，命令仍看到真实内容。
+        read_only.add(workspace)
+    return read_only
 
 
 def workspace_git_directories(workspace: Path) -> tuple[Path, ...]:

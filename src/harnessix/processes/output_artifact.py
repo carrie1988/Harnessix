@@ -119,34 +119,63 @@ class ProcessOutputDocument(ReadContract):
 
     @model_validator(mode="after")
     def complete_captured_prefix(self) -> Self:
-        """校验分片顺序与偏移、拼回的字节与摘要一致，以及序列化后的大小在Artifact边界之内。"""
-        grouped: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
-        previous_stream = "stdout"
-        for chunk in self.chunks:
-            if previous_stream == "stderr" and chunk.stream == "stdout":
-                raise ValueError("进程输出分片顺序不稳定")
-            previous_stream = chunk.stream
-            data = grouped[chunk.stream]
-            if chunk.offset != len(data):
-                raise ValueError("进程输出分片偏移不连续")
-            data.extend(chunk.data())
+        """校验分片顺序与偏移、拼回的字节与摘要一致，以及序列化后的大小在Artifact边界之内。
+
+        按以下三步检查，第一处不满足的检查决定错误消息：
+        1. 按顺序拼回两路输出（`_reassemble_streams`）：分片先stdout后stderr，同一路的偏移连续；
+        2. 每一路拼回的字节数与SHA-256等于摘要记录的落盘前缀；未截断的流还必须等于观察摘要
+           （`_require_stream_matches_summary`）；
+        3. 序列化后每一行不超过`MAX_PAGE_BYTES`，整份不超过`MAX_ARTIFACT_BYTES`。
+        """
+        captured_by_stream = _reassemble_streams(self.chunks)
         for stream in (self.summary.stdout, self.summary.stderr):
-            captured = bytes(grouped[stream.stream])
-            if (
-                len(captured) != stream.captured_bytes
-                or hashlib.sha256(captured).hexdigest() != stream.captured_sha256
-                or (
-                    not stream.truncated
-                    and hashlib.sha256(captured).hexdigest() != stream.observed_sha256
-                )
-            ):
-                raise ValueError("进程输出分片与流摘要不一致")
+            _require_stream_matches_summary(stream, captured_by_stream[stream.stream])
         lines = tuple(_record_bytes(record) for record in (self.summary, *self.chunks))
         if any(len(line) > MAX_PAGE_BYTES for line in lines) or sum(map(len, lines)) > (
             MAX_ARTIFACT_BYTES
         ):
             raise ValueError("进程输出文档超过Artifact字节边界")
         return self
+
+
+def _reassemble_streams(chunks: tuple[ProcessOutputChunk, ...]) -> dict[str, bytes]:
+    """按顺序拼回stdout与stderr两路输出，返回“流名 → 拼回的字节”。
+
+    分片必须先列完stdout再列stderr（stderr之后不能再出现stdout），这样同一份输出只有一种
+    排列；每个分片的`offset`必须等于该路已拼回的字节数，不允许空洞或重叠。
+
+    Raises:
+        ValueError: 分片顺序不稳定，或偏移不连续。
+    """
+    grouped: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
+    previous_stream = "stdout"
+    for chunk in chunks:
+        if previous_stream == "stderr" and chunk.stream == "stdout":
+            raise ValueError("进程输出分片顺序不稳定")
+        previous_stream = chunk.stream
+        data = grouped[chunk.stream]
+        if chunk.offset != len(data):
+            raise ValueError("进程输出分片偏移不连续")
+        data.extend(chunk.data())
+    return {name: bytes(data) for name, data in grouped.items()}
+
+
+def _require_stream_matches_summary(stream: ProcessOutputStreamSummary, captured: bytes) -> None:
+    """要求一路拼回的字节与流摘要一致。
+
+    字节数等于`captured_bytes`，SHA-256等于`captured_sha256`；流没有截断时，落盘前缀就是完整
+    输出，所以SHA-256还必须等于`observed_sha256`。
+
+    Raises:
+        ValueError: 任一项不一致。
+    """
+    captured_sha256 = hashlib.sha256(captured).hexdigest()
+    if (
+        len(captured) != stream.captured_bytes
+        or captured_sha256 != stream.captured_sha256
+        or (not stream.truncated and captured_sha256 != stream.observed_sha256)
+    ):
+        raise ValueError("进程输出分片与流摘要不一致")
 
 
 def _summary(

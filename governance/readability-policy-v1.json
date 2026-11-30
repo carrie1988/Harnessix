@@ -194,10 +194,6 @@
       "max_lines": 111,
       "max_decision_complexity": 0
     },
-    "harnessix.processes.owner_protocol:ProcessOwnerCommand.command_shape": {
-      "max_lines": 31,
-      "max_decision_complexity": 23
-    },
     "harnessix.processes.posix_owner:_Owner": {
       "max_lines": 402,
       "max_decision_complexity": 0
@@ -207,16 +203,8 @@
       "max_decision_complexity": 22
     },
     "harnessix.processes.runtime:HostProcessRuntime": {
-      "max_lines": 254,
+      "max_lines": 207,
       "max_decision_complexity": 0
-    },
-    "harnessix.processes.runtime:HostProcessRuntime.__init__": {
-      "max_lines": 65,
-      "max_decision_complexity": 21
-    },
-    "harnessix.processes.supervision_contracts:ProcessLease.lifecycle_shape": {
-      "max_lines": 34,
-      "max_decision_complexity": 26
     },
     "harnessix.processes.supervision_store:SQLiteProcessLeaseStore": {
       "max_lines": 184,
@@ -235,7 +223,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.processes.windows_conpty:spawn_conpty": {
-      "max_lines": 179,
+      "max_lines": 136,
       "max_decision_complexity": 20
     },
     "harnessix.processes.windows_owner:_Owner": {
@@ -291,12 +279,8 @@
       "max_decision_complexity": 0
     },
     "harnessix.sandbox.egress:ManagedEgressGateway": {
-      "max_lines": 135,
+      "max_lines": 124,
       "max_decision_complexity": 0
-    },
-    "harnessix.sandbox.native_contracts:NativeSandboxPolicy.consistent_policy": {
-      "max_lines": 36,
-      "max_decision_complexity": 21
     },
     "harnessix.sandbox.process_runtime:ContainerProcessRuntime": {
       "max_lines": 139,
@@ -335,7 +319,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.tools.workspace:Workspace": {
-      "max_lines": 127,
+      "max_lines": 108,
       "max_decision_complexity": 0
     },
     "harnessix.trusted_actions.router:TrustedActionRouter": {

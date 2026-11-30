@@ -30,6 +30,33 @@ from harnessix.workspace.contracts import PlatformKind
 ContainerEngineKind = Literal["docker", "podman"]
 # 每条引擎探测命令的超时；超时按探测失败处理，不重试。
 _CONTAINER_ENGINE_PROBE_TIMEOUT_SECONDS = 15.0
+# 版本与资源探测命令的stdout上限、资源探测命令的stderr上限，以及安全能力查询的stdout上限；
+# 超过时按探测失败处理。
+_MAX_PROBE_STDOUT_BYTES = 4096
+_MAX_PROBE_STDERR_BYTES = 16384
+_MAX_SECURITY_STDOUT_BYTES = 16384
+# `version`命令的输出模板：`<客户端版本>|<服务端版本>`。
+_VERSION_TEMPLATE = "{{.Client.Version}}|{{.Server.Version}}"
+# 安全能力查询的输出模板：Docker取`SecurityOptions`的JSON数组，Podman取Rootless标志。
+_DOCKER_SECURITY_TEMPLATE = "{{json .SecurityOptions}}"
+_PODMAN_SECURITY_TEMPLATE = "{{.Host.Security.Rootless}}"
+# 原生后端预检命令的超时；超时按预检失败处理。
+_PREFLIGHT_TIMEOUT_SECONDS = 5.0
+# Seatbelt预检的最小Profile：拒绝一切，只允许进程操作，足以运行`/usr/bin/true`。
+_SEATBELT_PREFLIGHT_PROFILE = "(version 1)(deny default)(allow process*)"
+# bubblewrap预检参数：只读绑定根目录，挂载`/dev`与`/proc`，断开网络，运行`/bin/true`。
+_BUBBLEWRAP_PREFLIGHT_ARGUMENTS = (
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+    "--unshare-net",
+    "--",
+    "/bin/true",
+)
 
 
 # 一次容器引擎探测的结论：引擎种类、客户端与服务端版本、CLI文件身份、是否Rootless。
@@ -155,31 +182,43 @@ def verify_container_resource_support(
     try:
         if type(completed.stdout) not in {str, bytes} or type(completed.stderr) not in {str, bytes}:
             raise ValueError
-        output = (
-            completed.stdout.encode("utf-8")
-            if isinstance(completed.stdout, str)
-            else completed.stdout
-        )
-        errors = (
-            completed.stderr.encode("utf-8")
-            if isinstance(completed.stderr, str)
-            else completed.stderr
-        )
-        if completed.returncode != 0 or len(output) > 4096 or len(errors) > 16384:
+        output = _encode_probe_output(completed.stdout)
+        errors = _encode_probe_output(completed.stderr)
+        if (
+            completed.returncode != 0
+            or len(output) > _MAX_PROBE_STDOUT_BYTES
+            or len(errors) > _MAX_PROBE_STDERR_BYTES
+        ):
             raise ValueError
-        value = json.loads(output.decode("utf-8"))
+        report = json.loads(output.decode("utf-8"))
         if engine == "docker":
-            supported = (
-                type(value) is list and len(value) == 4 and all(item is True for item in value)
-            )
+            is_supported = _docker_resources_supported(report)
         else:
-            supported = _podman_resources_supported(value)
-        if not supported:
+            is_supported = _podman_resources_supported(report)
+        if not is_supported:
             raise ValueError
     except (UnicodeError, ValueError, TypeError, RecursionError):
         raise KernelError(
             "sandbox_resources_unavailable", "容器引擎无法证明必需资源限制能力"
         ) from None
+
+
+def _encode_probe_output(output: str | bytes) -> bytes:
+    """把探测命令的输出统一成字节：文本按UTF-8编码，字节原样返回。
+
+    Raises:
+        UnicodeEncodeError: 文本里有无法编码为UTF-8的字符。
+    """
+    return output.encode("utf-8") if isinstance(output, str) else output
+
+
+def _docker_resources_supported(report: object) -> bool:
+    """判断Docker的资源报告是否证明四项限制都可用。
+
+    报告来自`container_resource_probe_command`的模板，必须恰好是四个`true`组成的JSON数组，依次对应
+    内存限制、CPU周期、CPU配额与进程数限制；任何一项不是`true`（包括`false`与缺失）都视为不能证明。
+    """
+    return type(report) is list and len(report) == 4 and all(item is True for item in report)
 
 
 def _podman_resources_supported(value: object) -> bool:
@@ -232,26 +271,11 @@ def probe_container_engine(
             raise ValueError
         path = path.resolve(strict=True)
         identity = executable_identity_digest(path)
-        version_command = (
-            str(path),
-            "version",
-            "--format",
-            "{{.Client.Version}}|{{.Server.Version}}",
+        version_command = (str(path), "version", "--format", _VERSION_TEMPLATE)
+        security_template = (
+            _DOCKER_SECURITY_TEMPLATE if engine == "docker" else _PODMAN_SECURITY_TEMPLATE
         )
-        if engine == "docker":
-            security_command = (
-                str(path),
-                "info",
-                "--format",
-                "{{json .SecurityOptions}}",
-            )
-        else:
-            security_command = (
-                str(path),
-                "info",
-                "--format",
-                "{{.Host.Security.Rootless}}",
-            )
+        security_command = (str(path), "info", "--format", security_template)
         completed = runner(version_command, _CONTAINER_ENGINE_PROBE_TIMEOUT_SECONDS)
         security_completed = runner(security_command, _CONTAINER_ENGINE_PROBE_TIMEOUT_SECONDS)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -259,29 +283,12 @@ def probe_container_engine(
     if (
         completed.returncode != 0
         or security_completed.returncode != 0
-        or len(completed.stdout.encode("utf-8")) > 4096
-        or len(security_completed.stdout.encode("utf-8")) > 16384
+        or len(completed.stdout.encode("utf-8")) > _MAX_PROBE_STDOUT_BYTES
+        or len(security_completed.stdout.encode("utf-8")) > _MAX_SECURITY_STDOUT_BYTES
     ):
         raise KernelError("sandbox_unavailable", "容器引擎服务不可用")
-    parts = completed.stdout.strip().split("|", 1)
-    if len(parts) != 2 or not parts[0] or not parts[1]:
-        raise KernelError("sandbox_unavailable", "容器引擎版本响应无效")
-    client, server = parts
-    try:
-        if engine == "docker":
-            security = json.loads(security_completed.stdout)
-            if not isinstance(security, list) or not all(
-                isinstance(item, str) for item in security
-            ):
-                raise ValueError
-            rootless = any("rootless" in item.casefold() for item in security)
-        else:
-            value = security_completed.stdout.strip().casefold()
-            if value not in {"true", "false"}:
-                raise ValueError
-            rootless = value == "true"
-    except (json.JSONDecodeError, ValueError, TypeError):
-        raise KernelError("sandbox_unavailable", "容器引擎安全能力响应无效") from None
+    client, server = _parse_engine_versions(completed.stdout)
+    rootless = _parse_rootless(engine, security_completed.stdout)
     try:
         resources = runner(
             container_resource_probe_command(path, engine=engine),
@@ -290,9 +297,57 @@ def probe_container_engine(
     except (OSError, ValueError, subprocess.SubprocessError):
         raise KernelError("sandbox_resources_unavailable", "容器引擎资源能力探测失败") from None
     verify_container_resource_support(engine, resources)
+    return _build_container_engine_probe(engine, client, server, identity, rootless)
+
+
+def _parse_engine_versions(stdout: str) -> tuple[str, str]:
+    """从`version`命令的输出`<客户端版本>|<服务端版本>`里取出两个版本号。
+
+    服务端不可达时引擎输出的服务端版本为空，因此两段都必须非空才算引擎可用。
+
+    Raises:
+        KernelError: `sandbox_unavailable`，输出不是两段，或任一段为空。
+    """
+    parts = stdout.strip().split("|", 1)
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise KernelError("sandbox_unavailable", "容器引擎版本响应无效")
+    client, server = parts
+    return client, server
+
+
+def _parse_rootless(engine: ContainerEngineKind, stdout: str) -> bool:
+    """从安全能力查询的输出判断引擎是否以Rootless模式运行。
+
+    Docker输出`SecurityOptions`的JSON字符串数组，任一项（不区分大小写）含`rootless`即为Rootless；
+    Podman输出`true`或`false`（不区分大小写，忽略首尾空白）。
+
+    Raises:
+        KernelError: `sandbox_unavailable`，输出不是上述形状。
+    """
+    try:
+        if engine == "docker":
+            security = json.loads(stdout)
+            if not isinstance(security, list) or not all(
+                isinstance(item, str) for item in security
+            ):
+                raise ValueError
+            return any("rootless" in item.casefold() for item in security)
+        value = stdout.strip().casefold()
+        if value not in {"true", "false"}:
+            raise ValueError
+        return value == "true"
+    except (json.JSONDecodeError, ValueError, TypeError):
+        raise KernelError("sandbox_unavailable", "容器引擎安全能力响应无效") from None
+
+
+def _build_container_engine_probe(
+    engine: ContainerEngineKind, client: str, server: str, identity: str, rootless: bool
+) -> ContainerEngineProbe:
+    """把各项探测结果冻结成带自摘要的`ContainerEngineProbe`；平台取当前进程所在平台。"""
+    platform_kind = native_platform()
     payload = {
         "spec_version": "harnessix.container-engine-probe/v1",
-        "platform": native_platform(),
+        "platform": platform_kind,
         "engine": engine,
         "client_version": client,
         "server_version": server,
@@ -301,7 +356,7 @@ def probe_container_engine(
         "rootless": rootless,
     }
     return ContainerEngineProbe(
-        platform=native_platform(),
+        platform=platform_kind,
         engine=engine,
         client_version=client,
         server_version=server,
@@ -356,60 +411,13 @@ def probe_host_sandbox(*, runner: ProbeRunner = _run_probe) -> HostSandboxProbe:
         KernelError: `sandbox_platform_unsupported`，当前平台既不是POSIX也不是Windows。
     """
     platform_kind = native_platform()
-    backend: Literal["seatbelt", "bubblewrap"] | None = None
-    backend_identity: str | None = None
-    reason = "native_strong_unavailable"
     if platform_kind == "posix" and host_platform.system() == "Darwin":
-        candidate = Path("/usr/bin/sandbox-exec")
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            try:
-                completed = runner(
-                    (
-                        str(candidate),
-                        "-p",
-                        "(version 1)(deny default)(allow process*)",
-                        "/usr/bin/true",
-                    ),
-                    5.0,
-                )
-                if completed.returncode == 0:
-                    backend = "seatbelt"
-                    backend_identity = executable_identity_digest(candidate)
-                    reason = "seatbelt_preflight_passed"
-                else:
-                    reason = "seatbelt_preflight_failed"
-            except (OSError, ValueError, subprocess.SubprocessError):
-                reason = "seatbelt_preflight_failed"
+        preflight = _preflight_seatbelt(runner)
     elif platform_kind == "posix":
-        for value in os.environ.get("PATH", os.defpath).split(os.pathsep):
-            candidate = Path(value) / "bwrap"
-            if candidate.is_file() and os.access(candidate, os.X_OK):
-                try:
-                    completed = runner(
-                        (
-                            str(candidate),
-                            "--ro-bind",
-                            "/",
-                            "/",
-                            "--dev",
-                            "/dev",
-                            "--proc",
-                            "/proc",
-                            "--unshare-net",
-                            "--",
-                            "/bin/true",
-                        ),
-                        5.0,
-                    )
-                    if completed.returncode == 0:
-                        backend = "bubblewrap"
-                        backend_identity = executable_identity_digest(candidate.resolve())
-                        reason = "bubblewrap_preflight_passed"
-                    else:
-                        reason = "bubblewrap_preflight_failed"
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    reason = "bubblewrap_preflight_failed"
-                break
+        preflight = _preflight_bubblewrap(runner)
+    else:
+        preflight = (None, None, "native_strong_unavailable")
+    backend, backend_identity, reason = preflight
     payload = {
         "spec_version": "harnessix.host-sandbox-probe/v1",
         "platform": platform_kind,
@@ -428,3 +436,60 @@ def probe_host_sandbox(*, runner: ProbeRunner = _run_probe) -> HostSandboxProbe:
         reason_code=reason,
         digest=canonical_digest(payload),
     )
+
+
+# 一次原生后端预检的结论：(后端名, 后端可执行文件的身份摘要, 原因码)；后端不可用时前两项为None。
+_BackendPreflight = tuple[Literal["seatbelt", "bubblewrap"] | None, str | None, str]
+
+
+def _preflight_seatbelt(runner: ProbeRunner) -> _BackendPreflight:
+    """在macOS上用`/usr/bin/sandbox-exec`运行一次最小沙箱，退出码为 0 才声明Seatbelt可用。
+
+    最小沙箱的Profile拒绝一切、只允许进程操作，在其中运行`/usr/bin/true`。`sandbox-exec`不存在
+    或不可执行时返回`native_strong_unavailable`；预检命令失败、超时或无法运行时返回
+    `seatbelt_preflight_failed`。
+    """
+    candidate = Path("/usr/bin/sandbox-exec")
+    if not (candidate.is_file() and os.access(candidate, os.X_OK)):
+        return None, None, "native_strong_unavailable"
+    backend: Literal["seatbelt"] | None = None
+    try:
+        completed = runner(
+            (str(candidate), "-p", _SEATBELT_PREFLIGHT_PROFILE, "/usr/bin/true"),
+            _PREFLIGHT_TIMEOUT_SECONDS,
+        )
+        if completed.returncode != 0:
+            return None, None, "seatbelt_preflight_failed"
+        # 先记后端名再取身份，保持原有顺序：取身份失败时返回的结论带有后端名却没有身份，
+        # `HostSandboxProbe`的校验会拒绝这样的结论并抛出`ValidationError`。
+        backend = "seatbelt"
+        return backend, executable_identity_digest(candidate), "seatbelt_preflight_passed"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return backend, None, "seatbelt_preflight_failed"
+
+
+def _preflight_bubblewrap(runner: ProbeRunner) -> _BackendPreflight:
+    """用`PATH`中第一个可执行的`bwrap`运行一次最小沙箱，退出码为 0 才声明bubblewrap可用。
+
+    最小沙箱只读绑定根目录、挂载`/dev`与`/proc`、断开网络，在其中运行`/bin/true`。只预检找到的
+    第一个`bwrap`，不再尝试后面的候选。`PATH`里没有可执行的`bwrap`时返回`native_strong_unavailable`；
+    预检命令失败、超时或无法运行时返回`bubblewrap_preflight_failed`。后端身份取解析符号链接后的文件。
+    """
+    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        candidate = Path(directory) / "bwrap"
+        if not (candidate.is_file() and os.access(candidate, os.X_OK)):
+            continue
+        backend: Literal["bubblewrap"] | None = None
+        try:
+            completed = runner(
+                (str(candidate), *_BUBBLEWRAP_PREFLIGHT_ARGUMENTS), _PREFLIGHT_TIMEOUT_SECONDS
+            )
+            if completed.returncode != 0:
+                return None, None, "bubblewrap_preflight_failed"
+            # 与Seatbelt预检相同：先记后端名再取身份。
+            backend = "bubblewrap"
+            identity = executable_identity_digest(candidate.resolve())
+            return backend, identity, "bubblewrap_preflight_passed"
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return backend, None, "bubblewrap_preflight_failed"
+    return None, None, "native_strong_unavailable"

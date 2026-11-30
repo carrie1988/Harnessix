@@ -18,7 +18,11 @@ from uuid import UUID, uuid4
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
 from harnessix.domain.models import ContractModel
-from harnessix.execution.contracts import EnvironmentBinding, canonical_digest
+from harnessix.execution.contracts import (
+    EnvironmentBinding,
+    canonical_digest,
+    normalize_variable_name,
+)
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import PlatformKind
 
@@ -104,26 +108,63 @@ class ProcessSpec(SupervisionContract):
 
     @model_validator(mode="after")
     def invocation_shape_and_digest(self) -> Self:
-        """校验调用方式与argv、Shell源码的搭配，stdin与输入预算的搭配，以及`digest`与内容一致。"""
-        if self.invocation == "argv":
-            if not self.argv or self.shell_source is not None:
-                raise ValueError("argv模式必须仅提供非空argv")
-        elif self.argv or self.shell_source is None or not self.shell_source.strip():
-            raise ValueError("Shell模式必须仅提供非空source")
+        """校验调用方式与argv、Shell源码的搭配，stdin与输入预算的搭配，以及`digest`与内容一致。
+
+        按以下顺序检查，第一项不满足的检查决定错误消息：调用方式与命令内容的搭配
+        （`_require_invocation_content`）、Shell源码的编码与大小（`_require_bounded_shell_source`）、
+        stdin与输入预算的搭配（`_require_input_budget_matches_stdin`）、自摘要。
+        """
+        _require_invocation_content(self.invocation, self.argv, self.shell_source)
         if self.shell_source is not None:
-            try:
-                source_size = len(self.shell_source.encode("utf-8"))
-            except UnicodeError:
-                raise ValueError("Shell source不是有效UTF-8") from None
-            if "\0" in self.shell_source or source_size > MAX_PROCESS_ARGUMENT_BYTES:
-                raise ValueError("Shell source包含NUL或超过字节上限")
-        if self.stdin == "pipe" and self.input_bytes == 0:
-            raise ValueError("开启stdin时输入预算必须大于零")
-        if self.stdin == "closed" and self.input_bytes != 0:
-            raise ValueError("关闭stdin时输入预算必须为零")
+            _require_bounded_shell_source(self.shell_source)
+        _require_input_budget_matches_stdin(self.stdin, self.input_bytes)
         if self.digest != process_spec_digest(self):
             raise ValueError("ProcessSpec摘要不一致")
         return self
+
+
+def _require_invocation_content(
+    invocation: ProcessInvocation, argv: tuple[str, ...], shell_source: str | None
+) -> None:
+    """要求`argv`模式只给非空`argv`，三种Shell模式只给去掉空白后仍非空的`shell_source`。
+
+    Raises:
+        ValueError: 调用方式与命令内容不搭配；`argv`模式与Shell模式各有一条固定消息。
+    """
+    if invocation == "argv":
+        if not argv or shell_source is not None:
+            raise ValueError("argv模式必须仅提供非空argv")
+    elif argv or shell_source is None or not shell_source.strip():
+        raise ValueError("Shell模式必须仅提供非空source")
+
+
+def _require_bounded_shell_source(shell_source: str) -> None:
+    """要求Shell源码是合法的UTF-8、不含NUL，且UTF-8字节数不超过`MAX_PROCESS_ARGUMENT_BYTES`。
+
+    字段上的`max_length`按字符数限制；同样的字符数编码成UTF-8后可能超过字节上限，所以这里再按
+    字节数检查一次。
+
+    Raises:
+        ValueError: 源码无法编码为UTF-8，或含NUL，或超过字节上限。
+    """
+    try:
+        source_size = len(shell_source.encode("utf-8"))
+    except UnicodeError:
+        raise ValueError("Shell source不是有效UTF-8") from None
+    if "\0" in shell_source or source_size > MAX_PROCESS_ARGUMENT_BYTES:
+        raise ValueError("Shell source包含NUL或超过字节上限")
+
+
+def _require_input_budget_matches_stdin(stdin: ProcessInput, input_bytes: int) -> None:
+    """要求stdin为`pipe`时输入预算大于零，stdin为`closed`时输入预算为零。
+
+    Raises:
+        ValueError: 输入预算与stdin形态不搭配。
+    """
+    if stdin == "pipe" and input_bytes == 0:
+        raise ValueError("开启stdin时输入预算必须大于零")
+    if stdin == "closed" and input_bytes != 0:
+        raise ValueError("关闭stdin时输入预算必须为零")
 
 
 def process_spec_digest(spec: ProcessSpec) -> str:
@@ -192,8 +233,7 @@ class ProcessLaunchBinding(SupervisionContract):
     @model_validator(mode="after")
     def complete_binding(self) -> Self:
         """校验环境绑定符合平台排序与唯一性，并且`digest`与内容一致。"""
-        comparison = str.casefold if self.platform == "windows" else lambda value: value
-        names = [comparison(item.name) for item in self.environment]
+        names = [normalize_variable_name(item.name, self.platform) for item in self.environment]
         if names != sorted(names) or len(names) != len(set(names)):
             raise ValueError("Process启动环境不符合平台排序或唯一性")
         if self.digest != process_launch_binding_digest(self):
@@ -286,40 +326,86 @@ class ProcessLease(SupervisionContract):
 
     @model_validator(mode="after")
     def lifecycle_shape(self) -> Self:
-        """校验各状态下必须出现和不得出现的字段；逐项条件见类上方的说明。"""
+        """校验各状态下必须出现和不得出现的字段；逐项条件见类上方的说明。
+
+        检查按固定顺序进行，第一项不满足的检查决定错误消息：截止时间带时区；运行身份
+        （`_require_owner_identity_shape`）；终态事实（`_require_terminal_facts`）；启动与结束时间
+        （`_require_lease_timestamps`）；`unknown`状态的停止原因。
+        """
         if self.deadline.tzinfo is None:
             raise ValueError("Process Lease截止时间必须包含时区")
-        identity_values = (self.owner_identity, self.pid, self.started_at)
-        has_identity = all(value is not None for value in identity_values)
-        if any(value is not None for value in identity_values) and not has_identity:
-            raise ValueError("Process Lease运行身份只能完整存在或全部缺失")
-        if self.state in {"running", "stopping", "exited"} and not has_identity:
-            raise ValueError("Process Lease运行身份不完整")
-        if self.state in {"prepared", "starting", "failed"} and has_identity:
-            raise ValueError("Process Lease运行身份不完整")
-        terminal = self.state in {"exited", "failed", "unknown"}
-        if terminal != (self.stop_reason is not None and self.finished_at is not None):
-            raise ValueError("Process Lease终态事实不完整")
-        if self.state == "exited" and self.returncode is None:
-            raise ValueError("退出Process必须包含returncode")
-        if self.state != "exited" and self.returncode is not None:
-            raise ValueError("非退出Process不能包含returncode")
-        if self.state == "failed" and self.stop_reason != "launch_failed":
-            raise ValueError("启动失败Process必须使用launch_failed原因")
-        if self.started_at is not None and self.started_at.tzinfo is None:
-            raise ValueError("Process启动时间必须包含时区")
-        if self.finished_at is not None:
-            if self.finished_at.tzinfo is None:
-                raise ValueError("Process结束时间无效")
-            if self.started_at is not None and self.finished_at < self.started_at:
-                raise ValueError("Process结束时间早于启动时间")
-        if self.state == "unknown" and self.stop_reason not in {
-            "host_lost",
-            "cleanup_failed",
-            "unknown",
-        }:
+        _require_owner_identity_shape(self)
+        _require_terminal_facts(self)
+        _require_lease_timestamps(self.started_at, self.finished_at)
+        # `unknown`表示无法确认进程的结局，所以停止原因只能是同样表示“无法确认”的三种之一，
+        # 不能是`exited`、`timeout`这类断言了确定结局的原因。
+        if self.state == "unknown" and self.stop_reason not in _UNCONFIRMED_STOP_REASONS:
             raise ValueError("未知Process使用了确定性停止原因")
         return self
+
+
+# 运行身份（`owner_identity`、`pid`、`started_at`）必须齐全的状态：Owner已经启动了目标进程。
+_IDENTITY_REQUIRED_STATES = frozenset({"running", "stopping", "exited"})
+# 运行身份必须全无的状态：目标进程还没有启动（`prepared`、`starting`），或没能启动（`failed`）。
+# `unknown`不在这两组里：尚无身份的`prepared`、`starting`与已有身份的`running`、`stopping`都可以
+# 迁移到`unknown`（见`supervision_store`的迁移表），所以两种形状都允许。
+_IDENTITY_FORBIDDEN_STATES = frozenset({"prepared", "starting", "failed"})
+# Lease的终态：进入后不再迁移，必须同时记录`stop_reason`与`finished_at`。
+_TERMINAL_STATES = frozenset({"exited", "failed", "unknown"})
+# `unknown`状态允许的停止原因：三者都表示无法确认进程树的结局。
+_UNCONFIRMED_STOP_REASONS = frozenset({"host_lost", "cleanup_failed", "unknown"})
+
+
+def _require_owner_identity_shape(lease: ProcessLease) -> None:
+    """要求运行身份三项要么齐全要么全无，并且与状态相符。
+
+    Raises:
+        ValueError: 三项只出现了一部分；或状态属于`_IDENTITY_REQUIRED_STATES`却缺少身份；
+            或状态属于`_IDENTITY_FORBIDDEN_STATES`却带有身份。
+    """
+    identity_values = (lease.owner_identity, lease.pid, lease.started_at)
+    has_identity = all(value is not None for value in identity_values)
+    if any(value is not None for value in identity_values) and not has_identity:
+        raise ValueError("Process Lease运行身份只能完整存在或全部缺失")
+    if lease.state in _IDENTITY_REQUIRED_STATES and not has_identity:
+        raise ValueError("Process Lease运行身份不完整")
+    if lease.state in _IDENTITY_FORBIDDEN_STATES and has_identity:
+        raise ValueError("Process Lease运行身份不完整")
+
+
+def _require_terminal_facts(lease: ProcessLease) -> None:
+    """要求终态事实与状态相符。
+
+    规则依次是：状态属于`_TERMINAL_STATES`，当且仅当`stop_reason`与`finished_at`都存在；`exited`
+    状态必须带`returncode`，其他状态不能带；`failed`状态的停止原因只能是`launch_failed`。
+
+    Raises:
+        ValueError: 违反上述任一条规则；按规则顺序报告第一条。
+    """
+    is_terminal = lease.state in _TERMINAL_STATES
+    if is_terminal != (lease.stop_reason is not None and lease.finished_at is not None):
+        raise ValueError("Process Lease终态事实不完整")
+    if lease.state == "exited" and lease.returncode is None:
+        raise ValueError("退出Process必须包含returncode")
+    if lease.state != "exited" and lease.returncode is not None:
+        raise ValueError("非退出Process不能包含returncode")
+    if lease.state == "failed" and lease.stop_reason != "launch_failed":
+        raise ValueError("启动失败Process必须使用launch_failed原因")
+
+
+def _require_lease_timestamps(started_at: datetime | None, finished_at: datetime | None) -> None:
+    """要求已记录的启动与结束时间都带时区，并且两者都存在时结束时间不早于启动时间。
+
+    Raises:
+        ValueError: 启动时间不带时区；结束时间不带时区；或结束时间早于启动时间。
+    """
+    if started_at is not None and started_at.tzinfo is None:
+        raise ValueError("Process启动时间必须包含时区")
+    if finished_at is not None:
+        if finished_at.tzinfo is None:
+            raise ValueError("Process结束时间无效")
+        if started_at is not None and finished_at < started_at:
+            raise ValueError("Process结束时间早于启动时间")
 
 
 def process_lease_binding(lease: ProcessLease) -> tuple[object, ...]:

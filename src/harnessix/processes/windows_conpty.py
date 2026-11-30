@@ -316,6 +316,78 @@ class WindowsConPtyProcess:
         self._process_handle = 0
 
 
+# 以下三个函数只为`spawn_conpty`要调用的kernel32函数声明参数与返回类型，不调用这些函数；
+# `spawn_conpty`在第一次调用对应的kernel32函数之前执行它们。
+
+
+def _declare_create_pseudoconsole(kernel32: Any) -> None:
+    """声明`CreatePseudoConsole(尺寸, 输入读端, 输出写端, 标志, 输出句柄指针) -> HRESULT`。"""
+    kernel32.CreatePseudoConsole.argtypes = (
+        _COORD,
+        wintypes.HANDLE,
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    kernel32.CreatePseudoConsole.restype = ctypes.c_long
+
+
+def _declare_attribute_list_functions(kernel32: Any) -> None:
+    """声明进程创建属性列表的三个函数：初始化、设置单个属性与删除列表。"""
+    kernel32.InitializeProcThreadAttributeList.argtypes = (
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_size_t),
+    )
+    kernel32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+    kernel32.UpdateProcThreadAttribute.argtypes = (
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    )
+    kernel32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+    kernel32.DeleteProcThreadAttributeList.argtypes = (ctypes.c_void_p,)
+    kernel32.DeleteProcThreadAttributeList.restype = None
+
+
+def _declare_create_process(kernel32: Any) -> None:
+    """声明`CreateProcessW`的十个参数与`BOOL`返回值。"""
+    kernel32.CreateProcessW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_STARTUPINFOW),
+        ctypes.POINTER(_PROCESS_INFORMATION),
+    )
+    kernel32.CreateProcessW.restype = wintypes.BOOL
+
+
+def _build_conpty_startup_info(attribute_pointer: ctypes.c_void_p) -> _STARTUPINFOEXW:
+    """构造ConPTY目标进程的扩展启动信息。
+
+    三个标准句柄都设为无效句柄并带`STARTF_USESTDHANDLES`：目标进程的输入输出只经伪控制台，
+    不会继承调用方的标准句柄。属性列表携带伪控制台与Job两个创建属性。
+    """
+    startup = _STARTUPINFOEXW()
+    startup.StartupInfo.cb = ctypes.sizeof(startup)
+    startup.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
+    startup.StartupInfo.hStdInput = _INVALID_HANDLE_VALUE
+    startup.StartupInfo.hStdOutput = _INVALID_HANDLE_VALUE
+    startup.StartupInfo.hStdError = _INVALID_HANDLE_VALUE
+    startup.lpAttributeList = attribute_pointer
+    return startup
+
+
 def spawn_conpty(
     argv: tuple[str, ...],
     *,
@@ -360,14 +432,7 @@ def spawn_conpty(
         output_read, output_write = _pipe()
         kernel32 = _kernel32()
         pseudoconsole_handle = wintypes.HANDLE()
-        kernel32.CreatePseudoConsole.argtypes = (
-            _COORD,
-            wintypes.HANDLE,
-            wintypes.HANDLE,
-            wintypes.DWORD,
-            ctypes.POINTER(wintypes.HANDLE),
-        )
-        kernel32.CreatePseudoConsole.restype = ctypes.c_long
+        _declare_create_pseudoconsole(kernel32)
         if (
             kernel32.CreatePseudoConsole(
                 _COORD(columns, rows),
@@ -383,25 +448,7 @@ def spawn_conpty(
         job = WindowsJobObject()
 
         size = ctypes.c_size_t()
-        kernel32.InitializeProcThreadAttributeList.argtypes = (
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            wintypes.DWORD,
-            ctypes.POINTER(ctypes.c_size_t),
-        )
-        kernel32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
-        kernel32.UpdateProcThreadAttribute.argtypes = (
-            ctypes.c_void_p,
-            wintypes.DWORD,
-            ctypes.c_size_t,
-            ctypes.c_void_p,
-            ctypes.c_size_t,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-        )
-        kernel32.UpdateProcThreadAttribute.restype = wintypes.BOOL
-        kernel32.DeleteProcThreadAttributeList.argtypes = (ctypes.c_void_p,)
-        kernel32.DeleteProcThreadAttributeList.restype = None
+        _declare_attribute_list_functions(kernel32)
         ctypes.set_last_error(0)  # type: ignore[attr-defined]
         kernel32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
         if (
@@ -437,29 +484,11 @@ def spawn_conpty(
         ):
             raise KernelError("process_job_assignment_failed", "Windows Job启动属性设置失败")
 
-        startup = _STARTUPINFOEXW()
-        startup.StartupInfo.cb = ctypes.sizeof(startup)
-        startup.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
-        startup.StartupInfo.hStdInput = _INVALID_HANDLE_VALUE
-        startup.StartupInfo.hStdOutput = _INVALID_HANDLE_VALUE
-        startup.StartupInfo.hStdError = _INVALID_HANDLE_VALUE
-        startup.lpAttributeList = attribute_pointer
+        startup = _build_conpty_startup_info(attribute_pointer)
         process_information = _PROCESS_INFORMATION()
         command_line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         environment_block = _environment_block(environment)
-        kernel32.CreateProcessW.argtypes = (
-            wintypes.LPCWSTR,
-            wintypes.LPWSTR,
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            wintypes.BOOL,
-            wintypes.DWORD,
-            ctypes.c_void_p,
-            wintypes.LPCWSTR,
-            ctypes.POINTER(_STARTUPINFOW),
-            ctypes.POINTER(_PROCESS_INFORMATION),
-        )
-        kernel32.CreateProcessW.restype = wintypes.BOOL
+        _declare_create_process(kernel32)
         if not kernel32.CreateProcessW(
             None,
             command_line,

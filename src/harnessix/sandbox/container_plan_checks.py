@@ -17,7 +17,7 @@ from pathlib import Path
 from pydantic import JsonValue
 
 from harnessix.domain.errors import KernelError
-from harnessix.execution.contracts import ExecutionPlanV2
+from harnessix.execution.contracts import ExecutionPlanV2, normalize_variable_name
 from harnessix.execution.planner import bind_environment
 from harnessix.sandbox.contracts import (
     ContainerCommandSpec,
@@ -25,7 +25,7 @@ from harnessix.sandbox.contracts import (
     ContainerSandboxProfile,
 )
 from harnessix.secrets.provider import ResolvedSecretEnvironment
-from harnessix.workspace.contracts import ExternalRoot, PlatformKind, ResourceAccess
+from harnessix.workspace.contracts import ExternalRoot, ResourceAccess
 from harnessix.workspace.snapshot import verify_workspace_snapshot
 
 # 调用方给出的Workspace之外的宿主目录：location → (宿主路径, 授予的访问)。
@@ -112,7 +112,7 @@ def verify_secret_bindings(
     """确认已解析的Secret与计划里的Secret绑定是同一组`(注入目标, 名称, 版本)`。
 
     两边都按集合比较，顺序不影响结果；`secrets`为None时视为没有Secret，计划里也必须没有Secret绑定。
-    计划平台是Windows时，注入目标按`casefold`后比较（见`_normalize_secret_target`）。
+    注入目标按`normalize_variable_name`的平台规则比较：Windows上不区分大小写。
 
     Raises:
         KernelError: `secret_binding_mismatch`（两组绑定不同）；`secret_scope_closed`（`secrets`
@@ -121,21 +121,15 @@ def verify_secret_bindings(
     platform = plan.workspace.platform
     actual_bindings = () if secrets is None else secrets.bindings()
     normalized_actual = {
-        (_normalize_secret_target(target, platform), name, version)
+        (normalize_variable_name(target, platform), name, version)
         for target, name, version in actual_bindings
     }
     normalized_expected = {
-        (_normalize_secret_target(binding.target, platform), binding.name, binding.version)
+        (normalize_variable_name(binding.target, platform), binding.name, binding.version)
         for binding in plan.secrets
     }
     if normalized_actual != normalized_expected:
         raise KernelError("secret_binding_mismatch", "Secret注入目标与Execution Plan不一致")
-
-
-def _normalize_secret_target(target: str, platform: PlatformKind) -> str:
-    """返回Secret注入目标的比较形式：Windows的环境变量名不区分大小写，所以按`casefold`后比较；
-    POSIX平台原样比较。"""
-    return target.casefold() if platform == "windows" else target
 
 
 def verify_workspace(

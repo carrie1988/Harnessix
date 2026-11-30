@@ -117,26 +117,40 @@ class HostSandboxProbeV2(SandboxContract):
         """校验后端与平台对应、可用性同身份和保证清单相符，且摘要与内容一致。"""
         if self.backend != native_backend_for_platform(self.platform):
             raise ValueError("沙箱后端与平台不一致")
-        identified = (
-            self.executable is not None
-            and self.executable_identity is not None
-            and self.backend_version is not None
-        )
-        if self.available:
-            if (
-                not identified
-                or self.reason_code != "verified"
-                or self.backend is None
-                or self.guarantees != NATIVE_GUARANTEES[self.backend]
-            ):
-                raise ValueError("可用的沙箱探测必须带完整身份与该后端的保证清单")
-        elif self.guarantees or self.reason_code == "verified":
-            raise ValueError("不可用的沙箱探测不能声明保证项")
+        _require_availability_claims(self)
         if self.executable is not None and canonical_absolute_path_problem(self.executable):
             raise ValueError("沙箱可执行文件路径不规范")
         if self.digest != host_sandbox_probe_v2_digest(self):
             raise ValueError("沙箱探测摘要不一致")
         return self
+
+
+def _require_availability_claims(probe: HostSandboxProbeV2) -> None:
+    """要求探测结果的可用性声明与它给出的身份、原因码和保证项相符。
+
+    可用的探测必须同时带可执行文件路径、文件身份与后端版本，原因码是`verified`，并且保证项
+    恰好是该后端的完整清单（`NATIVE_GUARANTEES`），不能多也不能少；不可用的探测不能带任何保证项，
+    原因码也不能是`verified`，否则读取方可能把一个没有通过验证的后端当作可用。
+
+    Raises:
+        ValueError: 可用探测缺少身份、原因码不是`verified`或保证清单不完整；不可用探测声明了
+            保证项或`verified`原因码。
+    """
+    is_identified = (
+        probe.executable is not None
+        and probe.executable_identity is not None
+        and probe.backend_version is not None
+    )
+    if probe.available:
+        if (
+            not is_identified
+            or probe.reason_code != "verified"
+            or probe.backend is None
+            or probe.guarantees != NATIVE_GUARANTEES[probe.backend]
+        ):
+            raise ValueError("可用的沙箱探测必须带完整身份与该后端的保证清单")
+    elif probe.guarantees or probe.reason_code == "verified":
+        raise ValueError("不可用的沙箱探测不能声明保证项")
 
 
 def host_sandbox_probe_v2_digest(probe: HostSandboxProbeV2) -> str:
@@ -178,42 +192,85 @@ class NativeSandboxPolicy(SandboxContract):
 
     @model_validator(mode="after")
     def consistent_policy(self) -> Self:
-        """校验路径规范有序、可写范围不越界也不与拒读路径重叠、拦截端口合法，且摘要与内容一致。"""
-        paths = (
-            self.home,
-            self.workspace,
-            self.private_tmp,
-            self.private_cache,
-            *self.writable_roots,
-            *self.read_only_roots,
-            *self.denied_paths,
-        )
-        if any(canonical_absolute_path_problem(path) for path in paths):
-            raise ValueError("沙箱策略路径必须是规范的绝对路径")
-        for values in (self.writable_roots, self.read_only_roots, self.denied_paths):
-            if values != tuple(sorted(set(values))):
-                raise ValueError("沙箱策略路径集合必须唯一且有序")
-        expected_writable = {self.private_tmp, self.private_cache}
-        if self.workspace_mode == "read_write":
-            expected_writable.add(self.workspace)
-        if not expected_writable.issubset(self.writable_roots):
-            raise ValueError("沙箱可写目录缺少私有目录或工作区")
-        if self.workspace_mode == "read_only" and self.workspace in self.writable_roots:
-            raise ValueError("只读工作区不能出现在可写目录中")
-        for root in self.writable_roots:
-            if root == "/" or path_within(self.home, root):
-                raise ValueError("可写目录不能是根目录、HOME或HOME的上级")
-            if any(path_within(root, denied) for denied in self.denied_paths):
-                raise ValueError("可写目录不能位于拒读路径之内")
-        if self.backend == "bubblewrap" and self.blocked_loopback_ports:
-            raise ValueError("bubblewrap使用私有回环，不拦截宿主端口")
-        if self.blocked_loopback_ports != tuple(sorted(set(self.blocked_loopback_ports))) or any(
-            type(port) is not int or not 1 <= port <= 65535 for port in self.blocked_loopback_ports
-        ):
-            raise ValueError("拦截端口必须唯一有序且有效")
+        """校验路径规范有序、可写范围不越界也不与拒读路径重叠、拦截端口合法，且摘要与内容一致。
+
+        检查按固定顺序进行，第一项不满足的检查决定错误消息：路径规范且集合有序
+        （`_require_canonical_policy_paths`）；可写目录的范围（`_require_bounded_writable_roots`）；
+        拦截端口（`_require_valid_blocked_ports`）；摘要。
+        """
+        _require_canonical_policy_paths(self)
+        _require_bounded_writable_roots(self)
+        _require_valid_blocked_ports(self.backend, self.blocked_loopback_ports)
         if self.digest != native_sandbox_policy_digest(self):
             raise ValueError("沙箱策略摘要不一致")
         return self
+
+
+def _require_canonical_policy_paths(policy: NativeSandboxPolicy) -> None:
+    """要求策略里的每条路径都是规范绝对路径，三个路径集合各自去重并升序。
+
+    规范写法让后端翻译出的规则只有一种形式，也让下面基于字符串前缀的包含判断（`path_within`）成立。
+
+    Raises:
+        ValueError: 某条路径不规范，或某个集合有重复、没有升序。
+    """
+    paths = (
+        policy.home,
+        policy.workspace,
+        policy.private_tmp,
+        policy.private_cache,
+        *policy.writable_roots,
+        *policy.read_only_roots,
+        *policy.denied_paths,
+    )
+    if any(canonical_absolute_path_problem(path) for path in paths):
+        raise ValueError("沙箱策略路径必须是规范的绝对路径")
+    for values in (policy.writable_roots, policy.read_only_roots, policy.denied_paths):
+        if values != tuple(sorted(set(values))):
+            raise ValueError("沙箱策略路径集合必须唯一且有序")
+
+
+def _require_bounded_writable_roots(policy: NativeSandboxPolicy) -> None:
+    """要求可写目录恰好覆盖需要写的位置，并且不越出安全边界。
+
+    规则依次是：可写目录包含两个私有目录，读写模式下还包含工作区；只读模式下工作区不在可写目录
+    里；每个可写目录都不是根目录，也不是HOME或HOME的上级（否则命令能改写`~/.zshrc`、
+    `~/.gitconfig`一类文件，见ADR 0111）；每个可写目录都不位于拒读路径之内（否则拒读路径之内的
+    内容可以被改写）。
+
+    Raises:
+        ValueError: 违反上述任一条规则；按规则顺序报告第一条。
+    """
+    expected_writable = {policy.private_tmp, policy.private_cache}
+    if policy.workspace_mode == "read_write":
+        expected_writable.add(policy.workspace)
+    if not expected_writable.issubset(policy.writable_roots):
+        raise ValueError("沙箱可写目录缺少私有目录或工作区")
+    if policy.workspace_mode == "read_only" and policy.workspace in policy.writable_roots:
+        raise ValueError("只读工作区不能出现在可写目录中")
+    for root in policy.writable_roots:
+        if root == "/" or path_within(policy.home, root):
+            raise ValueError("可写目录不能是根目录、HOME或HOME的上级")
+        if any(path_within(root, denied) for denied in policy.denied_paths):
+            raise ValueError("可写目录不能位于拒读路径之内")
+
+
+def _require_valid_blocked_ports(
+    backend: NativeSandboxBackend, blocked_loopback_ports: tuple[int, ...]
+) -> None:
+    """要求拦截端口只用于Seatbelt，并且去重、升序、都是 1 到 65535 之间的`int`。
+
+    bubblewrap给命令一个私有的回环网络，宿主回环上的端口本来就不可达，所以不带拦截端口。
+
+    Raises:
+        ValueError: bubblewrap带了拦截端口；或端口有重复、没有升序、不是有效端口号。
+    """
+    if backend == "bubblewrap" and blocked_loopback_ports:
+        raise ValueError("bubblewrap使用私有回环，不拦截宿主端口")
+    if blocked_loopback_ports != tuple(sorted(set(blocked_loopback_ports))) or any(
+        type(port) is not int or not 1 <= port <= 65535 for port in blocked_loopback_ports
+    ):
+        raise ValueError("拦截端口必须唯一有序且有效")
 
 
 def native_sandbox_policy_digest(policy: NativeSandboxPolicy) -> str:

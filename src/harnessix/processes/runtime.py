@@ -31,7 +31,8 @@ from harnessix.processes.capture import CaptureProtocol
 from harnessix.processes.contracts import ProcessLimits, ProcessRequest, ProcessResult, StopReason
 from harnessix.tools.runtime import _drain
 
-_ENV_NAMES = frozenset(
+# 子进程环境里允许出现的变量名；值由宿主给定，其中的Git变量只由宿主绑定，不接受模型提供的值。
+_ALLOWED_ENVIRONMENT_NAMES = frozenset(
     {
         "PATH",
         "LANG",
@@ -55,7 +56,11 @@ _ENV_NAMES = frozenset(
     }
 )
 # 调用方没有给出环境时使用的最小环境；子进程从不继承本进程的环境。
-_DEFAULT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+_DEFAULT_ENVIRONMENT = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
+# 子进程环境的总大小上限：名字与值的UTF-8字节数之和，每个变量另计 2 字节。
+_MAX_ENVIRONMENT_BYTES = 8192
+# 一个运行时最多登记的程序数。
+_MAX_PROGRAMS_COUNT = 32
 _REAP_WAIT_SECONDS = 2.0  # 信号被拒绝后，等asyncio回收直接子进程的上限
 
 
@@ -84,6 +89,127 @@ class _Operation:
         if self.reason is None:
             self.reason = reason
             self.stopped.set()
+
+
+# 一个登记程序的绑定：解析后的可执行文件路径，以及构造时记录的文件身份（见`_identity`）。
+_ProgramBinding = tuple[Path, tuple[int, ...]]
+
+
+def _validate_limits(limits: ProcessLimits | None) -> ProcessLimits:
+    """经JSON往返重新校验上限，返回一份新的`ProcessLimits`；省略时使用默认值。
+
+    往返校验让调用方用`model_construct`等方式绕过校验构造的对象也必须符合合同。
+
+    Raises:
+        KernelError: `process_invalid_limits`，上限不符合`ProcessLimits`合同。
+    """
+    try:
+        return ProcessLimits.model_validate_json(
+            (limits or ProcessLimits()).model_dump_json(warnings="error")
+        )
+    except ValueError:
+        raise KernelError("process_invalid_limits", "进程资源策略不符合契约") from None
+
+
+def _validate_environment(environment: Mapping[str, str] | None) -> dict[str, str]:
+    """复制并校验子进程的完整环境；省略时使用`_DEFAULT_ENVIRONMENT`。
+
+    要求：变量名都在`_ALLOWED_ENVIRONMENT_NAMES`里；值都是不含NUL的`str`；名字与值的UTF-8字节数
+    之和（每个变量另计 2 字节）不超过`_MAX_ENVIRONMENT_BYTES`。
+
+    Raises:
+        KernelError: `process_environment_denied`，违反任一项要求，或含无法编码为UTF-8的字符。
+        TypeError: `environment`无法复制成字典；复制发生在校验之前，`dict`抛出的错误原样传出。
+    """
+    checked = dict(_DEFAULT_ENVIRONMENT if environment is None else environment)
+    try:
+        if (
+            not checked.keys() <= _ALLOWED_ENVIRONMENT_NAMES
+            or any(type(v) is not str or "\0" in v for v in checked.values())
+            or sum(len(k.encode()) + len(v.encode()) + 2 for k, v in checked.items())
+            > _MAX_ENVIRONMENT_BYTES
+        ):
+            raise ValueError
+    except (ValueError, TypeError):
+        raise KernelError(
+            "process_environment_denied", "进程环境不符合宿主允许列表或大小限制"
+        ) from None
+    return checked
+
+
+def _bind_cwd_and_programs(
+    cwd: str | Path, programs: Mapping[str, str | Path]
+) -> tuple[Path, tuple[int, ...], dict[str, _ProgramBinding]]:
+    """解析工作目录与各程序的可执行文件，记录它们的身份，供每次运行前核对。
+
+    要求：`cwd`是绝对路径，解析后是已存在的目录；`programs`有 1 到`_MAX_PROGRAMS_COUNT`项，每项见
+    `_bind_program`。工作目录只记录设备号与inode（目录内容变化不算替换），可执行文件记录完整身份。
+
+    Returns:
+        `(解析后的工作目录, 工作目录的(设备号, inode), 程序名 → 程序绑定)`，程序按`programs`的顺序。
+
+    Raises:
+        KernelError: `process_binding_invalid`，任一项要求不满足，或路径无法解析、访问。
+    """
+    try:
+        if not Path(cwd).is_absolute() or not 1 <= len(programs) <= _MAX_PROGRAMS_COUNT:
+            raise ValueError
+        resolved_cwd = Path(cwd).resolve(strict=True)
+        if not resolved_cwd.is_dir():
+            raise ValueError
+        cwd_identity = _identity(resolved_cwd)[:2]
+        bound_programs = {name: _bind_program(name, value) for name, value in programs.items()}
+    except (OSError, ValueError, TypeError, RuntimeError):
+        raise KernelError("process_binding_invalid", "cwd或可执行文件绑定无效") from None
+    return resolved_cwd, cwd_identity, bound_programs
+
+
+def _bind_program(name: str, executable: str | Path) -> _ProgramBinding:
+    """校验一个程序名与它的可执行文件，返回解析后的路径与文件身份。
+
+    程序名必须是`ProcessRequest`接受的名字；可执行文件必须是绝对路径，解析符号链接后是本用户
+    可执行的普通文件。
+
+    Raises:
+        ValueError: 程序名无效（`pydantic.ValidationError`），或可执行文件不符合要求。
+        OSError: 路径不存在或无法访问。
+    """
+    ProcessRequest(program=name)
+    if not Path(executable).is_absolute():
+        raise ValueError
+    path = Path(executable).resolve(strict=True)
+    identity = _identity(path)
+    if not stat.S_ISREG(identity[-1]) or not os.access(path, os.X_OK):
+        raise ValueError
+    return path, identity
+
+
+def _compute_binding_fingerprint(
+    cwd: Path,
+    cwd_identity: tuple[int, ...],
+    programs: dict[str, _ProgramBinding],
+    environment: dict[str, str],
+    limits: ProcessLimits,
+) -> str:
+    """计算宿主绑定摘要：工作目录、程序绑定、环境与上限的规范JSON（键排序、无空白）的SHA-256。
+
+    审批工具版本使用这个摘要；任一项绑定变化（包括可执行文件被替换后重新构造）摘要都会不同。
+    """
+    payload = {
+        "implementation": "host-process-runtime/v1",
+        "cwd": str(cwd),
+        "cwd_identity": cwd_identity,
+        "programs": {
+            name: {"path": str(path), "identity": identity}
+            for name, (path, identity) in sorted(programs.items())
+        },
+        "environment": environment,
+        "limits": limits.model_dump(mode="json"),
+    }
+    canonical = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 class HostProcessRuntime:
@@ -121,61 +247,14 @@ class HostProcessRuntime:
         """
         if os.name != "posix":
             raise KernelError("process_platform_unsupported", "宿主进程当前仅支持POSIX")
-        try:
-            self._limits = ProcessLimits.model_validate_json(
-                (limits or ProcessLimits()).model_dump_json(warnings="error")
-            )
-        except ValueError:
-            raise KernelError("process_invalid_limits", "进程资源策略不符合契约") from None
-        self._environment = dict(_DEFAULT_ENV if environment is None else environment)
-        try:
-            if (
-                not self._environment.keys() <= _ENV_NAMES
-                or any(type(v) is not str or "\0" in v for v in self._environment.values())
-                or sum(len(k.encode()) + len(v.encode()) + 2 for k, v in self._environment.items())
-                > 8192
-            ):
-                raise ValueError
-        except (ValueError, TypeError):
-            raise KernelError(
-                "process_environment_denied", "进程环境不符合宿主允许列表或大小限制"
-            ) from None
-        try:
-            if not Path(cwd).is_absolute() or not 1 <= len(programs) <= 32:
-                raise ValueError
-            self._cwd = Path(cwd).resolve(strict=True)
-            if not self._cwd.is_dir():
-                raise ValueError
-            self._cwd_identity = _identity(self._cwd)[:2]
-            self._programs: dict[str, tuple[Path, tuple[int, ...]]] = {}
-            for name, value in programs.items():
-                ProcessRequest(program=name)
-                if not Path(value).is_absolute():
-                    raise ValueError
-                path = Path(value).resolve(strict=True)
-                identity = _identity(path)
-                if not stat.S_ISREG(identity[-1]) or not os.access(path, os.X_OK):
-                    raise ValueError
-                self._programs[name] = (path, identity)
-        except (OSError, ValueError, TypeError, RuntimeError):
-            raise KernelError("process_binding_invalid", "cwd或可执行文件绑定无效") from None
+        self._limits = _validate_limits(limits)
+        self._environment = _validate_environment(environment)
+        self._cwd, self._cwd_identity, self._programs = _bind_cwd_and_programs(cwd, programs)
         self._closed = False
         self._active: tuple[_Operation, asyncio.Task[ProcessResult]] | None = None
-        payload = {
-            "implementation": "host-process-runtime/v1",
-            "cwd": str(self._cwd),
-            "cwd_identity": self._cwd_identity,
-            "programs": {
-                name: {"path": str(path), "identity": identity}
-                for name, (path, identity) in sorted(self._programs.items())
-            },
-            "environment": self._environment,
-            "limits": self._limits.model_dump(mode="json"),
-        }
-        canonical = json.dumps(
-            payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        self._binding_fingerprint = _compute_binding_fingerprint(
+            self._cwd, self._cwd_identity, self._programs, self._environment, self._limits
         )
-        self._binding_fingerprint = hashlib.sha256(canonical.encode()).hexdigest()
 
     @property
     def binding_fingerprint(self) -> str:
