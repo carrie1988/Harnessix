@@ -16,7 +16,18 @@ CHECK_COMMAND_GUIDANCE: Final = (
 
 
 def boundary_description(profile: ProductNativeProcessProfile) -> str:
-    """如实写明边界（含TMPDIR每条命令前清空），模型不必试错；外部边界文本与指纹不变。"""
+    """生成工具说明里描述执行边界的一段文字，如实写明边界，模型不必试错。
+
+    三种后端各一段固定文字：外部边界、沙箱外命令、本机沙箱（含TMPDIR每条命令前清空，
+    工作区读写或只读取决于Profile）。文字进入工具描述与工具指纹，外部边界的文字保持不变以免
+    指纹变化。
+
+    Args:
+        profile: 原生Profile，按`backend`与`workspace_mode`选择文字。
+
+    Returns:
+        以句号结尾的中文说明。
+    """
 
     if profile.backend == "external_boundary":
         return (
