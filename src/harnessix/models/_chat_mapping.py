@@ -63,6 +63,9 @@ def build_request(
         config: 端点配置。
         include_catalog_note: 是否附加目录说明；估算可复用历史时关闭。
 
+    Returns:
+        (请求体, 线上别名到原工具名的映射)。
+
     Raises:
         InvalidModelRequest: Provider不支持工具却有工具或工具历史、历史或工具目录无效、输出预算
             放不下思考预算，或请求体超过max_request_bytes。
@@ -104,7 +107,15 @@ def build_request(
 
 
 def _wire_tools(request: ModelRequest, names: dict[str, str]) -> list[dict[str, Any]]:
-    """按线上目录顺序生成Chat Completions的函数工具定义；描述是“原工具名: 原描述”。"""
+    """按线上目录顺序生成Chat Completions的函数工具定义；描述是“原工具名: 原描述”。
+
+    Args:
+        request: 本次模型请求。
+        names: 线上别名到原工具名的映射。
+
+    Returns:
+        函数工具定义列表。
+    """
     return [
         {
             "type": "function",
@@ -121,7 +132,16 @@ def _wire_tools(request: ModelRequest, names: dict[str, str]) -> list[dict[str, 
 def _request_notes(
     request: ModelRequest, names: dict[str, str], *, include_catalog_note: bool
 ) -> list[str]:
-    """收集逐请求说明，顺序为目录说明（`include_catalog_note`为真且有说明时）、预算说明。"""
+    """收集逐请求说明，顺序为目录说明（`include_catalog_note`为真且有说明时）、预算说明。
+
+    Args:
+        request: 本次模型请求。
+        names: 线上别名到原工具名的映射。
+        include_catalog_note: 是否附加目录说明。
+
+    Returns:
+        说明文本，按顺序。
+    """
     notes: list[str] = []
     if include_catalog_note:
         catalog_note = current_tool_catalog_instruction(request, callable_aliases(request, names))
@@ -144,6 +164,15 @@ def _place_instructions(
     - `explicit_tail`：见`_explicit_tail_cache`。
     - `stable_tail`：指令作为开头的system消息，说明作为末尾带`_HARNESS_NOTE`前缀的user消息。
     - 其他：说明与指令都作为开头的system消息，指令在最前。
+
+    Args:
+        instructions: 请求指令；None表示没有。
+        messages: 转换后的历史消息。
+        notes: 逐请求说明。
+        prompt_cache: 端点的前缀缓存布局；None表示默认布局。
+
+    Returns:
+        完整的消息列表。
     """
     if prompt_cache == "explicit_tail":
         return _explicit_tail_cache(instructions, messages, notes)
@@ -167,7 +196,17 @@ def _tool_fields(
     *,
     native_thinking: bool,
 ) -> dict[str, Any]:
-    """请求体里的工具字段：工具定义、是否允许并行调用，以及需要时的工具选择。"""
+    """请求体里的工具字段：工具定义、是否允许并行调用，以及需要时的工具选择。
+
+    Args:
+        request: 本次模型请求。
+        config: 端点配置。
+        tools: 函数工具定义。
+        native_thinking: 是否使用原生思考格式。
+
+    Returns:
+        要合并进请求体的字段。
+    """
     fields: dict[str, Any] = {
         "tools": tools,
         "parallel_tool_calls": config.capabilities.parallel_tool_calls,
@@ -188,6 +227,14 @@ def _thinking_extra_body(
     config: OpenAIChatConfig, thinking: bool, output_tokens: int
 ) -> dict[str, Any] | None:
     """按端点的思考格式生成`extra_body`；没有配置思考开关时返回None（请求体不带`extra_body`）。
+
+    Args:
+        config: 端点配置。
+        thinking: 本请求是否思考。
+        output_tokens: 本请求的输出上限，Provider的Token数。
+
+    Returns:
+        `extra_body`字典；没有配置思考开关时为None。
 
     Raises:
         InvalidModelRequest: 开启思考且配置了思考上限，但输出上限小于 2。
@@ -252,7 +299,15 @@ def _explicit_tail_cache(
 
 
 def _blocks(text: str, *, marked: bool = False) -> list[dict[str, Any]]:
-    """把文本包成单个文本块的内容列表；`marked`为真时块上带缓存标记。"""
+    """把文本包成单个文本块的内容列表；`marked`为真时块上带缓存标记。
+
+    Args:
+        text: 文本。
+        marked: 是否带缓存标记。
+
+    Returns:
+        只含一个文本块的列表。
+    """
     block: dict[str, Any] = {"type": "text", "text": text}
     if marked:
         block["cache_control"] = dict(_CACHE_MARKER)

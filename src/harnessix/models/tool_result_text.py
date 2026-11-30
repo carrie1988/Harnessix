@@ -61,7 +61,14 @@ def tool_result_text(public: Mapping[str, Any]) -> str:
 
 
 def _render(public: Mapping[str, Any]) -> str | None:
-    """依次尝试各种渲染；只渲染无错误、无差异引用的成功结果，形状不符或任何字段缺失时返回None。"""
+    """依次尝试各种渲染；只渲染无错误、无差异引用的成功结果，形状不符或任何字段缺失时返回None。
+
+    Args:
+        public: Tool Result发给模型的公开字段。
+
+    Returns:
+        第一个认出这种输出的渲染器给出的文本；都认不出或形状不符时为None。
+    """
     if (
         set(public) - _PUBLIC_FIELDS
         or public.get("outcome") != "succeeded"
@@ -99,7 +106,14 @@ def _archive_note(output: dict[str, Any], what: str) -> str:
 
 
 def _render_search_output(output: dict[str, Any]) -> str | None:
-    """渲染glob或grep结果（可以是带存档的预览）；字段集合不是这两种时返回None。"""
+    """渲染glob或grep结果（可以是带存档的预览）；字段集合不是这两种时返回None。
+
+    Args:
+        output: Tool Result的输出对象。
+
+    Returns:
+        渲染后的文本；不是这种输出时为None。
+    """
     preview, archive = output, ""
     if isinstance(output.get("preview"), dict) and len(output) == 2:
         if {"artifact", "artifact_omitted"} & set(output):
@@ -194,7 +208,14 @@ def _grep_lines(hits: list[dict[str, Any]]) -> list[str]:
 
 
 def _render_read_file_output(output: dict[str, Any]) -> str | None:
-    """渲染read_file结果：范围与续读位置、revision（快照另带内容摘要），再接正文。"""
+    """渲染read_file结果：范围与续读位置、revision（快照另带内容摘要），再接正文。
+
+    Args:
+        output: Tool Result的输出对象。
+
+    Returns:
+        渲染后的文本；不是这种输出时为None。
+    """
     keys = set(output)
     if keys not in (_READ_FIELDS, _READ_SNAPSHOT_FIELDS):
         return None
@@ -304,7 +325,14 @@ _PATCH_OUTPUT_VERSIONS = frozenset(
 
 
 def _render_patch_output(output: dict[str, Any]) -> str | None:
-    """渲染工作区补丁结果：状态、事务ID、各文件的新内容摘要、未生效编辑的说明与Diff预览。"""
+    """渲染工作区补丁结果：状态、事务ID、各文件的新内容摘要、未生效编辑的说明与Diff预览。
+
+    Args:
+        output: Tool Result的输出对象。
+
+    Returns:
+        渲染后的文本；不是这种输出时为None。
+    """
     if output.get("spec_version") not in _PATCH_OUTPUT_VERSIONS:
         return None
     lines = [

@@ -33,6 +33,13 @@ def build_request(
     4. 组装请求体，输出上限 = min(端点输出上限, Turn剩余Token)；5. 加上system与工具字段；
     6. 请求体的JSON超过`max_request_bytes`时拒绝。
 
+    Args:
+        request: 本次模型请求。
+        config: Anthropic端点配置。
+
+    Returns:
+        (请求体, 线上别名到原工具名的映射)。
+
     Raises:
         InvalidModelRequest: Provider不支持工具却有工具或工具历史、历史不符合Messages要求、工具目录
             无效，或请求体超过max_request_bytes。
@@ -71,6 +78,12 @@ def build_request(
 def _build_messages(request: ModelRequest) -> list[dict[str, Any]]:
     """把规范化的历史消息转成Messages的消息列表：相邻同角色消息合并为一条。
 
+    Args:
+        request: 本次模型请求。
+
+    Returns:
+        Messages格式的消息列表。
+
     Raises:
         InvalidModelRequest: 某条消息没有任何content block，或历史不是以user开始并以user结束。
     """
@@ -93,6 +106,12 @@ def _content_blocks(message: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]
 
     `tool`消息变成user角色的`tool_result`块，结论不是`succeeded`时标为错误；其他消息依次给出非空
     正文的`text`块与每个工具调用的`tool_use`块。
+
+    Args:
+        message: `messages_for`给出的一条规范化消息。
+
+    Returns:
+        (角色, content block列表)。
     """
     if message["role"] == "tool":
         result = strict_json(message["content"])
@@ -120,7 +139,15 @@ def _content_blocks(message: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]
 
 
 def _system_notes(request: ModelRequest, names: dict[str, str]) -> tuple[str, ...]:
-    """system里的非空段落，顺序为指令、预算说明、目录说明（只列本步可执行的别名）。"""
+    """system里的非空段落，顺序为指令、预算说明、目录说明（只列本步可执行的别名）。
+
+    Args:
+        request: 本次模型请求。
+        names: 线上别名到原工具名的映射。
+
+    Returns:
+        非空段落，按顺序。
+    """
     return tuple(
         note
         for note in (
@@ -133,7 +160,15 @@ def _system_notes(request: ModelRequest, names: dict[str, str]) -> tuple[str, ..
 
 
 def _tool_choice(request: ModelRequest, config: AnthropicConfig) -> dict[str, Any]:
-    """工具选择：强制工具时为`tool`并带别名，`tool_choice`为`required`时为`any`，否则为`auto`。"""
+    """工具选择：强制工具时为`tool`并带别名，`tool_choice`为`required`时为`any`，否则为`auto`。
+
+    Args:
+        request: 本次模型请求。
+        config: Anthropic端点配置。
+
+    Returns:
+        请求体里的`tool_choice`对象。
+    """
     if request.forced_tool is not None:
         choice_type = "tool"
     elif request.tool_choice == "required":

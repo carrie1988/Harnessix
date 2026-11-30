@@ -66,6 +66,14 @@ def _complete_calls(
 
     序号只是流内区分调用的键。自托管服务的流偶尔留下序号空缺（实测，成因未能直接确认）；
     开启修复时，到达的调用按序号先后成组，每个调用仍逐项校验（ADR 0109 v4）。
+
+    Args:
+        calls: 按`index`累积的调用片段。
+        tool_names_by_wire_name: 线上别名到原工具名的映射。
+        repair_arguments: 是否修复参数并容忍序号空缺。
+
+    Returns:
+        按序号排列的提案或拒绝。
     """
     if not repair_arguments and sorted(calls) != list(range(len(calls))):
         raise ChatProtocolError(ChatProtocolReason.TOOL_INDEX_GAP)
@@ -99,7 +107,18 @@ def _build_tool_call_outcome(
     argument_chars: int,
     tool_names_by_wire_name: dict[str, str],
 ) -> ToolCallCompleted | ToolCallRejected:
-    """把一个结构合格的调用分为提案或拒绝：工具名不在目录里或参数不是JSON对象时只拒绝这一次调用。"""
+    """把一个结构合格的调用分为提案或拒绝：工具名不在目录里或参数不是JSON对象时只拒绝这一次调用。
+
+    Args:
+        call_id: 调用ID。
+        name: 线上工具名；None表示缺少名称。
+        arguments: 解析出的参数对象；None表示不是JSON对象。
+        argument_chars: 参数文本的Unicode字符数。
+        tool_names_by_wire_name: 线上别名到原工具名的映射。
+
+    Returns:
+        调用提案或拒绝。
+    """
     if name is None or name not in tool_names_by_wire_name:
         return ToolCallRejected(call_id=call_id, argument_chars=argument_chars)
     if arguments is None:
@@ -116,6 +135,10 @@ def validate_frame(name: bytes, data: bytes) -> None:
 
     `[DONE]`直接放行；其余帧的事件名必须为空、`message`或`error`；带`error`字段的JSON交给SDK分类，
     其余帧按`ChatCompletionChunk`严格校验。
+
+    Args:
+        name: SSE事件名。
+        data: 帧的数据部分。
 
     Raises:
         ChatProtocolError: 事件名不支持或帧不符合分片Schema。
@@ -134,7 +157,16 @@ def validate_frame(name: bytes, data: bytes) -> None:
 
 
 def _is_complete_hit_miss_split(usage: CompletionUsage, cached: int | None) -> bool:
-    """判断扩展字段是否完整拆分了输入：命中与未命中都是非负整数，合计等于输入Token，且命中等于`cached_tokens`。"""
+    """判断扩展字段是否完整拆分了输入：命中与未命中都是非负整数，合计等于输入Token，
+    且命中等于`cached_tokens`。
+
+    Args:
+        usage: 服务端用量。
+        cached: `cached_tokens`；None表示没有报告。
+
+    Returns:
+        完整拆分时为True。
+    """
     extra = usage.model_extra or {}
     hit, miss = extra.get("prompt_cache_hit_tokens"), extra.get("prompt_cache_miss_tokens")
     return (
@@ -154,6 +186,13 @@ def _complete_usage_observation(
 
     未缓存输入Token = 输入Token − 缓存读取 − 缓存写入；缓存读取或缓存写入未知时，未缓存输入也未知。
     原始计数和校验异常的原文不进入诊断消息。
+
+    Args:
+        usage: 服务端用量。
+        implicit_cache: 端点是否只报告缓存命中数。
+
+    Returns:
+        `complete`用量观测。
 
     Raises:
         ChatProtocolError: `USAGE_DETAILS_INVALID`，明细不满足`UsageObservation`的约束。
@@ -192,6 +231,14 @@ def _cache_creation_tokens(
     3. DeepSeek自动前缀缓存按命中与未命中完整拆分输入时，没有缓存创建计费项，记为 0。
     4. `implicit_cache`为真且缓存命中数是非负整数时，记为 0：隐式缓存的创建按未缓存单价计，
        不存在单独的创建计费项。
+
+    Args:
+        usage: 服务端用量。
+        cached: `cached_tokens`；None表示没有报告。
+        implicit_cache: 端点是否只报告缓存命中数。
+
+    Returns:
+        缓存写入Token数（Provider报告的Token数）；无法确定时为None。
     """
     inputs = usage.prompt_tokens_details
     reported = inputs.cache_write_tokens if inputs else None
@@ -220,6 +267,15 @@ def _resolve_output_limit(
     形成，终态改记为`tool_calls`，运行时以目录拒绝反馈并在原预算内重入。截断处连调用的结构都不完整
     时，没有可逐个拒绝的调用，返回`length`与空组。其余情况原样返回`finish`与空组；没有工具调用的
     纯文本截断交给运行时的`truncation_recovery`处理。
+
+    Args:
+        finish: 收到的`finish_reason`。
+        calls: 按`index`累积的调用片段。
+        tool_names_by_wire_name: 线上别名到原工具名的映射。
+        repair_arguments: 是否修复参数。
+
+    Returns:
+        (终态原因, 已形成的调用组)。
     """
     if finish != "length" or not calls:
         return finish, []
@@ -236,6 +292,12 @@ def _build_reasoning_events(delta: ChoiceDelta) -> list[ProviderEvent]:
 
     百炼与DeepSeek的兼容服务用这个扩展字段推送思考内容；思考增量只供界面展示，不计入正文，
     也不计入输出字符预算。
+
+    Args:
+        delta: choice的增量。
+
+    Returns:
+        零或一条思考增量。
     """
     reasoning = getattr(delta, "reasoning_content", None)
     return [ReasoningDelta(delta=reasoning)] if isinstance(reasoning, str) and reasoning else []
@@ -243,6 +305,9 @@ def _build_reasoning_events(delta: ChoiceDelta) -> list[ProviderEvent]:
 
 def _require_supported_delta(delta: ChoiceDelta) -> None:
     """检查增量的消息类型：角色只能为空或`assistant`，不能带旧式`function_call`，也不能是拒绝说明。
+
+    Args:
+        delta: choice的增量。
 
     Raises:
         ChatProtocolError: `MESSAGE_TYPE_UNSUPPORTED`，角色或消息类型不受支持。
@@ -258,6 +323,10 @@ def _merge_call_part(call: CallParts, part: ChoiceDeltaToolCall) -> None:
     """把一个工具调用分片里的ID、类型与名称合并到累积状态`call`上；参数片段由调用方追加。
 
     非空的ID与名称一旦出现就不能改变；类型只能是`function`。
+
+    Args:
+        call: 对应`index`的累积状态，原地修改。
+        part: 工具调用分片。
 
     Raises:
         ChatProtocolError: `TOOL_ID_CHANGED`、`TOOL_TYPE_INVALID`或`TOOL_NAME_CHANGED`。
@@ -280,7 +349,14 @@ def _merge_call_part(call: CallParts, part: ChoiceDeltaToolCall) -> None:
 
 
 def _build_completions_by_finish_reason(usage: Usage) -> dict[str, ResponseCompleted]:
-    """各受支持的`finish_reason`对应的终态事件；`stop`是正常完成。"""
+    """各受支持的`finish_reason`对应的终态事件；`stop`是正常完成。
+
+    Args:
+        usage: 响应的完整用量。
+
+    Returns:
+        `finish_reason`到终态事件的映射。
+    """
     return {
         "stop": ResponseCompleted(usage=usage),
         "tool_calls": ResponseCompleted(finish_reason="tool_calls", usage=usage),
@@ -296,6 +372,9 @@ def _require_single_open_choice(chunk: ChatCompletionChunk, *, has_finished: boo
         chunk: 当前分片。
         has_finished: 之前的分片是否已经给出`finish_reason`。
 
+    Returns:
+        唯一的choice。
+
     Raises:
         ChatProtocolError: `CHOICE_SHAPE_OR_ORDER_INVALID`。
     """
@@ -308,6 +387,13 @@ def _merge_service_tier(
     billing: ResponseBillingMetadata, chunk: ChatCompletionChunk
 ) -> ResponseBillingMetadata:
     """把分片的`service_tier`合并进计费元数据并返回合并结果；`auto`不是实际档位，按未报告处理。
+
+    Args:
+        billing: 已知的计费元数据。
+        chunk: 当前分片。
+
+    Returns:
+        合并后的计费元数据。
 
     Raises:
         ChatProtocolError: `BILLING_METADATA_INVALID`，档位与已知的计费元数据冲突。
@@ -323,7 +409,16 @@ def _merge_service_tier(
 def _finish_reason_for_required_tools(
     finish_reason: str, *, has_tool_calls: bool, tool_choice: Literal["auto", "required"]
 ) -> str:
-    """`tool_choice`为`required`且有工具调用时把`stop`改记为`tool_calls`，其余情况原样返回。"""
+    """`tool_choice`为`required`且有工具调用时把`stop`改记为`tool_calls`，其余情况原样返回。
+
+    Args:
+        finish_reason: 收到的`finish_reason`。
+        has_tool_calls: 是否有工具调用。
+        tool_choice: 请求的工具选择。
+
+    Returns:
+        改记后的`finish_reason`。
+    """
     if finish_reason == "stop" and has_tool_calls and tool_choice == "required":
         # 部分OpenAI兼容端点在遵守required并返回原生调用后仍发送stop。
         return "tool_calls"
@@ -397,6 +492,12 @@ class ChatStream:
     def feed(self, value: ChatCompletionChunk) -> list[ProviderEvent]:
         """校验并处理一个分片，返回由这个分片产生的Provider事件；没有新事件时返回空列表。
 
+        Args:
+            value: SDK交出的分片。
+
+        Returns:
+            这个分片产生的Provider事件；没有时为空列表。
+
         Raises:
             ChatProtocolError: 分片的顺序、身份、形状或大小不符合类文档里的协议。
             ContentRefused: 服务端在分片里给出拒绝说明。
@@ -427,6 +528,12 @@ class ChatStream:
     def _check_response_identity(self, chunk: ChatCompletionChunk) -> list[ProviderEvent]:
         """第一个分片记下响应ID与模型名并交出`ResponseStarted`；之后的分片必须与它们相同。
 
+        Args:
+            chunk: 当前分片。
+
+        Returns:
+            第一个分片时为`ResponseStarted`，之后为空列表。
+
         Raises:
             ChatProtocolError: `RESPONSE_IDENTITY_CHANGED`，响应ID或模型名与第一个分片不同。
         """
@@ -441,6 +548,12 @@ class ChatStream:
     def _append_delta(self, delta: ChoiceDelta) -> list[ProviderEvent]:
         """处理一个增量：依次交出思考增量、正文增量（首段正文前先交出`TextStarted`）
         与工具参数进度。
+
+        Args:
+            delta: choice的增量。
+
+        Returns:
+            思考增量、正文与参数进度事件。
         """
         _require_supported_delta(delta)
         events = _build_reasoning_events(delta)
@@ -457,6 +570,12 @@ class ChatStream:
 
     def _append_tool_call_part(self, part: ChoiceDeltaToolCall) -> list[ProviderEvent]:
         """把一个工具调用分片合并到对应`index`的累积状态上，并交出参数进度。
+
+        Args:
+            part: 工具调用分片。
+
+        Returns:
+            参数进度事件。
 
         Raises:
             ChatProtocolError: `TOOL_INDEX_LIMIT_EXCEEDED`（`index`为负或不小于每步调用数上限）、
@@ -481,6 +600,12 @@ class ChatStream:
     def _accept_usage(self, usage: CompletionUsage) -> list[ProviderEvent]:
         """接受`finish_reason`之后的唯一一次用量，并交出完整的用量观测。
 
+        Args:
+            usage: 服务端用量。
+
+        Returns:
+            可能的用量观测。
+
         Raises:
             ChatProtocolError: `USAGE_SHAPE_OR_ORDER_INVALID`（还没有`finish_reason`、计数为负，
                 或总数不等于输入加输出）或`USAGE_DETAILS_INVALID`（明细不满足用量合同）。
@@ -501,7 +626,11 @@ class ChatStream:
         return self._observe_usage_change()
 
     def _observe_usage_change(self) -> list[ProviderEvent]:
-        """用量观测或计费元数据与上次交出的不同时交出一条`ModelUsageObserved`，相同时返回空列表。"""
+        """用量观测或计费元数据与上次交出的不同时交出一条`ModelUsageObserved`，相同时返回空列表。
+
+        Returns:
+            零或一条用量观测事件。
+        """
         snapshot = (self._usage_observation, self._billing)
         if snapshot == self._last_observed:
             return []
@@ -527,6 +656,9 @@ class ChatStream:
 
         Args:
             seen_done: 传输层是否见到`[DONE]`终结符。
+
+        Returns:
+            正文终值、工具调用与终态事件。
 
         Raises:
             ChatProtocolError: `COMPLETION_INCOMPLETE`（流没有完整结束）、

@@ -120,6 +120,13 @@ def _window_source(thread: Thread, window: CompactionWindow) -> tuple[Item, ...]
     先核对原始历史前缀未变，再按窗口记录的身份取出Item（摘要Item由账本重建），并核对它们的视图
     摘要与大小与窗口一致。
 
+    Args:
+        thread: 当前Thread，提供活跃Turn与Session事实。
+        window: 活动Compaction窗口。
+
+    Returns:
+        窗口Item加上发布后新增的原始Item。
+
     Raises:
         KernelError: `context_compaction_window_source_changed`，原始前缀变化；
             `context_compaction_window_invalid`，窗口与证据不一致。

@@ -78,6 +78,9 @@ def _validate_timeline(record: CompactionRecord) -> None:
     - `created_event_sequence`等于计划来源事件序号加 1：计划事件必须紧跟它所依据的Session快照。
     - 结束事件序号晚于计划事件序号；结束时间不早于计划时间。
     - 有尝试时：请求开始不早于计划；请求结束不早于请求开始，也不晚于记录结束。
+
+    Args:
+        record: 待校验的Compaction记录。
     """
     is_open = record.status in COMPACTION_OPEN
     if is_open != (record.finished_at is None):
@@ -98,7 +101,15 @@ def _validate_timeline(record: CompactionRecord) -> None:
 
 
 def _is_attempt_within_record(record: CompactionRecord, attempt: ModelAttempt) -> bool:
-    """摘要请求的开始不早于计划；已结束时，结束不早于开始，且不晚于记录结束（记录已结束时）。"""
+    """摘要请求的开始不早于计划；已结束时，结束不早于开始，且不晚于记录结束（记录已结束时）。
+
+    Args:
+        record: Compaction记录。
+        attempt: 记录里的摘要请求尝试。
+
+    Returns:
+        时间区间满足要求时为True。
+    """
     if attempt.started_at < record.created_at:
         return False
     if attempt.finished_at is None:
@@ -115,6 +126,9 @@ def _validate_phase_contents(record: CompactionRecord) -> None:
       其他状态都不能带摘要或候选。
     - `failed`、`cancelled`、`interrupted`当且仅当带失败事实。
     - `unaccounted_request_possible`只能出现在没有尝试记录的`failed`或`interrupted`记录上。
+
+    Args:
+        record: 待校验的Compaction记录。
     """
     _validate_attempt_phase(record)
     if record.status == "summarized":
@@ -138,7 +152,11 @@ def _validate_phase_contents(record: CompactionRecord) -> None:
 
 
 def _validate_attempt_phase(record: CompactionRecord) -> None:
-    """`planned`没有尝试，`sampling`必须有尝试；记录进入终态时尝试不能仍在`running`。"""
+    """`planned`没有尝试，`sampling`必须有尝试；记录进入终态时尝试不能仍在`running`。
+
+    Args:
+        record: 待校验的Compaction记录。
+    """
     if record.status == "planned" and record.attempt is not None:
         raise ValueError("未采样计划不可预置尝试")
     if record.status == "sampling" and record.attempt is None:
@@ -151,6 +169,12 @@ def _validate_attempt_phase(record: CompactionRecord) -> None:
 def _has_summary_evidence(record: CompactionRecord) -> bool:
     """`summarized`记录是否带齐证据：尝试已成功结束，摘要属于本次Compaction，候选摘要和大小都在，
     且没有失败事实。
+
+    Args:
+        record: 状态为`summarized`的记录。
+
+    Returns:
+        证据齐全时为True。
     """
     return (
         record.attempt is not None

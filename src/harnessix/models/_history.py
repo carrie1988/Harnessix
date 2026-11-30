@@ -112,6 +112,13 @@ def callable_aliases(request: ModelRequest, names: dict[str, str]) -> list[str]:
     """按线上目录顺序列出本步可执行工具的别名；`names`是`wire_directory`返回的别名到原名映射。
 
     稳定目录下线上目录可以比本步可执行的工具多，目录说明只列出可执行的那些；未设稳定目录时两者相同。
+
+    Args:
+        request: 本次模型请求。
+        names: `wire_directory`返回的别名到原名映射。
+
+    Returns:
+        可执行工具的别名，按目录顺序。
     """
     callable_names = {definition.name for definition in request.tools}
     return [alias for alias, name in names.items() if name in callable_names]
@@ -119,6 +126,10 @@ def callable_aliases(request: ModelRequest, names: dict[str, str]) -> list[str]:
 
 def require_tool_support(request: ModelRequest, *, supports_tool_calls: bool) -> None:
     """Provider不支持工具调用时，请求不能带工具，历史里也不能有工具调用、目录拒绝或工具结果。
+
+    Args:
+        request: 本次模型请求。
+        supports_tool_calls: Provider是否支持工具调用。
 
     Raises:
         InvalidModelRequest: 不支持工具调用却有工具或工具历史。
@@ -279,6 +290,13 @@ def messages_for(
     工具结果默认为规范JSON；text只改变发给模型的正文，持久结果与回放不变。转换规则见
     `_MessageBuilder`。
 
+    Args:
+        request: 本次模型请求。
+        tool_result_format: 工具结果正文格式：`json`或`text`。
+
+    Returns:
+        规范化的消息列表。
+
     Raises:
         InvalidModelRequest: 历史含未完成或不支持的Item、调用与结果没有一一配对、结果组被打断、
             拒绝结果不符合固定合同，或历史为空。
@@ -316,7 +334,11 @@ class _MessageBuilder:
         self._is_taking_results = False
 
     def add(self, item: Item) -> None:
-        """按Item类型转换下一条历史Item。"""
+        """按Item类型转换下一条历史Item。
+
+        Args:
+            item: 下一条历史Item。
+        """
         if item.status != ItemStatus.COMPLETED:
             raise InvalidModelRequest("History 含未完成 Item")
         content = item.content
@@ -339,7 +361,11 @@ class _MessageBuilder:
             raise InvalidModelRequest("History 含不支持的 Item 类型")
 
     def finish(self) -> list[dict[str, Any]]:
-        """结束转换：不能留下未配对的调用，最后一条助手消息照常加入，结果不能为空。"""
+        """结束转换：不能留下未配对的调用，最后一条助手消息照常加入，结果不能为空。
+
+        Returns:
+            完整的消息列表。
+        """
         if self._pending_call_ids:
             raise InvalidModelRequest("工具调用缺少结果")
         self._flush_assistant()
@@ -348,7 +374,11 @@ class _MessageBuilder:
         return self._messages
 
     def _add_result(self, content: ToolResultContent) -> None:
-        """工具结果必须对应一个尚未配对的调用；先结束当前助手消息，再加入`tool`消息。"""
+        """工具结果必须对应一个尚未配对的调用；先结束当前助手消息，再加入`tool`消息。
+
+        Args:
+            content: 工具结果内容。
+        """
         if content.call_id not in self._pending_call_ids:
             raise InvalidModelRequest("工具结果缺少唯一配对调用")
         public = _public_result(content, self._rejections.get(content.call_id))
@@ -364,7 +394,11 @@ class _MessageBuilder:
         )
 
     def _add_call(self, content: ToolCallContent | ToolCallRejectionContent) -> None:
-        """把工具调用或目录拒绝加进当前助手消息的`tool_calls`；调用ID在历史内唯一。"""
+        """把工具调用或目录拒绝加进当前助手消息的`tool_calls`；调用ID在历史内唯一。
+
+        Args:
+            content: 工具调用或目录拒绝内容。
+        """
         if content.call_id in self._seen_call_ids:
             raise InvalidModelRequest("工具调用身份重复")
         self._pending_call_ids.add(content.call_id)
@@ -388,7 +422,11 @@ class _MessageBuilder:
         )
 
     def _open_assistant(self) -> dict[str, Any]:
-        """返回当前的助手消息；还没有时新建一条正文为空的助手消息。"""
+        """返回当前的助手消息；还没有时新建一条正文为空的助手消息。
+
+        Returns:
+            当前助手消息。
+        """
         if self._assistant is None:
             self._assistant = {"role": "assistant", "content": ""}
         return self._assistant
