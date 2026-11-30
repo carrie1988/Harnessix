@@ -1,4 +1,10 @@
-"""Textual产品壳：只处理布局、输入Intent和不可变状态渲染。"""
+"""Textual产品壳：只处理布局、把按键与输入变成Intent，以及渲染Controller发布的不可变快照。
+
+领域操作全部经`ProductController`串行执行；弹窗的编排在`interaction_presenter`，任务节奏
+（一键收尾、运行时间检查点）在`turn_pacing`。
+
+本模块不负责：协议与连接、本地状态文件、审批与提问的校验。
+"""
 
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ from harnessix.product_ui.main_view import ProductMainView
 from harnessix.product_ui.paste_input import clear_input, submitted_text
 from harnessix.product_ui.turn_pacing import TurnPacing
 
+# 退出时留给Controller排空操作并关闭连接的时间；Controller接受的上限是30秒。
 PRODUCT_QUIT_DEADLINE_SECONDS = 20.0
 
 
@@ -59,6 +66,7 @@ _BINDINGS: list[Binding | tuple[str, str] | tuple[str, str, str]] = [
     Binding("f1", "error_help", "帮助"),
     Binding("ctrl+q", "quit_product", "退出"),
 ]
+# 只属于主界面的操作：有弹窗打开时停用。
 _MAIN_SCREEN_ACTIONS = frozenset(
     {"approval", "toggle_auto_accept", "question", "cancel_turn", "steer_turn", "wrap_up_turn"}
 )
@@ -102,13 +110,23 @@ def action_enabled(action: str, state: ProductControllerState, *, modal_open: bo
 
 
 class ProductApp(TurnPacing, App[CloseReport]):
-    """Harnessix Code首个可恢复全屏终端入口。"""
+    """Harnessix Code的全屏终端应用。
+
+    生命周期：挂载时启动Controller并开始监听它发布的快照；每份快照经消息循环渲染；Ctrl+Q有界
+    关闭Controller后退出，`run()`返回关闭报告（`CloseReport`）。同一时刻只允许一个操作在进行
+    （`_intent_in_flight`）：期间输入框停用，新的按键操作被丢弃。
+
+    Args:
+        controller: 尚未启动的Controller；应用负责启动与关闭它。
+        request: 启动请求：工作区与要恢复的会话。
+    """
 
     TITLE, SUB_TITLE = "Harnessix Code", "生产级 Coding Agent"
     BINDINGS = _BINDINGS
     ENABLE_COMMAND_PALETTE = False
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        """Textual在显示快捷键栏与执行动作之前调用：按当前状态与是否有弹窗决定动作是否可用。"""
         return action_enabled(action, self.controller.state, modal_open=len(self.screen_stack) > 1)
 
     def __init__(self, controller: ProductController, request: StartRequest) -> None:
@@ -124,11 +142,16 @@ class ProductApp(TurnPacing, App[CloseReport]):
         self._last_error_code: str | None = None
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：页眉、主视图与底部快捷键栏。"""
         yield Header()
         yield self._main_view
         yield Footer()
 
     async def on_mount(self) -> None:
+        """Textual在挂载后调用：开始监听Controller的快照，并启动Controller。
+
+        启动失败时照常渲染Controller当时的状态，由状态栏显示原因。
+        """
         self._watch_task = asyncio.create_task(
             self._watch_controller(), name="harnessix-product-view-updates"
         )
@@ -139,6 +162,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         await self._render_state(state)
 
     async def _watch_controller(self) -> None:
+        """把Controller发布的每份快照转成消息送回Textual的消息循环。"""
         try:
             while True:
                 self.post_message(ControllerUpdated(await self.controller.next_update()))
@@ -151,6 +175,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
             await self._render_state(message.state)
 
     async def _render_state(self, state: ProductControllerState) -> None:
+        """渲染一份快照；只有确实渲染了（快照比已显示的新）才刷新输入框、快捷键栏并处理审批弹窗。"""
         if await self._main_view.render_state(state):
             self._update_composer(state)
             self.refresh_bindings()
@@ -167,6 +192,10 @@ class ProductApp(TurnPacing, App[CloseReport]):
         )
 
     async def _dispatch(self, intent: ProductIntent) -> None:
+        """把一个Intent交给Controller并等它结算；期间停用输入框，失败显示在状态栏。
+
+        已有操作在进行或正在退出时，这次请求被丢弃。
+        """
         if self._intent_in_flight or self._quitting:
             return
         self._intent_in_flight = True
@@ -188,6 +217,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         self._main_view.show_error(error)
 
     async def _run_interaction(self, operation: Callable[[], Awaitable[None]]) -> None:
+        """运行一次弹窗交互（审批、提问等）；与`_dispatch`共用同一个“操作进行中”门闩。"""
         if self._intent_in_flight or self._quitting:
             return
         self._intent_in_flight = True
@@ -226,6 +256,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         )
 
     def action_new_thread(self) -> None:
+        """Ctrl+N：新建并选中一个会话。"""
         self.run_worker(
             self._dispatch(CreateThreadIntent()),
             name="new-thread",
@@ -233,6 +264,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         )
 
     def action_reconnect(self) -> None:
+        """Ctrl+R：重新建立与Agent Server的连接，并恢复当前会话。"""
         self.run_worker(
             self._dispatch(ReconnectIntent()),
             name="reconnect",
@@ -240,6 +272,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         )
 
     def _start_interaction(self, operation: Callable[[], Awaitable[None]], name: str) -> None:
+        """在工作线程组里启动一次弹窗交互；交互失败不让应用退出。"""
         self.run_worker(
             self._run_interaction(operation),
             name=name,
@@ -248,27 +281,34 @@ class ProductApp(TurnPacing, App[CloseReport]):
         )
 
     def action_approval(self) -> None:
+        """Ctrl+A：打开当前待决审批的窗口。"""
         self._start_interaction(self._presenter.approval, "approval")
 
     def action_toggle_auto_accept(self) -> None:
+        """Ctrl+E：开关“本会话自动接受修改”。"""
         self._start_interaction(self._presenter.toggle_auto_accept, "toggle-auto-accept")
 
     def action_question(self) -> None:
+        """Ctrl+U：打开当前待回答问题的窗口。"""
         self._start_interaction(self._presenter.question, "question")
 
     def action_cancel_turn(self) -> None:
+        """Ctrl+X：取消当前任务。"""
         self._start_interaction(self._presenter.cancel, "cancel-turn")
 
     def action_steer_turn(self) -> None:
+        """Ctrl+S：打开补充说明窗口，把输入追加给当前任务。"""
         self._start_interaction(self._presenter.steer, "steer-turn")
 
     def action_error_help(self) -> None:
+        """F1：显示最近一次错误的原因与处理办法；没有错误时显示使用说明。"""
         self._start_interaction(
             lambda: self._presenter.help(self._last_error_code),
             "error-help",
         )
 
     def action_quit_product(self) -> None:
+        """Ctrl+Q：有界关闭Controller后退出应用；重复按键不会重复关闭。"""
         if self._quitting:
             return
         self._quitting = True
@@ -284,6 +324,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         self.exit(report)
 
     async def on_unmount(self) -> None:
+        """Textual在卸载时调用：停止监听；Controller还没有关闭（不是经Ctrl+Q退出）时在这里关闭。"""
         if self._watch_task is not None:
             self._watch_task.cancel()
             await asyncio.gather(self._watch_task, return_exceptions=True)

@@ -26,6 +26,14 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def approvals_main(argv: Sequence[str]) -> None:
+    """`harnessix code approvals`的入口：列出这个工作区保存的规则，或用`--remove 序号`撤销一条。
+
+    Args:
+        argv: 子命令之后的命令行参数。
+
+    Raises:
+        SystemExit: 退出码2——工作区不可用，或没有这个序号的规则。
+    """
     arguments = _parser().parse_args(argv)
     try:
         workspace = _workspace(arguments.workspace)
@@ -52,6 +60,7 @@ def approvals_main(argv: Sequence[str]) -> None:
 
 
 def rules_text(rules: tuple[tuple[str, ...], ...]) -> str:
+    """列表的输出文字：带序号的规则与撤销办法；另说明内置的只读命令不询问且不能撤销。"""
     builtin = "内置的只读命令（如列目录、查看工作区内的文件、git status）不询问，这一项不能撤销。"
     if not rules:
         return f"这个工作区没有保存“以后不再询问”的命令规则。\n{builtin}"

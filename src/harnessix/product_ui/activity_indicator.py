@@ -23,10 +23,12 @@ from harnessix.product_ui.generation_estimate import (
 )
 from harnessix.product_ui.rendering import turn_status_label
 
+# 转动符号与计时的刷新间隔。
 TICK_SECONDS: Final = 0.12
 # 模型服务这么久没有返回新内容时，运行提示改为说明等了多久，而不是停在一个不动的数字上。
 SILENCE_NOTICE_SECONDS: Final = 5.0
 _FRAMES: Final = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+# Agent自己在运行的Turn状态；等待用户审批或回答的状态不在其中。
 _RUNNING: Final = frozenset(
     {
         "accepted",
@@ -124,6 +126,7 @@ class ActivityIndicator(Static):
         self._frame = 0
 
     def on_mount(self) -> None:
+        """Textual在挂载后调用：启动只刷新这一行的定时器。"""
         self.set_interval(TICK_SECONDS, self._tick)
 
     def follow(self, state: ProductControllerState) -> None:

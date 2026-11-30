@@ -26,15 +26,18 @@ from harnessix.product_ui.interactions import PendingApproval
 
 _SPEC_VERSION: Final = "harnessix.approval-rules/v1"
 _HOST_COMMAND_PREFIX: Final = "host_command."
+# 一个工作区最多读取和保存的规则条数。
 MAX_RULES: Final = 200
 READ_ONLY_REASON: Final = "只读命令，无需询问（内置规则）"
 
 
 def rules_path(state_root: Path) -> Path:
+    """工作区状态目录里保存命令规则的文件。"""
     return state_root / "approval-rules.json"
 
 
 def native_shell() -> ShellFamily:
+    """本机命令所用的Shell语法族：Windows为PowerShell，其余为POSIX。"""
     return "powershell" if os.name == "nt" else "posix"
 
 
@@ -64,6 +67,13 @@ def load_rules(store: Path, shell: ShellFamily) -> tuple[tuple[str, ...], ...]:
 
 
 def save_rules(store: Path, shell: ShellFamily, rules: tuple[tuple[str, ...], ...]) -> None:
+    """把规则整份写回文件（原子替换，仅当前用户可读写），每条都记为`shell`的规则。
+
+    整份覆盖：文件里只留下传入的这些规则。调用方应在`serialized_update(store)`内读出、修改再写回。
+
+    Raises:
+        OSError: 写入失败；原文件保持不变。
+    """
     entries = [{"prefix": list(prefix), "shell": shell} for prefix in rules[:MAX_RULES]]
     write_private_json(store, {"spec_version": _SPEC_VERSION, "rules": entries})
 
@@ -110,6 +120,7 @@ class CommandRules:
         return None if words is None else rule_prefix(words, self.shell)
 
     def remember(self, prefix: tuple[str, ...]) -> None:
+        """保存一条“以后不再询问”的前缀；已经有这一条时不重复写。"""
         # 同一工作区开着几个会话时，各自保存的规则逐个合并，不互相覆盖。
         with serialized_update(self.store):
             rules = load_rules(self.store, self.shell)

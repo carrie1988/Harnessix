@@ -1,4 +1,11 @@
-"""解析`harnessix code`参数并装配TUI、客户端状态和stdio服务。"""
+"""`harnessix code`的入口：解析命令行、运行启动预检、装配终端界面并启动Agent Server子进程。
+
+子命令`configure`、`doctor`、`approvals`在这里分派，默认行为是打开全屏终端界面。其他入口
+（`exec`、`data`）也使用这里的约定：默认配置文件、默认状态目录、Agent Server的启动命令。
+
+本模块不负责：预检项本身（`product_config.preflight`）、界面与交互（`app`、`controller`）、
+Agent Server的实现。
+"""
 
 from __future__ import annotations
 
@@ -84,6 +91,11 @@ def _doctor_parser() -> argparse.ArgumentParser:
 
 
 def _workspace(value: str) -> Path:
+    """把命令行给出的工作区解析成真实存在的目录路径。
+
+    Raises:
+        ProductUIError: `product_workspace_invalid`——路径不存在、无法解析或不是目录。
+    """
     try:
         path = Path(value).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
@@ -94,11 +106,17 @@ def _workspace(value: str) -> Path:
 
 
 def _default_config() -> Path:
+    """产品配置文件的默认位置：环境变量HARNESSIX_PRODUCT_CONFIG，否则`~/.harnessix/config.json`。"""
     configured = os.getenv("HARNESSIX_PRODUCT_CONFIG")
     return Path(configured).absolute() if configured else Path.home() / ".harnessix" / "config.json"
 
 
 def _default_state_directory(workspace: Path) -> Path:
+    """工作区状态目录的默认位置。
+
+    环境变量HARNESSIX_PRODUCT_STATE_DIRECTORY优先；否则是`~/.harnessix/workspaces/<指纹>`，
+    指纹由工作区的真实路径算出，目录名里不出现路径原文。
+    """
     configured = os.getenv("HARNESSIX_PRODUCT_STATE_DIRECTORY")
     if configured:
         return Path(configured).absolute()
@@ -121,6 +139,7 @@ def _chain_pricing(config: Path, profile: str | None) -> Literal["free", "unknow
         return "unknown"
 
 
+# 端点探测请求里用来关闭思考的请求体字段，按Provider的思考协议选取。
 _PROBE_THINKING_OFF: dict[str, dict[str, object]] = {
     "vllm_chat_template": {"chat_template_kwargs": {"enable_thinking": False}},
     "dashscope_enable_thinking": {"enable_thinking": False},
@@ -164,6 +183,7 @@ def _probe_model(arguments: argparse.Namespace) -> list[EndpointProbe]:
 
 
 def _action_config(value: str | None) -> Path | None:
+    """Action配置文件的路径：命令行优先，其次环境变量HARNESSIX_PRODUCT_ACTION_CONFIG。"""
     configured = value or os.getenv("HARNESSIX_PRODUCT_ACTION_CONFIG")
     return Path(configured).absolute() if configured else None
 
@@ -181,6 +201,11 @@ def _server_command(
     expected_active_action_sha256: str | None = None,
     unattended: bool = False,
 ) -> tuple[str, ...]:
+    """拼出启动Agent Server子进程的命令行（用当前解释器运行`harnessix agent-server`）。
+
+    没有Action配置而零配置条件满足时加`--zero-config-actions`，与预检用的是同一判定。末尾附上
+    配置切换的前提参数（见`activation`）。
+    """
     command = [
         sys.executable,
         "-m",
@@ -210,6 +235,11 @@ def _server_command(
 
 
 def _product_app_type() -> type[ProductApp]:
+    """导入并返回终端应用类；界面依赖在这里才导入，没有安装时给出可照做的说明。
+
+    Raises:
+        ProductUIError: `tui_dependency_missing`——没有安装Textual。
+    """
     try:
         from harnessix.product_ui.app import ProductApp
     except ModuleNotFoundError as error:
@@ -223,6 +253,7 @@ def _product_app_type() -> type[ProductApp]:
 
 
 def _emit_error(error: ProductUIError) -> None:
+    """把错误以单行JSON（code、message、retryable）写到stderr。"""
     print_json(
         {"code": error.code, "message": error.message, "retryable": error.retryable},
         file=sys.stderr,
@@ -241,6 +272,7 @@ def _report_json(report: ProductPreflightReport) -> str:
 
 
 def _render_preflight(report: ProductPreflightReport) -> str:
+    """预检报告的文字版：结论、模式与平台，然后每个检查项一行，带修复说明。"""
     labels = {"passed": "通过", "failed": "警告" if report.ready else "失败", "skipped": "跳过"}
     lines = [
         f"Harnessix Code检查结论：{'可启动' if report.ready else '不可启动'}",
@@ -260,6 +292,7 @@ def _preflight_request(
     mode: PreflightMode,
     require_tui: bool,
 ) -> ProductPreflightRequest:
+    """把命令行参数整理成预检请求；路径一律取绝对路径，状态目录按工作区的真实路径取默认值。"""
     workspace = Path(arguments.workspace).absolute()
     try:
         workspace_identity = workspace.resolve(strict=True)
@@ -287,6 +320,11 @@ def _preflight_request(
 
 
 def _doctor(argv: Sequence[str]) -> None:
+    """`harnessix code doctor`：离线运行预检并输出报告，`--probe-model`时再在线探测端点。
+
+    Raises:
+        SystemExit: 退出码0——可以启动且探测没有失败；否则为2。
+    """
     arguments = _doctor_parser().parse_args(argv)
     arguments.git_executable = detected_git_executable(
         arguments.git_executable, Path(arguments.workspace).absolute()
@@ -332,6 +370,18 @@ def _remediation_suffix(remediation_id: str | None) -> str:
 
 
 def code_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix code`的入口：分派子命令，或打开全屏终端界面。
+
+    打开界面之前依次：确认工作区信任、探测Git、运行启动预检。界面运行期间持有工作区状态目录的
+    排他锁；Agent Server作为子进程启动，随界面关闭而回收。
+
+    Args:
+        argv: 命令行参数；省略时取`sys.argv[1:]`。
+
+    Raises:
+        SystemExit: 退出码2——用户没有信任工作区、启动预检未通过、界面没有安全关闭，或发生错误。
+            预检未通过时stderr是给用户的说明文字，其余错误是单行JSON。
+    """
     values = list(sys.argv[1:] if argv is None else argv)
     if values and values[0] == "configure":
         from harnessix.product_ui.configure_cli import configure_main

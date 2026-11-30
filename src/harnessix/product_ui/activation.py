@@ -15,6 +15,7 @@ from pathlib import Path
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
 
+# （产品配置的SHA-256，Profile标识，Action配置的SHA-256）；某一项为None表示对它不设前提。
 Activation = tuple[str | None, str | None, str | None]
 _RUNTIME_CONFIG_DATABASE = "product-config.db"
 _FLAGS = (

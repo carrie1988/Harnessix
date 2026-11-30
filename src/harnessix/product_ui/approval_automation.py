@@ -24,14 +24,21 @@ from harnessix.product_ui.interactions import (
 from harnessix.product_ui.projection import ProductViewState
 from harnessix.protocol.contracts import PublicTextContent
 
+# 修改文件类的审批：可以整体“自动接受修改”，不按具体调用逐条记忆。
 EDIT_APPROVAL_TYPES: Final = frozenset({"patch", "patch_batch"})
+# 自动作出的决定写入审批记录的原因。
 AUTO_APPROVAL_REASON: Final = "用户已选择在本会话自动批准此类操作"
 WRAP_UP_REJECTION_REASON: Final = "你已要求收尾，这次操作不再执行"
 
 
 @dataclass(slots=True)
 class ApprovalAutomation:
-    """记录本会话的自动批准规则，以及已经尝试过的审批，避免对同一审批重复尝试。"""
+    """记录本会话的自动批准规则，以及已经尝试过的审批，避免对同一审批重复尝试。
+
+    Attributes:
+        auto_accept_edits: 是否自动接受修改文件类的审批。
+        command_rules: 工作区的命令免询问规则；为`None`时沙箱外命令一律不按规则放行。
+    """
 
     auto_accept_edits: bool = False
     command_rules: CommandRules | None = None
@@ -68,9 +75,11 @@ class ApprovalAutomation:
         return self.command_rules.reason(cmd)
 
     def allows(self, pending: PendingApproval) -> bool:
+        """规则是否允许自动批准这条审批。"""
         return self.reason(pending) is not None
 
     def _offer(self, pending: PendingApproval) -> tuple[str, ...] | None:
+        """这条审批是沙箱外命令且有可保存的前缀时返回该前缀；否则返回`None`。"""
         cmd = host_command(pending)
         if cmd is None or self.command_rules is None:
             return None
