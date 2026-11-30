@@ -60,6 +60,12 @@ def _closing_outcome_for(status: TurnStatus) -> _ClosingOutcome:
     """返回开放的模型尝试或压缩随Turn终态`status`结束时记录的结果。
 
     终态为`cancelled`时记为`cancelled`，终态为`interrupted`时记为`interrupted`，其余终态记为`failed`。
+
+    Args:
+        status: 修正后的Turn终态。
+
+    Returns:
+        `cancelled`、`interrupted`或`failed`之一。
     """
     return (
         "cancelled"
@@ -83,10 +89,16 @@ def _resolve_terminal_state(
         recovered_results: 专用核对给出的结果，按调用ID索引（见`recover_pending_effects`）。
         status: 调用方要求的终态。
         error: 调用方给出的失败；没有失败时为None。
+
+    Returns:
+        修正后的终态与失败：规则都不适用时原样返回`status`与`error`；第 2 条适用时失败码是
+        `uncertain_effect`。
     """
+    # 规则1：取消已经记下（`cancelling`），除非调用方要求中断，否则按取消生效结束。
     if turn.status == TurnStatus.CANCELLING and status != TurnStatus.INTERRUPTED:
         status = TurnStatus.CANCELLED
         error = AgentFailure(code="cancelled", message="取消已生效")
+    # 规则2：已有未知结果，或有写调用的结果核对不出来，则不能证明效果已安全停止，按中断结束。
     has_unknown_result = any(
         isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
         for item in turn.items
@@ -119,13 +131,20 @@ def _close_open_compactions(
     `interrupted`（`compaction_incomplete`）。收尾事件的失败取修正后的失败；没有失败时用
     `compaction_incomplete`。
 
+    Args:
+        turn: 锁内重读的Turn。
+        status: 经`_resolve_terminal_state`修正后的终态。
+        error: 经`_resolve_terminal_state`修正后的失败；没有失败时为None。
+
     Returns:
-        修正后的终态、修正后的失败，以及按压缩记录顺序排列的收尾事件。
+        修正后的终态、修正后的失败，以及按压缩记录顺序排列的收尾事件；没有未结算的压缩记录时，
+        终态与失败原样返回，事件列表为空。
     """
     payloads: list[EventPayload] = []
     for compaction in turn.compactions:
         if compaction.status not in COMPACTION_OPEN:
             continue
+        # 规则3：摘要运行没有结算的Turn不能算完成。
         if status == TurnStatus.COMPLETED:
             status = TurnStatus.INTERRUPTED
             error = AgentFailure(code="compaction_incomplete", message="摘要运行未结算")
@@ -160,6 +179,14 @@ def _close_running_attempts(
     """为每个仍在运行的主模型尝试生成结束事件。
 
     结束结果见`_closing_outcome_for`；失败取Turn的失败，没有失败时用`provider_stream_incomplete`。
+
+    Args:
+        turn: 锁内重读的Turn。
+        status: 修正后的终态。
+        error: 修正后的失败；None时结束事件改用`provider_stream_incomplete`。
+
+    Returns:
+        每个`running`主模型尝试一条`ModelAttemptFinished`，按尝试顺序排列；没有时为空列表。
     """
     payloads: list[EventPayload] = []
     for attempt in turn.model_attempts:
@@ -181,6 +208,14 @@ def _close_started_items(
     """为每个只开始、尚未结束的Item生成结束事件。
 
     终态为`cancelled`时Item结束为`cancelled`，其余终态结束为`failed`；结束事件带上Turn的失败。
+
+    Args:
+        turn: 锁内重读的Turn。
+        status: 修正后的终态。
+        error: 修正后的失败；None时结束事件不带失败。
+
+    Returns:
+        每个`STARTED`状态的Item一条`ItemFinished`（内容不变），按Item顺序排列；没有时为空列表。
     """
     payloads: list[EventPayload] = []
     for item in turn.items:
@@ -209,6 +244,16 @@ def _build_missing_call_results(
     专用核对给出的结果优先；没有时，效果不是`READ_ONLY`的调用记为`unknown`，只读调用在终态为
     `cancelled`时记为`cancelled`，其余终态记为`failed`。补出的结果带上Turn的失败，以及审批绑定的
     执行ID（`approval_action_id`），供事后与执行账本对账。
+
+    Args:
+        turn: 锁内重读的Turn。
+        recovered_results: 专用核对给出的结果，按调用ID索引。
+        status: 修正后的终态。
+        error: 修正后的失败；None时补出的结果不带失败。
+
+    Returns:
+        每个尚无结果的待执行调用一对`ItemStarted`、`ItemFinished`（Item状态`completed`），按待执行
+        调用的顺序排列；没有时为空列表。
     """
     payloads: list[EventPayload] = []
     recorded_call_ids = {
@@ -244,6 +289,12 @@ def _build_error_item(error: AgentFailure | None) -> list[EventPayload]:
     """Turn带着失败结束时，把失败记为一个已完成的错误Item（开始与结束两个事件）。
 
     没有失败时返回空列表。
+
+    Args:
+        error: 修正后的失败；None表示Turn正常完成。
+
+    Returns:
+        `ItemStarted`与`ItemFinished`两条事件，Item身份新生成；`error`为None时为空列表。
     """
     if error is None:
         return []
@@ -271,7 +322,12 @@ class TurnFinisher:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖。"""
+        """记下共用依赖。
+
+        Args:
+            services: Runtime的共用依赖；本类用到其中的Thread锁、Session、Trusted Action协调器、
+                故障注入点与遥测。
+        """
         self._services = services
 
     async def finish(
@@ -309,16 +365,20 @@ class TurnFinisher:
         Raises:
             KernelError: 核对待结算效果失败，或CAS提交失败。
         """
+        # 整个“重读、核对、提交”持有Thread锁：两次并发终结只有一次写入，另一次在第1步看到终态返回。
         async with self._services.thread_lock(thread_id):
+            # 第1步：以锁内重读的Turn为准；已是终态时不再写入。
             thread = await self._services.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
             if turn.status in TERMINAL_TURNS:
                 return turn
+            # 第2步：只核对尚无结果的副作用调用，不执行工具。
             recovered_results = await recover_pending_effects(
                 thread,
                 turn,
                 trusted_actions=self._services.trusted_actions,
             )
+            # 第3、4步：修正终态，再按固定顺序生成收尾事件，状态迁移放在最后。
             status, error = _resolve_terminal_state(turn, recovered_results, status, error)
             status, error, payloads = _close_open_compactions(turn, status, error)
             payloads.extend(_close_running_attempts(turn, status, error))
@@ -326,6 +386,7 @@ class TurnFinisher:
             payloads.extend(_build_missing_call_results(turn, recovered_results, status, error))
             payloads.extend(_build_error_item(error))
             payloads.append(TurnStateChanged(status=status, error=error))
+            # 第5步：收尾事件与状态迁移同一事务提交，以重读时的序号做CAS，期间有别的写入则提交失败。
             self._services.fault("runtime.before_terminal")
             thread = await self._services.store.append(
                 thread_id,
