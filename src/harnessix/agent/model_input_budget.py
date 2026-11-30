@@ -1,4 +1,14 @@
-"""重复模型请求的保守 Turn Token 预算估算。"""
+"""重复模型请求的保守 Turn Token 预算估算。
+
+估算结果是“一次模型请求的输入最多有多少Token”的保守上界，与`Budget.max_tokens`、Provider报告的
+用量放在同一个数轴上比较。两条路径：
+- 内核自己的估算（`estimate_model_input_tokens`）：按上下文估算器计（`utf8-bytes/v1`，1 Token = 1 个
+  UTF-8字节，每个字节至多计一个Provider Token，因此是上界）；历史只追加时，以上一次完整成功尝试
+  Provider报告的输入Token数为锚点，只给新增部分加估算器Token与固定余量。
+- Provider提供输入估算端口（`ModelInputTokenEstimator`）时（`estimate_request_input_tokens`）：
+  用Provider按出站格式给出的上界；同一模型且前缀未变时，以锚点加Provider给出的增量上界收紧。
+锚点只在持久的模型历史检查记录证明“上一请求的历史是本次历史的前缀”时使用，否则回退到全额估算。
+"""
 
 from __future__ import annotations
 
@@ -23,6 +33,8 @@ from harnessix.thread.models import Item, Turn
 
 # 上一轮 Provider 用量已包含旧请求封装；为新增消息边界保留固定余量，
 # 避免预算安全依赖某个 Provider 的私有 Tokenizer。
+# 单位是上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；
+# `models/openai_chat.py`的输入估算端口也加同一余量。
 INCREMENTAL_REQUEST_OVERHEAD_TOKENS = 512
 
 
@@ -40,6 +52,28 @@ def estimate_model_input_tokens(
     Provider 上报的实际输入为更紧的持久锚点，只累加新历史；旧事件没有工具
     目录指纹，因此当前工具目录始终全额计入。未变化的运行指令由持久 Context
     指纹证明，不保存其正文副本。
+
+    流程：
+    1. 全额估算：每个历史Item的规范JSON、每个工具契约的紧凑JSON与指令正文，按估算器Token相加；
+    2. 没有给出`turn`或`model_step`时直接返回全额估算（压缩摘要请求走这条路径）；
+    3. 取本步之前最后一次完整成功、用量完整的主模型尝试作锚点；以下任一条不成立时返回全额估算：
+       锚点存在且报告了输入Token数；锚点步骤与本步都有模型历史检查记录；本步检查记录的Item数与
+       摘要与`history`一致；锚点步骤记录的Item数不超过`history`，且`history`的同长前缀摘要与它一致
+       （证明历史只追加）；
+    4. 增量估算 = 锚点的输入Token数 + 新增历史Item的估算器Token + 全部工具契约的估算器Token
+       + 指令的估算器Token（只有指令无法证明未变时才计入）+ `INCREMENTAL_REQUEST_OVERHEAD_TOKENS`。
+
+    Args:
+        history: 本次请求的模型历史，按顺序排列。
+        tools: 本次请求向模型展示的工具契约。
+        instructions: 本次请求的指令正文；None表示没有指令。
+        turn: 当前Turn的持久投影；None表示不使用锚点，只做全额估算。
+        model_step: 本次请求的模型步骤序号；None表示不使用锚点，只做全额估算。
+
+    Returns:
+        输入的保守上界，与`Budget.max_tokens`同一口径：全额估算时单位是上下文估算器的Token
+        （`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；增量估算时是锚点尝试Provider报告的输入
+        Token数加上新增部分的估算器Token。
     """
 
     history_documents = tuple(history_document(item) for item in history)
@@ -88,12 +122,47 @@ def estimate_model_input_tokens(
 def estimate_request_input_tokens(
     provider: ModelProvider, request: ModelRequest, turn: Turn, legacy_estimate: int
 ) -> int:
-    """旧 Provider 原样回退；新端口按出站输入估算，持久锚点必须同模型且前缀不变。"""
+    """旧 Provider 原样回退；新端口按出站输入估算，持久锚点必须同模型且前缀不变。
+
+    流程：
+    1. Provider没有实现`ModelInputTokenEstimator`时返回`legacy_estimate`；
+    2. 读取并校验Provider的估算身份（Provider种类, 模型），再请Provider估算整个请求的输入上界；
+    3. 取本步之前最后一次完整成功、用量完整的尝试作锚点，要求它的Provider与请求模型等于估算身份、
+       实际模型等于请求模型；锚点不存在，或本步与锚点步骤的模型历史检查记录不能证明锚点历史是
+       本次历史的前缀时，返回第 2 步的整体上界；
+    4. 否则返回整体上界与“锚点输入Token数 + Provider给出的前缀之外部分的上界”中较小的一个。
+
+    Args:
+        provider: 本次请求使用的主模型Provider。
+        request: 候选模型请求（`ModelRequestBuilder._model_request`组装，`step`是本步序号）。
+        turn: 当前Turn的持久投影，提供锚点尝试与模型历史检查记录。
+        legacy_estimate: 内核自己的估算（`estimate_model_input_tokens`的结果），Provider没有估算
+            端口时原样返回。
+
+    Returns:
+        输入Token的保守上界。Provider有估算端口时，口径是Provider估算端口的Token（锚点部分是
+        Provider报告的输入Token数）；否则就是`legacy_estimate`。
+
+    Raises:
+        KernelError: `invalid_provider_output`，Provider的估算身份无效，或估算抛出异常、返回的
+            不是正整数。
+    """
     if not isinstance(provider, ModelInputTokenEstimator):
         return legacy_estimate
     identity = _provider_identity(provider)
 
     def wire_bound(*, prefix_items: int = 0) -> int:
+        """请Provider估算本次请求的输入上界；`prefix_items`大于0时只估算前缀之外的部分。
+
+        Args:
+            prefix_items: 已证明重复发送、不再计入的历史Item数；0表示估算整个请求。
+
+        Returns:
+            Provider给出的正整数上界。
+
+        Raises:
+            KernelError: `invalid_provider_output`，Provider估算失败或结果无效。
+        """
         return _provider_bound(
             lambda: provider.estimate_input_tokens(request, prefix_items=prefix_items)
         )
@@ -116,11 +185,30 @@ def estimate_request_input_tokens(
 
 @dataclass(frozen=True, slots=True)
 class _InputAnchor:
+    """用作输入估算锚点的一次已完成尝试：它所在的步骤，以及Provider报告的输入Token数。
+
+    只由`_anchored_attempt`创建，供`estimate_request_input_tokens`使用；不可变。
+    """
+
+    # 锚点尝试所属的模型步骤序号，用于找到该步骤的模型历史检查记录。
     step: int
+    # 锚点尝试Provider报告的输入Token数（用量完整）。
     input_tokens: int
 
 
 def _provider_identity(provider: ModelInputTokenEstimator) -> tuple[str, str]:
+    """读取并校验Provider的输入估算身份。
+
+    Args:
+        provider: 实现了输入估算端口的Provider。
+
+    Returns:
+        （Provider种类, 模型）二元组，两项都是非空字符串。
+
+    Raises:
+        KernelError: `invalid_provider_output`，读取身份时抛出异常，或身份不是两个非空字符串组成的
+            元组。
+    """
     try:
         identity = provider.input_token_identity
         if (
@@ -135,6 +223,17 @@ def _provider_identity(provider: ModelInputTokenEstimator) -> tuple[str, str]:
 
 
 def _provider_bound(estimate: Callable[[], int]) -> int:
+    """调用Provider的输入估算并校验结果；Provider的任何异常都换成稳定的内核错误。
+
+    Args:
+        estimate: 不带参数、调用一次`ModelInputTokenEstimator.estimate_input_tokens`的函数。
+
+    Returns:
+        估算结果，保证是正整数。
+
+    Raises:
+        KernelError: `invalid_provider_output`，估算抛出异常，或返回的不是正整数（`bool`也被拒绝）。
+    """
     try:
         value = estimate()
         if type(value) is not int or value <= 0:
@@ -147,7 +246,17 @@ def _provider_bound(estimate: Callable[[], int]) -> int:
 def _anchored_attempt(
     turn: Turn, model_step: int, identity: tuple[str, str]
 ) -> _InputAnchor | None:
-    """上一完整成功请求，且请求与实际模型都与当前估算身份一致。"""
+    """找出可作输入锚点的尝试：上一完整成功请求，且请求与实际模型都与当前估算身份一致。
+
+    Args:
+        turn: 当前Turn的持久投影。
+        model_step: 本次请求的模型步骤序号；只考虑更早步骤的尝试。
+        identity: Provider的估算身份（Provider种类, 模型）。
+
+    Returns:
+        锚点的步骤与输入Token数；本步之前没有完整成功且用量完整的尝试、它没有报告输入Token数、
+        它的（Provider, 请求模型）与`identity`不同，或实际模型与请求模型不同时返回None。
+    """
     anchor = _previous_completed_attempt(turn, model_step)
     if (
         anchor is None
@@ -162,6 +271,15 @@ def _anchored_attempt(
 def _view_matches(
     inspection: ModelHistoryInspectionRecord | None, documents: Sequence[str]
 ) -> bool:
+    """判断一条模型历史检查记录是否证明了这组历史文档：Item数与摘要都相同。
+
+    Args:
+        inspection: 某个步骤持久化的模型历史检查记录；None表示该步骤没有记录。
+        documents: 待核对的历史Item规范JSON文档，按顺序排列。
+
+    Returns:
+        记录存在、`history_items`等于文档数且`view_history_sha256`等于文档摘要时为True，否则False。
+    """
     return (
         inspection is not None
         and inspection.history_items == len(documents)
@@ -170,6 +288,14 @@ def _view_matches(
 
 
 def _tool_document(tool: ToolDescriptor) -> str:
+    """把一个工具契约写成紧凑、键有序的JSON文本，用于估算它在请求里占的大小。
+
+    Args:
+        tool: 工具契约。
+
+    Returns:
+        不转义非ASCII字符、键排序、无多余空白的JSON文本。
+    """
     return json.dumps(
         tool.model_dump(mode="json"),
         ensure_ascii=False,
@@ -179,10 +305,30 @@ def _tool_document(tool: ToolDescriptor) -> str:
 
 
 def _history_digest(documents: Sequence[str]) -> str:
+    """计算一组历史文档作为JSON数组的SHA-256摘要，与检查记录的`view_history_sha256`同一算法。
+
+    规范JSON数组就是各元素的规范JSON以逗号相连、两端加方括号（见
+    `context/tool_result_view._array_digest`）。
+
+    Args:
+        documents: 历史Item的规范JSON文档（`history_document`的结果），按顺序排列。
+
+    Returns:
+        64位小写十六进制摘要。
+    """
     return hashlib.sha256(("[" + ",".join(documents) + "]").encode()).hexdigest()
 
 
 def _previous_completed_attempt(turn: Turn, model_step: int) -> ModelAttempt | None:
+    """找出本步之前最后一次完整成功、且用量完整报回的主模型尝试。
+
+    Args:
+        turn: 当前Turn的持久投影。
+        model_step: 本次请求的模型步骤序号；只考虑步骤号更小的尝试。
+
+    Returns:
+        按记录顺序最后一个符合条件的尝试；没有时返回None。
+    """
     candidates = tuple(
         attempt
         for attempt in turn.model_attempts
@@ -194,6 +340,17 @@ def _previous_completed_attempt(turn: Turn, model_step: int) -> ModelAttempt | N
 
 
 def _history_inspection(turn: Turn, model_step: int) -> ModelHistoryInspectionRecord | None:
+    """取某个模型步骤最近一次持久化的模型历史检查记录。
+
+    同一步骤有多条记录时取最后一条。
+
+    Args:
+        turn: 当前Turn的持久投影。
+        model_step: 要查找的模型步骤序号。
+
+    Returns:
+        该步骤的最后一条记录；没有时返回None。
+    """
     return next(
         (
             inspection
@@ -205,6 +362,15 @@ def _history_inspection(turn: Turn, model_step: int) -> ModelHistoryInspectionRe
 
 
 def _context_inspection(turn: Turn, model_step: int) -> ContextInspectionRecord | None:
+    """取某个模型步骤最近一次持久化的Context检查记录。
+
+    Args:
+        turn: 当前Turn的持久投影。
+        model_step: 要查找的模型步骤序号。
+
+    Returns:
+        该步骤的最后一条记录；没有时（例如未配置Context Planner）返回None。
+    """
     return next(
         (
             inspection
@@ -220,6 +386,17 @@ def _instructions_unchanged(
     current: ContextInspectionRecord | None,
     instructions: str | None,
 ) -> bool:
+    """判断本步指令与锚点步骤的指令能否被证明相同，相同时增量估算不再计入指令。
+
+    Args:
+        previous: 锚点步骤的Context检查记录；None表示该步骤没有记录。
+        current: 本步的Context检查记录；None表示本步没有记录。
+        instructions: 本步的指令正文；None表示没有指令。
+
+    Returns:
+        两条记录都存在且指令指纹相同时为True；两条记录都不存在且本步没有指令时为True；
+        其他情况为False（指令按全额计入）。
+    """
     if previous is None or current is None:
         return previous is None and current is None and instructions is None
     return previous.instruction_fingerprint == current.instruction_fingerprint

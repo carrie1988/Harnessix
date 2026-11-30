@@ -51,6 +51,16 @@ def _estimated_model_input_tokens(
 
     传入`turn`与`model_step`时，估算器按该Turn已持久化的事实做增量估算。测试用同一个函数计算
     期望值，因此估算口径只有这一处。
+
+    Args:
+        history: 本步冻结的模型历史。
+        tools: 本步向模型展示的工具契约。
+        instructions: Context Planner给出的指令；None表示没有指令。
+        turn: 当前Turn的持久投影；None表示只做全额估算。
+        model_step: 本步的模型步骤序号；None表示只做全额估算。
+
+    Returns:
+        输入的保守上界，口径见`estimate_model_input_tokens`。
     """
 
     return estimate_model_input_tokens(
@@ -81,6 +91,16 @@ def _allowed_output_tokens(turn: Turn, output_token_limit: int, estimated_input_
     `Budget.max_tokens` − Turn已记账用量 − 保守输入估算)。
     结果不大于 0 时，剩余预算连保守输入与最小输出都放不下，本次请求不发起。
 
+    Args:
+        turn: 提交`calling_model`之前的Turn快照，提供`budget.max_tokens`与已记账用量
+            （Provider报告的Token数）。
+        output_token_limit: 本步请求的输出上限，来源见`ModelRequestBuilder.build_step_request`
+            （数值取自`Budget.max_output_chars`或Context Planner的`reserved_output_tokens`）。
+        estimated_input_tokens: 本次请求的保守输入估算，口径见`estimate_request_input_tokens`。
+
+    Returns:
+        允许的输出上限，大于0；作为正式请求的`remaining_tokens`。
+
     Raises:
         KernelError: `budget_exceeded`，结果不大于 0。
     """
@@ -107,6 +127,16 @@ def _formal_request(
 
     与候选请求的区别：步骤序号取提交`calling_model`之后的Turn；候选请求预付了输入上界时，正式请求
     换成保守输入估算；输出上限换成`_allowed_output_tokens`的结果。其余字段与候选请求相同。
+
+    Args:
+        candidate: 估算输入时使用的候选请求。
+        step_inputs: 本步冻结的模型历史与工具选择。
+        turn: 提交`calling_model`之后的Turn快照；`model_steps`就是本步序号。
+        estimated_input_tokens: 按候选请求得到的保守输入估算。
+        allowed_output_tokens: `_allowed_output_tokens`算出的输出上限。
+
+    Returns:
+        交给`ModelSampler.sample`的正式请求。
     """
     tool_selection = step_inputs.tool_selection
     return ModelRequest(
@@ -137,6 +167,10 @@ def _require_known_or_reserved_usage(unknown_usage: UnknownUsagePolicy, turn: Tu
     （`require_reserved_unknown_usage`）；不允许继续时，只要有一次已结束的尝试没有完整报回用量，
     就停止。
 
+    Args:
+        unknown_usage: Runtime的未知用量策略（`RuntimeOptions.unknown_usage`）。
+        turn: 当前Turn的持久投影。
+
     Raises:
         KernelError: 预留已耗尽预算，或存在用量未完整报回的已结束尝试（见
             `unknown_usage_stop`）。
@@ -162,6 +196,20 @@ async def _prepare_context(
     Planner收到本步模型历史的文档、本步工具契约的紧凑JSON，以及按真实窗口校准的输入上限
     （`calibrated_limit`）。检查记录（`ContextPrepared`）提交后经过
     `runtime.after_context_prepared`故障注入点。
+
+    流程：
+    1. 两种Planner都未配置时返回None，不开遥测区间；
+    2. 检查取消后组装`ContextBuildInput`，调用异步Planner（优先）或同步Planner；Planner抛出的
+       `ContextPreparationError`与`ContextSourceError`换成同错误码的`KernelError`，不写任何事实；
+    3. 再次检查取消，提交`ContextPrepared`检查记录；提交失败时异常原样抛出；
+    4. 经过故障注入点，上报Context遥测，以`ok`结束遥测区间。
+
+    Args:
+        services: 内核共用依赖，提供Planner、提交方法、遥测与故障注入点。
+        thread: 准备阶段末尾的Thread快照。
+        turn: `thread`中的当前Turn。
+        step_inputs: 本步的步骤序号、冻结的模型历史与工具选择。
+        token: 本Turn的取消令牌。
 
     Returns:
         提交后的Thread与Planner的结果；未配置Context Planner时为None。
@@ -230,7 +278,11 @@ class ModelRequestBuilder:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖。"""
+        """记下共用依赖。
+
+        Args:
+            services: 本Runtime实例的内核共用依赖，由`AgentRuntime.__init__`创建。
+        """
         self._services = services
 
     async def build_step_request(
@@ -246,6 +298,12 @@ class ModelRequestBuilder:
         给出了`reserved_output_tokens`时，取二者中较小的一个。该值随后决定请求的`remaining_tokens`，
         详见`_model_request`。
 
+        Args:
+            thread: 准备阶段末尾的Thread快照（模型历史已提交）。
+            turn: `thread`中的当前Turn，状态是`preparing_context`。
+            step_inputs: 本步的步骤序号、冻结的模型历史与工具选择。
+            token: 本Turn的取消令牌。
+
         Returns:
             正式请求，以及它的保守输入估算。
 
@@ -255,6 +313,8 @@ class ModelRequestBuilder:
             TurnCancelled: 准备期间Turn被取消。
         """
         instructions: str | None = None
+        # 名字说Token，起点的数值却是`Budget.max_output_chars`（Unicode字符数上限）；Context
+        # Planner给出`reserved_output_tokens`（窗口口径的Token）时取较小者。两者按同一数值比较。
         output_token_limit = turn.budget.max_output_chars
         context = await _prepare_context(self._services, thread, turn, step_inputs, token)
         if context is not None:
@@ -303,7 +363,9 @@ class ModelRequestBuilder:
         """
         turn_id = turn.turn_id
         tool_selection = step_inputs.tool_selection
+        # 第 1 步：已有尝试费用不明且策略不允许继续时，在这里停止，不提交任何事实。
         _require_known_or_reserved_usage(self._services.options.unknown_usage, turn)
+        # 第 2 步：先用内核估算；Provider有估算端口时，再按候选请求换成Provider的上界。
         estimated_input_tokens = _estimated_model_input_tokens(
             step_inputs.history,
             tool_selection.tools,
@@ -337,9 +399,11 @@ class ModelRequestBuilder:
         estimated_input_tokens = estimate_request_input_tokens(
             self._services.provider, candidate, turn, estimated_input_tokens
         )
+        # 第 3 步：输出上限放不下时抛出`budget_exceeded`，此时Turn仍停在`preparing_context`。
         allowed_output_tokens = _allowed_output_tokens(
             turn, output_token_limit, estimated_input_tokens
         )
+        # 第 4 步：先提交`calling_model`（步数在此加 1），再按提交后的Turn组装正式请求。
         thread = await self._services.transition_turn(thread_id, turn_id, TurnStatus.CALLING_MODEL)
         turn = get_turn(thread, turn_id)
         request = _formal_request(
