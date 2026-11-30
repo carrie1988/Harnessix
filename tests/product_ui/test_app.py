@@ -154,7 +154,7 @@ async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: P
                         f"intent_in_flight={app._intent_in_flight} "
                         f"composer_disabled={composer.disabled} "
                         f"composer_chars={len(composer.value)} "
-                        f"ui_error={app._last_error_code}"
+                        f"ui_error={app._main_view.error_code}"
                     ) from None
                 assert store.state().next_command_sequence == 4
 

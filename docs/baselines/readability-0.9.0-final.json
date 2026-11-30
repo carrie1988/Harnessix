@@ -17,12 +17,12 @@
   },
   "summary": {
     "source_files": 672,
-    "physical_lines": 140220,
-    "logical_lines": 120928,
+    "physical_lines": 140218,
+    "logical_lines": 120927,
     "documented_modules": 672,
     "classes": 1283,
     "documented_classes": 680,
-    "functions": 5642,
+    "functions": 5641,
     "documented_functions": 2063,
     "public_exports": 359,
     "public_contract_types": 161,
@@ -1619,7 +1619,7 @@
       "qualname": "ProductApp",
       "kind": "class",
       "line": 104,
-      "lines": 188,
+      "lines": 183,
       "documented": true
     },
     {

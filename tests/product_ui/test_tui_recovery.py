@@ -26,6 +26,7 @@ from harnessix.product_ui.controller import (
     StartRequest,
 )
 from harnessix.product_ui.errors import ProductUIError
+from harnessix.product_ui.interaction_screens import HelpScreen
 from harnessix.product_ui.session import ConnectionPhase, RecoverableAgentSession
 from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
@@ -196,4 +197,37 @@ async def test_ctrl_r_in_the_real_app_recovers_from_a_failed_start(tmp_path: Pat
             await _wait_until(lambda: controller.state.phase is ControllerPhase.BROKEN)
             await pilot.press("ctrl+r")
             await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
-            assert app._last_error_code is None
+            assert app._main_view.error_code is None
+
+
+async def test_f1_explains_the_error_on_screen_not_an_old_one(tmp_path: Path) -> None:
+    """B3：F1一直显示第一次操作出错时的帮助，即使那条错误早已不在屏幕上、之后一切正常。"""
+    faults = _Faults()
+    async with _product(tmp_path, faults) as (workspace, make):
+        controller = make()
+        app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+        async with app.run_test(size=(100, 30)) as pilot:
+            await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+            await app._dispatch(CreateThreadIntent())
+            first = controller.state.selected_thread_id
+            await app._dispatch(CreateThreadIntent())
+            second = controller.state.selected_thread_id
+            assert first is not None and second is not None
+
+            faults.unreadable_thread = first
+            await app._dispatch(SelectThreadIntent(first))
+            await pilot.press("f1")
+            await _wait_until(lambda: isinstance(app.screen, HelpScreen))
+            shown = app.screen
+            assert isinstance(shown, HelpScreen) and shown.help_item is not None
+            await pilot.press("escape")
+            await _wait_until(lambda: not isinstance(app.screen, HelpScreen))
+
+            # 换到能打开的会话后，屏幕上已没有错误：F1显示使用说明。
+            await app._dispatch(SelectThreadIntent(second))
+            assert controller.state.last_notice is None
+            await pilot.press("f1")
+            await _wait_until(lambda: isinstance(app.screen, HelpScreen))
+            shown = app.screen
+            assert isinstance(shown, HelpScreen) and shown.help_item is None
+            await pilot.press("escape")

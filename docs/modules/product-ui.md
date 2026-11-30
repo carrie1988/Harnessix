@@ -49,6 +49,7 @@ supersedes: []
 
 - **会话打不开后界面仍可操作**：[`RecoverableAgentSession.hydrate_thread`](../../src/harnessix/product_ui/session.py)遇到非连接类错误（例如单个历史事件超过公开数据保护上限，页长减半到1仍被拒）时，连接回到`READY`再按`_connection_after_error`映射：连接类错误与Product UI自身的投影错误照旧进入`BROKEN`。此前连接停在`HYDRATING`，之后每个操作都报`connection_not_ready`，控制器却是就绪状态，不显示`Ctrl+R`，只能退出；现在可以换一个会话或新建会话。
 - **启动失败后Ctrl+R能重连**：[`ProductController.start`](../../src/harnessix/product_ui/controller.py)失败时照旧发布`BROKEN`快照并抛出稳定错误，同时启动Actor并保留这次启动请求（`_unstarted`）。此后只接受`ReconnectIntent`，它按启动的规则（`_open`：显式恢复的会话或上次选中的会话）重新连接并恢复，成功后进入`READY`；其他Intent报`controller_not_ready`，失败时阶段保持`BROKEN`。启动与重连共用[`thread_selection._open_threads`](../../src/harnessix/product_ui/thread_selection.py)；平时的重连恢复客户端状态里上次选中的会话（打开成功时写入，与界面当时的选择相同）。此前启动失败后不启动Actor，界面提示“按 Ctrl+R 重新连接”，按下却必然报`controller_not_ready`，只能退出重开。
+- **F1说明屏幕上的错误**：操作出错时状态栏显示“错误码：说明 · F1查看帮助”，[`ProductMainView.error_code`](../../src/harnessix/product_ui/main_view.py)记下这个错误码；状态栏重画后（这条错误已不在屏幕上）清除它，`ProductApp`按F1时读它，F1改为按`current_error_help`说明当前通知、本轮失败或使用方法。此前错误码一直保留且优先，之后即使一切正常、或者任务因别的原因失败，F1仍显示那条旧错误的帮助。
 - 回归见`tests/product_ui/test_tui_recovery.py`与`tests/product_ui/test_recoverable_session.py`；设计见[tui-error-recovery](../changes/tui-error-recovery.md)。
 
 ## 当前增量：压缩较早的对话时写明在做什么（ADR 0167）

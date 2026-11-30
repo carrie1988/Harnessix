@@ -121,7 +121,6 @@ class ProductApp(TurnPacing, App[CloseReport]):
         self._intent_in_flight = False
         # 不能叫_closing：那是Textual消息泵的内部属性，设为True后应用丢弃全部消息，退出时卡死。
         self._quitting = False
-        self._last_error_code: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -174,7 +173,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         try:
             await self.controller.dispatch(intent)
         except ProductUIError as error:
-            self._show_error(error)
+            self._main_view.show_error(error)
         finally:
             self._intent_in_flight = False
             state = self.controller.state
@@ -182,10 +181,6 @@ class ProductApp(TurnPacing, App[CloseReport]):
             # Controller快照可能已由watcher先渲染；revision未变化时仍需根据
             # 本地in-flight门闩重算输入状态，避免Composer保持禁用。
             self._update_composer(state)
-
-    def _show_error(self, error: ProductUIError) -> None:
-        self._last_error_code = error.code
-        self._main_view.show_error(error)
 
     async def _run_interaction(self, operation: Callable[[], Awaitable[None]]) -> None:
         if self._intent_in_flight or self._quitting:
@@ -195,7 +190,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
         try:
             await operation()
         except ProductUIError as error:
-            self._show_error(error)
+            self._main_view.show_error(error)
         finally:
             self._intent_in_flight = False
             await self._render_state(self.controller.state)
@@ -264,7 +259,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
 
     def action_error_help(self) -> None:
         self._start_interaction(
-            lambda: self._presenter.help(self._last_error_code),
+            lambda: self._presenter.help(self._main_view.error_code),
             "error-help",
         )
 
