@@ -71,6 +71,25 @@ def _decode_response(
             `result`或`error`之一的JSON对象，或不符合Envelope合同。
     """
 
+    text = _single_line_text(frame, max_message_bytes=max_message_bytes)
+    try:
+        value = json.loads(
+            text,
+            object_pairs_hook=_reject_response_duplicate_pairs,
+            parse_constant=_reject_response_constant,
+        )
+        _validate_response_json_budget(value)
+        return _parse_envelope(value)
+    except (json.JSONDecodeError, RecursionError, ValidationError, ValueError):
+        raise AgentSDKError("invalid_response", "App Server Response不符合协议合同") from None
+
+
+def _single_line_text(frame: bytes, *, max_message_bytes: int) -> str:
+    """把一帧解码成UTF-8文本，并确认它非空、不超长且只有一行（行尾的换行可有可无）。
+
+    Raises:
+        AgentSDKError: `invalid_response`，任何一项不满足。
+    """
     if not frame or len(frame) > max_message_bytes:
         raise AgentSDKError("invalid_response", "App Server Response长度无效")
     try:
@@ -79,30 +98,33 @@ def _decode_response(
         raise AgentSDKError("invalid_response", "App Server Response不是有效UTF-8") from None
     if "\n" in text.rstrip("\r\n") or not text.strip():
         raise AgentSDKError("invalid_response", "App Server Response不是单个JSON对象")
-    try:
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_response_duplicate_pairs,
-            parse_constant=_reject_response_constant,
-        )
-        _validate_response_json_budget(value)
-        if not isinstance(value, dict):
-            raise ValueError("Response不是JSON对象")
-        has_result = "result" in value
-        has_error = "error" in value
-        if has_result == has_error:
-            raise ValueError("Response必须且只能包含result或error")
-        encoded = json.dumps(
-            value,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
-        if has_result:
-            return JsonRpcSuccessResponse.model_validate_json(encoded)
-        return JsonRpcErrorResponse.model_validate_json(encoded)
-    except (json.JSONDecodeError, RecursionError, ValidationError, ValueError):
-        raise AgentSDKError("invalid_response", "App Server Response不符合协议合同") from None
+    return text
+
+
+def _parse_envelope(value: JsonValue) -> JsonRpcSuccessResponse | JsonRpcErrorResponse:
+    """把已解析、已限定规模的JSON值按Envelope合同解析成成功或失败Response。
+
+    值必须是恰好带有`result`或`error`之一的对象；先重新序列化成规范JSON，再按对应合同解析。
+
+    Raises:
+        ValueError: 不是对象，或`result`与`error`同时出现、都不出现。
+        ValidationError: 不符合Envelope合同。
+    """
+    if not isinstance(value, dict):
+        raise ValueError("Response不是JSON对象")
+    has_result = "result" in value
+    has_error = "error" in value
+    if has_result == has_error:
+        raise ValueError("Response必须且只能包含result或error")
+    encoded = json.dumps(
+        value,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+    if has_result:
+        return JsonRpcSuccessResponse.model_validate_json(encoded)
+    return JsonRpcErrorResponse.model_validate_json(encoded)
 
 
 def _result_validation_path(error: ValidationError) -> tuple[str | int, ...]:
