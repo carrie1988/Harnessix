@@ -77,7 +77,8 @@ def probe_chat_endpoint(
     try:
         listed = _request(f"{base}/models", api_key, None, timeout, proxy_url)
         names = {item.get("id") for item in listed.get("data", []) if isinstance(item, dict)}
-    except (OSError, ValueError, urllib.error.URLError) as error:
+    except (OSError, ValueError, AttributeError, TypeError, urllib.error.URLError) as error:
+        # AttributeError、TypeError：响应不是预期形状（列表不是对象、data为null、id不可哈希）。
         results.append(
             EndpointProbe("endpoint", "failed", type(error).__name__, time.monotonic() - started)
         )
@@ -106,7 +107,15 @@ def probe_chat_endpoint(
     try:
         reply = _request(f"{base}/chat/completions", api_key, body, timeout, proxy_url)
         calls = reply["choices"][0]["message"].get("tool_calls") or []
-    except (OSError, ValueError, KeyError, IndexError, urllib.error.URLError) as error:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        AttributeError,
+        TypeError,
+        urllib.error.URLError,
+    ) as error:
         results.append(
             EndpointProbe("tool_call", "failed", type(error).__name__, time.monotonic() - started)
         )
