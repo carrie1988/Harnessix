@@ -41,10 +41,11 @@ def projection_checkpoint(cancel: CancelToken, deadline: float) -> None:
     """同步有界处理也检查取消和时限，不依赖事件循环及时运行超时回调。
 
     Args:
-        cancel: 本次处理的取消令牌；已取消时`checkpoint()`抛出取消异常。
+        cancel: 本次处理的取消令牌；已请求取消时`checkpoint()`抛出`TurnCancelled`。
         deadline: 处理期限，`time.monotonic()`时钟上的秒数。
 
     Raises:
+        TurnCancelled: `cancel`已请求取消。
         KernelError: `trusted_action_output_timeout`，当前单调时钟已到达或超过期限。
     """
 

@@ -28,6 +28,8 @@ DENIAL_SIGNATURES = (
     "failed to establish a new connection",
 )
 
+# 写给模型的英文提示，追加在非零退出说明之后；只陈述沙箱边界并指向沙箱外命令工具，不写具体工具名，
+# 也不授予任何权限。
 SANDBOX_DENIAL_HINT = (
     "The output suggests the sandbox blocked this command: sandboxed commands cannot write "
     "outside the workspace (for example to HOME, as a first-time download of a build tool or "
@@ -38,7 +40,18 @@ SANDBOX_DENIAL_HINT = (
 
 
 def sandbox_denial_hint(plan: ActionRoutePlan, output: JsonValue) -> str | None:
-    """本机沙箱里的命令输出有拦截迹象时返回提示，否则返回None。"""
+    """本机沙箱里的命令输出有拦截迹象时返回提示，否则返回None。
+
+    判定：计划的Sandbox级别为`host_sandboxed`；输出的`diagnostic_preview`里stdout或stderr的
+    `text`合并、转小写后含`DENIAL_SIGNATURES`之一。只读预览，不读Artifact正文。
+
+    Args:
+        plan: 命令的Route计划，提供Sandbox级别。
+        output: 已通过保护与合同校验的公开输出；不是对象或没有诊断预览时视为没有迹象。
+
+    Returns:
+        有拦截迹象时为`SANDBOX_DENIAL_HINT`；否则为None。
+    """
     if plan.execution.sandbox.level != "host_sandboxed" or not isinstance(output, dict):
         return None
     preview = output.get("diagnostic_preview")
