@@ -16,14 +16,25 @@ from harnessix.tools.contracts import ReadContract, ReadToolError, Revision
 from harnessix.tools.workspace import _parts
 
 # 单个文件前后镜像的字节上限、单条编辑与整份提案的UTF-8上限，以及一份提案的编辑数上限。
+# 前镜像与后镜像各自的字节上限（1 MiB）；`apply_exact_edits`未给`max_bytes`时也用它。
 MAX_PATCH_BYTES = 1024 * 1024
+# 一条编辑old_text与new_text的UTF-8字节合计上限（128 KiB）；也用作两个字段各自的
+# `max_length`，那里按Unicode字符数计。
 MAX_EDIT_BYTES = 128 * 1024
+# 一份受管Patch提案全部编辑的UTF-8字节合计上限（256 KiB）。
 MAX_PROPOSAL_BYTES = 256 * 1024
+# 一份受管Patch提案的编辑条数上限。
 MAX_EDITS = 32
 
 
 def text_bytes(value: str) -> bytes:
     """返回编辑文本的UTF-8字节；文本必须能编码，且除制表、回车、换行外不含控制字符。
+
+    Args:
+        value: 编辑文本（old_text或new_text）。
+
+    Returns:
+        UTF-8编码。
 
     Raises:
         ValueError: 文本不能编码或含不支持的控制字符。
@@ -40,6 +51,15 @@ def text_bytes(value: str) -> bytes:
 def patch_path(value: str) -> str:
     """校验Patch路径是指向具体文件的受限相对路径，原样返回。
 
+    语法规则见`tools.workspace._parts`（默认上限 1024 字节、64 段）：不能是根`.`、绝对路径、
+    含`..`或反斜杠。只检查语法，不访问文件系统。
+
+    Args:
+        value: 路径。
+
+    Returns:
+        原样返回的`value`。
+
     Raises:
         ValueError: 路径为空、越界或含被拒绝的部分。
     """
@@ -54,7 +74,9 @@ def patch_path(value: str) -> str:
 # 一条精确编辑：把文件里唯一出现的old_text换成new_text（规则见planner.apply_exact_edits）。
 # old_text与new_text相同的编辑合同照常接受，规划时跳过。
 class ExactEdit(ReadContract):
+    # 要替换的原文，至少1个字符，必须在文件里唯一出现。
     old_text: str = Field(min_length=1, max_length=MAX_EDIT_BYTES)
+    # 替换后的文本，可以为空（删除这段原文）；写入时换行风格跟随被替换处。
     new_text: str = Field(max_length=MAX_EDIT_BYTES)
 
     @model_validator(mode="after")
@@ -73,10 +95,14 @@ class ExactEdit(ReadContract):
 
 # 历史受管Patch的单文件提案（apply_patch的参数）：路径、读取时的revision与至多MAX_EDITS条编辑。
 class PatchProposal(ReadContract):
+    # 相对Workspace根的文件路径，1～1024个字符，语法见`patch_path`。
     path: str = Field(min_length=1, max_length=1024)
+    # 模型读取该文件时得到的revision；准备时必须与当前文件一致。
     expected_revision: Revision
+    # 1～32条编辑；不改变内容的编辑在这里拒绝。
     edits: tuple[ExactEdit, ...] = Field(min_length=1, max_length=MAX_EDITS)
 
+    # `path`字段的校验器，见`patch_path`。
     _path = field_validator("path")(patch_path)
 
     @model_validator(mode="after")
@@ -104,19 +130,32 @@ class PatchProposal(ReadContract):
 # 单文件Patch计划的清单：路径、工作区与源文件revision、权限、提案摘要、前后镜像的摘要与大小；
 # fingerprint是其余字段的摘要。
 class PatchManifest(ReadContract):
+    # 清单格式版本。
     version: Literal["patch-plan/v1"] = "patch-plan/v1"
+    # 文件路径，与提案相同。
     path: str = Field(min_length=1, max_length=1024)
+    # Workspace的`scope`（策略、根路径与根身份的摘要）；复核时必须与当前Workspace相同。
     workspace_scope: Revision
+    # 准备时文件的revision。
     source_revision: Revision
+    # 准备时文件的权限位（0～0o777）。
     source_mode: int = Field(ge=0, le=0o777)
+    # 提案规范JSON的摘要。
     proposal_sha256: Revision
+    # 前镜像的SHA-256。
     before_sha256: Revision
+    # 后镜像的SHA-256；必须与前镜像不同。
     after_sha256: Revision
+    # 前镜像字节数，0～1 MiB。
     before_bytes: int = Field(ge=0, le=MAX_PATCH_BYTES)
+    # 后镜像字节数，0～1 MiB。
     after_bytes: int = Field(ge=0, le=MAX_PATCH_BYTES)
+    # 提案的编辑条数，1～32。
     edit_count: int = Field(ge=1, le=MAX_EDITS)
+    # 除自身外全部字段的摘要。
     fingerprint: Revision
 
+    # `path`字段的校验器，见`patch_path`。
     _path = field_validator("path")(patch_path)
 
     @model_validator(mode="after")
@@ -131,7 +170,17 @@ class PatchManifest(ReadContract):
 
 @dataclass(frozen=True, slots=True)
 class PreparedPatch:
-    """宿主私有内容，不是审批凭证或已提交效果；使用前须复核。"""
+    """宿主私有内容，不是审批凭证或已提交效果；使用前须复核。
+
+    由`planner.prepare_patch`构造，`validate_prepared`与`verify_prepared`复核；不可变，
+    正文不出现在`repr`里。
+
+    Attributes:
+        manifest: 计划清单。
+        proposal: 准备时使用的提案。
+        before: 完整前镜像。
+        after: 完整后镜像。
+    """
 
     manifest: PatchManifest
     proposal: PatchProposal = field(repr=False)

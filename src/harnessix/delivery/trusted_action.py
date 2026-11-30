@@ -100,19 +100,33 @@ from harnessix.workspace.paths import (
 from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
 
 # 内置补丁Tool在Router里的身份：Tool名、合同版本、执行器ID，以及产品内置Tool共用的来源ID。
+# 模型调用时使用的Tool名。
 WORKSPACE_PATCH_TOOL = "apply_patch_batch"
+# 标准合同的Tool版本；紧凑合同用`WORKSPACE_PATCH_COMPACT_VERSION`。版本进入Tool指纹与Binding，
+# 改变它会使已冻结的旧调用与旧批准失效。
 WORKSPACE_PATCH_VERSION = "harnessix.workspace-patch/v2"
+# Router按它把Route交给本模块的执行器；`_validate_route_intent`用它确认Route属于内置补丁。
 WORKSPACE_PATCH_EXECUTOR = "product.workspace-patch"
+# 产品内置Tool在Binding里共用的来源ID（`source="builtin"`时的`source_id`）。
 PRODUCT_ACTION_SOURCE = "harnessix.product"
-# 一次执行持有Workspace租约的时长（秒）。
+# 一次执行持有Workspace租约的时长（秒）；执行器限制它在0到3600秒之间。
 WORKSPACE_PATCH_LEASE_SECONDS = 300.0
 
-# 由Workspace ID解析当前根目录。
+# 由Workspace ID解析当前根目录的函数；参数是快照的`workspace_id`，返回根目录的绝对路径。
 WorkspaceRootResolver = Callable[[str], Path]
 
 
 def workspace_patch_descriptor(contract: WorkspacePatchContract = "standard") -> ToolDescriptor:
-    """返回模型可见合同；执行、租约和恢复字段均由宿主持有。"""
+    """返回模型可见合同；执行、租约和恢复字段均由宿主持有。
+
+    Args:
+        contract: `standard`返回完整中文描述与`WorkspacePatchInput`的Schema；`compact`返回
+            `workspace_patch_compact`里较短的描述与Schema。两种合同解码后是同一个严格输入模型。
+
+    Returns:
+        Tool描述符：名字固定为`apply_patch_batch`，标记为需审批、需幂等键、支持对账、
+        不可并行的高风险非幂等写入。
+    """
 
     if contract == "compact":
         return _workspace_patch_descriptor(
@@ -139,6 +153,16 @@ def workspace_patch_descriptor(contract: WorkspacePatchContract = "standard") ->
 def _workspace_patch_descriptor(
     version: str, description: str, input_schema: dict[str, JsonValue]
 ) -> ToolDescriptor:
+    """按给定的版本、描述与Schema构造补丁Tool描述符；风险与能力标记两种合同相同。
+
+    Args:
+        version: Tool版本字符串，进入Tool指纹。
+        description: 发给模型的Tool描述原文。
+        input_schema: 发给模型的参数JSON Schema。
+
+    Returns:
+        补丁Tool的描述符。
+    """
     return ToolDescriptor(
         name=WORKSPACE_PATCH_TOOL,
         version=version,
@@ -154,7 +178,15 @@ def _workspace_patch_descriptor(
 
 
 def workspace_patch_executor_evidence() -> str:
-    """绑定当前原生执行端口、成员级取消和只观察恢复语义。"""
+    """绑定当前原生执行端口、成员级取消和只观察恢复语义。
+
+    摘要随宿主平台不同：Windows绑定NTFS端口的改名接口、替换源共享方式、临时文件清理时机等
+    实现特征；POSIX只绑定实现版本。产品能力证据（`action_composition`、`action_diagnostics`）
+    记录这个摘要，执行端口语义变化时摘要随之变化。
+
+    Returns:
+        执行端口特征的规范JSON摘要（SHA-256十六进制串）。
+    """
 
     if os.name == "nt":
         return canonical_digest(
@@ -184,7 +216,15 @@ def workspace_patch_executor_evidence() -> str:
 
 
 def workspace_patch_binding(contract: WorkspacePatchContract = "standard") -> TrustedToolBinding:
-    """从公开Descriptor构造稳定Binding，供运行时和无状态Doctor共同复用。"""
+    """从公开Descriptor构造稳定Binding，供运行时和无状态Doctor共同复用。
+
+    Args:
+        contract: 发布哪一种参数合同，见`workspace_patch_descriptor`。
+
+    Returns:
+        内置补丁的Trusted Tool Binding：绑定Tool指纹、输入Schema摘要、风险、
+        恢复方式`durable_ledger`与执行器`product.workspace-patch`。
+    """
 
     descriptor = workspace_patch_descriptor(contract)
     return build_trusted_tool_binding(
@@ -208,11 +248,35 @@ def build_workspace_patch_definition(
     *,
     contract: WorkspacePatchContract = "standard",
 ) -> TrustedActionDefinition:
-    """从同一Descriptor构造Router Binding、资源解析器和Delivery Executor。"""
+    """从同一Descriptor构造Router Binding、资源解析器和Delivery Executor。
+
+    Args:
+        transactions: 事务账本，执行器与对账从中加载事务。
+        leases: Workspace租约Store，执行器在发布期间持有租约。
+        workspace_root: 由Workspace ID解析根目录。
+        contract: 发布哪一种参数合同，见`workspace_patch_descriptor`。
+
+    Returns:
+        Router使用的Trusted Action定义：Binding、输入模型、资源解析函数与执行器；
+        紧凑合同另带较短的Schema与解码函数；`patch_targets=True`让快照按写目标策略捕获。
+    """
 
     binding = workspace_patch_binding(contract)
 
     def resolve(arguments: BaseModel, context: ActionPlanningContext) -> ResolvedAction:
+        """规划阶段的资源解析：校验参数并声明写资源与父目录读资源，不读文件内容。
+
+        Args:
+            arguments: Router解码出的参数对象。
+            context: Router提供的规划上下文；用到它的`cwd`、平台与是否提供快照端口。
+
+        Returns:
+            Action资源与Workspace资源，见`resolve_workspace_patch`。
+
+        Raises:
+            KernelError: `workspace_patch_cwd_unsupported`当前目录不是Workspace根；
+                `workspace_patch_arguments_invalid`参数不是补丁输入；路径错误见`_normalized_files`。
+        """
         checked = _arguments(arguments)
         if context.cwd != ".":
             raise KernelError("workspace_patch_cwd_unsupported", "Workspace Patch只支持根级cwd")
@@ -245,7 +309,24 @@ def resolve_workspace_patch(
     *,
     parent_closure: bool = False,
 ) -> ResolvedAction:
-    """按目标平台规范化路径，并绑定目标内容摘要、操作和所有父目录。"""
+    """按目标平台规范化路径，并绑定目标内容摘要、操作和所有父目录。
+
+    每个文件项产生一项Action写资源（属性见`_action_resource`）与一项Workspace写资源；
+    不使用父目录闭包时，还为根目录`.`和每一级父目录各声明一项读资源，使快照能发现规划到执行
+    之间父目录被替换。使用父目录闭包（第2代快照）时只声明根目录读资源，父目录由快照的
+    父目录历史覆盖。只看参数，不读工作区。
+
+    Args:
+        proposal: 已通过严格校验的补丁输入。
+        platform: 目标Workspace的平台（`posix`或`windows`），决定路径规范化与比较规则。
+        parent_closure: 为真时不逐级声明父目录读资源。
+
+    Returns:
+        Action资源（按文件项排序）与按`(路径, 访问方式)`排序且去重的Workspace资源。
+
+    Raises:
+        KernelError: 路径、重复或权限错误，见`_normalized_files`。
+    """
 
     normalized = _normalized_files(proposal, platform)
     resources: list[CanonicalActionResource] = []
@@ -264,13 +345,23 @@ def resolve_workspace_patch(
 
 
 class WorkspacePatchTransactionPlanner:
-    """查询优先地把已冻结Route物化为同身份Delivery事务。"""
+    """查询优先地把已冻结Route物化为同身份Delivery事务。
+
+    审批前由内置Review Provider调用`prepare`，执行器与对账经`load`加载。同一Route只对应一笔事务：
+    事务ID等于计划ID，请求ID是`action:<计划ID>`。本类不持有状态，可被多个调用方共享。
+    """
 
     def __init__(
         self,
         transactions: SQLiteWorkspaceTransactionStore,
         workspace_root: WorkspaceRootResolver,
     ) -> None:
+        """保存账本与根目录解析函数的引用；不打开也不关闭Store。
+
+        Args:
+            transactions: 保存与加载事务的账本。
+            workspace_root: 由Workspace ID解析根目录。
+        """
         self._transactions = transactions
         self._workspace_root = workspace_root
 
@@ -291,20 +382,36 @@ class WorkspacePatchTransactionPlanner:
         在审批前调用：把Route冻结的补丁物化为同ID的Workspace事务并保存为`prepared`。
         只读工作区，不写任何Workspace文件。已有同ID的事务时核对后直接返回。
 
+        流程：
+        1. 核对Route属于内置补丁且冻结的参数与资源能由`proposal`重新推出。
+        2. 已有同ID事务时核对它仍绑定这条Route与补丁，直接返回（幂等重放，不重新读工作区）。
+        3. 读取各文件项的当前内容，算出目标内容与权限（`_desired_files`）。
+        4. 按Route快照代际规划事务（`prepare_action_workspace_transaction`）。
+        5. 保存前、保存后各核对一次事务与Route、补丁一致，返回保存的记录。
+        第3、4步只读工作区；确定性拒绝转换为带来源标记的规划期错误，交模型改正后重发。
+        第5步保存失败时，已写入CAS的Blob保留，事务记录不存在。
+
         Args:
             route: Router冻结的计划。
             proposal: 模型提交的补丁，必须就是Route里冻结的参数。
-            checkpoint: 规划期间调用的取消与期限检查。
+            checkpoint: 规划期间调用的取消与期限检查；它抛出的异常原样传出，此时不保存事务。
+                `None`表示只受规划读取期限（`ACTION_PLANNING_READ_TIMEOUT_SECONDS`）约束。
+
+        Returns:
+            与Route同ID、状态为`prepared`的事务记录（重放时是已有的记录）。
 
         Raises:
             KernelError: `delivery_action_mismatch`补丁、Route与事务不是同一件事。
                 可由模型改正的确定性拒绝以`workspace_patch_errors`里的三类错误抛出，并带上出错
                 的files下标：`expected_sha256`与当前内容不符、某一项不产生变化、目标存在性与
-                操作不符、编辑锚点找不到等；规划超时是`workspace_patch_preparation_timeout`。
+                操作不符、编辑无法应用（`PLANNER_EDIT_REJECTIONS`里的错误码）、replace内容过短；
+                规划超时是`workspace_patch_preparation_timeout`。
                 其余见`prepare_workspace_transaction`与Store的`save`。
         """
 
+        # 第1步：Route与补丁必须是同一件事。
         checked = _validate_route_intent(route, proposal)
+        # 第2步：查询优先，已保存过就只核对。
         try:
             existing = self._transactions.load(route.execution.plan_id)
         except KernelError as error:
@@ -314,6 +421,7 @@ class WorkspacePatchTransactionPlanner:
             _validate_transaction(route, checked, existing.plan, self._transactions.blob)
             return existing
         root = self._workspace_root(route.execution.workspace.workspace_id)
+        # 第3–4步：只读工作区，算出目标并规划事务。
         try:
             desired = _desired_files(
                 checked,
@@ -334,6 +442,7 @@ class WorkspacePatchTransactionPlanner:
             if error.code != "timeout":
                 raise
             raise workspace_patch_preparation_timeout_error() from None
+        # 第5步：保存前后各核对一次，保存后的核对经Store读取Blob。
         _validate_transaction(route, checked, prepared.plan, prepared.blobs.__getitem__)
         saved = self._transactions.save(prepared)
         _validate_transaction(route, checked, saved.plan, self._transactions.blob)
@@ -350,6 +459,16 @@ class WorkspacePatchTransactionPlanner:
         """加载Route对应的已保存事务，并核对它仍与Route和补丁参数一致。
 
         执行与对账只走这里：事务不存在时不重建，缺失的规划不能在执行时补做。
+
+        Args:
+            route: Router冻结的计划。
+            proposal: Route冻结的补丁参数。
+            checkpoint: 加载与解引用期间调用的取消与期限检查；`None`时不传给Store。
+            pure_progress: 加载第2代记录时用于纯计算阶段的进度控制工厂，原样交给
+                `SQLiteWorkspaceTransactionStore.load`；`None`表示不使用。
+
+        Returns:
+            已保存且与Route、补丁一致的事务记录（任意状态）。
 
         Raises:
             KernelError: `delivery_transaction_not_found`事务不存在；
@@ -372,7 +491,10 @@ class WorkspacePatchTransactionPlanner:
 
 
 class WorkspacePatchActionExecutor(WorkspaceTransactionActionExecutor):
-    """用原严格Patch Planner装配共享事务执行器；原调用签名和租约保持。"""
+    """用原严格Patch Planner装配共享事务执行器；原调用签名和租约保持。
+
+    执行与对账都经`WorkspacePatchTransactionPlanner.load`加载并核对事务；补丁发布后没有收尾步骤。
+    """
 
     def __init__(
         self,
@@ -382,6 +504,17 @@ class WorkspacePatchActionExecutor(WorkspaceTransactionActionExecutor):
         *,
         lease_seconds: float = WORKSPACE_PATCH_LEASE_SECONDS,
     ) -> None:
+        """装配补丁执行器；不打开也不关闭传入的Store。
+
+        Args:
+            transactions: 事务账本。
+            leases: Workspace租约Store。
+            workspace_root: 由Workspace ID解析根目录。
+            lease_seconds: 一次执行持有租约的时长（秒），必须大于0且不超过3600。
+
+        Raises:
+            ValueError: `lease_seconds`不在允许范围内。
+        """
         self._planner = WorkspacePatchTransactionPlanner(transactions, workspace_root)
         super().__init__(
             transactions,
@@ -393,7 +526,20 @@ class WorkspacePatchActionExecutor(WorkspaceTransactionActionExecutor):
 
 
 def _arguments(arguments: BaseModel) -> WorkspacePatchInput:
-    """把Router解码出的参数对象经严格JSON校验还原为补丁输入。"""
+    """把Router解码出的参数对象经严格JSON校验还原为补丁输入。
+
+    先序列化为JSON再按`WorkspacePatchInput`严格解析，因此任何Pydantic模型都只有在字段与取值
+    完全符合补丁合同时才能通过。
+
+    Args:
+        arguments: Router解码出的参数对象（标准或紧凑合同解码后的模型）。
+
+    Returns:
+        严格校验后的补丁输入。
+
+    Raises:
+        KernelError: `workspace_patch_arguments_invalid`，参数不符合补丁合同。
+    """
     try:
         return WorkspacePatchInput.model_validate_json(arguments.model_dump_json())
     except ValueError:
@@ -409,8 +555,26 @@ def _normalized_files(
     """规范化各文件项的路径并按比较键排序。
 
     拒绝根路径、同批重复的路径、保护路径，以及Windows上的可执行权限。只看参数，不读工作区。
+
+    重复按平台比较键判断（Windows不区分大小写），所以`A.txt`与`a.txt`在Windows上算同一路径。
+    保护路径是`PROTECTED_COMPONENTS`、读取工具的凭据名称（`.ssh`、`.aws`、`.gnupg`、`id_rsa`、
+    `id_dsa`、`id_ecdsa`、`id_ed25519`，见`tools.workspace._DENIED_NAMES`）、以`.env`开头的段，
+    以及Windows的8.3短名称，规则见`planner._protected`。
+
+    Args:
+        proposal: 补丁输入。
+        platform: 目标平台，决定规范化与比较规则。
+
+    Returns:
+        `(规范路径, 路径已替换为规范路径的文件项)`，按平台比较键排序。
+
+    Raises:
+        KernelError: `delivery_metadata_unsupported`Windows上请求0755权限；
+            `delivery_path_denied`路径是根目录、与同批其他项重复或命中保护路径；
+            路径语法错误见`normalize_workspace_path`。
     """
     normalized: list[tuple[str, WorkspacePatchFile]] = []
+    # 已出现过的平台比较键，用于发现同批重复的路径。
     keys: set[str] = set()
     for item in proposal.files:
         if platform == "windows" and item.mode == 0o755:
@@ -434,11 +598,34 @@ def _desired_files(
     """为每个文件项算出目标内容与权限。
 
     读文件受规划读取期限与调用方检查点约束；某一项被拒绝时，错误带上它在files里的下标。
+
+    流程：
+    1. 规范化路径并排序（`_normalized_files`）。
+    2. 整批拒绝互相冲突的路径（`reject_path_conflicts`）：POSIX按磁盘目录的大小写语义识别
+       别名与“一项是另一项的父目录”，Windows按比较键识别文件与父目录冲突。
+    3. 逐项检查取消与期限，再算出该项的目标（`_desired_file`）；第一项被拒绝即停止。
+
+    Args:
+        proposal: 补丁输入。
+        platform: 目标平台。
+        root: Workspace根目录。
+        checkpoint: 调用方的取消与期限检查，每项之前与读文件期间调用；`None`时只检查规划读取期限。
+
+    Returns:
+        以规范路径为键的目标：删除为`DesiredWorkspaceFile(None)`，其余为完整目标正文与权限。
+
+    Raises:
+        KernelError: 路径错误见`_normalized_files`；`delivery_path_case_conflict`见
+            `reject_path_conflicts`；逐项的拒绝见`_desired_file`，并带上files下标。
+        ReadToolError: `timeout`，超过`ACTION_PLANNING_READ_TIMEOUT_SECONDS`。
+        TurnCancelled: 调用方已取消本次读取（来自`ReadOperation.checkpoint`）。
     """
     desired: dict[str, DesiredWorkspaceFile] = {}
+    # 整个规划共用一个读取期限（30 秒），从这里开始计时。
     operation = ReadOperation(timeout_seconds=ACTION_PLANNING_READ_TIMEOUT_SECONDS)
 
     def check() -> None:
+        """依次检查规划读取期限与调用方的检查；任一方抛出的异常原样传出。"""
         operation.checkpoint()
         if checkpoint is not None:
             checkpoint()
@@ -455,7 +642,15 @@ def _desired_files(
 
 
 def _file_positions(proposal: WorkspacePatchInput, platform: PlatformKind) -> dict[str, int]:
-    """规范路径在模型所发files数组中的下标；拒绝消息用它指出出错的是哪一项。"""
+    """规范路径在模型所发files数组中的下标；拒绝消息用它指出出错的是哪一项。
+
+    Args:
+        proposal: 补丁输入，`files`保持模型发送的顺序。
+        platform: 目标平台，决定路径规范化规则。
+
+    Returns:
+        规范路径到它在`files`里的下标（从0开始）的映射。
+    """
     return {
         normalize_workspace_path(item.path, platform): index
         for index, item in enumerate(proposal.files)
@@ -470,7 +665,31 @@ def _desired_file(
     operation: ReadOperation,
     check: Callable[[], None],
 ) -> DesiredWorkspaceFile:
-    """一个文件项的目标内容与权限；edit与replace先按expected_sha256核对当前文件。"""
+    """一个文件项的目标内容与权限；edit与replace先按expected_sha256核对当前文件。
+
+    流程：
+    1. 目标存在性必须与操作相符（`_require_target_presence_before_planning`）。
+    2. delete：目标为删除。
+    3. edit与replace：读出当前文件，摘要必须等于`expected_sha256`；edit把编辑应用到当前正文，
+       保留当前权限。
+    4. create与replace：目标是`content`的UTF-8编码与所给权限。
+
+    Args:
+        root: Workspace根目录。
+        path: 规范路径。
+        platform: 目标平台。
+        item: 文件项。
+        operation: 本次规划共用的读取操作，提供期限与取消状态。
+        check: 读文件期间调用的检查函数。
+
+    Returns:
+        该文件项的目标内容与权限。
+
+    Raises:
+        WorkspacePatchPreparationError: 目标存在性与操作不符，或编辑无法应用。
+        WorkspacePatchPreconditionError: 当前文件摘要不等于`expected_sha256`。
+        KernelError: 读取当前文件失败，见`planner._read_existing_file`。
+    """
     _require_target_presence_before_planning(root, path, platform, item.operation)
     if item.operation == "delete":
         return DesiredWorkspaceFile(None)
@@ -492,7 +711,21 @@ def _desired_file(
 def _require_target_presence_before_planning(
     root: Path, path: str, platform: PlatformKind, operation: str
 ) -> None:
-    """先于无变化判定确认目标存在性与操作相符；其余观察异常仍交严格规划器分类。"""
+    """先于无变化判定确认目标存在性与操作相符；其余观察异常仍交严格规划器分类。
+
+    目标种类无法判定（`_target_kind`返回`None`：特殊文件、被拒路径、观察失败）时不在这里拒绝，
+    留给严格规划器按原错误码处理。
+
+    Args:
+        root: Workspace根目录。
+        path: 规范路径。
+        platform: 目标平台。
+        operation: 文件项的操作：`create`、`edit`、`replace`或`delete`。
+
+    Raises:
+        WorkspacePatchPreparationError: `workspace_patch_target_exists`，create的目标已是
+            文件或目录；`workspace_patch_target_missing`，其余操作的目标不存在或是目录。
+    """
 
     kind = _target_kind(root, path, platform)
     if operation == "create" and kind is not None and kind != "missing":
@@ -512,6 +745,23 @@ def _apply_workspace_exact_edits(
     """把精确编辑错误收敛为尚未执行、可由模型修正的正式拒绝；复核已保存计划时传入其后像摘要。
 
     密钥与证书文件的锚点拒绝不透露内容位置（ADR 0172）。
+
+    Args:
+        before: 当前文件（或事务前像）的完整正文。
+        edits: 要应用的精确编辑，按模型发送的顺序。
+        operation: 提供期限与取消状态的读取操作。
+        recorded_sha256: 复核已保存的事务时传入记录的后像摘要，使按此前语义（只逐字节匹配）
+            算出的后像仍被认得（ADR 0141）；规划新事务时为`None`。
+        path: 规范路径，用来判断是否是密钥或证书文件。
+
+    Returns:
+        应用全部编辑后的完整正文。
+
+    Raises:
+        WorkspacePatchPreparationError: `workspace_patch_edit_source_invalid`，正文不是有效UTF-8
+            文本或超过扫描上限；编辑本身的确定性拒绝（`PLANNER_EDIT_REJECTIONS`中的错误码）
+            以原错误码与原消息转换而来。
+        KernelError: `apply_exact_edits`抛出的其他错误原样传出。
     """
 
     try:
@@ -537,7 +787,19 @@ def _apply_workspace_exact_edits(
 
 
 def _action_resource(path: str, item: WorkspacePatchFile) -> CanonicalActionResource:
-    """为一个文件项声明写资源：标识是路径，属性绑定操作、期望摘要、新内容摘要、编辑摘要与权限。"""
+    """为一个文件项声明写资源：标识是路径，属性绑定操作、期望摘要、新内容摘要、编辑摘要与权限。
+
+    这些属性进入Route的资源摘要，批准因此绑定到具体的操作与内容；参数任何一项变化都会得到
+    不同的资源，`_validate_route_intent`据此拒绝不一致的Route。
+
+    Args:
+        path: 规范路径。
+        item: 文件项。
+
+    Returns:
+        规范的Action写资源；create与replace的`after_sha256`是`content`的UTF-8摘要，其余为`None`；
+        `edits_sha256`是编辑列表的规范JSON摘要，没有编辑时为`None`。
+    """
     after_sha256 = (
         hashlib.sha256((item.content or "").encode("utf-8")).hexdigest()
         if item.operation in {"create", "replace"}
@@ -565,7 +827,21 @@ def _validate_route_intent(
     route: ActionRoutePlan,
     proposal: WorkspacePatchInput,
 ) -> WorkspacePatchInput:
-    """要求Route确是内置补丁的计划，且它冻结的参数与资源能由这份补丁重新推出；返回校验后的补丁。"""
+    """要求Route确是内置补丁的计划，且它冻结的参数与资源能由这份补丁重新推出；返回校验后的补丁。
+
+    这一检查防止用一条Route的批准去执行另一份补丁：Tool名、执行器、计划ID与调用ID、冻结的参数
+    与资源必须全部对得上。
+
+    Args:
+        route: Router冻结的计划。
+        proposal: 要核对的补丁参数。
+
+    Returns:
+        严格校验后的补丁输入。
+
+    Raises:
+        KernelError: `delivery_action_mismatch`，任一项不一致。
+    """
     checked = WorkspacePatchInput.model_validate(proposal)
     expected_resources = tuple(
         sorted(
@@ -599,6 +875,16 @@ def _validate_transaction(
 
     绑定指：事务ID等于计划ID、请求ID由计划ID导出、来源快照等于Route冻结的快照、成员路径与补丁
     规范化后的路径逐一相同。
+
+    Args:
+        route: Router冻结的计划。
+        proposal: Route冻结的补丁参数。
+        transaction: 要核对的事务计划（新规划的或从账本加载的）。
+        read_blob: 按摘要读取前像正文的函数，edit成员复核时使用。
+
+    Raises:
+        KernelError: `delivery_action_mismatch`事务未绑定这条Route；成员不符的错误见
+            `_validate_mutation`，并带上files下标。
     """
     files = _normalized_files(proposal, transaction.source.platform)
     expected = {path: item for path, item in files}
@@ -625,6 +911,18 @@ def _validate_mutation(
     前像：create要求原先不存在，其余操作要求摘要等于`expected_sha256`。后像：delete为不存在；
     edit为把编辑重新应用到前像的结果，权限不变；create与replace为所给的内容与权限。
     replace的新内容不足原文件的四分之三时拒绝：多半是把局部片段当成了全文。
+
+    Args:
+        item: 对应的文件项。
+        mutation: 事务里的成员。
+        read_blob: 按摘要读取前像正文的函数；edit成员必须提供，其他操作不使用。
+
+    Raises:
+        WorkspacePatchPreparationError: 目标存在性与操作不符；replace内容过短
+            （`workspace_patch_unsafe_full_replace`）；编辑无法应用。
+        WorkspacePatchPreconditionError: 前像摘要不等于`expected_sha256`。
+        KernelError: `workspace_patch_precondition_failed`后像与文件项推出的结果不同；
+            `delivery_action_mismatch`edit成员缺少`read_blob`。
     """
     _require_target_presence(item, mutation)
     if item.operation != "create" and mutation.before.sha256 != item.expected_sha256:
@@ -654,6 +952,14 @@ def _reapply_edits(
     前像正文经受信的`read_blob`端口按摘要读出；编辑的应用与规划时使用同一个函数
     （`_apply_workspace_exact_edits`）。
 
+    Args:
+        item: edit文件项，`edits`不为`None`。
+        mutation: 对应的事务成员，前像是普通文件。
+        read_blob: 按摘要读取前像正文的函数；`None`时拒绝。
+
+    Returns:
+        把编辑应用到前像正文后应得的完整后像正文。
+
     Raises:
         KernelError: `delivery_action_mismatch`，没有提供`read_blob`；编辑无法应用时的错误见
             `_apply_workspace_exact_edits`。
@@ -671,6 +977,14 @@ def _is_file_image(version: WorkspaceFileVersion, body: bytes, *, mode: int | No
     """判断文件版本是否正好是“内容为`body`、权限为`mode`的普通文件”。
 
     比较存在性、内容摘要、大小与权限四项；摘要只在版本是普通文件时才计算。
+
+    Args:
+        version: 要判断的文件版本。
+        body: 期望的完整正文。
+        mode: 期望的权限位；`None`只会与`None`相等，而普通文件版本的权限不为`None`，此时结果为假。
+
+    Returns:
+        四项全部相符时为`True`。
     """
     return (
         version.presence == "file"
@@ -681,7 +995,16 @@ def _is_file_image(version: WorkspaceFileVersion, body: bytes, *, mode: int | No
 
 
 def _require_target_presence(item: WorkspacePatchFile, mutation: WorkspaceMutation) -> None:
-    """目标现状与操作不符是模型可改正的确定拒绝；后像不符仍属规划完整性故障。"""
+    """目标现状与操作不符是模型可改正的确定拒绝；后像不符仍属规划完整性故障。
+
+    Args:
+        item: 文件项。
+        mutation: 对应的事务成员。
+
+    Raises:
+        WorkspacePatchPreparationError: `workspace_patch_target_exists`create的前像不是`absent`；
+            `workspace_patch_target_missing`其余操作的前像不是普通文件。
+    """
 
     if item.operation == "create":
         if mutation.before.presence != "absent":
@@ -691,11 +1014,30 @@ def _require_target_presence(item: WorkspacePatchFile, mutation: WorkspaceMutati
 
 
 def _request_id(plan_id: UUID) -> str:
+    """由计划ID导出事务的幂等请求ID，与`prepare_action_workspace_transaction`使用的格式相同。
+
+    Args:
+        plan_id: Route的计划ID。
+
+    Returns:
+        `action:<计划ID>`。
+    """
     return f"action:{plan_id}"
 
 
 def workspace_patch_supported(root: Path | None = None) -> bool:
-    """广告本机安全端口；Windows还必须只读验证当前Workspace位于本地NTFS。"""
+    """广告本机安全端口；Windows还必须只读验证当前Workspace位于本地NTFS。
+
+    产品装配（`action_composition`）与诊断（`action_diagnostics`）据此决定是否向模型提供补丁Tool。
+
+    Args:
+        root: Workspace根目录；Windows上必须提供，`None`时返回`False`；POSIX上不使用。
+
+    Returns:
+        POSIX：系统提供`O_DIRECTORY`、`O_NOFOLLOW`与`O_CLOEXEC`时为`True`。
+        Windows：`root`位于支持的本地NTFS卷上时为`True`（见`windows_workspace_transaction_supported`）。
+        其他系统为`False`。
+    """
 
     if os.name == "nt":
         from harnessix.delivery.windows_filesystem import windows_workspace_transaction_supported

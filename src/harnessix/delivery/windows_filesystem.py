@@ -57,6 +57,30 @@ def _parent(
     create_missing只用于新建文件成员（ADR 0137第2版，Beta Issue #16）：自最深的已有目录起逐段补建，
     每段建好后重新打开并核对是目录、不是Reparse Point、仍在根下；
     块内失败时只删除本次补建且仍为空的目录。
+
+    流程：
+    1. 本机必须支持Windows事务端口（Windows 11起），路径不能是根。
+    2. 打开Workspace根；给了来源快照时，根的平台、对象身份与路径摘要必须与快照相同，防止
+       根目录在规划后被换成另一个目录（例如改名后在原路径新建同名目录）。
+    3. 逐段打开并持有父目录链的句柄（`_open_parent_chain`），必要时补建缺失段。
+    4. 把根、IO操作、父目录句柄、父目录路径与文件名交给调用方。
+    5. 退出时先关闭全部父目录句柄；块内失败时再删除本次补建的空目录；最后关闭根。
+
+    Args:
+        root: Workspace根目录。
+        path: 成员的相对路径（会按Windows规则规范化）。
+        source: 计划的来源快照，用于核对根身份；`None`表示不核对（能力探测与回滚清理）。
+        create_missing: 为真时补建缺失的父目录段（仅新建文件的成员）。
+
+    Yields:
+        `(根对象, IO操作, 父目录句柄, 父目录路径, 文件名)`；句柄由本函数关闭。
+
+    Raises:
+        KernelError: `delivery_platform_unsupported`本机不支持或卷不是本地NTFS；
+            `delivery_path_denied`路径是根；`delivery_source_changed`根身份已变或补建的目录被替换；
+            `workspace_path_denied`父对象不是目录或最终路径在根外。
+        _MissingParent: `create_missing`为假且有父目录段不存在。
+        OSError: Win32调用失败（不存在以外的原因）。
     """
 
     if not windows_transaction_supported():
@@ -107,6 +131,12 @@ def _open_parent_chain(
 
     第2、3步失败时关闭第1步打开的全部句柄再抛出。
 
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        parent: 父目录的规范相对路径；空串表示根。
+        created: 补建目录的登记表；`None`表示不补建，缺失段报`_MissingParent`。
+
     Returns:
         从根到父目录逐段打开的句柄，最后一个是父目录本身。
     """
@@ -130,6 +160,11 @@ def _open_existing_prefix(
     native: WindowsWorkspaceRoot, parts: list[str], *, may_create: bool
 ) -> tuple[list[int], str, int]:
     """从完整路径开始逐段缩短，打开父目录链里已存在的最深前缀。
+
+    Args:
+        native: 已打开的Workspace根。
+        parts: 父目录的各段。
+        may_create: 是否允许存在缺失段（调用方随后补建）。
 
     Returns:
         (逐段打开的句柄, 前缀的最终路径, 前缀的段数)。段数小于`len(parts)`时，其后的段都不存在。
@@ -165,8 +200,20 @@ def _create_missing_directories(
     链接或挂载点）、最终路径仍在根下之后，再把登记换成它的对象身份。失败后的清理
     （`_remove_created_directories`）对已登记身份的目录要求身份仍相符才删除。
 
+    `CreateDirectoryW`在名称上已有任何对象（含Junction）时失败，所以不会覆盖或跟随别人放置的对象。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        parts: 父目录的各段。
+        depth: 已存在的段数；从第`depth`段（下标从0开始）起补建。
+        handles: 已打开的句柄列表，新目录的句柄追加在末尾。
+        created: 补建目录的登记表，不能为`None`。
+
     Raises:
-        KernelError: `delivery_source_changed`，新建的目录被替换成了重解析点或非目录。
+        OSError: 创建或打开目录失败。
+        KernelError: `workspace_path_denied`新目录的最终路径在根外；
+            `delivery_source_changed`，新建的目录被替换成了重解析点或非目录。
     """
     for index in range(depth, len(parts)):
         directory = native.path / Path(*parts[: index + 1])
@@ -188,7 +235,15 @@ def _remove_created_directories(
     operations: WindowsFileOperations,
     created: list[tuple[Path, tuple[object, ...] | None]],
 ) -> None:
-    """由深到浅删除本次补建、仍为空的目录；已不是当初建的那个、非空或打不开时停止，保留原样。"""
+    """由深到浅删除本次补建、仍为空的目录；已不是当初建的那个、非空或打不开时停止，保留原样。
+
+    调用前父目录链的句柄必须已经关闭：这些句柄不共享删除，持有时连空目录也删不掉。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        created: 按创建顺序（由浅到深）登记的`(目录路径, 对象身份或None)`。
+    """
 
     for directory, identity in reversed(created):
         if not _delete_empty_directory(native, operations, directory, identity):
@@ -201,7 +256,20 @@ def _delete_empty_directory(
     directory: Path,
     identity: tuple[object, ...] | None,
 ) -> bool:
-    """按句柄删除一个空目录；非空目录的删除由文件系统拒绝。删掉时返回True。"""
+    """按句柄删除一个空目录；非空目录的删除由文件系统拒绝。删掉时返回True。
+
+    删除前核对：句柄指向的对象是目录、不是Reparse Point、身份等于登记的身份（给出时）、
+    最终路径仍在根下。任何一项不成立或系统调用失败都不删除。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        directory: 目录的绝对路径。
+        identity: 创建时登记的对象身份；`None`表示不核对身份。
+
+    Returns:
+        删除成功时为`True`；目录不存在、核对不通过、非空或调用失败时为`False`。
+    """
 
     handle: int | None = None
     try:
@@ -226,7 +294,12 @@ def _delete_empty_directory(
 
 
 def remove_empty_windows_directories(root: Path, directories: Sequence[str]) -> None:
-    """回滚后由深到浅删除原Patch补建、仍为空的目录（ADR 0137第2.4节）；其余保留原样，不报错。"""
+    """回滚后由深到浅删除原Patch补建、仍为空的目录（ADR 0137第2.4节）；其余保留原样，不报错。
+
+    Args:
+        root: Workspace根目录。
+        directories: 要尝试删除的目录的规范路径。
+    """
 
     for directory in sorted(directories, reverse=True):
         try:
@@ -239,7 +312,24 @@ def remove_empty_windows_directories(root: Path, directories: Sequence[str]) -> 
 def _version(
     native: WindowsWorkspaceRoot, operations: WindowsFileOperations, handle: int | None
 ) -> WorkspaceFileVersion:
-    """同一叶句柄双观测内容与身份；Windows版本模式只表示普通文件0644。"""
+    """同一叶句柄双观测内容与身份；Windows版本模式只表示普通文件0644。
+
+    流程：读元数据并确认是不带额外元数据的普通文件（`check_regular_file`）；回到文件开头读出
+    至多 8 MiB 正文；再读一次元数据，修订身份（对象身份、属性、链接数、大小、写入时间）必须
+    不变且读到的字节数等于文件大小。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        handle: 成员文件的句柄；`None`表示文件不存在。
+
+    Returns:
+        `absent`版本，或正文SHA-256、大小与固定权限0o644的普通文件版本。
+
+    Raises:
+        KernelError: `delivery_source_changed`读取期间文件变化；`delivery_metadata_unsupported`
+            文件带不支持的元数据（见`check_regular_file`）；超过 8 MiB 的错误见`_read_all`。
+    """
 
     if handle is None:
         return WorkspaceFileVersion(presence="absent", size=0)
@@ -259,7 +349,17 @@ def _version(
 
 
 def windows_workspace_transaction_supported(root: Path) -> bool:
-    """无写入地探测根绑定与本地NTFS；不创建探针文件或放宽实际执行检查。"""
+    """无写入地探测根绑定与本地NTFS；不创建探针文件或放宽实际执行检查。
+
+    以一个不存在的名字`.harnessix-capability-probe`走一遍`_parent`：能打开根、确认卷是本地
+    固定NTFS即视为支持。
+
+    Args:
+        root: Workspace根目录。
+
+    Returns:
+        支持时为`True`；本机不支持、卷不符合或任何打开失败时为`False`。
+    """
 
     if not windows_transaction_supported():
         return False
@@ -273,7 +373,22 @@ def windows_workspace_transaction_supported(root: Path) -> bool:
 def observe_windows_file(
     root: Path, path: str, *, source: WorkspaceSnapshot | WorkspaceSnapshotV2 | None = None
 ) -> WorkspaceFileVersion:
-    """只读查询成员事实，不发布文件，也不为观察创建临时文件。"""
+    """只读查询成员事实，不发布文件，也不为观察创建临时文件。
+
+    句柄只共享读，观察期间别的进程不能以写方式打开该文件。
+
+    Args:
+        root: Workspace根目录。
+        path: 成员的相对路径。
+        source: 计划的来源快照，用于核对根身份；`None`表示不核对。
+
+    Returns:
+        成员的当前版本；父目录或文件不存在时为`absent`。
+
+    Raises:
+        KernelError: `delivery_observation_failed`其他`OSError`或`ValueError`；
+            `delivery_source_changed`、`workspace_path_denied`等核对失败见`_parent`与`_version`。
+    """
 
     try:
         with _parent(root, path, source) as (native, operations, _, parent, name):
@@ -297,7 +412,17 @@ def observe_windows_file(
 def _discard_owned_temporary(
     native: WindowsWorkspaceRoot, operations: WindowsFileOperations, handle: int, path: Path
 ) -> None:
-    """仅删除仍位于自有临时名称的句柄；确认丢失后绝不删除已发布目标。"""
+    """仅删除仍位于自有临时名称的句柄；确认丢失后绝不删除已发布目标。
+
+    只有句柄的最终路径仍是本次临时文件名时才删除：改名请求可能已经生效、临时文件已成为成员
+    文件，此时删除就会删掉已发布的内容。删除失败时保留临时文件，不报错。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        handle: 临时文件句柄。
+        path: 临时文件的路径。
+    """
 
     from harnessix.workspace.windows import _api_path
 
@@ -320,10 +445,37 @@ def _replace_member(
     temporary: str,
     checkpoint: Callable[[str], None],
 ) -> None:
-    """先排他写入与Flush，复核before和权限，再以句柄提交唯一名称效果。"""
+    """先排他写入与Flush，复核before和权限，再以句柄提交唯一名称效果。
+
+    流程：
+    1. 排他创建同目录临时文件（持有期间别人不能写或改名），确认它在根下。
+    2. 写入正文并Flush。
+    3. 复核成员名称仍解析到原对象且版本仍是前像（`_check_current_target`）。
+    4. 替换现有文件时要求临时文件的安全描述与原文件相同，权限不因替换而改变。
+    5. 以临时文件句柄发起同目录改名（替换时覆盖原名）。
+    改名请求发出之前失败：删除临时文件。发出之后失败：不删除，因为临时文件可能已成为成员文件。
+    检查点在第1、2步之后与改名之后调用，供崩溃边界测试注入故障。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        parent: 父目录的绝对路径。
+        name: 成员文件名。
+        before_handle: 原成员文件的句柄；新建时为`None`。
+        body: 后像正文。
+        mutation: 成员，提供前像。
+        temporary: 临时文件名。
+        checkpoint: 故障注入回调，参数是故障点名字。
+
+    Raises:
+        KernelError: `delivery_source_changed`替换前成员已变化；安全描述不同的错误见
+            `WindowsFileSecurity.require_equal`。
+        OSError: Win32调用失败。
+    """
 
     path = parent / temporary
     handle = operations.create_temporary(path)
+    # 改名请求是否已经发出；发出之后临时文件可能已成为成员文件，失败时不能再删除它。
     rename_requested = False
     try:
         native._assert_under_root(native._final_path(handle))
@@ -349,7 +501,19 @@ def _check_current_target(
     before_handle: int | None,
     before: WorkspaceFileVersion,
 ) -> None:
-    """名称仍须解析到原叶对象；持有旧句柄本身不能证明名称未被替换。"""
+    """名称仍须解析到原叶对象；持有旧句柄本身不能证明名称未被替换。
+
+    Args:
+        native: 已打开的Workspace根。
+        operations: Win32文件操作。
+        path: 成员文件的路径。
+        before_handle: 提交前打开的原成员句柄；新建时为`None`。
+        before: 成员的前像。
+
+    Raises:
+        KernelError: `delivery_source_changed`，名称的存在性与`before_handle`不一致、名称已指向
+            另一个对象，或当前版本不等于前像。
+    """
 
     current = operations.open_existing(path)
     try:
@@ -377,12 +541,35 @@ def apply_windows_mutation(
     source: WorkspaceSnapshot | WorkspaceSnapshotV2,
     checkpoint: Callable[[str], None],
 ) -> None:
-    """最多应用一个成员；KernelError由上层按真实before/after结算，不重放未知效果。"""
+    """最多应用一个成员；KernelError由上层按真实before/after结算，不重放未知效果。
 
+    流程：
+    1. 拒绝0755权限（Windows不模拟POSIX可执行位）。
+    2. 固定父目录链并核对根身份；新建文件的成员补建缺失的父目录。
+    3. 打开成员文件：删除时带删除权限，替换时共享删除；确认它在根下，版本必须等于前像。
+    4. 后像为`absent`时按句柄删除；否则从Store读出正文，经`_replace_member`替换。
+    失败时：改名前的失败删除临时文件与本次补建的空目录；改名请求之后的失败不清理，由上层核对。
+
+    Args:
+        store: 读取后像正文的Store。
+        root: Workspace根目录。
+        transaction_id: 事务ID，用于临时文件名。
+        index: 成员下标，用于临时文件名。
+        mutation: 要提交的成员。
+        source: 计划的来源快照，用于核对根身份。
+        checkpoint: 故障注入回调，生产中什么也不做。
+
+    Raises:
+        KernelError: `delivery_metadata_unsupported`0755权限；`delivery_source_changed`提交前成员
+            已不是前像或删除来源已缺失；`delivery_record_invalid`后像缺少摘要；
+            `delivery_storage_unavailable`其他`OSError`或`ValueError`；其余见`_parent`。
+    """
+
+    # 第1步：Windows不模拟POSIX可执行位。
     if any(version.mode == 0o755 for version in (mutation.before, mutation.after)):
         raise KernelError("delivery_metadata_unsupported", "Windows事务不模拟POSIX可执行模式")
     try:
-        # 只有新建文件的成员补建父目录；修改与删除的目标必然已有父目录。
+        # 第2步：固定父目录链；只有新建文件的成员补建父目录，修改与删除的目标必然已有父目录。
         creates_file = mutation.before.presence == "absent"
         with _parent(root, mutation.path, source, create_missing=creates_file) as (
             native,
@@ -391,6 +578,8 @@ def apply_windows_mutation(
             parent,
             name,
         ):
+            # 第3步：打开成员文件并确认它仍是前像；句柄只共享读（替换时另共享删除），
+            # 持有期间别的进程不能以写方式打开它。
             handle = operations.open_existing(
                 parent / name,
                 delete=mutation.after.presence == "absent",
@@ -401,6 +590,7 @@ def apply_windows_mutation(
                     native._assert_under_root(native._final_path(handle))
                 if _version(native, operations, handle) != mutation.before:
                     raise KernelError("delivery_source_changed", "Windows事务成员提交前已经漂移")
+                # 第4步：删除或替换。
                 if mutation.after.presence == "absent":
                     if handle is None:
                         raise KernelError("delivery_source_changed", "Windows事务删除来源已缺失")

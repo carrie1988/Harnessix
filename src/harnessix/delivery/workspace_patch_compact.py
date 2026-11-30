@@ -19,6 +19,7 @@ WorkspacePatchContract = Literal["standard", "compact"]
 # 紧凑合同的Tool版本；与标准合同的版本不同，两份合同的绑定因此互不相同。
 WORKSPACE_PATCH_COMPACT_VERSION = "harnessix.workspace-patch-compact/v1"
 
+# 紧凑合同发给模型的Tool描述（英文原文）；进入Tool指纹，改动会使旧调用与旧批准失效。
 COMPACT_WORKSPACE_PATCH_DESCRIPTION = (
     "Approval-gated transactional write of up to 16 workspace text files. Prefer operation "
     '"edit": path, expected_sha256 (full content_sha256 from a complete read_file of that '
@@ -29,6 +30,7 @@ COMPACT_WORKSPACE_PATCH_DESCRIPTION = (
     "text, not a diff."
 )
 
+# 紧凑Schema里一项精确编辑的形状：只有必填的`old_text`与`new_text`两个字符串，不允许其他字段。
 _EXACT_EDIT: dict[str, JsonValue] = {
     "type": "object",
     "additionalProperties": False,
@@ -36,6 +38,9 @@ _EXACT_EDIT: dict[str, JsonValue] = {
     "properties": {"old_text": {"type": "string"}, "new_text": {"type": "string"}},
 }
 
+# 紧凑合同发给模型的参数Schema：`files`为1～16项，每项必填`operation`与`path`，其余字段可选；
+# 上限（16个文件、每文件32项编辑）与`WorkspacePatchInput`一致。各操作的字段组合不在Schema里
+# 表达，由`WorkspacePatchInput`的校验器在解码时检查。
 _COMPACT_INPUT_SCHEMA: dict[str, JsonValue] = {
     "type": "object",
     "additionalProperties": False,
@@ -67,12 +72,27 @@ _COMPACT_INPUT_SCHEMA: dict[str, JsonValue] = {
 
 
 def compact_workspace_patch_schema() -> dict[str, JsonValue]:
-    """返回紧凑输入Schema的一份独立副本。"""
+    """返回紧凑输入Schema的一份独立副本。
+
+    Returns:
+        `_COMPACT_INPUT_SCHEMA`的深拷贝；调用方修改它不会影响模块常量。
+    """
     return deepcopy(_COMPACT_INPUT_SCHEMA)
 
 
 def decode_compact_workspace_patch(arguments: dict[str, JsonValue]) -> BaseModel:
-    """与Router标准解码完全相同的JSON模式校验；省略字段按原合同默认为null。"""
+    """与Router标准解码完全相同的JSON模式校验；省略字段按原合同默认为null。
+
+    Args:
+        arguments: 模型发来的参数JSON对象。
+
+    Returns:
+        严格校验后的`WorkspacePatchInput`。
+
+    Raises:
+        pydantic.ValidationError: 参数不合补丁输入合同（字段组合、上限、重复路径）。
+        ValueError: `arguments`含NaN或无穷大，无法序列化为JSON。
+    """
     return WorkspacePatchInput.model_validate_json(
         json.dumps(arguments, ensure_ascii=False, allow_nan=False)
     )

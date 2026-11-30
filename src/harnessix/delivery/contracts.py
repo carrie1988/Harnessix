@@ -50,6 +50,7 @@ TransactionState = Literal[
     "diverged",
     "unknown",
 ]
+# 审阅Diff里一个文件的变化种类：新增、修改、删除，或由“同版本的一删一增”推断出的重命名。
 DiffKind = Literal["added", "modified", "deleted", "renamed"]
 
 
@@ -62,9 +63,13 @@ class DeliveryContract(ContractModel):
 # 规划时由磁盘观察与目标内容各生成一份，作为一项修改的前像与后像；发布与核对时拿磁盘观察同它比较。
 # 校验器保证：不存在的文件不带摘要与权限、大小为0；普通文件带齐摘要与权限。
 class WorkspaceFileVersion(DeliveryContract):
+    # 存在性：`absent`不存在，`file`普通文件。
     presence: FilePresence
+    # 完整正文的SHA-256（64位小写十六进制）；不存在时为`None`。
     sha256: Revision | None = None
+    # 正文字节数，0～8 MiB；不存在时为0。
     size: int = Field(ge=0, le=MAX_TRANSACTION_FILE_BYTES)
+    # 权限：420（0644）或493（0755）；不存在时为`None`。其他权限只能用保留权限代际表示。
     mode: FileMode | None = None
 
     @model_validator(mode="after")
@@ -84,8 +89,11 @@ class WorkspaceFileVersion(DeliveryContract):
 class WorkspaceMutation(DeliveryContract):
     # 代际与成员类型严格对应：保留权限代际的文件版本不能夹带进原合同（ADR 0068第2版）。
     version_type: ClassVar[type[WorkspaceFileVersion]] = WorkspaceFileVersion
+    # 规范化后的相对路径（正斜杠分隔），1～4096个字符；所属计划的校验器再按平台核对规范形式。
     path: str = Field(min_length=1, max_length=4096)
+    # 前像：发布该成员之前磁盘必须处于的版本。
     before: WorkspaceFileVersion
+    # 后像：发布该成员之后必须观察到的版本。
     after: WorkspaceFileVersion
 
     @model_validator(mode="after")
@@ -103,17 +111,23 @@ class WorkspaceMutation(DeliveryContract):
 # 校验器保证：成员属于本代际；路径已规范化、不是根、按比较键排序且互不相同；不触及保护路径；
 # 前后像总字节不超过上限；fingerprint与内容一致。
 class WorkspaceTransactionPlan(DeliveryContract):
+    # 本代际允许的成员类型；校验器要求每个成员的类型恰好是它（不接受其他代际的成员）。
     mutation_type: ClassVar[type[WorkspaceMutation]] = WorkspaceMutation
+    # 计划代际版本，参与指纹计算。
     spec_version: Literal["harnessix.workspace-transaction-plan/v1"] = (
         "harnessix.workspace-transaction-plan/v1"
     )
+    # 事务ID；产品补丁与回滚取Route的计划ID。
     transaction_id: UUID
     # 调用方给出的幂等键；Store里同一request_id只能绑定一份计划。
     request_id: str = Field(min_length=1, max_length=128)
     # 规划时捕获的Workspace快照：根身份，以及各目标与父目录的观察。
     source: WorkspaceSnapshot
+    # 文件修改，1～256个，按平台路径比较键升序排列且互不相同；发布按这个顺序逐个进行。
     mutations: tuple[WorkspaceMutation, ...] = Field(min_length=1, max_length=MAX_TRANSACTION_FILES)
+    # 规划时间，带时区；只是规划事实，参与指纹，不用于运行时的期限控制。
     created_at: AwareDatetime
+    # 除自身外全部字段的规范JSON摘要（`workspace_transaction_plan_fingerprint`）；批准绑定的就是它。
     fingerprint: Revision
 
     @model_validator(mode="after")
@@ -138,19 +152,43 @@ class WorkspaceTransactionPlan(DeliveryContract):
 
 
 def _are_paths_normalized(mutations: tuple[WorkspaceMutation, ...], normalized: list[str]) -> bool:
-    """判断每个成员的路径都已是规范形式（等于规范化后的结果），且都不是根`.`。"""
+    """判断每个成员的路径都已是规范形式（等于规范化后的结果），且都不是根`.`。
+
+    Args:
+        mutations: 计划的成员。
+        normalized: 与成员逐一对应的规范化结果。
+
+    Returns:
+        全部成立时为`True`。
+    """
     return all(
         item.path == path and path != "." for item, path in zip(mutations, normalized, strict=True)
     )
 
 
 def _are_keys_sorted_and_unique(keys: list[str]) -> bool:
-    """判断路径比较键已按升序排列且互不相同；比较键在大小写不敏感的平台上已折叠大小写。"""
+    """判断路径比较键已按升序排列且互不相同；比较键在大小写不敏感的平台上已折叠大小写。
+
+    Args:
+        keys: 按成员顺序排列的比较键。
+
+    Returns:
+        已严格升序（因而无重复）时为`True`。
+    """
     return keys == sorted(keys) and len(keys) == len(set(keys))
 
 
 def _touches_protected_component(paths: list[str]) -> bool:
-    """判断是否有路径的某一段（不区分大小写）是保护组件，或以`.env`开头。"""
+    """判断是否有路径的某一段（不区分大小写）是保护组件，或以`.env`开头。
+
+    这是合同层的最后一道检查：即使规划器的检查被绕过，触及`.git`等路径的计划也无法构造或加载。
+
+    Args:
+        paths: 规范路径。
+
+    Returns:
+        任一路径触及保护组件时为`True`。
+    """
     return any(
         component.casefold() in PROTECTED_COMPONENTS or component.casefold().startswith(".env")
         for path in paths
@@ -159,12 +197,29 @@ def _touches_protected_component(paths: list[str]) -> bool:
 
 
 def _total_image_bytes(mutations: tuple[WorkspaceMutation, ...]) -> int:
-    """计算全部成员前像与后像的字节数之和。"""
+    """计算全部成员前像与后像的字节数之和。
+
+    Args:
+        mutations: 计划的成员。
+
+    Returns:
+        字节数之和；计划要求它不超过`MAX_TRANSACTION_IMAGE_BYTES`（32 MiB）。
+    """
     return sum(item.before.size + item.after.size for item in mutations)
 
 
 def workspace_transaction_plan_fingerprint(plan: WorkspaceTransactionPlan) -> str:
-    """计算事务计划除`fingerprint`外全部字段的规范JSON摘要。"""
+    """计算事务计划除`fingerprint`外全部字段的规范JSON摘要。
+
+    指纹覆盖事务ID、请求ID、来源快照、全部成员与创建时间，所以任何一项变化都得到不同的指纹，
+    旧的批准不能用于新计划。
+
+    Args:
+        plan: 事务计划（可以是用占位指纹构造的候选）。
+
+    Returns:
+        SHA-256十六进制串。
+    """
     return canonical_digest(plan.model_dump(mode="json", exclude={"fingerprint"}, warnings="error"))
 
 
@@ -174,19 +229,27 @@ def workspace_transaction_plan_fingerprint(plan: WorkspaceTransactionPlan) -> st
 # 校验器保证：prepared时序号与游标为0且未开始；publishing与interrupted已开始、未结束；
 # published时游标等于成员数且有起止时间；diverged与unknown有起止时间；record_digest与内容一致。
 class WorkspaceTransactionRecord(DeliveryContract):
+    # 记录代际版本。
     spec_version: Literal["harnessix.workspace-transaction-record/v1"] = (
         "harnessix.workspace-transaction-record/v1"
     )
+    # 事务ID，必须等于`plan.transaction_id`。
     transaction_id: UUID
+    # 不可变的事务计划；同一事务的每条记录都带同一份计划。
     plan: WorkspaceTransactionPlan
+    # 当前状态。
     state: TransactionState
+    # 事件序号：`prepared`为0，之后每次状态变化加1，上限4096。
     sequence: int = Field(ge=0, le=4096)
     # 已确认写入的成员数；成员按计划顺序发布，所以前cursor个成员已是后像。
     cursor: int = Field(ge=0, le=MAX_TRANSACTION_FILES)
+    # 首次离开`prepared`的时间；`prepared`时为`None`。
     started_at: AwareDatetime | None = None
+    # 进入`published`、`diverged`或`unknown`的时间；其他状态为`None`。
     finished_at: AwareDatetime | None = None
     # 进入diverged或unknown的原因。
     error_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,127}$")
+    # 除自身外全部字段的规范JSON摘要（`workspace_transaction_record_digest`）。
     record_digest: Revision
 
     @model_validator(mode="after")
@@ -209,6 +272,13 @@ def _has_state_fields(record: WorkspaceTransactionRecord, member_count: int) -> 
     - `publishing`、`interrupted`：序号大于0，有开始时间，没有结束时间。
     - `published`：游标等于成员数，有开始与结束时间。
     - `diverged`、`unknown`：有开始与结束时间。
+
+    Args:
+        record: 待检查的记录。
+        member_count: 计划的成员数。
+
+    Returns:
+        符合时为`True`。
     """
     if record.state == "prepared":
         return record.sequence == 0 and record.cursor == 0 and record.started_at is None
@@ -224,21 +294,46 @@ def _has_state_fields(record: WorkspaceTransactionRecord, member_count: int) -> 
 
 
 def _finishes_before_start(record: WorkspaceTransactionRecord) -> bool:
-    """判断记录有结束时间却没有开始时间，或结束时间早于开始时间。"""
+    """判断记录有结束时间却没有开始时间，或结束时间早于开始时间。
+
+    Args:
+        record: 待检查的记录。
+
+    Returns:
+        时间顺序不合法时为`True`；没有结束时间时为`False`。
+    """
     if record.finished_at is None:
         return False
     return record.started_at is None or record.finished_at < record.started_at
 
 
 def workspace_transaction_record_digest(record: WorkspaceTransactionRecord) -> str:
-    """计算事务记录除`record_digest`外全部字段的规范JSON摘要。"""
+    """计算事务记录除`record_digest`外全部字段的规范JSON摘要。
+
+    Args:
+        record: 事务记录（可以是用占位摘要构造的候选）。
+
+    Returns:
+        SHA-256十六进制串。
+    """
     return canonical_digest(
         record.model_dump(mode="json", exclude={"record_digest"}, warnings="error")
     )
 
 
 def new_transaction_record(plan: WorkspaceTransactionPlan) -> WorkspaceTransactionRecord:
-    """为一份计划构造初始的`prepared`记录（序号0、游标0）；记录的代际随计划的代际。"""
+    """为一份计划构造初始的`prepared`记录（序号0、游标0）；记录的代际随计划的代际。
+
+    保留权限代际的计划得到v3或v4记录，带父目录历史的v2计划得到v2记录，其余得到v1记录。
+    摘要的算法与`transition_transaction_record`相同：先用占位摘要构造未校验的候选，算出摘要后
+    再构造经过完整校验的记录。
+
+    Args:
+        plan: 已校验的事务计划。
+
+    Returns:
+        初始记录，没有开始与结束时间。
+    """
     from harnessix.delivery.preserved_mode_contracts import (
         new_preserved_mode_record,
         preserves_file_modes,
@@ -296,6 +391,12 @@ def transition_transaction_record(
         cursor: 新的已确认成员数。
         now: 本次迁移的时间。
         error_code: 进入`diverged`或`unknown`的原因码。
+
+    Returns:
+        与`record`同代际的新记录（尚未保存）。
+
+    Raises:
+        pydantic.ValidationError: 新记录的状态字段组合不合法（例如`published`时游标不等于成员数）。
     """
     from harnessix.delivery.preserved_mode_contracts import (
         preserves_file_modes,
@@ -350,12 +451,17 @@ def transition_transaction_record(
 # 校验器保证：只有重命名带原路径，且重命名的前后版本相同、两个路径不同；
 # 新增、删除、修改各自的前后存在性与种类相符。
 class WorkspaceDiffEntry(DeliveryContract):
+    # 变化种类。
     kind: DiffKind
+    # 文件路径；重命名时是改名后的路径。
     path: str = Field(min_length=1, max_length=4096)
     # 仅重命名时存在：改名前的路径。
     original_path: str | None = Field(default=None, min_length=1, max_length=4096)
+    # 变化前的版本；新增时是`absent`。
     before: WorkspaceFileVersion
+    # 变化后的版本；删除时是`absent`；重命名时与`before`相同。
     after: WorkspaceFileVersion
+    # 是否按二进制处理：任一侧正文含NUL或不是合法UTF-8时为真，正文段只写摘要。
     binary: bool
 
     @model_validator(mode="after")
@@ -392,12 +498,19 @@ _DIFF_PRESENCE_RULES: dict[str, tuple[tuple[str, str], str]] = {
 # 由diff.build_workspace_diff生成；Review JSONL与执行结果里的Diff预览都取自它。
 # 校验器保证：正文是合法UTF-8，utf8_bytes与sha256同正文一致。
 class WorkspaceDiffDocument(DeliveryContract):
+    # Diff文档版本。
     spec_version: Literal["harnessix.workspace-diff/v1"] = "harnessix.workspace-diff/v1"
+    # 生成这份Diff的事务ID。
     transaction_id: UUID
+    # 生成这份Diff的事务计划指纹。
     plan_fingerprint: Revision
+    # 每个文件一条结构化条目（重命名合并为一条），1～256条。
     entries: tuple[WorkspaceDiffEntry, ...] = Field(min_length=1, max_length=MAX_TRANSACTION_FILES)
+    # 完整Diff正文（不截断）；不出现在`repr`里。
     text: str = Field(repr=False)
+    # 正文的UTF-8字节数，1字节～64 MiB。
     utf8_bytes: int = Field(ge=1, le=MAX_WORKSPACE_DIFF_BYTES)
+    # 正文的SHA-256。
     sha256: Revision
 
     @model_validator(mode="after")

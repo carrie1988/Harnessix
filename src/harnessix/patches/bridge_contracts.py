@@ -18,23 +18,44 @@ BRIDGE_POLICY = "managed-patch-call/v1"
 
 
 def call_request_id(thread_id: UUID, turn_id: UUID, call_id: UUID, fingerprint: str) -> str:
-    """一次调用的稳定请求ID：策略标签、Thread、Turn、调用ID与调用指纹的摘要。"""
+    """一次调用的稳定请求ID：策略标签、Thread、Turn、调用ID与调用指纹的摘要。
+
+    Args:
+        thread_id: 调用所在的Thread。
+        turn_id: 调用所在的Turn。
+        call_id: 工具调用ID。
+        fingerprint: 调用指纹。
+
+    Returns:
+        摘要字符串；同一调用总是得到同一个ID。
+    """
     return digest((BRIDGE_POLICY, str(thread_id), str(turn_id), str(call_id), fingerprint))
 
 
 # 一次apply_patch调用的受管Patch计划：调用归属与指纹、稳定请求ID、后端计划身份与清单，以及覆盖其余
 # 字段的审批指纹（审批请求的request_fingerprint等于它）。
 class ManagedPatchCallPlan(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-call/v1"] = "managed-patch-call/v1"
+    # 调用所在的Thread。
     thread_id: UUID
+    # 调用所在的Turn。
     turn_id: UUID
+    # 工具调用ID。
     call_id: UUID
+    # 调用指纹。
     call_fingerprint: Revision
+    # 稳定请求ID，必须等于`call_request_id`由上面四项算出的值。
     request_id: Revision
+    # 后端计划所属的Workspace ID。
     workspace_id: UUID
+    # 后端计划ID。
     plan_id: UUID
+    # 单文件计划清单。
     manifest: PatchManifest
+    # Workspace ID、计划ID、请求ID与清单指纹的摘要。
     backend_fingerprint: Revision
+    # 除自身外全部字段的摘要。
     approval_fingerprint: Revision
 
     @model_validator(mode="after")
@@ -57,10 +78,16 @@ class ManagedPatchCallPlan(ReadContract):
 
 # 单文件受管Patch的公开输出：路径、状态与前后镜像摘要。
 class ManagedPatchOutput(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-output/v1"] = "managed-patch-output/v1"
+    # 文件路径。
     path: str = Field(min_length=1, max_length=1024)
+    # Patch状态。
     state: PatchState
+    # 前镜像的SHA-256。
     before_sha256: Revision
+    # 后镜像的SHA-256。
     after_sha256: Revision
 
+    # `path`字段的校验器，见`patch_path`。
     _path = field_validator("path")(patch_path)
