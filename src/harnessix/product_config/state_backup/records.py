@@ -29,17 +29,19 @@ from harnessix.sqlite_database import readonly_database
 from harnessix.thread.models import Thread, ToolResultContent, TrustedActionApprovalRequestContent
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
-# 只读Reader每执行这么多条SQLite虚拟机指令调用一次`control.interrupt`，长查询也能被取消或超时打断。
+# 只读Reader每执行 1000 条SQLite虚拟机指令调用一次`control.interrupt`：单条长查询执行期间，
+# 取消与期限也能及时生效。
 _PROGRESS_HANDLER_INSTRUCTION_COUNT = 1000
-# Workspace事务库的Blob目录；Blob文件名就是内容的SHA-256。
+# Workspace事务库的Blob目录（树内相对路径前缀）；每个Blob的文件名是其内容的SHA-256。
 _BLOB_PREFIX = "workspace-transactions/blobs/"
-# 进程Owner的运行目录：`process-owner/runs/<进程ID>/`下是回执与两份输出。
+# Process Owner的运行目录前缀，以及`process-owner/runs/<进程ID>/`下必须齐全的三个文件：
+# 回执、标准输出与标准错误。
 _OWNER_RUNS_PREFIX = "process-owner/runs/"
 _OWNER_RUN_FILES = ("receipt.json", "stdout.bin", "stderr.bin")
 
 
 def _invalid_state_error() -> KernelError:
-    """构造备份状态核验的统一错误（`product_backup_state_invalid`），不说明具体是哪一项。"""
+    """构造备份状态核验的统一错误`product_backup_state_invalid`；消息不说明是哪一项核验失败。"""
     return KernelError("product_backup_state_invalid", "产品备份Schema、原来源或跨Store事实不完整")
 
 
@@ -102,7 +104,11 @@ def _validate_plans_and_routes(
 def _validate_execution_plans(
     plans: SQLiteExecutionPlanStore, control: MaintenanceIOControl
 ) -> None:
-    """每个执行计划都能完整加载、与索引列一致，已有的审批记录绑定的是该计划的指纹。"""
+    """校验执行计划库：每个计划都能完整加载且与索引列一致，审批记录绑定的是该计划的指纹。
+
+    索引列（`plan_id`、`fingerprint`、`workspace_id`、`workspace_revision`）与加载出的计划不同，
+    或某个计划的审批记录指向另一个指纹时，抛出`product_backup_state_invalid`。
+    """
     for row in plans._db.execute(
         "SELECT plan_id,fingerprint,workspace_id,workspace_revision FROM execution_plans"
     ):
@@ -127,9 +133,11 @@ def _validate_routes(
     threads: tuple[Thread, ...],
     control: MaintenanceIOControl,
 ) -> None:
-    """每条Route的事件可读、执行计划与计划库一致；Route与Thread之间的引用两个方向都闭合。
+    """校验Action审计库中的Route，以及Route与Thread之间两个方向的引用。
 
-    Thread引用的Route必须存在；产品内置来源（`harnessix.product`）的Route必须被某个Thread引用。
+    要求：每条Route的审计事件都能读出；Route里的执行计划与计划库里的完全相同；Thread引用的每个
+    计划都有Route；产品内置来源（`binding.source == "builtin"`且`source_id == "harnessix.product"`）
+    的每条Route都被某个Thread引用。任一项不成立时抛出`product_backup_state_invalid`。
     """
     routes = audit.routes()
     route_ids = {route.plan.execution.plan_id for route in routes}
@@ -190,7 +198,7 @@ def _validate_delivery_store(
 def _validate_blob_names(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
-    """清单里的每个Blob不超过事务文件上限，文件名就是它内容的SHA-256。"""
+    """校验清单里的每个Blob：大小不超过`MAX_TRANSACTION_FILE_BYTES`，文件名等于内容的SHA-256。"""
     for path in paths:
         if not path.startswith(_BLOB_PREFIX):
             continue
@@ -207,7 +215,12 @@ def _validate_transaction_events(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> None:
-    """一个事务的事件序号从0连续、内容属于这个事务，事件引用的每个Blob都在清单里且相符。"""
+    """校验一个Workspace事务的事件序列，以及事件引用的Blob。
+
+    要求：事件按序号排列时，第`n`个事件的索引列序号与正文序号都等于`n`（从 0 开始，不跳号），
+    状态与索引列相同，计划与事务标识都与事务记录相同；每个事件引用的Blob都满足
+    `_require_listed_blob`。任一项不成立时抛出`product_backup_state_invalid`。
+    """
     rows = store._db.execute(
         "SELECT sequence,state,payload FROM workspace_transaction_events "
         "WHERE transaction_id=? ORDER BY sequence",
@@ -236,7 +249,9 @@ def _validate_mutation_blobs(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> None:
-    """事务计划里每个变更前后的文件版本，其内容Blob都在清单里，大小与摘要相符。"""
+    """校验事务计划里每个变更前后的文件版本：存在的版本（`presence == "file"`）其内容Blob都满足
+    `_require_listed_blob`；版本为“不存在”时没有Blob，不检查。
+    """
     for mutation in record.plan.mutations:
         for version in (mutation.before, mutation.after):
             if version.presence != "file":
@@ -253,7 +268,10 @@ def _require_listed_blob(
     size: int,
     sha256: str,
 ) -> None:
-    """被引用的Blob必须在受管清单里，且实际大小与摘要等于引用记载的值；否则抛出状态无效。"""
+    """要求被引用的Blob在受管清单`paths`里，且实际字节数与SHA-256等于引用记载的值。
+
+    Blob不在清单里时不读取文件；任一项不成立时抛出`product_backup_state_invalid`。
+    """
     path = _BLOB_PREFIX + sha256
     if path not in paths or file_digest(tree, path, control) != (size, sha256):
         raise _invalid_state_error()
@@ -286,7 +304,12 @@ def _inventory_reader(
 
 
 def _validate_workspace_leases(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
-    """核对Workspace租约表各行的形状；仍有持有者且未过期的租约说明产品没有停，拒绝。"""
+    """校验Workspace Lease表：每一行形状正确，且没有仍被持有、尚未到期的Lease。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，某一行形状不对；`product_backup_not_quiet`，
+            某个Lease有持有者且到期时间晚于当前时间，说明产品仍在运行。
+    """
     with closing(readonly_database(tree.path / "workspace-leases.db")) as database:
         database.set_progress_handler(control.interrupt, _PROGRESS_HANDLER_INSTRUCTION_COUNT)
         for workspace, owner, token, expiry, updated in database.execute(
@@ -302,10 +325,11 @@ def _validate_workspace_leases(tree: PrivateStateTree, control: MaintenanceIOCon
 def _is_well_formed_lease(
     workspace: Any, owner: Any, token: Any, expiry: Any, updated: Any
 ) -> bool:
-    """Workspace租约表的一行是否形状正确。
+    """判断Workspace Lease表的一行是否形状正确。
 
-    要求Workspace标识是64位小写十六进制，令牌是正整数，到期与更新时间是有限数，持有者为空
-    或是1到128个字符的文本。按列的顺序逐项判断，前一项不成立时不再看后面的列。
+    要求：Workspace标识是 64 个小写十六进制字符；令牌是不小于 1 的整数；到期时间与更新时间是有限
+    数（不是NaN或无穷）；持有者为`None`，或是 1 到 128 个字符的文本。按列的顺序逐项判断，前一项
+    不成立时不再看后面的列；到期或更新时间不是数值时`math.isfinite`抛出`TypeError`。
     """
     return (
         type(workspace) is str
@@ -321,10 +345,16 @@ def _is_well_formed_lease(
 def _validate_process_store(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
-    """核对进程租约库（存在时）。
+    """校验Process Lease库；清单里没有`PROCESS_DATABASE`时直接返回。
 
-    不能有活动租约；每条租约绑定的执行计划指纹一致、事件序号连续；带Owner身份的租约必须
-    有齐全的回执与输出文件。
+    步骤：
+    1. 仍有活动Lease时抛出`product_backup_not_quiet`；
+    2. 逐条加载Lease，核对绑定的执行计划指纹与事件序列（`_load_process_leases`）；
+    3. 核对`process-owner/runs/`下每个文件属于某个Lease，回执的MAC有效且不在运行中，输出文件的
+       大小与摘要等于Lease记载的值（`_validate_process_files`）；
+    4. 带Owner身份的每个Lease，其运行目录下的三个文件都在清单里（`_require_owner_run_files`）。
+    第 2 至 4 步的不一致抛出`product_backup_state_invalid`；回执仍为运行中时抛出
+    `product_backup_not_quiet`。
     """
     if PROCESS_DATABASE not in paths:
         return
@@ -352,7 +382,10 @@ def _validate_process_store(
 def _load_process_leases(
     store: SQLiteProcessLeaseStore, plans: SQLiteExecutionPlanStore, control: MaintenanceIOControl
 ) -> dict[str, ProcessLease]:
-    """逐条加载进程租约，核对它绑定的执行计划指纹与事件序列；返回按进程ID索引的租约。"""
+    """逐条加载Process Lease，核对绑定的执行计划指纹与事件序列，返回按进程ID索引的Lease。
+
+    Lease记载的计划指纹与计划库中该计划的指纹不同时抛出`product_backup_state_invalid`。
+    """
     leases = {}
     for (identity,) in store._db.execute("SELECT process_id FROM process_leases"):
         control.checkpoint()
@@ -367,7 +400,11 @@ def _load_process_leases(
 def _validate_lease_events(
     store: SQLiteProcessLeaseStore, identity: str, control: MaintenanceIOControl
 ) -> None:
-    """一条进程租约的事件序号从0连续，状态与索引列一致，且都属于这个进程。"""
+    """校验一个Process Lease的事件序列。
+
+    要求：第`n`个事件的索引列序号与正文序号都等于`n`（从 0 开始，不跳号），状态与索引列相同，
+    事件里的进程ID等于`identity`。任一项不成立时抛出`product_backup_state_invalid`。
+    """
     rows = store._db.execute(
         "SELECT sequence,state,payload FROM process_lease_events "
         "WHERE process_id=? ORDER BY sequence",
@@ -387,14 +424,17 @@ def _validate_lease_events(
 
 
 def _require_owner_run_files(leases: dict[str, ProcessLease], paths: tuple[str, ...]) -> None:
-    """带Owner身份的租约，其运行目录下的回执与两份输出文件都必须在受管清单里。"""
-    listed = set(paths)
+    """要求每个带Owner身份的Process Lease，其运行目录下的`_OWNER_RUN_FILES`都在受管清单里。
+
+    缺少任何一个文件时抛出`product_backup_state_invalid`；没有Owner身份的Lease不检查。
+    """
+    listed_paths = set(paths)
     for identity, lease in leases.items():
         if lease.owner_identity is None:
             continue
         prefix = _OWNER_RUNS_PREFIX + identity + "/"
-        required = {prefix + name for name in _OWNER_RUN_FILES}
-        if not required <= listed:
+        required_paths = {prefix + name for name in _OWNER_RUN_FILES}
+        if not required_paths <= listed_paths:
             raise _invalid_state_error()
 
 

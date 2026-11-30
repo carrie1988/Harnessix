@@ -107,7 +107,7 @@ async def scan_product_action_recovery(
 def _restore_missing_plans(
     plans: SQLiteExecutionPlanStore, routes: tuple[ActionRouteSnapshot, ...]
 ) -> tuple[int, int]:
-    """把每条Route里的执行计划与计划库对照：缺失的补存，内容不同的只计数。
+    """把每条Route里的执行计划与执行计划库对照：库里缺失的计划按Route补存，内容不同的只计数。
 
     Returns:
         补存的计划数与内容不一致的计划数。
@@ -135,10 +135,11 @@ def _restore_missing_plans(
 def _count_route_reference_gaps(
     routes: tuple[ActionRouteSnapshot, ...], session_refs: _SessionActionReferences
 ) -> tuple[int, int]:
-    """会话与Route之间两个方向的断链。
+    """统计会话与Route之间两个方向的断链。
 
     Returns:
-        会话引用了但Audit里没有的计划数，以及产品内置来源的Route中没有任何会话引用的个数。
+        二元组：会话引用了、但Audit里没有Route的计划个数；产品内置来源（`binding.source ==
+        "builtin"`且`source_id == "harnessix.product"`）的Route中，没有被任何会话引用的个数。
     """
     route_ids = frozenset(route.plan.execution.plan_id for route in routes)
     product_route_ids = frozenset(
@@ -155,7 +156,11 @@ def _count_route_reference_gaps(
 async def _count_artifact_orphans(
     artifacts: SQLiteArtifactStore, session_refs: _SessionActionReferences
 ) -> int:
-    """没有会话引用的Action Artifact个数：审批Diff对照审批请求，命令输出对照Action结果。"""
+    """统计没有会话引用的Action Artifact个数。
+
+    用途为`action_review`的审批Diff Artifact，对照会话里审批请求的调用标识；其余用途（命令输出）
+    对照会话里Action结果的调用标识。
+    """
     artifact_orphans = 0
     for purpose, call_id in await artifacts.action_recovery_inventory():
         referenced = (
@@ -167,20 +172,25 @@ async def _count_artifact_orphans(
     return artifact_orphans
 
 
-# 由Process Owner执行的产品Action（进程Profile、命令Profile、宿主命令）的执行器标识前缀。
+# 由Process Owner执行的三类产品Action（进程Profile、命令Profile、宿主命令）的执行器标识前缀。
 _PROCESS_EXECUTOR_PREFIXES = (
     "product.process-profile.",
     "product.command-profile.",
     "product.host-command.",
 )
-# 命令Route处于这些状态时，它的Lease仍可能在使用中，扫描不去对账。
+# 命令Route处于这三种状态之一时，启动扫描不对它的Lease对账；没有对应Route、或Route处于其他
+# 状态的未终结Lease才算孤儿。
 _LIVE_PROCESS_ROUTE_STATES = frozenset({"running", "unknown", "reconciling"})
 
 
 async def _reconcile_orphan_leases(
     supervisor: ProductProcessSupervisor, routes: tuple[ActionRouteSnapshot, ...]
 ) -> int:
-    """对没有活着的命令Route对应的未终结Lease逐个对账，使它收敛到终态；返回对账的个数。"""
+    """对孤儿Lease逐个调用`supervisor.reconcile`，使其收敛到终态，返回对账的Lease个数。
+
+    孤儿Lease指Process Owner里尚未终结、且没有处于`_LIVE_PROCESS_ROUTE_STATES`的命令Route对应的
+    Lease。对账按`supervisor.active_leases()`返回的顺序逐个等待完成。
+    """
     process_routes = {
         route.plan.execution.plan_id: route
         for route in routes

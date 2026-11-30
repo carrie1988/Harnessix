@@ -372,11 +372,25 @@ def _open_private_file(
     writable: bool = False,
     metadata_only: bool = False,
 ) -> Iterator[int]:
-    """`PrivateStateTree.open_file`的实现。
+    """`PrivateStateTree.open_file`的实现：打开树内一个私有文件，交出描述符，退出时复核。
 
-    打开前后各复核一次树根。POSIX上经逐级目录描述符打开、不跟随符号链接，退出前确认
-    描述符与路径仍指向同一个未被改动的文件；Windows上经原生句柄链打开并转成CRT描述符，
-    退出前用原生修订身份做同样的确认。
+    步骤：
+    1. `metadata_only`与`create`或`writable`同时为真时抛出`ValueError`，此时还没有访问任何文件；
+    2. 校验`relative`的写法并复核树根；`create`时先逐级创建缺失的父目录；
+    3. POSIX上经逐级目录描述符以`O_NOFOLLOW`打开叶文件并核对私有；Windows上经原生句柄链打开，
+       核对父目录链身份后把句柄转成CRT描述符；
+    4. 交出描述符，由调用方读写；
+    5. 调用方正常退出后，再复核树根，并确认描述符与路径仍指向同一个未被改动的私有文件（POSIX上
+       比较`_revision`，Windows上比较原生修订身份）；POSIX上新建的文件还会同步父目录。
+    调用方在第 4 步抛出异常时不做第 5 步的复核，描述符与句柄照常关闭。逐级打开与退出复核防止
+    其他进程在打开前后把文件或某一级目录换成符号链接、硬链接或别人的文件。
+
+    Raises:
+        ValueError: 第 1 步的参数组合无效。
+        KernelError: 路径写法无效、树根被替换或核对不通过（`product_backup_files_invalid`；POSIX上
+            私有性检查失败时为`publication_key_unavailable`）。
+        OSError: 打开、创建或查询文件的系统调用失败；POSIX上`create`而文件已存在时为
+            `FileExistsError`。
     """
     if metadata_only and (create or writable):
         raise ValueError("元数据观察不能创建或修改文件")
@@ -415,9 +429,10 @@ def _open_posix_file(
     create: bool,
     writable: bool,
 ) -> tuple[int, int]:
-    """经逐级目录描述符打开（或独占新建）叶文件，不跟随符号链接，并核对它私有。
+    """经逐级目录描述符打开（`create`时独占新建）叶文件，不跟随符号链接，并核对文件私有。
 
-    两个描述符都登记到`resources`，随上下文一起关闭。
+    私有的含义见`session_key.posix._private`：文件属于当前用户、权限恰为`0600`、只有一个硬链接；
+    Darwin上还要求没有扩展ACL。父目录与文件两个描述符都登记到`resources`，随上下文一起关闭。
 
     Returns:
         父目录描述符与文件描述符。
@@ -438,7 +453,12 @@ def _open_posix_file(
 def _verify_posix_file(
     tree: PrivateStateTree, relative: str, descriptor: int, parent: int, *, created: bool
 ) -> None:
-    """退出前确认描述符与路径仍指向同一个未被改动的私有文件；新建的文件再把父目录落盘。"""
+    """退出前复核POSIX文件：描述符与路径仍是同一个未被改动的私有文件。
+
+    比较描述符的`fstat`与路径的`lstat`得到的`_revision`（设备、inode、权限、大小、链接数、时间戳），
+    不同则抛出`product_backup_files_invalid`；然后再核对一次私有性。`created`为真时同步父目录，
+    让新建的目录项落盘。
+    """
     from harnessix.product_config.session_key.posix import _private, _private_acl
 
     if _revision(os.fstat(descriptor)) != _revision((tree.path / relative).lstat()):
@@ -449,7 +469,8 @@ def _verify_posix_file(
         os.fsync(parent)
 
 
-# `WindowsKeyFiles.open`的Win32创建方式：只新建（已存在则失败）与只打开已有。
+# `WindowsKeyFiles.open`的`create`参数取值（Win32 `CreateFileW`的创建方式）：
+# `1`只新建，文件已存在时失败；`3`只打开已有文件。
 _WINDOWS_CREATE_NEW = 1
 _WINDOWS_OPEN_EXISTING = 3
 
@@ -464,10 +485,10 @@ def _open_windows_file(
     writable: bool,
     metadata_only: bool,
 ) -> tuple[int, int]:
-    """经原生句柄链打开（或新建）叶文件，核对父目录链身份后把句柄转成CRT描述符。
+    """经原生句柄链打开（`create`时新建）叶文件，核对父目录链身份后把句柄转成CRT描述符。
 
-    写入与新建都独占打开。父目录链与描述符登记到`resources`；描述符关闭时底层句柄随之释放，
-    转换失败时句柄在这里关闭。
+    `create`或`writable`为真时以独占方式打开。父目录句柄链与CRT描述符登记到`resources`；
+    CRT描述符关闭时底层句柄随之释放；`open_osfhandle`转换失败时在本函数里关闭句柄后重新抛出。
 
     Returns:
         CRT文件描述符与它所拥有的原生句柄（退出前复核要用）。
@@ -552,7 +573,7 @@ def _tree_files(
     1. 弹出一个目录，先经受管端口打开一次，核对它仍然私有；
     2. 按名字排序列出它的目录项，每一项计数，超过`_MAX_LISTED_ENTRY_COUNT`即失败（列举有界）；
     3. 子目录须被`directories`允许，压栈待访问；普通文件经受管端口打开一次验权后记入结果；
-       既非目录也非普通文件的项（符号链接、设备等）一律拒绝。
+       既非目录也非普通文件的项（包括符号链接）一律拒绝。
     只有`transient`认可的文件可以在途中消失；最后结果数不超过`MAX_STATE_FILES`，并再复核一次树根。
     """
     output: list[str] = []
@@ -586,12 +607,13 @@ def _tree_files(
     return tuple(sorted(output))
 
 
-# 遍历途中见到的目录项（文件、目录和途中消失的项）总数上限：普通文件上限的两倍。
+# `_tree_files`一次遍历最多处理的目录项个数（文件、目录与途中消失的项都计入），
+# 取普通文件上限`MAX_STATE_FILES`的两倍。
 _MAX_LISTED_ENTRY_COUNT = MAX_STATE_FILES * 2
 
 
 def _verify_directory(tree: PrivateStateTree, prefix: str) -> None:
-    """打开一次树内子目录以核对它（及途经的各级目录）私有，随即关闭。"""
+    """经受管端口打开一次树内子目录`prefix`，核对该目录及途经的各级目录私有，随即关闭。"""
     if os.name == "posix":
         with _posix_directory(tree, _parts(prefix)):
             pass
@@ -602,20 +624,27 @@ def _verify_directory(tree: PrivateStateTree, prefix: str) -> None:
 
 
 def _require_allowed_directory(directories: Callable[[str], bool] | None, relative: str) -> None:
-    """子目录必须被`directories`允许出现（None表示不限制）；否则抛出统一的文件错误。"""
+    """要求子目录`relative`被`directories`允许出现。
+
+    `directories`为`None`时不限制；返回假时抛出`file_error()`（`product_backup_files_invalid`）。
+    """
     if directories is not None and not directories(relative):
         raise file_error()
 
 
 def _is_transient(transient: Callable[[str], bool] | None, relative: str) -> bool:
-    """`relative`是否属于允许在列举途中消失的文件。"""
+    """判断`relative`是否属于允许在列举途中消失的文件；`transient`为`None`时一律不允许。"""
     return transient is not None and transient(relative)
 
 
 def _read_entry_stat(
     tree: PrivateStateTree, relative: str, transient: Callable[[str], bool] | None
 ) -> os.stat_result | None:
-    """目录项本身（不跟随链接）的属性；允许消失的项已不存在时返回None，其余缺失照常抛出。"""
+    """读取目录项本身（不跟随符号链接）的`lstat`结果。
+
+    目录项已不存在且属于允许消失的文件时返回`None`；其他目录项不存在时照常抛出
+    `FileNotFoundError`。
+    """
     try:
         return (tree.path / relative).lstat()
     except FileNotFoundError:

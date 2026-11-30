@@ -62,7 +62,7 @@ class ProductGitDeliverySource(DeliveryContract):
 def _index_workspace_read_observations(
     workspace: WorkspaceSnapshot,
 ) -> dict[str, WorkspaceResourceObservation]:
-    """Snapshot里对Workspace内文件（不含根目录本身）的读取观察，按路径索引。"""
+    """返回Snapshot中位于Workspace内、访问方式为读取的观察（不含根目录`.`），按路径索引。"""
     return {
         item.path: item
         for item in workspace.resources
@@ -73,7 +73,7 @@ def _index_workspace_read_observations(
 def _has_valid_identities_paths_and_size(
     source: ProductGitDeliverySource, observations_by_path: dict[str, WorkspaceResourceObservation]
 ) -> bool:
-    """来源的身份、路径与容量是否有效。
+    """判断Git交付来源的事务身份、变化路径与镜像容量是否有效。
 
     要求：事务不重复；路径已按Snapshot的平台规范化，且比较键（Windows上大小写折叠）严格升序，
     因此不会有两条路径指向同一文件；每条路径都被Snapshot读取观察过；前后镜像总字节不超过事务上限。
@@ -99,7 +99,11 @@ def _has_valid_identities_paths_and_size(
 def _is_final_version_observed(
     mutation: WorkspaceMutation, observation: WorkspaceResourceObservation
 ) -> bool:
-    """变化后的版本与Snapshot观察到的种类、摘要与大小相同（删除对应观察到“不存在”）。"""
+    """判断变化后的版本是否与Snapshot观察到的种类、SHA-256与大小都相同。
+
+    变化后文件不存在（`presence == "absent"`）时，Snapshot应观察到种类`missing`；否则应观察到
+    种类`file`。
+    """
     after = mutation.after
     expected_kind = "missing" if after.presence == "absent" else "file"
     observed_version = (observation.kind, observation.content_sha256, observation.size)

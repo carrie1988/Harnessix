@@ -98,11 +98,13 @@ def _sync_directory(path: Path) -> None:
         os.close(descriptor)
 
 
-def _lock(path: Path) -> int:
+def _acquire_migration_lock(path: Path) -> int:
     """打开（必要时创建）迁移锁文件并非阻塞地加排他锁，返回由调用方关闭的文件描述符。
 
-    加锁前核对锁文件是当前用户独占的普通文件，且打开的正是路径上的那个文件，防止锁被换成
-    链接或别人的文件。关闭描述符即释放锁；锁文件留在原处。
+    加锁前依次核对：锁文件若已存在，必须是普通文件且POSIX上组和其他用户没有权限；以
+    `O_NOFOLLOW`打开后，描述符与路径上的目录项必须是同一个只有一个硬链接的普通文件，POSIX上还须
+    属于当前用户且权限为`0600`。这些检查防止别的用户预先放置或中途替换锁文件（换成符号链接、
+    硬链接或别人的文件）来干扰迁移。关闭描述符即释放锁；锁文件留在原处，下次迁移复用。
 
     Raises:
         KernelError: `product_config_busy`，另一个进程正在迁移；`product_config_lock`，锁文件
@@ -131,27 +133,33 @@ def _lock(path: Path) -> int:
 
 
 def _validate_existing_lock_file(path: Path) -> None:
-    """锁文件已存在（含悬空链接）时，核对它是普通文件，且在POSIX上组和其他用户没有任何权限。
+    """校验已存在的锁文件：必须是普通文件，且在POSIX上组和其他用户没有任何权限。
+
+    锁文件不存在时直接返回，由调用方创建。悬空的符号链接也算“已存在”，因为`lstat`看到的是
+    符号链接本身，不是普通文件，所以会被拒绝。
 
     Raises:
-        KernelError: `product_config_lock`，读不到文件信息或文件不安全。
+        KernelError: `product_config_lock`，`lstat`失败（消息“配置迁移锁不可用”），或锁文件不是
+            普通文件、POSIX上权限位含组或其他用户的权限（消息“配置迁移锁不安全”）。
     """
     if not (path.exists() or path.is_symlink()):
         return
     try:
-        info = path.lstat()
+        lock_stat = path.lstat()
     except OSError:
         raise KernelError("product_config_lock", "配置迁移锁不可用") from None
-    is_regular = stat.S_ISREG(info.st_mode)
-    is_shared_with_others = os.name == "posix" and bool(info.st_mode & 0o077)
+    is_regular = stat.S_ISREG(lock_stat.st_mode)
+    is_shared_with_others = os.name == "posix" and bool(lock_stat.st_mode & 0o077)
     if not is_regular or is_shared_with_others:
         raise KernelError("product_config_lock", "配置迁移锁不安全")
 
 
 def _is_same_private_file(opened: os.stat_result, linked: os.stat_result) -> bool:
-    """打开的描述符与路径上的目录项是同一个只有一个硬链接的普通文件；POSIX上还须属于当前用户且权限恰为0600。
+    """判断已打开的锁文件与路径上的目录项是不是同一个私有普通文件。
 
-    同一文件靠设备号加inode确认：打开之后路径被换成别的文件时两者不再相同。
+    成立的条件：`opened`（`fstat`结果）与`linked`（`lstat`结果）都是普通文件，设备号与inode
+    相同，硬链接数为 1；POSIX上文件还须属于当前用户且权限恰为`0600`。打开之后路径被换成别的
+    文件时，两者的设备号或inode不再相同，判断不成立。
     """
     is_regular_pair = stat.S_ISREG(opened.st_mode) and stat.S_ISREG(linked.st_mode)
     is_same_file = opened.st_dev == linked.st_dev and opened.st_ino == linked.st_ino
@@ -163,7 +171,7 @@ def _is_same_private_file(opened: os.stat_result, linked: os.stat_result) -> boo
 
 
 def _close_if_open(descriptor: int | None) -> None:
-    """关闭已经打开的描述符；还没打开（None）时什么都不做。"""
+    """关闭已经打开的描述符；`descriptor`为`None`（还没打开）时什么都不做。"""
     if descriptor is not None:
         os.close(descriptor)
 
@@ -201,7 +209,7 @@ def migrate_product_config_file(
     if not _is_sha256_hex(expected_source_sha256):
         raise KernelError("product_config_migration_invalid", "迁移期望摘要无效")
     parent, target = _resolve_migration_target(path)
-    lock_descriptor = _lock(parent / f".{target.name}.migration.lock")
+    lock_descriptor = _acquire_migration_lock(parent / f".{target.name}.migration.lock")
     temporary = parent / f".{target.name}.{uuid4().hex}.tmp"
     trigger = fault or (lambda _: None)
     try:
@@ -219,19 +227,20 @@ def migrate_product_config_file(
 
 
 def _is_sha256_hex(value: str) -> bool:
-    """`value`是64位小写十六进制的SHA-256摘要。"""
+    """判断`value`是否是 64 个小写十六进制字符组成的SHA-256摘要。"""
     return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
 
 
 def _compute_sha256(content: bytes) -> str:
-    """字节内容的SHA-256十六进制摘要。"""
+    """计算`content`的SHA-256摘要，返回小写十六进制文本。"""
     return hashlib.sha256(content).hexdigest()
 
 
 def _resolve_migration_target(path: str | Path) -> tuple[Path, Path]:
-    """配置文件所在目录（解析掉符号链接后的真实路径）与位于该目录下的配置文件路径。
+    """解析配置文件所在目录的真实路径，返回该目录与目录下的配置文件路径。
 
-    只解析目录，文件名保持原样，锁文件、临时文件与备份都放在同一个真实目录里。
+    只对目录调用`resolve`，文件名保持原样，不跟随配置文件本身的符号链接。锁文件、临时文件与
+    备份都放在这个真实目录里。
 
     Raises:
         KernelError: `product_config_unavailable`，目录不存在或无法解析。
@@ -251,9 +260,16 @@ def _migrate_while_locked(
     expected_source_sha256: str,
     trigger: Callable[[str], None],
 ) -> ConfigMigrationReceipt:
-    """持有迁移锁时执行迁移本身：核对来源、写临时文件、保留备份、再核对、原子替换。
+    """在调用方已持有迁移锁时执行迁移本身。
 
-    已是v2的文件不做任何改动，直接返回`changed=False`的收据。临时文件由调用方清理。
+    步骤：
+    1. 读取配置文件，摘要与`expected_source_sha256`不同时抛出`product_config_conflict`；
+    2. 解析文件；已是v2时不做任何改动，返回`changed=False`的收据；
+    3. 把v1换算成v2，写入临时文件并落盘，然后触发故障点`migration.after_temporary_fsync`；
+    4. 确保备份`<文件名>.v1.<源摘要>.bak`存在且内容正确，然后触发`migration.after_backup_fsync`；
+    5. 再读一次配置文件，摘要变化时抛出`product_config_conflict`（原文件未被替换）；
+    6. 用临时文件原子替换配置文件，同步目录，然后触发`migration.after_replace_fsync`。
+    任何一步失败时临时文件由调用方删除；第 6 步之前失败时原配置文件保持不变。
     """
     source = read_product_config_bytes(target)
     source_sha256 = _compute_sha256(source)
@@ -276,7 +292,8 @@ def _migrate_while_locked(
     trigger("migration.after_temporary_fsync")
     _ensure_v1_backup(parent, backup, source, source_sha256)
     trigger("migration.after_backup_fsync")
-    # 锁内再次核对源字节，避免外部非协作写入覆盖新版本。
+    # 迁移锁只约束同样取锁的迁移进程，不阻止其他程序在第 1 步之后改写配置文件。替换前再核对
+    # 一次，发现变化就放弃，迁移结果不会覆盖其他程序的改写。
     if _compute_sha256(read_product_config_bytes(target)) != source_sha256:
         raise KernelError("product_config_conflict", "产品配置在迁移期间发生变化")
     os.replace(temporary, target)
@@ -292,7 +309,10 @@ def _migrate_while_locked(
 
 
 def _ensure_v1_backup(parent: Path, backup: Path, source: bytes, source_sha256: str) -> None:
-    """确保v1来源有一份备份：已有同名备份时核对内容相同（上次未完成的迁移留下的），否则新写一份。
+    """确保v1来源有一份内容正确的备份。
+
+    备份已存在时（上一次迁移在替换前失败会留下备份）只核对其摘要等于`source_sha256`，不改写；
+    不存在时以`0600`独占新建备份、写入`source`并同步目录。
 
     Raises:
         KernelError: `product_config_backup_conflict`，同名备份已存在但内容不同。

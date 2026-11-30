@@ -46,11 +46,12 @@ DiagnosticScope = Literal["config", "profile", "provider", "secret", "dependency
 # Provider标识与Profile标识的格式。
 _IDENTIFIER = r"^[a-z][a-z0-9_-]{0,63}$"
 _SECRET_NAME = r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"
-# 回退链的上限：展开后最多6个Profile（ProfileSelection的三条链也最多6项），链上各Profile的
-# max_attempts合计最多32次；v1与v2使用同一组上限。
+# 回退链的上限：一条链展开后最多 6 个Profile（`ProfileSelection`的三个链元组也最多 6 项），
+# 链上各Profile的`max_attempts`合计最多 32 次。v1与v2的配置校验使用同一组上限。
 _MAX_CHAIN_PROFILE_COUNT = 6
 _MAX_CHAIN_ATTEMPT_COUNT = 32
-# 思考模式下响应字节上限的下限按每个输出Token 128字节计：推理约60字节/Token，留出余量。
+# 实际会思考的Profile，其`max_response_bytes`不得小于`max_output_tokens`× 128 字节：
+# 推理输出约 60 字节/Token，按 128 字节/Token 计算留出余量。
 _THINKING_RESPONSE_BYTES_PER_TOKEN = 128
 
 
@@ -137,7 +138,8 @@ class ProviderDefinition(ProductConfigContract):
             # 已求证端点的推理与回答共用max_tokens。
             raise ValueError("思考协议要求输出Token参数为max_tokens")
         host = urlsplit(self.base_url).hostname
-        # 本机回环端点无需声明；内网地址只有用户显式声明self_hosted时才算本地端点。
+        # 本机回环地址总是本地端点；内网地址只有在用户显式声明`self_hosted`时才算本地端点。
+        # 只有本地端点可以声明`self_hosted`或`pricing="free"`。
         is_declared_private = self.self_hosted and is_private_network_host(host)
         is_local_endpoint = is_declared_private or host in LOOPBACK_HOSTS
         if self.self_hosted and not is_local_endpoint:
@@ -149,7 +151,11 @@ class ProviderDefinition(ProductConfigContract):
 
 
 def _has_openai_only_options(provider: ProviderDefinition) -> bool:
-    """是否声明了只对OpenAI Chat协议有意义的选项：输出Token参数、思考协议、工具选择、紧凑结果。"""
+    """判断Provider是否设置了只对OpenAI Chat协议有意义的四个选项中的任意一个。
+
+    四个选项是`output_token_parameter`、`thinking_protocol`、`omit_tool_choice`与
+    `compact_tool_results`；Anthropic端点设置其中任意一个都会被拒绝。
+    """
     return (
         provider.output_token_parameter is not None
         or provider.thinking_protocol is not None
@@ -271,8 +277,10 @@ class ProductConfigV2(ProductConfigContract):
     def valid_graph(self) -> Self:
         """核对凭据来源、Provider、Profile之间的引用，以及每条回退链的长度、能力与思考上限。
 
-        各项检查按固定顺序进行，同时违反多条时报告最先检查到的一条：先查三张表的排序与唯一，
-        再查Provider的凭据引用，最后逐个Profile依次查Provider引用、思考上限与回退链。
+        检查按以下顺序进行；配置同时违反多条约束时，抛出的`ValueError`对应顺序中最先失败的一项：
+        1. 三张表各自的排序与唯一性、环境变量不重复、活动Profile存在（`_validate_table_order`）；
+        2. 每个Provider的凭据引用与凭据来源一致（`_validate_provider_credentials`）；
+        3. 按`profiles`的顺序逐个检查Profile：引用的Provider存在、思考设置与上限、回退链。
         """
         _validate_table_order(self)
         _validate_provider_credentials(self)
@@ -326,15 +334,18 @@ class ProductConfigV2(ProductConfigContract):
 
 
 def _is_sorted_unique(values: list[str]) -> bool:
-    """列表已按升序排列且没有重复项。"""
+    """判断`values`是否已按升序排列且不含重复项。"""
     return values == sorted(values) and len(set(values)) == len(values)
 
 
 def _validate_table_order(config: ProductConfigV2) -> None:
-    """凭据来源、Provider、Profile三张表各按标识排序且唯一，环境变量不重复，活动Profile存在。
+    """校验三张表的顺序与唯一性，以及活动Profile存在。
+
+    依次检查：凭据来源按凭据名称升序且不重复；同一个环境变量只出现在一条凭据来源里；Provider按
+    `provider_id`升序且不重复；Profile按`profile_id`升序且不重复；`active_profile`是已有的Profile。
 
     Raises:
-        ValueError: 按上述顺序第一条不满足的约束。
+        ValueError: 上述检查中第一项不成立的那一项，消息说明是哪张表或哪个字段。
     """
     source_names = [item.secret.name for item in config.secret_sources]
     environment_variables = [item.environment_variable for item in config.secret_sources]
@@ -353,7 +364,11 @@ def _validate_table_order(config: ProductConfigV2) -> None:
 
 
 def _validate_provider_credentials(config: ProductConfigV2) -> None:
-    """每个Provider引用的凭据都有来源，且名称与版本和来源声明的完全相同；否则抛ValueError。"""
+    """校验每个Provider引用的凭据都有一条同名的凭据来源，且两边的版本相同。
+
+    Raises:
+        ValueError: 某个Provider引用的凭据名称没有来源，或版本与来源声明的不同。
+    """
     sources = {item.secret.name: item.secret for item in config.secret_sources}
     for provider in config.providers:
         if sources.get(provider.credential.name) != provider.credential:
@@ -363,24 +378,34 @@ def _validate_provider_credentials(config: ProductConfigV2) -> None:
 def _require_profile_provider(
     profile: ModelProfile, providers: dict[str, ProviderDefinition]
 ) -> ProviderDefinition:
-    """Profile引用的Provider；引用不存在时抛ValueError。"""
+    """返回`profile`引用的Provider。
+
+    Raises:
+        ValueError: `profile.provider_id`不在`providers`里。
+    """
     if profile.provider_id not in providers:
         raise ValueError("Profile Provider引用不存在")
     return providers[profile.provider_id]
 
 
 def _validate_thinking_limits(profile: ModelProfile, provider: ProviderDefinition) -> None:
-    """思考设置与Provider协议相容；实际会思考时，输出上限与传输上限足以容纳推理输出。
+    """校验Profile的思考设置与Provider的思考协议相容，以及会思考时各项上限足够大。
+
+    只有实际思考模式（`effective_thinking`）不是`off`时才检查上限：`max_output_tokens`不小于
+    `THINKING_MIN_OUTPUT_TOKENS`；`max_chunks`不小于`max_output_tokens`；`max_response_bytes`
+    不小于`max_output_tokens`×`_THINKING_RESPONSE_BYTES_PER_TOKEN`。
 
     Raises:
-        ValueError: 思考设置与协议不相容，或某项上限不足。
+        ValueError: 思考设置与协议不相容（由`options.validate_profile_thinking`抛出），或上述某项
+            上限不足。
     """
     options.validate_profile_thinking(profile, provider.thinking_protocol)
     if effective_thinking(profile, provider) == "off":
         return
     if profile.max_output_tokens < THINKING_MIN_OUTPUT_TOKENS:
         raise ValueError("思考模式的推理计入输出上限，Profile输出上限至少16384")
-    # 推理约一个SSE帧、约60字节/Token：传输上限须容纳用满的输出，否则中途误判为传输失败。
+    # 推理输出约每个Token一个SSE帧、约 60 字节。帧数或字节上限小于用满输出所需时，一次正常的
+    # 长推理会在中途被误判为传输失败。
     has_too_few_frames = profile.max_chunks < profile.max_output_tokens
     min_response_bytes = _THINKING_RESPONSE_BYTES_PER_TOKEN * profile.max_output_tokens
     has_too_few_bytes = profile.max_response_bytes < min_response_bytes
@@ -391,10 +416,16 @@ def _validate_thinking_limits(profile: ModelProfile, provider: ProviderDefinitio
 def _validate_fallback_chain(
     config: ProductConfigV2, profile: ModelProfile, profiles: dict[str, ModelProfile]
 ) -> None:
-    """回退引用都存在，展开后的回退链不超过上限，链上每个候选满足该Profile要求的能力。
+    """校验`profile`的回退链：引用存在、展开后不超过上限、每个候选具备所要求的能力。
+
+    依次检查：`fallback_profiles`里的每个标识都是已有的Profile；按`profile_chain`展开后的链
+    不超过`_MAX_CHAIN_PROFILE_COUNT`个Profile，且各Profile的`max_attempts`合计不超过
+    `_MAX_CHAIN_ATTEMPT_COUNT`；链上每个候选（含`profile`自身）的`capabilities`都满足
+    `profile.required_capabilities`。
 
     Raises:
-        ValueError: 引用不存在、回退关系有环或重复、链超过上限，或某个候选能力不足。
+        ValueError: 回退引用不存在；回退关系有环或展开后重复（由`profile_chain`抛出）；链超过
+            上限；或某个候选的能力不满足要求。
     """
     if any(item not in profiles for item in profile.fallback_profiles):
         raise ValueError("Fallback Profile引用不存在")
