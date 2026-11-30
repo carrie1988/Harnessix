@@ -66,6 +66,21 @@ _WORKSPACE_PATCH_PLANNING_FAILURES = {
 }
 
 
+# 产品内置补丁Tool的绑定身份：(来源, 来源ID, Tool名称, 执行器ID)。只有这个Tool的确定性拒绝才
+# 投影为可修正的Tool Result；同名的扩展Tool或其他执行器不走这里。
+_BUILTIN_PATCH_IDENTITY = (
+    "builtin",
+    "harnessix.product",
+    "apply_patch_batch",
+    "product.workspace-patch",
+)
+
+
+def _binding_identity(binding: TrustedToolBinding) -> tuple[str, str, str, str]:
+    """取出绑定的(来源, 来源ID, Tool名称, 执行器ID)，用于与内置Tool的身份比较。"""
+    return (binding.source, binding.source_id, binding.tool, binding.executor_id)
+
+
 class OfficialWorkspacePatchReview:
     """标记产品内置Patch Review；只有它的预检失败才能关闭计划，下层无需导入产品组合。"""
 
@@ -78,12 +93,8 @@ def workspace_patch_planning_rejection(
     """把内置Patch规划期的确定性边界拒绝投影为可修正Tool Result；其他可信操作与其他异常返回None。"""
 
     code = _planning_failure_code(rejection)
-    if (binding.source, binding.source_id, binding.tool, binding.executor_id) != (
-        "builtin",
-        "harnessix.product",
-        "apply_patch_batch",
-        "product.workspace-patch",
-    ) or code not in _WORKSPACE_PATCH_PLANNING_FAILURES:
+    is_builtin_patch = _binding_identity(binding) == _BUILTIN_PATCH_IDENTITY
+    if not is_builtin_patch or code not in _WORKSPACE_PATCH_PLANNING_FAILURES:
         return None
     # 码表不含出错的是哪一项（见上）：路径类拒绝按模型所发参数重新定位；整批未应用是确定的事实，
     # 一并告诉模型。
@@ -145,47 +156,29 @@ def workspace_patch_preparation_rejection(
     route: ActionRouteSnapshot,
     provider: object,
 ) -> ToolResultContent | None:
-    """仅原内置Review的确定性Patch拒绝，关闭原Route后才报告failed。"""
+    """仅原内置Review的确定性Patch拒绝，关闭原Route后才报告failed。
 
-    if (
-        (
-            type(rejection) is not WorkspacePatchPreconditionError
-            and type(rejection) is not WorkspacePatchNoChangeError
-            and type(rejection) is not WorkspacePatchPreparationError
-        )
-        or not (
-            is_workspace_patch_sha_mismatch(rejection)
-            or is_workspace_patch_no_change(rejection)
-            or is_workspace_patch_preparation_error(rejection)
-        )
-        or rejection.review_plan_id != route.plan.execution.plan_id
-        or route.state != "pending_approval"
-        or route.plan.binding != binding
-        or (binding.source, binding.source_id, binding.tool, binding.executor_id)
-        != ("builtin", "harnessix.product", "apply_patch_batch", "product.workspace-patch")
-    ):
+    步骤：
+    1. 只接受三类Patch拒绝的精确类型，且拒绝确由内置规划器给出（`_as_builtin_patch_rejection`）。
+    2. 拒绝针对的正是这份待审批的计划，计划绑定的是内置补丁Tool
+       （`_is_review_of_builtin_patch`），Review Provider是`OfficialWorkspacePatchReview`。
+    3. Router里的计划仍是同一份、仍待审批，且还没有批准检查点（`_is_still_awaiting_approval`）。
+    4. 生成写给模型的失败说明（`_patch_rejection_failure`），以`system.validation`身份拒绝计划。
+    5. 只有拒绝后Route确实是`denied`且计划未变，才返回失败的Tool Result。
+
+    第1到3步任一不满足时返回None，计划不被关闭，调用方按普通Review错误处理；第5步不满足时
+    拒绝已经写入Router，同样返回None。
+    """
+
+    patch_rejection = _as_builtin_patch_rejection(rejection)
+    if patch_rejection is None or not _is_review_of_builtin_patch(patch_rejection, route, binding):
         return None
     if not isinstance(provider, OfficialWorkspacePatchReview):
         return None
-    plan_id = route.plan.execution.plan_id
-    current = router.status(plan_id)
-    if (
-        current.plan != route.plan
-        or current.state != "pending_approval"
-        or router.approval(plan_id) is not None
-    ):
+    if not _is_still_awaiting_approval(router, route):
         return None
-    # SHA不符与无变化重建固定正文，不沿用实例上的消息；三类拒绝都只附加已校验的files下标
-    # 与整批未应用的说明。
-    reported: KernelError = rejection
-    if is_workspace_patch_sha_mismatch(rejection):
-        reported = WorkspacePatchPreconditionError()
-    elif is_workspace_patch_no_change(rejection):
-        reported = WorkspacePatchNoChangeError()
-    failure = AgentFailure(
-        code=reported.code,
-        message=located_patch_message(reported.message, rejection.file_index, _file_count(call)),
-    )
+    failure = _patch_rejection_failure(patch_rejection, call)
+    plan_id = route.plan.execution.plan_id
     closed = router.decide(
         plan_id,
         ApprovalDecision(
@@ -197,6 +190,85 @@ def workspace_patch_preparation_rejection(
     if closed.state != "denied" or closed.plan != route.plan:
         return None
     return ToolResultContent(call_id=call.call_id, outcome="failed", error=failure)
+
+
+# 内置Patch Review会抛出的三类确定性拒绝。
+type _PatchReviewRejection = (
+    WorkspacePatchPreconditionError | WorkspacePatchNoChangeError | WorkspacePatchPreparationError
+)
+
+
+def _as_builtin_patch_rejection(rejection: Exception) -> _PatchReviewRejection | None:
+    """拒绝是三类Patch拒绝之一（按精确类型，不含子类）且确由内置规划器给出时返回它，否则返回None。
+
+    “确由内置规划器给出”由`is_workspace_patch_sha_mismatch`、`is_workspace_patch_no_change`与
+    `is_workspace_patch_preparation_error`判定：三者核对实例上的来源标记；标记只由
+    `workspace_patch_errors`模块里的构造函数设置，直接实例化异常类得到的实例不带标记。
+    """
+    if (
+        type(rejection) is not WorkspacePatchPreconditionError
+        and type(rejection) is not WorkspacePatchNoChangeError
+        and type(rejection) is not WorkspacePatchPreparationError
+    ):
+        return None
+    if not (
+        is_workspace_patch_sha_mismatch(rejection)
+        or is_workspace_patch_no_change(rejection)
+        or is_workspace_patch_preparation_error(rejection)
+    ):
+        return None
+    return rejection
+
+
+def _is_review_of_builtin_patch(
+    rejection: _PatchReviewRejection, route: ActionRouteSnapshot, binding: TrustedToolBinding
+) -> bool:
+    """判断拒绝是否针对这份待审批的内置补丁计划。
+
+    条件全部成立才是：拒绝记录的`review_plan_id`等于计划ID；Route处于`pending_approval`；
+    计划冻结的绑定就是当前绑定；当前绑定是内置补丁Tool。
+    """
+    return (
+        rejection.review_plan_id == route.plan.execution.plan_id
+        and route.state == "pending_approval"
+        and route.plan.binding == binding
+        and _binding_identity(binding) == _BUILTIN_PATCH_IDENTITY
+    )
+
+
+def _is_still_awaiting_approval(router: TrustedActionRouter, route: ActionRouteSnapshot) -> bool:
+    """判断Router里的这份计划能否由系统拒绝关闭。
+
+    条件全部成立才能关闭：Router当前的计划与`route`的计划相同；Route仍处于`pending_approval`；
+    Router还没有这份计划的批准检查点。已有检查点说明这份计划已经记录了决定，再提交系统拒绝会与
+    它冲突（`approval_conflict`）。
+    """
+    plan_id = route.plan.execution.plan_id
+    current = router.status(plan_id)
+    return (
+        current.plan == route.plan
+        and current.state == "pending_approval"
+        and router.approval(plan_id) is None
+    )
+
+
+def _patch_rejection_failure(
+    rejection: _PatchReviewRejection, call: ToolCallContent
+) -> AgentFailure:
+    """生成写给模型的失败说明：固定正文，加上出错文件项的`files`下标与整批未应用的说明。
+
+    SHA不符与无变化两类拒绝重建固定正文，不沿用异常实例上的消息；准备错误使用实例自己的
+    错误码与正文（由内置规划器生成）。下标不是合同范围内的整数时，正文不加下标与说明。
+    """
+    reported: KernelError = rejection
+    if is_workspace_patch_sha_mismatch(rejection):
+        reported = WorkspacePatchPreconditionError()
+    elif is_workspace_patch_no_change(rejection):
+        reported = WorkspacePatchNoChangeError()
+    return AgentFailure(
+        code=reported.code,
+        message=located_patch_message(reported.message, rejection.file_index, _file_count(call)),
+    )
 
 
 # Review存档存不下（ADR 0163）或太大、保护检查做不完（ADR 0174）时动作没有执行；写给模型的英文说明。

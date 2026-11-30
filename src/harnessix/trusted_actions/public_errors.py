@@ -166,27 +166,31 @@ def execute_exception_outcome(
     执行器主动抛出的`UncertainEffectError`不论效果类别都是`unknown`。
     """
 
-    read_only = effect_class is EffectClass.READ_ONLY
+    is_read_only = effect_class is EffectClass.READ_ONLY
+    # 只读Tool不产生效果，拿不到结论时记为失败；有副作用的Tool此时可能已经产生效果，
+    # 只能记为效果未知。
+    kind: PublicOutcomeKind = "failed" if is_read_only else "unknown"
     if type(error) is OutcomeValidationError:
         reason = _rejection_reason(error)
-        code = f"executor_output_{reason}" if read_only else f"write_output_{reason}_unknown"
-        return ("failed" if read_only else "unknown"), code
+        code = f"executor_output_{reason}" if is_read_only else f"write_output_{reason}_unknown"
+        return kind, code
     if isinstance(error, UncertainEffectError):
         return "unknown", _UNCERTAIN_EFFECT
+    read_only_code, effect_code = _execute_failure_codes(error)
+    return kind, read_only_code if is_read_only else effect_code
+
+
+def _execute_failure_codes(error: BaseException) -> tuple[str, str]:
+    """按异常类型给出(只读Tool的错误码, 有副作用Tool的错误码)。
+
+    超时（`TimeoutError`）、取消（`asyncio.CancelledError`）各有一对专门的码，其余异常用通用的
+    一对码。
+    """
     if isinstance(error, TimeoutError):
-        return (
-            ("failed" if read_only else "unknown"),
-            _EXECUTE_TIMEOUT_FAILURE if read_only else _EXECUTE_TIMEOUT_UNKNOWN,
-        )
+        return _EXECUTE_TIMEOUT_FAILURE, _EXECUTE_TIMEOUT_UNKNOWN
     if isinstance(error, asyncio.CancelledError):
-        return (
-            ("failed" if read_only else "unknown"),
-            _EXECUTE_CANCEL_FAILURE if read_only else _EXECUTE_CANCEL_UNKNOWN,
-        )
-    return (
-        ("failed" if read_only else "unknown"),
-        _EXECUTE_FAILURE if read_only else _EXECUTE_WRITE_UNKNOWN,
-    )
+        return _EXECUTE_CANCEL_FAILURE, _EXECUTE_CANCEL_UNKNOWN
+    return _EXECUTE_FAILURE, _EXECUTE_WRITE_UNKNOWN
 
 
 def reconcile_exception_code(error: BaseException) -> str:

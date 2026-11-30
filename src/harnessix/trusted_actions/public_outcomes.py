@@ -275,26 +275,15 @@ def normalize_failure_outcome(
 
     if outcome.kind == "succeeded":
         return outcome
-    fallback = _FALLBACK_CODES[outcome.kind]
-    known = _registered_code(plan, outcome.error_code, stage)
-    code = outcome.error_code if known else fallback
+    fallback_code = _FALLBACK_CODES[outcome.kind]
+    is_registered = _registered_code(plan, outcome.error_code, stage)
+    code = outcome.error_code if is_registered else fallback_code
     keep_output = False
     keep_artifact = False
-    if known and failure_family(plan) == "process":
-        if outcome.output is not None and outcome.artifact_sha256 is not None:
-            try:
-                _validate_process_failure(plan, outcome, outcome.output)
-            except (ValueError, TypeError):
-                code = "action_failure_output_invalid"
-            else:
-                keep_output = keep_artifact = True
-        elif (
-            outcome.output is None and outcome.artifact_sha256 is not None and allow_pending_output
-        ):
-            # 恢复必须由Owner重建后再验证，不能把缺少正文当作摘要已经通过。
-            keep_artifact = outcome.error_code in _PROCESS_CODES
-        elif outcome.output is not None or outcome.artifact_sha256 is not None:
-            code = "action_failure_output_invalid"
+    if is_registered and failure_family(plan) == "process":
+        code, keep_output, keep_artifact = _process_failure_attachments(
+            plan, outcome, code, allow_pending_output
+        )
     return outcome.model_copy(
         update={
             "error_code": code,
@@ -302,6 +291,36 @@ def normalize_failure_outcome(
             "artifact_sha256": outcome.artifact_sha256 if keep_artifact else None,
         }
     )
+
+
+def _process_failure_attachments(
+    plan: ActionRoutePlan,
+    outcome: ActionExecutionOutcome,
+    code: str | None,
+    allow_pending_output: bool,
+) -> tuple[str | None, bool, bool]:
+    """决定一个错误码已登记的Process失败能带上哪些附带内容。
+
+    返回(错误码, 是否保留正文, 是否保留存档摘要)，按结论带的内容分四种情况：
+    1. 正文与存档摘要都在：正文通过`_validate_process_failure`则两者都保留、错误码不变；
+       不通过则两者都丢弃，错误码换成`action_failure_output_invalid`。
+    2. 只有存档摘要，且`allow_pending_output`为True：错误码属于Process码表时只保留存档摘要，
+       正文稍后由Owner重建再校验；否则两者都不保留，错误码不变。
+    3. 只有其中一项（第2种以外）：两者都丢弃，错误码换成`action_failure_output_invalid`。
+    4. 两项都没有：错误码不变，没有可保留的内容。
+    """
+    if outcome.output is not None and outcome.artifact_sha256 is not None:
+        try:
+            _validate_process_failure(plan, outcome, outcome.output)
+        except (ValueError, TypeError):
+            return "action_failure_output_invalid", False, False
+        return code, True, True
+    if outcome.output is None and outcome.artifact_sha256 is not None and allow_pending_output:
+        # 恢复必须由Owner重建后再验证，不能把缺少正文当作摘要已经通过。
+        return code, False, outcome.error_code in _PROCESS_CODES
+    if outcome.output is not None or outcome.artifact_sha256 is not None:
+        return "action_failure_output_invalid", False, False
+    return code, False, False
 
 
 def validate_public_projection(
@@ -323,28 +342,16 @@ def validate_public_projection(
     try:
         if not isinstance(projected, dict):
             raise ValueError
-        archive = {"artifact", ARTIFACT_OMITTED_KEY}
-        summary = {key: value for key, value in projected.items() if key not in archive}
-        family = failure_family(plan)
-        if outcome.kind != "succeeded":
-            if family != "process":
-                raise ValueError
-            _validate_process_failure(plan, outcome, summary)
-        else:
-            validate_success_summary(plan, summary, descriptor=descriptor, checkpoint=checkpoint)
+        archive_keys = {"artifact", ARTIFACT_OMITTED_KEY}
+        summary = {key: value for key, value in projected.items() if key not in archive_keys}
+        _validate_projected_summary(plan, outcome, summary, descriptor, checkpoint)
+        # 摘要部分的规范摘要必须等于审计记录的输出摘要；投影在摘要之外正好多一个存档键。
         if (
             canonical_digest(summary) != expected_output_sha256
             or len(projected) != len(summary) + 1
         ):
             raise ValueError
-        if ARTIFACT_OMITTED_KEY in projected:
-            if projected[ARTIFACT_OMITTED_KEY] not in ARTIFACT_OMISSIONS:
-                raise ValueError
-            return
-        # AwareDatetime在严格JSON模式验证；其他字段仍禁止强制类型转换。
-        reference = ArtifactRef.model_validate_json(json.dumps(projected["artifact"]))
-        if reference.sha256 != expected_artifact_sha256:
-            raise ValueError
+        _validate_archive_entry(projected, expected_artifact_sha256)
     except TurnCancelled:
         raise
     except KernelError as error:
@@ -353,6 +360,47 @@ def validate_public_projection(
         raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配") from None
     except Exception:
         raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配") from None
+
+
+def _validate_projected_summary(
+    plan: ActionRoutePlan,
+    outcome: ActionExecutionOutcome,
+    summary: dict[str, JsonValue],
+    descriptor: ToolDescriptor | None,
+    checkpoint: Callable[[], None] | None,
+) -> None:
+    """按结论校验投影去掉存档键后的摘要部分。
+
+    成功结论按该来源族的成功合同校验（`validate_success_summary`）；失败结论只有Process来源
+    可以带正文，且正文须与失败分类相符（`_validate_process_failure`）。
+
+    Raises:
+        ValueError: 非Process来源的失败结论带了正文，或摘要与失败分类不符。
+        KernelError: 成功摘要不合合同，见`validate_success_summary`。
+    """
+    if outcome.kind == "succeeded":
+        validate_success_summary(plan, summary, descriptor=descriptor, checkpoint=checkpoint)
+        return
+    if failure_family(plan) != "process":
+        raise ValueError
+    _validate_process_failure(plan, outcome, summary)
+
+
+def _validate_archive_entry(projected: dict[str, JsonValue], expected_artifact_sha256: str) -> None:
+    """校验投影里的存档键：`artifact_omitted`须是登记过的未存档原因，否则`artifact`须是摘要相符的引用。
+
+    Raises:
+        ValueError: 未存档原因未登记，或Artifact引用的摘要不等于`expected_artifact_sha256`。
+        pydantic.ValidationError: `artifact`不是合法的Artifact引用。
+    """
+    if ARTIFACT_OMITTED_KEY in projected:
+        if projected[ARTIFACT_OMITTED_KEY] not in ARTIFACT_OMISSIONS:
+            raise ValueError
+        return
+    # AwareDatetime在严格JSON模式验证；其他字段仍禁止强制类型转换。
+    reference = ArtifactRef.model_validate_json(json.dumps(projected["artifact"]))
+    if reference.sha256 != expected_artifact_sha256:
+        raise ValueError
 
 
 def public_success_schema(

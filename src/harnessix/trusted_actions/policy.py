@@ -61,75 +61,35 @@ class DefaultCodingRiskPolicy:
         Returns:
             冻结进Execution Plan的策略绑定：决定、策略ID、原因码与本策略的版本。
         """
-        kinds = {item.kind for item in resources}
-        accesses = {item.access for item in resources}
-        has_effect_resource = bool(
-            kinds & {"process", "network", "secret"}
-            or accesses & {"write", "execute", "connect", "use", "update"}
-        )
-        if (
-            binding.effect_class is EffectClass.DESTRUCTIVE
-            or binding.risk_level is RiskLevel.CRITICAL
-        ):
-            return self._decision(
-                PolicyDecisionKind.DENY,
-                "default.deny-critical",
-                "critical_or_destructive",
-            )
-        if binding.effect_class is EffectClass.READ_ONLY and has_effect_resource:
-            return self._decision(
-                PolicyDecisionKind.DENY,
-                "default.deny-effect-mismatch",
-                "readonly_resource_mismatch",
-            )
-        if binding.effect_class is not EffectClass.READ_ONLY and not has_effect_resource:
-            return self._decision(
-                PolicyDecisionKind.DENY,
-                "default.deny-resource-missing",
-                "write_resource_missing",
-            )
-        if ("network" in kinds) != (sandbox.network != "none"):
-            return self._decision(
-                PolicyDecisionKind.DENY,
-                "default.deny-network-mismatch",
-                "network_resource_mismatch",
-            )
-        if ("secret" in kinds) != bool(secrets):
-            return self._decision(
-                PolicyDecisionKind.DENY,
-                "default.deny-secret-mismatch",
-                "secret_resource_mismatch",
-            )
-        if _sandboxed_command(binding, resources, sandbox, secrets):
-            return self._decision(
+        denial = _denial_reason(binding, resources, sandbox, secrets)
+        if denial is not None:
+            policy_id, reason_code = denial
+            return self._build_decision(PolicyDecisionKind.DENY, policy_id, reason_code)
+        if _is_sandboxed_command(binding, resources, sandbox, secrets):
+            return self._build_decision(
                 PolicyDecisionKind.REQUIRE_APPROVAL,
                 SANDBOXED_COMMAND_POLICY_ID,
                 "sandboxed_command",
             )
-        if (
-            binding.effect_class is not EffectClass.READ_ONLY
-            or binding.risk_level in {RiskLevel.MEDIUM, RiskLevel.HIGH}
-            or sandbox.network != "none"
-            or secrets
-            or binding.recovery_mode == "external_reconcile"
-        ):
-            return self._decision(
+        if _requires_human_approval(binding, sandbox, secrets):
+            return self._build_decision(
                 PolicyDecisionKind.REQUIRE_APPROVAL,
                 "default.approve-canonical-effect",
                 "canonical_effect_requires_approval",
             )
-        return self._decision(
+        return self._build_decision(
             PolicyDecisionKind.ALLOW,
             "default.allow-bounded-read",
             "bounded_read",
         )
 
-    def _decision(
+    def _build_decision(
         self,
         decision: PolicyDecisionKind,
         policy_id: str,
         reason_code: str,
     ) -> ExecutionPolicyBinding:
+        """构造冻结进Execution Plan的策略绑定，版本取本策略的`version`。"""
         return ExecutionPolicyBinding(
             version=self.version,
             decision=decision,
@@ -138,7 +98,65 @@ class DefaultCodingRiskPolicy:
         )
 
 
-def _sandboxed_command(
+# 有副作用的资源种类与访问方式：只读Tool声明其中任何一项即拒绝，有副作用的Tool一项都不声明也拒绝。
+_EFFECT_RESOURCE_KINDS = frozenset({"process", "network", "secret"})
+_EFFECT_RESOURCE_ACCESSES = frozenset({"write", "execute", "connect", "use", "update"})
+
+
+def _denial_reason(
+    binding: TrustedToolBinding,
+    resources: Sequence[CanonicalActionResource],
+    sandbox: SandboxBindingV2,
+    secrets: Sequence[SecretVersionBinding],
+) -> tuple[str, str] | None:
+    """按`evaluate`的规则1到3找出第一条命中的拒绝规则，返回(策略ID, 原因码)；都不命中时返回None。
+
+    规则依次是：
+    1. 破坏性Tool或`CRITICAL`风险：`default.deny-critical`。
+    2. 只读Tool声明了有副作用的资源：`default.deny-effect-mismatch`；有副作用的Tool一项这样的资源
+       都没声明：`default.deny-resource-missing`。
+    3. 声明了network资源与Sandbox是否放开网络不一致：`default.deny-network-mismatch`；声明了secret
+       资源与是否注入Secret不一致：`default.deny-secret-mismatch`。
+    """
+    kinds = {item.kind for item in resources}
+    accesses = {item.access for item in resources}
+    has_effect_resource = bool(
+        kinds & _EFFECT_RESOURCE_KINDS or accesses & _EFFECT_RESOURCE_ACCESSES
+    )
+    is_read_only = binding.effect_class is EffectClass.READ_ONLY
+    if binding.effect_class is EffectClass.DESTRUCTIVE or binding.risk_level is RiskLevel.CRITICAL:
+        return "default.deny-critical", "critical_or_destructive"
+    if is_read_only and has_effect_resource:
+        return "default.deny-effect-mismatch", "readonly_resource_mismatch"
+    if not is_read_only and not has_effect_resource:
+        return "default.deny-resource-missing", "write_resource_missing"
+    if ("network" in kinds) != (sandbox.network != "none"):
+        return "default.deny-network-mismatch", "network_resource_mismatch"
+    if ("secret" in kinds) != bool(secrets):
+        return "default.deny-secret-mismatch", "secret_resource_mismatch"
+    return None
+
+
+def _requires_human_approval(
+    binding: TrustedToolBinding,
+    sandbox: SandboxBindingV2,
+    secrets: Sequence[SecretVersionBinding],
+) -> bool:
+    """判断调用是否落入`evaluate`的规则5，需要人工审批。
+
+    命中任一条件即需要审批：Tool有副作用；风险等级为`MEDIUM`或`HIGH`；Sandbox放开了网络；
+    注入了Secret；Tool靠外部对账（`external_reconcile`）恢复。
+    """
+    return bool(
+        binding.effect_class is not EffectClass.READ_ONLY
+        or binding.risk_level in {RiskLevel.MEDIUM, RiskLevel.HIGH}
+        or sandbox.network != "none"
+        or secrets
+        or binding.recovery_mode == "external_reconcile"
+    )
+
+
+def _is_sandboxed_command(
     binding: TrustedToolBinding,
     resources: Sequence[CanonicalActionResource],
     sandbox: SandboxBindingV2,
