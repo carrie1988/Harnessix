@@ -61,6 +61,7 @@ def tool_result_text(public: Mapping[str, Any]) -> str:
 
 
 def _render(public: Mapping[str, Any]) -> str | None:
+    """依次尝试各种渲染；只渲染无错误、无差异引用的成功结果，形状不符或任何字段缺失时返回None。"""
     if (
         set(public) - _PUBLIC_FIELDS
         or public.get("outcome") != "succeeded"
@@ -98,6 +99,7 @@ def _archive_note(output: dict[str, Any], what: str) -> str:
 
 
 def _search(output: dict[str, Any]) -> str | None:
+    """渲染glob或grep结果（可以是带存档的预览）；字段集合不是这两种时返回None。"""
     preview, archive = output, ""
     if isinstance(output.get("preview"), dict) and len(output) == 2:
         if {"artifact", "artifact_omitted"} & set(output):
@@ -114,6 +116,7 @@ def _search(output: dict[str, Any]) -> str | None:
 
 
 def _scan_note(preview: dict[str, Any], archive: str) -> str:
+    """搜索结果的附注：截断原因与存档位置、跳过的文件类别，或扫描未完成。"""
     notes = []
     if preview["truncated"]:
         notes.append(f"truncated ({preview['truncation_reason']}){archive}")
@@ -139,6 +142,7 @@ def _glob(preview: dict[str, Any], archive: str) -> str:
 
 
 def _grep(preview: dict[str, Any], archive: str) -> str:
+    """按文件分组渲染grep命中：每个文件一行标识（revision，快照另带内容摘要与大小），其下是带行号的行。"""
     matches = preview["matches"]
     if not isinstance(matches, list):
         raise TypeError("grep matches")
@@ -190,6 +194,7 @@ def _grep_lines(hits: list[dict[str, Any]]) -> list[str]:
 
 
 def _read_file(output: dict[str, Any]) -> str | None:
+    """渲染read_file结果：范围与续读位置、revision（快照另带内容摘要），再接正文。"""
     keys = set(output)
     if keys not in (_READ_FIELDS, _READ_SNAPSHOT_FIELDS):
         return None
@@ -217,6 +222,7 @@ def _read_file(output: dict[str, Any]) -> str | None:
 
 
 def _process(output: dict[str, Any]) -> str | None:
+    """渲染可信命令输出：退出码或停止原因、两路输出的字节数与预览，截断时注明存档位置。"""
     version = output.get("version")
     if not isinstance(version, str) or not version.startswith("trusted-process-output/"):
         return None
@@ -264,6 +270,7 @@ _PATCH_OUTPUT_VERSIONS = frozenset(
 
 
 def _patch(output: dict[str, Any]) -> str | None:
+    """渲染工作区补丁结果：状态、事务ID、各文件的新内容摘要、未生效编辑的说明与Diff预览。"""
     if output.get("spec_version") not in _PATCH_OUTPUT_VERSIONS:
         return None
     lines = [

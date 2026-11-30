@@ -227,6 +227,7 @@ class SourcedContextEngine:
     async def _observe_all(
         self, request: ContextBuildInput, cancel: CancelToken
     ) -> tuple[ContextSourceObservation, ...]:
+        """按顺序观测每个来源；来源返回的不是ContextSourceObservation时以`context_source_invalid`失败。"""
         observations: list[ContextSourceObservation] = []
         for source in self._sources:
             cancel.checkpoint()
@@ -321,6 +322,7 @@ class ProjectInstructionSource:
     def _observe_sync(
         self, operation: ReadOperation, requested_workspace: str
     ) -> ContextSourceObservation:
+        """在读取线程里观测项目指令：逐层取第一个候选文件，前后两次目录修订不同即判定工作区已变化。"""
         operation.checkpoint()
         try:
             requested_root = Path(requested_workspace).resolve(strict=True)
@@ -388,6 +390,12 @@ class ProjectInstructionSource:
     def _read_document(
         workspace: ContextReadWorkspace, path: str, operation: ReadOperation, remaining_bytes: int
     ) -> ContextSourceDocument:
+        """分页读取整个文件，后续页绑定首页的revision，累计超过remaining_bytes即失败。
+
+        Raises:
+            FileNotFoundError: 文件不存在（调用方据此尝试下一个候选）。
+            ReadToolError: 超限、文件在读取期间变化或不符合安全读取合同。
+        """
         chunks: list[str] = []
         total = 0
         start_line = 1
@@ -480,6 +488,7 @@ class WorkspaceContextSource:
     def _observe_sync(
         self, operation: ReadOperation, requested_workspace: str
     ) -> ContextSourceObservation:
+        """在读取线程里列出根与工作目录；第二遍列出时绑定第一遍的revision，目录变化即失败。"""
         _require_bound_root(self._root, requested_workspace)
         with ContextReadWorkspace(self._root, denied_paths=self._denied_paths) as workspace:
             parts = workspace.parts(self._working_directory)
@@ -734,6 +743,7 @@ class EnvironmentContextSource:
     def _observe_sync(
         self, operation: ReadOperation, requested_workspace: str
     ) -> ContextSourceObservation:
+        """在读取线程里投影allowlist中存在的环境值；前后两次工作目录绑定不同即判定工作区已变化。"""
         before = _workspace_binding_sync(
             self._root,
             requested_workspace,
@@ -945,6 +955,7 @@ def _visible_git_status(
 
 
 def _validated_environment_value(value: object) -> str:
+    """环境值必须是不含控制字符的UTF-8文本，且不超过MAX_ENVIRONMENT_VALUE_BYTES。"""
     if (
         type(value) is not str
         or "\x00" in value
