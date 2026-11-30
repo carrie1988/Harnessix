@@ -43,7 +43,7 @@ class WorkspaceDiffContent:
 
 
 @dataclass(slots=True)
-class _Output:
+class _DiffTextBuffer:
     """逐片完整UTF-8记账；None仅用于旧门面保留原Document最终校验。"""
 
     limit: int | None
@@ -95,51 +95,25 @@ def build_diff_content(
         DiffContentLimitError: 正文超过`max_utf8_bytes`。
     """
 
-    if (
-        (
-            max_utf8_bytes is not None
-            and (
-                type(max_utf8_bytes) is not int or not 1 <= max_utf8_bytes <= MAX_DIFF_CONTENT_BYTES
-            )
-        )
-        or type(missing_newline_markers) is not bool
-        or type(hide_key_files) is not bool
-        or not callable(read_blob)
-        or not callable(checkpoint)
-    ):
-        raise ValueError("完整Diff参数无效")
+    _validate_diff_arguments(
+        max_utf8_bytes, missing_newline_markers, hide_key_files, read_blob, checkpoint
+    )
     checkpoint()
-    rename_pairs = _rename_pairs(mutations, checkpoint)
+    rename_pairs = _find_rename_pairs(mutations, checkpoint)
     renamed_paths = {item.path for pair in rename_pairs for item in pair}
-    entries: list[WorkspaceDiffEntry] = []
-    output = _Output(max_utf8_bytes)
+    output = _DiffTextBuffer(max_utf8_bytes)
     for directory in new_directories:
         output.append(f"new directory {directory}\n")
-    for deleted, added in rename_pairs:
-        checkpoint()
-        body = _blob(read_blob, deleted.before.sha256)
-        checkpoint()
-        binary = _text(body) is None
-        entries.append(
-            _entry_type(added)(
-                kind="renamed",
-                path=added.path,
-                original_path=deleted.path,
-                before=deleted.before,
-                after=added.after,
-                binary=binary,
-            )
-        )
-        output.append(
-            f"diff --harnessix a/{deleted.path} b/{added.path}\n"
-            f"similarity index 100%\nrename from {deleted.path}\nrename to {added.path}\n"
-        )
+    entries = [
+        _append_rename_section(deleted, added, read_blob, output, checkpoint)
+        for deleted, added in rename_pairs
+    ]
     for mutation in mutations:
         checkpoint()
         if mutation.path in renamed_paths:
             continue
         entries.append(
-            _append_change(
+            _append_change_section(
                 mutation,
                 read_blob,
                 output,
@@ -157,7 +131,66 @@ def build_diff_content(
     return WorkspaceDiffContent(tuple(entries), text, len(body), digest)
 
 
-def _rename_pairs(
+def _validate_diff_arguments(
+    max_utf8_bytes: int | None,
+    missing_newline_markers: bool,
+    hide_key_files: bool,
+    read_blob: Callable[[str], bytes],
+    checkpoint: Callable[[], None],
+) -> None:
+    """校验`build_diff_content`的参数类型与范围。
+
+    `max_utf8_bytes`为None，或是1到`MAX_DIFF_CONTENT_BYTES`之间的精确`int`（不接受`bool`与`int`
+    的子类）；两个开关是精确的`bool`；`read_blob`与`checkpoint`可调用。
+
+    Raises:
+        ValueError: 任一参数不合要求。
+    """
+    is_limit_valid = max_utf8_bytes is None or (
+        type(max_utf8_bytes) is int and 1 <= max_utf8_bytes <= MAX_DIFF_CONTENT_BYTES
+    )
+    if (
+        not is_limit_valid
+        or type(missing_newline_markers) is not bool
+        or type(hide_key_files) is not bool
+        or not callable(read_blob)
+        or not callable(checkpoint)
+    ):
+        raise ValueError("完整Diff参数无效")
+
+
+def _append_rename_section(
+    deleted: WorkspaceMutation,
+    added: WorkspaceMutation,
+    read_blob: Callable[[str], bytes],
+    output: _DiffTextBuffer,
+    checkpoint: Callable[[], None],
+) -> WorkspaceDiffEntry:
+    """为一对合并成重命名的删除与新增写出Diff段，返回重命名条目。
+
+    重命名段只有段首行与`similarity index 100%`、`rename from`、`rename to`三行，不写正文差异；
+    读一次原文件正文只是为了判断条目是否按二进制处理。
+    """
+    checkpoint()
+    body = _read_blob_or_empty(read_blob, deleted.before.sha256)
+    checkpoint()
+    is_binary = _decode_text(body) is None
+    entry = _select_entry_type(added)(
+        kind="renamed",
+        path=added.path,
+        original_path=deleted.path,
+        before=deleted.before,
+        after=added.after,
+        binary=is_binary,
+    )
+    output.append(
+        f"diff --harnessix a/{deleted.path} b/{added.path}\n"
+        f"similarity index 100%\nrename from {deleted.path}\nrename to {added.path}\n"
+    )
+    return entry
+
+
+def _find_rename_pairs(
     mutations: tuple[WorkspaceMutation, ...], checkpoint: Callable[[], None]
 ) -> list[tuple[WorkspaceMutation, WorkspaceMutation]]:
     """保留原唯一候选与已用目标规则，不把相同内容猜测为新的业务授权。"""
@@ -178,20 +211,20 @@ def _rename_pairs(
     return result
 
 
-def _append_change(
+def _append_change_section(
     mutation: WorkspaceMutation,
     read_blob: Callable[[str], bytes],
-    output: _Output,
+    output: _DiffTextBuffer,
     checkpoint: Callable[[], None],
     markers: bool,
     hidden: bool,
 ) -> WorkspaceDiffEntry:
     """完整读取单项前后版本，逐片写入同一预算，再返回结构化条目；hidden时正文只以摘要表示。"""
-    before = _blob(read_blob, mutation.before.sha256)
+    before = _read_blob_or_empty(read_blob, mutation.before.sha256)
     checkpoint()
-    after = _blob(read_blob, mutation.after.sha256)
+    after = _read_blob_or_empty(read_blob, mutation.after.sha256)
     checkpoint()
-    before_text, after_text = _text(before), _text(after)
+    before_text, after_text = _decode_text(before), _decode_text(after)
     binary = before_text is None or after_text is None
     kind: DiffKind = (
         "added"
@@ -200,29 +233,29 @@ def _append_change(
         if mutation.after.presence == "absent"
         else "modified"
     )
-    entry = _entry_type(mutation)(
+    entry = _select_entry_type(mutation)(
         kind=kind,
         path=mutation.path,
         before=mutation.before,
         after=mutation.after,
         binary=binary,
     )
-    for chunk in _section(mutation, before_text, after_text, markers, hidden=hidden):
+    for chunk in _iter_section_chunks(mutation, before_text, after_text, markers, hidden=hidden):
         checkpoint()
         output.append(chunk)
     return entry
 
 
-def _entry_type(mutation: WorkspaceMutation) -> type[WorkspaceDiffEntry]:
+def _select_entry_type(mutation: WorkspaceMutation) -> type[WorkspaceDiffEntry]:
     """条目与Mutation同代际：保留权限代际的文件版本不能写进原Diff条目合同。"""
     return WorkspaceDiffEntryV2 if type(mutation) is WorkspaceMutationV2 else WorkspaceDiffEntry
 
 
-def _blob(reader: Callable[[str], bytes], digest: str | None) -> bytes:
+def _read_blob_or_empty(reader: Callable[[str], bytes], digest: str | None) -> bytes:
     return b"" if digest is None else reader(digest)
 
 
-def _text(body: bytes) -> str | None:
+def _decode_text(body: bytes) -> str | None:
     """把正文解码为文本；含NUL字节或不是合法UTF-8时按二进制处理，返回None。"""
     if b"\0" in body:
         return None
@@ -232,7 +265,7 @@ def _text(body: bytes) -> str | None:
         return None
 
 
-def _lines(text: str, lf_only: bool) -> list[str]:
+def _split_lines(text: str, lf_only: bool) -> list[str]:
     """把文本分行并保留行尾。
 
     lf_only为False时用`str.splitlines`（CR与Unicode行分隔符也算行尾）；为True时只以LF分行，
@@ -244,7 +277,7 @@ def _lines(text: str, lf_only: bool) -> list[str]:
         return reader.readlines()
 
 
-def _section(
+def _iter_section_chunks(
     mutation: WorkspaceMutation,
     before: str | None,
     after: str | None,
@@ -257,16 +290,9 @@ def _section(
     隐藏正文的文件与二进制文件只写前后摘要，不写差异。
     """
     yield f"diff --harnessix a/{mutation.path} b/{mutation.path}\n"
-    if mutation.before.mode != mutation.after.mode:
-        if mutation.before.mode is None:
-            yield f"new file mode {mutation.after.mode:o}\n"
-        elif mutation.after.mode is None:
-            yield f"deleted file mode {mutation.before.mode:o}\n"
-        else:
-            yield f"old mode {mutation.before.mode:o}\nnew mode {mutation.after.mode:o}\n"
-    elif mutation.before.mode is not None and mutation.before.mode not in GIT_REPRESENTABLE_MODES:
-        # 只有保留权限代际会出现这类权限：审阅时明确告知修改后仍保持原权限。
-        yield f"preserved mode {mutation.before.mode:o}\n"
+    mode_line = _format_mode_line(mutation)
+    if mode_line is not None:
+        yield mode_line
     if hidden:
         yield (
             "Content hidden (key or certificate file): "
@@ -280,11 +306,42 @@ def _section(
             f"after={mutation.after.sha256 or 'absent'}\n"
         )
         return
+    yield from _iter_unified_diff_chunks(mutation, before, after, missing_newline_markers)
+
+
+def _format_mode_line(mutation: WorkspaceMutation) -> str | None:
+    """给出Diff段的权限行；前后权限相同且是Git能表示的权限时没有权限行，返回None。
+
+    - 新建文件：`new file mode <八进制>`；删除文件：`deleted file mode <八进制>`。
+    - 权限改变：`old mode <八进制>`与`new mode <八进制>`两行。
+    - 权限不变但不是Git能表示的权限（0644、0755以外）：`preserved mode <八进制>`。
+    """
+    before_mode, after_mode = mutation.before.mode, mutation.after.mode
+    if before_mode != after_mode:
+        if before_mode is None:
+            return f"new file mode {after_mode:o}\n"
+        if after_mode is None:
+            return f"deleted file mode {before_mode:o}\n"
+        return f"old mode {before_mode:o}\nnew mode {after_mode:o}\n"
+    if before_mode is not None and before_mode not in GIT_REPRESENTABLE_MODES:
+        # 只有保留权限代际会出现这类权限：审阅时明确告知修改后仍保持原权限。
+        return f"preserved mode {before_mode:o}\n"
+    return None
+
+
+def _iter_unified_diff_chunks(
+    mutation: WorkspaceMutation, before: str, after: str, missing_newline_markers: bool
+) -> Iterator[str]:
+    """逐片产出前后文本的unified diff；不存在的一侧文件名写作`/dev/null`。
+
+    `missing_newline_markers`为True时只按LF分行；某一片不以换行符结尾（文件末行没有换行符）时，
+    紧接着产出换行与“\\ No newline at end of file”标记行。
+    """
     from_name = "/dev/null" if mutation.before.presence == "absent" else f"a/{mutation.path}"
     to_name = "/dev/null" if mutation.after.presence == "absent" else f"b/{mutation.path}"
     for chunk in difflib.unified_diff(
-        _lines(before, missing_newline_markers),
-        _lines(after, missing_newline_markers),
+        _split_lines(before, missing_newline_markers),
+        _split_lines(after, missing_newline_markers),
         fromfile=from_name,
         tofile=to_name,
         lineterm="\n",
