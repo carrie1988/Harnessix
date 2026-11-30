@@ -30,20 +30,31 @@ from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.files import _decode
 from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 
+# 两种换行的字节串：LF与CRLF。
 _LF, _CRLF = b"\n", b"\r\n"
 # 密钥与证书文件的内容从不显示（ADR 0172）：锚点拒绝不报行号、处数或片段，只给出可行的改法。
 _CONCEALED_ADVICE = (
     "locations in key and certificate files are not reported; send the whole new content with "
     "operation replace instead"
 )
+# 密钥与证书文件里找不到锚点时的固定说明。
 _CONCEALED_MISSING = f"old_text was not found in this key or certificate file; {_CONCEALED_ADVICE}"
+# 密钥与证书文件里锚点不唯一时的固定说明。
 _CONCEALED_AMBIGUOUS = (
     f"old_text matches more than one place in this key or certificate file; {_CONCEALED_ADVICE}"
 )
 
 
 def _checkpoint(operation: ReadOperation) -> None:
-    """检查读取期限；超时映射为`patch_timeout`。"""
+    """检查读取期限；超时映射为`patch_timeout`。
+
+    Args:
+        operation: 本次规划共用的读取操作。
+
+    Raises:
+        KernelError: `patch_<原因>`，读取操作报出`ReadToolError`（超时为`patch_timeout`）。
+        TurnCancelled: 调用方已取消（原样传出）。
+    """
     try:
         operation.checkpoint()
     except ReadToolError as error:
@@ -56,6 +67,15 @@ def _read_image(
     """读取Patch前镜像，返回(字节, revision, 权限)。
 
     revision必须等于expected_revision；文件不超过MAX_PATCH_BYTES、没有特殊权限位，且是UTF-8文本。
+
+    Args:
+        workspace: 已打开的Workspace。
+        path: 相对路径。
+        operation: 读取操作，提供期限与取消。
+        expected_revision: 模型读取该文件时得到的revision（Workspace范围、路径与修订状态的摘要）。
+
+    Returns:
+        `(完整正文, revision, 权限位)`。
 
     Raises:
         KernelError: `patch_source_changed`、`patch_limit_exceeded`、`patch_unsupported_mode`，以及
@@ -100,6 +120,13 @@ def _read_bounded(fd: int, operation: ReadOperation) -> bytes:
     每次请求的字节数不超过剩余额度加 1：`fstat`之后文件仍可能变大，总量一超过`MAX_PATCH_BYTES`
     就停止并拒绝，最多多读 1 个字节。
 
+    Args:
+        fd: 已打开的文件描述符。
+        operation: 读取操作。
+
+    Returns:
+        完整正文，不超过`MAX_PATCH_BYTES`（1 MiB）。
+
     Raises:
         KernelError: `patch_limit_exceeded`，内容超过`MAX_PATCH_BYTES`。
         ReadToolError: 超过读取期限（由调用方映射成`patch_<原因>`）。
@@ -116,9 +143,17 @@ def _read_bounded(fd: int, operation: ReadOperation) -> bytes:
 
 
 class _FoldedNewlines:
-    """CRLF折成LF后的正文及其到原始字节偏移的映射；用到时才计算，同一文件的各条编辑共用。"""
+    """CRLF折成LF后的正文及其到原始字节偏移的映射；用到时才计算，同一文件的各条编辑共用。
+
+    由`_locate_edits`为每个文件创建一个实例，只在一次规划内使用。
+    """
 
     def __init__(self, raw: bytes) -> None:
+        """保存原始正文；折叠与偏移表在第一次用到时计算。
+
+        Args:
+            raw: 文件的原始字节。
+        """
         self._raw = raw
 
     @cached_property
@@ -128,6 +163,7 @@ class _FoldedNewlines:
 
     @cached_property
     def _breaks(self) -> list[int]:
+        """各CRLF在折叠正文中的位置（升序），供`raw_offset`二分查找。"""
         # 各CRLF在折叠正文中的位置：它之前的每个CRLF都已少一个字节。
         breaks: list[int] = []
         position = self._raw.find(_CRLF)
@@ -137,11 +173,29 @@ class _FoldedNewlines:
         return breaks
 
     def raw_offset(self, offset: int) -> int:
-        """折叠正文偏移对应的原始偏移；落在换行上时指向CRLF的起点，映射出的区间不拆开换行。"""
+        """折叠正文偏移对应的原始偏移；落在换行上时指向CRLF的起点，映射出的区间不拆开换行。
+
+        公式：原始偏移 = 折叠偏移 + 折叠偏移之前（不含恰在该处）的CRLF个数。
+
+        Args:
+            offset: 折叠正文里的字节偏移。
+
+        Returns:
+            原始正文里的字节偏移。
+        """
         return offset + bisect_left(self._breaks, offset)
 
 
 def _line_number(before: bytes, offset: int) -> int:
+    """返回字节偏移所在的行号（从1开始，按LF计数，与`read_file`的分页一致）。
+
+    Args:
+        before: 正文。
+        offset: 字节偏移。
+
+    Returns:
+        行号。
+    """
     return before.count(_LF, 0, offset) + 1
 
 
@@ -150,6 +204,17 @@ def _missing_anchor_message(folded: bytes, old: bytes, new: bytes) -> str:
 
     调用前已确认忽略CRLF/LF差异也找不到old_text；这里同样在折叠正文上比较，
     不把换行风格的差异说成内容不一致。行号按LF计数，与read_file的分页一致。
+
+    依次判断：new_text（非空白）已出现在文件里时说明编辑看起来已应用；否则找old_text第一个
+    非空行（去掉首尾空白）在文件里出现的行号，最多列出5个；都没有时建议重新读取。
+
+    Args:
+        folded: 折叠了CRLF的正文。
+        old: 编辑的old_text字节。
+        new: 编辑的new_text字节。
+
+    Returns:
+        英文说明，以“old_text was not found in the file”开头。
     """
     message = "old_text was not found in the file"
     applied = folded.find(new.replace(_CRLF, _LF)) if new.strip() else -1
@@ -177,7 +242,15 @@ def _missing_anchor_message(folded: bytes, old: bytes, new: bytes) -> str:
 
 
 def _ambiguous_anchor_message(before: bytes, old: bytes) -> str:
-    """锚点不唯一时给出各处行号：模型按行号补上相邻行即可唯一定位。"""
+    """锚点不唯一时给出各处行号：模型按行号补上相邻行即可唯一定位。
+
+    Args:
+        before: 被查找的正文（逐字节或折叠后的）。
+        old: 锚点字节。
+
+    Returns:
+        英文说明，列出至多5处命中的行号，更多时加“and more”。
+    """
     numbers: list[str] = []
     start = before.find(old)
     while start >= 0 and len(numbers) < 5:
@@ -206,6 +279,20 @@ def _anchor_range(
 
     第二步只在逐字节一处也没有命中时才做：逐字节命中一处的编辑不会因为折叠换行后还有别的
     命中而被拒绝。
+
+    Args:
+        before: 原始正文。
+        folded: 同一正文的折叠视图。
+        index: 编辑在`edits`里的下标，写进拒绝信息。
+        edit: `(old_text字节, new_text字节)`。
+        newline_aware: 为假时不做第二步（ADR 0141之前的语义）。
+        conceal_content: 为真时拒绝信息不含行号或片段。
+
+    Returns:
+        `(起点, 终点)`：原始正文里要替换的字节区间，左闭右开。
+
+    Raises:
+        KernelError: `patch_context_not_found`、`patch_ambiguous_context`，消息以`edits[i]:`开头。
     """
     old, new = edit
     exact = _exact_range(before, old, index, newline_aware=newline_aware, conceal=conceal_content)
@@ -220,6 +307,16 @@ def _exact_range(
     before: bytes, old: bytes, index: int, *, newline_aware: bool, conceal: bool
 ) -> tuple[int, int] | None:
     """逐字节查找`old`：恰好命中一处时返回它的区间，一处也没有时返回None。
+
+    Args:
+        before: 原始正文。
+        old: 锚点字节。
+        index: 编辑下标。
+        newline_aware: 为真时，以LF开头的锚点命中CRLF的后半时区间向前扩一个字节，把CR包含进来。
+        conceal: 为真时拒绝只用通用说明。
+
+    Returns:
+        `(起点, 终点)`，或没有命中时的`None`。
 
     Raises:
         KernelError: `patch_ambiguous_context`，命中不止一处；`conceal`为True时只用通用说明。
@@ -249,6 +346,17 @@ def _folded_range(
 
     `newline_aware`为False（ADR 0141之前的语义）时不做这一步，直接按找不到拒绝。
 
+    Args:
+        folded: 正文的折叠视图。
+        old: 锚点字节。
+        new: new_text字节（只用于找不到时的说明）。
+        index: 编辑下标。
+        newline_aware: 是否做折叠查找。
+        conceal: 为真时拒绝只用通用说明。
+
+    Returns:
+        `(起点, 终点)`：映射回原始正文的区间；区间端点不会落在CRLF中间。
+
     Raises:
         KernelError: `patch_context_not_found`，折叠后仍找不到；`patch_ambiguous_context`，
             折叠后命中不止一处。`conceal`为True时两者都只用通用说明。
@@ -269,6 +377,14 @@ def _newline_style(before: bytes, start: int, stop: int) -> bytes | None:
 
     区域内有换行时取占多数的一种，持平取其中第一个；区域内没有换行时取所在行的行尾，
     所在行是没有行尾的末行时取上一行的行尾。
+
+    Args:
+        before: 原始正文。
+        start: 被替换区间的起点。
+        stop: 被替换区间的终点。
+
+    Returns:
+        CRLF或LF的字节串（`_CRLF`、`_LF`），或整个文件没有换行时的`None`。
     """
     crlf = before.count(_CRLF, start, stop)
     lf = before.count(_LF, start, stop) - crlf
@@ -287,6 +403,15 @@ def _written_text(before: bytes, start: int, stop: int, edit: tuple[bytes, bytes
 
     模型看到的文本与它发回的文本换行风格并不可靠（同一处编辑会混用两种），所以换行风格由文件决定。
     例外：折叠换行后old_text与new_text相同的编辑只可能是有意转换换行，原样写入。
+
+    Args:
+        before: 原始正文。
+        start: 被替换区间的起点。
+        stop: 被替换区间的终点。
+        edit: `(old_text字节, new_text字节)`。
+
+    Returns:
+        实际写入的字节。
     """
     old, new = edit
     if old.replace(_CRLF, _LF) == new.replace(_CRLF, _LF):
@@ -308,6 +433,20 @@ def _located_ranges(
 
     重叠与大小上限都按真实字节判定。newline_aware为False时是ADR 0141之前的语义
     （只逐字节匹配、new_text原样写入），只用于复核此前保存的计划。
+
+    Args:
+        before: 原始正文。
+        edits: 精确编辑。
+        operation: 读取操作，提供期限与取消。
+        max_bytes: 编辑后文件的字节上限。
+        newline_aware: 是否使用ADR 0141的换行感知语义。
+        conceal_content: 为真时拒绝信息不含行号或片段。
+
+    Returns:
+        按起点排序、互不重叠的`(起点, 终点, 写入字节)`；跳过不改变文件的编辑。
+
+    Raises:
+        KernelError: 见`_locate_edits`与`_check_overlaps_and_size`。
     """
     located = _locate_edits(
         before, edits, operation, newline_aware=newline_aware, conceal_content=conceal_content
@@ -326,8 +465,18 @@ def _locate_edits(
 ) -> list[tuple[int, int, bytes, int]]:
     """为每条会改变文件的编辑找出要替换的原始区间与实际写入的文本，按区间起点排序。
 
+    Args:
+        before: 原始正文。
+        edits: 精确编辑。
+        operation: 读取操作，每条编辑前检查期限。
+        newline_aware: 是否使用换行感知语义。
+        conceal_content: 为真时拒绝信息不含行号或片段。
+
     Returns:
         每项是（起点，终点，写入的字节，编辑在`edits`里的下标）。
+
+    Raises:
+        KernelError: 锚点错误见`_anchor_range`；`patch_timeout`超过读取期限。
     """
     located: list[tuple[int, int, bytes, int]] = []
     folded = _FoldedNewlines(before)
@@ -364,6 +513,12 @@ def _check_overlaps_and_size(
     按起点依次扫描：一个区间的起点小于上一个区间的终点即为重叠，拒绝信息给出两条编辑的下标；
     文件大小按“原长度 + 每处写入的字节数 − 被替换的字节数”累计。
 
+    Args:
+        before: 原始正文。
+        located: 按起点排序的`(起点, 终点, 写入字节, 编辑下标)`。
+        max_bytes: 编辑后文件的字节上限。
+        conceal_content: 为真时重叠拒绝不含行号。
+
     Raises:
         KernelError: `patch_overlapping_edits`、`patch_limit_exceeded`。
     """
@@ -392,7 +547,19 @@ def _check_overlaps_and_size(
 def _spliced(
     before: bytes, ranges: list[tuple[int, int, bytes]], operation: ReadOperation
 ) -> bytes:
-    """按排好序、互不重叠的区间把替换文本拼进前镜像。"""
+    """按排好序、互不重叠的区间把替换文本拼进前镜像。
+
+    Args:
+        before: 原始正文。
+        ranges: 按起点排序、互不重叠的`(起点, 终点, 写入字节)`。
+        operation: 读取操作，每段之前检查期限。
+
+    Returns:
+        编辑后的完整正文。
+
+    Raises:
+        KernelError: `patch_timeout`，超过读取期限。
+    """
     chunks: list[bytes] = []
     offset = 0
     for start, stop, new in ranges:
@@ -417,6 +584,20 @@ def _edit_ranges(
     recorded_sha256是已保存计划的后像摘要，只在复核时传入：ADR 0141之前保存的计划
     按当时的语义算出后像，升级后的回滚、恢复与Diff仍须认得它们；当时的语义算不出该摘要时
     按当前语义计算，由调用方照常比较。
+
+    Args:
+        before: 原始正文。
+        edits: 精确编辑。
+        operation: 读取操作。
+        max_bytes: 编辑后文件的字节上限。
+        recorded_sha256: 已保存计划的后像摘要；规划新计划时为`None`。
+        conceal_content: 为真时拒绝信息不含行号或片段（只作用于当前语义）。
+
+    Returns:
+        按起点排序、互不重叠的`(起点, 终点, 写入字节)`。
+
+    Raises:
+        KernelError: 当前语义下的拒绝，见`_located_ranges`。
     """
     if recorded_sha256 is not None:
         try:
@@ -446,6 +627,21 @@ def apply_exact_edits(
     conceal_content用于密钥与证书文件（ADR 0172）：锚点缺失、不唯一与重叠的拒绝
     不含行号、处数或片段。
 
+    流程：
+    1. 逐条定位锚点（逐字节唯一命中优先，否则忽略CRLF/LF差异再找唯一命中），跳过old_text与
+       new_text逐字节相同的编辑；第一条失败的编辑即拒绝。
+    2. 按起点排序，拒绝重叠的区间，并按真实字节核对编辑后的大小。
+    3. 按区间拼出后像；结果与前像相同时拒绝。
+    纯计算，不读写文件。
+
+    Args:
+        before: 完整前镜像（调用方已确认是UTF-8文本）。
+        edits: 精确编辑，按模型发送的顺序；拒绝信息里的下标就是这里的下标。
+        operation: 读取操作，提供期限与取消检查。
+        max_bytes: 编辑后文件的字节上限；`None`时取`MAX_PATCH_BYTES`（1 MiB）。
+        recorded_sha256: 复核已保存计划时传入其后像摘要，见`_edit_ranges`；规划时为`None`。
+        conceal_content: 是否隐藏位置（密钥与证书文件）。
+
     Returns:
         编辑后的完整字节。
 
@@ -474,7 +670,20 @@ def _target(
     operation: ReadOperation,
     recorded_sha256: str | None = None,
 ) -> bytes:
-    """保留受管Patch内部验证接缝，并把实际编辑委托给通用精确编辑器。"""
+    """保留受管Patch内部验证接缝，并把实际编辑委托给通用精确编辑器。
+
+    Args:
+        before: 完整前镜像。
+        proposal: 受管Patch提案。
+        operation: 读取操作。
+        recorded_sha256: 复核时传入的已记录后像摘要；规划时为`None`。
+
+    Returns:
+        编辑后的完整正文。
+
+    Raises:
+        KernelError: 见`apply_exact_edits`。
+    """
 
     return apply_exact_edits(before, proposal.edits, operation, recorded_sha256=recorded_sha256)
 
@@ -482,7 +691,18 @@ def _target(
 def _manifest(
     workspace: Workspace, proposal: PatchProposal, before: bytes, after: bytes, mode: int
 ) -> PatchManifest:
-    """由提案与前后镜像构造计划清单，fingerprint取其余字段的摘要。"""
+    """由提案与前后镜像构造计划清单，fingerprint取其余字段的摘要。
+
+    Args:
+        workspace: Workspace，提供`scope`。
+        proposal: 受管Patch提案。
+        before: 前镜像。
+        after: 后镜像。
+        mode: 文件的权限位。
+
+    Returns:
+        完整校验过的计划清单。
+    """
     data = {
         "version": "patch-plan/v1",
         "path": proposal.path,
@@ -504,7 +724,16 @@ def prepare_patch(
 ) -> PreparedPatch:
     """读取前镜像并应用提案的编辑，返回宿主私有的准备结果。
 
-    同步、协作取消的宿主准备器；调用方在线程中运行时必须等待其退出。
+    同步、协作取消的宿主准备器；调用方在线程中运行时必须等待其退出。现行产品不调用它
+    （受管副本Patch的运行时已删除，ADR 0197），只有`tests/patches`使用。
+
+    Args:
+        workspace: 已打开的Workspace。
+        proposal: 受管Patch提案（会重新严格校验一次）。
+        operation: 读取操作，提供期限与取消。
+
+    Returns:
+        清单、提案与前后镜像组成的准备结果。
 
     Raises:
         KernelError: 前镜像读取与编辑规划的`patch_*`错误（见`_read_image`与`apply_exact_edits`）。
@@ -523,6 +752,11 @@ def validate_prepared(
     workspace: Workspace, prepared: PreparedPatch, operation: ReadOperation
 ) -> None:
     """只核对计划内部内容与工作区绑定，不观察当前文件。
+
+    Args:
+        workspace: 当前Workspace。
+        prepared: 要核对的准备结果。
+        operation: 读取操作。
 
     Raises:
         KernelError: `patch_plan_corrupt`，提案、正文与清单不一致；`patch_workspace_changed`，工作区
@@ -557,7 +791,14 @@ def validate_prepared(
 
 
 def _are_bounded_images(prepared: PreparedPatch) -> bool:
-    """判断计划保存的前后镜像都确是`bytes`，且都不超过`MAX_PATCH_BYTES`字节。"""
+    """判断计划保存的前后镜像都确是`bytes`，且都不超过`MAX_PATCH_BYTES`字节。
+
+    Args:
+        prepared: 准备结果。
+
+    Returns:
+        两个镜像都合规时为`True`。
+    """
     return (
         type(prepared.before) is bytes
         and type(prepared.after) is bytes
@@ -572,6 +813,11 @@ def verify_prepared(
     """在`validate_prepared`之上重新读取文件，确认前镜像、revision与权限都没变。
 
     只读复核，不是与未来文件提交原子关联的 compare-and-swap。
+
+    Args:
+        workspace: 当前Workspace。
+        prepared: 要复核的准备结果。
+        operation: 读取操作。
 
     Raises:
         KernelError: `patch_source_changed`，文件已变化；以及`validate_prepared`与`_read_image`
