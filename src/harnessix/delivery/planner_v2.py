@@ -58,6 +58,10 @@ def prepare_workspace_transaction_v2(
         now: 计划的创建时间，须带时区。
         platform: 路径语义所属的平台，缺省为本机平台。
 
+    Returns:
+        计划（Plan v2，或涉及0644/0755以外权限时的Plan v4）与前后像Blob；父目录历史Blob
+        已经写入CAS，前后像Blob仍只在内存里，交给Store保存后才可恢复。
+
     Raises:
         KernelError: 同`prepare_workspace_transaction`；另有`workspace_closure_corrupt`，
             父目录历史写入后回读不一致。

@@ -13,7 +13,7 @@ from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 
 
 def _checkpoint() -> None:
-    """旧同步门面没有取消参数；产品调用边界仍由原宿主结算。"""
+    """空检查点：旧同步门面没有取消参数，不检查取消与期限；产品调用边界仍由原宿主结算。"""
 
 
 def build_workspace_diff(
@@ -25,9 +25,20 @@ def build_workspace_diff(
     文档绑定事务ID与计划指纹，代际随计划（保留权限代际的计划得到v2文档）。发布时会补建的父目录
     列在文件段之前；密钥与证书文件只显示前后摘要。
 
+    这里不给正文设字节上限（`max_utf8_bytes=None`），由`WorkspaceDiffDocument`的合同限制在
+    64 MiB 以内。
+
+    Args:
+        plan: 已保存的事务计划。
+        store: 事务账本，提供前后像与父目录历史Blob。
+
+    Returns:
+        绑定事务ID与计划指纹的完整Diff文档（v1，或保留权限代际的v2）。
+
     Raises:
         KernelError: `delivery_blob_corrupt`或`delivery_blob_invalid`，Store里某个前后像Blob
-            缺失或损坏。
+            缺失或损坏；`workspace_closure_corrupt`父目录历史损坏。
+        pydantic.ValidationError: Diff正文超过 64 MiB。
     """
 
     content = build_diff_content(

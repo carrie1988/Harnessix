@@ -29,12 +29,22 @@ class DiffContentLimitError(ValueError):
     """完整输出超出声明上限时整体拒绝，不携带正文或路径。"""
 
     def __init__(self) -> None:
+        """构造固定消息“完整Diff超过声明容量”的错误。"""
         super().__init__("完整Diff超过声明容量")
 
 
 @dataclass(frozen=True, slots=True)
 class WorkspaceDiffContent:
-    """仅保存完整审阅内容；调用者仍须绑定自己的来源、版本和新批准。"""
+    """仅保存完整审阅内容；调用者仍须绑定自己的来源、版本和新批准。
+
+    由`build_diff_content`构造，不可变；正文与条目不出现在`repr`里。
+
+    Attributes:
+        entries: 结构化条目，按（原路径或路径, 路径）排序；重命名合并为一条。
+        text: 完整Diff正文。
+        utf8_bytes: 正文的UTF-8字节数。
+        sha256: 正文的SHA-256。
+    """
 
     entries: tuple[WorkspaceDiffEntry, ...] = field(repr=False)
     text: str = field(repr=False)
@@ -44,14 +54,30 @@ class WorkspaceDiffContent:
 
 @dataclass(slots=True)
 class _DiffTextBuffer:
-    """逐片完整UTF-8记账；None仅用于旧门面保留原Document最终校验。"""
+    """逐片完整UTF-8记账；None仅用于旧门面保留原Document最终校验。
+
+    Attributes:
+        limit: 正文的UTF-8字节上限；`None`表示不设限（由调用方的文档合同校验）。
+        stream: 累积正文的缓冲区。
+        size: 已写入正文的UTF-8字节数。
+    """
 
     limit: int | None
     stream: StringIO = field(default_factory=StringIO, repr=False)
     size: int = 0
 
     def append(self, chunk: str) -> None:
-        """追加一段正文并累计其UTF-8字节数；超过上限时抛出`DiffContentLimitError`。"""
+        """追加一段正文并累计其UTF-8字节数；超过上限时抛出`DiffContentLimitError`。
+
+        超限时本段不写入，已写入的部分保留在缓冲区里，但调用方随即放弃整个结果。
+
+        Args:
+            chunk: 一段正文。
+
+        Raises:
+            DiffContentLimitError: 累计字节数将超过`limit`。
+            UnicodeError: `chunk`含有不能编码为UTF-8的代理字符。
+        """
         size = len(chunk.encode("utf-8", errors="strict"))
         if self.limit is not None and self.size + size > self.limit:
             raise DiffContentLimitError()
@@ -71,6 +97,14 @@ def build_diff_content(
     hide_key_files: bool = False,
 ) -> WorkspaceDiffContent:
     """消费宿主已核验的Mutation和只读正文端口；不替代路径、归属或CAS核验。
+
+    流程：
+    1. 校验参数（`_validate_diff_arguments`）。
+    2. 找出可合并为重命名的“一删一增”（`_find_rename_pairs`）。
+    3. 先写`new directory`行，再写各重命名段，最后按成员顺序写其余成员的段；每段写入时累计字节数，
+       超过上限立即整体拒绝，不返回部分正文。
+    4. 条目按（原路径或路径, 路径）排序，计算正文的字节数与SHA-256。
+    检查点在每个成员与每片正文之前调用，它抛出的异常原样传出。
 
     new_directories是发布时会补建的父目录：目录不是文件成员，没有自己的Diff段，
     在全部文件段之前各占一行`new directory <路径>`，审阅者据此看到完整的文件系统效果。
@@ -143,6 +177,13 @@ def _validate_diff_arguments(
     `max_utf8_bytes`为None，或是1到`MAX_DIFF_CONTENT_BYTES`之间的精确`int`（不接受`bool`与`int`
     的子类）；两个开关是精确的`bool`；`read_blob`与`checkpoint`可调用。
 
+    Args:
+        max_utf8_bytes: 正文字节上限，或`None`。
+        missing_newline_markers: 是否写缺少末尾换行的标记。
+        hide_key_files: 是否隐藏密钥与证书文件的正文。
+        read_blob: 正文读取端口。
+        checkpoint: 检查点。
+
     Raises:
         ValueError: 任一参数不合要求。
     """
@@ -170,6 +211,16 @@ def _append_rename_section(
 
     重命名段只有段首行与`similarity index 100%`、`rename from`、`rename to`三行，不写正文差异；
     读一次原文件正文只是为了判断条目是否按二进制处理。
+
+    Args:
+        deleted: 被删除的成员（后像`absent`）。
+        added: 新建的成员（前像`absent`），它的后像与`deleted`的前像相同。
+        read_blob: 正文读取端口。
+        output: 正文缓冲区。
+        checkpoint: 检查点。
+
+    Returns:
+        `renamed`条目：路径是新路径，原路径是旧路径，前后版本相同。
     """
     checkpoint()
     body = _read_blob_or_empty(read_blob, deleted.before.sha256)
@@ -193,7 +244,19 @@ def _append_rename_section(
 def _find_rename_pairs(
     mutations: tuple[WorkspaceMutation, ...], checkpoint: Callable[[], None]
 ) -> list[tuple[WorkspaceMutation, WorkspaceMutation]]:
-    """保留原唯一候选与已用目标规则，不把相同内容猜测为新的业务授权。"""
+    """保留原唯一候选与已用目标规则，不把相同内容猜测为新的业务授权。
+
+    规则：按成员顺序遍历每个删除；与它的前像完全相同（摘要、大小、权限）且尚未被配对的新建
+    恰好只有一个时配成一对；有0个或多个候选时不配对，各自按删除与新建显示。重命名只是Diff的
+    展示推断，发布时仍是两个独立成员。
+
+    Args:
+        mutations: 事务的文件修改。
+        checkpoint: 每次比较前调用的检查点。
+
+    Returns:
+        `(删除成员, 新建成员)`对，按删除成员的顺序排列。
+    """
     deletions = [item for item in mutations if item.after.presence == "absent"]
     additions = [item for item in mutations if item.before.presence == "absent"]
     result = []
@@ -219,7 +282,19 @@ def _append_change_section(
     markers: bool,
     hidden: bool,
 ) -> WorkspaceDiffEntry:
-    """完整读取单项前后版本，逐片写入同一预算，再返回结构化条目；hidden时正文只以摘要表示。"""
+    """完整读取单项前后版本，逐片写入同一预算，再返回结构化条目；hidden时正文只以摘要表示。
+
+    Args:
+        mutation: 一个不参与重命名的成员。
+        read_blob: 正文读取端口。
+        output: 正文缓冲区。
+        checkpoint: 检查点。
+        markers: 是否写缺少末尾换行的标记。
+        hidden: 是否只写前后摘要（密钥与证书文件）。
+
+    Returns:
+        `added`、`deleted`或`modified`条目；任一侧不是文本时`binary`为真。
+    """
     before = _read_blob_or_empty(read_blob, mutation.before.sha256)
     checkpoint()
     after = _read_blob_or_empty(read_blob, mutation.after.sha256)
@@ -247,16 +322,39 @@ def _append_change_section(
 
 
 def _select_entry_type(mutation: WorkspaceMutation) -> type[WorkspaceDiffEntry]:
-    """条目与Mutation同代际：保留权限代际的文件版本不能写进原Diff条目合同。"""
+    """条目与Mutation同代际：保留权限代际的文件版本不能写进原Diff条目合同。
+
+    Args:
+        mutation: 成员。
+
+    Returns:
+        成员是`WorkspaceMutationV2`时为`WorkspaceDiffEntryV2`，否则为`WorkspaceDiffEntry`。
+    """
     return WorkspaceDiffEntryV2 if type(mutation) is WorkspaceMutationV2 else WorkspaceDiffEntry
 
 
 def _read_blob_or_empty(reader: Callable[[str], bytes], digest: str | None) -> bytes:
+    """按摘要读出正文；文件不存在（摘要为`None`）时返回空字节串。
+
+    Args:
+        reader: 正文读取端口。
+        digest: 正文摘要，或`None`。
+
+    Returns:
+        正文；`digest`为`None`时为`b""`。
+    """
     return b"" if digest is None else reader(digest)
 
 
 def _decode_text(body: bytes) -> str | None:
-    """把正文解码为文本；含NUL字节或不是合法UTF-8时按二进制处理，返回None。"""
+    """把正文解码为文本；含NUL字节或不是合法UTF-8时按二进制处理，返回None。
+
+    Args:
+        body: 正文。
+
+    Returns:
+        解码后的文本，或二进制时的`None`。
+    """
     if b"\0" in body:
         return None
     try:
@@ -270,6 +368,13 @@ def _split_lines(text: str, lf_only: bool) -> list[str]:
 
     lf_only为False时用`str.splitlines`（CR与Unicode行分隔符也算行尾）；为True时只以LF分行，
     不把CR或Unicode分隔符当成行尾。
+
+    Args:
+        text: 文本。
+        lf_only: 是否只以LF分行。
+
+    Returns:
+        各行（含行尾）；空文本为空列表。
     """
     if not lf_only:
         return text.splitlines(keepends=True)
@@ -288,6 +393,16 @@ def _iter_section_chunks(
     """逐片产出一个文件的Diff段：段首行、权限变化行，然后是正文差异或一行摘要。
 
     隐藏正文的文件与二进制文件只写前后摘要，不写差异。
+
+    Args:
+        mutation: 成员。
+        before: 前像文本；二进制时为`None`。
+        after: 后像文本；二进制时为`None`。
+        missing_newline_markers: 是否写缺少末尾换行的标记。
+        hidden: 是否只写前后摘要。
+
+    Yields:
+        Diff段的各片正文，依次是段首行、可选的权限行、摘要行或unified diff各片。
     """
     yield f"diff --harnessix a/{mutation.path} b/{mutation.path}\n"
     mode_line = _format_mode_line(mutation)
@@ -315,6 +430,12 @@ def _format_mode_line(mutation: WorkspaceMutation) -> str | None:
     - 新建文件：`new file mode <八进制>`；删除文件：`deleted file mode <八进制>`。
     - 权限改变：`old mode <八进制>`与`new mode <八进制>`两行。
     - 权限不变但不是Git能表示的权限（0644、0755以外）：`preserved mode <八进制>`。
+
+    Args:
+        mutation: 成员。
+
+    Returns:
+        权限行（含换行），或不需要时的`None`。
     """
     before_mode, after_mode = mutation.before.mode, mutation.after.mode
     if before_mode != after_mode:
@@ -336,6 +457,15 @@ def _iter_unified_diff_chunks(
 
     `missing_newline_markers`为True时只按LF分行；某一片不以换行符结尾（文件末行没有换行符）时，
     紧接着产出换行与“\\ No newline at end of file”标记行。
+
+    Args:
+        mutation: 成员，决定两侧的文件名。
+        before: 前像文本（不存在时为空串）。
+        after: 后像文本（不存在时为空串）。
+        missing_newline_markers: 是否写缺少末尾换行的标记。
+
+    Yields:
+        `difflib.unified_diff`产出的各片，以及需要时追加的标记行。
     """
     from_name = "/dev/null" if mutation.before.presence == "absent" else f"a/{mutation.path}"
     to_name = "/dev/null" if mutation.after.presence == "absent" else f"b/{mutation.path}"
