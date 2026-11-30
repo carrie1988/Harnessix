@@ -1,9 +1,9 @@
 """沙箱外命令的免询问判定（ADR 0128）：内置只读命令与用户保存的命令前缀规则。
 
 只看命令文本，不执行命令。判定不了就交给用户：复合命令、重定向、变量与子表达式、转义和非ASCII字符
-一律不免询问。只读命令的路径参数必须是工作区内的相对路径，并沿用读工具的敏感名称规则（.env、密钥
-等），免询问读到的内容不会多于读工具。会递归读出文件内容或带执行参数的命令（grep、find等）不在内置
-只读集合内，Agent用自带的搜索工具即可。
+一律不免询问；只读命令带上会写文件的选项（如`tree -o`）也不免询问。只读命令的路径参数必须是工作区
+内的相对路径，并沿用读工具的敏感名称规则（.env、密钥等），免询问读到的内容不会多于读工具。会递归读出
+文件内容或带执行参数的命令（grep、find等）不在内置只读集合内，Agent用自带的搜索工具即可。
 """
 
 from __future__ import annotations
@@ -37,6 +37,10 @@ _POSIX_READ_ONLY: Final[dict[str, _Kind]] = {
     "diff": "read",
     "file": "read",
 }
+# 只读命令里会写文件的选项（ADR 0128第2版）：tree -o写出列表、-R在每层子目录写00Tree.html，
+# file -C编译魔数文件。短选项逐个字母查（tree接受-ao合写），长选项连缩写一起查（file接受--comp）。
+_POSIX_WRITE_SHORT_OPTIONS: Final = {"tree": frozenset("oR"), "file": frozenset("C")}
+_POSIX_WRITE_LONG_OPTIONS: Final = {"file": ("--compile",)}
 _POWERSHELL_READ_ONLY: Final[dict[str, _Kind]] = {
     **dict.fromkeys(("get-childitem", "gci", "ls", "dir"), "list"),
     **dict.fromkeys(("get-location", "gl", "pwd"), "list"),
@@ -114,7 +118,9 @@ def read_only_paths(words: tuple[str, ...], shell: ShellFamily) -> tuple[str, ..
     for word in words[1:]:
         value = word
         if word.startswith("-"):
-            if not _option_allowed(word, shell, kind):
+            if not _option_allowed(word, shell, kind) or (
+                shell == "posix" and _writes_files(name, word)
+            ):
                 return None
             if "=" not in word:
                 continue
@@ -180,6 +186,15 @@ def _option_allowed(word: str, shell: ShellFamily, kind: _Kind) -> bool:
         # 拒绝“-参数:值”写法：值会绕过路径检查。
         return _POWERSHELL_OPTION.fullmatch(word) is not None
     return kind == "list" or _POSIX_READ_OPTION.fullmatch(word) is not None
+
+
+def _writes_files(name: str, word: str) -> bool:
+    if word.startswith("--"):
+        option = word.split("=", 1)[0]
+        return option != "--" and any(
+            full.startswith(option) for full in _POSIX_WRITE_LONG_OPTIONS.get(name, ())
+        )
+    return not _POSIX_WRITE_SHORT_OPTIONS.get(name, frozenset()).isdisjoint(word[1:])
 
 
 def _git_paths(words: tuple[str, ...], shell: ShellFamily) -> tuple[str, ...] | None:
