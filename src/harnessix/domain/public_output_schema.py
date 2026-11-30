@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -30,6 +30,11 @@ MAX_VALIDATION_WORK = 32768
 # `maxItems`与`maxLength`可以声明的最大值；后者同时是Schema里任一字符串自身的长度上限。
 MAX_ARRAY_ITEMS = 256
 MAX_STRING_LENGTH = 4096
+# Schema原对象里单个对象的成员数、单个数组的元素数、对象键的长度上限。
+_MAX_NATIVE_MEMBERS = 128
+_MAX_KEY_LENGTH = 128
+# Schema与正文里的整数最多占用的二进制位数。
+_MAX_INTEGER_BITS = 128
 _TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
 _ANNOTATIONS = frozenset({"title", "description"})
 _COMMON = _ANNOTATIONS | {"type", "enum", "const", "$schema"}
@@ -74,38 +79,55 @@ def _inspect_native_schema(value: object) -> None:
 
     类型用`type(x) is ...`判断：dict、list、str等的子类实例一律拒绝，不触发它们的自定义行为。
     """
-    stack = [(value, 0)]
+    stack: list[tuple[object, int]] = [(value, 0)]
     count = 0
     while stack:
         node, depth = stack.pop()
         count += 1
         if depth > MAX_SCHEMA_DEPTH or count > MAX_SCHEMA_NODES:
             raise ValueError("公开输出Schema超过结构上限")
-        if type(node) is dict:
-            if len(node) > 128:
-                raise ValueError("公开输出Schema对象过大")
-            for key, child in node.items():
-                if type(key) is not str or len(key) > 128:
-                    raise ValueError("公开输出Schema键无效")
-                stack.append((child, depth + 1))
-        elif type(node) is list:
-            if len(node) > 128:
-                raise ValueError("公开输出Schema数组过大")
-            stack.extend((child, depth + 1) for child in node)
-        elif type(node) is str:
-            if len(node) > MAX_STRING_LENGTH:
-                raise ValueError("公开输出Schema字符串过大")
-        elif type(node) is int:
-            if node.bit_length() > 128:
-                raise ValueError("公开输出Schema整数过大")
-        elif type(node) is float:
-            if not math.isfinite(node):
-                raise ValueError("公开输出Schema数字无效")
-        elif node is not None and type(node) is not bool:
-            raise ValueError("公开输出Schema必须是原生JSON")
+        stack.extend((child, depth + 1) for child in _native_children(node))
+
+
+def _native_children(node: object) -> Sequence[object]:
+    """检查一个节点自身是大小受限的原生JSON值，返回它的子节点（对象的值、数组的元素）。
+
+    标量节点没有子节点，返回空元组。
+    """
+    if type(node) is dict:
+        if len(node) > _MAX_NATIVE_MEMBERS:
+            raise ValueError("公开输出Schema对象过大")
+        children = []
+        for key, child in node.items():
+            if type(key) is not str or len(key) > _MAX_KEY_LENGTH:
+                raise ValueError("公开输出Schema键无效")
+            children.append(child)
+        return children
+    if type(node) is list:
+        if len(node) > _MAX_NATIVE_MEMBERS:
+            raise ValueError("公开输出Schema数组过大")
+        return node
+    _check_native_scalar(node)
+    return ()
+
+
+def _check_native_scalar(node: object) -> None:
+    """检查一个非容器节点：字符串长度、整数位数受限，浮点数有限，其余只能是None或bool。"""
+    if type(node) is str:
+        if len(node) > MAX_STRING_LENGTH:
+            raise ValueError("公开输出Schema字符串过大")
+    elif type(node) is int:
+        if node.bit_length() > _MAX_INTEGER_BITS:
+            raise ValueError("公开输出Schema整数过大")
+    elif type(node) is float:
+        if not math.isfinite(node):
+            raise ValueError("公开输出Schema数字无效")
+    elif node is not None and type(node) is not bool:
+        raise ValueError("公开输出Schema必须是原生JSON")
 
 
 def _integer_bound(schema: dict[str, JsonValue], key: str, limit: int, default: int = 0) -> int:
+    """读取一个长度或个数界限：必须是0到`limit`之间的整数（bool不算），缺省为`default`。"""
     value = schema.get(key, default)
     if type(value) is not int or not 0 <= value <= limit:
         raise ValueError("公开输出Schema界限无效")
@@ -147,16 +169,21 @@ def _check_literals(schema: dict[str, JsonValue]) -> None:
     if any(type(schema[key]) is not str for key in _ANNOTATIONS & schema.keys()):
         raise ValueError("公开输出Schema注解无效")
     if "enum" in schema:
-        values = schema["enum"]
-        if type(values) is not list or not 1 <= len(values) <= 32:
-            raise ValueError("公开输出Schema枚举无效")
-        if any(type(value) in {dict, list} for value in values):
-            raise ValueError("公开输出Schema枚举只允许标量")
+        _check_enum(schema["enum"])
     if "const" in schema and type(schema["const"]) in {dict, list}:
         raise ValueError("公开输出Schema常量只允许标量")
 
 
+def _check_enum(values: JsonValue) -> None:
+    """`enum`必须是1到32个标量组成的列表。"""
+    if type(values) is not list or not 1 <= len(values) <= 32:
+        raise ValueError("公开输出Schema枚举无效")
+    if any(type(value) in {dict, list} for value in values):
+        raise ValueError("公开输出Schema枚举只允许标量")
+
+
 def _check_kind(schema: dict[str, JsonValue], kind: str, root: bool) -> None:
+    """按节点类型检查各自的关键词；布尔与null节点没有专属关键词。"""
     if kind == "object":
         _check_object(schema, root)
     elif kind in {"array", "string"}:
@@ -176,12 +203,17 @@ def _check_object(schema: dict[str, JsonValue], root: bool) -> None:
         raise ValueError("公开输出Schema对象必须封闭")
     if root and "artifact" in props:
         raise ValueError("公开输出Schema不能占用Artifact字段")
+    _check_required(required, props)
+    for child in props.values():
+        _check_schema(child)
+
+
+def _check_required(required: JsonValue, props: dict[str, JsonValue]) -> None:
+    """`required`必须是字符串列表，不重复，且每一项都是已声明的属性名。"""
     if type(required) is not list or any(type(key) is not str for key in required):
         raise ValueError("公开输出Schema必需字段无效")
     if len(set(required)) != len(required) or set(required) - props.keys():
         raise ValueError("公开输出Schema必需字段不属于属性")
-    for child in props.values():
-        _check_schema(child)
 
 
 def _check_sequence(schema: dict[str, JsonValue], kind: str) -> None:
@@ -197,6 +229,7 @@ def _check_sequence(schema: dict[str, JsonValue], kind: str) -> None:
 
 
 def _check_numeric(schema: dict[str, JsonValue]) -> None:
+    """数值界限必须是int或float，同时声明上下限时下限不大于上限。"""
     for key in ("minimum", "maximum"):
         if key in schema and type(schema[key]) not in {int, float}:
             raise ValueError("公开输出Schema数值界限无效")
@@ -256,14 +289,19 @@ def _matches(schema: dict[str, JsonValue], value: JsonValue, work: _Work) -> boo
     if isinstance(choices, list):
         return any(_matches(cast(dict[str, JsonValue], choice), value, work) for choice in choices)
     kind = cast(str, schema["type"])
-    if not _type_matches(kind, value):
+    if not _type_matches(kind, value) or not _literals_match(schema, value):
         return False
+    return _content_matches(schema, kind, value, work)
+
+
+def _literals_match(schema: dict[str, JsonValue], value: JsonValue) -> bool:
+    """`value`等于声明的`const`，且是声明的`enum`之一；没有声明的约束视为满足。"""
     if "const" in schema and not _same_atom(schema["const"], value):
         return False
     enum = schema.get("enum")
-    if isinstance(enum, list) and not any(_same_atom(choice, value) for choice in enum):
-        return False
-    return _content_matches(schema, kind, value, work)
+    if isinstance(enum, list):
+        return any(_same_atom(choice, value) for choice in enum)
+    return True
 
 
 def _content_matches(
@@ -271,39 +309,54 @@ def _content_matches(
 ) -> bool:
     """类型已匹配后检查内容：对象的字段集合与各字段、数组的长度与各元素、字符串长度、数值范围。"""
     if kind == "object":
-        props = cast(dict[str, dict[str, JsonValue]], schema["properties"])
-        fields = cast(dict[str, JsonValue], value)
-        required = cast(list[str], schema.get("required", []))
-        if fields.keys() - props.keys() or not set(required) <= fields.keys():
-            return False
-        return all(_matches(props[key], child, work) for key, child in fields.items())
+        return _object_matches(schema, cast(dict[str, JsonValue], value), work)
     if kind == "array":
-        items = cast(list[JsonValue], value)
-        if not cast(int, schema.get("minItems", 0)) <= len(items) <= cast(int, schema["maxItems"]):
-            return False
-        return all(
-            _matches(cast(dict[str, JsonValue], schema["items"]), child, work) for child in items
-        )
+        return _array_matches(schema, cast(list[JsonValue], value), work)
     if kind == "string":
-        return (
-            cast(int, schema.get("minLength", 0))
-            <= len(cast(str, value))
-            <= cast(int, schema["maxLength"])
-        )
+        return _within_bounds(schema, len(cast(str, value)), "minLength", "maxLength")
     if kind in {"integer", "number"}:
-        number = cast(int | float, value)
-        return ("minimum" not in schema or number >= cast(int | float, schema["minimum"])) and (
-            "maximum" not in schema or number <= cast(int | float, schema["maximum"])
-        )
+        return _within_range(schema, cast(int | float, value))
     return True
+
+
+def _object_matches(
+    schema: dict[str, JsonValue], fields: dict[str, JsonValue], work: _Work
+) -> bool:
+    """对象没有未声明的字段、不缺必需字段，且每个字段都符合对应属性的Schema。"""
+    props = cast(dict[str, dict[str, JsonValue]], schema["properties"])
+    required = cast(list[str], schema.get("required", []))
+    if fields.keys() - props.keys() or not set(required) <= fields.keys():
+        return False
+    return all(_matches(props[key], child, work) for key, child in fields.items())
+
+
+def _array_matches(schema: dict[str, JsonValue], items: list[JsonValue], work: _Work) -> bool:
+    """数组长度在`minItems`与`maxItems`之间，且每个元素都符合`items`。"""
+    if not _within_bounds(schema, len(items), "minItems", "maxItems"):
+        return False
+    return all(
+        _matches(cast(dict[str, JsonValue], schema["items"]), child, work) for child in items
+    )
+
+
+def _within_bounds(schema: dict[str, JsonValue], size: int, lower: str, upper: str) -> bool:
+    """`size`不小于下限`lower`（缺省为0）且不大于必有的上限`upper`。"""
+    return cast(int, schema.get(lower, 0)) <= size <= cast(int, schema[upper])
+
+
+def _within_range(schema: dict[str, JsonValue], number: int | float) -> bool:
+    """数值不小于声明的`minimum`、不大于声明的`maximum`；没有声明的界限不限制。"""
+    return ("minimum" not in schema or number >= cast(int | float, schema["minimum"])) and (
+        "maximum" not in schema or number <= cast(int | float, schema["maximum"])
+    )
 
 
 def _type_matches(kind: str, value: JsonValue) -> bool:
     """按原生类型严格判断：bool不算整数或数值，整数最多128位，浮点数必须有限。"""
     if kind == "integer":
-        return type(value) is int and value.bit_length() <= 128
+        return type(value) is int and value.bit_length() <= _MAX_INTEGER_BITS
     if kind == "number":
-        return (type(value) is int and value.bit_length() <= 128) or (
+        return (type(value) is int and value.bit_length() <= _MAX_INTEGER_BITS) or (
             type(value) is float and math.isfinite(value)
         )
     return (
