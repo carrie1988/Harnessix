@@ -21,7 +21,7 @@ from harnessix.workspace.paths import (
 
 # 一条拒绝说明里最多列出的文件项数。
 MAX_LISTED_DENIALS = 4
-# 路径无法规范化（绝对路径、含`..`或反斜杠等）时给模型的固定英文说明。
+# 路径不符合Workspace相对路径语法、`normalize_workspace_path`拒绝时给模型的固定英文说明。
 _NOT_A_WORKSPACE_PATH = (
     "its path is not a workspace path; use a path relative to the workspace root such as "
     'src/app.py (not absolute, without ".." and without backslashes)'

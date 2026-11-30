@@ -276,7 +276,7 @@ def _published_summary(
 
 
 def _diff_preview(text: str, total_bytes: int) -> dict[str, JsonValue]:
-    """完整Diff的有界前缀：尽量在行尾截断，未截断时即完整Diff本身。
+    """完整Diff的有界前缀：前缀里有换行时截到最后一个完整行，未截断时即完整Diff本身。
 
     算法：完整Diff不超过 4096 字节（`MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES`）时原样返回；
     否则可用字节数 = 4096 − 截断标记的UTF-8字节数，取不超过该字节数的前缀，有换行时截到
