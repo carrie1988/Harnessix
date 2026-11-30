@@ -15,14 +15,16 @@ Route一旦Claim进入`running`，执行器就可能已经产生效果。此后�
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime
+from functools import partial
 from time import monotonic
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.domain.errors import KernelError, UncertainEffectError
+from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.execution.contracts import canonical_digest
 from harnessix.trusted_actions.contracts import (
@@ -45,6 +47,7 @@ from harnessix.trusted_actions.public_errors import (
     reconcile_exception_code,
 )
 from harnessix.trusted_actions.public_outcomes import normalize_failure_outcome
+from harnessix.trusted_actions.recovery_contracts import ClaimedActionOperation
 
 if TYPE_CHECKING:
     from harnessix.trusted_actions.router import TrustedActionRouter
@@ -70,54 +73,17 @@ async def execute_action(router: TrustedActionRouter, plan_id: UUID) -> ActionEx
         phase="execute",
         timeout_seconds=router._execute_timeout_seconds,
     )
-    cancelled: asyncio.CancelledError | None = None
-    output_sha256: str | None = None
-    try:
-        seconds = remaining_action_seconds(claim.operation.deadline)
-        operation_deadline = monotonic() + seconds
-        async with asyncio.timeout(seconds):
-            raw = await definition.executor.execute(plan, arguments)
-            deadline = min(operation_deadline, monotonic() + DEFAULT_OUTPUT_BUDGET.timeout_seconds)
-            outcome, output_sha256 = _validated_output(router, plan, raw, "execute", deadline)
-            # 返回后的校验也必须允许父Task取消到达；确认期限后才提交终态。
-            await asyncio.sleep(0)
-            outcome_checkpoint(deadline)
-    except TimeoutError as error:
-        kind, code = execute_exception_outcome(error, plan.binding.effect_class)
-        outcome = ActionExecutionOutcome(
-            kind=kind,
-            external_action_id=plan.external_action_id,
-            error_code=code,
-        )
-    except asyncio.CancelledError as error:
-        cancelled = error
-        kind, code = execute_exception_outcome(error, plan.binding.effect_class)
-        outcome = ActionExecutionOutcome(
-            kind=kind,
-            external_action_id=plan.external_action_id,
-            error_code=code,
-        )
-    except UncertainEffectError as error:
-        kind, code = execute_exception_outcome(error, plan.binding.effect_class)
-        outcome = ActionExecutionOutcome(
-            kind=kind,
-            external_action_id=plan.external_action_id,
-            error_code=code,
-        )
-    except Exception as error:
-        kind, code = execute_exception_outcome(error, plan.binding.effect_class)
-        outcome = ActionExecutionOutcome(
-            kind=kind,
-            external_action_id=plan.external_action_id,
-            error_code=code,
-        )
-    # 返回值校验通过后才超时或被取消时，结论已换成不带正文的失败或未知，先前算出的摘要随之作废。
-    if outcome.output is None:
-        output_sha256 = None
-    target = cast(ActionRouteState, outcome.kind)
+    outcome, output_sha256, cancelled = await _run_claimed_operation(
+        router,
+        plan,
+        claim,
+        "execute",
+        lambda: definition.executor.execute(plan, arguments),
+        build_failure_outcome=partial(_build_execute_failure_outcome, plan),
+    )
     router._audit.complete_operation(
         claim,
-        target=target,
+        target=cast(ActionRouteState, outcome.kind),
         executor_id=plan.binding.executor_id,
         output_sha256=output_sha256,
         artifact_sha256=outcome.artifact_sha256,
@@ -127,6 +93,21 @@ async def execute_action(router: TrustedActionRouter, plan_id: UUID) -> ActionEx
     if cancelled is not None:
         raise cancelled
     return outcome
+
+
+def _build_execute_failure_outcome(
+    plan: ActionRoutePlan, error: BaseException
+) -> ActionExecutionOutcome:
+    """执行器没有给出确定结论（超时、取消、异常或返回值不合合同）时，构造要提交的结论。
+
+    只读Tool记为`failed`，有副作用的Tool记为`unknown`；错误码的选择见`execute_exception_outcome`。
+    """
+    kind, code = execute_exception_outcome(error, plan.binding.effect_class)
+    return ActionExecutionOutcome(
+        kind=kind,
+        external_action_id=plan.external_action_id,
+        error_code=code,
+    )
 
 
 def _reject_stale_plan(
@@ -181,17 +162,7 @@ async def reconcile_action(router: TrustedActionRouter, plan_id: UUID) -> Action
     plan = current.plan
     definition = router._matching_definition(plan)
     if plan.binding.recovery_mode == "none":
-        outcome = ActionExecutionOutcome(
-            kind="manual_intervention", error_code="reconciliation_not_supported"
-        )
-        router._audit.transition(
-            plan_id,
-            expected={"unknown"},
-            target="manual_intervention",
-            error_code=outcome.error_code,
-            reconciliation=outcome.kind,
-        )
-        return outcome
+        return _escalate_unsupported_reconciliation(router, plan_id)
     try:
         arguments = decode_action_arguments(definition, plan.invocation.arguments)
     except (KernelError, ValidationError, ValueError, TypeError):
@@ -206,57 +177,18 @@ async def reconcile_action(router: TrustedActionRouter, plan_id: UUID) -> Action
     except KernelError as error:
         if error.code != "action_reconciliation_exhausted":
             raise
-        outcome = ActionExecutionOutcome(
-            kind="manual_intervention",
-            external_action_id=plan.external_action_id,
-            error_code="reconciliation_attempts_exhausted",
-        )
-        router._audit.transition(
-            plan_id,
-            expected={"unknown"},
-            target="manual_intervention",
-            executor_id=plan.binding.executor_id,
-            external_action_id=plan.external_action_id,
-            error_code=outcome.error_code,
-            reconciliation=outcome.kind,
-        )
-        return outcome
-    cancelled: asyncio.CancelledError | None = None
-    output_sha256: str | None = None
-    try:
-        seconds = remaining_action_seconds(claim.operation.deadline)
-        operation_deadline = monotonic() + seconds
-        async with asyncio.timeout(seconds):
-            raw = await definition.executor.reconcile(plan, arguments)
-            deadline = min(operation_deadline, monotonic() + DEFAULT_OUTPUT_BUDGET.timeout_seconds)
-            outcome, output_sha256 = _validated_output(router, plan, raw, "reconcile", deadline)
-            await asyncio.sleep(0)
-            outcome_checkpoint(deadline)
-    except TimeoutError as error:
-        outcome = ActionExecutionOutcome(
-            kind="unknown",
-            external_action_id=plan.external_action_id,
-            error_code=reconcile_exception_code(error),
-        )
-    except asyncio.CancelledError as error:
-        cancelled = error
-        outcome = ActionExecutionOutcome(
-            kind="unknown",
-            external_action_id=plan.external_action_id,
-            error_code=reconcile_exception_code(error),
-        )
-    except Exception as error:
-        outcome = ActionExecutionOutcome(
-            kind="unknown",
-            external_action_id=plan.external_action_id,
-            error_code=reconcile_exception_code(error),
-        )
-    if outcome.output is None:
-        output_sha256 = None
-    target = cast(ActionRouteState, outcome.kind)
+        return _escalate_exhausted_reconciliation(router, plan_id, plan)
+    outcome, output_sha256, cancelled = await _run_claimed_operation(
+        router,
+        plan,
+        claim,
+        "reconcile",
+        lambda: definition.executor.reconcile(plan, arguments),
+        build_failure_outcome=partial(_build_reconcile_failure_outcome, plan),
+    )
     router._audit.complete_operation(
         claim,
-        target=target,
+        target=cast(ActionRouteState, outcome.kind),
         executor_id=plan.binding.executor_id,
         output_sha256=output_sha256,
         artifact_sha256=outcome.artifact_sha256,
@@ -267,6 +199,121 @@ async def reconcile_action(router: TrustedActionRouter, plan_id: UUID) -> Action
     if cancelled is not None:
         raise cancelled
     return outcome
+
+
+def _escalate_unsupported_reconciliation(
+    router: TrustedActionRouter, plan_id: UUID
+) -> ActionExecutionOutcome:
+    """绑定的`recovery_mode`为`none`时不调用执行器，把Route从`unknown`迁到`manual_intervention`。
+
+    原因码是`reconciliation_not_supported`；Route不在`unknown`时迁移以`action_route_conflict`失败。
+    """
+    outcome = ActionExecutionOutcome(
+        kind="manual_intervention", error_code="reconciliation_not_supported"
+    )
+    router._audit.transition(
+        plan_id,
+        expected={"unknown"},
+        target="manual_intervention",
+        error_code=outcome.error_code,
+        reconciliation=outcome.kind,
+    )
+    return outcome
+
+
+def _escalate_exhausted_reconciliation(
+    router: TrustedActionRouter, plan_id: UUID, plan: ActionRoutePlan
+) -> ActionExecutionOutcome:
+    """对账尝试已达上限时不调用执行器，把Route从`unknown`迁到`manual_intervention`。
+
+    `claim_operation`抛出`action_reconciliation_exhausted`时调用；原因码是
+    `reconciliation_attempts_exhausted`。
+    """
+    outcome = ActionExecutionOutcome(
+        kind="manual_intervention",
+        external_action_id=plan.external_action_id,
+        error_code="reconciliation_attempts_exhausted",
+    )
+    router._audit.transition(
+        plan_id,
+        expected={"unknown"},
+        target="manual_intervention",
+        executor_id=plan.binding.executor_id,
+        external_action_id=plan.external_action_id,
+        error_code=outcome.error_code,
+        reconciliation=outcome.kind,
+    )
+    return outcome
+
+
+def _build_reconcile_failure_outcome(
+    plan: ActionRoutePlan, error: BaseException
+) -> ActionExecutionOutcome:
+    """对账没有给出确定结论（超时、取消、异常或返回值不合合同）时，构造要提交的结论。
+
+    结论是`unknown`：Route留在`unknown`，原因码由`reconcile_exception_code`给出。
+    """
+    return ActionExecutionOutcome(
+        kind="unknown",
+        external_action_id=plan.external_action_id,
+        error_code=reconcile_exception_code(error),
+    )
+
+
+# 一次执行器调用的结果：结论、要写入审计的正文摘要，以及须在结论提交后重新抛出的取消。
+type _ClaimedOperationResult = tuple[
+    ActionExecutionOutcome, str | None, asyncio.CancelledError | None
+]
+
+
+async def _run_claimed_operation(
+    router: TrustedActionRouter,
+    plan: ActionRoutePlan,
+    claim: ClaimedActionOperation,
+    stage: PublicActionStage,
+    call_executor: Callable[[], Awaitable[object]],
+    *,
+    build_failure_outcome: Callable[[BaseException], ActionExecutionOutcome],
+) -> _ClaimedOperationResult:
+    """在已Claim的Operation期限内调用一次执行器并校验返回值，返回要提交的结论。
+
+    步骤：
+    1. 由持久化的Operation期限算出剩余秒数；期限已过时`remaining_action_seconds`抛出`TimeoutError`。
+    2. 在剩余秒数的`asyncio.timeout`内调用`call_executor`。
+    3. 执行器返回后，返回值的校验、公开失败码归一与摘要计算受另一个期限约束：Operation期限与
+       “返回时刻 + `DEFAULT_OUTPUT_BUDGET.timeout_seconds`秒”中较早的一个。
+    4. 让出一次事件循环，使父Task的取消能够到达，再确认期限未过。
+
+    任一步抛出异常（超时、取消、执行器异常、返回值不合合同）时，由`build_failure_outcome`给出
+    结论，不重试。取消不在这里抛出，而是作为返回值的第三项交给调用方：调用方先把结论提交进
+    审计库，再重新抛出这个取消。
+
+    Returns:
+        (结论, 要写入审计的正文摘要, 须在提交后重新抛出的取消)；结论不带正文时摘要为None。
+    """
+    cancelled: asyncio.CancelledError | None = None
+    output_sha256: str | None = None
+    try:
+        seconds = remaining_action_seconds(claim.operation.deadline)
+        operation_deadline = monotonic() + seconds
+        async with asyncio.timeout(seconds):
+            raw = await call_executor()
+            deadline = min(operation_deadline, monotonic() + DEFAULT_OUTPUT_BUDGET.timeout_seconds)
+            outcome, output_sha256 = _validated_output(router, plan, raw, stage, deadline)
+            # 返回后的校验也必须允许父Task取消到达；确认期限后才提交终态。
+            await asyncio.sleep(0)
+            outcome_checkpoint(deadline)
+    except asyncio.CancelledError as error:
+        cancelled = error
+        outcome = build_failure_outcome(error)
+    except Exception as error:
+        # 超时（`TimeoutError`）、执行器确认效果未知（`UncertainEffectError`）与其余异常
+        # 都在这里处理。
+        outcome = build_failure_outcome(error)
+    # 返回值校验通过后才超时或被取消时，结论已换成不带正文的失败或未知，先前算出的摘要随之作废。
+    if outcome.output is None:
+        output_sha256 = None
+    return outcome, output_sha256, cancelled
 
 
 def _validated_output(

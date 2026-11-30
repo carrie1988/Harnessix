@@ -265,31 +265,49 @@ class ActionRoutePlan(ExecutionContract):
         ]
         if identities != sorted(identities) or len(set(identities)) != len(identities):
             raise ValueError("Action资源必须规范排序且唯一")
-        intent = self.execution.intent
-        invocation = self.invocation
-        binding = self.binding
-        if (
-            self.execution.plan_id != invocation.invocation_id
-            or (invocation.source, invocation.source_id, invocation.tool)
-            != (binding.source, binding.source_id, binding.tool)
-            or invocation.tool_version != binding.tool_version
-            or invocation.tool_fingerprint != binding.tool_fingerprint
-            or intent.source != binding.source
-            or intent.source_id != binding.source_id
-            or intent.tool != binding.tool
-            or intent.tool_version != binding.tool_version
-            or intent.tool_fingerprint != binding.tool_fingerprint
-            or intent.arguments != invocation.arguments
-            or intent.effect_class is not binding.effect_class
-            or intent.risk_level is not binding.risk_level
-            or intent.idempotency_key != invocation.idempotency_key
-            or self.resources_sha256 != canonical_digest(identities)
-            or (binding.recovery_mode == "external_reconcile")
-            != (self.external_action_id is not None)
-            or self.fingerprint != action_route_plan_fingerprint(self)
-        ):
+        # `recovery_mode`为`external_reconcile`的Tool必须带`external_action_id`，其余Tool必须不带。
+        is_externally_reconciled = self.binding.recovery_mode == "external_reconcile"
+        is_consistent = (
+            _is_invocation_consistent(self)
+            and _is_intent_consistent(self)
+            and self.resources_sha256 == canonical_digest(identities)
+            and is_externally_reconciled == (self.external_action_id is not None)
+            and self.fingerprint == action_route_plan_fingerprint(self)
+        )
+        if not is_consistent:
             raise ValueError("Action Route Plan绑定事实不一致")
         return self
+
+
+def _is_invocation_consistent(plan: ActionRoutePlan) -> bool:
+    """计划ID就是调用ID，且调用与绑定指向同一来源、同一Tool的同一版本与指纹。"""
+    invocation = plan.invocation
+    binding = plan.binding
+    return (
+        plan.execution.plan_id == invocation.invocation_id
+        and (invocation.source, invocation.source_id, invocation.tool)
+        == (binding.source, binding.source_id, binding.tool)
+        and invocation.tool_version == binding.tool_version
+        and invocation.tool_fingerprint == binding.tool_fingerprint
+    )
+
+
+def _is_intent_consistent(plan: ActionRoutePlan) -> bool:
+    """Execution Intent与绑定描述同一Tool、效果类别与风险等级，并带着调用的同一组参数与幂等键。"""
+    intent = plan.execution.intent
+    invocation = plan.invocation
+    binding = plan.binding
+    return (
+        intent.source == binding.source
+        and intent.source_id == binding.source_id
+        and intent.tool == binding.tool
+        and intent.tool_version == binding.tool_version
+        and intent.tool_fingerprint == binding.tool_fingerprint
+        and intent.arguments == invocation.arguments
+        and intent.effect_class is binding.effect_class
+        and intent.risk_level is binding.risk_level
+        and intent.idempotency_key == invocation.idempotency_key
+    )
 
 
 def action_route_plan_fingerprint(plan: ActionRoutePlan) -> str:

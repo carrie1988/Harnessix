@@ -154,44 +154,54 @@ def _plan_normalized_action(
         decision = policy.evaluate(binding, resources, context.sandbox, context.secrets)
     except Exception as error:
         raise sanitize_plan_exception(error, stage="policy") from None
-    workspace: WorkspaceSnapshot | WorkspaceSnapshotV2
-    if context.snapshot_ports is None:
-        workspace = capture_workspace_snapshot(
-            context.workspace_root,
-            cwd=context.cwd,
-            resources=resolved.workspace_resources,
-            external_roots=context.external_roots,
-            platform=context.capabilities.platform,
-            patch_targets=definition.patch_targets,
-        )
-    else:
-        workspace = capture_workspace_snapshot_v2(
-            context.workspace_root,
-            cwd=context.cwd,
-            resources=resolved.workspace_resources,
-            external_roots=context.external_roots,
-            platform=context.capabilities.platform,
-            checkpoint=_planning_checkpoint(context),
-            write_blob=context.snapshot_ports.write_blob,
-            read_blob=context.snapshot_ports.read_blob,
-            patch_targets=definition.patch_targets,
-        )
+    workspace = _capture_planned_workspace(context, resolved, definition)
     if resolved.expected_workspace is not None and workspace != resolved.expected_workspace:
         raise KernelError(
             "action_preparation_workspace_changed", "可信准备后Workspace完整观察已变化"
         )
     route = _build_route(checked, binding, resources, context, decision, workspace)
-    initial_state = cast(
-        ActionRouteState,
-        {
-            PolicyDecisionKind.DENY: "denied",
-            PolicyDecisionKind.REQUIRE_APPROVAL: "pending_approval",
-            PolicyDecisionKind.ALLOW: "ready",
-        }[decision.decision],
-    )
-    snapshot = audit.save_plan(route, initial_state=initial_state)
+    snapshot = audit.save_plan(route, initial_state=_INITIAL_STATE_BY_DECISION[decision.decision])
     plans.save_plan(route.execution)
     return snapshot
+
+
+# 策略决定到Route初始状态的映射：`DENY`→`denied`（终态），`REQUIRE_APPROVAL`→`pending_approval`
+# （等待审批），`ALLOW`→`ready`（可以直接执行）。
+_INITIAL_STATE_BY_DECISION: dict[PolicyDecisionKind, ActionRouteState] = {
+    PolicyDecisionKind.DENY: "denied",
+    PolicyDecisionKind.REQUIRE_APPROVAL: "pending_approval",
+    PolicyDecisionKind.ALLOW: "ready",
+}
+
+
+def _capture_planned_workspace(
+    context: ActionPlanningContext, resolved: ResolvedAction, definition: TrustedActionDefinition
+) -> WorkspaceSnapshot | WorkspaceSnapshotV2:
+    """按解析出的Workspace资源捕获快照。
+
+    宿主提供了父目录历史的读写端口（`snapshot_ports`）时捕获带父目录历史的第2版快照，
+    否则捕获第1版。
+    """
+    if context.snapshot_ports is None:
+        return capture_workspace_snapshot(
+            context.workspace_root,
+            cwd=context.cwd,
+            resources=resolved.workspace_resources,
+            external_roots=context.external_roots,
+            platform=context.capabilities.platform,
+            patch_targets=definition.patch_targets,
+        )
+    return capture_workspace_snapshot_v2(
+        context.workspace_root,
+        cwd=context.cwd,
+        resources=resolved.workspace_resources,
+        external_roots=context.external_roots,
+        platform=context.capabilities.platform,
+        checkpoint=_planning_checkpoint(context),
+        write_blob=context.snapshot_ports.write_blob,
+        read_blob=context.snapshot_ports.read_blob,
+        patch_targets=definition.patch_targets,
+    )
 
 
 def _planning_checkpoint(context: ActionPlanningContext) -> Callable[[], None]:
@@ -338,40 +348,7 @@ def _build_route(
     workspace: WorkspaceSnapshot | WorkspaceSnapshotV2,
 ) -> ActionRoutePlan:
     """组装Execution Plan与Route计划并计算指纹；Workspace快照是第2版时生成第2版计划。"""
-    intent = ExecutionIntent(
-        source=binding.source,
-        source_id=binding.source_id,
-        tool=binding.tool,
-        tool_version=binding.tool_version,
-        tool_fingerprint=binding.tool_fingerprint,
-        arguments=invocation.arguments,
-        effect_class=binding.effect_class,
-        risk_level=binding.risk_level,
-        idempotency_key=invocation.idempotency_key,
-    )
-    execution: ExecutionPlanV2
-    if isinstance(workspace, WorkspaceSnapshotV2):
-        execution = build_execution_plan_v3(
-            intent,
-            workspace,
-            environment=context.environment,
-            secrets=context.secrets,
-            sandbox=context.sandbox,
-            policy=decision,
-            capabilities=context.capabilities,
-            plan_id=invocation.invocation_id,
-        )
-    else:
-        execution = build_execution_plan_v2(
-            intent,
-            workspace,
-            environment=context.environment,
-            secrets=context.secrets,
-            sandbox=context.sandbox,
-            policy=decision,
-            capabilities=context.capabilities,
-            plan_id=invocation.invocation_id,
-        )
+    execution = _build_execution_plan(invocation, binding, context, decision, workspace)
     external_action_id = external_action_identity(invocation, binding)
     identities = [
         (item.kind, item.access, item.identifier_sha256, item.attributes_sha256)
@@ -393,6 +370,51 @@ def _build_route(
     return route_type(
         **candidate.model_dump(exclude={"fingerprint"}),
         fingerprint=action_route_plan_fingerprint(candidate),
+    )
+
+
+def _build_execution_plan(
+    invocation: CodingActionInvocation,
+    binding: TrustedToolBinding,
+    context: ActionPlanningContext,
+    decision: ExecutionPolicyBinding,
+    workspace: WorkspaceSnapshot | WorkspaceSnapshotV2,
+) -> ExecutionPlanV2:
+    """由绑定与规范化的调用组装Execution Intent，再按快照版本生成Execution Plan。
+
+    第2版快照生成第3版Execution Plan，第1版快照生成第2版；计划ID沿用调用ID。
+    """
+    intent = ExecutionIntent(
+        source=binding.source,
+        source_id=binding.source_id,
+        tool=binding.tool,
+        tool_version=binding.tool_version,
+        tool_fingerprint=binding.tool_fingerprint,
+        arguments=invocation.arguments,
+        effect_class=binding.effect_class,
+        risk_level=binding.risk_level,
+        idempotency_key=invocation.idempotency_key,
+    )
+    if isinstance(workspace, WorkspaceSnapshotV2):
+        return build_execution_plan_v3(
+            intent,
+            workspace,
+            environment=context.environment,
+            secrets=context.secrets,
+            sandbox=context.sandbox,
+            policy=decision,
+            capabilities=context.capabilities,
+            plan_id=invocation.invocation_id,
+        )
+    return build_execution_plan_v2(
+        intent,
+        workspace,
+        environment=context.environment,
+        secrets=context.secrets,
+        sandbox=context.sandbox,
+        policy=decision,
+        capabilities=context.capabilities,
+        plan_id=invocation.invocation_id,
     )
 
 

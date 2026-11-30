@@ -18,6 +18,7 @@ from harnessix.trusted_actions.agent_gateway_output import build_result
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     ActionRoutePlan,
+    ActionRouteSnapshot,
     TrustedToolBinding,
 )
 from harnessix.trusted_actions.public_outcomes import failure_family, normalize_failure_outcome
@@ -55,21 +56,7 @@ def project_legacy_terminal(
     plan_id = trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
     route = state.router.status(plan_id)
     plan = route.plan
-    frozen = plan.binding
-    if (
-        route.state not in {"succeeded", "failed"}
-        or failure_family(plan) != "custom"
-        or (current.source, current.source_id) != (frozen.source, frozen.source_id)
-        or (call.tool, call.tool_version, call.tool_fingerprint)
-        != (frozen.tool, frozen.tool_version, frozen.tool_fingerprint)
-        or call.effect_class is not frozen.effect_class
-        or call.arguments != plan.invocation.arguments
-        or call.requires_approval
-        != (
-            frozen.effect_class is not EffectClass.READ_ONLY
-            or frozen.risk_level is not RiskLevel.LOW
-        )
-    ):
+    if not _is_same_custom_terminal(route, current, call):
         return None
     if call.requires_approval and approval is None:
         return None
@@ -86,6 +73,32 @@ def project_legacy_terminal(
     outcome = normalize_failure_outcome(plan, outcome, stage=None)
     cancel.checkpoint()
     return build_result(route, call, outcome, origin="execution", approval=approval)
+
+
+def _is_same_custom_terminal(
+    route: ActionRouteSnapshot, current: TrustedToolBinding, call: ToolCallContent
+) -> bool:
+    """旧Route已是确定终态、属于custom来源，且调用仍是冻结计划里的那一次调用。
+
+    “仍是那一次调用”指：当前目录与冻结绑定同来源；调用的Tool身份、效果类别与参数都与冻结计划
+    相同；调用的审批要求等于由冻结绑定推出的值。
+    """
+    plan = route.plan
+    frozen = plan.binding
+    # 冻结绑定推出的审批要求：只读且低风险以外的操作都要审批。
+    is_approval_required_by_binding = (
+        frozen.effect_class is not EffectClass.READ_ONLY or frozen.risk_level is not RiskLevel.LOW
+    )
+    return (
+        route.state in {"succeeded", "failed"}
+        and failure_family(plan) == "custom"
+        and (current.source, current.source_id) == (frozen.source, frozen.source_id)
+        and (call.tool, call.tool_version, call.tool_fingerprint)
+        == (frozen.tool, frozen.tool_version, frozen.tool_fingerprint)
+        and call.effect_class is frozen.effect_class
+        and call.arguments == plan.invocation.arguments
+        and call.requires_approval == is_approval_required_by_binding
+    )
 
 
 def _legacy_approval_matches(

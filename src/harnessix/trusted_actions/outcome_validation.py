@@ -33,42 +33,63 @@ def outcome_checkpoint(deadline: float) -> None:
         raise OutcomeValidationError("timeout")
 
 
+# 执行器返回的合同实例必须恰好带这些原生字段，不多不少。
+_OUTCOME_FIELD_NAMES = frozenset(
+    {"spec_version", "kind", "output", "artifact_sha256", "external_action_id", "error_code"}
+)
+# 字符串字段及其字符数上限：超长或非字符串的值在进入有界JSON预检之前就拒绝。
+_STRING_FIELD_MAX_CHARS = (
+    ("spec_version", 128),
+    ("kind", 32),
+    ("artifact_sha256", 64),
+    ("error_code", 128),
+)
+# `_STRING_FIELD_MAX_CHARS`里允许取None的字段。
+_OPTIONAL_STRING_FIELDS = frozenset({"artifact_sha256", "error_code"})
+
+
 def _outcome_payload(raw: object) -> dict[str, object]:
-    """只读精确合同实例的原生字段，不调用执行器提供的serializer或值转换。"""
+    """只读精确合同实例的原生字段，不调用执行器提供的serializer或值转换。
+
+    Raises:
+        OutcomeValidationError: `invalid`，不是精确的合同实例，字段集合不对，或字段类型与长度
+            不合要求。
+    """
 
     if type(raw) is not ActionExecutionOutcome:
         raise OutcomeValidationError("invalid")
     values = vars(raw)
-    fields = {
-        "spec_version",
-        "kind",
-        "output",
-        "artifact_sha256",
-        "external_action_id",
-        "error_code",
-    }
-    if (
-        type(values) is not dict
-        or len(values) != len(fields)
-        or any(type(key) is not str for key in values)
-        or set(values) != fields
-    ):
+    if not _has_exactly_outcome_fields(values):
         raise OutcomeValidationError("invalid")
-    for name, maximum in (
-        ("spec_version", 128),
-        ("kind", 32),
-        ("artifact_sha256", 64),
-        ("error_code", 128),
-    ):
-        value = values[name]
-        if value is None and name in {"artifact_sha256", "error_code"}:
-            continue
-        if type(value) is not str or len(value) > maximum:
-            raise OutcomeValidationError("invalid")
+    _validate_string_fields(values)
     external = values["external_action_id"]
     if external is not None and type(external) is not UUID:
         raise OutcomeValidationError("invalid")
     return {**values, "external_action_id": str(external) if external is not None else None}
+
+
+def _has_exactly_outcome_fields(values: dict[str, object]) -> bool:
+    """实例字典是原生dict，键都是原生字符串，且键集合正好是合同的字段集合。"""
+    return (
+        type(values) is dict
+        and len(values) == len(_OUTCOME_FIELD_NAMES)
+        and all(type(key) is str for key in values)
+        and set(values) == _OUTCOME_FIELD_NAMES
+    )
+
+
+def _validate_string_fields(values: dict[str, object]) -> None:
+    """逐个检查字符串字段：必须是不超过上限的原生字符串，可选字段另外允许None。
+
+    Raises:
+        OutcomeValidationError: `invalid`，任一字段不合要求。
+    """
+    for name, maximum in _STRING_FIELD_MAX_CHARS:
+        value = values[name]
+        if value is None and name in _OPTIONAL_STRING_FIELDS:
+            continue
+        if type(value) is not str or len(value) > maximum:
+            raise OutcomeValidationError("invalid")
 
 
 def validate_executor_outcome(raw: object, *, deadline: float) -> ActionExecutionOutcome:
