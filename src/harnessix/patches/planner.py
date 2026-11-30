@@ -1,4 +1,12 @@
-"""受管Patch：把已验证意图冻结为可执行且可重放的计划。"""
+"""精确编辑的规划算法，以及历史受管Patch的单文件准备与复核。
+
+`apply_exact_edits`把一组精确编辑应用到完整前镜像：每条old_text必须唯一出现（逐字节找不到时忽略
+CRLF/LF差异再找一次），编辑之间不能重叠，写入的换行风格跟随被替换处。拒绝信息以edits下标开头并给出
+可行动的定位事实；密钥与证书文件不报行号或片段。现行工作区补丁动作（`delivery.trusted_action`）只用
+这个函数；`prepare_patch`、`validate_prepared`与`verify_prepared`是历史受管Patch的准备与复核。
+
+不负责：写文件、审批，以及与写入原子关联的compare-and-swap。
+"""
 
 from __future__ import annotations
 
@@ -34,6 +42,7 @@ _CONCEALED_AMBIGUOUS = (
 
 
 def _checkpoint(operation: ReadOperation) -> None:
+    """检查读取期限；超时映射为`patch_timeout`。"""
     try:
         operation.checkpoint()
     except ReadToolError as error:
@@ -43,6 +52,15 @@ def _checkpoint(operation: ReadOperation) -> None:
 def _read_image(
     workspace: Workspace, path: str, operation: ReadOperation, expected_revision: str
 ) -> tuple[bytes, str, int]:
+    """读取Patch前镜像，返回(字节, revision, 权限)。
+
+    revision必须等于expected_revision；文件不超过MAX_PATCH_BYTES、没有特殊权限位，且是UTF-8文本。
+
+    Raises:
+        KernelError: `patch_source_changed`、`patch_limit_exceeded`、`patch_unsupported_mode`，以及
+            读取失败映射出的`patch_<原因>`（如`patch_not_found`、`patch_path_denied`、
+            `patch_invalid_utf8`）。
+    """
     try:
         with workspace.open(path, operation, directory=False) as fd:
             info = os.fstat(fd)
@@ -86,6 +104,7 @@ class _FoldedNewlines:
 
     @cached_property
     def text(self) -> bytes:
+        """CRLF全部折成LF后的正文。"""
         return self._raw.replace(_CRLF, _LF)
 
     @cached_property
@@ -288,6 +307,7 @@ def _located_ranges(
 def _spliced(
     before: bytes, ranges: list[tuple[int, int, bytes]], operation: ReadOperation
 ) -> bytes:
+    """按排好序、互不重叠的区间把替换文本拼进前镜像。"""
     chunks: list[bytes] = []
     offset = 0
     for start, stop, new in ranges:
@@ -340,6 +360,14 @@ def apply_exact_edits(
 
     conceal_content用于密钥与证书文件（ADR 0172）：锚点缺失、不唯一与重叠的拒绝
     不含行号、处数或片段。
+
+    Returns:
+        编辑后的完整字节。
+
+    Raises:
+        KernelError: `patch_context_not_found`、`patch_ambiguous_context`、
+            `patch_overlapping_edits`，消息以edits下标开头；`patch_limit_exceeded`，结果超过上限；
+            `patch_no_change`，编辑后与原文相同；`patch_timeout`，超过读取期限。
     """
 
     limit = MAX_PATCH_BYTES if max_bytes is None else max_bytes
@@ -369,6 +397,7 @@ def _target(
 def _manifest(
     workspace: Workspace, proposal: PatchProposal, before: bytes, after: bytes, mode: int
 ) -> PatchManifest:
+    """由提案与前后镜像构造计划清单，fingerprint取其余字段的摘要。"""
     data = {
         "version": "patch-plan/v1",
         "path": proposal.path,
@@ -388,7 +417,13 @@ def _manifest(
 def prepare_patch(
     workspace: Workspace, proposal: PatchProposal, operation: ReadOperation
 ) -> PreparedPatch:
-    """同步、协作取消的宿主准备器；调用方在线程中运行时必须等待其退出。"""
+    """读取前镜像并应用提案的编辑，返回宿主私有的准备结果。
+
+    同步、协作取消的宿主准备器；调用方在线程中运行时必须等待其退出。
+
+    Raises:
+        KernelError: 前镜像读取与编辑规划的`patch_*`错误（见`_read_image`与`apply_exact_edits`）。
+    """
     _checkpoint(operation)
     proposal = PatchProposal.model_validate_json(proposal.model_dump_json())
     before, _, mode = _read_image(workspace, proposal.path, operation, proposal.expected_revision)
@@ -402,7 +437,12 @@ def prepare_patch(
 def validate_prepared(
     workspace: Workspace, prepared: PreparedPatch, operation: ReadOperation
 ) -> None:
-    """只核对计划内部内容与工作区绑定，不观察当前文件。"""
+    """只核对计划内部内容与工作区绑定，不观察当前文件。
+
+    Raises:
+        KernelError: `patch_plan_corrupt`，提案、正文与清单不一致；`patch_workspace_changed`，工作区
+            范围已变化；`patch_timeout`，超过读取期限。
+    """
     _checkpoint(operation)
     try:
         proposal = PatchProposal.model_validate_json(prepared.proposal.model_dump_json())
@@ -439,7 +479,14 @@ def validate_prepared(
 def verify_prepared(
     workspace: Workspace, prepared: PreparedPatch, operation: ReadOperation
 ) -> None:
-    """只读复核，不是与未来文件提交原子关联的 compare-and-swap。"""
+    """在`validate_prepared`之上重新读取文件，确认前镜像、revision与权限都没变。
+
+    只读复核，不是与未来文件提交原子关联的 compare-and-swap。
+
+    Raises:
+        KernelError: `patch_source_changed`，文件已变化；以及`validate_prepared`与`_read_image`
+            的错误。
+    """
     validate_prepared(workspace, prepared, operation)
     manifest = prepared.manifest
     current, revision, mode = _read_image(
