@@ -10,6 +10,8 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
+# 当前上下文绑定的结构化日志字段（键为 `_ALLOWED_CONTEXT_KEYS` 之一，值已转成字符串）；
+# None 表示没有绑定。随 `contextvars` 在任务之间各自独立传播。
 _LOG_CONTEXT: ContextVar[dict[str, str] | None] = ContextVar("harnessix_log_context", default=None)
 # 允许绑定进日志上下文的键；其余键被忽略，误传进来的凭据或正文不会写进日志。
 _ALLOWED_CONTEXT_KEYS = frozenset(
@@ -23,6 +25,12 @@ def bind_log_context(**values: object) -> Iterator[None]:
 
     只接受`_ALLOWED_CONTEXT_KEYS`里的键；其余键和值为None的项被忽略，值一律转成字符串。
     嵌套使用时内层在外层之上叠加。绑定保存在`contextvars`里，随当前上下文传播。
+
+    Args:
+        **values: 要绑定的字段，键必须在 `_ALLOWED_CONTEXT_KEYS` 中才生效。
+
+    Yields:
+        None；在 `with` 块内写出的日志带上这些字段。
     """
     current = (_LOG_CONTEXT.get() or {}).copy()
     current.update(
@@ -64,7 +72,14 @@ class JsonLogFormatter(logging.Formatter):
     """
 
     def format(self, record: logging.LogRecord) -> str:
-        """实现`logging.Formatter.format`；不能直接序列化的值用`str()`转换。"""
+        """实现`logging.Formatter.format`；不能直接序列化的值用`str()`转换。
+
+        Args:
+            record: 标准库的日志记录。
+
+        Returns:
+            单行 JSON 文本，非 ASCII 字符原样保留。
+        """
         payload: dict[str, Any] = {
             "timestamp": datetime.fromtimestamp(record.created, UTC).isoformat(),
             "level": record.levelname,
