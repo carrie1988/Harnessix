@@ -286,7 +286,7 @@ async def run_smoke(
 
 [`ModelHTTPConfig.validate_url`](../../src/harnessix/models/config.py)要求：
 
-- Scheme严格为`https`；
+- Scheme为`https`；主机是本机回环地址（`127.0.0.1`、`localhost`、`::1`）时也接受`http`（`validate_endpoint_url`，`private_network`为假）；
 - 存在Hostname；
 - URL不含Username、Password、Query或Fragment；
 - 原始字符串不含空白；
@@ -294,13 +294,13 @@ async def run_smoke(
 - 返回值移除末尾斜杠。
 
 当前校验**不执行**DNS解析、私网/环回阻断、域名白名单、证书Pinning、组织归属、端口白名单或路径白名单。
-因此任意语法合法的HTTPS主机均可通过Config v1。
+因此任意语法合法的HTTPS主机，以及本机回环地址上的HTTP端点，均可通过Config v1。
 
 ```mermaid
 flowchart TD
     Raw[base_url] --> Split[urlsplit]
     Split --> Port[触发端口解析]
-    Port --> Scheme{HTTPS且有Hostname}
+    Port --> Scheme{有Hostname，且为HTTPS或本机回环HTTP}
     Scheme -- 否 --> Reject[配置拒绝]
     Scheme -- 是 --> Clean{无用户信息 Query Fragment 空白}
     Clean -- 否 --> Reject
