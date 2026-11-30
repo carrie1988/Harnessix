@@ -67,6 +67,7 @@ from harnessix.context.contracts import (
     ContextConsistencySnapshot,
     ContextFragment,
     ContextInspection,
+    ContextInspectionV2,
     ContextInspectionV3,
     ContextLimits,
     ContextSourceDocument,
@@ -292,6 +293,9 @@ def generate_specs(output: Path) -> None:
     write_json(output / "agent-event-v22.schema.json", AgentEvent.model_json_schema())
     write_json(output / "agent-thread-v22.schema.json", Thread.model_json_schema())
     write_json(output / "thread-fork-v2.schema.json", ThreadForkSnapshotV2.model_json_schema())
+    write_json(
+        output / "context-inspection-v2.schema.json", ContextInspectionV2.model_json_schema()
+    )
     write_json(
         output / "context-inspection-v3.schema.json", ContextInspectionV3.model_json_schema()
     )
@@ -591,7 +595,18 @@ def generate_specs(output: Path) -> None:
 
 
 def check_specs(expected: Path) -> list[str]:
-    """校验当前生成集合；额外文件是仍受支持的历史合同，不按陈旧文件删除。"""
+    """把`expected`目录与按当前合同重新生成的集合逐文件比较，返回全部不一致；一致时返回空列表。
+
+    三类不一致：生成器产出而目录里没有的文件（缺少）、两边都有但字节不同的文件（漂移）、目录里有而
+    生成器不产出的文件（多出）。`spec/`只放当前代码写出或读取的格式（ADR 0200）：不再生成的合同
+    连同Schema一起删除，不作为“历史合同”留在目录里。
+
+    Args:
+        expected: 已提交的合同目录，通常是仓库的`spec/`。
+
+    Returns:
+        每条不一致一行的中文说明，按类别、再按相对路径排序；目录不存在或含符号链接时只有一条说明。
+    """
 
     if not expected.is_dir():
         return [f"合同目录不存在：{expected.as_posix()}"]
@@ -619,6 +634,10 @@ def check_specs(expected: Path) -> list[str]:
             f"已提交合同内容漂移：{path}"
             for path in sorted(expected_files.keys() & generated_files.keys())
             if expected_files[path].read_bytes() != generated_files[path].read_bytes()
+        )
+        findings.extend(
+            f"已提交合同多出未生成文件：{path}"
+            for path in sorted(expected_files.keys() - generated_files.keys())
         )
         return findings
 
