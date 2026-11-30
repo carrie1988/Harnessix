@@ -428,6 +428,7 @@ def workspace_git_directories(workspace: Path) -> tuple[Path, ...]:
         Git目录的真实路径，去重后排序；不是Git仓库或无法识别时为空元组。
     """
 
+    # 第1、2步：`.git`是目录，或是指向gitdir的文件。
     marker = workspace / ".git"
     try:
         if marker.is_dir() and not marker.is_symlink():
@@ -444,6 +445,7 @@ def workspace_git_directories(workspace: Path) -> tuple[Path, ...]:
         gitdir = (workspace / match.group(1)).resolve(strict=True)
     except OSError:
         return ()
+    # worktree与子模块的公共目录同样要保持只读。
     directories = {gitdir}
     try:
         common = (gitdir / "commondir").read_text(encoding="utf-8").strip()

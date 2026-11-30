@@ -70,6 +70,7 @@ def _create_directory(path: Path, *, exist_ok: bool) -> None:
         KernelError: `private_state_invalid`，创建或核对失败；以及固定父目录失败的错误码。
     """
     with ExitStack() as resources:
+        # 第1步：固定父目录并构造私有安全描述符。
         root = WindowsWorkspaceRoot(path.parent)
         resources.callback(root.close)
         kernel = root._kernel32
@@ -78,16 +79,19 @@ def _create_directory(path: Path, *, exist_ok: bool) -> None:
         resources.callback(security.close)
         kernel.CreateDirectoryW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
         kernel.CreateDirectoryW.restype = ctypes.c_int
+        # 第2步：以私有描述符创建；已存在（错误码 183）时按`exist_ok`决定。
         if not kernel.CreateDirectoryW(_api_path(path), ctypes.byref(security.attributes)):
             code = ctypes.__dict__["get_last_error"]()
             if code != 183 or not exist_ok:
                 raise FileExistsError if code == 183 else private_state_error()
+        # 第3步：沿句柄链打开新目录，并另开一个读取安全信息的句柄。
         chain, _ = root._open_chain(path.name, data=False)
         resources.callback(root._close_all, chain)
         handle = kernel.CreateFileW(_api_path(path), 0x20080, 1, None, 3, 0x2200000, None)
         if handle is None or handle == ctypes.c_void_p(-1).value:
             raise private_state_error()
         resources.callback(kernel.CloseHandle, handle)
+        # 第4步：核对类型、对象身份与安全设置。
         info = root._information(handle)
         if info.attributes & 0x400 or not info.attributes & 0x10:
             raise private_state_error()

@@ -93,17 +93,21 @@ class DirectoryHandles:
                 （打开目标后出现系统错误）。
         """
 
+        # 第1步：根本身不走缓存；首次使用前核对根。
         normalized = normalize_workspace_path(path, "windows")
         if normalized == "." or not self._check_root():
             return None
+        # 第2步：父目录及各级祖先的句柄。
         parent = normalized.rpartition("/")[0]
         if parent and not self._directory(parent, checkpoint):
             return None
         root = self._root
+        # 第3步：按路径打开目标。
         try:
             handle = root._open(_absolute(root, normalized), data=include_content)
         except OSError:
             return None
+        # 第4步：拒绝Reparse Point，按完整规则观察，并关闭目标句柄。
         try:
             if root._information(handle).attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
                 raise KernelError("workspace_path_denied", "Windows路径包含Reparse Point或Junction")

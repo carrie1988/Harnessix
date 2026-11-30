@@ -348,10 +348,12 @@ class _PosixRoot:
             FileNotFoundError: 父目录不存在。
             OSError: 其他操作系统错误。
         """
+        # 第1步：路径段为空表示观察根本身。
         parent = "/".join(parts[:-1]) or "."
         name = parts[-1] if parts else None
         if name is None:
             return self._observe_existing(".", operation, directory=True, access=access)
+        # 第2、3步：在父目录描述符下按名字`lstat`末段，不跟随链接。
         with self._workspace.open(
             parent,
             operation,
@@ -368,6 +370,7 @@ class _PosixRoot:
             directory = stat.S_ISDIR(before.st_mode)
             if not directory and not stat.S_ISREG(before.st_mode):
                 raise KernelError("workspace_path_denied", "Workspace资源类型不受支持")
+        # 第4步：父目录描述符已关闭，从根重新逐段打开完整路径并读出内容。
         return self._observe_existing(path, operation, directory=directory, access=access)
 
     def _observe_existing(
@@ -1132,6 +1135,7 @@ def _assemble_snapshot(
     Returns:
         第1代快照；任一字段不同都会使`revision`不同。
     """
+    # Workspace标识：平台、根路径摘要与根身份摘要三者的摘要。
     root_path_digest = _digest(_root_path_key(workspace.path, platform))
     root_identity = _digest(workspace.root_identity)
     workspace_id = _digest(
@@ -1141,6 +1145,7 @@ def _assemble_snapshot(
             "root_identity": root_identity,
         }
     )
+    # `revision`覆盖的内容：算法名与快照的全部字段。
     payload = {
         "algorithm": "selected-resources-sha256/v1",
         "platform": platform,

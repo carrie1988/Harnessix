@@ -53,6 +53,7 @@ def _configure(api: Any, kernel: Any) -> None:
         api: 已加载的advapi32库对象，原地修改函数签名。
         kernel: 已加载的kernel32库对象，原地修改函数签名。
     """
+    # `p`是指针，`u`是`DWORD`，`b`是`BOOL`。
     p, u, b = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
     signatures = {
         "OpenProcessToken": ([p, u, ctypes.POINTER(p)], b),
@@ -369,8 +370,10 @@ def _verify_aces(
     info, api = _AclSize(), security.api
     if not api.GetAclInformation(acl, ctypes.byref(info), ctypes.sizeof(info), 2):
         raise security._error()
+    # 恰好两条ACE，多出的任何授权都拒绝。
     if info.count != 2:
         raise security._error()
+    # 两条ACE授予的SID与各自的继承标志，循环后核对。
     identities, flags = set(), set()
     for index in range(info.count):
         pointer = ctypes.c_void_p()
@@ -386,5 +389,6 @@ def _verify_aces(
             raise security._error()
         identities.add(security._sid_text(ctypes.addressof(ace) + _AllowedAce.sid.offset))
         flags.add(ace.flags)
+    # SID恰好是当前用户与SYSTEM，两条ACE的继承标志相同。
     if identities != {security.sid, "S-1-5-18"} or len(flags) != 1:
         raise security._error()

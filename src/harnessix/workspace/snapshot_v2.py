@@ -43,18 +43,21 @@ def _encode_snapshot(
     platform = facts.scope["platform"]
     if platform != "posix" and platform != "windows":
         raise KernelError("workspace_platform_unsupported", "Workspace平台不受支持")
+    # 先编码父目录闭包，得到快照要持有的引用。
     closure = encode_parent_closure(
         facts.scope,
         facts.parents,
         canonical_digest(target_set_payload(facts.requests, platform)),
         checkpoint=checkpoint,
     )
+    # 快照`revision`覆盖的内容：作用域、资源、闭包引用与算法名。
     payload = {
         **facts.scope,
         "resources": [item.model_dump(mode="json") for item in facts.resources],
         "parent_closure": closure.reference.model_dump(mode="json"),
         "algorithm": "selected-resources-parent-closure-sha256/v2",
     }
+    # 按规范字节严格解析，合同校验器重新核对全部自洽规则。
     snapshot = WorkspaceSnapshotV2.model_validate_json(
         canonical_bytes(
             {

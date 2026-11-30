@@ -87,11 +87,14 @@ def encode_parent_closure(
             或整个闭包的字节上限）、`workspace_closure_corrupt`（根的观察不是目录）。
         ValidationError: 观察或Manifest不满足合同（调用方传入的顺序或内容不对）。
     """
+    # 第1步：切分观察。
     chunks, blobs = _encode_chunks(parents, checkpoint)
+    # 第2步：检查平台并生成路径字典。
     platform = scope["platform"]
     if platform != "posix" and platform != "windows":
         raise KernelError("workspace_platform_unsupported", "Workspace平台不受支持")
     nodes = path_node_payloads([(item.location, item.path) for item in parents], platform)
+    # 第3步：组装Manifest并严格解析，合同校验字典与分块覆盖。
     manifest = WorkspaceParentClosureManifest.model_validate_json(
         canonical_bytes(
             {
@@ -105,12 +108,14 @@ def encode_parent_closure(
         ),
         strict=True,
     )
+    # 第4步：Manifest的规范正文；检查单Blob与整个闭包的字节上限。
     body = canonical_bytes(manifest.model_dump(mode="json", warnings="error"))
     if (
         len(body) > MAX_CLOSURE_BLOB_BYTES
         or len(body) + sum(len(raw) for _, raw in blobs) > MAX_CLOSURE_TOTAL_BYTES
     ):
         raise KernelError("workspace_snapshot_limit", "Workspace父目录闭包超过原字节上限")
+    # 第5步：快照持有的引用。
     reference = WorkspaceParentClosureReference(
         sha256=hashlib.sha256(body).hexdigest(),
         size=len(body),

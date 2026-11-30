@@ -393,10 +393,12 @@ def _observe_opened(
             成员名折叠冲突）、`workspace_changed`、`workspace_snapshot_limit`。
         OSError: 取信息、读取或枚举失败。
     """
+    # 第1步：根内证明。
     root._assert_under_root(final_path)
     handle = handles[-1]
     before = root._information(handle)
     directory = bool(before.attributes & _FILE_ATTRIBUTE_DIRECTORY)
+    # 第2步：普通文件只允许一个硬链接。
     if not directory and before.links != 1:
         raise KernelError("workspace_path_denied", "Windows文件具有多个硬链接")
     if not directory:
@@ -408,6 +410,7 @@ def _observe_opened(
             max_bytes=max_bytes,
             checkpoint=checkpoint,
         )
+    # 第3步：目录枚举成员，枚举前后比较修订身份。
     body, count, entries = _directory_body(
         root.path / Path(*normalized.split("/")),
         checkpoint=checkpoint,
@@ -555,6 +558,7 @@ class WindowsWorkspaceRoot:
 
     def _configure_api(self) -> None:
         """声明所用Win32函数的参数与返回类型；不声明时ctypes按int处理，会截断句柄与指针。"""
+        # 句柄与指针一律声明为`c_void_p`，在 64 位进程上不被截断。
         pointer = ctypes.c_void_p
         self._kernel32.CreateFileW.argtypes = [
             ctypes.c_wchar_p,
@@ -712,9 +716,11 @@ class WindowsWorkspaceRoot:
                 `workspace_wrong_file_type`、`workspace_parent_missing`、`workspace_changed`、
                 `workspace_snapshot_limit`、`workspace_observation_failed`。
         """
+        # 第1步：校验上限并规范化路径。
         if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_SNAPSHOT_FILE_BYTES:
             raise ValueError("Windows读取上限无效")
         normalized = normalize_workspace_path(path, "windows")
+        # 第2步：打开句柄链；不存在的路径转为缺失观察。
         try:
             handles, final_path = self._open_chain(
                 normalized,
@@ -728,6 +734,7 @@ class WindowsWorkspaceRoot:
             ):
                 raise KernelError("workspace_observation_failed", "Windows资源观察失败") from None
             return _observe_missing(self, normalized, checkpoint)
+        # 第3步：观察末端对象；无论结果如何都关闭句柄链。
         try:
             return _observe_opened(
                 self,

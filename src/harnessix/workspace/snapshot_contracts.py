@@ -56,9 +56,11 @@ class WorkspaceSnapshotV2(WorkspaceContract):
     def complete_resource_binding(self) -> Self:
         """核对资源事实、外部根的read授权、Workspace标识、父目录引用与`revision`的自洽。"""
         validate_snapshot_resources(self)
+        # 父目录按read观察，因此被资源用到的外部根必须授予read。
         used = {item.location for item in self.resources}
         if any(root.location in used and "read" not in root.access for root in self.external_roots):
             raise ValueError("派生父目录未获外部根read授权")
+        # Workspace标识必须由平台与根的两项摘要导出。
         identity = canonical_digest(
             {
                 "platform": self.platform,
@@ -69,10 +71,12 @@ class WorkspaceSnapshotV2(WorkspaceContract):
         requests = snapshot_requests(self)
         if self.workspace_id != identity:
             raise ValueError("Workspace根身份摘要不一致")
+        # 父目录引用必须绑定由资源集合重新导出的目标集合与父目录个数。
         if self.parent_closure.target_set_digest != canonical_digest(
             target_set_payload(requests, self.platform),
         ) or self.parent_closure.parent_count != len(parent_paths(requests, self.platform)):
             raise ValueError("父目录引用未绑定完整目标集合")
+        # `revision`必须等于其余字段的摘要。
         if self.revision != canonical_digest(
             self.model_dump(
                 mode="json",

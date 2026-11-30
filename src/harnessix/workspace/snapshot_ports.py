@@ -96,6 +96,7 @@ def protected_workspace_pure_progress(
             UpstreamCheckpointError: 工厂或检查点抛出的控制异常（已标记）。
             BaseException: 主体抛出的首个异常。
         """
+        # 主体（`with`块）抛出的首个异常；`None`表示主体没有失败。
         body_error: BaseException | None = None
         try:
             with factory() as local:
@@ -117,9 +118,11 @@ def protected_workspace_pure_progress(
                     body_error = error
                     raise
         except BaseException as error:
+            # 主体失败时总是抛出主体的首失败，不论工厂出口抛出了什么。
             if body_error is not None:
                 raise body_error from None
             raise mark_error(error) from None
+        # 工厂出口抑制了主体的异常时，照样重新抛出它。
         if body_error is not None:
             raise body_error
 

@@ -94,6 +94,7 @@ def attest_internal_network(
         KernelError: `network_attestation_invalid`（输出为空或超过64 KiB，或端口无效）；
             `network_policy_unenforceable`（输出不能证明上述各项，或网络名不符合受管命名）。
     """
+    # 第1步：输入大小与端口。
     if (
         type(inspect_output) is not bytes
         or not inspect_output
@@ -102,6 +103,7 @@ def attest_internal_network(
         or not 1 <= proxy_port <= _MAX_PORT
     ):
         raise KernelError("network_attestation_invalid", "Docker网络证明输入无效")
+    # 第2到4步：解析、核对、摘要；任何失败都按不能证明报告。
     try:
         network = _parse_single_network(inspect_output)
         _verify_managed_internal_network(

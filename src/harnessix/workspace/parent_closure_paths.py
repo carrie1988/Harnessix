@@ -52,6 +52,7 @@ def parent_paths(
     Raises:
         KernelError: `workspace_path_denied`，某个请求路径不规范。
     """
+    # 每个祖先（根名称，比较键）选中的末段拼写。
     components: dict[tuple[str, str], str] = {}
     for request in requests:
         path = normalize_workspace_path(request.path, platform)
@@ -65,6 +66,7 @@ def parent_paths(
                 name,
                 key=lambda value: (len(value.encode()), value),
             )
+    # 按规范顺序拼出的完整祖先路径；父路径先于子路径算出，因此拼接时可以直接取用。
     paths: dict[tuple[str, str], str] = {}
     for location, key in sorted(components, key=_parent_path_order):
         prefix, _, _ = key.rpartition("/")

@@ -321,9 +321,11 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
                 或计划的平台与Owner不同）；`sandbox_capability_mismatch`；`process_spec_invalid`；
                 `process_binding_invalid`；其余同`ContainerCommandBuilder.prepare`。
         """
+        # 第1步：执行合同必须绑定当前Owner能力。
         capability = self._supervisor.capability
         if execution.owner_capability_digest != capability.digest:
             raise KernelError("process_capability_mismatch", "Container未绑定当前Process owner能力")
+        # 第2步：全部计划核对，并在返回前重新取证选择性网络。
         launch = self._builder.prepare(
             plan,
             checkpoint,
@@ -337,6 +339,7 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             egress=egress,
             reattest_network=True,
         )
+        # 第3步：启动对象必须对应本次计划、Profile与执行合同。
         if (
             launch.plan_fingerprint != plan.fingerprint
             or launch.profile_digest != profile.digest
@@ -344,6 +347,7 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             or launch.container_name != self._builder.container_name(execution)
         ):
             raise KernelError("sandbox_capability_mismatch", "Container物化结果与执行合同不一致")
+        # 第4步：用引擎argv替换容器内argv，其余限额沿用执行合同。
         source = execution.process
         process = build_process_spec(
             invocation="argv",
@@ -358,6 +362,7 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             rows=source.rows,
             process_id=source.process_id,
         )
+        # 第5步：启动绑定。
         binding = build_process_launch_binding(
             plan,
             process,

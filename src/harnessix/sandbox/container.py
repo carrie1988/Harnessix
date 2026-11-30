@@ -835,6 +835,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             KernelError: `process_cleanup_failed`，查询失败或身份不符；
                 `sandbox_binding_changed`，CLI文件已变化。
         """
+        # 按process-id标签查询（含已停止的容器），每个容器输出固定模板的一行。
         process_id = str(execution.process.process_id)
         completed = self._run_control(
             (
@@ -852,6 +853,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         )
         if completed.returncode != 0:
             raise KernelError("process_cleanup_failed", "Container执行实例无法查询")
+        # 同一标签下至多一个容器；每行都必须与本次执行的名字、标签完全一致。
         lines = tuple(line for line in completed.stdout.splitlines() if line)
         if len(lines) > 1:
             raise KernelError("process_cleanup_failed", "Container执行身份存在多个实例")
@@ -921,10 +923,12 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             KernelError: `network_policy_unenforceable`，见上；`sandbox_binding_changed`，CLI
                 文件已变化。
         """
+        # 非选择性网络无需复核；选择性网络只支持Docker。
         if profile.network.policy.mode not in {"limited", "restricted"}:
             return
         if self._engine != "docker" or egress is None or profile.egress_gateway_digest is None:
             raise KernelError("network_policy_unenforceable", "当前容器后端不能即时复核受管网络")
+        # 重新查询网络，输出必须是有界字节串。
         try:
             completed = self._inspect_runner(
                 (str(self._path), "network", "inspect", egress.network_name), 5.0
@@ -941,6 +945,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             or len(completed.stderr) > 64 * 1024
         ):
             raise KernelError("network_policy_unenforceable", "Docker内部网络即时复核失败")
+        # 重新取证并与此前的绑定逐字段比较；网络有任何变化摘要都会不同。
         current = attest_internal_network(
             completed.stdout,
             network_name=egress.network_name,

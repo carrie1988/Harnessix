@@ -98,7 +98,9 @@ def observe_directory(
         KernelError: `workspace_snapshot_limit`，成员数超过`max_entries`。
         OSError: 枚举或`stat`失败。
     """
+    # 完整成员记录（名称，类型位，（设备号，inode）），用于编码正文。
     entries: list[tuple[str, int, tuple[int, int]]] = []
+    # 对外的（名称，类型），供只读扩展列目录。
     exposed: list[tuple[str, Literal["file", "directory", "symlink", "special"]]] = []
     with os.scandir(descriptor) as iterator:
         for entry in iterator:
@@ -117,6 +119,7 @@ def observe_directory(
             else:
                 kind = "special"
             exposed.append((entry.name, kind))
+    # 按名称排序，使同一目录内容总得到同一正文。
     entries.sort()
     exposed.sort()
     body = json.dumps(entries, ensure_ascii=False, separators=(",", ":")).encode()

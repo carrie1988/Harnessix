@@ -107,11 +107,13 @@ def resolve_network_policy(
             `network_resolution_failed`（解析失败、返回非法地址，或地址数不在1到16之间）；
             `network_destination_denied`（解析到非公网地址而策略不允许）。
     """
+    # 第1步：解析时刻。
     checked_now = now or datetime.now(UTC)
     if checked_now.tzinfo is None:
         raise KernelError("network_policy_invalid", "网络策略时间必须包含时区")
     resolutions: list[NetworkResolution] = []
     try:
+        # 第2、3步：逐条解析域名目标并生成解析记录。
         for destination in policy.destinations:
             if destination.kind != "domain":
                 continue
@@ -133,6 +135,7 @@ def resolve_network_policy(
                     expires_at=checked_now + timedelta(seconds=policy.resolution_ttl_seconds),
                 )
             )
+        # 第4步：摘要载荷与快照合同字段一一对应（不含`digest`）。
         payload = {
             "spec_version": "harnessix.network-policy-snapshot/v1",
             "policy": policy.model_dump(mode="json", warnings="error"),

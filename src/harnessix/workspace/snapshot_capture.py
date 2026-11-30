@@ -207,15 +207,18 @@ class _Observations:
                 `workspace_snapshot_limit`，以及原生观察的错误码。
         """
         self.checkpoint()
+        # 缓存键：同根、同比较键、同访问方式才复用。
         key = (request.location, path_comparison_key(request.path, self.platform), request.access)
         if key in self.cache:
             existing = self.cache[key]
             return WorkspaceResourceObservation(**{**existing.model_dump(), "path": request.path})
+        # 确认根存在且授予了所需访问方式。
         root = self.roots.get(request.location)
         if root is None:
             raise KernelError("workspace_external_root_invalid", "资源引用未知外部根")
         if request.location != "workspace" and request.access not in self.grants[request.location]:
             raise KernelError("workspace_access_denied", "外部根未授予所需访问模式")
+        # 原生观察；父目录缺失而资源可新建时改为缺失观察。
         try:
             native = root.observe(request.path, access=request.access, checkpoint=self.checkpoint)
         except KernelError as error:
@@ -223,6 +226,7 @@ class _Observations:
                 root, request, error, self.requests, self.platform, checkpoint=self.checkpoint
             )
         self.checkpoint()
+        # 累计内容字节数，超过总量上限即失败。
         self.total_bytes += len(native.content or b"")
         if self.total_bytes > MAX_SNAPSHOT_TOTAL_BYTES:
             raise KernelError("workspace_snapshot_limit", "Workspace快照总量超过上限")
@@ -283,11 +287,13 @@ def capture_snapshot_facts(
             `workspace_cwd_invalid`，以及逐项观察的错误码；`checkpoint`抛出的异常原样传播。
     """
     checkpoint()
+    # 第1步：规范化cwd与请求。
     selected = platform or _native_platform()
     cwd = normalize_workspace_path(cwd, selected)
     requested = _prepare_requests(resources, cwd, selected)
     if len(external_roots or {}) > 16:
         raise KernelError("workspace_snapshot_limit", "Workspace快照资源超过上限")
+    # 第2步：打开根，退出时全部关闭。
     with ExitStack() as stack:
         roots, contracts = _open_roots(
             Path(root), external_roots or {}, selected, stack, checkpoint, patch_targets
@@ -299,15 +305,18 @@ def capture_snapshot_facts(
             checkpoint,
             requested,
         )
+        # 第3步：cwd必须是目录。
         cwd_fact = observer.observe(WorkspaceResourceRequest(path=cwd, access="read"))
         if cwd_fact.kind != "directory":
             raise KernelError("workspace_cwd_invalid", "Workspace cwd不是目录")
+        # 第4、5步：先观察显式资源，再按read观察全部严格祖先。
         observations = tuple(observer.observe(item) for item in requested)
         paths = parent_paths(requested, selected)
         parents = tuple(
             observer.observe(WorkspaceResourceRequest(location=location, path=path, access="read"))
             for location, path in paths
         )
+        # 第6步：根作用域。
         binding = _binding_scope(
             roots["workspace"].path, roots["workspace"].root_identity, selected
         )
@@ -352,12 +361,14 @@ def _prepare_requests(
         )
         for item in requested
     )
+    # 按平台比较键查重：Windows上大小写不同的同一路径算重复。
     keys = [
         (item.location, path_comparison_key(item.path, platform), item.access)
         for item in normalized
     ]
     if len(set(keys)) != len(keys):
         raise KernelError("workspace_snapshot_duplicate", "Workspace快照资源重复")
+    # 按根、比较键与访问方式排序，与快照合同要求的顺序一致。
     return tuple(
         sorted(
             normalized,
@@ -397,12 +408,14 @@ def _open_roots(
     Raises:
         KernelError: `workspace_external_root_invalid`，以及打开根失败的错误码。
     """
+    # Workspace根最先打开并登记关闭。
     workspace = _open_native(root, platform, patch_targets=patch_targets)
     stack.callback(workspace.close)
     roots: dict[str, _NativeRoot] = {"workspace": workspace}
     contracts: list[ExternalRoot] = []
     for location, (path, access) in sorted(external_roots.items()):
         checkpoint()
+        # 外部根配置规则与第1代相同（见`snapshot._require_valid_external_root`）。
         if (
             location == "workspace"
             or not access
@@ -414,6 +427,7 @@ def _open_roots(
         external = _open_native(Path(path), platform)
         stack.callback(external.close)
         roots[location] = external
+        # 名称不符合合同格式时合同构造失败，同样按配置无效报告。
         try:
             contracts.append(
                 ExternalRoot(

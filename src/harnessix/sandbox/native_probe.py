@@ -212,21 +212,25 @@ def _probe_bubblewrap(candidates: Sequence[Path], runner: ProbeRunner) -> HostSa
     Returns:
         bubblewrap的探测结果。
     """
+    # 第1步：第一个可执行的候选。
     executable = next(
         (path for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
     )
     if executable is None:
         return _result("linux", "bubblewrap", reason="bubblewrap_not_installed")
+    # 第2步：解析符号链接、记录身份、读取版本。
     try:
         resolved = executable.resolve(strict=True)
         identity = executable_identity_digest(resolved)
         version = runner((str(resolved), "--version"), _PREFLIGHT_TIMEOUT_SECONDS)
     except (OSError, ValueError, subprocess.SubprocessError):
         return _result("linux", "bubblewrap", reason="bubblewrap_not_installed")
+    # 第3步：版本文本必须有效。
     text = _read_reported_version(version)
     if text is None:
         return _result("linux", "bubblewrap", reason="bubblewrap_preflight_failed")
     identified = {"executable": str(resolved), "identity": identity, "version": text}
+    # 第4步：最小沙箱预检。
     try:
         completed = runner((str(resolved), *_BUBBLEWRAP_PREFLIGHT), _PREFLIGHT_TIMEOUT_SECONDS)
     except (OSError, ValueError, subprocess.SubprocessError):

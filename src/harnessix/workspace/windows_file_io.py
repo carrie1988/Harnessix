@@ -171,6 +171,7 @@ def _configure(kernel: Any) -> None:
     Args:
         kernel: 已加载、开启了`use_last_error`的kernel32库对象；本函数原地修改它的函数签名。
     """
+    # 句柄与指针声明为`c_void_p`，`DWORD`声明为`c_uint32`，`BOOL`声明为`c_int`。
     pointer, unsigned, boolean = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
     signatures = {
         "WriteFile": ([pointer, pointer, unsigned, ctypes.POINTER(unsigned), pointer], boolean),

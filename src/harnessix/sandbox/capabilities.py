@@ -230,6 +230,7 @@ def verify_container_resource_support(
             错误信息不带引擎的输出。
     """
 
+    # 先核对输出类型、退出码与大小，再按引擎解析；任何一步失败都统一报不能证明。
     try:
         if type(completed.stdout) not in {str, bytes} or type(completed.stderr) not in {str, bytes}:
             raise ValueError
@@ -457,6 +458,7 @@ def _build_container_engine_probe(
         ValidationError: 版本文本超过 128 个字符等字段校验失败。
     """
     platform_kind = native_platform()
+    # 摘要载荷与合同字段一一对应（不含`digest`），与合同的自摘要校验一致。
     payload = {
         "spec_version": "harnessix.container-engine-probe/v1",
         "platform": platform_kind,
@@ -534,6 +536,7 @@ def probe_host_sandbox(*, runner: ProbeRunner = _run_probe) -> HostSandboxProbe:
         ValidationError: 预检命令成功、但随后读取后端身份失败时，预检结论带后端名却没有身份，
             合同校验拒绝它（见`_preflight_seatbelt`中的注释）。
     """
+    # 按平台选择预检：macOS是Seatbelt，其他POSIX是bubblewrap，Windows没有原生后端。
     platform_kind = native_platform()
     if platform_kind == "posix" and host_platform.system() == "Darwin":
         preflight = _preflight_seatbelt(runner)
@@ -542,6 +545,7 @@ def probe_host_sandbox(*, runner: ProbeRunner = _run_probe) -> HostSandboxProbe:
     else:
         preflight = (None, None, "native_strong_unavailable")
     backend, backend_identity, reason = preflight
+    # 摘要载荷与合同字段一一对应（不含`digest`）。
     payload = {
         "spec_version": "harnessix.host-sandbox-probe/v1",
         "platform": platform_kind,

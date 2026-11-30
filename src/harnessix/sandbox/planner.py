@@ -121,6 +121,7 @@ def build_container_sandbox_profile(
         KernelError: `sandbox_profile_invalid`，任一项不符合Profile合同。
     """
     selected_limits = limits or SandboxResourceLimits()
+    # 摘要载荷；下面三个字段取默认值时不放进载荷，与合同序列化省略它们的规则一致。
     payload: dict[str, object] = {
         "spec_version": "harnessix.container-sandbox-profile/v1",
         "image": image,

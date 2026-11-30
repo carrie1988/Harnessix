@@ -41,9 +41,11 @@ def verify_host_workspace_snapshot(
             `execution_plan_stale`——Workspace自规划以来有变化；`workspace_timeout`等读取错误。
     """
     root = workspace_root(expected.workspace_id)
+    # 第2代：必须有CAS端口读取父目录历史。
     if isinstance(expected, WorkspaceSnapshotV2):
         if ports is None:
             raise KernelError("workspace_closure_unavailable", "完整Workspace历史端口不可用")
+        # `external_roots`为`None`时不传该参数，保持原调用形状。
         if external_roots is None:
             verify_workspace_snapshot_v2(
                 expected,
@@ -62,6 +64,7 @@ def verify_host_workspace_snapshot(
                 patch_targets=patch_targets,
             )
     else:
+        # 第1代：只重新捕获并比较，不需要CAS端口。
         if external_roots is None:
             verify_workspace_snapshot(expected, root, patch_targets=patch_targets)
         else:
