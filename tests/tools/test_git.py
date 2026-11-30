@@ -195,7 +195,7 @@ async def test_git_review_rejects_invalid_child_output_type(
             observed_sha256=revision,
             truncated=False,
         )
-        monkeypatch.setattr(git_tools, "_status", lambda *_: wrong_output)
+        monkeypatch.setattr(git_tools, "_parse_status_result", lambda *_: wrong_output)
     else:
         wrong_output = GitStatusOutput(
             branch=None,

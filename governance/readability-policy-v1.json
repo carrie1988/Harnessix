@@ -315,7 +315,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.sandbox.container:ContainerCommandBuilder": {
-      "max_lines": 281,
+      "max_lines": 282,
       "max_decision_complexity": 0
     },
     "harnessix.sandbox.egress:ManagedEgressGateway": {

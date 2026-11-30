@@ -59,7 +59,8 @@ _CONTAINER_ROW = re.compile(
     rb"^(?P<id>[0-9a-f]{12,64})\|(?P<name>harnessix-process-[0-9a-f]{32})"
     rb"\|(?P<process>[0-9a-f-]{36})\|(?P<execution>[0-9a-f]{64})$"
 )
-# 每个容器固定的进程级限制：最多1024个打开的文件描述符；引擎停止容器时等5秒再强制结束。
+# 每个容器固定的进程级限制：容器内进程最多打开 1024 个文件描述符（软、硬上限相同）；
+# 引擎停止容器时先发停止信号，等待 5 秒后仍未退出才强制结束。
 _PROCESS_LIMIT_ARGUMENTS = ("--ulimit", "nofile=1024:1024", "--stop-timeout", "5")
 
 
@@ -135,7 +136,7 @@ def _file_identity(path: Path) -> tuple[int, ...]:
     )
 
 
-def _csv_fields(*values: str) -> str:
+def _format_csv_fields(*values: str) -> str:
     """把若干`key=value`片段写成一行CSV，作为`--mount`的参数值；含逗号或引号的路径由CSV规则转义。"""
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="", quoting=csv.QUOTE_MINIMAL)
@@ -155,22 +156,31 @@ def _verify_file_identity(path: Path, expected: tuple[int, ...]) -> None:
 def _split_command(
     command: ContainerCommandSpec | ContainerExecutionSpec,
 ) -> tuple[ContainerExecutionSpec | None, ContainerCommandSpec]:
-    """拆出执行身份与要运行的容器命令；只收到容器命令时执行身份为None。"""
+    """把`command`拆成`(执行身份, 容器命令)`。
+
+    `command`是`ContainerExecutionSpec`时，执行身份就是它本身，容器命令取自它的`command`字段；
+    `command`是`ContainerCommandSpec`时，执行身份为None，容器命令就是它本身。
+    """
     if isinstance(command, ContainerExecutionSpec):
         return command, command.command
     return None, command
 
 
-def _stdin_arguments(execution: ContainerExecutionSpec | None) -> tuple[str, ...]:
-    """执行身份要求stdin管道时让引擎保持容器的stdin打开；其余情况不接stdin。"""
+def _build_stdin_arguments(execution: ContainerExecutionSpec | None) -> tuple[str, ...]:
+    """生成stdin参数：只有执行身份存在且其进程的`stdin`为`pipe`时才返回`--interactive`，
+    让引擎保持容器的stdin打开；其余情况返回空元组，容器不接stdin。"""
     if execution is not None and execution.process.stdin == "pipe":
         return ("--interactive",)
     return ()
 
 
-def _isolation_arguments(profile: ContainerSandboxProfile) -> tuple[str, ...]:
-    """固定的隔离与资源参数：不拉取镜像、只读根文件系统、去除全部capability、禁止提权、
-    不共享IPC、进程数/内存/CPU上限，以Profile指定的非root用户运行。"""
+def _build_isolation_arguments(profile: ContainerSandboxProfile) -> tuple[str, ...]:
+    """生成固定的隔离与资源参数。
+
+    参数依次是：不拉取镜像（本地没有镜像时启动失败）、只读根文件系统、去除全部capability、
+    禁止提权（`no-new-privileges`）、不共享IPC，以及取自`profile.limits`的进程数、内存字节数与
+    CPU核数上限，最后以`profile.run_as`指定的非root用户运行。
+    """
     limits = profile.limits
     return (
         "--pull",
@@ -193,31 +203,35 @@ def _isolation_arguments(profile: ContainerSandboxProfile) -> tuple[str, ...]:
     )
 
 
-def _filesystem_arguments(
+def _build_filesystem_arguments(
     profile: ContainerSandboxProfile,
     cwd: str,
     workspace_mount: str,
     dependency_source: Path | None,
 ) -> tuple[str, ...]:
-    """工作目录与挂载参数：工作区挂载、可选的任务依赖挂载，以及有大小上限的`/tmp`。
+    """生成工作目录与挂载参数：`--workdir`、Workspace挂载、可选的任务依赖挂载，以及`/tmp`。
+
+    `/tmp`是大小为`profile.limits.tmpfs_bytes`字节的tmpfs，不允许setuid程序与设备文件；
+    只有`snapshot`模式允许在`/tmp`里执行程序，原因见函数体里的注释。
 
     Args:
-        profile: 提供工作区挂载点、工作区模式与tmpfs大小。
-        cwd: 计划里相对工作区根的工作目录，`.`表示根本身。
-        workspace_mount: 工作区的`--mount`值。
+        profile: 提供Workspace挂载点、Workspace模式与tmpfs大小。
+        cwd: 计划里相对Workspace根的工作目录；`.`表示Workspace根本身。
+        workspace_mount: Workspace的`--mount`参数值。
         dependency_source: 已核对的任务依赖根宿主目录，挂到容器内固定位置`/harnessix/deps`；
-            没有时为None。
+            Profile不挂载任务依赖时为None，此时不生成第二个`--mount`。
     """
     workdir = profile.workspace_path if cwd == "." else f"{profile.workspace_path}/{cwd}"
     if dependency_source is None:
         dependency: tuple[str, ...] = ()
     else:
-        dependency_mount = _csv_fields(
+        dependency_mount = _format_csv_fields(
             "type=bind", f"src={dependency_source}", "dst=/harnessix/deps"
         )
         dependency = ("--mount", dependency_mount)
     tmpfs_size = profile.limits.tmpfs_bytes
-    # 快照副本本身可写可执行，/tmp再禁执行不增加隔离，却让编译型语言的测试二进制无处运行。
+    # 快照副本本身可写可执行，`/tmp`再禁止执行并不增加隔离，反而让编译型语言的测试二进制
+    # 没有可运行的位置，所以快照模式下`/tmp`不带`noexec`。
     if profile.workspace_mode == "snapshot":
         tmpfs = f"/tmp:rw,nosuid,nodev,size={tmpfs_size}"
     else:
@@ -225,16 +239,29 @@ def _filesystem_arguments(
     return ("--workdir", workdir, "--mount", workspace_mount, *dependency, "--tmpfs", tmpfs)
 
 
-def _environment_arguments(
+def _build_environment_arguments(
     managed_names: set[str], presets: tuple[tuple[str, str], ...]
 ) -> list[str]:
-    """环境变量参数：受管变量只写名字（值由引擎CLI从自身环境取），Profile预设写成`NAME=value`。"""
+    """生成环境变量参数。
+
+    受管变量按名字排序，每个只写`--env NAME`，值由引擎CLI从它自己的进程环境里读取，所以Secret
+    的值不会出现在argv里；Profile的环境预设不是Secret，按原有顺序写成`--env NAME=value`。
+    """
     arguments: list[str] = []
     for name in sorted(managed_names):
         arguments.extend(("--env", name))
     for name, value in presets:
         arguments.extend(("--env", f"{name}={value}"))
     return arguments
+
+
+def _build_entrypoint_arguments(image: str, argv: tuple[str, ...]) -> tuple[str, ...]:
+    """生成argv的结尾：`--entrypoint <argv[0]> <镜像> <argv[1:]...>`。
+
+    `argv[0]`经`--entrypoint`覆盖镜像自带的入口程序，其余元素作为入口程序的参数原样跟在镜像名
+    之后，所以容器运行的正是被批准的命令，不经过镜像里定义的入口脚本。
+    """
+    return ("--entrypoint", argv[0], image, *argv[1:])
 
 
 class _ContainerEngineAccess:
@@ -470,19 +497,21 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         execution, target_command = _split_command(command)
         if not execution_is_approved(plan, checkpoint):
             raise KernelError("approval_required", "Execution Plan尚未获得有效批准")
-        approved_arguments = plan_checks.approved_arguments(command, intent_arguments)
+        approved_arguments = plan_checks.select_approved_arguments(command, intent_arguments)
         self._verify_plan_binding(plan, profile, target_command, approved_arguments)
-        checked_environment = plan_checks.plan_environment(plan, environment)
+        checked_environment = plan_checks.verify_plan_environment(plan, environment)
         secret_environment = {} if secrets is None else secrets.as_text()
         plan_checks.verify_secret_bindings(plan, secrets)
-        root, deps_root = plan_checks.checked_workspace(plan, profile, workspace, external_roots)
+        root, dependency_root = plan_checks.verify_workspace(
+            plan, profile, workspace, external_roots
+        )
         network_arguments, proxy_environment = self._network(
             profile.network, profile.egress_gateway_digest, egress
         )
-        base_environment, managed_names = plan_checks.launch_environment(
+        base_environment, managed_names = plan_checks.build_launch_environment(
             checked_environment, secret_environment, proxy_environment, profile.environment
         )
-        workspace_mount = self._workspace_mount(profile, root, execution)
+        workspace_mount = self._build_workspace_mount(profile, root, execution)
 
         arguments = (
             str(self._path),
@@ -490,16 +519,15 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             "--rm",
             "--init",
             *self._container_identity_arguments(execution),
-            *_stdin_arguments(execution),
-            *_isolation_arguments(profile),
-            *_filesystem_arguments(profile, plan.workspace.cwd, workspace_mount, deps_root),
+            *_build_stdin_arguments(execution),
+            *_build_isolation_arguments(profile),
+            *_build_filesystem_arguments(
+                profile, plan.workspace.cwd, workspace_mount, dependency_root
+            ),
             *_PROCESS_LIMIT_ARGUMENTS,
             *network_arguments,
-            *_environment_arguments(managed_names, profile.environment),
-            "--entrypoint",
-            target_command.argv[0],
-            profile.image,
-            *target_command.argv[1:],
+            *_build_environment_arguments(managed_names, profile.environment),
+            *_build_entrypoint_arguments(profile.image, target_command.argv),
         )
         self._verify_launch_capabilities(profile, egress, reattest_network)
         return PreparedContainerLaunch(
@@ -519,11 +547,14 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         target_command: ContainerCommandSpec,
         approved_arguments: dict[str, JsonValue],
     ) -> None:
-        """核对计划绑定的就是本引擎、这份Profile和这份意图参数。
+        """核对计划绑定的正是本引擎、`profile`和被批准的意图参数。
+
+        需要同时成立三组条件：计划的隔离级别是`container_strong`，后端、后端版本与能力证明摘要
+        都与本引擎探测时记录的一致；计划的Profile摘要与网络模式、容器命令的Profile摘要都与
+        `profile`一致；计划记录的意图参数等于`approved_arguments`。
 
         Raises:
-            KernelError: `sandbox_capability_mismatch`，隔离级别、引擎及版本、能力证明、
-                Profile摘要、网络模式或意图参数任一项不符。
+            KernelError: `sandbox_capability_mismatch`，上述任一项不符。
         """
         sandbox = plan.sandbox
         bound_to_this_engine = (
@@ -544,16 +575,20 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         ):
             raise KernelError("sandbox_capability_mismatch", "Execution Plan与容器后端不匹配")
 
-    def _workspace_mount(
+    def _build_workspace_mount(
         self,
         profile: ContainerSandboxProfile,
         root: Path,
         execution: ContainerExecutionSpec | None,
     ) -> str:
-        """生成工作区的`--mount`参数值：快照模式挂一次性副本，其余挂真实工作区，只读模式加`readonly`。
+        """生成Workspace的`--mount`参数值。
+
+        `snapshot`模式挂载这次执行的一次性副本（`snapshot_path`），其余模式挂载真实Workspace；
+        只有`read_only`模式带`readonly`选项。挂载目标是`profile.workspace_path`。
 
         Raises:
-            KernelError: `sandbox_capability_mismatch`，快照模式却没有执行身份或快照目录。
+            KernelError: `sandbox_capability_mismatch`，`snapshot`模式下没有执行身份，或构造时
+                没有提供快照目录。
         """
         if profile.workspace_mode == "snapshot":
             if execution is None:
@@ -562,7 +597,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         else:
             mount_source = root
         readonly = ("readonly",) if profile.workspace_mode == "read_only" else ()
-        return _csv_fields(
+        return _format_csv_fields(
             "type=bind", f"src={mount_source}", f"dst={profile.workspace_path}", *readonly
         )
 
