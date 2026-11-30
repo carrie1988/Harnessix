@@ -295,16 +295,8 @@
       "max_decision_complexity": 0
     },
     "harnessix.sandbox.container:ContainerCommandBuilder": {
-      "max_lines": 345,
+      "max_lines": 282,
       "max_decision_complexity": 0
-    },
-    "harnessix.sandbox.container:ContainerCommandBuilder.prepare": {
-      "max_lines": 164,
-      "max_decision_complexity": 41
-    },
-    "harnessix.sandbox.container:_task_dependency_mount": {
-      "max_lines": 40,
-      "max_decision_complexity": 24
     },
     "harnessix.sandbox.egress:ManagedEgressGateway": {
       "max_lines": 135,
@@ -312,14 +304,6 @@
     },
     "harnessix.sandbox.native_contracts:NativeSandboxPolicy.consistent_policy": {
       "max_lines": 36,
-      "max_decision_complexity": 21
-    },
-    "harnessix.sandbox.network:authorized_addresses": {
-      "max_lines": 53,
-      "max_decision_complexity": 26
-    },
-    "harnessix.sandbox.network_isolation:attest_internal_network": {
-      "max_lines": 53,
       "max_decision_complexity": 21
     },
     "harnessix.sandbox.process_runtime:ContainerProcessRuntime": {
@@ -353,18 +337,6 @@
     "harnessix.thread.patch_batch_effects:validate_effect": {
       "max_lines": 88,
       "max_decision_complexity": 31
-    },
-    "harnessix.tools.argument_feedback:_expected_json_types": {
-      "max_lines": 26,
-      "max_decision_complexity": 21
-    },
-    "harnessix.tools.argument_feedback:_range_mismatches": {
-      "max_lines": 34,
-      "max_decision_complexity": 25
-    },
-    "harnessix.tools.git:_status": {
-      "max_lines": 79,
-      "max_decision_complexity": 25
     },
     "harnessix.tools.runtime:CodingToolRuntime": {
       "max_lines": 268,
