@@ -63,7 +63,29 @@ class SnapshotCapture:
 def capture_workspace_binding(
     root: Path, *, platform: PlatformKind, checkpoint: Callable[[], None]
 ) -> dict[str, object]:
-    """鲜读根作用域，不读取未参与根身份的成员；完整资源快照仍走原端口。"""
+    """重新读取Workspace根作用域（平台、根路径摘要、根身份摘要与Workspace标识），
+    不读取与根身份无关的目录成员。
+
+    流程：
+    1. 非POSIX平台（或宿主不是POSIX）时走完整的事实捕获（cwd为`.`、没有资源），取其根作用域；
+       这条路径会观察根目录本身（含成员枚举）；
+    2. POSIX上只经no-follow描述符链打开根目录，取设备号与inode计算作用域；不枚举目录，
+       也不缓存身份；退出时`Workspace.open`复核根路径仍指向同一对象。
+
+    Args:
+        root: Workspace根目录。
+        platform: 路径语义所属的平台。
+        checkpoint: 检查点；它抛出的异常原样传出。
+
+    Returns:
+        根作用域字典，键为`platform`、`workspace_id`、`root_path_digest`、`root_identity`（非POSIX
+        路径另含`cwd`与`external_roots`）。
+
+    Raises:
+        KernelError: `workspace_binding_invalid`（根绑定失败）、`workspace_observation_failed`，
+            以及`workspace_`加读取层错误码。
+        BaseException: `checkpoint`抛出的异常，原样传出。
+    """
     if platform != "posix" or os.name != "posix":
         return capture_snapshot_facts(
             root,
@@ -96,7 +118,16 @@ def capture_workspace_binding(
 def _binding_scope(
     path: Path, root_identity: tuple[object, ...], platform: PlatformKind
 ) -> dict[str, object]:
-    """根作用域的四项事实：平台、根路径摘要、根身份摘要，以及由这三者导出的Workspace标识。"""
+    """计算根作用域的四项事实：平台、根路径摘要、根身份摘要，以及由这三者导出的Workspace标识。
+
+    Args:
+        path: 根目录的绝对路径。
+        root_identity: 根目录对象身份（POSIX是设备号与inode）。
+        platform: 路径语义所属的平台。
+
+    Returns:
+        含`platform`、`workspace_id`、`root_path_digest`、`root_identity`四个键的字典。
+    """
     root_path_digest = _digest(_root_path_key(path, platform))
     identity = _digest(root_identity)
     return {
@@ -114,7 +145,20 @@ def _binding_scope(
 
 
 class _Observations:
-    """同次等价 read 观察只读取一次；其他 access 不得合并权限事实。"""
+    """一次捕获内的观察器：同一根、路径比较键与访问方式的请求只观察一次，并累计内容字节数。
+
+    只有访问方式也相同才复用：不同访问方式的观察（例如`execute`检查可执行位）不能互相替代，
+    否则会把一种权限事实当成另一种。由`capture_snapshot_facts`在打开根之后创建，捕获结束即丢弃。
+
+    Attributes:
+        roots: 根名称到已打开原生根的映射。
+        platform: 路径语义所属的平台。
+        grants: 外部根名称到授予的访问方式。
+        checkpoint: 检查点，每次观察前后各调用一次，并传给原生观察。
+        requests: 本次捕获的全部请求，父目录缺失时据此判定资源是否可新建。
+        cache: 已观察的结果，键是（根名称，路径比较键，访问方式）。
+        total_bytes: 已观察内容的累计字节数，不超过`MAX_SNAPSHOT_TOTAL_BYTES`。
+    """
 
     def __init__(
         self,
@@ -124,6 +168,15 @@ class _Observations:
         checkpoint: Callable[[], None],
         requests: Sequence[WorkspaceResourceRequest],
     ) -> None:
+        """保存观察所需的根、授权与检查点，缓存与字节计数从空开始。
+
+        Args:
+            roots: 根名称到已打开原生根的映射。
+            platform: 路径语义所属的平台。
+            grants: 外部根名称到授予的访问方式。
+            checkpoint: 检查点。
+            requests: 本次捕获的全部请求。
+        """
         self.roots, self.platform, self.grants, self.checkpoint = (
             roots,
             platform,
@@ -141,9 +194,17 @@ class _Observations:
         同一个根、路径比较键与访问方式的请求复用第一次的结果，只把路径换回本次请求的拼写。
         观察内容计入本次捕获的总字节额度。
 
+        Args:
+            request: 资源请求；路径已规范化。
+
+        Returns:
+            观察记录：`identity`是计划绑定身份的摘要，`size`见`bound_size`，
+            只有读到正文的文件有`content_sha256`。
+
         Raises:
-            KernelError: `workspace_external_root_invalid`（未知的根）、`workspace_access_denied`
-                （外部根没有授予该访问方式）、`workspace_snapshot_limit`，以及原生观察的错误码。
+            KernelError: `workspace_external_root_invalid`（未知的根）、
+                `workspace_access_denied`（外部根没有授予该访问方式）、
+                `workspace_snapshot_limit`，以及原生观察的错误码。
         """
         self.checkpoint()
         key = (request.location, path_comparison_key(request.path, self.platform), request.access)
@@ -196,10 +257,30 @@ def capture_snapshot_facts(
 
     patch_targets只由补丁与回滚传True：工作区根用写目标策略（ADR 0172）。
 
+    流程：
+    1. 规范化cwd，补入cwd读取项、去重并排序请求；外部根至多 16 个；
+    2. 打开Workspace根与外部根（`ExitStack`保证退出时全部关闭）；
+    3. 观察cwd，它必须是目录；
+    4. 逐项观察请求的资源；
+    5. 派生全部请求的严格祖先，逐个按read观察（与显式read资源共用缓存）；
+    6. 计算根作用域并返回事实。
+
+    Args:
+        root: Workspace根目录。
+        cwd: 相对根的工作目录。
+        resources: 计划要绑定的资源。
+        external_roots: 外部根，名称到（根路径，授予的访问方式）；`None`表示没有。
+        platform: 路径语义所属的平台；`None`表示取当前宿主的平台。
+        checkpoint: 检查点，贯穿整个捕获。
+        patch_targets: 只由补丁与回滚传真，见上文。
+
+    Returns:
+        捕获的事实。
+
     Raises:
         KernelError: `workspace_snapshot_limit`、`workspace_snapshot_duplicate`、
-            `workspace_external_root_invalid`、`workspace_access_denied`、`workspace_cwd_invalid`，
-            以及逐项观察的错误码；`checkpoint`抛出的异常原样传播。
+            `workspace_external_root_invalid`、`workspace_access_denied`、
+            `workspace_cwd_invalid`，以及逐项观察的错误码；`checkpoint`抛出的异常原样传播。
     """
     checkpoint()
     selected = platform or _native_platform()
@@ -248,7 +329,20 @@ def _prepare_requests(
     cwd: str,
     platform: PlatformKind,
 ) -> tuple[WorkspaceResourceRequest, ...]:
-    """补入cwd、规范化路径、按平台语义拒绝重复，再按根、路径比较键与访问方式排序。"""
+    """补入cwd、规范化路径、按平台语义拒绝重复，再按根、路径比较键与访问方式排序。
+
+    Args:
+        resources: 调用方给出的资源请求。
+        cwd: 已规范化的工作目录。
+        platform: 路径语义所属的平台。
+
+    Returns:
+        规范化并排序后的请求。
+
+    Raises:
+        KernelError: `workspace_snapshot_limit`（补入cwd后超过 256 项）、`workspace_path_denied`
+            （路径不规范）、`workspace_snapshot_duplicate`（按平台语义重复）。
+    """
     requested = _build_snapshot_requests(resources, cwd, platform)
     normalized = tuple(
         WorkspaceResourceRequest(
@@ -288,6 +382,20 @@ def _open_roots(
 
     每个打开的根都登记在`stack`上，由调用方退出时关闭。外部根的名称或访问方式不合规时按
     `workspace_external_root_invalid`失败。
+
+    Args:
+        root: Workspace根目录。
+        external_roots: 外部根配置。
+        platform: 路径语义所属的平台。
+        stack: 登记关闭回调的`ExitStack`。
+        checkpoint: 每个外部根之前调用的检查点。
+        patch_targets: 为真时Workspace根改用补丁写目标策略；外部根不受影响。
+
+    Returns:
+        （根名称到原生根的映射，按名称排序的外部根合同）。
+
+    Raises:
+        KernelError: `workspace_external_root_invalid`，以及打开根失败的错误码。
     """
     workspace = _open_native(root, platform, patch_targets=patch_targets)
     stack.callback(workspace.close)

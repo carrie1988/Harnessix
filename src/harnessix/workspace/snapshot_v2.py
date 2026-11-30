@@ -27,6 +27,18 @@ def _encode_snapshot(
     """把捕获的事实编码成快照合同，并返回父目录历史待写入CAS的各块（摘要与正文）。
 
     纯计算：不读文件系统，也不访问CAS。
+
+    Args:
+        facts: 捕获的事实。
+        checkpoint: 纯计算段的检查点。
+
+    Returns:
+        （第2代快照，待写入CAS的（摘要，正文）列表，分块在前、Manifest最后）。
+
+    Raises:
+        KernelError: `workspace_platform_unsupported`、`workspace_snapshot_limit`、
+            `workspace_closure_corrupt`（见`encode_parent_closure`）。
+        ValidationError: 编码结果不满足快照合同。
     """
     platform = facts.scope["platform"]
     if platform != "posix" and platform != "windows":
@@ -71,12 +83,14 @@ def capture_workspace_snapshot_v2(
     pure_progress: WorkspacePureProgressFactory | None = None,
     patch_targets: bool = False,
 ) -> WorkspaceSnapshotV2:
-    """原耐久写入后完整回读；取消或确认丢失不产生业务事务成功。
+    """捕获第2代快照：先把父目录历史耐久写入并完整回读，确认可读后才返回快照；
+    取消或确认丢失不会让业务事务成功。
 
     patch_targets只由补丁与回滚传True（ADR 0172），见capture_snapshot_facts。
 
     顺序是：观察事实，编码，逐块写入父目录历史并立即回读核对，最后按快照里的引用把整份历史读回，
     与观察到的事实比对。只有全部通过才返回快照，因此返回的快照所引用的历史一定已经可读。
+    写入了一部分后失败时，已写入的块留在CAS里（按内容寻址，不被任何快照引用）。
 
     Args:
         root: Workspace根目录。
@@ -89,11 +103,16 @@ def capture_workspace_snapshot_v2(
         platform: 路径语义所属的平台；缺省取当前宿主的平台。
         native_progress: 原生观察阶段专用的检查点上下文；缺省直接用`checkpoint`。
         pure_progress: 编码与解码等纯计算阶段的检查点工厂；缺省直接用`checkpoint`。
+        patch_targets: 只由补丁与回滚传真，见上文。
+
+    Returns:
+        第2代快照，其父目录历史已在CAS中且可完整读回。
 
     Raises:
         KernelError: `workspace_closure_corrupt`——回读的块或整份父目录历史与刚捕获的事实不一致；
             以及事实捕获与父目录历史读取的错误码。
     """
+    # 第1步：原生观察；`native_progress`只包住实际的文件系统观察。
     capture_progress = native_progress if native_progress is not None else nullcontext(checkpoint)
     with capture_progress as native_check:
         facts = capture_snapshot_facts(
@@ -105,8 +124,10 @@ def capture_workspace_snapshot_v2(
             checkpoint=native_check,
             patch_targets=patch_targets,
         )
+    # 第2步：纯计算编码。
     with open_pure_progress(pure_progress, checkpoint) as pure_check:
         snapshot, blobs = _encode_snapshot(facts, pure_check)
+    # 第3步：逐块写入并立即回读核对。
     for digest, body in blobs:
         checkpoint()
         write_blob(digest, body)
@@ -115,6 +136,7 @@ def capture_workspace_snapshot_v2(
         if read_verified_body(digest, len(body), read_blob, checkpoint) != body:
             raise KernelError("workspace_closure_corrupt", "Workspace父目录历史回读不一致")
         checkpoint()
+    # 第4步：按快照引用读回整份历史，必须与观察到的父目录事实相同。
     if pure_progress is None:
         parents = read_workspace_parent_closure(snapshot, read_blob, checkpoint=checkpoint)
     else:
@@ -138,7 +160,22 @@ def verify_workspace_snapshot_v2(
     pure_progress: WorkspacePureProgressFactory | None = None,
     patch_targets: bool = False,
 ) -> WorkspaceSnapshotV2:
-    """先验证完整旧历史，再只观察当前事实；没有 CAS 写入或补签端口。
+    """复核第2代快照：先验证完整的旧历史，再只观察当前事实；不写CAS，也不补签历史。
+
+    流程：
+    1. 按快照引用读回并核对父目录历史（损坏时`workspace_closure_corrupt`）；
+    2. 按快照记录的cwd、资源与平台重新捕获当前事实；
+    3. 重新编码当前事实，与`expected`比较，并比较当前父目录事实与历史；任一不同即判定计划过期。
+
+    Args:
+        expected: 计划里保存的第2代快照。
+        root: Workspace根目录。
+        checkpoint: 贯穿整个操作的检查点。
+        read_blob: 按摘要从CAS读回一块。
+        external_roots: 外部根配置，须与捕获时一致；`None`表示没有。
+        native_progress: 原生观察阶段专用的检查点上下文；缺省直接用`checkpoint`。
+        pure_progress: 纯计算阶段的检查点工厂；缺省直接用`checkpoint`。
+        patch_targets: 须与捕获时一致；只由补丁与回滚传真。
 
     Returns:
         按当前事实重新编码的快照，等于`expected`。

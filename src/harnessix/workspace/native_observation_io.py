@@ -14,14 +14,26 @@ from harnessix.tools.workspace import ReadOperation
 
 
 class UpstreamCheckpointError(BaseException):
-    """跨越原生 IO 错误转换边界，携带未经改写的上游控制异常。"""
+    """携带上游控制异常（取消、超时等）穿过原生IO的错误转换边界，使它不被改判为观察失败或数据损坏。
+
+    由`NativeReadOperation.checkpoint`、`blob_read_control`与`snapshot_ports`的标记函数创建；
+    在转换边界之外解开，重新抛出原始异常。继承`BaseException`，因此不会被`except Exception`吞掉。
+
+    Attributes:
+        error: 被携带的原始异常。
+    """
 
     def __init__(self, error: BaseException) -> None:
+        """保存原始异常。
+
+        Args:
+            error: 上游检查点或控制回调抛出的异常。
+        """
         self.error = error
 
 
 class NativeReadOperation(ReadOperation):
-    """沿用局部读取时限，并在每个检查点先消费同一父操作。"""
+    """带上游检查点的读取操作：沿用局部读取时限，并在每个检查点先消费同一父操作的检查点。"""
 
     def __init__(
         self,
@@ -29,11 +41,28 @@ class NativeReadOperation(ReadOperation):
         *,
         timeout_seconds: int | float = READ_TIMEOUT_SECONDS,
     ) -> None:
+        """从现在起计时，并登记上游检查点。
+
+        Args:
+            checkpoint: 上游（父操作）的检查点。
+            timeout_seconds: 本次局部读取的时限，单位秒，必须是有限正数。
+
+        Raises:
+            ValueError: 时限不是有限正数。
+        """
         super().__init__(timeout_seconds=timeout_seconds)
         self._upstream_checkpoint = checkpoint
 
     def checkpoint(self) -> None:
-        """父取消或超时原样传出；局部取消和超时仍由原读取操作判定。"""
+        """先运行上游检查点，再检查本次读取自己的取消与时限。
+
+        父取消或超时原样传出（包在`UpstreamCheckpointError`里）；局部取消和超时仍由原读取操作判定。
+
+        Raises:
+            UpstreamCheckpointError: 上游检查点抛出异常，`error`属性是原始异常。
+            TurnCancelled: 本次读取被取消。
+            ReadToolError: `timeout`，本次读取到达时限。
+        """
         try:
             self._upstream_checkpoint()
         except BaseException as error:
@@ -51,7 +80,24 @@ def observe_directory(
     int,
     tuple[tuple[str, Literal["file", "directory", "symlink", "special"]], ...],
 ]:
-    """按原排序及对象身份编码目录，不跟随成员链接，逐项消费可选检查。"""
+    """枚举目录成员并编码：按名称排序，绑定每个成员的类型与对象身份；不跟随成员里的链接。
+
+    每个成员之前调用一次检查点；成员数达到上限后还有成员时拒绝。正文是（名称，类型位，
+    （设备号，inode））列表排序后的紧凑JSON，成员被替换成另一个对象时正文随之变化。
+
+    Args:
+        descriptor: 已以no-follow方式打开的目录描述符；本函数不关闭它。
+        max_entries: 可接受的最多成员数。
+        checkpoint: 每个成员之前调用的检查点；`None`表示不检查。
+
+    Returns:
+        （正文字节，成员数，按名称排序的（名称，类型）元组）；类型是`file`、`directory`、`symlink`
+        或`special`。
+
+    Raises:
+        KernelError: `workspace_snapshot_limit`，成员数超过`max_entries`。
+        OSError: 枚举或`stat`失败。
+    """
     entries: list[tuple[str, int, tuple[int, int]]] = []
     exposed: list[tuple[str, Literal["file", "directory", "symlink", "special"]]] = []
     with os.scandir(descriptor) as iterator:
