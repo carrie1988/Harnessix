@@ -39,7 +39,12 @@ class HostNoticePublisher:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖。"""
+        """记下共用依赖。
+
+        Args:
+            services: Runtime的共用依赖；本类用到其中的行为选项、Thread锁、Session、工具目录、
+                工具步骤说明来源、会话基线观察端口与`commit`。
+        """
         self._services = services
 
     async def append_request_notes(self, thread_id: UUID, turn: Turn) -> None:
@@ -58,9 +63,12 @@ class HostNoticePublisher:
         Raises:
             KernelError: 宿主工具视图返回了不合法的工具选择，或Session拒绝追加。
         """
+        # 两次判断用同一时刻，锁外判断与锁内判断对时间预算的结论一致。
         now = utc_now()
+        # 第1步：锁外用快照预判，没有到期说明的步骤不取锁。
         if not self._build_due_notes(turn, now):
             return
+        # 第2步：锁内重读并重新判断，避免与并发的取消或Steering写入交错；CAS保证按重读的序号追加。
         async with self._services.thread_lock(thread_id):
             thread = await self._services.store.get_thread(thread_id)
             current = get_turn(thread, turn.turn_id)
@@ -78,6 +86,17 @@ class HostNoticePublisher:
         开启`history_notes`时，预算关口、上限（另需开启`limits_notice`）与目录说明都落为历史Item；
         只开启`limits_notice`时，只写预算关口与上限说明，目录说明仍由Provider映射逐请求附加；
         两个开关都关闭时不写任何说明。
+
+        Args:
+            turn: 用于判断的Turn（锁外快照或锁内重读的Turn）。
+            now: 判断时间预算所用的当前时刻。
+
+        Returns:
+            到期说明的事件草稿（每条说明两条事件）；没有到期的说明或两个开关都关闭时为空列表。
+
+        Raises:
+            KernelError: 开启`history_notes`且配置了工具视图时，视图返回了不合法的工具选择
+                （错误码`model_tool_view_invalid`）。
         """
         options = self._services.options
         if options.history_notes:
@@ -91,6 +110,17 @@ class HostNoticePublisher:
         """生成本步的工具目录说明正文；没有宿主工具视图时返回None。
 
         没有工具视图时，整轮可执行的工具集合不变，不需要目录说明。
+
+        Args:
+            turn: 当前Turn；工具视图据它选出本步的工具。
+
+        Returns:
+            `catalog_note`给出的目录说明正文；没有工具视图，或视图的选择与没有视图时相同且本Turn
+            还没有发过目录说明时为None。
+
+        Raises:
+            KernelError: 视图返回了不合法的工具选择，错误码`model_tool_view_invalid`
+                （由`ToolCatalog.model_tools_for_turn`校验）。
         """
         catalog = self._services.catalog
         if catalog.view is None:
@@ -103,6 +133,10 @@ class HostNoticePublisher:
 
         没有注入说明来源（`step_notices`）时立即返回。说明的身份由Turn与步骤派生；本步已经发过，
         或本Turn的说明数已达到上限时不再发（见`step_notice_text`）。
+
+        Args:
+            thread_id: 目标Thread。
+            turn_id: 刚执行完一步工具调用的Turn。
 
         Raises:
             KernelError: 公开输出保护拒绝说明正文，或提交失败。

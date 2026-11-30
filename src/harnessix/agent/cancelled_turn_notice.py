@@ -19,7 +19,9 @@ from harnessix.thread.models import (
     TurnStatus,
 )
 
+# 取消后说明的版本名，用来派生说明Item身份（`uuid5(turn_id, CANCELLED_TURN_NOTICE_VERSION)`）。
 CANCELLED_TURN_NOTICE_VERSION = "harnessix.cancelled-turn-notice/v1"
+# 取消后说明的英文正文，原样发给模型：上一轮已被用户取消，除非最新消息要求，否则不要接着做。
 CANCELLED_TURN_NOTICE = (
     "[Harnessix host notice] The user cancelled the previous task before it finished. "
     "Do not resume it unless the latest message asks for that; respond to the latest message."
@@ -27,7 +29,14 @@ CANCELLED_TURN_NOTICE = (
 
 
 def cancelled_turn_notice_item_id(turn_id: UUID) -> UUID:
-    """新Turn内这条说明的稳定身份；界面据此识别并不再重复显示。"""
+    """派生新Turn内这条说明的稳定身份；界面据此识别并不再重复显示。
+
+    Args:
+        turn_id: 新Turn的身份。
+
+    Returns:
+        `uuid5(turn_id, CANCELLED_TURN_NOTICE_VERSION)`。
+    """
 
     return uuid5(turn_id, CANCELLED_TURN_NOTICE_VERSION)
 
@@ -35,7 +44,20 @@ def cancelled_turn_notice_item_id(turn_id: UUID) -> UUID:
 def cancelled_turn_notice_payloads(
     thread: Thread, turn_id: UUID, *, retry_of_turn_id: UUID | None
 ) -> list[EventPayload]:
-    """Thread最近一轮由用户取消、且新Turn不是重试它时返回说明事件；否则为空。"""
+    """Thread最近一轮由用户取消、且新Turn不是重试它时返回说明事件；否则为空。
+
+    调用方（`AgentRuntime._accept`）在追加新Turn之前调用，并把这些事件与`TurnStarted`、用户消息
+    Item放在同一事务中追加，所以说明紧跟用户输入。
+
+    Args:
+        thread: 追加新Turn之前的Thread投影；`turns[-1]`是上一轮。
+        turn_id: 新Turn的身份。
+        retry_of_turn_id: 新Turn重试的来源Turn身份；不为None（Retry）时不补说明。
+
+    Returns:
+        已完成用户消息Item的`ItemStarted`与`ItemFinished`两条事件；新Turn是Retry、Thread还没有
+        Turn，或上一轮不是`cancelled`时为空列表。
+    """
 
     if retry_of_turn_id is not None or not thread.turns:
         return []
