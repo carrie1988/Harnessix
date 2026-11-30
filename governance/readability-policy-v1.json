@@ -326,14 +326,6 @@
       "max_lines": 36,
       "max_decision_complexity": 21
     },
-    "harnessix.sandbox.network:authorized_addresses": {
-      "max_lines": 53,
-      "max_decision_complexity": 26
-    },
-    "harnessix.sandbox.network_isolation:attest_internal_network": {
-      "max_lines": 53,
-      "max_decision_complexity": 21
-    },
     "harnessix.sandbox.process_runtime:ContainerProcessRuntime": {
       "max_lines": 139,
       "max_decision_complexity": 0
