@@ -22,6 +22,9 @@ def windows_transaction_supported() -> bool:
     """本机是否满足原生文件事务端口的宿主门槛：Windows，且系统build号不低于22000。
 
     这只是宿主级的门槛；卷、路径、元数据在每次操作时再次核验。
+
+    Returns:
+        `os.name`为`nt`且`sys.getwindowsversion().build`不低于22000（Windows 11）时为`True`。
     """
 
     if os.name != "nt":
