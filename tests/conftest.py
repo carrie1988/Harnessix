@@ -81,7 +81,6 @@ LEGACY_THREAD_MODULES = {
     "harnessix.agent.compaction_reducer": "harnessix.thread.compaction_reducer",
     "harnessix.agent.trusted_action_reducer": "harnessix.thread.trusted_action_reducer",
     "harnessix.agent.attempt_accounting": "harnessix.thread.attempt_accounting",
-    "harnessix.agent.batch_patching": "harnessix.thread.patch_batch_effects",
     "harnessix.agent.approvals": "harnessix.thread.approvals",
     "harnessix.agent.lifecycle": "harnessix.thread.lifecycle",
     "harnessix.agent.execution": "harnessix.thread.execution_scope",

@@ -230,9 +230,8 @@ def _bindings(
     目录拒绝的结果没有引用，且必须是固定结果。
 
     输出里`artifact`的用途：`read_artifact`调用的结果为`artifact_page`（输出须符合`ArtifactPage`）；
-    其余调用按效果判定，带Trusted Action效果为`action_output`，带进程效果为`process_output`，
-    否则为`tool_result`。`diff_artifact`的用途：带Trusted Action效果为`action_review`，否则为
-    `batch_effect`。
+    其余调用带Trusted Action效果为`action_output`，否则为`tool_result`。`diff_artifact`只随Trusted
+    Action效果出现（`ToolResultContent`的校验器保证），用途为`action_review`。
 
     Args:
         content: Tool Result内容。
@@ -259,30 +258,19 @@ def _bindings(
                 raise KernelError(
                     "context_tool_result_artifact_invalid", "Artifact分页结果不符合契约"
                 ) from None
-            purpose: Literal["tool_result", "process_output", "action_output", "artifact_page"] = (
-                "artifact_page"
-            )
+            purpose: Literal["tool_result", "action_output", "artifact_page"] = "artifact_page"
         else:
-            purpose = (
-                "action_output"
-                if content.trusted_action is not None
-                else "process_output"
-                if content.process is not None
-                else "tool_result"
-            )
+            purpose = "action_output" if content.trusted_action is not None else "tool_result"
         found.append(
             ToolResultArtifactBinding(
                 purpose=purpose,
                 artifact=_artifact(output["artifact"]),
             )
         )
-    # 差异Artifact：Trusted Action的审查差异与旧专用Batch的效果差异用途不同，不能互换。
+    # 差异Artifact：Trusted Action的审查差异。
     if content.diff_artifact is not None:
         found.append(
-            ToolResultArtifactBinding(
-                purpose=("action_review" if content.trusted_action is not None else "batch_effect"),
-                artifact=content.diff_artifact,
-            )
+            ToolResultArtifactBinding(purpose="action_review", artifact=content.diff_artifact)
         )
     return tuple(found)
 
@@ -342,17 +330,12 @@ def _replacement(
         替换输出后的Tool Result内容副本。
 
     Raises:
-        KernelError: `context_tool_result_unsupported`，结果带旧专用效果或结构不能安全替换；
-            `context_tool_result_artifact_required`，没有唯一的结果Artifact；
+        KernelError: `context_tool_result_artifact_required`，没有唯一的结果Artifact；
+            `context_tool_result_unsupported`，结构不能安全替换；
             `context_tool_result_artifact_incomplete`，Artifact不完整。
     """
-    # 替换前提：没有专用效果证据、恰有一个完整的结果Artifact、输出恰好是preview与artifact两项。
+    # 替换前提：恰有一个完整的结果Artifact、输出恰好是preview与artifact两项。
     result_bindings = [binding for binding in bindings if binding.purpose == "tool_result"]
-    if content.process is not None or content.patch is not None or content.patch_batch is not None:
-        raise KernelError(
-            "context_tool_result_unsupported",
-            "Patch或Process Tool Result超过模型视图上限且没有全结果替换契约",
-        )
     if len(result_bindings) != 1 or not isinstance(content.output, dict):
         raise KernelError(
             "context_tool_result_artifact_required",
@@ -538,8 +521,8 @@ def _apply_decision(
 def _require_reference_keeps_unarchived_fields(
     content: ToolResultContent, view: ToolResultContent
 ) -> None:
-    """引用策略只能替换已归档的输出：原结果没有效果证据，输出恰好是`preview`与`artifact`两项，
-    视图保留的预览元数据与省略字段都与原输出推出的相同。
+    """引用策略只能替换已归档的输出：输出恰好是`preview`与`artifact`两项，视图保留的预览元数据与
+    省略字段都与原输出推出的相同。
 
     Args:
         content: 原Tool Result内容。
@@ -552,12 +535,8 @@ def _require_reference_keeps_unarchived_fields(
     metadata, omitted_field = _preview_metadata(content.output.get("preview"))
     assert isinstance(view.output, dict)
     omission = view.output["model_view"]
-    has_effect_evidence = (
-        content.patch is not None or content.patch_batch is not None or content.process is not None
-    )
     if (
-        has_effect_evidence
-        or set(content.output) != {"preview", "artifact"}
+        set(content.output) != {"preview", "artifact"}
         or view.output["preview"] != metadata
         or not isinstance(omission, dict)
         or omission["omitted_field"] != omitted_field

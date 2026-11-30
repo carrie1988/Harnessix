@@ -32,8 +32,8 @@ def _input_rejected(
 
     流程：
     1. 工具结果必须是`failed`，错误码为`tool_invalid_arguments`，没有输出，调用没有进入过
-       Trusted Action 审批，且没有 Action、补丁、Process、Trusted Action 或 Diff Artifact 等任何
-       效果记录；任一条件不满足时返回假；
+       Trusted Action 审批，且没有 Action ID、Trusted Action 效果或 Diff Artifact 等任何效果记录；
+       任一条件不满足时返回假；
     2. 用产品的`decode_run_profile`按“无选择器”（`none`）策略重新解码调用参数；解码抛
        `ValueError`时返回真，解码成功时返回假。
 
@@ -54,14 +54,7 @@ def _input_rejected(
         or call.call_id in approved_calls
         or any(
             effect is not None
-            for effect in (
-                result.action_id,
-                result.patch,
-                result.patch_batch,
-                result.process,
-                result.trusted_action,
-                result.diff_artifact,
-            )
+            for effect in (result.action_id, result.trusted_action, result.diff_artifact)
         )
     ):
         return False

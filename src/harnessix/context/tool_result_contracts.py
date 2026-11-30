@@ -45,18 +45,13 @@ class ToolResultViewPolicy(ContractModel):
     max_inline_utf8_bytes: int = Field(default=64 * 1024, ge=1024, le=1_000_000, strict=True)
 
 
-# Tool Result引用的一个Artifact及其用途：tool_result是完整结果，process_output与action_output是命令
-# 或Action的输出，batch_effect与action_review是差异，artifact_page是read_artifact返回的一页。
+# Tool Result引用的一个Artifact及其用途：tool_result是完整结果，action_output是Trusted Action的
+# 输出，action_review是Trusted Action的审查差异，artifact_page是read_artifact返回的一页。
+# 已删除功能的用途（0.5时期Process的process_output、受管副本整组Patch的batch_effect）不再接受
+# （ADR 0200）。
 class ToolResultArtifactBinding(ContractModel):
     # Artifact的用途，判定规则见`tool_result_view._bindings`；同一决定里每种用途至多一次。
-    purpose: Literal[
-        "tool_result",
-        "process_output",
-        "batch_effect",
-        "action_review",
-        "action_output",
-        "artifact_page",
-    ]
+    purpose: Literal["tool_result", "action_review", "action_output", "artifact_page"]
     # 被引用的Artifact；同一决定里每个Artifact至多绑定一次。
     artifact: ArtifactRef
 

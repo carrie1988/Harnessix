@@ -18,7 +18,6 @@ related_adrs:
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
 related_tests:
   - tests/agent/test_session_contract.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/trusted_actions/test_router.py
   - tests/governance/test_product_runtime_convergence.py
   - tests/unit/test_file_lock.py
@@ -210,7 +209,6 @@ Domain本身不连接数据库。值类型通过上层Event、Plan或Config合�
 | 验收目标 | 自动化证据 |
 |---|---|
 | Session合同严格解析与回放 | [Session合同测试](../../tests/agent/test_session_contract.py) |
-| 历史Process可读但不可变更 | [历史兼容测试](../../tests/agent/test_legacy_process_compatibility.py) |
 | Trusted Action当前状态与失败语义 | [Router测试](../../tests/trusted_actions/test_router.py) |
 | 根包和旧源码不回归 | [产品收敛门禁](../../tests/governance/test_product_runtime_convergence.py) |
 

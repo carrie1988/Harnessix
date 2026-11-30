@@ -427,17 +427,10 @@ Sandbox顺序：
 [`3f37fe8`](https://github.com/carrie1988/Harnessix/tree/3f37fe8ae0646d3327254ce9677110b94f7c5e80)及
 [Action Plane历史设计](../subsystems/action-plane.md)，不要从当前`domain`或`processes`包推断旧服务仍可运行。
 
-当前只保留两类兼容能力：
-
-1. [agent/runtime.py](../../src/harnessix/agent/runtime.py)和
-   [runtime_configuration.py](../../src/harnessix/agent/runtime_configuration.py)可读取历史Process等待状态；启动不改写，
-   批准或恢复固定返回`legacy_process_state_archived`；
-2. [artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)与
-   [processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)可验证历史`process_output`正文；
-   当前运行只发布`action_output`。
-
-对应测试是[历史Process Session兼容](../../tests/agent/test_legacy_process_compatibility.py)和
-[旧库归档](../../tests/governance/test_legacy_action_archive.py)。
+历史Process等待状态与审批已不再读取（ADR 0200）：较早版本写下的这类会话由启动前的旧数据检查拒绝，并说明如何
+导出与清理。[artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)与
+[processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)目前仍可验证历史`process_output`正文
+（分批删除中），当前运行只发布`action_output`。对应测试是[旧库归档](../../tests/governance/test_legacy_action_archive.py)。
 旧SQLite/PostgreSQL Journal只按[归档手册](../operations/legacy-action-archive.md)离线保存，不进入产品Runtime。
 
 ```mermaid

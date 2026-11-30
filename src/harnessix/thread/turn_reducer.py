@@ -26,7 +26,6 @@ from harnessix.domain.usage import (
 from harnessix.thread.approvals import approval_for
 from harnessix.thread.attempt_accounting import settle_observation
 from harnessix.thread.models import (
-    PROCESS_RESOLVED_STATUSES,
     TERMINAL_TURNS,
     TURN_TRANSITIONS,
     AgentEvent,
@@ -34,7 +33,6 @@ from harnessix.thread.models import (
     Item,
     ItemStatus,
     ModelHistoryPrepared,
-    ProcessApprovalRequestContent,
     QuestionAnswerContent,
     QuestionRequestContent,
     TextContent,
@@ -47,8 +45,6 @@ from harnessix.thread.models import (
     Usage,
 )
 from harnessix.thread.reducer_support import (
-    _find_process_approval,
-    _list_process_effects,
     has_unknown_effect,
     is_before_turn_deadline,
     is_recovery_effect,
@@ -73,8 +69,7 @@ def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnSt
       `PREPARING_CONTEXT`（模型重入）；
     - `EXECUTING_TOOLS` → `WAITING_APPROVAL`、`WAITING_INPUT`或回到`PREPARING_CONTEXT`
       （下一模型步骤）；
-    - `WAITING_APPROVAL` → `EXECUTING_TOOLS`或`WAITING_ACTION`；`WAITING_ACTION`与`WAITING_INPUT`
-      → `EXECUTING_TOOLS`；
+    - `WAITING_APPROVAL`与`WAITING_INPUT` → `EXECUTING_TOOLS`；
     - `FINALIZING` → `COMPLETED`；`CANCELLING` → `CANCELLED`或`INTERRUPTED`。
 
     表外还有两条规则：除`CANCELLING`外的非终态随时可以转入`CANCELLING`、`FAILED`或`INTERRUPTED`；
@@ -421,7 +416,7 @@ def _require_terminal_preconditions(turn: Turn, payload: TurnStateChanged) -> No
 
 
 def _require_clean_completion(turn: Turn, payload: TurnStateChanged) -> None:
-    """检查`COMPLETED`的额外前提：不携带错误，没有非正常结束的组运行，也没有来自恢复路径的效果。
+    """检查`COMPLETED`的额外前提：不携带错误，也没有来自恢复路径的效果。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
@@ -433,32 +428,10 @@ def _require_clean_completion(turn: Turn, payload: TurnStateChanged) -> None:
     results = [item.content for item in turn.items if isinstance(item.content, ToolResultContent)]
     # `COMPLETED`表示正常完成，带错误会让结论自相矛盾。
     require(payload.error is None, "成功终态不能携带错误")
-    # 历史整组Patch运行被取消、超时或中断时，Turn不能报告成功。
-    require(
-        not any(_is_patch_batch_stopped_early(result) for result in results),
-        "组运行非正常终止不能冒充成功 Turn",
-    )
     # 恢复路径的效果说明执行被中断过；即使恢复后观察到改动，Turn也不能报告成功。
     require(
         not any(is_recovery_effect(result) for result in results),
         "恢复效果不能把中断执行冒充成功 Turn",
-    )
-
-
-def _is_patch_batch_stopped_early(result: ToolResultContent) -> bool:
-    """`result`是否带有组运行证据，且组运行的`stop_reason`不是`completed`。
-
-    Args:
-        result: Tool Result内容。
-
-    Returns:
-        组运行没有以`completed`结束时为True。
-    """
-    batch = result.patch_batch
-    return (
-        batch is not None
-        and batch.execution is not None
-        and batch.execution.run.stop_reason != "completed"
     )
 
 
@@ -494,8 +467,7 @@ def _require_target_preconditions(turn: Turn, target: TurnStatus) -> None:
 
     - `PREPARING_CONTEXT`、`CALLING_MODEL`：用户输入已经持久接受，没有开放Item。
     - `EXECUTING_TOOLS`、`FINALIZING`：当前模型步骤的完整响应用量已记账，没有开放Item。
-    - 三个等待状态：见`_require_approval_requested`、`_require_action_decided`、
-      `_require_question_asked`。
+    - 两个等待状态：见`_require_approval_requested`与`_require_question_asked`。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
@@ -519,8 +491,6 @@ def _require_target_preconditions(turn: Turn, target: TurnStatus) -> None:
         require(_has_no_open_items(turn), "存在未结算 Item")
     elif target == TurnStatus.WAITING_APPROVAL:
         _require_approval_requested(turn)
-    elif target == TurnStatus.WAITING_ACTION:
-        _require_action_decided(turn)
     elif target == TurnStatus.WAITING_INPUT:
         _require_question_asked(turn)
 
@@ -548,32 +518,6 @@ def _require_approval_requested(turn: Turn) -> None:
         all(item.status != ItemStatus.STARTED or item == approval for item in turn.items),
         "等待审批时存在其他未完成 Item",
     )
-
-
-def _require_action_decided(turn: Turn) -> None:
-    """检查进入`WAITING_ACTION`的前提：第一个未结算调用的Process审批已完成并带有决定，
-    且没有开放Item。
-
-    Args:
-        turn: 当前活跃Turn，事件已通过Thread级校验。
-
-    Raises:
-        KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
-    """
-    calls = pending_calls(turn)
-    # 防止没有对应调用却进入等待Action。
-    require(bool(calls), "等待Action必须有未结算调用")
-    approval = _find_process_approval(turn, calls[0])
-    # 只有已决定的Process审批才会产生要等待的Action结论。
-    require(
-        approval is not None
-        and approval.status == ItemStatus.COMPLETED
-        and isinstance(approval.content, ProcessApprovalRequestContent)
-        and approval.content.decision is not None,
-        "等待Action必须先投影唯一Action审批决定",
-    )
-    # 防止等待掩盖未结束的Item。
-    require(_has_no_open_items(turn), "等待Action时存在未完成 Item")
 
 
 def _require_question_asked(turn: Turn) -> None:
@@ -618,8 +562,6 @@ def _require_wait_resolved(turn: Turn, event: AgentEvent) -> None:
         _require_question_answered(turn)
     elif turn.status == TurnStatus.WAITING_APPROVAL:
         _require_approval_decided(turn, event)
-    elif turn.status == TurnStatus.WAITING_ACTION:
-        _require_action_resolved(turn)
 
 
 def _require_question_answered(turn: Turn) -> None:
@@ -650,9 +592,7 @@ def _require_question_answered(turn: Turn) -> None:
 
 
 def _require_approval_decided(turn: Turn, event: AgentEvent) -> None:
-    """检查离开`WAITING_APPROVAL`的前提：审批决定已持久化、不是Process审批，且事件时间早于Turn时限。
-
-    Process审批之后必须先进入`WAITING_ACTION`等待Action结论，不能直接回到`EXECUTING_TOOLS`。
+    """检查离开`WAITING_APPROVAL`的前提：审批决定已持久化，且事件时间早于Turn时限。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
@@ -670,36 +610,8 @@ def _require_approval_decided(turn: Turn, event: AgentEvent) -> None:
         approval is not None and approval.status == ItemStatus.COMPLETED,
         "审批决定持久化前不能离开等待状态",
     )
-    assert approval is not None
-    # 旧Process审批之后必须进入`WAITING_ACTION`等待Action结论，不能直接回到执行。
-    require(
-        not isinstance(approval.content, ProcessApprovalRequestContent),
-        "Process审批后必须先进入持久Action等待",
-    )
     # 防止在Turn时限之后才根据审批继续执行工具。
     require(is_before_turn_deadline(turn, event.occurred_at), "Turn 时间预算已耗尽")
-
-
-def _require_action_resolved(turn: Turn) -> None:
-    """检查离开`WAITING_ACTION`的前提：第一个未结算调用的最后一条Action观察已是终止状态。
-
-    终止状态即`PROCESS_RESOLVED_STATUSES`里的状态。
-
-    Args:
-        turn: 当前活跃Turn，事件已通过Thread级校验。
-
-    Raises:
-        KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
-    """
-    calls = pending_calls(turn)
-    # 离开等待Action时必须还有等待结论的调用。
-    require(bool(calls), "Action终止后缺少当前调用")
-    effects = _list_process_effects(turn, calls[0])
-    # 防止Action结论持久化之前继续执行，崩溃恢复后无法得知结论。
-    require(
-        bool(effects) and effects[-1].status in PROCESS_RESOLVED_STATUSES,
-        "Action终止事实持久化前不能离开等待状态",
-    )
 
 
 def _require_model_step_budget(turn: Turn) -> None:

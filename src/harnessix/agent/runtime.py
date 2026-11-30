@@ -38,7 +38,6 @@ from harnessix.agent.interaction_replies import (
     find_question,
     find_question_answer,
     require_answerable_question,
-    require_decidable_by_kernel,
     require_open_approval,
 )
 from harnessix.agent.kernel_services import KernelServices
@@ -86,7 +85,6 @@ from harnessix.agent.trusted_action_runtime import (
     synchronize_waiting_action,
 )
 from harnessix.agent.turn_admission import (
-    require_no_legacy_process_approval,
     require_resumable_turn,
     require_retryable_source,
     require_same_turn_request,
@@ -151,7 +149,6 @@ from harnessix.thread.models import (
     ItemFinished,
     ItemStarted,
     ItemStatus,
-    ProcessApprovalRequestContent,
     TextContent,
     Thread,
     ThreadArchived,
@@ -532,9 +529,8 @@ class AgentRuntime:
         3. `waiting_input`：时间预算未用完时保留，否则以`time_budget_exceeded`终结。
         4. `executing_tools`且有安全的续跑边界（`result_resume_safe`）：保留，等待显式续跑。
         5. Trusted Action协调器能处理当前待执行调用时，交给它恢复（`resume_trusted_action`）。
-        6. `waiting_action`：0.5时期的历史等待事实，保留，不改写、不重放、不终结。
-        7. `waiting_approval`：见`_recover_waiting_approval`。
-        8. 其余状态：以`interrupted`（`process_interrupted`）终结，不自动重放。
+        6. `waiting_approval`：见`_recover_waiting_approval`。
+        7. 其余状态：以`interrupted`（`process_interrupted`）终结，不自动重放。
 
         本方法在启动阶段调用，不持有Thread锁；各协作者在需要时自行取锁。
 
@@ -576,12 +572,10 @@ class AgentRuntime:
         )
         if action_turn is not None:
             return action_turn, False
-        # 规则 6、7：历史等待状态只供读取；等待审批的Turn按时间预算决定。
-        if turn.status == TurnStatus.WAITING_ACTION:
-            return turn, False
+        # 规则 6：等待审批的Turn按时间预算决定。
         if turn.status == TurnStatus.WAITING_APPROVAL:
             return await self._recover_waiting_approval(thread, turn)
-        # 规则 8：无法证明外部效果安全，宁可中断，也不猜测执行结果后重放。
+        # 规则 7：无法证明外部效果安全，宁可中断，也不猜测执行结果后重放。
         interrupted = await self._finisher.finish(
             thread.thread_id,
             turn.turn_id,
@@ -593,8 +587,7 @@ class AgentRuntime:
     async def _recover_waiting_approval(self, thread: Thread, turn: Turn) -> tuple[Turn, bool]:
         """恢复停在`waiting_approval`的Turn：先与Trusted Action账本同步，再决定保留还是终结。
 
-        时间预算未用完，或等待的是0.5时期的Process Action审批（只供读取）时保留；否则以
-        `time_budget_exceeded`终结。
+        时间预算未用完时保留；否则以`time_budget_exceeded`终结。
 
         Args:
             thread: 启动时读取的Thread。
@@ -607,11 +600,7 @@ class AgentRuntime:
             KernelError: 同步Router决定失败，或终结失败。
         """
         turn = await synchronize_waiting_action(self._services.trusted_actions, thread, turn)
-        calls = pending_calls(turn)
-        approval = approval_for(turn, calls[0]) if calls else None
-        if remaining_seconds(turn) > 0 or (
-            approval is not None and isinstance(approval.content, ProcessApprovalRequestContent)
-        ):
+        if remaining_seconds(turn) > 0:
             return turn, False
         return await self._fail_for_time_budget(thread.thread_id, turn.turn_id), True
 
@@ -1429,8 +1418,7 @@ class AgentRuntime:
         """在Thread锁内核对Turn可以续跑并登记为正在执行，然后驱动它，直到等待边界或终态。
 
         步骤：
-        1. 在Thread锁内：已终结的Turn原样返回；等待0.5时期Process Action审批的Turn拒绝续跑
-           （`require_no_legacy_process_approval`）；未过期的`waiting_input`原样返回；其余状态按
+        1. 在Thread锁内：已终结的Turn原样返回；未过期的`waiting_input`原样返回；其余状态按
            `require_resumable_turn`核对；未过期时核对Turn不在执行中，并登记取消令牌与当前Task。
         2. 停在等待边界且已超过时间预算时（`overdue_wait`），以`time_budget_exceeded`终结Turn。
         3. 否则在`turn`遥测区间内：补做崩溃前未落盘的系统审批（`_auto_approve`），续跑Turn
@@ -1446,9 +1434,9 @@ class AgentRuntime:
             的Turn；否则返回续跑之后终结或停在等待边界的Turn。
 
         Raises:
-            KernelError: `runtime_closed`、`turn_not_found`、`legacy_process_state_archived`、
-                `turn_not_resumable`、`turn_busy`（同一Turn已在本Runtime中执行）；续跑中的错误由
-                `_continue`落为终态，终结或宿主应答器提交决定本身失败时原样抛出。
+            KernelError: `runtime_closed`、`turn_not_found`、`turn_not_resumable`、`turn_busy`
+                （同一Turn已在本Runtime中执行）；续跑中的错误由`_continue`落为终态，终结或宿主
+                应答器提交决定本身失败时原样抛出。
         """
         self._ensure_open()
         # 本次续跑专用的取消令牌；只有通过第 1 步的核对后才登记到`_active`。
@@ -1460,7 +1448,6 @@ class AgentRuntime:
             turn = get_turn(await self.store.get_thread(thread_id), turn_id)
             if turn.status in TERMINAL_TURNS:
                 return turn
-            require_no_legacy_process_approval(turn)
             expire_waiting_input = overdue_wait(turn)  # 含审批过期后的续跑（Beta Issue #39）
             if turn.status == TurnStatus.WAITING_INPUT and not expire_waiting_input:
                 return turn
@@ -1835,7 +1822,6 @@ class AgentRuntime:
                 TurnStatus.CALLING_MODEL,
                 TurnStatus.EXECUTING_TOOLS,
                 TurnStatus.WAITING_APPROVAL,
-                TurnStatus.WAITING_ACTION,
                 TurnStatus.WAITING_INPUT,
             }:
                 raise KernelError("steering_closed", "Turn已经关闭，不再接受Steering")
@@ -2032,9 +2018,8 @@ class AgentRuntime:
         2. 核对审批仍可决定（`require_open_approval`）与工具契约。
         3. Trusted Action的审批交给其协调器记录决定（`record_trusted_action_decision`），返回它
            给出的Turn。
-        4. 其余审批：核对内核能直接记录（`require_decidable_by_kernel`），经过
-           `runtime.before_approval_decision`故障注入点后以CAS提交审批Item的结束事件（附决定），
-           再经过`runtime.after_approval_decision`。
+        4. 其余审批（只读审批）：经过`runtime.before_approval_decision`故障注入点后以CAS提交审批
+           Item的结束事件（附决定），再经过`runtime.after_approval_decision`。
 
         第 1、2 步与第 4 步的核对失败时不写入事件，Turn保持`waiting_approval`。Trusted Action
         审批的记录失败语义见`record_trusted_action_decision`。
@@ -2052,8 +2037,7 @@ class AgentRuntime:
         Raises:
             KernelError: `runtime_closed`、`turn_not_found`、`approval_not_found`、
                 `approval_mismatch`、`approval_conflict`（已记录不同的决定）、`approval_closed`、
-                `approval_expired`、`legacy_process_state_archived`、`trusted_action_not_enabled`、
-                `patch_not_enabled`、`patch_batch_not_enabled`、`tool_contract_changed`，或提交
+                `approval_expired`、`trusted_action_not_enabled`、`tool_contract_changed`，或提交
                 失败。
         """
         self._ensure_open()
@@ -2073,7 +2057,6 @@ class AgentRuntime:
             )
             if trusted_result is not None:
                 return trusted_result
-            require_decidable_by_kernel(content)
             record = ApprovalRecord(
                 **decision.model_dump(),
                 request_fingerprint=fingerprint,

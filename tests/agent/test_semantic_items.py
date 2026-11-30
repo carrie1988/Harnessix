@@ -13,7 +13,6 @@ from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (
     Budget,
-    CompactionContent,
     ErrorContent,
     EventDraft,
     ItemFinished,
@@ -22,8 +21,6 @@ from harnessix.thread.models import (
     PlanContent,
     PlanStep,
     TextContent,
-    ToolCallContent,
-    ToolResultContent,
     TurnStarted,
     TurnStateChanged,
     TurnStatus,
@@ -131,38 +128,6 @@ async def test_plan_content_cannot_change_between_start_and_finish(tmp_path: Pat
         assert next(i for i in recovered.items if i.item_id == item_id).status == ItemStatus.FAILED
 
 
-async def test_compaction_validates_old_sources_and_tool_pairing(tmp_path: Path) -> None:
-    store = SQLiteSessionStore(tmp_path / "s.db")
-    thread = await prepared(store, tmp_path)
-    old = thread.turns[0]
-    tool_call = next(i for i in old.items if isinstance(i.content, ToolCallContent))
-    tool_result = next(i for i in old.items if isinstance(i.content, ToolResultContent))
-    for sources in [(tool_call.item_id,), (new_id(),), (thread.turns[-1].items[0].item_id,)]:
-        with pytest.raises(KernelError):
-            await record(
-                store,
-                thread,
-                CompactionContent(
-                    source_item_ids=sources,
-                    summary="摘要",
-                    tokens_before=100,
-                    tokens_after=10,
-                    tokenizer="fixture",
-                ),
-            )
-        assert await store.get_thread(thread.thread_id) == thread
-    content = CompactionContent(
-        source_item_ids=(tool_call.item_id, tool_result.item_id),
-        summary="工具读取完成",
-        tokens_before=100,
-        tokens_after=10,
-        tokenizer="fixture",
-    )
-    updated, _ = await record(store, thread, content)
-    assert updated.turns[0] == old
-    assert replay(await store.events(thread.thread_id)) == updated
-
-
 @pytest.mark.parametrize(
     "content",
     [
@@ -172,13 +137,6 @@ async def test_compaction_validates_old_sources_and_tool_pairing(tmp_path: Path)
             steps=tuple(
                 PlanStep(step_id=str(i), description="a", status="in_progress") for i in range(2)
             )
-        ),
-        lambda: CompactionContent(
-            source_item_ids=(new_id(),),
-            summary="s",
-            tokens_before=10,
-            tokens_after=10,
-            tokenizer="t",
         ),
     ],
 )
@@ -233,35 +191,3 @@ async def test_error_control_item_is_not_sent_to_next_provider(tmp_path: Path) -
     async with AgentRuntime(store, provider) as runtime:
         await runtime.run_turn(thread.thread_id, "新任务", request_id="new")
     assert all(not isinstance(i.content, ErrorContent) for i in provider.requests[0].history)
-
-
-@pytest.mark.parametrize("status", [ItemStatus.FAILED, ItemStatus.CANCELLED])
-async def test_compaction_failed_or_cancelled_keeps_original_history(
-    tmp_path: Path, status
-) -> None:
-    store = SQLiteSessionStore(tmp_path / "s.db")
-    thread = await prepared(store, tmp_path)
-    original = thread.turns[0]
-    content = CompactionContent(
-        source_item_ids=tuple(i.item_id for i in original.items),
-        summary="摘要",
-        tokens_before=20,
-        tokens_after=2,
-        tokenizer="fixture",
-    )
-    item_id = new_id()
-    updated = await store.append(
-        thread.thread_id,
-        [
-            EventDraft(
-                turn_id=thread.active_turn_id, payload=ItemStarted(item_id=item_id, content=content)
-            ),
-            EventDraft(
-                turn_id=thread.active_turn_id,
-                payload=ItemFinished(item_id=item_id, content=content, status=status),
-            ),
-        ],
-        expected_sequence=thread.sequence,
-    )
-    assert updated.turns[0] == original
-    assert replay(await store.events(thread.thread_id)) == updated

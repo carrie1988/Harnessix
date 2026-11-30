@@ -23,7 +23,6 @@ from harnessix.protocol.contracts import (
     PublicApprovalRequestContent,
     PublicArtifactRef,
     PublicBudget,
-    PublicCompactionContent,
     PublicErrorContent,
     PublicEvent,
     PublicEventData,
@@ -32,7 +31,6 @@ from harnessix.protocol.contracts import (
     PublicItemContent,
     PublicPlanContent,
     PublicPlanStep,
-    PublicProcessStateContent,
     PublicQuestionAnswerContent,
     PublicQuestionRequestContent,
     PublicTextContent,
@@ -52,17 +50,12 @@ from harnessix.thread.models import (
     AgentEvent,
     ApprovalRequestContent,
     Budget,
-    CompactionContent,
     ErrorContent,
     Item,
     ItemFinished,
     ItemStarted,
     ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
     PlanContent,
-    ProcessActionStateContent,
-    ProcessApprovalRequestContent,
     QuestionAnswerContent,
     QuestionRequestContent,
     TextContent,
@@ -159,39 +152,24 @@ def _decision(value: ApprovalRecord | None) -> PublicApprovalDecision | None:
 
 
 def _approval(value: object) -> PublicApprovalRequestContent:
-    """把五种内部审批内容归并成公开的四种`approval_type`。
+    """把两种内部审批内容投影成公开的`approval_type`。
 
-    Trusted Action审批按它自己声明的`presentation`呈现；只有整组修改与Trusted Action带差异存档引用。
-    内部的执行计划与策略细节不公开，只保留策略版本。
+    只读审批对应`tool`；Trusted Action审批按它自己声明的`presentation`呈现（`tool`、`patch_batch`或
+    `process`），并带差异存档引用。内部的执行计划与策略细节不公开，只保留策略版本。
 
     Args:
-        value: 内部审批内容：`ApprovalRequestContent`、`PatchApprovalRequestContent`、
-            `PatchBatchApprovalRequestContent`、
-            `ProcessApprovalRequestContent`或`TrustedActionApprovalRequestContent`之一。
+        value: 内部审批内容：`ApprovalRequestContent`或`TrustedActionApprovalRequestContent`。
 
     Returns:
-        公开审批请求；一般工具对应`tool`，单文件修改对应`patch`，整组修改对应`patch_batch`，
-        进程对应`process`，Trusted Action取它的`presentation`。
+        公开审批请求。
 
     Raises:
-        TypeError: `value`不是上述五种内容之一。
+        TypeError: `value`不是上述两种内容之一。
     """
-    approval_type: Literal["tool", "patch", "patch_batch", "process"]
+    approval_type: Literal["tool", "patch_batch", "process"]
     policy_version: str
     if isinstance(value, ApprovalRequestContent):
         approval_type = "tool"
-        policy_version = value.policy_version
-        diff_artifact = None
-    elif isinstance(value, PatchApprovalRequestContent):
-        approval_type = "patch"
-        policy_version = value.policy_version
-        diff_artifact = None
-    elif isinstance(value, PatchBatchApprovalRequestContent):
-        approval_type = "patch_batch"
-        policy_version = value.policy_version
-        diff_artifact = _artifact(value.diff_artifact)
-    elif isinstance(value, ProcessApprovalRequestContent):
-        approval_type = "process"
         policy_version = value.policy_version
         diff_artifact = None
     elif isinstance(value, TrustedActionApprovalRequestContent):
@@ -277,25 +255,14 @@ def _project_content(item: Item, turn_id: UUID | None) -> PublicItemContent:
         return _project_tool_call(content)
     if isinstance(content, ToolResultContent):
         return _project_tool_result(content)
-    if isinstance(
-        content,
-        ApprovalRequestContent
-        | PatchApprovalRequestContent
-        | PatchBatchApprovalRequestContent
-        | ProcessApprovalRequestContent
-        | TrustedActionApprovalRequestContent,
-    ):
+    if isinstance(content, ApprovalRequestContent | TrustedActionApprovalRequestContent):
         return _approval(content)
     if isinstance(content, QuestionRequestContent):
         return _project_question(content)
     if isinstance(content, QuestionAnswerContent):
         return _project_answer(content)
-    if isinstance(content, ProcessActionStateContent):
-        return _project_process_state(content)
     if isinstance(content, PlanContent):
         return _project_plan(content)
-    if isinstance(content, CompactionContent):
-        return _project_compaction(content)
     if isinstance(content, ErrorContent):
         return _project_error(content)
     raise TypeError(f"不支持的Item内容：{type(content).__name__}")
@@ -341,8 +308,8 @@ def _project_tool_call(content: ToolCallContent) -> PublicToolCallContent:
 
 
 def _project_tool_result(content: ToolResultContent) -> PublicToolResultContent:
-    """投影工具结果：结局、输出、公开的失败原因、受管动作身份与差异存档引用；不含Patch、
-    进程与Trusted Action的私有效果证据。
+    """投影工具结果：结局、输出、公开的失败原因、受管动作身份与差异存档引用；不含Trusted Action的
+    私有效果证据。
 
     Args:
         content: 内部工具结果内容。
@@ -393,23 +360,6 @@ def _project_answer(content: QuestionAnswerContent) -> PublicQuestionAnswerConte
     )
 
 
-def _project_process_state(content: ProcessActionStateContent) -> PublicProcessStateContent:
-    """投影进程动作的状态：动作身份、状态与来源；不含进程输出。
-
-    Args:
-        content: 内部进程动作状态内容，状态取自它的`effect`。
-
-    Returns:
-        公开的进程状态内容。
-    """
-    return PublicProcessStateContent(
-        call_id=content.call_id,
-        action_id=content.effect.action_id,
-        status=content.effect.status.value,
-        origin=content.effect.origin,
-    )
-
-
 def _project_plan(content: PlanContent) -> PublicPlanContent:
     """投影计划：每一步的身份、描述与状态，以及它取代的旧计划。
 
@@ -429,25 +379,6 @@ def _project_plan(content: PlanContent) -> PublicPlanContent:
             for step in content.steps
         ),
         supersedes=content.supersedes,
-    )
-
-
-def _project_compaction(content: CompactionContent) -> PublicCompactionContent:
-    """投影上下文压缩记录：被压缩的Item数、`tokens_before`、`tokens_after`与`tokenizer`。
-
-    不含摘要原文与来源Item身份。
-
-    Args:
-        content: 内部压缩内容（早期Session里的压缩摘要Item）。
-
-    Returns:
-        公开的压缩内容；`source_items`是来源Item身份的个数。
-    """
-    return PublicCompactionContent(
-        source_items=len(content.source_item_ids),
-        tokens_before=content.tokens_before,
-        tokens_after=content.tokens_after,
-        tokenizer=content.tokenizer,
     )
 
 

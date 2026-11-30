@@ -295,44 +295,6 @@ def test_removed_v3_inspection_fails_event_and_projection_validation():
         Thread.model_validate_json(json.dumps(projection))
 
 
-@pytest.mark.parametrize("kind", ["patch", "patch_batch", "process"])
-def test_partial_effect_artifacts_cannot_replace_whole_large_result(kind):
-    from harnessix.domain.models import ActionStatus
-    from harnessix.thread.models import PatchBatchEffect, PatchEffect, ProcessActionEffect
-
-    thread = sample("x" * 10000, archived=True)
-    item = thread.turns[0].items[-1]
-    fields = {
-        "workspace_id": uuid4(),
-        "request_id": "0" * 64,
-        "approval_fingerprint": "1" * 64,
-        "origin": "execution",
-    }
-    updates = {}
-    if kind == "patch":
-        effect = PatchEffect(**fields, plan_id=uuid4(), state="applied")
-    elif kind == "patch_batch":
-        effect = PatchBatchEffect(**fields, batch_id=uuid4())
-    else:
-        action = uuid4()
-        effect = ProcessActionEffect(
-            action_id=action,
-            action_fingerprint="0" * 64,
-            plan_fingerprint="1" * 64,
-            status=ActionStatus.SUCCEEDED,
-            result_fingerprint="2" * 64,
-            origin="execution",
-        )
-        updates["action_id"] = action
-    changed = item.model_copy(
-        update={"content": item.content.model_copy(update={kind: effect, **updates})}
-    )
-    thread = with_turn(thread, items=(*thread.turns[0].items[:-1], changed))
-    with pytest.raises(KernelError) as error:
-        prepared(thread)
-    assert error.value.code == "context_tool_result_unsupported"
-
-
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "\ud800"])
 def test_non_utf8_or_nonfinite_json_fails_with_controlled_error(value):
     with pytest.raises(KernelError) as error:

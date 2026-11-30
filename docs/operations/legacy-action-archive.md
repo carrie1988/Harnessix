@@ -216,7 +216,6 @@ erDiagram
 
 - [SQLite归档脚本](../../scripts/archive_legacy_action_state.py)
 - [归档安全测试](../../tests/governance/test_legacy_action_archive.py)
-- [历史Process Session兼容测试](../../tests/agent/test_legacy_process_compatibility.py)
 - [产品运行时收敛门禁](../../tests/governance/test_product_runtime_convergence.py)
 
 实现Revision `a81868cae5b8092d565a6f465e8a9441b0e1c67b`已由

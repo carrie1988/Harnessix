@@ -6,15 +6,10 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ActionStatus
 from harnessix.thread.models import (
     TERMINAL_TURNS,
     ApprovalRequestContent,
     ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessActionStateContent,
-    ProcessApprovalRequestContent,
     QuestionAnswerContent,
     QuestionRequestContent,
     TextContent,
@@ -75,9 +70,9 @@ def build_transcript_evidence(
 
     只发布结构计数和摘要，不复制Prompt、回答、参数、输出或路径。
 
-    计数规则：五类审批请求都计入`approval_requests`，决定人属于`automated_approval_actors`的计为
-    自动决定，未决定或由其他人决定的计为人工干预；提问与回答分别计数；已完成的用户消息减去第一条
-    （任务 Prompt）计为追加消息；Trusted Action 或 Process 结果、Process Action 状态进入
+    计数规则：只读审批与 Trusted Action 审批请求都计入`approval_requests`，决定人属于
+    `automated_approval_actors`的计为自动决定，未决定或由其他人决定的计为人工干预；提问与回答分别
+    计数；已完成的用户消息减去第一条（任务 Prompt）计为追加消息；Trusted Action 结果进入
     `manual_intervention`的调用按调用 ID 去重计为人工处置。
 
     Args:
@@ -109,13 +104,7 @@ def build_transcript_evidence(
     question_answers = 0
     user_messages = 0
     manual_calls: set[UUID] = set()
-    approval_types = (
-        ApprovalRequestContent,
-        PatchApprovalRequestContent,
-        PatchBatchApprovalRequestContent,
-        ProcessApprovalRequestContent,
-        TrustedActionApprovalRequestContent,
-    )
+    approval_types = (ApprovalRequestContent, TrustedActionApprovalRequestContent)
     for item in turn.items:
         content = item.content
         if isinstance(content, approval_types):
@@ -136,18 +125,10 @@ def build_transcript_evidence(
             and content.kind == "user_message"
         ):
             user_messages += 1
-        elif isinstance(content, ToolResultContent):
-            if (
-                content.trusted_action is not None
-                and content.trusted_action.state == "manual_intervention"
-            ) or (
-                content.process is not None
-                and content.process.status is ActionStatus.MANUAL_INTERVENTION
-            ):
-                manual_calls.add(content.call_id)
         elif (
-            isinstance(content, ProcessActionStateContent)
-            and content.effect.status is ActionStatus.MANUAL_INTERVENTION
+            isinstance(content, ToolResultContent)
+            and content.trusted_action is not None
+            and content.trusted_action.state == "manual_intervention"
         ):
             manual_calls.add(content.call_id)
     # 3. 组装证据：追加消息数不含第一条用户消息（任务 Prompt）。

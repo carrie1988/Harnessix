@@ -338,17 +338,16 @@ def step_reply(items: Iterable[Item], history_ids: set[UUID]) -> str:
 
 
 def workspace_patched(items: Iterable[Item]) -> bool:
-    """判断本Turn是否有成功的补丁：Trusted Action补丁组（产品路径）或旧补丁服务的效果。
+    """判断本Turn是否有成功的Trusted Action补丁组。
 
-    Trusted Action补丁组按审批请求的`presentation == "patch_batch"`找出对应调用，所以只计入
-    带审批请求Item的补丁调用。
+    补丁组按审批请求的`presentation == "patch_batch"`找出对应调用，所以只计入带审批请求Item的
+    补丁调用。
 
     Args:
         items: 当前Turn的全部Item。
 
     Returns:
-        存在`succeeded`的工具结果，且它属于带`patch_batch`审批请求的调用、或带旧补丁效果
-        （`patch`或`patch_batch`字段）时为True；否则为False。
+        存在`succeeded`的工具结果、且它属于带`patch_batch`审批请求的调用时为True；否则为False。
     """
     contents = [item.content for item in items]
     patch_calls = {
@@ -360,11 +359,7 @@ def workspace_patched(items: Iterable[Item]) -> bool:
     return any(
         isinstance(content, ToolResultContent)
         and content.outcome == "succeeded"
-        and (
-            content.call_id in patch_calls
-            or content.patch is not None
-            or content.patch_batch is not None
-        )
+        and content.call_id in patch_calls
         for content in contents
     )
 

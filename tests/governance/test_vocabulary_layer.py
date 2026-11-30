@@ -47,7 +47,7 @@ def test_current_code_uses_only_the_new_module_names() -> None:
 
 def test_every_moved_module_exists_only_at_its_new_location() -> None:
     assert len(LEGACY_VOCABULARY_MODULES) == 7 and len(LEGACY_PRODUCT_CONFIG_MODULES) == 23
-    assert len(LEGACY_THREAD_MODULES) == 14
+    assert len(LEGACY_THREAD_MODULES) == 13
     for legacy, current in LEGACY_MODULE_NAMES.items():
         assert not _module_file(legacy).exists(), legacy
         assert _module_file(current).is_file(), current

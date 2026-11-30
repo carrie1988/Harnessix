@@ -533,7 +533,7 @@ Provider尝试和内部请求指纹。完整用户可见过程通过Public Event
 
 ### 12.2 公共Item内容
 
-`PublicItemContent`以`kind`作为判别字段，共10个模型、12种`kind`值：
+`PublicItemContent`以`kind`作为判别字段，共8个模型、10种`kind`值：
 
 | `kind` | 公共内容 | 明确省略/说明 |
 |---|---|---|
@@ -542,15 +542,13 @@ Provider尝试和内部请求指纹。完整用户可见过程通过Public Event
 | `reasoning_summary` | 允许公开的推理摘要文本 | 不代表公开Provider原始推理流 |
 | `tool_call` | Call ID、Tool名/版本、效果类别、参数、审批要求 | 省略Provider Call ID与Tool Fingerprint；参数仍可能敏感 |
 | `tool_result` | Call ID、Outcome、Output、PublicFailure、Action ID、Diff Artifact | Output是公共JSON值，不做通用脱敏 |
-| `approval_request` | 类型、Approval/Call ID、请求指纹、Policy版本、决定、可选Diff | 省略内部执行Plan；Actor/Reason会在决定后公开 |
+| `approval_request` | 类型（`tool`、`patch_batch`、`process`）、Approval/Call ID、请求指纹、Policy版本、决定、可选Diff | 省略内部执行Plan；Actor/Reason会在决定后公开 |
 | `question_request` | Question/Call ID、问题、最多8个唯一选项 | 只投影UI所需字段 |
 | `question_answer` | Question/Call ID与答案 | 答案属于用户内容 |
-| `process_action_state` | Call/Action ID、状态、execution/recovery来源 | 不公开完整Process计划与收据 |
 | `plan` | 最多32步的ID、描述、状态与可选被取代Item ID | 只接受pending/in_progress/completed |
-| `context_compaction` | 来源Item数量、压缩前后Token、Tokenizer | 不公开摘要正文和来源Item ID |
 | `error` | `PublicFailure` | 只使用公开失败结构 |
 
-前三类文本共享`PublicTextContent`，因此判别联合实际由十个模型承载十二个可能的`kind`值。
+前三类文本共享`PublicTextContent`，因此判别联合实际由八个模型承载十个可能的`kind`值。只存在于较早版本Session里的公开形状（`process_action_state`、`context_compaction`与`approval_type=patch`）已随ADR 0200删除，较早版本的会话由启动前的旧数据检查拒绝。
 
 ### 12.3 失败、预算、用量和Artifact
 

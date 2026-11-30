@@ -277,7 +277,6 @@ async def test_sdk_failed_attempt_diagnostic_persists_and_replays_without_execut
             getattr(result, field) is None
             for field in (
                 "action_id",
-                "patch",
                 "patch_batch",
                 "process",
                 "trusted_action",

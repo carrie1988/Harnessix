@@ -221,6 +221,46 @@ def test_current_events_are_v22_and_older_versions_are_refused() -> None:
                 EventDraft(schema_version=older, payload=payload)
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        {"kind": "context_compaction", "source_item_ids": [str(uuid4())], "summary": "s"},
+        {"kind": "process_action_state", "call_id": str(uuid4())},
+        {"kind": "patch_approval_request", "approval_id": str(uuid4())},
+        {"kind": "patch_batch_approval_request", "approval_id": str(uuid4())},
+        {"kind": "process_approval_request", "approval_id": str(uuid4())},
+        {"kind": "tool_result", "call_id": str(uuid4()), "outcome": "succeeded", "patch": {}},
+        {"kind": "tool_result", "call_id": str(uuid4()), "outcome": "succeeded", "process": {}},
+    ],
+)
+def test_contents_of_removed_features_are_refused(content: dict[str, object]) -> None:
+    """已删除功能的Item内容只由较早版本写入（ADR 0200），当前事件里出现即解析失败。"""
+    with pytest.raises(ValidationError):
+        EventDraft.model_validate(
+            {
+                "turn_id": str(uuid4()),
+                "payload": {"type": "item_started", "item_id": str(uuid4()), "content": content},
+            }
+        )
+
+
+def test_kept_historical_types_cannot_be_constructed() -> None:
+    """为artifacts尚未删除的读取分支保留的历史类型一律拒绝构造，当前事件不可能携带它们。"""
+    from harnessix.thread.models import (
+        PatchBatchApprovalRequestContent,
+        ProcessApprovalRequestContent,
+        ToolResultContent,
+    )
+
+    for model in (PatchBatchApprovalRequestContent, ProcessApprovalRequestContent):
+        with pytest.raises(ValueError, match="较早版本"):
+            model.model_construct().refuse_historical()
+    with pytest.raises(ValidationError):
+        ToolResultContent.model_validate(
+            {"call_id": str(uuid4()), "outcome": "succeeded", "patch_batch": {}}
+        )
+
+
 def test_historical_schemas_are_frozen() -> None:
     import hashlib
 

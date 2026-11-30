@@ -9,13 +9,9 @@ from harnessix_evals.task_pack_trial import _profile_observations
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.digests import digest
 from harnessix.domain.errors import AgentFailure, KernelError
-from harnessix.domain.models import ActionStatus
 from harnessix.product_config.process_action import decode_run_profile
 from harnessix.thread.models import (
     ItemStatus,
-    PatchBatchEffect,
-    PatchEffect,
-    ProcessActionEffect,
     ToolResultContent,
     TrustedActionEffect,
 )
@@ -175,29 +171,6 @@ def _effect_markers():
     identity = uuid4()
     return {
         "action_id": identity,
-        "patch": PatchEffect(
-            workspace_id=identity,
-            plan_id=uuid4(),
-            request_id=_SHA,
-            approval_fingerprint=_SHA,
-            state="applied",
-            origin="execution",
-        ),
-        "patch_batch": PatchBatchEffect(
-            workspace_id=identity,
-            batch_id=uuid4(),
-            request_id=_SHA,
-            approval_fingerprint=_SHA,
-            origin="execution",
-        ),
-        "process": ProcessActionEffect(
-            plan_fingerprint=_SHA,
-            action_id=identity,
-            action_fingerprint=_SHA,
-            status=ActionStatus.FAILED,
-            result_fingerprint=_SHA,
-            origin="execution",
-        ),
         "trusted_action": TrustedActionEffect(
             plan_id=identity,
             plan_fingerprint=_SHA,

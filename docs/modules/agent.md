@@ -49,7 +49,6 @@ related_tests:
   - tests/agent/test_session_baseline_git.py
   - tests/agent/test_trusted_action_runtime.py
   - tests/agent/test_trusted_action_locked_sync.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/agent/test_pressure_compaction_loop.py
   - tests/context/test_turn_budget_compaction.py
   - tests/context/test_compaction_runtime.py
@@ -409,16 +408,16 @@ Runtime原样写入`ModelRequest.tool_notice`；目录说明在列出可执行�
 
 | 项目 | 内容 |
 |---|---|
-| 当前能力 | Provider中立的Thread/Turn Agent Loop、事件溯源Session、Context准备、Tool调度、审批、提问、Steering、取消、Retry、崩溃恢复、统一Trusted Action Gateway，以及历史Process等待事实的只读兼容 |
+| 当前能力 | Provider中立的Thread/Turn Agent Loop、事件溯源Session、Context准备、Tool调度、审批、提问、Steering、取消、Retry、崩溃恢复与统一Trusted Action Gateway |
 | 本文状态 | 当前实现；本文是`agent`包现行实现的事实源 |
 | 代码版本 | 既有单Runtime基线 `aa3372c0eb0c3b4ab674b19d26754a80dd035b46`；类型化拒绝当前增量见专项设计；0.9.1f3单Runtime边界由[CI 35453082992](https://github.com/carrie1988/Harnessix/actions/runs/35453082992)验收 |
 | 默认产品装配 | Provider、SQLite Session、只读Coding Tool、POSIX Trusted Workspace Patch、经证明的固定Container Process、外部Action Config、启动恢复和App Server |
-| 稳定版本 | Agent Protocol `2.0`；新Agent Event写`schema_version=21`；SQLite Session迁移连续到31 |
+| 稳定版本 | Agent Protocol `2.0`；Agent Event只有`schema_version=22`；SQLite Session恰好是完整的32个迁移（ADR 0200） |
 | 关键入口 | [`AgentRuntime`](../../src/harnessix/agent/runtime.py)、[`apply_event`](../../src/harnessix/thread/reducer.py)、[`SQLiteSessionStore`](../../src/harnessix/session/sqlite.py) |
 
 本文把“已实现”和“默认已装配”分开描述。当前Process能力经统一Trusted Action组合进入Agent，
-旧`ProcessRuntime`、`ProcessArtifactPublisher`及独立Action Plane服务均已删除；历史
-`ProcessApprovalRequestContent`与`WAITING_ACTION`仅为旧Session回放合同，不是当前可执行入口。
+旧`ProcessRuntime`、`ProcessArtifactPublisher`及独立Action Plane服务均已删除；历史Process审批与
+`WAITING_ACTION`也不再读取（ADR 0200），较早版本写下的这类会话由启动前的旧数据检查拒绝。
 代码库中存在的Patch、Patch Batch、Artifact和Compaction端口，也不等于薄CLI默认启用了对应写能力；默认产品边界以
 [`product_config/server.py`](../../src/harnessix/product_config/server.py)的装配为准。
 
@@ -552,7 +551,7 @@ Runtime入口见[`agent/runtime.py`](../../src/harnessix/agent/runtime.py)的`Ag
 ### 7.2 Event与Delta
 
 `EventDraft`携带版本、`event_id`、可选`turn_id`、发生时间和Payload；Store在持久化时补充
-`thread_id`与严格递增`sequence`形成`AgentEvent`。当前写版本是20，可读取1至20并在加载时Upcast。`ItemDelta`只用于当前连接的流式
+`thread_id`与严格递增`sequence`形成`AgentEvent`。事件版本只有22，其他版本解析失败（ADR 0200）。`ItemDelta`只用于当前连接的流式
 体验，权威文本以持久Item完成事实为准；断线客户端通过Protocol Event重放而不是依赖丢失Delta。
 
 ## 8. Turn状态机与不变量
@@ -581,8 +580,7 @@ stateDiagram-v2
     CANCELLING --> INTERRUPTED
 ```
 
-`WAITING_ACTION`不在当前命令状态机中；它只作为历史Process Event的可回放枚举值保留。图中未逐条
-绘制的通用失败边：当前任何非终态且非`CANCELLING`状态可在记录公开`ErrorItem`后进入
+图中未逐条绘制的通用失败边：当前任何非终态且非`CANCELLING`状态可在记录公开`ErrorItem`后进入
 `FAILED`或`INTERRUPTED`。`COMPLETED`、`FAILED`、`CANCELLED`和`INTERRUPTED`是终态，不可重开。
 
 关键不变量由[`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py)执行：
@@ -592,12 +590,11 @@ stateDiagram-v2
    Usage，未声明端口仍为`None`并保留旧输入/估算。反馈从已验证投影重建，不新建持久状态，
    不替代实际用量硬门；字段、出站消息及负控见[Models累计预算反馈](models.md#累计预算反馈)。
 2. `WAITING_APPROVAL`必须存在已开始的Approval Item及对应待处理Tool Call；
-3. `WAITING_INPUT`只接受Event v19及以上，且必须绑定`ask_user` Call和已完成Question Request；
-4. `WAITING_ACTION`只允许旧Event重放；当前命令不得创建、决定或恢复该历史Process等待状态；
-5. 终态前不能存在运行中的Model Attempt、开放Compaction、`STARTED` Item或待处理Call；
-6. `COMPLETED`不能携带错误、未知Tool结果、恢复副作用或未完成Batch；
-7. 非成功终态必须有与最终失败一致的Error Item；
-8. Steering只在Model Step边界触发重入，不中断当前Provider Attempt。
+3. `WAITING_INPUT`必须绑定`ask_user` Call和已完成Question Request；
+4. 终态前不能存在运行中的Model Attempt、开放Compaction、`STARTED` Item或待处理Call；
+5. `COMPLETED`不能携带错误、未知Tool结果或恢复副作用；
+6. 非成功终态必须有与最终失败一致的Error Item；
+7. Steering只在Model Step边界触发重入，不中断当前Provider Attempt。
 
 ## 9. Reducer、事件顺序与持久化模型
 
@@ -736,9 +733,8 @@ sequenceDiagram
 原因本就是公开审批事实的一部分，重放时由同一持久决定得到相同结果。
 
 审批ID和请求指纹共同绑定当次请求；相同决定可重复读取，不同决定形成冲突。批准不是会话级权限提升。
-当前Patch与Process均由统一Trusted Action Session/Router核对批准、执行及恢复；`WAITING_ACTION`不再由
-新命令创建。旧`ProcessApprovalRequestContent`或`WAITING_ACTION`只可回放，`reply_approval`和
-`resume_turn`稳定返回`legacy_process_state_archived`，且不得追加或改写任何Session事件。
+当前Patch与Process均由统一Trusted Action Session/Router核对批准、执行及恢复；审批只有只读审批与Trusted Action
+审批两种。
 
 ### 13.2 提问
 
@@ -893,12 +889,6 @@ sequenceDiagram
         N->>D: recover或sync decision 只核对同一Action
         D-->>N: 原执行结果或对账结果
         N->>S: 只补缺失投影
-    else 历史WAITING_ACTION或旧Process审批
-        N->>S: 保持原事件字节不变，仅供读取
-    else 原Patch边界有稳定计划和批准
-        N->>D: recover(稳定身份)
-        D-->>N: 权威结果
-        N->>S: 提交恢复事实
     else 无法证明安全
         N->>S: append INTERRUPTED process_interrupted
     end
@@ -908,7 +898,7 @@ sequenceDiagram
 [`SessionStore.recovery_threads`](../../src/harnessix/session/ports.py)。SQLite实现通过同一读事务核对全部Thread的
 Event最大序号/数量、投影SHA、版本、身份和Sequence；即使损坏Thread没有活跃Turn，启动仍失败关闭并释放
 Owner。只有校验通过且`active_turn_id`非空的Thread进入既有`_recover`分支，避免每个非活跃Thread都新建
-连接和重复读取。批量扫描只优化数据访问形态，**不改变**审批、未知效果、历史Process与取消的恢复决定。
+连接和重复读取。批量扫描只优化数据访问形态，**不改变**审批、未知效果与取消的恢复决定。
 详细失败边界及500 Thread验证见[Thread读路径专项详设](../changes/m09-3d-thread-list-and-recovery-read-path.md)。
 
 | 崩溃时状态/边界 | 恢复行为 | 防重复依据 |
@@ -917,8 +907,6 @@ Owner。只有校验通过且`active_turn_id`非空的Thread进入既有`_recove
 | `WAITING_APPROVAL` | 预算内保持等待；过期则失败 | 高风险效果尚未获得批准 |
 | `WAITING_INPUT` | 未回答保持等待；已回答安全边界继续 | Answer与Call均已持久化 |
 | 当前Trusted Action批准/终态提交边界 | 按稳定Plan、Call与Router Checkpoint同步或核对 | 不创建第二个Action，不重放已完成效果 |
-| 历史Process审批或`WAITING_ACTION` | 保持旧事实只读；拒绝决定和恢复命令 | `legacy_process_state_archived`；启动不改写 |
-| Patch/Batch稳定计划边界 | 调用专用`recover`对账 | Plan、Approval、Fingerprint已持久化 |
 | 普通活动调用且安全性不明 | 转`INTERRUPTED` | 宁可中断，不猜测执行结果 |
 
 ## 16. Provider中立历史、Context与Compaction
@@ -939,9 +927,9 @@ Runtime根据持久Item构造Provider中立历史，再由Adapter翻译为上游
 
 ### 17.1 Session持久化
 
-SQLite Session Store初始化时校验22个迁移及校验和，启用WAL，并获取数据库旁路Owner锁。每次
-`append`冻结输入Draft，在事务内校验期望序号、追加事件、应用Reducer并更新Snapshot。读取时解析及
-Upcast旧Event；`rebuild`从完整Event Log重新投影，可发现快照与历史不一致。
+SQLite Session Store初始化时校验完整的32个迁移及校验和（只有一部分迁移的较早库以`schema_too_old`拒绝），启用
+WAL，并获取数据库旁路Owner锁。每次`append`冻结输入Draft，在事务内校验期望序号、追加事件、应用Reducer并更新
+Snapshot。读取时按当前合同解析；`rebuild`从完整Event Log重新投影，可发现快照与历史不一致。
 
 ### 17.2 并发和一致性
 
@@ -1074,9 +1062,7 @@ recover(thread):
 | 交互与历史并发 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`model_history_runtime.py`](../../src/harnessix/agent/model_history_runtime.py) | `steer_turn`、`prepare_and_commit_model_history` | [`test_interactions.py`](../../tests/agent/test_interactions.py) | `test_steering_during_history_verification_restarts_preparation`及Steering、Question、错配与恢复用例 | Steering在历史验证竞态中不会提交过期检查或误失败 |
 | 工具步骤说明 | [`step_notices.py`](../../src/harnessix/agent/step_notices.py) | `step_notice_text`、`append_step_notice` | [`test_step_notices.py`](../../tests/agent/test_step_notices.py) | `test_runtime_appends_the_notice_after_the_tool_results`、`test_a_step_is_noticed_at_most_once`、`test_notices_stop_at_the_per_turn_cap` | 说明落在结果组之后、每步一次、有界 |
 | Trusted Action恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`trusted_action_runtime.py`](../../src/harnessix/agent/trusted_action_runtime.py) | `_recover`、`resume_recovery` | [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py) | 终态响应丢失、决定同步与UNKNOWN核对用例 | 不重复当前Patch或Process效果 |
-| 历史Process兼容 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover`、`resume_turn`、`_reply_approval` | [`test_legacy_process_compatibility.py`](../../tests/agent/test_legacy_process_compatibility.py) | `test_historical_process_state_is_readable_but_never_mutated_or_replayed` | 旧等待事实可读、启动零改写、命令稳定拒绝 |
-| Patch恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover_patch`、`_recover_patch_batch` | `test_kernel_patch_crash.py` | Patch崩溃边界参数化用例 | 稳定计划对账 |
-| Session CAS/重放 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `SQLiteSessionStore.append`、`rebuild` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | 旧Schema升级和重放用例 | 迁移、CAS、投影一致 |
+| Session CAS/重放 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `SQLiteSessionStore.append`、`rebuild` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | 迁移集合、未来版本与较早库的拒绝 | 迁移、CAS、投影一致 |
 | 公开错误 | [`errors.py`](../../src/harnessix/domain/errors.py) | `failure_category`、`KernelError` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_raw_exception_not_persisted`、`test_provider_failure_is_classified_without_retry` | 错误脱敏和分类 |
 
 ### 21.1 推荐源码阅读路线
@@ -1107,19 +1093,19 @@ recover(thread):
 | 并发 | 只读并行上限、提交顺序、兄弟Task回收、写屏障 | `tests/agent/test_tool_scheduling.py` |
 | 交互 | Approval、Question、Steering、历史验证竞态、错配、过期和重复答复 | `tests/agent/test_interactions.py`、审批恢复测试 |
 | 故障注入 | Provider、Session、Tool、Patch和Trusted Action各提交边界崩溃 | `tests/agent/test_crash_recovery.py`、`tests/agent/test_trusted_action_runtime.py`等 |
-| 兼容 | Event 1～20 Upcast、Session迁移1～25、旧Reader行为、历史Process等待只读归档 | `tests/agent/test_session_upgrade.py`、`tests/agent/test_legacy_process_compatibility.py` |
+| 当前格式 | 只认事件v22与完整的32个迁移，较早版本的库以`schema_too_old`拒绝且不改动，已删除功能的内容解析失败（ADR 0200） | `tests/agent/test_session_upgrade.py`、`tests/agent/test_schemas.py` |
 | 产品集成 | 接受后重启、客户端恢复、有界关闭 | [`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py) |
 
 DOC-1.2对本文执行的验收：至少反向核对`AgentRuntime`、`_drive`、`_execute_calls`、`_recover`、
 `apply_event`、`replay`、`_change_state`、`CancelToken`、`ToolExecutionScope`、`SessionStore.append`、
 `SQLiteSessionStore.rebuild`和`failure_category`十二个符号；至少正向定位正常循环、并行顺序、取消、
-审批崩溃、Trusted Action恢复、历史Process只读兼容、Retry和错误脱敏等测试。
+审批崩溃、Trusted Action恢复、Retry和错误脱敏等测试。
 
 ## 23. 兼容性、限制、风险与后续工作
 
 | 项目 | 当前边界/影响 | 后续归属 |
 |---|---|---|
-| 默认产品的外部Action Config、Doctor能力报告与启动全局恢复已通过全矩阵CI | Agent内Trusted Action主链已关闭；旧HTTP/Worker执行服务已物理删除，历史Process Session仅保留只读兼容 | 0.9.1f3已关闭 |
+| 默认产品的外部Action Config、Doctor能力报告与启动全局恢复已通过全矩阵CI | Agent内Trusted Action主链已关闭；旧HTTP/Worker执行服务已物理删除，历史Process Session不再读取（ADR 0200） | 0.9.1f3已关闭 |
 | Windows默认产品仅具原生四项只读Tool | Patch被明确省略，Git、写入和Process仍未开放 | 0.9.5 |
 | 本地SQLite单Owner | 不支持跨主机Thread并发和云端HA | 1.x候选，不提前侵入1.0 |
 | 数据保留、导出和删除策略未完成发布验收 | Session可能随长期使用增长 | 0.9.5和1.0发布门禁 |

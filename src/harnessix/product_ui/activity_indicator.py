@@ -38,7 +38,6 @@ _RUNNING: Final = frozenset(
         "preparing_context",
         "calling_model",
         "executing_tools",
-        "waiting_action",
         "finalizing",
         "cancelling",
     }

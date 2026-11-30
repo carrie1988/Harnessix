@@ -122,8 +122,6 @@ def _evidence_lines(review: ApprovalReview) -> list[str | Text]:
     lines: list[str | Text] = ["完整参数：", pending.arguments_json]
     if evidence.status is ApprovalEvidenceStatus.READY:
         lines += ["\n完整Diff Artifact：", evidence.text]
-    elif evidence.status is ApprovalEvidenceStatus.INLINE:
-        lines.append("\n单文件Patch以以上公开精确编辑参数作为审批证据。")
     elif evidence.status is ApprovalEvidenceStatus.NOT_REQUIRED:
         lines.append("\n该操作不要求额外Diff证据。")
     elif evidence.status is ApprovalEvidenceStatus.REQUIRED:

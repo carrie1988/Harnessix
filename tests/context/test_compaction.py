@@ -293,7 +293,6 @@ async def test_anchor_identity_and_source_are_checked(mode):
     [
         TurnStatus.CALLING_MODEL,
         TurnStatus.WAITING_APPROVAL,
-        TurnStatus.WAITING_ACTION,
         TurnStatus.CANCELLING,
         TurnStatus.COMPLETED,
     ],

@@ -28,7 +28,6 @@ related_tests:
   - tests/product_config/test_product_state_restore.py
   - tests/governance/test_product_runtime_convergence.py
   - tests/agent/test_crash_recovery.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/patches
   - tests/delivery
   - tests/product_config/test_action_config_runtime.py

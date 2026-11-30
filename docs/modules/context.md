@@ -630,7 +630,7 @@ compact(thread, step, cancel):
 
 ## 22. Trusted Action Review模型历史绑定（0.9.1e3）
 
-[`tool_result_view.py`](../../src/harnessix/context/tool_result_view.py)把统一Trusted Action产生的Patch Diff绑定为`action_review`，旧专用Batch Patch继续使用`batch_effect`。两种用途拥有不同授权与生命周期，不能仅因公开投影都叫`diff_artifact`而互换。
+[`tool_result_view.py`](../../src/harnessix/context/tool_result_view.py)把统一Trusted Action产生的Patch Diff绑定为`action_review`。旧专用Batch Patch的`batch_effect`与0.5时期Process的`process_output`用途已随ADR 0200删除，模型历史视图只接受`tool_result`、`action_review`、`action_output`与`artifact_page`。
 
 Context只在Session已持久引用且Artifact Store重新验证Thread、Workspace和摘要后读取Review；未授权孤儿、过期、损坏或用途错配都按Artifact不可用处理，不将正文放入模型历史。该变化不增加Context预算，仍只使用Tool Result的有界模型视图和已有Artifact展开规则。
 

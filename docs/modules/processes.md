@@ -41,7 +41,6 @@ related_tests:
   - tests/processes/test_lifecycle.py
   - tests/processes/test_crash_boundary.py
   - tests/product_config/test_process_action.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/processes/test_supervision_contracts.py
   - tests/processes/test_supervision_store.py
   - tests/processes/test_supervisor.py

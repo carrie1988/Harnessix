@@ -320,7 +320,7 @@ supersedes: []
 
 ## 当前增量：运行中的动态指示（0.10.0b8）
 
-- 用户反馈：模型思考或整段生成写文件内容时，界面几十秒只有静止的“思考中”，看起来像卡住（百炼qwen3.8实测流中静默13～27秒）。[`ActivityIndicator`](../../src/harnessix/product_ui/activity_indicator.py)位于对话与状态栏之间，只在Agent自己运行（accepted、preparing_context、calling_model、executing_tools、waiting_action、finalizing、cancelling）时显示一行“⠹ 思考中 · 已运行 23 秒”；当前步骤已收到正文时显示“生成回复中”。等待审批或回答时隐藏，因为那时在等人。定时器每0.12秒只更新这一行，不重绘对话；计时从界面第一次看到这一轮开始。
+- 用户反馈：模型思考或整段生成写文件内容时，界面几十秒只有静止的“思考中”，看起来像卡住（百炼qwen3.8实测流中静默13～27秒）。[`ActivityIndicator`](../../src/harnessix/product_ui/activity_indicator.py)位于对话与状态栏之间，只在Agent自己运行（accepted、preparing_context、calling_model、executing_tools、finalizing、cancelling）时显示一行“⠹ 思考中 · 已运行 23 秒”；当前步骤已收到正文时显示“生成回复中”。等待审批或回答时隐藏，因为那时在等人。定时器每0.12秒只更新这一行，不重绘对话；计时从界面第一次看到这一轮开始。
 - 模型思考内容（`reasoning_content`）目前在模型适配器里被丢弃，界面看不到；实时显示思考过程需要从适配器、运行时到协议逐层增加临时事件，列为下一步。
 
 ## 当前增量：改配置后启动时的切换前提（0.10.0b8）
@@ -643,13 +643,11 @@ Thread列表逐页读取，每页最多200项，总量上限1000项，并检测�
 ```mermaid
 stateDiagram-v2
     [*] --> not_required: 非变更审批
-    [*] --> inline: 单文件Patch公开参数
     [*] --> required: Diff Artifact待读取
     required --> ready: 分页与摘要全部通过
     required --> unavailable: 超时或完整性失败
     unavailable --> required: 用户显式重开并重试
     ready --> [*]: 提交决定或身份变化
-    inline --> [*]: 提交决定或身份变化
     not_required --> [*]: 提交决定或身份变化
 ```
 
@@ -802,8 +800,7 @@ sequenceDiagram
 ```
 
 Artifact完整读取最多50页、每页200条并受5秒绝对时限约束。任何引用变化、游标停滞、换行、记录数、字节数或摘要
-不一致都会形成稳定`UNAVAILABLE`证据，且在`prepare_command`之前返回。单文件Patch使用同一公开Tool Call的完整参数作为
-Inline证据；Batch Patch没有Artifact时失败关闭。Escape只关闭Modal，不分配Command ID。
+不一致都会形成稳定`UNAVAILABLE`证据，且在`prepare_command`之前返回。Batch Patch没有Artifact时失败关闭。Escape只关闭Modal，不分配Command ID。
 
 ### 6.6 Question、Steer、Cancel与Quit
 
@@ -885,7 +882,7 @@ Thread；任何发送前校验错误只发布稳定Notice，不生成通用字�
 | `TurnBinding` | `thread_id`、`turn_id` | Cancel/Steer必须与当前Turn逐字段相等 |
 | `ApprovalBinding` | Turn字段、`call_id`、`approval_id`、`fingerprint` | Approval提交前复核五项身份，不重新计算Fingerprint |
 | `QuestionBinding` | Turn字段、`call_id`、`question_id` | 已回答、错Call或新Turn全部拒绝 |
-| `ApprovalEvidence` | binding、status、artifact、text、sha256、records、error | 仅内存；批准准入只接受`not_required/inline/ready` |
+| `ApprovalEvidence` | binding、status、artifact、text、sha256、records、error | 仅内存；批准准入只接受`not_required/ready` |
 | `UsageCostView` | input/output/total/max token、cost status/reason | 费用固定`unknown/price_not_exposed` |
 | `pending_approval` | 当前`ProductViewState` | 只接受唯一未决请求及唯一配对Tool Call，歧义失败关闭 |
 | `pending_question` | 当前`ProductViewState` | 过滤已回答请求后必须唯一，歧义失败关闭 |
@@ -984,13 +981,13 @@ tui-{client_instance_id.hex}-{base36(sequence)}
 | 字段 | 类型/上限 | 来源 | 安全与持久化语义 |
 |---|---|---|---|
 | `ApprovalBinding.fingerprint` | 64位小写十六进制 | 公开Approval Item | 完整提交，UI可缩略；不持久化副本 |
-| `PendingApproval.arguments_json` | 规范排序JSON | 配对公开Tool Call | 只用于显示和单文件Patch Inline证据，不写Client State |
-| `ApprovalEvidence.text` | UTF-8，受Artifact 1 MiB上限 | 完整Artifact或公开参数 | 只在内存，不进入Notice、日志或状态文件 |
+| `PendingApproval.arguments_json` | 规范排序JSON | 配对公开Tool Call | 只用于显示，不写Client State |
+| `ApprovalEvidence.text` | UTF-8，受Artifact 1 MiB上限 | 完整Artifact | 只在内存，不进入Notice、日志或状态文件 |
 | `ApprovalEvidence.error_code` | 稳定码或空 | 查询与完整性分类 | 不含异常正文、路径或Artifact内容 |
 | `PendingQuestion.options` | 有序字符串Tuple | 公开Question Item | 数字只在Screen映射为实际文本 |
 | `SteerTurnIntent.text` | 1～协议文本上限 | 用户输入 | 仅通过命令发送，不写Client State |
 
-`ApprovalEvidenceStatus`为`not_required`、`inline`、`required`、`ready`、`unavailable`。`required`表示存在完整公开
+`ApprovalEvidenceStatus`为`not_required`、`required`、`ready`、`unavailable`。`required`表示存在完整公开
 Artifact引用但尚未读取；`ready`必须同时满足引用逐页相等、记录数、字节数和SHA-256；`unavailable`永远不能批准。
 
 ### 8.6 Usage与Cost
@@ -1087,7 +1084,7 @@ close(deadline):
 load_approval_evidence(current_view, original_binding):
     pending = derive exactly one pending approval and paired public tool call
     require pending.binding == original_binding
-    if no artifact: return inline/not_required/unavailable by approval type
+    if no artifact: return not_required/unavailable by approval type
     within one 5-second absolute deadline and one execute_query lock:
         for at most 50 pages with limit 200:
             require page.reference == original reference

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from uuid import uuid4
 
 import pytest
 from harnessix_evals.contracts import CodingEvalReport
@@ -45,8 +46,9 @@ def _profile_pair(profile: str, passed: bool) -> tuple[Item, Item]:
 def _applied_patch() -> tuple[Item, Item]:
     """复用已有成功Patch效果，创建独立的调用和结果身份。"""
     result = completed_turn().items[4].content
-    assert isinstance(result, ToolResultContent) and result.patch is not None
-    return tool_pair("apply_patch", effect=EffectClass.NON_IDEMPOTENT_WRITE, patch=result.patch)
+    assert isinstance(result, ToolResultContent) and result.trusted_action is not None
+    effect = result.trusted_action.model_copy(update={"plan_id": uuid4()})
+    return tool_pair("apply_patch", effect=EffectClass.NON_IDEMPOTENT_WRITE, effect_evidence=effect)
 
 
 def _first_cycle(profiles: tuple[str, ...] = ("unit",)) -> tuple[Item, ...]:
@@ -198,15 +200,22 @@ def test_patch_without_successful_effect_does_not_invalidate_verified_first_patc
         attempted = _incomplete_pair((call, result), state)
     else:
         content = result.content
-        assert isinstance(content, ToolResultContent) and content.patch is not None
-        effect_state = {"failed": "failed", "denied": "rejected", "not-applied": "approved"}[state]
+        assert isinstance(content, ToolResultContent) and content.trusted_action is not None
+        # failed：执行失败的效果证据；denied：审批被拒绝、没有执行；
+        # not-applied：声称成功却没有效果证据。
+        effect = (
+            content.trusted_action.model_copy(update={"state": "failed"})
+            if state == "failed"
+            else None
+        )
         attempted = (
             call,
             item(
                 ToolResultContent(
                     call_id=content.call_id,
                     outcome="succeeded" if state == "not-applied" else "failed",
-                    patch=content.patch.model_copy(update={"state": effect_state}),
+                    action_id=None if effect is None else effect.plan_id,
+                    trusted_action=effect,
                     error=AgentFailure(code="approval_denied", message="Patch审批被拒绝")
                     if state == "denied"
                     else None,

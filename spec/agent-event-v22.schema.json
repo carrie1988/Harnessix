@@ -602,58 +602,6 @@
       "title": "CompactionAttemptStarted",
       "type": "object"
     },
-    "CompactionContent": {
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "context_compaction",
-          "default": "context_compaction",
-          "title": "Kind",
-          "type": "string"
-        },
-        "source_item_ids": {
-          "items": {
-            "format": "uuid",
-            "type": "string"
-          },
-          "maxItems": 4096,
-          "minItems": 1,
-          "title": "Source Item Ids",
-          "type": "array"
-        },
-        "summary": {
-          "maxLength": 1000000,
-          "minLength": 1,
-          "title": "Summary",
-          "type": "string"
-        },
-        "tokens_before": {
-          "minimum": 1,
-          "title": "Tokens Before",
-          "type": "integer"
-        },
-        "tokens_after": {
-          "minimum": 0,
-          "title": "Tokens After",
-          "type": "integer"
-        },
-        "tokenizer": {
-          "maxLength": 128,
-          "minLength": 1,
-          "title": "Tokenizer",
-          "type": "string"
-        }
-      },
-      "required": [
-        "source_item_ids",
-        "summary",
-        "tokens_before",
-        "tokens_after",
-        "tokenizer"
-      ],
-      "title": "CompactionContent",
-      "type": "object"
-    },
     "CompactionPlan": {
       "additionalProperties": false,
       "description": "无副作用的首窗口选择证据；不能作为活动窗口或执行授权。",
@@ -1788,12 +1736,9 @@
             "mapping": {
               "approval_request": "#/$defs/ApprovalRequestContent",
               "assistant_message": "#/$defs/TextContent",
-              "context_compaction": "#/$defs/CompactionContent",
               "error": "#/$defs/ErrorContent",
-              "patch_approval_request": "#/$defs/PatchApprovalRequestContent",
               "patch_batch_approval_request": "#/$defs/PatchBatchApprovalRequestContent",
               "plan": "#/$defs/PlanContent",
-              "process_action_state": "#/$defs/ProcessActionStateContent",
               "process_approval_request": "#/$defs/ProcessApprovalRequestContent",
               "question_answer": "#/$defs/QuestionAnswerContent",
               "question_request": "#/$defs/QuestionRequestContent",
@@ -1823,9 +1768,6 @@
               "$ref": "#/$defs/ApprovalRequestContent"
             },
             {
-              "$ref": "#/$defs/PatchApprovalRequestContent"
-            },
-            {
               "$ref": "#/$defs/PatchBatchApprovalRequestContent"
             },
             {
@@ -1835,9 +1777,6 @@
               "$ref": "#/$defs/TrustedActionApprovalRequestContent"
             },
             {
-              "$ref": "#/$defs/ProcessActionStateContent"
-            },
-            {
               "$ref": "#/$defs/QuestionRequestContent"
             },
             {
@@ -1845,9 +1784,6 @@
             },
             {
               "$ref": "#/$defs/PlanContent"
-            },
-            {
-              "$ref": "#/$defs/CompactionContent"
             },
             {
               "$ref": "#/$defs/ErrorContent"
@@ -1903,12 +1839,9 @@
             "mapping": {
               "approval_request": "#/$defs/ApprovalRequestContent",
               "assistant_message": "#/$defs/TextContent",
-              "context_compaction": "#/$defs/CompactionContent",
               "error": "#/$defs/ErrorContent",
-              "patch_approval_request": "#/$defs/PatchApprovalRequestContent",
               "patch_batch_approval_request": "#/$defs/PatchBatchApprovalRequestContent",
               "plan": "#/$defs/PlanContent",
-              "process_action_state": "#/$defs/ProcessActionStateContent",
               "process_approval_request": "#/$defs/ProcessApprovalRequestContent",
               "question_answer": "#/$defs/QuestionAnswerContent",
               "question_request": "#/$defs/QuestionRequestContent",
@@ -1938,9 +1871,6 @@
               "$ref": "#/$defs/ApprovalRequestContent"
             },
             {
-              "$ref": "#/$defs/PatchApprovalRequestContent"
-            },
-            {
               "$ref": "#/$defs/PatchBatchApprovalRequestContent"
             },
             {
@@ -1950,9 +1880,6 @@
               "$ref": "#/$defs/TrustedActionApprovalRequestContent"
             },
             {
-              "$ref": "#/$defs/ProcessActionStateContent"
-            },
-            {
               "$ref": "#/$defs/QuestionRequestContent"
             },
             {
@@ -1960,9 +1887,6 @@
             },
             {
               "$ref": "#/$defs/PlanContent"
-            },
-            {
-              "$ref": "#/$defs/CompactionContent"
             },
             {
               "$ref": "#/$defs/ErrorContent"
@@ -2009,12 +1933,9 @@
             "mapping": {
               "approval_request": "#/$defs/ApprovalRequestContent",
               "assistant_message": "#/$defs/TextContent",
-              "context_compaction": "#/$defs/CompactionContent",
               "error": "#/$defs/ErrorContent",
-              "patch_approval_request": "#/$defs/PatchApprovalRequestContent",
               "patch_batch_approval_request": "#/$defs/PatchBatchApprovalRequestContent",
               "plan": "#/$defs/PlanContent",
-              "process_action_state": "#/$defs/ProcessActionStateContent",
               "process_approval_request": "#/$defs/ProcessApprovalRequestContent",
               "question_answer": "#/$defs/QuestionAnswerContent",
               "question_request": "#/$defs/QuestionRequestContent",
@@ -2044,9 +1965,6 @@
               "$ref": "#/$defs/ApprovalRequestContent"
             },
             {
-              "$ref": "#/$defs/PatchApprovalRequestContent"
-            },
-            {
               "$ref": "#/$defs/PatchBatchApprovalRequestContent"
             },
             {
@@ -2056,9 +1974,6 @@
               "$ref": "#/$defs/TrustedActionApprovalRequestContent"
             },
             {
-              "$ref": "#/$defs/ProcessActionStateContent"
-            },
-            {
               "$ref": "#/$defs/QuestionRequestContent"
             },
             {
@@ -2066,9 +1981,6 @@
             },
             {
               "$ref": "#/$defs/PlanContent"
-            },
-            {
-              "$ref": "#/$defs/CompactionContent"
             },
             {
               "$ref": "#/$defs/ErrorContent"
@@ -2196,79 +2108,6 @@
         "approval_fingerprint"
       ],
       "title": "ManagedPatchBatchPlan",
-      "type": "object"
-    },
-    "ManagedPatchCallPlan": {
-      "additionalProperties": false,
-      "properties": {
-        "version": {
-          "const": "managed-patch-call/v1",
-          "default": "managed-patch-call/v1",
-          "title": "Version",
-          "type": "string"
-        },
-        "thread_id": {
-          "format": "uuid",
-          "title": "Thread Id",
-          "type": "string"
-        },
-        "turn_id": {
-          "format": "uuid",
-          "title": "Turn Id",
-          "type": "string"
-        },
-        "call_id": {
-          "format": "uuid",
-          "title": "Call Id",
-          "type": "string"
-        },
-        "call_fingerprint": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Call Fingerprint",
-          "type": "string"
-        },
-        "request_id": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Request Id",
-          "type": "string"
-        },
-        "workspace_id": {
-          "format": "uuid",
-          "title": "Workspace Id",
-          "type": "string"
-        },
-        "plan_id": {
-          "format": "uuid",
-          "title": "Plan Id",
-          "type": "string"
-        },
-        "manifest": {
-          "$ref": "#/$defs/PatchManifest"
-        },
-        "backend_fingerprint": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Backend Fingerprint",
-          "type": "string"
-        },
-        "approval_fingerprint": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Approval Fingerprint",
-          "type": "string"
-        }
-      },
-      "required": [
-        "thread_id",
-        "turn_id",
-        "call_id",
-        "call_fingerprint",
-        "request_id",
-        "workspace_id",
-        "plan_id",
-        "manifest",
-        "backend_fingerprint",
-        "approval_fingerprint"
-      ],
-      "title": "ManagedPatchCallPlan",
       "type": "object"
     },
     "ModelAttemptFinished": {
@@ -2671,60 +2510,6 @@
       "title": "ModelUsageObserved",
       "type": "object"
     },
-    "PatchApprovalRequestContent": {
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "patch_approval_request",
-          "default": "patch_approval_request",
-          "title": "Kind",
-          "type": "string"
-        },
-        "policy_version": {
-          "const": "kernel-managed-patch/v1",
-          "default": "kernel-managed-patch/v1",
-          "title": "Policy Version",
-          "type": "string"
-        },
-        "approval_id": {
-          "format": "uuid",
-          "title": "Approval Id",
-          "type": "string"
-        },
-        "call_id": {
-          "format": "uuid",
-          "title": "Call Id",
-          "type": "string"
-        },
-        "plan": {
-          "$ref": "#/$defs/ManagedPatchCallPlan"
-        },
-        "request_fingerprint": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Request Fingerprint",
-          "type": "string"
-        },
-        "decision": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ApprovalRecord"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "approval_id",
-        "call_id",
-        "plan",
-        "request_fingerprint"
-      ],
-      "title": "PatchApprovalRequestContent",
-      "type": "object"
-    },
     "PatchBatchApprovalRequestContent": {
       "additionalProperties": false,
       "properties": {
@@ -2912,68 +2697,6 @@
         "approval_fingerprint"
       ],
       "title": "PatchBatchMember",
-      "type": "object"
-    },
-    "PatchEffect": {
-      "additionalProperties": false,
-      "description": "Session 私有的有界效果事实；模型不可注入，不是执行许可。",
-      "properties": {
-        "workspace_id": {
-          "format": "uuid",
-          "title": "Workspace Id",
-          "type": "string"
-        },
-        "plan_id": {
-          "format": "uuid",
-          "title": "Plan Id",
-          "type": "string"
-        },
-        "request_id": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Request Id",
-          "type": "string"
-        },
-        "approval_fingerprint": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Approval Fingerprint",
-          "type": "string"
-        },
-        "state": {
-          "enum": [
-            "pending",
-            "approved",
-            "rejected",
-            "started",
-            "applied",
-            "failed",
-            "uncertain",
-            "observed_before",
-            "observed_after",
-            "diverged",
-            "missing",
-            "unavailable"
-          ],
-          "title": "State",
-          "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "execution",
-            "recovery"
-          ],
-          "title": "Origin",
-          "type": "string"
-        }
-      },
-      "required": [
-        "workspace_id",
-        "plan_id",
-        "request_id",
-        "approval_fingerprint",
-        "state",
-        "origin"
-      ],
-      "title": "PatchEffect",
       "type": "object"
     },
     "PatchManifest": {
@@ -3185,31 +2908,6 @@
         "origin"
       ],
       "title": "ProcessActionEffect",
-      "type": "object"
-    },
-    "ProcessActionStateContent": {
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "process_action_state",
-          "default": "process_action_state",
-          "title": "Kind",
-          "type": "string"
-        },
-        "call_id": {
-          "format": "uuid",
-          "title": "Call Id",
-          "type": "string"
-        },
-        "effect": {
-          "$ref": "#/$defs/ProcessActionEffect"
-        }
-      },
-      "required": [
-        "call_id",
-        "effect"
-      ],
-      "title": "ProcessActionStateContent",
       "type": "object"
     },
     "ProcessApprovalRequestContent": {
@@ -3873,8 +3571,6 @@
         "purpose": {
           "enum": [
             "tool_result",
-            "process_output",
-            "batch_effect",
             "action_review",
             "action_output",
             "artifact_page"
@@ -3944,17 +3640,6 @@
           ],
           "default": null,
           "title": "Action Id"
-        },
-        "patch": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/PatchEffect"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
         },
         "patch_batch": {
           "anyOf": [
@@ -4429,7 +4114,6 @@
         "calling_model",
         "executing_tools",
         "waiting_approval",
-        "waiting_action",
         "waiting_input",
         "finalizing",
         "cancelling",

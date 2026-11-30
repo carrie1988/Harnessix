@@ -33,7 +33,7 @@ from harnessix.agent.trusted_action_runtime import (
     prepare_trusted_action,
 )
 from harnessix.artifacts.contracts import ArtifactToolResult
-from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import ApprovalOutcome, EffectClass
@@ -106,27 +106,16 @@ def _approval_rejected_result(call: ToolCallContent) -> ToolResultContent:
 def _require_continuable_result(result: ToolResultContent) -> None:
     """核对一条已记录的结果允许模型循环继续；不允许时抛错，停止调度后续调用。
 
-    已经归因的补丁效果仍保留在已提交的结果里，本函数只决定不再继续调度。
+    已经归因的效果仍保留在已提交的结果里，本函数只决定不再继续调度。
 
     Args:
         result: 刚刚记录到 Session 的结果（可能已被公开保护替换）。
 
     Raises:
-        KernelError: `uncertain_effect`，结果为`unknown`；`patch_timeout`，整组补丁运行超时停止；
-            `patch_batch_failed`，整组补丁运行以`cancelled`、`completed`、`timeout`之外的原因停止。
-        TurnCancelled: 整组补丁运行因取消而停止。
+        KernelError: `uncertain_effect`，结果为`unknown`。
     """
     if result.outcome == "unknown":
         raise KernelError("uncertain_effect", "工具结果未知，禁止继续模型循环")
-    if result.patch_batch is not None and result.patch_batch.execution is not None:
-        stop_reason = result.patch_batch.execution.run.stop_reason
-        if stop_reason == "cancelled":
-            raise TurnCancelled
-        if stop_reason != "completed":
-            raise KernelError(
-                "patch_timeout" if stop_reason == "timeout" else "patch_batch_failed",
-                "整组运行未正常完成；已归因效果仍保留",
-            )
 
 
 def _has_published_question(turn: Turn, call: ToolCallContent) -> bool:
