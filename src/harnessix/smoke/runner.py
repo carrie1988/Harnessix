@@ -34,11 +34,14 @@ from harnessix.models.contracts import ModelProvider, ResponseFailed
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.smoke.contracts import Execution, SmokeConfig, SmokeReport
 
+# 由配置创建Provider的工厂；返回的异步上下文管理器在退出时关闭Provider。
 ProviderFactory = Callable[[SmokeConfig], AbstractAsyncContextManager[ModelProvider]]
+# text场景要求模型原样输出的固定标记。
 TEXT_MARKER = "HARNESSIX_SMOKE_OK"
 
 
 def _sdk_provider(config: SmokeConfig) -> AbstractAsyncContextManager[ModelProvider]:
+    """创建内置的Provider实现；对应的SDK在这里才导入，未安装时抛出`ImportError`。"""
     sdk_config = config.provider_config()
     if isinstance(sdk_config, OpenAIChatConfig):
         from harnessix.models.openai_chat import OpenAIChatProvider
@@ -50,12 +53,19 @@ def _sdk_provider(config: SmokeConfig) -> AbstractAsyncContextManager[ModelProvi
 
 
 class _MarkerTool:
+    """tool与approval场景使用的唯一工具：只存在于内存，返回本次运行随机生成的标记。
+
+    标记每次运行都不同，模型只有真的调用了工具才能在回答里给出它。工具只接受一次无参数的
+    调用；`calls`记录被执行的次数，供报告核对。
+    """
+
     def __init__(self, *, approval: bool) -> None:
         self.marker = "HARNESSIX_" + token_hex(16)
         self.approval = approval
         self.calls = 0
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
+        """实现工具运行时的`definitions`：声明只读、无参数的`smoke.read_marker`。"""
         return (
             ToolDescriptor(
                 name="smoke.read_marker",
@@ -71,6 +81,7 @@ class _MarkerTool:
         )
 
     async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
+        """实现工具运行时的`execute`：第一次且参数为空的调用返回标记，其余返回失败。"""
         cancel.checkpoint()
         self.calls += 1
         if self.calls != 1 or call.tool != "smoke.read_marker" or call.arguments:
@@ -89,6 +100,12 @@ def _report(
     approval_verified: bool,
     replay_verified: bool,
 ) -> SmokeReport:
+    """由最终的Turn与工具计数生成报告，并判定是否通过。
+
+    回答取最后一个工具结果之后的全部助手文本，去掉首尾空白后必须与期望的标记完全相等。
+    通过还要求：Turn正常完成、用量完整、模型尝试次数与工具调用次数符合场景、重放一致，
+    approval场景另需审批恢复已验证。Provider类失败只把错误码映射进固定枚举，不带原文。
+    """
     results = [
         i for i, item in enumerate(turn.items) if isinstance(item.content, ToolResultContent)
     ]
@@ -151,6 +168,11 @@ def _report(
 async def _exercise(
     config: SmokeConfig, execution: Execution, provider: ModelProvider, root: Path
 ) -> SmokeReport:
+    """在`root`下的私有Session库里跑一个Turn，再重新打开同一个库核对持久化结果。
+
+    approval场景的Turn会停在等待审批：重新打开后确认恢复出的Turn与停下时一致、工具尚未
+    执行，再提交批准并继续到结束。最后核对事件重放得到的Thread与库里保存的投影相等。
+    """
     tool = _MarkerTool(approval=config.scenario == "approval")
     runtime_tools = NoTools() if config.scenario == "text" else tool
     prompt = (
@@ -203,7 +225,19 @@ async def run_smoke(
     allow_network: bool = False,
     provider_factory: ProviderFactory | None = None,
 ) -> SmokeReport:
-    """显式启用才创建 Provider；注入工厂由宿主负责，不能据此断言离线。"""
+    """运行一次固定场景的模型验收并返回报告；预期内的失败都体现在报告的`reason`里。
+
+    显式启用才创建 Provider；注入工厂由宿主负责，不能据此断言离线。验收使用临时目录里的
+    私有Session库，结束后删除，不读写产品状态。
+
+    Args:
+        config: 验收配置；这里会重新校验一次，绕过校验构造的对象不能放宽上限。
+        allow_network: 必须严格为True才会创建Provider、读取凭据或发出请求。
+        provider_factory: 替换内置Provider的工厂。
+
+    Returns:
+        验收报告。`asyncio.CancelledError`与`KeyboardInterrupt`不被捕获，原样传播。
+    """
     execution: Execution = "injected" if provider_factory is not None else "sdk_default"
     if allow_network is not True:
         return SmokeReport(

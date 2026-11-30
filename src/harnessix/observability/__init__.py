@@ -17,7 +17,20 @@ def build_observability(
     endpoint: str | None,
     export_interval_millis: int,
 ) -> Observability:
-    """根据配置构造No-op或OpenTelemetry实现。"""
+    """根据配置构造No-op或OpenTelemetry实现。
+
+    Args:
+        service_name: 遥测里的服务名。
+        endpoint: OTLP/HTTP接收端地址；None表示不导出，返回`NoOpObservability`。
+        export_interval_millis: 指标的周期导出间隔（毫秒）。
+
+    Returns:
+        归调用方所有的实现；调用方在退出前`close()`。
+
+    Raises:
+        RuntimeError: 给出了`endpoint`但没有安装可选依赖`harnessix[observability]`。
+        ValueError: 服务名为空或导出间隔不是正数。
+    """
     if endpoint is None:
         return NoOpObservability()
     try:

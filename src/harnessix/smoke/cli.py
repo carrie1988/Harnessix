@@ -16,12 +16,19 @@ from harnessix.smoke.runner import run_smoke
 
 
 class _SafeParser(argparse.ArgumentParser):
+    """出错时不回显参数原文的ArgumentParser。"""
+
     def error(self, message: str) -> NoReturn:
+        """覆盖argparse的出错路径：只输出固定提示并以退出码2结束。"""
         # argparse 默认会回显错误参数，其中可能含凭据。
         self.exit(2, "model-smoke 参数无效；使用 --help 查看格式。\n")
 
 
 def _read_config(path: str) -> SmokeConfig:
+    """读取并校验配置文件：必须是不超过16384字节的普通文件，内容是严格的UTF-8 JSON。
+
+    以`O_NONBLOCK`打开，路径指向FIFO等特殊文件时不会阻塞，随后因不是普通文件被拒绝。
+    """
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
@@ -33,6 +40,17 @@ def _read_config(path: str) -> SmokeConfig:
 
 
 def main(argv: Sequence[str]) -> None:
+    """`harnessix model-smoke`入口：向stdout输出一行`SmokeReport` JSON，然后以退出码结束。
+
+    没有`--allow-network`时不读取配置文件，直接报告`network_not_enabled`。验收运行期间关闭
+    全部日志输出，结束后恢复原设置。输出只含固定枚举与计数，不含配置内容或供应商返回的文本。
+
+    退出码：0通过；1报告的结论不是`passed`（检查未通过、运行失败、缺少依赖、内部错误等）；
+    2参数无效、未允许网络，或配置文件无法读取与校验；130被Ctrl+C中断。
+
+    Raises:
+        SystemExit: 总是抛出，携带上述退出码。
+    """
     parser = _SafeParser(
         prog="harnessix model-smoke",
         description="固定场景模型验收；默认不读取凭据或调用 API",
