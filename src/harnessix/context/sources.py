@@ -319,25 +319,7 @@ class ProjectInstructionSource:
     def _observe_sync(
         self, operation: ReadOperation, requested_workspace: str
     ) -> ContextSourceObservation:
-        """在读取线程里观测项目指令：逐层取第一个候选文件，前后两次目录修订不同即判定工作区已变化。
-
-        流程：
-        1. 请求的Workspace必须就是本来源绑定的根，否则以`context_source_workspace_mismatch`拒绝。
-        2. 从根到工作目录逐层列出目录，记录每层目录的修订。
-        3. 每层按`_PROJECT_CANDIDATES`的顺序读取第一个存在的候选文件（`_read_first_candidates`）。
-        4. 再次记录各层目录修订；与第2步不同时以`workspace_changed`失败。
-
-        Args:
-            operation: 读取操作，提供取消检查与读取期限。
-            requested_workspace: Thread绑定的Workspace路径。
-
-        Returns:
-            项目指令的观测：Workspace范围、来源修订与读到的文档。
-
-        Raises:
-            ContextSourceError: `context_source_workspace_mismatch`，Workspace不匹配。
-            ReadToolError: 读取超限、目录在观测期间变化或不符合安全读取合同。
-        """
+        """在读取线程里观测项目指令：逐层取第一个候选文件，前后两次目录修订不同即判定工作区已变化。"""
         operation.checkpoint()
         try:
             requested_root = Path(requested_workspace).resolve(strict=True)
@@ -357,7 +339,22 @@ class ProjectInstructionSource:
                 (directory, self._directory_revision(workspace, directory, operation))
                 for directory in directories
             )
-            documents = self._read_first_candidates(workspace, directories, operation)
+            documents: list[ContextSourceDocument] = []
+            total = 0
+            for directory in directories:
+                for filename in _PROJECT_CANDIDATES:
+                    path = filename if directory == "." else f"{directory}/{filename}"
+                    try:
+                        document = self._read_document(
+                            workspace, path, operation, self._max_total_bytes - total
+                        )
+                    except FileNotFoundError:
+                        continue
+                    total += len(document.content.encode())
+                    if total > self._max_total_bytes:
+                        raise ReadToolError("limit_exceeded")
+                    documents.append(document)
+                    break
             after = tuple(
                 (directory, self._directory_revision(workspace, directory, operation))
                 for directory in directories
@@ -379,45 +376,6 @@ class ProjectInstructionSource:
                 ),
                 documents=tuple(documents),
             )
-
-    def _read_first_candidates(
-        self,
-        workspace: ContextReadWorkspace,
-        directories: tuple[str, ...],
-        operation: ReadOperation,
-    ) -> list[ContextSourceDocument]:
-        """在每层目录里按`_PROJECT_CANDIDATES`的顺序读取第一个存在的候选文件。
-
-        所有文档正文的UTF-8字节数合计不能超过`_max_total_bytes`；每个文件读取时的上限是剩余额度。
-
-        Args:
-            workspace: 已打开的只读Workspace。
-            directories: 从根（`.`）到工作目录的各层目录，相对Workspace根。
-            operation: 读取操作，提供取消检查与读取期限。
-
-        Returns:
-            按目录顺序排列的文档；某层没有候选文件时跳过该层。
-
-        Raises:
-            ReadToolError: 合计超过上限，或单个文件读取失败。
-        """
-        documents: list[ContextSourceDocument] = []
-        total = 0
-        for directory in directories:
-            for filename in _PROJECT_CANDIDATES:
-                path = filename if directory == "." else f"{directory}/{filename}"
-                try:
-                    document = self._read_document(
-                        workspace, path, operation, self._max_total_bytes - total
-                    )
-                except FileNotFoundError:
-                    continue
-                total += len(document.content.encode())
-                if total > self._max_total_bytes:
-                    raise ReadToolError("limit_exceeded")
-                documents.append(document)
-                break
-        return documents
 
     @staticmethod
     def _directory_revision(
@@ -704,40 +662,6 @@ class GitContextSource:
             raise _mapped_os_error(error, "Git Context") from None
 
 
-# 环境变量allowlist最多允许的名称个数。
-_MAX_ENVIRONMENT_ALLOWLIST_COUNT = 32
-
-
-def _validated_allowlist(allowlist: Sequence[str]) -> tuple[str, ...]:
-    """校验环境变量allowlist并转成元组。
-
-    要求：是名称序列而不是单个字符串；至多`_MAX_ENVIRONMENT_ALLOWLIST_COUNT`个且互不相同；每个名称
-    都是字符串，符合`_ENVIRONMENT_NAME`，且不像凭据（不匹配`_SECRET_ENVIRONMENT_NAME`）。
-
-    Args:
-        allowlist: 宿主给出的允许投影的变量名。
-
-    Returns:
-        保持原顺序的名称元组。
-
-    Raises:
-        ValueError: 任一项不满足。
-    """
-    if isinstance(allowlist, str):
-        raise ValueError("环境allowlist必须是名称序列")
-    names = tuple(allowlist)
-    if len(names) > _MAX_ENVIRONMENT_ALLOWLIST_COUNT or len(set(names)) != len(names):
-        raise ValueError("环境allowlist必须唯一且不超过32项")
-    if any(
-        type(name) is not str
-        or _ENVIRONMENT_NAME.fullmatch(name) is None
-        or _SECRET_ENVIRONMENT_NAME.search(name) is not None
-        for name in names
-    ):
-        raise ValueError("环境allowlist包含非法或Secret类名称")
-    return names
-
-
 class EnvironmentContextSource:
     """只投影宿主显式准入的非Secret环境事实。"""
 
@@ -771,7 +695,18 @@ class EnvironmentContextSource:
         """
         if values is not None and not isinstance(values, Mapping):
             raise ValueError("环境values必须是名称到文本的映射")
-        names = _validated_allowlist(allowlist)
+        if isinstance(allowlist, str):
+            raise ValueError("环境allowlist必须是名称序列")
+        names = tuple(allowlist)
+        if len(names) > 32 or len(set(names)) != len(names):
+            raise ValueError("环境allowlist必须唯一且不超过32项")
+        if any(
+            type(name) is not str
+            or _ENVIRONMENT_NAME.fullmatch(name) is None
+            or _SECRET_ENVIRONMENT_NAME.search(name) is not None
+            for name in names
+        ):
+            raise ValueError("环境allowlist包含非法或Secret类名称")
         if type(max_content_bytes) is not int or not 512 <= max_content_bytes <= 4096:
             raise ValueError("环境Context正文上限必须为512到4096字节")
         self._root = root.resolve(strict=True)
