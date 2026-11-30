@@ -294,19 +294,13 @@ class CodingWorkflowToolView:
         if _workflow_failed(observations):
             return ModelToolSelection(())
 
-        by_name = {definition.name: definition for definition in definitions}
-        profiles = tuple(name for name in by_name if name.startswith("run_profile."))
-        patches = tuple(name for name in by_name if name in _PATCH_TOOLS)
+        profiles, patches = _workflow_tool_names(definitions)
         if not _workflow_is_supported(definitions, profiles, patches):
             return ModelToolSelection(definitions)
 
         profile = profiles[0] if profiles else None
         patch = patches[0]
-        patch_results = tuple(item for item in observations if item.tool == patch)
-        successful_patches = tuple(
-            item.index for item in patch_results if item.result.outcome == "succeeded"
-        )
-        last_patch = successful_patches[-1] if successful_patches else -1
+        patch_results, last_patch = _patch_history(observations, patch)
         if profile is None:
             return _without_profile_selection(
                 definitions, observations, patch, patch_results, last_patch
@@ -321,6 +315,39 @@ class CodingWorkflowToolView:
         )
 
 
+def _workflow_tool_names(
+    definitions: tuple[ToolDescriptor, ...],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """从工具目录里找出测试Profile工具（`run_profile.*`）与Patch工具，按目录顺序、名字去重。"""
+    names = tuple({definition.name: definition for definition in definitions})
+    profiles = tuple(name for name in names if name.startswith("run_profile."))
+    patches = tuple(name for name in names if name in _PATCH_TOOLS)
+    return profiles, patches
+
+
+def _patch_history(
+    observations: tuple[_Observation, ...], patch: str
+) -> tuple[tuple[_Observation, ...], int]:
+    """本Turn里Patch工具的全部结果，以及最后一次成功Patch的调用序号（还没有成功时为 -1）。"""
+    patch_results = tuple(item for item in observations if item.tool == patch)
+    successful_patches = tuple(
+        item.index for item in patch_results if item.result.outcome == "succeeded"
+    )
+    last_patch = successful_patches[-1] if successful_patches else -1
+    return patch_results, last_patch
+
+
+def _has_reread_patched_paths(
+    observations: tuple[_Observation, ...], last_patch: int, after_index: int
+) -> bool:
+    """判断最后一次成功Patch改过、需要重读的路径，是否在`after_index`之后都已成功读过。
+
+    调用方只在都重读过时才重新开放Patch工具（见模块说明）。
+    """
+    patched_paths = _patched_paths_requiring_reread(observations, last_patch)
+    return patched_paths <= _successful_reads_after(observations, after_index)
+
+
 def _without_profile_selection(
     definitions: tuple[ToolDescriptor, ...],
     observations: tuple[_Observation, ...],
@@ -328,7 +355,15 @@ def _without_profile_selection(
     patch_results: tuple[_Observation, ...],
     last_patch: int,
 ) -> ModelToolSelection:
-    """无Profile流程只使用原读取、Patch与Review事实。"""
+    """无Profile流程只使用原读取、Patch与Review事实。
+
+    步骤：
+    1. 还没有成功Patch时交给`_pre_patch_selection`；
+    2. 最后一次成功Patch之后的Review还没做完时，返回Review工具的选择；
+    3. Patch之后有任何一次Review调用没有成功时，返回空选择（不再开放工具）；
+    4. Review都成功后只开放`read_file`；Patch改过的路径在最后一次成功Review之后都已重读时，
+       再开放Patch工具。
+    """
     if last_patch < 0:
         return _pre_patch_selection(
             definitions,
@@ -339,23 +374,11 @@ def _without_profile_selection(
     review = _git_review_selection(definitions, observations, last_patch)
     if review.tools:
         return review
-    if any(
-        item.index > last_patch
-        and item.tool in _ALL_GIT_REVIEW_TOOLS
-        and item.result.outcome != "succeeded"
-        for item in observations
-    ):
+    review_index = _last_review_index(observations, last_patch)
+    if review_index is None:
         return ModelToolSelection(())
-    review_index = max(
-        item.index
-        for item in observations
-        if item.index > last_patch
-        and item.tool in _ALL_GIT_REVIEW_TOOLS
-        and item.result.outcome == "succeeded"
-    )
     names = {"read_file"}
-    patched_paths = _patched_paths_requiring_reread(observations, last_patch)
-    if patched_paths <= _successful_reads_after(observations, review_index):
+    if _has_reread_patched_paths(observations, last_patch, review_index):
         names.add(patch)
     return ModelToolSelection(tuple(item for item in definitions if item.name in names))
 
@@ -368,11 +391,20 @@ def _with_profile_selection(
     patch_results: tuple[_Observation, ...],
     last_patch: int,
 ) -> ModelToolSelection:
-    """有Profile流程强制测试；只有确定代码失败才能进入修复。"""
+    """有Profile流程强制测试；只有确定代码失败才能进入修复。
+
+    按最后一次成功Patch（`last_patch`，还没有时为 -1）之后的事实依次判断：
+    1. 之后有失败的Patch：交给`_failed_patch_selection`，按最后一次失败给出修正用的工具；
+    2. 之后还没有运行测试Profile：交给`_selection_before_validation`；
+    3. 最后一次测试通过且已有成功Patch：进入Review（`_git_review_selection`）；
+    4. 最后一次测试确定是代码失败，或还没有Patch时测试就通过了：进入诊断
+       （`_validation_diagnosis_selection`）；
+    5. 其余情况（测试因基础设施等原因未正常结束）返回空选择。
+    """
     unsuccessful_patch_results = tuple(
         item
-        for item in patch_results
-        if item.index > last_patch and item.result.outcome != "succeeded"
+        for item in _results_after(patch_results, last_patch)
+        if item.result.outcome != "succeeded"
     )
     if unsuccessful_patch_results:
         return _failed_patch_selection(
@@ -381,33 +413,64 @@ def _with_profile_selection(
             unsuccessful_patch_results[-1],
         )
     profile_results = tuple(
-        item for item in observations if item.tool == profile and item.index > last_patch
+        item for item in _results_after(observations, last_patch) if item.tool == profile
     )
-
     if not profile_results:
-        if last_patch >= 0:
-            return _selection(definitions, {profile}, forced_tool=profile)
-        names = (
-            {tool.name for tool in definitions}
-            - _ALL_GIT_REVIEW_TOOLS
-            - _HIDDEN_WORKFLOW_ACTIONS
-            - {patch}
-            - {"read_artifact"}
-        )
-        return _selection(definitions, names)
+        return _selection_before_validation(definitions, profile, patch, last_patch)
 
     validation = profile_results[-1]
-    if validation.result.outcome == "succeeded" and last_patch >= 0:
+    has_patched = last_patch >= 0
+    has_passed = validation.result.outcome == "succeeded"
+    if has_passed and has_patched:
         return _git_review_selection(definitions, observations, validation.index)
-
-    if _is_code_test_failure(validation.result) or (
-        validation.result.outcome == "succeeded" and last_patch < 0
-    ):
+    if _is_code_test_failure(validation.result) or (has_passed and not has_patched):
         return _validation_diagnosis_selection(
             definitions, observations, validation, profile, patch, last_patch
         )
-
     return ModelToolSelection(())
+
+
+def _results_after(
+    observations: tuple[_Observation, ...], after_index: int
+) -> tuple[_Observation, ...]:
+    """返回调用序号大于`after_index`的结果，保持原顺序。"""
+    return tuple(item for item in observations if item.index > after_index)
+
+
+def _last_review_index(observations: tuple[_Observation, ...], last_patch: int) -> int | None:
+    """返回最后一次成功Patch之后最后一次成功Review的调用序号。
+
+    这段时间里有任何一次Review调用没有成功时返回`None`。
+    """
+    reviews_after_patch = tuple(
+        item
+        for item in _results_after(observations, last_patch)
+        if item.tool in _ALL_GIT_REVIEW_TOOLS
+    )
+    if any(item.result.outcome != "succeeded" for item in reviews_after_patch):
+        return None
+    return max(item.index for item in reviews_after_patch if item.result.outcome == "succeeded")
+
+
+def _selection_before_validation(
+    definitions: tuple[ToolDescriptor, ...], profile: str, patch: str, last_patch: int
+) -> ModelToolSelection:
+    """最后一次成功Patch之后还没有运行测试Profile时的工具选择。
+
+    已有成功Patch时只开放测试Profile并强制调用它。还没有Patch时开放其余全部工具，但不含Review
+    工具、隐藏的流程Action、Patch工具与`read_artifact`：先查看源码并运行测试，再依据失败证据补丁
+    （见模块说明）。
+    """
+    if last_patch >= 0:
+        return _selection(definitions, {profile}, forced_tool=profile)
+    names = (
+        {tool.name for tool in definitions}
+        - _ALL_GIT_REVIEW_TOOLS
+        - _HIDDEN_WORKFLOW_ACTIONS
+        - {patch}
+        - {"read_artifact"}
+    )
+    return _selection(definitions, names)
 
 
 def _validation_diagnosis_selection(
@@ -424,8 +487,7 @@ def _validation_diagnosis_selection(
         names = {*_SOURCE_INSPECTION_TOOLS, profile}
         if not _diagnostic_is_complete(validation.result):
             names.add("read_artifact")
-        patched_paths = _patched_paths_requiring_reread(observations, last_patch)
-        if patched_paths <= _successful_reads_after(observations, validation.index):
+        if _has_reread_patched_paths(observations, last_patch, validation.index):
             names.add(patch)
         return _selection(definitions, names)
     names = {
