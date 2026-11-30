@@ -12,7 +12,12 @@ import aiosqlite
 
 from harnessix.artifacts.action_publication_snapshot import action_publication_snapshot
 from harnessix.artifacts.contracts import ArtifactPolicy, ArtifactRef
-from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT, insert_artifact
+from harnessix.artifacts.persistence import (
+    ARTIFACT_READ_SELECT,
+    insert_artifact,
+    is_manifest_of_body,
+    is_stored_action_row,
+)
 from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
@@ -55,6 +60,16 @@ async def publish_action_review(
     快照、调用仍待执行且还没有审批，以及配额，再插入正文。本函数不追加Session事件：引用这份
     Review的审批请求由调用方随后提交，在那之前正文读不出来。
 
+    步骤：
+
+    1. 事务外：确认Session有活跃宿主、调用是需要审批的写调用、Workspace作用域是SHA-256摘要，
+       并生成候选收据。
+    2. `BEGIN IMMEDIATE`后查询同一调用的Review行；已有时核对后提交并返回原收据。
+    3. 否则核对Session快照与序号、调用仍待执行且还没有审批、配额，插入正文；提交前再确认宿主
+       没有更换。
+    4. 上述任一步抛出异常（包括提交确认丢失）时，用新连接再查询一次同一调用的Review行：已经
+       存在就按第2步核对并返回原收据，否则原样抛出异常。
+
     Raises:
         KernelError: `artifact_runtime_required`（没有活跃宿主，或发布期间宿主已更换）、
             `artifact_invalid`、`artifact_conflict`（该调用已绑定另一份正文）、`sequence_conflict`、
@@ -65,12 +80,7 @@ async def publish_action_review(
     owner = session._runtime_owner_token
     if owner is None:
         raise KernelError("artifact_runtime_required", "Action Review发布需要活跃Session宿主")
-    if (
-        not call.requires_approval
-        or call.effect_class is EffectClass.READ_ONLY
-        or not re.fullmatch(r"[0-9a-f]{64}", workspace_scope)
-    ):
-        raise KernelError("artifact_invalid", "Action Review与写调用或Workspace不匹配")
+    _require_reviewable_call(call, workspace_scope)
     published_at = utc_now()
     candidate = ArtifactRef(
         artifact_id=artifact_id,
@@ -80,22 +90,27 @@ async def publish_action_review(
         complete=True,
         expires_at=published_at + timedelta(seconds=policy.ttl_seconds),
     )
+
+    def match_stored(row: aiosqlite.Row) -> ArtifactRef:
+        """核对已存的Review行与本次请求完全相同，返回原收据。"""
+        return matching_action_review(
+            row,
+            thread_id=thread_id,
+            turn_id=turn_id,
+            call_id=call.call_id,
+            artifact_id=artifact_id,
+            workspace_scope=workspace_scope,
+            body=body,
+            record_count=record_count,
+            publication=publication,
+        )
+
     try:
         async with session._connection() as database:
             await database.execute("BEGIN IMMEDIATE")
             existing = await _stored_review(database, call.call_id)
             if existing is not None:
-                matched = matching_action_review(
-                    existing,
-                    thread_id=thread_id,
-                    turn_id=turn_id,
-                    call_id=call.call_id,
-                    artifact_id=artifact_id,
-                    workspace_scope=workspace_scope,
-                    body=body,
-                    record_count=record_count,
-                    publication=publication,
-                )
+                matched = match_stored(existing)
                 await database.commit()
                 return matched
             thread = await action_publication_snapshot(
@@ -128,24 +143,29 @@ async def publish_action_review(
         async with session._connection() as database:
             existing = await _stored_review(database, call.call_id)
             if existing is not None:
-                return matching_action_review(
-                    existing,
-                    thread_id=thread_id,
-                    turn_id=turn_id,
-                    call_id=call.call_id,
-                    artifact_id=artifact_id,
-                    workspace_scope=workspace_scope,
-                    body=body,
-                    record_count=record_count,
-                    publication=publication,
-                )
+                return match_stored(existing)
         raise
+
+
+def _require_reviewable_call(call: ToolCallContent, workspace_scope: str) -> None:
+    """要求调用是需要审批的写调用，且Workspace作用域是 64 位小写十六进制的SHA-256摘要。
+
+    Raises:
+        KernelError: `artifact_invalid`。
+    """
+    if (
+        not call.requires_approval
+        or call.effect_class is EffectClass.READ_ONLY
+        or not re.fullmatch(r"[0-9a-f]{64}", workspace_scope)
+    ):
+        raise KernelError("artifact_invalid", "Action Review与写调用或Workspace不匹配")
 
 
 async def _stored_review(
     database: aiosqlite.Connection,
     call_id: UUID,
 ) -> aiosqlite.Row | None:
+    """查询同一调用已存的Review行；没有时返回None。"""
     cursor = await database.execute(
         ARTIFACT_READ_SELECT + " WHERE call_id = ? AND purpose = 'action_review'",
         (str(call_id),),
@@ -171,18 +191,20 @@ def matching_action_review(
         if publication is not None:
             publication.require_proof(row)
         ref = ArtifactRef.model_validate_json(row["manifest_json"])
+        is_same_row = is_stored_action_row(
+            row,
+            purpose="action_review",
+            thread_id=thread_id,
+            turn_id=turn_id,
+            call_id=call_id,
+            workspace_scope=workspace_scope,
+            artifact_id=artifact_id,
+        )
         if (
-            row["state"] != "published"
-            or row["purpose"] != "action_review"
-            or row["thread_id"] != str(thread_id)
-            or row["turn_id"] != str(turn_id)
-            or row["call_id"] != str(call_id)
-            or row["workspace_scope"] != workspace_scope
-            or row["artifact_id"] != str(artifact_id)
-            or ref.artifact_id != artifact_id
-            or ref.sha256 != hashlib.sha256(body).hexdigest()
-            or ref.size_bytes != len(body)
-            or ref.records != record_count
+            not is_same_row
+            or not is_manifest_of_body(
+                ref, artifact_id=artifact_id, body=body, record_count=record_count
+            )
             or not ref.complete
             or row["body"] != body
         ):

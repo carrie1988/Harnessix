@@ -19,7 +19,12 @@ from harnessix.artifacts.contracts import (
     ArtifactPolicy,
     ArtifactRef,
 )
-from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT, insert_artifact
+from harnessix.artifacts.persistence import (
+    ARTIFACT_READ_SELECT,
+    insert_artifact,
+    is_manifest_of_body,
+    is_stored_action_row,
+)
 from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
@@ -235,6 +240,16 @@ async def publish_action_output(
     首次发布在一个写事务内核对Session快照、调用仍待结算、Process计划已获批准以及配额，再插入
     正文。本函数不追加Session事件：引用这份输出的结果由调用方随后提交，在那之前正文读不出来。
 
+    步骤：
+
+    1. 事务外：确认Session有活跃宿主，校验正文与调用并生成候选收据
+       （见`_validated_output_reference`）。
+    2. `BEGIN IMMEDIATE`后查询同一调用的输出行；已有时核对后提交并返回原收据。
+    3. 否则核对Session快照与序号、调用仍待结算、Process计划已获批准、配额，插入正文；提交前再
+       确认宿主没有更换。
+    4. 上述任一步抛出异常（包括提交确认丢失）时，用新连接再查询一次同一调用的输出行：已经存在
+       就按第2步核对并返回原收据，否则原样抛出异常。
+
     Raises:
         KernelError: `artifact_runtime_required`（没有活跃宿主，或发布期间宿主已更换）、
             `artifact_invalid`、`artifact_conflict`（该调用已绑定另一份正文）、`sequence_conflict`、
@@ -254,23 +269,28 @@ async def publish_action_output(
         record_count=record_count,
     )
     published_at = candidate.expires_at - timedelta(seconds=policy.ttl_seconds)
+
+    def match_stored(row: aiosqlite.Row) -> ArtifactRef:
+        """核对已存的输出行与本次请求完全相同，返回原收据。"""
+        return matching_action_output(
+            row,
+            thread_id=thread_id,
+            turn_id=turn_id,
+            call_id=call.call_id,
+            artifact_id=artifact_id,
+            workspace_scope=workspace_scope,
+            body=body,
+            record_count=record_count,
+            complete=candidate.complete,
+            publication=publication,
+        )
+
     try:
         async with session._connection() as database:
             await database.execute("BEGIN IMMEDIATE")
             existing = await _stored_output(database, call.call_id)
             if existing is not None:
-                matched = matching_action_output(
-                    existing,
-                    thread_id=thread_id,
-                    turn_id=turn_id,
-                    call_id=call.call_id,
-                    artifact_id=artifact_id,
-                    workspace_scope=workspace_scope,
-                    body=body,
-                    record_count=record_count,
-                    complete=candidate.complete,
-                    publication=publication,
-                )
+                matched = match_stored(existing)
                 await database.commit()
                 return matched
             thread = await action_publication_snapshot(
@@ -303,18 +323,7 @@ async def publish_action_output(
         async with session._connection() as database:
             existing = await _stored_output(database, call.call_id)
             if existing is not None:
-                return matching_action_output(
-                    existing,
-                    thread_id=thread_id,
-                    turn_id=turn_id,
-                    call_id=call.call_id,
-                    artifact_id=artifact_id,
-                    workspace_scope=workspace_scope,
-                    body=body,
-                    record_count=record_count,
-                    complete=candidate.complete,
-                    publication=publication,
-                )
+                return match_stored(existing)
         raise
 
 
@@ -322,6 +331,7 @@ async def _stored_output(
     database: aiosqlite.Connection,
     call_id: UUID,
 ) -> aiosqlite.Row | None:
+    """查询同一调用已存的输出行；没有时返回None。"""
     cursor = await database.execute(
         ARTIFACT_READ_SELECT + " WHERE call_id = ? AND purpose = 'action_output'",
         (str(call_id),),
@@ -348,18 +358,20 @@ def matching_action_output(
         if publication is not None:
             publication.require_proof(row)
         ref = ArtifactRef.model_validate_json(row["manifest_json"])
+        is_same_row = is_stored_action_row(
+            row,
+            purpose="action_output",
+            thread_id=thread_id,
+            turn_id=turn_id,
+            call_id=call_id,
+            workspace_scope=workspace_scope,
+            artifact_id=artifact_id,
+        )
         if (
-            row["state"] != "published"
-            or row["purpose"] != "action_output"
-            or row["thread_id"] != str(thread_id)
-            or row["turn_id"] != str(turn_id)
-            or row["call_id"] != str(call_id)
-            or row["workspace_scope"] != workspace_scope
-            or row["artifact_id"] != str(artifact_id)
-            or ref.artifact_id != artifact_id
-            or ref.sha256 != hashlib.sha256(body).hexdigest()
-            or ref.size_bytes != len(body)
-            or ref.records != record_count
+            not is_same_row
+            or not is_manifest_of_body(
+                ref, artifact_id=artifact_id, body=body, record_count=record_count
+            )
             or ref.complete != complete
             or row["body"] != body
         ):
@@ -447,21 +459,42 @@ def validate_action_output_reference(
         request = _single_request(turn, row["call_id"])
     except ValueError:
         raise KernelError("artifact_corrupt", "Action输出结果或审批数量不匹配") from None
-    effect = result.trusted_action
-    if (
-        request.presentation != "process"
-        or request.decision is None
-        or request.decision.outcome is not ApprovalOutcome.APPROVED
-        or not approval_matches(thread, turn, _call(turn, row["call_id"]), request)
-        or effect is None
-        or effect.plan_id != request.plan_id
-        or effect.plan_fingerprint != request.plan_fingerprint
-        or effect.artifact_sha256 != ref.sha256
-        or not isinstance(result.output, dict)
-        or result.output.get("artifact") != ref.model_dump(mode="json")
-    ):
+    if not _is_approved_process_request(thread, turn, row["call_id"], request):
+        raise KernelError("artifact_corrupt", "Action输出引用与批准Route不匹配")
+    if not _is_result_bound_to_request(result, request, ref):
         raise KernelError("artifact_corrupt", "Action输出引用与批准Route不匹配")
     return ref
+
+
+def _is_approved_process_request(
+    thread: Thread, turn: Turn, call_id: str, request: TrustedActionApprovalRequestContent
+) -> bool:
+    """判断审批请求是否是已批准的Process审批，且仍与这次调用绑定（见`approval_matches`）。"""
+    return (
+        request.presentation == "process"
+        and request.decision is not None
+        and request.decision.outcome is ApprovalOutcome.APPROVED
+        and approval_matches(thread, turn, _call(turn, call_id), request)
+    )
+
+
+def _is_result_bound_to_request(
+    result: ToolResultContent, request: TrustedActionApprovalRequestContent, ref: ArtifactRef
+) -> bool:
+    """判断终态结果是否来自获批的计划并引用这份输出。
+
+    结果的Trusted Action效果必须带有与审批相同的计划身份与计划指纹，记录的输出摘要等于`ref`的
+    SHA-256，且结果输出里的`artifact`字段等于`ref`。
+    """
+    effect = result.trusted_action
+    return (
+        effect is not None
+        and effect.plan_id == request.plan_id
+        and effect.plan_fingerprint == request.plan_fingerprint
+        and effect.artifact_sha256 == ref.sha256
+        and isinstance(result.output, dict)
+        and result.output.get("artifact") == ref.model_dump(mode="json")
+    )
 
 
 def _call(turn: Turn, call_id: str) -> ToolCallContent:
