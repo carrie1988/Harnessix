@@ -33,11 +33,11 @@ async def retry_after_host_stall[T](
         第一次成功的`attempt`的结果。
     """
 
-    for delay in (*STALL_RETRY_DELAYS_SECONDS, None):
+    for delay_seconds in (*STALL_RETRY_DELAYS_SECONDS, None):
         try:
             return await attempt()
         except Exception as error:
-            if delay is None or not stalled(error):
+            if delay_seconds is None or not stalled(error):
                 raise
-        await token.run(asyncio.sleep(delay))
+        await token.run(asyncio.sleep(delay_seconds))
     raise AssertionError("unreachable")

@@ -95,14 +95,14 @@ def seatbelt_already_applied() -> bool:
         return False
 
 
-def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+def _run_probe(argv: Sequence[str], timeout_seconds: float) -> subprocess.CompletedProcess[str]:
     """默认的预检执行器：环境只有固定的PATH与`LANG=C`；失败原因按stderr的英文报错归类。
 
     `LANG=C`使bubblewrap的报错保持英文，`_NAMESPACE_DENIED`才能匹配；固定PATH不继承调用方的PATH。
 
     Args:
         argv: 预检命令，`argv[0]`是后端可执行文件的绝对路径；不经shell解释。
-        timeout: 超时，单位秒。
+        timeout_seconds: 超时，单位秒。
 
     Returns:
         执行结果，stdout与stderr以文本捕获；非零退出码不抛错。
@@ -116,7 +116,7 @@ def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProce
         capture_output=True,
         check=False,
         text=True,
-        timeout=timeout,
+        timeout=timeout_seconds,
         env={"PATH": "/usr/bin:/bin", "LANG": "C"},
     )
 

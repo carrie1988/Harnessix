@@ -32,11 +32,11 @@ MAX_VALIDATION_WORK = 32768
 # `maxItems`可以声明的最大值：256 个元素。
 MAX_ARRAY_ITEMS = 256
 # `maxLength`可以声明的最大值，也是Schema里任一字符串自身的长度上限；单位是Unicode字符数：4096。
-MAX_STRING_LENGTH = 4096
+MAX_STRING_CHARS = 4096
 # Schema原对象里单个对象的成员数与单个数组的元素数上限：128 个。
 _MAX_NATIVE_MEMBER_COUNT = 128
 # Schema原对象里对象键的长度上限，单位是Unicode字符数：128 个字符。
-_MAX_KEY_LENGTH = 128
+_MAX_KEY_CHARS = 128
 # Schema与正文里的整数最多占用的二进制位数（`int.bit_length()`）：128 位。
 _MAX_INTEGER_BITS = 128
 # 支持的七种基本`type`取值。
@@ -119,7 +119,7 @@ def _check_native_node(node: object) -> None:
         if len(node) > _MAX_NATIVE_MEMBER_COUNT:
             raise ValueError("公开输出Schema对象过大")
         for key in node:
-            if type(key) is not str or len(key) > _MAX_KEY_LENGTH:
+            if type(key) is not str or len(key) > _MAX_KEY_CHARS:
                 raise ValueError("公开输出Schema键无效")
     elif type(node) is list:
         if len(node) > _MAX_NATIVE_MEMBER_COUNT:
@@ -151,11 +151,11 @@ def _check_native_scalar(node: object) -> None:
         node: 一个非dict、非list的节点。
 
     Raises:
-        ValueError: 字符串超过`MAX_STRING_LENGTH`个字符、整数超过 128 位、浮点数是NaN或无穷，
+        ValueError: 字符串超过`MAX_STRING_CHARS`个字符、整数超过 128 位、浮点数是NaN或无穷，
             或节点是其他类型（包括str、int的子类）。
     """
     if type(node) is str:
-        if len(node) > MAX_STRING_LENGTH:
+        if len(node) > MAX_STRING_CHARS:
             raise ValueError("公开输出Schema字符串过大")
     elif type(node) is int:
         if node.bit_length() > _MAX_INTEGER_BITS:
@@ -339,7 +339,7 @@ def _check_sequence(schema: dict[str, JsonValue], kind: str) -> None:
         ValueError: 没有声明`maxItems`或`maxLength`、界限越界、下限大于上限，或数组的`items`
             缺失或不合规时抛出。
     """
-    suffix, limit = ("Items", MAX_ARRAY_ITEMS) if kind == "array" else ("Length", MAX_STRING_LENGTH)
+    suffix, limit = ("Items", MAX_ARRAY_ITEMS) if kind == "array" else ("Length", MAX_STRING_CHARS)
     if "max" + suffix not in schema:
         raise ValueError("公开输出Schema必须声明有限上限")
     maximum = _read_integer_bound(schema, "max" + suffix, limit)

@@ -366,7 +366,7 @@ def test_history_only_closure_damage_is_not_hidden_by_valid_current_record(
 @pytest.mark.parametrize("reason", ["cancel", "timeout"])
 def test_workspace_reader_keeps_parent_maintenance_control(closure_state, reason: str) -> None:
     root, _snapshot_value, _digests, identity = closure_state
-    control = MaintenanceIOControl(timeout=-1 if reason == "timeout" else 30)
+    control = MaintenanceIOControl(timeout_seconds=-1 if reason == "timeout" else 30)
     if reason == "cancel":
         control.cancel()
     with SQLiteWorkspaceTransactionStore(

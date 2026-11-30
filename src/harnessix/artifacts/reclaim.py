@@ -60,14 +60,16 @@ class ArtifactReclaimer:
             startup_budget_seconds: 启动时同步回收的时间预算（秒）。
         """
         self._store = store
-        self._interval = interval_seconds
+        self._interval_seconds = interval_seconds
         self._startup_budget = startup_budget_seconds
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         """先在启动预算内同步回收，再启动后台定期任务；预算内没扫完时后台立即从头接着扫。"""
         finished = await self._sweep(deadline=monotonic() + self._startup_budget)
-        self._task = asyncio.create_task(self._periodic(0.0 if not finished else self._interval))
+        self._task = asyncio.create_task(
+            self._periodic(0.0 if not finished else self._interval_seconds)
+        )
 
     async def stop(self) -> None:
         """取消后台任务并等它结束；没有启动或已经停止时什么都不做。"""
@@ -77,16 +79,16 @@ class ArtifactReclaimer:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    async def _periodic(self, delay: float) -> None:
-        """后台任务主体：等`delay`秒后扫一轮，此后每隔`_interval`秒扫一轮，直到被`stop`取消。
+    async def _periodic(self, delay_seconds: float) -> None:
+        """后台任务主体：等`delay_seconds`秒后扫一轮，此后每隔`_interval_seconds`秒扫一轮，直到被`stop`取消。
 
         Args:
-            delay: 第一轮之前的等待秒数；启动预算内没扫完时为0。
+            delay_seconds: 第一轮之前的等待秒数；启动预算内没扫完时为0。
         """
         while True:
-            await asyncio.sleep(delay)
+            await asyncio.sleep(delay_seconds)
             await self._sweep(deadline=None)
-            delay = self._interval
+            delay_seconds = self._interval_seconds
 
     async def _sweep(self, *, deadline: float | None) -> bool:
         """从头按游标扫一轮，每批之间让出一次事件循环；返回是否扫完一轮。

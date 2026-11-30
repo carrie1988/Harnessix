@@ -51,7 +51,7 @@ async def test_unrelated_task_wait_is_not_synchronous_scan_work(monkeypatch, kin
         if sys._getframe(1).f_code.co_name == "_protect":
             handoffs.append(delay)
             if len(handoffs) == handoff:
-                clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT + 1
+                clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT_SECONDS + 1
         await original_sleep(delay)
 
     guard = Guard()
@@ -69,7 +69,7 @@ async def test_actual_synchronous_scan_still_uses_original_deadline(monkeypatch,
     monkeypatch.setattr(boundary, "monotonic", lambda: clock[0])
 
     def slow():
-        clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT + 1
+        clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT_SECONDS + 1
 
     guard = Guard(slow)
     with pytest.raises(KernelError) as caught:
@@ -106,7 +106,7 @@ async def test_uncooperative_scan_cannot_bypass_completion_deadline(monkeypatch,
     class Uncooperative(Guard):
         def assert_public_json(self, value, *, checkpoint):
             self.calls += 1
-            clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT + 1
+            clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT_SECONDS + 1
 
     guard = Uncooperative()
     with pytest.raises(KernelError) as caught:

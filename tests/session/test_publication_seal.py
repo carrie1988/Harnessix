@@ -278,7 +278,7 @@ async def test_real_original_guard_fault_does_not_produce_seal(fault, monkeypatc
         if fault == "limit":
             monkeypatch.setattr(secret_publication, "MAX_SCAN_NODES", 0)
         elif fault == "timeout":
-            monkeypatch.setattr(publication, "PUBLIC_PROTECTION_TIMEOUT", 0)
+            monkeypatch.setattr(publication, "PUBLIC_PROTECTION_TIMEOUT_SECONDS", 0)
         else:
 
             def broken(value, *, checkpoint):

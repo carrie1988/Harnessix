@@ -163,12 +163,12 @@ def executable_identity_digest(path: Path) -> str:
 ProbeRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[str]]
 
 
-def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+def _run_probe(argv: Sequence[str], timeout_seconds: float) -> subprocess.CompletedProcess[str]:
     """默认的探测执行器：环境里只有系统默认PATH，调用方环境中的代理与凭据不会传给被探测的程序。
 
     Args:
         argv: 要运行的命令，`argv[0]`是可执行文件路径；不经shell解释。
-        timeout: 超时，单位秒；超时后子进程被终止。
+        timeout_seconds: 超时，单位秒；超时后子进程被终止。
 
     Returns:
         执行结果，stdout与stderr以文本捕获；非零退出码不抛错，由调用方判断。
@@ -182,7 +182,7 @@ def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProce
         capture_output=True,
         check=False,
         text=True,
-        timeout=timeout,
+        timeout=timeout_seconds,
         env={"PATH": os.defpath},
     )
 

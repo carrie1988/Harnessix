@@ -28,7 +28,7 @@ _HIDDEN_RUNTIME_ROOTS = ("/tmp", "/run", "/var/run")
 # 每条Git清单命令的超时；超时或失败时改用目录遍历查找`.env`。
 _GIT_TIMEOUT_SECONDS = 10.0
 # Git清单输出的字节上限；超过时不能保证找全`.env`，失败关闭。
-_GIT_OUTPUT_LIMIT = 64 * 1024 * 1024
+_GIT_OUTPUT_LIMIT_BYTES = 64 * 1024 * 1024
 # 非Git工作区的遍历界限：最多深入 8 层目录、累计 5 万个条目；条目超限时失败关闭（拒绝执行），
 # 不在没找全`.env`的情况下启动命令。
 _WALK_MAX_DEPTH = 8
@@ -280,7 +280,8 @@ def _git_env_files(workspace: Path, git: Path) -> tuple[str, ...] | None:
         被外层仓库忽略时返回`None`。
 
     Raises:
-        KernelError: `workspace_secret_files_unmaskable`，某条Git命令的输出超过`_GIT_OUTPUT_LIMIT`。
+        KernelError: `workspace_secret_files_unmaskable`，某条Git命令的输出超过
+            `_GIT_OUTPUT_LIMIT_BYTES`。
     """
     # 1～2. 工作区前缀；子目录工作区被外层仓库忽略时清单不可靠，交给遍历。
     prefix = _git_output(workspace, git, _GIT_PREFIX)
@@ -332,7 +333,7 @@ def _workspace_ignored(workspace: Path, git: Path) -> bool:
         忽略时为假。
 
     Raises:
-        KernelError: `workspace_secret_files_unmaskable`，命令输出超过`_GIT_OUTPUT_LIMIT`。
+        KernelError: `workspace_secret_files_unmaskable`，命令输出超过`_GIT_OUTPUT_LIMIT_BYTES`。
     """
     completed = _git_run(workspace, git, _GIT_WORKSPACE_IGNORED)
     return completed is None or completed.returncode != 1
@@ -350,7 +351,7 @@ def _git_output(workspace: Path, git: Path, arguments: tuple[str, ...]) -> bytes
         退出码为0时的标准输出（字节串）；无法运行、超时或退出码非0时返回`None`。
 
     Raises:
-        KernelError: `workspace_secret_files_unmaskable`，输出超过`_GIT_OUTPUT_LIMIT`。
+        KernelError: `workspace_secret_files_unmaskable`，输出超过`_GIT_OUTPUT_LIMIT_BYTES`。
     """
     completed = _git_run(workspace, git, arguments)
     return completed.stdout if completed is not None and completed.returncode == 0 else None
@@ -375,7 +376,8 @@ def _git_run(
         秒时返回`None`。
 
     Raises:
-        KernelError: `workspace_secret_files_unmaskable`，标准输出超过`_GIT_OUTPUT_LIMIT`字节。
+        KernelError: `workspace_secret_files_unmaskable`，标准输出超过
+            `_GIT_OUTPUT_LIMIT_BYTES`字节。
     """
     argv = (str(git), "-c", "core.fsmonitor=false", "-C", str(workspace), *arguments)
     try:
@@ -395,7 +397,7 @@ def _git_run(
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    if len(completed.stdout) > _GIT_OUTPUT_LIMIT:
+    if len(completed.stdout) > _GIT_OUTPUT_LIMIT_BYTES:
         raise KernelError("workspace_secret_files_unmaskable", "工作区文件清单超出查找上限")
     return completed
 

@@ -346,7 +346,7 @@ async def test_query_guard_failures_and_parent_cancel_do_not_mutate_session(
                     if fault == "limit":
                         patch.setattr(secret_publication, "MAX_SCAN_NODES", 0)
                     if fault == "timeout":
-                        patch.setattr(publication, "PUBLIC_PROTECTION_TIMEOUT", 0)
+                        patch.setattr(publication, "PUBLIC_PROTECTION_TIMEOUT_SECONDS", 0)
                     if fault == "extension":
 
                         def broken(_value, *, checkpoint):

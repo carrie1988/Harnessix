@@ -1028,11 +1028,11 @@ class PosixProcessSupervisor(_ProcessObservation):
         )
         self._handles[spec.process_id] = handle
         # 10～11. 等Owner报告启动结果；超出轮询次数时停止进程，按启动失败报告。
-        for delay in receipt_poll_delays(0.01, limit=500):
+        for delay_seconds in receipt_poll_delays(0.01, limit=500):
             await handle.refresh()
             if handle.lease.state != "starting":
                 return handle
-            await asyncio.sleep(delay)
+            await asyncio.sleep(delay_seconds)
         await handle.stop("closed")
         await handle.wait()
         raise KernelError("process_launch_failed", "Process owner未在时限内报告启动结果")

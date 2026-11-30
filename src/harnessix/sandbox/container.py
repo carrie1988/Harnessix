@@ -64,12 +64,12 @@ _CONTAINER_ROW = re.compile(
 _PROCESS_LIMIT_ARGUMENTS = ("--ulimit", "nofile=1024:1024", "--stop-timeout", "5")
 
 
-def _run_inspect(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+def _run_inspect(argv: Sequence[str], timeout_seconds: float) -> subprocess.CompletedProcess[bytes]:
     """默认的引擎命令执行器：环境里只有系统默认PATH，输出按字节返回。
 
     Args:
         argv: 引擎命令，`argv[0]`是引擎CLI的绝对路径；不经shell解释。
-        timeout: 超时，单位秒；超时后子进程被终止。
+        timeout_seconds: 超时，单位秒；超时后子进程被终止。
 
     Returns:
         执行结果，stdout与stderr按字节捕获；非零退出码不抛错，由调用方判断。
@@ -82,7 +82,7 @@ def _run_inspect(argv: Sequence[str], timeout: float) -> subprocess.CompletedPro
         argv,
         capture_output=True,
         check=False,
-        timeout=timeout,
+        timeout=timeout_seconds,
         env={"PATH": os.defpath},
     )
 
@@ -426,7 +426,7 @@ class _ContainerEngineAccess:
         verify_container_resource_support(self._engine, completed)
 
     def _run_control(
-        self, argv: Sequence[str], timeout: float
+        self, argv: Sequence[str], timeout_seconds: float
     ) -> subprocess.CompletedProcess[bytes]:
         """执行一条容器生命周期命令，前后各复核一次CLI身份，并拒绝超过64 KiB的输出。
 
@@ -434,7 +434,7 @@ class _ContainerEngineAccess:
 
         Args:
             argv: 引擎命令。
-            timeout: 超时，单位秒。
+            timeout_seconds: 超时，单位秒。
 
         Returns:
             执行结果；stdout与stderr都是不超过 64 KiB 的字节串。
@@ -445,7 +445,7 @@ class _ContainerEngineAccess:
         """
         self._verify_binding()
         try:
-            completed = self._inspect_runner(argv, timeout)
+            completed = self._inspect_runner(argv, timeout_seconds)
         except (OSError, ValueError, subprocess.SubprocessError):
             raise KernelError("process_cleanup_failed", "Container生命周期命令失败") from None
         self._verify_binding()
