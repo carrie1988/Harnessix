@@ -69,6 +69,8 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
 - 审计库只接受存储版本"2"与"3"；"1"（没有Owner代次与Operation表的库）不再升级，读写与只读打开都以
   `action_audit_store_version`拒绝，库保持原样。产品启动前的旧数据预检已把它报告为
   `product_state_version_unsupported`。
+- 删除`legacy_projection.py`：[`agent_gateway_support.recover_action`](../../src/harnessix/trusted_actions/agent_gateway_support.py)
+  在调用的Tool合同已变化时原样抛出`trusted_tool_contract_changed`，不再为旧custom来源的已终结Route补出无正文结论。
 
 ## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
 
@@ -1687,7 +1689,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
-| 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1" |
+| 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1"；删除旧custom终态投影`legacy_projection` |
 | 62 | ADR 0200增量 | 2026-11-30 | 公开码表登记`workspace_patch_recorded_by_old_version`：补丁执行与对账、回滚的规划上下文 |
 | 61 | ADR 0179增量 | 2026-11-28 | `workspace_patch_planning_rejection`对`delivery_path_denied`与`workspace_path_denied`按模型所发参数点名出错的`files[i]`及固定保护名称，定位不到时沿用码表里的通用说明；`builtin_success._validate_patch_summary`接受v3并要求`notes`逐字等于由计划参数算出的说明，有说明的计划不接受v1/v2 |
 | 60 | ADR 0177增量 | 2026-11-20 | 输出投影（`terminal_result`里的`_project_output`与`_inline_success`）本层10秒期限到了时按宿主卡顿稍等重做，最多三次；投影按审计终态重建同一份输出、存档发布返回已有收据，不重执行、不重对账 |
@@ -1790,16 +1792,15 @@ Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Pat
 custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完整发布门禁仍开放，不据此关闭0.9.4a。
 
 
-## 自定义成功正文公开权限与旧终态观察
+## 自定义成功正文公开权限
 
 [成功合同入口](../../src/harnessix/trusted_actions/public_outcomes.py)按冻结Binding选择来源；
 正式来源保留内核DTO，custom必须有精确Tool描述指纹和闭合公开Schema，不能从输出自报权限。
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)正常内联、Owner发布前和重建后
 共用此合同，仍绑定Audit/Artifact及原预算；错误不改写已确认效果，不重复执行。
-[旧终态观察](../../src/harnessix/trusted_actions/legacy_projection.py)只处理同来源、原调用/审批
-请求身份一致的custom succeeded/failed，无正文、无Artifact授权；非终态及跨来源不走兼容执行。
-[旧二进制测试](../../tests/trusted_actions/test_custom_success_legacy_binary.py)从f7566bf独立归档
-创建真实SQLite记录并重开，未声明旧描述维持原字节和全部摘要。
+Tool描述变化（指纹不同）后，收尾核对对原调用一律以`trusted_tool_contract_changed`拒绝，不读取或改写Route；
+此前为旧custom终态补出无正文结论的兼容投影（`legacy_projection.py`）与从f7566bf旧版本建库的测试已按
+ADR 0200删除：产品没有custom来源的Tool，唯一用过custom来源的评测动作也已删除。
 [完整详设](../changes/m09-4a-custom-success-contract.md)区分字段权限与Secret安全；旧Session
 公开视图、Secret版本/值、Owner内部预算/所有权、其他公开错误和完整0.9.4a仍开放。
 

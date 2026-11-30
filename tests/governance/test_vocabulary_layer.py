@@ -20,11 +20,10 @@ _SCANNED_TREES = ("src", "tests", "scripts", "examples", "integrations", "packag
 _LEGACY_NAME = re.compile(
     "|".join(re.escape(name) + r"\b" for name in sorted(LEGACY_MODULE_NAMES, key=len, reverse=True))
 )
-# 旧名只允许出现在：别名表本身、本测试、以及针对旧版本源码运行的程序文本。
+# 旧名只允许出现在：别名表本身与本测试。
 _ALLOWED = {
     "tests/conftest.py",
     "tests/governance/test_vocabulary_layer.py",
-    "tests/trusted_actions/test_custom_success_legacy_binary.py",
 }
 
 
