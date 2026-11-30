@@ -37,6 +37,11 @@ beta阶段不再读取0.10.0b1之前写下的计划格式（[ADR 0200](../adr/02
 [`store._decode_plan`](../../src/harnessix/execution/store.py)只按`spec_version`严格选择代际，缺少该键的记录
 不再按字段形状当作v1或v2读取，以`execution_store_corrupt`报告；任何版本都没有写过这样的记录。
 
+v1计划（`harnessix.execution-plan/v1`）不再构建或读取：删除`build_capability_evidence`、`build_execution_plan`、
+`verify_execution_plan`，`ExecutionPlanAny`只含v2与v3，库里的v1计划以`execution_store_corrupt`报告（产品启动前的
+旧数据预检已把它报告为`product_state_version_unsupported`）。`ExecutionPlan`、`SandboxBinding`、
+`ExecutionCapabilityEvidence`只作为v2合同的基类保留；两个v1 Schema文件随之删除。
+
 ## 当前增量：`host_sandboxed` 绑定后端（ADR 0111）
 
 `SandboxBinding` 新增一致性规则：`host_sandboxed` 只能使用 `seatbelt` 或 `bubblewrap` 后端，与 `host_guarded` 只能用 `host`、`container_strong` 只能用 Docker 或 Podman 并列。此前没有代码产生 `host_sandboxed` 绑定，既有计划不受影响。见[原生进程沙箱变更设计](../changes/native-process-sandbox.md)。
@@ -51,7 +56,7 @@ beta阶段不再读取0.10.0b1之前写下的计划格式（[ADR 0200](../adr/02
 | 上游调用者 | `trusted_actions`统一Action Router、Process/Sandbox规划器、Delivery安全策略及显式宿主装配 |
 | 下游依赖 | `domain`的Effect/Policy/Approval枚举，`workspace`的Snapshot与平台语义，Python `sqlite3`和Pydantic严格合同 |
 | 主要持久状态 | SQLite中的不可变Execution Plan和每个Plan至多一个Approval Checkpoint |
-| 当前主合同 | 新可信执行链使用`harnessix.execution-plan/v2`；v1仍可读取并由兼容API显式构造 |
+| 当前主合同 | 非补丁工具使用`harnessix.execution-plan/v2`，补丁与回滚使用v3；v1不再构建或读取（ADR 0200） |
 | 代码版本 | `1a7a6f05ecbdf1ec7d0182e2ed4951fb2c100f1c` |
 
 Execution模块回答的是：**某次副作用执行被批准时，批准的究竟是哪一组事实；执行发生前，如何证明这些事实没有被替换。**
@@ -87,7 +92,8 @@ Execution Plan因此被设计为完整授权对象：所有影响执行语义的
 5. **Secret最小持久化**：普通环境只保存值摘要，Secret只保存名称、版本和注入目标；
 6. **平台语义正确**：Windows环境变量按大小写不敏感规则排序、去重和检测注入冲突；
 7. **持久且幂等**：相同Plan/Approval重复提交无副作用，同一身份绑定不同内容时显式冲突；
-8. **版本兼容**：v1合同保持可读，v2增加容器配置与底层能力证明，不静默改写旧记录；
+8. **版本**：v2增加容器配置与底层能力证明，v3引用完整父目录历史，不静默改写已保存的记录；0.10.0b1之前的v1计划
+   不再读取（ADR 0200）；
 9. **消费方可复核**：为Trusted Action、Process、Sandbox和Delivery提供一致的授权事实。
 
 ### 3.2 明确非目标
@@ -198,12 +204,10 @@ flowchart TB
 
 | 合同 | `spec_version` | Schema | 当前用途 |
 |---|---|---|---|
-| Execution Intent | `harnessix.execution-intent/v1` | [`execution-intent-v1.schema.json`](../../spec/execution-intent-v1.schema.json) | v1/v2 Plan共同使用的Tool意图 |
-| Capability v1 | 无显式`spec_version`字段 | [`execution-capability-evidence-v1.schema.json`](../../spec/execution-capability-evidence-v1.schema.json) | v1 Plan兼容读取与显式旧链构造 |
+| Execution Intent | `harnessix.execution-intent/v1` | [`execution-intent-v1.schema.json`](../../spec/execution-intent-v1.schema.json) | v2/v3 Plan共同使用的Tool意图 |
 | Capability v2 | `harnessix.execution-capability/v2` | [`execution-capability-evidence-v2.schema.json`](../../spec/execution-capability-evidence-v2.schema.json) | 新可信执行链，增加底层Provider证据摘要 |
-| Plan v1 | `harnessix.execution-plan/v1` | [`execution-plan-v1.schema.json`](../../spec/execution-plan-v1.schema.json) | 兼容保存与读取 |
 | Plan v2 | `harnessix.execution-plan/v2` | [`execution-plan-v2.schema.json`](../../spec/execution-plan-v2.schema.json) | Trusted Action、Process和Container当前主合同 |
-| Approval | `harnessix.execution-approval/v1` | [`execution-approval-v1.schema.json`](../../spec/execution-approval-v1.schema.json) | 同时适用于v1/v2 Plan的精确审批检查点 |
+| Approval | `harnessix.execution-approval/v1` | [`execution-approval-v1.schema.json`](../../spec/execution-approval-v1.schema.json) | 同时适用于v2/v3 Plan的精确审批检查点 |
 
 ### 7.2 v1与v2差异
 
@@ -240,14 +244,14 @@ classDiagram
     ExecutionPlanV2 --> ExecutionCapabilityEvidenceV2
 ```
 
-v2没有原地增加可选字段，而是使用新的Plan、Capability和Sandbox子类型：
+图中的v1类（`ExecutionPlan`、`SandboxBinding`、`ExecutionCapabilityEvidence`）不再单独构建或保存，只作为v2的
+基类提供共用字段与校验（ADR 0200）。v2没有原地增加可选字段，而是使用新的Plan、Capability和Sandbox子类型：
 
 - `SandboxBindingV2.profile_digest`绑定完整Sandbox Profile；
 - `ExecutionCapabilityEvidenceV2.provider_evidence_digest`绑定Container Engine或Process owner等底层探测证明；
 - v2 fingerprint包含上述新增事实；
 - 存储版本仍为"1"，因为表结构无需变化（保存过v3计划后为"2"）；`payload`按`spec_version`严格选择代际，
   缺少该键的记录按`execution_store_corrupt`报告（ADR 0200）；
-- 读取v1不会自动升级、补字段或重算为v2；
 - 消费方若依赖Profile或Provider证据，必须显式要求`ExecutionPlanV2`，不能只接受基类语义。
 
 ## 8. 严格合同基类
@@ -448,7 +452,7 @@ sequenceDiagram
     E-->>P: 有序EnvironmentBinding
     P->>P: 按平台排序Secret绑定
     P->>P: 组装canonical payload并计算fingerprint
-    P->>C: 构造ExecutionPlan v1/v2
+    P->>C: 构造ExecutionPlan v2/v3
     C->>C: 严格字段与跨字段校验
     C-->>P: 冻结Plan
     P-->>U: Plan
@@ -462,10 +466,8 @@ sequenceDiagram
 
 | 函数 | 结果 | 失败代码 |
 |---|---|---|
-| `build_capability_evidence` | v1自摘要能力证据 | `execution_capability_invalid` |
 | `build_capability_evidence_v2` | 带Provider证据的v2能力证据 | `execution_capability_invalid` |
 | `bind_environment` | 有序、仅摘要的环境绑定 | `execution_environment_denied` |
-| `build_execution_plan` | v1 Plan | `execution_plan_invalid` |
 | `build_execution_plan_v2` | v2 Plan | `execution_plan_invalid` |
 
 Planner只捕获Pydantic合同错误并投影为稳定`KernelError`。调用方传入错误Python对象导致的其他编程错误不应被
@@ -473,7 +475,7 @@ Planner只捕获Pydantic合同错误并投影为稳定`KernelError`。调用方�
 
 ## 15. 执行前验证流程
 
-### 15.1 `verify_execution_plan`与`verify_execution_plan_v2`
+### 15.1 `verify_execution_plan_v2`
 
 ```mermaid
 sequenceDiagram
@@ -948,7 +950,7 @@ Execution API为同步构造/SQLite操作，没有`CancelToken`或业务重试�
 | 方法 | 调用者 | 契约 | 超时/重试 | 幂等/顺序 | 权限 |
 |---|---|---|---|---|---|
 | `save_plan(plan)` | Router/Planner宿主 | 先严格JSON验证，再不可变写入 | SQLite锁最多约5秒；相同对象可重试 | Plan必须先于Approval和Route执行 | 状态目录应为私有 |
-| `load_plan(plan_id)` | Router/Executor/Policy | 返回严格v1/v2对象；不存在或损坏失败 | 只读可重试 | 不表示Plan可执行 | 需读取本地状态库 |
+| `load_plan(plan_id)` | Router/Executor/Policy | 返回严格v2/v3对象；不存在或损坏失败 | 只读可重试 | 不表示Plan可执行 | 需读取本地状态库 |
 | `record_approval(checkpoint)` | 审批编排层 | 事务内要求Plan存在、指纹匹配、Policy要求审批 | 相同Checkpoint可重试 | 每Plan至多一次 | 仅受信审批入口 |
 | `load_approval(plan_id)` | 执行门禁 | 缺失返回`None`，损坏失败 | 只读可重试 | 必须与Plan一起判断 | 需读取本地状态库 |
 | `close()` | 生命周期Owner | 幂等关闭连接 | 不重试业务操作 | 所有访问结束后 | 进程内所有权 |
@@ -1021,7 +1023,7 @@ function start_process(plan_v2, current_runtime_facts):
 | 威胁 | 当前控制 | 剩余风险 |
 |---|---|---|
 | 批准后替换参数 | 完整Intent进入fingerprint | 直接调用方若未Schema规范化，仍可能建立错误但自洽的Plan |
-| 批准后替换Workspace | Snapshot进入Plan；消费方重新验证 | `verify_execution_plan`依赖调用方提供新Snapshot |
+| 批准后替换Workspace | Snapshot进入Plan；消费方重新验证 | `verify_execution_plan_v2`依赖调用方提供新Snapshot |
 | 环境覆盖Secret | 平台语义冲突检测；运行时再次比较 | 环境摘要无盐，不适合保存Secret |
 | 伪造Sandbox能力 | 能力自摘要、v2 Provider证据、运行时重探测 | Plan本身不执行隔离，恶意消费方可忽略合同 |
 | Approval复用 | 同时绑定Plan ID、完整fingerprint和Policy | Approval actor真实性由上游身份系统保证 |
@@ -1071,8 +1073,8 @@ plan_id
 
 | 设计元素 | 源码文件 | 关键符号 | 测试文件 | 测试符号 |
 |---|---|---|---|---|
-| 完整Plan绑定且不含Secret明文 | [`contracts.py`](../../src/harnessix/execution/contracts.py)、[`planner.py`](../../src/harnessix/execution/planner.py) | `ExecutionPlan`、`build_execution_plan` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_binds_every_execution_fact_without_secret_plaintext` |
-| 参数/环境/Workspace/Secret/Policy/能力漂移 | [`planner.py`](../../src/harnessix/execution/planner.py) | `verify_execution_plan` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_rejects_argument_environment_workspace_policy_and_capability_drift` |
+| 完整Plan绑定且不含Secret明文 | [`contracts.py`](../../src/harnessix/execution/contracts.py)、[`planner.py`](../../src/harnessix/execution/planner.py) | `ExecutionPlanV2`、`build_execution_plan_v2` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_binds_every_execution_fact_without_secret_plaintext` |
+| 参数/环境/Workspace/Secret/Policy/能力漂移 | [`planner.py`](../../src/harnessix/execution/planner.py) | `verify_execution_plan_v2` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_rejects_argument_environment_workspace_policy_and_capability_drift` |
 | Plan自身篡改 | [`contracts.py`](../../src/harnessix/execution/contracts.py) | `execution_plan_fingerprint` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_rejects_tampered_fingerprint` |
 | Windows环境名语义 | [`planner.py`](../../src/harnessix/execution/planner.py) | `bind_environment` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_windows_environment_names_are_case_insensitive` |
 | 环境与Secret目标冲突 | [`contracts.py`](../../src/harnessix/execution/contracts.py) | `ExecutionPlan.complete_binding` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_rejects_environment_and_secret_target_collision` |
@@ -1094,7 +1096,7 @@ plan_id
 
 [`tests/execution/`](../../tests/execution/)当前包含8个可收集测试，覆盖：
 
-- v1 Plan完整字段、环境摘要和Secret零明文；
+- v2 Plan完整字段、环境摘要和Secret零明文；
 - 六类当前事实漂移；
 - fingerprint篡改；
 - Windows环境变量大小写；
@@ -1112,16 +1114,15 @@ Trusted Action和Delivery测试覆盖。Execution模块设计变更不能只运�
 
 以下是当前真实测试缺口，不得写成已验证能力：
 
-1. `tests/execution`没有直接覆盖v2构造和`verify_execution_plan_v2`的完整漂移矩阵；
-2. 没有直接覆盖`execution_is_approved`的全部`deny/allow/require_approval`真值表；
-3. `load_plan`没有测试冗余`fingerprint/workspace_id/workspace_revision`列与payload不一致；
-4. `load_approval`没有测试冗余`plan_fingerprint`列与payload或Plan不一致；
-5. 没有Plan/Approval事务中途进程退出、断电或WAL恢复故障注入；
-6. 没有同一数据库多线程、多进程竞争和busy timeout错误投影测试；
-7. 没有payload大小、数据库增长、配额、孤立Plan清理或磁盘耗尽测试；
-8. 没有关闭后访问的稳定生命周期错误合同；
-9. 没有Windows ACL和实际Windows文件权限验证；
-10. 没有低熵环境摘要离线枚举风险的自动防护，因为其正确边界是禁止把Secret放入普通环境。
+1. 没有直接覆盖`execution_is_approved`的全部`deny/allow/require_approval`真值表；
+2. `load_plan`没有测试冗余`fingerprint/workspace_id/workspace_revision`列与payload不一致；
+3. `load_approval`没有测试冗余`plan_fingerprint`列与payload或Plan不一致；
+4. 没有Plan/Approval事务中途进程退出、断电或WAL恢复故障注入；
+5. 没有同一数据库多线程、多进程竞争和busy timeout错误投影测试；
+6. 没有payload大小、数据库增长、配额、孤立Plan清理或磁盘耗尽测试；
+7. 没有关闭后访问的稳定生命周期错误合同；
+8. 没有Windows ACL和实际Windows文件权限验证；
+9. 没有低熵环境摘要离线枚举风险的自动防护，因为其正确边界是禁止把Secret放入普通环境。
 
 ## 32. 平台、部署与恢复要求
 
@@ -1153,7 +1154,6 @@ Audit、Process Lease和Delivery Store按一致恢复点处理；只恢复Plan�
 | Planner公共API不检查参数Secret | 非Router调用方可能持久化凭据 | 抽取统一敏感输入守卫或收窄可信构造入口 |
 | `verify_*`依赖调用方提供当前事实 | 旧事实可被误当成重新验证 | 为标准消费链提供聚合Reattestation端口并保留职责分离 |
 | 当前生产链没有统一调用`verify_execution_plan_v2` | 各消费方复核范围分散，新增Executor容易漏检 | 统一Action门面按资源类型注册必需Reattestation合同 |
-| v1/v2同库读取但无消费能力标签 | 错误消费者可能接受能力不足的v1 Plan | 消费方类型和运行时检查均显式要求最低Plan版本 |
 | Execution包无Telemetry | 计划冲突、漂移和损坏只能依赖上游日志 | 添加不含payload的低基数事件与指标 |
 | 无事务崩溃/磁盘故障验证 | `FULL`和WAL不能替代目标文件系统证据 | 增加进程级故障注入、磁盘满和恢复矩阵 |
 | Approval身份只保存actor文本 | 本模块不证明审批人身份和授权链 | 由产品认证层签发不可伪造主体证明并版本化绑定 |
@@ -1162,7 +1162,7 @@ Audit、Process Lease和Delivery Store按一致恢复点处理；只恢复Plan�
 
 Execution模块的生产完成判断必须同时满足：
 
-- [x] v1/v2 Intent、Plan、Capability、Sandbox和Approval合同具有公开Schema；
+- [x] Intent、Plan v2/v3、Capability v2、Sandbox和Approval合同具有公开Schema；
 - [x] 完整Plan fingerprint覆盖Tool、参数、Workspace、环境、Secret版本、Sandbox、Policy和能力；
 - [x] 环境和Secret遵循目标平台排序、唯一和冲突规则；
 - [x] Plan与Approval使用不可变、幂等SQLite事务持久化；
@@ -1210,7 +1210,7 @@ ADR和里程碑资料描述决策及当时增量；本文维护`execution`包与
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
-| 11 | ADR 0200增量 | 2026-11-30 | 计划库只按`spec_version`选择代际，缺少该键的记录按损坏报告 |
+| 11 | ADR 0200增量 | 2026-11-30 | 计划库只按`spec_version`选择代际，缺少该键的记录按损坏报告；删除v1计划的构建、复核与读取及两个v1 Schema |
 | 10 | ADR 0179增量 | 2026-11-28 | 新增公开合同`PublicWorkspacePatchOutputV3`（v2加`notes`，1到4条、每条至多600字符）与`workspace_patch_notes`：由规范化参数算出“`old_text`与`new_text`相同的编辑被跳过”的说明，执行、恢复与公开边界用同一函数；v1、v2的Schema不变，新增`spec/workspace-patch-output-v3.schema.json` |
 | 3 | `e2d8c24b8a09518dc05a4ce113887800cbe4c9fa` | 2026-09-19 | 记录f2b Git Push直接消费Execution Approval、Action Audit及Remote事实由CI 35442924441验收关闭 |
 | 2 | `b835fcef06803bf0e957a59a50bd5535e127502b` | 2026-09-19 | 同步f2b Git Push直接消费Execution Approval、Action Audit状态及Remote事实的实现候选；等待全矩阵CI |

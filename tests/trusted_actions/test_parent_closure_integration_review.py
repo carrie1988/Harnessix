@@ -11,11 +11,11 @@ from pathlib import Path
 from typing import NoReturn
 
 import pytest
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, ValidationError
 
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
-from harnessix.execution.contracts import ExecutionPlan, ExecutionPlanV2, canonical_digest
+from harnessix.execution.contracts import ExecutionPlanV2, canonical_digest
 from harnessix.execution.planner import build_execution_plan_v2
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.thread.approvals import tool_fingerprint
@@ -40,7 +40,6 @@ from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot import capture_workspace_snapshot
 from harnessix.workspace.snapshot_ports import WorkspaceSnapshotPorts
 from tests.execution.test_parent_closure_store import read_blobs
-from tests.execution.test_store import _plan
 from tests.trusted_actions.test_agent_gateway import (
     FakeExecutor,
     FileInput,
@@ -186,17 +185,16 @@ def test_route2_invalid_or_missing_tag_never_falls_back_or_rewrites(
         assert store._db.execute("SELECT * FROM action_audit_events").fetchall() == event_rows
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize("damage", ["strict", "unknown", "null", "numeric"])
 def test_legacy_execution_invalid_tag_or_strict_data_is_not_repaired(
-    tmp_path: Path, generation: int, damage: str
+    tmp_path: Path, damage: str
 ) -> None:
     root = tmp_path / "workspace"
     current, _ = parent_route(root)
-    plan = _plan(root) if generation == 1 else _legacy_route(root, current).execution
+    plan = _legacy_route(root, current).execution
     payload = _damaged(plan.model_dump_json(), damage)
     with pytest.raises(ValidationError):
-        TypeAdapter(ExecutionPlan | ExecutionPlanV2).validate_json(payload, strict=True)
+        ExecutionPlanV2.model_validate_json(payload, strict=True)
     with SQLiteExecutionPlanStore(tmp_path / "private/plans.db") as store:
         store.save_plan(plan)
         store._db.execute(
@@ -231,7 +229,7 @@ def test_legacy_route_invalid_tag_or_strict_data_is_not_repaired(
 
 
 @pytest.mark.parametrize("shape", ["array", "object"])
-@pytest.mark.parametrize("history", ["execution1", "execution2", "route1"])
+@pytest.mark.parametrize("history", ["execution2", "route1"])
 @pytest.mark.parametrize("read_only", [False, True])
 def test_deep_invalid_legacy_db_payload_keeps_original_corruption_classification(
     tmp_path: Path, shape: str, history: str, read_only: bool
@@ -243,11 +241,11 @@ def test_deep_invalid_legacy_db_payload_keeps_original_corruption_classification
         json.loads(payload)
     # 原模型JSON Reader受控拒绝深层非法数据，不能泄漏预解析的递归异常。
     with pytest.raises(ValidationError):
-        TypeAdapter(ExecutionPlan | ExecutionPlanV2).validate_json(payload, strict=True)
+        ExecutionPlanV2.model_validate_json(payload, strict=True)
     root = tmp_path / "workspace"
     current, _ = parent_route(root)
     if history.startswith("execution"):
-        plan = _plan(root) if history == "execution1" else _legacy_route(root, current).execution
+        plan = _legacy_route(root, current).execution
         path = tmp_path / "private/plans.db"
         with SQLiteExecutionPlanStore(path) as plans:
             plans.save_plan(plan)

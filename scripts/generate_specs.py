@@ -112,10 +112,8 @@ from harnessix.delivery.workspace_v2_contracts import (
 )
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
-    ExecutionCapabilityEvidence,
     ExecutionCapabilityEvidenceV2,
     ExecutionIntent,
-    ExecutionPlan,
     ExecutionPlanV2,
 )
 from harnessix.execution.public_tool_contracts import (
@@ -485,8 +483,6 @@ def generate_specs(output: Path) -> None:
         ("workspace-snapshot", WorkspaceSnapshot),
         ("workspace-lease", WorkspaceLease),
         ("execution-intent", ExecutionIntent),
-        ("execution-capability-evidence", ExecutionCapabilityEvidence),
-        ("execution-plan", ExecutionPlan),
         ("execution-approval", ExecutionApprovalCheckpoint),
         ("workspace-file-version", WorkspaceFileVersion),
         ("workspace-mutation", WorkspaceMutation),
