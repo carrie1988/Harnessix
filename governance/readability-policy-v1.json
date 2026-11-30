@@ -147,11 +147,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.mcp.runtime:McpClientConnection": {
-      "max_lines": 242,
-      "max_decision_complexity": 0
-    },
-    "harnessix.mcp.server:HarnessixMcpServer": {
-      "max_lines": 107,
+      "max_lines": 210,
       "max_decision_complexity": 0
     },
     "harnessix.mcp.store:SQLiteMcpStore": {
