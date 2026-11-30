@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 11
+version: 12
 code_revision: 420f68f0fe78997bc38b7b8ec620772a16439cb9
 owners:
   - core
@@ -41,6 +41,12 @@ v1计划（`harnessix.execution-plan/v1`）不再构建或读取：删除`build_
 `verify_execution_plan`，`ExecutionPlanAny`只含v2与v3，库里的v1计划以`execution_store_corrupt`报告（产品启动前的
 旧数据预检已把它报告为`product_state_version_unsupported`）。`ExecutionPlan`、`SandboxBinding`、
 `ExecutionCapabilityEvidence`只作为v2合同的基类保留；两个v1 Schema文件随之删除。
+
+Patch公开输出v1（五字段、没有`spec_version`）自2026-11-08停写，不再接受：
+[`trusted_actions/builtin_success._decode_patch_output`](../../src/harnessix/trusted_actions/builtin_success.py)只按
+`spec_version`选择v2或v3，其余以`ValueError`拒绝；`PublicWorkspacePatchOutput`只作为v2的基类保留，
+`spec/workspace-patch-output-v1.schema.json`与`delivery.trusted_action_contracts`对它的再导出删除。这个解码只作用于
+执行器刚产出或恢复时重算的输出，不读取已保存的数据。
 
 ## 当前增量：`host_sandboxed` 绑定后端（ADR 0111）
 
@@ -1210,6 +1216,7 @@ ADR和里程碑资料描述决策及当时增量；本文维护`execution`包与
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 12 | ADR 0200增量 | 2026-11-30 | Patch公开输出只接受v2、v3：删除v1解码回退与`workspace-patch-output-v1` Schema |
 | 11 | ADR 0200增量 | 2026-11-30 | 计划库只按`spec_version`选择代际，缺少该键的记录按损坏报告；删除v1计划的构建、复核与读取及两个v1 Schema |
 | 10 | ADR 0179增量 | 2026-11-28 | 新增公开合同`PublicWorkspacePatchOutputV3`（v2加`notes`，1到4条、每条至多600字符）与`workspace_patch_notes`：由规范化参数算出“`old_text`与`new_text`相同的编辑被跳过”的说明，执行、恢复与公开边界用同一函数；v1、v2的Schema不变，新增`spec/workspace-patch-output-v3.schema.json` |
 | 3 | `e2d8c24b8a09518dc05a4ce113887800cbe4c9fa` | 2026-09-19 | 记录f2b Git Push直接消费Execution Approval、Action Audit及Remote事实由CI 35442924441验收关闭 |
@@ -1221,10 +1228,10 @@ ADR和里程碑资料描述决策及当时增量；本文维护`execution`包与
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process/Eval语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 2026-11-09起同一模块另定义`PublicWorkspacePatchOutputV2`（[Schema](../../spec/workspace-patch-output-v2.schema.json)），
-在五字段之外给出各文件发布后的`content_sha256`与有界Diff预览；v1类与Schema不变，新结果使用v2，
+在五字段之外给出各文件发布后的`content_sha256`与有界Diff预览；新结果使用v2（v1类只作为v2的基类保留），
 字段语义见[Delivery成功结果v2](delivery.md#462-review执行与恢复)。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；

@@ -99,7 +99,6 @@ from harnessix.delivery.preserved_mode_contracts import (
 )
 from harnessix.delivery.rollback_action import WorkspaceRollbackInput
 from harnessix.delivery.trusted_action_contracts import (
-    PublicWorkspacePatchOutput,
     WorkspaceActionReviewRecord,
     WorkspaceActionReviewRecordV2,
     WorkspacePatchInput,
@@ -370,10 +369,6 @@ def generate_specs(output: Path) -> None:
     write_json(
         output / "workspace-patch-input-v2.schema.json",
         WorkspacePatchInput.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-patch-output-v1.schema.json",
-        PublicWorkspacePatchOutput.model_json_schema(),
     )
     write_json(
         output / "workspace-patch-output-v2.schema.json",

@@ -1619,8 +1619,8 @@ Container限制第三方Server启动即越权的范围，代价是依赖Containe
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process/Eval语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)为内联正文补齐预算、当前Audit Hash、正式摘要、

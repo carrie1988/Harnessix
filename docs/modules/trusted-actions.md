@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 63
+version: 64
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -71,6 +71,8 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   `product_state_version_unsupported`。
 - 删除`legacy_projection.py`：[`agent_gateway_support.recover_action`](../../src/harnessix/trusted_actions/agent_gateway_support.py)
   在调用的Tool合同已变化时原样抛出`trusted_tool_contract_changed`，不再为旧custom来源的已终结Route补出无正文结论。
+- [`builtin_success._validate_patch_summary`](../../src/harnessix/trusted_actions/builtin_success.py)只接受
+  `spec_version`为v2或v3的Patch输出，没有标签的五字段v1输出（2026-11-08停写）按合同不符拒绝。
 
 ## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
 
@@ -1689,6 +1691,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 64 | ADR 0200增量 | 2026-11-30 | Patch成功输出只接受v2、v3，删除没有`spec_version`时按v1解码的回退 |
 | 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1"；删除旧custom终态投影`legacy_projection` |
 | 62 | ADR 0200增量 | 2026-11-30 | 公开码表登记`workspace_patch_recorded_by_old_version`：补丁执行与对账、回滚的规划上下文 |
 | 61 | ADR 0179增量 | 2026-11-28 | `workspace_patch_planning_rejection`对`delivery_path_denied`与`workspace_path_denied`按模型所发参数点名出错的`files[i]`及固定保护名称，定位不到时沿用码表里的通用说明；`builtin_success._validate_patch_summary`接受v3并要求`notes`逐字等于由计划参数算出的说明，有说明的计划不接受v1/v2 |
@@ -1779,8 +1782,8 @@ INTERRUPTED，不允许因此重新Execute。Runtime故障终结查询优先补�
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)为内联正文补齐预算、当前Audit Hash、正式摘要、

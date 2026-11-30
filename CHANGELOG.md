@@ -48,6 +48,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   - 第 1 版执行计划（`harnessix.execution-plan/v1`）不再构建或读取，对应的两个 Schema 文件删除。
   - 工具描述变化后，不再为自定义来源工具的已结束调用补出无正文结果（产品没有这类工具）；这类调用与其他工具一样以 `trusted_tool_contract_changed` 结束。
   - 存储版本“1”的工作区事务库不再读取或升级，账本里整条内联、没有外壳的第 1 版事务记录不再读取；删除不再生成的 `workspace-patch-input-v1` Schema 文件。
+  - 补丁成功结果只接受 v2、v3 两种形状，删除第 1 版（五字段、没有版本标记）的解码与 `workspace-patch-output-v1` Schema 文件。
   这类数据由启动前的旧数据检查以 `product_state_version_unsupported` 拒绝，处理办法见上文“旧版本数据”。
 
 #### 面向直接导入内部模块的代码

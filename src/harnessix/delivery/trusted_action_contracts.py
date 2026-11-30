@@ -23,9 +23,6 @@ from harnessix.domain.models import ContractModel
 from harnessix.execution.public_tool_contracts import (
     MAX_WORKSPACE_PATCH_FILES as MAX_WORKSPACE_PATCH_FILES,
 )
-from harnessix.execution.public_tool_contracts import (
-    PublicWorkspacePatchOutput as PublicWorkspacePatchOutput,
-)
 from harnessix.patches.contracts import ExactEdit
 from harnessix.tools.contracts import Revision
 

@@ -42,6 +42,9 @@ def skill_relative_path(value: str) -> str:
     return value
 
 
+# 五字段成功摘要：第1版Patch公开输出的形状。第1版输出自2026-11-08停写、不再接受（ADR 0200）；
+# 本类只作为`PublicWorkspacePatchOutputV2`的基类保留，提供五个共用字段；它的文档字符串是pydantic
+# 合同的Schema描述，按编码规范不为注释而修改。
 class PublicWorkspacePatchOutput(ExecutionContract):
     """既有五字段成功摘要；只公开事务身份、成员数、固定终态及Diff摘要。"""
 

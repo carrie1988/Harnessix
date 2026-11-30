@@ -40,7 +40,7 @@ from tests.trusted_actions.test_public_error_leakage import _assert_no_leak, _pa
 from tests.trusted_actions.test_router import context, router
 from tests.trusted_actions.test_success_projection_boundaries import output_reference
 
-FAMILIES = ["patch", "patch_v2", "skill_load", "skill_resource", "mcp"]
+FAMILIES = ["patch_v2", "skill_load", "skill_resource", "mcp"]
 _DIFF = "diff --harnessix a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n"
 
 
@@ -67,14 +67,6 @@ def family_data(family):
 
 def success_body(family, plan):
     arguments = plan.invocation.arguments
-    if family == "patch":
-        return {
-            "transaction_id": str(plan.execution.plan_id),
-            "files": 1,
-            "state": "published",
-            "origin": "execution",
-            "diff_sha256": "d" * 64,
-        }
     if family == "patch_v2":
         return {
             "spec_version": "harnessix.workspace-patch-output/v2",
@@ -123,14 +115,12 @@ def mutate_body(family, body, case):
         return _payload()
     if case == "identity":
         field = {
-            "patch": "transaction_id",
             "patch_v2": "changes",
             "mcp": "is_error",
             "skill_load": "manifest_sha256",
             "skill_resource": "path",
         }[family]
         value = {
-            "patch": str(uuid4()),
             # 文件数相同，但路径不是计划冻结的Workspace写资源。
             "patch_v2": [{"path": "other.txt", "content_sha256": "c" * 64}],
             "mcp": True,
@@ -293,7 +283,7 @@ def _patch_plan(edits):
 
 def test_patch_notes_must_be_exactly_the_notes_of_the_planned_arguments():
     """v3的说明不是任意正文（ADR 0179）：必须等于由本计划参数算出的说明；
-    没有说明的计划只接受v1/v2。"""
+    没有说明的计划只接受v2。没有spec_version的五字段v1输出一律拒绝（ADR 0200）。"""
     noted_plan = _patch_plan([("x", "y"), ("same", "same")])
     v2 = success_body("patch_v2", noted_plan)
     notes = list(workspace_patch_notes(noted_plan.invocation.arguments))
@@ -312,6 +302,10 @@ def test_patch_notes_must_be_exactly_the_notes_of_the_planned_arguments():
     plain_plan = _patch_plan([("x", "y")])
     plain = success_body("patch_v2", plain_plan)
     validate_builtin_success(plain_plan, "patch", plain)
+    five_fields = ("transaction_id", "files", "state", "origin", "diff_sha256")
+    five = {key: plain[key] for key in five_fields}
+    with pytest.raises(ValueError):
+        validate_builtin_success(plain_plan, "patch", five)
     with pytest.raises(ValueError):
         validate_builtin_success(
             plain_plan,

@@ -1411,9 +1411,10 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 | `diff_preview.text` | `diff_sha256`所指完整Diff的前缀，含截断标记最多4096 UTF-8字节（`MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES`），优先在行尾截断，无换行时只在完整字符处截断；截断时以固定标记`…[Diff预览已截断]`结尾 |
 | `diff_preview.total_bytes`、`truncated` | 完整Diff字节数；未截断时DTO要求正文字节数等于`total_bytes`且SHA-256等于`diff_sha256` |
 
-公开校验（[`builtin_success.py`](../../src/harnessix/trusted_actions/builtin_success.py)）按`spec_version`选择闭合v1或v2 DTO；
-v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
-文件数和事务ID检查不变；历史v1结果仍按原五字段合同验证，v1 Schema不变。预览是审批前已经过`protect_review_jsonl`
+公开校验（[`builtin_success.py`](../../src/harnessix/trusted_actions/builtin_success.py)）按`spec_version`选择闭合v2或v3 DTO，
+没有`spec_version`的五字段v1输出不再接受（ADR 0200，v1自2026-11-08停写，v1 Schema已删除）；
+另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
+文件数和事务ID检查不变。预览是审批前已经过`protect_review_jsonl`
 扫描的同一Review正文的前缀，提交Tool Result时又经Session公开输出保护扫描；Diff本身仍可经`diff_artifact`完整读取。
 回归见[执行器结果](../../tests/delivery/test_patch_result_output.py)、[产品链](../../tests/product_config/test_patch_result_feedback.py)
 与[公开合同](../../tests/execution/test_public_tool_contracts.py)。
@@ -1466,8 +1467,8 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process/Eval语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)为内联正文补齐预算、当前Audit Hash、正式摘要、
