@@ -94,6 +94,11 @@ def _read_lines(
     args: ReadFileInput,
     operation: ReadOperation,
 ) -> tuple[list[str], int, int, Literal["line_limit", "byte_limit"] | None]:
+    """按与`files._read_file_page`相同的分页规则切出一页。
+
+    Returns:
+        (本页各行, 本页字节数, 已扫描到的行号, 截断原因)。
+    """
     lines: list[str] = []
     text_limit = args.max_utf8_bytes if isinstance(args, ReadFileInputV2) else MAX_TEXT_BYTES
     scanned = returned = line_number = 0
@@ -143,6 +148,7 @@ def _read_file_page(
     observed: Observation,
     operation: ReadOperation,
 ) -> ReadFileOutput:
+    """在一次完整内容观察上核对revision、解析锚点并切出文本页。"""
     require_kind(observed, "file")
     if observed.content is None or len(observed.content) != observed.size:
         raise ReadToolError("io_failed")
