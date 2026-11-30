@@ -98,7 +98,7 @@ class KernelServices:
 
     # Session端口：全部持久事实只经它读写。
     store: SessionStore
-    # 主模型Provider。
+    # 主模型Provider：Turn的每个模型步骤都经它采样。
     provider: ModelProvider
     # 压缩摘要使用的Provider；未配置自动压缩时为None。
     summary_provider: ModelProvider | None
@@ -112,7 +112,7 @@ class KernelServices:
     active_token: Callable[[UUID], CancelToken | None]
     # 把live-only的文本增量交给宿主回调与订阅者；不持久化。
     emit_delta: Callable[[ItemDelta], None]
-    # 旧工具入口（不带执行范围）；未配置任何工具时是`NoTools`。
+    # 旧工具入口（不带执行范围）；宿主没有传入旧工具入口时是`NoTools`（没有任何工具）。
     legacy_tools: ToolRuntime
     # 带执行范围的工具入口；与旧入口互斥，未配置时为None。
     scoped_tools: ScopedToolRuntime | None
@@ -122,15 +122,17 @@ class KernelServices:
     trusted_actions: TrustedActionSessionRuntime | None
     # Artifact发布器；未配置时工具不得返回Artifact载荷。
     artifacts: ArtifactPublisher | None
-    # 模型历史中Artifact引用的验证器。
+    # 模型历史中Artifact引用的验证器（选择规则见`select_artifact_verifier`）；None时历史一旦出现
+    # 引用，准备模型历史即以`context_artifact_verifier_required`失败。
     artifact_verifier: ArtifactReferenceVerifier | None
-    # 当前工作区对Artifact的访问能力。
+    # 当前Workspace对Artifact的访问能力（来源见`resolve_artifact_access`）；None时历史一旦出现引用，
+    # 准备模型历史即以`context_artifact_scope_required`失败。
     artifact_access: ArtifactAccessScope | None
     # 公开输出保护（Secret扫描）；None表示宿主未启用。
     public_output_protection: PublicOutputProtection | None
-    # 同步Context规划器；与异步规划器互斥。
+    # 同步Context规划器；与`async_context`互斥。两者都为None时不做Context规划，也不提交检查记录。
     context: ContextPlanner | None
-    # 异步Context规划器。
+    # 异步Context规划器，随取消令牌中止；与`context`互斥，两者都配置时构造即失败。
     async_context: AsyncContextPlanner | None
     # 工具结果在模型历史中的视图策略（构造时的深拷贝）。
     tool_result_view_policy: ToolResultViewPolicy
@@ -140,7 +142,7 @@ class KernelServices:
     session_baseline: WorkspaceChangeObserver | None
     # 自动压缩配置（构造时的深拷贝）；None表示不压缩。
     compaction: CompactionRuntimeConfig | None
-    # 行为选项。
+    # 构造时确定的行为选项（见`RuntimeOptions`）。
     options: RuntimeOptions
 
     async def commit(
@@ -171,6 +173,11 @@ class KernelServices:
         """对将要公开的事件载荷做公开输出检查；未配置保护时不做任何事。
 
         检查随该Turn的取消令牌中止；Turn不在执行中（例如恢复路径）时使用一个不会取消的令牌。
+        本方法不取Thread锁，也不写入Session。
+
+        Args:
+            turn_id: 载荷所属的Turn，用来找到它的取消令牌。
+            payloads: 要检查的事件载荷，按JSON形式整体检查。
 
         Raises:
             KernelError: 载荷含受保护内容，或保护能力不可用。
@@ -192,9 +199,15 @@ class KernelServices:
         前置条件：`payloads`已经过`protect_payloads`；调用方未持有该Thread的锁。
         失败语义：序号冲突或Session拒绝时不写入，异常原样抛出。
 
+        Args:
+            thread_id: 目标Thread。
+            turn_id: 事实所属的Turn，写入每条`EventDraft`。
+            payloads: 按顺序追加的事件载荷，同一事务提交。
+
         Returns:
             追加后的Thread投影。
         """
+        # 持锁：读取期望序号与追加之间不能插入本Runtime的其他写入。
         async with self.thread_lock(thread_id):
             expected = await self.store.committed_sequence(thread_id)
             return await self.store.append(
