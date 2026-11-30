@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from harnessix.domain.models import utc_now
-from harnessix.product_config.preflight.actions import inspect_product_actions
-from harnessix.product_config.preflight.configuration import inspect_configuration
+from harnessix.product_config.preflight.actions import ActionPreflight, inspect_product_actions
+from harnessix.product_config.preflight.configuration import (
+    ConfigurationPreflight,
+    inspect_configuration,
+)
 from harnessix.product_config.preflight.environment import (
     WorkspaceProbe,
     default_workspace_probe,
@@ -24,6 +27,8 @@ from harnessix.product_config.preflight.support import (
 )
 from harnessix.product_config.product_contracts import (
     PreflightMode,
+    PreflightPlatform,
+    ProductPreflightCheck,
     ProductPreflightReport,
     product_preflight_report_digest,
 )
@@ -127,7 +132,21 @@ def run_product_preflight(
         dependency_finder=dependency_finder,
         recorder=recorder,
     )
-    checks = recorder.ordered()
+    return _build_preflight_report(request, platform, configuration, actions, recorder.ordered())
+
+
+def _build_preflight_report(
+    request: ProductPreflightRequest,
+    platform: PreflightPlatform,
+    configuration: ConfigurationPreflight,
+    actions: ActionPreflight,
+    checks: tuple[ProductPreflightCheck, ...],
+) -> ProductPreflightReport:
+    """把各项检查结果汇总成带摘要的报告。
+
+    就绪的条件：有配置诊断、诊断就绪，并且每项`required`检查都通过。配置摘要与所选Profile取自
+    配置诊断，Action配置摘要取自已加载的Action配置；没有时为`None`。工作区只以指纹出现。
+    """
     diagnostics = configuration.diagnostics
     ready = (
         diagnostics is not None

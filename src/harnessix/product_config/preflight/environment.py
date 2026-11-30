@@ -47,6 +47,33 @@ def _state_layout(path: Path, workspace: Path) -> None:
     candidate = Path(os.path.abspath(path))
     if _overlaps(candidate, workspace):
         raise KernelError("product_state_overlap", "产品状态目录不能与Workspace互相包含")
+    existing, missing = _nearest_existing_ancestor(candidate)
+    try:
+        existing_stat = existing.lstat()
+        if _is_link_or_junction(existing) or not stat.S_ISDIR(existing_stat.st_mode):
+            raise OSError
+        # 已存在的部分解析成真实路径，再接上尚不存在的各级名字，按真实位置再比一次重叠。
+        resolved = existing.resolve(strict=True).joinpath(*reversed(missing))
+        if _overlaps(resolved, workspace):
+            raise KernelError("product_state_overlap", "产品状态目录不能与Workspace互相包含")
+        if not missing and not _is_owner_private_directory(existing_stat):
+            raise OSError
+    except KernelError:
+        raise
+    except (OSError, RuntimeError):
+        raise KernelError("product_state_invalid", "产品状态目录权限或身份无效") from None
+
+
+def _nearest_existing_ancestor(candidate: Path) -> tuple[Path, list[str]]:
+    """从`candidate`向上找到第一个已存在（或是链接）的路径。
+
+    Returns:
+        该路径，以及从它往下到`candidate`尚不存在的各级名字（由近到远：第一项是`candidate`自己的
+        名字）；`candidate`已存在时第二项为空列表。
+
+    Raises:
+        KernelError: `product_state_invalid`，一直到根都不存在。
+    """
     current = candidate
     missing: list[str] = []
     while not current.exists() and not _is_link_or_junction(current):
@@ -54,25 +81,14 @@ def _state_layout(path: Path, workspace: Path) -> None:
             raise KernelError("product_state_invalid", "产品状态目录不可用")
         missing.append(current.name)
         current = current.parent
-    try:
-        info = current.lstat()
-        if _is_link_or_junction(current) or not stat.S_ISDIR(info.st_mode):
-            raise OSError
-        resolved = current.resolve(strict=True)
-        for part in reversed(missing):
-            resolved /= part
-        if _overlaps(resolved, workspace):
-            raise KernelError("product_state_overlap", "产品状态目录不能与Workspace互相包含")
-        if (
-            not missing
-            and os.name == "posix"
-            and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700)
-        ):
-            raise OSError
-    except KernelError:
-        raise
-    except (OSError, RuntimeError):
-        raise KernelError("product_state_invalid", "产品状态目录权限或身份无效") from None
+    return current, missing
+
+
+def _is_owner_private_directory(directory_stat: os.stat_result) -> bool:
+    """判断已存在的状态目录是否私有：POSIX上须属于当前用户且权限恰为`0700`；其他平台不检查。"""
+    if os.name != "posix":
+        return True
+    return directory_stat.st_uid == os.getuid() and stat.S_IMODE(directory_stat.st_mode) == 0o700
 
 
 def validate_windows_git(path: Path) -> None:
