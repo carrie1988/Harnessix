@@ -157,7 +157,12 @@ def _probe_seatbelt(
 def _probe_bubblewrap(candidates: Sequence[Path], runner: ProbeRunner) -> HostSandboxProbeV2:
     """探测bubblewrap：取第一个可执行的候选，记下解析后文件的身份与版本，再运行一次最小沙箱。
 
-    预检失败时按stderr区分“不能创建命名空间”与其他原因。
+    步骤与各步失败时的原因码：
+    1. 在`candidates`里找第一个可执行的普通文件；找不到时为`bubblewrap_not_installed`；
+    2. 解析符号链接、记录文件身份、运行`--version`；任一步出错时为`bubblewrap_not_installed`；
+    3. 版本文本无效（见`_reported_version`）时为`bubblewrap_preflight_failed`，此时还不带身份；
+    4. 运行最小沙箱预检；无法运行时为`bubblewrap_preflight_failed`，否则按结果取原因码
+       （见`_bubblewrap_preflight_reason`）。第4步的结论都带上第2步记录的身份与版本。
     """
     executable = next(
         (path for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
@@ -170,22 +175,42 @@ def _probe_bubblewrap(candidates: Sequence[Path], runner: ProbeRunner) -> HostSa
         version = runner((str(resolved), "--version"), _PREFLIGHT_TIMEOUT_SECONDS)
     except (OSError, ValueError, subprocess.SubprocessError):
         return _result("linux", "bubblewrap", reason="bubblewrap_not_installed")
-    text = version.stdout.strip() if version.returncode == 0 else ""
-    if not text or len(text) > 128 or "\n" in text:
+    text = _reported_version(version)
+    if text is None:
         return _result("linux", "bubblewrap", reason="bubblewrap_preflight_failed")
     identified = {"executable": str(resolved), "identity": identity, "version": text}
     try:
         completed = runner((str(resolved), *_BUBBLEWRAP_PREFLIGHT), _PREFLIGHT_TIMEOUT_SECONDS)
     except (OSError, ValueError, subprocess.SubprocessError):
         return _result("linux", "bubblewrap", reason="bubblewrap_preflight_failed", **identified)
-    if completed.returncode == 0:
-        return _result("linux", "bubblewrap", reason="verified", **identified)
-    reason = (
-        "bubblewrap_namespaces_denied"
-        if _NAMESPACE_DENIED.search(completed.stderr or "")
-        else "bubblewrap_preflight_failed"
+    return _result(
+        "linux", "bubblewrap", reason=_bubblewrap_preflight_reason(completed), **identified
     )
-    return _result("linux", "bubblewrap", reason=reason, **identified)
+
+
+def _reported_version(completed: subprocess.CompletedProcess[str]) -> str | None:
+    """取`bwrap --version`报告的版本文本。
+
+    退出码非 0、文本为空、超过 128 个字符或多于一行时返回None；128 个字符与
+    `HostSandboxProbeV2.backend_version`字段的长度上限相同。
+    """
+    text = completed.stdout.strip() if completed.returncode == 0 else ""
+    if not text or len(text) > 128 or "\n" in text:
+        return None
+    return text
+
+
+def _bubblewrap_preflight_reason(completed: subprocess.CompletedProcess[str]) -> str:
+    """把最小沙箱预检的结果映射成原因码。
+
+    退出码为 0 时是`verified`；否则若stderr匹配`_NAMESPACE_DENIED`（宿主不允许创建用户命名空间）
+    则是`bubblewrap_namespaces_denied`，其余失败是`bubblewrap_preflight_failed`。
+    """
+    if completed.returncode == 0:
+        return "verified"
+    if _NAMESPACE_DENIED.search(completed.stderr or ""):
+        return "bubblewrap_namespaces_denied"
+    return "bubblewrap_preflight_failed"
 
 
 def _result(
