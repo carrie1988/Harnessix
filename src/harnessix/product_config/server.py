@@ -35,9 +35,12 @@ from harnessix.product_config.action_contracts import (
     ProductActionConfigV1,
     ProductNativeProcessProfile,
 )
-from harnessix.product_config.action_runtime import open_default_product_action_runtime
+from harnessix.product_config.action_runtime import (
+    ProductActionRuntimeOwner,
+    open_default_product_action_runtime,
+)
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
-from harnessix.product_config.agent_context import build_product_agent_context
+from harnessix.product_config.agent_context import ProductAgentContext, build_product_agent_context
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
 from harnessix.product_config.command_ledger import command_ledger_notices
@@ -54,6 +57,7 @@ from harnessix.product_config.preflight.runner import ProductPreflightRequest, r
 from harnessix.product_config.product_contracts import ProductPreflightReport
 from harnessix.product_config.read_time_limit import workspace_read_timeout
 from harnessix.product_config.runtime import (
+    SafeFallbackProvider,
     build_provider_bundle,
     diagnose_configuration,
     environment_secret_provider,
@@ -318,12 +322,7 @@ async def _serve_product_stdio(
     ):
         config_store.save_snapshot(startup.config)
         config_store.save_action_snapshot(startup.actions)
-        previous_action_sha256 = config_store.active_action()
-        recovery_action = (
-            startup.actions.config
-            if previous_action_sha256 is None
-            else config_store.load_action_snapshot(previous_action_sha256).config
-        )
+        recovery_action = _recovery_action_config(config_store, startup)
         async with open_product_session_binding(startup.state_root, public_scope) as binding:
             # 原事实和稳定Key先验真；未知历史、丢失密钥不得构造Provider或开放协议。
             sessions = SQLiteSessionStore(startup.state_root / "sessions.db", publication=binding)
@@ -334,16 +333,7 @@ async def _serve_product_stdio(
             async with bundle:
                 requests = SQLiteProtocolRequestStore(sessions.path)
                 artifacts = SQLiteArtifactStore(sessions, public_output_protection=public_scope)
-                async with CodingToolRuntime(
-                    startup.workspace_root,
-                    artifacts=artifacts,
-                    git_executable=startup.git_path,
-                    git_state_directory=startup.state_root,
-                    git_output_redaction=public_scope,
-                    enable_regex_search=True,
-                    read_timeout_seconds=workspace_read_timeout(startup.config.config),
-                    container_workspace_paths=_container_workspace_paths(startup.actions.config),
-                ) as tools:
+                async with _coding_tool_runtime(startup, artifacts, public_scope) as tools:
                     async with open_default_product_action_runtime(
                         startup.state_root,
                         startup.workspace_root,
@@ -364,64 +354,10 @@ async def _serve_product_stdio(
                             )
 
                             await reconcile_windows_git_reads(startup.state_root)
-                        # 只有实际探测通过的通用执行能力才切换指令/工具视图；配置本身不授予权限。
-                        verified = {
-                            capability.capability_id
-                            for capability in action_owner.report.capabilities
-                            if capability.status == "verified"
-                        }
-                        generic_execution = any(
-                            tool.startswith(("exec_command.", "host_command.")) for tool in verified
+                        resources = _ServingResources(
+                            sessions, bundle, artifacts, public_scope, tools, action_owner
                         )
-                        # 原生命令按后端选用如实描述其执行语义的指令；容器命令保持通用指令。
-                        native_instructions = _native_instructions(
-                            verified, startup.actions.config.native_process_profiles
-                        )
-                        chain = _active_profiles(startup)
-                        context = build_product_agent_context(
-                            tools.workspace_root,
-                            max_output_tokens=max(profile.max_output_tokens for profile in chain),
-                            context_window_tokens=_chain_context_window(chain),
-                            context_compaction=startup.config.config.compaction,
-                            generic_execution=generic_execution,
-                            native_execution=native_instructions == "native",
-                            external_boundary_execution=native_instructions == "external_boundary",
-                            enable_planning=True,
-                            enable_regex_search=True,
-                            extra_fragments=_extra_fragments(
-                                startup, chain, action_owner.skills, tools_visible=generic_execution
-                            ),
-                        )
-                        async with AgentRuntime(
-                            sessions,
-                            bundle,
-                            scoped_tools=tools,
-                            artifacts=artifacts,
-                            public_output_protection=public_scope,
-                            trusted_actions=action_owner.agent_gateway,
-                            approval_responder=action_owner.approval_responder,
-                            async_context=context.context,
-                            compaction=context.compaction,
-                            compaction_window=context.compaction_window,
-                            summary_provider=bundle,
-                            model_tool_view=_model_tool_view(generic_execution),
-                            enable_planning=True,
-                            normalize_stringified_arguments=any(
-                                provider.normalize_tool_arguments
-                                for provider in _active_providers(startup)
-                            ),
-                            # 无人值守用完整守卫；终端界面只在模型宣布下一步却没有动作时提示它继续。
-                            completion_guard="full" if startup.completion_guard else "interactive",
-                            unknown_usage=UnknownUsagePolicy(
-                                always=startup.continue_after_unknown_usage,
-                                service_failure_retries=startup.service_failure_retries,
-                            ),
-                            recover_truncated_replies=True,
-                            step_notices=command_ledger_notices(verified),
-                            session_baseline=tools,
-                            history_notes=_append_only_requests(startup),
-                            limits_notice=startup.limits_notice,
-                        ) as runtime:
+                        async with _agent_runtime(startup, resources) as runtime:
                             # 全部组件就绪后才原子发布Product与Action活动指针并开放stdio。
                             config_store.activate_runtime(
                                 startup.config,
@@ -441,6 +377,129 @@ async def _serve_product_stdio(
                             await run_stdio(
                                 AgentProtocolServer(service), input_stream, output_stream
                             )
+
+
+def _recovery_action_config(
+    config_store: SQLiteProductRuntimeConfigStore, startup: _ProductRuntimeStartup
+) -> ProductActionConfigV1:
+    """结算在途Route要用的Action配置：上一次活动的配置；从没有激活过时就是本次的配置。"""
+    previous_action_sha256 = config_store.active_action()
+    return (
+        startup.actions.config
+        if previous_action_sha256 is None
+        else config_store.load_action_snapshot(previous_action_sha256).config
+    )
+
+
+def _coding_tool_runtime(
+    startup: _ProductRuntimeStartup,
+    artifacts: SQLiteArtifactStore,
+    public_scope: SecretPublicationScope,
+) -> CodingToolRuntime:
+    """构造（尚未进入）产品的编码工具运行时：开启正则搜索，Git输出按公开保护遮蔽。"""
+    return CodingToolRuntime(
+        startup.workspace_root,
+        artifacts=artifacts,
+        git_executable=startup.git_path,
+        git_state_directory=startup.state_root,
+        git_output_redaction=public_scope,
+        enable_regex_search=True,
+        read_timeout_seconds=workspace_read_timeout(startup.config.config),
+        container_workspace_paths=_container_workspace_paths(startup.actions.config),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _ServingResources:
+    """一次产品服务期间已经打开的会话库、模型Provider、Artifact库、公开输出保护、编码工具与Action。"""
+
+    sessions: SQLiteSessionStore
+    bundle: SafeFallbackProvider
+    artifacts: SQLiteArtifactStore
+    public_scope: SecretPublicationScope
+    tools: CodingToolRuntime
+    action_owner: ProductActionRuntimeOwner
+
+
+def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources) -> AgentRuntime:
+    """按本次启动实际验证通过的能力构造（尚未进入）Agent Runtime。
+
+    步骤：
+    1. 收集能力报告里状态为`verified`的能力标识；有`exec_command.*`或`host_command.*`时开启
+       通用执行（只有实际探测通过的能力才切换指令与工具视图，配置本身不授予权限）；
+    2. 按验证通过的原生命令后端选用执行指令，装配Context与压缩策略（`_product_agent_context`）；
+    3. 构造Agent Runtime：工具视图、完成守卫、用量未知策略与命令台账都由启动事实决定。
+    """
+    action_owner = resources.action_owner
+    verified = {
+        capability.capability_id
+        for capability in action_owner.report.capabilities
+        if capability.status == "verified"
+    }
+    generic_execution = any(
+        tool.startswith(("exec_command.", "host_command.")) for tool in verified
+    )
+    context = _product_agent_context(startup, resources, verified, generic_execution)
+    return AgentRuntime(
+        resources.sessions,
+        resources.bundle,
+        scoped_tools=resources.tools,
+        artifacts=resources.artifacts,
+        public_output_protection=resources.public_scope,
+        trusted_actions=action_owner.agent_gateway,
+        approval_responder=action_owner.approval_responder,
+        async_context=context.context,
+        compaction=context.compaction,
+        compaction_window=context.compaction_window,
+        summary_provider=resources.bundle,
+        model_tool_view=_model_tool_view(generic_execution),
+        enable_planning=True,
+        normalize_stringified_arguments=any(
+            provider.normalize_tool_arguments for provider in _active_providers(startup)
+        ),
+        # 无人值守用完整守卫；终端界面只在模型宣布下一步却没有动作时提示它继续。
+        completion_guard="full" if startup.completion_guard else "interactive",
+        unknown_usage=UnknownUsagePolicy(
+            always=startup.continue_after_unknown_usage,
+            service_failure_retries=startup.service_failure_retries,
+        ),
+        recover_truncated_replies=True,
+        step_notices=command_ledger_notices(verified),
+        session_baseline=resources.tools,
+        history_notes=_append_only_requests(startup),
+        limits_notice=startup.limits_notice,
+    )
+
+
+def _product_agent_context(
+    startup: _ProductRuntimeStartup,
+    resources: _ServingResources,
+    verified: set[str],
+    generic_execution: bool,
+) -> ProductAgentContext:
+    """装配产品Agent的Context与压缩策略。
+
+    输出预留取回退链上各Profile输出上限的最大值，窗口取回退链的上下文窗口
+    （`_chain_context_window`）。原生命令按后端选用如实描述其执行语义的指令；容器命令保持通用指令。
+    """
+    native_instructions = _native_instructions(
+        verified, startup.actions.config.native_process_profiles
+    )
+    chain = _active_profiles(startup)
+    return build_product_agent_context(
+        resources.tools.workspace_root,
+        max_output_tokens=max(profile.max_output_tokens for profile in chain),
+        context_window_tokens=_chain_context_window(chain),
+        context_compaction=startup.config.config.compaction,
+        generic_execution=generic_execution,
+        native_execution=native_instructions == "native",
+        external_boundary_execution=native_instructions == "external_boundary",
+        enable_planning=True,
+        enable_regex_search=True,
+        extra_fragments=_extra_fragments(
+            startup, chain, resources.action_owner.skills, tools_visible=generic_execution
+        ),
+    )
 
 
 def _native_instructions(

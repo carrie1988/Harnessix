@@ -269,10 +269,6 @@
       "max_lines": 112,
       "max_decision_complexity": 0
     },
-    "harnessix.product_config.server:_serve_product_stdio": {
-      "max_lines": 134,
-      "max_decision_complexity": 9
-    },
     "harnessix.product_config.store:SQLiteProductConfigStore": {
       "max_lines": 373,
       "max_decision_complexity": 0
