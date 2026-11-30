@@ -51,6 +51,7 @@ class InputObservation:
         return self._bytes(window.window_tokens) // divisor - self.fixed_bytes
 
     def _bytes(self, tokens: int) -> int:
+        """把真实Token数按观测到的“估算字节/真实Token”比例换算成估算器口径的字节数。"""
         return tokens * self.estimated_input_bytes // self.input_tokens
 
 
@@ -72,44 +73,49 @@ def observed_input(thread: Thread) -> InputObservation | None:
 def calibrated_compaction(
     config: CompactionRuntimeConfig, window: CompactionTokenWindow | None, thread: Thread
 ) -> CompactionRuntimeConfig:
-    """按真实用量校准后的压缩配置：触发点与目标对应真实窗口的同一比例，其余字段不变。
+    """按真实用量校准压缩配置：触发点与目标改为真实窗口的同一比例，其余字段不变。
 
-    触发点不超过“输入上限扣除工具定义与指令后的五分之四”：出站请求容量先于真实窗口的一半
-    到达时，触发点停在容量允许的位置；目标同步保持与触发点的原有比例，压缩间隔不被压短。
+    校准只放宽：每个数值都不低于原配置。触发点另有上限（见`_trigger_ceiling`），出站请求容量
+    先于真实窗口的一半到达时，触发点停在容量允许的位置。
+
+    Args:
+        config: 按固定比例（每Token 3字节）换算的原压缩配置。
+        window: 声明的模型窗口；没有声明时不校准。
+        thread: 从中读取最近一次已完成主请求的真实输入Token。
+
+    Returns:
+        校准后的配置；没有窗口或还没有可用的观测时原样返回`config`。
     """
-    observation = observed_input(thread) if window is not None else None
+    observation = _observation(window, thread)
     if window is None or observation is None:
         return config
-    limit = observation.input_limit(window)
-    ceiling = _trigger_ceiling(observation, window)
-    trigger = max(
-        config.trigger_history_tokens,
-        min(observation.history_share(window, window.trigger_divisor), ceiling),
-    )
     policy = config.policy
-    target = max(
-        policy.target_history_tokens,
-        min(
-            observation.history_share(window, window.target_divisor),
-            trigger * window.trigger_divisor // window.target_divisor,
-        ),
+
+    # 触发点：真实输入占窗口1/trigger_divisor时的历史大小，不超过“再增长四分之一仍放得下”的上限。
+    trigger_for_window = observation.history_share(window, window.trigger_divisor)
+    trigger_cap = _trigger_ceiling(observation, window)
+    trigger = max(config.trigger_history_tokens, min(trigger_for_window, trigger_cap))
+
+    # 目标：真实输入占窗口1/target_divisor时的历史大小。触发点被上限压低时，目标按原有的
+    # 触发点:目标比例一起压低，两者的间隔不变，压缩不会因为间隔变短而每几步就发生一次。
+    target_for_window = observation.history_share(window, window.target_divisor)
+    target_at_trigger_ratio = trigger * window.trigger_divisor // window.target_divisor
+    target = max(policy.target_history_tokens, min(target_for_window, target_at_trigger_ratio))
+
+    # 摘要请求的来源历史最多可以用满整个输入上限。
+    summary_input = max(policy.max_summary_input_tokens, observation.input_limit(window))
+
+    calibrated_policy = policy.model_copy(
+        update={"target_history_tokens": target, "max_summary_input_tokens": summary_input}
     )
     return config.model_copy(
-        update={
-            "trigger_history_tokens": trigger,
-            "policy": policy.model_copy(
-                update={
-                    "target_history_tokens": target,
-                    "max_summary_input_tokens": max(policy.max_summary_input_tokens, limit),
-                }
-            ),
-        }
+        update={"trigger_history_tokens": trigger, "policy": calibrated_policy}
     )
 
 
 def calibrated_limit(window: CompactionTokenWindow | None, thread: Thread) -> int | None:
     """按真实用量校准的输入上限（估算器口径）；没有窗口或观测时为None，沿用Planner固定上限。"""
-    observation = observed_input(thread) if window is not None else None
+    observation = _observation(window, thread)
     if window is None or observation is None:
         return None
     return observation.input_limit(window)
@@ -122,7 +128,7 @@ def backoff_ceiling(window: CompactionTokenWindow | None, thread: Thread) -> int
     触发点（一个大工具结果把历史一步推过触发点），比例变化也会让输入上限变小；历史越过这里
     还不重试，下一个请求就可能放不下。
     """
-    observation = observed_input(thread) if window is not None else None
+    observation = _observation(window, thread)
     if window is None or observation is None:
         return None
     return _trigger_ceiling(observation, window)
@@ -136,7 +142,17 @@ def relaxed_target_limit(config: CompactionRuntimeConfig) -> int:
     return (config.policy.target_history_tokens + config.trigger_history_tokens) // 2
 
 
+def _observation(window: CompactionTokenWindow | None, thread: Thread) -> InputObservation | None:
+    """有声明窗口时取最近一次观测；没有窗口时不必读Thread，直接返回None。"""
+    return observed_input(thread) if window is not None else None
+
+
 def _trigger_ceiling(observation: InputObservation, window: CompactionTokenWindow) -> int:
-    """输入上限扣除工具定义与指令后的五分之四：历史再增长四分之一仍不超过输入上限。"""
+    """触发点的上限：输入上限扣除工具定义与指令后的五分之四。
+
+    主动压缩被跳过后要等历史再增长四分之一才重试（`SKIPPED_COMPACTION_GROWTH`）。触发点停在
+    这个位置，重试时历史增长后的请求仍不超过输入上限。
+    """
     grown, base = SKIPPED_COMPACTION_GROWTH
-    return (observation.input_limit(window) - observation.fixed_bytes) * base // grown
+    history_room = observation.input_limit(window) - observation.fixed_bytes
+    return history_room * base // grown
