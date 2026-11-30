@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import math
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -29,6 +29,9 @@ from harnessix.sandbox.network import authorized_addresses
 MAX_PROXY_HEADER_BYTES = 16 * 1024
 # 为取SNI而缓冲的TLS ClientHello上限（含记录头的字节合计），超过即拒绝。
 MAX_TLS_CLIENT_HELLO_BYTES = 64 * 1024
+# TLS握手消息类型ClientHello的编号，以及`server_name`（SNI）扩展的类型编号。
+_CLIENT_HELLO_HANDSHAKE_TYPE = 1
+_SERVER_NAME_EXTENSION_TYPE = 0
 
 # 建立到(地址, 端口)的上游连接的函数；测试用它替换真实的网络连接。
 Connector = Callable[[str, int], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
@@ -113,48 +116,91 @@ def parse_tls_server_name(handshake: bytes) -> str:
     """
 
     try:
-        if len(handshake) < 4 or handshake[0] != 1:
-            raise ValueError
-        body_length = int.from_bytes(handshake[1:4], "big")
-        if body_length != len(handshake) - 4 or body_length > MAX_TLS_CLIENT_HELLO_BYTES:
-            raise ValueError
-        body = memoryview(handshake)[4:]
-        cursor = 34  # legacy_version(2) + random(32)
-        session_length = body[cursor]
-        cursor += 1 + session_length
-        cipher_length = int.from_bytes(body[cursor : cursor + 2], "big")
-        cursor += 2 + cipher_length
-        compression_length = body[cursor]
-        cursor += 1 + compression_length
-        extension_length = int.from_bytes(body[cursor : cursor + 2], "big")
-        cursor += 2
-        end = cursor + extension_length
-        if end != len(body):
-            raise ValueError
-        while cursor < end:
-            extension_type = int.from_bytes(body[cursor : cursor + 2], "big")
-            length = int.from_bytes(body[cursor + 2 : cursor + 4], "big")
-            cursor += 4
-            value = body[cursor : cursor + length]
-            cursor += length
-            if extension_type != 0:
-                continue
-            names_length = int.from_bytes(value[:2], "big")
-            if names_length != len(value) - 2:
-                raise ValueError
-            names = value[2:]
-            name_type = names[0]
-            name_length = int.from_bytes(names[1:3], "big")
-            name = bytes(names[3 : 3 + name_length])
-            if name_type != 0 or len(name) != name_length or 3 + name_length != len(names):
-                raise ValueError
-            decoded = name.decode("ascii")
-            if decoded != canonical_domain(decoded):
-                raise ValueError
-            return decoded
+        body = _client_hello_body(handshake)
+        for extension_type, value in _client_hello_extensions(body):
+            if extension_type == _SERVER_NAME_EXTENSION_TYPE:
+                return _parse_server_name_extension(value)
     except (IndexError, UnicodeError, ValueError):
         raise KernelError("network_tls_identity_denied", "TLS ClientHello SNI无效") from None
     raise KernelError("network_tls_identity_denied", "TLS ClientHello缺少SNI")
+
+
+def _client_hello_body(handshake: bytes) -> memoryview:
+    """检查4字节握手消息头，返回ClientHello的消息体。
+
+    消息头是1字节类型（ClientHello为1）加3字节大端长度；长度必须恰好等于消息头之后的字节数，
+    并且不超过`MAX_TLS_CLIENT_HELLO_BYTES`。
+
+    Raises:
+        ValueError: 不足4字节、类型不是ClientHello，或长度与实际不符、超过上限。
+    """
+    if len(handshake) < 4 or handshake[0] != _CLIENT_HELLO_HANDSHAKE_TYPE:
+        raise ValueError
+    body_length = int.from_bytes(handshake[1:4], "big")
+    if body_length != len(handshake) - 4 or body_length > MAX_TLS_CLIENT_HELLO_BYTES:
+        raise ValueError
+    return memoryview(handshake)[4:]
+
+
+def _client_hello_extensions(body: memoryview) -> Iterator[tuple[int, memoryview]]:
+    """按顺序产出ClientHello消息体里的每个扩展：`(扩展类型, 扩展内容)`。
+
+    消息体的布局依次是：`legacy_version`（2字节）与`random`（32字节）；1字节长度的会话ID；2字节
+    长度的密码套件列表；1字节长度的压缩方法列表；2字节长度的扩展区。前四项只按长度跳过，不解析
+    内容。扩展区必须恰好延伸到消息体末尾，否则说明前面某个长度字段与实际不符。每个扩展是2字节
+    类型、2字节长度与内容；越过扩展区末尾的长度不会报错，只会得到截短的内容，由解析内容的一方
+    检查。本函数是生成器，调用方找到所需扩展后可以停止，后面的扩展不再读取。
+
+    Raises:
+        IndexError: 消息体在读取单字节长度时就已结束。
+        ValueError: 扩展区没有恰好结束在消息体末尾。
+    """
+    cursor = 34  # legacy_version(2) + random(32)
+    session_length = body[cursor]
+    cursor += 1 + session_length
+    cipher_length = int.from_bytes(body[cursor : cursor + 2], "big")
+    cursor += 2 + cipher_length
+    compression_length = body[cursor]
+    cursor += 1 + compression_length
+    extension_length = int.from_bytes(body[cursor : cursor + 2], "big")
+    cursor += 2
+    end = cursor + extension_length
+    if end != len(body):
+        raise ValueError
+    while cursor < end:
+        extension_type = int.from_bytes(body[cursor : cursor + 2], "big")
+        length = int.from_bytes(body[cursor + 2 : cursor + 4], "big")
+        cursor += 4
+        value = body[cursor : cursor + length]
+        cursor += length
+        yield extension_type, value
+
+
+def _parse_server_name_extension(value: memoryview) -> str:
+    """解析`server_name`扩展，返回其中唯一的主机名。
+
+    扩展内容是2字节长度的名字列表；列表里必须恰好有一个条目，条目是1字节类型（`host_name`为0）、
+    2字节长度与名字本身。名字必须是ASCII，并且已经是规范域名（`canonical_domain`不改变它），
+    这样网关比较的就是客户端实际发送的名字，不会因为大小写或末尾的点而放过不同的写法。
+
+    Raises:
+        IndexError: 名字列表为空。
+        UnicodeError: 名字不是ASCII。
+        ValueError: 各长度与实际不符、条目不止一个、类型不是`host_name`，或名字不是规范域名。
+    """
+    names_length = int.from_bytes(value[:2], "big")
+    if names_length != len(value) - 2:
+        raise ValueError
+    names = value[2:]
+    name_type = names[0]
+    name_length = int.from_bytes(names[1:3], "big")
+    name = bytes(names[3 : 3 + name_length])
+    if name_type != 0 or len(name) != name_length or 3 + name_length != len(names):
+        raise ValueError
+    decoded = name.decode("ascii")
+    if decoded != canonical_domain(decoded):
+        raise ValueError
+    return decoded
 
 
 async def read_tls_client_hello(reader: asyncio.StreamReader) -> tuple[bytes, str]:
@@ -193,6 +239,55 @@ async def read_tls_client_hello(reader: asyncio.StreamReader) -> tuple[bytes, st
         raise KernelError("network_tls_identity_denied", "TLS ClientHello边界无效")
     value = bytes(records)
     return value, parse_tls_server_name(bytes(handshake))
+
+
+async def _read_request_line(
+    reader: asyncio.StreamReader, timeout_seconds: float
+) -> tuple[str, str, str]:
+    """在`timeout_seconds`秒内读完代理请求头，返回请求行的`(方法, 目标, 协议版本)`。
+
+    请求头读到第一个空行为止，含空行不超过`MAX_PROXY_HEADER_BYTES`字节；请求行必须是ASCII，
+    并且恰好由两个空格分成三段。其余头部行不解析。
+
+    Raises:
+        KernelError: `network_proxy_request_denied`，请求头超过上限或请求行格式无效。
+        TimeoutError: 时限内没有读完请求头。
+        asyncio.IncompleteReadError: 客户端在请求头结束前断开。
+        asyncio.LimitOverrunError: 请求头超过`reader`的缓冲上限。
+    """
+    header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout_seconds)
+    if len(header) > MAX_PROXY_HEADER_BYTES:
+        raise KernelError("network_proxy_request_denied", "代理请求头超过上限")
+    line, *_ = header.split(b"\r\n")
+    try:
+        method, target, version = line.decode("ascii").split(" ")
+    except (UnicodeError, ValueError):
+        raise KernelError("network_proxy_request_denied", "代理请求行无效") from None
+    return method, target, version
+
+
+async def _forward_verified_client_hello(
+    reader: asyncio.StreamReader,
+    upstream_writer: asyncio.StreamWriter,
+    host: str,
+    timeout_seconds: float,
+) -> None:
+    """读完客户端的ClientHello，SNI等于CONNECT的主机名时才把读到的记录原样发给上游。
+
+    安全边界：快照只授权了CONNECT里的域名。若不核对SNI，客户端可以CONNECT到一个获准的域名，
+    再在TLS里请求同一地址上的另一个站点。读取ClientHello受`timeout_seconds`限制。
+
+    Raises:
+        KernelError: `network_tls_identity_denied`，ClientHello无效、缺少SNI，或SNI与
+            主机名不同；此时一个字节也不会发给上游。
+        TimeoutError: 时限内没有读完ClientHello。
+        asyncio.IncompleteReadError: 客户端在ClientHello结束前断开。
+    """
+    prefix, server_name = await asyncio.wait_for(read_tls_client_hello(reader), timeout_seconds)
+    if server_name != canonical_domain(host):
+        raise KernelError("network_tls_identity_denied", "TLS SNI与批准目标不一致")
+    upstream_writer.write(prefix)
+    await upstream_writer.drain()
 
 
 class ManagedEgressGateway:
@@ -257,39 +352,22 @@ class ManagedEgressGateway:
         """
         upstream_writer: asyncio.StreamWriter | None = None
         try:
-            header = await asyncio.wait_for(
-                reader.readuntil(b"\r\n\r\n"), self.limits.header_timeout_seconds
+            method, target, version = await _read_request_line(
+                reader, self.limits.header_timeout_seconds
             )
-            if len(header) > MAX_PROXY_HEADER_BYTES:
-                raise KernelError("network_proxy_request_denied", "代理请求头超过上限")
-            line, *_ = header.split(b"\r\n")
-            try:
-                method, target, version = line.decode("ascii").split(" ")
-            except (UnicodeError, ValueError):
-                raise KernelError("network_proxy_request_denied", "代理请求行无效") from None
             if method != "CONNECT" or version != "HTTP/1.1":
                 await self._response(writer, 405, "CONNECT Required")
                 return
             host, port = _authority(target)
-            try:
-                ipaddress.ip_address(host)
-            except ValueError:
-                protocol: DestinationProtocol = "https"
-            else:
-                protocol = self._ip_protocol(host, port)
+            protocol = self._destination_protocol(host, port)
             addresses = authorized_addresses(self.snapshot, host, port, protocol)
             upstream_reader, upstream_writer = await self._open(addresses, port)
             writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             await writer.drain()
-            prefix = b""
             if protocol == "https" and not _is_ip(host):
-                prefix, server_name = await asyncio.wait_for(
-                    read_tls_client_hello(reader), self.limits.header_timeout_seconds
+                await _forward_verified_client_hello(
+                    reader, upstream_writer, host, self.limits.header_timeout_seconds
                 )
-                if server_name != canonical_domain(host):
-                    raise KernelError("network_tls_identity_denied", "TLS SNI与批准目标不一致")
-                upstream_writer.write(prefix)
-                await upstream_writer.drain()
             await self._relay(reader, writer, upstream_reader, upstream_writer)
         except (
             asyncio.IncompleteReadError,
@@ -306,6 +384,17 @@ class ManagedEgressGateway:
                 await upstream_writer.wait_closed()
             writer.close()
             await writer.wait_closed()
+
+    def _destination_protocol(self, host: str, port: int) -> DestinationProtocol:
+        """决定用哪种协议的规则授权目标：域名目标一律按`https`；IP字面量见`_ip_protocol`。
+
+        域名目标只能经TLS访问，网关随后核对ClientHello里的SNI；IP字面量没有可核对的名字。
+        """
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return "https"
+        return self._ip_protocol(host, port)
 
     def _ip_protocol(self, host: str, port: int) -> DestinationProtocol:
         """为IP字面量目标找出授权它的协议：先按https、再按tcp匹配CIDR规则，都不匹配则拒绝。"""

@@ -307,7 +307,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.sandbox.egress:ManagedEgressGateway": {
-      "max_lines": 135,
+      "max_lines": 124,
       "max_decision_complexity": 0
     },
     "harnessix.sandbox.native_contracts:NativeSandboxPolicy.consistent_policy": {
