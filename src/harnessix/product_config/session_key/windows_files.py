@@ -11,8 +11,40 @@ from typing import Any, NoReturn
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.session_key.codec import MAX_KEY_FILE_BYTES, unavailable
 from harnessix.product_config.session_key.windows_security import PrivateKeySecurity
-from harnessix.workspace.windows import WindowsWorkspaceRoot, _api_path
+from harnessix.workspace.windows import (
+    _FILE_ATTRIBUTE_DIRECTORY,
+    _FILE_ATTRIBUTE_REPARSE_POINT,
+    _FILE_FLAG_BACKUP_SEMANTICS,
+    _FILE_FLAG_OPEN_REPARSE_POINT,
+    _FILE_READ_ATTRIBUTES,
+    _INVALID_HANDLE,
+    _OPEN_EXISTING,
+    WindowsWorkspaceRoot,
+    _api_path,
+)
 from harnessix.workspace.windows_private_security import PrivateWindowsSecurity
+
+# `CreateFileW`的访问权限位：`READ_CONTROL`读取Owner与DACL（每个句柄都要核对权限）；
+# `GENERIC_READ`读正文；`GENERIC_WRITE`写入。目录与只观察属性的句柄不读正文，用
+# `FILE_READ_ATTRIBUTES`代替`GENERIC_READ`。
+_READ_CONTROL = 0x00020000
+_GENERIC_READ = 0x80000000
+_GENERIC_WRITE = 0x40000000
+
+
+def _desired_access(*, writable: bool, directory: bool, metadata_only: bool) -> int:
+    """返回`CreateFileW`的访问权限：总有`READ_CONTROL`，按对象种类加读权限，写入时加写权限。"""
+    read_access = _FILE_READ_ATTRIBUTES if directory or metadata_only else _GENERIC_READ
+    access = _READ_CONTROL | read_access
+    if writable:
+        access |= _GENERIC_WRITE
+    return access
+
+
+# `CreateFileW`的共享方式：只共享读（`FILE_SHARE_READ`）与共享读写（再加`FILE_SHARE_WRITE`）。
+# 0 表示不共享（独占）。
+_SHARE_READ = 1
+_SHARE_READ_WRITE = 3
 
 
 def _raise_open_failure(error: int, *, metadata_only: bool, exclusive: bool) -> NoReturn:
@@ -51,7 +83,7 @@ class WindowsKeyFiles:
         """
         self.root = root
         self.kernel = root._kernel32
-        self._read_share = 3 if shared_reads else 1
+        self._read_share = _SHARE_READ_WRITE if shared_reads else _SHARE_READ
         self._configure()
         advapi = ctypes.__dict__["WinDLL"]("advapi32", use_last_error=True)
         self.security = security_factory(advapi, self.kernel)
@@ -87,7 +119,7 @@ class WindowsKeyFiles:
         self,
         path: Path,
         *,
-        create: int = 3,
+        create: int = _OPEN_EXISTING,
         writable: bool = False,
         directory: bool = False,
         exclusive: bool = False,
@@ -114,21 +146,29 @@ class WindowsKeyFiles:
             KernelError: `publication_key_busy`，独占打开遇到共享冲突；其余失败都是
                 `publication_key_unavailable`。
         """
-        if metadata_only and (create, writable, directory, exclusive) != (3, False, False, False):
+        only_observes_existing_file = (create, writable, directory, exclusive) == (
+            _OPEN_EXISTING,
+            False,
+            False,
+            False,
+        )
+        if metadata_only and not only_observes_existing_file:
             raise ValueError("元数据句柄只能观察既有文件")
-        access = 0x20000 | (0x80 if directory or metadata_only else 0x80000000)
-        if writable:
-            access |= 0x40000000
+        access = _desired_access(
+            writable=writable, directory=directory, metadata_only=metadata_only
+        )
         handle = self.kernel.CreateFileW(
             _api_path(path),
             access,
-            0 if exclusive else (3 if metadata_only else self._read_share),
-            ctypes.byref(self.security.attributes) if create != 3 else None,
+            self._share_mode(exclusive=exclusive, metadata_only=metadata_only),
+            # `create`不是`_OPEN_EXISTING`时可能新建对象：附上私有安全描述符，新对象从创建起就私有。
+            ctypes.byref(self.security.attributes) if create != _OPEN_EXISTING else None,
             create,
-            0x00200000 | (0x02000000 if directory else 0),
+            # 不跟随Reparse Point（符号链接、Junction）；打开目录必须带BACKUP_SEMANTICS。
+            _FILE_FLAG_OPEN_REPARSE_POINT | (_FILE_FLAG_BACKUP_SEMANTICS if directory else 0),
             None,
         )
-        if handle is None or handle == ctypes.c_void_p(-1).value:
+        if handle is None or handle == _INVALID_HANDLE:
             # 只为元数据观察保留真实缺失类型，供备份盘点处理已识别的SQLite生命周期文件。
             # 普通密钥读取、权限不足和共享冲突仍按原固定错误拒绝，不能当作安全删除。
             _raise_open_failure(
@@ -138,18 +178,40 @@ class WindowsKeyFiles:
             )
         owned = int(handle)
         try:
-            info = self.root._information(owned)
-            if (
-                info.attributes & 0x400
-                or bool(info.attributes & 0x10) != directory
-                or (not directory and info.links != 1)
-            ):
-                raise unavailable()
-            self.security.verify(owned)
+            self._verify_opened_object(owned, directory=directory)
             return owned
         except BaseException:
             self.kernel.CloseHandle(owned)
             raise
+
+    def _share_mode(self, *, exclusive: bool, metadata_only: bool) -> int:
+        """返回`CreateFileW`的共享方式。
+
+        独占打开时不共享（0）；只观察属性的句柄共享读写（`_SHARE_READ_WRITE`）；其余按构造时的
+        `shared_reads`只共享读或共享读写。
+        """
+        if exclusive:
+            return 0
+        if metadata_only:
+            return _SHARE_READ_WRITE
+        return self._read_share
+
+    def _verify_opened_object(self, handle: int, *, directory: bool) -> None:
+        """核对刚打开的句柄：不是Reparse Point，类型与`directory`相符，文件只有一个硬链接，
+        Owner与DACL符合安全策略。
+
+        拒绝Reparse Point，访问不会经链接落到受管目录之外；拒绝多硬链接的文件，避免借另一个
+        名字绕开名称与权限检查（与ADR 0023读端口的规则相同）。前三项不成立时抛出
+        `publication_key_unavailable`；Owner与DACL不符时由安全策略`self.security`抛出。
+        """
+        object_information = self.root._information(handle)
+        if object_information.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+            raise unavailable()
+        if bool(object_information.attributes & _FILE_ATTRIBUTE_DIRECTORY) != directory:
+            raise unavailable()
+        if not directory and object_information.links != 1:
+            raise unavailable()
+        self.security.verify(handle)
 
     def read(self, path: Path) -> bytes:
         """读出一个私有文件的全部内容（不超过`MAX_KEY_FILE_BYTES`）。
