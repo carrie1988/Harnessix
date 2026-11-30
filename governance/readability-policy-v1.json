@@ -354,10 +354,6 @@
       "max_lines": 58,
       "max_decision_complexity": 27
     },
-    "harnessix.thread.patch_batch_effects:validate_effect": {
-      "max_lines": 88,
-      "max_decision_complexity": 31
-    },
     "harnessix.tools.argument_feedback:_expected_json_types": {
       "max_lines": 26,
       "max_decision_complexity": 21
