@@ -725,7 +725,7 @@ def prepare_patch(
     """读取前镜像并应用提案的编辑，返回宿主私有的准备结果。
 
     同步、协作取消的宿主准备器；调用方在线程中运行时必须等待其退出。现行产品不调用它
-    （受管副本Patch的运行时已删除，ADR 0197），只有`tests/patches`使用。
+    （受管副本Patch的运行时已删除，ADR 0197），只有`tests/patches`与`examples/patch_plan.py`使用。
 
     Args:
         workspace: 已打开的Workspace。

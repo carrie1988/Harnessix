@@ -15,13 +15,25 @@ from harnessix.tools.contracts import ReadContract, Revision
 MAX_BATCH_PLAN_BYTES = 64 * 1024
 # 整组审批决定序列化后的字节上限。
 MAX_BATCH_DECISION_BYTES = 16 * 1024
+# 整组元数据的字节上限（1 MiB）；本包与产品代码里已没有引用。
 MAX_BATCH_METADATA_BYTES = 1024 * 1024
 
 
 def member_request_id(
     workspace_id: UUID, batch_id: UUID, request_id: str, position: int, fingerprint: str
 ) -> str:
-    """整组中一个成员的稳定请求ID：工作区、整组、整组请求ID、成员位置与成员清单指纹的摘要。"""
+    """整组中一个成员的稳定请求ID：工作区、整组、整组请求ID、成员位置与成员清单指纹的摘要。
+
+    Args:
+        workspace_id: 整组所属的Workspace ID。
+        batch_id: 整组ID。
+        request_id: 整组的请求ID。
+        position: 成员在清单中的下标（从0开始）。
+        fingerprint: 该成员单文件清单的指纹。
+
+    Returns:
+        摘要字符串。
+    """
     return digest(
         (
             "managed-patch-batch-member/v1",
@@ -36,19 +48,29 @@ def member_request_id(
 
 # 整组中的一个成员：单文件计划身份、成员请求ID与成员审批指纹。
 class PatchBatchMember(ReadContract):
+    # 成员的单文件计划ID。
     plan_id: UUID
+    # 成员请求ID，必须等于`member_request_id`的结果。
     request_id: Revision
+    # Workspace ID、成员计划ID、成员请求ID与清单指纹的摘要。
     approval_fingerprint: Revision
 
 
 # 整组Patch的宿主计划：整组身份、清单与按清单顺序排列的成员；approval_fingerprint覆盖其余全部字段。
 class ManagedPatchBatchPlan(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-batch-plan/v1"] = "managed-patch-batch-plan/v1"
+    # 整组ID。
     batch_id: UUID
+    # 整组所属的Workspace ID。
     workspace_id: UUID
+    # 整组请求ID，1～128个字符；调用计划要求它等于`batch_call_request_id`的结果。
     request_id: str = Field(min_length=1, max_length=128)
+    # 整组计划清单。
     manifest: PatchBatchManifest
+    # 成员，与清单文件一一对应、顺序相同，1～16个。
     members: tuple[PatchBatchMember, ...] = Field(min_length=1, max_length=MAX_BATCH_FILES)
+    # 除自身外全部字段的摘要。
     approval_fingerprint: Revision
 
     @model_validator(mode="after")
@@ -81,6 +103,15 @@ def _is_member_bound(
     """判断成员的请求ID与审批指纹都能由它在整组中的位置与对应的清单项重算得出。
 
     请求ID不符时不再计算审批指纹。
+
+    Args:
+        plan: 整组计划。
+        position: 成员下标。
+        member: 成员。
+        manifest: 与成员对应的单文件清单。
+
+    Returns:
+        两项都能重算得出时为`True`。
     """
     expected_request_id = member_request_id(
         plan.workspace_id, plan.batch_id, plan.request_id, position, manifest.fingerprint
@@ -95,8 +126,11 @@ def _is_member_bound(
 
 # 整组计划及其审批决定（未决定时为空）。
 class ManagedPatchBatchApproval(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-batch-approval/v1"] = "managed-patch-batch-approval/v1"
+    # 被审批的整组计划。
     plan: ManagedPatchBatchPlan
+    # 审批决定；未决定时为`None`，序列化后不超过 16 KiB。
     decision: ApprovalDecision | None = None
 
     @model_validator(mode="after")

@@ -25,6 +25,12 @@ def member_effect(state: PatchState) -> MemberEffect:
     """由成员状态得出它对文件的效果。
 
     APPLIED中的状态为已应用；pending、approved、failed、observed_before为未应用；其余为未知。
+
+    Args:
+        state: 成员状态。
+
+    Returns:
+        `applied`、`not_applied`或`unknown`。
     """
     if state in APPLIED:
         return "applied"
@@ -35,6 +41,11 @@ def member_effect(state: PatchState) -> MemberEffect:
 
 def ordered_progress(states: tuple[PatchState, ...]) -> None:
     """成员状态必须是已应用前缀、至多一个未成功成员、其后全为pending，且没有rejected。
+
+    这一形状对应整组按顺序逐个执行、遇到第一个未成功的成员即停止。
+
+    Args:
+        states: 按成员顺序排列的状态。
 
     Raises:
         ValueError: 状态序列不符合这一形状。
@@ -49,12 +60,19 @@ def ordered_progress(states: tuple[PatchState, ...]) -> None:
 
 # 一次整组运行的记录：started，或带终止原因的finished；started、completed与interrupted不能带错误码。
 class BatchRunRecord(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-batch-run/v1"] = "managed-patch-batch-run/v1"
+    # 整组ID。
     batch_id: UUID
+    # 整组所属的Workspace ID。
     workspace_id: UUID
+    # 被执行的整组计划的审批指纹。
     approval_fingerprint: Revision
+    # 运行阶段：已开始或已结束。
     phase: Literal["started", "finished"]
+    # 终止原因；只有`finished`时存在。
     stop_reason: StopReason | None = None
+    # 失败原因码；`started`以及终止原因为`completed`、`interrupted`时必须为`None`。
     error_code: str | None = Field(default=None, max_length=128, pattern=r"^[a-z0-9_]+$")
 
     @model_validator(mode="after")
@@ -72,9 +90,13 @@ class BatchRunRecord(ReadContract):
 
 # 一个成员在整组运行后的状态与效果。
 class BatchMemberEffect(ReadContract):
+    # 成员的单文件计划ID。
     plan_id: UUID
+    # 成员状态，不能是`rejected`。
     state: PatchState
+    # 由状态推出的效果（`member_effect(state)`）。
     effect: MemberEffect
+    # 成员的失败原因码；没有时为`None`。
     error_code: str | None = Field(default=None, max_length=128, pattern=r"^[a-z0-9_]+$")
 
     @model_validator(mode="after")
@@ -86,7 +108,14 @@ class BatchMemberEffect(ReadContract):
 
 
 def aggregate(members: tuple[BatchMemberEffect, ...]) -> BatchEffect:
-    """汇总成员效果：有未知即unknown，全部已应用为applied，部分已应用为partial，否则not_applied。"""
+    """汇总成员效果：有未知即unknown，全部已应用为applied，部分已应用为partial，否则not_applied。
+
+    Args:
+        members: 各成员的效果。
+
+    Returns:
+        整组效果，规则见`aggregate_effects`。
+    """
     return aggregate_effects({member.effect for member in members})
 
 
@@ -95,6 +124,12 @@ def aggregate_effects(effects: set[MemberEffect]) -> BatchEffect:
 
     规则按顺序匹配：含`unknown`时为`unknown`；全部是`applied`时为`applied`；含`applied`时为
     `partial`；其余（包括空集合）为`not_applied`。
+
+    Args:
+        effects: 成员效果的集合。
+
+    Returns:
+        整组效果。
     """
     if "unknown" in effects:
         return "unknown"
@@ -105,9 +140,13 @@ def aggregate_effects(effects: set[MemberEffect]) -> BatchEffect:
 
 # 整组运行的结果：运行记录、各成员效果与汇总效果。
 class BatchExecutionResult(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-batch-result/v1"] = "managed-patch-batch-result/v1"
+    # 运行记录。
     run: BatchRunRecord
+    # 各成员的效果，1～16个，计划ID互不相同。
     members: tuple[BatchMemberEffect, ...] = Field(min_length=1, max_length=MAX_BATCH_FILES)
+    # 整组效果，必须等于`aggregate(members)`。
     effect: BatchEffect
 
     @model_validator(mode="after")

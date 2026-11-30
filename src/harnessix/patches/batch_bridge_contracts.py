@@ -29,19 +29,36 @@ MAX_BATCH_OUTPUT_BYTES = 48 * 1024
 
 
 def batch_call_request_id(thread_id: UUID, turn_id: UUID, call_id: UUID, fingerprint: str) -> str:
-    """一次apply_patch_batch调用的稳定请求ID；整组后端计划的request_id必须等于它。"""
+    """一次apply_patch_batch调用的稳定请求ID；整组后端计划的request_id必须等于它。
+
+    Args:
+        thread_id: 调用所在的Thread。
+        turn_id: 调用所在的Turn。
+        call_id: 工具调用ID。
+        fingerprint: 调用指纹。
+
+    Returns:
+        摘要字符串。
+    """
     return digest((BATCH_BRIDGE_POLICY, str(thread_id), str(turn_id), str(call_id), fingerprint))
 
 
 # 一次apply_patch_batch调用的受管计划：调用归属与指纹、整组后端计划，以及覆盖其余字段的审批指纹
 # （整组审批请求的request_fingerprint等于它）。
 class ManagedPatchBatchCallPlan(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-batch-call/v1"] = "managed-patch-batch-call/v1"
+    # 调用所在的Thread。
     thread_id: UUID
+    # 调用所在的Turn。
     turn_id: UUID
+    # 工具调用ID。
     call_id: UUID
+    # 调用指纹。
     call_fingerprint: Revision
+    # 整组后端计划。
     backend: ManagedPatchBatchPlan
+    # 除自身外全部字段的摘要。
     approval_fingerprint: Revision
 
     @model_validator(mode="after")
@@ -62,12 +79,18 @@ class ManagedPatchBatchCallPlan(ReadContract):
 
 # 整组公开输出里的一个文件：路径、状态、效果与前后镜像摘要。
 class BatchFileOutput(ReadContract):
+    # 文件路径。
     path: str = Field(min_length=1, max_length=1024)
+    # 成员状态，不能是`rejected`。
     state: PatchState
+    # 由状态推出的效果（`member_effect(state)`）。
     effect: MemberEffect
+    # 前镜像的SHA-256。
     before_sha256: Revision
+    # 后镜像的SHA-256。
     after_sha256: Revision
 
+    # `path`字段的校验器，见`patch_path`。
     _path = field_validator("path")(patch_path)
 
     @model_validator(mode="after")
@@ -81,10 +104,15 @@ class BatchFileOutput(ReadContract):
 # 整组Patch的公开输出（Tool Result的output）：运行阶段、终止原因、整组效果与各文件；
 # thread.patch_batch_effects核对它与私有效果证据一致。
 class ManagedPatchBatchOutput(ReadContract):
+    # 格式版本。
     version: Literal["managed-patch-batch-output/v1"] = "managed-patch-batch-output/v1"
+    # 运行阶段：未开始、已开始、已结束。
     phase: Literal["not_started", "started", "finished"]
+    # 终止原因；只有`finished`时存在。
     stop_reason: StopReason | None = None
+    # 整组效果，等于成员效果的汇总。
     effect: BatchEffect
+    # 各文件的输出，1～16个，路径互不相同。
     files: tuple[BatchFileOutput, ...] = Field(min_length=1, max_length=MAX_BATCH_FILES)
 
     @model_validator(mode="after")
@@ -108,6 +136,12 @@ def _check_effect_and_phase(output: ManagedPatchBatchOutput) -> None:
 
     整组效果等于成员效果的汇总（`aggregate_effects`）；阶段为`finished`当且仅当有终止原因；
     `not_started`时所有成员都是`pending`；终止原因为`completed`时整组效果必须是`applied`。
+
+    Args:
+        output: 待检查的公开输出。
+
+    Raises:
+        ValueError: 任一条件不成立。
     """
     expected_effect = aggregate_effects({f.effect for f in output.files})
     is_finished = output.phase == "finished"

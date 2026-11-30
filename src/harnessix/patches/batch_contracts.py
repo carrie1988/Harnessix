@@ -10,13 +10,17 @@ from harnessix.patches.contracts import PatchManifest, PatchProposal, PreparedPa
 from harnessix.tools.contracts import ReadContract, Revision
 
 # 整组Patch的文件数、提案UTF-8总量与全部前后镜像总字节上限。
+# 一组最多的文件数。
 MAX_BATCH_FILES = 16
+# 一组全部编辑old_text与new_text的UTF-8字节合计上限（512 KiB）。
 MAX_BATCH_PROPOSAL_BYTES = 512 * 1024
+# 一组全部前镜像与后镜像的字节合计上限（8 MiB）。
 MAX_BATCH_IMAGE_BYTES = 8 * 1024 * 1024
 
 
 # 历史整组Patch的提案（apply_patch_batch的参数）：至多MAX_BATCH_FILES个路径互不相同的单文件提案。
 class PatchBatchProposal(ReadContract):
+    # 各文件的单文件提案，1～16个，路径互不相同。
     files: tuple[PatchProposal, ...] = Field(min_length=1, max_length=MAX_BATCH_FILES)
 
     @model_validator(mode="after")
@@ -38,10 +42,15 @@ class PatchBatchProposal(ReadContract):
 
 # 整组Patch的计划清单：同一工作区内各文件的单文件清单与提案摘要；fingerprint是其余字段的摘要。
 class PatchBatchManifest(ReadContract):
+    # 清单格式版本。
     version: Literal["patch-batch-plan/v1"] = "patch-batch-plan/v1"
+    # 整组所属Workspace的`scope`；每个文件清单的`workspace_scope`都必须等于它。
     workspace_scope: Revision
+    # 整组提案的摘要。
     proposal_sha256: Revision
+    # 各文件的单文件清单，1～16个，路径互不相同。
     files: tuple[PatchManifest, ...] = Field(min_length=1, max_length=MAX_BATCH_FILES)
+    # 除自身外全部字段的摘要。
     fingerprint: Revision
 
     @model_validator(mode="after")
@@ -60,7 +69,15 @@ class PatchBatchManifest(ReadContract):
 
 @dataclass(frozen=True, slots=True)
 class PreparedPatchBatch:
-    """整组Patch的准备结果：清单、提案与各文件的准备结果；宿主私有，不是审批凭证。"""
+    """整组Patch的准备结果：清单、提案与各文件的准备结果；宿主私有，不是审批凭证。
+
+    现行代码里没有构造它的地方，只为历史合同保留。
+
+    Attributes:
+        manifest: 整组计划清单。
+        proposal: 整组提案（不出现在`repr`里）。
+        patches: 各文件的准备结果，顺序与清单相同（不出现在`repr`里）。
+    """
 
     manifest: PatchBatchManifest
     proposal: PatchBatchProposal = field(repr=False)
