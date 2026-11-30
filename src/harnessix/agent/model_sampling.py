@@ -117,8 +117,8 @@ class _StepStreamState:
     text_publication: ModelTextPublication
     # 已经上报遥测的Turn用量；收到用量事实或响应终态时前进。
     accounted_usage: AccountedUsage
-    # 一次尝试的保守预留，单位是Token：保守输入估算加本次请求允许的最大输出Token。
-    attempt_reservation_tokens: int
+    # 一次尝试的保守预留：估算输入加本次请求允许的最大输出。
+    request_reservation: int
     # 故障注入点（见`KernelServices.fault`）。
     fault: Callable[[str], None]
     # 当前尝试是否已经收到`ResponseStarted`。
@@ -140,8 +140,8 @@ class _StepStreamState:
     usage_response_id: str | None = None
     # 当前尝试`ResponseStarted`给出的响应ID；之后用量事实的响应ID必须与它一致。
     started_response_id: str | None = None
-    # 已结束但没有完整报回用量的尝试，按“保守预留减去已知用量”累计的Token数。
-    unreported_reservation_tokens: int = 0
+    # 已结束但没有完整报回用量的尝试，按“保守预留减去已知用量”累计的预留。
+    unreported_reservations: int = 0
     unreported_attempts: list[ModelAttempt] = field(default_factory=list)
 
     def apply_committed_attempt_fact(self, fact: AttemptFact, snapshot: Thread) -> None:
@@ -149,7 +149,7 @@ class _StepStreamState:
 
         `AttemptFactCommits`按事实顺序逐个调用本方法；`snapshot`是已经包含该事实的Thread投影。
         当一次尝试结束而用量没有完整报回时，本方法把“该尝试的保守预留减去已知用量”（不小于 0）
-        计入`unreported_reservation_tokens`：服务方对这次尝试的计费未知，后续尝试的预算核对按
+        计入`unreported_reservations`：服务方对这次尝试的计费未知，后续尝试的预算核对按
         最坏情况计算。
         """
         if isinstance(fact, ModelAttemptStarted):
@@ -174,9 +174,7 @@ class _StepStreamState:
                 known_tokens = (attempt.usage.input_tokens or 0) + (
                     attempt.usage.output_tokens or 0
                 )
-                self.unreported_reservation_tokens += max(
-                    0, self.attempt_reservation_tokens - known_tokens
-                )
+                self.unreported_reservations += max(0, self.request_reservation - known_tokens)
                 self.unreported_attempts.append(attempt)
             self.fault("runtime.after_model_attempt_finished")
 
@@ -344,7 +342,7 @@ class ModelSampler:
         Args:
             request: 已经提交`calling_model`状态的正式请求。
             token: 本Turn的取消令牌。
-            estimated_input_tokens: 正式请求的保守输入估算（Token），用于每次尝试的预算预留。
+            estimated_input_tokens: 正式请求的保守输入估算，用于每次尝试的预算预留。
             exclusive_tool_groups: 宿主工具视图为本步声明的互斥工具组。
 
         Returns:
@@ -457,7 +455,7 @@ class ModelSampler:
             request=request,
             text_publication=text_publication,
             accounted_usage=accounted_usage,
-            attempt_reservation_tokens=estimated_input_tokens + request.remaining_tokens,
+            request_reservation=estimated_input_tokens + request.remaining_tokens,
             fault=self._services.fault,
         )
         # 成功尝试的完整用量与“尝试完成”事实，同响应终态在同一事务中提交（ADR 0168 D3）。
@@ -581,14 +579,14 @@ class ModelSampler:
             stream_state.started_response_id = None
             stream_state.step_event_count = 1
         known_tokens = stream_state.accounted_usage.total_tokens
-        reservation_tokens = stream_state.attempt_reservation_tokens
+        request_reservation = stream_state.request_reservation
         if (
-            known_tokens + stream_state.unreported_reservation_tokens + reservation_tokens
+            known_tokens + stream_state.unreported_reservations + request_reservation
             > request.budget.max_tokens
         ):
             # 只因未报回尝试的保守预留而超出预算时，把停止如实归因于那次服务方故障。
             exceeds_only_by_unreported = (
-                known_tokens + reservation_tokens <= request.budget.max_tokens
+                known_tokens + request_reservation <= request.budget.max_tokens
             )
             stop = (
                 service_failure_stop(stream_state.unreported_attempts)
