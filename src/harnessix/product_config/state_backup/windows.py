@@ -51,4 +51,5 @@ def publish_private_object(source: Path, target: Path) -> None:
 
 
 def _invalid() -> KernelError:
+    """与`files.file_error`同码同文的统一错误（`product_backup_files_invalid`）。"""
     return KernelError("product_backup_files_invalid", "产品备份文件权限、身份或容量无效")

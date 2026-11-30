@@ -14,9 +14,13 @@ from harnessix.product_config.state_backup.contracts import (
     ProductStateBackupManifest,
 )
 
+# 锚点目录里的活动指针文件名；它存在就表示有一次恢复尚未结算。
 ACTIVE_RESTORE_FILE = "restore-active.json"
+# 单条Journal记录的字节上限；恢复计划内嵌一份清单JSON，所以按清单上限的3倍取。
 MAX_RESTORE_RECORD_BYTES = 3 * MAX_BACKUP_MANIFEST_BYTES
+# 目录的身份：(设备号, inode)。
 FileIdentity = tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(gt=0)]]
+# 结算一次未决恢复的方式：继续完成，或回退到恢复前的状态。
 RestoreMode = Literal["complete", "rollback"]
 
 
@@ -27,14 +31,18 @@ class ProductStateRestorePlan(ContractModel):
         "harnessix.product-state-restore-plan/v1"
     )
     restore_id: UUID
+    # 状态目录的锚点目录名；读取计划时用来确认它属于当前这个状态目录地址。
     owner_address_key: str = Field(pattern=r"^\.harnessix-state-owner-[0-9a-f]{64}$")
+    # 状态目录的父目录、恢复前的状态目录（原先不存在时为None）和候选目录的身份。
     parent_identity: FileIdentity
     previous_identity: FileIdentity | None
     candidate_identity: FileIdentity
+    # 可信清单的原文；读取计划时按原字节重新与备份回执核对。
     manifest_json: str = Field(min_length=1, max_length=MAX_BACKUP_MANIFEST_BYTES)
 
     @model_validator(mode="after")
     def valid_manifest(self) -> Self:
+        """内嵌的清单必须是合法的备份清单且字节数不超限；候选与原状态不能是同一个目录。"""
         if len(self.manifest_json.encode()) > MAX_BACKUP_MANIFEST_BYTES:
             raise ValueError("恢复Manifest字节超限")
         ProductStateBackupManifest.model_validate_json(self.manifest_json)
