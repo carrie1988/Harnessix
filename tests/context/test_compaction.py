@@ -619,8 +619,6 @@ async def test_summary_source_does_not_expose_private_action_or_call_approval_fi
                 "requires_approval",
                 "tool_fingerprint",
                 "patch",
-                "patch_batch",
-                "process",
             }
             & entry["content"].keys()
         )

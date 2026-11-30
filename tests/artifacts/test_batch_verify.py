@@ -60,7 +60,7 @@ async def test_batch_verify_rejects_same_errors_as_single(tmp_path, monkeypatch,
     elif kind == "call":
         overrides["call_id"] = uuid4()
     elif kind == "purpose":
-        overrides["purpose"] = "batch_effect"
+        overrides["purpose"] = "action_output"
     entry = _entry(thread, result, scope, **overrides)
     scope_value = "0" * 64 if kind == "scope" else scope
     if kind == "manifest":

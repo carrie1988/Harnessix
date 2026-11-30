@@ -400,7 +400,7 @@ def _summary_source(items: tuple[Item, ...]) -> str:
     只取`kind`、`call_id`、`reason`、`model_step`；工具结果只取`kind`、`call_id`、`outcome`、
     `output`、`error`、`diff_artifact`。其余字段不进入摘要请求：调用的`provider_call_id`、
     `tool_version`、`effect_class`、`requires_approval`、`tool_fingerprint`，结果的`action_id`与
-    `patch`、`patch_batch`、`process`、`trusted_action`效果投影。
+    `trusted_action`效果投影。
 
     Args:
         items: 被摘要替代的Item，按顺序。

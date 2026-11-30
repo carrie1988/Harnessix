@@ -110,7 +110,7 @@
     },
     "harnessix.artifacts.sqlite:SQLiteArtifactStore": {
       "kind": "class",
-      "max_lines": 329
+      "max_lines": 327
     },
     "harnessix.context.sources:EnvironmentContextSource": {
       "kind": "class",
@@ -490,8 +490,6 @@
     "thread->artifacts",
     "thread->context",
     "thread->domain",
-    "thread->patches",
-    "thread->processes",
     "thread->tools",
     "tools->artifacts",
     "tools->domain",
@@ -522,7 +520,6 @@
       "artifacts",
       "context",
       "execution",
-      "patches",
       "processes",
       "sandbox",
       "secrets",

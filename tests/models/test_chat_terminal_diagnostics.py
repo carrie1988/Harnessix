@@ -275,13 +275,7 @@ async def test_sdk_failed_attempt_diagnostic_persists_and_replays_without_execut
         assert result.error == failure and failure.category == "tool" and not failure.retryable
         assert all(
             getattr(result, field) is None
-            for field in (
-                "action_id",
-                "patch_batch",
-                "process",
-                "trusted_action",
-                "diff_artifact",
-            )
+            for field in ("action_id", "trusted_action", "diff_artifact")
         )
         assert len(requests) == 2 and wire.closed and correction.closed
         assert len(tools.calls) == (1 if scenario == "second_tool_invalid" else 0)

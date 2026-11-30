@@ -244,23 +244,6 @@ def test_contents_of_removed_features_are_refused(content: dict[str, object]) ->
         )
 
 
-def test_kept_historical_types_cannot_be_constructed() -> None:
-    """为artifacts尚未删除的读取分支保留的历史类型一律拒绝构造，当前事件不可能携带它们。"""
-    from harnessix.thread.models import (
-        PatchBatchApprovalRequestContent,
-        ProcessApprovalRequestContent,
-        ToolResultContent,
-    )
-
-    for model in (PatchBatchApprovalRequestContent, ProcessApprovalRequestContent):
-        with pytest.raises(ValueError, match="较早版本"):
-            model.model_construct().refuse_historical()
-    with pytest.raises(ValidationError):
-        ToolResultContent.model_validate(
-            {"call_id": str(uuid4()), "outcome": "succeeded", "patch_batch": {}}
-        )
-
-
 def test_historical_schemas_are_frozen() -> None:
     import hashlib
 

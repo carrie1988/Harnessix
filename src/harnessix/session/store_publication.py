@@ -172,17 +172,11 @@ class ArtifactPublicationSeal(_Identity):
     call_id: UUID
     # Artifact所属Workspace范围的摘要，64位小写十六进制；读取时据此确认Artifact属于当前Workspace。
     workspace_scope: Digest
-    # Artifact的用途：tool_result工具结果，batch_plan整组修改计划，batch_effect整组修改效果，
-    # process_output进程输出，action_review Trusted Action审阅材料，
-    # action_output Trusted Action输出。
-    artifact_purpose: Literal[
-        "tool_result",
-        "batch_plan",
-        "batch_effect",
-        "process_output",
-        "action_review",
-        "action_output",
-    ]
+    # Artifact的用途：tool_result工具结果，action_review Trusted Action审阅材料，action_output
+    # Trusted Action输出。字段参与MAC，取值原样进入MAC输入；已删除功能的`batch_plan`、
+    # `batch_effect`、`process_output`不再接受（ADR 0200），带它们的Seal解析失败，按来源无法
+    # 证明拒绝。
+    artifact_purpose: Literal["tool_result", "action_review", "action_output"]
     # 写入该Artifact的发布者实例的Epoch（每个发布者实例启动时随机生成的UUID）。
     publication_epoch: UUID
     # 发布时使用的公开输出保护策略，目前只有"harnessix.public-output-protection/v1"。

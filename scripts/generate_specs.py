@@ -130,27 +130,13 @@ from harnessix.mcp.contracts import (
 )
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ProviderEvent
-from harnessix.patches.batch_approval_contracts import (
-    ManagedPatchBatchApproval,
-    ManagedPatchBatchPlan,
-)
-from harnessix.patches.batch_bridge_contracts import (
-    ManagedPatchBatchCallPlan,
-    ManagedPatchBatchOutput,
-)
-from harnessix.patches.batch_contracts import PatchBatchManifest, PatchBatchProposal
-from harnessix.patches.batch_run_contracts import BatchExecutionResult, BatchRunRecord
-from harnessix.patches.bridge_contracts import ManagedPatchCallPlan, ManagedPatchOutput
 from harnessix.patches.contracts import PatchManifest, PatchProposal
-from harnessix.patches.managed_contracts import CopyManifest, PatchRecord
-from harnessix.processes.bridge_contracts import AgentProcessCallPlan
 from harnessix.processes.contracts import (
     ProcessLimits,
     ProcessRequest,
     ProcessResult,
     ProcessStream,
 )
-from harnessix.processes.output_artifact import ProcessOutputDocument, ProcessOutputRecord
 from harnessix.processes.owner_protocol import (
     ProcessOwnerCommand,
     ProcessOwnerStart,
@@ -353,10 +339,6 @@ def generate_specs(output: Path) -> None:
     write_json(output / "model-smoke-config-v1.schema.json", SmokeConfig.model_json_schema())
     write_json(output / "model-smoke-report-v1.schema.json", SmokeReport.model_json_schema())
     write_json(
-        output / "process-output-record-v1.schema.json",
-        TypeAdapter(ProcessOutputRecord).json_schema(),
-    )
-    write_json(
         output / "workspace-patch-rollback-input-v1.schema.json",
         WorkspaceRollbackInput.model_json_schema(),
     )
@@ -398,12 +380,10 @@ def generate_specs(output: Path) -> None:
         ("context-source-document", ContextSourceDocument),
         ("context-source-observation", ContextSourceObservation),
         ("context-source-snapshot", ContextSourceSnapshot),
-        ("agent-process-call-plan", AgentProcessCallPlan),
         ("process-request", ProcessRequest),
         ("process-limits", ProcessLimits),
         ("process-stream", ProcessStream),
         ("process-result", ProcessResult),
-        ("process-output-document", ProcessOutputDocument),
         ("process-spec", ProcessSpec),
         ("process-capability", ProcessCapabilityProbe),
         ("process-launch-binding", ProcessLaunchBinding),
@@ -437,18 +417,6 @@ def generate_specs(output: Path) -> None:
         ("archived-whole-repository-glob-output", ArchivedWholeRepositoryGlobOutput),
         ("patch-proposal", PatchProposal),
         ("patch-manifest", PatchManifest),
-        ("managed-copy-manifest", CopyManifest),
-        ("managed-patch-record", PatchRecord),
-        ("managed-patch-call-plan", ManagedPatchCallPlan),
-        ("managed-patch-output", ManagedPatchOutput),
-        ("patch-batch-proposal", PatchBatchProposal),
-        ("patch-batch-manifest", PatchBatchManifest),
-        ("managed-patch-batch-plan", ManagedPatchBatchPlan),
-        ("managed-patch-batch-approval", ManagedPatchBatchApproval),
-        ("managed-patch-batch-call-plan", ManagedPatchBatchCallPlan),
-        ("managed-patch-batch-output", ManagedPatchBatchOutput),
-        ("managed-patch-batch-run", BatchRunRecord),
-        ("managed-patch-batch-result", BatchExecutionResult),
         ("coding-eval-task", CodingEvalTask),
         ("coding-eval-final-answer", EvalFinalAnswer),
         ("coding-eval-report", CodingEvalReport),

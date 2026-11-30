@@ -1,6 +1,6 @@
 """精确编辑与单文件Patch计划的合同：编辑、提案、计划清单，以及宿主私有的准备结果。
 
-`ExactEdit`由现行工作区补丁动作使用；提案与清单是历史受管Patch计划的组成部分（`bridge_contracts`）。
+`ExactEdit`由现行工作区补丁动作使用；提案与清单原是受管副本Patch计划的组成部分，目前只由测试使用。
 """
 
 from __future__ import annotations
