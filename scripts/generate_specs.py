@@ -130,7 +130,6 @@ from harnessix.mcp.contracts import (
 )
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ProviderEvent
-from harnessix.patches.contracts import PatchManifest, PatchProposal
 from harnessix.processes.contracts import (
     ProcessLimits,
     ProcessRequest,
@@ -415,8 +414,6 @@ def generate_specs(output: Path) -> None:
         ("whole-repository-glob-input", WholeRepositoryGlobInput),
         ("whole-repository-glob-output", WholeRepositoryGlobOutput),
         ("archived-whole-repository-glob-output", ArchivedWholeRepositoryGlobOutput),
-        ("patch-proposal", PatchProposal),
-        ("patch-manifest", PatchManifest),
         ("coding-eval-task", CodingEvalTask),
         ("coding-eval-final-answer", EvalFinalAnswer),
         ("coding-eval-report", CodingEvalReport),
