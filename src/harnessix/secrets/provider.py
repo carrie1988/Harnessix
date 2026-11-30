@@ -18,7 +18,8 @@ from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import SecretVersionBinding
 from harnessix.workspace.contracts import PlatformKind
 
-# 单个Secret值的字节上限；一次解析（一个执行环境或一个发布作用域）的全部值合计也不得超过它。
+# 单个Secret值的UTF-8字节上限：64 KiB（65536 字节）；一次解析（一个执行环境或一个发布作用域）
+# 的全部值合计也不得超过它。
 MAX_SECRET_BYTES = 64 * 1024
 
 
@@ -49,6 +50,12 @@ class SecretProvider(Protocol):
 
         每次调用返回一份新的材料，归调用方所有，调用方用完必须`clear()`。
 
+        Args:
+            name: Secret的逻辑名称。
+
+        Returns:
+            新的材料，值是可变的`bytearray`。
+
         Raises:
             KernelError: 名称未登记或值不可用。
         """
@@ -60,6 +67,12 @@ class EnvironmentSecretSource:
     """一条宿主配置：逻辑名称为`name`、版本为`version`的Secret从哪个环境变量读取。
 
     只保存变量名，不保存值。
+
+    Attributes:
+        name: Secret的逻辑名称：字母开头，其后是字母、数字、`_`、`.`、`-`，最长 128 个字符。
+        version: 宿主声明的版本标识，去掉空白后非空，最长 128 个字符；执行计划按它冻结版本。
+        environment_variable: 读取值的环境变量名：字母或`_`开头，其后是字母、数字、`_`，最长
+            128 个字符。
     """
 
     name: str
@@ -102,6 +115,12 @@ class EnvironmentSecretProvider:
     def resolve(self, name: str) -> SecretMaterial:
         """从环境变量读取`name`的值，返回归调用方所有的一份材料。
 
+        Args:
+            name: Secret的逻辑名称，必须在白名单里。
+
+        Returns:
+            新的材料：名称与版本取自白名单，值是环境变量值的UTF-8字节。
+
         Raises:
             KernelError: `secret_unavailable`，名称未登记、变量未设置，或值为空、含NUL、
                 不能按UTF-8编码、超过`MAX_SECRET_BYTES`。
@@ -129,6 +148,11 @@ class ResolvedSecretEnvironment:
     """
 
     def __init__(self, values: dict[str, SecretMaterial]) -> None:
+        """接管全部材料的所有权。
+
+        Args:
+            values: 注入目标到材料的映射；调用方交出后不得再使用这些材料。
+        """
         self._values = values
         self._closed = False
 
@@ -136,6 +160,9 @@ class ResolvedSecretEnvironment:
         """返回“注入目标 → 明文字符串”，用于构造子进程环境。
 
         返回的字符串是不可变副本，`close()`无法清零它们，调用方不得保留或记录。
+
+        Returns:
+            注入目标到明文字符串的新字典。
 
         Raises:
             KernelError: `secret_scope_closed`，已经关闭；`secret_unavailable`，某个值不是
@@ -154,6 +181,9 @@ class ResolvedSecretEnvironment:
     def raw_values(self) -> tuple[bytes, ...]:
         """返回全部明文字节的副本，供输出脱敏登记匹配模式；同样不在清零范围内。
 
+        Returns:
+            每份材料值的不可变`bytes`副本，按注入目标的插入顺序排列。
+
         Raises:
             KernelError: `secret_scope_closed`，已经关闭。
         """
@@ -163,6 +193,9 @@ class ResolvedSecretEnvironment:
 
     def bindings(self) -> tuple[tuple[str, str, str], ...]:
         """返回按目标排序的`(注入目标, 名称, 版本)`，不含明文；用于与执行计划的绑定核对。
+
+        Returns:
+            三元组的元组，按注入目标升序；没有材料时为空元组。
 
         Raises:
             KernelError: `secret_scope_closed`，已经关闭。
@@ -185,9 +218,11 @@ class ResolvedSecretEnvironment:
             self._closed = True
 
     def __enter__(self) -> ResolvedSecretEnvironment:
+        """进入上下文，返回本对象。"""
         return self
 
     def __exit__(self, *_: object) -> None:
+        """退出上下文时清零全部材料，不吞掉异常。"""
         self.close()
 
 
@@ -218,7 +253,9 @@ def resolve_secret_environment(
     if len(bindings) > 32:
         raise KernelError("secret_limit_exceeded", "Secret引用超过数量上限")
     values: dict[str, SecretMaterial] = {}
+    # 已用过的注入目标比较键（Windows上折叠大小写），用来发现重复目标。
     comparison_targets: set[str] = set()
+    # 已取得材料的字节数合计，不得超过`MAX_SECRET_BYTES`。
     total = 0
     try:
         for binding in bindings:
@@ -246,6 +283,12 @@ def _is_valid_source(source: EnvironmentSecretSource) -> bool:
 
     名称以字母开头、最多128个字符（字母、数字、`_`、`.`、`-`）；版本去掉空白后不为空且最多
     128个字符；环境变量名以字母或`_`开头、最多128个字符（字母、数字、`_`）。
+
+    Args:
+        source: 一条来源配置。
+
+    Returns:
+        三项都合法时返回True，否则返回False。
     """
     return (
         re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", source.name) is not None
@@ -257,6 +300,10 @@ def _is_valid_source(source: EnvironmentSecretSource) -> bool:
 
 def _require_bound_material(material: SecretMaterial, binding: SecretVersionBinding) -> None:
     """要求Provider给出的材料正是计划绑定的名称与版本；不符时先清零材料再抛出。
+
+    Args:
+        material: Provider刚交出的材料。
+        binding: 执行计划冻结的绑定。
 
     Raises:
         KernelError: `secret_provider_invalid`（名称不符）、`secret_version_changed`（版本不符，
