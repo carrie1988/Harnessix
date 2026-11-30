@@ -26,10 +26,20 @@ _MAX_THREADS = 32
 
 
 class TurnStableContextSource:
-    """把一个来源的观察固定在当前Turn的首个模型步骤上。"""
+    """把一个来源的观察固定在当前Turn的首个模型步骤上。
+
+    实现`ContextSource`协议；产品装配（`product_config.agent_context`）用它包装Workspace概览来源。
+    记录只在进程内存里，按Thread保存。
+    """
 
     def __init__(self, source: ContextSource) -> None:
+        """包装一个来源，初始没有任何记录。
+
+        Args:
+            source: 被包装的来源；其ID与种类原样对外提供。
+        """
         self._source = source
+        # Thread ID到（Turn ID, Workspace路径, 首次观察），按最近使用排序，至多_MAX_THREADS项。
         self._observed: OrderedDict[UUID, tuple[UUID, str, ContextSourceObservation]] = (
             OrderedDict()
         )
@@ -50,6 +60,17 @@ class TurnStableContextSource:
         """同一Thread、Turn与Workspace下返回首次观察；否则观察被包装来源并记住结果。
 
         每个Thread只记最近一个Turn的观察，至多记_MAX_THREADS个Thread。观察失败时不记录，错误原样抛出。
+
+        Args:
+            request: 本步规划输入；使用其中的`thread_id`、`turn_id`与`workspace`判断能否复用。
+            cancel: 取消令牌，只在需要重新观察时交给被包装来源。
+
+        Returns:
+            同一Thread、Turn与Workspace下的首次观察，或本次新观察的结果。
+
+        Raises:
+            ContextSourceError: 被包装来源观察失败。
+            TurnCancelled: 重新观察期间被取消。
         """
         held = self._observed.get(request.thread_id)
         if held is not None and held[:2] == (request.turn_id, request.workspace):
