@@ -215,30 +215,57 @@ def supported_by_re2(pattern: str) -> bool:
     index, in_class = 0, False
     while index < len(pattern):
         char = pattern[index]
-        following = pattern[index + 1 : index + 2]
         if char == "\\":
-            if not in_class and following and following in "gkK123456789":
+            # 转义序列（反斜杠加下一个字符）整体跳过；字符类之外的反向引用与`\K`直接判为不支持。
+            if not in_class and _is_backtracking_escape(pattern[index + 1 : index + 2]):
                 return False
             index += 2
-            continue
-        if in_class:
+        elif in_class:
             in_class = char != "]"
             index += 1
-            continue
-        if char == "[":
-            index += 1
-            index += pattern[index : index + 1] == "^"
-            index += pattern[index : index + 1] == "]"
+        elif char == "[":
+            index = _class_body_start(pattern, index)
             in_class = True
-            continue
-        if char == "(" and following == "?" and not _supported_group(pattern[index + 2 :]):
+        elif _is_unsupported_construct(pattern, index):
             return False
-        if char in "*+?}" and following == "+":
-            return False
-        if char == "{" and not _supported_repeat(pattern[index + 1 :]):
-            return False
-        index += 1
+        else:
+            index += 1
     return True
+
+
+def _is_backtracking_escape(following: str) -> bool:
+    """反斜杠后的字符是否构成RE2不支持的转义：反向引用`\\1`到`\\9`、`\\g`、`\\k`，或`\\K`。
+
+    `following`为空（反斜杠在模式末尾）时返回False，交给RE2自己报语法错误。
+    """
+    return bool(following) and following in "gkK123456789"
+
+
+def _class_body_start(pattern: str, index: int) -> int:
+    """返回字符类`[`之后第一个普通成员的位置。
+
+    紧跟`[`的`^`表示取反，紧随其后（或紧跟`[`）的`]`是字面量成员而不是字符类的结尾，
+    两者都跳过，扫描才不会把这个`]`误当作字符类结束。
+    """
+    index += 1
+    index += pattern[index : index + 1] == "^"
+    index += pattern[index : index + 1] == "]"
+    return index
+
+
+def _is_unsupported_construct(pattern: str, index: int) -> bool:
+    """判断字符类之外、位置`index`处是否开始一个RE2不支持的写法。
+
+    三种情况：`(?`之后不是RE2接受的组写法（见`_supported_group`）；量词后紧跟`+`（占有量词）；
+    `{`开始的计数重复不被RE2接受（见`_supported_repeat`）。
+    """
+    char = pattern[index]
+    following = pattern[index + 1 : index + 2]
+    return (
+        (char == "(" and following == "?" and not _supported_group(pattern[index + 2 :]))
+        or (char in "*+?}" and following == "+")
+        or (char == "{" and not _supported_repeat(pattern[index + 1 :]))
+    )
 
 
 def _supported_group(rest: str) -> bool:

@@ -240,43 +240,71 @@ def _binding_rules(
         "timeout": read_timeout_seconds,
     }
     if issubclass(binding.output_model, ReadFileSnapshotOutput):
-        rules["random_access"] = "start_line_without_revision_is_a_fresh_observation"
-        rules["snapshot"] = {
-            "spec_version": "harnessix.read-file-snapshot/v1",
-            "algorithm": "sha256",
-            "digest_input": "complete_raw_file",
-            "max_digest_bytes": MAX_SCAN_BYTES,
-            "oversize": "omitted_limit_or_platform_limit_exceeded",
-        }
+        rules.update(_read_file_snapshot_rules())
     if issubclass(binding.input_model, SearchInput):
-        rules["search"] = search_execution_contract(
-            enable_regex_search=binding.input_model is RegexGrepInput,
-            whole_repository_glob=binding.input_model is WholeRepositoryGlobInput,
-        )
-        if issubclass(binding.input_model, GrepInput):
-            rules["grep_include"] = GREP_INCLUDE_RULE
-        if binding.output_model is GrepSnapshotOutput:
-            rules["snapshot"] = {
-                "spec_version": "harnessix.grep-snapshot/v1",
-                "algorithm": "sha256",
-                "digest_input": "complete_same_observation_raw_file",
-            }
-        if artifacts is not None:
-            rules["artifacts"] = artifacts.contract()
-            output: type[ReadContract] = ArchivedGrepOutput
-            if binding.output_model is WholeRepositoryGlobOutput:
-                output = ArchivedWholeRepositoryGlobOutput
-            elif binding.name == "glob":
-                output = ArchivedGlobOutput
-            elif binding.output_model is GrepSnapshotOutput:
-                output = ArchivedGrepSnapshotOutput
-            rules["output"] = output.model_json_schema()
+        # 新键追加在末尾；`output`已存在，绑定了Artifact存储时只替换它的值，位置不变。
+        rules.update(_search_rules(binding, artifacts))
     if binding in _GIT_BINDINGS:
         assert git_runtime is not None
         rules.update(
             implementation=git_runtime.contract()["implementation"], git=git_runtime.contract()
         )
     return rules
+
+
+def _read_file_snapshot_rules() -> dict[str, object]:
+    """快照式read_file的附加规则：随机访问的含义与整文件摘要的算法、输入和上限。"""
+    return {
+        "random_access": "start_line_without_revision_is_a_fresh_observation",
+        "snapshot": {
+            "spec_version": "harnessix.read-file-snapshot/v1",
+            "algorithm": "sha256",
+            "digest_input": "complete_raw_file",
+            "max_digest_bytes": MAX_SCAN_BYTES,
+            "oversize": "omitted_limit_or_platform_limit_exceeded",
+        },
+    }
+
+
+def _search_rules(
+    binding: _ReadBinding, artifacts: SQLiteArtifactStore | None
+) -> dict[str, object]:
+    """glob与grep的附加规则，按键的顺序依次是：
+
+    - `search`：搜索执行合同（是否启用正则、是否整仓Glob）；
+    - `grep_include`：grep的include写法规则，仅grep；
+    - `snapshot`：快照Grep的摘要算法与输入，仅快照Grep；
+    - `artifacts`与`output`：绑定了Artifact存储时，存储合同以及换成带存档字段的输出合同。
+    """
+    rules: dict[str, object] = {
+        "search": search_execution_contract(
+            enable_regex_search=binding.input_model is RegexGrepInput,
+            whole_repository_glob=binding.input_model is WholeRepositoryGlobInput,
+        )
+    }
+    if issubclass(binding.input_model, GrepInput):
+        rules["grep_include"] = GREP_INCLUDE_RULE
+    if binding.output_model is GrepSnapshotOutput:
+        rules["snapshot"] = {
+            "spec_version": "harnessix.grep-snapshot/v1",
+            "algorithm": "sha256",
+            "digest_input": "complete_same_observation_raw_file",
+        }
+    if artifacts is not None:
+        rules["artifacts"] = artifacts.contract()
+        rules["output"] = _archived_output_model(binding).model_json_schema()
+    return rules
+
+
+def _archived_output_model(binding: _ReadBinding) -> type[ReadContract]:
+    """绑定了Artifact存储时搜索工具使用的输出合同：在原输出之上增加存档字段的版本。"""
+    if binding.output_model is WholeRepositoryGlobOutput:
+        return ArchivedWholeRepositoryGlobOutput
+    if binding.name == "glob":
+        return ArchivedGlobOutput
+    if binding.output_model is GrepSnapshotOutput:
+        return ArchivedGrepSnapshotOutput
+    return ArchivedGrepOutput
 
 
 def _artifact_descriptor(
