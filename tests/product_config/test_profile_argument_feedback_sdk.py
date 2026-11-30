@@ -9,8 +9,6 @@ from typing import Any, cast
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -38,6 +36,8 @@ from harnessix.protocol.contracts import (
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

@@ -10,7 +10,6 @@ import httpx
 import pytest
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
@@ -26,6 +25,7 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.openai_chat import OpenAIChatProvider, _failed_response
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.contracts.provider import assert_failed_attempts, model_request
 from tests.deadlines import capture_deadlines

@@ -7,7 +7,6 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, Field, TypeAdapter, model_validator
 
-from harnessix.agent.models import TERMINAL_TURNS, Turn, TurnStatus, TurnStatusV18
 from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
 from harnessix.domain.models import ContractModel
 from harnessix.domain.usage import ModelAttempt, ModelIdentifier, TokenCount, UsageObservation
@@ -25,6 +24,7 @@ from harnessix.models.pricing import (
     format_amount,
     rate_units,
 )
+from harnessix.thread.models import TERMINAL_TURNS, Turn, TurnStatus, TurnStatusV18
 
 CostCategory = Literal[
     "input", "uncached_input", "cache_read_input", "cache_creation_input", "output"

@@ -17,7 +17,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from harnessix.agent.models import Budget
 from harnessix.evals.contracts import CodingEvalTask, EvalRepository
 from harnessix.evals.task_pack_contracts import (
     CodingEvalReviewFinding,
@@ -28,6 +27,7 @@ from harnessix.evals.task_pack_contracts import (
     build_coding_eval_task_pack,
     build_coding_eval_task_pack_profile,
 )
+from harnessix.thread.models import Budget
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _SOURCE_ROOT = _PROJECT_ROOT / "benchmarks/taskpacks/harnessix-engineering-v2"

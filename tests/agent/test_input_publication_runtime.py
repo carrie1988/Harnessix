@@ -8,13 +8,13 @@ import base64
 import pytest
 
 from harnessix.agent.input_publication import protect_input
-from harnessix.agent.models import TextContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, TraceContext
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TextContent, TurnStatus
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_approvals import approval
 from tests.agent.test_interactions import question, question_step

@@ -8,7 +8,13 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
+from harnessix.evals.task_pack import builtin_coding_eval_task_pack
+from harnessix.evals.task_pack_trial import _approval_decision, _drive_turn
+from harnessix.thread.models import (
     ItemStatus,
     Thread,
     ToolCallContent,
@@ -16,12 +22,6 @@ from harnessix.agent.models import (
     TrustedActionApprovalRequestContent,
     TurnStatus,
 )
-from harnessix.artifacts.contracts import ArtifactRef
-from harnessix.domain.cancellation import CancelToken, TurnCancelled
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
-from harnessix.evals.task_pack import builtin_coding_eval_task_pack
-from harnessix.evals.task_pack_trial import _approval_decision, _drive_turn
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _approval
 from tests.evals.test_grader import completed_turn, item

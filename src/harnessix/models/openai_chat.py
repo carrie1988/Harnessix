@@ -14,7 +14,6 @@ from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.completion_create_params import CompletionCreateParamsStreaming
 
 from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
-from harnessix.agent.models import Item
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.ids import new_id
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
@@ -42,6 +41,7 @@ from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseFailed,
 )
+from harnessix.thread.models import Item
 
 
 def _failure(error: Exception) -> ResponseFailed:

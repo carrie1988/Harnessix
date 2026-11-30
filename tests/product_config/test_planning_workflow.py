@@ -5,11 +5,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import Item, ItemStatus, PlanContent, PlanStep
 from harnessix.agent.planning import planning_tool_descriptor
 from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.agent_context import build_product_agent_context
 from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
+from harnessix.thread.models import Item, ItemStatus, PlanContent, PlanStep
 from tests.product_config.test_agent_context import _request
 from tests.product_config.test_coding_tool_view import _definitions, _turn
 

@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.models import Item, Turn
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.request_notes import (
     request_note_events,
@@ -20,6 +19,7 @@ from harnessix.domain.models import ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.wrap_up import WRAP_UP_STEER, WrapUpToolView
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Item, Turn
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_request_notes import turn, user, with_events
 

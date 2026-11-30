@@ -9,8 +9,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.models import Budget, ToolCallContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import ArtifactPolicy, ArtifactToolResult
@@ -18,6 +16,8 @@ from harnessix.artifacts.sqlite import SQLiteArtifactStore, records
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, ToolCallContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.artifacts.helpers import exercise, results, step

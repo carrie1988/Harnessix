@@ -10,7 +10,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config import server as product
@@ -19,6 +18,7 @@ from harnessix.product_config.session_key.binding import open_product_session_bi
 from harnessix.product_config.session_key.loader import load_session_key
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft, ThreadCreated
 from tests.agent.helpers import answer
 from tests.helpers import wait_for_turn_status
 from tests.product_config.conftest import write_config
@@ -59,8 +59,8 @@ async def test_managed_history_reader_does_not_mix_concurrent_commit_generations
 ):
     from uuid import uuid4
 
-    from harnessix.agent.models import ThreadArchived
     from harnessix.session import sqlite_publication
+    from harnessix.thread.models import ThreadArchived
     from tests.agent.test_publication import protected
 
     root = tmp_path / "state"

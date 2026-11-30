@@ -12,8 +12,8 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.reducer import replay
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 
 _SESSION_MIGRATION_SHA256 = (
     "f511dc6c2c86db4995b8a68b7812d8e6072aa82a1f19b0a559e0975a9e7d2c95",

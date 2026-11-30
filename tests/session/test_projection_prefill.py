@@ -15,7 +15,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.session import parsed_projection_cache
+from harnessix.session.parsed_projection_cache import ParsedProjectionCache
+from harnessix.session.projection_identity import identical
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     Budget,
     EffectClass,
     EventDraft,
@@ -27,10 +31,6 @@ from harnessix.agent.models import (
     TurnStarted,
     TurnStatus,
 )
-from harnessix.session import parsed_projection_cache
-from harnessix.session.parsed_projection_cache import ParsedProjectionCache
-from harnessix.session.projection_identity import identical
-from harnessix.session.sqlite import SQLiteSessionStore
 from tests.session.test_authenticated_history import binding, seed
 
 _AT = datetime(2026, 11, 18, tzinfo=UTC)

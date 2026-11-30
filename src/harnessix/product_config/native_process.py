@@ -21,7 +21,6 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, JsonValue
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import (
@@ -36,6 +35,7 @@ from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.trusted_output import trusted_process_public_output
 from harnessix.sandbox.native_policy import host_environment
 from harnessix.sandbox.native_probe import probe_native_sandbox
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import (
     ActionRoutePlan,
     TrustedToolBinding,

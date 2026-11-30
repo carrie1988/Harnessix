@@ -6,15 +6,15 @@ import json
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.domain.models import EffectClass
+from harnessix.evals.contracts import CodingEvalReport
+from harnessix.thread.models import (
     AgentFailure,
     Item,
     ItemStatus,
     TextContent,
     ToolResultContent,
 )
-from harnessix.domain.models import EffectClass
-from harnessix.evals.contracts import CodingEvalReport
 from tests.evals.test_grader import (
     CHANGED_PATH,
     completed_turn,

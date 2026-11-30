@@ -12,18 +12,6 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
-    TextContent,
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.evals.contracts import (
     CodingEvalEnvironment,
     CodingEvalReport,
@@ -38,6 +26,18 @@ from harnessix.evals.contracts import (
     EvalOutcome,
     EvalTestObservation,
     elapsed_seconds,
+)
+from harnessix.thread.models import (
+    ItemStatus,
+    PatchApprovalRequestContent,
+    PatchBatchApprovalRequestContent,
+    ProcessApprovalRequestContent,
+    TextContent,
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
 )
 
 

@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import TextContent, ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent_cli import ThinAgentCLI
 from harnessix.app_server.server import AgentProtocolServer
@@ -18,6 +17,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TextContent, ToolResultContent
 from tests.agent.helpers import answer
 
 
@@ -276,7 +276,7 @@ async def test_an_approval_answered_after_the_deadline_ends_the_turn_on_its_time
             async def prompt(self, text: str) -> str:
                 turn = (await store.get_thread(thread.thread_id)).turns[-1]
                 monkeypatch.setattr(
-                    "harnessix.agent.approvals.utc_now",
+                    "harnessix.thread.approvals.utc_now",
                     lambda: turn.created_at + timedelta(seconds=61),
                 )
                 return await super().prompt(text)

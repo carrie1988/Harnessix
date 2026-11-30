@@ -12,10 +12,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from harnessix.agent.models import TextContent, ToolCallContent, Turn
 from harnessix.agent.ports import ModelToolCallAdmission, ModelToolSelection, ModelToolView
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ToolDescriptor
+from harnessix.thread.models import TextContent, ToolCallContent, Turn
 
 # 运行中的一轮按Ctrl+F，或检查点询问时选“收尾”。
 WRAP_UP_STEER: Final = (

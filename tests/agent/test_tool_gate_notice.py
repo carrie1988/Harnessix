@@ -6,18 +6,18 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.agent.ports import ModelToolSelection
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.models._chat_mapping import build_request
+from harnessix.models.config import OpenAIChatConfig
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     Item,
     ItemStatus,
     ToolCallContent,
     ToolResultContent,
     TurnStatus,
 )
-from harnessix.agent.ports import ModelToolSelection
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.models._chat_mapping import build_request
-from harnessix.models.config import OpenAIChatConfig
-from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools, answer
 from tests.agent.test_stable_tool_catalog import RecordingProvider, call
 from tests.contracts.provider import model_request

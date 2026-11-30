@@ -13,8 +13,6 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.approvals import approval_for
-from harnessix.agent.models import ItemDelta, QuestionRequestContent
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer, ConnectionState
@@ -46,6 +44,8 @@ from harnessix.sdk.agent_client import (
     SubprocessAgentTransport,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import approval_for
+from harnessix.thread.models import ItemDelta, QuestionRequestContent
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.artifacts.helpers import exercise, results

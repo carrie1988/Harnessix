@@ -4,7 +4,13 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
+from harnessix.domain.errors import AgentFailure, FailureCategory
+from harnessix.domain.models import EffectClass
+from harnessix.models._chat_mapping import build_request
+from harnessix.models._history import InvalidModelRequest, messages_for, tool_alias
+from harnessix.models.config import ChatCapabilities, OpenAIChatConfig
+from harnessix.models.contracts import ModelRequest
+from harnessix.thread.models import (
     Item,
     ItemContent,
     ItemStatus,
@@ -14,12 +20,6 @@ from harnessix.agent.models import (
     ToolCallContent,
     ToolResultContent,
 )
-from harnessix.domain.errors import AgentFailure, FailureCategory
-from harnessix.domain.models import EffectClass
-from harnessix.models._chat_mapping import build_request
-from harnessix.models._history import InvalidModelRequest, messages_for, tool_alias
-from harnessix.models.config import ChatCapabilities, OpenAIChatConfig
-from harnessix.models.contracts import ModelRequest
 from tests.contracts.provider import model_request
 
 

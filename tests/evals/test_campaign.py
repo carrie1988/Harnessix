@@ -8,7 +8,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import TurnStatus, Usage
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ContractModel
 from harnessix.domain.usage import UsageObservation
@@ -30,6 +29,7 @@ from harnessix.evals.report import (
     write_eval_campaign_report,
 )
 from harnessix.models.costs import bind_price, build_cost_report
+from harnessix.thread.models import TurnStatus, Usage
 from tests.evals.test_grader import (
     BASELINE_REVISION,
     completed_turn,

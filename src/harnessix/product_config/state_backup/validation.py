@@ -14,7 +14,6 @@ from uuid import UUID
 import aiosqlite
 from pydantic import JsonValue
 
-from harnessix.agent.models import Thread
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
 from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.artifacts.reference import validate_artifact_reference
@@ -40,6 +39,7 @@ from harnessix.session.maintenance_io import MaintenanceIOControl
 from harnessix.session.sqlite_publication import authenticated_events
 from harnessix.session.store_publication import SessionPublicationBinding
 from harnessix.sqlite_database import readonly_database
+from harnessix.thread.models import Thread
 
 # 冻结已发布的完整v30/v31/v32迁移集合，不能用当前资源或任意旧前缀替代原合同。
 _SESSION_MIGRATION_CHECKSUMS = (

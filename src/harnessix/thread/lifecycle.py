@@ -8,7 +8,15 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.models import (
+from harnessix.context.compaction_window import active_model_history_source
+from harnessix.context.tool_result_contracts import ToolResultViewDecision, ToolResultViewPolicy
+from harnessix.context.tool_result_view import (
+    PreparedModelHistory,
+    history_items,
+    prepare_model_history_items,
+)
+from harnessix.domain.errors import KernelError
+from harnessix.thread.models import (
     ForkArtifactOwner,
     Item,
     Thread,
@@ -18,14 +26,6 @@ from harnessix.agent.models import (
     ToolResultContent,
     TurnStatus,
 )
-from harnessix.context.compaction_window import active_model_history_source
-from harnessix.context.tool_result_contracts import ToolResultViewDecision, ToolResultViewPolicy
-from harnessix.context.tool_result_view import (
-    PreparedModelHistory,
-    history_items,
-    prepare_model_history_items,
-)
-from harnessix.domain.errors import KernelError
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,24 +6,6 @@ from uuid import UUID, uuid5
 
 import pytest
 
-from harnessix.agent.approvals import request_fingerprint
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    ProcessApprovalRequestContent,
-    TextContent,
-    ThreadCreated,
-    ToolCallContent,
-    TurnStarted,
-    TurnStateChanged,
-    TurnStatus,
-    Usage,
-    UsageRecorded,
-)
-from harnessix.agent.reducer import get_turn
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
@@ -42,6 +24,24 @@ from harnessix.processes.bridge_contracts import (
     process_call_request_id,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import request_fingerprint
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    ProcessApprovalRequestContent,
+    TextContent,
+    ThreadCreated,
+    ToolCallContent,
+    TurnStarted,
+    TurnStateChanged,
+    TurnStatus,
+    Usage,
+    UsageRecorded,
+)
+from harnessix.thread.reducer import get_turn
 from harnessix.tools.workspace import digest
 
 

@@ -13,7 +13,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
 from dataclasses import dataclass, field
 
-from harnessix.agent.models import EventPayload, Thread, UsageRecorded
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models.contracts import (
@@ -22,6 +21,7 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
     ToolCallRejected,
 )
+from harnessix.thread.models import EventPayload, Thread, UsageRecorded
 
 AttemptFact = ModelAttemptStarted | ModelUsageObserved | ModelAttemptFinished
 

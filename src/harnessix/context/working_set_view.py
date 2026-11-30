@@ -8,14 +8,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from harnessix.agent.models import (
-    Item,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-)
 from harnessix.context.compaction_window import prepare_active_model_history
 from harnessix.context.tool_result_contracts import (
     STALE_TOOL_RESULT_VERSION,
@@ -28,6 +20,14 @@ from harnessix.context.tool_result_view import (
     PreparedModelHistory,
     canonical_json_bytes,
     view_history_sha256,
+)
+from harnessix.thread.models import (
+    Item,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
 )
 
 # 占位只携带短标量（路径、行号、revision、摘要等），不复制任何长正文。

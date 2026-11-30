@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
+from harnessix.domain.ids import new_id
+from harnessix.models.contracts import ResponseFailed
+from harnessix.models.scripted import FakeProvider, ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     Budget,
     CompactionContent,
     ErrorContent,
@@ -22,13 +28,7 @@ from harnessix.agent.models import (
     TurnStateChanged,
     TurnStatus,
 )
-from harnessix.agent.reducer import replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
-from harnessix.domain.ids import new_id
-from harnessix.models.contracts import ResponseFailed
-from harnessix.models.scripted import FakeProvider, ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 

@@ -7,17 +7,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.step_notices import (
     MAX_STEP_NOTICE_CHARS,
@@ -35,6 +24,17 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 PREFIX = "[Harnessix host notice] "

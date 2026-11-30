@@ -12,7 +12,6 @@ import pytest
 from textual.pilot import Pilot
 from textual.widgets import Input
 
-from harnessix.agent.models import ApprovalRequestContent, TextContent
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -39,6 +38,7 @@ from harnessix.product_ui.turn_pacing import WRAP_UP_MESSAGE
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ApprovalRequestContent, TextContent
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.product_ui.test_app_interactions import _turn_status, _wait_until
 

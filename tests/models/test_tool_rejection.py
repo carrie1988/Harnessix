@@ -12,17 +12,6 @@ import pytest
 from openai.types.chat import ChatCompletionChunk
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    Item,
-    ItemContent,
-    ItemStatus,
-    TextContent,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    Usage,
-)
-from harnessix.agent.tool_rejections import rejection_feedback
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure, FailureCategory
 from harnessix.domain.models import EffectClass
@@ -47,6 +36,17 @@ from harnessix.models.contracts import (
     ToolCallRejected,
 )
 from harnessix.models.openai_chat import OpenAIChatProvider
+from harnessix.thread.models import (
+    Item,
+    ItemContent,
+    ItemStatus,
+    TextContent,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    Usage,
+)
+from harnessix.thread.tool_rejections import rejection_feedback
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire, wire
 

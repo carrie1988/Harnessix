@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -60,6 +59,7 @@ from harnessix.protocol.contracts import (
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent
 from tests.agent.helpers import answer
 from tests.agent.test_publication import protected
 from tests.product_config.conftest import write_config

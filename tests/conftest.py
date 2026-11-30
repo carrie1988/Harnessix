@@ -71,7 +71,29 @@ LEGACY_PRODUCT_CONFIG_MODULES = {
     for package, members in _PRODUCT_CONFIG_SUBPACKAGES.items()
     for old, member in members.items()
 }
-LEGACY_MODULE_NAMES = {**LEGACY_VOCABULARY_MODULES, **LEGACY_PRODUCT_CONFIG_MODULES}
+# Thread的状态模型与归约规则由内核包移入`harnessix.thread`（ADR 0198）；两个模块同时改了名。
+LEGACY_THREAD_MODULES = {
+    "harnessix.agent.models": "harnessix.thread.models",
+    "harnessix.agent.event_compatibility": "harnessix.thread.event_compatibility",
+    "harnessix.agent.reducer": "harnessix.thread.reducer",
+    "harnessix.agent.reducer_support": "harnessix.thread.reducer_support",
+    "harnessix.agent.item_reducer": "harnessix.thread.item_reducer",
+    "harnessix.agent.turn_reducer": "harnessix.thread.turn_reducer",
+    "harnessix.agent.compaction_reducer": "harnessix.thread.compaction_reducer",
+    "harnessix.agent.trusted_action_reducer": "harnessix.thread.trusted_action_reducer",
+    "harnessix.agent.attempt_accounting": "harnessix.thread.attempt_accounting",
+    "harnessix.agent.batch_patching": "harnessix.thread.patch_batch_effects",
+    "harnessix.agent.approvals": "harnessix.thread.approvals",
+    "harnessix.agent.lifecycle": "harnessix.thread.lifecycle",
+    "harnessix.agent.execution": "harnessix.thread.execution_scope",
+    "harnessix.agent.tool_rejections": "harnessix.thread.tool_rejections",
+    "harnessix.agent.trusted_action_contracts": "harnessix.thread.trusted_action_contracts",
+}
+LEGACY_MODULE_NAMES = {
+    **LEGACY_VOCABULARY_MODULES,
+    **LEGACY_PRODUCT_CONFIG_MODULES,
+    **LEGACY_THREAD_MODULES,
+}
 
 
 def _alias_legacy_module_names() -> None:

@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.tool_rejections import rejection_result
 from harnessix.domain.errors import KernelError
 from harnessix.product_ui.tool_summary import approval_text, tool_call_text, tool_result_text
 from harnessix.protocol.contracts import (
@@ -16,6 +15,7 @@ from harnessix.protocol.contracts import (
     PublicToolCallContent,
     PublicToolResultContent,
 )
+from harnessix.thread.tool_rejections import rejection_result
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
 
 

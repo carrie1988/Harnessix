@@ -6,10 +6,10 @@ import hashlib
 
 import pytest
 
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.delivery.test_trusted_action_patch import _approval, _proposal
 from tests.product_config.test_patch_precondition_rejection import (

@@ -15,7 +15,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
@@ -33,6 +32,7 @@ from harnessix.product_config.action_composition import (
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.product_ui.diff_view import readable_diff
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.preparation_rejection import workspace_patch_planning_rejection
 from harnessix.trusted_actions.router import TrustedActionRouter

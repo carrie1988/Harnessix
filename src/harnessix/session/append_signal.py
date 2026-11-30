@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from harnessix.agent.models import Thread
+from harnessix.thread.models import Thread
 
 
 class AppendSignal:

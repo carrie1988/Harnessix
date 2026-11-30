@@ -9,19 +9,6 @@ from uuid import UUID, uuid4
 
 from pydantic import JsonValue
 
-from harnessix.agent.models import (
-    Budget,
-    CompactionWindow,
-    Item,
-    ItemContent,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.step_notices import step_notice_item_id
 from harnessix.domain.cancellation import CancelToken
@@ -40,6 +27,19 @@ from harnessix.product_config.command_ledger import (
     CommandLedgerNotices,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    CompactionWindow,
+    Item,
+    ItemContent,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+)
 from tests.agent.helpers import answer
 
 SHELL = "exec_command.sandbox"

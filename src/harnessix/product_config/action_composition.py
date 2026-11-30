@@ -9,7 +9,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal
 
-from harnessix.agent.models import Thread, ToolCallContent
 from harnessix.agent.runtime import ApprovalResponder
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.rollback_action import (
@@ -72,6 +71,7 @@ from harnessix.product_config.workspace_rollback import (
 )
 from harnessix.secrets.provider import SecretProvider
 from harnessix.secrets.publication import SecretPublicationScope
+from harnessix.thread.models import Thread, ToolCallContent
 from harnessix.trusted_actions.agent_gateway import (
     RouterBackedAgentActionGateway,
     TrustedActionReviewProvider,

@@ -36,7 +36,6 @@ related_tests:
   - tests/artifacts/test_runtime.py
   - tests/artifacts/test_recovery.py
   - tests/artifacts/test_batch_diff.py
-  - tests/artifacts/test_batch_diff_crash.py
   - tests/artifacts/test_process_output_upgrade.py
   - tests/artifacts/test_legacy_process_output_reader.py
   - tests/artifacts/test_model_history.py
@@ -671,15 +670,14 @@ collect(limit, after):
 | Runtime装配 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `AgentRuntime.__init__`、`_record_tool_result` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_misconfigured_publisher_is_not_silently_used`、`test_default_definitions_unchanged_and_artifact_policy_is_versioned` | 同Session/Scoped绑定与工具版本 |
 | 搜索捕获和读取Tool | [`runtime.py`](../../src/harnessix/tools/runtime.py) | `execute_scoped`、`_read_artifact`、`artifact_workspace_scope` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_glob_archive_and_incomplete_grep_are_truthful`、`test_read_tool_uses_actual_thread_and_rebound_workspace` | 受信Scope和真实完整性 |
 | 取消线性化 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_record_tool_result` | [`test_recovery.py`](../../tests/artifacts/test_recovery.py) | `test_cancel_linearizes_with_artifact_transaction` | 提交前回滚或提交后成对事实 |
-| Batch Diff | [`batch_diff.py`](../../src/harnessix/artifacts/batch_diff.py) | `SQLiteBatchDiffPublisher.append`、`_prepare` | [`test_batch_diff.py`](../../tests/artifacts/test_batch_diff.py) | `test_real_plan_and_effect_are_distinct_atomic_refs`、`test_partial_unknown_reports_do_not_invent_edits` | 两用途、真实证据和Unknown |
-| Batch崩溃恢复 | [`batch_diff.py`](../../src/harnessix/artifacts/batch_diff.py) | `append`异常确认分支 | [`test_batch_diff_crash.py`](../../tests/artifacts/test_batch_diff_crash.py) | `test_real_exit_atomic_report_and_facts_no_write_replay` | 真退出不重放写入 |
+| Batch Diff | `batch_diff.py` | `SQLiteBatchDiffPublisher.append`、`_prepare` | [`test_batch_diff.py`](../../tests/artifacts/test_batch_diff.py) | `test_real_plan_and_effect_are_distinct_atomic_refs`、`test_partial_unknown_reports_do_not_invent_edits` | 两用途、真实证据和Unknown |
 | 历史Process正文 | [`output_artifact.py`](../../src/harnessix/processes/output_artifact.py)、[`sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `parse_process_output_document`、`_validate_process_output_body` | [`test_legacy_process_output_reader.py`](../../tests/artifacts/test_legacy_process_output_reader.py) | `test_historical_process_output_is_binary_safe_and_canonical`、`test_historical_process_output_rejects_tampered_chunks` | 只读Base64、顺序、摘要、完整性与冻结Schema |
 | Trusted Process终态输出 | [`action_output_store.py`](../../src/harnessix/artifacts/action_output_store.py) | `ActionOutputArtifactMixin.publish_action_output`、`validate_action_output_reference`、`validate_action_output_body` | [`test_store.py`](../../tests/artifacts/test_store.py)、[`test_process_output_upgrade.py`](../../tests/artifacts/test_process_output_upgrade.py) | Action输出发布、引用、正文和migration25回归 | 查询优先发布、Session反向授权和正文摘要一致性 |
 | 模型历史顺序 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_verify_history_artifacts` | [`test_model_history.py`](../../tests/artifacts/test_model_history.py) | `test_invalid_history_stops_before_provider`、`test_verifier_cancellation_timeout_drains_without_provider_or_decision` | 发网前验证与取消排空 |
 | 协议读取 | [`artifacts.py`](../../src/harnessix/app_server/artifacts.py) | `ScopedProtocolArtifactReader.read` | [`test_sdk.py`](../../tests/artifacts/test_sdk.py) | `test_real_sdk_reads_beyond_preview_without_exposing_host_scope` | SDK分页不暴露内部Scope |
 | 数据库迁移 | [`0006_artifacts.sql`](../../src/harnessix/session/migrations/0006_artifacts.sql)、[`0009_batch_diff_artifacts.sql`](../../src/harnessix/session/migrations/0009_batch_diff_artifacts.sql)、[`0011_process_output_artifacts.sql`](../../src/harnessix/session/migrations/0011_process_output_artifacts.sql) | Artifact表v6/v9/v11 | [`test_batch_diff_upgrade.py`](../../tests/artifacts/test_batch_diff_upgrade.py)、[`test_process_output_upgrade.py`](../../tests/artifacts/test_process_output_upgrade.py) | `test_real_migration9_exit_preserves_original_artifact_and_events`、`test_migration11_exit_is_atomic_and_preserves_existing_artifact` | 迁移原子性和旧字节保持 |
 | 发布时间与共库维护 | [`persistence.py`](../../src/harnessix/artifacts/persistence.py)、[`0026_store_maintenance.sql`](../../src/harnessix/session/migrations/0026_store_maintenance.sql)、`maintenance_execution.py` | `insert_artifact`、`_expire_artifact`、`_delete_session_thread` | `test_store_maintenance.py`及Artifact升级测试 | 容量、accepted保护、批次恢复、Restore | 显式列写入、Body先Tombstone、整Thread后删Manifest |
-| Fork Owner | [`lifecycle.py`](../../src/harnessix/agent/lifecycle.py) | `_artifact_owners` | [`test_thread_lifecycle.py`](../../tests/context/test_thread_lifecycle.py) | `test_nested_fork_keeps_original_artifact_owner_and_inherited_history` | 嵌套Fork保留原归属 |
+| Fork Owner | [`lifecycle.py`](../../src/harnessix/thread/lifecycle.py) | `_artifact_owners` | [`test_thread_lifecycle.py`](../../tests/context/test_thread_lifecycle.py) | `test_nested_fork_keeps_original_artifact_owner_and_inherited_history` | 嵌套Fork保留原归属 |
 
 ### 20.1 推荐源码阅读路线
 
@@ -948,7 +946,7 @@ action_review分支调用原[`protect_review_jsonl`](../../src/harnessix/domain/
 
 用户取消正在运行的命令时，Runtime在`_finish`里对未结算调用做对账：进程已被终止，Router给出确定终态（`failed`/`process_cancelled`）和输出摘要，随后由Owner重建正文并经`publish_action_output`发布。此前发布沿用执行准入`ToolExecutionScope.for_pending_call`，它要求Turn处于`EXECUTING_TOOLS`；取消收尾时Turn已是`CANCELLING`，发布被`tool_scope_mismatch`拒绝，网关按输出阶段失败处理，确定的终态被降级为`unknown`，Turn以`uncertain_effect`中断（Beta反馈HX-10）。
 
-发布命令输出只是结算已经执行过的Process，不授予任何执行许可，因此改用宿主核对用的[`inspection_scope`](../../src/harnessix/agent/patching.py)：调用须属于当前活跃Turn且仍未结算，不限定Turn阶段；是否已批准、Plan是否匹配仍由`_require_approved_process_output`核对，未批准的调用不会因此获得发布资格。执行准入本身（`for_pending_call`）没有放宽。
+发布命令输出只是结算已经执行过的Process，不授予任何执行许可，因此改用宿主核对用的`inspection_scope`：调用须属于当前活跃Turn且仍未结算，不限定Turn阶段；是否已批准、Plan是否匹配仍由`_require_approved_process_output`核对，未批准的调用不会因此获得发布资格。执行准入本身（`for_pending_call`）没有放宽。
 
 | 场景 | 此前 | 现在 |
 |---|---|---|

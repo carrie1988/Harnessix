@@ -10,7 +10,12 @@ from uuid import RFC_4122
 import aiosqlite
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
+from harnessix.models.scripted import FakeProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     AgentEvent,
     Budget,
     EventDraft,
@@ -22,12 +27,7 @@ from harnessix.agent.models import (
     TurnStateChanged,
     TurnStatus,
 )
-from harnessix.agent.reducer import replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.domain.errors import KernelError
-from harnessix.domain.ids import new_id
-from harnessix.models.scripted import FakeProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 
 
 async def create(store: SQLiteSessionStore, workspace: Path):
@@ -388,11 +388,11 @@ async def test_terminal_cannot_reopen(tmp_path: Path) -> None:
 
 
 async def test_tool_result_pairing_and_order_in_reducer(tmp_path: Path) -> None:
-    from harnessix.agent.models import (
+    from harnessix.models.scripted import ScriptedProvider
+    from harnessix.thread.models import (
         ItemFinished,
         ToolCallContent,
     )
-    from harnessix.models.scripted import ScriptedProvider
     from tests.agent.helpers import RecordingTools, answer, tool_step
 
     store = SQLiteSessionStore(tmp_path / "sessions.db")

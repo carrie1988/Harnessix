@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from harnessix.agent.models import ToolCallContent, ToolCallRejectionContent, ToolResultContent
 from harnessix.models._history import (
     InvalidModelRequest,
     budget_instruction,
@@ -18,6 +17,7 @@ from harnessix.models._json import strict_json
 from harnessix.models._tool_schema import provider_tool_schema
 from harnessix.models.config import AnthropicConfig
 from harnessix.models.contracts import ModelRequest
+from harnessix.thread.models import ToolCallContent, ToolCallRejectionContent, ToolResultContent
 
 
 def build_request(

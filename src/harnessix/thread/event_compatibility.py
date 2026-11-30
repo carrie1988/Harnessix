@@ -2,7 +2,22 @@
 
 from __future__ import annotations
 
-from harnessix.agent.models import (
+from harnessix.context.compaction_ledger_contracts import CompactionEvent
+from harnessix.context.contracts import (
+    ContextInspectionV2,
+    ContextInspectionV3,
+    ContextPrepared,
+)
+from harnessix.context.tool_result_contracts import (
+    ModelHistoryInspectionV2,
+    ModelHistoryInspectionV3,
+)
+from harnessix.domain.usage import (
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+)
+from harnessix.thread.models import (
     ApprovalRequestContent,
     CompactionContent,
     CompactionWindowActivated,
@@ -28,21 +43,6 @@ from harnessix.agent.models import (
     TurnStarted,
     TurnStateChanged,
     TurnStatus,
-)
-from harnessix.context.compaction_ledger_contracts import CompactionEvent
-from harnessix.context.contracts import (
-    ContextInspectionV2,
-    ContextInspectionV3,
-    ContextPrepared,
-)
-from harnessix.context.tool_result_contracts import (
-    ModelHistoryInspectionV2,
-    ModelHistoryInspectionV3,
-)
-from harnessix.domain.usage import (
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
 )
 
 

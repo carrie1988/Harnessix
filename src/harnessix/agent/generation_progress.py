@@ -20,9 +20,9 @@ from time import monotonic
 from typing import Final, NamedTuple
 from uuid import UUID, uuid5
 
-from harnessix.agent.models import ItemDelta
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models.contracts import ModelRequest, ProviderEvent, ToolArgumentsProgress
+from harnessix.thread.models import ItemDelta
 
 GENERATION_PROGRESS_VERSION: Final = "harnessix.generation-progress/v1"
 COMPACTION_PROGRESS_VERSION: Final = "harnessix.compaction-progress/v1"

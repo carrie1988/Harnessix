@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator
 from uuid import uuid4
 
-from harnessix.agent.models import Usage
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.usage import (
     ModelAttemptFinished,
@@ -22,6 +21,7 @@ from harnessix.models.contracts import (
     TextDelta,
     TextStarted,
 )
+from harnessix.thread.models import Usage
 
 
 class SoakProvider:

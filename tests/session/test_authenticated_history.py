@@ -13,17 +13,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    AgentEvent,
-    Budget,
-    EventDraft,
-    ItemStarted,
-    TextContent,
-    ThreadArchived,
-    ThreadCreated,
-    TurnStarted,
-)
-from harnessix.agent.reducer import replay
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.contracts import SecretReference
@@ -35,6 +24,17 @@ from harnessix.session import sqlite_history as history_module
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.sqlite_history import AuthenticatedThreadHistory
 from harnessix.session.store_publication import SessionPublicationBinding
+from harnessix.thread.models import (
+    AgentEvent,
+    Budget,
+    EventDraft,
+    ItemStarted,
+    TextContent,
+    ThreadArchived,
+    ThreadCreated,
+    TurnStarted,
+)
+from harnessix.thread.reducer import replay
 
 KEY = bytes(range(32))
 
@@ -769,8 +769,6 @@ async def test_original_full_history_limits_are_not_bypassed(tmp_path, monkeypat
 
 
 async def test_real_runtime_and_fork_history_keep_original_metadata_semantics(tmp_path):
-    from harnessix.agent.lifecycle import prepare_fork_snapshot
-    from harnessix.agent.models import ThreadForked
     from harnessix.agent.runtime import AgentRuntime
     from harnessix.context.tool_result_contracts import ToolResultViewPolicy
     from harnessix.models.contracts import (
@@ -781,6 +779,8 @@ async def test_real_runtime_and_fork_history_keep_original_metadata_semantics(tm
         TextStarted,
     )
     from harnessix.models.scripted import ScriptedProvider
+    from harnessix.thread.lifecycle import prepare_fork_snapshot
+    from harnessix.thread.models import ThreadForked
 
     with binding() as proof:
         store = SQLiteSessionStore(tmp_path / "state.db", publication=proof)

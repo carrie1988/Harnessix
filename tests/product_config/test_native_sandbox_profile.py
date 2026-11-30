@@ -14,7 +14,6 @@ from typing import Any
 
 import pytest
 
-from harnessix.agent.models import TrustedActionApprovalRequestContent
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.processes.supervisor import PosixProcessSupervisor
@@ -33,6 +32,7 @@ from harnessix.product_config.native_sandbox import (
 from harnessix.product_config.process_command import RunCommandInput
 from harnessix.sandbox.native_contracts import HostSandboxProbeV2
 from harnessix.sandbox.native_probe import probe_native_sandbox
+from harnessix.thread.models import TrustedActionApprovalRequestContent
 from harnessix.trusted_actions.router import ActionPlanningContext
 from tests.product_config.test_native_process_profile import native_profile
 

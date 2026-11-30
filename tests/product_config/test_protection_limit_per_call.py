@@ -14,20 +14,20 @@ from typing import Any
 
 import pytest
 
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import (
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.models.tool_result_text import tool_result_text
 from harnessix.secrets import publication
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import (
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.test_publication import CANARY, REFERENCE, protected
 from tests.agent.test_tool_result_protection_limit import ARCHIVE_ONLY_LIMIT, GREP, tool_calls
 from tests.delivery.test_trusted_action_patch import _proposal

@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import Budget
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService, _budget
@@ -18,6 +17,7 @@ from harnessix.protocol.contracts import PublicBudget
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget
 from tests.helpers import wait_for_turn_status
 
 

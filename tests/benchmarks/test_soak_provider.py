@@ -4,7 +4,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import Budget, Item, ItemStatus, TextContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
@@ -17,6 +16,7 @@ from harnessix.models.contracts import (
     TextStarted,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, Item, ItemStatus, TextContent, TurnStatus
 from scripts.soak_provider import SoakProvider, SoakSummaryProvider
 
 

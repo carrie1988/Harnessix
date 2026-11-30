@@ -8,7 +8,6 @@ import httpx
 import pytest
 
 from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
-from harnessix.agent.models import TextContent, ToolResultContent
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models import openai_chat
 from harnessix.models._chat_input_anchor import CompletedChatInput
@@ -17,6 +16,7 @@ from harnessix.models._history import InvalidModelRequest, encode_json, tool_ali
 from harnessix.models.config import ChatCapabilities, OpenAIChatConfig
 from harnessix.models.contracts import ModelInputTokenEstimator
 from harnessix.models.openai_chat import OpenAIChatProvider
+from harnessix.thread.models import TextContent, ToolResultContent
 from tests.contracts.provider import model_request
 from tests.models.test_chat_mapping import call, item
 from tests.models.wire import WireStream, response, text_frames

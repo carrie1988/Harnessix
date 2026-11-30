@@ -9,11 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -29,6 +24,11 @@ from harnessix.product_config.action_contracts import build_product_action_confi
 from harnessix.product_config.action_runtime import open_default_product_action_runtime
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TurnStatus,
+)
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 

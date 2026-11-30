@@ -7,8 +7,6 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.models.contracts import (
@@ -19,6 +17,8 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 
 

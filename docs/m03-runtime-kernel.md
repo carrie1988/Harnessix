@@ -66,11 +66,11 @@ supersedes: []
 ## 2. 模块
 
 ~~~text
-harnessix.agent.models        领域契约和生命周期
-harnessix.agent.reducer       纯函数事件投影与不变量
+harnessix.thread.models        领域契约和生命周期
+harnessix.thread.reducer       纯函数事件投影与不变量
 harnessix.agent.runtime       进程内 Loop、取消、恢复
 harnessix.agent.cancellation  可协作取消的异步 I/O
-harnessix.agent.approvals     审批指纹、查询与持久截止时间
+harnessix.thread.approvals     审批指纹、查询与持久截止时间
 harnessix.agent.errors        统一失败类别、KernelError 与 AgentFailure
 harnessix.agent.telemetry     安全遥测包装与运行片段诊断
 harnessix.agent.ports         ToolRuntime 端口

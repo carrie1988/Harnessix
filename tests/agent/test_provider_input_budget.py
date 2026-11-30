@@ -12,7 +12,6 @@ from harnessix.agent.model_input_budget import (
     estimate_model_input_tokens,
     estimate_request_input_tokens,
 )
-from harnessix.agent.models import Budget, TurnStatus, Usage
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.tool_result_view import history_document
 from harnessix.domain.usage import ModelAttemptStarted, ModelUsageObserved
@@ -23,6 +22,7 @@ from harnessix.models.contracts import ModelInputTokenEstimator
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, TurnStatus, Usage
 from tests.agent.helpers import RecordingTools, answer
 from tests.agent.test_runtime_sampled_token_budget import accounted_read_step
 from tests.contracts.provider import model_request
@@ -190,7 +190,7 @@ async def test_third_party_fallback_unchanged(tmp_path):
 
 
 async def test_real_sdk_bounded_source_pages_have_prepaid_feedback_and_durable_evidence(tmp_path):
-    from harnessix.agent.models import ToolResultContent
+    from harnessix.thread.models import ToolResultContent
     from harnessix.tools.runtime import CodingToolRuntime
     from tests.models.wire import call as wire_call
     from tests.models.wire import chunk, frame

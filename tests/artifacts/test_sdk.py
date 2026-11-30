@@ -5,8 +5,6 @@ import json
 import httpx
 import pytest
 
-from harnessix.agent.models import TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
@@ -14,6 +12,8 @@ from harnessix.models._history import tool_alias
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.models.wire import WireStream, chunk, frame, response, text_frames
 

@@ -2,7 +2,7 @@
 
 
 def test_original_budget_default_has_declared_float_type_without_changing_limit():
-    from harnessix.agent.models import Budget
+    from harnessix.thread.models import Budget
 
     budget = Budget()
     assert type(budget.timeout_seconds) is float and budget.timeout_seconds == 120

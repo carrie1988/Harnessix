@@ -6,19 +6,6 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol, cast
 
-from harnessix.agent.approvals import (
-    approval_matches,
-    tool_fingerprint,
-    trusted_action_invocation_id,
-)
-from harnessix.agent.models import (
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-)
-from harnessix.agent.trusted_action_contracts import TrustedActionReview
 from harnessix.domain.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
@@ -29,6 +16,19 @@ from harnessix.domain.models import (
     ToolDescriptor,
 )
 from harnessix.execution.contracts import canonical_digest
+from harnessix.thread.approvals import (
+    approval_matches,
+    tool_fingerprint,
+    trusted_action_invocation_id,
+)
+from harnessix.thread.models import (
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+)
+from harnessix.thread.trusted_action_contracts import TrustedActionReview
 from harnessix.trusted_actions.agent_gateway_invocation import build_agent_action_invocation
 from harnessix.trusted_actions.agent_gateway_output import (
     SecretOutputProtection,

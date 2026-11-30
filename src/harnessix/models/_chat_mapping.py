@@ -6,7 +6,6 @@ from typing import Any
 
 from pydantic import JsonValue
 
-from harnessix.agent.models import ToolCallContent, ToolCallRejectionContent, ToolResultContent
 from harnessix.models._history import (
     InvalidModelRequest,
     budget_instruction,
@@ -19,6 +18,7 @@ from harnessix.models._history import (
 from harnessix.models._tool_schema import provider_tool_schema
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.contracts import ModelRequest
+from harnessix.thread.models import ToolCallContent, ToolCallRejectionContent, ToolResultContent
 
 
 def _thinking_switch(

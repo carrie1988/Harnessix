@@ -5,16 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.models import (
-    ItemStatus,
-    QuestionAnswerContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.reducer_support import pending_calls
 from harnessix.agent.trusted_action_runtime import (
     TrustedActionSessionRuntime,
     action_owned,
@@ -23,6 +13,16 @@ from harnessix.agent.trusted_action_runtime import (
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import EffectClass
+from harnessix.thread.models import (
+    ItemStatus,
+    QuestionAnswerContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer_support import pending_calls
 
 type TurnStateTransition = Callable[[UUID, UUID, TurnStatus], Awaitable[Thread]]
 

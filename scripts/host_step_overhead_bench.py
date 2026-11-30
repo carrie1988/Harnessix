@@ -27,7 +27,6 @@ from tempfile import TemporaryDirectory
 from time import perf_counter, process_time
 from uuid import uuid4
 
-from harnessix.agent.models import Usage
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.usage import (
@@ -52,6 +51,7 @@ from harnessix.product_config.native_process import EXTERNAL_BOUNDARY_ENVIRONMEN
 from harnessix.product_config.runtime import build_provider_bundle
 from harnessix.protocol.contracts import PublicBudget, PublicEvent
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
+from harnessix.thread.models import Usage
 from integrations.harbor.harnessix_configs import action_config, product_config
 from integrations.harbor.protocol_runner import drive_protocol_trial
 from integrations.harbor.task_environment import API_KEY_VARIABLE

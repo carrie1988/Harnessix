@@ -19,7 +19,6 @@ related_tests:
   - tests/product_config/test_optional_pre_edit_profile.py
   - tests/tools/test_grep_snapshot_runtime.py
   - tests/context/test_planning_anchors.py
-  - tests/context/test_planning_compaction_runtime.py
   - tests/context/test_engine.py
   - tests/context/test_sources.py
   - tests/context/test_tool_result_view.py
@@ -59,7 +58,7 @@ supersedes: []
 [`planning_history_anchors`](../../src/harnessix/agent/planning.py)核对最新计划与原调用／短结果，
 仅固定完整配对组；正常、反应式及压力压缩都不删Pin或扩大预算，旧窗口沿持久事实重放。
 接口、费用取舍与失败流程见[统一设计](../changes/swebench-adapter-verified-25-pilot.md#原生规划控制候选默认关闭真实质量未验收)，
-真实Runtime连续窗口回归见[测试](../../tests/context/test_planning_compaction_runtime.py)。
+真实Runtime连续窗口回归见`测试`。
 
 ## 当前增量：没有正文的摘要（0.10.0b20，ADR 0109第6版）
 

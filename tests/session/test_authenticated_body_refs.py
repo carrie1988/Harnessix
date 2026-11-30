@@ -10,11 +10,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import AgentEvent, Budget, EventDraft, TurnStarted
 from harnessix.domain.errors import KernelError
 from harnessix.session.event_body_refs import EventBodyRef
 from harnessix.session.sqlite_history import AuthenticatedThreadHistory
 from harnessix.session.sqlite_publication import authenticated_events
+from harnessix.thread.models import AgentEvent, Budget, EventDraft, TurnStarted
 from tests.session.test_authenticated_history import binding, business_rows, read, seed
 
 

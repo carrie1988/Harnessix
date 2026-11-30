@@ -10,7 +10,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, JsonValue
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.delivery.action_transaction_planning import (
     ACTION_PLANNING_READ_TIMEOUT_SECONDS,
     prepare_action_workspace_transaction,
@@ -57,6 +56,7 @@ from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
 from harnessix.patches.contracts import ExactEdit
 from harnessix.patches.planner import apply_exact_edits
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.tools.contracts import MAX_SCAN_BYTES, ReadToolError
 from harnessix.tools.files import _decode
 from harnessix.tools.workspace import ReadOperation, is_key_or_certificate_file

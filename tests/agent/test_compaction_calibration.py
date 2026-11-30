@@ -16,17 +16,6 @@ from harnessix.agent.compaction_calibration import (
     relaxed_target_limit,
 )
 from harnessix.agent.model_history_runtime import _compaction_backed_off
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemStatus,
-    TextContent,
-    Thread,
-    Turn,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction_runtime_contracts import CompactionTokenWindow
 from harnessix.context.contracts import ContextInspection, ContextLimits
@@ -44,6 +33,17 @@ from harnessix.models.contracts import (
 from harnessix.product_config.agent_context import build_product_agent_context
 from harnessix.product_config.context_budget import product_context_budget
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemStatus,
+    TextContent,
+    Thread,
+    Turn,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.context.test_compaction_runtime import SequenceProvider
 

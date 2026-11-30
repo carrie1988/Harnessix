@@ -5,9 +5,9 @@ import stat
 
 import pytest
 
-from harnessix.agent.models import TurnStatus
 from harnessix.smoke import runner
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
+from harnessix.thread.models import TurnStatus
 from tests.smoke.helpers import CANARY, WireFactory, config
 
 

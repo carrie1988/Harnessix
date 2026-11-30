@@ -15,7 +15,6 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent import attempt_fact_commits
-from harnessix.agent.models import EventDraft, Thread, Usage
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.usage import (
@@ -35,6 +34,7 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft, Thread, Usage
 from scripts.host_step_overhead_bench import model_step, narration
 from tests.agent.helpers import RecordingTools
 

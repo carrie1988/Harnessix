@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import ApprovalRequestContent, ItemStatus, TurnStatus
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ApprovalRequestContent, ItemStatus, TurnStatus
+from harnessix.thread.reducer import pending_calls, replay
 from tests.agent.approval_crash_worker import ApprovalCountingTool
 from tests.agent.helpers import answer, tool_step
 

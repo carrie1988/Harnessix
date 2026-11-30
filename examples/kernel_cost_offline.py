@@ -11,13 +11,13 @@ from pathlib import Path
 import httpx
 
 from examples.kernel_openai_offline import handle
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.costs import CostReport, bind_price, build_cost_report
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.models.pricing import BillingContext, PriceSnapshot
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 
 
 async def main() -> None:

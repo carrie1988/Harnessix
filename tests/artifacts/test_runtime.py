@@ -8,7 +8,6 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.models import TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import ArtifactPolicy
@@ -16,6 +15,7 @@ from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
 from harnessix.tools import search
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer

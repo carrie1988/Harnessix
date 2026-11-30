@@ -11,8 +11,16 @@ from uuid import UUID, uuid5
 
 from pydantic import Field
 
-from harnessix.agent.approvals import remaining_seconds, tool_fingerprint
-from harnessix.agent.models import (
+from harnessix.context.compaction_contracts import CompactionAnchor
+from harnessix.context.tool_result_view import history_document, history_items
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
+from harnessix.domain.publication import PublicOutputProtection, protect_json
+from harnessix.models.contracts import ToolCallCompleted, ToolCallRejected
+from harnessix.session.ports import SessionStore
+from harnessix.thread.approvals import remaining_seconds, tool_fingerprint
+from harnessix.thread.models import (
     EventDraft,
     EventPayload,
     ItemFinished,
@@ -27,15 +35,7 @@ from harnessix.agent.models import (
     TurnStateChanged,
     TurnStatus,
 )
-from harnessix.agent.reducer import get_turn, pending_calls
-from harnessix.context.compaction_contracts import CompactionAnchor
-from harnessix.context.tool_result_view import history_document, history_items
-from harnessix.domain.cancellation import CancelToken, TurnCancelled
-from harnessix.domain.errors import AgentFailure, KernelError
-from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
-from harnessix.domain.publication import PublicOutputProtection, protect_json
-from harnessix.models.contracts import ToolCallCompleted, ToolCallRejected
-from harnessix.session.ports import SessionStore
+from harnessix.thread.reducer import get_turn, pending_calls
 
 UPDATE_PLAN_TOOL = "update_plan"
 UPDATE_PLAN_VERSION = "harnessix.update-plan/v1"

@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.model_text import protect_request
-from harnessix.agent.models import Budget, Item, ItemStatus, TextContent, Turn
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.contracts import ContextBuildInput, ContextInspectionV3
 from harnessix.context.engine import ContextPreparationError
@@ -24,6 +23,7 @@ from harnessix.product_config.agent_context import (
 from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT
 from harnessix.secrets.publication import MAX_SCAN_BYTES
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, Item, ItemStatus, TextContent, Turn
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.test_publication import CANARY, protected
 from tests.context.test_compaction_runtime import SequenceProvider, accounted_text

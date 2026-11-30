@@ -1,0 +1,141 @@
+---
+doc_type: module-design
+status: current
+version: 1
+code_revision: b2d0a4a9e9de21caf8a0fc8955236336ab5c28fe
+owners:
+  - core
+modules:
+  - thread
+related_adrs:
+  - docs/adr/0198-thread-model-and-reducers-become-their-own-package.md
+  - docs/adr/0193-shared-vocabulary-lives-in-the-domain-package.md
+related_tests:
+  - tests/agent/test_schemas.py
+  - tests/agent/test_approvals.py
+  - tests/agent/test_reducer_structural_sharing.py
+  - tests/agent/test_legacy_process_compatibility.py
+  - tests/agent/test_model_attempts.py
+  - tests/session/test_authenticated_history.py
+  - tests/governance/test_vocabulary_layer.py
+  - tests/governance/test_readability_policy.py
+supersedes: []
+---
+
+# Thread模块设计
+
+## 1. 模块摘要
+
+| 项目 | 内容 |
+|---|---|
+| 源码包 | [`src/harnessix/thread`](../../src/harnessix/thread/) |
+| 职责 | Thread的持久模型（事件、Item、Turn、审批与效果内容）；把有序事件确定性归约为Thread状态；审批指纹与执行作用域；Thread生命周期与Fork快照校验 |
+| 非职责 | 不驱动Turn、不调用模型或工具（见[Agent模块](agent.md)）；不持久化事件（见[Session模块](session.md)）；不做I/O，不持有连接、锁或后台任务 |
+| 使用者 | session、artifacts、tools、models、context、protocol、trusted_actions、delivery等存储与基础设施包，以及内核`harnessix.agent` |
+| 依赖 | `domain`，以及artifacts、context、patches、processes、tools各包的合同模块 |
+| 持久格式 | 事件与Thread的JSON Schema由`scripts/generate_specs.py`生成到`spec/`并冻结 |
+
+## 2. 需求背景
+
+Thread模型和归约规则原先放在内核包`harnessix.agent`里。存储、工具和协议投影都要读写Thread，于是这些下层包
+全部依赖“内核包”，而它们需要的只是数据合同和纯函数；包依赖图上看不出分层，内核的运行时模块和数据模型也
+混在同一个目录里。
+
+## 3. 设计目标
+
+1. 给定同一串事件，归约结果完全相同：本包只有合同和纯函数，回放不需要任何运行时组件。
+2. 下层包只依赖本包和`domain`，不再依赖内核包。
+3. 历史事件的读取兼容集中在这里：旧版本写下的事件和内容类型（包括已删除功能留下的审批与效果记录）仍能
+   通过校验并投影，持久格式不变。
+
+## 4. 模块上下文与架构
+
+```mermaid
+flowchart TB
+    Agent[harnessix.agent 内核运行时] --> Thread[harnessix.thread 模型与归约]
+    Session[session / artifacts 存储] --> Thread
+    Infra[tools / models / context / protocol / trusted_actions / delivery] --> Thread
+    Thread --> Domain[harnessix.domain 公共词汇]
+    Thread --> Contracts[各包的合同模块]
+```
+
+| 模块 | 职责 |
+|---|---|
+| [`models.py`](../../src/harnessix/thread/models.py) | 事件、Thread、Turn、Item及各类Item内容的版本化持久合同 |
+| [`event_compatibility.py`](../../src/harnessix/thread/event_compatibility.py) | 冻结历史版本的新增字段与事件边界 |
+| [`reducer.py`](../../src/harnessix/thread/reducer.py) | 入口：`apply_event`、`replay`、`get_turn`、`pending_calls`、`require` |
+| [`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py)、[`item_reducer.py`](../../src/harnessix/thread/item_reducer.py)、[`compaction_reducer.py`](../../src/harnessix/thread/compaction_reducer.py)、[`trusted_action_reducer.py`](../../src/harnessix/thread/trusted_action_reducer.py) | 分别校验并投影Turn状态与模型尝试、Item开始与完成、Compaction账本、Trusted Action结果 |
+| [`reducer_support.py`](../../src/harnessix/thread/reducer_support.py)、[`attempt_accounting.py`](../../src/harnessix/thread/attempt_accounting.py) | 归约器共用的查询与守卫；模型尝试用量结算 |
+| [`approvals.py`](../../src/harnessix/thread/approvals.py) | 审批请求指纹、有效期与决定绑定 |
+| [`execution_scope.py`](../../src/harnessix/thread/execution_scope.py) | 工具调用的执行作用域与只读核对作用域 |
+| [`lifecycle.py`](../../src/harnessix/thread/lifecycle.py) | Thread生命周期与Fork快照校验 |
+| [`tool_rejections.py`](../../src/harnessix/thread/tool_rejections.py) | 目录拒绝的固定结果与配对校验 |
+| [`trusted_action_contracts.py`](../../src/harnessix/thread/trusted_action_contracts.py) | Session里持久化的Trusted Action审批与效果投影 |
+| [`patch_batch_effects.py`](../../src/harnessix/thread/patch_batch_effects.py) | 历史整组Patch效果的事件校验（现行产品不再产生这类效果） |
+
+## 5. 数据流：事件到Thread
+
+```mermaid
+sequenceDiagram
+    participant S as Session Store
+    participant R as reducer.replay / apply_event
+    participant T as Turn/Item/Compaction归约器
+    S->>R: 有序事件（序号连续）
+    loop 每个事件
+        R->>R: 校验序号、版本与兼容边界
+        R->>T: 按事件类型分派
+        T-->>R: 新的不可变投影（未变部分结构共享）
+    end
+    R-->>S: Thread
+```
+
+归约器只读入参、返回新对象；任何不变量不成立都以`KernelError("invalid_event", ...)`拒绝，不修补、不跳过。
+
+## 6. 接口与合同
+
+公共入口：`thread.reducer`的`apply_event`、`replay`、`get_turn`、`pending_calls`、`require`；
+`thread.approvals`的`request_fingerprint`、`execution_fingerprint`、`tool_fingerprint`、`approval_for`、
+`approval_matches`；`thread.execution_scope`的`ToolExecutionScope`与`inspection_scope`。持久合同集中在
+`thread.models`，事件与Thread的JSON Schema是`spec/agent-event-v*.schema.json`与`spec/agent-thread-v*.schema.json`（每个历史版本一份，由生成器冻结）。
+
+## 7. 失败、恢复与兼容
+
+- 归约失败即事件流损坏：上层（Session读取、内核恢复）原样传出，不尝试重建。
+- 已删除功能留下的历史内容（受管副本Patch审批与效果、旧Process审批）仍可读取并通过校验；能否继续执行由内核
+  决定（现为只读：这类审批不能再作出决定，未结算的调用以未知结算）。
+
+## 8. 安全与信任边界
+
+本包不信任事件内容：每个事件都按合同严格解析，审批与效果必须绑定到当前Thread、Turn和调用的指纹，计划与效果
+错绑一律拒绝。本包不接触文件、凭据或网络。
+
+## 9. 测试与验证
+
+| 范围 | 测试 |
+|---|---|
+| 合同冻结 | [`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
+| 审批指纹与绑定 | [`tests/agent/test_approvals.py`](../../tests/agent/test_approvals.py) |
+| 归约结构共享 | [`tests/agent/test_reducer_structural_sharing.py`](../../tests/agent/test_reducer_structural_sharing.py) |
+| 历史Process记录兼容 | [`tests/agent/test_legacy_process_compatibility.py`](../../tests/agent/test_legacy_process_compatibility.py) |
+| 模型尝试结算 | [`tests/agent/test_model_attempts.py`](../../tests/agent/test_model_attempts.py) |
+| 认证历史回放 | [`tests/session/test_authenticated_history.py`](../../tests/session/test_authenticated_history.py) |
+| 模块只在新位置 | [`tests/governance/test_vocabulary_layer.py`](../../tests/governance/test_vocabulary_layer.py) |
+
+## 10. 源码阅读顺序
+
+`models.py` → `reducer.py` → `turn_reducer.py` → `item_reducer.py` → `approvals.py` → `compaction_reducer.py`
+→ `lifecycle.py`。
+
+## 11. 限制与风险
+
+- `models.py`聚合了artifacts、context、patches、processes、tools各包的内容合同，本包因此依赖这些包的合同
+  模块；它们的存储模块又依赖本包，包级的依赖环仍然存在（成员见可读性策略的`approved_dependency_cycles`）。
+  要彻底消除，需要把这些内容合同也移成叶子模块，留待后续。
+- 历史兼容代码（`event_compatibility.py`、`patch_batch_effects.py`、旧Process审批校验）会随支持的历史版本
+  一起长期存在。
+
+## 12. 变更记录
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| 1 | 2026-11-29 | 由`harnessix.agent`移出15个模块建立本包（ADR 0198）；`agent.batch_patching`改名`patch_batch_effects`，`agent.execution`改名`execution_scope` |

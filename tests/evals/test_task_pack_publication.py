@@ -16,22 +16,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    ThreadCreated,
-    ToolCallContent,
-    ToolResultContent,
-    TurnStarted,
-    TurnStateChanged,
-    TurnStatus,
-    Usage,
-    UsageRecorded,
-)
 from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
@@ -48,6 +32,22 @@ from harnessix.product_config.state_owner.owner import product_state_owner
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    ThreadCreated,
+    ToolCallContent,
+    ToolResultContent,
+    TurnStarted,
+    TurnStateChanged,
+    TurnStatus,
+    Usage,
+    UsageRecorded,
+)
 from tests.evals.test_task_pack_evidence_stop import _write_fixture_trial
 from tests.evals.test_task_pack_execution import _case_and_campaign
 

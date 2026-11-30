@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from harnessix.agent.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.domain.errors import AgentFailure, FailureCategory
+from harnessix.thread.models import TrustedActionApprovalRequestContent, TurnStatus
 from tests.delivery.test_trusted_action_patch import _proposal
 from tests.product_config.test_patch_precondition_rejection import assert_unchanged, patch_turn
 from tests.product_config.test_product_patch_rollback import product, result

@@ -7,19 +7,8 @@ from contextlib import aclosing
 
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    ItemStatus,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TurnStatus,
-    Usage,
-)
 from harnessix.agent.ports import ModelToolSelection
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_rejections import rejection_result, require_closed_rejections
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ResponseCompleted,
@@ -30,6 +19,17 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    ItemStatus,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
+from harnessix.thread.tool_rejections import rejection_result, require_closed_rejections
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_tool_rejection_runtime import rejected_step

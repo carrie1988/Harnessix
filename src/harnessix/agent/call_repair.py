@@ -30,10 +30,10 @@ from typing import Any, Protocol
 from pydantic import JsonValue
 
 from harnessix.agent.file_observations import observed_file_digests
-from harnessix.agent.models import Item
 from harnessix.artifacts.contracts import ReadArtifactInput
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import ToolCallCompleted, ToolCallRejected
+from harnessix.thread.models import Item
 from harnessix.tools.argument_repair import (
     ARTIFACT_ID,
     is_artifact_read,

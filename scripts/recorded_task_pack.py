@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from harnessix.agent.models import Usage
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.ids import new_id
 from harnessix.domain.usage import (
@@ -33,6 +32,7 @@ from harnessix.models.contracts import (
     TextStarted,
     ToolCallCompleted,
 )
+from harnessix.thread.models import Usage
 
 RECORDED_MODEL = "harnessix-recorded-v1"
 _ORACLE_NAMESPACE = UUID("89bf0828-997d-5a08-9b85-3a8ddaf44b57")

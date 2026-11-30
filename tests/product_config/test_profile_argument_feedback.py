@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.domain.errors import KernelError
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.product_config.action_contracts import build_product_process_profile
@@ -16,6 +15,7 @@ from harnessix.product_config.process_action import (
     process_profile_descriptor,
     product_process_binding,
 )
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.router import TrustedActionDefinition, TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from tests.product_config.test_process_action import _profile

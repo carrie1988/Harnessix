@@ -11,12 +11,12 @@ from pathlib import Path
 
 import httpx
 
-from harnessix.agent.models import TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
+from harnessix.thread.reducer import replay
 
 
 class OfflineStream(httpx.AsyncByteStream):

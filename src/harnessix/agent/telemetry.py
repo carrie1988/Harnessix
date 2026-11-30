@@ -11,7 +11,6 @@ from time import monotonic
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.models import Turn, Usage
 from harnessix.context.contracts import (
     ContextInspectionRecord,
     ContextInspectionV2,
@@ -22,6 +21,7 @@ from harnessix.domain.cancellation import TurnCancelled
 from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
 from harnessix.domain.models import TraceContext
 from harnessix.observability.core import Observability, ObservabilitySpan
+from harnessix.thread.models import Turn, Usage
 
 _LOGGER = logging.getLogger(__name__)
 OperationName = Literal[

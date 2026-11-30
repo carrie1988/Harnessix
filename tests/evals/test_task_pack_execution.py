@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import ToolCallContent, TrustedActionApprovalRequestContent
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
@@ -28,6 +27,7 @@ from harnessix.evals.task_pack_trial import (
     _require_completed_trial,
 )
 from harnessix.models.pricing import BillingContext, FlatInputPrice, PriceSnapshot
+from harnessix.thread.models import ToolCallContent, TrustedActionApprovalRequestContent
 from tests.evals.test_campaign import evidence
 from tests.evals.test_grader import completed_turn, task
 from tests.evals.test_grader import item as completed_item

@@ -19,10 +19,10 @@ from typing import Protocol
 from uuid import UUID, uuid5
 
 from harnessix.agent.completion_guard import host_notice_events
-from harnessix.agent.models import EventPayload, Thread, Turn, TurnStatus
 from harnessix.agent.ports import ToolStepNoticeSource
-from harnessix.agent.reducer_support import get_turn
 from harnessix.session.ports import SessionStore
+from harnessix.thread.models import EventPayload, Thread, Turn, TurnStatus
+from harnessix.thread.reducer_support import get_turn
 
 STEP_NOTICE_VERSION = "harnessix.tool-step-notice/v1"
 MAX_STEP_NOTICES_PER_TURN = 6

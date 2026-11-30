@@ -8,7 +8,18 @@ from dataclasses import replace
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.agent.ports import ModelToolSelection
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_call_groups import (
+    require_exclusive_tool_calls,
+    validate_exclusive_tool_groups,
+)
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import ModelAttemptFinished
+from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
+from harnessix.models.scripted import ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     ApprovalRequestContent,
     Budget,
     ToolCallContent,
@@ -17,19 +28,8 @@ from harnessix.agent.models import (
     TurnStatus,
     Usage,
 )
-from harnessix.agent.ports import ModelToolSelection
-from harnessix.agent.reducer import pending_calls, replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_call_groups import (
-    require_exclusive_tool_calls,
-    validate_exclusive_tool_groups,
-)
-from harnessix.agent.tool_rejections import require_closed_rejections
-from harnessix.domain.errors import KernelError
-from harnessix.domain.usage import ModelAttemptFinished
-from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
-from harnessix.models.scripted import ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import pending_calls, replay
+from harnessix.thread.tool_rejections import require_closed_rejections
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_tool_rejection_runtime import rejected_step

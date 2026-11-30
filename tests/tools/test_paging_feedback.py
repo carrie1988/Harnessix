@@ -6,14 +6,14 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models._history import tool_alias
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.models import anthropic_wire
 from tests.models import wire as openai_wire

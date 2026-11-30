@@ -18,8 +18,6 @@ from harnessix.agent.compaction_summary_request import (
     SUMMARY_TOOL_CALL,
     concise_summary_text,
 )
-from harnessix.agent.models import Budget, TextContent, Usage
-from harnessix.agent.reducer import get_turn, replay
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.domain.usage import ModelAttemptFinished
@@ -32,6 +30,8 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, TextContent, Usage
+from harnessix.thread.reducer import get_turn, replay
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools
 from tests.context.test_compaction_runtime import (

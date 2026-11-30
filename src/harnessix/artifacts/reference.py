@@ -6,7 +6,11 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.models import (
+from harnessix.artifacts.action_output_store import validate_action_output_reference
+from harnessix.artifacts.action_review_store import validate_action_review_reference
+from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.errors import KernelError
+from harnessix.thread.models import (
     ItemStatus,
     PatchBatchApprovalRequestContent,
     ProcessApprovalRequestContent,
@@ -14,11 +18,7 @@ from harnessix.agent.models import (
     ToolResultContent,
     Turn,
 )
-from harnessix.agent.reducer import get_turn
-from harnessix.artifacts.action_output_store import validate_action_output_reference
-from harnessix.artifacts.action_review_store import validate_action_review_reference
-from harnessix.artifacts.contracts import ArtifactRef
-from harnessix.domain.errors import KernelError
+from harnessix.thread.reducer import get_turn
 
 _PURPOSES = frozenset(
     {

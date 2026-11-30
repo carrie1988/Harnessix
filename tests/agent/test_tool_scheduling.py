@@ -4,13 +4,13 @@ import asyncio
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from tests.agent.helpers import RecordingTools, answer
 
 

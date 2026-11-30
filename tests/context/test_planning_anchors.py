@@ -4,12 +4,12 @@ from uuid import uuid4, uuid5
 
 import pytest
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import PlanContent, PlanStep, ToolCallContent, ToolResultContent
 from harnessix.agent.planning import planning_history_anchors, planning_tool_descriptor
 from harnessix.context.compaction import validate_compaction
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import PlanContent, PlanStep, ToolCallContent, ToolResultContent
 from tests.context.test_compaction import (
     anchor,
     assert_paired_partition,

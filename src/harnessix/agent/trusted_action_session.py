@@ -7,8 +7,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.approvals import approval_for
-from harnessix.agent.models import (
+from harnessix.agent.ports import TrustedActionGateway
+from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.models import ApprovalDecision, ToolDescriptor
+from harnessix.session.ports import SessionStore
+from harnessix.thread.approvals import approval_for
+from harnessix.thread.models import (
     EventDraft,
     ItemFinished,
     ItemStatus,
@@ -20,13 +26,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.agent.ports import TrustedActionGateway
-from harnessix.agent.reducer_support import get_turn, pending_calls
-from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.errors import AgentFailure, KernelError
-from harnessix.domain.models import ApprovalDecision, ToolDescriptor
-from harnessix.session.ports import SessionStore
+from harnessix.thread.reducer_support import get_turn, pending_calls
 
 type LockFactory = Callable[[UUID], asyncio.Lock]
 type ToolContractValidator = Callable[[ToolCallContent], None]

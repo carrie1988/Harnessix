@@ -22,7 +22,6 @@ from anthropic.types import (
 )
 from pydantic import TypeAdapter
 
-from harnessix.agent.models import Usage
 from harnessix.domain.billing import ResponseBillingMetadata
 from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.models._billing import merge_billing
@@ -42,6 +41,7 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
     ToolCallRejected,
 )
+from harnessix.thread.models import Usage
 
 _EVENT: TypeAdapter[RawMessageStreamEvent] = TypeAdapter(RawMessageStreamEvent)
 _COUNTS = (

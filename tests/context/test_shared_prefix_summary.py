@@ -15,8 +15,6 @@ from harnessix.agent.compaction_summary_request import (
     SHARED_PREFIX_SUMMARY_NOTE,
     SUMMARY_TOOL_CALL,
 )
-from harnessix.agent.models import TextContent, Usage
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.domain.errors import KernelError
@@ -33,6 +31,8 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TextContent, Usage
+from harnessix.thread.reducer import replay
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools
 from tests.context.test_compaction_runtime import (

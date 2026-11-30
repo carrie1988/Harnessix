@@ -158,7 +158,7 @@ flowchart LR
 
 - 上游只依赖[`SessionStore`](../../src/harnessix/session/ports.py)，不拼接SQL；
 - [`SQLiteSessionStore`](../../src/harnessix/session/sqlite.py)拥有物理事务、Migration和文件锁；
-- [`apply_event/replay`](../../src/harnessix/agent/reducer.py)拥有领域合法性，Store不能放宽状态机；
+- [`apply_event/replay`](../../src/harnessix/thread/reducer.py)拥有领域合法性，Store不能放宽状态机；
 - Runtime先获取Owner，再执行`initialize`和活动Thread恢复，避免第二宿主边迁移边驱动；
 - Event表是重建输入，Snapshot表是带摘要的读取加速层。
 
@@ -510,7 +510,7 @@ rebuild(thread):
 | Event读取 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_parse_event`、`_events`、`events` | [`session.py`](../../tests/contracts/session.py) | `test_identity_idempotency_and_cursor` | 游标、身份和顺序 |
 | 重放重建 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `rebuild`、`_validated_replay` | [`test_store.py`](../../tests/agent/test_store.py) | `test_replay_and_projection_rebuild` | Event权威与投影确定性 |
 | Fork CAS | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `fork` | [`session.py`](../../tests/contracts/session.py) | `test_fork_requires_source_cas_and_is_idempotent` | 来源更新和重复Fork |
-| Fork权限 | [`lifecycle.py`](../../src/harnessix/agent/lifecycle.py) | `prepare_fork_snapshot`、`validate_fork_snapshot` | [`test_thread_lifecycle.py`](../../tests/context/test_thread_lifecycle.py) | `test_fork_inherits_history_without_replaying_completed_tool_effects`、`test_nested_fork_keeps_original_artifact_owner_and_inherited_history` | 历史继承无执行权 |
+| Fork权限 | [`lifecycle.py`](../../src/harnessix/thread/lifecycle.py) | `prepare_fork_snapshot`、`validate_fork_snapshot` | [`test_thread_lifecycle.py`](../../tests/context/test_thread_lifecycle.py) | `test_fork_inherits_history_without_replaying_completed_tool_effects`、`test_nested_fork_keeps_original_artifact_owner_and_inherited_history` | 历史继承无执行权 |
 | 版本读取 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_parse_event`、`_snapshot` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | `test_old_transcript_migrates_without_rewriting_history`、`test_unknown_projection_version_fails_closed` | Event/投影兼容 |
 | 错误归一化 | [`errors.py`](../../src/harnessix/session/errors.py) | `storage_errors` | [`test_storage_failures.py`](../../tests/agent/test_storage_failures.py) | `test_actual_sqlite_readonly_and_full_errors_are_normalized`、`test_driver_error_mapping_never_exposes_raw_message` | 错误稳定与脱敏 |
 | 物理损坏 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_snapshot`、`_parse_event` | [`test_storage_failures.py`](../../tests/agent/test_storage_failures.py) | `test_physical_corruption_fails_closed`、`test_invalid_database_file_is_structured_error` | 不猜测损坏历史 |

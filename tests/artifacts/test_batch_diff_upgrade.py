@@ -11,11 +11,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.reducer import replay
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from tests.artifacts.helpers import latest_migration
 
 

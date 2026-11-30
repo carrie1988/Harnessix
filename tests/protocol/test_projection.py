@@ -5,15 +5,6 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    Item,
-    ItemStatus,
-    QuestionAnswerContent,
-    QuestionRequestContent,
-    ToolCallContent,
-    TrustedActionApprovalRequestContent,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.models import EffectClass, utc_now
@@ -25,6 +16,15 @@ from harnessix.protocol.projection import (
     project_thread,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    Item,
+    ItemStatus,
+    QuestionAnswerContent,
+    QuestionRequestContent,
+    ToolCallContent,
+    TrustedActionApprovalRequestContent,
+)
 
 
 async def test_runtime_events_project_to_public_cursor_stream(tmp_path: Path) -> None:

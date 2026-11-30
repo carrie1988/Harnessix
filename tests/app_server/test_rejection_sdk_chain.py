@@ -7,7 +7,6 @@ from uuid import uuid4
 
 import httpx
 
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -21,6 +20,7 @@ from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import SessionPublicationBinding
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.agent.test_publication import protected
 from tests.helpers import wait_for_turn_status

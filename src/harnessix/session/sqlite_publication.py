@@ -10,8 +10,6 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.models import AgentEvent, Thread
-from harnessix.agent.tool_rejections import require_closed_rejections
 from harnessix.domain.cancellation import parent_cancel_checkpointer
 from harnessix.domain.errors import KernelError
 from harnessix.session.event_body_refs import EventBodyRef
@@ -32,6 +30,8 @@ from harnessix.session.store_publication import (
     unproven,
 )
 from harnessix.session.verified_prefix_cache import VerifiedPrefix, VerifiedPrefixCache
+from harnessix.thread.models import AgentEvent, Thread
+from harnessix.thread.tool_rejections import require_closed_rejections
 
 
 async def verify_store(

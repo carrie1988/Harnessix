@@ -11,7 +11,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import AgentEvent, Budget, ThreadCreated, TurnStarted
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.publication import protect_jsonl
@@ -19,6 +18,7 @@ from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.publication_seal import EventPublicationAuthority
+from harnessix.thread.models import AgentEvent, Budget, ThreadCreated, TurnStarted
 
 KEY = bytes(range(32))
 MATERIAL = "sealed-event-fixture-material/+9"

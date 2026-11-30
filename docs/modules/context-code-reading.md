@@ -515,7 +515,7 @@ flowchart LR
 
 完整调用路径是 `_planned/apply_compaction/activate_compaction_window` 校验事件、必要时重放纯计划或候选，再返回更新的 Turn 或 Window。每次账本更新最终重新验证 CompactionRecord，防止 `model_copy(update=...)` 的局部更新绕过跨字段合同。计划条数还被限制为每 Turn 少于 1000，且同一目标步骤不能重复规划。
 
-源码：[`_planned`](../../src/harnessix/agent/compaction_reducer.py#L47)、[`compaction_source`](../../src/harnessix/agent/compaction_reducer.py#L92)、[`apply_compaction`](../../src/harnessix/agent/compaction_reducer.py#L111)、[`activate_compaction_window`](../../src/harnessix/agent/compaction_reducer.py#L228)。
+源码：[`_planned`](../../src/harnessix/thread/compaction_reducer.py#L47)、[`compaction_source`](../../src/harnessix/thread/compaction_reducer.py#L92)、[`apply_compaction`](../../src/harnessix/thread/compaction_reducer.py#L111)、[`activate_compaction_window`](../../src/harnessix/thread/compaction_reducer.py#L228)。
 
 ## 11. 活动窗口、增量与连续压缩
 
@@ -770,47 +770,47 @@ assert prepared.inspection.estimated_input_tokens <= prepared.inspection.availab
 
 ### CompactionWindow
 
-源码：[`CompactionWindow`](../../src/harnessix/agent/models.py#L579)。
+源码：[`CompactionWindow`](../../src/harnessix/thread/models.py#L579)。
 
 | 字段 | 类型 | 默认值 / 局部约束 |
 |---|---|---|
-| [spec_version](../../src/harnessix/agent/models.py#L580) | `Literal['harnessix.compaction-window/v1']` | `'harnessix.compaction-window/v1'` |
-| [window_id](../../src/harnessix/agent/models.py#L581) | `UUID` | `必填` |
-| [compaction_id](../../src/harnessix/agent/models.py#L582) | `UUID` | `必填` |
-| [previous_window_id](../../src/harnessix/agent/models.py#L583) | `UUID &#124; None` | `None` |
-| [source_finished_event_sequence](../../src/harnessix/agent/models.py#L584) | `int` | `Field(ge=3, strict=True)` |
-| [activated_event_sequence](../../src/harnessix/agent/models.py#L585) | `int` | `Field(ge=4, strict=True)` |
-| [model_step](../../src/harnessix/agent/models.py#L586) | `int` | `Field(ge=1, le=1000, strict=True)` |
-| [history_item_ids](../../src/harnessix/agent/models.py#L587) | `tuple[UUID, ...]` | `Field(min_length=2, max_length=8192)` |
-| [history_sha256](../../src/harnessix/agent/models.py#L588) | `str` | `Field(pattern='^[0-9a-f]{64}$')` |
-| [history_tokens](../../src/harnessix/agent/models.py#L589) | `int` | `Field(ge=1, le=8388608, strict=True)` |
-| [raw_history_items](../../src/harnessix/agent/models.py#L590) | `int` | `Field(ge=1, le=8388608, strict=True)` |
-| [raw_history_last_item_id](../../src/harnessix/agent/models.py#L591) | `UUID` | `必填` |
-| [raw_history_ids_sha256](../../src/harnessix/agent/models.py#L592) | `str` | `Field(pattern='^[0-9a-f]{64}$')` |
-| [activated_at](../../src/harnessix/agent/models.py#L593) | `AwareDatetime` | `必填` |
+| [spec_version](../../src/harnessix/thread/models.py#L580) | `Literal['harnessix.compaction-window/v1']` | `'harnessix.compaction-window/v1'` |
+| [window_id](../../src/harnessix/thread/models.py#L581) | `UUID` | `必填` |
+| [compaction_id](../../src/harnessix/thread/models.py#L582) | `UUID` | `必填` |
+| [previous_window_id](../../src/harnessix/thread/models.py#L583) | `UUID &#124; None` | `None` |
+| [source_finished_event_sequence](../../src/harnessix/thread/models.py#L584) | `int` | `Field(ge=3, strict=True)` |
+| [activated_event_sequence](../../src/harnessix/thread/models.py#L585) | `int` | `Field(ge=4, strict=True)` |
+| [model_step](../../src/harnessix/thread/models.py#L586) | `int` | `Field(ge=1, le=1000, strict=True)` |
+| [history_item_ids](../../src/harnessix/thread/models.py#L587) | `tuple[UUID, ...]` | `Field(min_length=2, max_length=8192)` |
+| [history_sha256](../../src/harnessix/thread/models.py#L588) | `str` | `Field(pattern='^[0-9a-f]{64}$')` |
+| [history_tokens](../../src/harnessix/thread/models.py#L589) | `int` | `Field(ge=1, le=8388608, strict=True)` |
+| [raw_history_items](../../src/harnessix/thread/models.py#L590) | `int` | `Field(ge=1, le=8388608, strict=True)` |
+| [raw_history_last_item_id](../../src/harnessix/thread/models.py#L591) | `UUID` | `必填` |
+| [raw_history_ids_sha256](../../src/harnessix/thread/models.py#L592) | `str` | `Field(pattern='^[0-9a-f]{64}$')` |
+| [activated_at](../../src/harnessix/thread/models.py#L593) | `AwareDatetime` | `必填` |
 
 验证/派生方法：
 
-- [`CompactionWindow.coherent_window`](../../src/harnessix/agent/models.py#L596)：窗口发布事件必须紧邻候选结束事件；活动窗口Item身份重复
+- [`CompactionWindow.coherent_window`](../../src/harnessix/thread/models.py#L596)：窗口发布事件必须紧邻候选结束事件；活动窗口Item身份重复
 
 ### ModelHistoryPrepared
 
-源码：[`ModelHistoryPrepared`](../../src/harnessix/agent/models.py#L766)。
+源码：[`ModelHistoryPrepared`](../../src/harnessix/thread/models.py#L766)。
 
 | 字段 | 类型 | 默认值 / 局部约束 |
 |---|---|---|
-| [type](../../src/harnessix/agent/models.py#L767) | `Literal['model_history_prepared']` | `'model_history_prepared'` |
-| [inspection](../../src/harnessix/agent/models.py#L768) | `ModelHistoryInspectionRecord` | `必填` |
-| [decisions](../../src/harnessix/agent/models.py#L769) | `tuple[ToolResultViewDecision, ...]` | `Field(default_factory=tuple, max_length=8192)` |
+| [type](../../src/harnessix/thread/models.py#L767) | `Literal['model_history_prepared']` | `'model_history_prepared'` |
+| [inspection](../../src/harnessix/thread/models.py#L768) | `ModelHistoryInspectionRecord` | `必填` |
+| [decisions](../../src/harnessix/thread/models.py#L769) | `tuple[ToolResultViewDecision, ...]` | `Field(default_factory=tuple, max_length=8192)` |
 
 ### CompactionWindowActivated
 
-源码：[`CompactionWindowActivated`](../../src/harnessix/agent/models.py#L772)。
+源码：[`CompactionWindowActivated`](../../src/harnessix/thread/models.py#L772)。
 
 | 字段 | 类型 | 默认值 / 局部约束 |
 |---|---|---|
-| [type](../../src/harnessix/agent/models.py#L773) | `Literal['compaction_window_activated']` | `'compaction_window_activated'` |
-| [window](../../src/harnessix/agent/models.py#L774) | `CompactionWindow` | `必填` |
+| [type](../../src/harnessix/thread/models.py#L773) | `Literal['compaction_window_activated']` | `'compaction_window_activated'` |
+| [window](../../src/harnessix/thread/models.py#L774) | `CompactionWindow` | `必填` |
 
 ### ContextFragment
 
@@ -1390,10 +1390,10 @@ assert prepared.inspection.estimated_input_tokens <= prepared.inspection.availab
 
 - [src/harnessix/agent/runtime.py](../../src/harnessix/agent/runtime.py#L1)
 - [src/harnessix/agent/model_history_runtime.py](../../src/harnessix/agent/model_history_runtime.py#L1)
-- [src/harnessix/agent/compaction_reducer.py](../../src/harnessix/agent/compaction_reducer.py#L1)
+- [src/harnessix/thread/compaction_reducer.py](../../src/harnessix/thread/compaction_reducer.py#L1)
 - [src/harnessix/agent/runtime_recovery.py](../../src/harnessix/agent/runtime_recovery.py#L1)
-- [src/harnessix/agent/event_compatibility.py](../../src/harnessix/agent/event_compatibility.py#L1)
-- [src/harnessix/agent/models.py](../../src/harnessix/agent/models.py#L1)
+- [src/harnessix/thread/event_compatibility.py](../../src/harnessix/thread/event_compatibility.py#L1)
+- [src/harnessix/thread/models.py](../../src/harnessix/thread/models.py#L1)
 - [src/harnessix/domain/usage.py](../../src/harnessix/domain/usage.py#L1)
 - [src/harnessix/session/ports.py](../../src/harnessix/session/ports.py#L1)
 - [src/harnessix/artifacts/ports.py](../../src/harnessix/artifacts/ports.py#L1)

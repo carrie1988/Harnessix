@@ -5,9 +5,18 @@ from __future__ import annotations
 from collections.abc import Iterable
 from uuid import UUID
 
-from harnessix.agent.compaction_reducer import activate_compaction_window, apply_compaction
-from harnessix.agent.item_reducer import _finish_item, _start_item
-from harnessix.agent.models import (
+from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN, CompactionEvent
+from harnessix.context.contracts import ContextPrepared
+from harnessix.context.tool_result_view import history_items
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import (
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+)
+from harnessix.thread.compaction_reducer import activate_compaction_window, apply_compaction
+from harnessix.thread.item_reducer import _finish_item, _start_item
+from harnessix.thread.models import (
     TERMINAL_TURNS,
     AgentEvent,
     CompactionWindowActivated,
@@ -27,23 +36,14 @@ from harnessix.agent.models import (
     Usage,
     UsageRecorded,
 )
-from harnessix.agent.reducer_support import get_turn as get_turn
-from harnessix.agent.reducer_support import pending_calls as pending_calls
-from harnessix.agent.reducer_support import require as require
-from harnessix.agent.turn_reducer import (
+from harnessix.thread.reducer_support import get_turn as get_turn
+from harnessix.thread.reducer_support import pending_calls as pending_calls
+from harnessix.thread.reducer_support import require as require
+from harnessix.thread.turn_reducer import (
     _change_state,
     _model_attempt,
     _prepare_context,
     _prepare_model_history,
-)
-from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN, CompactionEvent
-from harnessix.context.contracts import ContextPrepared
-from harnessix.context.tool_result_view import history_items
-from harnessix.domain.errors import KernelError
-from harnessix.domain.usage import (
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
 )
 
 
@@ -219,7 +219,7 @@ def replay(events: Iterable[AgentEvent]) -> Thread:
         thread = apply_event(thread, event)
     if thread is None:
         raise KernelError("empty_transcript", "Transcript 为空")
-    from harnessix.agent.tool_rejections import require_closed_rejections
+    from harnessix.thread.tool_rejections import require_closed_rejections
 
     require_closed_rejections(thread)
     return thread

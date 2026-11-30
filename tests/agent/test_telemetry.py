@@ -9,7 +9,6 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.trace import StatusCode
 
-from harnessix.agent.models import TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context import (
     ContextEngine,
@@ -27,6 +26,7 @@ from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.observability.core import NoOpObservability
 from harnessix.observability.opentelemetry import OpenTelemetryObservability
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
 from tests.agent.attempt_helpers import accounted_answer, attempt_start, observed
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_approvals import reply

@@ -318,7 +318,7 @@ flowchart LR
 - 文件读取：[files.py](../../src/harnessix/tools/files.py)；
 - 搜索：[search.py](../../src/harnessix/tools/search.py)与[patterns.py](../../src/harnessix/tools/patterns.py)；
 - Git读取：[git.py](../../src/harnessix/tools/git.py)；
-- Kernel作用域：[execution.py](../../src/harnessix/agent/execution.py)中的`ToolExecutionScope`；
+- Kernel作用域：[execution.py](../../src/harnessix/thread/execution_scope.py)中的`ToolExecutionScope`；
 - Artifact事务提交：[agent/runtime.py](../../src/harnessix/agent/runtime.py)中的`_record_tool_result`。
 
 ## 6. 组件职责与依赖边界
@@ -998,7 +998,7 @@ close_runtime():
 | Artifact分页 | [runtime.py](../../src/harnessix/tools/runtime.py)：`_read_artifact`；[contracts.py](../../src/harnessix/artifacts/contracts.py)：`ArtifactPage` | [test_server_sdk.py](../../tests/app_server/test_server_sdk.py)：`test_artifact_read_is_advertised_only_with_scoped_reader` |
 | Git合同 | [git_contracts.py](../../src/harnessix/tools/git_contracts.py)：`GitStatusOutput`、`GitDiffOutput` | [test_git.py](../../tests/tools/test_git.py)：结构化状态、Diff前缀和合同边界用例 |
 | Git固定执行 | [git.py](../../src/harnessix/tools/git.py)：`GitReadRuntime`、`_status`、`_diff` | [test_git.py](../../tests/tools/test_git.py)：`test_git_disables_external_diff_and_fsmonitor`、`test_git_rejects_parent_repository_and_invalid_contract` |
-| 可信Scope | [execution.py](../../src/harnessix/agent/execution.py)：`ToolExecutionScope`；[runtime.py](../../src/harnessix/tools/runtime.py)：`execute_scoped` | [test_scoped_runtime.py](../../tests/tools/test_scoped_runtime.py)：审批恢复、Workspace错配、模型注入用例 |
+| 可信Scope | [execution.py](../../src/harnessix/thread/execution_scope.py)：`ToolExecutionScope`；[runtime.py](../../src/harnessix/tools/runtime.py)：`execute_scoped` | [test_scoped_runtime.py](../../tests/tools/test_scoped_runtime.py)：审批恢复、Workspace错配、模型注入用例 |
 | 分页纠正 | [runtime.py](../../src/harnessix/tools/runtime.py)：`_argument_failure` | [test_paging_feedback.py](../../tests/tools/test_paging_feedback.py)：双Provider纠正和Replay；[test_kernel.py](../../tests/tools/test_kernel.py)：持久纠正循环 |
 | 并发和关闭 | [runtime.py](../../src/harnessix/tools/runtime.py)：`_execute_read`、`_execute_git`、`aclose`、`_drain` | [test_runtime.py](../../tests/tools/test_runtime.py)：并发上限、排队取消、FD回收和关闭取消用例 |
 | 崩溃恢复 | Agent持久执行链与本模块执行入口 | [test_recovery.py](../../tests/tools/test_recovery.py)：`test_real_read_process_crash_does_not_repeat`；[test_kernel.py](../../tests/tools/test_kernel.py)：`test_kernel_cancel_during_file_read_is_durable` |
@@ -1262,7 +1262,7 @@ EOF、安全文件完整性或 macOS 通过均不能单独证明 Windows 原始 
 [`_resolve_read_anchor`](../../src/harnessix/tools/files.py)、
 [`ReadFileInputV3`](../../src/harnessix/tools/contracts.py)，
 [边界测试](../../tests/tools/test_read_anchor.py)及
-[双SDK审批与重放](../../tests/patches/test_kernel_patch_sdk.py)。
+`双SDK审批与重放`。
 
 ### 显式定义视图（候选，默认关闭）
 

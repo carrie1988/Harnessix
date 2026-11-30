@@ -7,7 +7,6 @@ import json
 import pytest
 
 from harnessix.agent.argument_normalization import normalize_stringified_containers
-from harnessix.agent.models import ToolCallContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 from harnessix.delivery.workspace_patch_compact import compact_workspace_patch_schema
@@ -16,6 +15,7 @@ from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolCallContent, TurnStatus
 from tests.agent.helpers import RecordingTools, answer
 
 FILES = [{"operation": "delete", "path": "a.py", "expected_sha256": "0" * 64}]

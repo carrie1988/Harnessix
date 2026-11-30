@@ -21,7 +21,6 @@ from harnessix.agent.generation_progress import (
     generation_progress_item_id,
     latest_counts,
 )
-from harnessix.agent.models import ItemDelta
 from harnessix.agent.reasoning_preview import reasoning_item_id
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.preview_streams import NO_PREVIEWS, PreviewStreams
@@ -63,6 +62,7 @@ from harnessix.protocol.contracts import (
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemDelta
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire, wire
 from tests.product_ui.test_cost_display import QWEN_FLASH

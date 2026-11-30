@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent
 from harnessix.models._chat_mapping import build_request
 from harnessix.models.config import OpenAIChatConfig
+from harnessix.thread.models import ToolResultContent
 from tests.contracts.provider import model_request
 from tests.models.test_attempt_usage import adapter as adapter
 from tests.models.test_attempt_usage import execute

@@ -19,9 +19,7 @@ import pytest
 
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.model_text import ModelTextPublication, restart_attempt
-from harnessix.agent.models import Budget, ItemDelta, ItemFinished, TextContent
 from harnessix.agent.reasoning_preview import ReasoningPreview, reasoning_item_id
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.domain.cancellation import CancelToken
@@ -42,6 +40,8 @@ from harnessix.models.contracts import (
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.secrets.text_publication import SecretTextStep
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, ItemDelta, ItemFinished, TextContent
+from harnessix.thread.reducer import replay
 from tests.agent.attempt_helpers import accounted_answer, attempt_start
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire

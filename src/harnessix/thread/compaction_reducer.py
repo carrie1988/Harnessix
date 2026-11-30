@@ -4,16 +4,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from harnessix.agent.attempt_accounting import settle_observation
-from harnessix.agent.models import (
-    AgentEvent,
-    CompactionWindow,
-    CompactionWindowActivated,
-    Thread,
-    Turn,
-    TurnStatus,
-    Usage,
-)
 from harnessix.context.compaction import replay_compaction_candidate, replay_compaction_plan
 from harnessix.context.compaction_ledger_contracts import (
     COMPACTION_OPEN,
@@ -28,6 +18,16 @@ from harnessix.context.compaction_ledger_contracts import (
 from harnessix.context.compaction_window import build_compaction_window
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttempt
+from harnessix.thread.attempt_accounting import settle_observation
+from harnessix.thread.models import (
+    AgentEvent,
+    CompactionWindow,
+    CompactionWindowActivated,
+    Thread,
+    Turn,
+    TurnStatus,
+    Usage,
+)
 
 
 def _require(condition: bool, message: str) -> None:

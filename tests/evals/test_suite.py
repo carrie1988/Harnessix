@@ -8,13 +8,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    Item,
-    ItemStatus,
-    TurnStatus,
-    Usage,
-)
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord, ContractModel
 from harnessix.evals.campaign import CompletedCodingEvalTrial
@@ -43,6 +36,13 @@ from harnessix.evals.suite_contracts import (
     summarize_suite_cases,
 )
 from harnessix.models.costs import bind_price, build_cost_report
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    Item,
+    ItemStatus,
+    TurnStatus,
+    Usage,
+)
 from tests.evals.test_campaign import campaign_environment
 from tests.evals.test_grader import (
     BASELINE_REVISION,

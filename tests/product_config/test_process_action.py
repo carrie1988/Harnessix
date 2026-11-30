@@ -15,11 +15,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
@@ -51,6 +46,11 @@ from harnessix.product_config.process_profile import (
 )
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TurnStatus,
+)
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.contracts import CodingActionInvocation
 from harnessix.trusted_actions.router import ActionPlanningContext, TrustedActionRouter

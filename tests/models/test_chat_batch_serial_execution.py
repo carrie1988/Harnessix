@@ -8,12 +8,12 @@ import json
 import httpx
 import pytest
 
-from harnessix.agent.models import Budget, ToolResultContent
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.config import ChatCapabilities
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, ToolResultContent
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.agent.test_tool_scheduling import ParallelReads
 from tests.models.test_openai_chat import config

@@ -8,10 +8,10 @@ from uuid import UUID
 
 from pydantic import Field, JsonValue, model_validator
 
-from harnessix.agent.models import Budget, Item, Usage
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ContractModel, ToolDescriptor
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
+from harnessix.thread.models import Budget, Item, Usage
 
 
 class ModelRequest(ContractModel):

@@ -1,4 +1,3 @@
-from harnessix.agent.models import ToolCallContent, ToolResultContent
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import (
@@ -10,6 +9,7 @@ from harnessix.models.contracts import (
     TextStarted,
     ToolCallCompleted,
 )
+from harnessix.thread.models import ToolCallContent, ToolResultContent
 
 
 def answer(text: str = "完成") -> list[ProviderEvent]:

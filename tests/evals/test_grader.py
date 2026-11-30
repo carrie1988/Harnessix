@@ -8,18 +8,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemStatus,
-    PatchEffect,
-    TextContent,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-    Usage,
-)
 from harnessix.domain.models import ContractModel, EffectClass
 from harnessix.evals.contracts import (
     CodingEvalEnvironment,
@@ -32,6 +20,18 @@ from harnessix.evals.contracts import (
     EvalTestObservation,
 )
 from harnessix.evals.grader import grade_coding_eval
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemStatus,
+    PatchEffect,
+    TextContent,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+    Usage,
+)
 
 SHA = "a" * 64
 SOURCE_REVISION = "b" * 40

@@ -116,7 +116,7 @@ async def test_runtime_owner_does_not_remap_application_oserror(tmp_path: Path) 
 
 
 async def test_corrupt_idempotency_lookup_is_not_raw_validation_error(tmp_path: Path) -> None:
-    from harnessix.agent.models import EventDraft
+    from harnessix.thread.models import EventDraft
 
     store = SQLiteSessionStore(tmp_path / "s.db")
     async with AgentRuntime(store, FakeProvider()) as runtime:
@@ -132,8 +132,8 @@ async def test_corrupt_idempotency_lookup_is_not_raw_validation_error(tmp_path: 
 
 
 async def test_invalid_batch_is_structured_and_atomic(tmp_path: Path) -> None:
-    from harnessix.agent.models import EventDraft, ThreadCreated
     from harnessix.domain.ids import new_id
+    from harnessix.thread.models import EventDraft, ThreadCreated
 
     store = SQLiteSessionStore(tmp_path / "s.db")
     await store.initialize()

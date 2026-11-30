@@ -1423,7 +1423,7 @@ flowchart TB
 | OpenAI协议路径 | [`models/openai_chat.py`](../../src/harnessix/models/openai_chat.py) | `OpenAIChatProvider` |
 | Anthropic协议路径 | [`models/anthropic.py`](../../src/harnessix/models/anthropic.py) | `AnthropicProvider` |
 | Agent运行与恢复 | [`agent/runtime.py`](../../src/harnessix/agent/runtime.py) | `run_turn`、`reply_approval`、`resume_turn` |
-| Session与Replay | [`session/sqlite.py`](../../src/harnessix/session/sqlite.py)、[`agent/reducer.py`](../../src/harnessix/agent/reducer.py) | `SQLiteSessionStore`、`replay` |
+| Session与Replay | [`session/sqlite.py`](../../src/harnessix/session/sqlite.py)、[`agent/reducer.py`](../../src/harnessix/thread/reducer.py) | `SQLiteSessionStore`、`replay` |
 
 ## 47. 测试映射与覆盖证据
 

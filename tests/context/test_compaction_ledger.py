@@ -6,16 +6,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    AgentEvent,
-    EventDraft,
-    ItemStarted,
-    TextContent,
-    TurnStateChanged,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import apply_event
 from harnessix.context.compaction import replay_compaction_candidate, validate_compaction
 from harnessix.context.compaction_ledger_contracts import (
     CompactionAttemptFinished,
@@ -35,6 +25,16 @@ from harnessix.domain.usage import (
     ModelUsageObserved,
     UsageObservation,
 )
+from harnessix.thread.models import (
+    AgentEvent,
+    EventDraft,
+    ItemStarted,
+    TextContent,
+    TurnStateChanged,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import apply_event
 from tests.context.test_compaction import change_turn, plan, summary, thread_with
 
 FAILURE = AgentFailure(code="provider_stream_incomplete", message="摘要未完成")

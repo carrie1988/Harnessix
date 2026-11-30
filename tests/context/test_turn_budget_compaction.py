@@ -7,7 +7,6 @@ import pytest
 
 import harnessix.context.compaction_projection as compaction_projection
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
-from harnessix.agent.models import Budget, Thread, TurnStatus, Usage
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
 from harnessix.agent.turn_budget_compaction import (
     closing_reserve,
@@ -44,6 +43,7 @@ from harnessix.domain.models import utc_now
 from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, Thread, TurnStatus, Usage
 from tests.agent.attempt_helpers import attempt_start
 from tests.agent.helpers import RecordingTools
 from tests.context.test_compaction import (

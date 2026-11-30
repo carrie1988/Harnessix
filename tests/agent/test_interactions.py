@@ -9,15 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import (
-    ItemStatus,
-    QuestionAnswerContent,
-    QuestionRequestContent,
-    TextContent,
-    ToolResultContent,
-    TurnStatus,
-)
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -31,6 +22,15 @@ from harnessix.models.contracts import (
 from harnessix.models.costs import CostReportV3, build_cost_report
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ItemStatus,
+    QuestionAnswerContent,
+    QuestionRequestContent,
+    TextContent,
+    ToolResultContent,
+    TurnStatus,
+)
+from harnessix.thread.reducer import pending_calls, replay
 from tests.agent.helpers import answer
 
 
@@ -166,7 +166,7 @@ async def test_question_wait_consumes_wall_clock_budget(tmp_path: Path, monkeypa
         waiting = await runtime.run_turn(thread.thread_id, "准备发布", request_id="expired")
         request = question(waiting)
         monkeypatch.setattr(
-            "harnessix.agent.approvals.utc_now",
+            "harnessix.thread.approvals.utc_now",
             lambda: waiting.created_at + timedelta(seconds=waiting.budget.timeout_seconds + 1),
         )
         with pytest.raises(KernelError) as expired:

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import TrustedActionApprovalRequestContent
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.thread.models import TrustedActionApprovalRequestContent
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.trusted_actions.test_agent_gateway import FakeExecutor, agent_state
 from tests.trusted_actions.test_gateway_error_boundaries import fault_gateway

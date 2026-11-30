@@ -4,14 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import (
-    ItemStatus,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.contracts import (
@@ -22,6 +14,14 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ItemStatus,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer import pending_calls, replay
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from harnessix.trusted_actions.router import TrustedActionRouter

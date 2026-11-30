@@ -16,7 +16,6 @@ from evalkit.files import read_model, write_model
 from evalkit.harbor import import_harbor_job
 from evalkit.steps import Step, StepTrace
 
-from harnessix.agent.models import Usage
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -36,6 +35,7 @@ from harnessix.protocol.contracts import PublicBudget, PublicEvent
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Usage
 from integrations.harbor.protocol_runner import drive_protocol_trial
 from integrations.harnessix_eval import harbor_parser
 from integrations.harnessix_eval.harbor_parser import (

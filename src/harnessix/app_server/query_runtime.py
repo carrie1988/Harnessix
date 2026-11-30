@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.models import Thread, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.command_runtime import AgentServiceError, service_error
 from harnessix.domain.errors import KernelError
@@ -20,6 +19,7 @@ from harnessix.protocol.contracts import (
 from harnessix.protocol.projection import project_replay
 from harnessix.session.append_signal import AppendSignal
 from harnessix.session.ports import SessionStore
+from harnessix.thread.models import Thread, TurnStatus
 
 _AWAITING_CLIENT = frozenset({TurnStatus.WAITING_APPROVAL, TurnStatus.WAITING_INPUT})
 # 没有信号时events/next重读存储的间隔。

@@ -4,15 +4,15 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.approvals import execution_fingerprint
-from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import execution_fingerprint
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from harnessix.tools import files, search
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer

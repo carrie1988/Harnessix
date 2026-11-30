@@ -160,7 +160,7 @@ Configure 只保存 Secret 引用。Doctor 为离线预检：退出 `0` 表示�
 快捷键见[TUI 绑定](../../src/harnessix/product_ui/app.py#L42-L55)，取消见[交互提交](../../src/harnessix/product_ui/interaction_presenter.py#L38-L67)。
 
 每项开始前填写人工费用上限、最多新尝试次数和停止时限；先导建议每项最多两次新尝试，失败也必须登记。
-默认 Turn 是 16 步、100000 Token、120 秒，见[预算默认值](../../src/harnessix/agent/models.py#L67-L72)；Provider Profile 默认单响应输出 4096 Token、最多 2 次尝试，见[Profile 合同](../../src/harnessix/product_config/contracts.py#L88-L108)。
+默认 Turn 是 16 步、100000 Token、120 秒，见[预算默认值](../../src/harnessix/thread/models.py#L67-L72)；Provider Profile 默认单响应输出 4096 Token、最多 2 次尝试，见[Profile 合同](../../src/harnessix/product_config/contracts.py#L88-L108)。
 两类限制不是同一预算。CLI/TUI 没有每 Turn 预算开关；不能靠 Prompt 获得更低的硬限制。
 需要更小预算时，由已握手并保存 Thread、客户端及请求身份的异步 SDK 宿主传入完整 `PublicBudget`；以下是宿主内片段，提交会调用模型：
 

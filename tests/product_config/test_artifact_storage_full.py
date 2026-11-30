@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import TrustedActionApprovalRequestContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.artifacts.contracts import ArtifactPolicy
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.models.tool_result_text import tool_result_text
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import TrustedActionApprovalRequestContent, TurnStatus
+from harnessix.thread.reducer import replay
 from tests.delivery.test_trusted_action_patch import _proposal
 from tests.product_config.test_action_user_interruptions import _approved_command, _tool_result
 from tests.product_config.test_patch_precondition_rejection import assert_unchanged, patch_turn

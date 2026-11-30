@@ -2,7 +2,7 @@
 
 from uuid import UUID, uuid5
 
-from harnessix.agent.models import (
+from harnessix.thread.models import (
     EventDraft,
     ItemFinished,
     ItemStarted,

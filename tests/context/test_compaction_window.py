@@ -6,14 +6,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    AgentEvent,
-    CompactionWindowActivated,
-    EventDraft,
-    ModelHistoryPrepared,
-    Thread,
-)
-from harnessix.agent.reducer import apply_event
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import validate_compaction
 from harnessix.context.compaction_ledger_contracts import (
@@ -42,6 +34,14 @@ from harnessix.domain.usage import (
 )
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    AgentEvent,
+    CompactionWindowActivated,
+    EventDraft,
+    ModelHistoryPrepared,
+    Thread,
+)
+from harnessix.thread.reducer import apply_event
 from tests.context.compaction_ledger_helpers import append, prepare_source
 from tests.context.test_compaction import plan, summary, tool_group
 from tests.context.test_compaction_ledger import apply, finish, observation, planned, start

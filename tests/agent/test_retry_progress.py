@@ -20,7 +20,6 @@ from harnessix.agent.generation_progress import (
     generation_progress_item_id,
     latest_counts,
 )
-from harnessix.agent.models import ItemDelta
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.usage import ModelAttemptFinished
@@ -38,6 +37,7 @@ from harnessix.product_ui.projection import (
     TurnProjection,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemDelta
 from tests.agent.attempt_helpers import attempt_start
 from tests.contracts.provider import model_request
 from tests.models import wire

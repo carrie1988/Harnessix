@@ -28,7 +28,16 @@ from collections.abc import Iterable, Sequence
 from typing import Literal
 from uuid import UUID, uuid5
 
-from harnessix.agent.models import (
+from harnessix.agent.reply_shape import (
+    HOST_RECORD_MARKERS,
+    ReplyShape,
+    announces_next_step,
+    leaves_a_step_undone,
+    reply_shape,
+    reply_text,
+)
+from harnessix.domain.errors import KernelError
+from harnessix.thread.models import (
     EventDraft,
     Item,
     ItemFinished,
@@ -39,16 +48,7 @@ from harnessix.agent.models import (
     ToolResultContent,
     Turn,
 )
-from harnessix.agent.reply_shape import (
-    HOST_RECORD_MARKERS,
-    ReplyShape,
-    announces_next_step,
-    leaves_a_step_undone,
-    reply_shape,
-    reply_text,
-)
-from harnessix.agent.trusted_action_contracts import TrustedActionApprovalRequestContent
-from harnessix.domain.errors import KernelError
+from harnessix.thread.trusted_action_contracts import TrustedActionApprovalRequestContent
 
 COMPLETION_GUARD_VERSION = "harnessix.completion-guard/v1"
 CompletionGuardMode = Literal["off", "interactive", "full"]

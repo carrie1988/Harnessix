@@ -11,11 +11,11 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from examples.kernel_approval import FixtureReader, provider
-from harnessix.agent.models import ApprovalRequestContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.observability.opentelemetry import OpenTelemetryObservability
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ApprovalRequestContent, TurnStatus
 
 
 async def main() -> None:

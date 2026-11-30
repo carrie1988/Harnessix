@@ -1,10 +1,10 @@
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import EventDraft
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import utc_now
 from harnessix.domain.usage import ModelAttempt, ModelAttemptFinished, UsageObservation
+from harnessix.thread.models import EventDraft
 from tests.agent.attempt_helpers import attempt_start, observed
 
 

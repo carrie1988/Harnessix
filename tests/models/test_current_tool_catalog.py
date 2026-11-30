@@ -12,8 +12,6 @@ import httpx2
 import pytest
 
 from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
-from harnessix.agent.models import TextContent, ToolCallRejectionContent, ToolResultContent, Usage
-from harnessix.agent.tool_rejections import rejection_feedback, rejection_result
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_input_anchor import CompletedChatInput
@@ -29,6 +27,8 @@ from harnessix.models.contracts import (
     ToolCallRejected,
 )
 from harnessix.models.openai_chat import OpenAIChatProvider
+from harnessix.thread.models import TextContent, ToolCallRejectionContent, ToolResultContent, Usage
+from harnessix.thread.tool_rejections import rejection_feedback, rejection_result
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire, wire
 from tests.models.test_chat_mapping import call, item

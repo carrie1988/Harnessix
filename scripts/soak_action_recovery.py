@@ -16,7 +16,6 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
@@ -25,6 +24,7 @@ from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.product_config.action_recovery import scan_product_action_recovery
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft, ThreadCreated
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     CodingActionInvocation,

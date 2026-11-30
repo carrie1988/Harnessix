@@ -9,7 +9,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, JsonValue, ValidationError
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import ExecutionContract, canonical_digest
@@ -21,6 +20,7 @@ from harnessix.skills.contracts import (
     SkillResourceReadInput,
 )
 from harnessix.skills.runtime import SkillRegistry
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.builtin_success import skill_name_resource_identifier
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,

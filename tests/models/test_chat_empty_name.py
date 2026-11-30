@@ -3,8 +3,6 @@
 import httpx
 import pytest
 
-from harnessix.agent.models import ToolCallContent
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models.contracts import (
@@ -15,6 +13,8 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolCallContent
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.models.test_openai_chat import collect, config
 from tests.models.test_openai_chat import credentials as credentials

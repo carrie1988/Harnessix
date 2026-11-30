@@ -12,7 +12,6 @@ from typing import Any
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, Turn, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_result_protection import PROTECTION_LIMIT_FEEDBACK
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -24,6 +23,7 @@ from harnessix.secrets import publication
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, Turn, TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.agent.test_publication import CANARY, REFERENCE, protected

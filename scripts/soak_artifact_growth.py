@@ -18,8 +18,6 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from harnessix.agent.models import Thread, ToolCallContent, ToolResultContent, Turn, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import (
     MAX_ARTIFACT_BYTES,
@@ -40,6 +38,8 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Thread, ToolCallContent, ToolResultContent, Turn, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from scripts.soak_artifact_proof import (
     SoakArtifactCleanup,

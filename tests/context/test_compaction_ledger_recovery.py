@@ -7,8 +7,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import EventDraft, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import validate_compaction
 from harnessix.context.compaction_ledger_contracts import (
@@ -27,6 +25,8 @@ from harnessix.domain.usage import (
 )
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft, TurnStatus
+from harnessix.thread.reducer import replay
 from tests.context.compaction_ledger_helpers import append, prepare_source
 from tests.context.test_compaction import summary
 

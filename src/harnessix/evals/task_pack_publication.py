@@ -12,7 +12,6 @@ from time import monotonic
 from typing import Never
 from uuid import UUID
 
-from harnessix.agent.models import Thread
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -30,6 +29,7 @@ from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.sqlite_history import AuthenticatedThreadHistory
 from harnessix.session.store_publication import SessionPublicationBinding
+from harnessix.thread.models import Thread
 
 PROVIDER_SECRET = SecretReference(name="eval.provider", version="1")
 SESSION_FILE = "session.sqlite"

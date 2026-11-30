@@ -5,9 +5,9 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import Budget, Usage
 from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
+from harnessix.thread.models import Budget, Usage
 from tests.product_config.test_coding_tool_view import _definitions, _turn
 
 PATCH = "apply_patch_batch"

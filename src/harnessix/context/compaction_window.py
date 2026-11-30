@@ -8,7 +8,6 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from harnessix.agent.models import CompactionWindow, Item, Thread
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
 from harnessix.context.compaction_projection import compaction_summary_item
 from harnessix.context.tool_result_contracts import (
@@ -23,6 +22,7 @@ from harnessix.context.tool_result_view import (
     prepare_model_history_items,
 )
 from harnessix.domain.errors import KernelError
+from harnessix.thread.models import CompactionWindow, Item, Thread
 
 if TYPE_CHECKING:
     from harnessix.context.compaction import ValidatedCompaction

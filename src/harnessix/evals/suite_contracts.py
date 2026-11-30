@@ -8,7 +8,6 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field, model_validator
 
-from harnessix.agent.models import TurnStatusV18
 from harnessix.domain.models import ContractModel
 from harnessix.evals.campaign_contracts import (
     CodingEvalCampaignReport,
@@ -23,6 +22,7 @@ from harnessix.models.pricing import (
     content_digest,
     format_amount,
 )
+from harnessix.thread.models import TurnStatusV18
 
 EvalTaskKind = Literal["bug_fix", "feature", "refactor", "test", "review"]
 EVAL_TASK_KINDS: tuple[EvalTaskKind, ...] = (

@@ -8,13 +8,6 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from harnessix.agent.models import (
-    AgentEvent,
-    CompactionWindow,
-    Thread,
-    ThreadArchiveRecord,
-    ThreadForkSnapshotV2,
-)
 from harnessix.artifacts.contracts import (
     ArtifactPage,
     ArtifactPolicy,
@@ -241,6 +234,13 @@ from harnessix.skills.contracts import (
     SkillSourceSnapshot,
 )
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
+from harnessix.thread.models import (
+    AgentEvent,
+    CompactionWindow,
+    Thread,
+    ThreadArchiveRecord,
+    ThreadForkSnapshotV2,
+)
 from harnessix.tools.contracts import (
     DefinitionView,
     ListFilesInput,

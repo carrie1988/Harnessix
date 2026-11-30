@@ -15,15 +15,6 @@ from typing import Any, cast
 
 import pytest
 
-from harnessix.agent.models import (
-    TextContent,
-    Thread,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import ArtifactPolicy
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -47,6 +38,15 @@ from harnessix.product_config.process_profile import (
     probe_product_process_profile,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    TextContent,
+    Thread,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

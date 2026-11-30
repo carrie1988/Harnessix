@@ -15,16 +15,8 @@ from harnessix.agent.compaction_calibration import (
     relaxed_target_limit,
 )
 from harnessix.agent.compaction_summary_request import SUMMARY_TOOL_CALL
-from harnessix.agent.models import (
-    EventDraft,
-    ModelHistoryPrepared,
-    Thread,
-    Turn,
-    TurnStatus,
-)
 from harnessix.agent.planning import planning_history_anchors
 from harnessix.agent.ports import ModelToolSelection
-from harnessix.agent.reducer import get_turn
 from harnessix.agent.turn_budget_compaction import (
     summary_requested,
 )
@@ -40,6 +32,14 @@ from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ModelProvider
 from harnessix.session.ports import SessionStore
+from harnessix.thread.models import (
+    EventDraft,
+    ModelHistoryPrepared,
+    Thread,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer import get_turn
 
 # 摘要输出被截断：用量已对账、窗口未激活。
 SUMMARY_TRUNCATED = "provider_summary_truncated"

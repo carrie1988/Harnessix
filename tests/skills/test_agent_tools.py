@@ -11,15 +11,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import JsonValue
 
-from harnessix.agent.approvals import tool_fingerprint, trusted_action_invocation_id
-from harnessix.agent.models import (
-    Budget,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -50,6 +41,15 @@ from harnessix.skills import (
     SQLiteSkillStore,
 )
 from harnessix.skills.prompt import MAX_LISTED_SKILLS, MAX_LISTING_BYTES, render_skill_listing
+from harnessix.thread.approvals import tool_fingerprint, trusted_action_invocation_id
+from harnessix.thread.models import (
+    Budget,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+)
 from harnessix.trusted_actions.composite_gateway import CompositeAgentActionGateway
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

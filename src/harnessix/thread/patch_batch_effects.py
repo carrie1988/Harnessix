@@ -10,8 +10,11 @@ import json
 
 from pydantic import ValidationError
 
-from harnessix.agent.approvals import approval_for, approval_matches
-from harnessix.agent.models import (
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ApprovalOutcome
+from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchOutput
+from harnessix.thread.approvals import approval_for, approval_matches
+from harnessix.thread.models import (
     ItemStatus,
     PatchBatchApprovalRequestContent,
     PatchBatchEffect,
@@ -21,15 +24,12 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ApprovalOutcome
-from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchOutput
 
 
 def validate_effect(
     thread: Thread, turn: Turn, call: ToolCallContent, content: ToolResultContent
 ) -> None:
-    from harnessix.agent.reducer import require
+    from harnessix.thread.reducer import require
 
     effect = content.patch_batch
     assert effect is not None

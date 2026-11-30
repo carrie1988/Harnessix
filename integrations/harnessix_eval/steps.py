@@ -29,7 +29,6 @@ from evalkit.contracts import ArmTrials, Usage
 from evalkit.files import read_artifact, read_model, write_model
 from evalkit.steps import Step, StepTrace, step_text
 
-from harnessix.agent.models import ItemFinished, ToolCallContent, ToolResultContent, Turn
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
 from harnessix.domain.usage import ModelAttempt
 from harnessix.product_config.state_backup.files import PrivateStateTree
@@ -46,6 +45,7 @@ from harnessix.protocol.contracts import (
 )
 from harnessix.protocol.projection import project_event
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemFinished, ToolCallContent, ToolResultContent, Turn
 from integrations.harnessix_eval.harbor_parser import (
     EVENTS_ARTIFACT,
     STATE_ARTIFACT,

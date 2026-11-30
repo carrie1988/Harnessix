@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from harnessix.agent.approvals import approval_for, trusted_action_invocation_id
-from harnessix.agent.models import (
+from harnessix.thread.approvals import approval_for, trusted_action_invocation_id
+from harnessix.thread.models import (
     ItemStatus,
     Thread,
     ToolCallContent,
@@ -12,7 +12,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.agent.reducer_support import require
+from harnessix.thread.reducer_support import require
 
 
 def validate_trusted_action_effect(

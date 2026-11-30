@@ -10,24 +10,24 @@ from typing import Any, Literal
 from uuid import UUID
 
 from harnessix.agent.completion_guard import without_non_answers
-from harnessix.agent.models import (
-    ItemStatus,
-    TextContent,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-)
-from harnessix.agent.tool_rejections import (
-    RejectionReason,
-    rejection_feedback,
-    require_rejection_result,
-)
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ModelRequest
 
 # encode_json在tool_result_text中定义，此处显式再导出供既有调用方使用。
 from harnessix.models.tool_result_text import encode_json as encode_json
 from harnessix.models.tool_result_text import tool_result_text
+from harnessix.thread.models import (
+    ItemStatus,
+    TextContent,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+)
+from harnessix.thread.tool_rejections import (
+    RejectionReason,
+    rejection_feedback,
+    require_rejection_result,
+)
 
 
 class InvalidModelRequest(ValueError):

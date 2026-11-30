@@ -10,7 +10,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import Budget, Item, ItemStatus, TextContent, Usage
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models.contracts import (
@@ -25,6 +24,7 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
     ToolCallRejected,
 )
+from harnessix.thread.models import Budget, Item, ItemStatus, TextContent, Usage
 from tests.agent.helpers import RecordingTools
 
 

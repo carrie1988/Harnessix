@@ -9,8 +9,6 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.models import EventDraft
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context import (
     ContextEngine,
@@ -22,6 +20,8 @@ from harnessix.context import (
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft
+from harnessix.thread.reducer import replay
 
 
 def database_state(path: Path) -> dict[str, object]:

@@ -11,12 +11,12 @@ from pathlib import Path
 
 import httpx2
 
-from harnessix.agent.models import TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
+from harnessix.thread.reducer import replay
 
 
 class OfflineStream(httpx2.AsyncByteStream):

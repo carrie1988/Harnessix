@@ -27,7 +27,10 @@ from uuid import UUID, uuid5
 from pydantic import JsonValue
 
 from harnessix.agent.completion_guard import host_notice_events
-from harnessix.agent.models import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ContractModel
+from harnessix.thread.models import (
     EventDraft,
     TextContent,
     Thread,
@@ -35,10 +38,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.agent.reducer_support import get_turn
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ContractModel
+from harnessix.thread.reducer_support import get_turn
 from harnessix.tools.contracts import MAX_RESULT_BYTES, ReadToolError
 from harnessix.tools.git_contracts import GitStatusEntry, GitStatusOutput
 

@@ -9,8 +9,6 @@ from threading import Event
 import httpx
 import pytest
 
-from harnessix.agent.models import ApprovalRequestContent, ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -20,6 +18,8 @@ from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolC
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ApprovalRequestContent, ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools import files
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer

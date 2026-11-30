@@ -6,13 +6,6 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    ToolCallContent,
-    ToolResultContent,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import (
@@ -31,6 +24,13 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    ToolCallContent,
+    ToolResultContent,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 
 
 class FixtureReader:

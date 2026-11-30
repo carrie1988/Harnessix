@@ -9,13 +9,13 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.batch_verify import verify_references
 from harnessix.artifacts.contracts import ArtifactRef, HistoryReferenceCheck
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
+from harnessix.thread.models import TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.artifacts.helpers import exercise, results
 

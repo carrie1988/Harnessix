@@ -24,7 +24,6 @@ related_adrs:
   - docs/adr/0166-silence-after-a-tool-call-starts-is-bounded-by-the-request-deadline.md
 related_tests:
   - tests/models/test_current_tool_catalog.py
-  - tests/context/test_compaction_wire_prepay.py
   - tests/contracts/provider.py
   - tests/models/test_openai_chat.py
   - tests/models/test_chat_terminal_diagnostics.py
@@ -105,7 +104,7 @@ supersedes: []
   强制别名（`wire_aliases`）、历史重放（目录外的旧工具若与本次别名相同则加后缀）都取自同一份目录映射。响应仍只匹配本次
   反向目录：注册原名、大小写变体、旧摘要别名与拒绝哨兵都成为目录拒绝。会话只保存注册原名，旧会话直接以新别名重放。
 - **目录拒绝的反馈。** 持久结果仍是每个原因一份的固定文本；`messages_for`在模型线协议上把已配对拒绝结果的`error.message`
-  换成[`rejection_feedback`](../../src/harnessix/agent/tool_rejections.py)的英文说明（调用未执行、原名称与参数不保留、
+  换成[`rejection_feedback`](../../src/harnessix/thread/tool_rejections.py)的英文说明（调用未执行、原名称与参数不保留、
   用本次提供的工具的准确名字重发）。说明只由拒绝原因决定，不含目录内容，历史正文不随目录变化。
 - 回归见[别名测试](../../tests/models/test_tool_alias_identity.py)与[拒绝反馈测试](../../tests/models/test_rejection_feedback.py)。
 
@@ -159,8 +158,8 @@ Provider私有分词器。Chat Provider逐位置比较本次与上一视图的�
 独立分词”的假设：Runtime仅在[工作集视图](context.md#当前增量工作集模型视图默认关闭)启用且该上界
 更紧时采用，并在实际用量返回后对账，超出即以`model_input_bound_violated`失败关闭。P0离线依据见
 [累计预算重放](../../benchmarks/swebench/verified-25-budget-replay-p0/README.md)；对应
-[SDK映射正负控](../../tests/models/test_rewritten_input_budget.py)及
-[Runtime证据正负控](../../tests/agent/test_rewritten_input_budget.py)。
+`SDK映射正负控`及
+`Runtime证据正负控`。
 
 ### 可负担请求提示（默认关闭）
 
@@ -966,7 +965,7 @@ Provider协议、Usage和Cost事实属于本文；Agent Loop消费规则见[Agen
 Chat/Anthropic声明Native JSON string投影；不会改变公共ModelRequest/Event或旧SDK协议。
 完整wire估算复用现有Provider mapper，未声明者保留旧路径；ASCII预留证明wire覆盖，不是实际Token节省。
 对应[详细设计](../changes/swebench-adapter-verified-25-pilot.md#v37完整-wire-预付与调查收尾对照默认关闭)及
-[`test_compaction_wire_prepay`](../../tests/context/test_compaction_wire_prepay.py)。
+`test_compaction_wire_prepay`。
 
 ## v38 当前目录反馈
 

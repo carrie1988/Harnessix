@@ -2,13 +2,13 @@
 
 import pytest
 
-from harnessix.agent.models import ToolCallContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolCallContent, TurnStatus
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import answer
 from tests.product_config.test_coding_tool_view_runtime import _SuccessfulCodingTools, _tool_step
 

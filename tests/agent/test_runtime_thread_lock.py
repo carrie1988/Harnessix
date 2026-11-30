@@ -8,20 +8,20 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    EventDraft,
-    ItemFinished,
-    Thread,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    EventDraft,
+    ItemFinished,
+    Thread,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 THREAD_ID = UUID(int=1)

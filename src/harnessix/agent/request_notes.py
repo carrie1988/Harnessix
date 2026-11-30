@@ -30,12 +30,12 @@ from typing import Protocol
 from uuid import UUID, uuid5
 
 from harnessix.agent.completion_guard import host_notice_events
-from harnessix.agent.models import EventDraft, TextContent, Turn, TurnStatus
 from harnessix.agent.ports import ModelToolSelection, ModelToolView
-from harnessix.agent.reducer import get_turn
 from harnessix.domain.models import ToolDescriptor, utc_now
 from harnessix.models._history import tool_catalog_update
 from harnessix.session.ports import SessionStore
+from harnessix.thread.models import EventDraft, TextContent, Turn, TurnStatus
+from harnessix.thread.reducer import get_turn
 
 REQUEST_NOTES_VERSION = "harnessix.request-notes/v1"
 # “最后十次调用”关口：留给收尾（落实改动、验证、可能的一次修复、最终答复）的调用数。

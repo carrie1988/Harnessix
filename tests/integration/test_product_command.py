@@ -9,12 +9,6 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.models import (
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
@@ -34,6 +28,12 @@ from harnessix.product_config.action_contracts import (
 )
 from harnessix.product_config.action_runtime import open_default_product_action_runtime
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TurnStatus,
+)
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.product_config.test_process_action import _NoSecrets

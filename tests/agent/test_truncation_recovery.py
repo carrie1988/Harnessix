@@ -4,13 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.models import (
-    TextContent,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    TurnStatus,
-    Usage,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.truncation_recovery import (
     EMPTY_REPLY_NOTICE,
@@ -34,6 +27,13 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    TextContent,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    TurnStatus,
+    Usage,
+)
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 

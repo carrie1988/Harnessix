@@ -9,22 +9,6 @@ import pytest
 
 from harnessix.agent import runtime as runtime_module
 from harnessix.agent.generation_progress import generation_progress_item_id
-from harnessix.agent.models import (
-    TERMINAL_TURNS,
-    Budget,
-    EventDraft,
-    ItemDelta,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStarted,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -42,6 +26,22 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    TERMINAL_TURNS,
+    Budget,
+    EventDraft,
+    ItemDelta,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStarted,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import pending_calls, replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.deadlines import capture_deadlines
 

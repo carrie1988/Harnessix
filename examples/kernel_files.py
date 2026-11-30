@@ -6,8 +6,6 @@ import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.contracts import (
     ResponseCompleted,
@@ -18,6 +16,8 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 
 

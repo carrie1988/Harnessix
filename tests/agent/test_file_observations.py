@@ -5,14 +5,14 @@ from __future__ import annotations
 from uuid import uuid4
 
 from harnessix.agent.file_observations import observed_file_digests
-from harnessix.agent.models import (
+from harnessix.domain.models import EffectClass
+from harnessix.thread.models import (
     Item,
     ItemStatus,
     TextContent,
     ToolCallContent,
     ToolResultContent,
 )
-from harnessix.domain.models import EffectClass
 
 A, B, C = "a" * 64, "b" * 64, "c" * 64
 

@@ -12,8 +12,15 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent import approvals
-from harnessix.agent.models import (
+from harnessix.agent.planning import execute_plan_update
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import utc_now
+from harnessix.models.scripted import ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread import approvals
+from harnessix.thread.models import (
     EventDraft,
     ItemStarted,
     ItemStatus,
@@ -22,14 +29,7 @@ from harnessix.agent.models import (
     ToolResultContent,
     TurnStatus,
 )
-from harnessix.agent.planning import execute_plan_update
-from harnessix.agent.reducer import replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.domain.cancellation import CancelToken, TurnCancelled
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import utc_now
-from harnessix.models.scripted import ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import answer
 from tests.agent.test_planning_tool import plan_call, plan_items, proposal_step, result_for
 

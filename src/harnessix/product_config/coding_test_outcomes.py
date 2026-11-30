@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from harnessix.agent.models import ToolCallContent, ToolResultContent, Turn
+from harnessix.thread.models import ToolCallContent, ToolResultContent, Turn
 
 _PROFILE_PREFIX = "run_profile."
 _CODE_TEST_FAILURE = "process_nonzero_exit"

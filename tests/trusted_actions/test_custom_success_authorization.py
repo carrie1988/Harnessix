@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.approvals import tool_fingerprint, trusted_action_invocation_id
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
@@ -17,6 +16,7 @@ from harnessix.domain.models import (
     ToolDescriptor,
 )
 from harnessix.execution.contracts import canonical_digest
+from harnessix.thread.approvals import tool_fingerprint, trusted_action_invocation_id
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.trusted_actions.test_agent_gateway import (
     FakeExecutor,

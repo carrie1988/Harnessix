@@ -9,13 +9,13 @@ from harnessix.agent.cancelled_turn_notice import (
     CANCELLED_TURN_NOTICE,
     cancelled_turn_notice_item_id,
 )
-from harnessix.agent.models import TextContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.scripted import FakeProvider
 from harnessix.product_ui.projection import ProductViewState, ProjectedItem
 from harnessix.product_ui.rendering import transcript_lines
 from harnessix.protocol.contracts import PublicItem, PublicTextContent
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TextContent, TurnStatus
 from tests.agent.test_runtime import WaitingProvider
 from tests.product_ui.test_tui_usability import _thread
 

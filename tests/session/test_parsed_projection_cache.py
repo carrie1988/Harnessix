@@ -11,16 +11,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    ItemStarted,
-    TextContent,
-    Thread,
-    ThreadArchived,
-    TurnStarted,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
@@ -29,6 +19,16 @@ from harnessix.session import sqlite_publication as publication_module
 from harnessix.session.parsed_projection_cache import ParsedProjectionCache, parse_projection
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import SessionPublicationBinding
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    ItemStarted,
+    TextContent,
+    Thread,
+    ThreadArchived,
+    TurnStarted,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.session.test_authenticated_history import binding, seed
 

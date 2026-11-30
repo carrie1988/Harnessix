@@ -12,8 +12,20 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.lifecycle import prepare_fork_snapshot
-from harnessix.agent.models import (
+from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.product_config.state_backup.validation import _SESSION_MIGRATION_CHECKSUMS
+from harnessix.session import sqlite as sqlite_module
+from harnessix.session.publication_seal import EventPublicationSeal
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.session.store_publication import (
+    EMPTY_PREFIX,
+    ProjectionPublicationSeal,
+    require_projection_content_version,
+)
+from harnessix.thread.lifecycle import prepare_fork_snapshot
+from harnessix.thread.models import (
     AgentEvent,
     Budget,
     EventDraft,
@@ -31,20 +43,8 @@ from harnessix.agent.models import (
     Usage,
     UsageRecorded,
 )
-from harnessix.agent.reducer import replay
-from harnessix.agent.tool_rejections import rejection_result
-from harnessix.context.tool_result_contracts import ToolResultViewPolicy
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup.validation import _SESSION_MIGRATION_CHECKSUMS
-from harnessix.session import sqlite as sqlite_module
-from harnessix.session.publication_seal import EventPublicationSeal
-from harnessix.session.sqlite import SQLiteSessionStore
-from harnessix.session.store_publication import (
-    EMPTY_PREFIX,
-    ProjectionPublicationSeal,
-    require_projection_content_version,
-)
+from harnessix.thread.reducer import replay
+from harnessix.thread.tool_rejections import rejection_result
 from tests.session.test_authenticated_history import KEY, binding, business_rows, read, seed
 
 EVENT_DOMAIN = b"harnessix.session-event-seal/v1\x00"

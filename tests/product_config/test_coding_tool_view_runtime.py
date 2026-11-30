@@ -4,8 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import AgentFailure, ToolCallContent, ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
@@ -13,6 +11,8 @@ from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolC
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import AgentFailure, ToolCallContent, ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import answer
 
 

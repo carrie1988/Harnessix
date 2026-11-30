@@ -133,9 +133,9 @@ async def test_an_overdue_host_command_approval_ends_the_turn_on_resume(
     此前原样返回等待，exec一直等下去；现在与重启恢复相同，按时限失败收尾，命令不执行。"""
     from datetime import timedelta
 
-    from harnessix.agent.models import TurnStatus
     from harnessix.domain.errors import KernelError
     from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+    from harnessix.thread.models import TurnStatus
 
     async with _native_case(
         tmp_path,
@@ -146,7 +146,7 @@ async def test_an_overdue_host_command_approval_ends_the_turn_on_resume(
         thread = await case.agent.store.get_thread(case.thread_id)
         created = thread.turns[-1].created_at
         monkeypatch.setattr(
-            "harnessix.agent.approvals.utc_now", lambda: created + timedelta(days=1)
+            "harnessix.thread.approvals.utc_now", lambda: created + timedelta(days=1)
         )
         with pytest.raises(KernelError) as late:
             await case.agent.reply_approval(

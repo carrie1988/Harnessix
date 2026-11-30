@@ -20,7 +20,9 @@ from dataclasses import dataclass, field
 from typing import NamedTuple
 from uuid import UUID
 
-from harnessix.agent.models import (
+from harnessix.delivery.rollback_action import WORKSPACE_ROLLBACK_TOOL
+from harnessix.delivery.trusted_action import WORKSPACE_PATCH_TOOL
+from harnessix.thread.models import (
     ItemStatus,
     TextContent,
     Thread,
@@ -29,8 +31,6 @@ from harnessix.agent.models import (
     ToolResultContent,
     Turn,
 )
-from harnessix.delivery.rollback_action import WORKSPACE_ROLLBACK_TOOL
-from harnessix.delivery.trusted_action import WORKSPACE_PATCH_TOOL
 
 # 同一条命令连续得到相同结果、同一份补丁被回滚，恰好到这个次数时各给出一次说明。
 REPEATED_RUN_THRESHOLD = 3

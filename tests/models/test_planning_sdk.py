@@ -4,12 +4,12 @@ import json
 
 import httpx
 
-from harnessix.agent.models import Budget, PlanContent, TurnStatus, Usage
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.config import ChatCapabilities, OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, PlanContent, TurnStatus, Usage
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.models.wire import WireStream, call, chunk, frame, response, text_frames
 

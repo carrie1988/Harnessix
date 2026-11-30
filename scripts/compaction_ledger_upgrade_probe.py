@@ -9,18 +9,6 @@ import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    TurnStarted,
-    TurnStateChanged,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import plan_compaction, validate_compaction
 from harnessix.context.compaction_contracts import CompactionPolicy, CompactionSummary
@@ -35,6 +23,18 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    TurnStarted,
+    TurnStateChanged,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 
 
 def state(path):

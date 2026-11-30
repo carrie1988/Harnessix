@@ -21,7 +21,6 @@ from typing import Protocol
 from uuid import uuid5
 
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
-from harnessix.agent.models import Item, ItemStatus, TextContent, Thread, Turn
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.turn_budget_compaction import (
     summary_request_item,
@@ -34,6 +33,7 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import ModelRequest, ToolCallCompleted, ToolCallRejected
+from harnessix.thread.models import Item, ItemStatus, TextContent, Thread, Turn
 
 # 共用前缀的摘要请求里模型调用了工具（请求带着工具目录）：用量已对账、窗口未激活，主动压缩可跳过。
 SUMMARY_TOOL_CALL = "provider_summary_tool_call"

@@ -11,16 +11,6 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.approvals import approval_for, request_fingerprint
-from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    ItemStatus,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-)
-from harnessix.agent.reducer import get_turn
 from harnessix.artifacts.action_output_store import (
     ActionOutputArtifactMixin,
     validate_action_output_body,
@@ -55,6 +45,16 @@ from harnessix.domain.models import utc_now as utc_now
 from harnessix.domain.publication import PROTECTION_LIMIT_FAILURES, PublicOutputProtection
 from harnessix.processes.output_artifact import parse_process_output_document
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import approval_for, request_fingerprint
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    ItemStatus,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+)
+from harnessix.thread.reducer import get_turn
 
 _HISTORY_ARTIFACT_PURPOSES: frozenset[str] = frozenset(
     {

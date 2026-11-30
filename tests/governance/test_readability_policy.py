@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-from harnessix.agent.reducer import apply_event, get_turn, pending_calls, replay, require
+from harnessix.thread.reducer import apply_event, get_turn, pending_calls, replay, require
 
 ROOT = Path(__file__).parents[2]
 
@@ -74,9 +74,9 @@ def test_reducer_facade_preserves_established_imports_after_split() -> None:
     assert all(
         callable(symbol) for symbol in (apply_event, get_turn, pending_calls, replay, require)
     )
-    assert apply_event.__module__ == replay.__module__ == "harnessix.agent.reducer"
+    assert apply_event.__module__ == replay.__module__ == "harnessix.thread.reducer"
     assert (
-        len((ROOT / "src/harnessix/agent/reducer.py").read_text(encoding="utf-8").splitlines())
+        len((ROOT / "src/harnessix/thread/reducer.py").read_text(encoding="utf-8").splitlines())
         < 300
     )
 

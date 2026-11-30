@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import ItemStatus, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemStatus, TurnStatus
+from harnessix.thread.reducer import replay
 from tests.agent.test_semantic_items import prepared
 
 

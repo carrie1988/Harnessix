@@ -9,12 +9,12 @@ from collections.abc import Mapping
 
 from pydantic import JsonValue
 
-from harnessix.agent.approvals import SYSTEM_APPROVAL_ACTOR_PREFIX
 from harnessix.protocol.contracts import (
     PublicApprovalRequestContent,
     PublicToolCallContent,
     PublicToolResultContent,
 )
+from harnessix.thread.approvals import SYSTEM_APPROVAL_ACTOR_PREFIX
 
 _MAX_TEXT = 160
 _FIXED = {

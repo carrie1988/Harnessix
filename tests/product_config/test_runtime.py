@@ -6,7 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import Budget, Usage
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.usage import (
@@ -38,6 +37,7 @@ from harnessix.product_config.runtime import (
     select_profile,
 )
 from harnessix.product_config.store import SQLiteProductConfigStore
+from harnessix.thread.models import Budget, Usage
 from tests.product_config.conftest import write_config
 
 

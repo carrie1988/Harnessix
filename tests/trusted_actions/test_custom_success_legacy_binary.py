@@ -10,15 +10,15 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import (
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.models import ToolDescriptor
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import (
     Thread,
     ToolCallContent,
     TrustedActionApprovalRequestContent,
     Turn,
 )
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.models import ToolDescriptor
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.trusted_actions.test_agent_gateway import FakeExecutor, build_gateway
 

@@ -21,15 +21,15 @@ FILE_LINE_THRESHOLD = 600
 SYMBOL_LINE_THRESHOLD = 100
 DECISION_COMPLEXITY_THRESHOLD = 20
 HIGH_RISK_SYMBOL_GROUPS = (
-    ("harnessix.agent.reducer:apply_event",),
-    ("harnessix.agent.reducer:replay",),
+    ("harnessix.thread.reducer:apply_event",),
+    ("harnessix.thread.reducer:replay",),
     (
-        "harnessix.agent.item_reducer:_start_item",
-        "harnessix.agent.reducer:_start_item",
+        "harnessix.thread.item_reducer:_start_item",
+        "harnessix.thread.reducer:_start_item",
     ),
     (
-        "harnessix.agent.turn_reducer:_change_state",
-        "harnessix.agent.reducer:_change_state",
+        "harnessix.thread.turn_reducer:_change_state",
+        "harnessix.thread.reducer:_change_state",
     ),
     ("harnessix.agent.runtime:AgentRuntime",),
     ("harnessix.agent.runtime:AgentRuntime._accept",),

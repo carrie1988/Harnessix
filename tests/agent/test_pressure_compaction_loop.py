@@ -4,14 +4,14 @@ from contextlib import aclosing
 from pathlib import Path
 
 from harnessix.agent.compaction_summary_request import SHARED_PREFIX_SUMMARY_NOTE
-from harnessix.agent.models import Budget, TextContent, ToolCallContent, Usage
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.models.contracts import ResponseCompleted, ToolCallCompleted
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, TextContent, ToolCallContent, Usage
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.context.test_compaction_runtime import SequenceProvider, accounted_text
 

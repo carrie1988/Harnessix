@@ -7,18 +7,18 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.domain.models import EffectClass
+from harnessix.models._chat_mapping import build_request
+from harnessix.models._history import messages_for
+from harnessix.models.config import OpenAIChatConfig
+from harnessix.models.tool_result_text import encode_json, tool_result_text
+from harnessix.thread.models import (
     Item,
     ItemContent,
     ItemStatus,
     ToolCallContent,
     ToolResultContent,
 )
-from harnessix.domain.models import EffectClass
-from harnessix.models._chat_mapping import build_request
-from harnessix.models._history import messages_for
-from harnessix.models.config import OpenAIChatConfig
-from harnessix.models.tool_result_text import encode_json, tool_result_text
 from harnessix.tools import search
 from harnessix.tools.contracts import ReadFileInput
 from harnessix.tools.files import read_file_snapshot

@@ -12,16 +12,6 @@ from uuid import uuid5
 
 from pydantic import JsonValue
 
-from harnessix.agent.approvals import trusted_action_request_fingerprint
-from harnessix.agent.models import (
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TrustedActionEffect,
-    Turn,
-)
-from harnessix.agent.trusted_action_contracts import TrustedActionReview
 from harnessix.artifacts.contracts import (
     ARTIFACT_OMITTED_KEY,
     ARTIFACT_PROTECTION_LIMIT,
@@ -32,6 +22,16 @@ from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.host_stall import retry_after_host_stall
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor, utc_now
 from harnessix.execution.contracts import SecretVersionBinding, canonical_digest
+from harnessix.thread.approvals import trusted_action_request_fingerprint
+from harnessix.thread.models import (
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TrustedActionEffect,
+    Turn,
+)
+from harnessix.thread.trusted_action_contracts import TrustedActionReview
 from harnessix.trusted_actions.contracts import (
     STALE_PLAN_CODE,
     ActionExecutionOutcome,

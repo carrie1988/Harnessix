@@ -7,20 +7,7 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    ItemStarted,
-    Thread,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TurnStateChanged,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_rejections import require_closed_rejections
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ProviderEvent,
@@ -31,6 +18,19 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    ItemStarted,
+    Thread,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TurnStateChanged,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
+from harnessix.thread.tool_rejections import require_closed_rejections
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 

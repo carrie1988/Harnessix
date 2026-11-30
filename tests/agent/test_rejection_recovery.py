@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import Budget, ToolCallRejectionContent, ToolResultContent, TurnStatus
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_rejections import require_closed_rejections
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallRejected
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, ToolCallRejectionContent, ToolResultContent, TurnStatus
+from harnessix.thread.reducer import pending_calls, replay
+from harnessix.thread.tool_rejections import require_closed_rejections
 from tests.agent.helpers import RecordingTools
 
 

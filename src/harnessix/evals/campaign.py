@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.models import TERMINAL_TURNS, Turn, TurnStatusV18
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.evals.campaign_contracts import (
     CodingEvalCampaignPlan,
@@ -18,6 +17,7 @@ from harnessix.evals.contracts import CodingEvalReport, CodingEvalRunState
 from harnessix.evals.report import eval_report_sha256
 from harnessix.models.contracts import ResponseFailed
 from harnessix.models.costs import COST_REPORT_ADAPTER, CostReportRecord, build_cost_report
+from harnessix.thread.models import TERMINAL_TURNS, Turn, TurnStatusV18
 
 
 @dataclass(frozen=True, slots=True)

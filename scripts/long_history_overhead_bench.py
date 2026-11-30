@@ -27,7 +27,6 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.models import Usage
 from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.models.contracts import (
     ModelRequest,
@@ -35,6 +34,7 @@ from harnessix.models.contracts import (
     ResponseCompleted,
     ToolCallCompleted,
 )
+from harnessix.thread.models import Usage
 from scripts.host_step_overhead_bench import (
     ClockedScriptedProvider,
     failed_tool_results,

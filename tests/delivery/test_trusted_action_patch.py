@@ -12,14 +12,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import (
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -59,6 +51,14 @@ from harnessix.product_config.action_composition import (
 )
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import (
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.contracts import (
     ActionRouteSnapshot,

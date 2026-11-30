@@ -5,8 +5,8 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 from uuid import UUID
 
-from harnessix.agent.models import AgentEvent, EventDraft, Thread
 from harnessix.session.append_signal import AppendSignal
+from harnessix.thread.models import AgentEvent, EventDraft, Thread
 
 
 class SessionStore(Protocol):

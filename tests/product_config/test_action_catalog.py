@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor, utc_now
 from harnessix.execution.contracts import canonical_digest
@@ -23,6 +22,7 @@ from harnessix.product_config.action_contracts import (
     build_product_action_capability_report,
     build_product_action_config,
 )
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     TrustedToolBinding,

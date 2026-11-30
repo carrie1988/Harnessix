@@ -8,7 +8,6 @@ from collections.abc import Callable
 from contextlib import closing
 from uuid import UUID
 
-from harnessix.agent.models import Thread, ToolResultContent, TrustedActionApprovalRequestContent
 from harnessix.delivery.contracts import MAX_TRANSACTION_FILE_BYTES
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
@@ -26,6 +25,7 @@ from harnessix.product_config.state_backup.contracts import PROCESS_DATABASE
 from harnessix.product_config.state_backup.files import PrivateStateTree, file_digest, read_small
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from harnessix.sqlite_database import readonly_database
+from harnessix.thread.models import Thread, ToolResultContent, TrustedActionApprovalRequestContent
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
 

@@ -8,7 +8,12 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
+from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.context.tool_result_contracts import ToolResultViewDecision, ToolResultViewPolicy
+from harnessix.context.tool_result_view import prepare_model_history
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import EffectClass, utc_now
+from harnessix.thread.models import (
     AgentEvent,
     Budget,
     EventDraft,
@@ -22,12 +27,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.agent.reducer import apply_event
-from harnessix.artifacts.contracts import ArtifactRef
-from harnessix.context.tool_result_contracts import ToolResultViewDecision, ToolResultViewPolicy
-from harnessix.context.tool_result_view import prepare_model_history
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import EffectClass, utc_now
+from harnessix.thread.reducer import apply_event
 
 
 def sample(output, *, archived=False, complete=True):
@@ -272,8 +272,8 @@ def test_history_event_validates_replay_and_rejects_invalid_transition(change):
 
 @pytest.mark.parametrize("kind", ["patch", "patch_batch", "process"])
 def test_partial_effect_artifacts_cannot_replace_whole_large_result(kind):
-    from harnessix.agent.models import PatchBatchEffect, PatchEffect, ProcessActionEffect
     from harnessix.domain.models import ActionStatus
+    from harnessix.thread.models import PatchBatchEffect, PatchEffect, ProcessActionEffect
 
     thread = sample("x" * 10000, archived=True)
     item = thread.turns[0].items[-1]

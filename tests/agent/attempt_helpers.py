@@ -1,4 +1,12 @@
-from harnessix.agent.models import (
+from harnessix.domain.ids import new_id
+from harnessix.domain.usage import (
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+    UsageObservation,
+)
+from harnessix.models.contracts import ProviderEvent, ResponseCompleted, ResponseStarted
+from harnessix.thread.models import (
     Budget,
     EventDraft,
     ItemFinished,
@@ -11,14 +19,6 @@ from harnessix.agent.models import (
     TurnStatus,
     Usage,
 )
-from harnessix.domain.ids import new_id
-from harnessix.domain.usage import (
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-    UsageObservation,
-)
-from harnessix.models.contracts import ProviderEvent, ResponseCompleted, ResponseStarted
 from tests.agent.helpers import answer
 
 

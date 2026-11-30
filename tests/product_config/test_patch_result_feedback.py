@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 
-from harnessix.agent.models import TurnStatus
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, WorkspacePatchInput
 from harnessix.execution.public_tool_contracts import PublicWorkspacePatchOutputV2
+from harnessix.thread.models import TurnStatus
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step, _proposal
 from tests.product_config.test_patch_precondition_rejection import patch_turn

@@ -8,18 +8,6 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from harnessix.agent.models import (
-    AgentEvent,
-    ApprovalRequestContent,
-    Item,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-)
 from harnessix.domain.models import EffectClass
 from harnessix.protocol.contracts import (
     AGENT_PROTOCOL_VERSION,
@@ -31,6 +19,18 @@ from harnessix.protocol.contracts import (
     PublicToolCallRejectionContent,
 )
 from harnessix.protocol.projection import project_event, project_item, project_replay
+from harnessix.thread.models import (
+    AgentEvent,
+    ApprovalRequestContent,
+    Item,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+)
 
 
 def rejection_wire() -> dict[str, object]:

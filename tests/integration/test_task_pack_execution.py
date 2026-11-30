@@ -10,12 +10,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-)
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalOutcome, utc_now
 from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
@@ -30,6 +24,12 @@ from harnessix.evals.task_pack_publication import (
 )
 from harnessix.models.contracts import ToolCallCompleted
 from harnessix.models.pricing import BillingContext, FlatInputPrice, PriceSnapshot
+from harnessix.thread.models import (
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+)
 from scripts.recorded_task_pack import RecordedProviderFactory, RecordedSolutionProvider
 
 _ROOT = Path(__file__).resolve().parents[2]

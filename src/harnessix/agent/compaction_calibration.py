@@ -18,11 +18,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from harnessix.agent.models import Thread
 from harnessix.context.compaction_runtime_contracts import (
     CompactionRuntimeConfig,
     CompactionTokenWindow,
 )
+from harnessix.thread.models import Thread
 
 # 主动压缩被跳过（规划不成立或摘要被截断）后，历史再增长四分之一才重试。校准后的触发点留出同样的
 # 余量：重试发生时请求仍在输入上限之内，一次失败的压缩不会让Turn因超出输入上限而终止。

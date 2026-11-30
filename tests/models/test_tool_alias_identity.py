@@ -12,14 +12,6 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.models import (
-    ItemStatus,
-    TextContent,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models import _anthropic_mapping, _chat_mapping
@@ -40,6 +32,14 @@ from harnessix.models.contracts import (
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ItemStatus,
+    TextContent,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TurnStatus,
+)
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire, wire

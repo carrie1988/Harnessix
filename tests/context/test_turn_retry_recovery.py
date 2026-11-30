@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.contracts import ResponseFailed
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
+from harnessix.thread.reducer import replay
 
 
 @pytest.mark.parametrize(

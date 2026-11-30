@@ -10,7 +10,13 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.agent.ports import TrustedActionGateway
+from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
+from harnessix.agent.trusted_action_runtime import TrustedActionSessionRuntime
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ApprovalOutcome, ApprovalRecord, EffectClass, ToolDescriptor
+from harnessix.session.ports import SessionStore
+from harnessix.thread.models import (
     AgentEvent,
     ApprovalRequestContent,
     Budget,
@@ -25,13 +31,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.agent.ports import TrustedActionGateway
-from harnessix.agent.reducer import apply_event
-from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
-from harnessix.agent.trusted_action_runtime import TrustedActionSessionRuntime
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ApprovalOutcome, ApprovalRecord, EffectClass, ToolDescriptor
-from harnessix.session.ports import SessionStore
+from harnessix.thread.reducer import apply_event
 
 THREAD_ID, TURN_ID, CALL_ID, ITEM_ID = (UUID(int=value) for value in range(1, 5))
 CREATED_AT = datetime(2026, 10, 8, tzinfo=UTC)

@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 from uuid import uuid5
 
-from harnessix.agent.models import Item, ItemStatus, TextContent
 from harnessix.context.compaction_contracts import CompactionSummary
+from harnessix.thread.models import Item, ItemStatus, TextContent
 
 # 说明头标明来源与信任：宿主写入的较早历史摘要，低信任、不授予权限、不是给用户的答复。
 SUMMARY_PROJECTION_HEADER = (

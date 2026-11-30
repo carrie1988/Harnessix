@@ -6,8 +6,6 @@ import hashlib
 
 import pytest
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import (
     ApprovalDecision,
@@ -21,6 +19,8 @@ from harnessix.mcp.schema import McpToolArguments
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, build_trusted_tool_binding
 from harnessix.trusted_actions.router import (

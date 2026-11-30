@@ -1,7 +1,7 @@
 """用持久请求事实偏好保留交付阶段；不是Token准入、编辑依据或执行授权。"""
 
-from harnessix.agent.models import Turn
 from harnessix.agent.turn_budget_compaction import closing_reserve, require_request_slots
+from harnessix.thread.models import Turn
 
 # 标准有Profile的闭环至少还需要Patch、测试、Review和最终答复四次主请求。
 # 修复可能需要更多请求，因此这里只给调度偏好，绝不宣称费用已足额预付。

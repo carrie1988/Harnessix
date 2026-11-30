@@ -6,38 +6,6 @@ from typing import Literal
 from uuid import UUID
 
 from harnessix.agent.host_notice_identity import is_host_notice
-from harnessix.agent.models import (
-    AgentEvent,
-    ApprovalRequestContent,
-    Budget,
-    CompactionContent,
-    ErrorContent,
-    Item,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    PlanContent,
-    ProcessActionStateContent,
-    ProcessApprovalRequestContent,
-    QuestionAnswerContent,
-    QuestionRequestContent,
-    TextContent,
-    Thread,
-    ThreadArchived,
-    ThreadCreated,
-    ThreadForked,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStarted,
-    TurnStateChanged,
-    Usage,
-    UsageRecorded,
-)
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ApprovalRecord
@@ -72,6 +40,38 @@ from harnessix.protocol.contracts import (
     TurnStatePublicEvent,
     TurnView,
     UsagePublicEvent,
+)
+from harnessix.thread.models import (
+    AgentEvent,
+    ApprovalRequestContent,
+    Budget,
+    CompactionContent,
+    ErrorContent,
+    Item,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    PatchApprovalRequestContent,
+    PatchBatchApprovalRequestContent,
+    PlanContent,
+    ProcessActionStateContent,
+    ProcessApprovalRequestContent,
+    QuestionAnswerContent,
+    QuestionRequestContent,
+    TextContent,
+    Thread,
+    ThreadArchived,
+    ThreadCreated,
+    ThreadForked,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStarted,
+    TurnStateChanged,
+    Usage,
+    UsageRecorded,
 )
 
 

@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.approvals import execution_fingerprint, request_fingerprint
-from harnessix.agent.models import Thread, ToolCallContent, Turn, TurnStatus
-from harnessix.agent.reducer import get_turn, pending_calls
 from harnessix.domain.errors import KernelError
+from harnessix.thread.approvals import execution_fingerprint, request_fingerprint
+from harnessix.thread.models import Thread, ToolCallContent, Turn, TurnStatus
+from harnessix.thread.reducer import get_turn, pending_calls
 
 
 @dataclass(frozen=True, slots=True)

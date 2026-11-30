@@ -6,10 +6,10 @@ import copy
 
 import pytest
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.domain.test_public_output_schema import rich_schema
 from tests.trusted_actions.test_agent_gateway import (

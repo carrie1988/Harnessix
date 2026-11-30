@@ -7,7 +7,6 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
@@ -16,6 +15,7 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.tools.search_contracts import GrepSnapshotMatch, GrepSnapshotOutput
 from tests.agent.helpers import answer

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from harnessix.agent.models import (
+from harnessix.agent.ports import TrustedActionGateway
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ApprovalDecision, ToolDescriptor
+from harnessix.thread.models import (
     Thread,
     ToolCallContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     Turn,
 )
-from harnessix.agent.ports import TrustedActionGateway
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 
 
 class CompositeAgentActionGateway:

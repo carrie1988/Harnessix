@@ -6,8 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -17,6 +15,8 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
+from harnessix.thread.reducer import pending_calls, replay
 from harnessix.trusted_actions.contracts import UNSTARTED_PLAN_CODE
 from tests.agent.helpers import answer
 from tests.agent.test_telemetry import instrumented

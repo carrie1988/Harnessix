@@ -218,7 +218,7 @@ flowchart LR
 4. 同文件`_sample`：消费规范化Provider事件；
 5. 同文件`_execute_calls`：按效果类别和Provider顺序调度；
 6. 同文件`_execute_tool`：分派只读Tool、Patch、Process、Question等专用端口；
-7. [agent/execution.py](../../src/harnessix/agent/execution.py)：pending call、结果和执行辅助规则；
+7. [agent/execution.py](../../src/harnessix/thread/execution_scope.py)：pending call、结果和执行辅助规则；
 8. [agent/telemetry.py](../../src/harnessix/agent/telemetry.py)：Turn操作如何关联Trace与Metric。
 
 ```mermaid
@@ -252,10 +252,10 @@ flowchart TD
 
 ### 6.1 先契约、后实现
 
-1. [agent/models.py](../../src/harnessix/agent/models.py)：先读`Budget`、`TurnStatus`、`ItemStatus`；
+1. [agent/models.py](../../src/harnessix/thread/models.py)：先读`Budget`、`TurnStatus`、`ItemStatus`；
 2. 同文件继续读`Thread`、`Turn`、`Item`与所有`EventDraft` Payload；
-3. [agent/reducer.py](../../src/harnessix/agent/reducer.py)：读`apply_event`和`replay`；
-4. [agent/turn_reducer.py](../../src/harnessix/agent/turn_reducer.py)与[item_reducer.py](../../src/harnessix/agent/item_reducer.py)：理解职责拆分；
+3. [agent/reducer.py](../../src/harnessix/thread/reducer.py)：读`apply_event`和`replay`；
+4. [agent/turn_reducer.py](../../src/harnessix/thread/turn_reducer.py)与[item_reducer.py](../../src/harnessix/thread/item_reducer.py)：理解职责拆分；
 5. [session/ports.py](../../src/harnessix/session/ports.py)：读`SessionStore`端口；
 6. [session/sqlite.py](../../src/harnessix/session/sqlite.py)：读初始化、Migration、Owner、`append`、`fork`和`events`；
 7. [session/migrations](../../src/harnessix/session/migrations/)：按版本查看数据库演化，不应反向推导当前领域语义。
@@ -318,7 +318,7 @@ flowchart LR
 
 1. [artifacts/contracts.py](../../src/harnessix/artifacts/contracts.py)与[ports.py](../../src/harnessix/artifacts/ports.py)：Artifact身份和读写端口；
 2. [artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)：持久化与恢复；
-3. [artifacts/batch_diff.py](../../src/harnessix/artifacts/batch_diff.py)和[action_output_store.py](../../src/harnessix/artifacts/action_output_store.py)：Patch与Trusted Process专用证据；
+3. `artifacts/batch_diff.py`和[action_output_store.py](../../src/harnessix/artifacts/action_output_store.py)：Patch与Trusted Process专用证据；
 4. [processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)：仅用于读取历史`process_output`正文，不存在当前发布器；
 5. [app_server/artifacts.py](../../src/harnessix/app_server/artifacts.py)：Thread授权下的协议分页读取。
 
@@ -358,12 +358,9 @@ flowchart TD
 
 1. [patches/contracts.py](../../src/harnessix/patches/contracts.py)定义Patch输入、计划和结果；
 2. [patches/planner.py](../../src/harnessix/patches/planner.py)生成稳定计划与指纹；
-3. [patches/ledger.py](../../src/harnessix/patches/ledger.py)保存生命周期；
-4. [patches/managed.py](../../src/harnessix/patches/managed.py)和[agent_bridge.py](../../src/harnessix/patches/agent_bridge.py)连接Agent；
-5. Batch从[batch_contracts.py](../../src/harnessix/patches/batch_contracts.py)、[batches.py](../../src/harnessix/patches/batches.py)到[batch_execution.py](../../src/harnessix/patches/batch_execution.py)；
-6. Diff展示从[diff_document.py](../../src/harnessix/patches/diff_document.py)进入Artifact或SDK。
+5. Batch从[batch_contracts.py](../../src/harnessix/patches/batch_contracts.py)、`batches.py`到`batch_execution.py`；
 
-关键测试：[边界](../../tests/patches/test_boundaries.py)、[审批取消](../../tests/patches/test_bridge_cancel.py)、[崩溃](../../tests/patches/test_bridge_crash.py)、[Kernel Patch](../../tests/patches/test_kernel_patch.py)和[Batch崩溃](../../tests/patches/test_batch_crash.py)。
+关键测试：[边界](../../tests/patches/test_boundaries.py)、`审批取消`、`崩溃`、`Kernel Patch`和`Batch崩溃`。
 
 ### 8.3 Process与Sandbox
 
@@ -413,7 +410,7 @@ Sandbox顺序：
 6. [trusted_actions/operation_router.py](../../src/harnessix/trusted_actions/operation_router.py)：Deadline、取消、Effect Class结果和只对账恢复；
 7. [trusted_actions/ownership_store.py](../../src/harnessix/trusted_actions/ownership_store.py)、[operation_store.py](../../src/harnessix/trusted_actions/operation_store.py)与[transition_store.py](../../src/harnessix/trusted_actions/transition_store.py)：Owner Fence、Operation事务与Route Hash链；
 8. [trusted_actions/agent_gateway.py](../../src/harnessix/trusted_actions/agent_gateway.py)：把Agent调用稳定映射到Router身份和状态；
-9. [agent/trusted_action_contracts.py](../../src/harnessix/agent/trusted_action_contracts.py)与[trusted_action_runtime.py](../../src/harnessix/agent/trusted_action_runtime.py)：Gateway端口和Session双账本编排；
+9. [agent/trusted_action_contracts.py](../../src/harnessix/thread/trusted_action_contracts.py)与[trusted_action_runtime.py](../../src/harnessix/agent/trusted_action_runtime.py)：Gateway端口和Session双账本编排；
 10. [product_config/action_composition.py](../../src/harnessix/product_config/action_composition.py)：默认POSIX Patch的能力报告、目录和环境；
 11. `ExtensionActionPort`：MCP/Skill/Hook只能看到的受限能力面。
 
@@ -573,7 +570,7 @@ flowchart LR
 
 ### 14.5 “写文件后宿主崩溃能否自动重试”
 
-先定位Patch/Delivery计划和Snapshot，再找提交边界与Ledger记录。如果外部效果不确定，不把普通异常当作“未执行”，而应观察Digest、Snapshot、Action/Transaction身份后对账。测试落点是[Patch崩溃](../../tests/patches/test_bridge_crash.py)、[Batch崩溃](../../tests/patches/test_batch_execution_crash.py)和[Delivery Store](../../tests/delivery/test_store.py)。
+先定位Patch/Delivery计划和Snapshot，再找提交边界与Ledger记录。如果外部效果不确定，不把普通异常当作“未执行”，而应观察Digest、Snapshot、Action/Transaction身份后对账。测试落点是`Patch崩溃`、`Batch崩溃`和[Delivery Store](../../tests/delivery/test_store.py)。
 
 ### 14.6 “Smoke通过能否证明费用、安全和全部Provider兼容”
 

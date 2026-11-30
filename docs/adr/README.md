@@ -103,6 +103,8 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0194 | [SQLite连接只有一个入口](0194-one-entry-point-for-sqlite-connections.md) | 评审中 |
 | 0195 | [product_config里自成一体的功能簇收进子包](0195-product-config-clusters-become-sub-packages.md) | 评审中 |
 | 0196 | [评测代码只保留工程任务包这一条链](0196-evaluation-code-keeps-only-the-engineering-task-pack-chain.md) | 评审中 |
+| 0197 | [内核去掉受管副本Patch端口与六个没人打开的开关](0197-the-kernel-loses-the-managed-patch-ports-and-six-switches.md) | 评审中 |
+| 0198 | [Thread模型与归约规则独立成包](0198-thread-model-and-reducers-become-their-own-package.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复

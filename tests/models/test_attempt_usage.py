@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import Budget, Usage
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.usage import ModelUsageObserved
 from harnessix.models import _provider_io
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, Usage
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.deadlines import capture_deadlines
 from tests.models.attempt_helpers import CANARY, KEY_ENV, Adapter

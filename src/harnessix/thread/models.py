@@ -20,10 +20,6 @@ from pydantic import (
     model_validator,
 )
 
-from harnessix.agent.trusted_action_contracts import (
-    TrustedActionApprovalRequestContent as TrustedActionApprovalRequestContent,
-)
-from harnessix.agent.trusted_action_contracts import TrustedActionEffect as TrustedActionEffect
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction_ledger_contracts import (
     COMPACTION_OPEN,
@@ -61,6 +57,10 @@ from harnessix.patches.batch_run_contracts import BatchExecutionResult
 from harnessix.patches.bridge_contracts import ManagedPatchCallPlan
 from harnessix.patches.managed_contracts import PatchState
 from harnessix.processes.bridge_contracts import AgentProcessCallPlan
+from harnessix.thread.trusted_action_contracts import (
+    TrustedActionApprovalRequestContent as TrustedActionApprovalRequestContent,
+)
+from harnessix.thread.trusted_action_contracts import TrustedActionEffect as TrustedActionEffect
 from harnessix.tools.contracts import Revision
 
 
@@ -556,8 +556,8 @@ class _ThreadForkSnapshotBase(ContractModel):
         if calls != settled:
             raise ValueError("Fork历史不能继承未结算Tool Call")
         if self._allow_rejections:
-            from harnessix.agent.tool_rejections import require_closed_rejection_items
             from harnessix.domain.errors import KernelError
+            from harnessix.thread.tool_rejections import require_closed_rejection_items
 
             try:
                 require_closed_rejection_items(self.items)
@@ -699,8 +699,8 @@ class Thread(ContractModel):
 
     @model_validator(mode="after")
     def closed_tool_rejections(self) -> Self:
-        from harnessix.agent.tool_rejections import require_closed_rejections
         from harnessix.domain.errors import KernelError
+        from harnessix.thread.tool_rejections import require_closed_rejections
 
         try:
             require_closed_rejections(self)
@@ -880,7 +880,7 @@ class EventDraft(ContractModel):
 
     @model_validator(mode="after")
     def legacy_event_boundary(self) -> Self:
-        from harnessix.agent.event_compatibility import validate_event_boundary
+        from harnessix.thread.event_compatibility import validate_event_boundary
 
         validate_event_boundary(self)
         return self

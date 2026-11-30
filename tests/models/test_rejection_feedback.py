@@ -8,15 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    Item,
-    ItemStatus,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TurnStatus,
-)
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_rejections import RejectionReason, rejection_feedback, rejection_result
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models._history import tool_alias
@@ -29,6 +21,14 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Item,
+    ItemStatus,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TurnStatus,
+)
+from harnessix.thread.tool_rejections import RejectionReason, rejection_feedback, rejection_result
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.contracts.provider import model_request
 

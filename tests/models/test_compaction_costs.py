@@ -7,7 +7,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import TurnStatus
 from harnessix.domain.usage import UsageObservation
 from harnessix.models.costs import (
     COST_REPORT_ADAPTER,
@@ -16,6 +15,7 @@ from harnessix.models.costs import (
     bind_price,
     build_cost_report,
 )
+from harnessix.thread.models import TurnStatus
 from tests.context.test_compaction_ledger import finish, observation, planned, reject, start
 from tests.models.pricing_helpers import attempt, context, price, turn
 

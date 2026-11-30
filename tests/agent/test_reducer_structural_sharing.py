@@ -7,7 +7,11 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
+from harnessix.models.scripted import ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     AgentEvent,
     Budget,
     EventDraft,
@@ -20,11 +24,7 @@ from harnessix.agent.models import (
     ToolCallContent,
     TurnStarted,
 )
-from harnessix.agent.reducer import apply_event, replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
-from harnessix.models.scripted import ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import apply_event, replay
 from tests.agent.helpers import RecordingTools, answer
 
 

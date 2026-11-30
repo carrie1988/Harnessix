@@ -8,13 +8,13 @@ import os
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
+from harnessix.thread.models import (
     ToolCallContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     TurnStatus,
 )
-from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from tests.agent.helpers import answer
 from tests.product_config.test_product_patch_rollback import approve, product, result
 

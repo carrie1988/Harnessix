@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
-from harnessix.agent.models import TextContent
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS
 from harnessix.context.compaction_contracts import CompactionSummary
 from harnessix.context.compaction_projection import (
     SUMMARY_PROJECTION_HEADER,
     compaction_summary_item,
 )
+from harnessix.thread.models import TextContent
 
 
 def test_host_marked_summary_is_projected_as_plain_text():

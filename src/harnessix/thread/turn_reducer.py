@@ -4,9 +4,24 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from harnessix.agent.approvals import approval_for
-from harnessix.agent.attempt_accounting import settle_observation
-from harnessix.agent.models import (
+from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
+from harnessix.context.contracts import ContextPrepared
+from harnessix.context.tool_result_contracts import (
+    ModelHistoryInspectionV2,
+    ModelHistoryInspectionV3,
+)
+from harnessix.context.tool_result_view import history_items
+from harnessix.context.working_set_view import prepare_model_view
+from harnessix.domain.errors import KernelError
+from harnessix.domain.usage import (
+    ModelAttempt,
+    ModelAttemptFinished,
+    ModelAttemptStarted,
+    ModelUsageObserved,
+)
+from harnessix.thread.approvals import approval_for
+from harnessix.thread.attempt_accounting import settle_observation
+from harnessix.thread.models import (
     PROCESS_RESOLVED_STATUSES,
     TERMINAL_TURNS,
     TURN_TRANSITIONS,
@@ -26,29 +41,14 @@ from harnessix.agent.models import (
     TurnStatus,
     Usage,
 )
-from harnessix.agent.reducer_support import (
+from harnessix.thread.reducer_support import (
     _process_approval,
     _process_effects,
     effect_origin_is_recovery,
     pending_calls,
     require,
 )
-from harnessix.agent.tool_rejections import require_closed_rejection_items
-from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
-from harnessix.context.contracts import ContextPrepared
-from harnessix.context.tool_result_contracts import (
-    ModelHistoryInspectionV2,
-    ModelHistoryInspectionV3,
-)
-from harnessix.context.tool_result_view import history_items
-from harnessix.context.working_set_view import prepare_model_view
-from harnessix.domain.errors import KernelError
-from harnessix.domain.usage import (
-    ModelAttempt,
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-)
+from harnessix.thread.tool_rejections import require_closed_rejection_items
 
 
 def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged) -> Turn:

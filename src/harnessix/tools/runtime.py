@@ -13,15 +13,15 @@ from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import JsonValue, ValidationError
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.models import ToolCallContent, ToolResultContent
 from harnessix.artifacts.contracts import ArtifactPage, ArtifactToolResult, ReadArtifactInput
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ContractModel, ToolDescriptor
 from harnessix.sandbox.contracts import container_workspace_path_problem
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import ToolCallContent, ToolResultContent
 from harnessix.tools import files, search
 from harnessix.tools.argument_feedback import invalid_argument_message
 from harnessix.tools.argument_repair import ARTIFACT_ID, repair_read_arguments

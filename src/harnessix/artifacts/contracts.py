@@ -21,8 +21,8 @@ from harnessix.domain.artifact_pagination import (
 from harnessix.domain.models import ContractModel
 
 if TYPE_CHECKING:
-    from harnessix.agent.models import ToolResultContent
     from harnessix.artifacts.ports import ArtifactPublisher
+    from harnessix.thread.models import ToolResultContent
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 type HistoryArtifactPurpose = Literal[

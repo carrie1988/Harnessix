@@ -6,20 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.approvals import request_fingerprint, tool_fingerprint
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    Budget,
-    EventDraft,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    ToolResultContent,
-    Turn,
-    TurnStateChanged,
-    TurnStatus,
-)
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
@@ -32,6 +18,20 @@ from harnessix.domain.models import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import request_fingerprint, tool_fingerprint
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    Budget,
+    EventDraft,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    ToolResultContent,
+    Turn,
+    TurnStateChanged,
+    TurnStatus,
+)
+from harnessix.thread.reducer import pending_calls, replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 APPROVE = ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="测试用户")
@@ -261,7 +261,7 @@ async def test_wall_clock_budget_includes_approval_wait(
             thread.thread_id, "任务", request_id="r", budget=Budget(timeout_seconds=60)
         )
         monkeypatch.setattr(
-            "harnessix.agent.approvals.utc_now", lambda: turn.created_at + timedelta(seconds=61)
+            "harnessix.thread.approvals.utc_now", lambda: turn.created_at + timedelta(seconds=61)
         )
         with pytest.raises(KernelError) as error:
             await reply(runtime, thread.thread_id, turn)

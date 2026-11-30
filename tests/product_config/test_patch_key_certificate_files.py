@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import hashlib
 
-from harnessix.agent.models import TurnStatus
 from harnessix.delivery.trusted_action_contracts import parse_workspace_action_review
+from harnessix.thread.models import TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _approval

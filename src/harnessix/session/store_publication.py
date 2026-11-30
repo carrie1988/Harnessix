@@ -10,8 +10,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.agent.models import AgentEvent, Thread, ToolCallRejectionContent
-from harnessix.agent.tool_rejections import require_closed_rejections
 from harnessix.context.tool_result_contracts import ModelHistoryInspectionV3
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -22,6 +20,8 @@ from harnessix.session.publication_seal import (
     PublicationScope,
     original_artifact_scope_digest,
 )
+from harnessix.thread.models import AgentEvent, Thread, ToolCallRejectionContent
+from harnessix.thread.tool_rejections import require_closed_rejections
 
 EMPTY_PREFIX = "0" * 64
 MAX_PROJECTION_BYTES = 64 * 1024 * 1024

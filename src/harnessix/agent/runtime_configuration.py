@@ -4,16 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from harnessix.agent.models import (
+from harnessix.artifacts.ports import ArtifactReferenceVerifier
+from harnessix.domain.errors import KernelError
+from harnessix.session.ports import SessionStore
+from harnessix.thread.models import (
     ItemContent,
     PatchApprovalRequestContent,
     PatchBatchApprovalRequestContent,
     ProcessApprovalRequestContent,
     TrustedActionApprovalRequestContent,
 )
-from harnessix.artifacts.ports import ArtifactReferenceVerifier
-from harnessix.domain.errors import KernelError
-from harnessix.session.ports import SessionStore
 
 
 def validate_runtime_switches(

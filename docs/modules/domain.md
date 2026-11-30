@@ -225,8 +225,8 @@ Domain本身不连接数据库。值类型通过上层Event、Plan或Config合�
 
 1. [`domain/models.py`](../../src/harnessix/domain/models.py)：共享枚举、Tool、审批和Trace类型；
 2. [`domain/file_lock.py`](../../src/harnessix/domain/file_lock.py)：跨平台非阻塞文件描述符锁；
-3. [`agent/models.py`](../../src/harnessix/agent/models.py)：当前Session合同与历史Process事件内容；
-4. [`agent/reducer_support.py`](../../src/harnessix/agent/reducer_support.py)：历史Action转移一致性；
+3. [`agent/models.py`](../../src/harnessix/thread/models.py)：当前Session合同与历史Process事件内容；
+4. [`agent/reducer_support.py`](../../src/harnessix/thread/reducer_support.py)：历史Action转移一致性；
 5. [`trusted_actions/contracts.py`](../../src/harnessix/trusted_actions/contracts.py)：当前Action Route合同；
 6. [`execution/contracts.py`](../../src/harnessix/execution/contracts.py)：当前Execution Plan和批准检查点；
 7. [`domain/errors.py`](../../src/harnessix/domain/errors.py)：错误基类、`KernelError`、失败分类`failure_category`、

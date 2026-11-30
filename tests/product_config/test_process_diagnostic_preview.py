@@ -16,13 +16,6 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TurnStatus,
-)
-from harnessix.agent.reducer import get_turn
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
@@ -58,6 +51,13 @@ from harnessix.product_config.process_profile import (
     probe_product_process_profile,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TurnStatus,
+)
+from harnessix.thread.reducer import get_turn
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions import agent_gateway_output
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway

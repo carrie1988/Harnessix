@@ -13,7 +13,6 @@ from uuid import UUID
 import aiosqlite
 from pydantic import ValidationError
 
-from harnessix.agent.models import Item, Thread
 from harnessix.domain.errors import KernelError
 from harnessix.session.capacity_contracts import (
     StoreCapacityReport,
@@ -21,6 +20,7 @@ from harnessix.session.capacity_contracts import (
 )
 from harnessix.session.sqlite_publication import verify_snapshot, verify_store
 from harnessix.session.store_publication import MAX_PROJECTION_BYTES, SessionPublicationBinding
+from harnessix.thread.models import Item, Thread
 
 _UNCERTAIN_EFFECT_STATES = frozenset(
     {

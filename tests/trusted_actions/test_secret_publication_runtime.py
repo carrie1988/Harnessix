@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -14,6 +13,7 @@ from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from tests.agent.helpers import answer
 from tests.agent.test_telemetry import instrumented
 from tests.agent.test_trusted_action_runtime import action_step, approval

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 
-from harnessix.agent.models import Thread, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server import query_runtime
 from harnessix.app_server.query_runtime import ThreadSignals
@@ -14,6 +13,7 @@ from harnessix.protocol.contracts import EventsNextParams
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.session.append_signal import AppendSignal
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Thread, TurnStatus
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_approvals import APPROVE, approval
 

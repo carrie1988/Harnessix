@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING, Protocol
 
 from pydantic import BaseModel
 
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import Thread, ToolCallContent, Turn
 from harnessix.domain.cancellation import CancelToken
 from harnessix.execution.contracts import canonical_digest
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import Thread, ToolCallContent, Turn
 from harnessix.trusted_actions.contracts import CodingActionInvocation, TrustedToolBinding
 
 if TYPE_CHECKING:

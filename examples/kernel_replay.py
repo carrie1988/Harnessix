@@ -7,10 +7,10 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 
 
 async def main() -> None:

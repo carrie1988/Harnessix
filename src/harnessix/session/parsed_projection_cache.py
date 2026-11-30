@@ -13,11 +13,11 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.models import Thread
-from harnessix.agent.tool_rejections import require_closed_rejections
 from harnessix.domain.errors import KernelError
 from harnessix.session.projection_identity import identical
 from harnessix.session.store_publication import require_projection_content_version
+from harnessix.thread.models import Thread
+from harnessix.thread.tool_rejections import require_closed_rejections
 
 MAX_CACHED_THREADS = 16
 # 每个缓存的第1次及此后每第N次预填，先真正解析提交的原字节，再与写入方的Thread逐层比较

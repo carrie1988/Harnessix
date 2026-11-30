@@ -5,8 +5,6 @@ from __future__ import annotations
 import os
 from typing import cast
 
-from harnessix.agent.approvals import remaining_seconds
-from harnessix.agent.models import ToolCallContent, ToolResultContent, Turn, TurnStatus
 from harnessix.delivery.patch_path_denial import denied_patch_entries
 from harnessix.delivery.workspace_patch_errors import (
     WorkspacePatchNoChangeError,
@@ -21,6 +19,8 @@ from harnessix.delivery.workspace_patch_errors import (
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass
 from harnessix.domain.publication import PROTECTION_LIMIT_FAILURES
+from harnessix.thread.approvals import remaining_seconds
+from harnessix.thread.models import ToolCallContent, ToolResultContent, Turn, TurnStatus
 from harnessix.tools.contracts import ReadToolError
 from harnessix.trusted_actions.contracts import (
     UNSTARTED_PLAN_CODE,

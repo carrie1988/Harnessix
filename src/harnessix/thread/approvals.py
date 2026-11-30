@@ -9,20 +9,6 @@ from uuid import UUID, uuid5
 
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    ApprovalContent,
-    ApprovalRequestContent,
-    Item,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
@@ -38,6 +24,20 @@ from harnessix.patches.contracts import PatchProposal
 from harnessix.processes.bridge_contracts import PROCESS_AGENT_FRONTENDS, AgentProcessCallPlan
 from harnessix.processes.contracts import ProcessRequest
 from harnessix.processes.test_contracts import RunTestsInput
+from harnessix.thread.models import (
+    ApprovalContent,
+    ApprovalRequestContent,
+    Item,
+    PatchApprovalRequestContent,
+    PatchBatchApprovalRequestContent,
+    ProcessApprovalRequestContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
 from harnessix.tools.workspace import digest
 
 READ_ONLY_POLICY_VERSION = "kernel-read-only/v1"

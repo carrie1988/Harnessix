@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from harnessix.agent.approvals import (
+from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
+from harnessix.context.tool_result_view import history_items
+from harnessix.domain.models import (
+    ApprovalOutcome,
+    EffectClass,
+)
+from harnessix.patches.bridge_contracts import call_request_id
+from harnessix.thread.approvals import (
     approval_for,
     approval_matches,
     approval_type_matches,
     request_fingerprint,
 )
-from harnessix.agent.batch_patching import validate_effect
-from harnessix.agent.models import (
+from harnessix.thread.models import (
     TERMINAL_TURNS,
     AgentEvent,
     ApprovalContent,
@@ -37,22 +43,16 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.agent.reducer_support import (
+from harnessix.thread.patch_batch_effects import validate_effect
+from harnessix.thread.reducer_support import (
     _validate_process_result,
     _validate_process_state,
     effect_origin_is_recovery,
     pending_calls,
     require,
 )
-from harnessix.agent.tool_rejections import require_rejection_result
-from harnessix.agent.trusted_action_reducer import validate_trusted_action_effect
-from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
-from harnessix.context.tool_result_view import history_items
-from harnessix.domain.models import (
-    ApprovalOutcome,
-    EffectClass,
-)
-from harnessix.patches.bridge_contracts import call_request_id
+from harnessix.thread.tool_rejections import require_rejection_result
+from harnessix.thread.trusted_action_reducer import validate_trusted_action_effect
 
 
 def _append_step_item_before_pending_steering(

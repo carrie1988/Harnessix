@@ -10,13 +10,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import (
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TurnStatus,
-)
 from harnessix.delivery.contracts import WorkspaceFileVersion
 from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
 from harnessix.delivery.trusted_action import (
@@ -38,6 +31,13 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.patches.contracts import ExactEdit
 from harnessix.product_config.workspace_patch_review import WorkspacePatchReviewProvider
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import (
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TurnStatus,
+)
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.contracts import (
     UNSTARTED_PLAN_CODE,

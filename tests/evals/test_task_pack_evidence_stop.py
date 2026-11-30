@@ -9,20 +9,6 @@ from uuid import uuid4
 import pytest
 
 import harnessix.evals.task_pack_execution as case_execution
-from harnessix.agent.models import (
-    ErrorContent,
-    EventDraft,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    ThreadCreated,
-    TurnStarted,
-    TurnStateChanged,
-    TurnStatus,
-    Usage,
-    UsageRecorded,
-)
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
@@ -44,6 +30,20 @@ from harnessix.evals.task_pack_publication import open_task_pack_publication
 from harnessix.evals.task_pack_suite import build_task_pack_suite_config
 from harnessix.evals.task_pack_trial import TaskPackCodingEvalResult
 from harnessix.models.pricing import amount_units, format_amount
+from harnessix.thread.models import (
+    ErrorContent,
+    EventDraft,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    ThreadCreated,
+    TurnStarted,
+    TurnStateChanged,
+    TurnStatus,
+    Usage,
+    UsageRecorded,
+)
 from tests.evals.test_campaign import campaign_environment, evidence
 from tests.evals.test_task_pack_execution import _case_and_campaign
 from tests.models.pricing_helpers import NOW, context, price

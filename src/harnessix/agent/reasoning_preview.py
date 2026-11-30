@@ -11,10 +11,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
-from harnessix.agent.models import ItemDelta
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.publication import PublicTextStep, protect_text
 from harnessix.models.contracts import ModelRequest, ProviderEvent, ReasoningDelta
+from harnessix.thread.models import ItemDelta
 
 REASONING_PREVIEW_VERSION = "harnessix.reasoning-preview/v1"
 REASONING_CONTENT_ID = "harnessix.reasoning"

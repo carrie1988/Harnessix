@@ -7,8 +7,13 @@ from uuid import uuid4, uuid5
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.lifecycle import prepare_fork_snapshot, validate_fork_snapshot
-from harnessix.agent.models import (
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.context.tool_result_contracts import ToolResultViewPolicy
+from harnessix.context.tool_result_view import prepare_model_history
+from harnessix.models.scripted import FakeProvider, ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.lifecycle import prepare_fork_snapshot, validate_fork_snapshot
+from harnessix.thread.models import (
     EventDraft,
     ThreadForked,
     ThreadForkSnapshot,
@@ -18,12 +23,7 @@ from harnessix.agent.models import (
     ToolResultContent,
     TurnStatus,
 )
-from harnessix.agent.reducer import replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.context.tool_result_contracts import ToolResultViewPolicy
-from harnessix.context.tool_result_view import prepare_model_history
-from harnessix.models.scripted import FakeProvider, ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer
 from tests.agent.test_tool_rejection_runtime import rejected_step
 
@@ -103,7 +103,7 @@ async def test_v1_rejects_new_nested_history_even_when_outer_event_is_new(tmp_pa
 
 async def test_smallest_formal_view_policy_keeps_rejection_result_fixed(tmp_path):
     _, source = await source_with_rejection(tmp_path)
-    from harnessix.agent.tool_rejections import rejection_result
+    from harnessix.thread.tool_rejections import rejection_result
 
     prepared = prepare_model_history(source, 1, ToolResultViewPolicy(max_inline_utf8_bytes=1024))
     rejected = next(

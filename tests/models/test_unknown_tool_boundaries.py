@@ -7,17 +7,6 @@ from contextlib import ExitStack
 import httpx
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    ItemStatus,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import TurnCancelled
 from harnessix.domain.errors import AgentFailure
@@ -30,6 +19,17 @@ from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolC
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    ItemStatus,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.models.test_openai_chat import config

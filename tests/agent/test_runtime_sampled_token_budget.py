@@ -11,21 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    Budget,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import pending_calls, replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_rejections import require_closed_rejections
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -40,6 +26,20 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    Budget,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import pending_calls, replay
+from harnessix.thread.tool_rejections import require_closed_rejections
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from harnessix.trusted_actions.router import TrustedActionRouter

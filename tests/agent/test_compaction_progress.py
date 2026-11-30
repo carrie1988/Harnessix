@@ -14,7 +14,6 @@ from harnessix.agent.generation_progress import (
     generation_progress_item_id,
     latest_counts,
 )
-from harnessix.agent.models import ItemDelta
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.preview_streams import PreviewStreams
 from harnessix.models.scripted import ScriptedProvider
@@ -22,6 +21,7 @@ from harnessix.product_ui.activity_indicator import activity_text
 from harnessix.product_ui.generation_estimate import compacting, in_flight_request
 from harnessix.product_ui.projection import ProductViewState, TurnProjection, apply_events_next
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemDelta
 from tests.agent.helpers import RecordingTools
 from tests.agent.test_generation_progress import THREAD, _delta, _page
 from tests.context.test_compaction_runtime import SequenceProvider, accounted_text, config

@@ -9,17 +9,6 @@ from pathlib import Path
 from typing import Never
 from uuid import UUID, uuid5
 
-from harnessix.agent.approvals import remaining_seconds
-from harnessix.agent.models import (
-    TERMINAL_TURNS,
-    ItemStatus,
-    Thread,
-    ToolCallContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.reducer import get_turn
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -66,6 +55,17 @@ from harnessix.product_config.state_backup.files import PrivateStateTree
 from harnessix.product_config.state_owner.owner import product_state_owner
 from harnessix.product_config.workspace_patch_review import decode_workspace_patch_input
 from harnessix.secrets.publication import SecretPublicationScope
+from harnessix.thread.approvals import remaining_seconds
+from harnessix.thread.models import (
+    TERMINAL_TURNS,
+    ItemStatus,
+    Thread,
+    ToolCallContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.reducer import get_turn
 from harnessix.tools.runtime import CodingToolRuntime
 
 TaskPackProviderFactory = Callable[

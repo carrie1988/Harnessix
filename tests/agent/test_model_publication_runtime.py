@@ -9,7 +9,6 @@ import hashlib
 import pytest
 
 from harnessix.agent.generation_progress import generation_progress_item_id
-from harnessix.agent.models import ToolResultContent, TurnStatus, Usage
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -26,6 +25,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus, Usage
 from tests.agent.attempt_helpers import attempt_start
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_publication import CANARY, protected
@@ -224,7 +224,7 @@ async def test_tool_call_publication_rejects_before_persistence_or_execution(tmp
             result = await agent.run_turn(thread.thread_id, "参数保护", request_id="call")
             if field == "tool":
                 # 未登记名称不进入持久化：只留下不可执行的目录拒绝与固定失败反馈。
-                from harnessix.agent.models import ToolCallRejectionContent
+                from harnessix.thread.models import ToolCallRejectionContent
 
                 assert result.status is TurnStatus.COMPLETED and result.error is None
                 assert any(isinstance(i.content, ToolCallRejectionContent) for i in result.items)

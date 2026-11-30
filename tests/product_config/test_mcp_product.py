@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.execution.store import SQLiteExecutionPlanStore
@@ -23,6 +22,7 @@ from harnessix.product_config.mcp_status import mcp_server_statuses, trusted_mcp
 from harnessix.product_config.mcp_trust import mcp_trust_path, trust_mcp_server
 from harnessix.product_ui.mcp_cli import mcp_main
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from tests.agent.helpers import answer

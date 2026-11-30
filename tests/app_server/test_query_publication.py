@@ -9,7 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import ItemDelta
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.service import AgentApplicationService, AgentServiceError
@@ -25,6 +24,7 @@ from harnessix.protocol.contracts import (
 )
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemDelta
 from tests.agent.helpers import answer
 from tests.agent.test_publication import CANARY, protected
 

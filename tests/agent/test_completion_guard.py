@@ -29,7 +29,16 @@ from harnessix.agent.completion_guard import (
     without_non_answers,
     workspace_patched,
 )
-from harnessix.agent.models import (
+from harnessix.agent.reply_shape import reply_shape
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import utc_now
+from harnessix.models._history import messages_for
+from harnessix.models.scripted import ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     Budget,
     Item,
     ItemContent,
@@ -42,17 +51,8 @@ from harnessix.agent.models import (
     TurnStatus,
     Usage,
 )
-from harnessix.agent.reducer import replay
-from harnessix.agent.reply_shape import reply_shape
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.trusted_action_contracts import TrustedActionApprovalRequestContent
-from harnessix.artifacts.contracts import ArtifactRef
-from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import utc_now
-from harnessix.models._history import messages_for
-from harnessix.models.scripted import ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
+from harnessix.thread.trusted_action_contracts import TrustedActionApprovalRequestContent
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 SUMMARY_COPY = (

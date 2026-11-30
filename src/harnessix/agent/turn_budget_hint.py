@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from harnessix.agent.models import Turn
 from harnessix.agent.turn_budget_compaction import require_request_slots
+from harnessix.thread.models import Turn
 
 MAX_AFFORDABLE_REQUESTS = 1000
 

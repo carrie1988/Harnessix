@@ -12,17 +12,17 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.approvals import trusted_action_invocation_id
-from harnessix.agent.models import (
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.thread.approvals import trusted_action_invocation_id
+from harnessix.thread.models import (
     ToolCallContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     Turn,
     TurnStatus,
 )
-from harnessix.agent.reducer import replay
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.thread.reducer import replay
 from harnessix.trusted_actions.contracts import UNSTARTED_PLAN_CODE
 from tests.agent.test_publication import CANARY, protected
 from tests.agent.test_tool_result_protection_limit import GREP, tool_calls
@@ -108,7 +108,7 @@ async def test_an_approved_host_command_whose_turn_ends_before_it_starts_is_not_
         thread = await case.agent.store.get_thread(case.thread_id)
         created = thread.turns[-1].created_at
         monkeypatch.setattr(
-            "harnessix.agent.approvals.utc_now", lambda: created + timedelta(days=1)
+            "harnessix.thread.approvals.utc_now", lambda: created + timedelta(days=1)
         )
         finished = await case.agent.resume_turn(case.thread_id, case.turn_id)
 

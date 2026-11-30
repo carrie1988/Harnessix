@@ -10,13 +10,13 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import SessionPublicationBinding
+from harnessix.thread.models import EventDraft, ThreadCreated
 
 KEY = bytes(range(32))
 MATERIAL = "authenticated-store-fixture/+9"
@@ -322,8 +322,6 @@ async def test_parent_cancel_at_body_guard_has_no_committed_proof(tmp_path, monk
 
 
 async def test_authenticated_runtime_model_history_and_fork_rebuild(tmp_path):
-    from harnessix.agent.lifecycle import prepare_fork_snapshot
-    from harnessix.agent.models import ThreadForked
     from harnessix.agent.runtime import AgentRuntime
     from harnessix.context.tool_result_contracts import ToolResultViewPolicy
     from harnessix.models.contracts import (
@@ -334,6 +332,8 @@ async def test_authenticated_runtime_model_history_and_fork_rebuild(tmp_path):
         TextStarted,
     )
     from harnessix.models.scripted import ScriptedProvider
+    from harnessix.thread.lifecycle import prepare_fork_snapshot
+    from harnessix.thread.models import ThreadForked
 
     with binding(uuid4(), uuid4()) as proof:
         store = SQLiteSessionStore(tmp_path / "state.db", publication=proof)
@@ -407,7 +407,7 @@ async def test_real_process_exit_settles_original_sqlite_transaction(tmp_path, p
 import asyncio, os, sys
 from pathlib import Path
 from uuid import UUID
-from harnessix.agent.models import EventDraft, ThreadCreated
+from harnessix.thread.models import EventDraft, ThreadCreated
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider,EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
@@ -447,7 +447,7 @@ asyncio.run(main())
 async def test_cas_with_two_real_authenticated_connections(tmp_path):
     import asyncio
 
-    from harnessix.agent.models import Budget, TurnStarted
+    from harnessix.thread.models import Budget, TurnStarted
 
     sid, kid, tid, path = uuid4(), uuid4(), uuid4(), tmp_path / "state.db"
     with binding(sid, kid) as first, binding(sid, kid, "other-current-material") as second:
@@ -480,7 +480,7 @@ async def test_cas_with_two_real_authenticated_connections(tmp_path):
 
 
 async def test_truncated_valid_events_do_not_become_a_new_authenticated_prefix(tmp_path):
-    from harnessix.agent.models import ThreadArchived
+    from harnessix.thread.models import ThreadArchived
 
     with binding(uuid4(), uuid4()) as proof:
         store = SQLiteSessionStore(tmp_path / "state.db", publication=proof)

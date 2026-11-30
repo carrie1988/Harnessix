@@ -10,7 +10,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.agent.models import AgentEvent
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.publication import (
@@ -19,6 +18,7 @@ from harnessix.domain.publication import (
     protect_json,
     protect_jsonl,
 )
+from harnessix.thread.models import AgentEvent
 
 MAX_SEAL_BYTES = 4096
 _DOMAIN = b"harnessix.session-event-seal/v1\x00"

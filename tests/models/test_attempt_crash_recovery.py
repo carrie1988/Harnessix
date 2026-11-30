@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 
 
 @pytest.mark.parametrize("kind", ["openai", "anthropic"])

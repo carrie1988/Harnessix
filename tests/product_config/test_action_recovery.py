@@ -5,7 +5,6 @@ import sys
 from pathlib import Path
 from uuid import uuid4
 
-from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.ids import new_id
 from harnessix.execution.store import SQLiteExecutionPlanStore
@@ -15,6 +14,7 @@ from harnessix.product_config.action_recovery import scan_product_action_recover
 from harnessix.product_config.action_runtime import open_default_product_action_runtime
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft, ThreadCreated
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

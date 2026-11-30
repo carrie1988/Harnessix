@@ -1,4 +1,5 @@
-"""移动过的模块只有一个位置：公共词汇在`harnessix.domain`，product_config的功能簇在各自的子包。"""
+"""移动过的模块只有一个位置：公共词汇在`harnessix.domain`，Thread模型与归约规则在`harnessix.thread`，
+product_config的功能簇在各自的子包。"""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from pathlib import Path
 from tests.conftest import (
     LEGACY_MODULE_NAMES,
     LEGACY_PRODUCT_CONFIG_MODULES,
+    LEGACY_THREAD_MODULES,
     LEGACY_VOCABULARY_MODULES,
 )
 
@@ -45,6 +47,7 @@ def test_current_code_uses_only_the_new_module_names() -> None:
 
 def test_every_moved_module_exists_only_at_its_new_location() -> None:
     assert len(LEGACY_VOCABULARY_MODULES) == 7 and len(LEGACY_PRODUCT_CONFIG_MODULES) == 23
+    assert len(LEGACY_THREAD_MODULES) == 15
     for legacy, current in LEGACY_MODULE_NAMES.items():
         assert not _module_file(legacy).exists(), legacy
         assert _module_file(current).is_file(), current

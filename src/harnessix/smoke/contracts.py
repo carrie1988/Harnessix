@@ -6,7 +6,6 @@ from typing import Literal, Self
 
 from pydantic import ConfigDict, Field, field_validator, model_validator
 
-from harnessix.agent.models import Budget, TurnStatusV18
 from harnessix.domain.errors import FailureCategory
 from harnessix.domain.models import ContractModel
 from harnessix.models.config import (
@@ -16,6 +15,7 @@ from harnessix.models.config import (
     OpenAIChatConfig,
 )
 from harnessix.models.contracts import ResponseFailed
+from harnessix.thread.models import Budget, TurnStatusV18
 
 ProviderKind = Literal["openai_chat", "anthropic"]
 Scenario = Literal["text", "tool", "approval"]

@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
@@ -24,6 +23,7 @@ from harnessix.product_config.action_composition import (
 )
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
@@ -323,8 +323,8 @@ async def test_third_content_is_preserved_and_no_inverse_plan_saved(tmp_path, ch
         assert result(completed).outcome == "failed"
         assert (leaf.read_bytes(), leaf.stat().st_mode) == before
         assert transactions.load(original_id).state == "published"
-        from harnessix.agent.approvals import trusted_action_invocation_id
-        from harnessix.agent.models import ToolCallContent
+        from harnessix.thread.approvals import trusted_action_invocation_id
+        from harnessix.thread.models import ToolCallContent
 
         call = next(
             item.content for item in completed.items if isinstance(item.content, ToolCallContent)
@@ -380,8 +380,8 @@ async def test_second_rollback_is_known_conflict_without_pending_approval(tmp_pa
         assert output.outcome == "failed"
         assert output.error.code == "workspace_rollback_conflict"
         assert output.trusted_action is None
-        from harnessix.agent.approvals import trusted_action_invocation_id
-        from harnessix.agent.models import ToolCallContent
+        from harnessix.thread.approvals import trusted_action_invocation_id
+        from harnessix.thread.models import ToolCallContent
 
         call = next(
             item.content for item in completed.items if isinstance(item.content, ToolCallContent)

@@ -14,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import TextContent, ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ModelRequest, ProviderEvent
@@ -28,6 +27,7 @@ from harnessix.product_config.wrap_up import (
 from harnessix.product_ui.turn_checkpoint import WRAP_UP_PROMPT as CHECKPOINT_WRAP_UP
 from harnessix.product_ui.turn_pacing import WRAP_UP_MESSAGE
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TextContent, ToolResultContent
 from tests.agent.helpers import RecordingTools, answer, tool_step
 
 

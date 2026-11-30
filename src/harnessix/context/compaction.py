@@ -10,17 +10,6 @@ from dataclasses import dataclass, field
 from typing import cast
 from uuid import UUID
 
-from harnessix.agent.models import (
-    TERMINAL_TURNS,
-    Item,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TurnStatus,
-)
 from harnessix.context.compaction_contracts import (
     CompactionAnchor,
     CompactionPlan,
@@ -38,6 +27,17 @@ from harnessix.context.tool_result_view import (
 )
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
+from harnessix.thread.models import (
+    TERMINAL_TURNS,
+    Item,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TurnStatus,
+)
 
 
 @dataclass(frozen=True, slots=True)

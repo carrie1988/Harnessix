@@ -13,8 +13,6 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import Thread, ToolCallContent, Turn
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
@@ -32,6 +30,8 @@ from harnessix.processes.trusted_output import (
 from harnessix.sandbox.contracts import ContainerExecutionSpec
 from harnessix.sandbox.planner import build_container_command, build_container_execution
 from harnessix.secrets.provider import SecretProvider, resolve_secret_environment
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import Thread, ToolCallContent, Turn
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     ActionRoutePlan,

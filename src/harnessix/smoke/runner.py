@@ -8,17 +8,7 @@ from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
 
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    TextContent,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-    TurnStatusV18,
-)
 from harnessix.agent.ports import NoTools
-from harnessix.agent.reducer import get_turn, replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import FailureCategory, KernelError
@@ -33,6 +23,16 @@ from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.contracts import ModelProvider, ResponseFailed
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.smoke.contracts import Execution, SmokeConfig, SmokeReport
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    TextContent,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+    TurnStatusV18,
+)
+from harnessix.thread.reducer import get_turn, replay
 
 ProviderFactory = Callable[[SmokeConfig], AbstractAsyncContextManager[ModelProvider]]
 TEXT_MARKER = "HARNESSIX_SMOKE_OK"

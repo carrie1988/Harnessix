@@ -11,23 +11,7 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue
 
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    PlanContent,
-    PlanStep,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStateChanged,
-    TurnStatus,
-    Usage,
-)
 from harnessix.agent.planning import _decode_plan, planning_history_anchors
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel
@@ -42,6 +26,22 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    PlanContent,
+    PlanStep,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStateChanged,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_approvals import reply

@@ -16,11 +16,11 @@ from typing import Any
 
 import pytest
 
-from harnessix.agent.models import TurnStatus
 from harnessix.processes.supervisor_capabilities import probe_posix_process_capability
 from harnessix.product_config.native_process import attest_native_process_profile
 from harnessix.product_config.native_sandbox import NativeSandboxSite, prepare_sandboxed_argv
 from harnessix.sandbox.native_probe import probe_native_sandbox
+from harnessix.thread.models import TurnStatus
 from harnessix.trusted_actions.sandbox_denial import SANDBOX_DENIAL_HINT
 from tests.product_config.test_native_process_action import _native_case, _result
 from tests.product_config.test_native_process_profile import native_profile

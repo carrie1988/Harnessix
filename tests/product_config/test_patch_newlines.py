@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from tests.agent.helpers import answer
 from tests.product_config.test_patch_call_repair import STALE, patch_result, run_patch, tool_step
 from tests.product_config.test_product_patch_rollback import approve, product

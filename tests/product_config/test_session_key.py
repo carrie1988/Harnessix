@@ -10,11 +10,11 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import EventDraft, ThreadCreated
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.session_key.binding import open_product_session_binding
 from harnessix.product_config.session_key.loader import load_session_key
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft, ThreadCreated
 from tests.agent.test_publication import protected
 
 

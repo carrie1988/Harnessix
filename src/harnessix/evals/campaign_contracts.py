@@ -7,7 +7,6 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field, model_validator
 
-from harnessix.agent.models import TurnStatusV18
 from harnessix.domain.errors import FailureCategory
 from harnessix.domain.models import ContractModel
 from harnessix.domain.usage import ModelIdentifier
@@ -23,6 +22,7 @@ from harnessix.models.pricing import (
     content_digest,
     format_amount,
 )
+from harnessix.thread.models import TurnStatusV18
 
 CampaignClassification = Literal[
     "passed",

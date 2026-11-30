@@ -5,14 +5,6 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from harnessix.agent.models import (
-    ApprovalContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-)
 from harnessix.agent.ports import TrustedActionGateway
 from harnessix.agent.trusted_action_session import (
     FaultInjector,
@@ -32,6 +24,14 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 from harnessix.session.ports import SessionStore
+from harnessix.thread.models import (
+    ApprovalContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+)
 
 type TurnContinuation = Callable[[UUID, UUID, CancelToken], Awaitable[Turn | None]]
 

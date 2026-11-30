@@ -10,18 +10,6 @@ from uuid import uuid4, uuid5
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-    Usage,
-)
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction import (
     plan_compaction,
@@ -42,6 +30,18 @@ from harnessix.domain.models import EffectClass, utc_now
 from harnessix.domain.usage import ModelAttempt
 from harnessix.models._history import messages_for
 from harnessix.models.contracts import ModelRequest
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+    Usage,
+)
 
 
 def item(content):

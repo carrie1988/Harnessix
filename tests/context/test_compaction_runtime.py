@@ -9,8 +9,6 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.compaction_summary_request import SHARED_PREFIX_SUMMARY_NOTE
-from harnessix.agent.models import Budget, TextContent, Usage
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.compaction_contracts import CompactionPolicy
@@ -36,6 +34,8 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, TextContent, Usage
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools, answer

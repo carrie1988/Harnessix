@@ -8,8 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.models import Budget, EventDraft, Usage
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.turn_budget_compaction import (
     UnknownUsagePolicy,
@@ -30,6 +28,8 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import Budget, EventDraft, Usage
+from harnessix.thread.reducer import replay
 from tests.agent.attempt_helpers import accounted_answer, attempt_start, observed, prepare_attempt
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.context.test_compaction_runtime import config as compaction_config

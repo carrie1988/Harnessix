@@ -6,17 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.event_compatibility import validate_event_boundary
-from harnessix.agent.models import (
-    EventDraft,
-    Item,
-    ItemStatus,
-    ModelHistoryPrepared,
-    TextContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-)
-from harnessix.agent.tool_rejections import rejection_result
 from harnessix.context.tool_result_contracts import (
     STALE_TOOL_RESULT_VERSION,
     ModelHistoryInspection,
@@ -28,6 +17,17 @@ from harnessix.context.tool_result_view import (
 )
 from harnessix.context.working_set_view import apply_working_set
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.event_compatibility import validate_event_boundary
+from harnessix.thread.models import (
+    EventDraft,
+    Item,
+    ItemStatus,
+    ModelHistoryPrepared,
+    TextContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+)
+from harnessix.thread.tool_rejections import rejection_result
 from tests.models.test_chat_mapping import call
 
 SHA = "a" * 64

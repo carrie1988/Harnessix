@@ -11,16 +11,6 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    Item,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-)
-from harnessix.agent.tool_rejections import require_rejection_result
 from harnessix.artifacts.contracts import ArtifactOmittedField, ArtifactPage, ArtifactRef
 from harnessix.context.model_view_memo import (
     ModelViewMemo,
@@ -38,6 +28,16 @@ from harnessix.context.tool_result_contracts import (
     ToolResultViewPolicy,
 )
 from harnessix.domain.errors import KernelError
+from harnessix.thread.models import (
+    Item,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+)
+from harnessix.thread.tool_rejections import require_rejection_result
 from harnessix.tools.search_contracts import (
     GlobOutput,
     GrepOutput,

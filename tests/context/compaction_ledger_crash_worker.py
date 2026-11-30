@@ -6,10 +6,10 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.models import EventDraft
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft
 
 
 async def main():

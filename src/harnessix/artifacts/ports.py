@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
 
-from harnessix.agent.models import Thread, ToolCallContent
 from harnessix.artifacts.contracts import (
     ArtifactOmittedField,
     ArtifactRef,
@@ -13,6 +12,7 @@ from harnessix.artifacts.contracts import (
     HistoryArtifactPurpose,
 )
 from harnessix.session.ports import SessionStore
+from harnessix.thread.models import Thread, ToolCallContent
 
 if TYPE_CHECKING:
     from harnessix.domain.cancellation import CancelToken

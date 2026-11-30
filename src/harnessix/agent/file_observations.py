@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from harnessix.agent.models import Item, ToolCallContent, ToolResultContent
+from harnessix.thread.models import Item, ToolCallContent, ToolResultContent
 
 _Digest = tuple[str, str | None]
 

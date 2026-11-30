@@ -9,16 +9,6 @@ from uuid import uuid4
 import pytest
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import (
-    Budget,
-    Thread,
-    ToolCallContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.agent.trusted_action_contracts import TrustedActionReview
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
@@ -34,6 +24,16 @@ from harnessix.domain.models import (
 from harnessix.execution.contracts import SandboxBindingV2, canonical_digest
 from harnessix.execution.planner import build_capability_evidence_v2
 from harnessix.execution.store import SQLiteExecutionPlanStore
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import (
+    Budget,
+    Thread,
+    ToolCallContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatus,
+)
+from harnessix.thread.trusted_action_contracts import TrustedActionReview
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,

@@ -7,9 +7,9 @@ import asyncio
 import aiosqlite
 import pytest
 
-from harnessix.agent.models import ModelHistoryPrepared
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ModelHistoryPrepared
 from tests.product_config.test_product_state_backup import complete_state
 
 

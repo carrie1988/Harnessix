@@ -10,21 +10,6 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.completion_guard import NO_CHANGE_NOTICE
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    Item,
-    ItemFinished,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.session_baseline import (
     MAX_BASELINE_ENTRIES,
@@ -48,6 +33,21 @@ from harnessix.product_ui.projection import ProductViewState, ProjectedItem
 from harnessix.product_ui.rendering import transcript_lines
 from harnessix.protocol.contracts import PublicItem, PublicTextContent
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    Item,
+    ItemFinished,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
 from harnessix.tools.contracts import MAX_RESULT_BYTES, ReadToolError
 from harnessix.tools.git_contracts import GitStatusEntry, GitStatusOutput
 from tests.agent.helpers import RecordingTools, answer, tool_step

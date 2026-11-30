@@ -1,10 +1,10 @@
 from datetime import UTC, datetime, timedelta
 
-from harnessix.agent.models import Budget, Turn
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.ids import new_id
 from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.models.pricing import BillingContext, PriceSnapshot
+from harnessix.thread.models import Budget, Turn
 
 NOW = datetime(2026, 9, 3, tzinfo=UTC)
 

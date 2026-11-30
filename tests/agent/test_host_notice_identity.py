@@ -12,11 +12,11 @@ from uuid import uuid4
 
 from harnessix.agent.completion_guard import host_notice_events
 from harnessix.agent.host_notice_identity import is_host_notice
-from harnessix.agent.models import AgentEvent, ItemFinished, ItemStatus, TextContent
 from harnessix.agent.request_notes import limits_note_item_id
 from harnessix.agent.step_notices import step_notice_item_id
 from harnessix.agent.truncation_recovery import recovery_notice_item_id
 from harnessix.protocol.projection import project_event
+from harnessix.thread.models import AgentEvent, ItemFinished, ItemStatus, TextContent
 
 SOURCE = Path(__file__).resolve().parents[2] / "src" / "harnessix"
 REGISTRY = (SOURCE / "agent" / "host_notice_identity.py").read_text(encoding="utf-8")

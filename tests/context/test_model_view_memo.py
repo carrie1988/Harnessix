@@ -9,17 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemStatus,
-    TextContent,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context import tool_result_view
 from harnessix.context.model_view_memo import ModelViewMemo, content_fingerprint, memo_key
@@ -32,6 +21,17 @@ from harnessix.context.tool_result_view import (
 )
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemStatus,
+    TextContent,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
+    TurnStatus,
+)
 
 POLICY = ToolResultViewPolicy(max_inline_utf8_bytes=2048)
 

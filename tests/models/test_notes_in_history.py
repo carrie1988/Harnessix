@@ -6,12 +6,12 @@ import json
 
 import pytest
 
-from harnessix.agent.models import Item, TextContent, ToolResultContent, Usage
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request
 from harnessix.models._history import messages_for, tool_alias, tool_catalog_update
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ModelRequest
+from harnessix.thread.models import Item, TextContent, ToolResultContent, Usage
 from tests.contracts.provider import model_request
 from tests.models.test_chat_mapping import call, item
 

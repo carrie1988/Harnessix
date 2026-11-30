@@ -8,8 +8,6 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from harnessix.agent.approvals import SYSTEM_APPROVAL_ACTOR_PREFIX
-from harnessix.agent.models import Budget, ItemDelta, Thread, Turn, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.command_runtime import AgentServiceError as AgentServiceError
@@ -52,6 +50,8 @@ from harnessix.protocol.contracts import (
 from harnessix.protocol.projection import project_thread, project_turn
 from harnessix.protocol.requests import ProtocolRequestStore
 from harnessix.session.ports import SessionStore
+from harnessix.thread.approvals import SYSTEM_APPROVAL_ACTOR_PREFIX
+from harnessix.thread.models import Budget, ItemDelta, Thread, Turn, TurnStatus
 
 
 def _budget(value: object) -> Budget | None:

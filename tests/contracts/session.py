@@ -7,13 +7,13 @@ from collections.abc import Callable
 
 import pytest
 
-from harnessix.agent.lifecycle import prepare_fork_snapshot
-from harnessix.agent.models import Budget, EventDraft, ThreadCreated, ThreadForked, TurnStarted
-from harnessix.agent.reducer import replay
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.session.ports import SessionStore
+from harnessix.thread.lifecycle import prepare_fork_snapshot
+from harnessix.thread.models import Budget, EventDraft, ThreadCreated, ThreadForked, TurnStarted
+from harnessix.thread.reducer import replay
 
 StoreFactory = Callable[[str], SessionStore]
 

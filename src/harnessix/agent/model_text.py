@@ -8,15 +8,6 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 from harnessix.agent.generation_progress import GenerationProgress
-from harnessix.agent.models import (
-    EventPayload,
-    ItemDelta,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    Thread,
-)
 from harnessix.agent.reasoning_preview import ReasoningPreview
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure, KernelError
@@ -36,6 +27,15 @@ from harnessix.models.contracts import (
     TextCompleted,
     TextDelta,
     TextStarted,
+)
+from harnessix.thread.models import (
+    EventPayload,
+    ItemDelta,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    Thread,
 )
 
 Commit = Callable[[UUID, UUID, Sequence[EventPayload]], Awaitable[Thread]]

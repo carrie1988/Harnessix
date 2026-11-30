@@ -8,7 +8,6 @@ from uuid import uuid4
 from openai.types.chat import ChatCompletionChunk
 
 from harnessix.agent.generation_progress import generation_progress_item_id
-from harnessix.agent.models import ItemDelta, TextContent
 from harnessix.agent.reasoning_preview import MAX_REASONING_PREVIEW_BYTES, reasoning_item_id
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.preview_streams import NO_PREVIEWS
@@ -35,6 +34,7 @@ from harnessix.protocol.contracts import (
     PublicItemDelta,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ItemDelta, TextContent
 from tests.agent.test_publication import protected
 from tests.contracts.provider import model_request
 from tests.models import wire

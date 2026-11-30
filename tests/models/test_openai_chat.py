@@ -12,14 +12,6 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import (
-    ApprovalRequestContent,
-    Budget,
-    ToolCallRejectionContent,
-    TurnStatus,
-    Usage,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -35,6 +27,14 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    ApprovalRequestContent,
+    Budget,
+    ToolCallRejectionContent,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools
 from tests.contracts.provider import assert_failed_attempts, model_request
 from tests.models.wire import WireStream, call, chunk, frame, response, text_frames, tool_frames

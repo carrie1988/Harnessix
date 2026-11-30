@@ -12,10 +12,10 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import TrustedActionApprovalRequestContent
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, PolicyDecisionKind
+from harnessix.thread.models import TrustedActionApprovalRequestContent
 from harnessix.trusted_actions.agent_preplanning import plan_agent_action
 from harnessix.trusted_actions.planning import plan_action
 from harnessix.trusted_actions.router import ResolvedAction, TrustedActionDefinition

@@ -10,9 +10,9 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.models import AgentEvent, ItemFinished, ItemStarted, TextContent, Thread
 from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import AgentEvent, ItemFinished, ItemStarted, TextContent, Thread
 
 
 def _is_steering(event: AgentEvent, turn_id: UUID) -> bool:

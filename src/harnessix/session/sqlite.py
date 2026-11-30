@@ -15,9 +15,6 @@ from uuid import UUID
 import aiosqlite
 from pydantic import ValidationError
 
-from harnessix.agent.lifecycle import validate_fork_snapshot
-from harnessix.agent.models import AgentEvent, EventDraft, Thread, ThreadForked
-from harnessix.agent.reducer import replay
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.file_lock import acquire_exclusive_file_lock
@@ -39,6 +36,9 @@ from harnessix.session.sqlite_publication import (
 from harnessix.session.store_publication import SessionPublicationBinding
 from harnessix.session.verified_prefix_cache import VerifiedPrefixCache
 from harnessix.sqlite_database import SESSION_LOCK_WAIT_MILLISECONDS
+from harnessix.thread.lifecycle import validate_fork_snapshot
+from harnessix.thread.models import AgentEvent, EventDraft, Thread, ThreadForked
+from harnessix.thread.reducer import replay
 
 _APPLICATION_ID = 0x4858534B
 _WAL_TIMEOUT_SECONDS = 5.0

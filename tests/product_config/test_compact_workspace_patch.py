@@ -11,7 +11,6 @@ from typing import get_args
 import pytest
 from pydantic import ValidationError
 
-from harnessix.agent.models import ToolCallContent, ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
@@ -37,6 +36,7 @@ from harnessix.product_config.action_composition import (
 )
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolCallContent, ToolResultContent, TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

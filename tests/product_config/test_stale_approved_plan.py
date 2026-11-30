@@ -11,13 +11,13 @@ from __future__ import annotations
 import os
 import stat
 
-from harnessix.agent.models import (
+from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
+from harnessix.thread.models import (
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     TurnStatus,
 )
-from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
-from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.trusted_actions.contracts import STALE_PLAN_CODE
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _proposal

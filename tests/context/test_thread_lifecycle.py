@@ -4,7 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import (
+from harnessix.agent.runtime import AgentRuntime
+from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
+from harnessix.models.scripted import FakeProvider, ScriptedProvider
+from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
     Budget,
     EventDraft,
     ThreadArchived,
@@ -13,13 +19,7 @@ from harnessix.agent.models import (
     ToolResultContent,
     TurnStarted,
 )
-from harnessix.agent.reducer import replay
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.artifacts.sqlite import SQLiteArtifactStore
-from harnessix.domain.errors import KernelError
-from harnessix.domain.ids import new_id
-from harnessix.models.scripted import FakeProvider, ScriptedProvider
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.artifacts.helpers import exercise

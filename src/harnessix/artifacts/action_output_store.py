@@ -11,17 +11,6 @@ from uuid import UUID
 import aiosqlite
 from pydantic import JsonValue
 
-from harnessix.agent.approvals import approval_for, approval_matches
-from harnessix.agent.execution import inspection_scope
-from harnessix.agent.models import (
-    ItemStatus,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-)
-from harnessix.agent.reducer import get_turn
 from harnessix.artifacts.action_publication_snapshot import action_publication_snapshot
 from harnessix.artifacts.contracts import (
     ARTIFACT_OMITTED_KEY,
@@ -40,6 +29,17 @@ from harnessix.processes.trusted_output import (
     trusted_process_public_output,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import approval_for, approval_matches
+from harnessix.thread.execution_scope import inspection_scope
+from harnessix.thread.models import (
+    ItemStatus,
+    Thread,
+    ToolCallContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+)
+from harnessix.thread.reducer import get_turn
 
 QuotaCheck = Callable[[aiosqlite.Connection, UUID, UUID, int], Awaitable[None]]
 FaultInjector = Callable[[str], None]

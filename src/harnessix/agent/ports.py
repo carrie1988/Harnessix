@@ -5,18 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
-from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.models import (
+from harnessix.artifacts.contracts import ArtifactToolResult
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import AgentFailure
+from harnessix.domain.models import ApprovalDecision, ToolDescriptor
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import (
     Thread,
     ToolCallContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     Turn,
 )
-from harnessix.artifacts.contracts import ArtifactToolResult
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.errors import AgentFailure
-from harnessix.domain.models import ApprovalDecision, ToolDescriptor
 
 
 class ToolRuntime(Protocol):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.models import ToolCallContent, ToolCallRejectionContent, TurnStatus
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import ToolDescriptor
@@ -18,6 +17,7 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolCallContent, ToolCallRejectionContent, TurnStatus
 from tests.agent.helpers import RecordingTools, answer
 from tests.contracts.provider import model_request
 

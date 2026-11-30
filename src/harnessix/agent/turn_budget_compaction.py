@@ -5,15 +5,6 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from uuid import UUID, uuid5
 
-from harnessix.agent.models import (
-    AgentEvent,
-    Item,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    Turn,
-    TurnStatus,
-)
 from harnessix.agent.provider_stop import service_failures_within, unknown_usage_stop
 from harnessix.context.compaction import PreparedCompaction
 from harnessix.context.compaction_contracts import CompactionPolicy, CompactionSummary
@@ -25,6 +16,15 @@ from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConf
 from harnessix.context.tool_result_view import history_document
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptStarted
+from harnessix.thread.models import (
+    AgentEvent,
+    Item,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    Turn,
+    TurnStatus,
+)
 
 
 @dataclass(frozen=True, slots=True)

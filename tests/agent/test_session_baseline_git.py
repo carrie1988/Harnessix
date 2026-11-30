@@ -10,8 +10,6 @@ from __future__ import annotations
 from collections.abc import AsyncGenerator, Callable, Sequence
 from pathlib import Path
 
-from harnessix.agent.models import TextContent, ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.session_baseline import (
     BaselineLoss,
@@ -28,6 +26,8 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TextContent, ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.tools.test_git import _command, _git

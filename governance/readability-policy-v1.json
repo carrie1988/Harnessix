@@ -10,37 +10,17 @@
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
-    "src/harnessix/agent/models.py": 743,
     "src/harnessix/agent/runtime.py": 3083,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
     "src/harnessix/product_config/coding_tool_view.py": 762,
-    "src/harnessix/product_config/process_action.py": 693
+    "src/harnessix/product_config/process_action.py": 693,
+    "src/harnessix/thread/models.py": 743
   },
   "approved_oversized_symbols": {
-    "harnessix.agent.batch_patching:validate_effect": {
-      "max_lines": 88,
-      "max_decision_complexity": 31
-    },
-    "harnessix.agent.compaction_reducer:apply_compaction": {
-      "max_lines": 115,
-      "max_decision_complexity": 20
-    },
-    "harnessix.agent.item_reducer:_start_item": {
-      "max_lines": 279,
-      "max_decision_complexity": 84
-    },
     "harnessix.agent.model_input_budget:estimate_model_input_tokens": {
       "max_lines": 46,
       "max_decision_complexity": 21
-    },
-    "harnessix.agent.models:_ThreadForkSnapshotBase.safe_history": {
-      "max_lines": 58,
-      "max_decision_complexity": 27
-    },
-    "harnessix.agent.reducer:apply_event": {
-      "max_lines": 157,
-      "max_decision_complexity": 38
     },
     "harnessix.agent.runtime:AgentRuntime": {
       "max_lines": 2797,
@@ -81,10 +61,6 @@
     "harnessix.agent.telemetry:KernelTelemetry": {
       "max_lines": 226,
       "max_decision_complexity": 0
-    },
-    "harnessix.agent.turn_reducer:_change_state": {
-      "max_lines": 242,
-      "max_decision_complexity": 95
     },
     "harnessix.agent_cli:ThinAgentCLI": {
       "max_lines": 272,
@@ -438,6 +414,30 @@
       "max_lines": 66,
       "max_decision_complexity": 26
     },
+    "harnessix.thread.compaction_reducer:apply_compaction": {
+      "max_lines": 115,
+      "max_decision_complexity": 20
+    },
+    "harnessix.thread.item_reducer:_start_item": {
+      "max_lines": 279,
+      "max_decision_complexity": 84
+    },
+    "harnessix.thread.models:_ThreadForkSnapshotBase.safe_history": {
+      "max_lines": 58,
+      "max_decision_complexity": 27
+    },
+    "harnessix.thread.patch_batch_effects:validate_effect": {
+      "max_lines": 88,
+      "max_decision_complexity": 31
+    },
+    "harnessix.thread.reducer:apply_event": {
+      "max_lines": 157,
+      "max_decision_complexity": 38
+    },
+    "harnessix.thread.turn_reducer:_change_state": {
+      "max_lines": 242,
+      "max_decision_complexity": 95
+    },
     "harnessix.tools.argument_feedback:_expected_json_types": {
       "max_lines": 26,
       "max_decision_complexity": 21
@@ -490,9 +490,8 @@
     "agent->domain",
     "agent->models",
     "agent->observability",
-    "agent->patches",
-    "agent->processes",
     "agent->session",
+    "agent->thread",
     "agent->tools",
     "agent_cli->protocol",
     "agent_cli->sdk",
@@ -501,25 +500,26 @@
     "app_server->domain",
     "app_server->protocol",
     "app_server->session",
-    "artifacts->agent",
+    "app_server->thread",
     "artifacts->domain",
     "artifacts->processes",
     "artifacts->session",
+    "artifacts->thread",
     "cli->agent_cli",
     "cli->exec_cli",
     "cli->licensing",
     "cli->product_config",
     "cli->product_ui",
     "cli->smoke",
-    "context->agent",
     "context->artifacts",
     "context->domain",
+    "context->thread",
     "context->tools",
-    "delivery->agent",
     "delivery->domain",
     "delivery->execution",
     "delivery->patches",
     "delivery->sqlite_database",
+    "delivery->thread",
     "delivery->tools",
     "delivery->trusted_actions",
     "delivery->workspace",
@@ -532,6 +532,7 @@
     "evals->product_config",
     "evals->secrets",
     "evals->session",
+    "evals->thread",
     "evals->tools",
     "exec_cli->agent_cli",
     "exec_cli->product_config",
@@ -543,17 +544,18 @@
     "execution->tools",
     "execution->workspace",
     "file_lock->domain",
-    "mcp->agent",
     "mcp->domain",
     "mcp->execution",
     "mcp->sandbox",
     "mcp->secrets",
     "mcp->sqlite_database",
+    "mcp->thread",
     "mcp->tools",
     "mcp->trusted_actions",
     "models->agent",
     "models->context",
     "models->domain",
+    "models->thread",
     "observability->domain",
     "patches->domain",
     "patches->tools",
@@ -581,6 +583,7 @@
     "product_config->session",
     "product_config->skills",
     "product_config->sqlite_database",
+    "product_config->thread",
     "product_config->tools",
     "product_config->trusted_actions",
     "product_config->workspace",
@@ -591,10 +594,12 @@
     "product_ui->product_config",
     "product_ui->protocol",
     "product_ui->sdk",
+    "product_ui->thread",
     "protocol->agent",
     "protocol->artifacts",
     "protocol->domain",
     "protocol->sqlite_database",
+    "protocol->thread",
     "sandbox->domain",
     "sandbox->execution",
     "sandbox->processes",
@@ -607,16 +612,16 @@
     "secrets->domain",
     "secrets->execution",
     "secrets->workspace",
-    "session->agent",
     "session->context",
     "session->domain",
     "session->file_lock",
     "session->sqlite_database",
-    "skills->agent",
+    "session->thread",
     "skills->domain",
     "skills->execution",
     "skills->secrets",
     "skills->sqlite_database",
+    "skills->thread",
     "skills->tools",
     "skills->trusted_actions",
     "skills->workspace",
@@ -624,12 +629,19 @@
     "smoke->domain",
     "smoke->models",
     "smoke->session",
+    "smoke->thread",
     "sqlite_database->domain",
-    "tools->agent",
+    "thread->artifacts",
+    "thread->context",
+    "thread->domain",
+    "thread->patches",
+    "thread->processes",
+    "thread->tools",
     "tools->artifacts",
     "tools->domain",
     "tools->processes",
     "tools->sandbox",
+    "tools->thread",
     "tools->workspace",
     "trusted_actions->agent",
     "trusted_actions->artifacts",
@@ -638,6 +650,7 @@
     "trusted_actions->execution",
     "trusted_actions->processes",
     "trusted_actions->sqlite_database",
+    "trusted_actions->thread",
     "trusted_actions->tools",
     "trusted_actions->workspace",
     "workspace->domain",
@@ -647,15 +660,18 @@
   "approved_dependency_cycles": [
     [
       "agent",
+      "models"
+    ],
+    [
       "artifacts",
       "context",
       "execution",
-      "models",
       "patches",
       "processes",
       "sandbox",
       "secrets",
       "session",
+      "thread",
       "tools",
       "workspace"
     ],

@@ -10,7 +10,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ValidationError
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.delivery.action_transaction_planning import prepare_action_workspace_transaction
 from harnessix.delivery.contracts import WorkspaceTransactionPlan, WorkspaceTransactionRecord
 from harnessix.delivery.parent_directories import (
@@ -27,6 +26,7 @@ from harnessix.delivery.trusted_action import (
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import (
     ActionRoutePlan,
     TrustedToolBinding,

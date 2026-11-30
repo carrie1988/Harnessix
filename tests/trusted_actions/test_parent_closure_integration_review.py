@@ -13,13 +13,13 @@ from typing import NoReturn
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from harnessix.agent.approvals import tool_fingerprint
-from harnessix.agent.models import TrustedActionApprovalRequestContent
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import ExecutionPlan, ExecutionPlanV2, canonical_digest
 from harnessix.execution.planner import build_execution_plan_v2
 from harnessix.execution.store import SQLiteExecutionPlanStore
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.models import TrustedActionApprovalRequestContent
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,

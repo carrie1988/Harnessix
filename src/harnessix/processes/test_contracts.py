@@ -2,7 +2,7 @@
 
 `run_tests`是旧Process审批链的前端之一：模型只给出宿主预先登记的Profile名称，完整命令行由宿主决定。
 现行产品不再登记这个工具，本合同只用于校验Session历史里已有的`run_tests`审批记录
-（见`harnessix.agent.approvals.validate_process_plan`）。
+（见`harnessix.thread.approvals.validate_process_plan`）。
 """
 
 from __future__ import annotations

@@ -9,7 +9,6 @@ from openai.types.chat import ChatCompletionChunk
 from openai.types.completion_usage import CompletionUsage
 from pydantic import JsonValue, ValidationError
 
-from harnessix.agent.models import Usage
 from harnessix.domain.billing import ResponseBillingMetadata
 from harnessix.domain.usage import ModelUsageObserved, UsageObservation
 from harnessix.models._billing import merge_billing
@@ -29,6 +28,7 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
     ToolCallRejected,
 )
+from harnessix.thread.models import Usage
 
 
 @dataclass

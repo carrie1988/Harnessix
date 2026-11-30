@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent.models import TurnStatus
-from harnessix.agent.reducer_support import get_turn
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import TurnStatus
+from harnessix.thread.reducer_support import get_turn
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_runtime import WaitingProvider
 

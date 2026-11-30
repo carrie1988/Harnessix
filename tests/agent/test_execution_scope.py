@@ -6,17 +6,17 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.approvals import request_fingerprint
-from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.ports import ModelToolSelection
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import request_fingerprint
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.agent.test_approvals import REJECT, approval, reply
 

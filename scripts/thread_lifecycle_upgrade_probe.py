@@ -9,12 +9,12 @@ import sys
 from pathlib import Path
 from uuid import UUID
 
-from harnessix.agent.models import EventDraft
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import EventDraft
+from harnessix.thread.reducer import replay
 
 
 def state(path: Path) -> dict[str, list[list[object]]]:
@@ -63,7 +63,7 @@ async def main(mode: str, root: Path) -> None:
         return
 
     assert mode == "upgrade"
-    from harnessix.agent.models import ThreadArchived, ThreadForked
+    from harnessix.thread.models import ThreadArchived, ThreadForked
 
     assert EventDraft.model_fields["schema_version"].default == 20
     metadata = json.loads((root / "metadata.json").read_text(encoding="utf-8"))

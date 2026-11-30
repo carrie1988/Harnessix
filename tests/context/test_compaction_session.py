@@ -6,18 +6,6 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent.models import (
-    Budget,
-    EventDraft,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    TextContent,
-    TurnStarted,
-    TurnStateChanged,
-    TurnStatus,
-)
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction import plan_compaction, validate_compaction
 from harnessix.context.compaction_contracts import CompactionPlan, CompactionSummary
@@ -29,6 +17,18 @@ from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ModelRequest
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    EventDraft,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    TextContent,
+    TurnStarted,
+    TurnStateChanged,
+    TurnStatus,
+)
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.artifacts.helpers import step

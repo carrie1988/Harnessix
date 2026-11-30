@@ -2,11 +2,11 @@
 
 import pytest
 
-from harnessix.agent.models import Budget, Usage
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models._history import budget_instruction, encode_json
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
+from harnessix.thread.models import Budget, Usage
 from tests.contracts.provider import model_request
 from tests.models.test_provider_input_budget import anchor_fixture, pure_provider
 

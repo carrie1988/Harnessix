@@ -10,14 +10,6 @@ from uuid import UUID
 
 import aiosqlite
 
-from harnessix.agent.approvals import approval_for
-from harnessix.agent.execution import ToolExecutionScope
-from harnessix.agent.models import (
-    ToolCallContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-)
-from harnessix.agent.reducer import get_turn
 from harnessix.artifacts.action_publication_snapshot import action_publication_snapshot
 from harnessix.artifacts.contracts import ArtifactPolicy, ArtifactRef
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT, insert_artifact
@@ -25,6 +17,14 @@ from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.approvals import approval_for
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import (
+    ToolCallContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+)
+from harnessix.thread.reducer import get_turn
 
 QuotaCheck = Callable[[aiosqlite.Connection, UUID, UUID, int], Awaitable[None]]
 FaultInjector = Callable[[str], None]

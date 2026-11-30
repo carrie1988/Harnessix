@@ -5,14 +5,6 @@ from uuid import uuid4
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from harnessix.agent.models import (
-    AgentEvent,
-    CompactionWindow,
-    EventDraft,
-    Thread,
-    ThreadArchiveRecord,
-    TurnStarted,
-)
 from harnessix.context import (
     ContextBuildInput,
     ContextConsistencySnapshot,
@@ -50,6 +42,14 @@ from harnessix.models.contracts import ProviderEvent
 from harnessix.models.costs import CostReport, CostReportV2, CostReportV3
 from harnessix.models.pricing import PriceSnapshot
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
+from harnessix.thread.models import (
+    AgentEvent,
+    CompactionWindow,
+    EventDraft,
+    Thread,
+    ThreadArchiveRecord,
+    TurnStarted,
+)
 
 
 def test_generated_schemas_match_code() -> None:
@@ -115,13 +115,13 @@ def test_event_version_and_unknown_fields_fail_closed() -> None:
 
 
 def test_approval_features_require_v2() -> None:
-    from harnessix.agent.models import (
+    from harnessix.domain.ids import new_id
+    from harnessix.thread.models import (
         ApprovalRequestContent,
         ItemStarted,
         TurnStateChanged,
         TurnStatus,
     )
-    from harnessix.domain.ids import new_id
 
     for payload in [
         TurnStateChanged(status=TurnStatus.WAITING_APPROVAL),
@@ -177,7 +177,7 @@ def test_deferred_turn_execution_requires_v18_and_legacy_export_is_frozen() -> N
 
 
 def test_interactive_turn_features_require_v19_and_legacy_export_is_frozen() -> None:
-    from harnessix.agent.models import (
+    from harnessix.thread.models import (
         ItemStarted,
         QuestionRequestContent,
         TurnStateChanged,
@@ -208,7 +208,7 @@ def test_interactive_turn_features_require_v19_and_legacy_export_is_frozen() -> 
 
 
 def test_trusted_action_projection_requires_v20() -> None:
-    from harnessix.agent.models import (
+    from harnessix.thread.models import (
         ItemStarted,
         ToolResultContent,
         TrustedActionApprovalRequestContent,

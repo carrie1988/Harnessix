@@ -14,23 +14,11 @@ from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
-from harnessix.agent.approvals import (
-    approval_action_id,
-    approval_for,
-    approval_matches,
-    approval_was_decided,
-    overdue_wait,
-    remaining_seconds,
-    request_fingerprint,
-    tool_fingerprint,
-    with_rejection_reason,
-)
 from harnessix.agent.argument_normalization import normalize_proposal
 from harnessix.agent.attempt_fact_commits import AttemptFact, AttemptFactCommits
 from harnessix.agent.call_repair import fill_patch_preconditions, repair_proposal
 from harnessix.agent.cancelled_turn_notice import cancelled_turn_notice_payloads
 from harnessix.agent.compaction_calibration import calibrated_limit
-from harnessix.agent.compaction_reducer import compaction_source
 from harnessix.agent.compaction_summary_request import summary_request, summary_tool_call_error
 from harnessix.agent.completion_guard import (
     CompletionGuardMode,
@@ -39,10 +27,8 @@ from harnessix.agent.completion_guard import (
     completion_notice_events,
     step_reply,
 )
-from harnessix.agent.execution import ToolExecutionScope
 from harnessix.agent.generation_progress import announce_compaction
 from harnessix.agent.input_publication import protect_input
-from harnessix.agent.lifecycle import prepare_fork_snapshot
 from harnessix.agent.model_history_runtime import (
     SUMMARY_EMPTY,
     SUMMARY_TRUNCATED,
@@ -54,43 +40,6 @@ from harnessix.agent.model_input_budget import (
     estimate_request_input_tokens,
 )
 from harnessix.agent.model_text import ModelTextPublication, protect_request, restart_attempt
-from harnessix.agent.models import (
-    TERMINAL_TURNS,
-    AgentFailure,
-    ApprovalContent,
-    ApprovalRequestContent,
-    AskUserInput,
-    Budget,
-    CompactionWindowActivated,
-    ErrorContent,
-    EventDraft,
-    EventPayload,
-    Item,
-    ItemDelta,
-    ItemFinished,
-    ItemStarted,
-    ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
-    QuestionAnswerContent,
-    QuestionRequestContent,
-    TextContent,
-    Thread,
-    ThreadArchived,
-    ThreadCreated,
-    ThreadForked,
-    ToolCallContent,
-    ToolCallRejectionContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStarted,
-    TurnStateChanged,
-    TurnStatus,
-    Usage,
-    UsageRecorded,
-)
 from harnessix.agent.planning import (
     UPDATE_PLAN_TOOL,
     execute_plan_update,
@@ -109,7 +58,6 @@ from harnessix.agent.ports import (
 )
 from harnessix.agent.provider_stop import service_failure_stop, unknown_usage_stop
 from harnessix.agent.question_events import question_answer_events
-from harnessix.agent.reducer import get_turn, pending_calls
 from harnessix.agent.request_notes import append_request_notes, tool_view_turn
 from harnessix.agent.runtime_configuration import (
     ensure_approval_runtime,
@@ -138,7 +86,6 @@ from harnessix.agent.tool_call_groups import (
     require_exclusive_tool_calls,
     validate_exclusive_tool_groups,
 )
-from harnessix.agent.tool_rejections import rejection_result
 from harnessix.agent.tool_result_protection import protect_tool_result
 from harnessix.agent.truncation_recovery import (
     RecoverableReply,
@@ -258,6 +205,59 @@ from harnessix.models.contracts import (
 )
 from harnessix.observability.core import NoOpObservability, Observability
 from harnessix.session.ports import SessionStore
+from harnessix.thread.approvals import (
+    approval_action_id,
+    approval_for,
+    approval_matches,
+    approval_was_decided,
+    overdue_wait,
+    remaining_seconds,
+    request_fingerprint,
+    tool_fingerprint,
+    with_rejection_reason,
+)
+from harnessix.thread.compaction_reducer import compaction_source
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.lifecycle import prepare_fork_snapshot
+from harnessix.thread.models import (
+    TERMINAL_TURNS,
+    AgentFailure,
+    ApprovalContent,
+    ApprovalRequestContent,
+    AskUserInput,
+    Budget,
+    CompactionWindowActivated,
+    ErrorContent,
+    EventDraft,
+    EventPayload,
+    Item,
+    ItemDelta,
+    ItemFinished,
+    ItemStarted,
+    ItemStatus,
+    PatchApprovalRequestContent,
+    PatchBatchApprovalRequestContent,
+    ProcessApprovalRequestContent,
+    QuestionAnswerContent,
+    QuestionRequestContent,
+    TextContent,
+    Thread,
+    ThreadArchived,
+    ThreadCreated,
+    ThreadForked,
+    ToolCallContent,
+    ToolCallRejectionContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStarted,
+    TurnStateChanged,
+    TurnStatus,
+    Usage,
+    UsageRecorded,
+)
+from harnessix.thread.reducer import get_turn, pending_calls
+from harnessix.thread.tool_rejections import rejection_result
 from harnessix.tools.runtime import CodingToolRuntime, _drain
 
 HISTORY_ARTIFACT_TIMEOUT_SECONDS = 5.0

@@ -4,13 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from harnessix.agent.models import (
-    ItemStatus,
-    TextContent,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-)
 from harnessix.agent.planning import UPDATE_PLAN_TOOL
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.turn_budget_hint import affordable_request_hint
@@ -21,6 +14,13 @@ from harnessix.product_config.coding_closure_budget import prefer_closing_over_i
 from harnessix.product_config.coding_test_outcomes import (
     with_test_timeouts_as_failures,
     without_rejected_profile_arguments,
+)
+from harnessix.thread.models import (
+    ItemStatus,
+    TextContent,
+    ToolCallContent,
+    ToolResultContent,
+    Turn,
 )
 
 _PATCH_TOOLS = frozenset({"apply_patch", WORKSPACE_PATCH_TOOL})

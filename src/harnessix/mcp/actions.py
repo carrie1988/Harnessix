@@ -9,13 +9,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, JsonValue
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.domain.errors import KernelError, UncertainEffectError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
 from harnessix.mcp.contracts import McpToolSnapshot
 from harnessix.mcp.runtime import McpCallAfterSendError, McpClientConnection
 from harnessix.mcp.schema import McpToolArguments, validate_mcp_arguments
+from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     ActionRoutePlan,

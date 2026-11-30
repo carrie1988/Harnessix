@@ -7,7 +7,6 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from harnessix.agent.models import Item, Turn
 from harnessix.context.contracts import ContextInspectionRecord
 from harnessix.context.engine import estimate_tokens
 from harnessix.context.tool_result_contracts import ModelHistoryInspectionRecord
@@ -20,6 +19,7 @@ from harnessix.models.contracts import (
     ModelProvider,
     ModelRequest,
 )
+from harnessix.thread.models import Item, Turn
 
 # 上一轮 Provider 用量已包含旧请求封装；为新增消息边界保留固定余量，
 # 避免预算安全依赖某个 Provider 的私有 Tokenizer。

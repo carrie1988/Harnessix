@@ -10,7 +10,6 @@ import pytest
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-from harnessix.agent.approvals import tool_fingerprint
 from harnessix.delivery.trusted_action import workspace_patch_descriptor
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 from harnessix.domain.models import ToolDescriptor
@@ -18,6 +17,7 @@ from harnessix.models._anthropic_mapping import build_request as anthropic_reque
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models._tool_schema import provider_tool_schema
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
+from harnessix.thread.approvals import tool_fingerprint
 from tests.contracts.provider import model_request
 
 _OMITTED = object()

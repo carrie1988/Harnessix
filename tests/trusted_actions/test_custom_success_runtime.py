@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.agent.models import ToolResultContent, TurnStatus
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.models import (
     ApprovalDecision,
@@ -15,6 +14,7 @@ from harnessix.domain.models import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ToolResultContent, TurnStatus
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from tests.agent.helpers import answer
 from tests.agent.test_telemetry import instrumented

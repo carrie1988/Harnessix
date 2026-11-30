@@ -28,8 +28,6 @@ related_adrs:
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
-  - tests/context/test_pressure_window_candidates.py
-  - tests/context/test_compaction_wire_prepay.py
   - tests/agent/test_tool_call_groups.py
   - tests/agent/test_planning_tool.py
   - tests/agent/test_planning_tool_recovery.py
@@ -118,7 +116,7 @@ supersedes: []
 ## 当前增量：工具调用被输出上限截断时告诉模型拆小（ADR 0171）
 
 - [`truncation_recovery.settle_reply`](../../src/harnessix/agent/truncation_recovery.py)改为接收终态事件与本步正文（`StepTexts`，与ADR 0109第8版合并）；截断恢复开启且`ResponseCompleted.tool_call_truncated`为真时返回`truncated_call`。本步没有待执行调用时，`_close_model_step`补发`TRUNCATED_CALL_NOTICE`（身份`truncated_call_notice_item_id`，`harnessix.truncated-tool-call-notice/v1`），不计入连续补发次数、不使Turn失败。
-- [`tool_rejections`](../../src/harnessix/agent/tool_rejections.py)：`invalid_arguments_json`的英文反馈补上“调用很长时多半被输出上限截断，应拆成更小的调用”；固定拒绝结果不变。
+- [`tool_rejections`](../../src/harnessix/thread/tool_rejections.py)：`invalid_arguments_json`的英文反馈补上“调用很长时多半被输出上限截断，应拆成更小的调用”；固定拒绝结果不变。
 - 回归：`tests/agent/test_truncation_recovery.py`（单次、连续三次、关闭恢复、同一响应里有完整调用）、`tests/models/test_rejection_feedback.py`。
 
 ## 当前增量：把工具调用写成正文的回复不算完成（ADR 0109第8版，Beta Issue #40）
@@ -191,7 +189,7 @@ supersedes: []
 - **计划的说明与错误。** 工具说明与全部校验错误改为英文，形状与字段错误仍附完整合法调用示例；界面对
   `tool_invalid_arguments`显示固定文案，不受影响。工具说明变化使`update_plan`的工具指纹变化：升级前的会话在模型再次更新计划
   之前，压缩不再固定旧的计划调用组。
-- **目录拒绝的反馈。** [`tool_rejections.rejection_feedback`](../../src/harnessix/agent/tool_rejections.py)给出每个拒绝原因的
+- **目录拒绝的反馈。** [`tool_rejections.rejection_feedback`](../../src/harnessix/thread/tool_rejections.py)给出每个拒绝原因的
   英文说明，只在模型线协议视图中替换固定结果的`message`（见[Model Runtime](models.md)）；持久固定结果、追加与重放校验、界面
   显示不变。执行时已无定义的已登记调用复用同一份固定未注册结果。
 - 回归见[计划工具测试](../../tests/agent/test_planning_tool.py)与[拒绝反馈测试](../../tests/models/test_rejection_feedback.py)。
@@ -387,7 +385,7 @@ Runtime原样写入`ModelRequest.tool_notice`；目录说明在列出可执行�
 `max_output_tokens`结束；该响应在发布调用组之前即失败，提案从不持久化或执行。默认仍记为
 `provider_max_output_tokens`。`AgentRuntime(budget_capped_truncation=True)`时，仅当本步允许输出低于未压低上限、
 且本步已记账输出达到该允许值（证明约束来自预算而非更紧的Provider上限）才改记`budget_exceeded`；未压低上限的
-截断、未用满的截断或未知用量均保持原失败。回归见[截断归类测试](../../tests/agent/test_budget_capped_truncation.py)。
+截断、未用满的截断或未知用量均保持原失败。回归见`截断归类测试`。
 
 ## 当前增量：只读Trusted Action走串行路径（ADR 0125）
 
@@ -402,7 +400,7 @@ Runtime原样写入`ModelRequest.tool_notice`；目录说明在列出可执行�
 | 代码版本 | 既有单Runtime基线 `aa3372c0eb0c3b4ab674b19d26754a80dd035b46`；类型化拒绝当前增量见专项设计；0.9.1f3单Runtime边界由[CI 35453082992](https://github.com/carrie1988/Harnessix/actions/runs/35453082992)验收 |
 | 默认产品装配 | Provider、SQLite Session、只读Coding Tool、POSIX Trusted Workspace Patch、经证明的固定Container Process、外部Action Config、启动恢复和App Server |
 | 稳定版本 | Agent Protocol `2.0`；新Agent Event写`schema_version=21`；SQLite Session迁移连续到31 |
-| 关键入口 | [`AgentRuntime`](../../src/harnessix/agent/runtime.py)、[`apply_event`](../../src/harnessix/agent/reducer.py)、[`SQLiteSessionStore`](../../src/harnessix/session/sqlite.py) |
+| 关键入口 | [`AgentRuntime`](../../src/harnessix/agent/runtime.py)、[`apply_event`](../../src/harnessix/thread/reducer.py)、[`SQLiteSessionStore`](../../src/harnessix/session/sqlite.py) |
 
 本文把“已实现”和“默认已装配”分开描述。当前Process能力经统一Trusted Action组合进入Agent，
 旧`ProcessRuntime`、`ProcessArtifactPublisher`及独立Action Plane服务均已删除；历史
@@ -461,7 +459,7 @@ Agent Runtime因此解决五类核心问题：
 | CAS | `expected_sequence`条件追加 | 防止并发更新静默覆盖 |
 | 安全恢复 | 能根据持久事实证明不会重复危险效果的恢复 | 证明不足时不自动重放 |
 
-预算由[`Budget`](../../src/harnessix/agent/models.py)定义：默认最多16步、100,000 Token、120秒、
+预算由[`Budget`](../../src/harnessix/thread/models.py)定义：默认最多16步、100,000 Token、120秒、
 65,536输出字符和每步32个Tool Call；字段都有上限，不能使用无限预算绕开状态机。
 `timeout_seconds` 的默认字面量为 `120.0`，与原 float 字段一致；默认时长及 `(0,86400]` 约束不变。
 旧整数 JSON 仍通过原 Schema 读取，不重写原事件或改变其认证字节。
@@ -496,7 +494,7 @@ Runtime入口见[`agent/runtime.py`](../../src/harnessix/agent/runtime.py)的`Ag
 [`agent/ports.py`](../../src/harnessix/agent/ports.py)；Provider合同见
 [`models/contracts.py`](../../src/harnessix/models/contracts.py)；Session端口见
 [`session/ports.py`](../../src/harnessix/session/ports.py)；投影入口见
-[`agent/reducer.py`](../../src/harnessix/agent/reducer.py)的`apply_event`和`replay`。
+[`agent/reducer.py`](../../src/harnessix/thread/reducer.py)的`apply_event`和`replay`。
 
 ## 6. 职责、依赖与禁止边界
 
@@ -573,7 +571,7 @@ stateDiagram-v2
 绘制的通用失败边：当前任何非终态且非`CANCELLING`状态可在记录公开`ErrorItem`后进入
 `FAILED`或`INTERRUPTED`。`COMPLETED`、`FAILED`、`CANCELLED`和`INTERRUPTED`是终态，不可重开。
 
-关键不变量由[`turn_reducer.py`](../../src/harnessix/agent/turn_reducer.py)执行：
+关键不变量由[`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py)执行：
 
 1. `CALLING_MODEL`前检查步数和Token预算并记录Model Attempt；
    普通请求仅对声明wire输入估算端口的Provider填入`ModelRequest.consumed_usage`，来自当前Turn累计
@@ -1051,9 +1049,9 @@ recover(thread):
 |---|---|---|---|---|---|
 | Runtime生命周期 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `AgentRuntime.__aenter__`、`__aexit__` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_only_one_runtime_host_and_lock_released`、`test_shutdown_cancels_managed_turn` | 单Owner和有界关闭 |
 | Turn接受与驱动 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `accept_turn`、`run_turn`、`_drive` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_cancellation_at_admission_commit_does_not_leave_active_turn` | 接受提交边界 |
-| Thread投影 | [`reducer.py`](../../src/harnessix/agent/reducer.py) | `apply_event`、`replay` | [`test_store.py`](../../tests/agent/test_store.py) | `test_replay_and_projection_rebuild`、`test_terminal_cannot_reopen` | 在线/重放同一规则 |
-| Turn状态 | [`turn_reducer.py`](../../src/harnessix/agent/turn_reducer.py) | `_change_state`、`_model_attempt` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_step_budget`、`test_token_budget_prevents_tool_dispatch` | 状态和预算守卫 |
-| Item状态 | [`item_reducer.py`](../../src/harnessix/agent/item_reducer.py) | `_start_item`、`_finish_item` | [`test_store.py`](../../tests/agent/test_store.py) | `test_tool_result_pairing_and_order_in_reducer` | Item不可错配/重开 |
+| Thread投影 | [`reducer.py`](../../src/harnessix/thread/reducer.py) | `apply_event`、`replay` | [`test_store.py`](../../tests/agent/test_store.py) | `test_replay_and_projection_rebuild`、`test_terminal_cannot_reopen` | 在线/重放同一规则 |
+| Turn状态 | [`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py) | `_change_state`、`_model_attempt` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_step_budget`、`test_token_budget_prevents_tool_dispatch` | 状态和预算守卫 |
+| Item状态 | [`item_reducer.py`](../../src/harnessix/thread/item_reducer.py) | `_start_item`、`_finish_item` | [`test_store.py`](../../tests/agent/test_store.py) | `test_tool_result_pairing_and_order_in_reducer` | Item不可错配/重开 |
 | Provider流 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_sample` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_invalid_provider_stream_never_dispatches_tools`、`test_text_deltas_idempotency_and_trace_context` | 协议校验和Delta |
 | Tool调度 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_execute_calls`、`_execute_tool` | [`test_tool_scheduling.py`](../../tests/agent/test_tool_scheduling.py) | `test_parallel_read_results_commit_in_provider_order`、`test_non_opt_in_reads_remain_serial_barrier` | 有界并行和稳定顺序 |
 | 取消 | [`cancellation.py`](../../src/harnessix/domain/cancellation.py) | `CancelToken`、`TurnCancelled` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_user_cancel_during_provider_and_active_turn_conflict`、`test_cancel_during_tool_stops_follow_up_model` | 取消和子Task回收 |
@@ -1063,17 +1061,17 @@ recover(thread):
 | 工具步骤说明 | [`step_notices.py`](../../src/harnessix/agent/step_notices.py) | `step_notice_text`、`append_step_notice` | [`test_step_notices.py`](../../tests/agent/test_step_notices.py) | `test_runtime_appends_the_notice_after_the_tool_results`、`test_a_step_is_noticed_at_most_once`、`test_notices_stop_at_the_per_turn_cap` | 说明落在结果组之后、每步一次、有界 |
 | Trusted Action恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`trusted_action_runtime.py`](../../src/harnessix/agent/trusted_action_runtime.py) | `_recover`、`resume_recovery` | [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py) | 终态响应丢失、决定同步与UNKNOWN核对用例 | 不重复当前Patch或Process效果 |
 | 历史Process兼容 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover`、`resume_turn`、`_reply_approval` | [`test_legacy_process_compatibility.py`](../../tests/agent/test_legacy_process_compatibility.py) | `test_historical_process_state_is_readable_but_never_mutated_or_replayed` | 旧等待事实可读、启动零改写、命令稳定拒绝 |
-| Patch恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover_patch`、`_recover_patch_batch` | [`test_kernel_patch_crash.py`](../../tests/patches/test_kernel_patch_crash.py) | Patch崩溃边界参数化用例 | 稳定计划对账 |
+| Patch恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_recover_patch`、`_recover_patch_batch` | `test_kernel_patch_crash.py` | Patch崩溃边界参数化用例 | 稳定计划对账 |
 | Session CAS/重放 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `SQLiteSessionStore.append`、`rebuild` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | 旧Schema升级和重放用例 | 迁移、CAS、投影一致 |
 | 公开错误 | [`errors.py`](../../src/harnessix/domain/errors.py) | `failure_category`、`KernelError` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_raw_exception_not_persisted`、`test_provider_failure_is_classified_without_retry` | 错误脱敏和分类 |
 
 ### 21.1 推荐源码阅读路线
 
-1. 从[`models.py`](../../src/harnessix/agent/models.py)阅读`TurnStatus`、`Thread`、`Turn`、`Item`和
+1. 从[`models.py`](../../src/harnessix/thread/models.py)阅读`TurnStatus`、`Thread`、`Turn`、`Item`和
    `AgentEvent`，先建立持久领域词汇；
-2. 阅读[`reducer.py`](../../src/harnessix/agent/reducer.py)，再进入
-   [`turn_reducer.py`](../../src/harnessix/agent/turn_reducer.py)和
-   [`item_reducer.py`](../../src/harnessix/agent/item_reducer.py)，掌握不变量；
+2. 阅读[`reducer.py`](../../src/harnessix/thread/reducer.py)，再进入
+   [`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py)和
+   [`item_reducer.py`](../../src/harnessix/thread/item_reducer.py)，掌握不变量；
 3. 阅读[`ports.py`](../../src/harnessix/agent/ports.py)和
    [`session/ports.py`](../../src/harnessix/session/ports.py)，确认依赖倒置边界；
 4. 按`run_turn` → `accept_turn` → `_drive` → `_sample` → `_execute_calls` → `_execute_tool`阅读
@@ -1387,12 +1385,12 @@ Chunk边界也必须拒绝。未知旧通用审阅只沿原JSONL保护，不猜�
 
 ## v37 完整摘要预付
 
-[`compaction_input_budget`](../../src/harnessix/agent/compaction_input_budget.py)与
+`compaction_input_budget`与
 [`model_history_runtime`](../../src/harnessix/agent/model_history_runtime.py)在内置mapper显式承诺下，
 以完整wire覆盖摘要输入、输出和后继请求；不能复用已付前缀折扣。
 Native完整组、用户锚点、未知费用、Context及目录漂移守卫不变，逐请求准入仍是最终控制。
 详见[本轮设计与诊断边界](../changes/swebench-adapter-verified-25-pilot.md#v37完整-wire-预付与调查收尾对照默认关闭)；
-回归[`test_compaction_wire_prepay`](../../tests/context/test_compaction_wire_prepay.py)不是性能证明。
+回归`test_compaction_wire_prepay`不是性能证明。
 
 ## v39 压缩候选完备性
 

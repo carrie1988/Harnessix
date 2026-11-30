@@ -5,22 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from harnessix.agent.models import (
-    TERMINAL_TURNS,
-    ApprovalRequestContent,
-    ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessActionStateContent,
-    ProcessApprovalRequestContent,
-    QuestionAnswerContent,
-    QuestionRequestContent,
-    TextContent,
-    ToolResultContent,
-    TrustedActionApprovalRequestContent,
-    Turn,
-    TurnStatusV18,
-)
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ActionStatus
 from harnessix.evals.campaign import (
@@ -39,6 +23,22 @@ from harnessix.evals.suite_contracts import (
     summarize_suite_cases,
 )
 from harnessix.models.pricing import content_digest
+from harnessix.thread.models import (
+    TERMINAL_TURNS,
+    ApprovalRequestContent,
+    ItemStatus,
+    PatchApprovalRequestContent,
+    PatchBatchApprovalRequestContent,
+    ProcessActionStateContent,
+    ProcessApprovalRequestContent,
+    QuestionAnswerContent,
+    QuestionRequestContent,
+    TextContent,
+    ToolResultContent,
+    TrustedActionApprovalRequestContent,
+    Turn,
+    TurnStatusV18,
+)
 
 _AUTOMATED_APPROVAL_ACTORS = frozenset({"harnessix-eval-runner"})
 

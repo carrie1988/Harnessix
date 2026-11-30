@@ -12,18 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.host_notice_identity import is_host_notice
-from harnessix.agent.models import (
-    Budget,
-    Item,
-    ItemStatus,
-    TextContent,
-    ToolCallContent,
-    Turn,
-    TurnStatus,
-    Usage,
-)
 from harnessix.agent.ports import ModelToolSelection
-from harnessix.agent.reducer import replay
 from harnessix.agent.request_notes import (
     BudgetLevel,
     budget_level,
@@ -47,6 +36,17 @@ from harnessix.product_ui.projection import ProductViewState, ProjectedItem
 from harnessix.product_ui.rendering import transcript_lines
 from harnessix.protocol.contracts import PublicItem, PublicTextContent
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import (
+    Budget,
+    Item,
+    ItemStatus,
+    TextContent,
+    ToolCallContent,
+    Turn,
+    TurnStatus,
+    Usage,
+)
+from harnessix.thread.reducer import replay
 from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.product_ui.test_tui_usability import _thread
 

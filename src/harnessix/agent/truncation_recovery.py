@@ -35,9 +35,9 @@ from typing import Literal, Protocol
 from uuid import UUID, uuid5
 
 from harnessix.agent.completion_guard import host_notice_events
-from harnessix.agent.models import EventDraft, Turn
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ModelRequest, ResponseCompleted
+from harnessix.thread.models import EventDraft, Turn
 
 # 身份串沿用第3版的名字：已持久化的补发Item由它派生，改名会使重放得到不同的Item。
 TRUNCATION_RECOVERY_VERSION = "harnessix.truncation-recovery/v1"

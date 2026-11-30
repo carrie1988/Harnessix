@@ -7,16 +7,16 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from harnessix.agent.models import (
+from harnessix.artifacts.contracts import ARTIFACT_OMISSIONS, ARTIFACT_OMITTED_KEY, ArtifactRef
+from harnessix.domain.errors import KernelError
+from harnessix.domain.ids import new_id
+from harnessix.thread.models import (
     EventDraft,
     ItemFinished,
     ItemStarted,
     ItemStatus,
     ToolResultContent,
 )
-from harnessix.artifacts.contracts import ARTIFACT_OMISSIONS, ARTIFACT_OMITTED_KEY, ArtifactRef
-from harnessix.domain.errors import KernelError
-from harnessix.domain.ids import new_id
 
 type ResultBatch = tuple[EventDraft, ...]
 type BatchFreezer = Callable[[Sequence[EventDraft]], ResultBatch]

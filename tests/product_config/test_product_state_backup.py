@@ -333,10 +333,10 @@ async def test_sqlite_backup_includes_committed_wal_without_copying_sidecars(
 ):
     from uuid import UUID
 
-    from harnessix.agent.models import EventDraft, ThreadArchived
     from harnessix.product_config.session_key.binding import open_product_session_binding
     from harnessix.product_config.state_backup.operations import backup_product_state
     from harnessix.session.sqlite import SQLiteSessionStore
+    from harnessix.thread.models import EventDraft, ThreadArchived
     from tests.agent.test_publication import protected
 
     root, _ = complete_state

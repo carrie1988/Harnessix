@@ -10,8 +10,6 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent import runtime as runtime_module
-from harnessix.agent.models import ModelHistoryPrepared, ToolResultContent, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts import batch_verify
 from harnessix.artifacts import sqlite as artifact_sqlite
@@ -27,6 +25,8 @@ from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import ModelHistoryPrepared, ToolResultContent, TurnStatus
+from harnessix.thread.reducer import replay
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.artifacts.helpers import exercise, results, step

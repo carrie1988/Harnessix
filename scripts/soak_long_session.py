@@ -11,14 +11,14 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 from uuid import uuid4
 
-from harnessix.agent.models import AgentEvent, Thread, TurnStatus
-from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context import ContextEngine, ContextFragment, ContextFragmentKind, ContextLimits
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.domain.errors import KernelError
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.models import AgentEvent, Thread, TurnStatus
+from harnessix.thread.reducer import replay
 from scripts.soak_attempt import attempt_scope
 from scripts.soak_context_proof import SoakContextProof, SoakContextTurn, SoakEventMarker
 from scripts.soak_environment import read_environment
