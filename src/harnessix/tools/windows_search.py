@@ -1,4 +1,13 @@
-"""Windows原生Glob/Grep：有界遍历、稳定复查与可选Artifact捕获。"""
+"""Windows原生Glob/Grep：有界遍历、稳定复查与可选Artifact捕获。
+
+与`tools.search`的POSIX实现遵守同一组合同与上限，区别在观察方式：Windows上经`WindowsReadPort`的
+句柄观察取得目录成员与文件身份，每个目录在列出并观察完候选文件后再观察一次，前后不同即
+`workspace_changed`；文件内容读取时再核对身份与大小。逐行匹配、字面量回退与结果组装复用
+`tools.search`。
+
+本模块不负责：句柄级的路径安全与Reparse Point拒绝（见`tools.windows_read_port`与
+`workspace.windows`），也不负责Artifact的发布。
+"""
 
 from __future__ import annotations
 
@@ -47,6 +56,8 @@ from harnessix.tools.workspace import ReadOperation
 
 @dataclass(slots=True)
 class _Scan:
+    """一次搜索的可变扫描计数与所用上限，字段与`tools.search`的同名类相同。"""
+
     entries_scanned: int = 0
     files_read: int = 0
     bytes_read: int = 0
@@ -63,6 +74,7 @@ class _Scan:
     stats_type: type[SearchStats] = SearchStats
 
     def snapshot(self) -> SearchStats:
+        """按本次合同的统计类型返回当前计数；只包含公开字段。"""
         return self.stats_type.model_validate(
             {name: getattr(self, name) for name in SearchStats.model_fields}
         )
@@ -86,12 +98,16 @@ def _scan_for(args: SearchInput) -> _Scan:
 
 @dataclass(frozen=True, slots=True)
 class _Candidate:
+    """收集时观察到的普通文件：路径、身份与大小，读取内容时据此核对未被替换。"""
+
     path: str
     identity: tuple[object, ...]
     size: int
 
 
 class _Records:
+    """可见结果的条数与字节预算，规则与`tools.search`的同名类相同。"""
+
     def __init__(self, args: SearchInput) -> None:
         self.maximum = args.max_results
         self.max_bytes = (
@@ -104,6 +120,7 @@ class _Records:
         self.reason: Literal["result_limit", "output_limit"] | None = None
 
     def accept(self, encoded: str) -> bool:
+        """预算内时计入这条记录并返回True；否则记下截断原因并返回False。"""
         size = len(encoded.encode("utf-8")) + 1
         if self.count >= self.maximum:
             self.reason = "result_limit"
@@ -171,6 +188,7 @@ def _collect(
     require_kind(observed, "directory")
 
     def visit(path: str, depth: int) -> Iterator[_Candidate]:
+        # 子目录无法读取（io_failed）时计入unreadable_entries并跳过，不让整次搜索失败。
         operation.checkpoint()
         if depth > MAX_SEARCH_DEPTH:
             raise ReadToolError("limit_exceeded")
@@ -221,6 +239,11 @@ def _scan_entry(
     operation: ReadOperation,
     scan: _Scan,
 ) -> str | None:
+    """计入一个目录成员并返回其相对工作区根的路径；被策略拒绝、被忽略或不是文件与目录时返回None。
+
+    Raises:
+        ReadToolError: `limit_exceeded`，扫描条目数或名字字节数超过本次上限。
+    """
     operation.checkpoint()
     scan.entries_scanned += 1
     scan.names_bytes += len(name.encode("utf-8"))
@@ -246,6 +269,7 @@ def _stable_metadata(
     candidate: _Candidate,
     operation: ReadOperation,
 ) -> Observation:
+    """不读内容地再观察一次候选文件，身份或大小与收集时不同即报`workspace_changed`。"""
     observed = port.observe_candidate(
         candidate.path,
         operation,
@@ -262,6 +286,7 @@ def _capture_status(
     scan: _Scan,
     records: _Records,
 ) -> tuple[SearchStats, bool]:
+    """冻结统计并返回(统计, scan_complete)；有捕获时按是否有缺口设置其`complete`。"""
     stats = scan.snapshot()
     if capture is not None:
         capture.complete = not stats.has_gaps
@@ -310,6 +335,7 @@ def glob_files(
 
 
 def _decode_search(content: bytes, scan: _Scan) -> str | None:
+    """解码文件内容；不是UTF-8或是二进制时计入统计并返回None。"""
     try:
         return _decode(content)
     except ReadToolError as error:
@@ -325,6 +351,7 @@ def _decode_search(content: bytes, scan: _Scan) -> str | None:
 def _candidate_content(
     port: WindowsReadPort, candidate: _Candidate, operation: ReadOperation
 ) -> Observation:
+    """读取候选文件的内容并核对身份与大小未变；不一致或读时超限都报`workspace_changed`。"""
     try:
         observed = port.observe_candidate(
             candidate.path,
@@ -348,6 +375,11 @@ def _load_text(
     operation: ReadOperation,
     scan: _Scan,
 ) -> tuple[Observation, str] | None:
+    """读取并解码一个候选文件；过大、无权读取、不是UTF-8或是二进制时计入统计并返回None。
+
+    Raises:
+        ReadToolError: `limit_exceeded`（本次搜索的读取总量超限）、`workspace_changed`。
+    """
     # 大小上限用收集时记下的大小，读内容时照旧核对身份与大小。此前读内容前
     # 还要再打开一次只为核对元数据，Windows上每个文件多一次打开（Beta Issue #21）。
     if candidate.size > MAX_SEARCH_FILE_BYTES:
@@ -384,6 +416,7 @@ def _append_matches(
     matcher: LineMatcher,
     fallback: search.LiteralFallback | None = None,
 ) -> None:
+    """把一个文件的命中计入结果与捕获；还没有任何正则命中时，同一内容也交给字面量回退。"""
     if isinstance(args, GrepSnapshotInput):
         operation.checkpoint()
     revision = file_revision(port, candidate.path, observed)

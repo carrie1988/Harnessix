@@ -30,8 +30,12 @@ def grep_include(args: GrepInput) -> PathPattern | BasenamePattern:
 
 
 class _Located(Protocol):
+    """带工作区相对路径的候选文件；POSIX与Windows的候选类型都满足。"""
+
     @property
-    def path(self) -> str: ...
+    def path(self) -> str:
+        """相对工作区根的路径。"""
+        ...
 
 
 def select_included[C: _Located](candidates: list[C], args: GrepInput, start: str) -> list[C]:
@@ -87,6 +91,7 @@ class BasenamePattern:
         self._pattern = validate_pattern(pattern)
 
     def matches(self, path: str) -> bool:
+        """路径最后一段是否匹配模式（大小写敏感）。"""
         return fnmatchcase(path.rsplit("/", 1)[-1], self._pattern)
 
 
@@ -97,6 +102,11 @@ class PathPattern:
         self._parts = tuple(validate_pattern(pattern).split("/"))
 
     def matches(self, path: str) -> bool:
+        """相对路径是否被整个模式匹配（大小写敏感）。
+
+        `previous[i]`表示模式已处理的前缀能否恰好匹配路径的前i段；`**`可以吃下零到多段，
+        其余段各匹配恰好一段。时间与空间都是模式段数乘路径段数，不回溯。
+        """
         names = path.split("/")
         previous = [True] + [False] * len(names)
         for pattern in self._parts:

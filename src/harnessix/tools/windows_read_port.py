@@ -41,9 +41,13 @@ class WindowsRoot(Protocol):
         include_content: bool,
         max_bytes: int,
         checkpoint: Callable[[], None] | None,
-    ) -> Observation: ...
+    ) -> Observation:
+        """观察工作区内的一个相对路径；失败以带`workspace_`错误码的`KernelError`表达。"""
+        ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """释放根Handle。"""
+        ...
 
 
 def require_kind(observed: Observation, expected: Literal["file", "directory"]) -> None:
@@ -94,6 +98,7 @@ def file_revision(port: WindowsReadPort, path: str, observed: Observation) -> st
 
 
 def _read_error(error: KernelError) -> ReadToolError:
+    """把Windows工作区观察的错误码映射为读工具错误码；表外的一律为`io_failed`。"""
     code = {
         "workspace_path_denied": "path_denied",
         "workspace_wrong_file_type": "wrong_file_type",
@@ -132,7 +137,11 @@ def session_workspace_root(root: Path) -> WindowsWorkspaceRoot:
 
 
 class WindowsReadPort:
-    """封装路径策略、Handle观察和跨观察一致性判断。"""
+    """封装路径策略、Handle观察和跨观察一致性判断。
+
+    `scope`覆盖策略版本、根路径（大小写折叠）、根身份、拒绝规则与Windows端口实现的源码摘要，
+    实现一变`scope`即变。
+    """
 
     def __init__(
         self,
@@ -141,6 +150,12 @@ class WindowsReadPort:
         denied_paths: tuple[str, ...],
         root_factory: Callable[[Path], WindowsRoot] = session_workspace_root,
     ) -> None:
+        """打开工作区根并计算`scope`；根Handle在`close()`之前一直持有。
+
+        Raises:
+            KernelError: 根无法打开或不是安全的目录（错误码由`root_factory`给出）。
+            ReadToolError: `path_denied`，`denied_paths`中有不合法的条目。
+        """
         self.policy = WorkspaceReadPolicy(denied_paths)
         self.root_handle = root_factory(root)
         self.root = self.root_handle.path
@@ -155,6 +170,11 @@ class WindowsReadPort:
         )
 
     def path(self, path: str) -> str:
+        """校验相对路径并返回规范写法（以“/”连接的路径段，根为“.”）。
+
+        Raises:
+            ReadToolError: `path_denied`，路径被读取策略拒绝或含8.3短名称。
+        """
         parts = self.policy.parts(path)
         # 敏感名称按请求字符串拒绝；ENV~1等8.3短名称会被系统解析到.env，同样拒绝（ADR 0170）。
         if has_windows_short_name(path):
@@ -169,6 +189,13 @@ class WindowsReadPort:
         include_content: bool = True,
         max_bytes: int = MAX_SCAN_BYTES,
     ) -> Observation:
+        """观察一个已规范的相对路径；本次操作缓存了目录句柄时先尝试复用，否则从根走完整句柄链。
+
+        Raises:
+            ReadToolError: 由观察错误映射而来的错误码（`path_denied`、`wrong_file_type`、
+                `not_found`、`limit_exceeded`、`workspace_changed`、`io_failed`），以及`timeout`。
+            TurnCancelled: 调用方取消。
+        """
         operation.checkpoint()
         directories = operation.windows_directories
         try:
@@ -199,6 +226,7 @@ class WindowsReadPort:
         content: bool,
         max_bytes: int,
     ) -> Observation:
+        """再次观察遍历时见过的候选文件；它已消失、被拒绝或不再是文件都报`workspace_changed`。"""
         try:
             observed = self.observe(
                 path,
@@ -214,9 +242,11 @@ class WindowsReadPort:
             raise
 
     def inspect(self, operation: ReadOperation) -> str:
+        """确认工作区根仍是可访问的目录并返回`scope`。"""
         observed = self.observe(".", operation, include_content=False)
         require_kind(observed, "directory")
         return self.scope
 
     def close(self) -> None:
+        """释放根Handle。"""
         self.root_handle.close()

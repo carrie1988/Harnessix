@@ -61,6 +61,7 @@ READ_ERROR_MESSAGES: Final = {
     ),
 }
 
+# 上表覆盖全部ReadErrorCode；兜底只在出现表外错误码时使用，保持原说明（界面照旧显示）。
 READ_ERROR_FALLBACK: Final = "工作区读取未完成"
 
 # Glob超出扫描上限时的下一步：此前与grep共用“先用glob找候选文件”，

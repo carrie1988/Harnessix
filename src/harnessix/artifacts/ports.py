@@ -20,12 +20,23 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class ArtifactAccessScope(Protocol):
-    async def artifact_workspace_scope(self, workspace: str, cancel: CancelToken) -> str: ...
+    """把Thread记录的工作区换成当前读取能力的`scope`；存档的发布与读取都限定在这个范围内。
+
+    由持有工作区读取能力的一方实现（如`CodingToolRuntime`）。可在运行时用`isinstance`判断。
+    """
+
+    async def artifact_workspace_scope(self, workspace: str, cancel: CancelToken) -> str:
+        """确认`workspace`就是已绑定且仍可访问的工作区，返回其`scope`；不符时以`KernelError`失败。"""
+        ...
 
 
 class ArtifactReferenceVerifier(Protocol):
+    """证明模型历史里的存档引用仍然成立；在把历史引用放进模型请求之前调用。"""
+
     @property
-    def session(self) -> SessionStore: ...
+    def session(self) -> SessionStore:
+        """存档所依附的Session Store。"""
+        ...
 
     async def verify_reference(
         self,
@@ -36,10 +47,26 @@ class ArtifactReferenceVerifier(Protocol):
         workspace_scope: str,
         purpose: HistoryArtifactPurpose,
         omitted_field: ArtifactOmittedField | None = None,
-    ) -> None: ...
+    ) -> None:
+        """核对一条引用：存档存在、未过期、未损坏，且与调用、用途和工作区范围一致。
+
+        Args:
+            thread_id: 引用所属的Thread。
+            call_id: 产生（或读取）该存档的工具调用。
+            reference: 历史里记录的存档引用。
+            workspace_scope: 当前工作区读取能力的`scope`。
+            purpose: 引用在历史里的用途。
+            omitted_field: 结果里被存档替代而省略的字段；给出时存档正文必须覆盖它。
+
+        Raises:
+            KernelError: 引用不成立；错误码由实现给出。
+        """
+        ...
 
 
 class ArtifactPublisher(ArtifactReferenceVerifier, Protocol):
+    """存档只读工具的完整输出，并把带引用的结果追加到Thread。"""
+
     async def publish(
         self,
         thread_id: UUID,
@@ -49,4 +76,12 @@ class ArtifactPublisher(ArtifactReferenceVerifier, Protocol):
         *,
         expected_sequence: int,
         max_output_chars: int,
-    ) -> Thread: ...
+    ) -> Thread:
+        """在一个事务里存档`output`的完整记录并追加带引用的Tool Result，返回追加后的Thread。
+
+        存档放不下时结果照常提交并说明省略原因；`expected_sequence`与Thread当前序号不符时失败。
+
+        Raises:
+            KernelError: 发布失败；错误码由实现给出。
+        """
+        ...

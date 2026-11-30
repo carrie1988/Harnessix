@@ -1,4 +1,17 @@
-"""Derive a compact coding-tool catalog from durable turn facts."""
+"""编码阶段的工具视图：按本轮已完成的工具调用与结果，决定下一步向模型公开哪些工具。
+
+只在目录符合“单个测试Profile（或没有）、恰好一个补丁工具、具备Git评审工具、没有其他写工具”时
+收敛工具；否则原样公开全部工具。收敛后的阶段：
+- 没有测试Profile：查看源码 → 补丁 → Git评审 → 复读改过的文件（都复读过后可以再补丁）；
+- 有测试Profile：查看源码并运行测试 → 依据失败证据补丁 → 再次运行测试 → 通过后Git评审，
+  评审完成后不再提供工具。
+补丁失败时先要求重读涉及的文件；基础设施故障或测试Profile未正常结束时不再提供任何工具，
+交由模型说明情况。
+
+判断只依据Turn里已完成的调用与结果，不读取工作区，也不保存状态，同一Turn总得到同一选择。
+本模块不负责：执行或审批工具调用（选择只是提示，不授予权限）、收尾阶段的工具关闭（见
+`product_config.wrap_up`）。
+"""
 
 from __future__ import annotations
 
@@ -15,27 +28,34 @@ from harnessix.thread.models import (
     Turn,
 )
 
+# 视作“补丁工具”的工具名；目录里必须恰好有其中一个才收敛。
 _PATCH_TOOLS = frozenset({"apply_patch", WORKSPACE_PATCH_TOOL})
 _GIT_REVIEW_TOOLS = frozenset({"git_status", "git_diff"})
 _GIT_REVIEW_TOOL = "git_review"
 _ALL_GIT_REVIEW_TOOLS = _GIT_REVIEW_TOOLS | {_GIT_REVIEW_TOOL}
 _SOURCE_INSPECTION_TOOLS = frozenset({"read_file", "grep", "glob"})
+# 目录里允许存在、但收敛后从不主动公开的写工具。
 _HIDDEN_WORKFLOW_ACTIONS = frozenset({WORKSPACE_ROLLBACK_TOOL})
+# 没有测试Profile时，成功查看源码达到这个次数即强制调用补丁工具。
 _MAX_NO_PROFILE_INSPECTIONS = 4
 
 
 @dataclass(frozen=True, slots=True)
 class _Observation:
+    """一次已完成的工具调用及其结果；`index`是结果在Turn条目中的位置，用来比较先后。"""
+
     index: int
     call: ToolCallContent
     result: ToolResultContent
 
     @property
     def tool(self) -> str:
+        """被调用的工具名。"""
         return self.call.tool
 
 
 def _observations(turn: Turn) -> tuple[_Observation, ...]:
+    """按结果出现的顺序配对本轮已完成的调用与结果；没有对应调用的结果不计入。"""
     calls: dict[object, ToolCallContent] = {}
     observations: list[_Observation] = []
     for index, item in enumerate(turn.items):
@@ -51,6 +71,7 @@ def _observations(turn: Turn) -> tuple[_Observation, ...]:
 
 
 def _diagnostic_is_complete(result: ToolResultContent) -> bool:
+    """命令结果的诊断预览是否完整（stdout与stderr都未截断）；完整时不必再用read_artifact。"""
     output = result.output
     if not isinstance(output, dict):
         return False
@@ -62,6 +83,7 @@ def _diagnostic_is_complete(result: ToolResultContent) -> bool:
 
 
 def _successful_reads_after(observations: tuple[_Observation, ...], index: int) -> frozenset[str]:
+    """位置`index`之后成功read_file过的路径。"""
     paths: set[str] = set()
     for observation in observations:
         if (
@@ -83,6 +105,10 @@ def _patched_paths_requiring_reread(
     *,
     include_created: bool = True,
 ) -> frozenset[str]:
+    """位置`patch_index`的补丁调用涉及、需要重读才能继续的路径。
+
+    删除的文件不算；`include_created`为False时新建的文件也不算（补丁失败时它们还不存在）。
+    """
     observation = next(item for item in observations if item.index == patch_index)
     arguments = observation.call.arguments
     if observation.tool == "apply_patch":
@@ -107,6 +133,7 @@ def _selection(
     *,
     forced_tool: str | None = None,
 ) -> ModelToolSelection:
+    """公开`names`中在目录里存在的工具；有工具时要求模型必须调用其一。"""
     tools = tuple(item for item in definitions if item.name in names)
     return ModelToolSelection(
         tools,
@@ -116,6 +143,7 @@ def _selection(
 
 
 def _is_code_test_failure(result: ToolResultContent) -> bool:
+    """命令正常运行完但以非零状态退出，即测试本身失败（而不是测试没能运行）。"""
     return (
         result.outcome == "failed"
         and result.error is not None
@@ -124,6 +152,7 @@ def _is_code_test_failure(result: ToolResultContent) -> bool:
 
 
 def _is_infrastructure_failure(result: ToolResultContent) -> bool:
+    """取消、结果未知，或非零退出以外的进程层失败：问题不在代码，修补代码无济于事。"""
     return result.outcome in {"cancelled", "unknown"} or (
         result.error is not None
         and result.error.code.startswith("process_")
@@ -136,6 +165,11 @@ def _failed_patch_selection(
     observations: tuple[_Observation, ...],
     failed_patch: _Observation,
 ) -> ModelToolSelection:
+    """补丁失败之后的选择。
+
+    基础设施故障或结果不是确定的失败时不提供工具；参数不合法，或涉及的文件在失败后都已重读，
+    强制重新调用补丁工具；否则强制先read_file。
+    """
     if (
         _is_infrastructure_failure(failed_patch.result)
         or failed_patch.result.outcome != "failed"
@@ -162,6 +196,11 @@ def _pre_patch_selection(
     patch: str,
     patch_results: tuple[_Observation, ...],
 ) -> ModelToolSelection:
+    """还没有成功补丁时的选择：查看源码的工具加补丁工具。
+
+    已有失败的补丁时按`_failed_patch_selection`处理；成功查看达到上限时强制补丁；有查看失败时
+    允许模型不调用工具，否则要求调用。
+    """
     if patch_results:
         return _failed_patch_selection(definitions, observations, patch_results[-1])
     source_inspections = tuple(
@@ -181,6 +220,11 @@ def _git_review_selection(
     observations: tuple[_Observation, ...],
     after_index: int,
 ) -> ModelToolSelection:
+    """位置`after_index`之后的Git评审要求。
+
+    目录有git_review时：之后还没调用过就强制调用，调用过则返回空选择。没有时：强制或要求调用
+    尚未成功的git_status、git_diff；两者都已成功时返回空选择。调用方据空选择判断评审已完成。
+    """
     if any(item.name == _GIT_REVIEW_TOOL for item in definitions):
         aggregate_observed = any(
             item.index > after_index and item.tool == _GIT_REVIEW_TOOL for item in observations
@@ -234,13 +278,18 @@ def _workflow_failed(observations: tuple[_Observation, ...]) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class CodingWorkflowToolView:
-    """Expose only the tools valid for the current single-profile coding phase."""
+    """只公开当前编码阶段（单个测试Profile）有效的工具；无状态，可在多个Turn间共用。"""
 
     def select(
         self,
         turn: Turn,
         definitions: tuple[ToolDescriptor, ...],
     ) -> ModelToolSelection:
+        """实现`ModelToolView.select`：按本轮已有的调用事实给出下一步的工具选择。
+
+        已出现基础设施故障或测试Profile未正常结束时返回空选择；目录不符合支持的流程时原样返回
+        全部定义；否则按有无测试Profile分别进入两条流程，见模块说明。
+        """
         observations = _observations(turn)
         if _workflow_failed(observations):
             return ModelToolSelection(())

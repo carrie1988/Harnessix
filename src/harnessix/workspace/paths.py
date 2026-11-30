@@ -1,4 +1,4 @@
-"""Workspace身份与租约：执行跨平台Workspace路径规范化与成员校验。"""
+"""Workspace逻辑路径的跨平台规范化与比较键；只做字符串校验，不访问文件系统。"""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import re
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import PlatformKind
 
+# Windows的保留设备名（不区分大小写，带扩展名同样保留）；按这些名字打开会落到设备上。
 _WINDOWS_RESERVED = frozenset(
     {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
     | {f"COM{index}" for index in range(1, 10)}
@@ -22,7 +23,19 @@ _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 
 
 def normalize_workspace_path(value: str, platform: PlatformKind) -> str:
-    """校验模型可提交的逻辑相对路径；不把宿主路径语义泄露到领域层。"""
+    """校验模型可提交的逻辑相对路径；不把宿主路径语义泄露到领域层。
+
+    接受以“/”分隔、不超过4096个UTF-8字节、至多128段的相对路径，“.”表示根；拒绝绝对路径、
+    反斜杠、盘符前缀、控制字符，以及空段、“.”与“..”段。Windows上还拒绝含“:”（备用数据流）或以
+    点、空格结尾（会被系统折叠）的段、保留设备名和超过255个UTF-16单元的段。
+
+    Returns:
+        合法时原样返回`value`（它已经是规范形式）。
+
+    Raises:
+        KernelError: `workspace_platform_unsupported`（平台不是posix或windows）、
+            `workspace_path_denied`（路径不合上述规则）。
+    """
 
     if platform not in {"posix", "windows"}:
         raise KernelError("workspace_platform_unsupported", "Workspace平台不受支持")
@@ -68,5 +81,10 @@ def has_windows_short_name(path: str) -> bool:
 
 
 def path_comparison_key(value: str, platform: PlatformKind) -> str:
+    """判断两个路径是否指同一位置时用的键：先规范化，Windows上再做大小写折叠。
+
+    Raises:
+        KernelError: 同`normalize_workspace_path`。
+    """
     normalized = normalize_workspace_path(value, platform)
     return normalized.casefold() if platform == "windows" else normalized

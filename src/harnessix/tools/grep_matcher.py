@@ -15,14 +15,19 @@ from harnessix.domain.errors import KernelError
 from harnessix.tools.search_contracts import GrepInput, GrepSnapshotInput, RegexGrepInput
 from harnessix.tools.workspace import ReadOperation
 
+# 合同指定的google-re2版本；已安装的版本不同即报tool_regex_unavailable，不用其他版本。
 RE2_VERSION = "1.1.20251105"
+# 每个RE2表达式编译与匹配可用的内存上限（字节）；超出按表达式无效处理。
 RE2_MAX_MEM = 1024 * 1024
+# Python 3.15起没有google-re2的预编译包，改用regex（见模块说明）。
 USE_RE2 = sys.version_info < (3, 15)
+# 合同指定的regex版本，规则同RE2_VERSION。
 REGEX_VERSION = "2026.11.9"
 # regex是回溯引擎：一行超过这个时间仍未匹配完，按表达式过于复杂停止整次搜索（RE2本身是线性时间）。
 REGEX_LINE_TIMEOUT_SECONDS = 0.25
 # RE2对计数重复的上限。
 RE2_MAX_REPEAT = 1000
+# 逐行匹配器：返回一行中首个命中的起始下标，没有命中时为-1。
 LineMatcher = Callable[[str], int]
 
 
@@ -39,6 +44,7 @@ _INVALID = (
 
 
 def execution_contract() -> dict[str, object]:
+    """当前解释器所用正则引擎的执行合同：引擎、版本、选项与语义；进入正则grep的Tool版本摘要。"""
     if not USE_RE2:
         return _regex_execution_contract()
     return {
@@ -64,6 +70,7 @@ def execution_contract() -> dict[str, object]:
 
 
 def _regex_execution_contract() -> dict[str, object]:
+    """Python 3.15起regex引擎的执行合同。"""
     return {
         "engine": "regex",
         "version": REGEX_VERSION,
@@ -121,6 +128,17 @@ def whole_text_decides(args: GrepInput) -> bool:
 
 
 def build_line_matcher(args: GrepInput, operation: ReadOperation) -> LineMatcher:
+    """按Grep输入构建逐行匹配器；表达式在扫描任何文件之前编译一次。
+
+    字面量模式（原grep、快照grep，以及match_mode=literal）用大小写敏感的子串查找；正则模式用
+    合同指定版本的RE2（Python 3.15起为regex），引擎缺失或版本不符时失败，不回退到`re`。
+
+    Raises:
+        RegexSearchError: `tool_regex_unavailable`（引擎缺失或版本不符）、`tool_regex_invalid`
+            （表达式无效或RE2不支持）；regex引擎的匹配器在单行匹配超时时报`tool_regex_timeout`。
+        ReadToolError: `timeout`。
+        TurnCancelled: 调用方取消。
+    """
     if not isinstance(args, RegexGrepInput) or args.match_mode == "literal":
         return lambda line: line.find(args.query)
 
@@ -224,6 +242,7 @@ def supported_by_re2(pattern: str) -> bool:
 
 
 def _supported_group(rest: str) -> bool:
+    """“(?”之后的写法RE2是否接受：命名组，或只含i、m、s与“-”的内联标志/非捕获组。"""
     if rest.startswith(("P<", "<")) and not rest.startswith(("<=", "<!")):
         return True
     flags = rest[: next((i for i, c in enumerate(rest) if c in ":)"), len(rest)) + 1]

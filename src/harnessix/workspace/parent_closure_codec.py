@@ -1,4 +1,13 @@
-"""原 CAS 的完整父历史编码与严格 Reader；摘要校验不授予执行权限。"""
+"""原 CAS 的完整父历史编码与严格 Reader；摘要校验不授予执行权限。
+
+编码把快照所需的全部父目录观察切成不超过`MAX_CLOSURE_BLOB_BYTES`的分块，连同路径字典写成一个
+Manifest，返回待写入CAS的Blob与快照要持有的引用；纯内存计算，不访问CAS。读取按引用回读Manifest
+与每个分块，逐个核对摘要、大小、规范编码、范围字段、目标集合与索引，全部成立才返回完整的观察；
+任何一处不符都报`workspace_closure_corrupt`，不返回已读的前缀。
+
+本模块不负责：CAS的读写（由调用方以`read_blob`传入）、父目录的实际观察（见
+`workspace.snapshot_capture`）以及快照本身的复核（见`workspace.snapshot_v2`）。
+"""
 
 from __future__ import annotations
 
@@ -35,6 +44,8 @@ from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
 
 @dataclass(frozen=True, slots=True)
 class EncodedParentClosure:
+    """编码结果：快照要持有的引用，以及待写入CAS的`(摘要, 正文)`，各分块在前、Manifest最后。"""
+
     reference: WorkspaceParentClosureReference
     blobs: tuple[tuple[str, bytes], ...]
 
@@ -46,7 +57,18 @@ def encode_parent_closure(
     *,
     checkpoint: Callable[[], None],
 ) -> EncodedParentClosure:
-    """纯内存编码，先块后 Manifest；上限同时约束单 Blob 和整个闭包。"""
+    """纯内存编码，先块后 Manifest；上限同时约束单 Blob 和整个闭包。
+
+    Args:
+        scope: 快照的范围字段（见`snapshot_scope`），原样写入Manifest。
+        parents: 全部父目录观察，顺序须与`parent_paths`给出的顺序一致。
+        target_digest: 资源请求集合的规范摘要。
+        checkpoint: 取消与时限检查。
+
+    Raises:
+        KernelError: `workspace_platform_unsupported`、`workspace_snapshot_limit`（超过单Blob或
+            整个闭包的字节上限）、`workspace_closure_corrupt`（根的观察不是目录）。
+    """
     chunks, blobs = _encode_chunks(parents, checkpoint)
     platform = scope["platform"]
     if platform != "posix" and platform != "windows":
@@ -84,6 +106,10 @@ def _encode_chunks(
     parents: Sequence[WorkspaceResourceObservation],
     checkpoint: Callable[[], None],
 ) -> tuple[list[WorkspaceParentChunkReference], list[tuple[str, bytes]]]:
+    """按顺序把观察装进分块，加入下一条会使分块超过单Blob上限时另起一块。
+
+    观察去掉位置、路径与访问方式后存放（它们由路径字典给出）；累计大小计入条目之间的逗号。
+    """
     entries: list[WorkspaceParentObservation] = []
     chunks: list[WorkspaceParentChunkReference] = []
     blobs: list[tuple[str, bytes]] = []
@@ -112,6 +138,7 @@ def _encode_chunks(
 
 
 def _chunk_body(start: int, entries: Sequence[WorkspaceParentObservation]) -> bytes:
+    """一个观察分块的规范JSON正文。"""
     return canonical_bytes(
         {
             "spec_version": "harnessix.workspace-parent-observations/v1",
@@ -127,6 +154,7 @@ def _append_chunk(
     chunks: list[WorkspaceParentChunkReference],
     blobs: list[tuple[str, bytes]],
 ) -> None:
+    """封装一个分块，把它的引用与`(摘要, 正文)`分别追加到`chunks`与`blobs`。"""
     body = _chunk_body(start, entries)
     digest = hashlib.sha256(body).hexdigest()
     chunks.append(
@@ -147,6 +175,7 @@ def _read_model[T: WorkspaceContract](
     read_blob: Callable[[str], bytes],
     checkpoint: Callable[[], None],
 ) -> T:
+    """回读并严格解析一个Blob，且要求正文就是该对象的规范编码；否则报`workspace_closure_corrupt`。"""
     body = read_verified_body(digest, size, read_blob, checkpoint)
     try:
         parsed = model.model_validate_json(body, strict=True)
@@ -163,7 +192,14 @@ def read_verified_body(
     read_blob: Callable[[str], bytes],
     checkpoint: Callable[[], None],
 ) -> bytes:
-    """原 CAS 完整回读；上游控制异常不落入数据错误转换分支。"""
+    """原 CAS 完整回读；上游控制异常不落入数据错误转换分支。
+
+    正文必须是`bytes`、长度等于`size`、不超过单Blob上限且SHA-256等于`digest`。
+
+    Raises:
+        KernelError: `workspace_closure_corrupt`（正文不符，或CAS报告Blob损坏、无效）。
+            `read_blob`抛出的其他错误原样上抛。
+    """
     checkpoint()
     try:
         body = read_blob(digest)
@@ -186,6 +222,7 @@ def read_verified_body(
 
 
 def snapshot_scope(snapshot: WorkspaceSnapshotV2) -> dict[str, object]:
+    """快照与Manifest共有的范围字段（平台、Workspace标识、根、cwd、外部根）的JSON形式。"""
     return snapshot.model_dump(
         mode="json",
         include={
@@ -207,7 +244,25 @@ def read_workspace_parent_closure(
     checkpoint: Callable[[], None],
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> tuple[WorkspaceResourceObservation, ...]:
-    """所有历史解引用完成才能返回；任何坏块都不能返回已读前缀。"""
+    """所有历史解引用完成才能返回；任何坏块都不能返回已读前缀。
+
+    依次核对：快照本身合同有效；Manifest的范围字段、目标集合摘要与路径字典都与快照一致；
+    父目录个数与总字节数符合引用和上限；每个分块的下标连续；还原出的全部观察的摘要等于Manifest
+    记录的摘要；同时是快照显式读资源的父目录，其观察与显式资源相同。
+
+    Args:
+        snapshot: 持有闭包引用的快照。
+        read_blob: 按摘要从CAS读取正文。
+        checkpoint: 取消与时限检查。
+        pure_progress: 给出时，纯计算段（展开分块、计算摘要）改用它提供的检查点。
+
+    Returns:
+        全部父目录观察，顺序同`parent_paths`，访问方式都是read。
+
+    Raises:
+        KernelError: `workspace_closure_corrupt`，任何一项核对不成立。`read_blob`的其他错误
+            原样上抛。
+    """
     checkpoint()
     try:
         snapshot = WorkspaceSnapshotV2.model_validate_json(
@@ -267,6 +322,7 @@ def _validate_shared_observations(
     snapshot: WorkspaceSnapshotV2,
     parents: Sequence[WorkspaceResourceObservation],
 ) -> None:
+    """根的观察必须是目录；同时是显式读资源的父目录，其观察除路径拼写外必须与该资源相同。"""
     from harnessix.workspace.paths import path_comparison_key
 
     explicit = {

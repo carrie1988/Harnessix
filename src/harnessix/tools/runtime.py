@@ -1,4 +1,12 @@
-"""注册Workspace只读Tool并协调有界并发、取消和Artifact发布，不提供写入能力。"""
+"""注册Workspace只读Tool并协调有界并发、取消和Artifact发布，不提供写入能力。
+
+`CodingToolRuntime`是Kernel调用内置只读工具（list_files、read_file、glob、grep、可选的Git读取与
+read_artifact）的唯一入口：核对调用与已发布的Tool定义一致，校验并修复参数，在工作线程里执行读取，
+把预期失败转成写给模型的失败结果，把超限结果拒绝掉。
+
+本模块不负责：Tool定义的组装（见`tools.read_catalog`）、平台读取实现（见`tools.files`、
+`tools.search`、`tools.windows_read`）、审批与调度（Kernel负责），也不持久化任何状态。
+"""
 
 from __future__ import annotations
 
@@ -62,8 +70,8 @@ if TYPE_CHECKING:
     from harnessix.processes.owner_protocol import OutputRedactionSource
 
 
-# 上表覆盖全部ReadErrorCode；兜底只在出现表外错误码时使用，保持原说明（界面照旧显示）。
-# 模型常把命令输出存档编号当作read_file路径，或沿用read_artifact的分页参数。
+# 模型常把命令输出存档编号当作read_file路径，或沿用read_artifact的分页参数；识别到这种误用时，
+# 把这句提示加在原失败说明之前。
 _ARTIFACT_READ_HINT = (
     "read_file reads workspace files only and pages by start_line and max_lines; for stored "
     "command output use read_artifact(artifact_id, offset, limit)"
@@ -84,6 +92,7 @@ _ARTIFACT_ERROR_FALLBACK = "Artifact 读取未完成"
 
 
 def _misrouted_artifact_read(binding: _ReadBinding, arguments: Mapping[str, Any]) -> bool:
+    """read_file调用是否像是想读命令输出存档：带了read_artifact的参数名，或path形如存档编号。"""
     if not issubclass(binding.input_model, ReadFileInput):
         return False
     path = arguments.get("path")
@@ -92,6 +101,7 @@ def _misrouted_artifact_read(binding: _ReadBinding, arguments: Mapping[str, Any]
     )
 
 
+# 结果超过`MAX_RESULT_BYTES`时写给模型的说明：结果不返回，提示缩小范围而不是原样重试。
 _OUTPUT_LIMIT_MESSAGE = (
     "The result exceeds the output limit and was not returned. Do not retry unchanged: narrow "
     "path, lower context_lines or max_results, or page a file with start_line and max_lines"
@@ -157,6 +167,7 @@ def _workspace_relative(
 
 
 def _read_error_message(binding: _ReadBinding, code: str, call: ToolCallContent) -> str:
+    """按错误码选写给模型的失败说明；glob超限与误把存档当文件读各有专门提示。"""
     if code == "limit_exceeded" and binding.name == "glob":
         return GLOB_LIMIT_HINT
     message = READ_ERROR_MESSAGES.get(code, READ_ERROR_FALLBACK)
@@ -168,6 +179,11 @@ def _read_error_message(binding: _ReadBinding, code: str, call: ToolCallContent)
 def _argument_failure(
     binding: _ReadBinding, arguments: dict[str, JsonValue], error: ValidationError
 ) -> tuple[str, str]:
+    """把参数校验失败转成`(错误码, 说明)`。
+
+    一般情况是`tool_invalid_arguments`；list_files的后续页只缺expected_revision、补上就合法时，
+    改报`tool_expected_revision_required`并说明该填什么。
+    """
     details = error.errors(include_url=False, include_input=False, include_context=False)
     codes = tuple(detail["type"] for detail in details)
     invalid = _invalid_arguments(binding.input_model, arguments, codes, details)
@@ -209,13 +225,26 @@ async def _observe_for_repair[T](
 
 
 def _read_semaphore(limit: int) -> asyncio.BoundedSemaphore:
+    """建立读取并发名额。
+
+    Raises:
+        KernelError: `tool_concurrency_invalid`，上限不是1到16之间的整数。
+    """
     if type(limit) is not int or not 1 <= limit <= 16:
         raise KernelError("tool_concurrency_invalid", "只读工具并发上限必须在1到16之间")
     return asyncio.BoundedSemaphore(limit)
 
 
 class CodingToolRuntime:
-    """固定只读绑定；宿主拥有能力选择，Kernel 拥有审批与调度。"""
+    """固定只读绑定；宿主拥有能力选择，Kernel 拥有审批与调度。
+
+    构造时选定平台读取后端、打开工作区根，并据此生成一次Tool定义；之后定义不再变化，调用若与
+    定义不一致即拒绝。文件读取、Git读取、存档读取和提案修复的观察共用同一组并发名额。
+    Artifact存储由宿主拥有，这里只读取和交给结果发布，不负责关闭。
+
+    生命周期：作为异步上下文管理器使用，或在用完后调用`aclose()`；关闭后所有入口报
+    `tool_runtime_closed`。
+    """
 
     def __init__(
         self,
@@ -232,6 +261,29 @@ class CodingToolRuntime:
         read_timeout_seconds: int = READ_TIMEOUT_SECONDS,
         container_workspace_paths: tuple[str, ...] = (),
     ) -> None:
+        """选定读取后端、打开工作区根并生成Tool定义。
+
+        Args:
+            root: 工作区根目录。
+            denied_paths: 额外拒绝读取的相对路径前缀。
+            require_approval: 生成的Tool定义是否要求审批。
+            artifacts: 给出时glob与grep的完整结果另存为Artifact，并提供read_artifact；
+                此时这些工具只能经`execute_scoped`调用。
+            git_executable: 给出时提供git_status、git_diff与git_review。
+            git_state_directory: Git读取端口的宿主私有状态目录。
+            git_output_redaction: Git输出的脱敏来源。
+            max_concurrent_reads: 同时进行的读取数，1到16。
+            enable_regex_search: 为True时glob与grep换成正则搜索版本的合同。
+            read_timeout_seconds: 每次读取的时限，1到60秒的整数。
+            container_workspace_paths: 命令容器内的工作区挂载点（规范绝对路径）；模型给出以它开头的
+                绝对路径时换算为相对工作区根的路径。
+
+        Raises:
+            KernelError: `tool_timeout_invalid`、`tool_path_alias_invalid`、
+                `tool_concurrency_invalid`、`tool_regex_policy_invalid`、
+                `product_tools_platform_unsupported`，以及Git端口构造失败的错误码。
+            OSError: 工作区根无法打开。
+        """
         if type(read_timeout_seconds) is not int or not 1 <= read_timeout_seconds <= 60:
             raise KernelError("tool_timeout_invalid", "读工具时限必须是1到60秒的整数")
         if any(container_workspace_path_problem(path) for path in container_workspace_paths):
@@ -264,6 +316,7 @@ class CodingToolRuntime:
         )
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
+        """返回本运行时提供的全部Tool定义的副本；调用方修改它们不影响运行时。"""
         return tuple(d.model_copy(deep=True) for d in self._definitions.values())
 
     def _absolute_workspace_paths(self) -> tuple[str, ...]:
@@ -282,6 +335,7 @@ class CodingToolRuntime:
 
     @property
     def workspace_scope(self) -> str:
+        """工作区读取能力的`scope`摘要，进入Tool定义与每个读结果的`revision`。"""
         if self._workspace is not None:
             return self._workspace.scope
         assert self._windows is not None
@@ -296,6 +350,14 @@ class CodingToolRuntime:
         return await _observe_for_repair(self, partial(self._file_mode, path))
 
     async def artifact_workspace_scope(self, workspace: str, cancel: CancelToken) -> str:
+        """确认`workspace`就是已绑定的工作区且仍可访问，返回其`scope`；Artifact发布与读取据此限定范围。
+
+        实现`artifacts.ports.ArtifactAccessScope`。会实际打开一次工作区根，占用一个读取名额。
+
+        Raises:
+            KernelError: `tool_workspace_mismatch`（不是已绑定的工作区）、`tool_runtime_closed`，
+                或以读取错误码为`code`的错误（如`workspace_changed`、`timeout`）。
+        """
         if workspace != str(self.workspace_root):
             raise KernelError("tool_workspace_mismatch", "Artifact访问与已绑定工作区不匹配")
 
@@ -320,6 +382,18 @@ class CodingToolRuntime:
     async def execute_scoped(
         self, call: ToolCallContent, scope: ToolExecutionScope, cancel: CancelToken
     ) -> ToolResultContent | ArtifactToolResult:
+        """在已核准的执行作用域内执行一个只读调用。
+
+        未绑定Artifact存储时等同于`execute`。绑定时由这里处理read_artifact，并把glob与grep的完整
+        结果连同模型可见结果一起返回为`ArtifactToolResult`，由调用方发布。工具自身的失败（参数不合法、
+        读取失败、结果超限）以失败结果返回，不抛出。
+
+        Raises:
+            KernelError: `tool_scope_mismatch`（作用域与调用不符）、`tool_workspace_mismatch`、
+                `tool_runtime_closed`、`tool_contract_changed`（调用与当前Tool定义不一致）、
+                `tool_output_invalid`。
+            TurnCancelled: 调用方经`cancel`取消。
+        """
         cancel.checkpoint()
         scope.validate_call(call)
         if scope.workspace != str(self.workspace_root):
@@ -355,6 +429,7 @@ class CodingToolRuntime:
     async def _read_artifact(
         self, scope: ToolExecutionScope, args: ReadArtifactInput
     ) -> ArtifactPage:
+        """在读取名额内读取本会话、本工作区的一页存档；存档错误以`KernelError`上抛。"""
         async with self._lock:
             if self._closed:
                 raise KernelError("tool_runtime_closed", "工具运行时已关闭")
@@ -368,11 +443,19 @@ class CodingToolRuntime:
             )
 
     async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
+        """不带执行作用域地执行一个只读调用；工具自身的失败以失败结果返回。
+
+        Raises:
+            KernelError: `artifact_scope_required`（绑定了Artifact存储时调用glob、grep或
+                read_artifact）、`tool_contract_changed`、`tool_runtime_closed`、`tool_output_invalid`。
+            TurnCancelled: 调用方经`cancel`取消。
+        """
         if self._artifacts is not None and call.tool in {"glob", "grep", "read_artifact"}:
             raise KernelError("artifact_scope_required", "Artifact 工具需要 Scoped 入口")
         return await self._execute_call(call, cancel)
 
     def _validate_definition(self, call: ToolCallContent) -> None:
+        """调用记录的版本、指纹、效果类别与审批要求必须与当前定义一致，否则报`tool_contract_changed`。"""
         definition = self._definitions[call.tool]
         if (
             call.tool_version != definition.version
@@ -389,6 +472,10 @@ class CodingToolRuntime:
         *,
         capture: search.SearchCapture | None = None,
     ) -> ToolResultContent:
+        """执行文件或Git读取的公共流程：核对定义、换算并修复参数、校验、读取、映射错误、限制大小。
+
+        `ReadToolError`与`OSError`按错误码转成带“tool_”前缀的失败结果；`KernelError`照常上抛。
+        """
         cancel.checkpoint()
         definition = self._definitions.get(call.tool)
         if definition is None:
@@ -440,6 +527,7 @@ class CodingToolRuntime:
         *,
         capture: search.SearchCapture | None = None,
     ) -> ReadContract:
+        """占一个读取名额，在工作线程中执行文件读取；POSIX上本次操作固定工作区根。"""
         async with self._lock:
             if self._closed:
                 raise KernelError("tool_runtime_closed", "工具运行时已关闭")
@@ -456,6 +544,7 @@ class CodingToolRuntime:
     async def _execute_git(
         self, args: GitStatusInput | GitDiffInput | GitReviewInput, cancel: CancelToken
     ) -> ReadContract:
+        """占一个读取名额执行Git读取；未绑定Git时报`tool_contract_changed`。"""
         async with self._lock:
             if self._closed:
                 raise KernelError("tool_runtime_closed", "工具运行时已关闭")
@@ -484,6 +573,11 @@ class CodingToolRuntime:
         )
 
     async def aclose(self) -> None:
+        """关闭运行时：等进行中的读取全部结束后释放工作区句柄；可重复调用。
+
+        先标记关闭，使新的调用立即失败；再占满全部读取名额，确保没有读取仍在使用句柄。关闭过程
+        不受取消打断：调用方被取消时仍等关闭完成，再重新抛出取消。
+        """
         self._closed = True
 
         async def close_scope() -> None:
@@ -527,6 +621,7 @@ def _read_posix(
     operation: ReadOperation,
     capture: search.SearchCapture | None,
 ) -> ReadContract:
+    """按输入类型分派到POSIX读取实现；read_file一律走带完整摘要的快照读取。"""
     if isinstance(args, ListFilesInput):
         return files.list_files(workspace, args, operation)
     if isinstance(args, GlobInput):
