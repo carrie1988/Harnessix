@@ -27,6 +27,7 @@ def _issue_path(root: Path, path_sha256: str) -> str:
 
 
 def _render(catalog: SkillCatalogSnapshot, roots: dict[str, Path]) -> list[str]:
+    """把目录快照写成清单：可用的Skill（重名时用限定名）、名称冲突，以及未采用的文件与原因码。"""
     conflicted = {item.name for item in catalog.conflicts}
     lines = []
     for skill in catalog.skills:

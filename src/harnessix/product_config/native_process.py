@@ -2,8 +2,13 @@
 
 - 外部边界（ADR 0121）：隔离由启动Harnessix的一方提供；只有配置显式声明且App Server环境断言
   `HARNESSIX_EXTERNAL_BOUNDARY=1`时才装配。
-- 本机沙箱（ADR 0111）：bubblewrap在启动时探测并推导策略，计划记为`host_sandboxed`。
+- 本机沙箱（ADR 0111）：Seatbelt或bubblewrap在启动时探测并推导策略，计划记为`host_sandboxed`。
+- 沙箱外命令（ADR 0113）：没有隔离，如实记为`host_guarded`，每条命令都需用户批准。
 任何条件不成立都省略工具并给出原因码，不降级为其他执行方式。
+
+本模块负责三类后端共用的部分：工具名与执行器标识、能力证明、工具描述与Binding、资源解析和
+Route核对。沙箱后端特有的探测与argv生成在`native_sandbox`，进程的执行与对账在
+`host_process_action`，容器Profile在`process_profile`与`process_action`。
 """
 
 from __future__ import annotations
@@ -66,9 +71,12 @@ from .process_command import (
 )
 from .process_profile import process_tool_name
 
+# App Server环境里这个变量为"1"，才承认“隔离由外部环境提供”的声明。
 EXTERNAL_BOUNDARY_ENVIRONMENT = "HARNESSIX_EXTERNAL_BOUNDARY"
+# 两类原生命令工具的合同版本，写入工具描述的version。
 NATIVE_COMMAND_VERSION = "harnessix.native-command/v2"
 HOST_COMMAND_VERSION = "harnessix.host-command/v2"
+# 沙箱外命令工具名的前缀：host_command.<profile_id>。
 HOST_COMMAND_PREFIX = "host_command"
 # 命令的基础环境；Profile预设同名变量时以预设为准。
 _BASE_ENVIRONMENT: Mapping[str, str] = MappingProxyType(
@@ -101,7 +109,11 @@ class AttestedNativeProcessProfile:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedNativeProcessProfile(AttestedNativeProcessProfile):
-    """一次启动内已绑定POSIX Process Owner、可执行的原生命令Profile。"""
+    """一次启动内已绑定Process Owner、可执行的原生命令Profile。
+
+    `supervisor`标注为`PosixProcessSupervisor`；Windows的Supervisor是它的子类，沙箱外命令在
+    Windows上同样经它执行。
+    """
 
     supervisor: PosixProcessSupervisor
 
@@ -127,6 +139,7 @@ def native_process_executor_id(profile: ProductNativeProcessProfile) -> str:
 
 
 def native_tool_name(profile: ProductNativeProcessProfile) -> str:
+    """原生Profile对应的模型工具名：沙箱外是`host_command.<id>`，其余是`exec_command.<id>`。"""
     if profile.backend == "host":
         return f"{HOST_COMMAND_PREFIX}.{profile.profile_id}"
     return process_tool_name(profile.profile_id, "shell_command")
@@ -141,7 +154,21 @@ def attest_native_process_profile(
     secret_names: tuple[str, ...] = (),
     sandbox_probe: SandboxProbe = probe_native_sandbox,
 ) -> tuple[str, AttestedNativeProcessProfile | None]:
-    """按后端证明执行边界；返回原因码与证明，不成立时不降级。"""
+    """按后端证明执行边界；返回原因码与证明，不成立时不降级。
+
+    不创建任何Store、不启动命令；沙箱后端会运行后端探测（Seatbelt另跑一次空命令预检）。
+
+    Args:
+        profile: 要证明的原生Profile。
+        owner_capability: Process Owner的能力探测结果；None表示Owner不可用。
+        environ: App Server的环境：外部边界断言、沙箱与沙箱外命令的环境都由它推导。
+        site: 工作区与状态目录的位置；沙箱后端必须提供。
+        secret_names: 不得传入命令环境的凭据变量名。
+        sandbox_probe: 探测本机沙箱后端的函数，测试时替换。
+
+    Returns:
+        （原因码，证明）：成立时原因码是`verified`；不成立时证明为None，原因码说明缺了什么。
+    """
 
     problem = native_owner_problem(owner_capability, profile.backend)
     if problem is not None or owner_capability is None:
@@ -269,6 +296,7 @@ def _attest_sandboxed(
     secret_names: tuple[str, ...],
     sandbox_probe: SandboxProbe,
 ) -> tuple[str, AttestedNativeProcessProfile | None]:
+    """本机沙箱后端的证明：探测与策略推导交给`native_sandbox`，这里补上执行器证据摘要。"""
     reason, attested = attest_native_sandbox(
         profile,
         owner_capability,
@@ -306,7 +334,19 @@ def probe_native_process_profile(
     secret_names: tuple[str, ...] = (),
     sandbox_probe: SandboxProbe = probe_native_sandbox,
 ) -> NativeProcessProfileProbeResult:
-    """证明成立且Owner为POSIX Process Owner时返回可执行Profile，否则诚实省略。"""
+    """证明成立且Owner为POSIX Process Owner时返回可执行Profile，否则诚实省略。
+
+    Windows的Supervisor是`PosixProcessSupervisor`的子类，同样满足这里的类型检查；哪个平台
+    能用哪个后端由证明步骤决定。探测失败不抛出，结果里给出省略原因码。
+
+    Args:
+        profile: 要探测的原生Profile。
+        supervisor: 本次启动的Process Owner；没有或类型不符时结果为`process_owner_unavailable`。
+        environ: App Server的环境。
+        site: 工作区与状态目录的位置；沙箱后端必须提供。
+        secret_names: 不得传入命令环境的凭据变量名。
+        sandbox_probe: 探测本机沙箱后端的函数，测试时替换。
+    """
 
     if not isinstance(supervisor, PosixProcessSupervisor):
         return NativeProcessProfileProbeResult(profile, "process_owner_unavailable")
@@ -333,6 +373,10 @@ def probe_native_process_profile(
 
 
 def native_process_descriptor(profile: ProductNativeProcessProfile) -> ToolDescriptor:
+    """由原生Profile确定性地生成展示给模型的工具描述；沙箱外命令另要求必填的`reason`。
+
+    说明里如实写出该后端的读写与网络边界。描述进入工具指纹与Binding：改动说明文字即改变Binding。
+    """
     host = profile.backend == "host"
     return ToolDescriptor(
         name=native_tool_name(profile),
@@ -388,12 +432,17 @@ def native_process_binding(profile: ProductNativeProcessProfile) -> TrustedToolB
 def _decode(
     profile: ProductNativeProcessProfile, arguments: dict[str, JsonValue]
 ) -> RunCommandInput:
+    """按后端选用解码器：沙箱外命令带`reason`，其余只有`cmd`。"""
     if profile.backend == "host":
         return decode_host_command(profile.profile_id, arguments)
     return decode_run_command(profile.profile_id, arguments)
 
 
 def _checked_arguments(value: BaseModel, owner: VerifiedNativeProcessProfile) -> RunCommandInput:
+    """把Router交来的参数模型重新按本Profile的合同解码。
+
+    不符时报`process_profile_arguments_invalid`。
+    """
     try:
         dumped = cast(dict[str, JsonValue], value.model_dump(mode="json"))
         return _decode(owner.profile, dumped)
@@ -408,7 +457,20 @@ def resolve_native_command(
     arguments: RunCommandInput,
     context: ActionPlanningContext,
 ) -> ResolvedAction:
-    """绑定Profile、Owner能力、工作区访问、额外可写目录与网络（沙箱断网时不声明网络资源）。"""
+    """绑定Profile、Owner能力、工作区访问、额外可写目录与网络（沙箱断网时不声明网络资源）。
+
+    Args:
+        owner: 已验证的原生Profile。
+        arguments: 已解码的命令参数。
+        context: 规划Context；它的沙箱、能力与环境必须就是该Profile探测得到的那一组，
+            且不带凭据与外部目录。
+
+    Returns:
+        这次调用声明使用的资源；工作区按Profile的模式声明为写或只读。
+
+    Raises:
+        KernelError: `process_profile_context_mismatch`，Context不是该Profile的那一组。
+    """
 
     if (
         context.cwd != "."
@@ -511,6 +573,10 @@ def _validate_route(
 def _process_spec(
     owner: VerifiedNativeProcessProfile, route: ActionRoutePlan, arguments: RunCommandInput
 ) -> ProcessSpec:
+    """由Profile固定的Shell与批准的命令派生进程规格；沙箱后端在这里包上沙箱启动器的argv。
+
+    包沙箱argv有副作用：复核后端可执行文件没有变化，并清空私有TMPDIR。
+    """
     profile = owner.profile
     command = (profile.program, *profile.arguments, shell_command_text(profile, arguments.cmd))
     if owner.native_sandbox is not None:
@@ -561,7 +627,11 @@ def build_native_process_definition(
     router: TrustedActionRouter,
     workspace_root: WorkspaceRootResolver,
 ) -> tuple[TrustedActionDefinition, HostProcessActionExecutor, ToolDescriptor]:
-    """从同一Schema构造Descriptor、Router Binding与执行器。"""
+    """从同一Schema构造Descriptor、Router Binding与执行器。
+
+    Returns:
+        （Router注册用的定义，执行器，展示给模型的工具描述）；三者出自同一份Profile。
+    """
 
     descriptor = native_process_descriptor(owner.profile)
     binding = native_process_binding(owner.profile)

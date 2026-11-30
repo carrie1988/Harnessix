@@ -14,7 +14,9 @@ from harnessix.context.contracts import ContextFragment, ContextFragmentKind
 from harnessix.product_config.contracts import ModelProfile, ProviderDefinition
 from harnessix.product_config.vendors import VENDORS, endpoint_host
 
+# 身份说明片段在Context里的来源名。
 MODEL_IDENTITY_SOURCE: Final = "harnessix.model-identity/v1"
+# 向导菜单里各服务商的接口主机名到服务商名称，用来把主机名写成用户认识的名字。
 _VENDOR_NAMES: Final = {urlsplit(vendor.base_url).hostname: vendor.name for vendor in VENDORS}
 
 
@@ -43,6 +45,7 @@ def model_identity_fragment(
 
 
 def _served_by(model: str, base_url: str | None) -> str:
+    """一句“某模型由某处提供”的英文说法；认识主机名时带上服务商名称，没有地址时只写模型名。"""
     host = None if base_url is None else endpoint_host(base_url)
     if host is None:
         return f'the model "{model}"'

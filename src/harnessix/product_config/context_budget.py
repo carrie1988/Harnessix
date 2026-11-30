@@ -19,6 +19,7 @@ from harnessix.context.contracts import ContextLimits
 from harnessix.product_config.contracts import CONTEXT_OVERHEAD_TOKENS, ContextCompaction
 from harnessix.secrets.publication import MAX_SCAN_BYTES
 
+# 没有声明模型窗口时的固定输入上限（估算器口径，UTF-8字节）；压缩触发点与目标按它的一半与四分之一。
 PRODUCT_CONTEXT_INPUT_LIMIT = 262_144
 # 估算器按UTF-8字节计（一个字节至多一个Token）。声明了模型窗口时按每Token 3字节换算：
 # 实测代码与英文约3.5～4字节/Token（第10百分位3.53），偶发超窗由Provider超限后的被动压缩兜底。

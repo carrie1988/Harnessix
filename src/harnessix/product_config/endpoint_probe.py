@@ -19,6 +19,7 @@ from harnessix.models.proxy import model_request_proxy, unsupported_proxy_notice
 if TYPE_CHECKING:
     from harnessix.product_config.contracts import ProviderDefinition
 
+# warning：端点可用，但需要调整配置或环境才能正常工作（如开启工具参数还原、换掉不支持的代理）。
 ProbeStatus = Literal["passed", "warning", "failed"]
 
 _TOOL = {
@@ -39,6 +40,15 @@ _PROMPT = 'Call record_items with items ["alpha", "beta"]. Do not answer in text
 
 @dataclass(frozen=True)
 class EndpointProbe:
+    """一步在线探测的结果，由`harnessix code doctor --probe-model`逐条展示。
+
+    Attributes:
+        check: 探测的是什么：`proxy`、`endpoint`（模型列表请求失败）、`model`或`tool_call`。
+        status: 结论。
+        detail: 给用户看的说明；请求失败时只有异常类型名，不含响应正文与凭据。
+        seconds: 这一步耗时（秒）。
+    """
+
     check: str
     status: ProbeStatus
     detail: str
@@ -48,6 +58,7 @@ class EndpointProbe:
 def _request(
     url: str, api_key: str, body: dict[str, Any] | None, timeout: float, proxy_url: str | None
 ) -> Any:
+    """发一次带Bearer凭据的请求（body为None时是GET，否则是POST JSON），返回解析后的JSON。"""
     # 只经调用方选定的代理（与实际模型请求同一规则），不读取系统代理，避免探测通过而任务连不上。
     proxies = {} if proxy_url is None else {"http": proxy_url, "https": proxy_url}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
@@ -69,7 +80,22 @@ def probe_chat_endpoint(
     timeout: float = 300.0,
     proxy_url: str | None = None,
 ) -> list[EndpointProbe]:
-    """依次探测模型列表与工具调用；前一步失败时不再继续。"""
+    """依次探测模型列表与工具调用；前一步失败时不再继续。
+
+    会向端点发出真实请求：一次`/models`，模型在列表里时再发一次带单个工具的`/chat/completions`
+    （可能计费）。网络与解析失败不抛出，记为失败的探测结果。
+
+    Args:
+        base_url: OpenAI兼容端点的地址。
+        model: 要探测的模型名。
+        api_key: API Key明文，只放进请求头。
+        extra_body: 并入补全请求体的额外字段（如思考开关），可覆盖默认字段。
+        timeout: 每次请求的时限（秒）。
+        proxy_url: 请求所经的代理；None表示直连，不读取系统代理。
+
+    Returns:
+        按探测顺序排列的结果，一到两项。
+    """
 
     base = base_url.rstrip("/")
     results: list[EndpointProbe] = []
@@ -143,7 +169,15 @@ def probe_provider_endpoint(
     *,
     extra_body: dict[str, Any] | None = None,
 ) -> list[EndpointProbe]:
-    """按与实际模型请求相同的规则选代理后探测；只有SOCKS等不支持的代理时先给出警告。"""
+    """按与实际模型请求相同的规则选代理后探测；只有SOCKS等不支持的代理时先给出警告。
+
+    Args:
+        provider: 端点定义：地址、显式代理与自托管声明。
+        model: 要探测的模型名。
+        api_key: API Key明文。
+        environ: 选代理所用的环境。
+        extra_body: 并入补全请求体的额外字段。
+    """
 
     proxy = model_request_proxy(
         provider.base_url, environ, configured=provider.proxy_url, direct=provider.self_hosted

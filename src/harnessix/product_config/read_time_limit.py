@@ -15,6 +15,7 @@ from typing import Final
 from harnessix.product_config.contracts import ProductConfigV2
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS
 
+# 未配置读取时限时Windows的默认值（秒）；取值依据见模块说明。
 WINDOWS_READ_TIMEOUT_SECONDS: Final = 30
 
 

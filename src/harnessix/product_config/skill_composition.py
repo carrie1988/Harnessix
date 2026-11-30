@@ -20,8 +20,10 @@ from harnessix.skills.prompt import render_skill_listing
 from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
 from harnessix.trusted_actions.router import TrustedActionRouter
 
+# 产品Skill目录的标识，也是Skill工具在Router里的来源标识。
 PRODUCT_SKILL_CATALOG_ID = "harnessix.product"
 _SKILL_LISTING_SOURCE = "harnessix.skill-catalog/v1"
+# Skill目录相对用户主目录与工作区根的位置。
 _SKILL_DIRECTORY = (".harnessix", "skills")
 
 _logger = logging.getLogger(__name__)
@@ -68,7 +70,16 @@ def open_product_skills(
     environment: FixedProductActionEnvironment,
     sources: tuple[SkillSource, ...],
 ) -> Iterator[ProductSkills | None]:
-    """目录快照只活在本进程：备份只接受固定清单，调用审计已由Action Audit持久化。"""
+    """目录快照只活在本进程：备份只接受固定清单，调用审计已由Action Audit持久化。
+
+    发现全部来源里的Skill，把两个只读工具注册进Router并交出Gateway；退出时关闭Gateway并删除
+    临时目录里的快照库。没有来源、发现失败或一个可用Skill都没有时交出None，不注册任何工具。
+
+    Args:
+        router: 接收Skill工具注册的Action Router。
+        environment: 为Skill调用提供规划Context的固定产品环境。
+        sources: `product_skill_sources`给出的来源。
+    """
 
     if not sources:
         yield None

@@ -32,9 +32,11 @@ from harnessix.agent.models import (
 from harnessix.delivery.rollback_action import WORKSPACE_ROLLBACK_TOOL
 from harnessix.delivery.trusted_action import WORKSPACE_PATCH_TOOL
 
+# 同一条命令连续得到相同结果、同一份补丁被回滚，恰好到这个次数时各给出一次说明。
 REPEATED_RUN_THRESHOLD = 3
 REPEATED_ROLLBACK_THRESHOLD = 2
 _SHELL_TOOL_PREFIXES = ("exec_command.", "host_command.")
+# 以下四项限制说明的长度：列出的补丁数、每个补丁列出的路径数、路径与命令摘录的字符数。
 _MAX_LISTED_PATCHES = 3
 _MAX_LISTED_PATHS = 2
 _MAX_PATH_CHARS = 60
@@ -56,6 +58,8 @@ class _Position(NamedTuple):
 
 
 class _Settled(NamedTuple):
+    """一次已结算的工具调用：调用、它的结果，以及调用所在的位置。"""
+
     position: _Position
     call: ToolCallContent
     result: ToolResultContent
@@ -90,6 +94,10 @@ class CommandLedgerNotices:
     rollback_available: bool = False
 
     def step_notice(self, thread: Thread, turn: Turn) -> str | None:
+        """实现`ToolStepNoticeSource.step_notice`：给出当前这一步的结果里成立的事实，没有则为None。
+
+        每次都从Thread的持久Item重新推导整本账，不保留跨调用的状态；多条事实各占一行。
+        """
         settled, current = _settled_calls(thread, turn)
         ledger = _Ledger(current, turn.model_steps, self.rollback_available)
         facts = [fact for each in settled if (fact := ledger.observe(each)) is not None]
@@ -141,6 +149,10 @@ class _Ledger:
     runs: dict[tuple[str, str], _Run] = field(default_factory=dict)
 
     def observe(self, settled: _Settled) -> str | None:
+        """把一次已结算的调用记入账本；它属于当前这一步且构成三类事实之一时返回说明。
+
+        必须按落账顺序逐个调用：补丁与命令的先后决定“其间有哪些补丁”。
+        """
         if settled.call.tool in (WORKSPACE_PATCH_TOOL, WORKSPACE_ROLLBACK_TOOL):
             return self._patched(settled)
         if settled.call.tool.startswith(_SHELL_TOOL_PREFIXES):
@@ -148,6 +160,7 @@ class _Ledger:
         return None
 
     def _patched(self, settled: _Settled) -> str | None:
+        """记下一次成功的补丁或回滚；同一份补丁内容第二次被回滚且发生在当前这一步时返回说明。"""
         position, call, result = settled
         output = result.output
         if result.outcome != "succeeded" or not isinstance(output, dict):
@@ -175,6 +188,10 @@ class _Ledger:
         )
 
     def _ran(self, settled: _Settled) -> str | None:
+        """记下一条命令有退出码的一次运行；当前这一步构成回归或原地重复时返回说明。
+
+        同一条命令按（工具，规范化后的命令文本）识别；回归优先于原地重复。
+        """
         position, call, result = settled
         command = call.arguments.get("cmd")
         exited = _exit(result)
@@ -223,6 +240,7 @@ class _Ledger:
         return fact
 
     def _when(self, position: _Position) -> str:
+        """把账本里的位置换成给模型看的说法：同一Turn内换算成步骤号，否则只说“更早的Turn”。"""
         if position.turn != self.current.turn:
             return "in an earlier turn"
         return f"at step {self.current_step - (self.current.response - position.response)}"

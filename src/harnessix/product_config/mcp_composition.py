@@ -93,6 +93,7 @@ async def open_product_mcp(
 
 
 async def _connect(target: McpHostStdioTarget, store: SQLiteMcpStore) -> McpClientConnection | str:
+    """连接一个Server；失败时不抛出，记一条警告并返回错误码，由调用方记入失败清单。"""
     try:
         return await McpClientConnection.connect(target, store)
     except KernelError as error:
@@ -127,6 +128,10 @@ def _server_gateway(
 def _descriptor(
     server_id: str, catalog: McpCatalogSnapshot, tool: McpToolSnapshot
 ) -> ToolDescriptor:
+    """一个MCP工具展示给模型的描述：说明压成单行并标明来自哪个Server。
+
+    风险属性不采信Server的自报：一律按写操作、高风险、需要审批声明。
+    """
     summary = " ".join((tool.description or tool.title or tool.raw_name).split())
     return ToolDescriptor(
         name=tool.model_name,
@@ -144,6 +149,7 @@ def _descriptor(
 
 
 def _policy(server_id: str, tool: McpToolSnapshot) -> McpTrustedToolPolicy:
+    """一个MCP工具的执行策略：占用以Server为单位的外部写资源，结果未知时只能人工对账。"""
     return McpTrustedToolPolicy(
         raw_name=tool.raw_name,
         effect_class=EffectClass.IDEMPOTENT_WRITE,
