@@ -270,10 +270,6 @@
       "max_lines": 108,
       "max_decision_complexity": 8
     },
-    "harnessix.product_config.action_runtime:open_default_product_action_runtime": {
-      "max_lines": 117,
-      "max_decision_complexity": 8
-    },
     "harnessix.product_config.process_action:ProductProcessActionExecutor": {
       "max_lines": 112,
       "max_decision_complexity": 0
