@@ -24,7 +24,11 @@ from harnessix.artifacts.contracts import (
 )
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
 from harnessix.artifacts.ports import ArtifactAccessScope, ArtifactReferenceVerifier
-from harnessix.artifacts.sqlite import _HISTORY_ARTIFACT_PURPOSES, SQLiteArtifactStore
+from harnessix.artifacts.sqlite import (
+    _HISTORY_ARTIFACT_PURPOSES,
+    SQLiteArtifactStore,
+    _is_row_published_by,
+)
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.thread.models import Thread
@@ -105,25 +109,30 @@ async def _check_entry(
     verified: set[str],
     key: str,
 ) -> None:
-    """按单条路径的精确顺序与错误码检查一条引用；已完整核对过的只再核对正文是否还是同一份。"""
+    """按单条路径的精确顺序与错误码检查一条引用；已完整核对过的只再核对正文是否还是同一份。
+
+    步骤与`SQLiteArtifactStore.verify_reference`相同，并复用它的各个步骤函数：
+
+    1. 存档行存在且属于`entry.owner_thread_id`；用途不是`artifact_page`时，存档行还必须由
+       `entry.call_id`以`entry.purpose`发布。否则抛出`artifact_not_found`。
+    2. 归属Thread的快照存在（否则`artifact_corrupt`），存档行带有匹配的证明，行内Manifest被
+       Session引用且等于`entry.reference`。
+    3. 若`key`已在`verified`里，只用`_require_same_body`确认正文仍是同一份，然后结束。
+    4. 否则完整核对正文与公开输出保护，按用途补充证明，通过后把`key`记入`verified`；
+       `verified`已有`MAX_VERIFIED_REFERENCES`条时先清空再记入。
+    """
 
     record = rows.get(str(entry.reference.artifact_id))
     if record is None or record["thread_id"] != str(entry.owner_thread_id):
         raise KernelError("artifact_not_found", "Artifact不存在或不属于当前作用域")
-    if entry.purpose != "artifact_page" and (
-        record["call_id"] != str(entry.call_id) or record["purpose"] != entry.purpose
+    if entry.purpose != "artifact_page" and not _is_row_published_by(
+        record, entry.call_id, entry.purpose
     ):
         raise KernelError("artifact_not_found", "Artifact不存在或不属于当前作用域")
     thread = snapshots[entry.owner_thread_id]
     if thread is None:
         raise KernelError("artifact_corrupt", "Artifact归属不存在")
-    store._publication.require_proof(record)  # noqa: SLF001
-    try:
-        stored = store._reference(record, thread)  # noqa: SLF001
-    except KernelError as error:
-        if error.code == "artifact_unreferenced":
-            raise KernelError("artifact_not_found", "Artifact不存在或不属于当前作用域") from None
-        raise
+    stored = store._prove_reference(record, thread)  # noqa: SLF001
     if stored != entry.reference:
         raise KernelError("artifact_corrupt", "Artifact引用与已提交manifest不一致")
     if key in verified:
@@ -131,12 +140,9 @@ async def _check_entry(
         return
     lines = store._body(record, thread, stored)  # noqa: SLF001
     await store._publication.check_body(record["body"], purpose=record["purpose"])  # noqa: SLF001
-    if entry.purpose == "artifact_page":
-        store._verify_page(thread, entry.call_id, stored, lines)  # noqa: SLF001
-    if entry.omitted_field is not None:
-        if entry.purpose != "tool_result" or not stored.complete:
-            raise KernelError("artifact_corrupt", "局部Artifact不能证明结果省略")
-        store._verify_coverage(thread, entry.call_id, lines, entry.omitted_field)  # noqa: SLF001
+    store._verify_purpose_proofs(  # noqa: SLF001
+        thread, entry.call_id, entry.purpose, stored, lines, entry.omitted_field
+    )
     if len(verified) >= MAX_VERIFIED_REFERENCES:
         verified.clear()
     verified.add(key)
