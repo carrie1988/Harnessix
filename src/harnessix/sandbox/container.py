@@ -32,7 +32,7 @@ from harnessix.execution.contracts import (
     ExecutionPlanV2,
     execution_is_approved,
 )
-from harnessix.execution.planner import bind_environment
+from harnessix.sandbox import container_plan_checks as plan_checks
 from harnessix.sandbox.capabilities import (
     ContainerEngineProbe,
     container_resource_probe_command,
@@ -51,7 +51,6 @@ from harnessix.sandbox.workspace_snapshot import copy_tree, grant_sandbox_write
 from harnessix.secrets.provider import ResolvedSecretEnvironment
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import ResourceAccess
-from harnessix.workspace.snapshot import verify_workspace_snapshot
 
 # 执行一条引擎查询或控制命令的函数：参数是(argv, 超时秒数)，返回字节输出；测试用它替换真实引擎。
 InspectRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[bytes]]
@@ -60,9 +59,8 @@ _CONTAINER_ROW = re.compile(
     rb"^(?P<id>[0-9a-f]{12,64})\|(?P<name>harnessix-process-[0-9a-f]{32})"
     rb"\|(?P<process>[0-9a-f-]{36})\|(?P<execution>[0-9a-f]{64})$"
 )
-# 任务依赖根在Workspace Snapshot里的location写法，以及它必须同时获得的三种访问。
-_TASK_DEPENDENCY_LOCATION = re.compile(r"deps_[0-9a-f]{32}")
-_TASK_DEPENDENCY_ACCESS: tuple[ResourceAccess, ...] = ("read", "write", "execute")
+# 每个容器固定的进程级限制：最多1024个打开的文件描述符；引擎停止容器时等5秒再强制结束。
+_PROCESS_LIMIT_ARGUMENTS = ("--ulimit", "nofile=1024:1024", "--stop-timeout", "5")
 
 
 def _run_inspect(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
@@ -145,42 +143,6 @@ def _csv_fields(*values: str) -> str:
     return output.getvalue()
 
 
-def _approved_arguments(
-    command: ContainerCommandSpec | ContainerExecutionSpec,
-    intent_arguments: Mapping[str, JsonValue] | None,
-) -> dict[str, JsonValue]:
-    """选择审批时冻结的公共参数，不把派生执行合同误作用户意图。"""
-
-    if intent_arguments is not None:
-        return dict(intent_arguments)
-    return command.model_dump(mode="json", warnings="error")
-
-
-def _validated_environment(environment: Mapping[str, str]) -> dict[str, str]:
-    """复制并校验传给容器的非Secret环境。"""
-
-    try:
-        checked = dict(environment)
-        if (
-            len(checked) > 128
-            or any(
-                type(name) is not str
-                or type(value) is not str
-                or not name
-                or "=" in name
-                or "\0" in name
-                or "\0" in value
-                for name, value in checked.items()
-            )
-            or sum(len(name.encode()) + len(value.encode()) + 2 for name, value in checked.items())
-            > 65536
-        ):
-            raise ValueError
-    except (UnicodeError, ValueError, TypeError):
-        raise KernelError("sandbox_environment_invalid", "容器环境不符合契约") from None
-    return checked
-
-
 def _verify_file_identity(path: Path, expected: tuple[int, ...]) -> None:
     """复核文件身份没有变化；已变化或无法访问时报`sandbox_binding_changed`。"""
     try:
@@ -190,60 +152,89 @@ def _verify_file_identity(path: Path, expected: tuple[int, ...]) -> None:
         raise KernelError("sandbox_binding_changed", "容器引擎绑定已经变化") from None
 
 
-def _task_dependency_mount(
-    plan: ExecutionPlanV2,
+def _split_command(
+    command: ContainerCommandSpec | ContainerExecutionSpec,
+) -> tuple[ContainerExecutionSpec | None, ContainerCommandSpec]:
+    """拆出执行身份与要运行的容器命令；只收到容器命令时执行身份为None。"""
+    if isinstance(command, ContainerExecutionSpec):
+        return command, command.command
+    return None, command
+
+
+def _stdin_arguments(execution: ContainerExecutionSpec | None) -> tuple[str, ...]:
+    """执行身份要求stdin管道时让引擎保持容器的stdin打开；其余情况不接stdin。"""
+    if execution is not None and execution.process.stdin == "pipe":
+        return ("--interactive",)
+    return ()
+
+
+def _isolation_arguments(profile: ContainerSandboxProfile) -> tuple[str, ...]:
+    """固定的隔离与资源参数：不拉取镜像、只读根文件系统、去除全部capability、禁止提权、
+    不共享IPC、进程数/内存/CPU上限，以Profile指定的非root用户运行。"""
+    limits = profile.limits
+    return (
+        "--pull",
+        "never",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--ipc",
+        "none",
+        "--pids-limit",
+        str(limits.pids),
+        "--memory",
+        str(limits.memory_bytes),
+        "--cpus",
+        format(limits.cpus, "g"),
+        "--user",
+        profile.run_as,
+    )
+
+
+def _filesystem_arguments(
     profile: ContainerSandboxProfile,
-    workspace: Path,
-    external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None,
-) -> str | None:
-    """只允许宿主绑定的单一任务依赖根，容器目标不能来自执行意图。
+    cwd: str,
+    workspace_mount: str,
+    dependency_source: Path | None,
+) -> tuple[str, ...]:
+    """工作目录与挂载参数：工作区挂载、可选的任务依赖挂载，以及有大小上限的`/tmp`。
 
-    Profile没有声明任务依赖时，计划与调用方都不能带外部根。声明了则要求：工作区以只读方式挂载；
-    计划与调用方各自恰有同一个`deps_<32位十六进制>`根，并授予读、写、执行；计划里工作区之外的资源
-    恰好是该根目录的这三条权限；宿主目录是真实目录、不是符号链接，并且与工作区互不包含。
-
-    Returns:
-        挂到容器内固定位置`/harnessix/deps`的`--mount`参数值；不挂载时为None。
-
-    Raises:
-        KernelError: `sandbox_capability_mismatch`（声明、授权或权限不相符）；
-            `sandbox_workspace_invalid`（宿主目录不符合要求）。
+    Args:
+        profile: 提供工作区挂载点、工作区模式与tmpfs大小。
+        cwd: 计划里相对工作区根的工作目录，`.`表示根本身。
+        workspace_mount: 工作区的`--mount`值。
+        dependency_source: 已核对的任务依赖根宿主目录，挂到容器内固定位置`/harnessix/deps`；
+            没有时为None。
     """
+    workdir = profile.workspace_path if cwd == "." else f"{profile.workspace_path}/{cwd}"
+    if dependency_source is None:
+        dependency: tuple[str, ...] = ()
+    else:
+        dependency_mount = _csv_fields(
+            "type=bind", f"src={dependency_source}", "dst=/harnessix/deps"
+        )
+        dependency = ("--mount", dependency_mount)
+    tmpfs_size = profile.limits.tmpfs_bytes
+    # 快照副本本身可写可执行，/tmp再禁执行不增加隔离，却让编译型语言的测试二进制无处运行。
+    if profile.workspace_mode == "snapshot":
+        tmpfs = f"/tmp:rw,nosuid,nodev,size={tmpfs_size}"
+    else:
+        tmpfs = f"/tmp:rw,noexec,nosuid,nodev,size={tmpfs_size}"
+    return ("--workdir", workdir, "--mount", workspace_mount, *dependency, "--tmpfs", tmpfs)
 
-    declared = plan.workspace.external_roots
-    actual = external_roots or {}
-    if not profile.task_dependencies:
-        if declared or actual:
-            raise KernelError("sandbox_capability_mismatch", "容器Profile未声明任务依赖挂载")
-        return None
-    if profile.workspace_mode != "read_only" or len(declared) != 1 or len(actual) != 1:
-        raise KernelError("sandbox_capability_mismatch", "任务依赖必须绑定单一根和只读Workspace")
-    dependency = declared[0]
-    if (
-        _TASK_DEPENDENCY_LOCATION.fullmatch(dependency.location) is None
-        or dependency.access != _TASK_DEPENDENCY_ACCESS
-        or set(actual) != {dependency.location}
-        or actual[dependency.location][1] != _TASK_DEPENDENCY_ACCESS
-    ):
-        raise KernelError("sandbox_capability_mismatch", "任务依赖根或访问授权不匹配")
-    resources = tuple(item for item in plan.workspace.resources if item.location != "workspace")
-    if len(resources) != 3 or {
-        (item.location, item.path, item.access, item.kind) for item in resources
-    } != {(dependency.location, ".", access, "directory") for access in _TASK_DEPENDENCY_ACCESS}:
-        raise KernelError("sandbox_capability_mismatch", "任务依赖根缺少完整目录Permission")
-    source = Path(actual[dependency.location][0])
-    try:
-        if not source.is_absolute() or source.is_symlink():
-            raise ValueError
-        source = source.resolve(strict=True)
-        root = workspace.resolve(strict=True)
-        if not source.is_dir() or source.is_relative_to(root) or root.is_relative_to(source):
-            raise ValueError
-    except (OSError, ValueError):
-        raise KernelError(
-            "sandbox_workspace_invalid", "任务依赖根必须独立于源码且不能是符号链接"
-        ) from None
-    return _csv_fields("type=bind", f"src={source}", "dst=/harnessix/deps")
+
+def _environment_arguments(
+    managed_names: set[str], presets: tuple[tuple[str, str], ...]
+) -> list[str]:
+    """环境变量参数：受管变量只写名字（值由引擎CLI从自身环境取），Profile预设写成`NAME=value`。"""
+    arguments: list[str] = []
+    for name in sorted(managed_names):
+        arguments.extend(("--env", name))
+    for name, value in presets:
+        arguments.extend(("--env", f"{name}={value}"))
+    return arguments
 
 
 class _ContainerEngineAccess:
@@ -476,155 +467,103 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
                 重新观察工作区时出现的`workspace_*`错误原样传出。
         """
         self._verify_binding()
-        if isinstance(command, ContainerExecutionSpec):
-            execution: ContainerExecutionSpec | None = command
-            target_command = command.command
-        else:
-            execution = None
-            target_command = command
+        execution, target_command = _split_command(command)
         if not execution_is_approved(plan, checkpoint):
             raise KernelError("approval_required", "Execution Plan尚未获得有效批准")
-        approved_arguments = _approved_arguments(command, intent_arguments)
-        if (
-            plan.sandbox.level != "container_strong"
-            or plan.sandbox.backend != self._engine
-            or plan.sandbox.backend_version != self._version
-            or plan.capabilities.provider_evidence_digest != self._capability_digest
-            or plan.sandbox.profile_digest != profile.digest
-            or plan.sandbox.network != profile.network.policy.mode
-            or target_command.profile_digest != profile.digest
-            or plan.intent.arguments != approved_arguments
-        ):
-            raise KernelError("sandbox_capability_mismatch", "Execution Plan与容器后端不匹配")
-        checked_environment = _validated_environment(environment)
-        if (
-            bind_environment(checked_environment, platform=plan.workspace.platform)
-            != plan.environment
-        ):
-            raise KernelError("execution_plan_stale", "容器环境与Execution Plan不一致")
+        approved_arguments = plan_checks.approved_arguments(command, intent_arguments)
+        self._verify_plan_binding(plan, profile, target_command, approved_arguments)
+        checked_environment = plan_checks.plan_environment(plan, environment)
         secret_environment = {} if secrets is None else secrets.as_text()
-        comparison = str.casefold if plan.workspace.platform == "windows" else lambda value: value
-        actual_secret_bindings = () if secrets is None else secrets.bindings()
-        expected_secret_bindings = tuple(
-            sorted((binding.target, binding.name, binding.version) for binding in plan.secrets)
-        )
-        normalized_actual = {
-            (comparison(target), name, version) for target, name, version in actual_secret_bindings
-        }
-        normalized_expected = {
-            (comparison(target), name, version)
-            for target, name, version in expected_secret_bindings
-        }
-        if normalized_actual != normalized_expected:
-            raise KernelError("secret_binding_mismatch", "Secret注入目标与Execution Plan不一致")
-        root = Path(workspace)
-        if not root.is_absolute():
-            raise KernelError("sandbox_workspace_invalid", "容器Workspace必须是绝对路径")
-        dependency_mount = _task_dependency_mount(plan, profile, root, external_roots)
-        verify_workspace_snapshot(plan.workspace, root, external_roots=external_roots)
-        # 快照模式只读取真实工作区；写入落在一次性副本上。
-        required_access = "write" if profile.workspace_mode == "read_write" else "read"
-        if not any(
-            item.location == "workspace"
-            and item.path == "."
-            and item.access == required_access
-            and item.kind == "directory"
-            for item in plan.workspace.resources
-        ):
-            raise KernelError("sandbox_capability_mismatch", "容器根挂载缺少对应Permission")
+        plan_checks.verify_secret_bindings(plan, secrets)
+        root, deps_root = plan_checks.checked_workspace(plan, profile, workspace, external_roots)
         network_arguments, proxy_environment = self._network(
             profile.network, profile.egress_gateway_digest, egress
         )
-        overlap = (set(checked_environment) | set(secret_environment)) & set(proxy_environment)
-        if overlap:
-            raise KernelError("sandbox_environment_invalid", "容器环境覆盖了受管网络配置")
-        checked_environment.update(proxy_environment)
-        managed_names = set(checked_environment) | set(secret_environment)
-        if any(name in managed_names for name, _ in profile.environment):
-            raise KernelError("sandbox_environment_invalid", "容器环境预设覆盖了受管变量")
+        base_environment, managed_names = plan_checks.launch_environment(
+            checked_environment, secret_environment, proxy_environment, profile.environment
+        )
+        workspace_mount = self._workspace_mount(profile, root, execution)
+
+        arguments = (
+            str(self._path),
+            "run",
+            "--rm",
+            "--init",
+            *self._container_identity_arguments(execution),
+            *_stdin_arguments(execution),
+            *_isolation_arguments(profile),
+            *_filesystem_arguments(profile, plan.workspace.cwd, workspace_mount, deps_root),
+            *_PROCESS_LIMIT_ARGUMENTS,
+            *network_arguments,
+            *_environment_arguments(managed_names, profile.environment),
+            "--entrypoint",
+            target_command.argv[0],
+            profile.image,
+            *target_command.argv[1:],
+        )
+        self._verify_launch_capabilities(profile, egress, reattest_network)
+        return PreparedContainerLaunch(
+            argv=tuple(arguments),
+            base_environment=MappingProxyType(base_environment),
+            secrets=secrets,
+            plan_fingerprint=plan.fingerprint,
+            profile_digest=profile.digest,
+            execution_digest=None if execution is None else execution.digest,
+            container_name=None if execution is None else self.container_name(execution),
+        )
+
+    def _verify_plan_binding(
+        self,
+        plan: ExecutionPlanV2,
+        profile: ContainerSandboxProfile,
+        target_command: ContainerCommandSpec,
+        approved_arguments: dict[str, JsonValue],
+    ) -> None:
+        """核对计划绑定的就是本引擎、这份Profile和这份意图参数。
+
+        Raises:
+            KernelError: `sandbox_capability_mismatch`，隔离级别、引擎及版本、能力证明、
+                Profile摘要、网络模式或意图参数任一项不符。
+        """
+        sandbox = plan.sandbox
+        bound_to_this_engine = (
+            sandbox.level == "container_strong"
+            and sandbox.backend == self._engine
+            and sandbox.backend_version == self._version
+            and plan.capabilities.provider_evidence_digest == self._capability_digest
+        )
+        bound_to_this_profile = (
+            sandbox.profile_digest == profile.digest
+            and sandbox.network == profile.network.policy.mode
+            and target_command.profile_digest == profile.digest
+        )
+        if (
+            not bound_to_this_engine
+            or not bound_to_this_profile
+            or plan.intent.arguments != approved_arguments
+        ):
+            raise KernelError("sandbox_capability_mismatch", "Execution Plan与容器后端不匹配")
+
+    def _workspace_mount(
+        self,
+        profile: ContainerSandboxProfile,
+        root: Path,
+        execution: ContainerExecutionSpec | None,
+    ) -> str:
+        """生成工作区的`--mount`参数值：快照模式挂一次性副本，其余挂真实工作区，只读模式加`readonly`。
+
+        Raises:
+            KernelError: `sandbox_capability_mismatch`，快照模式却没有执行身份或快照目录。
+        """
         if profile.workspace_mode == "snapshot":
             if execution is None:
                 raise KernelError("sandbox_capability_mismatch", "快照Workspace需要执行身份")
             mount_source = self.snapshot_path(execution)
         else:
             mount_source = root
-        mount = _csv_fields(
-            "type=bind",
-            f"src={mount_source}",
-            f"dst={profile.workspace_path}",
-            *("readonly",) if profile.workspace_mode == "read_only" else (),
-        )
-        arguments = [
-            str(self._path),
-            "run",
-            "--rm",
-            "--init",
-            *self._container_identity_arguments(execution),
-            *(
-                ("--interactive",)
-                if execution is not None and execution.process.stdin == "pipe"
-                else ()
-            ),
-            "--pull",
-            "never",
-            "--read-only",
-            "--cap-drop",
-            "ALL",
-            "--security-opt",
-            "no-new-privileges",
-            "--ipc",
-            "none",
-            "--pids-limit",
-            str(profile.limits.pids),
-            "--memory",
-            str(profile.limits.memory_bytes),
-            "--cpus",
-            format(profile.limits.cpus, "g"),
-            "--user",
-            profile.run_as,
-            "--workdir",
-            (
-                profile.workspace_path
-                if plan.workspace.cwd == "."
-                else f"{profile.workspace_path}/{plan.workspace.cwd}"
-            ),
-            "--mount",
-            mount,
-            *(("--mount", dependency_mount) if dependency_mount is not None else ()),
-            "--tmpfs",
-            # 快照副本本身可写可执行，/tmp再禁执行不增加隔离，却让编译型语言的测试二进制无处运行。
-            (
-                f"/tmp:rw,nosuid,nodev,size={profile.limits.tmpfs_bytes}"
-                if profile.workspace_mode == "snapshot"
-                else f"/tmp:rw,noexec,nosuid,nodev,size={profile.limits.tmpfs_bytes}"
-            ),
-            "--ulimit",
-            "nofile=1024:1024",
-            "--stop-timeout",
-            "5",
-            *network_arguments,
-        ]
-        for name in sorted(set(checked_environment) | set(secret_environment)):
-            arguments.extend(("--env", name))
-        for name, value in profile.environment:
-            arguments.extend(("--env", f"{name}={value}"))
-        arguments.extend(
-            (
-                "--entrypoint",
-                target_command.argv[0],
-                profile.image,
-                *target_command.argv[1:],
-            )
-        )
-        self._verify_launch_capabilities(profile, egress, reattest_network)
-        return PreparedContainerLaunch(
-            argv=tuple(arguments),
-            base_environment=MappingProxyType(checked_environment),
-            secrets=secrets,
-            plan_fingerprint=plan.fingerprint,
-            profile_digest=profile.digest,
-            execution_digest=None if execution is None else execution.digest,
-            container_name=None if execution is None else self.container_name(execution),
+        readonly = ("readonly",) if profile.workspace_mode == "read_only" else ()
+        return _csv_fields(
+            "type=bind", f"src={mount_source}", f"dst={profile.workspace_path}", *readonly
         )
 
     def _verify_launch_capabilities(
