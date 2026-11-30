@@ -414,11 +414,33 @@ async def test_schema_one_inline_bytes_backup_is_refused_as_old_data(reference_s
     assert (root / WORKSPACE_DATABASE).read_bytes() == original_bytes
 
 
-async def test_inline_history_record_is_refused_without_publishing(reference_state, tmp_path):
-    # 0.10.0b1之前整条内联的记录不再读取（ADR 0200）：历史里有这样一行时备份按账本损坏拒绝，
-    # 原字节不变。备份暂不按记录形状识别旧数据，见`find_old_state_format`的`transaction_records`。
+def _old_history_shape(record, wire, shape):
+    """把历史第一行改写成0.10.0b1之前的记录形状；旧数据判定只看版本标记，其余字段沿用当前记录。"""
+    if shape == "inline-record-v1":
+        inline = json.loads(record.model_dump_json())
+        inline["spec_version"] = "harnessix.workspace-transaction-record/v1"
+        return "\n" + json.dumps(inline, indent=2) + "\n"
+    if shape == "stored-record-v2":
+        wire.update(
+            spec_version="harnessix.workspace-stored-record/v2",
+            domain_spec_version="harnessix.workspace-transaction-record/v1",
+        )
+    else:
+        wire.update(
+            spec_version="harnessix.workspace-stored-record/v4",
+            domain_spec_version="harnessix.workspace-transaction-record/v3",
+        )
+    return json.dumps(wire)
+
+
+@pytest.mark.parametrize(
+    "shape", ["inline-record-v1", "stored-record-v2", "stored-record-v4-domain-v3"]
+)
+async def test_old_history_record_shape_is_refused_as_old_data(reference_state, tmp_path, shape):
+    # 0.10.0b1之前的记录形状不再读取（ADR 0200）：历史里有这样一行时，备份在读取事务账本之前按记录
+    # 形状识别为旧数据，以专门的错误码拒绝，原字节不变；Store自己读到这一行时报账本损坏。
     root, records = reference_state
-    payload = "\n" + json.dumps(json.loads(records[0].model_dump_json()), indent=2) + "\n"
+    payload = _old_history_shape(records[0], _wire(root, records[0]), shape)
     with sqlite3.connect(root / WORKSPACE_DATABASE) as database:
         database.execute(
             "UPDATE workspace_transaction_events SET payload=? "
@@ -431,12 +453,15 @@ async def test_inline_history_record_is_refused_without_publishing(reference_sta
             store.decode_payload(payload)
         assert corrupt.value.code == "delivery_store_corrupt"
         assert store.load(records[-1].transaction_id) == records[-1]
+    original_bytes = (root / WORKSPACE_DATABASE).read_bytes()
     destination = tmp_path / "backup"
     with pytest.raises(KernelError) as error:
         await backup_product_state(root, destination)
-    assert error.value.code == "delivery_store_corrupt"
+    assert error.value.code == "product_backup_state_version_unsupported"
+    assert WORKSPACE_DATABASE in error.value.message
     _assert_unpublished(root, destination)
     assert _events(root, records[0].transaction_id) == history
+    assert (root / WORKSPACE_DATABASE).read_bytes() == original_bytes
 
 
 @pytest.mark.skipif(os.name != "posix", reason="长路径夹具使用POSIX相对句柄")

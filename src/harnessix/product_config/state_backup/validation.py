@@ -347,10 +347,11 @@ def _schemas(root: Path, process: bool, control: MaintenanceIOControl) -> None:
 def _require_current_formats(root: Path, control: MaintenanceIOControl) -> None:
     """用启动预检的同一组规则只读检查状态树，有Store由旧版本写入时以旧数据的专门错误拒绝。
 
-    在完整性与Schema核对之前运行，使旧版本的存储版本、迁移集合与Session记录版本得到“旧版本写入”的
-    明确说明，而不是笼统的`product_backup_state_invalid`。Workspace事务记录的形状暂不检查（原因见
-    `find_old_state_format`的`transaction_records`参数）。检查受备份期限与取消约束：SQLite查询被
-    `control.interrupt`中断时规则不下结论，随后的`control.checkpoint`给出确切的超时或取消错误。
+    在完整性与Schema核对之前运行，使旧版本的存储版本、迁移集合、Session记录版本与Workspace事务
+    记录的形状（整条内联的第1版记录、`stored-record/v2`壳、装领域v3的`stored-record/v4`壳）得到
+    “旧版本写入”的明确说明，而不是笼统的`product_backup_state_invalid`或事务库Reader的
+    `delivery_store_corrupt`。检查受备份期限与取消约束：SQLite查询被`control.interrupt`中断时规则
+    不下结论，随后的`control.checkpoint`给出确切的超时或取消错误。
 
     Args:
         root: 状态树根目录（与产品状态目录同样的布局）。
@@ -360,8 +361,7 @@ def _require_current_formats(root: Path, control: MaintenanceIOControl) -> None:
         KernelError: `product_backup_state_version_unsupported`，消息写明哪个Store与判定依据；
             `maintenance_io_timeout`或`maintenance_io_cancelled`，检查期间超过期限或被取消。
     """
-    # 事务记录形状暂不在备份里检查，原因见`find_old_state_format`的`transaction_records`参数。
-    finding = find_old_state_format(root, interrupt=control.interrupt, transaction_records=False)
+    finding = find_old_state_format(root, interrupt=control.interrupt)
     control.checkpoint()
     if finding is not None:
         raise old_backup_error(finding)

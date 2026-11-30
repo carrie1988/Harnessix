@@ -68,10 +68,7 @@ class OldStateFormat:
 
 
 def find_old_state_format(
-    directory: Path,
-    *,
-    interrupt: Callable[[], int] | None = None,
-    transaction_records: bool = True,
+    directory: Path, *, interrupt: Callable[[], int] | None = None
 ) -> OldStateFormat | None:
     """按`_STORE_RULES`的顺序只读检查状态目录，返回第一个由旧版本写成的Store。
 
@@ -87,17 +84,11 @@ def find_old_state_format(
             `runtime`）。目录不存在时没有任何Store，返回None。
         interrupt: SQLite进度回调，返回非 0 时中断正在执行的查询；None表示不限时。停机备份传入
             `MaintenanceIOControl.interrupt`，使检查受备份的期限与取消约束。
-        transaction_records: 是否检查Workspace事务记录的形状
-            （`old_workspace_transaction_records`）。启动与`data`命令总是检查；停机备份传False：
-            第1版事务规划器仍在代码里，测试夹具用它造出的正是这种旧形状，删除第1版规划器的批次
-            （变更设计第14节第6批）改写夹具时一并打开。
 
     Returns:
         第一个由旧版本写成的Store及判定依据；全部是当前格式（或无法断定）时为None。
     """
     for relative, rule in _STORE_RULES:
-        if rule is old_workspace_transaction_records and not transaction_records:
-            continue
         path = directory.joinpath(*relative.split("/"))
         if path.is_symlink() or not path.is_file():
             continue
