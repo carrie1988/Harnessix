@@ -97,39 +97,70 @@ def require_closed_rejection_items(items: Iterable[Item]) -> None:
     Raises:
         KernelError: `invalid_event`，拒绝重复、未完成、复用了普通调用身份或缺少固定结果。
     """
-    rejected: dict[UUID, RejectionReason] = {}
-    settled: set[UUID] = set()
-    ordinary: set[UUID] = set()
-    result_ids: set[UUID] = set()
+    pairing = _RejectionPairing()
     for item in items:
+        pairing.add(item)
+    pairing.require_all_settled()
+
+
+class _RejectionPairing:
+    """按Item顺序跟踪目录拒绝与其固定结果的配对。
+
+    规则：每个目录拒绝的`call_id`唯一，不能与普通调用或已出现的结果重复，且拒绝Item已完成、不带错误；
+    普通调用不能复用拒绝的`call_id`；拒绝的结果唯一、已完成、不带错误，并且是这条拒绝对应的固定
+    结果（`require_rejection_result`）。最后每个拒绝都必须恰好配对一个结果。
+    """
+
+    def __init__(self) -> None:
+        """建立空的配对状态。"""
+        self._reasons_by_call_id: dict[UUID, RejectionReason] = {}
+        self._settled_call_ids: set[UUID] = set()
+        self._ordinary_call_ids: set[UUID] = set()
+        self._result_call_ids: set[UUID] = set()
+
+    def add(self, item: Item) -> None:
+        """按Item类型记录一条拒绝、普通调用或结果；其他Item不影响配对。"""
         content = item.content
         if isinstance(content, ToolCallRejectionContent):
-            if (
-                content.call_id in rejected
-                or content.call_id in ordinary
-                or content.call_id in result_ids
-                or item.status != ItemStatus.COMPLETED
-                or item.error is not None
-            ):
-                raise KernelError("invalid_event", "目录拒绝事实必须唯一且完整")
-            rejected[content.call_id] = content.reason
+            self._add_rejection(item, content)
         elif isinstance(content, ToolCallContent):
-            if content.call_id in rejected:
+            if content.call_id in self._reasons_by_call_id:
                 raise KernelError("invalid_event", "拒绝事实不能复用普通工具调用身份")
-            ordinary.add(content.call_id)
+            self._ordinary_call_ids.add(content.call_id)
         elif isinstance(content, ToolResultContent):
-            if content.call_id in rejected:
-                if (
-                    content.call_id in result_ids
-                    or item.status != ItemStatus.COMPLETED
-                    or item.error is not None
-                ):
-                    raise KernelError("invalid_event", "目录拒绝结果必须唯一且完整")
-                require_rejection_result(content, rejected[content.call_id])
-                settled.add(content.call_id)
-            result_ids.add(content.call_id)
-    if set(rejected) != settled:
-        raise KernelError("invalid_event", "目录拒绝事实缺少配对结果")
+            self._add_result(item, content)
+
+    def require_all_settled(self) -> None:
+        """每个目录拒绝都必须已经配对结果。"""
+        if set(self._reasons_by_call_id) != self._settled_call_ids:
+            raise KernelError("invalid_event", "目录拒绝事实缺少配对结果")
+
+    def _add_rejection(self, item: Item, content: ToolCallRejectionContent) -> None:
+        """记录一条目录拒绝：`call_id`没有被拒绝、普通调用或结果用过，且拒绝Item已完成、不带错误。"""
+        call_id = content.call_id
+        if (
+            call_id in self._reasons_by_call_id
+            or call_id in self._ordinary_call_ids
+            or call_id in self._result_call_ids
+            or not _is_completed_without_error(item)
+        ):
+            raise KernelError("invalid_event", "目录拒绝事实必须唯一且完整")
+        self._reasons_by_call_id[call_id] = content.reason
+
+    def _add_result(self, item: Item, content: ToolResultContent) -> None:
+        """记录一条结果；属于目录拒绝时，它必须是第一条、已完成、不带错误的固定结果。"""
+        call_id = content.call_id
+        if call_id in self._reasons_by_call_id:
+            if call_id in self._result_call_ids or not _is_completed_without_error(item):
+                raise KernelError("invalid_event", "目录拒绝结果必须唯一且完整")
+            require_rejection_result(content, self._reasons_by_call_id[call_id])
+            self._settled_call_ids.add(call_id)
+        self._result_call_ids.add(call_id)
+
+
+def _is_completed_without_error(item: Item) -> bool:
+    """`item`已以`COMPLETED`结束且不带Item错误。"""
+    return item.status == ItemStatus.COMPLETED and item.error is None
 
 
 def require_closed_rejections(thread: Thread) -> None:

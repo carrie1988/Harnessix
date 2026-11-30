@@ -25,6 +25,7 @@ from harnessix.context.tool_result_view import (
 )
 from harnessix.domain.errors import KernelError
 from harnessix.thread.models import (
+    TERMINAL_TURNS,
     ForkArtifactOwner,
     Item,
     Thread,
@@ -32,7 +33,6 @@ from harnessix.thread.models import (
     ThreadForkSnapshotRecord,
     ThreadForkSnapshotV2,
     ToolResultContent,
-    TurnStatus,
 )
 
 
@@ -91,31 +91,36 @@ def _source_history(thread: Thread, through_turn_id: UUID | None) -> tuple[Item,
     if thread.archive is not None:
         raise KernelError("thread_archived", "归档Thread不能作为Fork来源")
     if through_turn_id is None:
-        if thread.turns:
-            through_turn_id = thread.turns[-1].turn_id
-        elif thread.fork_snapshot is not None:
-            return thread.fork_snapshot.items
-        else:
-            return ()
+        if not thread.turns:
+            return thread.fork_snapshot.items if thread.fork_snapshot is not None else ()
+        through_turn_id = thread.turns[-1].turn_id
     index = next(
         (index for index, turn in enumerate(thread.turns) if turn.turn_id == through_turn_id),
         None,
     )
     if index is None:
-        inherited = thread.fork_snapshot
-        if inherited is not None and through_turn_id == inherited.through_turn_id:
-            return inherited.items
-        raise KernelError("turn_not_found", "Fork边界Turn不存在")
-    turn = thread.turns[index]
-    if turn.status not in {
-        TurnStatus.COMPLETED,
-        TurnStatus.FAILED,
-        TurnStatus.CANCELLED,
-        TurnStatus.INTERRUPTED,
-    }:
+        return _inherited_history_through(thread, through_turn_id)
+    if thread.turns[index].status not in TERMINAL_TURNS:
         raise KernelError("thread_busy", "Fork边界Turn尚未终结")
     if index == len(thread.turns) - 1:
         return active_model_history_source(thread)
+    return _raw_history_through(thread, index)
+
+
+def _inherited_history_through(thread: Thread, through_turn_id: UUID) -> tuple[Item, ...]:
+    """边界Turn不在本Thread里时，只能是继承快照的边界Turn，返回快照历史。
+
+    Raises:
+        KernelError: `turn_not_found`，边界Turn既不在本Thread里，也不是继承快照的边界。
+    """
+    inherited = thread.fork_snapshot
+    if inherited is not None and through_turn_id == inherited.through_turn_id:
+        return inherited.items
+    raise KernelError("turn_not_found", "Fork边界Turn不存在")
+
+
+def _raw_history_through(thread: Thread, index: int) -> tuple[Item, ...]:
+    """截至第`index`个Turn（含）的原始模型历史，不套用之后才发布的Compaction窗口。"""
     prefix = thread.model_copy(
         update={
             "turns": thread.turns[: index + 1],

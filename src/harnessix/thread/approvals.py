@@ -292,22 +292,17 @@ def validate_batch_plan(
 def validate_process_plan(
     thread: Thread, turn: Turn, call: ToolCallContent, plan: AgentProcessCallPlan
 ) -> bool:
-    """校验Session调用归属和公开命令摘要；Action事实由宿主桥接另行核对。"""
+    """校验Session调用归属和公开命令摘要；Action事实由宿主桥接另行核对。
+
+    计划按合同重新校验后，必须属于这次需要审批的Process前端调用（`_is_owned_process_call`）。
+    `run_tests`调用只要求参数符合`RunTestsInput`；其他调用的参数按`ProcessRequest`解析后，计划的
+    工具版本、程序、参数摘要与超时必须与之相同。任一项不满足时返回False。
+    """
     try:
         checked = AgentProcessCallPlan.model_validate_json(plan.model_dump_json())
     except (ValidationError, ValueError, TypeError):
         return False
-    common = (
-        call.tool in PROCESS_AGENT_FRONTENDS
-        and call.effect_class == EffectClass.NON_IDEMPOTENT_WRITE
-        and call.requires_approval
-        and call.tool_fingerprint is not None
-        and (checked.thread_id, checked.turn_id, checked.call_id)
-        == (thread.thread_id, turn.turn_id, call.call_id)
-        and checked.workspace == thread.workspace
-        and checked.call_fingerprint == request_fingerprint(thread, turn, call)
-    )
-    if not common:
+    if not _is_owned_process_call(thread, turn, call, checked):
         return False
     if call.tool == "run_tests":
         try:
@@ -324,6 +319,24 @@ def validate_process_plan(
         and checked.program == process.program
         and checked.arguments_sha256 == digest(process.arguments)
         and checked.timeout_seconds == process.timeout_seconds
+    )
+
+
+def _is_owned_process_call(
+    thread: Thread, turn: Turn, call: ToolCallContent, checked: AgentProcessCallPlan
+) -> bool:
+    """计划是否属于这次调用：调用是需要审批、带工具契约指纹的非幂等写Process前端调用，计划绑定同一
+    Thread、Turn、调用与Workspace，调用指纹与请求重算的指纹相同。
+    """
+    return (
+        call.tool in PROCESS_AGENT_FRONTENDS
+        and call.effect_class == EffectClass.NON_IDEMPOTENT_WRITE
+        and call.requires_approval
+        and call.tool_fingerprint is not None
+        and (checked.thread_id, checked.turn_id, checked.call_id)
+        == (thread.thread_id, turn.turn_id, call.call_id)
+        and checked.workspace == thread.workspace
+        and checked.call_fingerprint == request_fingerprint(thread, turn, call)
     )
 
 
