@@ -31,7 +31,14 @@ from harnessix.thread.reducer import pending_calls
 
 
 def find_question(turn: Turn, question_id: UUID) -> Item:
-    """返回`question_id`对应的提问Item。
+    """在Turn中找到`question_id`对应的提问Item（内容是`QuestionRequestContent`）。
+
+    Args:
+        turn: 调用方在Thread锁内读到的Turn投影。
+        question_id: 客户端答复时给出的提问身份。
+
+    Returns:
+        第一个`content.question_id`等于`question_id`的提问Item；不检查它的状态。
 
     Raises:
         KernelError: `question_not_found`，Turn里没有这个提问。
@@ -51,7 +58,16 @@ def find_question(turn: Turn, question_id: UUID) -> Item:
 
 
 def find_question_answer(turn: Turn, question_id: UUID) -> QuestionAnswerContent | None:
-    """返回`question_id`已经落账的回答；还没有回答时返回None。"""
+    """找到`question_id`已经落账的回答，用来判断重复答复。
+
+    Args:
+        turn: 调用方在Thread锁内读到的Turn投影。
+        question_id: 客户端答复时给出的提问身份。
+
+    Returns:
+        已落账回答Item的内容；还没有回答时返回None。调用方在内容的`answer`与本次答复相同时
+        原样返回Turn（幂等），不同时以`question_conflict`拒绝。
+    """
     return next(
         (
             item.content
@@ -69,6 +85,14 @@ def require_answerable_question(turn: Turn, question_item: Item) -> ToolCallCont
     条件依次是：Turn停在`waiting_input`且提问Item已完成；Turn的时间预算还没有用完；第一个待执行
     调用就是这个提问的调用。
 
+    Args:
+        turn: 调用方在Thread锁内读到的Turn投影。
+        question_item: `find_question`返回的提问Item；内容必须是`QuestionRequestContent`
+            （用`assert`核对，违反说明调用方传错了Item）。
+
+    Returns:
+        提问对应的待执行`ask_user`调用，即`pending_calls(turn)`的第一个调用。
+
     Raises:
         KernelError: `question_closed`、`question_expired`、`question_mismatch`，依次对应以上三条。
     """
@@ -84,7 +108,18 @@ def require_answerable_question(turn: Turn, question_item: Item) -> ToolCallCont
 
 
 def find_approval(turn: Turn, approval_id: UUID) -> tuple[Item, ApprovalContent]:
-    """返回`approval_id`对应的审批Item及其内容。
+    """在Turn中找到`approval_id`对应的审批Item及其内容。
+
+    审批内容是`ApprovalContent`联合类型中的任一种：通用审批、单文件Patch、整组Patch、历史Process
+    Action或Trusted Action的审批请求。
+
+    Args:
+        turn: 调用方在Thread锁内读到的Turn投影。
+        approval_id: 客户端答复时给出的审批身份。
+
+    Returns:
+        二元组`(审批Item, 审批内容)`；内容与`Item.content`是同一对象，单独返回只为省去调用方的
+        类型收窄。不检查审批的状态。
 
     Raises:
         KernelError: `approval_not_found`，Turn里没有这个审批。
@@ -112,6 +147,18 @@ def require_open_approval(
     待执行调用就是这个审批的调用，且审批的请求指纹与当前调用匹配（`approval_matches`）；审批不是
     0.5时期的Process Action审批（那类审批只供读取）。
 
+    取第一个待执行调用时不判空：第一条检查已确认Turn停在`waiting_approval`，而Reducer保证该状态
+    下必有对应的待处理调用（模块文档`docs/modules/agent.md`第8节不变量2）。
+
+    Args:
+        thread: 调用方在Thread锁内读到的Thread投影；`approval_matches`用它重算请求指纹。
+        turn: `thread`中审批所在的Turn。
+        approval_item: `find_approval`返回的审批Item。
+        content: `find_approval`返回的审批内容，与`approval_item.content`相同。
+
+    Returns:
+        审批对应的待执行调用，即`pending_calls(turn)`的第一个调用。
+
     Raises:
         KernelError: `approval_closed`、`approval_expired`、`approval_mismatch`、
             `legacy_process_state_archived`，依次对应以上四条。
@@ -135,7 +182,11 @@ def require_decidable_by_kernel(content: ApprovalContent) -> None:
     """核对一个不属于Trusted Action的审批可以由内核直接记录决定。
 
     受管副本Patch的专用端口已经删除：历史会话里遗留的单文件Patch审批与整组Patch审批只供读取，
-    不能再作出决定。
+    不能再作出决定。通用审批（`ApprovalRequestContent`）通过本检查；Trusted Action审批在调用本
+    函数之前已由协调器处理，Process Action审批已被`require_open_approval`拒绝。
+
+    Args:
+        content: 已通过`require_open_approval`、且不由Trusted Action协调器处理的审批内容。
 
     Raises:
         KernelError: `patch_batch_not_enabled`（整组Patch审批）或`patch_not_enabled`（单文件
