@@ -1,4 +1,12 @@
-"""仅限受信宿主的POSIX执行层；不提供模型授权或跨重启PID操作。"""
+"""仅限受信宿主的POSIX执行层：把一个登记过的程序作为直接子进程运行一次，并保证它的进程组被回收。
+
+`HostProcessRuntime`不经shell启动程序，只传入宿主给定的环境变量，stdin接到空设备，输出只保留有界
+前缀；超时、取消、关闭或输出超限时终止整个进程组，等子进程回收、管道关闭后才返回结果。目前由
+Git只读工具在POSIX上使用（`tools/git.py`）。
+
+本模块不负责：判断模型能否运行某条命令（由调用方决定）、沙箱隔离、输出持久化，也不提供跨重启
+按PID接管进程的能力——需要这些的命令走受监督进程（`supervisor.py`）。
+"""
 
 from __future__ import annotations
 
@@ -46,11 +54,13 @@ _ENV_NAMES = frozenset(
         "GIT_ALLOW_PROTOCOL",
     }
 )
+# 调用方没有给出环境时使用的最小环境；子进程从不继承本进程的环境。
 _DEFAULT_ENV = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
 _REAP_WAIT_SECONDS = 2.0  # 信号被拒绝后，等asyncio回收直接子进程的上限
 
 
 def _identity(path: Path) -> tuple[int, ...]:
+    """返回文件的身份指纹（设备、inode、大小、修改与状态变更时间、模式），用于发现绑定被替换。"""
     info = path.stat()
     return (
         info.st_dev,
@@ -64,16 +74,30 @@ def _identity(path: Path) -> tuple[int, ...]:
 
 @dataclass(slots=True)
 class _Operation:
+    """一次运行的停止开关：记录最先到达的停止原因，并唤醒等待退出的执行任务。"""
+
     stopped: asyncio.Event = field(default_factory=asyncio.Event)
     reason: StopReason | None = None
 
     def stop(self, reason: StopReason) -> None:
+        """请求停止本次运行；只有第一个原因生效，之后的调用被忽略。"""
         if self.reason is None:
             self.reason = reason
             self.stopped.set()
 
 
 class HostProcessRuntime:
+    """在固定工作目录里一次运行一个登记程序的宿主运行时。
+
+    构造时冻结工作目录、各程序可执行文件的身份、环境和上限；每次运行前重新核对身份，文件被替换
+    即拒绝启动。同一时刻只允许一次运行，第二个调用立即以`process_busy`失败，不排队。
+
+    所有权：每个子进程在自己的会话与进程组里启动，运行时负责在返回前终止并回收整个组；它不保存
+    任何跨进程状态。若无法确认进程组已被清理，运行时把自己置为关闭，拒绝后续运行。
+
+    用作异步上下文管理器时，退出即调用`aclose`。实例绑定一个事件循环，不跨线程使用。
+    """
+
     def __init__(
         self,
         cwd: str | Path,
@@ -82,6 +106,19 @@ class HostProcessRuntime:
         environment: Mapping[str, str] | None = None,
         limits: ProcessLimits | None = None,
     ) -> None:
+        """冻结工作目录、程序绑定、环境与上限；不启动任何进程。
+
+        Args:
+            cwd: 子进程的工作目录，必须是已存在目录的绝对路径。
+            programs: 程序名到可执行文件绝对路径的映射，1到32项；文件必须是可执行的普通文件。
+            environment: 子进程的完整环境。变量名必须在允许列表内，名值合计不超过8192字节；
+                省略时使用最小默认环境。
+            limits: 超时、捕获与终止的上限；省略时使用`ProcessLimits`的默认值。
+
+        Raises:
+            KernelError: `process_platform_unsupported`（不是POSIX）、`process_invalid_limits`、
+                `process_environment_denied`、`process_binding_invalid`（目录或可执行文件无效）。
+        """
         if os.name != "posix":
             raise KernelError("process_platform_unsupported", "宿主进程当前仅支持POSIX")
         try:
@@ -147,14 +184,17 @@ class HostProcessRuntime:
 
     @property
     def workspace_root(self) -> Path:
+        """子进程的工作目录（已解析符号链接）。"""
         return self._cwd
 
     @property
     def program_names(self) -> frozenset[str]:
+        """可以在请求里使用的程序名。"""
         return frozenset(self._programs)
 
     @property
     def max_timeout_seconds(self) -> float:
+        """单次请求可以声明的最长超时。"""
         return self._limits.max_timeout_seconds
 
     async def __aenter__(self) -> Self:
@@ -171,6 +211,11 @@ class HostProcessRuntime:
         await self.aclose()
 
     async def aclose(self) -> None:
+        """关闭运行时：拒绝新的运行，并停止正在进行的那一次、等它的进程组回收完毕。
+
+        被停止的运行由原`run`调用返回，停止原因为`closed`；它的错误也只在那里交付，这里不重复
+        抛出。可重复调用。本调用自身被取消时，仍先等回收完成再抛出`CancelledError`。
+        """
         self._closed = True
         if self._active is None:
             return
@@ -186,6 +231,26 @@ class HostProcessRuntime:
             pass
 
     async def run(self, request: ProcessRequest, cancel: CancelToken) -> ProcessResult:
+        """运行一个登记程序，等它的进程组结束、输出管道关闭后返回结果。
+
+        截止时间从本调用开始计，不因等待而刷新。进程启动后发生的超时、取消、关闭和输出超限都不
+        抛出异常，而是终止进程组并在结果的`stop_reason`里说明；返回前子进程已被回收。
+
+        Args:
+            request: 程序名、参数与超时；程序名必须已登记，超时不得超过运行时上限。
+            cancel: 当前Turn的取消令牌。
+
+        Returns:
+            退出码、停止原因、终止方式和两路输出的有界前缀。
+
+        Raises:
+            TurnCancelled: 调用时已经取消，或取消发生在进程启动之前。
+            KernelError: `process_closed`、`process_busy`、`process_invalid_arguments`、
+                `process_program_denied`、`process_budget_exceeded`（超时超过上限）、
+                `process_binding_changed`（工作目录或可执行文件已被替换）、`process_timeout`
+                （启动前截止时间已耗尽）、`process_launch_failed`。
+            asyncio.CancelledError: 调用方任务被取消；抛出前进程组已终止并回收。
+        """
         cancel.checkpoint()
         if self._closed:
             raise KernelError("process_closed", "进程宿主已关闭")
@@ -217,6 +282,7 @@ class HostProcessRuntime:
             self._active = None
 
     def _check_binding(self, program: str) -> Path:
+        """启动前核对工作目录与可执行文件的身份仍是构造时冻结的那一份，返回可执行文件路径。"""
         path, expected = self._programs[program]
         try:
             if _identity(self._cwd)[:2] != self._cwd_identity or _identity(path) != expected:
@@ -230,6 +296,10 @@ class HostProcessRuntime:
     async def _execute(
         self, request: ProcessRequest, operation: _Operation, started: float
     ) -> ProcessResult:
+        """启动子进程，等到退出、停止请求或截止时间三者之一，然后结算进程组并组装结果。
+
+        作为独立任务运行并被`run`用`shield`保护：调用方被取消时本任务继续，直到进程组回收完毕。
+        """
         loop = asyncio.get_running_loop()
         deadline = started + request.timeout_seconds
         if operation.reason is not None:
@@ -288,6 +358,7 @@ class HostProcessRuntime:
 
     @staticmethod
     def _group_exists(pid: int) -> bool:
+        """探测进程组是否还有成员；探测被系统拒绝时按仍存在处理。"""
         try:
             os.killpg(pid, 0)
         except ProcessLookupError:
@@ -298,6 +369,7 @@ class HostProcessRuntime:
 
     @staticmethod
     def _signal(pid: int, number: int) -> bool:
+        """向进程组发信号；组已不存在也算成功，只有信号被系统拒绝才返回假。"""
         try:
             os.killpg(pid, number)
         except ProcessLookupError:
@@ -325,6 +397,11 @@ class HostProcessRuntime:
     async def _settle(
         self, transport: asyncio.SubprocessTransport, capture: CaptureProtocol
     ) -> Literal["none", "term", "kill", "failed"]:
+        """结束进程组并等子进程回收、管道关闭，返回所用的终止方式。
+
+        进程组还在时先发SIGTERM，等宽限期后仍在则发SIGKILL；`failed`表示有信号被系统拒绝，
+        无法确认组已清理。进程已退出后管道在`pipe_drain_seconds`内没有自行关闭就强制关闭。
+        """
         pid = transport.get_pid()
         termination: Literal["none", "term", "kill", "failed"] = "none"
         if self._group_exists(pid):
