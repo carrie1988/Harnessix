@@ -1,4 +1,8 @@
-"""Textual主视图：渲染不可变产品快照，不执行领域操作。"""
+"""Textual主视图：渲染不可变产品快照，不执行领域操作。
+
+布局：左侧会话列表、右侧对话区，下面依次是运行指示、状态栏与输入框。状态栏的文字由本模块的
+纯函数从快照算出（活动、模型与沙箱、本轮用量与费用、待处理的交互、最近一次错误）。
+"""
 
 from __future__ import annotations
 
@@ -32,8 +36,9 @@ from harnessix.product_ui.rendering import thread_label, transcript_lines, turn_
 from harnessix.product_ui.transcript_pane import TranscriptPane
 from harnessix.product_ui.turn_budget import UNCAPPED_TOKENS
 
-# 窄于此宽度时收起会话列表，把空间留给对话。
+# 窄于此宽度（单位：终端列）时收起会话列表，把空间留给对话。
 NARROW_WIDTH: Final = 90
+# 控制器未就绪时状态栏开头的文案；READY不在表里（就绪时显示当前Turn的活动）。
 _PHASE_LABELS: Final = {
     ControllerPhase.CREATED: "正在启动…",
     ControllerPhase.STARTING: "正在连接…",
@@ -41,11 +46,21 @@ _PHASE_LABELS: Final = {
     ControllerPhase.CLOSING: "正在退出…",
     ControllerPhase.CLOSED: "已退出",
 }
+# 等待用户的Turn状态在状态文字后附上对应快捷键。
 _STATUS_KEYS: Final = {"waiting_approval": "（Ctrl+A）", "waiting_input": "（Ctrl+U）"}
 
 
 def _interaction_label(state: ProductControllerState, turn_status: str | None) -> str:
-    """Turn状态已提示按键时不再重复。"""
+    """生成状态栏里待处理交互的提示；Turn状态已提示按键时不再重复。
+
+    Args:
+        state: Controller快照。
+        turn_status: 当前Turn的状态；None表示没有Turn。
+
+    Returns:
+        有待决审批时为“ · 待审批 Ctrl+A”，有待答问题时为“ · 待回答 Ctrl+U”（Turn状态已是对应的
+        等待状态时为空串）；交互状态无法唯一确定时为“ · 交互状态异常 F1”；其余为空串。
+    """
 
     try:
         if pending_approval(state.thread_view) is not None and turn_status != "waiting_approval":
@@ -58,7 +73,16 @@ def _interaction_label(state: ProductControllerState, turn_status: str | None) -
 
 
 def _activity_text(state: ProductControllerState) -> str:
-    """状态栏开头的活动说明：未就绪时是阶段文案，否则是当前Turn正在做什么。"""
+    """生成状态栏开头的活动说明：未就绪时是阶段文案，否则是当前Turn正在做什么。
+
+    Args:
+        state: Controller快照。
+
+    Returns:
+        未就绪时为`_PHASE_LABELS`的文案；没有Turn时为“就绪”；请求进行中且有生成进度时为生成
+        阶段（如“正在生成修改内容”）；正在压缩较早的对话时说明这一点；否则为Turn状态的中文说明，
+        等待用户时附快捷键。
+    """
     if state.phase is not ControllerPhase.READY:
         return _PHASE_LABELS.get(state.phase, state.phase.value)
     turn = state.thread_view.current_turn if state.thread_view is not None else None
@@ -75,7 +99,17 @@ def _activity_text(state: ProductControllerState) -> str:
 def _cost_text(
     state: ProductControllerState, usage: UsageCostView, in_flight: InFlightRequest | None
 ) -> str:
-    """费用栏：本地端点显示0元，没有牌价显示未知，否则按牌价估算本轮的费用上限。"""
+    """生成费用栏：本地端点显示0元，没有牌价显示未知，否则按牌价估算本轮的费用上限。
+
+    Args:
+        state: Controller快照，提供计价方式与牌价。
+        usage: 本轮已结算的用量（Provider报告的Token数）。
+        in_flight: 进行中请求的估算；None表示没有请求在进行或还没有进度。
+
+    Returns:
+        “本地 0 元”、“费用未知”、“费用≤¥…”或请求进行中的“费用≈¥…”；有中断的模型请求时写成
+        “已知费用≤¥… · 另有中断的请求可能已计费”。
+    """
     if state.pricing == "free":
         return "本地 0 元"
     if state.list_price is None:
@@ -94,7 +128,16 @@ def _cost_text(
 
 
 def _tokens_text(usage: UsageCostView, in_flight: InFlightRequest | None) -> str:
-    """已结算的用量照实显示；请求进行中时加上这次请求的估算并标明“约”。"""
+    """生成用量文字：已结算的用量照实显示；请求进行中时加上这次请求的估算并标明“约”。
+
+    Args:
+        usage: 本轮已结算的用量（Provider报告的Token数）。
+        in_flight: 进行中请求的估算；其Token数是由字节数估算的值，见`generation_estimate`。
+
+    Returns:
+        “N tokens”（千分位）；预算有累计Token上限（且不是`UNCAPPED_TOKENS`）时为“N/上限 tokens”；
+        估算值经`approximate`保留两到三位有效数字。
+    """
 
     if in_flight is None:
         used = f"{usage.total_tokens:,}"
@@ -106,7 +149,14 @@ def _tokens_text(usage: UsageCostView, in_flight: InFlightRequest | None) -> str
 
 
 def _status_text(state: ProductControllerState) -> str:
-    """状态栏整行：活动、模型与沙箱、本轮用量与费用、待处理的交互、最近一次错误。"""
+    """生成状态栏整行：活动、模型与沙箱、本轮用量与费用、待处理的交互、最近一次错误。
+
+    Args:
+        state: Controller快照。
+
+    Returns:
+        以“ · ”连接的一行文字；没有当前Turn时不含用量与费用，没有通知时不含错误。
+    """
     turn = state.thread_view.current_turn if state.thread_view is not None else None
     usage = usage_cost_view(state.thread_view)
     usage_text = ""
@@ -128,14 +178,27 @@ def _status_text(state: ProductControllerState) -> str:
 
 
 class ThreadList(ListView):
-    """会话列表，标签为创建时间、状态和轮数。"""
+    """会话列表，标签为创建时间、状态和轮数。
+
+    由`ProductMainView`创建；每个条目的id是`thread-<Thread ID的32位十六进制>`，
+    `ProductApp._select_thread`据此取回Thread身份。
+    """
 
     def __init__(self) -> None:
+        """创建空列表，组件id为`threads`。"""
         super().__init__(id="threads")
+        # 上次显示的（条目id，标签）；没有变化时不重建列表，避免闪烁与丢失滚动位置。
         self._labels: tuple[tuple[str, str], ...] = ()
 
     async def show(self, state: ProductControllerState) -> bool:
-        """只在标签变化时重建列表；选中会话用当前Turn的实时状态。"""
+        """只在标签变化时重建列表；选中会话用当前Turn的实时状态。
+
+        Args:
+            state: Controller快照。
+
+        Returns:
+            显示完成时为True；列表在重建途中被卸载时为False。
+        """
 
         turn = state.thread_view.current_turn if state.thread_view is not None else None
         labels = tuple(
@@ -173,8 +236,13 @@ class ThreadList(ListView):
 
 
 class ProductMainView(Widget):
-    """拥有基础Widget及其已渲染Revision，协议与Controller对其不可见。"""
+    """拥有基础Widget及其已渲染Revision，协议与Controller对其不可见。
 
+    由`ProductApp`创建；只在Textual的事件循环里调用。拆卸后拒绝迟到的快照，避免访问已卸载的
+    子组件。
+    """
+
+    # 主视图布局：会话列表宽28列（最窄20列），状态栏高度随内容，输入框停靠底部。
     DEFAULT_CSS = """
     ProductMainView { height: 1fr; layout: vertical; }
     #workspace { height: 1fr; }
@@ -184,7 +252,9 @@ class ProductMainView(Widget):
     """
 
     def __init__(self) -> None:
+        """创建主视图的子组件；输入框初始停用，等控制器就绪后启用。"""
         super().__init__()
+        # 已渲染快照的Revision；Revision不大于它的快照被忽略。-1表示还没有渲染过。
         self._rendered_revision = -1
         self._threads = ThreadList()
         self._conversation = TranscriptPane()
@@ -200,7 +270,11 @@ class ProductMainView(Widget):
         )
 
     def compose(self) -> ComposeResult:
-        """Textual在挂载时调用：会话列表与对话区并排，下面依次是运行指示、状态栏与输入框。"""
+        """Textual在挂载时调用：会话列表与对话区并排，下面依次是运行指示、状态栏与输入框。
+
+        Yields:
+            主视图的各个组件，按布局顺序。
+        """
         with Horizontal(id="workspace"):
             yield self._threads
             yield self._conversation
@@ -210,6 +284,11 @@ class ProductMainView(Widget):
 
     async def render_state(self, state: ProductControllerState) -> bool:
         """渲染一份快照：会话列表、对话、运行指示与状态栏。
+
+        状态栏重画后，之前`show_error`显示的错误已不在屏幕上，所以同时清除`error_code`。
+
+        Args:
+            state: 要渲染的快照。
 
         Returns:
             是否渲染了。视图没有挂载、快照不比已渲染的新，或渲染途中视图被卸载时为`False`。
@@ -229,16 +308,27 @@ class ProductMainView(Widget):
         return True
 
     def on_resize(self, event: events.Resize) -> None:
-        """Textual在尺寸变化时调用：窄于`NARROW_WIDTH`时收起会话列表，并按新宽度重新折行对话。"""
+        """Textual在尺寸变化时调用：窄于`NARROW_WIDTH`时收起会话列表，并按新宽度重新折行对话。
+
+        Args:
+            event: 尺寸变化事件，提供新的宽度（终端列）。
+        """
         self._threads.display = event.size.width >= NARROW_WIDTH
         # 布局更新后按新宽度重新折行，并回到最新内容。
         self.call_after_refresh(self._rewrap)
 
     def _rewrap(self) -> None:
+        """按当前宽度把最近一份快照的对话整体重绘；还没有快照或已卸载时什么也不做。"""
         if self._last_state is not None and self.is_attached:
             self._render_transcript(self._last_state, rewrap=True)
 
     def _render_transcript(self, state: ProductControllerState, *, rewrap: bool = False) -> None:
+        """把快照转成对话行交给对话区显示。
+
+        Args:
+            state: Controller快照。
+            rewrap: 为真时强制整体重绘（尺寸变化后）；为假时由对话区决定追加还是整体重绘。
+        """
         lines = transcript_lines(state.thread_view)
         self._conversation.show(lines, state.selected_thread_id, rewrap=rewrap)
 
@@ -273,7 +363,11 @@ class ProductMainView(Widget):
             self._composer.focus()
 
     def show_error(self, error: ProductUIError) -> None:
-        """在状态栏显示一条错误与F1提示；下一次渲染快照时被状态文字覆盖。"""
+        """在状态栏显示一条错误与F1提示；下一次渲染快照时被状态文字覆盖。
+
+        Args:
+            error: 操作失败的错误；它的错误码记为`error_code`，F1据此说明。
+        """
         if self.is_attached:
             self.error_code = error.code
             self._status.update(f"{error.code}：{error.message} · F1查看帮助")
