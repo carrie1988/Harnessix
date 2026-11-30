@@ -21,7 +21,6 @@ import os
 import sqlite3
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import asynccontextmanager
-from importlib.resources import files
 from pathlib import Path
 from uuid import UUID
 
@@ -34,6 +33,7 @@ from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.session import sqlite_history
 from harnessix.session.append_signal import AppendSignal
 from harnessix.session.errors import storage_errors
+from harnessix.session.migration_catalog import session_migrations
 from harnessix.session.parsed_projection_cache import ParsedProjectionCache, parse_projection
 from harnessix.session.sqlite_append import (
     append_in_transaction,
@@ -450,25 +450,21 @@ async def _apply_migrations(database: aiosqlite.Connection) -> None:
     )
     cursor = await database.execute("SELECT version, checksum FROM agent_migrations")
     applied = {row["version"]: row["checksum"] for row in await cursor.fetchall()}
-    root = files("harnessix.session.migrations")
-    migrations = sorted(
-        (m for m in root.iterdir() if m.name.endswith(".sql")), key=lambda m: m.name
-    )
-    versions = {int(m.name.split("_", 1)[0]) for m in migrations}
+    migrations = session_migrations()
+    versions = {migration.version for migration in migrations}
     if set(applied) - versions:
         raise KernelError("schema_too_new", "Session Schema 高于当前程序支持版本")
     if list(sorted(applied)) != list(range(1, len(applied) + 1)):
         raise KernelError("invalid_migration", "Session Migration 历史存在缺口")
     for migration in migrations:
-        version = int(migration.name.split("_", 1)[0])
-        sql = migration.read_text(encoding="utf-8")
-        checksum = hashlib.sha256(sql.encode()).hexdigest()
-        if version in applied:
-            if applied[version] != checksum:
+        if migration.version in applied:
+            if applied[migration.version] != migration.checksum:
                 raise KernelError("migration_changed", "已应用的 Migration 内容发生变化")
             continue
-        await _execute_migration(database, sql)
-        await database.execute("INSERT INTO agent_migrations VALUES (?, ?)", (version, checksum))
+        await _execute_migration(database, migration.sql)
+        await database.execute(
+            "INSERT INTO agent_migrations VALUES (?, ?)", (migration.version, migration.checksum)
+        )
 
 
 async def _execute_migration(database: aiosqlite.Connection, sql: str) -> None:

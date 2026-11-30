@@ -26,6 +26,7 @@ from harnessix.product_config.preflight.runner import run_product_preflight
 from harnessix.product_ui.cli import (
     _action_config,
     _chain_pricing,
+    _cleanup_command,
     _default_config,
     _default_state_directory,
     _preflight_request,
@@ -517,12 +518,12 @@ def _prepare(arguments: argparse.Namespace) -> _Launch | None:
         启动参数；未就绪时为`None`，调用方以`EXIT_NOT_READY`退出。
     """
 
-    preflight = run_product_preflight(
-        _preflight_request(arguments, mode="startup", require_tui=False)
-    )
+    request = _preflight_request(arguments, mode="startup", require_tui=False)
+    preflight = run_product_preflight(request)
     config = Path(arguments.config).absolute() if arguments.config else _default_config()
     if not preflight.ready:
-        print(startup_failure_text(preflight, config), file=sys.stderr)
+        cleanup = _cleanup_command(arguments, request)
+        print(startup_failure_text(preflight, config, cleanup_command=cleanup), file=sys.stderr)
         return None
     workspace = _workspace(arguments.workspace)
     state_root = (

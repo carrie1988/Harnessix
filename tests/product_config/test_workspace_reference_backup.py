@@ -382,11 +382,10 @@ async def test_foreign_historical_plan_or_identity_is_rejected(
     _assert_unpublished(root, destination)
 
 
-async def test_schema_one_inline_bytes_backup_and_restore_without_migration(
-    reference_state, tmp_path
-):
+async def test_schema_one_inline_bytes_backup_is_refused_as_old_data(reference_state, tmp_path):
+    # ADR 0200：存储版本"1"的事务库由旧版本写入，备份以旧数据的专门错误拒绝，原字节不变。
+    # 0.10.0b64及以前，这样的库原样备份并恢复，不做迁移。
     root, records = reference_state
-    plan_path = "workspace-transactions/blobs/" + _wire(root, records[0])["plan_ref"]["sha256"]
     payloads = [json.dumps(json.loads(record.model_dump_json()), indent=2) for record in records]
     with sqlite3.connect(root / WORKSPACE_DATABASE) as database:
         database.execute("UPDATE delivery_metadata SET value='1' WHERE key='schema_version'")
@@ -400,32 +399,14 @@ async def test_schema_one_inline_bytes_backup_and_restore_without_migration(
             "UPDATE workspace_transactions SET payload=? WHERE transaction_id=?",
             (payloads[-1], str(records[-1].transaction_id)),
         )
-    (root / plan_path).unlink()
     original_bytes = (root / WORKSPACE_DATABASE).read_bytes()
-    original_events = _events(root, records[0].transaction_id)
-    with SQLiteWorkspaceTransactionStore(root / "workspace-transactions", read_only=True) as store:
-        assert store.load(records[-1].transaction_id) == records[-1]
-        for record, payload in zip(records, payloads, strict=True):
-            decoded = store.decode_payload(payload)
-            assert decoded.record == record and decoded.references == ()
     destination = tmp_path / "backup"
-    manifest = await backup_product_state(root, destination)
+    with pytest.raises(KernelError) as error:
+        await backup_product_state(root, destination)
+    assert error.value.code == "product_backup_state_version_unsupported"
+    assert WORKSPACE_DATABASE in error.value.message
+    _assert_unpublished(root, destination)
     assert (root / WORKSPACE_DATABASE).read_bytes() == original_bytes
-    assert await verify_product_backup(root, destination) == manifest
-    result = await restore_product_state(
-        root, destination, restore_id=uuid4(), confirm_backup_id=manifest.backup_id
-    )
-    assert result.status == "restored"
-    for state in (root, destination / "state"):
-        assert _events(state, records[0].transaction_id) == original_events
-        with closing(sqlite3.connect(state / WORKSPACE_DATABASE)) as database:
-            assert database.execute(
-                "SELECT value FROM delivery_metadata WHERE key='schema_version'"
-            ).fetchone() == ("1",)
-            assert database.execute("SELECT payload FROM workspace_transactions").fetchone() == (
-                payloads[-1],
-            )
-        assert not (state / plan_path).exists()
 
 
 async def test_mixed_inline_and_reference_history_preserves_original_bytes(

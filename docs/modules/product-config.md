@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 175
-code_revision: 1db45d3c93e42f25ad0ce6a22c675d170a2277b2
+version: 176
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -334,6 +334,14 @@ supersedes: []
 > **范围说明**：产品侧的内置Git交付装配（来源与基准绑定、Checkpoint准备、审批关联、Git Review等）不在1.0范围内，
 > 其源码与测试已自主干移除并保留在标签`archive/parked-features-b62`；决策见
 > [ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)。
+
+## 当前增量：旧数据预检与“旧版本数据”的提示（ADR 0200）
+
+- 新子包[`state_format`](../../src/harnessix/product_config/state_format/__init__.py)：`find_old_state_format(directory)`按顺序只读检查`sessions.db`、`action-audit.db`、`execution-plans.db`、`workspace-transactions/transactions.db`与`process-owner/process-leases.db`，返回第一个由旧版本写成的Store与判定依据。规则只看存储版本、迁移集合与记录里的版本标记，不依赖各Store读取旧格式的代码；库用`sqlite_database.inspection_database`打开，库旁没有WAL辅助文件时以`immutable=1`打开，不创建任何文件。读不了的库与比当前更新的版本都不算旧数据，交给Store自己报错。
+- 入口：[`server.run_product_stdio`](../../src/harnessix/product_config/server.py)在取得状态目录独占锁之后、打开任何Store与启动恢复扫描之前调用`_require_owned_current_state`，命中时以`product_state_version_unsupported`拒绝；消息一行、不超过300个字符，写明Store、判定依据，以及用原版本`harnessix data export`导出、再`harnessix data delete`清理或改用另一个状态目录。`ProductPreflightRequest`新增`store_directory`（用户入口传状态目录下的`runtime`，`agent-server`不传），[`preflight/state_format.py`](../../src/harnessix/product_config/preflight/state_format.py)登记必需项`product_state_format`：通过为`product_state_format_current`，失败为`product_state_version_unsupported`、修复动作`export_and_delete_old_state`。
+- 停机备份：[`state_backup/validation.py`](../../src/harnessix/product_config/state_backup/validation.py)在完整性与Schema核对之前用同一组规则检查（受备份期限与取消约束），旧数据报`product_backup_state_version_unsupported`。Session库只接受完整的32个迁移（不再接受冻结的30、31项），全部事件与投影版本逐行必须是22（低于22为旧数据，高于22为`product_backup_state_invalid`）；事务库只接受存储版本"2"～"4"。Workspace事务记录的形状暂不在备份里检查：第1版规划器仍被测试夹具使用，删除它的批次一并打开。
+- 配置：[`codec.decode_product_config_bytes`](../../src/harnessix/product_config/codec.py)遇到以`harnessix.product-config/`开头、但不是v2（`allow_legacy`时也不是v1）的`spec_version`报`product_config_version_unsupported`，只看版本标记；预检对它使用修复动作`regenerate_config`。
+- 回滚归属核对（[`workspace_rollback.authorize_workspace_rollback`](../../src/harnessix/product_config/workspace_rollback.py)）遇到0.10.0b40及更早记录、当前语义复核不通过的修改时，传出`workspace_patch_recorded_by_old_version`，网关以“不能回滚”的固定消息公开。
 
 ## 可选规划装配（不改变默认产品入口）
 
@@ -2353,6 +2361,7 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 176 | ADR 0200增量 | 2026-11-30 | 旧数据预检子包`state_format`、`agent-server`持锁后的检查、预检项`product_state_format`；备份只接受当前版本（`product_backup_state_version_unsupported`）；配置其他版本报`product_config_version_unsupported`；回滚归属核对传出旧版本edit的错误码 |
 | 175 | ADR 0181增量与两处拒绝说明 | 2026-11-28 | 工作习惯升为`harnessix.working-habits/v3`（加一段“按说明从头写新代码”的做法，片段移到[`working_habits.py`](../../src/harnessix/product_config/working_habits.py)）；通用指令v7、外部边界指令v4与本机指令v5以同一段完成规则结尾（`_COMPLETION_AND_DELIVERY`，本机正文逐字节不变）；命令超过16384字节的拒绝改为固定措辞的`harnessix_command_too_long`（实际字节数、上限与改法），空白或含NUL为`harnessix_command_invalid`，`decode_run_command`/`decode_host_command`原样抛出校验错误交给参数反馈；`agent-server --unattended`的注释写明评测协议运行器也传入 |
 | 174 | ADR 0180增量 | 2026-11-28 | 无人值守启动的Server以`limits_notice=True`构造Runtime：Turn开头告知时限与调用上限，预算关口说明对所有Provider落为历史；交互启动不变，配置与Schema不变 |
 | 173 | ADR 0168第2版D6增量 | 2026-11-18 | `action_runtime._process_supervisor`在POSIX上以`standby_owner=True`构造产品运行时的Supervisor，命令的Owner提前启动；Windows与直接构造的Supervisor不变，配置与Schema不变 |

@@ -16,7 +16,7 @@ from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.state_backup.validation import _SESSION_MIGRATION_CHECKSUMS
-from harnessix.session import sqlite as sqlite_module
+from harnessix.session import migration_catalog
 from harnessix.session.publication_seal import EventPublicationSeal
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import (
@@ -597,7 +597,8 @@ async def test_frozen_v30_reader_fails_closed_on_v31_marker_without_writes(tmp_p
                 # 固定旧Reader完整v30集合，不能仅排除0031后暗中接纳未来迁移。
                 return iter(frozen_v30)
 
-        monkeypatch.setattr(sqlite_module, "files", lambda _: V30Resources())
+        # 迁移清单由`migration_catalog`读取（ADR 0200），旧Reader的资源集合在那里替换。
+        monkeypatch.setattr(migration_catalog, "files", lambda _: V30Resources())
         with raises_code("schema_too_new"):
             await store.initialize()
         assert business_rows(store.path) == before

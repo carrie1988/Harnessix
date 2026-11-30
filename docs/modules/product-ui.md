@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 83
-code_revision: 595d730e0158fb2ed85dc4f87545aeae292cec39
+version: 84
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - product
 modules:
@@ -43,6 +43,12 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：旧版本数据的启动说明与清理命令（ADR 0200）
+
+- [`cli._preflight_request`](../../src/harnessix/product_ui/cli.py)让启动预检同时检查状态目录下`runtime`里已有数据的格式。`harnessix code`与`harnessix exec`未通过时，[`startup_failure_text`](../../src/harnessix/product_ui/startup_failure.py)显示标题“状态目录里有旧版本写入的数据”与说明（较早版本写入，当前版本不能读取也不能导出，原数据没有被改动；用旧版本`harnessix data export`导出，再清理或用`--state-directory`换目录），并附一行“清理命令（会删除这个工作区的全部会话数据）：”加上`data_delete_command`拼出的完整命令：Windows按`subprocess.list2cmdline`、其他平台按`shlex.join`加引号，启动时显式给过`--state-directory`就带上它。界面不打开，服务端不启动。配置由其他版本写入时标题为“配置文件来自其他版本的 Harnessix”（修复动作`regenerate_config`）。
+- [`data_cli`](../../src/harnessix/product_ui/data_cli.py)的`export`与`diagnostics`在确认工作区没被占用之后、启动服务端之前只读检查，有旧数据时以JSON报告`product_state_version_unsupported`（诊断里记为`threads_error`，预检部分同样列出失败项）；`delete`不读取数据，照样能清理这样的目录。
+- F1任务失败帮助（[`error_help._TURN_HELP`](../../src/harnessix/product_ui/error_help.py)）新增`workspace_patch_recorded_by_old_version`：“这次修改由旧版本记录，不能回滚”，给出用`git diff`查看并手动还原的办法。
 
 ## 当前增量：批准已过期时说明原因（ADR 0142第2版）
 
@@ -1335,6 +1341,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 84 | ADR 0200增量 | 2026-11-30 | `code`与`exec`遇到旧版本数据时显示说明与完整清理命令；`data export/diagnostics`启动服务端前以JSON报告`product_state_version_unsupported`；F1新增旧版本修改不能回滚的帮助 |
 | 83 | ADR 0142第2版增量 | 2026-11-30 | 批准已过期（`execution_plan_stale`，含升级前批准的计划）时对话区写明原因：工作区文件、Harnessix 版本或沙箱与容器环境变化，Agent 会重新发起 |
 | 81 | ADR 0148第6版增量 | 2026-11-19 | 审批窗口所对应的审批已被处理（收尾拒绝、规则批准、本轮结束）时自动关闭；读取证据期间按`Ctrl+F`不再被交互门闩丢掉，收尾后不再为本轮弹审批窗口（`close_resolved_approval`、`InteractionPresenter.wrap_up`） |
 | 80 | ADR 0167增量 | 2026-11-17 | 压缩较早的对话时运行提示与底栏写“正在压缩较早的对话”和已用时（`projection`的`TransientItemStream.compaction`、`generation_estimate.compacting`） |

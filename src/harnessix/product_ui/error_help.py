@@ -245,6 +245,15 @@ _TURN_HELP: Final = {
             _DIAGNOSTICS,
         ),
         ProductErrorHelp(
+            "workspace_patch_recorded_by_old_version",
+            "这次修改由旧版本记录，不能回滚",
+            "要撤销的修改由 0.10.0b40 或更早的版本记录，当前版本无法复核它，所以不能自动回滚。",
+            "本轮已停止；工作区文件没有被改动。",
+            "需要撤销时，用 git diff 查看这个文件的改动并手动还原（例如 git checkout -- 文件），"
+            "再告诉 Agent 当前情况并继续。",
+            _DIAGNOSTICS,
+        ),
+        ProductErrorHelp(
             "uncertain_effect",
             "操作结果无法确认",
             "某个修改或命令执行时被中断，或者结果没能确认。",

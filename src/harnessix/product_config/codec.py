@@ -147,7 +147,9 @@ def decode_product_config_bytes(
 
     Raises:
         KernelError: `product_config_size`，正文为空、含NUL或超过字节上限；
-            `product_config_invalid`，JSON不合法、版本不受支持或内容不符合合同。
+            `product_config_version_unsupported`，`spec_version`是产品配置的其他版本（以
+            `harnessix.product-config/`开头，但不是v2，也不是`allow_legacy`时接受的v1）；
+            `product_config_invalid`，JSON不合法、没有可识别的版本或内容不符合合同。
             错误消息不含校验细节与文件内容。
     """
     try:
@@ -156,8 +158,14 @@ def decode_product_config_bytes(
         raise KernelError("product_config_size", "产品配置为空或超过字节上限") from None
     except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
         raise KernelError("product_config_invalid", "产品配置JSON或领域契约无效") from None
+    version = raw.get("spec_version")
+    if _is_unsupported_config_version(version, allow_legacy=allow_legacy):
+        raise KernelError(
+            "product_config_version_unsupported",
+            "产品配置文件由其他版本的 Harnessix 写入，当前版本只读取 harnessix.product-config/v2；"
+            "请运行 harnessix code configure 重新生成",
+        )
     try:
-        version = raw.get("spec_version")
         if version == "harnessix.product-config/v2":
             # 使用 JSON 校验路径保留 strict 模式，同时允许 JSON Array 映射为不可变 Tuple。
             return ProductConfigV2.model_validate_json(text, strict=True)
@@ -166,6 +174,28 @@ def decode_product_config_bytes(
         raise ValueError("unsupported version")
     except (UnicodeError, json.JSONDecodeError, ValidationError, ValueError, RecursionError):
         raise KernelError("product_config_invalid", "产品配置JSON或领域契约无效") from None
+
+
+def _is_unsupported_config_version(version: object, *, allow_legacy: bool) -> bool:
+    """判断`spec_version`是否表明这是本产品配置的另一个版本（ADR 0200）。
+
+    只看版本标记，不解析其余字段：以`harnessix.product-config/`开头的字符串就是产品配置的版本标记。
+    当前版本只读取v2；`allow_legacy`为真时v1仍由迁移与预检识别。不是这种形状的值（缺失、类型不对、
+    其他前缀）不算“版本不受支持”，按配置无效处理。
+
+    Args:
+        version: 配置JSON顶层`spec_version`的值，任意类型。
+        allow_legacy: 调用方是否仍接受v1配置。
+
+    Returns:
+        是产品配置的版本标记、却不是本次能读取的版本时为True。
+    """
+    if not isinstance(version, str) or not version.startswith("harnessix.product-config/"):
+        return False
+    readable = {"harnessix.product-config/v2"}
+    if allow_legacy:
+        readable.add("harnessix.product-config/v1")
+    return version not in readable
 
 
 def _private_file(path: Path) -> tuple[int, ...] | None:

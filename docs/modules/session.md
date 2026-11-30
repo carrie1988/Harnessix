@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 25
-code_revision: b071356d5f014679a9b3bdf6ef0671bb4e2560db
+version: 26
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -40,6 +40,12 @@ supersedes: []
 ---
 
 # Session模块设计
+
+## 当前增量：迁移清单单一入口与冻结的当前格式（ADR 0200）
+
+- 新模块[`migration_catalog.py`](../../src/harnessix/session/migration_catalog.py)：`session_migrations()`按文件名顺序读出随程序发布的迁移（版本号、SQL文本、SHA-256），`current_migration_checksums()`给出当前完整集合；`CURRENT_EVENT_SCHEMA_VERSION`与`CURRENT_PROJECTION_VERSION`都是22。[`_apply_migrations`](../../src/harnessix/session/sqlite.py)改用这份清单，版本号、摘要算法与执行顺序都不变。
+- beta阶段当前格式冻结（32个迁移、事件v22、投影与Seal 22），不压缩迁移、不重新编号。产品打开`sessions.db`之前由[`product_config/state_format/session_store.py`](../../src/harnessix/product_config/state_format/session_store.py)只读判断，命中下列任一条即以`product_state_version_unsupported`拒绝、库不改动：已应用的迁移不是完整的32个（真子集或摘要不同；含更高版本时仍由本模块报`schema_too_new`）；签名检查点的投影版本低于22或缺少该字段；某个Thread序号1的事件低于v22；含`process_output`、`batch_plan`、`batch_effect`用途的Artifact。
+- 本模块的兼容读取（事件v1–v21、投影1–21、Seal 20–21、部分迁移集合原地升级）暂时保留，按[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节分批删除。
 
 ## 当前增量：投影读取少算一次摘要、写入方预填解析结果（ADR 0168第3版D1、D2、D4）
 
@@ -657,6 +663,7 @@ Turn热路径上运行。带来源认证的Store先校验Store身份和投影Sea
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 26 | ADR 0200增量 | 2026-11-30 | 迁移清单收进`migration_catalog`（`_apply_migrations`行为不变）；记录当前格式冻结与产品打开`sessions.db`之前的旧数据预检规则 |
 | 21 | ADR 0133增量 | 2026-11-11 | 投影解析结果按原字节摘要复用：每次读取的摘要、MAC与SQL校验不变，原字节未变时不再解析；启动恢复扫描不经过缓存；Reducer改为结构共享见Agent模块设计 |
 | 24 | ADR 0183增量 | 2026-11-29 | 同库连接的等锁上限从5秒提高到60秒（`SESSION_LOCK_WAIT_MILLISECONDS`），协议命令账本的连接用相同的值；超过上限仍是`storage_busy`，不自动重试 |
 | 23 | ADR 0168第3版增量 | 2026-11-18 | 认证读取只算一次投影摘要；写入方预填解析结果（抽样严格核对）；追加的期望序号取自投影行（D1、D2、D4） |
