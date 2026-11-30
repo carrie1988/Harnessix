@@ -677,8 +677,8 @@ class AgentRuntime:
         流程：
         1. 对`_active`中每个Turn置位取消令牌（用户级取消：执行方在下一个检查点以`cancelled`
            终结Turn），并等待执行这些Turn的Task全部结束；Task的异常被收集，不在这里抛出。
-        2. 依次取得再释放每个Thread锁：答复审批、答复提问、Steering等命令不登记在`_active`中，
-           它们可能仍在锁内提交，必须等它们提交完。
+        2. 依次取得再释放每个Thread锁：答复审批、答复提问、Steering与Thread操作不登记在
+           `_active`中，关闭开始时仍持有锁的命令必须先提交完。
         3. 关闭Trusted Action协调器，停止Artifact回收器。
         4. 退出宿主身份上下文（`runtime_owner`），把`async with`块的异常信息原样转交。
 
@@ -787,7 +787,7 @@ class AgentRuntime:
         `Exception`被忽略，不影响其他订阅者。
 
         Args:
-            delta: 协作者（模型采样等）发出的文本增量。
+            delta: 内核协作者发出的live-only增量：模型正文、思考预览、生成进度与压缩提示。
         """
         self._on_delta(delta)
         for listener in tuple(self._delta_listeners):
@@ -808,7 +808,7 @@ class AgentRuntime:
 
         Raises:
             KernelError: `runtime_closed`；检查未通过或没有做完时为输入侧错误码
-                （`public_input_secret_leak`、`public_input_limit`等，见`INPUT_FAILURE_CODES`）。
+                （`INPUT_FAILURE_CODES`的值之一，例如`public_input_secret_leak`）。
         """
         self._ensure_open()
         await protect_input(self._services.public_output_protection, value, CancelToken())
@@ -824,7 +824,8 @@ class AgentRuntime:
 
         Raises:
             KernelError: `runtime_closed`；检查未通过或没有做完时为输出侧错误码
-                （`public_output_secret_leak`、`public_output_limit`等）。
+                （`public_output_secret_leak`、`public_output_secret_unavailable`、
+                `public_output_limit`、`public_output_timeout`、`public_output_protection_failed`）。
         """
         self._ensure_open()
         await protect_json(self._services.public_output_protection, value, CancelToken())
@@ -1539,7 +1540,7 @@ class AgentRuntime:
 
         Args:
             thread_id: Turn所在的Thread。
-            turn_id: 可能停在审批的Turn。
+            turn_id: 要检查是否停在审批的Turn。
 
         Returns:
             提交了决定，或审批已被他人决定时为True；没有可由宿主决定的审批时为False。
