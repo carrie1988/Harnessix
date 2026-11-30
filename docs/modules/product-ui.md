@@ -229,6 +229,7 @@ supersedes: []
 - **“已运行”不再归零（HX-08）。** [`ActivityIndicator.follow`](../../src/harnessix/product_ui/activity_indicator.py)在Turn离开运行状态时丢掉了起点。沙箱命令的自动批准也会经过约40毫秒的`waiting_approval`，所以实际显示的是“距上一条命令的时间”。现在等待用户时只隐藏、保留同一轮的起点，等待审批的时间计入，与本轮时间上限的口径一致；换了Turn才重新计时。
 - **配置目录不合规时说清楚（HX-12）。** [`configure_cli`](../../src/harnessix/product_ui/configure_cli.py)遇到`product_config_permissions`时由`_config_directory_problem`指出是哪个目录、当前权限、需要的权限和修正命令；错误码与`--json`输出不变，判断不出原因时沿用原提示。
 - **诊断与导出可以指定状态目录（HX-07）。** [`data_cli`](../../src/harnessix/product_ui/data_cli.py)的`export`、`diagnostics`增加`--state-directory`，规则与`harnessix code`相同；一个会话也没读到时，回执增加`threads: 0`、所查的`state_directory`和一句提示，避免把空结果当成没有问题。
+- **列出与删除也认状态目录（0.10.0b64）。** `list`、`delete`增加`--state-directory`，`given_state_directory`按`harnessix code`的规则取它或`HARNESSIX_PRODUCT_STATE_DIRECTORY`。`list`在默认目录的各项之外追加这一项（带`state_directory`）；`delete --workspace`按同一规则找目录，`--fingerprint`仍只指默认目录。默认目录以外的目标必须通过`is_state_directory`（有`runtime`子目录和`state_owner_anchor`锁目录）才列出或删除，否则`data_workspace_missing`，防止把填错的项目目录整个删除；确认口令是目录名。没有给出状态目录时与此前完全相同。此前`list`看不到、`delete`删不掉用自定义状态目录跑过的会话。
 - **被取消的命令显示“已取消”（HX-10）。** [`tool_result_text`](../../src/harnessix/product_ui/tool_summary.py)对`process_cancelled`只显示“已取消”：这是用户要的结果，不再套用“失败：说明（错误码）”的格式把写给审计的说明原样展示出来。
 - **连接失败后怎样继续（HX-05）。** [`rendering`](../../src/harnessix/product_ui/rendering.py)的`provider_transport`一行补上“已完成的修改都保留着，直接发送‘继续’就能接着做”。
 

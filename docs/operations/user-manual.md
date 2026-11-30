@@ -776,6 +776,8 @@ harnessix exec --workspace /path/to/repo --trust-workspace \
 
 删除需要用 `--confirm` 再次给出目录指纹。指纹可以从 `data list` 获得；指纹不对时，错误信息会给出正确的值，核对后再运行一次即可。输出文件已存在时，`export` 和 `diagnostics` 会拒绝覆盖。
 
+启动 `harnessix code` 时用过 `--state-directory`（或设置了 `HARNESSIX_PRODUCT_STATE_DIRECTORY`）的话，`data list` 和 `data delete` 也认同一个目录：`list` 加上 `--state-directory 目录` 会多列出这个目录（带 `state_directory` 路径）；`delete --workspace 仓库 --state-directory 目录 --confirm 目录名` 删除这个目录里的会话数据，确认口令是目录名。为防止填错路径，这个目录里必须有 Harnessix 的状态（`runtime` 子目录和状态锁），否则提示没有找到数据、不删除任何东西。`--fingerprint` 始终指默认目录 `~/.harnessix/workspaces` 下的目录。
+
 ---
 
 ## 13. 状态备份与恢复

@@ -97,6 +97,107 @@ def test_delete_refuses_symlinks(tmp_path: Path) -> None:
     assert other.is_dir()
 
 
+def _explicit_state(path: Path) -> Path:
+    """用`--state-directory`或环境变量跑过`harnessix code`的目录：带runtime与状态锚。"""
+
+    (path / "runtime").mkdir(parents=True, mode=0o700)
+    (path / "runtime" / "sessions.db").write_bytes(b"123")
+    with product_state_owner(path / "runtime"):
+        pass
+    return path
+
+
+def _run_data(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, object]:
+    code = 0
+    try:
+        data_cli.data_main(list(argv))
+    except SystemExit as exited:
+        code = int(exited.code or 0)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_list_also_shows_the_state_directory_given_like_harnessix_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 0.10.0b63及以前：list只看~/.harnessix/workspaces，不认--state-directory与环境变量，用过自定义
+    # 状态目录的会话列不出来。
+    root = tmp_path / "root"
+    _state(root)
+    custom = _explicit_state(tmp_path / "custom")
+    monkeypatch.setattr(data_cli, "workspaces_root", lambda: root)
+    monkeypatch.delenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", raising=False)
+    for argv, environment in ((("--state-directory", str(custom)), None), ((), str(custom))):
+        if environment is not None:
+            monkeypatch.setenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", environment)
+        code, entries = _run_data(capsys, "list", *argv)
+        assert code == 0 and isinstance(entries, list)
+        assert [item["fingerprint"] for item in entries] == [_FINGERPRINT, "custom"]
+        assert entries[1]["state_directory"] == str(custom)
+    # 不是状态目录（没有runtime与状态锚）时不列出，只列默认目录。
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    code, entries = _run_data(capsys, "list", "--state-directory", str(plain))
+    assert code == 0 and isinstance(entries, list)
+    assert [item["fingerprint"] for item in entries] == [_FINGERPRINT]
+
+
+def test_delete_follows_the_same_state_directory_rule_as_harnessix_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 0.10.0b63及以前：delete不认--state-directory与环境变量，自定义状态目录里的会话删不掉。
+    monkeypatch.setattr(data_cli, "workspaces_root", lambda: tmp_path / "root")
+    monkeypatch.delenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", raising=False)
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    flagged = _explicit_state(tmp_path / "flagged")
+    given = ("--workspace", str(workspace), "--state-directory", str(flagged))
+    code, result = _run_data(capsys, "delete", *given, "--confirm", "x")
+    assert code == 2 and flagged.is_dir()
+    assert result == {
+        "code": "data_delete_unconfirmed",
+        "message": "确认删除请加上 --confirm flagged",
+    }
+    code, result = _run_data(capsys, "delete", *given, "--confirm", "flagged")
+    assert code == 0 and result == [{"deleted": "flagged"}] and not flagged.exists()
+
+    configured = _explicit_state(tmp_path / "configured")
+    monkeypatch.setenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", str(configured))
+    code, result = _run_data(
+        capsys, "delete", "--workspace", str(workspace), "--confirm", "configured"
+    )
+    assert code == 0 and result == [{"deleted": "configured"}] and not configured.exists()
+    # --fingerprint只指默认目录下的目录，环境变量不改变它（与此前相同）：默认目录下没有就报找不到。
+    other = _explicit_state(tmp_path / "other")
+    monkeypatch.setenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", str(other))
+    code, result = _run_data(
+        capsys, "delete", "--fingerprint", _FINGERPRINT, "--confirm", _FINGERPRINT
+    )
+    assert code == 2 and result["code"] == "data_workspace_missing"  # type: ignore[index]
+    assert other.is_dir()
+
+
+def test_delete_refuses_a_given_directory_that_is_not_a_harnessix_state_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 用户给出的目录可能填错（例如项目目录）：没有runtime与状态锚时一律不删。
+    monkeypatch.setattr(data_cli, "workspaces_root", lambda: tmp_path / "root")
+    plain = tmp_path / "project"
+    (plain / "runtime").mkdir(parents=True)
+    (plain / "keep.txt").write_text("keep", encoding="utf-8")
+    code, result = _run_data(
+        capsys,
+        "delete",
+        "--workspace",
+        str(plain),
+        "--state-directory",
+        str(plain),
+        "--confirm",
+        "project",
+    )
+    assert code == 2 and result["code"] == "data_workspace_missing"  # type: ignore[index]
+    assert (plain / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+
 def _thread(*, error: bool = False) -> ThreadView:
     now = datetime.now(UTC)
     return ThreadView(
