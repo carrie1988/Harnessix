@@ -1513,7 +1513,9 @@ uv run harnessix config diagnose \
 - `--state-database`可选，提供时保存Snapshot和`loaded`事件，即使报告`ready=false`；
 - stdout输出一行排序JSON报告；
 - `ready=true`退出0，`ready=false`退出2；
-- 稳定错误写stderr并退出2。
+- 稳定错误写stderr并退出2；
+- 配置仍是v1时报`product_config_migration_required`，提示先运行`config migrate`（0.10.0b64起；此前按只认v2的方式读取，
+  报笼统的`product_config_invalid`）。stdio Agent Server在预检之后读取配置时同样认出v1。
 
 ### 32.2 显式迁移
 
@@ -2728,7 +2730,9 @@ Sandbox Profile摘要不变；配置后路径进入两级摘要，变化需新�
 再发一次带单个数组参数工具的补全（按思考协议关闭思考），检查是否发起工具调用、参数是否为合法JSON且数组未被
 编码成字符串（后者报告warning，提示开启`normalize_tool_arguments`）。探测与模型请求走同一路由：只经Provider配置的
 `proxy_url`或`HTTPS_PROXY`等环境变量（`models/proxy.py`），不读取系统代理设置，避免探测通过而任务连不上；只有SOCKS代理时给出警告；API Key只放请求头，
-结果不含密钥；任一项failed时doctor退出码为2。验证见
+结果不含密钥；任一项failed时doctor退出码为2。响应不是预期形状（模型列表不是对象、`data`为null、
+`id`不可哈希、补全回复的`message`为null或整个回复不是对象）时，该步记为failed、详情为异常类型名，
+不再以异常退出（0.10.0b64起；此前`AttributeError`/`TypeError`没有被捕获）。验证见
 [`test_endpoint_probe.py`](../../tests/product_config/test_endpoint_probe.py)。
 
 ### Process Profile快照工作区与环境预设

@@ -10,6 +10,11 @@
 - 终端界面启动时没连上 Agent 服务（例如服务启动失败），按界面提示的 Ctrl+R 现在能重新连接，并打开上次选中的会话。此前按下后总是报“产品控制器未接收新操作”，只能退出重开
 - 按 F1 显示的是屏幕上当前这条错误的帮助。此前操作出过一次错之后，F1 一直显示那条错误的帮助：即使之后一切正常、或者任务因为别的原因（例如 API Key 错误）失败，也看不到对应的说明
 - Windows 上读取命令输出时如果出错，这条命令现在会结束并报告输入输出错误，不再在命令退出后一直不返回
+- `harnessix code doctor --probe-model` 遇到模型服务返回了意料之外的内容（例如模型列表是一个数组、`data` 为空值，或回复里没有消息）时，现在报告为一次失败的检查，而不是程序报错退出。三个平台相同
+- `harnessix config diagnose` 遇到旧格式（v1）的配置文件时，现在提示“需要先迁移”（`product_config_migration_required`），而不是笼统的“配置无效”，你可以直接运行 `harnessix config migrate`。三个平台相同
+- `~/.harnessix/mcp.json` 读不了（没有读权限，或者那个位置是一个目录）时，`harnessix mcp list`、`code doctor` 现在提示“mcp.json 无法读取”，而不是“不是合法 JSON”，免得你去改一个内容本来没问题的文件。三个平台相同
+- 同一个工作区状态目录被两种系统共用时（例如用 `HARNESSIX_PRODUCT_STATE_DIRECTORY` 指向共享目录，在 Windows 和 macOS/Linux 上都用），在一边选“以后不再询问”或用 `harnessix code approvals --remove` 撤销规则，不再把另一边保存的规则一起删掉
+- 启动 `harnessix code` 时用过 `--state-directory`（或设置了 `HARNESSIX_PRODUCT_STATE_DIRECTORY`）的话，`harnessix data list` 现在能列出这个目录，`harnessix data delete` 也能删除其中的会话数据，与 `data export`、`data diagnostics` 认同一个目录。此前 `list` 看不到、`delete` 删不掉。为防止填错路径误删，指定的目录里必须有 Harnessix 的状态才会删除，确认口令是目录名。三个平台相同
 
 ### 代码结构整理
 

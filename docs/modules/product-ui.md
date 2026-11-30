@@ -236,6 +236,7 @@ supersedes: []
 - **“已运行”不再归零（HX-08）。** [`ActivityIndicator.follow`](../../src/harnessix/product_ui/activity_indicator.py)在Turn离开运行状态时丢掉了起点。沙箱命令的自动批准也会经过约40毫秒的`waiting_approval`，所以实际显示的是“距上一条命令的时间”。现在等待用户时只隐藏、保留同一轮的起点，等待审批的时间计入，与本轮时间上限的口径一致；换了Turn才重新计时。
 - **配置目录不合规时说清楚（HX-12）。** [`configure_cli`](../../src/harnessix/product_ui/configure_cli.py)遇到`product_config_permissions`时由`_config_directory_problem`指出是哪个目录、当前权限、需要的权限和修正命令；错误码与`--json`输出不变，判断不出原因时沿用原提示。
 - **诊断与导出可以指定状态目录（HX-07）。** [`data_cli`](../../src/harnessix/product_ui/data_cli.py)的`export`、`diagnostics`增加`--state-directory`，规则与`harnessix code`相同；一个会话也没读到时，回执增加`threads: 0`、所查的`state_directory`和一句提示，避免把空结果当成没有问题。
+- **列出与删除也认状态目录（0.10.0b64）。** `list`、`delete`增加`--state-directory`，`given_state_directory`按`harnessix code`的规则取它或`HARNESSIX_PRODUCT_STATE_DIRECTORY`。`list`在默认目录的各项之外追加这一项（带`state_directory`）；`delete --workspace`按同一规则找目录，`--fingerprint`仍只指默认目录。默认目录以外的目标必须通过`is_state_directory`（有`runtime`子目录和`state_owner_anchor`锁目录）才列出或删除，否则`data_workspace_missing`，防止把填错的项目目录整个删除；确认口令是目录名。没有给出状态目录时与此前完全相同。此前`list`看不到、`delete`删不掉用自定义状态目录跑过的会话。
 - **被取消的命令显示“已取消”（HX-10）。** [`tool_result_text`](../../src/harnessix/product_ui/tool_summary.py)对`process_cancelled`只显示“已取消”：这是用户要的结果，不再套用“失败：说明（错误码）”的格式把写给审计的说明原样展示出来。
 - **连接失败后怎样继续（HX-05）。** [`rendering`](../../src/harnessix/product_ui/rendering.py)的`provider_transport`一行补上“已完成的修改都保留着，直接发送‘继续’就能接着做”。
 
@@ -249,7 +250,8 @@ supersedes: []
 ## 当前增量：沙箱外命令减少询问（ADR 0128，0.10.0b14）
 
 - 用户决定（2026-11-11）：Windows不做操作系统级沙箱，参考Claude Code减少询问。服务端策略不变，自动批准发生在交互客户端并写明原因；无人值守的`exec`不使用这些规则。
-- [`approval_rules.py`](../../src/harnessix/product_ui/approval_rules.py)：`CommandRules`绑定工作区与规则文件（工作区状态目录下的`approval-rules.json`，私有JSON，按Shell种类保存），`reason(cmd)`依次判断内置只读命令（文本判断见[产品配置模块设计](product-config.md)的`command_rules`，再把路径解析符号链接复核）和用户保存的前缀，`offer(cmd)`给出可以保存的前缀。只对`host_command.*`的进程审批生效。
+- [`approval_rules.py`](../../src/harnessix/product_ui/approval_rules.py)：`CommandRules`绑定工作区与规则文件（工作区状态目录下的`approval-rules.json`，私有JSON，按Shell种类保存），`reason(cmd)`依次判断内置只读命令（文本判断见[产品配置模块设计](product-config.md)的`command_rules`，再把路径解析符号链接复核）和用户保存的前缀，`offer(cmd)`给出可以保存的前缀。只对`host_command.*`的进程审批生效。`save_rules`只替换当前Shell的条目，
+  同一文件里其他Shell保存的条目原样保留（0.10.0b64起；此前保存或`approvals --remove`会把它们丢掉）。
 - [`ApprovalAutomation`](../../src/harnessix/product_ui/approval_automation.py)增加`command_rules`：`reason(pending)`返回自动批准的原因（本会话规则、只读命令、匹配保存的规则），`remember(pending)`在有可保存前缀时长期保存，否则沿用本会话的完全相同匹配。
 - 审批窗口第二个按钮的文案由模块函数`_remember_label`决定：修改类“批准并自动接受本会话的修改”，命令可保存规则时“批准并以后不再询问：<前缀> *”，否则“批准并在本会话允许相同操作”。`ProductController`接收`automation`并暴露`rule_offer`；F1帮助的条目选择合并为一次`current_error_help`调用，`InteractionPresenter`不增长。
 - [`approvals_cli.py`](../../src/harnessix/product_ui/approvals_cli.py)：`harnessix code approvals [工作区] [--remove 序号]`列出、撤销规则。
@@ -378,6 +380,8 @@ supersedes: []
 
 - `harnessix mcp list|trust|untrust`由[`mcp_cli.py`](../../src/harnessix/product_ui/mcp_cli.py)解析参数，状态来自`product_config/mcp_status.py`，读取`~/.harnessix/mcp.json`，不读写状态库：
   - `list`逐个列出Server的状态（已信任、未信任、定义已变化、不可用）、解析后的命令和参数；配置文件本身无效时写到stderr并返回2。
+    读不了文件（没有读权限、路径是目录）时报`mcp_config_unreadable`“mcp.json 无法读取”，只有内容解析失败才报“不是合法 JSON”
+    （0.10.0b64起；此前两者都报后者）。
   - `trust <id>`先打印命令、参数和所需环境变量的名称（不打印值），说明它以用户权限在本机运行，再把定义指纹写入`~/.harnessix/mcp-trust.json`；定义或命令文件变化后需要重新信任。
   - `untrust <id>`删除该Server的信任记录。
 - `code doctor`文本在检查结果之后追加MCP小节（`mcp_doctor_lines`），没有配置时不输出；JSON报告不变。

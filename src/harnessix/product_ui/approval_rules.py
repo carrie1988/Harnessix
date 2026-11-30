@@ -10,7 +10,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from harnessix.product_config.command_rules import (
     ShellFamily,
@@ -42,20 +42,24 @@ def native_shell() -> ShellFamily:
     return "powershell" if os.name == "nt" else "posix"
 
 
-def load_rules(store: Path, shell: ShellFamily) -> tuple[tuple[str, ...], ...]:
-    """读取当前Shell的规则；文件缺失或损坏都按没有规则处理，回到逐条询问。"""
+def _entries(store: Path) -> list[Any]:
+    """文件里的全部规则条目（各Shell都在）；文件缺失或损坏时为空表。"""
 
     try:
         document = json.loads(store.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ()
+        return []
     if not isinstance(document, dict) or document.get("spec_version") != _SPEC_VERSION:
-        return ()
+        return []
     entries = document.get("rules")
-    if not isinstance(entries, list):
-        return ()
+    return entries if isinstance(entries, list) else []
+
+
+def load_rules(store: Path, shell: ShellFamily) -> tuple[tuple[str, ...], ...]:
+    """读取当前Shell的规则；文件缺失或损坏都按没有规则处理，回到逐条询问。"""
+
     rules: list[tuple[str, ...]] = []
-    for entry in entries[:MAX_RULES]:
+    for entry in _entries(store)[:MAX_RULES]:
         prefix = entry.get("prefix") if isinstance(entry, dict) else None
         if (
             isinstance(prefix, list)
@@ -68,15 +72,21 @@ def load_rules(store: Path, shell: ShellFamily) -> tuple[tuple[str, ...], ...]:
 
 
 def save_rules(store: Path, shell: ShellFamily, rules: tuple[tuple[str, ...], ...]) -> None:
-    """把规则整份写回文件（原子替换，仅当前用户可读写），每条都记为`shell`的规则。
+    """替换`shell`这一种Shell的规则并原子写回文件（仅当前用户可读写）；其他Shell的条目原样保留。
 
-    整份覆盖：文件里只留下传入的这些规则。调用方应在`serialized_update(store)`内读出、修改再写回。
+    规则按Shell种类保存：写入的是传入的`rules`（每条记为`shell`的规则），再接上文件里其他Shell已有的条目，
+    合起来最多保留`MAX_RULES`条，超出的部分丢弃。调用方应在`serialized_update(store)`内读出、修改再写回。
 
     Raises:
         OSError: 写入失败；原文件保持不变。
     """
-    entries = [{"prefix": list(prefix), "shell": shell} for prefix in rules[:MAX_RULES]]
-    write_private_json(store, {"spec_version": _SPEC_VERSION, "rules": entries})
+    entries: list[Any] = [{"prefix": list(prefix), "shell": shell} for prefix in rules]
+    entries += [
+        entry
+        for entry in _entries(store)
+        if isinstance(entry, dict) and entry.get("shell") != shell
+    ]
+    write_private_json(store, {"spec_version": _SPEC_VERSION, "rules": entries[:MAX_RULES]})
 
 
 def host_command(pending: PendingApproval) -> str | None:

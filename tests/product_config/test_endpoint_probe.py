@@ -7,6 +7,9 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import pytest
+
+from harnessix.product_config import endpoint_probe
 from harnessix.product_config.endpoint_probe import probe_chat_endpoint
 
 
@@ -72,3 +75,31 @@ def test_probe_warns_on_stringified_arrays_and_fails_on_missing_calls_or_model()
 def test_probe_reports_an_unreachable_endpoint() -> None:
     results = probe_chat_endpoint("http://127.0.0.1:9/v1", "m", "k", timeout=2)
     assert [(item.check, item.status) for item in results] == [("endpoint", "failed")]
+
+
+def _answers(listing: Any, reply: Any) -> Any:
+    """端点按URL返回给定的JSON值：模拟兼容层、网关或代理给出的非预期响应形状。"""
+
+    def request(url: str, *args: object) -> Any:
+        return listing if url.endswith("/models") else reply
+
+    return request
+
+
+def test_unexpected_response_shapes_are_failed_probes_not_crashes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 0.10.0b63及以前：模型列表不是对象、data为null、id不可哈希，或补全回复的message为null、
+    # 整个回复是数组时，探测抛出AttributeError/TypeError，doctor --probe-model以异常退出。
+    listed = {"data": [{"id": "m"}]}
+    for listing in ([], {"data": None}, {"data": [{"id": ["m"]}]}, "text"):
+        monkeypatch.setattr(endpoint_probe, "_request", _answers(listing, {}))
+        results = probe_chat_endpoint("http://endpoint.invalid/v1", "m", "k")
+        assert [(item.check, item.status) for item in results] == [("endpoint", "failed")]
+    for reply in ({"choices": [{"message": None}]}, [], {"choices": "x"}, {"choices": [None]}):
+        monkeypatch.setattr(endpoint_probe, "_request", _answers(listed, reply))
+        results = probe_chat_endpoint("http://endpoint.invalid/v1", "m", "k")
+        assert [(item.check, item.status) for item in results] == [
+            ("model", "passed"),
+            ("tool_call", "failed"),
+        ]

@@ -21,6 +21,7 @@ McpServerState = Literal["trusted", "untrusted", "changed", "unavailable"]
 # 问题码到用户可读说明；`mcp_env_missing:<变量名>`带参数，由mcp_problem_text单独处理。
 _PROBLEM_TEXT = {
     "mcp_config_too_large": "mcp.json 超过 64 KiB",
+    "mcp_config_unreadable": "mcp.json 无法读取（请检查文件权限，以及它是不是普通文件）",
     "mcp_config_invalid_json": "mcp.json 不是合法 JSON（或有重复字段）",
     "mcp_config_servers_missing": "mcp.json 缺少 mcpServers 对象",
     "mcp_server_id_invalid": "名称只能用字母开头，含字母、数字、下划线、点和连字符",

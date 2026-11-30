@@ -79,6 +79,60 @@ def list_workspaces(root: Path) -> list[dict[str, object]]:
     ]
 
 
+def is_state_directory(path: Path) -> bool:
+    """用户给出的目录确是产品状态目录：有runtime且产品取过状态锁。填错成项目目录时不列出、不删除。"""
+
+    runtime = path / "runtime"
+    return (
+        path.is_dir()
+        and not path.is_symlink()
+        and runtime.is_dir()
+        and state_owner_anchor(runtime).is_dir()
+    )
+
+
+def given_state_directory(arguments: argparse.Namespace) -> Path | None:
+    """按`harnessix code`的规则给出的状态目录：--state-directory优先，其次环境变量。"""
+
+    if getattr(arguments, "state_directory", None):
+        return Path(arguments.state_directory).absolute()
+    configured = os.getenv("HARNESSIX_PRODUCT_STATE_DIRECTORY")
+    return Path(configured).absolute() if configured else None
+
+
+def _list(root: Path, given: Path | None) -> list[dict[str, object]]:
+    entries = list_workspaces(root)
+    if given is not None and given.parent != root and is_state_directory(given):
+        entries.append(
+            {
+                "fingerprint": given.name,
+                "size_bytes": _directory_size(given),
+                "modified": int(given.stat().st_mtime),
+                "state_directory": str(given),
+            }
+        )
+    return entries
+
+
+def _delete(root: Path, arguments: argparse.Namespace) -> str:
+    """按`harnessix code`的规则找状态目录：--state-directory优先，其次环境变量（--fingerprint时不看
+    环境变量，它只指默认目录下的目录），否则是默认目录下该工作区的指纹目录。确认口令都是目录名。
+    """
+
+    use_given = arguments.state_directory or not arguments.fingerprint
+    given = given_state_directory(arguments) if use_given else None
+    if given is None:
+        fingerprint = arguments.fingerprint or workspace_identity_fingerprint(
+            str(Path(arguments.workspace).resolve())
+        )
+        delete_workspace_state(root, fingerprint, confirm=arguments.confirm)
+        return str(fingerprint)
+    if given.parent != root and not is_state_directory(given):
+        raise ProductUIError("data_workspace_missing", "没有找到该工作区的数据")
+    delete_workspace_state(given.parent, given.name, confirm=arguments.confirm)
+    return given.name
+
+
 def delete_workspace_state(root: Path, fingerprint: str, *, confirm: str) -> None:
     """确认指纹一致且工作区没有运行中的宿主时，删除该工作区的全部会话数据。"""
 
@@ -288,12 +342,17 @@ def _diagnostics(arguments: argparse.Namespace) -> dict[str, object]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="harnessix data", description="管理本机的会话数据")
     commands = parser.add_subparsers(dest="operation", required=True)
-    commands.add_parser("list", help="列出各工作区的数据目录")
+    listing = commands.add_parser("list", help="列出各工作区的数据目录")
     delete = commands.add_parser("delete", help="删除一个工作区的全部会话数据")
     target = delete.add_mutually_exclusive_group(required=True)
     target.add_argument("--workspace")
     target.add_argument("--fingerprint")
     delete.add_argument("--confirm", required=True, help="再次输入目录指纹以确认删除")
+    for command in (listing, delete):
+        command.add_argument(
+            "--state-directory",
+            help="启动 harnessix code 时用过 --state-directory 的话，这里填同一个目录",
+        )
     for name, text in (("export", "导出完整会话"), ("diagnostics", "生成不含正文的诊断信息")):
         command = commands.add_parser(name, help=text)
         command.add_argument("workspace", nargs="?", default=".")
@@ -327,13 +386,9 @@ def _run(arguments: argparse.Namespace) -> Iterable[object]:
     """执行子命令并返回要打印的结果；`export`与`diagnostics`把内容写入新文件，只返回回执。"""
     root = workspaces_root()
     if arguments.operation == "list":
-        return list_workspaces(root)
+        return _list(root, given_state_directory(arguments))
     if arguments.operation == "delete":
-        fingerprint = arguments.fingerprint or workspace_identity_fingerprint(
-            str(Path(arguments.workspace).resolve())
-        )
-        delete_workspace_state(root, fingerprint, confirm=arguments.confirm)
-        return [{"deleted": fingerprint}]
+        return [{"deleted": _delete(root, arguments)}]
     output = Path(arguments.output).absolute()
     workspace = _workspace(arguments.workspace)
     threads: object
