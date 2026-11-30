@@ -15,16 +15,19 @@ from harnessix.protocol.contracts import (
 )
 from harnessix.sdk.errors import AgentSDKError
 
+# Response里JSON值的最大嵌套层数，与服务端解码入站帧时的上限相同。
 _MAX_RESPONSE_JSON_DEPTH = 64
 
 
 def _reject_response_constant(value: str) -> None:
+    """拒绝`NaN`、`Infinity`、`-Infinity`：它们不是合法JSON，Python的解析器默认却会接受。"""
     raise ValueError(f"不支持的JSON常量：{value}")
 
 
 def _reject_response_duplicate_pairs(
     pairs: list[tuple[str, JsonValue]],
 ) -> dict[str, JsonValue]:
+    """拒绝含重复字段的对象：默认解析取最后一个值，重复字段可以让两端对同一帧理解不同。"""
     result: dict[str, JsonValue] = {}
     for key, value in pairs:
         if key in result:
@@ -34,6 +37,10 @@ def _reject_response_duplicate_pairs(
 
 
 def _validate_response_json_budget(value: JsonValue, *, depth: int = 1) -> None:
+    """递归核对已解析JSON值的嵌套深度与集合大小；越界时抛`ValueError`。
+
+    服务端的应答同样不可信：先限定规模，再交给合同校验。
+    """
     if depth > _MAX_RESPONSE_JSON_DEPTH:
         raise ValueError("JSON递归深度超过限制")
     if isinstance(value, dict):
@@ -55,7 +62,14 @@ def _decode_response(
     *,
     max_message_bytes: int,
 ) -> JsonRpcSuccessResponse | JsonRpcErrorResponse:
-    """在读取Result前严格验证不可信服务端Response Envelope。"""
+    """把服务端发回的一帧严格解码成成功或失败Response。
+
+    只校验Envelope；成功Response的`result`由`_validate_result`按各方法的结果合同再校验。
+
+    Raises:
+        AgentSDKError: `invalid_response`——帧为空或超长、不是UTF-8、含多行、不是恰好带有
+            `result`或`error`之一的JSON对象，或不符合Envelope合同。
+    """
 
     if not frame or len(frame) > max_message_bytes:
         raise AgentSDKError("invalid_response", "App Server Response长度无效")
@@ -92,6 +106,7 @@ def _decode_response(
 
 
 def _result_validation_path(error: ValidationError) -> tuple[str | int, ...]:
+    """取第一处校验失败的字段位置，只保留字段名与下标；不带输入值，避免把服务端数据写进错误。"""
     details = error.errors(include_url=False, include_context=False, include_input=False)
     if not details:
         return ()
@@ -105,7 +120,12 @@ def _result_validation_path(error: ValidationError) -> tuple[str | int, ...]:
 def _validate_result[ProtocolOutput: ProtocolModel](
     model: type[ProtocolOutput], value: object
 ) -> ProtocolOutput:
-    """保留向前兼容字段，并把已知Result合同失败归一为SDK错误。"""
+    """按结果合同校验`result`：忽略合同里没有的字段，已知字段严格校验。
+
+    Raises:
+        AgentSDKError: `invalid_result`——结果不符合合同（`path`指出第一处出错的字段）或无法
+            按协议解析。
+    """
 
     try:
         return validate_server_output(model, value)

@@ -19,10 +19,15 @@ from harnessix.sdk.response import _decode_response
 
 
 class _ExchangeTransport(Protocol):
-    async def exchange(self, frame: bytes) -> tuple[bytes, ...]: ...
+    """`exchange_agent_request`对Transport的最小要求（见`AgentTransport.exchange`）。"""
+
+    async def exchange(self, frame: bytes) -> tuple[bytes, ...]:
+        """发送一条请求帧并返回收到的Response帧。"""
+        ...
 
 
 def _frame(message: ProtocolModel) -> bytes:
+    """把一条协议消息编码成一行UTF-8 JSON：camelCase字段、紧凑分隔、以换行结尾。"""
     return (
         json.dumps(
             message.model_dump(mode="json", by_alias=True),
@@ -35,6 +40,11 @@ def _frame(message: ProtocolModel) -> bytes:
 
 
 def require_replay_limit(initialized: InitializeResult | None, limit: int) -> None:
+    """握手之后，请求的事件条数不得超过协商的`max_replay_events`；握手之前不核对。
+
+    Raises:
+        AgentSDKError: `negotiated_limit_exceeded`——`limit`超过协商上限。
+    """
     if initialized is not None and limit > initialized.limits.max_replay_events:
         raise AgentSDKError(
             "negotiated_limit_exceeded",
@@ -49,7 +59,25 @@ async def exchange_agent_request(
     request_id: int,
     initialized: InitializeResult | None,
 ) -> JsonValue:
-    """在Transport写入前执行协商门禁，并严格关联唯一Response。"""
+    """发出一条请求并返回它的`result`；写入Transport之前先按握手结果核对。
+
+    Args:
+        transport: 用来交换这条请求的Transport。
+        method: 协议方法名。
+        params: 线上形状（camelCase）的参数。
+        request_id: 这条请求的JSON-RPC id，同一连接上不能与未结束的请求重复。
+        initialized: 握手结果；握手之前（发送`initialize`时）为`None`，此时不核对方法，
+            消息字节上限取协议默认值。
+
+    Returns:
+        成功Response里的`result`，尚未按结果合同校验。
+
+    Raises:
+        AgentSDKError: `method_not_negotiated`——方法不在握手结果的`methods`里；
+            `negotiated_limit_exceeded`——请求帧超过协商的消息字节上限（两者都不会发出请求）；
+            `invalid_response`——没有收到恰好一条Response、Response不合协议或id不符；
+            服务端返回错误时，`code`、`retryable`与`path`取自错误Response。
+    """
 
     if (
         method != "initialize"

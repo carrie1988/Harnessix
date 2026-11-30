@@ -16,15 +16,27 @@ from harnessix.sdk.errors import AgentSDKError
 
 
 class _ApprovalClient(Protocol):
-    async def respond_approval(self, params: ApprovalRespondParams) -> object: ...
+    """本模块对客户端的最小要求：能提交审批决定、能续跑Turn；`AgentClient`满足它。"""
 
-    async def resume_turn(self, thread_id: UUID, turn_id: UUID, *, request_id: str) -> object: ...
+    async def respond_approval(self, params: ApprovalRespondParams) -> object:
+        """提交一次审批决定（见`AgentClient.respond_approval`）。"""
+        ...
+
+    async def resume_turn(self, thread_id: UUID, turn_id: UUID, *, request_id: str) -> object:
+        """在调用内继续执行一个Turn（见`AgentClient.resume_turn`）。"""
+        ...
 
 
 async def respond_approval_or_close_expired(
     client: _ApprovalClient, params: ApprovalRespondParams
 ) -> bool:
-    """提交决定并返回True；审批已过期时续跑同一Turn使它以时限失败结束，返回False。"""
+    """提交决定并返回True；审批已过期时续跑同一Turn使它以时限失败结束，返回False。
+
+    续跑使用由原`request_id`派生的身份（加`-expired`后缀），重复调用不会产生第二次续跑。
+
+    Raises:
+        AgentSDKError: `approval_expired`以外的错误原样抛出；续跑自身的错误同样抛出。
+    """
 
     try:
         await client.respond_approval(params)
