@@ -29,7 +29,7 @@ from harnessix.thread.models import Budget, Item, Usage
 # 输出上限，缺省时取`Budget.max_tokens`。`thread_id`、`turn_id`、`step`、`budget`不会原样发给
 # Provider。
 class ModelRequest(ContractModel):
-    # 请求所属的Thread；只用于封装证明（`_chat_input_anchor`）判断是否紧接上一请求。
+    # 请求所属的Thread；Provider只在封装证明（`_chat_input_anchor`）里用它判断是否紧接上一请求。
     thread_id: UUID
     # 请求所属的Turn；用途同`thread_id`。
     turn_id: UUID
