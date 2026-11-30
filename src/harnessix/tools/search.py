@@ -212,63 +212,114 @@ def _collect(
         if error.code != "wrong_file_type":
             raise
 
-    def visit(path: str, depth: int, expected: _Candidate | None = None) -> Iterator[_Candidate]:
-        # 先列完一个目录并关闭它，再按名称顺序给出文件、递归子目录：同时打开的目录描述符不随深度
-        # 累积。`expected`是父目录遍历时看到的条目，重新打开时据此确认子目录未被替换。
-        operation.checkpoint()
+    walk = _DirectoryWalk(workspace, args, operation, scan, descend)
+    yield from walk.visit(args.path, 0)
+
+
+@dataclass(frozen=True, slots=True)
+class _DirectoryWalk:
+    """一次深度优先遍历的固定参数；`visit`按完整路径的字典序给出候选文件。
+
+    遍历期间只修改`scan`里的计数。`descend`给出时，对每个子目录（相对起点的路径）调用它，
+    返回False的子树不进入。
+    """
+
+    workspace: Workspace
+    args: SearchInput
+    operation: ReadOperation
+    scan: _Scan
+    descend: Callable[[str], bool] | None
+
+    def visit(
+        self, path: str, depth: int, expected: _Candidate | None = None
+    ) -> Iterator[_Candidate]:
+        """先列完`path`目录并关闭它，再按名称顺序给出文件、递归子目录。
+
+        同时打开的目录描述符不随深度累积。`expected`是父目录遍历时看到的条目，重新打开时据此
+        确认子目录未被替换。子目录因`PermissionError`无法读取时计入`unreadable_entries`并跳过；
+        起点目录本身的`PermissionError`原样传出。
+
+        Raises:
+            ReadToolError: `limit_exceeded`（深度超过`MAX_SEARCH_DEPTH`，或条目数、名字字节数
+                超过本次扫描的上限）、`workspace_changed`，以及打开目录时的各错误码。
+        """
+        self.operation.checkpoint()
         if depth > MAX_SEARCH_DEPTH:
             raise ReadToolError("limit_exceeded")
+        members = self._list_members(path, expected)
+        for _, is_directory, node in sorted(members, key=lambda member: member[0]):
+            if not is_directory:
+                yield node
+                continue
+            if self.descend is not None and not self.descend(
+                relative_to_start(node.path, self.args.path)
+            ):
+                continue  # 子树里不可能有命中（Glob的固定目录前缀，Beta Issue #35）
+            try:
+                yield from self.visit(node.path, depth + 1, node)
+            except PermissionError:
+                self.scan.unreadable_entries += 1
+
+    def _list_members(
+        self, path: str, expected: _Candidate | None
+    ) -> list[tuple[str, bool, _Candidate]]:
+        """读出一个目录里要继续处理的条目：`(排序键, 是否目录, 候选)`；目录的排序键带结尾`/`。
+
+        排序键让“名称/”排在同名前缀的文件之后，于是按键排序后深度优先给出的顺序，就等于全部
+        收集后再按完整路径排序的顺序。
+        """
         context = (
-            _open_candidate(workspace, expected, operation, directory=True)
+            _open_candidate(self.workspace, expected, self.operation, directory=True)
             if expected
-            else workspace.open(path, operation, directory=True)
+            else self.workspace.open(path, self.operation, directory=True)
         )
         members: list[tuple[str, bool, _Candidate]] = []
         with context as fd, os.scandir(fd) as entries:
             for entry in entries:
-                operation.checkpoint()
-                scan.entries_scanned += 1
-                scan.names_bytes += len(os.fsencode(entry.name))
-                if (
-                    scan.entries_scanned > scan.max_entries
-                    or scan.names_bytes > scan.max_names_bytes
-                ):
-                    raise ReadToolError("limit_exceeded")
-                relative = entry.name if path == "." else f"{path}/{entry.name}"
-                try:
-                    workspace.parts(relative)
-                except ReadToolError:
-                    scan.ignored_entries += 1
-                    continue
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except PermissionError:
-                    scan.unreadable_entries += 1
-                    continue
-                except FileNotFoundError:
-                    raise ReadToolError("workspace_changed") from None
-                node = _Candidate(relative, info)
-                if stat.S_ISDIR(info.st_mode):
-                    if not args.include_ignored and entry.name.casefold() in IGNORED_DIRECTORIES:
-                        scan.ignored_entries += 1
-                    else:
-                        members.append((entry.name + "/", True, node))
-                elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-                    members.append((entry.name, False, node))
-                else:
-                    scan.ignored_entries += 1
-        for _, directory, node in sorted(members, key=lambda member: member[0]):
-            if not directory:
-                yield node
-                continue
-            if descend is not None and not descend(relative_to_start(node.path, args.path)):
-                continue  # 子树里不可能有命中（Glob的固定目录前缀，Beta Issue #35）
-            try:
-                yield from visit(node.path, depth + 1, node)
-            except PermissionError:
-                scan.unreadable_entries += 1
+                self.operation.checkpoint()
+                member = self._classify(path, entry)
+                if member is not None:
+                    members.append(member)
+        return members
 
-    yield from visit(args.path, 0)
+    def _classify(self, path: str, entry: os.DirEntry[str]) -> tuple[str, bool, _Candidate] | None:
+        """计入一个目录条目，并决定它是要进入的子目录、要给出的文件，还是跳过。
+
+        每个条目都计入`entries_scanned`与名字字节数，超过上限即报`limit_exceeded`。跳过的条目：
+        工作区拒绝的路径与被忽略的目录（`include_ignored`为False时）、符号链接、特殊文件以及
+        硬链接数大于 1 的文件计入`ignored_entries`；`lstat`被拒绝的计入`unreadable_entries`。
+
+        Raises:
+            ReadToolError: `limit_exceeded`；`workspace_changed`（条目在列出与`lstat`之间消失）。
+        """
+        scan = self.scan
+        scan.entries_scanned += 1
+        scan.names_bytes += len(os.fsencode(entry.name))
+        if scan.entries_scanned > scan.max_entries or scan.names_bytes > scan.max_names_bytes:
+            raise ReadToolError("limit_exceeded")
+        relative = entry.name if path == "." else f"{path}/{entry.name}"
+        try:
+            self.workspace.parts(relative)
+        except ReadToolError:
+            scan.ignored_entries += 1
+            return None
+        try:
+            info = entry.stat(follow_symlinks=False)
+        except PermissionError:
+            scan.unreadable_entries += 1
+            return None
+        except FileNotFoundError:
+            raise ReadToolError("workspace_changed") from None
+        node = _Candidate(relative, info)
+        if stat.S_ISDIR(info.st_mode):
+            if not self.args.include_ignored and entry.name.casefold() in IGNORED_DIRECTORIES:
+                scan.ignored_entries += 1
+                return None
+            return entry.name + "/", True, node
+        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            return entry.name, False, node
+        scan.ignored_entries += 1
+        return None
 
 
 class _Records:
@@ -441,22 +492,11 @@ def grep_line_matches(
     if whole_text_decides(args) and matcher(text) < 0:
         # 整份文本都不命中：不必逐行扫描、不必计算摘要，其中也没有可能藏着命中的超长行。
         return
-    match_type: type[GrepMatch] = GrepMatch
-    context_type: type[GrepContext] = GrepContext
-    snapshot_fields: dict[str, str | int] = {}
-    if isinstance(args, GrepSnapshotInput):
-        operation.checkpoint()
-        # 严格_decode不去BOM、不转换CRLF、不归一化Unicode；编码可还原同次读取字节。
-        # 原生端直接复用Observation.content；摘要与下面的显示片段截断无关。
-        raw_content = text.encode("utf-8") if content is None else content
-        snapshot_fields = {
-            "content_sha256": hashlib.sha256(raw_content).hexdigest(),
-            "file_bytes": len(raw_content),
-        }
-        operation.checkpoint()
-        match_type, context_type = GrepSnapshotMatch, GrepSnapshotContext
+    builder = _match_builder(path, revision, text, args, operation, content)
     before: deque[str] = deque(maxlen=args.context_lines)
     ahead: deque[str] = deque()
+    # 滚动窗口：`before`保存当前行之前至多`context_lines`行，`ahead`保存当前行及其后的
+    # `context_lines`行；每处理一行就从文本里再读一行补进`ahead`，内存只与上下文行数有关。
     with io.StringIO(text, newline="\n") as lines:
         for _ in range(args.context_lines + 1):
             operation.checkpoint()
@@ -469,44 +509,114 @@ def grep_line_matches(
             operation.checkpoint()
             raw = ahead.popleft()
             number += 1
-            # UTF-8每个字符至多4字节：字符数不超过上限的四分之一时不必编码就知道没有超长。
-            if len(raw) > MAX_LINE_BYTES // 4 and len(raw.encode("utf-8")) > MAX_LINE_BYTES:
+            if _is_long_line(raw):
                 scan.long_lines += 1
             else:
                 line = _line_text(raw)
                 index = matcher(line)
                 operation.checkpoint()
                 if index >= 0:
-                    snippet, truncated = _preview(line, index)
-                    context = None
-                    if args.context_lines:
-                        views = []
-                        for position, neighbor in enumerate((*before, raw, *ahead)):
-                            preview = (
-                                (snippet, truncated)
-                                if position == len(before)
-                                else _preview(_line_text(neighbor), 0)
-                            )
-                            views.append(
-                                GrepContextLine(text=preview[0], text_truncated=preview[1])
-                            )
-                        context = context_type(start_line=number - len(before), lines=tuple(views))
-                    yield match_type.model_validate(
-                        {
-                            "path": path,
-                            "line": number,
-                            "text": snippet,
-                            "text_truncated": truncated,
-                            "revision": revision,
-                            "context": context,
-                            **snapshot_fields,
-                        }
-                    )
+                    yield builder.build(number, line, index, raw, before, ahead)
             before.append(raw)
             operation.checkpoint()
             following = lines.readline()
             if following:
                 ahead.append(following)
+
+
+def _is_long_line(raw: str) -> bool:
+    """判断一行（含行尾换行符）的UTF-8字节数是否超过`MAX_LINE_BYTES`；超长行不参与匹配。"""
+    # UTF-8每个字符至多4字节：字符数不超过上限的四分之一时不必编码就知道没有超长。
+    return len(raw) > MAX_LINE_BYTES // 4 and len(raw.encode("utf-8")) > MAX_LINE_BYTES
+
+
+@dataclass(frozen=True, slots=True)
+class _MatchBuilder:
+    """为一个文件构造命中记录：记录类型、文件路径与修订号，以及快照Grep附加的整份内容摘要。"""
+
+    path: str
+    revision: str
+    context_lines: int
+    match_type: type[GrepMatch]
+    context_type: type[GrepContext]
+    snapshot_fields: dict[str, str | int]
+
+    def build(
+        self,
+        number: int,
+        line: str,
+        index: int,
+        raw: str,
+        before: deque[str],
+        ahead: deque[str],
+    ) -> GrepMatch:
+        """构造第`number`行的命中；片段从命中位置`index`附近截取，有上下文时附上前后各行的预览。
+
+        Args:
+            number: 命中行的行号，从 1 开始。
+            line: 去掉行尾换行符的命中行。
+            index: 命中在`line`里的字符位置。
+            raw: 带行尾换行符的命中行原文。
+            before: 命中行之前的行（原文）。
+            ahead: 命中行之后的行（原文）。
+        """
+        snippet, truncated = _preview(line, index)
+        context = None
+        if self.context_lines:
+            views = []
+            for position, neighbor in enumerate((*before, raw, *ahead)):
+                # 命中行本身沿用命中片段；其余行从行首截取预览。
+                preview = (
+                    (snippet, truncated)
+                    if position == len(before)
+                    else _preview(_line_text(neighbor), 0)
+                )
+                views.append(GrepContextLine(text=preview[0], text_truncated=preview[1]))
+            context = self.context_type(start_line=number - len(before), lines=tuple(views))
+        return self.match_type.model_validate(
+            {
+                "path": self.path,
+                "line": number,
+                "text": snippet,
+                "text_truncated": truncated,
+                "revision": self.revision,
+                "context": context,
+                **self.snapshot_fields,
+            }
+        )
+
+
+def _match_builder(
+    path: str,
+    revision: str,
+    text: str,
+    args: GrepInput,
+    operation: ReadOperation,
+    content: bytes | None,
+) -> _MatchBuilder:
+    """按Grep种类准备命中记录的构造器；快照Grep另算整份内容的SHA-256与字节数。
+
+    快照Grep的摘要取`content`（原生端读到的原始字节）；没有`content`时把`text`按UTF-8重新编码。
+    严格`_decode`不去BOM、不转换CRLF、不归一化Unicode，所以重新编码得到的正是同一次读取的字节。
+    计算摘要的前后各检查一次取消与时限。
+    """
+    if not isinstance(args, GrepSnapshotInput):
+        return _MatchBuilder(path, revision, args.context_lines, GrepMatch, GrepContext, {})
+    operation.checkpoint()
+    raw_content = text.encode("utf-8") if content is None else content
+    snapshot_fields: dict[str, str | int] = {
+        "content_sha256": hashlib.sha256(raw_content).hexdigest(),
+        "file_bytes": len(raw_content),
+    }
+    operation.checkpoint()
+    return _MatchBuilder(
+        path,
+        revision,
+        args.context_lines,
+        GrepSnapshotMatch,
+        GrepSnapshotContext,
+        snapshot_fields,
+    )
 
 
 @dataclass
@@ -642,57 +752,111 @@ def grep(
             `workspace_changed`、`timeout`（没有可返回的命中时），以及打开起点时的各错误码。
         RegexSearchError: `tool_regex_unavailable`、`tool_regex_invalid`、`tool_regex_timeout`。
     """
-    matcher = build_line_matcher(args, operation)
-    fallback = LiteralFallback.start(args, operation, capture)
-    scan, records = _scan_for(args), _Records(args)
-    matches: list[GrepMatch] = []
+    run = _GrepRun.start(workspace, args, operation, capture)
     timed_out = False
     try:
-        walk = _collect(workspace, args, operation, scan)
+        walk = _collect(workspace, args, operation, run.scan)
         for node in included_while_walking(walk, args, args.path):
             operation.checkpoint()
             try:
-                with _open_candidate(workspace, node, operation, directory=False) as fd:
-                    state = revision_state(os.fstat(fd))
-                    revision = digest((workspace.scope, node.path, state))
-                    text = _read(fd, operation, scan)
-                    if isinstance(args, GrepSnapshotInput) and state != revision_state(
-                        os.fstat(fd)
-                    ):
-                        raise ReadToolError("workspace_changed")
-                    if text is None:
-                        continue
-                    for hit in grep_line_matches(
-                        node.path, revision, text, args, operation, scan, matcher=matcher
-                    ):
-                        encoded = hit.model_dump_json()
-                        if capture is not None:
-                            capture.append(encoded)
-                        if records.accept(encoded):
-                            matches.append(hit)
-                        elif capture is None:
-                            break
-                    if fallback is not None and not matches:
-                        fallback.observe(
-                            grep_line_matches(
-                                node.path,
-                                revision,
-                                text,
-                                fallback.args,
-                                operation,
-                                LineGaps(),
-                                matcher=fallback.matcher,
-                            )
-                        )
+                run.search_file(node)
             except PermissionError:
-                scan.unreadable_entries += 1
-            if records.reason is not None and capture is None:
+                run.scan.unreadable_entries += 1
+            # 没有捕获时，可见结果的预算用完就不必再读后面的文件；有捕获时要读完整个范围。
+            if run.records.reason is not None and capture is None:
                 break
     except ReadToolError as error:
-        if not timed_out_with_results(error, args, matches, fallback):
+        if not timed_out_with_results(error, args, run.matches, run.fallback):
             raise
         timed_out = True
-    stats = scan.snapshot()
+    stats = run.scan.snapshot()
     if capture is not None:
         capture.complete = not stats.has_gaps and not timed_out
-    return grep_result(args, stats, matches, records.reason, fallback, capture, timed_out=timed_out)
+    return grep_result(
+        args, stats, run.matches, run.records.reason, run.fallback, capture, timed_out=timed_out
+    )
+
+
+@dataclass(slots=True)
+class _GrepRun:
+    """一次Grep的累积状态：匹配器、字面量回退、扫描统计、可见结果预算、已接受的命中与捕获。"""
+
+    workspace: Workspace
+    args: GrepInput
+    operation: ReadOperation
+    capture: SearchCapture | None
+    matcher: LineMatcher
+    fallback: LiteralFallback | None
+    scan: _Scan
+    records: _Records
+    matches: list[GrepMatch]
+
+    @classmethod
+    def start(
+        cls,
+        workspace: Workspace,
+        args: GrepInput,
+        operation: ReadOperation,
+        capture: SearchCapture | None,
+    ) -> _GrepRun:
+        """先构建匹配器（正则无效时在读任何文件之前就报错），再建立字面量回退与各项预算。"""
+        matcher = build_line_matcher(args, operation)
+        fallback = LiteralFallback.start(args, operation, capture)
+        scan, records = _scan_for(args), _Records(args)
+        return cls(workspace, args, operation, capture, matcher, fallback, scan, records, [])
+
+    def search_file(self, node: _Candidate) -> None:
+        """读一个候选文件并收集命中；文件不是文本时跳过。
+
+        快照Grep要求读取前后文件的修订状态不变，否则报`workspace_changed`。正则在此前所有文件里
+        都还没有命中时，同一份文本再交给字面量回退收集（不增加文件读取）。
+
+        Raises:
+            ReadToolError: `workspace_changed`、`limit_exceeded`、`timeout`等。
+            PermissionError: 文件不可读，由调用方计入`unreadable_entries`。
+        """
+        with _open_candidate(self.workspace, node, self.operation, directory=False) as fd:
+            state = revision_state(os.fstat(fd))
+            revision = digest((self.workspace.scope, node.path, state))
+            text = _read(fd, self.operation, self.scan)
+            if isinstance(self.args, GrepSnapshotInput) and state != revision_state(os.fstat(fd)):
+                raise ReadToolError("workspace_changed")
+            if text is None:
+                return
+            self._accept_hits(
+                grep_line_matches(
+                    node.path,
+                    revision,
+                    text,
+                    self.args,
+                    self.operation,
+                    self.scan,
+                    matcher=self.matcher,
+                )
+            )
+            if self.fallback is not None and not self.matches:
+                self.fallback.observe(
+                    grep_line_matches(
+                        node.path,
+                        revision,
+                        text,
+                        self.fallback.args,
+                        self.operation,
+                        LineGaps(),
+                        matcher=self.fallback.matcher,
+                    )
+                )
+
+    def _accept_hits(self, hits: Iterator[GrepMatch]) -> None:
+        """把一个文件的命中依次放进可见结果；有捕获时每个命中都进捕获。
+
+        可见结果的预算用完后，没有捕获就停止读取这个文件后面的命中；有捕获时继续，让捕获完整。
+        """
+        for hit in hits:
+            encoded = hit.model_dump_json()
+            if self.capture is not None:
+                self.capture.append(encoded)
+            if self.records.accept(encoded):
+                self.matches.append(hit)
+            elif self.capture is None:
+                break
