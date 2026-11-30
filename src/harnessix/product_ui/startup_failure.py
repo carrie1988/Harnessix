@@ -17,6 +17,7 @@ from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.product_contracts import ProductPreflightCheck, ProductPreflightReport
 from harnessix.product_ui.preflight_text import remediation_text
 
+# 修复标识对应的一句话标题；没有登记的显示通用标题与原因码。
 _TITLES: Final = {
     "run_configure": "还没有配置模型",
     "retry_config_read": "这次没能读取配置文件",

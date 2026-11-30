@@ -85,6 +85,7 @@ def _pipeline(text: str) -> list[str]:
 
 
 def _program(segment: str) -> str:
+    """管道一段里的程序名：去掉引号、路径与`.exe`后缀，转成小写。"""
     name = segment.split()[0].strip("'\"")
     name = re.split(r"[\\/]", name)[-1].lower()
     return name.removesuffix(".exe")

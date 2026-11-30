@@ -83,7 +83,8 @@ async def _read_artifact(
 
     Raises:
         _EvidenceFailure: `diff_unavailable`——引用不完整，或服务端没有提供Artifact分页；
-            `artifact_reference_changed`、`artifact_pagination_stalled`、`artifact_integrity_failed`。
+            `artifact_reference_changed`、`artifact_pagination_stalled`、
+            `artifact_integrity_failed`——核对不通过。
     """
     _validate_reference(reference)
 

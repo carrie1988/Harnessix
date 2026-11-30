@@ -27,6 +27,7 @@ UNCAPPED_TOKENS = 1_000_000_000
 
 
 def turn_budget_for(pricing: str) -> PublicBudget:
+    """无人值守运行的Turn预算：活动Profile全部是本地免费端点时放宽Token上限，否则用产品默认预算。"""
     return LOCAL_TURN_BUDGET if pricing == "free" else PRODUCT_TURN_BUDGET
 
 

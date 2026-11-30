@@ -10,6 +10,7 @@ from harnessix.product_ui.projection import ProductViewState
 from harnessix.product_ui.session import RecoverableAgentSession
 from harnessix.protocol.contracts import ThreadView
 
+# 界面一次最多载入的会话数；工作区里更多时拒绝载入。
 MAX_PRODUCT_THREADS: Final = 1000
 
 
@@ -20,6 +21,12 @@ def _ordered_threads(threads: tuple[ThreadView, ...]) -> tuple[ThreadView, ...]:
 
 
 async def _read_all_threads(session: RecoverableAgentSession) -> tuple[ThreadView, ...]:
+    """分页读出当前工作区全部未归档的Thread，最近更新的排在前面。
+
+    Raises:
+        ProductUIError: `controller_thread_limit`——会话数超过`MAX_PRODUCT_THREADS`；
+            `controller_pagination_stalled`——服务端重复给出同一个游标。
+    """
     cursor: str | None = None
     seen_cursors: set[str] = set()
     values: list[ThreadView] = []
@@ -41,6 +48,11 @@ async def _select_thread(
     available: tuple[ThreadView, ...],
     thread_id: UUID,
 ) -> ProductViewState:
+    """选中一个Thread：先让服务端继续它未结束的Turn，再把它的视图读全。
+
+    Raises:
+        ProductUIError: `controller_thread_missing`——它不在当前工作区的会话列表里。
+    """
     if thread_id not in {thread.thread_id for thread in available}:
         raise ProductUIError("controller_thread_missing", "所选会话不属于当前Workspace")
     await session.resume_thread(thread_id)

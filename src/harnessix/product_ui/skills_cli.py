@@ -18,5 +18,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def skills_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix skills list`的入口：逐行打印Agent在该工作区启动时可用的Skill。"""
     arguments = _parser().parse_args(argv)
     print("\n".join(list_product_skills(arguments.workspace)))

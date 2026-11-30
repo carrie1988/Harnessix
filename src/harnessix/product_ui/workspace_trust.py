@@ -13,11 +13,13 @@ from pathlib import Path
 
 from harnessix.product_config.private_json import serialized_update, write_private_json
 
+# 这个环境变量的值为1时，本次运行把工作区视为已信任：不询问，也不记录。
 TRUST_ENVIRONMENT = "HARNESSIX_TRUST_WORKSPACE"
 _SPEC_VERSION = "harnessix.trusted-workspaces/v1"
 
 
 def trust_store_path() -> Path:
+    """信任记录文件：`~/.harnessix/trusted-workspaces.json`。"""
     return Path.home() / ".harnessix" / "trusted-workspaces.json"
 
 
@@ -39,6 +41,7 @@ def _load(store: Path) -> tuple[Path, ...]:
 
 
 def is_trusted(workspace: Path, store: Path) -> bool:
+    """工作区（解析符号链接之后）是否位于某个已信任目录之内。"""
     resolved = workspace.resolve()
     return any(resolved.is_relative_to(entry) for entry in _load(store))
 
@@ -69,7 +72,16 @@ def confirm_workspace_trust(
     interactive: bool | None = None,
     read_answer: Callable[[str], str] = input,
 ) -> bool:
-    """已信任或本次显式信任时返回True；交互确认后记录，非交互且未信任时返回False。"""
+    """已信任或本次显式信任时返回True；交互确认后记录，非交互且未信任时返回False。
+
+    Args:
+        workspace: 要使用的工作区目录。
+        assume_trusted: 本次运行直接视为已信任（命令行显式给出），不询问也不记录。
+        store: 信任记录文件；省略时用默认位置。
+        environ: 环境变量；省略时用进程环境。
+        interactive: 是否可以询问用户；省略时看标准输入是不是终端。
+        read_answer: 读取用户回答的函数。
+    """
 
     if not workspace.is_dir():
         # 目录不存在时交给启动预检报告，这里不输出路径。

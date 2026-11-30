@@ -65,6 +65,7 @@ class TranscriptPane(Vertical):
         self._thread: UUID | None = None
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：上面是只追加的历史区，下面是实时区。"""
         yield self._log
         yield self._live
 

@@ -16,6 +16,7 @@ from harnessix.protocol.contracts import (
     PublicToolResultContent,
 )
 
+# 一行说明里引用文字的最大长度；超出时截断并加省略号。
 _MAX_TEXT = 160
 _FIXED = {
     "git_status": "查看 Git 状态",
@@ -195,6 +196,7 @@ def _patch_summary(paths: list[str]) -> str:
 
 
 def _short(text: str) -> str:
+    """取第一行并截到`_MAX_TEXT`个字符；被截断或原文不止一行时加省略号。"""
     line = text.strip().splitlines()[0] if text.strip() else ""
     more = len(line) > _MAX_TEXT or "\n" in text.strip()
     return line[:_MAX_TEXT] + ("…" if more else "")

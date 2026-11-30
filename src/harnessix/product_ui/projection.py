@@ -1,4 +1,11 @@
-"""把Agent Protocol持久事件和临时Delta纯函数投影为产品视图。"""
+"""把公开协议的持久事件与实时增量投影成单个Thread的产品视图；全部是没有I/O的纯函数。
+
+视图有三部分：按事件重建的持久Item、还没有被持久事件确认的实时文本流、当前Turn的摘要。
+持久事件是唯一的事实来源，也只有它推进游标；实时增量只供显示，出现缺口时等持久Item覆盖。
+事件与视图对不上（身份冲突、游标回退）时抛出`ProductUIError`，不做猜测性的修复。
+
+本模块不负责：读取事件（`session`）、把视图变成展示行（`rendering`）。
+"""
 
 from __future__ import annotations
 
@@ -27,12 +34,21 @@ from harnessix.protocol.contracts import (
     UsagePublicEvent,
 )
 
+# 记住最近多少个已应用事件的游标与身份，用来发现重读的页里同一游标对应了不同的事件。
 MAX_RECENT_EVENT_CHECKPOINTS = 256
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectedItem:
-    """按首次出现位置稳定排序的持久Item。"""
+    """按首次出现位置稳定排序的持久Item。
+
+    Attributes:
+        item: 最近一条事件给出的Item内容。
+        turn_id: 所属的Turn。
+        first_cursor: 首次出现时的事件游标，决定它在对话里的位置。
+        last_cursor: 最近一条相关事件的游标。
+        final: 是否已经收到`item_finished`；之后内容不再变化。
+    """
 
     item: PublicItem
     turn_id: UUID
@@ -78,6 +94,8 @@ class TurnProjection:
 
 @dataclass(frozen=True, slots=True)
 class ReplayCheckpoint:
+    """一个已应用事件的游标与事件身份。"""
+
     cursor: int
     event_id: UUID
 
@@ -97,12 +115,15 @@ class ProductViewState:
     last_request_tokens: int | None = None
 
     def item_for(self, item_id: UUID) -> ProjectedItem | None:
+        """按身份查找持久Item；没有时返回`None`。"""
         return next((entry for entry in self.items if entry.item.item_id == item_id), None)
 
     def stream_for(self, item_id: UUID) -> TransientItemStream | None:
+        """按身份查找实时文本流；没有时返回`None`。"""
         return next((entry for entry in self.streams if entry.item_id == item_id), None)
 
 
+# Turn从“调用模型中”直接进入这些状态，说明那一次模型请求是中途结束的。
 _ENDED_DURING_MODEL_CALL = frozenset({"failed", "interrupted", "cancelling", "cancelled"})
 # HTTP错误响应不计费（ADR 0123第6节）：鉴权失败与限流可以确定；其他服务错误可能发生在流中途。
 _KNOWN_UNBILLED_CODES = frozenset({"provider_authentication", "provider_rate_limit"})
@@ -113,6 +134,7 @@ def _known_unbilled(error: PublicFailure | None) -> bool:
 
 
 def _turn_from_snapshot(thread: ThreadView) -> TurnProjection | None:
+    """由Thread快照里最近的一个Turn生成摘要；快照里的用量已经包含快照游标之前的全部步骤。"""
     turn = thread.latest_turn
     if turn is None:
         return None
@@ -177,6 +199,12 @@ def _replace_item(
     event: PublicEvent,
     data: ItemPublicEvent,
 ) -> tuple[ProjectedItem, ...]:
+    """应用一条Item事件：内容以最新事件为准，位置保持首次出现时的游标。
+
+    Raises:
+        ProductUIError: `projection_event_invalid`——事件没有Turn，或事件类型与Item状态不一致；
+            `projection_item_conflict`——已经结束的Item又收到事件。
+    """
     if event.turn_id is None:
         raise ProductUIError("projection_event_invalid", "Item事件缺少Turn ID")
     if (data.type == "item_started") != (data.item.status == "started"):
@@ -213,6 +241,12 @@ def _added_usage(total: PublicUsage | None, step: PublicUsage) -> PublicUsage:
 
 
 def _apply_event(state: ProductViewState, event: PublicEvent) -> ProductViewState:
+    """把一条持久事件应用到视图：Item事件更新条目并清掉对应的实时流，Turn与用量事件更新摘要。
+
+    Raises:
+        ProductUIError: `projection_event_invalid`、`projection_item_conflict`、
+            `projection_turn_conflict`——事件不属于当前Turn；`projection_usage_rollback`。
+    """
     data = event.data
     if isinstance(data, ItemPublicEvent):
         items = _replace_item(state.items, event, data)
@@ -277,7 +311,16 @@ def _apply_event(state: ProductViewState, event: PublicEvent) -> ProductViewStat
 
 
 def apply_replay_page(state: ProductViewState, page: EventsReplayResult) -> ProductViewState:
-    """原子应用一页持久事实；重复页幂等，近期游标身份冲突失败关闭。"""
+    """应用一页持久事件，返回新视图；任何一条失败则整页不生效（原视图不变）。
+
+    游标不大于已确认位置的事件被跳过，所以重读同一页是幂等的；被跳过的事件若与近期记下的
+    同游标事件身份不同，则报错。
+
+    Raises:
+        ProductUIError: `projection_thread_mismatch`——页面或事件属于其他Thread；
+            `projection_cursor_rollback`——扫描位置倒退；`projection_event_conflict`——同一游标
+            对应了不同的事件；以及应用单条事件时的错误。
+    """
 
     if page.thread_id != state.thread.thread_id:
         raise ProductUIError("projection_thread_mismatch", "Replay与Thread投影身份不匹配")
@@ -304,7 +347,15 @@ def apply_replay_page(state: ProductViewState, page: EventsReplayResult) -> Prod
 
 
 def apply_item_delta(state: ProductViewState, delta: PublicItemDelta) -> ProductViewState:
-    """严格按sequence追加临时文本；缺口后等待持久Item覆盖。"""
+    """把一条实时增量追加到对应的文本流，返回新视图。
+
+    序号必须逐一递增：重复或过期的增量被忽略；跳号时把这条流标记为有缺口，此后不再追加，等持久
+    Item覆盖。对应的Item已经结束时增量被丢弃。生成进度与压缩进度是累计值，只保留最近一行。
+
+    Raises:
+        ProductUIError: `projection_thread_mismatch`——增量属于其他Thread；
+            `projection_delta_conflict`——同一条流的Turn或步骤变了。
+    """
 
     if delta.thread_id != state.thread.thread_id:
         raise ProductUIError("projection_thread_mismatch", "Delta与Thread投影身份不匹配")
@@ -371,7 +422,13 @@ def _with_progress(
 
 
 def apply_events_next(state: ProductViewState, page: EventsNextResult) -> ProductViewState:
-    """先应用权威Replay，再应用不推进游标的Live Delta。"""
+    """应用一次`events/next`的结果：先是持久事件，再是不推进游标的实时增量。
+
+    之后清掉已经过期的思考预览与进度流；`live_gap`一旦出现就保留在视图上。
+
+    Raises:
+        ProductUIError: 见`apply_replay_page`与`apply_item_delta`。
+    """
 
     updated = apply_replay_page(state, page.replay)
     for delta in page.deltas:
