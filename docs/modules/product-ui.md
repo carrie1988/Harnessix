@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 82
-code_revision: 1db45d3c93e42f25ad0ce6a22c675d170a2277b2
+version: 83
+code_revision: 595d730e0158fb2ed85dc4f87545aeae292cec39
 owners:
   - product
 modules:
@@ -43,6 +43,10 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：批准已过期时说明原因（ADR 0142第2版）
+
+- [`tool_summary._ERRORS`](../../src/harnessix/product_ui/tool_summary.py)新增`execution_plan_stale`：对话区显示“失败：批准已过期，没有执行：批准后工作区文件、Harnessix 版本或沙箱与容器环境发生了变化，Agent 会重新发起，需要你再批准一次”。同一错误码现在也覆盖“升级前批准、升级后执行”的计划（Process Owner实现摘要变化，Router在Claim之前按计划过期结束）；给模型的说明、错误码与合同不变，界面只是不再沿用只提工作区的模型侧说明。回归见`tests/product_ui/test_tool_summary.py`。
 
 ## 当前增量：出错后界面仍可恢复
 
@@ -1331,6 +1335,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 83 | ADR 0142第2版增量 | 2026-11-30 | 批准已过期（`execution_plan_stale`，含升级前批准的计划）时对话区写明原因：工作区文件、Harnessix 版本或沙箱与容器环境变化，Agent 会重新发起 |
 | 81 | ADR 0148第6版增量 | 2026-11-19 | 审批窗口所对应的审批已被处理（收尾拒绝、规则批准、本轮结束）时自动关闭；读取证据期间按`Ctrl+F`不再被交互门闩丢掉，收尾后不再为本轮弹审批窗口（`close_resolved_approval`、`InteractionPresenter.wrap_up`） |
 | 80 | ADR 0167增量 | 2026-11-17 | 压缩较早的对话时运行提示与底栏写“正在压缩较早的对话”和已用时（`projection`的`TransientItemStream.compaction`、`generation_estimate.compacting`） |
 | 79 | ADR 0166增量 | 2026-11-17 | 服务端攒工具参数时进度行带工具名，参数0字节也显示阶段；运行提示写“已用时N秒，模型服务写完才会返回”（`arguments_held_back`） |

@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: b2d0a4a9e9de21caf8a0fc8955236336ab5c28fe
+version: 2
+code_revision: 595d730e0158fb2ed85dc4f87545aeae292cec39
 owners:
   - core
 modules:
@@ -103,6 +103,9 @@ sequenceDiagram
 - 归约失败即事件流损坏：上层（Session读取、内核恢复）原样传出，不尝试重建。
 - 已删除功能留下的历史内容（受管副本Patch审批与效果、旧Process审批）仍可读取并通过校验；能否继续执行由内核
   决定（现为只读：这类审批不能再作出决定，未结算的调用以未知结算）。
+- 工作集模型视图及其v3检查记录（`ModelHistoryInspectionV3`）已删除（ADR 0197第2版，产品负责人2026-11-30决定：
+  beta阶段不考虑旧数据兼容）：模型历史检查记录只有v1、v2；含v3记录的会话在结构校验时以
+  `projection_corrupt`/`event_corrupt`失败。产品从未写出过v3记录。
 
 ## 8. 安全与信任边界
 
@@ -138,4 +141,5 @@ sequenceDiagram
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 2 | 2026-11-30 | 删除工作集模型视图与v3检查记录（ADR 0197第2版）；`turn_reducer`直接调用`compaction_window.prepare_active_model_history`，事件兼容表去掉对应规则 |
 | 1 | 2026-11-29 | 由`harnessix.agent`移出15个模块建立本包（ADR 0198）；`agent.batch_patching`改名`patch_batch_effects`，`agent.execution`改名`execution_scope` |
