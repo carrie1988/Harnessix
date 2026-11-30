@@ -69,6 +69,7 @@ def _field_facts(
 
 
 def _normalized_types(value: JsonValue) -> tuple[_JsonType, ...] | None:
+    """把Schema的type（单个或无重复的列表）规范为固定顺序的类型元组；不认识的写法返回None。"""
     if type(value) is str:
         return (value,) if value in _JSON_TYPES else None
     if type(value) is not list or not value or len(value) > len(_JSON_TYPE_ORDER):
@@ -110,6 +111,7 @@ def _expected_json_types(value: JsonValue) -> tuple[_JsonType, ...] | None:
 
 
 def _actual_json_type(value: JsonValue) -> _JsonType | None:
+    """参数值的JSON类型名；按精确类型判断（布尔不算整数），不是JSON值时返回None。"""
     if value is None:
         return "null"
     value_type = type(value)
@@ -131,6 +133,10 @@ def _actual_json_type(value: JsonValue) -> _JsonType | None:
 def _type_mismatches(
     properties: Mapping[str, JsonValue], arguments: Mapping[str, JsonValue]
 ) -> list[str]:
+    """按字段名顺序列出类型不符的已给字段（整数可当number），至多`_MAX_TYPE_MISMATCHES`条。
+
+    说明只含字段名与类型名，不含参数值；Schema写法无法可靠判断的字段跳过。
+    """
     mismatches: list[str] = []
     for name in sorted(properties):
         if name not in arguments:
@@ -155,6 +161,10 @@ def _type_mismatches(
 def _declared_numeric_bounds(
     schema: Mapping[str, JsonValue],
 ) -> list[tuple[str, str, int | float]] | None:
+    """字段Schema声明的数值上下限，形如(关键字, 比较符号, 界值)。
+
+    界值不是有限数、绝对值过大，或下限大于上限时返回None：这样的声明不适合写进反馈。
+    """
     bounds: list[tuple[str, str, int | float]] = []
     for key, symbol in _NUMERIC_BOUNDS:
         if key not in schema:
@@ -302,6 +312,7 @@ def _schema_node(
 
 
 def _schema_location(loc: Sequence[Any], root: Mapping[str, JsonValue]) -> str | None:
+    """校验错误位置在公开合同中的点分写法；位置不在合同内或指向顶层时返回None。"""
     found = _schema_node(loc, root)
     if found is None or not found[0]:
         return None

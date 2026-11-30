@@ -53,6 +53,7 @@ def repair_read_arguments(
 
 @cache
 def _properties(input_model: type[ContractModel]) -> frozenset[str]:
+    """输入合同声明的字段名；按合同类型缓存。"""
     return frozenset(input_model.model_json_schema().get("properties", {}))
 
 
@@ -60,6 +61,7 @@ def _properties(input_model: type[ContractModel]) -> frozenset[str]:
 def _integer_fields(
     input_model: type[ContractModel],
 ) -> Mapping[str, tuple[int | None, int | None]]:
+    """输入合同中整数字段的(下限, 上限)，取自JSON Schema；按合同类型缓存。"""
     properties = input_model.model_json_schema().get("properties", {})
     return {
         name: (spec.get("minimum"), spec.get("maximum"))
@@ -69,6 +71,7 @@ def _integer_fields(
 
 
 def _as_int(value: JsonValue) -> int | None:
+    """整数或至多12位的纯数字字符串换成整数；布尔值、浮点数与其他文本返回None。"""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -79,6 +82,7 @@ def _as_int(value: JsonValue) -> int | None:
 
 
 def _coerce(arguments: Arguments, fields: Mapping[str, tuple[int | None, int | None]]) -> Arguments:
+    """把页大小与位置字段上的纯数字字符串原地换成整数；其余字段与无法换算的值不动。"""
     for name in _NUMERIC_TEXT_FIELDS & fields.keys():
         if name in arguments and not isinstance(arguments[name], int | bool):
             number = _as_int(arguments[name])
@@ -88,6 +92,7 @@ def _coerce(arguments: Arguments, fields: Mapping[str, tuple[int | None, int | N
 
 
 def _clamp(arguments: Arguments, fields: Mapping[str, tuple[int | None, int | None]]) -> Arguments:
+    """把超过合同上限的页大小字段原地截到上限。"""
     for name in _PAGE_SIZE_FIELDS & arguments.keys() & fields.keys():
         value = arguments[name]
         _, high = fields[name]
@@ -113,6 +118,7 @@ def _rename(arguments: Arguments, alias: str, canonical: str) -> None:
 
 
 def _repair_read_file(arguments: Arguments, properties: frozenset[str]) -> Arguments:
+    """read_file的别名与定位换算；顺序有意义：先换别名，再算窗口，最后决定用anchor还是起始行。"""
     del properties
     for alias in ("file_path", "filepath", "path_"):
         _rename(arguments, alias, "path")
@@ -187,6 +193,8 @@ def _anchor_or_lines_before(arguments: Arguments) -> None:
 
 
 def _repair_grep(arguments: Arguments, properties: frozenset[str]) -> Arguments:
+    """grep的别名：regex换成query（合同有match_mode时设为regex），lines_before/lines_after合并为
+    context_lines（取较大者，不覆盖已给出的context_lines）。"""
     if "regex" in arguments and "query" not in arguments:
         arguments["query"] = arguments.pop("regex")
         if "match_mode" in properties:
@@ -204,6 +212,7 @@ def _repair_grep(arguments: Arguments, properties: frozenset[str]) -> Arguments:
 
 
 def _repair_glob(arguments: Arguments, properties: frozenset[str]) -> Arguments:
+    """glob的别名limit换成max_results，并把pattern开头的字面目录移到path。"""
     del properties
     _rename(arguments, "limit", "max_results")
     _start_at_literal_directory(arguments)
