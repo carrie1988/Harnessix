@@ -212,30 +212,70 @@ class ExecutionPlan(ExecutionContract):
 
     @model_validator(mode="after")
     def complete_binding(self) -> Self:
-        """校验计划各部分互相绑定并且指纹正确；逐项条件见类上方的说明。"""
-        comparison = str.casefold if self.workspace.platform == "windows" else lambda value: value
-        environment_names = [comparison(item.name) for item in self.environment]
-        secret_keys = [(item.name, comparison(item.target)) for item in self.secrets]
-        secret_targets = [target for _, target in secret_keys]
-        if environment_names != sorted(environment_names) or len(set(environment_names)) != len(
-            environment_names
-        ):
-            raise ValueError("环境绑定不符合平台排序或唯一性")
-        if secret_keys != sorted(secret_keys) or len(set(secret_targets)) != len(secret_targets):
-            raise ValueError("Secret绑定不符合平台排序或目标唯一性")
-        if set(environment_names) & set(secret_targets):
-            raise ValueError("环境变量与Secret注入目标冲突")
-        if self.sandbox.level not in self.capabilities.sandbox_levels:
-            raise ValueError("Sandbox级别超出执行器能力")
-        if self.sandbox.network not in self.capabilities.network_modes:
-            raise ValueError("网络模式超出执行器能力")
-        if self.sandbox.capability_digest != self.capabilities.evidence_digest:
-            raise ValueError("Sandbox未绑定当前能力证据")
+        """校验计划各部分互相绑定并且指纹正确；逐项条件见类上方的说明。
+
+        检查按固定顺序进行，第一项不满足的检查决定错误消息：环境与Secret绑定的平台排序与唯一性
+        （`_require_platform_ordered_bindings`）；沙箱绑定在能力证据范围内
+        （`_require_sandbox_within_capabilities`）；Workspace与执行器平台相同；指纹正确。
+        """
+        _require_platform_ordered_bindings(self.workspace.platform, self.environment, self.secrets)
+        _require_sandbox_within_capabilities(self.sandbox, self.capabilities)
         if self.workspace.platform != self.capabilities.platform:
             raise ValueError("Workspace与执行器平台不一致")
         if self.fingerprint != execution_plan_fingerprint(self):
             raise ValueError("ExecutionPlan指纹不一致")
         return self
+
+
+def normalize_variable_name(name: str, platform: PlatformKind) -> str:
+    """返回环境变量名（或Secret注入目标）在`platform`上的比较形式。
+
+    Windows的环境变量名不区分大小写，返回`casefold`后的名字；POSIX平台区分大小写，原样返回。
+    排序与查重都按这个形式进行，所以在Windows上仅大小写不同的两个名字视为同一个变量。
+    """
+    return name.casefold() if platform == "windows" else name
+
+
+def _require_platform_ordered_bindings(
+    platform: PlatformKind,
+    environment: tuple[EnvironmentBinding, ...],
+    secrets: tuple[SecretVersionBinding, ...],
+) -> None:
+    """要求环境与Secret绑定按平台规则排序、各自唯一，并且互不重名。
+
+    名字都先经`normalize_variable_name`转成比较形式。规则依次是：环境变量名升序且不重复；
+    Secret绑定按`(名称, 注入目标)`升序，注入目标不重复；没有一个环境变量名同时是Secret的注入
+    目标，否则同一个变量会被两次赋值。
+
+    Raises:
+        ValueError: 违反上述任一条规则；按规则顺序报告第一条。
+    """
+    environment_names = [normalize_variable_name(item.name, platform) for item in environment]
+    secret_keys = [(item.name, normalize_variable_name(item.target, platform)) for item in secrets]
+    secret_targets = [target for _, target in secret_keys]
+    is_environment_ordered = environment_names == sorted(environment_names)
+    if not is_environment_ordered or len(set(environment_names)) != len(environment_names):
+        raise ValueError("环境绑定不符合平台排序或唯一性")
+    if secret_keys != sorted(secret_keys) or len(set(secret_targets)) != len(secret_targets):
+        raise ValueError("Secret绑定不符合平台排序或目标唯一性")
+    if set(environment_names) & set(secret_targets):
+        raise ValueError("环境变量与Secret注入目标冲突")
+
+
+def _require_sandbox_within_capabilities(
+    sandbox: SandboxBinding, capabilities: ExecutionCapabilityEvidence
+) -> None:
+    """要求沙箱绑定选用的级别与网络模式都在能力证据范围内，并且绑定的正是这份能力证据。
+
+    Raises:
+        ValueError: 级别超出能力、网络模式超出能力，或沙箱绑定的能力摘要不是这份证据的摘要。
+    """
+    if sandbox.level not in capabilities.sandbox_levels:
+        raise ValueError("Sandbox级别超出执行器能力")
+    if sandbox.network not in capabilities.network_modes:
+        raise ValueError("网络模式超出执行器能力")
+    if sandbox.capability_digest != capabilities.evidence_digest:
+        raise ValueError("Sandbox未绑定当前能力证据")
 
 
 # v2沙箱绑定：在v1之上增加`profile_digest`，即具体沙箱配置（容器Profile、原生沙箱策略等，
