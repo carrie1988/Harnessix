@@ -58,9 +58,9 @@ from harnessix.processes.windows_owner_observation import (
     output_position,
 )
 
-# 每次从控制管道或输出管道读取的最大字节数。
+# 每次从控制管道或输出管道读取的最大字节数（64 KiB）。
 _READ_CHUNK_BYTES = 64 * 1024
-# 输出有进展时，两份running回执之间的最短间隔。
+# 输出有进展时，两份running回执之间的最短间隔，单位秒；限制回执签名与原子替换的频率。
 _PROGRESS_INTERVAL_SECONDS = 0.25
 
 # 读线程交给主线程的事件：（名称，数据）。名称是来源（control、stdout、stderr），或来源加`_eof`、
@@ -69,7 +69,11 @@ _Event = tuple[str, bytes | None]
 
 
 def _close_descriptor(descriptor: int) -> None:
-    """由FD当前所有者执行关闭；主线程不能抢占已移交控制读线程的FD。"""
+    """由FD当前所有者执行关闭；主线程不能抢占已移交控制读线程的FD。
+
+    Args:
+        descriptor: 要关闭的CRT文件描述符；关闭时的`OSError`被忽略。
+    """
     try:
         os.close(descriptor)
     except OSError:
@@ -78,6 +82,9 @@ def _close_descriptor(descriptor: int) -> None:
 
 def _read_start(control_fd: int) -> tuple[ProcessOwnerStart, tuple[bytes, ...], bytearray]:
     """阻塞读到第一个换行为止，解析Start帧。
+
+    Args:
+        control_fd: 控制管道读端的CRT文件描述符（阻塞模式）。
 
     Returns:
         启动请求、输出保护原值，以及Start帧之后已经读到的字节（可能是紧随其后的控制命令）。
@@ -100,7 +107,20 @@ def _read_start(control_fd: int) -> tuple[ProcessOwnerStart, tuple[bytes, ...], 
 
 
 def _safe_run_directory(value: str) -> Path:
-    """核对Run目录存在，并且是绝对路径上的真实目录而不是符号链接；这里不检查所有者与访问控制。"""
+    """核对Run目录存在，并且是绝对路径上的真实目录而不是符号链接；这里不检查所有者与访问控制。
+
+    Run目录的私有访问控制由Supervisor创建它时保证（`state_directory._create_run_directory`）。
+
+    Args:
+        value: `--run-directory`的值。
+
+    Returns:
+        原样的路径对象。
+
+    Raises:
+        ValueError: 不是绝对路径、不是目录或是符号链接。
+        OSError: 路径不存在或无法`lstat`。
+    """
     path = Path(value)
     info = path.lstat()
     if not path.is_absolute() or not path.is_dir() or path.is_symlink() or not info:
@@ -135,25 +155,40 @@ class _Owner:
         """
         self.request = request
         self.control_fd = control_fd
+        # 主线程里尚未凑成完整一行的控制字节；超过单帧上限即按故障处理。
         self.initial_controls = bytearray()
+        # 随Start帧读到的后续字节，交给控制读线程作为第一个事件。
         self._initial_remainder = initial_controls
         self.receipt_path = run_directory / "receipt.json"
+        # 两路输出的捕获对象：先脱敏、再计量与摘要、最后写入`stdout.bin`与`stderr.bin`。
         self.stdout, self.stderr = capture_process_streams(run_directory, request, protected_values)
         # 两个队列都有界：事件队列满时读线程阻塞在put上；stdin队列满时不等待，直接以input_limit
         # 停止进程（见_queue_stdin）。
         self.events: queue.Queue[_Event] = queue.Queue(maxsize=64)
+        # 待写的stdin分片；`None`是结束输入的标记。
         self.stdin_events: queue.Queue[bytes | None] = queue.Queue(maxsize=32)
+        # 目标进程：pipe模式是`Popen`，ConPTY模式是`WindowsConPtyProcess`；`None`表示还没创建。
         self.process: subprocess.Popen[bytes] | WindowsConPtyProcess | None = None
+        # 约束进程树的Job；`None`表示还没创建或已关闭。
         self.job: WindowsJobObject | None = None
         self.started_at: datetime | None = None
+        # 最先到达的停止原因；只有`_check_output_limit`可以把`exited`改为`output_limit`。
         self.stop_reason: ProcessStopReason | None = None
+        # 已发布回执的序号，每发布一份加 1。
         self.receipt_sequence = 0
+        # 上一份回执发布时的单调时钟读数，单位秒。
         self.last_progress = 0.0
+        # 上一份回执发布时的输出位置（`output_position`六元组），用于判断输出是否有进展。
         self.last_published_output = (0, 0, 0, 0, 0, 0)
+        # 累计接受的stdin字节数，与`request.input_bytes`比较。
         self.stdin_accepted = 0
+        # 已放入结束标记（或Spec就是`closed`）；之后收到的输入以`input_limit`停止。
         self.stdin_closed = request.stdin == "closed"
+        # 仍未读到结尾的输出流名；为空且进程已退出时事件循环结束。
         self.streams_open = {"stdout", "stderr"}
+        # 读写失败、Job无法终止或控制帧无效时置位；置位后最终回执是`unknown`。
         self.io_failed = False
+        # 控制读线程是否已启动；启动之后控制描述符归它关闭。
         self._control_reader_started = False
 
     def run(self) -> int:
@@ -161,6 +196,16 @@ class _Owner:
 
         目标进程没能创建时写`failed`回执；创建之后的启动步骤失败、或事件循环抛出任何异常时，
         终止Job并写`unknown`回执。前两种情况返回0，事件循环异常返回1。
+
+        流程：
+        1. `_launch`创建目标进程、启动读写线程并发布第一份running回执；失败时按上面的规则写回执、
+           释放资源并返回0；
+        2. `_event_loop`看管到结束并发布终态回执；
+        3. 无论第2步如何结束，都在`finally`里关闭Job、ConPTY与输出文件。
+
+        Returns:
+            Owner进程的退出码：0表示正常写出了回执（包括`failed`与启动阶段的`unknown`），1表示
+            事件循环异常、已尝试写`unknown`回执。
         """
         try:
             self._launch()
@@ -190,7 +235,20 @@ class _Owner:
         ConPTY模式由`spawn_conpty`在创建进程时指定Job；输出只有stdout一路，stderr立即以空流结
         束，stdin关闭时立刻发送控制台EOF。pipe模式以挂起状态创建进程，加入Job并恢复运行；加入失
         败时杀掉并回收这个还没运行过的进程，再把异常抛给`run`。
+
+        pipe模式流程：
+        1. 以`CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP`创建进程（挂起，不接收宿主控制台的
+           Ctrl+C），三路标准输入输出接管道或空设备，不继承其他句柄；
+        2. 创建Job，`assign_suspended`加入并恢复进程；
+        3. 记录开始时间，启动控制、stdout、stderr三个读线程与（stdin开启时）写线程；
+        4. 发布第一份running回执。
+
+        Raises:
+            KernelError: ConPTY创建、Job创建或加入失败时的错误（见`spawn_conpty`与
+                `WindowsJobObject.assign_suspended`）。
+            OSError: 进程创建失败。
         """
+        # ConPTY模式：进程创建时已在Job里。
         if self.request.terminal == "pty":
             conpty = spawn_conpty(
                 self.request.argv,
@@ -213,6 +271,7 @@ class _Owner:
                 conpty.signal_eof()
             self._publish("running")
             return
+        # 1. pipe模式：挂起创建，加入Job之前目标不执行任何指令。
         flags = CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP
         self.process = subprocess.Popen(
             self.request.argv,
@@ -225,6 +284,7 @@ class _Owner:
             close_fds=True,
             creationflags=flags,
         )
+        # 2. 加入Job并恢复；失败时杀掉并回收这个从未运行过的进程。
         self.job = WindowsJobObject()
         try:
             self.job.assign_suspended(self.process.pid)
@@ -234,6 +294,7 @@ class _Owner:
             finally:
                 self.process.wait()
             raise
+        # 3～4. 启动读写线程，发布第一份running回执。
         self.started_at = datetime.now(UTC)
         self._start_reader("control", self.control_fd, self._initial_remainder)
         assert self.process.stdout is not None and self.process.stderr is not None
@@ -244,7 +305,13 @@ class _Owner:
         self._publish("running")
 
     def _start_reader(self, name: str, descriptor: int, initial: bytearray) -> None:
-        """为一个描述符启动守护读线程；pipe输出先切到二进制模式，避免CRT改写字节。"""
+        """为一个描述符启动守护读线程；pipe输出先切到二进制模式，避免CRT改写字节。
+
+        Args:
+            name: 事件来源名：`control`、`stdout`或`stderr`。
+            descriptor: 要读取的CRT文件描述符。
+            initial: 线程开始读取前先作为一个事件送出的字节；为空时不送。
+        """
         configure_binary_output_reader(self.request.terminal, name, descriptor)
         reader = threading.Thread(
             target=self._reader,
@@ -258,7 +325,13 @@ class _Owner:
     def _reader(self, name: str, descriptor: int, initial: bytearray) -> None:
         """读线程主体：把读到的数据作为事件送给主线程，读到结尾或出错时送出对应事件后结束。
 
-        控制管道的描述符由本线程在结束时关闭。
+        控制管道的描述符由本线程在结束时关闭。事件队列满时`put`阻塞，直到主线程取走事件，
+        所以读线程不会无界地缓存输出。
+
+        Args:
+            name: 事件来源名：`control`、`stdout`或`stderr`。
+            descriptor: 要读取的CRT文件描述符（阻塞读取）。
+            initial: 先送出的初始字节；为空时不送。
         """
         try:
             if initial:
@@ -309,28 +382,42 @@ class _Owner:
         每轮：检查截止时间，最多处理一个事件（等待至多50毫秒），查询进程是否退出，输出有进展
         且距上一份回执足够久时发布running回执。目标进程自行退出时立即终止Job以清掉残留的后代
         进程，停止原因记为`exited`；ConPTY模式下进程退出后关闭伪控制台，使输出流结束。
+
+        结束后：等待目标进程（已退出，立即返回），以`eof=True`结束仍未结束的输出捕获；
+        `io_failed`已置位时发布`unknown`回执，否则发布`exited`回执，带退出码与停止原因。
+
+        Raises:
+            KernelError: 等待或查询ConPTY进程失败（`process_wait_failed`）；由`run`按`unknown`
+                处理。
+            OSError: 回执发布失败；同样由`run`处理。
         """
         assert self.process is not None and self.started_at is not None and self.job is not None
+        # `deadline`：Start帧里的截止时间，Unix时间戳，单位秒（墙钟，与`time.time()`比较）。
         deadline = self.request.deadline.timestamp()
         while True:
+            # 截止时间到达且还没有停止原因时，以`timeout`停止（立即终止Job）。
             if self.stop_reason is None and time.time() >= deadline:
                 self._request_stop("timeout")
+            # 最多等50毫秒取一个事件，让截止时间检查不被无事件的等待拖延。
             try:
                 name, data = self.events.get(timeout=0.05)
                 self._apply_event(name, data)
             except queue.Empty:
                 pass
+            # 目标自行退出：终止Job清掉残留的后代；ConPTY关闭伪控制台让输出读线程读到EOF。
             code = self.process.poll()
             if code is not None and self.stop_reason is None:
                 self.stop_reason = "exited"
                 self._terminate_job()
             if code is not None and isinstance(self.process, WindowsConPtyProcess):
                 self.process.close_pseudoconsole()
+            # 输出有进展且距上一份回执满`_PROGRESS_INTERVAL_SECONDS`时发布进度回执。
             if (
                 self._output_position() != self.last_published_output
                 and time.monotonic() - self.last_progress >= _PROGRESS_INTERVAL_SECONDS
             ):
                 self._publish("running")
+            # 进程已退出且各路输出都已收尾时结束循环。
             if code is not None and not self.streams_open:
                 break
         code = self.process.wait()
@@ -343,9 +430,17 @@ class _Owner:
     def _apply_event(self, name: str, data: bytes | None) -> None:
         """在主线程里处理一个事件。
 
-        控制管道EOF以`host_lost`停止；控制管道或stdin出错按故障处理：置位`io_failed`并以
-        `io_error`停止，最终回执为`unknown`。输出读取出错的事件没有专门的分支，落入同样的故障
-        处理，但对应的流不会从`streams_open`里移除。
+        - `control`：追加到控制缓冲并执行已完整的控制帧；
+        - `control_eof`：Supervisor一侧已关闭管道，以`host_lost`停止；
+        - `stdout`、`stderr`：交给对应的捕获对象，再检查输出预算；
+        - `<流>_eof`、`<流>_error`：结束这一路捕获（出错时记为没有读到结尾），检查输出预算，从
+          `streams_open`里移除；出错时再置位`io_failed`并以`io_error`停止；
+        - 其他（`control_error`、`stdin_error`与未知事件）：置位`io_failed`并以`io_error`停止，
+          最终回执为`unknown`。
+
+        Args:
+            name: 事件名，取值见`_Event`的说明。
+            data: 事件带的字节；只有`control`、`stdout`、`stderr`带数据，其余为`None`。
         """
         if name == "control":
             assert data is not None
@@ -406,7 +501,11 @@ class _Owner:
                 self._queue_stdin(command.data())
 
     def _queue_stdin(self, data: bytes) -> None:
-        """把一段输入排给写线程；stdin已关闭、累计超过输入预算或队列已满时以`input_limit`停止。"""
+        """把一段输入排给写线程；stdin已关闭、累计超过输入预算或队列已满时以`input_limit`停止。
+
+        Args:
+            data: 控制帧里解码出的输入字节；累计字节数先于入队计入`stdin_accepted`。
+        """
         if self.stdin_closed or self.stdin_accepted + len(data) > self.request.input_bytes:
             self._request_stop("input_limit")
             return
@@ -427,7 +526,14 @@ class _Owner:
             self._request_stop("input_limit")
 
     def _request_stop(self, reason: ProcessStopReason) -> None:
-        """记录停止原因并立即终止Job；已有停止原因时什么都不做。"""
+        """记录停止原因并立即终止Job；已有停止原因时什么都不做。
+
+        Windows没有先TERM后KILL的两步，Start帧里的终止宽限不使用。
+
+        Args:
+            reason: 停止原因，例如`timeout`、`cancelled`、`closed`、`host_lost`、`input_limit`、
+                `io_error`、`cleanup_failed`。
+        """
         if self.stop_reason is None:
             self.stop_reason = reason
             self._terminate_job()
@@ -442,7 +548,11 @@ class _Owner:
             self.io_failed = True
 
     def _remaining_output(self) -> int:
-        """两路输出合计还能落盘的字节数。"""
+        """两路输出合计还能落盘的字节数。
+
+        Returns:
+            `request.output_bytes`减去两路已落盘字节数，不小于 0；单位是脱敏后的字节。
+        """
         return max(0, self.request.output_bytes - self.stdout.persisted - self.stderr.persisted)
 
     def _check_output_limit(self) -> None:
@@ -461,10 +571,19 @@ class _Owner:
             self._terminate_job()
 
     def _output_position(self) -> tuple[int, int, int, int, int, int]:
+        """返回两路输出当前的进度六元组，用于判断自上一份回执以来是否有新输出。
+
+        Returns:
+            stdout的原始字节数、脱敏后观察字节数、落盘字节数，以及stderr的同样三项。
+        """
         return output_position(self.stdout, self.stderr)
 
     def _finish_streams(self, *, eof: bool) -> None:
-        """结束仍未结束的输出捕获；`eof`为假用于故障路径，表示没有正常读到结尾。"""
+        """结束仍未结束的输出捕获；`eof`为假用于故障路径，表示没有正常读到结尾。
+
+        Args:
+            eof: 写入各流捕获结果的“已读到结尾”标志。
+        """
         if "stdout" in self.streams_open:
             self.stdout.finish(self._remaining_output(), eof=eof)
             self.streams_open.discard("stdout")
@@ -482,6 +601,15 @@ class _Owner:
         """把输出文件刷盘后，签名并原子发布一份running或exited回执。
 
         pipe模式发布带原始观察的v2回执，ConPTY模式发布v1回执。
+
+        Args:
+            state: `running`（进度回执）或`exited`（终态回执，带结束时间）。
+            returncode: 目标进程的退出码；只有`exited`时给出。
+            stop_reason: 最先到达的停止原因；只有`exited`时给出。
+
+        Raises:
+            OSError: 刷盘或回执发布失败。
+            KernelError: Windows回执发布失败时的错误（见`windows_receipt.publish_owner_receipt`）。
         """
         assert self.process is not None and self.started_at is not None
         self.stdout.sync()
@@ -551,7 +679,20 @@ class _Owner:
 
 
 def _control_descriptor(handle: int) -> int:
-    """把继承来的控制管道句柄包装成只读的CRT文件描述符。"""
+    """把继承来的控制管道句柄包装成只读的CRT文件描述符。
+
+    包装后句柄的所有权移交CRT，关闭描述符即关闭句柄。
+
+    Args:
+        handle: Supervisor经`--control-handle`传来的控制管道读端句柄数值。
+
+    Returns:
+        只读的CRT文件描述符。
+
+    Raises:
+        ValueError: 不是Windows。
+        OSError: 句柄无效。
+    """
     if os.name != "nt":
         raise ValueError("Windows owner requires Windows")
     import msvcrt
@@ -564,6 +705,17 @@ def _run(control_handle: int, run_directory: str) -> int:
 
     Run目录的名称必须等于Start帧里的Process ID。这些检查都在创建目标进程之前完成，任何一项
     不满足即返回2。
+
+    流程：平台是Windows且句柄值为正 → 核对Run目录 → 把句柄包装成描述符 → 阻塞读取并解析
+    Start帧 → Run目录名等于Process ID → 交给`_Owner.run`。前五步失败都返回2，不写回执，也不
+    创建目标进程。
+
+    Args:
+        control_handle: 继承来的控制管道读端句柄数值。
+        run_directory: Supervisor创建好的Run目录。
+
+    Returns:
+        Owner进程的退出码：2表示参数、Run目录或Start帧无效；否则是`_Owner.run`的返回值（0或1）。
     """
     if os.name != "nt" or control_handle <= 0:
         return 2

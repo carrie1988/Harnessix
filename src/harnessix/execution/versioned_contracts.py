@@ -12,5 +12,7 @@ from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 # v2的全部校验照常生效。由`planner.build_execution_plan_v3`构建；`store`在保存和读取时还会读回并验真
 # 它引用的父目录历史。
 class ExecutionPlanV3(ExecutionPlanV2):
+    # 计划合同版本，v3固定为`harnessix.execution-plan/v3`。
     spec_version: Literal["harnessix.execution-plan/v3"] = "harnessix.execution-plan/v3"  # type: ignore[assignment]
+    # 带完整父目录历史引用的Workspace快照。
     workspace: WorkspaceSnapshotV2  # type: ignore[assignment]

@@ -61,11 +61,23 @@ _DEFAULT_ENVIRONMENT = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
 _MAX_ENVIRONMENT_BYTES = 8192
 # 一个运行时最多登记的程序数。
 _MAX_PROGRAMS_COUNT = 32
-_REAP_WAIT_SECONDS = 2.0  # 信号被拒绝后，等asyncio回收直接子进程的上限
+# 信号被系统拒绝（macOS僵尸进程组的EPERM）后，等asyncio回收直接子进程的上限，单位秒；
+# 回收后再试一次信号。
+_REAP_WAIT_SECONDS = 2.0
 
 
 def _identity(path: Path) -> tuple[int, ...]:
-    """返回文件的身份指纹（设备、inode、大小、修改与状态变更时间、模式），用于发现绑定被替换。"""
+    """返回文件的身份指纹（设备、inode、大小、修改与状态变更时间、模式），用于发现绑定被替换。
+
+    Args:
+        path: 要取身份的文件或目录；跟随符号链接。
+
+    Returns:
+        六元组`(st_dev, st_ino, st_size, st_mtime_ns, st_ctime_ns, st_mode)`；时间单位是纳秒。
+
+    Raises:
+        OSError: 路径不存在或无法访问。
+    """
     info = path.stat()
     return (
         info.st_dev,
@@ -79,13 +91,25 @@ def _identity(path: Path) -> tuple[int, ...]:
 
 @dataclass(slots=True)
 class _Operation:
-    """一次运行的停止开关：记录最先到达的停止原因，并唤醒等待退出的执行任务。"""
+    """一次运行的停止开关：记录最先到达的停止原因，并唤醒等待退出的执行任务。
+
+    由`run`为每次运行创建一个，`CaptureProtocol`在输出超限或管道读写出错时也经`stop`调用它。
+
+    Attributes:
+        stopped: 第一次`stop`时置位的事件，`_execute`据此结束等待、开始结算进程组。
+        reason: 最先到达的停止原因（`timeout`、`cancelled`、`closed`、`output_limit`、
+            `io_error`）；`None`表示还没有停止请求。
+    """
 
     stopped: asyncio.Event = field(default_factory=asyncio.Event)
     reason: StopReason | None = None
 
     def stop(self, reason: StopReason) -> None:
-        """请求停止本次运行；只有第一个原因生效，之后的调用被忽略。"""
+        """请求停止本次运行；只有第一个原因生效，之后的调用被忽略。
+
+        Args:
+            reason: 停止原因；只在`reason`尚未设置时生效。
+        """
         if self.reason is None:
             self.reason = reason
             self.stopped.set()
@@ -99,6 +123,12 @@ def _validate_limits(limits: ProcessLimits | None) -> ProcessLimits:
     """经JSON往返重新校验上限，返回一份新的`ProcessLimits`；省略时使用默认值。
 
     往返校验让调用方用`model_construct`等方式绕过校验构造的对象也必须符合合同。
+
+    Args:
+        limits: 调用方给出的上限；为`None`时使用`ProcessLimits()`的默认值。
+
+    Returns:
+        重新校验过的新上限对象。
 
     Raises:
         KernelError: `process_invalid_limits`，上限不符合`ProcessLimits`合同。
@@ -116,6 +146,12 @@ def _validate_environment(environment: Mapping[str, str] | None) -> dict[str, st
 
     要求：变量名都在`_ALLOWED_ENVIRONMENT_NAMES`里；值都是不含NUL的`str`；名字与值的UTF-8字节数
     之和（每个变量另计 2 字节）不超过`_MAX_ENVIRONMENT_BYTES`。
+
+    Args:
+        environment: 子进程的完整环境（名到值）；为`None`时使用`_DEFAULT_ENVIRONMENT`。
+
+    Returns:
+        校验通过的环境副本，之后对`environment`的修改不影响它。
 
     Raises:
         KernelError: `process_environment_denied`，违反任一项要求，或含无法编码为UTF-8的字符。
@@ -145,6 +181,10 @@ def _bind_cwd_and_programs(
     要求：`cwd`是绝对路径，解析后是已存在的目录；`programs`有 1 到`_MAX_PROGRAMS_COUNT`项，每项见
     `_bind_program`。工作目录只记录设备号与inode（目录内容变化不算替换），可执行文件记录完整身份。
 
+    Args:
+        cwd: 子进程的工作目录，必须是绝对路径。
+        programs: 程序名到可执行文件绝对路径的映射。
+
     Returns:
         `(解析后的工作目录, 工作目录的(设备号, inode), 程序名 → 程序绑定)`，程序按`programs`的顺序。
 
@@ -170,6 +210,13 @@ def _bind_program(name: str, executable: str | Path) -> _ProgramBinding:
     程序名必须是`ProcessRequest`接受的名字；可执行文件必须是绝对路径，解析符号链接后是本用户
     可执行的普通文件。
 
+    Args:
+        name: 程序名，请求里用它选择程序。
+        executable: 可执行文件的绝对路径，可以是符号链接。
+
+    Returns:
+        `(解析符号链接后的路径, 该文件的身份六元组)`。
+
     Raises:
         ValueError: 程序名无效（`pydantic.ValidationError`），或可执行文件不符合要求。
         OSError: 路径不存在或无法访问。
@@ -194,6 +241,16 @@ def _compute_binding_fingerprint(
     """计算宿主绑定摘要：工作目录、程序绑定、环境与上限的规范JSON（键排序、无空白）的SHA-256。
 
     审批工具版本使用这个摘要；任一项绑定变化（包括可执行文件被替换后重新构造）摘要都会不同。
+
+    Args:
+        cwd: 解析后的工作目录。
+        cwd_identity: 工作目录的`(设备号, inode)`。
+        programs: 程序名到程序绑定的映射；按程序名排序后写入摘要。
+        environment: 校验过的子进程环境；值进入摘要，但摘要本身不暴露这些值。
+        limits: 校验过的上限。
+
+    Returns:
+        64 位小写十六进制的SHA-256摘要。
     """
     payload = {
         "implementation": "host-process-runtime/v1",
@@ -250,7 +307,10 @@ class HostProcessRuntime:
         self._limits = _validate_limits(limits)
         self._environment = _validate_environment(environment)
         self._cwd, self._cwd_identity, self._programs = _bind_cwd_and_programs(cwd, programs)
+        # 已关闭：`aclose`被调用过，或某次运行无法确认进程组已清理；
+        # 之后`run`以`process_closed`拒绝。
         self._closed = False
+        # 正在进行的那一次运行（停止开关，执行任务）；`None`表示空闲。
         self._active: tuple[_Operation, asyncio.Task[ProcessResult]] | None = None
         self._binding_fingerprint = _compute_binding_fingerprint(
             self._cwd, self._cwd_identity, self._programs, self._environment, self._limits
@@ -273,10 +333,18 @@ class HostProcessRuntime:
 
     @property
     def max_timeout_seconds(self) -> float:
-        """单次请求可以声明的最长超时。"""
+        """单次请求可以声明的最长超时，单位秒。"""
         return self._limits.max_timeout_seconds
 
     async def __aenter__(self) -> Self:
+        """返回运行时本身；已关闭的运行时拒绝进入。
+
+        Returns:
+            运行时本身。
+
+        Raises:
+            KernelError: `process_closed`，运行时已关闭。
+        """
         if self._closed:
             raise KernelError("process_closed", "进程宿主已关闭")
         return self
@@ -287,6 +355,7 @@ class HostProcessRuntime:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """退出上下文时调用`aclose`；不吞掉上下文里的异常。"""
         await self.aclose()
 
     async def aclose(self) -> None:
@@ -294,6 +363,9 @@ class HostProcessRuntime:
 
         被停止的运行由原`run`调用返回，停止原因为`closed`；它的错误也只在那里交付，这里不重复
         抛出。可重复调用。本调用自身被取消时，仍先等回收完成再抛出`CancelledError`。
+
+        Raises:
+            asyncio.CancelledError: 本调用被取消；抛出前执行任务已经结束。
         """
         self._closed = True
         if self._active is None:
@@ -301,8 +373,10 @@ class HostProcessRuntime:
         operation, task = self._active
         operation.stop("closed")
         try:
+            # shield：本调用被取消时不把取消传给执行任务，执行任务继续结算进程组。
             await asyncio.shield(task)
         except asyncio.CancelledError:
+            # `_drain`反复shield等待，期间再被取消也继续等，直到执行任务结束。
             await _drain(task)
             raise
         except Exception:
@@ -329,7 +403,20 @@ class HostProcessRuntime:
                 `process_binding_changed`（工作目录或可执行文件已被替换）、`process_timeout`
                 （启动前截止时间已耗尽）、`process_launch_failed`。
             asyncio.CancelledError: 调用方任务被取消；抛出前进程组已终止并回收。
+
+        流程：
+        1. 取消检查点；运行时未关闭、空闲；请求经JSON往返重新校验；程序已登记；超时不超过上限；
+        2. 记录开始时刻（事件循环时钟，单位秒），截止时间从这里起算；
+        3. 把`_execute`作为独立任务启动并登记为当前运行；
+        4. 用`cancel.run`等待shield包住的任务：
+           - 正常完成：返回结果；
+           - `cancel`先置位（`TurnCancelled`）：停止开关记`cancelled`，等任务结算完，返回它的
+             结果（停止原因`cancelled`）；任务在启动前就看到停止请求时，`task.result()`抛出
+             `TurnCancelled`；
+           - 调用方任务被取消：停止开关记`cancelled`，等任务结算完，再抛出`CancelledError`；
+        5. 无论哪种结局，`finally`里清除当前运行登记。
         """
+        # 1. 准入：任一项不满足都不创建任务，没有副作用。
         cancel.checkpoint()
         if self._closed:
             raise KernelError("process_closed", "进程宿主已关闭")
@@ -343,10 +430,12 @@ class HostProcessRuntime:
             raise KernelError("process_program_denied", "程序不在宿主绑定表内")
         if request.timeout_seconds > self._limits.max_timeout_seconds:
             raise KernelError("process_budget_exceeded", "请求超时超过宿主上限")
+        # 2～3. 开始计时并启动执行任务。
         started = asyncio.get_running_loop().time()
         operation = _Operation()
         task = asyncio.create_task(self._execute(request, operation, started))
         self._active = operation, task
+        # 4. shield让Turn取消与任务取消都不直接打断执行任务；停止只经停止开关传达。
         try:
             return await cancel.run(asyncio.shield(task))
         except TurnCancelled:
@@ -361,7 +450,18 @@ class HostProcessRuntime:
             self._active = None
 
     def _check_binding(self, program: str) -> Path:
-        """启动前核对工作目录与可执行文件的身份仍是构造时冻结的那一份，返回可执行文件路径。"""
+        """启动前核对工作目录与可执行文件的身份仍是构造时冻结的那一份，返回可执行文件路径。
+
+        Args:
+            program: 已登记的程序名。
+
+        Returns:
+            构造时解析出的可执行文件路径。
+
+        Raises:
+            KernelError: `process_binding_changed`，工作目录的设备号或inode变了、可执行文件的
+                身份变了，或其中之一已无法访问；此时不启动进程。
+        """
         path, expected = self._programs[program]
         try:
             if _identity(self._cwd)[:2] != self._cwd_identity or _identity(path) != expected:
@@ -378,14 +478,42 @@ class HostProcessRuntime:
         """启动子进程，等到退出、停止请求或截止时间三者之一，然后结算进程组并组装结果。
 
         作为独立任务运行并被`run`用`shield`保护：调用方被取消时本任务继续，直到进程组回收完毕。
+
+        流程：
+        1. 启动前：已有停止请求则抛`TurnCancelled`；核对绑定；截止时间已过则抛`process_timeout`；
+        2. 在新会话（新进程组）里启动子进程，不经shell，stdin接空设备，两路输出接捕获协议；
+        3. 等待“子进程退出”“停止开关置位”“截止时间到”三者之一；截止时间先到时停止原因记为
+           `timeout`；
+        4. 在`finally`里结算进程组（`_settle`），保证进入第3步后无论如何结束都会回收；
+        5. 无法确认进程组已清理时关闭本运行时；组装结果。
+
+        取消：本任务只在`run`或`aclose`的`_drain`里被等待，它们都经shield等待，不会把取消传进
+        本任务；本任务里`asyncio.wait`返回后的`finally`保证结算一定执行。
+
+        Args:
+            request: 已校验的请求。
+            operation: 本次运行的停止开关。
+            started: `run`记录的开始时刻（事件循环时钟，单位秒）。
+
+        Returns:
+            本次运行的结果；`stop_reason`是最先到达的停止原因，没有停止请求时是`exited`，
+            无法确认清理时是`cleanup_failed`。
+
+        Raises:
+            TurnCancelled: 启动前已有停止请求。
+            KernelError: `process_binding_changed`、`process_timeout`（启动前截止时间已耗尽）、
+                `process_launch_failed`（`subprocess_exec`失败）。
         """
         loop = asyncio.get_running_loop()
+        # 截止时刻 = 开始时刻 + 请求的超时秒数（事件循环时钟）。
         deadline = started + request.timeout_seconds
+        # 1. 启动前检查；这里失败时没有子进程需要回收。
         if operation.reason is not None:
             raise TurnCancelled
         executable = self._check_binding(request.program)
         if loop.time() >= deadline:
             raise KernelError("process_timeout", "启动前截止时间已耗尽")
+        # 2. 启动子进程；输出超限或管道出错时捕获协议经`operation.stop`请求停止。
         capture = CaptureProtocol(self._limits, operation.stop)
         try:
             transport, _ = await loop.subprocess_exec(
@@ -405,6 +533,7 @@ class HostProcessRuntime:
             raise KernelError(
                 "process_launch_failed", "进程启动失败；未记录原始参数或异常"
             ) from None
+        # 3. 等待退出、停止请求或截止时间。
         stopper = asyncio.create_task(operation.stopped.wait())
         try:
             waiters: set[asyncio.Future[None] | asyncio.Task[bool]] = {capture.exited, stopper}
@@ -416,11 +545,13 @@ class HostProcessRuntime:
             if not done:
                 operation.stop("timeout")
         finally:
+            # 4. 无论等待如何结束，都结算进程组并等管道关闭。
             stopper.cancel()
             await asyncio.gather(stopper, return_exceptions=True)
             termination = await self._settle(transport, capture)
         code = transport.get_returncode()
         assert code is not None  # process_exited在asyncio回收直接子进程之后通知。
+        # 5. 无法确认进程组已清理：熔断本运行时，之后的调用报`process_closed`。
         if termination == "failed":
             self._closed = True
         return ProcessResult(
@@ -437,7 +568,14 @@ class HostProcessRuntime:
 
     @staticmethod
     def _group_exists(pid: int) -> bool:
-        """探测进程组是否还有成员；探测被系统拒绝时按仍存在处理。"""
+        """探测进程组是否还有成员；探测被系统拒绝时按仍存在处理。
+
+        Args:
+            pid: 子进程的PID，也是它的进程组ID（子进程在新会话里是组长）。
+
+        Returns:
+            `killpg(pid, 0)`成功或被拒绝时为真；报ESRCH（组已不存在）时为假。
+        """
         try:
             os.killpg(pid, 0)
         except ProcessLookupError:
@@ -448,7 +586,15 @@ class HostProcessRuntime:
 
     @staticmethod
     def _signal(pid: int, number: int) -> bool:
-        """向进程组发信号；组已不存在也算成功，只有信号被系统拒绝才返回假。"""
+        """向进程组发信号；组已不存在也算成功，只有信号被系统拒绝才返回假。
+
+        Args:
+            pid: 进程组ID。
+            number: 信号编号，实际使用`SIGTERM`与`SIGKILL`。
+
+        Returns:
+            信号已送达或组已不存在时为真；其他`OSError`（如EPERM）时为假。
+        """
         try:
             os.killpg(pid, number)
         except ProcessLookupError:
@@ -463,6 +609,16 @@ class HostProcessRuntime:
         macOS对只剩未回收僵尸的进程组，killpg（含探测信号0）返回EPERM而不是ESRCH（同
         posix_owner._signal_group）。asyncio在自己的线程里回收子进程，这里不能poll，只能等
         process_exited；回收后组内若无其他成员，killpg按ESRCH报告组已不存在。
+
+        Args:
+            pid: 进程组ID。
+            number: 信号编号。
+            exited: 捕获协议的“子进程已退出”future，asyncio回收直接子进程之后才完成；用shield
+                等待，超时不会取消它。
+
+        Returns:
+            第一次发送成功时为真；被拒绝后在`_REAP_WAIT_SECONDS`秒内等到回收、重试成功时为真；
+            等待超时或重试仍被拒绝时为假。
         """
 
         if self._signal(pid, number):
@@ -480,9 +636,30 @@ class HostProcessRuntime:
 
         进程组还在时先发SIGTERM，等宽限期后仍在则发SIGKILL；`failed`表示有信号被系统拒绝，
         无法确认组已清理。进程已退出后管道在`pipe_drain_seconds`内没有自行关闭就强制关闭。
+
+        流程：
+        1. 进程组还在：发SIGTERM，固定睡满`terminate_grace_seconds`；仍在则发SIGKILL；
+        2. 信号失败且直接子进程还没被回收：再直接对原进程组发一次SIGKILL（不经`Popen.poll`、
+           不按裸PID发信号，避免与asyncio的子进程Watcher争抢退出状态）；
+        3. 等asyncio回收直接子进程（不加超时，也不取消这次等待）；
+        4. 最多等`pipe_drain_seconds`让两路管道自行关闭，超时则强制关闭管道（结果记为没有读到
+           结尾）；关闭Transport，再等管道关闭完成。
+
+        取消：本协程只在`_execute`的`finally`里运行，`_execute`由shield保护，正常情况下不会被
+        取消；第4步的等待用shield包住`capture.closed`，超时不会取消它。
+
+        Args:
+            transport: 子进程的asyncio Transport。
+            capture: 本次运行的捕获协议，提供“已退出”“管道已关闭”两个future。
+
+        Returns:
+            终止方式：`none`，进程组在结算前已不存在；`term`，SIGTERM之后组已结束；`kill`，又发了
+            SIGKILL；`failed`，有信号被系统拒绝，无法确认组已清理。
         """
         pid = transport.get_pid()
+        # 本次结算用到的终止方式，只会从`none`升级到`term`、`kill`或`failed`。
         termination: Literal["none", "term", "kill", "failed"] = "none"
+        # 1. TERM，宽限期满仍在则KILL。
         if self._group_exists(pid):
             sent = await self._signal_group(pid, signal.SIGTERM, capture.exited)
             termination = "term" if sent else "failed"
@@ -490,6 +667,7 @@ class HostProcessRuntime:
             if self._group_exists(pid):
                 killed = await self._signal_group(pid, signal.SIGKILL, capture.exited)
                 termination = "kill" if killed and termination != "failed" else "failed"
+        # 2. 信号失败的后备。
         if not capture.exited.done() and termination == "failed":
             try:
                 os.killpg(pid, signal.SIGKILL)  # 失败后备只发原组信号，不经Popen.poll或裸PID控制。
@@ -497,8 +675,9 @@ class HostProcessRuntime:
                 pass
             except OSError:
                 termination = "failed"
-        # 不取消wait/reap；不可中断的内核状态没有Python级硬实时保证。
+        # 3. 不取消wait/reap；不可中断的内核状态没有Python级硬实时保证。
         await capture.exited
+        # 4. 有界排水：脱组的后代可能仍持有管道写端。
         try:
             await asyncio.wait_for(asyncio.shield(capture.closed), self._limits.pipe_drain_seconds)
         except TimeoutError:

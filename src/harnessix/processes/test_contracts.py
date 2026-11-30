@@ -14,4 +14,6 @@ from harnessix.processes.contracts import ProcessContract
 
 # 模型可见的全部输入：一个Profile名称。名称格式与宿主登记Profile时的约束相同。
 class RunTestsInput(ProcessContract):
+    # 宿主登记的测试Profile名称：1～64 个字符，首字符是字母或数字，其余可以是字母、数字、
+    # `_`、`.`、`-`。
     profile: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$")
