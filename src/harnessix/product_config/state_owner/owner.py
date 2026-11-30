@@ -21,6 +21,12 @@ def state_owner_anchor(state_root: Path) -> Path:
     锚点是状态目录的同级目录`.harnessix-state-owner-<摘要>`，摘要取自目录名（NFC规范化并
     折叠大小写后）的SHA-256。锁、备份回执与恢复Journal都放在锚点里，因此整体替换状态目录
     不会带走它们。本函数只计算路径，不创建目录。
+
+    Args:
+        state_root: 产品状态目录（绝对路径）。
+
+    Returns:
+        锚点目录的路径，与`state_root`在同一父目录下。
     """
     name = unicodedata.normalize("NFC", state_root.name).casefold()
     digest = hashlib.sha256(os.fsencode(name)).hexdigest()
@@ -33,6 +39,12 @@ def _state_address(path: Path) -> Path:
     状态目录已存在时必须是真实目录，不能是符号链接、Junction或其他Reparse Point；UNC路径
     不受支持。POSIX上只解析父目录里的链接，末段名字保持原样；Windows上先用原生句柄逐段
     确认父链里没有Reparse Point，再解析完整路径。
+
+    Args:
+        path: 用户给出的状态目录，可以是相对路径，可以尚不存在。
+
+    Returns:
+        规范化后的绝对路径。
 
     Raises:
         OSError: 路径不符合以上要求，或父目录无法创建与核对。
@@ -64,11 +76,29 @@ def _state_address(path: Path) -> Path:
 
 
 def _lock_identity(descriptor: int) -> tuple[int, ...]:
+    """读取锁文件的身份与形态，用来发现锁文件在持有期间被替换或改动。
+
+    Args:
+        descriptor: 锁文件的描述符。
+
+    Returns:
+        （设备号，inode，权限位，链接数，字节数）。
+    """
     info = os.fstat(descriptor)
     return info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_size
 
 
 def _lock_body(descriptor: int) -> bytes:
+    """读出锁文件开头最多 2 个字节，读完把文件位置恢复原值。
+
+    锁文件的正确内容是恰好一个零字节；读 2 个字节可以同时发现内容不对与长度超过 1。
+
+    Args:
+        descriptor: 锁文件的描述符。
+
+    Returns:
+        锁文件开头的最多 2 个字节。
+    """
     position = os.lseek(descriptor, 0, os.SEEK_CUR)
     try:
         os.lseek(descriptor, 0, os.SEEK_SET)
@@ -83,6 +113,11 @@ class ProductStateOwner:
     它代表“本进程正持有这个状态目录的独占锁”这一事实，只能由`product_state_owner`创建。
     需要独占状态目录的代码接收一个Owner并在动手前调用`require`或`require_ready`；上下文
     退出后Owner失效，这两个方法都会拒绝。
+
+    Attributes:
+        _state_root: 取得锁时规范化的状态目录地址。
+        _checkpoint: 复核锁文件、锚点与父目录仍是原对象且仍私有的函数，不符时抛出`OSError`。
+        _active: 上下文仍在时为真；上下文退出时置为假。
     """
 
     _state_root: Path
@@ -90,10 +125,24 @@ class ProductStateOwner:
     _active: bool
 
     def __init__(self) -> None:
+        """禁止直接构造：Owner只能由`product_state_owner`上下文创建。
+
+        Raises:
+            TypeError: 总是抛出。
+        """
         raise TypeError("ProductStateOwner必须由product_state_owner上下文创建")
 
     @classmethod
     def _from_context(cls, state_root: Path, checkpoint: Callable[[], None]) -> ProductStateOwner:
+        """绕过`__init__`创建一个有效的Owner，只供`product_state_owner`使用。
+
+        Args:
+            state_root: 已规范化的状态目录地址。
+            checkpoint: 复核锁与目录的函数。
+
+        Returns:
+            处于有效状态的Owner。
+        """
         owner = object.__new__(cls)
         owner._state_root = state_root
         owner._checkpoint = checkpoint
@@ -131,6 +180,9 @@ class ProductStateOwner:
         """恢复意图未结算时禁止初始化Root/Key/Store；恢复命令只借用原require。
 
         在`require`之上再要求没有未决的整体恢复（锚点里不存在`restore-active.json`）。
+
+        Args:
+            state_root: 调用方准备操作的状态目录，必须就是取得锁时的那个地址。
 
         Raises:
             KernelError: `product_state_owner_invalid`，同`require`；
@@ -192,6 +244,12 @@ def product_state_owner(state_root: Path) -> Iterator[ProductStateOwner]:
             raise KernelError("product_state_owner_unavailable", "产品状态宿主锁不可用") from None
 
         def checkpoint() -> None:
+            """复核平台端口的目录与锁文件，并确认锁文件的身份与内容未变。
+
+            Raises:
+                OSError: 锁文件身份或内容变化，或平台端口的复核不通过。
+                KernelError: Windows平台端口复核时的安全描述符错误。
+            """
             verify_files()
             if _lock_identity(descriptor) != identity or _lock_body(descriptor) != b"\0":
                 raise OSError

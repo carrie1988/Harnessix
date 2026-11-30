@@ -16,11 +16,22 @@ from harnessix.product_config.session_key.posix import (
     _private_acl,
 )
 
+# 打开目录的标志：只读、必须是目录、不跟随符号链接（末段是链接时打开失败）、子进程不继承。
 _DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
 def _trusted_parent(descriptor: int) -> None:
-    """状态目录的父目录必须属于当前用户，组与其他人不可写，macOS上不带扩展ACL。"""
+    """要求状态目录的父目录属于当前用户，组与其他人不可写，macOS上不带扩展ACL。
+
+    父目录可写的其他用户能把状态目录或锚点换成自己的对象，所以父目录必须受信。
+
+    Args:
+        descriptor: 父目录的描述符。
+
+    Raises:
+        OSError: 不是目录、属主不是当前用户，或权限位含组写或其他人写（`0o022`）。
+        KernelError: 带扩展ACL（`publication_key_unavailable`，由`_private_acl`抛出）。
+    """
     info = os.fstat(descriptor)
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise OSError
@@ -32,6 +43,10 @@ def open_state_owner(state_root: Path, anchor: Path) -> Iterator[tuple[int, Call
     """保持父目录、私有锚点和单链锁的原FD；ACL或地址漂移固定拒绝。
 
     创建（如缺失）并打开锚点目录与其中的`.lock`，但不加锁——加锁由调用方完成。
+
+    Args:
+        state_root: 规范化的状态目录地址；只使用它的父目录。
+        anchor: 锚点目录，必须与`state_root`同一父目录。
 
     Yields:
         锁文件的描述符，以及一个复核函数：重新核对父目录、锚点与锁文件的权限、ACL，并确认
@@ -57,6 +72,12 @@ def open_state_owner(state_root: Path, anchor: Path) -> Iterator[tuple[int, Call
         os.fsync(directory)
 
         def checkpoint() -> None:
+            """复核父目录、锚点与锁文件的权限与ACL，并确认三者仍是打开时的对象。
+
+            Raises:
+                OSError: 权限不符，或某个路径现在指向另一个对象。
+                KernelError: 私有性或ACL检查失败（`publication_key_unavailable`）。
+            """
             _trusted_parent(parent)
             _private(os.fstat(directory), directory=True)
             _private_acl(directory)
