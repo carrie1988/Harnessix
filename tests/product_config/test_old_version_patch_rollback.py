@@ -1,8 +1,8 @@
 """回滚0.10.0b40及更早版本记录的修改（ADR 0200）：当前版本无法复核时，模型与用户看到
 “旧版本记录、不能回滚”，而不是笼统的“Action规划上下文构造失败”。
 
-模拟读取兼容（ADR 0141之前语义的复核）删除之后的情形，见
-`tests/delivery/test_old_version_edit_transactions.py`的说明。
+修改按旧语义记录，模拟0.10.0b40及更早的版本，见`tests/delivery/test_old_version_edit_transactions.py`
+的说明。
 """
 
 from __future__ import annotations
@@ -15,11 +15,7 @@ from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, Work
 from harnessix.patches.contracts import ExactEdit
 from harnessix.thread.models import TurnStatus
 from tests.agent.helpers import answer
-from tests.delivery.test_old_version_edit_transactions import (
-    _LATER_RELEASE,
-    _current_semantics_only,
-    _old_semantics,
-)
+from tests.delivery.test_old_version_edit_transactions import _LATER_RELEASE, _old_semantics
 from tests.delivery.test_trusted_action_patch import _action_step, _approval
 from tests.product_config.test_product_patch_rollback import approve, product, result, rollback_step
 
@@ -49,9 +45,6 @@ async def test_rollback_of_an_old_version_edit_says_it_cannot_be_rolled_back(
             assert result(await approve(runtime, thread.thread_id, waiting)).outcome == "succeeded"
         patched = target.read_bytes()
 
-        monkeypatch.setattr(
-            "harnessix.delivery.trusted_action.apply_exact_edits", _current_semantics_only
-        )
         if not released_before_patch:
             # 修改由0.10.0b40或更早的版本记录：创建时间早于当前语义的发布时间。
             monkeypatch.setattr(

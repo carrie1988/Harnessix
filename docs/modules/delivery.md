@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 68
+version: 69
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -61,7 +61,7 @@ supersedes: []
 
 - [`trusted_action._validate_transaction`](../../src/harnessix/delivery/trusted_action.py)按事务计划的`created_at`判断它是否由0.10.0b40或更早的版本记录：早于`EDIT_NEWLINE_SEMANTICS_RELEASED_AT`（0.10.0b41的标签时间，2026-11-14T15:58:11Z）。这类事务里的edit成员重新应用编辑失败、或后像与记录不等时，`_is_reapplied_edit`报`workspace_patch_recorded_by_old_version`（[`workspace_patch_errors.edit_recorded_by_old_version_error`](../../src/harnessix/delivery/workspace_patch_errors.py)），不再报`workspace_patch_precondition_failed`或编辑错误。缺少前像读取端口仍原样报`delivery_action_mismatch`；发布时间之后创建的事务不受影响。
 - [`transaction_action_executor`](../../src/harnessix/delivery/transaction_action_executor.py)：`execute`加载到这类事务时返回`failed`（此时没有取得租约，也没有写入文件）；`reconcile`返回`manual_intervention`，启动恢复因此能结算这条Route，不会以`product_action_recovery_incomplete`阻止启动。
-- ADR 0141之前语义的复核（`recorded_sha256`）仍然保留，所以这类事务现在照常复核通过；删除它的批次之后，0.10.0b1–b40里CRLF文件上的单行锚点edit会得到上面的结论。
+- ADR 0141之前语义的复核已删除（见本文“CRLF与混合换行文件上的edit”一节）：复核只按当前语义重新应用编辑，0.10.0b1–b40里CRLF文件上的单行锚点edit现在得到上面的结论，不能再回滚；工作区文件不受影响。
 
 ## 当前增量：补丁可以写密钥与证书文件，其内容从不显示（ADR 0172）
 
@@ -88,9 +88,9 @@ supersedes: []
 - `apply_patch_batch`的edit此前只做逐字节匹配：模型从`read_file`读到带`\r\n`的正文，发回的多行`old_text`却是`\n`，在CRLF区永远匹配不上；单行锚点命中后又把`\n`写进CRLF区（Beta测试`state-ocr`事件594–726）。
 - 现在锚点先逐字节匹配，一处也没有时忽略CRLF/LF差异再匹配并映射回原始字节区间；`new_text`里的换行按被替换处的风格写入，CRLF处保持CRLF，LF处保持LF。规则在[`patches/planner.py`](../../src/harnessix/patches/planner.py)，见[Patch模块设计](patches.md)的当前增量与[ADR 0141](../adr/0141-newline-aware-exact-edits.md)。
 - `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。批次原子性、审批绑定、回滚与各项上限不变；拒绝说明的语言与结构不变。
-- [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时把记录的后像摘要交给`apply_exact_edits(recorded_sha256=...)`：按此前语义（只逐字节匹配、`new_text`原样写入）算出该摘要的事务照旧通过，升级前保存或发布的修改仍可执行、对账与回滚；两种语义都算不出的后像仍被拒绝。
+- [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时只按当前语义重新应用编辑（ADR 0200删除了按记录的后像摘要改用此前语义的`recorded_sha256`复核）：0.10.0b40及更早按此前语义（只逐字节匹配、`new_text`原样写入）记录、当前语义复核不通过的事务报`workspace_patch_recorded_by_old_version`，见本文开头的增量；之后创建的事务复核不通过仍按原错误拒绝。
 - 提案阶段补SHA的唯一性判定（`agent/call_repair.py`）与规划器同一顺序：先逐字计数，一处也没有时忽略CRLF/LF差异再计数，都要求恰好一处；见[Agent模块设计](agent.md)。
-- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[升级前发布的修改仍可回滚](../../tests/product_config/test_product_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
+- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[旧版本记录的修改不能回滚](../../tests/product_config/test_old_version_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
 
 ## 当前增量：目标是目录也是可修正的拒绝（0.10.0b16）
 
@@ -1365,9 +1365,8 @@ replace与delete缺`expected_sha256`时，宿主补上本线程历史中模型�
 **2026-11-12修订（[ADR 0141](../adr/0141-newline-aware-exact-edits.md)；第二轮分支上记为ADR 0129第2版，整批未应用的说明仍见ADR 0129）。** edit的锚点先逐字节匹配，一处也没有时忽略CRLF/LF差异再匹配并映射回原始字节区间；
 `new_text`里的换行按被替换处的风格写入，CRLF处保持CRLF，LF处保持LF（规则见[Patch模块设计](patches.md)的当前增量）。
 `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变
-（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。`_validate_mutation`复核已保存的事务时把记录的后像摘要交给
-`apply_exact_edits(recorded_sha256=...)`：按此前语义（只逐字节匹配、`new_text`原样写入）算出该摘要的事务照旧通过，
-升级前保存或发布的修改仍可执行、对账与回滚；两种语义都算不出的后像仍被拒绝。
+（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。`_validate_mutation`复核已保存的事务时只按当前语义重新
+应用编辑；按此前语义记录的旧事务的处理见本文开头的ADR 0200增量。
 已定位的拒绝由`located_patch_message`在正文后追加`unapplied_batch_notice`：批次是原子的，没有任何文件写入，
 同批的其余文件项也没有；未定位的拒绝（准备超时、权限位无法保留、路径只差大小写）正文已写明未执行，不变。
 回归见[Delivery路径测试](../../tests/delivery/test_trusted_action_patch.py)、
@@ -1440,6 +1439,7 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 69 | ADR 0200增量 | 2026-11-30 | 删除ADR 0141之前编辑语义的复核：`_apply_workspace_exact_edits`与`_reapply_edits`不再传记录的后像摘要，0.10.0b40及更早按旧语义记录的edit事务得到`workspace_patch_recorded_by_old_version` |
 | 68 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：事务库不再接受与升级存储版本"1"，不再读取整条内联、没有壳的第1版记录；删除不再生成的`workspace-patch-input-v1` Schema |
 | 67 | ADR 0200增量 | 2026-11-30 | 0.10.0b40及更早记录、当前语义复核不通过的edit事务报`workspace_patch_recorded_by_old_version`；执行为`failed`、对账为`manual_intervention`，不阻塞启动 |
 | 66 | ADR 0179增量 | 2026-11-28 | 补丁规划的路径类拒绝按模型所发参数定位到`files[i]`（[`patch_path_denial.py`](../../src/harnessix/delivery/patch_path_denial.py)，规则与`trusted_action._normalized_files`、`planner._protected`一致，只引用下标与固定保护名称）；成功结果在有说明时为`harnessix.workspace-patch-output/v3`（`transaction_action_executor._published_output`，说明来自`workspace_patch_notes`），没有说明时仍是v2、字节不变；事务、租约、游标与恢复不变 |
