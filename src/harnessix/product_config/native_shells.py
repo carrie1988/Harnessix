@@ -48,8 +48,12 @@ POWERSHELL_EXIT_TRAILER = (
 
 
 class _ShellProgram(Protocol):
+    """只需要知道Profile固定的Shell程序路径。"""
+
     @property
-    def program(self) -> str: ...
+    def program(self) -> str:
+        """Shell程序的绝对路径。"""
+        ...
 
 
 def shell_command_text(profile: _ShellProgram, command: str) -> str:

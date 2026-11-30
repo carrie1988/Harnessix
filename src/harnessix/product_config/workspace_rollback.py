@@ -25,7 +25,20 @@ def authorize_workspace_rollback(
     router: TrustedActionRouter,
     transactions: SQLiteWorkspaceTransactionStore,
 ) -> None:
-    """原认证Thread必须包含配对成功效果，先验归属再访问原计划与Blob。"""
+    """原认证Thread必须包含配对成功效果，先验归属再访问原计划与Blob。
+
+    Args:
+        thread: 发起回滚的已认证会话；只有它自己的成功修改可以回滚。
+        call: 回滚工具调用，参数里是要回滚的事务标识。
+        router: 用于核对原修改Route的Action Router。
+        transactions: 保存原修改事务的Store。
+
+    Raises:
+        KernelError: `workspace_rollback_arguments_invalid`，调用参数不符合契约；
+            `workspace_rollback_not_owned`，目标不是本会话的成功修改；
+            `workspace_rollback_source_invalid`，原修改事务没有完成发布；
+            核对原Route或事务时的其他错误原样抛出。
+    """
 
     target = decode_workspace_rollback_input(call.arguments).transaction_id
     try:
@@ -64,6 +77,12 @@ class WorkspaceRollbackReviewProvider:
         call: ToolCallContent,
         cancel: CancelToken,
     ) -> TrustedActionReview:
+        """实现`TrustedActionReviewProvider.review`：保存回滚事务，把完整Diff发布为审批Artifact。
+
+        Raises:
+            KernelError: `trusted_action_review_invalid`，Route不在待批准状态或与本次调用不是
+                同一计划；`action_review_limit`，完整Diff超过审批上限；准备回滚事务的错误原样抛出。
+        """
         cancel.checkpoint()
         if (
             route.state != "pending_approval"

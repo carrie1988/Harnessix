@@ -14,6 +14,7 @@ from typing import Final
 from harnessix.product_config.contracts import ModelProfile, ProviderDefinition
 from harnessix.product_config.wizard import effort_tiers_verified, thinking_preset
 
+# 旧配置没有设置思考强度时运行时补上的档位，与新向导写入的默认值相同。
 DEFAULT_THINKING_EFFORT: Final = "medium"
 
 

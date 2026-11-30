@@ -10,7 +10,9 @@ from pydantic_core import PydanticCustomError
 
 from harnessix.domain.models import ContractModel
 
+# 通用命令工具的合同版本，写入工具描述的version；参数形态变化时升版本。
 PRODUCT_COMMAND_VERSION = "harnessix.product-command/v2"
+# 一条命令的UTF-8字节上限。
 MAX_COMMAND_BYTES = 16_384
 # 固定措辞的harnessix_错误可原样反馈给模型（参数反馈白名单）：只含长度，不含命令正文。
 # 超长命令几乎都是把整份文件内容写进了命令；不说明原因时模型只会再发一条同样超长的命令。
@@ -64,6 +66,7 @@ class RunCommandInput(ContractModel):
     @field_validator("cmd")
     @classmethod
     def bounded_command(cls, value: str) -> str:
+        """命令必须是有效UTF-8、不是空白、不含NUL，且不超过字节上限。"""
         try:
             size = len(value.encode("utf-8"))
         except UnicodeError:
@@ -109,6 +112,12 @@ def decode_run_command(
     profile_id: str,
     arguments: dict[str, JsonValue],
 ) -> RunCommandInput:
+    """按严格合同解析通用命令工具的参数，并确认显式给出的Profile就是工具绑定的那个。
+
+    Raises:
+        pydantic.ValidationError: 参数不符合合同；原样抛出，供上层按白名单反馈给模型。
+        ValueError: 参数无法序列化，或Profile与工具绑定的不一致。
+    """
     try:
         checked = RunCommandInput.model_validate_json(
             json.dumps(arguments, ensure_ascii=False, allow_nan=False)
@@ -123,6 +132,7 @@ def decode_run_command(
     return checked
 
 
+# 沙箱外命令理由的UTF-8字节上限；理由在审批时展示给用户。
 MAX_HOST_REASON_BYTES = 500
 
 
@@ -134,6 +144,7 @@ class HostCommandInput(RunCommandInput):
     @field_validator("reason")
     @classmethod
     def bounded_reason(cls, value: str) -> str:
+        """理由必须是有效UTF-8的非空白单行文本，且不超过字节上限。"""
         try:
             size = len(value.encode("utf-8"))
         except UnicodeError:
@@ -144,6 +155,7 @@ class HostCommandInput(RunCommandInput):
 
 
 def host_command_schema(profile_id: str) -> dict[str, JsonValue]:
+    """沙箱外命令工具展示给模型的参数Schema：在通用命令Schema上增加必填的`reason`。"""
     schema = run_command_schema(profile_id)
     properties = dict(schema["properties"])  # type: ignore[arg-type]
     properties["reason"] = {
@@ -159,6 +171,7 @@ def host_command_schema(profile_id: str) -> dict[str, JsonValue]:
 
 
 def decode_host_command(profile_id: str, arguments: dict[str, JsonValue]) -> HostCommandInput:
+    """按严格合同解析沙箱外命令工具的参数；错误约定同`decode_run_command`。"""
     try:
         checked = HostCommandInput.model_validate_json(
             json.dumps(arguments, ensure_ascii=False, allow_nan=False)

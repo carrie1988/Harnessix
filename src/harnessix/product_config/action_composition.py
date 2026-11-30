@@ -93,11 +93,24 @@ class FixedProductActionEnvironment:
     sandbox: SandboxBindingV2
 
     def workspace_root(self, workspace_id: str) -> Path:
+        """把计划里的Workspace标识解析成工作区根；只认本次启动固定的那一个。
+
+        Raises:
+            KernelError: `product_workspace_mismatch`，标识不是固定工作区的标识。
+        """
         if workspace_id != self.workspace_id:
             raise KernelError("product_workspace_mismatch", "Action计划不属于固定产品Workspace")
         return self.root
 
     def context(self, thread_workspace: str) -> ActionPlanningContext:
+        """为一次调用给出规划Context：固定工作区根，加Host Guard的沙箱绑定与能力证据。
+
+        Args:
+            thread_workspace: 发起调用的会话记录的工作区路径；解析链接后必须就是固定工作区根。
+
+        Raises:
+            KernelError: `product_workspace_mismatch`，路径不可用或不是固定工作区。
+        """
         try:
             selected = Path(thread_workspace).resolve(strict=True)
         except (OSError, RuntimeError):
@@ -170,6 +183,7 @@ def _workspace_patch_component(
     leases: WorkspaceLeaseStore,
     patch_contract: WorkspacePatchContract,
 ) -> tuple[ProductActionCapabilityEvidence, ProductActionCatalogEntry | None]:
+    """工作区Patch能力的证据与可执行条目；配置关闭或本机不支持时只有“省略”证据、没有条目。"""
     reason = (
         "disabled"
         if not config.workspace_patch_enabled
@@ -357,6 +371,9 @@ def _planning_context(
     tool: str,
     native_owners: Mapping[str, VerifiedNativeProcessProfile] = MappingProxyType({}),
 ) -> ActionPlanningContext:
+    """按工具选规划Context：命令工具用各自Profile探测得到的沙箱、能力、环境（容器Profile另带
+    凭据绑定），其余工具用固定产品环境的Host Guard Context。
+    """
     base = environment.context(thread_workspace)
     native = native_owners.get(tool)
     if native is not None:
@@ -572,7 +589,34 @@ def build_product_action_composition(
     dependency_environments: TaskDependencyEnvironments | None = None,
     native_probes: tuple[NativeProcessProfileProbeResult, ...] = (),
 ) -> ProductActionComposition:
-    """已验证Profile的执行与公开共用原版本快照；失败和Gateway关闭均释放材料。"""
+    """已验证Profile的执行与公开共用原版本快照；失败和Gateway关闭均释放材料。
+
+    把Action配置与探测结果装配成能力报告、目录和Gateway，并把已验证的定义注册进Router。
+    已验证的容器Profile声明了凭据时，先把这些凭据读入一个作用域：命令执行与输出公开检查都用
+    这一份；装配失败或没有生成Gateway时这里关闭它，否则由Gateway在关闭时释放。
+
+    Args:
+        config: Action配置。
+        environment: 固定产品环境。
+        router: 接收注册的Action Router；它的产品命名空间须还没有注册。
+        transactions: 工作区事务库。
+        leases: 工作区Lease库。
+        artifacts: 发布审批Diff与命令输出的Artifact库。
+        artifact_workspace_scope: 上述Artifact所属的工作区范围。
+        process_probes: 容器Profile的探测结果，须与配置里的Profile一一对应、顺序相同。
+        secrets: 解析容器Profile凭据的Secret Provider。
+        patch_contract: 工作区Patch工具参数合同的形态。
+        dependency_environments: 持久依赖目录的登记处；有Profile开启持久依赖时必须提供。
+        native_probes: 原生Profile的探测结果，同样须与配置一一对应。
+
+    Returns:
+        能力报告、目录与Gateway；没有任何已验证能力时Gateway为None。
+
+    Raises:
+        KernelError: `product_process_probe_mismatch`，探测结果与配置里的Profile不是同一组，
+            或有已验证的容器Profile却没有Secret Provider；目录核对与注册的错误见
+            `ProductActionCatalog`。
+    """
     bindings = tuple(
         binding
         for probe in process_probes

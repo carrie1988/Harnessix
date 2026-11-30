@@ -23,9 +23,14 @@ from harnessix.trusted_actions.recovery_contracts import ActionRecoveryScanRepor
 
 
 class SQLiteProductRuntimeConfigStore(SQLiteProductConfigStore):
-    """协调模型配置与Action配置，使两个活动指针在同一事务中切换。"""
+    """协调模型配置与Action配置，使两个活动指针在同一事务中切换。
+
+    在父类的库里再加一组Action表：按摘要去重的Action配置快照、活动Action配置指针、Action
+    配置审计链，以及启动恢复报告与恢复扫描报告。连接、线程与关闭的约定同父类。
+    """
 
     def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
+        """打开状态库并（读写模式下）建立Action表；参数与错误同父类，建表失败时连接已关闭。"""
         super().__init__(path, read_only=read_only)
         if read_only:
             return
@@ -38,31 +43,64 @@ class SQLiteProductRuntimeConfigStore(SQLiteProductConfigStore):
     def save_action_snapshot(
         self, snapshot: ProductActionConfigSnapshot
     ) -> ProductActionConfigSnapshot:
+        """保存一份Action配置快照；第一次保存时在Action审计链上追加`loaded`事件。
+
+        幂等：同一摘要的快照已存在时不写入，返回库里已有的那份。
+
+        Raises:
+            KernelError: `product_action_config_store_corrupt`，审计链损坏，或该摘要下已有
+                内容不同的快照。
+        """
         return _save_action_snapshot(self._db, snapshot)
 
     def active_action(self) -> str | None:
+        """当前活动Action配置的摘要；从未激活过时为None。
+
+        Raises:
+            KernelError: `product_action_config_store_corrupt`，指针或它指向的快照损坏；
+                `product_action_config_not_found`，指向的快照不存在。
+        """
         return _active_action(self._db)
 
     def load_action_snapshot(self, config_sha256: str) -> ProductActionConfigSnapshot:
+        """按内容摘要读出一份Action配置快照。
+
+        Raises:
+            KernelError: `product_action_config_not_found`，没有这份快照；
+                `product_action_config_store_corrupt`，快照正文损坏或与索引列不一致。
+        """
         return _load_action_snapshot(self._db, config_sha256)
 
     def action_config_events(self) -> tuple[ProductActionConfigAuditEvent, ...]:
+        """读出整条Action配置审计链，并按与配置审计链相同的规则核对。
+
+        Raises:
+            KernelError: `product_action_config_store_corrupt`，事件正文、链或链头损坏。
+        """
         return _action_config_events(self._db)
 
     def save_action_recovery_report(
         self, report: ProductActionStartupRecoveryReport
     ) -> ProductActionStartupRecoveryReport:
+        """保存一次启动恢复的汇总报告；按报告摘要去重，重复保存同一份报告不产生新行。
+
+        Raises:
+            KernelError: `product_action_config_store_corrupt`，该摘要下已有内容不同的报告。
+        """
         return _save_recovery_report(self._db, report)
 
     def action_recovery_reports(self) -> tuple[ProductActionStartupRecoveryReport, ...]:
+        """按首次保存的先后读出全部启动恢复报告，并核对每份报告的摘要与索引列一致。"""
         return _recovery_reports(self._db)
 
     def save_action_recovery_scan(
         self, report: ActionRecoveryScanReport
     ) -> ActionRecoveryScanReport:
+        """保存一次启动恢复扫描的完整性汇总；去重与错误同`save_action_recovery_report`。"""
         return _save_recovery_scan(self._db, report)
 
     def action_recovery_scans(self) -> tuple[ActionRecoveryScanReport, ...]:
+        """按首次保存的先后读出全部恢复扫描报告，并核对每份报告的摘要与索引列一致。"""
         return _recovery_scans(self._db)
 
     def activate_runtime(
@@ -75,6 +113,29 @@ class SQLiteProductRuntimeConfigStore(SQLiteProductConfigStore):
         expected_active_profile: str | None = None,
         expected_active_action_sha256: str | None = None,
     ) -> tuple[ConfigAuditEvent | None, ProductActionConfigAuditEvent | None]:
+        """在一个事务里把模型配置与Action配置两个活动指针一起切换（比较并交换）。
+
+        两份快照尚未保存时先保存。只有确实要变的指针才核对期望值、才切换并追加`activated`
+        事件；任一核对失败则两个指针都不变。
+
+        Args:
+            snapshot: 要激活的模型配置快照。
+            profile_id: 要激活的Profile。
+            action_snapshot: 要激活的Action配置快照。
+            expected_active_sha256: 调用方认为的当前活动模型配置摘要；尚无时为None。
+            expected_active_profile: 调用方认为的当前活动Profile；尚无时为None。
+            expected_active_action_sha256: 调用方认为的当前活动Action配置摘要；尚无时为None。
+
+        Returns:
+            （模型配置的激活事件，Action配置的激活事件）；对应指针没有变化时该项为None。
+
+        Raises:
+            KernelError: `product_profile_not_found`，Profile不在该配置里；
+                `product_config_conflict`，模型配置的活动指针与期望不符；
+                `product_action_config_conflict`，Action配置的活动指针与期望不符；
+                `product_config_store_corrupt`或`product_action_config_store_corrupt`，
+                链、快照或指针损坏。
+        """
         return _activate_runtime(
             self,
             snapshot,
@@ -148,6 +209,7 @@ def _ensure_action_snapshot(
     database: sqlite3.Connection,
     snapshot: ProductActionConfigSnapshot,
 ) -> None:
+    """在调用方的事务里保证快照已存在：没有就写入并追加`loaded`事件，内容不同则报损坏。"""
     existing = _load_optional_action_snapshot(database, snapshot.config_sha256)
     if existing is None:
         database.execute(
@@ -231,6 +293,7 @@ def _append_action_event(
     config_sha256: str,
     previous_active_sha256: str | None = None,
 ) -> ProductActionConfigAuditEvent:
+    """在调用方已开启的事务里追加一个Action审计事件并推进链头；不提交。"""
     row = database.execute(
         "SELECT sequence, digest FROM product_action_config_event_head WHERE singleton = 1"
     ).fetchone()
@@ -387,6 +450,7 @@ def _activate_runtime(
     expected_product: tuple[str | None, str | None],
     expected_action: str | None,
 ) -> tuple[ConfigAuditEvent | None, ProductActionConfigAuditEvent | None]:
+    """`activate_runtime`的实现：一个`BEGIN IMMEDIATE`事务内核对两条链、两个期望值并切换。"""
     checked, checked_action = _validate_inputs(snapshot, profile_id, action_snapshot)
     try:
         store._db.execute("BEGIN IMMEDIATE")
@@ -453,6 +517,7 @@ def _validate_cas(
     expected_product: tuple[str | None, str | None],
     expected_action: str | None,
 ) -> None:
+    """只对将要变化的指针核对期望值：指针不变时，调用方给的期望值是否过时无关紧要。"""
     if product_changed and current_product != expected_product:
         raise KernelError("product_config_conflict", "活动配置摘要与切换前提不一致")
     if action_changed and current_action != expected_action:

@@ -49,12 +49,15 @@ from .action_contracts import ProductNativeProcessProfile
 # 实际生效位置可经环境变量改到默认目录之外，必须一并拒读（ADR 0111第2.3节）。
 _CONFIGURED_STATE_VARIABLES = ("HARNESSIX_PRODUCT_CONFIG", "HARNESSIX_PRODUCT_STATE_DIRECTORY")
 _GIT_CANDIDATES = (Path("/usr/bin/git"), Path("/usr/local/bin/git"), Path("/opt/homebrew/bin/git"))
+# 探测本机沙箱后端的函数；测试用它换掉真实探测。
 SandboxProbe = Callable[[], HostSandboxProbeV2]
 _SCUTIL = "/usr/sbin/scutil"
+# 启动时两条预检命令（读取系统代理设置、Seatbelt空命令）各自的时限。
 _PREFLIGHT_TIMEOUT_SECONDS = 10.0
 
 
 def _run_quietly(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """运行一条预检命令并收集输出；环境只有固定的PATH与LANG，不继承进程环境。"""
     return subprocess.run(
         argv,
         capture_output=True,
@@ -86,6 +89,15 @@ class NativeSandboxBinding:
 
 @dataclass(frozen=True, slots=True)
 class AttestedNativeSandbox:
+    """沙箱后端证明成立后的结果，交给`native_process`并入原生Profile的证明。
+
+    Attributes:
+        capabilities: 执行能力证据，级别为`host_sandboxed`。
+        sandbox: 写入执行计划的沙箱绑定；Seatbelt的网络如实记为`full`，bubblewrap为`none`。
+        environment: 沙箱内命令得到的环境。
+        binding: 每条命令启动前生成argv所需的探测结果与策略。
+    """
+
     capabilities: ExecutionCapabilityEvidenceV2
     sandbox: SandboxBindingV2
     environment: Mapping[str, str]
@@ -116,7 +128,22 @@ def attest_native_sandbox(
     probe: SandboxProbe = probe_native_sandbox,
     runner: ProbeRunner = _run_quietly,
 ) -> tuple[str, AttestedNativeSandbox | None]:
-    """探测后端并推导策略；任何一步不成立都返回原因码，不降级为其他执行方式。"""
+    """探测后端并推导策略；任何一步不成立都返回原因码，不降级为其他执行方式。
+
+    不启动用户命令。Seatbelt后端会读取系统代理设置，并用推导出的策略运行一次空命令预检。
+
+    Args:
+        profile: 沙箱后端的原生Profile；它声明的后端必须就是本机探测到的后端。
+        owner_capability: 实际拉起进程的Process Owner的能力探测结果。
+        environ: App Server的环境：HOME、缓存目录、代理与状态目录位置由它得出。
+        site: 工作区根，以及必须拒读的状态目录与其他受保护位置。
+        secret_names: 不得传入沙箱环境的凭据变量名。
+        probe: 探测本机沙箱后端的函数，测试时替换。
+        runner: 运行预检命令的函数，测试时替换。
+
+    Returns:
+        （原因码，证明）：成立时原因码是`verified`，否则证明为None。
+    """
 
     result = probe()
     if result.backend != profile.backend:
@@ -201,7 +228,21 @@ def attest_native_sandbox(
 def prepare_sandboxed_argv(
     binding: NativeSandboxBinding, command: tuple[str, ...]
 ) -> tuple[str, ...]:
-    """启动前复核后端身份、清空私有TMPDIR并生成argv；bubblewrap另需查找并遮盖`.env`。"""
+    """启动前复核后端身份、清空私有TMPDIR并生成argv；bubblewrap另需查找并遮盖`.env`。
+
+    每条命令启动前调用一次。
+
+    Args:
+        binding: 启动时固定的探测结果与策略。
+        command: 要在沙箱里运行的argv（Shell、固定参数与命令正文）。
+
+    Returns:
+        以沙箱启动器开头的完整argv。
+
+    Raises:
+        KernelError: `sandbox_backend_changed`，沙箱后端的可执行文件缺失或与启动时不是同一个；
+            以及准备私有目录、生成策略argv的错误。
+    """
 
     probe = binding.probe
     if probe.executable is None or probe.executable_identity is None:
@@ -258,6 +299,10 @@ def _seatbelt_policy_runs(
 
 
 def _protected_paths(site: NativeSandboxSite, environ: Mapping[str, str]) -> tuple[Path, ...]:
+    """沙箱必须拒读的宿主位置：调用方指定的、状态目录，以及环境变量把配置或状态改到的位置。
+
+    路径尽量解析链接；解析失败时保留原路径，宁可多拒读也不漏掉。
+    """
     paths = [*site.protected_paths]
     if site.state_root is not None:
         paths.append(site.state_root)

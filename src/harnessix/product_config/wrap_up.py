@@ -27,6 +27,7 @@ WRAP_UP_PROMPT: Final = (
     "上一轮已暂停。请不要再做新的修改或检查，直接给出最终总结："
     "已经完成了什么、哪些没有来得及做、哪些你没能验证需要我自己确认。"
 )
+# 判定“本轮已要求收尾”时逐字比对的两段固定说明；改动文字会让已持久化的旧说明不再被识别。
 WRAP_UP_TEXTS: Final = frozenset({WRAP_UP_STEER, WRAP_UP_PROMPT})
 # 收尾之后每一步的工具目录说明（随目录说明放在请求末尾）。0.10.0b36：百炼qwen3.8-flash
 # 在不带工具的请求里仍连续4～6次发出工具调用，每次只得到“工具未注册”，半分钟后才给出总结。
@@ -34,6 +35,7 @@ WRAP_UP_NOTICE: Final = (
     "用户已要求收尾：这一步不提供任何工具，任何工具调用都不会执行。"
     "请直接用文字给出最终总结：已经完成了什么、哪些没有来得及做、哪些没能验证需要用户自己确认。"
 )
+# 收尾之后仍被提出的调用得到的失败结果：如实告诉模型调用没有执行。
 WRAP_UP_REFUSAL: Final = AgentFailure(
     code="tool_wrap_up_requested",
     message="你已要求收尾，这次调用没有执行；请直接给出最终总结",
@@ -65,6 +67,7 @@ class WrapUpToolView:
     def select(
         self, turn: Turn, definitions: tuple[ToolDescriptor, ...]
     ) -> ModelToolSelection | tuple[ToolDescriptor, ...]:
+        """实现`ModelToolView.select`：已要求收尾时不给任何工具并附收尾说明，否则交给内层视图。"""
         if wrap_up_requested(turn):
             return ModelToolSelection((), notice=WRAP_UP_NOTICE)
         if self.inner is None:
@@ -72,6 +75,10 @@ class WrapUpToolView:
         return self.inner.select(turn, definitions)
 
     def admit_call(self, turn: Turn, call: ToolCallContent) -> AgentFailure | None:
+        """实现`ModelToolCallAdmission.admit_call`：已要求收尾时拒绝调用，否则沿用内层视图的判定。
+
+        内层视图不做准入判定（或没有内层视图）时一律放行。
+        """
         if wrap_up_requested(turn):
             return WRAP_UP_REFUSAL
         if isinstance(self.inner, ModelToolCallAdmission):

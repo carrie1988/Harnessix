@@ -26,8 +26,11 @@ from .action_contracts import (
 )
 from .native_shells import POWERSHELL_ARGUMENTS, windows_powershell
 
+# 用户把这个环境变量设为"0"即关闭零配置命令工具。
 ZERO_CONFIG_ENVIRONMENT = "HARNESSIX_ZERO_CONFIG_ACTIONS"
+# 写入零配置Profile的version字段，随之进入Profile摘要与工具描述。
 ZERO_CONFIG_VERSION = "zero-config/1"
+# 两个零配置Profile的标识；对应的工具名是exec_command.shell与host_command.host-shell。
 SANDBOX_PROFILE_ID = "shell"
 HOST_PROFILE_ID = "host-shell"
 _SUPPORTED_SHELLS = frozenset({"zsh", "bash"})
@@ -60,7 +63,17 @@ def zero_config_action_config(
     probe: Callable[[], HostSandboxProbeV2] = probe_native_sandbox,
     platform: str = os.name,
 ) -> ProductActionConfigV1:
-    """按本机沙箱探测结果生成命令工具；Windows只生成沙箱外PowerShell。"""
+    """按本机沙箱探测结果生成命令工具；Windows只生成沙箱外PowerShell。
+
+    Args:
+        environ: 用户环境：从中取登录Shell（Windows上取PATH与系统目录来找PowerShell）。
+        probe: 探测本机沙箱后端的函数，测试时替换。
+        platform: `os.name`的取值，测试时替换。
+
+    Returns:
+        带命令Profile的Action配置；平台不受支持或Windows上找不到PowerShell时是没有命令工具的
+        内建配置。
+    """
 
     if platform == "nt":
         return _windows_action_config(environ)
@@ -99,6 +112,7 @@ def zero_config_action_config(
 
 
 def _windows_action_config(environ: Mapping[str, str]) -> ProductActionConfigV1:
+    """Windows的零配置：只有沙箱外的PowerShell；找不到PowerShell时不提供命令工具。"""
     program = windows_powershell(environ)
     if program is None:
         return build_product_action_config()

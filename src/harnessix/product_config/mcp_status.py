@@ -15,8 +15,10 @@ from harnessix.product_config.mcp_config import (
 )
 from harnessix.product_config.mcp_trust import load_mcp_trust, mcp_trust_path, mcp_trust_state
 
+# 信任状态之外多一种unavailable：定义有问题、引用的环境变量缺失或命令不可用，无从计算指纹。
 McpServerState = Literal["trusted", "untrusted", "changed", "unavailable"]
 
+# 问题码到用户可读说明；`mcp_env_missing:<变量名>`带参数，由mcp_problem_text单独处理。
 _PROBLEM_TEXT = {
     "mcp_config_too_large": "mcp.json 超过 64 KiB",
     "mcp_config_invalid_json": "mcp.json 不是合法 JSON（或有重复字段）",
@@ -35,6 +37,15 @@ _PROBLEM_TEXT = {
 
 @dataclass(frozen=True, slots=True)
 class McpServerStatus:
+    """一个MCP Server此刻能否启动。
+
+    Attributes:
+        server_id: 配置文件里的Server名称。
+        state: 信任状态，或`unavailable`。
+        resolved: 可启动的Server；`unavailable`时为None。
+        problem: `unavailable`的问题码（可交给`mcp_problem_text`），其余状态为None。
+    """
+
     server_id: str
     state: McpServerState
     resolved: ResolvedMcpServer | None
@@ -43,11 +54,24 @@ class McpServerStatus:
 
 @dataclass(frozen=True, slots=True)
 class McpStatusReport:
+    """全部已配置Server的状态，按名称排序。
+
+    整个配置文件不可用时`servers`为空，只有`file_problem`这一个问题码。
+    """
+
     servers: tuple[McpServerStatus, ...]
     file_problem: str | None = None
 
 
 def mcp_server_statuses(environ: Mapping[str, str], *, home: Path | None = None) -> McpStatusReport:
+    """读取用户的MCP配置与信任记录，给出每个Server的状态；只读，不启动任何Server。
+
+    每次调用都重新读文件、解析命令并计算可执行文件摘要，结果反映调用时刻的磁盘与环境。
+
+    Args:
+        environ: 展开`${NAME}`引用和查找命令（PATH）所用的环境。
+        home: 用户主目录；默认取当前用户的主目录。
+    """
     report = load_mcp_config(mcp_config_path(home))
     if report.file_problem is not None:
         return McpStatusReport((), report.file_problem)
@@ -103,6 +127,7 @@ def mcp_doctor_lines(environ: Mapping[str, str], *, home: Path | None = None) ->
 
 
 def mcp_problem_text(code: str) -> str:
+    """把MCP配置的问题码转成给用户看的中文说明；不认识的问题码原样返回。"""
     if code.startswith("mcp_env_missing:"):
         return f"环境变量 {code.split(':', 1)[1]} 未设置"
     return _PROBLEM_TEXT.get(code, code)

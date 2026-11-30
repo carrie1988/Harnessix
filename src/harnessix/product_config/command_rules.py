@@ -15,11 +15,14 @@ from typing import Final, Literal
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.workspace import WorkspaceReadPolicy
 
+# 命令文本按哪种Shell的规则解析；决定禁用字符、内置只读命令集合与路径写法。
 ShellFamily = Literal["posix", "powershell"]
 # list只输出名称与元数据，允许通配符和任意选项；read输出文件内容，选项与路径都从严。
 _Kind = Literal["list", "read"]
 
+# 出现即不算简单命令的字符：管道、串联、重定向、分组、变量与子表达式、换行。
 _COMPOUND: Final = frozenset("|&;<>(){}$`\n\r")
+# 各Shell另外禁用的字符：POSIX的反斜杠转义，PowerShell的数组逗号与@（splatting、here-string）。
 _SHELL_ONLY: Final = {"posix": frozenset("\\"), "powershell": frozenset(",@")}
 _GLOB: Final = frozenset("*?[]")
 _POSIX_READ_ONLY: Final[dict[str, _Kind]] = {
@@ -160,22 +163,26 @@ def allowed_relative_path(path: str) -> bool:
 
 
 def rule_label(prefix: tuple[str, ...]) -> str:
+    """已保存规则展示给用户的写法：命令前缀后跟` *`，如`git status *`。"""
     return " ".join(prefix) + " *"
 
 
 def _command_name(word: str, shell: ShellFamily) -> str:
+    """用于查表的命令名：PowerShell不区分大小写并去掉`.exe`，POSIX原样。"""
     if shell == "powershell":
         return word.lower().removesuffix(".exe")
     return word
 
 
 def _plain(word: str) -> bool:
+    """可以存进规则前缀的普通单词：不是选项，只含字母数字与少数标点。"""
     return (
         bool(word) and not word.startswith("-") and re.fullmatch(r"[\w.:@/+-]+", word) is not None
     )
 
 
 def _option_allowed(word: str, shell: ShellFamily, kind: _Kind) -> bool:
+    """只读命令的一个选项是否可以免询问：POSIX的list类命令任意选项都行，其余须匹配固定写法。"""
     if shell == "powershell":
         # 拒绝“-参数:值”写法：值会绕过路径检查。
         return _POWERSHELL_OPTION.fullmatch(word) is not None
@@ -183,6 +190,10 @@ def _option_allowed(word: str, shell: ShellFamily, kind: _Kind) -> bool:
 
 
 def _git_paths(words: tuple[str, ...], shell: ShellFamily) -> tuple[str, ...] | None:
+    """只读git子命令引用的工作区相对路径；子命令不在只读集合或带被拒选项时为None。
+
+    git的全局选项（写在子命令之前）一律不接受：子命令必须是第二个单词。
+    """
     if len(words) < 2 or words[1] not in _GIT_READ_ONLY:
         return None
     paths: list[str] = []

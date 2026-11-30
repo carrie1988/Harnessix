@@ -14,7 +14,20 @@ from harnessix.product_config.state_owner.owner import ProductStateOwner, produc
 def product_action_runtime_lock(
     state_root: Path, *, root_owner: ProductStateOwner | None = None
 ) -> Iterator[None]:
-    """已有产品Owner时只借用；独立调用保留原竞争错误，不建立第二套锁。"""
+    """已有产品Owner时只借用；独立调用保留原竞争错误，不建立第二套锁。
+
+    上下文期间保证本进程持有产品状态目录的Owner锁，且没有未决的状态恢复。
+
+    Args:
+        state_root: 产品状态目录。
+        root_owner: 调用方已持有的Owner；提供时只核对它确实是这个目录的Owner，退出时不释放。
+
+    Raises:
+        KernelError: `action_runtime_busy`，另一个进程持有该目录的锁；
+            `action_runtime_owner_unavailable`，独立取锁因其他原因失败；
+            `product_state_restore_pending`，状态目录有未决的恢复；
+            `product_state_owner_invalid`，借用的Owner已失效或不属于该目录。
+    """
     if root_owner is not None:
         root_owner.require_ready(state_root)
         yield

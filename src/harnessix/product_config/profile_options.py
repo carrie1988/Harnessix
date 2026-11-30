@@ -39,13 +39,24 @@ class _ThinkingProfile(Protocol):
     """校验只读取Profile的这几个字段。"""
 
     @property
-    def thinking(self) -> str | None: ...
+    def thinking(self) -> str | None:
+        """思考模式；None与"off"都表示不要求思考。"""
+        ...
+
     @property
-    def thinking_effort(self) -> str | None: ...
+    def thinking_effort(self) -> str | None:
+        """思考强度档位；None表示未设置。"""
+        ...
+
     @property
-    def thinking_budget_tokens(self) -> int | None: ...
+    def thinking_budget_tokens(self) -> int | None:
+        """思考Token上限；None表示未设置。"""
+        ...
+
     @property
-    def max_output_tokens(self) -> int: ...
+    def max_output_tokens(self) -> int:
+        """单次输出Token上限；思考Token上限必须低于它。"""
+        ...
 
 
 def effort_wire_value(protocol: str | None, effort: str | None) -> str | None:
@@ -54,7 +65,11 @@ def effort_wire_value(protocol: str | None, effort: str | None) -> str | None:
 
 
 def validate_profile_thinking(profile: _ThinkingProfile, protocol: str | None) -> None:
-    """Profile的思考设置与Provider思考协议一致：有协议才能思考，协议支持才能设强度或上限。"""
+    """Profile的思考设置与Provider思考协议一致：有协议才能思考，协议支持才能设强度或上限。
+
+    Raises:
+        ValueError: 设置不一致；由配置合同的校验器转成校验错误。
+    """
     if profile.thinking not in (None, "off") and protocol is None:
         raise ValueError("Profile思考模式要求Provider声明已求证的思考协议")
     effort, budget = profile.thinking_effort, profile.thinking_budget_tokens

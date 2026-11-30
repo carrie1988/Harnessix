@@ -43,6 +43,11 @@ class ProductGitDeliverySource(DeliveryContract):
 
     @model_validator(mode="after")
     def complete_source(self) -> Self:
+        """核对来源自洽：引用、路径、容量、最终版本与摘要。
+
+        要求：事务不重复；路径已规范化、按比较键升序且唯一、都在Snapshot的读取观察里；前后
+        镜像总字节不超过事务上限；每个变化的最终版本与Snapshot观察到的一致；摘要与内容相符。
+        """
         identities = [item.transaction_id for item in self.patches]
         paths = [item.path for item in self.mutations]
         normalized = [normalize_workspace_path(path, self.workspace.platform) for path in paths]
@@ -77,4 +82,5 @@ class ProductGitDeliverySource(DeliveryContract):
 
 
 def product_git_delivery_source_digest(source: ProductGitDeliverySource) -> str:
+    """Git交付来源除`digest`字段外全部内容的规范摘要；`digest`字段必须等于它。"""
     return canonical_digest(source.model_dump(mode="json", exclude={"digest"}, warnings="error"))

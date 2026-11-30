@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from harnessix.product_config.vendors import endpoint_host
 
+# 两组都是（空闲读取秒数，单请求秒数）：旧向导写下的默认值，以及默认思考的模型实际使用的值。
 LEGACY_DEFAULT_TIMEOUTS = (30.0, 120.0)
 REASONING_TIMEOUTS = (180.0, 900.0)
 

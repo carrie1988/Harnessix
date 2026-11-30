@@ -68,12 +68,24 @@ from harnessix.workspace.blob_read_control import WorkspaceBlobReader
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.snapshot_ports import WorkspaceSnapshotPorts
 
+# 产品内置Action在Router里的来源标识；启动恢复只结算这个来源的Route。
 _PRODUCT_ACTION_SOURCE = "harnessix.product"
 
 
 @dataclass(frozen=True, slots=True)
 class ProductActionRuntimeOwner:
-    """统一持有一次产品启动的恢复结论、能力视图与Agent Gateway。"""
+    """统一持有一次产品启动的恢复结论、能力视图与Agent Gateway。
+
+    只是`open_default_product_action_runtime`交出的只读视图：底层的Store、Process Owner、
+    Gateway与扩展连接都由那个上下文管理器持有，并在它退出时关闭。
+
+    Attributes:
+        composition: 当前Action配置对应的能力报告、目录与内置Gateway。
+        recovery: 本次启动结算在途Route的汇总。
+        fence: 本次启动取得的Action Runtime所有权。
+        recovery_scan: 结算之前的跨库完整性扫描结果。
+        extensions: 已打开的Skill与MCP扩展。
+    """
 
     composition: ProductActionComposition
     recovery: ProductActionStartupRecoveryReport
@@ -83,6 +95,7 @@ class ProductActionRuntimeOwner:
 
     @property
     def skills(self) -> ProductSkills | None:
+        """本次启动冻结的Skill目录与入口；没有可用Skill时为None。"""
         return self.extensions.skills
 
     @property
@@ -96,18 +109,22 @@ class ProductActionRuntimeOwner:
 
     @property
     def report(self) -> ProductActionCapabilityReport:
+        """内置Action的能力报告：哪些已验证、哪些被省略及原因。"""
         return self.composition.report
 
     @property
     def catalog(self) -> ProductActionCatalog:
+        """内置Action目录：展示给模型的工具描述与Router注册出自这里。"""
         return self.composition.catalog
 
     @property
     def gateway(self) -> RouterBackedAgentActionGateway | None:
+        """只含内置Action的Gateway，不含扩展；没有任何已验证能力时为None。"""
         return self.composition.gateway
 
     @property
     def approval_responder(self) -> ApprovalResponder | None:
+        """本机沙箱内命令的系统自动批准；没有沙箱命令工具时为None。"""
         return self.composition.approval_responder
 
 
@@ -149,6 +166,7 @@ def _probe_process_profiles(
     secrets: SecretProvider,
     snapshot_root: Path,
 ) -> tuple[ProductProcessProfileProbeResult, ...]:
+    """逐个探测容器Profile；会调用容器引擎的命令行，因此由调用方放到工作线程里运行。"""
     return tuple(
         probe_product_process_profile(profile, supervisor, secrets, snapshot_root=snapshot_root)
         for profile in profiles
@@ -290,7 +308,34 @@ async def open_default_product_action_runtime(
     patch_contract: WorkspacePatchContract = "standard",
     extensions: ProductExtensionSources = NO_EXTENSIONS,
 ) -> AsyncIterator[ProductActionRuntimeOwner]:
-    """持有全部Action资源，先初始化Session并结算旧Route，再发布候选目录。"""
+    """持有全部Action资源，先初始化Session并结算旧Route，再发布候选目录。
+
+    顺序：取得产品状态锁（或借用调用方的）；打开各Store与Process Owner，探测全部Profile；用恢复
+    配置装配Router并做跨库恢复扫描；结算在途的产品Route——中断的收敛为未知，未知的逐个对账，
+    不重新执行任何效果；恢复配置与候选配置不同时另建候选Router，并确认在途Route的Binding仍然
+    注册；最后打开扩展。退出上下文时按相反顺序关闭全部资源。
+
+    Args:
+        state_root: 产品状态目录，各Store与Process Owner的数据都在其下。
+        workspace_root: 固定的工作区根。
+        artifacts: Artifact库（连同它的会话库）；由调用方持有，这里只初始化会话库。
+        secrets: 解析Profile凭据的Secret Provider。
+        action_config: 本次启动要用的（候选）Action配置。
+        artifact_workspace_scope: 审批Diff与命令输出Artifact所属的工作区范围。
+        recovery_config: 上一次活动的Action配置，用来结算它留下的在途Route；None表示同候选配置。
+        output_redaction: 命令输出落盘前要遮蔽的值的来源，交给Process Owner。
+        root_owner: 调用方已持有的产品状态Owner；None时这里自己取锁。
+        patch_contract: 工作区Patch工具参数合同的形态。
+        extensions: 启动前确定的Skill与MCP来源。
+
+    Raises:
+        KernelError: `action_runtime_busy`或`action_runtime_owner_unavailable`，取不到状态锁；
+            `product_state_restore_pending`，状态目录有未决的恢复；
+            `product_action_recovery_integrity`，扫描发现计划不一致、会话引用缺失或孤儿Process；
+            `product_action_recovery_binding_unavailable`，在途Route的Binding没有注册；
+            `product_action_recovery_incomplete`，结算后仍有效果未知的Route；
+            以及各Store、Profile探测与目录装配的错误。
+    """
 
     with product_action_runtime_lock(state_root, root_owner=root_owner):
         # 独立宿主的Session可能尚未初始化；必须在全状态Owner内准备恢复所需索引。
@@ -422,6 +467,7 @@ def _select_probes(
     config: ProductActionConfigV1,
     cache: dict[str, ProductProcessProfileProbeResult],
 ) -> tuple[ProductProcessProfileProbeResult, ...]:
+    """按配置里的顺序取出各容器Profile的探测结果；探测按Profile摘要缓存，两份配置共用。"""
     return tuple(cache[profile.profile_sha256] for profile in config.process_profiles)
 
 
@@ -433,6 +479,7 @@ def _select_native_probes(
 
 
 def _product_routes(audit: SQLiteActionAuditStore) -> tuple[ActionRouteSnapshot, ...]:
+    """Audit里尚未终结的Route中属于产品内置Action的那些；扩展的Route不在启动时结算。"""
     return tuple(
         route
         for route in audit.active()
@@ -445,6 +492,10 @@ def _verify_active_product_bindings(
     router: TrustedActionRouter,
     audit: SQLiteActionAuditStore,
 ) -> None:
+    """每条在途的产品Route，其原始Binding必须原样注册在Router里，否则无法安全地结算它。
+
+    不满足时报`product_action_recovery_binding_unavailable`（例如新配置删掉或改动了对应Profile）。
+    """
     registered = {
         (binding.source, binding.source_id, binding.tool): binding for binding in router.bindings()
     }

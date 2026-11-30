@@ -31,6 +31,7 @@ from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGatew
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.router import TrustedActionRouter, canonical_action_resource
 
+# 展示给模型的工具说明上限（含`[MCP <server>]`前缀）；Server自报的说明超出部分截断。
 _MAX_DESCRIPTION_CHARS = 2048
 _logger = logging.getLogger(__name__)
 
@@ -44,6 +45,11 @@ class ProductMcp:
 
 
 def mcp_host_target(server: ResolvedMcpServer, workspace_root: Path) -> McpHostStdioTarget:
+    """把已解析的Server转成本机stdio启动目标：工作目录固定为工作区根，定义摘要取信任指纹。
+
+    Raises:
+        KernelError: `mcp_target_invalid`，工作区根不是绝对路径。
+    """
     return McpHostStdioTarget(
         server_id=server.definition.server_id,
         command=server.command,
@@ -87,6 +93,7 @@ async def open_product_mcp(
 
 
 async def _connect(target: McpHostStdioTarget, store: SQLiteMcpStore) -> McpClientConnection | str:
+    """连接一个Server；失败时不抛出，记一条警告并返回错误码，由调用方记入失败清单。"""
     try:
         return await McpClientConnection.connect(target, store)
     except KernelError as error:
@@ -99,6 +106,7 @@ def _server_gateway(
     environment: FixedProductActionEnvironment,
     connection: McpClientConnection,
 ) -> RouterBackedAgentActionGateway | None:
+    """把一个已连接Server的全部工具注册到Router并包成一个Gateway；Server没有工具时为None。"""
     catalog = connection.catalog
     if not catalog.tools:
         return None
@@ -120,6 +128,10 @@ def _server_gateway(
 def _descriptor(
     server_id: str, catalog: McpCatalogSnapshot, tool: McpToolSnapshot
 ) -> ToolDescriptor:
+    """一个MCP工具展示给模型的描述：说明压成单行并标明来自哪个Server。
+
+    风险属性不采信Server的自报：一律按写操作、高风险、需要审批声明。
+    """
     summary = " ".join((tool.description or tool.title or tool.raw_name).split())
     return ToolDescriptor(
         name=tool.model_name,
@@ -137,6 +149,7 @@ def _descriptor(
 
 
 def _policy(server_id: str, tool: McpToolSnapshot) -> McpTrustedToolPolicy:
+    """一个MCP工具的执行策略：占用以Server为单位的外部写资源，结果未知时只能人工对账。"""
     return McpTrustedToolPolicy(
         raw_name=tool.raw_name,
         effect_class=EffectClass.IDEMPOTENT_WRITE,

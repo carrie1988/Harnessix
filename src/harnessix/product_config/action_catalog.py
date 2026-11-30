@@ -13,6 +13,7 @@ from harnessix.product_config.action_contracts import (
 )
 from harnessix.trusted_actions.router import TrustedActionDefinition, TrustedActionRouter
 
+# 产品内置Action在Router里的来源标识；本目录独占这个命名空间。
 _PRODUCT_SOURCE_ID = "harnessix.product"
 
 
@@ -26,13 +27,29 @@ class ProductActionCatalogEntry:
 
 
 class ProductActionCatalog:
-    """保证模型广告集合与Trusted Action可执行集合来自同一事实。"""
+    """保证模型广告集合与Trusted Action可执行集合来自同一事实。
+
+    构造时逐项核对能力报告里“已验证”的能力与可执行条目一一对应、证据相同、Binding与工具
+    描述的摘要一致；之后不可变。`install`把条目注册进Router，`definitions`给出展示给模型的
+    工具描述，两者出自同一组条目。
+    """
 
     def __init__(
         self,
         report: ProductActionCapabilityReport,
         entries: tuple[ProductActionCatalogEntry, ...],
     ) -> None:
+        """核对并冻结能力报告与可执行条目。
+
+        Args:
+            report: 本次启动的能力报告（含省略的能力）。
+            entries: 已验证能力的可执行条目，须按能力标识排序，且与报告里已验证的能力一一对应。
+
+        Raises:
+            KernelError: `product_action_catalog_invalid`，条目未排序、能力或工具名重复；
+                `product_action_catalog_mismatch`，条目与报告不对应，或条目的证据、Binding、
+                输入Schema、工具指纹与定义不一致。
+        """
         checked_report = ProductActionCapabilityReport.model_validate_json(
             report.model_dump_json(warnings="error")
         )
@@ -64,13 +81,21 @@ class ProductActionCatalog:
 
     @property
     def report(self) -> ProductActionCapabilityReport:
+        """本次启动的能力报告（已验证与省略的能力都在内）；每次返回独立副本。"""
         return self._report.model_copy(deep=True)
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
+        """展示给模型的工具描述，与已验证条目一一对应、按能力标识排序；每次返回独立副本。"""
         return tuple(item.model_copy(deep=True) for item in self._descriptors)
 
     def install(self, router: TrustedActionRouter) -> None:
-        """在证据有效期内注册全部定义，并复核Router观察到的精确绑定。"""
+        """在证据有效期内注册全部定义，并复核Router观察到的精确绑定。
+
+        Raises:
+            KernelError: `product_action_capability_expired`，报告时间在未来或某条证据已过期；
+                `product_action_catalog_mismatch`，产品命名空间里已有其他注册，或注册后Router里的
+                Binding与条目不一致。
+        """
 
         now = utc_now()
         if self._report.created_at > now or any(
@@ -103,6 +128,11 @@ class ProductActionCatalog:
 
 
 def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
+    """核对一个条目自洽，并由它的Binding推导出展示给模型的工具描述。
+
+    描述的各项属性（是否需要审批、幂等、可对账、可并行）都从Binding推出；推导结果的指纹必须
+    等于Binding里记录的工具指纹，否则模型看到的工具与Router执行的不是同一个。
+    """
     definition = entry.definition
     binding = definition.binding
     evidence = entry.evidence

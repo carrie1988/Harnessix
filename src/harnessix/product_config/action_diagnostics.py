@@ -46,7 +46,17 @@ def diagnose_product_actions(
     secrets: SecretProvider,
     workspace: Path | None = None,
 ) -> ProductActionCapabilityReport:
-    """生成Doctor可公开的同源能力报告；Process探测只读且不创建Lease Store。"""
+    """生成Doctor可公开的同源能力报告；Process探测只读且不创建Lease Store。
+
+    与启动时的装配用同一套Binding与探测证据，但不打开任何Store、不注册Router、不启动进程。
+    单个能力不可用不抛出，在报告里记为省略并给出原因码。
+
+    Args:
+        config: 要诊断的Action配置。
+        platform: 诊断所针对的平台；与本机不一致时工作区Patch记为不支持。
+        secrets: 核对容器Profile凭据版本的Secret Provider。
+        workspace: 工作区根；提供时用于判断Patch在该位置是否受支持，并作为原生沙箱的站点。
+    """
 
     patch = _diagnose_patch(config, platform, workspace)
     rollback = build_product_action_capability(
@@ -145,6 +155,7 @@ def _diagnose_patch(
     platform: PlatformKind,
     workspace: Path | None,
 ) -> ProductActionCapabilityEvidence:
+    """工作区Patch能力的证据：配置关闭、平台不符或该位置不支持时为省略，否则为已验证。"""
     reason = (
         "disabled"
         if not config.workspace_patch_enabled

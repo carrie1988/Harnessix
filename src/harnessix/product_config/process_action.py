@@ -64,10 +64,14 @@ from .process_profile import (
 )
 from .task_dependencies import TaskDependencyEnvironments
 
+# 固定检查工具（run_profile）的合同版本，写入工具描述的version；参数形态变化时升版本。
 PRODUCT_PROCESS_VERSION = "harnessix.product-process/v2"
+# 命令输出Artifact标识的UUIDv5命名空间：同一计划重复发布得到同一个Artifact标识。
 _ACTION_OUTPUT_NAMESPACE = UUID("ee9ec0c4-2584-41d2-a82d-7679d687b20c")
+# 测试选择器里不允许出现的字符：Shell元字符、换行与NUL。
 _SHELL_OPERATOR = re.compile(r"[;&|`$<>\r\n\x00]")
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
+# 把计划里的Workspace标识解析成工作区根；标识不属于本次启动的工作区时抛出。
 WorkspaceRootResolver = Callable[[str], Path]
 
 
@@ -82,6 +86,11 @@ class RunProfileInput(ContractModel):
     @field_validator("selectors")
     @classmethod
     def safe_selectors(cls, values: tuple[str, ...]) -> tuple[str, ...]:
+        """每个选择器都是受限的相对测试目标，不能被解释成选项、绝对路径或Shell语法。
+
+        要求：非空且首尾无空白；单个不超过512字节、合计不超过8192字节；不以`-`、`/`、`\\`
+        或盘符开头；不含Shell元字符；`::`之前的路径部分没有`..`段。
+        """
         total = 0
         for value in values:
             if type(value) is not str:
@@ -143,6 +152,12 @@ def decode_run_profile(
     selector_policy: SelectorPolicy,
     arguments: dict[str, JsonValue],
 ) -> RunProfileInput:
+    """按严格合同解析固定检查工具的参数，并核对Profile与选择器策略。
+
+    Raises:
+        ValueError: 策略不是`none`或`bounded_test_selector`，参数不符合合同，显式给出的Profile
+            不是工具绑定的那个，或策略为`none`时给了选择器。消息不含参数值。
+    """
     if selector_policy not in {"none", "bounded_test_selector"}:
         raise ValueError("Process Profile选择器策略无效")
     try:
@@ -159,6 +174,11 @@ def decode_run_profile(
 
 
 def process_profile_descriptor(profile: ProductProcessProfile) -> ToolDescriptor:
+    """由容器Profile确定性地生成展示给模型的工具描述（名称、版本、说明、参数Schema与风险属性）。
+
+    两类工具都按“非幂等写、高风险、需审批、可对账、不可并行”声明。描述进入工具指纹与Binding：
+    改动说明文字即改变Binding。
+    """
     if profile.selector_policy == "shell_command":
         return ToolDescriptor(
             name=process_tool_name(profile.profile_id, profile.selector_policy),
@@ -247,6 +267,7 @@ def _decode_arguments(
     profile: ProductProcessProfile,
     arguments: dict[str, JsonValue],
 ) -> RunProfileInput | RunCommandInput:
+    """按Profile的选择器策略选用通用命令或固定检查的解码器。"""
     if profile.selector_policy == "shell_command":
         return decode_run_command(profile.profile_id, arguments)
     return decode_run_profile(profile.profile_id, profile.selector_policy, arguments)
@@ -256,6 +277,10 @@ def _arguments(
     value: BaseModel,
     owner: VerifiedProductProcessProfile,
 ) -> RunProfileInput | RunCommandInput:
+    """把Router交来的参数模型重新按本Profile的合同解码。
+
+    不符时报`process_profile_arguments_invalid`。
+    """
     try:
         dumped = cast(dict[str, JsonValue], value.model_dump(mode="json"))
         return _decode_arguments(owner.profile, dumped)
@@ -273,7 +298,24 @@ def resolve_run_profile(
     dependency_environments: TaskDependencyEnvironments | None = None,
     allow_quarantined: bool = False,
 ) -> ResolvedAction:
-    """绑定固定Profile、只读Workspace、Owner能力和Secret版本资源。"""
+    """绑定固定Profile、只读Workspace、Owner能力和Secret版本资源。
+
+    Args:
+        owner: 已验证的容器Profile。
+        arguments: 已解码的工具参数。
+        context: 规划Context；它的沙箱、能力、环境与凭据必须就是该Profile探测得到的那一组。
+        dependency_environments: 持久依赖目录的登记处；Profile开启持久依赖时必须提供。
+        allow_quarantined: 是否接受已被隔离的依赖目录；只有对账路径传True。
+
+    Returns:
+        这次调用声明使用的资源：进程执行、工作区只读、各凭据，以及（开启持久依赖时）依赖目录。
+
+    Raises:
+        KernelError: `process_profile_arguments_invalid`，参数与Profile的合同不符；
+            `process_profile_context_mismatch`，Context不是该Profile的那一组；
+            `task_dependencies_unavailable`，需要依赖目录却没有登记处；
+            以及依赖目录校验的错误。
+    """
 
     arguments = _arguments(arguments, owner)
     if (
@@ -561,6 +603,18 @@ class ProductProcessActionExecutor:
         *,
         dependency_environments: TaskDependencyEnvironments | None = None,
     ) -> None:
+        """绑定一个已验证的容器Profile。
+
+        Args:
+            owner: 已验证的容器Profile，含容器运行时。
+            router: 用来取本次计划的批准检查点。
+            workspace_root: 把计划里的Workspace标识解析成工作区根。
+            secrets: 执行时解析凭据的Secret Provider。
+            dependency_environments: 持久依赖目录的登记处。
+
+        Raises:
+            KernelError: `task_dependencies_unavailable`，Profile开启持久依赖却没有登记处。
+        """
         if owner.profile.persistent_dependencies and dependency_environments is None:
             raise KernelError("task_dependencies_unavailable", "任务依赖目录尚未绑定宿主Registry")
         self.owner = owner
@@ -570,6 +624,7 @@ class ProductProcessActionExecutor:
         self._dependency_environments = dependency_environments
 
     def _quarantine_dependencies(self, route: ActionRoutePlan) -> None:
+        """把这次调用用的持久依赖目录标记为隔离；Profile没有开启持久依赖时什么都不做。"""
         if self.owner.profile.persistent_dependencies and self._dependency_environments is not None:
             self._dependency_environments.quarantine(route, self.owner.profile)
 
@@ -580,6 +635,10 @@ class ProductProcessActionExecutor:
         *,
         stop_reason: str | None = None,
     ) -> ActionExecutionOutcome:
+        """结果不确定，或进程被取消、清理失败、宿主丢失时隔离依赖目录，然后原样返回结果。
+
+        这些情况下无法确定命令把依赖目录写到了什么程度。
+        """
         if outcome.kind in {"unknown", "manual_intervention"} or stop_reason in {
             "cancelled",
             "cleanup_failed",
@@ -594,6 +653,16 @@ class ProductProcessActionExecutor:
         route: ActionRoutePlan,
         arguments: BaseModel,
     ) -> ActionExecutionOutcome:
+        """实现`TrustedActionExecutor.execute`：核对Route后在容器里运行一次命令并给出结果。
+
+        运行前重新解码参数、重新推导资源并与已批准的Route逐项比对；凭据只在运行期间解析。
+        进程层面的失败不抛出而是折算成结果：能确认进程没有启动的前置失败是`failed`，无法确认
+        是否产生过效果的是`unknown`。取消与非领域异常照常抛出，抛出前隔离持久依赖目录。
+
+        Raises:
+            KernelError: `process_profile_arguments_invalid`、`process_profile_context_mismatch`或
+                `process_profile_plan_mismatch`，参数或Route与本Profile不匹配（此时尚未运行）。
+        """
         checked = _arguments(arguments, self.owner)
         external_roots = _validate_process_route(
             self.owner, self._workspace_root, route, checked, self._dependency_environments
@@ -637,6 +706,11 @@ class ProductProcessActionExecutor:
         route: ActionRoutePlan,
         arguments: BaseModel,
     ) -> ActionExecutionOutcome:
+        """实现`TrustedActionExecutor.reconcile`：向Process Owner查明一次效果未知的运行。
+
+        不重新执行命令。Owner里没有这次运行的Lease时确定命令从未启动，结果是`failed`；查不清楚时是
+        `manual_intervention`并隔离持久依赖目录。已被隔离的依赖目录在对账时可以接受。
+        """
         checked = _arguments(arguments, self.owner)
         _validate_process_route(
             self.owner,
@@ -667,6 +741,12 @@ class ProductProcessActionExecutor:
         return self._protect_dependency_outcome(route, outcome, stop_reason=lease.stop_reason)
 
     async def output_document(self, plan_id: UUID) -> TrustedProcessOutputDocument:
+        """从Process Owner的Lease与持久输出重建一次已终结运行的输出文档。
+
+        Raises:
+            KernelError: `process_not_terminal`，进程尚未终结；`process_output_corrupt`，
+                输出与Lease记录的摘要不一致；以及Lease不存在等Owner错误。
+        """
         return await _process_output_document(self.owner, plan_id)
 
 
@@ -680,6 +760,7 @@ class ProductProcessOutputProvider:
         *,
         workspace_scope: str,
     ) -> None:
+        """绑定输出的来源与去处：从`executor`重建正文，发布到`artifacts`的`workspace_scope`下。"""
         self._executor = executor
         self._artifacts = artifacts
         self._workspace_scope = workspace_scope
@@ -695,6 +776,15 @@ class ProductProcessOutputProvider:
         expected_artifact_sha256: str,
         cancel: CancelToken,
     ) -> JsonValue:
+        """实现`TrustedActionOutputProvider.output`：重建命令输出、核对审计摘要并归档为Artifact。
+
+        Returns:
+            给模型的公开输出，并入归档Artifact的引用信息。
+
+        Raises:
+            KernelError: `trusted_action_output_mismatch`，重建的输出与Router审计记录的两个摘要
+                对不上；以及重建输出与归档Artifact的错误。
+        """
         cancel.checkpoint()
         document = await self._executor.output_document(route.plan.execution.plan_id)
         body = document.to_jsonl()
@@ -726,7 +816,14 @@ def build_product_process_definition(
     *,
     dependency_environments: TaskDependencyEnvironments | None = None,
 ) -> tuple[TrustedActionDefinition, ProductProcessActionExecutor, ToolDescriptor]:
-    """从同一动态Schema构造Descriptor、Router Binding与执行器。"""
+    """从同一动态Schema构造Descriptor、Router Binding与执行器。
+
+    Returns:
+        （Router注册用的定义，执行器，展示给模型的工具描述）；三者出自同一份Profile。
+
+    Raises:
+        KernelError: `task_dependencies_unavailable`，Profile开启持久依赖却没有登记处。
+    """
 
     descriptor = process_profile_descriptor(owner.profile)
     binding = product_process_binding(owner.profile)

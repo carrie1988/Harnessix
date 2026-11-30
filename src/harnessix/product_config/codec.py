@@ -23,6 +23,8 @@ from harnessix.product_config.contracts import (
 )
 from harnessix.workspace.snapshot import SecureWorkspaceReader
 
+# 配置文件的三项上限：字节数、JSON嵌套深度、节点（对象、数组与标量）总数。
+# 配置是不可信输入，先按这组预算拒绝，再交给合同校验；Action配置文件沿用同一预算。
 MAX_PRODUCT_CONFIG_BYTES = 256 * 1024
 MAX_PRODUCT_CONFIG_DEPTH = 32
 MAX_PRODUCT_CONFIG_NODES = 20_000
@@ -35,6 +37,7 @@ class BoundedConfigSizeError(ValueError):
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """JSON对象里有重复键时拒绝：标准解析会悄悄保留后一个，同一文件可能被读出两种含义。"""
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -48,6 +51,7 @@ def _reject_constant(_: str) -> None:
 
 
 def _check_shape(value: Any, *, depth: int = 0, count: list[int] | None = None) -> None:
+    """递归核对已解析的JSON：深度与节点总数不超过上限，标量只能是字符串、有限数、布尔或null。"""
     nodes = [0] if count is None else count
     nodes[0] += 1
     if depth > MAX_PRODUCT_CONFIG_DEPTH or nodes[0] > MAX_PRODUCT_CONFIG_NODES:
@@ -67,7 +71,19 @@ def _check_shape(value: Any, *, depth: int = 0, count: list[int] | None = None) 
 
 
 def decode_bounded_config_json(body: bytes) -> tuple[str, dict[str, Any]]:
-    """按产品配置统一预算解析严格UTF-8 JSON对象，并拒绝重复键与异常形状。"""
+    """按产品配置统一预算解析严格UTF-8 JSON对象，并拒绝重复键与异常形状。
+
+    只做JSON层面的解析，不做合同校验；调用方把各类异常转成自己的`KernelError`。
+
+    Returns:
+        （解码后的文本，解析出的根对象）。
+
+    Raises:
+        BoundedConfigSizeError: 正文为空、含NUL或超过字节上限。
+        UnicodeError: 不是严格的UTF-8。
+        ValueError: JSON不合法、有重复键或非有限数、形状超限，或根不是对象。
+        RecursionError: 嵌套深到解析器无法处理。
+    """
 
     if not body or len(body) > MAX_PRODUCT_CONFIG_BYTES or b"\x00" in body:
         raise BoundedConfigSizeError("config size")
@@ -86,6 +102,17 @@ def decode_bounded_config_json(body: bytes) -> tuple[str, dict[str, Any]]:
 def decode_product_config_bytes(
     body: bytes, *, allow_legacy: bool = False
 ) -> ProductConfigDocument:
+    """把配置文件的字节解析成v2配置（允许时也接受v1），并完成全部合同校验。
+
+    Args:
+        body: 配置文件的原始字节。
+        allow_legacy: 是否接受v1配置；迁移和预检用它识别旧文件，正常启动不接受。
+
+    Raises:
+        KernelError: `product_config_size`，正文为空、含NUL或超过字节上限；
+            `product_config_invalid`，JSON不合法、版本不受支持或内容不符合合同。
+            错误消息不含校验细节与文件内容。
+    """
     try:
         text, raw = decode_bounded_config_json(body)
     except BoundedConfigSizeError:
@@ -105,6 +132,10 @@ def decode_product_config_bytes(
 
 
 def _private_file(path: Path) -> tuple[int, ...] | None:
+    """POSIX上要求配置文件是当前用户独占的普通文件（0600、无硬链接），并返回它的身份指纹。
+
+    指纹用于在读取前后比较，发现读取期间文件被替换或改写。其他平台不做这项检查，返回None。
+    """
     if os.name != "posix":
         return None
     try:
@@ -132,6 +163,16 @@ def _private_file(path: Path) -> tuple[int, ...] | None:
 
 
 def read_product_config_bytes(path: str | Path) -> bytes:
+    """读出配置文件的全部字节：经不跟随链接的读取器读取，大小不超过配置上限。
+
+    POSIX上还要求文件由当前用户独占（权限0600、没有硬链接），并核对读取前后文件没有变化。
+    “无法安全读取”与“读取期间变化”先在2秒内重试，仍失败才报出；其他错误立即报出。
+
+    Raises:
+        KernelError: `product_config_missing`，文件不存在；`product_config_unavailable`，路径或
+            目录不可用、无法安全读取；`product_config_permissions`，文件权限或身份不安全；
+            `product_config_size`，超过字节上限；`product_config_changed`，读取期间文件变化。
+    """
     candidate = Path(path).absolute()
     if not candidate.name or candidate.name in {".", ".."}:
         raise KernelError("product_config_unavailable", "产品配置路径无效")
@@ -160,6 +201,7 @@ _TRANSIENT_READ_SECONDS = 2.0
 
 
 def _read_once(parent: Path, name: str, target: Path) -> bytes:
+    """读一次配置文件；读取前后各取一次文件指纹，不一致即报`product_config_changed`。"""
     before = _private_file(target)
     try:
         with SecureWorkspaceReader(parent) as reader:
@@ -177,6 +219,18 @@ def _read_once(parent: Path, name: str, target: Path) -> bytes:
 def load_product_config(
     path: str | Path, *, allow_legacy: bool = False
 ) -> ProductConfigSnapshot | ProductConfigV1:
+    """读取并解析配置文件；v2配置连同文件摘要、内容摘要和读取时间包成快照返回。
+
+    Args:
+        path: 配置文件路径。
+        allow_legacy: 是否接受v1配置。
+
+    Returns:
+        v2配置的快照；文件是v1且`allow_legacy`为True时返回未包装的v1配置，调用方需先迁移。
+
+    Raises:
+        KernelError: 见`read_product_config_bytes`与`decode_product_config_bytes`。
+    """
     body = read_product_config_bytes(path)
     document = decode_product_config_bytes(body, allow_legacy=allow_legacy)
     if isinstance(document, ProductConfigV1):
@@ -190,6 +244,10 @@ def load_product_config(
 
 
 def canonical_product_config_bytes(config: ProductConfigV2) -> bytes:
+    """配置写入文件时的规范字节：键排序、两格缩进、保留非ASCII字符、以换行结尾的UTF-8 JSON。
+
+    取默认值时声明为不序列化的字段不会出现在结果里。
+    """
     return (
         json.dumps(
             config.model_dump(mode="json", warnings="error"),

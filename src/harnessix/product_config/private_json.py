@@ -31,7 +31,15 @@ class PrivateJsonBusy(OSError):
 
 @contextmanager
 def serialized_update(path: Path) -> Iterator[None]:
-    """同一份私有JSON的“读出→修改→写回”跨进程串行；锁在同目录的`<文件名>.lock`上。"""
+    """同一份私有JSON的“读出→修改→写回”跨进程串行；锁在同目录的`<文件名>.lock`上。
+
+    进入时取锁，最多等`LOCK_WAIT_SECONDS`；退出时先显式放锁再关闭锁文件。父目录不存在时
+    按0700创建；锁文件留在原处复用。
+
+    Raises:
+        PrivateJsonBusy: 等待上限内没有取得锁。
+        OSError: 锁文件无法创建或打开。
+    """
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
@@ -47,7 +55,15 @@ def serialized_update(path: Path) -> Iterator[None]:
 
 
 def write_private_json(path: Path, document: object) -> None:
-    """父目录按0700创建；写入失败时不留下临时文件，原文件保持不变。"""
+    """父目录按0700创建；写入失败时不留下临时文件，原文件保持不变。
+
+    内容写成键排序、两格缩进、保留非ASCII字符的JSON，先写同目录的临时文件（权限0600）再原子
+    替换目标。本函数不取锁：需要“读出→修改→写回”时由调用方放在`serialized_update`里。
+
+    Raises:
+        OSError: 写入或替换失败。
+        TypeError, ValueError: `document`不能序列化成JSON。
+    """
 
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
@@ -62,6 +78,7 @@ def write_private_json(path: Path, document: object) -> None:
 
 
 def _wait_for_lock(descriptor: int) -> None:
+    """轮询取排他锁，到等待上限仍被占用时抛`PrivateJsonBusy`。"""
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
     while True:
         try:
@@ -74,6 +91,7 @@ def _wait_for_lock(descriptor: int) -> None:
 
 
 def _replace(source: Path, target: Path) -> None:
+    """原子替换目标文件；Windows上因目标正被读取而遭拒时，在等待上限内重试。"""
     deadline = time.monotonic() + REPLACE_WAIT_SECONDS
     while True:
         try:

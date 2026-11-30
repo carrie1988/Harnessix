@@ -1,6 +1,6 @@
-"""宿主直接执行的Trusted Action共用执行器：Eval测试Profile与原生命令Profile（ADR 0121）。
+"""宿主直接执行的Trusted Action执行器，由原生命令Profile使用（ADR 0121）。
 
-调用方提供参数校验、Route核对与ProcessSpec派生；本模块只负责经POSIX Process Owner执行、
+调用方提供参数校验、Route核对与ProcessSpec派生；本模块只负责经Process Owner执行、
 从账本对账，以及把终态转换为Router可持久化的结果和与审计摘要绑定的输出。
 """
 
@@ -36,6 +36,7 @@ from harnessix.trusted_actions.router import TrustedActionRouter
 
 # 输出Artifact ID的命名空间；沿用Eval测试Profile的原值，已发布的Artifact ID保持不变。
 _ACTION_OUTPUT_NAMESPACE = UUID("4c575932-3fba-4cc6-8bc8-7cdd84796b93")
+# 进程不是正常退出时，Lease的停止原因到Action结果错误码的对应。
 _STOP_REASON_CODES = {
     "timeout": "process_timeout",
     "cancelled": "process_cancelled",
@@ -68,6 +69,18 @@ class HostProcessBinding:
     """一类宿主进程Action的固定执行绑定。
 
     nonzero_exit_fails：命令类工具把非零退出码报为失败；测试类工具把它当作需反馈给模型的事实。
+
+    Attributes:
+        label: 输出文档里标识这类进程的名称（原生命令用Profile标识）。
+        supervisor: 执行与对账所经的Process Owner。
+        environment: 命令得到的环境。
+        check_arguments: 把Router交来的参数重新按工具合同解码，不符时抛出。
+        validate_route: 核对Route的全部安全绑定，不符时抛出。
+        process_spec: 由Route与参数派生进程规格；可以带启动前准备，失败按前置失败处理。
+        workspace: 由Route得出命令的工作目录。
+        public_output: 把输出文档转成给模型的公开输出。
+        nonzero_exit_fails: 非零退出码是否算失败。
+        preflight_codes: 除通用前置错误码外，该类Action另有的“确定没有执行”的错误码。
     """
 
     label: str
@@ -85,6 +98,7 @@ class HostProcessBinding:
 async def _output_document(
     binding: HostProcessBinding, plan_id: UUID
 ) -> TrustedProcessOutputDocument:
+    """从Process Owner的Lease与持久输出重建一次已终结运行的、经摘要校验的输出文档。"""
     lease = binding.supervisor.status(plan_id)
     if lease.state not in {"exited", "failed", "unknown"}:
         raise KernelError("process_not_terminal", "宿主Process尚未形成终态")
@@ -104,6 +118,7 @@ async def _lease_outcome(
     *,
     origin: Literal["execution", "recovery"],
 ) -> ActionExecutionOutcome:
+    """把已终结的Lease折算成Action结果；状态或输出查不清时，执行路径报未知，恢复路径交人工。"""
     try:
         document = await _output_document(binding, lease.process_id)
     except KernelError:
@@ -159,6 +174,7 @@ class HostProcessActionExecutor:
     """从批准的参数确定性派生ProcessSpec，只经POSIX Process Owner执行。"""
 
     def __init__(self, binding: HostProcessBinding, router: TrustedActionRouter) -> None:
+        """绑定一类宿主进程Action；`router`只用来取本次计划的批准检查点。"""
         self.binding = binding
         self._router = router
 
@@ -167,6 +183,12 @@ class HostProcessActionExecutor:
         route: ActionRoutePlan,
         arguments: BaseModel,
     ) -> ActionExecutionOutcome:
+        """实现`TrustedActionExecutor.execute`：核对Route后经Process Owner运行一次命令。
+
+        参数或Route核对不通过时抛出（尚未运行）。之后的领域错误不抛出而是折算成结果：Owner里
+        没有这次运行的Lease且错误属于前置错误码时是`failed`，否则效果未知；已有Lease时按
+        Lease的终态给出结果。取消照常抛出。
+        """
         binding = self.binding
         checked = binding.check_arguments(arguments)
         binding.validate_route(route, checked)
@@ -194,6 +216,11 @@ class HostProcessActionExecutor:
         route: ActionRoutePlan,
         arguments: BaseModel,
     ) -> ActionExecutionOutcome:
+        """实现`TrustedActionExecutor.reconcile`：向Process Owner查明一次效果未知的运行。
+
+        不重新执行命令。Owner里没有这次运行的Lease时确定命令从未启动，结果是`failed`；
+        对账本身失败时是`manual_intervention`。
+        """
         checked = self.binding.check_arguments(arguments)
         self.binding.validate_route(route, checked)
         try:
@@ -208,6 +235,12 @@ class HostProcessActionExecutor:
         return await _lease_outcome(self.binding, lease, origin="recovery")
 
     async def output_document(self, plan_id: UUID) -> TrustedProcessOutputDocument:
+        """从Process Owner的Lease与持久输出重建一次已终结运行的输出文档。
+
+        Raises:
+            KernelError: `process_not_terminal`，进程尚未终结；`process_output_corrupt`，
+                输出与Lease记录的摘要不一致；以及Lease不存在等Owner错误。
+        """
         return await _output_document(self.binding, plan_id)
 
 
@@ -221,6 +254,7 @@ class HostProcessOutputProvider:
         *,
         workspace_scope: str,
     ) -> None:
+        """绑定输出的来源与去处：从`executor`重建正文，发布到`artifacts`的`workspace_scope`下。"""
         self._executor = executor
         self._artifacts = artifacts
         self._workspace_scope = workspace_scope
@@ -236,6 +270,15 @@ class HostProcessOutputProvider:
         expected_artifact_sha256: str,
         cancel: CancelToken,
     ) -> JsonValue:
+        """实现`TrustedActionOutputProvider.output`：重建命令输出、核对审计摘要并归档为Artifact。
+
+        Returns:
+            给模型的公开输出，并入归档Artifact的引用信息。
+
+        Raises:
+            KernelError: `trusted_action_output_mismatch`，重建的输出与Router审计记录的两个摘要
+                对不上；以及重建输出与归档Artifact的错误。
+        """
         cancel.checkpoint()
         document = await self._executor.output_document(route.plan.execution.plan_id)
         body = document.to_jsonl()

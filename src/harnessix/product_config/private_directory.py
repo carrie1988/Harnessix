@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+# 新建的每一级目录的权限：只有当前用户可读、可写、可进入。
 PRIVATE_DIRECTORY_MODE = 0o700
 
 

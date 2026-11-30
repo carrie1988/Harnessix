@@ -38,10 +38,16 @@ NO_EXTENSIONS = ProductExtensionSources()
 
 @dataclass(frozen=True, slots=True)
 class ProductExtensions:
+    """一次启动里已打开的扩展；某一类没有来源或没有可用工具时对应字段为None。
+
+    两个字段的资源都由`open_product_extensions`持有，本对象只是它交出的只读视图。
+    """
+
     skills: ProductSkills | None = None
     mcp: ProductMcp | None = None
 
     def gateways(self) -> tuple[TrustedActionGateway, ...]:
+        """扩展提供给Agent的工具入口：Skill在前，随后是每个已连接MCP Server各一个；没有时为空。"""
         skill = () if self.skills is None else (self.skills.gateway,)
         return (*skill, *(() if self.mcp is None else self.mcp.gateways))
 
@@ -49,6 +55,15 @@ class ProductExtensions:
 def product_extension_sources(
     workspace_root: Path, environ: Mapping[str, str] = os.environ
 ) -> ProductExtensionSources:
+    """启动前确定本次会话的扩展来源：已存在的Skill目录，以及已信任且可启动的MCP Server。
+
+    只读取用户目录与工作区（Skill目录、`mcp.json`、信任记录、命令文件），不创建任何目录，
+    也不启动Server；连接发生在`open_product_extensions`里。
+
+    Args:
+        workspace_root: 工作区根目录，决定工作区级Skill目录的位置。
+        environ: 解析MCP命令与`${NAME}`引用所用的环境。
+    """
     return ProductExtensionSources(
         skills=product_skill_sources(workspace_root),
         mcp_servers=trusted_mcp_servers(environ),
@@ -62,6 +77,17 @@ async def open_product_extensions(
     workspace_root: Path,
     sources: ProductExtensionSources,
 ) -> AsyncIterator[ProductExtensions]:
+    """打开Skill与MCP扩展，把它们的工具注册到Router，并在退出时全部关闭。
+
+    Skill发现失败或单个MCP Server连不上都不会抛出：对应扩展缺席，会话照常启动。
+    退出时先断开MCP连接（Server进程随之结束），再关闭Skill入口。
+
+    Args:
+        router: 接收扩展工具注册的Action Router。
+        environment: 为扩展调用提供规划Context的固定产品环境。
+        workspace_root: MCP Server进程的工作目录。
+        sources: `product_extension_sources`在启动前确定的来源。
+    """
     with open_product_skills(router, environment, sources.skills) as skills:
         async with open_product_mcp(
             router, environment, workspace_root, sources.mcp_servers
