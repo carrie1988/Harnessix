@@ -53,8 +53,8 @@ b1之前的开发数据里；唯一涉及公开版本的是0.10.0b1–b40记录�
 3. **一个错误码族，一种处理办法。**
    - 状态目录：`product_state_version_unsupported`，消息写明哪个Store与判定依据；
    - 停机备份、验真与恢复：`product_backup_state_version_unsupported`，备份只接受当前版本；
-   - 配置文件：`product_config_version_unsupported`（`spec_version`是产品配置的其他版本），建议重新运行
-     `harnessix code configure`；
+   - 配置文件：`product_config_version_unsupported`（`spec_version`是产品配置的其他版本，包括早期开发版本的v1：
+     v1不再迁移，`harnessix config migrate`随兼容代码删除），建议重新运行`harnessix code configure`；
    - ADR 0141之前（0.10.0b40及更早）记录、当前语义复核不通过的edit事务：
      `workspace_patch_recorded_by_old_version`，回滚说“不能回滚”，执行结束为未执行，恢复对账结算为需要人工
      处理，不阻塞启动。

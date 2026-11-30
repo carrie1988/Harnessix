@@ -18,7 +18,6 @@ from harnessix.domain.models import utc_now
 from harnessix.product_config.contracts import (
     ConfigAuditEvent,
     ConfigAuditOperation,
-    ConfigMigrationReceipt,
     ModelProfile,
     ProductConfigSnapshot,
     ProductConfigV2,
@@ -193,55 +192,6 @@ class SQLiteProductConfigStore:
             )
             self._db.execute("COMMIT")
             return checked.model_copy(deep=True)
-        except BaseException:
-            if self._db.in_transaction:
-                self._db.execute("ROLLBACK")
-            raise
-
-    def record_migration(
-        self, receipt: ConfigMigrationReceipt, snapshot: ProductConfigSnapshot
-    ) -> ConfigAuditEvent:
-        """把一次迁移记入审计链（`migrated`事件），并确保迁移后的配置快照已保存。
-
-        不幂等：每次调用都追加一个事件。
-
-        Args:
-            receipt: 迁移收据；它的目标文件摘要必须等于快照的文件摘要。
-            snapshot: 迁移后重新读入的配置快照。
-
-        Returns:
-            追加的`migrated`事件，其中记有迁移收据的摘要。
-
-        Raises:
-            KernelError: `product_config_migration_mismatch`，收据与快照不是同一个文件；
-                `product_config_store_corrupt`，审计链或已有快照损坏。
-            pydantic.ValidationError: 收据或快照不满足合同。
-        """
-        checked_receipt = ConfigMigrationReceipt.model_validate_json(receipt.model_dump_json())
-        checked_snapshot = ProductConfigSnapshot.model_validate_json(snapshot.model_dump_json())
-        if checked_receipt.target_sha256 != checked_snapshot.source_sha256:
-            raise KernelError("product_config_migration_mismatch", "迁移收据与配置快照不匹配")
-        try:
-            self._db.execute("BEGIN IMMEDIATE")
-            self.config_events()
-            row = self._db.execute(
-                "SELECT source_sha256, payload FROM product_config_snapshots "
-                "WHERE config_sha256 = ?",
-                (checked_snapshot.config_sha256,),
-            ).fetchone()
-            if row is None:
-                self._insert_snapshot(checked_snapshot)
-            elif self._snapshot_row(row, checked_snapshot.config_sha256).config != (
-                checked_snapshot.config
-            ):
-                raise KernelError("product_config_store_corrupt", "迁移配置快照损坏")
-            event = self._append_config_event(
-                operation="migrated",
-                config_sha256=checked_snapshot.config_sha256,
-                migration_receipt_sha256=checked_receipt.receipt_sha256,
-            )
-            self._db.execute("COMMIT")
-            return event
         except BaseException:
             if self._db.in_transaction:
                 self._db.execute("ROLLBACK")
@@ -568,7 +518,6 @@ class SQLiteProductConfigStore:
         profile_id: str | None = None,
         previous_active_sha256: str | None = None,
         previous_active_profile: str | None = None,
-        migration_receipt_sha256: str | None = None,
     ) -> ConfigAuditEvent:
         """在调用方已开启的事务里追加一个审计事件并推进链头；不提交。
 
@@ -576,12 +525,11 @@ class SQLiteProductConfigStore:
         先用全零占位摘要构造候选事件，再按候选内容求真实摘要并经合同校验。
 
         Args:
-            operation: 事件种类：`loaded`、`activated`或`migrated`。
+            operation: 事件种类：`loaded`或`activated`；当前版本不写`migrated`。
             config_sha256: 事件涉及的配置快照摘要。
             profile_id: `activated`事件激活的Profile；其他事件为None。
             previous_active_sha256: `activated`事件切换前的活动配置摘要；此前没有时为None。
             previous_active_profile: `activated`事件切换前的活动Profile；此前没有时为None。
-            migration_receipt_sha256: `migrated`事件对应迁移收据的摘要；其他事件为None。
 
         Returns:
             已写入的审计事件。
@@ -605,7 +553,8 @@ class SQLiteProductConfigStore:
             profile_id=profile_id,
             previous_active_sha256=previous_active_sha256,
             previous_active_profile=previous_active_profile,
-            migration_receipt_sha256=migration_receipt_sha256,
+            # 只有已删除的迁移命令写过`migrated`事件；当前版本写的事件恒为None，字段仍参与摘要。
+            migration_receipt_sha256=None,
             previous_digest=previous,
             occurred_at=utc_now(),
             digest="0" * 64,

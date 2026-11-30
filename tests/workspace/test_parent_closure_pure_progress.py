@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
-import subprocess
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 
@@ -147,39 +144,3 @@ def test_each_chunk_and_final_digest_first_failure_stops_at_exact_checkpoint(
     assert len(reads) == min(segment + 1, 3)
     assert progress.events[-1] == mode and progress.events.count(mode) == call
     assert progress.events.count("exit") == (segment if phase == "exit" else segment - 1)
-
-
-def test_default_trace_and_wire_match_frozen_reader(history):
-    # 引入纯计算端口之前的最后一版读取实现，作为默认路径的对照原件。
-    relative = "src/harnessix/workspace/parent_closure_codec.py"
-    frozen_source = subprocess.run(
-        ("git", "show", f"b5244e28^:{relative}"),
-        cwd=Path(__file__).resolve().parents[2],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    function = next(
-        node
-        for node in ast.parse(frozen_source).body
-        if isinstance(node, ast.FunctionDef) and node.name == "read_workspace_parent_closure"
-    )
-    namespace = dict(vars(module))
-    exec(compile(ast.Module(body=[function], type_ignores=[]), relative, "exec"), namespace)
-    trace = []
-
-    def read(digest):
-        trace.append(("cas", digest))
-        return history.store._read_blob(digest)
-
-    def check():
-        trace.append("full")
-
-    expected = namespace[function.name](history.snapshot, read, checkpoint=check)
-    old_trace = list(trace)
-    trace.clear()
-    actual = module.read_workspace_parent_closure(
-        history.snapshot, read, checkpoint=check, pure_progress=None
-    )
-    assert actual == expected == history.parents
-    assert trace == old_trace

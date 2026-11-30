@@ -41,9 +41,8 @@ from harnessix.processes.contracts import (
     ProcessResult,
     ProcessStream,
 )
-from harnessix.processes.git_observation import GitBaselineReadResult, validate_git_result
+from harnessix.processes.git_observation import validate_git_result
 from harnessix.processes.owner_protocol import OutputRedactionSource
-from harnessix.processes.owner_receipt import ProcessOwnerReceiptV2
 from harnessix.processes.supervision_contracts import (
     ProcessCapabilityProbe,
     ProcessLease,
@@ -77,18 +76,14 @@ WINDOWS_GIT_ARGUMENTS = (
 )
 
 
-def _environment(
-    executable: Path, *, for_delivery: bool = False, user_config: bool = False
-) -> dict[str, str]:
+def _environment(executable: Path, *, user_config: bool = False) -> dict[str, str]:
     """构造Git子进程的完整环境，不继承宿主环境。
 
     默认只含系统根、最小PATH（Git所在目录与System32）和一组GIT_*变量，后者关闭全局与系统级
-    配置、可选锁、分页器、交互提示、对象替换和全部传输协议。`for_delivery`另外关闭延迟获取；
-    `user_config`改为换行设置探测用的环境。
+    配置、可选锁、分页器、交互提示、对象替换和全部传输协议。`user_config`改为换行设置探测用的环境。
 
     Args:
         executable: Git可执行文件；它所在的目录放在`PATH`首位。
-        for_delivery: 交付基准用的端口，另加`GIT_NO_LAZY_FETCH=1`。
         user_config: 换行设置探测用的端口，交给`probe_environment`改写成能看到系统级与用户级
             配置的环境。
 
@@ -110,7 +105,6 @@ def _environment(
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_NO_REPLACE_OBJECTS": "1",
         "GIT_ALLOW_PROTOCOL": "",
-        **({"GIT_NO_LAZY_FETCH": "1"} if for_delivery else {}),
     }
     if not user_config:
         return isolated
@@ -154,7 +148,6 @@ class _GitReadConfiguration:
         capability: 构造时探测到的Windows Owner能力。
         fingerprint: 端口的绑定指纹；每次执行前重新计算并要求相同。
         output_redaction: 输出落盘前额外要脱敏的原值来源。
-        for_delivery: 是否是交付基准用的端口。
         user_config: 是否是换行设置探测用的端口。
     """
 
@@ -164,23 +157,19 @@ class _GitReadConfiguration:
     capability: ProcessCapabilityProbe
     fingerprint: str
     output_redaction: OutputRedactionSource | None
-    for_delivery: bool = False
     user_config: bool = False
 
 
-def _purpose(*, for_delivery: bool, user_config: bool) -> dict[str, str]:
-    """进入绑定指纹的用途：交付基准与换行设置探测各自独立绑定，与普通读取互不复用。
+def _purpose(*, user_config: bool) -> dict[str, str]:
+    """进入绑定指纹的用途：换行设置探测独立绑定，与普通读取互不复用。
 
     Args:
-        for_delivery: 是否是交付基准用的端口；两项同时为真时按交付基准处理。
         user_config: 是否是换行设置探测用的端口。
 
     Returns:
-        交付基准是`{"purpose": "git-delivery-baseline/raw-v2"}`，换行设置探测是
-        `{"purpose": "git-user-line-endings/v1"}`，普通读取是空字典（不改变原有指纹）。
+        换行设置探测是`{"purpose": "git-user-line-endings/v1"}`，普通读取是空字典（指纹里没有
+        用途项）。
     """
-    if for_delivery:
-        return {"purpose": "git-delivery-baseline/raw-v2"}
     if user_config:
         return {"purpose": "git-user-line-endings/v1"}
     return {}
@@ -205,7 +194,6 @@ class WindowsGitReadProcess:
         state_directory: Path | None,
         output_redaction: OutputRedactionSource | None = None,
         *,
-        for_delivery: bool = False,
         user_config: bool = False,
     ) -> None:
         """核对Workspace、Git可执行文件与状态目录，探测Owner能力并计算绑定指纹；不运行Git。
@@ -215,7 +203,6 @@ class WindowsGitReadProcess:
             executable: Git可执行文件。
             state_directory: 私有状态目录的绝对路径，不得与Workspace互相包含。
             output_redaction: 输出落盘前额外要脱敏的原值来源。
-            for_delivery: 交付基准用的端口；只有它可以调用`run_baseline`。
             user_config: 换行设置探测用的端口，Git能看到系统级与用户级配置。
 
         Raises:
@@ -241,7 +228,7 @@ class WindowsGitReadProcess:
                 "capability": capability.digest,
                 "executable": os.path.normcase(str(executable)),
                 "state": os.path.normcase(str(state_directory)),
-                **_purpose(for_delivery=for_delivery, user_config=user_config),
+                **_purpose(user_config=user_config),
             }
         )
         self._configuration = _GitReadConfiguration(
@@ -251,7 +238,6 @@ class WindowsGitReadProcess:
             capability,
             self.binding_fingerprint,
             output_redaction,
-            for_delivery,
             user_config,
         )
         # 退出过上下文；之后`run`以`process_program_denied`拒绝，再次进入以`process_closed`拒绝。
@@ -285,6 +271,14 @@ class WindowsGitReadProcess:
         与`HostProcessRuntime.run`不同，这里只有正常退出且退出码为0的读取才返回结果，其余结局
         都以异常报告。返回或抛出前Owner已到终态，Supervisor已关闭。
 
+        流程：
+        1. 取消检查点；端口未关闭、程序是`git`、超时不超过 5 秒，任一项不满足都不启动任务；
+        2. 以一个内部取消令牌`operation`把`_execute_git`启动为独立任务；
+        3. 用`cancel.run`等待shield包住的任务：Turn取消（`TurnCancelled`）或调用方任务被取消
+           （`CancelledError`）时，置位`operation`（执行任务里的`wait`据此向Owner发停止命令），
+           再用`_drain`反复shield等待直到执行任务结束，最后原样抛出。执行任务启动Owner的线程
+           不能被打断，所以不直接取消执行任务。
+
         Args:
             request: 程序名必须是`git`，超时不超过 5 秒；参数由`tools/git.py`固定给出。
             cancel: 当前Turn的取消令牌。
@@ -300,62 +294,7 @@ class WindowsGitReadProcess:
             KernelError: `process_program_denied`（端口已关闭或程序不是git）、
                 `process_budget_exceeded`、`process_binding_changed`（绑定指纹已变化），以及
                 Supervisor启动阶段的错误。
-        """
-        result = await self._drive(request, cancel, baseline=False)
-        assert isinstance(result, ProcessResult)
-        return result
-
-    async def run_baseline(
-        self, request: ProcessRequest, cancel: CancelToken
-    ) -> GitBaselineReadResult:
-        """运行一条Git命令，并在结果之外带回两路输出脱敏之前的原始观察。
-
-        原始观察取自Owner的v2回执（重新验证MAC并与终态Lease比对），供交付基准证明读到的字节
-        数与摘要。其余语义与错误同`run`。
-
-        Args:
-            request: 同`run`。
-            cancel: 同`run`。
-
-        Returns:
-            `run`的结果加上两路原始观察。
-
-        Raises:
-            KernelError: `git_baseline_reader_required`，端口不是以`for_delivery`创建的；
-                `git_baseline_raw_observation_required`，回执不含原始观察。
-        """
-        if not self._configuration.for_delivery:
-            raise KernelError("git_baseline_reader_required", "Git基准需要固定交付读取端口")
-        result = await self._drive(request, cancel, baseline=True)
-        assert isinstance(result, GitBaselineReadResult)
-        return result
-
-    async def _drive(
-        self, request: ProcessRequest, cancel: CancelToken, *, baseline: bool
-    ) -> ProcessResult | GitBaselineReadResult:
-        """检查请求后在独立任务里执行，并保证取消时先让Owner收到停止、等执行任务结束再抛出。
-
-        流程：
-        1. 取消检查点；端口未关闭、程序是`git`、超时不超过 5 秒；
-        2. 以一个内部取消令牌`operation`把`_execute_git`启动为独立任务；
-        3. 用`cancel.run`等待shield包住的任务：Turn取消（`TurnCancelled`）或调用方任务被取消
-           （`CancelledError`）时，置位`operation`（执行任务里的`wait`据此向Owner发停止命令），
-           再用`_drain`反复shield等待直到执行任务结束，最后原样抛出。执行任务启动Owner的线程
-           不能被打断，所以不直接取消执行任务。
-
-        Args:
-            request: Git读取请求。
-            cancel: 当前Turn的取消令牌。
-            baseline: 为真时执行基准读取，额外取回原始观察。
-
-        Returns:
-            `baseline`为假时是`ProcessResult`，为真时是`GitBaselineReadResult`。
-
-        Raises:
-            TurnCancelled: 见`run`。
             asyncio.CancelledError: 调用方任务被取消；抛出前执行任务已结束。
-            ReadToolError: 见`run`。
-            KernelError: 见`run`与`run_baseline`。
         """
         # 1. 准入：任一项不满足都不启动任务。
         cancel.checkpoint()
@@ -365,9 +304,7 @@ class WindowsGitReadProcess:
             raise KernelError("process_budget_exceeded", "Git读取期限超过宿主上限")
         # 2. `operation`只在本次取消时置位，转达给执行任务里的`handle.wait`。
         operation = CancelToken()
-        task = asyncio.create_task(
-            _execute_git(self._configuration, request, operation, baseline=baseline)
-        )
+        task = asyncio.create_task(_execute_git(self._configuration, request, operation))
         try:
             return await cancel.run(asyncio.shield(task))
         except (TurnCancelled, asyncio.CancelledError):
@@ -384,14 +321,12 @@ async def _execute_git(
     config: _GitReadConfiguration,
     request: ProcessRequest,
     cancel: CancelToken,
-    *,
-    baseline: bool = False,
-) -> ProcessResult | GitBaselineReadResult:
+) -> ProcessResult:
     """执行一次Git读取的完整流程。
 
     全程固定状态目录的父链、Workspace和Git可执行文件的原生句柄，并在开始时重新计算绑定指纹、
     结束前再验证一次绑定。中间依次：创建Supervisor、构建并保存只读Execution Plan、启动Owner、
-    等到终态、按Lease核对并读取两路输出、换算成`ProcessResult`。`baseline`为真时再取回原始观察。
+    等到终态、按Lease核对并读取两路输出、换算成`ProcessResult`。
 
     流程与失败去向：
     1. 固定原生句柄并重算绑定指纹，与构造时不同即报`process_binding_changed`，不启动进程；
@@ -400,21 +335,18 @@ async def _execute_git(
     3. 构造环境、ProcessSpec与只读计划，先把计划存入`execution-plans.db`，再启动Owner；
     4. `handle.wait(cancel)`等到终态；`_require_successful_exit`把非正常结局换成读取错误；
     5. 读取两路输出（按Lease核对字节数与摘要），组装并校验`ProcessResult`；
-    6. 普通读取：再验证一次原生绑定后返回；基准读取：经原句柄重新认证终态回执，回执必须是v2，
-       取出原始观察，再验证绑定后返回。
+    6. 再验证一次原生绑定后返回。
 
     Args:
         config: 端口构造时冻结的配置。
         request: 已通过准入检查的Git读取请求。
-        cancel: `_drive`的内部取消令牌；置位时`wait`向Owner发停止命令。
-        baseline: 为真时额外取回原始观察。
+        cancel: `run`的内部取消令牌；置位时`wait`向Owner发停止命令。
 
     Returns:
-        普通读取是`ProcessResult`；基准读取是`GitBaselineReadResult`。
+        正常结束、输出完整的读取结果。
 
     Raises:
-        KernelError: `process_binding_changed`；`git_baseline_raw_observation_required`；
-            Supervisor启动、回执认证、输出核对或绑定验证的错误。
+        KernelError: `process_binding_changed`；Supervisor启动、输出核对或绑定验证的错误。
         TurnCancelled: 进程以`cancelled`结束。
         ReadToolError: `timeout`、`io_failed`、`not_found`，见`_require_successful_exit`与
             `validate_git_result`。
@@ -432,11 +364,7 @@ async def _execute_git(
         async with WindowsProcessSupervisor(
             config.state / "process-owner", output_redaction=config.output_redaction
         ) as supervisor:
-            environment = _environment(
-                config.executable,
-                for_delivery=config.for_delivery,
-                user_config=config.user_config,
-            )
+            environment = _environment(config.executable, user_config=config.user_config)
             spec = _build_git_process_spec(config, request)
             plan = _git_read_plan(config, spec, environment)
             # 与正式备份共用原Plan/Process目录；不能留下只有Lease摘要的孤立事实。
@@ -467,25 +395,15 @@ async def _execute_git(
             )
             validate_git_result(result)
             # 6. 返回前再验证一次原生绑定，确认读取期间Workspace与Git没有被替换。
-            if not baseline:
-                binding.verify()
-                return result
-            # 由原句柄重验MAC、完整Lease事实和接受序号，不从脱敏统计或终态缓存补raw。
-            receipt = await handle._terminal_owner_receipt()  # noqa: SLF001
-            if not isinstance(receipt, ProcessOwnerReceiptV2):
-                raise KernelError(
-                    "git_baseline_raw_observation_required", "Git基准需要原始字节观察证明"
-                )
-            observed = GitBaselineReadResult(result, receipt.raw_stdout, receipt.raw_stderr)
             binding.verify()
-            return observed
+            return result
 
 
 def _compute_current_binding_fingerprint(config: _GitReadConfiguration, native_binding: str) -> str:
     """按当前固定住的原生句柄重新计算绑定指纹，与构造时记录的`config.fingerprint`比较。
 
     指纹覆盖原生句柄的指纹、Owner能力摘要、Git可执行文件与状态目录（按Windows规则规范大小写），
-    以及这次读取的用途（是否用于交付、是否读取用户配置）；任一项变化都说明绑定已经不是构造时的那份。
+    以及这次读取的用途（是否读取用户配置）；任一项变化都说明绑定已经不是构造时的那份。
 
     Args:
         config: 端口构造时冻结的配置。
@@ -500,7 +418,7 @@ def _compute_current_binding_fingerprint(config: _GitReadConfiguration, native_b
             "capability": config.capability.digest,
             "executable": os.path.normcase(str(config.executable)),
             "state": os.path.normcase(str(config.state)),
-            **_purpose(for_delivery=config.for_delivery, user_config=config.user_config),
+            **_purpose(user_config=config.user_config),
         }
     )
 
@@ -508,11 +426,11 @@ def _compute_current_binding_fingerprint(config: _GitReadConfiguration, native_b
 def _build_git_process_spec(config: _GitReadConfiguration, request: ProcessRequest) -> ProcessSpec:
     """构造这次Git读取的ProcessSpec：直接以argv运行固定的Git可执行文件，不经过Shell。
 
-    两路输出合计的落盘预算是`MAX_CAPTURE_BYTES`的 8 倍；用于交付时是 9 倍，与POSIX端
-    `tools/git.py`给`HostProcessRuntime`设定的`stop_output_bytes`相同。
+    两路输出合计的落盘预算是`MAX_CAPTURE_BYTES`的 8 倍，与POSIX端`tools/git.py`给
+    `HostProcessRuntime`设定的`stop_output_bytes`相同。
 
     Args:
-        config: 端口配置，提供Git可执行文件与是否用于交付。
+        config: 端口配置，提供Git可执行文件。
         request: Git读取请求，提供参数与超时秒数。
 
     Returns:
@@ -526,7 +444,7 @@ def _build_git_process_spec(config: _GitReadConfiguration, request: ProcessReque
         invocation="argv",
         argv=(str(config.executable), *request.arguments),
         timeout_seconds=request.timeout_seconds,
-        output_bytes=(9 if config.for_delivery else 8) * MAX_CAPTURE_BYTES,
+        output_bytes=8 * MAX_CAPTURE_BYTES,
     )
 
 

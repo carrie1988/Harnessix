@@ -419,51 +419,6 @@ def build_execution_plan_v2(
         raise KernelError("execution_plan_invalid", "执行计划绑定不符合v2契约") from None
 
 
-def verify_execution_plan_v2(
-    plan: ExecutionPlanV2,
-    *,
-    intent: ExecutionIntent,
-    workspace: WorkspaceSnapshot,
-    environment: Mapping[str, str],
-    secrets: Sequence[SecretVersionBinding],
-    sandbox: SandboxBindingV2,
-    policy: ExecutionPolicyBinding,
-    capabilities: ExecutionCapabilityEvidenceV2,
-) -> None:
-    """确认一份v2计划仍然对应当前事实；做法与错误同`verify_execution_plan`。
-
-    Args:
-        plan: 待核对的v2计划；v1或v3计划在合同自身校验一步失败。
-        intent: 当前的执行意图。
-        workspace: 执行前重新取得的Workspace快照。
-        environment: 将要注入进程的环境变量明文。
-        secrets: 当前的Secret版本绑定，顺序任意。
-        sandbox: 当前的v2沙箱绑定。
-        policy: 当前的策略决定。
-        capabilities: 当前探测得到的v2能力证据。
-
-    Raises:
-        KernelError: `execution_plan_mismatch`、`execution_plan_stale`，或重建过程中的
-            `execution_environment_denied`、`execution_plan_invalid`。
-    """
-    try:
-        checked = ExecutionPlanV2.model_validate_json(plan.model_dump_json(warnings="error"))
-    except (ValidationError, ValueError):
-        raise KernelError("execution_plan_mismatch", "执行计划v2自身校验失败") from None
-    rebuilt = build_execution_plan_v2(
-        intent,
-        workspace,
-        environment=environment,
-        secrets=secrets,
-        sandbox=sandbox,
-        policy=policy,
-        capabilities=capabilities,
-        plan_id=checked.plan_id,
-    )
-    if rebuilt != checked or execution_plan_fingerprint(checked) != checked.fingerprint:
-        raise KernelError("execution_plan_stale", "执行计划v2绑定事实已经变化")
-
-
 def build_execution_plan_v3(
     intent: ExecutionIntent,
     workspace: WorkspaceSnapshotV2,

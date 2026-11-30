@@ -370,9 +370,12 @@ def test_config_without_a_product_version_stays_invalid(version: object) -> None
     assert refused.value.code == "product_config_invalid"
 
 
-def test_preflight_advises_configure_for_another_config_version(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", ["harnessix.product-config/v1", "harnessix.product-config/v3"])
+def test_preflight_advises_configure_for_another_config_version(
+    tmp_path: Path, version: str
+) -> None:
     config_path = tmp_path / "config.json"
-    config_path.write_text(json.dumps({"spec_version": "harnessix.product-config/v3"}))
+    config_path.write_text(json.dumps({"spec_version": version}))
     config_path.chmod(0o600)
     before = config_path.read_bytes()
     report, checks = _preflight(tmp_path, config_path, None)

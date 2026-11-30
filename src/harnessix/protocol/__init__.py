@@ -1,7 +1,6 @@
 """Harnessix Code公共Agent Protocol合同与投影。"""
 
 from harnessix.protocol.codec import ProtocolDecodeError, decode_client_frame
-from harnessix.protocol.compatibility import decode_known_notification
 from harnessix.protocol.contracts import (
     AGENT_PROTOCOL_VERSION,
     ApprovalRespondParams,
@@ -83,7 +82,6 @@ __all__ = [
     "TurnStartParams",
     "TurnSteerParams",
     "TurnView",
-    "decode_known_notification",
     "decode_client_frame",
     "project_event",
     "project_replay",

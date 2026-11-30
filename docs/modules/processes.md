@@ -1918,24 +1918,15 @@ NUL及无效UTF-8均不经CRT转换。脱敏、输出额度、部分写入和原
 原生打开/元数据Barrier和固定旧绑定负对照必须实际成立，才能验收该候选；
 原SDK Git链偶发失败尚不能归因于这一窗口，后继原焦点成功不替代候选专项结果。
 
-## Git交付用途与原进程流合同
+## Git交付用途与原进程流合同（已删除）
 
-[`HostProcessRuntime`](../../src/harnessix/processes/runtime.py)只扩充宿主环境键名白名单：
-`GIT_NO_REPLACE_OBJECTS`、`GIT_NO_LAZY_FETCH`、`GIT_ALLOW_PROTOCOL`。
-白名单本身不进入原绑定摘要；普通Git的有效环境和限额未改变，因此默认宿主绑定载荷保持。
-模型不能通过此白名单指定环境，交付用途的环境与命令由原宿主装配固定。
-
-[`WindowsGitReadProcess`](../../src/harnessix/processes/git_read_windows.py)只在交付用途启用
-`purpose=git-delivery-baseline/v1`绑定、禁用lazy fetch及9MiB ProcessSpec输出护栏；
-原默认绑定、8MiB输出阈值、Owner、Lease、原始字节及脱敏发布合同不变。
-POSIX与Windows完整读取仍要求正常退出、完整stdout/stderr EOF；1MiB前缀截断不等于完整流截断。
-产品使用原`observed_bytes/observed_sha256`核对8MiB以内原对象，不扩大捕获前缀或可接受镜像容量。
-Windows的`ProcessOutputObservation`仍描述脱敏后字节，不得用于原始Git blob证明。
-后继私有Receipt v2独立认证原始统计，旧v1、缺失认证及被保护改写的元数据必须拒绝，不能停用落盘保护。
-
-原Windows Execution/Owner输出属于正式既有Process持久布局；本切片不创建Git业务账本或第二套进程模型。
-详见[`基准详细设计`](../changes/m09-r4-product-git-baseline.md)及
-[`离线端口契约`](../../tests/tools/test_git_delivery_reader.py)；模拟不替代同候选原生Job/NTFS验收。
+Git交付基准读取用途已于2026-11-30删除（见[Tools模块设计](tools.md)开头的当前增量）：
+[`HostProcessRuntime`](../../src/harnessix/processes/runtime.py)的环境白名单去掉只为它保留的
+`GIT_NO_REPLACE_OBJECTS`、`GIT_NO_LAZY_FETCH`、`GIT_ALLOW_PROTOCOL`；
+[`WindowsGitReadProcess`](../../src/harnessix/processes/git_read_windows.py)去掉交付用途绑定、9MiB输出护栏与`run_baseline`；
+[`git_observation`](../../src/harnessix/processes/git_observation.py)只保留普通读取的成功判定`validate_git_result`。
+普通读取的绑定载荷、8MiB输出阈值、Owner、Lease与脱敏发布合同不变。
+[离线端口契约](../../tests/tools/test_git_read_port_offline.py)只覆盖普通端口；模拟不替代同候选原生Job/NTFS验收。
 
 ### Windows pipe原始统计与安全发布分离
 
@@ -1957,6 +1948,7 @@ Windows的`ProcessOutputObservation`仍描述脱敏后字节，不得用于原�
 
 [`Supervisor`](../../src/harnessix/processes/supervisor.py)的私有终态读取端口重新核验MAC，
 并与原退出Lease的身份、时间、退出原因、发布观察及已接受序号交叉核对；终态缓存不能代替原件认证。
+这个终态读取端口原先只供Git交付基准取用原始观察；交付基准删除后，产品代码不再调用它，只有测试用它核对回执。
 [`完整备份Reader`](../../src/harnessix/product_config/state_backup/records.py)共用双版本解析，
 恢复保留原Receipt字节、只校验现有文件、不按PID控制或重放进程。含v2的新状态不能广告可供旧Reader降级恢复。
 

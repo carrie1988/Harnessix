@@ -42,7 +42,7 @@ def _parser() -> argparse.ArgumentParser:
     subcommands.add_parser("code", help="启动全屏Coding Agent终端产品")
     subcommands.add_parser("exec", help="无头运行一个Coding Agent任务并输出JSON摘要")
     subcommands.add_parser("agent-server", help="按产品配置运行stdio App Server")
-    subcommands.add_parser("config", help="诊断或迁移产品配置")
+    subcommands.add_parser("config", help="诊断产品配置")
     subcommands.add_parser("state", help="停机备份并验证完整产品状态")
     subcommands.add_parser("data", help="列出、导出或删除本机会话数据，生成诊断信息")
     subcommands.add_parser("skills", help="查看 Agent 可用的 Skill 及未被采用的原因")

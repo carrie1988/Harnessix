@@ -173,11 +173,12 @@ async def test_powershell_nonzero_exit_is_a_failure(tmp_path: Path) -> None:
         assert isinstance(result.output, dict) and result.output["returncode"] == 3
 
 
-def test_profiles_written_before_the_program_files_prefix_are_still_accepted() -> None:
-    legacy = POWERSHELL_ARGUMENTS[:-1] + ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;",)
+def test_only_the_current_powershell_arguments_are_accepted() -> None:
+    # 0.10.0b13及更早版本写下的参数没有ProgramFiles(x86)前缀；Beta不兼容旧配置，不再接受。
+    previous = POWERSHELL_ARGUMENTS[:-1] + ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;",)
     program = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
-    assert legacy != POWERSHELL_ARGUMENTS
-    assert fixed_shell(program, legacy, "host")
+    assert previous != POWERSHELL_ARGUMENTS
+    assert not fixed_shell(program, previous, "host")
     assert fixed_shell(program, POWERSHELL_ARGUMENTS, "host")
 
 

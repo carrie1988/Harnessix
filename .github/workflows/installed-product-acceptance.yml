@@ -1,8 +1,8 @@
-# 源码外安装验收：在独立于源码的虚拟环境中安装发行 Wheel，验证完整产品状态的恢复、卸载重装、
-# 不同版本升级与备份回退。只构建一次规范 Wheel（Ubuntu），macOS 任务下载同一个文件、核对 SHA-256 后安装。
-# 只能手动触发，结果不参与 CI 与发布前提。设计见 `docs/changes/m09-r4-installed-product-acceptance.md`
-# 与 `docs/changes/m09-r4-different-version-upgrade.md`；工作流形状由 `tests/governance/test_installed_product_acceptance.py`
-# 与 `tests/governance/test_installed_product_upgrade_acceptance.py` 测试。
+# 源码外安装验收：在独立于源码的虚拟环境中安装发行 Wheel，验证完整产品状态的恢复与卸载重装。
+# 只构建一次规范 Wheel（Ubuntu），macOS 任务下载同一个文件、核对 SHA-256 后安装。
+# 只能手动触发，结果不参与 CI 与发布前提。设计见 `docs/changes/m09-r4-installed-product-acceptance.md`；
+# 工作流形状由 `tests/governance/test_installed_product_acceptance.py` 测试。
+# Beta 阶段不承诺新版本读取旧版本数据，因此不做跨版本升级验收。
 name: macOS首发源码外安装与完整状态生命周期验收
 
 # 只能在 Actions 页面手动触发。
@@ -70,7 +70,7 @@ jobs:
           path: ${{ runner.temp }}/harnessix-canonical-wheel/*.whl
           if-no-files-found: error
           retention-days: 14
-  # 验收任务：在矩阵列出的平台上安装同一个 Wheel 并运行两个验收脚本。当前矩阵只有 macOS。
+  # 验收任务：在矩阵列出的平台上安装同一个 Wheel 并运行安装验收脚本。当前矩阵只有 macOS。
   installed-product:
     name: 安装与恢复 ${{ matrix.platform }}
     needs: canonical-wheel
@@ -100,7 +100,7 @@ jobs:
       - run: uv sync --locked --all-extras --dev
       # 先运行验收脚本与工作流形状的治理测试；失败时不进行真实安装。
       - name: 安装证据边界正反例
-        run: uv run pytest tests/governance/test_installed_product_acceptance.py tests/governance/test_installed_product_upgrade_acceptance.py tests/governance/test_installed_rollback_order.py
+        run: uv run pytest tests/governance/test_installed_product_acceptance.py
       # 新建权限 0700 的验收根目录；把 `uv.lock` 导出为带哈希的 `requirements.txt`（不含开发依赖、不含产品自身），
       # 并新建一个 Python 3.12 虚拟环境。
       - name: 新建独立环境并导出原锁依赖
@@ -159,53 +159,8 @@ jobs:
             --environment-root "$ACCEPTANCE_ROOT" --source-root "$GITHUB_WORKSPACE" \
             --source-revision "$GITHUB_SHA" --wheel "$WHEEL" --uv "$UV_EXECUTABLE" \
             > "$ACCEPTANCE_ROOT/acceptance.log" 2> "$ACCEPTANCE_ROOT/acceptance.stderr.log"
-      # 在另一个新建的虚拟环境中运行 `scripts/installed_product_upgrade_acceptance.py`：以仓库归档的 0.1.0 Wheel
-      # （来源提交 `a4f7f334…`，SHA-256 `5a6e1444…`，两个值与归档原件固定绑定）为原发行物，
-      # 验证停机升级到候选 Wheel、匹配备份恢复与回退到原版本。
-      - name: 原发行物与候选的不同版本升级及备份回退
-        id: version-transition
-        shell: bash
-        env:
-          ACCEPTANCE_ROOT: ${{ runner.temp }}/harnessix-installed-product
-          UPGRADE_ROOT: ${{ runner.temp }}/harnessix-product-upgrade
-          CANONICAL_WHEEL_SHA256: ${{ needs.canonical-wheel.outputs.wheel-sha256 }}
-        run: |
-          uv run python -c 'import os; from pathlib import Path; Path(os.environ["UPGRADE_ROOT"]).mkdir(mode=0o700)'
-          uv venv --python 3.12 "$UPGRADE_ROOT/venv"
-          INSTALLED_PYTHON=$(uv run python -c 'import os; from pathlib import Path; print((Path(os.environ["UPGRADE_ROOT"]) / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")).as_posix())')
-          WHEEL=$(uv run python -c 'import os; from pathlib import Path; print(next((Path(os.environ["ACCEPTANCE_ROOT"]) / "wheel").glob("*.whl")).as_posix())')
-          UV_EXECUTABLE=$(uv run python -c 'import shutil; from pathlib import Path; executable=shutil.which("uv"); assert executable; print(Path(executable).as_posix())')
-          uv pip install --python "$INSTALLED_PYTHON" --require-hashes --no-deps -r "$ACCEPTANCE_ROOT/requirements.txt" > "$UPGRADE_ROOT/dependencies.log" 2>&1
-          uv pip install --python "$INSTALLED_PYTHON" --require-hashes --no-deps --offline -r "$ACCEPTANCE_ROOT/wheel-requirement.txt" > "$UPGRADE_ROOT/candidate-install.log" 2>&1
-          cd "$UPGRADE_ROOT"
-          "$INSTALLED_PYTHON" -I "$GITHUB_WORKSPACE/scripts/installed_product_upgrade_acceptance.py" \
-            --environment-root "$UPGRADE_ROOT" --source-root "$GITHUB_WORKSPACE" \
-            --source-revision "$GITHUB_SHA" --wheel "$WHEEL" --uv "$UV_EXECUTABLE" \
-            --wheel-sha256 "$CANONICAL_WHEEL_SHA256" \
-            --baseline-wheel "$GITHUB_WORKSPACE/docs/validation/windows-private-state-2026-09-28-v1/artifacts/harnessix-0.1.0-py3-none-any.whl" \
-            --baseline-source-revision a4f7f33449bb897d84fe3a8e8262307943233fb4 \
-            --baseline-sha256 5a6e144487dd79679f609b709743db176ee28bdca077084ac8901efdc9f2fe30 \
-            > "$UPGRADE_ROOT/acceptance.log" 2> "$UPGRADE_ROOT/acceptance.stderr.log"
       # `always()`：验收失败时也上传；只上传列出的结果、Wheel 身份与日志文件，不上传整个环境目录；
       # 文件不存在时不报错；保留 14 天。
-      - name: 仅保留低敏不同版本验收输入与结果
-        id: upgrade-evidence
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: harnessix-upgrade-${{ matrix.platform }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/harnessix-product-upgrade/result.json
-            ${{ runner.temp }}/harnessix-product-upgrade/baseline-wheel.txt
-            ${{ runner.temp }}/harnessix-product-upgrade/candidate-wheel.txt
-            ${{ runner.temp }}/harnessix-product-upgrade/rollback-wheel.txt
-            ${{ runner.temp }}/harnessix-product-upgrade/dependencies.log
-            ${{ runner.temp }}/harnessix-product-upgrade/candidate-install.log
-            ${{ runner.temp }}/harnessix-product-upgrade/acceptance.log
-            ${{ runner.temp }}/harnessix-product-upgrade/acceptance.stderr.log
-          if-no-files-found: ignore
-          retention-days: 14
-      # 同上，上传安装验收的结果、安装输入与日志。
       - name: 仅保留低敏安装输入与结果
         id: installed-evidence
         if: always()

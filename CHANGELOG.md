@@ -7,7 +7,7 @@
 beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不再兼容更早版本留下的数据。0.10.0b1 及以后版本写入的会话、命令记录和配置不受影响，升级后照常打开。
 
 - 打开含有较早版本数据的工作区时，`harnessix code` 和 `harnessix exec` 在启动前说明：这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出；需要保留时，先用写入它们的旧版本运行 `harnessix data export` 导出，再运行说明里给出的 `harnessix data delete` 命令清理，或者用 `--state-directory` 换一个状态目录。原数据不会被改动或移走。`harnessix data export`、`harnessix data diagnostics` 和 `agent-server` 以 JSON 报告同一个错误码 `product_state_version_unsupported`，并写明是哪个库；`harnessix code doctor` 列出这项检查。此前这类数据会在启动时报“历史来源无法证明”“账本损坏”等看起来像数据损坏的错误。三个平台相同
-- 配置文件的格式版本不是当前的 `harnessix.product-config/v2`（也不是还能迁移的 v1，例如由其他版本写入）时，启动和 `harnessix code doctor` 提示“配置文件来自其他版本的 Harnessix”，请运行 `harnessix code configure` 重新生成（`product_config_version_unsupported`），而不是笼统的“配置无效”。三个平台相同
+- 配置文件的格式版本不是当前的 `harnessix.product-config/v2`（例如由其他版本写入，包括早期开发版本的 v1 格式）时，启动和 `harnessix code doctor` 提示“配置文件来自其他版本的 Harnessix”，请运行 `harnessix code configure` 重新生成（`product_config_version_unsupported`），而不是笼统的“配置无效”；`harnessix config diagnose` 与 `agent-server` 报告同一个错误码。发布过的版本都只写 v2 配置，正常使用不会遇到 v1。三个平台相同
 - `harnessix state backup`、`verify` 和 `restore` 现在只接受当前格式的状态：较早版本写入的状态或备份以 `product_backup_state_version_unsupported` 拒绝，写明是哪个库，不再笼统地报“备份Schema不完整”；原状态不变，也不会生成备份。三个平台相同
 - 撤销 0.10.0b40 或更早版本做的修改时，如果当前版本无法复核那次修改，Harnessix 明确说明“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”，按 F1 可以看到手动还原的办法，工作区文件不受影响；此前同样的情形只报“Action规划上下文构造失败”。这类修改升级时如果还没执行完，重新启动时记为需要人工处理，不再阻止启动。目前这些修改仍能正常回滚；之后的版本删除旧语义的复核后，CRLF 换行文件上的单行锚点修改会出现这条说明。三个平台相同
 
@@ -21,13 +21,19 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 按 F1 显示的是屏幕上当前这条错误的帮助。此前操作出过一次错之后，F1 一直显示那条错误的帮助：即使之后一切正常、或者任务因为别的原因（例如 API Key 错误）失败，也看不到对应的说明
 - Windows 上读取命令输出时如果出错，这条命令现在会结束并报告输入输出错误，不再在命令退出后一直不返回
 - `harnessix code doctor --probe-model` 遇到模型服务返回了意料之外的内容（例如模型列表是一个数组、`data` 为空值，或回复里没有消息）时，现在报告为一次失败的检查，而不是程序报错退出。三个平台相同
-- `harnessix config diagnose` 遇到旧格式（v1）的配置文件时，现在提示“需要先迁移”（`product_config_migration_required`），而不是笼统的“配置无效”，你可以直接运行 `harnessix config migrate`。三个平台相同
 - `~/.harnessix/mcp.json` 读不了（没有读权限，或者那个位置是一个目录）时，`harnessix mcp list`、`code doctor` 现在提示“mcp.json 无法读取”，而不是“不是合法 JSON”，免得你去改一个内容本来没问题的文件。三个平台相同
 - 同一个工作区状态目录被两种系统共用时（例如用 `HARNESSIX_PRODUCT_STATE_DIRECTORY` 指向共享目录，在 Windows 和 macOS/Linux 上都用），在一边选“以后不再询问”或用 `harnessix code approvals --remove` 撤销规则，不再把另一边保存的规则一起删掉
 - 启动 `harnessix code` 时用过 `--state-directory`（或设置了 `HARNESSIX_PRODUCT_STATE_DIRECTORY`）的话，`harnessix data list` 现在能列出这个目录，`harnessix data delete` 也能删除其中的会话数据，与 `data export`、`data diagnostics` 认同一个目录。此前 `list` 看不到、`delete` 删不掉。为防止填错路径误删，指定的目录里必须有 Harnessix 的状态才会删除，确认口令是目录名。三个平台相同
 - 用 `harnessix exec --max-output-chars`（或协议里的 `maxOutputChars`）把单步输出字符数设得比模型配置的输出上限（`max_output_tokens`）小时，发给模型服务的输出 Token 上限不再被压到这个字符数。思考模型的推理也计入输出上限，此前因此会提前截断，报“模型单次输出达到长度上限”；可见的回复正文仍受这个字符数限制。模型配置的输出上限超过 65536 时现在按配置生效，此前被悄悄限制在 65536，单次回复因此可能更长、费用更高。三个平台相同
 - 压缩较早的对话时，如果模型写的摘要超出了为摘要预留的空间（按字节计，例如摘要里大量换行和引号），任务不再以“摘要正文超过候选预留”失败：这次压缩按“摘要被截断”处理，保留原对话继续，下一步之前改用要求写短的请求再压缩一次。界面上的“正在压缩较早的对话”会持续到模型写完这次摘要，此前写到超出时立即中断。三个平台相同
 - 升级 Harnessix 之前发起、升级之后才批准的命令（例如审批窗口开着时关掉了终端界面，升级后重新打开再批准），现在按“已过期”处理：不执行、不产生任何改动，结果是一条失败，本轮继续，模型会重新发起这条命令并请你再批准一次。此前命令同样没有执行，界面却提示“操作结果无法确认，本轮已停止且不会自动重做”，要你自己检查工作区。沙箱内的命令、沙箱外命令和容器命令都是这样。三个平台相同
+
+### 改变
+
+- 模型配置按配置文件里写的生效，运行时不再替旧版本向导写下的配置补默认值：没有思考强度的配置不再自动按“中档”（`medium`）发送；没有思考协议的配置（包括 `harnessix code configure --thinking-protocol none` 写出的）不发送任何思考参数，此前会被改成打开思考并按中档发送；百炼 qwen3.8 系列上旧向导写下的等待时间（空闲读取 30 秒、单次请求 120 秒）不再自动放宽到 180 秒、900 秒，你自己写 30 秒、120 秒时也按写的生效。用当前版本向导生成的配置不受影响。**如果你的配置是 0.10.0b22 及更早版本的向导写的，请重新运行 `harnessix code configure`**。三个平台相同
+- Windows 上，0.10.0b13 及更早版本写下的 PowerShell 参数（没有 `ProgramFiles(x86)` 那一段前缀）不再被接受：手写的 Action 配置文件里还是旧参数时报“Action 配置无效”，请去掉 `--action-config` 改用零配置，或按配置说明第 4.8 节更新参数
+- 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
+- `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
 
 ### 代码结构整理
 

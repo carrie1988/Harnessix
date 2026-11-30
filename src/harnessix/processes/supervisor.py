@@ -420,8 +420,8 @@ class SupervisedProcess:
     async def _terminal_owner_receipt(self) -> OwnerReceipt:
         """持有原句柄锁，重验终态的原回执而非相信退出缓存。
 
-        Windows Git基准读取（`git_read_windows`）在取用回执里的原始字节观察之前调用它，确认磁盘上
-        的回执仍是当初投影进`exited` Lease的那一份。
+        确认磁盘上的回执仍是当初投影进`exited` Lease的那一份。当前产品代码没有调用它；测试用它取回
+        认证过的终态回执，核对Owner写入的原始字节观察（`raw_stdout`/`raw_stderr`）。
 
         Returns:
             重新读取并认证过的终态回执，其状态、Owner身份、PID、时间、退出码、停止原因与两路输出

@@ -1,10 +1,8 @@
-"""捕获进度端口：真实原生观察、原 codec、耐久 CAS 与固定旧实现负控。"""
+"""捕获进度端口：真实原生观察、原 codec 与耐久 CAS；带端口与不带端口的捕获结果逐字节相同。"""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import importlib.util
 import json
 import os
 import time
@@ -24,26 +22,6 @@ from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.native_observation_io import NativeReadOperation, UpstreamCheckpointError
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="实际 POSIX 原生捕获")
-
-_ORACLE_COMMIT = "80c4184f3d20e0d7e6741dbe2ab7c701ee5fb710"
-_ORACLE_SOURCE_SHA256 = "42bd9d9e71da70ffda7253c1b7128767eebbdc32e3bd3c7e32892a8beab162e0"
-_ORACLE_PATH = Path(__file__).with_name("fixtures") / "snapshot_v2_capture_before.py"
-
-
-@pytest.fixture(scope="module")
-def frozen():
-    raw = _ORACLE_PATH.read_bytes()
-    commit, source_path, source_hash, unchanged, source = raw.split(b"\n", 4)
-    assert commit == f"# Frozen Git commit: {_ORACLE_COMMIT}".encode()
-    assert source_path == b"# Frozen Git path: src/harnessix/workspace/snapshot_v2.py"
-    assert unchanged == b"# The source below is byte-for-byte unchanged."
-    assert source_hash == f"# Frozen source SHA256: {_ORACLE_SOURCE_SHA256}".encode()
-    assert hashlib.sha256(source).hexdigest() == _ORACLE_SOURCE_SHA256
-    spec = importlib.util.spec_from_file_location("snapshot_v2_capture_before", _ORACLE_PATH)
-    assert spec is not None and spec.loader is not None
-    oracle = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(oracle)
-    return oracle
 
 
 @dataclass(frozen=True)
@@ -251,18 +229,11 @@ def _cas_events(events):
     return tuple(event for event in events if event[0] in {"write", "read", "physical.read"})
 
 
-@pytest.mark.parametrize("explicit_none", [False, True])
-def test_default_and_explicit_none_match_pinned_full_trace_and_wire(
-    case, tmp_path, monkeypatch, frozen, explicit_none
-):
+def test_default_and_explicit_none_ports_have_identical_trace_and_wire(case, tmp_path, monkeypatch):
     results = []
     for label, api, options in (
-        ("before", frozen, {}),
-        (
-            "current",
-            module,
-            {"native_progress": None, "pure_progress": None} if explicit_none else {},
-        ),
+        ("default", module, {}),
+        ("explicit-none", module, {"native_progress": None, "pure_progress": None}),
     ):
         progress = _Progress()
         with monkeypatch.context() as patch:
@@ -282,16 +253,17 @@ def test_default_and_explicit_none_match_pinned_full_trace_and_wire(
 
 @pytest.mark.parametrize("native_port,pure_port", [(True, False), (False, True), (True, True)])
 def test_disjoint_real_segments_keep_all_cas_full_order_and_complete_closure(
-    case, tmp_path, monkeypatch, frozen, native_port, pure_port
+    case, tmp_path, monkeypatch, native_port, pure_port
 ):
+    # 对照：同一实现不带任何进度端口的捕获；带端口的捕获必须与它逐字节相同。
     old_progress = _Progress()
     with monkeypatch.context() as patch:
-        _observe_real_calls(patch, frozen, old_progress)
+        _observe_real_calls(patch, module, old_progress)
         with SQLiteWorkspaceTransactionStore(
             tmp_path / "baseline", checkpoint=old_progress.full
         ) as baseline:
             old_write, old_read = _store_ports(patch, baseline, old_progress)
-            expected = _capture(frozen, case, old_progress, old_write, old_read)
+            expected = _capture(module, case, old_progress, old_write, old_read)
             expected_bodies = {path.name: path.read_bytes() for path in baseline._blobs.iterdir()}
     progress = _Progress()
     _observe_real_calls(monkeypatch, module, progress, native_port=native_port, pure_port=pure_port)

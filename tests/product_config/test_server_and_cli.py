@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import io
 import json
 import os
@@ -63,7 +62,6 @@ from harnessix.thread.models import ToolResultContent
 from tests.agent.helpers import answer
 from tests.agent.test_publication import protected
 from tests.product_config.conftest import write_config
-from tests.product_config.test_migration_and_store import legacy_body
 
 CANARY = "product-cli-secret-canary"
 
@@ -973,7 +971,7 @@ async def test_fixed_workspace_rejects_other_thread_roots(tmp_path: Path) -> Non
         await client.close()
 
 
-def test_config_diagnose_and_migrate_commands_emit_bounded_json(
+def test_config_diagnose_command_emits_bounded_json(
     tmp_path: Path,
     config: ProductConfigV2,
     monkeypatch: pytest.MonkeyPatch,
@@ -988,26 +986,6 @@ def test_config_diagnose_and_migrate_commands_emit_bounded_json(
     report = json.loads(capsys.readouterr().out)
     assert report["ready"] is True
     assert CANARY not in json.dumps(report)
-
-    source = legacy_body(config)
-    legacy = tmp_path / "legacy.json"
-    legacy.write_bytes(source)
-    legacy.chmod(0o600)
-
-    config_main(
-        [
-            "migrate",
-            "--config",
-            str(legacy),
-            "--expected-source-sha256",
-            hashlib.sha256(source).hexdigest(),
-            "--state-database",
-            str(tmp_path / "migration.db"),
-        ]
-    )
-    receipt = json.loads(capsys.readouterr().out)
-    assert receipt["changed"] is True
-    assert CANARY not in json.dumps(receipt)
 
 
 def test_config_cli_redacts_unexpected_exception(

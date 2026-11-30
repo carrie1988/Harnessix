@@ -40,9 +40,7 @@ from harnessix.product_config.contracts import (
     diagnostic_report_digest,
     effective_thinking,
 )
-from harnessix.product_config.default_thinking import with_default_thinking_effort
 from harnessix.product_config.profile_options import effort_wire_value
-from harnessix.product_config.reasoning_models import effective_timeouts
 from harnessix.product_config.runtime_options import request_attempts
 from harnessix.product_config.store import SQLiteProductConfigStore
 from harnessix.secrets.provider import (
@@ -336,8 +334,7 @@ def default_provider_factory(
     """按端点定义与Profile构造真正的模型Provider（OpenAI Chat或Anthropic）。
 
     代理的选择顺序：配置里的显式代理，否则按进程环境的代理变量；本机回环与自托管端点直连。
-    OpenAI Chat端点另有两项只在运行时生效、不改配置文件的调整：旧配置在已核实的模型上补上
-    默认思考强度；默认思考的云端模型把旧向导写下的默认等待时间放宽（自托管端点不调整）。
+    配置按字面生效：思考协议、思考强度与两项等待时间都取配置里写的值，运行时不补齐、不放宽。
 
     Args:
         definition: 端点定义。
@@ -355,7 +352,7 @@ def default_provider_factory(
         configured=definition.proxy_url,
         direct=definition.self_hosted,
     )
-    # OpenAI Chat端点另有思考与等待时间的运行时调整，见`_openai_chat_provider`。
+    # OpenAI Chat端点另需把思考设置换算成请求字段，见`_openai_chat_provider`。
     if definition.kind == "openai_chat":
         return _openai_chat_provider(definition, profile, api_key, capabilities, proxy)
     from harnessix.models.anthropic import AnthropicProvider
@@ -390,10 +387,12 @@ def _openai_chat_provider(
     capabilities: ChatCapabilities,
     proxy: str | None,
 ) -> ModelProvider:
-    """构造OpenAI Chat Provider：先补默认思考强度、放宽默认等待时间，再换算思考相关的请求字段。
+    """构造OpenAI Chat Provider：配置按字面生效，只把思考设置换算成请求字段。
 
     思考字段的换算：声明了思考协议时显式发送开关（实际思考模式不是`off`即开启）；思考时若设置了
-    思考Token上限则发上限、不发强度档位，否则发强度档位在该协议下的取值。
+    思考Token上限则发上限、不发强度档位，否则发强度档位在该协议下的取值。没有声明思考协议的端点
+    （例如`harnessix code configure --thinking-protocol none`写出的配置）不发送任何思考参数。
+    两项等待时间原样取Profile的`io_timeout_seconds`与`timeout_seconds`。
 
     Args:
         definition: `openai_chat`端点定义。
@@ -407,20 +406,8 @@ def _openai_chat_provider(
     """
     from harnessix.models.openai_chat import OpenAIChatProvider
 
-    definition, profile = with_default_thinking_effort(definition, profile)
-
     protocol = definition.thinking_protocol
     thinking = effective_thinking(profile, definition)
-    io_timeout_seconds, timeout_seconds = (
-        (profile.io_timeout_seconds, profile.timeout_seconds)
-        if definition.self_hosted
-        else effective_timeouts(
-            definition.base_url,
-            profile.model,
-            profile.io_timeout_seconds,
-            profile.timeout_seconds,
-        )
-    )
     return OpenAIChatProvider(
         OpenAIChatConfig(
             base_url=definition.base_url,
@@ -429,8 +416,8 @@ def _openai_chat_provider(
             api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
             capabilities=capabilities,
             max_output_tokens=profile.max_output_tokens,
-            timeout_seconds=timeout_seconds,
-            io_timeout_seconds=io_timeout_seconds,
+            timeout_seconds=profile.timeout_seconds,
+            io_timeout_seconds=profile.io_timeout_seconds,
             max_attempts=profile.max_attempts,
             retry_delay_seconds=profile.retry_delay_seconds,
             max_request_bytes=profile.max_request_bytes,

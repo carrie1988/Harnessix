@@ -7,7 +7,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -23,24 +22,18 @@ from harnessix.processes.git_read_windows import (
     reconcile_windows_git_reads,
 )
 from harnessix.processes.owner_receipt import (
-    ProcessOwnerReceipt,
     ProcessOwnerReceiptV2,
     read_owner_receipt,
-    sign_owner_receipt,
-    write_owner_receipt,
 )
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_planner import build_process_spec
-from harnessix.processes.supervisor import SupervisedProcess, WindowsProcessSupervisor
+from harnessix.processes.supervisor import WindowsProcessSupervisor
 from harnessix.tools.contracts import ReadToolError
-from harnessix.tools.git import GitReadRuntime
-from harnessix.tools.git_contracts import GitStatusInput
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.workspace.git_windows_binding import (
     pin_windows_git,
     validate_windows_git_executable,
 )
-from tests.agent.test_publication import protected
 from tests.processes.child_ready import CHILD_READY_PROGRAM
 from tests.processes.test_windows_supervisor import _wait_stopped
 from tests.tools.test_files import execute
@@ -266,13 +259,11 @@ async def test_windows_git_recovery_reconciles_original_receipt_without_relaunch
         assert len(list((state / "process-owner/runs").iterdir())) == 1
 
 
-@pytest.mark.parametrize("baseline", [False, True], ids=["ordinary", "raw-baseline"])
 @pytest.mark.parametrize("mode", ["timeout", "token", "task", "during_launch"])
 async def test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
-    baseline: bool,
 ) -> None:
     root, state = tmp_path / "workspace", tmp_path / "state"
     root.mkdir()
@@ -306,11 +297,8 @@ async def test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease(
 
         monkeypatch.setattr(WindowsProcessSupervisor, "start", observe_start)
     token = CancelToken()
-    async with WindowsGitReadProcess(
-        root, Path(sys.executable), state, for_delivery=baseline
-    ) as driver:
-        entrypoint = driver.run_baseline if baseline else driver.run
-        task = asyncio.create_task(entrypoint(request, token))
+    async with WindowsGitReadProcess(root, Path(sys.executable), state) as driver:
+        task = asyncio.create_task(driver.run(request, token))
         if mode == "during_launch":
             await asyncio.wait_for(entered.wait(), timeout=5)
             task.cancel()
@@ -351,8 +339,6 @@ async def test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease(
     assert isinstance(receipt, ProcessOwnerReceiptV2)
     assert receipt.stop_reason == leases[0].stop_reason
     assert receipt.raw_stdout.eof and receipt.raw_stderr.eof
-    if baseline and mode != "during_launch":
-        assert marker.exists(), "基准拒绝必须覆盖已实际启动的目标和子进程"
     if marker.exists():
         # 就绪标记创建前PID正文已经关闭；只读取已发布的完整PID，不重试或忽略空值。
         await _wait_stopped(int(marker.with_name(marker.name + ".pid").read_text(encoding="utf-8")))
@@ -406,58 +392,3 @@ print(json.dumps({'legacy_replace':legacy,'closed_pid_then_ready':complete,
     assert facts["closed_pid_then_ready"] is True
     assert facts["ready_error"] is None
     assert facts["legacy_replace"]["status"] in {"passed", "failed"}
-
-
-@pytest.mark.parametrize("with_protection", [False, True])
-async def test_windows_git_authenticated_historical_v1_never_supplies_raw_baseline(
-    tmp_path, monkeypatch, with_protection
-):
-    """真实Owner完成后组装已知安全的历史v1夹具；不模拟旧Owner的原生执行。"""
-    root, state = tmp_path / "repo", tmp_path / "state"
-    _repository(root)
-    original = SupervisedProcess._terminal_owner_receipt
-    historical = []
-
-    async def original_v1(handle):
-        authenticated = await original(handle)
-        assert isinstance(authenticated, ProcessOwnerReceiptV2)
-        fields = (
-            "process_id",
-            "owner_identity",
-            "state",
-            "sequence",
-            "pid",
-            "started_at",
-            "finished_at",
-            "returncode",
-            "stop_reason",
-            "stdout",
-            "stderr",
-        )
-        legacy = sign_owner_receipt(
-            owner_token=handle.lease.owner_token,
-            **{name: getattr(authenticated, name) for name in fields},
-        )
-        assert isinstance(legacy, ProcessOwnerReceipt)
-        write_owner_receipt(handle._run_directory / "receipt.json", legacy)
-        verified = await original(handle)
-        assert verified == legacy
-        historical.append(verified)
-        return verified
-
-    monkeypatch.setattr(SupervisedProcess, "_terminal_owner_receipt", original_v1)
-    with protected() if with_protection else nullcontext() as scope:
-        reader = GitReadRuntime(
-            root, _git(), state_directory=state, output_redaction=scope, for_delivery=True
-        )
-        with pytest.raises(KernelError) as denied:
-            await reader.execute(GitStatusInput(), CancelToken())
-        assert denied.value.code == "git_baseline_raw_observation_required"
-    assert len(historical) == 1
-    assert "raw_stdout" not in historical[0].model_dump()
-    assert "raw_stderr" not in historical[0].model_dump()
-    leases = _leases(state)
-    assert len(leases) == 1 and leases[0].state == "exited" and leases[0].returncode == 0
-    assert leases[0].stdout.eof and leases[0].stderr.eof
-    assert leases[0].pid is not None
-    await _wait_stopped(leases[0].pid)

@@ -108,18 +108,19 @@ git checkout <经过评审的40位提交>
 uv sync --locked --all-extras --dev
 ```
 
-`--locked`确保解析结果与[`uv.lock`](../../uv.lock)一致；`--all-extras`安装OpenAI、Anthropic、
-OpenTelemetry和Textual可选依赖；`--dev`安装测试和静态检查工具。仅运行某一入口时可以安装更小依赖集，
+`--locked`确保解析结果与[`uv.lock`](../../uv.lock)一致；`--all-extras`另外安装OpenTelemetry可选依赖
+（OpenAI、Anthropic SDK与Textual都是基础依赖）；`--dev`安装测试和静态检查工具。仅运行某一入口时可以安装更小依赖集，
 但对应环境必须单独验收，不能借用全量开发环境结论。
 
-仅验证源码终端入口时，显式选择`tui`以及目标Provider Extra；Wheel安装按第5节固定输入：
+仅验证源码终端入口时，只装基础依赖即可；Wheel安装按第5节固定输入：
 
 ```bash
-uv sync --locked --extra tui --extra openai
+uv sync --locked
 uv run harnessix code /srv/project --config /srv/harnessix-private/config.json
 ```
 
-Textual是基础依赖，基础Wheel已包含终端界面；`tui`、`openai` Extra与基础依赖中的同名包相同，保留只为兼容旧命令。
+Textual与两个模型SDK都是基础依赖，基础Wheel已包含终端界面。原先与基础依赖完全相同的`tui`、`openai`、`anthropic`
+三个Extra已删除：`uv sync --extra tui`会报“没有这个Extra”，`pip install 'harnessix[tui]'`只给出警告并照常安装。
 环境里缺少Textual时`harnessix code`输出稳定`tui_dependency_missing` JSON并退出2，不会运行时联网下载。上述命令是源码工作流，不从PyPI安装；独立候选安装必须使用第5节的实际Wheel及原锁哈希。
 
 ### 4.3 安装后验收

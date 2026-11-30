@@ -24,7 +24,6 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from harnessix.delivery.contracts import (
@@ -37,16 +36,13 @@ from harnessix.delivery.contracts import (
 from harnessix.delivery.file_modes import observed_permission_mode
 from harnessix.delivery.preserved_mode_contracts import WorkspaceFileVersionV2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
-
-if TYPE_CHECKING:
-    from harnessix.delivery.planner import DesiredWorkspaceFile, PreparedWorkspaceTransaction
 from harnessix.domain.errors import KernelError
 
 # 事务只服务内置补丁与回滚：成员观察与发布都按写目标策略，密钥与证书文件可写（ADR 0172）。
 from harnessix.tools.workspace import Workspace, identity, revision_state
 from harnessix.workspace.contracts import WorkspaceLease, WorkspaceSnapshot
 from harnessix.workspace.leases import WorkspaceLeaseStore
-from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
+from harnessix.workspace.snapshot import verify_workspace_snapshot
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 from harnessix.workspace.snapshot_v2 import verify_workspace_snapshot_v2
 
@@ -81,7 +77,7 @@ _FILE_FLAGS = (
 def _checkpoint() -> None:
     """调用方没有传入`checkpoint`时使用的空检查：不检查取消，也不施加整体期限。
 
-    同步入口（`publish`、`publish_next`、`build_rollback`）的`checkpoint`参数缺省时用它；
+    同步入口（`publish`、`publish_next`）的`checkpoint`参数缺省时用它；
     需要取消与期限的调用方（如`WorkspaceTransactionActionExecutor`）传入自己的检查函数。
     """
 
@@ -113,7 +109,7 @@ class WorkspaceTransactionRuntime:
         """保存事务Store与租约Store的引用；不打开文件、不读写数据库。
 
         Args:
-            store: 事务记录与内容Blob所在的Store；发布、核对和回滚规划都经它读写记录，
+            store: 事务记录与内容Blob所在的Store；发布与核对都经它读写记录，
                 调用方负责它的打开与关闭。
             leases: Workspace租约Store；每个成员写入前经它确认调用方的租约仍然有效。
         """
@@ -252,51 +248,6 @@ class WorkspaceTransactionRuntime:
         state, cursor, error_code = progress
         return self._advance(record, state, cursor, error_code=error_code)
 
-    def build_rollback(
-        self,
-        transaction_id: UUID,
-        root: str | Path,
-        *,
-        request_id: str,
-        rollback_id: UUID | None = None,
-        now: datetime | None = None,
-        checkpoint: Callable[[], None] | None = None,
-    ) -> WorkspaceTransactionRecord:
-        """在原Workspace中规划独立回滚；拒绝根重定位或规划期间的目录置换。
-
-        回滚是一笔新事务：以原事务每个成员的后像为前置条件、前像为目标，保存为`prepared`记录后
-        返回。它需要自己的批准与发布；本方法不写Workspace文件。
-
-        Args:
-            transaction_id: 要回滚的事务，必须已是`published`。
-            root: Workspace根目录，必须仍是原事务的那个Workspace（按快照的`workspace_id`判断，
-                目录内容变化不影响这一判断）。
-            request_id: 回滚事务的幂等键（1～128个字符），Store以它识别重复请求。
-            rollback_id: 回滚事务的ID；`None`时随机生成（`uuid4`）。
-            now: 回滚计划的创建时间，必须带时区；`None`时取当前UTC时间。
-            checkpoint: 规划期间调用的取消与期限检查；它抛出的异常原样向上传出，此时不保存新事务。
-                `None`表示不检查。
-
-        Returns:
-            新保存的回滚事务记录，状态为`prepared`、游标为0；原事务记录不变。
-
-        Raises:
-            KernelError: `delivery_rollback_invalid`原事务不是`published`；
-                `delivery_source_changed`根已不是原Workspace；
-                `delivery_record_invalid`原事务的前像不完整；
-                其余见`prepare_workspace_transaction`与`SQLiteWorkspaceTransactionStore.save`。
-        """
-
-        return _build_rollback(
-            self,
-            transaction_id,
-            root,
-            request_id=request_id,
-            rollback_id=rollback_id,
-            now=now,
-            checkpoint=checkpoint or _checkpoint,
-        )
-
     def _advance(
         self,
         record: WorkspaceTransactionRecord,
@@ -421,168 +372,6 @@ def _reconciled_progress(
     if record.state == "interrupted" and record.cursor == len(published):
         return None
     return "interrupted", len(published), None
-
-
-def _build_rollback(
-    runtime: WorkspaceTransactionRuntime,
-    transaction_id: UUID,
-    root: str | Path,
-    *,
-    request_id: str,
-    rollback_id: UUID | None,
-    now: datetime | None,
-    checkpoint: Callable[[], None],
-) -> WorkspaceTransactionRecord:
-    """绑定原根后构造逆向目标，并在独立Planner捕获之后才保存新事务。
-
-    步骤：
-    1. 原事务必须已是`published`，否则抛出`delivery_rollback_invalid`。
-    2. 捕获根身份，必须仍是原事务的Workspace，否则抛出`delivery_source_changed`。
-    3. 由原事务每个成员的前像构造回滚目标（`_rollback_targets`）。
-    4. 按原快照代际选用规划器，规划回滚事务（`_plan_rollback`）。
-    5. 规划捕获的根身份必须仍与第2步相同，否则抛出`delivery_source_changed`，不保存；
-       相同时保存为`prepared`记录并返回。
-
-    第2步在读取原Blob之前完成，所以别的目录、被移走后重建的原路径都拿不到原事务的正文。
-    第2步与第5步两次比较之间不是原子的；第5步之后的外部变更由新事务发布前的快照复核、
-    逐成员前像核对与租约承担。任一步失败都不写Workspace文件，也不保存新事务。
-
-    Args:
-        runtime: 提供Store的运行时。
-        transaction_id: 要回滚的原事务ID。
-        root: Workspace根目录。
-        request_id: 回滚事务的幂等键。
-        rollback_id: 回滚事务的ID；`None`时随机生成。
-        now: 回滚计划的创建时间；`None`时取当前UTC时间。
-        checkpoint: 取消与期限检查，在加载原记录前、规划前以及逐成员处理时调用。
-
-    Returns:
-        新保存的`prepared`回滚事务记录。
-
-    Raises:
-        KernelError: 见`WorkspaceTransactionRuntime.build_rollback`。
-    """
-
-    checkpoint()
-    original = runtime._store.load(transaction_id)
-    if original.state != "published":
-        raise KernelError("delivery_rollback_invalid", "只有已发布事务可以创建Rollback")
-    # 只比较根身份，不拿发布前的资源Revision校验发布后的合法文件内容。
-    current_root = capture_workspace_snapshot(root, platform=original.plan.source.platform)
-    if current_root.workspace_id != original.plan.source.workspace_id:
-        raise KernelError("delivery_source_changed", "Rollback来源Workspace身份已变化")
-    desired = _rollback_targets(runtime, original, checkpoint)
-    checkpoint()
-    prepared = _plan_rollback(
-        runtime,
-        original,
-        root,
-        desired,
-        request_id=request_id,
-        transaction_id=rollback_id or uuid4(),
-        now=now or datetime.now(UTC),
-        checkpoint=checkpoint,
-    )
-    # Planner独立捕获完整来源；根在两次捕获之间被替换时不能保存新批准计划。
-    if prepared.plan.source.workspace_id != current_root.workspace_id:
-        raise KernelError("delivery_source_changed", "Rollback来源Workspace身份已变化")
-    return runtime._store.save(prepared)
-
-
-def _rollback_targets(
-    runtime: WorkspaceTransactionRuntime,
-    original: WorkspaceTransactionRecord,
-    checkpoint: Callable[[], None],
-) -> dict[str, DesiredWorkspaceFile]:
-    """由原事务每个成员的前像构造回滚的目标状态：原先不存在的文件删除，其余恢复原正文与权限。
-
-    原正文从Store的Blob读出；每处理一个成员前调用一次`checkpoint`。
-
-    Args:
-        runtime: 提供Store的运行时，原正文从它的Blob读取。
-        original: 已发布的原事务记录。
-        checkpoint: 每个成员之前调用的取消与期限检查；它抛出的异常原样传出。
-
-    Returns:
-        以成员路径为键的回滚目标：原先不存在的成员为删除（`DesiredWorkspaceFile(None)`），
-        其余为原前像的完整正文与权限。
-
-    Raises:
-        KernelError: `delivery_record_invalid`，某个现有文件的前像缺少摘要或权限；
-            读取Blob的错误见`SQLiteWorkspaceTransactionStore.blob`。
-    """
-    from harnessix.delivery.planner import DesiredWorkspaceFile
-
-    desired: dict[str, DesiredWorkspaceFile] = {}
-    for mutation in original.plan.mutations:
-        checkpoint()
-        if mutation.before.presence == "absent":
-            desired[mutation.path] = DesiredWorkspaceFile(None)
-            continue
-        if mutation.before.sha256 is None or mutation.before.mode is None:
-            raise KernelError("delivery_record_invalid", "Rollback来源版本不完整")
-        desired[mutation.path] = DesiredWorkspaceFile(
-            runtime._store.blob(mutation.before.sha256), mutation.before.mode
-        )
-    return desired
-
-
-def _plan_rollback(
-    runtime: WorkspaceTransactionRuntime,
-    original: WorkspaceTransactionRecord,
-    root: str | Path,
-    desired: dict[str, DesiredWorkspaceFile],
-    *,
-    request_id: str,
-    transaction_id: UUID,
-    now: datetime,
-    checkpoint: Callable[[], None],
-) -> PreparedWorkspaceTransaction:
-    """规划回滚事务，规划器与原事务的快照代际一致。
-
-    原快照带完整父目录历史（`WorkspaceSnapshotV2`）时用`prepare_workspace_transaction_v2`，
-    新Blob直接写进Store；否则用`prepare_workspace_transaction`。平台沿用原快照的平台。
-
-    Args:
-        runtime: 提供Store的运行时；第2代规划器经它的`put_blob`与`blob`写入和读取Blob。
-        original: 已发布的原事务记录，决定规划器代际与平台。
-        root: Workspace根目录。
-        desired: 回滚目标，见`_rollback_targets`。
-        request_id: 回滚事务的幂等键。
-        transaction_id: 回滚事务的ID。
-        now: 回滚计划的创建时间，带时区。
-        checkpoint: 取消与期限检查；只有第2代规划器使用，第1代规划器不接受这个参数。
-
-    Returns:
-        规划好的回滚事务（尚未保存为记录）。第1代的Blob在返回值里，第2代的Blob已写入Store。
-
-    Raises:
-        KernelError: 见`prepare_workspace_transaction`与`prepare_workspace_transaction_v2`。
-    """
-    from harnessix.delivery.planner import prepare_workspace_transaction
-
-    if isinstance(original.plan.source, WorkspaceSnapshotV2):
-        from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
-
-        return prepare_workspace_transaction_v2(
-            root,
-            desired,
-            request_id=request_id,
-            transaction_id=transaction_id,
-            now=now,
-            platform=original.plan.source.platform,
-            checkpoint=checkpoint,
-            write_blob=runtime._store.put_blob,
-            read_blob=runtime._store.blob,
-        )
-    return prepare_workspace_transaction(
-        root,
-        desired,
-        request_id=request_id,
-        transaction_id=transaction_id,
-        now=now,
-        platform=original.plan.source.platform,
-    )
 
 
 class _MissingParent(FileNotFoundError):

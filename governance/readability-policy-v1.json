@@ -265,12 +265,12 @@
     },
     "harnessix.product_config.server:run_product_stdio": {
       "kind": "function",
-      "max_lines": 90,
-      "max_decision_complexity": 14
+      "max_lines": 88,
+      "max_decision_complexity": 13
     },
     "harnessix.product_config.store:SQLiteProductConfigStore": {
       "kind": "class",
-      "max_lines": 373
+      "max_lines": 340
     },
     "harnessix.product_config.task_dependencies:TaskDependencyEnvironments": {
       "kind": "class",
@@ -617,7 +617,6 @@
     ],
     "harnessix.product_config": [
       "ConfigAuditEvent",
-      "ConfigMigrationReceipt",
       "ConfigurationDiagnostic",
       "ConfigurationDiagnosticReport",
       "ConfigurationDraft",
@@ -627,7 +626,6 @@
       "ModelCapabilities",
       "ModelProfile",
       "ProductConfigSnapshot",
-      "ProductConfigV1",
       "ProductConfigV2",
       "ProductPreflightCheck",
       "ProductPreflightReport",
@@ -735,7 +733,6 @@
       "TurnSteerParams",
       "TurnView",
       "decode_client_frame",
-      "decode_known_notification",
       "project_event",
       "project_replay",
       "project_thread",

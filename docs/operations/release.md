@@ -85,8 +85,7 @@ Windows 是 1.0 门槛，Beta 先开放 macOS 与 Linux（2026-11-10 决定）�
    ```
 
    - `CHANGELOG.md`：把该版本的标题写成 `## 0.10.0b2（2026-11-20）` 这样的发布日期，不能保留“未发布”；
-   - `docs/operations/installation.md` 和 `docs/operations/user-manual.md` 中的当前版本号；
-   - `scripts/installed_product_upgrade_acceptance.py` 中的 `CANDIDATE_VERSION`（按其测试提示同步）。
+   - `docs/operations/installation.md` 和 `docs/operations/user-manual.md` 中的当前版本号。
 
    遗漏时 `governance` 和 `supply-chain` 检查会失败并指出位置。
 3. **合入 `main`，等待 CI 全部通过。** 发布工作流只认可在该提交上全部通过的 CI 运行。
@@ -120,7 +119,7 @@ Windows 是 1.0 门槛，Beta 先开放 macOS 与 Linux（2026-11-10 决定）�
 
 ## 6. 回退
 
-PyPI 上的版本不能覆盖。需要撤回时，在 PyPI 项目管理页将其 Yank：已固定该版本的安装仍可用，新安装不再选中它。用户可以用 `uv tool install harnessix==<旧版本>` 回到旧版本，数据兼容性见[升级与回退](upgrade-and-rollback.md)。
+PyPI 上的版本不能覆盖。需要撤回时，在 PyPI 项目管理页将其 Yank：已固定该版本的安装仍可用，新安装不再选中它。用户可以用 `uv tool install harnessix==<旧版本>` 回到旧版本。Beta 阶段不保证旧版本能读取新版本写下的数据：要回退，请恢复升级前的备份（`harnessix state restore`），或删除状态目录后重新开始，见[升级与回退](upgrade-and-rollback.md)。
 
 ## 7. 源码映射
 

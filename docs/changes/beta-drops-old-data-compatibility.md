@@ -280,9 +280,14 @@ sequenceDiagram
 | 2 | 存储与计划的旧版本接纳：A1、A2、B1、B2、B4、B6、C11（部分迁移集合原地升级改为拒绝）、P5 | 审计库"1"、事务库"1"与旧形状、迁移真子集 |
 | 3 | 事件v1–v21兼容层、投影1–21、Seal 20–21的范围与缺省值（C1、C2、C8、C9）与对应spec | 首个事件与检查点的版本规则 |
 | 4 | 已删除功能的历史合同：C4、C5、C6、C10、受管副本Patch、旧Process审批链、`process_output`（跨thread、patches、processes、artifacts、protocol、product_ui同步） | 历史Artifact用途规则；读取路径对旧内容类型的确切错误 |
-| 5 | 配置v1与`config migrate`（P1）、旧Action Plane归档（P6/R2）、协议旧通知解码、HostSandboxProbe v1（S1）；另一工作线并行进行 | `product_config_version_unsupported` |
+| 5 | 配置v1与`config migrate`（P1）、旧Action Plane归档（P6/R2）、协议旧通知解码、HostSandboxProbe v1（S1）；另一工作线并行进行，已完成（见下） | `product_config_version_unsupported` |
 | 6 | 事务领域v1/v3代际（B3，单独一轮）、Process输出v1–v3（C1 actions区）、Execution Plan v1（A3）、`legacy_projection`（A4）、B5的旧语义复核 | 执行计划v1、事务旧壳、`workspace_patch_recorded_by_old_version` |
 | 7 | 仓库层：升级探针、0.1.0升级验收、`generate_specs`严格模式、测试夹具、文档改写；仓库外正式验收的升级标记同步 | — |
+
+第5批与第7批中的升级探针（R1）、0.1.0升级验收（R3）已由另一工作线的[第一批独立删除](beta-compat-removal-batch-q.md)
+完成，它还删除了不依赖旧数据提示的条目（配置按字面生效P2a/P2b、旧PowerShell参数P3、协议1.0冻结Schema C3、Git交付残留U3、
+无调用方的宿主回滚API U4、重复的安装Extra K7/C6、测试旧模块名别名T3/K8等），2026-11-30在本批之后合入。合入后配置v1不再
+迁移，与产品配置的其他版本一样报`product_config_version_unsupported`，`allow_legacy`参数随之删除。
 
 兼容性：b1–b63写下的当前格式数据升级后照常可用；只有b1之前的开发数据与（第6批之后）b1–b40里CRLF文件的单行锚点
 edit的回滚受影响。回退：本批不写任何数据，回到上一版本不需要额外步骤。

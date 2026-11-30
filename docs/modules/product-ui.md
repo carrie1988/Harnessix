@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 84
+version: 85
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - product
@@ -43,6 +43,17 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：配置只按v2读取（Beta删除兼容代码）
+
+- `product_config.codec.load_product_config`只返回v2快照（v1迁移已删除，见[产品配置模块设计](product-config.md)），
+  [`cost_estimate`](../../src/harnessix/product_ui/cost_estimate.py)、[`startup_failure`](../../src/harnessix/product_ui/startup_failure.py)
+  与[`cli.py`](../../src/harnessix/product_ui/cli.py)去掉了针对未包装v1结果的类型分支，行为不变；顶层`harnessix config`的帮助改为“诊断产品配置”。
+  v1配置与产品配置的其他版本一样报`product_config_version_unsupported`，启动说明显示“配置文件来自其他版本的 Harnessix”
+  （修复动作`regenerate_config`，ADR 0200）。
+- 安装包删去与基础依赖完全相同的`openai`、`anthropic`、`tui`三个Extra（Beta删除兼容配置）：
+  [`preflight_text`](../../src/harnessix/product_ui/preflight_text.py)的`install_provider_extra`、`install_tui_extra`说明与
+  `cli.py`的`tui_dependency_missing`消息改为“重新安装harnessix”，修复标识与错误码不变。
 
 ## 当前增量：旧版本数据的启动说明与清理命令（ADR 0200）
 
@@ -124,7 +135,7 @@ supersedes: []
 
 ## 当前增量：去掉“没有设置思考强度”的启动提示
 
-- 旧配置在核实过档位的模型上已由运行时按中档思考（Product Config模块设计，ADR 0146第2版），提示内容不再成立：删除`config_hints.py`、`doctor`里的那一行，以及只为它服务的`StartRequest.config_hint`→`ProductMainView`→`TranscriptPane`显示通道；空会话只显示原来的输入提示。
+- 当时旧配置在核实过档位的模型上已由运行时按中档思考（ADR 0146第2版；2026-11-30起删除，配置按字面生效，见Product Config模块设计），提示内容不再成立：删除`config_hints.py`、`doctor`里的那一行，以及只为它服务的`StartRequest.config_hint`→`ProductMainView`→`TranscriptPane`显示通道；空会话只显示原来的输入提示。
 
 ## 当前增量：选中的字保持原来的字色
 
@@ -1341,6 +1352,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 85 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 配置只按v2读取，去掉未包装v1结果的类型分支；v1配置提示“配置文件来自其他版本的 Harnessix”；`install_provider_extra`、`install_tui_extra`与`tui_dependency_missing`的说明改为重新安装harnessix；顶层`harnessix config`帮助改为“诊断产品配置” |
 | 84 | ADR 0200增量 | 2026-11-30 | `code`与`exec`遇到旧版本数据时显示说明与完整清理命令；`data export/diagnostics`启动服务端前以JSON报告`product_state_version_unsupported`；F1新增旧版本修改不能回滚的帮助 |
 | 83 | ADR 0142第2版增量 | 2026-11-30 | 批准已过期（`execution_plan_stale`，含升级前批准的计划）时对话区写明原因：工作区文件、Harnessix 版本或沙箱与容器环境变化，Agent 会重新发起 |
 | 81 | ADR 0148第6版增量 | 2026-11-19 | 审批窗口所对应的审批已被处理（收尾拒绝、规则批准、本轮结束）时自动关闭；读取证据期间按`Ctrl+F`不再被交互门闩丢掉，收尾后不再为本轮弹审批窗口（`close_resolved_approval`、`InteractionPresenter.wrap_up`） |

@@ -112,7 +112,8 @@ fsync→发布私有备份→原子替换→目录fsync→记录迁移收据。�
 新增：
 
 - `harnessix config diagnose`：离线输出规范诊断JSON；
-- `harnessix config migrate`：要求旧摘要CAS并输出迁移收据；
+- `harnessix config migrate`：要求旧摘要CAS并输出迁移收据（2026-11-30随配置v1删除，v1配置报
+  `product_config_version_unsupported`，见ADR 0200）；
 - `harnessix agent-server`：按配置/Profile装配Provider、固定Workspace只读Coding Tools、
   Session、请求账本和stdio App Server。
 

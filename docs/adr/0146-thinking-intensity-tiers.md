@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 2
+version: 3
 code_revision: pending
 owners: [core]
 modules: [product_config, models, product_ui]
@@ -10,7 +10,7 @@ related_adrs:
 related_tests:
   - tests/product_config/test_thinking_config.py
   - tests/models/test_chat_mapping.py
-  - tests/product_config/test_default_thinking_effort.py
+  - tests/product_config/test_literal_thinking_config.py
 supersedes: []
 ---
 
@@ -82,3 +82,11 @@ supersedes: []
 - 0.10.0b19之前的配置没有思考协议，原来每个请求都按服务端默认的最强档思考；补齐后改为只在工具步骤以中档思考，
   思考量只减不增。窗口小于64K的旧配置同样如此（新向导对这类窗口写入`off`，旧配置没有这个字段）。
 - 启动提示（空会话与`doctor`里的“重新运行configure”）已不成立，与它专用的显示通道一起删除。
+
+## 修订（第3版，2026-11-30）
+
+- 负责人决定Beta阶段删除只为兼容旧数据的逻辑，配置按字面生效：删除决策第7条与第2版的运行时补齐
+  （`product_config/default_thinking.py`）。没有强度的配置不再补`medium`；没有思考协议的配置不发送任何思考参数，
+  包括`harnessix code configure --thinking-protocol none`写出的配置（第2版会把它改成发送思考参数，与该选项的含义冲突）。
+- 当前向导仍为核实过档位的模型默认写入`medium`（决策第1～6条不变）。旧配置的用户需要重新运行
+  `harnessix code configure`，CHANGELOG写明；启动提示不恢复。回归见`tests/product_config/test_literal_thinking_config.py`。

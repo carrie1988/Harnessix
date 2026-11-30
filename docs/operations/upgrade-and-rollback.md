@@ -60,7 +60,7 @@ supersedes: []
 
 | 错误码 | 含义 | 处理 |
 |---|---|---|
-| `product_config_version_unsupported` | 配置文件由其他版本写入，格式不是`harnessix.product-config/v2` | 运行`harnessix code configure`重新生成；API Key在环境变量里，不受影响 |
+| `product_config_version_unsupported` | 配置文件由其他版本写入（包括早期开发版本的v1格式），格式不是`harnessix.product-config/v2` | 运行`harnessix code configure`重新生成；API Key在环境变量里，不受影响 |
 | `product_backup_state_version_unsupported` | 要备份、验真或恢复的状态里有较早版本写入的数据 | 用写入它的旧版本处理，或者放弃这份备份 |
 | `workspace_patch_recorded_by_old_version` | 要撤销的修改由0.10.0b40或更早的版本记录，当前版本无法复核 | 不能自动回滚；用`git diff`查看并手动还原。工作区文件没有被改动 |
 

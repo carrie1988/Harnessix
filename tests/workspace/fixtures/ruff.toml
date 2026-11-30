@@ -1,6 +1,0 @@
-# 本目录保存逐字节冻结的历史原件：沿用仓库根配置，但不重排它们的导入块。
-# 原件按当时的模块名导入已经移走的模块（如harnessix.agent.errors），重排会改变冻结的字节。
-extend = "../../../pyproject.toml"
-
-[lint]
-extend-ignore = ["I001"]

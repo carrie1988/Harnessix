@@ -113,7 +113,7 @@ def test_installed_acceptance_workflow_uploads_no_private_state() -> None:
     assert job["strategy"]["matrix"]["include"] == [{"platform": "macos", "runner": "macos-latest"}]
     assert job["strategy"]["fail-fast"] is False
     uploads = [step for step in job["steps"] if "upload-artifact@" in step.get("uses", "")]
-    assert {step["id"] for step in uploads} == {"installed-evidence", "upgrade-evidence"}
+    assert {step["id"] for step in uploads} == {"installed-evidence"}
     installed = next(step for step in uploads if step["id"] == "installed-evidence")
     paths = installed["with"]["path"].splitlines()
     assert len(paths) == 7
@@ -328,7 +328,7 @@ def test_current_installation_examples_match_package_version_and_locked_inputs()
     assert "pip install 'harnessix[tui,openai]'" not in current
 
 
-def test_rollback_root_binding_joins_native_focus_without_removing_existing_checks() -> None:
+def test_native_file_transaction_focus_keeps_its_selectors_and_deadline() -> None:
     import yaml
 
     path = Path(__file__).parents[2] / ".github/workflows/ci.yml"
@@ -345,7 +345,6 @@ def test_rollback_root_binding_joins_native_focus_without_removing_existing_chec
         "pytest",
         "tests/delivery/test_windows_filesystem.py",
         "tests/delivery/test_windows_io_contracts.py",
-        "tests/delivery/test_rollback_binding.py",
         "tests/delivery/test_trusted_action_patch.py",
         "tests/product_config/test_product_patch_rollback.py",
         "tests/product_config/test_product_rollback_sdk.py",

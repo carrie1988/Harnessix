@@ -47,7 +47,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.patches.contracts import ExactEdit
 from harnessix.product_config.action_composition import (
     build_fixed_product_action_environment,
-    build_workspace_patch_composition,
+    build_product_action_composition,
 )
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -460,23 +460,23 @@ def test_workspace_patch_public_schemas_match_runtime_contracts() -> None:
     )
 
 
-async def test_workspace_patch_legacy_approval_is_not_rebound_or_executed(
+async def test_workspace_patch_approval_under_another_contract_is_not_rebound_or_executed(
     tmp_path: Path,
 ) -> None:
-    """旧公开合同的真实持久批准不能被新Descriptor重绑定或执行。"""
+    """另一个工具合同版本下真实持久的批准，不能被当前Descriptor重绑定或执行。"""
 
     root = tmp_path / "workspace"
     (root / "src").mkdir(parents=True)
     (root / "tests").mkdir()
     (root / "src/modified.py").write_bytes(b"old\n")
     (root / "tests/deleted.txt").write_bytes(b"remove\n")
-    legacy = ToolDescriptor.model_validate_json(
-        (
-            Path(__file__).parent / "fixtures/workspace-patch-descriptor-pre-discovery-v1.json"
-        ).read_bytes()
+    # 只换版本号的同名Descriptor：工具指纹随之不同，代表批准之后工具合同发生了变化。
+    other_contract = workspace_patch_descriptor().model_copy(
+        update={"version": "harnessix.workspace-patch/other-contract"}
     )
+    assert tool_fingerprint(other_contract) != tool_fingerprint(workspace_patch_descriptor())
     old, _, _, plans, audit, transactions, leases, route = _planned_action(
-        root, tmp_path, _proposal(), descriptor=legacy
+        root, tmp_path, _proposal(), descriptor=other_contract
     )
     plan_id = route.plan.execution.plan_id
     approval = old.approval(plan_id)
@@ -549,7 +549,7 @@ async def test_agent_patch_review_approval_delivery_and_artifact_are_one_bound_c
     provider = ScriptedProvider([_action_step(proposal), answer("修改完成")])
 
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        composition = build_workspace_patch_composition(
+        composition = build_product_action_composition(
             build_product_action_config(),
             environment,
             router,
@@ -692,7 +692,7 @@ async def test_review_committed_before_session_approval_is_not_readable(
             raise RuntimeError("模拟Review提交后Session提交前退出")
 
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        composition = build_workspace_patch_composition(
+        composition = build_product_action_composition(
             build_product_action_config(),
             environment,
             router,
@@ -754,7 +754,7 @@ def test_disabled_patch_is_omitted_without_router_binding(tmp_path: Path) -> Non
         workspace_root=environment.workspace_root,
     )
 
-    composition = build_workspace_patch_composition(
+    composition = build_product_action_composition(
         build_product_action_config(workspace_patch_enabled=False),
         environment,
         router,

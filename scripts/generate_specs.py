@@ -185,10 +185,8 @@ from harnessix.product_config.action_contracts import (
 )
 from harnessix.product_config.contracts import (
     ConfigAuditEvent,
-    ConfigMigrationReceipt,
     ConfigurationDiagnosticReport,
     ProductConfigSnapshot,
-    ProductConfigV1,
     ProductConfigV2,
     ProfileSelection,
     ProviderFallbackDecision,
@@ -215,7 +213,7 @@ from harnessix.protocol.contracts import (
     ThreadView,
     TurnView,
 )
-from harnessix.sandbox.capabilities import ContainerEngineProbe, HostSandboxProbe
+from harnessix.sandbox.capabilities import ContainerEngineProbe
 from harnessix.sandbox.contracts import (
     ContainerCommandSpec,
     ContainerExecutionSpec,
@@ -325,7 +323,6 @@ def generate_specs(output: Path) -> None:
         output / "product-git-delivery-source-v1.schema.json",
         ProductGitDeliverySource.model_json_schema(),
     )
-    write_json(output / "product-config-v1.schema.json", ProductConfigV1.model_json_schema())
     write_json(output / "product-config-v2.schema.json", ProductConfigV2.model_json_schema())
     write_json(
         output / "product-action-config-v1.schema.json",
@@ -512,7 +509,6 @@ def generate_specs(output: Path) -> None:
         ("container-execution", ContainerExecutionSpec),
         ("managed-egress-binding", ManagedEgressBinding),
         ("container-engine-probe", ContainerEngineProbe),
-        ("host-sandbox-probe", HostSandboxProbe),
         ("mcp-server-identity", McpServerIdentity),
         ("mcp-tool-snapshot", McpToolSnapshot),
         ("mcp-catalog-snapshot", McpCatalogSnapshot),
@@ -535,7 +531,6 @@ def generate_specs(output: Path) -> None:
         ("configuration-diagnostic", ConfigurationDiagnosticReport),
         ("configuration-write-receipt", ConfigurationWriteReceipt),
         ("product-preflight", ProductPreflightReport),
-        ("config-migration-receipt", ConfigMigrationReceipt),
         ("config-audit-event", ConfigAuditEvent),
         ("provider-fallback-decision", ProviderFallbackDecision),
     ):

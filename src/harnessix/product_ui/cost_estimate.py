@@ -15,7 +15,6 @@ from typing import Final, Literal
 
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.vendors import endpoint_host
 
 # 牌价的计价单位：每百万Token；用Decimal避免金额的二进制舍入误差。
@@ -124,8 +123,6 @@ def chain_list_price(config: Path, profile: str | None) -> ListPrice | None:
 
     try:
         snapshot = load_product_config(config)
-        if not isinstance(snapshot, ProductConfigSnapshot):
-            return None
         chain = snapshot.config.profile_chain(profile)
     except (OSError, ValueError, KeyError, KernelError):
         return None
@@ -150,8 +147,6 @@ def chain_model_name(config: Path, profile: str | None) -> str | None:
 
     try:
         snapshot = load_product_config(config)
-        if not isinstance(snapshot, ProductConfigSnapshot):
-            return None
         return snapshot.config.profile_chain(profile)[0].model
     except (OSError, ValueError, KeyError, IndexError, KernelError):
         return None

@@ -31,7 +31,7 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 
 # 握手时双方必须一致的协议版本；不一致时`initialize`以`unsupported_protocol_version`拒绝。
-# "1.0"等旧版本只保留Schema用于识别历史数据，服务端不再接受；SDK不自动回退到旧版本。
+# 服务端不接受"1.0"等旧版本，SDK也不自动回退到旧版本。
 AGENT_PROTOCOL_VERSION: Literal["2.0"] = "2.0"
 # JSON数值按IEEE 754双精度能精确表示的最大整数；整数型JSON-RPC id不得超出正负这个值。
 MAX_SAFE_JSON_INTEGER = (1 << 53) - 1
