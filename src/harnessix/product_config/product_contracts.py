@@ -179,35 +179,48 @@ class ProductPreflightReport(ProductConfigContract):
         不带时两者都为空；带Action能力报告时Action配置摘要与它一致；`ready`当且仅当有配置
         诊断、诊断就绪且全部required检查通过；摘要与内容相符。
         """
-        identifiers = [item.check_id for item in self.checks]
-        configuration = self.configuration
-        if configuration is None:
-            configuration_bound = self.config_sha256 is None and self.selected_profile is None
-        else:
-            configuration_bound = (
-                self.config_sha256 == configuration.config_sha256
-                and self.selected_profile == configuration.selected_profile
-            )
-        action_bound = self.actions is None or (
-            self.action_config_sha256 == self.actions.config_sha256
-        )
-        expected_ready = (
-            configuration is not None
-            and configuration.ready
-            and all(
-                item.status == "passed" for item in self.checks if item.requirement == "required"
-            )
+        check_ids = [item.check_id for item in self.checks]
+        has_sorted_unique_checks = check_ids == sorted(check_ids) and len(set(check_ids)) == len(
+            check_ids
         )
         if (
-            identifiers != sorted(identifiers)
-            or len(set(identifiers)) != len(identifiers)
-            or not configuration_bound
-            or not action_bound
-            or self.ready != expected_ready
+            not has_sorted_unique_checks
+            or not _is_configuration_bound(self)
+            or not _is_action_config_bound(self)
+            or self.ready != _expected_ready(self)
             or self.report_sha256 != product_preflight_report_digest(self)
         ):
             raise ValueError("产品Preflight报告不一致")
         return self
+
+
+def _is_configuration_bound(report: ProductPreflightReport) -> bool:
+    """判断报告的配置摘要与所选Profile是否与它嵌入的配置诊断一致。
+
+    带配置诊断时两者必须分别等于诊断里的配置摘要与所选Profile；不带时两者都必须为`None`。
+    """
+    configuration = report.configuration
+    if configuration is None:
+        return report.config_sha256 is None and report.selected_profile is None
+    return (
+        report.config_sha256 == configuration.config_sha256
+        and report.selected_profile == configuration.selected_profile
+    )
+
+
+def _is_action_config_bound(report: ProductPreflightReport) -> bool:
+    """判断Action配置摘要是否与嵌入的Action能力报告一致；没有能力报告时不要求。"""
+    return report.actions is None or report.action_config_sha256 == report.actions.config_sha256
+
+
+def _expected_ready(report: ProductPreflightReport) -> bool:
+    """按报告内容推出的就绪结论：有配置诊断、诊断就绪，且每项`required`检查都通过。"""
+    configuration = report.configuration
+    return (
+        configuration is not None
+        and configuration.ready
+        and all(item.status == "passed" for item in report.checks if item.requirement == "required")
+    )
 
 
 def product_preflight_report_digest(report: ProductPreflightReport) -> str:
