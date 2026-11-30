@@ -171,12 +171,8 @@
       "max_decision_complexity": 27
     },
     "harnessix.models._anthropic_stream:AnthropicStream": {
-      "max_lines": 206,
+      "max_lines": 193,
       "max_decision_complexity": 0
-    },
-    "harnessix.models._anthropic_stream:AnthropicStream.feed": {
-      "max_lines": 87,
-      "max_decision_complexity": 46
     },
     "harnessix.models._bounded_http:BoundedStream._iterate": {
       "max_lines": 46,
