@@ -5,12 +5,21 @@ from __future__ import annotations
 import asyncio
 from dataclasses import replace
 
+from pydantic import BaseModel
+
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.thread.models import Thread, ToolCallContent, Turn
-from harnessix.trusted_actions.agent_gateway_invocation import build_agent_action_invocation
-from harnessix.trusted_actions.contracts import ActionRouteSnapshot, CodingActionInvocation
+from harnessix.trusted_actions.agent_gateway_invocation import (
+    AgentActionPreparer,
+    build_agent_action_invocation,
+)
+from harnessix.trusted_actions.contracts import (
+    ActionRouteSnapshot,
+    CodingActionInvocation,
+    TrustedToolBinding,
+)
 from harnessix.trusted_actions.planning import (
     _load_existing_route,
     _normalize_invocation,
@@ -21,7 +30,42 @@ from harnessix.trusted_actions.prepared_resolution import (
     validate_prepared_route_resolution,
 )
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
-from harnessix.trusted_actions.router import ActionPlanningContext, TrustedActionRouter
+from harnessix.trusted_actions.router import (
+    ActionPlanningContext,
+    ResolvedAction,
+    TrustedActionRouter,
+)
+
+# 非幂等写（`NON_IDEMPOTENT_WRITE`）与破坏性（`DESTRUCTIVE`）Tool的调用必须携带幂等键，否则规划以
+# `idempotency_key_required`拒绝。
+_IDEMPOTENCY_KEY_REQUIRED_EFFECTS = frozenset(
+    {EffectClass.NON_IDEMPOTENT_WRITE, EffectClass.DESTRUCTIVE}
+)
+
+
+class _PreparationCheckpoint:
+    """准备期间反复调用的检查点。
+
+    每次调用先运行规划上下文的`checkpoint`（宿主提供时），再运行本轮的`CancelToken.checkpoint`。
+    实例把自己最后一次抛出的异常记在`raised_error`里。准备器把这个异常原样传出时，
+    `_run_preparer`原样重新抛出它，而不是归一成`stage="preparation"`的固定错误：取消与宿主期限
+    异常因此保留原身份。
+    """
+
+    def __init__(self, context: ActionPlanningContext, cancel: CancelToken) -> None:
+        self._context = context
+        self._cancel = cancel
+        self.raised_error: BaseException | None = None
+
+    def __call__(self) -> None:
+        """依次运行宿主检查与取消检查；任一检查抛出异常时，先记进`raised_error`再原样抛出。"""
+        try:
+            if self._context.checkpoint is not None:
+                self._context.checkpoint()
+            self._cancel.checkpoint()
+        except BaseException as error:
+            self.raised_error = error
+            raise
 
 
 async def plan_agent_action(
@@ -48,35 +92,12 @@ async def plan_agent_action(
         TurnCancelled: 本轮被取消。
     """
     definition = router._definition(invocation.source, invocation.source_id, invocation.tool)
-    if definition.agent_prepare is None:
+    preparer = definition.agent_prepare
+    if preparer is None:
         return router.plan(invocation, context)
-
-    callback_error: BaseException | None = None
-
-    def check() -> None:
-        nonlocal callback_error
-        try:
-            if context.checkpoint is not None:
-                context.checkpoint()
-            cancel.checkpoint()
-        except BaseException as error:
-            callback_error = error
-            raise
-
+    check = _PreparationCheckpoint(context, cancel)
     check()
-    expected = build_agent_action_invocation(
-        thread,
-        turn,
-        call,
-        definition.binding,
-        requires_idempotency=definition.binding.effect_class
-        in {
-            EffectClass.NON_IDEMPOTENT_WRITE,
-            EffectClass.DESTRUCTIVE,
-        },
-    )
-    if invocation != expected:
-        raise KernelError("trusted_action_plan_mismatch", "Router计划与Agent调用不匹配")
+    _require_agent_derived_invocation(invocation, definition.binding, thread, turn, call)
     original = CodingActionInvocation.model_validate_json(invocation.model_dump_json())
     checked, arguments = _normalize_invocation(original, definition)
     existing = _load_existing_route(router._audit, checked, definition.binding)
@@ -86,33 +107,14 @@ async def plan_agent_action(
         check()
         return existing
     # 私有观察前先满足原非幂等调用约束，不能先运行准备再由同步路径拒绝。
-    if (
-        definition.binding.effect_class
-        in {EffectClass.NON_IDEMPOTENT_WRITE, EffectClass.DESTRUCTIVE}
-        and checked.idempotency_key is None
-    ):
+    is_idempotency_key_required = (
+        definition.binding.effect_class in _IDEMPOTENCY_KEY_REQUIRED_EFFECTS
+    )
+    if is_idempotency_key_required and checked.idempotency_key is None:
         raise KernelError("idempotency_key_required", "该Action必须携带幂等键")
-    try:
-        # 使用原 Router 操作上限兜住等待；具体宿主仍消费其原更短绝对期限。
-        async with asyncio.timeout(router._execute_timeout_seconds):
-            result = await cancel.run(
-                definition.agent_prepare.prepare(
-                    checked.model_copy(deep=True),
-                    arguments.model_copy(deep=True),
-                    replace(context, checkpoint=check),
-                    thread.model_copy(deep=True),
-                    turn.model_copy(deep=True),
-                    call.model_copy(deep=True),
-                    cancel,
-                ),
-                preserve_failure=True,
-            )
-    except TurnCancelled:
-        raise
-    except Exception as error:
-        if error is callback_error:
-            raise
-        raise sanitize_plan_exception(error, stage="preparation") from None
+    result = await _run_preparer(
+        router, preparer, checked, arguments, context, thread, turn, call, cancel, check
+    )
     # 检查点在错误映射外执行，取消或原绝对期限异常保留原身份。
     prepared = snapshot_prepared_resolution(result, checkpoint=check)
     check()
@@ -130,3 +132,71 @@ async def plan_agent_action(
     validate_prepared_route_resolution(route, prepared, context)
     check()
     return route
+
+
+def _require_agent_derived_invocation(
+    invocation: CodingActionInvocation,
+    binding: TrustedToolBinding,
+    thread: Thread,
+    turn: Turn,
+    call: ToolCallContent,
+) -> None:
+    """要求调用就是由这次Agent调用经`build_agent_action_invocation`导出的那一份。
+
+    Raises:
+        KernelError: `trusted_action_plan_mismatch`，调用与导出结果不同。
+    """
+    expected = build_agent_action_invocation(
+        thread,
+        turn,
+        call,
+        binding,
+        requires_idempotency=binding.effect_class in _IDEMPOTENCY_KEY_REQUIRED_EFFECTS,
+    )
+    if invocation != expected:
+        raise KernelError("trusted_action_plan_mismatch", "Router计划与Agent调用不匹配")
+
+
+async def _run_preparer(
+    router: TrustedActionRouter,
+    preparer: AgentActionPreparer,
+    checked: CodingActionInvocation,
+    arguments: BaseModel,
+    context: ActionPlanningContext,
+    thread: Thread,
+    turn: Turn,
+    call: ToolCallContent,
+    cancel: CancelToken,
+    check: _PreparationCheckpoint,
+) -> ResolvedAction:
+    """在Router的执行期限（`_execute_timeout_seconds`秒）内运行一次准备器，返回资源解析结果。
+
+    返回值尚未经`snapshot_prepared_resolution`重建与校验。准备器收到的调用、参数、Thread、Turn
+    与Tool Call都是深拷贝，规划上下文的`checkpoint`换成`check`。
+
+    Raises:
+        TurnCancelled: 本轮被取消。
+        BaseException: 检查点自己抛出的异常原样传出。
+        KernelError: 准备器的其余异常按固定码表归一（`stage="preparation"`）。
+    """
+    try:
+        # 使用原 Router 操作上限兜住等待；具体宿主仍消费其原更短绝对期限。
+        async with asyncio.timeout(router._execute_timeout_seconds):
+            return await cancel.run(
+                preparer.prepare(
+                    checked.model_copy(deep=True),
+                    arguments.model_copy(deep=True),
+                    replace(context, checkpoint=check),
+                    thread.model_copy(deep=True),
+                    turn.model_copy(deep=True),
+                    call.model_copy(deep=True),
+                    cancel,
+                ),
+                preserve_failure=True,
+            )
+    except TurnCancelled:
+        raise
+    except Exception as error:
+        if error is check.raised_error:
+            raise
+        raise sanitize_plan_exception(error, stage="preparation") from None
