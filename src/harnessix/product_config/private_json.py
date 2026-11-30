@@ -21,7 +21,8 @@ LOCK_WAIT_SECONDS: Final = 10.0
 # Windows上目标文件正被其他进程读取时替换会被拒绝（WinError 5），读取很快结束，稍后重试即可。
 # POSIX的rename不受打开的读者影响，那里的PermissionError是真的没有权限，直接报出。
 REPLACE_WAIT_SECONDS: Final = 2.0
-_RETRY_INTERVAL: Final = 0.02
+_RETRY_INTERVAL: Final = 0.02  # 取锁与替换重试的间隔，单位是秒
+# 只有Windows上把替换遭拒（`PermissionError`）当作暂时失败重试，原因见上方说明。
 _RETRY_REPLACE_ON_PERMISSION_ERROR = os.name == "nt"
 
 
@@ -35,6 +36,12 @@ def serialized_update(path: Path) -> Iterator[None]:
 
     进入时取锁，最多等`LOCK_WAIT_SECONDS`；退出时先显式放锁再关闭锁文件。父目录不存在时
     按0700创建；锁文件留在原处复用。
+
+    Args:
+        path: 要更新的私有JSON文件路径。
+
+    Yields:
+        None；在上下文内本进程独占这份文件的更新权。
 
     Raises:
         PrivateJsonBusy: 等待上限内没有取得锁。
@@ -59,6 +66,11 @@ def write_private_json(path: Path, document: object) -> None:
 
     内容写成键排序、两格缩进、保留非ASCII字符的JSON，先写同目录的临时文件（权限0600）再原子
     替换目标。本函数不取锁：需要“读出→修改→写回”时由调用方放在`serialized_update`里。
+    临时文件名是`<文件名>.<进程号>.tmp`。
+
+    Args:
+        path: 目标文件路径。
+        document: 可序列化成JSON的对象。
 
     Raises:
         OSError: 写入或替换失败。
@@ -78,7 +90,14 @@ def write_private_json(path: Path, document: object) -> None:
 
 
 def _wait_for_lock(descriptor: int) -> None:
-    """轮询取排他锁，到等待上限仍被占用时抛`PrivateJsonBusy`。"""
+    """轮询取排他锁，到等待上限仍被占用时抛`PrivateJsonBusy`。
+
+    Args:
+        descriptor: 锁文件的描述符。
+
+    Raises:
+        PrivateJsonBusy: 等待`LOCK_WAIT_SECONDS`秒后锁仍被占用。
+    """
     deadline = time.monotonic() + LOCK_WAIT_SECONDS
     while True:
         try:
@@ -91,7 +110,16 @@ def _wait_for_lock(descriptor: int) -> None:
 
 
 def _replace(source: Path, target: Path) -> None:
-    """原子替换目标文件；Windows上因目标正被读取而遭拒时，在等待上限内重试。"""
+    """原子替换目标文件；Windows上因目标正被读取而遭拒时，在等待上限内重试。
+
+    Args:
+        source: 已写好的临时文件。
+        target: 目标文件。
+
+    Raises:
+        PermissionError: POSIX上替换遭拒，或Windows上重试`REPLACE_WAIT_SECONDS`秒后仍遭拒。
+        OSError: 其他替换失败。
+    """
     deadline = time.monotonic() + REPLACE_WAIT_SECONDS
     while True:
         try:

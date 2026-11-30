@@ -15,7 +15,12 @@ from urllib.parse import urlsplit
 
 @dataclass(frozen=True, slots=True)
 class VendorModel:
-    """菜单里的一个推荐模型：发给服务商的模型名，以及显示在旁边的一句特点说明。"""
+    """菜单里的一个推荐模型：发给服务商的模型名，以及显示在旁边的一句特点说明。
+
+    Attributes:
+        model: 发给服务商的模型名，写入Profile的`model`。
+        note: 菜单里显示在模型名旁边的一句中文特点说明，不写入配置。
+    """
 
     model: str
     note: str
@@ -53,6 +58,7 @@ class Vendor:
         return self.models[0]
 
 
+# 配置向导菜单里的服务商，按显示顺序排列；每家的推荐模型第一个是默认选项。
 VENDORS: Final[tuple[Vendor, ...]] = (
     Vendor(
         "deepseek",
@@ -88,14 +94,26 @@ VENDORS: Final[tuple[Vendor, ...]] = (
         ),
     ),
 )
+# 全部服务商标识，顺序与`VENDORS`相同；命令行`--vendor`只接受这些值。
 VENDOR_IDS: Final = tuple(item.vendor_id for item in VENDORS)
 
 
 def vendor_by_id(vendor_id: str) -> Vendor:
-    """按标识取菜单里的服务商；标识须是`VENDOR_IDS`之一，否则抛出StopIteration。"""
+    """按标识取菜单里的服务商。
+
+    Args:
+        vendor_id: 服务商标识，必须是`VENDOR_IDS`之一。
+
+    Returns:
+        对应的服务商。
+
+    Raises:
+        StopIteration: `vendor_id`不在`VENDOR_IDS`里。
+    """
     return next(item for item in VENDORS if item.vendor_id == vendor_id)
 
 
+# 阿里云百炼共享接口域名；按端点核对的牌价、上下文窗口与思考预设表都以它登记百炼。
 BAILIAN_HOST: Final = "dashscope.aliyuncs.com"
 # 阿里云百炼北京地域的业务空间专属域名{WorkspaceId}.cn-beijing.maas.aliyuncs.com（2026-11-13核对
 # 官方文档）：与共享域名同一地域、同一套型号与按量牌价，阿里云推荐生产环境使用。
@@ -111,6 +129,12 @@ def endpoint_host(base_url: str) -> str | None:
     百炼北京的专属域名归到共享域名，其余原样。
 
     Beta Issue #6：专属域名此前一律按未知端点处理，底栏显示“费用未知”。
+
+    Args:
+        base_url: Provider的接口地址。
+
+    Returns:
+        地址的主机名（小写）；百炼北京专属域名返回`BAILIAN_HOST`；地址没有主机名时为None。
     """
     host = urlsplit(base_url).hostname
     if host is not None and _BAILIAN_BEIJING_WORKSPACE.fullmatch(host):

@@ -27,12 +27,18 @@ from harnessix.trusted_actions.router import TrustedActionRouter
 
 @dataclass(frozen=True, slots=True)
 class ProductExtensionSources:
-    """启动前确定的扩展来源：已存在的Skill目录、已信任且可启动的MCP Server。"""
+    """启动前确定的扩展来源：已存在的Skill目录、已信任且可启动的MCP Server。
+
+    Attributes:
+        skills: 已存在的Skill目录；空元组表示没有Skill。
+        mcp_servers: 已信任且命令可解析的MCP Server；空元组表示不连接任何Server。
+    """
 
     skills: tuple[SkillSource, ...] = ()
     mcp_servers: tuple[ResolvedMcpServer, ...] = ()
 
 
+# 没有任何扩展来源；`action_runtime`在调用方没有给出扩展来源时以它为默认值。
 NO_EXTENSIONS = ProductExtensionSources()
 
 
@@ -41,13 +47,21 @@ class ProductExtensions:
     """一次启动里已打开的扩展；某一类没有来源或没有可用工具时对应字段为None。
 
     两个字段的资源都由`open_product_extensions`持有，本对象只是它交出的只读视图。
+
+    Attributes:
+        skills: 已打开的Skill入口；没有Skill来源时为None。
+        mcp: 已连接的MCP Server集合；没有来源或全部连接失败时为None。
     """
 
     skills: ProductSkills | None = None
     mcp: ProductMcp | None = None
 
     def gateways(self) -> tuple[TrustedActionGateway, ...]:
-        """扩展提供给Agent的工具入口：Skill在前，随后是每个已连接MCP Server各一个；没有时为空。"""
+        """列出扩展提供给Agent的工具入口：Skill在前，随后是每个已连接MCP Server各一个。
+
+        Returns:
+            工具入口元组；没有任何扩展时为空元组。
+        """
         skill = () if self.skills is None else (self.skills.gateway,)
         return (*skill, *(() if self.mcp is None else self.mcp.gateways))
 
@@ -63,6 +77,9 @@ def product_extension_sources(
     Args:
         workspace_root: 工作区根目录，决定工作区级Skill目录的位置。
         environ: 解析MCP命令与`${NAME}`引用所用的环境。
+
+    Returns:
+        本次会话的扩展来源。
     """
     return ProductExtensionSources(
         skills=product_skill_sources(workspace_root),
@@ -87,6 +104,9 @@ async def open_product_extensions(
         environment: 为扩展调用提供规划Context的固定产品环境。
         workspace_root: MCP Server进程的工作目录。
         sources: `product_extension_sources`在启动前确定的来源。
+
+    Yields:
+        已打开的扩展，只在上下文内有效。
     """
     with open_product_skills(router, environment, sources.skills) as skills:
         async with open_product_mcp(

@@ -32,18 +32,35 @@ ZERO_CONFIG_ENVIRONMENT = "HARNESSIX_ZERO_CONFIG_ACTIONS"
 ZERO_CONFIG_VERSION = "zero-config/1"
 # 两个零配置Profile的标识；对应的工具名是exec_command.shell与host_command.host-shell。
 SANDBOX_PROFILE_ID = "shell"
-HOST_PROFILE_ID = "host-shell"
+HOST_PROFILE_ID = "host-shell"  # 沙箱外命令Profile的标识
+# 可以直接沿用的登录Shell文件名；其他Shell（如fish）语法不同，改用`/bin/sh`。
 _SUPPORTED_SHELLS = frozenset({"zsh", "bash"})
 
 
 def zero_config_wanted(action_config: object | None, environ: Mapping[str, str]) -> bool:
-    """用户入口未指定Action配置、且没有显式关闭时请求零配置。"""
+    """判断用户入口是否应请求零配置：未指定Action配置、且没有显式关闭。
+
+    Args:
+        action_config: 用户指定的Action配置文件；None表示没有指定。
+        environ: 用户环境，读取`HARNESSIX_ZERO_CONFIG_ACTIONS`。
+
+    Returns:
+        `action_config`为None且环境变量不等于`0`时为真。
+    """
 
     return action_config is None and environ.get(ZERO_CONFIG_ENVIRONMENT) != "0"
 
 
 def zero_config_shell(environ: Mapping[str, str]) -> str:
-    """登录shell是zsh或bash时用它（命令语法与终端一致），否则用/bin/sh。"""
+    """选择零配置命令工具使用的Shell：登录Shell是zsh或bash时用它（命令语法与终端一致），否则用/bin/sh。
+
+    Args:
+        environ: 用户环境，读取`SHELL`。
+
+    Returns:
+        `SHELL`是绝对路径、文件名属于`_SUPPORTED_SHELLS`、是可执行的普通文件时返回它，
+        否则返回`/bin/sh`。
+    """
 
     shell = environ.get("SHELL", "")
     path = Path(shell)
@@ -112,7 +129,14 @@ def zero_config_action_config(
 
 
 def _windows_action_config(environ: Mapping[str, str]) -> ProductActionConfigV1:
-    """Windows的零配置：只有沙箱外的PowerShell；找不到PowerShell时不提供命令工具。"""
+    """生成Windows的零配置：只有沙箱外的PowerShell；找不到PowerShell时不提供命令工具。
+
+    Args:
+        environ: 用户环境，用来查找PowerShell（见`windows_powershell`）。
+
+    Returns:
+        带一个`host-shell`Profile的Action配置；找不到PowerShell时是没有命令工具的内建配置。
+    """
     program = windows_powershell(environ)
     if program is None:
         return build_product_action_config()
