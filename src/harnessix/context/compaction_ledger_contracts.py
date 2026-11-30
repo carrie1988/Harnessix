@@ -32,19 +32,36 @@ COMPACTION_OPEN = frozenset({"planned", "sampling"})
 # cancelled、interrupted之一。input/output_tokens_before记规划时的Turn用量，核对候选时据此还原来源
 # 状态。unaccounted_request_possible表示摘要请求可能已发出却没有尝试记录。
 class CompactionRecord(ContractModel):
+    # 本次Compaction的计划，来自`CompactionPlanned`事件。
     plan: CompactionPlan
+    # 账本状态：`planned`、`sampling`为开放状态，其余四个为终态；迁移规则见`coherent_state`。
     status: Literal["planned", "sampling", "summarized", "failed", "cancelled", "interrupted"]
+    # 规划时Turn已知的输入用量，单位是Provider报告的Token数（`turn.usage.input_tokens`）。
     input_tokens_before: TokenCount
+    # 规划时Turn已知的输出用量，单位是Provider报告的Token数（`turn.usage.output_tokens`）。
     output_tokens_before: TokenCount
+    # 唯一的一次摘要请求尝试：`planned`时为None，`sampling`与`summarized`时必须存在；终态记录在
+    # 请求开始之前就结束时为None。
     attempt: ModelAttempt | None = None
+    # 摘要Provider返回的摘要；只有`summarized`时存在。
     summary: CompactionSummary | None = None
+    # 候选窗口的历史摘要（`ValidatedCompaction.history_sha256`）；只有`summarized`时存在。
     candidate_history_sha256: Digest | None = None
+    # 候选窗口的估算大小，1到8 MiB，单位是上下文估算器的Token（`utf8-bytes/v1`，1 Token =
+    # 1 个 UTF-8 字节）；只有`summarized`时存在。
     candidate_history_tokens: int | None = Field(default=None, ge=1, le=8_388_608, strict=True)
+    # 失败事实；`failed`、`cancelled`、`interrupted`时必须存在，其余状态为None。
     failure: AgentFailure | None = None
+    # 为真表示摘要请求可能已经发出却没有尝试记录（费用未知），禁止自动重试；只出现在没有尝试的
+    # `failed`或`interrupted`记录上。
     unaccounted_request_possible: bool = False
+    # `CompactionPlanned`事件的序号，等于计划来源事件序号 + 1。
     created_event_sequence: int = Field(ge=2, strict=True)
+    # 结束事件（`CompactionSummarized`或`CompactionRejected`）的序号；开放状态时为None。
     finished_event_sequence: int | None = Field(default=None, ge=3, strict=True)
+    # 计划事件的时间。
     created_at: AwareDatetime
+    # 结束事件的时间；开放状态时为None。
     finished_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
@@ -189,38 +206,56 @@ def _has_summary_evidence(record: CompactionRecord) -> bool:
 
 # 规划一次Compaction：计划与随之新冻结的Tool Result视图决定。事件序号必须紧跟计划的来源事件序号。
 class CompactionPlanned(ContractModel):
+    # 事件类型判别值。
     type: Literal["compaction_planned"] = "compaction_planned"
+    # 压缩计划；Reducer按来源快照重算并逐字比对。
     plan: CompactionPlan
+    # 规划时新冻结的Tool Result视图决定，至多8192条；写入Turn，但不提交模型历史检查。
     decisions: tuple[ToolResultViewDecision, ...] = Field(default_factory=tuple, max_length=8192)
 
 
 # 以下三种是摘要请求的尝试账本事件，内嵌普通模型尝试的同名事件；每次Compaction只允许一次请求。
 class CompactionAttemptStarted(ContractModel):
+    # 事件类型判别值。
     type: Literal["compaction_attempt_started"] = "compaction_attempt_started"
+    # 所属Compaction的计划ID。
     compaction_id: UUID
+    # 摘要请求的尝试开始事实；步骤等于计划的目标步骤，索引为1。
     event: ModelAttemptStarted
 
 
 # 摘要请求的累计用量观测。
 class CompactionUsageObserved(ContractModel):
+    # 事件类型判别值。
     type: Literal["compaction_usage_observed"] = "compaction_usage_observed"
+    # 所属Compaction的计划ID。
     compaction_id: UUID
+    # 累计用量观测；与上一次观测的差额计入Turn用量。
     event: ModelUsageObserved
 
 
 # 摘要请求的结束。
 class CompactionAttemptFinished(ContractModel):
+    # 事件类型判别值。
     type: Literal["compaction_attempt_finished"] = "compaction_attempt_finished"
+    # 所属Compaction的计划ID。
     compaction_id: UUID
+    # 摘要请求的结束事实；成功结束时必须带完整用量与响应身份。
     event: ModelAttemptFinished
 
 
 # 提交摘要候选：摘要正文与候选窗口的摘要和大小；Reducer从计划与摘要重算候选并比对。
 class CompactionSummarized(ContractModel):
+    # 事件类型判别值。
     type: Literal["compaction_summarized"] = "compaction_summarized"
+    # 所属Compaction的计划ID，必须等于`summary.compaction_id`。
     compaction_id: UUID
+    # 摘要Provider返回的低信任摘要。
     summary: CompactionSummary
+    # 候选窗口的历史摘要。
     candidate_history_sha256: Digest
+    # 候选窗口的估算大小，1到8 MiB，单位是上下文估算器的Token（`utf8-bytes/v1`，1 Token =
+    # 1 个 UTF-8 字节）。
     candidate_history_tokens: int = Field(ge=1, le=8_388_608, strict=True)
 
     @model_validator(mode="after")
@@ -233,14 +268,20 @@ class CompactionSummarized(ContractModel):
 
 # Compaction以失败、取消或中断结束并附上失败事实；摘要请求必须已经结算。
 class CompactionRejected(ContractModel):
+    # 事件类型判别值。
     type: Literal["compaction_rejected"] = "compaction_rejected"
+    # 所属Compaction的计划ID。
     compaction_id: UUID
+    # 记录进入的终态：`failed`失败；`cancelled`随Turn取消而结束；`interrupted`随Turn中断而结束
+    # （例如进程重启后的恢复收尾）。
     outcome: Literal["failed", "cancelled", "interrupted"]
+    # 公开的失败事实。
     failure: AgentFailure
+    # 为真表示摘要请求可能已发出却没有尝试记录；含义同`CompactionRecord`的同名字段。
     unaccounted_request_possible: bool = False
 
 
-# 全部Compaction账本事件。
+# 全部Compaction账本事件，作为Agent事件载荷联合的一部分，按`type`区分。
 CompactionEvent = (
     CompactionPlanned
     | CompactionAttemptStarted
