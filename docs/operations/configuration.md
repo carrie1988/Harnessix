@@ -1,8 +1,8 @@
 ---
 doc_type: deployment-design
 status: current
-version: 14
-code_revision: b071356d5f014679a9b3bdf6ef0671bb4e2560db
+version: 15
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -205,6 +205,7 @@ export MODEL_API_KEY='<由Secret系统注入>'
 | 读取前后文件的身份与元数据没有变化 | `product_config_changed` | `product_config_unavailable` 与 `product_config_changed` 在 2 秒内自动重试 |
 | 严格 UTF-8；合法 JSON；根是对象；没有重复键；没有 `NaN`/`Infinity`；嵌套深度不超过 32；节点总数不超过 20,000 | `product_config_invalid` | |
 | `spec_version` 等于 `harnessix.product-config/v2`，且满足第4.3～4.7节的全部字段与跨字段约束 | `product_config_invalid` | 错误消息固定为“产品配置JSON或领域契约无效”，不指出具体字段；`spec_version` 为 v1 时预检报告 `product_config_migration_required`，用 `harnessix config migrate` 迁移 |
+| `spec_version` 以 `harnessix.product-config/` 开头时，必须是当前能读取的版本（v2；预检与`config diagnose`仍识别 v1） | `product_config_version_unsupported` | 配置由其他版本的 Harnessix 写入（ADR 0200）；只看版本标记，不解析其余字段。预检修复动作 `regenerate_config`：运行 `harnessix code configure` 重新生成。缺少 `spec_version` 或是其他前缀时仍报 `product_config_invalid` |
 
 字段的通用规则：未知字段一律拒绝；类型严格匹配（例如整数字段不接受 `4096.0` 或 `"4096"`，布尔字段只接受 `true`/`false`）；
 标有“默认”的字段可以省略，省略即取默认值；标有“必填”的字段省略时整份配置无效。
@@ -630,13 +631,15 @@ uv run harnessix code doctor /absolute/workspace \
   --json
 ```
 
-`doctor`离线检查两个配置文件、v2/v1合同、Profile、Provider SDK、Secret引用、平台只读端口、Action能力、Workspace、State、TUI及可选Git。
+`doctor`离线检查两个配置文件、v2/v1合同、Profile、Provider SDK、Secret引用、平台只读端口、Action能力、Workspace、State、TUI及可选Git，
+以及状态目录`runtime`里已有数据的格式（`product_state_format`：较早版本写入的数据报`product_state_version_unsupported`，
+修复动作`export_and_delete_old_state`，见[升级说明](upgrade-and-rollback.md)第3节）。
 `--no-tui`把TUI改为Advisory，适合仅启动`agent-server`的环境。所有Required通过时退出0，否则打印完整报告并退出2。报告中
 没有绝对路径、环境值、API Key或原始异常；`workspace_fingerprint`是不可逆摘要。命令不创建配置、State、数据库、Session、
 Thread，不启动Transport，也不进行Provider网络请求。
 
 直接运行`harnessix code WORKSPACE`时，同一Preflight在加载Textual、打开Client State和启动子进程前执行。子进程中的
-`run_product_stdio`再次执行Preflight，并继续执行两个配置重读及摘要核对、Workspace/State隔离、Provider/Action Owner构造、旧Route恢复和原子激活CAS；不要把Doctor旧报告
+`run_product_stdio`再次执行Preflight，并继续执行两个配置重读及摘要核对、Workspace/State隔离、取得状态目录独占锁后只读拒绝旧版本数据（`product_state_version_unsupported`）、Provider/Action Owner构造、旧Route恢复和原子激活CAS；不要把Doctor旧报告
 作为跳过Server校验的授权材料。Windows原生提供文件/搜索及可信快照读取，满足本地固定NTFS条件时另外装配审批Patch；
 显式Git由[原生读取候选](../changes/m09-r4-windows-native-git-read.md)核对绝对EXE及实际Owner能力。
 

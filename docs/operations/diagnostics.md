@@ -1,8 +1,8 @@
 ---
 doc_type: deployment-design
 status: current
-version: 10
-code_revision: 9e593b739afd63a24a10825f23b9820a4ab7c966
+version: 11
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -98,7 +98,9 @@ uv run harnessix config diagnose \
 uv run harnessix code doctor /absolute/workspace --config /absolute/config.json --json
 ```
 
-`ProductPreflightReport`在上述配置诊断之外检查Product/Action配置文件及合同、Profile、平台读取端口、Action能力、Workspace、State、TUI和可选Git。
+`ProductPreflightReport`在上述配置诊断之外检查Product/Action配置文件及合同、Profile、平台读取端口、Action能力、Workspace、State、TUI和可选Git；
+用户入口（`code`、`doctor`、`exec`、`data`）还检查状态目录`runtime`里已有数据的格式（`product_state_format`，ADR 0200），
+只读，不创建任何文件。
 Required全部通过退出0，否则退出2并保留独立检查结果；前置失败只跳过其依赖项。报告只有稳定代码、修复动作ID、摘要、
 Profile、Action配置摘要、能力证明和脱敏Workspace指纹，不含绝对路径、argv、环境值、Secret或原始异常。Action文件/能力目录是
 Required；单项`verified/omitted`映射为Advisory检查。Doctor离线只读，不创建状态目录、数据库、Process Lease、Session或网络请求。
@@ -147,6 +149,10 @@ OTLP实现外推为当前产品能力。
 |---|---|---|
 | `runtime_busy` | Session已有Runtime Owner | 查找原进程，不删除Lock绕过 |
 | `schema_too_new` | 数据由更高版本创建 | 启动正确版本或恢复备份 |
+| `product_state_version_unsupported` | 状态目录里有较早版本写入的数据，消息写明哪个库（ADR 0200） | 原数据未改动；用旧版本`harnessix data export`导出，再按启动说明里的命令`harnessix data delete`清理，或用`--state-directory`换目录；见[升级说明](upgrade-and-rollback.md)第3节 |
+| `product_backup_state_version_unsupported` | 备份、验真或恢复的状态里有较早版本写入的数据 | 用写入它的旧版本处理，或放弃这份备份 |
+| `product_config_version_unsupported` | 配置文件的`spec_version`是产品配置的其他版本 | 运行`harnessix code configure`重新生成 |
+| `workspace_patch_recorded_by_old_version` | 要撤销或继续处理的修改由0.10.0b40或更早的版本记录，当前语义复核不通过 | 不能自动回滚，工作区文件未改动；手动还原。恢复对账记为需人工处理，不阻塞启动 |
 | `migration_changed` | 已应用Session Migration字节变化 | 隔离制品并审计供应链 |
 | `database_corrupt` | SQLite quick check失败 | 停写并恢复已验证备份 |
 | `product_config_permissions` | POSIX配置文件身份/Mode/硬链接不安全 | 恢复Owner、`0600`和单链接普通文件 |
