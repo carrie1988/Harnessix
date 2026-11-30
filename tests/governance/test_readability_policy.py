@@ -79,3 +79,35 @@ def test_reducer_facade_preserves_established_imports_after_split() -> None:
         len((ROOT / "src/harnessix/agent/reducer.py").read_text(encoding="utf-8").splitlines())
         < 300
     )
+
+
+def test_size_counts_code_lines_and_ignores_documentation() -> None:
+    """长度按代码行计：补充文档字符串、注释和空行不会让文件或函数变长。"""
+    import ast
+
+    module = _governance_module()
+    bare = (
+        "LIMIT = 3\n\n\n"
+        "def total(values):\n"
+        "    result = 0\n"
+        "    for value in values:\n"
+        "        result += value\n"
+        "    return result\n"
+    )
+    documented = (
+        '"""模块说明。\n\n第二段。\n"""\n\n'
+        "# 上限的来由。\n"
+        "LIMIT = 3\n\n\n"
+        "def total(values):\n"
+        '    """求和。\n\n    Args:\n        values: 待求和的数。\n    """\n'
+        "    result = 0\n"
+        "    # 逐项累加。\n"
+        "    for value in values:\n\n"
+        "        result += value\n"
+        "    return result\n"
+    )
+    counts = [len(module._code_line_numbers(text, ast.parse(text))) for text in (bare, documented)]
+    assert counts == [6, 6]
+
+    multiline = 'PROMPT = """第一行\n第二行\n第三行"""\n'
+    assert len(module._code_line_numbers(multiline, ast.parse(multiline))) == 3

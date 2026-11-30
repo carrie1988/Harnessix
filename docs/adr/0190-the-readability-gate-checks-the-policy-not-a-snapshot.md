@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: 4746ed156fcdab92d193ce390a09e9567e53481a
 owners: [core]
 modules: [governance, documentation]
@@ -56,6 +56,11 @@ ADR 0076建立了两层检查：
    版本可从Git历史读取。
 5. 策略文件的更新规则不变：新增超限、扩大预算、新增依赖边或公共面变化仍须在变更中显式修改策略文件，
    由评审判断。删除已不适用的条目（文件已删除或已降到阈值以下）不需要单独决策。
+6. （版本2增补）文件与符号的长度按代码行计：含有代码Token的行，不含注释、空行和文档字符串；跨多行的
+   字符串字面量每行都计入。阈值不变（文件600行、符号100行）。原先按物理行计，补充文档字符串会让文件和
+   函数“变长”甚至越过阈值，等于惩罚写说明；长度阈值要约束的是需要读懂的代码量。报告同时保留物理行数
+   作为参考，报告格式版本升为v2。策略文件按新口径重新生成：超限文件由17个降到6个，批准清单只减不增；
+   同时删去已经不存在的三条依赖边。
 
 ## 后果
 
@@ -68,3 +73,5 @@ ADR 0076建立了两层检查：
 - `tests/governance/test_readability_policy.py`：当前源码满足策略；独立回退（缺模块说明、新增超限文件、
   新依赖边、新依赖环、公共面变化）在一次检查中全部报告。
 - `uv run python scripts/readability_report.py --check --quiet`在当前源码上返回0。
+- 版本2：`tests/governance/test_readability_policy.py`通过；给任一函数补充文档字符串后，报告中该函数与
+  所在文件的`lines`不变。

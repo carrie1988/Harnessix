@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-REPORT_VERSION = "harnessix.readability-report/v1"
+REPORT_VERSION = "harnessix.readability-report/v2"
 POLICY_VERSION = "harnessix.readability-policy/v1"
 DEFAULT_SOURCE_ROOT = Path("src/harnessix")
 DEFAULT_POLICY = Path("governance/readability-policy-v1.json")
@@ -65,12 +65,16 @@ _IGNORED_TOKENS = {
 
 @dataclass(frozen=True)
 class ModuleSource:
-    """保存一次静态分析所需的模块路径、源码和语法树。"""
+    """保存一次静态分析所需的模块路径、源码和语法树。
+
+    `code_lines`是含有代码的行号集合（不含注释、空行和文档字符串），文件与符号的长度都按它计。
+    """
 
     name: str
     path: str
     text: str
     tree: ast.Module
+    code_lines: frozenset[int]
 
 
 class _DecisionComplexity(ast.NodeVisitor):
@@ -152,13 +156,46 @@ def _load_modules(source_root: Path) -> dict[str, ModuleSource]:
         text = path.read_text(encoding="utf-8")
         name = _module_name(source_root, path)
         stable_path = Path("src") / source_root.name / path.relative_to(source_root)
+        tree = ast.parse(text, filename=str(path))
         modules[name] = ModuleSource(
             name=name,
             path=stable_path.as_posix(),
             text=text,
-            tree=ast.parse(text, filename=str(path)),
+            tree=tree,
+            code_lines=_code_line_numbers(text, tree),
         )
     return modules
+
+
+def _docstring_lines(tree: ast.Module) -> set[int]:
+    """模块、类和函数文档字符串占用的行号。"""
+    lines: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        first = node.body[0] if node.body else None
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+        ):
+            lines.update(range(first.lineno, (first.end_lineno or first.lineno) + 1))
+    return lines
+
+
+def _code_line_numbers(text: str, tree: ast.Module) -> frozenset[int]:
+    """返回含有代码的行号：至少有一个代码Token，且不属于文档字符串。
+
+    长度阈值衡量的是要读懂的代码量。注释和文档字符串不计入，补充说明不会让文件或函数“变长”；
+    跨多行的字符串字面量（例如提示词常量）每一行都计入。
+    """
+    token_lines = {
+        line
+        for token in tokenize.generate_tokens(io.StringIO(text).readline)
+        if token.type not in _IGNORED_TOKENS
+        for line in range(token.start[0], token.end[0] + 1)
+    }
+    return frozenset(token_lines - _docstring_lines(tree))
 
 
 def _logical_lines(text: str) -> int:
@@ -185,6 +222,7 @@ def _symbol_records(module: ModuleSource) -> list[dict[str, Any]]:
                 continue
             qualname = ".".join((*parents, node.name))
             end_line = node.end_lineno or node.lineno
+            code_lines = sum(1 for line in module.code_lines if node.lineno <= line <= end_line)
             record: dict[str, Any] = {
                 "id": f"{module.name}:{qualname}",
                 "module": module.name,
@@ -192,7 +230,8 @@ def _symbol_records(module: ModuleSource) -> list[dict[str, Any]]:
                 "qualname": qualname,
                 "kind": "class" if isinstance(node, ast.ClassDef) else "function",
                 "line": node.lineno,
-                "lines": end_line - node.lineno + 1,
+                "lines": code_lines,
+                "physical_lines": end_line - node.lineno + 1,
                 "documented": ast.get_docstring(node, clean=False) is not None,
             }
             if isinstance(node, _FUNCTION_NODES):
@@ -405,6 +444,7 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
             "module": module.name,
             "path": module.path,
             "physical_lines": len(module.text.splitlines()),
+            "code_lines": len(module.code_lines),
             "logical_lines": _logical_lines(module.text),
             "documented": ast.get_docstring(module.tree, clean=False) is not None,
         }
@@ -415,6 +455,9 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
         "spec_version": REPORT_VERSION,
         "metric_definition": {
             "physical_lines": "splitlines 后的源码行数",
+            "code_lines": (
+                "含有代码Token的行数，不含注释、空行和文档字符串；文件与符号的长度阈值按此计"
+            ),
             "logical_lines": "至少包含一个非注释、非布局 Token 的源码行数",
             "decision_complexity": (
                 "函数基础值1，加 if/for/while/条件表达式/推导式、布尔分支、"
@@ -436,6 +479,7 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
         "summary": {
             "source_files": len(module_rows),
             "physical_lines": sum(row["physical_lines"] for row in module_rows),
+            "code_lines": sum(row["code_lines"] for row in module_rows),
             "logical_lines": sum(row["logical_lines"] for row in module_rows),
             "documented_modules": sum(row["documented"] for row in module_rows),
             "classes": sum(record["kind"] == "class" for record in symbols),
@@ -461,9 +505,9 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
         "undocumented_high_risk_callables": undocumented_high_risk,
         "oversized_files": sorted(
             (
-                {"path": row["path"], "lines": row["physical_lines"]}
+                {"path": row["path"], "lines": row["code_lines"]}
                 for row in module_rows
-                if row["physical_lines"] > FILE_LINE_THRESHOLD
+                if row["code_lines"] > FILE_LINE_THRESHOLD
             ),
             key=lambda row: row["path"],
         ),
