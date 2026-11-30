@@ -4,7 +4,6 @@
 因此修改这类已有文件时只能拒绝。本代际记录任意普通权限位（0～0777，特殊位仍拒绝），
 只在一笔事务涉及0644/0755以外的权限时使用；其余事务仍生成原代际，字节与摘要不变。
 两条Snapshot路线各有一个新Plan版本：v3承接原Snapshot（v1），v4承接Snapshot v2（v2）。
-Git交付不接受本代际的事务（见product_config/git_delivery_source.py）。
 """
 
 from __future__ import annotations
@@ -33,6 +32,7 @@ from harnessix.execution.contracts import canonical_digest
 
 # 普通权限位；setuid、setgid、sticky位在观察文件时拒绝，不进入合同。
 PermissionMode = Annotated[int, Field(ge=0, le=0o777)]
+# 原代际合同能表示的两种权限；一笔事务只涉及它们时不使用本代际。
 GIT_REPRESENTABLE_MODES = frozenset({0o644, 0o755})
 
 
@@ -42,6 +42,8 @@ class WorkspaceFileVersionV2(WorkspaceFileVersion):
     mode: PermissionMode | None = None  # type: ignore[assignment]
 
 
+# 保留权限代际的文件修改：前后像是WorkspaceFileVersionV2，权限可以是任意普通权限位；
+# 其余字段与校验同WorkspaceMutation。
 class WorkspaceMutationV2(WorkspaceMutation):
     version_type: ClassVar[type[WorkspaceFileVersion]] = WorkspaceFileVersionV2
     before: WorkspaceFileVersionV2
@@ -72,6 +74,7 @@ class WorkspaceTransactionPlanV4(WorkspaceTransactionPlanV2):
     )
 
 
+# 计划为WorkspaceTransactionPlanV3的事务记录；状态字段与校验沿用原记录。
 class WorkspaceTransactionRecordV3(WorkspaceTransactionRecord):
     spec_version: Literal["harnessix.workspace-transaction-record/v3"] = (
         "harnessix.workspace-transaction-record/v3"  # type: ignore[assignment]
@@ -79,6 +82,7 @@ class WorkspaceTransactionRecordV3(WorkspaceTransactionRecord):
     plan: WorkspaceTransactionPlanV3
 
 
+# 计划为WorkspaceTransactionPlanV4的事务记录；状态字段与校验沿用v2记录。
 class WorkspaceTransactionRecordV4(WorkspaceTransactionRecordV2):
     spec_version: Literal["harnessix.workspace-transaction-record/v4"] = (
         "harnessix.workspace-transaction-record/v4"  # type: ignore[assignment]
@@ -98,11 +102,13 @@ class WorkspaceStoredRecordV4(WorkspaceStoredRecord):
     ]
 
 
+# 保留权限代际的Diff条目：前后版本可带任意普通权限位；其余同WorkspaceDiffEntry。
 class WorkspaceDiffEntryV2(WorkspaceDiffEntry):
     before: WorkspaceFileVersionV2
     after: WorkspaceFileVersionV2
 
 
+# 保留权限代际事务的审阅Diff文档：条目是WorkspaceDiffEntryV2；其余同WorkspaceDiffDocument。
 class WorkspaceDiffDocumentV2(WorkspaceDiffDocument):
     spec_version: Literal["harnessix.workspace-diff/v2"] = "harnessix.workspace-diff/v2"  # type: ignore[assignment]
     entries: tuple[WorkspaceDiffEntryV2, ...] = Field(
@@ -125,6 +131,7 @@ def needs_preserved_modes(modes: list[int | None]) -> bool:
 
 
 def _record_type(plan: WorkspaceTransactionPlan) -> type[PreservedModeRecord]:
+    """按计划的精确类型选择记录类型；不是保留权限代际的计划时抛出ValueError。"""
     if type(plan) is WorkspaceTransactionPlanV3:
         return WorkspaceTransactionRecordV3
     if type(plan) is WorkspaceTransactionPlanV4:
@@ -143,6 +150,7 @@ def _validated_record(
 
 
 def new_preserved_mode_record(plan: PreservedModePlan) -> PreservedModeRecord:
+    """为保留权限代际的计划构造初始的`prepared`记录；记录类型随计划类型（V3或V4）。"""
     return _validated_record(
         _record_type(plan),
         dict(

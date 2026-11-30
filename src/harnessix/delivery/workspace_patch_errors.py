@@ -13,6 +13,9 @@ from uuid import UUID
 from harnessix.domain.errors import KernelError
 from harnessix.execution.public_tool_contracts import MAX_WORKSPACE_PATCH_FILES
 
+# 进程内来源标记：只有本模块的工厂函数把它们挂到错误上，`is_*`谓词据此区分“内置规划器给出的
+# 拒绝”与别处构造的同类型异常。网关只把带标记的拒绝转成给模型的失败结果并关闭计划。
+# 这不是安全边界：同进程的代码可以伪造。
 _SHA_MISMATCH_ORIGIN = object()
 _NO_CHANGE_ORIGIN = object()
 _PREPARATION_ORIGIN = object()
@@ -29,7 +32,13 @@ PLANNER_EDIT_REJECTIONS = frozenset(
 
 
 class _LocatedPatchRejection(KernelError):
-    """尚未执行的Patch拒绝；file_index是模型所发files数组中的下标，未定位时为None。"""
+    """尚未执行的Patch拒绝；file_index是模型所发files数组中的下标，未定位时为None。
+
+    Attributes:
+        file_index: 出错的文件项在files数组里的下标，由`locating_patch_file`填入。
+        review_plan_id: 抛出这次拒绝的Review所针对的计划ID，由内置Review Provider填入；
+            网关只承认与当前计划相同的拒绝。
+    """
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(code, message)
@@ -38,6 +47,12 @@ class _LocatedPatchRejection(KernelError):
 
 
 class WorkspacePatchPreconditionError(_LocatedPatchRejection):
+    """文件项的`expected_sha256`与文件当前内容不符；补丁没有执行。
+
+    错误码是`workspace_patch_precondition_failed`，正文是写给模型的固定英文说明。
+    只有内置规划器抛出的实例带来源标记，见`is_workspace_patch_sha_mismatch`。
+    """
+
     def __init__(self) -> None:
         super().__init__(
             "workspace_patch_precondition_failed",
@@ -49,18 +64,30 @@ class WorkspacePatchPreconditionError(_LocatedPatchRejection):
 
 
 def _sha_mismatch_error() -> WorkspacePatchPreconditionError:
+    """构造带来源标记的SHA不符拒绝；只供内置补丁规划使用。"""
     error = WorkspacePatchPreconditionError()
     error._sha_origin = _SHA_MISMATCH_ORIGIN
     return error
 
 
 def is_workspace_patch_sha_mismatch(error: object) -> bool:
+    """该错误是否是内置规划器给出的SHA不符拒绝：类型精确，且带本模块的来源标记。"""
     return (
         type(error) is WorkspacePatchPreconditionError and error._sha_origin is _SHA_MISMATCH_ORIGIN
     )
 
 
 class WorkspacePatchNoChangeError(_LocatedPatchRejection):
+    """文件项不会产生任何变化（文件已经是所给的内容）；补丁没有执行。
+
+    错误码是`delivery_no_change`。
+
+    Attributes:
+        unchanged_path: 无变化的文件的规范路径。
+        unchanged_sha256: 该文件当前内容的摘要。
+        unchanged_mode: 该文件当前的权限。
+    """
+
     def __init__(self) -> None:
         super().__init__(
             "delivery_no_change",
@@ -74,6 +101,7 @@ class WorkspacePatchNoChangeError(_LocatedPatchRejection):
 
 
 def _no_change_error(path: str, sha256: str, mode: int) -> WorkspacePatchNoChangeError:
+    """构造带来源标记的无变化拒绝，并记下是哪个文件、它当前的摘要与权限。"""
     error = WorkspacePatchNoChangeError()
     error._no_change_origin = _NO_CHANGE_ORIGIN
     error.unchanged_path = path
@@ -83,6 +111,7 @@ def _no_change_error(path: str, sha256: str, mode: int) -> WorkspacePatchNoChang
 
 
 def is_workspace_patch_no_change(error: object) -> bool:
+    """该错误是否是内置规划器给出的无变化拒绝：类型精确，且带本模块的来源标记。"""
     return (
         type(error) is WorkspacePatchNoChangeError and error._no_change_origin is _NO_CHANGE_ORIGIN
     )
@@ -97,6 +126,7 @@ class WorkspacePatchPreparationError(_LocatedPatchRejection):
 
 
 def workspace_patch_preparation_error(code: str, message: str) -> WorkspacePatchPreparationError:
+    """构造带来源标记的规划期拒绝；`message`是写给模型的说明，不得包含文件内容。"""
     error = WorkspacePatchPreparationError(code, message)
     error._preparation_origin = _PREPARATION_ORIGIN
     return error
@@ -123,6 +153,7 @@ def unexecuted_planning_error(error: KernelError) -> WorkspacePatchPreparationEr
 
 
 def is_workspace_patch_preparation_error(error: object) -> bool:
+    """该错误是否是内置规划器给出的规划期拒绝：类型精确，且带本模块的来源标记。"""
     return (
         type(error) is WorkspacePatchPreparationError
         and error._preparation_origin is _PREPARATION_ORIGIN

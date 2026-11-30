@@ -25,6 +25,7 @@ class ActionOutputBudget(ExecutionContract):
     timeout_seconds: float = Field(default=10.0, ge=0.001, le=30.0)
 
 
+# 本包唯一使用的预算实例：执行器返回值的校验与网关的输出投影都以它为限。
 DEFAULT_OUTPUT_BUDGET = ActionOutputBudget()
 
 

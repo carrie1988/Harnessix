@@ -14,6 +14,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome
 from harnessix.trusted_actions.output_budget import DEFAULT_OUTPUT_BUDGET, bounded_projection
 
+# 执行器返回值被拒的有限原因：不合合同、超出输出预算、超过处理期限。
 OutcomeRejectionReason = Literal["invalid", "limit", "timeout"]
 
 

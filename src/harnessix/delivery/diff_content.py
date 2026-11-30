@@ -1,4 +1,11 @@
-"""Workspace与Git共享唯一完整Diff编码；内容不携带事务身份、批准或业务认证。"""
+"""Workspace事务审阅Diff的内容编码：由一组文件修改与只读Blob端口生成Diff正文和结构化条目。
+
+输出是纯内容：不携带事务身份、批准或业务认证，调用方（`diff.py`）负责把它绑定到事务与计划指纹。
+正文是类unified diff的文本，每段以`diff --harnessix`开头；二进制文件、密钥与证书文件只写前后
+摘要；内容相同的一删一增在候选唯一时合并为重命名。
+
+本模块不读磁盘，不核对路径或归属。
+"""
 
 from __future__ import annotations
 
@@ -44,6 +51,7 @@ class _Output:
     size: int = 0
 
     def append(self, chunk: str) -> None:
+        """追加一段正文并累计其UTF-8字节数；超过上限时抛出`DiffContentLimitError`。"""
         size = len(chunk.encode("utf-8", errors="strict"))
         if self.limit is not None and self.size + size > self.limit:
             raise DiffContentLimitError()
@@ -66,8 +74,25 @@ def build_diff_content(
 
     new_directories是发布时会补建的父目录：目录不是文件成员，没有自己的Diff段，
     在全部文件段之前各占一行`new directory <路径>`，审阅者据此看到完整的文件系统效果。
-    hide_key_files只由Workspace事务传True：密钥与证书文件（.key、.pem、.p12、.pfx）的段只写前后摘要，
-    不写正文（ADR 0172）；Git树Diff不变。
+    hide_key_files为True时，密钥与证书文件（.key、.pem、.p12、.pfx）的段只写前后摘要，
+    不写正文（ADR 0172）。
+
+    Args:
+        mutations: 事务的文件修改。
+        read_blob: 按摘要读取前后像正文。
+        max_utf8_bytes: 正文的字节上限；None表示不在这里设限，由调用方的文档合同校验。
+        checkpoint: 生成期间反复调用的取消与期限检查。
+        missing_newline_markers: 为True时只按LF分行，并为末行没有换行符的文件写出
+            “No newline at end of file”标记。
+        new_directories: 发布时会补建的父目录。
+        hide_key_files: 是否隐藏密钥与证书文件的正文。
+
+    Returns:
+        按路径排序的结构化条目、Diff正文及其字节数与SHA-256。
+
+    Raises:
+        ValueError: 参数类型或范围不合法。
+        DiffContentLimitError: 正文超过`max_utf8_bytes`。
     """
 
     if (
@@ -198,6 +223,7 @@ def _blob(reader: Callable[[str], bytes], digest: str | None) -> bytes:
 
 
 def _text(body: bytes) -> str | None:
+    """把正文解码为文本；含NUL字节或不是合法UTF-8时按二进制处理，返回None。"""
     if b"\0" in body:
         return None
     try:
@@ -207,7 +233,11 @@ def _text(body: bytes) -> str | None:
 
 
 def _lines(text: str, lf_only: bool) -> list[str]:
-    """旧表示保留原分行；Git表示仅以LF分行，不误把CR或Unicode分隔符当EOF。"""
+    """把文本分行并保留行尾。
+
+    lf_only为False时用`str.splitlines`（CR与Unicode行分隔符也算行尾）；为True时只以LF分行，
+    不把CR或Unicode分隔符当成行尾。
+    """
     if not lf_only:
         return text.splitlines(keepends=True)
     with StringIO(text, newline="\n") as reader:
@@ -222,6 +252,10 @@ def _section(
     *,
     hidden: bool = False,
 ) -> Iterator[str]:
+    """逐片产出一个文件的Diff段：段首行、权限变化行，然后是正文差异或一行摘要。
+
+    隐藏正文的文件与二进制文件只写前后摘要，不写差异。
+    """
     yield f"diff --harnessix a/{mutation.path} b/{mutation.path}\n"
     if mutation.before.mode != mutation.after.mode:
         if mutation.before.mode is None:

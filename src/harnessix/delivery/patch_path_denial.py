@@ -19,6 +19,7 @@ from harnessix.workspace.paths import (
     path_comparison_key,
 )
 
+# 一条拒绝说明里最多列出的文件项数。
 MAX_LISTED_DENIALS = 4
 _NOT_A_WORKSPACE_PATH = (
     "its path is not a workspace path; use a path relative to the workspace root such as "
@@ -60,6 +61,7 @@ def denied_patch_entries(files: object, platform: PlatformKind) -> tuple[str, ..
 def _entry_reason(
     path: str, platform: PlatformKind, index: int, first_use: dict[str, int]
 ) -> str | None:
+    """一个文件项的路径不能写的原因；可以写时为None，并登记它的比较键供后面的项判重。"""
     try:
         normalized = normalize_workspace_path(path, platform)
     except KernelError:

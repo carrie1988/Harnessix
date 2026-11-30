@@ -29,8 +29,11 @@ from harnessix.execution.public_tool_contracts import (
 from harnessix.patches.contracts import ExactEdit
 from harnessix.tools.contracts import Revision
 
+# 一次补丁调用里content、old_text与new_text的UTF-8字节总和上限；也是单个content的上限。
 MAX_WORKSPACE_PATCH_INPUT_BYTES = 512 * 1024
+# Review JSONL全文的字节上限。
 MAX_WORKSPACE_ACTION_REVIEW_BYTES = 1024 * 1024
+# Review正文每个分块的字符数上限。
 MAX_REVIEW_CHUNK_CHARACTERS = 3000
 
 
@@ -59,6 +62,7 @@ _SHA_SOURCE = "expected_sha256 is the content_sha256 that read_file returned for
 
 
 def _operation_shape_problem(item: WorkspacePatchFile) -> str | None:
+    """文件项缺了哪些必填字段、多了哪些不该给的字段；合规时为None。返回写给模型的英文说明。"""
     required, forbidden, usage = _OPERATION_FIELDS[item.operation]
     missing = [name for name in required if getattr(item, name) is None]
     unexpected = [name for name in forbidden if getattr(item, name) is not None]
@@ -71,6 +75,9 @@ def _operation_shape_problem(item: WorkspacePatchFile) -> str | None:
     return f"this {item.operation} entry {' and '.join(found)}; {'; '.join(hints)}"
 
 
+# 模型为一个文件提交的修改意图。由Router按输入合同解码；resolve_workspace_patch据它声明资源，
+# Planner据它算出事务成员。校验器保证：content是不含异常控制字符的UTF-8文本；四种操作各自
+# 必须给出与不得给出的字段组合（见_OPERATION_FIELDS）。
 class WorkspacePatchFile(ContractModel):
     """一个带来源前置条件的创建、精确编辑、完整替换或删除意图。"""
 
@@ -147,6 +154,7 @@ class WorkspacePatchFile(ContractModel):
     @field_validator("content")
     @classmethod
     def safe_utf8_text(cls, value: str | None) -> str | None:
+        """校验content是不超过上限的合法UTF-8文本，且不含制表、回车、换行以外的控制字符。"""
         if value is None:
             return None
         try:
@@ -162,6 +170,7 @@ class WorkspacePatchFile(ContractModel):
 
     @model_validator(mode="after")
     def operation_shape(self) -> Self:
+        """校验该操作必须给出的字段都有、不得给出的字段都没有。"""
         problem = _operation_shape_problem(self)
         if problem is not None:
             raise PydanticCustomError("harnessix_workspace_patch_operation_shape", problem)
@@ -177,6 +186,9 @@ def _content_error() -> PydanticCustomError:
     )
 
 
+# 内置补丁Tool的输入：一批文件修改。规范化后的JSON冻结在Route计划的调用参数里，
+# 审批前的事务规划与执行时的核对都从它重新推出事务成员。
+# 校验器保证：同一路径只出现一次；全部正文与编辑文本的总字节不超过上限。
 class WorkspacePatchInput(ContractModel):
     """模型可见的多文件事务提案；宿主持有事务、租约和Artifact身份。"""
 
@@ -190,6 +202,7 @@ class WorkspacePatchInput(ContractModel):
 
     @model_validator(mode="after")
     def bounded_unique_files(self) -> Self:
+        """校验同一路径只出现一次，且全部正文与编辑文本的总字节不超过上限。"""
         total = sum(
             len((item.content or "").encode("utf-8"))
             + sum(
@@ -263,6 +276,7 @@ class WorkspaceActionReviewSummaryV2(WorkspaceActionReviewSummary):
     )
 
 
+# 保留权限代际的Review文件记录：条目是WorkspaceDiffEntryV2；其余同WorkspaceActionReviewEntry。
 class WorkspaceActionReviewEntryV2(WorkspaceActionReviewEntry):
     entry: WorkspaceDiffEntryV2
 
@@ -276,6 +290,11 @@ _RECORD_ADAPTER_V2: TypeAdapter[WorkspaceActionReviewRecordV2] = TypeAdapter(
 )
 
 
+# 一份Review的完整文档：首记录、每个文件一条元数据、若干正文分块。由
+# build_workspace_action_review从完整Diff生成，编码为JSONL后作为Artifact发布；
+# parse_workspace_action_review把JSONL严格还原。事务执行器以JSONL的SHA-256作为结论的
+# artifact_sha256。校验器保证：条目数与首记录一致，条目与分块的序号连续，分块拼出的正文与
+# 首记录声明的字节数和摘要一致。
 class WorkspaceActionReviewDocument(ContractModel):
     """可重建原Diff且满足Artifact单记录和总量边界的JSONL文档。"""
 
@@ -285,6 +304,7 @@ class WorkspaceActionReviewDocument(ContractModel):
 
     @model_validator(mode="after")
     def complete_document(self) -> Self:
+        """校验条目数、条目与分块的序号连续，以及分块拼出的正文与首记录声明的字节数和摘要一致。"""
         text = "".join(item.text for item in self.chunks)
         encoded = text.encode("utf-8")
         if (
@@ -299,6 +319,11 @@ class WorkspaceActionReviewDocument(ContractModel):
         return self
 
     def to_jsonl(self) -> bytes:
+        """编码为规范JSONL：首记录、各文件记录、各正文分块依次各占一行。
+
+        Raises:
+            ValueError: 全文超过`MAX_WORKSPACE_ACTION_REVIEW_BYTES`。
+        """
         from harnessix.delivery.review_jsonl import encode_review_records
 
         return encode_review_records(
@@ -308,6 +333,7 @@ class WorkspaceActionReviewDocument(ContractModel):
         )
 
 
+# 保留权限代际的Review文档：首记录与文件记录用各自的v2类型，完整性校验沿用原文档。
 class WorkspaceActionReviewDocumentV2(WorkspaceActionReviewDocument):
     summary: WorkspaceActionReviewSummaryV2
     entries: tuple[WorkspaceActionReviewEntryV2, ...]
@@ -390,6 +416,7 @@ def parse_workspace_action_review(body: bytes) -> WorkspaceActionReviewDocument:
 
 
 def _chunks(text: str) -> tuple[str, ...]:
+    """把正文按字符数切成不超过`MAX_REVIEW_CHUNK_CHARACTERS`的分块；拼接起来就是原文。"""
     return tuple(
         text[index : index + MAX_REVIEW_CHUNK_CHARACTERS]
         for index in range(0, len(text), MAX_REVIEW_CHUNK_CHARACTERS)

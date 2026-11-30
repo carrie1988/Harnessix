@@ -47,6 +47,16 @@ class ActionTransitionCommitMixin:
         reconciliation: ReconciliationConclusion | None = None,
         occurred_at: datetime | None = None,
     ) -> ActionRouteSnapshot:
+        """在调用方已开启的事务里把Route从`expected`之一迁到`target`，并追加一条审计事件。
+
+        三重保护：当前状态必须在`expected`内；迁移必须在`ALLOWED_ROUTE_TRANSITIONS`里；
+        更新语句以状态、序号与最后事件摘要为条件（CAS），期间被别的连接改过则影响0行。
+        事务的开启、提交与回滚由调用方负责，迁移因此可以与Operation记录同事务提交。
+
+        Raises:
+            KernelError: `action_route_conflict`状态不在预期内或并发变化；
+                `action_route_transition`该迁移不被状态机允许。
+        """
         current = self.load(plan_id)
         if current.state not in expected:
             raise KernelError("action_route_conflict", "Action状态与预期不一致")
@@ -117,6 +127,22 @@ class ActionTransitionStoreMixin(ActionTransitionCommitMixin):
         reconciliation: ReconciliationConclusion | None = None,
         occurred_at: datetime | None = None,
     ) -> ActionRouteSnapshot:
+        """在独立事务里做一次Route状态迁移并追加审计事件，返回迁移后的投影。
+
+        用于不涉及Operation的迁移（审批决定、未开始计划的结束、转人工处置）；执行与对账的迁移经
+        `claim_operation`和`complete_operation`，与Operation记录同事务提交。审批、执行器、摘要与
+        错误码等参数原样写入审计事件。
+
+        Args:
+            plan_id: 计划ID。
+            expected: 允许的当前状态；Route不在其中则拒绝。
+            target: 目标状态。
+
+        Raises:
+            KernelError: `action_route_not_found`；`action_route_conflict`当前状态不在`expected`内
+                或并发变化；`action_route_transition`该迁移不被状态机允许；
+                宿主所有权失效时见`runtime_owner`。
+        """
         expected_set = frozenset(expected)
         try:
             self._db.execute("BEGIN IMMEDIATE")

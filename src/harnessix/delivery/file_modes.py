@@ -10,7 +10,13 @@ _SPECIAL_BITS = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
 
 
 def observed_permission_mode(st_mode: int) -> int:
-    """setuid、setgid、sticky位会改变执行身份或目录语义，Workspace事务不处理这类文件。"""
+    """返回`st_mode`里的普通权限位（0～0777）；带setuid、setgid或sticky位的文件拒绝。
+
+    setuid、setgid、sticky位会改变执行身份或目录语义，Workspace事务不处理这类文件。
+
+    Raises:
+        KernelError: `delivery_metadata_unsupported`，文件带有特殊权限位。
+    """
     if st_mode & _SPECIAL_BITS:
         raise KernelError(
             "delivery_metadata_unsupported", "Workspace事务不支持带setuid、setgid或sticky位的文件"

@@ -1,4 +1,12 @@
-"""Windows本地NTFS文件成员端口；复用同一Workspace事务状态机和只观察恢复。"""
+"""Windows本地NTFS文件成员端口；复用同一Workspace事务状态机和只观察恢复。
+
+提供与POSIX端口（`filesystem.py`）对应的三件事：观察一个成员的当前版本，应用一个成员的修改，
+回滚后清理空目录。操作期间持有父目录链上每一段的句柄，不跟随Junction等Reparse Point；替换文件
+用同目录的临时文件加按句柄改名。只支持Windows 11起、本地固定NTFS卷上的Workspace；文件权限
+一律按0644记录。
+
+本模块不推进事务记录，也不判断成员该不该写：这些在`filesystem.py`的状态机里。
+"""
 
 from __future__ import annotations
 

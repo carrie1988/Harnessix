@@ -1,4 +1,16 @@
-"""统一可信Action路由：定义版本化数据合同及其跨字段一致性校验。"""
+"""统一可信Action路由的数据合同：Tool绑定、调用、Route计划、执行结果、审计事件与状态机词汇。
+
+一条Route的一生：规划把一次调用冻结为`ActionRoutePlan`，按策略落在`denied`、`pending_approval`
+或`ready`；批准后经Claim进入`running`；执行器给出确定结论则到`succeeded`或`failed`，写效果可能
+已发生但无法确定则到`unknown`，此后只能经`reconciling`对账，对不出结论的转`manual_intervention`
+交人工处置。合法迁移见`ALLOWED_ROUTE_TRANSITIONS`。
+
+合同都是冻结的严格模型。摘要字段（`binding_digest`、`fingerprint`、`digest`）由本模块的函数计算，
+并在各自的校验器里复核：改动任一字段后对象不再能通过校验。
+
+本模块不负责：持久化与状态迁移（`store.py`、`transition_store.py`）、策略判定（`policy.py`）、
+执行与对账（`operation_router.py`）。
+"""
 
 from __future__ import annotations
 
@@ -22,6 +34,7 @@ from harnessix.execution.contracts import (
 )
 from harnessix.tools.contracts import Revision
 
+# Action声明要触碰的资源种类与访问方式；合法组合由CanonicalActionResource的校验器限定。
 ActionResourceKind = Literal[
     "workspace",
     "process",
@@ -31,7 +44,12 @@ ActionResourceKind = Literal[
     "external",
 ]
 ActionResourceAccess = Literal["read", "write", "execute", "connect", "use", "update"]
+# 执行结果不确定时，Tool的副作用靠什么核对：
+# none——只读Tool，没有副作用需要核对；
+# durable_ledger——执行器自己有持久账本（例如Workspace事务账本），对账读这份账本；
+# external_reconcile——效果发生在外部系统，计划携带external_action_id供执行器向外部核对。
 RecoveryMode = Literal["none", "durable_ledger", "external_reconcile"]
+# Route的状态。unknown表示写效果可能已经发生但无法确定：只能对账，绝不重新执行。
 ActionRouteState = Literal[
     "denied",
     "pending_approval",
@@ -43,14 +61,18 @@ ActionRouteState = Literal[
     "reconciling",
     "manual_intervention",
 ]
+# 执行器（首次执行或对账）给出的结论，与Route的同名状态一一对应。
 ReconciliationConclusion = Literal["succeeded", "failed", "unknown", "manual_intervention"]
 
+# 不再有任何迁移的状态。
 TERMINAL_ROUTE_STATES = frozenset({"denied", "succeeded", "failed", "manual_intervention"})
 
 # 执行前复核发现批准时绑定的Workspace事实已变化；此时计划尚未执行（ADR 0142）。
 STALE_PLAN_CODE = "execution_plan_stale"
 # 本轮在调用开始前结束：计划从未规划、仍待审批或已批准未Claim，确定没有效果（Beta Issue #37）。
 UNSTARTED_PLAN_CODE = "action_not_started"
+# Route状态机：键是当前状态，值是允许迁入的状态。Store在每次迁移时据此拒绝非法迁移，
+# 因此“终态不可离开”“unknown不能回到running”由这张表保证，而不是由调用方自觉。
 ALLOWED_ROUTE_TRANSITIONS: dict[str, frozenset[str]] = {
     "pending_approval": frozenset({"ready", "denied"}),
     # ready→failed只用于尚未Claim、确定没有效果的结束：执行前复核发现计划已过期（STALE_PLAN_CODE），
@@ -66,15 +88,22 @@ ALLOWED_ROUTE_TRANSITIONS: dict[str, frozenset[str]] = {
 }
 
 
+# 一项规范化的Action资源：“这次调用以何种方式触碰什么”。由Tool的Resolver在规划时声明，
+# 策略据其种类与访问方式判定风险，Route计划与审计事件以资源集合的摘要绑定它们。
+# 标识与属性只以SHA-256出现，合同不携带路径、命令或地址原文。
+# 校验器限定资源种类与访问方式的合法组合。
 class CanonicalActionResource(ExecutionContract):
     spec_version: Literal["harnessix.action-resource/v1"] = "harnessix.action-resource/v1"
     kind: ActionResourceKind
     access: ActionResourceAccess
+    # 资源标识（如Workspace路径、外部服务ID）的规范JSON摘要。
     identifier_sha256: Revision
+    # 本次操作在该资源上的属性（如操作类型、期望摘要、权限）的规范JSON摘要。
     attributes_sha256: Revision
 
     @model_validator(mode="after")
     def compatible_kind_and_access(self) -> Self:
+        """校验访问方式属于该资源种类允许的集合，例如process只能execute、network只能connect。"""
         allowed: dict[str, frozenset[str]] = {
             "workspace": frozenset({"read", "write", "execute"}),
             "process": frozenset({"execute"}),
@@ -88,22 +117,32 @@ class CanonicalActionResource(ExecutionContract):
         return self
 
 
+# 宿主为一个Tool签发的可信绑定：来源、版本、描述指纹、输入Schema摘要、效果类别、风险等级、
+# 恢复方式与执行器身份。由注册该Tool的宿主代码经build_trusted_tool_binding构造；Router注册时保存，
+# 规划时整体冻结进ActionRoutePlan，执行前要求注册表里的绑定与计划里的完全相同。
+# 效果类别与风险等级只来自这里：策略不读取模型或调用方自报的风险。
+# 校验器保证：只读Tool的recovery_mode是none，有副作用的Tool必须声明一种恢复方式；
+# binding_digest等于其余字段的规范摘要。
 class TrustedToolBinding(ExecutionContract):
     spec_version: Literal["harnessix.trusted-tool-binding/v1"] = "harnessix.trusted-tool-binding/v1"
+    # 来源种类与该来源内的稳定ID；(source, source_id, tool)是Router注册表的键。
     source: ToolSourceKind
     source_id: str = Field(min_length=1, max_length=256)
     tool: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,255}$")
     tool_version: str = Field(min_length=1, max_length=128)
+    # 模型可见Tool描述的指纹；描述有任何变化即视为另一份合同，旧计划与旧批准不再适用。
     tool_fingerprint: Revision
     input_schema_sha256: Revision
     effect_class: EffectClass
     risk_level: RiskLevel
     recovery_mode: RecoveryMode
+    # 执行器的稳定身份；写入审计事件，部分策略与公开输出合同按它识别产品内置执行器。
     executor_id: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
     binding_digest: Revision
 
     @model_validator(mode="after")
     def secure_recovery_contract(self) -> Self:
+        """校验来源与版本非空白、恢复方式与效果类别相符，以及binding_digest与其余字段一致。"""
         if not self.source_id.strip() or not self.tool_version.strip():
             raise ValueError("Tool来源与版本不能为空白")
         if self.effect_class is EffectClass.READ_ONLY and self.recovery_mode != "none":
@@ -121,6 +160,7 @@ class TrustedToolBinding(ExecutionContract):
 
 
 def trusted_tool_binding_digest(binding: TrustedToolBinding) -> str:
+    """计算绑定除`binding_digest`外全部字段的规范JSON摘要。"""
     return canonical_digest(
         binding.model_dump(mode="json", exclude={"binding_digest"}, warnings="error")
     )
@@ -139,6 +179,15 @@ def build_trusted_tool_binding(
     recovery_mode: RecoveryMode,
     executor_id: str,
 ) -> TrustedToolBinding:
+    """由宿主给定的字段构造一个已校验的Tool绑定，并填入正确的`binding_digest`。
+
+    宿主代码都应经这里构造绑定，不要自己计算摘要。
+
+    Raises:
+        pydantic.ValidationError: 字段不合法，或恢复方式与效果类别不相符
+            （只读Tool声明了恢复方式，或有副作用的Tool声明为`none`）。
+    """
+    # 先用未校验的对象算出摘要，再经完整校验构造正式对象；未校验的对象不离开本函数。
     candidate = TrustedToolBinding.model_construct(
         _fields_set=None,
         source=source,
@@ -159,10 +208,15 @@ def build_trusted_tool_binding(
     )
 
 
+# 一次Tool调用的请求：哪个来源、按哪份Tool合同、以什么参数调用。Agent网关从持久的线程、轮次与
+# 调用身份导出invocation_id与幂等键（agent_gateway_invocation.py），不接受模型提供的计划或幂等
+# 身份；扩展经ExtensionActionPort提交，来源由端口固定。Router规划时消费它：同一invocation_id
+# 只对应一份计划，重复提交返回原计划。校验器只拒绝空白的来源、版本与幂等键。
 class CodingActionInvocation(ExecutionContract):
     spec_version: Literal["harnessix.coding-action-invocation/v1"] = (
         "harnessix.coding-action-invocation/v1"
     )
+    # 同时是Route计划与Execution Plan的plan_id。
     invocation_id: UUID = Field(default_factory=uuid4)
     source: ToolSourceKind
     source_id: str = Field(min_length=1, max_length=256)
@@ -170,10 +224,12 @@ class CodingActionInvocation(ExecutionContract):
     tool_version: str = Field(min_length=1, max_length=128)
     tool_fingerprint: Revision
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
+    # 非幂等写与破坏性Tool必须提供，否则规划拒绝。
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
     @model_validator(mode="after")
     def non_blank_identity(self) -> Self:
+        """校验来源ID、Tool版本与幂等键（若有）不是纯空白。"""
         if not self.source_id.strip() or not self.tool_version.strip():
             raise ValueError("Action调用来源与版本不能为空白")
         if self.idempotency_key is not None and not self.idempotency_key.strip():
@@ -181,18 +237,28 @@ class CodingActionInvocation(ExecutionContract):
         return self
 
 
+# 一次调用被冻结后的完整计划：调用、Tool绑定、规范资源，以及Execution Plan（Workspace快照、环境、
+# Secret版本、Sandbox、策略决定、能力证据）。由planning.plan_action在规划时构造并写入审计库，
+# 此后不可变：审批、执行、对账与恢复都只引用这一份，Router的批准检查点绑定其中
+# Execution Plan的指纹。
+# 校验器保证：资源按规范顺序排列且唯一；调用、绑定与Execution Intent描述同一个Tool、同一组参数、
+# 同一效果类别与风险等级，plan_id等于invocation_id；只有external_reconcile的Tool带
+# external_action_id；resources_sha256与fingerprint同内容一致。
 class ActionRoutePlan(ExecutionContract):
     spec_version: Literal["harnessix.action-route-plan/v1"] = "harnessix.action-route-plan/v1"
     invocation: CodingActionInvocation
     binding: TrustedToolBinding
     resources: tuple[CanonicalActionResource, ...] = Field(max_length=512)
+    # 全部资源身份（种类、访问方式、两个摘要）的规范摘要；每条审计事件都带着它。
     resources_sha256: Revision
     execution: ExecutionPlanV2
+    # 外部效果的稳定身份，由调用ID与绑定摘要确定性导出；执行器返回的结论必须带回同一个值。
     external_action_id: UUID | None = None
     fingerprint: Revision
 
     @model_validator(mode="after")
     def complete_route_binding(self) -> Self:
+        """校验资源规范排序且唯一，调用、绑定与Execution Plan描述同一意图，摘要与指纹一致。"""
         identities = [
             (item.kind, item.access, item.identifier_sha256, item.attributes_sha256)
             for item in self.resources
@@ -227,43 +293,60 @@ class ActionRoutePlan(ExecutionContract):
 
 
 def action_route_plan_fingerprint(plan: ActionRoutePlan) -> str:
+    """计算Route计划除`fingerprint`外全部字段的规范JSON摘要。"""
     return canonical_digest(plan.model_dump(mode="json", exclude={"fingerprint"}, warnings="error"))
 
 
+# 执行器对一次执行或对账给出的结论。由TrustedActionExecutor返回；Router先做有界校验与公开失败码
+# 归一，再按kind推进Route状态并把摘要写入审计事件，网关据它生成Tool Result。
+# unknown表示写效果可能已发生但无法确定；manual_intervention只能由对账给出，首次执行不得返回。
+# 校验器保证：成功不带error_code，其余结论必须带。
 class ActionExecutionOutcome(ExecutionContract):
     spec_version: Literal["harnessix.action-execution-outcome/v1"] = (
         "harnessix.action-execution-outcome/v1"
     )
     kind: ReconciliationConclusion
+    # 给模型的结构化结果；审计只记录它的摘要，不保存正文。
     output: JsonValue | None = None
+    # 执行器声明的完整输出存档（Artifact）的摘要。
     artifact_sha256: Revision | None = None
+    # 必须等于计划的external_action_id（包括同为空）。
     external_action_id: UUID | None = None
     error_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,127}$")
 
     @model_validator(mode="after")
     def terminal_shape(self) -> Self:
+        """校验error_code当且仅当结论不是succeeded时存在。"""
         if (self.kind == "succeeded") == (self.error_code is not None):
             raise ValueError("Action执行结果与错误字段不一致")
         return self
 
 
+# Route的一次状态迁移，也是审计哈希链上的一环。由Store在迁移的同一SQLite事务里追加，只增不改：
+# 第1条记录规划结果（没有前一状态），之后每条的previous_digest等于前一条的digest。
+# 事件只携带摘要与分类码，不含参数、输出正文或路径；审批人只留SHA-256。
+# 校验器保证：首条没有前驱、其余必须有；审批结果与审批人摘要同时出现或同时为空；digest与内容一致。
 class ActionAuditEvent(ExecutionContract):
     spec_version: Literal["harnessix.action-audit-event/v1"] = "harnessix.action-audit-event/v1"
     plan_id: UUID
     plan_fingerprint: Revision
+    # 同一计划内从1起连续编号。
     sequence: int = Field(ge=1, le=256)
     from_state: ActionRouteState | None
     to_state: ActionRouteState
+    # 计划的resources_sha256。
     resource_sha256: Revision
     policy_id: str = Field(min_length=1, max_length=256)
     policy_version: str = Field(min_length=1, max_length=128)
     approval_outcome: ApprovalOutcome | None = None
     approval_actor_sha256: Revision | None = None
     executor_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    # 终态输出及其存档的摘要；网关公布正文前用它们核对执行器重建的内容。
     output_sha256: Revision | None = None
     artifact_sha256: Revision | None = None
     external_action_id: UUID | None = None
     error_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,127}$")
+    # 本次迁移由对账得出时的结论。
     reconciliation: ReconciliationConclusion | None = None
     occurred_at: AwareDatetime = Field(default_factory=utc_now)
     previous_digest: Revision | None = None
@@ -271,6 +354,7 @@ class ActionAuditEvent(ExecutionContract):
 
     @model_validator(mode="after")
     def complete_audit_event(self) -> Self:
+        """校验哈希链位置（首条无前驱、其余有）、审批字段成对出现，以及digest与其余字段一致。"""
         if self.sequence == 1:
             chain_valid = self.from_state is None and self.previous_digest is None
         else:
@@ -282,9 +366,13 @@ class ActionAuditEvent(ExecutionContract):
 
 
 def action_audit_event_digest(event: ActionAuditEvent) -> str:
+    """计算审计事件除`digest`外全部字段的规范JSON摘要。"""
     return canonical_digest(event.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
+# Route的当前投影：不可变计划加上当前状态、已发生的迁移数与最后一条审计事件的摘要。
+# 由Store读取时组装并与最后一条审计事件核对；Router与网关据state决定下一步。
+# 它不是独立事实：状态只能经Store的迁移改变，每次迁移都追加一条审计事件。
 class ActionRouteSnapshot(ExecutionContract):
     spec_version: Literal["harnessix.action-route-snapshot/v1"] = (
         "harnessix.action-route-snapshot/v1"
@@ -313,6 +401,23 @@ def build_audit_event(
     reconciliation: ReconciliationConclusion | None = None,
     occurred_at: datetime | None = None,
 ) -> ActionAuditEvent:
+    """为计划构造哈希链上的下一条审计事件，并填入正确的`digest`。
+
+    计划身份、资源摘要与策略ID、版本取自`plan`。本函数不写库：由Store在状态迁移的同一事务里
+    追加返回的事件。
+
+    Args:
+        plan: 事件所属的Route计划。
+        sequence: 事件序号，首条为1。
+        from_state: 迁移前的状态；首条为None。
+        to_state: 迁移后的状态。
+        previous_digest: 前一条事件的`digest`；首条为None。
+        approval_actor: 审批人标识原文；事件里只保存它的SHA-256。
+        occurred_at: 事件时间，缺省取当前UTC时间。
+
+    Raises:
+        pydantic.ValidationError: 字段不合法，序号与前驱不匹配，或审批结果与审批人没有成对给出。
+    """
     actor_digest = canonical_digest(approval_actor) if approval_actor is not None else None
     candidate = ActionAuditEvent.model_construct(
         _fields_set=None,

@@ -25,7 +25,11 @@ from harnessix.workspace.leases import WorkspaceLeaseStore
 
 
 class WorkspaceTransactionActionExecutor:
-    """以Workspace Lease逐成员发布；取消后由Router转UNKNOWN且不自动续写。"""
+    """以Workspace Lease逐成员发布；取消后由Router转UNKNOWN且不自动续写。
+
+    补丁与回滚共用的`TrustedActionExecutor`。事务必须已在审批前由各自的Planner保存：执行与对账
+    都只加载它，缺失时不重建。对账只凭磁盘观察给出结论，不写Workspace文件。
+    """
 
     def __init__(
         self,
@@ -37,6 +41,20 @@ class WorkspaceTransactionActionExecutor:
         lease_seconds: float = 300.0,
         after_publish: Callable[[ActionRoutePlan, BaseModel, Path], None] | None = None,
     ) -> None:
+        """装配执行器；不打开也不关闭传入的Store。
+
+        Args:
+            transactions: 事务账本。
+            leases: Workspace租约Store。
+            workspace_root: 由Workspace ID解析根目录。
+            record_loader: 按Route计划与参数加载并核对已保存的事务记录；事务不存在时抛出
+                `delivery_transaction_not_found`。
+            lease_seconds: 一次执行持有Workspace租约的时长（秒），不超过3600。
+            after_publish: 全部成员发布之后、释放租约之前调用的收尾。
+
+        Raises:
+            ValueError: `lease_seconds`不合法。
+        """
         if type(lease_seconds) not in {int, float} or not 0 < lease_seconds <= 3600:
             raise ValueError("Workspace Patch租约时长无效")
         self._transactions = transactions
@@ -52,6 +70,13 @@ class WorkspaceTransactionActionExecutor:
         plan: ActionRoutePlan,
         arguments: BaseModel,
     ) -> ActionExecutionOutcome:
+        """发布该计划对应的事务；实现`TrustedActionExecutor.execute`。
+
+        取得Workspace租约后逐个成员发布，成员之间让出事件循环以接受取消。全部发布后返回
+        `succeeded`：输出是发布摘要（各文件发布后的摘要与Diff预览），`artifact_sha256`是Review
+        JSONL的摘要。发布途中的错误原样抛出，由Router按有副作用的Tool归类为未知效果，之后经
+        `reconcile`核对。租约在任何情况下都会释放。
+        """
         record = self._record_loader(plan, arguments)
         root = self._workspace_root(plan.execution.workspace.workspace_id)
         lease = self._leases.acquire(
@@ -81,6 +106,14 @@ class WorkspaceTransactionActionExecutor:
         plan: ActionRoutePlan,
         arguments: BaseModel,
     ) -> ActionExecutionOutcome:
+        """只凭磁盘观察核对事务的实际进度；实现`TrustedActionExecutor.reconcile`。
+
+        - 全部成员已是后像：`succeeded`，输出与执行成功时相同（`origin`为`recovery`）。
+        - 没有任何成员被写入：`failed`（`delivery_not_applied`）。
+        - 只写了一部分、磁盘与计划对不上，或事务记录不存在：`manual_intervention`。
+
+        不取租约，不写Workspace文件。
+        """
         try:
             record = self._record_loader(plan, arguments)
         except KernelError as error:
@@ -101,6 +134,7 @@ class WorkspaceTransactionActionExecutor:
         *,
         origin: str,
     ) -> ActionExecutionOutcome:
+        """把事务记录的状态换成执行结论；`origin`区分首次执行（`execution`）与对账（`recovery`）。"""
         if record.state == "published":
             diff = build_workspace_diff(record.plan, self._transactions)
             review = build_workspace_action_review(record.plan, diff.entries, diff.text)

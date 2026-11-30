@@ -1,4 +1,15 @@
-"""Trusted Action规划内核：规范化调用并持久化可恢复的确定性Route。"""
+"""Trusted Action规划：规范化调用、解析资源、判定策略、捕获Workspace快照，冻结为Route计划。
+
+规划是一次调用进入Router的第一步，也是唯一决定“批准的是什么”的地方：Tool绑定、规范化后的参数、
+资源、Workspace快照、环境与Secret版本、Sandbox、能力证据和策略决定都在这里写进不可变的计划。
+规划不产生效果；重复规划同一调用ID只返回原计划。
+
+计划先写审计库，再写Execution Plan库。审计库持有完整计划：两次写入之间崩溃时，下一次规划同一
+调用会把Execution Plan补写回去。
+
+本模块不负责：审批与执行（`router.py`、`operation_router.py`），Agent调用的异步准备
+（`agent_preplanning.py`）。
+"""
 
 from __future__ import annotations
 
@@ -48,7 +59,10 @@ if TYPE_CHECKING:
         TrustedActionDefinition,
     )
 
+# 导出external_action_id的UUIDv5命名空间。
 _EXTERNAL_ACTION_NAMESPACE = UUID("03e94e61-ab1c-4af5-b3da-46bf017b07b2")
+# 参数字段名归一后等于这些词或以“_词”结尾，即视为明文凭据并拒绝规划：调用参数会随计划持久化，
+# 凭据只能经Secret绑定注入。
 _SENSITIVE_KEYS = frozenset(
     {
         "access_key",
@@ -75,7 +89,23 @@ def plan_action(
     audit: SQLiteActionAuditStore,
     prepared: ResolvedAction | None = None,
 ) -> ActionRouteSnapshot:
-    """冻结一次调用；重复身份只复用精确Route并修复跨Store崩溃窗口。"""
+    """把一次调用规划为Route并写入两个Store；`TrustedActionRouter.plan`的实现。
+
+    同一`invocation_id`已有计划时不重新规划：调用与绑定完全相同则返回原Route，并把Execution Plan
+    补写进`plans`（修复上次在两个Store之间崩溃留下的缺口）；不同则拒绝。
+
+    Args:
+        invocation: 调用请求。
+        context: 宿主提供的执行环境。
+        definition: 该Tool的注册定义。
+        policy: 风险策略。
+        plans: Execution Plan库。
+        audit: 审计库。
+        prepared: 可信准备器已给出的解析结果；提供时不再调用Resolver。
+
+    Raises:
+        KernelError: 见`TrustedActionRouter.plan`。
+    """
 
     checked, arguments = _normalize_invocation(invocation, definition)
     return _plan_normalized_action(
@@ -224,6 +254,11 @@ def _normalize_invocation(
     invocation: CodingActionInvocation,
     definition: TrustedActionDefinition,
 ) -> tuple[CodingActionInvocation, BaseModel]:
+    """核对调用携带的Tool版本与指纹，拒绝疑似明文凭据，并把参数换成规范形式。
+
+    参数先按输入合同解码，再导出为JSON写回调用：缺省字段被补齐，冻结进计划的是这一规范形式。
+    返回参数已规范化的调用与解码出的参数对象。
+    """
     binding = definition.binding
     if (
         invocation.tool_version != binding.tool_version
@@ -268,6 +303,7 @@ def _load_existing_route(
     invocation: CodingActionInvocation,
     binding: TrustedToolBinding,
 ) -> ActionRouteSnapshot | None:
+    """读取该调用ID已有的Route；没有时返回None，调用或绑定与已有计划不同时拒绝。"""
     try:
         existing = audit.load(invocation.invocation_id)
     except KernelError as error:
@@ -282,7 +318,10 @@ def _load_existing_route(
 def external_action_identity(
     invocation: CodingActionInvocation, binding: TrustedToolBinding
 ) -> UUID | None:
-    """唯一原外部身份算法；供正式规划和完整 Core 恢复共同核对，不签发权限。"""
+    """由调用ID与绑定摘要确定性导出外部效果的稳定身份；不靠外部对账的Tool没有该身份。
+
+    同一调用重复规划得到同一个值，执行器返回的结论必须带回它。它只是标识，不签发权限。
+    """
     return (
         uuid5(_EXTERNAL_ACTION_NAMESPACE, f"{invocation.invocation_id}:{binding.binding_digest}")
         if binding.recovery_mode == "external_reconcile"
@@ -298,6 +337,7 @@ def _build_route(
     decision: ExecutionPolicyBinding,
     workspace: WorkspaceSnapshot | WorkspaceSnapshotV2,
 ) -> ActionRoutePlan:
+    """组装Execution Plan与Route计划并计算指纹；Workspace快照是第2版时生成第2版计划。"""
     intent = ExecutionIntent(
         source=binding.source,
         source_id=binding.source_id,
@@ -359,6 +399,7 @@ def _build_route(
 def _canonical_resources(
     resources: Sequence[CanonicalActionResource],
 ) -> tuple[CanonicalActionResource, ...]:
+    """重新校验Resolver给出的资源，按规范顺序排序并拒绝重复。"""
     try:
         checked = tuple(
             CanonicalActionResource.model_validate_json(item.model_dump_json())
@@ -383,6 +424,10 @@ def _canonical_resources(
 
 
 def _find_sensitive_path(value: object, path: str = "") -> str | None:
+    """返回参数里第一个疑似承载明文凭据的字段路径，没有时为None。
+
+    只看字段名，不看值：名称归一为小写蛇形后命中`_SENSITIVE_KEYS`（如`apiKey`、`db_password`）。
+    """
     if isinstance(value, dict):
         for key, child in value.items():
             normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(key).replace("-", "_")).lower()

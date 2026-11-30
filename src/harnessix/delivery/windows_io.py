@@ -19,7 +19,10 @@ from harnessix.workspace.windows_file_io import (
 
 
 def windows_transaction_supported() -> bool:
-    """广告原生Win32候选的宿主边界；卷、路径、元数据在每次操作时再次核验。"""
+    """本机是否满足原生文件事务端口的宿主门槛：Windows，且系统build号不低于22000。
+
+    这只是宿主级的门槛；卷、路径、元数据在每次操作时再次核验。
+    """
 
     if os.name != "nt":
         return False

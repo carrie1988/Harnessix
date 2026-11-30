@@ -16,6 +16,7 @@ from harnessix.trusted_actions.outcome_validation import (
     OutcomeValidationError,
 )
 
+# 异常发生在哪个回调阶段；每个阶段有各自允许公开的错误码表。
 PublicActionStage = Literal["execute", "reconcile"]
 PublicOutcomeKind = Literal["succeeded", "failed", "unknown", "manual_intervention"]
 PublicPlanningStage = Literal["decode", "resolve", "policy", "preparation"]
@@ -158,7 +159,12 @@ def sanitize_plan_exception(
 def execute_exception_outcome(
     error: BaseException, effect_class: EffectClass
 ) -> tuple[PublicOutcomeKind, str]:
-    """把执行期异常映射为公开（kind, error_code）；不读取异常内容。"""
+    """把执行期异常映射为公开（kind, error_code）；不读取异常内容。
+
+    这里定义了“效果未知”的归类规则：执行器已被调用，却没有给出可信的确定结论。超时、取消、
+    未预期的异常和不合合同的返回值，只读Tool记为`failed`，有副作用的Tool记为`unknown`。
+    执行器主动抛出的`UncertainEffectError`不论效果类别都是`unknown`。
+    """
 
     read_only = effect_class is EffectClass.READ_ONLY
     if type(error) is OutcomeValidationError:
@@ -184,7 +190,10 @@ def execute_exception_outcome(
 
 
 def reconcile_exception_code(error: BaseException) -> str:
-    """把对账期异常映射为公开error_code；不读取异常内容。"""
+    """把对账期异常映射为公开error_code；不读取异常内容。
+
+    对账失败不产生新的结论：调用方把Route留在`unknown`，这里只给出原因码。
+    """
 
     if type(error) is OutcomeValidationError:
         reason = _rejection_reason(error)

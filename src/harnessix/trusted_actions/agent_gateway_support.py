@@ -1,4 +1,15 @@
-"""Router-backed Agent Gateway的函数式校验、规划、执行和恢复核心。"""
+"""Router网关的实现函数：把Agent的一次Tool Call依次映射为规划、审批、执行与收尾恢复。
+
+`RouterBackedAgentActionGateway`的每个方法对应这里的一个函数，配置都在不可变的
+`AgentActionGatewayState`里。每个入口动作之前先核对：调用仍符合网关目录里的Tool合同；
+Session里的审批内容与调用匹配；Router里的计划就是由这次调用导出的那一份。
+
+审批的权威在Router：`decide_action`先让Router写下批准检查点，Session随后保存同一时间戳的投影。
+Session落后于Router时由`sync_action_decision`补齐；Router落后于Session时在执行或恢复前补交。
+
+本模块不负责：输出正文能否公开（`agent_gateway_output.py`），尚未执行的拒绝如何关闭Route
+（`preparation_rejection.py`）。
+"""
 
 from __future__ import annotations
 
@@ -57,7 +68,9 @@ from harnessix.trusted_actions.preparation_rejection import (
 from harnessix.trusted_actions.public_errors import sanitize_gateway_exception
 from harnessix.trusted_actions.router import ActionPlanningContext, TrustedActionRouter
 
+# 审批请求的呈现方式：tool是普通Tool；patch_batch必须带Diff Artifact；process是命令，不带Diff。
 type TrustedActionPresentation = Literal["tool", "patch_batch", "process"]
+# 由宿主提供：为一次调用给出规划上下文。
 type PlanningContextFactory = Callable[[Thread, Turn, ToolCallContent], ActionPlanningContext]
 
 
@@ -71,7 +84,14 @@ class TrustedActionReviewProvider(Protocol):
         turn: Turn,
         call: ToolCallContent,
         cancel: CancelToken,
-    ) -> TrustedActionReview: ...
+    ) -> TrustedActionReview:
+        """为一份待审批的计划生成并发布Review，返回审批请求要引用的内容。
+
+        在计划已冻结、尚未请求人工批准时调用，此时没有任何效果发生。抛出的异常经固定码表归一；
+        其中登记过的确定性拒绝（内置补丁与回滚的前置条件不符、Review存档存不下等）会关闭这份
+        计划，并作为失败的Tool Result返回给模型。
+        """
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +120,13 @@ def build_gateway_state(
     outputs: Mapping[str, TrustedActionOutputProvider] | None,
     secret_scope: SecretOutputProtection | None = None,
 ) -> AgentActionGatewayState:
+    """核对网关配置自洽且与Router注册的绑定一致，返回不可变的网关状态。
+
+    Raises:
+        KernelError: `trusted_action_gateway_invalid`Tool名称重复，呈现、输出或Review指向未知
+            Tool，输出Provider配给了非`process`呈现的Tool，或多个Tool共用一个未按名称绑定的
+            Review；`trusted_action_gateway_mismatch`Tool描述与Router里该来源的绑定不一致。
+    """
     copied = tuple(item.model_copy(deep=True) for item in definitions)
     if len({item.name for item in copied}) != len(copied):
         raise KernelError("trusted_action_gateway_invalid", "Gateway Tool名称重复")
@@ -140,6 +167,7 @@ def build_gateway_state(
 
 
 def gateway_definitions(state: AgentActionGatewayState) -> tuple[ToolDescriptor, ...]:
+    """返回网关的Tool描述副本，按名称排序。"""
     return tuple(
         state.definitions[name].model_copy(deep=True) for name in sorted(state.definitions)
     )
@@ -152,7 +180,22 @@ async def prepare_action(
     call: ToolCallContent,
     cancel: CancelToken,
 ) -> TrustedActionApprovalRequestContent | ToolResultContent:
-    """组合宿主与父取消控制；查询优先规划，Policy要求审批时只发布投影。"""
+    """`prepare`的实现：规划这次调用，并走到第一个需要等待的点。
+
+    - 策略要求审批：生成Review（若配置），返回审批请求，不执行。
+    - 策略放行：立即执行，返回终态Tool Result。
+    - 策略拒绝，或Route已有终态：返回该状态的投影。
+    - 规划或Review阶段出现登记过的确定性拒绝：返回失败的Tool Result；已建立的待审批计划先以
+      系统身份拒绝，不留下可再批准的计划。
+
+    规划期间的检查点同时消费宿主上下文的检查与本轮的取消。同一调用重复进入得到同一份计划，
+    不会产生第二个效果。
+
+    Raises:
+        KernelError: 未被转成Tool Result的规划、Review或输出错误；Route正在执行或对账中时是
+            `trusted_action_not_terminal`。
+        TurnCancelled: 本轮被取消。
+    """
 
     cancel.checkpoint()
     binding = _validate_call(state, call)
@@ -405,6 +448,11 @@ def _validate_bindings(
     source: str,
     source_id: str,
 ) -> dict[str, TrustedToolBinding]:
+    """要求网关目录与Router里该来源的绑定一一对应，且每项Tool描述与绑定逐字段相符。
+
+    描述里的`requires_idempotency`、`requires_approval`与`supports_reconciliation`必须等于由绑定的
+    效果类别、风险等级与恢复方式推出的值，模型看到的合同与Router执行的合同因此不会出现分歧。
+    """
     bindings = {item.tool: item for item in router.bindings(source=source, source_id=source_id)}
     if set(bindings) != set(definitions):
         raise KernelError("trusted_action_gateway_mismatch", "Gateway目录与Router绑定不一致")
@@ -432,6 +480,7 @@ def _validate_bindings(
 
 
 def _validate_call(state: AgentActionGatewayState, call: ToolCallContent) -> TrustedToolBinding:
+    """要求调用属于网关目录，且其版本、指纹、效果类别与审批要求和当前Tool描述相同；返回绑定。"""
     definition = state.definitions.get(call.tool)
     binding = state.bindings.get(call.tool)
     if definition is None or binding is None:
@@ -468,6 +517,7 @@ def _decision_projection(
     route: ActionRouteSnapshot,
     router_record: ApprovalRecord,
 ) -> TrustedActionApprovalRequestContent:
+    """把Router记录的决定写进Session的审批内容：沿用Router的时间戳，请求指纹保持Session的。"""
     projected = ApprovalRecord(
         outcome=router_record.outcome,
         actor=router_record.actor,
@@ -485,6 +535,11 @@ def _validate_approval(
     call: ToolCallContent,
     approval: TrustedActionApprovalRequestContent,
 ) -> ActionRouteSnapshot:
+    """要求Session的审批内容与调用匹配，并与Router里的计划逐项相同；返回当前Route。
+
+    核对的是计划指纹、Execution指纹、策略ID与版本以及呈现方式：Session里的审批只有在仍指向
+    Router的那一份计划时才被承认。
+    """
     binding = _validate_call(state, call)
     if not approval_matches(thread, turn, call, approval):
         raise KernelError("approval_mismatch", "Trusted Action审批与调用不匹配")
@@ -509,6 +564,7 @@ def _validate_route(
     call: ToolCallContent,
     binding: TrustedToolBinding,
 ) -> None:
+    """要求Router里的计划就是由这次调用导出的那一份：计划ID、绑定与Tool身份都相符。"""
     plan = route.plan
     if (
         plan.execution.plan_id != trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
@@ -525,6 +581,7 @@ def _restore_session_decision(
     route: ActionRouteSnapshot,
     approval: TrustedActionApprovalRequestContent,
 ) -> ActionRouteSnapshot:
+    """Session已有决定而Route仍待审批时，把该决定补交给Router；其余情况原样返回Route。"""
     decision = approval.decision
     if decision is None or route.state != "pending_approval":
         return route
@@ -550,6 +607,7 @@ async def _execute_ready(
     origin: Literal["execution", "recovery"],
     approval: TrustedActionApprovalRequestContent | None = None,
 ) -> ToolResultContent:
+    """经Router执行一份就绪的计划，并把结论投影为Tool Result。"""
     cancel.checkpoint()
     outcome = await cancel.run(state.router.execute(route.plan.execution.plan_id))
     route = state.router.status(route.plan.execution.plan_id)
@@ -579,6 +637,11 @@ async def _project_status(
     approval: TrustedActionApprovalRequestContent | None = None,
     metadata_only_on_rejection: bool = False,
 ) -> ToolResultContent:
+    """把Route已有的终态或未知状态重新投影为Tool Result，不调用执行器。
+
+    结论由最后一条审计事件重建，只有错误码与存档摘要、没有正文；正文能否恢复由`terminal_result`
+    按输出Provider与审计摘要决定。被策略或审批拒绝的计划投影为失败。
+    """
     if route.state not in {"denied", "succeeded", "failed", "unknown", "manual_intervention"}:
         raise KernelError("trusted_action_not_terminal", "Trusted Action尚未形成可投影终态")
     event = state.router.events(route.plan.execution.plan_id)[-1]

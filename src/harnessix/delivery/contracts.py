@@ -1,4 +1,14 @@
-"""Workspace与Git交付：定义版本化数据合同及其跨字段一致性校验。"""
+"""Workspace事务的数据合同：文件版本、单个文件的修改、事务计划、事务记录与审阅Diff。
+
+一笔事务的一生：规划把目标内容与磁盘现状冻结为`WorkspaceTransactionPlan`（每个文件的前后版本、
+来源快照、指纹）；Store用`WorkspaceTransactionRecord`记录它的进度。`prepared`尚未写入任何文件；
+`publishing`正在逐个成员写入，`cursor`是已确认写入的成员数；`interrupted`是中断后核对出的
+“前cursor个已写、其余未写”；`published`全部写完。`diverged`表示磁盘与计划的前后版本对不上，
+`unknown`表示某个成员的效果无法证明，两者都不再自动推进。
+
+合同都是冻结的严格模型，指纹与摘要在校验器里复核。保留真实文件权限的代际见
+`preserved_mode_contracts.py`，带完整父目录历史的代际见`workspace_v2_contracts.py`。
+"""
 
 from __future__ import annotations
 
@@ -14,16 +24,24 @@ from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import WorkspaceSnapshot
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
 
+# 一笔事务最多修改的文件数。
 MAX_TRANSACTION_FILES = 256
+# 单个文件版本（前像或后像）的字节上限；CAS里的单个Blob也以它为限。
 MAX_TRANSACTION_FILE_BYTES = 8 * 1024 * 1024
+# 一笔事务全部前像与后像的字节总和上限。
 MAX_TRANSACTION_IMAGE_BYTES = 32 * 1024 * 1024
+# 审阅Diff正文的UTF-8字节上限。
 MAX_WORKSPACE_DIFF_BYTES = 64 * 1024 * 1024
+# 事务不能写入的路径组件，按casefold比较；此外任何以.env开头的组件也拒绝。
 PROTECTED_COMPONENTS = frozenset(
     {".agents", ".codex", ".git", ".gitattributes", ".gitmodules", ".harnessix", ".lfsconfig"}
 )
 
+# 文件在某一时刻的存在性：不存在，或是普通文件。
 FilePresence = Literal["absent", "file"]
+# 原代际合同能表示的两种权限：0644（十进制420）与0755（十进制493）。
 FileMode = Literal[420, 493]
+# 事务记录的状态，含义见模块说明。
 TransactionState = Literal[
     "prepared",
     "publishing",
@@ -35,10 +53,14 @@ TransactionState = Literal[
 DiffKind = Literal["added", "modified", "deleted", "renamed"]
 
 
+# 本包合同的公共基类：禁止多余字段、冻结、严格类型，拒绝NaN与无穷。
 class DeliveryContract(ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
 
 
+# 一个文件在某一时刻的版本：不存在，或内容摘要、大小与权限都确定的普通文件。
+# 规划时由磁盘观察与目标内容各生成一份，作为一项修改的前像与后像；发布与核对时拿磁盘观察同它比较。
+# 校验器保证：不存在的文件不带摘要与权限、大小为0；普通文件带齐摘要与权限。
 class WorkspaceFileVersion(DeliveryContract):
     presence: FilePresence
     sha256: Revision | None = None
@@ -47,6 +69,7 @@ class WorkspaceFileVersion(DeliveryContract):
 
     @model_validator(mode="after")
     def complete_version(self) -> Self:
+        """校验不存在的文件不带内容与权限，普通文件带齐摘要与权限。"""
         if self.presence == "absent":
             if self.sha256 is not None or self.size != 0 or self.mode is not None:
                 raise ValueError("缺失文件不能携带内容或模式")
@@ -55,6 +78,9 @@ class WorkspaceFileVersion(DeliveryContract):
         return self
 
 
+# 事务对一个文件的修改：路径加前像与后像。前像是发布该成员之前磁盘必须处于的版本，后像是发布
+# 之后必须观察到的版本；两者的正文以摘要引用Store里的Blob。
+# 校验器保证：前后像属于本代际的文件版本类型，且确有变化。
 class WorkspaceMutation(DeliveryContract):
     # 代际与成员类型严格对应：保留权限代际的文件版本不能夹带进原合同（ADR 0068第2版）。
     version_type: ClassVar[type[WorkspaceFileVersion]] = WorkspaceFileVersion
@@ -64,6 +90,7 @@ class WorkspaceMutation(DeliveryContract):
 
     @model_validator(mode="after")
     def has_effect(self) -> Self:
+        """校验前后像的类型属于本代际，且两者不同。"""
         if type(self.before) is not self.version_type or type(self.after) is not self.version_type:
             raise ValueError("Workspace Mutation文件版本代际不一致")
         if self.before == self.after:
@@ -71,13 +98,19 @@ class WorkspaceMutation(DeliveryContract):
         return self
 
 
+# 一笔事务的不可变计划：来源Workspace快照加一组按路径排序的文件修改。由planner在规划时构造；
+# 审批看到的Diff由它生成，Store保存它，发布与核对只按它执行。
+# 校验器保证：成员属于本代际；路径已规范化、不是根、按比较键排序且互不相同；不触及保护路径；
+# 前后像总字节不超过上限；fingerprint与内容一致。
 class WorkspaceTransactionPlan(DeliveryContract):
     mutation_type: ClassVar[type[WorkspaceMutation]] = WorkspaceMutation
     spec_version: Literal["harnessix.workspace-transaction-plan/v1"] = (
         "harnessix.workspace-transaction-plan/v1"
     )
     transaction_id: UUID
+    # 调用方给出的幂等键；Store里同一request_id只能绑定一份计划。
     request_id: str = Field(min_length=1, max_length=128)
+    # 规划时捕获的Workspace快照：根身份，以及各目标与父目录的观察。
     source: WorkspaceSnapshot
     mutations: tuple[WorkspaceMutation, ...] = Field(min_length=1, max_length=MAX_TRANSACTION_FILES)
     created_at: AwareDatetime
@@ -85,6 +118,7 @@ class WorkspaceTransactionPlan(DeliveryContract):
 
     @model_validator(mode="after")
     def complete_plan(self) -> Self:
+        """校验成员代际、路径规范与顺序、保护路径、容量上限，以及指纹与内容一致。"""
         if any(type(item) is not self.mutation_type for item in self.mutations):
             raise ValueError("Workspace Transaction Plan成员代际不一致")
         normalized = [
@@ -114,9 +148,15 @@ class WorkspaceTransactionPlan(DeliveryContract):
 
 
 def workspace_transaction_plan_fingerprint(plan: WorkspaceTransactionPlan) -> str:
+    """计算事务计划除`fingerprint`外全部字段的规范JSON摘要。"""
     return canonical_digest(plan.model_dump(mode="json", exclude={"fingerprint"}, warnings="error"))
 
 
+# 一笔事务的当前进度，也是事务账本里的一条事件：每次状态变化生成sequence加一的新记录，由Store
+# 以CAS保存。由new_transaction_record与transition_transaction_record构造；
+# WorkspaceTransactionRuntime据state与cursor决定下一步。
+# 校验器保证：prepared时序号与游标为0且未开始；publishing与interrupted已开始、未结束；
+# published时游标等于成员数且有起止时间；diverged与unknown有起止时间；record_digest与内容一致。
 class WorkspaceTransactionRecord(DeliveryContract):
     spec_version: Literal["harnessix.workspace-transaction-record/v1"] = (
         "harnessix.workspace-transaction-record/v1"
@@ -125,14 +165,17 @@ class WorkspaceTransactionRecord(DeliveryContract):
     plan: WorkspaceTransactionPlan
     state: TransactionState
     sequence: int = Field(ge=0, le=4096)
+    # 已确认写入的成员数；成员按计划顺序发布，所以前cursor个成员已是后像。
     cursor: int = Field(ge=0, le=MAX_TRANSACTION_FILES)
     started_at: AwareDatetime | None = None
     finished_at: AwareDatetime | None = None
+    # 进入diverged或unknown的原因。
     error_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,127}$")
     record_digest: Revision
 
     @model_validator(mode="after")
     def complete_record(self) -> Self:
+        """校验记录绑定自己的计划、各状态下序号、游标与时间的组合合法，以及摘要与内容一致。"""
         count = len(self.plan.mutations)
         if self.transaction_id != self.plan.transaction_id or self.cursor > count:
             raise ValueError("Workspace Transaction Record绑定无效")
@@ -159,12 +202,14 @@ class WorkspaceTransactionRecord(DeliveryContract):
 
 
 def workspace_transaction_record_digest(record: WorkspaceTransactionRecord) -> str:
+    """计算事务记录除`record_digest`外全部字段的规范JSON摘要。"""
     return canonical_digest(
         record.model_dump(mode="json", exclude={"record_digest"}, warnings="error")
     )
 
 
 def new_transaction_record(plan: WorkspaceTransactionPlan) -> WorkspaceTransactionRecord:
+    """为一份计划构造初始的`prepared`记录（序号0、游标0）；记录的代际随计划的代际。"""
     from harnessix.delivery.preserved_mode_contracts import (
         new_preserved_mode_record,
         preserves_file_modes,
@@ -211,6 +256,18 @@ def transition_transaction_record(
     now: datetime,
     error_code: str | None = None,
 ) -> WorkspaceTransactionRecord:
+    """由当前记录构造下一条记录：序号加一，状态与游标取给定值；记录的代际不变。
+
+    只构造，不写库，也不判断迁移是否合法（由Store的`transition`裁决）。首次离开`prepared`时记下
+    开始时间；进入`published`、`diverged`或`unknown`时记下结束时间。
+
+    Args:
+        record: 当前记录。
+        state: 新状态。
+        cursor: 新的已确认成员数。
+        now: 本次迁移的时间。
+        error_code: 进入`diverged`或`unknown`的原因码。
+    """
     from harnessix.delivery.preserved_mode_contracts import (
         preserves_file_modes,
         transition_preserved_mode_record,
@@ -259,9 +316,14 @@ def transition_transaction_record(
     )
 
 
+# 审阅Diff里一个文件的结构化条目：变化种类、路径、前后版本，以及是否按二进制处理。
+# 由diff_content在生成Diff正文时同步产生，Review JSONL逐条保存。
+# 校验器保证：只有重命名带原路径，且重命名的前后版本相同、两个路径不同；
+# 新增、删除、修改各自的前后存在性与种类相符。
 class WorkspaceDiffEntry(DeliveryContract):
     kind: DiffKind
     path: str = Field(min_length=1, max_length=4096)
+    # 仅重命名时存在：改名前的路径。
     original_path: str | None = Field(default=None, min_length=1, max_length=4096)
     before: WorkspaceFileVersion
     after: WorkspaceFileVersion
@@ -269,6 +331,7 @@ class WorkspaceDiffEntry(DeliveryContract):
 
     @model_validator(mode="after")
     def complete_entry(self) -> Self:
+        """校验变化种类与原路径、前后存在性的组合自洽。"""
         renamed = self.kind == "renamed"
         if renamed != (self.original_path is not None):
             raise ValueError("只有重命名Diff携带原路径")
@@ -292,6 +355,9 @@ class WorkspaceDiffEntry(DeliveryContract):
         return self
 
 
+# 一笔事务的完整审阅Diff：结构化条目加Diff正文，绑定事务ID与计划指纹。
+# 由diff.build_workspace_diff生成；Review JSONL与执行结果里的Diff预览都取自它。
+# 校验器保证：正文是合法UTF-8，utf8_bytes与sha256同正文一致。
 class WorkspaceDiffDocument(DeliveryContract):
     spec_version: Literal["harnessix.workspace-diff/v1"] = "harnessix.workspace-diff/v1"
     transaction_id: UUID
@@ -303,6 +369,7 @@ class WorkspaceDiffDocument(DeliveryContract):
 
     @model_validator(mode="after")
     def complete_document(self) -> Self:
+        """校验正文可严格编码为UTF-8，且字节数与SHA-256同声明一致。"""
         import hashlib
 
         try:

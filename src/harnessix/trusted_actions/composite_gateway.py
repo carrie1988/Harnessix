@@ -16,9 +16,18 @@ from harnessix.thread.models import (
 
 
 class CompositeAgentActionGateway:
-    """让不同来源的Gateway共用Agent唯一入口；每个调用只属于一个来源。"""
+    """让不同来源的Gateway共用Agent唯一入口；每个调用只属于一个来源。
+
+    Tool的归属在构造时按各成员当时的目录确定，此后不再刷新。组合网关不增加任何语义：
+    每个方法都原样转给拥有该Tool的成员。
+    """
 
     def __init__(self, *gateways: TrustedActionGateway) -> None:
+        """按Tool名称建立归属表。
+
+        Raises:
+            KernelError: `trusted_action_gateway_invalid`，没有成员，或两个成员提供同名Tool。
+        """
         if not gateways:
             raise KernelError("trusted_action_gateway_invalid", "组合Gateway至少需要一个来源")
         owners: dict[str, TrustedActionGateway] = {}
@@ -31,6 +40,7 @@ class CompositeAgentActionGateway:
         self._owners = owners
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
+        """返回全部成员网关的Tool描述，按名称排序。"""
         return tuple(
             sorted(
                 (item for gateway in self._gateways for item in gateway.definitions()),
@@ -41,6 +51,7 @@ class CompositeAgentActionGateway:
     async def prepare(
         self, thread: Thread, turn: Turn, call: ToolCallContent, cancel: CancelToken
     ) -> TrustedActionApprovalRequestContent | ToolResultContent:
+        """转给拥有该Tool的成员的`prepare`；Tool不属于任何成员时拒绝。"""
         return await self._owner(call).prepare(thread, turn, call, cancel)
 
     def decide(
@@ -51,6 +62,7 @@ class CompositeAgentActionGateway:
         approval: TrustedActionApprovalRequestContent,
         decision: ApprovalDecision,
     ) -> TrustedActionApprovalRequestContent:
+        """转给拥有该Tool的成员的`decide`。"""
         return self._owner(call).decide(thread, turn, call, approval, decision)
 
     def sync_decision(
@@ -60,6 +72,7 @@ class CompositeAgentActionGateway:
         call: ToolCallContent,
         approval: TrustedActionApprovalRequestContent,
     ) -> TrustedActionApprovalRequestContent | None:
+        """转给拥有该Tool的成员的`sync_decision`。"""
         return self._owner(call).sync_decision(thread, turn, call, approval)
 
     async def execute(
@@ -70,6 +83,7 @@ class CompositeAgentActionGateway:
         approval: TrustedActionApprovalRequestContent,
         cancel: CancelToken,
     ) -> ToolResultContent:
+        """转给拥有该Tool的成员的`execute`。"""
         return await self._owner(call).execute(thread, turn, call, approval, cancel)
 
     async def recover(
@@ -80,13 +94,16 @@ class CompositeAgentActionGateway:
         approval: TrustedActionApprovalRequestContent | None,
         cancel: CancelToken,
     ) -> ToolResultContent | None:
+        """转给拥有该Tool的成员的`recover`。"""
         return await self._owner(call).recover(thread, turn, call, approval, cancel)
 
     def close(self) -> None:
+        """依次关闭全部成员网关。"""
         for gateway in self._gateways:
             gateway.close()
 
     def _owner(self, call: ToolCallContent) -> TrustedActionGateway:
+        """返回拥有该Tool的成员；没有时以`trusted_action_not_registered`拒绝。"""
         try:
             return self._owners[call.tool]
         except KeyError:

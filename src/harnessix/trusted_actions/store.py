@@ -1,4 +1,16 @@
-"""以SQLite保存Action路由快照和连续Hash链审计，不持有Executor或Secret。"""
+"""Action审计库：以SQLite保存不可变的Route计划、Route当前投影和只增的哈希链审计事件。
+
+三张表：`action_route_plans`保存规划时冻结的计划，写入后不再修改；`action_route_snapshots`是每份
+计划的当前状态、序号与最后一条事件的摘要；`action_audit_events`是每次状态迁移追加的一条事件，
+相邻事件以摘要相连。状态迁移、Operation账本与宿主所有权分别由`transition_store.py`、
+`operation_store.py`、`ownership_store.py`里的Mixin提供，`SQLiteActionAuditStore`把它们组合在
+同一个连接上。
+
+读取不信任单张表：`load`核对计划、投影与最后一条事件一致，`events`核对整条哈希链；
+不一致即报`action_audit_store_corrupt`，不尝试修复。
+
+本库不保存输出正文（只有摘要），不持有执行器或Secret，也不保存批准检查点（在Execution Plan库）。
+"""
 
 from __future__ import annotations
 
@@ -50,6 +62,9 @@ from harnessix.workspace.terminal_read_control import (
     terminal_parent_reader,
 )
 
+# 存储版本。新库写入"2"；版本"1"的库打开时补齐Owner代次与Operation表后升到"2"。
+# 库里第一次保存第2版计划（带完整父目录历史）时升到"3"：只认识旧版本的程序打开这样的库时，
+# 会因版本不被接受而拒绝，不会把读不懂的计划当成损坏。
 _SCHEMA_VERSION = "2"
 _PARENT_CLOSURE_SCHEMA_VERSION = "3"
 ActionRoutePlanAny = ActionRoutePlan | ActionRoutePlanV2
@@ -150,6 +165,12 @@ class _ActionRouteClosureReader:
         checkpoint: Callable[[], None] | None = None,
         pure_progress: WorkspacePureProgressFactory | None = None,
     ) -> None:
+        """第2版计划必须能完整读出其快照的父目录历史；第1版计划直接通过。
+
+        两类失败不能混淆：历史本身损坏时报`error_code`；读取期间由取消、期限检查点或读端口抛出的
+        异常原样向上传播。后者先包进`UpstreamCheckpointError`穿过解码层，在出口处解包，
+        否则一次用户取消会被误报成审计库损坏。
+        """
         if not isinstance(plan, ActionRoutePlanV2):
             return
         read_blob = terminal_parent_reader(self) or self._read_blob
@@ -219,6 +240,16 @@ class _ActionAuditHistoryReader:
         def load(self, plan_id: UUID) -> ActionRouteSnapshotAny: ...
 
     def events(self, plan_id: UUID) -> tuple[ActionAuditEvent, ...]:
+        """按序返回计划的全部审计事件，并核对整条哈希链。
+
+        逐条核对：序号连续，行摘要与事件摘要相同，事件绑定当前计划（指纹、资源摘要、策略ID与
+        版本），`previous_digest`和`from_state`与前一条衔接；链尾必须等于当前投影的序号、
+        摘要与状态。
+
+        Raises:
+            KernelError: `action_route_not_found`；`action_audit_store_corrupt`事件无法解码、
+                链断裂或与当前投影不一致。
+        """
         snapshot = self.load(plan_id)
         rows = self._db.execute(
             "SELECT sequence, digest, payload FROM action_audit_events "
@@ -264,7 +295,12 @@ class SQLiteActionAuditStore(
     ActionOperationStoreMixin,
     ActionOwnershipStoreMixin,
 ):
-    """不可变Route Plan、当前投影和append-only审计事件。"""
+    """Action审计库：不可变Route Plan、当前投影和append-only审计事件。
+
+    一个实例持有一个SQLite连接，由创建者关闭（支持`with`），只能在创建它的线程里使用。
+    多个进程可以同时打开同一个库：写入由`BEGIN IMMEDIATE`串行化，状态迁移以CAS防止互相覆盖。
+    产品宿主还须先经`runtime_owner()`取得所有权，更替后旧宿主的写入被代次栅栏拒绝。
+    """
 
     def __init__(
         self,
@@ -275,6 +311,19 @@ class SQLiteActionAuditStore(
         read_blob: Callable[[str], bytes] | None = None,
         checkpoint: Callable[[], None] | None = None,
     ) -> None:
+        """打开（必要时创建）审计库并核对存储版本。
+
+        Args:
+            path: 数据库文件路径；读写模式下父目录会被创建并收紧权限。
+            require_runtime_owner: 为True时任何写入都要求当前持有`runtime_owner()`。
+            read_only: 只读打开已有的库，不创建、不迁移。
+            read_blob: 按摘要读取父目录历史Blob的端口；保存或读取第2版计划时需要。
+            checkpoint: 读取父目录历史期间调用的取消与期限检查。
+
+        Raises:
+            KernelError: `action_audit_store_version`，存储版本不受支持。
+            sqlite3.Error: 数据库无法打开。
+        """
         self._path = Path(path)
         self._closed = False
         self._require_runtime_owner = require_runtime_owner
@@ -301,6 +350,22 @@ class SQLiteActionAuditStore(
     def save_plan(
         self, plan: ActionRoutePlanAny, *, initial_state: ActionRouteState
     ) -> ActionRouteSnapshotAny:
+        """保存一份新规划的计划及其第1条审计事件，返回Route投影。
+
+        计划、初始投影与首条事件在一个事务里写入；同一计划以相同内容重复保存不写入任何东西。
+        保存第2版计划时把存储版本升到"3"。
+
+        Args:
+            plan: 规划得到的Route计划。
+            initial_state: 策略决定对应的初始状态：`denied`、`pending_approval`或`ready`。
+
+        Raises:
+            KernelError: `action_route_state_invalid`初始状态不合法；
+                `action_route_plan_invalid`计划不符合合同，或第2版计划的父目录历史读不出；
+                `action_invocation_conflict`该调用ID已绑定另一个计划ID；
+                `action_route_plan_conflict`该计划ID已保存了不同的内容；
+                宿主所有权失效时见`runtime_owner`。
+        """
         if initial_state not in {"denied", "pending_approval", "ready"}:
             raise KernelError("action_route_state_invalid", "Action初始状态无效")
         checked = _validate_plan(plan)
@@ -381,6 +446,17 @@ class SQLiteActionAuditStore(
         checkpoint: Callable[[], None] | None = None,
         pure_progress: WorkspacePureProgressFactory | None = None,
     ) -> ActionRouteSnapshotAny:
+        """读取计划的当前Route投影，并核对计划、索引、投影与最后一条审计事件彼此一致。
+
+        Args:
+            plan_id: 计划ID。
+            checkpoint: 读取期间调用的取消与期限检查。
+            pure_progress: 解码父目录历史时纯计算阶段使用的进度检查点工厂。
+
+        Raises:
+            KernelError: `action_route_not_found`计划不存在；`action_audit_store_corrupt`记录无法
+                解码、彼此不一致，或第2版计划的父目录历史损坏。
+        """
         _check_read_checkpoint(checkpoint)
         plan_row = self._db.execute(
             "SELECT invocation_id, fingerprint, payload FROM action_route_plans WHERE plan_id = ?",
@@ -453,6 +529,7 @@ class SQLiteActionAuditStore(
         return snapshot
 
     def active(self) -> tuple[ActionRouteSnapshotAny, ...]:
+        """返回尚未到终态的全部Route（待审批、就绪、执行中、未知、对账中），按计划ID排序。"""
         rows = self._db.execute(
             "SELECT plan_id FROM action_route_snapshots "
             "WHERE state IN ('pending_approval', 'ready', 'running', 'unknown', 'reconciling') "
@@ -461,6 +538,7 @@ class SQLiteActionAuditStore(
         return tuple(self.load(UUID(row[0])) for row in rows)
 
     def close(self) -> None:
+        """关闭数据库连接；可重复调用。"""
         if not self._closed:
             self._db.close()
             self._closed = True

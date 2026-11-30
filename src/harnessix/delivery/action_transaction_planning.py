@@ -30,7 +30,13 @@ def prepare_action_workspace_transaction(
     *,
     checkpoint: Callable[[], None] | None = None,
 ) -> PreparedWorkspaceTransaction:
-    """两个产品动作复用相同CAS、来源及请求身份；调用方仍须核对完整Route。"""
+    """为一条Route规划同身份的Workspace事务：事务ID取计划ID，请求ID是`action:<计划ID>`。
+
+    两个产品动作（补丁与回滚）复用相同CAS、来源及请求身份；调用方仍须核对完整Route。
+    按Route冻结的快照代际选择规划器：带父目录历史的走`prepare_workspace_transaction_v2`，受
+    `checkpoint`与`ACTION_PLANNING_READ_TIMEOUT_SECONDS`约束，并把父目录历史写入`transactions`
+    的CAS；否则走`prepare_workspace_transaction`。两条路径都不保存事务。
+    """
     operation = ReadOperation(timeout_seconds=ACTION_PLANNING_READ_TIMEOUT_SECONDS)
 
     def check() -> None:
