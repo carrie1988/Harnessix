@@ -28,10 +28,14 @@ class LegacyProjectionState(Protocol):
     """仅依赖当前目录来源和只读Router查询，不访问Executor、Owner或Secret值。"""
 
     @property
-    def router(self) -> TrustedActionRouter: ...
+    def router(self) -> TrustedActionRouter:
+        """只用于读取Route投影与审计事件的Router。"""
+        ...
 
     @property
-    def bindings(self) -> dict[str, TrustedToolBinding]: ...
+    def bindings(self) -> dict[str, TrustedToolBinding]:
+        """网关当前目录里各Tool的绑定，按Tool名称索引。"""
+        ...
 
 
 def project_legacy_terminal(
@@ -91,6 +95,7 @@ def _legacy_approval_matches(
     call: ToolCallContent,
     approval: TrustedActionApprovalRequestContent | None,
 ) -> bool:
+    """有审批内容时，它必须与调用匹配并绑定这份旧计划的指纹与策略；没有审批内容视为相符。"""
     if approval is not None and (
         not approval_matches(thread, turn, call, approval)
         or approval.plan_id != plan.execution.plan_id

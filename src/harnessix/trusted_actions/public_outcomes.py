@@ -1,4 +1,12 @@
-"""结构化失败结果的有限公开策略；执行身份可信不等于返回正文可公开。"""
+"""执行结论的公开策略：哪些失败码、哪些输出正文可以离开Router进入审计与Tool Result。
+
+执行身份可信不等于返回正文可公开。公开权限只由宿主冻结的Tool绑定决定（`failure_family`）：
+产品内置的Patch与Process、MCP、Skill各有固定的失败码表与输出合同；其余一律是`custom`，
+失败只能用内核通用码，成功正文必须符合宿主描述里显式声明的公开输出Schema。
+
+未登记的失败码被换成通用码，不合合同的正文被丢弃或拒绝；但结论的`kind`与外部身份不变——
+内容不合规不改变“效果是否发生”这一事实。
+"""
 
 from __future__ import annotations
 
@@ -32,9 +40,11 @@ from harnessix.trusted_actions.builtin_success import validate_builtin_success
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.public_errors import PublicActionStage
 
+# 决定公开合同的Tool来源族；由`failure_family`从冻结的绑定判定。
 FailureFamily = Literal["custom", "patch", "process", "mcp", "skill"]
 PUBLIC_FAILURE_POLICY_VERSION = "harnessix.public-action-failure/v2"
 
+# 任何来源都可以公开的失败码：由Router自身产生，不来自执行器的自由文本。
 # 内核生成的分类同样需要在恢复投影时保留；不接受任意error_code前缀。
 _COMMON_CODES = frozenset(
     {
@@ -69,6 +79,7 @@ _COMMON_CODES = frozenset(
         "execution_plan_stale",
     }
 )
+# Process停止原因到公开失败码的固定映射。
 _PROCESS_STOPS = {
     "timeout": "process_timeout",
     "cancelled": "process_cancelled",
@@ -147,6 +158,7 @@ _SKILL_EXECUTE = frozenset(
         "secret_redaction_failed",
     }
 )
+# 各来源族在执行与对账阶段各自允许公开的失败码；custom没有专属码，只能用通用码。
 _FAILURE_CODES: dict[FailureFamily, dict[PublicActionStage, frozenset[str]]] = {
     "custom": {"execute": frozenset(), "reconcile": frozenset()},
     "patch": {"execute": _PATCH_EXECUTE, "reconcile": _PATCH_RECONCILE},
@@ -161,6 +173,7 @@ _FAILURE_CODES: dict[FailureFamily, dict[PublicActionStage, frozenset[str]]] = {
         "reconcile": frozenset({"skill_reconciliation_not_supported"}),
     },
 }
+# 失败码未登记时按结论种类换成的通用码。
 _FALLBACK_CODES = {
     "failed": "action_failed",
     "unknown": "action_effect_unknown",
@@ -205,6 +218,7 @@ def failure_family(plan: ActionRoutePlan) -> FailureFamily:
 def _registered_code(
     plan: ActionRoutePlan, code: str | None, stage: PublicActionStage | None
 ) -> bool:
+    """失败码是否在通用码表或该来源族此阶段的码表里；阶段未知时两个阶段的码都接受。"""
     policy = _FAILURE_CODES[failure_family(plan)]
     allowed = policy[stage] if stage is not None else policy["execute"] | policy["reconcile"]
     return code in _COMMON_CODES or code in allowed
@@ -245,7 +259,19 @@ def normalize_failure_outcome(
     stage: PublicActionStage | None,
     allow_pending_output: bool = False,
 ) -> ActionExecutionOutcome:
-    """公开失败码默认拒绝；内容错误不改变已发生效果的kind或外部身份。"""
+    """把非成功结论的错误码与附带内容收敛到公开策略允许的范围；成功结论原样返回。
+
+    公开失败码默认拒绝：未登记的码换成该`kind`的通用码。只有Process的失败可以保留输出与存档摘要，
+    且输出须与失败分类相符；其余来源的失败一律不带输出。内容错误不改变已发生效果的`kind`或
+    外部身份。
+
+    Args:
+        plan: Route计划；公开权限由它冻结的绑定决定。
+        outcome: 执行器或对账给出的结论。
+        stage: 结论来自`execute`还是`reconcile`；None表示重投影，两个阶段的码都接受。
+        allow_pending_output: 为True时，“只有存档摘要、没有正文”的Process失败保留存档摘要，
+            正文稍后由输出Provider重建并校验。
+    """
 
     if outcome.kind == "succeeded":
         return outcome

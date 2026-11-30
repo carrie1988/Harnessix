@@ -21,6 +21,7 @@ from harnessix.workspace.parent_closure_contracts import WorkspaceParentClosureR
 from harnessix.workspace.snapshot_capture import _prepare_requests
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 
+# 准备结果里允许出现的模型类型；必须是这些类型本身，子类一律拒绝。
 _MODELS = frozenset(
     {
         CanonicalActionResource,
@@ -58,6 +59,7 @@ def _inspect(value: object, checkpoint: Callable[[], None]) -> None:
 
 
 def _snapshot[T: BaseModel](value: T, kind: type[T], checkpoint: Callable[[], None]) -> T:
+    """要求值是指定类型本身，逐成员检查后经严格校验重建一份副本。"""
     if type(value) is not kind:
         raise _invalid()
     _inspect(value, checkpoint)

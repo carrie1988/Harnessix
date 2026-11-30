@@ -40,6 +40,27 @@ class DefaultCodingRiskPolicy:
         sandbox: SandboxBindingV2,
         secrets: Sequence[SecretVersionBinding],
     ) -> ExecutionPolicyBinding:
+        """判定一次调用是拒绝、需要审批还是直接放行；无副作用，不读Workspace与模型参数。
+
+        规则自上而下，先命中者生效：
+
+        1. 破坏性Tool或CRITICAL风险：拒绝。
+        2. 只读Tool声明了有副作用的资源，或有副作用的Tool一项这样的资源都没声明：拒绝。
+        3. network资源与Sandbox是否放开网络不一致，或secret资源与是否注入Secret不一致：拒绝。
+        4. 本机沙箱内的命令：需要审批，策略ID为`SANDBOXED_COMMAND_POLICY_ID`，
+           由宿主以系统身份立即批准。
+        5. 其余有副作用、中高风险、联网、使用Secret或靠外部对账的Tool：需要人工审批。
+        6. 余下的低风险只读调用：放行。
+
+        Args:
+            binding: 宿主签发的Tool绑定；效果类别与风险等级只取自这里。
+            resources: Resolver为本次调用声明的规范资源。
+            sandbox: 本次执行使用的Sandbox绑定。
+            secrets: 本次执行注入的Secret版本。
+
+        Returns:
+            冻结进Execution Plan的策略绑定：决定、策略ID、原因码与本策略的版本。
+        """
         kinds = {item.kind for item in resources}
         accesses = {item.access for item in resources}
         has_effect_resource = bool(

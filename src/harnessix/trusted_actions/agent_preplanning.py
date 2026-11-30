@@ -33,7 +33,20 @@ async def plan_agent_action(
     call: ToolCallContent,
     cancel: CancelToken,
 ) -> ActionRouteSnapshot:
-    """已有 Route 不重新生成意图；只让注册准备器参与首次正式规划。"""
+    """Agent调用的规划入口：没有可信准备器的Tool直接规划，有的先异步准备再规划。
+
+    有准备器时的顺序：核对调用确由这次Agent调用导出；已有Route则直接返回，不再准备；否则在Router
+    的执行期限内运行准备器，重建并校验其结果，再以该结果规划。规划后还要核对落库的计划确实绑定
+    这次准备的资源与快照：并发的另一个持有者可能先落了库，旧Route不能被新观察悄悄替换。
+
+    Raises:
+        KernelError: `trusted_action_plan_mismatch`调用不是由这次Agent调用导出；
+            `idempotency_key_required`非幂等写或破坏性Tool没有幂等键；
+            `action_preparation_invalid`准备结果不合合同；
+            `action_invocation_conflict`已落库的计划与这次准备不一致；
+            准备器抛出的其余异常按固定码表归一。其余见`TrustedActionRouter.plan`。
+        TurnCancelled: 本轮被取消。
+    """
     definition = router._definition(invocation.source, invocation.source_id, invocation.tool)
     if definition.agent_prepare is None:
         return router.plan(invocation, context)

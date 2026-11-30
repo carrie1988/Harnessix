@@ -75,7 +75,19 @@ class ActionOwnershipStoreMixin(ActionOwnerFenceMixin):
 
     @contextmanager
     def runtime_owner(self) -> Iterator[ActionRuntimeFence]:
-        """取得产品Action单宿主锁并递增持久Generation，旧Generation不能继续提交。"""
+        """取得审计库的宿主所有权，在`with`块内有效。
+
+        先非阻塞地取得`<库路径>.runtime.lock`上的独占文件锁（同一时刻只有一个宿主进程），再在库里
+        把持久代次加一并写入新Token的摘要。此后本Store的每次写入都核对库里的代次与摘要仍是这一份：
+        之前的宿主即使还活着，它的写入也会以`action_runtime_fence_lost`被拒绝。
+        退出`with`块时释放文件锁并清除内存里的Fence；库里的代次不回退。
+
+        Raises:
+            KernelError: `action_runtime_open`本Store已持有所有权；
+                `action_runtime_busy`另一个宿主正持有锁；
+                `action_runtime_owner_unavailable`锁文件无法打开；
+                `action_audit_store_corrupt`库里的代次元数据缺失。
+        """
 
         require_store_write_allowed(self)
         if self._runtime_fence is not None:
@@ -121,10 +133,12 @@ class ActionOwnershipStoreMixin(ActionOwnerFenceMixin):
 
     @property
     def runtime_fence(self) -> ActionRuntimeFence | None:
+        """当前持有的Fence的副本；未持有所有权时为None。"""
         fence = self._runtime_fence
         return fence.model_copy(deep=True) if fence is not None else None
 
     def _open_runtime_lock(self) -> int:
+        """打开（必要时创建）锁文件并非阻塞地取得独占锁；描述符由调用方关闭，关闭即释放锁。"""
         path = Path(str(self._path) + ".runtime.lock")
         try:
             descriptor = os.open(

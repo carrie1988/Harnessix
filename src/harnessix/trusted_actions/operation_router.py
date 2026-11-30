@@ -1,4 +1,16 @@
-"""可信Action操作路由：执行、期限、取消、对账与宿主中断收敛。"""
+"""可信Action的执行与对账：Claim、期限、取消、结果归类，以及宿主中断后的收敛。
+
+本模块实现`TrustedActionRouter`的`execute`、`reconcile`与中断恢复。核心规则是“效果未知”：
+Route一旦Claim进入`running`，执行器就可能已经产生效果。此后拿不到确定结论时（超时、取消、
+执行器异常、返回值不合合同），只读Tool记为`failed`，有副作用的Tool记为`unknown`；宿主中断留下的
+执行中Route一律收敛为`unknown`。`unknown`不会被重新执行，只能由执行器的`reconcile`核对，
+核对不出结论的转人工处置。
+
+确定没有效果的结束不算未知：执行前复核发现计划已过期，或本轮在Claim之前结束，都以`failed`结束。
+
+本模块不负责：规划（`planning.py`），状态与Operation的持久化（`operation_store.py`），
+把结论投影给Agent（`agent_gateway_output.py`）。
+"""
 
 from __future__ import annotations
 
@@ -39,7 +51,12 @@ if TYPE_CHECKING:
 
 
 async def execute_action(router: TrustedActionRouter, plan_id: UUID) -> ActionExecutionOutcome:
-    """Claim已批准计划并执行一次；取消后对账，发送后失败保留未知效果而不重试。"""
+    """`TrustedActionRouter.execute`的实现：复核、Claim，在Operation期限内调用执行器一次并提交结论。
+
+    执行器返回后，返回值的校验、公开失败码归一与摘要计算仍受期限约束（Operation期限与输出预算
+    期限中较早的一个）。拿不到确定结论时按`execute_exception_outcome`归类，不重试。
+    被取消时先把结论提交进审计库，再重新抛出取消。
+    """
     try:
         current, definition, arguments = router._prepare_execution(plan_id)
     except KernelError as error:
@@ -94,6 +111,7 @@ async def execute_action(router: TrustedActionRouter, plan_id: UUID) -> ActionEx
             external_action_id=plan.external_action_id,
             error_code=code,
         )
+    # 返回值校验通过后才超时或被取消时，结论已换成不带正文的失败或未知，先前算出的摘要随之作废。
     if outcome.output is None:
         output_sha256 = None
     target = cast(ActionRouteState, outcome.kind)
@@ -153,6 +171,12 @@ def end_unstarted_plan(router: TrustedActionRouter, plan_id: UUID) -> ActionRout
 
 
 async def reconcile_action(router: TrustedActionRouter, plan_id: UUID) -> ActionExecutionOutcome:
+    """`TrustedActionRouter.reconcile`的实现：只调用执行器的`reconcile`，不调用`execute`。
+
+    不支持对账的Tool与对账尝试已用尽的计划不调用执行器，直接转`manual_intervention`。
+    对账期间的超时、取消、异常与不合合同的返回值都记为仍然`unknown`，并消耗一次尝试。
+    被取消时先把结论提交进审计库，再重新抛出取消。
+    """
     current = router._audit.load(plan_id)
     plan = current.plan
     definition = router._matching_definition(plan)
@@ -266,6 +290,11 @@ def _validated_output(
 
 
 def recover_interrupted_actions(router: TrustedActionRouter) -> tuple[UUID, ...]:
+    """把全部停在`running`或`reconciling`的Route收敛为`unknown`，不调用执行器。
+
+    Returns:
+        本次被收敛的计划ID。
+    """
     recovered: list[UUID] = []
     for current in router._audit.active():
         was_interrupted = current.state in {"running", "reconciling"}
@@ -285,6 +314,11 @@ def recover_interrupted_action(router: TrustedActionRouter, plan_id: UUID) -> Ac
 
 
 def remaining_action_seconds(deadline: datetime) -> float:
+    """返回距持久化的Operation期限还剩的秒数。
+
+    Raises:
+        TimeoutError: 期限已过。
+    """
     remaining = (deadline - utc_now()).total_seconds()
     if remaining <= 0:
         raise TimeoutError

@@ -1,4 +1,11 @@
-"""把Router事实投影为Agent审批请求、Tool Result及受控输出Artifact。"""
+"""把Router事实投影为Agent看到的审批请求与Tool Result，并控制输出正文何时可以公开。
+
+执行身份可信不等于输出可公开。终态正文进入Tool Result之前要经过：有界预检（大小、深度、节点数
+与时限）、与审计事件里的输出摘要一致、Secret保护，以及按Tool来源选定的公开合同。
+任何一项不通过，效果事实（Route状态、计划身份）仍如实投影，只是不带正文，或以固定错误码拒绝。
+
+本模块不推进Route：它只读Router，执行与对账由调用方先完成。
+"""
 
 from __future__ import annotations
 
@@ -70,7 +77,14 @@ class TrustedActionOutputProvider(Protocol):
         expected_output_sha256: str,
         expected_artifact_sha256: str,
         cancel: CancelToken,
-    ) -> JsonValue: ...
+    ) -> JsonValue:
+        """按审计摘要重建终态正文，发布Artifact，返回带Artifact引用的公开投影。
+
+        返回值须是JSON对象：去掉`artifact`（或表示未存档的键）后的部分，其规范摘要等于
+        `expected_output_sha256`；Artifact引用的摘要等于`expected_artifact_sha256`。
+        对同一终态重复调用须得到同一结果：投影因宿主卡顿超时后会重做。
+        """
+        ...
 
 
 class SecretOutputProtection(Protocol):
@@ -82,22 +96,38 @@ class SecretOutputProtection(Protocol):
         bindings: Sequence[SecretVersionBinding],
         *,
         checkpoint: Callable[[], None],
-    ) -> None: ...
+    ) -> None:
+        """检查即将公开的值不含这些绑定对应的Secret；含有或无法完成检查时抛出异常。
 
-    def close(self) -> None: ...
+        Args:
+            value: 即将进入Tool Result的JSON值。
+            bindings: 计划冻结的Secret版本绑定。
+            checkpoint: 检查期间调用的取消与期限检查。
+        """
+        ...
+
+    def close(self) -> None:
+        """结束这份保护能力；由声明拥有它的网关在关闭时调用。"""
+        ...
 
 
 class GatewayOutputState(Protocol):
     """输出投影只依赖Router和按Tool冻结的输出Provider。"""
 
     @property
-    def router(self) -> TrustedActionRouter: ...
+    def router(self) -> TrustedActionRouter:
+        """用于读取审计事件的Router。"""
+        ...
 
     @property
-    def outputs(self) -> dict[str, TrustedActionOutputProvider]: ...
+    def outputs(self) -> dict[str, TrustedActionOutputProvider]:
+        """按Tool名称配置的输出Provider。"""
+        ...
 
     @property
-    def secret_scope(self) -> SecretOutputProtection | None: ...
+    def secret_scope(self) -> SecretOutputProtection | None:
+        """公开输出前使用的Secret保护能力；未配置时为None。"""
+        ...
 
 
 def build_approval(
@@ -109,7 +139,15 @@ def build_approval(
     *,
     presentation: Literal["tool", "patch_batch", "process"],
 ) -> TrustedActionApprovalRequestContent:
-    """只投影同一Router计划与Review，不产生批准或执行副作用。"""
+    """只投影同一Router计划与Review，不产生批准或执行副作用。
+
+    审批请求的ID由计划ID确定性导出；请求指纹绑定调用、计划指纹、Execution指纹、策略、呈现方式与
+    Diff摘要，其中任何一项变化后旧的审批内容都不再匹配。
+
+    Raises:
+        KernelError: `trusted_action_review_missing`，`patch_batch`呈现没有Diff Artifact；
+            `trusted_action_review_invalid`，`process`呈现带了Diff Artifact。
+    """
 
     diff = review.diff_artifact
     if presentation == "patch_batch" and diff is None:
@@ -147,7 +185,11 @@ def build_approval(
 def decision_time(
     approval: TrustedActionApprovalRequestContent, decision: ApprovalDecision
 ) -> datetime:
-    """复用原批准时间与冲突算法，和审批呈现一起维护，不扩大状态语义。"""
+    """给出这次决定应记录的时间：Session已有相同决定时沿用它的时间，否则取当前时间。
+
+    Raises:
+        KernelError: `approval_conflict`，Session已记录了不同的决定。
+    """
     recorded = approval.decision
     if recorded is None:
         return utc_now()
@@ -174,7 +216,34 @@ async def terminal_result(
     descriptor: ToolDescriptor | None = None,
     metadata_only_on_rejection: bool = False,
 ) -> ToolResultContent:
-    """核对Router终态摘要后，由配置的Owner重建正文并发布引用。"""
+    """把一次执行、对账或重投影的结论变成Tool Result；正文只有通过全部公开检查才带上。
+
+    - 失败且没有输出存档：只带固定错误码。
+    - 该Tool没有输出Provider，或计划已被拒绝：成功的内联正文经有界预检、审计摘要、公开合同与
+      Secret检查后带上。
+    - 有输出Provider：先要求结论与最后一条审计事件的状态、输出摘要、存档摘要一致，再由Provider
+      重建正文并发布Artifact，返回带引用的投影。
+
+    Args:
+        state: 提供Router、输出Provider与Secret保护能力。
+        route: 当前Route投影。
+        thread: 调用所在线程。
+        turn: 调用所在轮次。
+        call: 模型发出的Tool Call。
+        outcome: 执行器的结论，或由审计事件重建的结论。
+        cancel: 本轮的取消令牌。
+        origin: 结论来自本次执行（`execution`）还是对账恢复（`recovery`）。
+        approval: Session里的审批内容；有则把其中的Diff Artifact带进结果。
+        descriptor: 当前Tool描述；`custom`来源的成功正文以它声明的公开输出Schema校验。
+        metadata_only_on_rejection: 为True时，正文被公开保护拒绝不算失败，返回只有效果元数据的
+            结果。用于收尾恢复：效果已经验真，拒绝公开正文不等于效果未知。
+
+    Raises:
+        KernelError: `trusted_action_output_mismatch`结论与审计终态不一致，或正文不合公开合同；
+            `trusted_action_output_timeout`、`trusted_action_output_limit`超出投影预算；
+            Secret保护与Artifact发布的固定拒绝码；其余回调异常归一为
+            `trusted_action_output_failed`。
+    """
 
     outcome = normalize_failure_outcome(route.plan, outcome, stage=None, allow_pending_output=True)
     provider = state.outputs.get(call.tool)
@@ -262,6 +331,7 @@ _PROCESS_TIMEOUT_FEEDBACK = (
     "a compound command that had not started yet (for example after ';' or '&&') never ran. "
     "Check the state the command left behind before you continue."
 )
+# 带diagnostic_preview的Process输出版本。
 _PREVIEW_VERSIONS = frozenset(
     {"trusted-process-output/v2", "trusted-process-output/v3", "trusted-process-output/v4"}
 )
@@ -480,7 +550,11 @@ def build_result(
     origin: Literal["execution", "recovery"],
     approval: TrustedActionApprovalRequestContent | None = None,
 ) -> ToolResultContent:
-    """生成不泄漏审计正文的稳定Agent结果投影。"""
+    """生成不泄漏审计正文的稳定Agent结果投影。
+
+    非成功结论只带错误码与固定文案。`manual_intervention`在Tool Result里呈现为`unknown`，
+    原状态保留在`trusted_action.state`里。
+    """
 
     state = outcome.kind
     error = None

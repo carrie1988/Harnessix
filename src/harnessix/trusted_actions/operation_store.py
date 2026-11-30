@@ -1,4 +1,12 @@
-"""可信Action操作存储：原子持久化Route期限、尝试与完成状态。"""
+"""可信Action的Operation账本：一次执行或对账的租约、期限、尝试序号与结束方式。
+
+Operation回答“谁在什么期限内负责这条执行中的Route”。Claim在把Route迁入`running`或`reconciling`
+的同一事务里写下一条active记录，并把一次性Token交给调用方；提交结论时须出示该Token且宿主代次
+未变，结论与Route迁移同事务提交。持有者消失后（进程退出、宿主更替），后来的宿主把记录标为
+interrupted，同时把Route收敛为`unknown`。
+
+本模块只提供Mixin，由`SQLiteActionAuditStore`组合；不调用执行器，也不解释结论的含义。
+"""
 
 from __future__ import annotations
 
@@ -98,7 +106,26 @@ class ActionOperationClaimMixin(ActionOperationStoreSupport):
         timeout_seconds: float,
         max_attempts: int = 128,
     ) -> ClaimedActionOperation:
-        """将Route迁入执行态并原子持久化期限、Owner代次和不可公开的能力摘要。"""
+        """为一次执行或对账取得Operation，并把Route原子迁入`running`或`reconciling`。
+
+        同一事务里完成：核对宿主所有权、分配尝试序号、迁移Route并追加审计事件、写入active的
+        Operation。Route不在预期状态（execute要求`ready`，reconcile要求`unknown`）时整体回滚，
+        因此同一计划不会被两个调用方同时执行。
+
+        Args:
+            plan_id: 计划ID。
+            phase: `execute`或`reconcile`。
+            timeout_seconds: 自现在起的期限（秒），不超过86400。
+            max_attempts: 该阶段的尝试上限。
+
+        Returns:
+            Operation记录与一次性Token；Token只在内存里，库中只存它的摘要。
+
+        Raises:
+            KernelError: `action_route_limits_invalid`期限或尝试上限超出范围；
+                `action_reconciliation_exhausted`该阶段的尝试已达上限；
+                `action_route_conflict`Route不在预期状态；宿主所有权失效时见`runtime_owner`。
+        """
 
         if not 0 < timeout_seconds <= 86400 or not 1 <= max_attempts <= 128:
             raise KernelError("action_route_limits_invalid", "Action Route期限或尝试上限无效")
@@ -180,7 +207,17 @@ class ActionOperationCompleteMixin(ActionOperationStoreSupport):
         error_code: str | None = None,
         reconciliation: ReconciliationConclusion | None = None,
     ) -> ActionRouteSnapshot:
-        """仅当前Fence和Operation能力可提交终态；操作记录与审计迁移同事务。"""
+        """提交一次Operation的结论：Route迁到`target`、追加审计事件、Operation标为completed。
+
+        三者在同一事务里完成。只有Claim时的持有者能提交：宿主代次须未变，Operation须仍为active，
+        出示的Token须与库中摘要相符。已被后来的宿主标为interrupted的Operation提交失败，
+        Route保持`unknown`。
+
+        Raises:
+            KernelError: `action_runtime_fence_lost`宿主所有权已更替；
+                `action_operation_stale`Operation已不是active，或Token不符；
+                `action_route_conflict`、`action_route_transition`Route状态与预期不符或迁移不合法。
+        """
 
         operation = claim.operation
         expected: frozenset[ActionRouteState] = frozenset(
@@ -239,7 +276,14 @@ class ActionOperationRecoveryMixin(ActionOperationStoreSupport):
     """中断遗留Operation并提供恢复扫描所需的只读清单。"""
 
     def interrupt_operation(self, plan_id: UUID, *, error_code: str) -> ActionRouteSnapshot:
-        """新Owner将遗留执行原子标为UNKNOWN；不会调用Execute或伪造确定终态。"""
+        """新Owner将遗留执行原子标为UNKNOWN；不会调用Execute或伪造确定终态。
+
+        Route不在`running`或`reconciling`时不做任何改动，原样返回。
+
+        Args:
+            plan_id: 计划ID。
+            error_code: 中断原因，写入Operation与审计事件。
+        """
 
         now = utc_now()
         try:
@@ -276,6 +320,11 @@ class ActionOperationRecoveryMixin(ActionOperationStoreSupport):
         return self.load(plan_id)
 
     def operations(self, *, active_only: bool = False) -> tuple[ActionRouteOperation, ...]:
+        """按(计划ID, 阶段, 尝试序号)顺序返回Operation记录；`active_only`时只返回仍为active的。
+
+        Raises:
+            KernelError: `action_audit_store_corrupt`，记录无法解码。
+        """
         where = "WHERE state = 'active'" if active_only else ""
         rows = self._db.execute(
             "SELECT operation_id, plan_id, phase, attempt, owner_generation, "
