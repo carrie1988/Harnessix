@@ -32,7 +32,12 @@ from harnessix.workspace.contracts import PlatformKind, WorkspaceSnapshot
 # 原生沙箱（Seatbelt或bubblewrap）；container_strong在容器内运行。级别与后端的对应关系由
 # SandboxBinding校验。
 SandboxLevel = Literal["host_guarded", "host_sandboxed", "container_strong"]
+# 执行期间的网络模式：none不允许任何网络；limited只允许声明的公网目标；restricted只允许声明的
+# 目标，并可显式放行私网地址；full不限制网络。limited与restricted的目标清单在沙箱Profile的网络策略
+# 里（`sandbox.contracts`），计划只记录模式。
 NetworkMode = Literal["none", "limited", "restricted", "full"]
+# 工具的来源类别：builtin是产品内置，mcp是MCP服务器，skill是Skill，hook是Hook，custom是宿主自定义。
+# Trusted Action Router按它和来源标识区分工具命名空间。
 ToolSourceKind = Literal["builtin", "mcp", "skill", "hook", "custom"]
 
 
@@ -43,6 +48,9 @@ def canonical_digest(value: object) -> str:
 
     Args:
         value: 只含JSON可表示类型的对象，通常是`model_dump(mode="json")`的结果。
+
+    Returns:
+        规范JSON的UTF-8字节的SHA-256，64 位小写十六进制。
 
     Raises:
         TypeError: `value`含有JSON无法表示的类型。
@@ -68,15 +76,20 @@ class ExecutionContract(ContractModel):
 # 计划里的一个环境变量：只记录名称和值的SHA-256，不保存明文。由`planner.bind_environment`产生；
 # 启动进程前，执行方对实际要注入的环境重新计算并与计划逐项比对。
 class EnvironmentBinding(ExecutionContract):
+    # 变量名：以字母或下划线开头，其余是字母、数字或下划线，1～128 个字符。
     name: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    # 变量值的UTF-8字节的SHA-256，64 位小写十六进制；只用于等值比较，不提供保密性。
     value_sha256: Revision
 
 
 # 计划引用的一个Secret：名称、版本，以及注入到子进程时使用的环境变量名`target`。只保存引用，
 # Secret明文不进入计划。
 class SecretVersionBinding(ExecutionContract):
+    # Secret的逻辑名称：以字母开头，其余是字母、数字、`_`、`.`、`-`，1～128 个字符。
     name: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
+    # Secret Provider给出的版本标识，1～128 个字符；执行前按它核对解析到的是同一版本。
     version: str = Field(min_length=1, max_length=128)
+    # 注入到子进程时使用的环境变量名，规则同`EnvironmentBinding.name`。
     target: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 
@@ -84,10 +97,12 @@ class SecretVersionBinding(ExecutionContract):
 # 配：host_guarded只能是host，host_sandboxed只能是seatbelt或bubblewrap，container_strong只能是
 # docker或podman。
 class SandboxBinding(ExecutionContract):
-    level: SandboxLevel
+    level: SandboxLevel  # 隔离级别，必须在能力证据的`sandbox_levels`里。
+    # 后端名：`host`、`seatbelt`、`bubblewrap`、`docker`或`podman`等小写名，1～64 个字符。
     backend: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")
+    # 后端版本文本，1～128 个字符；只进入指纹，本合同不解析它。
     backend_version: str = Field(min_length=1, max_length=128)
-    network: NetworkMode
+    network: NetworkMode  # 网络模式，必须在能力证据的`network_modes`里。
     # 必须等于同一计划中ExecutionCapabilityEvidence.evidence_digest（由ExecutionPlan校验）。
     capability_digest: Revision
 
@@ -106,24 +121,32 @@ class SandboxBinding(ExecutionContract):
 # 策略引擎对本次执行的决定：允许、拒绝或需要审批，连同策略版本、命中的策略标识和原因码。
 # 由Trusted Action策略产生，`execution_is_approved`据此判断是否还需要审批检查点。
 class ExecutionPolicyBinding(ExecutionContract):
-    version: str = Field(min_length=1, max_length=128)
-    decision: PolicyDecisionKind
-    policy_id: str = Field(min_length=1, max_length=256)
+    version: str = Field(min_length=1, max_length=128)  # 作出决定的策略版本，1～128 个字符。
+    decision: PolicyDecisionKind  # `allow`、`deny`或`require_approval`。
+    policy_id: str = Field(min_length=1, max_length=256)  # 命中的策略标识，1～256 个字符。
+    # 决定的原因码：小写字母开头，其余是小写字母、数字、`_`、`.`、`-`，1～128 个字符。
     reason_code: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
 
 
 # 要执行的动作本身：哪个来源的哪个工具、工具版本与指纹、规范化后的参数、副作用类别和风险级别。
 # 校验保证来源标识与工具版本不是空白，并且非幂等写入或破坏性动作必须带幂等键。
 class ExecutionIntent(ExecutionContract):
+    # 意图合同版本，固定为`harnessix.execution-intent/v1`。
     spec_version: Literal["harnessix.execution-intent/v1"] = "harnessix.execution-intent/v1"
-    source: ToolSourceKind
+    source: ToolSourceKind  # 工具来源类别。
+    # 来源实例或注册身份（例如MCP服务器标识），1～256 个字符，去掉空白后不能为空。
     source_id: str = Field(min_length=1, max_length=256)
+    # 工具规范名称：以字母开头，其余是字母、数字、`_`、`.`、`-`，1～256 个字符。
     tool: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,255}$")
+    # 工具合同版本，1～128 个字符，去掉空白后不能为空。
     tool_version: str = Field(min_length=1, max_length=128)
+    # 工具Schema与实现绑定的摘要，由工具注册方提供。
     tool_fingerprint: Revision
+    # 已按工具Schema规范化的参数，原样进入计划指纹与持久化正文；本包不检查其中是否含敏感值。
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
-    effect_class: EffectClass
-    risk_level: RiskLevel
+    effect_class: EffectClass  # 副作用类别：只读、幂等写、非幂等写或破坏性。
+    risk_level: RiskLevel  # 风险等级：low、medium、high或critical。
+    # 幂等键，1～256 个字符；`None`表示没有幂等键，只允许用于只读与幂等写。
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=256)
 
     @model_validator(mode="after")
@@ -143,14 +166,18 @@ class ExecutionIntent(ExecutionContract):
 # 程树管理。`evidence_digest`是除自身外全部字段的规范摘要；校验要求两个列表无重复、按字典序排列，
 # 并且摘要与内容一致。
 class ExecutionCapabilityEvidence(ExecutionContract):
-    platform: PlatformKind
+    platform: PlatformKind  # 执行器所在平台，必须与计划的Workspace平台相同。
+    # 执行器提供方名称（小写，1～64 个字符），例如进程Owner或容器后端。
     provider: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,63}$")
-    provider_version: str = Field(min_length=1, max_length=128)
+    provider_version: str = Field(min_length=1, max_length=128)  # 提供方版本文本。
+    # 支持的隔离级别，1～3 项，按字典序排列且不重复。
     sandbox_levels: tuple[SandboxLevel, ...] = Field(min_length=1, max_length=3)
+    # 支持的网络模式，1～4 项，按字典序排列且不重复。
     network_modes: tuple[NetworkMode, ...] = Field(min_length=1, max_length=4)
-    supports_pty: bool
-    supports_background: bool
-    supports_process_tree: bool
+    supports_pty: bool  # 是否支持伪终端。
+    supports_background: bool  # 是否支持后台生命周期的进程。
+    supports_process_tree: bool  # 是否能管理并清理整个进程树。
+    # 除本字段外全部字段的规范摘要（`capability_evidence_digest`）。
     evidence_digest: Revision
 
     @model_validator(mode="after")
@@ -176,15 +203,19 @@ class ExecutionCapabilityEvidence(ExecutionContract):
 # 两者互不重名；沙箱级别和网络模式在能力证据范围内，沙箱绑定的正是这份能力证据；Workspace与执行器平
 # 台相同；`fingerprint`等于除自身外全部字段的规范摘要。
 class ExecutionPlan(ExecutionContract):
+    # 计划合同版本，v1固定为`harnessix.execution-plan/v1`。
     spec_version: Literal["harnessix.execution-plan/v1"] = "harnessix.execution-plan/v1"
+    # 计划标识，持久化主键与审批检查点的关联键；省略时随机生成UUIDv4。
     plan_id: UUID = Field(default_factory=uuid4)
-    intent: ExecutionIntent
-    workspace: WorkspaceSnapshot
+    intent: ExecutionIntent  # 要执行的动作。
+    workspace: WorkspaceSnapshot  # 规划时冻结的Workspace快照，执行前重新核对。
+    # 普通环境变量的名称与值摘要，最多 128 项，按平台规则排序且唯一。
     environment: tuple[EnvironmentBinding, ...] = Field(default=(), max_length=128)
+    # 引用的Secret版本，最多 32 项，按`(名称, 注入目标)`排序，注入目标唯一。
     secrets: tuple[SecretVersionBinding, ...] = Field(default=(), max_length=32)
-    sandbox: SandboxBinding
-    policy: ExecutionPolicyBinding
-    capabilities: ExecutionCapabilityEvidence
+    sandbox: SandboxBinding  # 选定的隔离方式。
+    policy: ExecutionPolicyBinding  # 策略决定。
+    capabilities: ExecutionCapabilityEvidence  # 执行器能力证据。
     # 除本字段外全部字段的规范摘要，见execution_plan_fingerprint；审批检查点绑定的就是它。
     fingerprint: Revision
 
@@ -232,6 +263,13 @@ def normalize_variable_name(name: str, platform: PlatformKind) -> str:
 
     Windows的环境变量名不区分大小写，返回`casefold`后的名字；POSIX平台区分大小写，原样返回。
     排序与查重都按这个形式进行，所以在Windows上仅大小写不同的两个名字视为同一个变量。
+
+    Args:
+        name: 环境变量名或Secret注入目标。
+        platform: 目标平台，`windows`或`posix`。
+
+    Returns:
+        Windows上是`name.casefold()`，其他平台是`name`本身。
     """
     return name.casefold() if platform == "windows" else name
 
@@ -246,6 +284,11 @@ def _require_platform_ordered_bindings(
     名字都先经`normalize_variable_name`转成比较形式。规则依次是：环境变量名升序且不重复；
     Secret绑定按`(名称, 注入目标)`升序，注入目标不重复；没有一个环境变量名同时是Secret的注入
     目标，否则同一个变量会被两次赋值。
+
+    Args:
+        platform: 计划的Workspace平台，决定名字的比较形式。
+        environment: 计划里的普通环境绑定。
+        secrets: 计划里的Secret绑定。
 
     Raises:
         ValueError: 违反上述任一条规则；按规则顺序报告第一条。
@@ -267,6 +310,10 @@ def _require_sandbox_within_capabilities(
 ) -> None:
     """要求沙箱绑定选用的级别与网络模式都在能力证据范围内，并且绑定的正是这份能力证据。
 
+    Args:
+        sandbox: 计划里的沙箱绑定。
+        capabilities: 计划里的能力证据。
+
     Raises:
         ValueError: 级别超出能力、网络模式超出能力，或沙箱绑定的能力摘要不是这份证据的摘要。
     """
@@ -287,24 +334,28 @@ class SandboxBindingV2(SandboxBinding):
 # v2能力证据：在v1之上增加`provider_evidence_digest`，即提供方自己的探测结果（例如容器引擎探测、
 # 进程Owner能力）的摘要。执行方启动前把它与当前探测结果比对，不一致则拒绝执行。
 class ExecutionCapabilityEvidenceV2(ExecutionCapabilityEvidence):
+    # 能力证据合同版本，固定为`harnessix.execution-capability/v2`；进入`evidence_digest`。
     spec_version: Literal["harnessix.execution-capability/v2"] = "harnessix.execution-capability/v2"
     provider_evidence_digest: Revision
 
 
 # v2执行计划：字段与v1相同，但沙箱绑定和能力证据必须是v2代际；v1的全部校验照常生效。
 class ExecutionPlanV2(ExecutionPlan):
+    # 计划合同版本，v2固定为`harnessix.execution-plan/v2`。
     spec_version: Literal["harnessix.execution-plan/v2"] = "harnessix.execution-plan/v2"  # type: ignore[assignment]
-    sandbox: SandboxBindingV2
-    capabilities: ExecutionCapabilityEvidenceV2
+    sandbox: SandboxBindingV2  # v2沙箱绑定，多出`profile_digest`。
+    capabilities: ExecutionCapabilityEvidenceV2  # v2能力证据，多出`provider_evidence_digest`。
 
 
 # 对一份需要审批的计划所作的决定（批准或拒绝）。由Trusted Action路由在收到用户决定后产生并写入
 # `store`；每个计划至多一条，写入后不可更改。校验保证审批记录里的请求指纹就是计划指纹，
 # 并且决定人不是空白。
 class ExecutionApprovalCheckpoint(ExecutionContract):
+    # 检查点合同版本，固定为`harnessix.execution-approval/v1`。
     spec_version: Literal["harnessix.execution-approval/v1"] = "harnessix.execution-approval/v1"
-    plan_id: UUID
-    plan_fingerprint: Revision
+    plan_id: UUID  # 被审批计划的标识。
+    plan_fingerprint: Revision  # 被审批计划的指纹；计划任一事实变化后不再相等。
+    # 审批记录：批准或拒绝、决定人、可选理由、请求指纹与决定时间。
     decision: ApprovalRecord
 
     @model_validator(mode="after")
@@ -323,12 +374,28 @@ def execution_plan_fingerprint(plan: ExecutionPlan) -> str:
 
     各代际计划共用这一算法；`spec_version`等新增字段随导出进入摘要，所以不同代际的同内容
     计划指纹不同。
+
+    Args:
+        plan: 任一代际的计划；可以是`model_construct`构造、尚未填入正确指纹的对象。
+
+    Returns:
+        64 位小写十六进制的规范摘要。
+
+    Raises:
+        pydantic_core.PydanticSerializationError: 导出时出现序列化警告（`warnings="error"`）。
     """
     return canonical_digest(plan.model_dump(mode="json", exclude={"fingerprint"}, warnings="error"))
 
 
 def capability_evidence_digest(evidence: ExecutionCapabilityEvidence) -> str:
-    """计算能力证据的自摘要：除`evidence_digest`外全部字段按JSON模式导出后的规范摘要。"""
+    """计算能力证据的自摘要：除`evidence_digest`外全部字段按JSON模式导出后的规范摘要。
+
+    Args:
+        evidence: v1或v2能力证据；v2的`spec_version`与`provider_evidence_digest`一并进入摘要。
+
+    Returns:
+        64 位小写十六进制的规范摘要。
+    """
     return canonical_digest(
         evidence.model_dump(mode="json", exclude={"evidence_digest"}, warnings="error")
     )
