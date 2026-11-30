@@ -1411,7 +1411,7 @@ class AgentRuntime:
                 if turn.usage.total_tokens >= turn.budget.max_tokens:
                     raise KernelError("budget_exceeded", "Token 预算耗尽，停止调度工具")
                 token.checkpoint()
-                await self._services.state(thread_id, turn_id, TurnStatus.EXECUTING_TOOLS)
+                await self._services.transition_turn(thread_id, turn_id, TurnStatus.EXECUTING_TOOLS)
             waiting = await self._tool_executor.execute_calls(thread_id, turn_id, token)
             if waiting is not None:
                 return waiting
@@ -1429,7 +1429,7 @@ class AgentRuntime:
                 失败。
         """
         if turn.status != TurnStatus.PREPARING_CONTEXT:
-            thread = await self._services.state(
+            thread = await self._services.transition_turn(
                 thread_id, turn.turn_id, TurnStatus.PREPARING_CONTEXT
             )
             turn = get_turn(thread, turn.turn_id)
@@ -1530,7 +1530,7 @@ class AgentRuntime:
                 "budget_exceeded",
                 "Context Overflow后没有剩余模型步骤或Token预算",
             ) from None
-        await self._services.state(
+        await self._services.transition_turn(
             thread_id,
             turn_id,
             TurnStatus.PREPARING_CONTEXT,

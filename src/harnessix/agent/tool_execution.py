@@ -487,7 +487,7 @@ class ToolCallExecutor:
         is_trusted_action = action_owned(self._services.trusted_actions, call)
         is_user_rejected = not is_trusted_action and decision.outcome == ApprovalOutcome.REJECTED
         thread, turn = await consume_decided_approval(
-            thread, turn, self._services.state, self._services.fault
+            thread, turn, self._services.transition_turn, self._services.fault
         )
         return _ApprovalGatePassed(thread, turn, result_without_execution, is_user_rejected)
 

@@ -340,7 +340,7 @@ class ModelRequestBuilder:
         allowed_output_tokens = _allowed_output_tokens(
             turn, output_token_limit, estimated_input_tokens
         )
-        thread = await self._services.state(thread_id, turn_id, TurnStatus.CALLING_MODEL)
+        thread = await self._services.transition_turn(thread_id, turn_id, TurnStatus.CALLING_MODEL)
         turn = get_turn(thread, turn_id)
         request = _formal_request(
             candidate, step_inputs, turn, estimated_input_tokens, allowed_output_tokens
