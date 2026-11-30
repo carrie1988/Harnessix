@@ -31,6 +31,7 @@ class UnexpectedQueryError(AgentServiceError):
     """查询宿主意外失败的固定公开错误；Server仍使用既有JSON-RPC内部错误分类。"""
 
     def __init__(self) -> None:
+        """创建固定的`internal_error`错误；说明文字固定，不含原始异常内容。"""
         super().__init__("internal_error", "服务端内部错误；原始异常未公开")
 
 
@@ -90,7 +91,22 @@ async def execute_query[Params: ProtocolModel, Result: ProtocolModel](
 
 
 async def replay_snapshot(store: SessionStore, params: EventsReplayParams) -> EventsReplayResult:
-    """构造原持久Replay候选；仅内部复用，候选不得绕过execute_query公开。"""
+    """构造一页持久Replay候选；只供本包内部复用，候选必须经`execute_query`的出站保护后才能公开。
+
+    流程：读取`after_cursor`之后的全部认证事件，取前`limit`个作为本页，
+    扫描位置取本页最后一个事件的序号（本页为空时等于`after_cursor`），再投影成公开页面。
+
+    Args:
+        store: Session。
+        params: Replay参数。
+
+    Returns:
+        公开Replay页面；`has_more`表示本页之后还有事件。
+
+    Raises:
+        KernelError: Session读取与认证的错误码。
+        TypeError: 某个Item事件的内容没有公开对应物。
+    """
     events = await store.events(params.thread_id, after=params.after_cursor)
     page = events[: params.limit]
     scanned = page[-1].sequence if page else params.after_cursor
@@ -110,17 +126,31 @@ class ThreadSignals(dict[UUID, asyncio.Event]):
     """
 
     def __init__(self, appends: AppendSignal) -> None:
+        """创建空的信号表，并订阅Session的追加通知。
+
+        Args:
+            appends: Session的追加通知；`close`时取消订阅。
+        """
         super().__init__()
         self._unsubscribe = appends.subscribe(self._appended)
 
     def wake(self, thread_id: UUID) -> None:
-        """置位某个Thread的信号，让正在等它的长轮询立即重读；没有人等过的Thread不作处理。"""
+        """置位某个Thread的信号，让正在等它的长轮询立即重读；没有人等过的Thread不作处理。
+
+        Args:
+            thread_id: 有新内容的Thread。
+        """
         event = self.get(thread_id)
         if event is not None:
             event.set()
 
     def _appended(self, thread: Thread) -> None:
-        """Session追加回调：Thread没有活动Turn（例如Turn刚结束）或活动Turn在等客户端时唤醒。"""
+        """Session追加回调：Thread没有活动Turn（例如Turn刚结束）或活动Turn在等客户端（审批、
+        提问）时唤醒。
+
+        Args:
+            thread: 追加提交后的Thread。
+        """
         active = next(
             (turn for turn in thread.turns if turn.turn_id == thread.active_turn_id), None
         )
@@ -157,6 +187,7 @@ async def poll_events(
         有内容的一页；到时或关闭时仍没有内容则是`timed_out=True`的空页。
     """
     loop = asyncio.get_running_loop()
+    # 等待截止时刻，单位是事件循环时钟的秒；`wait_ms`为0时只取一次快照。
     deadline = loop.time() + params.wait_ms / 1000
     while True:
         ready = await snapshot()
@@ -176,6 +207,7 @@ async def poll_events(
                 await signal.wait()
         except TimeoutError:
             pass
+    # 等待结束后最后再取一次快照；仍没有内容时只读持久事件，确认没有前进才报告超时。
     ready = await snapshot()
     if ready is not None:
         return ready

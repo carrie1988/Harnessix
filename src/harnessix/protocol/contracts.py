@@ -452,7 +452,7 @@ class EventsReplayParams(ProtocolModel):
     thread_id: UUID
     # 只返回序号大于它的事件；0表示从头读取。通常取上一页的`scanned_through`。
     after_cursor: int = Field(default=0, ge=0, strict=True)
-    # 本页最多扫描的事件数，1到1000，默认256。
+    # 本页最多覆盖的持久事件数（含没有公开对应物而被跳过的事件），1到1000，默认256。
     limit: int = Field(default=256, ge=1, le=1000, strict=True)
 
 
@@ -465,7 +465,7 @@ class EventsNextParams(ProtocolModel):
     after_cursor: int = Field(default=0, ge=0, strict=True)
     # 最长等待时间（毫秒）。
     wait_ms: int = Field(default=30_000, ge=0, le=30_000, strict=True)
-    # 本页最多扫描的持久事件数，同时是本次最多取走的实时增量数；1到1000，默认256。
+    # 本页最多覆盖的持久事件数，同时是本次最多取走的实时增量数；1到1000，默认256。
     limit: int = Field(default=256, ge=1, le=1000, strict=True)
 
 
