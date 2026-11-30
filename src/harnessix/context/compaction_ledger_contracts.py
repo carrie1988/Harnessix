@@ -78,6 +78,9 @@ class CompactionRecord(ContractModel):
            计划、请求开始、请求结束与记录结束的时间和序号依次排列。
         3. 阶段内容（`_validate_phase_contents`）：各阶段必须有、或不能有的尝试、摘要、候选与
            失败事实。
+
+        Raises:
+            ValueError: “摘要尝试必须绑定计划目标步骤且索引为1”，或两个辅助函数的消息。
         """
         if self.attempt is not None and (
             self.attempt.step != self.plan.model_step or self.attempt.index != 1
@@ -98,6 +101,11 @@ def _validate_timeline(record: CompactionRecord) -> None:
 
     Args:
         record: 待校验的Compaction记录。
+
+    Raises:
+        ValueError: “压缩运行阶段与结束时间不一致”、“压缩运行阶段与结束事件序号不一致”、“压缩计划
+            事件没有紧邻来源快照”、“压缩结束事件序号不晚于计划”、“压缩结束时间早于计划”或
+            “摘要请求时间不属于压缩运行”。
     """
     is_open = record.status in COMPACTION_OPEN
     if is_open != (record.finished_at is None):
@@ -146,6 +154,11 @@ def _validate_phase_contents(record: CompactionRecord) -> None:
 
     Args:
         record: 待校验的Compaction记录。
+
+    Raises:
+        ValueError: `_validate_attempt_phase`的消息，或“已生成摘要缺少成功请求和候选证据”、
+            “非摘要完成状态不可预置候选”、“压缩失败阶段缺少一致的失败事实”、“未记账请求风险只能
+            绑定无Attempt的失败或中断压缩”。
     """
     _validate_attempt_phase(record)
     if record.status == "summarized":
@@ -173,6 +186,9 @@ def _validate_attempt_phase(record: CompactionRecord) -> None:
 
     Args:
         record: 待校验的Compaction记录。
+
+    Raises:
+        ValueError: “未采样计划不可预置尝试”、“摘要采样缺少尝试”或“压缩终态之前必须结算请求”。
     """
     if record.status == "planned" and record.attempt is not None:
         raise ValueError("未采样计划不可预置尝试")
@@ -260,7 +276,11 @@ class CompactionSummarized(ContractModel):
 
     @model_validator(mode="after")
     def matching_identity(self) -> Self:
-        """摘要必须属于本次Compaction。"""
+        """摘要必须属于本次Compaction。
+
+        Raises:
+            ValueError: “摘要与压缩运行身份不一致”。
+        """
         if self.summary.compaction_id != self.compaction_id:
             raise ValueError("摘要与压缩运行身份不一致")
         return self

@@ -85,7 +85,12 @@ class ContextFragment(ContractModel):
     @field_validator("source", "content")
     @classmethod
     def reject_nul_and_blank(cls, value: str) -> str:
-        """来源与正文不能含NUL、不能全是空白，且必须能编码为UTF-8。"""
+        """来源与正文不能含NUL、不能全是空白，且必须能编码为UTF-8。
+
+        Raises:
+            ValueError: “Context Fragment 不允许空白或 NUL”，或“Context Fragment 必须是有效 UTF-8
+                文本”（含孤立代理码位）。
+        """
         if "\x00" in value or not value.strip():
             raise ValueError("Context Fragment 不允许空白或 NUL")
         try:
@@ -114,7 +119,12 @@ class ContextSourceDocument(ContractModel):
     @field_validator("source")
     @classmethod
     def valid_source(cls, value: str) -> str:
-        """来源不能含NUL、不能全是空白，且必须能编码为UTF-8。"""
+        """来源不能含NUL、不能全是空白，且必须能编码为UTF-8。
+
+        Raises:
+            ValueError: “Context Source 文档来源不允许空白或 NUL”，或“Context Source 文档来源必须是
+                有效 UTF-8 文本”。
+        """
         if "\x00" in value or not value.strip():
             raise ValueError("Context Source 文档来源不允许空白或 NUL")
         try:
@@ -126,7 +136,12 @@ class ContextSourceDocument(ContractModel):
     @field_validator("content")
     @classmethod
     def valid_content(cls, value: str) -> str:
-        """正文可以为空，但不能含NUL，且必须能编码为UTF-8。"""
+        """正文可以为空，但不能含NUL，且必须能编码为UTF-8。
+
+        Raises:
+            ValueError: “Context Source 文档正文不允许 NUL”，或“Context Source 文档正文必须是有效
+                UTF-8 文本”。
+        """
         if "\x00" in value:
             raise ValueError("Context Source 文档正文不允许 NUL")
         try:
@@ -148,7 +163,12 @@ class ContextSourceObservation(ContractModel):
 
     @model_validator(mode="after")
     def unique_and_bounded(self) -> Self:
-        """文档来源不可重复，正文总量不超过128 KiB。"""
+        """文档来源不可重复，正文总量不超过128 KiB。
+
+        Raises:
+            ValueError: “Context Source 文档来源重复”，或“Context Source 文档正文总量超过 128 KiB”
+                （按UTF-8字节计，上限131,072）。
+        """
         if len({document.source for document in self.documents}) != len(self.documents):
             raise ValueError("Context Source 文档来源重复")
         if sum(len(document.content.encode()) for document in self.documents) > 131_072:
@@ -171,7 +191,12 @@ class ContextSourceDocumentSnapshot(ContractModel):
     @field_validator("source")
     @classmethod
     def valid_source(cls, value: str) -> str:
-        """来源不能含NUL、不能全是空白，且必须能编码为UTF-8。"""
+        """来源不能含NUL、不能全是空白，且必须能编码为UTF-8。
+
+        Raises:
+            ValueError: “Context Source 快照来源不允许空白或 NUL”，或“Context Source 快照来源必须是
+                有效 UTF-8 文本”。
+        """
         if "\x00" in value or not value.strip():
             raise ValueError("Context Source 快照来源不允许空白或 NUL")
         try:
@@ -203,7 +228,13 @@ class ContextSourceSnapshot(ContractModel):
 
     @model_validator(mode="after")
     def status_matches_documents(self) -> Self:
-        """available至少引用一个片段，empty不能引用片段；文档来源与片段身份都不可重复。"""
+        """available至少引用一个片段，empty不能引用片段；文档来源与片段身份都不可重复。
+
+        Raises:
+            ValueError: “available Context Source 必须包含非空 Fragment”、“empty Context Source
+                不可包含 Fragment”、“Context Source 快照文档来源重复”或“Context Source 快照
+                Fragment 重复”。
+        """
         fragment_ids = [document.fragment_id for document in self.documents if document.fragment_id]
         if self.status == "available" and not fragment_ids:
             raise ValueError("available Context Source 必须包含非空 Fragment")
@@ -249,7 +280,11 @@ class ContextLimits(ContractModel):
 
     @model_validator(mode="after")
     def leave_input_budget(self) -> Self:
-        """可用输入预算必须至少为1个Token。"""
+        """可用输入预算必须至少为1个Token（估算器口径）。
+
+        Raises:
+            ValueError: “Context Window 必须为输入至少保留一个 Token”。
+        """
         if self.available_input_tokens < 1:
             raise ValueError("Context Window 必须为输入至少保留一个 Token")
         return self
@@ -287,14 +322,25 @@ class ContextBuildInput(ContractModel):
     @field_validator("workspace")
     @classmethod
     def absolute_workspace(cls, value: str) -> str:
-        """Workspace必须是绝对路径。"""
+        """Workspace必须是绝对路径（按运行平台的路径规则判断）。
+
+        Raises:
+            ValueError: “Context Workspace 必须使用绝对路径”。
+        """
         if not Path(value).is_absolute():
             raise ValueError("Context Workspace 必须使用绝对路径")
         return value
 
     @model_validator(mode="after")
     def bound_documents(self) -> Self:
-        """文档不能含NUL、必须能编码为UTF-8，总量不超过8 MiB。"""
+        """文档不能含NUL、必须能编码为UTF-8，总量不超过8 MiB。
+
+        总量是历史文档与工具文档合计的UTF-8字节数，上限8,388,608。
+
+        Raises:
+            ValueError: “Context 文档不允许 NUL”、“Context 文档必须是有效 UTF-8 文本”或“Context
+                文档总量超过 8 MiB”。
+        """
         documents = (*self.history_documents, *self.tool_documents)
         if any("\x00" in document for document in documents):
             raise ValueError("Context 文档不允许 NUL")
@@ -330,7 +376,11 @@ class ContextFragmentDecision(ContractModel):
 
     @model_validator(mode="after")
     def required_is_included(self) -> Self:
-        """必选片段不能因预算省略。"""
+        """必选片段不能因预算省略。
+
+        Raises:
+            ValueError: “必选 Context Fragment 不可因预算省略”。
+        """
         if self.required and self.disposition != "included":
             raise ValueError("必选 Context Fragment 不可因预算省略")
         return self
@@ -365,7 +415,11 @@ class ContextInspection(ContractModel):
 
     @model_validator(mode="after")
     def internally_consistent(self) -> Self:
-        """可用预算与限额一致，三部分之和等于总估算且不超过可用预算，片段身份不重复。"""
+        """可用预算与限额一致，三部分之和等于总估算且不超过可用预算，片段身份不重复。
+
+        Raises:
+            ValueError: `_validate_input_budget`的消息，或“Context Fragment 决策身份重复”。
+        """
         _validate_input_budget(self)
         if len({fragment.fragment_id for fragment in self.fragments}) != len(self.fragments):
             raise ValueError("Context Fragment 决策身份重复")
@@ -403,7 +457,11 @@ class ContextInspectionV2(ContractModel):
 
     @model_validator(mode="after")
     def internally_consistent(self) -> Self:
-        """v1的规则之外：来源身份不重复，每个片段至多属于一个来源，且与来源文档快照一致。"""
+        """v1的规则之外：来源身份不重复，每个片段至多属于一个来源，且与来源文档快照一致。
+
+        Raises:
+            ValueError: `_validate_input_budget`与`_validate_source_fragments`的消息。
+        """
         _validate_input_budget(self)
         _validate_source_fragments(self.fragments, self.sources)
         return self
@@ -442,7 +500,12 @@ class ContextInspectionV3(ContractModel):
 
     @model_validator(mode="after")
     def internally_consistent(self) -> Self:
-        """v2的规则之外：一致性快照的来源数与Workspace范围必须与各来源一致。"""
+        """v2的规则之外：一致性快照的来源数与Workspace范围必须与各来源一致。
+
+        Raises:
+            ValueError: v2的消息，或“Context 一致性来源数量不匹配”、“Context Source Workspace
+                scope不一致”。
+        """
         _validate_input_budget(self)
         _validate_source_fragments(self.fragments, self.sources)
         if self.consistency.source_count != len(self.sources):
@@ -465,7 +528,8 @@ def _validate_input_budget(
             （`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
 
     Raises:
-        ValueError: 任一项不成立。
+        ValueError: “Context 可用预算与 Limits 不一致”、“Context 输入估算分项与总量不一致”或
+            “Context 检查记录超过可用输入预算”。
     """
     if inspection.available_input_tokens != inspection.limits.available_input_tokens:
         raise ValueError("Context 可用预算与 Limits 不一致")
@@ -489,7 +553,9 @@ def _validate_source_fragments(
         sources: 检查记录里的来源快照；文档的`fragment_id`为None表示该文档没有生成片段。
 
     Raises:
-        ValueError: 任一项不成立。
+        ValueError: “Context Fragment 决策身份重复”、“Context Source 身份重复”、“Context Fragment
+            不可属于多个 Source”、“Context Source 快照引用了未知 Fragment”，或
+            `_validate_document_decisions`的消息。
     """
     decisions = {fragment.fragment_id: fragment for fragment in fragments}
     if len(decisions) != len(fragments):
@@ -520,7 +586,8 @@ def _validate_document_decisions(
         decisions: 按片段ID索引的片段决定；调用方已保证被引用的片段都在其中。
 
     Raises:
-        ValueError: 任一被引用片段与文档快照不一致。
+        ValueError: “Context Source 文档快照与 Fragment 决策不一致”，任一被引用片段与文档快照
+            不一致。
     """
     for source in sources:
         for document in source.documents:
@@ -552,7 +619,13 @@ class PreparedContext(ContractModel):
 
     @model_validator(mode="after")
     def fingerprint_matches(self) -> Self:
-        """指令指纹必须是指令正文的SHA-256；没有指令当且仅当指令Token估算为0。"""
+        """指令指纹必须是指令正文的SHA-256；没有指令当且仅当指令Token估算为0。
+
+        没有指令时指纹是空串的SHA-256。
+
+        Raises:
+            ValueError: “Context 指令与检查指纹不一致”，或“空 Context 指令与 Token 估算不一致”。
+        """
         expected = hashlib.sha256((self.instructions or "").encode()).hexdigest()
         if self.inspection.instruction_fingerprint != expected:
             raise ValueError("Context 指令与检查指纹不一致")

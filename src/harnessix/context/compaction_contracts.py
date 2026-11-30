@@ -34,7 +34,11 @@ class CompactionPolicy(ContractModel):
 
     @model_validator(mode="after")
     def leave_retained_budget(self) -> Self:
-        """摘要预留必须小于目标历史预算。"""
+        """摘要预留必须小于目标历史预算，保留历史至少还有1个单位的空间。
+
+        Raises:
+            ValueError: “摘要预留必须小于目标历史预算”。
+        """
         if self.summary_reserve_tokens >= self.target_history_tokens:
             raise ValueError("摘要预留必须小于目标历史预算")
         return self
@@ -105,6 +109,12 @@ class CompactionPlan(ContractModel):
 
         覆盖集与保留集恰好划分来源且保持原顺序，固定集与锚点都在保留集里；保留量加摘要预留不超过
         目标，扣除后省下的不少于最小缩减量；摘要来源不超过输入上限。
+
+        公式：预留后占用 = 保留大小 + 摘要预留 ≤ 目标；来源大小 − 预留后占用 ≥ 最小缩减量。
+
+        Raises:
+            ValueError: `_validate_partition`的消息，或“压缩锚点重复或未固定保留”、“保留历史与
+                摘要预留超过目标预算”、“压缩计划没有达到最小缩减量”、“摘要来源超过输入预算”。
         """
         _validate_partition(self)
         pinned = set(self.pinned_item_ids)
@@ -129,7 +139,8 @@ def _validate_partition(plan: CompactionPlan) -> None:
         plan: 待校验的压缩计划。
 
     Raises:
-        ValueError: 有重复、不构成划分，或顺序与来源不同。
+        ValueError: “压缩计划Item身份重复”、“压缩覆盖集、保留集和固定集不能构成来源分区”或
+            “压缩分区必须维持原历史顺序”。
     """
     source = set(plan.source_item_ids)
     covered = set(plan.covered_item_ids)
@@ -164,7 +175,11 @@ class CompactionSummary(ContractModel):
     @field_validator("text")
     @classmethod
     def valid_text(cls, value: str) -> str:
-        """摘要不能全是空白或含NUL，且必须能编码为UTF-8。"""
+        """摘要不能全是空白或含NUL，且必须能编码为UTF-8。
+
+        Raises:
+            ValueError: “摘要不允许空白或NUL”，或“摘要必须是有效UTF-8文本”。
+        """
         if not value.strip() or "\x00" in value:
             raise ValueError("摘要不允许空白或NUL")
         try:

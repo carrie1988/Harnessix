@@ -26,7 +26,11 @@ class CompactionRuntimeConfig(ContractModel):
 
     @model_validator(mode="after")
     def leaves_trigger_hysteresis(self) -> Self:
-        """触发阈值必须高于压缩目标，压缩后的窗口不会立刻再次触发。"""
+        """触发阈值必须高于压缩目标，压缩后的窗口不会立刻再次触发。
+
+        Raises:
+            ValueError: “自动压缩触发阈值必须高于候选窗口目标”。
+        """
         if self.trigger_history_tokens <= self.policy.target_history_tokens:
             raise ValueError("自动压缩触发阈值必须高于候选窗口目标")
         return self

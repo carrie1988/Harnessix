@@ -104,6 +104,11 @@ class ToolResultViewDecision(ContractModel):
 
         引用的用途与Artifact不重复，视图不超过上限；inline没有替换且摘要相同；artifact_reference的
         替换正文只含预览、Artifact与省略说明，并与决定的字段一致。
+
+        Raises:
+            ValueError: “Tool Result Artifact绑定重复”、“Tool Result模型视图超过冻结上限”、
+                “Inline Tool Result不得包含替换且摘要必须一致”，或`_validate_reference_replacement`
+                的消息。
         """
         _validate_unique_bindings(self.references)
         if self.view_utf8_bytes > self.limit_utf8_bytes:
@@ -144,7 +149,8 @@ def _validate_reference_replacement(decision: ToolResultViewDecision) -> None:
         decision: 策略为`artifact_reference`的决定。
 
     Raises:
-        ValueError: 缺少完整引用或原正文没有超过上限，或替换正文与决定不一致。
+        ValueError: “Artifact Tool Result替换缺少完整引用或未超过上限”，或“Tool Result替换正文与
+            冻结决定不一致”。
     """
     bindings = [binding for binding in decision.references if binding.purpose == "tool_result"]
     replacement = decision.replacement_output
@@ -239,7 +245,12 @@ class ModelHistoryInspection(ContractModel):
 
     @model_validator(mode="after")
     def counts_are_consistent(self) -> Self:
-        """两种策略的结果数之和等于结果数且不超过Item数，视图总字节不超过原正文。"""
+        """两种策略的结果数之和等于结果数且不超过Item数，视图总字节不超过原正文。
+
+        Raises:
+            ValueError: “Tool Result模型视图策略计数不一致”、“Tool Result数量超过历史Item数量”或
+                “Tool Result模型视图不得扩大正文”。
+        """
         if self.tool_results != self.inline_results + self.artifact_reference_results:
             raise ValueError("Tool Result模型视图策略计数不一致")
         if self.tool_results > self.history_items:
@@ -289,7 +300,12 @@ class ModelHistoryInspectionV2(ContractModel):
 
     @model_validator(mode="after")
     def counts_are_consistent(self) -> Self:
-        """两种策略的结果数之和等于结果数且不超过Item数，视图总字节不超过原正文。"""
+        """两种策略的结果数之和等于结果数且不超过Item数，视图总字节不超过原正文。
+
+        Raises:
+            ValueError: “Tool Result模型视图策略计数不一致”、“Tool Result数量超过历史Item数量”或
+                “Tool Result模型视图不得扩大正文”。
+        """
         if self.tool_results != self.inline_results + self.artifact_reference_results:
             raise ValueError("Tool Result模型视图策略计数不一致")
         if self.tool_results > self.history_items:
@@ -340,7 +356,11 @@ class ModelHistoryInspectionV3(ContractModel):
 
     @model_validator(mode="after")
     def counts_are_consistent(self) -> Self:
-        """同v1，另外旧结果占位数不超过结果数。"""
+        """同v1，另外旧结果占位数不超过结果数。
+
+        Raises:
+            ValueError: 同v1；占位数超过结果数时消息也是“Tool Result数量超过历史Item数量”。
+        """
         if self.tool_results != self.inline_results + self.artifact_reference_results:
             raise ValueError("Tool Result模型视图策略计数不一致")
         if self.tool_results > self.history_items or self.stale_results > self.tool_results:
