@@ -58,6 +58,10 @@ class McpStatusReport:
     """全部已配置Server的状态，按名称排序。
 
     整个配置文件不可用时`servers`为空，只有`file_problem`这一个问题码。
+
+    Attributes:
+        servers: 每个已配置Server一项（含形状不合格的），按Server标识排序。
+        file_problem: 整个配置文件不可用时的问题码；文件可用或不存在时为`None`。
     """
 
     servers: tuple[McpServerStatus, ...]
@@ -72,6 +76,9 @@ def mcp_server_statuses(environ: Mapping[str, str], *, home: Path | None = None)
     Args:
         environ: 展开`${NAME}`引用和查找命令（PATH）所用的环境。
         home: 用户主目录；默认取当前用户的主目录。
+
+    Returns:
+        状态报告；配置文件不存在时`servers`为空且`file_problem`为`None`。
     """
     report = load_mcp_config(mcp_config_path(home))
     if report.file_problem is not None:
@@ -94,7 +101,15 @@ def mcp_server_statuses(environ: Mapping[str, str], *, home: Path | None = None)
 def trusted_mcp_servers(
     environ: Mapping[str, str], *, home: Path | None = None
 ) -> tuple[ResolvedMcpServer, ...]:
-    """会话启动时要连接的Server：配置完整、命令可用、且指纹与信任记录一致。"""
+    """会话启动时要连接的Server：配置完整、命令可用、且指纹与信任记录一致。
+
+    Args:
+        environ: 展开`${NAME}`引用和查找命令所用的环境。
+        home: 用户主目录；`None`表示取当前用户的主目录。
+
+    Returns:
+        状态为`trusted`的已解析Server，按Server标识排序；没有时为空元组。
+    """
 
     report = mcp_server_statuses(environ, home=home)
     return tuple(
@@ -105,7 +120,15 @@ def trusted_mcp_servers(
 
 
 def mcp_doctor_lines(environ: Mapping[str, str], *, home: Path | None = None) -> list[str]:
-    """`code doctor`的MCP小节；没有配置时不输出。"""
+    """`code doctor`的MCP小节；没有配置时不输出。
+
+    Args:
+        environ: 展开`${NAME}`引用和查找命令所用的环境。
+        home: 用户主目录；`None`表示取当前用户的主目录。
+
+    Returns:
+        每个Server一行中文说明；配置文件整体不可用时只有一行；没有配置时为空列表。
+    """
 
     report = mcp_server_statuses(environ, home=home)
     if report.file_problem is not None:
@@ -128,7 +151,14 @@ def mcp_doctor_lines(environ: Mapping[str, str], *, home: Path | None = None) ->
 
 
 def mcp_problem_text(code: str) -> str:
-    """把MCP配置的问题码转成给用户看的中文说明；不认识的问题码原样返回。"""
+    """把MCP配置的问题码转成给用户看的中文说明；不认识的问题码原样返回。
+
+    Args:
+        code: 问题码；`mcp_env_missing:<变量名>`带变量名参数。
+
+    Returns:
+        中文说明，或原样的问题码。
+    """
     if code.startswith("mcp_env_missing:"):
         return f"环境变量 {code.split(':', 1)[1]} 未设置"
     return _PROBLEM_TEXT.get(code, code)
