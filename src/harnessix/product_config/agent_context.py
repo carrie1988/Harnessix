@@ -321,66 +321,110 @@ def build_product_agent_context(
     if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 1_000_000:
         raise ValueError("产品Context输出预留必须为1到1000000 Token")
     budget = product_context_budget(context_window_tokens, max_output_tokens, context_compaction)
-    if type(native_execution) is not bool or (native_execution and not generic_execution):
-        raise ValueError("本机命令指令只能与通用执行一起使用")
-    if type(external_boundary_execution) is not bool or (
-        external_boundary_execution and (native_execution or not generic_execution)
-    ):
-        raise ValueError("外部边界指令只能与通用执行一起使用，且不与本机命令指令并用")
-    if type(generic_execution) is not bool:
-        raise ValueError("产品通用执行开关必须是布尔值")
-    if type(enable_planning) is not bool:
-        raise ValueError("产品规划指令开关必须是布尔值")
-    if type(enable_regex_search) is not bool:
-        raise ValueError("产品正则搜索开关必须是布尔值")
-    engine = ContextEngine(
-        budget.context_limits(max_output_tokens),
-        (
-            _runtime_instruction(
-                generic_execution=generic_execution,
-                native_execution=native_execution,
-                external_boundary_execution=external_boundary_execution,
-                enable_regex_search=enable_regex_search,
-            ),
-            # 固定阶段工作流没有命令工具，复现与测试由宿主按阶段安排，不附带工作习惯。
-            *((_WORKING_HABITS,) if generic_execution else ()),
-            *(
-                (
-                    ContextFragment(
-                        kind=ContextFragmentKind.RUNTIME_INSTRUCTION,
-                        source="harnessix.coding-planning/v1",
-                        content=_PLANNING_INSTRUCTIONS,
-                    ),
-                )
-                if enable_planning
-                else ()
-            ),
-            *(
-                (
-                    ContextFragment(
-                        kind=ContextFragmentKind.RUNTIME_INSTRUCTION,
-                        source="harnessix.coding-search-snapshots/v1",
-                        content=_SEARCH_SNAPSHOT_INSTRUCTIONS,
-                    ),
-                )
-                if enable_regex_search
-                else ()
-            ),
-            *extra_fragments,
-        ),
+    switches = _InstructionSwitches(
+        generic_execution=generic_execution,
+        native_execution=native_execution,
+        external_boundary_execution=external_boundary_execution,
+        enable_planning=enable_planning,
+        enable_regex_search=enable_regex_search,
     )
+    _validate_instruction_switches(switches)
+    context_limits = budget.context_limits(max_output_tokens)
+    engine = ContextEngine(context_limits, _instruction_fragments(switches, extra_fragments))
     return ProductAgentContext(
-        context=SourcedContextEngine(
-            engine,
-            (
-                ProjectInstructionSource(workspace),
-                # 概览在Turn内固定：根目录条目变化不应改变系统指令、使整段历史的前缀缓存失效
-                # （ADR 0153）。
-                TurnStableContextSource(WorkspaceContextSource(workspace)),
-                # 不传入进程环境，不采集任何自定义环境变量或Secret引用。
-                EnvironmentContextSource(workspace),
-            ),
-        ),
+        context=SourcedContextEngine(engine, _dynamic_sources(workspace)),
         compaction=budget.compaction_runtime(max_output_tokens),
         compaction_window=budget.token_window,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _InstructionSwitches:
+    """决定装配哪些运行时指令片段的五个开关，含义见`build_product_agent_context`的同名参数。"""
+
+    generic_execution: bool
+    native_execution: bool
+    external_boundary_execution: bool
+    enable_planning: bool
+    enable_regex_search: bool
+
+
+def _validate_instruction_switches(switches: _InstructionSwitches) -> None:
+    """校验指令开关都是布尔值，且命令执行指令的组合合法。
+
+    检查顺序固定，同时有多处不合法时报告最先检查到的一处：
+    1. `native_execution`是布尔值，开启时`generic_execution`也必须开启；
+    2. `external_boundary_execution`是布尔值，开启时`generic_execution`必须开启、
+       `native_execution`必须关闭；
+    3. `generic_execution`、`enable_planning`、`enable_regex_search`依次必须是布尔值。
+
+    Raises:
+        ValueError: 不合法的那一项，消息说明是哪个开关。
+    """
+    native = switches.native_execution
+    if type(native) is not bool or (native and not switches.generic_execution):
+        raise ValueError("本机命令指令只能与通用执行一起使用")
+    external = switches.external_boundary_execution
+    if type(external) is not bool or (external and (native or not switches.generic_execution)):
+        raise ValueError("外部边界指令只能与通用执行一起使用，且不与本机命令指令并用")
+    # 其余三个开关只需是布尔值，按此顺序检查。
+    boolean_switches = (
+        (switches.generic_execution, "产品通用执行开关必须是布尔值"),
+        (switches.enable_planning, "产品规划指令开关必须是布尔值"),
+        (switches.enable_regex_search, "产品正则搜索开关必须是布尔值"),
+    )
+    for value, message in boolean_switches:
+        if type(value) is not bool:
+            raise ValueError(message)
+
+
+def _instruction_fragments(
+    switches: _InstructionSwitches, extra_fragments: tuple[ContextFragment, ...]
+) -> tuple[ContextFragment, ...]:
+    """按开关装配固定指令片段，顺序固定：主运行时指令、工作习惯、规划说明、搜索快照说明、追加片段。
+
+    工作习惯只在开启通用执行时附带，规划说明与搜索快照说明分别只在开启规划与正则搜索时附带；
+    `extra_fragments`原样排在最后。
+    """
+    fragments = [
+        _runtime_instruction(
+            generic_execution=switches.generic_execution,
+            native_execution=switches.native_execution,
+            external_boundary_execution=switches.external_boundary_execution,
+            enable_regex_search=switches.enable_regex_search,
+        )
+    ]
+    # 固定阶段工作流没有命令工具，复现与测试由宿主按阶段安排，不附带工作习惯。
+    if switches.generic_execution:
+        fragments.append(_WORKING_HABITS)
+    if switches.enable_planning:
+        fragments.append(
+            ContextFragment(
+                kind=ContextFragmentKind.RUNTIME_INSTRUCTION,
+                source="harnessix.coding-planning/v1",
+                content=_PLANNING_INSTRUCTIONS,
+            )
+        )
+    if switches.enable_regex_search:
+        fragments.append(
+            ContextFragment(
+                kind=ContextFragmentKind.RUNTIME_INSTRUCTION,
+                source="harnessix.coding-search-snapshots/v1",
+                content=_SEARCH_SNAPSHOT_INSTRUCTIONS,
+            )
+        )
+    return (*fragments, *extra_fragments)
+
+
+def _dynamic_sources(
+    workspace: Path,
+) -> tuple[ProjectInstructionSource, TurnStableContextSource, EnvironmentContextSource]:
+    """工作区的三个动态Context来源，顺序固定：项目指令、工作区概览、环境。"""
+    return (
+        ProjectInstructionSource(workspace),
+        # 概览在Turn内固定：根目录条目变化不应改变系统指令、使整段历史的前缀缓存失效
+        # （ADR 0153）。
+        TurnStableContextSource(WorkspaceContextSource(workspace)),
+        # 不传入进程环境，不采集任何自定义环境变量或Secret引用。
+        EnvironmentContextSource(workspace),
     )
