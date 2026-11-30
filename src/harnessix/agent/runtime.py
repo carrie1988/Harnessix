@@ -29,7 +29,7 @@ from harnessix.agent.model_input_budget import (
     estimate_model_input_tokens,
     estimate_request_input_tokens,
 )
-from harnessix.agent.model_sampling import ModelSampler
+from harnessix.agent.model_sampling import ModelSampler, ModelStepCloser
 from harnessix.agent.planning import planning_tool_descriptor
 from harnessix.agent.ports import (
     ModelToolSelection,
@@ -351,6 +351,7 @@ class AgentRuntime:
         self._notices = HostNoticePublisher(self._services)
         self._compaction_coordinator = CompactionCoordinator(self._services)
         self._sampler = ModelSampler(self._services)
+        self._step_closer = ModelStepCloser(self._services)
         self._tool_executor = ToolCallExecutor(self._services)
         self._finisher = TurnFinisher(self._services)
 
@@ -1494,7 +1495,7 @@ class AgentRuntime:
                         await self._notices.session_baseline_notice(
                             baseline_loss_notice, thread_id, turn_id, token
                         )
-                    target = await self._sampler.close_model_step(request, recovery=recovery)
+                    target = await self._step_closer.close_model_step(request, recovery=recovery)
                     if target == TurnStatus.PREPARING_CONTEXT:
                         continue
                     return await self._finisher.finish(
