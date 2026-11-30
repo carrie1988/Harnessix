@@ -18,7 +18,9 @@ from harnessix.thread.models import (
     ToolResultContent,
 )
 
+# 一次追加的事件草稿：同一个结果Item的开始与完成两条事件。
 type ResultBatch = tuple[EventDraft, ...]
+# Session提供的冻结函数：把事件草稿规范化为可直接追加的批次。
 type BatchFreezer = Callable[[Sequence[EventDraft]], ResultBatch]
 
 
@@ -29,9 +31,37 @@ def result_batches(
     ref: ArtifactRef,
     max_output_chars: int,
 ) -> tuple[ResultBatch, dict[str, ResultBatch]]:
-    """带存档引用的结果，以及每种不保存原因下照常提交的结果；都在事务前核对输出上限。"""
+    """带存档引用的结果，以及每种不保存原因下照常提交的结果；都在事务前核对输出上限。
+
+    结果输出被包装为`{"preview": 原输出, "artifact": 引用}`，或以`artifact_omitted`代替`artifact`。
+    三种结果都事先构造，发布事务内只需按存档结果选用，不再做可能失败的检查。
+
+    Args:
+        freeze: Session的批次冻结函数。
+        turn_id: 结果所属的Turn。
+        result: 只读调用的原结果（带有界预览）。
+        ref: 本次存档的Manifest。
+        max_output_chars: 包装后结果JSON允许的最大Unicode字符数。
+
+    Returns:
+        (带引用的批次, 未存档原因到批次的映射)，映射的键是`storage_full`与`protection_limit`。
+
+    Raises:
+        KernelError: `tool_output_too_large`，任一种包装后的结果超过`max_output_chars`。
+    """
 
     def batch(archive: dict[str, JsonValue]) -> ResultBatch:
+        """把存档字段并入结果输出，生成结果Item的开始与完成两条事件。
+
+        Args:
+            archive: `{"artifact": 引用}`或`{"artifact_omitted": 原因}`。
+
+        Returns:
+            冻结后的事件批次；Item ID每次新生成。
+
+        Raises:
+            KernelError: `tool_output_too_large`，包装后的结果JSON超过`max_output_chars`。
+        """
         content = result.model_copy(update={"output": {"preview": result.output, **archive}})
         if len(content.model_dump_json()) > max_output_chars:
             raise KernelError("tool_output_too_large", "Artifact 引用与预览超过 Kernel 上限")
