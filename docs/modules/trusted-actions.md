@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 65
+version: 66
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -1695,6 +1695,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 66 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除从f7566bf归档旧程序建库、再重开验证旧custom终态的旧二进制测试`test_custom_success_legacy_binary.py`（随旧版本对照测试删除）；“自定义成功正文公开权限”一节不再链接它，产品代码不变 |
 | 65 | ADR 0200增量 | 2026-11-30 | Process输出只按v4校验与生成说明，删除v1～v3的分派 |
 | 64 | ADR 0200增量 | 2026-11-30 | Patch成功输出只接受v2、v3，删除没有`spec_version`时按v1解码的回退 |
 | 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1"；删除旧custom终态投影`legacy_projection` |

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 38
+version: 39
 code_revision: a69806a85ee6b3028415830f1e3aee2ab1868bc4
 owners:
   - core
@@ -1171,6 +1171,7 @@ Agent构造单个`ModelRequest.tools`时合并只读Descriptor和由Trusted Acti
 
 | 版本 | 代码基线 | 变更 |
 |---:|---|---|
+| 39 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除已删除的Git交付功能残留的`GitReadRuntime(for_delivery=True)`用途：`_run_baseline`、`_run_git_baseline`、`_git_arguments`的附加参数与交付用途绑定；普通读取的参数、环境、绑定指纹、8 MiB停流阈值与`contract()`不变；离线契约测试更名为`test_git_read_port_offline.py`，只覆盖普通端口 |
 | 36 | `3e2f83d8` 增量 | 2026-11-15 | 快照与正则搜索模式下Glob用整仓库上限并只进入可能有命中的目录（`WholeRepositoryGlob*`、`PathPattern.may_contain`、`search.glob_walk`，执行合同v11）；Glob超限说明不再建议先用glob，失败说明表移到`read_error_messages`（ADR 0165，Beta Issue #35） |
 | 35 | `a69806a8` 增量 | 2026-11-14 | Git状态与差异按用户实际生效的换行设置比较：首次读取前探测`core.autocrlf`/`core.eol`（可看到系统级与用户级配置，不展开include），以`-c`传给查询并在端口生命周期内复用；Git for Windows用户不再看到整文件差异或误报的修改（ADR 0043第2版） |
 | 34 | `5149cfe3` 增量 | 2026-11-14 | 提案修复的权限位观察在Windows上也成立：读取后端新增`file_mode`，POSIX取真实权限位，Windows对已有普通文件返回0644（与Windows工作区事务的约定相同，不模拟可执行位），不存在或不是普通文件时仍为空；此前Windows上replace漏写mode会被拒（`tool_invalid_arguments`），三个平台行为不一致 |

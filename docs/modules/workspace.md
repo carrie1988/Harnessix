@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 27
+version: 28
 code_revision: d387a5cddf49c25e84eb9ab75cde2abeb4465dab
 owners:
   - core
 modules:
   - workspace
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
   - docs/adr/0065-platform-capability-ports-and-execution-plan.md
@@ -50,6 +51,14 @@ supersedes: []
 ---
 
 # Workspace模块设计
+
+## 当前增量：Workspace事务只按Snapshot v2规划（ADR 0200）
+
+- Delivery删除了按第1代快照（`WorkspaceSnapshot`，把每级父目录列为快照资源）规划事务的第1版规划器；补丁与
+  回滚的事务只经`capture_workspace_snapshot_v2`/`verify_workspace_snapshot_v2`捕获与复核带父目录历史的快照。
+  本包的两代快照合同与捕获函数都不变：第1代快照仍是其他Action Route的来源快照。
+- 规划结束前的二次复核由`delivery/planner_v2.py`调用`verify_workspace_snapshot_v2`，对应测试见第31节映射表。
+  变更设计见[beta阶段不兼容旧数据](../changes/beta-drops-old-data-compatibility.md)第14节。
 
 ## 当前增量：删除与重构前冻结源码对照的测试（Beta删除兼容代码）
 
@@ -1111,7 +1120,7 @@ release(lease):
 | Lease参数限制 | 同上 | `_validate` | 同上 | `test_lease_rejects_invalid_ttl` |
 | Execution绑定 | [`execution/planner.py`](../../src/harnessix/execution/planner.py) | `build_execution_plan_v2` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_binds_every_execution_fact_without_secret_plaintext`、`test_plan_rejects_argument_environment_workspace_policy_and_capability_drift` |
 | Trusted Action执行前复核 | [`trusted_actions/router.py`](../../src/harnessix/trusted_actions/router.py) | `_prepare_execution` | [`test_router.py`](../../tests/trusted_actions/test_router.py) | `test_write_requires_exact_approval_and_workspace_freshness` |
-| Delivery规划二次复核 | [`delivery/planner.py`](../../src/harnessix/delivery/planner.py) | `prepare_workspace_transaction` | [`test_planner.py`](../../tests/delivery/test_planner.py) | `test_planner_detects_source_change_during_final_recheck` |
+| Delivery规划二次复核 | [`delivery/planner_v2.py`](../../src/harnessix/delivery/planner_v2.py) | `prepare_workspace_transaction_v2` | [`test_planner.py`](../../tests/delivery/test_planner.py) | `test_planner_detects_source_change_during_final_recheck` |
 | Delivery Lease提交 | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py) | `WorkspaceTransactionRuntime._assert_lease`、`WorkspaceTransactionRuntime.publish` | [`test_filesystem.py`](../../tests/delivery/test_filesystem.py) | `test_expired_lease_stops_before_next_member_effect`、`test_real_process_exit_after_replace_reconciles_without_repeating_effect` |
 | Skill安全发现 | [`skills/runtime.py`](../../src/harnessix/skills/runtime.py) | `_discover_source/_manifest_paths` | [`test_runtime.py`](../../tests/skills/test_runtime.py) | `test_hard_link_resource_is_listed_but_cannot_be_read`、`test_source_root_symlink_is_rejected_before_discovery` |
 
@@ -1302,6 +1311,7 @@ Windows没有满足当前写证明的原生端口，Catalog不广告Patch。POSI
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 28 | Beta删除兼容代码（第一批）与ADR 0200增量 | 2026-11-30 | 第一批删除与重构前冻结源码对照的测试（路径算法差分、快照请求重构对照、父闭包默认路径对照）及其依赖的旧模块名别名，当前断言保留，产品代码不变；Delivery删除第1版事务规划器后，事务只按Snapshot v2捕获与复核，规划二次复核的映射改为`prepare_workspace_transaction_v2` |
 | 25 | `da4c70d7` 增量 | 2026-11-13 | Windows一次读取操作内每个目录只打开并核对一次（`windows_directory_cache.DirectoryHandles`），文件只打开自身这一段（ADR 0160第2版，Beta Issue #21） |
 | 24 | `824c7f20` 增量 | 2026-11-13 | Windows句柄链在根绑定后从根开始（`_ancestors`只用于绑定时），根的身份与最终路径照旧核对（ADR 0160，Beta Issue #21） |
 | 23 | `093f3e09` 增量 | 2026-11-13 | Windows路径中间的段是普通文件时报`workspace_wrong_file_type`（原为`workspace_path_denied`），与POSIX一致（ADR 0137第2版，Windows真机复测） |

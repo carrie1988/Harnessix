@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 17
+version: 18
 code_revision: 7b35b73536861a2991e39984268b2a83dca10b41
 owners:
   - core
@@ -1472,6 +1472,7 @@ Sandbox构造逻辑，但只接收平台Owner能力证明，不创建Process Lea
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 18 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除被`HostSandboxProbeV2`取代、产品不再读写的第一版宿主沙箱探测`HostSandboxProbe`、`probe_host_sandbox`及其预检，连同`spec/host-sandbox-probe-v1.schema.json`与对应测试 |
 | 17 | `e2d758ef` 增量 | 2026-11-18 | `native_policy.darwin_user_temp_dir`：Seatbelt另放行macOS用户临时目录的写入（ADR 0111第2版，Beta Issue #44） |
 | 16 | `0fe07db5` 增量 | 2026-11-14 | macOS Seatbelt下沙箱内命令的`JAVA_TOOL_OPTIONS`追加`-Djava.io.tmpdir=<私有TMPDIR>`（`native_policy.sandbox_environment`的`jvm_temporary_directory`）：macOS上的JVM不读TMPDIR，默认临时目录在写入范围之外；不扩大写入范围（Beta Issue #25） |
 | 15 | `31428e52` 增量 | 2026-11-13 | 沙箱外命令另继承常见开发工具的非机密设置（`native_policy._HOST_TOOL_SETTINGS`，只认完整名字），沙箱内不继承（Beta Issue #20） |

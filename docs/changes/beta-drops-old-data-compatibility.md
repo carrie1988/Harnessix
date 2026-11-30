@@ -277,11 +277,11 @@ sequenceDiagram
 | 批次 | 内容（盘点编号） | 删除前必须已有的提示 |
 |---|---|---|
 | 1（本次） | 预检、提示、备份只接受当前版本、配置版本提示、B5提示 | — |
-| 2 | 存储与计划的旧版本接纳：A1、A2、B1、B2、B4、B6、C11（部分迁移集合原地升级改为拒绝）、P5；除P5外已完成（见下） | 审计库"1"、事务库"1"与旧形状、迁移真子集 |
+| 2 | 存储与计划的旧版本接纳：A1、A2、B1、B2、B4、B6、C11（部分迁移集合原地升级改为拒绝）、P5；已完成（见下） | 审计库"1"、事务库"1"与旧形状、迁移真子集 |
 | 3 | 事件v1–v21兼容层、投影1–21、Seal 20–21的范围与缺省值（C1、C2、C8、C9）与对应spec；已完成（见下） | 首个事件与检查点的版本规则 |
 | 4 | 已删除功能的历史合同：C4、C5、C6、C10、受管副本Patch、旧Process审批链、`process_output`（跨thread、patches、processes、artifacts、protocol、product_ui同步）；会话侧已完成，artifacts的历史读取分支与相关合同未完成（见下） | 历史Artifact用途规则；读取路径对旧内容类型的确切错误 |
 | 5 | 配置v1与`config migrate`（P1）、旧Action Plane归档（P6/R2）、协议旧通知解码、HostSandboxProbe v1（S1）；另一工作线并行进行，已完成（见下） | `product_config_version_unsupported` |
-| 6 | 事务领域v1/v3代际（B3，单独一轮）、Process输出v1–v3（C1 actions区）、Execution Plan v1（A3）、`legacy_projection`（A4）、B5的旧语义复核；除B3外已完成（见下） | 执行计划v1、事务旧壳、`workspace_patch_recorded_by_old_version` |
+| 6 | 事务领域v1/v3代际（B3，单独一轮）、Process输出v1–v3（C1 actions区）、Execution Plan v1（A3）、`legacy_projection`（A4）、B5的旧语义复核；已完成（见下） | 执行计划v1、事务旧壳、`workspace_patch_recorded_by_old_version` |
 | 7 | 仓库层：升级探针、0.1.0升级验收、`generate_specs`严格模式、测试夹具、文档改写；仓库外正式验收的升级标记同步 | — |
 
 第5批与第7批中的升级探针（R1）、0.1.0升级验收（R3）已由另一工作线的[第一批独立删除](beta-compat-removal-batch-q.md)
@@ -292,7 +292,15 @@ sequenceDiagram
 第2批的A1、A2、B1、B2、B4、B6与第6批除B3外的各项（A3、A4、B5、C1 actions区）由actions区的核心删除完成，2026-11-30
 在第一批独立删除之后合入：Route计划与执行计划只按`spec_version`读取，审计库与事务库不再接受"1"，Execution Plan v1、
 `legacy_projection`、Patch输出v1解码、B5的旧语义复核与Process公开输出v1–v3删除。`verify_execution_plan_v2`已由第一批
-（U4）删除，合入后Planner不再提供整体复核计划的函数，执行前复核由各消费方完成。P5与B3留给后续批次。
+（U4）删除，合入后Planner不再提供整体复核计划的函数，执行前复核由各消费方完成。
+
+B3与P5由最后一轮兼容删除完成：删除第1版事务规划器（第1代快照）、只由它产生的保留权限Plan/Record v3、装领域
+v1的`stored-record/v2`壳与v4壳里的领域v3，以及5个冻结Schema；`stored-record/v4`只装领域v4，它的Schema
+里`domain_spec_version`随之收窄。当前写入的是Plan/Record v2（壳v3）与保留权限的v4（壳v4），存储版本
+"2"/"3"/"4"都由当前版本写入，照常接受：产品Router自`d7e8668a`（2026-10-06，早于0.10.0b1）起总是提供父目录历史
+端口，b1–b63的补丁与回滚都经第2版规划器规划。停机备份的记录形状检查随之打开（此前只在启动预检里检查，规则见
+第7节）；P5里备份对30、31个迁移集合与事务库"1"的接纳已在第1批删除，本轮只清理仍说接受它们的文档。测试夹具改用
+当前规划器，测试里的Router、执行计划库与审计库按产品装配接上父目录历史端口。
 
 第2批的C11、第3批与第4批的会话侧由会话侧的核心删除完成，2026-11-30在actions区之后合入：只应用了一部分迁移的
 `sessions.db`不再原地升级（Store报`schema_too_old`），事件v1–v21、投影1–21与Seal 20–21的兼容删除（投影低于22报
