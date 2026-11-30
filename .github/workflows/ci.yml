@@ -175,7 +175,7 @@ jobs:
       - run: uv run pytest tests/benchmarks
         if: ${{ matrix.shard == 1 }}
       # 列出的测试目录按文件分成 5 片并行；不运行 nightly 用例。
-      - run: uv run pytest -n auto --durations=20 -m "not nightly" --shard ${{ matrix.shard }}/5 tests/tools tests/artifacts tests/patches tests/processes tests/evals tests/context tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/hooks tests/product_config tests/product_ui
+      - run: uv run pytest -n auto --durations=20 -m "not nightly" --shard ${{ matrix.shard }}/5 tests/tools tests/artifacts tests/patches tests/processes tests/evals tests/context tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_ui
       # 以下离线示例只在第 1 片运行；`examples.kernel_files`（对真实临时文件的只读 Kernel 验收）只在 macOS 上运行。
       - run: uv run python -m examples.kernel_files
         if: ${{ matrix.shard == 1 }}
@@ -308,7 +308,7 @@ jobs:
       - run: uv run pytest tests/session tests/agent/test_authenticated_store.py
       - run: uv run pytest tests/benchmarks
       # Windows 完整测试集：存量失败在 1.0 前清零；单个用例超过 120 秒时打印线程调用栈，整步限时 30 分钟。
-      - run: uv run pytest tests/governance tests/unit tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/hooks tests/product_config tests/product_ui tests/tools/test_windows_native_runtime.py tests/processes/test_supervision_contracts.py tests/processes/test_supervision_store.py tests/processes/test_windows_input.py tests/processes/test_windows_supervisor.py -o faulthandler_timeout=120
+      - run: uv run pytest tests/governance tests/unit tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_ui tests/tools/test_windows_native_runtime.py tests/processes/test_supervision_contracts.py tests/processes/test_supervision_store.py tests/processes/test_windows_input.py tests/processes/test_windows_supervisor.py -o faulthandler_timeout=120
         timeout-minutes: 30
 
   # 真实 Docker 容器测试：容器沙箱、产品 Process Profile、Task Pack Profile 与执行，以及工程 Task Pack 完整离线 Suite。

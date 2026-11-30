@@ -97,11 +97,16 @@ LEGACY_MODULE_NAMES = {
 
 
 def _alias_legacy_module_names() -> None:
+    """把旧模块名登记为新位置模块的别名，供执行旧版本程序文本的测试导入。
+
+    只能在另一个平台导入的模块不建立别名：这类模块在导入时就会失败，失败方式有两种——
+    缺少平台专用的依赖时抛`ImportError`；模块级代码读取本平台没有的常量时抛`AttributeError`
+    （例如POSIX实现在Windows上读取`os.O_DIRECTORY`）。两种都跳过，其他异常照常抛出。
+    """
     for legacy, current in LEGACY_MODULE_NAMES.items():
         try:
             module = importlib.import_module(current)
-        except ImportError:
-            # 仅在其他平台可导入的模块（如Windows专用实现）不建立别名。
+        except (ImportError, AttributeError):
             continue
         sys.modules.setdefault(legacy, module)
 
