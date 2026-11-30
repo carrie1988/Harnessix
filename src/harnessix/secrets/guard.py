@@ -11,7 +11,9 @@ from harnessix.secrets.redaction import REDACTION_MARKER, secret_patterns
 
 # 一次脱敏最多遍历的JSON节点数，以及一次扫描（或单个字符串脱敏后）的字节上限；
 # 超过时拒绝，不做部分检查。
+# 一次`redact_json`最多遍历的JSON节点数：100000 个。
 MAX_GUARD_NODES = 100_000
+# 一次扫描的序列化结果、以及单个字符串脱敏后的UTF-8字节上限：16 MiB（16777216 字节）。
 MAX_GUARD_BYTES = 16 * 1024 * 1024
 
 
@@ -23,6 +25,14 @@ class SecretLeakGuard:
     """
 
     def __init__(self, values: tuple[bytes, ...]) -> None:
+        """由受保护的值派生匹配模式。
+
+        Args:
+            values: 受保护Secret明文的精确字节；为空元组时不做任何匹配。
+
+        Raises:
+            KernelError: 派生模式失败时为`secret_redaction_unsafe`（值短于 4 字节或模式过多）。
+        """
         self._patterns = secret_patterns(values) if values else ()
 
     def assert_safe(self, value: object) -> None:
@@ -45,13 +55,21 @@ class SecretLeakGuard:
         只替换字符串值；键里出现受保护的值时直接拒绝。替换后再对整体的序列化结果做一次
         `assert_safe`，仍然命中（例如值以数字形式出现）就拒绝。
 
+        Args:
+            value: 待脱敏的JSON值；不会被修改。
+
+        Returns:
+            替换后的新JSON值，结构与`value`相同。
+
         Raises:
             KernelError: `secret_redaction_failed`，键含受保护的值、结构超过
                 `MAX_GUARD_NODES`或64层深度、结果超过`MAX_GUARD_BYTES`，或替换后仍然命中。
         """
+        # 已访问的节点数（单元素列表，供嵌套函数累加）。
         nodes = [0]
 
         def visit(item: JsonValue, depth: int) -> JsonValue:
+            """返回`item`的脱敏副本；`depth`是当前层数，根为 0。"""
             nodes[0] += 1
             if nodes[0] > MAX_GUARD_NODES or depth > 64:
                 raise KernelError("secret_redaction_failed", "结构化输出超过脱敏上限")
@@ -74,6 +92,17 @@ class SecretLeakGuard:
         return result
 
     def _redact(self, value: bytes) -> bytes:
+        """把`value`里出现的每个模式替换为`[REDACTED]`，模式按从长到短的顺序依次替换。
+
+        Args:
+            value: 一个字符串值的UTF-8字节。
+
+        Returns:
+            替换后的字节。
+
+        Raises:
+            KernelError: 结果超过`MAX_GUARD_BYTES`时为`secret_redaction_failed`。
+        """
         result = value
         for pattern in self._patterns:
             result = result.replace(pattern, REDACTION_MARKER)
@@ -83,6 +112,18 @@ class SecretLeakGuard:
 
     @staticmethod
     def _encode(value: object) -> bytes:
+        """把待扫描的值编码为字节：`bytes`原样，pydantic模型先转JSON数据，其余按规范JSON序列化。
+
+        Args:
+            value: 待扫描的值。
+
+        Returns:
+            用于查找模式的字节。
+
+        Raises:
+            KernelError: 值不能序列化（含NaN、非JSON类型）或结果超过`MAX_GUARD_BYTES`时为
+                `secret_redaction_failed`。
+        """
         if isinstance(value, bytes):
             encoded = value
         else:
