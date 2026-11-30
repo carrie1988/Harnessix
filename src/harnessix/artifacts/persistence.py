@@ -39,6 +39,24 @@ async def insert_artifact(
 
     在调用方的写事务内执行，不提交。给出`publication`时先检查正文可以公开（未通过则什么都不写），
     行内记下发布Epoch与保护策略；认证Session再对刚写入的原行签发Seal并写回同一行。
+
+    Args:
+        database: 调用方写事务的连接。
+        ref: 本次的Manifest，序列化后写入`manifest_json`。
+        thread_id: 所属Thread。
+        turn_id: 所属Turn。
+        call_id: 发布这份正文的调用；`UNIQUE(call_id, purpose)`拒绝同一用途重复发布。
+        workspace_scope: Workspace Scope。
+        body: 正文字节。
+        purpose: 用途：`tool_result`、`batch_plan`、`batch_effect`、`action_review`或
+            `action_output`。
+        created_at: 发布时刻（带时区），以ISO 8601文本写入。
+        publication: 发布保护；None表示不检查正文、发布Epoch与策略列写NULL、不签发Seal。
+
+    Raises:
+        KernelError: 保护检查拒绝正文时的错误码（例如`public_output_limit`）。
+        sqlite3.IntegrityError: 主键或唯一约束冲突。
+        RuntimeError: 插入后读不回原行，无法签发Seal。
     """
 
     if publication is not None:
@@ -92,6 +110,18 @@ def is_stored_action_row(
 
     只有行已发布（`published`），用途是`purpose`，且Thread、Turn、调用、Workspace作用域与
     Artifact身份都与给出的值相同时才返回True。
+
+    Args:
+        row: 存档行。
+        purpose: 期望的用途。
+        thread_id: 期望的Thread。
+        turn_id: 期望的Turn。
+        call_id: 期望的调用。
+        workspace_scope: 期望的Workspace Scope。
+        artifact_id: 期望的Artifact ID。
+
+    Returns:
+        全部相同时为True。
     """
     return bool(
         row["state"] == "published"
@@ -107,7 +137,17 @@ def is_stored_action_row(
 def is_manifest_of_body(
     ref: ArtifactRef, *, artifact_id: UUID, body: bytes, record_count: int
 ) -> bool:
-    """判断Manifest是否描述这份正文：Artifact身份、SHA-256、字节数与记录数都相同。"""
+    """判断Manifest是否描述这份正文：Artifact身份、SHA-256、字节数与记录数都相同。
+
+    Args:
+        ref: 存档行里的Manifest。
+        artifact_id: 期望的Artifact ID。
+        body: 期望的正文。
+        record_count: 期望的记录数。
+
+    Returns:
+        四项都相同时为True。
+    """
     return (
         ref.artifact_id == artifact_id
         and ref.sha256 == hashlib.sha256(body).hexdigest()
