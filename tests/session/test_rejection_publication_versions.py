@@ -7,7 +7,6 @@ import hmac
 import json
 import sqlite3
 from contextlib import closing, contextmanager
-from importlib.resources import files
 from uuid import uuid4
 
 import pytest
@@ -15,8 +14,6 @@ import pytest
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup.validation import _SESSION_MIGRATION_CHECKSUMS
-from harnessix.session import migration_catalog
 from harnessix.session.publication_seal import EventPublicationSeal
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import (
@@ -203,32 +200,6 @@ def rejection_batch(turn_id, count=2):
                 ]
             )
     return tuple(calls + results)
-
-
-async def test_original_v20_authentication_reads_and_upgrades_without_resigning(tmp_path):
-    with binding() as proof:
-        store, tid, original = await original_v20_store(tmp_path / "old.db", proof)
-        before = business_rows(store.path)
-        frame = await read(store, tid)
-        assert frame.thread == original and frame.events[0].schema_version == 20
-        assert business_rows(store.path) == before
-        await store.initialize()
-        upgraded = business_rows(store.path)
-        assert upgraded["agent_migrations"][-1][0] == 32
-        for name in before.keys() - {"agent_migrations"}:
-            assert upgraded[name] == before[name]
-        await calling_model(store, tid, 1)
-        after = business_rows(store.path)
-        assert after["agent_events"][0] == before["agent_events"][0]
-        assert before["agent_event_publications"][0] in after["agent_event_publications"]
-        events = await store.events(tid)
-        assert events[0].schema_version == 20
-        assert all(event.schema_version == 22 for event in events[1:])
-        version, seal = projection_rows(store.path)
-        assert (
-            version == ProjectionPublicationSeal.model_validate_json(seal).projection_version == 22
-        )
-        assert (await read(store, tid)).thread == replay(events)
 
 
 @pytest.mark.parametrize("body_version", [20, 21, 22])
@@ -570,37 +541,6 @@ async def test_rejection_batch_commit_fault_does_not_publish_any_partial_fact(tm
         store._fault = fail
         with pytest.raises(RuntimeError, match="离线提交故障"):
             await store.append(tid, rejection_batch(turn_id), expected_sequence=sequence)
-        assert business_rows(store.path) == before
-
-
-async def test_frozen_v30_reader_fails_closed_on_v31_marker_without_writes(tmp_path, monkeypatch):
-    with binding() as proof:
-        store, _, _ = await seed(tmp_path / "reader.db", proof)
-        before = business_rows(store.path)
-        resources = files("harnessix.session.migrations")
-        frozen_v30 = tuple(
-            resource
-            for resource in resources.iterdir()
-            if resource.name.endswith(".sql")
-            and int(resource.name.split("_", 1)[0]) in range(1, 31)
-        )
-        assert len(frozen_v30) == 30
-        assert {
-            int(resource.name.split("_", 1)[0]): hashlib.sha256(resource.read_bytes()).hexdigest()
-            for resource in frozen_v30
-        } == dict(enumerate(_SESSION_MIGRATION_CHECKSUMS[:30], 1))
-        assert before["agent_migrations"] == list(enumerate(_SESSION_MIGRATION_CHECKSUMS, 1))
-        assert json.loads(before["agent_events"][0][3])["schema_version"] == 22
-
-        class V30Resources:
-            def iterdir(self):
-                # 固定旧Reader完整v30集合，不能仅排除0031后暗中接纳未来迁移。
-                return iter(frozen_v30)
-
-        # 迁移清单由`migration_catalog`读取（ADR 0200），旧Reader的资源集合在那里替换。
-        monkeypatch.setattr(migration_catalog, "files", lambda _: V30Resources())
-        with raises_code("schema_too_new"):
-            await store.initialize()
         assert business_rows(store.path) == before
 
 

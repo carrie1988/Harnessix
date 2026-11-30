@@ -29,12 +29,7 @@ from harnessix.product_config.state_backup.validation import (
 )
 from tests.product_config.conftest import write_config
 from tests.session.test_authenticated_history import binding, business_rows
-from tests.session.test_rejection_publication_versions import (
-    calling_model,
-    original_v20_store,
-    raises_code,
-    rejection_batch,
-)
+from tests.session.test_rejection_publication_versions import original_v20_store, raises_code
 
 
 def resource_checksums():
@@ -182,13 +177,16 @@ async def test_backup_of_original_v30_or_v20_state_is_refused_as_old_data(
     root = empty_product_state
     with PrivateStateTree(root) as tree, closing(original_key(tree)) as material:
         with binding(material.store_id, material.key_id, key=bytes(material.key)) as proof:
-            store, tid, _ = await original_v20_store(
+            store, _, _ = await original_v20_store(
                 root / "sessions.db", proof, workspace=root.parent / "workspace"
             )
             if version == 32:
-                await store.initialize()
-                turn_id, sequence = await calling_model(store, tid, 1)
-                await store.append(tid, rejection_batch(turn_id), expected_sequence=sequence)
+                # 较早的库不再原地升级（ADR 0200），这里直接补齐迁移记录，首个事件仍是v20。
+                with closing(sqlite3.connect(store.path)) as database, database:
+                    database.executemany(
+                        "INSERT INTO agent_migrations VALUES (?,?)",
+                        [(index, _SESSION_MIGRATION_CHECKSUMS[index - 1]) for index in (31, 32)],
+                    )
             before = business_rows(store.path)
             destination = tmp_path / "backup"
             with pytest.raises(KernelError) as refused:

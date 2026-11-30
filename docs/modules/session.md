@@ -45,7 +45,7 @@ supersedes: []
 
 - 新模块[`migration_catalog.py`](../../src/harnessix/session/migration_catalog.py)：`session_migrations()`按文件名顺序读出随程序发布的迁移（版本号、SQL文本、SHA-256），`current_migration_checksums()`给出当前完整集合；`CURRENT_EVENT_SCHEMA_VERSION`与`CURRENT_PROJECTION_VERSION`都是22。[`_apply_migrations`](../../src/harnessix/session/sqlite.py)改用这份清单，版本号、摘要算法与执行顺序都不变。
 - beta阶段当前格式冻结（32个迁移、事件v22、投影与Seal 22），不压缩迁移、不重新编号。产品打开`sessions.db`之前由[`product_config/state_format/session_store.py`](../../src/harnessix/product_config/state_format/session_store.py)只读判断，命中下列任一条即以`product_state_version_unsupported`拒绝、库不改动：已应用的迁移不是完整的32个（真子集或摘要不同；含更高版本时仍由本模块报`schema_too_new`）；签名检查点的投影版本低于22或缺少该字段；某个Thread序号1的事件低于v22；含`process_output`、`batch_plan`、`batch_effect`用途的Artifact。
-- 本模块的兼容读取（事件v1–v21、投影1–21、Seal 20–21、部分迁移集合原地升级）暂时保留，按[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节分批删除。
+- 部分迁移集合的原地升级已删除：只登记了前若干个迁移的库由Store以`schema_too_old`拒绝、库不改动（见12.1）。其余兼容读取（事件v1–v21、投影1–21、Seal 20–21）暂时保留，按[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节分批删除。
 
 ## 当前增量：投影读取少算一次摘要、写入方预填解析结果（ADR 0168第3版D1、D2、D4）
 
@@ -319,8 +319,12 @@ sequenceDiagram
     R->>S: initialize
     S->>D: 创建0600文件并BEGIN IMMEDIATE
     S->>D: 校验application_id和Migration历史
-    loop 未应用Migration
-        S->>D: 逐语句执行并写version/checksum
+    alt 新库
+        loop 全部Migration
+            S->>D: 逐语句执行并写version/checksum
+        end
+    else 已有库
+        S->>D: 核对恰好是完整集合且摘要相同
     end
     S->>D: PRAGMA quick_check并COMMIT
     S->>D: 新连接切换journal_mode=WAL
@@ -331,7 +335,8 @@ sequenceDiagram
 ```
 
 数据库`application_id`固定为Harnessix Session标识；空文件可初始化，其他应用的非空库和Action
-数据库均拒绝。已登记的Migration必须从1连续，已应用摘要必须匹配当前资源，数据库含本程序不认识的版本或缺口
+数据库均拒绝。新库依次执行全部Migration；已有库必须恰好登记了全部Migration且摘要匹配当前资源，不再原地升级
+较早版本只登记了一部分Migration的库（ADR 0200）。数据库含本程序不认识的版本、缺口或只有一个前缀
 均失败关闭（规则与逐文件清单见12.1）。SQL按分号拆为普通DDL执行，不使用会隐式提交的`executescript`。只有迁移事务提交后才用
 新连接启用WAL；锁竞争仅重试WAL模式切换，绝不重放Migration。
 
@@ -339,9 +344,9 @@ sequenceDiagram
 
 迁移文件位于[`session/migrations`](../../src/harnessix/session/migrations/)，文件名是`<四位版本号>_<说明>.sql`。规则：
 
-- `_apply_migrations`按文件名排序依次处理：已登记在`agent_migrations`的版本只核对SQL文本的SHA-256，未登记的版本在初始化写事务内逐条执行后登记版本与摘要；
-- 库中登记了本程序没有的版本时以`schema_too_new`拒绝，已登记版本不是从1开始的连续整数时以`invalid_migration`拒绝，已登记版本的摘要与当前文件不同时以`migration_changed`拒绝；
-- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_config/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了30、31或32个迁移的库，并分别要求事件与投影版本不超过20、21、22。
+- `_apply_migrations`按文件名排序：`agent_migrations`为空的新库在初始化写事务内逐条执行全部迁移并登记版本与摘要；已有库只核对每个版本的SQL文本SHA-256，不补做任何迁移；
+- 库中登记了本程序没有的版本时以`schema_too_new`拒绝，已登记版本不是从1开始的连续整数时以`invalid_migration`拒绝，只登记了前若干个迁移（较早版本写入的库）时以`schema_too_old`拒绝，已登记版本的摘要与当前文件不同时以`migration_changed`拒绝；拒绝时初始化事务回滚，库不改动。产品在打开`sessions.db`之前已由旧数据预检给出`product_state_version_unsupported`与导出、清理的说明，`schema_too_old`是Store自身的兜底；
+- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_config/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了完整32个迁移、全部事件与投影都是版本22的库。
 
 很多迁移只有一条`SELECT 1;`：它们不改表，作用是登记一个新版本号，使不认识这个版本的旧程序以`schema_too_new`拒绝打开已经写入新版本Agent Event的库，而不是误读新事件或接管新状态（“推进最低Reader版本”）。这类迁移都不改写已有事件、投影或Artifact。
 
@@ -421,6 +426,7 @@ sequenceDiagram
 | Event JSON/索引/跳号损坏 | 权威历史不可信 | `event_corrupt` | 否 | 从备份恢复，不能仅重建 | 不猜测缺失事实 |
 | Projection未来版本 | Reader不理解 | `projection_too_new` | 否 | 使用匹配/更新程序 | 不降级解释 |
 | Migration未来/缺口/摘要变化 | Schema历史不可信 | `schema_too_new`、`invalid_migration`、`migration_changed` | 否 | 使用正确发行物/备份 | 不修改已发布历史 |
+| Migration只有前缀 | 库由较早版本写入，当前版本不再原地升级（ADR 0200） | `schema_too_old` | 否 | 用写入它的版本导出后清理 | 事务回滚，库不改动 |
 | Runtime Owner已占用 | 另一个宿主持锁 | `runtime_busy` | 不在内部重试 | 连接现有宿主或等待退出 | 防止双驱动活动Turn |
 
 Session恢复只重建领域投影，不自动重放Provider、Tool、Patch或Process；副作用恢复由`AgentRuntime._recover`

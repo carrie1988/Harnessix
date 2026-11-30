@@ -111,37 +111,6 @@ async def test_keyed_issue_rejects_different_protection_scope(tmp_path):
             binding.close()
 
 
-async def test_migration30_does_not_resign_existing_keyed_artifact(tmp_path):
-    path, store_id, key_id, thread, workspace, artifact = await _published(tmp_path)
-    with sqlite3.connect(path) as db:
-        original_body = db.execute("SELECT body FROM agent_artifacts").fetchone()[0]
-        original_events = db.execute(
-            "SELECT event_json FROM agent_events ORDER BY sequence"
-        ).fetchall()
-        db.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_seal")
-        # 迁移历史必须连续；31以后只是Reader版本标记，可随30一起重放。
-        db.execute("DELETE FROM agent_migrations WHERE version>=30")
-    with protected() as scope:
-        binding = SessionPublicationBinding(store_id, key_id, KEY, scope)
-        try:
-            store = SQLiteSessionStore(path, publication=binding)
-            await store.initialize()
-            artifacts = SQLiteArtifactStore(store, public_output_protection=scope)
-            with pytest.raises(KernelError) as denied:
-                await artifacts.read(thread, workspace, artifact)
-            assert denied.value.code == "artifact_publication_unproven"
-        finally:
-            binding.close()
-    with sqlite3.connect(path) as db:
-        assert db.execute("SELECT body,publication_seal FROM agent_artifacts").fetchone() == (
-            original_body,
-            None,
-        )
-        assert db.execute("SELECT event_json FROM agent_events ORDER BY sequence").fetchall() == (
-            original_events
-        )
-
-
 async def test_corrupt_oversized_body_is_bounded_before_python_read(tmp_path):
     path, store_id, key_id, thread, workspace, artifact = await _published(tmp_path)
     with protected() as scope:

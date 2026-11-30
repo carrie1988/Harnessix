@@ -436,8 +436,8 @@ Sandbox顺序：
    [processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)可验证历史`process_output`正文；
    当前运行只发布`action_output`。
 
-对应测试是[历史Process Session兼容](../../tests/agent/test_legacy_process_compatibility.py)、
-[Session升级](../../tests/agent/test_process_session_upgrade.py)和[旧库归档](../../tests/governance/test_legacy_action_archive.py)。
+对应测试是[历史Process Session兼容](../../tests/agent/test_legacy_process_compatibility.py)和
+[旧库归档](../../tests/governance/test_legacy_action_archive.py)。
 旧SQLite/PostgreSQL Journal只按[归档手册](../operations/legacy-action-archive.md)离线保存，不进入产品Runtime。
 
 ```mermaid
