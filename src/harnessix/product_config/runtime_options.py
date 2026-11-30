@@ -8,6 +8,14 @@ from pydantic import Field
 
 
 def _unset(value: object) -> bool:
+    """判断可选字段是否未设置，供`exclude_if`使用：未设置的字段不写入配置文件。
+
+    Args:
+        value: 字段值。
+
+    Returns:
+        `value`为None时为真。
+    """
     return value is None
 
 
@@ -27,6 +35,13 @@ def request_attempts(service_failure_retries: int | None, profile_attempts: int)
 
     服务端明确拒绝（503、429）或连接没有建立的失败确定没有计费，不受“用量未知”的限制，
     此前只由Profile的max_attempts决定，配置的重试次数对它们不起作用（Beta Issue #2）。
+
+    Args:
+        service_failure_retries: 配置的重试次数；None表示未配置。
+        profile_attempts: Profile的`max_attempts`。
+
+    Returns:
+        未配置时为`profile_attempts`；配置了时为 min(重试次数 + 1, `MAX_REQUEST_ATTEMPTS`)。
     """
     if service_failure_retries is None:
         return profile_attempts

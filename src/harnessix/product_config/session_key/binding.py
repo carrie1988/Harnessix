@@ -18,7 +18,21 @@ KEY_LOAD_TIMEOUT_SECONDS = 5.0
 
 
 async def _load_owned(root: Path) -> OwnedSessionKey:
-    """在线程里加载密钥；本协程被取消时，等加载线程结束并清零它返回的密钥后再传播取消。"""
+    """在线程里加载密钥；本协程被取消时，等加载线程结束并清零它返回的密钥后再传播取消。
+
+    加载任务放在`asyncio.shield`里：取消只打断等待，不打断任务；随后循环等待任务结束（等待中
+    再次被取消也继续等），任务成功时关闭它返回的密钥，最后重新抛出`CancelledError`。
+
+    Args:
+        root: 产品状态目录。
+
+    Returns:
+        加载到的密钥，归调用方所有，用完必须`close()`。
+
+    Raises:
+        asyncio.CancelledError: 等待期间被取消（密钥已清零）。
+        KernelError: `load_session_key`抛出的错误。
+    """
     task = asyncio.create_task(asyncio.to_thread(load_session_key, root))
     try:
         return await asyncio.shield(task)
@@ -49,6 +63,9 @@ async def open_product_session_binding(
     Args:
         root: 产品状态目录。
         protection: 签发新事件时使用的公开保护作用域。
+
+    Yields:
+        用状态目录的Session密钥构造的Binding，只在上下文内有效。
 
     Raises:
         KernelError: `publication_key_timeout`，加载超过`KEY_LOAD_TIMEOUT_SECONDS`；

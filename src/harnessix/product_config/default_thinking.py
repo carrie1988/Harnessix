@@ -21,7 +21,20 @@ DEFAULT_THINKING_EFFORT: Final = "medium"
 def with_default_thinking_effort(
     definition: ProviderDefinition, profile: ModelProfile
 ) -> tuple[ProviderDefinition, ModelProfile]:
-    """没有设置思考强度与上限、也没有关闭思考的旧配置，在已核实档位的模型上按中档；其余原样返回。"""
+    """为旧配置补上默认思考强度：在已核实档位的模型上按中档；其余原样返回。
+
+    条件（全部成立才补）：Profile没有设置思考强度与思考Token上限、没有关闭思考；端点不是
+    自托管；该端点与模型已核实支持强度档位，且有思考预设；端点要么没有声明思考协议，要么声明的
+    就是预设的协议。端点没有声明协议时同时补上预设的协议与工具选择设置。只改返回的副本，不改
+    配置文件。
+
+    Args:
+        definition: 配置里的端点定义。
+        profile: 配置里的Profile。
+
+    Returns:
+        二元组（端点定义，Profile）：补齐后的副本，或不满足条件时的原对象。
+    """
 
     if (
         profile.thinking_effort is not None

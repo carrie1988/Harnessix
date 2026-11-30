@@ -146,6 +146,16 @@ def _build_preflight_report(
 
     就绪的条件：有配置诊断、诊断就绪，并且每项`required`检查都通过。配置摘要与所选Profile取自
     配置诊断，Action配置摘要取自已加载的Action配置；没有时为`None`。工作区只以指纹出现。
+
+    Args:
+        request: 本次预检的请求，提供模式与Workspace路径。
+        platform: 归一化后的运行平台。
+        configuration: 配置检查结果。
+        actions: Action配置检查结果。
+        checks: 按`check_id`升序排列的全部检查结果。
+
+    Returns:
+        已通过校验、生成时间为当前UTC时间的预检报告。
     """
     diagnostics = configuration.diagnostics
     ready = (

@@ -19,17 +19,45 @@ WorkspaceProbe = Callable[[Path, PreflightPlatform], Path]
 
 
 def default_workspace_probe(path: Path, platform: PreflightPlatform) -> Path:
-    """通过平台安全端口绑定工作区，仅返回规范根路径。"""
+    """通过平台安全端口绑定工作区，仅返回规范根路径。
+
+    Args:
+        path: 用户给出的Workspace路径。
+        platform: 产品运行平台，`posix`或`windows`。
+
+    Returns:
+        平台端口确认后的Workspace根路径。
+
+    Raises:
+        KernelError: 平台端口拒绝绑定该路径（例如路径不存在、是链接或不受支持）。
+    """
 
     with SecureWorkspaceReader(path, platform=platform) as reader:
         return reader.path
 
 
 def _is_link_or_junction(path: Path) -> bool:
+    """判断路径本身是否是符号链接或Windows Junction（不跟随）。
+
+    Args:
+        path: 要检查的路径。
+
+    Returns:
+        是符号链接或Junction时为真；Python版本没有`is_junction`时只判断符号链接。
+    """
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
 def _overlaps(first: Path, second: Path) -> bool:
+    """判断两个路径是否相同或互相包含（按字面路径比较，不解析链接）。
+
+    Args:
+        first: 第一个路径。
+        second: 第二个路径。
+
+    Returns:
+        相同、`first`在`second`之内，或`second`在`first`之内时为真。
+    """
     return first == second or first.is_relative_to(second) or second.is_relative_to(first)
 
 
@@ -39,6 +67,10 @@ def _state_layout(path: Path, workspace: Path) -> None:
     状态目录与Workspace不能互相包含（按字面路径和解析后的真实路径各比一次）；从它向上
     第一个已存在的祖先必须是真实目录，不是链接或Junction；状态目录自身已存在时，POSIX上
     还必须属于当前用户且权限为0700。
+
+    Args:
+        path: 产品状态目录，可以尚不存在。
+        workspace: 已绑定的Workspace根路径。
 
     Raises:
         KernelError: `product_state_overlap`，与Workspace重叠；`product_state_invalid`，
@@ -67,6 +99,9 @@ def _state_layout(path: Path, workspace: Path) -> None:
 def _nearest_existing_ancestor(candidate: Path) -> tuple[Path, list[str]]:
     """从`candidate`向上找到第一个已存在（或是链接）的路径。
 
+    Args:
+        candidate: 状态目录的绝对路径。
+
     Returns:
         该路径，以及从它往下到`candidate`尚不存在的各级名字（由近到远：第一项是`candidate`自己的
         名字）；`candidate`已存在时第二项为空列表。
@@ -85,14 +120,28 @@ def _nearest_existing_ancestor(candidate: Path) -> tuple[Path, list[str]]:
 
 
 def _is_owner_private_directory(directory_stat: os.stat_result) -> bool:
-    """判断已存在的状态目录是否私有：POSIX上须属于当前用户且权限恰为`0700`；其他平台不检查。"""
+    """判断已存在的状态目录是否私有：POSIX上须属于当前用户且权限恰为`0700`；其他平台不检查。
+
+    Args:
+        directory_stat: 状态目录的`lstat`结果。
+
+    Returns:
+        POSIX上属主是当前用户且权限位恰为`0700`时为真；非POSIX平台总为真。
+    """
     if os.name != "posix":
         return True
     return directory_stat.st_uid == os.getuid() and stat.S_IMODE(directory_stat.st_mode) == 0o700
 
 
 def validate_windows_git(path: Path) -> None:
-    """Windows上产品能否绑定该git.exe；启动检查与入口的Git探测共用同一校验。"""
+    """校验Windows上产品能否绑定该git.exe；启动检查与入口的Git探测共用同一校验。
+
+    Args:
+        path: git.exe的路径。
+
+    Raises:
+        KernelError: 校验不通过（由`validate_windows_git_executable`抛出）。
+    """
 
     from harnessix.workspace.git_windows_binding import validate_windows_git_executable
 
@@ -103,6 +152,14 @@ def _git_binding(path: Path, platform: PreflightPlatform) -> None:
     """核对Git可执行文件可用。
 
     Windows上校验产品能否绑定该git.exe，并探测进程管控能力；POSIX上只要求解析后是普通文件。
+
+    Args:
+        path: 配置的Git可执行文件路径。
+        platform: 产品运行平台，`posix`或`windows`。
+
+    Raises:
+        KernelError: `product_git_invalid`，POSIX上路径无法解析或不是普通文件；Windows上为
+            校验与进程能力探测抛出的错误。
     """
     if platform == "windows":
         from harnessix.processes.supervisor_capabilities import probe_windows_process_capability
@@ -126,6 +183,11 @@ def _check_platform(
     """登记平台读取端口检查：Windows直接通过，POSIX要求宿主具备`O_NOFOLLOW`。
 
     显式给出平台名时（测试注入）不看宿主能力。
+
+    Args:
+        platform: 产品运行平台，`posix`或`windows`。
+        platform_name: 显式给出的平台名；None表示按宿主判断。
+        recorder: 登记检查结果的记录器。
     """
     began = recorder.started()
     ready = platform == "windows" or (os.name == "posix" and hasattr(os, "O_NOFOLLOW"))
@@ -157,6 +219,16 @@ def _check_workspace(
     Returns:
         已绑定的Workspace根路径，供状态目录检查使用；绑定本身失败时为None。配置文件位置
         不合格时检查记为失败，但仍返回根路径。
+
+    Args:
+        workspace: 用户给出的Workspace路径。
+        config_path: 产品配置文件路径。
+        config_loaded: 配置文件是否已成功读取；为假时不检查它的位置。
+        action_config_path: Action配置文件路径；None表示没有。
+        action_config_loaded: Action配置文件是否已成功加载；为假时不检查它的位置。
+        platform: 产品运行平台，`posix`或`windows`。
+        probe: 绑定Workspace的函数。
+        recorder: 登记检查结果的记录器。
     """
     began = recorder.started()
     root: Path | None = None
@@ -206,7 +278,13 @@ def _check_workspace(
 
 
 def _check_state(path: Path, workspace: Path | None, recorder: PreflightRecorder) -> None:
-    """登记状态目录布局检查；Workspace没有绑定成功时记为跳过。"""
+    """登记状态目录布局检查；Workspace没有绑定成功时记为跳过。
+
+    Args:
+        path: 产品状态目录。
+        workspace: 已绑定的Workspace根路径；None表示绑定失败。
+        recorder: 登记检查结果的记录器。
+    """
     began = recorder.started()
     if workspace is None:
         recorder.record(
@@ -257,7 +335,13 @@ def _check_tui(
     dependency_finder: DependencyFinder,
     recorder: PreflightRecorder,
 ) -> None:
-    """登记TUI依赖（textual）检查；`required`为False时，缺失只记为跳过的建议项。"""
+    """登记TUI依赖（textual）检查；`required`为False时，缺失只记为跳过的建议项。
+
+    Args:
+        required: 本次运行是否需要终端界面。
+        dependency_finder: 查找模块的函数，签名同`importlib.util.find_spec`。
+        recorder: 登记检查结果的记录器。
+    """
     began = recorder.started()
     code = "product_tui_dependency_ready"
     try:
@@ -287,7 +371,13 @@ def _check_git(
     platform: PreflightPlatform,
     recorder: PreflightRecorder,
 ) -> None:
-    """登记Git绑定检查；没有配置Git时记为跳过的建议项，配置了就是必备项。"""
+    """登记Git绑定检查；没有配置Git时记为跳过的建议项，配置了就是必备项。
+
+    Args:
+        executable: 配置的Git可执行文件；None表示没有配置。
+        platform: 产品运行平台，`posix`或`windows`。
+        recorder: 登记检查结果的记录器。
+    """
     began = recorder.started()
     if executable is None:
         recorder.record(
@@ -349,7 +439,26 @@ def inspect_environment(
     dependency_finder: DependencyFinder = importlib.util.find_spec,
     recorder: PreflightRecorder,
 ) -> None:
-    """执行彼此独立的本地运行环境检查，预期失败只写入事实。"""
+    """执行彼此独立的本地运行环境检查，预期失败只写入事实。
+
+    依次登记：平台读取端口、Workspace绑定（含配置文件不在Workspace内）、状态目录布局
+    （Workspace绑定失败时跳过）、TUI依赖、Git绑定。每项的预期失败都记入`recorder`，不抛出。
+
+    Args:
+        workspace: 用户给出的Workspace路径。
+        config_path: 产品配置文件路径。
+        config_loaded: 配置文件是否已成功读取。
+        action_config_path: Action配置文件路径；None表示没有。
+        action_config_loaded: Action配置文件是否已成功加载。
+        state_directory: 产品状态目录。
+        git_executable: 配置的Git可执行文件；None表示没有配置。
+        require_tui: 本次运行是否需要终端界面。
+        platform: 产品运行平台，`posix`或`windows`。
+        platform_name: 显式给出的平台名；None表示按宿主判断。
+        workspace_probe: 绑定Workspace的函数，测试时替换。
+        dependency_finder: 查找模块的函数，测试时替换。
+        recorder: 登记检查结果的记录器。
+    """
 
     _check_platform(platform, platform_name, recorder)
     root = _check_workspace(

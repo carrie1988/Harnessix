@@ -13,7 +13,14 @@ from typing import Any, TextIO
 
 
 def is_terminal(stream: TextIO) -> bool:
-    """输出流是终端；已关闭、没有isatty的流按不是终端处理。"""
+    """判断输出流是不是终端；已关闭、没有isatty的流按不是终端处理。
+
+    Args:
+        stream: 输出流。
+
+    Returns:
+        `stream.isatty()`为真时为真；调用抛出`AttributeError`或`ValueError`时为假。
+    """
     try:
         return stream.isatty()
     except (AttributeError, ValueError):
@@ -21,6 +28,16 @@ def is_terminal(stream: TextIO) -> bool:
 
 
 def print_json(value: object, *, file: TextIO | None = None, **options: Any) -> None:
-    """按输出流决定是否只写ASCII后打印一行JSON；options原样交给json.dumps。"""
+    """按输出流决定是否只写ASCII后打印一行JSON；options原样交给json.dumps。
+
+    Args:
+        value: 可序列化成JSON的值。
+        file: 输出流；None表示标准输出。
+        **options: 其余`json.dumps`参数，例如`sort_keys`、`allow_nan`；不能含`ensure_ascii`。
+
+    Raises:
+        TypeError: `value`不能序列化。
+        ValueError: `allow_nan=False`时`value`含非有限数。
+    """
     stream = sys.stdout if file is None else file
     print(json.dumps(value, ensure_ascii=not is_terminal(stream), **options), file=stream)

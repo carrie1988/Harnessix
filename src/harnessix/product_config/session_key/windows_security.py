@@ -26,4 +26,10 @@ class PrivateKeySecurity(PrivateWindowsSecurity):
     """保持密钥原有错误分类和非继承双ACE合同，不采用非密钥状态的继承策略。"""
 
     def __init__(self, api: Any, kernel: Any) -> None:
+        """构造密钥安全端口：校验失败时统一报`publication_key_unavailable`。
+
+        Args:
+            api: Windows安全API的ctypes库句柄，由平台端口提供。
+            kernel: `kernel32`的ctypes库句柄。
+        """
         super().__init__(api, kernel, error=unavailable)

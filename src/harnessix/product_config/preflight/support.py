@@ -20,14 +20,26 @@ MonotonicClock = Callable[[], float]
 
 
 class PreflightRecorder:
-    """把独立检查结果收敛为稳定、脱敏且按标识可排序的事实。"""
+    """把独立检查结果收敛为稳定、脱敏且按标识可排序的事实。
+
+    一次预检创建一个实例，各检查函数依次登记；不是线程安全的。
+    """
 
     def __init__(self, clock: MonotonicClock) -> None:
+        """创建空的记录器。
+
+        Args:
+            clock: 单调时钟，返回秒；用来计算每项检查的耗时。
+        """
         self._clock = clock
         self._checks: dict[str, ProductPreflightCheck] = {}
 
     def started(self) -> float:
-        """读取一项检查的开始时刻；时钟出错时返回0.0，计时故障不影响检查本身。"""
+        """读取一项检查的开始时刻；时钟出错时返回0.0，计时故障不影响检查本身。
+
+        Returns:
+            时钟读数，单位是秒；时钟抛出异常时为 0.0。
+        """
         try:
             return self._clock()
         except Exception:
@@ -65,11 +77,22 @@ class PreflightRecorder:
         )
 
     def ordered(self) -> tuple[ProductPreflightCheck, ...]:
-        """返回已登记的全部检查，按`check_id`升序排列。"""
+        """返回已登记的全部检查，按`check_id`升序排列。
+
+        Returns:
+            已登记的检查结果；同一`check_id`只保留最后一次登记。
+        """
         return tuple(self._checks[key] for key in sorted(self._checks))
 
     def _duration_ms(self, started: float) -> int:
-        """从`started`到现在的毫秒数，限制在0到300000之间；时钟出错时记0。"""
+        """计算从`started`到现在的毫秒数，限制在0到300000之间；时钟出错时记0。
+
+        Args:
+            started: `started()`返回的开始时刻，单位是秒。
+
+        Returns:
+            耗时毫秒数（向下取整），不小于 0、不大于 300000（5 分钟，合同上限）。
+        """
         try:
             elapsed = max(0.0, self._clock() - started)
         except Exception:
@@ -78,7 +101,17 @@ class PreflightRecorder:
 
 
 def workspace_fingerprint(path: os.PathLike[str]) -> str:
-    """返回不可逆的规范工作区标识，避免报告暴露宿主路径。"""
+    """返回不可逆的规范工作区标识，避免报告暴露宿主路径。
+
+    标识是“域前缀`harnessix-product-preflight-workspace/v1`加NUL”与规范化路径UTF-8字节的
+    SHA-256；规范化先取绝对路径，再按平台规则折叠大小写（`os.path.normcase`）。
+
+    Args:
+        path: Workspace路径。
+
+    Returns:
+        64 个小写十六进制字符。
+    """
 
     normalized = os.path.normcase(os.path.abspath(path))
     return hashlib.sha256(
@@ -88,7 +121,17 @@ def workspace_fingerprint(path: os.PathLike[str]) -> str:
 
 
 def native_platform(value: str | None) -> PreflightPlatform:
-    """把宿主平台名收敛为产品合同允许的两种值。"""
+    """把宿主平台名收敛为产品合同允许的两种值。
+
+    Args:
+        value: 显式给出的平台名（`posix`、`nt`或`windows`）；None或空字符串表示取`os.name`。
+
+    Returns:
+        `posix`或`windows`。
+
+    Raises:
+        KernelError: `product_tools_platform_unsupported`，平台名不是上述值之一。
+    """
 
     selected = value or os.name
     if selected == "posix":

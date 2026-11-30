@@ -23,7 +23,17 @@ _VENDOR_NAMES: Final = {urlsplit(vendor.base_url).hostname: vendor.name for vend
 def model_identity_fragment(
     chain: Sequence[ModelProfile], providers: Sequence[ProviderDefinition]
 ) -> ContextFragment:
-    """按Profile链的顺序写出模型名与服务商；第一项是主模型，其余是主模型不可用时的回退。"""
+    """生成告诉模型身份的运行时指令片段：按Profile链的顺序写出模型名与服务商。
+
+    第一项是主模型，其余是主模型不可用时的回退。片段正文是英文，会发给模型。
+
+    Args:
+        chain: 回退链上的Profile，按尝试顺序排列，至少一项。
+        providers: 配置里的全部端点，用来查每个Profile的接口地址。
+
+    Returns:
+        种类为运行时指令、来源为`MODEL_IDENTITY_SOURCE`的Context片段。
+    """
 
     endpoints = {provider.provider_id: provider.base_url for provider in providers}
     served = [_served_by(profile.model, endpoints.get(profile.provider_id)) for profile in chain]
@@ -45,7 +55,15 @@ def model_identity_fragment(
 
 
 def _served_by(model: str, base_url: str | None) -> str:
-    """一句“某模型由某处提供”的英文说法；认识主机名时带上服务商名称，没有地址时只写模型名。"""
+    """写出一句“某模型由某处提供”的英文说法；认识主机名时带上服务商名称，没有地址时只写模型名。
+
+    Args:
+        model: 模型名。
+        base_url: 端点的接口地址；None表示找不到该Profile引用的端点。
+
+    Returns:
+        例如`the model "qwen3.8-flash" served by 阿里云百炼 (dashscope.aliyuncs.com)`。
+    """
     host = None if base_url is None else endpoint_host(base_url)
     if host is None:
         return f'the model "{model}"'

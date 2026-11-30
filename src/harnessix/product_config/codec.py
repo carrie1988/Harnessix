@@ -25,10 +25,11 @@ from harnessix.workspace.snapshot import SecureWorkspaceReader
 
 # 配置文件的三项上限：字节数、JSON嵌套深度、节点（对象、数组与标量）总数。
 # 配置是不可信输入，先按这组预算拒绝，再交给合同校验；Action配置文件沿用同一预算。
-MAX_PRODUCT_CONFIG_BYTES = 256 * 1024
-MAX_PRODUCT_CONFIG_DEPTH = 32
-MAX_PRODUCT_CONFIG_NODES = 20_000
+MAX_PRODUCT_CONFIG_BYTES = 256 * 1024  # 字节数上限：256 KiB
+MAX_PRODUCT_CONFIG_DEPTH = 32  # 嵌套深度上限：根对象为第 0 层，超过 32 层即拒绝
+MAX_PRODUCT_CONFIG_NODES = 20_000  # 节点总数上限，单位是个
 
+# 解码配置文件可能得到的两种合同：v1只在迁移与预检识别旧文件时接受。
 type ProductConfigDocument = ProductConfigV1 | ProductConfigV2
 
 
@@ -37,7 +38,19 @@ class BoundedConfigSizeError(ValueError):
 
 
 def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """JSON对象里有重复键时拒绝：标准解析会悄悄保留后一个，同一文件可能被读出两种含义。"""
+    """把JSON对象的键值对组装成字典，有重复键时拒绝（作为`object_pairs_hook`使用）。
+
+    标准解析会悄悄保留后一个，同一文件可能被读出两种含义。
+
+    Args:
+        pairs: 一个JSON对象里按出现顺序排列的键值对。
+
+    Returns:
+        由键值对组成的字典。
+
+    Raises:
+        ValueError: 某个键出现了不止一次。
+    """
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
@@ -47,12 +60,30 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _reject_constant(_: str) -> None:
+    """拒绝`NaN`、`Infinity`、`-Infinity`这类非有限数常量（作为`parse_constant`使用）。
+
+    Args:
+        _: 解析器遇到的常量名（不使用）。
+
+    Raises:
+        ValueError: 总是抛出。
+    """
     raise ValueError("non-finite number")
 
 
 def _check_shape(value: Any, *, depth: int = 0, count: list[int] | None = None) -> None:
-    """递归核对已解析的JSON：深度与节点总数不超过上限，标量只能是字符串、有限数、布尔或null。"""
-    nodes = [0] if count is None else count
+    """递归核对已解析的JSON：深度与节点总数不超过上限，标量只能是字符串、有限数、布尔或null。
+
+    Args:
+        value: 当前节点。
+        depth: 当前节点的深度，根为 0。
+        count: 跨递归共享的节点计数器（单元素列表）；None表示从根开始新建计数器。
+
+    Raises:
+        ValueError: 深度超过`MAX_PRODUCT_CONFIG_DEPTH`、节点数超过`MAX_PRODUCT_CONFIG_NODES`、
+            对象键不是字符串，或标量类型不受支持（包括非有限浮点数）。
+    """
+    nodes = [0] if count is None else count  # 已访问的节点总数，所有递归层共用
     nodes[0] += 1
     if depth > MAX_PRODUCT_CONFIG_DEPTH or nodes[0] > MAX_PRODUCT_CONFIG_NODES:
         raise ValueError("JSON shape limit")
@@ -74,6 +105,9 @@ def decode_bounded_config_json(body: bytes) -> tuple[str, dict[str, Any]]:
     """按产品配置统一预算解析严格UTF-8 JSON对象，并拒绝重复键与异常形状。
 
     只做JSON层面的解析，不做合同校验；调用方把各类异常转成自己的`KernelError`。
+
+    Args:
+        body: 配置文件的原始字节。
 
     Returns:
         （解码后的文本，解析出的根对象）。
@@ -108,6 +142,9 @@ def decode_product_config_bytes(
         body: 配置文件的原始字节。
         allow_legacy: 是否接受v1配置；迁移和预检用它识别旧文件，正常启动不接受。
 
+    Returns:
+        `spec_version`为v2时是`ProductConfigV2`；`allow_legacy`为真且为v1时是`ProductConfigV1`。
+
     Raises:
         KernelError: `product_config_size`，正文为空、含NUL或超过字节上限；
             `product_config_invalid`，JSON不合法、版本不受支持或内容不符合合同。
@@ -135,6 +172,18 @@ def _private_file(path: Path) -> tuple[int, ...] | None:
     """POSIX上要求配置文件是当前用户独占的普通文件（0600、无硬链接），并返回它的身份指纹。
 
     指纹用于在读取前后比较，发现读取期间文件被替换或改写。其他平台不做这项检查，返回None。
+    配置文件里有凭据的环境变量名与端点地址，其他用户可写时能把请求导向别的端点。
+
+    Args:
+        path: 配置文件路径（不跟随末段的符号链接）。
+
+    Returns:
+        POSIX上为（设备、inode、权限位、属主、属组、链接数、大小、修改时间、状态变更时间）；
+        其他平台为None。
+
+    Raises:
+        KernelError: `product_config_unavailable`，`lstat`失败；`product_config_permissions`，不是
+            普通文件、硬链接数不为 1、属主不是当前用户，或组与其他人有任何权限（`0o077`）。
     """
     if os.name != "posix":
         return None
@@ -167,6 +216,13 @@ def read_product_config_bytes(path: str | Path) -> bytes:
 
     POSIX上还要求文件由当前用户独占（权限0600、没有硬链接），并核对读取前后文件没有变化。
     “无法安全读取”与“读取期间变化”先在2秒内重试，仍失败才报出；其他错误立即报出。
+    重试间隔 0.05 秒。
+
+    Args:
+        path: 配置文件路径，可以是相对路径。
+
+    Returns:
+        配置文件的全部字节。
 
     Raises:
         KernelError: `product_config_missing`，文件不存在；`product_config_unavailable`，路径或
@@ -197,11 +253,24 @@ def read_product_config_bytes(path: str | Path) -> bytes:
 # 几个进程同时首次启动时（Beta Issue #15的场景），另一个进程正在同一目录里替换信任记录等文件，
 # Windows上偶尔打不开这个目录（共享冲突）或读到替换中的文件；短暂重试后再如实失败。
 _TRANSIENT_READ_CODES = frozenset({"product_config_unavailable", "product_config_changed"})
-_TRANSIENT_READ_SECONDS = 2.0
+_TRANSIENT_READ_SECONDS = 2.0  # 上面两种失败的重试总时长，单位是秒
 
 
 def _read_once(parent: Path, name: str, target: Path) -> bytes:
-    """读一次配置文件；读取前后各取一次文件指纹，不一致即报`product_config_changed`。"""
+    """读一次配置文件；读取前后各取一次文件指纹，不一致即报`product_config_changed`。
+
+    Args:
+        parent: 配置文件父目录的真实路径。
+        name: 配置文件名。
+        target: 配置文件路径（`parent / name`），用来取指纹。
+
+    Returns:
+        配置文件的全部字节。
+
+    Raises:
+        KernelError: `product_config_size`，超过字节上限；`product_config_unavailable`，读取器
+            拒绝读取；`product_config_changed`，读取前后指纹不同；以及`_private_file`的错误。
+    """
     before = _private_file(target)
     try:
         with SecureWorkspaceReader(parent) as reader:
@@ -247,6 +316,12 @@ def canonical_product_config_bytes(config: ProductConfigV2) -> bytes:
     """配置写入文件时的规范字节：键排序、两格缩进、保留非ASCII字符、以换行结尾的UTF-8 JSON。
 
     取默认值时声明为不序列化的字段不会出现在结果里。
+
+    Args:
+        config: 已通过校验的v2配置。
+
+    Returns:
+        UTF-8编码的JSON字节。
     """
     return (
         json.dumps(

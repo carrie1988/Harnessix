@@ -43,7 +43,14 @@ WRAP_UP_REFUSAL: Final = AgentFailure(
 
 
 def wrap_up_requested(turn: Turn) -> bool:
-    """本轮是否已记入收尾说明（用户消息与运行中补充的说明都算）。"""
+    """判断本轮是否已记入收尾说明（用户消息与运行中补充的说明都算）。
+
+    Args:
+        turn: 当前Turn，只读它已持久化的Item。
+
+    Returns:
+        某个用户消息Item的正文与`WRAP_UP_TEXTS`中的一段逐字相同时为真。
+    """
 
     return any(
         isinstance(item.content, TextContent)
@@ -55,7 +62,11 @@ def wrap_up_requested(turn: Turn) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class WrapUpToolView:
-    """收尾之后不提供工具、不准入尚未开始的调用；之前照原视图，没有原视图时提供全部工具。"""
+    """收尾之后不提供工具、不准入尚未开始的调用；之前照原视图，没有原视图时提供全部工具。
+
+    Attributes:
+        inner: 被包装的原工具视图；None表示没有原视图，收尾之前提供全部工具。
+    """
 
     inner: ModelToolView | None = None
 
@@ -67,7 +78,16 @@ class WrapUpToolView:
     def select(
         self, turn: Turn, definitions: tuple[ToolDescriptor, ...]
     ) -> ModelToolSelection | tuple[ToolDescriptor, ...]:
-        """实现`ModelToolView.select`：已要求收尾时不给任何工具并附收尾说明，否则交给内层视图。"""
+        """实现`ModelToolView.select`：已要求收尾时不给任何工具并附收尾说明，否则交给内层视图。
+
+        Args:
+            turn: 当前Turn。
+            definitions: 本步可用的全部工具描述。
+
+        Returns:
+            已要求收尾时为不含工具、带`WRAP_UP_NOTICE`的选择；没有内层视图时为包含全部
+            `definitions`的选择；否则为内层视图的结果。
+        """
         if wrap_up_requested(turn):
             return ModelToolSelection((), notice=WRAP_UP_NOTICE)
         if self.inner is None:
@@ -78,6 +98,13 @@ class WrapUpToolView:
         """实现`ModelToolCallAdmission.admit_call`：已要求收尾时拒绝调用，否则沿用内层视图的判定。
 
         内层视图不做准入判定（或没有内层视图）时一律放行。
+
+        Args:
+            turn: 当前Turn。
+            call: 模型提出的工具调用。
+
+        Returns:
+            拒绝时为失败原因（收尾时是`WRAP_UP_REFUSAL`）；放行时为None。
         """
         if wrap_up_requested(turn):
             return WRAP_UP_REFUSAL

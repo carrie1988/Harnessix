@@ -27,16 +27,17 @@ RestoreMode = Literal["complete", "rollback"]
 class ProductStateRestorePlan(ContractModel):
     """持久原目录、候选及父目录身份，以及原回执已经授权的Manifest字节。"""
 
+    # 合同版本标识，固定为`harnessix.product-state-restore-plan/v1`。
     spec_version: Literal["harnessix.product-state-restore-plan/v1"] = (
         "harnessix.product-state-restore-plan/v1"
     )
-    restore_id: UUID
+    restore_id: UUID  # 调用方给出的恢复请求ID；Journal目录与候选、保留目录的名字由它派生
     # 状态目录的锚点目录名；读取计划时用来确认它属于当前这个状态目录地址。
     owner_address_key: str = Field(pattern=r"^\.harnessix-state-owner-[0-9a-f]{64}$")
     # 状态目录的父目录、恢复前的状态目录（原先不存在时为None）和候选目录的身份。
     parent_identity: FileIdentity
-    previous_identity: FileIdentity | None
-    candidate_identity: FileIdentity
+    previous_identity: FileIdentity | None  # 恢复前状态目录的身份；原先不存在时为None
+    candidate_identity: FileIdentity  # 候选目录（备份副本）的身份
     # 可信清单的原文；读取计划时按原字节重新与备份回执核对。
     manifest_json: str = Field(min_length=1, max_length=MAX_BACKUP_MANIFEST_BYTES)
 
@@ -59,34 +60,46 @@ class ProductStateRestorePlan(ContractModel):
 class ProductStateRestorePointer(ContractModel):
     """活动指针以计划原字节Hash阻止半写或错配日志驱动Root切换。"""
 
+    # 合同版本标识，固定为`harnessix.product-state-restore-pointer/v1`。
     spec_version: Literal["harnessix.product-state-restore-pointer/v1"] = (
         "harnessix.product-state-restore-pointer/v1"
     )
-    restore_id: UUID
-    plan_sha256: Digest
+    restore_id: UUID  # 未决恢复的请求ID
+    plan_sha256: Digest  # 该请求`plan.json`原字节的SHA-256
 
 
 class ProductStateRestoreResult(ContractModel):
     """耐久终态记录；重复请求只读此结果，不声称当前Root仍等于旧快照。"""
 
+    # 合同版本标识，固定为`harnessix.product-state-restore-result/v1`。
     spec_version: Literal["harnessix.product-state-restore-result/v1"] = (
         "harnessix.product-state-restore-result/v1"
     )
-    restore_id: UUID
-    backup_id: UUID
+    restore_id: UUID  # 恢复请求ID
+    backup_id: UUID  # 恢复所用备份的`backup_id`
+    # `restored`表示状态目录已换成备份副本；`rolled_back`表示已退回恢复前的状态。
     status: Literal["restored", "rolled_back"]
+    # 为真表示恢复前的状态目录被改名保留在`.harnessix-restore-<restore_id>.previous`；
+    # 只有`restored`且恢复前存在状态目录时为真。
     retained_previous_state: bool
-    completed_at: AwareDatetime
+    completed_at: AwareDatetime  # 写入结果的时间（带时区，UTC）
 
 
 class ProductStateRollbackDecision(ContractModel):
     """回退决定一旦发布不可改为继续恢复，跨崩溃沿用同一计划。"""
 
-    restore_id: UUID
-    plan_sha256: Digest
-    mode: Literal["rollback"] = "rollback"
+    restore_id: UUID  # 选择回退的恢复请求ID
+    plan_sha256: Digest  # 该请求`plan.json`原字节的SHA-256
+    mode: Literal["rollback"] = "rollback"  # 固定为`rollback`
 
 
 def journal_directory(restore_id: UUID) -> str:
-    """仅允许从原请求UUID派生的私有目录，不接受日志中的任意路径。"""
+    """返回一次恢复请求在锚点目录里的Journal子目录名，只由请求UUID派生，不接受任意路径。
+
+    Args:
+        restore_id: 恢复请求ID。
+
+    Returns:
+        `restore-<restore_id>`。
+    """
     return f"restore-{restore_id}"

@@ -52,16 +52,26 @@ from .action_contracts import ProductNativeProcessProfile
 
 # 实际生效位置可经环境变量改到默认目录之外，必须一并拒读（ADR 0111第2.3节）。
 _CONFIGURED_STATE_VARIABLES = ("HARNESSIX_PRODUCT_CONFIG", "HARNESSIX_PRODUCT_STATE_DIRECTORY")
+# bubblewrap查找工作区`.env`文件时使用的Git可执行文件，按顺序取第一个存在的；都不存在时为None。
 _GIT_CANDIDATES = (Path("/usr/bin/git"), Path("/usr/local/bin/git"), Path("/opt/homebrew/bin/git"))
 # 探测本机沙箱后端的函数；测试用它换掉真实探测。
 SandboxProbe = Callable[[], HostSandboxProbeV2]
+# macOS读取系统代理设置的命令（`scutil --proxy`）的绝对路径。
 _SCUTIL = "/usr/sbin/scutil"
 # 启动时两条预检命令（读取系统代理设置、Seatbelt空命令）各自的时限。
 _PREFLIGHT_TIMEOUT_SECONDS = 10.0
 
 
 def _run_quietly(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    """运行一条预检命令并收集输出；环境只有固定的PATH与LANG，不继承进程环境。"""
+    """运行一条预检命令并收集输出；环境只有固定的PATH与LANG，不继承进程环境。
+
+    Args:
+        argv: 预检命令的完整argv。
+        timeout: 时限，单位是秒；超时由`subprocess.run`抛出`TimeoutExpired`。
+
+    Returns:
+        已结束的进程结果，标准输出与标准错误按文本收集；非零退出码不抛出。
+    """
     return subprocess.run(
         argv,
         capture_output=True,
@@ -74,7 +84,13 @@ def _run_quietly(argv: Sequence[str], timeout: float) -> subprocess.CompletedPro
 
 @dataclass(frozen=True, slots=True)
 class NativeSandboxSite:
-    """沙箱所需的宿主位置；state_root未知（如无状态诊断）时只拒读默认与环境变量指定的位置。"""
+    """沙箱所需的宿主位置；state_root未知（如无状态诊断）时只拒读默认与环境变量指定的位置。
+
+    Attributes:
+        workspace_root: Workspace根目录；沙箱内命令从这里开始运行。
+        state_root: Harnessix状态目录，沙箱内必须拒读；None表示未知。
+        protected_paths: 调用方另外指定的、沙箱内必须拒读的宿主位置。
+    """
 
     workspace_root: Path
     state_root: Path | None = None
@@ -83,7 +99,14 @@ class NativeSandboxSite:
 
 @dataclass(frozen=True, slots=True)
 class NativeSandboxBinding:
-    """一次启动内固定的沙箱事实：探测结果、策略与启动所需的宿主参数。"""
+    """一次启动内固定的沙箱事实：探测结果、策略与启动所需的宿主参数。
+
+    Attributes:
+        probe: 启动时的后端探测结果，含后端可执行文件路径与身份摘要。
+        policy: 推导出的沙箱策略（读写范围、拒读位置、私有目录、网络）。
+        hidden_roots: bubblewrap里要隐藏的宿主运行时目录（`hidden_runtime_roots`的结果）。
+        git_executable: 查找工作区`.env`文件用的Git；None表示`_GIT_CANDIDATES`都不存在。
+    """
 
     probe: HostSandboxProbeV2
     policy: NativeSandboxPolicy
@@ -109,7 +132,20 @@ class AttestedNativeSandbox:
 
 
 def workspace_sandbox_root(home: Path, workspace: Path, environ: Mapping[str, str]) -> Path:
-    """按工作区隔离、跨会话保留的私有目录根；位于用户缓存目录，不在Harnessix状态目录内。"""
+    """计算按工作区隔离、跨会话保留的私有目录根；位于用户缓存目录，不在Harnessix状态目录内。
+
+    目录名是“域前缀 + 工作区路径字节”的SHA-256前 32 个十六进制字符：同一工作区每次得到同一个
+    目录，不同工作区互不共用。macOS上位于`~/Library/Caches`，其他平台位于`XDG_CACHE_HOME`
+    （必须是绝对路径），否则`~/.cache`。
+
+    Args:
+        home: 用户主目录的真实路径。
+        workspace: 工作区根目录的真实路径。
+        environ: App Server的环境，只读取`XDG_CACHE_HOME`。
+
+    Returns:
+        `<缓存目录>/harnessix/sandbox/<摘要>`；本函数不创建目录。
+    """
 
     digest = hashlib.sha256(
         b"harnessix-native-sandbox-workspace/v1\0" + os.fsencode(workspace)
@@ -221,6 +257,16 @@ def _sandbox_facts(
     目录，见`_seatbelt_user_temp`）；必须拒读的受保护位置；Seatbelt下还要封锁的本机代理端口
     （读取系统代理设置时会运行`runner`）。
 
+    Args:
+        profile: 沙箱后端的原生Profile，提供工作区模式、可写目录与`.env`设置。
+        backend: 探测到的后端。
+        environ: App Server的环境。
+        site: 工作区根与受保护位置。
+        runner: 运行预检命令的函数。
+
+    Returns:
+        推导沙箱策略的输入事实。
+
     Raises:
         KernelError: 某个目录无法解析或不安全，以及收集事实的其他错误。
     """
@@ -253,7 +299,17 @@ def _sandbox_capability_evidence(
     network: NetworkMode,
     owner_capability: ProcessCapabilityProbe,
 ) -> ExecutionCapabilityEvidenceV2:
-    """沙箱后端的执行能力证据：级别`host_sandboxed`，不支持PTY与后台进程，支持进程树。"""
+    """构造沙箱后端的执行能力证据：级别`host_sandboxed`，不支持PTY与后台进程，支持进程树。
+
+    Args:
+        backend: 探测到的后端，作为证据里的Provider。
+        result: 后端探测结果，提供版本（缺失时记为`unknown`）。
+        network: 网络模式：Seatbelt为`full`，bubblewrap为`none`。
+        owner_capability: 实际拉起进程的Process Owner的能力探测结果。
+
+    Returns:
+        执行能力证据。
+    """
     return build_capability_evidence_v2(
         platform="posix",
         provider=backend,
@@ -316,7 +372,18 @@ def prepare_sandboxed_argv(
 
 
 def configured_proxy_ports(environ: Mapping[str, str], runner: ProbeRunner) -> tuple[int, ...]:
-    """App Server环境与macOS系统设置中指向本机回环的代理端口（ADR 0111第2.4节）。"""
+    """收集App Server环境与macOS系统设置中指向本机回环的代理端口（ADR 0111第2.4节）。
+
+    Seatbelt放行宿主回环，这些端口要在策略里单独封锁，防止沙箱内命令经本机代理联网。
+    `scutil --proxy`运行失败或退出码非零时只用环境变量里的代理。
+
+    Args:
+        environ: App Server的环境，读取其中的代理变量。
+        runner: 运行`scutil --proxy`的函数，时限`_PREFLIGHT_TIMEOUT_SECONDS`。
+
+    Returns:
+        指向本机回环地址的代理端口（`loopback_proxy_ports`的结果）。
+    """
 
     urls = list(environment_proxy_urls(environ))
     try:
@@ -331,7 +398,16 @@ def configured_proxy_ports(environ: Mapping[str, str], runner: ProbeRunner) -> t
 def _seatbelt_policy_runs(
     policy: NativeSandboxPolicy, probe: HostSandboxProbeV2, runner: ProbeRunner
 ) -> bool:
-    """用将要执行的同一份策略运行/usr/bin/true；系统拒绝策略时整体省略工具，而不是每条命令失败。"""
+    """用将要执行的同一份策略运行/usr/bin/true；系统拒绝策略时整体省略工具，而不是每条命令失败。
+
+    Args:
+        policy: 推导出的Seatbelt策略。
+        probe: 后端探测结果，提供`sandbox-exec`的路径。
+        runner: 运行预检命令的函数，时限`_PREFLIGHT_TIMEOUT_SECONDS`。
+
+    Returns:
+        空命令以退出码 0 结束时为真；生成argv或运行失败、超时、退出码非零时为假。
+    """
 
     try:
         argv = seatbelt_argv(policy, command=("/usr/bin/true",), executable=probe.executable or "")
@@ -344,7 +420,15 @@ def _seatbelt_policy_runs(
 def _protected_paths(site: NativeSandboxSite, environ: Mapping[str, str]) -> tuple[Path, ...]:
     """沙箱必须拒读的宿主位置：调用方指定的、状态目录，以及环境变量把配置或状态改到的位置。
 
-    路径尽量解析链接；解析失败时保留原路径，宁可多拒读也不漏掉。
+    路径逐个解析链接；解析失败时保留原路径，宁可多拒读也不漏掉。只有以`/`开头的环境变量值
+    才计入。
+
+    Args:
+        site: 调用方指定的受保护位置与状态目录。
+        environ: App Server的环境，读取`_CONFIGURED_STATE_VARIABLES`列出的变量。
+
+    Returns:
+        受保护位置，顺序为：调用方指定的、状态目录、环境变量指定的位置。
     """
     paths = [*site.protected_paths]
     if site.state_root is not None:
@@ -367,6 +451,13 @@ def _seatbelt_user_temp(seatbelt: bool, inside: Iterable[Path]) -> tuple[Path, .
     """Seatbelt下另放行macOS给当前用户的临时目录：自带mktemp不读TMPDIR（Beta Issue #44）。
 
     HOME、工作区或受保护的状态目录位于其中时不放行（可写目录不能包含它们），保持此前的策略。
+
+    Args:
+        seatbelt: 后端是否为Seatbelt；为假时不放行任何目录。
+        inside: 不能被可写目录包含的路径：HOME、工作区与受保护位置。
+
+    Returns:
+        要额外放行写入的目录：放行时是只含用户临时目录的一元组，否则为空元组。
     """
     found = darwin_user_temp_dir() if seatbelt else None
     if found is None or any(path.is_relative_to(found) for path in inside):

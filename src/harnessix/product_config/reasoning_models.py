@@ -12,7 +12,7 @@ from harnessix.product_config.vendors import endpoint_host
 
 # 两组都是（空闲读取秒数，单请求秒数）：旧向导写下的默认值，以及默认思考的模型实际使用的值。
 LEGACY_DEFAULT_TIMEOUTS = (30.0, 120.0)
-REASONING_TIMEOUTS = (180.0, 900.0)
+REASONING_TIMEOUTS = (180.0, 900.0)  # 空闲读取 180 秒，单请求 900 秒
 
 
 def reasons_by_default(base_url: str, model: str) -> bool:
@@ -20,6 +20,14 @@ def reasons_by_default(base_url: str, model: str) -> bool:
 
     0.10.0b19起向导为百炼qwen3.8-max与qwen3.8-flash预设思考协议；此前生成的配置和同系列其他型号
     仍没有协议，继续按这里的名单放宽等待时间与输出限额。
+
+    Args:
+        base_url: 端点的接口地址。
+        model: 模型名。
+
+    Returns:
+        端点是百炼共享域名（含北京专属域名）且模型以`qwen3.8`开头，或端点是`open.bigmodel.cn`
+        且模型以`glm-5.3`开头时为真。
     """
 
     host = endpoint_host(base_url)
@@ -32,7 +40,18 @@ def reasons_by_default(base_url: str, model: str) -> bool:
 def effective_timeouts(
     base_url: str, model: str, io_timeout_seconds: float, timeout_seconds: float
 ) -> tuple[float, float]:
-    """（空闲读取，单请求）实际使用的等待时间：只把旧向导默认值升级为思考型等待时间。"""
+    """计算实际使用的（空闲读取，单请求）等待时间：只把旧向导默认值升级为思考型等待时间。
+
+    Args:
+        base_url: 端点的接口地址。
+        model: 模型名。
+        io_timeout_seconds: 配置的空闲读取时限，单位是秒。
+        timeout_seconds: 配置的单请求总时限，单位是秒。
+
+    Returns:
+        模型默认思考且配置恰为`LEGACY_DEFAULT_TIMEOUTS`时为`REASONING_TIMEOUTS`；否则原样返回
+        配置的两个值。
+    """
 
     if (
         reasons_by_default(base_url, model)

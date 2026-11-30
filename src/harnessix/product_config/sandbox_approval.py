@@ -21,11 +21,32 @@ _SANDBOX_BACKENDS = frozenset({"seatbelt", "bubblewrap"})
 
 
 def sandboxed_command_responder(router: TrustedActionRouter) -> ApprovalResponder:
-    """只批准计划确为本机沙箱、策略确为沙箱命令且仍待批准的命令；其余一律交给人工。"""
+    """构造自动批准本机沙箱命令的审批应答器；其余审批一律交给人工。
+
+    Args:
+        router: 可信Action Router，用来读取审批对应的持久计划。
+
+    Returns:
+        审批应答函数：对一项审批请求返回批准决定，或返回None交给人工。
+    """
 
     def respond(content: TrustedActionApprovalRequestContent) -> ApprovalDecision | None:
+        """对一项审批请求决定是否由系统自动批准。
+
+        全部满足才批准：策略是`SANDBOXED_COMMAND_POLICY_ID`、展示类别是`process`；Router里的
+        计划仍待批准、指纹与审批一致、计划的策略也是沙箱命令策略、沙箱级别是`host_sandboxed`
+        且后端属于`_SANDBOX_BACKENDS`。只看审批上的策略ID不够，所以再按持久计划核对一次，
+        防止把沙箱外命令当成沙箱内命令放行。
+
+        Args:
+            content: 审批请求的内容。
+
+        Returns:
+            批准决定（批准者`SANDBOX_APPROVAL_ACTOR`）；不满足条件或读取计划失败时为None。
+        """
         if content.policy_id != SANDBOXED_COMMAND_POLICY_ID or content.presentation != "process":
             return None
+        # 按Router里的持久计划再核对一次，读取失败时交给人工。
         try:
             route = router.status(content.plan_id)
         except KernelError:

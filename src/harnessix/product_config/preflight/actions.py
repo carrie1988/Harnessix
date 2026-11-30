@@ -29,7 +29,12 @@ NATIVE_SANDBOX_CHECK_ID = "product_native_sandbox"
 
 @dataclass(frozen=True, slots=True)
 class ActionPreflight:
-    """供最终Preflight报告和启动重新加载使用的Action配置检查结果。"""
+    """供最终Preflight报告和启动重新加载使用的Action配置检查结果。
+
+    Attributes:
+        snapshot: 加载出的Action配置快照；加载失败时为None。
+        capabilities: Action能力报告；配置或模型配置不可用、或诊断出现内部错误时为None。
+    """
 
     snapshot: ProductActionConfigSnapshot | None
     capabilities: ProductActionCapabilityReport | None
@@ -46,8 +51,29 @@ def inspect_product_actions(
     zero_config: bool = False,
     sandbox_probe: Callable[[], HostSandboxProbeV2] = probe_native_sandbox,
 ) -> ActionPreflight:
-    """安全加载Action配置并生成脱敏能力报告；不创建State Root。"""
+    """安全加载Action配置并生成脱敏能力报告；不创建State Root。
 
+    流程：
+    1. 加载Action配置（`_load`）；失败时把能力目录检查记为跳过并返回；
+    2. 没有模型配置快照时同样把能力目录检查记为跳过（凭据来源来自模型配置）；
+    3. 诊断全部Action能力，登记`product_action_capability_catalog`；诊断抛出异常时记为内部失败；
+    4. 每项能力登记一条建议项检查：`verified`为通过，否则带原因码与修复建议。
+
+    Args:
+        path: Action配置文件路径；None表示没有配置文件。
+        product_snapshot: 模型配置快照；None表示模型配置不可用。
+        platform: 产品运行平台。
+        environment: 读取凭据用的环境；None表示进程环境。
+        recorder: 登记检查结果的记录器。
+        workspace: Workspace根路径，供本机沙箱推导策略；None表示未知。
+        zero_config: 没有配置文件时是否使用零配置（按本机沙箱探测结果生成）。
+        sandbox_probe: 探测本机沙箱后端的函数，测试时替换。
+
+    Returns:
+        Action配置快照与能力报告；各自不可用时为None。
+    """
+
+    # 1、2. 加载Action配置；它或模型配置不可用时把能力目录记为跳过。
     snapshot = _load(path, recorder, zero_config=zero_config, sandbox_probe=sandbox_probe)
     if snapshot is None:
         _record_catalog_prerequisite(recorder, "product_action_config_prerequisite_failed")
@@ -55,6 +81,7 @@ def inspect_product_actions(
     if product_snapshot is None:
         _record_catalog_prerequisite(recorder, "product_config_prerequisite_failed")
         return ActionPreflight(snapshot, None)
+    # 3. 诊断全部Action能力。
     began = recorder.started()
     try:
         capabilities = diagnose_product_actions(
@@ -83,6 +110,7 @@ def inspect_product_actions(
         None,
         began,
     )
+    # 4. 每项能力登记一条建议项检查。
     for evidence in capabilities.capabilities:
         verified = evidence.status == "verified"
         recorder.record(
@@ -106,7 +134,17 @@ def _load(
 ) -> ProductActionConfigSnapshot | None:
     """加载Action配置并登记`product_action_config_source`检查；失败时登记原因并返回None。
 
-    没有配置文件且请求了零配置时，使用按本机沙箱探测结果生成的零配置。
+    没有配置文件且请求了零配置时，使用按本机沙箱探测结果生成的零配置。成功时原因码为
+    `product_action_config_builtin`（没有配置文件）或`product_action_config_file_ready`。
+
+    Args:
+        path: Action配置文件路径；None表示没有配置文件。
+        recorder: 登记检查结果的记录器。
+        zero_config: 没有配置文件时是否使用零配置。
+        sandbox_probe: 探测本机沙箱后端的函数，测试时替换。
+
+    Returns:
+        Action配置快照；加载失败时为None。
     """
     began = recorder.started()
     try:
@@ -155,7 +193,21 @@ def _load(
 def _load_zero_config(
     recorder: PreflightRecorder, sandbox_probe: Callable[[], HostSandboxProbeV2]
 ) -> ProductActionConfigSnapshot:
-    """零配置的命令工具与沙箱状态检查来自同一次探测，两者不会互相矛盾。"""
+    """生成零配置的Action配置；POSIX上同时登记本机沙箱状态检查。
+
+    零配置的命令工具与沙箱状态检查来自同一次探测，两者不会互相矛盾。非POSIX平台不探测沙箱、
+    不登记该检查。
+
+    Args:
+        recorder: 登记检查结果的记录器。
+        sandbox_probe: 探测本机沙箱后端的函数，测试时替换。
+
+    Returns:
+        零配置的Action配置快照。
+
+    Raises:
+        KernelError: 生成零配置失败。
+    """
 
     if os.name != "posix":
         return load_product_action_config(None, zero_config=True)
@@ -174,7 +226,13 @@ def _load_zero_config(
 
 
 def _record_catalog_prerequisite(recorder: PreflightRecorder, code: str) -> None:
-    """前置条件不满足时，把能力目录检查登记为跳过，`code`指明缺的是哪个前置。"""
+    """前置条件不满足时，把能力目录检查登记为跳过，`code`指明缺的是哪个前置。
+
+    Args:
+        recorder: 登记检查结果的记录器。
+        code: 原因码：`product_action_config_prerequisite_failed`或
+            `product_config_prerequisite_failed`。
+    """
     recorder.record(
         "product_action_capability_catalog",
         "action",
@@ -187,7 +245,16 @@ def _record_catalog_prerequisite(recorder: PreflightRecorder, code: str) -> None
 
 
 def _capability_check_id(capability_id: str) -> str:
-    """由能力ID派生检查ID：可读部分（至多72个字符）加能力ID的SHA-256前8位以避免重名。"""
+    """由能力ID派生检查ID：可读部分（至多72个字符）加能力ID的SHA-256前8位以避免重名。
+
+    可读部分是能力ID折叠大小写后、把每段非`[a-z0-9]`字符换成`_`并去掉首尾`_`的结果。
+
+    Args:
+        capability_id: Action能力ID。
+
+    Returns:
+        `product_action_<可读部分>_<8 位摘要>`，满足`ProductPreflightCheck.check_id`的格式。
+    """
     readable = re.sub(r"[^a-z0-9]+", "_", capability_id.casefold()).strip("_")[:72]
     suffix = hashlib.sha256(capability_id.encode("utf-8")).hexdigest()[:8]
     return f"product_action_{readable}_{suffix}"
@@ -222,4 +289,12 @@ _REMEDIATIONS: Mapping[str, str] = {
 
 
 def _remediation(reason_code: str) -> str:
+    """查出能力不可用原因对应的修复建议标识。
+
+    Args:
+        reason_code: 能力或沙箱探测给出的原因码。
+
+    Returns:
+        `_REMEDIATIONS`里的建议标识；未列出时为`inspect_action_capability`。
+    """
     return _REMEDIATIONS.get(reason_code, "inspect_action_capability")

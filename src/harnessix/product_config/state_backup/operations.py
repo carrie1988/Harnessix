@@ -58,7 +58,15 @@ from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenan
 
 @contextmanager
 def _backup_errors() -> Iterator[None]:
-    """把未归类的IO、SQLite与校验异常收敛为`product_backup_invalid`；`KernelError`原样通过。"""
+    """把未归类的IO、SQLite与校验异常收敛为`product_backup_invalid`；`KernelError`原样通过。
+
+    Yields:
+        None；上下文内的代码照常执行。
+
+    Raises:
+        KernelError: 上下文内抛出的`KernelError`原样抛出；`OSError`、`sqlite3.Error`、
+            `ValidationError`、`ValueError`、`RuntimeError`改为`product_backup_invalid`。
+    """
     try:
         yield
     except KernelError:
@@ -73,9 +81,22 @@ def _paths(source: PrivateStateTree, control: MaintenanceIOControl) -> tuple[str
     """列出状态树里要备份的受管文件（WAL、锁等临时文件除外），并核对容量与必备数据库。
 
     树里出现不属于受管集合的文件时失败，不会被悄悄跳过。
+
+    Args:
+        source: 状态树。
+        control: 期限与取消的检查点。
+
+    Returns:
+        受管文件的树内相对路径，按字符串升序排列。
+
+    Raises:
+        KernelError: `product_backup_limit`，单个文件超过`MAX_STATE_FILE_BYTES`或合计超过
+            `MAX_STATE_BYTES`；`product_backup_layout_invalid`，缺少`DATABASES`里的某个数据库；
+            以及`PrivateStateTree.files`的错误。
+        ValueError: 出现不属于受管集合的文件（由`state_file_kind`抛出）。
     """
     managed = []
-    total = 0
+    total = 0  # 已列入的受管文件合计字节数
     for path in source.files(
         control, directories=state_directory_allowed, transient=ephemeral_state_file
     ):
@@ -101,14 +122,38 @@ def _quiet_databases(
     *,
     tolerate_corrupt: bool = False,
 ) -> Iterator[None]:
-    """同时持有所有库的保留写锁；不提交业务变更、不推进Fence或清理UNKNOWN。"""
+    """同时持有所有库的保留写锁；不提交业务变更、不推进Fence或清理UNKNOWN。
+
+    流程：
+    1. 取得`sessions.db.runtime.lock`与`action-audit.db.runtime.lock`两个运行时锁文件的独占锁
+       （文件不存在时先创建），挡住正在启动的产品进程；
+    2. 对清单里的每个数据库（含进程租约库）以读写方式连接，执行`BEGIN IMMEDIATE`取得保留写锁；
+       数据库忙（`SQLITE_BUSY`/`SQLITE_LOCKED`）说明仍有写入者，以`product_backup_not_quiet`失败；
+    3. 交出控制权；退出时回滚并关闭全部连接、释放锁。
+
+    Args:
+        tree: 状态树。
+        paths: 状态树的受管文件清单。
+        control: 期限与取消的检查点；SQLite进度回调经它中断长时间的操作。
+        tolerate_corrupt: 为真时跳过已损坏（`SQLITE_CORRUPT`/`SQLITE_NOTADB`）的数据库，
+            不加锁也不报错。
+
+    Yields:
+        None；在上下文内全部数据库保持静默。
+
+    Raises:
+        KernelError: `product_backup_not_quiet`，某个数据库仍有活动写入者。
+        sqlite3.Error: 其他SQLite错误。
+    """
     with ExitStack() as resources:
+        # 1. 取得两个运行时锁文件的独占锁，挡住正在启动的产品进程。
         for lock in ("sessions.db.runtime.lock", "action-audit.db.runtime.lock"):
             if not os.path.lexists(tree.path / lock):
                 write_new(tree, lock, b"\0")
             descriptor = resources.enter_context(tree.open_file(lock, writable=True))
             os.lseek(descriptor, 0, os.SEEK_SET)
             acquire_exclusive_file_lock(descriptor)
+        # 2. 对每个数据库取得保留写锁；忙即说明仍有写入者。
         for path in paths:
             if path not in (*DATABASES, PROCESS_DATABASE):
                 continue
@@ -141,6 +186,7 @@ def _quiet_databases(
                 }:
                     continue
                 raise
+        # 3. 全部锁都在时交出控制权；退出时ExitStack回滚、关闭连接并释放锁。
         yield
         control.checkpoint()
 
@@ -155,6 +201,20 @@ def _copy_database(
 
     副本切到DELETE日志模式后落盘，因此是不带WAL的单个文件；页数折算的大小超过单文件上限
     时以`product_backup_limit`中止。
+
+    流程：先经私有文件端口新建空目标文件（保证它是本树里的私有新文件），再用只读连接按每批
+    128 页做SQLite Backup，最后经端口重新打开目标文件落盘。
+
+    Args:
+        source: 状态树。
+        target: 副本树。
+        path: 数据库的树内相对路径。
+        control: 期限与取消的检查点，每批页复制后调用。
+
+    Raises:
+        KernelError: `product_backup_limit`，数据库超过`MAX_STATE_FILE_BYTES`；以及私有文件端口
+            的错误。
+        sqlite3.Error: 复制失败。
     """
     with source.open_file(path):
         with target.open_file(path, create=True) as descriptor:
@@ -168,6 +228,16 @@ def _copy_database(
             page_size = reader.execute("PRAGMA page_size").fetchone()[0]
 
             def progress(status: int, remaining: int, total: int) -> None:
+                """SQLite Backup的进度回调：检查取消与期限，并按总页数检查容量上限。
+
+                Args:
+                    status: SQLite本批的状态码（不使用）。
+                    remaining: 尚未复制的页数（不使用）。
+                    total: 源数据库的总页数。
+
+                Raises:
+                    KernelError: `product_backup_limit`，总页数 × 页大小超过单文件上限。
+                """
                 control.checkpoint()
                 if total * page_size > MAX_STATE_FILE_BYTES:
                     raise KernelError("product_backup_limit", "产品备份数据库超过容量上限")
@@ -186,7 +256,19 @@ def _manifest(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> ProductStateBackupManifest:
-    """先在副本上做完整的只读核验，再逐个文件计算大小与摘要，生成带新`backup_id`的清单。"""
+    """先在副本上做完整的只读核验，再逐个文件计算大小与摘要，生成带新`backup_id`的清单。
+
+    Args:
+        target: 副本树。
+        paths: 副本的受管文件清单。
+        control: 期限与取消的检查点。
+
+    Returns:
+        新清单：随机`backup_id`、当前UTC时间、当前平台、密钥文件记录的Store与密钥标识。
+
+    Raises:
+        KernelError: 只读核验失败（见`validate_product_state`）或文件摘要计算失败。
+    """
     store_id, key_id = validate_product_state(target, paths, control)
     entries = []
     for path in paths:
@@ -205,7 +287,19 @@ def _manifest(
 
 
 def _destination(owner: ProductStateOwner, destination: Path) -> Path:
-    """规范备份目标的地址，并要求它尚不存在、与状态目录和锚点互不包含。"""
+    """规范备份目标的地址，并要求它尚不存在、与状态目录和锚点互不包含。
+
+    Args:
+        owner: 当前状态目录的Owner。
+        destination: 用户给出的备份目录。
+
+    Returns:
+        规范化后的绝对路径（见`absolute_address`）。
+
+    Raises:
+        KernelError: `product_backup_overlap`，目标与状态目录或锚点互相包含；
+            `product_backup_exists`，目标已存在（包括悬空的符号链接）。
+    """
     target = absolute_address(destination)
     root, anchor = owner.state_root, state_owner_anchor(owner.state_root)
     if any(target.is_relative_to(path) or path.is_relative_to(target) for path in (root, anchor)):
@@ -236,14 +330,27 @@ def _backup(
     6. 把临时目录不可覆盖地改名为目标，触发`backup.after_publish`。
     第 6 步完成之前失败时，只要临时目录仍在原位置（目录身份不变），就删除它和已写的回执；临时目录
     已不在原位置时（改名可能已经提交）什么都不删，回执留作只读验真。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        destination: 备份目录。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，参数是故障点名称。
+
+    Returns:
+        已发布备份的清单。
+
+    Raises:
+        KernelError: 各步骤的错误，错误码见`backup_product_state`。
     """
     owner.require(owner.state_root)
     target = _destination(owner, destination)
     temporary = target.with_name(f".{target.name}.backup-{uuid4()}")
     create_private_tree(temporary)
+    # 临时目录的（设备号，inode），清理前确认它仍是本次创建的那个目录。
     temporary_identity = temporary.stat().st_dev, temporary.stat().st_ino
-    receipt_name: str | None = None
-    published = False
+    receipt_name: str | None = None  # 已写入锚点的回执文件名；None表示还没写
+    published = False  # 改名已成功返回；为真后不再清理
     try:
         with PrivateStateTree(temporary) as bundle, PrivateStateTree(owner.state_root) as source:
             bundle.directory("state")
@@ -290,6 +397,14 @@ def _copy_state_files(
     """按清单顺序逐个复制文件；每个文件前检查取消并复核状态Owner，之后触发故障点。
 
     数据库文件按数据库方式复制（`_copy_database`），其余文件按字节复制（`copy_file`）。
+
+    Args:
+        owner: 状态目录Owner；每个文件前确认它仍持有状态目录。
+        source: 状态树。
+        copied: 副本树。
+        paths: 要复制的受管文件清单。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，每个文件之后以`backup.after_copy:<路径>`调用。
     """
     for path in paths:
         control.checkpoint()
@@ -310,6 +425,13 @@ def _require_unchanged_state(
 ) -> None:
     """要求复制期间状态没有变化：原状态树与副本的文件清单都还是`paths`，原文件的修订也没变。
 
+    Args:
+        source: 状态树。
+        copied: 副本树。
+        paths: 复制开始前列出的受管文件清单。
+        revisions: 复制开始前记下的原文件修订（`file_revisions`）。
+        control: 期限与取消的检查点。
+
     Raises:
         KernelError: `product_backup_changed`，清单或某个原文件在备份期间发生了变化。
     """
@@ -322,7 +444,15 @@ def _require_unchanged_state(
 
 
 def _backup_receipt(manifest: ProductStateBackupManifest, body: bytes) -> ProductStateBackupReceipt:
-    """构造备份回执：备份标识、清单正文`body`的SHA-256、Store与密钥标识。"""
+    """构造备份回执：备份标识、清单正文`body`的SHA-256、Store与密钥标识。
+
+    Args:
+        manifest: 新生成的清单。
+        body: 写入`manifest.json`的清单原字节。
+
+    Returns:
+        与清单对应的回执。
+    """
     return ProductStateBackupReceipt(
         backup_id=manifest.backup_id,
         manifest_sha256=hashlib.sha256(body).hexdigest(),
@@ -337,7 +467,17 @@ def _cleanup_unpublished_candidate(
     identity: tuple[int, int],
     receipt_name: str | None,
 ) -> None:
-    """只有原候选仍在原地址时才能清理；发布确认丢失不得反向撤销原可信回执。"""
+    """清理没有发布成功的临时目录与回执；只有原候选仍在原地址时才能清理。
+
+    临时目录已不存在时，改名可能已经提交而只是确认丢失，此时不删回执，以免撤销一份可信回执；
+    同名位置换成了别的目录时也什么都不做。
+
+    Args:
+        owner: 状态目录Owner，提供锚点目录。
+        temporary: 临时目录的路径。
+        identity: 创建临时目录时记下的（设备号，inode）。
+        receipt_name: 已写入锚点的回执文件名；None表示还没写回执。
+    """
     try:
         info = temporary.lstat()
     except FileNotFoundError:
@@ -354,6 +494,14 @@ def _verify_current_key(owner: ProductStateOwner, candidate: PrivateStateTree) -
     """当前状态目录存在时，要求候选树里的密钥与它的密钥完全相同（身份与密钥字节）。
 
     状态目录已不存在时不比较。两份密钥用完即清零。
+
+    Args:
+        owner: 当前状态目录的Owner。
+        candidate: 备份里的状态树。
+
+    Raises:
+        KernelError: `product_backup_key_mismatch`，两份密钥的Store标识、密钥标识或密钥字节
+            不同；以及读取密钥文件的错误（`publication_key_unavailable`等）。
     """
     if not owner.state_root.exists():
         return
@@ -372,7 +520,14 @@ def _verify_current_key(owner: ProductStateOwner, candidate: PrivateStateTree) -
 
 
 def _require_budget(budget_seconds: float) -> None:
-    """期限必须是大于0且不超过300秒的有限数，否则以`product_backup_budget_invalid`拒绝。"""
+    """要求期限是大于 0 且不超过 300 秒的有限数。
+
+    Args:
+        budget_seconds: 整个维护操作的期限，单位是秒。
+
+    Raises:
+        KernelError: `product_backup_budget_invalid`，期限不是有限数或不在 (0, 300] 内。
+    """
     if not math.isfinite(budget_seconds) or not 0 < budget_seconds <= 300:
         raise KernelError("product_backup_budget_invalid", "产品备份期限必须在零至300秒之间")
 
@@ -418,6 +573,11 @@ def verify_state_snapshot(
     核对一棵状态树与清单完全一致：文件集合相同，每个文件的大小与摘要相符，全部Store通过
     只读核验且密钥身份等于清单记录的身份，核验期间没有文件被改动。
 
+    Args:
+        state: 要核对的状态树（备份里的`state`目录或恢复候选）。
+        manifest: 已确认可信的清单。
+        control: 期限与取消的检查点。
+
     Raises:
         KernelError: `product_backup_layout_invalid`，文件集合不同；`product_backup_changed`，
             文件内容与清单不符或在核验期间变化；`product_backup_key_mismatch`，密钥身份
@@ -442,7 +602,25 @@ def _verify(
     destination: Path,
     control: MaintenanceIOControl,
 ) -> ProductStateBackupManifest:
-    """`verify_product_backup`的同步主体；恢复准备也用它确认备份可信。"""
+    """`verify_product_backup`的同步主体；恢复准备也用它确认备份可信。
+
+    流程：
+    1. 读取`manifest.json`原字节，经锚点回执确认可信（`trusted_backup_manifest`）；
+    2. 要求备份目录里恰好是`manifest.json`加清单列出的`state/`下各文件，子目录只能是允许的那些；
+    3. 对`state`做与清单的逐项核对（`verify_state_snapshot`），并与当前状态目录比对密钥；
+    4. 再次确认仍持有状态目录，检查取消与期限。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        destination: 备份目录。
+        control: 期限与取消的检查点。
+
+    Returns:
+        通过验真的清单。
+
+    Raises:
+        KernelError: 各步骤的错误，错误码见`verify_product_backup`。
+    """
     owner.require(owner.state_root)
     target = absolute_address(destination)
     with PrivateStateTree(target) as bundle:
@@ -547,7 +725,23 @@ async def verify_product_backup(
 
 
 def _controlled[T](operation: Callable[[], T], control: MaintenanceIOControl) -> T:
-    """SQLite进度回调只能返回中断码；退出时恢复原取消或期限原因。"""
+    """运行一个维护操作，把SQLite中断错误还原成真正的取消或期限错误。
+
+    SQLite进度回调只能返回中断码，被中断的操作抛出的是`sqlite3.Error`；这里先调用一次
+    `control.checkpoint()`，若确实是取消或超时就抛出对应的错误，否则原样抛出SQLite错误。
+
+    Args:
+        operation: 要运行的同步操作。
+        control: 期限与取消的检查点。
+
+    Returns:
+        `operation`的返回值。
+
+    Raises:
+        KernelError: `maintenance_io_cancelled`或`maintenance_io_timeout`，SQLite错误是由取消或
+            超时中断引起的；以及`operation`自己抛出的`KernelError`。
+        sqlite3.Error: 不是由取消或超时引起的SQLite错误。
+    """
     try:
         return operation()
     except sqlite3.Error:
