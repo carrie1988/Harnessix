@@ -23,15 +23,17 @@ from harnessix.product_ui.errors import ProductUIError
 
 
 def _is_link_or_junction(path: Path) -> bool:
+    """判断路径本身是否是符号链接或Windows Junction（不跟随链接）。"""
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
-def _private_owner(info: os.stat_result, mode: int) -> bool:
+def _is_private_owner(info: os.stat_result, mode: int) -> bool:
     """POSIX上要求属主是当前用户且权限恰好是`mode`；其他平台不检查。"""
     return os.name != "posix" or (info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == mode)
 
 
 def _reject_duplicate_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """`json.loads`的`object_pairs_hook`：同一对象里出现重复键时抛出`ValueError`。"""
     value: dict[str, object] = {}
     for key, item in pairs:
         if key in value:
@@ -41,6 +43,7 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, object]]) -> dict[str, object
 
 
 def _reject_json_constant(value: str) -> None:
+    """`json.loads`的`parse_constant`：遇到`NaN`或`Infinity`时抛出`ValueError`。"""
     del value
     raise ValueError("非有限JSON数值")
 
@@ -62,7 +65,7 @@ def prepare_private_directory(root: Path) -> None:
             make_private_directories(root.parent)
             root.mkdir(mode=0o700)
             info = root.lstat()
-        if not _private_owner(info, 0o700):
+        if not _is_private_owner(info, 0o700):
             raise OSError
     except OSError:
         raise ProductUIError("client_state_permissions", "客户端状态目录权限或身份不安全") from None
@@ -82,32 +85,9 @@ def open_state_lock(path: Path) -> int:
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor: int | None = None
     try:
-        created = False
-        try:
-            descriptor = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
-            created = True
-        except FileExistsError:
-            descriptor = os.open(path, flags)
-        opened = os.fstat(descriptor)
-        linked = path.lstat()
-        same_regular_file = (
-            stat.S_ISREG(opened.st_mode)
-            and stat.S_ISREG(linked.st_mode)
-            and opened.st_dev == linked.st_dev
-            and opened.st_ino == linked.st_ino
-            and opened.st_nlink == 1
-        )
-        if not same_regular_file or (os.name == "posix" and opened.st_uid != os.getuid()):
-            raise OSError
-        if created and os.name == "posix":
-            os.fchmod(descriptor, 0o600)
-            opened = os.fstat(descriptor)
-        if not _private_owner(opened, 0o600):
-            raise OSError
-        if opened.st_size == 0:
-            os.write(descriptor, b"\0")
-            os.fsync(descriptor)
-        os.lseek(descriptor, 0, os.SEEK_SET)
+        descriptor, created = _open_lock_file(path, flags)
+        lock_file = _require_private_lock_file(path, descriptor, created=created)
+        _ensure_lock_byte(descriptor, lock_file.st_size)
         acquire_exclusive_file_lock(descriptor)
         return descriptor
     except BlockingIOError:
@@ -120,6 +100,65 @@ def open_state_lock(path: Path) -> int:
         if descriptor is not None:
             os.close(descriptor)
         raise ProductUIError("client_state_permissions", "客户端状态锁权限或身份不安全") from None
+
+
+def _open_lock_file(path: Path, flags: int) -> tuple[int, bool]:
+    """打开锁文件：不存在时以`0o600`独占创建，已存在时直接打开。
+
+    Returns:
+        （描述符，是否由这次调用创建）。
+
+    Raises:
+        OSError: 无法打开；`flags`含`O_NOFOLLOW`时，路径是符号链接也会失败。
+    """
+    try:
+        return os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600), True
+    except FileExistsError:
+        return os.open(path, flags), False
+
+
+def _require_private_lock_file(path: Path, descriptor: int, *, created: bool) -> os.stat_result:
+    """要求已打开的锁文件是当前用户私有的单链接普通文件。
+
+    打开的对象与路径此刻指向的对象必须是同一个普通文件（设备号与inode相同）且只有一个硬链接，
+    这样别人无法通过替换路径或另建硬链接把锁引到别的文件上。POSIX上属主必须是当前用户；
+    这次新建的文件先用`fchmod`把权限收为`0o600`（创建时的权限会被umask改写），之后权限必须恰好是
+    `0o600`。
+
+    Returns:
+        锁文件最后一次`fstat`的结果。
+
+    Raises:
+        OSError: 任一条件不成立。
+    """
+    opened = os.fstat(descriptor)
+    linked = path.lstat()
+    is_same_regular_file = (
+        stat.S_ISREG(opened.st_mode)
+        and stat.S_ISREG(linked.st_mode)
+        and opened.st_dev == linked.st_dev
+        and opened.st_ino == linked.st_ino
+        and opened.st_nlink == 1
+    )
+    if not is_same_regular_file or (os.name == "posix" and opened.st_uid != os.getuid()):
+        raise OSError
+    if created and os.name == "posix":
+        os.fchmod(descriptor, 0o600)
+        opened = os.fstat(descriptor)
+    if not _is_private_owner(opened, 0o600):
+        raise OSError
+    return opened
+
+
+def _ensure_lock_byte(descriptor: int, size_bytes: int) -> None:
+    """锁文件为空（`size_bytes`为0）时写入一个NUL字节并落盘，再把读写位置移回开头。
+
+    Windows上的锁锁住文件的第一个字节（见`acquire_exclusive_file_lock`），这里保证文件里有这个字节。
+    """
+    if size_bytes == 0:
+        os.write(descriptor, b"\0")
+        os.fsync(descriptor)
+    os.lseek(descriptor, 0, os.SEEK_SET)
 
 
 def _open_state_file(path: Path) -> tuple[int, int]:
@@ -146,7 +185,7 @@ def _open_state_file(path: Path) -> tuple[int, int]:
         or opened.st_dev != linked.st_dev
         or opened.st_ino != linked.st_ino
         or opened.st_nlink != 1
-        or not _private_owner(opened, 0o600)
+        or not _is_private_owner(opened, 0o600)
     ):
         os.close(descriptor)
         raise ProductUIError("client_state_permissions", "客户端状态文件权限或身份不安全")
