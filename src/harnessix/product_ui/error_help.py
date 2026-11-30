@@ -32,6 +32,7 @@ class ProductErrorHelp:
     doc_anchor: str
 
 
+# 各条目共用的文档位置：诊断手册的常见错误分诊一节。
 _DIAGNOSTICS: Final = "docs/operations/diagnostics.md#9-常见错误分诊"
 # 界面操作与连接类错误的条目，按错误码索引。
 _HELP: Final = {
@@ -140,7 +141,9 @@ _HELP: Final = {
         _DIAGNOSTICS,
     ),
 }
+# 任务失败条目共用的“影响”文字。
 _KEPT = "本轮已停止；之前完成的修改仍保留在工作区。"
+# 任务失败条目共用的处理办法结尾。
 _RESEND = "处理后重新发送任务即可继续。"
 # 任务（Turn）以错误结束时F1显示的条目；按错误码静态选择，不回显模型服务返回的原文。
 _TURN_HELP: Final = {
@@ -253,6 +256,7 @@ _TURN_HELP: Final = {
 }
 # 内核里模型服务内部错误的错误码是provider_provider_internal，与provider_internal共用一条。
 _TURN_HELP["provider_provider_internal"] = _TURN_HELP["provider_internal"]
+# 任务以没有登记的错误码结束时的通用条目；不回显错误码或服务返回的原文。
 _TURN_FAILED: Final = ProductErrorHelp(
     "turn_failed",
     "上一轮任务未完成",
@@ -275,7 +279,15 @@ _CONNECTION_CODES: Final = frozenset(
 
 
 def product_error_help(code: str | None) -> ProductErrorHelp:
-    """只返回静态条目，未知错误不回显输入码或原始异常。"""
+    """按错误码查出界面操作与连接类错误的静态条目；未知错误不回显输入码或原始异常。
+
+    Args:
+        code: 稳定错误码；None表示没有错误码。
+
+    Returns:
+        连接类错误码（`_CONNECTION_CODES`）为`connection_failure`条目；`_HELP`里登记的码为对应
+        条目；其余（含None）为`product_internal_failure`条目。
+    """
 
     if code in _CONNECTION_CODES:
         return _HELP["connection_failure"]
@@ -287,7 +299,17 @@ def product_error_help(code: str | None) -> ProductErrorHelp:
 def current_error_help(
     notice_code: str | None, turn_status: str | None, turn_error_code: str | None
 ) -> ProductErrorHelp | None:
-    """F1当前该显示的错误条目：先看连接等通知，再看本会话最近一轮的失败；都没有时返回None。"""
+    """选出F1当前该显示的错误条目：先看连接等通知，再看本会话最近一轮的失败；都没有时返回None。
+
+    Args:
+        notice_code: 状态栏上的错误码或Controller的最近通知；None表示没有。
+        turn_status: 当前Turn的状态；None表示没有Turn。
+        turn_error_code: 当前Turn的错误码；None表示没有错误。
+
+    Returns:
+        有通知时为`product_error_help`的条目；否则Turn以`failed`或`interrupted`结束且有错误码时，
+        为`_TURN_HELP`里的条目或通用的`_TURN_FAILED`；其余为None（帮助窗口显示使用说明）。
+    """
 
     if notice_code is not None:
         return product_error_help(notice_code)
