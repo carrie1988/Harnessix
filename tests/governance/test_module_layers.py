@@ -67,8 +67,11 @@ APPROVED_EXCEPTIONS: dict[tuple[str, str], str] = {
     ): "活动摘要窗口内的历史来源",
     ("harnessix.thread.lifecycle", "harnessix.context.tool_result_view"): "模型视图上的历史条目",
     ("harnessix.thread.reducer", "harnessix.context.tool_result_view"): "模型视图上的历史条目",
+    (
+        "harnessix.thread.turn_reducer",
+        "harnessix.context.compaction_window",
+    ): "模型历史视图的重算",
     ("harnessix.thread.turn_reducer", "harnessix.context.tool_result_view"): "模型视图上的历史条目",
-    ("harnessix.thread.turn_reducer", "harnessix.context.working_set_view"): "工作集视图的重算",
     ("harnessix.workspace.contracts", "harnessix.workspace.snapshot_fields"): "快照资源字段校验",
     (
         "harnessix.workspace.parent_closure_contracts",

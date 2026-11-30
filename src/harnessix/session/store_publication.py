@@ -20,7 +20,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from harnessix.context.tool_result_contracts import ModelHistoryInspectionV3
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.publication import PublicOutputProtection
@@ -95,8 +94,6 @@ def original_bytes(value: object, maximum: int) -> bytes:
 # `_REJECTION_FACTS_VERSION`：从v21起投影可以含工具调用拒绝事实（`ToolCallRejectionContent`）与非v1
 # 格式的Fork快照。
 _REJECTION_FACTS_VERSION = 21
-# 从v22起投影可以含使用工作集视图的模型历史检查记录（`ModelHistoryInspectionV3`）。
-_WORKING_SET_VIEW_VERSION = 22
 # 本程序认识的最高投影内容版本；更高的版本由`require_projection_content_version`拒绝。
 _LATEST_PROJECTION_CONTENT_VERSION = 22
 
@@ -104,13 +101,12 @@ _LATEST_PROJECTION_CONTENT_VERSION = 22
 def require_projection_content_version(thread: Thread, version: int) -> None:
     """核对投影内容没有超出它声明的投影版本所允许的范围。
 
-    投影JSON里没有内嵌版本，版本由投影行与检查点声明；旧版本的声明不得容纳v21的拒绝事实或v22的工作集
-    视图（包括Fork继承来的历史），否则可能是把新内容伪装成旧版本。
+    投影JSON里没有内嵌版本，版本由投影行与检查点声明；旧版本的声明不得容纳v21的拒绝事实（包括Fork
+    继承来的历史），否则可能是把新内容伪装成旧版本。
 
     流程：
     1. `version`必须是1到22的整数；
-    2. 版本低于22时，任一Turn都不得有使用工作集视图（v3模型历史检查记录）的记录；
-    3. 版本低于21时，投影与继承来的Fork历史里都不得有工具调用拒绝，Fork快照也必须是v1格式。
+    2. 版本低于21时，投影与继承来的Fork历史里都不得有工具调用拒绝，Fork快照也必须是v1格式。
 
     Args:
         thread: 已解析出的投影。
@@ -120,8 +116,6 @@ def require_projection_content_version(thread: Thread, version: int) -> None:
         KernelError: 任一条件不成立时抛出`publication_history_unproven`。
     """
     if type(version) is not int or not 1 <= version <= _LATEST_PROJECTION_CONTENT_VERSION:
-        raise unproven()
-    if version < _WORKING_SET_VIEW_VERSION and _uses_working_set_view(thread):
         raise unproven()
     if version < _REJECTION_FACTS_VERSION and _uses_rejection_facts(thread):
         raise unproven()
@@ -151,22 +145,6 @@ def _uses_rejection_facts(thread: Thread) -> bool:
             isinstance(item.content, ToolCallRejectionContent)
             for item in thread.fork_snapshot.items
         )
-    )
-
-
-def _uses_working_set_view(thread: Thread) -> bool:
-    """判断投影是否用到了v22引入的工作集视图。
-
-    Args:
-        thread: 已解析出的投影。
-
-    Returns:
-        任一Turn的模型历史检查记录是`ModelHistoryInspectionV3`时返回真；否则返回假。
-    """
-    return any(
-        isinstance(inspection, ModelHistoryInspectionV3)
-        for turn in thread.turns
-        for inspection in turn.model_history_inspections
     )
 
 

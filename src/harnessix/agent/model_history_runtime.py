@@ -25,9 +25,9 @@ from harnessix.context.compaction_runtime_contracts import (
     CompactionRuntimeConfig,
     CompactionTokenWindow,
 )
+from harnessix.context.compaction_window import prepare_active_model_history
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import PreparedModelHistory, history_document
-from harnessix.context.working_set_view import prepare_model_view
 from harnessix.domain.cancellation import CancelToken
 from harnessix.thread.models import Thread
 
@@ -223,10 +223,4 @@ def model_view(
         第`model_step`步的模型历史视图：发给模型的Item、检查记录、新冻结的视图决定与引用的
         Artifact。
     """
-    return prepare_model_view(
-        thread,
-        model_step,
-        policy,
-        None,
-        detached=detached,
-    )
+    return prepare_active_model_history(thread, model_step, policy, detached=detached)
