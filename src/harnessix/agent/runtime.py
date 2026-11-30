@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from functools import partial
@@ -22,6 +20,14 @@ from harnessix.agent.completion_guard import (
 )
 from harnessix.agent.host_notices import HostNoticePublisher
 from harnessix.agent.input_publication import protect_input
+from harnessix.agent.interaction_replies import (
+    find_approval,
+    find_question,
+    find_question_answer,
+    require_answerable_question,
+    require_decidable_by_kernel,
+    require_open_approval,
+)
 from harnessix.agent.kernel_services import KernelServices
 from harnessix.agent.model_request import ModelRequestBuilder, ModelStepInputs
 from harnessix.agent.model_sampling import ModelSampler, ModelStepCloser
@@ -66,6 +72,13 @@ from harnessix.agent.trusted_action_runtime import (
     resume_trusted_action,
     synchronize_waiting_action,
 )
+from harnessix.agent.turn_admission import (
+    require_no_legacy_process_approval,
+    require_resumable_turn,
+    require_retryable_source,
+    require_same_turn_request,
+    turn_request_fingerprint,
+)
 from harnessix.agent.turn_budget_compaction import (
     STOP_ON_UNKNOWN_USAGE,
     UnknownUsagePolicy,
@@ -109,7 +122,6 @@ from harnessix.observability.core import NoOpObservability, Observability
 from harnessix.session.ports import SessionStore
 from harnessix.thread.approvals import (
     approval_for,
-    approval_matches,
     approval_was_decided,
     overdue_wait,
     remaining_seconds,
@@ -118,7 +130,6 @@ from harnessix.thread.lifecycle import prepare_fork_snapshot
 from harnessix.thread.models import (
     TERMINAL_TURNS,
     AgentFailure,
-    ApprovalContent,
     Budget,
     EventDraft,
     EventPayload,
@@ -127,17 +138,13 @@ from harnessix.thread.models import (
     ItemFinished,
     ItemStarted,
     ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
     ProcessApprovalRequestContent,
-    QuestionAnswerContent,
-    QuestionRequestContent,
     TextContent,
     Thread,
     ThreadArchived,
     ThreadCreated,
     ThreadForked,
-    ToolResultContent,
+    ThreadForkSnapshotRecord,
     TrustedActionApprovalRequestContent,
     Turn,
     TurnStarted,
@@ -154,6 +161,29 @@ RETRY_INSTRUCTIONS = (
 
 # 宿主以系统身份当场决定的审批（ADR 0113：本机沙箱内的命令）；返回None表示交给人工。
 ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
+
+
+# Fork快照的规格版本；v1只用于沿用升级前已经创建的子Thread。
+type _ForkSpecVersion = Literal["harnessix.thread-fork/v1", "harnessix.thread-fork/v2"]
+
+
+def _fork_spec_version(existing: Thread | None) -> _ForkSpecVersion:
+    """返回冻结Fork快照使用的规格版本：已有子Thread时沿用它的版本，否则用`harnessix.thread-fork/v2`。"""
+    if existing is not None and existing.fork_snapshot is not None:
+        return existing.fork_snapshot.spec_version
+    return "harnessix.thread-fork/v2"
+
+
+def _require_same_fork(
+    existing: Thread, source: Thread, snapshot: ThreadForkSnapshotRecord
+) -> None:
+    """核对已存在的子Thread来自同一来源历史：Workspace相同，冻结的快照也相同。
+
+    Raises:
+        KernelError: `event_conflict`，同一Fork请求已经绑定了另一段来源历史。
+    """
+    if existing.workspace != source.workspace or existing.fork_snapshot != snapshot:
+        raise KernelError("event_conflict", "Fork请求已绑定其他来源历史")
 
 
 class AgentRuntime:
@@ -319,7 +349,11 @@ class AgentRuntime:
         return self
 
     async def _recover(self, thread: Thread) -> None:
-        """从最新持久事实恢复开放Turn；不确定外部效果保持UNKNOWN且不自动重放。"""
+        """从最新持久事实恢复开放Turn；不确定外部效果保持UNKNOWN且不自动重放。
+
+        在一个`recovery`遥测区间内处理`thread`的活跃Turn（`_recover_open_turn`）。Turn在恢复中被
+        终结时，遥测带上终结的失败；Turn保持原状态时只记录状态。
+        """
         assert thread.active_turn_id is not None
         turn = get_turn(thread, thread.active_turn_id)
         with self._services.telemetry.operation(
@@ -328,76 +362,96 @@ class AgentRuntime:
             turn_id=turn.turn_id,
             trace_context=turn.trace_context,
         ) as operation:
-            pending_compaction = recoverable_compaction(turn, thread.sequence)
-            if turn.status == TurnStatus.PREPARING_CONTEXT and pending_compaction is not None:
-                thread = await self._compaction_coordinator.activate_window(
-                    thread.thread_id,
-                    turn.turn_id,
-                    pending_compaction.plan.compaction_id,
-                )
-                turn = get_turn(thread, turn.turn_id)
-            # App Server先持久化接受边界再异步驱动。宿主可能在响应或调度前退出；
-            # ACCEPTED尚未调用Provider或执行Tool，保留该状态即可由同一requestId安全续跑。
-            if turn.status == TurnStatus.ACCEPTED and turn.execution_mode == "deferred":
-                operation.finish(turn.status.value)
-                return
-            if turn.status == TurnStatus.WAITING_INPUT:
-                if remaining_seconds(turn) > 0:
-                    operation.finish(turn.status.value)
-                    return
-                recovered = await self._finisher.finish(
-                    thread.thread_id,
-                    turn.turn_id,
-                    TurnStatus.FAILED,
-                    AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
-                )
+            recovered, was_terminated = await self._recover_open_turn(thread, turn)
+            if was_terminated:
                 operation.finish(recovered.status.value, recovered.error)
-                return
-            if turn.status == TurnStatus.EXECUTING_TOOLS and result_resume_safe(turn):
-                operation.finish(turn.status.value)
-                return
-            calls = pending_calls(turn)
-            action_turn = await resume_trusted_action(
-                self._services.trusted_actions,
-                thread,
-                turn,
-                calls,
-                self._tool_executor.execute_calls,
-            )
-            if action_turn is not None:
-                operation.finish(action_turn.status.value)
-                return
-            # 0.5时期的Process Action事件仍可回放，但旧执行内核已经归档。
-            # 启动不得改写、重放或自动终结这些历史等待事实。
-            if turn.status == TurnStatus.WAITING_ACTION:
-                operation.finish(turn.status.value)
-                return
-            if turn.status == TurnStatus.WAITING_APPROVAL:
-                turn = await synchronize_waiting_action(
-                    self._services.trusted_actions, thread, turn
-                )
-                calls = pending_calls(turn)
-                approval = approval_for(turn, calls[0]) if calls else None
-                if remaining_seconds(turn) > 0 or (
-                    approval is not None
-                    and isinstance(approval.content, ProcessApprovalRequestContent)
-                ):
-                    operation.finish(turn.status.value)
-                    return
-                recovered = await self._finisher.finish(
-                    thread.thread_id,
-                    turn.turn_id,
-                    TurnStatus.FAILED,
-                    AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
-                )
             else:
-                recovered = await self._finisher.finish(
-                    thread.thread_id,
-                    turn.turn_id,
-                    TurnStatus.INTERRUPTED,
-                    AgentFailure(code="process_interrupted", message="上次进程中断，未自动重放"),
-                )
-            operation.finish(recovered.status.value, recovered.error)
+                operation.finish(recovered.status.value)
+
+    async def _recover_open_turn(self, thread: Thread, turn: Turn) -> tuple[Turn, bool]:
+        """按Turn停留的持久边界决定进程重启后如何处理它：保留原状态、交给协调器续跑，或者终结。
+
+        规则按以下顺序应用：
+        1. 停在`preparing_context`且有一次压缩恰好在当前序号完成摘要、尚未激活时，先激活该压缩
+           窗口（`CompactionCoordinator.activate_window`）。
+        2. `accepted`且执行方式为`deferred`：保留。App Server先持久化接受边界再异步驱动，宿主可能在
+           调度前退出；此时尚未调用Provider或执行工具，同一`request_id`可以安全续跑。
+        3. `waiting_input`：时间预算未用完时保留，否则以`time_budget_exceeded`终结。
+        4. `executing_tools`且有安全的续跑边界（`result_resume_safe`）：保留，等待显式续跑。
+        5. Trusted Action协调器能处理当前待执行调用时，交给它恢复（`resume_trusted_action`）。
+        6. `waiting_action`：0.5时期的历史等待事实，保留，不改写、不重放、不终结。
+        7. `waiting_approval`：见`_recover_waiting_approval`。
+        8. 其余状态：以`interrupted`（`process_interrupted`）终结，不自动重放。
+
+        Returns:
+            处理之后的Turn，以及它是否在本次恢复中被终结。
+
+        Raises:
+            KernelError: 激活压缩窗口、Trusted Action恢复或终结失败。
+        """
+        pending_compaction = recoverable_compaction(turn, thread.sequence)
+        if turn.status == TurnStatus.PREPARING_CONTEXT and pending_compaction is not None:
+            thread = await self._compaction_coordinator.activate_window(
+                thread.thread_id,
+                turn.turn_id,
+                pending_compaction.plan.compaction_id,
+            )
+            turn = get_turn(thread, turn.turn_id)
+        if turn.status == TurnStatus.ACCEPTED and turn.execution_mode == "deferred":
+            return turn, False
+        if turn.status == TurnStatus.WAITING_INPUT:
+            if remaining_seconds(turn) > 0:
+                return turn, False
+            return await self._fail_for_time_budget(thread.thread_id, turn.turn_id), True
+        if turn.status == TurnStatus.EXECUTING_TOOLS and result_resume_safe(turn):
+            return turn, False
+        action_turn = await resume_trusted_action(
+            self._services.trusted_actions,
+            thread,
+            turn,
+            pending_calls(turn),
+            self._tool_executor.execute_calls,
+        )
+        if action_turn is not None:
+            return action_turn, False
+        if turn.status == TurnStatus.WAITING_ACTION:
+            return turn, False
+        if turn.status == TurnStatus.WAITING_APPROVAL:
+            return await self._recover_waiting_approval(thread, turn)
+        interrupted = await self._finisher.finish(
+            thread.thread_id,
+            turn.turn_id,
+            TurnStatus.INTERRUPTED,
+            AgentFailure(code="process_interrupted", message="上次进程中断，未自动重放"),
+        )
+        return interrupted, True
+
+    async def _recover_waiting_approval(self, thread: Thread, turn: Turn) -> tuple[Turn, bool]:
+        """恢复停在`waiting_approval`的Turn：先与Trusted Action账本同步，再决定保留还是终结。
+
+        时间预算未用完，或等待的是0.5时期的Process Action审批（只供读取）时保留；否则以
+        `time_budget_exceeded`终结。
+
+        Returns:
+            处理之后的Turn，以及它是否被终结。
+        """
+        turn = await synchronize_waiting_action(self._services.trusted_actions, thread, turn)
+        calls = pending_calls(turn)
+        approval = approval_for(turn, calls[0]) if calls else None
+        if remaining_seconds(turn) > 0 or (
+            approval is not None and isinstance(approval.content, ProcessApprovalRequestContent)
+        ):
+            return turn, False
+        return await self._fail_for_time_budget(thread.thread_id, turn.turn_id), True
+
+    async def _fail_for_time_budget(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """以`failed`（`time_budget_exceeded`，“Turn 时间预算耗尽”）终结Turn，返回终结后的Turn。"""
+        return await self._finisher.finish(
+            thread_id,
+            turn_id,
+            TurnStatus.FAILED,
+            AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
+        )
 
     async def __aexit__(
         self,
@@ -532,7 +586,22 @@ class AgentRuntime:
         request_id: str,
         through_turn_id: UUID | None = None,
     ) -> Thread:
-        """在终结Turn边界冻结只读模型历史，并以来源CAS创建独立Thread。"""
+        """在终结Turn边界冻结只读模型历史，并以来源CAS创建独立Thread。
+
+        步骤：
+        1. 核对`request_id`长度为 1 至 256 个字符并做入站保护检查；子Thread的ID由来源Thread与
+           `request_id`派生，同一请求总是得到同一个子Thread。
+        2. 在来源Thread的锁内：读取来源与已存在的子Thread（`_load_existing_fork`）；冻结截至
+           `through_turn_id`的模型历史（`prepare_fork_snapshot`），并核对历史引用的Artifact。
+        3. 子Thread已存在时，核对它来自同一来源历史（`_require_same_fork`）并原样返回；否则对
+           `ThreadForked`做公开输出检查，以来源序号CAS创建子Thread。
+
+        任一步抛出`KernelError`时上报`fork rejected`遥测，不创建子Thread。
+
+        Raises:
+            KernelError: `runtime_closed`、`thread_fork_invalid`、`thread_fork_conflict`、
+                `event_conflict`、快照或Artifact核对失败，或创建失败。
+        """
         self._ensure_open()
         try:
             if not request_id or len(request_id) > 256:
@@ -543,25 +612,13 @@ class AgentRuntime:
             )
             async with self._lock(source_thread_id):
                 source = await self.store.get_thread(source_thread_id)
-                # 沿用v1身份命名空间；升级不能让同一请求生成第二个子Thread。
-                try:
-                    existing = await self.store.get_thread(destination_thread_id)
-                except KernelError as error:
-                    if error.code != "thread_not_found":
-                        raise
-                    existing = None
-                if existing is not None and existing.fork_snapshot is None:
-                    raise KernelError("thread_fork_conflict", "目标Thread不是该请求的Fork")
+                existing = await self._load_existing_fork(destination_thread_id)
                 prepared = prepare_fork_snapshot(
                     source,
                     request_id=request_id,
                     through_turn_id=through_turn_id,
                     policy=self._services.tool_result_view_policy,
-                    spec_version=(
-                        existing.fork_snapshot.spec_version
-                        if existing is not None and existing.fork_snapshot is not None
-                        else "harnessix.thread-fork/v2"
-                    ),
+                    spec_version=_fork_spec_version(existing),
                 )
                 if prepared.model_history is not None:
                     await self._compaction_coordinator.verify_history_artifacts(
@@ -573,11 +630,7 @@ class AgentRuntime:
                     payload=ThreadForked(workspace=source.workspace, snapshot=prepared.snapshot),
                 )
                 if existing is not None:
-                    if (
-                        existing.workspace != source.workspace
-                        or existing.fork_snapshot != prepared.snapshot
-                    ):
-                        raise KernelError("event_conflict", "Fork请求已绑定其他来源历史")
+                    _require_same_fork(existing, source, prepared.snapshot)
                     self._services.telemetry.thread_lifecycle(
                         "fork", "completed", inherited_items=len(prepared.snapshot.items)
                     )
@@ -598,6 +651,25 @@ class AgentRuntime:
         except KernelError:
             self._services.telemetry.thread_lifecycle("fork", "rejected")
             raise
+
+    async def _load_existing_fork(self, destination_thread_id: UUID) -> Thread | None:
+        """读取同一Fork请求先前创建的子Thread；还没有创建时返回None。
+
+        子Thread的ID沿用v1的身份命名空间，升级之后同一请求也不会生成第二个子Thread。
+
+        Raises:
+            KernelError: `thread_fork_conflict`，该ID上已有一个不是Fork的Thread；读取失败时
+                原样抛出。
+        """
+        try:
+            existing = await self.store.get_thread(destination_thread_id)
+        except KernelError as error:
+            if error.code != "thread_not_found":
+                raise
+            return None
+        if existing.fork_snapshot is None:
+            raise KernelError("thread_fork_conflict", "目标Thread不是该请求的Fork")
+        return existing
 
     async def archive_thread(self, thread_id: UUID, *, reason: str | None = None) -> Thread:
         """将无活跃Turn的Thread原子标记为只读归档；重复请求返回已有状态。"""
@@ -636,24 +708,25 @@ class AgentRuntime:
         retry_of_turn_id: UUID | None = None,
         execution_mode: Literal["immediate", "deferred"] = "immediate",
     ) -> tuple[Turn, bool]:
-        """以请求指纹幂等接纳Turn；冲突重用失败，deferred模式仅持久化不执行。"""
+        """以请求指纹幂等接纳Turn；冲突重用失败，deferred模式仅持久化不执行。
+
+        步骤：
+        1. 计算请求指纹（`turn_request_fingerprint`），对`TurnStarted`与用户消息做入站保护检查。
+        2. 在Thread锁内：归档的Thread拒绝新Turn（`thread_archived`）；同一`request_id`已接纳过时，
+           核对是同一请求（`require_same_turn_request`）并原样返回已有Turn；Retry时核对来源Turn
+           （`require_retryable_source`）。
+        3. 把`TurnStarted`、用户消息Item与取消说明（`cancelled_turn_notice_payloads`）在同一事务中
+           以CAS追加。
+
+        Returns:
+            Turn，以及它是否由本次调用新建（重复请求返回已有Turn时为False）。
+
+        Raises:
+            KernelError: 入站保护拒绝、`thread_archived`、`request_conflict`、Retry来源不可重试，
+                或提交失败；失败时不写入任何事件。
+        """
         content = TextContent(kind="user_message", text=prompt)
-        fingerprint_input: dict[str, object] = {
-            "prompt": prompt,
-            "budget": budget.model_dump(),
-        }
-        if execution_mode == "deferred":
-            fingerprint_input["execution_mode"] = execution_mode
-        if retry_of_turn_id is not None:
-            fingerprint_input["retry_of_turn_id"] = str(retry_of_turn_id)
-        fingerprint = hashlib.sha256(
-            json.dumps(
-                fingerprint_input,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode()
-        ).hexdigest()
+        fingerprint = turn_request_fingerprint(prompt, budget, retry_of_turn_id, execution_mode)
         start = TurnStarted(
             request_id=request_id,
             request_fingerprint=fingerprint,
@@ -671,31 +744,10 @@ class AgentRuntime:
                 raise KernelError("thread_archived", "归档Thread不能接受新Turn")
             existing = next((t for t in thread.turns if t.request_id == request_id), None)
             if existing is not None:
-                if (
-                    existing.request_fingerprint != fingerprint
-                    or existing.retry_of_turn_id != retry_of_turn_id
-                    or existing.execution_mode != execution_mode
-                ):
-                    raise KernelError("request_conflict", "request_id 已绑定不同输入或预算")
+                require_same_turn_request(existing, fingerprint, retry_of_turn_id, execution_mode)
                 return existing, False
             if retry_of_turn_id is not None:
-                if thread.active_turn_id is not None:
-                    raise KernelError("thread_busy", "活跃Turn结束前不能创建Retry Turn")
-                source = get_turn(thread, retry_of_turn_id)
-                if not thread.turns or thread.turns[-1].turn_id != source.turn_id:
-                    raise KernelError("turn_retry_not_latest", "只能重试Thread中的最新Turn")
-                if source.status not in {
-                    TurnStatus.FAILED,
-                    TurnStatus.CANCELLED,
-                    TurnStatus.INTERRUPTED,
-                }:
-                    raise KernelError("turn_not_retryable", "仅失败、取消或中断Turn可重试")
-                if any(
-                    isinstance(item.content, ToolResultContent)
-                    and item.content.outcome == "unknown"
-                    for item in source.items
-                ):
-                    raise KernelError("retry_unsafe_effect", "来源Turn存在未知工具效果，禁止重试")
+                require_retryable_source(thread, retry_of_turn_id)
             item_id = new_id()
             payloads: list[EventPayload] = [
                 start,
@@ -864,6 +916,21 @@ class AgentRuntime:
             raise
 
     async def _resume_turn(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """在Thread锁内核对Turn可以续跑并登记为正在执行，然后驱动它，直到等待边界或终态。
+
+        步骤：
+        1. 在Thread锁内：已终结的Turn原样返回；等待0.5时期Process Action审批的Turn拒绝续跑
+           （`require_no_legacy_process_approval`）；未过期的`waiting_input`原样返回；其余状态按
+           `require_resumable_turn`核对；未过期时核对Turn不在执行中，并登记取消令牌与当前Task。
+        2. 停在等待边界且已超过时间预算时（`overdue_wait`），以`time_budget_exceeded`终结Turn。
+        3. 否则在`turn`遥测区间内：补做崩溃前未落盘的系统审批（`_auto_approve`），续跑Turn
+           （`resume_after_approval`→`_continue`），再处理续跑中出现的可由宿主决定的审批。
+        4. 无论成败，从正在执行的Turn表中移除该Turn。
+
+        Raises:
+            KernelError: `runtime_closed`、`legacy_process_state_archived`、`turn_not_resumable`、
+                `turn_busy`；续跑中的错误见`_continue`。
+        """
         self._ensure_open()
         token = CancelToken()
         task = asyncio.current_task()
@@ -872,50 +939,17 @@ class AgentRuntime:
             turn = get_turn(await self.store.get_thread(thread_id), turn_id)
             if turn.status in TERMINAL_TURNS:
                 return turn
-            calls = pending_calls(turn)
-            historical_approval = approval_for(turn, calls[0]) if calls else None
-            if (
-                turn.status == TurnStatus.WAITING_APPROVAL
-                and historical_approval is not None
-                and isinstance(historical_approval.content, ProcessApprovalRequestContent)
-            ):
-                raise KernelError(
-                    "legacy_process_state_archived",
-                    "历史Process Action审批仅供读取，不能在当前版本恢复执行",
-                )
+            require_no_legacy_process_approval(turn)
             expire_waiting_input = overdue_wait(turn)  # 含审批过期后的续跑（Beta Issue #39）
-            if turn.status == TurnStatus.WAITING_INPUT:
-                if not expire_waiting_input:
-                    return turn
-            elif turn.status not in {
-                TurnStatus.ACCEPTED,
-                TurnStatus.EXECUTING_TOOLS,
-                TurnStatus.WAITING_APPROVAL,
-                TurnStatus.WAITING_ACTION,
-            }:
-                raise KernelError("turn_not_resumable", "仅可从持久接受或等待边界继续")
-            if (
-                not expire_waiting_input
-                and turn.status == TurnStatus.EXECUTING_TOOLS
-                and not result_resume_safe(turn)
-            ):
-                raise KernelError("turn_not_resumable", "工具执行状态缺少安全的提问回答边界")
-            if not expire_waiting_input and turn.status == TurnStatus.WAITING_ACTION:
-                raise KernelError(
-                    "legacy_process_state_archived",
-                    "历史Process Action状态仅供读取，不能在当前版本恢复执行",
-                )
+            if turn.status == TurnStatus.WAITING_INPUT and not expire_waiting_input:
+                return turn
+            require_resumable_turn(turn, expire_waiting_input)
             if not expire_waiting_input and turn_id in self._active:
                 raise KernelError("turn_busy", "Turn 已在执行")
             if not expire_waiting_input:
                 self._active[turn_id] = (thread_id, token, task)
         if expire_waiting_input:
-            return await self._finisher.finish(
-                thread_id,
-                turn_id,
-                TurnStatus.FAILED,
-                AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
-            )
+            return await self._fail_for_time_budget(thread_id, turn_id)
         try:
             with self._services.telemetry.operation(
                 "turn",
@@ -1036,12 +1070,7 @@ class AgentRuntime:
             await self._cancel_task(thread_id, turn_id)
             raise
         except TimeoutError:
-            return await self._finisher.finish(
-                thread_id,
-                turn_id,
-                TurnStatus.FAILED,
-                AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
-            )
+            return await self._fail_for_time_budget(thread_id, turn_id)
         except Exception as exc:
             if token.cancelled:
                 await self._record_cancel(thread_id, turn_id)
@@ -1165,42 +1194,13 @@ class AgentRuntime:
         async with self._lock(thread_id):
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
-            question_item = next(
-                (
-                    item
-                    for item in turn.items
-                    if isinstance(item.content, QuestionRequestContent)
-                    and item.content.question_id == question_id
-                ),
-                None,
-            )
-            if question_item is None:
-                raise KernelError("question_not_found", "提问请求不存在")
-            assert isinstance(question_item.content, QuestionRequestContent)
-            existing = next(
-                (
-                    item.content
-                    for item in turn.items
-                    if isinstance(item.content, QuestionAnswerContent)
-                    and item.content.question_id == question_id
-                ),
-                None,
-            )
+            question_item = find_question(turn, question_id)
+            existing = find_question_answer(turn, question_id)
             if existing is not None:
                 if existing.answer != answer:
                     raise KernelError("question_conflict", "提问已经绑定其他回答")
                 return turn
-            if (
-                turn.status != TurnStatus.WAITING_INPUT
-                or question_item.status != ItemStatus.COMPLETED
-            ):
-                raise KernelError("question_closed", "提问请求已经关闭")
-            if remaining_seconds(turn) <= 0:
-                raise KernelError("question_expired", "提问已经超过Turn时间预算")
-            calls = pending_calls(turn)
-            if not calls or calls[0].call_id != question_item.content.call_id:
-                raise KernelError("question_mismatch", "提问与当前Tool Call不匹配")
-            call = calls[0]
+            call = require_answerable_question(turn, question_item)
             self._services.catalog.validate_contract(call)
             updated = await self.store.append(
                 thread_id,
@@ -1264,51 +1264,39 @@ class AgentRuntime:
         fingerprint: str,
         decision: ApprovalDecision,
     ) -> Turn:
-        """核对审批身份和请求指纹后持久化唯一决定，再恢复或终止对应执行流。"""
+        """核对审批身份和请求指纹后持久化唯一决定，再恢复或终止对应执行流。
+
+        步骤（全部在Thread锁内）：
+        1. 找到审批（`find_approval`）并核对请求指纹；同一决定已经落账时原样返回Turn（重复答复）。
+        2. 核对审批仍可决定（`require_open_approval`）与工具契约。
+        3. Trusted Action的审批交给其协调器记录决定（`record_trusted_action_decision`），返回它
+           给出的Turn。
+        4. 其余审批：核对内核能直接记录（`require_decidable_by_kernel`），经过
+           `runtime.before_approval_decision`故障注入点后以CAS提交审批Item的结束事件（附决定），
+           再经过`runtime.after_approval_decision`。
+
+        Raises:
+            KernelError: `runtime_closed`、`approval_not_found`、`approval_mismatch`、
+                `approval_closed`、`approval_expired`、`legacy_process_state_archived`、
+                `patch_not_enabled`、`patch_batch_not_enabled`、工具契约已变化，或提交失败。
+        """
         self._ensure_open()
         async with self._lock(thread_id):
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
-            item = next(
-                (
-                    i
-                    for i in turn.items
-                    if isinstance(i.content, ApprovalContent)
-                    and i.content.approval_id == approval_id
-                ),
-                None,
-            )
-            if item is None:
-                raise KernelError("approval_not_found", "审批请求不存在")
-            assert isinstance(item.content, ApprovalContent)
-            content = item.content
+            item, content = find_approval(turn, approval_id)
             if fingerprint != content.request_fingerprint:
                 raise KernelError("approval_mismatch", "审批指纹不匹配")
             if approval_was_decided(content, decision):
                 return turn
-            if turn.status != TurnStatus.WAITING_APPROVAL or item.status != ItemStatus.STARTED:
-                raise KernelError("approval_closed", "审批请求已关闭")
-            if remaining_seconds(turn) <= 0:
-                raise KernelError("approval_expired", "审批已超过 Turn 时间预算")
-            call = pending_calls(turn)[0]
-            if call.call_id != content.call_id or not approval_matches(thread, turn, call, content):
-                raise KernelError("approval_mismatch", "审批与当前调用不匹配")
-            if isinstance(content, ProcessApprovalRequestContent):
-                raise KernelError(
-                    "legacy_process_state_archived",
-                    "历史Process Action审批仅供读取，不能在当前版本作出决定",
-                )
+            call = require_open_approval(thread, turn, item, content)
             self._services.catalog.validate_contract(call)
             trusted_result = await record_trusted_action_decision(
                 self._services.trusted_actions, thread, turn, call, item.item_id, content, decision
             )
             if trusted_result is not None:
                 return trusted_result
-            # 受管副本Patch的专用端口已删除：历史会话里这两类审批只供读取，不能再作出决定。
-            if isinstance(content, PatchBatchApprovalRequestContent):
-                raise KernelError("patch_batch_not_enabled", "未配置原整组 Patch 端口")
-            if isinstance(content, PatchApprovalRequestContent):
-                raise KernelError("patch_not_enabled", "未配置原 Patch 专用入口")
+            require_decidable_by_kernel(content)
             record = ApprovalRecord(
                 **decision.model_dump(),
                 request_fingerprint=fingerprint,
