@@ -2162,10 +2162,11 @@ class AgentRuntime:
                     history=history,
                     tool_selection=self._services.catalog.model_tools_for_turn(turn),
                 )
-                # `estimated_input_tokens`是正式请求的保守输入估算，口径见
-                # `estimate_request_input_tokens`：Provider实现了估算端口时是Provider的Token，
-                # 否则是内核估算（估算器Token与锚点尝试的Provider Token之和）。
-                request, estimated_input_tokens = await self._request_builder.build_step_request(
+                # `input_token_upper_bound`是正式请求的输入 Token 上界，口径见
+                # `agent.model_input_budget`：Provider实现了估算端口时是Provider给出的上界，
+                # 否则是内核算出的上界（请求文本的UTF-8字节数，或锚点尝试的真实输入Token数加
+                # 新增部分的字节数）。
+                request, input_token_upper_bound = await self._request_builder.build_step_request(
                     thread, turn, step_inputs, token
                 )
                 # 第 5 步：采样；只有Context Overflow且启用了自动压缩时才重入，其余错误直接上抛。
@@ -2173,7 +2174,7 @@ class AgentRuntime:
                     recovery = await self._sampler.sample(
                         request,
                         token,
-                        estimated_input_tokens,
+                        input_token_upper_bound,
                         exclusive_tool_groups=step_inputs.tool_selection.exclusive_tool_groups,
                     )
                 except KernelError as error:

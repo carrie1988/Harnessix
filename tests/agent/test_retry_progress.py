@@ -51,7 +51,7 @@ def _failed(start, code: str) -> ModelAttemptFinished:
 
 def test_a_retry_publishes_the_attempt_and_the_kind_of_the_last_failure() -> None:
     published: list[ItemDelta] = []
-    progress = GenerationProgress(model_request(), published.append, interval=0.0)
+    progress = GenerationProgress(model_request(), published.append, interval_seconds=0.0)
 
     first = attempt_start()
     progress.attempt(first)
@@ -80,7 +80,7 @@ def test_a_retry_publishes_the_attempt_and_the_kind_of_the_last_failure() -> Non
 )
 def test_only_fixed_failure_kinds_are_published(code: str, kind: str) -> None:
     published: list[ItemDelta] = []
-    progress = GenerationProgress(model_request(), published.append, interval=0.0)
+    progress = GenerationProgress(model_request(), published.append, interval_seconds=0.0)
     first = attempt_start()
     progress.attempt(_failed(first, code))
     progress.attempt(attempt_start(index=2))

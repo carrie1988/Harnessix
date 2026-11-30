@@ -172,7 +172,7 @@ class GenerationProgress:
     # 单调时钟，返回秒；测试可替换。
     clock: Callable[[], float] = monotonic
     # 两次发布之间的最短间隔，单位是秒；默认`PROGRESS_INTERVAL_SECONDS`。
-    interval: float = PROGRESS_INTERVAL_SECONDS
+    interval_seconds: float = PROGRESS_INTERVAL_SECONDS
     # 到目前为止的累计计数（可能还没有发布）。
     counts: GenerationCounts = GenerationCounts()
     # 已发出的进度增量的流序号；从1开始逐条加1，与正文、思考预览的序号互相独立。
@@ -256,18 +256,18 @@ class GenerationProgress:
         """
         self.counts = counts
         # 距可以再次发布还要等的秒数；从未发布过时为0（立即发布），不大于0时也立即发布。
-        wait = (
+        wait_seconds = (
             0.0
             if self._published_at is None
-            else (self._published_at + self.interval - self.clock())
+            else (self._published_at + self.interval_seconds - self.clock())
         )
-        if wait <= 0:
+        if wait_seconds <= 0:
             self._publish()
         elif self._deferred is None:
             # 节流期内的变化到期补发：之后可能很久没有新事件。实测百炼在补丁内容（嵌套在数组里的
             # 参数）生成完之前不返回任何片段，开头的十个字节如果不补发，界面要等到整段结束才知道
             # 模型在生成修改。
-            self._deferred = asyncio.get_running_loop().call_later(wait, self._publish)
+            self._deferred = asyncio.get_running_loop().call_later(wait_seconds, self._publish)
 
     def _publish(self) -> None:
         """立即发布当前计数，并取消挂起的补发；计数与上次发布的相同时不发布、不占序号。"""
