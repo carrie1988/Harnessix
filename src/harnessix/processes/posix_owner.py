@@ -452,7 +452,8 @@ class _Owner:
     def _read_stream(self, descriptor: int, name: Literal["stdout", "stderr"]) -> None:
         """读一段输出交给捕获对象；读到结尾时关闭这一路，输出超过预算时以`output_limit`停止。
 
-        PTY主端在从端全部关闭后读取会得到EIO，这里按读到结尾处理。
+        PTY主端在从端全部关闭后读取会得到EIO，这里按读到结尾处理。其他读取错误置位`io_failed`
+        并以`io_error`停止，这一路保持打开。
         """
         try:
             data = os.read(descriptor, _READ_CHUNK_BYTES)

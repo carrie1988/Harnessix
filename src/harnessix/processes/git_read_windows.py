@@ -1,4 +1,15 @@
-"""Windows固定Git读取：复用持久Process Owner与Job Object，不开放Shell。"""
+"""Windows固定Git读取：复用持久Process Owner与Job Object，不开放Shell。
+
+POSIX上Git只读命令由`runtime.HostProcessRuntime`直接运行。Windows上每条Git命令改为作为一个受监督
+进程运行：现场创建`WindowsProcessSupervisor`，写入一份由宿主自行授权的只读Execution Plan，启动
+Owner并等到终态，再把Lease与落盘输出换算成与POSIX相同形状的`ProcessResult`。`WindowsGitReadProcess`
+对外的用法与`HostProcessRuntime`一致，`tools/git.py`因此不必区分平台。
+
+状态落在调用方给出的私有状态目录里：`process-owner/`（Lease库与各次运行的目录）和
+`execution-plans.db`。产品启动时`reconcile_windows_git_reads`为上次遗留的未结束读取确定结局。
+
+本模块不决定运行哪些Git子命令（参数由`tools/git.py`固定给出），也不解析Git的输出。
+"""
 
 from __future__ import annotations
 
@@ -48,6 +59,8 @@ from harnessix.tools.git_line_endings import probe_environment
 from harnessix.workspace.git_windows_binding import pin_windows_git, pin_windows_git_state
 from harnessix.workspace.snapshot import capture_workspace_snapshot
 
+# Windows上每条Git命令前固定加上的全局参数：关闭分页、可选锁、颜色、fsmonitor、hooks、全局属性
+# 文件和子模块递归。由`tools/git.py`取用。
 WINDOWS_GIT_ARGUMENTS = (
     "--no-pager",
     "--no-optional-locks",
@@ -67,6 +80,12 @@ WINDOWS_GIT_ARGUMENTS = (
 def _environment(
     executable: Path, *, for_delivery: bool = False, user_config: bool = False
 ) -> dict[str, str]:
+    """构造Git子进程的完整环境，不继承宿主环境。
+
+    默认只含系统根、最小PATH（Git所在目录与System32）和一组GIT_*变量，后者关闭全局与系统级
+    配置、可选锁、分页器、交互提示、对象替换和全部传输协议。`for_delivery`另外关闭延迟获取；
+    `user_config`改为换行设置探测用的环境。
+    """
     system_root = os.environ.get("SystemRoot", r"C:\Windows")
     isolated = {
         "SystemRoot": system_root,
@@ -91,6 +110,10 @@ def _environment(
 
 
 def _stream(body: bytes, observation: ProcessOutputObservation, limit: int) -> ProcessStream:
+    """把一路落盘输出和Lease里的观察换算成`ProcessStream`：只保留前`limit`字节。
+
+    字节数与摘要沿用脱敏之后的统计，不是进程写出的原始字节。
+    """
     prefix = body[:limit]
     return ProcessStream(
         data_base64=base64.b64encode(prefix).decode("ascii"),
@@ -104,6 +127,19 @@ def _stream(body: bytes, observation: ProcessOutputObservation, limit: int) -> P
 
 @dataclass(frozen=True)
 class _GitReadConfiguration:
+    """一个Git读取端口在构造时冻结的配置，原样交给每次执行。
+
+    Attributes:
+        root: Workspace根目录，Git在这里运行。
+        executable: Git可执行文件。
+        state: 私有状态目录。
+        capability: 构造时探测到的Windows Owner能力。
+        fingerprint: 端口的绑定指纹；每次执行前重新计算并要求相同。
+        output_redaction: 输出落盘前额外要脱敏的原值来源。
+        for_delivery: 是否是交付基准用的端口。
+        user_config: 是否是换行设置探测用的端口。
+    """
+
     root: Path
     executable: Path
     state: Path
@@ -124,7 +160,16 @@ def _purpose(*, for_delivery: bool, user_config: bool) -> dict[str, str]:
 
 
 class WindowsGitReadProcess:
-    """只由GitReadRuntime生成固定参数；SQLite Lease与输出存入宿主私有状态。"""
+    """只由GitReadRuntime生成固定参数；SQLite Lease与输出存入宿主私有状态。
+
+    用法与`HostProcessRuntime`相同：作为异步上下文管理器进入，核对`binding_fingerprint`，再调用
+    `run`。实例只能进入一次，退出上下文后即关闭。它自己不持有进程或数据库连接：每次`run`现场创建
+    Supervisor并在返回前关闭。
+
+    Attributes:
+        binding_fingerprint: 端口的绑定指纹，覆盖Workspace与Git可执行文件的原生身份、Owner能力、
+            状态目录和用途。
+    """
 
     def __init__(
         self,
@@ -136,6 +181,21 @@ class WindowsGitReadProcess:
         for_delivery: bool = False,
         user_config: bool = False,
     ) -> None:
+        """核对Workspace、Git可执行文件与状态目录，探测Owner能力并计算绑定指纹；不运行Git。
+
+        Args:
+            root: Workspace根目录。
+            executable: Git可执行文件。
+            state_directory: 私有状态目录的绝对路径，不得与Workspace互相包含。
+            output_redaction: 输出落盘前额外要脱敏的原值来源。
+            for_delivery: 交付基准用的端口；只有它可以调用`run_baseline`。
+            user_config: 换行设置探测用的端口，Git能看到系统级与用户级配置。
+
+        Raises:
+            KernelError: `product_git_state_required`（没有给出绝对的状态目录）、
+                `product_state_overlap`（状态目录与Workspace重叠），以及固定Workspace、可执行文件
+                或状态目录、探测Owner能力时的错误。
+        """
         with pin_windows_git(root, executable) as binding:
             self.binding_fingerprint = binding.fingerprint
         if state_directory is None or not state_directory.is_absolute():
@@ -180,6 +240,23 @@ class WindowsGitReadProcess:
         self._closed = True
 
     async def run(self, request: ProcessRequest, cancel: CancelToken) -> ProcessResult:
+        """运行一条Git命令，返回与POSIX运行时同形状的结果。
+
+        与`HostProcessRuntime.run`不同，这里只有正常退出且退出码为0的读取才返回结果，其余结局
+        都以异常报告。返回或抛出前Owner已到终态，Supervisor已关闭。
+
+        Args:
+            request: 程序名必须是`git`，超时不超过5秒。
+            cancel: 当前Turn的取消令牌。
+
+        Raises:
+            TurnCancelled: 调用时已取消，或运行中被取消（进程树已终止）。
+            ReadToolError: `timeout`、`not_found`（退出码非0）、`io_failed`（其他非正常结束，或
+                输出没有读到结尾）。
+            KernelError: `process_program_denied`（端口已关闭或程序不是git）、
+                `process_budget_exceeded`、`process_binding_changed`（绑定指纹已变化），以及
+                Supervisor启动阶段的错误。
+        """
         result = await self._drive(request, cancel, baseline=False)
         assert isinstance(result, ProcessResult)
         return result
@@ -187,6 +264,15 @@ class WindowsGitReadProcess:
     async def run_baseline(
         self, request: ProcessRequest, cancel: CancelToken
     ) -> GitBaselineReadResult:
+        """运行一条Git命令，并在结果之外带回两路输出脱敏之前的原始观察。
+
+        原始观察取自Owner的v2回执（重新验证MAC并与终态Lease比对），供交付基准证明读到的字节
+        数与摘要。其余语义与错误同`run`。
+
+        Raises:
+            KernelError: `git_baseline_reader_required`，端口不是以`for_delivery`创建的；
+                `git_baseline_raw_observation_required`，回执不含原始观察。
+        """
         if not self._configuration.for_delivery:
             raise KernelError("git_baseline_reader_required", "Git基准需要固定交付读取端口")
         result = await self._drive(request, cancel, baseline=True)
@@ -196,6 +282,7 @@ class WindowsGitReadProcess:
     async def _drive(
         self, request: ProcessRequest, cancel: CancelToken, *, baseline: bool
     ) -> ProcessResult | GitBaselineReadResult:
+        """检查请求后在独立任务里执行，并保证取消时先让Owner收到停止、等执行任务结束再抛出。"""
         cancel.checkpoint()
         if self._closed or request.program != "git":
             raise KernelError("process_program_denied", "Git只读端口不可执行该请求")
@@ -224,6 +311,12 @@ async def _execute_git(
     *,
     baseline: bool = False,
 ) -> ProcessResult | GitBaselineReadResult:
+    """执行一次Git读取的完整流程。
+
+    全程固定状态目录的父链、Workspace和Git可执行文件的原生句柄，并在开始时重新计算绑定指纹、
+    结束前再验证一次绑定。中间依次：创建Supervisor、构建并保存只读Execution Plan、启动Owner、
+    等到终态、按Lease核对并读取两路输出、换算成`ProcessResult`。`baseline`为真时再取回原始观察。
+    """
     began = time.monotonic()
     with (
         pin_windows_git_state(config.state),
@@ -351,6 +444,7 @@ def _git_read_plan(
 
 
 def _git_read_lease(plan: ExecutionPlanV2, lease: ProcessLease) -> bool:
+    """判断一份Lease是否属于本模块发起的Git只读查询：计划的来源、工具与效果类别相符且指纹对应。"""
     return (
         plan.intent.source == "builtin"
         and plan.intent.source_id == "harnessix.git_read"
@@ -361,6 +455,10 @@ def _git_read_lease(plan: ExecutionPlanV2, lease: ProcessLease) -> bool:
 
 
 def _reject_uncertain_git_reads(state: Path, plans: SQLiteExecutionPlanStore) -> None:
+    """Lease库里存在结局为unknown的Git只读查询时抛出`product_git_recovery_uncertain`。
+
+    这样的Lease不会被本模块修改或删除，所以此后每次调用都会再次拒绝。
+    """
     # UNKNOWN不能因离开active集合而成为下一次启动的豁免。
     with SQLiteProcessLeaseStore(
         state / "process-owner/process-leases.db", read_only=True
@@ -376,7 +474,16 @@ def _reject_uncertain_git_reads(state: Path, plans: SQLiteExecutionPlanStore) ->
 
 
 async def reconcile_windows_git_reads(state: Path) -> None:
-    """产品Root Owner持有后只收敛旧只读Receipt；不重放查询、不控制存储中的PID。"""
+    """产品Root Owner持有后只收敛旧只读Receipt；不重放查询、不控制存储中的PID。
+
+    状态目录里还没有Lease库时直接返回。否则先拒绝已有unknown结局的Git读取，再对每个未结束的Git
+    读取Lease调用`reconcile`，要求它们都以exited结束。
+
+    Raises:
+        KernelError: `product_git_recovery_uncertain`，存在unknown的Git读取，或某个未结束的读取
+            没能确认为exited；`product_git_recovery_limit`，未结束的Git读取超过16个（此时不做任
+            何收敛）。
+    """
     if not (state / "process-owner/process-leases.db").exists():
         return
     with SQLiteExecutionPlanStore(state / "execution-plans.db", read_only=True) as plans:

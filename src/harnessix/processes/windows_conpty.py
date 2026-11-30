@@ -1,4 +1,11 @@
-"""受监督进程：封装Windows ConPTY句柄、输入与尺寸控制。"""
+"""受监督进程：封装Windows ConPTY句柄、输入与尺寸控制。
+
+`spawn_conpty`在一个新的伪控制台里启动目标进程，并让它从创建的那一刻起就属于一个Job Object；
+返回的`WindowsConPtyProcess`集中持有与之相关的全部句柄，对外提供与`subprocess.Popen`同名的
+`pid`、`poll`、`wait`，使Windows Owner能用同一段代码看管pipe与ConPTY两种目标。
+
+本模块不读取输出、不写入输入（由Owner的读写线程完成），也不终止或关闭Job。
+"""
 
 from __future__ import annotations
 
@@ -11,6 +18,7 @@ from typing import Any
 from harnessix.domain.errors import KernelError
 from harnessix.processes.windows_job import WindowsJobObject
 
+# 以下是Win32 API的常量值。
 _PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D
 _PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
@@ -21,16 +29,25 @@ _ERROR_INSUFFICIENT_BUFFER = 122
 _WAIT_OBJECT_0 = 0
 _WAIT_TIMEOUT = 258
 _INFINITE = 0xFFFFFFFF
+# Windows build号低于它时视为没有ConPTY。
 _MIN_CONPTY_BUILD = 17763
 _PSEUDOCONSOLE_RESIZE_QUIRK = 0x2
+# Windows控制台的EOF按键：Ctrl-Z加回车。
 _CONSOLE_EOF = b"\x1a\r"
 
 
 class WindowsTtyInputNormalizer:
+    """把写给目标进程的stdin字节改写成ConPTY输入端使用的按键字节。
+
+    退格（0x08）改为0x7F；换行LF改为回车CR，而CRLF只产生一个CR。实例记住上一个字节是否为CR，
+    所以CRLF被拆在两次调用里时结果相同。一路输入用一个实例。
+    """
+
     def __init__(self) -> None:
         self._previous_was_cr = False
 
     def normalize(self, data: bytes) -> bytes:
+        """返回改写后的字节；“上一个字节是否为CR”的状态保留到下一次调用。"""
         output = bytearray()
         for value in data:
             if value == 0x08:
@@ -45,10 +62,14 @@ class WindowsTtyInputNormalizer:
 
 
 class _COORD(ctypes.Structure):
+    """Win32 `COORD`结构的ctypes映射：伪控制台的列数（X）与行数（Y）。"""
+
     _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
 
 
 class _OSVERSIONINFOW(ctypes.Structure):
+    """`RtlGetVersion`填写的版本信息结构的ctypes映射；本模块只读取`dwBuildNumber`。"""
+
     _fields_ = [
         ("dwOSVersionInfoSize", wintypes.DWORD),
         ("dwMajorVersion", wintypes.DWORD),
@@ -60,6 +81,8 @@ class _OSVERSIONINFOW(ctypes.Structure):
 
 
 class _STARTUPINFOW(ctypes.Structure):
+    """Win32 `STARTUPINFOW`结构的ctypes映射。"""
+
     _fields_ = [
         ("cb", wintypes.DWORD),
         ("lpReserved", wintypes.LPWSTR),
@@ -83,10 +106,14 @@ class _STARTUPINFOW(ctypes.Structure):
 
 
 class _STARTUPINFOEXW(ctypes.Structure):
+    """Win32 `STARTUPINFOEXW`结构的ctypes映射：在启动信息之后附带进程创建属性列表。"""
+
     _fields_ = [("StartupInfo", _STARTUPINFOW), ("lpAttributeList", ctypes.c_void_p)]
 
 
 class _PROCESS_INFORMATION(ctypes.Structure):
+    """Win32 `PROCESS_INFORMATION`结构的ctypes映射：`CreateProcessW`返回的句柄与标识。"""
+
     _fields_ = [
         ("hProcess", wintypes.HANDLE),
         ("hThread", wintypes.HANDLE),
@@ -96,12 +123,18 @@ class _PROCESS_INFORMATION(ctypes.Structure):
 
 
 def _kernel32() -> Any:
+    """加载kernel32并开启last-error记录；非Windows平台抛出`process_platform_unsupported`。"""
     if os.name != "nt":
         raise KernelError("process_platform_unsupported", "Windows ConPTY不可用")
     return ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
 
 
 def conpty_available() -> bool:
+    """判断本机能否使用ConPTY。
+
+    条件是Windows build号不低于`_MIN_CONPTY_BUILD`，并且kernel32导出创建、调整、关闭伪控制台的
+    三个函数。非Windows平台或探测出错时返回`False`，不抛异常。
+    """
     if os.name != "nt":
         return False
     try:
@@ -131,6 +164,11 @@ def _close_handle(handle: int) -> None:
 
 
 def _pipe() -> tuple[int, int]:
+    """创建一条不可继承的匿名管道，返回（读端句柄，写端句柄）。
+
+    Raises:
+        KernelError: `process_pty_unavailable`。
+    """
     kernel32 = _kernel32()
     read_handle = wintypes.HANDLE()
     write_handle = wintypes.HANDLE()
@@ -147,6 +185,10 @@ def _pipe() -> tuple[int, int]:
 
 
 def _environment_block(environment: dict[str, str]) -> ctypes.Array[Any]:
+    """把环境变量编码成`CreateProcessW`要求的Unicode环境块。
+
+    各项按名称（不区分大小写）排序，以`NAME=value`加NUL的形式连接，末尾再加一个NUL。
+    """
     values = "".join(
         f"{name}={value}\0"
         for name, value in sorted(environment.items(), key=lambda x: x[0].casefold())
@@ -155,6 +197,15 @@ def _environment_block(environment: dict[str, str]) -> ctypes.Array[Any]:
 
 
 class WindowsConPtyProcess:
+    """一个挂在伪控制台上的目标进程，以及与它相关的全部句柄。
+
+    由`spawn_conpty`创建。实例拥有进程句柄、伪控制台、伪控制台一侧的两个管道端，以及调用方用来
+    写输入（`input_fd`）和读输出（`output_fd`）的两个文件描述符，`close`把它们全部释放。`job`是
+    约束这棵进程树的Job Object，由调用方负责终止与关闭，`close`不处理它。
+
+    `pid`、`poll`、`wait`与`subprocess.Popen`同名同义。
+    """
+
     def __init__(
         self,
         *,
@@ -177,6 +228,11 @@ class WindowsConPtyProcess:
         self.output_fd: int | None = output_fd
 
     def poll(self) -> int | None:
+        """不阻塞地查询目标进程：仍在运行时返回`None`，已退出时返回退出码。
+
+        Raises:
+            KernelError: `process_wait_failed`。
+        """
         kernel32 = _kernel32()
         kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
         kernel32.WaitForSingleObject.restype = wintypes.DWORD
@@ -188,6 +244,11 @@ class WindowsConPtyProcess:
         return self._exit_code()
 
     def wait(self) -> int:
+        """阻塞到目标进程退出，返回退出码。
+
+        Raises:
+            KernelError: `process_wait_failed`。
+        """
         kernel32 = _kernel32()
         kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
         kernel32.WaitForSingleObject.restype = wintypes.DWORD
@@ -205,6 +266,7 @@ class WindowsConPtyProcess:
         return int(code.value)
 
     def resize(self, columns: int, rows: int) -> None:
+        """调整伪控制台的尺寸；失败时抛出`process_terminal_invalid`。"""
         kernel32 = _kernel32()
         kernel32.ResizePseudoConsole.argtypes = (wintypes.HANDLE, _COORD)
         kernel32.ResizePseudoConsole.restype = ctypes.c_long
@@ -212,6 +274,7 @@ class WindowsConPtyProcess:
             raise KernelError("process_terminal_invalid", "Windows ConPTY尺寸调整失败")
 
     def close_input(self) -> None:
+        """关闭写输入的文件描述符；可重复调用。"""
         if self.input_fd is not None:
             os.close(self.input_fd)
             self.input_fd = None
@@ -228,6 +291,10 @@ class WindowsConPtyProcess:
             view = view[written:]
 
     def close_pseudoconsole(self) -> None:
+        """关闭伪控制台及其一侧的两个管道端；可重复调用。
+
+        Owner在目标进程退出后调用它来结束输出流。
+        """
         if self._pseudoconsole:
             kernel32 = _kernel32()
             kernel32.ClosePseudoConsole.argtypes = (wintypes.HANDLE,)
@@ -239,6 +306,7 @@ class WindowsConPtyProcess:
             self._con_output_write = 0
 
     def close(self) -> None:
+        """释放本实例拥有的全部句柄与文件描述符；不关闭`job`。"""
         self.close_input()
         self.close_pseudoconsole()
         if self.output_fd is not None:
@@ -256,6 +324,28 @@ def spawn_conpty(
     columns: int,
     rows: int,
 ) -> WindowsConPtyProcess:
+    """在一个新的伪控制台里启动目标进程，并让它从创建时起就属于一个新的Job Object。
+
+    Job通过进程创建属性指定，不存在“已创建但尚未加入Job”的窗口；创建后仍核对一次归属。目标进程
+    不继承调用方的任何句柄，环境只含`environment`给出的变量。
+
+    失败时终止并关闭已创建的Job，释放伪控制台、管道和全部句柄，然后原样抛出。
+
+    Args:
+        argv: 命令行各项，按`subprocess.list2cmdline`的规则拼成一条命令行。
+        cwd: 目标进程的工作目录。
+        environment: 目标进程的完整环境。
+        columns: 伪控制台的初始列数。
+        rows: 伪控制台的初始行数。
+
+    Returns:
+        目标进程对象。调用方负责`close`它，并负责终止、关闭它的`job`。
+
+    Raises:
+        KernelError: `process_pty_unavailable`（本机不支持ConPTY，或伪控制台、管道、创建属性
+            任一步失败）、`process_job_unavailable`、`process_job_assignment_failed`、
+            `process_launch_failed`（目标进程无法创建）。
+    """
     if not conpty_available():
         raise KernelError("process_pty_unavailable", "当前Windows不支持ConPTY")
     import msvcrt
