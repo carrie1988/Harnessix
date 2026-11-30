@@ -63,7 +63,7 @@ supersedes: []
 ## 当前增量：无人值守运行在开头告知上限（ADR 0180）
 
 - `AgentRuntime(limits_notice=True)`（默认关闭，产品Server只在无人值守时开启）：本Turn还没有发起过模型请求时，[`request_notes`](../../src/harnessix/agent/request_notes.py)在首个请求之前写一条上限说明（`limits_note`）：时限、模型调用上限，到上限立即中止、按失败结束、没有最终答复。身份`limits_note_item_id`（`harnessix.request-notes/v1:limits`），每个Turn至多一条；恢复重入不重复，中途才开启的Turn不补发。
-- 开启`limits_notice`而没有开启`history_notes`时，预算关口说明照ADR 0132的判定与正文落为历史Item（此前这类运行的模型收不到任何预算或时间信息）；目录说明仍由Provider映射逐请求附加，`ModelRequest.notes_in_history`保持为假。`append_request_notes`由`_due_notes`按两个开关判断。
+- 开启`limits_notice`而没有开启`history_notes`时，预算关口说明照ADR 0132的判定与正文落为历史Item（此前这类运行的模型收不到任何预算或时间信息）；目录说明仍由Provider映射逐请求附加，`ModelRequest.notes_in_history`保持为假。`append_request_notes`由`_build_due_notes`按两个开关判断。
 - 最后一个关口的建议写明后果：预算用完即中止、按失败结束、没有最终答复。一半与四分之一两条不变。
 - 上限说明登记进`request_note_ids`与`host_notice_identity`：工具视图、终端界面与公开投影都按宿主说明对待。
 - 只提醒，不收走工具、不强制收尾；预算准入、关口阈值、持久形状与`ModelRequest`合同不变。回归见[`test_request_notes.py`](../../tests/agent/test_request_notes.py)与[`test_host_notice_identity.py`](../../tests/agent/test_host_notice_identity.py)。
@@ -1417,19 +1417,23 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 | `ToolCatalog` | [`tool_catalog.py`](../../src/harnessix/agent/tool_catalog.py) | 已注册工具的契约校验；按当前Turn选出本步向模型广告的工具 | 无 |
 | `HostNoticePublisher` | [`host_notices.py`](../../src/harnessix/agent/host_notices.py) | 请求说明、工具步骤说明、Session基线说明的落账 | 无 |
 | `CompactionCoordinator` | [`compaction_runner.py`](../../src/harnessix/agent/compaction_runner.py) | 为每个模型步骤准备并提交模型历史；判断、规划、请求摘要、校验并激活压缩窗口；核对历史引用的Artifact | 主动压缩的退避点、改用独立或写短摘要请求的Turn |
-| `ModelSampler` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 一个模型步骤的采样：请求公开检查，逐个校验Provider事件并随流提交正文、尝试与用量，修复、核对并原子提交调用组；本步没有工具调用时在锁内关闭这一步（完成、补发宿主说明或因Steering、拒绝重入） | 无（一次采样的流状态`_StepStream`只活在那次调用里） |
+| `SummaryReader`、`close_compaction` | [`summary_stream.py`](../../src/harnessix/agent/summary_stream.py)、[`compaction_closing.py`](../../src/harnessix/agent/compaction_closing.py) | 读取压缩摘要流：请求意图先落账再允许付费请求，用量与尝试终态逐条落账，正文只允许一个文本块且不超过预留；按失败、取消或中断结算仍开放的压缩记录 | 无 |
+| `ModelRequestBuilder` | [`model_request.py`](../../src/harnessix/agent/model_request.py) | 为一个模型步骤准备Context并提交检查记录，核对已有尝试的费用，估算保守输入，计算允许的输出上限，提交`calling_model`后组装正式请求 | 无 |
+| `ModelSampler` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 一个模型步骤的采样：请求公开检查，逐个校验Provider事件并随流提交正文、尝试与用量，修复、核对并原子提交调用组 | 无（一次采样的流状态`_StepStreamState`只存在于那一次调用中） |
+| `ModelStepCloser` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 本步没有工具调用时在Thread锁内关闭这一步：进入`finalizing`，或补发宿主说明、因Steering、调用拒绝回到`preparing_context` | 无 |
 | `ToolCallExecutor` | [`tool_execution.py`](../../src/harnessix/agent/tool_execution.py) | 按持久调用顺序执行待执行调用：只读前缀并行、计划更新、`ask_user`提问、审批关口、分派执行、结果校验与公开检查后落账 | 无 |
 | `TurnFinisher` | [`turn_finish.py`](../../src/harnessix/agent/turn_finish.py) | 在锁内按事实修正终态，补齐未结算的压缩、模型尝试、Item与调用结果，连同状态迁移同一事务提交 | 无 |
-| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环（`_drive`：预算、Context、请求组装与Overflow重入）、审批与提问的答复、取消记录 | Thread锁表、活跃Turn与取消令牌、增量订阅 |
+| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环（`_drive`：步骤预算、历史准备、采样后的分派与Overflow重入）、审批与提问的答复、取消记录 | Thread锁表、活跃Turn与取消令牌、增量订阅 |
 
 ```mermaid
 flowchart LR
     Drive[AgentRuntime._drive] --> Notes[HostNoticePublisher.append_request_notes]
     Notes --> History[CompactionCoordinator.prepare_model_history]
     History --> Tools[ToolCatalog.model_tools_for_turn]
-    Tools --> Sample[ModelSampler.sample]
+    Tools --> Request[ModelRequestBuilder.build_step_request]
+    Request --> Sample[ModelSampler.sample]
     Sample -->|有工具调用| Execute[ToolCallExecutor.execute_calls]
-    Sample -->|没有工具调用| Close[ModelSampler.close_model_step]
+    Sample -->|没有工具调用| Close[ModelStepCloser.close_model_step]
     Close -->|重入| Drive
     Close -->|finalizing| Finish[TurnFinisher.finish]
     Execute --> Step[HostNoticePublisher.append_step_notice]
@@ -1438,7 +1442,8 @@ flowchart LR
 
 失败、取消、中断、过期与恢复路径同样经`TurnFinisher.finish`终结。事件顺序与内容、锁范围、asyncio任务与
 取消结构、故障注入点与遥测调用都未改变。`ModelSampler._sample_events`拆成了流消费
-（`_consume_stream`、`_accept_event`、`_admit_attempt`、`_complete_response`）、提案修复
-（`_repaired_proposals`）、调用组核对（`_proposal_definitions`）与提交（`_commit_call_group`）几步；
+（`_consume_stream`、`_accept_event`、`_begin_attempt`、`_complete_response`）、提案修复
+（`_select_call_definitions`、`_repair_proposals`）、提案核对（`_validate_proposals`）与调用组提交
+（`_commit_call_group`）几步；`ToolCallExecutor.execute_calls`的审批关口在`_apply_approval_gate`；
 `TurnFinisher.finish`的收尾内容由同模块的纯函数按原顺序生成。
 

@@ -76,6 +76,23 @@ class Operation:
         )
 
 
+def _finish_on_exception(result: Operation, error: BaseException) -> None:
+    """按离开操作区间的异常记录操作结果。
+
+    `TurnCancelled`与`asyncio.CancelledError`记为`cancelled`；`KernelError`记为`failed`并带上它的
+    失败；其余`Exception`记为`failed`（`runtime_error`，不记录异常正文）；不是`Exception`的
+    `BaseException`（例如`KeyboardInterrupt`）记为`interrupted`。
+    """
+    if isinstance(error, TurnCancelled | asyncio.CancelledError):
+        result.finish("cancelled", AgentFailure(code="cancelled", message="操作被取消"))
+    elif isinstance(error, KernelError):
+        result.finish("failed", error.to_failure())
+    elif isinstance(error, Exception):
+        result.finish("failed", AgentFailure(code="runtime_error", message="操作失败"))
+    else:
+        result.finish("interrupted", AgentFailure(code="process_interrupted", message="操作中断"))
+
+
 class KernelTelemetry:
     """有限标签、无业务异常泄漏、导出失败不干扰执行。"""
 
@@ -151,16 +168,7 @@ class KernelTelemetry:
         try:
             yield result
         except BaseException as error:
-            if isinstance(error, TurnCancelled | asyncio.CancelledError):
-                result.finish("cancelled", AgentFailure(code="cancelled", message="操作被取消"))
-            elif isinstance(error, KernelError):
-                result.finish("failed", error.to_failure())
-            elif isinstance(error, Exception):
-                result.finish("failed", AgentFailure(code="runtime_error", message="操作失败"))
-            else:
-                result.finish(
-                    "interrupted", AgentFailure(code="process_interrupted", message="操作中断")
-                )
+            _finish_on_exception(result, error)
             raise
         finally:
             labels = {"operation": name, "outcome": result.outcome}

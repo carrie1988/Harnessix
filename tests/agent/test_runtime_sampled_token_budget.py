@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from harnessix.agent import model_request as model_request_module
 from harnessix.agent import runtime as runtime_module
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
@@ -145,7 +146,7 @@ async def test_request_preflight_reserves_estimated_input_and_maximum_output(
 
     assert turn.status is TurnStatus.COMPLETED
     request = provider.requests[0]
-    estimated_input = runtime_module._estimated_model_input_tokens(
+    estimated_input = model_request_module._estimated_model_input_tokens(
         request.history, request.tools, request.instructions
     )
     assert request.remaining_tokens == 4_096
@@ -217,7 +218,7 @@ async def test_incremental_preflight_uses_persisted_usage_after_restart(tmp_path
     assert completed.usage.input_tokens == 22_010
     assert len(second_provider.requests) == 1
     request = second_provider.requests[0]
-    full_estimate = runtime_module._estimated_model_input_tokens(
+    full_estimate = model_request_module._estimated_model_input_tokens(
         request.history,
         request.tools,
         request.instructions,

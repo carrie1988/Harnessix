@@ -28,27 +28,39 @@ type TurnStateTransition = Callable[[UUID, UUID, TurnStatus], Awaitable[Thread]]
 
 
 def result_resume_safe(turn: Turn) -> bool:
-    """仅允许已持久回答或Trusted Action终态结果继续模型循环。"""
+    """仅允许已持久回答或Trusted Action终态结果继续模型循环。
 
+    停在`executing_tools`的Turn只有在以下任一条件成立时才能安全续跑：最近一条已完成的回答对应的
+    `ask_user`调用有一条成功的Tool Result（`_has_answered_question`）；或者没有待执行调用，且已有
+    Trusted Action的终态结果（`_has_settled_trusted_action`）。
+    """
+    return _has_answered_question(turn) or _has_settled_trusted_action(turn)
+
+
+def _has_answered_question(turn: Turn) -> bool:
+    """判断最近一条已完成的回答对应的调用有一条已完成、成功的Tool Result；没有回答时为False。"""
     answers = [
         item.content
         for item in turn.items
         if item.status == ItemStatus.COMPLETED and isinstance(item.content, QuestionAnswerContent)
     ]
-    question_safe = bool(answers) and any(
+    return bool(answers) and any(
         item.status == ItemStatus.COMPLETED
         and isinstance(item.content, ToolResultContent)
         and item.content.call_id == answers[-1].call_id
         and item.content.outcome == "succeeded"
         for item in turn.items
     )
-    trusted_safe = not pending_calls(turn) and any(
+
+
+def _has_settled_trusted_action(turn: Turn) -> bool:
+    """判断Turn没有待执行调用，且已有一条带Trusted Action效果的已完成Tool Result。"""
+    return not pending_calls(turn) and any(
         item.status == ItemStatus.COMPLETED
         and isinstance(item.content, ToolResultContent)
         and item.content.trusted_action is not None
         for item in turn.items
     )
-    return question_safe or trusted_safe
 
 
 async def consume_decided_approval(

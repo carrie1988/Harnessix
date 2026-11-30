@@ -1,13 +1,17 @@
-"""宿主说明的发布：在模型步骤的边界把宿主要告诉模型的事实落为用户消息Item。
+"""宿主说明的发布：在模型步骤的边界，把宿主要告诉模型的事实落为`user_message`文本Item。
 
-三类说明都由Turn循环在固定位置触发，内容各由对应模块判定，这里只负责读取Session、复核时机并提交：
+三类说明都由Turn循环在固定位置触发；说明的正文与身份由各自的模块判定，本模块只读取Session、
+复核时机并提交：
 
-- 请求说明（`request_notes`）：下一次模型请求之前，预算关口、上限与工具目录的说明；
-- 工具步骤说明（`step_notices`）：一步的工具结果全部落账之后，宿主已观察到的事实；
-- 会话基线说明（`session_baseline`）：Turn开始时已有的未提交改动，以及完成前发现的丢失。
+- 请求说明（`request_notes`模块）：下一次模型请求之前，预算关口、时限与调用上限、工具目录的说明；
+- 工具步骤说明（`step_notices`模块）：一步的工具结果全部落账之后，宿主已经观察到的事实；
+- 会话基线说明（`session_baseline`模块）：Turn开始时Workspace里已有的未提交改动，以及完成前发现的
+  改动丢失。
 
-本模块不负责：判定说明的内容与身份（见上述模块）、预算准入、改变可执行工具，也不决定Turn在
-说明之后如何继续——说明与用户Steering一样是新输入，由Turn循环按既有规则重入。
+每条说明的Item ID由Turn与触发位置派生，同一位置重入时得到同一个ID，已经落账的说明不会再发。
+
+本模块不负责：判定说明的正文与身份、预算准入、改变可执行的工具，也不决定Turn在说明之后如何继续；
+说明与用户Steering一样是新的用户输入，由Turn循环按既有规则重入下一步。
 """
 
 from __future__ import annotations
@@ -28,10 +32,10 @@ from harnessix.thread.reducer import get_turn
 class HostNoticePublisher:
     """把到期的宿主说明写入Session；每条说明的身份由Turn与位置派生，重入不会重复发布。
 
-    生命周期：`AgentRuntime.__init__`创建一次，随Runtime存续。
-    所有权：没有自己的状态；“哪些说明已经发过”只从Turn的持久Item判断。
-    并发：由驱动该Turn的Task在步骤边界顺序调用。`append_request_notes`自己取Thread锁，其余
-    方法经`KernelServices.commit`提交；调用方不得已持有该Thread的锁。
+    生命周期：`AgentRuntime.__init__`创建一个实例，实例随Runtime存续。
+    所有权：本类没有状态；“哪些说明已经发过”只从Turn的持久Item判断。
+    并发：驱动该Turn的Task在步骤边界顺序调用本类的方法。`append_request_notes`自己取Thread锁并以
+    CAS追加；其余方法经`KernelServices.commit`提交。调用方不得已持有该Thread的锁。
     """
 
     def __init__(self, services: KernelServices) -> None:
@@ -39,44 +43,55 @@ class HostNoticePublisher:
         self._services = services
 
     async def append_request_notes(self, thread_id: UUID, turn: Turn) -> None:
-        """为下一步模型请求补记到期的请求说明；两个开关（history_notes、limits_notice）都没开时不做任何事。
+        """为下一次模型请求补记到期的请求说明；`history_notes`与`limits_notice`两个开关都关闭时不做任何事。
 
-        先用调用方手里的Turn快照判断，绝大多数步骤没有到期的说明，不加锁也不读Session；
-        有到期的说明时在线程CAS内重读并重判后追加。Turn已离开准备阶段（如正在取消）时不写。
+        步骤：
+        1. 用调用方手里的Turn快照判断是否有到期的说明（`_build_due_notes`）；绝大多数步骤没有，
+           此时不取锁、不读Session，直接返回。
+        2. 有到期的说明时，在Thread锁内重读Turn：Turn已经离开`preparing_context`（例如正在取消）时
+           不写入；否则按重读的Turn重新判断，再以CAS追加。
 
         Args:
             thread_id: 目标Thread。
-            turn: 调用方刚读到的Turn快照，处于准备阶段。
+            turn: 调用方刚读到的Turn快照，处于`preparing_context`。
 
         Raises:
-            KernelError: 工具视图返回了不合法的选择，或Session拒绝追加。
+            KernelError: 宿主工具视图返回了不合法的工具选择，或Session拒绝追加。
         """
         now = utc_now()
-        if not self._due_notes(turn, now):
+        if not self._build_due_notes(turn, now):
             return
         async with self._services.thread_lock(thread_id):
             thread = await self._services.store.get_thread(thread_id)
             current = get_turn(thread, turn.turn_id)
             if current.status != TurnStatus.PREPARING_CONTEXT:
                 return
-            events = self._due_notes(current, now)
+            events = self._build_due_notes(current, now)
             if events:
                 await self._services.store.append(
                     thread_id, events, expected_sequence=thread.sequence
                 )
 
-    def _due_notes(self, turn: Turn, now: datetime) -> list[EventDraft]:
-        """按宿主开关判断本步到期的说明；只开limits_notice时不写目录说明（仍由Provider映射附加）。"""
+    def _build_due_notes(self, turn: Turn, now: datetime) -> list[EventDraft]:
+        """按宿主开关生成本步到期的请求说明事件；没有到期的说明时返回空列表。
+
+        开启`history_notes`时，预算关口、上限（另需开启`limits_notice`）与目录说明都落为历史Item；
+        只开启`limits_notice`时，只写预算关口与上限说明，目录说明仍由Provider映射逐请求附加；
+        两个开关都关闭时不写任何说明。
+        """
         options = self._services.options
         if options.history_notes:
-            catalog = self._catalog_note(turn)
+            catalog = self._build_catalog_note(turn)
             return request_note_events(turn, catalog, now, limits=options.limits_notice)
         if options.limits_notice:
             return request_note_events(turn, None, now, limits=True)
         return []
 
-    def _catalog_note(self, turn: Turn) -> str | None:
-        """本步的目录说明正文；没有工具视图时可执行集合整轮不变，不需要说明。"""
+    def _build_catalog_note(self, turn: Turn) -> str | None:
+        """生成本步的工具目录说明正文；没有宿主工具视图时返回None。
+
+        没有工具视图时，整轮可执行的工具集合不变，不需要目录说明。
+        """
         catalog = self._services.catalog
         if catalog.view is None:
             return None
@@ -84,13 +99,13 @@ class HostNoticePublisher:
         return catalog_note(turn, selection, catalog.model_facing_definitions())
 
     async def append_step_notice(self, thread_id: UUID, turn_id: UUID) -> None:
-        """在一步的全部工具结果落账之后调用；来源有事实时追加一条宿主说明，否则不产生事件。
+        """在一步的全部工具结果落账之后调用；说明来源给出事实时追加一条宿主说明，否则不产生事件。
 
-        未注入说明来源时立即返回。说明的身份由Turn与步骤派生，本步已发过或达到每Turn上限时
-        不再发（见`step_notice_text`）。
+        没有注入说明来源（`step_notices`）时立即返回。说明的身份由Turn与步骤派生；本步已经发过，
+        或本Turn的说明数已达到上限时不再发（见`step_notice_text`）。
 
         Raises:
-            KernelError: 公开保护拒绝说明正文，或提交失败。
+            KernelError: 公开输出保护拒绝说明正文，或提交失败。
         """
         source = self._services.step_notices
         if source is None:
@@ -102,22 +117,24 @@ class HostNoticePublisher:
             return
         await self._services.commit(thread_id, turn_id, [draft.payload for draft in drafts])
 
-    async def session_baseline_notice(
+    async def publish_session_baseline_notice(
         self, notice: BaselineNotice, thread_id: UUID, turn_id: UUID, token: CancelToken
     ) -> None:
-        """会话基线的宿主说明有内容才落为用户消息，未启用会话基线时不做任何事。
+        """会话基线的说明有正文时落为`user_message`；没有启用会话基线时不做任何事。
 
-        完成前的复核先于终结判定落账：补发的说明与运行中Steering一样使本步重入，而不是完成Turn。
+        完成前的丢失复核先于终结判定落账：补发的说明与运行中Steering一样使本步重入，而不是让
+        Turn完成。
 
         Args:
-            notice: 产生说明事件的函数（开场公告或丢失复核，见`session_baseline`）。
+            notice: 生成说明事件的函数：开场公告（`baseline_announcement`）或丢失复核
+                （`baseline_loss_notice`），见`session_baseline`模块。
             thread_id: 目标Thread。
             turn_id: 当前Turn。
-            token: 取消令牌，观察工作区时使用。
+            token: 取消令牌，观察Workspace时使用。
 
         Raises:
-            KernelError: 公开保护拒绝说明正文，或提交失败。
-            TurnCancelled: 观察工作区期间Turn被取消。
+            KernelError: 公开输出保护拒绝说明正文，或提交失败。
+            TurnCancelled: 观察Workspace期间Turn被取消。
         """
         if self._services.session_baseline is None:
             return

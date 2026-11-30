@@ -1,11 +1,14 @@
-"""内核协作者共用的显式依赖：行为选项（`RuntimeOptions`）与端口、长期助手（`KernelServices`）。
+"""内核协作者共用的显式依赖：行为选项（`RuntimeOptions`），以及端口与提交方法（`KernelServices`）。
 
-`AgentRuntime`把职责分给几个协作者（压缩、模型采样、工具执行、Turn终结）。它们需要同一批端口
-（Session、Provider、工具入口、公开保护……）和同一套提交事实的方法。这些依赖集中在这里、按公开
-名字提供，协作者之间因此不必互相读取对方或`AgentRuntime`的私有成员。
+`AgentRuntime`把职责分给多个协作者：压缩（`CompactionCoordinator`）、请求组装
+（`ModelRequestBuilder`）、模型采样（`ModelSampler`、`ModelStepCloser`）、工具执行
+（`ToolCallExecutor`）、Turn终结（`TurnFinisher`）与宿主说明（`HostNoticePublisher`）。它们需要
+同一批端口（Session、Provider、工具入口、Trusted Action协调器、Artifact发布与核对、公开输出保护、
+Context Planner），以及同一套提交事实的方法。这些依赖集中在本模块、按公开名字提供，协作者之间
+因此不必互相读取对方或`AgentRuntime`的私有成员。
 
-本模块不负责：校验构造参数（`AgentRuntime.__init__`与`runtime_configuration`）、Turn的调度与
-状态机、任何会随Turn变化的调度状态——那些状态各归唯一使用它的协作者。
+本模块不负责：校验构造参数（`AgentRuntime.__init__`与`runtime_configuration`模块）、Turn的调度与
+状态机，也不保存任何随Turn变化的调度状态；那些状态各自归唯一使用它的协作者所有。
 """
 
 from __future__ import annotations
@@ -200,7 +203,7 @@ class KernelServices:
                 expected_sequence=expected,
             )
 
-    async def state(
+    async def transition_turn(
         self,
         thread_id: UUID,
         turn_id: UUID,
@@ -208,17 +211,22 @@ class KernelServices:
         *,
         reason: Literal["normal", "context_overflow", "steering"] = "normal",
     ) -> Thread:
-        """提交一次Turn状态迁移；迁移是否合法由Reducer判定。
+        """提交一次Turn状态迁移（`TurnStateChanged`）；迁移是否合法由Reducer判定。
+
+        提交走`commit`：先做公开输出检查，再在Thread锁内以CAS追加。
 
         Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 迁移状态的Turn。
             status: 目标状态。
-            reason: 迁移原因，写入事件供回放和界面区分。
+            reason: 迁移原因，写入事件，供回放与界面区分普通迁移、Context Overflow重入与
+                Steering重入。
 
         Returns:
             迁移后的Thread投影。
 
         Raises:
-            KernelError: 迁移不合法，或提交失败（见`commit`）。
+            KernelError: Reducer判定迁移不合法，或提交失败（见`commit`）。
         """
         return await self.commit(
             thread_id,

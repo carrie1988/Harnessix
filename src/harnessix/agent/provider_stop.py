@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
+from harnessix.context.compaction_ledger_contracts import CompactionRecord
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttempt
 from harnessix.thread.models import Turn
@@ -46,22 +47,43 @@ def service_failures_within(turn: Turn, limit: int) -> bool:
     网络中断、限流和服务端错误是一时的；交互模式下允许在这个次数内继续请求。其他原因造成的用量未知
     （例如响应正常结束却没有报回用量）不在此列，仍按计费安全规则停止。
     """
+    unknown, unaccounted = _unknown_usage_records(turn)
+    if limit <= 0 or not (unknown or unaccounted):
+        return False
+    if not _all_from_service_failures(unknown, unaccounted):
+        return False
+    return _trailing_service_failure_count(turn) <= limit
+
+
+def _unknown_usage_records(turn: Turn) -> tuple[list[ModelAttempt], list[CompactionRecord]]:
+    """返回本Turn用量未知的已结束主模型尝试，以及标记了“可能有未记账请求”的压缩记录。"""
     settled = [attempt for attempt in turn.accounted_attempts if attempt.status != "running"]
     unknown = [attempt for attempt in settled if attempt.usage.completeness != "complete"]
     unaccounted = [record for record in turn.compactions if record.unaccounted_request_possible]
-    if limit <= 0 or not (unknown or unaccounted):
-        return False
-    if not all(map(_unbilled_service_failure, unknown)) or any(
+    return unknown, unaccounted
+
+
+def _all_from_service_failures(
+    unknown: list[ModelAttempt], unaccounted: list[CompactionRecord]
+) -> bool:
+    """判断用量未知的尝试与压缩记录是否全部来自服务方故障（见`_unbilled_service_failure`）。
+
+    压缩记录没有尝试时，无法确认故障来源，判为不是服务方故障。
+    """
+    return all(map(_unbilled_service_failure, unknown)) and not any(
         record.attempt is None or not _unbilled_service_failure(record.attempt)
         for record in unaccounted
-    ):
-        return False
+    )
+
+
+def _trailing_service_failure_count(turn: Turn) -> int:
+    """从最近一次已结束的主模型尝试往前数，连续因服务方故障失败且用量未知的尝试次数。"""
     consecutive = 0
     for attempt in reversed([item for item in turn.model_attempts if item.status != "running"]):
         if not _unbilled_service_failure(attempt):
             break
         consecutive += 1
-    return consecutive <= limit
+    return consecutive
 
 
 def unknown_usage_stop(turn: Turn, message: str) -> KernelError:

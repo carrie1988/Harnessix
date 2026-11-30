@@ -48,6 +48,88 @@ def validate_tool_contract(
         raise KernelError("tool_contract_changed", "工具契约已变化，旧调用不可继续")
 
 
+def _coerce_view_selection(returned_selection: object) -> ModelToolSelection:
+    """把宿主视图的返回值统一为`ModelToolSelection`：工具元组按默认选择约束包装，选择契约原样返回。
+
+    Raises:
+        KernelError: `model_tool_view_invalid`，返回值既不是`tuple`也不是`ModelToolSelection`。
+    """
+    if type(returned_selection) is tuple:
+        return ModelToolSelection(returned_selection)
+    if type(returned_selection) is ModelToolSelection:
+        return returned_selection
+    raise KernelError("model_tool_view_invalid", "模型工具视图必须返回选择契约")
+
+
+def _require_known_choice_mode(selection: ModelToolSelection) -> None:
+    """核对选择模式是`"auto"`或`"required"`。
+
+    Raises:
+        KernelError: `model_tool_view_invalid`，选择模式不是这两个字符串之一。
+    """
+    if type(selection.choice) is not str or selection.choice not in {"auto", "required"}:
+        raise KernelError("model_tool_view_invalid", "模型工具选择模式无效")
+
+
+def _require_registered_contracts(
+    selected: tuple[ToolDescriptor, ...], available: tuple[ToolDescriptor, ...]
+) -> dict[str, ToolDescriptor]:
+    """核对视图选出的工具名称互不相同，且每个都是`available`里的原始契约（按契约指纹比较）。
+
+    视图交出的是契约的深拷贝；按指纹比较，防止视图改写契约（例如改掉效果类别或审批要求）后把
+    改写后的契约交给模型。
+
+    Returns:
+        选出的工具，按名称索引。
+
+    Raises:
+        KernelError: `model_tool_view_invalid`，名称重复、工具不在`available`里，或契约与原始契约
+            不同。
+    """
+    selected_by_name = {definition.name: definition for definition in selected}
+    available_by_name = {definition.name: definition for definition in available}
+    if len(selected_by_name) != len(selected) or any(
+        name not in available_by_name
+        or tool_fingerprint(definition) != tool_fingerprint(available_by_name[name])
+        for name, definition in selected_by_name.items()
+    ):
+        raise KernelError(
+            "model_tool_view_invalid",
+            "模型工具视图只能选择当前已注册的原始工具契约",
+        )
+    return selected_by_name
+
+
+def _require_consistent_choice(
+    selection: ModelToolSelection, selected_by_name: dict[str, ToolDescriptor]
+) -> None:
+    """核对选择模式与选出的工具一致。
+
+    选择模式为`"required"`时至少要选出一个工具；指定了强制工具时，选择模式必须是`"required"`，
+    且强制工具必须在选出的工具里。
+
+    Raises:
+        KernelError: `model_tool_view_invalid`，以上任一条不满足。
+    """
+    if (selection.choice == "required" and not selection.tools) or (
+        selection.forced_tool is not None
+        and (selection.choice != "required" or selection.forced_tool not in selected_by_name)
+    ):
+        raise KernelError("model_tool_view_invalid", "模型工具选择模式与可见目录不一致")
+
+
+def _require_valid_notice(selection: ModelToolSelection) -> None:
+    """核对视图说明为None，或是长度在1到1024字符之间的字符串。
+
+    Raises:
+        KernelError: `model_tool_view_invalid`，说明的类型或长度不合法。
+    """
+    if selection.notice is not None and (
+        type(selection.notice) is not str or not 1 <= len(selection.notice) <= 1024
+    ):
+        raise KernelError("model_tool_view_invalid", "模型工具视图说明必须是1到1024字符")
+
+
 class ToolCatalog:
     """本Runtime注册的全部工具契约，以及宿主工具视图对每个模型步骤的选择。
 
@@ -116,40 +198,16 @@ class ToolCatalog:
         """
         if self.view is None:
             return ModelToolSelection(available)
-        selected_view = self.view.select(
+        returned_selection = self.view.select(
             tool_view_turn(self.view, turn),
             tuple(definition.model_copy(deep=True) for definition in available),
         )
-        if type(selected_view) is tuple:
-            selection = ModelToolSelection(selected_view)
-        elif type(selected_view) is ModelToolSelection:
-            selection = selected_view
-        else:
-            raise KernelError("model_tool_view_invalid", "模型工具视图必须返回选择契约")
-        if type(selection.choice) is not str or selection.choice not in {"auto", "required"}:
-            raise KernelError("model_tool_view_invalid", "模型工具选择模式无效")
-        selected = selection.tools
-        selected_by_name = {definition.name: definition for definition in selected}
-        available_by_name = {definition.name: definition for definition in available}
-        if len(selected_by_name) != len(selected) or any(
-            name not in available_by_name
-            or tool_fingerprint(definition) != tool_fingerprint(available_by_name[name])
-            for name, definition in selected_by_name.items()
-        ):
-            raise KernelError(
-                "model_tool_view_invalid",
-                "模型工具视图只能选择当前已注册的原始工具契约",
-            )
-        if (selection.choice == "required" and not selected) or (
-            selection.forced_tool is not None
-            and (selection.choice != "required" or selection.forced_tool not in selected_by_name)
-        ):
-            raise KernelError("model_tool_view_invalid", "模型工具选择模式与可见目录不一致")
+        selection = _coerce_view_selection(returned_selection)
+        _require_known_choice_mode(selection)
+        selected_by_name = _require_registered_contracts(selection.tools, available)
+        _require_consistent_choice(selection, selected_by_name)
         validate_exclusive_tool_groups(selection.exclusive_tool_groups, selected_by_name)
-        if selection.notice is not None and (
-            type(selection.notice) is not str or not 1 <= len(selection.notice) <= 1024
-        ):
-            raise KernelError("model_tool_view_invalid", "模型工具视图说明必须是1到1024字符")
+        _require_valid_notice(selection)
         ordered = tuple(
             definition for definition in available if definition.name in selected_by_name
         )
