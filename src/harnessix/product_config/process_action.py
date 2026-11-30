@@ -4,20 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
-import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, cast
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
+from pydantic import BaseModel, JsonValue, ValidationError
 
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
-from harnessix.execution.contracts import canonical_digest
+from harnessix.domain.models import ToolDescriptor
 from harnessix.execution.planner import bind_environment
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_planner import build_process_spec
@@ -30,15 +27,12 @@ from harnessix.processes.trusted_output import (
 from harnessix.sandbox.contracts import ContainerExecutionSpec
 from harnessix.sandbox.planner import build_container_command, build_container_execution
 from harnessix.secrets.provider import SecretProvider, resolve_secret_environment
-from harnessix.thread.approvals import tool_fingerprint
 from harnessix.thread.models import Thread, ToolCallContent, Turn
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     ActionRoutePlan,
     ActionRouteSnapshot,
     CanonicalActionResource,
-    TrustedToolBinding,
-    build_trusted_tool_binding,
 )
 from harnessix.trusted_actions.router import (
     ActionPlanningContext,
@@ -49,218 +43,29 @@ from harnessix.trusted_actions.router import (
 )
 from harnessix.workspace.contracts import ResourceAccess, WorkspaceResourceRequest
 
-from .action_contracts import ProductProcessProfile, SelectorPolicy
+from .action_contracts import ProductProcessProfile
 from .process_command import (
-    PRODUCT_COMMAND_VERSION,
-    OptionalProfileId,
     RunCommandInput,
     decode_run_command,
-    run_command_schema,
 )
 from .process_profile import (
     VerifiedProductProcessProfile,
     process_executor_id,
-    process_tool_name,
 )
+
+# 工具合同在`process_tool`；`decode_run_profile`仍从本模块显式导出，评测包按原路径导入它。
+from .process_tool import (
+    RunProfileInput,
+    process_profile_descriptor,
+    product_process_binding,
+)
+from .process_tool import decode_run_profile as decode_run_profile
 from .task_dependencies import TaskDependencyEnvironments
 
-# 固定检查工具（run_profile）的合同版本，写入工具描述的version；参数形态变化时升版本。
-PRODUCT_PROCESS_VERSION = "harnessix.product-process/v2"
 # 命令输出Artifact标识的UUIDv5命名空间：同一计划重复发布得到同一个Artifact标识。
 _ACTION_OUTPUT_NAMESPACE = UUID("ee9ec0c4-2584-41d2-a82d-7679d687b20c")
-# 测试选择器里不允许出现的字符：Shell元字符、换行与NUL。
-_SHELL_OPERATOR = re.compile(r"[;&|`$<>\r\n\x00]")
-_WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 # 把计划里的Workspace标识解析成工作区根；标识不属于本次启动的工作区时抛出。
 WorkspaceRootResolver = Callable[[str], Path]
-
-
-class RunProfileInput(ContractModel):
-    """模型只能提供有界测试选择器，不能提供程序或环境；Profile由工具名绑定，传入时必须等于固定值。"""
-
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
-
-    profile: OptionalProfileId = None
-    selectors: tuple[str, ...] = Field(default=(), max_length=32)
-
-    @field_validator("selectors")
-    @classmethod
-    def safe_selectors(cls, values: tuple[str, ...]) -> tuple[str, ...]:
-        """每个选择器都是受限的相对测试目标，不能被解释成选项、绝对路径或Shell语法。
-
-        要求：非空且首尾无空白；单个不超过512字节、合计不超过8192字节；不以`-`、`/`、`\\`
-        或盘符开头；不含Shell元字符；`::`之前的路径部分没有`..`段。
-        """
-        total = 0
-        for value in values:
-            if type(value) is not str:
-                raise ValueError("Process选择器类型无效")
-            try:
-                size = len(value.encode("utf-8"))
-            except UnicodeError:
-                raise ValueError("Process选择器编码无效") from None
-            total += size
-            path = value.split("::", 1)[0]
-            segments = re.split(r"[/\\]", path)
-            if (
-                not value
-                or value != value.strip()
-                or size > 512
-                or total > 8192
-                or value.startswith("-")
-                or value.startswith(("/", "\\"))
-                or _WINDOWS_DRIVE.match(value)
-                or _SHELL_OPERATOR.search(value)
-                or ".." in segments
-            ):
-                raise ValueError("Process选择器超出安全边界")
-        return values
-
-
-def run_profile_schema(
-    profile_id: str,
-    selector_policy: Literal["none", "bounded_test_selector"] = "bounded_test_selector",
-) -> dict[str, JsonValue]:
-    """广告可省略的固定Profile及实际选择器策略；不自动补全模型参数。"""
-    return {
-        "type": "object",
-        "properties": {
-            "profile": {
-                "type": "string",
-                "const": profile_id,
-                "description": f'可省略：工具名已确定Profile；传入时必须等于固定值"{profile_id}"。',
-            },
-            "selectors": {
-                "type": "array",
-                "items": {"type": "string", "minLength": 1, "maxLength": 512},
-                "maxItems": 0 if selector_policy == "none" else 32,
-                "default": [],
-                "description": (
-                    "可省略或传入空数组；此Profile不接受测试选择器。"
-                    if selector_policy == "none"
-                    else "可省略或传入空数组以执行固定检查；非空时仅接受有界相对测试选择器。"
-                ),
-            },
-        },
-        "required": [],
-        "additionalProperties": False,
-    }
-
-
-def decode_run_profile(
-    profile_id: str,
-    selector_policy: SelectorPolicy,
-    arguments: dict[str, JsonValue],
-) -> RunProfileInput:
-    """按严格合同解析固定检查工具的参数，并核对Profile与选择器策略。
-
-    Raises:
-        ValueError: 策略不是`none`或`bounded_test_selector`，参数不符合合同，显式给出的Profile
-            不是工具绑定的那个，或策略为`none`时给了选择器。消息不含参数值。
-    """
-    if selector_policy not in {"none", "bounded_test_selector"}:
-        raise ValueError("Process Profile选择器策略无效")
-    try:
-        checked = RunProfileInput.model_validate_json(
-            json.dumps(arguments, ensure_ascii=False, allow_nan=False)
-        )
-    except (ValidationError, ValueError, TypeError):
-        raise ValueError("Process Profile参数无效") from None
-    if checked.profile not in (None, profile_id) or (
-        selector_policy == "none" and checked.selectors
-    ):
-        raise ValueError("Process Profile或选择器策略不匹配")
-    return checked
-
-
-def process_profile_descriptor(profile: ProductProcessProfile) -> ToolDescriptor:
-    """由容器Profile确定性地生成展示给模型的工具描述（名称、版本、说明、参数Schema与风险属性）。
-
-    两类工具都按“非幂等写、高风险、需审批、可对账、不可并行”声明。描述进入工具指纹与Binding：
-    改动说明文字即改变Binding。
-    """
-    if profile.selector_policy == "shell_command":
-        return ToolDescriptor(
-            name=process_tool_name(profile.profile_id, profile.selector_policy),
-            version=f"{PRODUCT_COMMAND_VERSION}:{profile.profile_sha256[:24]}",
-            description=(
-                f"在固定无网络只读容器中执行Shell命令“{profile.description}”（{profile.profile_id} "
-                f'{profile.version}）；必填"cmd"，"profile"可省略（工具名已确定，'
-                f'传入时须为"{profile.profile_id}"）。cmd必须非空白，允许管道、重定向和多行，'
-                "不含NUL且最多16384 UTF-8字节。"
-                "宿主冻结Shell、镜像、工作目录、资源、环境和Secret。"
-                + (
-                    "任务依赖目录/harnessix/deps可读写并跨命令保留；源码仍只读。"
-                    if profile.persistent_dependencies
-                    else ""
-                )
-                + (
-                    f"工作区源码挂载在容器内{profile.workspace_path}，命令从该目录开始。"
-                    if profile.workspace_path is not None
-                    else ""
-                )
-                + (
-                    "每次命令使用工作区的一次性可写快照：可写入构建产物和临时文件，"
-                    "命令结束后全部丢弃，修改源码仍须用补丁工具。"
-                    if profile.workspace_mode == "snapshot"
-                    else ""
-                )
-                + (
-                    "预设环境变量：" + "、".join(name for name, _ in profile.environment) + "。"
-                    if profile.environment
-                    else ""
-                )
-                + "失败先看diagnostic_preview；完整时不重读日志Artifact。"
-            ),
-            input_schema=run_command_schema(profile.profile_id),
-            effect_class=EffectClass.NON_IDEMPOTENT_WRITE,
-            risk_level=RiskLevel.HIGH,
-            requires_idempotency=True,
-            requires_approval=True,
-            supports_reconciliation=True,
-            supports_parallel_calls=False,
-        )
-    return ToolDescriptor(
-        name=process_tool_name(profile.profile_id),
-        version=f"{PRODUCT_PROCESS_VERSION}:{profile.profile_sha256[:24]}",
-        description=(
-            f"在固定无网络只读容器中运行“{profile.description}”（{profile.profile_id} "
-            f'{profile.version}）；"profile"可省略（工具名已确定，传入时须为'
-            f'"{profile.profile_id}"）；selectors可省略或为空数组。'
-            + (
-                "此Profile不接受非空选择器。"
-                if profile.selector_policy == "none"
-                else "非空选择器仅允许受限相对测试目标。"
-            )
-            + "宿主冻结程序、镜像、资源、环境和Secret。"
-            "失败先看diagnostic_preview；完整时不重读日志Artifact。"
-        ),
-        input_schema=run_profile_schema(profile.profile_id, profile.selector_policy),
-        effect_class=EffectClass.NON_IDEMPOTENT_WRITE,
-        risk_level=RiskLevel.HIGH,
-        requires_idempotency=True,
-        requires_approval=True,
-        supports_reconciliation=True,
-        supports_parallel_calls=False,
-    )
-
-
-def product_process_binding(profile: ProductProcessProfile) -> TrustedToolBinding:
-    """从固定Profile构造稳定Binding，供运行时和无状态Doctor共同复用。"""
-
-    descriptor = process_profile_descriptor(profile)
-    return build_trusted_tool_binding(
-        source="builtin",
-        source_id="harnessix.product",
-        tool=descriptor.name,
-        tool_version=descriptor.version,
-        tool_fingerprint=tool_fingerprint(descriptor),
-        input_schema_sha256=canonical_digest(descriptor.input_schema),
-        effect_class=descriptor.effect_class,
-        risk_level=descriptor.risk_level,
-        recovery_mode="durable_ledger",
-        executor_id=process_executor_id(profile),
-    )
 
 
 def _decode_arguments(
@@ -318,6 +123,29 @@ def resolve_run_profile(
     """
 
     arguments = _arguments(arguments, owner)
+    _require_profile_context(owner, context)
+    _validate_dependency_roots(
+        owner, context, dependency_environments, allow_quarantined=allow_quarantined
+    )
+    resources = _process_resources(owner, arguments)
+    workspace_resources = [WorkspaceResourceRequest(path=".", access="read")]
+    for location in context.external_roots or {}:
+        resources.extend(_dependency_resources(location))
+        workspace_resources.extend(_dependency_workspace_requests(location))
+    return ResolvedAction(
+        resources=tuple(resources),
+        workspace_resources=tuple(workspace_resources),
+    )
+
+
+def _require_profile_context(
+    owner: VerifiedProductProcessProfile, context: ActionPlanningContext
+) -> None:
+    """要求规划Context就是该Profile探测得到的那一组：工作目录为`.`，能力、沙箱、环境与凭据绑定都相同。
+
+    Raises:
+        KernelError: `process_profile_context_mismatch`，任一项不同。
+    """
     if (
         context.cwd != "."
         or context.capabilities != owner.capabilities
@@ -326,6 +154,22 @@ def resolve_run_profile(
         or context.secrets != owner.secret_bindings
     ):
         raise KernelError("process_profile_context_mismatch", "Process Profile规划上下文不匹配")
+
+
+def _validate_dependency_roots(
+    owner: VerifiedProductProcessProfile,
+    context: ActionPlanningContext,
+    dependency_environments: TaskDependencyEnvironments | None,
+    *,
+    allow_quarantined: bool,
+) -> None:
+    """校验Context里的外部目录：开启持久依赖的Profile必须带登记过的依赖目录，其余Profile不能带外部目录。
+
+    Raises:
+        KernelError: `task_dependencies_unavailable`，开启了持久依赖却没有依赖目录登记处；
+            `process_profile_context_mismatch`，未开启持久依赖却带了外部目录；以及
+            `TaskDependencyEnvironments.validate`抛出的依赖目录校验错误。
+    """
     if owner.profile.persistent_dependencies:
         if dependency_environments is None:
             raise KernelError("task_dependencies_unavailable", "任务依赖目录尚未绑定宿主Registry")
@@ -339,6 +183,16 @@ def resolve_run_profile(
         )
     elif context.external_roots is not None:
         raise KernelError("process_profile_context_mismatch", "Process Profile规划上下文不匹配")
+
+
+def _process_resources(
+    owner: VerifiedProductProcessProfile, arguments: RunProfileInput | RunCommandInput
+) -> list[CanonicalActionResource]:
+    """这次调用声明使用的基本资源：执行该Profile的进程、只读的工作区根，以及每份凭据。
+
+    进程资源的属性记下Profile、镜像核实与Owner能力的摘要，以及调用参数（通用命令记`cmd`，
+    固定检查记`selectors`），参数不同的调用因此是不同的资源声明。
+    """
     argument_attributes: dict[str, object] = (
         {"cmd": arguments.cmd}
         if isinstance(arguments, RunCommandInput)
@@ -372,27 +226,28 @@ def resolve_run_profile(
         )
         for binding in owner.secret_bindings
     )
-    workspace_resources = [WorkspaceResourceRequest(path=".", access="read")]
-    for location in context.external_roots or {}:
-        resources.extend(
-            canonical_action_resource(
-                kind="external",
-                access=cast(Literal["read", "write"], access),
-                identifier={"location": location, "path": "."},
-                attributes={"target": "/harnessix/deps"},
-            )
-            for access in ("read", "write")
+    return resources
+
+
+def _dependency_resources(location: str) -> list[CanonicalActionResource]:
+    """一个外部依赖目录对应的两项资源声明：读与写，容器内目标都是`/harnessix/deps`。"""
+    return [
+        canonical_action_resource(
+            kind="external",
+            access=cast(Literal["read", "write"], access),
+            identifier={"location": location, "path": "."},
+            attributes={"target": "/harnessix/deps"},
         )
-        workspace_resources.extend(
-            WorkspaceResourceRequest(
-                location=location, path=".", access=cast(ResourceAccess, access)
-            )
-            for access in ("read", "write", "execute")
-        )
-    return ResolvedAction(
-        resources=tuple(resources),
-        workspace_resources=tuple(workspace_resources),
-    )
+        for access in ("read", "write")
+    ]
+
+
+def _dependency_workspace_requests(location: str) -> list[WorkspaceResourceRequest]:
+    """一个外部依赖目录对应的三项Workspace资源请求：读、写与执行。"""
+    return [
+        WorkspaceResourceRequest(location=location, path=".", access=cast(ResourceAccess, access))
+        for access in ("read", "write", "execute")
+    ]
 
 
 def _process_execution(

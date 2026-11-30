@@ -201,19 +201,12 @@ class _Ledger:
         key = (call.tool, _normalised(command))
         previous = self.runs.get(key)
         since = self.patches[previous.patches_before :] if previous is not None else []
-        identical_runs = 1
-        if (
-            previous is not None
-            and not since
-            and output_sha256 is not None
-            and (previous.returncode, previous.output_sha256) == (returncode, output_sha256)
-        ):
-            identical_runs = previous.identical_runs + 1
+        identical_runs = _identical_run_count(previous, since, returncode, output_sha256)
         patches_before = len(self.patches)
         self.runs[key] = _Run(position, returncode, output_sha256, patches_before, identical_runs)
         if position != self.current:
             return None
-        if previous is not None and previous.returncode == 0 and returncode != 0 and since:
+        if previous is not None and _is_regression(previous, returncode, since):
             return self._regression(command, previous.position, returncode, since)
         if identical_runs == REPEATED_RUN_THRESHOLD:
             return (
@@ -226,6 +219,7 @@ class _Ledger:
     def _regression(
         self, command: str, passed: _Position, returncode: int, since: Sequence[_Patch]
     ) -> str:
+        """构造“这条命令先前通过、补丁之后失败”的说明，可回滚时附上最新补丁的回滚提示。"""
         fact = (
             f"`{_excerpt(command)}` exited 0 {self._when(passed)} and exits {returncode} now "
             f"(step {self.current_step}). Workspace patches applied in between: "
@@ -312,3 +306,26 @@ def _listed_patches(patches: Sequence[_Patch]) -> str:
     )
     omitted = len(patches) - len(shown)
     return f"{omitted} earlier, then {listed}" if omitted else listed
+
+
+def _identical_run_count(
+    previous: _Run | None,
+    since: Sequence[_Patch],
+    returncode: int,
+    output_sha256: tuple[str, str] | None,
+) -> int:
+    """返回这次运行连同紧挨在它之前、结果完全相同的运行一共几次。
+
+    只有同一条命令上一次运行之后没有补丁（`since`为空）、这次有输出摘要（stdout与stderr两份摘要），
+    且退出码与输出摘要都和上一次相同时，才在上一次的计数上加 1；否则从 1 重新计数。
+    """
+    if previous is None or since or output_sha256 is None:
+        return 1
+    if (previous.returncode, previous.output_sha256) != (returncode, output_sha256):
+        return 1
+    return previous.identical_runs + 1
+
+
+def _is_regression(previous: _Run, returncode: int, since: Sequence[_Patch]) -> bool:
+    """判断这次运行是否构成回归：上一次退出码为 0，这次不为 0，且两次之间应用过补丁。"""
+    return previous.returncode == 0 and returncode != 0 and bool(since)

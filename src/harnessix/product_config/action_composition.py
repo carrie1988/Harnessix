@@ -76,7 +76,11 @@ from harnessix.trusted_actions.agent_gateway import (
     RouterBackedAgentActionGateway,
     TrustedActionReviewProvider,
 )
-from harnessix.trusted_actions.router import ActionPlanningContext, TrustedActionRouter
+from harnessix.trusted_actions.router import (
+    ActionPlanningContext,
+    TrustedActionDefinition,
+    TrustedActionRouter,
+)
 from harnessix.workspace.contracts import PlatformKind
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.snapshot import capture_workspace_snapshot
@@ -255,15 +259,7 @@ def _process_components(
     for probe in probes:
         tool = process_tool_name(probe.profile.profile_id, probe.profile.selector_policy)
         if probe.verified is None:
-            evidence.append(
-                build_product_action_capability(
-                    capability_id=tool,
-                    kind="process_profile",
-                    status="omitted",
-                    reason_code=probe.reason_code,
-                    platform=environment.platform,
-                )
-            )
+            evidence.append(_omitted_profile_evidence(tool, probe.reason_code, environment))
             continue
         if secrets is None:
             raise KernelError(
@@ -276,14 +272,8 @@ def _process_components(
             secrets,
             dependency_environments=dependency_environments,
         )
-        capability = build_product_action_capability(
-            capability_id=tool,
-            kind="process_profile",
-            status="verified",
-            reason_code="verified",
-            platform=environment.platform,
-            binding_digest=definition.binding.binding_digest,
-            executor_evidence_digest=probe.verified.executor_evidence_sha256,
+        capability = _verified_profile_evidence(
+            tool, environment, definition, probe.verified.executor_evidence_sha256
         )
         evidence.append(capability)
         entries.append(
@@ -327,27 +317,13 @@ def _native_components(
     for probe in probes:
         tool = native_tool_name(probe.profile)
         if probe.verified is None:
-            evidence.append(
-                build_product_action_capability(
-                    capability_id=tool,
-                    kind="process_profile",
-                    status="omitted",
-                    reason_code=probe.reason_code,
-                    platform=environment.platform,
-                )
-            )
+            evidence.append(_omitted_profile_evidence(tool, probe.reason_code, environment))
             continue
         definition, executor, descriptor = build_native_process_definition(
             probe.verified, router, environment.workspace_root
         )
-        capability = build_product_action_capability(
-            capability_id=tool,
-            kind="process_profile",
-            status="verified",
-            reason_code="verified",
-            platform=environment.platform,
-            binding_digest=definition.binding.binding_digest,
-            executor_evidence_digest=probe.verified.executor_evidence_sha256,
+        capability = _verified_profile_evidence(
+            tool, environment, definition, probe.verified.executor_evidence_sha256
         )
         evidence.append(capability)
         entries.append(
@@ -362,6 +338,37 @@ def _native_components(
             executor, artifacts, workspace_scope=artifact_workspace_scope
         )
     return tuple(evidence), tuple(entries), owners, outputs
+
+
+def _omitted_profile_evidence(
+    tool: str, reason_code: str, environment: FixedProductActionEnvironment
+) -> ProductActionCapabilityEvidence:
+    """进程Profile探测不成立时的能力证据：记为省略，带探测给出的原因码。"""
+    return build_product_action_capability(
+        capability_id=tool,
+        kind="process_profile",
+        status="omitted",
+        reason_code=reason_code,
+        platform=environment.platform,
+    )
+
+
+def _verified_profile_evidence(
+    tool: str,
+    environment: FixedProductActionEnvironment,
+    definition: TrustedActionDefinition,
+    executor_evidence_sha256: str,
+) -> ProductActionCapabilityEvidence:
+    """进程Profile探测成立时的能力证据：记为已验证，带Binding摘要与执行器证据摘要。"""
+    return build_product_action_capability(
+        capability_id=tool,
+        kind="process_profile",
+        status="verified",
+        reason_code="verified",
+        platform=environment.platform,
+        binding_digest=definition.binding.binding_digest,
+        executor_evidence_digest=executor_evidence_sha256,
+    )
 
 
 def _planning_context(
@@ -477,7 +484,16 @@ def _compose_product_actions(
     dependency_environments: TaskDependencyEnvironments | None = None,
     native_probes: tuple[NativeProcessProfileProbeResult, ...] = (),
 ) -> ProductActionComposition:
-    """从统一配置和探测结果原子安装Patch、固定Container Process与原生Process能力。"""
+    """从统一配置和探测结果原子安装Patch、固定Container Process与原生Process能力。
+
+    步骤：
+    1. 分别装配工作区Patch、回滚、容器Profile与原生Profile的组件（能力证据、目录条目、执行所需
+       的Owner与输出发布器）；
+    2. 证据与目录条目各按能力标识排序，生成能力报告与目录，并把目录注册进Router；
+    3. 没有任何可执行条目时返回不带Gateway的组合；
+    4. 否则为命令工具与补丁工具设定展示方式与审批Review，组装Gateway；有本机沙箱命令时附带
+       沙箱内命令的自动批准。
+    """
 
     patch_evidence, patch_entry = _workspace_patch_component(
         config,
@@ -513,13 +529,10 @@ def _compose_product_actions(
             key=lambda item: item.capability_id,
         )
     )
+    present_patch_entries = (item for item in (patch_entry, rollback_entry) if item is not None)
     entries = tuple(
         sorted(
-            (
-                *(item for item in (patch_entry, rollback_entry) if item is not None),
-                *process_entries,
-                *native_entries,
-            ),
+            (*present_patch_entries, *process_entries, *native_entries),
             key=lambda item: item.evidence.capability_id,
         )
     )
@@ -535,16 +548,9 @@ def _compose_product_actions(
     reviews: dict[str, TrustedActionReviewProvider] = {}
     if patch_entry is not None:
         presentations[WORKSPACE_PATCH_TOOL] = "patch_batch"
-        reviews[WORKSPACE_PATCH_TOOL] = WorkspacePatchReviewProvider(
-            WorkspacePatchTransactionPlanner(transactions, environment.workspace_root),
-            artifacts,
-            workspace_scope=artifact_workspace_scope,
-        )
         presentations[WORKSPACE_ROLLBACK_TOOL] = "patch_batch"
-        reviews[WORKSPACE_ROLLBACK_TOOL] = WorkspaceRollbackReviewProvider(
-            WorkspaceRollbackTransactionPlanner(transactions, environment.workspace_root),
-            artifacts,
-            workspace_scope=artifact_workspace_scope,
+        reviews = _workspace_review_providers(
+            transactions, environment, artifacts, artifact_workspace_scope
         )
     gateway = RouterBackedAgentActionGateway(
         router,
@@ -572,6 +578,27 @@ def _compose_product_actions(
         gateway,
         sandboxed_command_responder(router) if sandboxed else None,
     )
+
+
+def _workspace_review_providers(
+    transactions: SQLiteWorkspaceTransactionStore,
+    environment: FixedProductActionEnvironment,
+    artifacts: SQLiteArtifactStore,
+    workspace_scope: str,
+) -> dict[str, TrustedActionReviewProvider]:
+    """工作区Patch与回滚两个工具的审批Review：各自保存精确事务，并把完整Diff发布为Artifact。"""
+    return {
+        WORKSPACE_PATCH_TOOL: WorkspacePatchReviewProvider(
+            WorkspacePatchTransactionPlanner(transactions, environment.workspace_root),
+            artifacts,
+            workspace_scope=workspace_scope,
+        ),
+        WORKSPACE_ROLLBACK_TOOL: WorkspaceRollbackReviewProvider(
+            WorkspaceRollbackTransactionPlanner(transactions, environment.workspace_root),
+            artifacts,
+            workspace_scope=workspace_scope,
+        ),
+    }
 
 
 def build_product_action_composition(

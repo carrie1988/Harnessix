@@ -165,26 +165,51 @@ class ProductProcessProfile(ProductConfigContract):
         """
         if self.network_mode != "none":
             raise ValueError("Product Action v1只允许无网络Process Profile")
-        if self.persistent_dependencies and self.selector_policy != "shell_command":
-            raise ValueError("持久依赖目录仅允许通用命令Profile")
-        if self.persistent_dependencies and self.secret_refs:
-            raise ValueError("持久依赖目录不能与显式Secret注入组合")
-        if self.selector_policy == "shell_command" and not fixed_shell(
-            self.program, self.arguments, "container"
-        ):
-            raise ValueError("Command Profile必须固定POSIX Shell及-c或-lc参数")
-        if self.tmpfs_bytes is not None and self.tmpfs_bytes >= self.memory_bytes:
-            raise ValueError("Process Profile tmpfs必须小于内存上限")
-        if self.workspace_path is not None:
-            problem = container_workspace_path_problem(self.workspace_path)
-            if problem is not None:
-                raise ValueError(problem)
-        problem = container_environment_problem(self.environment)
-        if problem is not None:
-            raise ValueError(problem)
+        _validate_command_options(self)
+        _validate_container_layout(self)
         if self.profile_sha256 != product_process_profile_digest(self):
             raise ValueError("Process Profile摘要不一致")
         return self
+
+
+def _validate_command_options(profile: ProductProcessProfile) -> None:
+    """校验持久依赖目录与命令形态的约束，按以下顺序报告第一处不合规。
+
+    1. 持久依赖目录只给通用命令Profile（`selector_policy == "shell_command"`）；
+    2. 持久依赖目录不能与凭据注入（`secret_refs`）并用；
+    3. 通用命令Profile的程序与参数必须是固定的POSIX Shell加`-c`或`-lc`（见`fixed_shell`）。
+
+    Raises:
+        ValueError: 不合规的那一项。
+    """
+    if profile.persistent_dependencies and profile.selector_policy != "shell_command":
+        raise ValueError("持久依赖目录仅允许通用命令Profile")
+    if profile.persistent_dependencies and profile.secret_refs:
+        raise ValueError("持久依赖目录不能与显式Secret注入组合")
+    if profile.selector_policy == "shell_command" and not fixed_shell(
+        profile.program, profile.arguments, "container"
+    ):
+        raise ValueError("Command Profile必须固定POSIX Shell及-c或-lc参数")
+
+
+def _validate_container_layout(profile: ProductProcessProfile) -> None:
+    """校验容器内的空间布局：tmpfs小于内存上限，工作区路径与环境预设合规。
+
+    检查顺序：`tmpfs_bytes`（声明时）小于`memory_bytes`；`workspace_path`（声明时）通过
+    `container_workspace_path_problem`；`environment`通过`container_environment_problem`。
+
+    Raises:
+        ValueError: 不合规的那一项；路径与环境的消息由对应检查函数给出。
+    """
+    if profile.tmpfs_bytes is not None and profile.tmpfs_bytes >= profile.memory_bytes:
+        raise ValueError("Process Profile tmpfs必须小于内存上限")
+    if profile.workspace_path is not None:
+        problem = container_workspace_path_problem(profile.workspace_path)
+        if problem is not None:
+            raise ValueError(problem)
+    problem = container_environment_problem(profile.environment)
+    if problem is not None:
+        raise ValueError(problem)
 
 
 def product_process_profile_digest(profile: ProductProcessProfile) -> str:

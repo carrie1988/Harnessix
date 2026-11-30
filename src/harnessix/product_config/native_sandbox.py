@@ -29,7 +29,11 @@ from harnessix.sandbox.bubblewrap import (
     workspace_env_files,
 )
 from harnessix.sandbox.capabilities import ProbeRunner, executable_identity_digest
-from harnessix.sandbox.native_contracts import HostSandboxProbeV2, NativeSandboxPolicy
+from harnessix.sandbox.native_contracts import (
+    HostSandboxProbeV2,
+    NativeSandboxBackend,
+    NativeSandboxPolicy,
+)
 from harnessix.sandbox.native_policy import (
     NativeSandboxFacts,
     build_native_sandbox_policy,
@@ -132,6 +136,14 @@ def attest_native_sandbox(
 
     不启动用户命令。Seatbelt后端会读取系统代理设置，并用推导出的策略运行一次空命令预检。
 
+    步骤：
+    1. 探测本机沙箱后端；后端与Profile声明的不同时返回`native_backend_platform_mismatch`，
+       后端不可用时返回探测给出的原因码；
+    2. 收集本机事实（`_sandbox_facts`）并推导沙箱策略；其中任一步抛出`KernelError`时返回它的
+       错误码；
+    3. Seatbelt后端用推导出的策略运行一次空命令，失败时返回`seatbelt_preflight_failed`；
+    4. 生成沙箱内的命令环境、执行能力证据、沙箱绑定（含Profile摘要）与启动参数，返回`verified`。
+
     Args:
         profile: 沙箱后端的原生Profile；它声明的后端必须就是本机探测到的后端。
         owner_capability: 实际拉起进程的Process Owner的能力探测结果。
@@ -152,26 +164,7 @@ def attest_native_sandbox(
         return result.reason_code, None
     seatbelt = result.backend == "seatbelt"
     try:
-        home = resolved_directory(environ.get("HOME") or Path.home())
-        workspace = resolved_directory(site.workspace_root)
-        root = workspace_sandbox_root(home, workspace, environ)
-        protected = _protected_paths(site, environ)
-        facts = NativeSandboxFacts(
-            backend=result.backend,
-            home=home,
-            workspace=workspace,
-            workspace_mode=profile.workspace_mode,
-            private_tmp=root / "tmp",
-            private_cache=root / "cache",
-            git_directories=workspace_git_directories(workspace),
-            write_roots=(
-                *(resolved_directory(item) for item in profile.write_roots),
-                *_seatbelt_user_temp(seatbelt, (home, workspace, *protected)),
-            ),
-            protected_paths=protected,
-            allow_workspace_env_files=profile.allow_workspace_env_files,
-            blocked_loopback_ports=configured_proxy_ports(environ, runner) if seatbelt else (),
-        )
+        facts = _sandbox_facts(profile, result.backend, environ, site, runner)
         policy = build_native_sandbox_policy(facts)
     except KernelError as error:
         return error.code, None
@@ -187,18 +180,7 @@ def attest_native_sandbox(
         secret_names=secret_names,
         jvm_temporary_directory=seatbelt,
     )
-    capabilities = build_capability_evidence_v2(
-        platform="posix",
-        provider=result.backend,
-        provider_version=result.backend_version or "unknown",
-        sandbox_levels=("host_sandboxed",),
-        network_modes=(network,),
-        supports_pty=False,
-        supports_background=False,
-        supports_process_tree=True,
-        # 启动绑定要求它等于实际拉起进程的POSIX Owner能力；沙箱探测摘要计入profile_digest。
-        provider_evidence_digest=owner_capability.digest,
-    )
+    capabilities = _sandbox_capability_evidence(result.backend, result, network, owner_capability)
     sandbox = SandboxBindingV2(
         level="host_sandboxed",
         backend=result.backend,
@@ -223,6 +205,67 @@ def attest_native_sandbox(
         git_executable=next((path for path in _GIT_CANDIDATES if path.is_file()), None),
     )
     return "verified", AttestedNativeSandbox(capabilities, sandbox, environment, binding)
+
+
+def _sandbox_facts(
+    profile: ProductNativeProcessProfile,
+    backend: NativeSandboxBackend,
+    environ: Mapping[str, str],
+    site: NativeSandboxSite,
+    runner: ProbeRunner,
+) -> NativeSandboxFacts:
+    """收集推导沙箱策略所需的本机事实；路径都先解析符号链接。
+
+    事实包括：HOME与工作区的真实路径；按工作区隔离的私有`tmp`与`cache`目录
+    （`workspace_sandbox_root`）；工作区里的Git目录；Profile声明的可写目录（Seatbelt再加用户临时
+    目录，见`_seatbelt_user_temp`）；必须拒读的受保护位置；Seatbelt下还要封锁的本机代理端口
+    （读取系统代理设置时会运行`runner`）。
+
+    Raises:
+        KernelError: 某个目录无法解析或不安全，以及收集事实的其他错误。
+    """
+    seatbelt = backend == "seatbelt"
+    home = resolved_directory(environ.get("HOME") or Path.home())
+    workspace = resolved_directory(site.workspace_root)
+    root = workspace_sandbox_root(home, workspace, environ)
+    protected = _protected_paths(site, environ)
+    return NativeSandboxFacts(
+        backend=backend,
+        home=home,
+        workspace=workspace,
+        workspace_mode=profile.workspace_mode,
+        private_tmp=root / "tmp",
+        private_cache=root / "cache",
+        git_directories=workspace_git_directories(workspace),
+        write_roots=(
+            *(resolved_directory(item) for item in profile.write_roots),
+            *_seatbelt_user_temp(seatbelt, (home, workspace, *protected)),
+        ),
+        protected_paths=protected,
+        allow_workspace_env_files=profile.allow_workspace_env_files,
+        blocked_loopback_ports=configured_proxy_ports(environ, runner) if seatbelt else (),
+    )
+
+
+def _sandbox_capability_evidence(
+    backend: NativeSandboxBackend,
+    result: HostSandboxProbeV2,
+    network: NetworkMode,
+    owner_capability: ProcessCapabilityProbe,
+) -> ExecutionCapabilityEvidenceV2:
+    """沙箱后端的执行能力证据：级别`host_sandboxed`，不支持PTY与后台进程，支持进程树。"""
+    return build_capability_evidence_v2(
+        platform="posix",
+        provider=backend,
+        provider_version=result.backend_version or "unknown",
+        sandbox_levels=("host_sandboxed",),
+        network_modes=(network,),
+        supports_pty=False,
+        supports_background=False,
+        supports_process_tree=True,
+        # 启动绑定要求它等于实际拉起进程的POSIX Owner能力；沙箱探测摘要计入profile_digest。
+        provider_evidence_digest=owner_capability.digest,
+    )
 
 
 def prepare_sandboxed_argv(

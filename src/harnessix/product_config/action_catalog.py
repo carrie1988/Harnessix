@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor, utc_now
@@ -11,6 +12,7 @@ from harnessix.product_config.action_contracts import (
     ProductActionCapabilityEvidence,
     ProductActionCapabilityReport,
 )
+from harnessix.trusted_actions.contracts import TrustedToolBinding
 from harnessix.trusted_actions.router import TrustedActionDefinition, TrustedActionRouter
 
 # 产品内置Action在Router里的来源标识；本目录独占这个命名空间。
@@ -135,18 +137,7 @@ def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
     """
     definition = entry.definition
     binding = definition.binding
-    evidence = entry.evidence
-    if (
-        binding.source != "builtin"
-        or binding.source_id != _PRODUCT_SOURCE_ID
-        or evidence.capability_id != binding.tool
-        or evidence.binding_digest != binding.binding_digest
-        or not entry.description.strip()
-        or "\x00" in entry.description
-        or "\r" in entry.description
-        or "\n" in entry.description
-        or len(entry.description) > 1000
-    ):
+    if not _is_product_binding(entry) or not _is_valid_description(entry.description):
         raise KernelError("product_action_catalog_mismatch", "产品Action目录绑定无效")
     schema = (
         definition.input_model.model_json_schema()
@@ -155,10 +146,51 @@ def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
     )
     if canonical_digest(schema) != binding.input_schema_sha256:
         raise KernelError("product_action_catalog_mismatch", "产品Action输入Schema不一致")
-    descriptor = ToolDescriptor(
+    descriptor = _descriptor_from_binding(binding, entry.description, schema)
+    if canonical_digest(descriptor.model_dump(mode="json")) != binding.tool_fingerprint:
+        raise KernelError("product_action_catalog_mismatch", "产品Action Tool指纹不一致")
+    return descriptor
+
+
+# 工具描述的长度上限：1000 个字符。
+_MAX_DESCRIPTION_LENGTH = 1000
+
+
+def _is_product_binding(entry: ProductActionCatalogEntry) -> bool:
+    """判断条目的Binding是否来自产品内置来源，且能力证据指向同一个工具与同一个Binding。"""
+    binding = entry.definition.binding
+    evidence = entry.evidence
+    return (
+        binding.source == "builtin"
+        and binding.source_id == _PRODUCT_SOURCE_ID
+        and evidence.capability_id == binding.tool
+        and evidence.binding_digest == binding.binding_digest
+    )
+
+
+def _is_valid_description(description: str) -> bool:
+    """判断工具描述是否是非空白的单行文本（不含NUL、回车、换行），且不超过 1000 个字符。"""
+    return (
+        bool(description.strip())
+        and "\x00" not in description
+        and "\r" not in description
+        and "\n" not in description
+        and len(description) <= _MAX_DESCRIPTION_LENGTH
+    )
+
+
+def _descriptor_from_binding(
+    binding: TrustedToolBinding, description: str, schema: dict[str, Any]
+) -> ToolDescriptor:
+    """由Binding推导展示给模型的工具描述。
+
+    各项属性都只看Binding：非幂等写与破坏性操作要求幂等键；只读且低风险以外的工具都需要审批；
+    有恢复方式（`recovery_mode`不是`none`）的支持对账；只读工具可以并行调用。
+    """
+    return ToolDescriptor(
         name=binding.tool,
         version=binding.tool_version,
-        description=entry.description,
+        description=description,
         input_schema=schema,
         effect_class=binding.effect_class,
         risk_level=binding.risk_level,
@@ -171,6 +203,3 @@ def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
         supports_reconciliation=binding.recovery_mode != "none",
         supports_parallel_calls=binding.effect_class is EffectClass.READ_ONLY,
     )
-    if canonical_digest(descriptor.model_dump(mode="json")) != binding.tool_fingerprint:
-        raise KernelError("product_action_catalog_mismatch", "产品Action Tool指纹不一致")
-    return descriptor

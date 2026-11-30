@@ -223,74 +223,104 @@ def build_product_config(draft: ConfigurationDraft) -> ProductConfigV2:
 
     checked = ConfigurationDraft.model_validate_json(draft.model_dump_json(), strict=True)
     secret = SecretReference(name=checked.secret_name, version=checked.secret_version)
-    protocol = checked.thinking_protocol
-    thinking = protocol is not None and checked.thinking != "off"
-    # 小窗口放不下思考所需的输出上限：未显式要求思考时自动关闭，而不是生成无法启动的配置。
-    thinking_auto_off = (
-        thinking
-        and checked.thinking is None
-        and not _window_fits_thinking(checked.context_window_tokens)
-    )
-    thinking = thinking and not thinking_auto_off
-    output_token_parameter = checked.output_token_parameter or (
-        "max_tokens"
-        if protocol is not None or urlsplit(checked.base_url).hostname in _MAX_TOKENS_HOSTS
-        else None
-    )
+    thinking, thinking_auto_off = _thinking_decision(checked)
     # 自托管端点（本机回环或已声明的内网）：畸形工具参数只拒绝该次调用，并按0元计价。
     self_hosted = checked.self_hosted or urlsplit(checked.base_url).hostname in LOOPBACK_HOSTS
+    # 依次构造凭据来源、Provider与Profile：草案同时有多处不合法时，先报告排在前面的那一处。
+    secret_source = EnvironmentSecretSourceConfig(
+        secret=secret,
+        environment_variable=checked.environment_variable,
+    )
+    provider = _provider_definition(checked, secret, self_hosted=self_hosted)
+    profile = _model_profile(
+        checked, thinking=thinking, thinking_auto_off=thinking_auto_off, self_hosted=self_hosted
+    )
     return ProductConfigV2(
         active_profile=checked.profile_id,
         # 同机自托管通常与推理、构建共用CPU：读工具放宽到20秒，避免大仓库搜索在负载下超时。
         workspace_read_timeout_seconds=_SELF_HOSTED_READ_TIMEOUT_SECONDS if self_hosted else None,
         service_failure_retries=checked.service_failure_retries,
-        secret_sources=(
-            EnvironmentSecretSourceConfig(
-                secret=secret,
-                environment_variable=checked.environment_variable,
+        secret_sources=(secret_source,),
+        providers=(provider,),
+        profiles=(profile,),
+    )
+
+
+def _thinking_decision(checked: ConfigurationDraft) -> tuple[bool, bool]:
+    """决定生成的Profile是否思考。
+
+    Provider声明了思考协议、且草案没有把思考设为`off`时才思考。声明的上下文窗口放不下思考所需的
+    输出上限、且草案没有显式要求思考（`thinking`为`None`）时，自动关闭思考，而不是生成无法启动的
+    配置。
+
+    Returns:
+        二元组：最终是否思考；思考是否被自动关闭（为真时Profile写入`thinking="off"`）。
+    """
+    thinking = checked.thinking_protocol is not None and checked.thinking != "off"
+    thinking_auto_off = (
+        thinking
+        and checked.thinking is None
+        and not _window_fits_thinking(checked.context_window_tokens)
+    )
+    return thinking and not thinking_auto_off, thinking_auto_off
+
+
+def _provider_definition(
+    checked: ConfigurationDraft, secret: SecretReference, *, self_hosted: bool
+) -> ProviderDefinition:
+    """按草案生成唯一的Provider；输出Token参数、工具参数修复与计价按端点决定。
+
+    草案没有给输出Token参数时：声明了思考协议，或端点在`_MAX_TOKENS_HOSTS`里，用`max_tokens`；
+    否则不设置。自托管端点修复畸形工具参数、固定提示前缀并按0元计价。
+    """
+    protocol = checked.thinking_protocol
+    output_token_parameter = checked.output_token_parameter or (
+        "max_tokens"
+        if protocol is not None or urlsplit(checked.base_url).hostname in _MAX_TOKENS_HOSTS
+        else None
+    )
+    return ProviderDefinition(
+        provider_id=checked.provider_id,
+        kind=checked.provider_kind,
+        base_url=checked.base_url,
+        credential=secret,
+        output_token_parameter=output_token_parameter,
+        thinking_protocol=protocol,
+        omit_tool_choice=checked.omit_tool_choice,
+        # 云端与自托管的模型都会偶尔把数组、对象参数写成JSON字符串；还原只在Schema声明
+        # 该位置为容器、且字符串能严格解析成同类容器时发生，对写对了的调用没有影响。
+        normalize_tool_arguments=True,
+        repair_tool_arguments=self_hosted,
+        stable_prompt_prefix=self_hosted,
+        compact_tool_results=checked.provider_kind == "openai_chat",
+        pricing="free" if self_hosted else "unknown",
+        self_hosted=checked.self_hosted,
+        proxy_url=checked.proxy_url,
+    )
+
+
+def _model_profile(
+    checked: ConfigurationDraft, *, thinking: bool, thinking_auto_off: bool, self_hosted: bool
+) -> ModelProfile:
+    """按草案生成唯一的Profile：思考设置、重试次数、输出与传输上限，自托管端点再放宽超时。"""
+    return ModelProfile.model_validate(
+        {
+            "profile_id": checked.profile_id,
+            "provider_id": checked.provider_id,
+            "model": checked.model,
+            "thinking": "off" if thinking_auto_off else checked.thinking,
+            **_thinking_bounds(checked, thinking=thinking),
+            "context_window_tokens": checked.context_window_tokens,
+            # 云端限流和网络抖动很常见：首次请求之外最多自动重试5次（ADR 0144）。
+            "max_attempts": 6,
+            "retry_delay_seconds": 1.0,
+            **_output_limits(
+                checked.context_window_tokens,
+                thinking=thinking or reasons_by_default(checked.base_url, checked.model),
+                thinking_requested=checked.thinking not in (None, "off"),
             ),
-        ),
-        providers=(
-            ProviderDefinition(
-                provider_id=checked.provider_id,
-                kind=checked.provider_kind,
-                base_url=checked.base_url,
-                credential=secret,
-                output_token_parameter=output_token_parameter,
-                thinking_protocol=protocol,
-                omit_tool_choice=checked.omit_tool_choice,
-                # 云端与自托管的模型都会偶尔把数组、对象参数写成JSON字符串；还原只在Schema声明
-                # 该位置为容器、且字符串能严格解析成同类容器时发生，对写对了的调用没有影响。
-                normalize_tool_arguments=True,
-                repair_tool_arguments=self_hosted,
-                stable_prompt_prefix=self_hosted,
-                compact_tool_results=checked.provider_kind == "openai_chat",
-                pricing="free" if self_hosted else "unknown",
-                self_hosted=checked.self_hosted,
-                proxy_url=checked.proxy_url,
-            ),
-        ),
-        profiles=(
-            ModelProfile.model_validate(
-                {
-                    "profile_id": checked.profile_id,
-                    "provider_id": checked.provider_id,
-                    "model": checked.model,
-                    "thinking": "off" if thinking_auto_off else checked.thinking,
-                    **_thinking_bounds(checked, thinking=thinking),
-                    "context_window_tokens": checked.context_window_tokens,
-                    # 云端限流和网络抖动很常见：首次请求之外最多自动重试5次（ADR 0144）。
-                    "max_attempts": 6,
-                    "retry_delay_seconds": 1.0,
-                    **_output_limits(
-                        checked.context_window_tokens,
-                        thinking=thinking or reasons_by_default(checked.base_url, checked.model),
-                        thinking_requested=checked.thinking not in (None, "off"),
-                    ),
-                    **(_SELF_HOSTED_LIMITS if self_hosted else {}),
-                }
-            ),
-        ),
+            **(_SELF_HOSTED_LIMITS if self_hosted else {}),
+        }
     )
 
 
@@ -339,28 +369,10 @@ def _open_lock(path: Path) -> int:
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor: int | None = None
     try:
-        try:
-            descriptor = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
-            if os.name == "posix":
-                os.fchmod(descriptor, 0o600)
-            os.write(descriptor, b"\0")
-            os.fsync(descriptor)
-        except FileExistsError:
-            descriptor = os.open(path, flags)
+        descriptor = _create_or_open_lock_file(path, flags)
         opened = os.fstat(descriptor)
         linked = path.lstat()
-        if (
-            not stat.S_ISREG(opened.st_mode)
-            or not stat.S_ISREG(linked.st_mode)
-            or opened.st_dev != linked.st_dev
-            or opened.st_ino != linked.st_ino
-            or opened.st_nlink != 1
-            or opened.st_size < 1
-            or (
-                os.name == "posix"
-                and (opened.st_uid != os.getuid() or stat.S_IMODE(opened.st_mode) != 0o600)
-            )
-        ):
+        if not _is_same_private_lock_file(opened, linked):
             raise OSError
         os.lseek(descriptor, 0, os.SEEK_SET)
         acquire_exclusive_file_lock(descriptor)
@@ -377,6 +389,46 @@ def _open_lock(path: Path) -> int:
         if descriptor is not None:
             os.close(descriptor)
         raise KernelError("product_config_lock", "产品配置写入锁不安全") from None
+
+
+def _create_or_open_lock_file(path: Path, flags: int) -> int:
+    """独占新建锁文件并写入一个字节后落盘；锁文件已存在时直接打开它。
+
+    新建时权限为`0600`（POSIX上再用`fchmod`设一次，不受umask影响）。新建之后的设置权限、写入或
+    落盘失败时，先关闭描述符再抛出原`OSError`。
+
+    Returns:
+        锁文件的描述符，由调用方关闭。
+    """
+    try:
+        descriptor = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return os.open(path, flags)
+    try:
+        if os.name == "posix":
+            os.fchmod(descriptor, 0o600)
+        os.write(descriptor, b"\0")
+        os.fsync(descriptor)
+    except OSError:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def _is_same_private_lock_file(opened: os.stat_result, linked: os.stat_result) -> bool:
+    """判断已打开的锁文件与路径上的目录项是不是同一个私有的、非空的普通文件。
+
+    成立的条件：`opened`（`fstat`结果）与`linked`（`lstat`结果）都是普通文件，设备号与inode相同，
+    硬链接数为 1，文件至少 1 字节（加锁的就是第一个字节）；POSIX上文件还须属于当前用户且权限恰为
+    `0600`。打开之后路径被换成链接或别的文件时，设备号或inode不再相同，判断不成立。
+    """
+    is_regular_pair = stat.S_ISREG(opened.st_mode) and stat.S_ISREG(linked.st_mode)
+    is_same_file = opened.st_dev == linked.st_dev and opened.st_ino == linked.st_ino
+    if not (is_regular_pair and is_same_file and opened.st_nlink == 1 and opened.st_size >= 1):
+        return False
+    if os.name != "posix":
+        return True
+    return opened.st_uid == os.getuid() and stat.S_IMODE(opened.st_mode) == 0o600
 
 
 def _write_private_file(path: Path, body: bytes) -> None:

@@ -177,18 +177,30 @@ def _entry_problem(server_id: str, entry: object) -> str | None:
         return "mcp_remote_unsupported"
     if set(entry) - _SERVER_KEYS:
         return "mcp_server_field_unsupported"
+    return _launch_fields_problem(entry)
+
+
+def _launch_fields_problem(entry: dict[str, object]) -> str | None:
+    """启动字段的第一个问题码：`command`须是非空白文本，`args`须是文本列表，`env`须是
+    变量名合规、值为文本的对象；`args`与`env`缺省时分别视为空列表与空对象。
+    """
     command = entry.get("command")
     arguments, environment = entry.get("args", []), entry.get("env", {})
     if not isinstance(command, str) or not command.strip():
         return "mcp_command_missing"
     if not isinstance(arguments, list) or not all(isinstance(item, str) for item in arguments):
         return "mcp_args_invalid"
-    if not isinstance(environment, dict) or not all(
-        isinstance(name, str) and _ENV_NAME.fullmatch(name) and isinstance(value, str)
-        for name, value in environment.items()
-    ):
+    if not _is_environment_mapping(environment):
         return "mcp_env_invalid"
     return None
+
+
+def _is_environment_mapping(environment: object) -> bool:
+    """判断`env`是否是对象，且每个键都是合规的环境变量名（`_ENV_NAME`）、每个值都是文本。"""
+    return isinstance(environment, dict) and all(
+        isinstance(name, str) and _ENV_NAME.fullmatch(name) is not None and isinstance(value, str)
+        for name, value in environment.items()
+    )
 
 
 def _expand(value: str, environ: Mapping[str, str], references: set[str]) -> str:

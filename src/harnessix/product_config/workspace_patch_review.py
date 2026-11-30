@@ -73,8 +73,15 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
     ) -> TrustedActionReview:
         """实现`TrustedActionReviewProvider.review`：保存Patch事务，把完整Diff发布为审批Artifact。
 
-        准备事务被拒绝（基准摘要不符、没有变化或其他准备错误）时，在异常上记下本计划的标识后原样
-        抛出，供上层确认这次拒绝来自本计划的准备阶段、调用没有执行。
+        步骤：
+        1. 检查取消，再要求Route处于`pending_approval`、工具与调用一致、计划标识就是本次调用的
+           计划标识（`_require_route_of_call`）；
+        2. 按严格合同解析调用参数；
+        3. 让Planner准备并保存精确事务；
+        4. 发布完整Diff（`publish_workspace_review`）。
+        第 3 步被拒绝（基准摘要不符、没有变化或其他准备错误）时，只有拒绝确实来自原准备路径
+        （由`is_workspace_patch_*`判断），才在异常上记下本计划的标识（无变化时再记下文件序号），
+        然后原样抛出；上层据此确认这次拒绝来自本计划的准备阶段、调用没有执行。
 
         Raises:
             KernelError: `trusted_action_review_invalid`，Route不在待批准状态、与本次调用不是
@@ -83,13 +90,7 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
                 `WorkspacePatchNoChangeError`或`WorkspacePatchPreparationError`。
         """
         cancel.checkpoint()
-        if (
-            route.state != "pending_approval"
-            or call.tool != route.plan.binding.tool
-            or route.plan.execution.plan_id
-            != trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
-        ):
-            raise KernelError("trusted_action_review_invalid", "Action Review与Route不匹配")
+        _require_route_of_call(route, thread, turn, call)
         proposal = decode_workspace_patch_input(route.plan.invocation.arguments)
         try:
             record = self._planner.prepare(
@@ -102,24 +103,7 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
             raise
         except WorkspacePatchNoChangeError as error:
             if is_workspace_patch_no_change(error):
-                matching = tuple(
-                    (index, item)
-                    for index, item in enumerate(proposal.files)
-                    if normalize_workspace_path(item.path, route.plan.execution.workspace.platform)
-                    == error.unchanged_path
-                )
-                if len(matching) == 1:
-                    index, item = matching[0]
-                    if (
-                        item.operation == "replace"
-                        and item.expected_sha256 == error.unchanged_sha256
-                        and hashlib.sha256((item.content or "").encode("utf-8")).hexdigest()
-                        == error.unchanged_sha256
-                        and item.mode == error.unchanged_mode
-                    ):
-                        # 只绑定原Mutation已拒绝的唯一replace，不推断批内其他项也无变化。
-                        error.review_plan_id = route.plan.execution.plan_id
-                        error.file_index = index
+                _bind_unchanged_replace(error, proposal, route)
             raise
         except WorkspacePatchPreparationError as error:
             if is_workspace_patch_preparation_error(error):
@@ -136,6 +120,54 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
             self._artifacts,
             self._workspace_scope,
         )
+
+
+def _require_route_of_call(
+    route: ActionRouteSnapshot, thread: Thread, turn: Turn, call: ToolCallContent
+) -> None:
+    """要求Route正等待批准，且就是这次工具调用的Route。
+
+    条件：`route.state`是`pending_approval`；调用的工具与Route绑定的工具相同；Route的计划标识等于
+    按Thread、Turn与调用算出的调用标识。任一条不成立时抛出`trusted_action_review_invalid`。
+    """
+    if (
+        route.state != "pending_approval"
+        or call.tool != route.plan.binding.tool
+        or route.plan.execution.plan_id
+        != trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
+    ):
+        raise KernelError("trusted_action_review_invalid", "Action Review与Route不匹配")
+
+
+def _bind_unchanged_replace(
+    error: WorkspacePatchNoChangeError, proposal: WorkspacePatchInput, route: ActionRouteSnapshot
+) -> None:
+    """把“没有变化”的拒绝绑定到本计划里唯一对应的那一个`replace`文件项。
+
+    只有同时满足以下条件才在`error`上记下计划标识与文件序号：规范化后路径等于
+    `error.unchanged_path`的文件项恰好一个；它是`replace`；它声明的基准摘要、它的新内容的
+    SHA-256都等于`error.unchanged_sha256`；它的权限等于`error.unchanged_mode`。否则不改动`error`。
+    """
+    platform = route.plan.execution.workspace.platform
+    matching = tuple(
+        (index, item)
+        for index, item in enumerate(proposal.files)
+        if normalize_workspace_path(item.path, platform) == error.unchanged_path
+    )
+    if len(matching) != 1:
+        return
+    index, item = matching[0]
+    is_rejected_replace = (
+        item.operation == "replace"
+        and item.expected_sha256 == error.unchanged_sha256
+        and hashlib.sha256((item.content or "").encode("utf-8")).hexdigest()
+        == error.unchanged_sha256
+        and item.mode == error.unchanged_mode
+    )
+    if is_rejected_replace:
+        # 只绑定原Mutation已拒绝的唯一replace，不推断批内其他项也无变化。
+        error.review_plan_id = route.plan.execution.plan_id
+        error.file_index = index
 
 
 async def publish_workspace_review(
