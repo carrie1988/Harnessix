@@ -162,10 +162,6 @@
       "max_lines": 150,
       "max_decision_complexity": 0
     },
-    "harnessix.models._history:messages_for": {
-      "max_lines": 79,
-      "max_decision_complexity": 25
-    },
     "harnessix.models.anthropic:AnthropicProvider": {
       "max_lines": 141,
       "max_decision_complexity": 0
