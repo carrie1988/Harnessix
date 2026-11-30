@@ -2,7 +2,6 @@
 
 超过上限的Tool Result必须在首次提交时已绑定完整Artifact，视图换成预览加引用；已冻结的决定在之后的
 步骤与重放里逐项核对，结果、调用、决定与策略的内容都没变时复用进程内的核对结果（`model_view_memo`）。
-没有模型历史检查记录的旧Turn里的结果不能改换成引用：模型已经看过原文。
 
 不负责：写入Artifact、发布决定事件、Compaction窗口（`compaction_window`）。
 """
@@ -376,29 +375,26 @@ def _new_decision(
     item: Item,
     call: ToolCallContent | ToolCallRejectionContent,
     policy: ToolResultViewPolicy,
-    *,
-    legacy: bool,
 ) -> tuple[ToolResultViewDecision, ToolResultContent]:
-    """为首次进入模型历史的结果新建视图决定与视图正文；legacy结果超限时不能替换，直接失败。
+    """为首次进入模型历史的结果新建视图决定与视图正文。
 
     流程：
     1. 计算公开字段的规范JSON（来源）；来源字节数不超过`policy.max_inline_utf8_bytes`时取`inline`
        策略，视图就是原结果副本；
-    2. 超过上限时，legacy结果直接失败；否则换成Artifact引用视图（`_replacement`）；
+    2. 超过上限时换成Artifact引用视图（`_replacement`）；
     3. 视图的规范JSON也不能超过上限；最后记录来源与视图的摘要和字节数、Artifact绑定与替换输出。
 
     Args:
         item: 首次进入模型历史的Tool Result Item。
         call: 结果对应的调用或目录拒绝。
         policy: 当前视图策略，其上限写入决定。
-        legacy: 为真表示结果属于旧Turn（模型已看过原文），只能取`inline`策略。
 
     Returns:
         （新决定, 视图正文）。
 
     Raises:
-        KernelError: `context_tool_result_decision_mismatch`，legacy结果超限；
-            `context_tool_result_unsupported`，引用视图仍超过上限；以及`_replacement`、`_bindings`的错误。
+        KernelError: `context_tool_result_unsupported`，引用视图仍超过上限；以及`_replacement`、
+            `_bindings`的错误。
     """
     assert isinstance(item.content, ToolResultContent)
     content = item.content
@@ -410,12 +406,8 @@ def _new_decision(
         view = content.model_copy(deep=True)
         strategy: Literal["inline", "artifact_reference"] = "inline"
         replacement_output = None
-    # 2. 超限：旧Turn的结果模型已看过原文，不能事后换成引用。
+    # 2. 超限：换成预览加完整结果Artifact引用。
     else:
-        if legacy:
-            raise KernelError(
-                "context_tool_result_decision_mismatch", "旧历史没有替换证据，不能改变已见模型前缀"
-            )
         view = _replacement(content, source_sha256, len(source), bindings)
         strategy = "artifact_reference"
         replacement_output = view.output
@@ -711,29 +703,24 @@ def _supplied_decision(
     supplied: dict[UUID, ToolResultViewDecision],
     item: Item,
     policy: ToolResultViewPolicy,
-    *,
-    legacy: bool,
 ) -> ToolResultViewDecision:
-    """取出随事件提交的新决定；它必须存在、绑定当前上限，且不重新裁剪旧历史。
+    """取出随事件提交的新决定；它必须存在且绑定当前上限。
 
     Args:
         supplied: 尚未取用的提交决定；取出的决定从中删除（原地修改）。
         item: 没有冻结决定的Tool Result Item。
         policy: 当前视图策略。
-        legacy: 为真表示结果属于旧Turn，决定只能是`inline`。
 
     Returns:
         该结果的提交决定（尚未与事实核对，由`_frozen_view`核对）。
 
     Raises:
-        KernelError: `context_tool_result_decision_mismatch`，没有该结果的提交决定、决定的上限与
-            当前策略不同，或旧Turn结果的决定不是`inline`。
+        KernelError: `context_tool_result_decision_mismatch`，没有该结果的提交决定，或决定的上限与
+            当前策略不同。
     """
     decision = supplied.pop(item.item_id, None)
     if decision is None or decision.limit_utf8_bytes != policy.max_inline_utf8_bytes:
         raise KernelError("context_tool_result_decision_mismatch", "缺少新结果决定或预算错绑")
-    if legacy and decision.strategy != "inline":
-        raise KernelError("context_tool_result_decision_mismatch", "旧历史不可重新裁剪")
     return decision
 
 
@@ -762,7 +749,7 @@ def prepare_model_history_items(
        历史、视图历史与所用决定的摘要。
 
     Args:
-        thread: 提供已冻结决定、Fork继承信息与旧Turn判定的Thread。
+        thread: 提供已冻结决定与Fork继承信息的Thread。
         source_history: 要准备的历史，例如窗口来源或Fork边界之前的历史。
         model_step: 写入检查记录的模型步骤。
         policy: 视图策略。
@@ -782,13 +769,11 @@ def prepare_model_history_items(
     # 1～2. 上限检查与决定收集。
     fingerprints, facts = _bounded_sources(source_history)
     decisions_by_item = _prior_decisions_by_item(thread)
-    legacy_ids = _legacy_item_ids(thread)
     supplied = _supplied_decisions_by_item(decisions, decisions_by_item)
     assembler = _HistoryViewAssembler(
         policy,
         decisions_by_item,
         supplied,
-        legacy_ids,
         is_creating_decisions=decisions is None,
         detached=detached,
     )
@@ -835,25 +820,6 @@ def _prior_decisions_by_item(thread: Thread) -> dict[UUID, ToolResultViewDecisio
     return decisions_by_item
 
 
-def _legacy_item_ids(thread: Thread) -> set[UUID]:
-    """旧Turn里全部Item的ID：已经调用过模型（`model_steps`大于 0）却没有任何模型历史检查记录的Turn。
-
-    这些Turn的结果模型已经看过原文，`_new_decision`与`_supplied_decision`只允许它们取`inline`策略。
-
-    Args:
-        thread: 当前Thread，提供活跃Turn与Session事实。
-
-    Returns:
-        旧Turn里全部Item的ID。
-    """
-    return {
-        item.item_id
-        for turn in thread.turns
-        if turn.model_steps > 0 and not turn.model_history_inspections
-        for item in turn.items
-    }
-
-
 def _supplied_decisions_by_item(
     decisions: tuple[ToolResultViewDecision, ...] | None,
     decisions_by_item: dict[UUID, ToolResultViewDecision],
@@ -898,7 +864,6 @@ class _HistoryViewAssembler:
         policy: ToolResultViewPolicy,
         decisions_by_item: dict[UUID, ToolResultViewDecision],
         supplied: dict[UUID, ToolResultViewDecision],
-        legacy_ids: set[UUID],
         *,
         is_creating_decisions: bool,
         detached: bool,
@@ -909,14 +874,12 @@ class _HistoryViewAssembler:
             policy: 视图策略。
             decisions_by_item: 已冻结的决定。
             supplied: 随事件提交的新决定；取用的决定会从中删除。
-            legacy_ids: 旧Turn里的Item ID（见`_legacy_item_ids`）。
             is_creating_decisions: 为真时为没有决定的结果新建决定。
             detached: 为假时未改写的视图Item就是原Item本身。
         """
         self.policy = policy
         self._decisions_by_item = decisions_by_item
         self._supplied = supplied
-        self._legacy_ids = legacy_ids
         self._is_creating_decisions = is_creating_decisions
         self._detached = detached
         self._policy_fingerprint = content_fingerprint(policy)
@@ -983,9 +946,7 @@ class _HistoryViewAssembler:
         Raises:
             KernelError: `_new_decision`的错误。
         """
-        decision, content = _new_decision(
-            item, call, self.policy, legacy=item.item_id in self._legacy_ids
-        )
+        decision, content = _new_decision(item, call, self.policy)
         self.created.append(decision)
         view, encoded = _view_item(item, content)
         self.used_json.append(_canonical(decision.model_dump(mode="json")))
@@ -1016,9 +977,7 @@ class _HistoryViewAssembler:
         """
         is_fresh = decision is None
         if decision is None:
-            decision = _supplied_decision(
-                self._supplied, item, self.policy, legacy=item.item_id in self._legacy_ids
-            )
+            decision = _supplied_decision(self._supplied, item, self.policy)
         view, verified = _frozen_view(
             item,
             call,

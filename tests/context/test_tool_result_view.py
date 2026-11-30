@@ -151,7 +151,7 @@ def test_inline_decision_cannot_be_replaced_by_smaller_policy():
     assert error.value.code == "context_tool_result_decision_mismatch"
 
 
-@pytest.mark.parametrize("mode", ["incomplete", "invalid", "extra", "legacy"])
+@pytest.mark.parametrize("mode", ["incomplete", "invalid", "extra"])
 def test_unsafe_replacements_are_rejected(mode):
     thread = sample("x" * 10000, archived=True, complete=mode != "incomplete")
     output = thread.turns[0].items[-1].content.output
@@ -159,8 +159,6 @@ def test_unsafe_replacements_are_rejected(mode):
         output["artifact"]["size_bytes"] = "10000"
     elif mode == "extra":
         output["status"] = "must not disappear"
-    elif mode == "legacy":
-        thread = with_turn(thread, model_steps=1)
     with pytest.raises(KernelError) as error:
         prepared(thread)
     assert (
@@ -169,16 +167,8 @@ def test_unsafe_replacements_are_rejected(mode):
             "incomplete": "context_tool_result_artifact_incomplete",
             "invalid": "context_tool_result_artifact_invalid",
             "extra": "context_tool_result_unsupported",
-            "legacy": "context_tool_result_decision_mismatch",
         }[mode]
     )
-
-
-def test_legacy_small_result_is_frozen_inline_and_not_retroactively_rewritten():
-    thread = with_turn(sample("already seen", archived=True), model_steps=1)
-    result = prepared(thread)
-    assert result.new_decisions[0].strategy == "inline"
-    assert prepared(thread, decisions=result.new_decisions) == result
 
 
 @pytest.mark.parametrize(

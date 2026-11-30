@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 26
+version: 27
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -15,6 +15,7 @@ related_adrs:
   - docs/adr/0059-compaction-attempt-ledger-and-purpose-costs.md
   - docs/adr/0155-model-view-item-reuse.md
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
 related_tests:
   - tests/tools/test_grep_snapshot_runtime.py
   - tests/context/test_planning_anchors.py
@@ -34,6 +35,15 @@ related_tests:
   - tests/product_config/test_agent_context.py
 supersedes: []
 ---
+
+## 当前增量：删除模型历史视图里的旧数据兼容（ADR 0200）
+
+- 删除“旧Turn”路径：调用过模型却没有模型历史检查记录的Turn（`ModelHistoryPrepared`之前的版本写下）
+  不再特殊对待，`_legacy_item_ids`与`_new_decision`、`_supplied_decision`的`legacy`参数一并删除。当前
+  每个模型步骤之前都记录检查记录，这类Turn只出现在较早版本的会话里，那些会话由启动前的旧数据检查拒绝。
+- 删除旧效果证据的处理：`ToolResultArtifactBinding.purpose`去掉`process_output`、`batch_effect`；带受管
+  Patch或旧Process效果的结果超限时“不能替换”的分支随这些效果字段的拒绝一起删除（Thread合同已拒绝它们）。
+- 详细的分批计划见[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节。
 
 ## 可选预测试Context装配
 
@@ -640,6 +650,7 @@ Context只在Session已持久引用且Artifact Store重新验证Thread、Workspa
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 27 | ADR 0200删除兼容 | 2026-11-30 | 模型历史视图删除旧Turn路径与`process_output`、`batch_effect`用途；只认当前格式的Tool Result效果证据 |
 | 25 | ADR 0182增量 | 2026-11-28 | 主动压缩的摘要第一次被输出上限截断后不退避，下一步改用写明输出容量的请求重试；写短的请求再被截断才按历史增长退避（实现见[Agent模块](agent.md)） |
 | 24 | ADR 0155增量 | 2026-11-16 | 模型视图按内容指纹复用逐Item的核对与序列化；只用来比对的视图不拷贝（`detached=False`）；请求字节、事件、摘要与校验结论不变（自`feat/r2-ctxprep`移植，原分支上为第18版） |
 | 23 | `3e2f83d8` 增量 | 2026-11-15 | 工具结果视图按整仓库Glob输出（`WholeRepositoryGlobOutput`，统计可超过10,000个条目）识别`paths`预览，存档引用照旧只省略`paths`（ADR 0165，Beta Issue #35） |
