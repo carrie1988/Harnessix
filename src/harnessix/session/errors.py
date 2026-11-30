@@ -11,7 +11,19 @@ from harnessix.domain.errors import KernelError
 
 @contextmanager
 def storage_errors() -> Iterator[None]:
-    """将驱动和文件系统失败收敛为稳定错误，不向上暴露路径、SQL 或原始异常文本。"""
+    """把驱动与文件系统失败收敛为稳定的`KernelError`，不向上暴露路径、SQL或原始异常文本。
+
+    映射规则：`sqlite3.Error`按扩展错误码的低8位分类——`SQLITE_BUSY`、
+    `SQLITE_LOCKED`为`storage_busy`（可重试，提示按原请求ID重试）；`SQLITE_FULL`为`storage_full`；
+    `SQLITE_CORRUPT`、`SQLITE_NOTADB`为`database_corrupt`；其余为`storage_unavailable`。
+    `OSError`一律为`storage_unavailable`。`KernelError`等其他异常原样穿过。
+
+    Yields:
+        无值；只包住一段访问存储的代码。
+
+    Raises:
+        KernelError: 上述映射后的错误；原异常不作为`__cause__`保留。
+    """
     try:
         yield
     except sqlite3.Error as error:

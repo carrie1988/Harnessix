@@ -13,11 +13,18 @@ from pydantic import BaseModel
 
 
 def identical(left: object, right: object) -> bool:
-    """两侧逐层类型相同、取值相等，模型字段与字典键的顺序也相同。
+    """判断两个值是否严格相同：逐层类型相同、取值相等，模型字段与字典键的顺序也相同。
 
-    比==更严：StrEnum与str、True与1、列表与元组、-0.0与0.0、不同的时区对象都算不同，因为它们在后续
-    处理或重新序列化时可能表现不同。模型“显式赋值过的字段”集合不比较：它不进入默认序列化，产品代码
-    也不读取。用显式栈遍历，不受嵌套深度的递归上限影响。
+    比`==`更严：StrEnum与str、True与1、列表与元组、-0.0与0.0、不同的时区对象都算不同，
+    因为它们在后续处理或重新序列化时可能表现不同。模型“显式赋值过的字段”集合不比较：
+    它不进入默认序列化，产品代码也不读取。用显式栈遍历，不受嵌套深度的递归上限影响。
+
+    Args:
+        left: 一侧的值，通常是写入方归约出的Thread或解析得到的Thread。
+        right: 另一侧的值。
+
+    Returns:
+        两侧严格相同时返回真；发现任何差异时返回假。
     """
     pending: list[tuple[object, object]] = [(left, right)]
     while pending:
@@ -47,7 +54,16 @@ def identical(left: object, right: object) -> bool:
 
 
 def _same_leaf(a: object, b: object) -> bool:
-    """同类型的叶子值：浮点数连符号与NaN一起比，带时区的时间连时区对象的类型与偏移一起比。"""
+    """比较两个同类型的叶子值：浮点数连符号与NaN一起比，带时区的时间连时区对象的类型、
+    偏移与ISO文本一起比，其他类型用`==`。
+
+    Args:
+        a: 一侧的叶子值。
+        b: 另一侧的叶子值，调用方保证类型与`a`相同。
+
+    Returns:
+        相同时返回真，否则返回假；两个NaN视为相同。
+    """
     if isinstance(a, float):
         assert isinstance(b, float)
         if math.isnan(a) or math.isnan(b):
