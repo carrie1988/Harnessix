@@ -17,6 +17,7 @@ from harnessix.product_ui.approval_rules import (
     CommandRules,
     load_rules,
     rules_path,
+    save_rules,
 )
 from harnessix.product_ui.interaction_screens import _remember_label
 from harnessix.product_ui.interactions import ApprovalBinding, PendingApproval
@@ -91,6 +92,18 @@ def test_a_remembered_prefix_is_saved_for_the_workspace_and_survives_restarts(
     assert load_rules(rules.store, "powershell") == ()
     if os.name == "posix":
         assert rules.store.stat().st_mode & 0o077 == 0
+
+
+def test_saving_rules_keeps_the_rules_of_the_other_shell(rules: CommandRules) -> None:
+    # 规则按Shell保存（ADR 0128）。0.10.0b63及以前save_rules只写当前Shell的条目，
+    # 另一种Shell保存的规则在下一次“以后不再询问”或approvals --remove时被丢掉。
+    save_rules(rules.store, "powershell", (("npm", "test"),))
+    rules.remember(("python", "-m", "unittest"))
+    assert load_rules(rules.store, "powershell") == (("npm", "test"),)
+    assert load_rules(rules.store, "posix") == (("python", "-m", "unittest"),)
+    save_rules(rules.store, "posix", ())
+    assert load_rules(rules.store, "powershell") == (("npm", "test"),)
+    assert load_rules(rules.store, "posix") == ()
 
 
 def test_a_damaged_rules_file_means_no_rules_not_a_crash(rules: CommandRules) -> None:

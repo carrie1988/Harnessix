@@ -242,7 +242,8 @@ supersedes: []
 ## 当前增量：沙箱外命令减少询问（ADR 0128，0.10.0b14）
 
 - 用户决定（2026-11-11）：Windows不做操作系统级沙箱，参考Claude Code减少询问。服务端策略不变，自动批准发生在交互客户端并写明原因；无人值守的`exec`不使用这些规则。
-- [`approval_rules.py`](../../src/harnessix/product_ui/approval_rules.py)：`CommandRules`绑定工作区与规则文件（工作区状态目录下的`approval-rules.json`，私有JSON，按Shell种类保存），`reason(cmd)`依次判断内置只读命令（文本判断见[产品配置模块设计](product-config.md)的`command_rules`，再把路径解析符号链接复核）和用户保存的前缀，`offer(cmd)`给出可以保存的前缀。只对`host_command.*`的进程审批生效。
+- [`approval_rules.py`](../../src/harnessix/product_ui/approval_rules.py)：`CommandRules`绑定工作区与规则文件（工作区状态目录下的`approval-rules.json`，私有JSON，按Shell种类保存），`reason(cmd)`依次判断内置只读命令（文本判断见[产品配置模块设计](product-config.md)的`command_rules`，再把路径解析符号链接复核）和用户保存的前缀，`offer(cmd)`给出可以保存的前缀。只对`host_command.*`的进程审批生效。`save_rules`只替换当前Shell的条目，
+  同一文件里其他Shell保存的条目原样保留（0.10.0b64起；此前保存或`approvals --remove`会把它们丢掉）。
 - [`ApprovalAutomation`](../../src/harnessix/product_ui/approval_automation.py)增加`command_rules`：`reason(pending)`返回自动批准的原因（本会话规则、只读命令、匹配保存的规则），`remember(pending)`在有可保存前缀时长期保存，否则沿用本会话的完全相同匹配。
 - 审批窗口第二个按钮的文案由模块函数`_remember_label`决定：修改类“批准并自动接受本会话的修改”，命令可保存规则时“批准并以后不再询问：<前缀> *”，否则“批准并在本会话允许相同操作”。`ProductController`接收`automation`并暴露`rule_offer`；F1帮助的条目选择合并为一次`current_error_help`调用，`InteractionPresenter`不增长。
 - [`approvals_cli.py`](../../src/harnessix/product_ui/approvals_cli.py)：`harnessix code approvals [工作区] [--remove 序号]`列出、撤销规则。

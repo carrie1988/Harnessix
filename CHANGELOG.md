@@ -7,6 +7,7 @@
 - `harnessix code doctor --probe-model` 遇到模型服务返回了意料之外的内容（例如模型列表是一个数组、`data` 为空值，或回复里没有消息）时，现在报告为一次失败的检查，而不是程序报错退出。三个平台相同
 - `harnessix config diagnose` 遇到旧格式（v1）的配置文件时，现在提示“需要先迁移”（`product_config_migration_required`），而不是笼统的“配置无效”，你可以直接运行 `harnessix config migrate`。三个平台相同
 - `~/.harnessix/mcp.json` 读不了（没有读权限，或者那个位置是一个目录）时，`harnessix mcp list`、`code doctor` 现在提示“mcp.json 无法读取”，而不是“不是合法 JSON”，免得你去改一个内容本来没问题的文件。三个平台相同
+- 同一个工作区状态目录被两种系统共用时（例如用 `HARNESSIX_PRODUCT_STATE_DIRECTORY` 指向共享目录，在 Windows 和 macOS/Linux 上都用），在一边选“以后不再询问”或用 `harnessix code approvals --remove` 撤销规则，不再把另一边保存的规则一起删掉
 
 ## 0.10.0b63（2026-11-29）
 
