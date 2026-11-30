@@ -12,6 +12,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, utc_now
 from harnessix.trusted_actions.contracts import (
     ALLOWED_ROUTE_TRANSITIONS,
+    ActionAuditEvent,
     ActionRouteSnapshot,
     ActionRouteState,
     ReconciliationConclusion,
@@ -79,12 +80,31 @@ class ActionTransitionCommitMixin:
             reconciliation=reconciliation,
             occurred_at=now,
         )
+        self._advance_projection(plan_id, current, event, now)
+        self._append_event(plan_id, event)
+        return self.load(plan_id)
+
+    def _advance_projection(
+        self,
+        plan_id: UUID,
+        current: ActionRouteSnapshot,
+        event: ActionAuditEvent,
+        now: datetime,
+    ) -> None:
+        """以CAS把Route投影改成`event`之后的状态、序号与最后事件摘要。
+
+        更新语句以投影当前的状态、序号与最后事件摘要为条件：读出`current`之后别的连接改过这一行
+        时，语句影响0行，迁移整体失败，不会覆盖别人的进度。
+
+        Raises:
+            KernelError: `action_route_conflict`，更新影响的行数不是1。
+        """
         updated = self._db.execute(
             "UPDATE action_route_snapshots SET state = ?, sequence = ?, "
             "last_event_digest = ?, updated_at = ? "
             "WHERE plan_id = ? AND state = ? AND sequence = ? AND last_event_digest = ?",
             (
-                target,
+                event.to_state,
                 event.sequence,
                 event.digest,
                 now.isoformat(),
@@ -96,6 +116,9 @@ class ActionTransitionCommitMixin:
         )
         if updated.rowcount != 1:
             raise KernelError("action_route_conflict", "Action状态并发变化")
+
+    def _append_event(self, plan_id: UUID, event: ActionAuditEvent) -> None:
+        """把审计事件追加到哈希链末尾；`(plan_id, sequence)`与摘要的唯一约束拒绝重复追加。"""
         self._db.execute(
             "INSERT INTO action_audit_events VALUES (?, ?, ?, ?)",
             (
@@ -105,7 +128,6 @@ class ActionTransitionCommitMixin:
                 event.model_dump_json(warnings="error"),
             ),
         )
-        return self.load(plan_id)
 
 
 class ActionTransitionStoreMixin(ActionTransitionCommitMixin):

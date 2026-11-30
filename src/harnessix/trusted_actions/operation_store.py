@@ -60,6 +60,12 @@ def initialize_action_operation_schema(database: sqlite3.Connection) -> None:
     )
 
 
+# Operation期限的上限：自Claim起最多86400秒（24小时）。
+_MAX_OPERATION_TIMEOUT_SECONDS = 86400
+# 同一计划同一阶段的尝试上限；与`ActionRouteOperation.attempt`字段和表约束的上限128相同。
+_MAX_OPERATION_ATTEMPT_COUNT = 128
+
+
 class ActionOperationStoreSupport:
     """声明Operation切片依赖的Action Audit内部能力。"""
 
@@ -104,7 +110,7 @@ class ActionOperationClaimMixin(ActionOperationStoreSupport):
         *,
         phase: ActionOperationPhase,
         timeout_seconds: float,
-        max_attempts: int = 128,
+        max_attempts: int = _MAX_OPERATION_ATTEMPT_COUNT,
     ) -> ClaimedActionOperation:
         """为一次执行或对账取得Operation，并把Route原子迁入`running`或`reconciling`。
 
@@ -127,7 +133,9 @@ class ActionOperationClaimMixin(ActionOperationStoreSupport):
                 `action_route_conflict`Route不在预期状态；宿主所有权失效时见`runtime_owner`。
         """
 
-        if not 0 < timeout_seconds <= 86400 or not 1 <= max_attempts <= 128:
+        is_timeout_valid = 0 < timeout_seconds <= _MAX_OPERATION_TIMEOUT_SECONDS
+        is_attempt_limit_valid = 1 <= max_attempts <= _MAX_OPERATION_ATTEMPT_COUNT
+        if not is_timeout_valid or not is_attempt_limit_valid:
             raise KernelError("action_route_limits_invalid", "Action Route期限或尝试上限无效")
         token = os.urandom(32).hex()
         now = utc_now()
@@ -142,14 +150,7 @@ class ActionOperationClaimMixin(ActionOperationStoreSupport):
             if fence is None:
                 # 非产品测试Store仍获得可验证的进程内代次，不放宽操作租约合同。
                 fence = ActionRuntimeFence(generation=1, token="0" * 64, acquired_at=now)
-            row = self._db.execute(
-                "SELECT COALESCE(MAX(attempt), 0) FROM action_route_operations "
-                "WHERE plan_id = ? AND phase = ?",
-                (str(plan_id), phase),
-            ).fetchone()
-            attempt = int(row[0]) + 1
-            if attempt > max_attempts:
-                raise KernelError("action_reconciliation_exhausted", "Action对账尝试已经耗尽")
+            attempt = self._next_attempt(plan_id, phase, max_attempts)
             current = self.load(plan_id)
             operation = ActionRouteOperation(
                 operation_id=uuid4(),
@@ -168,28 +169,48 @@ class ActionOperationClaimMixin(ActionOperationStoreSupport):
                 executor_id=current.plan.binding.executor_id,
                 external_action_id=current.plan.external_action_id,
             )
-            self._db.execute(
-                "INSERT INTO action_route_operations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    str(operation.operation_id),
-                    str(plan_id),
-                    phase,
-                    attempt,
-                    operation.owner_generation,
-                    operation.owner_token_sha256,
-                    now.isoformat(),
-                    deadline.isoformat(),
-                    "active",
-                    None,
-                    None,
-                ),
-            )
+            self._insert_active_operation(operation)
             self._db.execute("COMMIT")
         except BaseException:
             if self._db.in_transaction:
                 self._db.execute("ROLLBACK")
             raise
         return ClaimedActionOperation(operation=operation, token=token)
+
+    def _next_attempt(self, plan_id: UUID, phase: ActionOperationPhase, max_attempts: int) -> int:
+        """在调用方的事务里分配该计划该阶段的下一个尝试序号（已用的最大序号加1，从1开始）。
+
+        Raises:
+            KernelError: `action_reconciliation_exhausted`，新序号超过`max_attempts`。
+        """
+        row = self._db.execute(
+            "SELECT COALESCE(MAX(attempt), 0) FROM action_route_operations "
+            "WHERE plan_id = ? AND phase = ?",
+            (str(plan_id), phase),
+        ).fetchone()
+        attempt = int(row[0]) + 1
+        if attempt > max_attempts:
+            raise KernelError("action_reconciliation_exhausted", "Action对账尝试已经耗尽")
+        return attempt
+
+    def _insert_active_operation(self, operation: ActionRouteOperation) -> None:
+        """在调用方的事务里写入一条`active`状态的Operation记录，完成码与完成时间为空。"""
+        self._db.execute(
+            "INSERT INTO action_route_operations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                str(operation.operation_id),
+                str(operation.plan_id),
+                operation.phase,
+                operation.attempt,
+                operation.owner_generation,
+                operation.owner_token_sha256,
+                operation.started_at.isoformat(),
+                operation.deadline.isoformat(),
+                "active",
+                None,
+                None,
+            ),
+        )
 
 
 class ActionOperationCompleteMixin(ActionOperationStoreSupport):
@@ -230,22 +251,7 @@ class ActionOperationCompleteMixin(ActionOperationStoreSupport):
             fence = self._assert_runtime_owner()
             if fence is not None and (operation.owner_generation != fence.generation):
                 raise KernelError("action_runtime_fence_lost", "Action操作Owner已经失效")
-            row = self._db.execute(
-                "SELECT owner_generation, owner_token_sha256, state FROM action_route_operations "
-                "WHERE operation_id = ? AND plan_id = ? AND phase = ? AND attempt = ?",
-                (
-                    str(operation.operation_id),
-                    str(operation.plan_id),
-                    operation.phase,
-                    operation.attempt,
-                ),
-            ).fetchone()
-            if row != (
-                operation.owner_generation,
-                operation.owner_token_sha256,
-                "active",
-            ) or operation.owner_token_sha256 != self._token_digest(claim.token):
-                raise KernelError("action_operation_stale", "Action操作能力已经失效")
+            self._require_active_operation(claim)
             self._transition_in_transaction(
                 operation.plan_id,
                 expected=expected,
@@ -270,6 +276,35 @@ class ActionOperationCompleteMixin(ActionOperationStoreSupport):
                 self._db.execute("ROLLBACK")
             raise
         return self.load(operation.plan_id)
+
+    def _require_active_operation(self, claim: ClaimedActionOperation) -> None:
+        """在调用方的事务里确认`claim`仍是这条Operation的有效能力。
+
+        条件全部成立才有效：库里这条Operation（按ID、计划、阶段与尝试序号查找）存在，记录的Owner
+        代次与Token摘要等于Claim时的值，状态仍是`active`；出示的Token的摘要等于记录的摘要。
+        只有Claim的持有者拿得到Token，所以别的调用方无法提交这条Operation的结论。
+
+        Raises:
+            KernelError: `action_operation_stale`，任一条件不成立（例如Operation已被后来的宿主
+                标为`interrupted`）。
+        """
+        operation = claim.operation
+        row = self._db.execute(
+            "SELECT owner_generation, owner_token_sha256, state FROM action_route_operations "
+            "WHERE operation_id = ? AND plan_id = ? AND phase = ? AND attempt = ?",
+            (
+                str(operation.operation_id),
+                str(operation.plan_id),
+                operation.phase,
+                operation.attempt,
+            ),
+        ).fetchone()
+        if row != (
+            operation.owner_generation,
+            operation.owner_token_sha256,
+            "active",
+        ) or operation.owner_token_sha256 != self._token_digest(claim.token):
+            raise KernelError("action_operation_stale", "Action操作能力已经失效")
 
 
 class ActionOperationRecoveryMixin(ActionOperationStoreSupport):
