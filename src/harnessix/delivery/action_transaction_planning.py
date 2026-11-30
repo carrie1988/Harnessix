@@ -36,10 +36,27 @@ def prepare_action_workspace_transaction(
     按Route冻结的快照代际选择规划器：带父目录历史的走`prepare_workspace_transaction_v2`，受
     `checkpoint`与`ACTION_PLANNING_READ_TIMEOUT_SECONDS`约束，并把父目录历史写入`transactions`
     的CAS；否则走`prepare_workspace_transaction`。两条路径都不保存事务。
+
+    Args:
+        route: Router冻结的计划；提供计划ID（作事务ID）、来源快照代际与平台。
+        root: Workspace根目录。
+        desired: 以规范路径为键的目标内容与权限。
+        transactions: 事务账本；第2代规划器经它写入和读取Blob。
+        checkpoint: 调用方的取消与期限检查；`None`时只检查规划读取期限。第1代规划器不使用它，
+            也不受本函数的规划读取期限约束。
+
+    Returns:
+        规划好的事务（尚未保存为记录），创建时间取当前UTC时间。
+
+    Raises:
+        KernelError: 见`prepare_workspace_transaction`与`prepare_workspace_transaction_v2`。
+        ReadToolError: `timeout`，第2代规划超过`ACTION_PLANNING_READ_TIMEOUT_SECONDS`。
     """
+    # 整个规划共用一个读取期限，从这里开始计时。
     operation = ReadOperation(timeout_seconds=ACTION_PLANNING_READ_TIMEOUT_SECONDS)
 
     def check() -> None:
+        """先执行调用方的检查，再检查规划读取期限；任一方抛出的异常原样传出。"""
         if checkpoint is not None:
             checkpoint()
         operation.checkpoint()
