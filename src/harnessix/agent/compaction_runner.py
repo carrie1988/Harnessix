@@ -29,7 +29,7 @@ from harnessix.agent.compaction_summary_request import (
 from harnessix.agent.kernel_services import KernelServices
 from harnessix.agent.model_history_runtime import (
     PROACTIVE_SKIPPABLE,
-    SUMMARY_TRUNCATED,
+    SUMMARY_TOO_LONG,
     PreparedHistoryStep,
     compaction_backed_off,
     history_utf8_bytes,
@@ -160,8 +160,8 @@ class CompactionCoordinator:
     生命周期：`AgentRuntime.__init__`创建一次，随Runtime存续。
     所有权：独占主动压缩的调度状态——`_compaction_backoff`（Turn→被跳过时的历史字节数）、
     `_isolated_summary_turns`（此后改用独立摘要请求的Turn）、`_concise_summary_turns`（此后
-    摘要请求要求写短的Turn）。三者只在内存里、只用于调度，不进入事件；进程重启后清空，
-    最坏结果是多尝试一次压缩。压缩账本本身是Session里的持久事实。
+    摘要请求要求写短的Turn：有摘要被截断或超过字节预留过）。三者只在内存里、只用于调度，不进入
+    事件；进程重启后清空，最坏结果是多尝试一次压缩。压缩账本本身是Session里的持久事实。
     并发：同一Turn的方法由驱动该Turn的单个Task顺序调用；不同Turn可以并发，调度状态按Turn
     分键、互不影响。方法在内部取Thread锁，调用方不得已持有该锁。
     不负责：消费主模型的流、执行工具、终结Turn；Turn终结时未结算的压缩记录由
@@ -181,7 +181,8 @@ class CompactionCoordinator:
         self._compaction_backoff: dict[UUID, int] = {}
         # 共用前缀的摘要请求里模型调用过工具的Turn：本轮之后的压缩改用独立请求（ADR 0167）。
         self._isolated_summary_turns: set[UUID] = set()
-        # 有摘要被输出上限截断过的Turn：本轮之后的摘要请求写明容量并要求写短（ADR 0182）。
+        # 有摘要被输出上限截断或超过字节预留过的Turn：本轮之后的摘要请求写明容量并要求写短
+        # （ADR 0182）。
         self._concise_summary_turns: set[UUID] = set()
 
     async def prepare_model_history(
@@ -249,8 +250,8 @@ class CompactionCoordinator:
                 except KernelError as error:
                     if reactive_compaction_required or error.code not in PROACTIVE_SKIPPABLE:
                         raise
-                    # 规划失败不留记录；摘要截断或没有正文的记录已按失败关闭且用量已记账。
-                    # 本步保留原历史继续，不重复规划同一步。
+                    # 规划失败不留记录；摘要截断、超过字节预留或没有正文的记录已按失败关闭且
+                    # 用量已记账。本步保留原历史继续，不重复规划同一步。
                     self._record_skipped_compaction(turn_id, error.code, prepared)
                     thread = await services.store.get_thread(thread_id)
                 else:
@@ -275,9 +276,9 @@ class CompactionCoordinator:
     ) -> bool:
         """主动压缩本步暂不规划：按历史增长的退避仍然有效，或写短的重试要等到下一步（ADR 0182）。
 
-        每个主步骤之前至多一次摘要请求（require_summary_slot与Reducer都这样核对），摘要第一次被
-        截断后的重试因此不在同一步发出。那一次不记退避点，这里挡住同一步里因Session变化而
-        重新准备时的再次规划。
+        每个主步骤之前至多一次摘要请求（require_summary_slot与Reducer都这样核对），摘要第一次写得
+        太长（被截断或超过字节预留）后的重试因此不在同一步发出。那一次不记退避点，这里挡住同一步里
+        因Session变化而重新准备时的再次规划。
 
         Args:
             thread: 本轮准备读取的Thread，用于按真实用量校准退避上限。
@@ -305,8 +306,9 @@ class CompactionCoordinator:
         """主动压缩被跳过后记下调度事实（只在内存里）：之后的摘要请求形态，以及何时再试。
 
         - 摘要请求里调用了工具：本Turn之后改用独立请求（ADR 0167）。
-        - 摘要被输出上限截断：本Turn之后的摘要请求写明容量并要求写短（ADR 0182）。本Turn第一次
-          截断不记退避点，下一步就再试；已经写短的请求再次截断时与其余情况一样退避。
+        - 摘要写得太长（被输出上限截断，或超过字节预留，见`SUMMARY_TOO_LONG`）：本Turn之后的
+          摘要请求写明容量并要求写短（ADR 0182）。本Turn第一次不记退避点，下一步就再试；已经写短的
+          请求再次写得太长时与其余情况一样退避。
         - 其余情况：历史再增长四分之一前不再规划。
 
         Args:
@@ -316,7 +318,7 @@ class CompactionCoordinator:
         """
         if code == SUMMARY_TOOL_CALL:
             self._isolated_summary_turns.add(turn_id)
-        if code == SUMMARY_TRUNCATED:
+        if code in SUMMARY_TOO_LONG:
             first = turn_id not in self._concise_summary_turns
             self._concise_summary_turns.add(turn_id)
             if first:
@@ -345,7 +347,7 @@ class CompactionCoordinator:
             model_step: 摘要之后将要发起的主模型步骤号。
             token: 当前Turn的取消令牌，用于共用前缀形态的Context准备。
             shared_prefix: 先尝试沿用主请求前缀的形态。
-            concise: 本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
+            concise: 本Turn有摘要被截断或超过字节预留过，请求写明容量并要求写短（ADR 0182）。
 
         Returns:
             共用前缀形态的请求；该形态不成立（Context准备失败或剩余预算放不下）或
@@ -802,7 +804,7 @@ class CompactionCoordinator:
             prepared_history: 本步的模型历史，先核对其中的Artifact引用。
             token: 取消令牌。
             shared_prefix: 主动压缩时摘要请求沿用主请求的前缀（ADR 0167）。
-            concise: 本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
+            concise: 本Turn有摘要被截断或超过字节预留过，请求写明容量并要求写短（ADR 0182）。
 
         Returns:
             窗口激活后的Thread投影。

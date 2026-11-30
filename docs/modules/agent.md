@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 84
+version: 85
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -59,6 +59,13 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：摘要超过字节预留按截断处理（ADR 0182第2版）
+
+- [`summary_stream`](../../src/harnessix/agent/summary_stream.py)：正文的UTF-8字节超过预留时不再中断读取，丢弃已收到的正文（`_SummaryStreamState.is_over_reserve`），照常读完流让这次尝试的用量与终态落账，在响应终态处报`context_compaction_summary_overflow`。
+- [`model_history_runtime.SUMMARY_TOO_LONG`](../../src/harnessix/agent/model_history_runtime.py)包含被截断与超过字节预留两种，都在`PROACTIVE_SKIPPABLE`里；`CompactionCoordinator._record_skipped_compaction`对两者同样处理：本Turn第一次不退避、下一步写短重试，写短的请求再写得太长才退避。被动压缩仍以原错误结束本轮。
+- 摘要Item完整投影超过预留（`validate_compaction`）用同一错误码，同样按截断处理；重放持久事实时的超出仍是完整性失败（Reducer报`invalid_event`）。
+- 错误码、账本事件、记账、校验、激活与发给模型的文字不变。回归见`tests/agent/test_concise_summary_retry.py`。
 
 ## 当前增量：主请求的输出上限只取Context Planner预留的Token
 
@@ -1231,6 +1238,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 85 | ADR 0182第2版增量 | 2026-11-30 | 摘要超过字节预留与被截断同样处理：摘要流读完再拒绝、用量照常记账，主动压缩跳过并在下一步写短重试（`SUMMARY_TOO_LONG`） |
 | 84 | 输出上限取值修复 | 2026-11-30 | 有Context Planner时主请求的输出上限只取`reserved_output_tokens`，`max_output_chars`（字符数）不再压低它；未配置Planner的内核用法不变 |
 | 83 | ADR 0179增量 | 2026-11-28 | 提案阶段的Patch结构修复：delete条目多带的`content`与任意`mode`去掉（`call_repair._repair_patch_file`；带值的`edits`不改，照常拒绝）；`AgentRuntime.__init__`的五个布尔开关改用`_switch`统一校验，错误码与说明不变 |
 | 82 | ADR 0180增量 | 2026-11-28 | `limits_notice`：Turn首个请求之前写上限说明（时限、调用上限、到上限即中止且没有最终答复）；开启后预算关口说明在没有`history_notes`时也落为历史；最后一个关口写明后果；不做自动收尾 |

@@ -35,6 +35,13 @@ from harnessix.thread.models import Thread
 SUMMARY_TRUNCATED = "provider_summary_truncated"
 # 摘要请求正常结束却没有正文（思考模型只推理、不作答）：同样用量已对账、窗口未激活。
 SUMMARY_EMPTY = "provider_summary_empty"
+# 摘要写得超过字节预留：正文的UTF-8字节超过预留（`summary_stream`读完流后在响应终态处报出），或
+# 完整投影（JSON转义与摘要Item封套）超过预留（`context.compaction.validate_compaction`）。两处都在
+# 摘要尝试结束、用量已对账之后报出，窗口未激活。
+SUMMARY_OVERFLOW = "context_compaction_summary_overflow"
+# 模型把摘要写得太长的两种结果：被输出上限截断，或超过字节预留。主动压缩遇到它们时按ADR 0182处理：
+# 本Turn第一次不退避、下一步改用写明容量的请求，之后再遇到才按历史增长退避。
+SUMMARY_TOO_LONG = frozenset({SUMMARY_TRUNCATED, SUMMARY_OVERFLOW})
 # 规划阶段判定本次无法压缩（尚未写入任何压缩记录）的错误码：固定项与近期完整组超过保留预算、
 # 没有可压缩前缀或缩减量不足、摘要来源超过摘要请求的输入预算。
 _PLANNING_INFEASIBLE = frozenset(
@@ -46,8 +53,9 @@ _PLANNING_INFEASIBLE = frozenset(
 )
 # 主动压缩遇到以下失败时，不压缩的原请求仍在窗口内：本步保留原历史继续，
 # 历史再增长 1/4 前不再触发；超窗触发的被动压缩仍按原错误终止。
-# 例外：本Turn第一次摘要截断不退避，下一步换成写短的请求再试一次（ADR 0182）。
-PROACTIVE_SKIPPABLE = _PLANNING_INFEASIBLE | {SUMMARY_TRUNCATED, SUMMARY_EMPTY, SUMMARY_TOOL_CALL}
+# 例外：本Turn第一次摘要写得太长（`SUMMARY_TOO_LONG`）不退避，下一步换成写短的请求再试一次
+# （ADR 0182）。
+PROACTIVE_SKIPPABLE = _PLANNING_INFEASIBLE | SUMMARY_TOO_LONG | {SUMMARY_EMPTY, SUMMARY_TOOL_CALL}
 # 退避增长比例的分子与分母（取自`SKIPPED_COMPACTION_GROWTH`，即 5/4）：历史达到跳过时的 5/4，
 # 也就是再增长四分之一之后，被跳过的主动压缩才重新规划。
 _BACKOFF_GROWTH_NUMERATOR, _BACKOFF_GROWTH_DENOMINATOR = SKIPPED_COMPACTION_GROWTH
