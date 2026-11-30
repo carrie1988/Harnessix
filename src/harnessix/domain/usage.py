@@ -69,24 +69,27 @@ class UsageObservation(ContractModel):
         Raises:
             ValueError: 违反以上任一条。
         """
-        previous_is_final = previous.completeness == "complete"
-        if previous_is_final and self.completeness != "complete":
+        is_previous_final = previous.completeness == "complete"
+        if is_previous_final and self.completeness != "complete":
             raise ValueError("完整用量不可降级")
         for field in TOKEN_FIELDS:
             before, after = getattr(previous, field), getattr(self, field)
             if before is None:
                 continue
-            # 已知计数丢失或减小都是回退；完整用量的计数是终值，连增大也不允许。
-            if after is None or after < before or (previous_is_final and after != before):
+            # 已知计数变为未知或变小都是回退；`previous`是完整用量时它的计数是终值，增大也不允许。
+            if after is None or after < before or (is_previous_final and after != before):
                 raise ValueError("累计用量回退或修改了已知终值")
 
 
 def _check_completeness(usage: UsageObservation) -> None:
-    """完整度与计数是否相符：未知不带计数，部分或完整至少一项计数，完整必须有输入与输出总量。"""
-    known = any(getattr(usage, field) is not None for field in TOKEN_FIELDS)
-    if usage.completeness == "unknown" and known:
+    """检查完整度与计数相符，不符时抛出`ValueError`。
+
+    `unknown`不带任何计数；`partial`与`complete`至少有一项计数；`complete`必须有输入与输出总量。
+    """
+    has_counts = any(getattr(usage, field) is not None for field in TOKEN_FIELDS)
+    if usage.completeness == "unknown" and has_counts:
         raise ValueError("未知用量不得填零或其他计数")
-    if usage.completeness != "unknown" and not known:
+    if usage.completeness != "unknown" and not has_counts:
         raise ValueError("部分/完整用量必须有观测")
     if usage.completeness == "complete" and (
         usage.input_tokens is None or usage.output_tokens is None
@@ -95,7 +98,11 @@ def _check_completeness(usage: UsageObservation) -> None:
 
 
 def _check_input_partitions(usage: UsageObservation) -> None:
-    """输入总量已知时，已知分项（未缓存、缓存读取、缓存写入）之和不超过它，三项齐全时必须相等。"""
+    """检查输入分项与输入总量一致，不一致时抛出`ValueError`；输入总量未知时不检查。
+
+    已知的输入分项（未缓存、缓存读取、缓存写入）之和不超过输入总量；三项都已知时，三项之和
+    必须等于输入总量。
+    """
     if usage.input_tokens is None:
         return
     partitions = (
@@ -188,7 +195,11 @@ class ModelAttempt(ContractModel):
 
 
 def _check_finished_attempt(attempt: ModelAttempt) -> None:
-    """终态尝试必须有结束时间，且只有成功不带错误；成功还必须有完整用量、实际模型和响应ID。"""
+    """检查终态尝试记录自洽，不自洽时抛出`ValueError`。
+
+    终态尝试必须有结束时间；只有`completed`不带错误，其余终态必须带错误；`completed`还必须有
+    完整用量、实际模型和响应ID。
+    """
     is_completed = attempt.status == "completed"
     if attempt.finished_at is None or is_completed != (attempt.error is None):
         raise ValueError("模型尝试终态不完整")

@@ -133,38 +133,41 @@ class SmokeReport(ContractModel):
     @model_validator(mode="after")
     def validate_pass(self) -> Self:
         """`reason`为`passed`时，本场景的全部检查项必须同时成立，否则校验失败。"""
-        if self.reason == "passed" and not _scenario_checks_hold(self):
+        if self.reason == "passed" and not _is_fully_verified(self):
             raise ValueError("Smoke 通过必须满足全部场景检查")
         return self
 
 
-def expected_model_attempts(scenario: Scenario | None) -> int:
-    """本场景应发起的模型尝试次数：text一次，tool与approval两次（调用工具、再给出回答）。"""
+def count_expected_attempts(scenario: Scenario | None) -> int:
+    """返回场景应发起的模型尝试次数。
+
+    `text`场景为 1 次；`tool`与`approval`场景为 2 次：第 1 次调用工具，第 2 次给出回答。
+    """
     return 1 if scenario == "text" else 2
 
 
-def expected_tool_calls(scenario: Scenario | None) -> int:
-    """本场景应执行的工具调用次数：text不调用工具，tool与approval恰好调用一次。"""
+def count_expected_tool_calls(scenario: Scenario | None) -> int:
+    """返回场景应执行的工具调用次数：`text`场景为 0 次，`tool`与`approval`场景恰好 1 次。"""
     return 0 if scenario == "text" else 1
 
 
-def _scenario_checks_hold(report: SmokeReport) -> bool:
-    """报告是否满足本场景的全部检查项；四组检查按顺序短路。"""
+def _is_fully_verified(report: SmokeReport) -> bool:
+    """判断报告是否满足本场景的全部检查项；四组检查按顺序求值，任一组不满足即返回False。"""
     return (
-        _identifies_run(report)
-        and _turn_completed_cleanly(report)
-        and _observations_verified(report)
-        and _counts_match_scenario(report)
+        _has_run_identity(report)
+        and _is_turn_completed_cleanly(report)
+        and _has_verified_observations(report)
+        and _has_expected_counts(report)
     )
 
 
-def _identifies_run(report: SmokeReport) -> bool:
-    """报告标明了验收的Provider与场景。"""
+def _has_run_identity(report: SmokeReport) -> bool:
+    """判断报告是否标明了验收的Provider与场景。"""
     return report.provider is not None and report.scenario is not None
 
 
-def _turn_completed_cleanly(report: SmokeReport) -> bool:
-    """Turn正常完成，且没有记录任何失败类别或Provider失败。"""
+def _is_turn_completed_cleanly(report: SmokeReport) -> bool:
+    """判断Turn是否正常完成，且报告没有记录失败类别或Provider失败。"""
     return (
         report.turn_status == TurnStatusV18.COMPLETED
         and report.failure_category is None
@@ -172,8 +175,8 @@ def _turn_completed_cleanly(report: SmokeReport) -> bool:
     )
 
 
-def _observations_verified(report: SmokeReport) -> bool:
-    """用量完整且输入、输出Token都已知，回答内容与事件重放都已核对。"""
+def _has_verified_observations(report: SmokeReport) -> bool:
+    """判断用量是否完整、输入与输出Token是否都已知，以及回答内容与事件重放是否都已核对。"""
     return (
         report.usage_complete
         and report.content_verified
@@ -183,10 +186,10 @@ def _observations_verified(report: SmokeReport) -> bool:
     )
 
 
-def _counts_match_scenario(report: SmokeReport) -> bool:
-    """模型尝试与工具调用次数符合场景；approval场景还要求审批恢复已验证。"""
+def _has_expected_counts(report: SmokeReport) -> bool:
+    """判断模型尝试次数与工具调用次数是否符合场景；`approval`场景还要求审批恢复已验证。"""
     return (
-        report.attempts_started == expected_model_attempts(report.scenario)
-        and report.tool_calls == expected_tool_calls(report.scenario)
+        report.attempts_started == count_expected_attempts(report.scenario)
+        and report.tool_calls == count_expected_tool_calls(report.scenario)
         and (report.scenario != "approval" or report.approval_restart_verified)
     )

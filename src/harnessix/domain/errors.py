@@ -59,19 +59,20 @@ class FailureCategory(StrEnum):
 
 @dataclass(frozen=True)
 class _CategoryRule:
-    """一条归类规则：`code`属于`codes`，或以`prefixes`中任一前缀开头时归入`category`。"""
+    """一条归类规则：当`code`属于`codes`，或以`prefixes`中任一前缀开头时，归入`category`。"""
 
     category: FailureCategory
     codes: frozenset[str] = frozenset()
     prefixes: tuple[str, ...] = ()
 
-    def matches(self, code: str) -> bool:
-        """`code`是否命中本规则的精确集合或前缀。"""
+    def applies_to(self, code: str) -> bool:
+        """判断`code`是否属于本规则的精确集合，或以本规则的某个前缀开头。"""
         return code.startswith(self.prefixes) or code in self.codes
 
 
-# `failure_category`的规则表，自上而下匹配，先命中者生效。顺序有意义：精确的`code`集合在前，
-# 前缀在后——例如`context_budget_exceeded`必须先归入BUDGET，才轮到`context_`前缀的INPUT。
+# `failure_category`使用的规则表：自上而下匹配，第一条命中的规则生效。顺序有意义：精确的`code`
+# 集合在前，前缀在后。例如`context_budget_exceeded`必须先由`BUDGET`行的精确集合命中，才不会落到
+# `context_`前缀的`INPUT`行。
 _CATEGORY_RULES = (
     _CategoryRule(FailureCategory.CANCELLED, codes=frozenset({"cancelled", "provider_cancelled"})),
     _CategoryRule(
@@ -158,8 +159,8 @@ _CATEGORY_RULES = (
 def failure_category(code: str) -> FailureCategory:
     """按错误`code`给出失败分类。
 
-    规则自上而下匹配，先命中者生效（见`_CATEGORY_RULES`）：先是精确的`code`集合，再是前缀。
-    顺序有意义——例如`context_budget_exceeded`必须先归入BUDGET，才轮到`context_`前缀的INPUT。
+    按`_CATEGORY_RULES`自上而下匹配，第一条命中的规则生效：先是精确的`code`集合，再是前缀。
+    顺序有意义：例如`context_budget_exceeded`必须先归入`BUDGET`，才轮到`context_`前缀的`INPUT`。
 
     Args:
         code: 错误的稳定标识。
@@ -168,7 +169,7 @@ def failure_category(code: str) -> FailureCategory:
         对应的分类；没有任何规则命中时是`FailureCategory.INTERNAL`。
     """
     for rule in _CATEGORY_RULES:
-        if rule.matches(code):
+        if rule.applies_to(code):
             return rule.category
     return FailureCategory.INTERNAL
 

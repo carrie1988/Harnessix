@@ -65,23 +65,31 @@ class CancelToken:
         waiter = asyncio.create_task(self._event.wait())
         try:
             done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            # 取消与操作在同一轮完成时取消优先：即使`operation`已有结果，也抛出`TurnCancelled`。
             if waiter in done:
                 raise TurnCancelled
             return task.result()
         finally:
+            # 正常返回、抛出`TurnCancelled`、调用方Task被取消（`asyncio.CancelledError`）这三种结局
+            # 都执行这里：先取消尚未结束的`task`与`waiter`，再等待两者真正结束，不留下后台任务。
             for child in (task, waiter):
                 if not child.done():
                     child.cancel()
             try:
                 await asyncio.gather(task, waiter, return_exceptions=True)
             finally:
-                failure = _own_failure(task) if preserve_failure else None
+                # 调用方在`gather`期间再次被取消时，这里同样执行。在`finally`里抛出的操作失败会替换
+                # 正在传播的`TurnCancelled`或`asyncio.CancelledError`，因此结算失败不会被取消掩盖。
+                failure = _find_operation_failure(task) if preserve_failure else None
                 if failure is not None:
                     raise failure
 
 
-def _own_failure[R](task: asyncio.Future[R]) -> BaseException | None:
-    """操作自身结束时抛出的异常；还没结束、被取消、正常完成或以`TurnCancelled`结束时为None。"""
+def _find_operation_failure[ResultT](task: asyncio.Future[ResultT]) -> BaseException | None:
+    """返回`task`自身结束时抛出的异常。
+
+    `task`尚未结束、已被取消、正常完成或以`TurnCancelled`结束时返回None。
+    """
     if not task.done() or task.cancelled():
         return None
     failure = task.exception()

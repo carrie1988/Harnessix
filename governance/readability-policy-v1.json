@@ -67,7 +67,7 @@
       "max_decision_complexity": 23
     },
     "harnessix.agent_cli:ThinAgentCLI": {
-      "max_lines": 262,
+      "max_lines": 238,
       "max_decision_complexity": 0
     },
     "harnessix.app_server.server:AgentProtocolServer": {

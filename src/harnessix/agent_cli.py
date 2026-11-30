@@ -41,7 +41,7 @@ from harnessix.sdk.approval_response import respond_approval_or_close_expired
 from harnessix.sdk.event_pages import read_event_page
 
 # Turn的终态；最新Turn到达其中之一时停止跟随。
-_TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
+_TERMINAL_TURN_STATUSES = {"completed", "failed", "cancelled", "interrupted"}
 
 ApprovalOutcome = Literal["approved", "rejected"]
 # 按审批内容与对应工具名给出决定；返回None表示交给人工交互确认。
@@ -52,13 +52,13 @@ ApprovalPolicy = Callable[[PublicApprovalRequestContent, str | None], ApprovalOu
 SYSTEM_DECISION_GRACE_SECONDS = 3.0
 
 
-def _in_grace(pending_since: dict[UUID, float], approval_id: UUID) -> bool:
+def _is_in_grace_period(pending_since: dict[UUID, float], approval_id: UUID) -> bool:
     """首次看到该待审批项后的宽限期内返回True。"""
     seen = pending_since.setdefault(approval_id, time.monotonic())
     return time.monotonic() - seen < SYSTEM_DECISION_GRACE_SECONDS
 
 
-def _wait_ms(turn: object) -> int:
+def _choose_event_wait_milliseconds(turn: object) -> int:
     """等待人工或系统决定时缩短事件等待，以便宽限期结束后及时提示。"""
     return (
         1_000 if getattr(turn, "status", None) in {"waiting_approval", "waiting_input"} else 30_000
@@ -75,15 +75,20 @@ def approval_prompt(items: Mapping[UUID, PublicItem], request: PublicApprovalReq
     此前提示只有“批准该操作？[y/N]”，`--quiet`下终端完全看不到将在沙箱外执行的命令。
     这些文本来自模型，控制字符与双向排版字符转成可见的转义，不能借此隐藏或改写显示的命令。
     """
-    call = _tool_call(items, request.call_id)
+    call = _find_tool_call(items, request.call_id)
     if call is None:
         return f"需要你批准一项操作（{request.approval_type}）。\n批准该操作？[y/N] "
-    lines = [f"需要你批准：{_visible(call.tool)}", *_argument_lines(dict(call.arguments))]
+    lines = [
+        f"需要你批准：{_escape_invisible_characters(call.tool)}",
+        *_build_argument_lines(dict(call.arguments)),
+    ]
     return "\n".join(lines) + "\n批准该操作？[y/N] "
 
 
-def _tool_call(items: Mapping[UUID, PublicItem], call_id: UUID) -> PublicToolCallContent | None:
-    """按`call_id`找到对应的工具调用内容；还没有收到该调用时返回None。"""
+def _find_tool_call(
+    items: Mapping[UUID, PublicItem], call_id: UUID
+) -> PublicToolCallContent | None:
+    """在已收到的Item里找到`call_id`对应的工具调用内容；还没有收到该调用时返回None。"""
     return next(
         (
             item.content
@@ -94,39 +99,48 @@ def _tool_call(items: Mapping[UUID, PublicItem], call_id: UUID) -> PublicToolCal
     )
 
 
-# 审批提示里总是完整显示的文本参数及其标签，按显示顺序排列。
+# 审批提示里总是完整显示的文本参数：每项是（参数名，显示标签），按显示顺序排列。
 _LABELLED_ARGUMENTS = (("cmd", "命令"), ("reason", "理由"), ("profile", "Profile"))
 
 
-def _argument_lines(arguments: dict[str, JsonValue]) -> list[str]:
-    """审批提示里列出工具参数的各行，会逐项取走`arguments`里已显示的参数。
+def _build_argument_lines(arguments: dict[str, JsonValue]) -> list[str]:
+    """生成审批提示里列出工具参数的各行；已显示的参数会从`arguments`里逐项取走。
 
-    命令、理由与Profile完整显示，多行文本续行缩进；其次是要修改的文件路径；剩下的参数合成
-    一行JSON，超过`_APPROVAL_ARGUMENTS_CHARS`个字符时截断。
+    显示顺序：先是`cmd`、`reason`、`profile`中值为非空字符串的项，完整显示，多行文本的续行缩进
+    4 个空格；其次是`files`列表里各项的`path`；剩下的参数合成一行JSON，超过
+    `_APPROVAL_ARGUMENTS_CHARS`个字符时截断。所有文本都先经过`_escape_invisible_characters`。
     """
     lines = []
     for key, label in _LABELLED_ARGUMENTS:
         value = arguments.pop(key, None)
         if isinstance(value, str) and value:
-            lines.append(f"  {label}：" + _visible(value).replace("\n", "\n    "))
+            lines.append(
+                f"  {label}：" + _escape_invisible_characters(value).replace("\n", "\n    ")
+            )
     files = arguments.pop("files", None)
     if isinstance(files, list):
         paths = [str(item.get("path")) for item in files if isinstance(item, dict)]
-        lines.append("  文件：" + _visible("、".join(paths)))
+        lines.append("  文件：" + _escape_invisible_characters("、".join(paths)))
     if arguments:
-        lines.append("  参数：" + _visible(_remaining_arguments_json(arguments)))
+        lines.append(
+            "  参数：" + _escape_invisible_characters(_format_remaining_arguments(arguments))
+        )
     return lines
 
 
-def _remaining_arguments_json(arguments: dict[str, JsonValue]) -> str:
-    """其余参数的JSON文本；超过`_APPROVAL_ARGUMENTS_CHARS`个字符时截断并注明完整参数的出处。"""
+def _format_remaining_arguments(arguments: dict[str, JsonValue]) -> str:
+    """把其余参数格式化为按键排序的JSON文本。
+
+    文本超过`_APPROVAL_ARGUMENTS_CHARS`个字符时，只保留前`_APPROVAL_ARGUMENTS_CHARS`个字符，
+    并在末尾注明完整参数见事件记录。
+    """
     text = json.dumps(arguments, ensure_ascii=False, sort_keys=True)
     if len(text) <= _APPROVAL_ARGUMENTS_CHARS:
         return text
     return text[:_APPROVAL_ARGUMENTS_CHARS] + "…（完整参数见事件记录）"
 
 
-def _visible(text: str) -> str:
+def _escape_invisible_characters(text: str) -> str:
     """把控制字符与格式字符（Unicode类别Cc、Cf）换成可见的`\\uXXXX`转义；换行与制表符保留。"""
     return "".join(
         character
@@ -136,7 +150,7 @@ def _visible(text: str) -> str:
     )
 
 
-def _event_page_limit(client: AgentClient) -> int:
+def _read_page_limit(client: AgentClient) -> int:
     """每页读取的事件数：不超过256，也不超过服务端协商的重放上限。"""
     initialized = client.initialized
     return 256 if initialized is None else min(256, initialized.limits.max_replay_events)
@@ -208,7 +222,7 @@ class LabelledThinkingConsole:
             self._thinking_line_open = False
 
 
-def _actors(actor: str, policy: ApprovalPolicy | None) -> tuple[str, str]:
+def _derive_actors(actor: str, policy: ApprovalPolicy | None) -> tuple[str, str]:
     """审批主体：策略做的决定记actor；配了策略时，人在提示处输入的决定另记来源（Beta Issue #23）。
 
     此前两者都记actor，`harnessix exec`里手工批准与拒绝都显示为harnessix-exec:auto。
@@ -219,13 +233,17 @@ def _actors(actor: str, policy: ApprovalPolicy | None) -> tuple[str, str]:
     return actor, human
 
 
-def _typed_decision(reply: str) -> ApprovalOutcome:
+def _parse_typed_decision(reply: str) -> ApprovalOutcome:
     """把用户的输入解释为审批决定：只有`y`或`yes`（不分大小写）是批准，其余一律拒绝。"""
     return "approved" if reply.strip().lower() in {"y", "yes"} else "rejected"
 
 
 def _write_item_summary(console: AgentConsole, data: ItemPublicEvent) -> None:
-    """为非正文Item输出一行概要（计划另列出每一步）；工具结果只在结束事件里输出。"""
+    """为一个非正文Item输出概要。
+
+    计划先输出“计划：”，再每步一行；工具调用、审批请求与提问各输出一行；工具结果只在
+    `item_finished`事件里输出一行；其余种类的Item不输出。
+    """
     content = data.item.content
     if isinstance(content, PublicPlanContent):
         console.write("计划：")
@@ -241,8 +259,45 @@ def _write_item_summary(console: AgentConsole, data: ItemPublicEvent) -> None:
         console.write(f"需要输入：{content.question}")
 
 
-def _chosen_option(question: PublicQuestionRequestContent, reply: str) -> str:
-    """把用户输入的有效选项序号（从1开始）换成对应的选项文本；其余输入原样作为回答。"""
+def _find_pending_approval_item(
+    items: Mapping[UUID, PublicItem], submitted_approvals: set[UUID]
+) -> PublicItem | None:
+    """找到最近收到、尚未决定、且不在`submitted_approvals`里的审批请求Item；没有时返回None。"""
+    return next(
+        (
+            item
+            for item in reversed(tuple(items.values()))
+            if isinstance(item.content, PublicApprovalRequestContent)
+            and item.content.decision is None
+            and item.content.approval_id not in submitted_approvals
+        ),
+        None,
+    )
+
+
+def _find_pending_question(
+    items: Mapping[UUID, PublicItem], submitted_questions: set[UUID]
+) -> PublicQuestionRequestContent | None:
+    """找到最近收到、还没有回答、且不在`submitted_questions`里的提问；没有时返回None。"""
+    answered = {
+        item.content.question_id
+        for item in items.values()
+        if isinstance(item.content, PublicQuestionAnswerContent)
+    }
+    return next(
+        (
+            item.content
+            for item in reversed(tuple(items.values()))
+            if isinstance(item.content, PublicQuestionRequestContent)
+            and item.content.question_id not in answered
+            and item.content.question_id not in submitted_questions
+        ),
+        None,
+    )
+
+
+def _resolve_option_number(question: PublicQuestionRequestContent, reply: str) -> str:
+    """当用户输入的是有效的选项序号（从 1 开始）时，换成对应的选项文本；否则原样作为回答。"""
     options = question.options
     if options and reply.isdecimal():
         index = int(reply)
@@ -280,7 +335,7 @@ class ThinAgentCLI:
         Raises:
             ValueError: `actor`为空，或派生的人工审批主体名超过256个字符。
         """
-        self.actor, self.human_actor = _actors(actor, approval_policy)
+        self.actor, self.human_actor = _derive_actors(actor, approval_policy)
         self.client = client
         self.console = LabelledThinkingConsole(console or StandardAgentConsole())
         self.approval_policy = approval_policy
@@ -341,13 +396,13 @@ class ThinAgentCLI:
             self.console.write(f"Turn状态：{data.status}")
 
     def _emit_event(self, event: PublicEvent) -> None:
-        """把游标尚未交出过的持久事件交给事件回调；回放重读到的旧事件不再交出。"""
+        """把游标大于已交出游标的持久事件交给事件回调；回放重读到的旧事件不再交出。"""
         if self._on_event is not None and event.cursor > self._emitted_cursor:
             self._emitted_cursor = event.cursor
             self._on_event(event)
 
     def _render_item(self, data: ItemPublicEvent) -> None:
-        """输出一个Item事件：正文按`_render_text`的规则输出，其余Item只输出第一次收到的事件。"""
+        """输出一个Item事件：正文按`_render_text`的规则输出；其他Item只在第一次收到时输出概要。"""
         content = data.item.content
         if isinstance(content, PublicTextContent):
             self._render_text(data, content)
@@ -358,7 +413,11 @@ class ThinAgentCLI:
         self._rendered.add(data.item.item_id)
 
     def _render_text(self, data: ItemPublicEvent, content: PublicTextContent) -> None:
-        """助手正文第一次结束时输出它：已经由实时增量完整输出过的只补一个换行，否则输出全文。"""
+        """在助手正文第一次结束时输出它。
+
+        正文已经由实时增量完整输出过时只补一个换行，否则输出全文；其他种类的文本、未结束的
+        正文和已经输出过的正文都不输出。
+        """
         item_id = data.item.item_id
         is_first_finish = (
             content.kind == "assistant_message"
@@ -367,9 +426,9 @@ class ThinAgentCLI:
         )
         if not is_first_finish:
             return
-        # 实时流出现过缺口时，已经输出的增量不完整，改为输出持久事件里的全文。
-        fully_streamed = item_id in self._streamed_text and item_id not in self._gapped_text
-        self.console.write("" if fully_streamed else content.text)
+        # 实时流出现过缺口时，已经输出的增量不完整，所以改为输出持久事件里的全文。
+        is_fully_streamed = item_id in self._streamed_text and item_id not in self._gapped_text
+        self.console.write("" if is_fully_streamed else content.text)
         self._completed_text.add(item_id)
 
     async def _paged[PageT](
@@ -377,7 +436,7 @@ class ThinAgentCLI:
     ) -> PageT:
         """服务端拒绝超限的事件页时减半页长重读；页长随后保持缩小。"""
 
-        negotiated = self._page_limit or _event_page_limit(self.client)
+        negotiated = self._page_limit or _read_page_limit(self.client)
         page, used = await read_event_page(
             lambda limit: fetch(*args, **kwargs, limit=limit), negotiated
         )
@@ -416,22 +475,28 @@ class ThinAgentCLI:
         return False
 
     async def _answer_approval(self, thread: ThreadView, turn: TurnView) -> bool:
-        """回应最新的待处理审批；还没有待处理的审批或仍在宽限期内时返回False。
+        """回应最新的待处理审批；提交了回应时返回True。
 
-        策略做出决定时以`actor`提交；策略不决定时，过了宽限期才显示diff与审批提示，按用户的
-        输入以`human_actor`提交。
+        步骤：
+        1. 找到最近收到、尚未决定、本连接也还没提交过回应的审批请求；没有时返回False。
+        2. 审批策略做出决定时，以`actor`的名义提交。
+        3. 策略不决定时，首次看到该请求后的`SYSTEM_DECISION_GRACE_SECONDS`秒内返回False，
+           留给宿主系统策略自动决定；过了宽限期才输出diff与审批提示，按用户的输入以
+           `human_actor`的名义提交。
+        4. 提交后记下该审批，之后不再重复提交。服务端以`approval_expired`拒绝时，
+           `respond_approval_or_close_expired`续跑同一Turn，使它以时限失败结束。
         """
-        approval_item = self._pending_approval_item()
+        approval_item = _find_pending_approval_item(self._items, self._submitted_approvals)
         if approval_item is None:
             return False
         content = cast(PublicApprovalRequestContent, approval_item.content)  # 已按类型筛选
         outcome, actor = self._policy_decision(content), self.actor
         if outcome is None:
-            if _in_grace(self._pending_since, content.approval_id):
+            if _is_in_grace_period(self._pending_since, content.approval_id):
                 return False
             await self._render_artifact(thread.thread_id, approval_item)
             reply = await self.console.prompt(approval_prompt(self._items, content))
-            outcome, actor = _typed_decision(reply), self.human_actor
+            outcome, actor = _parse_typed_decision(reply), self.human_actor
         await respond_approval_or_close_expired(
             self.client,
             ApprovalRespondParams(
@@ -446,22 +511,13 @@ class ThinAgentCLI:
         self._submitted_approvals.add(content.approval_id)
         return True
 
-    def _pending_approval_item(self) -> PublicItem | None:
-        """最近收到的、尚未决定且本连接也还没提交过回应的审批请求Item。"""
-        return next(
-            (
-                item
-                for item in reversed(tuple(self._items.values()))
-                if isinstance(item.content, PublicApprovalRequestContent)
-                and item.content.decision is None
-                and item.content.approval_id not in self._submitted_approvals
-            ),
-            None,
-        )
-
     async def _answer_question(self, thread: ThreadView, turn: TurnView) -> bool:
-        """列出选项并读取用户的回答后提交；没有待回答的提问或回答为空时返回False。"""
-        question = self._pending_question()
+        """列出选项、读取用户的回答并提交；提交了回答时返回True。
+
+        没有待回答的提问时返回False；用户的回答去掉首尾空白后为空时，提示“回答不能为空。”并
+        返回False，下一轮跟随时再问一次。
+        """
+        question = _find_pending_question(self._items, self._submitted_questions)
         if question is None:
             return False
         if question.options:
@@ -477,29 +533,11 @@ class ThinAgentCLI:
                 thread_id=thread.thread_id,
                 turn_id=turn.turn_id,
                 question_id=question.question_id,
-                answer=_chosen_option(question, reply),
+                answer=_resolve_option_number(question, reply),
             )
         )
         self._submitted_questions.add(question.question_id)
         return True
-
-    def _pending_question(self) -> PublicQuestionRequestContent | None:
-        """最近收到的、还没有回答且本连接也还没提交过回答的提问。"""
-        answered = {
-            item.content.question_id
-            for item in self._items.values()
-            if isinstance(item.content, PublicQuestionAnswerContent)
-        }
-        return next(
-            (
-                item.content
-                for item in reversed(tuple(self._items.values()))
-                if isinstance(item.content, PublicQuestionRequestContent)
-                and item.content.question_id not in answered
-                and item.content.question_id not in self._submitted_questions
-            ),
-            None,
-        )
 
     def recorded_items(self) -> tuple[PublicItem, ...]:
         """按记录顺序返回已接收的公开Item（供无头调用方汇总结果）。"""
@@ -509,7 +547,7 @@ class ThinAgentCLI:
         """让审批策略决定一个请求；没有策略，或策略把它留给人时返回None。"""
         if self.approval_policy is None:
             return None
-        call = _tool_call(self._items, content.call_id)
+        call = _find_tool_call(self._items, content.call_id)
         return self.approval_policy(content, call.tool if call is not None else None)
 
     async def follow(self, thread_id: UUID, *, display_after: int = 0) -> ThreadView:
@@ -536,13 +574,16 @@ class ThinAgentCLI:
             latest = thread.latest_turn
             if latest is None:
                 return thread
-            if latest.status in _TERMINAL:
+            if latest.status in _TERMINAL_TURN_STATUSES:
                 await self._load_replay(thread_id, display_after=cursor)
                 return await self.client.get_thread(thread_id)
             if await self._answer_pending(thread):
                 continue
             page = await self._paged(
-                self.client.next_events, thread_id, after_cursor=cursor, wait_ms=_wait_ms(latest)
+                self.client.next_events,
+                thread_id,
+                after_cursor=cursor,
+                wait_ms=_choose_event_wait_milliseconds(latest),
             )
             self._render_page(page)
             cursor = max(cursor, page.replay.scanned_through)
@@ -550,7 +591,7 @@ class ThinAgentCLI:
     def _render_page(self, page: EventsNextResult) -> None:
         """输出一页新事件与实时增量。
 
-        实时流有缺口时，本页涉及的正文改由随后的持久事件输出全文，它们的增量全部丢弃。
+        实时流有缺口时，本页增量所属的正文改由随后的持久事件输出全文，这些正文的增量全部丢弃。
         """
         for event in page.replay.events:
             self._record_event(event, render=True)
@@ -707,14 +748,15 @@ async def _run(arguments: argparse.Namespace) -> int:
         await client.close()
 
 
-# 管理Thread本身的子命令；其余子命令作用于Turn（开始、跟随、重试、追加输入、取消）。
+# 管理Thread本身的子命令；其余子命令（`run`、`follow`、`resume`、`retry`、`steer`、`cancel`）
+# 作用于Turn。
 _THREAD_COMMANDS = frozenset({"create", "list", "fork", "archive"})
 
 
 async def _run_thread_command(
     arguments: argparse.Namespace, client: AgentClient, cli: ThinAgentCLI, console: AgentConsole
 ) -> None:
-    """执行管理Thread的子命令；创建、分叉与归档完成后输出所得Thread的ID。"""
+    """执行管理Thread的子命令；`create`、`fork`与`archive`完成后输出所得Thread的ID。"""
     if arguments.command == "create":
         value = await client.create_thread(arguments.workspace, request_id=arguments.request_id)
         console.write(str(value.thread_id))
@@ -739,7 +781,7 @@ async def _run_thread_command(
 async def _run_turn_command(
     arguments: argparse.Namespace, client: AgentClient, cli: ThinAgentCLI
 ) -> None:
-    """执行作用于Turn的子命令；开始、跟随与重试会一直跟随到Turn的终态。"""
+    """执行作用于Turn的子命令；`run`、`follow`、`resume`与`retry`会一直跟随到Turn的终态。"""
     if arguments.command == "run":
         await cli.run_turn(
             arguments.thread_id,

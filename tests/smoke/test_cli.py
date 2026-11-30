@@ -124,7 +124,7 @@ def test_cli_actual_sdk_offline_success_with_logging_disabled(
         logging.getLogger("smoke.test").critical(CANARY)
         return factory(checked)
 
-    monkeypatch.setattr(runner, "_sdk_provider", substitute)
+    monkeypatch.setattr(runner, "_create_sdk_provider", substitute)
     code, output = invoke(["--config", str(path), "--allow-network"], capsys)
     assert code == 0 and not output.err
     report = SmokeReport.model_validate_json(output.out)

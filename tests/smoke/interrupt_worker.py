@@ -50,7 +50,7 @@ def worker() -> None:
                 await asyncio.gather(task, return_exceptions=True)
 
     runner.AgentRuntime = InspectRuntime
-    runner._sdk_provider = substitute
+    runner._create_sdk_provider = substitute
     main(["model-smoke", "--config", config_path, "--allow-network"])
 
 
