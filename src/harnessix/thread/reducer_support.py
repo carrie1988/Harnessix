@@ -190,24 +190,14 @@ def _validate_process_result(turn: Turn, call: ToolCallContent, content: ToolRes
     """校验旧Process调用的Tool Result与最后一条Action结论一致。
 
     取消等待时没有结论，只允许写入保留原Action身份、outcome=unknown、错误为uncertain_effect的结果。
-    与Process无关的调用直接通过。
+    与Process无关的调用直接通过。其余情况要求：Action审批已完成并带有决定；最后一条Action观察已是
+    终止状态；结果携带的Action证据等于这条观察；结论按`_PROCESS_OUTCOME_BY_STATUS`由Action状态决定。
     """
     approval = _find_process_approval(turn, call)
     if approval is None and content.process is None:
         return
     if approval is not None and turn.status == TurnStatus.CANCELLING and content.process is None:
-        assert isinstance(approval.content, ProcessApprovalRequestContent)
-        require(
-            content.outcome == "unknown"
-            and content.action_id == approval.content.plan.action_id
-            and content.error is not None
-            and content.error.code == "uncertain_effect"
-            and content.output is None
-            and content.patch is None
-            and content.patch_batch is None
-            and content.diff_artifact is None,
-            "取消Process等待必须保留原Action身份并保守标记未知效果",
-        )
+        _require_cancelled_wait_result(approval, content)
         return
     require(
         approval is not None
@@ -226,11 +216,35 @@ def _validate_process_result(turn: Turn, call: ToolCallContent, content: ToolRes
         content.process == effects[-1] and content.action_id == effects[-1].action_id,
         "Process结果与Action终止观察不一致",
     )
-    expected = {
-        "denied": "failed",
-        "succeeded": "succeeded",
-        "failed": "failed",
-        "unknown": "unknown",
-        "manual_intervention": "unknown",
-    }[effects[-1].status.value]
+    expected = _PROCESS_OUTCOME_BY_STATUS[effects[-1].status.value]
     require(content.outcome == expected, "Process结果结论与Action状态不一致")
+
+
+# Action终止状态对应的Tool Result结论：拒绝与失败都记为failed，需要人工介入的结论按未知效果记。
+_PROCESS_OUTCOME_BY_STATUS = {
+    "denied": "failed",
+    "succeeded": "succeeded",
+    "failed": "failed",
+    "unknown": "unknown",
+    "manual_intervention": "unknown",
+}
+
+
+def _require_cancelled_wait_result(approval: Item, content: ToolResultContent) -> None:
+    """检查取消Process等待时写入的结果。
+
+    结果必须保留原Action身份，`outcome`为`unknown`，错误码为`uncertain_effect`，且不带输出、Patch效果、
+    整组效果或Diff Artifact。
+    """
+    assert isinstance(approval.content, ProcessApprovalRequestContent)
+    require(
+        content.outcome == "unknown"
+        and content.action_id == approval.content.plan.action_id
+        and content.error is not None
+        and content.error.code == "uncertain_effect"
+        and content.output is None
+        and content.patch is None
+        and content.patch_batch is None
+        and content.diff_artifact is None,
+        "取消Process等待必须保留原Action身份并保守标记未知效果",
+    )
