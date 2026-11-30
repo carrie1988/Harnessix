@@ -1,8 +1,8 @@
 ---
 doc_type: documentation-standard
 status: current
-version: 8
-code_revision: b071356d5f014679a9b3bdf6ef0671bb4e2560db
+version: 9
+code_revision: 58f38c132e96b51f84346c5c7593b6e7ee83df81
 owners:
   - core
 modules:
@@ -14,6 +14,7 @@ related_tests:
   - tests/governance/test_documentation_policy.py
   - tests/governance/test_code_comments.py
   - tests/governance/test_unit_names.py
+  - tests/governance/test_quality_ratchet.py
 supersedes: []
 ---
 
@@ -308,6 +309,7 @@ flowchart LR
 - [ ] 路线图和README只声明已验证能力；
 - [ ] 文档不包含凭据、本机绝对路径或临时讨论过程；
 - [ ] 新增或修改的函数、类、字段、常量、模块级变量和配置文件按第15节写了完整注释，`scripts/code_comment_check.py`通过；
+- [ ] 代码符合[编码规范](coding-standard.md)，`make quality`（即CI的`lint`必需检查）通过；
 - [ ] 变更设计、ADR和验证证据的状态正确。
 
 ## 13. 命名、版本与目录
@@ -337,7 +339,8 @@ DOC-1.5结束时，仓库内189份Markdown均已完成标准YAML元数据和生�
 
 源码是维护者最常读的文档。函数、类、字段、常量、模块级变量与配置文件都必须有清晰、完整、具体的注释，
 读者不看调用方、不读测试也能理解它做什么、为什么这样做以及失败时会发生什么。注释使用简体中文，节标题、
-代码标识符、错误码和配置键原样书写。
+代码标识符、错误码和配置键原样书写。命名、结构、分层、中文注释的写法和代码质量门禁见
+[编码规范](coding-standard.md)；本节规定注释的必写内容与注释门禁，编码规范引用本节而不重复。
 
 ### 15.1 必须写的内容
 

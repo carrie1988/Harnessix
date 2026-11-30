@@ -13,13 +13,26 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-REPORT_VERSION = "harnessix.readability-report/v2"
-POLICY_VERSION = "harnessix.readability-policy/v1"
+# 报告格式版本。v3 起阈值按文件、类、函数分开给出（ADR 0190 第3版）；v2 起长度按代码行计。
+REPORT_VERSION = "harnessix.readability-report/v3"
+# 策略格式版本。v2 起阈值按文件、类、函数分开，批准条目带 `kind`，类条目没有复杂度字段。
+# 策略文件名仍是 `readability-policy-v1.json`：多份文档与冻结证据按这个路径引用它，
+# 格式以本字段为准。
+POLICY_VERSION = "harnessix.readability-policy/v2"
+# 默认分析的源码根目录：产品包。
 DEFAULT_SOURCE_ROOT = Path("src/harnessix")
+# 默认读取与写出的策略文件。
 DEFAULT_POLICY = Path("governance/readability-policy-v1.json")
+# 单个源码文件的代码行上限（代码行口径见 `_code_line_numbers`）。
 FILE_LINE_THRESHOLD = 600
-SYMBOL_LINE_THRESHOLD = 100
-DECISION_COMPLEXITY_THRESHOLD = 20
+# 一个类（含全部方法）的代码行上限；类不计决策复杂度。
+CLASS_LINE_THRESHOLD = 100
+# 一个函数或方法的代码行上限：60 行，与可读性整改的目标相同。
+FUNCTION_LINE_THRESHOLD = 60
+# 一个函数或方法的决策复杂度上限：12，口径见 `_DecisionComplexity`。
+FUNCTION_DECISION_COMPLEXITY_THRESHOLD = 12
+# 必须写明失败与恢复语义的高风险入口。每组列出同一入口的新旧位置，按顺序取第一个仍存在的符号；
+# 一组里的符号全部不存在时报告器失败，防止改名绕过检查。
 HIGH_RISK_SYMBOL_GROUPS = (
     ("harnessix.thread.reducer:apply_event",),
     ("harnessix.thread.reducer:replay",),
@@ -425,7 +438,23 @@ def _dependency_cycles(edges: list[str]) -> list[list[str]]:
 
 
 def build_report(source_root: Path, *, revision: str | None = None) -> dict[str, Any]:
-    """只读取源码并返回排序稳定、与平台无关的治理报告。"""
+    """只读取源码并返回排序稳定、与平台无关的治理报告。
+
+    超限判定按种类分开：文件超过 `FILE_LINE_THRESHOLD`，类超过 `CLASS_LINE_THRESHOLD`，函数超过
+    `FUNCTION_LINE_THRESHOLD` 或 `FUNCTION_DECISION_COMPLEXITY_THRESHOLD`
+    （见 `_is_oversized_symbol`）。
+
+    Args:
+        source_root: 要分析的包目录，通常是 `src/harnessix`。
+        revision: 写入报告 `source_revision` 的提交号；为 `None` 时报告不带这个字段。
+
+    Returns:
+        报告对象：指标定义、阈值、汇总、缺失说明的清单、超限文件与符号、依赖边与依赖环、公共导出快照。
+
+    Raises:
+        ValueError: `HIGH_RISK_SYMBOL_GROUPS` 中某一组的符号全部不存在，或某个 `__all__`
+            不是静态字符串序列时抛出。
+    """
     modules = _load_modules(source_root)
     symbols = [record for module in modules.values() for record in _symbol_records(module)]
     exports, undocumented_exports, public_contract_types = _public_api(modules, symbols)
@@ -461,7 +490,7 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
         "metric_definition": {
             "physical_lines": "splitlines 后的源码行数",
             "code_lines": (
-                "含有代码Token的行数，不含注释、空行和文档字符串；文件与符号的长度阈值按此计"
+                "含有代码Token的行数，不含注释、空行和文档字符串；文件、类与函数的长度阈值按此计"
             ),
             "logical_lines": "至少包含一个非注释、非布局 Token 的源码行数",
             "decision_complexity": (
@@ -478,8 +507,9 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
         },
         "thresholds": {
             "file_lines": FILE_LINE_THRESHOLD,
-            "symbol_lines": SYMBOL_LINE_THRESHOLD,
-            "decision_complexity": DECISION_COMPLEXITY_THRESHOLD,
+            "class_lines": CLASS_LINE_THRESHOLD,
+            "function_lines": FUNCTION_LINE_THRESHOLD,
+            "function_decision_complexity": FUNCTION_DECISION_COMPLEXITY_THRESHOLD,
         },
         "summary": {
             "source_files": len(module_rows),
@@ -517,12 +547,7 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
             key=lambda row: row["path"],
         ),
         "oversized_symbols": sorted(
-            (
-                record
-                for record in symbols
-                if record["lines"] > SYMBOL_LINE_THRESHOLD
-                or record.get("decision_complexity", 0) > DECISION_COMPLEXITY_THRESHOLD
-            ),
+            (record for record in symbols if _is_oversized_symbol(record)),
             key=lambda record: record["id"],
         ),
         "package_dependencies": package_edges,
@@ -534,8 +559,56 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
     return report
 
 
+def _is_oversized_symbol(record: dict[str, Any]) -> bool:
+    """判断一个类或函数是否超过它所属种类的阈值。
+
+    Args:
+        record: `_symbol_records` 产出的一条符号记录；`kind` 为 `class` 或 `function`，函数记录带
+            `decision_complexity`。
+
+    Returns:
+        类超过 `CLASS_LINE_THRESHOLD` 行代码、或函数超过 `FUNCTION_LINE_THRESHOLD` 行代码或
+        `FUNCTION_DECISION_COMPLEXITY_THRESHOLD` 决策复杂度时为真。
+    """
+    if record["kind"] == "class":
+        return bool(record["lines"] > CLASS_LINE_THRESHOLD)
+    return bool(
+        record["lines"] > FUNCTION_LINE_THRESHOLD
+        or record["decision_complexity"] > FUNCTION_DECISION_COMPLEXITY_THRESHOLD
+    )
+
+
+def _symbol_approval(record: dict[str, Any]) -> dict[str, Any]:
+    """把一个超限符号的当前大小写成策略中的批准条目。
+
+    Args:
+        record: 报告 `oversized_symbols` 中的一条记录。
+
+    Returns:
+        类为 `{"kind": "class", "max_lines": 当前代码行}`；函数另带
+        `"max_decision_complexity": 当前决策复杂度`。批准值就是当前值，之后只能变小。
+    """
+    if record["kind"] == "class":
+        return {"kind": "class", "max_lines": record["lines"]}
+    return {
+        "kind": "function",
+        "max_lines": record["lines"],
+        "max_decision_complexity": record["decision_complexity"],
+    }
+
+
 def build_policy(report: dict[str, Any]) -> dict[str, Any]:
-    """把已评审报告转换为仅允许债务收敛的精确门禁。"""
+    """把已评审的报告转换为只允许债务收敛的精确策略。
+
+    每个超限文件与符号按当前大小批准；批准清单与阈值此后只能收紧，由
+    `scripts/quality_ratchet.py` 与基线提交比较后强制执行（ADR 0190 第3版）。
+
+    Args:
+        report: `build_report` 返回的报告。
+
+    Returns:
+        可直接写入 `governance/readability-policy-v1.json` 的策略对象。
+    """
     return {
         "spec_version": POLICY_VERSION,
         "report_spec_version": report["spec_version"],
@@ -547,11 +620,7 @@ def build_policy(report: dict[str, Any]) -> dict[str, Any]:
             item["path"]: item["lines"] for item in report["oversized_files"]
         },
         "approved_oversized_symbols": {
-            item["id"]: {
-                "max_lines": item["lines"],
-                "max_decision_complexity": item.get("decision_complexity", 0),
-            }
-            for item in report["oversized_symbols"]
+            item["id"]: _symbol_approval(item) for item in report["oversized_symbols"]
         },
         "approved_package_dependencies": report["package_dependencies"],
         "approved_dependency_cycles": report["dependency_cycles"],
@@ -559,13 +628,17 @@ def build_policy(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def check_report(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
-    """返回全部治理违例，避免开发者逐次修复才能看见下一项。"""
+def _check_documentation(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+    """检查策略要求的三类文档字符串是否齐全。
+
+    Args:
+        report: 当前源码的报告。
+        policy: 已接受的策略。
+
+    Returns:
+        每类缺失一条错误；策略对应的 `required_*` 开关为假时不检查该类。
+    """
     errors: list[str] = []
-    if policy.get("spec_version") != POLICY_VERSION:
-        return ["可读性策略版本不受支持"]
-    if report["thresholds"] != policy.get("thresholds"):
-        errors.append("指标阈值与已接受策略不一致")
     if policy.get("required_module_docstrings") and report["missing_module_docstrings"]:
         errors.append("存在无模块说明的源码文件: " + ", ".join(report["missing_module_docstrings"]))
     if policy.get("required_public_behavior_docstrings") and report["undocumented_public_behavior"]:
@@ -580,30 +653,95 @@ def check_report(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
             "存在无失败/恢复语义说明的高风险入口: "
             + ", ".join(report["undocumented_high_risk_callables"])
         )
+    return errors
 
-    approved_files = policy.get("approved_oversized_files", {})
+
+def _check_oversized_files(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+    """检查超限文件：未批准的新增、超过批准值的增长，以及已不需要的批准条目。
+
+    Args:
+        report: 当前源码的报告。
+        policy: 已接受的策略。
+
+    Returns:
+        每个问题一条错误。批准条目对应的文件已删除或已降到阈值以内时，要求从策略中删除该条目，
+        批准清单因此只会随整改缩小。
+    """
+    errors: list[str] = []
+    approved_files: dict[str, int] = policy.get("approved_oversized_files", {})
     for item in report["oversized_files"]:
         limit = approved_files.get(item["path"])
         if limit is None:
             errors.append(f"新增超大文件: {item['path']} ({item['lines']}行)")
         elif item["lines"] > limit:
             errors.append(f"超大文件继续增长: {item['path']} ({item['lines']}>{limit})")
+    stale = sorted(set(approved_files) - {item["path"] for item in report["oversized_files"]})
+    if stale:
+        errors.append("批准的超大文件已删除或已不超限，请从策略中删除: " + ", ".join(stale))
+    return errors
 
-    approved_symbols = policy.get("approved_oversized_symbols", {})
+
+def _symbol_growth_errors(item: dict[str, Any], limit: dict[str, Any]) -> list[str]:
+    """比较一个已批准符号的当前大小与批准值。
+
+    Args:
+        item: 报告 `oversized_symbols` 中的一条记录。
+        limit: 策略中同一符号的批准条目（`_symbol_approval` 的格式）。
+
+    Returns:
+        种类不一致时一条“新增”错误（类与函数的批准互不通用）；否则代码行或决策复杂度超过批准值时
+        各一条错误；都没有超过时为空列表。
+    """
+    if limit.get("kind") != item["kind"]:
+        return [f"新增超大或高复杂度符号: {item['id']} (种类与批准条目不同)"]
+    errors: list[str] = []
+    if item["lines"] > limit["max_lines"]:
+        errors.append(f"既有热点长度增长: {item['id']} ({item['lines']}>{limit['max_lines']})")
+    if item["kind"] == "function" and (
+        item["decision_complexity"] > limit["max_decision_complexity"]
+    ):
+        errors.append(
+            f"既有热点复杂度增长: {item['id']} "
+            f"({item['decision_complexity']}>{limit['max_decision_complexity']})"
+        )
+    return errors
+
+
+def _check_oversized_symbols(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+    """检查超限的类与函数：未批准的新增、超过批准值的增长，以及已不需要的批准条目。
+
+    Args:
+        report: 当前源码的报告。
+        policy: 已接受的策略。
+
+    Returns:
+        每个问题一条错误。批准条目对应的符号已删除、改名或已降到阈值以内时，要求从策略中删除该条目。
+    """
+    errors: list[str] = []
+    approved_symbols: dict[str, dict[str, Any]] = policy.get("approved_oversized_symbols", {})
     for item in report["oversized_symbols"]:
         limit = approved_symbols.get(item["id"])
         if limit is None:
             errors.append(f"新增超大或高复杂度符号: {item['id']}")
-            continue
-        if item["lines"] > limit["max_lines"]:
-            errors.append(f"既有热点长度增长: {item['id']} ({item['lines']}>{limit['max_lines']})")
-        complexity = item.get("decision_complexity", 0)
-        if complexity > limit["max_decision_complexity"]:
-            errors.append(
-                f"既有热点复杂度增长: {item['id']} "
-                f"({complexity}>{limit['max_decision_complexity']})"
-            )
+        else:
+            errors.extend(_symbol_growth_errors(item, limit))
+    stale = sorted(set(approved_symbols) - {item["id"] for item in report["oversized_symbols"]})
+    if stale:
+        errors.append("批准的超限符号已删除、改名或已不超限，请从策略中删除: " + ", ".join(stale))
+    return errors
 
+
+def _check_dependencies(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+    """检查一级包依赖边与依赖环是否都在策略批准的范围内。
+
+    Args:
+        report: 当前源码的报告。
+        policy: 已接受的策略。
+
+    Returns:
+        出现未批准的依赖边时一条错误，出现未批准的依赖环时一条错误。
+    """
+    errors: list[str] = []
     approved_edges = set(policy.get("approved_package_dependencies", ()))
     new_edges = sorted(set(report["package_dependencies"]) - approved_edges)
     if new_edges:
@@ -614,6 +752,31 @@ def check_report(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
     )
     if new_cycles:
         errors.append("新增一级包依赖环: " + ", ".join("/".join(cycle) for cycle in new_cycles))
+    return errors
+
+
+def check_report(report: dict[str, Any], policy: dict[str, Any]) -> list[str]:
+    """按策略检查报告，一次返回全部违例，避免开发者逐次修复才能看见下一项。
+
+    检查顺序：策略版本 → 阈值 → 文档字符串 → 超限文件 → 超限符号 → 依赖边与依赖环 → 公共导出快照。
+    策略版本不是 `POLICY_VERSION` 时只返回这一条错误，其余检查依赖策略格式，不再进行。
+
+    Args:
+        report: `build_report` 对当前源码生成的报告。
+        policy: 已接受的策略（`governance/readability-policy-v1.json` 的内容）。
+
+    Returns:
+        错误描述列表；源码满足策略时为空列表。
+    """
+    if policy.get("spec_version") != POLICY_VERSION:
+        return ["可读性策略版本不受支持"]
+    errors: list[str] = []
+    if report["thresholds"] != policy.get("thresholds"):
+        errors.append("指标阈值与已接受策略不一致")
+    errors.extend(_check_documentation(report, policy))
+    errors.extend(_check_oversized_files(report, policy))
+    errors.extend(_check_oversized_symbols(report, policy))
+    errors.extend(_check_dependencies(report, policy))
     if report["public_api"] != policy.get("public_api"):
         errors.append("公共 __all__ 快照变化；必须经独立契约评审并更新策略")
     return errors
