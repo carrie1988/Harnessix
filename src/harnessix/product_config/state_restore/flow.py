@@ -31,12 +31,25 @@ from harnessix.session.maintenance_io import MaintenanceIOControl
 
 
 def changed_state() -> KernelError:
-    """实际对象不再符合原意图时拒绝，不能通过删除或覆盖未知目录继续。"""
+    """构造“目录身份或位置与计划不一致”的错误；实际对象不符时拒绝，不删除或覆盖未知目录。
+
+    Returns:
+        错误码为`product_restore_state_changed`的`KernelError`，由调用方抛出。
+    """
     return KernelError("product_restore_state_changed", "恢复目录身份或位置与原计划不一致")
 
 
 def _snapshot(path: Path, plan: ProductStateRestorePlan, control: MaintenanceIOControl) -> None:
-    """核对`path`处的状态树与计划里的清单完全一致。"""
+    """核对`path`处的状态树与计划里的清单完全一致。
+
+    Args:
+        path: 要核对的目录（状态目录或候选目录）。
+        plan: 恢复计划，提供可信清单。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: 核对不通过（见`verify_state_snapshot`）。
+    """
     with PrivateStateTree(path) as tree:
         verify_state_snapshot(tree, plan.manifest, control)
 
@@ -52,6 +65,24 @@ def _complete(
     先看状态目录、候选、保留目录三个位置上实际是哪个对象，再决定下一步：已经切换完成则
     只验真；否则先把原状态目录改名保留，再把候选改名为状态目录。位置与计划对不上时以
     `product_restore_state_changed`拒绝，不删除也不覆盖任何未知目录。
+
+    可能的状态与迁移（按目录身份识别）：
+    1. 终点：状态目录是候选、候选位置为空、保留位置是恢复前的状态（原先没有时为空）。只核对
+       状态目录与清单一致，然后返回。
+    2. 起点：候选在候选位置、状态目录是恢复前的状态、保留位置为空。核对候选与清单、候选密钥
+       与当前密钥一致、当前状态静止，然后把状态目录改名到保留位置，触发
+       `restore.after_previous`，进入状态 3。
+    3. 状态目录为空、候选在候选位置、保留位置是恢复前的状态（或为空）。把候选改名为状态目录，
+       触发`restore.after_publish`，再核对新状态目录与清单一致。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        plan: 已从Journal读出并核对过的恢复计划。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，参数是故障点名称；仅测试使用。
+
+    Raises:
+        KernelError: `product_restore_state_changed`，位置组合不属于上述状态；以及核对、改名的错误。
     """
     candidate, previous = restore_paths(owner, plan.restore_id)
     root_id, copy_id, old_id = (
@@ -102,6 +133,12 @@ def _rollback(
        的原状态改名回状态目录（原来没有时不改名），然后触发故障点`restore.rollback_after_previous`，
        最后确认状态目录就是恢复前的状态。
     其他任何组合都抛出`product_restore_state_changed`，不删除、不覆盖未知目录。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        plan: 已从Journal读出并核对过的恢复计划。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，参数是故障点名称；仅测试使用。
     """
     candidate, previous = restore_paths(owner, plan.restore_id)
     root_id, copy_id, old_id = (
@@ -134,7 +171,17 @@ def _is_candidate_moved_out(
     copy_id: tuple[int, int] | None,
     old_id: tuple[int, int] | None,
 ) -> bool:
-    """判断回退是否处于状态 3：状态目录为空，候选在候选位置，保留位置是恢复前的状态（或为空）。"""
+    """判断回退是否处于状态 3：状态目录为空，候选在候选位置，保留位置是恢复前的状态（或为空）。
+
+    Args:
+        plan: 恢复计划，提供候选与恢复前状态的身份。
+        root_id: 状态目录当前的身份；None表示不存在。
+        copy_id: 候选位置当前的身份；None表示不存在。
+        old_id: 保留位置当前的身份；None表示不存在。
+
+    Returns:
+        三个位置都符合状态 3 时为真。
+    """
     return (
         root_id is None and copy_id == plan.candidate_identity and old_id == plan.previous_identity
     )
@@ -199,7 +246,22 @@ def _verify_finished(
     result: ProductStateRestoreResult,
     control: MaintenanceIOControl,
 ) -> None:
-    """终态已落盘不代表当前目录未丢失；确认结算只能验真，不能再次执行切换。"""
+    """核对已落盘的结果仍与当前目录相符；只验真，不再执行任何切换。
+
+    `restored`要求：状态目录是候选、候选位置为空、保留位置是恢复前的状态，`retained_previous_state`
+    与是否存在恢复前状态一致，状态目录与清单一致。`rolled_back`要求：状态目录是恢复前的状态、
+    保留位置为空、候选位置为空或仍是候选、`retained_previous_state`为假。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        plan: 恢复计划。
+        result: 已落盘的结果。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: `product_restore_state_changed`，结果的备份ID或当前目录与上述要求不符；
+            以及核对清单的错误。
+    """
     candidate, previous = restore_paths(owner, plan.restore_id)
     root_id, copy_id, old_id = (
         directory_identity(path) for path in (owner.state_root, candidate, previous)

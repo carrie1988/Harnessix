@@ -35,7 +35,15 @@ from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenan
 
 @contextmanager
 def _restore_errors() -> Iterator[None]:
-    """把未归类的IO、SQLite与校验异常收敛为`product_restore_invalid`；`KernelError`原样通过。"""
+    """把未归类的IO、SQLite与校验异常收敛为`product_restore_invalid`；`KernelError`原样通过。
+
+    Yields:
+        None；上下文内的代码照常执行。
+
+    Raises:
+        KernelError: 上下文内抛出的`KernelError`原样抛出；`OSError`、`sqlite3.Error`、
+            `ValidationError`、`ValueError`、`RuntimeError`改为`product_restore_invalid`。
+    """
     try:
         yield
     except KernelError:
@@ -47,6 +55,14 @@ def _restore_errors() -> Iterator[None]:
 
 
 def _require_ids(*ids: UUID) -> None:
+    """要求每个请求或确认ID都是`UUID`对象（不接受字符串或其子类）。
+
+    Args:
+        *ids: 要检查的ID。
+
+    Raises:
+        KernelError: `product_restore_confirmation_invalid`，某个ID不是`UUID`。
+    """
     if any(type(value) is not UUID for value in ids):
         raise KernelError("product_restore_confirmation_invalid", "恢复请求及确认必须使用明确UUID")
 
@@ -63,6 +79,28 @@ def _restore(
 
     同一个`restore_id`已有结果时直接返回它；否则准备候选、写入Journal使计划生效，再按
     计划完成目录切换。
+
+    流程：
+    1. 确认没有未决恢复；该请求已有结果时，确认的备份ID相同就返回原结果，不同则以
+       `product_restore_id_conflict`拒绝；
+    2. 准备候选目录与计划（`prepare_restore`）；
+    3. 写入计划与活动指针（`activate_restore`）；这一步失败且活动指针不存在时清理候选目录，
+       活动指针已存在时保留候选，恢复保持未决；
+    4. 触发`restore.after_intent`，重新读出计划，按`complete`结算（`settle_restore`）。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        backup: 备份目录。
+        restore_id: 恢复请求ID。
+        confirm_backup_id: 调用方确认的备份ID。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，参数是故障点名称；仅测试使用。
+
+    Returns:
+        恢复结果。
+
+    Raises:
+        KernelError: 各步骤的错误，错误码见`restore_product_state`。
     """
     owner.require_ready(owner.state_root)
     prior = read_result(owner, restore_id)
@@ -95,6 +133,20 @@ def _recover(
     """`recover_product_state_restore`的同步主体。
 
     没有未决恢复时只返回该请求已有的结果；有未决恢复时读出原计划，以`mode`结算。
+
+    Args:
+        owner: 已取得的状态目录Owner。
+        restore_id: 要结算的恢复请求ID。
+        mode: `complete`或`rollback`。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，参数是故障点名称；仅测试使用。
+
+    Returns:
+        该请求的结果。
+
+    Raises:
+        KernelError: `product_restore_not_pending`，没有未决恢复也没有该请求的结果；
+            `product_restore_journal_invalid`，活动指针指向别的请求；以及结算的错误。
     """
     active = os.path.lexists(state_owner_anchor(owner.state_root) / ACTIVE_RESTORE_FILE)
     if not active:
