@@ -269,21 +269,21 @@ class _Owner:
             self._consume_controls()
         elif name == "control_eof":
             self._request_stop("host_lost")
-        elif name in {"control_error", "stdin_error"}:
-            self.io_failed = True
-            self._request_stop("io_error")
         elif name in {"stdout", "stderr"}:
             assert data is not None
             stream = self.stdout if name == "stdout" else self.stderr
             stream.feed(data, self._remaining_output())
             self._check_output_limit()
-        elif name in {"stdout_eof", "stderr_eof"}:
-            stream_name = cast(Literal["stdout", "stderr"], name.removesuffix("_eof"))
+        elif name in {"stdout_eof", "stderr_eof", "stdout_error", "stderr_error"}:
+            stream_name, _, ending = name.partition("_")
             stream = self.stdout if stream_name == "stdout" else self.stderr
-            stream.finish(self._remaining_output(), eof=True)
+            stream.finish(self._remaining_output(), eof=ending == "eof")
             self._check_output_limit()
-            self.streams_open.discard(stream_name)
-        else:
+            self.streams_open.discard(cast(Literal["stdout", "stderr"], stream_name))
+            if ending == "error":  # 读线程出错：这个流已收尾（未到结尾），按I/O失败停止
+                self.io_failed = True
+                self._request_stop("io_error")
+        else:  # control_error、stdin_error与未知事件
             self.io_failed = True
             self._request_stop("io_error")
 

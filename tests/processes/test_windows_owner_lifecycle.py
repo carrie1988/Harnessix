@@ -113,3 +113,20 @@ def test_job_membership_is_verified_on_original_handle_before_resume(
         ntdll.NtResumeProcess.assert_not_called()
     kernel32.OpenProcess.assert_called_once()
     kernel32.CloseHandle.assert_called_once_with(123)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_failed_output_read_closes_that_stream(tmp_path: Path, stream: str) -> None:
+    # 0.10.0b63及以前：读线程出错只发出`<流>_error`，Owner记io_error却不把这个流移出streams_open，
+    # 进程退出后事件循环等不到所有流关闭，一直转下去。
+    read_fd, write_fd = os.pipe()
+    owner = _owner(tmp_path, read_fd)
+    try:
+        owner._apply_event(f"{stream}_error", None)
+        assert stream not in owner.streams_open
+        assert owner.io_failed and owner.stop_reason == "io_error"
+        output = owner.stdout if stream == "stdout" else owner.stderr
+        assert not output.eof
+    finally:
+        owner._close()
+        os.close(write_fd)

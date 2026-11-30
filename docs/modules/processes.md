@@ -57,6 +57,12 @@ supersedes: []
 
 # Harnessix Code Process Runtime模块设计
 
+## 当前增量：Windows输出读取出错后Owner不再空转（0.10.0b64）
+
+- **现象：** Windows Owner的输出读线程出错时只发出`stdout_error`或`stderr_error`；事件循环记下`io_error`并终止Job，却不把这个流移出`streams_open`。进程退出后循环要等所有流关闭才结束，于是一直空转，命令不返回。POSIX Owner同类情况由“进程组结束后管道最多再读0.5秒”兜住，不会无限等待。
+- **修改：** [`windows_owner`](../../src/harnessix/processes/windows_owner.py)把`<流>_error`与`<流>_eof`按同一路径收尾，出错的流记为`eof=false`，随后照旧按`io_error`停止。原先单列的`control_error`、`stdin_error`分支与最后的`else`完全相同，合并进`else`。
+- **验证：** 跨平台单元测试驱动`_apply_event`；Windows真机上难以制造输出读取错误，没有实机复现。
+
 ## 当前增量：下一条命令的Owner提前启动（ADR 0168第2版D6）
 
 - 产品负责人2026-11-18批准，条件是三个平台正式验证。每条命令此前都要现场启动一个Owner解释器并导入pydantic与合同
