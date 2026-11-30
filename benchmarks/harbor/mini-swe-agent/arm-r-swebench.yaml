@@ -6,9 +6,13 @@
 # 因在任务容器内运行而改动：去掉environment_class: docker（Harbor以本地环境运行），
 #   model_name由Harbor命令行给出，api_base指向宿主机上在两个模型副本间按试次固定分配的转发端口。
 # Harbor会先加载内置mini.yaml再加载本文件，本文件中的键覆盖前者。
+
+# 智能体循环的设置。
 agent:
+  # 系统提示词，取自 mini-swe-agent 内置模板原文。
   system_template: |
     You are a helpful assistant that can interact with a computer shell to solve programming tasks.
+  # 每个任务的首条用户消息模板；`{{task}}` 由任务描述替换。原文保留，不得改动。
   instance_template: |
     <pr_description>
     Consider the following PR description:
@@ -117,14 +121,22 @@ agent:
     - You CANNOT continue working (reading, editing, testing) in any way on this task after submitting.
     </CRITICAL>
     </instructions>
+  # 每个任务最多 100 步（模型调用次数）。
   step_limit: 100
+  # 0 表示不设费用上限。
   cost_limit: 0
+  # 每个任务的墙钟时间上限 3600 秒；引用本文件的运行说明都把 Harbor 的智能体上限设为 3900 秒，使这个上限先生效。
   wall_time_limit_seconds: 3600
 
+# 命令执行环境：在任务容器内本地执行。
 environment:
+  # 命令的工作目录：SWE-bench 任务镜像中的仓库目录。
   cwd: "/testbed"
+  # 单条命令最长 900 秒。
   timeout: 900
+  # 每条命令用 `bash -c` 在新的子 Shell 中执行。
   interpreter: ["bash", "-c"]
+  # 附加的环境变量：关闭分页器与进度条，避免交互式输出与大量刷屏。
   env:
     PAGER: cat
     MANPAGER: cat
@@ -135,7 +147,10 @@ environment:
     # image's `conda activate testbed` runs (else commands use the base env, no testbed).
     BASH_ENV: /root/.bashrc
 
+# 模型调用与观察结果的格式。
 model:
+  # 把命令结果交给模型的模板：输出不足 10000 个字符时原样给出；否则给出前 5000 与后 5000 个字符，
+  # 并提示省略的字符数与改用更精确的命令。
   observation_template: |
     {% if output.exception_info -%}
     <exception>{{output.exception_info}}</exception>
@@ -164,6 +179,7 @@ model:
     {{ output.output[-5000:] }}
     </output_tail>
     {%- endif -%}
+  # 模型回复不符合格式（输出被截断或没有工具调用）时发回给模型的提示。
   format_error_template: |
     {% if finish_reason is defined and (finish_reason == "length" or (finish_reason == "tool_calls" and not has_tool_calls)) -%}
     Your previous response reached the output token limit (finish_reason={{ finish_reason }}) before you produced a tool call, so it was cut off. Respond more concisely and finish with exactly one bash tool call. If you need to think more, do so briefly.
@@ -185,6 +201,8 @@ model:
     If you have completed your assignment, please consult the first message about how to
     submit your solution (you will not be able to continue working on this task after that).
     {%- endif %}
+  # 传给 LiteLLM 请求的参数：`drop_params` 丢弃端点不支持的参数；允许一次回复多个并行工具调用；
+  # 单次请求超时 1800 秒；`extra_body` 让 vLLM 的对话模板关闭思考；`api_base` 是宿主机模型转发的地址。
   model_kwargs:
     drop_params: true
     parallel_tool_calls: true

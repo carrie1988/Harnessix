@@ -8,35 +8,50 @@
 # 同试次的别名仍由内置DNS直接应答。
 # 模型转发边车在默认网络上经host-gateway访问宿主机模型转发，宿主机转发按该边车容器识别试次。
 # 不可与host-gateway.yaml同用：其/etc/hosts条目会让任务容器绕过边车直连宿主机。
+# 每个试次自己的内部网络 `sandbox`。
 networks:
   sandbox:
+    # `internal: true`：Docker 不为这个网络配置出口路由与地址转换，连在它上面的容器无法访问外部网络。
     internal: true
+    # 宿主机一侧的网桥不分配 IPv4 地址，容器经这个网络也连不到宿主机上的端口。
     driver_opts:
       com.docker.network.bridge.inhibit_ipv4: "true"
+# 与 Harbor 的任务 Compose 文件合并；`main` 是 Harbor 的任务容器。
 services:
   main:
+    # 任务容器的上游 DNS 服务器地址，由运行说明的 `compose_env` 给出（`:?required`：未设置时 Compose 报错退出）；
+    # 必须是非回环地址，原因见文件头。
     dns:
       - ${HARNESSIX_TASK_DNS:?required}
+    # 任务容器同时连默认网络与 `sandbox`；智能体运行期间由适配器断开默认网络，运行结束后恢复。
     networks:
       default: {}
       sandbox: {}
+  # 同一试次的模型转发边车：在默认网络上把 18100 端口的连接转发到宿主机的模型转发。
   model-gateway:
+    # 运行转发脚本的镜像（只需要 Python 3 标准库），由 `compose_env` 给出。
     image: ${HARNESSIX_MODEL_GATEWAY_IMAGE:?required}
+    # 运行 `model_relay.py`：`--container` 声明在独立容器网络内运行，允许监听通配地址 `0.0.0.0`；
+    # `--relay 监听=目标`：把本容器 18100 端口的连接逐字节转发到宿主机 `host.docker.internal:18100`。
     command:
       - python3
       - /gateway/model_relay.py
       - --container
       - --relay
       - 0.0.0.0:18100=host.docker.internal:18100
+    # 边车自己经 `host-gateway` 解析宿主机地址（只作用于边车，任务容器没有这个条目）。
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # 以只读方式挂载仓库中的 `integrations/harbor/model_relay.py`，路径由 `compose_env` 的 `HARNESSIX_MODEL_GATEWAY_CODE` 给出。
     volumes:
       - ${HARNESSIX_MODEL_GATEWAY_CODE:?required}:/gateway/model_relay.py:ro
+    # 边车在 `sandbox` 上的网络别名是 `host.docker.internal`：任务容器访问这个主机名时连到边车，而不是宿主机。
     networks:
       default: {}
       sandbox:
         aliases:
           - host.docker.internal
+  # 把 `raw-github-mirror.yaml` 中定义的离线镜像服务也接入 `sandbox`，别名 `raw.githubusercontent.com`。
   raw-github-mirror:
     networks:
       sandbox:
