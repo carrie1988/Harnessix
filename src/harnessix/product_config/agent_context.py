@@ -24,8 +24,6 @@ from harnessix.product_config.working_habits import WORKING_HABITS as _WORKING_H
 
 CODING_INSTRUCTIONS_VERSION = "harnessix.coding-instructions/v22"
 _REGEX_CODING_INSTRUCTIONS_VERSION = "harnessix.coding-instructions/v24"
-_DEFINITION_CODING_INSTRUCTIONS_VERSION = "harnessix.coding-instructions/v25"
-_COMPACT_CODING_INSTRUCTIONS_VERSION = "harnessix.coding-instructions/v26"
 _GENERIC_EXECUTION_INSTRUCTIONS_VERSION = "harnessix.generic-execution-instructions/v7"
 # 完成规则与交付前复核：三种命令执行指令共用同一段结尾。完成规则原先只在本机指令里（ADR 0149，
 # 等评测确认后再同步）；自ADR 0181起通用与外部边界指令也带这一段。
