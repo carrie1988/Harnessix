@@ -15,13 +15,16 @@ _WINDOWS_RESERVED = frozenset(
     | {f"COM{index}" for index in "¹²³"}
     | {f"LPT{index}" for index in "¹²³"}
 )
+# Windows盘符前缀（如`C:`）；带它的路径是绝对路径或盘符相对路径，一律拒绝。
 _DRIVE_PREFIX = re.compile(r"^[a-zA-Z]:")
 # Windows为长名称生成的8.3短名称（如.env的ENV~1、.git的GIT~1）都含“~数字”；
 # 按短名称打开会落到长名称上，绕过按名称的拒绝（ADR 0170）。
 _WINDOWS_SHORT_NAME = re.compile(r"~[0-9]")
+# 控制字符U+0000到U+001F与U+007F；路径里出现任何一个都拒绝（NUL会在系统调用中截断路径）。
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 # 逻辑路径的上限：编码为UTF-8后的字节数，以及按`/`切分后的段数。
 _MAX_PATH_BYTES = 4096
+# 逻辑路径按`/`切分后的段数上限：128 段。
 _MAX_PATH_PART_COUNT = 128
 # Windows上单个路径段的长度上限，按UTF-16编码单元计数。
 _MAX_WINDOWS_PART_UTF16_UNITS = 255
@@ -30,16 +33,24 @@ _MAX_WINDOWS_PART_UTF16_UNITS = 255
 def normalize_workspace_path(value: str, platform: PlatformKind) -> str:
     """校验模型可提交的逻辑相对路径；不把宿主路径语义泄露到领域层。
 
-    接受以“/”分隔、不超过4096个UTF-8字节、至多128段的相对路径，“.”表示根；拒绝绝对路径、
-    反斜杠、盘符前缀、控制字符，以及空段、“.”与“..”段。Windows上还拒绝含“:”（备用数据流）或以
-    点、空格结尾（会被系统折叠）的段、保留设备名和超过255个UTF-16单元的段。
+    接受以“/”分隔、不超过4096个UTF-8字节、至多128段的相对路径，“.”表示根；拒绝绝对路径、反斜杠、
+    盘符前缀、控制字符，以及空段、“.”与“..”段。Windows上还拒绝含“:”（备用数据流）或以点、
+    空格结尾（会被系统折叠）的段、保留设备名和超过255个UTF-16单元的段。
+
+    安全意义：这些规则保证逻辑路径只能指向根之下的位置（没有绝对路径、没有`..`），并且在Windows
+    上同一个逻辑路径只对应一个文件（不会因系统折叠或备用数据流而落到别处）。规范化不访问文件系统，
+    链接与Reparse Point由原生根在打开时拒绝。
+
+    Args:
+        value: 待校验的路径；不是`str`时拒绝。
+        platform: 路径语义所属的平台。
 
     Returns:
         合法时原样返回`value`（它已经是规范形式）。
 
     Raises:
-        KernelError: `workspace_platform_unsupported`（平台不是posix或windows）、
-            `workspace_path_denied`（路径不合上述规则）。
+        KernelError: `workspace_platform_unsupported`（平台不是posix或
+            windows）、`workspace_path_denied`（路径不合上述规则）。
     """
 
     if platform not in {"posix", "windows"}:
@@ -65,10 +76,17 @@ def normalize_workspace_path(value: str, platform: PlatformKind) -> str:
 
 
 def _is_relative_path_text(value: str, encoded: bytes) -> bool:
-    """判断路径文本是否具备相对路径的形式。
+    r"""判断路径文本是否具备相对路径的形式。
 
     只有同时满足下列条件才返回True：UTF-8编码非空且不超过`_MAX_PATH_BYTES`字节；不以`/`或`\\`
     开头；不含`\\`；没有盘符前缀（如`C:`）；不含控制字符（U+0000到U+001F与U+007F）。
+
+    Args:
+        value: 路径文本。
+        encoded: `value`的UTF-8编码，调用方已算好。
+
+    Returns:
+        全部条件成立时返回真，否则返回假。
     """
     return (
         bool(encoded)
@@ -86,6 +104,9 @@ def _validate_windows_path_part(part: str) -> None:
     下列段都被拒绝：含“:”（会打开备用数据流）；以点或空格结尾（Windows会去掉结尾的点和空格，
     两个不同的名字会落到同一个文件上）；主名是保留设备名；超过 255 个UTF-16编码单元。
 
+    Args:
+        part: 一个路径段（非空，不是`.`或`..`）。
+
     Raises:
         KernelError: `workspace_path_denied`。
     """
@@ -101,17 +122,30 @@ def _validate_windows_path_part(part: str) -> None:
 
 
 def has_windows_short_name(path: str) -> bool:
-    """模型提交的Windows路径是否有段形如8.3短名称（ADR 0170）。
+    """判断模型提交的Windows路径是否有段形如8.3短名称（ADR 0170）。
 
-    只用于模型提交的读写路径入口：目录遍历得到的都是长名称；仓库里真名就含“~数字”的
-    文件在Windows上不能经读取工具和Patch按这个名称访问，改用命令工具。
+    只用于模型提交的读写路径入口：目录遍历得到的都是长名称；仓库里真名就含“~数字”的文件在Windows
+    上不能经读取工具和Patch按这个名称访问，改用命令工具。
+
+    Args:
+        path: 以`/`分隔的逻辑路径。
+
+    Returns:
+        任一段含“~”后接数字时返回真（例如`ENV~1`），否则返回假。
     """
 
     return any(_WINDOWS_SHORT_NAME.search(part) for part in path.split("/"))
 
 
 def path_comparison_key(value: str, platform: PlatformKind) -> str:
-    """判断两个路径是否指同一位置时用的键：先规范化，Windows上再做大小写折叠。
+    """返回判断两个路径是否指同一位置时用的键：先规范化，Windows上再做大小写折叠。
+
+    Args:
+        value: 逻辑路径。
+        platform: 路径语义所属的平台。
+
+    Returns:
+        POSIX上是规范路径本身；Windows上是按`str.casefold`折叠后的规范路径。
 
     Raises:
         KernelError: 同`normalize_workspace_path`。

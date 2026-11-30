@@ -59,7 +59,28 @@ _ENV_FILE_RULE = (
 
 
 def seatbelt_policy(policy: NativeSandboxPolicy) -> tuple[str, tuple[str, ...]]:
-    """返回（策略文本，`-D`参数）；参数名按类别编号，值为策略中的路径。
+    """把沙箱策略翻译成Seatbelt策略文本与`-D`参数；参数名按类别编号，值为策略中的路径。
+
+    流程（顺序就是安全性所在：SBPL以最后一条匹配的规则为准，放行在前、拒绝在后）：
+    1. 固定开头`_BASE_RULES`：默认拒绝；放行进程创建、同沙箱内的信号与进程信息、最小Mach服务、
+       整机读取与少数设备文件的写入；
+    2. 放行写入：每个可写目录一条`subpath`参数（`WRITABLE_<序号>`）；
+    3. 放行网络：宿主回环的绑定、入站与出站（ADR 0111第2.4节的用户决策），
+       以及私有临时目录（`PRIVATE_TMP`）内的Unix套接字；其他Unix套接字与非回环出站仍被默认拒绝；
+    4. 拒绝写入只读路径（可写目录内的`.git`、只读模式下的工作区，`READ_ONLY_<序号>`）；
+    5. 拒绝读写拒读路径（`DENIED_<序号>`）；
+    6. 策略要求时，拒绝读写全部名为`.env`或`.env.*`的普通文件（不限位置，大小写不敏感）；
+    7. 拒绝连接每个已配置的本机代理端口，防止命令经本机代理联网。
+
+    路径只以`(param "名字")`出现在策略文本里，真实值经`-D名字=路径`传给sandbox-exec，
+    因此路径中的引号、括号或换行都不能改变策略结构；端口是经合同校验的整数，直接写入规则。
+
+    Args:
+        policy: Seatbelt后端的沙箱策略（已通过合同校验）。
+
+    Returns:
+        （以换行结尾的策略文本，`-D名字=路径`参数元组）；参数按可写、私有临时目录、只读、
+        拒读的顺序。
 
     Raises:
         KernelError: `sandbox_backend_mismatch`，策略不属于Seatbelt后端。
@@ -68,9 +89,19 @@ def seatbelt_policy(policy: NativeSandboxPolicy) -> tuple[str, tuple[str, ...]]:
     if policy.backend != "seatbelt":
         raise KernelError("sandbox_backend_mismatch", "策略不属于Seatbelt后端")
     rules = list(_BASE_RULES)
+    # `-D`参数，按生成顺序累积；`bind`往里追加。
     parameters: list[str] = []
 
     def bind(prefix: str, values: Sequence[str]) -> str:
+        """为一组路径生成`-D`参数，并返回引用这些参数的`subpath`规则片段。
+
+        Args:
+            prefix: 参数名前缀（`WRITABLE`、`READ_ONLY`或`DENIED`）。
+            values: 路径，按序号编号为`<prefix>_0`、`<prefix>_1`……
+
+        Returns:
+            以空格分隔的`(subpath (param "<名字>"))`片段；`values`为空时为空串。
+        """
         names = []
         for index, value in enumerate(values):
             name = f"{prefix}_{index}"
@@ -104,7 +135,7 @@ def seatbelt_policy(policy: NativeSandboxPolicy) -> tuple[str, tuple[str, ...]]:
 def seatbelt_argv(
     policy: NativeSandboxPolicy, *, command: Sequence[str], executable: str = SEATBELT_EXECUTABLE
 ) -> tuple[str, ...]:
-    """完整argv；超出ProcessSpec项数上限时失败关闭。
+    """生成完整argv；超出ProcessSpec项数上限时失败关闭。
 
     形状是`sandbox-exec -p <策略文本> -D名=路径… <command…>`。
 
@@ -113,9 +144,12 @@ def seatbelt_argv(
         command: 沙箱内要执行的命令行。
         executable: sandbox-exec的路径。
 
+    Returns:
+        完整的argv，至多`PROCESS_ARGV_LIMIT`项。
+
     Raises:
-        KernelError: `sandbox_backend_mismatch`（策略不属于Seatbelt后端）；
-            `sandbox_policy_too_large`（argv超过`PROCESS_ARGV_LIMIT`项）。
+        KernelError: `sandbox_backend_mismatch`（策略不属于Seatbelt
+            后端）；`sandbox_policy_too_large`（argv超过`PROCESS_ARGV_LIMIT`项）。
     """
 
     text, parameters = seatbelt_policy(policy)

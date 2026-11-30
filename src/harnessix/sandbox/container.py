@@ -65,7 +65,19 @@ _PROCESS_LIMIT_ARGUMENTS = ("--ulimit", "nofile=1024:1024", "--stop-timeout", "5
 
 
 def _run_inspect(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
-    """默认的引擎命令执行器：环境里只有系统默认PATH，输出按字节返回。"""
+    """默认的引擎命令执行器：环境里只有系统默认PATH，输出按字节返回。
+
+    Args:
+        argv: 引擎命令，`argv[0]`是引擎CLI的绝对路径；不经shell解释。
+        timeout: 超时，单位秒；超时后子进程被终止。
+
+    Returns:
+        执行结果，stdout与stderr按字节捕获；非零退出码不抛错，由调用方判断。
+
+    Raises:
+        subprocess.TimeoutExpired: 超时。
+        OSError: 引擎CLI无法运行。
+    """
     return subprocess.run(
         argv,
         capture_output=True,
@@ -106,6 +118,10 @@ class PreparedContainerLaunch:
 
         每次返回新字典；其中有明文，调用方不应记录或持久化。
 
+        Returns:
+            非Secret环境与Secret明文合并后的新字典；同名时Secret覆盖非Secret
+            值（`build_launch_environment`已保证二者不重名）。没有Secret时只含非Secret环境。
+
         Raises:
             KernelError: `secret_scope_closed`，Secret作用域已被关闭。
         """
@@ -117,6 +133,9 @@ class PreparedContainerLaunch:
     def redaction_values(self) -> tuple[bytes, ...]:
         """返回需要从这次执行的输出中抹去的Secret原始字节；没有Secret时为空元组。
 
+        Returns:
+            每个Secret值的原始字节；没有Secret时为空元组。
+
         Raises:
             KernelError: `secret_scope_closed`，Secret作用域已被关闭。
         """
@@ -124,7 +143,17 @@ class PreparedContainerLaunch:
 
 
 def _file_identity(path: Path) -> tuple[int, ...]:
-    """取文件的`stat`身份元组，各项与`executable_identity_digest`所摘要的相同；最后一项是权限位。"""
+    """取文件的`stat`身份元组，各项与`executable_identity_digest`所摘要的相同；最后一项是权限位。
+
+    Args:
+        path: 文件路径；符号链接按目标取值。
+
+    Returns:
+        （设备号，inode，大小，修改时间纳秒，状态变更时间纳秒，`st_mode`）。
+
+    Raises:
+        OSError: 文件不存在或无法访问。
+    """
     info = path.stat()
     return (
         info.st_dev,
@@ -137,7 +166,17 @@ def _file_identity(path: Path) -> tuple[int, ...]:
 
 
 def _format_csv_fields(*values: str) -> str:
-    """把若干`key=value`片段写成一行CSV，作为`--mount`的参数值；含逗号或引号的路径由CSV规则转义。"""
+    """把若干`key=value`片段写成一行CSV，作为`--mount`的参数值；含逗号或引号的路径由CSV规则转义。
+
+    转义防止路径里的逗号被引擎当成字段分隔符，从而注入额外的挂载选项（例如另一个`src=`
+    或去掉`readonly`）。
+
+    Args:
+        *values: 挂载参数的各个字段，例如`type=bind`、`src=<路径>`、`dst=<路径>`、`readonly`。
+
+    Returns:
+        不带行结束符的一行CSV文本。
+    """
     output = io.StringIO()
     writer = csv.writer(output, lineterminator="", quoting=csv.QUOTE_MINIMAL)
     writer.writerow(values)
@@ -145,7 +184,15 @@ def _format_csv_fields(*values: str) -> str:
 
 
 def _verify_file_identity(path: Path, expected: tuple[int, ...]) -> None:
-    """复核文件身份没有变化；已变化或无法访问时报`sandbox_binding_changed`。"""
+    """复核文件身份没有变化；已变化或无法访问时报`sandbox_binding_changed`。
+
+    Args:
+        path: 引擎CLI的解析后路径。
+        expected: 绑定时记录的身份元组（`_file_identity`）。
+
+    Raises:
+        KernelError: `sandbox_binding_changed`，身份不同或文件无法访问。
+    """
     try:
         if _file_identity(path) != expected:
             raise ValueError
@@ -158,8 +205,14 @@ def _split_command(
 ) -> tuple[ContainerExecutionSpec | None, ContainerCommandSpec]:
     """把`command`拆成`(执行身份, 容器命令)`。
 
-    `command`是`ContainerExecutionSpec`时，执行身份就是它本身，容器命令取自它的`command`字段；
-    `command`是`ContainerCommandSpec`时，执行身份为None，容器命令就是它本身。
+    `command`是`ContainerExecutionSpec`时，执行身份就是它本身，容器命令取自它的`command`
+    字段；`command`是`ContainerCommandSpec`时，执行身份为None，容器命令就是它本身。
+
+    Args:
+        command: 容器命令或完整的执行合同。
+
+    Returns:
+        （执行合同或`None`，容器命令）。
     """
     if isinstance(command, ContainerExecutionSpec):
         return command, command.command
@@ -167,8 +220,17 @@ def _split_command(
 
 
 def _build_stdin_arguments(execution: ContainerExecutionSpec | None) -> tuple[str, ...]:
-    """生成stdin参数：只有执行身份存在且其进程的`stdin`为`pipe`时才返回`--interactive`，
-    让引擎保持容器的stdin打开；其余情况返回空元组，容器不接stdin。"""
+    """生成stdin参数。
+
+    只有执行身份存在且其进程的`stdin`为`pipe`时才返回`--interactive`，让引擎保持容器的stdin打开；
+    其余情况返回空元组，容器不接stdin。
+
+    Args:
+        execution: 执行合同；`None`表示只有容器命令。
+
+    Returns:
+        `("--interactive",)`或空元组。
+    """
     if execution is not None and execution.process.stdin == "pipe":
         return ("--interactive",)
     return ()
@@ -178,8 +240,19 @@ def _build_isolation_arguments(profile: ContainerSandboxProfile) -> tuple[str, .
     """生成固定的隔离与资源参数。
 
     参数依次是：不拉取镜像（本地没有镜像时启动失败）、只读根文件系统、去除全部capability、
-    禁止提权（`no-new-privileges`）、不共享IPC，以及取自`profile.limits`的进程数、内存字节数与
-    CPU核数上限，最后以`profile.run_as`指定的非root用户运行。
+    禁止提权（`no-new-privileges`）、不共享IPC，以及取自`profile.limits`的进程数、内存字节数与CPU
+    核数上限，最后以`profile.run_as`指定的非root用户运行。
+
+    各项防的误用：`--pull never`使运行时不自动下载镜像，镜像只能是本地已有、按摘要固定的那一份；
+    只读根文件系统使命令不能改写镜像里的程序与配置；去除capability与`no-new-privileges`
+    使容器内进程不能执行特权内核操作，也不能经setuid程序提权；`--ipc none`
+    不与宿主或其他容器共享IPC；进程数、内存与CPU上限防止耗尽宿主资源。
+
+    Args:
+        profile: 提供资源上限与运行身份的Sandbox Profile。
+
+    Returns:
+        固定顺序的参数元组；CPU核数以`g`格式输出（例如`2`、`0.5`）。
     """
     limits = profile.limits
     return (
@@ -220,6 +293,9 @@ def _build_filesystem_arguments(
         workspace_mount: Workspace的`--mount`参数值。
         dependency_source: 已核对的任务依赖根宿主目录，挂到容器内固定位置`/harnessix/deps`；
             Profile不挂载任务依赖时为None，此时不生成第二个`--mount`。
+
+    Returns:
+        `("--workdir", <目录>, "--mount", <工作区>, [ "--mount", <依赖> ], "--tmpfs", <选项>)`。
     """
     workdir = profile.workspace_path if cwd == "." else f"{profile.workspace_path}/{cwd}"
     if dependency_source is None:
@@ -246,6 +322,13 @@ def _build_environment_arguments(
 
     受管变量按名字排序，每个只写`--env NAME`，值由引擎CLI从它自己的进程环境里读取，所以Secret
     的值不会出现在argv里；Profile的环境预设不是Secret，按原有顺序写成`--env NAME=value`。
+
+    Args:
+        managed_names: 受管变量名（计划环境、Secret注入目标与代理变量）。
+        presets: Profile的环境预设，已按名称排序并通过校验。
+
+    Returns:
+        交替排列的`--env`与变量的参数列表；两者都为空时为空列表。
     """
     arguments: list[str] = []
     for name in sorted(managed_names):
@@ -258,14 +341,26 @@ def _build_environment_arguments(
 def _build_entrypoint_arguments(image: str, argv: tuple[str, ...]) -> tuple[str, ...]:
     """生成argv的结尾：`--entrypoint <argv[0]> <镜像> <argv[1:]...>`。
 
-    `argv[0]`经`--entrypoint`覆盖镜像自带的入口程序，其余元素作为入口程序的参数原样跟在镜像名
-    之后，所以容器运行的正是被批准的命令，不经过镜像里定义的入口脚本。
+    `argv[0]`经`--entrypoint`覆盖镜像自带的入口程序，其余元素作为入口程序的参数原样跟在镜像名之后，
+    所以容器运行的正是被批准的命令，不经过镜像里定义的入口脚本。
+
+    Args:
+        image: 按摘要固定的镜像引用。
+        argv: 被批准的容器命令，至少一项。
+
+    Returns:
+        参数元组。
     """
     return ("--entrypoint", argv[0], image, *argv[1:])
 
 
 class _ContainerEngineAccess:
-    """拥有固定CLI身份、资源探测及有界控制IO，不解释执行意图。"""
+    """引擎CLI的访问基类：拥有固定的CLI身份、资源探测及有界的控制命令IO，不解释执行意图。
+
+    构造时把CLI路径解析为真实文件，并要求它与探测结论里记录的身份一致；
+    之后每次运行引擎命令前后都复核文件身份，防止CLI在探测与执行之间被替换成另一个程序
+    （替换后的程序可以无视全部隔离参数）。
+    """
 
     def __init__(
         self,
@@ -336,6 +431,17 @@ class _ContainerEngineAccess:
         """执行一条容器生命周期命令，前后各复核一次CLI身份，并拒绝超过64 KiB的输出。
 
         无法执行、超时或输出异常都报`process_cleanup_failed`；退出码不在这里判断，由调用方处理。
+
+        Args:
+            argv: 引擎命令。
+            timeout: 超时，单位秒。
+
+        Returns:
+            执行结果；stdout与stderr都是不超过 64 KiB 的字节串。
+
+        Raises:
+            KernelError: `process_cleanup_failed`，命令无法执行、超时或输出不是有界字节串；
+                `sandbox_binding_changed`，CLI文件已变化。
         """
         self._verify_binding()
         try:
@@ -374,13 +480,26 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         """绑定引擎CLI（要求与失败方式同`_ContainerEngineAccess`），并指定工作区副本的存放位置。
 
         Args:
+            executable: 引擎CLI的绝对路径。
+            probe: 此前对同一CLI的探测结论；现在的文件身份必须与其中记录的一致。
+            inspect_runner: 执行引擎查询与控制命令的函数；测试用它替换真实引擎。
             snapshot_root: 存放快照模式工作区副本的宿主目录；为None时不能使用快照模式。
+
+        Raises:
+            KernelError: `sandbox_binding_invalid`，路径不是绝对路径、文件不可执行，
+                或文件身份与探测时不同。
         """
         super().__init__(executable, probe, inspect_runner=inspect_runner)
         self._snapshot_root = None if snapshot_root is None else Path(snapshot_root)
 
     def snapshot_path(self, execution: ContainerExecutionSpec) -> Path:
         """返回这次执行的工作区副本在宿主上的路径`snapshot_root/<process_id>`；不创建任何东西。
+
+        Args:
+            execution: 执行合同，提供`process_id`。
+
+        Returns:
+            副本的宿主路径（`process_id`的带连字符写法作为目录名）。
 
         Raises:
             KernelError: `sandbox_capability_mismatch`，构造时没有提供快照目录。
@@ -427,7 +546,11 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
     def remove_workspace_snapshot(self, execution: ContainerExecutionSpec) -> None:
         """删除这次执行的工作区副本；没有配置快照目录或副本不存在时什么也不做。
 
-        副本路径本身是符号链接时只删除链接，不跟随到它指向的目录。
+        副本路径本身是符号链接时只删除链接，不跟随到它指向的目录，
+        防止被替换成链接的副本路径让本方法删掉宿主上的其他目录。
+
+        Args:
+            execution: 执行合同，决定副本路径。
 
         Raises:
             OSError: 副本无法删除。
@@ -458,10 +581,17 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         """把计划、批准、Profile同现场逐项核对，全部一致才生成这次执行的引擎argv与环境。
 
         本方法不启动容器。它是执行前的最后一道核对：任何一项与批准时不同都拒绝，而不是按现状执行。
-        依次确认：引擎CLI未变；计划已获批准，或策略允许免批；计划的Sandbox绑定、能力证明与网络模式
-        同本引擎和`profile`一致，意图参数就是被批准的那一份；非Secret环境与Secret注入目标同计划
-        一致；工作区内容同计划里的Workspace Snapshot一致，且计划持有工作区根目录的相应权限；
-        网络模式可以落实。返回前再向引擎证明一次资源限制可用。
+
+        流程（任一步失败即抛错，不生成启动对象）：
+        1. 复核引擎CLI未变；
+        2. 确认计划已获批准，或策略允许免批；
+        3. 计划的Sandbox绑定、能力证明与网络模式同本引擎和`profile`一致，
+           意图参数就是被批准的那一份；
+        4. 非Secret环境与Secret注入目标同计划一致；
+        5. 工作区内容同计划里的Workspace Snapshot一致，且计划持有工作区根目录的相应权限；
+        6. 把网络模式翻译成参数与代理环境，合并出引擎CLI进程的环境，生成工作区挂载；
+        7. 按固定顺序拼出argv；
+        8. 返回前按需复核内部网络，并再向引擎证明一次资源限制可用。
 
         生成的argv固定带有：`--rm --init`、只读根文件系统、去除全部capability、
         `no-new-privileges`、不共享IPC、进程数/内存/CPU上限、指定的非root用户、不拉取镜像、
@@ -486,25 +616,30 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             启动对象；它的argv不含任何Secret的值。
 
         Raises:
-            KernelError: `approval_required`；`sandbox_capability_mismatch`（计划、Profile、命令
-                或权限与本引擎不相符）；`execution_plan_stale`（环境或工作区已变化）；
+            KernelError: `approval_required`；`sandbox_capability_mismatch`（计划、Profile、
+                命令或权限与本引擎不相符）；`execution_plan_stale`（环境或工作区已变化）；
                 `secret_binding_mismatch`；`sandbox_environment_invalid`；
                 `sandbox_workspace_invalid`；`network_policy_unenforceable`；
                 `sandbox_resources_unavailable`；`sandbox_binding_changed`（引擎CLI文件已变化）。
                 重新观察工作区时出现的`workspace_*`错误原样传出。
         """
+        # 第1、2步：引擎CLI未变，计划已获批准。
         self._verify_binding()
         execution, target_command = _split_command(command)
         if not execution_is_approved(plan, checkpoint):
             raise KernelError("approval_required", "Execution Plan尚未获得有效批准")
+        # 第3步：计划绑定与被批准的意图参数。
         approved_arguments = plan_checks.select_approved_arguments(command, intent_arguments)
         self._verify_plan_binding(plan, profile, target_command, approved_arguments)
+        # 第4步：环境与Secret绑定；`secret_environment`是Secret的明文，只进入引擎CLI进程的环境。
         checked_environment = plan_checks.verify_plan_environment(plan, environment)
         secret_environment = {} if secrets is None else secrets.as_text()
         plan_checks.verify_secret_bindings(plan, secrets)
+        # 第5步：工作区快照与权限；`root`是工作区的真实路径，`dependency_root`是任务依赖根或`None`。
         root, dependency_root = plan_checks.verify_workspace(
             plan, profile, workspace, external_roots
         )
+        # 第6步：网络参数、启动环境与工作区挂载。
         network_arguments, proxy_environment = self._network(
             profile.network, profile.egress_gateway_digest, egress
         )
@@ -513,6 +648,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         )
         workspace_mount = self._build_workspace_mount(profile, root, execution)
 
+        # 第7步：固定顺序的argv。
         arguments = (
             str(self._path),
             "run",
@@ -529,6 +665,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             *_build_environment_arguments(managed_names, profile.environment),
             *_build_entrypoint_arguments(profile.image, target_command.argv),
         )
+        # 第8步：返回前复核网络与资源能力。
         self._verify_launch_capabilities(profile, egress, reattest_network)
         return PreparedContainerLaunch(
             argv=tuple(arguments),
@@ -549,9 +686,15 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
     ) -> None:
         """核对计划绑定的正是本引擎、`profile`和被批准的意图参数。
 
-        需要同时成立三组条件：计划的隔离级别是`container_strong`，后端、后端版本与能力证明摘要
-        都与本引擎探测时记录的一致；计划的Profile摘要与网络模式、容器命令的Profile摘要都与
-        `profile`一致；计划记录的意图参数等于`approved_arguments`。
+        需要同时成立三组条件：计划的隔离级别是`container_strong`，后端、
+        后端版本与能力证明摘要都与本引擎探测时记录的一致；计划的Profile摘要与网络模式、
+        容器命令的Profile摘要都与`profile`一致；计划记录的意图参数等于`approved_arguments`。
+
+        Args:
+            plan: 要执行的计划。
+            profile: 计划所绑定的Sandbox Profile。
+            target_command: 要执行的容器命令。
+            approved_arguments: 被批准的意图参数。
 
         Raises:
             KernelError: `sandbox_capability_mismatch`，上述任一项不符。
@@ -586,9 +729,17 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         `snapshot`模式挂载这次执行的一次性副本（`snapshot_path`），其余模式挂载真实Workspace；
         只有`read_only`模式带`readonly`选项。挂载目标是`profile.workspace_path`。
 
+        Args:
+            profile: 提供Workspace模式与挂载点。
+            root: 已核对的真实Workspace路径。
+            execution: 执行合同；`snapshot`模式必须提供。
+
+        Returns:
+            CSV格式的挂载参数值。
+
         Raises:
-            KernelError: `sandbox_capability_mismatch`，`snapshot`模式下没有执行身份，或构造时
-                没有提供快照目录。
+            KernelError: `sandbox_capability_mismatch`，`snapshot`模式下没有执行身份，
+                或构造时没有提供快照目录。
         """
         if profile.workspace_mode == "snapshot":
             if execution is None:
@@ -607,7 +758,17 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         egress: ManagedEgressBinding | None,
         reattest_network: bool,
     ) -> None:
-        """在返回启动对象前重新证明选择性网络及所有必需资源机制。"""
+        """在返回启动对象前重新证明选择性网络及所有必需资源机制。
+
+        Args:
+            profile: 本次执行的Sandbox Profile。
+            egress: 已取证的出口绑定；非选择性网络时为`None`。
+            reattest_network: 为真时先复核内部网络。
+
+        Raises:
+            KernelError: `network_policy_unenforceable`、`sandbox_resources_unavailable`、
+                `sandbox_binding_changed`。
+        """
 
         if reattest_network:
             self._reattest_network(profile, egress)
@@ -616,9 +777,13 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
     def ensure_container_absent(self, execution: ContainerExecutionSpec) -> None:
         """启动前确认引擎里没有同一执行身份的容器，并删掉同身份遗留的工作区副本。
 
+        Args:
+            execution: 即将启动的执行合同。
+
         Raises:
-            KernelError: `process_already_exists`（已有带该process-id标签的容器）；
-                `process_cleanup_failed`（无法查询，或查到的容器身份不符）。
+            KernelError: `process_already_exists`（已有带该process-id
+                标签的容器）；`process_cleanup_failed`（无法查询，或查到的容器身份不符）。
+            OSError: 遗留副本无法删除。
         """
         if self._container_rows(execution):
             raise KernelError("process_already_exists", "Container执行身份已经存在")
@@ -630,12 +795,16 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         容器按`com.harnessix.process-id`标签查找，名字与`execution-spec`标签也都与`execution`
         相符才会删除：标签相同但身份不符的容器不动，直接报错。
 
+        Args:
+            execution: 要清理的执行合同。
+
         Returns:
             `absent`表示本来就没有该容器，`removed`表示已删除并确认。
 
         Raises:
-            KernelError: `process_cleanup_failed`，查询或删除失败、身份不符、同一标签下有多个
-                容器，或删除后仍能查到；此时工作区副本保留。
+            KernelError: `process_cleanup_failed`，查询或删除失败、身份不符、
+                同一标签下有多个容器，或删除后仍能查到；此时工作区副本保留。
+            OSError: 容器已清理但工作区副本无法删除。
         """
         rows = self._container_rows(execution)
         if not rows:
@@ -655,7 +824,18 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
 
         容器名、process-id标签或execution-spec标签任一与`execution`不符，或同一标签下有多个容器，
         都报`process_cleanup_failed`：身份可疑的容器既不当作自己的，也不忽略。
+
+        Args:
+            execution: 执行合同。
+
+        Returns:
+            没有容器时为空元组，否则是只含一个容器ID的元组。
+
+        Raises:
+            KernelError: `process_cleanup_failed`，查询失败或身份不符；
+                `sandbox_binding_changed`，CLI文件已变化。
         """
+        # 按process-id标签查询（含已停止的容器），每个容器输出固定模板的一行。
         process_id = str(execution.process.process_id)
         completed = self._run_control(
             (
@@ -673,6 +853,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         )
         if completed.returncode != 0:
             raise KernelError("process_cleanup_failed", "Container执行实例无法查询")
+        # 同一标签下至多一个容器；每行都必须与本次执行的名字、标签完全一致。
         lines = tuple(line for line in completed.stdout.splitlines() if line)
         if len(lines) > 1:
             raise KernelError("process_cleanup_failed", "Container执行身份存在多个实例")
@@ -691,14 +872,28 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
 
     @staticmethod
     def container_name(execution: ContainerExecutionSpec) -> str:
-        """返回这次执行的容器名：`harnessix-process-`加process_id的32位十六进制。"""
+        """返回这次执行的容器名：`harnessix-process-`加process_id的32位十六进制。
+
+        Args:
+            execution: 执行合同。
+
+        Returns:
+            容器名，与`_CONTAINER_ROW`里名字的格式一致。
+        """
         return f"harnessix-process-{execution.process.process_id.hex}"
 
     @classmethod
     def _container_identity_arguments(
         cls, execution: ContainerExecutionSpec | None
     ) -> tuple[str, ...]:
-        """给带执行身份的容器加上名字与两个身份标签；没有执行身份时不加，名字由引擎自动生成。"""
+        """给带执行身份的容器加上名字与两个身份标签；没有执行身份时不加，名字由引擎自动生成。
+
+        Args:
+            execution: 执行合同；`None`表示只有容器命令。
+
+        Returns:
+            `--name`与两个`--label`参数，或空元组。
+        """
         if execution is None:
             return ()
         return (
@@ -719,11 +914,21 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
 
         none与full模式无需复核。选择性模式只支持Docker；查询失败，或网络自取证以来有任何变化
         （标签、驱动、接入的容器），都报`network_policy_unenforceable`。
+
+        Args:
+            profile: 本次执行的Sandbox Profile。
+            egress: 此前取证的出口绑定。
+
+        Raises:
+            KernelError: `network_policy_unenforceable`，见上；`sandbox_binding_changed`，CLI
+                文件已变化。
         """
+        # 非选择性网络无需复核；选择性网络只支持Docker。
         if profile.network.policy.mode not in {"limited", "restricted"}:
             return
         if self._engine != "docker" or egress is None or profile.egress_gateway_digest is None:
             raise KernelError("network_policy_unenforceable", "当前容器后端不能即时复核受管网络")
+        # 重新查询网络，输出必须是有界字节串。
         try:
             completed = self._inspect_runner(
                 (str(self._path), "network", "inspect", egress.network_name), 5.0
@@ -740,6 +945,7 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             or len(completed.stderr) > 64 * 1024
         ):
             raise KernelError("network_policy_unenforceable", "Docker内部网络即时复核失败")
+        # 重新取证并与此前的绑定逐字段比较；网络有任何变化摘要都会不同。
         current = attest_internal_network(
             completed.stdout,
             network_name=egress.network_name,
@@ -759,9 +965,21 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
     ) -> tuple[tuple[str, ...], dict[str, str]]:
         """把网络模式翻译成`--network`参数与受管的代理环境变量。
 
-        none不接任何网络，full接默认bridge，两者都不能带出口绑定。选择性模式接入已取证的内部
-        网络，把HTTP_PROXY与HTTPS_PROXY指向出口代理，并把ALL_PROXY与NO_PROXY置空；出口绑定缺失，
+        none不接任何网络，full接默认bridge，两者都不能带出口绑定。选择性模式接入已取证的内部网络，
+        把HTTP_PROXY与HTTPS_PROXY指向出口代理，并把ALL_PROXY与NO_PROXY置空；出口绑定缺失，
         或其策略摘要、网关摘要与快照和Profile不符时报`network_policy_unenforceable`。
+        内部网络没有通往外部的路由，容器只能经出口代理访问外部，由出口网关按策略放行。
+
+        Args:
+            snapshot: Profile的网络策略快照。
+            expected_gateway_digest: Profile记录的出口网关摘要；非选择性模式为`None`。
+            egress: 已取证的出口绑定；非选择性模式必须为`None`。
+
+        Returns:
+            （`--network`参数，受管代理环境变量）；none与full模式的环境为空字典。
+
+        Raises:
+            KernelError: `network_policy_unenforceable`，见上。
         """
         mode = snapshot.policy.mode
         if mode == "none":

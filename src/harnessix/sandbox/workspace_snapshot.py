@@ -10,11 +10,12 @@ from pathlib import Path
 
 
 def copy_tree(source: Path, target: Path) -> None:
-    """尽量用文件系统克隆（XFS/Btrfs reflink、APFS clonefile）复制，退化为普通复制。
+    """复制工作区：优先用文件系统克隆（XFS/Btrfs reflink、APFS clonefile），
+    不支持时退化为普通复制。
 
-    macOS上用`cp -c`克隆，失败时删掉半成品，改为逐文件复制（符号链接按链接本身复制）。其他平台
-    先建权限0700的目标目录，再用`cp -a --reflink=auto`复制，不支持reflink时由cp自行退化。
-    每条cp命令最多运行600秒。
+    macOS上用`cp -c`克隆，失败时删掉半成品，改为逐文件复制（符号链接按链接本身复制）。
+    其他平台先建权限0700的目标目录，再用`cp -a --reflink=auto`复制，不支持reflink时由cp自行退化。
+    每条cp命令最多运行600秒。符号链接都按链接本身复制，不跟随到工作区以外。
 
     Args:
         source: 要复制的目录。

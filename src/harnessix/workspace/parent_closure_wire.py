@@ -15,9 +15,15 @@ MAX_CLOSURE_TOTAL_BYTES = 32 * 1024 * 1024
 
 
 def canonical_bytes(value: object) -> bytes:
-    """值的规范JSON编码：键排序、无多余空白、不转义非ASCII、拒绝NaN与无穷，按UTF-8编码。
+    """返回值的规范JSON编码：键排序、无多余空白、不转义非ASCII、拒绝NaN与无穷，按UTF-8编码。
 
     同一个值总得到同一串字节，摘要与“回读后再编码必须逐字节相同”的校验都依赖这一点。
+
+    Args:
+        value: 只含JSON可表示类型的值。
+
+    Returns:
+        UTF-8编码的规范JSON字节。
 
     Raises:
         ValueError: 值含NaN或无穷。
@@ -33,7 +39,18 @@ def canonical_bytes(value: object) -> bytes:
 
 
 def canonical_digest(value: object) -> str:
-    """值的规范JSON编码的SHA-256（小写十六进制）。"""
+    """计算值的规范JSON编码的SHA-256。
+
+    Args:
+        value: 只含JSON可表示类型的值。
+
+    Returns:
+        64 位小写十六进制摘要。
+
+    Raises:
+        ValueError: 值含NaN或无穷。
+        TypeError: 值含不能编码为JSON的对象。
+    """
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
@@ -41,7 +58,21 @@ def observations_digest(
     observations: Sequence[WorkspaceResourceObservation],
     checkpoint: Callable[[], None],
 ) -> str:
-    """与完整规范 JSON 数组逐字节一致，避免累计所有长路径正文。"""
+    """流式计算观察列表的摘要，结果与对完整规范JSON数组求SHA-256逐字节一致。
+
+    逐条把`[`、各条目的规范编码（条目之间加`,`）与`]`送入摘要，
+    不必在内存里拼出包含全部长路径的完整正文；每条之前调用一次检查点。
+
+    Args:
+        observations: 观察列表，顺序决定摘要。
+        checkpoint: 取消与时限检查；它抛出的异常原样传出。
+
+    Returns:
+        64 位小写十六进制摘要；空列表的摘要等于`[]`的SHA-256。
+
+    Raises:
+        PydanticSerializationError: 导出观察时出现序列化警告。
+    """
     digest = hashlib.sha256(b"[")
     for index, observation in enumerate(observations):
         checkpoint()
