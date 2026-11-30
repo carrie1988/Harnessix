@@ -1,5 +1,11 @@
 # 更新记录
 
+## 未发布
+
+### 修复
+
+- Windows 上 `harnessix model-smoke --allow-network` 现在能读取配置文件。此前读配置这一步就出错，报告为 `internal_error`，这个命令在 Windows 上从来不能用；macOS、Linux 不受影响
+
 ## 0.10.0b62（2026-11-29）
 
 ### 修复
