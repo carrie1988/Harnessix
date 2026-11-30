@@ -16,6 +16,16 @@ def merge_billing(
 
     只合并非None的值；cache_creation给出5分钟与1小时缓存的创建Token。
 
+    Args:
+        previous: 本次响应到目前为止已知的计费元数据。
+        service_tier: 服务端报告的服务档位；None表示本次快照没有报告。
+        inference_geo: 服务端报告的推理地域（Anthropic）；None表示没有报告。
+        cache_creation: Anthropic用量里的缓存创建明细对象，读取`ephemeral_5m_input_tokens`与
+            `ephemeral_1h_input_tokens`（Provider报告的Token数）；None表示没有报告。
+
+    Returns:
+        合并后的计费元数据；没有新值时与`previous`内容相同。
+
     Raises:
         ValueError: cache_creation不是对象，或新值不合合同、与已有元数据冲突。
     """

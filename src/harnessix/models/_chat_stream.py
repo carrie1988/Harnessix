@@ -45,7 +45,17 @@ _MAX_CALL_ID_CHARS = 256
 
 @dataclass
 class CallParts:
-    """一个工具调用按`index`累积的片段：调用ID、名称、参数文本与类型。"""
+    """一个工具调用按`index`累积的片段：调用ID、名称、参数文本与类型。
+
+    `ChatStream`在某个`index`的第一个分片到达时创建，之后的分片由`_merge_call_part`合并；响应结束时
+    由`_complete_calls`校验并形成提案或拒绝。
+
+    Attributes:
+        call_id: 调用ID；None表示还没有分片给出非空ID。
+        name: 线上工具名，超长名称已换成空串占位（`usable_tool_name`）；None表示还没有给出。
+        arguments: 按到达顺序拼接的参数JSON文本；没有参数片段时为空串。
+        type: 调用类型，只接受`function`；None表示还没有给出。
+    """
 
     call_id: str | None = None
     name: str | None = None
@@ -74,6 +84,10 @@ def _complete_calls(
 
     Returns:
         按序号排列的提案或拒绝。
+
+    Raises:
+        ChatProtocolError: `TOOL_INDEX_GAP`、`TOOL_ID_MISSING`、`TOOL_ID_LIMIT_EXCEEDED`、
+            `TOOL_ID_DUPLICATE`或`TOOL_TYPE_INVALID`。
     """
     if not repair_arguments and sorted(calls) != list(range(len(calls))):
         raise ChatProtocolError(ChatProtocolReason.TOOL_INDEX_GAP)
@@ -142,6 +156,7 @@ def validate_frame(name: bytes, data: bytes) -> None:
 
     Raises:
         ChatProtocolError: 事件名不支持或帧不符合分片Schema。
+        ValueError: 数据不是合法JSON，或有重复键、非有限数值（`strict_json`）。
     """
     if data == b"[DONE]":
         return
@@ -470,18 +485,28 @@ class ChatStream:
         self._is_implicit_cache = implicit_cache
         self._tool_names_by_wire_name = names
         self._is_parallel_allowed = parallel
+        # 第一个分片给出的响应ID与模型名；之后的分片必须相同。之前为None。
         self._response_id: str | None = None
         self._model: str | None = None
         self._attempt_id = attempt_id
+        # 累积的正文；只有一段正文，`content_id`固定为`text`。
         self._text = ""
+        # 是否已交出`TextStarted`。
         self._has_text_started = False
+        # 正文与工具参数已累计的Unicode字符数，上限是`budget.max_output_chars`。
         self._characters = 0
+        # 收到的`finish_reason`；None表示还没有收到。
         self._finish_reason: str | None = None
+        # 已接受的用量（Provider报告的Token数）；不为None之后不能再有分片。
         self._response_usage: Usage | None = None
+        # 工具调用`index`到累积片段。
         self._calls: dict[int, CallParts] = {}
         self._progress = ArgumentProgress()
+        # 已合并的计费元数据（目前只有`service_tier`）。
         self._billing = ResponseBillingMetadata()
+        # 当前的用量观测；收到用量之前是空观测。
         self._usage_observation = UsageObservation()
+        # 上一次交出的(用量观测, 计费元数据)；相同则不重复交出`ModelUsageObserved`。
         self._last_observed: tuple[UsageObservation, ResponseBillingMetadata] | None = None
 
     @property
@@ -501,23 +526,29 @@ class ChatStream:
         Raises:
             ChatProtocolError: 分片的顺序、身份、形状或大小不符合类文档里的协议。
             ContentRefused: 服务端在分片里给出拒绝说明。
+            pydantic.ValidationError: 分片不符合`ChatCompletionChunk`的严格Schema（传输层已按同一
+                Schema校验过帧，这里是防御性检查）。
         """
+        # 1. 严格重新校验分片，核对响应身份；用量之后不能再有分片。
         chunk = ChatCompletionChunk.model_validate(value.model_dump(warnings="error"), strict=True)
         events = self._check_response_identity(chunk)
         if self._response_usage is not None:
             raise ChatProtocolError(ChatProtocolReason.CHUNK_AFTER_USAGE)
         self._billing = _merge_service_tier(self._billing, chunk)
+        # 2. 没有choice的单独用量分片：直接接受用量。
         if chunk.usage is not None and not chunk.choices:
             return [*events, *self._accept_usage(chunk.usage)]
         if chunk.usage is not None and self._finish_reason is not None:
             raise ChatProtocolError(ChatProtocolReason.USAGE_SHAPE_OR_ORDER_INVALID)
         events.extend(self._observe_usage_change())
+        # 3. 处理唯一的choice：正文、思考与工具调用片段，并检查输出字符预算。
         choice = _require_single_open_choice(chunk, has_finished=self._finish_reason is not None)
         events.extend(self._append_delta(choice.delta))
         if self._characters > self._request.budget.max_output_chars:
             raise ChatProtocolError(ChatProtocolReason.OUTPUT_CHAR_LIMIT_EXCEEDED)
         if choice.finish_reason is not None:
             self._finish_reason = choice.finish_reason
+        # 4. 用量随带`finish_reason`的最后一个分片到达。
         if chunk.usage is not None:
             # 部分兼容端点（如DeepSeek）把用量放在携带finish_reason的末个分片中。
             if choice.finish_reason is None:
@@ -554,6 +585,11 @@ class ChatStream:
 
         Returns:
             思考增量、正文与参数进度事件。
+
+        Raises:
+            ChatProtocolError: 消息类型不受支持（`_require_supported_delta`），或工具调用片段被
+                `_append_tool_call_part`拒绝。
+            ContentRefused: 增量带有非空的`refusal`。
         """
         _require_supported_delta(delta)
         events = _build_reasoning_events(delta)
@@ -665,11 +701,13 @@ class ChatStream:
                 `FINISH_REASON_UNSUPPORTED`、`FINISH_TOOL_MISMATCH`，或工具调用组畸形时
                 `_complete_calls`抛出的错误。
         """
+        # 第 1 步：流必须完整结束。
         if not seen_done or self._finish_reason is None or self._response_usage is None:
             raise ChatProtocolError(ChatProtocolReason.COMPLETION_INCOMPLETE)
         events: list[ProviderEvent] = []
         if self._has_text_started:
             events.append(TextCompleted(content_id="text", text=self._text))
+        # 第 2、3 步：按工具选择与截断情况改记结束原因；`cut_off_calls`是截断时已形成的调用组。
         finish_reason, cut_off_calls = _resolve_output_limit(
             _finish_reason_for_required_tools(
                 self._finish_reason,
@@ -684,6 +722,7 @@ class ChatStream:
         completions = _build_completions_by_finish_reason(self._response_usage)
         if finish_reason not in completions:
             raise ChatProtocolError(ChatProtocolReason.FINISH_REASON_UNSUPPORTED)
+        # 第 4 步：正常结束时结束原因必须与是否有工具调用一致。
         if finish_reason in {"stop", "tool_calls"} and not cut_off_calls:
             if bool(self._calls) != (finish_reason == "tool_calls"):
                 raise ChatProtocolError(ChatProtocolReason.FINISH_TOOL_MISMATCH)
@@ -701,6 +740,9 @@ class ChatStream:
 
 
 class ContentRefused(Exception):
-    """服务端以refusal拒绝生成；适配器映射为content_policy失败。"""
+    """服务端以refusal拒绝生成；适配器映射为content_policy失败。
+
+    `ChatStream`在增量带非空`refusal`时抛出，不携带拒绝说明的原文。
+    """
 
     pass

@@ -12,9 +12,12 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
+# 文本渲染格式的版本标识；渲染规则改变时应换新版本。目前仓库里没有任何代码引用它。
 TOOL_RESULT_TEXT_VERSION = "harnessix.tool-result-text/v1"
 
+# 工具结果发给模型的公开字段；出现其他字段时不渲染，整体按JSON发送。
 _PUBLIC_FIELDS = {"outcome", "output", "error", "diff_artifact"}
+# 搜索统计`stats`里表示“跳过了哪类文件”的计数字段，按这个顺序写进附注；计数为 0 的不写。
 _GAP_FIELDS = (
     "unreadable_entries",
     "oversized_files",
@@ -22,6 +25,7 @@ _GAP_FIELDS = (
     "binary_files",
     "long_lines",
 )
+# glob与grep结果（或其预览）都必须有的字段；glob另有`paths`，grep另有`matches`。
 _SEARCH_FIELDS = {"path", "stats", "scan_complete", "truncated", "truncation_reason"}
 # 存储已满（ADR 0163）或完整正文太大、保护检查做不完（ADR 0174）时结果不带存档，
 # 截断处按artifact_omitted的原因告诉模型完整正文没有保存、不能再读取。
@@ -30,6 +34,7 @@ _NOT_SAVED = {
     "protection_limit": "not saved (too large to check for protected values); narrow the request "
     "to see the rest",
 }
+# read_file结果的字段集合（必须恰好相等才渲染）。
 _READ_FIELDS = {
     "path",
     "text",
@@ -41,6 +46,7 @@ _READ_FIELDS = {
     "truncation_reason",
     "next_line",
 }
+# 带快照身份的read_file结果的字段集合：另有格式版本、文件字节数、内容摘要与摘要状态。
 _READ_SNAPSHOT_FIELDS = _READ_FIELDS | {
     "spec_version",
     "file_bytes",
@@ -50,12 +56,34 @@ _READ_SNAPSHOT_FIELDS = _READ_FIELDS | {
 
 
 def encode_json(value: object) -> str:
-    """紧凑、保留非ASCII、拒绝NaN的JSON编码；线上消息与工具结果正文都用它。"""
+    """紧凑、保留非ASCII、拒绝NaN的JSON编码；线上消息与工具结果正文都用它。
+
+    分隔符不带空格，非ASCII字符原样输出；键保持插入顺序，不排序。
+
+    Args:
+        value: 可JSON序列化的值。
+
+    Returns:
+        JSON文本。
+
+    Raises:
+        ValueError: 值里有NaN或无穷大。
+        TypeError: 值里有不可序列化的对象。
+    """
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def tool_result_text(public: Mapping[str, Any]) -> str:
-    """公开结果字段（outcome/output/error/diff_artifact）对应的模型正文。"""
+    """公开结果字段（outcome/output/error/diff_artifact）对应的模型正文。
+
+    认得出的成功结果渲染为紧凑文本（见`_render`），其余情况退回规范JSON。
+
+    Args:
+        public: 工具结果发给模型的公开字段（`_history._public_result`的结果）。
+
+    Returns:
+        发给模型的工具结果正文。
+    """
     rendered = _render(public)
     return encode_json(dict(public)) if rendered is None else rendered
 
@@ -69,6 +97,7 @@ def _render(public: Mapping[str, Any]) -> str | None:
     Returns:
         第一个认出这种输出的渲染器给出的文本；都认不出或形状不符时为None。
     """
+    # 只渲染成功、无错误、无差异引用、且只有公开字段的结果。
     if (
         set(public) - _PUBLIC_FIELDS
         or public.get("outcome") != "succeeded"
@@ -79,6 +108,7 @@ def _render(public: Mapping[str, Any]) -> str | None:
     output = public.get("output")
     if not isinstance(output, dict):
         return None
+    # 依次尝试各渲染器；形状不符抛出的异常一律退回JSON，不猜测字段含义。
     renderers: tuple[Callable[[dict[str, Any]], str | None], ...] = (
         _render_search_output,
         _render_read_file_output,
@@ -96,7 +126,16 @@ def _render(public: Mapping[str, Any]) -> str | None:
 
 
 def _archive_note(output: dict[str, Any], what: str) -> str:
-    """截断时说明完整正文去哪里读；没有存档时说明没有保存及原因（ADR 0163、0174）。"""
+    """截断时说明完整正文去哪里读；没有存档时说明没有保存及原因（ADR 0163、0174）。
+
+    Args:
+        output: 带`artifact`或`artifact_omitted`字段的工具输出。
+        what: 完整内容的叫法，写进英文说明（`results`或`output`）。
+
+    Returns:
+        以`; `开头的英文附注：有存档时给出`read_artifact artifact_id=…`，没有存档且原因是
+        `_NOT_SAVED`里的一种时说明未保存；都不是时为空串。
+    """
     artifact = output.get("artifact")
     if isinstance(artifact, dict):
         return f"; full {what}: read_artifact artifact_id={artifact['artifact_id']}"
@@ -130,7 +169,18 @@ def _render_search_output(output: dict[str, Any]) -> str | None:
 
 
 def _scan_note(preview: dict[str, Any], archive: str) -> str:
-    """搜索结果的附注：截断原因与存档位置、跳过的文件类别，或扫描未完成。"""
+    """搜索结果的附注：截断原因与存档位置、跳过的文件类别，或扫描未完成。
+
+    依次写出：截断时的原因与存档附注；`_GAP_FIELDS`里计数不为 0 的跳过类别；前两项都没有而扫描
+    未完成时写`scan incomplete`。
+
+    Args:
+        preview: glob或grep的结果（预览）。
+        archive: `_archive_note`给出的存档附注；没有存档时为空串。
+
+    Returns:
+        每项以`; `开头拼接的英文附注；没有任何附注时为空串。
+    """
     notes = []
     if preview["truncated"]:
         notes.append(f"truncated ({preview['truncation_reason']}){archive}")
@@ -143,10 +193,32 @@ def _scan_note(preview: dict[str, Any], archive: str) -> str:
 
 
 def _count(number: int, one: str, many: str) -> str:
+    """写出“数量 名词”，数量为 1 时用单数，否则用复数。
+
+    Args:
+        number: 数量。
+        one: 单数形式。
+        many: 复数形式。
+
+    Returns:
+        例如`1 file`、`3 files`。
+    """
     return f"{number} {one if number == 1 else many}"
 
 
 def _glob(preview: dict[str, Any], archive: str) -> str:
+    """渲染glob结果：首行是搜索路径、匹配数与附注，其后每行一个路径。
+
+    Args:
+        preview: glob的结果（预览）。
+        archive: `_archive_note`给出的存档附注；没有存档时为空串。
+
+    Returns:
+        渲染后的文本。
+
+    Raises:
+        TypeError: `paths`不是字符串列表。
+    """
     paths = preview["paths"]
     if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
         raise TypeError("glob paths")
@@ -156,17 +228,34 @@ def _glob(preview: dict[str, Any], archive: str) -> str:
 
 
 def _grep(preview: dict[str, Any], archive: str) -> str:
-    """按文件分组渲染grep命中：每个文件一行标识（revision，快照另带内容摘要与大小），其下是带行号的行。"""
+    """按文件分组渲染grep命中：每个文件一行标识（revision，快照另带内容摘要与大小），其下是带行号的行。
+
+    首行是搜索路径、命中数与附注；正则没有命中而改用字面匹配时附注里说明；没有命中时只有一行，
+    写明搜索了多少个文件。文件按第一次出现的顺序分组，标识取该文件第一个命中的字段。
+
+    Args:
+        preview: grep的结果（预览）。
+        archive: `_archive_note`给出的存档附注；没有存档时为空串。
+
+    Returns:
+        渲染后的文本。
+
+    Raises:
+        TypeError: `matches`不是列表。
+        KeyError: 命中缺少必需字段（调用方据此退回JSON）。
+    """
     matches = preview["matches"]
     if not isinstance(matches, list):
         raise TypeError("grep matches")
     note = _scan_note(preview, archive)
     if preview.get("literal_fallback"):
         note += "; the regex matched nothing, these are literal matches of the query"
+    # 没有命中时只写一行，并给出搜索过的文件数。
     if not matches:
         searched = preview["stats"]["files_read"]
         return f"grep {preview['path']}: no matches ({searched} files searched){note}"
     lines = [f"grep {preview['path']}: {_count(len(matches), 'match', 'matches')}{note}"]
+    # 按文件分组（保持第一次出现的顺序），每组先写文件标识行，再写合并后的行。
     files: dict[str, list[dict[str, Any]]] = {}
     for match in matches:
         files.setdefault(match["path"], []).append(match)
@@ -184,7 +273,17 @@ def _grep(preview: dict[str, Any], archive: str) -> str:
 
 
 def _grep_lines(hits: list[dict[str, Any]]) -> list[str]:
-    """同一文件的命中与上下文按行号合并去重；不连续处以“--”分隔（同grep -n）。"""
+    """同一文件的命中与上下文按行号合并去重；不连续处以“--”分隔（同grep -n）。
+
+    命中行写成`行号:正文`，上下文行写成`行号-正文`；一行既是某个命中的上下文、又是另一个命中时
+    按命中行写。正文被截断的行末尾加`[line truncated]`。
+
+    Args:
+        hits: 同一文件的命中，每个带`line`、`text`、`text_truncated`，可选`context`。
+
+    Returns:
+        按行号排序的渲染行。
+    """
     numbered: dict[int, tuple[str, bool, bool]] = {}
     for hit in hits:
         context = hit.get("context")
@@ -210,17 +309,25 @@ def _grep_lines(hits: list[dict[str, Any]]) -> list[str]:
 def _render_read_file_output(output: dict[str, Any]) -> str | None:
     """渲染read_file结果：范围与续读位置、revision（快照另带内容摘要），再接正文。
 
+    第一行是路径与行范围（没有行时写起始行）、快照的文件字节数、截断原因与`next_line`或“到文件
+    末尾”；第二行是`revision`，快照另在前面加`content_sha256`（摘要状态不是`complete`时写明省略）；
+    然后是一行`----`与正文。
+
     Args:
-        output: Tool Result的输出对象。
+        output: Tool Result的输出对象；字段集合必须恰好是`_READ_FIELDS`或`_READ_SNAPSHOT_FIELDS`。
 
     Returns:
         渲染后的文本；不是这种输出时为None。
+
+    Raises:
+        TypeError: `text`不是字符串（调用方据此退回JSON）。
     """
     keys = set(output)
     if keys not in (_READ_FIELDS, _READ_SNAPSHOT_FIELDS):
         return None
     if not isinstance(output["text"], str):
         raise TypeError("read_file text")
+    # 第一行：路径与行范围、文件大小、截断与续读位置。
     if output["end_line"] is None:
         span = f"{output['path']}: no lines from line {output['start_line']}"
     else:
@@ -231,6 +338,7 @@ def _render_read_file_output(output: dict[str, Any]) -> str | None:
         span += f"; truncated ({output['truncation_reason']}), next_line={output['next_line']}"
     else:
         span += "; to end of file"
+    # 第二行：版本身份；快照另带内容摘要。
     identity = f"revision={output['revision']}"
     if "digest_status" in output:
         digest = (
@@ -263,6 +371,7 @@ def _render_process_output(output: dict[str, Any]) -> str | None:
     preview = output["diagnostic_preview"]
     if not isinstance(preview, dict):
         raise TypeError("process preview")
+    # 首行：退出码（或状态与停止原因），然后是两路输出的字节数。
     if output["state"] == "exited":
         head = f"exit {output['returncode']}"
     else:
@@ -319,6 +428,7 @@ def _stream_section(stream: str, observed: int, stream_preview: dict[str, Any]) 
     return f"[{label}]\n{text}"
 
 
+# 认得的工作区补丁结果格式版本；其他版本不渲染，退回JSON。
 _PATCH_OUTPUT_VERSIONS = frozenset(
     {"harnessix.workspace-patch-output/v2", "harnessix.workspace-patch-output/v3"}
 )
@@ -328,10 +438,14 @@ def _render_patch_output(output: dict[str, Any]) -> str | None:
     """渲染工作区补丁结果：状态、事务ID、各文件的新内容摘要、未生效编辑的说明与Diff预览。
 
     Args:
-        output: Tool Result的输出对象。
+        output: Tool Result的输出对象；`spec_version`必须在`_PATCH_OUTPUT_VERSIONS`里。
 
     Returns:
         渲染后的文本；不是这种输出时为None。
+
+    Raises:
+        TypeError: `notes`不是字符串列表。
+        KeyError: 缺少必需字段（调用方据此退回JSON）。
     """
     if output.get("spec_version") not in _PATCH_OUTPUT_VERSIONS:
         return None

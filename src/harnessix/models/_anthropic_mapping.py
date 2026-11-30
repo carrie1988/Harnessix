@@ -44,8 +44,10 @@ def build_request(
         InvalidModelRequest: Provider不支持工具却有工具或工具历史、历史不符合Messages要求、工具目录
             无效，或请求体超过max_request_bytes。
     """
+    # 第 1、2 步：工具支持与历史消息。
     require_tool_support(request, supports_tool_calls=config.capabilities.tool_calls)
     messages = _build_messages(request)
+    # 第 3 步：线上目录与工具定义；描述以原工具名开头。
     names = wire_directory(request)
     tools: list[dict[str, Any]] = [
         {
@@ -55,6 +57,7 @@ def build_request(
         }
         for alias, definition in zip(names, request.wire_tools, strict=True)
     ]
+    # 第 4 步：输出上限按Provider的Token解释；thinking固定关闭。
     body: dict[str, Any] = {
         "model": config.model,
         "max_tokens": min(
@@ -64,12 +67,14 @@ def build_request(
         "stream": True,
         "thinking": {"type": "disabled"},
     }
+    # 第 5 步：system段落以空行相连；有工具时才带工具选择。
     system = _system_notes(request, names)
     if system:
         body["system"] = "\n\n".join(system)
     if tools:
         body["tools"] = tools
         body["tool_choice"] = _tool_choice(request, config)
+    # 第 6 步：按紧凑JSON的UTF-8字节数检查请求大小。
     if len(encode_json(body).encode()) > config.max_request_bytes:
         raise InvalidModelRequest("模型请求超过大小上限")
     return body, names
@@ -113,6 +118,7 @@ def _content_blocks(message: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]
     Returns:
         (角色, content block列表)。
     """
+    # 工具结果：正文原样作为`tool_result`的内容，按结论标记是否为错误。
     if message["role"] == "tool":
         result = strict_json(message["content"])
         assert isinstance(result, dict)
@@ -123,6 +129,7 @@ def _content_blocks(message: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]
             "is_error": result["outcome"] != "succeeded",
         }
         return "user", [tool_result]
+    # 用户与助手消息：先放非空正文，再按顺序放工具调用（参数从JSON文本解析回对象）。
     blocks: list[dict[str, Any]] = []
     if message["content"]:
         blocks.append({"type": "text", "text": message["content"]})

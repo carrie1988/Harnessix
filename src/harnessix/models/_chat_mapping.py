@@ -29,7 +29,22 @@ from harnessix.models.contracts import ModelRequest
 def _thinking_switch(
     config: OpenAIChatConfig, thinking: bool, output_tokens: int
 ) -> dict[str, JsonValue]:
-    """顶层enable_thinking格式的思考参数：开关，以及随开启思考的请求发送的上限或强度档位。"""
+    """顶层enable_thinking格式的思考参数：开关，以及随开启思考的请求发送的上限或强度档位。
+
+    思考上限 = min(`config.thinking_budget`, `output_tokens` − 1)：至少为可见回答留 1 个Token。
+
+    Args:
+        config: 端点配置；读取`thinking_budget`与`reasoning_effort`。
+        thinking: 本请求是否思考。
+        output_tokens: 本请求的输出上限，Provider的Token数。
+
+    Returns:
+        并入`extra_body`的字段：总有`enable_thinking`；思考时按配置另带`thinking_budget`或
+        `reasoning_effort`。
+
+    Raises:
+        InvalidModelRequest: 思考且配置了思考上限，但`output_tokens`小于 2。
+    """
     switch: dict[str, JsonValue] = {"enable_thinking": thinking}
     if thinking and config.thinking_budget is not None:
         if output_tokens < 2:
@@ -70,12 +85,15 @@ def build_request(
         InvalidModelRequest: Provider不支持工具却有工具或工具历史、历史或工具目录无效、输出预算
             放不下思考预算，或请求体超过max_request_bytes。
     """
+    # 第 1、2 步：工具支持、线上目录与工具定义、历史消息与逐请求说明。
     require_tool_support(request, supports_tool_calls=config.capabilities.tool_calls)
     names = wire_directory(request)
     tools = _wire_tools(request, names)
+    # 本请求允许的输出上限来源；Runtime没有给出时取Turn的Token预算。
     remaining = request.remaining_tokens or request.budget.max_tokens
     messages = messages_for(request, tool_result_format=config.tool_result_format)
     notes = _request_notes(request, names, include_catalog_note=include_catalog_note)
+    # 第 3 步：按前缀缓存布局放置指令与说明。
     messages = _place_instructions(request.instructions, messages, notes, config.prompt_cache)
     # 按工具步骤思考时，无工具请求（摘要、收尾回复）不思考。
     thinking = bool(config.enable_thinking) and not (config.thinking_tool_steps_only and not tools)
@@ -88,6 +106,7 @@ def build_request(
             else message
             for message in messages
         ]
+    # 第 5 步：组装请求体；输出上限按Provider的Token解释。
     output_tokens = min(config.max_output_tokens, remaining)
     body: dict[str, Any] = {
         "model": config.model,
@@ -101,6 +120,7 @@ def build_request(
     extra_body = _thinking_extra_body(config, thinking, output_tokens)
     if extra_body is not None:
         body["extra_body"] = extra_body
+    # 第 6 步：按紧凑JSON的UTF-8字节数检查请求大小。
     if len(encode_json(body).encode()) > config.max_request_bytes:
         raise InvalidModelRequest("模型请求超过大小上限")
     return body, names
@@ -261,7 +281,17 @@ _HARNESS_NOTE = "[Harness note] "
 def _wire_tool_choice(
     request: ModelRequest, *, function_choice: bool = True
 ) -> str | dict[str, Any] | None:
-    """自动缓存端点的指定函数选择会改写提示渲染、使缓存失效，改为required并由可执行集收窄约束。"""
+    """自动缓存端点的指定函数选择会改写提示渲染、使缓存失效，改为required并由可执行集收窄约束。
+
+    Args:
+        request: 本次模型请求。
+        function_choice: 是否允许发送指定函数的选择；`stable_tail`布局的端点为假。
+
+    Returns:
+        - 有强制工具且`function_choice`为真：`{"type": "function", "function": {"name": 别名}}`；
+        - 否则`tool_choice`为`required`（强制工具总是配合`required`）时：字符串`required`；
+        - 否则为None，请求体不带`tool_choice`。
+    """
     if request.forced_tool is not None and function_choice:
         forced = wire_aliases(request)[request.forced_tool]
         return {"type": "function", "function": {"name": forced}}
@@ -275,6 +305,21 @@ def _explicit_tail_cache(
 
     前缀内所有文本消息恒用同一块形态，标记移动后上一请求的消息仍逐字节一致（Provider
     前缀匹配不比较cache_control）；只改变形态与顺序，不改变文本；最多两个标记。
+
+    步骤：
+    1. 有指令时，开头放一条system消息，内容是带缓存标记的单个文本块；
+    2. 历史里正文是非空字符串的消息改成单个文本块的形态（不带标记），其余消息（例如正文为空、
+       只有工具调用的助手消息）原样保留；
+    3. 从末尾向前找第一条块形态的消息（不含第 0 条），给它的文本块打上缓存标记；
+    4. 逐请求说明作为普通字符串正文的system消息追加在最后。
+
+    Args:
+        instructions: 请求指令；None表示没有。
+        history: `messages_for`给出的历史消息。
+        notes: 逐请求说明（目录说明、预算说明），按顺序。
+
+    Returns:
+        完整的消息列表；不修改`history`。
     """
     messages: list[dict[str, Any]] = []
     if instructions is not None:

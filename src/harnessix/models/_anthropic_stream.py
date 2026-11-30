@@ -49,6 +49,7 @@ from harnessix.models.contracts import (
 )
 from harnessix.thread.models import Usage
 
+# SDK流事件联合类型的校验器；构造一次，供`validate_event`复用。
 _STREAM_EVENT_ADAPTER: TypeAdapter[RawMessageStreamEvent] = TypeAdapter(RawMessageStreamEvent)
 # 服务端用量的四项计数。输入Token是除`output_tokens`外三项之和；只有四项都出现过，用量才算完整。
 _USAGE_COUNT_KEYS = (
@@ -75,13 +76,28 @@ def validate_event(value: object) -> RawMessageStreamEvent:
 
     Returns:
         校验后的流事件。
+
+    Raises:
+        pydantic.ValidationError: 值不符合任何一种流事件类型。
     """
     return _STREAM_EVENT_ADAPTER.validate_python(value, strict=True)
 
 
 @dataclass
 class Block:
-    """一个内容块的累积状态：正文，或工具调用的ID、名称与参数片段。"""
+    """一个内容块的累积状态：正文，或工具调用的ID、名称与参数片段。
+
+    `AnthropicStream`在`content_block_start`时创建，随`content_block_delta`追加内容，在
+    `content_block_stop`时关闭。
+
+    Attributes:
+        type: 块类型，`text`（正文）或`tool_use`（工具调用）。
+        text: 正文块累积的正文；工具块为空串。
+        call_id: 工具块的调用ID；正文块为空串。
+        name: 工具块的线上工具名，超长名称已换成空串占位（`usable_tool_name`）；正文块为空串。
+        arguments: 工具块累积的参数JSON文本片段；没有任何片段时为空串（按空对象处理）。
+        closed: 是否已收到`content_block_stop`。
+    """
 
     type: str
     text: str = ""
@@ -113,30 +129,45 @@ class AnthropicStream:
     def __init__(
         self, request: ModelRequest, names: dict[str, str], *, parallel: bool, attempt_id: UUID
     ) -> None:
-        """Args:
-        request: 本次模型请求，提供每步工具调用数上限与输出字符预算。
-        names: 线上工具名（发给Provider的别名）到原工具名的映射；不在映射里的调用
-            在`finish`时被拒绝。
-        parallel: 为真时一次响应可以包含多个工具调用，为假时第二个调用以`InvalidWireData`拒绝。
-        attempt_id: 用量观测事件所属的模型尝试。
+        """为一次尝试建立空的解析状态。
+
+        Args:
+            request: 本次模型请求，提供每步工具调用数上限与输出字符预算。
+            names: 线上工具名（发给Provider的别名）到原工具名的映射；不在映射里的调用
+                在`finish`时被拒绝。
+            parallel: 为真时一次响应可以包含多个工具调用，为假时第二个调用以`InvalidWireData`拒绝。
+            attempt_id: 用量观测事件所属的模型尝试。
         """
         self._request = request
         self._tool_names_by_wire_name = names
         self._is_parallel_allowed = parallel
+        # 是否已收到`message_start`。
         self._has_started = False
+        # 是否已收到`message_stop`；为真之后任何事件都被拒绝。
         self._has_stopped = False
+        # 是否已收到过`message_delta`；为真之后不能再开始或追加内容块。
         self._has_message_delta = False
+        # `message_delta`给出的唯一结束原因；None表示还没有给出。
         self._stop_reason: str | None = None
+        # 内容块序号到累积状态，按序号从 0 起连续。
         self._blocks: dict[int, Block] = {}
+        # 用量快照里已出现过的累计计数（Provider报告的Token数），键见`_USAGE_COUNT_KEYS`，另可有
+        # `reasoning_output_tokens`。
         self._usage_counts: dict[str, int] = {}
+        # 正文与工具参数已累计的Unicode字符数，上限是`budget.max_output_chars`。
         self._characters = 0
+        # 已出现的工具调用ID，用于拒绝重复ID并计数。
         self._call_ids: set[str] = set()
         self._progress = ArgumentProgress()
         self._attempt_id = attempt_id
+        # `message_start`给出的响应ID与实际模型名；之前为None。
         self._response_id: str | None = None
         self._model: str | None = None
+        # 当前的用量观测；`message_stop`时四项计数齐全才标为`complete`。
         self._usage = UsageObservation()
+        # 当前的计费元数据。
         self._billing = ResponseBillingMetadata()
+        # 上一次交出的(用量观测, 计费元数据)；相同则不重复交出`ModelUsageObserved`。
         self._last_observed: tuple[UsageObservation, ResponseBillingMetadata] | None = None
 
     @property
@@ -158,7 +189,10 @@ class AnthropicStream:
 
         Raises:
             InvalidWireData: 事件的顺序、形状、用量或大小不符合协议。
+            pydantic.ValidationError: 事件不符合SDK的流事件类型（`validate_event`）。
+            ValueError: 用量或计费元数据违反后继规则（`merge_billing`、`validate_successor`）。
         """
+        # 先按SDK类型严格校验，再按事件类型分派；`message_start`之前只接受`message_start`。
         event = validate_event(value.model_dump(warnings="error"))
         if self._has_stopped:
             raise InvalidWireData("消息终态之后出现额外事件")
@@ -187,6 +221,11 @@ class AnthropicStream:
 
         Returns:
             `ResponseStarted`与可能的用量观测。
+
+        Raises:
+            InvalidWireData: 重复的`message_start`，消息不是空的、尚未结束的`assistant`消息，或初始
+                用量无效（见`_update_counts`）。
+            ValueError: 初始用量或计费元数据违反后继规则（见`_update_counts`）。
         """
         message = event.message
         if (
@@ -210,6 +249,10 @@ class AnthropicStream:
 
         Returns:
             块开始产生的事件。
+
+        Raises:
+            InvalidWireData: `message_delta`已到达、序号不连续、块数已达`_MAX_CONTENT_BLOCK_COUNT`、
+                块类型不是正文或工具调用，以及两种块各自的拒绝条件。
         """
         if (
             self._has_message_delta
@@ -234,6 +277,9 @@ class AnthropicStream:
 
         Returns:
             `TextStarted`与可能的首段增量。
+
+        Raises:
+            InvalidWireData: 块带Citations，或起始正文使累计字符数超过预算。
         """
         if content.citations:
             raise InvalidWireData("未开启 Citations")
@@ -256,7 +302,10 @@ class AnthropicStream:
             content: 工具调用块。
 
         Returns:
-            参数进度事件。
+            参数进度事件（工具调用开始时先报 0 字节与工具名）。
+
+        Raises:
+            InvalidWireData: 见上文列出的情况。
         """
         if (
             not content.id
@@ -287,6 +336,9 @@ class AnthropicStream:
 
         Returns:
             开放的块。
+
+        Raises:
+            InvalidWireData: 块未开始、已关闭，或`message_delta`已到达。
         """
         block = self._blocks.get(index)
         if self._has_message_delta or block is None or block.closed:
@@ -304,6 +356,9 @@ class AnthropicStream:
 
         Returns:
             正文增量或参数进度事件。
+
+        Raises:
+            InvalidWireData: 块不是开放状态、增量类型与块类型不匹配，或累计字符数超过预算。
         """
         block = self._require_open_block(event.index)
         delta = event.delta
@@ -328,6 +383,10 @@ class AnthropicStream:
 
         Returns:
             可能的用量观测。
+
+        Raises:
+            InvalidWireData: 还有块未关闭、带服务器工具容器、重复给出`stop_reason`，或用量无效。
+            ValueError: 用量或计费元数据违反后继规则（见`_update_counts`）。
         """
         if any(not block.closed for block in self._blocks.values()):
             raise InvalidWireData("消息 Delta 到达时 Block 尚未关闭")
@@ -347,6 +406,9 @@ class AnthropicStream:
 
         Returns:
             可能的用量观测。
+
+        Raises:
+            InvalidWireData: 之前没有`message_delta`，或没有给出`stop_reason`。
         """
         if not self._has_message_delta or self._stop_reason is None:
             raise InvalidWireData("消息结束缺少终态原因或最终 Usage")
@@ -364,6 +426,10 @@ class AnthropicStream:
 
         Args:
             values: SDK用量对象转成的字典。
+
+        Raises:
+            InvalidWireData: 计数不是整数或比已知值小，或服务器工具有计费。
+            ValueError: 计费元数据冲突（`merge_billing`），或用量、计费元数据违反后继规则。
         """
         counts = _merge_usage_counts(self._usage_counts, values)
         server_tool_use = values.get("server_tool_use")
@@ -405,6 +471,9 @@ class AnthropicStream:
 
         Args:
             count: 新增的Unicode字符数。
+
+        Raises:
+            InvalidWireData: 累计值超过`budget.max_output_chars`。
         """
         self._characters += count
         if self._characters > self._request.budget.max_output_chars:
@@ -509,6 +578,9 @@ def _merge_usage_counts(known: dict[str, int], values: dict[str, object]) -> dic
 
     Returns:
         合并后的计数。
+
+    Raises:
+        InvalidWireData: 出现的计数不是整数，或小于已知值。
     """
     merged = dict(known)
     details = values.get("output_tokens_details")
