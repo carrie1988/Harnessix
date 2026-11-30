@@ -15,7 +15,6 @@ from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _approval
 from tests.product_config.test_patch_missing_parents import (
-    GENERATIONS,
     create,
     product,
     run_patch,
@@ -63,9 +62,8 @@ async def approved(runtime, provider, root, artifacts, files):
     return thread, _approval(waiting), page, diff, output
 
 
-@GENERATIONS
-async def test_key_and_certificate_files_are_written_with_hidden_content(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, artifacts):
+async def test_key_and_certificate_files_are_written_with_hidden_content(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, artifacts):
         # 新建：父目录certs.pem/本身带证书后缀，同批还有普通文件。
         _, _, page, diff, output = await approved(
             runtime,
@@ -146,9 +144,8 @@ async def test_key_and_certificate_files_are_written_with_hidden_content(tmp_pat
             assert_hidden(visible)
 
 
-@GENERATIONS
-async def test_read_tools_still_deny_key_and_certificate_files(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, artifacts):
+async def test_read_tools_still_deny_key_and_certificate_files(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, artifacts):
         await approved(runtime, provider, root, artifacts, [create("certs/server.key", KEY)])
         read = await execute(runtime.tools, path="certs/server.key")
     assert read.outcome == "failed" and read.error.code == "tool_path_denied"
@@ -163,11 +160,10 @@ async def test_read_tools_still_deny_key_and_certificate_files(tmp_path, closure
         assert "server.key" not in item.model_dump_json()
 
 
-@GENERATIONS
-async def test_edit_anchor_failures_on_a_key_file_reveal_no_location(tmp_path, closure):
+async def test_edit_anchor_failures_on_a_key_file_reveal_no_location(tmp_path):
     """锚点缺失、不唯一与重叠都只给通用说明：没有行号、处数、片段，也不说改动是否已在文件里。"""
     body = "AAA\nREPEATED\nREPEATED\nZZZ\n"
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, artifacts):
+    async with product(tmp_path) as (root, runtime, provider, artifacts):
         await approved(runtime, provider, root, artifacts, [create("dev.key", body)])
         edits_by_case = {
             "patch_context_not_found": [{"old_text": "MISSING", "new_text": "AAA"}],

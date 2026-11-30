@@ -9,7 +9,7 @@ import pytest
 
 from harnessix.delivery import filesystem, planner
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_v2_contracts import (
@@ -117,14 +117,6 @@ def test_real_capacity_publish_independent_rollback_and_readonly_reopen(tmp_path
             decoded = reader.decode_payload(payload)
             assert type(decoded.record) is WorkspaceTransactionRecordV2
             assert len(decoded.references) >= 3
-
-
-def test_original_v1_capacity_failure_is_not_redefined(tmp_path):
-    root = tmp_path / "workspace"
-    desired = _files(root, 128)
-    with pytest.raises(KernelError) as failed:
-        prepare_workspace_transaction(root, desired, request_id="legacy-negative")
-    assert failed.value.code == "workspace_snapshot_limit"
 
 
 def test_unrelated_parent_member_does_not_block_publication(tmp_path):

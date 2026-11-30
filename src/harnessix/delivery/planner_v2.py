@@ -1,4 +1,4 @@
-"""在原私有CAS中规划完整父目录历史，不把派生父项计为显式叶。"""
+"""Workspace事务的规划入口：在私有CAS中规划完整父目录历史，不把派生父项计为显式叶。"""
 
 from __future__ import annotations
 
@@ -44,8 +44,8 @@ def prepare_workspace_transaction_v2(
 ) -> PreparedWorkspaceTransaction:
     """规划一笔带完整父目录历史的事务（Snapshot v2代际）；不保存业务事务或批准。
 
-    路径检查与前后像计算同`prepare_workspace_transaction`。区别在快照：只列目标文件，各级父目录的
-    观察编码为父目录历史并经`write_blob`存入CAS。除这些历史Blob之外不写任何东西，工作区只读。
+    路径检查与前后像计算见`planner.py`。快照只列目标文件，各级父目录的观察编码为父目录历史并经
+    `write_blob`存入CAS。除这些历史Blob之外不写任何东西，工作区只读。
 
     流程：
     1. 校验参数：时间带时区、`request_id`为1～128个字符、目标非空。
@@ -72,8 +72,16 @@ def prepare_workspace_transaction_v2(
         已经写入CAS，前后像Blob仍只在内存里，交给Store保存后才可恢复。
 
     Raises:
-        KernelError: 同`prepare_workspace_transaction`；另有`workspace_closure_corrupt`，
-            父目录历史写入后回读不一致。
+        KernelError: `delivery_plan_invalid`参数无效；
+            `delivery_path_denied`路径是根、重复或受保护，或目标是目录；
+            `delivery_path_case_conflict`同批路径互相冲突，或与磁盘上的名称只差大小写；
+            `delivery_metadata_unsupported`现有文件带特殊权限位，或在Windows上要求可执行权限；
+            `delivery_source_changed`规划期间文件发生变化；
+            `delivery_plan_limit`文件超过大小上限；`delivery_no_change`某一项不产生变化；
+            `workspace_platform_unsupported`平台与宿主不符；
+            `workspace_closure_corrupt`父目录历史写入后回读不一致。
+            快照捕获与核对自身的错误、检查点抛出的异常原样传出。
+        ReadToolError: 读取现有文件时路径被拒绝或类型不符（`path_denied`、`wrong_file_type`）。
     """
     # 第1步：参数。
     checkpoint()

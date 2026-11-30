@@ -1,7 +1,7 @@
 """产品路径：apply_patch_batch在不存在的目录里新建文件（ADR 0137）。
 
-真实Gateway、Agent、SQLite与工作区；两种装配各跑一遍：父目录作为显式资源（第1代快照），
-以及正式产品使用的父目录历史（第2代快照，计划与审计账本经同一CAS读取）。
+真实Gateway、Agent、SQLite与工作区，按正式产品装配：父目录写入父目录历史（第2代快照），计划与审计
+账本经同一CAS读取。第1代快照的补丁事务随第1版规划器删除（ADR 0200）。
 """
 
 from __future__ import annotations
@@ -51,7 +51,6 @@ pytestmark = pytest.mark.skipif(
     reason="当前平台没有补建父目录的事务端口",
 )
 POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="建符号链接在Windows上需要额外权限")
-GENERATIONS = pytest.mark.parametrize("closure", [False, True], ids=["snapshot-v1", "snapshot-v2"])
 
 OLD = "def value():\n    return 1\n"
 EDIT = {
@@ -77,15 +76,13 @@ BETA_BATCH = [
 
 
 @asynccontextmanager
-async def product(tmp_path: Path, *, closure: bool):
+async def product(tmp_path: Path):
     root = tmp_path / "workspace"
     (root / "src").mkdir(parents=True)
     (root / "src/app.py").write_bytes(OLD.encode())
     environment = build_fixed_product_action_environment(root)
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "state/delivery")
-    reader = (
-        WorkspaceBlobReader(transactions.blob, transactions.controlled_blob) if closure else None
-    )
+    reader = WorkspaceBlobReader(transactions.blob, transactions.controlled_blob)
     plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db", read_blob=reader)
     audit = SQLiteActionAuditStore(tmp_path / "state/audit.db", read_blob=reader)
     leases = WorkspaceLeaseStore(tmp_path / "state/leases.db")
@@ -95,12 +92,8 @@ async def product(tmp_path: Path, *, closure: bool):
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
-        snapshot_ports=(
-            WorkspaceSnapshotPorts(
-                transactions.put_blob, transactions.blob, transactions.controlled_blob
-            )
-            if closure
-            else None
+        snapshot_ports=WorkspaceSnapshotPorts(
+            transactions.put_blob, transactions.blob, transactions.controlled_blob
         ),
     )
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
@@ -170,9 +163,8 @@ def has_approval(turn) -> bool:
     return any(isinstance(i.content, TrustedActionApprovalRequestContent) for i in turn.items)
 
 
-@GENERATIONS
-async def test_batch_creating_files_in_a_new_directory_is_reviewed_and_applied(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, artifacts):
+async def test_batch_creating_files_in_a_new_directory_is_reviewed_and_applied(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, artifacts):
         thread, waiting = await run_patch(runtime, provider, root, BETA_BATCH)
 
         assert waiting.status is TurnStatus.WAITING_APPROVAL
@@ -219,10 +211,9 @@ async def test_batch_creating_files_in_a_new_directory_is_reviewed_and_applied(t
         }
 
 
-@GENERATIONS
-async def test_batch_rejected_for_another_entry_creates_no_directory(tmp_path, closure):
+async def test_batch_rejected_for_another_entry_creates_no_directory(tmp_path):
     """整批原子：同批里一处编辑的锚点不存在，新目录和其中的文件都不出现。"""
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+    async with product(tmp_path) as (root, runtime, provider, _):
         before = tree(root)
         stale = {**EDIT, "edits": [{"old_text": "return 7", "new_text": "return 2"}]}
         _, turn = await run_patch(runtime, provider, root, [create("tests/__init__.py", ""), stale])
@@ -233,9 +224,8 @@ async def test_batch_rejected_for_another_entry_creates_no_directory(tmp_path, c
         assert not has_approval(turn) and tree(root) == before
 
 
-@GENERATIONS
-async def test_batch_the_user_rejects_creates_no_directory(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+async def test_batch_the_user_rejects_creates_no_directory(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, _):
         before = tree(root)
         thread, waiting = await run_patch(runtime, provider, root, BETA_BATCH)
 
@@ -246,9 +236,8 @@ async def test_batch_the_user_rejects_creates_no_directory(tmp_path, closure):
         assert result(completed).outcome != "succeeded" and tree(root) == before
 
 
-@GENERATIONS
-async def test_rollback_removes_the_files_and_the_directories_the_patch_created(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+async def test_rollback_removes_the_files_and_the_directories_the_patch_created(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, _):
         (root / "empty").mkdir()
         before = tree(root)
         files = [*BETA_BATCH, create("docs/guide/intro.md"), create("empty/kept.py")]
@@ -262,9 +251,8 @@ async def test_rollback_removes_the_files_and_the_directories_the_patch_created(
         assert tree(root) == before
 
 
-@GENERATIONS
-async def test_rollback_keeps_a_created_directory_that_now_holds_other_entries(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+async def test_rollback_keeps_a_created_directory_that_now_holds_other_entries(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, _):
         files = [create("docs/guide/intro.md"), create("tests/test_x.py")]
         thread, request = await publish(runtime, provider, root, files)
         (root / "docs/notes.txt").write_bytes(b"written by the user later\n")
@@ -280,10 +268,9 @@ async def test_rollback_keeps_a_created_directory_that_now_holds_other_entries(t
         }
 
 
-@GENERATIONS
-async def test_rollback_of_a_delete_recreates_a_directory_removed_since(tmp_path, closure):
+async def test_rollback_of_a_delete_recreates_a_directory_removed_since(tmp_path):
     """回滚一次删除要重新建出文件；它的目录在此期间被删掉时，由逆向事务补建。"""
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+    async with product(tmp_path) as (root, runtime, provider, _):
         before = tree(root)
         delete = {
             "operation": "delete",
@@ -299,12 +286,12 @@ async def test_rollback_of_a_delete_recreates_a_directory_removed_since(tmp_path
         assert tree(root) == before
 
 
-async def rejected_create(tmp_path, closure, path):
+async def rejected_create(tmp_path, path):
     """在含普通文件plain.txt与指向工作区外的符号链接link的工作区里新建path，返回未执行的失败。
 
     Windows上不建符号链接（需要额外权限），只验证普通文件父级。
     """
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+    async with product(tmp_path) as (root, runtime, provider, _):
         outside = tmp_path / "outside"
         outside.mkdir()
         (root / "plain.txt").write_bytes(b"plain\n")
@@ -321,13 +308,10 @@ async def rejected_create(tmp_path, closure, path):
         return output.error
 
 
-@GENERATIONS
 @pytest.mark.parametrize("path", ["plain.txt/new.py", "plain.txt/deeper/new.py"])
-async def test_existing_parent_that_is_a_regular_file_is_a_correctable_failure(
-    tmp_path, closure, path
-):
+async def test_existing_parent_that_is_a_regular_file_is_a_correctable_failure(tmp_path, path):
     """父路径上已有普通文件：未执行的失败结果，说明原因和下一步；原来Turn以未知效果中断。"""
-    error = await rejected_create(tmp_path, closure, path)
+    error = await rejected_create(tmp_path, path)
 
     assert error.code == "workspace_wrong_file_type"
     assert "is not a directory" in error.message and error.message.isascii()
@@ -335,21 +319,19 @@ async def test_existing_parent_that_is_a_regular_file_is_a_correctable_failure(
 
 
 @POSIX_ONLY
-@GENERATIONS
 @pytest.mark.parametrize("path", ["link/new.py", "link/deeper/new.py"])
 async def test_existing_parent_that_is_a_symlink_is_never_followed_or_created_through(
-    tmp_path, closure, path
+    tmp_path, path
 ):
     """父路径上已有符号链接：照旧以路径拒绝结束，不会被当作缺失目录补建，链接目标没有任何写入。"""
-    error = await rejected_create(tmp_path, closure, path)
+    error = await rejected_create(tmp_path, path)
 
     assert error.code == "workspace_path_denied"
     assert "symbolic link" in error.message and error.message.isascii()
 
 
-@GENERATIONS
-async def test_one_path_used_as_file_and_as_new_directory_is_rejected_whole(tmp_path, closure):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+async def test_one_path_used_as_file_and_as_new_directory_is_rejected_whole(tmp_path):
+    async with product(tmp_path) as (root, runtime, provider, _):
         before = tree(root)
 
         _, turn = await run_patch(runtime, provider, root, [create("pkg"), create("pkg/a.py")])

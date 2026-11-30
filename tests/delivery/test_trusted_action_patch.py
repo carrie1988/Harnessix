@@ -70,6 +70,7 @@ from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.contracts import WorkspaceLease
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from tests.agent.helpers import answer
+from tests.support.workspace_transactions import history_reader, patch_context, snapshot_ports
 
 
 def _sha(value: str) -> str:
@@ -138,14 +139,15 @@ def _planned_action(
     ActionRouteSnapshot,
 ]:
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(parent / "plans.db")
-    audit = SQLiteActionAuditStore(parent / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(parent / "delivery")
+    plans = SQLiteExecutionPlanStore(parent / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(parent / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(parent / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     definition = build_workspace_patch_definition(
         transactions,
@@ -188,7 +190,7 @@ def _planned_action(
             arguments=proposal.model_dump(mode="json"),
             idempotency_key=_sha("planned-action" + str(parent)),
         ),
-        environment.context(str(root)),
+        patch_context(environment.context(str(root)), transactions),
     )
     planner = WorkspacePatchTransactionPlanner(transactions, environment.workspace_root)
     planner.prepare(route.plan, proposal)
@@ -447,7 +449,10 @@ async def test_workspace_patch_approval_under_another_contract_is_not_rebound_or
     original_transaction = transactions.load(plan_id)
     environment = build_fixed_product_action_environment(root)
     current = TrustedActionRouter(
-        plans=plans, audit=audit, workspace_root=environment.workspace_root
+        plans=plans,
+        audit=audit,
+        workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     current.register(
         build_workspace_patch_definition(transactions, leases, environment.workspace_root)
@@ -456,7 +461,9 @@ async def test_workspace_patch_approval_under_another_contract_is_not_rebound_or
         await current.execute(plan_id)
     assert changed.value.code == "trusted_tool_contract_changed"
     with pytest.raises(KernelError) as old_invocation:
-        current.plan(route.plan.invocation, environment.context(str(root)))
+        current.plan(
+            route.plan.invocation, patch_context(environment.context(str(root)), transactions)
+        )
     assert old_invocation.value.code == "trusted_tool_contract_changed"
     # 保持原Invocation ID但换成新指纹，仍不能覆盖已持久的旧批准与计划。
     with pytest.raises(KernelError) as rebound:
@@ -467,7 +474,7 @@ async def test_workspace_patch_approval_under_another_contract_is_not_rebound_or
                     "tool_fingerprint": tool_fingerprint(workspace_patch_descriptor()),
                 }
             ),
-            environment.context(str(root)),
+            patch_context(environment.context(str(root)), transactions),
         )
     assert rebound.value.code == "action_invocation_conflict"
     assert current.status(plan_id) == original_route
@@ -499,14 +506,15 @@ async def test_agent_patch_review_approval_delivery_and_artifact_are_one_bound_c
 
     artifacts = SQLiteArtifactStore(sessions, fault=lose_first_review_confirmation)
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(tmp_path / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     provider = ScriptedProvider([_action_step(proposal), answer("修改完成")])
 
@@ -636,14 +644,15 @@ async def test_review_committed_before_session_approval_is_not_readable(
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     artifacts = SQLiteArtifactStore(sessions)
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(tmp_path / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     injected = False
 
@@ -706,14 +715,15 @@ def test_disabled_patch_is_omitted_without_router_binding(tmp_path: Path) -> Non
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     artifacts = SQLiteArtifactStore(sessions)
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(tmp_path / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
 
     composition = build_product_action_composition(

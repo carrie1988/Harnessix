@@ -17,11 +17,7 @@ import pytest
 
 from harnessix.delivery.contracts import WorkspaceFileVersion, WorkspaceMutation
 from harnessix.delivery.diff_content import build_diff_content
-from harnessix.delivery.planner import (
-    DesiredWorkspaceFile,
-    _protected,
-    prepare_workspace_transaction,
-)
+from harnessix.delivery.planner import DesiredWorkspaceFile, _protected
 from harnessix.delivery.trusted_action import _normalized_files
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 from harnessix.domain.errors import KernelError
@@ -35,6 +31,7 @@ from harnessix.tools.workspace import (
     WorkspaceReadPolicy,
     is_key_or_certificate_file,
 )
+from tests.support.workspace_transactions import prepare_transaction
 
 POSIX_ONLY = pytest.mark.skipif(os.name != "posix", reason="POSIX规划在当前宿主上才能观察工作区")
 PROTECTED = [
@@ -84,7 +81,7 @@ def test_transaction_planner_rejects_credential_names(tmp_path: Path, platform, 
     if platform == "posix" and os.name != "posix":
         pytest.skip("POSIX规划只在POSIX宿主运行")
     with pytest.raises(KernelError) as denied:
-        prepare_workspace_transaction(
+        prepare_transaction(
             tmp_path,
             {path: DesiredWorkspaceFile(b"secret\n", 0o644)},
             request_id="credential",
@@ -100,7 +97,7 @@ def test_posix_transaction_planner_plans_key_files_below_a_certificate_named_dir
 ) -> None:
     (tmp_path / "certs.pem").mkdir()
     (tmp_path / "certs.pem/old.key").write_bytes(b"old\n")
-    prepared = prepare_workspace_transaction(
+    prepared = prepare_transaction(
         tmp_path,
         {
             "certs.pem/old.key": DesiredWorkspaceFile(b"new\n", 0o644),

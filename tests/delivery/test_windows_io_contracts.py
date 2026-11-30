@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.delivery import trusted_action, windows_io
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.trusted_action import resolve_workspace_patch
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, WorkspacePatchInput
 from harnessix.delivery.windows_io import (
@@ -19,6 +19,7 @@ from harnessix.delivery.windows_io import (
 )
 from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
+from tests.support.workspace_transactions import prepare_transaction
 
 
 def test_delivery_and_workspace_share_one_native_io_implementation():
@@ -166,7 +167,7 @@ def test_native_advertisement_requires_supported_windows_build(
 
 def test_windows_executable_mode_is_rejected_before_snapshot_or_action_resolution(tmp_path) -> None:
     with pytest.raises(KernelError) as planning:
-        prepare_workspace_transaction(
+        prepare_transaction(
             tmp_path,
             {"app.py": DesiredWorkspaceFile(b"x", 0o755)},
             request_id="windows-mode",

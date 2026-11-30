@@ -2,8 +2,11 @@
 
 写入：计划正文单独存成CAS里的一个Blob，账本行里只放一个有界的壳（全部状态字段，加计划的摘要、
 大小与指纹）。读取：按壳的版本确定领域代际，回读计划Blob并核对摘要、大小与指纹，再重建并完整
-校验领域记录；带父目录历史的代际还要把整份历史读一遍。0.10.0b1之前把整条记录内联在行里、没有壳
-的格式不再读取，按损坏报告（ADR 0200）。
+校验领域记录，最后把整份父目录历史读一遍。
+
+当前只有两代：壳v3装领域v2（带父目录历史），壳v4装领域v4（再保留真实权限）。0.10.0b1之前的
+格式不再读取，按损坏报告（ADR 0200）：整条记录内联在行里、没有壳的记录，装领域v1的壳v2，以及
+装领域v3的壳v4。
 
 各代际互不降级解析：不认识的版本直接报损坏。解码成功只说明记录自洽，不授予执行权限。
 """
@@ -17,12 +20,10 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from harnessix.delivery.contracts import WorkspaceTransactionPlan, WorkspaceTransactionRecord
+from harnessix.delivery.contracts import WorkspaceTransactionRecord
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceStoredRecordV4,
-    WorkspaceTransactionPlanV3,
     WorkspaceTransactionPlanV4,
-    WorkspaceTransactionRecordV3,
     WorkspaceTransactionRecordV4,
 )
 from harnessix.delivery.workspace_record_contracts import (
@@ -58,30 +59,21 @@ WorkspaceRecordReference = (
 # 编解码时视为“数据无效”的异常类型；统一转成固定的无效或损坏错误，不外传原异常。
 _INVALID_DATA = (ValidationError, ValueError, TypeError, UnicodeError, RecursionError)
 # 一个领域代际的(计划类型, 记录类型)。
-_DomainTypes = tuple[type[WorkspaceTransactionPlan], type[WorkspaceTransactionRecord]]
-# 领域记录版本到精确Plan/Record类型；各代际互不降级解析。v1原代际，v2带父目录历史，
-# v3、v4是保留真实权限的代际（见`preserved_mode_contracts.py`）。
+_DomainTypes = tuple[type[WorkspaceTransactionPlanV2], type[WorkspaceTransactionRecordV2]]
+# 领域记录版本到精确Plan/Record类型；两代互不降级解析。v2带父目录历史，v4在v2之上保留真实权限
+# （见`preserved_mode_contracts.py`）。
 _DOMAIN_TYPES: dict[str, _DomainTypes] = {
-    "harnessix.workspace-transaction-record/v1": (
-        WorkspaceTransactionPlan,
-        WorkspaceTransactionRecord,
-    ),
     "harnessix.workspace-transaction-record/v2": (
         WorkspaceTransactionPlanV2,
         WorkspaceTransactionRecordV2,
-    ),
-    "harnessix.workspace-transaction-record/v3": (
-        WorkspaceTransactionPlanV3,
-        WorkspaceTransactionRecordV3,
     ),
     "harnessix.workspace-transaction-record/v4": (
         WorkspaceTransactionPlanV4,
         WorkspaceTransactionRecordV4,
     ),
 }
-# 物理壳的版本到壳类型：v2壳装领域v1，v3壳装领域v2，v4壳装领域v3与v4。
+# 物理壳的版本到壳类型：v3壳装领域v2，v4壳装领域v4。
 _ENVELOPE_TYPES: dict[str, type[WorkspaceStoredRecord]] = {
-    "harnessix.workspace-stored-record/v2": WorkspaceStoredRecord,
     "harnessix.workspace-stored-record/v3": WorkspaceStoredRecordV3,
     "harnessix.workspace-stored-record/v4": WorkspaceStoredRecordV4,
 }
@@ -94,12 +86,12 @@ class DecodedWorkspaceRecord:
     由`decode_workspace_record`构造，不可变。
 
     Attributes:
-        record: 完整校验过的领域记录（实际代际的类型）。
-        references: 解码时读过并核对过的全部物理引用：计划引用在前，带父目录历史的代际
-            再跟上清单引用与各分块引用；至少含计划引用。
+        record: 完整校验过的领域记录（实际代际的类型：v2或v4）。
+        references: 解码时读过并核对过的全部物理引用：计划引用在前，再跟上父目录历史的清单引用
+            与各分块引用。
     """
 
-    record: WorkspaceTransactionRecord
+    record: WorkspaceTransactionRecordV2
     references: tuple[WorkspaceRecordReference, ...]
 
 
@@ -112,13 +104,13 @@ def encode_workspace_record(
 ) -> str:
     """先耐久确认完整Plan，再产生满足原读限额的物理壳；不登记业务状态。
 
-    返回要写进账本行的JSON文本。计划正文（以及带父目录历史的代际的全部历史Blob）经`write_blob`
-    写入并确认落盘之后才返回，账本行引用的Blob因此一定已经存在。
+    返回要写进账本行的JSON文本。计划正文与父目录历史的全部Blob经`write_blob`写入并确认落盘之后
+    才返回，账本行引用的Blob因此一定已经存在。
 
     Args:
         record: 要保存的领域记录。
         write_blob: 耐久写入一个Blob；必须是Store的`put_blob`。
-        read_blob: 按摘要回读Blob；带父目录历史的代际必须提供。
+        read_blob: 按摘要回读Blob；必须提供，`None`时以`delivery_record_invalid`拒绝。
         checkpoint: 编码期间调用的取消与期限检查；它抛出的异常原样传出。
 
     Returns:
@@ -148,15 +140,15 @@ def _encode(
     1. 按精确代际校验记录。
     2. 把计划序列化为JSON字节，生成计划引用（摘要、大小、指纹）；其余状态字段放进对应代际的壳，
        v4壳另记领域版本；壳的JSON不得超过 512 KiB。
-    3. 带父目录历史的代际必须有`read_blob`。
+    3. 必须有`read_blob`（读父目录历史要用）。
     4. 经`write_blob`耐久写入计划Blob。
-    5. 带父目录历史的代际把整份历史读一遍，并把每个历史Blob再耐久写一遍。
+    5. 把整份父目录历史读一遍，并把每个历史Blob再耐久写一遍。
     每一步前后调用`check`；任何一步失败都不返回壳，已写入的Blob保留。
 
     Args:
         record: 要保存的领域记录。
         write_blob: 耐久写入一个Blob。
-        read_blob: 按摘要回读Blob；带父目录历史的代际必须提供。
+        read_blob: 按摘要回读Blob；`None`时在第3步拒绝。
         check: 已包装的检查点（异常以`UpstreamCheckpointError`抛出）。
 
     Returns:
@@ -186,8 +178,8 @@ def _encode(
         _bounded_payload(payload)
     except _INVALID_DATA:
         raise KernelError("delivery_record_invalid", "Workspace事务记录无效") from None
-    # 第3步：带父目录历史的代际需要读端口。
-    if isinstance(checked, WorkspaceTransactionRecordV2) and read_blob is None:
+    # 第3步：读父目录历史需要读端口。
+    if read_blob is None:
         raise KernelError("delivery_record_invalid", "新Workspace事务缺少完整父历史读端口")
     # 写入端口必须是原Store.put_blob：已有Blob也须重新刷盘并完整回读。
     # 第4步：计划Blob先于账本行落盘。
@@ -195,9 +187,7 @@ def _encode(
     write_blob(reference.sha256, body)
     check()
     # 第5步：确认父目录历史的每个Blob都已落盘。
-    if isinstance(checked, WorkspaceTransactionRecordV2):
-        assert read_blob is not None
-        _closure_references(checked.plan.source, read_blob, check, write_blob=write_blob)
+    _closure_references(checked.plan.source, read_blob, check, write_blob=write_blob)
     check()
     return payload
 
@@ -276,7 +266,7 @@ def _decode(
     1. 解析行里存的JSON（`_parse_stored_payload`），得到只引用计划Blob的壳。
     2. 按壳里的引用读出计划Blob（`_read_plan_blob`）。
     3. 核对Blob的大小、摘要与计划指纹，把壳的字段与计划合成领域记录（`_rebuild_record`）。
-    4. 带父目录历史的记录（`WorkspaceTransactionRecordV2`）再读完父目录历史，收集它引用的Blob。
+    4. 读完记录的父目录历史，收集它引用的Blob。
 
     每一步之前与最后都调用`check`。数据本身损坏时抛出`delivery_store_corrupt`；`check`与读端口
     抛出的其他异常原样传出。
@@ -298,13 +288,12 @@ def _decode(
     check()
     record = _rebuild_record(stored, body)
     references: tuple[WorkspaceRecordReference, ...] = (reference,)
-    if isinstance(record, WorkspaceTransactionRecordV2):
-        if pure_progress is None:
-            references += _closure_references(record.plan.source, read_blob, check)
-        else:
-            references += _closure_references(
-                record.plan.source, read_blob, check, pure_progress=pure_progress
-            )
+    if pure_progress is None:
+        references += _closure_references(record.plan.source, read_blob, check)
+    else:
+        references += _closure_references(
+            record.plan.source, read_blob, check, pure_progress=pure_progress
+        )
     check()
     return DecodedWorkspaceRecord(record, references)
 
@@ -312,9 +301,10 @@ def _decode(
 def _parse_stored_payload(payload: str) -> WorkspaceStoredRecord:
     """按`spec_version`把账本行里存的JSON解析成对应版本的壳。
 
-    0.10.0b1之前整条内联、没有壳的记录（没有`spec_version`，或为
-    `harnessix.workspace-transaction-record/v1`）不再读取，与其他未登记版本一样按损坏报告
-    （ADR 0200）。
+    只登记当前的壳v3与v4。0.10.0b1之前的格式不再读取，与其他未登记版本一样按损坏报告
+    （ADR 0200）：整条内联、没有壳的记录（没有`spec_version`，或为
+    `harnessix.workspace-transaction-record/v1`），以及装领域v1的壳v2；装领域v3的壳v4不合v4壳的
+    合同（`domain_spec_version`只能是v4），同样按损坏报告。
 
     Args:
         payload: 账本行里的JSON文本。
@@ -362,7 +352,7 @@ def _read_plan_blob(read_blob: Callable[[str], bytes], digest: str) -> bytes:
         raise
 
 
-def _rebuild_record(envelope: WorkspaceStoredRecord, body: bytes) -> WorkspaceTransactionRecord:
+def _rebuild_record(envelope: WorkspaceStoredRecord, body: bytes) -> WorkspaceTransactionRecordV2:
     """核对计划Blob并把壳的字段与计划合成领域记录。
 
     计划Blob的类型必须是bytes，大小与摘要等于壳里引用记录的值，解出的计划指纹也等于引用记录的
@@ -408,17 +398,18 @@ def _rebuild_record(envelope: WorkspaceStoredRecord, body: bytes) -> WorkspaceTr
         raise KernelError("delivery_store_corrupt", "Workspace事务账本损坏") from None
 
 
-def validate_workspace_record(record: WorkspaceTransactionRecord) -> WorkspaceTransactionRecord:
-    """使用实际新旧类型完整验真输入；不经旧 Record 丢弃新父引用。
+def validate_workspace_record(record: WorkspaceTransactionRecord) -> WorkspaceTransactionRecordV2:
+    """使用记录的实际类型完整验真输入；不经基类Record丢弃父目录历史引用。
 
     记录的Python类型必须恰好是它`spec_version`登记的类型（不接受子类或别的代际），
-    再经JSON往返严格校验一次，使绕过校验构造的对象也会被发现。
+    再经JSON往返严格校验一次，使绕过校验构造的对象也会被发现。只登记当前的v2与v4，
+    第1版记录（`WorkspaceTransactionRecord`本身）因版本未登记而拒绝。
 
     Args:
         record: 待校验的领域记录。
 
     Returns:
-        重新严格校验得到的同代际记录。
+        重新严格校验得到的同代际记录（v2或v4）。
 
     Raises:
         KernelError: `delivery_record_invalid`，版本未登记、类型不符或内容不合合同。
@@ -432,20 +423,18 @@ def validate_workspace_record(record: WorkspaceTransactionRecord) -> WorkspaceTr
         raise KernelError("delivery_record_invalid", "Workspace事务记录无效") from None
 
 
-def _envelope_type(record: WorkspaceTransactionRecord) -> type[WorkspaceStoredRecord]:
+def _envelope_type(record: WorkspaceTransactionRecordV2) -> type[WorkspaceStoredRecord]:
     """按领域记录的代际选择物理壳的类型。
 
     Args:
-        record: 已校验的领域记录。
+        record: 已校验的领域记录（v2或v4）。
 
     Returns:
-        保留权限代际（v3、v4）用v4壳；带父目录历史的v2用v3壳；原代际v1用v2壳。
+        保留权限代际v4用v4壳，v2用v3壳。
     """
-    if isinstance(record, WorkspaceTransactionRecordV3 | WorkspaceTransactionRecordV4):
+    if isinstance(record, WorkspaceTransactionRecordV4):
         return WorkspaceStoredRecordV4
-    if isinstance(record, WorkspaceTransactionRecordV2):
-        return WorkspaceStoredRecordV3
-    return WorkspaceStoredRecord
+    return WorkspaceStoredRecordV3
 
 
 def _closure_references(

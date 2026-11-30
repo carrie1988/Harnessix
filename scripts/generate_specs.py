@@ -84,17 +84,13 @@ from harnessix.delivery.contracts import (
     WorkspaceDiffEntry,
     WorkspaceFileVersion,
     WorkspaceMutation,
-    WorkspaceTransactionPlan,
-    WorkspaceTransactionRecord,
 )
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceDiffDocumentV2,
     WorkspaceFileVersionV2,
     WorkspaceMutationV2,
     WorkspaceStoredRecordV4,
-    WorkspaceTransactionPlanV3,
     WorkspaceTransactionPlanV4,
-    WorkspaceTransactionRecordV3,
     WorkspaceTransactionRecordV4,
 )
 from harnessix.delivery.rollback_action import WorkspaceRollbackInput
@@ -103,7 +99,6 @@ from harnessix.delivery.trusted_action_contracts import (
     WorkspaceActionReviewRecordV2,
     WorkspacePatchInput,
 )
-from harnessix.delivery.workspace_record_contracts import WorkspaceStoredRecord
 from harnessix.delivery.workspace_record_v3_contracts import WorkspaceStoredRecordV3
 from harnessix.delivery.workspace_v2_contracts import (
     WorkspaceTransactionPlanV2,
@@ -474,8 +469,6 @@ def generate_specs(output: Path) -> None:
         ("execution-approval", ExecutionApprovalCheckpoint),
         ("workspace-file-version", WorkspaceFileVersion),
         ("workspace-mutation", WorkspaceMutation),
-        ("workspace-transaction-plan", WorkspaceTransactionPlan),
-        ("workspace-transaction-record", WorkspaceTransactionRecord),
         ("workspace-diff-entry", WorkspaceDiffEntry),
         ("workspace-diff", WorkspaceDiffDocument),
         ("action-resource", CanonicalActionResource),
@@ -556,9 +549,6 @@ def generate_specs(output: Path) -> None:
         output / "native-sandbox-policy-v1.schema.json", NativeSandboxPolicy.model_json_schema()
     )
     write_json(
-        output / "workspace-stored-record-v2.schema.json", WorkspaceStoredRecord.model_json_schema()
-    )
-    write_json(
         output / "workspace-snapshot-v2.schema.json", WorkspaceSnapshotV2.model_json_schema()
     )
     write_json(
@@ -575,9 +565,7 @@ def generate_specs(output: Path) -> None:
         ("workspace-stored-record-v3", WorkspaceStoredRecordV3),
         ("workspace-file-version-v2", WorkspaceFileVersionV2),
         ("workspace-mutation-v2", WorkspaceMutationV2),
-        ("workspace-transaction-plan-v3", WorkspaceTransactionPlanV3),
         ("workspace-transaction-plan-v4", WorkspaceTransactionPlanV4),
-        ("workspace-transaction-record-v3", WorkspaceTransactionRecordV3),
         ("workspace-transaction-record-v4", WorkspaceTransactionRecordV4),
         ("workspace-stored-record-v4", WorkspaceStoredRecordV4),
         ("workspace-diff-v2", WorkspaceDiffDocumentV2),

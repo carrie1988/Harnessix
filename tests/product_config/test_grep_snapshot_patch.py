@@ -11,6 +11,7 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.thread.approvals import trusted_action_invocation_id
 from harnessix.thread.models import TrustedActionApprovalRequestContent, TurnStatus
 from harnessix.tools.runtime import CodingToolRuntime
+from harnessix.workspace.parent_closure_contracts import WorkspaceParentClosureManifest
 from tests.delivery.test_trusted_action_patch import _approval, _proposal
 from tests.product_config.test_patch_precondition_rejection import (
     CODE,
@@ -172,7 +173,13 @@ async def test_stale_or_revision_snapshot_is_rejected_without_approval_or_effect
         assert missing.value.code == "delivery_transaction_not_found"
         for table in ("workspace_transactions", "workspace_transaction_events"):
             assert transactions._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
-        assert not list((tmp_path / "state/delivery/blobs").iterdir())
+        # CAS里只有规划Route时写入的快照父目录历史，没有任何前后像或计划正文。
+        source = router.status(plan_id).plan.execution.workspace
+        manifest = WorkspaceParentClosureManifest.model_validate_json(
+            transactions.blob(source.parent_closure.sha256)
+        )
+        history = {source.parent_closure.sha256, *(chunk.sha256 for chunk in manifest.chunks)}
+        assert {path.name for path in (tmp_path / "state/delivery/blobs").iterdir()} == history
         with pytest.raises(KernelError) as conflict:
             router.decide(plan_id, ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="user"))
         assert conflict.value.code == "approval_conflict"

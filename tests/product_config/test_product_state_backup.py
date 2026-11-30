@@ -12,8 +12,7 @@ from contextlib import closing, contextmanager
 
 import pytest
 
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
-from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
@@ -26,47 +25,20 @@ from tests.agent.helpers import answer
 from tests.artifacts.helpers import step
 from tests.helpers import wait_for_turn_status
 from tests.product_config.conftest import write_config
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(
     os.name not in {"posix", "nt"}, reason="完整产品备份只验证POSIX和Windows原生端口"
 )
 
 
-def _prepare_first_generation(workspace, transactions):
-    """用第1版规划器造一笔事务：旧格式（ADR 0200），停机备份仍接受，产品启动会拒绝。"""
-    return prepare_workspace_transaction(
-        workspace,
-        {"x.txt": DesiredWorkspaceFile(b"changed\n", 0o644)},
-        request_id="backup-transaction",
-        now=utc_now(),
-    )
-
-
-def _prepare_current_generation(workspace, transactions):
-    """用产品当前使用的第2版规划器造一笔事务（带完整父目录历史）。"""
-    return prepare_workspace_transaction_v2(
-        workspace,
-        {"x.txt": DesiredWorkspaceFile(b"changed\n", 0o644)},
-        request_id="backup-transaction",
-        checkpoint=lambda: None,
-        write_blob=transactions.put_blob,
-        read_blob=transactions.blob,
-        now=utc_now(),
-    )
-
-
 @pytest.fixture
 async def complete_state(tmp_path, config, monkeypatch):
-    return await _complete_state(tmp_path, config, monkeypatch, _prepare_first_generation)
+    """正式产品装配写下的完整当前格式状态，另有一笔由当前规划器写入的Workspace事务。"""
+    return await _complete_state(tmp_path, config, monkeypatch)
 
 
-@pytest.fixture
-async def current_complete_state(tmp_path, config, monkeypatch):
-    """与`complete_state`相同，但事务由当前规划器写入，产品能重新打开这个状态目录。"""
-    return await _complete_state(tmp_path, config, monkeypatch, _prepare_current_generation)
-
-
-async def _complete_state(tmp_path, config, monkeypatch, prepare):
+async def _complete_state(tmp_path, config, monkeypatch):
     monkeypatch.setenv("PRIMARY_API_KEY", "backup-primary-fixture")
     monkeypatch.setenv("BACKUP_API_KEY", "backup-secondary-fixture")
     workspace, root = tmp_path / "workspace", tmp_path / "state"
@@ -104,7 +76,13 @@ async def _complete_state(tmp_path, config, monkeypatch, prepare):
         output_stream=io.BytesIO(),
     )
     with SQLiteWorkspaceTransactionStore(root / "workspace-transactions") as transactions:
-        prepared = prepare(workspace, transactions)
+        prepared = prepare_transaction(
+            workspace,
+            {"x.txt": DesiredWorkspaceFile(b"changed\n", 0o644)},
+            request_id="backup-transaction",
+            blobs=transactions,
+            now=utc_now(),
+        )
         transactions.save(prepared)
     with closing(sqlite3.connect(root / "sessions.db")) as db:
         assert db.execute("SELECT COUNT(*) FROM agent_artifacts").fetchone()[0] > 0

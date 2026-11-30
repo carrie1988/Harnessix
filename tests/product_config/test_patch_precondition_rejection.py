@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.delivery.contracts import WorkspaceFileVersion
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.trusted_action import (
     WorkspacePatchActionExecutor,
     WorkspacePatchTransactionPlanner,
@@ -50,6 +50,11 @@ from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step, _approval, _proposal
 from tests.product_config.test_product_patch_rollback import product, result
+from tests.support.workspace_transactions import (
+    history_reader,
+    prepare_transaction,
+    snapshot_ports,
+)
 from tests.trusted_actions.test_agent_gateway import (
     FakeExecutor,
     agent_state,
@@ -154,7 +159,7 @@ def no_change_proposal(count=1):
 
 def original_no_change_error(root):
     with pytest.raises(WorkspacePatchNoChangeError) as caught:
-        prepare_workspace_transaction(
+        prepare_transaction(
             root,
             {"src/modified.py": DesiredWorkspaceFile(b"old\n", 0o644)},
             request_id="no-change-proof",
@@ -573,11 +578,8 @@ async def test_no_change_origin_requires_original_preparation_and_bound_plan(
         assert_unchanged(root)
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize("batch", ["whole", "mixed-noop-first", "mixed-change-first"])
-def test_native_no_change_proof_identifies_first_unchanged_file(tmp_path, generation, batch):
-    from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
-
+def test_native_no_change_proof_identifies_first_unchanged_file(tmp_path, batch):
     for name in ("a.txt", "z.txt"):
         (tmp_path / name).write_bytes(b"old\n")
         (tmp_path / name).chmod(0o644)
@@ -587,19 +589,8 @@ def test_native_no_change_proof_identifies_first_unchanged_file(tmp_path, genera
         ),
         "z.txt": DesiredWorkspaceFile(b"new\n" if batch == "mixed-noop-first" else b"old\n", 0o644),
     }
-    blobs = {}
-    kwargs = (
-        {
-            "checkpoint": lambda: None,
-            "write_blob": blobs.__setitem__,
-            "read_blob": blobs.__getitem__,
-        }
-        if generation == 2
-        else {}
-    )
-    prepare = prepare_workspace_transaction_v2 if generation == 2 else prepare_workspace_transaction
     with pytest.raises(KernelError) as caught:
-        prepare(tmp_path, desired, request_id="whole-batch-proof", **kwargs)
+        prepare_transaction(tmp_path, desired, request_id="whole-batch-proof")
     assert is_workspace_patch_no_change(caught.value)
     assert caught.value.unchanged_path == ("z.txt" if batch == "mixed-change-first" else "a.txt")
     assert caught.value.unchanged_mode == 0o644
@@ -607,13 +598,11 @@ def test_native_no_change_proof_identifies_first_unchanged_file(tmp_path, genera
     assert all((tmp_path / name).read_bytes() == b"old\n" for name in desired)
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize("no_change_first", [False, True])
 def test_original_fail_fast_order_does_not_read_later_mutation(
-    tmp_path, monkeypatch, generation, no_change_first
+    tmp_path, monkeypatch, no_change_first
 ):
     from harnessix.delivery import planner
-    from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
 
     file_path, directory_path = ("a.txt", "z.txt") if no_change_first else ("z.txt", "a.txt")
     (tmp_path / file_path).write_bytes(b"old\n")
@@ -629,19 +618,8 @@ def test_original_fail_fast_order_does_not_read_later_mutation(
     # 规划读取来源的入口自ADR 0068第2版起返回真实权限；fail-fast顺序与读取次数不变。
     monkeypatch.setattr(planner, "_read_existing_file", read_existing)
     desired = {path: DesiredWorkspaceFile(b"old\n", 0o644) for path in ("a.txt", "z.txt")}
-    blobs = {}
-    kwargs = (
-        {
-            "checkpoint": lambda: None,
-            "write_blob": blobs.__setitem__,
-            "read_blob": blobs.__getitem__,
-        }
-        if generation == 2
-        else {}
-    )
-    prepare = prepare_workspace_transaction_v2 if generation == 2 else prepare_workspace_transaction
     with pytest.raises(KernelError) as caught:
-        prepare(tmp_path, desired, request_id="original-failure-order", **kwargs)
+        prepare_transaction(tmp_path, desired, request_id="original-failure-order")
     assert caught.value.code == (
         "delivery_no_change" if no_change_first else "delivery_path_denied"
     )
@@ -781,11 +759,19 @@ async def test_other_tool_and_extension_review_errors_are_not_downgraded(tmp_pat
 )
 @pytest.mark.parametrize("no_change", [False, True])
 async def test_rejection_requires_successful_route_close(tmp_path, monkeypatch, race, no_change):
-    async with product(tmp_path) as (root, runtime, provider, router, _, _, _):
-        other_plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db")
-        other_audit = SQLiteActionAuditStore(tmp_path / "state/audit.db")
+    async with product(tmp_path) as (root, runtime, provider, router, transactions, _, _):
+        # 与产品相同：读回带父目录历史的Route要经同一个事务账本的CAS。
+        other_plans = SQLiteExecutionPlanStore(
+            tmp_path / "state/plans.db", read_blob=history_reader(transactions)
+        )
+        other_audit = SQLiteActionAuditStore(
+            tmp_path / "state/audit.db", read_blob=history_reader(transactions)
+        )
         other = TrustedActionRouter(
-            plans=other_plans, audit=other_audit, workspace_root=lambda _: root
+            plans=other_plans,
+            audit=other_audit,
+            workspace_root=lambda _: root,
+            snapshot_ports=snapshot_ports(transactions),
         )
         approved = ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="competing-reviewer")
         entered, release = asyncio.Event(), asyncio.Event()

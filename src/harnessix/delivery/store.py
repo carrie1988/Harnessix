@@ -42,7 +42,6 @@ from harnessix.delivery.workspace_store_schema import (
     check_workspace_store_schema,
     initialize_workspace_store,
 )
-from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionRecordV2
 from harnessix.domain.errors import KernelError
 from harnessix.sqlite_database import open_private_database, readonly_database
 from harnessix.workspace.blob_read_control import BlobErrorMarker
@@ -310,8 +309,8 @@ class SQLiteWorkspaceTransactionStore:
         """在调用方的事务里确认库里的当前记录仍是`expected`，返回它存储的JSON。
 
         比较状态与序号两列，并把存储的JSON解码后与`expected`整体比较。
-        返回的原JSON文本用作UPDATE的条件：按实际存储的字符串比较，旧格式的行不会被重新编码后
-        误判为不同。
+        返回的原JSON文本用作UPDATE的条件：按实际存储的字符串比较，不依赖重新编码得到相同的字节
+        （同一个壳的另一种JSON排版也能正确比较）。
 
         Args:
             expected: 调用方认为的当前记录。
@@ -504,7 +503,7 @@ class SQLiteWorkspaceTransactionStore:
         )
 
     def _admit(self, record: WorkspaceTransactionRecord) -> None:
-        """在当前SQL事务里按记录代际升级存储版本：保留权限代际升到4，带父目录历史的升到3。
+        """在当前SQL事务里按记录代际升级存储版本：保留权限代际（v4）升到4，v2升到3。
 
         升级随本次记录一起提交或回滚；只认识较低版本的程序随后打开这个账本时拒绝，而不是误读新记录。
 
@@ -517,7 +516,7 @@ class SQLiteWorkspaceTransactionStore:
         """
         if preserves_file_modes(record.plan):
             admit_workspace_record_preserved_modes(self._db)
-        elif isinstance(record, WorkspaceTransactionRecordV2):
+        else:
             admit_workspace_record_v2(self._db)
 
     def _check(self) -> None:
