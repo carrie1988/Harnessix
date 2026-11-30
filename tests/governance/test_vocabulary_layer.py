@@ -59,7 +59,6 @@ MOVED_PRODUCT_CONFIG_MODULES = {
 # Thread的状态模型与归约规则由内核包移入`harnessix.thread`（ADR 0198）；两个模块同时改了名。
 MOVED_THREAD_MODULES = {
     "harnessix.agent.models": "harnessix.thread.models",
-    "harnessix.agent.event_compatibility": "harnessix.thread.event_compatibility",
     "harnessix.agent.reducer": "harnessix.thread.reducer",
     "harnessix.agent.reducer_support": "harnessix.thread.reducer_support",
     "harnessix.agent.item_reducer": "harnessix.thread.item_reducer",
@@ -67,7 +66,6 @@ MOVED_THREAD_MODULES = {
     "harnessix.agent.compaction_reducer": "harnessix.thread.compaction_reducer",
     "harnessix.agent.trusted_action_reducer": "harnessix.thread.trusted_action_reducer",
     "harnessix.agent.attempt_accounting": "harnessix.thread.attempt_accounting",
-    "harnessix.agent.batch_patching": "harnessix.thread.patch_batch_effects",
     "harnessix.agent.approvals": "harnessix.thread.approvals",
     "harnessix.agent.lifecycle": "harnessix.thread.lifecycle",
     "harnessix.agent.execution": "harnessix.thread.execution_scope",
@@ -99,7 +97,7 @@ def test_current_code_uses_only_the_new_module_names() -> None:
 
 def test_every_moved_module_exists_only_at_its_new_location() -> None:
     assert len(MOVED_VOCABULARY_MODULES) == 7 and len(MOVED_PRODUCT_CONFIG_MODULES) == 23
-    assert len(MOVED_THREAD_MODULES) == 15
+    assert len(MOVED_THREAD_MODULES) == 13
     for moved in (MOVED_VOCABULARY_MODULES, MOVED_PRODUCT_CONFIG_MODULES, MOVED_THREAD_MODULES):
         for old, current in moved.items():
             assert not _module_file(old).exists(), old

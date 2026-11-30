@@ -27,7 +27,6 @@ from harnessix.protocol.contracts import (
     EventsReplayResult,
     ItemPublicEvent,
     PublicApprovalRequestContent,
-    PublicCompactionContent,
     PublicErrorContent,
     PublicEvent,
     PublicFailure,
@@ -35,7 +34,6 @@ from harnessix.protocol.contracts import (
     PublicItemContent,
     PublicPlanContent,
     PublicPlanStep,
-    PublicProcessStateContent,
     PublicQuestionAnswerContent,
     PublicQuestionRequestContent,
     PublicTextContent,
@@ -252,16 +250,6 @@ async def test_headless_main_view_displays_rejection_without_buttons_or_approval
             "测试",
         ),
         (
-            PublicProcessStateContent(
-                call_id=uuid4(),
-                action_id=uuid4(),
-                status="succeeded",
-                origin="execution",
-            ),
-            "进程",
-            "succeeded · execution",
-        ),
-        (
             PublicPlanContent(
                 steps=(
                     PublicPlanStep(
@@ -273,16 +261,6 @@ async def test_headless_main_view_displays_rejection_without_buttons_or_approval
             ),
             "计划",
             "1. ✓ 检查源码",
-        ),
-        (
-            PublicCompactionContent(
-                source_items=2,
-                tokens_before=20,
-                tokens_after=10,
-                tokenizer="test",
-            ),
-            "上下文",
-            "已压缩 2 项 · 20→10 tokens",
         ),
         (
             PublicErrorContent(

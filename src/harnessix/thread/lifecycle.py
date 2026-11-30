@@ -13,7 +13,6 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import Literal
 from uuid import UUID
 
 from harnessix.context.compaction_window import active_model_history_source
@@ -29,8 +28,6 @@ from harnessix.thread.models import (
     ForkArtifactOwner,
     Item,
     Thread,
-    ThreadForkSnapshot,
-    ThreadForkSnapshotRecord,
     ThreadForkSnapshotV2,
     ToolResultContent,
 )
@@ -46,7 +43,7 @@ class PreparedForkSnapshot:
             为None。
     """
 
-    snapshot: ThreadForkSnapshotRecord
+    snapshot: ThreadForkSnapshotV2
     model_history: PreparedModelHistory | None
 
 
@@ -290,9 +287,6 @@ def prepare_fork_snapshot(
     request_id: str,
     through_turn_id: UUID | None,
     policy: ToolResultViewPolicy,
-    spec_version: Literal["harnessix.thread-fork/v1", "harnessix.thread-fork/v2"] = (
-        "harnessix.thread-fork/v2"
-    ),
 ) -> PreparedForkSnapshot:
     """从来源Thread构造截至through_turn_id的Fork快照。
 
@@ -301,7 +295,7 @@ def prepare_fork_snapshot(
     与参数总是得出同一快照，`validate_fork_snapshot`依赖这一点。
 
     流程：
-    1. 按`spec_version`选快照合同，用`_source_history`取边界之前的来源历史（边界检查失败即抛错）。
+    1. 用`_source_history`取边界之前的来源历史（边界检查失败即抛错）。
     2. 确定写入快照的边界Turn。
     3. 来源历史为空时，直接返回不含Item的快照，模型历史视图为None。
     4. 否则准备模型视图、补齐视图决定与Artifact所有者，组装快照；合同校验失败时抛出
@@ -312,7 +306,6 @@ def prepare_fork_snapshot(
         request_id: Fork请求ID，原样写入快照。
         through_turn_id: 历史边界Turn；None表示最后一个Turn。
         policy: Tool Result模型视图策略。
-        spec_version: 快照格式；v1不能继承目录拒绝历史。
 
     Returns:
         快照及构造它时的模型历史视图。
@@ -320,12 +313,9 @@ def prepare_fork_snapshot(
     Raises:
         KernelError: `thread_busy`、`thread_archived`、`turn_not_found`（见边界选择）；
             `thread_fork_invalid`，来源不能规范化或缺少冻结视图；以及模型历史准备的`context_*`错误。
-        pydantic.ValidationError: 快照不满足合同，例如v1遇到目录拒绝历史或历史超过8 MiB。
+        pydantic.ValidationError: 快照不满足合同，例如历史超过8 MiB。
     """
-    # 1. 按格式版本选快照合同，并取出边界之前的来源历史。
-    snapshot_type = (
-        ThreadForkSnapshot if spec_version == "harnessix.thread-fork/v1" else ThreadForkSnapshotV2
-    )
+    # 1. 取出边界之前的来源历史。
     source = _source_history(thread, through_turn_id)
     # 2. 写入快照的边界Turn：请求未指定时取最后一个Turn；没有Turn时沿用继承快照的边界，
     #    继承快照也没有边界时为None。
@@ -338,7 +328,7 @@ def prepare_fork_snapshot(
     # 3. 来源历史为空：快照不含Item，来源历史与视图历史的摘要都是空历史的摘要。
     if not source:
         digest = _history_sha256(())
-        snapshot = snapshot_type(
+        snapshot = ThreadForkSnapshotV2(
             request_id=request_id,
             source_thread_id=thread.thread_id,
             source_sequence=thread.sequence,
@@ -354,7 +344,7 @@ def prepare_fork_snapshot(
     #    边界是最后一个Turn时同时记下活动Compaction窗口。
     prepared = prepare_model_history_items(thread, source, 1, policy)
     decisions = _ordered_decisions(thread, source, prepared.new_decisions)
-    snapshot = snapshot_type(
+    snapshot = ThreadForkSnapshotV2(
         request_id=request_id,
         source_thread_id=thread.thread_id,
         source_sequence=thread.sequence,
@@ -376,13 +366,13 @@ def prepare_fork_snapshot(
 
 
 def validate_fork_snapshot(
-    source: Thread, snapshot: ThreadForkSnapshotRecord
+    source: Thread, snapshot: ThreadForkSnapshotV2
 ) -> PreparedModelHistory | None:
     """核对Fork快照能由来源Thread的当前状态确定性重建，返回重建时的模型历史视图。
 
     流程：
     1. 快照记录的来源Thread ID、序号与Thread摘要必须都等于来源的当前值，否则来源已变化。
-    2. 用快照里的`request_id`、边界Turn、视图策略与格式版本重新调用`prepare_fork_snapshot`。
+    2. 用快照里的`request_id`、边界Turn与视图策略重新调用`prepare_fork_snapshot`。
     3. 重建结果必须与快照逐字段相等。
 
     Args:
@@ -410,7 +400,6 @@ def validate_fork_snapshot(
         request_id=snapshot.request_id,
         through_turn_id=snapshot.through_turn_id,
         policy=snapshot.tool_result_view_policy,
-        spec_version=snapshot.spec_version,
     )
     if expected.snapshot != snapshot:
         raise KernelError("thread_fork_invalid", "Fork快照不能由来源Thread确定性重建")

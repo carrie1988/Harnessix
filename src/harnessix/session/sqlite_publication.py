@@ -22,6 +22,7 @@ import aiosqlite
 from harnessix.domain.cancellation import parent_cancel_checkpointer
 from harnessix.domain.errors import KernelError
 from harnessix.session.event_body_refs import EventBodyRef
+from harnessix.session.migration_catalog import CURRENT_PROJECTION_VERSION
 from harnessix.session.parsed_projection_cache import (
     ParsedProjectionCache,
     WrittenProjection,
@@ -150,8 +151,9 @@ async def verify_snapshot(
 
     无认证Store直接返回`None`。认证Store依次核对，任一步不成立都抛出`unproven()`的错误：
     1. 库的认证状态与本Store的Binding相符（`verify_store`），读出并验证签名检查点。
-    2. 没有投影行时也不得有检查点（返回`None`）；有投影行时检查点必须存在，投影版本与序号相同。
-    3. 投影原字节的SHA-256等于检查点记录的摘要，且原字节能按检查点的投影版本解析。
+    2. 没有投影行时也不得有检查点（返回`None`）；有投影行时检查点必须存在，投影版本与序号相同
+       （检查点只能声明当前投影版本22，解析Seal时已核对）。
+    3. 投影原字节的SHA-256等于检查点记录的摘要，且原字节能按当前合同解析。
     4. 已认证事件的条数等于检查点的序号，最后一个事件的链前缀等于检查点记录的前缀（见
        `_require_event_chain_tail`）。
 
@@ -195,7 +197,7 @@ def _verify_projection_bytes(
     proof: ProjectionPublicationSeal,
     parsed: ParsedProjectionCache | None,
 ) -> str:
-    """核对投影原字节与检查点一致，并按检查点的投影版本解析；返回原字节的SHA-256。
+    """核对投影原字节与检查点一致，并按当前合同解析；返回原字节的SHA-256。
 
     原字节不超过`MAX_PROJECTION_BYTES`，摘要用常数时间比较。
 
@@ -209,14 +211,14 @@ def _verify_projection_bytes(
         投影原字节的SHA-256，64位小写十六进制。
 
     Raises:
-        KernelError: `unproven()`的错误——原字节超限、摘要不符、解析失败或内容超出声明的投影版本。
+        KernelError: `unproven()`的错误——原字节超限、摘要不符或解析失败。
     """
     body = original_bytes(row["snapshot_json"], MAX_PROJECTION_BYTES)
     digest = hashlib.sha256(body).hexdigest()
     if not hmac.compare_digest(proof.snapshot_sha256, digest):
         raise unproven()
     try:
-        parse_projection(parsed, thread_id, row["snapshot_json"], digest, proof.projection_version)
+        parse_projection(parsed, thread_id, row["snapshot_json"], digest)
     except ValueError:
         raise unproven() from None
     return digest
@@ -625,7 +627,7 @@ async def save_projection(
         history_bytes: 到`thread.sequence`为止的累计认证字节数；`None`表示沿用现有检查点里的值。
 
     Returns:
-        写下的投影原文、行内摘要与投影版本，供提交成功后预填解析缓存（ADR 0168 D1）。
+        写下的投影原文与行内摘要，供提交成功后预填解析缓存（ADR 0168 D1）。
 
     Raises:
         KernelError: `publication_history_unproven`——认证Store需要沿用检查点却没有检查点；
@@ -633,7 +635,7 @@ async def save_projection(
     """
     require_closed_rejections(thread)
     encoded = thread.model_dump_json()
-    written = WrittenProjection(encoded, hashlib.sha256(encoded.encode()).hexdigest(), 22)
+    written = WrittenProjection(encoded, hashlib.sha256(encoded.encode()).hexdigest())
     await database.execute(
         "INSERT INTO agent_threads "
         "(thread_id, sequence, snapshot_json, snapshot_sha256, projection_version) "
@@ -646,7 +648,7 @@ async def save_projection(
             thread.sequence,
             encoded,
             written.snapshot_sha256,
-            written.projection_version,
+            CURRENT_PROJECTION_VERSION,
         ),
     )
     if publication is not None:

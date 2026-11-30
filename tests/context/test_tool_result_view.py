@@ -16,7 +16,6 @@ from harnessix.domain.models import EffectClass, utc_now
 from harnessix.thread.models import (
     AgentEvent,
     Budget,
-    EventDraft,
     Item,
     ItemStatus,
     ModelHistoryPrepared,
@@ -152,7 +151,7 @@ def test_inline_decision_cannot_be_replaced_by_smaller_policy():
     assert error.value.code == "context_tool_result_decision_mismatch"
 
 
-@pytest.mark.parametrize("mode", ["incomplete", "invalid", "extra", "legacy"])
+@pytest.mark.parametrize("mode", ["incomplete", "invalid", "extra"])
 def test_unsafe_replacements_are_rejected(mode):
     thread = sample("x" * 10000, archived=True, complete=mode != "incomplete")
     output = thread.turns[0].items[-1].content.output
@@ -160,8 +159,6 @@ def test_unsafe_replacements_are_rejected(mode):
         output["artifact"]["size_bytes"] = "10000"
     elif mode == "extra":
         output["status"] = "must not disappear"
-    elif mode == "legacy":
-        thread = with_turn(thread, model_steps=1)
     with pytest.raises(KernelError) as error:
         prepared(thread)
     assert (
@@ -170,16 +167,8 @@ def test_unsafe_replacements_are_rejected(mode):
             "incomplete": "context_tool_result_artifact_incomplete",
             "invalid": "context_tool_result_artifact_invalid",
             "extra": "context_tool_result_unsupported",
-            "legacy": "context_tool_result_decision_mismatch",
         }[mode]
     )
-
-
-def test_legacy_small_result_is_frozen_inline_and_not_retroactively_rewritten():
-    thread = with_turn(sample("already seen", archived=True), model_steps=1)
-    result = prepared(thread)
-    assert result.new_decisions[0].strategy == "inline"
-    assert prepared(thread, decisions=result.new_decisions) == result
 
 
 @pytest.mark.parametrize(
@@ -228,9 +217,7 @@ def test_omission_field_rejects_malformed_json_without_typeerror(field):
         ToolResultViewDecision.model_validate_json(json.dumps(data))
 
 
-@pytest.mark.parametrize(
-    "change", ["step", "digest", "missing", "state", "duplicate", "old_schema"]
-)
+@pytest.mark.parametrize("change", ["step", "digest", "missing", "state", "duplicate"])
 def test_history_event_validates_replay_and_rejects_invalid_transition(change):
     thread = sample("x" * 10000, archived=True)
     first = prepared(thread)
@@ -244,10 +231,6 @@ def test_history_event_validates_replay_and_rejects_invalid_transition(change):
     accepted = apply_event(thread, event)
     assert accepted.turns[0].tool_result_view_decisions == first.new_decisions
     assert accepted.turns[0].items == thread.turns[0].items
-    if change == "old_schema":
-        with pytest.raises(ValidationError):
-            EventDraft(schema_version=12, payload=payload)
-        return
     if change == "step":
         payload = payload.model_copy(
             update={"inspection": first.inspection.model_copy(update={"model_step": 2})}
@@ -300,44 +283,6 @@ def test_removed_v3_inspection_fails_event_and_projection_validation():
     projection["turns"][0]["model_history_inspections"][0].update(removed)
     with pytest.raises(ValidationError):
         Thread.model_validate_json(json.dumps(projection))
-
-
-@pytest.mark.parametrize("kind", ["patch", "patch_batch", "process"])
-def test_partial_effect_artifacts_cannot_replace_whole_large_result(kind):
-    from harnessix.domain.models import ActionStatus
-    from harnessix.thread.models import PatchBatchEffect, PatchEffect, ProcessActionEffect
-
-    thread = sample("x" * 10000, archived=True)
-    item = thread.turns[0].items[-1]
-    fields = {
-        "workspace_id": uuid4(),
-        "request_id": "0" * 64,
-        "approval_fingerprint": "1" * 64,
-        "origin": "execution",
-    }
-    updates = {}
-    if kind == "patch":
-        effect = PatchEffect(**fields, plan_id=uuid4(), state="applied")
-    elif kind == "patch_batch":
-        effect = PatchBatchEffect(**fields, batch_id=uuid4())
-    else:
-        action = uuid4()
-        effect = ProcessActionEffect(
-            action_id=action,
-            action_fingerprint="0" * 64,
-            plan_fingerprint="1" * 64,
-            status=ActionStatus.SUCCEEDED,
-            result_fingerprint="2" * 64,
-            origin="execution",
-        )
-        updates["action_id"] = action
-    changed = item.model_copy(
-        update={"content": item.content.model_copy(update={kind: effect, **updates})}
-    )
-    thread = with_turn(thread, items=(*thread.turns[0].items[:-1], changed))
-    with pytest.raises(KernelError) as error:
-        prepared(thread)
-    assert error.value.code == "context_tool_result_unsupported"
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "\ud800"])

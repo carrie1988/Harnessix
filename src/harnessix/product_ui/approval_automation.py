@@ -25,7 +25,7 @@ from harnessix.product_ui.projection import ProductViewState
 from harnessix.protocol.contracts import PublicTextContent
 
 # 修改文件类的审批：可以整体“自动接受修改”，不按具体调用逐条记忆。
-EDIT_APPROVAL_TYPES: Final = frozenset({"patch", "patch_batch"})
+EDIT_APPROVAL_TYPES: Final = frozenset({"patch_batch"})
 # 自动作出的决定写入审批记录的原因。
 AUTO_APPROVAL_REASON: Final = "用户已选择在本会话自动批准此类操作"
 # 本轮已要求收尾后，界面自动拒绝仍在等待的审批时写入审批记录的原因（ADR 0148第3版）。

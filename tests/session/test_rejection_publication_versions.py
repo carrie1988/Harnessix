@@ -1,4 +1,7 @@
-"""原v20认证、v21/v22声明及拒绝批次原子性；仅使用离线固定材料。"""
+"""只认当前v22事件与投影（ADR 0200）：较早版本的声明一律按来源无法证明拒绝；拒绝批次原子性。
+
+仅使用离线固定材料：旧版本的正文与Seal由测试独立编码，不调用待测签发器。
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,6 @@ import hmac
 import json
 import sqlite3
 from contextlib import closing, contextmanager
-from importlib.resources import files
 from uuid import uuid4
 
 import pytest
@@ -15,14 +17,11 @@ import pytest
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup.validation import _SESSION_MIGRATION_CHECKSUMS
-from harnessix.session import migration_catalog
 from harnessix.session.publication_seal import EventPublicationSeal
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.store_publication import (
     EMPTY_PREFIX,
     ProjectionPublicationSeal,
-    require_projection_content_version,
 )
 from harnessix.thread.lifecycle import prepare_fork_snapshot
 from harnessix.thread.models import (
@@ -88,17 +87,23 @@ def fixture_event_seal(proof, event, body, version):
     )
 
 
+def old_event_body(event, version):
+    """把当前事件的正文改写成较早版本声明的字节（只改`schema_version`），模拟旧版本写下的事件。"""
+    raw = event.model_dump(mode="json")
+    raw["schema_version"] = version
+    return json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode()
+
+
 async def original_v20_store(path, proof, workspace=None):
-    """植入原完整v30与原v20正文/Seal字节；新写端不拥有旧事件签发权。"""
+    """植入原v30迁移集合与原v20正文/Seal字节，模拟较早版本写下的库；新写端不拥有旧事件签发权。"""
     store = SQLiteSessionStore(path, publication=proof)
     await store.initialize()
     event = AgentEvent(
-        schema_version=20,
         thread_id=uuid4(),
         sequence=1,
         payload=ThreadCreated(workspace=(workspace or path.parent / "workspace").as_posix()),
     )
-    body = event.model_dump_json().encode()
+    body = old_event_body(event, 20)
     event_seal = fixture_event_seal(proof, event, body, 20)
     prefix = hashlib.sha256(
         bytes.fromhex(EMPTY_PREFIX) + hashlib.sha256(event_seal).digest()
@@ -205,80 +210,46 @@ def rejection_batch(turn_id, count=2):
     return tuple(calls + results)
 
 
-async def test_original_v20_authentication_reads_and_upgrades_without_resigning(tmp_path):
-    with binding() as proof:
-        store, tid, original = await original_v20_store(tmp_path / "old.db", proof)
-        before = business_rows(store.path)
-        frame = await read(store, tid)
-        assert frame.thread == original and frame.events[0].schema_version == 20
-        assert business_rows(store.path) == before
-        await store.initialize()
-        upgraded = business_rows(store.path)
-        assert upgraded["agent_migrations"][-1][0] == 32
-        for name in before.keys() - {"agent_migrations"}:
-            assert upgraded[name] == before[name]
-        await calling_model(store, tid, 1)
-        after = business_rows(store.path)
-        assert after["agent_events"][0] == before["agent_events"][0]
-        assert before["agent_event_publications"][0] in after["agent_event_publications"]
-        events = await store.events(tid)
-        assert events[0].schema_version == 20
-        assert all(event.schema_version == 22 for event in events[1:])
-        version, seal = projection_rows(store.path)
-        assert (
-            version == ProjectionPublicationSeal.model_validate_json(seal).projection_version == 22
-        )
-        assert (await read(store, tid)).thread == replay(events)
-
-
 @pytest.mark.parametrize("body_version", [20, 21, 22])
 @pytest.mark.parametrize("claim_version", [19, 20, 21, 22, 23])
-def test_authenticated_event_version_must_match_original_body(
+def test_only_current_v22_event_bodies_and_claims_are_authenticated(
     body_version, claim_version, tmp_path
 ):
     with binding() as proof:
         event = AgentEvent(
-            schema_version=body_version,
-            thread_id=uuid4(),
-            sequence=1,
-            payload=ThreadCreated(workspace=tmp_path.as_posix()),
+            thread_id=uuid4(), sequence=1, payload=ThreadCreated(workspace=tmp_path.as_posix())
         )
-        body = event.model_dump_json().encode()
+        body = old_event_body(event, body_version)
         seal = fixture_event_seal(proof, event, body, claim_version)
-        if body_version == claim_version:
+        if body_version == claim_version == 22:
             proof.verify_event(seal, body, event.event_id, event.thread_id, event.sequence)
         else:
             with raises_code("publication_history_unproven"):
                 proof.verify_event(seal, body, event.event_id, event.thread_id, event.sequence)
 
 
-async def test_original_v20_seal_defaults_remain_verifiable_without_reencoding_history(tmp_path):
+async def test_seals_without_a_version_field_are_refused_without_reencoding_history(tmp_path):
+    """最早的Seal没有`event_schema_version`或`projection_version`字段，以前按v20读取；现在一律拒绝。"""
     with binding() as proof:
-        store, tid, _ = await original_v20_store(tmp_path / "defaults.db", proof)
+        store, tid, _ = await seed(tmp_path / "defaults.db", proof)
         before = business_rows(store.path)
         event_row = before["agent_events"][0]
         event = AgentEvent.model_validate_json(event_row[3])
         event_claims = json.loads(before["agent_event_publications"][0][2])
         event_claims.pop("event_schema_version")
-        proof.verify_event(
-            json.dumps(event_claims).encode(), event_row[3].encode(), event.event_id, tid, 1
-        )
+        with raises_code("publication_history_unproven"):
+            proof.verify_event(
+                fixture_seal(event_claims, EVENT_DOMAIN, proof._key),
+                event_row[3].encode(),
+                event.event_id,
+                tid,
+                1,
+            )
         projection_claims = json.loads(before["agent_projection_publications"][0][1])
         projection_claims.pop("projection_version")
-        assert (
-            proof.verify_projection(json.dumps(projection_claims).encode(), tid).projection_version
-            == 20
-        )
-        assert business_rows(store.path) == before
-
-
-async def test_v20_projection_cannot_declare_a_new_fork_marker_as_original_v1(tmp_path):
-    with binding() as proof:
-        _, _, child, _ = await authenticated_v2_fork(tmp_path / "fork-marker.db", proof, False, 1)
-        assert isinstance(child.fork_snapshot, ThreadForkSnapshotV2)
-        assert child.fork_snapshot.items == ()
         with raises_code("publication_history_unproven"):
-            require_projection_content_version(child, 20)
+            proof.verify_projection(fixture_seal(projection_claims, STORE_DOMAIN), tid)
+        assert business_rows(store.path) == before
 
 
 async def authenticated_v2_fork(path, proof, with_rejections, generations):
@@ -302,7 +273,6 @@ async def authenticated_v2_fork(path, proof, with_rejections, generations):
             request_id=f"authenticated-v2-{generation}",
             through_turn_id=None,
             policy=ToolResultViewPolicy(),
-            spec_version="harnessix.thread-fork/v2",
         ).snapshot
         draft = EventDraft(payload=ThreadForked(workspace=source.workspace, snapshot=snapshot))
         child = await store.fork(
@@ -445,7 +415,7 @@ async def test_projection_row_and_authenticated_claim_must_match(
                 "UPDATE agent_projection_publications SET seal=?",
                 (fixture_seal(claims, STORE_DOMAIN),),
             )
-        if row_version == claim_version:
+        if row_version == claim_version == 22:
             assert await store.get_thread(tid) == original
         else:
             with raises_code("publication_history_unproven"):
@@ -492,7 +462,7 @@ async def test_nonadjacent_rejection_pairs_commit_atomically_and_idempotently(
                     "UPDATE agent_projection_publications SET seal=?",
                     (fixture_seal(claims, STORE_DOMAIN),),
                 )
-        with raises_code("publication_history_unproven"):
+        with raises_code("publication_history_unproven" if authenticated else "projection_too_old"):
             await store.get_thread(tid)
 
 
@@ -570,37 +540,6 @@ async def test_rejection_batch_commit_fault_does_not_publish_any_partial_fact(tm
         store._fault = fail
         with pytest.raises(RuntimeError, match="离线提交故障"):
             await store.append(tid, rejection_batch(turn_id), expected_sequence=sequence)
-        assert business_rows(store.path) == before
-
-
-async def test_frozen_v30_reader_fails_closed_on_v31_marker_without_writes(tmp_path, monkeypatch):
-    with binding() as proof:
-        store, _, _ = await seed(tmp_path / "reader.db", proof)
-        before = business_rows(store.path)
-        resources = files("harnessix.session.migrations")
-        frozen_v30 = tuple(
-            resource
-            for resource in resources.iterdir()
-            if resource.name.endswith(".sql")
-            and int(resource.name.split("_", 1)[0]) in range(1, 31)
-        )
-        assert len(frozen_v30) == 30
-        assert {
-            int(resource.name.split("_", 1)[0]): hashlib.sha256(resource.read_bytes()).hexdigest()
-            for resource in frozen_v30
-        } == dict(enumerate(_SESSION_MIGRATION_CHECKSUMS[:30], 1))
-        assert before["agent_migrations"] == list(enumerate(_SESSION_MIGRATION_CHECKSUMS, 1))
-        assert json.loads(before["agent_events"][0][3])["schema_version"] == 22
-
-        class V30Resources:
-            def iterdir(self):
-                # 固定旧Reader完整v30集合，不能仅排除0031后暗中接纳未来迁移。
-                return iter(frozen_v30)
-
-        # 迁移清单由`migration_catalog`读取（ADR 0200），旧Reader的资源集合在那里替换。
-        monkeypatch.setattr(migration_catalog, "files", lambda _: V30Resources())
-        with raises_code("schema_too_new"):
-            await store.initialize()
         assert business_rows(store.path) == before
 
 

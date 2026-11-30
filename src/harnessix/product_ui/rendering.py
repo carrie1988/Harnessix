@@ -25,11 +25,9 @@ from harnessix.product_ui.tool_summary import approval_text, tool_call_text, too
 from harnessix.product_ui.verification import unverified_notice
 from harnessix.protocol.contracts import (
     PublicApprovalRequestContent,
-    PublicCompactionContent,
     PublicErrorContent,
     PublicItem,
     PublicPlanContent,
-    PublicProcessStateContent,
     PublicQuestionAnswerContent,
     PublicQuestionRequestContent,
     PublicTextContent,
@@ -109,7 +107,6 @@ _TURN_STATUS_LABELS: Final = {
     "calling_model": "思考中",
     "executing_tools": "执行中",
     "waiting_approval": "等待你审批",
-    "waiting_action": "等待操作完成",
     "waiting_input": "等待你回答",
     "finalizing": "收尾中",
     "cancelling": "正在取消",
@@ -223,8 +220,7 @@ def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
         item: 持久Item；工具调用与审批由`_entry_lines`处理，不会传到这里。
 
     Returns:
-        展示行，`final`取默认值True，由调用方按条目是否结束改写。上下文压缩行里的数字取自
-        `tokens_before`/`tokens_after`，单位由`content.tokenizer`决定。
+        展示行，`final`取默认值True，由调用方按条目是否结束改写。
     """
     item_id = item.item_id
     content = item.content
@@ -244,15 +240,9 @@ def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
         return (TranscriptLine(item_id, "提问", content.question + options),)
     if isinstance(content, PublicQuestionAnswerContent):
         return (TranscriptLine(item_id, "回答", content.answer),)
-    if isinstance(content, PublicProcessStateContent):
-        return (TranscriptLine(item_id, "进程", f"{content.status} · {content.origin}"),)
-    if isinstance(content, PublicErrorContent):
-        return _error_lines(item_id, content)
-    assert isinstance(content, PublicCompactionContent)
-    text = (
-        f"已压缩 {content.source_items} 项 · {content.tokens_before}→{content.tokens_after} tokens"
-    )
-    return (TranscriptLine(item_id, "上下文", text),)
+    # 工具调用与审批由`_entry_lines`处理，剩下的只有错误Item。
+    assert isinstance(content, PublicErrorContent)
+    return _error_lines(item_id, content)
 
 
 def _text_lines(item: PublicItem, content: PublicTextContent) -> tuple[TranscriptLine, ...]:

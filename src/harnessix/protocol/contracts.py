@@ -650,13 +650,13 @@ class PublicToolResultContent(ProtocolModel):
 
 
 # 一条审批请求；decision为None表示尚未决定。提交决定时必须原样带回approval_id与
-# request_fingerprint。approval_type区分审批对象：一般工具、单文件修改、整组修改或命令；
-# 整组修改的完整差异在diff_artifact里。
+# request_fingerprint。approval_type区分审批对象：一般工具、整组修改或命令；整组修改的完整差异在
+# diff_artifact里。
 class PublicApprovalRequestContent(ProtocolModel):
     # 固定为"approval_request"。
     kind: Literal["approval_request"] = "approval_request"
-    # 审批对象：tool一般工具调用，patch单文件修改，patch_batch整组修改，process命令。
-    approval_type: Literal["tool", "patch", "patch_batch", "process"]
+    # 审批对象：tool一般工具调用，patch_batch整组修改，process命令。
+    approval_type: Literal["tool", "patch_batch", "process"]
     # 审批身份，`approval/respond`必须原样带回。
     approval_id: UUID
     # 待审批的工具调用身份。
@@ -708,20 +708,6 @@ class PublicQuestionAnswerContent(ProtocolModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
-# 受管进程动作的状态变化。origin区分状态来自正常执行（execution）还是重启后的恢复（recovery）。
-class PublicProcessStateContent(ProtocolModel):
-    # 固定为"process_action_state"。
-    kind: Literal["process_action_state"] = "process_action_state"
-    # 启动该进程动作的工具调用身份。
-    call_id: UUID
-    # 进程动作身份。
-    action_id: UUID
-    # 进程动作的状态值（内核进程动作状态枚举的取值），1到64字符。
-    status: str = Field(min_length=1, max_length=64)
-    # 状态来源：execution正常执行，recovery重启后的恢复。
-    origin: Literal["execution", "recovery"]
-
-
 # 计划里的一步及其进度。
 class PublicPlanStep(ProtocolModel):
     # 步骤身份，在同一份计划内唯一，1到128字符。
@@ -742,21 +728,6 @@ class PublicPlanContent(ProtocolModel):
     supersedes: UUID | None = None
 
 
-# 一次上下文压缩的公开事实：压缩了多少个Item、压缩前后的Token数与所用的计数方式。
-# 不含内部的摘要正文与来源Item身份。
-class PublicCompactionContent(ProtocolModel):
-    # 固定为"context_compaction"。
-    kind: Literal["context_compaction"] = "context_compaction"
-    # 被摘要代替的Item数，1到4096。
-    source_items: int = Field(ge=1, le=4096, strict=True)
-    # 压缩前的大小，单位由`tokenizer`标明的计数方式决定，至少1。
-    tokens_before: int = Field(ge=1, strict=True)
-    # 压缩后的大小，单位同`tokens_before`，必须小于`tokens_before`。
-    tokens_after: int = Field(ge=0, strict=True)
-    # 计算`tokens_before`与`tokens_after`所用的计数方式名称，1到128字符。
-    tokenizer: str = Field(min_length=1, max_length=128)
-
-
 # 以独立Item呈现的一条失败记录。
 class PublicErrorContent(ProtocolModel):
     # 固定为"error"。
@@ -774,15 +745,13 @@ PublicItemContent = Annotated[
     | PublicApprovalRequestContent
     | PublicQuestionRequestContent
     | PublicQuestionAnswerContent
-    | PublicProcessStateContent
     | PublicPlanContent
-    | PublicCompactionContent
     | PublicErrorContent,
     Field(discriminator="kind"),
 ]
 
 
-# 对话里的一个条目：消息、工具调用与结果、审批、提问、计划、压缩或错误。
+# 对话里的一个条目：消息、工具调用与结果、审批、提问、计划或错误。
 # 同一item_id先后出现在item_started与item_finished事件里；status是事件发生时的状态，
 # 失败时error给出原因。
 class PublicItem(ProtocolModel):

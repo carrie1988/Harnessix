@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import sqlite3
 from pathlib import Path
 from uuid import RFC_4122
@@ -267,75 +265,6 @@ async def test_recovery_scan_still_rejects_corrupt_inactive_thread(tmp_path: Pat
     assert await store.rebuild(first.thread_id) == first
     async with AgentRuntime(store, FakeProvider()):
         pass
-
-
-async def test_archive_lookup_migration_upgrades_legacy_projection(tmp_path: Path) -> None:
-    store = SQLiteSessionStore(tmp_path / "sessions.db")
-    await store.initialize()
-    active, _ = await create(store, tmp_path)
-    archived, _ = await create(store, tmp_path)
-    await store.append(
-        archived.thread_id,
-        [EventDraft(payload=ThreadArchived(reason=None))],
-        expected_sequence=1,
-    )
-    with sqlite3.connect(store.path) as database:
-        body = database.execute(
-            "SELECT snapshot_json FROM agent_threads WHERE thread_id = ?",
-            (str(active.thread_id),),
-        ).fetchone()[0]
-        legacy = json.loads(body)
-        del legacy["archive"]
-        encoded = json.dumps(legacy, separators=(",", ":"))
-        database.execute("DROP INDEX agent_threads_archive_list_idx")
-        database.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_seal")
-        database.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_policy")
-        database.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_epoch")
-        database.execute("DROP TABLE agent_projection_publications")
-        database.execute("DROP TABLE agent_event_publications")
-        database.execute("DROP TABLE agent_publication_store")
-        database.execute("DELETE FROM agent_migrations WHERE version >= 27")
-        database.execute(
-            "UPDATE agent_threads SET snapshot_json = ?, snapshot_sha256 = ? WHERE thread_id = ?",
-            (encoded, hashlib.sha256(encoded.encode()).hexdigest(), str(active.thread_id)),
-        )
-    await store.initialize()
-    active_page, _ = await store.list_thread_page(after=None, archived=False, limit=10)
-    archived_page, _ = await store.list_thread_page(after=None, archived=True, limit=10)
-    assert [thread.thread_id for thread in active_page] == [active.thread_id]
-    assert [thread.thread_id for thread in archived_page] == [archived.thread_id]
-    with sqlite3.connect(store.path) as database:
-        assert database.execute("SELECT COUNT(*) FROM agent_migrations").fetchone()[0] == 32
-
-
-async def test_archive_lookup_migration_rejects_invalid_legacy_json(tmp_path: Path) -> None:
-    store = SQLiteSessionStore(tmp_path / "sessions.db")
-    await store.initialize()
-    thread, _ = await create(store, tmp_path)
-    with sqlite3.connect(store.path) as database:
-        database.execute("DROP INDEX agent_threads_archive_list_idx")
-        database.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_seal")
-        database.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_policy")
-        database.execute("ALTER TABLE agent_artifacts DROP COLUMN publication_epoch")
-        database.execute("DROP TABLE agent_projection_publications")
-        database.execute("DROP TABLE agent_event_publications")
-        database.execute("DROP TABLE agent_publication_store")
-        database.execute("DELETE FROM agent_migrations WHERE version >= 27")
-        database.execute(
-            "UPDATE agent_threads SET snapshot_json = 'not-json' WHERE thread_id = ?",
-            (str(thread.thread_id),),
-        )
-    with pytest.raises(KernelError) as error:
-        await store.initialize()
-    assert error.value.code == "storage_unavailable"
-    with sqlite3.connect(store.path) as database:
-        assert database.execute("SELECT COUNT(*) FROM agent_migrations").fetchone()[0] == 26
-        assert (
-            database.execute(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'agent_threads_archive_list_idx'"
-            ).fetchone()[0]
-            == 0
-        )
 
 
 async def test_migration_idempotent_future_and_checksum(tmp_path: Path) -> None:

@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 17
+version: 19
 code_revision: 5e26f952ead508dcf003c73fc54e717c6a4169d7
 owners:
   - core
 modules:
   - protocol
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0009-app-server-protocol.md
   - docs/adr/0070-agent-protocol-v1-boundaries.md
   - docs/adr/0072-durable-interaction-and-pull-live-stream.md
@@ -27,6 +28,13 @@ supersedes: []
 
 # Protocol模块设计
 
+## 当前增量：删除只存在于较早会话里的公开Item（ADR 0200）
+
+- `PublicItemContent`删除`process_action_state`（`PublicProcessStateContent`）与`context_compaction`
+  （`PublicCompactionContent`），`approval_type`删除`patch`；`patch_batch`、`process`仍由Trusted Action的
+  `presentation`产生。`agent-protocol-*-v2`只删除这些定义，其余逐字不变；协议版本不变。
+- 这些形状只出现在较早版本的会话里，那些会话由启动前的旧数据检查拒绝（[变更设计](../changes/beta-drops-old-data-compatibility.md)）。
+
 ## 当前增量：删除旧通知解码与协议1.0冻结Schema（Beta删除兼容代码）
 
 - 负责人2026-11-30决定Beta阶段删除只为兼容而存在的代码：删除`compatibility.py`（`SERVER_NOTIFICATION_METHODS`、
@@ -36,7 +44,8 @@ supersedes: []
   仍在生成的8份v1合同（Command参数、四类JSON-RPC Envelope、Thread、Turn、Query参数）由`generate_specs.py --check`与
   [`test_schemas.py`](../../tests/protocol/test_schemas.py)逐字比对，不再另设“发布后字节不变”的冻结。
 - 该冻结测试里另有三项历史事件Schema（`agent-event-v20`、`agent-thread-v20`、`provider-event-v3`），移入
-  `tests/agent/test_schemas.py`的历史冻结表，由后续批次随历史事件一起处理。
+  `tests/agent/test_schemas.py`的历史冻结表；其中两份v20随后与其他历史事件Schema一起删除（见上一节），
+  `provider-event-v3`仍在该表里冻结。
 - 变更设计见[Beta删除兼容代码（第一批）](../changes/beta-compat-removal-batch-q.md)。
 
 ## 当前增量：用户消息注明是否由Harnessix发出（ADR 0173，Beta Issue #46）
@@ -539,7 +548,7 @@ Provider尝试和内部请求指纹。完整用户可见过程通过Public Event
 
 ### 12.2 公共Item内容
 
-`PublicItemContent`以`kind`作为判别字段，共10个模型、12种`kind`值：
+`PublicItemContent`以`kind`作为判别字段，共8个模型、10种`kind`值：
 
 | `kind` | 公共内容 | 明确省略/说明 |
 |---|---|---|
@@ -548,15 +557,13 @@ Provider尝试和内部请求指纹。完整用户可见过程通过Public Event
 | `reasoning_summary` | 允许公开的推理摘要文本 | 不代表公开Provider原始推理流 |
 | `tool_call` | Call ID、Tool名/版本、效果类别、参数、审批要求 | 省略Provider Call ID与Tool Fingerprint；参数仍可能敏感 |
 | `tool_result` | Call ID、Outcome、Output、PublicFailure、Action ID、Diff Artifact | Output是公共JSON值，不做通用脱敏 |
-| `approval_request` | 类型、Approval/Call ID、请求指纹、Policy版本、决定、可选Diff | 省略内部执行Plan；Actor/Reason会在决定后公开 |
+| `approval_request` | 类型（`tool`、`patch_batch`、`process`）、Approval/Call ID、请求指纹、Policy版本、决定、可选Diff | 省略内部执行Plan；Actor/Reason会在决定后公开 |
 | `question_request` | Question/Call ID、问题、最多8个唯一选项 | 只投影UI所需字段 |
 | `question_answer` | Question/Call ID与答案 | 答案属于用户内容 |
-| `process_action_state` | Call/Action ID、状态、execution/recovery来源 | 不公开完整Process计划与收据 |
 | `plan` | 最多32步的ID、描述、状态与可选被取代Item ID | 只接受pending/in_progress/completed |
-| `context_compaction` | 来源Item数量、压缩前后Token、Tokenizer | 不公开摘要正文和来源Item ID |
 | `error` | `PublicFailure` | 只使用公开失败结构 |
 
-前三类文本共享`PublicTextContent`，因此判别联合实际由十个模型承载十二个可能的`kind`值。
+前三类文本共享`PublicTextContent`，因此判别联合实际由八个模型承载十个可能的`kind`值。只存在于较早版本Session里的公开形状（`process_action_state`、`context_compaction`与`approval_type=patch`）已随ADR 0200删除，较早版本的会话由启动前的旧数据检查拒绝。
 
 ### 12.3 失败、预算、用量和Artifact
 
@@ -1549,6 +1556,8 @@ Params摘要、State、Outcome摘要和两个时间。执行时重新读取并�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 19 | ADR 0200删除兼容 | 2026-11-30 | 删除公开Item `process_action_state`、`context_compaction`与`approval_type=patch`及其投影 |
+| 18 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除`compatibility.py`（旧通知解码）与6份协议1.0冻结Schema及其字节冻结测试；仍在生成的8份v1由生成器检查与`tests/protocol/test_schemas.py`比对 |
 | 17 | ADR 0183增量 | 2026-11-29 | 协议命令账本连接的等锁上限从5秒改为与Session连接相同的60秒，两个常量的一致由测试核对；合同、Schema与账本语义不变 |
 | 16 | ADR 0168增量 | 2026-11-16 | `events/next`第14.2节：审批、提问和Turn结束由App Server立即唤醒，其余不产生Delta的事件仍以50毫秒轮询观察；合同与Schema不变 |
 | 15 | `3a97841b` 增量 | 2026-11-18 | `PublicTextContent.origin`（user/harnessix，只在user_message时出现），按派生身份判定（ADR 0173，Beta Issue #46） |

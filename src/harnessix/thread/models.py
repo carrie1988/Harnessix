@@ -1,13 +1,13 @@
 """Thread包的持久数据合同：事件载荷、Thread/Turn/Item投影及它们的对象内不变量。
 
 `AgentEvent`是Session事件日志里的一条事件；`thread.reducer.apply_event`把事件逐条归约成`Thread`。
-这里的模型同时是事件载荷与归约结果，字段和校验器就是持久JSON的形状：已发布的版本冻结在
-`spec/agent-event-v*.schema.json`与`spec/agent-thread-v*.schema.json`，改动字段即改动持久格式，
-须经`scripts/generate_specs.py --check`核对。
+这里的模型同时是事件载荷与归约结果，字段和校验器就是持久JSON的形状：当前格式是事件v22与投影v22，
+对应`spec/agent-event-v22.schema.json`与`spec/agent-thread-v22.schema.json`，改动字段即改动持久格式，
+须经`scripts/generate_specs.py --check`核对。beta阶段只读写这一种格式（ADR 0200），较早版本写下的
+事件不再读取。
 
 校验器只检查单个对象内部的一致性（身份唯一、字节上限、计划与指纹的绑定）。跨事件的规则——状态
-迁移、调用与结果的配对、审批时效、旧版本事件不得携带新语义——分别在`turn_reducer`、`item_reducer`、
-`approvals`与`event_compatibility`里。
+迁移、调用与结果的配对、审批时效——分别在`turn_reducer`、`item_reducer`与`approvals`里。
 
 不负责：事件的存储与序号分配（`harnessix.session`）、对外协议投影（`harnessix.protocol`）。
 """
@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -49,7 +49,6 @@ from harnessix.domain.errors import AgentFailure as AgentFailure
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ActionStatus,
-    ApprovalOutcome,
     ApprovalRecord,
     ContractModel,
     EffectClass,
@@ -64,8 +63,6 @@ from harnessix.domain.usage import (
 )
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchCallPlan
 from harnessix.patches.batch_run_contracts import BatchExecutionResult
-from harnessix.patches.bridge_contracts import ManagedPatchCallPlan
-from harnessix.patches.managed_contracts import PatchState
 from harnessix.processes.bridge_contracts import AgentProcessCallPlan
 from harnessix.thread.trusted_action_contracts import (
     TrustedActionApprovalRequestContent as TrustedActionApprovalRequestContent,
@@ -112,7 +109,7 @@ class Usage(ContractModel):
 # Turn的生命周期状态。正常推进的迁移见TURN_TRANSITIONS；除CANCELLING外的非终态还可以直接转入
 # CANCELLING、FAILED或INTERRUPTED。COMPLETED、FAILED、CANCELLED、INTERRUPTED是终态
 # （TERMINAL_TURNS）。
-# 三个WAITING_*状态是等待外部结果的持久边界：审批决定、Process Action结论、用户回答。
+# 两个WAITING_*状态是等待外部结果的持久边界：审批决定与用户回答。
 class TurnStatus(StrEnum):
     # TurnStarted刚创建Turn；这时写入的第一条`user_message`是Turn的初始输入。
     # `execution_mode=deferred`的Turn停在这里，直到宿主开始驱动它（重启恢复不会自动驱动它）。
@@ -126,8 +123,6 @@ class TurnStatus(StrEnum):
     EXECUTING_TOOLS = "executing_tools"
     # 等待审批人对当前调用的审批请求作出决定（Agent Event v2起）。
     WAITING_APPROVAL = "waiting_approval"
-    # 等待受管Process Action给出结论（Agent Event v9起）；只出现在旧Session里。
-    WAITING_ACTION = "waiting_action"
     # 等待用户回答`ask_user`的持久提问（Agent Event v19起）。
     WAITING_INPUT = "waiting_input"
     # 最后一次模型响应没有工具调用，Turn正在收尾；只能进入`COMPLETED`。
@@ -192,8 +187,7 @@ TURN_TRANSITIONS = {
         TurnStatus.WAITING_APPROVAL,
         TurnStatus.WAITING_INPUT,
     },
-    TurnStatus.WAITING_APPROVAL: {TurnStatus.EXECUTING_TOOLS, TurnStatus.WAITING_ACTION},
-    TurnStatus.WAITING_ACTION: {TurnStatus.EXECUTING_TOOLS},
+    TurnStatus.WAITING_APPROVAL: {TurnStatus.EXECUTING_TOOLS},
     TurnStatus.WAITING_INPUT: {TurnStatus.EXECUTING_TOOLS},
     TurnStatus.FINALIZING: {TurnStatus.COMPLETED},
     TurnStatus.CANCELLING: {TurnStatus.CANCELLED, TurnStatus.INTERRUPTED},
@@ -244,12 +238,12 @@ class ToolCallContent(ContractModel):
     effect_class: EffectClass
     # 模型给出的调用参数，已解析为JSON对象；默认空对象。
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
-    # 调用时工具定义是否要求审批（Agent Event v2起）。为True时，执行前必须有已完成且批准的审批
-    # Item才能记录成功结果。v1事件没有这个字段，读取时取默认值False，导出v1事件时去掉它。
+    # 调用时工具定义是否要求审批。为True时，执行前必须有已完成且批准的审批Item才能记录成功结果。
+    # 模型采样（`agent.model_sampling`）总是显式写入；默认False只用于不经采样直接构造的调用。
     requires_approval: bool = False
-    # 调用时工具定义的契约指纹（Agent Event v2起），即`approvals.tool_fingerprint`算出的64位小写
-    # 十六进制SHA-256；执行前与当前定义比对，不一致时以`tool_contract_changed`拒绝。None表示
-    # 没有记录契约：v1事件读取时取None（导出时去掉），这样的调用不能生成审批请求。
+    # 调用时工具定义的契约指纹，即`approvals.tool_fingerprint`算出的64位小写十六进制SHA-256；
+    # 执行前与当前定义比对，不一致时以`tool_contract_changed`拒绝。模型采样总是显式写入；None表示
+    # 没有记录契约（只出现在不经采样直接构造的调用里），这样的调用不能生成审批请求。
     tool_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
@@ -329,34 +323,9 @@ class QuestionAnswerContent(ContractModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
-# 历史合同：受管副本单文件Patch（`apply_patch`）的效果证据（Agent Event v6起），写在
-# `ToolResultContent.patch`里，只出现在旧Session里。四个身份字段必须与该调用已批准的
-# `ManagedPatchCallPlan`逐一相同（`item_reducer._require_patch_plan_matches`）。
-class PatchEffect(ContractModel):
-    """Session 私有的有界效果事实；模型不可注入，不是执行许可。"""
-
-    # 受管副本Workspace的ID，等于计划的`workspace_id`。
-    workspace_id: UUID
-    # 后端Patch计划的ID，等于计划的`plan_id`。
-    plan_id: UUID
-    # 调用的稳定请求ID（64位小写十六进制），由Thread ID、Turn ID、调用ID与
-    # `approvals.request_fingerprint`算出的调用指纹导出
-    # （`patches.bridge_contracts.call_request_id`）。
-    request_id: Revision
-    # 被批准计划的审批指纹，等于计划的`approval_fingerprint`。
-    approval_fingerprint: Revision
-    # Patch的状态（`PatchState`）。成功结果只能配`applied`或恢复时的`observed_after`；
-    # 失败结果只能配`pending`、`approved`、`rejected`、`failed`或`observed_before`；
-    # 其余状态只能配`unknown`结果。
-    state: PatchState
-    # 证据来源：`execution`由执行路径在`EXECUTING_TOOLS`发布；`recovery`由重启后的核对发布，
-    # 不受Turn状态限制。
-    origin: Literal["execution", "recovery"]
-
-
-# 历史合同：受管副本整组Patch（`apply_patch_batch`）的效果证据（Agent Event v7起），写在
-# `ToolResultContent.patch_batch`里，只出现在旧Session里。四个身份字段必须与已批准整组计划的后端
-# 身份逐一相同（`patch_batch_effects.validate_effect`）。
+# 历史合同：受管副本整组Patch（`apply_patch_batch`）的效果证据，`ToolResultContent.patch_batch`的
+# 类型。当前格式不再接受（ADR 0200）：`ToolResultContent`的校验器拒绝非空的`patch_batch`；类只为
+# `artifacts.reference`尚未删除的历史读取分支保留类型，那些分支删除时连同字段一并删除。
 class PatchBatchEffect(ContractModel):
     """有界组效果证据；完整批准留在审批 Item，不回灌模型。"""
 
@@ -392,14 +361,12 @@ class PatchBatchEffect(ContractModel):
         return self
 
 
-# Process Action投影进Session的两类状态：等待中（Turn停在WAITING_ACTION）与已有结论（可以写入
-# Tool Result并离开等待）。UNKNOWN在这里算结论：它以outcome=unknown结算调用。其余Action状态不进入
-# Session投影。
+# 0.5时期Process Action的两类状态：等待中与已有结论。只由下面保留的历史合同`ProcessActionEffect`
+# 的校验器使用，当前格式不再出现这类状态投影。
 PROCESS_WAITING_STATUSES = frozenset(
     {ActionStatus.READY, ActionStatus.LEASED, ActionStatus.RUNNING, ActionStatus.RECONCILING}
 )
-# 已有结论的Action状态：拒绝、成功、失败、未知与需要人工介入。到达其中之一后不再追加状态观察，
-# 结果结论按`reducer_support`里的映射由状态决定。
+# 已有结论的Action状态：拒绝、成功、失败、未知与需要人工介入。
 PROCESS_RESOLVED_STATUSES = frozenset(
     {
         ActionStatus.DENIED,
@@ -411,9 +378,9 @@ PROCESS_RESOLVED_STATUSES = frozenset(
 )
 
 
-# 历史合同：受管Process Action的状态投影（Agent Event v9起），写在`ProcessActionStateContent`与
-# `ToolResultContent.process`里，只出现在旧Session里。三个身份字段必须与该调用Process审批里的
-# 计划逐一相同（`reducer_support._validate_process_state`）。
+# 历史合同：0.5时期受管Process Action的终止证据，`ToolResultContent.process`的类型。当前格式不再
+# 接受（ADR 0200）：`ToolResultContent`的校验器拒绝非空的`process`；类只为`artifacts.reference`与
+# `artifacts.sqlite`尚未删除的历史读取分支保留类型，那些分支删除时连同字段一并删除。
 class ProcessActionEffect(ContractModel):
     """Session私有Action投影；不包含argv、输出或执行许可。"""
 
@@ -444,25 +411,12 @@ class ProcessActionEffect(ContractModel):
         return self
 
 
-# 历史合同：一次Process Action状态观察（v9起），只出现在旧Session里。只能在WAITING_ACTION、
-# Action审批已有决定之后按调用追加；每条观察必须能沿ALLOWED_ACTION_TRANSITIONS从上一条到达，
-# 已有结论之后不再追加（见reducer_support._validate_process_state）。
-class ProcessActionStateContent(ContractModel):
-    # 判别字段，固定为`process_action_state`。
-    kind: Literal["process_action_state"] = "process_action_state"
-    # 被观察Action所属的调用ID，必须是当前第一个未结算调用。
-    call_id: UUID
-    # 这次观察到的Action状态投影。
-    effect: ProcessActionEffect
-
-
 # 一次工具调用的结果；每个调用恰好一个，结果完成后调用才算结算。outcome=unknown表示副作用可能已提交
 # 但结论不确定：所在Turn不能以COMPLETED或CANCELLED结束，也不能被重试。
-# patch、patch_batch、process、trusted_action是宿主写入的私有效果证据（不是模型输出），至多出现
-# 一个；现行产品只写trusted_action，其余三种只出现在旧Session里。diff_artifact只能随patch_batch或
-# trusted_action出现。
-# 五个效果字段都是之后的版本才加入的；旧事件没有它们，读取时取None，序列化时值为None的效果字段
-# 被省略，旧事件因此保持原来的JSON形状。
+# trusted_action是宿主写入的私有效果证据（不是模型输出）；diff_artifact只能随它出现。两者为None时
+# 序列化省略，当前JSON的形状（Fork历史摘要与`lifecycle.thread_sha256`依赖它）因此不变。
+# 已删除功能的效果证据不再接受（ADR 0200）：单文件Patch的patch已不是合同字段，带它的旧事件按未知
+# 字段解析失败；patch_batch与process只为artifacts尚未删除的历史读取分支保留类型，校验器拒绝非空值。
 class ToolResultContent(ContractModel):
     # 判别字段，固定为`tool_result`。
     kind: Literal["tool_result"] = "tool_result"
@@ -477,30 +431,24 @@ class ToolResultContent(ContractModel):
     # 结果的结构化错误；None表示没有错误。合同与Reducer都不强制它与`outcome`对应；Runtime写入的
     # 非成功结果会带它，例如目录拒绝的固定结果与Turn收尾时补写的结果。
     error: AgentFailure | None = None
-    # 结果绑定的宿主执行身份（Agent Event v1起）：Trusted Action为计划ID，旧Process为Action ID。
-    # 带`trusted_action`或`process`证据时，校验器要求它等于证据里的ID；None表示没有执行身份。
+    # 结果绑定的宿主执行身份：Trusted Action为计划ID；带`trusted_action`证据时，校验器要求它等于
+    # 证据里的计划ID。None表示没有执行身份。
     action_id: UUID | None = None
-    # 单文件受管Patch的效果证据（Agent Event v6起），见`PatchEffect`。
-    patch: PatchEffect | None = None
-    # 整组受管Patch的效果证据（Agent Event v7起），见`PatchBatchEffect`。
+    # 已删除的整组Patch效果证据，只能为None（校验器拒绝其他值），序列化时省略。
     patch_batch: PatchBatchEffect | None = None
-    # 受管Process Action的终止证据（Agent Event v9起），见`ProcessActionEffect`。
+    # 已删除的0.5时期Process效果证据，只能为None（校验器拒绝其他值），序列化时省略。
     process: ProcessActionEffect | None = None
-    # Trusted Action的效果证据（Agent Event v20起），现行产品唯一写入的效果字段。
+    # Trusted Action的效果证据，当前唯一的效果字段；None表示结果不带效果证据。
     trusted_action: TrustedActionEffect | None = None
-    # 差异归档的Artifact引用（Agent Event v8起），只能随`patch_batch`或`trusted_action`出现。
+    # 差异归档的Artifact引用，只能随`trusted_action`出现；None表示没有差异归档。
     diff_artifact: ArtifactRef | None = None
 
     @model_serializer(mode="wrap")
     def serialize_result(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """省略为空的效果字段与diff_artifact，使不含它们的旧版本事件序列化后保持原形状。"""
+        """省略为空的效果字段与diff_artifact，使不带它们的结果保持当前JSON形状。"""
         data: dict[str, Any] = handler(self)
-        if self.patch is None:
-            data.pop("patch", None)
-        if self.patch_batch is None:
-            data.pop("patch_batch", None)
-        if self.process is None:
-            data.pop("process", None)
+        data.pop("patch_batch", None)
+        data.pop("process", None)
         if self.trusted_action is None:
             data.pop("trusted_action", None)
         if self.diff_artifact is None:
@@ -509,26 +457,19 @@ class ToolResultContent(ContractModel):
 
     @model_validator(mode="after")
     def independent_effects(self) -> Self:
-        """效果证据至多一种，且与结果的action_id、outcome一致。
+        """不接受已删除功能的效果证据；diff_artifact必须附属于Trusted Action证据，且证据与结果的
+        action_id、outcome一致。
 
-        diff_artifact必须附属于整组或Trusted Action证据；Trusted Action的manual_intervention
-        与unknown都对应outcome=unknown。
+        Trusted Action的manual_intervention与unknown都对应outcome=unknown。
 
-        拒绝时抛出`ValueError`，消息依次为：`差异效果引用必须附属于整组证据`、`旧专用效果与Trusted
-        Action效果不能混用`、`Process效果与Tool Result Action ID不一致`、`Trusted Action效果与Tool
-        Result终态不一致`。
+        拒绝时抛出`ValueError`，消息依次为：`受管副本Patch与旧Process的效果证据由较早版本写入，当前
+        版本不再读取`、`差异效果引用必须附属于Trusted Action证据`、`Trusted Action效果与Tool Result
+        终态不一致`。
         """
-        if (
-            self.diff_artifact is not None
-            and self.patch_batch is None
-            and self.trusted_action is None
-        ):
-            raise ValueError("差异效果引用必须附属于整组证据")
-        effects = (self.patch, self.patch_batch, self.process, self.trusted_action)
-        if sum(effect is not None for effect in effects) > 1:
-            raise ValueError("旧专用效果与Trusted Action效果不能混用")
-        if self.process is not None and self.action_id != self.process.action_id:
-            raise ValueError("Process效果与Tool Result Action ID不一致")
+        if self.patch_batch is not None or self.process is not None:
+            raise ValueError("受管副本Patch与旧Process的效果证据由较早版本写入，当前版本不再读取")
+        if self.diff_artifact is not None and self.trusted_action is None:
+            raise ValueError("差异效果引用必须附属于Trusted Action证据")
         if self.trusted_action is not None:
             expected = {
                 "succeeded": "succeeded",
@@ -561,143 +502,68 @@ class ApprovalRequestContent(ContractModel):
     policy_version: Literal["kernel-read-only/v1"] = "kernel-read-only/v1"
 
 
-# 历史合同：受管副本单文件Patch（apply_patch）的审批请求（v6起），只为读取与重放旧Session保留；
-# 现行Runtime拒绝恢复执行它（agent.runtime_configuration.ensure_approval_runtime）。
-class PatchApprovalRequestContent(ContractModel):
-    # 判别字段，固定为`patch_approval_request`。
-    kind: Literal["patch_approval_request"] = "patch_approval_request"
-    # 审批策略版本，只有`kernel-managed-patch/v1`一个取值。
-    policy_version: Literal["kernel-managed-patch/v1"] = "kernel-managed-patch/v1"
-    # 审批请求的ID，在Turn的审批Item之间唯一。
-    approval_id: UUID
-    # 被审批的`apply_patch`调用ID，必须与`plan.call_id`相同。
-    call_id: UUID
-    # 待批准的受管Patch计划；`approvals.validate_patch_plan`核对它属于这次调用且提案摘要与参数一致。
-    plan: ManagedPatchCallPlan
-    # 审批指纹，必须等于`plan.approval_fingerprint`。
-    request_fingerprint: Revision
-    # 审批决定，规则同`ApprovalRequestContent.decision`。
-    decision: ApprovalRecord | None = None
-
-    @model_validator(mode="after")
-    def bound_plan(self) -> Self:
-        """请求与计划必须属于同一调用，且请求指纹等于计划的审批指纹。
-
-        不满足时抛出`ValueError("写审批必须绑定完整调用计划")`。
-        """
-        if (
-            self.call_id != self.plan.call_id
-            or self.request_fingerprint != self.plan.approval_fingerprint
-        ):
-            raise ValueError("写审批必须绑定完整调用计划")
-        return self
-
-
-# 历史合同：受管副本整组Patch（apply_patch_batch）的审批请求（v7起；diff_artifact v8起），只为读取
-# 与重放旧Session保留；现行Runtime拒绝恢复执行它。
+# 历史合同：受管副本整组Patch（apply_patch_batch）的审批请求。当前格式不再接受（ADR 0200）：校验器
+# 一律拒绝，含它的旧事件与投影解析失败。它仍留在`ItemContent`里，只为`artifacts.reference`尚未删除
+# 的历史读取分支能按类型收窄，那些分支删除时一并删除。
 class PatchBatchApprovalRequestContent(ContractModel):
     # 判别字段，固定为`patch_batch_approval_request`。
     kind: Literal["patch_batch_approval_request"] = "patch_batch_approval_request"
     # 审批策略版本，只有`kernel-managed-patch-batch/v1`一个取值。
     policy_version: Literal["kernel-managed-patch-batch/v1"] = "kernel-managed-patch-batch/v1"
-    # 审批请求的ID，在Turn的审批Item之间唯一。
+    # 审批请求的ID。
     approval_id: UUID
-    # 被审批的`apply_patch_batch`调用ID，必须与`plan.call_id`相同。
+    # 被审批的`apply_patch_batch`调用ID。
     call_id: UUID
-    # 待批准的整组Patch计划；`approvals.validate_batch_plan`核对它属于这次调用且提案摘要与参数一致。
+    # 待批准的整组Patch计划。
     plan: ManagedPatchBatchCallPlan
-    # 审批指纹，必须等于`plan.approval_fingerprint`。
+    # 审批指纹。
     request_fingerprint: Revision
-    # 审批决定，规则同`ApprovalRequestContent.decision`。
+    # 审批决定；None表示尚未决定。
     decision: ApprovalRecord | None = None
-
-    # 供审批人查看的完整差异归档（Agent Event v8起）。None表示没有归档：v7事件读取时取None，
-    # 序列化时省略该字段。
+    # 供审批人查看的完整差异归档；None表示没有归档。
     diff_artifact: ArtifactRef | None = None
 
-    @model_serializer(mode="wrap")
-    def serialize_request(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """diff_artifact为空时省略该字段，使v7事件序列化后保持原形状。"""
-        data: dict[str, Any] = handler(self)
-        if self.diff_artifact is None:
-            data.pop("diff_artifact", None)
-        return data
-
     @model_validator(mode="after")
-    def bound_plan(self) -> Self:
-        """请求与计划必须属于同一调用，且请求指纹等于计划的审批指纹。
+    def refuse_historical(self) -> Self:
+        """一律拒绝：这种审批只由较早的版本写入，当前版本不再读取。
 
-        不满足时抛出`ValueError("整组审批必须绑定完整调用计划")`。
+        抛出`ValueError("受管副本整组Patch审批由较早版本写入，当前版本不再读取")`。
         """
-        if (
-            self.call_id != self.plan.call_id
-            or self.request_fingerprint != self.plan.approval_fingerprint
-        ):
-            raise ValueError("整组审批必须绑定完整调用计划")
-        return self
+        raise ValueError("受管副本整组Patch审批由较早版本写入，当前版本不再读取")
 
 
-# 历史合同：受管Process Action（PROCESS_AGENT_FRONTENDS里的命令工具）的审批请求（v9起），只为读取
-# 与重放旧Session保留；现行Runtime拒绝恢复执行它。action_status投影宿主侧Action的状态；
-# 决定绑定的是计划的action_fingerprint，而不是request_fingerprint。
+# 历史合同：0.5时期受管Process Action的审批请求。当前格式不再接受（ADR 0200）：校验器一律拒绝，
+# 含它的旧事件与投影解析失败。它仍留在`ItemContent`里，只为`artifacts.reference`尚未删除的历史读取
+# 分支能按类型收窄，那些分支删除时一并删除。
 class ProcessApprovalRequestContent(ContractModel):
     # 判别字段，固定为`process_approval_request`。
     kind: Literal["process_approval_request"] = "process_approval_request"
     # 审批策略版本，只有`kernel-process-action/v1`一个取值。
     policy_version: Literal["kernel-process-action/v1"] = "kernel-process-action/v1"
-    # 审批请求的ID，在Turn的审批Item之间唯一。
+    # 审批请求的ID。
     approval_id: UUID
-    # 被审批的Process前端调用ID，必须与`plan.call_id`相同。
+    # 被审批的Process前端调用ID。
     call_id: UUID
-    # 待批准的Process调用计划；`approvals.validate_process_plan`核对它属于这次调用、程序与参数一致。
+    # 待批准的Process调用计划。
     plan: AgentProcessCallPlan
-    # 审批指纹，必须等于`plan.approval_fingerprint`。
+    # 审批指纹。
     request_fingerprint: Revision
-    # 审批时宿主侧Action的状态投影，默认`PENDING_APPROVAL`；完成审批Item时可以随决定改变，
-    # 允许的取值见校验器`bound_action`。
+    # 审批时宿主侧Action的状态投影，默认`PENDING_APPROVAL`。
     action_status: ActionStatus = ActionStatus.PENDING_APPROVAL
-    # 审批决定；决定的指纹必须等于`plan.action_fingerprint`，且不检查Turn时限。
+    # 审批决定；None表示尚未决定。
     decision: ApprovalRecord | None = None
 
     @model_validator(mode="after")
-    def bound_action(self) -> Self:
-        """请求须绑定同一调用的完整Action计划，且决定与action_status一致。
+    def refuse_historical(self) -> Self:
+        """一律拒绝：这种审批只由较早的版本写入，当前版本不再读取。
 
-        未决定时只能是PENDING_APPROVAL；拒绝时只能是DENIED；批准时是等待中或除DENIED外的结论状态。
-
-        拒绝时抛出`ValueError`，消息依次为：`Process审批必须绑定完整Action计划`、`未决定的Process
-        审批只能投影PENDING_APPROVAL`、`Process决定必须来自原Action审批事实`、`拒绝决定必须投影
-        DENIED Action`、`批准决定与Process Action状态不一致`。
+        抛出`ValueError("0.5时期的Process审批由较早版本写入，当前版本不再读取")`。
         """
-        if (
-            self.call_id != self.plan.call_id
-            or self.request_fingerprint != self.plan.approval_fingerprint
-        ):
-            raise ValueError("Process审批必须绑定完整Action计划")
-        if self.decision is None:
-            if self.action_status is not ActionStatus.PENDING_APPROVAL:
-                raise ValueError("未决定的Process审批只能投影PENDING_APPROVAL")
-            return self
-        if self.decision.request_fingerprint != self.plan.action_fingerprint:
-            raise ValueError("Process决定必须来自原Action审批事实")
-        if self.decision.outcome is ApprovalOutcome.REJECTED:
-            if self.action_status is not ActionStatus.DENIED:
-                raise ValueError("拒绝决定必须投影DENIED Action")
-        elif self.action_status not in PROCESS_WAITING_STATUSES | (
-            PROCESS_RESOLVED_STATUSES - {ActionStatus.DENIED}
-        ):
-            raise ValueError("批准决定与Process Action状态不一致")
-        return self
+        raise ValueError("0.5时期的Process审批由较早版本写入，当前版本不再读取")
 
 
-# 全部审批请求Item正文；现行产品只产生ApprovalRequestContent与TrustedActionApprovalRequestContent。
-ApprovalContent = (
-    ApprovalRequestContent
-    | PatchApprovalRequestContent
-    | PatchBatchApprovalRequestContent
-    | ProcessApprovalRequestContent
-    | TrustedActionApprovalRequestContent
-)
+# 全部审批请求Item正文：只读审批与Trusted Action审批。
+ApprovalContent = ApprovalRequestContent | TrustedActionApprovalRequestContent
 
 
 # 计划中的一步；step_id在同一份计划内唯一。
@@ -736,39 +602,6 @@ class PlanContent(ContractModel):
         return self
 
 
-# 早期的Compaction摘要Item（v3起）：用一段摘要代替已终结Turn里若干完成的消息与工具Item，且不能
-# 拆散调用与结果（见item_reducer）。现行Compaction改用账本事件
-# （context.compaction_ledger_contracts）与活动窗口CompactionWindow，产品不再写这种Item。
-class CompactionContent(ContractModel):
-    # 判别字段，固定为`context_compaction`。
-    kind: Literal["context_compaction"] = "context_compaction"
-    # 被摘要代替的来源Item ID，1 至 4096 个且不重复；必须是已终结Turn里已完成的文本、调用、
-    # 目录拒绝或结果Item，且选中的调用与结果成对。
-    source_item_ids: tuple[UUID, ...] = Field(min_length=1, max_length=4096)
-    # 摘要正文，1 至 1000000 个Unicode字符。
-    summary: str = Field(min_length=1, max_length=1_000_000)
-    # 摘要前来源的大小，至少为 1；单位由`tokenizer`命名的计数方式决定，合同只核对它大于
-    # `tokens_after`，不核对数值的来源。
-    tokens_before: int = Field(ge=1)
-    # 摘要后的大小，不小于 0，单位与`tokens_before`相同，必须小于`tokens_before`。
-    tokens_after: int = Field(ge=0)
-    # 计数方式的名字，1 至 128 个字符，只作记录。
-    tokenizer: str = Field(min_length=1, max_length=128)
-
-    @model_validator(mode="after")
-    def validate_compression(self) -> Self:
-        """来源Item不可重复，且摘要后的Token数必须少于摘要前。
-
-        来源重复时抛出`ValueError("Compaction 来源 Item 不可重复")`；没有减少时抛出
-        `ValueError("Compaction 记录必须减少报告的 Token 数量")`。
-        """
-        if len(set(self.source_item_ids)) != len(self.source_item_ids):
-            raise ValueError("Compaction 来源 Item 不可重复")
-        if self.tokens_after >= self.tokens_before:
-            raise ValueError("Compaction 记录必须减少报告的 Token 数量")
-        return self
-
-
 # Turn的终止错误事实（v3起）。v3起的事件里，非成功终态之前必须先完成一条Error Item，且最后一条的
 # failure等于终态事件携带的错误；存在已完成Error Item的Turn不能以COMPLETED结束。
 class ErrorContent(ContractModel):
@@ -786,15 +619,12 @@ ItemContent = Annotated[
     | ToolCallRejectionContent
     | ToolResultContent
     | ApprovalRequestContent
-    | PatchApprovalRequestContent
     | PatchBatchApprovalRequestContent
     | ProcessApprovalRequestContent
     | TrustedActionApprovalRequestContent
-    | ProcessActionStateContent
     | QuestionRequestContent
     | QuestionAnswerContent
     | PlanContent
-    | CompactionContent
     | ErrorContent,
     Field(discriminator="kind"),
 ]
@@ -825,13 +655,13 @@ class ForkArtifactOwner(ContractModel):
     owner_thread_id: UUID
 
 
-# Fork快照两个版本的共同字段与校验，由`lifecycle.prepare_fork_snapshot`从来源Thread确定性地构造，
-# 随ThreadForked（Agent Event v16起）写入子Thread的首个事件，归约后保存在`Thread.fork_snapshot`。
-class _ThreadForkSnapshotBase(ContractModel):
-    """Fork继承的只读历史；不属于子Thread的可执行Turn。"""
+# Fork快照（第二版，`spec/thread-fork-v2.schema.json`）：由`lifecycle.prepare_fork_snapshot`从来源
+# Thread确定性地构造，随ThreadForked写入子Thread的首个事件，归约后保存在`Thread.fork_snapshot`。
+# 继承历史可以含已闭合的目录拒绝及其固定结果。只由较早版本写入的第一版快照已不再读取（ADR 0200）；
+# 类名与`spec_version`都保留v2，字段顺序不变，当前快照的JSON与Schema逐字不变。
+class ThreadForkSnapshotV2(ContractModel):
+    """v2继承闭合拒绝历史；拒绝记录不携带执行权限。"""
 
-    # 继承历史里是否允许目录拒绝及其固定结果：v1为False，v2为True。类变量，不进入JSON。
-    _allow_rejections: ClassVar[bool] = False
     # 固定为`none`：快照不携带任何执行、审批或重试权限，继承的调用不能在子Thread里执行。
     authority: Literal["none"] = "none"
     # Fork请求ID，1 至 256 个字符；子Thread的ID由来源Thread ID与它派生，同一请求总是得到同一个
@@ -863,37 +693,37 @@ class _ThreadForkSnapshotBase(ContractModel):
     )
     # 视图引用的每个Artifact的历史所有者，与视图引用一一对应，至多 16384 个。
     artifact_owners: tuple[ForkArtifactOwner, ...] = Field(default_factory=tuple, max_length=16384)
+    # 快照格式版本，固定为`harnessix.thread-fork/v2`。
+    spec_version: Literal["harnessix.thread-fork/v2"] = "harnessix.thread-fork/v2"
 
     @model_validator(mode="after")
     def safe_history(self) -> Self:
         """继承历史必须闭合、可复现，否则校验失败。
 
-        具体为：只含已完成的文本、调用与结果Item（v2另允许目录拒绝及其固定结果），每个调用恰好有
-        一个后续结果；每个Tool Result恰好冻结一个模型视图决定；Artifact所有者与视图引用一一对应；
-        规范JSON不超过8 MiB，且摘要等于source_history_sha256。
+        具体为：只含已完成的文本、调用、目录拒绝与结果Item，每个调用与目录拒绝恰好有一个后续结果，
+        目录拒绝的结果是固定的拒绝结果；每个Tool Result恰好冻结一个模型视图决定；Artifact所有者与
+        视图引用一一对应；规范JSON不超过8 MiB，且摘要等于source_history_sha256。
 
-        Item ID重复时抛出`ValueError("Fork历史Item身份重复")`；v2的拒绝配对不完整时抛出
+        Item ID重复时抛出`ValueError("Fork历史Item身份重复")`；拒绝配对不完整时抛出
         `ValueError("Fork工具拒绝事实及结果不完整或无效")`；视图决定与Tool Result不一一对应时抛出
         `ValueError("Fork历史必须为每个Tool Result冻结唯一模型视图")`；其余检查的错误消息见
         `model_invariants`里对应的校验函数。
         """
         if len({item.item_id for item in self.items}) != len(self.items):
             raise ValueError("Fork历史Item身份重复")
+        from harnessix.domain.errors import KernelError
         from harnessix.thread.model_invariants import (
             validate_fork_artifact_owners,
             validate_fork_call_results,
             validate_fork_history_digest,
         )
+        from harnessix.thread.tool_rejections import require_closed_rejection_items
 
-        result_ids = validate_fork_call_results(self.items, self._allow_rejections)
-        if self._allow_rejections:
-            from harnessix.domain.errors import KernelError
-            from harnessix.thread.tool_rejections import require_closed_rejection_items
-
-            try:
-                require_closed_rejection_items(self.items)
-            except KernelError:
-                raise ValueError("Fork工具拒绝事实及结果不完整或无效") from None
+        result_ids = validate_fork_call_results(self.items)
+        try:
+            require_closed_rejection_items(self.items)
+        except KernelError:
+            raise ValueError("Fork工具拒绝事实及结果不完整或无效") from None
         decisions = self.tool_result_view_decisions
         decision_item_ids = [decision.item_id for decision in decisions]
         if len(set(decision_item_ids)) != len(decisions) or set(decision_item_ids) != result_ids:
@@ -901,31 +731,6 @@ class _ThreadForkSnapshotBase(ContractModel):
         validate_fork_artifact_owners(self.artifact_owners, decisions)
         validate_fork_history_digest(self.items, self.source_history_sha256)
         return self
-
-
-# 第一版Fork快照（Agent Event v16起，`spec/thread-fork-v1.schema.json`）：继承历史不能含目录拒绝。
-class ThreadForkSnapshot(_ThreadForkSnapshotBase):
-    """冻结v1白名单；禁止在旧快照中加入拒绝历史。"""
-
-    # 快照格式版本，固定为`harnessix.thread-fork/v1`，也是两个版本之间的判别字段。
-    spec_version: Literal["harnessix.thread-fork/v1"] = "harnessix.thread-fork/v1"
-
-
-# 第二版Fork快照（Agent Event v21起，`spec/thread-fork-v2.schema.json`）：继承历史可以含已闭合的
-# 目录拒绝及其固定结果。
-class ThreadForkSnapshotV2(_ThreadForkSnapshotBase):
-    """v2继承闭合拒绝历史；拒绝记录不携带执行权限。"""
-
-    # 允许继承历史里出现目录拒绝及其固定结果。类变量，不进入JSON。
-    _allow_rejections: ClassVar[bool] = True
-    # 快照格式版本，固定为`harnessix.thread-fork/v2`，也是两个版本之间的判别字段。
-    spec_version: Literal["harnessix.thread-fork/v2"] = "harnessix.thread-fork/v2"
-
-
-# 按spec_version区分的Fork快照。新Fork写v2；同一Fork请求已有子Thread时沿用它原来的版本。
-ThreadForkSnapshotRecord = Annotated[
-    ThreadForkSnapshot | ThreadForkSnapshotV2, Field(discriminator="spec_version")
-]
 
 
 # Thread的归档记录（v16起），由ThreadArchived归约产生；archived_event_sequence等于归档事件的序号。
@@ -996,7 +801,8 @@ class CompactionWindow(ContractModel):
 # request_id在Thread内唯一，request_fingerprint由接纳时的输入算出，同一请求重复提交时据此幂等接纳；
 # retry_of_turn_id指向被重试的直接前一个Turn（v17起）。model_steps是已开始的模型步骤数，usage_step是
 # 最后一个已记录完整响应用量的步骤：两者相等说明当前步骤的响应已经完整结束。
-# 下面标注“agent-thread vN起”的字段在更早版本的Thread JSON里不存在，读取时取这里的默认值。
+# 下面标注“agent-thread vN起”的字段是哪一版加入的；Reducer新建Turn时取这里的默认值，
+# 当前JSON总写出它们。
 class Turn(ContractModel):
     # Turn的ID，取自TurnStarted事件的`turn_id`，在Thread内唯一。
     turn_id: UUID
@@ -1071,7 +877,8 @@ class Turn(ContractModel):
 # Thread的完整投影，即reducer.replay把全部事件归约后的结果。sequence是最后一条已归约事件的序号；
 # 同一时刻至多一个活跃Turn（active_turn_id）。fork_snapshot是Fork来源冻结的只读历史；archive非空后
 # Thread不再接受事件。compaction_windows按发布顺序组成一条链，active_compaction_window_id指向链尾。
-# 下面标注“agent-thread vN起”的字段在更早版本的Thread JSON里不存在，读取时取这里的默认值。
+# 下面标注“agent-thread vN起”的字段是哪一版加入的；Reducer新建Thread时取这里的默认值，
+# 当前JSON总写出它们。
 class Thread(ContractModel):
     # Thread的ID，取自首个事件的`AgentEvent.thread_id`。
     thread_id: UUID
@@ -1088,7 +895,7 @@ class Thread(ContractModel):
     # 链尾窗口的ID，此后的模型历史以它为基础；None表示还没有窗口（agent-thread v15起）。
     active_compaction_window_id: UUID | None = None
     # Fork来源冻结的只读历史；None表示不是Fork得到的Thread（agent-thread v16起）。
-    fork_snapshot: ThreadForkSnapshotRecord | None = None
+    fork_snapshot: ThreadForkSnapshotV2 | None = None
     # 归档记录；None表示未归档（agent-thread v16起）。
     archive: ThreadArchiveRecord | None = None
     # 首个事件的发生时间。
@@ -1160,8 +967,8 @@ class ThreadForked(ContractModel):
     # Workspace的绝对路径，1 至 4096 个字符，不能含NUL；Runtime写入来源Thread的Workspace，
     # Reducer不核对两者相同。
     workspace: str = Field(min_length=1, max_length=4096)
-    # 来源Thread冻结的只读历史快照（v1或v2）。
-    snapshot: ThreadForkSnapshotRecord
+    # 来源Thread冻结的只读历史快照。
+    snapshot: ThreadForkSnapshotV2
 
     @field_validator("workspace")
     @classmethod
@@ -1190,11 +997,10 @@ class TurnStarted(ContractModel):
     # 请求指纹，64位小写十六进制（`agent.turn_admission.turn_request_fingerprint`）；同一
     # `request_id`再次提交时，指纹不同即以`request_conflict`拒绝。
     request_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    # 被重试的Turn ID（Agent Event v17起），必须是Thread最新的Turn，以失败、取消或中断结束且没有
-    # 未知效果的结果；None表示不是重试。v17之前的事件读取时取None，导出时去掉该字段。
+    # 被重试的Turn ID，必须是Thread最新的Turn，以失败、取消或中断结束且没有未知效果的结果；
+    # None表示不是重试。
     retry_of_turn_id: UUID | None = None
-    # 执行方式（Agent Event v18起）：`immediate`立即驱动（默认）；`deferred`只持久化接纳边界。
-    # v18之前的事件读取时取`immediate`，导出时去掉该字段。
+    # 执行方式：`immediate`立即驱动（默认）；`deferred`只持久化接纳边界。
     execution_mode: Literal["immediate", "deferred"] = "immediate"
     # 本Turn的资源预算。
     budget: Budget
@@ -1214,8 +1020,7 @@ class TurnStateChanged(ContractModel):
     # 不检查它，Reducer也不把它写入Turn。
     error: AgentFailure | None = None
     # 迁移原因：`normal`普通迁移（默认）；`context_overflow`上下文溢出后重新准备；`steering`
-    # 运行中收到新的用户输入；`tool_rejection`本步骤有目录拒绝。v19之前的事件读取时取`normal`，
-    # 导出时去掉该字段。
+    # 运行中收到新的用户输入；`tool_rejection`本步骤有目录拒绝。
     reason: Literal["normal", "context_overflow", "steering", "tool_rejection"] = "normal"
 
 
@@ -1245,7 +1050,8 @@ class ItemFinished(ContractModel):
 
 
 # 一个模型步骤的响应完整结束时报告的用量，每步一次，只能在CALLING_MODEL记录。该步骤有尝试记录时，
-# 用量必须等于最后一次成功尝试的用量且不再累加（尝试结算时已记账）；没有尝试记录的旧事件按这里累加。
+# 用量必须等于最后一次成功尝试的用量且不再累加（尝试结算时已记账）；不上报尝试的Provider（例如
+# `models.scripted`的脚本Provider）没有尝试记录，按这里累加。
 class UsageRecorded(ContractModel):
     # 判别字段，固定为`usage_recorded`。
     type: Literal["usage_recorded"] = "usage_recorded"
@@ -1299,14 +1105,10 @@ EventPayload = Annotated[
 
 
 # 尚未分配Thread与序号的事件；Session追加时补上thread_id与sequence，成为AgentEvent。
-# schema_version是事件格式版本，新事件写最新版本。旧版本事件不得携带之后才引入的语义
-# （event_compatibility.validate_event_boundary），序列化时也去掉旧版本没有的字段，使导出仍符合当时
-# 冻结的Schema。
+# schema_version是事件格式版本，只有当前版本22（ADR 0200）；其他版本的事件解析失败。
 class EventDraft(ContractModel):
-    # 事件格式版本，1 至 22，默认 22（当前版本）；决定这条事件允许携带哪些语义。
-    schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
-    ] = 22
+    # 事件格式版本，固定为 22（当前版本）；签发来源证明与读取时都核对它。
+    schema_version: Literal[22] = 22
     # 事件ID，默认新生成的UUIDv7。
     event_id: UUID = Field(default_factory=new_id)
     # 事件绑定的Turn ID：TurnStarted填新Turn的ID，其他Turn级事件填当前活跃Turn的ID；
@@ -1317,36 +1119,6 @@ class EventDraft(ContractModel):
     occurred_at: AwareDatetime = Field(default_factory=utc_now)
     # 事件载荷，按`type`区分。
     payload: EventPayload
-
-    @model_serializer(mode="wrap")
-    def serialize_event(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """按schema_version去掉该版本之后才新增的字段，使旧事件的导出符合当时冻结的Schema。"""
-        from harnessix.thread.event_compatibility import (
-            PAYLOAD_FIELDS_BY_VERSION,
-            drop_failure_categories,
-        )
-
-        data: dict[str, Any] = handler(self)
-        for introduced_in, payload_type, field in PAYLOAD_FIELDS_BY_VERSION:
-            if self.schema_version < introduced_in and isinstance(self.payload, payload_type):
-                data.get("payload", {}).pop(field, None)
-        if self.schema_version < 3:
-            drop_failure_categories(data)
-        if self.schema_version == 1:
-            content = data.get("payload", {}).get("content", {})
-            if content.get("kind") == "tool_call":
-                # 旧事件导出仍符合冻结的 v1 Schema，不泄漏兼容读取时补上的 v2 默认字段。
-                content.pop("requires_approval", None)
-                content.pop("tool_fingerprint", None)
-        return data
-
-    @model_validator(mode="after")
-    def legacy_event_boundary(self) -> Self:
-        """旧版本事件携带之后才引入的语义时校验失败（规则见event_compatibility）。"""
-        from harnessix.thread.event_compatibility import validate_event_boundary
-
-        validate_event_boundary(self)
-        return self
 
 
 # Session事件日志里的一条事件：sequence在Thread内从1开始连续递增，Reducer按序归约。

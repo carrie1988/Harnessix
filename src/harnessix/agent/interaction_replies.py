@@ -17,9 +17,6 @@ from harnessix.thread.models import (
     ApprovalContent,
     Item,
     ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
     QuestionAnswerContent,
     QuestionRequestContent,
     Thread,
@@ -144,8 +141,7 @@ def require_open_approval(
     """核对审批仍可作出决定，并返回它对应的待执行调用。
 
     条件依次是：Turn停在`waiting_approval`且审批Item仍是`started`；Turn的时间预算还没有用完；第一个
-    待执行调用就是这个审批的调用，且审批的请求指纹与当前调用匹配（`approval_matches`）；审批不是
-    0.5时期的Process Action审批（那类审批只供读取）。
+    待执行调用就是这个审批的调用，且审批的请求指纹与当前调用匹配（`approval_matches`）。
 
     取第一个待执行调用时不判空：第一条检查已确认Turn停在`waiting_approval`，而Reducer保证该状态
     下必有对应的待处理调用（模块文档`docs/modules/agent.md`第8节不变量2）。
@@ -160,8 +156,7 @@ def require_open_approval(
         审批对应的待执行调用，即`pending_calls(turn)`的第一个调用。
 
     Raises:
-        KernelError: `approval_closed`、`approval_expired`、`approval_mismatch`、
-            `legacy_process_state_archived`，依次对应以上四条。
+        KernelError: `approval_closed`、`approval_expired`、`approval_mismatch`，依次对应以上三条。
     """
     if turn.status != TurnStatus.WAITING_APPROVAL or approval_item.status != ItemStatus.STARTED:
         raise KernelError("approval_closed", "审批请求已关闭")
@@ -170,29 +165,4 @@ def require_open_approval(
     call = pending_calls(turn)[0]
     if call.call_id != content.call_id or not approval_matches(thread, turn, call, content):
         raise KernelError("approval_mismatch", "审批与当前调用不匹配")
-    if isinstance(content, ProcessApprovalRequestContent):
-        raise KernelError(
-            "legacy_process_state_archived",
-            "历史Process Action审批仅供读取，不能在当前版本作出决定",
-        )
     return call
-
-
-def require_decidable_by_kernel(content: ApprovalContent) -> None:
-    """核对一个不属于Trusted Action的审批可以由内核直接记录决定。
-
-    受管副本Patch的专用端口已经删除：历史会话里遗留的单文件Patch审批与整组Patch审批只供读取，
-    不能再作出决定。通用审批（`ApprovalRequestContent`）通过本检查；Trusted Action审批在调用本
-    函数之前已由协调器处理，Process Action审批已被`require_open_approval`拒绝。
-
-    Args:
-        content: 已通过`require_open_approval`、且不由Trusted Action协调器处理的审批内容。
-
-    Raises:
-        KernelError: `patch_batch_not_enabled`（整组Patch审批）或`patch_not_enabled`（单文件
-            Patch审批）。
-    """
-    if isinstance(content, PatchBatchApprovalRequestContent):
-        raise KernelError("patch_batch_not_enabled", "未配置原整组 Patch 端口")
-    if isinstance(content, PatchApprovalRequestContent):
-        raise KernelError("patch_not_enabled", "未配置原 Patch 专用入口")

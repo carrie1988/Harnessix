@@ -202,21 +202,20 @@ def test_cache_keeps_one_projection_per_thread_and_evicts_the_least_recently_use
         )
         for name, thread_id in threads.items()
     }
-    cache.record(threads["a"], "1" * 64, 22, parsed["a"])
-    cache.record(threads["b"], "2" * 64, 22, parsed["b"])
+    cache.record(threads["a"], "1" * 64, parsed["a"])
+    cache.record(threads["b"], "2" * 64, parsed["b"])
 
-    assert cache.parsed(threads["a"], "1" * 64, 22) is parsed["a"]
-    assert cache.parsed(threads["a"], "9" * 64, 22) is None
-    assert cache.parsed(threads["a"], "1" * 64, 21) is None
+    assert cache.parsed(threads["a"], "1" * 64) is parsed["a"]
+    assert cache.parsed(threads["a"], "9" * 64) is None
 
-    cache.record(threads["c"], "3" * 64, 22, parsed["c"])
+    cache.record(threads["c"], "3" * 64, parsed["c"])
     # a刚被读取过，淘汰的是最久未用的b。
-    assert cache.parsed(threads["b"], "2" * 64, 22) is None
-    assert cache.parsed(threads["a"], "1" * 64, 22) is parsed["a"]
+    assert cache.parsed(threads["b"], "2" * 64) is None
+    assert cache.parsed(threads["a"], "1" * 64) is parsed["a"]
 
-    cache.record(threads["a"], "4" * 64, 22, parsed["c"])
-    assert cache.parsed(threads["a"], "1" * 64, 22) is None
-    assert cache.parsed(threads["a"], "4" * 64, 22) is parsed["c"]
+    cache.record(threads["a"], "4" * 64, parsed["c"])
+    assert cache.parsed(threads["a"], "1" * 64) is None
+    assert cache.parsed(threads["a"], "4" * 64) is parsed["c"]
 
 
 def test_parse_without_a_cache_returns_a_fresh_thread_each_time():
@@ -230,8 +229,8 @@ def test_parse_without_a_cache_returns_a_fresh_thread_each_time():
     digest = hashlib.sha256(body.encode()).hexdigest()
     thread_id = uuid4()
 
-    first = parse_projection(None, thread_id, body, digest, 22)
-    second = parse_projection(None, thread_id, body, digest, 22)
+    first = parse_projection(None, thread_id, body, digest)
+    second = parse_projection(None, thread_id, body, digest)
 
     assert first == second and first is not second
 

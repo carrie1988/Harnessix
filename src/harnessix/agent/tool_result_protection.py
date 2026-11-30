@@ -107,12 +107,11 @@ def _without_effects(call: ToolCallContent, result: ToolResultContent) -> bool:
         result: 工具结果。
 
     Returns:
-        调用的效果类别是`READ_ONLY`、结果没有差异 Artifact、也没有补丁、补丁批次、进程或
-        Trusted Action 效果时返回 True；任一条件不满足返回 False。
+        调用的效果类别是`READ_ONLY`、结果没有差异 Artifact、也没有 Trusted Action 效果时返回 True；
+        任一条件不满足返回 False。
     """
-    effects = (result.patch, result.patch_batch, result.process, result.trusted_action)
     return (
         call.effect_class is EffectClass.READ_ONLY
         and result.diff_artifact is None
-        and all(effect is None for effect in effects)
+        and result.trusted_action is None
     )

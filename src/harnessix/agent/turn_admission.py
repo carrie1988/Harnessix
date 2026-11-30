@@ -16,30 +16,26 @@ from uuid import UUID
 
 from harnessix.agent.runtime_recovery import result_resume_safe
 from harnessix.domain.errors import KernelError
-from harnessix.thread.approvals import approval_for
 from harnessix.thread.models import (
     Budget,
-    ProcessApprovalRequestContent,
     Thread,
     ToolResultContent,
     Turn,
     TurnStatus,
 )
-from harnessix.thread.reducer import get_turn, pending_calls
+from harnessix.thread.reducer import get_turn
 
 # 只有以这些状态结束的Turn可以Retry；`completed`的Turn不重试（docs/modules/agent.md §15.1）。
 _RETRYABLE_TURN_STATUSES = frozenset(
     {TurnStatus.FAILED, TurnStatus.CANCELLED, TurnStatus.INTERRUPTED}
 )
 # 显式续跑（`resume_turn`）只接受停在这些持久边界的Turn；`waiting_input`另行判断（未过期时
-# `AgentRuntime._resume_turn`原样返回）。`waiting_action`列在这里是为了让它通过第一道状态核对，
-# 再由`require_resumable_turn`以`legacy_process_state_archived`拒绝。
+# `AgentRuntime._resume_turn`原样返回）。
 _RESUMABLE_TURN_STATUSES = frozenset(
     {
         TurnStatus.ACCEPTED,
         TurnStatus.EXECUTING_TOOLS,
         TurnStatus.WAITING_APPROVAL,
-        TurnStatus.WAITING_ACTION,
     }
 )
 
@@ -141,39 +137,13 @@ def require_retryable_source(thread: Thread, retry_of_turn_id: UUID) -> None:
         raise KernelError("retry_unsafe_effect", "来源Turn存在未知工具效果，禁止重试")
 
 
-def require_no_legacy_process_approval(turn: Turn) -> None:
-    """核对等待审批的Turn不是在等0.5时期的Process Action审批；那类审批只供读取，不能续跑。
-
-    只看第一个待执行调用的审批：Reducer要求结果按调用顺序写入，Turn等待的总是第一个待执行调用的
-    审批。Turn不在`waiting_approval`、没有待执行调用或该调用没有审批Item时直接通过。
-
-    Args:
-        turn: 在Thread锁内读取、尚未终结的Turn投影。
-
-    Raises:
-        KernelError: `legacy_process_state_archived`，Turn处于`waiting_approval`，且第一个待执行
-            调用的审批是`ProcessApprovalRequestContent`。
-    """
-    calls = pending_calls(turn)
-    historical_approval = approval_for(turn, calls[0]) if calls else None
-    if (
-        turn.status == TurnStatus.WAITING_APPROVAL
-        and historical_approval is not None
-        and isinstance(historical_approval.content, ProcessApprovalRequestContent)
-    ):
-        raise KernelError(
-            "legacy_process_state_archived",
-            "历史Process Action审批仅供读取，不能在当前版本恢复执行",
-        )
-
-
 def require_resumable_turn(turn: Turn, expire_waiting_input: bool) -> None:
     """核对一个未终结的Turn可以显式续跑（`resume_turn`）。
 
     `expire_waiting_input`为True表示Turn停在等待边界且已超过时间预算，续跑只会把它以
     `time_budget_exceeded`终结；此时只核对状态属于等待或续跑边界。为False时另外核对：停在
-    `executing_tools`的Turn必须有安全的续跑边界（`result_resume_safe`）；停在`waiting_action`的
-    Turn是0.5时期的历史状态，不能续跑。调用方已经先处理了未过期的`waiting_input`。
+    `executing_tools`的Turn必须有安全的续跑边界（`result_resume_safe`）。调用方已经先处理了未过期的
+    `waiting_input`。
 
     Args:
         turn: 在Thread锁内读取、尚未终结的Turn投影。
@@ -182,7 +152,7 @@ def require_resumable_turn(turn: Turn, expire_waiting_input: bool) -> None:
 
     Raises:
         KernelError: `turn_not_resumable`，状态不是`waiting_input`或`_RESUMABLE_TURN_STATUSES`之一，
-            或`executing_tools`没有安全边界；`legacy_process_state_archived`，Turn停在`waiting_action`。
+            或`executing_tools`没有安全边界。
     """
     if turn.status != TurnStatus.WAITING_INPUT and turn.status not in _RESUMABLE_TURN_STATUSES:
         raise KernelError("turn_not_resumable", "仅可从持久接受或等待边界继续")
@@ -190,8 +160,3 @@ def require_resumable_turn(turn: Turn, expire_waiting_input: bool) -> None:
         return
     if turn.status == TurnStatus.EXECUTING_TOOLS and not result_resume_safe(turn):
         raise KernelError("turn_not_resumable", "工具执行状态缺少安全的提问回答边界")
-    if turn.status == TurnStatus.WAITING_ACTION:
-        raise KernelError(
-            "legacy_process_state_archived",
-            "历史Process Action状态仅供读取，不能在当前版本恢复执行",
-        )

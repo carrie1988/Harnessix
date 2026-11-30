@@ -93,7 +93,7 @@ def approval_policy(mode: ApprovalMode) -> ApprovalPolicy:
         """按审批模式、审批种类与工具名决定一个请求；`tool`为`None`时不视为沙箱内进程。"""
         if mode == "manual":
             return None
-        if content.approval_type in ("patch", "patch_batch"):
+        if content.approval_type == "patch_batch":
             return "approved"
         sandboxed = tool is not None and tool.startswith(_SANDBOXED_PROCESS_TOOL_PREFIXES)
         if mode == "auto" and content.approval_type == "process" and sandboxed:

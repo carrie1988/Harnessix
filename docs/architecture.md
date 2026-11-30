@@ -89,7 +89,6 @@ related_tests:
   - tests/delivery/test_trusted_action_patch.py
   - tests/delivery/test_filesystem.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
 supersedes: []
@@ -400,8 +399,8 @@ exact lease和稳定远端Ref，响应丢失后只`ls-remote`对账。
 | Session结果提交丢确认 | 读取原Plan/Audit/效果后补投影 | 创建第二个Action或Process |
 | Workspace漂移 | 执行前失败关闭 | 使用已失效审批继续写入 |
 | Process清理失败 | 显式cleanup_failed/unknown | 把非零退出与清理失败混为一谈 |
-| 旧Process Session恢复 | `legacy_process_state_archived`且不写库 | 启动已删除Worker或伪造失败终态 |
-| 旧Effect Journal | 离线只读检查/归档 | 当前产品自动导入或消费READY记录 |
+| 较早版本的Session（含旧Process等待） | 启动前以`product_state_version_unsupported`拒绝且不写库（ADR 0200） | 启动已删除Worker或伪造失败终态 |
+| 旧Effect Journal | 不读取；需要时用删除前的Git Revision只读归档（[历史手册](operations/legacy-action-archive.md)） | 当前产品自动导入或消费READY记录 |
 
 ## 13. 安全与信任边界
 
@@ -546,8 +545,7 @@ recover_route(route):
 4. [Trusted Action Router](../src/harnessix/trusted_actions/router.py)、[Execution Plan](../src/harnessix/execution/contracts.py)；
 5. [Process Supervisor](../src/harnessix/processes/supervisor.py)、[Workspace](../src/harnessix/workspace/)与
    [Delivery](../src/harnessix/delivery/)；
-6. [产品收敛门禁](../tests/governance/test_product_runtime_convergence.py)、
-   [历史Session兼容](../tests/agent/test_legacy_process_compatibility.py)；
+6. [产品收敛门禁](../tests/governance/test_product_runtime_convergence.py)；
 7. [工程Eval v1数据定义](../benchmarks/taskpacks/harnessix-engineering-v1/definition.json)、
    [当前v2数据定义](../benchmarks/taskpacks/harnessix-engineering-v2/definition.json)、
    [确定性生成器](../scripts/generate_engineering_task_pack.py)和

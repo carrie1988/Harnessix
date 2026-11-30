@@ -490,6 +490,8 @@ def require_backup_outside_workspaces(
     """复制Key之前，从原认证投影核对目标，避免把私有备份写入用户Git工作区。
 
     备份里含Session密钥；若备份目录位于某个Workspace之内，密钥会进入用户的Git仓库或被工具读取。
+    读取投影之前先按旧数据规则检查状态树（`_require_current_formats`）：当前版本只能读取当前格式的
+    投影，旧版本写下的状态必须得到“旧版本写入”的明确说明，而不是读取投影时的来源无法证明。
 
     Args:
         tree: 状态树。
@@ -497,9 +499,11 @@ def require_backup_outside_workspaces(
         control: 期限与取消的检查点。
 
     Raises:
-        KernelError: `product_backup_workspace_overlap`，备份目录与某个Thread的Workspace互相包含；
+        KernelError: `product_backup_state_version_unsupported`，状态树里有旧版本写下的数据；
+            `product_backup_workspace_overlap`，备份目录与某个Thread的Workspace互相包含；
             以及读取密钥、认证投影的错误。
     """
+    _require_current_formats(tree.path, control)
     with verification_publication_binding(tree) as binding:
         for workspace in asyncio.run(_workspaces(tree, binding, control)):
             control.checkpoint()

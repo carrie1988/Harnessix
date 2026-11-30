@@ -23,8 +23,7 @@ from harnessix.agent.trusted_action_runtime import (
     recover_trusted_action,
 )
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
-from harnessix.domain.errors import AgentFailure, KernelError
-from harnessix.domain.models import EffectClass
+from harnessix.domain.errors import KernelError
 from harnessix.thread.models import (
     ItemStatus,
     QuestionAnswerContent,
@@ -217,11 +216,8 @@ async def _recover_effect(
 ) -> ToolResultContent | None:
     """核对一个未结算的写调用；无法核对的效果一律记为未知，不重放。
 
-    规则按以下顺序应用：
-    1. 调用归Trusted Action协调器所有：交给协调器只观察或对账（`recover_trusted_action`）。
-    2. 调用的效果类别不是`non_idempotent_write`：本函数不核对，返回None。
-    3. `apply_patch`或`apply_patch_batch`：它们的专用核对端口已删除，以`unknown`结算。
-    4. 其他非幂等写调用：返回None。
+    规则：调用归Trusted Action协调器所有时，交给协调器只观察或对账（`recover_trusted_action`）；
+    其他调用本函数不核对，返回None，由Turn收尾按效果类别补写结果（非只读调用记为`unknown`）。
 
     Args:
         thread: 终结前重读的Thread投影。
@@ -230,36 +226,12 @@ async def _recover_effect(
         trusted_actions: Trusted Action协调器；None表示没有配置。
 
     Returns:
-        第 1 步协调器给出的结果（只读调用从未规划时为None），第 3 步的`unknown`结果；
-        第 2、4 步为None，表示本函数不提供结果。
+        协调器给出的结果（只读调用从未规划时为None）；调用不归协调器所有时为None，表示本函数不
+        提供结果。
 
     Raises:
-        KernelError: 第 1 步协调器核对失败时抛出的错误。
+        KernelError: 协调器核对失败时抛出的错误。
     """
     if action_owned(trusted_actions, call):
         return await recover_trusted_action(trusted_actions, thread, turn, call)
-    if call.effect_class is not EffectClass.NON_IDEMPOTENT_WRITE:
-        return None
-    # 受管副本Patch的专用端口已删除，没有可以核对其账本的一方：历史会话里遗留的这类调用以未知结算。
-    if call.tool == "apply_patch":
-        return _unknown_effect(call, "patch_not_enabled", "原 Patch 核对入口不可用")
-    if call.tool == "apply_patch_batch":
-        return _unknown_effect(call, "patch_batch_not_enabled", "原整组核对端口不可用")
     return None
-
-
-def _unknown_effect(call: ToolCallContent, code: str, message: str) -> ToolResultContent:
-    """以未知结果结算一个无法核对的写调用，错误码说明缺少的核对能力。
-
-    Args:
-        call: 要结算的写调用。
-        code: 写入结果的公开错误码，取`patch_not_enabled`或`patch_batch_not_enabled`。
-        message: 写入结果的公开错误信息。
-
-    Returns:
-        `outcome`为`unknown`、带上述错误的Tool Result；`unknown`结果使该Turn之后拒绝Retry
-        （`retry_unsafe_effect`）。
-    """
-    return ToolResultContent(
-        call_id=call.call_id, outcome="unknown", error=AgentFailure(code=code, message=message)
-    )

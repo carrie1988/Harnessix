@@ -367,7 +367,7 @@ async def _drive_turn(
        `task_pack_runner.after_turn`）；
     3. 循环直到 Turn 进入终态：每轮先检查取消；Turn 剩余时间不大于 0 时交给 Runtime 续跑并收尾；等待
        审批时按`_approval_decision`回复（注入点`task_pack_runner.after_<类别>_approval`）再续跑，
-       没有待审批请求时直接续跑；处于`accepted`、`executing_tools`或`waiting_action`时续跑；
+       没有待审批请求时直接续跑；处于`accepted`或`executing_tools`时续跑；
        其他非终态拒绝。
 
     Args:
@@ -440,11 +440,7 @@ async def _drive_turn(
             fault(f"task_pack_runner.after_{kind}_approval")
             turn = await _await_cancel(runtime.resume_turn(thread_id, turn.turn_id), cancel)
             continue
-        if turn.status in {
-            TurnStatus.ACCEPTED,
-            TurnStatus.EXECUTING_TOOLS,
-            TurnStatus.WAITING_ACTION,
-        }:
+        if turn.status in {TurnStatus.ACCEPTED, TurnStatus.EXECUTING_TOOLS}:
             turn = await _await_cancel(runtime.resume_turn(thread_id, turn.turn_id), cancel)
             continue
         raise KernelError("eval_run_projection_invalid", "Task Pack Turn停留在不可恢复状态")

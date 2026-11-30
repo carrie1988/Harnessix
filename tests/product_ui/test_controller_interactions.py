@@ -213,7 +213,7 @@ def test_auto_accepting_edits_never_covers_commands() -> None:
     automation = ApprovalAutomation()
     assert not automation.allows(_pending("patch_batch"))
 
-    automation.remember(_pending("patch"))
+    automation.remember(_pending("patch_batch"))
 
     assert automation.auto_accept_edits
     assert automation.allows(_pending("patch_batch"))

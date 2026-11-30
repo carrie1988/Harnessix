@@ -157,7 +157,7 @@ def test_the_second_approve_button_says_what_will_be_remembered(rules: CommandRu
         "批准并在本会话允许相同操作"
     )
     assert _remember_label(command, None) == "批准并在本会话允许相同操作"
-    edit = replace(command, approval_type="patch")
+    edit = replace(command, approval_type="patch_batch")
     assert _remember_label(edit, automation.rule_offer) == "批准并自动接受本会话的修改"
 
 

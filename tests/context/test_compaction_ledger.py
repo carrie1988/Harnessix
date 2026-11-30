@@ -346,9 +346,6 @@ async def test_all_compaction_events_require_v14():
         ),
     )
     for payload in payloads:
-        for version in range(1, 14):
-            with pytest.raises(ValidationError):
-                EventDraft(schema_version=version, payload=payload)
         event = EventDraft(payload=payload)
         assert EventDraft.model_validate_json(event.model_dump_json()) == event
 

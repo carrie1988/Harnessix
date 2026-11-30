@@ -11,10 +11,9 @@
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
-    "src/harnessix/agent/runtime.py": 1248,
+    "src/harnessix/agent/runtime.py": 1228,
     "src/harnessix/context/sources.py": 765,
-    "src/harnessix/processes/supervisor.py": 651,
-    "src/harnessix/thread/models.py": 678
+    "src/harnessix/processes/supervisor.py": 651
   },
   "approved_oversized_symbols": {
     "harnessix.agent.argument_normalization:_with_missing_closers": {
@@ -57,7 +56,7 @@
     },
     "harnessix.agent.runtime:AgentRuntime": {
       "kind": "class",
-      "max_lines": 1084
+      "max_lines": 1074
     },
     "harnessix.agent.runtime:AgentRuntime.__init__": {
       "kind": "function",
@@ -97,7 +96,7 @@
     },
     "harnessix.app_server.service:AgentApplicationService": {
       "kind": "class",
-      "max_lines": 373
+      "max_lines": 372
     },
     "harnessix.artifacts.action_output_store:publish_action_output": {
       "kind": "function",

@@ -63,27 +63,6 @@ def test_ttl_subsets_cannot_exceed_total():
         )
 
 
-def test_metadata_requires_v5_but_old_event_export_unchanged():
-    start = attempt_start()
-    payload = observed(start)
-    assert "billing" not in EventDraft(schema_version=4, payload=payload).model_dump()["payload"]
-    with pytest.raises(ValueError):
-        EventDraft(
-            schema_version=4,
-            payload=payload.model_copy(
-                update={"billing": ResponseBillingMetadata(service_tier="default")}
-            ),
-        )
-    assert EventDraft(payload=payload).schema_version == 22
-    assert EventDraft(schema_version=20, payload=payload).schema_version == 20
-
-
-def test_legacy_event_projection_can_exclude_payload():
-    event = EventDraft(schema_version=4, payload=observed(attempt_start()))
-    assert "payload" not in event.model_dump(exclude={"payload"})
-    assert event.model_dump(include={"schema_version"}) == {"schema_version": 4}
-
-
 async def test_usage_and_metadata_commit_atomically_and_omission_keeps_fact(tmp_path):
     store = SQLiteSessionStore(tmp_path / "s.db")
     thread = await prepare_attempt(store, tmp_path)

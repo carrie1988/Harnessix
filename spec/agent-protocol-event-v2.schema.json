@@ -73,7 +73,6 @@
         "approvalType": {
           "enum": [
             "tool",
-            "patch",
             "patch_batch",
             "process"
           ],
@@ -229,47 +228,6 @@
       "title": "PublicBudget",
       "type": "object"
     },
-    "PublicCompactionContent": {
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "context_compaction",
-          "default": "context_compaction",
-          "title": "Kind",
-          "type": "string"
-        },
-        "sourceItems": {
-          "maximum": 4096,
-          "minimum": 1,
-          "title": "Sourceitems",
-          "type": "integer"
-        },
-        "tokensBefore": {
-          "minimum": 1,
-          "title": "Tokensbefore",
-          "type": "integer"
-        },
-        "tokensAfter": {
-          "minimum": 0,
-          "title": "Tokensafter",
-          "type": "integer"
-        },
-        "tokenizer": {
-          "maxLength": 128,
-          "minLength": 1,
-          "title": "Tokenizer",
-          "type": "string"
-        }
-      },
-      "required": [
-        "sourceItems",
-        "tokensBefore",
-        "tokensAfter",
-        "tokenizer"
-      ],
-      "title": "PublicCompactionContent",
-      "type": "object"
-    },
     "PublicErrorContent": {
       "additionalProperties": false,
       "properties": {
@@ -356,10 +314,8 @@
             "mapping": {
               "approval_request": "#/$defs/PublicApprovalRequestContent",
               "assistant_message": "#/$defs/PublicTextContent",
-              "context_compaction": "#/$defs/PublicCompactionContent",
               "error": "#/$defs/PublicErrorContent",
               "plan": "#/$defs/PublicPlanContent",
-              "process_action_state": "#/$defs/PublicProcessStateContent",
               "question_answer": "#/$defs/PublicQuestionAnswerContent",
               "question_request": "#/$defs/PublicQuestionRequestContent",
               "reasoning_summary": "#/$defs/PublicTextContent",
@@ -393,13 +349,7 @@
               "$ref": "#/$defs/PublicQuestionAnswerContent"
             },
             {
-              "$ref": "#/$defs/PublicProcessStateContent"
-            },
-            {
               "$ref": "#/$defs/PublicPlanContent"
-            },
-            {
-              "$ref": "#/$defs/PublicCompactionContent"
             },
             {
               "$ref": "#/$defs/PublicErrorContent"
@@ -496,49 +446,6 @@
         "status"
       ],
       "title": "PublicPlanStep",
-      "type": "object"
-    },
-    "PublicProcessStateContent": {
-      "additionalProperties": false,
-      "properties": {
-        "kind": {
-          "const": "process_action_state",
-          "default": "process_action_state",
-          "title": "Kind",
-          "type": "string"
-        },
-        "callId": {
-          "format": "uuid",
-          "title": "Callid",
-          "type": "string"
-        },
-        "actionId": {
-          "format": "uuid",
-          "title": "Actionid",
-          "type": "string"
-        },
-        "status": {
-          "maxLength": 64,
-          "minLength": 1,
-          "title": "Status",
-          "type": "string"
-        },
-        "origin": {
-          "enum": [
-            "execution",
-            "recovery"
-          ],
-          "title": "Origin",
-          "type": "string"
-        }
-      },
-      "required": [
-        "callId",
-        "actionId",
-        "status",
-        "origin"
-      ],
-      "title": "PublicProcessStateContent",
       "type": "object"
     },
     "PublicQuestionAnswerContent": {

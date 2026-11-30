@@ -33,7 +33,7 @@ from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.session import sqlite_history
 from harnessix.session.append_signal import AppendSignal
 from harnessix.session.errors import storage_errors
-from harnessix.session.migration_catalog import session_migrations
+from harnessix.session.migration_catalog import CURRENT_PROJECTION_VERSION, session_migrations
 from harnessix.session.parsed_projection_cache import ParsedProjectionCache, parse_projection
 from harnessix.session.sqlite_append import (
     append_in_transaction,
@@ -221,10 +221,10 @@ def _validated_snapshot(
     流程（任一步不成立即抛错）：
     1. 事件日志的最大序号必须等于事件条数，即序号从1起没有缺口；
     2. 没有投影行时，事件日志也必须为空（返回`None`）；
-    3. 投影版本必须在1到22之内（更高的版本由更新的程序写入）；
+    3. 投影版本必须是当前版本22：更高的由更新的程序写入，更低的由较早的版本写入（ADR 0200）；
     4. 投影原文的SHA-256必须等于行内摘要；`snapshot_sha256`给出时直接使用（认证读取对同一份原字节算
        出并已与签名检查点比对过，ADR 0168 D2），否则在这里计算；
-    5. 按投影版本解析投影（可命中解析缓存），结构不合法即失败；
+    5. 解析投影（可命中解析缓存），结构不合法即失败；
     6. 投影的Thread身份与序号必须等于行内序号与事件日志的最大序号。
 
     Args:
@@ -240,8 +240,8 @@ def _validated_snapshot(
 
     Raises:
         KernelError: `event_corrupt`（序号有缺口）、`projection_missing`（有事件没有投影）、
-            `projection_too_new`（投影版本高于22或低于1）、`projection_corrupt`（摘要不符、
-            结构损坏或序号不一致），以及解析时内容超出声明版本的`publication_history_unproven`。
+            `projection_too_new`（投影版本高于22）、`projection_too_old`（投影版本低于22，由较早的
+            版本写入）、`projection_corrupt`（摘要不符、结构损坏或序号不一致）。
     """
 
     if last_sequence != event_count:
@@ -251,13 +251,12 @@ def _validated_snapshot(
             raise KernelError("projection_missing", "投影缺失，请从事件日志重建")
         return None
     encoded: str = row["snapshot_json"]
-    if row["projection_version"] not in range(1, 23):
-        raise KernelError("projection_too_new", "Session 投影版本高于当前程序支持版本")
+    _require_current_projection_version(row["projection_version"])
     digest = snapshot_sha256 or hashlib.sha256(encoded.encode()).hexdigest()
     if digest != row["snapshot_sha256"]:
         raise KernelError("projection_corrupt", "快照校验失败，请重建投影")
     try:
-        thread = parse_projection(parsed, thread_id, encoded, digest, row["projection_version"])
+        thread = parse_projection(parsed, thread_id, encoded, digest)
     except ValidationError:
         raise KernelError("projection_corrupt", "快照结构损坏，请重建投影") from None
     if (
@@ -267,6 +266,23 @@ def _validated_snapshot(
     ):
         raise KernelError("projection_corrupt", "投影序号与事件日志不一致")
     return thread
+
+
+def _require_current_projection_version(version: object) -> None:
+    """要求投影行记录的投影版本是当前版本22（ADR 0200），否则按方向给出确切的错误码。
+
+    Args:
+        version: `agent_threads.projection_version`列的原值。
+
+    Raises:
+        KernelError: `projection_too_new`——版本高于22（由更新的程序写入）；
+            `projection_too_old`——版本低于22或不是整数（由较早的版本写入，当前版本不再读取）。
+    """
+    if version == CURRENT_PROJECTION_VERSION:
+        return
+    if type(version) is int and version > CURRENT_PROJECTION_VERSION:
+        raise KernelError("projection_too_new", "Session 投影版本高于当前程序支持版本")
+    raise KernelError("projection_too_old", "Session 投影由较早的版本写入，当前版本不再读取")
 
 
 async def _scan_recovery_threads(
@@ -422,17 +438,19 @@ async def _claim_application_id(database: aiosqlite.Connection) -> None:
 
 
 async def _apply_migrations(database: aiosqlite.Connection) -> None:
-    """在调用方的写事务内按版本号顺序应用`harnessix.session.migrations`里尚未应用的迁移。
+    """在调用方的写事务内建立当前Schema，或核对已有库的迁移集合正是当前的完整集合。
 
-    迁移文件名形如`<版本号>_<说明>.sql`，按文件名排序后依次处理。
-    `agent_migrations`表记下每个已应用版本的SQL文本SHA-256；已应用的版本只核对摘要，
-    未应用的版本执行后登记摘要。因此已发布的迁移文件一个字节都不能改（包括注释与空白），
-    否则已有用户的库在下次启动时以`migration_changed`拒绝打开；迁移的说明写在模块文档里。
+    迁移文件名形如`<版本号>_<说明>.sql`，由`migration_catalog.session_migrations`按版本号顺序读出。
+    `agent_migrations`表记下每个已应用版本的SQL文本SHA-256。beta阶段不再原地升级较早版本建成的库
+    （ADR 0200）：一个库要么还没有任何迁移（新库，依次执行全部迁移并登记摘要），要么恰好已应用全部
+    迁移且摘要逐一相同。已发布的迁移文件一个字节都不能改（包括注释与空白），否则已有用户的库在下次
+    启动时以`migration_changed`拒绝打开；迁移的说明写在模块文档里。
 
     流程：
     1. 创建`agent_migrations`表（已存在时跳过），读出已应用的版本与摘要；
     2. 库里有本程序没有的版本时拒绝（库由更新的程序写过）；已应用的版本必须是从1起的连续整数；
-    3. 逐个处理迁移文件：已应用的核对摘要，未应用的执行并登记。
+       已应用的只是全部迁移的一个前缀时拒绝（库由较早的版本写入），不补做其余迁移；
+    3. 新库依次执行全部迁移并登记摘要；已有库逐个核对摘要。
     任一步失败都抛错，调用方回滚整个初始化事务，库保持原样。
 
     Args:
@@ -441,6 +459,7 @@ async def _apply_migrations(database: aiosqlite.Connection) -> None:
     Raises:
         KernelError: `schema_too_new`——库里有本程序不认识的版本；
             `invalid_migration`——已应用的版本不是从1起的连续整数；
+            `schema_too_old`——已应用的只是全部迁移的一个前缀；
             `migration_changed`——已应用版本的SQL内容变了。
         sqlite3.Error: 迁移语句执行失败（由`initialize`映射为稳定错误码）。
     """
@@ -456,15 +475,21 @@ async def _apply_migrations(database: aiosqlite.Connection) -> None:
         raise KernelError("schema_too_new", "Session Schema 高于当前程序支持版本")
     if list(sorted(applied)) != list(range(1, len(applied) + 1)):
         raise KernelError("invalid_migration", "Session Migration 历史存在缺口")
-    for migration in migrations:
-        if migration.version in applied:
-            if applied[migration.version] != migration.checksum:
-                raise KernelError("migration_changed", "已应用的 Migration 内容发生变化")
-            continue
-        await _execute_migration(database, migration.sql)
-        await database.execute(
-            "INSERT INTO agent_migrations VALUES (?, ?)", (migration.version, migration.checksum)
+    if applied and len(applied) < len(migrations):
+        raise KernelError(
+            "schema_too_old",
+            f"Session库只应用了前 {len(applied)} 个迁移，由较早的版本写入，"
+            "当前版本不再升级或读取它",
         )
+    for migration in migrations:
+        if not applied:
+            await _execute_migration(database, migration.sql)
+            await database.execute(
+                "INSERT INTO agent_migrations VALUES (?, ?)",
+                (migration.version, migration.checksum),
+            )
+        elif applied[migration.version] != migration.checksum:
+            raise KernelError("migration_changed", "已应用的 Migration 内容发生变化")
 
 
 async def _execute_migration(database: aiosqlite.Connection, sql: str) -> None:
@@ -566,7 +591,7 @@ class SQLiteSessionStore:
             yield database
 
     async def initialize(self) -> None:
-        """创建或升级库到当前Schema，并确认它是本Store可以使用的Session库；可重复调用。
+        """为新库建立当前Schema，并确认已有库是本Store可以使用的当前格式Session库；可重复调用。
 
         目录与库文件在POSIX上收为0700/0600。库身份核对、全部待应用的迁移、完整性检查和认证
         登记在同一个事务里提交，中途失败不留下半迁移的库；提交后再切换到WAL模式。
@@ -574,7 +599,8 @@ class SQLiteSessionStore:
 
         Raises:
             KernelError: `wrong_database`（文件属于其他应用）、`schema_too_new`、
-                `invalid_migration`、`migration_changed`、`database_corrupt`、
+                `invalid_migration`、`schema_too_old`（库由较早的版本写入，只应用了部分迁移）、
+                `migration_changed`、`database_corrupt`、
                 `publication_history_unproven`、`publication_key_unavailable`，以及
                 `storage_busy`、`storage_full`、`storage_unavailable`。
         """
@@ -588,7 +614,7 @@ class SQLiteSessionStore:
 
         1. 创建私有目录；库文件不存在时以`0o600`独占创建。
         2. 认领库：`application_id`必须为0（新库）或本程序的值，新库还必须没有任何表。
-        3. 依次应用尚未应用的迁移，并核对已应用的迁移内容没有变化。
+        3. 新库依次应用全部迁移；已有库必须已应用全部迁移且内容没有变化（不原地升级较早的库）。
         4. 运行`PRAGMA quick_check`。
         5. 核对并登记认证状态（`verify_store(enroll=True)`），提交，再把库文件权限收为`0o600`。
         6. 释放迁移连接后切换到WAL日志模式。

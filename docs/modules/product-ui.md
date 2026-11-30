@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 85
+version: 86
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - product
@@ -10,6 +10,7 @@ modules:
   - sdk
   - protocol
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0070-agent-protocol-v1-boundaries.md
   - docs/adr/0071-headless-app-server-and-sdk-lifecycle.md
   - docs/adr/0072-durable-interaction-and-pull-live-stream.md
@@ -60,6 +61,7 @@ supersedes: []
 - [`cli._preflight_request`](../../src/harnessix/product_ui/cli.py)让启动预检同时检查状态目录下`runtime`里已有数据的格式。`harnessix code`与`harnessix exec`未通过时，[`startup_failure_text`](../../src/harnessix/product_ui/startup_failure.py)显示标题“状态目录里有旧版本写入的数据”与说明（较早版本写入，当前版本不能读取也不能导出，原数据没有被改动；用旧版本`harnessix data export`导出，再清理或用`--state-directory`换目录），并附一行“清理命令（会删除这个工作区的全部会话数据）：”加上`data_delete_command`拼出的完整命令：Windows按`subprocess.list2cmdline`、其他平台按`shlex.join`加引号，启动时显式给过`--state-directory`就带上它。界面不打开，服务端不启动。配置由其他版本写入时标题为“配置文件来自其他版本的 Harnessix”（修复动作`regenerate_config`）。
 - [`data_cli`](../../src/harnessix/product_ui/data_cli.py)的`export`与`diagnostics`在确认工作区没被占用之后、启动服务端之前只读检查，有旧数据时以JSON报告`product_state_version_unsupported`（诊断里记为`threads_error`，预检部分同样列出失败项）；`delete`不读取数据，照样能清理这样的目录。
 - F1任务失败帮助（[`error_help._TURN_HELP`](../../src/harnessix/product_ui/error_help.py)）新增`workspace_patch_recorded_by_old_version`：“这次修改由旧版本记录，不能回滚”，给出用`git diff`查看并手动还原的办法。
+- 删除只为较早会话存在的界面分支：状态`waiting_action`（状态栏文字、活动指示、可取消与可补充说明的状态集合）、“进程”与“上下文已压缩”两种对话行、单文件修改审批（`approval_type=patch`）与它的`INLINE`证据；“自动接受修改”只认整组修改（`patch_batch`）。
 
 ## 当前增量：批准已过期时说明原因（ADR 0142第2版）
 
@@ -331,7 +333,7 @@ supersedes: []
 
 ## 当前增量：运行中的动态指示（0.10.0b8）
 
-- 用户反馈：模型思考或整段生成写文件内容时，界面几十秒只有静止的“思考中”，看起来像卡住（百炼qwen3.8实测流中静默13～27秒）。[`ActivityIndicator`](../../src/harnessix/product_ui/activity_indicator.py)位于对话与状态栏之间，只在Agent自己运行（accepted、preparing_context、calling_model、executing_tools、waiting_action、finalizing、cancelling）时显示一行“⠹ 思考中 · 已运行 23 秒”；当前步骤已收到正文时显示“生成回复中”。等待审批或回答时隐藏，因为那时在等人。定时器每0.12秒只更新这一行，不重绘对话；计时从界面第一次看到这一轮开始。
+- 用户反馈：模型思考或整段生成写文件内容时，界面几十秒只有静止的“思考中”，看起来像卡住（百炼qwen3.8实测流中静默13～27秒）。[`ActivityIndicator`](../../src/harnessix/product_ui/activity_indicator.py)位于对话与状态栏之间，只在Agent自己运行（accepted、preparing_context、calling_model、executing_tools、finalizing、cancelling）时显示一行“⠹ 思考中 · 已运行 23 秒”；当前步骤已收到正文时显示“生成回复中”。等待审批或回答时隐藏，因为那时在等人。定时器每0.12秒只更新这一行，不重绘对话；计时从界面第一次看到这一轮开始。
 - 模型思考内容（`reasoning_content`）目前在模型适配器里被丢弃，界面看不到；实时显示思考过程需要从适配器、运行时到协议逐层增加临时事件，列为下一步。
 
 ## 当前增量：改配置后启动时的切换前提（0.10.0b8）
@@ -654,13 +656,11 @@ Thread列表逐页读取，每页最多200项，总量上限1000项，并检测�
 ```mermaid
 stateDiagram-v2
     [*] --> not_required: 非变更审批
-    [*] --> inline: 单文件Patch公开参数
     [*] --> required: Diff Artifact待读取
     required --> ready: 分页与摘要全部通过
     required --> unavailable: 超时或完整性失败
     unavailable --> required: 用户显式重开并重试
     ready --> [*]: 提交决定或身份变化
-    inline --> [*]: 提交决定或身份变化
     not_required --> [*]: 提交决定或身份变化
 ```
 
@@ -813,8 +813,7 @@ sequenceDiagram
 ```
 
 Artifact完整读取最多50页、每页200条并受5秒绝对时限约束。任何引用变化、游标停滞、换行、记录数、字节数或摘要
-不一致都会形成稳定`UNAVAILABLE`证据，且在`prepare_command`之前返回。单文件Patch使用同一公开Tool Call的完整参数作为
-Inline证据；Batch Patch没有Artifact时失败关闭。Escape只关闭Modal，不分配Command ID。
+不一致都会形成稳定`UNAVAILABLE`证据，且在`prepare_command`之前返回。Batch Patch没有Artifact时失败关闭。Escape只关闭Modal，不分配Command ID。
 
 ### 6.6 Question、Steer、Cancel与Quit
 
@@ -896,7 +895,7 @@ Thread；任何发送前校验错误只发布稳定Notice，不生成通用字�
 | `TurnBinding` | `thread_id`、`turn_id` | Cancel/Steer必须与当前Turn逐字段相等 |
 | `ApprovalBinding` | Turn字段、`call_id`、`approval_id`、`fingerprint` | Approval提交前复核五项身份，不重新计算Fingerprint |
 | `QuestionBinding` | Turn字段、`call_id`、`question_id` | 已回答、错Call或新Turn全部拒绝 |
-| `ApprovalEvidence` | binding、status、artifact、text、sha256、records、error | 仅内存；批准准入只接受`not_required/inline/ready` |
+| `ApprovalEvidence` | binding、status、artifact、text、sha256、records、error | 仅内存；批准准入只接受`not_required/ready` |
 | `UsageCostView` | input/output/total/max token、cost status/reason | 费用固定`unknown/price_not_exposed` |
 | `pending_approval` | 当前`ProductViewState` | 只接受唯一未决请求及唯一配对Tool Call，歧义失败关闭 |
 | `pending_question` | 当前`ProductViewState` | 过滤已回答请求后必须唯一，歧义失败关闭 |
@@ -995,13 +994,13 @@ tui-{client_instance_id.hex}-{base36(sequence)}
 | 字段 | 类型/上限 | 来源 | 安全与持久化语义 |
 |---|---|---|---|
 | `ApprovalBinding.fingerprint` | 64位小写十六进制 | 公开Approval Item | 完整提交，UI可缩略；不持久化副本 |
-| `PendingApproval.arguments_json` | 规范排序JSON | 配对公开Tool Call | 只用于显示和单文件Patch Inline证据，不写Client State |
-| `ApprovalEvidence.text` | UTF-8，受Artifact 1 MiB上限 | 完整Artifact或公开参数 | 只在内存，不进入Notice、日志或状态文件 |
+| `PendingApproval.arguments_json` | 规范排序JSON | 配对公开Tool Call | 只用于显示，不写Client State |
+| `ApprovalEvidence.text` | UTF-8，受Artifact 1 MiB上限 | 完整Artifact | 只在内存，不进入Notice、日志或状态文件 |
 | `ApprovalEvidence.error_code` | 稳定码或空 | 查询与完整性分类 | 不含异常正文、路径或Artifact内容 |
 | `PendingQuestion.options` | 有序字符串Tuple | 公开Question Item | 数字只在Screen映射为实际文本 |
 | `SteerTurnIntent.text` | 1～协议文本上限 | 用户输入 | 仅通过命令发送，不写Client State |
 
-`ApprovalEvidenceStatus`为`not_required`、`inline`、`required`、`ready`、`unavailable`。`required`表示存在完整公开
+`ApprovalEvidenceStatus`为`not_required`、`required`、`ready`、`unavailable`。`required`表示存在完整公开
 Artifact引用但尚未读取；`ready`必须同时满足引用逐页相等、记录数、字节数和SHA-256；`unavailable`永远不能批准。
 
 ### 8.6 Usage与Cost
@@ -1098,7 +1097,7 @@ close(deadline):
 load_approval_evidence(current_view, original_binding):
     pending = derive exactly one pending approval and paired public tool call
     require pending.binding == original_binding
-    if no artifact: return inline/not_required/unavailable by approval type
+    if no artifact: return not_required/unavailable by approval type
     within one 5-second absolute deadline and one execute_query lock:
         for at most 50 pages with limit 200:
             require page.reference == original reference
@@ -1352,6 +1351,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 86 | ADR 0200删除兼容 | 2026-11-30 | 删除`waiting_action`、进程状态与上下文压缩对话行、单文件修改审批与`INLINE`证据 |
 | 85 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 配置只按v2读取，去掉未包装v1结果的类型分支；v1配置提示“配置文件来自其他版本的 Harnessix”；`install_provider_extra`、`install_tui_extra`与`tui_dependency_missing`的说明改为重新安装harnessix；顶层`harnessix config`帮助改为“诊断产品配置” |
 | 84 | ADR 0200增量 | 2026-11-30 | `code`与`exec`遇到旧版本数据时显示说明与完整清理命令；`data export/diagnostics`启动服务端前以JSON报告`product_state_version_unsupported`；F1新增旧版本修改不能回滚的帮助 |
 | 83 | ADR 0142第2版增量 | 2026-11-30 | 批准已过期（`execution_plan_stale`，含升级前批准的计划）时对话区写明原因：工作区文件、Harnessix 版本或沙箱与容器环境变化，Agent 会重新发起 |

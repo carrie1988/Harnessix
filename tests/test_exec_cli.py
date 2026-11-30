@@ -46,7 +46,6 @@ def _request(approval_type: str) -> PublicApprovalRequestContent:
         ("manual", "patch_batch", "apply_patch_batch", None),
         ("manual", "process", "exec_command.workspace", None),
         ("auto-edit", "patch_batch", "apply_patch_batch", "approved"),
-        ("auto-edit", "patch", "apply_patch", "approved"),
         ("auto-edit", "process", "exec_command.workspace", None),
         ("auto", "process", "exec_command.workspace", "approved"),
         ("auto", "process", "run_profile.public-tests", "approved"),

@@ -48,11 +48,7 @@ def _approval_review(status: ApprovalEvidenceStatus, text: str = "") -> Approval
         pending,
         evidence,
         approve_allowed=status
-        in {
-            ApprovalEvidenceStatus.INLINE,
-            ApprovalEvidenceStatus.NOT_REQUIRED,
-            ApprovalEvidenceStatus.READY,
-        },
+        in {ApprovalEvidenceStatus.NOT_REQUIRED, ApprovalEvidenceStatus.READY},
     )
 
 
