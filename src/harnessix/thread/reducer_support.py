@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
@@ -43,6 +45,19 @@ def effect_origin_is_recovery(content: ToolResultContent) -> bool:
         or (content.patch_batch is not None and content.patch_batch.origin == "recovery")
         or (content.trusted_action is not None and content.trusted_action.origin == "recovery")
     )
+
+
+def has_unknown_effect(items: Iterable[Item]) -> bool:
+    """items里是否有效果未知（outcome=unknown）的Tool Result；这样的Turn不能算完成，也不能重试。"""
+    return any(
+        isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
+        for item in items
+    )
+
+
+def before_turn_deadline(turn: Turn, moment: datetime) -> bool:
+    """moment是否早于Turn的时间预算截止点（创建时间加`budget.timeout_seconds`）。"""
+    return moment < turn.created_at + timedelta(seconds=turn.budget.timeout_seconds)
 
 
 def get_turn(thread: Thread, turn_id: UUID) -> Turn:
