@@ -382,12 +382,6 @@ class WorkspacePatchTransactionPlanner:
         在审批前调用：把Route冻结的补丁物化为同ID的Workspace事务并保存为`prepared`。
         只读工作区，不写任何Workspace文件。已有同ID的事务时核对后直接返回。
 
-        Args:
-            route: Router冻结的计划。
-            proposal: 模型提交的补丁，必须就是Route里冻结的参数。
-            checkpoint: 规划期间调用的取消与期限检查；它抛出的异常原样传出，此时不保存事务。
-                `None`表示只受规划读取期限（`ACTION_PLANNING_READ_TIMEOUT_SECONDS`）约束。
-
         流程：
         1. 核对Route属于内置补丁且冻结的参数与资源能由`proposal`重新推出。
         2. 已有同ID事务时核对它仍绑定这条Route与补丁，直接返回（幂等重放，不重新读工作区）。
@@ -395,6 +389,13 @@ class WorkspacePatchTransactionPlanner:
         4. 按Route快照代际规划事务（`prepare_action_workspace_transaction`）。
         5. 保存前、保存后各核对一次事务与Route、补丁一致，返回保存的记录。
         第3、4步只读工作区；确定性拒绝转换为带来源标记的规划期错误，交模型改正后重发。
+        第5步保存失败时，已写入CAS的Blob保留，事务记录不存在。
+
+        Args:
+            route: Router冻结的计划。
+            proposal: 模型提交的补丁，必须就是Route里冻结的参数。
+            checkpoint: 规划期间调用的取消与期限检查；它抛出的异常原样传出，此时不保存事务。
+                `None`表示只受规划读取期限（`ACTION_PLANNING_READ_TIMEOUT_SECONDS`）约束。
 
         Returns:
             与Route同ID、状态为`prepared`的事务记录（重放时是已有的记录）。
@@ -403,7 +404,8 @@ class WorkspacePatchTransactionPlanner:
             KernelError: `delivery_action_mismatch`补丁、Route与事务不是同一件事。
                 可由模型改正的确定性拒绝以`workspace_patch_errors`里的三类错误抛出，并带上出错
                 的files下标：`expected_sha256`与当前内容不符、某一项不产生变化、目标存在性与
-                操作不符、编辑锚点找不到等；规划超时是`workspace_patch_preparation_timeout`。
+                操作不符、编辑无法应用（`PLANNER_EDIT_REJECTIONS`里的错误码）、replace内容过短；
+                规划超时是`workspace_patch_preparation_timeout`。
                 其余见`prepare_workspace_transaction`与Store的`save`。
         """
 
