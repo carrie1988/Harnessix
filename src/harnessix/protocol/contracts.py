@@ -163,10 +163,11 @@ class ClientInfo(ProtocolModel):
 
 # 连接级资源上限。客户端在握手时提出期望值，服务端逐字段取双方较小者作为生效值，
 # 在`InitializeResult`里返回。
-# 生效值的实际约束范围：`max_message_bytes`约束握手之后的每一帧入站与出站消息；
-# `max_pending_requests`与`max_outbound_messages`在握手前已按服务端配置值建立并发信号量与出站队列，
-# 客户端提出的更小值不会缩小它们；`max_replay_events`由客户端（SDK、
-# 终端界面）用来限制自己请求的`limit`，服务端按请求的`limit`执行。
+# 生效值在stdio传输里的约束方式：`max_message_bytes`约束握手之后每一帧的入站解码与出站检查；
+# `max_pending_requests`在握手完成后用来建立并发信号量，限制同时处理的请求数；
+# `max_outbound_messages`限制出站队列里排队的帧数（队列的物理容量在握手前按服务端配置值建立，
+# 握手后按生效值限制排队）；`max_replay_events`由客户端（SDK、终端界面）用来限制自己请求的`limit`，
+# 服务端按请求的`limit`执行。
 class ProtocolLimits(ProtocolModel):
     # 单帧（一行JSON）的最大字节数，请求与响应共用。
     max_message_bytes: int = Field(default=1_048_576, ge=4096, le=8_388_608, strict=True)
