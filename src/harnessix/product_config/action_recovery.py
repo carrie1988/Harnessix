@@ -27,6 +27,14 @@ from harnessix.trusted_actions.store import SQLiteActionAuditStore
 
 @dataclass(frozen=True, slots=True)
 class _SessionActionReferences:
+    """全部会话里对Action的引用，供恢复扫描与Audit、Artifact两边对照。
+
+    Attributes:
+        plan_ids: 审批请求或Action结果里出现过的计划标识。
+        review_call_ids: 带审批请求的调用标识，对应审批Diff Artifact。
+        output_call_ids: 带Action结果的调用标识，对应命令输出Artifact。
+    """
+
     plan_ids: frozenset[UUID]
     review_call_ids: frozenset[UUID]
     output_call_ids: frozenset[UUID]
@@ -41,7 +49,27 @@ async def scan_product_action_recovery(
     supervisor: ProductProcessSupervisor | None,
     fence: ActionRuntimeFence,
 ) -> ActionRecoveryScanReport:
-    """扫描Plan/Audit、Session、Process和Artifact；不会重放任何Action效果。"""
+    """扫描Plan/Audit、Session、Process和Artifact；不会重放任何Action效果。
+
+    扫描有两处写入：Audit里有Route而执行计划库缺少对应计划时，补存该计划；Process Owner里还有
+    未终结的Lease、却没有处于运行、未知或对账中的命令Route与之对应时，对该Lease对账，使它
+    收敛到终态。其余只计数：计划内容不一致、会话引用了不存在的Route、产品Route没有会话引用、
+    没有会话引用的审批与输出Artifact、仍然活动及已过期的操作。
+
+    Args:
+        plans: 执行计划库。
+        audit: Action审计库，Route的事实来源。
+        sessions: 会话库；扫描遍历其中全部会话。
+        artifacts: Artifact库。
+        supervisor: Process Owner；没有命令Profile时为None，跳过Process核对。
+        fence: 本次启动取得的Action Runtime所有权，它的代次写入报告。
+
+    Returns:
+        带摘要的完整性汇总，只有计数；是否据此拒绝启动由调用方决定。
+
+    Raises:
+        KernelError: 读取各库时除“计划不存在”以外的错误原样抛出。
+    """
 
     routes = audit.routes()
     repaired = 0
@@ -124,6 +152,7 @@ async def scan_product_action_recovery(
 async def _session_action_references(
     sessions: SQLiteSessionStore,
 ) -> _SessionActionReferences:
+    """遍历全部会话的Turn（以及Fork继承的快照）收集对Action的引用。"""
     plan_ids: set[UUID] = set()
     review_calls: set[UUID] = set()
     output_calls: set[UUID] = set()

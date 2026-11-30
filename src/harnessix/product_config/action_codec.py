@@ -29,7 +29,12 @@ from harnessix.sandbox.native_probe import probe_native_sandbox
 
 
 def decode_product_action_config_bytes(body: bytes) -> ProductActionConfigV1:
-    """严格解析单一v1 Action配置；错误只暴露稳定、脱敏代码。"""
+    """严格解析单一v1 Action配置；错误只暴露稳定、脱敏代码。
+
+    Raises:
+        KernelError: `product_action_config_size`，正文为空、含NUL或超过字节上限；
+            `product_action_config_invalid`，JSON不合法、版本不受支持或内容不符合合同。
+    """
 
     try:
         text, raw = decode_bounded_config_json(body)
@@ -73,7 +78,13 @@ def product_action_config_snapshot(
     source_kind: ProductActionConfigSource = "builtin",
     source_bytes: bytes | None = None,
 ) -> ProductActionConfigSnapshot:
-    """从已验证配置构造来源绑定快照；内建来源使用规范JSON作为源字节。"""
+    """从已验证配置构造来源绑定快照；内建来源使用规范JSON作为源字节。
+
+    Args:
+        config: Action配置；会重新校验一遍。
+        source_kind: 配置来自内建还是文件。
+        source_bytes: 配置文件的原始字节，`source_sha256`据此计算；None时用配置的规范JSON。
+    """
 
     checked = ProductActionConfigV1.model_validate_json(config.model_dump_json(warnings="error"))
     body = (
@@ -99,6 +110,18 @@ def load_product_action_config(
 
     用户入口显式请求零配置时，内建配置按本机沙箱能力自动包含命令工具（ADR 0111第2.2节）；
     其余启动（程序化与评测）保持原内建配置。
+
+    Args:
+        path: Action配置文件；None表示使用内建配置。
+        zero_config: 没有配置文件时，是否按本机能力生成带命令工具的配置。
+        environ: 零配置探测Shell所用的环境；None表示进程环境。
+        sandbox_probe: 探测本机沙箱能力的函数，测试时替换。
+
+    Raises:
+        KernelError: 读取文件失败时是`product_action_config_size`、
+            `product_action_config_unavailable`（含文件不存在）、
+            `product_action_config_permissions`或`product_action_config_changed`；
+            解析失败见`decode_product_action_config_bytes`。
     """
 
     if path is None:

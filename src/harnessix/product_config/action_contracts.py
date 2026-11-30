@@ -26,10 +26,15 @@ from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import PlatformKind
 
 ActionCapabilityKind = Literal["artifact", "workspace_patch", "process_profile"]
+# verified：能力已探测通过，对应工具提供给模型；omitted：没有提供，原因见reason_code。
 ActionCapabilityStatus = Literal["verified", "omitted"]
+# 模型可以给容器Profile的固定命令追加什么：none什么都不能加；bounded_test_selector只能加受限的
+# 相对测试选择器；shell_command由模型给出整条Shell命令（此时Profile固定的程序必须是Shell）。
 SelectorPolicy = Literal["none", "bounded_test_selector", "shell_command"]
+# Action配置的来源：builtin是程序内建（含零配置生成），file是用户提供的配置文件。
 ProductActionConfigSource = Literal["builtin", "file"]
 ProductActionConfigOperation = Literal["loaded", "activated"]
+# 镜像的两种不可变引用：本机镜像ID（sha256:…），或仓库摘要（名称@sha256:…）。
 ProductProcessImageReferenceType = Literal["local_image_id", "repo_digest"]
 # 原生进程后端：外部边界（ADR 0121）、本机沙箱（ADR 0111）与逐条批准的沙箱外命令（ADR 0113）。
 NativeProcessBackend = Literal["external_boundary", "seatbelt", "bubblewrap", "host"]
@@ -50,6 +55,7 @@ def _single_line(value: str) -> str:
 
 
 def _bounded_arguments(value: tuple[str, ...]) -> tuple[str, ...]:
+    """Profile固定参数的边界：每项是非空单行字符串，不含NUL，UTF-8不超过4096字节。"""
     if any(
         type(item) is not str
         or not item
@@ -64,6 +70,11 @@ def _bounded_arguments(value: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def product_process_image_reference_type(image: str) -> ProductProcessImageReferenceType:
+    """判断镜像引用是本机镜像ID还是仓库摘要。
+
+    Raises:
+        ValueError: 两者都不是，例如按标签引用；Profile只接受不可变的SHA-256引用。
+    """
     if re.fullmatch(_LOCAL_IMAGE_ID, image):
         return "local_image_id"
     if re.fullmatch(_REPOSITORY_IMAGE_DIGEST, image):
@@ -119,11 +130,13 @@ class ProductProcessProfile(ProductConfigContract):
     @field_validator("version", "description", "container_engine")
     @classmethod
     def bounded_single_line(cls, value: str) -> str:
+        """版本、说明与引擎路径必须是非空的单行文本。"""
         return _single_line(value)
 
     @field_validator("container_engine")
     @classmethod
     def absolute_engine(cls, value: str) -> str:
+        """容器引擎按宿主绝对路径指定，不经PATH查找。"""
         if not Path(value).is_absolute():
             raise ValueError("Container Engine必须是宿主绝对路径")
         return value
@@ -131,11 +144,13 @@ class ProductProcessProfile(ProductConfigContract):
     @field_validator("arguments")
     @classmethod
     def bounded_arguments(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """固定参数逐项符合长度与字符边界。"""
         return _bounded_arguments(value)
 
     @field_validator("secret_refs")
     @classmethod
     def canonical_secrets(cls, value: tuple[SecretReference, ...]) -> tuple[SecretReference, ...]:
+        """凭据引用按（名称，版本）排序且唯一。"""
         identities = [(item.name, item.version) for item in value]
         if identities != sorted(identities) or len(set(identities)) != len(identities):
             raise ValueError("Process Profile Secret引用必须排序且唯一")
@@ -143,6 +158,11 @@ class ProductProcessProfile(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_profile(self) -> Self:
+        """核对容器Profile各字段之间的约束，以及摘要与内容相符。
+
+        要求：无网络；持久依赖目录只给通用命令Profile且不与凭据注入并用；通用命令Profile固定
+        POSIX Shell加`-c`或`-lc`；tmpfs小于内存上限；容器内工作区路径与环境预设合规。
+        """
         if self.network_mode != "none":
             raise ValueError("Product Action v1只允许无网络Process Profile")
         if self.persistent_dependencies and self.selector_policy != "shell_command":
@@ -168,6 +188,7 @@ class ProductProcessProfile(ProductConfigContract):
 
 
 def product_process_profile_digest(profile: ProductProcessProfile) -> str:
+    """容器Profile除`profile_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         profile.model_dump(mode="json", exclude={"profile_sha256"}, warnings="error")
     )
@@ -196,6 +217,13 @@ def build_product_process_profile(
     workspace_mode: Literal["read_only", "snapshot"] = "read_only",
     environment: tuple[tuple[str, str], ...] = (),
 ) -> ProductProcessProfile:
+    """按给定字段生成带摘要的容器Profile；环境预设按名称排序后写入，其余字段原样。
+
+    各参数的含义与取值范围见`ProductProcessProfile`的同名字段。
+
+    Raises:
+        pydantic.ValidationError: 字段或字段间的约束不满足。
+    """
     candidate = ProductProcessProfile.model_construct(
         _fields_set=None,
         profile_id=profile_id,
@@ -254,15 +282,18 @@ class ProductNativeProcessProfile(ProductConfigContract):
     @field_validator("version", "description")
     @classmethod
     def bounded_single_line(cls, value: str) -> str:
+        """版本与说明必须是非空的单行文本。"""
         return _single_line(value)
 
     @field_validator("arguments")
     @classmethod
     def bounded_arguments(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """固定参数逐项符合长度与字符边界。"""
         return _bounded_arguments(value)
 
     @model_validator(mode="after")
     def valid_profile(self) -> Self:
+        """程序与参数是该后端允许的固定Shell，环境预设与沙箱专属字段合规，摘要与内容相符。"""
         if not fixed_shell(self.program, self.arguments, self.backend):
             raise ValueError(
                 "Command Profile必须固定POSIX Shell及-c/-lc，或沙箱外PowerShell及固定参数"
@@ -298,6 +329,7 @@ def _native_scope_problem(profile: ProductNativeProcessProfile) -> str | None:
 
 
 def product_native_process_profile_digest(profile: ProductNativeProcessProfile) -> str:
+    """原生Profile除`profile_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         profile.model_dump(mode="json", exclude={"profile_sha256"}, warnings="error")
     )
@@ -318,6 +350,13 @@ def build_product_native_process_profile(
     write_roots: tuple[str, ...] = (),
     allow_workspace_env_files: bool = False,
 ) -> ProductNativeProcessProfile:
+    """按给定字段生成带摘要的原生Profile；环境预设排序、额外可写目录去重排序后写入。
+
+    各参数的含义与取值范围见`ProductNativeProcessProfile`的同名字段。
+
+    Raises:
+        pydantic.ValidationError: 字段或字段间的约束不满足。
+    """
     candidate = ProductNativeProcessProfile.model_construct(
         _fields_set=None,
         profile_id=profile_id,
@@ -356,6 +395,7 @@ class ProductActionConfigV1(ProductConfigContract):
 
     @model_validator(mode="after")
     def canonical_config(self) -> Self:
+        """两类Profile各按标识排序且唯一，彼此之间标识也不重复，摘要与内容相符。"""
         for profiles in (self.process_profiles, self.native_process_profiles):
             identities = [item.profile_id for item in profiles]
             if identities != sorted(identities) or len(set(identities)) != len(identities):
@@ -370,6 +410,7 @@ class ProductActionConfigV1(ProductConfigContract):
 
 
 def product_action_config_digest(config: ProductActionConfigV1) -> str:
+    """Action配置除`config_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         config.model_dump(mode="json", exclude={"config_sha256"}, warnings="error")
     )
@@ -381,6 +422,13 @@ def build_product_action_config(
     process_profiles: tuple[ProductProcessProfile, ...] = (),
     native_process_profiles: tuple[ProductNativeProcessProfile, ...] = (),
 ) -> ProductActionConfigV1:
+    """生成带摘要的Action配置；不带参数时是只开启工作区Patch、没有命令Profile的内建配置。
+
+    两组Profile须已各按标识排序，本函数不排序。
+
+    Raises:
+        pydantic.ValidationError: Profile未排序、标识重复或不满足合同。
+    """
     candidate = ProductActionConfigV1.model_construct(
         _fields_set=None,
         workspace_patch_enabled=workspace_patch_enabled,
@@ -408,6 +456,7 @@ class ProductActionConfigSnapshot(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_snapshot(self) -> Self:
+        """快照的config_sha256必须等于配置自身的规范摘要。"""
         if self.config_sha256 != product_action_config_digest(self.config):
             raise ValueError("Product Action配置快照摘要不一致")
         return self
@@ -429,6 +478,7 @@ class ProductActionConfigAuditEvent(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_event(self) -> Self:
+        """链位置与前驱摘要一致，`loaded`事件不带切换前的活动配置，摘要与内容相符。"""
         if (
             (self.sequence == 1) != (self.previous_digest is None)
             or (self.operation == "loaded" and self.previous_active_sha256 is not None)
@@ -439,6 +489,7 @@ class ProductActionConfigAuditEvent(ProductConfigContract):
 
 
 def product_action_config_audit_event_digest(event: ProductActionConfigAuditEvent) -> str:
+    """Action配置审计事件除`digest`外全部内容的规范摘要。"""
     return canonical_digest(event.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
@@ -464,6 +515,7 @@ class ProductActionStartupRecoveryReport(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_report(self) -> Self:
+        """各计数相互一致：对账结果之和等于对账数，各分项不超过扫描总数，摘要与内容相符。"""
         terminal = self.succeeded_routes + self.failed_routes + self.manual_intervention_routes
         if (
             self.interrupted_routes > self.scanned_routes
@@ -479,6 +531,7 @@ class ProductActionStartupRecoveryReport(ProductConfigContract):
 def product_action_startup_recovery_report_digest(
     report: ProductActionStartupRecoveryReport,
 ) -> str:
+    """启动恢复报告除`report_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         report.model_dump(
             mode="json",
@@ -507,6 +560,7 @@ class ProductActionCapabilityEvidence(ProductConfigContract):
 
     @model_validator(mode="after")
     def complete_evidence(self) -> Self:
+        """verified必须带Binding与执行器两个摘要、omitted都不带；有效期为正且不超过10分钟。"""
         verified = self.status == "verified"
         if (
             verified != (self.binding_digest is not None)
@@ -520,6 +574,7 @@ class ProductActionCapabilityEvidence(ProductConfigContract):
 
 
 def product_action_capability_digest(evidence: ProductActionCapabilityEvidence) -> str:
+    """能力证据除`evidence_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         evidence.model_dump(mode="json", exclude={"evidence_sha256"}, warnings="error")
     )
@@ -537,6 +592,23 @@ def build_product_action_capability(
     probed_at: datetime | None = None,
     ttl_seconds: int = 300,
 ) -> ProductActionCapabilityEvidence:
+    """生成一条带摘要、带有效期的能力证据。
+
+    Args:
+        capability_id: 能力标识，即对应工具的名称。
+        kind: 能力种类。
+        status: 已验证或省略。
+        reason_code: 结论的原因码；已验证时为`verified`。
+        platform: 探测所在的平台。
+        binding_digest: 工具Binding的摘要；仅已验证时提供。
+        executor_evidence_digest: 执行器探测证据的摘要；仅已验证时提供。
+        probed_at: 探测时间；None表示现在。
+        ttl_seconds: 证据有效期，1到600秒。
+
+    Raises:
+        ValueError: `ttl_seconds`越界。
+        pydantic.ValidationError: 状态与两个摘要的有无不相符。
+    """
     if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= 600:
         raise ValueError("Product Action能力证据TTL必须为1至600秒")
     now = probed_at or utc_now()
@@ -572,6 +644,7 @@ class ProductActionCapabilityReport(ProductConfigContract):
 
     @model_validator(mode="after")
     def canonical_report(self) -> Self:
+        """能力按标识排序且唯一，报告生成时刻落在每条证据的有效期内，摘要与内容相符。"""
         identities = [item.capability_id for item in self.capabilities]
         if identities != sorted(identities) or len(set(identities)) != len(identities):
             raise ValueError("Product Action能力必须排序且唯一")
@@ -586,6 +659,7 @@ class ProductActionCapabilityReport(ProductConfigContract):
 
 
 def product_action_capability_report_digest(report: ProductActionCapabilityReport) -> str:
+    """能力报告除`report_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         report.model_dump(mode="json", exclude={"report_sha256"}, warnings="error")
     )
@@ -597,6 +671,16 @@ def build_product_action_capability_report(
     *,
     created_at: datetime | None = None,
 ) -> ProductActionCapabilityReport:
+    """把一组能力证据汇成绑定到该Action配置的带摘要报告。
+
+    Args:
+        config: 证据所针对的Action配置；报告记下它的摘要。
+        capabilities: 能力证据，须已按能力标识排序。
+        created_at: 报告时间；None表示现在。
+
+    Raises:
+        pydantic.ValidationError: 证据未排序、重复，或报告时间不在某条证据的有效期内。
+    """
     candidate = ProductActionCapabilityReport.model_construct(
         _fields_set=None,
         config_sha256=config.config_sha256,

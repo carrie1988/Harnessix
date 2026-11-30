@@ -44,23 +44,35 @@ from .action_contracts import (
     product_process_image_reference_type,
 )
 
+# 运行探测命令的函数：（argv，超时秒数）到已完成的进程；测试用它换掉真实的容器引擎。
 ProfileProbeRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[str]]
 _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+# 一次`image inspect`的时限。
 _IMAGE_PROBE_TIMEOUT_SECONDS = 15.0
 _IMAGE_INSPECT_FORMAT = "[{{json .Id}},{{json .RepoDigests}}]"
 
 
 def process_tool_name(profile_id: str, selector_policy: SelectorPolicy = "none") -> str:
+    """容器Profile对应的模型工具名。
+
+    通用命令Profile是`exec_command.<id>`，其余是`run_profile.<id>`。
+    """
     prefix = "exec_command" if selector_policy == "shell_command" else "run_profile"
     return f"{prefix}.{profile_id}"
 
 
 def process_executor_id(profile: ProductProcessProfile) -> str:
+    """容器Profile在Binding里的执行器标识。
+
+    通用命令Profile是`product.command-profile.<id>`，其余是`product.process-profile.<id>`。
+    启动恢复按这两个前缀识别命令类Route，改动格式会让已有的在途Route无法归类。
+    """
     prefix = "command-profile" if profile.selector_policy == "shell_command" else "process-profile"
     return f"product.{prefix}.{profile.profile_id}"
 
 
 def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """运行一条探测命令；环境只有系统默认PATH，不继承进程环境。"""
     return subprocess.run(
         argv,
         capture_output=True,
@@ -72,6 +84,7 @@ def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProce
 
 
 def _engine(path: Path) -> ContainerEngineKind:
+    """按可执行文件名认出容器引擎；只支持docker与podman，否则报`container_engine_unsupported`。"""
     name = path.name.casefold()
     if name.endswith(".exe"):
         name = name[:-4]
@@ -85,6 +98,11 @@ def _attest_image(
     image: str,
     runner: ProfileProbeRunner,
 ) -> str:
+    """向容器引擎核实镜像确实以Profile声明的不可变引用存在于本机，返回核实事实的摘要。
+
+    按镜像ID引用时，引擎报告的ID必须就是它；按仓库摘要引用时，它必须在引擎报告的仓库摘要里。
+    任何一步失败都报`container_image_unavailable`；不拉取镜像。
+    """
     try:
         reference_type = product_process_image_reference_type(image)
         completed = runner(
@@ -138,6 +156,10 @@ def _attest_image(
 
 
 def _probe_secrets(profile: ProductProcessProfile, provider: SecretProvider) -> None:
+    """确认Profile声明的每份凭据现在可解析、版本没变，且名称可以直接用作环境变量名。
+
+    读出的凭据只用于核对，随即清零。
+    """
     for reference in profile.secret_refs:
         if _ENVIRONMENT_NAME.fullmatch(reference.name) is None:
             raise KernelError("secret_target_invalid", "Process Profile Secret不能作为环境变量")
@@ -279,6 +301,7 @@ def _attested_product_process_profile(
 
 
 def _profile_probe_reason(error: KernelError) -> str:
+    """把探测过程的错误码归并成能力报告里稳定的省略原因码；未列出的一律是`profile_probe_failed`。"""
     reasons = {
         "container_engine_unsupported": "container_engine_unsupported",
         "sandbox_unavailable": "container_unavailable",
@@ -304,7 +327,17 @@ def probe_product_process_profile_attestation(
     *,
     probe_runner: ProfileProbeRunner | None = None,
 ) -> ProductProcessProfileAttestationResult:
-    """为Doctor执行无状态只读证明，不创建Lease Store或启动容器。"""
+    """为Doctor执行无状态只读证明，不创建Lease Store或启动容器。
+
+    会运行容器引擎的命令行（引擎探测与`image inspect`）并解析一次凭据；任何一步失败都不抛出，
+    结果里给出省略原因码。
+
+    Args:
+        profile: 要证明的容器Profile。
+        owner_capability: Process Owner的能力探测结果；平台须与容器引擎一致。
+        secrets: 核对凭据版本的Secret Provider。
+        probe_runner: 运行探测命令的函数，测试时替换。
+    """
 
     try:
         attested = _attested_product_process_profile(
@@ -337,6 +370,17 @@ def probe_product_process_profile(
     """只有全部强能力证明成立才返回可执行Owner；失败不创建Host降级路径。
 
     快照模式Profile需要宿主快照目录；未提供时该Profile不可执行。
+
+    Args:
+        profile: 要探测的容器Profile。
+        supervisor: 本次启动的Process Owner；探测通过后命令都经它运行。
+        secrets: 核对凭据版本的Secret Provider。
+        probe_runner: 运行探测命令的函数，测试时替换。
+        inspect_runner: 容器命令构造器用的inspect函数，测试时替换。
+        snapshot_root: 存放工作区一次性快照的宿主目录。
+
+    Returns:
+        探测结果：通过时带可执行的Profile，否则只有省略原因码；探测失败不抛出。
     """
 
     attestation = probe_product_process_profile_attestation(
