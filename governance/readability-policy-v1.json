@@ -386,14 +386,6 @@
       "max_lines": 242,
       "max_decision_complexity": 95
     },
-    "harnessix.tools.argument_feedback:_expected_json_types": {
-      "max_lines": 26,
-      "max_decision_complexity": 21
-    },
-    "harnessix.tools.argument_feedback:_range_mismatches": {
-      "max_lines": 34,
-      "max_decision_complexity": 25
-    },
     "harnessix.tools.runtime:CodingToolRuntime": {
       "max_lines": 268,
       "max_decision_complexity": 0
