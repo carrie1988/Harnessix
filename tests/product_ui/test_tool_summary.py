@@ -82,6 +82,15 @@ def test_plan_updates_are_left_to_the_plan_lines() -> None:
             "A plan needs 1 to 8 steps; this one has 9.",
             "失败：参数无效，Agent 会调整后重试",
         ),
+        # 升级或工作区变化让批准失效：用户看到完整原因，不只看到模型侧的“工作区发生了变化”。
+        (
+            "execution_plan_stale",
+            "批准后、执行前工作区发生了变化，本次操作没有执行，没有产生任何改动；"
+            "请按当前内容重新发起这次操作（需要再次审批）",
+            "失败：批准已过期，没有执行：批准后工作区文件、Harnessix 版本"
+            "或沙箱与容器环境发生了变化，"
+            "Agent 会重新发起，需要你再批准一次",
+        ),
         # 目录拒绝的持久结果不变；给模型的英文反馈只在模型线协议视图里。
         (
             "unknown_tool",

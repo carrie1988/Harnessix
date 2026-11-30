@@ -1,10 +1,10 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: pending
 owners: [core]
-modules: [trusted_actions]
+modules: [trusted_actions, product_config]
 related_adrs:
   - docs/adr/0069-unified-coding-action-risk-route.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
@@ -15,12 +15,15 @@ related_tests:
   - tests/product_config/test_stale_approved_plan.py
   - tests/product_config/test_parent_closure_product_sdk.py
   - tests/product_config/test_server_and_cli.py
+  - tests/trusted_actions/test_plan_currency_check.py
+  - tests/product_config/test_upgraded_owner_stale_plan.py
 supersedes: []
 ---
 
 # ADR 0142 批准后过期的计划以确定失败结束
 
-- 状态：评审中
+- 状态：评审中。第2版（2026-11-30）：执行前复核扩展到计划冻结的执行事实（Owner实现、沙箱、环境），
+  见“修订（第2版）”
 - 日期：2026-11-12
 - 修订：[ADR 0069](0069-unified-coding-action-risk-route.md)的Route状态机（`ready`只能进入`running`）
 
@@ -73,3 +76,31 @@ Beta用户在0.10.0b20的真实仓库复测中报告（B20-02）：批准一个�
 - `ready → failed`是状态机的新增迁移。已有审计数据不受影响（旧数据里不存在这条迁移）；旧版本读取含这条迁移的
   审计链不会校验失败，因为迁移合法性只在写入时检查。
 - 四个原先断言“批准后来源变化→抛出／中断”的测试改为断言新的行为。
+
+## 修订（第2版，2026-11-30）：执行事实不再成立的计划同样在Claim之前结束
+
+### 背景
+
+0.10.0b64候选在247上复现（真实bwrap与终端界面）：b63规划的`host_command`停在待审批时界面被关掉，升级到b64后
+批准它，执行器报`native_process_plan_mismatch`。Process Owner的实现摘要按Owner源码字节与解释器身份计算
+（`posix_process_implementation_digest`与Windows同名函数），进入能力证据、沙箱Profile摘要与进程资源属性；
+b64改了这些源码，旧计划因此不再匹配。不再匹配本身是有意的（实现或解释器变化后旧计划不能执行），错的是发现的位置：
+执行器在Claim之后才核对，异常被归为`unexpected_write_error`，Route由`running`进入`unknown`，用户看到
+“操作结果无法确认”，命令其实没有运行。b63→b63、候选→候选、b62→b63都正常，只有跨越Owner源码变化的升级出现。
+
+### 决策
+
+1. 决策1的适用范围扩展：执行前复核发现**计划冻结的执行事实**（能力证据、沙箱绑定、进程资源属性、命令环境）已与
+   当前宿主证明不一致时，同样抛出`execution_plan_stale`，Route仍是`ready`时以`ready→failed`结束，不创建Operation，
+   不调用Executor。错误码、状态迁移、审计事件与公开结果都不变，没有新错误码、新字段或合同版本。
+2. 复核由Tool定义提供：`TrustedActionDefinition.verify_plan_current`（默认None），`_prepare_execution`在原有复核与
+   参数解码之后调用；它抛出的其他错误原样传出，Route不变。
+3. 产品的原生命令（`host_command`、Seatbelt、bubblewrap、外部边界）与容器命令注册这一复核。比较逻辑从执行器的
+   Route核对中拆出，两处共用同一个纯比较函数，不会分叉；执行器的核对保留为Claim之后的最后一道防线，行为不变。
+4. 给模型和用户的说明仍按错误码选择决策4的固定文本，本次不改。
+
+### 后果
+
+- 升级、更换解释器、沙箱后端或容器引擎变化、凭据轮换之后，此前已批准或待批准的命令以“未执行”的失败结束，
+  模型按当前证明重新发起，用户再批准一次；不再出现“结果无法确认”。macOS、Linux、Windows相同。
+- 决策4的说明写的是“工作区发生了变化”，对这类原因不够准确；能否在不增加错误码的前提下区分原因另行决定。

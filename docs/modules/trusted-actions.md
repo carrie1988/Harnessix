@@ -24,6 +24,8 @@ related_adrs:
   - docs/adr/0136-readable-tool-aliases-and-model-facing-feedback.md
   - docs/adr/0142-stale-approved-plan-fails-without-effect.md
 related_tests:
+  - tests/trusted_actions/test_plan_currency_check.py
+  - tests/product_config/test_upgraded_owner_stale_plan.py
   - tests/product_config/test_patch_key_certificate_files.py
   - tests/delivery/test_windows_short_names.py
   - tests/product_config/test_patch_protected_paths.py
@@ -57,6 +59,25 @@ supersedes: []
 ---
 
 # Trusted Actions模块设计
+
+## 当前增量：升级或宿主变化后过期的计划在Claim之前结束（ADR 0142第2版）
+
+- [`TrustedActionDefinition.verify_plan_current`](../../src/harnessix/trusted_actions/router.py)（默认None）：
+  `_prepare_execution`在原有复核与参数解码之后经`_current_plan_arguments`调用它，核对计划冻结的执行事实（能力证据、
+  沙箱绑定、进程资源属性、命令环境）仍是当前宿主证明的那一组。不一致时它抛出`execution_plan_stale`，
+  `_reject_stale_plan`照旧以`ready→failed`结束计划：没有Operation，不调用Executor，结果是确定的`failed`。
+  它抛出的其他错误原样传出，Route不变。没有新错误码、新状态迁移或合同字段。
+- 起因（0.10.0b63→b64候选，247上真实bwrap与终端界面）：b63规划的`host_command`停在待审批时界面被关掉，升级后批准。
+  Process Owner的实现摘要按Owner源码字节与解释器身份计算，进入能力证据、沙箱Profile摘要与进程资源属性；升级后它变了，
+  而此前只有执行器的`_validate_route`在Claim之后才发现，`native_process_plan_mismatch`被归为`unexpected_write_error`，
+  Route由`running`进入`unknown`，界面显示“操作结果无法确认”，命令其实没有运行。
+- 产品的原生命令（`host_command`、Seatbelt、bubblewrap、外部边界）与容器命令都注册了这一复核，见
+  [产品配置模块设计](product-config.md)；补丁、回滚、MCP与Skill不绑定Owner证明，不注册。
+- [`_validated_definition`](../../src/harnessix/trusted_actions/router.py)改用`dataclasses.replace`复制定义，
+  注册时不再逐字段重建，新增字段不会被悄悄丢掉。
+- 给模型的说明仍是`execution_plan_stale`原有的固定文本（“批准后、执行前工作区发生了变化……”），对升级这一原因
+  不够准确，没有在本次修改。
+- 回归：`tests/trusted_actions/test_plan_currency_check.py`、`tests/product_config/test_upgraded_owner_stale_plan.py`。
 
 ## 当前增量：沙箱拦截时提示模型改用沙箱外命令（ADR 0176，Beta Issue #44后续）
 
