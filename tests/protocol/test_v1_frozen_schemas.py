@@ -6,12 +6,6 @@ from pathlib import Path
 import pytest
 
 FROZEN = {
-    "spec/agent-event-v20.schema.json": (
-        "b9b7ab20184832c017f25bd91a67bd90b5f30cbe7f37dd6b91a5891a20cb992c"
-    ),
-    "spec/agent-thread-v20.schema.json": (
-        "23f7de0415044e6eae78d1b264df4551278d65a30d2298a52b62f1c425d3dbe7"
-    ),
     "spec/provider-event-v3.schema.json": (
         "af529e302e99bd793737262054235fd5f3c9352fbdbef2f9d138220361bfd0d5"
     ),

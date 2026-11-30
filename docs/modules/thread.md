@@ -61,8 +61,7 @@ flowchart TB
 
 | 模块 | 职责 |
 |---|---|
-| [`models.py`](../../src/harnessix/thread/models.py) | 事件、Thread、Turn、Item及各类Item内容的版本化持久合同 |
-| [`event_compatibility.py`](../../src/harnessix/thread/event_compatibility.py) | 冻结历史版本的新增字段与事件边界 |
+| [`models.py`](../../src/harnessix/thread/models.py) | 事件、Thread、Turn、Item及各类Item内容的持久合同（当前格式事件v22） |
 | [`reducer.py`](../../src/harnessix/thread/reducer.py) | 入口：`apply_event`、`replay`、`get_turn`、`pending_calls`、`require` |
 | [`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py)、[`item_reducer.py`](../../src/harnessix/thread/item_reducer.py)、[`compaction_reducer.py`](../../src/harnessix/thread/compaction_reducer.py)、[`trusted_action_reducer.py`](../../src/harnessix/thread/trusted_action_reducer.py) | 分别校验并投影Turn状态与模型尝试、Item开始与完成、Compaction账本、Trusted Action结果 |
 | [`reducer_support.py`](../../src/harnessix/thread/reducer_support.py)、[`attempt_accounting.py`](../../src/harnessix/thread/attempt_accounting.py) | 归约器共用的查询与守卫；模型尝试用量结算 |
@@ -82,7 +81,7 @@ sequenceDiagram
     participant T as Turn/Item/Compaction归约器
     S->>R: 有序事件（序号连续）
     loop 每个事件
-        R->>R: 校验序号、版本与兼容边界
+        R->>R: 校验序号与Thread级规则
         R->>T: 按事件类型分派
         T-->>R: 新的不可变投影（未变部分结构共享）
     end
@@ -96,7 +95,7 @@ sequenceDiagram
 公共入口：`thread.reducer`的`apply_event`、`replay`、`get_turn`、`pending_calls`、`require`；
 `thread.approvals`的`request_fingerprint`、`execution_fingerprint`、`tool_fingerprint`、`approval_for`、
 `approval_matches`；`thread.execution_scope`的`ToolExecutionScope`与`inspection_scope`。持久合同集中在
-`thread.models`，事件与Thread的JSON Schema是`spec/agent-event-v*.schema.json`与`spec/agent-thread-v*.schema.json`（每个历史版本一份，由生成器冻结）。
+`thread.models`，事件与Thread的JSON Schema是`spec/agent-event-v22.schema.json`与`spec/agent-thread-v22.schema.json`，由生成器从合同生成；`schema_version`只有当前版本22，其他版本的事件解析失败（ADR 0200）。
 
 ## 7. 失败、恢复与兼容
 

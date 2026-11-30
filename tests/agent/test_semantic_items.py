@@ -187,21 +187,6 @@ def test_invalid_semantic_values(content) -> None:
         content()
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_new_items_cannot_masquerade_as_old_events(version: int) -> None:
-    for content in [
-        PlanContent(steps=(PlanStep(step_id="a", description="a"),)),
-        CompactionContent(
-            source_item_ids=(new_id(),), summary="s", tokens_before=2, tokens_after=1, tokenizer="t"
-        ),
-        ErrorContent(failure=AgentFailure(code="cancelled", message="取消")),
-    ]:
-        with pytest.raises(ValidationError):
-            EventDraft(
-                schema_version=version, payload=ItemStarted(item_id=new_id(), content=content)
-            )
-
-
 async def test_structured_provider_failure_has_error_item_and_retryable_hint(
     tmp_path: Path,
 ) -> None:

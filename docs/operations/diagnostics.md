@@ -150,6 +150,7 @@ OTLP实现外推为当前产品能力。
 | `runtime_busy` | Session已有Runtime Owner | 查找原进程，不删除Lock绕过 |
 | `schema_too_new` | 数据由更高版本创建 | 启动正确版本或恢复备份 |
 | `schema_too_old` | 会话库只应用了一部分迁移，由较早版本写入（ADR 0200）；产品启动通常先报`product_state_version_unsupported` | 库未改动；处理办法同`product_state_version_unsupported` |
+| `projection_too_old` | 会话投影由较早版本写入（ADR 0200）；产品启动通常先报`product_state_version_unsupported` | 原数据未改动；处理办法同`product_state_version_unsupported` |
 | `product_state_version_unsupported` | 状态目录里有较早版本写入的数据，消息写明哪个库（ADR 0200） | 原数据未改动；用旧版本`harnessix data export`导出，再按启动说明里的命令`harnessix data delete`清理，或用`--state-directory`换目录；见[升级说明](upgrade-and-rollback.md)第3节 |
 | `product_backup_state_version_unsupported` | 备份、验真或恢复的状态里有较早版本写入的数据 | 用写入它的旧版本处理，或放弃这份备份 |
 | `product_config_version_unsupported` | 配置文件的`spec_version`是产品配置的其他版本 | 运行`harnessix code configure`重新生成 |

@@ -1,13 +1,13 @@
 """Thread包的持久数据合同：事件载荷、Thread/Turn/Item投影及它们的对象内不变量。
 
 `AgentEvent`是Session事件日志里的一条事件；`thread.reducer.apply_event`把事件逐条归约成`Thread`。
-这里的模型同时是事件载荷与归约结果，字段和校验器就是持久JSON的形状：已发布的版本冻结在
-`spec/agent-event-v*.schema.json`与`spec/agent-thread-v*.schema.json`，改动字段即改动持久格式，
-须经`scripts/generate_specs.py --check`核对。
+这里的模型同时是事件载荷与归约结果，字段和校验器就是持久JSON的形状：当前格式是事件v22与投影v22，
+对应`spec/agent-event-v22.schema.json`与`spec/agent-thread-v22.schema.json`，改动字段即改动持久格式，
+须经`scripts/generate_specs.py --check`核对。beta阶段只读写这一种格式（ADR 0200），较早版本写下的
+事件不再读取。
 
 校验器只检查单个对象内部的一致性（身份唯一、字节上限、计划与指纹的绑定）。跨事件的规则——状态
-迁移、调用与结果的配对、审批时效、旧版本事件不得携带新语义——分别在`turn_reducer`、`item_reducer`、
-`approvals`与`event_compatibility`里。
+迁移、调用与结果的配对、审批时效——分别在`turn_reducer`、`item_reducer`与`approvals`里。
 
 不负责：事件的存储与序号分配（`harnessix.session`）、对外协议投影（`harnessix.protocol`）。
 """
@@ -244,12 +244,12 @@ class ToolCallContent(ContractModel):
     effect_class: EffectClass
     # 模型给出的调用参数，已解析为JSON对象；默认空对象。
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
-    # 调用时工具定义是否要求审批（Agent Event v2起）。为True时，执行前必须有已完成且批准的审批
-    # Item才能记录成功结果。v1事件没有这个字段，读取时取默认值False，导出v1事件时去掉它。
+    # 调用时工具定义是否要求审批。为True时，执行前必须有已完成且批准的审批Item才能记录成功结果。
+    # 模型采样（`agent.model_sampling`）总是显式写入；默认False只用于不经采样直接构造的调用。
     requires_approval: bool = False
-    # 调用时工具定义的契约指纹（Agent Event v2起），即`approvals.tool_fingerprint`算出的64位小写
-    # 十六进制SHA-256；执行前与当前定义比对，不一致时以`tool_contract_changed`拒绝。None表示
-    # 没有记录契约：v1事件读取时取None（导出时去掉），这样的调用不能生成审批请求。
+    # 调用时工具定义的契约指纹，即`approvals.tool_fingerprint`算出的64位小写十六进制SHA-256；
+    # 执行前与当前定义比对，不一致时以`tool_contract_changed`拒绝。模型采样总是显式写入；None表示
+    # 没有记录契约（只出现在不经采样直接构造的调用里），这样的调用不能生成审批请求。
     tool_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
@@ -996,7 +996,8 @@ class CompactionWindow(ContractModel):
 # request_id在Thread内唯一，request_fingerprint由接纳时的输入算出，同一请求重复提交时据此幂等接纳；
 # retry_of_turn_id指向被重试的直接前一个Turn（v17起）。model_steps是已开始的模型步骤数，usage_step是
 # 最后一个已记录完整响应用量的步骤：两者相等说明当前步骤的响应已经完整结束。
-# 下面标注“agent-thread vN起”的字段在更早版本的Thread JSON里不存在，读取时取这里的默认值。
+# 下面标注“agent-thread vN起”的字段是哪一版加入的；Reducer新建Turn时取这里的默认值，
+# 当前JSON总写出它们。
 class Turn(ContractModel):
     # Turn的ID，取自TurnStarted事件的`turn_id`，在Thread内唯一。
     turn_id: UUID
@@ -1071,7 +1072,8 @@ class Turn(ContractModel):
 # Thread的完整投影，即reducer.replay把全部事件归约后的结果。sequence是最后一条已归约事件的序号；
 # 同一时刻至多一个活跃Turn（active_turn_id）。fork_snapshot是Fork来源冻结的只读历史；archive非空后
 # Thread不再接受事件。compaction_windows按发布顺序组成一条链，active_compaction_window_id指向链尾。
-# 下面标注“agent-thread vN起”的字段在更早版本的Thread JSON里不存在，读取时取这里的默认值。
+# 下面标注“agent-thread vN起”的字段是哪一版加入的；Reducer新建Thread时取这里的默认值，
+# 当前JSON总写出它们。
 class Thread(ContractModel):
     # Thread的ID，取自首个事件的`AgentEvent.thread_id`。
     thread_id: UUID
@@ -1190,11 +1192,10 @@ class TurnStarted(ContractModel):
     # 请求指纹，64位小写十六进制（`agent.turn_admission.turn_request_fingerprint`）；同一
     # `request_id`再次提交时，指纹不同即以`request_conflict`拒绝。
     request_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
-    # 被重试的Turn ID（Agent Event v17起），必须是Thread最新的Turn，以失败、取消或中断结束且没有
-    # 未知效果的结果；None表示不是重试。v17之前的事件读取时取None，导出时去掉该字段。
+    # 被重试的Turn ID，必须是Thread最新的Turn，以失败、取消或中断结束且没有未知效果的结果；
+    # None表示不是重试。
     retry_of_turn_id: UUID | None = None
-    # 执行方式（Agent Event v18起）：`immediate`立即驱动（默认）；`deferred`只持久化接纳边界。
-    # v18之前的事件读取时取`immediate`，导出时去掉该字段。
+    # 执行方式：`immediate`立即驱动（默认）；`deferred`只持久化接纳边界。
     execution_mode: Literal["immediate", "deferred"] = "immediate"
     # 本Turn的资源预算。
     budget: Budget
@@ -1214,8 +1215,7 @@ class TurnStateChanged(ContractModel):
     # 不检查它，Reducer也不把它写入Turn。
     error: AgentFailure | None = None
     # 迁移原因：`normal`普通迁移（默认）；`context_overflow`上下文溢出后重新准备；`steering`
-    # 运行中收到新的用户输入；`tool_rejection`本步骤有目录拒绝。v19之前的事件读取时取`normal`，
-    # 导出时去掉该字段。
+    # 运行中收到新的用户输入；`tool_rejection`本步骤有目录拒绝。
     reason: Literal["normal", "context_overflow", "steering", "tool_rejection"] = "normal"
 
 
@@ -1245,7 +1245,8 @@ class ItemFinished(ContractModel):
 
 
 # 一个模型步骤的响应完整结束时报告的用量，每步一次，只能在CALLING_MODEL记录。该步骤有尝试记录时，
-# 用量必须等于最后一次成功尝试的用量且不再累加（尝试结算时已记账）；没有尝试记录的旧事件按这里累加。
+# 用量必须等于最后一次成功尝试的用量且不再累加（尝试结算时已记账）；不上报尝试的Provider（例如
+# `models.scripted`的脚本Provider）没有尝试记录，按这里累加。
 class UsageRecorded(ContractModel):
     # 判别字段，固定为`usage_recorded`。
     type: Literal["usage_recorded"] = "usage_recorded"
@@ -1299,14 +1300,10 @@ EventPayload = Annotated[
 
 
 # 尚未分配Thread与序号的事件；Session追加时补上thread_id与sequence，成为AgentEvent。
-# schema_version是事件格式版本，新事件写最新版本。旧版本事件不得携带之后才引入的语义
-# （event_compatibility.validate_event_boundary），序列化时也去掉旧版本没有的字段，使导出仍符合当时
-# 冻结的Schema。
+# schema_version是事件格式版本，只有当前版本22（ADR 0200）；其他版本的事件解析失败。
 class EventDraft(ContractModel):
-    # 事件格式版本，1 至 22，默认 22（当前版本）；决定这条事件允许携带哪些语义。
-    schema_version: Literal[
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22
-    ] = 22
+    # 事件格式版本，固定为 22（当前版本）；签发来源证明与读取时都核对它。
+    schema_version: Literal[22] = 22
     # 事件ID，默认新生成的UUIDv7。
     event_id: UUID = Field(default_factory=new_id)
     # 事件绑定的Turn ID：TurnStarted填新Turn的ID，其他Turn级事件填当前活跃Turn的ID；
@@ -1317,36 +1314,6 @@ class EventDraft(ContractModel):
     occurred_at: AwareDatetime = Field(default_factory=utc_now)
     # 事件载荷，按`type`区分。
     payload: EventPayload
-
-    @model_serializer(mode="wrap")
-    def serialize_event(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """按schema_version去掉该版本之后才新增的字段，使旧事件的导出符合当时冻结的Schema。"""
-        from harnessix.thread.event_compatibility import (
-            PAYLOAD_FIELDS_BY_VERSION,
-            drop_failure_categories,
-        )
-
-        data: dict[str, Any] = handler(self)
-        for introduced_in, payload_type, field in PAYLOAD_FIELDS_BY_VERSION:
-            if self.schema_version < introduced_in and isinstance(self.payload, payload_type):
-                data.get("payload", {}).pop(field, None)
-        if self.schema_version < 3:
-            drop_failure_categories(data)
-        if self.schema_version == 1:
-            content = data.get("payload", {}).get("content", {})
-            if content.get("kind") == "tool_call":
-                # 旧事件导出仍符合冻结的 v1 Schema，不泄漏兼容读取时补上的 v2 默认字段。
-                content.pop("requires_approval", None)
-                content.pop("tool_fingerprint", None)
-        return data
-
-    @model_validator(mode="after")
-    def legacy_event_boundary(self) -> Self:
-        """旧版本事件携带之后才引入的语义时校验失败（规则见event_compatibility）。"""
-        from harnessix.thread.event_compatibility import validate_event_boundary
-
-        validate_event_boundary(self)
-        return self
 
 
 # Session事件日志里的一条事件：sequence在Thread内从1开始连续递增，Reducer按序归约。

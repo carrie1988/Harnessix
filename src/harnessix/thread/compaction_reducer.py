@@ -296,7 +296,7 @@ def _start_attempt(
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         record: 仍开放的Compaction记录。
         payload: 摘要请求开始事件。
 
@@ -345,7 +345,7 @@ def _settle_attempt(
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         record: 仍开放的Compaction记录。
         payload: 摘要请求的用量观测或结束事件。
 
@@ -383,7 +383,7 @@ def _summarize(
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         record: 仍开放的Compaction记录。
         payload: 摘要候选事件。
 
@@ -431,7 +431,7 @@ def _reject(
     """以`failed`、`cancelled`或`interrupted`结束记录；摘要请求（如有）必须已经结算。
 
     Args:
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         record: 仍开放的Compaction记录。
         payload: 拒绝事件，给出终态与失败事实。
 

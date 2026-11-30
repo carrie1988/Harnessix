@@ -74,7 +74,6 @@ LEGACY_PRODUCT_CONFIG_MODULES = {
 # Thread的状态模型与归约规则由内核包移入`harnessix.thread`（ADR 0198）；两个模块同时改了名。
 LEGACY_THREAD_MODULES = {
     "harnessix.agent.models": "harnessix.thread.models",
-    "harnessix.agent.event_compatibility": "harnessix.thread.event_compatibility",
     "harnessix.agent.reducer": "harnessix.thread.reducer",
     "harnessix.agent.reducer_support": "harnessix.thread.reducer_support",
     "harnessix.agent.item_reducer": "harnessix.thread.item_reducer",

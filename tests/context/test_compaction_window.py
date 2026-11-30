@@ -154,7 +154,7 @@ async def test_window_must_immediately_follow_candidate_and_precede_history_free
         apply_event(advanced, stale)
 
 
-async def test_window_contract_requires_v15_and_linear_active_tail():
+async def test_window_contract_requires_linear_active_tail():
     _, prepared, candidate, ledger = await summarized_window_source()
     event = window_event(ledger, candidate)
     active = apply_event(ledger, event)
@@ -162,13 +162,6 @@ async def test_window_contract_requires_v15_and_linear_active_tail():
         active, prepared.plan.model_step, prepared.plan.tool_result_view_policy
     )
 
-    with pytest.raises(ValidationError):
-        EventDraft(schema_version=14, payload=event.payload)
-    with pytest.raises(ValidationError):
-        EventDraft(
-            schema_version=14,
-            payload=ModelHistoryPrepared(inspection=history.inspection),
-        )
     assert EventDraft(payload=event.payload).schema_version == 22
     assert (
         EventDraft(payload=ModelHistoryPrepared(inspection=history.inspection)).schema_version == 22

@@ -16,7 +16,6 @@ from harnessix.domain.models import EffectClass, utc_now
 from harnessix.thread.models import (
     AgentEvent,
     Budget,
-    EventDraft,
     Item,
     ItemStatus,
     ModelHistoryPrepared,
@@ -228,9 +227,7 @@ def test_omission_field_rejects_malformed_json_without_typeerror(field):
         ToolResultViewDecision.model_validate_json(json.dumps(data))
 
 
-@pytest.mark.parametrize(
-    "change", ["step", "digest", "missing", "state", "duplicate", "old_schema"]
-)
+@pytest.mark.parametrize("change", ["step", "digest", "missing", "state", "duplicate"])
 def test_history_event_validates_replay_and_rejects_invalid_transition(change):
     thread = sample("x" * 10000, archived=True)
     first = prepared(thread)
@@ -244,10 +241,6 @@ def test_history_event_validates_replay_and_rejects_invalid_transition(change):
     accepted = apply_event(thread, event)
     assert accepted.turns[0].tool_result_view_decisions == first.new_decisions
     assert accepted.turns[0].items == thread.turns[0].items
-    if change == "old_schema":
-        with pytest.raises(ValidationError):
-            EventDraft(schema_version=12, payload=payload)
-        return
     if change == "step":
         payload = payload.model_copy(
             update={"inspection": first.inspection.model_copy(update={"model_step": 2})}

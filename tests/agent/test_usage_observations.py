@@ -4,8 +4,7 @@ from pydantic import ValidationError
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import utc_now
 from harnessix.domain.usage import ModelAttempt, ModelAttemptFinished, UsageObservation
-from harnessix.thread.models import EventDraft
-from tests.agent.attempt_helpers import attempt_start, observed
+from tests.agent.attempt_helpers import attempt_start
 
 
 @pytest.mark.parametrize(
@@ -86,19 +85,6 @@ def test_complete_usage_can_only_enrich_missing_details() -> None:
         previous.model_copy(update={"input_tokens": 11}).validate_successor(previous)
     with pytest.raises(ValueError):
         previous.model_copy(update={"completeness": "partial"}).validate_successor(previous)
-
-
-@pytest.mark.parametrize("version", [1, 2, 3])
-def test_attempt_payloads_require_event_v4(version) -> None:
-    start = attempt_start()
-    for payload in [
-        start,
-        observed(start),
-        ModelAttemptFinished(attempt_id=start.attempt_id, outcome="completed"),
-    ]:
-        with pytest.raises(ValidationError):
-            EventDraft(schema_version=version, payload=payload)
-        assert EventDraft(payload=payload).schema_version == 22
 
 
 def test_attempt_snapshot_cannot_claim_success_without_receipt() -> None:

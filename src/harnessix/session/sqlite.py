@@ -33,7 +33,7 @@ from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.session import sqlite_history
 from harnessix.session.append_signal import AppendSignal
 from harnessix.session.errors import storage_errors
-from harnessix.session.migration_catalog import session_migrations
+from harnessix.session.migration_catalog import CURRENT_PROJECTION_VERSION, session_migrations
 from harnessix.session.parsed_projection_cache import ParsedProjectionCache, parse_projection
 from harnessix.session.sqlite_append import (
     append_in_transaction,
@@ -221,10 +221,10 @@ def _validated_snapshot(
     流程（任一步不成立即抛错）：
     1. 事件日志的最大序号必须等于事件条数，即序号从1起没有缺口；
     2. 没有投影行时，事件日志也必须为空（返回`None`）；
-    3. 投影版本必须在1到22之内（更高的版本由更新的程序写入）；
+    3. 投影版本必须是当前版本22：更高的由更新的程序写入，更低的由较早的版本写入（ADR 0200）；
     4. 投影原文的SHA-256必须等于行内摘要；`snapshot_sha256`给出时直接使用（认证读取对同一份原字节算
        出并已与签名检查点比对过，ADR 0168 D2），否则在这里计算；
-    5. 按投影版本解析投影（可命中解析缓存），结构不合法即失败；
+    5. 解析投影（可命中解析缓存），结构不合法即失败；
     6. 投影的Thread身份与序号必须等于行内序号与事件日志的最大序号。
 
     Args:
@@ -240,8 +240,8 @@ def _validated_snapshot(
 
     Raises:
         KernelError: `event_corrupt`（序号有缺口）、`projection_missing`（有事件没有投影）、
-            `projection_too_new`（投影版本高于22或低于1）、`projection_corrupt`（摘要不符、
-            结构损坏或序号不一致），以及解析时内容超出声明版本的`publication_history_unproven`。
+            `projection_too_new`（投影版本高于22）、`projection_too_old`（投影版本低于22，由较早的
+            版本写入）、`projection_corrupt`（摘要不符、结构损坏或序号不一致）。
     """
 
     if last_sequence != event_count:
@@ -251,13 +251,12 @@ def _validated_snapshot(
             raise KernelError("projection_missing", "投影缺失，请从事件日志重建")
         return None
     encoded: str = row["snapshot_json"]
-    if row["projection_version"] not in range(1, 23):
-        raise KernelError("projection_too_new", "Session 投影版本高于当前程序支持版本")
+    _require_current_projection_version(row["projection_version"])
     digest = snapshot_sha256 or hashlib.sha256(encoded.encode()).hexdigest()
     if digest != row["snapshot_sha256"]:
         raise KernelError("projection_corrupt", "快照校验失败，请重建投影")
     try:
-        thread = parse_projection(parsed, thread_id, encoded, digest, row["projection_version"])
+        thread = parse_projection(parsed, thread_id, encoded, digest)
     except ValidationError:
         raise KernelError("projection_corrupt", "快照结构损坏，请重建投影") from None
     if (
@@ -267,6 +266,23 @@ def _validated_snapshot(
     ):
         raise KernelError("projection_corrupt", "投影序号与事件日志不一致")
     return thread
+
+
+def _require_current_projection_version(version: object) -> None:
+    """要求投影行记录的投影版本是当前版本22（ADR 0200），否则按方向给出确切的错误码。
+
+    Args:
+        version: `agent_threads.projection_version`列的原值。
+
+    Raises:
+        KernelError: `projection_too_new`——版本高于22（由更新的程序写入）；
+            `projection_too_old`——版本低于22或不是整数（由较早的版本写入，当前版本不再读取）。
+    """
+    if version == CURRENT_PROJECTION_VERSION:
+        return
+    if type(version) is int and version > CURRENT_PROJECTION_VERSION:
+        raise KernelError("projection_too_new", "Session 投影版本高于当前程序支持版本")
+    raise KernelError("projection_too_old", "Session 投影由较早的版本写入，当前版本不再读取")
 
 
 async def _scan_recovery_threads(

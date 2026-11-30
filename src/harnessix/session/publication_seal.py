@@ -84,9 +84,9 @@ class EventPublicationSeal(BaseModel):
     event_id: UUID
     # 事件在Thread里的序号，从1开始。
     sequence: Annotated[int, Field(ge=1)]
-    # 事件正文的格式版本（`AgentEvent.schema_version`），20到22。缺省值保持20，
-    # 使早期不带这个字段的Seal仍按v20读取；新签发必须显式绑定当前版本22。
-    event_schema_version: Annotated[int, Field(ge=20, le=22)] = 20
+    # 事件正文的格式版本（`AgentEvent.schema_version`），只有当前版本22（ADR 0200）；没有这个字段
+    # 或取其他值的Seal解析失败，按来源无法证明拒绝。字段参与MAC，名字与取值都不能变。
+    event_schema_version: Literal[22]
     # 签发时Scope元数据规范JSON的SHA-256。
     scope_sha256: Digest
     # 事件原文UTF-8字节的SHA-256。
@@ -214,7 +214,8 @@ def _verify_event(
     1. 输入的类型与大小合法（见`_require_well_formed_inputs`）。
     2. 解析Seal；Seal记录的密钥、Store、Thread、事件与序号必须等于调用方给出的身份。
     3. Seal的MAC正确，且Seal记录的正文摘要等于`body`的SHA-256（见`_require_authentic_body`）。
-    4. 到这一步才解析事件正文；事件的格式版本与身份必须等于Seal记录的值。
+    4. 到这一步才解析事件正文；事件的身份必须等于Seal记录的值（Seal与事件的格式版本都只能是
+       当前版本，解析时已核对）。
 
     Args:
         key_id: 本签发方的密钥身份。
@@ -249,16 +250,11 @@ def _verify_event(
         raise _failure("publication_history_unproven")
     _require_authentic_body(seal, key, body)
     try:
-        # 只在原MAC和完整正文摘要验证通过后解析，禁止把新事实声明为旧版本。
+        # 只在原MAC和完整正文摘要验证通过后解析，不反序列化未经认证的字节。
         event = AgentEvent.model_validate_json(body)
     except Exception:
         raise _failure("publication_history_unproven") from None
-    if (event.schema_version, event.thread_id, event.event_id, event.sequence) != (
-        seal.event_schema_version,
-        thread_id,
-        event_id,
-        sequence,
-    ):
+    if (event.thread_id, event.event_id, event.sequence) != (thread_id, event_id, sequence):
         raise _failure("publication_history_unproven")
     return event
 

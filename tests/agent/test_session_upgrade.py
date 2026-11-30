@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 
@@ -12,7 +10,6 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
-from harnessix.thread.models import EventDraft, ThreadCreated
 
 
 @pytest.mark.parametrize("applied", [1, 26, 30, 31])
@@ -47,47 +44,6 @@ async def test_unknown_projection_version_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(KernelError) as error:
         await store.get_thread(thread.thread_id)
     assert error.value.code == "projection_too_new"
-
-
-async def test_v19_session_appends_v20_without_rewriting_old_event(tmp_path: Path) -> None:
-    """保留原回归标识与v19原事件，当前新事件及投影必须准确写为当前v22。"""
-    store = SQLiteSessionStore(tmp_path / "v19.db")
-    await store.initialize()
-    thread_id = UUID("aebf4df1-c012-4c5e-a252-5344a29c8a3f")
-    await store.append(
-        thread_id,
-        [EventDraft(schema_version=19, payload=ThreadCreated(workspace=str(tmp_path)))],
-        expected_sequence=0,
-    )
-    with sqlite3.connect(store.path) as database:
-        original = database.execute(
-            "SELECT event_json FROM agent_events WHERE thread_id = ? AND sequence = 1",
-            (str(thread_id),),
-        ).fetchone()[0]
-        database.execute(
-            "UPDATE agent_threads SET projection_version = 19 WHERE thread_id = ?",
-            (str(thread_id),),
-        )
-
-    async with AgentRuntime(store, FakeProvider("升级成功")) as runtime:
-        completed = await runtime.run_turn(thread_id, "继续任务", request_id="v21")
-
-    assert completed.status == "completed"
-    with sqlite3.connect(store.path) as database:
-        rows = database.execute(
-            "SELECT event_json FROM agent_events WHERE thread_id = ? ORDER BY sequence",
-            (str(thread_id),),
-        ).fetchall()
-        assert rows[0][0] == original
-        assert json.loads(rows[0][0])["schema_version"] == 19
-        assert all(json.loads(row[0])["schema_version"] == 22 for row in rows[1:])
-        assert (
-            database.execute(
-                "SELECT projection_version FROM agent_threads WHERE thread_id = ?",
-                (str(thread_id),),
-            ).fetchone()[0]
-            == 22
-        )
 
 
 async def test_unknown_migration_v33_fails_closed_without_rewriting_history(tmp_path: Path) -> None:

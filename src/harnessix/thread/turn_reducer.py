@@ -93,7 +93,7 @@ def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnSt
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         payload: 事件里的Turn状态迁移载荷。
 
     Returns:
@@ -115,18 +115,18 @@ def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnSt
         turn.status == TurnStatus.CALLING_MODEL and target == TurnStatus.PREPARING_CONTEXT
     )
     if is_model_reentry:
-        _require_model_reentry(thread, turn, event, payload)
+        _require_model_reentry(thread, turn, payload)
     else:
         # 重入原因只描述`CALLING_MODEL`回到`PREPARING_CONTEXT`；其他迁移带上它会让原因失去意义。
         require(payload.reason == "normal", "普通状态转换不能携带模型重入原因")
     # 3. 进入终态：全部事实已结算后写入错误与完成时间。
     if target in TERMINAL_TURNS:
-        _require_terminal_preconditions(turn, event, payload)
+        _require_terminal_preconditions(turn, payload)
         return turn.model_copy(
             update={"status": target, "error": payload.error, "completed_at": event.occurred_at}
         )
     # 4. 进入非终态的前提。
-    _require_target_preconditions(turn, event, target)
+    _require_target_preconditions(turn, target)
     # 5. 从等待状态回到执行：等待的外部结果必须已持久记录。
     if target == TurnStatus.EXECUTING_TOOLS:
         _require_wait_resolved(turn, event)
@@ -229,9 +229,7 @@ def _history_item_count_before_step(turn: Turn) -> int:
     return inspection.history_items
 
 
-def _require_model_reentry(
-    thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged
-) -> None:
+def _require_model_reentry(thread: Thread, turn: Turn, payload: TurnStateChanged) -> None:
     """检查模型重入（`CALLING_MODEL`回到`PREPARING_CONTEXT`）的前提；前提按`reason`分别检查。
 
     `reason`为`context_overflow`与`tool_rejection`时分别交给对应函数；其余取值（包括误传的
@@ -240,26 +238,25 @@ def _require_model_reentry(
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: 事件里的Turn状态迁移载荷。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
     if payload.reason == "context_overflow":
-        _require_context_overflow_reentry(thread, turn, event, payload)
+        _require_context_overflow_reentry(thread, turn, payload)
     elif payload.reason == "tool_rejection":
-        _require_tool_rejection_reentry(turn, event, payload)
+        _require_tool_rejection_reentry(turn, payload)
     else:
-        _require_steering_reentry(thread, turn, event, payload)
+        _require_steering_reentry(thread, turn, payload)
 
 
 def _require_context_overflow_reentry(
-    thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged
+    thread: Thread, turn: Turn, payload: TurnStateChanged
 ) -> None:
     """检查Context Overflow恢复的前提。
 
-    要求（v15起）：重入不携带终止错误；当前步骤最后一次尝试以`provider_context_overflow`失败并
+    要求：重入不携带终止错误；当前步骤最后一次尝试以`provider_context_overflow`失败并
     已记账，这一步没有`running`的尝试，也还没有记下完整响应用量；模型还没有输出进入模型历史的Item；
     没有未结算的工具调用与开放的Compaction。通过后Turn回到`PREPARING_CONTEXT`，压缩历史后再调用
     模型。
@@ -267,7 +264,6 @@ def _require_context_overflow_reentry(
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: 事件里的Turn状态迁移载荷。
 
     Raises:
@@ -277,8 +273,6 @@ def _require_context_overflow_reentry(
     step_attempts = [attempt for attempt in turn.model_attempts if attempt.step == turn.model_steps]
     # 本步骤冻结模型历史时已有的原始历史Item数；没有唯一检查记录时为 -1，下面的比较必然不成立。
     history_count_before_step = _history_item_count_before_step(turn)
-    # v15之前的事件格式没有活动窗口与压缩重试，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 15, "Context Overflow恢复需要Agent Event v15")
     # 恢复不是失败结束，携带终止错误会与之后的正常推进矛盾。
     require(payload.error is None, "Context Overflow恢复状态不能携带终止错误")
     # 防止没有真实溢出失败（或失败还没记账）就借溢出名义压缩并重试。
@@ -320,25 +314,20 @@ def _is_last_attempt_context_overflow(step_attempts: list[ModelAttempt]) -> bool
     )
 
 
-def _require_tool_rejection_reentry(
-    turn: Turn, event: AgentEvent, payload: TurnStateChanged
-) -> None:
+def _require_tool_rejection_reentry(turn: Turn, payload: TurnStateChanged) -> None:
     """检查目录拒绝重入的前提。
 
-    要求（v21起）：重入不携带终止错误；当前步骤（`model_steps`大于 0）的完整响应用量已记账，且这一步
+    要求：重入不携带终止错误；当前步骤（`model_steps`大于 0）的完整响应用量已记账，且这一步
     至少有一条目录拒绝；每条目录拒绝都已配对完成的拒绝结果；没有未结算的普通调用、开放Item、
     `running`的模型尝试或开放的Compaction。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: 事件里的Turn状态迁移载荷。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
-    # v21之前的事件格式没有目录拒绝，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 21, "目录拒绝重入需要Agent Event v21")
     # 重入后Turn继续推进，携带终止错误会与之后的正常推进矛盾。
     require(payload.error is None, "目录拒绝重入不能携带终止错误")
     # 拒绝事实随完整模型步骤提交；响应还没完整记账时不能据此重入。
@@ -365,25 +354,22 @@ def _require_tool_rejection_reentry(
     require(_has_no_open_compactions(turn), "拒绝重入存在开放压缩")
 
 
-def _require_steering_reentry(
-    thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged
-) -> None:
-    """检查Steering重入的前提：`reason`为`steering`（v19起），本步骤冻结模型历史之后到了新的
-    用户输入，并且没有尚未执行的工具调用。
+def _require_steering_reentry(thread: Thread, turn: Turn, payload: TurnStateChanged) -> None:
+    """检查Steering重入的前提：`reason`为`steering`，本步骤冻结模型历史之后到了新的用户输入，
+    并且没有尚未执行的工具调用。
 
     当前步骤没有唯一检查记录时`_history_item_count_before_step`返回 -1，切片只取最后一条历史Item。
 
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: 事件里的Turn状态迁移载荷。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
-    # 到这里只剩`steering`一种原因；v19之前的事件或其他原因都不是合法的模型重入。
-    require(event.schema_version >= 19 and payload.reason == "steering", "模型重入原因无效")
+    # 到这里只剩`steering`一种原因；其他原因（包括误传的`normal`）都不是合法的模型重入。
+    require(payload.reason == "steering", "模型重入原因无效")
     new_history = history_items(thread)[_history_item_count_before_step(turn) :]
     # 防止没有新的用户消息却以`steering`为由打断当前模型步骤。
     require(any(_is_user_message(item) for item in new_history), "Steering重入缺少新用户输入")
@@ -391,9 +377,7 @@ def _require_steering_reentry(
     require(not pending_calls(turn), "存在工具调用时不提前Steering重入")
 
 
-def _require_terminal_preconditions(
-    turn: Turn, event: AgentEvent, payload: TurnStateChanged
-) -> None:
+def _require_terminal_preconditions(turn: Turn, payload: TurnStateChanged) -> None:
     """检查进入终态的前提：所有事实已结算，终态与错误事实一致。
 
     1. 所有目录拒绝已配对结果；没有`running`的模型尝试、开放的Compaction、`STARTED`状态的Item或
@@ -401,11 +385,10 @@ def _require_terminal_preconditions(
     2. `COMPLETED`不能携带错误，也不能掩盖非正常结束的组运行或来自恢复路径的效果。
     3. `COMPLETED`与`CANCELLED`都不能留下效果未知（`outcome="unknown"`）的工具结果。
     4. `FAILED`、`CANCELLED`、`INTERRUPTED`必须携带结构化错误。
-    5. v3起，`COMPLETED`没有已完成的Error Item；其他终态的错误等于最后一条已完成Error Item的失败。
+    5. `COMPLETED`没有已完成的Error Item；其他终态的错误等于最后一条已完成Error Item的失败。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: 目标是终态的迁移载荷。
 
     Raises:
@@ -433,9 +416,8 @@ def _require_terminal_preconditions(
     if target != TurnStatus.COMPLETED:
         # 失败、取消与中断都必须以结构化错误说明Turn为什么没有成功结束。
         require(payload.error is not None, "非成功终态必须携带结构化错误")
-    # 5. Error Item从v3起才有，只对v3起的事件核对终态与Error Item一致。
-    if event.schema_version >= 3:
-        _require_error_items_agree(turn, payload)
+    # 5. 终态与Error Item一致。
+    _require_error_items_agree(turn, payload)
 
 
 def _require_clean_completion(turn: Turn, payload: TurnStateChanged) -> None:
@@ -507,7 +489,7 @@ def _require_error_items_agree(turn: Turn, payload: TurnStateChanged) -> None:
         )
 
 
-def _require_target_preconditions(turn: Turn, event: AgentEvent, target: TurnStatus) -> None:
+def _require_target_preconditions(turn: Turn, target: TurnStatus) -> None:
     """检查进入非终态目标的前提；各分支的目标集合互不重叠，`CANCELLING`没有额外前提。
 
     - `PREPARING_CONTEXT`、`CALLING_MODEL`：用户输入已经持久接受，没有开放Item。
@@ -517,7 +499,6 @@ def _require_target_preconditions(turn: Turn, event: AgentEvent, target: TurnSta
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         target: 非终态的目标状态。
 
     Raises:
@@ -541,7 +522,7 @@ def _require_target_preconditions(turn: Turn, event: AgentEvent, target: TurnSta
     elif target == TurnStatus.WAITING_ACTION:
         _require_action_decided(turn)
     elif target == TurnStatus.WAITING_INPUT:
-        _require_question_asked(turn, event)
+        _require_question_asked(turn)
 
 
 def _require_approval_requested(turn: Turn) -> None:
@@ -595,20 +576,17 @@ def _require_action_decided(turn: Turn) -> None:
     require(_has_no_open_items(turn), "等待Action时存在未完成 Item")
 
 
-def _require_question_asked(turn: Turn, event: AgentEvent) -> None:
-    """检查进入`WAITING_INPUT`的前提（v19起）：第一个未结算调用是`ask_user`，它唯一的提问已完成，
+def _require_question_asked(turn: Turn) -> None:
+    """检查进入`WAITING_INPUT`的前提：第一个未结算调用是`ask_user`，它唯一的提问已完成，
     且没有开放Item。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
     calls = pending_calls(turn)
-    # v19之前的事件格式没有`WAITING_INPUT`，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 19, "等待输入需要Agent Event v19")
     # 只有`ask_user`工具调用可以让Turn等待用户回答。
     require(bool(calls) and calls[0].tool == "ask_user", "等待输入缺少ask_user调用")
     questions = [
@@ -631,7 +609,7 @@ def _require_wait_resolved(turn: Turn, event: AgentEvent) -> None:
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
@@ -678,7 +656,7 @@ def _require_approval_decided(turn: Turn, event: AgentEvent) -> None:
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。

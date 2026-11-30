@@ -144,7 +144,7 @@ def _append_step_item_before_pending_steering(
     return (*turn.items, item)
 
 
-def _start_item(thread: Thread, turn: Turn, event: AgentEvent, payload: ItemStarted) -> Turn:
+def _start_item(thread: Thread, turn: Turn, payload: ItemStarted) -> Turn:
     """校验ItemStarted并把新Item以`STARTED`状态加入Turn。
 
     Item状态机：ItemStarted创建`STARTED`状态的Item；ItemFinished把它落到`COMPLETED`、`FAILED`或
@@ -160,7 +160,6 @@ def _start_item(thread: Thread, turn: Turn, event: AgentEvent, payload: ItemStar
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: ItemStarted载荷。
 
     Returns:
@@ -172,7 +171,7 @@ def _start_item(thread: Thread, turn: Turn, event: AgentEvent, payload: ItemStar
     # 本Turn内的第二道防线；Thread范围（含Fork继承历史）的唯一性已由`reducer`检查。
     require(all(i.item_id != payload.item_id for i in turn.items), "Item ID 已存在")
     content = payload.content
-    _require_item_binding(thread, turn, event, content)
+    _require_item_binding(thread, turn, content)
     item = Item(item_id=payload.item_id, status=ItemStatus.STARTED, content=content)
     items = (
         _append_step_item_before_pending_steering(thread, turn, item)
@@ -197,53 +196,49 @@ def _is_model_step_output(content: ItemContent) -> bool:
     )
 
 
-def _require_item_binding(
-    thread: Thread, turn: Turn, event: AgentEvent, content: ItemContent
-) -> None:
+def _require_item_binding(thread: Thread, turn: Turn, content: ItemContent) -> None:
     """按Item类型检查新Item与Turn阶段、未结算调用、审批及效果证据的绑定；
     Error Item在任何活跃阶段都可以开始。
 
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: 新Item的内容。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
     if isinstance(content, TextContent):
-        _require_text_start(turn, event, content)
+        _require_text_start(turn, content)
     elif isinstance(content, ToolCallContent | ToolCallRejectionContent):
-        _require_tool_call_start(thread, turn, event, content)
+        _require_tool_call_start(thread, turn, content)
     elif isinstance(content, ApprovalContent):
-        _require_approval_start(thread, turn, event, content)
+        _require_approval_start(thread, turn, content)
     elif isinstance(content, ProcessActionStateContent):
         _require_process_state_start(thread, turn, content)
     elif isinstance(content, QuestionRequestContent):
-        _require_question_start(turn, event, content)
+        _require_question_start(turn, content)
     elif isinstance(content, QuestionAnswerContent):
-        _require_answer_start(turn, event, content)
+        _require_answer_start(turn, content)
     elif isinstance(content, PlanContent | CompactionContent):
         _require_plan_or_compaction_start(thread, turn, content)
     elif isinstance(content, ErrorContent):
         pass  # 失败可发生于任意活跃阶段；终态校验要求错误事实与终态一致。
     # 剩下的只有`ToolResultContent`：配对已完成目录拒绝的固定结果走拒绝规则，其余是普通结果。
     elif _is_rejection_result(turn, content):
-        _require_rejection_result_start(turn, event, content)
+        _require_rejection_result_start(turn, content)
     else:
         _require_tool_result_start(thread, turn, content)
 
 
-def _require_text_start(turn: Turn, event: AgentEvent, content: TextContent) -> None:
+def _require_text_start(turn: Turn, content: TextContent) -> None:
     """检查文本Item：用户消息是Turn的初始输入或运行中的Steering，其他文本只能在`CALLING_MODEL`开始。
 
-    初始输入是`ACCEPTED`状态下的第一个Item；其余用户消息都是Steering，需要v19起的事件，且Turn处于
+    初始输入是`ACCEPTED`状态下的第一个Item；其余用户消息都是Steering，Turn须处于
     `_STEERING_STATUSES`之一。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: 文本Item内容。
 
     Raises:
@@ -257,25 +252,19 @@ def _require_text_start(turn: Turn, event: AgentEvent, content: TextContent) -> 
         # 外层`if`已保证`turn.items`为空，这项检查总是成立。
         require(not turn.items, "Turn初始输入必须是首个Item")
         return
-    # v19之前的事件格式没有运行中Steering，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 19, "运行中Steering需要Agent Event v19")
     # 收尾、取消中与终态的Turn不再接受新的用户输入。
     require(turn.status in _STEERING_STATUSES, "当前Turn状态不接受Steering")
 
 
 def _require_tool_call_start(
-    thread: Thread,
-    turn: Turn,
-    event: AgentEvent,
-    content: ToolCallContent | ToolCallRejectionContent,
+    thread: Thread, turn: Turn, content: ToolCallContent | ToolCallRejectionContent
 ) -> None:
     """检查Tool Call或目录拒绝：只能在`CALLING_MODEL`产生，`call_id`在Thread模型历史内唯一；
-    目录拒绝需要v21起的事件且属于当前模型步骤。
+    目录拒绝属于当前模型步骤。
 
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: Tool Call或目录拒绝内容。
 
     Raises:
@@ -284,8 +273,6 @@ def _require_tool_call_start(
     # 工具调用只能来自模型输出，防止在其他阶段伪造调用。
     require(turn.status == TurnStatus.CALLING_MODEL, "Tool Call 只能由模型步骤产生")
     if isinstance(content, ToolCallRejectionContent):
-        # v21之前的事件格式没有目录拒绝，旧版本事件不能携带这项语义。
-        require(event.schema_version >= 21, "目录拒绝需要Agent Event v21")
         # 拒绝事实必须记在产生它的模型步骤上，重入检查按步骤查找拒绝。
         require(content.model_step == turn.model_steps, "目录拒绝不属于当前模型步骤")
     is_call_id_unused = all(
@@ -297,16 +284,13 @@ def _require_tool_call_start(
     require(is_call_id_unused, "Tool Call ID 在Thread模型历史内重复")
 
 
-def _require_approval_start(
-    thread: Thread, turn: Turn, event: AgentEvent, content: ApprovalContent
-) -> None:
+def _require_approval_start(thread: Thread, turn: Turn, content: ApprovalContent) -> None:
     """检查审批请求：在`EXECUTING_TOOLS`为第一个未结算调用生成，审批类型与工具效果匹配、
     调用带工具契约指纹、调用还没有审批、审批ID唯一、不预置决定，且审批指纹与调用匹配。
 
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: 审批请求内容。
 
     Raises:
@@ -332,9 +316,6 @@ def _require_approval_start(
     require(is_approval_id_unused, "审批 ID 重复")
     # 决定只能在`WAITING_APPROVAL`期间由完成事件写入，防止请求自带批准。
     require(content.decision is None, "审批请求不能预置决定")
-    if isinstance(content, TrustedActionApprovalRequestContent):
-        # v20之前的事件格式没有Trusted Action，旧版本事件不能携带这项语义。
-        require(event.schema_version >= 20, "Trusted Action审批需要Agent Event v20")
     # 审批指纹必须由当前Thread、Turn与调用重算得出，防止审批被挪用到另一个调用上。
     require(approval_matches(thread, turn, call, content), "审批指纹不匹配")
 
@@ -361,21 +342,17 @@ def _require_process_state_start(
     _validate_process_state(thread, turn, calls[0], content)
 
 
-def _require_question_start(turn: Turn, event: AgentEvent, content: QuestionRequestContent) -> None:
-    """检查持久提问（v19起）：在`EXECUTING_TOOLS`由第一个未结算的`ask_user`调用生成，
-    每个调用只能提问一次。
+def _require_question_start(turn: Turn, content: QuestionRequestContent) -> None:
+    """检查持久提问：在`EXECUTING_TOOLS`由第一个未结算的`ask_user`调用生成，每个调用只能提问一次。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: 持久提问内容。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
     calls = pending_calls(turn)
-    # v19之前的事件格式没有持久提问，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 19, "持久提问需要Agent Event v19")
     # 提问是`ask_user`调用的执行结果，只能在执行工具阶段生成。
     require(turn.status == TurnStatus.EXECUTING_TOOLS, "提问只能在工具执行边界生成")
     # 提问只能属于第一个未结算调用。
@@ -390,13 +367,11 @@ def _require_question_start(turn: Turn, event: AgentEvent, content: QuestionRequ
     require(not is_already_asked, "当前调用已经生成提问")
 
 
-def _require_answer_start(turn: Turn, event: AgentEvent, content: QuestionAnswerContent) -> None:
-    """检查持久回答（v19起）：在`WAITING_INPUT`答复第一个未结算调用唯一的已完成提问，
-    每个提问只能答复一次。
+def _require_answer_start(turn: Turn, content: QuestionAnswerContent) -> None:
+    """检查持久回答：在`WAITING_INPUT`答复第一个未结算调用唯一的已完成提问，每个提问只能答复一次。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: 持久回答内容。
 
     Raises:
@@ -410,8 +385,6 @@ def _require_answer_start(turn: Turn, event: AgentEvent, content: QuestionAnswer
         and item.status == ItemStatus.COMPLETED
         and item.content.question_id == content.question_id
     ]
-    # v19之前的事件格式没有持久回答，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 19, "持久回答需要Agent Event v19")
     # 防止在Turn没有等待用户回答时写入回答。
     require(turn.status == TurnStatus.WAITING_INPUT, "回答只能在等待输入状态提交")
     # 回答必须对应一条已完成的提问，且`question_id`不能有歧义。
@@ -534,22 +507,17 @@ def _is_rejection_result(turn: Turn, content: ItemContent) -> bool:
     )
 
 
-def _require_rejection_result_start(
-    turn: Turn, event: AgentEvent, content: ToolResultContent
-) -> None:
-    """检查目录拒绝的配对结果（v21起）：在`CALLING_MODEL`随模型步骤提交，形状符合拒绝结果，
+def _require_rejection_result_start(turn: Turn, content: ToolResultContent) -> None:
+    """检查目录拒绝的配对结果：在`CALLING_MODEL`随模型步骤提交，形状符合拒绝结果，
     且每个拒绝只开始一次结果。
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         content: 要开始的Tool Result内容。
 
     Raises:
         KernelError: 任一检查不满足时抛出，错误码`invalid_event`。
     """
-    # v21之前的事件格式没有目录拒绝，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 21, "目录拒绝结果需要Agent Event v21")
     # 拒绝结果与拒绝在同一模型步骤内提交，Turn此时仍在`CALLING_MODEL`。
     require(turn.status == TurnStatus.CALLING_MODEL, "拒绝结果只能随完整模型步骤提交")
     require_rejection_result(content)
@@ -777,7 +745,7 @@ def _finish_item(turn: Turn, event: AgentEvent, payload: ItemFinished) -> Turn:
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         payload: ItemFinished载荷。
 
     Returns:
@@ -851,7 +819,7 @@ def _require_approval_finish(
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         original: 审批Item开始时的内容。
         payload: ItemFinished载荷。
 
@@ -902,7 +870,7 @@ def _require_approval_decision(
 
     Args:
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         original: 审批Item开始时的内容。
         decision: 完成事件写入的决定；None表示缺少决定。
 
