@@ -236,6 +236,22 @@ def _read_action_snapshot(
     return audit.load(plan_id, checkpoint=checkpoint)
 
 
+# 批准之后Route才可能到达的状态：Route已在其中时，批准早已生效。
+_STATES_AFTER_APPROVAL: frozenset[ActionRouteState] = frozenset(
+    {
+        "ready",
+        "running",
+        "succeeded",
+        "failed",
+        "unknown",
+        "reconciling",
+        "manual_intervention",
+    }
+)
+# 拒绝之后Route的唯一状态。
+_STATES_AFTER_REJECTION: frozenset[ActionRouteState] = frozenset({"denied"})
+
+
 class _ActionReadRouter:
     """原批准、状态与事件的只读转发；不持有计划或执行入口。"""
 
@@ -441,46 +457,15 @@ class TrustedActionRouter(_ActionReadRouter):
         current = self._audit.load(plan_id)
         if current.plan.execution.policy.decision is not PolicyDecisionKind.REQUIRE_APPROVAL:
             raise KernelError("action_approval_not_required", "Action计划不接受人工审批")
-        existing = self._plans.load_approval(plan_id)
-        if existing is not None:
-            recorded = existing.decision
-            if (recorded.outcome, recorded.actor, recorded.reason) != (
-                checked_decision.outcome,
-                checked_decision.actor,
-                checked_decision.reason,
-            ) or (decided_at is not None and recorded.decided_at != decided_at):
-                raise KernelError("approval_conflict", "Action计划已经绑定其他审批决定")
-            checkpoint = existing
-        else:
-            checkpoint = ExecutionApprovalCheckpoint(
-                plan_id=plan_id,
-                plan_fingerprint=current.plan.execution.fingerprint,
-                decision=ApprovalRecord(
-                    outcome=checked_decision.outcome,
-                    actor=checked_decision.actor,
-                    reason=checked_decision.reason,
-                    request_fingerprint=current.plan.execution.fingerprint,
-                    decided_at=decided_at or utc_now(),
-                ),
-            )
-            self._plans.record_approval(checkpoint)
+        checkpoint = self._record_approval_checkpoint(
+            plan_id, current, checked_decision, decided_at
+        )
         target: ActionRouteState = (
             "ready" if checked_decision.outcome is ApprovalOutcome.APPROVED else "denied"
         )
-        compatible = (
-            {
-                "ready",
-                "running",
-                "succeeded",
-                "failed",
-                "unknown",
-                "reconciling",
-                "manual_intervention",
-            }
-            if target == "ready"
-            else {"denied"}
-        )
-        if current.state in compatible:
+        # Route已经处于这个决定之后才可能到达的状态：决定早已生效，重复提交不产生新事件。
+        already_applied = _STATES_AFTER_APPROVAL if target == "ready" else _STATES_AFTER_REJECTION
+        if current.state in already_applied:
             return current
         if current.state != "pending_approval":
             raise KernelError("action_route_conflict", "Action审批与当前Route状态冲突")
@@ -493,6 +478,46 @@ class TrustedActionRouter(_ActionReadRouter):
             error_code=("approval_rejected" if target == "denied" else None),
             occurred_at=checkpoint.decision.decided_at,
         )
+
+    def _record_approval_checkpoint(
+        self,
+        plan_id: UUID,
+        current: ActionRouteSnapshot,
+        decision: ApprovalDecision,
+        decided_at: datetime | None,
+    ) -> ExecutionApprovalCheckpoint:
+        """返回这份计划的批准检查点：已有检查点时核对它记录的是同一决定，否则写入新的检查点。
+
+        新检查点绑定计划的Execution指纹，时间取`decided_at`，未给出时取当前时间。检查点写在
+        Route迁移之前：两步之间崩溃时，以同一决定再次调用`decide`会补完迁移。
+
+        Raises:
+            KernelError: `approval_conflict`，已有检查点的结果、审批人或原因与`decision`不同，
+                或给出的`decided_at`与记录的时间不同。
+        """
+        existing = self._plans.load_approval(plan_id)
+        if existing is not None:
+            recorded = existing.decision
+            if (recorded.outcome, recorded.actor, recorded.reason) != (
+                decision.outcome,
+                decision.actor,
+                decision.reason,
+            ) or (decided_at is not None and recorded.decided_at != decided_at):
+                raise KernelError("approval_conflict", "Action计划已经绑定其他审批决定")
+            return existing
+        checkpoint = ExecutionApprovalCheckpoint(
+            plan_id=plan_id,
+            plan_fingerprint=current.plan.execution.fingerprint,
+            decision=ApprovalRecord(
+                outcome=decision.outcome,
+                actor=decision.actor,
+                reason=decision.reason,
+                request_fingerprint=current.plan.execution.fingerprint,
+                decided_at=decided_at or utc_now(),
+            ),
+        )
+        self._plans.record_approval(checkpoint)
+        return checkpoint
 
     async def execute(self, plan_id: UUID) -> ActionExecutionOutcome:
         """执行一份已批准（或策略放行）的计划一次，返回执行器的结论。

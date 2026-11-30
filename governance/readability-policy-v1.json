@@ -415,11 +415,11 @@
       "max_decision_complexity": 0
     },
     "harnessix.trusted_actions.router:TrustedActionRouter": {
-      "max_lines": 184,
+      "max_lines": 182,
       "max_decision_complexity": 0
     },
     "harnessix.trusted_actions.store:SQLiteActionAuditStore": {
-      "max_lines": 206,
+      "max_lines": 196,
       "max_decision_complexity": 0
     },
     "harnessix.workspace.leases:WorkspaceLeaseStore": {
