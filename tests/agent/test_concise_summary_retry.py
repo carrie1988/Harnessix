@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent import compaction_summary_request, model_history_runtime
+from harnessix.agent import compaction_runner, compaction_summary_request
 from harnessix.agent.compaction_summary_request import (
     SHARED_PREFIX_SUMMARY_NOTE,
     SUMMARY_TOOL_CALL,
@@ -87,8 +87,8 @@ async def run(tmp_path: Path, summary, main, *, tools=None, budget: Budget | Non
         turn = await runtime.run_turn(
             thread.thread_id, "继续修复", request_id="continue", budget=budget
         )
-        concise = set(runtime._concise_summary_turns)
-        backoff = dict(runtime._compaction_backoff)
+        concise = set(runtime._compaction_coordinator._concise_summary_turns)
+        backoff = dict(runtime._compaction_coordinator._compaction_backoff)
     restored = await store.get_thread(thread.thread_id)
     assert replay(await store.events(thread.thread_id)) == restored
     return turn, concise, backoff
@@ -160,7 +160,7 @@ async def test_re_preparing_the_step_after_a_truncation_sends_no_second_summary(
     第一次截断不记按历史增长的退避；没有这道检查时同一步会再次规划压缩，被“每个主步骤之前至多一次
     摘要请求”拒绝，整轮以budget_exceeded失败。
     """
-    commit = model_history_runtime._commit_if_current
+    commit = compaction_runner._commit_if_current
     dropped = []
 
     async def changed_once(host, thread_id, turn_id, model_step, prepared, token):
@@ -170,7 +170,7 @@ async def test_re_preparing_the_step_after_a_truncation_sends_no_second_summary(
             return None
         return await commit(host, thread_id, turn_id, model_step, prepared, token)
 
-    monkeypatch.setattr(model_history_runtime, "_commit_if_current", changed_once)
+    monkeypatch.setattr(compaction_runner, "_commit_if_current", changed_once)
     summary = ScriptedProvider([truncated_summary(1), accounted_text("短摘要。", step=2)])
     main = SequenceProvider(
         [accounted_text(LONG_ANSWER), read_step(1), accounted_text("已完成后续修复。", step=2)]

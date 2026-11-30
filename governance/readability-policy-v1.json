@@ -10,7 +10,8 @@
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
-    "src/harnessix/agent/runtime.py": 3083,
+    "src/harnessix/agent/compaction_runner.py": 806,
+    "src/harnessix/agent/runtime.py": 2429,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
     "src/harnessix/product_config/coding_tool_view.py": 762,
@@ -18,20 +19,32 @@
     "src/harnessix/thread/models.py": 743
   },
   "approved_oversized_symbols": {
+    "harnessix.agent.compaction_runner:CompactionCoordinator": {
+      "max_lines": 677,
+      "max_decision_complexity": 0
+    },
+    "harnessix.agent.compaction_runner:CompactionCoordinator._run_compaction": {
+      "max_lines": 146,
+      "max_decision_complexity": 12
+    },
+    "harnessix.agent.compaction_runner:CompactionCoordinator._summary_text": {
+      "max_lines": 229,
+      "max_decision_complexity": 53
+    },
     "harnessix.agent.model_input_budget:estimate_model_input_tokens": {
       "max_lines": 46,
       "max_decision_complexity": 21
     },
     "harnessix.agent.runtime:AgentRuntime": {
-      "max_lines": 2797,
+      "max_lines": 2185,
       "max_decision_complexity": 0
     },
     "harnessix.agent.runtime:AgentRuntime.__init__": {
-      "max_lines": 125,
+      "max_lines": 145,
       "max_decision_complexity": 20
     },
     "harnessix.agent.runtime:AgentRuntime._drive": {
-      "max_lines": 222,
+      "max_lines": 229,
       "max_decision_complexity": 35
     },
     "harnessix.agent.runtime:AgentRuntime._execute_calls": {
@@ -42,25 +55,17 @@
       "max_lines": 148,
       "max_decision_complexity": 38
     },
-    "harnessix.agent.runtime:AgentRuntime._run_compaction": {
-      "max_lines": 138,
-      "max_decision_complexity": 12
-    },
     "harnessix.agent.runtime:AgentRuntime._sample_events": {
-      "max_lines": 246,
+      "max_lines": 254,
       "max_decision_complexity": 67
-    },
-    "harnessix.agent.runtime:AgentRuntime._select_model_tools": {
-      "max_lines": 45,
-      "max_decision_complexity": 23
-    },
-    "harnessix.agent.runtime:AgentRuntime._summary_text": {
-      "max_lines": 225,
-      "max_decision_complexity": 53
     },
     "harnessix.agent.telemetry:KernelTelemetry": {
       "max_lines": 226,
       "max_decision_complexity": 0
+    },
+    "harnessix.agent.tool_catalog:ToolCatalog.select_model_tools": {
+      "max_lines": 45,
+      "max_decision_complexity": 23
     },
     "harnessix.agent_cli:ThinAgentCLI": {
       "max_lines": 272,

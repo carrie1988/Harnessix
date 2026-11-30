@@ -47,6 +47,20 @@ class UnknownUsagePolicy:
     def continues(self, turn: Turn) -> bool:
         return self.always or service_failures_within(turn, self.service_failure_retries)
 
+    def request_slots(self, turn: Turn) -> int:
+        """按本策略检查下一次付费请求的额度，返回还能发起的主请求数。
+
+        策略不允许继续时沿用默认规则（已有尝试用量未知即停止）；允许继续时改为核对
+        未知用量的预留是否已耗尽Token预算。
+
+        Raises:
+            KernelError: 存在未知费用而策略不允许继续，或请求次数、预留后的Token预算已耗尽。
+        """
+        if not self.continues(turn):
+            return require_request_slots(turn)
+        require_reserved_unknown_usage(turn)
+        return remaining_request_slots(turn)
+
 
 # 默认策略：用量未知即停止。
 STOP_ON_UNKNOWN_USAGE = UnknownUsagePolicy()

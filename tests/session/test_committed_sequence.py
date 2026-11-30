@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 
+from harnessix.agent.kernel_services import KernelServices
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
@@ -23,10 +24,10 @@ def _archive(reason: str = "done") -> list[EventDraft]:
 
 
 def _called_from_runtime_append() -> bool:
-    """调用栈（含await链）里是否有AgentRuntime的锁内追加（_commit与尝试事实的合并提交都经过它）。"""
+    """调用栈（含await链）里是否有内核的锁内追加（commit与尝试事实的合并提交都经过它）。"""
     frame = sys._getframe(1)
     while frame is not None:
-        if frame.f_code is AgentRuntime._append_payloads.__code__:
+        if frame.f_code is KernelServices.append_payloads.__code__:
             return True
         frame = frame.f_back
     return False

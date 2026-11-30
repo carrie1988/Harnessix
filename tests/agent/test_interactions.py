@@ -295,26 +295,28 @@ async def test_accepted_turn_steering_joins_first_model_history(tmp_path: Path) 
 
 
 async def test_steering_during_history_verification_restarts_preparation(tmp_path: Path) -> None:
-    class GatedHistoryRuntime(AgentRuntime):
-        def __init__(self, *args, **kwargs) -> None:
-            self.history_entered = asyncio.Event()
-            self.release_history = asyncio.Event()
-            super().__init__(*args, **kwargs)
-
-        async def _verify_history_artifacts(self, thread, prepared, token) -> None:
-            if not self.history_entered.is_set():
-                self.history_entered.set()
-                await token.run(self.release_history.wait())
-            await super()._verify_history_artifacts(thread, prepared, token)
+    history_entered = asyncio.Event()
+    release_history = asyncio.Event()
 
     provider = ScriptedProvider([answer("完成")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with GatedHistoryRuntime(store, provider) as runtime:
+    async with AgentRuntime(store, provider) as runtime:
+        # 历史引用核对由压缩协调者执行；第一次核对时停下，等补充消息提交后再放行。
+        coordinator = runtime._compaction_coordinator
+        verify = coordinator.verify_history_artifacts
+
+        async def gated_verify(thread, prepared, token) -> None:
+            if not history_entered.is_set():
+                history_entered.set()
+                await token.run(release_history.wait())
+            await verify(thread, prepared, token)
+
+        coordinator.verify_history_artifacts = gated_verify  # type: ignore[method-assign]
         thread = await runtime.create_thread(str(tmp_path))
         running = asyncio.create_task(
             runtime.run_turn(thread.thread_id, "初始任务", request_id="verify-race")
         )
-        await runtime.history_entered.wait()
+        await history_entered.wait()
         current = await store.get_thread(thread.thread_id)
         await runtime.steer_turn(
             thread.thread_id,
@@ -322,7 +324,7 @@ async def test_steering_during_history_verification_restarts_preparation(tmp_pat
             "验证期间补充",
             request_id="verify-race-steer",
         )
-        runtime.release_history.set()
+        release_history.set()
         completed = await running
 
     assert completed.status == TurnStatus.COMPLETED

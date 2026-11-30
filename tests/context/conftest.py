@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-import harnessix.agent.runtime as agent_runtime
+import harnessix.agent.compaction_runner as compaction_runner
 import harnessix.agent.turn_budget_compaction as turn_budget_compaction
 import harnessix.context.compaction_projection as compaction_projection
 
@@ -19,7 +19,7 @@ def long_summary_header(monkeypatch):
     for module in (
         compaction_projection,
         turn_budget_compaction,
-        agent_runtime,
+        compaction_runner,
     ):
         monkeypatch.setattr(module, "SUMMARY_PROJECTION_HEADER", header)
     return header

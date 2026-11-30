@@ -1402,3 +1402,32 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 `AgentRuntime(reject_forced_choice_violations=True)`且视图把本步可执行集收窄为唯一强制工具时，模型调用其他工具不再使Turn以
 `invalid_provider_output`失败：这些调用本就不在可执行集，沿原目录拒绝路径记为固定无效果失败结果，强制工具调用照常执行，
 模型在原预算内纠正。关闭或可执行集不止强制工具时行为不变。回归见[稳定目录测试](../../tests/agent/test_stable_tool_catalog.py)。
+
+## 内核协作者划分（2026-11-29）
+
+`AgentRuntime`原先独自承担全部内核职责，拆出去的辅助模块又通过列出其私有成员的`...Host`协议访问它。
+现在共用的依赖集中在[`kernel_services.py`](../../src/harnessix/agent/kernel_services.py)，协作者只依赖它，
+不再读取`AgentRuntime`的私有成员；内核里的`...Host`协议已全部删除。
+
+| 协作者 | 模块 | 职责 | 独占的状态 |
+|---|---|---|---|
+| `RuntimeOptions`、`KernelServices` | [`kernel_services.py`](../../src/harnessix/agent/kernel_services.py) | 行为选项；Session、Provider、工具入口、公开保护等端口，以及提交事实、切换状态的共用方法 | 无（构造后不变） |
+| `ToolCatalog` | [`tool_catalog.py`](../../src/harnessix/agent/tool_catalog.py) | 已注册工具的契约校验；按当前Turn选出本步向模型广告的工具 | 无 |
+| `HostNoticePublisher` | [`host_notices.py`](../../src/harnessix/agent/host_notices.py) | 请求说明、工具步骤说明、Session基线说明的落账 | 无 |
+| `CompactionCoordinator` | [`compaction_runner.py`](../../src/harnessix/agent/compaction_runner.py) | 为每个模型步骤准备并提交模型历史；判断、规划、请求摘要、校验并激活压缩窗口；核对历史引用的Artifact | 主动压缩的退避点、改用独立或写短摘要请求的Turn |
+| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环、模型采样、工具执行、Turn终结 | 取消令牌、增量订阅 |
+
+```mermaid
+flowchart LR
+    Drive[AgentRuntime._drive] --> Notes[HostNoticePublisher.append_request_notes]
+    Notes --> History[CompactionCoordinator.prepare_model_history]
+    History --> Tools[ToolCatalog.model_tools_for_turn]
+    Tools --> Sample[AgentRuntime._sample]
+    Sample --> Execute[AgentRuntime._execute_calls]
+    Execute --> Step[HostNoticePublisher.append_step_notice]
+    Step --> Drive
+```
+
+模型采样、工具执行与Turn终结仍在`runtime.py`里，是下一步拆分的对象。事件顺序、锁范围、故障注入点与遥测
+调用都未改变。
+
