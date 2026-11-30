@@ -1,4 +1,13 @@
-"""可信Skill扩展：把扩展声明转换为统一Trusted Action定义。"""
+"""可信Skill扩展：把扩展声明转换为统一Trusted Action定义。
+
+Skill的正文与资源只能经两项只读的Trusted Action读取：`skill.load`与`skill.read_resource`。
+这里有两种接法：
+
+- `build_skill_agent_tools`面向模型：入参只有名称（与路径），目录摘要与清单摘要由宿主按冻结的
+  目录补齐，工具合同不随目录内容变化。
+- `build_skill_action_definitions`与`SkillActionGateway`面向自己持有完整请求（含摘要）的宿主
+  调用方：Binding绑定目录摘要，目录变化之后必须重新注册。
+"""
 
 from __future__ import annotations
 
@@ -38,6 +47,7 @@ from harnessix.trusted_actions.router import (
     canonical_action_resource,
 )
 
+# 两项Skill Action的工具名。
 SKILL_LOAD_TOOL = "skill.load"
 SKILL_RESOURCE_TOOL = "skill.read_resource"
 # 模型工具合同与目录内容无关：编辑Skill后，未完成的Turn仍能恢复。
@@ -46,6 +56,11 @@ SKILL_AGENT_TOOL_VERSION = "1"
 
 @dataclass(frozen=True, slots=True)
 class _SkillExecutor:
+    """两项Skill Action共用的执行器：经`SkillRegistry`读取，输出在返回前检查不含受保护的秘密值。
+
+    读取没有副作用，任何失败都是确定的failed结局。
+    """
+
     registry: SkillRegistry
     operation: str
     guard: SecretLeakGuard
@@ -53,6 +68,7 @@ class _SkillExecutor:
     complete_request: Callable[[BaseModel], BaseModel] | None = None
 
     async def execute(self, plan: ActionRoutePlan, arguments: BaseModel) -> ActionExecutionOutcome:
+        """实现执行器端口：按`operation`加载正文或读取资源；`KernelError`一律转成failed结局。"""
         del plan
         try:
             request = (
@@ -72,6 +88,7 @@ class _SkillExecutor:
     async def reconcile(
         self, plan: ActionRoutePlan, arguments: BaseModel
     ) -> ActionExecutionOutcome:
+        """实现执行器端口：只读Action没有可对账的副作用，恒返回manual_intervention。"""
         del plan, arguments
         return ActionExecutionOutcome(
             kind="manual_intervention",
@@ -85,7 +102,19 @@ def build_skill_action_definitions(
     *,
     protected_secret_values: tuple[bytes, ...] = (),
 ) -> tuple[TrustedActionDefinition, TrustedActionDefinition]:
-    """为一个已持久目录创建两项只读Action；目录变化必须重新注册。"""
+    """为一个已持久目录创建两项只读Action；目录变化必须重新注册。
+
+    Args:
+        registry: 读取Skill的运行时。
+        catalog: 已由`registry`保存的目录快照；Binding的版本与指纹都绑定它的摘要。
+        protected_secret_values: 不得出现在输出里的秘密值。
+
+    Returns:
+        `skill.load`与`skill.read_resource`两项定义，入参是带摘要的完整请求。
+
+    Raises:
+        KernelError: `skill_catalog_mismatch`——`catalog`与存储里同摘要的快照不同。
+    """
 
     checked = SkillCatalogSnapshot.model_validate_json(catalog.model_dump_json())
     if registry.catalog(digest=checked.catalog_sha256) != checked:
@@ -198,6 +227,7 @@ class _NamedSkillRequests:
     catalog: SkillCatalogSnapshot
 
     def resolve(self, arguments: BaseModel, _: ActionPlanningContext) -> ResolvedAction:
+        """规划用的资源解析：由目录摘要、名称（与路径）给出本次读取的规范资源，不访问文件系统。"""
         identifier = skill_name_resource_identifier(
             self.catalog.catalog_sha256,
             cast(SkillLoadToolInput, arguments).name,
@@ -207,6 +237,7 @@ class _NamedSkillRequests:
         return ResolvedAction(resources=(resource,))
 
     def load(self, arguments: BaseModel) -> BaseModel:
+        """把只含名称的入参补齐成`SkillLoadInput`；名称不存在或有冲突时抛出解析的错误码。"""
         name = cast(SkillLoadToolInput, arguments).name
         return SkillLoadInput(
             catalog_sha256=self.catalog.catalog_sha256,
@@ -215,6 +246,7 @@ class _NamedSkillRequests:
         )
 
     def resource(self, arguments: BaseModel) -> BaseModel:
+        """把名称与路径补齐成`SkillResourceReadInput`；路径不合规时按`skill_resource_path_denied`失败。"""
         parsed = cast(SkillResourceToolInput, arguments)
         manifest = self.registry.resolve(self.catalog, parsed.name)
         try:
@@ -236,6 +268,7 @@ def _agent_tool(
     operation: str,
     complete_request: Callable[[BaseModel], BaseModel],
 ) -> TrustedActionDefinition:
+    """为一项模型工具构造Trusted Action定义；Binding取模型工具描述的版本与指纹。"""
     binding = build_trusted_tool_binding(
         source="skill",
         source_id=requests.catalog.catalog_id,
@@ -253,6 +286,7 @@ def _agent_tool(
 
 
 def _agent_descriptor(name: str, description: str, model: type[BaseModel]) -> ToolDescriptor:
+    """构造一项只读、低风险、无需审批、可并行调用的模型工具描述。"""
     return ToolDescriptor(
         name=name,
         version=SKILL_AGENT_TOOL_VERSION,
@@ -273,7 +307,16 @@ def build_skill_agent_tools(
     *,
     protected_secret_values: tuple[bytes, ...] = (),
 ) -> SkillAgentTools:
-    """为冻结目录构造模型工具，工具合同不随目录内容变化。"""
+    """为冻结目录构造模型工具，工具合同不随目录内容变化。
+
+    Args:
+        registry: 读取Skill的运行时。
+        catalog: 已由`registry`保存的目录快照；本次会话内的名称都按它解析。
+        protected_secret_values: 不得出现在输出里的秘密值。
+
+    Raises:
+        KernelError: `skill_catalog_mismatch`——`catalog`与存储里同摘要的快照不同。
+    """
 
     checked = SkillCatalogSnapshot.model_validate_json(catalog.model_dump_json())
     if registry.catalog(digest=checked.catalog_sha256) != checked:
@@ -310,16 +353,24 @@ class SkillActionGateway:
     """向模型公开目录摘要，并且只经Skill ExtensionActionPort读取正文。"""
 
     def __init__(self, catalog: SkillCatalogSnapshot, port: ExtensionActionPort) -> None:
+        """绑定一份目录与Port，并确认两项Skill Action都已按这份目录注册。
+
+        Raises:
+            KernelError: `skill_action_not_trusted`（Port里没有唯一的可信Binding）、
+                `skill_catalog_changed`（Binding不是按这份目录的摘要注册的）。
+        """
         self._catalog = SkillCatalogSnapshot.model_validate_json(catalog.model_dump_json())
         self._port = port
         for tool in (SKILL_LOAD_TOOL, SKILL_RESOURCE_TOOL):
             self._binding(tool)
 
     def skills(self) -> tuple[SkillManifestSnapshot, ...]:
+        """目录里全部Skill的清单（深拷贝）；只有元数据，没有正文。"""
         return tuple(item.model_copy(deep=True) for item in self._catalog.skills)
 
     @property
     def catalog(self) -> SkillCatalogSnapshot:
+        """本Gateway绑定的目录快照（深拷贝）。"""
         return self._catalog.model_copy(deep=True)
 
     def plan_load(
@@ -329,6 +380,7 @@ class SkillActionGateway:
         name: str,
         expected_manifest_sha256: str,
     ) -> ActionRouteSnapshot:
+        """为加载一个Skill的正文生成路由计划；请求绑定本目录的摘要与期望的清单摘要。"""
         binding = self._binding(SKILL_LOAD_TOOL)
         return self._port.plan(
             invocation_id=invocation_id,
@@ -350,6 +402,7 @@ class SkillActionGateway:
         expected_manifest_sha256: str,
         path: str,
     ) -> ActionRouteSnapshot:
+        """为读取一个Skill的资源生成路由计划；`path`相对该Skill所在的目录。"""
         binding = self._binding(SKILL_RESOURCE_TOOL)
         return self._port.plan(
             invocation_id=invocation_id,
@@ -365,12 +418,15 @@ class SkillActionGateway:
         )
 
     async def execute(self, plan_id: UUID) -> ActionExecutionOutcome:
+        """执行一份已经就绪的计划，返回执行结局。"""
         return await self._port.execute(plan_id)
 
     def status(self, plan_id: UUID) -> ActionRouteSnapshot:
+        """返回计划当前的路由快照。"""
         return self._port.status(plan_id)
 
     def _binding(self, tool: str) -> TrustedToolBinding:
+        """找到该工具唯一的可信Binding，并确认它是按本目录的摘要注册的。"""
         matches = tuple(binding for binding in self._port.bindings() if binding.tool == tool)
         if len(matches) != 1:
             raise KernelError("skill_action_not_trusted", "Skill Action未通过可信宿主绑定")

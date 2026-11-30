@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from harnessix.skills.contracts import SkillCatalogSnapshot
 
+# 清单的上限：最多列出的Skill数、每条描述的字符数、整份清单的UTF-8字节数。
 MAX_LISTED_SKILLS = 48
 MAX_LISTED_DESCRIPTION_CHARS = 240
 MAX_LISTING_BYTES = 8192
@@ -17,7 +18,11 @@ _PREAMBLE = (
 
 
 def render_skill_listing(catalog: SkillCatalogSnapshot) -> str | None:
-    """同名Skill只显示限定名称，避免模型选到解析时必然冲突的普通名称。"""
+    """把目录渲染成放进模型上下文的Skill清单；目录里没有Skill时返回`None`。
+
+    同名Skill只显示限定名称，避免模型选到解析时必然冲突的普通名称。清单受条数与字节上限约束，
+    放不下的Skill只在末尾给出个数。
+    """
 
     if not catalog.skills:
         return None

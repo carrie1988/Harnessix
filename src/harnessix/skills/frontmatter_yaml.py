@@ -13,6 +13,7 @@ import sys
 import warnings
 from typing import Final
 
+# 当前解释器是否用PyYAML解析；为假时用ruamel.yaml。
 USE_PYYAML: Final = sys.version_info < (3, 15)
 
 if sys.version_info < (3, 15):
@@ -27,6 +28,7 @@ if sys.version_info < (3, 15):
     def _construct_unique_mapping(
         loader: yaml.SafeLoader, node: MappingNode, deep: bool = False
     ) -> dict[object, object]:
+        """构造映射时拒绝重复的键与不可散列的键，而不是让后出现的键覆盖前一个。"""
         loader.flatten_mapping(node)
         result: dict[object, object] = {}
         for key_node, value_node in node.value:
