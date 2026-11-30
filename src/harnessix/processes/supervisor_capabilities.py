@@ -21,6 +21,12 @@ def posix_process_implementation_digest() -> str:
     摘要按列出的源码文件的字节计算，其中任何文件的改动（包括注释）都会改变摘要；Supervisor启动
     进程时要求计划绑定的能力与当前探测结果相同，所以按旧摘要构建的计划此后不能再启动。
 
+    摘要输入：实现标识`harnessix.posix-process-owner/v1`；解释器解析符号链接后的真实路径、
+    设备号、inode、大小与修改时间（纳秒）；下面八个源码文件各自的SHA-256。
+
+    Returns:
+        上述输入的规范JSON摘要（`canonical_digest`，64 位小写十六进制SHA-256）。
+
     Raises:
         KernelError: `process_capability_unavailable`，解释器或源码文件无法读取。
     """
@@ -59,7 +65,15 @@ def posix_process_implementation_digest() -> str:
 
 
 def probe_posix_process_capability() -> ProcessCapabilityProbe:
-    """探测当前宿主是否具备受支持的POSIX Process Owner。"""
+    """探测当前宿主是否具备受支持的POSIX Process Owner。
+
+    Returns:
+        平台为`posix`、支持PTY、实现摘要取自`posix_process_implementation_digest`的能力描述。
+
+    Raises:
+        KernelError: `process_platform_unsupported`，不是POSIX；`process_capability_unavailable`，
+            实现无法取证。
+    """
 
     if os.name != "posix":
         raise KernelError("process_platform_unsupported", "POSIX Process能力不可用")
@@ -75,6 +89,10 @@ def windows_process_implementation_digest() -> str:
 
     三个可执行文件是当前解释器和PATH上的`cmd.exe`、`powershell.exe`，各取路径、大小与修改时间。
     源码部分的规则同`posix_process_implementation_digest`。
+
+    Returns:
+        实现标识`harnessix.windows-process-owner/v1`、三个可执行文件（解析后的路径到大小与修改
+        时间）与九个源码文件SHA-256的规范JSON摘要。
 
     Raises:
         KernelError: `process_platform_unsupported`，不是Windows；`process_capability_unavailable`，
@@ -123,7 +141,16 @@ def windows_process_implementation_digest() -> str:
 
 
 def probe_windows_process_capability() -> ProcessCapabilityProbe:
-    """探测当前宿主是否具备受支持的Windows Job/ConPTY Owner。"""
+    """探测当前宿主是否具备受支持的Windows Job/ConPTY Owner。
+
+    Returns:
+        平台为`windows`的能力描述；`supports_pty`取决于本机是否提供ConPTY接口
+        （`conpty_available`），实现摘要取自`windows_process_implementation_digest`。
+
+    Raises:
+        KernelError: `process_platform_unsupported`，不是Windows；`process_capability_unavailable`，
+            实现无法取证。
+    """
 
     return build_process_capability(
         platform="windows",

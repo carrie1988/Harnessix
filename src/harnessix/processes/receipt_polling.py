@@ -8,11 +8,23 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
+# 第一次轮询前的等待，单位秒（1 毫秒）；之后每次加倍，直到调用方给出的上限。
 FIRST_POLL_SECONDS = 0.001
 
 
 def receipt_poll_delays(ceiling: float, *, limit: int | None = None) -> Iterator[float]:
-    """1、2、4……毫秒，每项不超过ceiling，之后一直是ceiling；给出limit时共limit项，否则无限。"""
+    """1、2、4……毫秒，每项不超过ceiling，之后一直是ceiling；给出limit时共limit项，否则无限。
+
+    例如`ceiling=0.01, limit=500`给出1、2、4、8毫秒，之后496个10毫秒，合计约4.975秒。
+
+    Args:
+        ceiling: 每次等待的上限，单位秒，应大于 0；它不小于1毫秒时序列从1毫秒开始加倍，
+            小于1毫秒时每项都等于它。
+        limit: 序列的项数；为`None`时序列无限，由调用方决定何时停止。
+
+    Yields:
+        下一次轮询前应等待的秒数。
+    """
     delay, count = FIRST_POLL_SECONDS, 0
     while limit is None or count < limit:
         yield min(delay, ceiling)
