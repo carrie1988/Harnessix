@@ -5,9 +5,9 @@ from typing import Literal, Self
 
 from pydantic import Field, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.patches.contracts import PatchManifest, PatchProposal, PreparedPatch
 from harnessix.tools.contracts import ReadContract, Revision
-from harnessix.tools.workspace import digest
 
 MAX_BATCH_FILES = 16
 MAX_BATCH_PROPOSAL_BYTES = 512 * 1024

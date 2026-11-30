@@ -281,3 +281,7 @@ Workspace/Git JSONL的summary/entry/text，校验LF、顺序、索引、UTF8长�
 [完整详设](../changes/m09-r4-git-review.md)给出接口、字段、伪代码和取舍，
 [公开保护测试](../../tests/product_config/test_git_delivery_review_protection.py)验证跨块、
 损坏和旧格式边界；声明结果不得计为真实认证或商业完成。
+
+## 当前增量：规范摘要函数移入domain（ADR 0199）
+
+规范JSON摘要函数`digest`由`tools.workspace`移入[`domain/digests.py`](../../src/harnessix/domain/digests.py)，实现不变（ADR 0199）。词汇模块（本包、`thread`与各包的合同模块）只能依赖词汇模块，由`tests/governance/test_module_layers.py`强制。

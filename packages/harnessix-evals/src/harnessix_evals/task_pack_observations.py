@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal
 from uuid import UUID
 
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.process_action import decode_run_profile
 from harnessix.thread.models import (
@@ -14,7 +15,6 @@ from harnessix.thread.models import (
     TrustedActionApprovalRequestContent,
     Turn,
 )
-from harnessix.tools.workspace import digest
 from harnessix_evals.contracts import EvalTestObservation
 from harnessix_evals.task_pack_contracts import CodingEvalTaskPackCase
 

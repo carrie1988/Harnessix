@@ -5,10 +5,10 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.patches.contracts import PatchManifest, patch_path
 from harnessix.patches.managed_contracts import PatchState
 from harnessix.tools.contracts import ReadContract, Revision
-from harnessix.tools.workspace import digest
 
 BRIDGE_POLICY = "managed-patch-call/v1"
 

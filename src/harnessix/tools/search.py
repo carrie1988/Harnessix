@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES, MAX_ARTIFACT_RECORDS
+from harnessix.domain.digests import digest
 from harnessix.tools.contracts import MAX_LINE_BYTES, ReadToolError
 from harnessix.tools.files import _decode
 from harnessix.tools.grep_matcher import (
@@ -53,7 +54,7 @@ from harnessix.tools.search_contracts import (
     WholeRepositoryGlobInput,
     WholeRepositoryGlobOutput,
 )
-from harnessix.tools.workspace import ReadOperation, Workspace, digest, identity, revision_state
+from harnessix.tools.workspace import ReadOperation, Workspace, identity, revision_state
 
 
 class SearchCapture:

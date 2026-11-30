@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import math
 import os
 import re
@@ -18,6 +16,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Self
 
 from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.digests import digest
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS, ReadToolError
 
 if TYPE_CHECKING:
@@ -42,12 +41,6 @@ _DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 # 路径里的控制字符。整仓搜索每个条目都要检查；逐字符的生成器
 # 在Dify检出上约占0.3秒（Beta Issue #24）。
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
-
-
-def digest(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
 
 
 def identity(info: os.stat_result) -> tuple[int, int]:

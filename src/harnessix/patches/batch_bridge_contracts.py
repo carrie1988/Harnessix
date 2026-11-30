@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.patches.batch_approval_contracts import MAX_BATCH_PLAN_BYTES, ManagedPatchBatchPlan
 from harnessix.patches.batch_contracts import MAX_BATCH_FILES
 from harnessix.patches.batch_run_contracts import (
@@ -17,7 +18,6 @@ from harnessix.patches.batch_run_contracts import (
 from harnessix.patches.contracts import patch_path
 from harnessix.patches.managed_contracts import PatchState
 from harnessix.tools.contracts import ReadContract, Revision
-from harnessix.tools.workspace import digest
 
 BATCH_BRIDGE_POLICY = "managed-patch-batch-call/v1"
 MAX_BATCH_CALL_BYTES = MAX_BATCH_PLAN_BYTES + 1024

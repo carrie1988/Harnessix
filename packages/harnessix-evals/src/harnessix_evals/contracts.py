@@ -9,9 +9,9 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field, field_validator, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.domain.models import ContractModel
 from harnessix.thread.models import Budget
-from harnessix.tools.workspace import digest
 
 CODING_EVAL_SPEC_VERSION: Literal["harnessix.coding-eval/v1"] = "harnessix.coding-eval/v1"
 CODING_EVAL_GRADER_VERSION: Literal["coding-eval-grader/v1"] = "coding-eval-grader/v1"

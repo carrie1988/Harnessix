@@ -6,6 +6,7 @@ import hashlib
 import io
 from typing import Literal
 
+from harnessix.domain.digests import digest
 from harnessix.tools.contracts import (
     MAX_DIRECTORY_ENTRIES,
     MAX_LINE_BYTES,
@@ -36,7 +37,7 @@ from harnessix.tools.windows_read_port import (
     require_kind,
     same_observation,
 )
-from harnessix.tools.workspace import ReadOperation, digest
+from harnessix.tools.workspace import ReadOperation
 
 
 def list_files(

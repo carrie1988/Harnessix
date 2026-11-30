@@ -9,11 +9,12 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.patches import planner
 from harnessix.patches.contracts import ExactEdit, PatchProposal
 from harnessix.patches.planner import prepare_patch, verify_prepared
-from harnessix.tools.workspace import ReadOperation, Workspace, digest, revision_state
+from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 from tests.patches.test_planner import proposal
 
 

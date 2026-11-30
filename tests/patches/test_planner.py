@@ -6,13 +6,14 @@ from dataclasses import replace
 import pytest
 
 from harnessix.domain.cancellation import TurnCancelled
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.patches import planner
 from harnessix.patches.contracts import ExactEdit, PatchManifest, PatchProposal
 from harnessix.patches.planner import prepare_patch, verify_prepared
 from harnessix.tools.contracts import ReadFileInput
 from harnessix.tools.files import read_file
-from harnessix.tools.workspace import ReadOperation, Workspace, digest, revision_state
+from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 
 
 def proposal(workspace, *, path="main.py", old="before", new="after", edits=None):

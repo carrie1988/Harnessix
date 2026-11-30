@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from harnessix.artifacts.contracts import ArtifactPage, ReadArtifactInput
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.tools import git
@@ -54,7 +55,6 @@ from harnessix.tools.search_contracts import (
 from harnessix.tools.search_execution_contract import (
     execution_contract as search_execution_contract,
 )
-from harnessix.tools.workspace import digest
 
 
 @dataclass(frozen=True)

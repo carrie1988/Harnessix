@@ -8,8 +8,8 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from harnessix.domain.digests import digest as canonical_digest
 from harnessix.domain.errors import KernelError
-from harnessix.tools.workspace import digest as canonical_digest
 from harnessix.workspace.windows import WindowsWorkspaceRoot
 
 

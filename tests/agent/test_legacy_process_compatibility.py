@@ -7,6 +7,7 @@ from uuid import UUID, uuid5
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
@@ -42,7 +43,6 @@ from harnessix.thread.models import (
     UsageRecorded,
 )
 from harnessix.thread.reducer import get_turn
-from harnessix.tools.workspace import digest
 
 
 async def _historical_turn(

@@ -9,6 +9,7 @@ import re
 import stat
 from typing import BinaryIO, Literal
 
+from harnessix.domain.digests import digest
 from harnessix.tools.contracts import (
     MAX_DIRECTORY_ENTRIES,
     MAX_LINE_BYTES,
@@ -27,7 +28,7 @@ from harnessix.tools.contracts import (
     ReadToolError,
 )
 from harnessix.tools.definition_view import definition_page
-from harnessix.tools.workspace import ReadOperation, Workspace, digest, revision_state
+from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 
 
 def _check_revision(expected: str | None, actual: str) -> None:

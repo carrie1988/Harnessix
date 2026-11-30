@@ -6,8 +6,8 @@ from uuid import UUID, uuid5
 
 from pydantic import Field, field_validator, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.tools.contracts import ReadContract, Revision
-from harnessix.tools.workspace import digest
 
 PROCESS_ACTION_POLICY: Literal["host-process-action/v1"] = "host-process-action/v1"
 PROCESS_AGENT_POLICY: Literal["agent-host-process/v1"] = "agent-host-process/v1"

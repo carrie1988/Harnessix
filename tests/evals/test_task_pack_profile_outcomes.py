@@ -7,6 +7,7 @@ import pytest
 from harnessix_evals.task_pack_trial import _profile_observations
 
 from harnessix.artifacts.contracts import ArtifactRef
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ActionStatus
 from harnessix.product_config.process_action import decode_run_profile
@@ -18,7 +19,6 @@ from harnessix.thread.models import (
     ToolResultContent,
     TrustedActionEffect,
 )
-from harnessix.tools.workspace import digest
 from tests.evals.test_grader import completed_turn, item
 from tests.evals.test_task_pack_execution import _profile_approval
 

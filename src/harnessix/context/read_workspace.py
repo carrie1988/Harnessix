@@ -7,6 +7,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Self
 
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.tools import files
 from harnessix.tools.contracts import (
@@ -17,13 +18,7 @@ from harnessix.tools.contracts import (
     ReadToolError,
 )
 from harnessix.tools.windows_read import WindowsReadRuntime
-from harnessix.tools.workspace import (
-    ReadOperation,
-    Workspace,
-    WorkspaceReadPolicy,
-    digest,
-    revision_state,
-)
+from harnessix.tools.workspace import ReadOperation, Workspace, WorkspaceReadPolicy, revision_state
 
 
 def _open_reader(root: Path, denied_paths: tuple[str, ...]) -> Workspace | WindowsReadRuntime:

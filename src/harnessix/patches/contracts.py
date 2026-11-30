@@ -8,8 +8,9 @@ from typing import Literal, Self
 from pydantic import Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from harnessix.domain.digests import digest
 from harnessix.tools.contracts import ReadContract, ReadToolError, Revision
-from harnessix.tools.workspace import _parts, digest
+from harnessix.tools.workspace import _parts
 
 MAX_PATCH_BYTES = 1024 * 1024
 MAX_EDIT_BYTES = 128 * 1024

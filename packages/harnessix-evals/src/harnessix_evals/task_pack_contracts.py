@@ -8,9 +8,9 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field, field_validator, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.domain.models import ContractModel
 from harnessix.tools.contracts import Revision
-from harnessix.tools.workspace import digest
 from harnessix_evals.contracts import CodingEvalTask, EvalRepository
 from harnessix_evals.suite_contracts import EvalTaskKind
 

@@ -9,6 +9,7 @@ import stat
 from bisect import bisect_left
 from functools import cached_property
 
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.patches.contracts import (
     MAX_PATCH_BYTES,
@@ -19,7 +20,7 @@ from harnessix.patches.contracts import (
 )
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.files import _decode
-from harnessix.tools.workspace import ReadOperation, Workspace, digest, revision_state
+from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 
 _LF, _CRLF = b"\n", b"\r\n"
 # 密钥与证书文件的内容从不显示（ADR 0172）：锚点拒绝不报行号、处数或片段，只给出可行的改法。

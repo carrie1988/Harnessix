@@ -26,6 +26,7 @@ from harnessix.context.contracts import (
 from harnessix.context.engine import ContextEngine
 from harnessix.context.read_workspace import ContextReadWorkspace
 from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import (
     ListFilesInput,
@@ -35,11 +36,7 @@ from harnessix.tools.contracts import (
 )
 from harnessix.tools.git import GitReadRuntime
 from harnessix.tools.git_contracts import GitStatusInput, GitStatusOutput
-from harnessix.tools.workspace import (
-    ReadOperation,
-    digest,
-    run_read_operation,
-)
+from harnessix.tools.workspace import ReadOperation, run_read_operation
 
 _SOURCE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*$")
 _DYNAMIC_KINDS = frozenset(

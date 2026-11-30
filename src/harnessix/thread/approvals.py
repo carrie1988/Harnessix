@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 
 from pydantic import ValidationError
 
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
@@ -38,7 +39,6 @@ from harnessix.thread.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.tools.workspace import digest
 
 READ_ONLY_POLICY_VERSION = "kernel-read-only/v1"
 _TRUSTED_ACTION_NAMESPACE = UUID("f5cc2cc0-5b13-4f37-bd6e-7b3111b10c03")

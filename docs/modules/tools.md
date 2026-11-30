@@ -1322,3 +1322,7 @@ Workspace Patch的操作形状按实际缺少与多余的字段生成（如`this
 这改变了先前“不回显未知键”的反馈规则（[Trusted输入反馈详设](../changes/m09-r3-trusted-input-feedback.md)第6节）：
 多余字段名本就是模型自己发出的调用参数的一部分，已随Call Item持久化，反馈与结果一样经过公开输出保护扫描。
 回归见[字段反馈测试](../../tests/tools/test_schema_argument_feedback.py)。
+
+## 当前增量：规范摘要函数移入domain（ADR 0199）
+
+`tools.workspace`不再定义`digest`，改从[`domain.digests`](../../src/harnessix/domain/digests.py)导入；直接从本模块导入`digest`的代码需要改为`harnessix.domain.digests`（ADR 0199）。

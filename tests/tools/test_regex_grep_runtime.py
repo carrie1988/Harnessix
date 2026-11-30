@@ -9,6 +9,7 @@ import pytest
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -17,7 +18,6 @@ from harnessix.tools.read_catalog import _build_definitions, _read_bindings
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.tools.search_contracts import GrepSnapshotMatch, GrepSnapshotOutput
 from harnessix.tools.search_execution_contract import execution_contract
-from harnessix.tools.workspace import digest
 from tests.agent.helpers import answer
 from tests.artifacts.helpers import results, step
 from tests.tools.test_files import call, execute

@@ -5,10 +5,10 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from harnessix.domain.digests import digest
 from harnessix.domain.models import ApprovalDecision
 from harnessix.patches.batch_contracts import MAX_BATCH_FILES, PatchBatchManifest
 from harnessix.tools.contracts import ReadContract, Revision
-from harnessix.tools.workspace import digest
 
 MAX_BATCH_PLAN_BYTES = 64 * 1024
 MAX_BATCH_DECISION_BYTES = 16 * 1024

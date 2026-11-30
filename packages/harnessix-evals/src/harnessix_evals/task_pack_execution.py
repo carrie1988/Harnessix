@@ -7,11 +7,11 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.observability import Observability
 from harnessix.secrets.publication import SecretPublicationScope
-from harnessix.tools.workspace import digest
 from harnessix_evals.campaign import CompletedCodingEvalTrial, build_coding_eval_campaign_report
 from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
 from harnessix_evals.campaign_execution_contracts import (
