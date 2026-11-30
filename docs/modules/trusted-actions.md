@@ -610,7 +610,7 @@ sequenceDiagram
 10. `build_execution_plan_v2`只保存环境值摘要和Secret名称/版本/Target；
 11. `external_reconcile`生成`UUIDv5(namespace, invocation_id:binding_digest)`；
 12. Route Fingerprint绑定Invocation、Binding、资源、Execution和External ID；
-13. 先保存Execution Plan，再保存Route和首个Audit Event；
+13. 先在审计库保存Route（含完整Execution Plan）、当前投影和首个Audit Event，再在Execution Plan库保存Execution Plan；两次写入之间中断时，以同一调用ID再次规划会读出已有Route并补存Execution Plan；
 14. Policy决定初态：deny→`denied`、require approval→`pending_approval`、allow→`ready`。
 
 ### 15.2 幂等与跨库窗口

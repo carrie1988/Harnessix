@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 29
-code_revision: 5d18bb3ee3b207c97c5c413438a977a91898d255
+version: 30
+code_revision: 52c843b1d781e05aab717d89cfb368fc6177cca4
 owners:
   - core
 modules:
@@ -429,7 +429,7 @@ TTL、正文类型、长度、SHA-256、JSONL和记录数；Process用途再验�
 ### 13.2 模型历史验证
 
 模型历史准备得到的引用在每次Provider请求前由`artifacts/batch_verify.py`的
-`verify_history_references`统一验证：`SQLiteArtifactStore`走`verify_references`批量入口——一次只读连接、
+`verify_history_references`统一验证：`SQLiteArtifactStore`走`verify_references`批量入口——同一连接上的一个读事务（`BEGIN`）内、
 分批`IN`归属行查询、每个归属Thread只加载一次快照，再按原顺序逐条执行与单条`verify_reference`完全相同的
 检查与错误码（归属、用途、manifest一致性、正文SHA-256/记录数、分页/省略覆盖）；其他`ArtifactReferenceVerifier`
 实现回退逐条`verify_reference`循环，端口契约不变。批量入口是规模修复：逐条路径每步为N个引用加载N份完整
@@ -445,45 +445,9 @@ Fork快照记录原Artifact Owner，模型历史验证按原Owner Thread读取�
 `read_artifact`执行入口仍以新调用所在Thread查询正文，没有接受或解析Fork Owner的公共字段；因此
 继承历史可完成发网前证明，但子Thread主动分页父Thread正文尚未形成完整产品闭环。
 
-### 13.4 待审批 Git 关联的全集读集合与终端核验
+### 13.4 待审批 Git 关联（已删除）
 
-`git_prepared_link_proof._review_body`
-先调用原 `verify_reference(..., purpose="action_review", read_only=True)`，
-再用原 `read(..., limit=200, read_only=True)` 逐页核对完整正文、offset、next_offset 和原 ArtifactRef。
-最多 50 页，必须逐字节覆盖唯一规范 Review 正文；不只核对摘要，不采样、不刷新 TTL 或再次 publish。
-
-异步业务核验返回私有 `PreparedLinkEvidence(link, history, route, review_body)`。
-`PreparedLinkReadSet`
-保存全部关联的 Evidence 和原 GitDB 全行、独立尾锚及 `total_changes`，
-不能因为正在核验后一个关联，就只保留最后一条 Review 的证据。
-
-```mermaid
-flowchart TD
-    Begin[原活跃宿主与已有 GitDB 事务] --> Monitor[四库固定只读连接观察变化]
-    Monitor --> Async[原引用验证与全部分页 read_only=True]
-    Async --> Evidence[每条关联保存已认证历史 Route 完整 Review 正文]
-    Evidence --> ReadSet[全集 ReadSet 与 SQL 全行 独立尾锚 写计数]
-    ReadSet --> Callback[完成末次外部 callback 及其后内部检查]
-    Callback --> Terminal[仅内部检查点 不再 await 或外部 callback]
-    Terminal --> Materials[全部 Route Source Core CAS Diff 同步重验]
-    Materials --> Row[mode=ro 查询原有界 Artifact 行]
-    Row --> MAC[原 MAC 归属 manifest 完整正文与 TTL]
-    MAC --> SQL[再次核对 SQL 全行 尾锚 写计数及原登记连接]
-    SQL --> Return[返回原 prepared Link 或全集]
-```
-
-终端 `verify_prepared_link_terminal`
-重新读取完整 Source/Core/CAS 材料并编码唯一 Review 正文，与保存的已核验正文比较，
-然后通过 `ARTIFACT_READ_SELECT` 的原有界查询同步取得原行，
-复用 [`matching_action_review`](../../src/harnessix/artifacts/action_review_store.py) 校验原 MAC、
-Thread/Turn/Call、用途、Scope、稳定 Artifact ID、manifest、记录数与完整正文，最后比较原 Ref 和当前 TTL。
-该匹配入口不独立重放 Session；唯一待审批回指由 Evidence 中的原完整认证历史与持续四库观察保持。
-
-终端不重新 await `ArtifactPublicationGuard.check_body`：异步读取已经完成原当前正文保护，
-终端必须证明重新形成的正文仍逐字节相等，且原 Scope、Guard、Owner 与资源引用仍有效。
-四库 `data_version`、原 writer 计数和路径身份只是变化检测，不是新的 MAC、跨库事务或执行授权。
-GitDB 原连接还必须在专用 factory 的活跃 context 中登记；该全父路径合作式 pin 不对 Session/Artifact 宣称 OS 原子 fd 保证。
-完整调用边界见[待审批 Git 业务关联详细设计](../changes/m09-r4-git-prepared-link.md)。
+Git 交付及其待审批关联的全集读集合与终端核验已随暂缓功能移出主干（ADR 0192），代码保留在归档标签`archive/parked-features-b62`。本包仍保留的[`matching_action_review`](../../src/harnessix/artifacts/action_review_store.py)只由`SQLiteActionReviewStore`在读取 Action Review 时调用，用于核对原 MAC、Thread/Turn/Call、用途、Scope、稳定 Artifact ID、manifest、记录数与完整正文。
 
 ## 14. TTL、回收与状态机
 
@@ -847,6 +811,7 @@ Manifest、路径、摘要或Thread内容，也不修改状态。
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 30 | 重构分支 | 2026-11-30 | 删除已移出主干的待审批Git关联核验说明（§13.4，ADR 0192）；§13.2批量核对改为“同一连接上的一个读事务”，与`batch_verify.py`一致 |
 | 29 | ADR 0177增量 | 2026-11-20 | 历史Artifact核对的5秒时限到了时按宿主卡顿稍等重做（等1秒、2秒），三次都超时才以`context_artifact_timeout`失败；核对只读，时限与错误码不变 |
 | 28 | `d82e71cc` 增量 | 2026-11-18 | 存档正文的保护检查做不完时不保存存档、结果照常提交，`artifact_omitted`新增取值`protection_limit`（ADR 0174，Beta Issue #37遗留） |
 | 27 | `2d72f2c0` 增量 | 2026-11-15 | 存储配额不足时只读结果与命令输出照常提交、带`artifact_omitted`不带存档，Review存不下时关闭原Route并以失败结果说明，均不中断本轮（ADR 0163） |
