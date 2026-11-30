@@ -70,6 +70,13 @@ class McpExportedTool:
     descriptor: ToolDescriptor | None = None
 
     def __post_init__(self) -> None:
+        """校验公开名称与说明，规范化输入Schema，并保存工具描述的深拷贝。
+
+        Raises:
+            KernelError: 公开名称不是ASCII字母开头、只含ASCII字母、数字、`_`、`.`、`-`的 1 到 128 个
+                字符，或说明为空、超过 16384 个字符时为`mcp_export_invalid`；输入Schema不合规时为
+                `mcp_tool_schema_invalid`。
+        """
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", self.public_name):
             raise KernelError("mcp_export_invalid", "MCP导出Tool名称无效")
         if not self.description or len(self.description) > 16384:
@@ -80,7 +87,11 @@ class McpExportedTool:
 
 
 class HarnessixMcpServer:
-    """把显式白名单只读Action导出为本地MCP Server。"""
+    """把显式白名单只读Action导出为本地MCP Server。
+
+    由宿主创建并调用`serve_stdio`；每次列出与调用都按端口当前的Binding重新核对导出项，Binding
+    注销后对应的Tool不再列出、调用返回错误结果。
+    """
 
     def __init__(
         self,
@@ -97,7 +108,7 @@ class HarnessixMcpServer:
             port: Trusted Action的规划与执行入口。
             exports: 导出的Tool，至少一个，公开名称不得重复。
             name: 向客户端报告的服务端名称。
-            version: 向客户端报告的服务端版本。
+            version: 向客户端报告的服务端版本；默认值`0.8.4`是固定字符串，不随产品版本变化。
             secret_scope: 检查输出里秘密值的保护范围；计划带有Secret而没有给出时，调用失败。
 
         Raises:
@@ -145,7 +156,19 @@ class HarnessixMcpServer:
         _: ServerRequestContext[dict[str, object]],
         __: PaginatedRequestParams | None,
     ) -> ListToolsResult:
-        """列出当前仍已注册的导出Tool；每次都按当前Binding重新核对，并声明结果不可缓存。"""
+        """列出当前仍已注册的导出Tool；每次都按当前Binding重新核对，并声明结果不可缓存。
+
+        Args:
+            _: SDK的请求上下文；不使用。
+            __: 分页参数；不使用，一次返回全部导出项。
+
+        Returns:
+            按公开名称升序的Tool列表（已注销的导出项不在其中），`ttl_ms=0`、`cache_scope="private"`。
+            导出项带工具描述时附上描述的公开输出Schema。
+
+        Raises:
+            KernelError: 某个仍注册的导出项与Binding不再一致时为`_validate_export_binding`的错误码。
+        """
         current = {binding.tool: binding for binding in self._port.bindings()}
         tools: list[Tool] = []
         for exported in self._exports:
@@ -185,6 +208,17 @@ class HarnessixMcpServer:
         4. 执行计划，成功输出再经`_validate_export_output`公开检查：失败时返回执行结果或
            `KernelError`的错误码，执行结果没有错误码时为`mcp_export_execution_failed`。
         5. 成功结果按`_tool_success`限界后返回。
+
+        Args:
+            _: SDK的请求上下文；不使用。
+            params: 客户端的调用参数：公开名称与参数对象（缺省按空对象处理）。
+
+        Returns:
+            成功时为同时带文本与结构化内容的结果；任何失败都是`is_error=True`、只含错误码的结果。
+
+        Raises:
+            KernelError: 第 5 步限界失败时由`bounded_mcp_output`抛出（`mcp_result_invalid`、
+                `mcp_result_too_large`），不转换为错误结果。
         """
         exported = self._by_public_name.get(params.name)
         if exported is None:
@@ -215,7 +249,15 @@ class HarnessixMcpServer:
 
 
 def _find_binding(bindings: Iterable[TrustedToolBinding], tool: str) -> TrustedToolBinding | None:
-    """在当前已注册的Binding里找到`tool`对应的那一个；已注销时返回None。"""
+    """在当前已注册的Binding里找到`tool`对应的那一个；已注销时返回None。
+
+    Args:
+        bindings: 端口当前的全部Binding。
+        tool: Trusted Action工具名。
+
+    Returns:
+        第一个工具名相同的Binding；没有时为`None`。
+    """
     return next((binding for binding in bindings if binding.tool == tool), None)
 
 
@@ -223,6 +265,12 @@ def _refusal_code(plan_state: str) -> str:
     """返回不执行的计划对应的错误码。
 
     计划需要审批时为`mcp_export_approval_required`；其余不是ready的状态为`mcp_export_denied`。
+
+    Args:
+        plan_state: 路由快照的计划状态。
+
+    Returns:
+        对应的错误码。
     """
     if plan_state == "pending_approval":
         return "mcp_export_approval_required"
@@ -236,6 +284,15 @@ async def _execute_with_public_output(
     scope: SecretPublicationScope | None,
 ) -> ActionExecutionOutcome:
     """执行已就绪的计划；成功且有输出时，把输出换成通过`_validate_export_output`的公开副本。
+
+    Args:
+        port: Trusted Action扩展端口。
+        plan: 已就绪的路由计划。
+        descriptor: 导出项的工具描述；为`None`时按Binding做字段授权。
+        scope: Secret公开保护范围；为`None`时计划不得引用Secret。
+
+    Returns:
+        执行结局；成功且有输出时`output`换成公开副本，其余结局原样返回。
 
     Raises:
         KernelError: 执行或公开检查失败。
@@ -254,8 +311,30 @@ async def _validate_export_output(
     descriptor: ToolDescriptor | None,
     scope: SecretPublicationScope | None,
 ) -> JsonValue:
-    """MCP独立公开出口在相同有界副本上检查字段、Secret、取消及后置期限。"""
+    """MCP独立公开出口在相同有界副本上检查字段、Secret、取消及后置期限。
+
+    流程（整体在`DEFAULT_OUTPUT_BUDGET.timeout_seconds`秒内完成，默认 10 秒）：
+    1. 按输出预算生成有界投影；
+    2. 按计划冻结的Binding（与工具描述）核对成功摘要的字段授权；
+    3. 有Secret保护范围时检查投影不含计划引用的Secret；没有保护范围而计划引用了Secret时拒绝；
+    4. 让出事件循环前后各做一次取消与期限检查，然后返回投影。
+
+    Args:
+        plan: 已执行的路由计划，提供冻结的Binding与Secret引用。
+        output: 执行器返回的原始输出。
+        descriptor: 导出项的工具描述；为`None`时不按描述核对。
+        scope: Secret公开保护范围；可以为`None`。
+
+    Returns:
+        通过全部检查的有界投影。
+
+    Raises:
+        KernelError: 超时为`trusted_action_output_timeout`；计划引用Secret而没有保护范围时为
+            `trusted_action_secret_unavailable`；投影、字段授权或Secret检查失败时为各自的错误码。
+        asyncio.CancelledError: 父任务在检查期间被取消时由检查点抛出。
+    """
     budget = DEFAULT_OUTPUT_BUDGET
+    # 单调时钟上的截止时刻，单位秒；同步处理中的检查点据此判断超时。
     deadline = monotonic() + budget.timeout_seconds
     cancel = CancelToken()
 
@@ -283,7 +362,16 @@ async def _validate_export_output(
 def _validate_export_binding(binding: TrustedToolBinding, exported: McpExportedTool) -> None:
     """导出项对应的Binding必须低风险、只读、没有恢复方式，且输入Schema一致。
 
-    导出项带工具描述时，描述还必须与Binding的名称、版本和指纹一致。
+    导出项带工具描述时，描述还必须与Binding的名称、版本和指纹一致。这项检查保证经MCP公开的
+    只有不需要审批、不会改变外部状态的Action。
+
+    Args:
+        binding: 导出项当前的Binding。
+        exported: 导出项。
+
+    Raises:
+        KernelError: 不是低风险只读、恢复方式不是`none`或Schema摘要不同时为
+            `mcp_export_policy_invalid`；工具描述与Binding不一致时为`mcp_export_contract_invalid`。
     """
     if (
         binding.effect_class is not EffectClass.READ_ONLY
@@ -305,7 +393,17 @@ def _validate_export_binding(binding: TrustedToolBinding, exported: McpExportedT
 
 
 def _tool_success(outcome: ActionExecutionOutcome) -> CallToolResult:
-    """把成功的输出限界后，同时作为文本内容与结构化内容返回。"""
+    """把成功的输出限界后，同时作为文本内容与结构化内容返回。
+
+    Args:
+        outcome: 成功的执行结局。
+
+    Returns:
+        文本内容是输出的规范JSON、结构化内容是输出本身的结果，`is_error=False`。
+
+    Raises:
+        KernelError: 输出超过上限或不是规范JSON时为`mcp_result_too_large`或`mcp_result_invalid`。
+    """
     output = bounded_mcp_output(outcome.output)
     text = json.dumps(
         output,
@@ -322,7 +420,14 @@ def _tool_success(outcome: ActionExecutionOutcome) -> CallToolResult:
 
 
 def _tool_error(code: str) -> CallToolResult:
-    """构造只含错误码的错误结果；不是规范错误码的文本换成`mcp_export_failed`，不带给客户端。"""
+    """构造只含错误码的错误结果；不是规范错误码的文本换成`mcp_export_failed`，不带给客户端。
+
+    Args:
+        code: 错误码；只接受小写字母开头、只含小写字母、数字与下划线的 1 到 128 个字符。
+
+    Returns:
+        `is_error=True`、文本为“Harnessix Tool执行失败：<错误码>”的结果。
+    """
     safe_code = code if re.fullmatch(r"[a-z][a-z0-9_]{0,127}", code) else "mcp_export_failed"
     return CallToolResult(
         content=[TextContent(type="text", text=f"Harnessix Tool执行失败：{safe_code}")],
