@@ -42,7 +42,7 @@ def definitions(**flags):
 GREP_AND_GLOB = {"grep", "glob"}
 
 
-def test_legacy_and_snapshot_descriptors_are_byte_identical_to_prechange_sha():
+def test_legacy_descriptors_are_byte_identical_to_prechange_sha():
     # Grep的include语义（单文件起点不筛选、无文件匹配时失败，ADR 0129）进入各Grep合同摘要；
     # 其余只读工具的Descriptor逐字节不变。
     expected = {
@@ -56,19 +56,6 @@ def test_legacy_and_snapshot_descriptors_are_byte_identical_to_prechange_sha():
     assert hashlib.sha256(definitions()["grep"].model_dump_json().encode()).hexdigest() == (
         "8c67bd481eb91b60bc134e05c26e6dd046c1937d36efd741d2717a3016170fd5"
     )
-    snapshots = definitions(enable_grep_snapshots=True)
-    # 快照Grep：文件名include、整仓库上限、20行上下文（向后兼容的放宽）改变描述与合同摘要；
-    # 执行合同v7把整仓库上限放宽到四倍、不含查询的文件不再逐行扫描（ADR 0145）；
-    # v9在读取时限到了而已有命中时返回这些命中（time_limit，ADR 0162）。原字面量Grep不变；
-    # 与其余Grep合同一样带有include的语义（ADR 0129）。
-    expected["grep"] = "16e732ddc78722fb181be651d111ae8a2e3bd330ad110d36bd69bda2deb8a9ef"
-    # 同一模式下Glob用整仓库上限、只进入可能有命中的目录（v11，ADR 0165）；原Glob不变。
-    expected["glob"] = "7d705135ad161db9da629977463d2375cfc597730b1b0dfb3b58c6e6122acaf6"
-    for name, definition in snapshots.items():
-        assert digest(definition.model_dump(mode="json")) == expected[name]
-    assert hashlib.sha256(snapshots["grep"].model_dump_json().encode()).hexdigest() == (
-        "a43f342d1ee4232178bc60b4f7f5e01d613be2ebbf0df3e395182812a7a92678"
-    )
 
 
 def test_major4_only_replaces_grep_and_fingerprints_engine_semantics(monkeypatch):
@@ -76,8 +63,11 @@ def test_major4_only_replaces_grep_and_fingerprints_engine_semantics(monkeypatch
     candidate = definitions(enable_regex_search=True)
     assert candidate["grep"].version.startswith("4.")
     assert all(candidate[name] == baseline[name] for name in baseline if name not in GREP_AND_GLOB)
-    # 正则与快照模式共用整仓库Glob（ADR 0165）。
-    assert candidate["glob"] == definitions(enable_grep_snapshots=True)["glob"] != baseline["glob"]
+    # 正则模式用整仓库Glob：整仓库上限、只进入可能有命中的目录（v11，ADR 0165）；原Glob不变。
+    assert candidate["glob"] != baseline["glob"]
+    assert digest(candidate["glob"].model_dump(mode="json")) == (
+        "7d705135ad161db9da629977463d2375cfc597730b1b0dfb3b58c6e6122acaf6"
+    )
     schema = candidate["grep"].input_schema["properties"]
     assert schema["match_mode"]["default"] == "regex"
     assert schema["match_mode"]["enum"] == ["regex", "literal"]
@@ -100,14 +90,6 @@ def test_invalid_regex_flag_fails_before_workspace_open(tmp_path, invalid):
     with pytest.raises(KernelError) as raised:
         CodingToolRuntime(tmp_path / "missing", enable_regex_search=invalid)
     assert raised.value.code == "tool_regex_policy_invalid"
-
-
-def test_two_search_flags_are_rejected_before_workspace_open(tmp_path):
-    with pytest.raises(KernelError) as raised:
-        CodingToolRuntime(
-            tmp_path / "missing", enable_grep_snapshots=True, enable_regex_search=True
-        )
-    assert raised.value.code == "tool_search_policy_conflict"
 
 
 async def test_direct_runtime_default_regex_explicit_literal_and_legacy_contract_rejection(

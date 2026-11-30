@@ -16,7 +16,6 @@ related_adrs:
   - docs/adr/0155-model-view-item-reuse.md
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
 related_tests:
-  - tests/product_config/test_optional_pre_edit_profile.py
   - tests/tools/test_grep_snapshot_runtime.py
   - tests/context/test_planning_anchors.py
   - tests/context/test_planning_compaction_runtime.py

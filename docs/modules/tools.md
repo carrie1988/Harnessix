@@ -59,7 +59,7 @@ supersedes: []
 
 ## 当前增量：Glob与Grep同一组整仓库上限（ADR 0165，Beta Issue #35）
 
-- 启用快照或正则Grep时（产品默认），`glob`绑定为[`WholeRepositoryGlobInput`/`WholeRepositoryGlobOutput`](../../src/harnessix/tools/search_contracts.py)：条目与名称上限与快照Grep相同，统计为`SnapshotSearchStats`，存档为`ArchivedWholeRepositoryGlobOutput`，执行合同`bounded-search/v11`。此前沿用10,000个条目，Prettier的`tests/format`（11,237个条目）一个子目录就让Glob失败。
+- 启用正则Grep时（产品默认），`glob`绑定为[`WholeRepositoryGlobInput`/`WholeRepositoryGlobOutput`](../../src/harnessix/tools/search_contracts.py)：条目与名称上限与快照Grep相同，统计为`SnapshotSearchStats`，存档为`ArchivedWholeRepositoryGlobOutput`，执行合同`bounded-search/v11`。此前沿用10,000个条目，Prettier的`tests/format`（11,237个条目）一个子目录就让Glob失败。
 - [`PathPattern.may_contain`](../../src/harnessix/tools/patterns.py)与`matches`同一张逐段状态表；[`search.glob_walk`](../../src/harnessix/tools/search.py)把它作为`_collect`的`descend`判定，POSIX与[Windows](../../src/harnessix/tools/windows_search.py)都不进入不可能有命中的目录。原Glob不剪枝、合同不变。
 - Glob超限说明为[`read_error_messages.GLOB_LIMIT_HINT`](../../src/harnessix/tools/read_error_messages.py)（缩小`path`或把开头的通配段换成目录名），不再建议先用glob；读工具失败说明表从`runtime`移到该模块。回归见`tests/tools/test_glob_prefix.py`。
 
@@ -77,13 +77,14 @@ supersedes: []
 未将源码或离线接线通过视为真实质量改善；旧默认合同和指令不变。
 
 
-## 显式搜索快照候选（默认关闭）
+## 已删除：单独的字面量搜索快照绑定
 
-`grep` 3.x可返回同次原始文件观察的完整SHA，供已有Patch前置条件使用；旧2.x、
-默认装配、权限、任务预算及Session历史不变。上下文只增加独立提示片段，归档省略保留
-快照版本及完整性元数据。正式契约、失败边界、调用链、源码及测试映射统一见
-[搜索快照设计](../changes/swebench-adapter-verified-25-pilot.md#搜索快照候选同次观察摘要默认关闭)。
-离线通过不代表真实质量改善，配对前不得推广。
+只按字面量搜索的`grep` 3.x绑定（`CodingToolRuntime(enable_grep_snapshots=True)`）从未被产品入口开启，已于2026-11-29
+删除；`CodingToolRuntime`只剩`enable_regex_search`一个搜索开关。合同没有变化：产品默认的正则`grep`（4.x，
+[`RegexGrepInput`](../../src/harnessix/tools/search_contracts.py)）继承`GrepSnapshotInput`并返回
+`GrepSnapshotOutput`（`harnessix.grep-snapshot/v1`，同次原始文件观察的完整SHA可作Patch前置条件），
+`spec/grep-snapshot-*-v1`各Schema逐字节保留。下文各节里“快照Grep”的上限与行为即正则Grep的上限与行为。
+历史设计见[搜索快照设计](../changes/swebench-adapter-verified-25-pilot.md#搜索快照候选同次观察摘要默认关闭)。
 
 ## 快照与正则搜索：整仓库搜索与字面量回退（2026-11-09）
 
@@ -1264,27 +1265,11 @@ EOF、安全文件完整性或 macOS 通过均不能单独证明 Windows 原始 
 [边界测试](../../tests/tools/test_read_anchor.py)及
 [双SDK审批与重放](../../tests/patches/test_kernel_patch_sdk.py)。
 
-### 显式定义视图（候选，默认关闭）
+### 已删除：显式定义视图
 
-背景：Python声明后的长文档可能占满原文窗口，模型仍需再次定位实现。此候选减少无关正文重复读取，
-不增加任务预算，不认定文档无用。开启`enable_definition_views`后，`read_file`使用输入v4和3.x工具指纹；
-默认目录、输入v1～v3与快照v1不变。调用需`view="definition"`、唯一实际声明`anchor`及`lines_before=0`。
-
-[`DefinitionView`](../../src/harnessix/tools/contracts.py)把真实完整声明头放入`header`，`text`仍是单段连续原文，
-`body_start_line/body_end_line`限定词法实现范围；`omitted_docstring`明确省略的行区间，不拼接成伪原文。
-只有单独的前导普通字符串可省略；不确定的字符串表达式保留。需要文档或续页时用`view="text"`，
-携带`next_line/expected_revision`；Patch不得把跨省略区间的头与正文合成为`old_text`。
-完整SHA始终针对原始字节，不是投影文本，也不保证全部源码已被模型阅读。
-
-调用链：`Runtime输入校验 → Workspace授权观察 → 有界tokenize定位 → 连续正文分页 → 对象身份复核 → 输出校验`。
-[`definition_view`](../../src/harnessix/tools/definition_view.py)只做词法导航，不导入、编译或执行源码。
-最多2 MiB、100000源码行、单行和声明头各4096字节；逐行/Token取消及期限检查，原5秒读取期限不变。
-POSIX沿同一FD，Windows沿同一稳定观察；其他语言、伪声明或无法安全定位返回`tool_definition_unavailable`，
-不静默切换。超限、漂移和权限拒绝仍失败关闭。
-
-接线及兼容见[`runtime测试`](../../tests/tools/test_definition_view_runtime.py)，
-词法和快照边界见[`工具测试`](../../tests/tools/test_definition_view.py)。
-该候选可测不等于真实编码质量改善；正式产品默认不启用，SWE-bench须单独冻结比较。
+`read_file`的Python定义视图（输入v4、`view="definition"`、`CodingToolRuntime(enable_definition_views=True)`）
+从未被产品入口开启，已于2026-11-29连同`definition_view`模块、`DefinitionView`与`ReadFileViewOutput`合同及其三份Schema、
+`tool_definition_unavailable`错误码删除。默认目录、输入v1～v3与快照v1不变。
 
 ### 上限失败的可操作反馈
 

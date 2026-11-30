@@ -31,7 +31,6 @@ from harnessix.tools.contracts import (
     ListFilesInput,
     ReadContract,
     ReadFileInput,
-    ReadFileViewOutput,
     ReadToolError,
 )
 from harnessix.tools.git_contracts import (
@@ -102,7 +101,7 @@ _OUTPUT_LIMIT_MESSAGE = (
 def _read_output_payload(
     binding: _ReadBinding, output: ReadContract
 ) -> dict[str, JsonValue] | None:
-    """严格核验并序列化绑定输出；text视图不增加空元数据，超限不发布。"""
+    """严格核验并序列化绑定输出；超限不发布。"""
     try:
         checked = binding.output_model.model_validate_json(output.model_dump_json())
     except (ValueError, TypeError, AttributeError):
@@ -111,8 +110,6 @@ def _read_output_payload(
         return None
     payload: JsonValue = checked.model_dump(mode="json")
     assert isinstance(payload, dict)
-    if isinstance(checked, ReadFileViewOutput) and checked.definition is None:
-        payload.pop("definition", None)
     return payload
 
 
@@ -231,9 +228,7 @@ class CodingToolRuntime:
         git_state_directory: Path | None = None,
         git_output_redaction: OutputRedactionSource | None = None,
         max_concurrent_reads: int = 4,
-        enable_grep_snapshots: bool = False,
         enable_regex_search: bool = False,
-        enable_definition_views: bool = False,
         read_timeout_seconds: int = READ_TIMEOUT_SECONDS,
         container_workspace_paths: tuple[str, ...] = (),
     ) -> None:
@@ -244,9 +239,7 @@ class CodingToolRuntime:
         self._read_timeout_seconds = read_timeout_seconds
         # 命令容器内的工作区挂载点；读工具把以它开头的绝对路径换算为相对工作区根的路径。
         self._container_workspace_paths = container_workspace_paths
-        self._read_bindings = _read_bindings(
-            enable_grep_snapshots, enable_regex_search, enable_definition_views
-        )
+        self._read_bindings = _read_bindings(enable_regex_search)
         self._lock = _read_semaphore(max_concurrent_reads)
         backend = build_read_backend(
             root, denied_paths, git_executable, git_state_directory, git_output_redaction

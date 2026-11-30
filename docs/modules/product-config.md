@@ -22,9 +22,6 @@ related_adrs:
   - docs/adr/0168-host-overhead-per-model-step.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
-  - tests/product_config/test_closing_phase_budget.py
-  - tests/product_config/test_optional_pre_edit_profile.py
-  - tests/product_config/test_optional_pre_edit_runtime.py
   - tests/product_config/test_grep_snapshot_patch.py
   - tests/product_config/test_planning_workflow.py
   - tests/product_config/test_git_decision_link_sources.py
@@ -305,21 +302,13 @@ supersedes: []
 未将源码或离线接线通过视为真实质量改善；旧默认合同和指令不变。
 
 
-## 可选修改前测试候选（默认关闭）
+## 已删除：可选修改前测试与搜索快照候选
 
-`allow_optional_pre_edit_profile=True`只能与非强制首轮baseline共同使用，要求唯一受控
-Profile、Patch和完整Review目录。模型可先调查、复现或修改，但同响应不能Test+Patch；
-预测试成功不能抵扣补丁后测试。启动/期限/取消/未知状态失败闭锁；只对确定非零退出开放
-调查窗口。默认产品仍遵循既有契约，候选由SWE v8/v9显式装配。调用链与状态表见
-[闭环整改详设](../changes/swebench-adapter-verified-25-pilot.md#工具闭环与工作区生命周期整改)。
-
-## 显式搜索快照候选（默认关闭）
-
-`grep` 3.x可返回同次原始文件观察的完整SHA，供已有Patch前置条件使用；旧2.x、
-默认装配、权限、任务预算及Session历史不变。上下文只增加独立提示片段，归档省略保留
-快照版本及完整性元数据。正式契约、失败边界、调用链、源码及测试映射统一见
-[搜索快照设计](../changes/swebench-adapter-verified-25-pilot.md#搜索快照候选同次观察摘要默认关闭)。
-离线通过不代表真实质量改善，配对前不得推广。
+`allow_optional_pre_edit_profile`（可选修改前测试）与`grep` 3.x搜索快照绑定（`enable_grep_snapshots`）从未被产品入口
+开启，已于2026-11-29删除。产品的正则`grep`（4.x）沿用同一搜索快照输出合同`harnessix.grep-snapshot/v1`：
+同次原始文件观察的完整SHA可作Patch前置条件，回归见
+[搜索快照SHA接入产品Patch](../../tests/product_config/test_grep_snapshot_patch.py)。
+历史设计见[SWE-bench历史变更设计](../changes/swebench-adapter-verified-25-pilot.md)。
 
 # Product Config模块设计
 
@@ -330,15 +319,10 @@ Profile、Patch和完整Review目录。模型可先调查、复现或修改，�
 ## 可选规划装配（不改变默认产品入口）
 
 [`agent_context.py`](../../src/harnessix/product_config/agent_context.py)通过显式布尔开关新增独立
-规划片段；[`coding_tool_view.py`](../../src/harnessix/product_config/coding_tool_view.py)只在
-有效调查／修复阶段开放，baseline及强制测试／Review顺序不变。原单Profile选择按职责拆分。
+规划片段；[`coding_tool_view.py`](../../src/harnessix/product_config/coding_tool_view.py)对规划工具不作专门处理
+（视图自己的`enable_planning`开关从未被产品开启，已删除），baseline及强制测试／Review顺序不变。
 契约、恢复与真实质量边界见[统一设计](../changes/swebench-adapter-verified-25-pilot.md#原生规划控制候选默认关闭真实质量未验收)，
 默认字节兼容和阶段负控见[测试](../../tests/product_config/test_planning_workflow.py)。
-
-共享Coding指令当前v21：post-patch-only路径建议40～60行/4096字节、字面量和窄检索，
-缺证据允许扩读，不按Case分支、不强迫修改。其他产品装配、默认压缩开关及权限不变；
-详见[v26增量设计](../changes/swebench-adapter-verified-25-pilot.md#v26候选输入成本反馈与聚焦源码分页)。
-
 
 ## 当前编码工作流：非零测试退出后的诊断
 
@@ -352,9 +336,7 @@ Profile、Patch和完整Review目录。模型可先调查、复现或修改，�
 Artifact只在诊断被截断时广告。超时、启动失败、取消、未知效果、输出不可得和未识别错误仍关闭工具视图，
 不开放Shell、网络、安装、Rollback或第二个Profile。
 该选择完全从原持久调用/结果重建，没有新增状态、迁移或隐式恢复执行。
-正负控见[选择规则](../../tests/product_config/test_coding_tool_view.py)；
-离线Runtime覆盖搜索、重新选择验证、重读、修复、强制重测、Git复核及Session重放，见
-[完整闭环测试](../../tests/product_config/test_coding_tool_view_runtime.py)。测试通过不等于SWE-bench质量验收。
+正负控见[选择规则](../../tests/product_config/test_coding_tool_view.py)。测试通过不等于SWE-bench质量验收。
 
 原准备／审批证明的 Route 回读共用[父闭包进度接线](../changes/m09-r4-git-checkpoint-preparation.md#110-业务证明的原-route-父闭包进度接线)。只补显式计算工厂，真实 CAS、原 Store 观察、终端内部 Full、原首末复核及未知／foreign 调用身份保持；不启用默认 Writer 或据此关闭 R4。
 
@@ -362,8 +344,7 @@ Source 末轮 Snapshot 捕获显式接入[原生读取与纯编码进度](../cha
 
 ## 紧凑模型表面候选（默认关闭）
 
-`compact_instructions=True`把修改后验证路径的编码片段换成`harnessix.coding-instructions/v26`，保留安全、
-最小改动、修改后强制测试、非零退出诊断、不弱化测试、Review与终态规则，SHA等细节交给Patch描述。
+紧凑编码指令（`compact_instructions`，`harnessix.coding-instructions/v26`）从未被产品入口开启，已于2026-11-29删除。
 `patch_contract="compact"`经[`workspace_patch_compact`](../../src/harnessix/delivery/workspace_patch_compact.py)
 以独立版本`harnessix.workspace-patch-compact/v1`公布较短英文描述与Schema；Router显式Schema与解码器机制保证
 Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`WorkspacePatchInput`严格解码，非法组合照旧以
@@ -2727,41 +2708,6 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
 
 共享编码指令v9先确认路径并观察适用Profile的修改前基线，再直接定位给定路径；保留原Context、累计预算、审批、安全和最终验证约束。内置Patch Review仅给原Planner证明的no-op绑定Plan，并复核replace／SHA／正文摘要／mode；它不是任意同码回调降级，也不绕过完整差异审批。设计、实际旧失败及安装证据见[第14节](../changes/m09-r3-coding-workflow-instructions.md#14-固定审批拒绝不得扩大成suite宿主崩溃)。R4文件探针只纠正无I/O checkpoint的测量归类，[真实I/O负控](../changes/m09-r4-git-checkpoint-preparation.md)不改变生产权限。
 
-### v22已知文件唯一锚点读取
-
-共享post-patch-only指令建议用唯一字面锚点取得源码页和完整摘要；歧义仍回退到更具体的
-锚点或窄范围grep，不增加调查次数限制、不强迫提前Patch、不跳过Profile或Review。
-[契约与失败边界](tools.md#唯一锚点源码页输入v3)，[冻结验证](../../benchmarks/swebench/verified-25-v27/preflight.json)。
-
-### 调查阶段的诚实结束：不以强制调用代替解题进展
-
-[`CodingWorkflowToolView._pre_patch_selection`](../../src/harnessix/product_config/coding_tool_view.py)
-在**有验证Profile且为post-patch-only**的只读调查阶段使用`auto`：模型可以继续观察、提出Patch，
-也可以诚实说明尚未解决。之前的持续`required`会把纯文本结束拒绝为`invalid_provider_output`。
-没有Patch的正常Turn结束仍被SWE-bench证据门判为未解决，不能获得分数。
-
-修改后必须运行适用Profile，再读取源码及Review的原阶段机不变；修改后仅文本声明通过仍拒绝。
-没有Profile的旧四次调查上限行为本次未改，不能宣称所有编码入口都已取消强制Patch。
-[运行时回归](../../tests/product_config/test_coding_tool_view_runtime.py)覆盖0/4/12次只读后结束、
-修改后纯文本拒绝，以及原Patch→验证→修复→Review链；纯脚本回复不是自主质量证明。
-[真实三项复验](../../benchmarks/swebench/verified-25-prefix3-v29/result-summary.json)仍0/3，
-两个修复同时启用且无单因素归因；尚未实现跨模型轮次的调查进展策略。
-
-
-## v37 调查收尾偏好（默认关闭）
-
-[`coding_closure_budget`](../../src/harnessix/product_config/coding_closure_budget.py)从完整持久请求事实派生四次收尾偏好；
-[`CodingWorkflowToolView`](../../src/harnessix/product_config/coding_tool_view.py)只在首次修改前、最新User之后有完整SHA时
-缩到Patch AUTO。摘要计费立即入账，调度偏好在下一主请求结算才刷新，避免目录漂移。
-不扩张权限、不保证剩余费用、不强迫编辑，失败重读、Profile、Review和诚实结束不变。
-详见[设计与真实对照](../changes/swebench-adapter-verified-25-pilot.md#v37完整-wire-预付与调查收尾对照默认关闭)，
-测试[`test_closing_phase_budget`](../../tests/product_config/test_closing_phase_budget.py)。
-
-## v38 定点读取收尾
-
-完整SHA不等于编辑上下文；收尾保留read_file+Patch AUTO，原失败重读/测试/Review/UNKNOWN门禁不变，fragment v2。
-详见[实现与验证](../changes/swebench-adapter-verified-25-pilot.md#v38保留定点读取及当前目录边界)。
-
 ### Process Profile可选tmpfs容量
 
 `ProductProcessProfile.tmpfs_bytes`（64MiB～8GiB，须小于`memory_bytes`）显式设定容器`/tmp`的tmpfs容量；仍为
@@ -2796,56 +2742,25 @@ Sandbox Profile摘要不变；配置后路径进入两级摘要，变化需新�
 进入容器；不能覆盖受管网络代理、`HARNESSIX_*`、执行计划环境与Secret变量。两者默认值都不序列化，旧摘要不变；
 工具描述向模型公开快照语义与预设变量名。
 
-## 当前增量：工作流门禁说明（`explain_tool_gates`，默认关闭）
+## 已删除：编码工作流视图与Context的候选开关
 
-[`CodingWorkflowToolView(explain_tool_gates=True)`](../../src/harnessix/product_config/coding_tool_view.py)在三种受限阶段给出原因：
-测试失败后Patch因改动文件未重读而隐藏（列出待重读路径）、失败Patch后强制重读、目录为空（应以文本给出最终答复）。
-关闭时说明被清空，选择结果与此前逐字一致；开启只附加说明，可执行集合不变。
+产品只以默认值构造[`CodingWorkflowToolView`](../../src/harnessix/product_config/coding_tool_view.py)。
+以下开关从未被产品入口开启，已于2026-11-29连同只为它们服务的代码与测试删除，默认行为逐字不变：
 
-## 当前增量：测试超时判定（`test_timeouts_are_failures`，默认关闭）
+- 视图：`require_pre_edit_profile=False`（post-patch-only）、`enable_planning`、`allow_optional_pre_edit_profile`、
+  `reserve_closing_phase`（调查收尾偏好，含`coding_closure_budget`模块）、`patch_deadline_requests`、
+  `reopen_after_clean_review`、`explain_tool_gates`、`test_timeouts_are_failures`与
+  `profile_argument_errors_recoverable`（含`coding_test_outcomes`模块）、`keep_reads_after_failed_patch`、
+  `self_verification`、`sibling_scope_check`、`bounded_repair_cycles`、`force_review_after_repairs`、
+  `explain_clean_review`。视图不再有构造参数，也不再产生工具门禁说明（`notice`）。
+- `build_product_agent_context`：`require_pre_edit_profile`、`allow_optional_pre_edit_profile`、
+  `reserve_closing_phase`、`enable_grep_snapshots`、`enable_definition_views`、`working_set_result_groups`、
+  `compact_instructions`、`convergence_guidance`、`tool_call_cap`及其专用指令片段（编码指令v23、v25、v26等）。
+  保留`enable_planning`与`enable_regex_search`：产品入口两者都开启。
 
-[`coding_test_outcomes`](../../src/harnessix/product_config/coding_test_outcomes.py)提供工作流视图与SWE-bench证据共用的判定投影：
-公开测试Profile的`process_timeout`（被测代码或测试挂起）按确定的代码级测试失败处理，进入诊断与修复；模型可见结果不变。
-启动失败、宿主丢失、取消等其他非零状态仍属基础设施故障。
-
-## 当前增量：失败Patch后保留读取（`keep_reads_after_failed_patch`，默认关闭）
-
-最近一次Patch失败、且当前选择只强制Patch时，视图改为`{Patch, read_file}`（仍为`required`、不再强制Patch）并给出原因说明：
-参数错误、SHA不符或锚点缺失常需重读目标文件。首次修改前的截止强制与其他阶段不变；读取为只读，不放宽任何执行门禁。
-
-## 当前增量：收尾前自我校验（`self_verification`，默认关闭）
-
-首次以可交付改动收尾（恰一次成功的`git_review`、显示改动）时，视图重新开放一轮：调查、修改与测试工具（auto，可直接总结收尾），
-说明要求对照问题与diff列出应满足的行为（含边界与输出/错误格式），扩充复现草稿并连同改动模块的既有测试文件一起运行，失败则修复。
-新改动照常经过测试与Review门禁；第二次Review后关闭，不形成循环。依赖工具门禁说明（`explain_tool_gates`）传达要求。
-
-## 当前增量：修复循环上限（`bounded_repair_cycles`，默认关闭）
-
-原流程中公开测试代码级失败后只开放调查、测试与修改，永远无法进入Review：剩余失败若早已存在或断言了问题要求改变的旧行为，
-模型只能反复“修改→测试失败”直至Token预算耗尽。开启后，最近连续4次验证均为代码级失败（且最近一次晚于最近成功Patch）时，
-诊断选择额外开放`git_review`并说明：先对照问题判断剩余失败是否与本改动无关，若diff已实现问题则Review收尾，否则继续修复。
-该Review之后目录关闭（自我校验开启时仍照常开放一轮校验）；一次成功验证即清零计数。修改后强制测试的请求附带说明，
-指出此时只能调用该Profile。依赖工具门禁说明（`explain_tool_gates`）；关闭时选择结果逐字不变。
-
-## 当前增量：空改动重新开放说明（`explain_clean_review`，默认关闭）
-
-`reopen_after_clean_review`在Review显示无可交付改动时重新开放调查与修改，但原先不附说明：后续Patch恢复了原代码时，
-模型不知修复已被撤销，会反复调用已关闭的Review工具并宣称完成，最终交付空补丁。开启后，重新开放的选择附带说明：
-工作区已等于原始代码、提交将为空，需重读目标文件、重新应用修复并测试；Review工具在新Patch之前保持关闭。
-依赖`reopen_after_clean_review`与`explain_tool_gates`；关闭时选择结果逐字不变。
-
-## 当前增量：Profile参数错误可恢复与修复循环硬上限（默认关闭）
-
-- `profile_argument_errors_recoverable`：参数校验拒绝的Profile调用（如把`--tb=short`当作选择器）从未运行，
-  [`without_rejected_profile_arguments`](../../src/harnessix/product_config/coding_test_outcomes.py)把它连同结果移出工作流
-  与证据投影：视图按“尚未测试”继续（不再因非代码失败关闭目录），SWE-bench证据不记为公开测试不可用；模型可见结果不变。
-- `force_review_after_repairs`（需`bounded_repair_cycles`）：连续8次验证失败后只开放并强制`git_review`收尾；
-  第4～7次仍为开放Review＋可继续修复。
-
-## 当前增量：自我校验检查同类实现（`sibling_scope_check`，默认关闭）
-
-依赖`self_verification`：校验轮说明另要求搜索同一行为的其他实现（同类/子类、其他后端或打印器、重复辅助函数）并一致修复。
-依据为新鲜集未解决项中“公开测试通过但修复范围不全”（参考修复同时改动模型未改的同类实现）的通用类别。
+默认的修改前基线流程见上文“当前编码工作流”，选择规则回归见
+[`test_coding_tool_view.py`](../../tests/product_config/test_coding_tool_view.py)。
+历史设计见[SWE-bench历史变更设计](../changes/swebench-adapter-verified-25-pilot.md)。
 
 ## 已删除：复现提示与复现门禁
 
