@@ -4,7 +4,10 @@
 Session只持久化无正文的检查记录（`ContextPrepared`）：各部分的估算量、片段的处理与来源快照的修订
 摘要，正文本身不进入Session。已发布的版本冻结在`spec/context-*.schema.json`。
 
-Token一律按估算器`utf8-bytes/v1`计：一个UTF-8字节计一个Token。
+单位：本模块的预算与估算字段名以`_tokens`结尾，这些名字属于持久格式，沿用旧名；除
+`ContextLimits.reserved_output_tokens`是Provider的真实Token数外，估算量的实际单位都是UTF-8字节
+（估算器`utf8-bytes/v1`）。`ContextLimits`的窗口与开销字段在产品装配下是字节与Token的混合量，
+见该类上方的注释。
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ CONTEXT_SOURCE_SNAPSHOT_VERSION: Literal["harnessix.context-source-snapshot/v1"]
 CONTEXT_CONSISTENCY_VERSION: Literal["harnessix.context-consistency/v1"] = (
     "harnessix.context-consistency/v1"
 )
-# Token估算口径：一个UTF-8字节计一个Token（engine.estimate_tokens），写入每份检查记录。
+# 估算器标识，写入每份检查记录：记录中的估算量都是文本的UTF-8字节数（`engine.estimate_tokens`）。
 CONTEXT_ESTIMATOR: Literal["utf8-bytes/v1"] = "utf8-bytes/v1"
 # 小写十六进制SHA-256摘要。
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -268,19 +271,22 @@ class ContextConsistencySnapshot(ContractModel):
 #                      − `provider_overhead_tokens` − `safety_margin_tokens`。
 # 产品装配（`product_config.context_budget`）把窗口设为“输入上限 + 输出上限 + 固定开销”，使可用
 # 输入预算正好等于输入上限；其中输出预留取的是Provider的最大输出Token数。
+# 单位：字段名沿用旧名（持久格式）。产品装配下，窗口 = 输入上限（UTF-8字节）+ 输出预留（Provider
+# Token）+ 1536，减去输出预留与两项默认开销（512 + 1024 = 1536）后，可用输入预算是UTF-8字节数；
+# 窗口本身是字节与Token的混合量，不是模型的真实窗口。
 class ContextLimits(ContractModel):
-    # 窗口大小，1024到10,000,000；按估算器口径参与上面的减法。
+    # 窗口大小，1024到10,000,000；与下面三项同一口径参与减法，产品装配下是混合量（见上方注释）。
     context_window_tokens: int = Field(ge=1024, le=10_000_000)
-    # 为模型输出预留的量，1到1,000,000。
+    # 为模型输出预留的量，单位是Provider的真实Token数，1到1,000,000。
     reserved_output_tokens: int = Field(ge=1, le=1_000_000)
-    # Provider请求封装的固定开销，默认512，0到1,000,000。
+    # Provider请求封装的固定开销，默认512，0到1,000,000；与窗口同一口径参与减法。
     provider_overhead_tokens: int = Field(default=512, ge=0, le=1_000_000)
-    # 估算误差的安全余量，默认1024，0到1,000,000。
+    # 估算误差的安全余量，默认1024，0到1,000,000；与窗口同一口径参与减法。
     safety_margin_tokens: int = Field(default=1024, ge=0, le=1_000_000)
 
     @model_validator(mode="after")
     def leave_input_budget(self) -> Self:
-        """可用输入预算必须至少为1个Token（估算器口径）。
+        """可用输入预算必须至少为 1（与窗口同一口径；产品装配下单位是UTF-8字节）。
 
         Raises:
             ValueError: “Context Window 必须为输入至少保留一个 Token”。
@@ -353,8 +359,8 @@ class ContextBuildInput(ContractModel):
         return self
 
 
-# 规划对一个片段的处理记录（不含正文）：信任、优先级、是否必选、估算Token，以及放入还是因预算省略。
-# estimated_tokens按正文计且至少为1；必选片段只能被放入。
+# 规划对一个片段的处理记录（不含正文）：信任、优先级、是否必选、正文的估算字节数，以及放入还是因预算
+# 省略。`estimated_tokens`（沿用旧名）是正文的UTF-8字节数且至少为1；必选片段只能被放入。
 class ContextFragmentDecision(ContractModel):
     # 片段ID，见`ContextFragment.fragment_id`。
     fragment_id: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -619,7 +625,7 @@ class PreparedContext(ContractModel):
 
     @model_validator(mode="after")
     def fingerprint_matches(self) -> Self:
-        """指令指纹必须是指令正文的SHA-256；没有指令当且仅当指令Token估算为0。
+        """指令指纹必须是指令正文的SHA-256；没有指令当且仅当指令的UTF-8字节数（`instruction_tokens`）为0。
 
         没有指令时指纹是空串的SHA-256。
 

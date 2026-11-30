@@ -21,15 +21,18 @@ class CompactionPolicy(ContractModel):
 
     # 策略版本，固定为`harnessix.compaction-policy/v1`。
     spec_version: Literal["harnessix.compaction-policy/v1"] = "harnessix.compaction-policy/v1"
-    # 压缩后窗口（保留Item加摘要）的目标大小，512到8,388,608；必须大于摘要预留。
+    # 本类四个`*_tokens`字段的单位都是UTF-8字节（估算器`utf8-bytes/v1`）；字段名属于持久格式，
+    # 沿用旧名。
+    # 压缩后窗口（保留Item加摘要）的目标大小，512到8,388,608 字节；必须大于摘要预留。
     target_history_tokens: int = Field(ge=512, le=8_388_608, strict=True)
-    # 目标里留给摘要Item的份额，默认4096，256到1,000,000；摘要的完整投影（含封套与转义）不能超过它。
+    # 目标里留给摘要Item的份额，默认4096，256到1,000,000 字节；摘要的完整投影（含封套与转义）不能
+    # 超过它。
     summary_reserve_tokens: int = Field(default=4096, ge=256, le=1_000_000, strict=True)
-    # 摘要请求的来源文档上限，512到8,388,608；超过时规划失败，不截断重试。
+    # 摘要请求的来源文档上限，512到8,388,608 字节；超过时规划失败，不截断重试。
     max_summary_input_tokens: int = Field(ge=512, le=8_388_608, strict=True)
     # 无论预算如何都原样保留的最近闭合组数，默认2，1到8192。
     retain_recent_groups: int = Field(default=2, ge=1, le=8192, strict=True)
-    # 扣除摘要预留后至少要省下的量，默认256，1到8,388,608；达不到就不压缩。
+    # 扣除摘要预留后至少要省下的量，默认256，1到8,388,608 字节；达不到就不压缩。
     min_savings_tokens: int = Field(default=256, ge=1, le=8_388_608, strict=True)
 
     @model_validator(mode="after")
@@ -96,11 +99,11 @@ class CompactionPlan(ContractModel):
     summary_source_sha256: Digest
     # 保留Item规范历史文档数组的SHA-256。
     retained_history_sha256: Digest
-    # 模型视图历史全部Item的历史文档大小之和。
+    # 模型视图历史全部Item的历史文档大小之和，单位是UTF-8字节（字段名沿用旧名）。
     source_history_tokens: int = Field(ge=1, le=8_388_608, strict=True)
-    # 保留Item的历史文档大小之和；加摘要预留不超过目标。
+    # 保留Item的历史文档大小之和，单位是UTF-8字节；加摘要预留不超过目标。
     retained_history_tokens: int = Field(ge=1, le=8_388_608, strict=True)
-    # 摘要来源正文的大小，不超过`policy.max_summary_input_tokens`。
+    # 摘要来源正文的大小，单位是UTF-8字节，不超过`policy.max_summary_input_tokens`。
     summary_input_tokens: int = Field(ge=1, le=8_388_608, strict=True)
 
     @model_validator(mode="after")
