@@ -190,6 +190,7 @@ class ProductMainView(Widget):
         self._conversation = TranscriptPane()
         self._last_state: ProductControllerState | None = None
         self._status = Static("正在启动…", id="status")
+        self.error_code: str | None = None  # 状态栏上正显示的操作错误；重画状态栏时清除，F1据此说明
         self._activity = ActivityIndicator()
         self._composer = PasteAwareInput(
             placeholder="输入任务，Enter发送",
@@ -224,6 +225,7 @@ class ProductMainView(Widget):
         self._render_transcript(state)
         self._activity.follow(state)
         self._status.update(_status_text(state))
+        self.error_code = None
         return True
 
     def on_resize(self, event: events.Resize) -> None:
@@ -273,4 +275,5 @@ class ProductMainView(Widget):
     def show_error(self, error: ProductUIError) -> None:
         """在状态栏显示一条错误与F1提示；下一次渲染快照时被状态文字覆盖。"""
         if self.is_attached:
+            self.error_code = error.code
             self._status.update(f"{error.code}：{error.message} · F1查看帮助")

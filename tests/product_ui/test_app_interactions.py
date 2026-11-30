@@ -126,7 +126,7 @@ async def test_product_app_completes_approval_modal_flow(tmp_path: Path) -> None
                         f"intent_in_flight={app._intent_in_flight} "
                         f"composer_disabled={composer.disabled} "
                         f"composer_chars={len(composer.value)} "
-                        f"ui_error={app._last_error_code}"
+                        f"ui_error={app._main_view.error_code}"
                     ) from None
                 assert composer.disabled
 

@@ -39,8 +39,8 @@ from harnessix.product_ui.session import (
     RecoverableAgentSession,
 )
 from harnessix.product_ui.thread_selection import (
+    _open_threads,
     _read_all_threads,
-    _select_optional_thread,
     _select_thread,
 )
 from harnessix.product_ui.turn_budget import interactive_turn_budget
@@ -294,6 +294,7 @@ class ProductController:
         self._accepting = False
         self._processed_intents = 0
         self._close_report: CloseReport | None = None
+        self._unstarted: StartRequest | None = None  # 启动失败后只接受重连，按此请求再试
 
     @property
     def state(self) -> ProductControllerState:
@@ -344,38 +345,34 @@ class ProductController:
             raise ProductUIError("controller_already_started", "产品控制器已经启动")
         workspace = await asyncio.to_thread(_resolved_workspace, request.workspace)
         self._publish(phase=ControllerPhase.STARTING, workspace=workspace, last_notice=None)
+        failure: ProductUIError | None = None
         try:
-            connection = await self._session.connect()
-            threads = await _read_all_threads(self._session)
-            saved = self._session.client_state().selected_thread_id
-            selected = request.resume_thread_id or saved
-            if selected is not None and selected not in {thread.thread_id for thread in threads}:
-                if request.resume_thread_id is not None:
-                    raise ProductUIError("controller_thread_missing", "恢复会话不属于当前Workspace")
-                self._session.clear_selected_thread()
-                selected = None
-            view = await _select_optional_thread(self._session, threads, selected)
+            await self._open(request.resume_thread_id)
         except Exception as error:
-            normalized = _product_error(error)
+            failure = _product_error(error)
             self._publish(
                 phase=ControllerPhase.BROKEN,
                 connection_generation=self._session.connection.generation,
-                last_notice=ProductNotice(
-                    normalized.code, normalized.message, normalized.retryable
-                ),
+                last_notice=ProductNotice(failure.code, failure.message, failure.retryable),
             )
-            raise normalized from None
+            self._unstarted = request  # 界面提示按Ctrl+R重连：照样启动Actor，重连按同一请求再试
+        self._accepting = True
+        self._actor = asyncio.create_task(self._run(), name="harnessix-product-controller")
+        if failure is not None:
+            raise failure from None
+        return self._state
+
+    async def _open(self, resume_thread_id: UUID | None) -> None:
+        generation, threads, selected, view = await _open_threads(self._session, resume_thread_id)
+        self._unstarted = None
         self._publish(
             phase=ControllerPhase.READY,
-            connection_generation=connection.generation,
+            connection_generation=generation,
             threads=threads,
             selected_thread_id=selected,
             thread_view=view,
             last_notice=None,
         )
-        self._accepting = True
-        self._actor = asyncio.create_task(self._run(), name="harnessix-product-controller")
-        return self._state
 
     async def dispatch(self, intent: ProductIntent) -> None:
         """排队一个Intent并等它执行完；取消调用者只停止等待，不取消已接纳的领域操作。
@@ -430,6 +427,7 @@ class ProductController:
                 phase = (
                     ControllerPhase.BROKEN
                     if self._session.connection.phase is ConnectionPhase.BROKEN
+                    or self._unstarted is not None
                     else ControllerPhase.READY
                 )
                 self._publish(
@@ -450,22 +448,11 @@ class ProductController:
             self._publish(threads=await _read_all_threads(self._session), last_notice=None)
             return
         if isinstance(intent, ReconnectIntent):
-            connection = await self._session.connect()
-            threads = await _read_all_threads(self._session)
-            selected = self._state.selected_thread_id
-            if selected is not None and selected not in {item.thread_id for item in threads}:
-                self._session.clear_selected_thread()
-                selected = None
-            view = await _select_optional_thread(self._session, threads, selected)
-            self._publish(
-                phase=ControllerPhase.READY,
-                connection_generation=connection.generation,
-                threads=threads,
-                selected_thread_id=selected,
-                thread_view=view,
-                last_notice=None,
-            )
+            # 启动失败后按启动请求重试；此后恢复上次选中的会话（打开成功时已写入客户端状态）。
+            await self._open(None if self._unstarted is None else self._unstarted.resume_thread_id)
             return
+        if self._unstarted is not None:
+            raise ProductUIError("controller_not_ready", "产品控制器未接收新操作")
         if isinstance(intent, CreateThreadIntent):
             await self._create_thread()
             return
