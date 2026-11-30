@@ -26,7 +26,9 @@ from harnessix.thread.models import (
 )
 from harnessix.thread.reducer import get_turn
 
+# 发布事务内的配额检查：(连接, thread_id, turn_id, 正文字节数)，不足时抛`artifact_quota_exceeded`。
 QuotaCheck = Callable[[aiosqlite.Connection, UUID, UUID, int], Awaitable[None]]
+# 故障注入钩子：在发布的各阶段以阶段名调用，只供崩溃恢复测试使用。
 FaultInjector = Callable[[str], None]
 
 
@@ -46,7 +48,19 @@ async def publish_action_review(
     record_count: int,
     publication: ArtifactPublicationGuard | None = None,
 ) -> ArtifactRef:
-    """发布或查询同一Review收据；提交确认丢失时不得生成新身份。"""
+    """发布或查询同一Review收据；提交确认丢失时不得生成新身份。
+
+    查询优先：同一`call_id`已有Review行时不再写入，只核对它与本次请求的身份、作用域和正文完全
+    相同，然后返回原收据；重试因此是幂等的，不刷新过期时间。首次发布在一个写事务内核对Session
+    快照、调用仍待执行且还没有审批，以及配额，再插入正文。本函数不追加Session事件：引用这份
+    Review的审批请求由调用方随后提交，在那之前正文读不出来。
+
+    Raises:
+        KernelError: `artifact_runtime_required`（没有活跃宿主，或发布期间宿主已更换）、
+            `artifact_invalid`、`artifact_conflict`（该调用已绑定另一份正文）、`sequence_conflict`、
+            `tool_scope_mismatch`、`approval_mismatch`（该调用已有审批）、
+            `artifact_quota_exceeded`，以及公开输出保护拒绝正文时的错误码。
+    """
 
     owner = session._runtime_owner_token
     if owner is None:

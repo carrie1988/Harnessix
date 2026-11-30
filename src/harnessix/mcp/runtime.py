@@ -1,4 +1,13 @@
-"""管理MCP客户端目标、连接生命周期、目录快照和有界调用结果，不授予Tool执行权限。"""
+"""管理MCP客户端目标、连接生命周期、目录快照和有界调用结果，不授予Tool执行权限。
+
+一条连接（`McpClientConnection`）对应一个服务端：建立时捕获完整的Tool目录并入库；每次调用前重新
+捕获，与计划所绑定的目录摘要、Tool摘要比较，服务端的定义有变化时拒绝执行旧计划。请求发出之后的
+任何失败都以`McpCallAfterSendError`报告，表示服务端可能已经执行，由调用方按副作用未知处理。
+
+来自服务端的内容一律按不可信输入对待：目录有页数、Tool数与定义大小的上限，Schema与结果经
+`mcp/schema.py`校验并限界，结果里的秘密值被抹去。某个Tool能否提供给模型、是否需要审批，由
+`mcp/actions.py`与Trusted Action路由决定，不在本模块。
+"""
 
 from __future__ import annotations
 
@@ -46,12 +55,15 @@ from harnessix.sandbox.container import ContainerCommandBuilder, PreparedContain
 from harnessix.sandbox.contracts import ContainerExecutionSpec, ContainerSandboxProfile
 from harnessix.secrets.guard import SecretLeakGuard
 
+# 一次目录捕获的上限：分页数、Tool总数、单个Tool定义的规范JSON字节数。
 MAX_MCP_LIST_PAGES = 1000
 MAX_MCP_TOOLS = 2048
 MAX_MCP_DEFINITION_BYTES = 256 * 1024
+# 目标没有另行配置时的启动时限与单次调用时限（秒）。
 DEFAULT_MCP_STARTUP_TIMEOUT_SECONDS = 30.0
 DEFAULT_MCP_CALL_TIMEOUT_SECONDS = 300.0
 
+# 模型侧工具名里不允许出现的字符，生成名称时替换成下划线。
 _MODEL_NAME_INVALID = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -69,6 +81,7 @@ class McpContainerStdioTarget:
     transport: McpTransportKind = "container_stdio"
 
     def __post_init__(self) -> None:
+        """核对启动对象、执行规格、Profile与Builder相互绑定，且两个时限在合法范围内。"""
         _validate_server_id(self.server_id)
         if (
             self.prepared.execution_digest != self.execution.digest
@@ -84,6 +97,7 @@ class McpContainerStdioTarget:
 
     @property
     def target_sha256(self) -> str:
+        """目标摘要：覆盖服务端标识、启动命令行、Container计划指纹、Profile与执行规格的摘要。"""
         return canonical_digest(
             {
                 "kind": self.transport,
@@ -97,13 +111,16 @@ class McpContainerStdioTarget:
 
     @property
     def sandbox_profile_digest(self) -> str:
+        """服务端所在Container的Profile摘要。"""
         return self.profile.digest
 
     @property
     def sandbox_network(self) -> str:
+        """服务端所在Container的网络模式。"""
         return self.profile.network.policy.mode
 
     def build_client(self, stack: AsyncExitStack) -> Client:
+        """以已生成的Container命令行经stdio启动服务端；服务端的stderr被丢弃。"""
         stderr = stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
         parameters = StdioServerParameters(
             command=self.prepared.argv[0],
@@ -118,9 +135,11 @@ class McpContainerStdioTarget:
         )
 
     async def cleanup(self) -> None:
+        """移除本次执行对应的容器。"""
         await asyncio.to_thread(self.builder.cleanup_container, self.execution)
 
     def redaction_values(self) -> tuple[bytes, ...]:
+        """启动对象登记的秘密值。"""
         return self.prepared.redaction_values()
 
 
@@ -144,6 +163,7 @@ class McpInProcessTarget:
 
     @property
     def target_sha256(self) -> str:
+        """目标摘要：由服务端标识与宿主声明的实现摘要构成。"""
         return canonical_digest(
             {
                 "kind": self.transport,
@@ -154,13 +174,16 @@ class McpInProcessTarget:
 
     @property
     def sandbox_profile_digest(self) -> None:
+        """进程内目标不在Sandbox里运行，恒为`None`。"""
         return None
 
     @property
     def sandbox_network(self) -> None:
+        """进程内目标不在Sandbox里运行，恒为`None`。"""
         return None
 
     def build_client(self, _: AsyncExitStack) -> Client:
+        """直接连到进程内的Server对象，不启动子进程。"""
         return Client(
             self.server,
             mode="auto",
@@ -169,14 +192,20 @@ class McpInProcessTarget:
         )
 
     async def cleanup(self) -> None:
+        """没有外部资源需要清理。"""
         return None
 
     def redaction_values(self) -> tuple[bytes, ...]:
+        """没有需要抹去的秘密值。"""
         return ()
 
 
 class McpCallAfterSendError(RuntimeError):
-    """MCP请求已发送后连接失败的未知效果错误。"""
+    """MCP请求已发送后连接失败的未知效果错误。
+
+    Attributes:
+        code: 稳定的错误码，说明失败的种类（超时、连接中断、结果不合规等）。
+    """
 
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -184,7 +213,11 @@ class McpCallAfterSendError(RuntimeError):
 
 
 class McpClientConnection:
-    """单服务端Client；调用锁绑定目录刷新、漂移检查和实际调用。"""
+    """单服务端Client；调用锁绑定目录刷新、漂移检查和实际调用。
+
+    用`connect`创建，用`aclose`关闭，也可用作异步上下文管理器。连接拥有Client及其服务端进程的
+    生命周期；`store`归调用方所有，连接状态的每次迁移都写入其中。同一连接上的调用串行执行。
+    """
 
     def __init__(
         self,
@@ -209,6 +242,18 @@ class McpClientConnection:
         target: McpClientTarget,
         store: SQLiteMcpStore,
     ) -> McpClientConnection:
+        """启动并连接服务端，捕获完整的Tool目录，返回可用的连接。
+
+        Store里先记为connecting，成功后连同目录记为connected。任何失败都先关闭已启动的Client
+        并清理目标，再把连接记为failed。
+
+        Raises:
+            KernelError: `mcp_connection_state_conflict`（该服务端已有未结束的连接）、
+                `mcp_startup_timeout`与`mcp_connection_failed`（可重试）、`mcp_catalog_invalid`、
+                `mcp_tool_schema_invalid`、`mcp_process_cleanup_failed`（失败之后无法确认服务端
+                进程已经清理）。
+            asyncio.CancelledError: 启动期间被取消；同样先清理并记为failed。
+        """
         store.begin_connect(target.server_id)
         stack = AsyncExitStack()
         try:
@@ -269,13 +314,16 @@ class McpClientConnection:
 
     @property
     def server_id(self) -> str:
+        """本连接的服务端标识。"""
         return self._target.server_id
 
     @property
     def catalog(self) -> McpCatalogSnapshot:
+        """连接当前持有的目录快照（深拷贝）；调用前的刷新发现变化时它会换成新的目录。"""
         return self._catalog.model_copy(deep=True)
 
     def tool(self, raw_name: str) -> McpToolSnapshot:
+        """按服务端原名返回当前目录里的Tool快照（深拷贝）；不存在时按`mcp_tool_not_found`失败。"""
         try:
             return next(
                 tool.model_copy(deep=True)
@@ -286,6 +334,11 @@ class McpClientConnection:
             raise KernelError("mcp_tool_not_found", "MCP Tool不在捕获目录中") from None
 
     def verify_execution_sandbox(self, *, level: str, profile_digest: str, network: str) -> None:
+        """核对执行计划声明的Sandbox正是服务端所在的那个；不在Sandbox里运行的目标不检查。
+
+        Raises:
+            KernelError: `mcp_sandbox_binding_changed`。
+        """
         expected_profile = self._target.sandbox_profile_digest
         if expected_profile is None:
             return
@@ -304,6 +357,24 @@ class McpClientConnection:
         raw_name: str,
         arguments: dict[str, JsonValue],
     ) -> McpToolCallOutput:
+        """在调用锁内刷新目录、核对绑定，然后调用Tool，返回限界并脱敏后的结果。
+
+        Args:
+            expected_catalog_sha256: 计划所绑定的目录摘要。
+            expected_tool_sha256: 计划所绑定的Tool摘要。
+            raw_name: Tool在服务端的原名。
+            arguments: 已按捕获的输入Schema校验过的参数。
+
+        Raises:
+            KernelError: 请求尚未发出，服务端没有执行。错误码包括`mcp_connection_closed`、
+                `mcp_connection_unavailable`、`mcp_tool_contract_changed`（绑定与连接持有的目录
+                不符）、`mcp_tool_schema_changed`（服务端的目录已经变化）、`mcp_catalog_timeout`、
+                `mcp_connection_failed`、`mcp_tool_not_found`。
+            McpCallAfterSendError: 请求已经发出，服务端可能已经执行。`code`包括
+                `mcp_tool_timeout`、`mcp_tool_connection_lost`、`mcp_result_invalid`、
+                `mcp_result_too_large`、`mcp_result_schema_invalid`、
+                `mcp_input_required_unsupported`。
+        """
         async with self._lock:
             self._ensure_open()
             await self._verify_fresh_catalog(
@@ -353,6 +424,11 @@ class McpClientConnection:
         expected_tool_sha256: str,
         raw_name: str,
     ) -> None:
+        """先比对计划绑定与连接持有的目录，再向服务端重新捕获目录并比对。
+
+        服务端的目录或该Tool有变化时，把新目录入库并换成连接的当前目录，连接转为schema_changed，
+        本次调用按`mcp_tool_schema_changed`拒绝。刷新本身失败时把连接记为failed。
+        """
         if (
             self._catalog.catalog_sha256 != expected_catalog_sha256
             or self.tool(raw_name).tool_sha256 != expected_tool_sha256
@@ -398,11 +474,13 @@ class McpClientConnection:
             raise KernelError("mcp_tool_schema_changed", "MCP Tool Schema已变化，旧计划未执行")
 
     def _mark_failed(self, error_code: str) -> None:
+        """连接仍处于活动状态时把它记为failed；已经是failed或closed时不再记录。"""
         current = self._store.load(self.server_id)
         if current.state in {"connecting", "connected", "schema_changed"}:
             self._store.failed(self.server_id, error_code)
 
     def _ensure_open(self) -> None:
+        """要求本对象没有关闭，且Store里的状态是connected。"""
         if self._closed:
             raise KernelError("mcp_connection_closed", "MCP连接已经关闭")
         current = self._store.load(self.server_id)
@@ -410,6 +488,11 @@ class McpClientConnection:
             raise KernelError("mcp_connection_unavailable", "MCP连接不可执行")
 
     async def aclose(self) -> None:
+        """关闭Client并清理目标，把连接记为closed；可重复调用，会等待进行中的调用结束。
+
+        Raises:
+            KernelError: `mcp_process_cleanup_failed`——关闭或清理失败、超时，连接记为failed。
+        """
         async with self._lock:
             if self._closed:
                 return
@@ -417,6 +500,7 @@ class McpClientConnection:
             await self._finish_close()
 
     async def _finish_close(self) -> None:
+        """依次关闭Client上下文、清理目标（各有时限），再按结果把连接记为closed或failed。"""
         cleanup_error = False
         try:
             await asyncio.wait_for(self._stack.aclose(), timeout=DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS)
@@ -447,6 +531,10 @@ async def _capture_catalog(
     target: McpClientTarget,
     generation: int,
 ) -> McpCatalogSnapshot:
+    """向服务端分页列出全部Tool（不用缓存），冻结成一份目录快照。
+
+    页数或Tool数超限、重复的Cursor、重名的Tool都按`mcp_catalog_invalid`拒绝。
+    """
     tools: list[Tool] = []
     cursors: set[str] = set()
     cursor: str | None = None
@@ -500,6 +588,10 @@ async def _capture_catalog(
 
 
 def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
+    """校验服务端给出的一个Tool定义并冻结成快照。
+
+    定义的规范JSON不得超过字节上限；输入、输出Schema与Annotation都必须合规。
+    """
     raw = cast(
         dict[str, object],
         tool.model_dump(mode="json", by_alias=True, exclude_none=True, warnings="error"),
@@ -549,6 +641,11 @@ def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
 
 
 def _model_tool_names(server_id: str, raw_names: list[str]) -> dict[str, str]:
+    """为每个Tool生成模型侧唯一的名称，形如`mcp__<server>__<tool>`。
+
+    清洗后的名称超过256个字符，或与别的Tool相同时，截断并附上原名摘要的前12位。结果只取决于
+    服务端标识与这组原名，同一份目录每次得到相同的名称。
+    """
     server = _sanitize_name(server_id)
     candidates = {name: f"mcp__{server}__{_sanitize_name(name)}" for name in raw_names}
     counts: dict[str, int] = {}
@@ -568,6 +665,7 @@ def _model_tool_names(server_id: str, raw_names: list[str]) -> dict[str, str]:
 
 
 def _sanitize_name(value: str) -> str:
+    """把名称里不允许的字符换成下划线；结果不以字母开头时加上`x_`前缀。"""
     normalized = _MODEL_NAME_INVALID.sub("_", value)
     if not normalized or not normalized[0].isalpha():
         normalized = "x_" + normalized
@@ -577,6 +675,10 @@ def _sanitize_name(value: str) -> str:
 def _normalize_call_result(
     result: CallToolResult, redaction_values: tuple[bytes, ...]
 ) -> McpToolCallOutput:
+    """把SDK的调用结果限界、抹去秘密值，再转成输出合同。
+
+    结构或大小不合规时按`mcp_result_invalid`或`mcp_result_too_large`失败。
+    """
     raw_content = cast(
         list[object],
         [

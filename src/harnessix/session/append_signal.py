@@ -18,6 +18,11 @@ class AppendSignal:
         self._listeners: set[Callable[[Thread], None]] = set()
 
     def subscribe(self, listener: Callable[[Thread], None]) -> Callable[[], None]:
+        """登记一个订阅者，返回取消订阅的函数。
+
+        `listener`在提交追加的协程里被同步调用，参数是追加后的Thread；它只应做置位信号这类
+        不阻塞的事。同一个可调用对象重复登记只算一次，取消订阅可以重复调用。
+        """
         self._listeners.add(listener)
 
         def unsubscribe() -> None:
@@ -26,6 +31,7 @@ class AppendSignal:
         return unsubscribe
 
     def notify(self, thread: Thread) -> None:
+        """由存储在提交成功后调用：把追加后的Thread依次交给当前全部订阅者，吞掉它们抛出的异常。"""
         for listener in tuple(self._listeners):
             try:
                 listener(thread)

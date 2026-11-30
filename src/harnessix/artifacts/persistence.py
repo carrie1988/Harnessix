@@ -34,7 +34,11 @@ async def insert_artifact(
     created_at: datetime,
     publication: ArtifactPublicationGuard | None = None,
 ) -> None:
-    """使用显式列名写入正文与Manifest，避免Migration扩列破坏调用方。"""
+    """使用显式列名写入正文与Manifest，避免Migration扩列破坏调用方。
+
+    在调用方的写事务内执行，不提交。给出`publication`时先检查正文可以公开（未通过则什么都不写），
+    行内记下发布Epoch与保护策略；认证Session再对刚写入的原行签发Seal并写回同一行。
+    """
 
     if publication is not None:
         await publication.check_body(body, purpose=purpose)

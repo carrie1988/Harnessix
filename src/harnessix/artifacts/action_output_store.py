@@ -41,7 +41,9 @@ from harnessix.thread.models import (
 )
 from harnessix.thread.reducer import get_turn
 
+# 发布事务内的配额检查：(连接, thread_id, turn_id, 正文字节数)，不足时抛`artifact_quota_exceeded`。
 QuotaCheck = Callable[[aiosqlite.Connection, UUID, UUID, int], Awaitable[None]]
+# 故障注入钩子：在发布的各阶段以阶段名调用，只供崩溃恢复测试使用。
 FaultInjector = Callable[[str], None]
 # 命令已经执行时完整输出不保存的原因：存不下（ADR 0163），或太大、保护检查超出资源上限（ADR 0174）。
 # 检查超时同时用完了输出投影的期限，不在此列，仍按原样失败。
@@ -59,10 +61,12 @@ class ActionOutputArtifactMixin:
 
     @property
     def session(self) -> SQLiteSessionStore:
+        """Artifact所在的Session Store；由具体的Artifact存储提供。"""
         raise NotImplementedError
 
     @property
     def policy(self) -> ArtifactPolicy:
+        """生效的保留期与配额；由具体的Artifact存储提供。"""
         raise NotImplementedError
 
     async def action_recovery_inventory(self) -> tuple[tuple[str, UUID], ...]:
@@ -87,6 +91,7 @@ class ActionOutputArtifactMixin:
         turn_id: UUID,
         size: int,
     ) -> None:
+        """发布事务内的配额检查；由具体的Artifact存储提供。"""
         raise NotImplementedError
 
     async def publish_action_output(
@@ -223,7 +228,19 @@ async def publish_action_output(
     record_count: int,
     publication: ArtifactPublicationGuard | None = None,
 ) -> ArtifactRef:
-    """发布或查询同一终态输出收据；Session结果提交前正文不可见。"""
+    """发布或查询同一终态输出收据；Session结果提交前正文不可见。
+
+    查询优先：同一`call_id`已有输出行时不再写入，只核对它与本次请求的身份、作用域和正文完全相同，
+    然后返回原收据。因此提交确认丢失后的重试是幂等的，不产生第二份Artifact，也不刷新过期时间。
+    首次发布在一个写事务内核对Session快照、调用仍待结算、Process计划已获批准以及配额，再插入
+    正文。本函数不追加Session事件：引用这份输出的结果由调用方随后提交，在那之前正文读不出来。
+
+    Raises:
+        KernelError: `artifact_runtime_required`（没有活跃宿主，或发布期间宿主已更换）、
+            `artifact_invalid`、`artifact_conflict`（该调用已绑定另一份正文）、`sequence_conflict`、
+            `tool_scope_mismatch`、`approval_mismatch`、`artifact_quota_exceeded`，以及公开输出
+            保护拒绝正文时的错误码。
+    """
 
     owner = session._runtime_owner_token
     if owner is None:
@@ -386,6 +403,7 @@ def validate_action_output_body(
 
 
 def _single_result(turn: Turn, call_id: str) -> ToolResultContent:
+    """该调用唯一一个已完成且带Trusted Action效果的结果；不是恰好一个时抛`ValueError`。"""
     results = [
         item.content
         for item in turn.items
@@ -400,6 +418,7 @@ def _single_result(turn: Turn, call_id: str) -> ToolResultContent:
 
 
 def _single_request(turn: Turn, call_id: str) -> TrustedActionApprovalRequestContent:
+    """该调用唯一一个已完成的Trusted Action审批请求；不是恰好一个时抛`ValueError`。"""
     requests = [
         item.content
         for item in turn.items

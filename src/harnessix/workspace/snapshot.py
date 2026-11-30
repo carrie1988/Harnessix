@@ -1,4 +1,16 @@
-"""Workspace身份与租约：冻结已校验输入及其内容摘要。"""
+"""Workspace身份与租约：冻结已校验输入及其内容摘要。
+
+第1代Workspace快照的捕获与复核，以及两代快照共用的原生观察：
+
+- 原生根（POSIX的`_PosixRoot`，Windows的`WindowsWorkspaceRoot`）从固定的根目录出发逐段打开路径，
+  不跟随符号链接或Reparse Point，只接受普通文件与目录；一次观察给出种类、身份、内容与目录成员。
+- `capture_workspace_snapshot`把计划涉及的根、cwd与选定资源冻结成`WorkspaceSnapshot`；
+  `verify_workspace_snapshot`在执行前重新捕获，要求与之完全相同。
+- `SecureWorkspaceReader`把同一条无跟随的句柄链提供给只读扩展。
+
+快照只证明“复核时这些资源与捕获时相同”。它不是沙箱，不阻止宿主上的其他进程在复核之后改动
+文件；写入、租约（`leases.py`）与第2代快照的父目录历史（`snapshot_v2.py`）都不在本模块。
+"""
 
 from __future__ import annotations
 
@@ -31,13 +43,18 @@ from harnessix.workspace.native_observation_io import (
 )
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
 
+# 单个文件可进入快照的字节上限；更大的文件拒绝观察。
 MAX_SNAPSHOT_FILE_BYTES = 8 * 1024 * 1024
+# 一次快照里全部观察内容（文件正文与目录成员编码）的总字节上限。
 MAX_SNAPSHOT_TOTAL_BYTES = 32 * 1024 * 1024
+# 单个目录可被观察的成员数上限。
 MAX_SNAPSHOT_DIRECTORY_ENTRIES = 10_000
+# 外部根访问方式的规范顺序。
 _ACCESS_ORDER = {"read": 0, "write": 1, "execute": 2}
 
 
 def _digest(value: object) -> str:
+    """值的规范JSON（键排序、紧凑分隔符）的SHA-256。"""
     return hashlib.sha256(
         json.dumps(
             value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -46,6 +63,17 @@ def _digest(value: object) -> str:
 
 
 class _NativeObservation(Protocol):
+    """一次原生观察的结果。
+
+    Attributes:
+        kind: 资源种类。
+        identity: 观察身份，用来判断两次观察看到的是否同一状态；目录的观察身份含成员列表的摘要。
+        binding: 计划快照所绑定的身份；目录只认对象与权限，不含成员。
+        content: 文件正文，或目录成员列表的规范编码；缺失资源与未读正文时为`None`。
+        size: 文件字节数，或目录成员数；缺失资源为0。
+        entries: 目录成员的名称与类型，按名称排序；不是目录时为`None`。
+    """
+
     kind: Literal["file", "directory", "missing"]
     identity: tuple[object, ...]
     binding: tuple[object, ...]
@@ -55,6 +83,13 @@ class _NativeObservation(Protocol):
 
 
 class _NativeRoot(Protocol):
+    """一个已经绑定的原生根目录：持有根的句柄，提供不跟随链接的资源观察。
+
+    Attributes:
+        path: 根目录的绝对路径。
+        root_identity: 根目录对象的身份（POSIX是设备号与inode，Windows是卷序列号与File Index）。
+    """
+
     path: Path
     root_identity: tuple[object, ...]
 
@@ -64,12 +99,18 @@ class _NativeRoot(Protocol):
         *,
         access: ResourceAccess,
         checkpoint: Callable[[], None] | None = None,
-    ) -> _NativeObservation: ...
+    ) -> _NativeObservation:
+        """观察根下的一条逻辑相对路径；路径上任一段是链接或不受支持的类型时拒绝。"""
+        ...
 
-    def close(self) -> None: ...
+    def close(self) -> None:
+        """释放根句柄；之后不得再观察。"""
+        ...
 
 
 class _Observed:
+    """`_NativeObservation`在POSIX上的载体；`binding`缺省等于`identity`。"""
+
     def __init__(
         self,
         kind: Literal["file", "directory", "missing"],
@@ -103,9 +144,20 @@ def _read_operation(
 
 
 class _PosixRoot:
+    """POSIX原生根：经`tools.workspace.Workspace`的no-follow描述符链观察资源。
+
+    构造时解析并固定根目录，记下根的设备号与inode。观察时路径的每一段都以不跟随链接的方式打开，
+    且必须与根在同一设备上；符号链接、有多个硬链接的文件与非普通文件一律拒绝。
+    """
+
     root_identity: tuple[object, ...]
 
     def __init__(self, path: Path, *, patch_targets: bool = False) -> None:
+        """绑定根目录；`patch_targets`为真时路径按补丁写目标的策略校验（ADR 0172）。
+
+        Raises:
+            KernelError: `workspace_binding_invalid`。
+        """
         try:
             self._workspace = Workspace(
                 path, path_max_bytes=4096, path_max_parts=128, patch_targets=patch_targets
@@ -126,6 +178,23 @@ class _PosixRoot:
         checkpoint: Callable[[], None] | None = None,
         read_timeout_seconds: int | float = READ_TIMEOUT_SECONDS,
     ) -> _Observed:
+        """观察一条逻辑路径，返回它的种类、身份与内容。
+
+        先在父目录的描述符下以不跟随链接的方式检查末段：不存在时返回“缺失”观察；是符号链接，
+        或既不是普通文件也不是目录时拒绝。`access`为execute时，文件必须带可执行位。
+
+        Args:
+            path: 相对根的逻辑路径；`.`表示根本身。
+            access: 计划对该资源的使用方式。
+            checkpoint: 上游检查点，在读取的各个步骤之间调用；它抛出的异常原样传播。
+            read_timeout_seconds: 本次观察自身的读取时限。
+
+        Raises:
+            KernelError: `workspace_path_denied`、`workspace_execute_denied`、
+                `workspace_parent_missing`（父目录不存在）、`workspace_snapshot_limit`、
+                `workspace_observation_failed`，以及`workspace_`加读取层错误码（如
+                `workspace_timeout`、`workspace_workspace_changed`）。
+        """
         parts = self._workspace.parts(path)
         parent = "/".join(parts[:-1]) or "."
         name = parts[-1] if parts else None
@@ -164,6 +233,7 @@ class _PosixRoot:
     def _observe_existing(
         self, path: str, operation: ReadOperation, *, directory: bool, access: ResourceAccess
     ) -> _Observed:
+        """打开已存在的文件或目录并读出内容：目录编码其成员列表，文件读出全部字节且不得超过上限。"""
         with self._workspace.open(
             path,
             operation,
@@ -216,6 +286,7 @@ class _PosixRoot:
         )
 
     def close(self) -> None:
+        """关闭根描述符。"""
         self._workspace.close()
 
 
@@ -241,6 +312,7 @@ def bound_size(observed: _NativeObservation) -> int:
 
 
 def _native_platform() -> PlatformKind:
+    """当前宿主的平台；既不是POSIX也不是Windows时按`workspace_platform_unsupported`失败。"""
     if os.name == "posix":
         return "posix"
     if os.name == "nt":
@@ -362,6 +434,8 @@ def _observe_request(
 
 @dataclass(frozen=True, slots=True)
 class SecureDirectoryEntry:
+    """目录的一个成员：名称与类型。类型取自不跟随链接的检查，符号链接如实报告为`symlink`。"""
+
     name: str
     kind: Literal["file", "directory", "symlink", "special"]
 
@@ -370,12 +444,35 @@ class SecureWorkspaceReader:
     """复用Workspace句柄链，为只读扩展提供跨平台、无跟随的根能力。"""
 
     def __init__(self, root: str | Path, *, platform: PlatformKind | None = None) -> None:
+        """打开并固定根目录；调用方负责`close`，或把本对象用作上下文管理器。
+
+        Args:
+            root: 根目录。
+            platform: 路径语义所属的平台，必须与当前宿主一致；缺省取当前宿主的平台。
+
+        Raises:
+            KernelError: `workspace_binding_invalid`、`workspace_platform_unsupported`。
+        """
         self.platform = platform or _native_platform()
         self._root = _open_native(Path(root), self.platform)
         self.path = self._root.path
         self.root_identity = self._root.root_identity
 
     def read_file(self, path: str, *, max_bytes: int) -> bytes:
+        """读取根下一个普通文件的全部内容。
+
+        路径先经规范化，再逐段以不跟随链接的方式打开；目标必须是普通文件且不超过`max_bytes`。
+
+        Args:
+            path: 相对根的逻辑路径（以`/`分隔）。
+            max_bytes: 可接受的最大字节数，1到`MAX_SNAPSHOT_FILE_BYTES`。
+
+        Raises:
+            ValueError: `max_bytes`不合法。
+            KernelError: `workspace_path_denied`（路径不合法、含链接，或目标不存在、不是普通
+                文件）、`workspace_snapshot_limit`（超过上限）、`workspace_parent_missing`，
+                以及其他观察失败的错误码。
+        """
         if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_SNAPSHOT_FILE_BYTES:
             raise ValueError("安全读取上限无效")
         normalized = normalize_workspace_path(path, self.platform)
@@ -389,6 +486,15 @@ class SecureWorkspaceReader:
     def list_directory(
         self, path: str = ".", *, max_entries: int = MAX_SNAPSHOT_DIRECTORY_ENTRIES
     ) -> tuple[SecureDirectoryEntry, ...]:
+        """列出根下一个目录的成员，按名称排序；不进入子目录，也不跟随成员里的链接。
+
+        前后各观察一次并要求两次结果相同，列举期间目录有变化时失败，不返回可能不一致的列表。
+
+        Raises:
+            ValueError: `max_entries`不合法。
+            KernelError: `workspace_path_denied`（目标不是目录）、`workspace_snapshot_limit`
+                （成员数超过上限）、`workspace_changed`，以及其他观察失败的错误码。
+        """
         if type(max_entries) is not int or not 1 <= max_entries <= MAX_SNAPSHOT_DIRECTORY_ENTRIES:
             raise ValueError("目录条目上限无效")
         normalized = normalize_workspace_path(path, self.platform)
@@ -408,6 +514,7 @@ class SecureWorkspaceReader:
         return tuple(SecureDirectoryEntry(name=name, kind=kind) for name, kind in before.entries)
 
     def close(self) -> None:
+        """释放根句柄。"""
         self._root.close()
 
     def __enter__(self) -> Self:
@@ -447,7 +554,24 @@ def capture_workspace_snapshot(
     platform: PlatformKind | None = None,
     patch_targets: bool = False,
 ) -> WorkspaceSnapshot:
-    """对计划涉及的根、cwd和资源生成有界内容快照；patch_targets见_open_native。"""
+    """对计划涉及的根、cwd和资源生成有界内容快照；patch_targets见_open_native。
+
+    Args:
+        root: Workspace根目录。
+        cwd: 相对根的工作目录，必须是目录；它总是作为一项read资源进入快照。
+        resources: 计划要绑定的资源，最多256项，不得重复。
+        external_roots: 外部根，名称到（根路径，授予的访问方式）的映射，最多16个；访问方式不得
+            重复，并按read、write、execute排列。
+        platform: 路径语义所属的平台，必须与当前宿主一致；缺省取当前宿主的平台。
+
+    Returns:
+        通过自身校验的快照；资源按根、路径比较键与访问方式排序。
+
+    Raises:
+        KernelError: `workspace_snapshot_limit`、`workspace_snapshot_duplicate`、
+            `workspace_external_root_invalid`、`workspace_access_denied`、`workspace_cwd_invalid`、
+            `workspace_binding_invalid`、`workspace_platform_unsupported`，以及逐项观察的错误码。
+    """
     selected_platform = platform or _native_platform()
     normalized_cwd = normalize_workspace_path(cwd, selected_platform)
     if len(resources) > 256 or len(external_roots or {}) > 16:
@@ -571,6 +695,17 @@ def verify_workspace_snapshot(
     external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
     patch_targets: bool = False,
 ) -> WorkspaceSnapshot:
+    """按`expected`记录的cwd与资源重新捕获快照，并要求结果与`expected`完全相同。
+
+    `external_roots`与`patch_targets`须与当初捕获时一致。
+
+    Returns:
+        重新捕获的快照，等于`expected`。
+
+    Raises:
+        KernelError: `execution_plan_stale`——根、cwd或任一资源自捕获以来有变化；以及捕获本身
+            的错误码。
+    """
     requests = tuple(
         WorkspaceResourceRequest(location=item.location, path=item.path, access=item.access)
         for item in expected.resources
@@ -592,5 +727,6 @@ def verify_workspace_snapshot(
 
 
 def _root_path_key(path: Path, platform: PlatformKind) -> str:
+    """根路径参与摘要时的比较形式：Windows按大小写折叠，POSIX原样。"""
     value = str(path)
     return value.casefold() if platform == "windows" else value

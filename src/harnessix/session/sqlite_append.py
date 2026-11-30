@@ -69,7 +69,19 @@ async def append_in_transaction(
     batch: tuple[EventDraft, ...],
     expected_sequence: int,
 ) -> tuple[Thread, bool]:
-    """先验证重复事实与原Snapshot，再对真正新事件逐个保护并提交证明。"""
+    """先验证重复事实与原Snapshot，再对真正新事件逐个保护并提交证明。
+
+    在调用方已开启的写事务内执行，不提交。判定顺序：
+
+    1. 批内任一事件ID已经存在时，必须整批都已存在、内容与所属Thread相同、序号恰好是
+       `expected_sequence`之后的连续区间；这是一次幂等重放，不写入。否则`event_conflict`。
+    2. 全是新事件时，Thread当前序号必须等于`expected_sequence`，否则`sequence_conflict`。
+    3. 逐个归约并写入事件（认证Store同时写入Seal与链前缀），整批归约完再核对拒绝闭合，
+       最后写投影与签名检查点。
+
+    Returns:
+        追加后的Thread（幂等重放时是当前投影），以及本次是否写入了新事件。
+    """
     matched: list[AgentEvent] = []
     for draft in batch:
         fields = (

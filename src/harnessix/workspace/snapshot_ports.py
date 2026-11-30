@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from harnessix.workspace.blob_read_control import ControlledBlobRead
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 
+# 每次调用给出一个上下文管理器；进入后得到一段纯计算（编码、解码）专用的检查点。
 type WorkspacePureProgressFactory = Callable[[], AbstractContextManager[Callable[[], None]]]
 
 

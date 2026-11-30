@@ -19,6 +19,7 @@ from harnessix.session.store_publication import require_projection_content_versi
 from harnessix.thread.models import Thread
 from harnessix.thread.tool_rejections import require_closed_rejections
 
+# 最多为这么多个Thread保留解析结果（待确认的写入也用同一上限）；超出时淘汰最久未用的。
 MAX_CACHED_THREADS = 16
 # 每个缓存的第1次及此后每第N次预填，先真正解析提交的原字节，再与写入方的Thread逐层比较
 # （ADR 0168 D1）。
@@ -28,6 +29,8 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class _ParsedProjection:
+    """一份解析结果，连同它所来自的原字节摘要与投影版本。"""
+
     snapshot_sha256: str
     projection_version: int
     thread: Thread
@@ -56,6 +59,7 @@ class ParsedProjectionCache:
         self._entries: OrderedDict[UUID, _ParsedProjection] = OrderedDict()
         self._written: OrderedDict[UUID, tuple[Thread, WrittenProjection]] = OrderedDict()
         self._check_every = PREFILL_CHECK_EVERY if check_every is None else check_every
+        # 诊断计数：预填次数、其中做了往返核对的次数、核对出不一致的次数（非零后不再预填）。
         self.prefills = 0
         self.prefill_checks = 0
         self.prefill_mismatches = 0
@@ -111,6 +115,7 @@ class ParsedProjectionCache:
         self.record(thread.thread_id, written.snapshot_sha256, written.projection_version, thread)
 
     def _stop_prefilling(self, thread: Thread) -> None:
+        """记下一次预填不一致：丢弃该Thread的解析记录和全部待确认写入，本缓存从此不再预填。"""
         self.prefill_mismatches += 1
         self._entries.pop(thread.thread_id, None)
         self._written.clear()

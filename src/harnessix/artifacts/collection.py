@@ -24,7 +24,19 @@ async def collect_expired(
     limit: int,
     after: UUID | None,
 ) -> CollectionReport:
-    """按Artifact ID扫描一批到期Published行，在同一写事务里回收可回收的行。"""
+    """按Artifact ID扫描一批到期Published行，在同一写事务里回收可回收的行。
+
+    Args:
+        session: Artifact所在的Session库。
+        reference: 核对一行的Manifest与Session引用的函数；它失败的行保留不动。
+        fault: 故障注入钩子，提交前以`artifact.before_collect_commit`调用。
+        now: 判定过期所用的时刻。
+        limit: 本批最多扫描的行数。
+        after: 只扫描标识大于它的行；`None`从头开始。
+
+    Returns:
+        本批的扫描、回收与保留计数；本批取满时`next_after`是最后一行的标识，否则为`None`。
+    """
     expired = protected = 0
     async with session._connection() as database:
         await database.execute("BEGIN IMMEDIATE")

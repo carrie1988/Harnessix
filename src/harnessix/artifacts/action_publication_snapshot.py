@@ -16,6 +16,7 @@ from harnessix.thread.models import AgentEvent, ItemFinished, ItemStarted, TextC
 
 
 def _is_steering(event: AgentEvent, turn_id: UUID) -> bool:
+    """事件是否属于该Turn的用户补充输入（user_message文本项的开始或结束）。"""
     payload = event.payload
     return (
         event.turn_id == turn_id

@@ -1,4 +1,13 @@
-"""认证Session的SQLite侧表与原字节读取；不拥有事务提交或密钥托管生命周期。"""
+"""认证Session的SQLite侧表与原字节读取；不拥有事务提交或密钥托管生命周期。
+
+三张证明表与事实表同库、同事务写入：`agent_publication_store`（唯一一行Store身份Seal）、
+`agent_event_publications`（每条事件的Seal及到该事件为止的链前缀）、
+`agent_projection_publications`（每个Thread一份签名检查点，绑定投影原文摘要、序号、链前缀与
+累计认证字节）。读取的信任链是：身份Seal → 检查点 → 事件链前缀 → 每条事件的Seal与原字节。
+
+这里的函数都在调用方给出的连接和事务里执行。`publication`为`None`表示无认证Store，写入函数
+只写事实表，读取函数跳过认证。
+"""
 
 from __future__ import annotations
 
@@ -40,6 +49,17 @@ async def verify_store(
     *,
     enroll: bool = False,
 ) -> None:
+    """核对库的认证状态与调用方是否持有Binding相符，并验证Store身份Seal。
+
+    - 库没有身份Seal、调用方也没有Binding：普通库，通过。
+    - 库有身份Seal而调用方没有Binding：拒绝，认证库不能当作无认证库读写。
+    - 调用方有Binding而库没有身份Seal：只有`enroll`为真且事实表与证明表全空时，才在调用方的
+      事务里写入身份Seal，把空库登记为认证库；其余情况拒绝，已有的事实不会被事后追认。
+    - 两者都有：验证Seal的MAC以及Store、Key身份。
+
+    Raises:
+        KernelError: `publication_history_unproven`、`publication_key_unavailable`。
+    """
     cursor = await database.execute(
         "SELECT name FROM sqlite_master WHERE name='agent_publication_store'"
     )
@@ -78,6 +98,14 @@ async def verify_store(
 async def checkpoint(
     database: aiosqlite.Connection, publication: SessionPublicationBinding, thread_id: UUID
 ) -> ProjectionPublicationSeal | None:
+    """读取并验证Thread的签名检查点。
+
+    Returns:
+        验证通过的检查点声明；Thread既没有检查点也没有事件时为`None`。
+
+    Raises:
+        KernelError: `publication_history_unproven`——Seal验证失败，或Thread有事件却没有检查点。
+    """
     cursor = await database.execute(
         "SELECT substr(seal,1,4097) AS seal FROM agent_projection_publications WHERE thread_id=?",
         (str(thread_id),),
@@ -150,6 +178,12 @@ async def verify_snapshot(
 async def verified_event(
     database: aiosqlite.Connection, publication: SessionPublicationBinding, row: aiosqlite.Row
 ) -> tuple[bytes, AgentEvent, bytes]:
+    """验证一条事件行的Seal与原字节，返回`(Seal字节, 解析出的事件, 事件原字节)`。
+
+    `row`须含`thread_id`、`sequence`、`event_id`与按上限截断读取的`event_json`。事件只在MAC和
+    正文摘要都通过之后才解析。没有Seal、原字节超限或身份不符时按`publication_history_unproven`
+    失败。
+    """
     cursor = await database.execute(
         "SELECT substr(seal,1,4097) AS seal FROM agent_event_publications WHERE event_id=?",
         (row["event_id"],),
@@ -181,6 +215,15 @@ async def persist_event(
     prefix: str,
     history_bytes: int,
 ) -> tuple[str, int]:
+    """在调用方的写事务内插入一条新事件，返回推进后的`(链前缀摘要, 累计认证字节)`。
+
+    认证Store先由Binding保护并签发事件，再把Seal和新的链前缀写入`agent_event_publications`；
+    无认证Store只写事件行，原样返回传入的`prefix`与`history_bytes`。不提交事务。
+
+    Raises:
+        KernelError: `publication_history_limit`（序号或累计字节超过可认证历史的上限），以及
+            事件保护与签发失败的错误码。
+    """
     if publication is None:
         body, seal = event.model_dump_json().encode(), None
     else:
@@ -210,6 +253,7 @@ async def persist_projection(
     prefix: str,
     history_bytes: int,
 ) -> None:
+    """认证Store为Thread写入（覆盖）签名检查点；无认证Store不做任何事。不提交事务。"""
     if publication is not None:
         await database.execute(
             "INSERT INTO agent_projection_publications VALUES (?,?) "
@@ -240,6 +284,7 @@ async def authenticated_events(
     proof = await checkpoint(database, publication, thread_id)
     if proof is None:
         return []
+    # 一次认证读取最多占用10秒；它与调用方的history_checkpoint各自独立生效。
     deadline = monotonic() + 10.0
 
     def check() -> None:

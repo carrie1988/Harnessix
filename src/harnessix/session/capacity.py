@@ -1,4 +1,10 @@
-"""Session共库容量扫描：只输出计数、时间和字节水位。"""
+"""Session共库容量扫描：只输出计数、时间和字节水位。
+
+`sessions.db`里同住三类持久事实：Session（事件与Thread投影）、协议请求账本、Artifact。这里在调用方
+给出的连接上逐类全量扫描，顺带核对每一行的完整性，任何一行不成立即整体失败。
+
+本模块只读：不开启或提交事务、不回收、不修复，也不把业务身份或正文带进结果。
+"""
 
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ from harnessix.session.sqlite_publication import verify_snapshot, verify_store
 from harnessix.session.store_publication import MAX_PROJECTION_BYTES, SessionPublicationBinding
 from harnessix.thread.models import Item, Thread
 
+# 尚未结算为终态的状态：Item的效果、动作或路由状态取这些值时，所在Thread计入“有不确定效果”。
 _UNCERTAIN_EFFECT_STATES = frozenset(
     {
         "pending_approval",
@@ -45,11 +52,14 @@ class ThreadFact:
 
 @dataclass(frozen=True, slots=True)
 class RequestFact:
+    """一条协议请求记录通过完整性核对后保留的两项事实：状态与创建时间。"""
+
     state: str
     created_at: datetime
 
 
 def _parse_time(value: object, *, code: str) -> datetime:
+    """解析持久记录里的ISO 8601时间（接受`Z`后缀）；非字符串、无法解析或没有时区时按`code`失败。"""
     if not isinstance(value, str):
         raise KernelError(code, "持久记录时间字段损坏")
     try:
@@ -62,6 +72,10 @@ def _parse_time(value: object, *, code: str) -> datetime:
 
 
 def _item_has_uncertain_effect(item: Item) -> bool:
+    """Item内容的`outcome`为unknown，或其`effect.status`、`action_status`、`route_state`尚未结算。
+
+    按属性名探测而不按内容类型分支：各类内容只带其中一部分字段。
+    """
     content = item.content
     if getattr(content, "outcome", None) == "unknown":
         return True
@@ -77,6 +91,7 @@ def _item_has_uncertain_effect(item: Item) -> bool:
 
 
 def thread_has_uncertain_effect(thread: Thread) -> bool:
+    """Thread自有的或经Fork继承的Item里，是否有结果未知或效果尚未结算为终态的。"""
     inherited = thread.fork_snapshot.items if thread.fork_snapshot is not None else ()
     return any(
         _item_has_uncertain_effect(item)
@@ -87,6 +102,20 @@ def thread_has_uncertain_effect(thread: Thread) -> bool:
 async def load_thread_facts(
     database: aiosqlite.Connection, publication: SessionPublicationBinding | None = None
 ) -> tuple[ThreadFact, ...]:
+    """核对并返回库中全部Thread的投影，按Thread标识升序。
+
+    每个投影都必须满足：事件数与最大序号都等于投影序号、行内摘要与原文一致、结构可解析且身份与
+    行一致；给出`publication`时还要通过Store身份与签名检查点的认证。任何一项不成立即整体失败，
+    不返回部分结果。本函数不开启事务也不写入，读取的一致性由调用方的读事务保证。
+
+    Args:
+        database: Session库的连接，行工厂为`aiosqlite.Row`。
+        publication: 认证Store的Binding；`None`表示库未启用来源认证。
+
+    Raises:
+        KernelError: `projection_corrupt`（包括有事件却没有投影）；认证不成立时为
+            `publication_history_unproven`或`publication_key_unavailable`。
+    """
     await verify_store(database, publication)
     orphans = await database.execute(
         "SELECT 1 FROM agent_events e LEFT JOIN agent_threads t ON e.thread_id=t.thread_id "
@@ -137,6 +166,7 @@ def _time_bounds(values: list[datetime]) -> tuple[datetime | None, datetime | No
 
 
 def _physical_sizes(path: Path) -> tuple[int, int]:
+    """主库文件与`-wal`文件各自的字节数；文件不存在计0。"""
     wal_path = Path(str(path) + "-wal")
     return (
         path.stat().st_size if path.exists() else 0,
@@ -145,6 +175,7 @@ def _physical_sizes(path: Path) -> tuple[int, int]:
 
 
 async def _schema_version(database: aiosqlite.Connection) -> int:
+    """已应用迁移的最高版本号；一个迁移都没有时按`invalid_migration`失败。"""
     cursor = await database.execute("SELECT COALESCE(MAX(version),0) FROM agent_migrations")
     row = await cursor.fetchone()
     assert row is not None
@@ -157,6 +188,7 @@ async def _schema_version(database: aiosqlite.Connection) -> int:
 async def _session_capacity(
     database: aiosqlite.Connection, publication: SessionPublicationBinding | None
 ) -> StoreCapacitySnapshot:
+    """Session的容量：active是有活跃Turn的Thread，terminal是已归档的，unknown是含不确定效果的。"""
     threads = await load_thread_facts(database, publication)
     cursor = await database.execute("SELECT COUNT(*) FROM agent_events")
     row = await cursor.fetchone()
@@ -174,6 +206,11 @@ async def _session_capacity(
 
 
 def _request_fact(row: aiosqlite.Row) -> RequestFact:
+    """核对一条协议请求行后提取事实；任何不一致都按`request_corrupt`失败。
+
+    核对内容：身份字段的类型与长度、状态取值、未决请求不得带结果、终态请求的结果是合法JSON且
+    与所记摘要一致、更新时间不早于创建时间。
+    """
     state = row["state"]
     outcome = row["outcome_json"]
     outcome_sha256 = row["outcome_sha256"]
@@ -210,6 +247,10 @@ def _request_fact(row: aiosqlite.Row) -> RequestFact:
 
 
 async def _protocol_capacity(database: aiosqlite.Connection) -> StoreCapacitySnapshot:
+    """协议请求账本的容量：active是尚无结果的请求（accepted），terminal是已完成或已失败的。
+
+    每一行都先经`_request_fact`核对，账本有任何损坏即整体失败。
+    """
     cursor = await database.execute("SELECT * FROM protocol_requests ORDER BY created_at")
     requests = [_request_fact(row) for row in await cursor.fetchall()]
     oldest, newest = _time_bounds([request.created_at for request in requests])
@@ -230,6 +271,7 @@ async def _protocol_capacity(database: aiosqlite.Connection) -> StoreCapacitySna
 
 
 async def _artifact_capacity(database: aiosqlite.Connection) -> StoreCapacitySnapshot:
+    """Artifact的容量：active是正文仍在的（published），terminal是已过期的（expired）；另计正文字节。"""
     cursor = await database.execute(
         "SELECT state,created_at,length(body) AS body_bytes FROM agent_artifacts "
         "ORDER BY created_at"
@@ -261,7 +303,18 @@ async def capacity_report(
     captured_at: datetime | None = None,
     publication: SessionPublicationBinding | None = None,
 ) -> StoreCapacityReport:
-    """在调用方读事务内重算三类Store逻辑容量。"""
+    """在调用方读事务内重算三类Store逻辑容量。
+
+    Args:
+        database: 已在读事务中的Session库连接；三类扫描共用它，结果因此来自同一读版本。
+        path: 库文件路径，只用于读取主库与WAL文件的物理大小（不在读事务的快照之内）。
+        captured_at: 写入报告的采集时刻；缺省取当前UTC时间。
+        publication: 认证Store的Binding；`None`表示库未启用来源认证。
+
+    Raises:
+        KernelError: 任一类事实损坏时的`projection_corrupt`、`request_corrupt`、`artifact_corrupt`、
+            `invalid_migration`，或认证不成立的错误码。
+    """
 
     schema_version = await _schema_version(database)
     session = await _session_capacity(database, publication)

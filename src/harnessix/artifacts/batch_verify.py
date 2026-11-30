@@ -29,6 +29,7 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.thread.models import Thread
 
+# 一次IN查询最多带这么多个Artifact标识。
 _ROW_CHUNK = 100
 # 每个存储对象最多记住这么多份已完整核对的引用；超出时全部忘掉，之后按首次核对重做。
 MAX_VERIFIED_REFERENCES = 4096
@@ -40,26 +41,38 @@ class _ReferenceBinding(Protocol):
     """历史引用绑定的最小结构；避免artifacts反向依赖context模块。"""
 
     @property
-    def artifact(self) -> ArtifactRef: ...
+    def artifact(self) -> ArtifactRef:
+        """被引用的Artifact清单。"""
+        ...
 
     @property
-    def purpose(self) -> HistoryArtifactPurpose: ...
+    def purpose(self) -> HistoryArtifactPurpose:
+        """这条引用声明的用途。"""
+        ...
 
 
 class _PreparedReference(Protocol):
     """context准备的单条历史引用的最小结构。"""
 
     @property
-    def owner_thread_id(self) -> UUID | None: ...
+    def owner_thread_id(self) -> UUID | None:
+        """Artifact所属的Thread；`None`表示当前Thread，经Fork继承的引用指向来源Thread。"""
+        ...
 
     @property
-    def call_id(self) -> UUID: ...
+    def call_id(self) -> UUID:
+        """引用所在结果对应的工具调用。"""
+        ...
 
     @property
-    def binding(self) -> _ReferenceBinding: ...
+    def binding(self) -> _ReferenceBinding:
+        """被引用的Artifact清单及其用途。"""
+        ...
 
     @property
-    def omitted_field(self) -> ArtifactOmittedField | None: ...
+    def omitted_field(self) -> ArtifactOmittedField | None:
+        """模型视图里因有存档而省略的结果字段；没有省略时为`None`。"""
+        ...
 
 
 async def _fetch_rows(

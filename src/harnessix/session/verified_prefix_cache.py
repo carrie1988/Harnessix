@@ -10,6 +10,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from uuid import UUID
 
+# 最多为这么多个Thread保留已验证前缀；超出时淘汰最久未用的Thread。
 MAX_CACHED_THREADS = 16
 
 
@@ -52,9 +53,11 @@ class VerifiedPrefixCache:
             self._chains.popitem(last=False)
 
     def forget(self, thread_id: UUID) -> None:
+        """丢弃该Thread的全部已验证前缀；它的下一次读取从链的根重新校验。"""
         self._chains.pop(thread_id, None)
 
     def _bind(self, binding: object) -> None:
+        """按对象身份比较Binding；换了Binding就清空全部记录，旧前缀不带到新的Binding之下。"""
         if binding is not self._binding:
             self._binding = binding
             self._chains.clear()

@@ -1,4 +1,9 @@
-"""以SQLite保存Skill目录快照和连续Hash链访问事件，不保存资源正文。"""
+"""以SQLite保存Skill目录快照和连续Hash链访问事件，不保存资源正文。
+
+三张表：`skill_catalogs`（每个目录标识每一代一行，只插入不修改）、`skill_access_events`（访问
+事件，按目录标识形成Hash链）、`skill_access_heads`（每条链的链尾序号与摘要）。保存目录、追加事件
+各在一个事务内完成，返回时已经提交并落盘。
+"""
 
 from __future__ import annotations
 
@@ -22,13 +27,18 @@ from harnessix.sqlite_database import (
     prepare_private_parent,
 )
 
+# 本Store的存储版本；库里记的是其他版本时拒绝打开。
 _SCHEMA_VERSION = "1"
 
 
 class SQLiteSkillStore:
-    """保存无正文Skill目录与Hash链访问事实。"""
+    """保存无正文Skill目录与Hash链访问事实。
+
+    本对象持有一个SQLite连接，只在创建它的线程上使用；用完须`close`，或用作上下文管理器。
+    """
 
     def __init__(self, path: str | Path) -> None:
+        """打开（必要时创建）库并建表；存储版本不受支持时按`skill_store_version`失败。"""
         self._path = Path(path)
         self._closed = False
         prepare_private_parent(self._path)
@@ -73,6 +83,7 @@ class SQLiteSkillStore:
         )
 
     def next_generation(self, catalog_id: str) -> int:
+        """该目录标识下一份快照应使用的代次：已保存的最大代次加一，从1起。"""
         row = self._db.execute(
             "SELECT COALESCE(MAX(generation), 0) FROM skill_catalogs WHERE catalog_id = ?",
             (catalog_id,),
@@ -82,6 +93,13 @@ class SQLiteSkillStore:
         return row[0] + 1
 
     def save_catalog(self, catalog: SkillCatalogSnapshot) -> SkillCatalogSnapshot:
+        """保存一份新一代的目录快照，返回所保存内容的副本。
+
+        快照先重新校验；它的代次必须正好是下一代。已保存的快照不会被改写。
+
+        Raises:
+            KernelError: `skill_catalog_conflict`——代次不是下一代（通常是别的发现抢先保存了）。
+        """
         checked = SkillCatalogSnapshot.model_validate_json(catalog.model_dump_json())
         try:
             self._db.execute("BEGIN IMMEDIATE")
@@ -111,6 +129,17 @@ class SQLiteSkillStore:
         generation: int | None = None,
         digest: str | None = None,
     ) -> SkillCatalogSnapshot:
+        """读取一份目录快照。
+
+        Args:
+            catalog_id: 目录标识。
+            generation: 指定代次；与`digest`同时给出时两者都必须匹配。
+            digest: 指定目录摘要；有多代摘要相同时取最新的一代。两者都不给时取最新一代。
+
+        Raises:
+            KernelError: `skill_catalog_not_found`、`skill_store_corrupt`（正文损坏，或与索引的
+                标识、代次、摘要不符）。
+        """
         if generation is not None and digest is not None:
             row = self._db.execute(
                 "SELECT generation, digest, payload FROM skill_catalogs "
@@ -160,6 +189,16 @@ class SQLiteSkillStore:
         result_sha256: str | None = None,
         error_code: str | None = None,
     ) -> SkillAccessEvent:
+        """为一次Skill访问追加一条审计事件并返回它。
+
+        事件接在该目录标识的Hash链尾，与链头的更新在同一事务内提交。`catalog`必须与库中同代次、
+        同摘要的快照完全相同。资源路径只记摘要；成功须给出`result_sha256`，失败须给出
+        `error_code`。
+
+        Raises:
+            KernelError: `skill_catalog_not_found`、`skill_store_corrupt`。
+            pydantic.ValidationError: 各参数的搭配不满足访问事件的合同。
+        """
         try:
             self._db.execute("BEGIN IMMEDIATE")
             stored = self.load_catalog(
@@ -218,6 +257,13 @@ class SQLiteSkillStore:
             raise
 
     def events(self, catalog_id: str) -> tuple[SkillAccessEvent, ...]:
+        """返回该目录标识的全部访问事件，按序号升序；没有事件时为空元组。
+
+        返回前核对整条链：序号连续、每条的前序摘要指向上一条，且链尾与链头记录一致。
+
+        Raises:
+            KernelError: `skill_store_corrupt`。
+        """
         rows = self._db.execute(
             "SELECT sequence, digest, payload FROM skill_access_events "
             "WHERE catalog_id = ? ORDER BY sequence",
@@ -249,6 +295,7 @@ class SQLiteSkillStore:
         return events
 
     def close(self) -> None:
+        """关闭数据库连接；可重复调用。"""
         if not self._closed:
             self._db.close()
             self._closed = True

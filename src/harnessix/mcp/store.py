@@ -1,4 +1,12 @@
-"""以SQLite保存不可变MCP目录、连接快照和Hash链连接事件。"""
+"""以SQLite保存不可变MCP目录、连接快照和Hash链连接事件。
+
+三张表：`mcp_catalog_snapshots`（每个服务端每一代目录一行，只插入不修改）、
+`mcp_connection_events`（连接状态的每次迁移，按服务端形成Hash链）、`mcp_connection_snapshots`
+（每个服务端当前状态的投影）。一次状态迁移在一个事务里写入事件、更新投影，需要时一并写入新目录；
+返回时已经提交并落盘。读取时投影、最后一条事件与所引用的目录相互核对，不一致即报存储损坏。
+
+本模块不连接服务端，也不判断Tool是否可信。
+"""
 
 from __future__ import annotations
 
@@ -24,13 +32,18 @@ from harnessix.sqlite_database import (
     prepare_private_parent,
 )
 
+# 本Store的存储版本；库里记的是其他版本时拒绝打开。
 _SCHEMA_VERSION = "1"
 
 
 class SQLiteMcpStore:
-    """MCP目录不可变快照、连接投影和Hash链事件。"""
+    """MCP目录不可变快照、连接投影和Hash链事件。
+
+    本对象持有一个SQLite连接，只在创建它的线程上使用；用完须`close`，或用作上下文管理器。
+    """
 
     def __init__(self, path: str | Path) -> None:
+        """打开（必要时创建）库并建表；存储版本不受支持时按`mcp_store_version`失败。"""
         self._path = Path(path)
         self._closed = False
         prepare_private_parent(self._path)
@@ -80,6 +93,13 @@ class SQLiteMcpStore:
         )
 
     def begin_connect(self, server_id: str) -> McpConnectionSnapshot:
+        """把服务端记为connecting，返回新的连接投影。
+
+        首次出现的服务端直接建立记录；已有记录时只能从failed、closed或schema_changed重新连接。
+
+        Raises:
+            KernelError: `mcp_connection_state_conflict`——该服务端正在连接或已经连接。
+        """
         current = self._load_optional(server_id)
         if current is None:
             return self._transition(
@@ -98,6 +118,7 @@ class SQLiteMcpStore:
         )
 
     def next_generation(self, server_id: str) -> int:
+        """该服务端下一份目录应使用的代次：已入库的最大代次加一，从1起。"""
         row = self._db.execute(
             "SELECT COALESCE(MAX(generation), 0) FROM mcp_catalog_snapshots WHERE server_id = ?",
             (server_id,),
@@ -107,6 +128,12 @@ class SQLiteMcpStore:
         return row[0] + 1
 
     def connected(self, catalog: McpCatalogSnapshot) -> McpConnectionSnapshot:
+        """把connecting的连接记为connected，并在同一事务里把`catalog`保存为新一代目录。
+
+        Raises:
+            KernelError: `mcp_connection_state_conflict`、`mcp_catalog_conflict`（目录的代次不是
+                下一代，或与并发写入冲突）。
+        """
         return self._transition(
             catalog.server.server_id,
             expected={"connecting"},
@@ -116,6 +143,10 @@ class SQLiteMcpStore:
         )
 
     def schema_changed(self, catalog: McpCatalogSnapshot) -> McpConnectionSnapshot:
+        """把connected的连接记为schema_changed，并把服务端的新目录保存为新一代。
+
+        错误码固定为`mcp_tool_schema_changed`；可能的失败与`connected`相同。
+        """
         return self._transition(
             catalog.server.server_id,
             expected={"connected"},
@@ -125,6 +156,11 @@ class SQLiteMcpStore:
         )
 
     def failed(self, server_id: str, error_code: str) -> McpConnectionSnapshot:
+        """把连接记为failed并记下错误码；投影继续引用最近一份目录。
+
+        已经是failed时再追加一条failed事件；closed的连接不能记为failed
+        （`mcp_connection_state_conflict`）。
+        """
         return self._transition(
             server_id,
             expected={"connecting", "connected", "schema_changed", "failed"},
@@ -134,6 +170,7 @@ class SQLiteMcpStore:
         )
 
     def closed(self, server_id: str) -> McpConnectionSnapshot:
+        """把连接记为closed；只能从connected、schema_changed或failed关闭。"""
         return self._transition(
             server_id,
             expected={"connected", "schema_changed", "failed"},
@@ -143,6 +180,11 @@ class SQLiteMcpStore:
         )
 
     def recover_interrupted(self) -> tuple[str, ...]:
+        """把库里仍是connecting或connected的连接全部记为failed，返回这些服务端的标识。
+
+        供宿主重新打开一个旧库时使用：这些状态属于已经不存在的进程，错误码记为
+        `mcp_host_interrupted`。
+        """
         rows = self._db.execute(
             "SELECT server_id FROM mcp_connection_snapshots "
             "WHERE state IN ('connecting', 'connected') ORDER BY server_id"
@@ -156,12 +198,23 @@ class SQLiteMcpStore:
         return tuple(recovered)
 
     def load(self, server_id: str) -> McpConnectionSnapshot:
+        """返回服务端当前的连接投影，已与最后一条事件和所引用的目录交叉核对。
+
+        Raises:
+            KernelError: `mcp_connection_not_found`、`mcp_store_corrupt`。
+        """
         snapshot = self._load_optional(server_id)
         if snapshot is None:
             raise KernelError("mcp_connection_not_found", "MCP连接不存在")
         return snapshot
 
     def catalog(self, server_id: str, generation: int | None = None) -> McpCatalogSnapshot:
+        """返回服务端的一份目录快照；`generation`缺省取连接当前引用的那一代。
+
+        Raises:
+            KernelError: `mcp_catalog_not_found`、`mcp_connection_not_found`、`mcp_store_corrupt`
+                （正文损坏，或与索引的服务端、代次、摘要不符）。
+        """
         selected = generation
         if selected is None:
             current = self.load(server_id)
@@ -188,6 +241,13 @@ class SQLiteMcpStore:
         return catalog
 
     def events(self, server_id: str) -> tuple[McpConnectionEvent, ...]:
+        """返回服务端的全部连接事件，按序号升序。
+
+        返回前核对整条链：序号连续、每条的前序摘要与起始状态衔接上一条，且链尾与当前投影一致。
+
+        Raises:
+            KernelError: `mcp_connection_not_found`、`mcp_store_corrupt`。
+        """
         current = self.load(server_id)
         rows = self._db.execute(
             "SELECT sequence, digest, payload FROM mcp_connection_events "
@@ -221,6 +281,7 @@ class SQLiteMcpStore:
         return events
 
     def _load_optional(self, server_id: str) -> McpConnectionSnapshot | None:
+        """读取连接投影并核对它与最后一条事件、所引用的目录一致；服务端没有记录时返回`None`。"""
         row = self._db.execute(
             "SELECT state, sequence, generation, catalog_digest, last_event_digest, "
             "error_code, updated_at FROM mcp_connection_snapshots WHERE server_id = ?",
@@ -272,6 +333,12 @@ class SQLiteMcpStore:
         catalog: McpCatalogSnapshot | None,
         error_code: str | None,
     ) -> McpConnectionSnapshot:
+        """在一个`BEGIN IMMEDIATE`事务里完成一次状态迁移，返回新的投影。
+
+        当前状态必须在`expected`之内；`expected`为空表示服务端还没有记录，此时只能迁移到
+        connecting。给出`catalog`时它的代次必须正好是下一代，并与事件、投影一起写入。投影按原序号
+        与原事件摘要做条件更新，被别的连接抢先更新时整体回滚。
+        """
         try:
             self._db.execute("BEGIN IMMEDIATE")
             current = self._load_optional(server_id)
@@ -358,6 +425,7 @@ class SQLiteMcpStore:
         return self.load(server_id)
 
     def close(self) -> None:
+        """关闭数据库连接；可重复调用。"""
         if not self._closed:
             self._db.close()
             self._closed = True

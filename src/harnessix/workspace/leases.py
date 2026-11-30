@@ -14,9 +14,21 @@ from harnessix.workspace.contracts import WorkspaceLease
 
 
 class WorkspaceLeaseStore:
-    """SQLite跨进程租约；副作用端口必须在每次提交前检查fencing token。"""
+    """SQLite跨进程租约；副作用端口必须在每次提交前检查fencing token。
+
+    每个Workspace在表里只有一行，记录当前持有者、fencing token与过期时间。token只增不减：
+    租约易主，或过期、释放之后被重新取得时加一，旧持有者手里的租约从此不再是当前的。
+    每次操作在返回前已提交并落盘。本对象持有一个SQLite连接，只在创建它的线程上使用，
+    用完须`close`（或用作上下文管理器）；多个进程各开自己的Store指向同一个库文件。
+    """
 
     def __init__(self, path: str | Path, *, clock: Callable[[], float] = time.time) -> None:
+        """打开（必要时创建）租约库并建表；父目录在POSIX上收为0700。
+
+        Args:
+            path: 租约库文件路径。
+            clock: 返回当前Unix时间（秒）的时钟；各进程必须使用可比的时钟，缺省是系统时间。
+        """
         self._path = Path(path)
         self._clock = clock
         self._closed = False
@@ -38,6 +50,22 @@ class WorkspaceLeaseStore:
     def acquire(
         self, workspace_id: Revision, owner_id: str, *, ttl_seconds: float
     ) -> WorkspaceLease:
+        """为`owner_id`取得Workspace的租约，有效期从现在起`ttl_seconds`秒。
+
+        在一个`BEGIN IMMEDIATE`事务内判定：Workspace没有记录时签发token 1；同一持有者在有效期
+        内再次取得时沿用原token并延长有效期；他人持有且未过期时拒绝；租约已过期或已释放时token
+        加一后签发。延长有效期会改变过期时间，此前拿到的租约对象不再通过`assert_current`，应改用
+        本次返回的。
+
+        Args:
+            workspace_id: Workspace标识，64位小写十六进制。
+            owner_id: 持有者标识，1到128个字符。
+            ttl_seconds: 有效期，大于0且不超过3600秒。
+
+        Raises:
+            KernelError: `workspace_lease_invalid`（参数不合规）、`workspace_busy`（他人持有且
+                未过期）。
+        """
         self._validate(workspace_id, owner_id, ttl_seconds)
         now = self._clock()
         expires = now + ttl_seconds
@@ -80,6 +108,15 @@ class WorkspaceLeaseStore:
         )
 
     def renew(self, lease: WorkspaceLease, *, ttl_seconds: float) -> WorkspaceLease:
+        """延长一份仍然有效的租约，返回带新过期时间的租约；token不变。
+
+        只有持有者与token都与库中一致且尚未过期时才成功。续期之后，传入的旧租约对象不再通过
+        `assert_current`，调用方必须改用返回值。
+
+        Raises:
+            KernelError: `workspace_lease_invalid`、`workspace_lease_lost`（已过期、已释放或
+                已易主）。
+        """
         self._validate(lease.workspace_id, lease.owner_id, ttl_seconds)
         now = self._clock()
         expires = now + ttl_seconds
@@ -101,6 +138,14 @@ class WorkspaceLeaseStore:
         return lease.model_copy(update={"expires_at": expires})
 
     def assert_current(self, lease: WorkspaceLease) -> None:
+        """确认`lease`此刻仍是该Workspace的当前租约；提交任何副作用之前调用。
+
+        要求库中的持有者、token与过期时间和`lease`完全相同，且尚未过期。它只是一次读取：检查与
+        随后的副作用之间没有锁，仍可能有窗口，持有者应留出余量并在长操作中续期。
+
+        Raises:
+            KernelError: `workspace_lease_lost`。
+        """
         now = self._clock()
         row = self._db.execute(
             "SELECT owner_id, fencing_token, expires_at FROM workspace_leases "
@@ -114,6 +159,13 @@ class WorkspaceLeaseStore:
             raise KernelError("workspace_lease_lost", "Workspace fencing token不再有效")
 
     def release(self, lease: WorkspaceLease) -> None:
+        """释放租约：清空持有者并使其立即过期，保留token，下一次取得时token加一。
+
+        只按持有者与token匹配，租约已过期也可以释放。
+
+        Raises:
+            KernelError: `workspace_lease_lost`——该Workspace的租约已被别的持有者或更新的token取代。
+        """
         now = self._clock()
         cursor = self._db.execute(
             "UPDATE workspace_leases SET owner_id = NULL, expires_at = 0, updated_at = ? "
@@ -125,6 +177,7 @@ class WorkspaceLeaseStore:
 
     @staticmethod
     def _validate(workspace_id: str, owner_id: str, ttl_seconds: float) -> None:
+        """参数的类型与取值范围不合规时按`workspace_lease_invalid`失败。"""
         if (
             type(workspace_id) is not str
             or type(owner_id) is not str
@@ -139,6 +192,7 @@ class WorkspaceLeaseStore:
             raise KernelError("workspace_lease_invalid", "Workspace租约参数无效")
 
     def close(self) -> None:
+        """关闭连接；可重复调用。不释放任何租约，未释放的租约到期后自然失效。"""
         if not self._closed:
             self._db.close()
             self._closed = True

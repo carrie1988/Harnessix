@@ -10,6 +10,7 @@ from mcp import Client
 
 from harnessix.sandbox.container import ContainerCommandBuilder
 
+# 关闭Client与清理目标各自的时限；超时即视为无法确认服务端进程已经清理。
 DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS = 10.0
 
 if TYPE_CHECKING:
@@ -47,6 +48,7 @@ async def _verify_container_resources(builder: ContainerCommandBuilder) -> None:
 
 
 async def _close_failed_start(stack: AsyncExitStack, target: McpClientTarget) -> bool:
+    """启动失败后的收尾：关闭已进入的上下文并清理目标，返回是否有任何一步失败或超时。"""
     cleanup_error = False
     try:
         await asyncio.wait_for(stack.aclose(), timeout=DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS)

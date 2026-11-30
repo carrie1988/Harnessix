@@ -12,7 +12,18 @@ from harnessix.workspace.windows_private_security import PrivateStateSecurity, p
 
 
 def private_state_directory(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:
-    """只在已锚定父链创建用户/SYSTEM私有可继承目录；不修改任何存量安全描述符。"""
+    """只在已锚定父链创建用户/SYSTEM私有可继承目录；不修改任何存量安全描述符。
+
+    Args:
+        path: 要创建的目录，必须是绝对路径。
+        parents: 为真时自上而下补建缺失的各级父目录，每一级都按同样的方式创建并核对。
+        exist_ok: 目录已存在时是否接受；接受时仍核对它的Owner与ACL，权限过宽的既有目录被拒绝。
+
+    Raises:
+        FileExistsError: 目录已存在而`exist_ok`为假。
+        KernelError: `private_state_invalid`——路径不合规、创建失败，或目录的身份、权限不是
+            私有形态；以及固定父目录失败的错误码。
+    """
     if not path.is_absolute():
         raise private_state_error()
     missing: list[Path] = []
@@ -28,6 +39,11 @@ def private_state_directory(path: Path, *, parents: bool = False, exist_ok: bool
 
 
 def _create_directory(path: Path, *, exist_ok: bool) -> None:
+    """以私有安全描述符创建一级目录，再经句柄核对创建结果。
+
+    核对内容：不是Reparse Point、是目录、与沿句柄链打开的是同一个对象，并且Owner与ACL正是
+    私有可继承的形态。
+    """
     with ExitStack() as resources:
         root = WindowsWorkspaceRoot(path.parent)
         resources.callback(root.close)

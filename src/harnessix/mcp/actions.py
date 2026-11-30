@@ -1,4 +1,9 @@
-"""MCP工具接入：把扩展声明转换为统一Trusted Action定义。"""
+"""MCP工具接入：把扩展声明转换为统一Trusted Action定义。
+
+MCP Tool不直接交给模型：宿主为每个Tool给出信任策略（副作用类别、风险、恢复方式、资源解析），
+这里据此把目录里的冻结快照包成Trusted Action定义，由Trusted Action路由统一规划、审批与执行。
+服务端自报的Annotation与描述不参与信任判断。
+"""
 
 from __future__ import annotations
 
@@ -33,6 +38,7 @@ from harnessix.trusted_actions.router import (
     TrustedActionDefinition,
 )
 
+# 写入类Tool的对账回调：结果未知时向外部系统查明该动作是否已经生效，返回确定的执行结局。
 McpReconciler = Callable[
     [McpClientConnection, ActionRoutePlan, McpToolArguments],
     Awaitable[ActionExecutionOutcome],
@@ -51,6 +57,7 @@ class McpTrustedToolPolicy:
     reconcile: McpReconciler | None = None
 
     def __post_init__(self) -> None:
+        """只读Tool不得声明恢复方式；写入Tool必须是`external_reconcile`并提供对账回调。"""
         if self.effect_class is EffectClass.READ_ONLY:
             if self.recovery_mode != "none" or self.reconcile is not None:
                 raise KernelError("mcp_trust_policy_invalid", "只读MCP Tool不能声明副作用恢复")
@@ -59,6 +66,12 @@ class McpTrustedToolPolicy:
 
 
 class McpTrustedActionExecutor:
+    """一个MCP Tool的Trusted Action执行器：按计划绑定的目录与Tool摘要调用服务端，并归类结果。
+
+    请求发出之前的失败是确定的failed。请求发出之后的失败，以及服务端返回错误结果：只读Tool仍记为
+    failed；写入类Tool抛出`UncertainEffectError`，由路由按副作用未知处理，再走对账。
+    """
+
     def __init__(
         self,
         connection: McpClientConnection,
@@ -72,6 +85,11 @@ class McpTrustedActionExecutor:
         self._policy = policy
 
     async def execute(self, plan: ActionRoutePlan, arguments: BaseModel) -> ActionExecutionOutcome:
+        """实现执行器端口：核对Sandbox绑定后调用Tool，返回succeeded或failed的结局。
+
+        Raises:
+            UncertainEffectError: 写入类Tool的请求已经发出而结果不确定，或服务端返回了错误结果。
+        """
         parsed = _mcp_arguments(arguments)
         try:
             self._connection.verify_execution_sandbox(
@@ -116,6 +134,7 @@ class McpTrustedActionExecutor:
     async def reconcile(
         self, plan: ActionRoutePlan, arguments: BaseModel
     ) -> ActionExecutionOutcome:
+        """实现执行器端口：交给策略里的对账回调；没有回调时返回manual_intervention。"""
         if self._policy.reconcile is None:
             return ActionExecutionOutcome(
                 kind="manual_intervention",
@@ -194,6 +213,7 @@ class McpActionGateway:
         self._port = port
 
     def tools(self) -> tuple[McpToolSnapshot, ...]:
+        """返回当前可以提供给模型的Tool：Port里已注册，且注册的指纹仍等于目录里该Tool的摘要。"""
         bindings = {binding.tool: binding for binding in self._port.bindings()}
         selected = []
         for tool in self._connection.catalog.tools:
@@ -210,6 +230,11 @@ class McpActionGateway:
         arguments: dict[str, JsonValue],
         idempotency_key: str | None = None,
     ) -> ActionRouteSnapshot:
+        """为一次模型调用生成路由计划；Tool必须已注册并与当前目录一致。
+
+        Raises:
+            KernelError: `mcp_tool_not_trusted`、`mcp_tool_contract_changed`，以及路由规划的错误码。
+        """
         binding = self._binding(model_name)
         return self._port.plan(
             invocation_id=invocation_id,
@@ -221,12 +246,15 @@ class McpActionGateway:
         )
 
     async def execute(self, plan_id: UUID) -> ActionExecutionOutcome:
+        """执行一份已经就绪的计划，返回执行结局。"""
         return await self._port.execute(plan_id)
 
     async def reconcile(self, plan_id: UUID) -> ActionExecutionOutcome:
+        """对一份结果未知的计划做对账，返回确定的结局。"""
         return await self._port.reconcile(plan_id)
 
     def _binding(self, model_name: str) -> TrustedToolBinding:
+        """按模型侧名称找到唯一的可信Binding，并确认它的指纹仍等于目录里该Tool的摘要。"""
         matches = tuple(binding for binding in self._port.bindings() if binding.tool == model_name)
         if len(matches) != 1:
             raise KernelError("mcp_tool_not_trusted", "MCP Tool未通过可信宿主绑定")
@@ -262,5 +290,6 @@ def _mcp_arguments(value: BaseModel) -> McpToolArguments:
 
 
 def mcp_tool_version(protocol: str, server_version: str | None, tool: McpToolSnapshot) -> str:
+    """由协议版本、服务端自报的版本与Tool摘要的前16位拼出Tool版本串，最长128个字符。"""
     value = f"{protocol}.{server_version or 'unknown'}.{tool.tool_sha256[:16]}"
     return value[:128]

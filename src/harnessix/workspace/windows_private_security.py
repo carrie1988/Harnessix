@@ -10,6 +10,8 @@ from harnessix.domain.errors import KernelError
 
 
 class SecurityAttributes(ctypes.Structure):
+    """Win32的`SECURITY_ATTRIBUTES`，创建对象时用来指定安全描述符。"""
+
     _fields_ = [
         ("length", ctypes.c_uint32),
         ("descriptor", ctypes.c_void_p),
@@ -18,10 +20,14 @@ class SecurityAttributes(ctypes.Structure):
 
 
 class _AclSize(ctypes.Structure):
+    """Win32的`ACL_SIZE_INFORMATION`。"""
+
     _fields_ = [("count", ctypes.c_uint32), ("used", ctypes.c_uint32), ("free", ctypes.c_uint32)]
 
 
 class _AllowedAce(ctypes.Structure):
+    """Win32的`ACCESS_ALLOWED_ACE`；`sid`只标出SID的起始位置，SID本身变长。"""
+
     _fields_ = [
         ("kind", ctypes.c_ubyte),
         ("flags", ctypes.c_ubyte),
@@ -32,6 +38,7 @@ class _AllowedAce(ctypes.Structure):
 
 
 def _configure(api: Any, kernel: Any) -> None:
+    """声明所用advapi32与kernel32函数的参数与返回类型。"""
     p, u, b = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
     signatures = {
         "OpenProcessToken": ([p, u, ctypes.POINTER(p)], b),
@@ -64,6 +71,15 @@ class PrivateWindowsSecurity:
     """拥有短期安全描述符；读取验证从不修改既有Owner、ACL或继承状态。"""
 
     def __init__(self, api: Any, kernel: Any, *, error: Callable[[], KernelError]) -> None:
+        """读取当前进程用户的SID，并构造只授予该用户与SYSTEM的私有安全描述符。
+
+        构造出的`attributes`可以直接传给创建对象的Win32调用；用完须`close`释放描述符。
+
+        Args:
+            api: 已加载的advapi32。
+            kernel: 已加载的kernel32。
+            error: 任何一步失败时用来构造错误的工厂；错误里不带SID或路径。
+        """
         self.api, self.kernel, self._error = api, kernel, error
         self.descriptor = ctypes.c_void_p()
         _configure(api, kernel)
@@ -78,6 +94,7 @@ class PrivateWindowsSecurity:
         self.attributes = SecurityAttributes(ctypes.sizeof(SecurityAttributes), self.descriptor, 0)
 
     def _sid_text(self, sid: int | ctypes.c_void_p) -> str:
+        """把SID转成字符串形式（S-1-…）。"""
         result = ctypes.c_void_p()
         if not self.api.ConvertSidToStringSidW(sid, ctypes.byref(result)):
             raise self._error()
@@ -92,6 +109,7 @@ class PrivateWindowsSecurity:
         return self._token_sid(1)
 
     def _token_sid(self, information_class: int) -> str:
+        """读取当前进程Token里的一个SID：信息类1是用户（TokenUser），4是默认Owner（TokenOwner）。"""
         token = ctypes.c_void_p()
         if not self.api.OpenProcessToken(self.kernel.GetCurrentProcess(), 0x8, ctypes.byref(token)):
             raise self._error()
@@ -111,6 +129,7 @@ class PrivateWindowsSecurity:
             self.kernel.CloseHandle(token)
 
     def _sddl(self) -> str:
+        """新建对象所用的SDDL：Owner是当前用户，受保护的DACL只授予当前用户与SYSTEM完全控制、不继承。"""
         return f"O:{self.sid}D:P(A;;FA;;;{self.sid})(A;;FA;;;SY)"
 
     def verify(self, handle: int) -> None:
@@ -118,6 +137,7 @@ class PrivateWindowsSecurity:
         _verify_private(self, handle, owners={self.sid}, forms={(True, 0)})
 
     def close(self) -> None:
+        """释放安全描述符；可重复调用。"""
         if self.descriptor.value:
             self.kernel.LocalFree(self.descriptor)
             self.descriptor.value = None
@@ -127,6 +147,7 @@ class PrivateStateSecurity(PrivateWindowsSecurity):
     """非密钥状态仅用户/SYSTEM可访问；受管目录显式创建，子文件允许同Token默认Owner。"""
 
     def __init__(self, api: Any, kernel: Any) -> None:
+        """另读取Token的默认Owner；它必须是当前用户或Administrators组，否则拒绝。"""
         super().__init__(api, kernel, error=private_state_error)
         try:
             self.default_owner = self._token_sid(4)
@@ -137,6 +158,7 @@ class PrivateStateSecurity(PrivateWindowsSecurity):
             raise
 
     def _sddl(self) -> str:
+        """与基类相同，但两条ACE向子对象与子容器继承，目录下新建的对象沿用私有ACL。"""
         return f"O:{self.sid}D:P(A;OICI;FA;;;{self.sid})(A;OICI;FA;;;SY)"
 
     def verify(self, handle: int) -> None:
@@ -166,6 +188,10 @@ def _verify_private(
     owners: set[str],
     forms: set[tuple[bool, int]],
 ) -> None:
+    """核对句柄所指对象的Owner在`owners`之内、带有DACL，并按`forms`核对其中的ACE。
+
+    只读取，不修改对象的安全设置；任何不符都按`security`的固定错误失败。
+    """
     owner, acl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     api = security.api
     if api.GetSecurityInfo(
@@ -193,6 +219,10 @@ def _verify_aces(
     protected: bool,
     forms: set[tuple[bool, int]],
 ) -> None:
+    """DACL必须恰好是两条完全控制的允许ACE，分别授予当前用户与SYSTEM。
+
+    两条ACE的继承标志必须相同，且（DACL是否受保护，继承标志）这一组合在`forms`之内。
+    """
     info, api = _AclSize(), security.api
     if not api.GetAclInformation(acl, ctypes.byref(info), ctypes.sizeof(info), 2):
         raise security._error()

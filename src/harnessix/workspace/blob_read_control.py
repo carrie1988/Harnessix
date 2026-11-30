@@ -8,7 +8,9 @@ from dataclasses import dataclass
 
 from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 
+# 把读取控制回调抛出的异常包成带来源标记的异常，使它穿过“坏数据”分类而不被改判。
 type BlobErrorMarker = Callable[[BaseException], UpstreamCheckpointError]
+# 带控制来源标记的Blob读取：给出摘要与标记函数，返回正文。
 type ControlledBlobRead = Callable[[str, BlobErrorMarker], bytes]
 
 

@@ -14,6 +14,7 @@ from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 
 
 def _task() -> object | None:
+    """当前的asyncio Task；不在事件循环里时为`None`。"""
     try:
         return asyncio.current_task()
     except RuntimeError:
@@ -39,6 +40,7 @@ class _TerminalRead:
         return body
 
     def check(self) -> None:
+        """确认作用域仍然有效（尚未退出，且仍在进入它的线程与Task上），再运行本次读取的检查点。"""
         if not self.active or self.thread != threading.get_ident() or self.task is not _task():
             raise KernelError("terminal_read_scope_invalid", "同步末端读取作用域已经失效")
         self.checkpoint()
@@ -54,6 +56,7 @@ _CURRENT: ContextVar[_TerminalRead | None] = ContextVar("harnessix_terminal_read
 
 
 def _scope(owner: object) -> _TerminalRead | None:
+    """当前上下文里的末端读取作用域；`owner`不是进入作用域时登记的两个对象之一时视为没有。"""
     scope = _CURRENT.get()
     if scope is None or not any(owner is original for original in scope.owners):
         return None
