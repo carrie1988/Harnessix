@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
@@ -35,7 +37,7 @@ def require(condition: bool, message: str) -> None:
         raise KernelError("invalid_event", message)
 
 
-def effect_origin_is_recovery(content: ToolResultContent) -> bool:
+def is_recovery_effect(content: ToolResultContent) -> bool:
     """判断专用或统一副作用证据是否来自恢复路径。"""
 
     return (
@@ -43,6 +45,19 @@ def effect_origin_is_recovery(content: ToolResultContent) -> bool:
         or (content.patch_batch is not None and content.patch_batch.origin == "recovery")
         or (content.trusted_action is not None and content.trusted_action.origin == "recovery")
     )
+
+
+def has_unknown_effect(items: Iterable[Item]) -> bool:
+    """items里是否有效果未知（outcome=unknown）的Tool Result；这样的Turn不能算完成，也不能重试。"""
+    return any(
+        isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
+        for item in items
+    )
+
+
+def is_before_turn_deadline(turn: Turn, moment: datetime) -> bool:
+    """moment是否早于Turn的时间预算截止点（创建时间加`budget.timeout_seconds`）。"""
+    return moment < turn.created_at + timedelta(seconds=turn.budget.timeout_seconds)
 
 
 def get_turn(thread: Thread, turn_id: UUID) -> Turn:
@@ -77,7 +92,7 @@ def pending_calls(turn: Turn) -> list[ToolCallContent]:
     ]
 
 
-def _process_approval(turn: Turn, call: ToolCallContent) -> Item | None:
+def _find_process_approval(turn: Turn, call: ToolCallContent) -> Item | None:
     item = approval_for(turn, call)
     return (
         item
@@ -86,7 +101,7 @@ def _process_approval(turn: Turn, call: ToolCallContent) -> Item | None:
     )
 
 
-def _process_effects(turn: Turn, call: ToolCallContent) -> list[ProcessActionEffect]:
+def _list_process_effects(turn: Turn, call: ToolCallContent) -> list[ProcessActionEffect]:
     return [
         item.content.effect
         for item in turn.items
@@ -96,7 +111,7 @@ def _process_effects(turn: Turn, call: ToolCallContent) -> list[ProcessActionEff
     ]
 
 
-def _action_status_reachable(source: ActionStatus, target: ActionStatus) -> bool:
+def _is_action_status_reachable(source: ActionStatus, target: ActionStatus) -> bool:
     """target能否从source沿ALLOWED_ACTION_TRANSITIONS经一步或多步到达；source自身不算。"""
     pending = list(ALLOWED_ACTION_TRANSITIONS.get(source, frozenset()))
     visited = set(pending)
@@ -122,7 +137,7 @@ def _validate_process_state(
     要求：Turn在WAITING_ACTION且Action审批已决定并仍与调用匹配；观察绑定同一计划与Action；拒绝决定
     对应DENIED；已有结论后不再追加；新状态能从上一条观察（首条从审批投影的状态）到达。
     """
-    approval = _process_approval(turn, call)
+    approval = _find_process_approval(turn, call)
     require(
         turn.status == TurnStatus.WAITING_ACTION
         and approval is not None
@@ -156,14 +171,14 @@ def _validate_process_state(
         == (effect.status is ActionStatus.DENIED),
         "Process状态与Action审批决定不一致",
     )
-    previous = _process_effects(turn, call)
+    previous = _list_process_effects(turn, call)
     require(
         not previous or previous[-1].status not in PROCESS_RESOLVED_STATUSES,
         "Process终止状态不可追加观察",
     )
     source = previous[-1].status if previous else projection.action_status
     require(
-        _action_status_reachable(source, effect.status)
+        _is_action_status_reachable(source, effect.status)
         or (
             not previous and source == effect.status and effect.status in PROCESS_RESOLVED_STATUSES
         ),
@@ -177,7 +192,7 @@ def _validate_process_result(turn: Turn, call: ToolCallContent, content: ToolRes
     取消等待时没有结论，只允许写入保留原Action身份、outcome=unknown、错误为uncertain_effect的结果。
     与Process无关的调用直接通过。
     """
-    approval = _process_approval(turn, call)
+    approval = _find_process_approval(turn, call)
     if approval is None and content.process is None:
         return
     if approval is not None and turn.status == TurnStatus.CANCELLING and content.process is None:
@@ -201,7 +216,7 @@ def _validate_process_result(turn: Turn, call: ToolCallContent, content: ToolRes
         and approval.content.decision is not None,
         "Process结果缺少已决定的Action审批投影",
     )
-    effects = _process_effects(turn, call)
+    effects = _list_process_effects(turn, call)
     require(
         bool(effects) and effects[-1].status in PROCESS_RESOLVED_STATUSES, "Process结果缺少终止观察"
     )

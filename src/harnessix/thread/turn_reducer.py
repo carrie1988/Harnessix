@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
 from harnessix.context.contracts import ContextPrepared
 from harnessix.context.tool_result_contracts import (
@@ -33,6 +31,7 @@ from harnessix.thread.models import (
     TURN_TRANSITIONS,
     AgentEvent,
     ErrorContent,
+    Item,
     ItemStatus,
     ModelHistoryPrepared,
     ProcessApprovalRequestContent,
@@ -48,265 +47,445 @@ from harnessix.thread.models import (
     Usage,
 )
 from harnessix.thread.reducer_support import (
-    _process_approval,
-    _process_effects,
-    effect_origin_is_recovery,
+    _find_process_approval,
+    _list_process_effects,
+    has_unknown_effect,
+    is_before_turn_deadline,
+    is_recovery_effect,
     pending_calls,
     require,
 )
 from harnessix.thread.tool_rejections import require_closed_rejection_items
 
+# 除`CANCELLING`外的非终态在`TURN_TRANSITIONS`之外还能随时转入的三个状态：
+# 取消、失败与中断不受正常推进顺序限制。
+_ALWAYS_ALLOWED_TARGETS = frozenset(
+    {TurnStatus.CANCELLING, TurnStatus.FAILED, TurnStatus.INTERRUPTED}
+)
+
 
 def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged) -> Turn:
-    """执行Turn状态迁移守卫；非法倒退、未结算副作用和超预算迁移均失败关闭。"""
+    """执行Turn状态迁移守卫并返回迁移后的Turn；非法倒退、未结算副作用和超预算迁移均失败关闭。
+
+    Turn状态机（`TURN_TRANSITIONS`）的正常推进：
+    - `ACCEPTED` → `PREPARING_CONTEXT` → `CALLING_MODEL`；
+    - `CALLING_MODEL` → `EXECUTING_TOOLS`（有工具调用）、`FINALIZING`（没有工具调用）或回到
+      `PREPARING_CONTEXT`（模型重入）；
+    - `EXECUTING_TOOLS` → `WAITING_APPROVAL`、`WAITING_INPUT`或回到`PREPARING_CONTEXT`
+      （下一模型步骤）；
+    - `WAITING_APPROVAL` → `EXECUTING_TOOLS`或`WAITING_ACTION`；`WAITING_ACTION`与`WAITING_INPUT`
+      → `EXECUTING_TOOLS`；
+    - `FINALIZING` → `COMPLETED`；`CANCELLING` → `CANCELLED`或`INTERRUPTED`。
+
+    表外还有两条规则：除`CANCELLING`外的非终态随时可以转入`CANCELLING`、`FAILED`或`INTERRUPTED`；
+    `CALLING_MODEL`回到`PREPARING_CONTEXT`是模型重入，`reason`必须是`context_overflow`、
+    `tool_rejection`或`steering`之一，其他迁移的`reason`必须是`normal`。
+
+    检查按以下顺序进行，任何一步不满足时以`KernelError("invalid_event")`拒绝，Turn保持原状：
+    1. 目标状态在当前状态允许迁入的集合里。
+    2. 模型重入满足所给原因的前提；普通迁移不携带重入原因。
+    3. 目标是终态时，所有事实已结算且终态与错误事实一致；通过后写入`completed_at`并返回。
+    4. 目标是非终态时，满足进入该状态的前提。
+    5. 从等待状态回到`EXECUTING_TOOLS`时，等待的外部结果已经持久记录。
+    6. 进入`CALLING_MODEL`时步骤与Token预算都有余量，`model_steps`加 1；进入`FINALIZING`时
+       没有尚未执行的工具调用。
+    """
     target = payload.status
-    allowed = set(TURN_TRANSITIONS.get(turn.status, set()))
-    if turn.status != TurnStatus.CANCELLING:
-        allowed.update({TurnStatus.CANCELLING, TurnStatus.FAILED, TurnStatus.INTERRUPTED})
-    require(target in allowed, f"非法 Turn 状态转换：{turn.status} → {target}")
-    model_reentry = (
+    require(
+        target in _list_allowed_targets(turn.status),
+        f"非法 Turn 状态转换：{turn.status} → {target}",
+    )
+    is_model_reentry = (
         turn.status == TurnStatus.CALLING_MODEL and target == TurnStatus.PREPARING_CONTEXT
     )
-    if not model_reentry:
+    if is_model_reentry:
+        _require_model_reentry(thread, turn, event, payload)
+    else:
         require(payload.reason == "normal", "普通状态转换不能携带模型重入原因")
-    if model_reentry and payload.reason == "context_overflow":
-        attempts = [attempt for attempt in turn.model_attempts if attempt.step == turn.model_steps]
-        inspections = [
-            inspection
-            for inspection in turn.model_history_inspections
-            if inspection.model_step == turn.model_steps
-        ]
-        raw_items_before = (
-            inspections[0].raw_history_items
-            if len(inspections) == 1 and isinstance(inspections[0], ModelHistoryInspectionV2)
-            else inspections[0].history_items
-            if len(inspections) == 1
-            else -1
-        )
-        require(event.schema_version >= 15, "Context Overflow恢复需要Agent Event v15")
-        require(payload.error is None, "Context Overflow恢复状态不能携带终止错误")
-        require(
-            bool(attempts)
-            and attempts[-1].status == "failed"
-            and attempts[-1].error is not None
-            and attempts[-1].error.code == "provider_context_overflow",
-            "只有已记账的Context Overflow才能进入压缩恢复",
-        )
-        require(all(attempt.status != "running" for attempt in attempts), "模型尝试尚未结算")
-        require(turn.usage_step < turn.model_steps, "已完成响应不能进入Context Overflow恢复")
-        require(len(history_items(thread)) == raw_items_before, "模型已输出语义Item，禁止压缩重试")
-        require(not pending_calls(turn), "Context Overflow恢复时存在未结算调用")
-        require(all(c.status not in COMPACTION_OPEN for c in turn.compactions), "存在开放压缩")
-    elif model_reentry and payload.reason == "tool_rejection":
-        require(event.schema_version >= 21, "目录拒绝重入需要Agent Event v21")
-        require(payload.error is None, "目录拒绝重入不能携带终止错误")
-        require(
-            turn.usage_step == turn.model_steps and turn.model_steps > 0,
-            "拒绝重入缺少当前完整响应记账",
-        )
-        require(
-            any(
-                isinstance(i.content, ToolCallRejectionContent)
-                and i.content.model_step == turn.model_steps
-                for i in turn.items
-            ),
-            "拒绝重入缺少当前步骤拒绝事实",
-        )
-        require_closed_rejection_items(turn.items)
-        require(not pending_calls(turn), "拒绝重入存在普通未结算调用")
-        require(all(i.status != ItemStatus.STARTED for i in turn.items), "拒绝重入存在开放Item")
-        require(
-            all(a.status != "running" for a in turn.accounted_attempts), "拒绝重入存在开放模型尝试"
-        )
-        require(
-            all(c.status not in COMPACTION_OPEN for c in turn.compactions), "拒绝重入存在开放压缩"
-        )
-    elif model_reentry:
-        require(event.schema_version >= 19 and payload.reason == "steering", "模型重入原因无效")
-        inspections = [
-            inspection
-            for inspection in turn.model_history_inspections
-            if inspection.model_step == turn.model_steps
-        ]
-        history_count = (
-            inspections[0].raw_history_items
-            if len(inspections) == 1 and isinstance(inspections[0], ModelHistoryInspectionV2)
-            else inspections[0].history_items
-            if len(inspections) == 1
-            else -1
-        )
-        new_history = history_items(thread)[history_count:]
-        require(
-            any(
-                isinstance(item.content, TextContent) and item.content.kind == "user_message"
-                for item in new_history
-            ),
-            "Steering重入缺少新用户输入",
-        )
-        require(not pending_calls(turn), "存在工具调用时不提前Steering重入")
     if target in TERMINAL_TURNS:
-        require_closed_rejection_items(turn.items)
-        require(all(a.status != "running" for a in turn.accounted_attempts), "存在未结算模型尝试")
-        require(all(c.status not in COMPACTION_OPEN for c in turn.compactions), "存在开放压缩")
-        require(all(i.status != ItemStatus.STARTED for i in turn.items), "存在未结算 Item")
-        require(not pending_calls(turn), "存在未配对 Tool Call")
-        if target == TurnStatus.COMPLETED:
-            require(payload.error is None, "成功终态不能携带错误")
-            require(
-                not any(
-                    isinstance(i.content, ToolResultContent)
-                    and i.content.patch_batch is not None
-                    and i.content.patch_batch.execution is not None
-                    and i.content.patch_batch.execution.run.stop_reason != "completed"
-                    for i in turn.items
-                ),
-                "组运行非正常终止不能冒充成功 Turn",
-            )
-            require(
-                not any(
-                    isinstance(i.content, ToolResultContent)
-                    and effect_origin_is_recovery(i.content)
-                    for i in turn.items
-                ),
-                "恢复效果不能把中断执行冒充成功 Turn",
-            )
-        if target in {TurnStatus.COMPLETED, TurnStatus.CANCELLED}:
-            require(
-                not any(
-                    isinstance(i.content, ToolResultContent) and i.content.outcome == "unknown"
-                    for i in turn.items
-                ),
-                "未知效果不能标记为完成或已取消",
-            )
-        if target != TurnStatus.COMPLETED:
-            require(payload.error is not None, "非成功终态必须携带结构化错误")
-        if event.schema_version >= 3:
-            errors = [
-                i.content
-                for i in turn.items
-                if isinstance(i.content, ErrorContent) and i.status == ItemStatus.COMPLETED
-            ]
-            if target == TurnStatus.COMPLETED:
-                require(not errors, "存在终止错误事实的 Turn 不能成功完成")
-            else:
-                require(
-                    bool(errors) and errors[-1].failure == payload.error,
-                    "非成功终态必须先记录一致的 Error Item",
-                )
+        _require_terminal_preconditions(turn, event, payload)
         return turn.model_copy(
             update={"status": target, "error": payload.error, "completed_at": event.occurred_at}
         )
-    if target in {TurnStatus.PREPARING_CONTEXT, TurnStatus.CALLING_MODEL}:
-        require(
-            any(
-                isinstance(i.content, TextContent)
-                and i.content.kind == "user_message"
-                and i.status == ItemStatus.COMPLETED
-                for i in turn.items
-            ),
-            "模型循环开始前必须持久接受用户输入",
-        )
-        require(all(i.status != ItemStatus.STARTED for i in turn.items), "存在未结算 Item")
-    if target in {TurnStatus.EXECUTING_TOOLS, TurnStatus.FINALIZING}:
-        require(turn.usage_step == turn.model_steps, "模型响应未完整结束")
-        require(all(i.status != ItemStatus.STARTED for i in turn.items), "存在未结算 Item")
-    if target == TurnStatus.WAITING_APPROVAL:
-        calls = pending_calls(turn)
-        require(bool(calls), "等待审批必须有未结算调用")
-        approval = approval_for(turn, calls[0])
-        require(
-            approval is not None and approval.status == ItemStatus.STARTED,
-            "等待审批必须先持久记录请求",
-        )
-        require(
-            all(i.status != ItemStatus.STARTED or i == approval for i in turn.items),
-            "等待审批时存在其他未完成 Item",
-        )
-    if target == TurnStatus.WAITING_ACTION:
-        calls = pending_calls(turn)
-        require(bool(calls), "等待Action必须有未结算调用")
-        approval = _process_approval(turn, calls[0])
-        require(
-            approval is not None
-            and approval.status == ItemStatus.COMPLETED
-            and isinstance(approval.content, ProcessApprovalRequestContent)
-            and approval.content.decision is not None,
-            "等待Action必须先投影唯一Action审批决定",
-        )
-        require(
-            all(i.status != ItemStatus.STARTED for i in turn.items), "等待Action时存在未完成 Item"
-        )
-    if target == TurnStatus.WAITING_INPUT:
-        calls = pending_calls(turn)
-        require(event.schema_version >= 19, "等待输入需要Agent Event v19")
-        require(bool(calls) and calls[0].tool == "ask_user", "等待输入缺少ask_user调用")
-        questions = [
-            item
-            for item in turn.items
-            if isinstance(item.content, QuestionRequestContent)
-            and item.content.call_id == calls[0].call_id
-        ]
-        require(
-            len(questions) == 1 and questions[0].status == ItemStatus.COMPLETED,
-            "等待输入缺少完成的提问",
-        )
-        require(all(i.status != ItemStatus.STARTED for i in turn.items), "等待输入时存在未完成Item")
-    if turn.status == TurnStatus.WAITING_INPUT and target == TurnStatus.EXECUTING_TOOLS:
-        calls = pending_calls(turn)
-        require(bool(calls), "回答之后缺少当前调用")
-        question_contents = [
-            item.content
-            for item in turn.items
-            if isinstance(item.content, QuestionRequestContent)
-            and item.content.call_id == calls[0].call_id
-        ]
-        answers = [
-            item.content
-            for item in turn.items
-            if isinstance(item.content, QuestionAnswerContent)
-            and item.content.call_id == calls[0].call_id
-        ]
-        require(len(question_contents) == len(answers) == 1, "等待输入没有唯一回答")
-    if turn.status == TurnStatus.WAITING_APPROVAL and target == TurnStatus.EXECUTING_TOOLS:
-        calls = pending_calls(turn)
-        require(bool(calls), "审批之后缺少当前调用")
-        approval = approval_for(turn, calls[0])
-        require(
-            approval is not None and approval.status == ItemStatus.COMPLETED,
-            "审批决定持久化前不能离开等待状态",
-        )
-        assert approval is not None
-        require(
-            not isinstance(approval.content, ProcessApprovalRequestContent),
-            "Process审批后必须先进入持久Action等待",
-        )
-        require(
-            event.occurred_at < turn.created_at + timedelta(seconds=turn.budget.timeout_seconds),
-            "Turn 时间预算已耗尽",
-        )
-    if turn.status == TurnStatus.WAITING_ACTION and target == TurnStatus.EXECUTING_TOOLS:
-        calls = pending_calls(turn)
-        require(bool(calls), "Action终止后缺少当前调用")
-        effects = _process_effects(turn, calls[0])
-        require(
-            bool(effects) and effects[-1].status in PROCESS_RESOLVED_STATUSES,
-            "Action终止事实持久化前不能离开等待状态",
-        )
+    _require_target_preconditions(turn, event, target)
+    if target == TurnStatus.EXECUTING_TOOLS:
+        _require_wait_resolved(turn, event)
     if target == TurnStatus.CALLING_MODEL:
-        require(turn.model_steps < turn.budget.max_steps, "模型步骤预算耗尽")
-        require(turn.usage.total_tokens < turn.budget.max_tokens, "Token 预算耗尽")
-        require(not pending_calls(turn), "Tool Result 提交前不能开始下一模型步骤")
+        _require_model_step_budget(turn)
         return turn.model_copy(update={"status": target, "model_steps": turn.model_steps + 1})
     if target == TurnStatus.FINALIZING:
         require(not pending_calls(turn), "存在尚未执行的 Tool Call")
     return turn.model_copy(update={"status": target})
 
 
-def _model_attempt(turn: Turn, event: AgentEvent) -> Turn:
+def _list_allowed_targets(status: TurnStatus) -> set[TurnStatus]:
+    """列出`status`可以迁入的状态：`TURN_TRANSITIONS`里的正常推进，非`CANCELLING`状态再加取消、
+    失败与中断。
+    """
+    allowed = set(TURN_TRANSITIONS.get(status, set()))
+    if status != TurnStatus.CANCELLING:
+        allowed.update(_ALWAYS_ALLOWED_TARGETS)
+    return allowed
+
+
+def _has_no_open_items(turn: Turn) -> bool:
+    """Turn里没有仍处于`STARTED`状态的Item。"""
+    return all(item.status != ItemStatus.STARTED for item in turn.items)
+
+
+def _has_no_running_attempts(turn: Turn) -> bool:
+    """Turn里需要记账的模型请求（含Compaction摘要请求）都已结算，没有`running`的尝试。"""
+    return all(attempt.status != "running" for attempt in turn.accounted_attempts)
+
+
+def _has_no_open_compactions(turn: Turn) -> bool:
+    """Turn里没有状态属于`COMPACTION_OPEN`的Compaction记录。"""
+    return all(compaction.status not in COMPACTION_OPEN for compaction in turn.compactions)
+
+
+def _is_user_message(item: Item) -> bool:
+    """`item`是否为用户输入的文本消息（Turn的初始输入或运行中的Steering）。"""
+    return isinstance(item.content, TextContent) and item.content.kind == "user_message"
+
+
+def _history_item_count_before_step(turn: Turn) -> int:
+    """返回当前模型步骤冻结模型历史时已有的原始历史Item数；当前步骤没有唯一检查记录时返回 -1。
+
+    v2起的检查记录分开记原始与视图Item数，这里取原始数；更早的记录只有`history_items`。
+    """
+    inspections = [
+        inspection
+        for inspection in turn.model_history_inspections
+        if inspection.model_step == turn.model_steps
+    ]
+    if len(inspections) != 1:
+        return -1
+    inspection = inspections[0]
+    if isinstance(inspection, ModelHistoryInspectionV2):
+        return inspection.raw_history_items
+    return inspection.history_items
+
+
+def _require_model_reentry(
+    thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged
+) -> None:
+    """检查模型重入（`CALLING_MODEL`回到`PREPARING_CONTEXT`）的前提；前提按`reason`分别检查。"""
+    if payload.reason == "context_overflow":
+        _require_context_overflow_reentry(thread, turn, event, payload)
+    elif payload.reason == "tool_rejection":
+        _require_tool_rejection_reentry(turn, event, payload)
+    else:
+        _require_steering_reentry(thread, turn, event, payload)
+
+
+def _require_context_overflow_reentry(
+    thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged
+) -> None:
+    """检查Context Overflow恢复的前提。
+
+    要求（v15起）：重入不携带终止错误；当前步骤最后一次尝试以`provider_context_overflow`失败并
+    已记账，这一步没有`running`的尝试，也还没有记下完整响应用量；模型还没有输出进入模型历史的Item；
+    没有
+    未结算的工具调用与开放的Compaction。通过后Turn回到`PREPARING_CONTEXT`，压缩历史后再调用模型。
+    """
+    step_attempts = [attempt for attempt in turn.model_attempts if attempt.step == turn.model_steps]
+    history_count_before_step = _history_item_count_before_step(turn)
+    require(event.schema_version >= 15, "Context Overflow恢复需要Agent Event v15")
+    require(payload.error is None, "Context Overflow恢复状态不能携带终止错误")
+    require(
+        _is_last_attempt_context_overflow(step_attempts),
+        "只有已记账的Context Overflow才能进入压缩恢复",
+    )
+    require(all(attempt.status != "running" for attempt in step_attempts), "模型尝试尚未结算")
+    require(turn.usage_step < turn.model_steps, "已完成响应不能进入Context Overflow恢复")
+    # 历史Item数仍等于本步骤冻结模型历史时的数目，才说明模型还没有输出进入模型历史的Item。
+    require(
+        len(history_items(thread)) == history_count_before_step, "模型已输出语义Item，禁止压缩重试"
+    )
+    require(not pending_calls(turn), "Context Overflow恢复时存在未结算调用")
+    require(_has_no_open_compactions(turn), "存在开放压缩")
+
+
+def _is_last_attempt_context_overflow(step_attempts: list[ModelAttempt]) -> bool:
+    """当前步骤是否有尝试，且最后一次尝试以错误码`provider_context_overflow`失败并已记账。"""
+    if not step_attempts:
+        return False
+    last = step_attempts[-1]
+    return (
+        last.status == "failed"
+        and last.error is not None
+        and last.error.code == "provider_context_overflow"
+    )
+
+
+def _require_tool_rejection_reentry(
+    turn: Turn, event: AgentEvent, payload: TurnStateChanged
+) -> None:
+    """检查目录拒绝重入的前提。
+
+    要求（v21起）：重入不携带终止错误；当前步骤（`model_steps`大于 0）的完整响应用量已记账，且这一步
+    至少有一条目录拒绝；每条目录拒绝都已配对完成的拒绝结果；没有未结算的普通调用、开放Item、
+    `running`的模型尝试或开放的Compaction。
+    """
+    require(event.schema_version >= 21, "目录拒绝重入需要Agent Event v21")
+    require(payload.error is None, "目录拒绝重入不能携带终止错误")
+    require(
+        turn.usage_step == turn.model_steps and turn.model_steps > 0,
+        "拒绝重入缺少当前完整响应记账",
+    )
+    has_rejection_in_step = any(
+        isinstance(item.content, ToolCallRejectionContent)
+        and item.content.model_step == turn.model_steps
+        for item in turn.items
+    )
+    require(has_rejection_in_step, "拒绝重入缺少当前步骤拒绝事实")
+    require_closed_rejection_items(turn.items)
+    require(not pending_calls(turn), "拒绝重入存在普通未结算调用")
+    require(_has_no_open_items(turn), "拒绝重入存在开放Item")
+    require(_has_no_running_attempts(turn), "拒绝重入存在开放模型尝试")
+    require(_has_no_open_compactions(turn), "拒绝重入存在开放压缩")
+
+
+def _require_steering_reentry(
+    thread: Thread, turn: Turn, event: AgentEvent, payload: TurnStateChanged
+) -> None:
+    """检查Steering重入的前提：`reason`为`steering`（v19起），本步骤冻结模型历史之后到了新的
+    用户输入，并且没有尚未执行的工具调用。
+
+
+    当前步骤没有唯一检查记录时`_history_item_count_before_step`返回 -1，切片只取最后一条历史Item。
+    """
+    require(event.schema_version >= 19 and payload.reason == "steering", "模型重入原因无效")
+    new_history = history_items(thread)[_history_item_count_before_step(turn) :]
+    require(any(_is_user_message(item) for item in new_history), "Steering重入缺少新用户输入")
+    require(not pending_calls(turn), "存在工具调用时不提前Steering重入")
+
+
+def _require_terminal_preconditions(
+    turn: Turn, event: AgentEvent, payload: TurnStateChanged
+) -> None:
+    """检查进入终态的前提：所有事实已结算，终态与错误事实一致。
+
+    1. 所有目录拒绝已配对结果；没有`running`的模型尝试、开放的Compaction、`STARTED`状态的Item或
+       未配对结果的工具调用。
+    2. `COMPLETED`不能携带错误，也不能掩盖非正常结束的组运行或来自恢复路径的效果。
+    3. `COMPLETED`与`CANCELLED`都不能留下效果未知（`outcome="unknown"`）的工具结果。
+    4. `FAILED`、`CANCELLED`、`INTERRUPTED`必须携带结构化错误。
+    5. v3起，`COMPLETED`没有已完成的Error Item；其他终态的错误等于最后一条已完成Error Item的失败。
+    """
+    target = payload.status
+    require_closed_rejection_items(turn.items)
+    require(_has_no_running_attempts(turn), "存在未结算模型尝试")
+    require(_has_no_open_compactions(turn), "存在开放压缩")
+    require(_has_no_open_items(turn), "存在未结算 Item")
+    require(not pending_calls(turn), "存在未配对 Tool Call")
+    if target == TurnStatus.COMPLETED:
+        _require_clean_completion(turn, payload)
+    if target in {TurnStatus.COMPLETED, TurnStatus.CANCELLED}:
+        require(not has_unknown_effect(turn.items), "未知效果不能标记为完成或已取消")
+    if target != TurnStatus.COMPLETED:
+        require(payload.error is not None, "非成功终态必须携带结构化错误")
+    if event.schema_version >= 3:
+        _require_error_items_agree(turn, payload)
+
+
+def _require_clean_completion(turn: Turn, payload: TurnStateChanged) -> None:
+    """检查`COMPLETED`的额外前提：不携带错误，没有非正常结束的组运行，也没有来自恢复路径的效果。"""
+    results = [item.content for item in turn.items if isinstance(item.content, ToolResultContent)]
+    require(payload.error is None, "成功终态不能携带错误")
+    require(
+        not any(_is_patch_batch_stopped_early(result) for result in results),
+        "组运行非正常终止不能冒充成功 Turn",
+    )
+    require(
+        not any(is_recovery_effect(result) for result in results),
+        "恢复效果不能把中断执行冒充成功 Turn",
+    )
+
+
+def _is_patch_batch_stopped_early(result: ToolResultContent) -> bool:
+    """`result`是否带有组运行证据，且组运行的`stop_reason`不是`completed`。"""
+    batch = result.patch_batch
+    return (
+        batch is not None
+        and batch.execution is not None
+        and batch.execution.run.stop_reason != "completed"
+    )
+
+
+def _require_error_items_agree(turn: Turn, payload: TurnStateChanged) -> None:
+    """检查终态与已完成的Error Item一致：`COMPLETED`没有Error Item，
+    其他终态的错误等于最后一条的失败。
+    """
+    errors = [
+        item.content
+        for item in turn.items
+        if isinstance(item.content, ErrorContent) and item.status == ItemStatus.COMPLETED
+    ]
+    if payload.status == TurnStatus.COMPLETED:
+        require(not errors, "存在终止错误事实的 Turn 不能成功完成")
+    else:
+        require(
+            bool(errors) and errors[-1].failure == payload.error,
+            "非成功终态必须先记录一致的 Error Item",
+        )
+
+
+def _require_target_preconditions(turn: Turn, event: AgentEvent, target: TurnStatus) -> None:
+    """检查进入非终态目标的前提；各分支的目标集合互不重叠，`CANCELLING`没有额外前提。
+
+    - `PREPARING_CONTEXT`、`CALLING_MODEL`：用户输入已经持久接受，没有开放Item。
+    - `EXECUTING_TOOLS`、`FINALIZING`：当前模型步骤的完整响应用量已记账，没有开放Item。
+    - 三个等待状态：见`_require_approval_requested`、`_require_action_decided`、
+      `_require_question_asked`。
+    """
+    if target in {TurnStatus.PREPARING_CONTEXT, TurnStatus.CALLING_MODEL}:
+        is_user_input_accepted = any(
+            _is_user_message(item) and item.status == ItemStatus.COMPLETED for item in turn.items
+        )
+        require(is_user_input_accepted, "模型循环开始前必须持久接受用户输入")
+        require(_has_no_open_items(turn), "存在未结算 Item")
+    elif target in {TurnStatus.EXECUTING_TOOLS, TurnStatus.FINALIZING}:
+        require(turn.usage_step == turn.model_steps, "模型响应未完整结束")
+        require(_has_no_open_items(turn), "存在未结算 Item")
+    elif target == TurnStatus.WAITING_APPROVAL:
+        _require_approval_requested(turn)
+    elif target == TurnStatus.WAITING_ACTION:
+        _require_action_decided(turn)
+    elif target == TurnStatus.WAITING_INPUT:
+        _require_question_asked(turn, event)
+
+
+def _require_approval_requested(turn: Turn) -> None:
+    """检查进入`WAITING_APPROVAL`的前提：第一个未结算调用的审批请求已持久记录，且是唯一开放的Item。"""
+    calls = pending_calls(turn)
+    require(bool(calls), "等待审批必须有未结算调用")
+    approval = approval_for(turn, calls[0])
+    require(
+        approval is not None and approval.status == ItemStatus.STARTED,
+        "等待审批必须先持久记录请求",
+    )
+    require(
+        all(item.status != ItemStatus.STARTED or item == approval for item in turn.items),
+        "等待审批时存在其他未完成 Item",
+    )
+
+
+def _require_action_decided(turn: Turn) -> None:
+    """检查进入`WAITING_ACTION`的前提：第一个未结算调用的Process审批已完成并带有决定，
+    且没有开放Item。
+    """
+    calls = pending_calls(turn)
+    require(bool(calls), "等待Action必须有未结算调用")
+    approval = _find_process_approval(turn, calls[0])
+    require(
+        approval is not None
+        and approval.status == ItemStatus.COMPLETED
+        and isinstance(approval.content, ProcessApprovalRequestContent)
+        and approval.content.decision is not None,
+        "等待Action必须先投影唯一Action审批决定",
+    )
+    require(_has_no_open_items(turn), "等待Action时存在未完成 Item")
+
+
+def _require_question_asked(turn: Turn, event: AgentEvent) -> None:
+    """检查进入`WAITING_INPUT`的前提（v19起）：第一个未结算调用是`ask_user`，它唯一的提问已完成，
+    且没有开放Item。
+    """
+    calls = pending_calls(turn)
+    require(event.schema_version >= 19, "等待输入需要Agent Event v19")
+    require(bool(calls) and calls[0].tool == "ask_user", "等待输入缺少ask_user调用")
+    questions = [
+        item
+        for item in turn.items
+        if isinstance(item.content, QuestionRequestContent)
+        and item.content.call_id == calls[0].call_id
+    ]
+    require(
+        len(questions) == 1 and questions[0].status == ItemStatus.COMPLETED,
+        "等待输入缺少完成的提问",
+    )
+    require(_has_no_open_items(turn), "等待输入时存在未完成Item")
+
+
+def _require_wait_resolved(turn: Turn, event: AgentEvent) -> None:
+    """检查从等待状态回到`EXECUTING_TOOLS`的前提：等待的外部结果已经持久记录；其他来源状态不检查。"""
+    if turn.status == TurnStatus.WAITING_INPUT:
+        _require_question_answered(turn)
+    elif turn.status == TurnStatus.WAITING_APPROVAL:
+        _require_approval_decided(turn, event)
+    elif turn.status == TurnStatus.WAITING_ACTION:
+        _require_action_resolved(turn)
+
+
+def _require_question_answered(turn: Turn) -> None:
+    """检查离开`WAITING_INPUT`的前提：第一个未结算调用恰好有一条提问和一条回答。"""
+    calls = pending_calls(turn)
+    require(bool(calls), "回答之后缺少当前调用")
+    call_id = calls[0].call_id
+    question_contents = [
+        item.content
+        for item in turn.items
+        if isinstance(item.content, QuestionRequestContent) and item.content.call_id == call_id
+    ]
+    answers = [
+        item.content
+        for item in turn.items
+        if isinstance(item.content, QuestionAnswerContent) and item.content.call_id == call_id
+    ]
+    require(len(question_contents) == len(answers) == 1, "等待输入没有唯一回答")
+
+
+def _require_approval_decided(turn: Turn, event: AgentEvent) -> None:
+    """检查离开`WAITING_APPROVAL`的前提：审批决定已持久化、不是Process审批，且事件时间早于Turn时限。
+
+    Process审批之后必须先进入`WAITING_ACTION`等待Action结论，不能直接回到`EXECUTING_TOOLS`。
+    """
+    calls = pending_calls(turn)
+    require(bool(calls), "审批之后缺少当前调用")
+    approval = approval_for(turn, calls[0])
+    require(
+        approval is not None and approval.status == ItemStatus.COMPLETED,
+        "审批决定持久化前不能离开等待状态",
+    )
+    assert approval is not None
+    require(
+        not isinstance(approval.content, ProcessApprovalRequestContent),
+        "Process审批后必须先进入持久Action等待",
+    )
+    require(is_before_turn_deadline(turn, event.occurred_at), "Turn 时间预算已耗尽")
+
+
+def _require_action_resolved(turn: Turn) -> None:
+    """检查离开`WAITING_ACTION`的前提：第一个未结算调用的最后一条Action观察已是终止状态。
+
+    终止状态即`PROCESS_RESOLVED_STATUSES`里的状态。
+    """
+    calls = pending_calls(turn)
+    require(bool(calls), "Action终止后缺少当前调用")
+    effects = _list_process_effects(turn, calls[0])
+    require(
+        bool(effects) and effects[-1].status in PROCESS_RESOLVED_STATUSES,
+        "Action终止事实持久化前不能离开等待状态",
+    )
+
+
+def _require_model_step_budget(turn: Turn) -> None:
+    """检查进入`CALLING_MODEL`的预算前提：`model_steps`小于`max_steps`，已用Token小于`max_tokens`，
+    所有工具调用都已有结果。
+    """
+    require(turn.model_steps < turn.budget.max_steps, "模型步骤预算耗尽")
+    require(turn.usage.total_tokens < turn.budget.max_tokens, "Token 预算耗尽")
+    require(not pending_calls(turn), "Tool Result 提交前不能开始下一模型步骤")
+
+
+def _apply_model_attempt_event(turn: Turn, event: AgentEvent) -> Turn:
     """归约模型尝试的开始、用量观测与结束事件。
 
-    开始：只能在CALLING_MODEL、属于当前未完成响应的步骤、序号连续、上一尝试已失败，且已知Token未达
-    预算。观测与结束：尝试必须仍在运行，按`settle_observation`算出的累计差额计入Turn用量。
+    开始：只能在`CALLING_MODEL`开始；尝试属于当前还没有完整响应的步骤，序号从 1 起连续，上一尝试
+    已结束且以失败结束（重试只发生在失败之后），已用Token小于`max_tokens`。
+    观测与结束：只能在`CALLING_MODEL`或`CANCELLING`；尝试必须已开始、仍在运行且属于当前步骤，按
+    `settle_observation`算出的累计差额计入Turn用量。
     """
     payload = event.payload
     if isinstance(payload, ModelAttemptStarted):
@@ -346,8 +525,8 @@ def _model_attempt(turn: Turn, event: AgentEvent) -> Turn:
     )
 
 
-def _prepare_context(turn: Turn, payload: ContextPrepared) -> Turn:
-    """记录下一模型步骤的Context检查；只能在PREPARING_CONTEXT，每个步骤一份。"""
+def _record_context_inspection(turn: Turn, payload: ContextPrepared) -> Turn:
+    """记录下一模型步骤的Context检查；只能在`PREPARING_CONTEXT`记录，每个模型步骤只记一份。"""
     inspection = payload.inspection
     require(turn.status == TurnStatus.PREPARING_CONTEXT, "Context 只能在准备阶段记录")
     require(inspection.model_step == turn.model_steps + 1, "Context 不属于下一个模型步骤")
@@ -358,10 +537,13 @@ def _prepare_context(turn: Turn, payload: ContextPrepared) -> Turn:
     return turn.model_copy(update={"context_inspections": (*turn.context_inspections, inspection)})
 
 
-def _prepare_model_history(thread: Thread, turn: Turn, payload: ModelHistoryPrepared) -> Turn:
+def _record_model_history_inspection(
+    thread: Thread, turn: Turn, payload: ModelHistoryPrepared
+) -> Turn:
     """记录下一模型步骤的模型历史检查与新冻结的视图决定。
 
-    每个步骤一份；检查记录与新决定必须与从Session事实重算的结果逐字相同。
+    只能在`PREPARING_CONTEXT`记录，每个模型步骤只记一份；检查记录与新决定必须与从Session事实重算的
+    结果逐字相同，重算失败或不一致时以`invalid_event`拒绝。
     """
     inspection = payload.inspection
     require(turn.status == TurnStatus.PREPARING_CONTEXT, "模型历史只能在准备阶段记录")

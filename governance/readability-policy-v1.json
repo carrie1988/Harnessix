@@ -171,12 +171,8 @@
       "max_decision_complexity": 27
     },
     "harnessix.models._anthropic_stream:AnthropicStream": {
-      "max_lines": 206,
+      "max_lines": 193,
       "max_decision_complexity": 0
-    },
-    "harnessix.models._anthropic_stream:AnthropicStream.feed": {
-      "max_lines": 87,
-      "max_decision_complexity": 46
     },
     "harnessix.models._bounded_http:BoundedStream._iterate": {
       "max_lines": 46,
@@ -370,10 +366,6 @@
       "max_lines": 115,
       "max_decision_complexity": 20
     },
-    "harnessix.thread.item_reducer:_start_item": {
-      "max_lines": 279,
-      "max_decision_complexity": 84
-    },
     "harnessix.thread.models:_ThreadForkSnapshotBase.safe_history": {
       "max_lines": 58,
       "max_decision_complexity": 27
@@ -381,14 +373,6 @@
     "harnessix.thread.patch_batch_effects:validate_effect": {
       "max_lines": 88,
       "max_decision_complexity": 31
-    },
-    "harnessix.thread.reducer:apply_event": {
-      "max_lines": 157,
-      "max_decision_complexity": 38
-    },
-    "harnessix.thread.turn_reducer:_change_state": {
-      "max_lines": 242,
-      "max_decision_complexity": 95
     },
     "harnessix.tools.argument_feedback:_expected_json_types": {
       "max_lines": 26,

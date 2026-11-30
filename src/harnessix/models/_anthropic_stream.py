@@ -49,19 +49,27 @@ from harnessix.models.contracts import (
 )
 from harnessix.thread.models import Usage
 
-_EVENT: TypeAdapter[RawMessageStreamEvent] = TypeAdapter(RawMessageStreamEvent)
-# 服务端用量的四项计数：输入Token是除output_tokens外三项之和，四项都出现才算用量完整。
-_COUNTS = (
+_STREAM_EVENT_ADAPTER: TypeAdapter[RawMessageStreamEvent] = TypeAdapter(RawMessageStreamEvent)
+# 服务端用量的四项计数。输入Token是除`output_tokens`外三项之和；只有四项都出现过，用量才算完整。
+_USAGE_COUNT_KEYS = (
     "input_tokens",
     "output_tokens",
     "cache_creation_input_tokens",
     "cache_read_input_tokens",
 )
+# 一次响应最多接受 128 个内容块，第 129 个块以`InvalidWireData`拒绝；
+# 每个块的正文与参数都留在内存里，直到`finish`交出。
+_MAX_CONTENT_BLOCK_COUNT = 128
+# 工具调用ID最多 256 个字符；为空或更长时以`InvalidWireData`拒绝。
+_MAX_CALL_ID_CHARS = 256
+# 必须与“响应里是否有工具调用”一致的`stop_reason`：`tool_use`要求至少一个调用，`end_turn`与
+# `stop_sequence`要求没有调用。
+_TOOL_CONSISTENT_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "tool_use"})
 
 
 def validate_event(value: object) -> RawMessageStreamEvent:
-    """按SDK的流事件类型严格校验一个原始事件，不做类型转换（例如bool不能当作int）。"""
-    return _EVENT.validate_python(value, strict=True)
+    """按SDK的流事件类型严格校验一个原始事件，不做类型转换（例如`bool`不能当作`int`）。"""
+    return _STREAM_EVENT_ADAPTER.validate_python(value, strict=True)
 
 
 @dataclass
@@ -77,27 +85,43 @@ class Block:
 
 
 class AnthropicStream:
-    """一次Anthropic流式尝试的解析状态；每个尝试新建一个，不跨尝试复用。"""
+    """一次Anthropic流式尝试的解析状态；每个尝试新建一个，不跨尝试复用。
+
+    接受的事件协议（任何偏离都以`InvalidWireData`拒绝，整个尝试作废）：
+
+    1. `message_start`恰好出现一次，且是第一个事件：消息是空的、尚未结束的`assistant`消息，
+       带初始用量。
+    2. 内容块的`index`从 0 起连续编号，最多`_MAX_CONTENT_BLOCK_COUNT`个，只接受正文块与工具调用块。
+       每个块先收到零个或多个与块类型匹配的`content_block_delta`，再以`content_block_stop`关闭。
+    3. `message_delta`只能在所有块关闭之后到达，可以出现多次（每次累计更新用量），但`stop_reason`
+       只能给出一次；第一个`message_delta`到达之后，不能再开始新块，也不能再追加块内容。
+    4. `message_stop`要求之前已有带`stop_reason`的`message_delta`；`message_stop`之后
+       不能再有任何事件。
+
+    `feed`实时交出正文增量、参数进度与用量变化；`finish`在`message_stop`之后交出正文终值、工具调用
+    与终态。正文与工具参数的字符数合计超过请求的`budget.max_output_chars`时，以`InvalidWireData`拒绝。
+    """
 
     def __init__(
         self, request: ModelRequest, names: dict[str, str], *, parallel: bool, attempt_id: UUID
     ) -> None:
         """Args:
-        request: 本次模型请求，提供工具调用数与输出字符预算。
-        names: 线上别名到原工具名的映射。
-        parallel: 是否允许一次响应包含多个工具调用。
-        attempt_id: 用量观测所属的尝试。
+        request: 本次模型请求，提供每步工具调用数上限与输出字符预算。
+        names: 线上工具名（发给Provider的别名）到原工具名的映射；不在映射里的调用
+            在`finish`时被拒绝。
+        parallel: 为真时一次响应可以包含多个工具调用，为假时第二个调用以`InvalidWireData`拒绝。
+        attempt_id: 用量观测事件所属的模型尝试。
         """
         self._request = request
-        self._names = names
-        self._parallel = parallel
-        self._started = False
-        self._stopped = False
-        self._delta_seen = False
-        self._finish: str | None = None
+        self._tool_names_by_wire_name = names
+        self._is_parallel_allowed = parallel
+        self._has_started = False
+        self._has_stopped = False
+        self._has_message_delta = False
+        self._stop_reason: str | None = None
         self._blocks: dict[int, Block] = {}
-        self._counts: dict[str, int] = {}
-        self._characters = 0
+        self._usage_counts: dict[str, int] = {}
+        self._output_chars = 0
         self._call_ids: set[str] = set()
         self._progress = ArgumentProgress()
         self._attempt_id = attempt_id
@@ -109,130 +133,167 @@ class AnthropicStream:
 
     @property
     def tool_call_started(self) -> bool:
-        """已开始工具调用块；参数可能在服务端攒到写完才发出（ADR 0166）。"""
+        """是否已经开始过工具调用块；服务端可能把参数攒到写完才发出（ADR 0166），所以不看参数。"""
         return bool(self._call_ids) or any(b.type == "tool_use" for b in self._blocks.values())
 
     def feed(self, value: RawMessageStreamEvent) -> list[ProviderEvent]:
-        """校验并处理一个流事件，返回由它产生的Provider事件（可以为空）。
+        """校验并处理一个流事件，返回由这个事件产生的Provider事件；没有新事件时返回空列表。
+
+        事件顺序见类文档：`message_start` → 各内容块的start/delta/stop → `message_delta` →
+        `message_stop`。
 
         Raises:
             InvalidWireData: 事件的顺序、形状、用量或大小不符合协议。
         """
         event = validate_event(value.model_dump(warnings="error"))
-        if self._stopped:
+        if self._has_stopped:
             raise InvalidWireData("消息终态之后出现额外事件")
         if isinstance(event, RawMessageStartEvent):
-            message = event.message
-            if (
-                self._started
-                or message.role != "assistant"
-                or message.content
-                or message.stop_reason is not None
-            ):
-                raise InvalidWireData("消息起始状态无效")
-            self._started = True
-            self._response_id, self._model = message.id, message.model
-            self._update_counts(message.usage.model_dump())
-            return [ResponseStarted(response_id=message.id), *self._observe()]
-        if not self._started:
+            return self._start_message(event)
+        if not self._has_started:
             raise InvalidWireData("消息尚未开始")
         if isinstance(event, RawContentBlockStartEvent):
-            if self._delta_seen or event.index != len(self._blocks) or len(self._blocks) >= 128:
-                raise InvalidWireData("Block 起始 index 或顺序无效")
-            content = event.content_block
-            if isinstance(content, TextBlock):
-                if content.citations:
-                    raise InvalidWireData("未开启 Citations")
-                self._blocks[event.index] = Block(type="text", text=content.text)
-                self._add_characters(len(content.text))
-                events: list[ProviderEvent] = [TextStarted(content_id=str(event.index))]
-                if content.text:
-                    events.append(TextDelta(content_id=str(event.index), delta=content.text))
-                return events
-            if isinstance(content, ToolUseBlock):
-                if (
-                    not content.id
-                    or len(content.id) > 256
-                    or content.id in self._call_ids
-                    or content.input
-                    or content.toolset_name is not None
-                    or (content.caller is not None and content.caller.type != "direct")
-                ):
-                    raise InvalidWireData("工具 Block 身份或能力无效")
-                self._call_ids.add(content.id)
-                if len(self._call_ids) > self._request.budget.max_tool_calls_per_step or (
-                    not self._parallel and len(self._call_ids) > 1
-                ):
-                    raise InvalidWireData("工具数量超过能力或预算")
-                # 名称为空或超长的调用不在这里失败：结束时只拒绝这一次调用（ADR 0157）。
-                name = usable_tool_name(content.name)
-                self._blocks[event.index] = Block(type="tool_use", call_id=content.id, name=name)
-                return self._progress.add("", self._names.get(name))
-            raise InvalidWireData("不支持的内容 Block；不丢弃私有签名或推理后继续")
-        if isinstance(event, RawContentBlockDeltaEvent | RawContentBlockStopEvent):
-            block = self._blocks.get(event.index)
-            if self._delta_seen or block is None or block.closed:
-                raise InvalidWireData("Block 未开始、已关闭或顺序无效")
-            if isinstance(event, RawContentBlockStopEvent):
-                block.closed = True
-                return []
-            if isinstance(event.delta, AnthropicTextDelta) and block.type == "text":
-                self._add_characters(len(event.delta.text))
-                block.text += event.delta.text
-                return [TextDelta(content_id=str(event.index), delta=event.delta.text)]
-            if isinstance(event.delta, InputJSONDelta) and block.type == "tool_use":
-                self._add_characters(len(event.delta.partial_json))
-                block.arguments += event.delta.partial_json
-                return self._progress.add(event.delta.partial_json, self._names.get(block.name))
-            raise InvalidWireData("Delta 与内容 Block 不匹配")
+            return self._start_block(event)
+        if isinstance(event, RawContentBlockStopEvent):
+            self._require_open_block(event.index).closed = True
+            return []
+        if isinstance(event, RawContentBlockDeltaEvent):
+            return self._append_block_delta(event)
         if isinstance(event, RawMessageDeltaEvent):
-            if any(not block.closed for block in self._blocks.values()):
-                raise InvalidWireData("消息 Delta 到达时 Block 尚未关闭")
-            if event.delta.container is not None:
-                raise InvalidWireData("未开启服务器工具容器")
-            if event.delta.stop_reason is not None:
-                if self._finish is not None:
-                    raise InvalidWireData("重复结束原因")
-                self._finish = event.delta.stop_reason
-            self._delta_seen = True
-            self._update_counts(event.usage.model_dump())
-            return self._observe()
+            return self._apply_message_delta(event)
         if isinstance(event, RawMessageStopEvent):
-            if not self._delta_seen or self._finish is None:
-                raise InvalidWireData("消息结束缺少终态原因或最终 Usage")
-            self._stopped = True
-            if all(key in self._counts for key in _COUNTS):
-                self._usage = self._usage.model_copy(update={"completeness": "complete"})
-            return self._observe()
+            return self._stop_message()
         raise InvalidWireData("不支持的流事件")
 
+    def _start_message(self, event: RawMessageStartEvent) -> list[ProviderEvent]:
+        """处理`message_start`：只能出现一次，消息必须是空的、尚未结束的`assistant`消息。"""
+        message = event.message
+        if (
+            self._has_started
+            or message.role != "assistant"
+            or message.content
+            or message.stop_reason is not None
+        ):
+            raise InvalidWireData("消息起始状态无效")
+        self._has_started = True
+        self._response_id, self._model = message.id, message.model
+        self._update_counts(message.usage.model_dump())
+        return [ResponseStarted(response_id=message.id), *self._observe_usage_change()]
+
+    def _start_block(self, event: RawContentBlockStartEvent) -> list[ProviderEvent]:
+        """处理`content_block_start`：块按`index`连续编号且在`message_delta`之前开始，只接受正文与工具调用。"""
+        if (
+            self._has_message_delta
+            or event.index != len(self._blocks)
+            or len(self._blocks) >= _MAX_CONTENT_BLOCK_COUNT
+        ):
+            raise InvalidWireData("Block 起始 index 或顺序无效")
+        content = event.content_block
+        if isinstance(content, TextBlock):
+            return self._start_text_block(event.index, content)
+        if isinstance(content, ToolUseBlock):
+            return self._start_tool_block(event.index, content)
+        raise InvalidWireData("不支持的内容 Block；不丢弃私有签名或推理后继续")
+
+    def _start_text_block(self, index: int, content: TextBlock) -> list[ProviderEvent]:
+        """开始正文块：带Citations时以`InvalidWireData`拒绝（本适配器不开启Citations）；起始块自带的文字立即作为增量交出。"""
+        if content.citations:
+            raise InvalidWireData("未开启 Citations")
+        self._blocks[index] = Block(type="text", text=content.text)
+        self._count_output_chars(len(content.text))
+        events: list[ProviderEvent] = [TextStarted(content_id=str(index))]
+        if content.text:
+            events.append(TextDelta(content_id=str(index), delta=content.text))
+        return events
+
+    def _start_tool_block(self, index: int, content: ToolUseBlock) -> list[ProviderEvent]:
+        """开始工具调用块。
+
+        以`InvalidWireData`拒绝的情况：调用ID为空、超过`_MAX_CALL_ID_CHARS`或与已有调用重复；起始块
+        预置了输入、属于服务器工具集或不是直接调用；调用数超过`budget.max_tool_calls_per_step`，或
+        `parallel`为假时出现第二个调用。
+        """
+        if (
+            not content.id
+            or len(content.id) > _MAX_CALL_ID_CHARS
+            or content.id in self._call_ids
+            or content.input
+            or content.toolset_name is not None
+            or (content.caller is not None and content.caller.type != "direct")
+        ):
+            raise InvalidWireData("工具 Block 身份或能力无效")
+        self._call_ids.add(content.id)
+        exceeds_step_budget = len(self._call_ids) > self._request.budget.max_tool_calls_per_step
+        exceeds_parallel_capability = not self._is_parallel_allowed and len(self._call_ids) > 1
+        if exceeds_step_budget or exceeds_parallel_capability:
+            raise InvalidWireData("工具数量超过能力或预算")
+        # 名称为空或超长的调用不在这里失败：结束时只拒绝这一次调用（ADR 0157）。
+        name = usable_tool_name(content.name)
+        self._blocks[index] = Block(type="tool_use", call_id=content.id, name=name)
+        return self._progress.add("", self._tool_names_by_wire_name.get(name))
+
+    def _require_open_block(self, index: int) -> Block:
+        """返回`index`对应的开放块；块未开始、已关闭或`message_delta`已到达时以`InvalidWireData`拒绝。"""
+        block = self._blocks.get(index)
+        if self._has_message_delta or block is None or block.closed:
+            raise InvalidWireData("Block 未开始、已关闭或顺序无效")
+        return block
+
+    def _append_block_delta(self, event: RawContentBlockDeltaEvent) -> list[ProviderEvent]:
+        """把`content_block_delta`追加到开放块：正文增量实时交出，参数片段只交出进度事件。
+
+        增量类型必须与块类型匹配（正文块只收`text_delta`，工具块只收`input_json_delta`），否则以
+        `InvalidWireData`拒绝。
+        """
+        block = self._require_open_block(event.index)
+        delta = event.delta
+        if isinstance(delta, AnthropicTextDelta) and block.type == "text":
+            self._count_output_chars(len(delta.text))
+            block.text += delta.text
+            return [TextDelta(content_id=str(event.index), delta=delta.text)]
+        if isinstance(delta, InputJSONDelta) and block.type == "tool_use":
+            self._count_output_chars(len(delta.partial_json))
+            block.arguments += delta.partial_json
+            return self._progress.add(
+                delta.partial_json, self._tool_names_by_wire_name.get(block.name)
+            )
+        raise InvalidWireData("Delta 与内容 Block 不匹配")
+
+    def _apply_message_delta(self, event: RawMessageDeltaEvent) -> list[ProviderEvent]:
+        """处理`message_delta`：要求所有块已关闭且没有服务器工具容器，记下唯一的`stop_reason`并合并用量。"""
+        if any(not block.closed for block in self._blocks.values()):
+            raise InvalidWireData("消息 Delta 到达时 Block 尚未关闭")
+        if event.delta.container is not None:
+            raise InvalidWireData("未开启服务器工具容器")
+        if event.delta.stop_reason is not None:
+            if self._stop_reason is not None:
+                raise InvalidWireData("重复结束原因")
+            self._stop_reason = event.delta.stop_reason
+        self._has_message_delta = True
+        self._update_counts(event.usage.model_dump())
+        return self._observe_usage_change()
+
+    def _stop_message(self) -> list[ProviderEvent]:
+        """处理`message_stop`：之前必须有带`stop_reason`的`message_delta`；四项计数齐全时用量标为`complete`。"""
+        if not self._has_message_delta or self._stop_reason is None:
+            raise InvalidWireData("消息结束缺少终态原因或最终 Usage")
+        self._has_stopped = True
+        if all(key in self._usage_counts for key in _USAGE_COUNT_KEYS):
+            self._usage = self._usage.model_copy(update={"completeness": "complete"})
+        return self._observe_usage_change()
+
     def _update_counts(self, values: dict[str, object]) -> None:
-        """合并一次用量快照与计费元数据：计数只增不减，输入Token要四项齐全才给出。"""
-        candidate = dict(self._counts)
-        details = values.get("output_tokens_details")
-        fields = {key: values.get(key) for key in _COUNTS}
-        if isinstance(details, dict):
-            fields["reasoning_output_tokens"] = details.get("thinking_tokens")
-        for key, value in fields.items():
-            if value is None:
-                continue
-            if type(value) is not int or value < self._counts.get(key, 0):
-                raise InvalidWireData("Usage 非整数、负数或累计回退")
-            candidate[key] = value
-        server = values.get("server_tool_use")
-        if isinstance(server, dict) and any(server.values()):
+        """合并一次用量快照与计费元数据：计数只增不减，四项计数齐全时才给出输入Token。
+
+        以`InvalidWireData`拒绝：计数不是整数或比已知值小、服务器工具有计费；用量或计费元数据违反
+        各自的后继规则时，`validate_successor`与`validate_usage`抛出的错误原样传出。全部校验通过后才
+        一起写回计数、用量与计费元数据，任何一项失败时三者都保持原值。
+        """
+        counts = _merge_usage_counts(self._usage_counts, values)
+        server_tool_use = values.get("server_tool_use")
+        if isinstance(server_tool_use, dict) and any(server_tool_use.values()):
             raise InvalidWireData("未开启服务器工具计费")
-        usage = UsageObservation(
-            completeness="partial",
-            input_tokens=sum(candidate[key] for key in _COUNTS if key != "output_tokens")
-            if all(key in candidate for key in _COUNTS)
-            else None,
-            output_tokens=candidate.get("output_tokens"),
-            uncached_input_tokens=candidate.get("input_tokens"),
-            cache_read_input_tokens=candidate.get("cache_read_input_tokens"),
-            cache_creation_input_tokens=candidate.get("cache_creation_input_tokens"),
-            reasoning_output_tokens=candidate.get("reasoning_output_tokens"),
-        )
+        usage = _build_partial_usage(counts)
         usage.validate_successor(self._usage)
         billing = merge_billing(
             self._billing,
@@ -241,10 +302,10 @@ class AnthropicStream:
             cache_creation=values.get("cache_creation"),
         )
         billing.validate_usage(usage)
-        self._counts, self._usage, self._billing = candidate, usage, billing
+        self._usage_counts, self._usage, self._billing = counts, usage, billing
 
-    def _observe(self) -> list[ProviderEvent]:
-        """用量或计费元数据有变化时交出一条ModelUsageObserved。"""
+    def _observe_usage_change(self) -> list[ProviderEvent]:
+        """用量或计费元数据与上次交出的不同时交出一条`ModelUsageObserved`，相同时返回空列表。"""
         snapshot = (self._usage, self._billing)
         if snapshot == self._last_observed:
             return []
@@ -258,61 +319,124 @@ class AnthropicStream:
         self._last_observed = snapshot
         return [event]
 
-    def _add_characters(self, count: int) -> None:
-        self._characters += count
-        if self._characters > self._request.budget.max_output_chars:
+    def _count_output_chars(self, char_count: int) -> None:
+        """累计正文与工具参数的字符数；累计值超过请求的`budget.max_output_chars`时以`InvalidWireData`拒绝。"""
+        self._output_chars += char_count
+        if self._output_chars > self._request.budget.max_output_chars:
             raise InvalidWireData("文本或工具参数超过大小预算")
 
     def finish(self) -> list[ProviderEvent]:
-        """在message_stop之后交出正文终值、工具调用提案与终态事件。
+        """在`message_stop`之后交出正文终值、工具调用提案与终态事件。
 
-        model_context_window_exceeded映射为context_overflow失败；end_turn、stop_sequence与tool_use必须与
-        是否有工具调用一致。只有tool_use结束时才交出工具调用。
+        `stop_reason`为`model_context_window_exceeded`时只交出`context_overflow`失败；`end_turn`、
+        `stop_sequence`与`tool_use`必须与是否有工具调用一致。只有以`tool_use`结束时才交出工具调用，
+        其他结束原因下的工具块被丢弃。
 
         Raises:
             InvalidWireData: 流没有正常结束、用量不完整、结束原因未知或与工具调用不一致。
         """
-        if not self._stopped or any(key not in self._counts for key in _COUNTS):
+        if not self._has_stopped or any(key not in self._usage_counts for key in _USAGE_COUNT_KEYS):
             raise InvalidWireData("缺少 message_stop 或无法确定完整 Usage")
         usage = Usage(
-            input_tokens=sum(self._counts[key] for key in _COUNTS if key != "output_tokens"),
-            output_tokens=self._counts["output_tokens"],
+            input_tokens=_total_input_tokens(self._usage_counts),
+            output_tokens=self._usage_counts["output_tokens"],
         )
-        if self._finish == "model_context_window_exceeded":
+        if self._stop_reason == "model_context_window_exceeded":
             return [ResponseFailed(code="context_overflow")]
-        reasons = {
-            "end_turn": ResponseCompleted(usage=usage),
-            "stop_sequence": ResponseCompleted(usage=usage),
-            "tool_use": ResponseCompleted(finish_reason="tool_calls", usage=usage),
-            "max_tokens": ResponseCompleted(finish_reason="max_output_tokens", usage=usage),
-            "refusal": ResponseCompleted(finish_reason="content_filter", usage=usage),
-            "pause_turn": ResponseCompleted(finish_reason="unknown", usage=usage),
-        }
-        if self._finish not in reasons:
+        completions = _build_completions_by_stop_reason(usage)
+        if self._stop_reason not in completions:
             raise InvalidWireData("未知 Stop Reason")
-        if self._finish in {"end_turn", "stop_sequence", "tool_use"}:
-            if bool(self._call_ids) != (self._finish == "tool_use"):
+        if self._stop_reason in _TOOL_CONSISTENT_STOP_REASONS:
+            has_tool_calls = bool(self._call_ids)
+            if has_tool_calls != (self._stop_reason == "tool_use"):
                 raise InvalidWireData("结束原因与工具调用不匹配")
+        return [*self._build_final_content_events(), completions[self._stop_reason]]
+
+    def _build_final_content_events(self) -> list[ProviderEvent]:
+        """按块顺序交出正文终值；以`tool_use`结束时同时交出每个工具调用的提案或拒绝。"""
         events: list[ProviderEvent] = []
         for index, block in self._blocks.items():
             if block.type == "text":
                 events.append(TextCompleted(content_id=str(index), text=block.text))
-            elif self._finish == "tool_use":
-                events.append(self._proposal(block))
-        return [*events, reasons[self._finish]]
+            elif self._stop_reason == "tool_use":
+                events.append(_build_tool_call_outcome(block, self._tool_names_by_wire_name))
+        return events
 
-    def _proposal(self, block: Block) -> ToolCallCompleted | ToolCallRejected:
-        """按当前目录与严格JSON分类一次调用；参数不是JSON对象时只拒绝这一次调用（无效果）。"""
-        if block.name not in self._names:
-            return ToolCallRejected(call_id=block.call_id, argument_chars=len(block.arguments))
-        # 无 Delta 的空输入使用起始块明确提供的 {}，不是修复截断 JSON。
-        arguments = json_object_or_none(block.arguments) if block.arguments else {}
-        if arguments is None:
-            return ToolCallRejected(
-                call_id=block.call_id,
-                reason="invalid_arguments_json",
-                argument_chars=len(block.arguments),
-            )
-        return ToolCallCompleted(
-            call_id=block.call_id, tool=self._names[block.name], arguments=arguments
+
+def _build_completions_by_stop_reason(usage: Usage) -> dict[str, ResponseCompleted]:
+    """各已知`stop_reason`对应的终态事件；`end_turn`与`stop_sequence`是正常完成，`pause_turn`记为`unknown`。"""
+    return {
+        "end_turn": ResponseCompleted(usage=usage),
+        "stop_sequence": ResponseCompleted(usage=usage),
+        "tool_use": ResponseCompleted(finish_reason="tool_calls", usage=usage),
+        "max_tokens": ResponseCompleted(finish_reason="max_output_tokens", usage=usage),
+        "refusal": ResponseCompleted(finish_reason="content_filter", usage=usage),
+        "pause_turn": ResponseCompleted(finish_reason="unknown", usage=usage),
+    }
+
+
+def _build_partial_usage(counts: dict[str, int]) -> UsageObservation:
+    """由累计计数构造`partial`用量观测；四项计数齐全时才算出输入Token，否则输入Token为None。"""
+    has_all_counts = all(key in counts for key in _USAGE_COUNT_KEYS)
+    input_tokens = _total_input_tokens(counts) if has_all_counts else None
+    return UsageObservation(
+        completeness="partial",
+        input_tokens=input_tokens,
+        output_tokens=counts.get("output_tokens"),
+        uncached_input_tokens=counts.get("input_tokens"),
+        cache_read_input_tokens=counts.get("cache_read_input_tokens"),
+        cache_creation_input_tokens=counts.get("cache_creation_input_tokens"),
+        reasoning_output_tokens=counts.get("reasoning_output_tokens"),
+    )
+
+
+def _merge_usage_counts(known: dict[str, int], values: dict[str, object]) -> dict[str, int]:
+    """把用量快照`values`里出现的计数合并到已知的累计计数`known`上，返回合并结果，不修改`known`。
+
+    快照可以省略某项计数；出现的计数必须是不小于已知值的整数（累计值只增不减），否则以
+    `InvalidWireData`拒绝。推理Token取自`output_tokens_details.thinking_tokens`。
+    """
+    merged = dict(known)
+    details = values.get("output_tokens_details")
+    reported = {key: values.get(key) for key in _USAGE_COUNT_KEYS}
+    if isinstance(details, dict):
+        reported["reasoning_output_tokens"] = details.get("thinking_tokens")
+    for key, value in reported.items():
+        if value is None:
+            continue
+        if type(value) is not int or value < known.get(key, 0):
+            raise InvalidWireData("Usage 非整数、负数或累计回退")
+        merged[key] = value
+    return merged
+
+
+def _total_input_tokens(counts: dict[str, int]) -> int:
+    """输入Token总数 = 未缓存输入 + 缓存写入 + 缓存读取。
+
+    即四项计数里除`output_tokens`外三项之和。
+    """
+    return sum(counts[key] for key in _USAGE_COUNT_KEYS if key != "output_tokens")
+
+
+def _build_tool_call_outcome(
+    block: Block, tool_names_by_wire_name: dict[str, str]
+) -> ToolCallCompleted | ToolCallRejected:
+    """按当前工具目录与严格JSON把一次调用分为提案或拒绝。
+
+    工具名不在目录里、或参数不是JSON对象时，只拒绝这一次调用（拒绝没有效果），整个响应仍然有效。
+    """
+    if block.name not in tool_names_by_wire_name:
+        return ToolCallRejected(call_id=block.call_id, argument_chars=len(block.arguments))
+    # 无 Delta 的空输入使用起始块明确提供的 {}，不是修复截断 JSON。
+    arguments = json_object_or_none(block.arguments) if block.arguments else {}
+    if arguments is None:
+        return ToolCallRejected(
+            call_id=block.call_id,
+            reason="invalid_arguments_json",
+            argument_chars=len(block.arguments),
         )
+    return ToolCallCompleted(
+        call_id=block.call_id,
+        tool=tool_names_by_wire_name[block.name],
+        arguments=arguments,
+    )
