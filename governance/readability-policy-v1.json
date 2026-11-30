@@ -150,10 +150,6 @@
       "max_lines": 322,
       "max_decision_complexity": 0
     },
-    "harnessix.models._anthropic_mapping:build_request": {
-      "max_lines": 96,
-      "max_decision_complexity": 27
-    },
     "harnessix.models._anthropic_stream:AnthropicStream": {
       "max_lines": 193,
       "max_decision_complexity": 0
@@ -161,10 +157,6 @@
     "harnessix.models._bounded_http:BoundedStream._iterate": {
       "max_lines": 46,
       "max_decision_complexity": 22
-    },
-    "harnessix.models._chat_mapping:build_request": {
-      "max_lines": 80,
-      "max_decision_complexity": 31
     },
     "harnessix.models._chat_stream:ChatStream": {
       "max_lines": 150,

@@ -107,6 +107,31 @@ def wire_directory(request: ModelRequest) -> dict[str, str]:
     return names
 
 
+def callable_aliases(request: ModelRequest, names: dict[str, str]) -> list[str]:
+    """按线上目录顺序列出本步可执行工具的别名；`names`是`wire_directory`返回的别名到原名映射。
+
+    稳定目录下线上目录可以比本步可执行的工具多，目录说明只列出可执行的那些；未设稳定目录时两者相同。
+    """
+    callable_names = {definition.name for definition in request.tools}
+    return [alias for alias, name in names.items() if name in callable_names]
+
+
+def require_tool_support(request: ModelRequest, *, supports_tool_calls: bool) -> None:
+    """Provider不支持工具调用时，请求不能带工具，历史里也不能有工具调用、目录拒绝或工具结果。
+
+    Raises:
+        InvalidModelRequest: 不支持工具调用却有工具或工具历史。
+    """
+    if not supports_tool_calls and (
+        request.tools
+        or any(
+            isinstance(i.content, ToolCallContent | ToolCallRejectionContent | ToolResultContent)
+            for i in request.history
+        )
+    ):
+        raise InvalidModelRequest("当前 Provider 不支持工具调用")
+
+
 def _history_alias(tool: str, aliases: Mapping[str, str]) -> str:
     """历史调用沿用本次目录的别名；目录外的旧工具若与目录别名相同则加后缀，不让旧调用看似指向当前工具。"""
     alias = aliases.get(tool)
