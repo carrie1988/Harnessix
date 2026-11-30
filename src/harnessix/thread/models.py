@@ -14,8 +14,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -636,28 +634,13 @@ class _ThreadForkSnapshotBase(ContractModel):
         """
         if len({item.item_id for item in self.items}) != len(self.items):
             raise ValueError("Fork历史Item身份重复")
-        calls: set[UUID] = set()
-        settled: set[UUID] = set()
-        result_ids: set[UUID] = set()
-        for item in self.items:
-            history_types = (
-                (TextContent, ToolCallContent, ToolResultContent, ToolCallRejectionContent)
-                if self._allow_rejections
-                else (TextContent, ToolCallContent, ToolResultContent)
-            )
-            if item.status != ItemStatus.COMPLETED or not isinstance(item.content, history_types):
-                raise ValueError("Fork只能继承已完成的模型历史Item")
-            if isinstance(item.content, ToolCallContent | ToolCallRejectionContent):
-                if item.content.call_id in calls:
-                    raise ValueError("Fork历史Tool Call身份重复")
-                calls.add(item.content.call_id)
-            elif isinstance(item.content, ToolResultContent):
-                if item.content.call_id not in calls or item.content.call_id in settled:
-                    raise ValueError("Fork历史Tool Result缺少唯一前置调用")
-                settled.add(item.content.call_id)
-                result_ids.add(item.item_id)
-        if calls != settled:
-            raise ValueError("Fork历史不能继承未结算Tool Call")
+        from harnessix.thread.model_invariants import (
+            validate_fork_artifact_owners,
+            validate_fork_call_results,
+            validate_fork_history_digest,
+        )
+
+        result_ids = validate_fork_call_results(self.items, self._allow_rejections)
         if self._allow_rejections:
             from harnessix.domain.errors import KernelError
             from harnessix.thread.tool_rejections import require_closed_rejection_items
@@ -667,30 +650,11 @@ class _ThreadForkSnapshotBase(ContractModel):
             except KernelError:
                 raise ValueError("Fork工具拒绝事实及结果不完整或无效") from None
         decisions = self.tool_result_view_decisions
-        if (
-            len({decision.item_id for decision in decisions}) != len(decisions)
-            or {decision.item_id for decision in decisions} != result_ids
-        ):
+        decision_item_ids = [decision.item_id for decision in decisions]
+        if len(set(decision_item_ids)) != len(decisions) or set(decision_item_ids) != result_ids:
             raise ValueError("Fork历史必须为每个Tool Result冻结唯一模型视图")
-        owner_ids = [owner.artifact_id for owner in self.artifact_owners]
-        referenced_ids = {
-            binding.artifact.artifact_id
-            for decision in decisions
-            for binding in decision.references
-        }
-        if len(set(owner_ids)) != len(owner_ids) or set(owner_ids) != referenced_ids:
-            raise ValueError("Fork历史Artifact所有者必须完整且唯一")
-        encoded = json.dumps(
-            [item.model_dump(mode="json") for item in self.items],
-            ensure_ascii=False,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-        if len(encoded) > 8_388_608:
-            raise ValueError("Fork历史超过8 MiB持久化上限")
-        if hashlib.sha256(encoded).hexdigest() != self.source_history_sha256:
-            raise ValueError("Fork历史摘要与Item不一致")
+        validate_fork_artifact_owners(self.artifact_owners, decisions)
+        validate_fork_history_digest(self.items, self.source_history_sha256)
         return self
 
 
@@ -840,40 +804,17 @@ class Thread(ContractModel):
         Compaction窗口组成线性链且活动窗口是链尾；Thread不能Fork自身；归档记录位于当前序号；
         重试Turn紧跟它的来源Turn，来源以失败、取消或中断结束且没有未知效果的Tool Result。
         """
-        ids: set[UUID] = set()
-        compactions: set[UUID] = set()
-        previous: UUID | None = None
-        for window in self.compaction_windows:
-            if (
-                window.window_id in ids
-                or window.compaction_id in compactions
-                or window.previous_window_id != previous
-            ):
-                raise ValueError("Compaction窗口身份重复或链路不连续")
-            ids.add(window.window_id)
-            compactions.add(window.compaction_id)
-            previous = window.window_id
-        if self.active_compaction_window_id != previous:
-            raise ValueError("活动Compaction窗口必须指向线性链尾")
+        from harnessix.thread.model_invariants import (
+            validate_retry_sources,
+            validate_window_chain,
+        )
+
+        validate_window_chain(self.compaction_windows, self.active_compaction_window_id)
         if self.fork_snapshot is not None and self.fork_snapshot.source_thread_id == self.thread_id:
             raise ValueError("Thread不能Fork自身")
         if self.archive is not None and self.archive.archived_event_sequence != self.sequence:
             raise ValueError("归档记录必须位于Thread当前序号")
-        for index, turn in enumerate(self.turns):
-            if turn.retry_of_turn_id is None:
-                continue
-            if index == 0 or self.turns[index - 1].turn_id != turn.retry_of_turn_id:
-                raise ValueError("Retry来源必须是直接前序Turn")
-            source = self.turns[index - 1]
-            if source.status not in {
-                TurnStatus.FAILED,
-                TurnStatus.CANCELLED,
-                TurnStatus.INTERRUPTED,
-            } or any(
-                isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
-                for item in source.items
-            ):
-                raise ValueError("Retry来源状态或工具效果不安全")
+        validate_retry_sources(self.turns)
         return self
 
 
@@ -1013,20 +954,17 @@ class EventDraft(ContractModel):
     @model_serializer(mode="wrap")
     def serialize_event(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """按schema_version去掉该版本之后才新增的字段，使旧事件的导出符合当时冻结的Schema。"""
+        from harnessix.thread.event_compatibility import (
+            PAYLOAD_FIELDS_BY_VERSION,
+            drop_failure_categories,
+        )
+
         data: dict[str, Any] = handler(self)
-        if self.schema_version < 19 and isinstance(self.payload, TurnStateChanged):
-            data.get("payload", {}).pop("reason", None)
-        if self.schema_version < 18 and isinstance(self.payload, TurnStarted):
-            data.get("payload", {}).pop("execution_mode", None)
-        if self.schema_version < 17 and isinstance(self.payload, TurnStarted):
-            data.get("payload", {}).pop("retry_of_turn_id", None)
-        if self.schema_version < 5 and isinstance(self.payload, ModelUsageObserved):
-            data.get("payload", {}).pop("billing", None)
+        for introduced_in, payload_type, field in PAYLOAD_FIELDS_BY_VERSION:
+            if self.schema_version < introduced_in and isinstance(self.payload, payload_type):
+                data.get("payload", {}).pop(field, None)
         if self.schema_version < 3:
-            payload = data.get("payload", {})
-            for failure in (payload.get("error"), payload.get("content", {}).get("error")):
-                if isinstance(failure, dict):
-                    failure.pop("category", None)
+            drop_failure_categories(data)
         if self.schema_version == 1:
             content = data.get("payload", {}).get("content", {})
             if content.get("kind") == "tool_call":

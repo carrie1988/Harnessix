@@ -120,26 +120,20 @@ def _window_source(thread: Thread, window: CompactionWindow) -> tuple[Item, ...]
     先核对原始历史前缀未变，再按窗口记录的身份取出Item（摘要Item由账本重建），并核对它们的视图
     摘要与大小与窗口一致。
 
+    Args:
+        thread: 当前Thread，提供活跃Turn与Session事实。
+        window: 活动Compaction窗口。
+
+    Returns:
+        窗口Item加上发布后新增的原始Item。
+
     Raises:
         KernelError: `context_compaction_window_source_changed`，原始前缀变化；
             `context_compaction_window_invalid`，窗口与证据不一致。
     """
     raw = history_items(thread)
-    if (
-        len(raw) < window.raw_history_items
-        or raw[window.raw_history_items - 1].item_id != window.raw_history_last_item_id
-        or _digest_ids(raw[: window.raw_history_items]) != window.raw_history_ids_sha256
-    ):
-        raise KernelError("context_compaction_window_source_changed", "活动窗口原历史前缀发生变化")
-    by_id = {item.item_id: item for item in raw}
-    for turn in thread.turns:
-        for record in turn.compactions:
-            if record.status != "summarized" or record.summary is None:
-                continue
-            item = compaction_summary_item(record.summary)
-            if item.item_id in by_id:
-                raise KernelError("context_compaction_window_invalid", "摘要身份与原Item冲突")
-            by_id[item.item_id] = item
+    _require_unchanged_raw_prefix(raw, window)
+    by_id = _items_with_summaries(thread, raw)
     try:
         base = tuple(by_id[item_id] for item_id in window.history_item_ids)
     except KeyError:
@@ -164,6 +158,49 @@ def _window_source(thread: Thread, window: CompactionWindow) -> tuple[Item, ...]
     ):
         raise KernelError("context_compaction_window_invalid", "活动窗口与摘要候选证据不一致")
     return (*base, *raw[window.raw_history_items :])
+
+
+def _require_unchanged_raw_prefix(raw: tuple[Item, ...], window: CompactionWindow) -> None:
+    """窗口发布时的原始历史前缀必须原样仍在：项数够、最后一项相同、全部Item ID的摘要相同。
+
+    Args:
+        raw: 当前的原始模型历史。
+        window: 活动窗口，记录了发布时原始历史的项数、最后一项与ID摘要。
+
+    Raises:
+        KernelError: `context_compaction_window_source_changed`，前缀发生变化。
+    """
+    if (
+        len(raw) < window.raw_history_items
+        or raw[window.raw_history_items - 1].item_id != window.raw_history_last_item_id
+        or _digest_ids(raw[: window.raw_history_items]) != window.raw_history_ids_sha256
+    ):
+        raise KernelError("context_compaction_window_source_changed", "活动窗口原历史前缀发生变化")
+
+
+def _items_with_summaries(thread: Thread, raw: tuple[Item, ...]) -> dict[UUID, Item]:
+    """按Item ID索引原始历史，并加入由各条`summarized`账本记录重建的摘要Item。
+
+    Args:
+        thread: 提供Compaction账本的Thread。
+        raw: 当前的原始模型历史。
+
+    Returns:
+        Item ID到Item的映射。
+
+    Raises:
+        KernelError: `context_compaction_window_invalid`，摘要Item的ID与已有Item相同。
+    """
+    by_id = {item.item_id: item for item in raw}
+    for turn in thread.turns:
+        for record in turn.compactions:
+            if record.status != "summarized" or record.summary is None:
+                continue
+            item = compaction_summary_item(record.summary)
+            if item.item_id in by_id:
+                raise KernelError("context_compaction_window_invalid", "摘要身份与原Item冲突")
+            by_id[item.item_id] = item
+    return by_id
 
 
 def prepare_active_model_history(

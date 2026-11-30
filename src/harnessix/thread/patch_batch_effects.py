@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
+from harnessix.patches.batch_approval_contracts import ManagedPatchBatchPlan
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchOutput
+from harnessix.patches.batch_run_contracts import BatchExecutionResult
 from harnessix.thread.approvals import approval_for, approval_matches
 from harnessix.thread.models import (
     ItemStatus,
@@ -24,6 +26,13 @@ from harnessix.thread.models import (
     Turn,
     TurnStatus,
 )
+from harnessix.thread.reducer_support import require
+
+# 以`execution`来源发布的效果里，成员可以处于的`PatchState`。其余状态（`rejected`与恢复观察的
+# `observed_before`、`observed_after`、`diverged`、`missing`、`unavailable`）不能出现在执行路径上。
+_EXECUTION_MEMBER_STATES = frozenset(
+    {"pending", "approved", "started", "applied", "failed", "uncertain"}
+)
 
 
 def validate_effect(
@@ -31,29 +40,29 @@ def validate_effect(
 ) -> None:
     """校验历史整组Patch结果：效果证据、完整批准、终止运行、结论与公开摘要彼此一致。
 
+    依次检查：
+    1. 私有效果仍符合合同，且结果不同时带单文件效果。
+    2. 当前调用有已完成、已决定且仍与调用匹配的整组审批；效果的Workspace、批次、请求与审批指纹都
+       与审批计划相同。
+    3. 不是恢复路径时，效果只能在`EXECUTING_TOOLS`发布。
+    4. 带运行事实时，运行已结束、属于同一批次与审批，成员顺序与计划相同，且审批是批准；执行路径
+       不能带恢复观察（见`_require_execution_matches`）。
+    5. 结果结论由汇总效果决定：`applied`对应`succeeded`，`unknown`对应`unknown`，其余对应`failed`；
+       没有运行事实时汇总效果按`not_applied`计。
+    6. 有公开输出时，它与私有证据一致（见`_require_public_output_matches`）。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+        content: 带整组效果证据的Tool Result内容。
+
     Raises:
         KernelError: `invalid_event`，任一处不一致或私有效果、公开输出不符合合同。
     """
-    from harnessix.thread.reducer import require
-
-    effect = content.patch_batch
-    assert effect is not None
-    try:
-        effect = PatchBatchEffect.model_validate_json(effect.model_dump_json())
-    except ValidationError:
-        raise KernelError("invalid_event", "整组私有效果契约损坏") from None
+    effect = _copy_effect(content)
     require(content.patch is None, "整组证据不能混入单文件效果")
-    item = approval_for(turn, call)
-    require(
-        item is not None
-        and item.status == ItemStatus.COMPLETED
-        and isinstance(item.content, PatchBatchApprovalRequestContent)
-        and item.content.decision is not None
-        and approval_matches(thread, turn, call, item.content),
-        "整组效果缺少当前调用的完整持久批准",
-    )
-    assert item is not None and isinstance(item.content, PatchBatchApprovalRequestContent)
-    request = item.content
+    request = _require_batch_approval(thread, turn, call)
     plan, backend = request.plan, request.plan.backend
     require(
         (effect.workspace_id, effect.batch_id, effect.request_id, effect.approval_fingerprint)
@@ -66,57 +75,159 @@ def validate_effect(
     )
     execution = effect.execution
     if execution is not None:
-        require(
-            execution.run.phase == "finished"
-            and execution.run.workspace_id == backend.workspace_id
-            and execution.run.batch_id == backend.batch_id
-            and execution.run.approval_fingerprint == backend.approval_fingerprint
-            and tuple(m.plan_id for m in execution.members)
-            == tuple(m.plan_id for m in backend.members),
-            "整组运行或有序成员与完整批准不一致",
-        )
-        require(
-            request.decision is not None and request.decision.outcome == ApprovalOutcome.APPROVED,
-            "未批准组不能带执行事实",
-        )
-        if effect.origin == "execution":
-            require(
-                execution.run.stop_reason != "interrupted"
-                and all(
-                    m.state in {"pending", "approved", "started", "applied", "failed", "uncertain"}
-                    for m in execution.members
-                ),
-                "执行不能伪造恢复观察",
-            )
+        _require_execution_matches(effect, execution, request)
     aggregate = execution.effect if execution else "not_applied"
-    expected = (
-        "succeeded" if aggregate == "applied" else "unknown" if aggregate == "unknown" else "failed"
-    )
-    require(content.outcome == expected, "整组结果与私有效果不一致")
+    require(content.outcome == _outcome_for_aggregate(aggregate), "整组结果与私有效果不一致")
     if content.output is not None:
-        try:
-            output = ManagedPatchBatchOutput.model_validate_json(
-                json.dumps(content.output, allow_nan=False)
-            )
-        except (ValidationError, ValueError, TypeError):
-            raise KernelError("invalid_event", "整组公开输出不符合契约") from None
+        _require_public_output_matches(content.output, aggregate, execution, backend)
+
+
+def _copy_effect(content: ToolResultContent) -> PatchBatchEffect:
+    """按合同重新校验并复制结果里的整组私有效果。
+
+    Args:
+        content: 带整组效果证据的Tool Result内容。
+
+    Returns:
+        重新校验后的整组效果副本。
+
+    Raises:
+        KernelError: `invalid_event`，私有效果不再符合合同。
+    """
+    effect = content.patch_batch
+    assert effect is not None
+    try:
+        return PatchBatchEffect.model_validate_json(effect.model_dump_json())
+    except ValidationError:
+        raise KernelError("invalid_event", "整组私有效果契约损坏") from None
+
+
+def _require_batch_approval(
+    thread: Thread, turn: Turn, call: ToolCallContent
+) -> PatchBatchApprovalRequestContent:
+    """返回当前调用已完成、已决定且仍与调用匹配的整组审批请求。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+
+    Returns:
+        整组审批请求内容。
+
+    Raises:
+        KernelError: `invalid_event`，没有这样的审批。
+    """
+    item = approval_for(turn, call)
+    require(
+        item is not None
+        and item.status == ItemStatus.COMPLETED
+        and isinstance(item.content, PatchBatchApprovalRequestContent)
+        and item.content.decision is not None
+        and approval_matches(thread, turn, call, item.content),
+        "整组效果缺少当前调用的完整持久批准",
+    )
+    assert item is not None and isinstance(item.content, PatchBatchApprovalRequestContent)
+    return item.content
+
+
+def _require_execution_matches(
+    effect: PatchBatchEffect,
+    execution: BatchExecutionResult,
+    request: PatchBatchApprovalRequestContent,
+) -> None:
+    """运行事实必须属于这次批准的批次：运行已结束，Workspace、批次与审批指纹相同，成员顺序与计划
+    相同，审批结论是批准；执行路径发布的运行没有被中断，成员也不处于恢复观察才有的状态。
+
+    Args:
+        effect: 整组效果证据。
+        execution: 效果里的运行事实。
+        request: 整组审批请求内容。
+
+    Raises:
+        KernelError: `invalid_event`，任一项不一致。
+    """
+    backend = request.plan.backend
+    run = execution.run
+    require(
+        run.phase == "finished"
+        and run.workspace_id == backend.workspace_id
+        and run.batch_id == backend.batch_id
+        and run.approval_fingerprint == backend.approval_fingerprint
+        and tuple(m.plan_id for m in execution.members)
+        == tuple(m.plan_id for m in backend.members),
+        "整组运行或有序成员与完整批准不一致",
+    )
+    require(
+        request.decision is not None and request.decision.outcome == ApprovalOutcome.APPROVED,
+        "未批准组不能带执行事实",
+    )
+    if effect.origin == "execution":
         require(
-            output.effect == aggregate
-            and output.phase == (execution.run.phase if execution else "not_started")
-            and output.stop_reason == (execution.run.stop_reason if execution else None)
-            and len(output.files) == len(backend.members),
-            "整组公开摘要与私有证据不一致",
+            run.stop_reason != "interrupted"
+            and all(m.state in _EXECUTION_MEMBER_STATES for m in execution.members),
+            "执行不能伪造恢复观察",
         )
-        for index, (file, manifest) in enumerate(
-            zip(output.files, backend.manifest.files, strict=True)
-        ):
-            require(
-                (file.path, file.before_sha256, file.after_sha256, file.state)
-                == (
-                    manifest.path,
-                    manifest.before_sha256,
-                    manifest.after_sha256,
-                    execution.members[index].state if execution else "pending",
-                ),
-                "整组公开成员与完整计划不一致",
-            )
+
+
+def _outcome_for_aggregate(aggregate: str) -> str:
+    """汇总效果对应的结果结论：`applied`为`succeeded`，`unknown`为`unknown`，其余为`failed`。
+
+    Args:
+        aggregate: 汇总效果：`applied`、`unknown`、`not_applied`等。
+
+    Returns:
+        对应的Tool Result结论。
+    """
+    if aggregate == "applied":
+        return "succeeded"
+    if aggregate == "unknown":
+        return "unknown"
+    return "failed"
+
+
+def _require_public_output_matches(
+    output_value: JsonValue,
+    aggregate: str,
+    execution: BatchExecutionResult | None,
+    backend: ManagedPatchBatchPlan,
+) -> None:
+    """公开输出必须符合合同，且汇总效果、阶段、停止原因与逐个文件都与私有证据一致。
+
+    没有运行事实时，阶段按`not_started`、停止原因按None、每个文件的状态按`pending`比较。
+
+    Args:
+        output_value: 结果的公开输出。
+        aggregate: 汇总效果。
+        execution: 运行事实；None表示没有运行。
+        backend: 审批计划里的整组计划。
+
+    Raises:
+        KernelError: `invalid_event`，输出不符合合同或与私有证据不一致。
+    """
+    try:
+        output = ManagedPatchBatchOutput.model_validate_json(
+            json.dumps(output_value, allow_nan=False)
+        )
+    except (ValidationError, ValueError, TypeError):
+        raise KernelError("invalid_event", "整组公开输出不符合契约") from None
+    require(
+        output.effect == aggregate
+        and output.phase == (execution.run.phase if execution else "not_started")
+        and output.stop_reason == (execution.run.stop_reason if execution else None)
+        and len(output.files) == len(backend.members),
+        "整组公开摘要与私有证据不一致",
+    )
+    for index, (file, manifest) in enumerate(
+        zip(output.files, backend.manifest.files, strict=True)
+    ):
+        require(
+            (file.path, file.before_sha256, file.after_sha256, file.state)
+            == (
+                manifest.path,
+                manifest.before_sha256,
+                manifest.after_sha256,
+                execution.members[index].state if execution else "pending",
+            ),
+            "整组公开成员与完整计划不一致",
+        )

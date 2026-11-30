@@ -115,6 +115,12 @@ def _create_thread(event: AgentEvent) -> Thread:
     """归约首事件：序号为 1、不绑定Turn的ThreadCreated或ThreadForked创建空Thread。
 
     ThreadForked的快照写入`fork_snapshot`。
+
+    Args:
+        event: 序号为 1 的首事件。
+
+    Returns:
+        新建的空Thread。
     """
     payload = event.payload
     require(event.sequence == 1, "首事件 sequence 必须为 1")
@@ -132,7 +138,16 @@ def _create_thread(event: AgentEvent) -> Thread:
 
 
 def _archive_thread(thread: Thread, event: AgentEvent, payload: ThreadArchived) -> Thread:
-    """归约ThreadArchived：不绑定Turn、尚未归档且没有活跃Turn时写入归档记录。"""
+    """归约ThreadArchived：不绑定Turn、尚未归档且没有活跃Turn时写入归档记录。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        payload: 归档载荷。
+
+    Returns:
+        带归档记录的Thread。
+    """
     require(event.turn_id is None, "归档事件不能绑定Turn")
     require(thread.archive is None, "Thread已经归档")
     require(thread.active_turn_id is None, "活跃Turn结束前不能归档Thread")
@@ -150,7 +165,17 @@ def _archive_thread(thread: Thread, event: AgentEvent, payload: ThreadArchived) 
 
 
 def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnStarted) -> Turn:
-    """归约TurnStarted：Thread没有活跃Turn、Turn ID与`request_id`都未被已有Turn占用时新建Turn。"""
+    """归约TurnStarted：Thread没有活跃Turn、Turn ID与`request_id`都未被已有Turn占用时新建Turn。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        turn_id: 事件绑定的Turn ID。
+        payload: TurnStarted载荷。
+
+    Returns:
+        新建的Turn。
+    """
     require(thread.active_turn_id is None, "同一 Thread 已存在活跃 Turn")
     require(all(t.turn_id != turn_id for t in thread.turns), "Turn ID 已存在")
     require(
@@ -174,6 +199,11 @@ def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnS
 def _require_retry_source(thread: Thread, event: AgentEvent, payload: TurnStarted) -> None:
     """检查Turn Retry的来源（v17起）：只能重试最新的Turn，它以`_RETRYABLE_TURN_STATUSES`之一结束，
     且没有留下效果未知的工具结果。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        payload: 带重试来源的TurnStarted载荷。
     """
     require(event.schema_version >= 17, "Turn Retry来源需要Agent Event v17")
     require(bool(thread.turns), "Turn Retry来源不存在")
@@ -193,6 +223,11 @@ def _apply_to_active_turn(
 
     Returns:
         更新后的Turn，以及需要同时写回Thread的字段（只有发布活动窗口时非空）。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        turn_id: 事件绑定的Turn ID。
     """
     payload = event.payload
     require(thread.active_turn_id == event.turn_id, "不能修改非活跃 Turn")
@@ -220,6 +255,14 @@ def _reduce_turn_payload(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
     """按载荷类型把事件交给对应的Turn级归约函数，返回更新后的Turn；未列出的载荷类型不改变Turn。
 
     Thread范围内的ID唯一性（Item ID、模型尝试ID）在这里检查，因为各归约函数只看得到当前Turn。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+
+    Returns:
+        更新后的Turn。
     """
     payload = event.payload
     if isinstance(payload, TurnStateChanged):
@@ -250,7 +293,15 @@ def _reduce_turn_payload(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
 
 
 def _is_item_id_unused(thread: Thread, item_id: UUID) -> bool:
-    """`item_id`既不在模型历史（含Fork继承的Item）里，也不在本Thread任何Turn的Item里。"""
+    """`item_id`既不在模型历史（含Fork继承的Item）里，也不在本Thread任何Turn的Item里。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        item_id: 新Item的ID。
+
+    Returns:
+        ID没有被用过时为True。
+    """
     return all(item.item_id != item_id for item in history_items(thread)) and all(
         item.item_id != item_id for turn_in_thread in thread.turns for item in turn_in_thread.items
     )
@@ -261,6 +312,13 @@ def _record_usage(turn: Turn, payload: UsageRecorded) -> Turn:
 
     步骤有模型尝试时，用量已在尝试观测时逐次计入Turn，这里只核对它与最后一次（成功的）尝试一致；
     步骤没有尝试记录时，直接把响应用量加到Turn上。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        payload: UsageRecorded载荷。
+
+    Returns:
+        记下响应用量的Turn。
     """
     require(turn.status == TurnStatus.CALLING_MODEL, "用量只能在模型步骤内记录")
     require(payload.step == turn.model_steps, "用量不属于当前模型步骤")

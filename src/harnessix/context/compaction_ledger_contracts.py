@@ -49,76 +49,142 @@ class CompactionRecord(ContractModel):
 
     @model_validator(mode="after")
     def coherent_state(self) -> Self:
-        """校验阶段与各字段一致，任一不满足即校验失败。
+        """校验记录的阶段与各字段一致，任一项不满足即以`ValueError`使校验失败。
 
-        开放阶段没有结束时间与序号；planned没有尝试，sampling必须有；summarized必须有成功请求、摘要
-        与候选证据，其余状态不能有候选；失败类状态必须有失败事实；计划、请求与结束的时间和序号依次
-        排列；尝试绑定目标步骤且索引为1。
+        Compaction记录的状态机（推进规则见`thread.compaction_reducer`）：
+        `planned` → `sampling`（发起摘要请求）→ `summarized`；任何开放阶段（`planned`、
+        `sampling`）都可以转入`failed`、`cancelled`或`interrupted`，所以拒绝也可以发生在发起请求之前。
+
+        检查分三组，按以下顺序进行：
+        1. 尝试绑定：有尝试时，它属于计划的目标模型步骤且索引为 1（每次Compaction只允许一次请求）。
+        2. 时间线（`_validate_timeline`）：开放阶段没有结束时间与结束序号；计划事件紧跟来源快照；
+           计划、请求开始、请求结束与记录结束的时间和序号依次排列。
+        3. 阶段内容（`_validate_phase_contents`）：各阶段必须有、或不能有的尝试、摘要、候选与
+           失败事实。
         """
         if self.attempt is not None and (
             self.attempt.step != self.plan.model_step or self.attempt.index != 1
         ):
             raise ValueError("摘要尝试必须绑定计划目标步骤且索引为1")
-        if (self.status in COMPACTION_OPEN) != (self.finished_at is None):
-            raise ValueError("压缩运行阶段与结束时间不一致")
-        if (self.status in COMPACTION_OPEN) != (self.finished_event_sequence is None):
-            raise ValueError("压缩运行阶段与结束事件序号不一致")
-        if self.created_event_sequence != self.plan.source_event_sequence + 1:
-            raise ValueError("压缩计划事件没有紧邻来源快照")
-        if (
-            self.finished_event_sequence is not None
-            and self.finished_event_sequence <= self.created_event_sequence
-        ):
-            raise ValueError("压缩结束事件序号不晚于计划")
-        if self.finished_at is not None and self.finished_at < self.created_at:
-            raise ValueError("压缩结束时间早于计划")
-        if self.attempt is not None and (
-            self.attempt.started_at < self.created_at
-            or (
-                self.attempt.finished_at is not None
-                and (
-                    self.attempt.finished_at < self.attempt.started_at
-                    or (
-                        self.finished_at is not None and self.finished_at < self.attempt.finished_at
-                    )
-                )
-            )
-        ):
-            raise ValueError("摘要请求时间不属于压缩运行")
-        if self.status == "planned" and self.attempt is not None:
-            raise ValueError("未采样计划不可预置尝试")
-        if self.status == "sampling" and self.attempt is None:
-            raise ValueError("摘要采样缺少尝试")
-        if self.status not in COMPACTION_OPEN and self.attempt is not None:
-            if self.attempt.status == "running":
-                raise ValueError("压缩终态之前必须结算请求")
-        if self.status == "summarized":
-            if (
-                self.attempt is None
-                or self.attempt.status != "completed"
-                or self.summary is None
-                or self.summary.compaction_id != self.plan.compaction_id
-                or self.candidate_history_sha256 is None
-                or self.candidate_history_tokens is None
-                or self.failure is not None
-            ):
-                raise ValueError("已生成摘要缺少成功请求和候选证据")
-        elif any(
-            value is not None
-            for value in (
-                self.summary,
-                self.candidate_history_sha256,
-                self.candidate_history_tokens,
-            )
-        ):
-            raise ValueError("非摘要完成状态不可预置候选")
-        if (self.status in {"failed", "cancelled", "interrupted"}) != (self.failure is not None):
-            raise ValueError("压缩失败阶段缺少一致的失败事实")
-        if self.unaccounted_request_possible and (
-            self.status not in {"failed", "interrupted"} or self.attempt is not None
-        ):
-            raise ValueError("未记账请求风险只能绑定无Attempt的失败或中断压缩")
+        _validate_timeline(self)
+        _validate_phase_contents(self)
         return self
+
+
+def _validate_timeline(record: CompactionRecord) -> None:
+    """校验记录的结束标记、事件序号与时间先后。
+
+    - 开放阶段当且仅当没有`finished_at`，也当且仅当没有`finished_event_sequence`。
+    - `created_event_sequence`等于计划来源事件序号加 1：计划事件必须紧跟它所依据的Session快照。
+    - 结束事件序号晚于计划事件序号；结束时间不早于计划时间。
+    - 有尝试时：请求开始不早于计划；请求结束不早于请求开始，也不晚于记录结束。
+
+    Args:
+        record: 待校验的Compaction记录。
+    """
+    is_open = record.status in COMPACTION_OPEN
+    if is_open != (record.finished_at is None):
+        raise ValueError("压缩运行阶段与结束时间不一致")
+    if is_open != (record.finished_event_sequence is None):
+        raise ValueError("压缩运行阶段与结束事件序号不一致")
+    if record.created_event_sequence != record.plan.source_event_sequence + 1:
+        raise ValueError("压缩计划事件没有紧邻来源快照")
+    if (
+        record.finished_event_sequence is not None
+        and record.finished_event_sequence <= record.created_event_sequence
+    ):
+        raise ValueError("压缩结束事件序号不晚于计划")
+    if record.finished_at is not None and record.finished_at < record.created_at:
+        raise ValueError("压缩结束时间早于计划")
+    if record.attempt is not None and not _is_attempt_within_record(record, record.attempt):
+        raise ValueError("摘要请求时间不属于压缩运行")
+
+
+def _is_attempt_within_record(record: CompactionRecord, attempt: ModelAttempt) -> bool:
+    """摘要请求的开始不早于计划；已结束时，结束不早于开始，且不晚于记录结束（记录已结束时）。
+
+    Args:
+        record: Compaction记录。
+        attempt: 记录里的摘要请求尝试。
+
+    Returns:
+        时间区间满足要求时为True。
+    """
+    if attempt.started_at < record.created_at:
+        return False
+    if attempt.finished_at is None:
+        return True
+    if attempt.finished_at < attempt.started_at:
+        return False
+    return record.finished_at is None or record.finished_at >= attempt.finished_at
+
+
+def _validate_phase_contents(record: CompactionRecord) -> None:
+    """校验各阶段必须有或不能有的字段：先查尝试（`_validate_attempt_phase`），再查结果字段。
+
+    - `summarized`必须有成功结束的尝试、属于本次Compaction的摘要与候选的摘要和大小，且没有失败事实；
+      其他状态都不能带摘要或候选。
+    - `failed`、`cancelled`、`interrupted`当且仅当带失败事实。
+    - `unaccounted_request_possible`只能出现在没有尝试记录的`failed`或`interrupted`记录上。
+
+    Args:
+        record: 待校验的Compaction记录。
+    """
+    _validate_attempt_phase(record)
+    if record.status == "summarized":
+        if not _has_summary_evidence(record):
+            raise ValueError("已生成摘要缺少成功请求和候选证据")
+    elif any(
+        value is not None
+        for value in (
+            record.summary,
+            record.candidate_history_sha256,
+            record.candidate_history_tokens,
+        )
+    ):
+        raise ValueError("非摘要完成状态不可预置候选")
+    if (record.status in {"failed", "cancelled", "interrupted"}) != (record.failure is not None):
+        raise ValueError("压缩失败阶段缺少一致的失败事实")
+    if record.unaccounted_request_possible and (
+        record.status not in {"failed", "interrupted"} or record.attempt is not None
+    ):
+        raise ValueError("未记账请求风险只能绑定无Attempt的失败或中断压缩")
+
+
+def _validate_attempt_phase(record: CompactionRecord) -> None:
+    """`planned`没有尝试，`sampling`必须有尝试；记录进入终态时尝试不能仍在`running`。
+
+    Args:
+        record: 待校验的Compaction记录。
+    """
+    if record.status == "planned" and record.attempt is not None:
+        raise ValueError("未采样计划不可预置尝试")
+    if record.status == "sampling" and record.attempt is None:
+        raise ValueError("摘要采样缺少尝试")
+    is_open = record.status in COMPACTION_OPEN
+    if not is_open and record.attempt is not None and record.attempt.status == "running":
+        raise ValueError("压缩终态之前必须结算请求")
+
+
+def _has_summary_evidence(record: CompactionRecord) -> bool:
+    """`summarized`记录是否带齐证据：尝试已成功结束，摘要属于本次Compaction，候选摘要和大小都在，
+    且没有失败事实。
+
+    Args:
+        record: 状态为`summarized`的记录。
+
+    Returns:
+        证据齐全时为True。
+    """
+    return (
+        record.attempt is not None
+        and record.attempt.status == "completed"
+        and record.summary is not None
+        and record.summary.compaction_id == record.plan.compaction_id
+        and record.candidate_history_sha256 is not None
+        and record.candidate_history_tokens is not None
+        and record.failure is None
+    )
 
 
 # 规划一次Compaction：计划与随之新冻结的Tool Result视图决定。事件序号必须紧跟计划的来源事件序号。

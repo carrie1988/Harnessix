@@ -52,36 +52,73 @@ from harnessix.thread.models import Item
 
 
 def _failure(error: Exception) -> ResponseFailed:
-    """把异常归一为Provider中立的失败分类；无法识别的异常按invalid_provider_output处理。"""
+    """把异常归一为Provider中立的失败分类；无法识别的异常按invalid_provider_output处理。
+
+    顺序：请求映射失败 → 服务端拒绝生成 → 按SDK错误码归类（`_error_code_failure`）→ 按HTTP状态
+    归类（`_status_failure`）→ 连接与超时 → 其他SDK错误 → 其他异常。
+
+    Args:
+        error: 一次流式尝试抛出的异常。
+
+    Returns:
+        对应的失败事件；只有连接、超时、限流与服务端内部错误标为可重试。
+    """
     if isinstance(error, InvalidModelRequest):
         return ResponseFailed(code="invalid_request")
     if isinstance(error, ContentRefused):
         return ResponseFailed(code="content_policy")
     if isinstance(error, APIError):
-        if isinstance(error.__cause__, InvalidWireData):
-            return ResponseFailed(code="invalid_provider_output")
-        if error.code in ("insufficient_quota", "quota_exceeded"):
-            return ResponseFailed(code="quota")
-        if error.code == "context_length_exceeded":
-            return ResponseFailed(code="context_overflow")
-        if error.code in ("content_policy_violation", "content_filter"):
-            return ResponseFailed(code="content_policy")
+        by_code = _error_code_failure(error)
+        if by_code is not None:
+            return by_code
     if isinstance(error, APIStatusError):
-        status = error.status_code
-        if status in (401, 403):
-            return ResponseFailed(code="authentication")
-        if status == 429:
-            return ResponseFailed(code="rate_limit", retryable=True)
-        if status >= 500:
-            return ResponseFailed(code="provider_internal", retryable=True)
-        if status in (408, 409):
-            return ResponseFailed(code="transport", retryable=True)
-        return ResponseFailed(code="invalid_request")
+        return _status_failure(error.status_code)
     if isinstance(error, APIConnectionError | httpx.TransportError | TimeoutError):
         return ResponseFailed(code="transport", retryable=True)
     if isinstance(error, APIError):
         return ResponseFailed(code="provider_internal", retryable=True)
     return ResponseFailed(code="invalid_provider_output")
+
+
+def _error_code_failure(error: APIError) -> ResponseFailed | None:
+    """按SDK错误的成因与错误码归类；无法据此归类时返回None，交给后续规则。
+
+    Args:
+        error: SDK错误。
+
+    Returns:
+        线上数据不符合协议时为`invalid_provider_output`；错误码表示配额、上下文超长或内容策略时为
+        对应分类；其他情况为None。
+    """
+    if isinstance(error.__cause__, InvalidWireData):
+        return ResponseFailed(code="invalid_provider_output")
+    if error.code in ("insufficient_quota", "quota_exceeded"):
+        return ResponseFailed(code="quota")
+    if error.code == "context_length_exceeded":
+        return ResponseFailed(code="context_overflow")
+    if error.code in ("content_policy_violation", "content_filter"):
+        return ResponseFailed(code="content_policy")
+    return None
+
+
+def _status_failure(status: int) -> ResponseFailed:
+    """按HTTP状态码归类：401/403认证，429限流，5xx服务端内部错误，408/409传输，其余请求无效。
+
+    Args:
+        status: SDK错误携带的HTTP状态码。
+
+    Returns:
+        对应的失败事件；限流、5xx与408/409标为可重试。
+    """
+    if status in (401, 403):
+        return ResponseFailed(code="authentication")
+    if status == 429:
+        return ResponseFailed(code="rate_limit", retryable=True)
+    if status >= 500:
+        return ResponseFailed(code="provider_internal", retryable=True)
+    if status in (408, 409):
+        return ResponseFailed(code="transport", retryable=True)
+    return ResponseFailed(code="invalid_request")
 
 
 def _silence(config: OpenAIChatConfig, deadline: float, state: ChatStream) -> StreamSilence:

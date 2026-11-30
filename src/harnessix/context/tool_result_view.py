@@ -356,7 +356,23 @@ def _apply_decision(
     decision: ToolResultViewDecision,
     policy: ToolResultViewPolicy,
 ) -> tuple[ToolResultViewDecision, ToolResultContent]:
-    """对结果Item完整核对一条冻结决定，返回重新校验后的决定与视图正文。"""
+    """对结果Item完整核对一条冻结决定，返回重新校验后的决定与视图正文。
+
+    依次核对：决定绑定的Item、调用、来源摘要与字节数、Artifact绑定都与结果事实相同；引用策略只替换
+    已归档的字段；视图不超过当前上限，字节数与摘要都与决定记录的相同。
+
+    Args:
+        item: Tool Result Item。
+        call: 结果对应的调用或目录拒绝。
+        decision: 冻结的视图决定。
+        policy: 当前视图策略。
+
+    Returns:
+        (重新校验后的决定, 视图正文)。
+
+    Raises:
+        KernelError: `context_tool_result_decision_mismatch`，任一项不一致。
+    """
     assert isinstance(item.content, ToolResultContent)
     content = item.content
     source = _canonical(_public_result(content))
@@ -375,20 +391,7 @@ def _apply_decision(
         )
     view = _decided_content(content, decision)
     if decision.strategy == "artifact_reference":
-        assert isinstance(content.output, dict)
-        metadata, omitted_field = _preview_metadata(content.output.get("preview"))
-        assert isinstance(view.output, dict)
-        omission = view.output["model_view"]
-        if (
-            content.patch is not None
-            or content.patch_batch is not None
-            or content.process is not None
-            or set(content.output) != {"preview", "artifact"}
-            or view.output["preview"] != metadata
-            or not isinstance(omission, dict)
-            or omission["omitted_field"] != omitted_field
-        ):
-            raise KernelError("context_tool_result_decision_mismatch", "替换决定改变了未归档字段")
+        _require_reference_keeps_unarchived_fields(content, view)
     encoded = _canonical(_public_result(view))
     if (
         len(encoded) > policy.max_inline_utf8_bytes
@@ -402,7 +405,46 @@ def _apply_decision(
     return decision, view
 
 
+def _require_reference_keeps_unarchived_fields(
+    content: ToolResultContent, view: ToolResultContent
+) -> None:
+    """引用策略只能替换已归档的输出：原结果没有效果证据，输出恰好是`preview`与`artifact`两项，
+    视图保留的预览元数据与省略字段都与原输出推出的相同。
+
+    Args:
+        content: 原Tool Result内容。
+        view: 按引用策略生成的视图正文。
+
+    Raises:
+        KernelError: `context_tool_result_decision_mismatch`。
+    """
+    assert isinstance(content.output, dict)
+    metadata, omitted_field = _preview_metadata(content.output.get("preview"))
+    assert isinstance(view.output, dict)
+    omission = view.output["model_view"]
+    has_effect_evidence = (
+        content.patch is not None or content.patch_batch is not None or content.process is not None
+    )
+    if (
+        has_effect_evidence
+        or set(content.output) != {"preview", "artifact"}
+        or view.output["preview"] != metadata
+        or not isinstance(omission, dict)
+        or omission["omitted_field"] != omitted_field
+    ):
+        raise KernelError("context_tool_result_decision_mismatch", "替换决定改变了未归档字段")
+
+
 def _source_facts(item: Item, fingerprint: bytes | None) -> SourceFacts:
+    """返回Item的历史文档UTF-8字节数与规范JSON；按内容指纹在进程内缓存。
+
+    Args:
+        item: 历史Item。
+        fingerprint: Item的内容指纹；None表示不缓存。
+
+    Returns:
+        文档字节数与规范JSON。
+    """
     return _MEMO.recall(
         memo_key("source", fingerprint),
         lambda: SourceFacts(
@@ -412,6 +454,15 @@ def _source_facts(item: Item, fingerprint: bytes | None) -> SourceFacts:
 
 
 def _view_item(item: Item, view: ToolResultContent) -> tuple[Item, bytes]:
+    """把视图正文放进原Item的独立副本，返回视图Item与它的规范JSON。
+
+    Args:
+        item: 原Item。
+        view: 视图正文。
+
+    Returns:
+        (视图Item, 视图Item的规范JSON)。
+    """
     prepared = item.model_copy(deep=True, update={"content": view})
     return prepared, _canonical(prepared.model_dump(mode="json"))
 
@@ -522,6 +573,17 @@ def prepare_model_history_items(
     """准备显式活动历史；调用方必须证明被省略的旧事实来自已发布窗口。detached为False时未改写的
     视图Item就是传入的Item本身，只供读完即弃的核对使用：不得修改、保留或交给模型请求。
 
+    步骤：
+    1. 核对历史的项数与字节上限，算出各Item的内容指纹与规范JSON（`_bounded_sources`）。
+    2. 收集Thread里已冻结的决定（含Fork继承的决定）与随事件提交的新决定，两者都不能重复。
+    3. 逐个Item准备视图（`_HistoryViewAssembler`）：非结果Item原样进入视图；每个结果必须有唯一的
+       前置调用，已有决定时按决定核对并给出视图，没有决定时新建（`decisions`为None）或取用随事件
+       提交的那一条。
+    4. 随事件提交的决定必须全部用上；`require_all_prior_decisions`为真时，已冻结的决定必须全部属于
+       `source_history`。
+    5. 汇总检查记录：结果数、各策略的结果数、Artifact绑定数、视图前后的Tool Result字节数，以及来源
+       历史、视图历史与所用决定的摘要。
+
     Args:
         thread: 提供已冻结决定、Fork继承信息与旧Turn判定的Thread。
         source_history: 要准备的历史，例如窗口来源或Fork边界之前的历史。
@@ -532,12 +594,55 @@ def prepare_model_history_items(
         require_all_prior_decisions: 是否要求Thread里已有的决定全部属于source_history。
         detached: 见上文。
 
+    Returns:
+        视图历史、检查记录、本次新建的决定与Artifact引用。
+
     Raises:
         KernelError: `empty_transcript`，历史为空；`context_budget_exceeded`，超过8192项或8 MiB；
             `context_tool_result_decision_mismatch`，决定与事实不符、重复或引用未知Item；以及新建
             替换时的`context_tool_result_*`错误。
     """
     fingerprints, facts = _bounded_sources(source_history)
+    decisions_by_item = _prior_decisions_by_item(thread)
+    legacy_ids = _legacy_item_ids(thread)
+    supplied = _supplied_decisions_by_item(decisions, decisions_by_item)
+    assembler = _HistoryViewAssembler(
+        policy,
+        decisions_by_item,
+        supplied,
+        legacy_ids,
+        is_creating_decisions=decisions is None,
+        detached=detached,
+    )
+    for item, mark, fact in zip(source_history, fingerprints, facts, strict=True):
+        assembler.add(item, mark, fact)
+    # `_supplied_decision`每取用一条就从`supplied`里删掉它；剩下的是没有对应结果的多余决定。
+    if supplied or (
+        require_all_prior_decisions
+        and not set(decisions_by_item).issubset({i.item_id for i in source_history})
+    ):
+        raise KernelError("context_tool_result_decision_mismatch", "模型视图决定引用未知Item")
+    references = _references(thread, assembler.used)
+    return PreparedModelHistory(
+        history=tuple(assembler.prepared),
+        inspection=_build_inspection(assembler, model_step, source_history, facts, references),
+        new_decisions=tuple(assembler.created),
+        references=references,
+    )
+
+
+def _prior_decisions_by_item(thread: Thread) -> dict[UUID, ToolResultViewDecision]:
+    """按结果Item ID索引Thread里已冻结的决定：先是Fork继承的决定，再是各Turn的决定。
+
+    Args:
+        thread: 当前Thread，提供活跃Turn与Session事实。
+
+    Returns:
+        结果Item ID到决定的映射。
+
+    Raises:
+        KernelError: `context_tool_result_decision_mismatch`，同一结果Item有多条决定。
+    """
     prior = [
         *(thread.fork_snapshot.tool_result_view_decisions if thread.fork_snapshot else ()),
         *(decision for turn in thread.turns for decision in turn.tool_result_view_decisions),
@@ -547,70 +652,211 @@ def prepare_model_history_items(
         raise KernelError(
             "context_tool_result_decision_mismatch", "Tool Result模型视图决定身份重复"
         )
-    legacy_ids = {
+    return decisions_by_item
+
+
+def _legacy_item_ids(thread: Thread) -> set[UUID]:
+    """旧Turn里全部Item的ID：已经调用过模型（`model_steps`大于 0）却没有任何模型历史检查记录的Turn。
+
+    这些Turn的结果模型已经看过原文，`_new_decision`与`_supplied_decision`只允许它们取`inline`策略。
+
+    Args:
+        thread: 当前Thread，提供活跃Turn与Session事实。
+
+    Returns:
+        旧Turn里全部Item的ID。
+    """
+    return {
         item.item_id
         for turn in thread.turns
         if turn.model_steps > 0 and not turn.model_history_inspections
         for item in turn.items
     }
+
+
+def _supplied_decisions_by_item(
+    decisions: tuple[ToolResultViewDecision, ...] | None,
+    decisions_by_item: dict[UUID, ToolResultViewDecision],
+) -> dict[UUID, ToolResultViewDecision]:
+    """按结果Item ID索引随事件提交的新决定；None视为没有新决定。
+
+    Args:
+        decisions: 随事件提交的新决定；None表示没有。
+        decisions_by_item: 已冻结的决定。
+
+    Returns:
+        结果Item ID到新决定的映射。
+
+    Raises:
+        KernelError: `context_tool_result_decision_mismatch`，新决定之间重复，或与已冻结的决定重复。
+    """
     supplied = {decision.item_id: decision for decision in decisions or ()}
     if len(supplied) != len(decisions or ()) or set(supplied) & set(decisions_by_item):
         raise KernelError("context_tool_result_decision_mismatch", "新模型视图决定重复")
-    policy_fingerprint = content_fingerprint(policy)
-    calls: dict[UUID, tuple[ToolCallContent | ToolCallRejectionContent, bytes | None]] = {}
-    settled: set[UUID] = set()
+    return supplied
 
-    prepared: list[Item] = []
-    view_json: list[bytes] = []
-    used: list[ToolResultViewDecision] = []
-    used_json: list[bytes] = []
-    created: list[ToolResultViewDecision] = []
-    for item, mark, fact in zip(source_history, fingerprints, facts, strict=True):
-        if isinstance(item.content, ToolCallContent | ToolCallRejectionContent):
-            if item.content.call_id in calls:
+
+class _HistoryViewAssembler:
+    """按历史顺序逐个Item准备模型视图，累积视图Item、视图规范JSON与用到和新建的决定。
+
+    每个结果必须跟在它唯一的调用（Tool Call或目录拒绝）之后，且每个调用只有一个结果。结果的决定按
+    以下顺序确定：已冻结的决定；`is_creating_decisions`为真时新建；否则取用随事件提交的那一条。
+    """
+
+    def __init__(
+        self,
+        policy: ToolResultViewPolicy,
+        decisions_by_item: dict[UUID, ToolResultViewDecision],
+        supplied: dict[UUID, ToolResultViewDecision],
+        legacy_ids: set[UUID],
+        *,
+        is_creating_decisions: bool,
+        detached: bool,
+    ) -> None:
+        """Args:
+        policy: 视图策略。
+        decisions_by_item: 已冻结的决定。
+        supplied: 随事件提交的新决定；取用的决定会从中删除。
+        legacy_ids: 旧Turn里的Item ID（见`_legacy_item_ids`）。
+        is_creating_decisions: 为真时为没有决定的结果新建决定。
+        detached: 为假时未改写的视图Item就是原Item本身。
+        """
+        self.policy = policy
+        self._decisions_by_item = decisions_by_item
+        self._supplied = supplied
+        self._legacy_ids = legacy_ids
+        self._is_creating_decisions = is_creating_decisions
+        self._detached = detached
+        self._policy_fingerprint = content_fingerprint(policy)
+        self._calls: dict[
+            UUID, tuple[ToolCallContent | ToolCallRejectionContent, bytes | None]
+        ] = {}
+        self._settled_call_ids: set[UUID] = set()
+        self.prepared: list[Item] = []
+        self.view_json: list[bytes] = []
+        self.used: list[ToolResultViewDecision] = []
+        self.used_json: list[bytes] = []
+        self.created: list[ToolResultViewDecision] = []
+
+    def add(self, item: Item, mark: bytes | None, fact: SourceFacts) -> None:
+        """准备一个历史Item的视图；`mark`是它的内容指纹，`fact`是它的规范JSON与文档字节数。
+
+        Args:
+            item: 下一条历史Item。
+            mark: 它的内容指纹；None表示不可缓存。
+            fact: 它的规范JSON与文档字节数。
+
+        Raises:
+            KernelError: `context_tool_result_decision_mismatch`，调用ID重复、结果缺少唯一前置调用，
+                或决定与事实不符。
+        """
+        content = item.content
+        if isinstance(content, ToolCallContent | ToolCallRejectionContent):
+            if content.call_id in self._calls:
                 raise KernelError("context_tool_result_decision_mismatch", "历史调用身份重复")
-            calls[item.content.call_id] = (item.content, mark)
-        if not isinstance(item.content, ToolResultContent):
-            prepared.append(item.model_copy(deep=True) if detached else item)
+            self._calls[content.call_id] = (content, mark)
+        if not isinstance(content, ToolResultContent):
+            self.prepared.append(item.model_copy(deep=True) if self._detached else item)
             # 视图与原Item内容相同，规范JSON也相同。
-            view_json.append(fact.canonical_json)
-            continue
-        call, call_mark = calls.get(item.content.call_id, (None, None))
-        if call is None or item.content.call_id in settled:
+            self.view_json.append(fact.canonical_json)
+            return
+        call, call_mark = self._calls.get(content.call_id, (None, None))
+        if call is None or content.call_id in self._settled_call_ids:
             raise KernelError("context_tool_result_decision_mismatch", "历史结果缺少唯一前置调用")
-        settled.add(item.content.call_id)
-        decision = decisions_by_item.get(item.item_id)
-        if decision is None and decisions is None:
-            decision, content = _new_decision(item, call, policy, legacy=item.item_id in legacy_ids)
-            created.append(decision)
-            view, encoded = _view_item(item, content)
-            used_json.append(_canonical(decision.model_dump(mode="json")))
+        self._settled_call_ids.add(content.call_id)
+        decision = self._decisions_by_item.get(item.item_id)
+        if decision is None and self._is_creating_decisions:
+            decision, view, encoded = self._create_view(item, call)
         else:
-            fresh = decision is None
-            if decision is None:
-                decision = _supplied_decision(
-                    supplied, item, policy, legacy=item.item_id in legacy_ids
-                )
-            view, verified = _frozen_view(
-                item, call, decision, policy, (mark, call_mark, policy_fingerprint), detached
-            )
-            encoded = verified.view_canonical_json
-            used_json.append(verified.decision_canonical_json)
-            if fresh:
-                created.append(decision)
-        used.append(decision)
-        prepared.append(view)
-        view_json.append(encoded)
-    if supplied or (
-        require_all_prior_decisions
-        and not set(decisions_by_item).issubset({i.item_id for i in source_history})
-    ):
-        raise KernelError("context_tool_result_decision_mismatch", "模型视图决定引用未知Item")
+            decision, view, encoded = self._apply_frozen_view(item, call, decision, mark, call_mark)
+        self.used.append(decision)
+        self.prepared.append(view)
+        self.view_json.append(encoded)
 
-    references = _references(thread, used)
-    inspection = ModelHistoryInspection(
+    def _create_view(
+        self, item: Item, call: ToolCallContent | ToolCallRejectionContent
+    ) -> tuple[ToolResultViewDecision, Item, bytes]:
+        """为没有决定的结果新建决定并给出视图Item与它的规范JSON。
+
+        Args:
+            item: 没有决定的Tool Result Item。
+            call: 结果对应的调用或目录拒绝。
+
+        Returns:
+            (新决定, 视图Item, 视图Item的规范JSON)。
+        """
+        decision, content = _new_decision(
+            item, call, self.policy, legacy=item.item_id in self._legacy_ids
+        )
+        self.created.append(decision)
+        view, encoded = _view_item(item, content)
+        self.used_json.append(_canonical(decision.model_dump(mode="json")))
+        return decision, view, encoded
+
+    def _apply_frozen_view(
+        self,
+        item: Item,
+        call: ToolCallContent | ToolCallRejectionContent,
+        decision: ToolResultViewDecision | None,
+        mark: bytes | None,
+        call_mark: bytes | None,
+    ) -> tuple[ToolResultViewDecision, Item, bytes]:
+        """按已冻结或随事件提交的决定核对结果并给出视图；取用的提交决定记为新建。
+
+        Args:
+            item: Tool Result Item。
+            call: 结果对应的调用或目录拒绝。
+            decision: 已冻结的决定；None表示取用随事件提交的决定。
+            mark: 结果的内容指纹。
+            call_mark: 调用的内容指纹。
+
+        Returns:
+            (使用的决定, 视图Item, 视图Item的规范JSON)。
+        """
+        is_fresh = decision is None
+        if decision is None:
+            decision = _supplied_decision(
+                self._supplied, item, self.policy, legacy=item.item_id in self._legacy_ids
+            )
+        view, verified = _frozen_view(
+            item,
+            call,
+            decision,
+            self.policy,
+            (mark, call_mark, self._policy_fingerprint),
+            self._detached,
+        )
+        self.used_json.append(verified.decision_canonical_json)
+        if is_fresh:
+            self.created.append(decision)
+        return decision, view, verified.view_canonical_json
+
+
+def _build_inspection(
+    assembler: _HistoryViewAssembler,
+    model_step: int,
+    source_history: tuple[Item, ...],
+    facts: list[SourceFacts],
+    references: tuple[ModelHistoryArtifactReference, ...],
+) -> ModelHistoryInspection:
+    """汇总检查记录：各策略的结果数、视图前后的Tool Result字节数与三份摘要。
+
+    三份摘要分别取来源历史各Item的规范JSON、视图历史各Item的规范JSON与所用决定的规范JSON。
+
+    Args:
+        assembler: 已处理完全部Item的组装器。
+        model_step: 写入记录的模型步骤。
+        source_history: 准备的来源历史。
+        facts: 来源Item的规范JSON与字节数。
+        references: 视图引用的Artifact。
+
+    Returns:
+        模型历史检查记录。
+    """
+    used = assembler.used
+    return ModelHistoryInspection(
         model_step=model_step,
-        policy=policy,
+        policy=assembler.policy,
         history_items=len(source_history),
         tool_results=len(used),
         inline_results=sum(decision.strategy == "inline" for decision in used),
@@ -621,14 +867,8 @@ def prepare_model_history_items(
         source_tool_result_utf8_bytes=sum(decision.source_utf8_bytes for decision in used),
         view_tool_result_utf8_bytes=sum(decision.view_utf8_bytes for decision in used),
         source_history_sha256=_array_digest([fact.canonical_json for fact in facts]),
-        view_history_sha256=_array_digest(view_json),
-        decisions_sha256=_array_digest(used_json),
-    )
-    return PreparedModelHistory(
-        history=tuple(prepared),
-        inspection=inspection,
-        new_decisions=tuple(created),
-        references=references,
+        view_history_sha256=_array_digest(assembler.view_json),
+        decisions_sha256=_array_digest(assembler.used_json),
     )
 
 
@@ -649,6 +889,14 @@ def _references(
 
 
 def _omitted_field(decision: ToolResultViewDecision) -> ArtifactOmittedField | None:
+    """引用策略的决定里被省略的输出字段；`inline`决定没有替换输出，返回None。
+
+    Args:
+        decision: 视图决定。
+
+    Returns:
+        被省略的字段名；`inline`决定为None。
+    """
     if not isinstance(decision.replacement_output, dict):
         return None
     omission = decision.replacement_output["model_view"]
@@ -657,6 +905,15 @@ def _omitted_field(decision: ToolResultViewDecision) -> ArtifactOmittedField | N
 
 
 def _artifact_owner(thread: Thread, artifact_id: UUID) -> UUID | None:
+    """Fork继承的Artifact在源Thread里的所有者；不是Fork或不是继承的Artifact时返回None。
+
+    Args:
+        thread: 当前Thread，提供活跃Turn与Session事实。
+        artifact_id: Artifact ID。
+
+    Returns:
+        所有者Thread ID；不是继承的Artifact时为None。
+    """
     if thread.fork_snapshot is None:
         return None
     return next(

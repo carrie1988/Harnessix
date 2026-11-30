@@ -128,6 +128,22 @@ def apply_compaction(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
     摘要请求只能发起一次；请求开始与候选提交只能在PREPARING_CONTEXT且未超过时间预算，用量观测与
     请求结束在取消后仍可结算；候选必须由计划与摘要重算得出。
 
+    步骤：
+    1. 事件时间不早于Thread上一条事件。`CompactionPlanned`交给`_planned`新建记录。
+    2. 其余账本事件要求Turn处于`PREPARING_CONTEXT`或`CANCELLING`，目标记录存在且仍开放，事件时间
+       不早于记录的计划时间。
+    3. 按事件类型推进记录：开始请求（`_start_attempt`）、结算用量或结束请求（`_settle_attempt`，
+       差额计入Turn用量）、提交候选（`_summarize`）、拒绝（`_reject`）。
+    4. 推进后的记录按`CompactionRecord`合同重新校验（时间、阶段与字段一致）。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 携带Compaction账本载荷的事件。
+
+    Returns:
+        更新了Compaction记录（以及摘要请求用量）的Turn。
+
     Raises:
         KernelError: `invalid_event`，事件不满足账本规则。
     """
@@ -155,83 +171,13 @@ def apply_compaction(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
     _require(event.occurred_at >= record.created_at, "摘要事件早于计划")
     usage = turn.usage
     if isinstance(payload, CompactionAttemptStarted):
-        _require(turn.status == TurnStatus.PREPARING_CONTEXT, "取消后不能发起摘要请求")
-        _before_deadline(turn, event)
-        _require(record.status == "planned", "摘要只允许单次请求")
-        _require(turn.usage.total_tokens < turn.budget.max_tokens, "摘要已知Token预算耗尽")
-        _require(
-            payload.event.step == record.plan.model_step and payload.event.index == 1,
-            "摘要请求与目标步骤或索引不一致",
-        )
-        _require(
-            all(
-                a.attempt_id != payload.event.attempt_id
-                for t in thread.turns
-                for a in t.accounted_attempts
-            ),
-            "尝试ID在Thread内重复",
-        )
-        _require(
-            all(a.status != "running" for t in thread.turns for a in t.accounted_attempts),
-            "存在未结算请求",
-        )
-        attempt = ModelAttempt(
-            **payload.event.model_dump(exclude={"type"}), started_at=event.occurred_at
-        )
-        record = record.model_copy(update={"status": "sampling", "attempt": attempt})
+        record = _start_attempt(thread, turn, event, record, payload)
     elif isinstance(payload, CompactionUsageObserved | CompactionAttemptFinished):
-        _require(record.attempt is not None, "摘要请求尚未开始")
-        assert record.attempt is not None
-        _require(event.occurred_at >= record.attempt.started_at, "摘要观测早于请求")
-        attempt, inputs, outputs = settle_observation(
-            record.attempt, payload.event, event.occurred_at
-        )
-        usage = Usage(
-            input_tokens=usage.input_tokens + inputs, output_tokens=usage.output_tokens + outputs
-        )
-        record = record.model_copy(update={"attempt": attempt})
+        record, usage = _settle_attempt(turn, event, record, payload)
     elif isinstance(payload, CompactionSummarized):
-        _require(turn.status == TurnStatus.PREPARING_CONTEXT, "取消后不能提交摘要候选")
-        _before_deadline(turn, event)
-        _require(
-            record.attempt is not None and record.attempt.status == "completed",
-            "候选需要已结算的成功请求",
-        )
-        try:
-            candidate = replay_compaction_candidate(
-                compaction_source(thread, turn, record), record.plan, payload.summary
-            )
-        except (KernelError, ValueError):
-            raise KernelError("invalid_event", "摘要候选无法由Session事实验证") from None
-        _require(
-            candidate.history_sha256 == payload.candidate_history_sha256
-            and candidate.history_tokens == payload.candidate_history_tokens,
-            "摘要候选指纹或Token计数不一致",
-        )
-        record = record.model_copy(
-            update={
-                "status": "summarized",
-                "summary": payload.summary,
-                "candidate_history_sha256": payload.candidate_history_sha256,
-                "candidate_history_tokens": payload.candidate_history_tokens,
-                "finished_event_sequence": event.sequence,
-                "finished_at": event.occurred_at,
-            }
-        )
+        record = _summarize(thread, turn, event, record, payload)
     else:
-        _require(
-            record.attempt is None or record.attempt.status != "running",
-            "拒绝候选前必须结算请求",
-        )
-        record = record.model_copy(
-            update={
-                "status": payload.outcome,
-                "failure": payload.failure,
-                "unaccounted_request_possible": payload.unaccounted_request_possible,
-                "finished_event_sequence": event.sequence,
-                "finished_at": event.occurred_at,
-            }
-        )
+        record = _reject(event, record, payload)
     try:
         record = CompactionRecord.model_validate(record.model_dump())
     except ValueError:
@@ -243,6 +189,158 @@ def apply_compaction(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
                 record if c.plan.compaction_id == record.plan.compaction_id else c
                 for c in turn.compactions
             ),
+        }
+    )
+
+
+def _start_attempt(
+    thread: Thread,
+    turn: Turn,
+    event: AgentEvent,
+    record: CompactionRecord,
+    payload: CompactionAttemptStarted,
+) -> CompactionRecord:
+    """发起摘要请求：记录从`planned`进入`sampling`并带上尝试。
+
+    要求：Turn仍在`PREPARING_CONTEXT`且未超过时间预算；记录还是`planned`（只允许一次请求）；
+    已知Token未达预算；请求属于计划的目标步骤且索引为 1；尝试ID在Thread内唯一；Thread里没有
+    未结算的请求。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 摘要请求开始事件。
+
+    Returns:
+        进入`sampling`并带上尝试的记录。
+    """
+    _require(turn.status == TurnStatus.PREPARING_CONTEXT, "取消后不能发起摘要请求")
+    _before_deadline(turn, event)
+    _require(record.status == "planned", "摘要只允许单次请求")
+    _require(turn.usage.total_tokens < turn.budget.max_tokens, "摘要已知Token预算耗尽")
+    _require(
+        payload.event.step == record.plan.model_step and payload.event.index == 1,
+        "摘要请求与目标步骤或索引不一致",
+    )
+    accounted = [a for t in thread.turns for a in t.accounted_attempts]
+    _require(
+        all(a.attempt_id != payload.event.attempt_id for a in accounted), "尝试ID在Thread内重复"
+    )
+    _require(all(a.status != "running" for a in accounted), "存在未结算请求")
+    attempt = ModelAttempt(
+        **payload.event.model_dump(exclude={"type"}), started_at=event.occurred_at
+    )
+    return record.model_copy(update={"status": "sampling", "attempt": attempt})
+
+
+def _settle_attempt(
+    turn: Turn,
+    event: AgentEvent,
+    record: CompactionRecord,
+    payload: CompactionUsageObserved | CompactionAttemptFinished,
+) -> tuple[CompactionRecord, Usage]:
+    """结算摘要请求的用量观测或结束事件，返回更新后的记录与Turn用量。
+
+    取消之后仍可结算。请求必须已开始，观测时间不早于请求开始；`settle_observation`算出的累计差额
+    加到Turn用量上。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 摘要请求的用量观测或结束事件。
+
+    Returns:
+        (更新了尝试的记录, 加上差额后的Turn用量)。
+    """
+    _require(record.attempt is not None, "摘要请求尚未开始")
+    assert record.attempt is not None
+    _require(event.occurred_at >= record.attempt.started_at, "摘要观测早于请求")
+    attempt, inputs, outputs = settle_observation(record.attempt, payload.event, event.occurred_at)
+    usage = Usage(
+        input_tokens=turn.usage.input_tokens + inputs,
+        output_tokens=turn.usage.output_tokens + outputs,
+    )
+    return record.model_copy(update={"attempt": attempt}), usage
+
+
+def _summarize(
+    thread: Thread,
+    turn: Turn,
+    event: AgentEvent,
+    record: CompactionRecord,
+    payload: CompactionSummarized,
+) -> CompactionRecord:
+    """提交摘要候选：记录进入`summarized`。
+
+    要求：Turn仍在`PREPARING_CONTEXT`且未超过时间预算；请求已成功结算；从计划与摘要重算的候选与
+    事件给出的摘要和大小相同。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 摘要候选事件。
+
+    Returns:
+        进入`summarized`并带上摘要与候选证据的记录。
+    """
+    _require(turn.status == TurnStatus.PREPARING_CONTEXT, "取消后不能提交摘要候选")
+    _before_deadline(turn, event)
+    _require(
+        record.attempt is not None and record.attempt.status == "completed",
+        "候选需要已结算的成功请求",
+    )
+    try:
+        candidate = replay_compaction_candidate(
+            compaction_source(thread, turn, record), record.plan, payload.summary
+        )
+    except (KernelError, ValueError):
+        raise KernelError("invalid_event", "摘要候选无法由Session事实验证") from None
+    _require(
+        candidate.history_sha256 == payload.candidate_history_sha256
+        and candidate.history_tokens == payload.candidate_history_tokens,
+        "摘要候选指纹或Token计数不一致",
+    )
+    return record.model_copy(
+        update={
+            "status": "summarized",
+            "summary": payload.summary,
+            "candidate_history_sha256": payload.candidate_history_sha256,
+            "candidate_history_tokens": payload.candidate_history_tokens,
+            "finished_event_sequence": event.sequence,
+            "finished_at": event.occurred_at,
+        }
+    )
+
+
+def _reject(
+    event: AgentEvent, record: CompactionRecord, payload: CompactionRejected
+) -> CompactionRecord:
+    """以`failed`、`cancelled`或`interrupted`结束记录；摘要请求（如有）必须已经结算。
+
+    Args:
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 拒绝事件，给出终态与失败事实。
+
+    Returns:
+        以`payload.outcome`结束的记录。
+    """
+    _require(
+        record.attempt is None or record.attempt.status != "running",
+        "拒绝候选前必须结算请求",
+    )
+    return record.model_copy(
+        update={
+            "status": payload.outcome,
+            "failure": payload.failure,
+            "unaccounted_request_possible": payload.unaccounted_request_possible,
+            "finished_event_sequence": event.sequence,
+            "finished_at": event.occurred_at,
         }
     )
 

@@ -24,6 +24,7 @@ from harnessix.models.contracts import ModelRequest
 from harnessix.models.tool_result_text import encode_json as encode_json
 from harnessix.models.tool_result_text import tool_result_text
 from harnessix.thread.models import (
+    Item,
     ItemStatus,
     TextContent,
     ToolCallContent,
@@ -105,6 +106,42 @@ def wire_directory(request: ModelRequest) -> dict[str, str]:
             raise InvalidModelRequest("工具名称或输入 Schema 无效")
         names[alias] = definition.name
     return names
+
+
+def callable_aliases(request: ModelRequest, names: dict[str, str]) -> list[str]:
+    """按线上目录顺序列出本步可执行工具的别名；`names`是`wire_directory`返回的别名到原名映射。
+
+    稳定目录下线上目录可以比本步可执行的工具多，目录说明只列出可执行的那些；未设稳定目录时两者相同。
+
+    Args:
+        request: 本次模型请求。
+        names: `wire_directory`返回的别名到原名映射。
+
+    Returns:
+        可执行工具的别名，按目录顺序。
+    """
+    callable_names = {definition.name for definition in request.tools}
+    return [alias for alias, name in names.items() if name in callable_names]
+
+
+def require_tool_support(request: ModelRequest, *, supports_tool_calls: bool) -> None:
+    """Provider不支持工具调用时，请求不能带工具，历史里也不能有工具调用、目录拒绝或工具结果。
+
+    Args:
+        request: 本次模型请求。
+        supports_tool_calls: Provider是否支持工具调用。
+
+    Raises:
+        InvalidModelRequest: 不支持工具调用却有工具或工具历史。
+    """
+    if not supports_tool_calls and (
+        request.tools
+        or any(
+            isinstance(i.content, ToolCallContent | ToolCallRejectionContent | ToolResultContent)
+            for i in request.history
+        )
+    ):
+        raise InvalidModelRequest("当前 Provider 不支持工具调用")
 
 
 def _history_alias(tool: str, aliases: Mapping[str, str]) -> str:
@@ -250,82 +287,152 @@ def messages_for(
 ) -> list[dict[str, Any]]:
     """私有规范化视图：完成消息、工具组及配对；不包含任何 SDK 对象。
 
-    工具结果默认为规范JSON；text只改变发给模型的正文，持久结果与回放不变。
+    工具结果默认为规范JSON；text只改变发给模型的正文，持久结果与回放不变。转换规则见
+    `_MessageBuilder`。
+
+    Args:
+        request: 本次模型请求。
+        tool_result_format: 工具结果正文格式：`json`或`text`。
+
+    Returns:
+        规范化的消息列表。
+
+    Raises:
+        InvalidModelRequest: 历史含未完成或不支持的Item、调用与结果没有一一配对、结果组被打断、
+            拒绝结果不符合固定合同，或历史为空。
     """
-    messages: list[dict[str, Any]] = []
-    assistant: dict[str, Any] | None = None
-    pending: set[UUID] = set()
-    rejected: dict[UUID, RejectionReason] = {}
-    seen: set[UUID] = set()
-    taking_results = False
-    aliases = wire_aliases(request)
+    builder = _MessageBuilder(wire_aliases(request), tool_result_format)
     for item in without_non_answers(request.history):
+        builder.add(item)
+    return builder.finish()
+
+
+class _MessageBuilder:
+    """把模型历史Item按顺序转换成Chat风格的消息列表。
+
+    - 用户消息成为`user`消息；连续的助手文本与工具调用合并进同一条`assistant`消息，调用放在
+      `tool_calls`里，ID为`call_`加调用ID的十六进制串。
+    - 目录拒绝也作为调用出现，名称是`REJECTED_TOOL_SENTINEL`，参数为`{}`。
+    - 每个结果成为一条`tool`消息，正文是公开字段的规范JSON（`tool_result_format`为`text`时是文本）。
+    - 结果组开始后，在全部调用配对结果之前不能插入其他消息；用户消息之前不能有未配对的调用。
+    """
+
+    def __init__(
+        self, aliases: dict[str, str], tool_result_format: Literal["json", "text"]
+    ) -> None:
+        """Args:
+        aliases: 本次线上目录的原名到别名映射，用于历史调用的名称。
+        tool_result_format: 工具结果正文的格式。
+        """
+        self._aliases = aliases
+        self._encode_result = tool_result_text if tool_result_format == "text" else encode_json
+        self._messages: list[dict[str, Any]] = []
+        self._assistant: dict[str, Any] | None = None
+        self._pending_call_ids: set[UUID] = set()
+        self._rejections: dict[UUID, RejectionReason] = {}
+        self._seen_call_ids: set[UUID] = set()
+        self._is_taking_results = False
+
+    def add(self, item: Item) -> None:
+        """按Item类型转换下一条历史Item。
+
+        Args:
+            item: 下一条历史Item。
+        """
         if item.status != ItemStatus.COMPLETED:
             raise InvalidModelRequest("History 含未完成 Item")
         content = item.content
         if isinstance(content, ToolResultContent):
-            if content.call_id not in pending:
-                raise InvalidModelRequest("工具结果缺少唯一配对调用")
-            public = _public_result(content, rejected.get(content.call_id))
-            if assistant is not None:
-                messages.append(assistant)
-                assistant = None
-            taking_results = True
-            pending.remove(content.call_id)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": "call_" + content.call_id.hex,
-                    "content": (tool_result_text if tool_result_format == "text" else encode_json)(
-                        public
-                    ),
-                }
-            )
-            continue
-        if taking_results and pending:
+            self._add_result(content)
+            return
+        if self._is_taking_results and self._pending_call_ids:
             raise InvalidModelRequest("工具结果组不可被其他消息打断")
-        taking_results = False
+        self._is_taking_results = False
         if isinstance(content, TextContent) and content.kind == "user_message":
-            if pending:
+            if self._pending_call_ids:
                 raise InvalidModelRequest("工具调用缺少结果")
-            if assistant is not None:
-                messages.append(assistant)
-                assistant = None
-            messages.append({"role": "user", "content": content.text})
+            self._flush_assistant()
+            self._messages.append({"role": "user", "content": content.text})
         elif isinstance(content, TextContent) and content.kind == "assistant_message":
-            if assistant is None:
-                assistant = {"role": "assistant", "content": ""}
-            assistant["content"] += content.text
+            self._open_assistant()["content"] += content.text
         elif isinstance(content, ToolCallContent | ToolCallRejectionContent):
-            if content.call_id in seen:
-                raise InvalidModelRequest("工具调用身份重复")
-            pending.add(content.call_id)
-            seen.add(content.call_id)
-            if isinstance(content, ToolCallRejectionContent):
-                rejected[content.call_id] = content.reason
-            if assistant is None:
-                assistant = {"role": "assistant", "content": ""}
-            assistant.setdefault("tool_calls", []).append(
-                {
-                    "id": "call_" + content.call_id.hex,
-                    "type": "function",
-                    "function": {
-                        # 拒绝标记仅表达闭合历史，不参与广告或重新计算别名。
-                        "name": _history_alias(content.tool, aliases)
-                        if isinstance(content, ToolCallContent)
-                        else REJECTED_TOOL_SENTINEL,
-                        "arguments": encode_json(content.arguments)
-                        if isinstance(content, ToolCallContent)
-                        else "{}",
-                    },
-                }
-            )
+            self._add_call(content)
         else:
             raise InvalidModelRequest("History 含不支持的 Item 类型")
-    if pending:
-        raise InvalidModelRequest("工具调用缺少结果")
-    if assistant is not None:
-        messages.append(assistant)
-    if not messages:
-        raise InvalidModelRequest("History 不能为空")
-    return messages
+
+    def finish(self) -> list[dict[str, Any]]:
+        """结束转换：不能留下未配对的调用，最后一条助手消息照常加入，结果不能为空。
+
+        Returns:
+            完整的消息列表。
+        """
+        if self._pending_call_ids:
+            raise InvalidModelRequest("工具调用缺少结果")
+        self._flush_assistant()
+        if not self._messages:
+            raise InvalidModelRequest("History 不能为空")
+        return self._messages
+
+    def _add_result(self, content: ToolResultContent) -> None:
+        """工具结果必须对应一个尚未配对的调用；先结束当前助手消息，再加入`tool`消息。
+
+        Args:
+            content: 工具结果内容。
+        """
+        if content.call_id not in self._pending_call_ids:
+            raise InvalidModelRequest("工具结果缺少唯一配对调用")
+        public = _public_result(content, self._rejections.get(content.call_id))
+        self._flush_assistant()
+        self._is_taking_results = True
+        self._pending_call_ids.remove(content.call_id)
+        self._messages.append(
+            {
+                "role": "tool",
+                "tool_call_id": "call_" + content.call_id.hex,
+                "content": self._encode_result(public),
+            }
+        )
+
+    def _add_call(self, content: ToolCallContent | ToolCallRejectionContent) -> None:
+        """把工具调用或目录拒绝加进当前助手消息的`tool_calls`；调用ID在历史内唯一。
+
+        Args:
+            content: 工具调用或目录拒绝内容。
+        """
+        if content.call_id in self._seen_call_ids:
+            raise InvalidModelRequest("工具调用身份重复")
+        self._pending_call_ids.add(content.call_id)
+        self._seen_call_ids.add(content.call_id)
+        if isinstance(content, ToolCallRejectionContent):
+            self._rejections[content.call_id] = content.reason
+        self._open_assistant().setdefault("tool_calls", []).append(
+            {
+                "id": "call_" + content.call_id.hex,
+                "type": "function",
+                "function": {
+                    # 拒绝标记仅表达闭合历史，不参与广告或重新计算别名。
+                    "name": _history_alias(content.tool, self._aliases)
+                    if isinstance(content, ToolCallContent)
+                    else REJECTED_TOOL_SENTINEL,
+                    "arguments": encode_json(content.arguments)
+                    if isinstance(content, ToolCallContent)
+                    else "{}",
+                },
+            }
+        )
+
+    def _open_assistant(self) -> dict[str, Any]:
+        """返回当前的助手消息；还没有时新建一条正文为空的助手消息。
+
+        Returns:
+            当前助手消息。
+        """
+        if self._assistant is None:
+            self._assistant = {"role": "assistant", "content": ""}
+        return self._assistant
+
+    def _flush_assistant(self) -> None:
+        """把当前的助手消息（如有）加入消息列表。"""
+        if self._assistant is not None:
+            self._messages.append(self._assistant)
+            self._assistant = None

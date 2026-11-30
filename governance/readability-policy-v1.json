@@ -13,7 +13,7 @@
     "src/harnessix/agent/runtime.py": 1248,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
-    "src/harnessix/thread/models.py": 743
+    "src/harnessix/thread/models.py": 678
   },
   "approved_oversized_symbols": {
     "harnessix.agent.compaction_runner:CompactionCoordinator": {
@@ -60,30 +60,6 @@
       "max_lines": 329,
       "max_decision_complexity": 0
     },
-    "harnessix.context.compaction:_current_users": {
-      "max_lines": 28,
-      "max_decision_complexity": 26
-    },
-    "harnessix.context.compaction:_plan_steps": {
-      "max_lines": 117,
-      "max_decision_complexity": 40
-    },
-    "harnessix.context.compaction_ledger_contracts:CompactionRecord.coherent_state": {
-      "max_lines": 65,
-      "max_decision_complexity": 38
-    },
-    "harnessix.context.contracts:ContextInspectionV3.internally_consistent": {
-      "max_lines": 41,
-      "max_decision_complexity": 22
-    },
-    "harnessix.context.engine:ContextEngine": {
-      "max_lines": 133,
-      "max_decision_complexity": 0
-    },
-    "harnessix.context.engine:ContextEngine._prepare": {
-      "max_lines": 106,
-      "max_decision_complexity": 24
-    },
     "harnessix.context.sources:EnvironmentContextSource": {
       "max_lines": 108,
       "max_decision_complexity": 0
@@ -99,14 +75,6 @@
     "harnessix.context.sources:SourcedContextEngine": {
       "max_lines": 102,
       "max_decision_complexity": 0
-    },
-    "harnessix.context.tool_result_contracts:ToolResultViewDecision.strategy_is_consistent": {
-      "max_lines": 50,
-      "max_decision_complexity": 27
-    },
-    "harnessix.context.tool_result_view:prepare_model_history_items": {
-      "max_lines": 100,
-      "max_decision_complexity": 35
     },
     "harnessix.delivery.store:SQLiteWorkspaceTransactionStore": {
       "max_lines": 291,
@@ -124,10 +92,6 @@
       "max_lines": 264,
       "max_decision_complexity": 0
     },
-    "harnessix.models._anthropic_mapping:build_request": {
-      "max_lines": 96,
-      "max_decision_complexity": 27
-    },
     "harnessix.models._anthropic_stream:AnthropicStream": {
       "max_lines": 193,
       "max_decision_complexity": 0
@@ -136,21 +100,9 @@
       "max_lines": 46,
       "max_decision_complexity": 22
     },
-    "harnessix.models._chat_mapping:build_request": {
-      "max_lines": 80,
-      "max_decision_complexity": 31
-    },
     "harnessix.models._chat_stream:ChatStream": {
-      "max_lines": 153,
+      "max_lines": 150,
       "max_decision_complexity": 0
-    },
-    "harnessix.models._chat_stream:ChatStream.feed": {
-      "max_lines": 69,
-      "max_decision_complexity": 38
-    },
-    "harnessix.models._history:messages_for": {
-      "max_lines": 79,
-      "max_decision_complexity": 25
     },
     "harnessix.models.anthropic:AnthropicProvider": {
       "max_lines": 141,
@@ -267,18 +219,6 @@
     "harnessix.skills.store:SQLiteSkillStore": {
       "max_lines": 189,
       "max_decision_complexity": 0
-    },
-    "harnessix.thread.compaction_reducer:apply_compaction": {
-      "max_lines": 115,
-      "max_decision_complexity": 20
-    },
-    "harnessix.thread.models:_ThreadForkSnapshotBase.safe_history": {
-      "max_lines": 58,
-      "max_decision_complexity": 27
-    },
-    "harnessix.thread.patch_batch_effects:validate_effect": {
-      "max_lines": 88,
-      "max_decision_complexity": 31
     },
     "harnessix.tools.runtime:CodingToolRuntime": {
       "max_lines": 268,

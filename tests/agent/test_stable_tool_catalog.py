@@ -106,7 +106,7 @@ def test_executable_tools_must_belong_to_the_catalog():
 
 
 def test_catalog_note_lists_only_the_callable_aliases():
-    from harnessix.models._chat_mapping import _callable_aliases
+    from harnessix.models._history import callable_aliases as _callable_aliases
 
     base = model_request(with_tools=True)
     (tool,) = base.tools

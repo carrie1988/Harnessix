@@ -25,6 +25,11 @@ def settle_observation(
     Returns:
         (更新后的尝试, 输入Token差额, 输出Token差额)；结束事件的差额为0。
 
+    Args:
+        attempt: 仍在运行的模型尝试（普通模型步骤或Compaction摘要请求）。
+        payload: 用量观测或尝试结束事件。
+        occurred_at: 事件发生时间，写入结束时间。
+
     Raises:
         KernelError: `invalid_event`，尝试不在运行、用量或计费元数据冲突、响应身份变化，或成功结束
             时缺少完整用量与响应身份。
@@ -32,44 +37,90 @@ def settle_observation(
     if attempt.attempt_id != payload.attempt_id or attempt.status != "running":
         raise KernelError("invalid_event", "模型尝试尚未开始或已结算")
     if isinstance(payload, ModelUsageObserved):
-        try:
-            payload.usage.validate_successor(attempt.usage)
-            billing = payload.billing if payload.billing is not None else attempt.billing
-            billing.validate_successor(attempt.billing)
-            billing.validate_usage(payload.usage)
-        except ValueError:
-            raise KernelError("invalid_event", "模型用量或计费元数据冲突") from None
-        for field in ("actual_model", "response_id"):
-            before, after = getattr(attempt, field), getattr(payload, field)
-            if before is not None and after is not None and before != after:
-                raise KernelError("invalid_event", "尝试响应身份发生变化")
-        input_delta = (payload.usage.input_tokens or 0) - (attempt.usage.input_tokens or 0)
-        output_delta = (payload.usage.output_tokens or 0) - (attempt.usage.output_tokens or 0)
-        return (
-            attempt.model_copy(
-                update={
-                    "usage": payload.usage,
-                    "billing": billing,
-                    "actual_model": payload.actual_model or attempt.actual_model,
-                    "response_id": payload.response_id or attempt.response_id,
-                }
-            ),
-            input_delta,
-            output_delta,
-        )
+        return _settle_usage(attempt, payload)
+    return _settle_finish(attempt, payload, occurred_at), 0, 0
+
+
+def _settle_usage(
+    attempt: ModelAttempt, payload: ModelUsageObserved
+) -> tuple[ModelAttempt, int, int]:
+    """归约一次累计用量观测，返回新尝试与输入、输出Token差额。
+
+    差额 = 新观测的累计值 − 尝试上已记的累计值（缺失的计数按 0 算）。计费元数据缺省时沿用尝试上
+    已有的元数据；响应身份只能从无到有，不能改变。
+
+    Args:
+        attempt: 仍在运行的模型尝试。
+        payload: 累计用量观测。
+
+    Returns:
+        (更新后的尝试, 输入Token差额, 输出Token差额)；差额是Provider报告的Token数。
+
+    Raises:
+        KernelError: `invalid_event`，用量或计费元数据不是旧值的后继，或响应身份发生变化。
+    """
+    try:
+        payload.usage.validate_successor(attempt.usage)
+        billing = payload.billing if payload.billing is not None else attempt.billing
+        billing.validate_successor(attempt.billing)
+        billing.validate_usage(payload.usage)
+    except ValueError:
+        raise KernelError("invalid_event", "模型用量或计费元数据冲突") from None
+    _require_same_response_identity(attempt, payload)
+    input_delta = (payload.usage.input_tokens or 0) - (attempt.usage.input_tokens or 0)
+    output_delta = (payload.usage.output_tokens or 0) - (attempt.usage.output_tokens or 0)
+    settled = attempt.model_copy(
+        update={
+            "usage": payload.usage,
+            "billing": billing,
+            "actual_model": payload.actual_model or attempt.actual_model,
+            "response_id": payload.response_id or attempt.response_id,
+        }
+    )
+    return settled, input_delta, output_delta
+
+
+def _require_same_response_identity(attempt: ModelAttempt, payload: ModelUsageObserved) -> None:
+    """`actual_model`与`response_id`在尝试和观测两边都出现时必须相同。
+
+    Args:
+        attempt: 仍在运行的模型尝试。
+        payload: 累计用量观测。
+
+    Raises:
+        KernelError: `invalid_event`，响应身份发生变化。
+    """
+    for field in ("actual_model", "response_id"):
+        before, after = getattr(attempt, field), getattr(payload, field)
+        if before is not None and after is not None and before != after:
+            raise KernelError("invalid_event", "尝试响应身份发生变化")
+
+
+def _settle_finish(
+    attempt: ModelAttempt, payload: ModelAttemptFinished, occurred_at: datetime
+) -> ModelAttempt:
+    """归约尝试结束：写入结论、错误与结束时间；以`completed`结束时必须已有完整用量与响应身份。
+
+    Args:
+        attempt: 仍在运行的模型尝试。
+        payload: 尝试结束事件。
+        occurred_at: 事件发生时间，写入`finished_at`。
+
+    Returns:
+        以`payload.outcome`结束的尝试。
+
+    Raises:
+        KernelError: `invalid_event`，成功结束时用量不完整或缺少`actual_model`、`response_id`。
+    """
     if payload.outcome == "completed":
         if attempt.usage.completeness != "complete":
             raise KernelError("invalid_event", "成功尝试需要完整用量")
         if attempt.actual_model is None or attempt.response_id is None:
             raise KernelError("invalid_event", "成功尝试缺少响应身份")
-    return (
-        attempt.model_copy(
-            update={
-                "status": payload.outcome,
-                "error": payload.error,
-                "finished_at": occurred_at,
-            }
-        ),
-        0,
-        0,
+    return attempt.model_copy(
+        update={
+            "status": payload.outcome,
+            "error": payload.error,
+            "finished_at": occurred_at,
+        }
     )
