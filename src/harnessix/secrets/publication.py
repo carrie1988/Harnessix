@@ -1,4 +1,16 @@
-"""显式版本化Secret内存快照；同一Provider材料同时约束执行与公开原生JSON。"""
+"""Secret发布作用域：把宿主登记的Secret冻结成一份内存快照，执行与公开保护都以它为准。
+
+`SecretPublicationScope`同时是`SecretProvider`（给执行注入用的值）和公开结果保护的实现
+（`domain.publication`里的各个Protocol）。同一份快照约束两边：执行拿到的值一定在公开保护
+登记的范围内；之后环境里的值即使变化，快照也不变。
+
+材料的归属：作用域从Provider取值后立刻清零Provider交出的那份，自己只保留一份可变副本，
+`close()`时清零；`resolve`交出的每份副本归调用方清零。明文不写入磁盘、日志或错误消息，
+`publication_context()`只给出名称与版本。
+
+本模块只做检查：发现受保护的值就拒绝，不替换正文；内容超过资源上限（字节、节点、深度、
+工作量）时同样拒绝，不做部分检查。替换式脱敏见`redaction`与`guard`。
+"""
 
 from __future__ import annotations
 
@@ -17,6 +29,7 @@ from harnessix.execution.contracts import SecretVersionBinding
 from harnessix.secrets.provider import MAX_SECRET_BYTES, SecretMaterial, SecretProvider
 from harnessix.secrets.redaction import secret_patterns
 
+# 一个作用域的规模上限：传入的绑定条数、去重后的Secret名称数、派生模式的总字节数。
 MAX_SCOPE_BINDINGS = 1024
 MAX_SCOPE_NAMES = 32
 MAX_PATTERN_BYTES = 2 * 1024 * 1024
@@ -26,10 +39,14 @@ class SecretVersionReference(Protocol):
     """仅材料身份，不把模型凭据伪装成Process环境注入目标。"""
 
     @property
-    def name(self) -> str: ...
+    def name(self) -> str:
+        """Secret的逻辑名称。"""
+        ...
 
     @property
-    def version(self) -> str: ...
+    def version(self) -> str:
+        """登记时冻结的版本标识。"""
+        ...
 
 
 def _unavailable() -> KernelError:
@@ -39,6 +56,15 @@ def _unavailable() -> KernelError:
 def _capture_material(
     provider: SecretProvider, binding: SecretVersionReference, remaining: int
 ) -> SecretMaterial:
+    """从Provider取一份材料，核对身份与形状后返回作用域自己的副本。
+
+    Provider交出的那份在返回前清零，无论成功还是失败（类型不对或超过`MAX_SECRET_BYTES`的
+    对象不去改写）。任何失败——包括Provider抛出的异常——都收敛为同一个错误，不带原因，
+    避免异常文本带出明文。
+
+    Args:
+        remaining: 本作用域还可以接收的字节数。
+    """
     raw = None
     try:
         raw = provider.resolve(binding.name)
@@ -62,6 +88,8 @@ def _capture_material(
             raw.clear()
 
 
+# 一次检查的资源上限：累计扫描的UTF-8字节数、JSON节点数、嵌套深度，以及模式比较的总工作量
+# （计法见_ScanBudget.scan_bytes）。超过任何一项都以trusted_action_output_limit拒绝。
 MAX_SCAN_BYTES = 1024 * 1024
 MAX_SCAN_NODES = 10256
 MAX_SCAN_DEPTH = 64
@@ -70,6 +98,16 @@ MAX_SCAN_WORK = 64 * 1024 * 1024
 
 @dataclass
 class _ScanBudget:
+    """一次检查的资源计数器；同一次检查里的全部节点、文本与模式共用一个实例。
+
+    Attributes:
+        checkpoint: 取消或期限检查点，每个节点、每个模式比较前后调用。
+        nodes: 已访问的JSON节点数。
+        size: 已计入的UTF-8字节数。
+        work: 已花费的模式比较工作量。
+        max_nodes: 节点数上限的覆盖值；None时用`MAX_SCAN_NODES`。
+    """
+
     checkpoint: Callable[[], None]
     nodes: int = 0
     size: int = 0
@@ -78,9 +116,11 @@ class _ScanBudget:
 
     @property
     def node_limit(self) -> int:
+        """本次检查生效的节点数上限。"""
         return MAX_SCAN_NODES if self.max_nodes is None else self.max_nodes
 
     def step(self, depth: int) -> None:
+        """进入一个节点：调用检查点并计数，节点数或深度超限时拒绝。"""
         self.checkpoint()
         self.nodes += 1
         if self.nodes > self.node_limit or depth > MAX_SCAN_DEPTH:
@@ -88,9 +128,16 @@ class _ScanBudget:
 
     @staticmethod
     def reject() -> None:
+        """以`trusted_action_output_limit`拒绝：内容超过资源上限，检查没有做完。"""
         raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
 
     def scan(self, text: str, patterns: tuple[bytes, ...], *, account_size: bool = True) -> None:
+        """在一段文本里查找全部模式，命中即以`trusted_action_secret_leak`拒绝。
+
+        Args:
+            account_size: 是否把这段文本计入累计字节数。对已经计过的内容再扫描一遍（例如
+                整体序列化结果）时传False，此时只要求这一段自身不超过`MAX_SCAN_BYTES`。
+        """
         remaining = MAX_SCAN_BYTES - self.size if account_size else MAX_SCAN_BYTES
         if len(text) > remaining:
             self.reject()
@@ -129,7 +176,11 @@ def _scan_native(
     *,
     budget: _ScanBudget | None = None,
 ) -> None:
-    """有界原生树扫描与快照生命周期分离，预算作用于全部键、标量和模式。"""
+    """有界原生树扫描与快照生命周期分离，预算作用于全部键、标量和模式。
+
+    先逐个检查键与标量（数字、布尔和null按其JSON文本检查），再把整棵树按规范JSON序列化后
+    整体检查一遍。只接受原生JSON类型，其余以`trusted_action_output_mismatch`拒绝。
+    """
     budget = budget or _ScanBudget(checkpoint)
     stack: list[tuple[object, int]] = [(value, 1)]
     while stack:
@@ -164,6 +215,7 @@ def _scan_native(
 
 
 def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    """`json.loads`的对象钩子：拒绝重复的键，避免后一个键遮住前一个键的值而漏检。"""
     result: dict[str, JsonValue] = {}
     for key, value in pairs:
         if key in result:
@@ -175,6 +227,10 @@ def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
 def _scan_jsonl(
     body: bytes, patterns: tuple[bytes, ...], checkpoint: Callable[[], None]
 ) -> _ScanBudget:
+    """检查一段JSONL：先查全文原文，再逐行解析并检查每个键与值；返回用过的预算供后续共用。
+
+    节点数上限放宽到`MAX_SCAN_BYTES`，即实际只由累计字节上限约束；深度与工作量上限不变。
+    """
     if type(body) is not bytes or len(body) > MAX_SCAN_BYTES:
         _ScanBudget.reject()
     budget = _ScanBudget(checkpoint, max_nodes=MAX_SCAN_BYTES)
@@ -241,6 +297,7 @@ def _capture_scope_materials(
 
 
 def _scope_patterns(materials: dict[str, SecretMaterial]) -> tuple[bytes, ...]:
+    """由快照里的全部值派生匹配模式；模式总字节超过`MAX_PATTERN_BYTES`时拒绝建立作用域。"""
     patterns = secret_patterns(tuple(bytes(m.value) for m in materials.values()))
     if sum(map(len, patterns)) > MAX_PATTERN_BYTES:
         raise _unavailable()
@@ -259,11 +316,28 @@ def _publication_context(identity: UUID, materials: dict[str, SecretMaterial]) -
 
 
 class SecretPublicationScope:
-    """显式宿主作用域；不枚举环境、不持久化值，关闭后拒绝解析或公开检查。"""
+    """显式宿主作用域；不枚举环境、不持久化值，关闭后拒绝解析或公开检查。
+
+    生命周期：构造时一次性从`provider`取齐全部值并派生匹配模式，之后不再访问`provider`；
+    作为上下文管理器使用，退出时清零。关闭后每个方法都以
+    `trusted_action_secret_unavailable`拒绝。
+
+    本类的检查方法都是同步的、不修改正文；它们抛出`trusted_action_*`错误码，经
+    `domain.publication`的`protect_*`协程调用时被换成对应的`public_output_*`错误码。
+    """
 
     def __init__(
         self, bindings: Sequence[SecretVersionReference], provider: SecretProvider
     ) -> None:
+        """冻结`bindings`指名的Secret；同名绑定只取一次。
+
+        Raises:
+            KernelError: `trusted_action_secret_unavailable`——绑定超过`MAX_SCOPE_BINDINGS`、
+                名称超过`MAX_SCOPE_NAMES`、同名不同版本、Provider给不出与绑定一致的值，或值与
+                模式的总字节超过容量；`secret_redaction_unsafe`——派生的模式个数超过
+                `redaction.MAX_REDACTION_PATTERNS`（由`secret_patterns`抛出，原样传播）。
+                失败时已取得的材料全部清零。
+        """
         self._publication_context_id = uuid4()
         self._materials: dict[str, SecretMaterial] = {}
         self._patterns: tuple[bytes, ...] = ()
@@ -330,6 +404,7 @@ class SecretPublicationScope:
         _assert_binary_jsonl(body, self._patterns, decoder, checkpoint)
 
     def begin_public_text_step(self, *, checkpoint: Callable[[], None]) -> PublicTextStep:
+        """为一个模型步骤创建流式文本检查器；作用域关闭后，该步骤的后续调用同样被拒绝。"""
         from harnessix.secrets.text_publication import SecretTextStep
 
         self._ensure_open()
