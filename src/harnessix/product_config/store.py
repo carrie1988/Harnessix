@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import stat
 from collections.abc import Sequence
 from itertools import pairwise
@@ -18,7 +19,9 @@ from harnessix.product_config.contracts import (
     ConfigAuditEvent,
     ConfigAuditOperation,
     ConfigMigrationReceipt,
+    ModelProfile,
     ProductConfigSnapshot,
+    ProductConfigV2,
     ProviderFallbackDecision,
     config_audit_event_digest,
     provider_fallback_decision_digest,
@@ -368,31 +371,16 @@ class SQLiteProductConfigStore:
             self.config_events()
             self.fallback_events()
             snapshot = self.load_snapshot(config_sha256)
-            profiles = {item.profile_id: item for item in snapshot.config.profiles}
-            source = profiles.get(from_profile)
-            target = profiles.get(to_profile)
-            if (
-                source is None
-                or target is None
-                or source.provider_id != from_provider
-                or target.provider_id != to_provider
-                or not any(
-                    any(
-                        left.profile_id == from_profile and right.profile_id == to_profile
-                        for left, right in pairwise(chain)
-                    )
-                    for chain in (
-                        snapshot.config.profile_chain(profile.profile_id)
-                        for profile in snapshot.config.profiles
-                    )
-                )
-            ):
+            is_configured = _is_configured_fallback(
+                snapshot.config,
+                from_profile=from_profile,
+                from_provider=from_provider,
+                to_profile=to_profile,
+                to_provider=to_provider,
+            )
+            if not is_configured:
                 raise KernelError("product_config_fallback_invalid", "Fallback决策不属于配置图")
-            row = self._db.execute(
-                "SELECT sequence, digest FROM provider_fallback_head WHERE singleton = 1"
-            ).fetchone()
-            sequence = 1 if row is None else row[0] + 1
-            previous = None if row is None else row[1]
+            sequence, previous = _next_fallback_position(self._db)
             candidate = ProviderFallbackDecision.model_construct(
                 _fields_set=None,
                 sequence=sequence,
@@ -415,16 +403,7 @@ class SQLiteProductConfigStore:
                 **candidate.model_dump(exclude={"digest"}),
                 digest=provider_fallback_decision_digest(candidate),
             )
-            self._db.execute(
-                "INSERT INTO provider_fallback_events VALUES (?, ?, ?)",
-                (sequence, event.digest, event.model_dump_json(warnings="error")),
-            )
-            self._db.execute(
-                "INSERT INTO provider_fallback_head VALUES (1, ?, ?) "
-                "ON CONFLICT(singleton) DO UPDATE SET sequence=excluded.sequence, "
-                "digest=excluded.digest",
-                (sequence, event.digest),
-            )
+            _insert_fallback_event(self._db, sequence, event)
             self._db.execute("COMMIT")
             return event
         except BaseException:
@@ -575,35 +554,112 @@ def _prepare_path(path: Path) -> None:
     权限分别为0700与0600。文件以独占方式预先创建，之后SQLite打开的就是这个已核对的文件。
     """
     try:
-        parent = path.parent
-        if parent.exists() or _is_link_or_junction(parent):
-            parent_info = parent.lstat()
-            if not stat.S_ISDIR(parent_info.st_mode) or _is_link_or_junction(parent):
-                raise OSError
-        else:
-            parent.mkdir(parents=True, mode=0o700)
-            parent_info = parent.lstat()
-        if os.name == "posix" and (
-            parent_info.st_uid != os.getuid() or stat.S_IMODE(parent_info.st_mode) != 0o700
-        ):
-            raise OSError
+        _ensure_private_parent(path.parent)
         if not path.exists() and not _is_link_or_junction(path):
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(path, flags, 0o600)
             os.close(descriptor)
-        info = path.lstat()
-        if (
-            not stat.S_ISREG(info.st_mode)
-            or info.st_nlink != 1
-            or (
-                os.name == "posix"
-                and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600)
-            )
-        ):
-            raise OSError
+        _require_private_file(path)
     except OSError:
         raise KernelError(
             "product_config_store_permissions",
             "产品配置存储路径权限或身份不安全",
         ) from None
+
+
+def _ensure_private_parent(parent: Path) -> None:
+    """确保状态库的父目录存在且私有；不安全时抛出`OSError`，由调用方换成存储权限错误。
+
+    父目录已存在（含悬空链接）时，必须是目录且不是符号链接或目录联接；不存在时按`0700`逐级创建。
+    POSIX上父目录还须属于当前用户且权限恰为`0700`。已有目录的权限不会被修改。
+    """
+    if parent.exists() or _is_link_or_junction(parent):
+        parent_stat = parent.lstat()
+        if not stat.S_ISDIR(parent_stat.st_mode) or _is_link_or_junction(parent):
+            raise OSError
+    else:
+        parent.mkdir(parents=True, mode=0o700)
+        parent_stat = parent.lstat()
+    if os.name == "posix" and (
+        parent_stat.st_uid != os.getuid() or stat.S_IMODE(parent_stat.st_mode) != 0o700
+    ):
+        raise OSError
+
+
+def _require_private_file(path: Path) -> None:
+    """要求状态库文件本身（不跟随链接）是只有一个硬链接的普通文件，否则抛出`OSError`。
+
+    POSIX上文件还须属于当前用户且权限恰为`0600`。
+    """
+    file_stat = path.lstat()
+    if (
+        not stat.S_ISREG(file_stat.st_mode)
+        or file_stat.st_nlink != 1
+        or (
+            os.name == "posix"
+            and (file_stat.st_uid != os.getuid() or stat.S_IMODE(file_stat.st_mode) != 0o600)
+        )
+    ):
+        raise OSError
+
+
+def _is_configured_fallback(
+    config: ProductConfigV2,
+    *,
+    from_profile: str,
+    from_provider: str,
+    to_profile: str,
+    to_provider: str,
+) -> bool:
+    """判断“从`from_profile`改用`to_profile`”是否是配置回退图里的一次合法切换。
+
+    要求：两个Profile都存在，各自属于给定的Provider；并且从某个Profile展开的回退链（`profile_chain`）
+    里，`from_profile`后面紧跟着`to_profile`。按`config.profiles`的顺序逐条展开回退链，找到一条
+    即停止。
+    """
+    profiles = {item.profile_id: item for item in config.profiles}
+    source = profiles.get(from_profile)
+    target = profiles.get(to_profile)
+    if (
+        source is None
+        or target is None
+        or source.provider_id != from_provider
+        or target.provider_id != to_provider
+    ):
+        return False
+    chains = (config.profile_chain(profile.profile_id) for profile in config.profiles)
+    return any(_is_adjacent_in_chain(chain, from_profile, to_profile) for chain in chains)
+
+
+def _is_adjacent_in_chain(chain: tuple[ModelProfile, ...], first: str, second: str) -> bool:
+    """判断回退链`chain`里是否有一处`first`后面紧跟着`second`。"""
+    return any(
+        left.profile_id == first and right.profile_id == second for left, right in pairwise(chain)
+    )
+
+
+def _next_fallback_position(db: sqlite3.Connection) -> tuple[int, str | None]:
+    """读出Fallback链头，返回下一个决策的序号与前驱摘要；链为空时为`(1, None)`。"""
+    row = db.execute(
+        "SELECT sequence, digest FROM provider_fallback_head WHERE singleton = 1"
+    ).fetchone()
+    sequence = 1 if row is None else row[0] + 1
+    previous = None if row is None else row[1]
+    return sequence, previous
+
+
+def _insert_fallback_event(
+    db: sqlite3.Connection, sequence: int, event: ProviderFallbackDecision
+) -> None:
+    """在调用方已开启的事务里写入一条Fallback决策并把链头推进到它；不提交。"""
+    db.execute(
+        "INSERT INTO provider_fallback_events VALUES (?, ?, ?)",
+        (sequence, event.digest, event.model_dump_json(warnings="error")),
+    )
+    db.execute(
+        "INSERT INTO provider_fallback_head VALUES (1, ?, ?) "
+        "ON CONFLICT(singleton) DO UPDATE SET sequence=excluded.sequence, "
+        "digest=excluded.digest",
+        (sequence, event.digest),
+    )
