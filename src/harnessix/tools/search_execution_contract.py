@@ -32,7 +32,19 @@ def execution_contract(
     超长行只在可能命中的文件里计数（ADR 0145）。此前是v6。
     v10（正则）：读取时限到了而已有命中时返回这些命中，标为time_limit（ADR 0162）。
     v11（同一模式下的Glob）：整仓库条目与名称上限，只进入可能有命中的目录（ADR 0165）。
+
+    返回的字典交给 `read_catalog` 计算 glob 与 grep 的 Tool 版本摘要；任何一项取值或键顺序变化都会
+    改变版本。原字面量合同为 `bounded-search/v3`。
+
+    Args:
+        enable_regex_search: 为 True 时描述正则 grep（版本 v10），追加超时行为、快照 Grep 上限与
+            当前解释器的正则引擎合同。
+        whole_repository_glob: 为 True 时描述整仓库 glob（版本 v11），追加整仓库上限与剪枝规则。
+
+    Returns:
+        新建的执行合同字典。两个开关不会同时为 True（调用方按工具分别传入）。
     """
+    # 原字面量合同的基础规则；其余两种合同在此之上替换 `version` 并追加键。
     rules: dict[str, object] = {
         "version": "bounded-search/v3",
         "start_path": "regular-file-or-directory",
