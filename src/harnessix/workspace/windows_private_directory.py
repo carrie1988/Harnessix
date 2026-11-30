@@ -12,7 +12,15 @@ from harnessix.workspace.windows_private_security import PrivateStateSecurity, p
 
 
 def private_state_directory(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:
-    """只在已锚定父链创建用户/SYSTEM私有可继承目录；不修改任何存量安全描述符。
+    """只在已锚定的父链下创建用户/SYSTEM私有、可继承的目录；不修改任何存量安全描述符。
+
+    流程：
+    1. 路径必须是绝对路径；
+    2. `parents`为真时自下而上收集缺失的各级父目录；某一级“不存在却有名字”（悬空链接等）
+       或到达盘符根时拒绝；
+    3. 自上而下逐级创建（见`_create_directory`），每一级都经句柄链核对。
+
+    既有目录不修复：权限过宽的既有目录直接拒绝，而不是改写它的ACL。
 
     Args:
         path: 要创建的目录，必须是绝对路径。
@@ -21,8 +29,8 @@ def private_state_directory(path: Path, *, parents: bool = False, exist_ok: bool
 
     Raises:
         FileExistsError: 目录已存在而`exist_ok`为假。
-        KernelError: `private_state_invalid`——路径不合规、创建失败，或目录的身份、权限不是
-            私有形态；以及固定父目录失败的错误码。
+        KernelError: `private_state_invalid`——路径不合规、创建失败，或目录的身份、
+            权限不是私有形态；以及固定父目录失败的错误码。
     """
     if not path.is_absolute():
         raise private_state_error()
@@ -41,8 +49,25 @@ def private_state_directory(path: Path, *, parents: bool = False, exist_ok: bool
 def _create_directory(path: Path, *, exist_ok: bool) -> None:
     """以私有安全描述符创建一级目录，再经句柄核对创建结果。
 
-    核对内容：不是Reparse Point、是目录、与沿句柄链打开的是同一个对象，并且Owner与ACL正是
-    私有可继承的形态。
+    核对内容：不是Reparse Point、是目录、与沿句柄链打开的是同一个对象，并且Owner与ACL
+    正是私有可继承的形态。
+
+    流程：
+    1. 固定父目录（句柄链拒绝Reparse Point），构造私有安全描述符；
+    2. 以该描述符`CreateDirectoryW`；错误码 183（`ERROR_ALREADY_EXISTS`）且`exist_ok`为真时继续，
+       否则失败；
+    3. 沿句柄链打开新目录（不读正文），另以`READ_CONTROL`加读属性、只共享读、不跟随Reparse Point
+       打开一个句柄；
+    4. 该句柄所指对象必须是目录且不是Reparse Point，对象身份与句柄链末端相同
+       （防止检查与使用之间被替换），安全设置必须是受保护且向下继承的私有形态。
+
+    Args:
+        path: 要创建的目录。
+        exist_ok: 目录已存在时是否接受（仍核对安全设置）。
+
+    Raises:
+        FileExistsError: 目录已存在而`exist_ok`为假。
+        KernelError: `private_state_invalid`，创建或核对失败；以及固定父目录失败的错误码。
     """
     with ExitStack() as resources:
         root = WindowsWorkspaceRoot(path.parent)
