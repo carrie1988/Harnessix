@@ -59,6 +59,12 @@ class _ReadBinding:
     """一个只读工具的绑定：工具名、写给模型的说明，以及输入与输出合同。
 
     `description`与输入合同的JSON Schema原样发给模型；输出合同只用于核验结果和计算版本。
+
+    Attributes:
+        name: 工具名，模型按它调用，同一目录内唯一。
+        description: 写给模型的工具说明（简体中文），原样放进 Tool 定义。
+        input_model: 输入合同类型，其 JSON Schema 即 `input_schema`。
+        output_model: 输出合同类型，运行时用它复核结果，并进入版本摘要。
     """
 
     name: str
@@ -116,7 +122,7 @@ _BINDINGS = (
     ),
 )
 
-# ADR 0162：读取时限到了而已有命中时返回这些命中（Beta Issue #24）。
+# ADR 0162：读取时限到了而已有命中时返回这些命中。
 # 只附在正则搜索模式的grep说明之后。
 _TIME_LIMIT_NOTE = (
     "读取时限内没搜完时返回已找到的命中，truncation_reason为time_limit："
@@ -124,6 +130,7 @@ _TIME_LIMIT_NOTE = (
 )
 
 
+# 正则搜索模式下的 grep：输入为 `RegexGrepInput`，输出为带完整文件摘要的快照结果。
 _REGEX_GREP_BINDING = _ReadBinding(
     "grep",
     "逐行搜索，match_mode默认regex：query是原样RE2表达式，不隐式修正；"
@@ -138,7 +145,7 @@ _REGEX_GREP_BINDING = _ReadBinding(
     GrepSnapshotOutput,
 )
 
-# ADR 0165：正则搜索模式下Glob与Grep同一组整仓库上限（Beta Issue #35）。
+# ADR 0165：正则搜索模式下的 glob，与快照 Grep 用同一组整仓库上限，只进入可能有命中的目录。
 _WHOLE_REPOSITORY_GLOB_BINDING = _ReadBinding(
     "glob",
     "在文件或目录起点定位文件；支持 * ? [] 和 ** 路径段，显式报告截断。"
@@ -149,7 +156,17 @@ _WHOLE_REPOSITORY_GLOB_BINDING = _ReadBinding(
 
 
 def _read_bindings(enable_regex_search: bool = False) -> tuple[_ReadBinding, ...]:
-    """正则搜索只替换Glob与Grep绑定，其他只读工具和默认合同保持不变。"""
+    """选出文件读取工具的绑定；正则搜索只替换Glob与Grep绑定，其他只读工具和默认合同保持不变。
+
+    Args:
+        enable_regex_search: 为 True 时 glob 与 grep 换成整仓库与正则版本；必须是 `bool`。
+
+    Returns:
+        四个绑定，顺序为 list_files、read_file、glob、grep。
+
+    Raises:
+        KernelError: `tool_regex_policy_invalid`，开关不是 `bool`。
+    """
     if type(enable_regex_search) is not bool:
         raise KernelError("tool_regex_policy_invalid", "正则搜索开关必须显式为布尔值")
     if not enable_regex_search:
@@ -190,6 +207,14 @@ def _descriptor(
     """生成一个只读工具的定义，版本为“主版本.规则摘要”。
 
     主版本按合同代际固定：正则搜索的grep为4，带完整摘要的read_file与默认grep为2，其余为1。
+
+    Args:
+        binding: 工具绑定。
+        contract: 该工具全部规则的摘要（64 位十六进制），作为版本的后半段。
+        require_approval: 定义是否要求审批。
+
+    Returns:
+        只读、低风险、可并行、无需幂等与对账的 Tool 定义。
     """
     major = 1
     if binding.input_model is RegexGrepInput:
@@ -224,6 +249,19 @@ def _binding_rules(
 
     规则的摘要成为Tool版本的后半段，所以其中任何一项改变都会让之前记录的调用不再匹配当前定义
     （`tool_contract_changed`）。绑定了Artifact存储时，glob与grep的输出合同换成带存档字段的版本。
+    字典的键顺序进入摘要，追加新规则只能加在末尾，否则已有工具的版本全部改变。
+
+    Args:
+        binding: 工具绑定。
+        implementation: 读取后端的实现标识（`coding-read/v1` 或 `coding-read/windows-v1`）。
+        scope: 工作区读取能力的摘要。
+        max_concurrent_reads: 运行时的读取并发上限。
+        artifacts: 绑定的 Artifact 存储；None 表示没有绑定。
+        git_runtime: Git 读取端口；只有 Git 工具使用，Git 工具存在时不为 None。
+        read_timeout_seconds: 每次读取的时限，单位秒。
+
+    Returns:
+        规则字典，交给 `digest` 计算版本摘要。
     """
     rules: dict[str, object] = {
         "implementation": implementation,
@@ -253,7 +291,11 @@ def _binding_rules(
 
 
 def _build_read_file_snapshot_rules() -> dict[str, object]:
-    """快照式read_file的附加规则：随机访问的含义与整文件摘要的算法、输入和上限。"""
+    """快照式read_file的附加规则：随机访问的含义与整文件摘要的算法、输入和上限。
+
+    Returns:
+        新建的规则字典，键为 `random_access` 与 `snapshot`。
+    """
     return {
         "random_access": "start_line_without_revision_is_a_fresh_observation",
         "snapshot": {
@@ -275,6 +317,13 @@ def _build_search_rules(
     - `grep_include`：grep的include写法规则，仅grep；
     - `snapshot`：快照Grep的摘要算法与输入，仅快照Grep；
     - `artifacts`与`output`：绑定了Artifact存储时，存储合同以及换成带存档字段的输出合同。
+
+    Args:
+        binding: glob 或 grep 的绑定。
+        artifacts: 绑定的 Artifact 存储；None 表示没有绑定。
+
+    Returns:
+        新建的规则字典，按上述顺序。
     """
     rules: dict[str, object] = {
         "search": search_execution_contract(
@@ -297,7 +346,15 @@ def _build_search_rules(
 
 
 def _select_archived_output_model(binding: _ReadBinding) -> type[ReadContract]:
-    """绑定了Artifact存储时搜索工具使用的输出合同：在原输出之上增加存档字段的版本。"""
+    """绑定了Artifact存储时搜索工具使用的输出合同：在原输出之上增加存档字段的版本。
+
+    Args:
+        binding: glob 或 grep 的绑定。
+
+    Returns:
+        整仓库 glob 为 `ArchivedWholeRepositoryGlobOutput`，原 glob 为 `ArchivedGlobOutput`，
+        快照与正则 grep 为 `ArchivedGrepSnapshotOutput`，原 grep 为 `ArchivedGrepOutput`。
+    """
     if binding.output_model is WholeRepositoryGlobOutput:
         return ArchivedWholeRepositoryGlobOutput
     if binding.name == "glob":
@@ -314,7 +371,17 @@ def _artifact_descriptor(
     *,
     require_approval: bool,
 ) -> ToolDescriptor:
-    """生成read_artifact的定义；版本同样由范围、存储合同与输入输出合同的摘要决定。"""
+    """生成read_artifact的定义；版本同样由范围、存储合同与输入输出合同的摘要决定。
+
+    Args:
+        scope: 工作区读取能力的摘要。
+        artifacts: 绑定的 Artifact 存储。
+        max_concurrent_reads: 运行时的读取并发上限。
+        require_approval: 定义是否要求审批。
+
+    Returns:
+        read_artifact 的 Tool 定义，主版本为 1。
+    """
     contract = digest(
         {
             "scope": scope,
@@ -350,7 +417,21 @@ def _build_definitions(
     read_bindings: tuple[_ReadBinding, ...] = _BINDINGS,
     read_timeout_seconds: int = READ_TIMEOUT_SECONDS,
 ) -> dict[str, ToolDescriptor]:
-    """按工具名返回全部只读工具的定义：文件读取工具，绑定Git时加Git工具，绑定存储时加read_artifact。"""
+    """按工具名返回全部只读工具的定义：文件读取工具，绑定Git时加Git工具，绑定存储时加read_artifact。
+
+    Args:
+        scope: 工作区读取能力的摘要。
+        implementation: 读取后端的实现标识。
+        max_concurrent_reads: 运行时的读取并发上限。
+        require_approval: 全部定义是否要求审批。
+        artifacts: 绑定的 Artifact 存储；None 表示不提供 read_artifact。
+        git_runtime: Git 读取端口；None 表示不提供 Git 工具。
+        read_bindings: 文件读取工具的绑定，见 `_read_bindings`。
+        read_timeout_seconds: 每次读取的时限，单位秒。
+
+    Returns:
+        工具名到 Tool 定义的字典，按插入顺序：文件读取工具、Git 工具、read_artifact。
+    """
     bindings = (*read_bindings, *(_GIT_BINDINGS if git_runtime is not None else ()))
     definitions = {
         binding.name: _descriptor(
