@@ -51,6 +51,7 @@ from harnessix.secrets.provider import (
     SecretProvider,
 )
 
+# 可以触发改用回退候选的失败种类；还须失败可重试，且尚未向调用方暴露任何响应内容。
 _FALLBACK_CODES = frozenset({"transport", "rate_limit", "provider_internal"})
 _SAFE_FALLBACK_METADATA_EVENTS = (
     ModelAttemptStarted,
@@ -59,18 +60,26 @@ _SAFE_FALLBACK_METADATA_EVENTS = (
 )
 
 
+# 由（端点定义，Profile，API Key明文）构造模型Provider；测试用它换掉真实的SDK。
 ProviderFactory = Callable[[ProviderDefinition, ModelProfile, str], ModelProvider]
+# 按模块名查找依赖是否已安装，签名同importlib.util.find_spec；找不到时返回None。
 DependencyFinder = Callable[[str], object | None]
 
 
 @dataclass(frozen=True, slots=True)
 class ProviderCandidate:
+    """回退链上的一个候选：配置里的Profile与端点定义，以及已拿到凭据的模型Provider实例。"""
+
     profile: ModelProfile
     definition: ProviderDefinition
     provider: ModelProvider
 
 
 def _verify_selection(snapshot: ProductConfigSnapshot, selection: ProfileSelection) -> None:
+    """确认Profile选择出自这份快照：摘要对应，且与从快照重新推导的结果完全相同。
+
+    不符时报`product_config_selection_mismatch`；防止拿另一份配置的选择来装配Provider。
+    """
     if snapshot.config_sha256 != selection.config_sha256:
         raise KernelError("product_config_selection_mismatch", "Profile选择与配置快照不匹配")
     try:
@@ -92,6 +101,17 @@ def environment_secret_provider(
     *,
     environment: Mapping[str, str] | None = None,
 ) -> EnvironmentSecretProvider:
+    """按配置里声明的凭据来源，建立从环境变量读取凭据的Secret Provider。
+
+    只登记配置里列出的变量名，读取发生在之后每次`resolve`时。
+
+    Args:
+        config: 提供每份凭据的名称、版本和环境变量名。
+        environment: 读取用的环境；None表示进程环境。
+
+    Raises:
+        KernelError: `secret_provider_invalid`，凭据来源的名称、版本或变量名不合规。
+    """
     return EnvironmentSecretProvider(
         tuple(
             EnvironmentSecretSource(
@@ -106,6 +126,11 @@ def environment_secret_provider(
 
 
 def _provider_api_key(definition: ProviderDefinition, value: bytearray) -> str:
+    """把凭据字节转成可用的API Key，不合格时报`secret_unavailable`。
+
+    Key必须全是ASCII可见字符；进程环境里设置了对应SDK的自定义Header变量时也拒绝，
+    避免那些Header被带到这个端点。
+    """
     try:
         key = bytes(value).decode("ascii", errors="strict")
         return validate_key(
@@ -127,6 +152,23 @@ def diagnose_configuration(
     *,
     dependency_finder: DependencyFinder = importlib.util.find_spec,
 ) -> ConfigurationDiagnosticReport:
+    """对一份配置快照和一次Profile选择做离线诊断：不发起网络请求，报告不含凭据值。
+
+    对回退链上的每个Profile检查四项：能力满足所选Profile的要求、协议对应的SDK已安装、
+    凭据可以解析且名称版本与配置一致、凭据格式可用作API Key。读出的凭据用完即清零。
+
+    Args:
+        snapshot: 配置快照。
+        selection: 从该快照得到的Profile选择。
+        secrets: 解析凭据的Secret Provider。
+        dependency_finder: 查找SDK模块的函数，测试时替换。
+
+    Returns:
+        带摘要的诊断报告；`ready`为True当且仅当全部检查通过。单项检查失败不抛出。
+
+    Raises:
+        KernelError: `product_config_selection_mismatch`，选择不出自这份快照。
+    """
     _verify_selection(snapshot, selection)
     config = snapshot.config
     profiles = {item.profile_id: item for item in config.profiles}
@@ -208,6 +250,17 @@ def default_provider_factory(
     profile: ModelProfile,
     api_key: str,
 ) -> ModelProvider:
+    """按端点定义与Profile构造真正的模型Provider（OpenAI Chat或Anthropic）。
+
+    代理的选择顺序：配置里的显式代理，否则按进程环境的代理变量；本机回环与自托管端点直连。
+    OpenAI Chat端点另有两项只在运行时生效、不改配置文件的调整：旧配置在已核实的模型上补上
+    默认思考强度；默认思考的云端模型把旧向导写下的默认等待时间放宽（自托管端点不调整）。
+
+    Args:
+        definition: 端点定义。
+        profile: 模型与各项上限；`max_attempts`应已按重试设置换算好。
+        api_key: API Key明文，只交给Provider实例。
+    """
     capabilities = ChatCapabilities(**profile.capabilities.model_dump())
     proxy = model_request_proxy(
         definition.base_url,
@@ -236,6 +289,7 @@ def default_provider_factory(
             OpenAIChatConfig(
                 base_url=definition.base_url,
                 model=profile.model,
+                # Key经api_key显式传入；这个变量名只为满足配置合同，不会被读取。
                 api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
                 capabilities=capabilities,
                 max_output_tokens=profile.max_output_tokens,
@@ -302,6 +356,10 @@ def _resolve_provider(
     secrets: SecretProvider,
     factory: ProviderFactory,
 ) -> ModelProvider:
+    """解析凭据并构造一个候选的Provider；凭据字节无论成败都在返回前清零。
+
+    解析出的凭据必须仍是配置声明的那个名称和版本，否则报`secret_version_changed`。
+    """
     material = secrets.resolve(definition.credential.name)
     try:
         if (
@@ -316,7 +374,16 @@ def _resolve_provider(
 
 
 class SafeFallbackProvider:
-    """统一尝试序号；只有零响应暴露且审计成功后才切换候选。"""
+    """统一尝试序号；只有零响应暴露且审计成功后才切换候选。
+
+    对调用方表现为一个模型Provider，内部按回退链顺序持有若干候选。一次请求先用第一个候选；
+    它以可重试的传输、限流或服务端内部错误失败，并且此前只产生过尝试与用量账本事件时，
+    先把切换决策写入状态库的Fallback链，写成功才改用下一个候选。已有任何响应内容到达过
+    调用方、或决策写不进去时，原样交出失败，不切换。
+
+    实例拥有全部候选Provider：`aclose`（或`async with`退出）关闭它们。审计用的状态库由
+    调用方持有和关闭，且须在本实例使用期间保持打开。
+    """
 
     def __init__(
         self,
@@ -325,6 +392,16 @@ class SafeFallbackProvider:
         candidates: tuple[ProviderCandidate, ...],
         audit: SQLiteProductConfigStore | None,
     ) -> None:
+        """接管一组已构造好的候选。
+
+        Args:
+            config_sha256: 候选所依据的配置快照摘要，写入每条Fallback决策。
+            candidates: 按回退顺序排列的候选，不能为空。
+            audit: 记录Fallback决策的状态库；为None时永不切换到回退候选。
+
+        Raises:
+            KernelError: `product_provider_unavailable`，候选为空。
+        """
         if not candidates:
             raise KernelError("product_provider_unavailable", "Provider候选为空")
         self.config_sha256 = config_sha256
@@ -335,6 +412,12 @@ class SafeFallbackProvider:
     async def stream(
         self, request: ModelRequest, cancel: CancelToken
     ) -> AsyncGenerator[ProviderEvent, None]:
+        """实现`ModelProvider.stream`：依次尝试候选，把各候选的事件合成一条连续的事件流。
+
+        各候选的“尝试开始”事件改写成跨候选连续的序号，并标上实际处理请求的Provider标识；
+        一次请求跨全部候选最多32次尝试。失败不抛出，以`ResponseFailed`事件结束：实例已关闭
+        或尝试次数超限时是`invalid_request`，其余是候选自己报告的失败。
+        """
         if self._closed:
             yield ResponseFailed(code="invalid_request")
             return
@@ -400,6 +483,10 @@ class SafeFallbackProvider:
                 return
 
     async def aclose(self) -> None:
+        """按与构造相反的顺序关闭全部候选Provider；可重复调用。
+
+        某个候选关闭失败不影响其余候选的关闭，全部尝试之后抛出第一个错误。
+        """
         if self._closed:
             return
         self._closed = True
@@ -441,6 +528,26 @@ async def build_provider_bundle(
     audit: SQLiteProductConfigStore | None,
     factory: ProviderFactory = default_provider_factory,
 ) -> SafeFallbackProvider:
+    """为选定的回退链逐个解析凭据、构造Provider，并包成一个带安全Fallback的Provider。
+
+    每个候选的最多尝试次数先按配置的`service_failure_retries`换算。任一候选构造失败时，
+    已构造的候选全部关闭后抛出原错误。
+
+    Args:
+        snapshot: 配置快照。
+        selection: 从该快照得到的Profile选择，决定候选及其顺序。
+        secrets: 解析凭据的Secret Provider。
+        audit: 记录Fallback决策的状态库；为None时永不切换到回退候选。
+        factory: 构造Provider的函数，测试时替换。
+
+    Returns:
+        拥有全部候选的Provider；由调用方用`aclose`或`async with`关闭。
+
+    Raises:
+        KernelError: `product_config_selection_mismatch`，选择不出自这份快照；
+            `secret_unavailable`，凭据读不到或格式不能用作API Key；
+            `secret_version_changed`，解析出的凭据不是配置声明的名称和版本。
+    """
     _verify_selection(snapshot, selection)
     providers = {item.provider_id: item for item in snapshot.config.providers}
     profiles = {item.profile_id: item for item in snapshot.config.profiles}
@@ -477,6 +584,15 @@ async def build_provider_bundle(
 
 
 def select_profile(snapshot: ProductConfigSnapshot, profile_id: str | None) -> ProfileSelection:
+    """在一份配置快照上选定Profile，并冻结它的回退链。
+
+    Args:
+        snapshot: 配置快照。
+        profile_id: 要选的Profile；None表示配置里的活动Profile。
+
+    Raises:
+        KernelError: `product_profile_not_found`，Profile不存在或回退关系无效。
+    """
     try:
         return build_profile_selection(snapshot.config, snapshot.config_sha256, profile_id)
     except ValueError:

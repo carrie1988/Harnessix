@@ -80,7 +80,25 @@ def load_owned_workspace_patch(
     checkpoint: Callable[[], None] | None = None,
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> OwnedWorkspacePatch:
-    """先确定本认证Thread的成功归属，再核对精确Route和published事务。"""
+    """先确定本认证Thread的成功归属，再核对精确Route和published事务。
+
+    Args:
+        thread: 已认证的会话；只在它自己的Turn里找成功的Patch。
+        target: 要核对的事务标识（即原调用的计划标识）。
+        router: 读取原Route的Action Router。
+        transactions: 读取原事务的Store。
+        checkpoint: 核对过程中的取消检查点，原样传给Router和事务读取。
+        pure_progress: 只读核对用的进度检查点工厂；给出时与`checkpoint`一起传下去。
+
+    Returns:
+        原调用的引用（含Route与事务指纹）和已发布的事务记录。
+
+    Raises:
+        WorkspacePatchOwnershipError: `workspace_patch_source_not_owned`，本会话没有恰好一次
+            对应的成功修改，或成功结果、调用参数与Route不一致；
+            `workspace_patch_source_not_published`，原事务没有完成发布。
+        KernelError: 读取Route或事务时的其他错误原样抛出。
+    """
     matching = [
         item for item in completed_workspace_patches(thread) if item.transaction_id == target
     ]

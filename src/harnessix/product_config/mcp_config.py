@@ -18,7 +18,9 @@ from pathlib import Path
 from harnessix.execution.contracts import canonical_digest
 
 MCP_CONFIG_FILENAME = "mcp.json"
+# 配置文件大小上限；超过时整个文件按不可用处理（mcp_config_too_large），不读入内存。
 _MAX_CONFIG_BYTES = 64 * 1024
+# 计算信任指纹时读取的可执行文件大小上限；超过时该Server按命令不可读处理。
 _MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 _SERVER_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
@@ -58,6 +60,7 @@ class ResolvedMcpServer:
 
 
 def mcp_config_path(home: Path | None = None) -> Path:
+    """用户级MCP配置文件的位置：用户主目录下的`.harnessix/mcp.json`；不创建文件。"""
     return (home or Path.home()) / ".harnessix" / MCP_CONFIG_FILENAME
 
 
@@ -150,6 +153,7 @@ def mcp_definition_fingerprint(
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """JSON对象里出现重复字段时拒绝整个文件：否则后一个定义会悄悄覆盖前一个。"""
     value: dict[str, object] = {}
     for key, item in pairs:
         if key in value:
@@ -159,6 +163,7 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _entry_problem(server_id: str, entry: object) -> str | None:
+    """一个Server定义的第一个问题码；定义可用时为None。只看形状，不解析命令与环境。"""
     if not _SERVER_ID.fullmatch(server_id):
         return "mcp_server_id_invalid"
     if not isinstance(entry, dict):
@@ -182,6 +187,8 @@ def _entry_problem(server_id: str, entry: object) -> str | None:
 
 
 def _expand(value: str, environ: Mapping[str, str], references: set[str]) -> str:
+    """把`${NAME}`换成环境里的值，并把引用到的变量名记入references；变量不存在时抛KeyError。"""
+
     def substitute(match: re.Match[str]) -> str:
         name = match.group(1)
         references.add(name)
@@ -191,6 +198,7 @@ def _expand(value: str, environ: Mapping[str, str], references: set[str]) -> str
 
 
 def _resolve_command(command: str, environ: Mapping[str, str]) -> Path | None:
+    """命令的绝对路径：绝对路径须是可执行文件，命令名在PATH里查找；相对路径与找不到时为None。"""
     candidate = Path(command).expanduser()
     if candidate.is_absolute():
         found = str(candidate) if os.access(candidate, os.X_OK) and candidate.is_file() else None

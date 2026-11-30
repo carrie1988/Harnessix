@@ -34,6 +34,7 @@ from harnessix.trusted_actions.contracts import ActionRouteSnapshot
 from harnessix.trusted_actions.preparation_rejection import OfficialWorkspacePatchReview
 from harnessix.workspace.paths import normalize_workspace_path
 
+# 审批Artifact标识的UUIDv5命名空间：同一计划重复发布得到同一个Artifact标识。
 _ACTION_REVIEW_NAMESPACE = UUID("2beb71e9-794e-4ffb-a789-f1d19fecc9f9")
 
 
@@ -70,6 +71,17 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
         call: ToolCallContent,
         cancel: CancelToken,
     ) -> TrustedActionReview:
+        """实现`TrustedActionReviewProvider.review`：保存Patch事务，把完整Diff发布为审批Artifact。
+
+        准备事务被拒绝（基准摘要不符、没有变化或其他准备错误）时，在异常上记下本计划的标识后原样
+        抛出，供上层确认这次拒绝来自本计划的准备阶段、调用没有执行。
+
+        Raises:
+            KernelError: `trusted_action_review_invalid`，Route不在待批准状态、与本次调用不是
+                同一计划，或调用参数不符合契约；`action_review_limit`，完整Diff超过审批上限；
+                准备事务被拒绝时是其子类`WorkspacePatchPreconditionError`、
+                `WorkspacePatchNoChangeError`或`WorkspacePatchPreparationError`。
+        """
         cancel.checkpoint()
         if (
             route.state != "pending_approval"
@@ -137,7 +149,20 @@ async def publish_workspace_review(
     artifacts: SQLiteArtifactStore,
     workspace_scope: str,
 ) -> TrustedActionReview:
-    """Patch与回滚共享完整Diff发布，不复制分页、取消或稳定Artifact身份语义。"""
+    """Patch与回滚共享完整Diff发布，不复制分页、取消或稳定Artifact身份语义。
+
+    Args:
+        record: 已保存的事务（Patch或回滚），Diff由它的计划生成。
+        transactions: 读取事务前后镜像的Store。
+        artifacts: 发布审批Artifact的Store；写入要求会话仍在`thread.sequence`。
+        workspace_scope: Artifact所属的工作区范围。
+
+    Returns:
+        指向已发布Diff Artifact的Review。
+
+    Raises:
+        KernelError: `action_review_limit`，完整Diff超过审批上限；发布Artifact的错误原样抛出。
+    """
 
     cancel.checkpoint()
     diff = build_workspace_diff(record.plan, transactions)

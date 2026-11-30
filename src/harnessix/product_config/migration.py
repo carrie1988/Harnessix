@@ -29,6 +29,14 @@ from harnessix.product_config.contracts import (
 
 
 def migrate_v1(config: ProductConfigV1) -> ProductConfigV2:
+    """把v1配置换算成v2：每个API Key环境变量变成一份凭据引用加一条环境变量来源。
+
+    凭据命名为`<provider_id>-api-key`、版本`env-v1`；多个Provider共用同一环境变量时共用第一个
+    Provider生成的那份凭据。Profile原样保留。纯函数，不读写文件。
+
+    Raises:
+        pydantic.ValidationError: 结果不满足v2的图校验（例如回退候选的能力不满足要求）。
+    """
     sources: list[EnvironmentSecretSourceConfig] = []
     providers: list[ProviderDefinition] = []
     secrets_by_environment: dict[str, SecretReference] = {}
@@ -61,6 +69,7 @@ def migrate_v1(config: ProductConfigV1) -> ProductConfigV2:
 
 
 def _write_new(path: Path, body: bytes) -> None:
+    """以0600独占创建文件并写入、落盘；文件已存在或路径是符号链接时失败，不覆盖任何东西。"""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor = os.open(path, flags, 0o600)
@@ -79,6 +88,7 @@ def _write_new(path: Path, body: bytes) -> None:
 
 
 def _sync_directory(path: Path) -> None:
+    """把目录项的变化（新建、改名）落盘；只在POSIX上做。"""
     if os.name != "posix":
         return
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -89,6 +99,15 @@ def _sync_directory(path: Path) -> None:
 
 
 def _lock(path: Path) -> int:
+    """打开（必要时创建）迁移锁文件并非阻塞地加排他锁，返回由调用方关闭的文件描述符。
+
+    加锁前核对锁文件是当前用户独占的普通文件，且打开的正是路径上的那个文件，防止锁被换成
+    链接或别人的文件。关闭描述符即释放锁；锁文件留在原处。
+
+    Raises:
+        KernelError: `product_config_busy`，另一个进程正在迁移；`product_config_lock`，锁文件
+            不安全或无法打开。
+    """
     if path.exists() or path.is_symlink():
         try:
             info = path.lstat()
@@ -135,6 +154,30 @@ def migrate_product_config_file(
     expected_source_sha256: str,
     fault: Callable[[str], None] | None = None,
 ) -> ConfigMigrationReceipt:
+    """在迁移锁内把v1配置文件原地替换成v2，并保留一份v1备份。
+
+    步骤：核对文件摘要与调用方看到的一致；写出临时文件；把原文件备份为
+    `<文件名>.v1.<源摘要>.bak`；再次核对原文件没有变化；原子替换。文件已是v2时不改任何东西，
+    返回`changed=False`的收据，因此可以重复调用。替换之前的失败不改动原文件，已写出的备份
+    会保留，下次迁移同一来源时复用；替换之后才失败时文件已经是v2。
+
+    Args:
+        path: 配置文件路径。
+        expected_source_sha256: 调用方读到的文件字节SHA-256（64位小写十六进制）；与现状不符即拒绝。
+        fault: 故障注入点，测试用：在`migration.after_temporary_fsync`、
+            `migration.after_backup_fsync`、`migration.after_replace_fsync`三处以该名称调用。
+
+    Returns:
+        迁移收据；本函数不写状态库，记入审计链由调用方完成。
+
+    Raises:
+        KernelError: `product_config_migration_invalid`，期望摘要格式不对；
+            `product_config_busy`或`product_config_lock`，取不到迁移锁；
+            `product_config_conflict`，文件与期望摘要不符或迁移期间被改动；
+            `product_config_backup_conflict`，同名备份已存在但内容不同；
+            `product_config_migration_failed`，写入、换算或落盘失败；
+            以及读取、解析配置的错误（见`codec`）。
+    """
     if len(expected_source_sha256) != 64 or any(
         character not in "0123456789abcdef" for character in expected_source_sha256
     ):

@@ -15,12 +15,25 @@ from urllib.parse import urlsplit
 
 @dataclass(frozen=True, slots=True)
 class VendorModel:
+    """菜单里的一个推荐模型：发给服务商的模型名，以及显示在旁边的一句特点说明。"""
+
     model: str
     note: str
 
 
 @dataclass(frozen=True, slots=True)
 class Vendor:
+    """配置向导菜单里的一家服务商。
+
+    Attributes:
+        vendor_id: 稳定标识，也是命令行`--vendor`的取值。
+        name: 服务商名称。
+        base_url: 模型接口地址，写入配置时作为Provider的`base_url`。
+        api_key_env: 保存API Key的环境变量名，沿用该服务商文档的写法。
+        models: 推荐模型，第一个是默认选项；不能为空。
+        menu_label: 菜单里显示的名称；留空时显示`name`。
+    """
+
     vendor_id: str
     name: str
     base_url: str
@@ -36,6 +49,7 @@ class Vendor:
 
     @property
     def default_model(self) -> VendorModel:
+        """用户不挑选时采用的模型：推荐列表的第一个。"""
         return self.models[0]
 
 
@@ -78,6 +92,7 @@ VENDOR_IDS: Final = tuple(item.vendor_id for item in VENDORS)
 
 
 def vendor_by_id(vendor_id: str) -> Vendor:
+    """按标识取菜单里的服务商；标识须是`VENDOR_IDS`之一，否则抛出StopIteration。"""
     return next(item for item in VENDORS if item.vendor_id == vendor_id)
 
 

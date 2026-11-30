@@ -21,6 +21,7 @@ from harnessix.product_config.profile_options import ThinkingBudgetTokens, Think
 from harnessix.product_config.runtime_options import ServiceFailureRetries
 from harnessix.tools.contracts import Revision
 
+# 预检的两种用途：startup是启动Agent Server前的把关，doctor是用户主动运行的诊断。
 PreflightMode = Literal["startup", "doctor"]
 PreflightPlatform = Literal["posix", "windows"]
 PreflightCategory = Literal[
@@ -35,6 +36,7 @@ PreflightCategory = Literal[
     "git",
     "action",
 ]
+# required的检查必须全部通过，报告才算就绪；advisory的检查不影响就绪结论。
 PreflightRequirement = Literal["required", "advisory"]
 PreflightStatus = Literal["passed", "failed", "skipped"]
 
@@ -81,15 +83,18 @@ class ConfigurationDraft(ProductConfigContract):
     @model_validator(mode="before")
     @classmethod
     def valid_base_url(cls, data: object) -> object:
+        """校验并规范化base_url；是否接受内网明文地址取决于同一对象上的self_hosted。"""
         return with_validated_base_url(data, private_network_field="self_hosted")
 
     @field_validator("secret_version")
     @classmethod
     def valid_secret_version(cls, value: str) -> str:
+        """凭据版本必须是非空的单行文本。"""
         return _single_line(value)
 
     @model_validator(mode="after")
     def valid_provider_options(self) -> Self:
+        """Anthropic草案不带OpenAI专属选项；思考模式须有思考协议；本机与自托管端点不设代理。"""
         if self.provider_kind == "anthropic" and (
             self.output_token_parameter is not None
             or self.thinking_protocol is not None
@@ -119,6 +124,7 @@ class ConfigurationWriteReceipt(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_receipt(self) -> Self:
+        """新建没有旧文件摘要、替换一定有，且摘要与内容相符。"""
         if (self.operation == "created") != (
             self.previous_source_sha256 is None
         ) or self.receipt_sha256 != configuration_write_receipt_digest(self):
@@ -127,6 +133,7 @@ class ConfigurationWriteReceipt(ProductConfigContract):
 
 
 def configuration_write_receipt_digest(receipt: ConfigurationWriteReceipt) -> str:
+    """配置写入收据除`receipt_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         receipt.model_dump(mode="json", exclude={"receipt_sha256"}, warnings="error")
     )
@@ -166,6 +173,12 @@ class ProductPreflightReport(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_report(self) -> Self:
+        """核对报告自洽：检查项、绑定关系、就绪结论与摘要。
+
+        要求：检查按`check_id`排序且唯一；带配置诊断时配置摘要与所选Profile同诊断一致，
+        不带时两者都为空；带Action能力报告时Action配置摘要与它一致；`ready`当且仅当有配置
+        诊断、诊断就绪且全部required检查通过；摘要与内容相符。
+        """
         identifiers = [item.check_id for item in self.checks]
         configuration = self.configuration
         if configuration is None:
@@ -198,6 +211,7 @@ class ProductPreflightReport(ProductConfigContract):
 
 
 def product_preflight_report_digest(report: ProductPreflightReport) -> str:
+    """预检报告除`report_sha256`外全部内容的规范摘要。"""
     return canonical_digest(
         report.model_dump(mode="json", exclude={"report_sha256"}, warnings="error")
     )

@@ -31,6 +31,7 @@ from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGatew
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.router import TrustedActionRouter, canonical_action_resource
 
+# 展示给模型的工具说明上限（含`[MCP <server>]`前缀）；Server自报的说明超出部分截断。
 _MAX_DESCRIPTION_CHARS = 2048
 _logger = logging.getLogger(__name__)
 
@@ -44,6 +45,11 @@ class ProductMcp:
 
 
 def mcp_host_target(server: ResolvedMcpServer, workspace_root: Path) -> McpHostStdioTarget:
+    """把已解析的Server转成本机stdio启动目标：工作目录固定为工作区根，定义摘要取信任指纹。
+
+    Raises:
+        KernelError: `mcp_target_invalid`，工作区根不是绝对路径。
+    """
     return McpHostStdioTarget(
         server_id=server.definition.server_id,
         command=server.command,
@@ -99,6 +105,7 @@ def _server_gateway(
     environment: FixedProductActionEnvironment,
     connection: McpClientConnection,
 ) -> RouterBackedAgentActionGateway | None:
+    """把一个已连接Server的全部工具注册到Router并包成一个Gateway；Server没有工具时为None。"""
     catalog = connection.catalog
     if not catalog.tools:
         return None

@@ -54,6 +54,14 @@ class ConfigurationWriteRequest:
 
 @dataclass(frozen=True, slots=True)
 class _PreparedWrite:
+    """一次写入在取锁之前准备好的内容：校验过的配置、它的规范字节与两个摘要，以及各路径。
+
+    Attributes:
+        source_sha256: 规范字节（即将写入的文件内容）的SHA-256。
+        config_sha256: 配置内容的规范摘要。
+        parent: 解析过链接的父目录；`target`与`temporary`都在它下面。
+    """
+
     config: ProductConfigV2
     body: bytes
     source_sha256: str
@@ -65,6 +73,13 @@ class _PreparedWrite:
 
 @dataclass(slots=True)
 class _CommitState:
+    """提交过程中的可变状态，失败时据此决定报哪种错误。
+
+    Attributes:
+        committed: 新文件是否已经落位到目标路径；为True之后的失败都算“结果未知”。
+        previous_source_sha256: 替换时读到的旧文件摘要，写入收据。
+    """
+
     committed: bool = False
     previous_source_sha256: str | None = None
 
@@ -81,6 +96,7 @@ _THINKING_LIMITS: dict[str, object] = {
 
 # 同机自托管端点：本地加速卡prefill慢且多会话共享副本，首字节在prefill完成后才到达，
 # 默认30秒首包/120秒单请求时限会把排队中的正常请求判为传输失败。
+# ModelProfile.max_output_tokens的默认值；向导没有另给输出上限时拿它与窗口允许的上限比较。
 _DEFAULT_MAX_OUTPUT_TOKENS = 4096
 _SELF_HOSTED_READ_TIMEOUT_SECONDS = 20
 _SELF_HOSTED_LIMITS: dict[str, object] = {
@@ -111,6 +127,7 @@ def known_context_window(base_url: str, model: str) -> int | None:
 
 
 def _allowed_output_tokens(window: int) -> int:
+    """给定窗口下合同允许的最大输出上限：窗口须大于两倍的（输出上限加协议开销）。"""
     return (window - 1) // 2 - CONTEXT_OVERHEAD_TOKENS
 
 
@@ -124,6 +141,7 @@ def _default_output_cap(window: int) -> int:
 
 
 def _window_fits_thinking(window: int | None) -> bool:
+    """没有声明窗口，或窗口的默认输出上限仍达到思考要求的最低输出上限。"""
     return window is None or _default_output_cap(window) >= THINKING_MIN_OUTPUT_TOKENS
 
 
@@ -193,7 +211,15 @@ def auto_tool_choice_only(base_url: str) -> bool:
 
 
 def build_product_config(draft: ConfigurationDraft) -> ProductConfigV2:
-    """使用现有安全默认值生成单Provider、单Profile配置；声明思考协议时默认只在工具步骤思考。"""
+    """使用现有安全默认值生成单Provider、单Profile配置；声明思考协议时默认只在工具步骤思考。
+
+    纯函数，不读写文件。除草案里的字段外，其余取值由端点决定：自托管端点（本机回环或声明的
+    内网）按0元计价并放宽超时与读工具时限；思考Profile与默认思考的云端模型套用思考型传输上限；
+    声明了上下文窗口时按窗口收紧输出上限，窗口放不下思考且用户没有显式要求思考时关闭思考。
+
+    Raises:
+        pydantic.ValidationError: 草案不满足合同，或换算出的配置通不过v2校验。
+    """
 
     checked = ConfigurationDraft.model_validate_json(draft.model_dump_json(), strict=True)
     secret = SecretReference(name=checked.secret_name, version=checked.secret_version)
@@ -273,6 +299,11 @@ def _is_link_or_junction(path: Path) -> bool:
 
 
 def _prepare_private_parent(path: Path) -> Path:
+    """创建（如不存在）并核对配置文件的父目录，返回解析过链接的目录路径。
+
+    目录本身不能是链接；POSIX上须归当前用户所有且权限恰为0700。不满足时报
+    `product_config_permissions`，不去修改已有目录的权限。
+    """
     parent = path.parent
     try:
         if parent.exists() or _is_link_or_junction(parent):
@@ -295,6 +326,15 @@ def _prepare_private_parent(path: Path) -> Path:
 
 
 def _open_lock(path: Path) -> int:
+    """打开（必要时创建）写入锁文件并非阻塞地加排他锁；返回的描述符由调用方关闭，关闭即放锁。
+
+    锁文件创建时写入一个字节并落盘，加锁的就是这个字节。加锁前核对它是当前用户独占的普通
+    文件，且打开的正是路径上的那个文件，防止锁被换成链接或别人的文件。锁文件留在原处复用。
+
+    Raises:
+        KernelError: `product_config_lock_timeout`（可重试），另一个进程正持有锁；
+            `product_config_lock`，锁文件不安全或无法打开。
+    """
     flags = os.O_RDWR
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor: int | None = None
@@ -340,6 +380,7 @@ def _open_lock(path: Path) -> int:
 
 
 def _write_private_file(path: Path, body: bytes) -> None:
+    """以0600独占创建文件并写入、落盘；文件已存在或路径是符号链接时失败，不覆盖任何东西。"""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     descriptor = os.open(path, flags, 0o600)
@@ -358,6 +399,7 @@ def _write_private_file(path: Path, body: bytes) -> None:
 
 
 def _sync_directory(path: Path) -> None:
+    """把目录项的变化（新建、改名）落盘；只在POSIX上做。"""
     if os.name != "posix":
         return
     descriptor = os.open(
@@ -395,6 +437,7 @@ def _replace_hint(target: Path) -> str:
 
 
 def _validate_write_request(request: ConfigurationWriteRequest) -> None:
+    """核对请求自洽：替换必须带旧文件摘要，新建不能带；摘要格式与文件名有效。"""
     _validate_expected_digest(request.expected_source_sha256)
     if request.replace and request.expected_source_sha256 is None:
         raise KernelError(
@@ -408,6 +451,7 @@ def _validate_write_request(request: ConfigurationWriteRequest) -> None:
 
 
 def _prepare_write(request: ConfigurationWriteRequest) -> _PreparedWrite:
+    """取锁之前完成一切不需要互斥的工作：校验请求、生成并复核配置、准备父目录与路径。"""
     _validate_write_request(request)
     config = ProductConfigV2.model_validate_json(
         build_product_config(request.draft).model_dump_json(),
@@ -432,6 +476,7 @@ def _validate_target(
     prepared: _PreparedWrite,
     state: _CommitState,
 ) -> None:
+    """锁内核对目标现状与请求相符：新建时目标不存在；替换时目标存在且摘要等于期望值。"""
     exists = prepared.target.exists() or _is_link_or_junction(prepared.target)
     if not request.replace and exists:
         raise KernelError(
@@ -453,6 +498,11 @@ def _commit_configuration(
     state: _CommitState,
     trigger: Callable[[str], None],
 ) -> None:
+    """锁内把新配置落位到目标路径，并在落位后把`state.committed`置为True。
+
+    先写临时文件并落盘。替换：再核对一次旧文件摘要，然后原子替换。新建：用硬链接把临时文件
+    链到目标名（目标已存在时失败而不是覆盖），再删除临时文件。最后把目录项落盘。
+    """
     _validate_target(request, prepared, state)
     _write_private_file(prepared.temporary, prepared.body)
     trigger("configuration.after_temporary_fsync")
@@ -470,6 +520,7 @@ def _commit_configuration(
 
 
 def _verify_commit(prepared: _PreparedWrite) -> None:
+    """重新读入目标文件，确认它就是刚写的那份配置；不是则报`product_config_commit_unknown`。"""
     reopened = load_product_config(prepared.target)
     if not isinstance(reopened, ProductConfigSnapshot) or (
         reopened.source_sha256 != prepared.source_sha256
@@ -480,6 +531,7 @@ def _verify_commit(prepared: _PreparedWrite) -> None:
 
 
 def _raise_write_failure(committed: bool, *, target_exists: bool = False) -> Never:
+    """把写入过程中的非领域异常归成三种错误：已落位则结果未知，目标已存在，或写入未完成。"""
     if committed:
         raise KernelError("product_config_commit_unknown", "产品配置提交结果无法确认") from None
     if target_exists:
@@ -494,6 +546,7 @@ def _receipt(
     source_sha256: str,
     config_sha256: str,
 ) -> ConfigurationWriteReceipt:
+    """按写入事实生成带摘要的收据；发生时间取当前时间。"""
     candidate = ConfigurationWriteReceipt.model_construct(
         operation=operation,
         previous_source_sha256=previous_source_sha256,
@@ -513,7 +566,32 @@ def write_product_config(
     *,
     fault: Callable[[str], None] | None = None,
 ) -> ConfigurationWriteReceipt:
-    """在私有目录中创建配置，或按源字节摘要CAS替换现有配置。"""
+    """在私有目录中创建配置，或按源字节摘要CAS替换现有配置。
+
+    写入在同目录的`.<文件名>.configure.lock`锁内进行：先写临时文件并落盘；新建时目标已存在即
+    失败、不覆盖，替换时再次核对旧文件摘要后原子替换；最后重新读入文件，确认内容就是刚写的
+    那份。父目录不存在时创建（权限0700）。
+
+    Args:
+        request: 目标路径、草案，以及是新建还是替换；替换须带旧文件字节的SHA-256。
+        fault: 故障注入点，测试用：在`configuration.after_temporary_fsync`与
+            `configuration.after_replace_fsync`两处以该名称调用。
+
+    Returns:
+        不含凭据的写入收据：操作种类、新旧文件摘要与配置内容摘要。
+
+    Raises:
+        KernelError: `product_config_write_invalid`，路径或摘要参数不合规；
+            `product_config_expected_digest_required`，替换没有带旧文件摘要；
+            `product_config_permissions`，父目录权限或身份不安全；
+            `product_config_lock_timeout`（可重试）或`product_config_lock`，取不到写入锁；
+            `product_config_exists`，新建时文件已存在；
+            `product_config_conflict`，替换时文件不存在、与期望摘要不符或写入期间被改动；
+            `product_config_write_failed`，落位之前写入失败，原文件未变；
+            `product_config_commit_unknown`，文件已落位但随后的落盘或复核失败，
+            调用方需重新读取文件确认结果。
+        pydantic.ValidationError: 草案换算出的配置不满足合同。
+    """
 
     prepared = _prepare_write(request)
     lock_descriptor = _open_lock(prepared.parent / f".{prepared.target.name}.configure.lock")

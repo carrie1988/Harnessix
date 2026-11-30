@@ -29,17 +29,39 @@ from harnessix.sqlite_database import (
     readonly_database,
 )
 
+# 写入新库的存储版本；库里记录的版本与它不同就拒绝打开。
 _SCHEMA_VERSION = "1"
 
 
 def _is_link_or_junction(path: Path) -> bool:
+    """路径是符号链接，或Windows上的目录联接（junction）。"""
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
 class SQLiteProductConfigStore:
-    """保存不含Secret值的配置快照、激活事实与Fallback Hash链。"""
+    """保存不含Secret值的配置快照、激活事实与Fallback Hash链。
+
+    一个SQLite文件里有三类数据：按内容摘要去重的配置快照；唯一的活动指针（活动配置加活动
+    Profile）；两条只追加的Hash链（配置审计事件、Provider Fallback决策）。每个写方法是一个
+    `BEGIN IMMEDIATE`事务，开头先重新读出并核对整条审计链，发现损坏即拒绝写入。
+
+    实例持有一个同步连接，没有内部锁，不跨线程共享；用完调用`close`或放在`with`里。
+    多个进程可以同时打开同一个库，写入由SQLite的写锁串行。只读模式不创建文件、不建表。
+    """
 
     def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
+        """打开状态库；读写模式下必要时创建文件、表和存储版本记录。
+
+        Args:
+            path: 数据库文件路径。读写模式要求父目录与文件都不是链接，POSIX上还要求归当前用户
+                所有且权限分别为0700与0600；父目录不存在时创建。
+            read_only: 只读打开已有的库：不创建、不建表、不核对存储版本。
+
+        Raises:
+            KernelError: `product_config_store_permissions`，路径权限或身份不安全；
+                `product_config_store_version`，库的存储版本不受支持。
+            sqlite3.Error: 数据库无法打开或初始化。
+        """
         self.path = Path(path).absolute()
         self._closed = False
         if read_only:
@@ -98,6 +120,15 @@ class SQLiteProductConfigStore:
         )
 
     def save_snapshot(self, snapshot: ProductConfigSnapshot) -> ProductConfigSnapshot:
+        """保存一份配置快照；第一次保存时在审计链上追加一个`loaded`事件。
+
+        幂等：同一内容摘要的快照已存在时不写入、不追加事件，返回库里已有的那份（它的
+        `loaded_at`是首次保存的时间）。
+
+        Raises:
+            KernelError: `product_config_store_corrupt`，审计链损坏，或该摘要下已有内容不同的快照。
+            pydantic.ValidationError: 传入的快照不满足合同。
+        """
         checked = ProductConfigSnapshot.model_validate_json(snapshot.model_dump_json())
         try:
             self._db.execute("BEGIN IMMEDIATE")
@@ -128,6 +159,18 @@ class SQLiteProductConfigStore:
     def record_migration(
         self, receipt: ConfigMigrationReceipt, snapshot: ProductConfigSnapshot
     ) -> ConfigAuditEvent:
+        """把一次迁移记入审计链（`migrated`事件），并确保迁移后的配置快照已保存。
+
+        不幂等：每次调用都追加一个事件。
+
+        Args:
+            receipt: 迁移收据；它的目标文件摘要必须等于快照的文件摘要。
+            snapshot: 迁移后重新读入的配置快照。
+
+        Raises:
+            KernelError: `product_config_migration_mismatch`，收据与快照不是同一个文件；
+                `product_config_store_corrupt`，审计链或已有快照损坏。
+        """
         checked_receipt = ConfigMigrationReceipt.model_validate_json(receipt.model_dump_json())
         checked_snapshot = ProductConfigSnapshot.model_validate_json(snapshot.model_dump_json())
         if checked_receipt.target_sha256 != checked_snapshot.source_sha256:
@@ -166,6 +209,25 @@ class SQLiteProductConfigStore:
         expected_active_sha256: str | None,
         expected_active_profile: str | None = None,
     ) -> ConfigAuditEvent | None:
+        """把活动指针切换到给定的配置快照和Profile（比较并交换）。
+
+        快照尚未保存时先保存（追加`loaded`事件）。目标与当前活动指针相同时什么都不做；
+        否则当前指针必须等于调用方给出的期望值，切换后追加`activated`事件。
+
+        Args:
+            snapshot: 要激活的配置快照。
+            profile_id: 要激活的Profile，必须存在于该配置且回退链有效。
+            expected_active_sha256: 调用方认为的当前活动配置摘要；尚无活动配置时为None。
+            expected_active_profile: 调用方认为的当前活动Profile；尚无活动配置时为None。
+
+        Returns:
+            追加的`activated`事件；目标已经是活动指针时为None。
+
+        Raises:
+            KernelError: `product_profile_not_found`，Profile不在该配置里；
+                `product_config_conflict`，当前活动指针与期望不符；
+                `product_config_store_corrupt`，审计链、快照或活动指针损坏。
+        """
         checked = ProductConfigSnapshot.model_validate_json(snapshot.model_dump_json())
         try:
             checked.config.profile_chain(profile_id)
@@ -220,6 +282,12 @@ class SQLiteProductConfigStore:
             raise
 
     def active(self) -> tuple[str, str] | None:
+        """当前的活动指针：（配置摘要，Profile标识）；从未激活过时为None。
+
+        Raises:
+            KernelError: `product_config_store_corrupt`，指针指向的快照损坏或其中没有该Profile；
+                `product_config_not_found`，指针指向的快照不存在。
+        """
         row = self._db.execute(
             "SELECT config_sha256, profile_id FROM product_config_active WHERE singleton = 1"
         ).fetchone()
@@ -228,6 +296,12 @@ class SQLiteProductConfigStore:
         return self._validated_active(row)
 
     def load_snapshot(self, config_sha256: str) -> ProductConfigSnapshot:
+        """按内容摘要读出一份配置快照。
+
+        Raises:
+            KernelError: `product_config_not_found`，没有这份快照；
+                `product_config_store_corrupt`，快照正文损坏或与索引列不一致。
+        """
         row = self._db.execute(
             "SELECT source_sha256, payload FROM product_config_snapshots WHERE config_sha256 = ?",
             (config_sha256,),
@@ -237,6 +311,11 @@ class SQLiteProductConfigStore:
         return self._snapshot_row(row, config_sha256)
 
     def config_events(self) -> tuple[ConfigAuditEvent, ...]:
+        """读出整条配置审计链，并核对序号连续、前后摘要相接、链头记录与最后一个事件一致。
+
+        Raises:
+            KernelError: `product_config_store_corrupt`，事件正文、链或链头损坏。
+        """
         rows = self._db.execute(
             "SELECT sequence, digest, payload FROM product_config_events ORDER BY sequence"
         ).fetchall()
@@ -263,6 +342,27 @@ class SQLiteProductConfigStore:
         to_provider: str,
         failure_code: Literal["transport", "rate_limit", "provider_internal"],
     ) -> ProviderFallbackDecision:
+        """在Fallback链上追加一条“从一个Profile改用另一个Profile”的决策。
+
+        追加前核对两条链完好，并确认这次切换是该配置某条回退链上相邻的两项，
+        且两个Provider分别是这两个Profile所属的Provider。
+
+        Args:
+            config_sha256: 决策所依据的配置快照摘要；快照必须已保存。
+            thread_id: 发生切换的会话。
+            turn_id: 发生切换的Turn。
+            step: 该Turn里的第几步模型请求。
+            from_profile: 失败的候选Profile。
+            from_provider: 失败候选所属的Provider。
+            to_profile: 接下来要用的候选Profile。
+            to_provider: 接下来候选所属的Provider。
+            failure_code: 导致切换的失败种类。
+
+        Raises:
+            KernelError: `product_config_not_found`，快照不存在；
+                `product_config_fallback_invalid`，切换不属于该配置的回退图；
+                `product_config_store_corrupt`，任一条链或快照损坏。
+        """
         try:
             self._db.execute("BEGIN IMMEDIATE")
             self.config_events()
@@ -333,6 +433,11 @@ class SQLiteProductConfigStore:
             raise
 
     def fallback_events(self) -> tuple[ProviderFallbackDecision, ...]:
+        """读出整条Fallback决策链，并按与配置审计链相同的规则核对。
+
+        Raises:
+            KernelError: `product_config_store_corrupt`，事件正文、链或链头损坏。
+        """
         rows = self._db.execute(
             "SELECT sequence, digest, payload FROM provider_fallback_events ORDER BY sequence"
         ).fetchall()
@@ -357,6 +462,7 @@ class SQLiteProductConfigStore:
         )
 
     def _validated_active(self, row: tuple[object, ...]) -> tuple[str, str]:
+        """核对活动指针的一行：指向的快照可读，且其中有这个Profile并能展开回退链。"""
         if len(row) != 2 or not isinstance(row[0], str) or not isinstance(row[1], str):
             raise KernelError("product_config_store_corrupt", "活动配置索引损坏")
         snapshot = self.load_snapshot(row[0])
@@ -367,6 +473,7 @@ class SQLiteProductConfigStore:
         return row[0], row[1]
 
     def _snapshot_row(self, row: tuple[object, ...], config_sha256: str) -> ProductConfigSnapshot:
+        """把快照表的一行还原成快照，并核对正文里的两个摘要与索引列一致。"""
         if len(row) != 2 or not isinstance(row[0], str) or not isinstance(row[1], str):
             raise KernelError("product_config_store_corrupt", "配置快照列类型损坏")
         try:
@@ -387,6 +494,7 @@ class SQLiteProductConfigStore:
         previous_active_profile: str | None = None,
         migration_receipt_sha256: str | None = None,
     ) -> ConfigAuditEvent:
+        """在调用方已开启的事务里追加一个审计事件并推进链头；不提交。"""
         row = self._db.execute(
             "SELECT sequence, digest FROM product_config_event_head WHERE singleton = 1"
         ).fetchone()
@@ -427,6 +535,11 @@ class SQLiteProductConfigStore:
         events: Sequence[ConfigAuditEvent | ProviderFallbackDecision],
         head: tuple[object, ...] | None,
     ) -> None:
+        """核对一条Hash链完好，否则报`product_config_store_corrupt`。
+
+        要求：行序号从1连续，索引列的摘要与正文一致，每个事件接在前一个之后，链头记录的
+        序号与摘要就是最后一个事件的。
+        """
         previous: str | None = None
         for index, (row, event) in enumerate(zip(rows, events, strict=True), start=1):
             if (
@@ -443,6 +556,7 @@ class SQLiteProductConfigStore:
             raise KernelError("product_config_store_corrupt", "产品配置事件头与链不一致")
 
     def close(self) -> None:
+        """关闭数据库连接；可重复调用。"""
         if not self._closed:
             self._db.close()
             self._closed = True
@@ -455,6 +569,11 @@ class SQLiteProductConfigStore:
 
 
 def _prepare_path(path: Path) -> None:
+    """创建（如不存在）并核对状态库的父目录与文件，不安全时报`product_config_store_permissions`。
+
+    父目录不能是链接，文件必须是没有硬链接的普通文件；POSIX上两者都须归当前用户所有，
+    权限分别为0700与0600。文件以独占方式预先创建，之后SQLite打开的就是这个已核对的文件。
+    """
     try:
         parent = path.parent
         if parent.exists() or _is_link_or_junction(parent):

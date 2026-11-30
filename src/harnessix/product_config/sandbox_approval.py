@@ -14,7 +14,9 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.trusted_actions.policy import SANDBOXED_COMMAND_POLICY_ID
 from harnessix.trusted_actions.router import TrustedActionRouter
 
+# 自动批准写入审批记录的批准者；带系统前缀，与人工批准区分。
 SANDBOX_APPROVAL_ACTOR = SYSTEM_APPROVAL_ACTOR_PREFIX + "sandbox-policy"
+# 算作本机沙箱的执行后端：macOS的Seatbelt与Linux的bubblewrap。
 _SANDBOX_BACKENDS = frozenset({"seatbelt", "bubblewrap"})
 
 

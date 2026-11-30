@@ -64,11 +64,22 @@ def _print(value: object, *, file: TextIO | None = None) -> None:
 
 
 def _exit_with_error(code: str, message: str, *, retryable: bool = False) -> None:
+    """把错误以一行JSON写到标准错误，并以退出码2结束进程。"""
     _print({"code": code, "message": message, "retryable": retryable}, file=sys.stderr)
     raise SystemExit(2) from None
 
 
 def config_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix config`的入口：`diagnose`离线诊断配置，`migrate`把v1配置文件迁移到v2。
+
+    结果以一行JSON写到标准输出。`diagnose`在报告就绪时以退出码0结束，未就绪时为2；
+    `migrate`成功时正常返回。给出`--state-database`时，`diagnose`把配置快照存入该状态库，
+    `migrate`把迁移记入它的审计链。失败时以`{"code", "message", "retryable"}`写到标准错误，
+    退出码2；非`KernelError`的异常统一报为`product_internal_failure`，不输出异常原文。
+
+    Args:
+        argv: 命令行参数（不含`harnessix config`本身）；None表示取进程参数。
+    """
     args = _config_parser().parse_args(argv)
     try:
         if args.operation == "diagnose":
@@ -103,6 +114,14 @@ def config_main(argv: Sequence[str] | None = None) -> None:
 
 
 def agent_server_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix agent-server`的入口：在标准输入输出上运行已配置的Agent Server，直到服务结束。
+
+    协议消息走标准输入输出的二进制流；启动或运行失败时把错误以一行JSON写到标准错误，
+    退出码2。
+
+    Args:
+        argv: 命令行参数（不含`harnessix agent-server`本身）；None表示取进程参数。
+    """
     args = _server_parser().parse_args(argv)
     try:
         asyncio.run(
