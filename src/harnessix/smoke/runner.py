@@ -49,7 +49,17 @@ TEXT_MARKER = "HARNESSIX_SMOKE_OK"
 
 
 def _create_sdk_provider(config: SmokeConfig) -> AbstractAsyncContextManager[ModelProvider]:
-    """创建内置的Provider实现；对应的SDK在这里才导入，未安装时抛出`ImportError`。"""
+    """创建内置的Provider实现；对应的SDK在这里才导入，未安装时抛出`ImportError`。
+
+    Args:
+        config: 已重新校验的验收配置。
+
+    Returns:
+        尚未进入的 Provider 上下文：OpenAI 兼容 Chat 或 Anthropic 的实现。
+
+    Raises:
+        ImportError: 对应 Provider 的可选 SDK 未安装。
+    """
     sdk_config = config.provider_config()
     if isinstance(sdk_config, OpenAIChatConfig):
         from harnessix.models.openai_chat import OpenAIChatProvider
@@ -68,12 +78,22 @@ class _MarkerTool:
     """
 
     def __init__(self, *, approval: bool) -> None:
+        """生成本次运行的随机标记，执行次数从 0 开始。
+
+        Args:
+            approval: 为 True 时工具定义要求审批（approval 场景）。
+        """
+        # `marker` 是 `HARNESSIX_` 加 32 个十六进制字符的随机标记；`calls` 是已执行次数。
         self.marker = "HARNESSIX_" + token_hex(16)
         self.approval = approval
         self.calls = 0
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
-        """实现工具运行时的`definitions`：声明只读、无参数的`smoke.read_marker`。"""
+        """实现工具运行时的`definitions`：声明只读、无参数的`smoke.read_marker`。
+
+        Returns:
+            只含一个工具定义的元组；`requires_approval` 取构造时的 `approval`。
+        """
         return (
             ToolDescriptor(
                 name="smoke.read_marker",
@@ -89,7 +109,20 @@ class _MarkerTool:
         )
 
     async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
-        """实现工具运行时的`execute`：第一次且参数为空的调用返回标记，其余返回失败。"""
+        """实现工具运行时的`execute`：第一次且参数为空的调用返回标记，其余返回失败。
+
+        每次调用（含失败的）都计入 `calls`，报告据此核对工具恰好执行了一次。
+
+        Args:
+            call: Agent 交来的工具调用。
+            cancel: 本次调用的取消令牌，执行前检查一次。
+
+        Returns:
+            第一次、工具名正确且参数为空时为带 `marker` 的成功结果；否则为不带说明的失败结果。
+
+        Raises:
+            TurnCancelled: 调用方已取消。
+        """
         cancel.checkpoint()
         self.calls += 1
         if self.calls != 1 or call.tool != "smoke.read_marker" or call.arguments:
@@ -113,6 +146,17 @@ def _build_report(
     回答取最后一个工具结果之后的全部助手文本，去掉首尾空白后必须与期望的标记完全相等。
     通过还要求：Turn正常完成、用量完整、模型尝试次数与工具调用次数符合场景、重放一致，
     approval场景另需审批恢复已验证。Provider类失败只把错误码映射进固定枚举，不带原文。
+
+    Args:
+        config: 已校验的验收配置。
+        execution: Provider 来源（内置或注入）。
+        turn: 最终读到的 Turn（approval 场景为继续执行后的 Turn）。
+        tool: 本次运行的标记工具，提供标记与执行次数。
+        is_approval_verified: 审批恢复的前置检查是否成立。
+        is_replay_verified: 事件 Replay 是否与持久快照一致。
+
+    Returns:
+        经合同校验的报告；`reason` 为 `passed`、`check_failed` 或 `runtime_failed`。
     """
     is_content_verified = _extract_final_answer(turn) == _select_expected_marker(config, tool)
     is_tool_usage_verified = _is_tool_usage_as_expected(config, turn, tool)
@@ -149,6 +193,12 @@ def _extract_final_answer(turn: Turn) -> str:
     """取出模型的最终回答：最后一个工具结果之后的全部助手文本，去掉首尾空白。
 
     Turn里没有工具结果（`text`场景）时，取整个Turn里的助手文本。
+
+    Args:
+        turn: 最终读到的 Turn。
+
+    Returns:
+        拼接并去掉首尾空白的助手文本；没有助手文本时为空字符串。
     """
     result_positions = [
         i for i, item in enumerate(turn.items) if isinstance(item.content, ToolResultContent)
@@ -162,12 +212,29 @@ def _extract_final_answer(turn: Turn) -> str:
 
 
 def _select_expected_marker(config: SmokeConfig, tool: _MarkerTool) -> str:
-    """返回回答必须完全等于的标记：`text`场景是`TEXT_MARKER`，其余场景是工具本次随机生成的标记。"""
+    """返回回答必须完全等于的标记：`text`场景是`TEXT_MARKER`，其余场景是工具本次随机生成的标记。
+
+    Args:
+        config: 验收配置，提供场景。
+        tool: 本次运行的标记工具。
+
+    Returns:
+        期望的标记文本。
+    """
     return TEXT_MARKER if config.scenario == "text" else tool.marker
 
 
 def _is_tool_usage_as_expected(config: SmokeConfig, turn: Turn, tool: _MarkerTool) -> bool:
-    """判断工具执行次数是否符合场景，且Turn里的每个工具结果都是`succeeded`。"""
+    """判断工具执行次数是否符合场景，且Turn里的每个工具结果都是`succeeded`。
+
+    Args:
+        config: 验收配置，提供场景。
+        turn: 最终读到的 Turn。
+        tool: 本次运行的标记工具，提供执行次数。
+
+    Returns:
+        两项都成立时为 True，否则为 False。
+    """
     return tool.calls == count_expected_tool_calls(config.scenario) and all(
         item.content.outcome == "succeeded"
         for item in turn.items
@@ -180,6 +247,12 @@ def _map_provider_failure(turn: Turn) -> ResponseFailed | None:
 
     错误码去掉`provider_`前缀后按`ResponseFailed`校验，不在枚举里的错误码记为`unknown`，
     因此报告不携带供应商的原始文字。
+
+    Args:
+        turn: 最终读到的 Turn。
+
+    Returns:
+        Provider 类失败对应的 `ResponseFailed`（错误码不在枚举里时为 `unknown`），或 None。
     """
     if turn.error is None or turn.error.category != FailureCategory.PROVIDER:
         return None
@@ -198,6 +271,13 @@ def _decide_reason(turn: Turn, *, is_passed: bool) -> SmokeReason:
     """决定报告结论。
 
     全部检查通过时为`passed`；Turn已完成但检查不符时为`check_failed`；其余为`runtime_failed`。
+
+    Args:
+        turn: 最终读到的 Turn。
+        is_passed: 全部检查是否通过。
+
+    Returns:
+        `passed`、`check_failed` 或 `runtime_failed`。
     """
     if is_passed:
         return "passed"
@@ -213,6 +293,23 @@ async def _exercise(
 
     approval场景的Turn会停在等待审批：重新打开后确认恢复出的Turn与停下时一致、工具尚未
     执行，再提交批准并继续到结束。最后核对事件重放得到的Thread与库里保存的投影相等。
+
+    流程：
+    1. 建立标记工具（text 场景不提供工具）与固定指令，在新库里创建 Thread 并执行一个 Turn，
+       然后关闭运行时；
+    2. 重新打开同一个库，读回 Turn；approval 场景停在等待审批时提交批准并继续；
+    3. 读取快照，用全部事件重放后比较；
+    4. 生成报告。
+    任一步抛出的 `KernelError` 与其他异常都向上传给 `run_smoke`，由它映射为报告结论。
+
+    Args:
+        config: 已校验的验收配置。
+        execution: Provider 来源（内置或注入）。
+        provider: 已进入上下文的 Provider。
+        root: 本次运行私有的临时目录；Session 库是其中的 `session.db`，Thread 的工作区也是它。
+
+    Returns:
+        验收报告。
     """
     tool = _MarkerTool(approval=config.scenario == "approval")
     runtime_tools = NoTools() if config.scenario == "text" else tool
@@ -223,6 +320,7 @@ async def _exercise(
         turn = await runtime.run_turn(
             thread.thread_id, prompt, request_id="model-smoke", budget=config.budget()
         )
+    # 第二个运行时用重新打开的库，验证关闭再打开后的恢复（不是进程崩溃恢复）。
     reopened = SQLiteSessionStore(root / "session.db")
     is_approval_verified = False
     async with AgentRuntime(reopened, provider, runtime_tools) as runtime:
@@ -244,7 +342,14 @@ async def _exercise(
 
 
 def _build_prompt(config: SmokeConfig) -> str:
-    """返回本场景发给模型的固定指令。"""
+    """返回本场景发给模型的固定指令。
+
+    Args:
+        config: 验收配置，提供场景。
+
+    Returns:
+        text 场景要求原样输出 `TEXT_MARKER`；其余场景要求调用一次标记工具并只输出标记。
+    """
     if config.scenario == "text":
         return f"请只输出 {TEXT_MARKER}，不要添加其他内容。"
     return "请调用唯一的内存标记读取工具一次，参数为空对象；随后只输出结果中的 marker 值。"
@@ -257,6 +362,13 @@ async def _approve_after_restart(
 
     只有当恢复出的Turn与停下时完全相等、恰好有一个审批请求、工具尚未执行时，才提交批准；
     否则原样返回`recovered`，审批恢复记为未验证。
+
+    Args:
+        runtime: 基于重新打开的库创建的 Agent 运行时。
+        thread_id: 验收 Thread 的编号。
+        turn: 第一个运行时停下时的 Turn。
+        recovered: 重新打开后读回的同一个 Turn。
+        tool: 本次运行的标记工具。
 
     Returns:
         继续执行后的Turn，以及审批恢复是否已验证（提交批准之后工具仍未执行时为True）。
@@ -300,7 +412,8 @@ async def run_smoke(
     Args:
         config: 验收配置；这里会重新校验一次，绕过校验构造的对象不能放宽上限。
         allow_network: 必须严格为True才会创建Provider、读取凭据或发出请求。
-        provider_factory: 替换内置Provider的工厂。
+        provider_factory: 替换内置Provider的工厂；None 表示使用内置 SDK 实现，报告的
+            `execution` 随之为 `sdk_default` 或 `injected`。
 
     Returns:
         验收报告。`asyncio.CancelledError`与`KeyboardInterrupt`不被捕获，原样传播。
