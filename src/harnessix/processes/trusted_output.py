@@ -1,4 +1,12 @@
-"""Trusted Container Action的有界、二进制安全输出文档。"""
+"""受监督进程（Trusted Process Action）终态输出的有界、二进制安全归档文档，以及由它派生的公开摘要。
+
+归档文档是一份JSONL的Artifact正文：首行摘要同时记录Owner观察、落盘前缀和归档前缀三层事实，
+其后是先stdout后stderr的Base64分片；两路合计最多归档512 KiB。宿主与容器两种Process Action共用这一文
+档。模型可见的公开摘要（v1纯摘要，或带诊断预览的v2至v4）都从同一份已验真的文档派生；旧预览版本只为按
+原审计Hash重建历史结果而保留。
+
+本模块不读取Lease库或输出文件，也不写Artifact存储；公开摘要的校验合同在`public_output.py`。
+"""
 
 from __future__ import annotations
 
@@ -21,8 +29,11 @@ from harnessix.processes.public_output import (
 from harnessix.processes.supervision_contracts import ProcessLease, ProcessOutputObservation
 from harnessix.tools.contracts import ReadContract, Revision
 
+# 每个分片承载的原始字节数；Base64后为16 KiB，连同JSON字段仍低于Artifact单页上限。
 TRUSTED_PROCESS_OUTPUT_CHUNK_BYTES = 12 * 1024
+# 两路输出合计归档的原始字节上限；分配方式见_archive_lengths。
 MAX_TRUSTED_PROCESS_ARCHIVE_BYTES = 512 * 1024
+# 分片数上限：按每路各自占满归档上限估算。
 MAX_TRUSTED_PROCESS_OUTPUT_CHUNKS = 2 * (
     (MAX_TRUSTED_PROCESS_ARCHIVE_BYTES + TRUSTED_PROCESS_OUTPUT_CHUNK_BYTES - 1)
     // TRUSTED_PROCESS_OUTPUT_CHUNK_BYTES
@@ -45,6 +56,11 @@ class TrustedProcessStreamSummary(ReadContract):
 
     @model_validator(mode="after")
     def consistent_prefixes(self) -> Self:
+        """校验观察、落盘、归档三层前缀的字节数与摘要互相一致。
+
+        三层字节数逐层不增；两个截断标志与相邻两层的差一致；字节数相等的两层摘要相同；
+        空前缀的摘要是空串的SHA-256。
+        """
         empty = hashlib.sha256(b"").hexdigest()
         if (
             self.archived_bytes > self.persisted_bytes
@@ -83,6 +99,10 @@ class TrustedProcessOutputSummary(ReadContract):
 
     @model_validator(mode="after")
     def truthful_terminal_summary(self) -> Self:
+        """校验摘要自洽：`stream`与所在字段一致、只有exited带`returncode`、`complete`如实。
+
+        `complete`为真当且仅当两路都读到结尾，并且落盘与归档两层都未截断。
+        """
         streams = (self.stdout, self.stderr)
         expected_complete = all(
             item.eof and not item.truncated and not item.archive_truncated for item in streams
@@ -121,6 +141,8 @@ class TrustedProcessOutputSummary(ReadContract):
         }
 
 
+# 一个归档分片：所属的流、在该流归档前缀中的字节偏移、长度和Base64数据。校验保证数据是规范Base64并且
+# 长度与`size_bytes`相同。
 class TrustedProcessOutputChunk(ReadContract):
     kind: Literal["chunk"] = "chunk"
     stream: Literal["stdout", "stderr"]
@@ -131,10 +153,12 @@ class TrustedProcessOutputChunk(ReadContract):
     )
 
     def data(self) -> bytes:
+        """返回分片的原始字节。"""
         return base64.b64decode(self.data_base64, validate=True)
 
     @model_validator(mode="after")
     def canonical_data(self) -> Self:
+        """校验数据是规范Base64，并且解码后的长度等于`size_bytes`。"""
         data = self.data()
         if (
             len(data) != self.size_bytes
@@ -154,6 +178,11 @@ def _record_bytes(record: ReadContract) -> bytes:
     return record.model_dump_json().encode("utf-8") + b"\n"
 
 
+# 完整的归档文档：一条摘要加全部分片。由`build_trusted_process_output`从终态Lease和落盘输出构造，
+# 或由`parse_trusted_process_output`从Artifact正文读回；公开摘要和诊断预览都从它派生。
+#
+# 校验保证：分片先stdout后stderr，同一流内偏移连续；拼回的每路字节与摘要里的归档字节数、
+# SHA-256一致；序列化后每行与整份都在Artifact的字节边界之内。
 class TrustedProcessOutputDocument(ReadContract):
     summary: TrustedProcessOutputSummary
     chunks: tuple[TrustedProcessOutputChunk, ...] = Field(
@@ -161,10 +190,12 @@ class TrustedProcessOutputDocument(ReadContract):
     )
 
     def to_jsonl(self) -> bytes:
+        """序列化为规范JSONL正文：摘要在首行，分片按原顺序各占一行。"""
         return b"".join(_record_bytes(item) for item in (self.summary, *self.chunks))
 
     @model_validator(mode="after")
     def complete_archived_prefix(self) -> Self:
+        """校验分片顺序与偏移、拼回的字节与归档摘要一致，以及序列化后的大小在Artifact边界之内。"""
         grouped: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
         previous = "stdout"
         for chunk in self.chunks:
@@ -190,6 +221,7 @@ class TrustedProcessOutputDocument(ReadContract):
         return self
 
 
+# 新结果带预览时使用的公开版本；更早的预览版本见_LEGACY_PREVIEWS，只用于重建历史结果。
 _CURRENT_PREVIEW_VERSION = "trusted-process-output/v4"
 LegacyPreviewVersion = Literal["trusted-process-output/v2", "trusted-process-output/v3"]
 
@@ -258,6 +290,8 @@ _TERMINAL_ESCAPE_SEQUENCE = re.compile(
 
 
 class _DisplayStream(NamedTuple):
+    """一路归档流去除终端转义序列后的结果，供v4尾部预览换算原流偏移。"""
+
     # 去除转义序列后的可显示UTF-8正文，及被去除序列在原归档流中按位置升序的[起, 止)字节区间。
     text: bytes
     escapes: tuple[tuple[int, int], ...]
@@ -297,6 +331,7 @@ def _display_stream(document: TrustedProcessOutputDocument, name: str) -> _Displ
 
 
 def _stream_preview(document: TrustedProcessOutputDocument, name: str) -> dict[str, JsonValue]:
+    """v2：取归档流最前至多1 KiB，截到完整UTF-8字符；整流不可显示时text为null。"""
     data = _visible_stream(document, name)
     text = (
         None
@@ -387,6 +422,10 @@ LEGACY_PREVIEW_VERSIONS: tuple[LegacyPreviewVersion, ...] = tuple(_LEGACY_PREVIE
 
 
 def _archive_lengths(stdout_bytes: int, stderr_bytes: int) -> tuple[int, int]:
+    """把归档额度分给两路输出，返回各自归档的字节数。
+
+    每路先保证至多一半额度；一路用不满时，余下的额度先补给stdout，再补给stderr。
+    """
     half = MAX_TRUSTED_PROCESS_ARCHIVE_BYTES // 2
     stdout = min(stdout_bytes, half)
     stderr = min(stderr_bytes, half)
@@ -403,6 +442,7 @@ def _stream_summary(
     observation: ProcessOutputObservation,
     archived: bytes,
 ) -> TrustedProcessStreamSummary:
+    """由Owner的观察与实际归档的前缀组成一路输出的三层摘要。"""
     return TrustedProcessStreamSummary(
         stream=name,
         observed_bytes=observation.observed_bytes,
@@ -420,6 +460,7 @@ def _stream_summary(
 def _chunks(
     name: Literal["stdout", "stderr"], data: bytes
 ) -> tuple[TrustedProcessOutputChunk, ...]:
+    """把一路归档前缀按固定大小切成分片，偏移从0起连续。"""
     return tuple(
         TrustedProcessOutputChunk(
             stream=name,

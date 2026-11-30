@@ -1,4 +1,11 @@
-"""受监督进程：定义宿主与独立Process Owner之间的控制帧。"""
+"""受监督进程：定义宿主与独立Process Owner之间的控制帧。
+
+Supervisor为每个进程启动一个Owner子进程，并通过只有双方持有的私有控制管道单向下发帧：先是一条Start
+（v1，或带输出保护材料的v2封套），之后是零到多条Command。每帧是一行JSON，以换行结束。Owner不经管道回
+话，它的全部答复都是签名回执文件（见`owner_receipt.py`）。
+
+Start帧含目标环境与Secret明文，只允许出现在这条管道里；本模块的合同不得写入日志、Lease或回执。
+"""
 
 from __future__ import annotations
 
@@ -25,31 +32,51 @@ from harnessix.secrets.provider import MAX_SECRET_BYTES
 from harnessix.secrets.redaction import secret_patterns
 from harnessix.tools.contracts import Revision
 
+# 单条控制帧（含Start）的字节上限；Owner读到超过该长度仍未遇到换行时按故障处理。
 MAX_OWNER_CONTROL_FRAME_BYTES = 1024 * 1024
+# Start帧中目标环境的总字节上限：各变量名与值的UTF-8字节数之和，每项另计2字节。
 MAX_OWNER_ENVIRONMENT_BYTES = 128 * 1024
 
 
+# Supervisor发给Owner的启动请求：要运行的命令行、工作目录、完整目标环境、终端与stdin形态、
+# 截止时间和各项预算。由`supervisor`在创建Lease时构造，Owner据此启动并看管目标进程。
+#
+# 校验保证：argv各项非空、不含NUL且总字节数在上限内；cwd是绝对路径；deadline带时区；stdin为pipe时输
+# 入预算大于零、关闭时为零；环境变量名合法、值不含NUL、总字节数在上限内；`secret_names`已排序去重并
+# 且都是环境中的变量名。
 class ProcessOwnerStart(SupervisionContract):
     spec_version: Literal["harnessix.process-owner-start/v1"] = "harnessix.process-owner-start/v1"
     process_id: UUID
+    # Supervisor为这一次启动随机生成的标识；Owner在每份回执中原样带回，用来确认回执出自
+    # 这个Owner实例。
     owner_identity: Revision
+    # 回执的HMAC密钥（32字节的十六进制），与Lease中的相同；不得出现在日志或回执里。
     owner_token: Revision = Field(repr=False)
     argv: tuple[str, ...] = Field(min_length=1, max_length=128, repr=False)
     cwd: str = Field(min_length=1, max_length=4096)
+    # 目标进程的完整环境（明文，含Secret）；目标进程只得到这里列出的变量，不继承Owner的环境。
     environment: dict[str, str] = Field(max_length=128, repr=False)
+    # `environment`中值为Secret的变量名；Owner在输出落盘前把这些值脱敏。
     secret_names: tuple[str, ...] = Field(default=(), max_length=32)
     terminal: ProcessTerminal
     stdin: ProcessInput
+    # 绝对截止时间；到期后Owner以timeout原因终止进程。
     deadline: datetime
+    # 两路输出合计的落盘预算与stdin累计可写入的字节预算；超出时Owner分别以output_limit、
+    # input_limit终止进程。
     output_bytes: int = Field(ge=1, le=MAX_PROCESS_OUTPUT_BYTES)
     input_bytes: int = Field(ge=0, le=MAX_PROCESS_INPUT_BYTES)
+    # PTY的初始尺寸；pipe终端下不使用。
     columns: int = Field(ge=20, le=1000)
     rows: int = Field(ge=5, le=1000)
+    # POSIX Owner向进程组发出SIGTERM后，等这么久再补发SIGKILL；Windows Owner直接终止Job
+    # Object，不使用该值。
     terminate_grace_seconds: float = Field(default=0.5, ge=0, le=5)
 
     @field_validator("argv")
     @classmethod
     def valid_argv(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """校验argv各项非空、不含NUL，并且UTF-8总字节数（每项另计1字节）不超过参数上限。"""
         size = sum(len(item.encode("utf-8")) + 1 for item in value)
         if any(not item or "\0" in item for item in value) or size > MAX_PROCESS_ARGUMENT_BYTES:
             raise ValueError("Process owner argv无效")
@@ -57,6 +84,7 @@ class ProcessOwnerStart(SupervisionContract):
 
     @model_validator(mode="after")
     def start_shape(self) -> Self:
+        """校验cwd、deadline、stdin预算和目标环境的形状；逐项条件见类上方的说明。"""
         if not os.path.isabs(self.cwd) or "\0" in self.cwd:
             raise ValueError("Process owner cwd无效")
         if self.deadline.tzinfo is None:
@@ -86,7 +114,12 @@ class ProcessOwnerStart(SupervisionContract):
 class OutputRedactionSource(Protocol):
     """持久前保护材料的只读结构端口；不存在环境注入target。"""
 
-    def output_redaction_values(self) -> tuple[bytes, ...]: ...
+    def output_redaction_values(self) -> tuple[bytes, ...]:
+        """返回进程输出落盘前必须脱敏的原值；这些值只用于脱敏，不会注入目标进程的环境。
+
+        `protected_owner_start`要求结果是`tuple`，最多32项，每项是`bytes`，总量不超过Secret上限。
+        """
+        ...
 
 
 class ProcessOwnerStartV2(SupervisionContract):
@@ -106,6 +139,10 @@ class ProcessOwnerStartV2(SupervisionContract):
 
     @model_validator(mode="after")
     def bounded_protection(self) -> Self:
+        """校验保护材料有界、规范，并且能与注入的Secret值一起生成脱敏模式。
+
+        具体是：各项为规范Base64，解码后至少4字节、不含NUL，总量不超过Secret上限。
+        """
         # 在Base64分配前限制整个编码池，允许各项规范填充的最多两字节余量。
         encoded_limit = 4 * ((MAX_SECRET_BYTES + 2 * len(self.output_redaction_base64)) // 3)
         if sum(map(len, self.output_redaction_base64)) > encoded_limit:
@@ -164,6 +201,11 @@ def decode_owner_start(body: bytes) -> tuple[ProcessOwnerStart, tuple[bytes, ...
     return packet, ()
 
 
+# Start之后Supervisor发给Owner的控制命令：写stdin、关闭stdin、调整PTY尺寸或停止进程。
+# 由`supervisor.SupervisedProcess`构造，Owner逐行解析并执行；解析失败时Owner按故障终止进程。
+#
+# 校验保证每种操作只带自己的字段：stdin带1到65536字节的规范Base64数据；resize带列数与行数；
+# stop带原因cancelled或closed；close_stdin不带任何字段。
 class ProcessOwnerCommand(SupervisionContract):
     spec_version: Literal["harnessix.process-owner-command/v1"] = (
         "harnessix.process-owner-command/v1"
@@ -175,12 +217,14 @@ class ProcessOwnerCommand(SupervisionContract):
     reason: ProcessStopReason | None = None
 
     def data(self) -> bytes:
+        """返回stdin命令携带的原始字节；没有数据字段时为空。"""
         return (
             b"" if self.data_base64 is None else base64.b64decode(self.data_base64, validate=True)
         )
 
     @model_validator(mode="after")
     def command_shape(self) -> Self:
+        """校验数据是规范Base64，并且每种操作只携带属于自己的字段。"""
         try:
             data = self.data()
         except ValueError:

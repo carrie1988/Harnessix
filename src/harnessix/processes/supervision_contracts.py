@@ -1,4 +1,12 @@
-"""受监督进程：定义Process能力、Spec、Lease与输出观察合同。"""
+"""受监督进程：定义Process能力、Spec、Lease与输出观察合同。
+
+一个受监督进程由四份互相用摘要绑定的合同描述：ProcessSpec（运行什么）、ProcessCapabilityProbe（本平
+台的Owner能做什么）、ProcessLaunchBinding（这次启动绑定哪份Execution Plan和环境）以及ProcessLease
+（落盘的生命周期记录）。
+
+本模块只有合同与摘要函数：构建见`supervision_planner.py`，持久化见`supervision_store.py`，
+Owner的控制帧与回执见`owner_protocol.py`、`owner_receipt.py`。
+"""
 
 from __future__ import annotations
 
@@ -14,14 +22,22 @@ from harnessix.execution.contracts import EnvironmentBinding, canonical_digest
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import PlatformKind
 
+# 调用方式：argv直接执行命令行；其余三种把`shell_source`交给对应的Shell解释。
 ProcessInvocation = Literal["argv", "posix_sh", "cmd", "powershell"]
 ProcessTerminal = Literal["pipe", "pty"]
 ProcessInput = Literal["closed", "pipe"]
 ProcessLifecycle = Literal["foreground", "background"]
 ProcessLaunchKind = Literal["host", "container"]
+# Lease状态。正常路径是prepared（已落盘、Owner尚未启动）→ starting → running → stopping（已请求停
+# 止）→ exited；failed表示目标进程没能启动；unknown表示无法确认进程是否还在运行或已被清理。
+# exited、failed、unknown是终态。允许的迁移见`supervision_store`。
 ProcessLeaseState = Literal[
     "prepared", "starting", "running", "stopping", "exited", "failed", "unknown"
 ]
+# 进程结束的原因：exited是自行退出；timeout、cancelled、closed、output_limit、input_limit、
+# io_error是Owner因截止时间、Supervisor的停止命令、输出或输入预算、读写故障而终止进程；host_lost是
+# Supervisor一侧失联（控制管道关闭，或恢复时等不到回执）；launch_failed是目标进程没能启动；
+# cleanup_failed与unknown表示无法确认进程树已经清理。
 ProcessStopReason = Literal[
     "exited",
     "timeout",
@@ -36,15 +52,24 @@ ProcessStopReason = Literal[
     "unknown",
 ]
 
+# 三个硬上限：命令行（或Shell源码）的UTF-8字节数、stdin累计输入预算、两路输出合计的落盘预算。
+# 各Spec在此范围内自行声明预算。
 MAX_PROCESS_ARGUMENT_BYTES = 64 * 1024
 MAX_PROCESS_INPUT_BYTES = 1024 * 1024
 MAX_PROCESS_OUTPUT_BYTES = 64 * 1024 * 1024
 
 
+# 受监督进程全部合同的基类：禁止未知字段、不可变、严格类型、拒绝NaN与无穷大。
 class SupervisionContract(ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
 
 
+# 对“运行什么”的完整描述：调用方式、命令行或Shell源码、终端与stdin形态、前台或后台、超时和各项预算。
+# 由`supervision_planner.build_process_spec`构建，Supervisor据此生成Owner的启动请求；Lease与启动绑定
+# 只保存它的`digest`。
+#
+# 校验保证：argv模式只有非空argv，Shell模式只有非空源码；argv各项非空、不含NUL，命令行与源码都在字节
+# 上限内；stdin为pipe时输入预算大于零、关闭时为零；`digest`是除自身外全部字段的规范摘要。
 class ProcessSpec(SupervisionContract):
     spec_version: Literal["harnessix.process-spec/v1"] = "harnessix.process-spec/v1"
     process_id: UUID = Field(default_factory=uuid4)
@@ -57,8 +82,10 @@ class ProcessSpec(SupervisionContract):
     stdin: ProcessInput = "closed"
     lifecycle: ProcessLifecycle = "foreground"
     timeout_seconds: float = Field(default=300.0, gt=0, le=86400)
+    # 两路输出合计可落盘的字节数与stdin累计可写入的字节数；超出后Owner终止进程。
     output_bytes: int = Field(default=8 * 1024 * 1024, ge=1, le=MAX_PROCESS_OUTPUT_BYTES)
     input_bytes: int = Field(default=0, ge=0, le=MAX_PROCESS_INPUT_BYTES)
+    # PTY的初始列数与行数；pipe终端下不使用。
     columns: int = Field(default=120, ge=20, le=1000)
     rows: int = Field(default=40, ge=5, le=1000)
     digest: Revision
@@ -66,6 +93,7 @@ class ProcessSpec(SupervisionContract):
     @field_validator("argv")
     @classmethod
     def bounded_argv(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """校验argv各项是非空、不含NUL的合法UTF-8，并且总字节数（每项另计1字节）不超过上限。"""
         try:
             size = sum(len(item.encode("utf-8")) + 1 for item in value)
         except UnicodeError:
@@ -76,6 +104,7 @@ class ProcessSpec(SupervisionContract):
 
     @model_validator(mode="after")
     def invocation_shape_and_digest(self) -> Self:
+        """校验调用方式与argv、Shell源码的搭配，stdin与输入预算的搭配，以及`digest`与内容一致。"""
         if self.invocation == "argv":
             if not self.argv or self.shell_source is not None:
                 raise ValueError("argv模式必须仅提供非空argv")
@@ -98,9 +127,16 @@ class ProcessSpec(SupervisionContract):
 
 
 def process_spec_digest(spec: ProcessSpec) -> str:
+    """计算ProcessSpec的自摘要：除`digest`外全部字段按JSON模式导出后的规范摘要。"""
     return canonical_digest(spec.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
+# 本平台Process Owner后端的能力声明，由`supervisor_capabilities`探测后经
+# `supervision_planner.build_process_capability`构建。Supervisor启动进程前重新探测并要求与计划所绑定
+# 的这份完全相同。
+#
+# 校验保证：Windows只能是windows_job_object后端，其他平台只能是posix_session；调用方式已排序去重；
+# `digest`是除自身外全部字段的规范摘要。
 class ProcessCapabilityProbe(SupervisionContract):
     spec_version: Literal["harnessix.process-capability/v1"] = "harnessix.process-capability/v1"
     platform: PlatformKind
@@ -111,11 +147,13 @@ class ProcessCapabilityProbe(SupervisionContract):
     supports_background: Literal[True] = True
     supports_process_tree: Literal[True] = True
     atomic_containment: Literal[True] = True
+    # Owner实现的摘要（源码文件、解释器及其文件身份）；实现或解释器变化后旧计划不再匹配。
     implementation_digest: Revision
     digest: Revision
 
     @model_validator(mode="after")
     def capability_shape_and_digest(self) -> Self:
+        """校验后端与平台对应、调用方式已排序去重，并且`digest`与内容一致。"""
         expected_backend = "windows_job_object" if self.platform == "windows" else "posix_session"
         if self.owner_backend != expected_backend:
             raise ValueError("Process owner后端与平台不一致")
@@ -127,13 +165,21 @@ class ProcessCapabilityProbe(SupervisionContract):
 
 
 def process_capability_digest(probe: ProcessCapabilityProbe) -> str:
+    """计算能力声明的自摘要：除`digest`外全部字段按JSON模式导出后的规范摘要。"""
     return canonical_digest(probe.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
+# 一次启动与其依据之间的绑定：Execution Plan指纹、已批准参数的摘要、ProcessSpec摘要、能力摘要和环境
+# 变量摘要。由`supervision_planner.build_process_launch_binding`构建；Lease保存它的`digest`，
+# Supervisor物化环境时按`environment`逐项核对。
+#
+# 校验保证环境绑定按平台规则排序且不重名（Windows不区分大小写），`digest`是除自身外全部字
+# 段的规范摘要。
 class ProcessLaunchBinding(SupervisionContract):
     spec_version: Literal["harnessix.process-launch-binding/v1"] = (
         "harnessix.process-launch-binding/v1"
     )
+    # host表示Owner直接运行Spec的命令行；container表示Spec的命令行是容器运行时物化出的容器启动命令。
     kind: ProcessLaunchKind
     platform: PlatformKind
     plan_fingerprint: Revision
@@ -145,6 +191,7 @@ class ProcessLaunchBinding(SupervisionContract):
 
     @model_validator(mode="after")
     def complete_binding(self) -> Self:
+        """校验环境绑定符合平台排序与唯一性，并且`digest`与内容一致。"""
         comparison = str.casefold if self.platform == "windows" else lambda value: value
         names = [comparison(item.name) for item in self.environment]
         if names != sorted(names) or len(names) != len(set(names)):
@@ -155,9 +202,15 @@ class ProcessLaunchBinding(SupervisionContract):
 
 
 def process_launch_binding_digest(binding: ProcessLaunchBinding) -> str:
+    """计算启动绑定的自摘要：除`digest`外全部字段按JSON模式导出后的规范摘要。"""
     return canonical_digest(binding.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
+# 一路输出流在脱敏之后的计量：观察到的总字节数与摘要、实际落盘的前缀字节数与摘要、是否截断、
+# 是否读到结尾。由Owner在`owner_output`中生成并随回执上报，Supervisor原样写入Lease。
+#
+# 校验保证落盘字节不多于观察字节、`truncated`当且仅当两者不等，并且字节数为零时对应摘要是
+# 空串的SHA-256。
 class ProcessOutputObservation(SupervisionContract):
     observed_bytes: int = Field(ge=0)
     persisted_bytes: int = Field(ge=0, le=MAX_PROCESS_OUTPUT_BYTES)
@@ -168,6 +221,7 @@ class ProcessOutputObservation(SupervisionContract):
 
     @model_validator(mode="after")
     def consistent_output(self) -> Self:
+        """校验落盘与观察字节数、截断标志以及空输出的摘要互相一致。"""
         if self.persisted_bytes > self.observed_bytes or self.truncated != (
             self.persisted_bytes < self.observed_bytes
         ):
@@ -181,6 +235,11 @@ class ProcessOutputObservation(SupervisionContract):
 
 
 def empty_process_output(*, eof: bool = False) -> ProcessOutputObservation:
+    """返回一份“尚无任何输出”的观察；新Lease的两路输出都以它为初值。
+
+    Args:
+        eof: 流是否已经结束。
+    """
     return ProcessOutputObservation(
         observed_bytes=0,
         persisted_bytes=0,
@@ -191,6 +250,15 @@ def empty_process_output(*, eof: bool = False) -> ProcessOutputObservation:
     )
 
 
+# 受监督进程的生命周期记录，保存在`supervision_store`中。
+# 由`supervision_planner.prepare_process_lease`以prepared状态创建；之后只有Supervisor能推进它，
+# 推进的内容来自经过验证的Owner回执（见`receipt_projection`）。恢复流程只依据Lease和回执判断进程状
+# 态，不依据PID。
+#
+# 校验保证：deadline与各时间带时区，结束不早于开始；`owner_identity`、`pid`、`started_at`要么齐全要
+# 么全无，running、stopping、exited必须齐全，prepared、starting、failed必须全无；终态当且仅当同时有
+# `stop_reason`与`finished_at`；只有exited带`returncode`；failed的原因只能是launch_failed；
+# unknown的原因只能是host_lost、cleanup_failed或unknown。
 class ProcessLease(SupervisionContract):
     spec_version: Literal["harnessix.process-lease/v1"] = "harnessix.process-lease/v1"
     process_id: UUID
@@ -201,8 +269,11 @@ class ProcessLease(SupervisionContract):
     launch_binding_digest: Revision
     lifecycle: ProcessLifecycle
     state: ProcessLeaseState
+    # 存储层的乐观并发序号：每次迁移恰好加1。它与Owner回执自己的序号无关。
     sequence: int = Field(ge=0)
+    # 验证Owner回执的HMAC密钥（32字节的十六进制），创建Lease时随机生成；不得出现在日志或公开输出里。
     owner_token: Revision = Field(repr=False)
+    # 本次启动的Owner实例标识；随第一份被接受的回执写入。
     owner_identity: Revision | None = None
     pid: int | None = Field(default=None, ge=2, le=2**32 - 1)
     deadline: datetime
@@ -215,6 +286,7 @@ class ProcessLease(SupervisionContract):
 
     @model_validator(mode="after")
     def lifecycle_shape(self) -> Self:
+        """校验各状态下必须出现和不得出现的字段；逐项条件见类上方的说明。"""
         if self.deadline.tzinfo is None:
             raise ValueError("Process Lease截止时间必须包含时区")
         identity_values = (self.owner_identity, self.pid, self.started_at)
@@ -251,6 +323,10 @@ class ProcessLease(SupervisionContract):
 
 
 def process_lease_binding(lease: ProcessLease) -> tuple[object, ...]:
+    """返回Lease中创建后永不改变的字段。
+
+    `supervision_store`在每次迁移时要求前后两份Lease的这一元组相同。
+    """
     return (
         lease.process_id,
         lease.plan_id,

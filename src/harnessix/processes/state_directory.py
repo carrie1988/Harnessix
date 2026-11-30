@@ -10,6 +10,15 @@ from harnessix.domain.errors import KernelError
 
 
 def _safe_state_root(value: str | Path) -> Path:
+    """创建（必要时）并核对Process状态根目录，返回原路径。
+
+    状态根下是Lease库和各次运行的目录（Owner回执、落盘的进程输出），所以必须只有当前用户能访问。
+    两个平台都要求它是绝对路径上的真实目录而不是符号链接；POSIX上还要求属于当前用户，并把权限收为
+    0700；Windows上由`private_state_directory`按私有目录的规则创建。
+
+    Raises:
+        KernelError: `process_state_invalid`，目录无法创建或不满足上述任一条件。
+    """
     path = Path(value)
     try:
         if os.name == "nt":
