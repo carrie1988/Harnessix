@@ -37,10 +37,26 @@ class SQLiteSkillStore:
     """保存无正文Skill目录与Hash链访问事实。
 
     本对象持有一个SQLite连接，只在创建它的线程上使用；用完须`close`，或用作上下文管理器。
+    由产品组装（`product_config.skill_composition`、`skill_diagnostics`）在临时目录里创建，
+    交给`SkillRegistry`读写；目录快照只插入不修改，访问事件只追加。
     """
 
     def __init__(self, path: str | Path) -> None:
-        """打开（必要时创建）库并建表；存储版本不受支持时按`skill_store_version`失败。"""
+        """打开（必要时创建）库并建表；存储版本不受支持时按`skill_store_version`失败。
+
+        流程：
+        1. 创建父目录（POSIX上权限收为`0700`）；
+        2. 以私有权限打开数据库连接；
+        3. 核对存储版本并建表；这一步的任何失败（含被取消）都先关闭连接再向上抛出，
+           对象标记为已关闭。
+
+        Args:
+            path: SQLite数据库文件的路径，父目录不存在时创建。
+
+        Raises:
+            KernelError: 库中记录的存储版本不是`_SCHEMA_VERSION`时为`skill_store_version`。
+            sqlite3.Error: 打开数据库或建表失败时由SQLite抛出。
+        """
         self._path = Path(path)
         self._closed = False
         prepare_private_parent(self._path)
@@ -53,6 +69,15 @@ class SQLiteSkillStore:
             raise
 
     def _initialize(self) -> None:
+        """核对存储版本，并以`IF NOT EXISTS`建立三张表。
+
+        `skill_catalogs`以（目录标识，代次）为主键保存目录快照JSON；`skill_access_events`以
+        （目录标识，序号）为主键保存访问事件JSON，摘要全局唯一；`skill_access_heads`为每个目录
+        标识记一行链尾序号与摘要。
+
+        Raises:
+            KernelError: 存储版本不受支持时为`skill_store_version`。
+        """
         ensure_schema_version(
             self._db,
             metadata_table="skill_metadata",
@@ -85,7 +110,17 @@ class SQLiteSkillStore:
         )
 
     def next_generation(self, catalog_id: str) -> int:
-        """该目录标识下一份快照应使用的代次：已保存的最大代次加一，从1起。"""
+        """该目录标识下一份快照应使用的代次：已保存的最大代次加一，从1起。
+
+        Args:
+            catalog_id: 目录标识。
+
+        Returns:
+            下一代代次；还没有保存过快照时为 1。
+
+        Raises:
+            KernelError: 查询结果不是整数时为`skill_store_corrupt`。
+        """
         row = self._db.execute(
             "SELECT COALESCE(MAX(generation), 0) FROM skill_catalogs WHERE catalog_id = ?",
             (catalog_id,),
@@ -99,8 +134,22 @@ class SQLiteSkillStore:
 
         快照先重新校验；它的代次必须正好是下一代。已保存的快照不会被改写。
 
+        流程：
+        1. 把快照序列化后按合同重新校验，得到独立副本；
+        2. 以`BEGIN IMMEDIATE`开始写事务（立即取得写锁，使“查下一代、插入”不被其他连接插队）；
+        3. 代次不是下一代时抛错，事务回滚；
+        4. 插入一行并提交。任一步失败（含`BaseException`）时回滚并原样抛出。
+
+        Args:
+            catalog: 要保存的目录快照，代次应来自`next_generation`。
+
+        Returns:
+            所保存快照的深拷贝。
+
         Raises:
-            KernelError: `skill_catalog_conflict`——代次不是下一代（通常是别的发现抢先保存了）。
+            KernelError: `skill_catalog_conflict`——代次不是下一代（通常是别的发现抢先保存了）；
+                `skill_store_corrupt`——代次索引损坏。
+            pydantic.ValidationError: 快照不满足合同校验时抛出。
         """
         checked = SkillCatalogSnapshot.model_validate_json(catalog.model_dump_json())
         try:
@@ -137,6 +186,9 @@ class SQLiteSkillStore:
             catalog_id: 目录标识。
             generation: 指定代次；与`digest`同时给出时两者都必须匹配。
             digest: 指定目录摘要；有多代摘要相同时取最新的一代。两者都不给时取最新一代。
+
+        Returns:
+            校验通过的目录快照，且它的目录标识、代次、摘要与索引列一致。
 
         Raises:
             KernelError: `skill_catalog_not_found`、`skill_store_corrupt`（正文损坏，或与索引的
@@ -197,6 +249,25 @@ class SQLiteSkillStore:
         同摘要的快照完全相同。资源路径只记摘要；成功须给出`result_sha256`，失败须给出
         `error_code`。
 
+        流程：
+        1. 以`BEGIN IMMEDIATE`开始写事务；
+        2. 按代次与摘要读回库中的目录快照，要求与`catalog`完全相同，防止事件绑定到库中不存在
+           或已被改动的目录；
+        3. 读链头得到下一序号与前序摘要，构造事件；
+        4. 写入事件并移动链头，提交。任一步失败时回滚并原样抛出，链不变。
+
+        Args:
+            catalog: 访问绑定的目录快照。
+            operation: 访问种类，`load`或`read_resource`。
+            manifest_sha256: 访问绑定的清单摘要。
+            resource_path: `read_resource`时为资源相对路径（只存摘要）；`load`时为`None`。
+            outcome: 访问结果，`succeeded`或`failed`。
+            result_sha256: 成功时的结果摘要；失败时为`None`。
+            error_code: 失败时的错误码（以`skill_`开头）；成功时为`None`。
+
+        Returns:
+            已提交的访问事件。
+
         Raises:
             KernelError: `skill_catalog_not_found`、`skill_store_corrupt`。
             pydantic.ValidationError: 各参数的搭配不满足访问事件的合同。
@@ -240,8 +311,15 @@ class SQLiteSkillStore:
 
         返回前核对整条链：序号连续、每条的前序摘要指向上一条，且链尾与链头记录一致。
 
+        Args:
+            catalog_id: 目录标识。
+
+        Returns:
+            全部访问事件，按序号升序；没有事件时为空元组。
+
         Raises:
-            KernelError: `skill_store_corrupt`。
+            KernelError: 事件正文损坏、链断裂、有事件却没有链头（或反之）、链头与链尾不一致时为
+                `skill_store_corrupt`。
         """
         rows = self._db.execute(
             "SELECT sequence, digest, payload FROM skill_access_events "
@@ -270,9 +348,11 @@ class SQLiteSkillStore:
             self._closed = True
 
     def __enter__(self) -> SQLiteSkillStore:
+        """进入上下文，返回本对象。"""
         return self
 
     def __exit__(self, *_: object) -> None:
+        """退出上下文时关闭连接，不吞掉异常。"""
         self.close()
 
 
@@ -280,6 +360,13 @@ def _next_access_position(database: sqlite3.Connection, catalog_id: str) -> tupl
     """读出目录标识的访问链头，返回下一条事件的序号与它的前序摘要。
 
     还没有链头时从序号1开始，前序摘要为None；否则序号是链头序号加1，前序摘要是链头摘要。
+
+    Args:
+        database: 处在写事务中的连接。
+        catalog_id: 目录标识。
+
+    Returns:
+        二元组（下一条事件的序号，前序摘要或`None`）。
 
     Raises:
         KernelError: `skill_store_corrupt`——链头的序号不是整数或摘要不是字符串。
@@ -298,7 +385,17 @@ def _next_access_position(database: sqlite3.Connection, catalog_id: str) -> tupl
 def _append_access_event(
     database: sqlite3.Connection, catalog_id: str, sequence: int, event: SkillAccessEvent
 ) -> None:
-    """在调用方的写事务内写入第`sequence`条访问事件，并把`catalog_id`的链头移到这条事件上；不提交。"""
+    """在调用方的写事务内写入第`sequence`条访问事件，并把`catalog_id`的链头移到这条事件上；不提交。
+
+    Args:
+        database: 处在写事务中的连接，由调用方提交或回滚。
+        catalog_id: 目录标识。
+        sequence: 事件序号，等于事件的`sequence`。
+        event: 已构造好的访问事件。
+
+    Raises:
+        sqlite3.IntegrityError: 同一序号或同一摘要已存在时由SQLite抛出。
+    """
     database.execute(
         "INSERT INTO skill_access_events VALUES (?, ?, ?, ?)",
         (
@@ -323,6 +420,14 @@ def _require_linked_chain(
 
     第`i`条（从1起）的行序号与事件序号都必须是`i`，行记录的摘要等于事件摘要，事件属于
     `catalog_id`，且事件的前序摘要等于上一条的摘要（第1条为None）。
+
+    Args:
+        rows: 按序号升序读出的行，每行是（序号，摘要，正文）。
+        events: 由`rows`的正文逐行解析出的事件，与`rows`一一对应。
+        catalog_id: 期望的目录标识。
+
+    Returns:
+        链尾事件的摘要；没有事件时为`None`。
 
     Raises:
         KernelError: `skill_store_corrupt`。
