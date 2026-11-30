@@ -62,7 +62,14 @@ def review_text_for_protection(body: bytes, *, checkpoint: Callable[[], None]) -
 
 
 def _is_known_review(summary: object) -> bool:
-    """判断首行是否是对象，且它的`spec_version`属于`_REVIEW_SPEC_VERSIONS`。"""
+    """判断首行是否是对象，且它的`spec_version`属于`_REVIEW_SPEC_VERSIONS`。
+
+    Args:
+        summary: 首行解析出的JSON值。
+
+    Returns:
+        是已知审阅格式时返回True，否则返回False。
+    """
     return (
         type(summary) is dict
         and type(summary.get("spec_version")) is str
@@ -85,6 +92,7 @@ class _ReconstructedReview:
     """
 
     def __init__(self) -> None:
+        """创建空的重建状态：还没有接受任何记录。"""
         self.entry_count = 0
         self.size = 0
         self.text_chunks: list[str] = []
@@ -92,6 +100,9 @@ class _ReconstructedReview:
 
     def add_record(self, record: object) -> None:
         """接受下一条记录，按`record_type`交给`_add_entry`或`_add_text`。
+
+        Args:
+            record: 一行JSONL解析出的值。
 
         Raises:
             ValueError: 记录不是对象、编号不连续、顺序无效，或累计原文超过`MAX_ARTIFACT_BYTES`字节。
@@ -106,7 +117,11 @@ class _ReconstructedReview:
             raise ValueError("完整审阅顺序无效")
 
     def _add_entry(self, record: dict[str, object]) -> None:
-        """接受一条`entry`记录；记录的`index`不是整数或不等于已接受的条目数时抛出`ValueError`。"""
+        """接受一条`entry`记录；记录的`index`不是整数或不等于已接受的条目数时抛出`ValueError`。
+
+        Args:
+            record: `record_type`为`entry`的记录。
+        """
         if type(record.get("index")) is not int or record["index"] != self.entry_count:
             raise ValueError("完整审阅索引无效")
         self.entry_count += 1
@@ -115,6 +130,13 @@ class _ReconstructedReview:
         """接受一条`text`记录：追加原文片段，累计UTF-8字节数并更新摘要。
 
         累计字节数超过`MAX_ARTIFACT_BYTES`时抛出`ValueError`，片段不追加。
+
+        Args:
+            record: `record_type`为`text`的记录。
+
+        Raises:
+            ValueError: 记录不合规（见`_read_text_chunk`）、片段不是合法UTF-8可编码文本，或累计
+                字节数超限时抛出。
         """
         text = _read_text_chunk(record, expected_sequence=len(self.text_chunks))
         encoded = text.encode("utf-8", "strict")
@@ -131,6 +153,13 @@ def _check_complete_summary(summary: dict[str, object], review: _ReconstructedRe
     要求全部成立，否则抛出`ValueError`：重建出的原文非空；首行`complete`为True；`file_count`是
     整数，`entry`记录数在 1 到`_MAX_REVIEW_FILE_COUNT`之间且等于`file_count`；`diff_utf8_bytes`
     是整数且等于原文的UTF-8字节数；`diff_sha256`等于原文SHA-256的十六进制值。
+
+    Args:
+        summary: 首行`summary`记录。
+        review: 已接受全部记录的重建状态。
+
+    Raises:
+        ValueError: 任一条件不满足时抛出。
     """
     has_text = bool(review.text_chunks)
     entry_count = review.entry_count
@@ -155,6 +184,13 @@ def _read_text_chunk(record: dict[str, object], *, expected_sequence: int) -> st
     记录的`sequence`必须是整数且等于`expected_sequence`，`text`必须是 1 到`_MAX_TEXT_CHUNK_CHARS`
     个字符的字符串，否则抛出`ValueError`。正文必须是连续原字符串；类型转换或省略不能隐藏完整
     保护材料。
+
+    Args:
+        record: `record_type`为`text`的记录。
+        expected_sequence: 期望的`sequence`，等于已接受的`text`记录数。
+
+    Returns:
+        记录里的原文片段。
     """
     text = record.get("text")
     if (
