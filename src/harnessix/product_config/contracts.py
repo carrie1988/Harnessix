@@ -46,6 +46,12 @@ DiagnosticScope = Literal["config", "profile", "provider", "secret", "dependency
 # Provider标识与Profile标识的格式。
 _IDENTIFIER = r"^[a-z][a-z0-9_-]{0,63}$"
 _SECRET_NAME = r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"
+# 回退链的上限：展开后最多6个Profile（ProfileSelection的三条链也最多6项），链上各Profile的
+# max_attempts合计最多32次；v1与v2使用同一组上限。
+_MAX_CHAIN_PROFILES = 6
+_MAX_CHAIN_ATTEMPTS = 32
+# 思考模式下响应字节上限的下限按每个输出Token 128字节计：推理约60字节/Token，留出余量。
+_THINKING_RESPONSE_BYTES_PER_TOKEN = 128
 
 
 # 本包全部配置合同的基类：拒绝未知字段、实例不可变、严格类型（不做隐式类型转换）、
@@ -123,12 +129,7 @@ class ProviderDefinition(ProductConfigContract):
     @model_validator(mode="after")
     def provider_options(self) -> Self:
         """各选项与协议种类、端点位置相容：OpenAI专属选项、思考协议的输出参数、自托管与免费声明。"""
-        if self.kind == "anthropic" and (
-            self.output_token_parameter is not None
-            or self.thinking_protocol is not None
-            or self.omit_tool_choice
-            or self.compact_tool_results
-        ):
+        if self.kind == "anthropic" and _has_openai_only_options(self):
             raise ValueError(
                 "Anthropic不能配置OpenAI输出Token、思考协议、工具选择或紧凑工具结果参数"
             )
@@ -136,13 +137,25 @@ class ProviderDefinition(ProductConfigContract):
             # 已求证端点的推理与回答共用max_tokens。
             raise ValueError("思考协议要求输出Token参数为max_tokens")
         host = urlsplit(self.base_url).hostname
+        # 本机回环端点无需声明；内网地址只有用户显式声明self_hosted时才算本地端点。
         declared_private = self.self_hosted and is_private_network_host(host)
-        if self.self_hosted and not (declared_private or host in LOOPBACK_HOSTS):
+        is_local_endpoint = declared_private or host in LOOPBACK_HOSTS
+        if self.self_hosted and not is_local_endpoint:
             raise ValueError("只有本机回环或内网地址可以声明为自托管端点")
-        if self.pricing == "free" and not (declared_private or host in LOOPBACK_HOSTS):
+        if self.pricing == "free" and not is_local_endpoint:
             # 防止把付费云端误标为免费：只有本机或已声明的内网自托管端点可声明0元。
             raise ValueError("只有本机回环或已声明的内网自托管端点可以声明免费计价")
         return self
+
+
+def _has_openai_only_options(provider: ProviderDefinition) -> bool:
+    """是否声明了只对OpenAI Chat协议有意义的选项：输出Token参数、思考协议、工具选择、紧凑结果。"""
+    return (
+        provider.output_token_parameter is not None
+        or provider.thinking_protocol is not None
+        or provider.omit_tool_choice
+        or provider.compact_tool_results
+    )
 
 
 # 一个模型在工具调用上的能力声明。在ModelProfile里出现两次：capabilities是模型具备的能力，
@@ -256,52 +269,19 @@ class ProductConfigV2(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_graph(self) -> Self:
-        """核对凭据来源、Provider、Profile之间的引用，以及每条回退链的长度、能力与思考上限。"""
-        source_names = [item.secret.name for item in self.secret_sources]
-        environment_variables = [item.environment_variable for item in self.secret_sources]
-        provider_ids = [item.provider_id for item in self.providers]
-        profile_ids = [item.profile_id for item in self.profiles]
-        if source_names != sorted(source_names) or len(set(source_names)) != len(source_names):
-            raise ValueError("Secret Source必须按名称排序且唯一")
-        if len(set(environment_variables)) != len(environment_variables):
-            raise ValueError("环境变量只能定位一个Secret引用")
-        if provider_ids != sorted(provider_ids) or len(set(provider_ids)) != len(provider_ids):
-            raise ValueError("Provider必须按ID排序且唯一")
-        if profile_ids != sorted(profile_ids) or len(set(profile_ids)) != len(profile_ids):
-            raise ValueError("Profile必须按ID排序且唯一")
-        if self.active_profile not in profile_ids:
-            raise ValueError("活动Profile不存在")
-        sources = {item.secret.name: item.secret for item in self.secret_sources}
+        """核对凭据来源、Provider、Profile之间的引用，以及每条回退链的长度、能力与思考上限。
+
+        各项检查按固定顺序进行，同时违反多条时报告最先检查到的一条：先查三张表的排序与唯一，
+        再查Provider的凭据引用，最后逐个Profile依次查Provider引用、思考上限与回退链。
+        """
+        _check_table_order(self)
+        _check_provider_credentials(self)
         providers = {item.provider_id: item for item in self.providers}
         profiles = {item.profile_id: item for item in self.profiles}
-        for provider in self.providers:
-            if sources.get(provider.credential.name) != provider.credential:
-                raise ValueError("Provider Secret引用不存在或版本不一致")
         for profile in self.profiles:
-            if profile.provider_id not in providers:
-                raise ValueError("Profile Provider引用不存在")
-            provider = providers[profile.provider_id]
-            options.validate_profile_thinking(profile, provider.thinking_protocol)
-            if effective_thinking(profile, provider) != "off":
-                if profile.max_output_tokens < THINKING_MIN_OUTPUT_TOKENS:
-                    raise ValueError("思考模式的推理计入输出上限，Profile输出上限至少16384")
-                # 推理约一个SSE帧、约60字节/Token：传输上限须容纳用满的输出，
-                # 否则中途误判为传输失败；字节下限按128字节/Token留余量。
-                if (
-                    profile.max_chunks < profile.max_output_tokens
-                    or profile.max_response_bytes < 128 * profile.max_output_tokens
-                ):
-                    raise ValueError("思考模式的SSE帧数与响应字节上限不足以容纳输出上限")
-            if any(item not in profiles for item in profile.fallback_profiles):
-                raise ValueError("Fallback Profile引用不存在")
-            chain = self.profile_chain(profile.profile_id)
-            if len(chain) > 6 or sum(item.max_attempts for item in chain) > 32:
-                raise ValueError("Fallback链超过Profile或尝试账本上限")
-            if any(
-                not candidate.capabilities.satisfies(profile.required_capabilities)
-                for candidate in chain
-            ):
-                raise ValueError("Fallback候选不能满足首选Profile要求能力")
+            provider = _referenced_provider(profile, providers)
+            _check_thinking_limits(profile, provider)
+            _check_fallback_chain(self, profile, profiles)
         return self
 
     def chain_pricing(self, profile_id: str | None = None) -> ProviderPricing:
@@ -345,6 +325,88 @@ class ProductConfigV2(ProductConfigContract):
         return tuple(ordered)
 
 
+def _is_sorted_unique(values: list[str]) -> bool:
+    """列表已按升序排列且没有重复项。"""
+    return values == sorted(values) and len(set(values)) == len(values)
+
+
+def _check_table_order(config: ProductConfigV2) -> None:
+    """凭据来源、Provider、Profile三张表各按标识排序且唯一，环境变量不重复，活动Profile存在。
+
+    Raises:
+        ValueError: 按上述顺序第一条不满足的约束。
+    """
+    source_names = [item.secret.name for item in config.secret_sources]
+    environment_variables = [item.environment_variable for item in config.secret_sources]
+    provider_ids = [item.provider_id for item in config.providers]
+    profile_ids = [item.profile_id for item in config.profiles]
+    if not _is_sorted_unique(source_names):
+        raise ValueError("Secret Source必须按名称排序且唯一")
+    if len(set(environment_variables)) != len(environment_variables):
+        raise ValueError("环境变量只能定位一个Secret引用")
+    if not _is_sorted_unique(provider_ids):
+        raise ValueError("Provider必须按ID排序且唯一")
+    if not _is_sorted_unique(profile_ids):
+        raise ValueError("Profile必须按ID排序且唯一")
+    if config.active_profile not in profile_ids:
+        raise ValueError("活动Profile不存在")
+
+
+def _check_provider_credentials(config: ProductConfigV2) -> None:
+    """每个Provider引用的凭据都有来源，且名称与版本和来源声明的完全相同；否则抛ValueError。"""
+    sources = {item.secret.name: item.secret for item in config.secret_sources}
+    for provider in config.providers:
+        if sources.get(provider.credential.name) != provider.credential:
+            raise ValueError("Provider Secret引用不存在或版本不一致")
+
+
+def _referenced_provider(
+    profile: ModelProfile, providers: dict[str, ProviderDefinition]
+) -> ProviderDefinition:
+    """Profile引用的Provider；引用不存在时抛ValueError。"""
+    if profile.provider_id not in providers:
+        raise ValueError("Profile Provider引用不存在")
+    return providers[profile.provider_id]
+
+
+def _check_thinking_limits(profile: ModelProfile, provider: ProviderDefinition) -> None:
+    """思考设置与Provider协议相容；实际会思考时，输出上限与传输上限足以容纳推理输出。
+
+    Raises:
+        ValueError: 思考设置与协议不相容，或某项上限不足。
+    """
+    options.validate_profile_thinking(profile, provider.thinking_protocol)
+    if effective_thinking(profile, provider) == "off":
+        return
+    if profile.max_output_tokens < THINKING_MIN_OUTPUT_TOKENS:
+        raise ValueError("思考模式的推理计入输出上限，Profile输出上限至少16384")
+    # 推理约一个SSE帧、约60字节/Token：传输上限须容纳用满的输出，否则中途误判为传输失败。
+    too_few_frames = profile.max_chunks < profile.max_output_tokens
+    response_byte_floor = _THINKING_RESPONSE_BYTES_PER_TOKEN * profile.max_output_tokens
+    too_few_bytes = profile.max_response_bytes < response_byte_floor
+    if too_few_frames or too_few_bytes:
+        raise ValueError("思考模式的SSE帧数与响应字节上限不足以容纳输出上限")
+
+
+def _check_fallback_chain(
+    config: ProductConfigV2, profile: ModelProfile, profiles: dict[str, ModelProfile]
+) -> None:
+    """回退引用都存在，展开后的回退链不超过上限，链上每个候选满足该Profile要求的能力。
+
+    Raises:
+        ValueError: 引用不存在、回退关系有环或重复、链超过上限，或某个候选能力不足。
+    """
+    if any(item not in profiles for item in profile.fallback_profiles):
+        raise ValueError("Fallback Profile引用不存在")
+    chain = config.profile_chain(profile.profile_id)
+    total_attempts = sum(item.max_attempts for item in chain)
+    if len(chain) > _MAX_CHAIN_PROFILES or total_attempts > _MAX_CHAIN_ATTEMPTS:
+        raise ValueError("Fallback链超过Profile或尝试账本上限")
+    required = profile.required_capabilities
+    if not all(candidate.capabilities.satisfies(required) for candidate in chain):
+        raise ValueError("Fallback候选不能满足首选Profile要求能力")
+
+
 # v1配置里的Provider：直接写API Key的环境变量名，没有凭据引用。只在读取旧配置和迁移时使用，
 # migration.migrate_v1把它转成ProviderDefinition加一条凭据来源。
 class LegacyProviderDefinition(ProductConfigContract):
@@ -382,18 +444,17 @@ class ProductConfigV1(ProductConfigContract):
         """核对v1的排序、唯一性、引用与回退链；凭据在迁移时才补齐，这里不检查。"""
         provider_ids = [item.provider_id for item in self.providers]
         profile_ids = [item.profile_id for item in self.profiles]
-        if (
-            provider_ids != sorted(provider_ids)
-            or len(set(provider_ids)) != len(provider_ids)
-            or profile_ids != sorted(profile_ids)
-            or len(set(profile_ids)) != len(profile_ids)
-            or self.active_profile not in profile_ids
-            or any(item.provider_id not in provider_ids for item in self.profiles)
-        ):
+        references_valid = (
+            _is_sorted_unique(provider_ids)
+            and _is_sorted_unique(profile_ids)
+            and self.active_profile in profile_ids
+            and all(item.provider_id in provider_ids for item in self.profiles)
+        )
+        if not references_valid:
             raise ValueError("v1 Provider/Profile引用或顺序无效")
         # 复用v2图检查，Secret在迁移后补齐。
+        profiles = {item.profile_id: item for item in self.profiles}
         for profile in self.profiles:
-            profiles = {item.profile_id: item for item in self.profiles}
             if any(item not in profiles for item in profile.fallback_profiles):
                 raise ValueError("v1 Fallback Profile引用不存在")
             _legacy_chain(profile.profile_id, profiles)
@@ -418,7 +479,8 @@ def _legacy_chain(profile_id: str, profiles: dict[str, ModelProfile]) -> tuple[M
         visited.add(identity)
 
     visit(profile_id)
-    if len(ordered) > 6 or sum(item.max_attempts for item in ordered) > 32:
+    total_attempts = sum(item.max_attempts for item in ordered)
+    if len(ordered) > _MAX_CHAIN_PROFILES or total_attempts > _MAX_CHAIN_ATTEMPTS:
         raise ValueError("v1 Fallback链超过上限")
     return tuple(ordered)
 

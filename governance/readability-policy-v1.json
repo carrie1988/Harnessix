@@ -274,10 +274,6 @@
       "max_lines": 117,
       "max_decision_complexity": 8
     },
-    "harnessix.product_config.contracts:ProductConfigV2.valid_graph": {
-      "max_lines": 45,
-      "max_decision_complexity": 31
-    },
     "harnessix.product_config.process_action:ProductProcessActionExecutor": {
       "max_lines": 112,
       "max_decision_complexity": 0
