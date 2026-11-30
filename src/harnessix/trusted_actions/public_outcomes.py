@@ -23,7 +23,6 @@ from harnessix.domain.public_output_schema import (
 )
 from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.public_output import (
-    PublicEvalOutputSummary,
     PublicProcessOutputSummary,
     PublicProcessOutputSummaryV2,
     PublicProcessOutputSummaryV3,
@@ -33,7 +32,7 @@ from harnessix.trusted_actions.builtin_success import validate_builtin_success
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.public_errors import PublicActionStage
 
-FailureFamily = Literal["custom", "patch", "process", "eval", "mcp", "skill"]
+FailureFamily = Literal["custom", "patch", "process", "mcp", "skill"]
 PUBLIC_FAILURE_POLICY_VERSION = "harnessix.public-action-failure/v2"
 
 # 内核生成的分类同样需要在恢复投影时保留；不接受任意error_code前缀。
@@ -156,11 +155,6 @@ _FAILURE_CODES: dict[FailureFamily, dict[PublicActionStage, frozenset[str]]] = {
         "reconcile": _PROCESS_CODES
         | frozenset({"process_not_started", "process_reconciliation_failed"}),
     },
-    "eval": {
-        "execute": _PROCESS_CODES - {"process_nonzero_exit"},
-        "reconcile": (_PROCESS_CODES - {"process_nonzero_exit"})
-        | frozenset({"process_not_started", "process_reconciliation_failed"}),
-    },
     "mcp": {"execute": _MCP_EXECUTE, "reconcile": frozenset({"mcp_reconciliation_not_supported"})},
     "skill": {
         "execute": _SKILL_EXECUTE,
@@ -185,8 +179,6 @@ def failure_family(plan: ActionRoutePlan) -> FailureFamily:
             ("rollback_workspace_patch", "product.workspace-patch-rollback"),
         }:
             return "patch"
-        if identity == ("run_tests", "eval.run-tests"):
-            return "eval"
         # 通用命令有独立身份；仅扩大精确的产品配对，不让任意同前缀工具借用输出合同。
         for executor_prefix, tool_prefix in (
             ("product.process-profile.", "run_profile."),
@@ -225,7 +217,6 @@ def _validate_process_failure(
 ) -> None:
     """严格验证摘要及计划/状态事实；不把验证模型的默认字段重写进原JSON。"""
 
-    family = failure_family(plan)
     summary = _process_summary(plan, output)
     if summary.state == "unknown":
         valid = (
@@ -242,7 +233,7 @@ def _validate_process_failure(
         )
         valid = outcome.kind == "failed" and outcome.error_code == expected
         if summary.stop_reason == "exited":
-            valid = valid and summary.returncode != 0 and family != "eval"
+            valid = valid and summary.returncode != 0
     if not valid:
         raise ValueError("失败分类与Process终态事实不匹配")
 
@@ -263,7 +254,7 @@ def normalize_failure_outcome(
     code = outcome.error_code if known else fallback
     keep_output = False
     keep_artifact = False
-    if known and failure_family(plan) in {"process", "eval"}:
+    if known and failure_family(plan) == "process":
         if outcome.output is not None and outcome.artifact_sha256 is not None:
             try:
                 _validate_process_failure(plan, outcome, outcome.output)
@@ -310,7 +301,7 @@ def validate_public_projection(
         summary = {key: value for key, value in projected.items() if key not in archive}
         family = failure_family(plan)
         if outcome.kind != "succeeded":
-            if family not in {"process", "eval"}:
+            if family != "process":
                 raise ValueError
             _validate_process_failure(plan, outcome, summary)
         else:
@@ -377,7 +368,7 @@ def validate_success_summary(
 
     family = failure_family(plan)
     try:
-        if family in {"process", "eval"}:
+        if family == "process":
             _validate_process_success(plan, output)
         elif family in {"patch", "mcp", "skill"}:
             validate_builtin_success(plan, cast(Literal["patch", "mcp", "skill"], family), output)
@@ -396,15 +387,10 @@ def validate_success_summary(
 
 
 def _validate_process_success(plan: ActionRoutePlan, output: JsonValue) -> None:
-    """Process成功要求零退出；Eval非零退出仍是合法业务结论。"""
+    """Process成功要求正常退出且退出码为零。"""
 
-    family = failure_family(plan)
     summary = _process_summary(plan, output)
-    if (
-        summary.state != "exited"
-        or summary.stop_reason != "exited"
-        or (family == "process" and summary.returncode != 0)
-    ):
+    if summary.state != "exited" or summary.stop_reason != "exited" or summary.returncode != 0:
         raise ValueError("成功Process摘要与计划或终态不匹配")
 
 
@@ -418,7 +404,6 @@ def _process_summary(
 ):
     """成功与失败共用正式DTO及计划身份检查，不重写用于摘要的原JSON。"""
 
-    family = failure_family(plan)
     version = output.get("version") if isinstance(output, dict) else None
     model: (
         type[PublicProcessOutputSummary]
@@ -426,9 +411,7 @@ def _process_summary(
         | type[PublicProcessOutputSummaryV3]
         | type[PublicProcessOutputSummaryV4]
     ) = (
-        PublicEvalOutputSummary
-        if family == "eval"
-        else PublicProcessOutputSummaryV4
+        PublicProcessOutputSummaryV4
         if version == "trusted-process-output/v4"
         else PublicProcessOutputSummaryV3
         if version == "trusted-process-output/v3"
@@ -437,20 +420,17 @@ def _process_summary(
         else PublicProcessOutputSummary
     )
     summary = model.model_validate(output)
-    # Process的Profile由工具名与执行器绑定确定，参数可省略、传入须一致；Eval仍要求参数显式给出。
+    # Profile由工具名与执行器绑定确定：参数可以省略，传入时必须与摘要一致。
     supplied = plan.invocation.arguments.get("profile")
     if (
-        (supplied != summary.profile and not (family == "process" and supplied is None))
+        (supplied is not None and supplied != summary.profile)
         or summary.process_id != str(plan.execution.plan_id)
-        or (
-            family == "process"
-            and (plan.binding.tool, plan.binding.executor_id)
-            not in {
-                (f"run_profile.{summary.profile}", f"product.process-profile.{summary.profile}"),
-                (f"exec_command.{summary.profile}", f"product.command-profile.{summary.profile}"),
-                (f"host_command.{summary.profile}", f"product.host-command.{summary.profile}"),
-            }
-        )
+        or (plan.binding.tool, plan.binding.executor_id)
+        not in {
+            (f"run_profile.{summary.profile}", f"product.process-profile.{summary.profile}"),
+            (f"exec_command.{summary.profile}", f"product.command-profile.{summary.profile}"),
+            (f"host_command.{summary.profile}", f"product.host-command.{summary.profile}"),
+        }
     ):
         raise ValueError("Process摘要与计划身份不匹配")
     return summary

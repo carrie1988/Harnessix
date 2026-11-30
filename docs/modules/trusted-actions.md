@@ -334,9 +334,6 @@ flowchart TD
     Invoke[CodingActionInvocation] --> Trusted[Trusted Actions<br/>风险路由和因果索引]
     Trusted --> Exec[Execution Plan<br/>Workspace/Sandbox/Approval]
     Trusted --> Local[专用本地Executor或Owner]
-    Trusted --> Git[GitPushActionExecutor]
-    Git --> External[Git远端Ref]
-    Eval[历史Eval新运行] --> EvalOwner[Execution Plan / Audit<br/>POSIX Supervisor]
     Legacy[已删除Action Plane<br/>Journal/Worker] -.仅离线归档和历史文档.-> LegacyEffect[旧效果]
 ```
 
@@ -349,12 +346,9 @@ flowchart TD
 | 专用Executor/Owner | 实际文件、进程、容器、Git或外部效果与对账 | 模型目录、审批权威和跨能力Policy |
 | 已删除Action Plane | 旧版本曾拥有Action Request、Journal、Lease与Worker状态 | 当前源码、产品启动、恢复或新增能力；旧库只离线归档 |
 
-Git Push和历史Eval证明直接组合方式：历史Eval的`run_tests`公开意图只包含固定Profile，Router冻结Plan与Approval，POSIX Supervisor按同Plan ID保存Lease和输出，结果通过Action Output Artifact投影；Router已终态但Session结果丢失时只补原执行投影，不重复启动Process。
-
-Git Push证明外部写直接组合方式：Router先验证不可变Execution Plan和Approval，再把Route持久推进到`running`并调用
-`GitPushActionExecutor`。Executor重新核对Binding、Invocation、资源、幂等键和稳定External Action ID，随后最多执行一次
-带exact lease的Push；不再创建第二个Action Request或Effect Journal记录。响应丢失或宿主硬退出后，Action Audit保存
-`unknown`恢复入口，远端Ref由`ls-remote`只读对账。
+直接组合方式以产品的Process Profile为例：公开意图只包含固定Profile，Router冻结Plan与Approval，Supervisor按同一
+Plan ID保存Lease和输出，结果通过Action Output Artifact投影；Router已终态但Session结果丢失时只补原执行投影，
+不重复启动Process。曾经用同一方式接入的Git Push与历史Eval的`run_tests`执行器已删除（ADR 0192、ADR 0196）。
 
 ## 8. 组件架构
 
@@ -1052,10 +1046,10 @@ Gateway的规划Context Factory、审批Review和终态Output回调异常由`san
 ### 29.1 正常返回失败的正式公开合同
 
 [`public_outcomes.py`](../../src/harnessix/trusted_actions/public_outcomes.py)在Router完成Operation前收敛失败码，
-来源与阶段有限表不接受动态注册或码前缀；失败JSON与Artifact默认不公开。只有内置Process/Eval的
+来源与阶段有限表不接受动态注册或码前缀；失败JSON与Artifact默认不公开。只有内置Process的
 正式有界DTO、计划Profile/Process ID及失败状态匹配时保留原JSON与摘要。UNKNOWN/MANUAL和外部ID不改。
 Gateway恢复旧Audit时再次归一公开分类、不重写原链，正常返回失败投影再核对DTO、输出SHA与ArtifactRef SHA。
-成功业务输出仍沿用原合同；Eval非零退出仍SUCCEEDED且passed=false。
+成功业务输出仍沿用原合同。
 
 有限码表、来源身份、核心伪代码、三图、字段约束、旧数据边界与测试矩阵见
 [结构化失败详设](../changes/m09-4a-returned-failure-boundary.md)及[ADR 0093](../adr/0093-kernel-owned-public-failure-contract.md)。
@@ -1699,8 +1693,8 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 必须匹配artifact_sha256。存储配额不足时以顶层`artifact_omitted: "storage_full"`代替artifact，二者恰有其一，
 都不计入摘要；Review存不下时原Route以`artifact_quota_exceeded`拒绝并返回失败结果（ADR 0163）。完整输出的保护检查超出资源
 上限时取值为`"protection_limit"`；Review的保护检查超限或超时时Review阶段保留`public_output_limit`/`public_output_timeout`，
-原Route同样由`system.validation`拒绝、结果为失败并说明动作未执行（ADR 0174）。Process/Eval还必须满足正式DTO、计划profile/process_id和终态语义；
-成功Process要求零退出，Eval非零退出仍是基础设施成功且passed=false。摘要相等不能替代业务语义。
+原Route同样由`system.validation`拒绝、结果为失败并说明动作未执行（ADR 0174）。Process还必须满足正式DTO、计划profile/process_id和终态语义；
+成功Process要求零退出。摘要相等不能替代业务语义。
 
 [`_project_output`](../../src/harnessix/trusted_actions/agent_gateway_output.py)给Owner回调和后置校验独立10秒
 协作式期限；[`ActionOutputBudget / bounded_projection`](../../src/harnessix/trusted_actions/output_budget.py)在
@@ -1743,7 +1737,7 @@ INTERRUPTED，不允许因此重新Execute。Runtime故障终结查询优先补�
 ## 正式来源成功反馈合同与纯合同层
 
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
-Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process/Eval语义。
+Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
 Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
 记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。

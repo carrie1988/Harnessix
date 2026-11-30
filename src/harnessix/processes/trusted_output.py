@@ -197,17 +197,14 @@ LegacyPreviewVersion = Literal["trusted-process-output/v2", "trusted-process-out
 def trusted_process_public_output(
     document: TrustedProcessOutputDocument,
     *,
-    include_passed: bool = False,
     include_preview: bool = False,
     legacy_preview: LegacyPreviewVersion | None = None,
 ) -> dict[str, JsonValue]:
-    """从同一验真文档派生公开合同；默认精确保留历史v1及Eval摘要。
+    """从同一验真文档派生公开合同；默认形状是不带预览的v1纯摘要。
 
     include_preview派生当前v4预览；legacy_preview只用于按原版本重建已审计的v2前缀或v3尾部预览。
     """
 
-    if include_passed and (include_preview or legacy_preview):
-        raise ValueError("Eval v1合同不包含Process诊断预览")
     if include_preview and legacy_preview:
         raise ValueError("Process公开输出只能选择一个预览版本")
     public = document.summary.public_output()
@@ -222,13 +219,6 @@ def trusted_process_public_output(
         public["diagnostic_preview"] = {
             name: build(document, name) for name in ("stdout", "stderr")
         }
-    if include_passed:
-        summary = document.summary
-        public["passed"] = (
-            summary.state == "exited"
-            and summary.stop_reason == "exited"
-            and summary.returncode == 0
-        )
     return public
 
 
@@ -239,7 +229,7 @@ def recorded_process_public_output(
 ) -> dict[str, JsonValue] | None:
     """按原审计Hash选择同一文档的公开形状：当前合同，或当前预览版之前的各预览版与v1纯摘要。
 
-    只重建已审计事实，不给旧终态追加新预览；Eval等无预览形状没有历史候选。
+    只重建已审计事实，不给旧终态追加新预览；无预览的形状没有历史候选。
     """
 
     candidates = [current]

@@ -68,8 +68,6 @@ _RESOLVER_ERRORS = {
     ),
     "process_profile_arguments_invalid": "Process Profile参数类型不一致",
     "process_profile_context_mismatch": "Process Profile规划上下文不匹配",
-    "eval_test_profile_arguments_invalid": "Eval测试Profile参数不一致",
-    "eval_test_profile_context_mismatch": "Eval测试Profile规划上下文不匹配",
 }
 
 # 只保留实际Owner的固定发布分类；Provider不能用Resolver码扩大公开权限。

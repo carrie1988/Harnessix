@@ -168,7 +168,6 @@ from harnessix.processes.owner_protocol import (
 )
 from harnessix.processes.owner_receipt import ProcessOwnerReceipt, ProcessOwnerReceiptV2
 from harnessix.processes.public_output import (
-    PublicEvalOutputSummary,
     PublicProcessOutputSummary,
     PublicProcessOutputSummaryV2,
     PublicProcessOutputSummaryV3,
@@ -432,7 +431,6 @@ def generate_specs(output: Path) -> None:
         ("action-output-budget", ActionOutputBudget),
         ("public-process-stream-summary", PublicProcessStreamSummary),
         ("public-process-output-summary", PublicProcessOutputSummary),
-        ("public-eval-output-summary", PublicEvalOutputSummary),
         ("process-owner-start", ProcessOwnerStart),
         ("process-owner-command", ProcessOwnerCommand),
         ("process-owner-receipt", ProcessOwnerReceipt),

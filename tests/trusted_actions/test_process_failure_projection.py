@@ -22,7 +22,6 @@ from harnessix.domain.models import (
     utc_now,
 )
 from harnessix.execution.contracts import canonical_digest
-from harnessix.processes.test_contracts import RunTestsInput
 from harnessix.processes.trusted_output import (
     build_trusted_process_output,
     trusted_process_public_output,
@@ -49,13 +48,8 @@ from tests.trusted_actions.test_router import context, router
 class ProcessExecutor:
     """生成真实Lease文档形状，身份由本次冻结计划确定。"""
 
-    def __init__(self, evaluation: bool, state: str, stop: str, returncode: int | None) -> None:
-        self.evaluation, self.state, self.stop, self.returncode = (
-            evaluation,
-            state,
-            stop,
-            returncode,
-        )
+    def __init__(self, state: str, stop: str, returncode: int | None) -> None:
+        self.state, self.stop, self.returncode = state, stop, returncode
         self.calls = 0
         self.outcome = None
 
@@ -79,7 +73,7 @@ class ProcessExecutor:
             kind, code = "unknown", "process_state_unknown"
         elif self.state == "failed":
             kind, code = "failed", "process_launch_failed"
-        elif self.stop == "exited" and (self.evaluation or self.returncode == 0):
+        elif self.stop == "exited" and self.returncode == 0:
             kind, code = "succeeded", None
         else:
             kind, code = (
@@ -93,7 +87,7 @@ class ProcessExecutor:
         self.outcome = ActionExecutionOutcome(
             kind=kind,
             error_code=code,
-            output=trusted_process_public_output(document, include_passed=self.evaluation),
+            output=trusted_process_public_output(document),
             artifact_sha256=hashlib.sha256(document.to_jsonl()).hexdigest(),
         )
         return self.outcome
@@ -101,8 +95,8 @@ class ProcessExecutor:
 
 def process_route(root: Path, executor: ProcessExecutor):
     root.mkdir()
-    model = RunTestsInput if executor.evaluation else RunProfileInput
-    name = "run_tests" if executor.evaluation else "run_profile.unit-tests"
+    model = RunProfileInput
+    name = "run_profile.unit-tests"
     binding = build_trusted_tool_binding(
         source="builtin",
         source_id="harnessix.product",
@@ -113,9 +107,7 @@ def process_route(root: Path, executor: ProcessExecutor):
         effect_class=EffectClass.NON_IDEMPOTENT_WRITE,
         risk_level=RiskLevel.HIGH,
         recovery_mode="durable_ledger",
-        executor_id="eval.run-tests"
-        if executor.evaluation
-        else "product.process-profile.unit-tests",
+        executor_id="product.process-profile.unit-tests",
     )
     definition = TrustedActionDefinition(
         binding,
@@ -148,7 +140,6 @@ def process_route(root: Path, executor: ProcessExecutor):
     return actions, plans, audit, route
 
 
-@pytest.mark.parametrize("evaluation", [False, True])
 @pytest.mark.parametrize(
     "state,stop,returncode",
     [
@@ -159,10 +150,8 @@ def process_route(root: Path, executor: ProcessExecutor):
         ("unknown", "host_lost", None),
     ],
 )
-async def test_formal_failure_metadata_and_eval_business_result_are_preserved(
-    tmp_path, evaluation, state, stop, returncode
-):
-    executor = ProcessExecutor(evaluation, state, stop, returncode)
+async def test_formal_failure_metadata_is_preserved(tmp_path, state, stop, returncode):
+    executor = ProcessExecutor(state, stop, returncode)
     actions, plans, audit, route = process_route(tmp_path / "workspace", executor)
     try:
         outcome = await actions.execute(route.plan.execution.plan_id)
@@ -171,8 +160,6 @@ async def test_formal_failure_metadata_and_eval_business_result_are_preserved(
         assert event.output_sha256 == canonical_digest(outcome.output)
         assert event.artifact_sha256 == outcome.artifact_sha256
         assert actions.status(route.plan.execution.plan_id).state == outcome.kind
-        if evaluation and stop == "exited":
-            assert outcome.kind == "succeeded" and outcome.output["passed"] is False
         assert executor.calls == 1
     finally:
         plans.close()
@@ -230,14 +217,11 @@ def mutate(outcome, case):
 
 
 @pytest.mark.parametrize("case", MUTATIONS)
-@pytest.mark.parametrize("evaluation", [False, True])
-async def test_registered_code_does_not_allow_arbitrary_process_failure_body(
-    tmp_path, evaluation, case
-):
-    executor = ProcessExecutor(evaluation, "exited", "timeout", -15)
+async def test_registered_code_does_not_allow_arbitrary_process_failure_body(tmp_path, case):
+    executor = ProcessExecutor("exited", "timeout", -15)
     actions, plans, audit, route = process_route(tmp_path / "workspace", executor)
     try:
-        raw = await executor.execute(route.plan, RunTestsInput(profile="unit-tests"))
+        raw = await executor.execute(route.plan, RunProfileInput(profile="unit-tests"))
         hostile = mutate(raw, case)
         safe = normalize_failure_outcome(route.plan, hostile, stage="execute")
         assert safe.kind == hostile.kind and safe.error_code == "action_failure_output_invalid"
@@ -266,7 +250,7 @@ async def test_registered_code_does_not_allow_arbitrary_process_failure_body(
 async def test_returned_failure_projection_is_validated_without_reexecution(
     tmp_path, case, recovery
 ):
-    executor = ProcessExecutor(False, "exited", "timeout", -15)
+    executor = ProcessExecutor("exited", "timeout", -15)
     root = tmp_path / "workspace"
     actions, plans, audit, route = process_route(root, executor)
     try:

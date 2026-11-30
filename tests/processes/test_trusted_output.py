@@ -67,7 +67,7 @@ def test_trusted_process_output_is_binary_safe_canonical_and_publicly_bounded() 
     assert parse_trusted_process_output(body) == document
     assert document.summary.complete
     assert document.summary.public_output()["profile"] == "unit-tests"
-    assert trusted_process_public_output(document, include_passed=True)["passed"] is True
+    assert trusted_process_public_output(document)["returncode"] == 0
     assert b"hello\x00" not in body
     assert len(body) < 1024 * 1024
 
@@ -89,16 +89,19 @@ def test_trusted_process_output_fairly_archives_large_dual_streams() -> None:
     assert len(document.to_jsonl()) < 1024 * 1024
 
 
-def test_trusted_process_test_result_is_derived_from_terminal_facts() -> None:
+def test_public_output_reports_terminal_facts_without_a_verdict() -> None:
+    """公开摘要只给出终态事实（状态、停止原因、退出码），不附带通过与否的结论。"""
+
     failed = build_trusted_process_output(
         "unit-tests",
         lease(b"failed\n", b"", returncode=1),
         b"failed\n",
         b"",
     )
+    public = trusted_process_public_output(failed)
 
-    assert "passed" not in trusted_process_public_output(failed)
-    assert trusted_process_public_output(failed, include_passed=True)["passed"] is False
+    assert "passed" not in public
+    assert (public["state"], public["stop_reason"], public["returncode"]) == ("exited", "exited", 1)
 
 
 def test_trusted_process_output_rejects_lease_body_and_jsonl_tampering() -> None:

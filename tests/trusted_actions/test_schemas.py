@@ -6,7 +6,6 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from harnessix.processes.public_output import (
-    PublicEvalOutputSummary,
     PublicProcessOutputSummary,
     PublicProcessOutputSummaryV2,
     PublicProcessOutputSummaryV3,
@@ -37,7 +36,6 @@ def test_action_plane_public_schemas_match_generated_contracts() -> None:
         "action-output-budget": ActionOutputBudget,
         "public-process-stream-summary": PublicProcessStreamSummary,
         "public-process-output-summary": PublicProcessOutputSummary,
-        "public-eval-output-summary": PublicEvalOutputSummary,
     }
     root = Path(__file__).parents[2] / "spec"
     for name, model in contracts.items():

@@ -66,7 +66,7 @@ async def test_preview_requires_formal_contract_even_with_matching_audit(
                 public["version"] = "trusted-process-output/" + ("v3" if version == "v2" else "v2")
             return raw.model_copy(update={"output": public})
 
-    executor = Returning(False, "exited", "exited", 0)
+    executor = Returning("exited", "exited", 0)
     root = tmp_path / "workspace"
     actions, plans, audit, initial = process_route(root, executor)
     try:
@@ -154,7 +154,6 @@ async def test_nonzero_feedback_only_consumes_verified_visible_preview(
             return raw.model_copy(update={"output": public})
 
     executor = Returning(
-        False,
         "unknown" if case == "unknown" else "exited",
         "host_lost" if case == "unknown" else "timeout" if case == "timeout" else "exited",
         None if case == "unknown" else -15 if case == "timeout" else 1,

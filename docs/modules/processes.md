@@ -1798,24 +1798,25 @@ Action Route的Execute Deadline由所有固定Process Profile最大超时加30�
 ## 26. 正式公开失败摘要与诊断工件边界
 
 [`public_output.py`](../../src/harnessix/processes/public_output.py)定义严格额外字段拒绝的
-PublicProcessStreamSummary、PublicProcessOutputSummary与PublicEvalOutputSummary；
+PublicProcessStreamSummary与PublicProcessOutputSummary；
 与[`trusted_output.py`](../../src/harnessix/processes/trusted_output.py)的既有public_output形状一致，
 不改变JSONL文档或canonical_digest。公开流只含字节计数、摘要、截断与EOF，不含stdout正文。
-失败摘要须绑定计划Profile与Process ID，停止原因受有限ProcessStopReason约束；Eval passed只由终态派生。
+失败摘要须绑定计划Profile与Process ID，停止原因受有限ProcessStopReason约束。
 complete=false可能来自归档截断，不能因此误报持久流损坏；complete=true要求双流EOF且无持久截断。
 
 Router只保留通过合同的失败元数据，诊断字节继续由Owner重建并在所属Session中发布Artifact。
 Gateway核对Output SHA及ArtifactRef SHA，但Shape验证不替代Owner字节完整性、Store所属域及权限。
 详细架构、字段、正常/失败/恢复时序、兼容与测试映射见
 [结构化失败详设](../changes/m09-4a-returned-failure-boundary.md)及[正式回归](../../tests/trusted_actions/test_process_failure_projection.py)。
-成功Eval测试不通过仍为业务结果，不改变FAILED/UNKNOWN恢复语义，不增加新部署组件。
+不改变FAILED/UNKNOWN恢复语义，不增加新部署组件。
 
 
-## 34. 成功Process与Eval反馈的Owner投影合同
+## 34. 成功Process反馈的Owner投影合同
 
-[`PublicProcessOutputSummary / PublicEvalOutputSummary`](../../src/harnessix/processes/public_output.py)仍只包含
+[`PublicProcessOutputSummary`](../../src/harnessix/processes/public_output.py)仍只包含
 有界元数据，诊断字节继续由Owner归档。Gateway成功投影不再跳过校验：要求计划profile、process_id、
-正式Artifact引用和审计双SHA一致。Process零退出成功，Eval非零退出仍SUCCEEDED但passed=false。
+正式Artifact引用和审计双SHA一致。Process成功要求零退出；公开摘要只给终态事实，不附带通过与否的结论
+（原Eval专用的`passed`摘要已随`eval.run-tests`执行器删除，ADR 0196）。
 
 投影独立预算为1MiB/64层/10256节点/10秒，不改变Process运行、I/O收集和归档自身预算；不能用
 投影超时证明Process已失败。实际动作Audit保持事实，Runtime反馈失败走查询优先终结，不重启命令。

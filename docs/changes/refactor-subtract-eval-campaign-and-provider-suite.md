@@ -83,6 +83,8 @@ Eval专用交付                              task_pack_observations、task_pack
 | `harnessix.evals.provider_suite_evidence` | 更名为`harnessix.evals.suite_evidence`，只保留`distinct_evidence_roots`与`validate_publishable_suite_evidence` |
 | `harnessix.evals`的延迟导出 | 只剩`run_coding_eval_suite` |
 | `harnessix.evals.task_pack_publication` | 去掉`provider_publication_scope`与`require_provider_publication_scope`（只有真实Provider Suite使用） |
+| `trusted_process_public_output` | 去掉`include_passed`参数；公开摘要只有终态事实，不再有带`passed`结论的Eval形状 |
+| Trusted Action失败类别 | `FailureFamily`去掉`eval`；绑定`run_tests`与执行器`eval.run-tests`的计划不再有专用合同 |
 
 ## 6. 数据结构与领域契约
 
@@ -95,8 +97,10 @@ Eval专用交付                              task_pack_observations、task_pack
 | `CodingEvalProviderSuiteRunConfig`、`CodingEvalProviderSuiteRunReport`、`CodingEvalProviderSuiteEvidenceManifest` | `coding-eval-provider-suite-run-config-v1`与`-v2`、`coding-eval-provider-suite-run-report-v1`、`coding-eval-provider-suite-evidence-v1` |
 | `CodingEvalChangePackage`、`CodingEvalDeliveryPlan`、`CodingEvalDeliveryRecord` | `coding-eval-change-package-v1`、`coding-eval-delivery-plan-v1`、`coding-eval-delivery-record-v1` |
 
-`processes/test_contracts.py`的`TestProfile`、`TestProfiles`与`RUN_TESTS_POLICY`只被`eval_process.py`使用，
-一并删除；`RunTestsInput`仍用于校验Session历史里已有的`run_tests`审批记录，保留。
+公开输出合同`PublicEvalOutputSummary`及其接口描述`public-eval-output-summary-v1`、错误码
+`eval_test_profile_arguments_invalid`与`eval_test_profile_context_mismatch`只由`eval.run-tests`执行器产生，
+随执行器删除。`processes/test_contracts.py`的`TestProfile`、`TestProfiles`与`RUN_TESTS_POLICY`只被
+`eval_process.py`使用，一并删除；`RunTestsInput`仍用于校验Session历史里已有的`run_tests`审批记录，保留。
 
 其余合同（Task、Report、Run State、Campaign Plan/Report/进度账本、Suite各合同、Task Pack各合同）的字段与
 接口描述不变。
@@ -141,6 +145,7 @@ Eval交付状态机、真实Suite的限额停止与复核续跑）随代码删�
 | `scripts/generate_engineering_task_pack.py --check` | 通过 |
 | `tests/evals`、`tests/integration/test_task_pack_profiles.py`、`tests/integration/test_task_pack_execution.py` | 通过 |
 | `tests/evals/test_suite_evidence.py` | 目录隔离与内容脱敏两个检查 |
+| `tests/trusted_actions`、`tests/processes/test_diagnostic_preview.py`、`tests/processes/test_trusted_output.py` | Process类别的失败与成功投影用例不变；Eval形状的参数化分支去掉 |
 | `tests/governance/test_contract_import_boundary.py` | 合同导入与接口描述生成不加载执行模块；延迟导出仍返回原对象 |
 | 已删除的两个子命令 | 以退出码2被拒绝 |
 | `ruff`、`mypy`、可读性策略、接口描述冻结、文档门禁 | 通过 |
@@ -157,8 +162,9 @@ Eval交付状态机、真实Suite的限额停止与复核续跑）随代码删�
 | 更名并缩减 | `src/harnessix/evals/suite_evidence.py`（原`provider_suite_evidence.py`） |
 | 公共导出 | `src/harnessix/evals/__init__.py` |
 | 子命令 | `src/harnessix/cli.py` |
+| Eval结果类别 | `src/harnessix/trusted_actions/public_outcomes.py`、`public_errors.py`；`src/harnessix/processes/public_output.py`、`trusted_output.py`；`src/harnessix/artifacts/action_output_store.py` |
 | 删除的脚本 | `scripts`下11个：`provider_verification_budget`、`provider_verification_guard`、`provider_reverification_plan`、`provider_reverification_binding`、`provider_reverification_chain`、`provider_task_continuation`、`provider_usage_reconciliation`、`authorize_provider_reverification`、`create_engineering_provider_suite_config`、`run_engineering_provider_suite_budgeted`、`publish_provider_suite_evidence` |
-| 接口描述 | `scripts/generate_specs.py`去掉10个条目；`spec`下删除对应文件 |
+| 接口描述 | `scripts/generate_specs.py`去掉11个条目；`spec`下删除对应文件 |
 | 治理 | `governance/readability-policy-v1.json`去掉被删文件与符号的例外登记，更新`harnessix.evals`的公共导出快照；`tests/shard_weights.json`去掉已不存在的慢测试 |
 
 ## 14. 部署、兼容与回退

@@ -1,4 +1,4 @@
-"""Process/Eval成功投影的真实Lease形状、正式DTO与计划/业务语义验证。"""
+"""Process成功投影的真实Lease形状、正式DTO与计划/业务语义验证。"""
 
 from __future__ import annotations
 
@@ -17,13 +17,12 @@ from tests.trusted_actions.test_success_projection_boundaries import output_refe
 
 
 @pytest.mark.parametrize("delivery", ["owner", "inline"])
-@pytest.mark.parametrize("evaluation,returncode", [(False, 0), (True, 0), (True, 1)])
 @pytest.mark.parametrize("recovery", [False, True])
 @pytest.mark.parametrize(
     "case", ["valid", "profile", "process_id", "extra", "state", "stop", "returncode", "passed"]
 )
 async def test_success_process_summary_requires_formal_semantics_even_when_audit_hash_matches(
-    tmp_path, evaluation, returncode, recovery, case, delivery
+    tmp_path, recovery, case, delivery
 ):
     class Returning(ProcessExecutor):
         async def execute(self, plan, arguments):
@@ -46,10 +45,10 @@ async def test_success_process_summary_requires_formal_semantics_even_when_audit
             elif case == "returncode":
                 summary["returncode"] = None
             elif case == "passed":
-                summary["passed"] = not (returncode == 0)
+                summary["passed"] = True
             return raw.model_copy(update={"output": summary})
 
-    executor = Returning(evaluation, "exited", "exited", returncode)
+    executor = Returning("exited", "exited", 0)
     root = tmp_path / "workspace"
     actions, plans, audit, initial = process_route(root, executor)
     try:
@@ -84,8 +83,6 @@ async def test_success_process_summary_requires_formal_semantics_even_when_audit
                 result.output == (projected if delivery == "owner" else summary)
                 and result.outcome == "succeeded"
             )
-            if evaluation:
-                assert result.output["passed"] is (returncode == 0)
         else:
             with pytest.raises(KernelError) as caught:
                 await terminal_result(

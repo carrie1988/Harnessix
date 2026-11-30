@@ -70,14 +70,15 @@ supersedes: []
    `CodingEvalCampaignRunReport`、`CodingEvalMaterialization`、`TestProfile`与`TestProfiles`，以及对应的
    10份接口描述。
 8. 只由`eval_action.py`产生的Trusted Action结果类别（公开工具`run_tests`绑定执行器`eval.run-tests`）及其
-   公开输出合同`PublicEvalOutputSummary`一并删除；产品目录从未登记过该执行器。
+   公开输出合同`PublicEvalOutputSummary`、带`passed`结论的输出形状和两个专用错误码一并删除；产品目录从未
+   登记过该执行器，产品状态目录里不会有这种形状的记录。
 9. 保留部分随后从`src/harnessix`移到`packages`下的独立包，不再进入产品安装包；CI的任务包校验与
    离线Suite改从新位置运行。`model-smoke`是产品功能，留在安装包内。
 10. 删除的代码与文档保留在标签`archive/parked-features-b62`。
 
 ## 后果
 
-- 源码减少约4,900行，脚本约3,000行，测试约11,000行，接口描述10份；`harnessix.evals`从37个模块降到
+- 源码减少约4,900行，脚本约3,000行，测试约11,000行，接口描述11份；`harnessix.evals`从37个模块降到
   24个，公共导出从119个降到84个。
 - 产品不再内置真实模型的评测入口。需要真实模型的质量评测使用Harbor集成；需要重跑0.9.2基线时从归档
   标签取回代码。

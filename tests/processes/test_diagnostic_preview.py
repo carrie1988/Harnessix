@@ -17,7 +17,6 @@ from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.public_output import (
     MAX_PROCESS_PREVIEW_STREAM_BYTES,
     MAX_PROCESS_TAIL_PREVIEW_STREAM_BYTES,
-    PublicEvalOutputSummary,
     PublicProcessOutputSummary,
     PublicProcessOutputSummaryV2,
     PublicProcessOutputSummaryV3,
@@ -148,20 +147,15 @@ def test_public_v2_contract_rejects_forged_or_unbounded_previews(case):
         PublicProcessOutputSummaryV2.model_validate(public)
 
 
-def test_v1_and_eval_shapes_are_closed_and_never_silently_upgraded():
+def test_v1_shape_is_closed_and_never_silently_upgraded():
     original = document(b"ok\n")
     legacy = trusted_process_public_output(original)
     v2 = trusted_process_public_output(original, legacy_preview=V2)
-    evaluation = trusted_process_public_output(original, include_passed=True)
     PublicProcessOutputSummary.model_validate(legacy)
-    PublicEvalOutputSummary.model_validate(evaluation)
     with pytest.raises(ValidationError):
         PublicProcessOutputSummary.model_validate(v2)
     with pytest.raises(ValidationError):
-        PublicEvalOutputSummary.model_validate({**v2, "passed": True})
-    for flag, value in (("include_preview", True), ("legacy_preview", V2), ("legacy_preview", V3)):
-        with pytest.raises(ValueError, match="Eval v1"):
-            trusted_process_public_output(original, include_passed=True, **{flag: value})
+        PublicProcessOutputSummary.model_validate({**legacy, "passed": True})
     with pytest.raises(ValueError, match="一个预览版本"):
         trusted_process_public_output(original, include_preview=True, legacy_preview=V3)
     assert "diagnostic_preview" not in legacy
@@ -361,15 +355,12 @@ def test_recorded_legacy_output_never_tries_a_newer_preview(recorded):
     assert found == (None if recorded == "v4" else shapes[recorded])
 
 
-def test_eval_shape_has_no_historical_preview_candidates() -> None:
+def test_shape_without_preview_has_no_historical_candidates() -> None:
     original = document(b"ok\n")
-    evaluation = trusted_process_public_output(original, include_passed=True)
     v1 = trusted_process_public_output(original)
-    assert recorded_process_public_output(original, evaluation, canonical_digest(v1)) is None
-    assert (
-        recorded_process_public_output(original, evaluation, canonical_digest(evaluation))
-        == evaluation
-    )
+    v2 = trusted_process_public_output(original, legacy_preview=V2)
+    assert recorded_process_public_output(original, v1, canonical_digest(v2)) is None
+    assert recorded_process_public_output(original, v1, canonical_digest(v1)) == v1
 
 
 def v4_preview(stdout: bytes, stderr: bytes = b"") -> PublicProcessOutputSummaryV4:

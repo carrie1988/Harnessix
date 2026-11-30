@@ -370,7 +370,6 @@ def validate_action_output_body(
         version = public.get("version")
         expected = trusted_process_public_output(
             document,
-            include_passed="passed" in public,
             include_preview=version == "trusted-process-output/v4",
             legacy_preview=next(
                 (item for item in LEGACY_PREVIEW_VERSIONS if item == version), None

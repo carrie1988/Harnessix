@@ -203,17 +203,3 @@ class PublicProcessOutputSummaryV4(_PublicProcessOutputFields):
             ):
                 raise ValueError("诊断预览与观察摘要不一致")
         return self
-
-
-class PublicEvalOutputSummary(PublicProcessOutputSummary):
-    """Eval结论只允许从终态事实派生，测试不通过不是基础设施失败。"""
-
-    passed: bool
-
-    @model_validator(mode="after")
-    def derived_test_result(self) -> Self:
-        if self.passed != (
-            self.state == "exited" and self.stop_reason == "exited" and self.returncode == 0
-        ):
-            raise ValueError("公开Eval结论与Process终态不一致")
-        return self
