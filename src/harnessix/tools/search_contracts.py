@@ -31,8 +31,11 @@ MAX_SEARCH_TOTAL_BYTES = 16 * 1024 * 1024
 # 快照与正则搜索按整仓库设定；原字面量合同保持上面的上限。
 # 真实仓库vLLM有6,682个文件、约100 MiB文本，原先的64 MiB读取上限使任何全仓搜索都以limit_exceeded结束
 # （Beta 0.10.0b20复测B20-05）。上限放宽到四倍后，能搜多大的仓库由读取时限决定，而不是由这里。
+# 整仓库合同一次搜索最多遍历的目录条目数（原合同的 20 倍）；超过即limit_exceeded。
 MAX_SNAPSHOT_SEARCH_ENTRIES = 200000
+# 整仓库合同遍历到的条目名字节数合计上限，32 MiB；超过即limit_exceeded。
 MAX_SNAPSHOT_SEARCH_NAMES_BYTES = 32 * 1024 * 1024
+# 整仓库合同一次Grep读取的文件字节数合计上限，256 MiB；超过即limit_exceeded。
 MAX_SNAPSHOT_SEARCH_TOTAL_BYTES = 256 * 1024 * 1024
 # 原字面量合同一次结果中各条记录（每条一行JSON）的字节数合计上限；放不下的记录使结果以
 # output_limit截断。
@@ -61,7 +64,19 @@ IGNORED_DIRECTORIES = (
 
 
 def _bounded_text(value: str) -> str:
-    """单行、不超过256个UTF-8字节、不含控制字符的文本原样返回，否则抛出固定措辞的校验错误。"""
+    """单行、不超过256个UTF-8字节、不含控制字符的文本原样返回，否则抛出固定措辞的校验错误。
+
+    控制字符指码位小于 32（含换行与制表符）或等于 127 的字符。
+
+    Args:
+        value: Grep 的 query、include 或 Glob 的 pattern。
+
+    Returns:
+        原样的 `value`。
+
+    Raises:
+        PydanticCustomError: `harnessix_search_text_invalid`，超过 256 个 UTF-8 字节或含控制字符。
+    """
     if len(value.encode("utf-8")) > 256 or any(ord(c) < 32 or ord(c) == 127 for c in value):
         # 固定措辞的harnessix_错误可原样反馈给模型（参数反馈白名单），不含输入值。
         raise PydanticCustomError(
@@ -76,6 +91,12 @@ def validate_pattern(value: str) -> str:
 
     只支持以“/”分隔的相对路径、段内的* ? []与表示任意层目录的**；拒绝花括号、反斜杠、空段
     （包括开头的“/”）、“.”与“..”段，以及超过32段的模式。
+
+    Args:
+        value: Glob 的 pattern 或 Grep 的 include。
+
+    Returns:
+        原样的 `value`。
 
     Raises:
         PydanticCustomError: `harnessix_search_text_invalid`或
@@ -100,14 +121,18 @@ def validate_pattern(value: str) -> str:
 # Glob与Grep共有的输入：path是搜索起点（文件或目录），max_results是可见结果的条数上限，
 # include_ignored为真时也进入`IGNORED_DIRECTORIES`。
 class SearchInput(ReadContract):
+    # 搜索起点，相对工作区根，默认“.”（根），1～1024 个字符；起点是文件时只搜这个文件。
     path: str = Field(default=".", min_length=1, max_length=1024)
+    # 可见结果的条数上限，1～200，默认 100；扫描本身不因它提前停止（有 Artifact 捕获时）。
     max_results: int = Field(default=100, ge=1, le=200)
+    # 为 True 时也进入 `IGNORED_DIRECTORIES` 中的目录；不放宽 `.git`、`.env`、私钥等读取策略。
     include_ignored: bool = False
 
 
 # 原glob的输入：pattern按起点相对路径逐段匹配，默认列出起点下的全部文件。
 # 不写docstring：类说明会进入发给模型的输入Schema。
 class GlobInput(SearchInput):
+    # 相对起点的路径模式，默认 `**/*`（全部文件），语法见 `validate_pattern`，大小写敏感。
     pattern: str = Field(default="**/*", min_length=1, max_length=256)
 
     @field_validator("pattern")
@@ -119,7 +144,7 @@ class GlobInput(SearchInput):
 
 # 快照与正则搜索模式下的Glob：与快照Grep同一组整仓库上限，只遍历可能有命中的目录。原Glob沿用
 # 10,000个条目的原字面量合同上限，Prettier的tests/format（约1.1万个条目）一个子目录就超限、一条结果
-# 也没有（ADR 0165，Beta Issue #35）。不写docstring：类说明会进入发给模型的输入Schema。
+# 也没有（ADR 0165）。不写docstring：类说明会进入发给模型的输入Schema。
 class WholeRepositoryGlobInput(GlobInput):
     pass
 
@@ -127,8 +152,11 @@ class WholeRepositoryGlobInput(GlobInput):
 # 原grep的输入：query是大小写敏感的单行字面量；include按起点相对路径逐段匹配候选文件；
 # context_lines至多3行。不写docstring，理由同GlobInput。
 class GrepInput(SearchInput):
+    # 要查找的文本，单行、至多 256 个 UTF-8 字节、不含控制字符；原合同按大小写敏感的字面量查找。
     query: str = Field(min_length=1, max_length=256)
+    # 候选文件的路径模式，默认 `**/*`；原合同按起点相对路径逐段匹配，起点是文件时不筛选。
     include: str = Field(default="**/*", min_length=1, max_length=256)
+    # 命中行前后各附上的行数，0～3，默认 0（不带上下文）。
     context_lines: int = Field(
         default=0,
         ge=0,
@@ -153,7 +181,9 @@ class GrepInput(SearchInput):
 # 完整文件摘要；默认10条结果、2行上下文，上下文至多20行。是RegexGrepInput的基类，本身不单独
 # 作为工具合同发布。不写docstring，理由同GlobInput。
 class GrepSnapshotInput(GrepInput):
+    # 可见结果的条数上限，1～200，默认改为 10。
     max_results: int = Field(default=10, ge=1, le=200)
+    # 命中行前后各附上的行数，0～20，默认改为 2。
     context_lines: int = Field(
         default=2,
         ge=0,
@@ -165,11 +195,13 @@ class GrepSnapshotInput(GrepInput):
 # 正则搜索模式下grep的输入：在快照Grep之上增加match_mode，默认按RE2正则解释query。
 # 不写docstring，理由同GlobInput。
 class RegexGrepInput(GrepSnapshotInput):
+    # 要查找的内容：`match_mode` 为 `regex` 时是 RE2 表达式，为 `literal` 时是字面量。
     query: str = Field(
         min_length=1,
         max_length=256,
         description="match_mode=regex时是原样RE2表达式；literal时是字面量，不隐式修正或转义",
     )
+    # 查询的解释方式：`regex`（默认，按 RE2 正则）或 `literal`（按字面量，不做转义）。
     match_mode: Literal["regex", "literal"] = Field(
         default="regex", description="逐行查找首个命中；RE2不支持反向引用或前后查找断言"
     )
@@ -178,14 +210,23 @@ class RegexGrepInput(GrepSnapshotInput):
 # 一次搜索的扫描统计。后五项是“缺口”：无权读取、超过大小上限、不是UTF-8、二进制和超长行的
 # 条目或行，其中的内容没有被搜过；有缺口时scan_complete为假。
 class SearchStats(ReadContract):
+    # 遍历计入的目录条目数（含被忽略与不可读的条目），不超过原合同条目上限。
     entries_scanned: int = Field(ge=0, le=MAX_SEARCH_ENTRIES)
+    # 读入内容并尝试解码的文件数；Glob 不读内容，恒为 0。
     files_read: int = Field(ge=0, le=MAX_SEARCH_ENTRIES)
+    # 读取的文件内容字节数合计，不超过原合同读取总量上限。
     bytes_read: int = Field(ge=0, le=MAX_SEARCH_TOTAL_BYTES)
+    # 按策略跳过的条目数：被拒绝的路径、默认忽略的目录、链接、特殊文件与多硬链接文件；不算缺口。
     ignored_entries: int = Field(ge=0)
+    # 无权读取或列出的条目数；缺口。
     unreadable_entries: int = Field(ge=0)
+    # 超过单文件上限 2 MiB 而未搜索的文件数；缺口。
     oversized_files: int = Field(ge=0)
+    # 不是合法 UTF-8 而未搜索的文件数；缺口。
     invalid_utf8_files: int = Field(ge=0)
+    # 含控制字符、按二进制处理而未搜索的文件数；缺口。
     binary_files: int = Field(ge=0)
+    # 超过 4096 个 UTF-8 字节而未参与匹配的行数；缺口。
     long_lines: int = Field(ge=0)
 
     @property
@@ -204,18 +245,27 @@ class SearchStats(ReadContract):
 
 # 整仓库合同的扫描统计：字段相同，计数上限换成整仓库上限。
 class SnapshotSearchStats(SearchStats):
+    # 遍历计入的目录条目数，不超过整仓库条目上限 200000。
     entries_scanned: int = Field(ge=0, le=MAX_SNAPSHOT_SEARCH_ENTRIES)
+    # 读入内容的文件数，不超过 200000。
     files_read: int = Field(ge=0, le=MAX_SNAPSHOT_SEARCH_ENTRIES)
+    # 读取的文件内容字节数合计，不超过 256 MiB。
     bytes_read: int = Field(ge=0, le=MAX_SNAPSHOT_SEARCH_TOTAL_BYTES)
 
 
 # 搜索结果的公共部分。truncated表示可见结果因条数（result_limit）或字节数（output_limit）没有放完；
 # scan_complete只在未截断且没有缺口时为真，即结果是起点下的全部命中。
 class SearchOutput(ReadContract):
+    # 与输入相同的搜索起点（相对工作区根）。
     path: str
+    # 本次扫描的统计。
     stats: SearchStats
+    # 未截断且没有缺口时为 True，表示结果就是起点下的全部命中。
     scan_complete: bool
+    # 可见结果没有放完时为 True。
     truncated: bool
+    # 截断原因：`result_limit`（达到 `max_results`）或 `output_limit`（达到记录字节预算）；
+    # 未截断时为 None。
     truncation_reason: Literal["result_limit", "output_limit"] | None
 
     @model_validator(mode="after")
@@ -230,6 +280,7 @@ class SearchOutput(ReadContract):
 
 # glob的结果：匹配的文件路径（相对工作区根），严格升序且无重复。
 class GlobOutput(SearchOutput):
+    # 匹配的文件路径，相对工作区根，严格升序，至多 200 条。
     paths: tuple[str, ...] = Field(max_length=200)
 
     @model_validator(mode="after")
@@ -242,12 +293,15 @@ class GlobOutput(SearchOutput):
 
 # 整仓库glob的结果：同GlobOutput，统计用整仓库上限。
 class WholeRepositoryGlobOutput(GlobOutput):
+    # 整仓库上限下的扫描统计。
     stats: SnapshotSearchStats
 
 
 # 上下文中的一行：有界单行片段，超长时截取并标记text_truncated。
 class GrepContextLine(ReadContract):
+    # 这一行的片段，至多 384 个 UTF-8 字节，不含换行符；从行首截取（命中行沿用命中片段）。
     text: str
+    # 片段不是整行时为 True。
     text_truncated: bool
 
     @field_validator("text")
@@ -261,7 +315,9 @@ class GrepContextLine(ReadContract):
 
 # 命中行连同前后若干行的上下文；start_line是lines中第一行的行号。
 class GrepContext(ReadContract):
+    # `lines` 第一行的行号，从 1 开始。
     start_line: int = Field(ge=1)
+    # 按行号顺序的连续各行，含命中行；至多 2×3+1 = 7 行。
     lines: tuple[GrepContextLine, ...] = Field(
         min_length=1, max_length=2 * MAX_GREP_CONTEXT_LINES + 1
     )
@@ -269,6 +325,7 @@ class GrepContext(ReadContract):
 
 # 快照Grep的上下文：两侧各至多`MAX_SNAPSHOT_GREP_CONTEXT_LINES`行。
 class GrepSnapshotContext(GrepContext):
+    # 按行号顺序的连续各行，含命中行；至多 2×20+1 = 41 行。
     lines: tuple[GrepContextLine, ...] = Field(
         min_length=1, max_length=2 * MAX_SNAPSHOT_GREP_CONTEXT_LINES + 1
     )
@@ -277,12 +334,19 @@ class GrepSnapshotContext(GrepContext):
 # 一个命中：文件路径、行号与该行首个命中的片段。revision是该文件这次观察的修订号，不是内容SHA；
 # context_radius是上下文每侧允许的行数，供校验使用，不是字段。
 class GrepMatch(ReadContract):
+    # 上下文每侧允许的最多行数（类变量，不进入 Schema），供 `context_contains_same_match` 校验。
     context_radius: ClassVar[int] = MAX_GREP_CONTEXT_LINES
+    # 命中文件的路径，相对工作区根。
     path: str = Field(min_length=1, max_length=1024)
+    # 命中行的行号，从 1 开始。
     line: int = Field(ge=1)
+    # 命中行的片段：整行不超过 384 个 UTF-8 字节时是整行，否则从命中位置前 16 个字符起截取。
     text: str
+    # 片段不是整行时为 True。
     text_truncated: bool
+    # 这次文件观察的修订号，可作 read_file 的 `expected_revision`；不是内容 SHA-256。
     revision: Revision
+    # 命中行连同前后各行；`context_lines` 为 0 时为 None。
     context: GrepContext | None = None
 
     @field_validator("text")
@@ -313,14 +377,19 @@ class GrepMatch(ReadContract):
 
 # 快照Grep的命中：另带同次读取的完整原始文件SHA-256与字节数，可直接作补丁的expected_sha256。
 class GrepSnapshotMatch(GrepMatch):
+    # 上下文每侧允许的最多行数，快照合同为 20。
     context_radius: ClassVar[int] = MAX_SNAPSHOT_GREP_CONTEXT_LINES
+    # 命中行连同前后各行（每侧至多 20 行）；`context_lines` 为 0 时为 None。
     context: GrepSnapshotContext | None = None
+    # 同次读取的完整原始文件 SHA-256 十六进制串。
     content_sha256: Revision
+    # 同次读取的完整原始文件字节数，不超过 2 MiB。
     file_bytes: int = Field(ge=0, le=MAX_SEARCH_FILE_BYTES)
 
 
 # grep的结果：命中按(路径, 行号)严格升序且无重复。
 class GrepOutput(SearchOutput):
+    # 可见命中，按(路径, 行号)严格升序，至多 200 条。
     matches: tuple[GrepMatch, ...] = Field(max_length=200)
 
     @model_validator(mode="after")
@@ -334,10 +403,13 @@ class GrepOutput(SearchOutput):
 
 # 快照与正则Grep的结果：带spec_version，命中带完整文件摘要，截断原因另有time_limit。
 class GrepSnapshotOutput(GrepOutput):
+    # 结果格式版本，固定为 `harnessix.grep-snapshot/v1`。
     spec_version: Literal["harnessix.grep-snapshot/v1"] = "harnessix.grep-snapshot/v1"
+    # 可见命中，每个带完整文件摘要，按(路径, 行号)严格升序，至多 200 条。
     matches: tuple[GrepSnapshotMatch, ...] = Field(max_length=200)
+    # 整仓库上限下的扫描统计。
     stats: SnapshotSearchStats
-    # time_limit：读取时限到了还没搜完，只返回已找到的命中（ADR 0162，Beta Issue #24）。
+    # time_limit：读取时限到了还没搜完，只返回已找到的命中（ADR 0162）。
     # 只放宽这一输出，原字面量Grep与Glob的输出合同逐字节不变。
     truncation_reason: Literal["result_limit", "output_limit", "time_limit"] | None  # type: ignore[assignment]
     # 正则模式完整扫描无命中、查询含正则元字符时，按同一查询的字面量重搜；命中均为字面量匹配。
@@ -357,23 +429,31 @@ class GrepSnapshotOutput(GrepOutput):
 # 绑定Artifact存储时glob的结果形状：preview是原本的可见结果，artifact指向存档的完整记录。
 # 以下三个Archived*合同对其他输出做同样的包装。
 class ArchivedGlobOutput(ReadContract):
+    # 模型可见的有界预览，即未绑定存储时的结果。
     preview: GlobOutput
+    # 存档完整记录的引用，可用 read_artifact 分页读取。
     artifact: ArtifactRef
 
 
 # 整仓库glob结果的存档包装。
 class ArchivedWholeRepositoryGlobOutput(ReadContract):
+    # 模型可见的有界预览。
     preview: WholeRepositoryGlobOutput
+    # 存档完整记录的引用。
     artifact: ArtifactRef
 
 
 # 原grep结果的存档包装。
 class ArchivedGrepOutput(ReadContract):
+    # 模型可见的有界预览。
     preview: GrepOutput
+    # 存档完整记录的引用。
     artifact: ArtifactRef
 
 
 # 快照与正则grep结果的存档包装。
 class ArchivedGrepSnapshotOutput(ReadContract):
+    # 模型可见的有界预览。
     preview: GrepSnapshotOutput
+    # 存档完整记录的引用。
     artifact: ArtifactRef

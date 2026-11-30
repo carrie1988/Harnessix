@@ -58,9 +58,13 @@ class ReadContract(ContractModel):
 # list_files的输入：按名字排序后分页列出一个目录（不递归）。offset大于0的后续页必须携带
 # 上一页的revision，目录在两页之间有变化时报page_changed。
 class ListFilesInput(ReadContract):
+    # 要列出的目录，相对工作区根，默认“.”（根），1～1024 个字符。
     path: str = Field(default=".", min_length=1, max_length=1024)
+    # 本页至多列出的条目数，1～200，默认 100。
     limit: int = Field(default=100, ge=1, le=200)
+    # 本页第一个条目在排序后全部条目中的位置，从 0 开始，至多 10000。
     offset: int = Field(default=0, ge=0, le=MAX_DIRECTORY_ENTRIES)
+    # 上一页结果的 `revision`；第一页可省略（None），后续页必须给出。
     expected_revision: Revision | None = None
 
     @model_validator(mode="after")
@@ -74,15 +78,20 @@ class ListFilesInput(ReadContract):
 # read_file v1输入：从start_line起读至多max_lines行；给出expected_revision时文件必须仍是那次
 # 观察到的修订，否则报page_changed。v2、v3在此基础上增加字节上限与锚点定位。
 class ReadFileInput(ReadContract):
+    # 要读取的文件，相对工作区根，1～1024 个字符；只读普通、硬链接数为 1 的文件。
     path: str = Field(min_length=1, max_length=1024)
+    # 本页第一行的行号，从 1 开始；上限取 `MAX_SCAN_BYTES`（2 MiB 文件至多有这么多行）。
     start_line: int = Field(default=1, ge=1, le=MAX_SCAN_BYTES)
+    # 本页至多返回的行数，1～2000，默认 200。
     max_lines: int = Field(default=200, ge=1, le=2000)
+    # 前一页或搜索命中的 `revision`；None 表示独立的新观察，给出时文件必须仍是那次的修订。
     expected_revision: Revision | None = None
 
 
 class ReadFileInputV2(ReadFileInput):
     """显式限制文本页字节数；旧v1输入及其24 KiB默认值保持不变。"""
 
+    # 本页文本的 UTF-8 字节上限，4096～24576，默认 24576；下限保证最长的合法单行也放得下。
     max_utf8_bytes: int = Field(
         default=MAX_TEXT_BYTES,
         ge=MAX_LINE_BYTES,
@@ -94,12 +103,14 @@ class ReadFileInputV2(ReadFileInput):
 class ReadFileInputV3(ReadFileInputV2):
     """可从唯一字面锚点定位文本页；未指定时仍是原有按行读取。"""
 
+    # 定位用的单行字面量（大小写敏感，至多 256 个 UTF-8 字节）；None 表示按 `start_line` 读取。
     anchor: str | None = Field(
         default=None,
         min_length=1,
         max_length=256,
         description="已知文件中的唯一、大小写敏感单行字面量；不是正则，不猜行号",
     )
+    # 页面从锚点行之前多少行开始，0～40，默认 0；只能与 `anchor` 一起使用。
     lines_before: int = Field(default=0, ge=0, le=40)
 
     @model_validator(mode="after")
@@ -129,17 +140,24 @@ class ReadFileInputV3(ReadFileInputV2):
 
 # 目录中的一项：名字与类型（不跟随链接判断，链接报symlink，FIFO、设备等报special）。
 class DirectoryEntry(ReadContract):
+    # 条目名（不含路径），1～255 个字符。
     name: str = Field(min_length=1, max_length=255)
+    # 条目类型：`file`（普通文件）、`directory`、`symlink`（链接）或 `special`（FIFO、设备等）。
     kind: Literal["file", "directory", "symlink", "special"]
 
 
 # list_files的一页结果。revision覆盖目录本身与每个可见条目的身份和类型，不覆盖文件内容；
 # truncated为真时用next_offset与revision取下一页。
 class ListFilesOutput(ReadContract):
+    # 与输入相同的目录路径（相对工作区根）。
     path: str
+    # 本页条目，按名字严格升序，至多 200 个；被读取策略拒绝的名字不出现。
     entries: tuple[DirectoryEntry, ...] = Field(max_length=200)
+    # 这次目录观察的修订号，后续页把它作为 `expected_revision` 传回。
     revision: Revision
+    # 本页之后还有条目时为 True。
     truncated: bool
+    # 下一页的 `offset`；没有下一页时为 None。
     next_offset: int | None = Field(ge=1)
 
     @model_validator(mode="after")
@@ -156,14 +174,23 @@ class ListFilesOutput(ReadContract):
 # read_file v1的一页文本。end_line为None表示空文件；truncated为真时truncation_reason说明是
 # 行数还是字节数用尽，next_line是下一页的start_line。
 class ReadFileOutput(ReadContract):
+    # 与输入相同的文件路径（相对工作区根）。
     path: str
+    # 本页文本，由完整的行组成，保留原换行符。
     text: str
+    # 本页第一行的行号，从 1 开始。
     start_line: int = Field(ge=1)
+    # 本页最后一行的行号；文件为空时为 None。
     end_line: int | None = Field(ge=1)
+    # `text` 的 UTF-8 字节数，不超过 24 KiB。
     utf8_bytes: int = Field(ge=0, le=MAX_TEXT_BYTES)
+    # 这次文件观察的修订号（由元数据计算，不是内容 SHA-256），续读时作为 `expected_revision`。
     revision: Revision
+    # 本页之后还有行时为 True。
     truncated: bool
+    # 截断原因：`line_limit`（行数用尽）或 `byte_limit`（字节预算用尽）；未截断时为 None。
     truncation_reason: Literal["line_limit", "byte_limit"] | None
+    # 下一页的 `start_line`，等于 `end_line + 1`；未截断时为 None。
     next_line: int | None = Field(ge=2)
 
     @model_validator(mode="after")
@@ -186,9 +213,13 @@ class ReadFileOutput(ReadContract):
 class ReadFileSnapshotOutput(ReadFileOutput):
     """文本分页与完整前镜像摘要；摘要状态不等同于文本页完整状态。"""
 
+    # 结果格式版本，固定为 `harnessix.read-file-snapshot/v1`。
     spec_version: Literal["harnessix.read-file-snapshot/v1"] = "harnessix.read-file-snapshot/v1"
+    # 完整原始文件的字节数，不是本页文本的字节数。
     file_bytes: int = Field(ge=0, description="完整原始文件字节数，不是可见文本页字节数")
+    # 完整原始文件的 SHA-256，可作补丁的 `expected_sha256`；文件超过 2 MiB 时为 None。
     content_sha256: Revision | None = Field(description="完整原始文件SHA-256；超限时为null")
+    # 摘要状态：`complete`（已计算完整摘要）或 `omitted_limit`（文件超过 2 MiB，未计算）。
     digest_status: Literal["complete", "omitted_limit"] = Field(
         description="完整摘要状态，与文本页是否截断相互独立"
     )
@@ -238,5 +269,10 @@ class ReadToolError(Exception):
     """
 
     def __init__(self, code: ReadErrorCode) -> None:
+        """以错误码作为异常的唯一参数。
+
+        Args:
+            code: 读工具错误码。
+        """
         super().__init__(code)
         self.code = code

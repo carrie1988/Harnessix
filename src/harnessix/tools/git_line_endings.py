@@ -32,7 +32,9 @@ LINE_ENDING_PROBE: Final = (
 )
 # Git认可的布尔取值（小写比较）；core.autocrlf另有“input”。
 _TRUE: Final = frozenset({"true", "yes", "on", "1"})
+# Git认可的假值写法（小写比较）；空值也按假处理。
 _FALSE: Final = frozenset({"false", "no", "off", "0", ""})
+# core.eol 的合法取值（小写比较）；其他取值按未设置处理。
 _EOL: Final = frozenset({"lf", "crlf", "native"})
 
 
@@ -40,7 +42,15 @@ class _GitProcess(Protocol):
     """探测所需的最小进程端口：POSIX的`HostProcessRuntime`与Windows的Git读取端口都满足。"""
 
     async def run(self, request: ProcessRequest, cancel: CancelToken) -> ProcessResult:
-        """执行一条已固定的Git命令并返回捕获的结果。"""
+        """执行一条已固定的Git命令并返回捕获的结果。
+
+        Args:
+            request: 程序为 `git` 的进程请求。
+            cancel: 本次探测的取消令牌。
+
+        Returns:
+            捕获的进程结果。
+        """
         ...
 
 
@@ -54,6 +64,25 @@ async def probe_line_endings(
 
     探测不成立（超时、输出不完整、其他读取失败）时返回None：调用方按隔离读取的原行为继续，
     下次读取再探测。取消照常向上传播。
+
+    流程：
+    1. 在新进程端口里执行 `LINE_ENDING_PROBE`；Windows 端口报 `not_found`（非零退出）时按
+       “两个键都没设置”返回空元组，其他读取错误返回 None；
+    2. 进程因取消停止时抛出取消；未正常退出、被终止、stdout 未到 EOF 或被截断时返回 None；
+    3. 退出码 1 且没有输出（POSIX 上两个键都没设置）时返回空元组，其他非零退出码返回 None；
+    4. 解析输出生成 `-c` 参数。
+
+    Args:
+        process: 新建、尚未进入的探测端口（能看到系统级与用户级配置）。
+        global_arguments: 读取端口的全局参数，放在 `config` 子命令之前。
+        timeout_seconds: 探测命令的时限，单位秒。
+        cancel: 本次读取的取消令牌。
+
+    Returns:
+        `-c` 参数元组（可能为空），或 None（探测不成立）。
+
+    Raises:
+        TurnCancelled: 调用方取消。
     """
     request = ProcessRequest(
         program="git",
@@ -92,13 +121,33 @@ class UserLineEndings:
         global_arguments: tuple[str, ...],
         timeout_seconds: float,
     ) -> None:
+        """记下探测所需的端口工厂与参数；构造时不执行探测。
+
+        Args:
+            process: 每次调用新建一个探测端口的工厂。
+            global_arguments: 读取端口的全局参数。
+            timeout_seconds: 探测命令的时限，单位秒。
+        """
         self._process = process
         self._global_arguments = global_arguments
         self._timeout_seconds = timeout_seconds
+        # 首次成功探测的结果；None 表示还没有成功探测过。
         self._arguments: tuple[str, ...] | None = None
 
     async def arguments(self, cancel: CancelToken) -> tuple[str, ...]:
-        """状态与差异查询前追加的`-c`参数；探测不成立时本次为空。"""
+        """状态与差异查询前追加的`-c`参数；探测不成立时本次为空。
+
+        同一端口的并发读取可能各自探测一次；结果相同，后写入的覆盖先写入的。
+
+        Args:
+            cancel: 本次读取的取消令牌。
+
+        Returns:
+            `-c` 参数元组；没有设置或探测不成立时为空元组。
+
+        Raises:
+            TurnCancelled: 调用方取消。
+        """
         if self._arguments is None:
             probed = await probe_line_endings(
                 self._process(), self._global_arguments, self._timeout_seconds, cancel
@@ -115,6 +164,15 @@ def probe_environment(
     """探测用的环境：不再关闭系统级配置，用户级配置经GIT_CONFIG_GLOBAL指向宿主解析出的文件。
 
     不传HOME等变量（Process环境策略拒绝它们）；没有用户级配置文件时仍指向空设备。
+
+    Args:
+        isolated: 读取端口的隔离环境。
+        windows: 是否按 Windows 规则定位用户主目录。
+        source: 宿主环境变量，默认 `os.environ`。
+
+    Returns:
+        新建的环境字典：去掉 `GIT_CONFIG_NOSYSTEM`；找到用户级配置文件时 `GIT_CONFIG_GLOBAL`
+        指向它，否则保留隔离环境里的值。
     """
     environment = {name: value for name, value in isolated.items() if name != "GIT_CONFIG_NOSYSTEM"}
     configured = global_config_path(windows=windows, source=source)
@@ -127,6 +185,15 @@ def global_config_path(*, windows: bool, source: Mapping[str, str] = os.environ)
     """Git读取的用户级配置文件：优先`~/.gitconfig`，否则XDG位置的`git/config`；都不存在时为None。
 
     两者同时存在时Git会都读，这里只取优先级更高的`~/.gitconfig`；只写在XDG文件里的换行设置此时不生效。
+
+    `XDG_CONFIG_HOME` 不是绝对路径时按未设置处理（用 `~/.config`）；路径含控制字符的候选跳过。
+
+    Args:
+        windows: 是否按 Windows 规则定位用户主目录。
+        source: 宿主环境变量。
+
+    Returns:
+        存在的配置文件路径，或 None。
     """
     home = _home(windows=windows, source=source)
     if home is None:
@@ -141,7 +208,15 @@ def global_config_path(*, windows: bool, source: Mapping[str, str] = os.environ)
 
 
 def _home(*, windows: bool, source: Mapping[str, str]) -> Path | None:
-    """按Git的规则定位用户主目录；Git for Windows依次看HOME、HOMEDRIVE+HOMEPATH、USERPROFILE。"""
+    """按Git的规则定位用户主目录；Git for Windows依次看HOME、HOMEDRIVE+HOMEPATH、USERPROFILE。
+
+    Args:
+        windows: 为 True 时在 `HOME` 之后再看 `HOMEDRIVE`+`HOMEPATH` 与 `USERPROFILE`。
+        source: 宿主环境变量。
+
+    Returns:
+        第一个是绝对路径且存在的目录；都不满足时为 None。
+    """
     candidates = [source.get("HOME")]
     if windows:
         drive, path = source.get("HOMEDRIVE"), source.get("HOMEPATH")
@@ -156,6 +231,12 @@ def line_ending_arguments(stdout: bytes) -> tuple[str, ...]:
     """解析`--null --get-regexp`输出（键与值以换行分隔，记录以NUL结束），后出现的同名键生效。
 
     只接受Git认可的取值；无法识别的值按未设置处理，与隔离读取的原行为一致。
+
+    Args:
+        stdout: 探测命令的完整 stdout。
+
+    Returns:
+        依次为 `-c core.autocrlf=<值>`、`-c core.eol=<值>` 中已设置且可识别的项；都没有时为空元组。
     """
     values: dict[str, str] = {}
     for record in stdout.split(b"\0"):
@@ -177,7 +258,14 @@ def line_ending_arguments(stdout: bytes) -> tuple[str, ...]:
 
 
 def _autocrlf(value: str | None) -> str | None:
-    """把core.autocrlf的取值规范为true、false或input；未设置或无法识别时为None。"""
+    """把core.autocrlf的取值规范为true、false或input；未设置或无法识别时为None。
+
+    Args:
+        value: 小写后的取值；None 表示未设置。
+
+    Returns:
+        `true`、`false`、`input` 或 None。
+    """
     if value is None:
         return None
     if value == "input":

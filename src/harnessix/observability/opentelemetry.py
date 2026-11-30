@@ -28,6 +28,7 @@ from harnessix.observability.core import (
     SpanKind,
 )
 
+# 内部 Span 种类到 OpenTelemetry Span 种类的一一映射。
 _SPAN_KINDS = {
     SpanKind.INTERNAL: OtelSpanKind.INTERNAL,
     SpanKind.SERVER: OtelSpanKind.SERVER,
@@ -39,14 +40,28 @@ class _OpenTelemetrySpan:
     """把`ObservabilitySpan`端口转接到一个OpenTelemetry Span；不拥有它，也不负责结束它。"""
 
     def __init__(self, span: OtelSpan) -> None:
+        """包装一个已开始的 OpenTelemetry Span。
+
+        Args:
+            span: 由 `OpenTelemetryObservability.span` 开始的 Span，由它负责结束。
+        """
         self._span = span
 
     def set_attribute(self, name: str, value: AttributeValue) -> None:
-        """实现`ObservabilitySpan.set_attribute`。"""
+        """实现`ObservabilitySpan.set_attribute`。
+
+        Args:
+            name: 属性名。
+            value: 标量属性值。
+        """
         self._span.set_attribute(name, value)
 
     def set_error(self, category: str) -> None:
-        """实现`ObservabilitySpan.set_error`：写入`error.type`属性并把状态设为ERROR。"""
+        """实现`ObservabilitySpan.set_error`：写入`error.type`属性并把状态设为ERROR。
+
+        Args:
+            category: 稳定的失败分类名，不是异常文本。
+        """
         self._span.set_attribute("error.type", category)
         self._span.set_status(StatusCode.ERROR)
 
@@ -106,6 +121,7 @@ class OpenTelemetryObservability:
         self._tracer: Tracer = self._tracer_provider.get_tracer("harnessix")
         self._meter: Meter = self._meter_provider.get_meter("harnessix")
         self._propagator = TraceContextTextMapPropagator()
+        # 按名称缓存的指标仪表：首次使用时创建，之后复用同一个对象。
         self._counters: dict[str, Any] = {}
         self._histograms: dict[str, Any] = {}
         self._gauges: dict[str, Any] = {}
@@ -120,7 +136,17 @@ class OpenTelemetryObservability:
         trace_context: TraceContext | None = None,
         attributes: MetricAttributes | None = None,
     ) -> Iterator[ObservabilitySpan]:
-        """实现`Observability.span`；`trace_context`无法解析时开始一条新Trace。"""
+        """实现`Observability.span`；`trace_context`无法解析时开始一条新Trace。
+
+        Args:
+            name: Span 名称。
+            kind: Span 种类，默认 `INTERNAL`。
+            trace_context: 上游的 W3C Trace Context；None 时接在当前 Span 之下。
+            attributes: 创建时附带的属性；None 表示不带属性。
+
+        Yields:
+            本 Span 的端口对象。
+        """
         parent = self._extract(trace_context)
         with self._tracer.start_as_current_span(
             name,
@@ -131,7 +157,12 @@ class OpenTelemetryObservability:
             yield _OpenTelemetrySpan(span)
 
     def current_trace_context(self) -> TraceContext | None:
-        """实现`Observability.current_trace_context`：按W3C格式导出当前Span的上下文。"""
+        """实现`Observability.current_trace_context`：按W3C格式导出当前Span的上下文。
+
+        Returns:
+            当前 Span 的 `traceparent` 与 `tracestate`（没有 `tracestate` 时为 None）；当前没有
+            有效 Span、传播器不产出 `traceparent` 时为 None。
+        """
         carrier: dict[str, str] = {}
         self._propagator.inject(carrier)
         traceparent = carrier.get("traceparent")
@@ -146,7 +177,13 @@ class OpenTelemetryObservability:
         *,
         attributes: MetricAttributes | None = None,
     ) -> None:
-        """实现`Observability.increment`。"""
+        """实现`Observability.increment`；同名 Counter 在首次使用时创建并复用。
+
+        Args:
+            name: Counter 名称，低基数的固定字符串。
+            value: 累加值，默认 1。
+            attributes: 本次累加附带的标签；None 表示不带标签。不得放路径、查询等私有内容。
+        """
         counter = self._counters.get(name)
         if counter is None:
             counter = self._meter.create_counter(name)
@@ -160,7 +197,13 @@ class OpenTelemetryObservability:
         *,
         attributes: MetricAttributes | None = None,
     ) -> None:
-        """实现`Observability.record`；每个Histogram的单位都声明为秒。"""
+        """实现`Observability.record`；每个Histogram的单位都声明为秒。
+
+        Args:
+            name: Histogram 名称，低基数的固定字符串。
+            value: 观测值；OpenTelemetry 实现把单位声明为秒。
+            attributes: 本次观测附带的标签；None 表示不带标签。
+        """
         histogram = self._histograms.get(name)
         if histogram is None:
             histogram = self._meter.create_histogram(name, unit="s")
@@ -174,7 +217,13 @@ class OpenTelemetryObservability:
         *,
         attributes: MetricAttributes | None = None,
     ) -> None:
-        """实现`Observability.set_gauge`。"""
+        """实现`Observability.set_gauge`；同名 Gauge 在首次使用时创建并复用。
+
+        Args:
+            name: Gauge 名称，低基数的固定字符串。
+            value: 新的取值。
+            attributes: 本次取值附带的标签；None 表示不带标签。
+        """
         gauge = self._gauges.get(name)
         if gauge is None:
             gauge = self._meter.create_gauge(name)
@@ -190,6 +239,15 @@ class OpenTelemetryObservability:
         self._meter_provider.shutdown()
 
     def _extract(self, trace_context: TraceContext | None) -> Context | None:
+        """把上游 W3C Trace Context 解析为 OpenTelemetry 的父上下文。
+
+        Args:
+            trace_context: 上游的 `traceparent` 与可选 `tracestate`；None 表示没有上游。
+
+        Returns:
+            解析得到的上下文；`trace_context` 为 None 时为 None（新 Span 接在当前 Span 之下）。
+            `traceparent` 格式无效时传播器返回不含 Span 的上下文，新 Span 开始一条新 Trace。
+        """
         if trace_context is None:
             return None
         carrier = {"traceparent": trace_context.traceparent}
