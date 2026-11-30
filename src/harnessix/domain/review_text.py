@@ -41,55 +41,101 @@ def review_text_for_protection(body: bytes, *, checkpoint: Callable[[], None]) -
     if not lines[0]:
         return None
     summary = json.loads(lines[0])
-    if (
-        type(summary) is not dict
-        or type(summary.get("spec_version")) is not str
-        or summary["spec_version"] not in _VERSIONS
-    ):
+    if not _is_known_review(summary):
         return None
     if not body.endswith(b"\n") or summary.get("record_type") != "summary":
         raise ValueError("完整审阅记录无效")
-    entries, size = 0, 0
-    chunks: list[str] = []
-    digest = hashlib.sha256()
+    review = _ReconstructedReview()
+    # 最后一个元素是结尾换行之后的空串，不是记录。
     for line in lines[1:-1]:
         checkpoint()
-        record = json.loads(line)
+        review.add(json.loads(line))
+    _complete_summary(
+        summary, review.entries, bool(review.chunks), review.size, review.digest.hexdigest()
+    )
+    checkpoint()
+    return "".join(review.chunks)
+
+
+def _is_known_review(summary: object) -> bool:
+    """首行是否是声明了`_VERSIONS`中某个审阅格式的对象。"""
+    return (
+        type(summary) is dict
+        and type(summary.get("spec_version")) is str
+        and summary["spec_version"] in _VERSIONS
+    )
+
+
+class _ReconstructedReview:
+    """逐条累积首行之后的审阅记录，重建diff原文。
+
+    记录必须先是从0连续编号的`entry`，再是从0连续编号的`text`；出现第一条`text`之后不能再有
+    `entry`。原文的UTF-8字节数边累积边限制，同时计算SHA-256。
+
+    Attributes:
+        entries: 已接受的`entry`记录数，即文件数。
+        size: 已重建原文的UTF-8字节数。
+        chunks: 按顺序排列的原文片段。
+        digest: 已重建原文的SHA-256。
+    """
+
+    def __init__(self) -> None:
+        self.entries = 0
+        self.size = 0
+        self.chunks: list[str] = []
+        self.digest = hashlib.sha256()
+
+    def add(self, record: object) -> None:
+        """接受下一条记录。
+
+        Raises:
+            ValueError: 记录不是对象、编号不连续、顺序不对，或原文超过`MAX_ARTIFACT_BYTES`。
+        """
         if type(record) is not dict:
             raise ValueError("完整审阅记录无效")
-        if record.get("record_type") == "entry" and not chunks:
-            if type(record.get("index")) is not int or record["index"] != entries:
-                raise ValueError("完整审阅索引无效")
-            entries += 1
+        if record.get("record_type") == "entry" and not self.chunks:
+            self._add_entry(record)
         elif record.get("record_type") == "text":
-            text = _text_chunk(record, len(chunks))
-            encoded = text.encode("utf-8", "strict")
-            size += len(encoded)
-            if size > MAX_ARTIFACT_BYTES:
-                raise ValueError("完整审阅正文超限")
-            chunks.append(text)
-            digest.update(encoded)
+            self._add_text(record)
         else:
             raise ValueError("完整审阅顺序无效")
-    _complete_summary(summary, entries, bool(chunks), size, digest.hexdigest())
-    checkpoint()
-    return "".join(chunks)
+
+    def _add_entry(self, record: dict[str, object]) -> None:
+        """接受一条`entry`：它的`index`必须等于已接受的条目数。"""
+        if type(record.get("index")) is not int or record["index"] != self.entries:
+            raise ValueError("完整审阅索引无效")
+        self.entries += 1
+
+    def _add_text(self, record: dict[str, object]) -> None:
+        """接受一条`text`：追加原文片段，累计字节数并更新摘要。"""
+        text = _text_chunk(record, len(self.chunks))
+        encoded = text.encode("utf-8", "strict")
+        self.size += len(encoded)
+        if self.size > MAX_ARTIFACT_BYTES:
+            raise ValueError("完整审阅正文超限")
+        self.chunks.append(text)
+        self.digest.update(encoded)
 
 
 def _complete_summary(
     summary: dict[str, object], entries: int, has_chunks: bool, size: int, sha256: str
 ) -> None:
-    """完整审阅元数据必须对应重建原文，不能以MAC正确替代当前保护验证。"""
-    if (
-        not has_chunks
-        or summary.get("complete") is not True
-        or type(summary.get("file_count")) is not int
-        or not 1 <= entries <= 256
-        or entries != summary["file_count"]
-        or type(summary.get("diff_utf8_bytes")) is not int
-        or size != summary["diff_utf8_bytes"]
-        or sha256 != summary.get("diff_sha256")
-    ):
+    """完整审阅元数据必须对应重建原文，不能以MAC正确替代当前保护验证。
+
+    首行必须声明`complete`为True；声明的文件数是1到256之间且等于`entry`记录数；声明的UTF-8
+    字节数与SHA-256都与重建出的非空原文一致。
+    """
+    file_count_matches = (
+        type(summary.get("file_count")) is int
+        and 1 <= entries <= 256
+        and entries == summary["file_count"]
+    )
+    text_matches = (
+        type(summary.get("diff_utf8_bytes")) is int
+        and size == summary["diff_utf8_bytes"]
+        and sha256 == summary.get("diff_sha256")
+    )
+    if not (has_chunks and summary.get("complete") is True and file_count_matches and text_matches):
         raise ValueError("完整审阅全文不一致")
 
 

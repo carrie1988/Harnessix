@@ -75,10 +75,17 @@ class CancelToken:
             try:
                 await asyncio.gather(task, waiter, return_exceptions=True)
             finally:
-                if preserve_failure and task.done() and not task.cancelled():
-                    failure = task.exception()
-                    if failure is not None and not isinstance(failure, TurnCancelled):
-                        raise failure
+                failure = _own_failure(task) if preserve_failure else None
+                if failure is not None:
+                    raise failure
+
+
+def _own_failure[R](task: asyncio.Future[R]) -> BaseException | None:
+    """操作自身结束时抛出的异常；还没结束、被取消、正常完成或以`TurnCancelled`结束时为None。"""
+    if not task.done() or task.cancelled():
+        return None
+    failure = task.exception()
+    return None if isinstance(failure, TurnCancelled) else failure
 
 
 def parent_cancel_checkpointer(check: Callable[[], None]) -> Callable[[], None]:
