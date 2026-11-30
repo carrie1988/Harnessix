@@ -1781,8 +1781,7 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
 共用此合同，仍绑定Audit/Artifact及原预算；错误不改写已确认效果，不重复执行。
 [旧终态观察](../../src/harnessix/trusted_actions/legacy_projection.py)只处理同来源、原调用/审批
 请求身份一致的custom succeeded/failed，无正文、无Artifact授权；非终态及跨来源不走兼容执行。
-[旧二进制测试](../../tests/trusted_actions/test_custom_success_legacy_binary.py)从f7566bf独立归档
-创建真实SQLite记录并重开，未声明旧描述维持原字节和全部摘要。
+原先从f7566bf归档旧程序生成记录再重开的旧二进制测试，已于2026-11-30随旧版本对照测试删除。
 [完整详设](../changes/m09-4a-custom-success-contract.md)区分字段权限与Secret安全；旧Session
 公开视图、Secret版本/值、Owner内部预算/所有权、其他公开错误和完整0.9.4a仍开放。
 

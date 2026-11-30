@@ -15,6 +15,8 @@ modules:
   - processes
   - delivery
   - execution
+  - workspace
+  - trusted_actions
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0146-thinking-intensity-tiers.md
@@ -56,6 +58,8 @@ supersedes: []
 | R3 | `scripts/installed_product_upgrade_acceptance.py`（0.1.0→候选的不同版本升级验收）、它的两项治理测试与手动工作流里的升级步骤和上传 | 验证的正是“新版本读取旧版本数据”；工作流只能手动触发，不是发布门禁 |
 | P6 | `scripts/archive_legacy_action_state.py`与`tests/governance/test_legacy_action_archive.py`；`docs/operations/legacy-action-archive.md`改为历史说明（保留路径） | Action Plane在0.10.0b1之前已删除，没有Beta用户持有其数据库 |
 | K7/C6 | `pyproject.toml`的`openai`、`anthropic`、`tui`三个Extra，`uv.lock`里对应条目，文档与Harbor脚本里的`--extra tui/openai` | 内容与基础依赖完全相同，只为兼容旧安装命令保留 |
+| T3/K8 | `tests/conftest.py`的旧模块名别名表（`LEGACY_MODULE_NAMES`等）与注册；`tests/governance/test_vocabulary_layer.py`里只为别名存在的两项；执行旧Git修订或冻结旧实现的对照测试（`test_custom_success_legacy_binary.py`、`tests/workspace/fixtures/`、路径差分、快照请求与父闭包对照） | 只在测试进程里让旧模块名可导入，供重构前源码对照；保留“移动过的模块只在新位置”的测试（映射表移入该测试文件） |
+| T6 | `tests/delivery/fixtures/workspace-patch-descriptor-pre-discovery-v1.json` | 旧补丁工具描述夹具；两项测试改为现场构造另一合同版本的Descriptor，或只断言当前合同 |
 
 ## 3. 设计目标与非目标
 
@@ -140,6 +144,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 | U3 | [`tools/git.py`](../../src/harnessix/tools/git.py)、[`processes/git_read_windows.py`](../../src/harnessix/processes/git_read_windows.py)、[`processes/git_observation.py`](../../src/harnessix/processes/git_observation.py)、[`processes/runtime.py`](../../src/harnessix/processes/runtime.py) | [`test_git_read_port_offline.py`](../../tests/tools/test_git_read_port_offline.py)、[`test_windows_git.py`](../../tests/tools/test_windows_git.py) |
 | U4 | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`execution/planner.py`](../../src/harnessix/execution/planner.py) | [`test_parent_closure_runtime.py`](../../tests/delivery/test_parent_closure_runtime.py)、[`test_windows_filesystem.py`](../../tests/delivery/test_windows_filesystem.py)、[`test_container.py`](../../tests/sandbox/test_container.py) |
 | R1/R3/P6 | [`installed-product-acceptance.yml`](../../.github/workflows/installed-product-acceptance.yml) | [`test_installed_product_acceptance.py`](../../tests/governance/test_installed_product_acceptance.py)、[`test_ci_test_paths.py`](../../tests/governance/test_ci_test_paths.py) |
+| T3/K8/T6 | [`tests/conftest.py`](../../tests/conftest.py) | [`test_vocabulary_layer.py`](../../tests/governance/test_vocabulary_layer.py)、[`test_snapshot_v2_capture_progress.py`](../../tests/workspace/test_snapshot_v2_capture_progress.py)、[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
 | S1/E1 | [`sandbox/capabilities.py`](../../src/harnessix/sandbox/capabilities.py)、[`models/tool_result_text.py`](../../src/harnessix/models/tool_result_text.py) | [`tests/sandbox/test_capabilities.py`](../../tests/sandbox/test_capabilities.py) |
 | C1/C3 | [`protocol/__init__.py`](../../src/harnessix/protocol/__init__.py)、[`generate_specs.py`](../../scripts/generate_specs.py) | [`tests/protocol/test_schemas.py`](../../tests/protocol/test_schemas.py)、[`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
 | P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |

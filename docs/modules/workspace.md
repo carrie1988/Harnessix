@@ -51,6 +51,15 @@ supersedes: []
 
 # Workspace模块设计
 
+## 当前增量：删除与重构前冻结源码对照的测试（Beta删除兼容代码）
+
+- `tests/workspace/fixtures/`下逐字节冻结的旧实现（`workspace_paths_before.py`、`snapshot_v2_capture_before.py`）
+  按已移走的模块名`harnessix.agent.errors`导入，靠测试进程里的旧模块名别名才能运行；负责人2026-11-30决定删除这些
+  别名与旧版本对照测试。随之删除：路径算法差分（`test_path_validation_cost.py`里依赖原件的四项）、快照请求重构对照
+  （`test_snapshot_request_refactor.py`执行`git show 0f1948c3`的两项）、父闭包默认路径对照（执行`git show b5244e28^`）。
+- 不依赖旧版本的当前断言保留：快照准入错误码与捕获输入帧改为只断言当前实现；捕获进度端口的两项测试改为
+  “带端口与不带端口的同一实现逐字节相同”。产品代码不变。
+
 ## 当前增量：补丁与回滚的快照用写目标策略（ADR 0172）
 
 - `capture_workspace_snapshot`、`verify_workspace_snapshot`、[`capture_snapshot_facts`](../../src/harnessix/workspace/snapshot_capture.py)、[`capture_workspace_snapshot_v2`/`verify_workspace_snapshot_v2`](../../src/harnessix/workspace/snapshot_v2.py)与[`verify_host_workspace_snapshot`](../../src/harnessix/workspace/snapshot_verification.py)新增`patch_targets`（默认False）。为True时工作区根经[`_open_native(..., patch_targets=True)`](../../src/harnessix/workspace/snapshot.py)以`_PosixRoot(patch_targets=True)`（`PatchTargetPolicy`）打开，写目标与父目录（如`certs.pem/`）可以带密钥或证书后缀，敏感名称照旧拒绝；不按访问模式推断。
@@ -373,9 +382,9 @@ POSIX比较键保持规范路径原值，大小写不同是不同资源。`norma
 
 这是纯字符串算法调整：不缓存输入、路径、文件身份或认证结果，不减少任何取消、
 Owner、SQL、CAS或原生观察检查，也不把逻辑路径校验当作文件系统安全证明。
-[差分用例](../../tests/workspace/test_path_validation_cost.py)以修改前冻结源码核对两平台
-返回值和错误分类，覆盖控制字符、组合Unicode、深目录、边界及错误输入；原生支持与
-完整Git响应性仍须独立验收，不能以该纯算法通过宣布R4完成。
+[纯计算用例](../../tests/workspace/test_path_validation_cost.py)只核对已规范路径原样返回、每次调用都重新校验；
+与修改前冻结源码的差分已于2026-11-30随旧模块名别名删除，路径规则本身由
+[`test_paths.py`](../../tests/workspace/test_paths.py)覆盖。原生支持与完整Git响应性仍须独立验收。
 
 ## 9. Workspace合同总览
 
@@ -1087,7 +1096,7 @@ release(lease):
 | Windows保留/ADS/折叠 | 同上 | `_WINDOWS_RESERVED` | 同上 | `test_windows_rejects_reserved_ads_and_collapsed_names` |
 | 长逻辑路径和比较键 | 同上 | `path_comparison_key` | 同上 | `test_windows_supports_long_logical_paths_without_legacy_260_limit`、`test_platform_comparison_key_only_folds_windows` |
 | Snapshot合同与文件漂移 | [`contracts.py`](../../src/harnessix/workspace/contracts.py)、[`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `WorkspaceSnapshot`、`capture_workspace_snapshot`、`verify_workspace_snapshot` | [`test_snapshot.py`](../../tests/workspace/test_snapshot.py) | `test_snapshot_binds_file_content_cwd_and_missing_parent` |
-| 完整资源请求准入与顺序 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `_snapshot_resource_requests`、`capture_workspace_snapshot` | [`test_snapshot_request_refactor.py`](../../tests/workspace/test_snapshot_request_refactor.py)、[`test_snapshot_capacity.py`](../../tests/workspace/test_snapshot_capacity.py) | 测试现为12项：既有8项原`0f`源码动态加载差分及4项直接helper请求序列断言；最终关联回归58节点=54通过／4个Windows-only跳过／零失败或错误，见`snapshot-related-sequence.xml` |
+| 完整资源请求准入与顺序 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `_snapshot_resource_requests`、`capture_workspace_snapshot` | [`test_snapshot_request_refactor.py`](../../tests/workspace/test_snapshot_request_refactor.py)、[`test_snapshot_capacity.py`](../../tests/workspace/test_snapshot_capacity.py) | 准入错误码与捕获输入帧、helper请求序列；与`0f`源码动态加载的差分已删除 |
 | 平台重复资源 | 同上 | `unique_resources`、`seen` | 同上 | `test_snapshot_rejects_duplicate_resources_by_platform_semantics` |
 | External Root授权 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `capture_workspace_snapshot` | 同上 | `test_external_root_access_is_explicit_and_revision_bound` |
 | 缺失父目录 | 同上 | `_PosixRoot.observe`、`WindowsWorkspaceRoot.observe` | 同上 | `test_missing_resource_requires_an_existing_bound_parent` |
