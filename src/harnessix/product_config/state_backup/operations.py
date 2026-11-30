@@ -224,6 +224,18 @@ def _backup(
     """`backup_product_state`的同步主体，在维护IO线程里运行。
 
     副本先建在目标同级的临时目录里；只有核验通过、回执落盘之后才改名为目标。
+
+    步骤：
+    1. 在目标同级新建私有临时目录，其下建`state`；
+    2. 列出状态树的文件清单，在数据库静默期间核对目标不在任何工作区内、记下每个文件的修订，
+       触发故障点`backup.after_quiet`；
+    3. 逐个复制文件（数据库按数据库方式复制），每个文件之后触发`backup.after_copy:<路径>`；
+    4. 确认复制期间状态清单与原文件都没有变化（`_require_unchanged_state`），生成清单并写入
+       `manifest.json`；
+    5. 把回执写入状态Owner锚点目录，触发`backup.after_receipt`；
+    6. 把临时目录不可覆盖地改名为目标，触发`backup.after_publish`。
+    第 6 步完成之前失败时，只要临时目录仍在原位置（目录身份不变），就删除它和已写的回执；临时目录
+    已不在原位置时（改名可能已经提交）什么都不删，回执留作只读验真。
     """
     owner.require(owner.state_root)
     target = _destination(owner, destination)
@@ -242,22 +254,8 @@ def _backup(
                     require_backup_outside_workspaces(source, target, control)
                     revisions = file_revisions(source, paths, control)
                     fault("backup.after_quiet")
-                    for path in paths:
-                        control.checkpoint()
-                        owner.require(owner.state_root)
-                        if state_file_kind(path) == "database":
-                            _copy_database(source, copied, path, control)
-                        else:
-                            copy_file(source, copied, path, control)
-                        fault("backup.after_copy:" + path)
-                    if paths != _paths(source, control) or paths != copied.files(
-                        control, directories=state_directory_allowed
-                    ):
-                        raise KernelError(
-                            "product_backup_changed", "产品状态清单在备份期间发生变化"
-                        )
-                    if revisions != file_revisions(source, paths, control):
-                        raise KernelError("product_backup_changed", "产品原文件在备份期间发生变化")
+                    _copy_state_files(owner, source, copied, paths, control, fault)
+                    _require_unchanged_state(source, copied, paths, revisions, control)
                     manifest = _manifest(copied, paths, control)
                 body = manifest.model_dump_json(warnings="error").encode()
                 if len(body) > MAX_BACKUP_MANIFEST_BYTES:
@@ -265,12 +263,7 @@ def _backup(
                 write_new(bundle, "manifest.json", body)
         control.checkpoint()
         owner.require(owner.state_root)
-        receipt = ProductStateBackupReceipt(
-            backup_id=manifest.backup_id,
-            manifest_sha256=hashlib.sha256(body).hexdigest(),
-            store_id=manifest.store_id,
-            key_id=manifest.key_id,
-        )
+        receipt = _backup_receipt(manifest, body)
         with PrivateStateTree(state_owner_anchor(owner.state_root)) as anchor:
             name = f"backup-{manifest.backup_id}.json"
             write_new(anchor, name, receipt.model_dump_json(warnings="error").encode())
@@ -284,6 +277,58 @@ def _backup(
     finally:
         if not published:
             _cleanup_unpublished_candidate(owner, temporary, temporary_identity, receipt_name)
+
+
+def _copy_state_files(
+    owner: ProductStateOwner,
+    source: PrivateStateTree,
+    copied: PrivateStateTree,
+    paths: tuple[str, ...],
+    control: MaintenanceIOControl,
+    fault: Callable[[str], None],
+) -> None:
+    """按清单顺序逐个复制文件；每个文件前检查取消并复核状态Owner，之后触发故障点。
+
+    数据库文件按数据库方式复制（`_copy_database`），其余文件按字节复制（`copy_file`）。
+    """
+    for path in paths:
+        control.checkpoint()
+        owner.require(owner.state_root)
+        if state_file_kind(path) == "database":
+            _copy_database(source, copied, path, control)
+        else:
+            copy_file(source, copied, path, control)
+        fault("backup.after_copy:" + path)
+
+
+def _require_unchanged_state(
+    source: PrivateStateTree,
+    copied: PrivateStateTree,
+    paths: tuple[str, ...],
+    revisions: dict[str, tuple[int, ...]],
+    control: MaintenanceIOControl,
+) -> None:
+    """要求复制期间状态没有变化：原状态树与副本的文件清单都还是`paths`，原文件的修订也没变。
+
+    Raises:
+        KernelError: `product_backup_changed`，清单或某个原文件在备份期间发生了变化。
+    """
+    if paths != _paths(source, control) or paths != copied.files(
+        control, directories=state_directory_allowed
+    ):
+        raise KernelError("product_backup_changed", "产品状态清单在备份期间发生变化")
+    if revisions != file_revisions(source, paths, control):
+        raise KernelError("product_backup_changed", "产品原文件在备份期间发生变化")
+
+
+def _backup_receipt(manifest: ProductStateBackupManifest, body: bytes) -> ProductStateBackupReceipt:
+    """构造备份回执：备份标识、清单正文`body`的SHA-256、Store与密钥标识。"""
+    return ProductStateBackupReceipt(
+        backup_id=manifest.backup_id,
+        manifest_sha256=hashlib.sha256(body).hexdigest(),
+        store_id=manifest.store_id,
+        key_id=manifest.key_id,
+    )
 
 
 def _cleanup_unpublished_candidate(
