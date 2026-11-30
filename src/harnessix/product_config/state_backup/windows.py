@@ -15,7 +15,25 @@ from harnessix.workspace.windows_private_security import PrivateStateSecurity
 
 
 def publish_private_object(source: Path, target: Path) -> None:
-    """仅同一私有父目录的既有文件或目录；不覆盖、不复制、不共享DELETE或重试。"""
+    """在Windows上把私有的`source`不可覆盖地改名为同一父目录下的`target`。
+
+    只处理同一私有父目录里已有的文件或目录；不覆盖、不复制、不共享DELETE、不重试。
+
+    流程：
+    1. 要求两个路径都是绝对路径且父目录相同（按平台规范大小写比较）；
+    2. 打开父目录句柄链，要求它位于本地NTFS卷；
+    3. 以可删除方式打开`source`，拒绝重解析点（属性`0x400`）与硬链接数不为 1 的文件，
+       并按目录或文件核对私有安全描述符；
+    4. 经源句柄改名为`target.name`，`replace=False`时目标已存在即失败。
+
+    Args:
+        source: 已写好的临时目录或文件，绝对路径。
+        target: 发布后的名字，绝对路径，必须尚不存在。
+
+    Raises:
+        KernelError: `product_backup_files_invalid`，任一步检查不通过或改名失败
+            （`OSError`、`ValueError`都转成这个错误）。
+    """
     if (
         not source.is_absolute()
         or not target.is_absolute()
@@ -38,6 +56,7 @@ def publish_private_object(source: Path, target: Path) -> None:
                 raise _invalid()
             resources.callback(root._kernel32.CloseHandle, handle)
             info = root._information(handle)
+            # 0x400是`FILE_ATTRIBUTE_REPARSE_POINT`，0x10是`FILE_ATTRIBUTE_DIRECTORY`。
             if info.attributes & 0x400 or (not info.attributes & 0x10 and info.links != 1):
                 raise _invalid()
             if info.attributes & 0x10:
@@ -51,5 +70,9 @@ def publish_private_object(source: Path, target: Path) -> None:
 
 
 def _invalid() -> KernelError:
-    """与`files.file_error`同码同文的统一错误（`product_backup_files_invalid`）。"""
+    """构造与`files.file_error`同码同文的统一错误（`product_backup_files_invalid`）。
+
+    Returns:
+        错误码为`product_backup_files_invalid`的`KernelError`，由调用方抛出。
+    """
     return KernelError("product_backup_files_invalid", "产品备份文件权限、身份或容量无效")

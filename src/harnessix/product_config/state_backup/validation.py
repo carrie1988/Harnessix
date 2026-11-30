@@ -42,6 +42,8 @@ from harnessix.sqlite_database import readonly_database
 from harnessix.thread.models import Thread
 
 # 冻结已发布的完整v30/v31/v32迁移集合，不能用当前资源或任意旧前缀替代原合同。
+# 第`n`项（从 1 计）是`sessions.db`第`n`个迁移的校验和；库里`agent_migrations`的记录必须恰好
+# 等于本元组的前 30、31 或 32 项。
 _SESSION_MIGRATION_CHECKSUMS = (
     "f511dc6c2c86db4995b8a68b7812d8e6072aa82a1f19b0a559e0975a9e7d2c95",
     "043a8da8a557c8eaf18562d0e1679eb7fb56d1203b54cf866fb4d6684e6a0a33",
@@ -77,11 +79,16 @@ _SESSION_MIGRATION_CHECKSUMS = (
     "9712cb65d1a1e3c0fce3c601b3ca8e12cd50d6e38eca286bab49266624239846",
 )
 # 每个已发布迁移集合可容纳的最高事件/投影版本；旧迁移集合不得夹带新语义。
+# 键是已应用的迁移个数，值是`projection_version`与事件`schema_version`允许的最大值。
 _MAX_VERSION_BY_MIGRATIONS = {30: 20, 31: 21, 32: 22}
 
 
 def invalid_state() -> KernelError:
-    """构造状态核验的统一错误（`product_backup_state_invalid`），不说明是哪一项不符。"""
+    """构造状态核验的统一错误（`product_backup_state_invalid`），不说明是哪一项不符。
+
+    Returns:
+        错误码为`product_backup_state_invalid`的`KernelError`，由调用方抛出。
+    """
     return KernelError("product_backup_state_invalid", "产品备份Schema、原来源或跨Store事实不完整")
 
 
@@ -89,15 +96,35 @@ class _VerificationOnlyScope:
     """仅满足原MAC Reader构造合同，拒绝新输出保护；调用方不得调用签发接口。"""
 
     def publication_context(self) -> dict[str, object]:
-        """给出一个固定的空上下文，只为满足Binding的构造要求。"""
+        """给出一个固定的空上下文，只为满足Binding的构造要求。
+
+        Returns:
+            `scope_id`为全零UUID、`bindings`为空列表的上下文。
+        """
         return {"scope_id": str(UUID(int=0)), "bindings": []}
 
     def assert_public_json(self, value: JsonValue, *, checkpoint: Callable[[], None]) -> None:
-        """总是拒绝：只验真的作用域不能为新内容放行。"""
+        """总是拒绝：只验真的作用域不能为新内容放行。
+
+        Args:
+            value: 待放行的JSON内容（不检查）。
+            checkpoint: 取消检查点（不调用）。
+
+        Raises:
+            KernelError: 总是抛出`product_backup_state_invalid`。
+        """
         raise invalid_state()
 
     def assert_public_jsonl(self, body: bytes, *, checkpoint: Callable[[], None]) -> None:
-        """总是拒绝：只验真的作用域不能为新内容放行。"""
+        """总是拒绝：只验真的作用域不能为新内容放行。
+
+        Args:
+            body: 待放行的JSON Lines正文（不检查）。
+            checkpoint: 取消检查点（不调用）。
+
+        Raises:
+            KernelError: 总是抛出`product_backup_state_invalid`。
+        """
         raise invalid_state()
 
 
@@ -105,6 +132,18 @@ def original_key(tree: PrivateStateTree) -> OwnedSessionKey:
     """不调用初始化Loader，因而缺Key或未完成Key发布均不会在候选中创建替代身份。
 
     直接读取树里的密钥文件并解析。返回的密钥归调用方所有，用完必须`close()`清零。
+    POSIX上文件以`POSIX_MAGIC`开头、后接载荷原文；Windows上先用DPAPI解开。
+
+    Args:
+        tree: 状态树，密钥文件位于`KEY_FILE`。
+
+    Returns:
+        密钥文件里的Store标识、密钥标识与密钥字节。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，POSIX文件魔数不符或平台不受支持；
+            `publication_key_unavailable`，载荷格式错误或解密失败；以及读取文件的错误
+            （`product_backup_files_invalid`）。
     """
     body = read_small(tree, KEY_FILE, MAX_KEY_FILE_BYTES)
     if os.name == "posix":
@@ -122,7 +161,19 @@ def original_key(tree: PrivateStateTree) -> OwnedSessionKey:
 def verification_publication_binding(
     tree: PrivateStateTree,
 ) -> Iterator[SessionPublicationBinding]:
-    """从候选原Key创建只验真Binding，并按创建逆序关闭Binding、清零Key。"""
+    """从候选原Key创建只验真Binding，并按创建逆序关闭Binding、清零Key。
+
+    Binding使用`_VerificationOnlyScope`：只能核验已有的MAC与发布证明，不能为新内容签发。
+
+    Args:
+        tree: 状态树，提供密钥文件。
+
+    Yields:
+        用原密钥构造的Session发布Binding，退出上下文后失效。
+
+    Raises:
+        KernelError: 读取或解析密钥失败（见`original_key`）。
+    """
     material = original_key(tree)
     binding: SessionPublicationBinding | None = None
     try:
@@ -143,7 +194,14 @@ def _bounded_tables(database: sqlite3.Connection, control: MaintenanceIOControl)
     """对一个只读连接做完整性检查并限制规模。
 
     `quick_check`与外键检查必须通过；表不超过64张；每张表的行数、每个载荷列的总字节数
-    不超过上限。
+    不超过上限。载荷列指`payload`、`snapshot_json`、`event_json`、`outcome_json`四个列名。
+
+    Args:
+        database: 以只读方式打开的数据库连接。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，任一项检查不通过。
     """
     database.set_progress_handler(control.interrupt, 1000)
     if (
@@ -173,6 +231,18 @@ def _session_schema(database: sqlite3.Connection) -> None:
     """核对`sessions.db`是本产品的库，且迁移记录与某个已发布的迁移集合逐项一致。
 
     库里事件与投影的版本不得高于该迁移集合允许的最高版本。
+
+    流程：
+    1. `application_id`必须是`0x4858534B`（本产品的Session库标识）；
+    2. 迁移记录条数必须是`_MAX_VERSION_BY_MIGRATIONS`的键之一，版本与校验和类型正确、版本不重复，
+       且版本 1 到 N 的校验和与`_SESSION_MIGRATION_CHECKSUMS`的前N项逐项相同；
+    3. 不得有Thread投影版本或事件`schema_version`超过该迁移集合允许的最大值。
+
+    Args:
+        database: 以只读方式打开的`sessions.db`连接。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，任一项检查不通过。
     """
     if database.execute("PRAGMA application_id").fetchone() != (0x4858534B,):
         raise invalid_state()
@@ -203,7 +273,20 @@ def _session_schema(database: sqlite3.Connection) -> None:
 
 
 def _schemas(root: Path, process: bool, control: MaintenanceIOControl) -> None:
-    """逐个只读打开受管数据库：检查完整性与规模，并要求各自的存储版本属于已知集合。"""
+    """逐个只读打开受管数据库：检查完整性与规模，并要求各自的存储版本属于已知集合。
+
+    `sessions.db`按迁移集合核对（`_session_schema`）；其余数据库读取各自元数据表里的
+    `schema_version`，必须属于下面`metadata`表中列出的版本。
+
+    Args:
+        root: 状态树根目录。
+        process: 是否同时核对进程租约库（清单里有它时为真）。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，任一数据库检查不通过。
+        sqlite3.Error: 打开或查询数据库失败。
+    """
     metadata = {
         "action-audit.db": ("action_audit_metadata", ("2", "3")),
         "execution-plans.db": ("execution_store_metadata", ("1", "2")),
@@ -234,6 +317,21 @@ async def _session_facts(
 
     已发布的Artifact必须有发布证明，正文的摘要与记录数与引用相符；其余只能是已过期且
     正文已清除的记录。返回全部Thread，供跨库核对使用。
+
+    流程：在只读事务里加载全部Thread投影；逐个Thread认证它的全部事件；核对协议容量；
+    按`artifact_id`顺序逐条核对Artifact（所属Thread存在、引用合法、按状态检查证明与正文）。
+
+    Args:
+        root: 状态树根目录。
+        binding: 只验真的Session发布Binding。
+        control: 期限与取消的检查点。
+
+    Returns:
+        全部Thread。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，Artifact不属于已知Thread、摘要或记录数不符、
+            状态与正文不相容；以及投影加载、事件认证与发布证明校验抛出的错误。
     """
     database = await aiosqlite.connect((root / "sessions.db").as_uri() + "?mode=ro", uri=True)
     try:
@@ -301,6 +399,16 @@ def validate_product_state(
 async def _workspaces(
     tree: PrivateStateTree, binding: SessionPublicationBinding, control: MaintenanceIOControl
 ) -> tuple[str, ...]:
+    """在只读事务里加载全部Thread投影，返回它们记录的Workspace路径。
+
+    Args:
+        tree: 状态树。
+        binding: 只验真的Session发布Binding，用来认证投影。
+        control: 期限与取消的检查点。
+
+    Returns:
+        每个Thread的Workspace路径，顺序与投影加载顺序相同，可能重复。
+    """
     database = await aiosqlite.connect((tree.path / "sessions.db").as_uri() + "?mode=ro", uri=True)
     try:
         database.row_factory = aiosqlite.Row
@@ -316,7 +424,19 @@ async def _workspaces(
 def require_backup_outside_workspaces(
     tree: PrivateStateTree, destination: Path, control: MaintenanceIOControl
 ) -> None:
-    """复制Key之前，从原认证投影核对目标，避免把私有备份写入用户Git工作区。"""
+    """复制Key之前，从原认证投影核对目标，避免把私有备份写入用户Git工作区。
+
+    备份里含Session密钥；若备份目录位于某个Workspace之内，密钥会进入用户的Git仓库或被工具读取。
+
+    Args:
+        tree: 状态树。
+        destination: 规范化后的备份目录。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: `product_backup_workspace_overlap`，备份目录与某个Thread的Workspace互相包含；
+            以及读取密钥、认证投影的错误。
+    """
     with verification_publication_binding(tree) as binding:
         for workspace in asyncio.run(_workspaces(tree, binding, control)):
             control.checkpoint()
