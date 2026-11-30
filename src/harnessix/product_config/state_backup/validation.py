@@ -81,6 +81,7 @@ _MAX_VERSION_BY_MIGRATIONS = {30: 20, 31: 21, 32: 22}
 
 
 def invalid_state() -> KernelError:
+    """构造状态核验的统一错误（`product_backup_state_invalid`），不说明是哪一项不符。"""
     return KernelError("product_backup_state_invalid", "产品备份Schema、原来源或跨Store事实不完整")
 
 
@@ -88,17 +89,23 @@ class _VerificationOnlyScope:
     """仅满足原MAC Reader构造合同，拒绝新输出保护；调用方不得调用签发接口。"""
 
     def publication_context(self) -> dict[str, object]:
+        """给出一个固定的空上下文，只为满足Binding的构造要求。"""
         return {"scope_id": str(UUID(int=0)), "bindings": []}
 
     def assert_public_json(self, value: JsonValue, *, checkpoint: Callable[[], None]) -> None:
+        """总是拒绝：只验真的作用域不能为新内容放行。"""
         raise invalid_state()
 
     def assert_public_jsonl(self, body: bytes, *, checkpoint: Callable[[], None]) -> None:
+        """总是拒绝：只验真的作用域不能为新内容放行。"""
         raise invalid_state()
 
 
 def original_key(tree: PrivateStateTree) -> OwnedSessionKey:
-    """不调用初始化Loader，因而缺Key或未完成Key发布均不会在候选中创建替代身份。"""
+    """不调用初始化Loader，因而缺Key或未完成Key发布均不会在候选中创建替代身份。
+
+    直接读取树里的密钥文件并解析。返回的密钥归调用方所有，用完必须`close()`清零。
+    """
     body = read_small(tree, KEY_FILE, MAX_KEY_FILE_BYTES)
     if os.name == "posix":
         if not body.startswith(POSIX_MAGIC):
@@ -133,6 +140,11 @@ def verification_publication_binding(
 
 
 def _bounded_tables(database: sqlite3.Connection, control: MaintenanceIOControl) -> None:
+    """对一个只读连接做完整性检查并限制规模。
+
+    `quick_check`与外键检查必须通过；表不超过64张；每张表的行数、每个载荷列的总字节数
+    不超过上限。
+    """
     database.set_progress_handler(control.interrupt, 1000)
     if (
         database.execute("PRAGMA quick_check").fetchall() != [("ok",)]
@@ -158,6 +170,10 @@ def _bounded_tables(database: sqlite3.Connection, control: MaintenanceIOControl)
 
 
 def _session_schema(database: sqlite3.Connection) -> None:
+    """核对`sessions.db`是本产品的库，且迁移记录与某个已发布的迁移集合逐项一致。
+
+    库里事件与投影的版本不得高于该迁移集合允许的最高版本。
+    """
     if database.execute("PRAGMA application_id").fetchone() != (0x4858534B,):
         raise invalid_state()
     rows = database.execute("SELECT version,checksum FROM agent_migrations").fetchall()
@@ -187,6 +203,7 @@ def _session_schema(database: sqlite3.Connection) -> None:
 
 
 def _schemas(root: Path, process: bool, control: MaintenanceIOControl) -> None:
+    """逐个只读打开受管数据库：检查完整性与规模，并要求各自的存储版本属于已知集合。"""
     metadata = {
         "action-audit.db": ("action_audit_metadata", ("2", "3")),
         "execution-plans.db": ("execution_store_metadata", ("1", "2")),
@@ -213,6 +230,11 @@ async def _session_facts(
     binding: SessionPublicationBinding,
     control: MaintenanceIOControl,
 ) -> tuple[Thread, ...]:
+    """只读加载并验证全部Thread投影、每个Thread事件的来源认证，以及全部Artifact。
+
+    已发布的Artifact必须有发布证明，正文的摘要与记录数与引用相符；其余只能是已过期且
+    正文已清除的记录。返回全部Thread，供跨库核对使用。
+    """
     database = await aiosqlite.connect((root / "sessions.db").as_uri() + "?mode=ro", uri=True)
     try:
         database.row_factory = aiosqlite.Row
@@ -252,7 +274,21 @@ def validate_product_state(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> tuple[UUID, UUID]:
-    """复制完成后核验所有原事实；成功不授予公开读取或高风险效果重放权限。"""
+    """复制完成后核验所有原事实；成功不授予公开读取或高风险效果重放权限。
+
+    Args:
+        tree: 要核验的状态树。
+        paths: 树里的受管文件清单。
+        control: 期限与取消的检查点。
+
+    Returns:
+        密钥文件记录的`(store_id, key_id)`。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，Schema、来源认证或跨库引用不一致；
+            `product_backup_not_quiet`，仍有未过期的租约或运行中的进程；以及各Store的
+            只读Reader抛出的错误。
+    """
     process = PROCESS_DATABASE in paths
     _schemas(tree.path, process, control)
     with verification_publication_binding(tree) as binding:

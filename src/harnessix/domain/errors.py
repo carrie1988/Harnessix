@@ -145,6 +145,7 @@ class AgentFailure(ContractModel):
     @model_validator(mode="before")
     @classmethod
     def classify_missing_category(cls, value: Any) -> Any:
+        """读取没有`category`字段的旧记录时按`code`补出分类；已带该字段的输入原样通过。"""
         if isinstance(value, dict) and "category" not in value:
             return {**value, "category": failure_category(str(value.get("code", "")))}
         return value

@@ -18,8 +18,13 @@ from harnessix.models.contracts import ResponseFailed
 from harnessix.thread.models import Budget, TurnStatusV18
 
 ProviderKind = Literal["openai_chat", "anthropic"]
+# 验收场景：text只要求模型原样输出固定标记；tool要求调用一次内存工具并输出它返回的标记；
+# approval在tool之上要求先审批，并验证重新打开Session库后能提交审批并继续。
 Scenario = Literal["text", "tool", "approval"]
+# Provider的来源：内置实现，或宿主注入的工厂。
 Execution = Literal["sdk_default", "injected"]
+# 报告的结论。passed之外的每一项都指明停在哪一步：未允许网络、配置无效、缺少Provider依赖、
+# Turn没有正常完成（runtime_failed）、Turn完成但检查项不符（check_failed）、内部错误、被中断。
 SmokeReason = Literal[
     "passed",
     "network_not_enabled",
@@ -32,6 +37,10 @@ SmokeReason = Literal[
 ]
 
 
+# `harnessix model-smoke --config`读取的验收配置，由用户编写，交给run_smoke使用。
+# 采用strict模式：字段不做类型转换。凭据只以环境变量名出现（api_key_env），值不进入配置。
+# 各上限固定收紧：单次输出最多512 Token、Turn最多8192 Token、期限最多60秒。
+# 校验器保证：base_url通过端点URL校验；Anthropic不带Chat专属参数。
 class SmokeConfig(ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -49,15 +58,23 @@ class SmokeConfig(ContractModel):
     @field_validator("base_url")
     @classmethod
     def validate_url(cls, value: str) -> str:
+        """复用`ModelHTTPConfig.validate_url`：只接受HTTPS或本机回环HTTP的端点。"""
         return ModelHTTPConfig.validate_url(value)
 
     @model_validator(mode="after")
     def validate_provider_option(self) -> Self:
+        """`output_token_parameter`是Chat Completions专属参数，Anthropic配置不得携带。"""
         if self.provider == "anthropic" and self.output_token_parameter is not None:
             raise ValueError("Anthropic 不接受 Chat 专属参数")
         return self
 
     def provider_config(self) -> OpenAIChatConfig | AnthropicConfig:
+        """转成对应Provider的运行配置。
+
+        验收只发一次尝试、不重试；只有非text场景声明工具调用能力，且不并行；请求、响应、
+        帧与分块数的上限按验收场景固定。OpenAI Chat未指定输出Token参数时用
+        `max_completion_tokens`。
+        """
         common = ModelHTTPConfig(
             base_url=self.base_url,
             model=self.model,
@@ -83,6 +100,7 @@ class SmokeConfig(ContractModel):
         return AnthropicConfig(**common)
 
     def budget(self) -> Budget:
+        """本场景的Turn预算：text一步，tool与approval两步，每步至多一次工具调用。"""
         return Budget(
             max_steps=1 if self.scenario == "text" else 2,
             max_tokens=self.max_tokens,
@@ -114,6 +132,7 @@ class SmokeReport(ContractModel):
 
     @model_validator(mode="after")
     def validate_pass(self) -> Self:
+        """`reason`为`passed`时，本场景的全部检查项必须同时成立，否则校验失败。"""
         if self.reason == "passed" and not (
             self.provider is not None
             and self.scenario is not None

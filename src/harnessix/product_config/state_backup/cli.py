@@ -67,6 +67,7 @@ def _uuid(value: str) -> UUID:
 
 
 async def _execute(args: argparse.Namespace) -> dict[str, object]:
+    """按子命令调用对应的操作，返回要输出的低敏摘要（不含路径与文件清单）。"""
     if args.operation == "restore":
         result = await restore_product_state(
             args.state_directory,

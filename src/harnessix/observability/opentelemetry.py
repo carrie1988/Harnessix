@@ -36,19 +36,28 @@ _SPAN_KINDS = {
 
 
 class _OpenTelemetrySpan:
+    """把`ObservabilitySpan`端口转接到一个OpenTelemetry Span；不拥有它，也不负责结束它。"""
+
     def __init__(self, span: OtelSpan) -> None:
         self._span = span
 
     def set_attribute(self, name: str, value: AttributeValue) -> None:
+        """实现`ObservabilitySpan.set_attribute`。"""
         self._span.set_attribute(name, value)
 
     def set_error(self, category: str) -> None:
+        """实现`ObservabilitySpan.set_error`：写入`error.type`属性并把状态设为ERROR。"""
         self._span.set_attribute("error.type", category)
         self._span.set_status(StatusCode.ERROR)
 
 
 class OpenTelemetryObservability:
-    """不侵入领域层的 OpenTelemetry Trace 与 Metrics 适配器。"""
+    """不侵入领域层的 OpenTelemetry Trace 与 Metrics 适配器。
+
+    实例拥有自己的TracerProvider与MeterProvider，不注册为进程全局Provider；`close()`关闭
+    它们。给出`endpoint`时经OTLP/HTTP导出到`{endpoint}/v1/traces`与`{endpoint}/v1/metrics`。
+    Counter、Histogram与Gauge按名称在首次使用时创建并复用。
+    """
 
     def __init__(
         self,
@@ -59,6 +68,18 @@ class OpenTelemetryObservability:
         span_exporter: SpanExporter | None = None,
         metric_reader: MetricReader | None = None,
     ) -> None:
+        """建立Provider与导出管线。
+
+        Args:
+            service_name: 写入资源属性`service.name`的服务名。
+            endpoint: OTLP/HTTP接收端的基础地址；None时不建立网络导出。
+            export_interval_millis: 指标的周期导出间隔（毫秒）。
+            span_exporter: 额外的Span导出器，每个Span结束时同步导出；主要供测试注入。
+            metric_reader: 额外的指标Reader；主要供测试注入。
+
+        Raises:
+            ValueError: `service_name`为空，或导出间隔不是正数。
+        """
         if not service_name:
             raise ValueError("service_name 不能为空")
         if export_interval_millis <= 0:
@@ -99,6 +120,7 @@ class OpenTelemetryObservability:
         trace_context: TraceContext | None = None,
         attributes: MetricAttributes | None = None,
     ) -> Iterator[ObservabilitySpan]:
+        """实现`Observability.span`；`trace_context`无法解析时开始一条新Trace。"""
         parent = self._extract(trace_context)
         with self._tracer.start_as_current_span(
             name,
@@ -109,6 +131,7 @@ class OpenTelemetryObservability:
             yield _OpenTelemetrySpan(span)
 
     def current_trace_context(self) -> TraceContext | None:
+        """实现`Observability.current_trace_context`：按W3C格式导出当前Span的上下文。"""
         carrier: dict[str, str] = {}
         self._propagator.inject(carrier)
         traceparent = carrier.get("traceparent")
@@ -123,6 +146,7 @@ class OpenTelemetryObservability:
         *,
         attributes: MetricAttributes | None = None,
     ) -> None:
+        """实现`Observability.increment`。"""
         counter = self._counters.get(name)
         if counter is None:
             counter = self._meter.create_counter(name)
@@ -136,6 +160,7 @@ class OpenTelemetryObservability:
         *,
         attributes: MetricAttributes | None = None,
     ) -> None:
+        """实现`Observability.record`；每个Histogram的单位都声明为秒。"""
         histogram = self._histograms.get(name)
         if histogram is None:
             histogram = self._meter.create_histogram(name, unit="s")
@@ -149,6 +174,7 @@ class OpenTelemetryObservability:
         *,
         attributes: MetricAttributes | None = None,
     ) -> None:
+        """实现`Observability.set_gauge`。"""
         gauge = self._gauges.get(name)
         if gauge is None:
             gauge = self._meter.create_gauge(name)
@@ -156,6 +182,7 @@ class OpenTelemetryObservability:
         gauge.set(value, dict(attributes or {}))
 
     def close(self) -> None:
+        """实现`Observability.close`：关闭两个Provider，由SDK完成最后一次导出；可重复调用。"""
         if self._closed:
             return
         self._closed = True

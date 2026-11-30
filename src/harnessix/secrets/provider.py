@@ -1,4 +1,10 @@
-"""Secret解析与脱敏：按名称和版本解析Secret并管理明文生命周期。"""
+"""Secret解析与脱敏：按名称和版本解析Secret并管理明文生命周期。
+
+明文的归属规则：`SecretProvider.resolve`每次返回一份新的`SecretMaterial`，归调用方所有，
+调用方用完必须`clear()`；`ResolvedSecretEnvironment`拥有它收到的全部材料，关闭时统一清零。
+清零只针对可变的`bytearray`副本——环境变量里的原值，以及`as_text()`、`raw_values()`交出的
+不可变副本不在清零范围内，所以这些副本只应存在于启动子进程所需的最短时间里。
+"""
 
 from __future__ import annotations
 
@@ -12,32 +18,60 @@ from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import SecretVersionBinding
 from harnessix.workspace.contracts import PlatformKind
 
+# 单个Secret值的字节上限；一次解析（一个执行环境或一个发布作用域）的全部值合计也不得超过它。
 MAX_SECRET_BYTES = 64 * 1024
 
 
 @dataclass(slots=True)
 class SecretMaterial:
+    """一份Secret明文及其身份；持有者负责在用完后调用`clear()`。
+
+    Attributes:
+        name: Secret的逻辑名称。
+        version: 该值对应的版本标识。
+        value: 明文字节。用可变的`bytearray`保存以便原地清零；不出现在`repr`里。
+    """
+
     name: str
     version: str
     value: bytearray = field(repr=False)
 
     def clear(self) -> None:
+        """把明文原地改写为全零；长度不变，可重复调用。"""
         self.value[:] = b"\0" * len(self.value)
 
 
 class SecretProvider(Protocol):
-    def resolve(self, name: str) -> SecretMaterial: ...
+    """按逻辑名称取出Secret当前值的端口。"""
+
+    def resolve(self, name: str) -> SecretMaterial:
+        """返回`name`当前的值与版本。
+
+        每次调用返回一份新的材料，归调用方所有，调用方用完必须`clear()`。
+
+        Raises:
+            KernelError: 名称未登记或值不可用。
+        """
+        ...
 
 
 @dataclass(frozen=True, slots=True)
 class EnvironmentSecretSource:
+    """一条宿主配置：逻辑名称为`name`、版本为`version`的Secret从哪个环境变量读取。
+
+    只保存变量名，不保存值。
+    """
+
     name: str
     version: str
     environment_variable: str
 
 
 class EnvironmentSecretProvider:
-    """宿主白名单映射；领域配置只保存环境变量名，不保存值。"""
+    """宿主白名单映射；领域配置只保存环境变量名，不保存值。
+
+    只有登记过的名称可以解析；值在每次`resolve`时才从环境读取，Provider自己不缓存明文。
+    """
 
     def __init__(
         self,
@@ -45,6 +79,16 @@ class EnvironmentSecretProvider:
         *,
         environment: Mapping[str, str] | None = None,
     ) -> None:
+        """登记可解析的Secret来源。
+
+        Args:
+            sources: 白名单；名称不得重复，至少一条。
+            environment: 读取值的环境映射，缺省为进程的`os.environ`。
+
+        Raises:
+            KernelError: `secret_provider_invalid`，白名单为空、名称重复，或名称、版本、
+                变量名的形状不合法。
+        """
         self._environment = os.environ if environment is None else environment
         self._sources = {source.name: source for source in sources}
         if (
@@ -62,6 +106,12 @@ class EnvironmentSecretProvider:
             raise KernelError("secret_provider_invalid", "Secret Provider配置无效")
 
     def resolve(self, name: str) -> SecretMaterial:
+        """从环境变量读取`name`的值，返回归调用方所有的一份材料。
+
+        Raises:
+            KernelError: `secret_unavailable`，名称未登记、变量未设置，或值为空、含NUL、
+                不能按UTF-8编码、超过`MAX_SECRET_BYTES`。
+        """
         source = self._sources.get(name)
         if source is None:
             raise KernelError("secret_unavailable", "Secret引用不存在")
@@ -78,13 +128,25 @@ class EnvironmentSecretProvider:
 
 
 class ResolvedSecretEnvironment:
-    """短生命周期明文；关闭时尽力清零可变字节副本。"""
+    """短生命周期明文；关闭时尽力清零可变字节副本。
+
+    一次进程执行要注入的全部Secret：键是注入目标（子进程里的环境变量名），值是对应的材料。
+    实例拥有这些材料，应作为上下文管理器使用；关闭后任何读取都以`secret_scope_closed`拒绝。
+    """
 
     def __init__(self, values: dict[str, SecretMaterial]) -> None:
         self._values = values
         self._closed = False
 
     def as_text(self) -> dict[str, str]:
+        """返回“注入目标 → 明文字符串”，用于构造子进程环境。
+
+        返回的字符串是不可变副本，`close()`无法清零它们，调用方不得保留或记录。
+
+        Raises:
+            KernelError: `secret_scope_closed`，已经关闭；`secret_unavailable`，某个值不是
+                合法的UTF-8。
+        """
         if self._closed:
             raise KernelError("secret_scope_closed", "Secret作用域已经关闭")
         try:
@@ -96,11 +158,21 @@ class ResolvedSecretEnvironment:
             raise KernelError("secret_unavailable", "Secret不能注入文本环境") from None
 
     def raw_values(self) -> tuple[bytes, ...]:
+        """返回全部明文字节的副本，供输出脱敏登记匹配模式；同样不在清零范围内。
+
+        Raises:
+            KernelError: `secret_scope_closed`，已经关闭。
+        """
         if self._closed:
             raise KernelError("secret_scope_closed", "Secret作用域已经关闭")
         return tuple(bytes(material.value) for material in self._values.values())
 
     def bindings(self) -> tuple[tuple[str, str, str], ...]:
+        """返回按目标排序的`(注入目标, 名称, 版本)`，不含明文；用于与执行计划的绑定核对。
+
+        Raises:
+            KernelError: `secret_scope_closed`，已经关闭。
+        """
         if self._closed:
             raise KernelError("secret_scope_closed", "Secret作用域已经关闭")
         return tuple(
@@ -111,6 +183,7 @@ class ResolvedSecretEnvironment:
         )
 
     def close(self) -> None:
+        """清零并丢弃全部材料；可重复调用。"""
         if not self._closed:
             for material in self._values.values():
                 material.clear()
@@ -130,6 +203,24 @@ def resolve_secret_environment(
     *,
     platform: PlatformKind,
 ) -> ResolvedSecretEnvironment:
+    """按执行计划冻结的绑定逐个解析Secret，得到一次进程执行要注入的环境。
+
+    计划里记录的是批准时的名称与版本；Provider现在给出的版本不同就拒绝，不拿新值顶替。
+    任何一步失败，已经取得的材料全部清零后再抛出。
+
+    Args:
+        bindings: 执行计划里的Secret绑定（名称、版本、注入目标），最多32条。
+        provider: 取值的来源。
+        platform: 目标平台；Windows的环境变量名不区分大小写，重复目标按折叠后的名字判断。
+
+    Returns:
+        拥有全部材料的环境；调用方负责关闭。
+
+    Raises:
+        KernelError: `secret_limit_exceeded`，绑定超过32条或值合计超过`MAX_SECRET_BYTES`；
+            `secret_target_conflict`，注入目标重复；`secret_provider_invalid`，Provider返回了
+            别的名称；`secret_version_changed`，版本与计划不一致；以及Provider自身抛出的错误。
+    """
     if len(bindings) > 32:
         raise KernelError("secret_limit_exceeded", "Secret引用超过数量上限")
     values: dict[str, SecretMaterial] = {}

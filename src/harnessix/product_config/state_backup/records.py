@@ -34,6 +34,7 @@ def _invalid() -> KernelError:
 
 
 def _config(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
+    """用配置库的只读Reader加载全部快照与各类记录；任何一条读不出来即失败。"""
     with SQLiteProductRuntimeConfigStore(tree.path / "product-config.db", read_only=True) as store:
         store._db.set_progress_handler(control.interrupt, 1000)
         for (digest,) in store._db.execute("SELECT config_sha256 FROM product_config_snapshots"):
@@ -59,6 +60,12 @@ def _plans_and_routes(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> None:
+    """核对执行计划库与Action审计库，以及它们与Thread之间的引用。
+
+    每个执行计划都能完整加载且与索引列一致，审批记录绑定的是该计划的指纹；每条Route里的
+    执行计划与计划库里的相同。Thread引用的Route必须存在；产品内置来源的Route必须被某个
+    Thread引用。
+    """
     with (
         SQLiteWorkspaceTransactionStore(
             tree.path / "workspace-transactions", read_only=True, checkpoint=control.checkpoint
@@ -132,6 +139,11 @@ def _thread_route_ids(threads: tuple[Thread, ...]) -> set[UUID]:
 def _delivery(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
+    """核对Workspace事务库与Blob。
+
+    Blob的文件名就是它的SHA-256；每个事务的事件序号连续、内容与事务一致；事件与变更引用
+    的每个Blob都在清单里，大小与摘要相符。
+    """
     for path in paths:
         if path.startswith("workspace-transactions/blobs/"):
             size, digest = file_digest(tree, path, control)
@@ -207,6 +219,7 @@ def _inventory_reader(
 
 
 def _leases(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
+    """核对Workspace租约表各行的形状；仍有持有者且未过期的租约说明产品没有停，拒绝。"""
     with closing(readonly_database(tree.path / "workspace-leases.db")) as database:
         database.set_progress_handler(control.interrupt, 1000)
         for workspace, owner, token, expiry, updated in database.execute(
@@ -230,6 +243,11 @@ def _leases(tree: PrivateStateTree, control: MaintenanceIOControl) -> None:
 def _processes(
     tree: PrivateStateTree, paths: tuple[str, ...], control: MaintenanceIOControl
 ) -> None:
+    """核对进程租约库（存在时）。
+
+    不能有活动租约；每条租约绑定的执行计划指纹一致、事件序号连续；带Owner身份的租约必须
+    有齐全的回执与输出文件。
+    """
     if PROCESS_DATABASE not in paths:
         return
     with (
@@ -321,6 +339,21 @@ def validate_state_records(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> None:
+    """跨Store只读核验一棵状态树：配置、执行计划与Action审计、Workspace事务、租约、进程。
+
+    各项都用正式Store的只读Reader加载，不装配任何会执行或写入的组件。
+
+    Args:
+        tree: 要核验的状态树。
+        threads: 已通过来源认证的全部Thread，用来核对它们引用的Route。
+        paths: 树里的受管文件清单；被引用的Blob与进程文件必须在其中。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: `product_backup_state_invalid`，记录读不出来或交叉引用不一致；
+            `product_backup_not_quiet`，仍有未过期的租约或运行中的进程；以及各Reader
+            自身抛出的错误。
+    """
     _config(tree, control)
     _plans_and_routes(tree, threads, paths, control)
     _delivery(tree, paths, control)

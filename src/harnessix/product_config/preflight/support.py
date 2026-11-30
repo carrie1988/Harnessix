@@ -15,6 +15,7 @@ from harnessix.product_config.product_contracts import (
     ProductPreflightCheck,
 )
 
+# 可注入的单调时钟，返回秒。
 MonotonicClock = Callable[[], float]
 
 
@@ -26,6 +27,7 @@ class PreflightRecorder:
         self._checks: dict[str, ProductPreflightCheck] = {}
 
     def started(self) -> float:
+        """读取一项检查的开始时刻；时钟出错时返回0.0，计时故障不影响检查本身。"""
         try:
             return self._clock()
         except Exception:
@@ -41,6 +43,17 @@ class PreflightRecorder:
         remediation_id: str | None,
         started: float,
     ) -> None:
+        """登记一项检查的结果；同一个`check_id`再次登记时覆盖先前的结果。
+
+        Args:
+            check_id: 检查的稳定标识。
+            category: 检查所属的类别。
+            requirement: `required`的检查不通过会使报告不就绪；`advisory`只作提示。
+            status: 通过、失败或跳过。
+            code: 结果的稳定原因码，不含异常原文或路径。
+            remediation_id: 修复建议的标识；通过时为None。
+            started: `started()`返回的开始时刻，用来计算耗时。
+        """
         self._checks[check_id] = ProductPreflightCheck(
             check_id=check_id,
             category=category,
@@ -52,9 +65,11 @@ class PreflightRecorder:
         )
 
     def ordered(self) -> tuple[ProductPreflightCheck, ...]:
+        """返回已登记的全部检查，按`check_id`升序排列。"""
         return tuple(self._checks[key] for key in sorted(self._checks))
 
     def _duration_ms(self, started: float) -> int:
+        """从`started`到现在的毫秒数，限制在0到300000之间；时钟出错时记0。"""
         try:
             elapsed = max(0.0, self._clock() - started)
         except Exception:

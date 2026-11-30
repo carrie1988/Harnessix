@@ -14,6 +14,7 @@ from harnessix.product_config.product_contracts import PreflightPlatform, Prefli
 from harnessix.product_config.runtime import DependencyFinder
 from harnessix.workspace.snapshot import SecureWorkspaceReader
 
+# 绑定工作区并返回其规范根路径的函数；测试用它替换真实的平台端口。
 WorkspaceProbe = Callable[[Path, PreflightPlatform], Path]
 
 
@@ -33,6 +34,16 @@ def _overlaps(first: Path, second: Path) -> bool:
 
 
 def _state_layout(path: Path, workspace: Path) -> None:
+    """核对状态目录的位置可用；只读检查，不创建目录。
+
+    状态目录与Workspace不能互相包含（按字面路径和解析后的真实路径各比一次）；从它向上
+    第一个已存在的祖先必须是真实目录，不是链接或Junction；状态目录自身已存在时，POSIX上
+    还必须属于当前用户且权限为0700。
+
+    Raises:
+        KernelError: `product_state_overlap`，与Workspace重叠；`product_state_invalid`，
+            位置、权限或身份不可用。
+    """
     candidate = Path(os.path.abspath(path))
     if _overlaps(candidate, workspace):
         raise KernelError("product_state_overlap", "产品状态目录不能与Workspace互相包含")
@@ -73,6 +84,10 @@ def validate_windows_git(path: Path) -> None:
 
 
 def _git_binding(path: Path, platform: PreflightPlatform) -> None:
+    """核对Git可执行文件可用。
+
+    Windows上校验产品能否绑定该git.exe，并探测进程管控能力；POSIX上只要求解析后是普通文件。
+    """
     if platform == "windows":
         from harnessix.processes.supervisor_capabilities import probe_windows_process_capability
 
@@ -92,6 +107,10 @@ def _check_platform(
     platform_name: str | None,
     recorder: PreflightRecorder,
 ) -> None:
+    """登记平台读取端口检查：Windows直接通过，POSIX要求宿主具备`O_NOFOLLOW`。
+
+    显式给出平台名时（测试注入）不看宿主能力。
+    """
     began = recorder.started()
     ready = platform == "windows" or (os.name == "posix" and hasattr(os, "O_NOFOLLOW"))
     if platform_name is not None:
@@ -117,6 +136,12 @@ def _check_workspace(
     probe: WorkspaceProbe,
     recorder: PreflightRecorder,
 ) -> Path | None:
+    """绑定Workspace并登记结果；已加载的配置文件与Action配置文件不能位于Workspace内。
+
+    Returns:
+        已绑定的Workspace根路径，供状态目录检查使用；绑定本身失败时为None。配置文件位置
+        不合格时检查记为失败，但仍返回根路径。
+    """
     began = recorder.started()
     root: Path | None = None
     try:
@@ -165,6 +190,7 @@ def _check_workspace(
 
 
 def _check_state(path: Path, workspace: Path | None, recorder: PreflightRecorder) -> None:
+    """登记状态目录布局检查；Workspace没有绑定成功时记为跳过。"""
     began = recorder.started()
     if workspace is None:
         recorder.record(
@@ -215,6 +241,7 @@ def _check_tui(
     dependency_finder: DependencyFinder,
     recorder: PreflightRecorder,
 ) -> None:
+    """登记TUI依赖（textual）检查；`required`为False时，缺失只记为跳过的建议项。"""
     began = recorder.started()
     code = "product_tui_dependency_ready"
     try:
@@ -244,6 +271,7 @@ def _check_git(
     platform: PreflightPlatform,
     recorder: PreflightRecorder,
 ) -> None:
+    """登记Git绑定检查；没有配置Git时记为跳过的建议项，配置了就是必备项。"""
     began = recorder.started()
     if executable is None:
         recorder.record(

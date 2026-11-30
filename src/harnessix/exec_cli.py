@@ -57,12 +57,15 @@ from harnessix.protocol.contracts import (
 )
 from harnessix.sdk import AgentClient, AgentSDKError, SubprocessAgentTransport
 
+# 审批由谁回应：manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准沙箱内的进程调用。
 ApprovalMode = Literal["manual", "auto-edit", "auto"]
 # 只在容器沙箱内执行的进程类工具；其他工具始终需要人工确认。
 _SANDBOXED_PROCESS_TOOL_PREFIXES = ("exec_command.", "run_profile.")
 # 摘要列出的命令：沙箱内外的命令都以`cmd`给出命令文本；run_profile按Profile名运行，不列。
 _LISTED_COMMAND_PREFIXES = ("exec_command.", "host_command.")
 
+# 进程退出码：Turn完成；Turn以其他状态结束；需要人工输入而无法继续；启动前未就绪
+# （工作区未受信、预检不通过或参数不可用）；与App Server的SDK层错误。
 EXIT_COMPLETED = 0
 EXIT_TURN_FAILED = 1
 EXIT_NEEDS_INPUT = 2
@@ -98,10 +101,16 @@ class HeadlessConsole:
         self._interactive = interactive
 
     def write(self, text: str, *, end: str = "\n") -> None:
+        """实现`AgentConsole.write`：写到stderr；`--quiet`时不输出。"""
         if not self._quiet:
             print(text, end=end, file=sys.stderr, flush=True)
 
     async def prompt(self, text: str) -> str:
+        """实现`AgentConsole.prompt`：交互终端下把提示写到stderr并读取一行。
+
+        Raises:
+            NeedsHumanInput: 标准输入不是终端，或读到了输入结尾。
+        """
         if not self._interactive:
             raise NeedsHumanInput(text)
         # 提示写到stderr，不受--quiet影响：stdout只留给JSON摘要，`exec ... > summary.json`时
@@ -160,6 +169,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _prompt(arguments: argparse.Namespace) -> str | None:
+    """任务文本，来自`--prompt`或`--prompt-file`；恢复既有Thread时没有任务文本，返回None。"""
     if arguments.prompt is not None:
         return str(arguments.prompt)
     if arguments.prompt_file is not None:
@@ -242,6 +252,11 @@ def _summary(
     pricing: Literal["free", "unknown"] = "unknown",
     list_price: ListPrice | None = None,
 ) -> dict[str, Any]:
+    """组装`harnessix.exec-summary/v1`摘要。
+
+    内容：Turn的状态、错误、步数与用量，费用，审批记录，最终回答，工作区变更路径，运行过的
+    命令，以及验证结果。`needs_input`为True时状态写`needs_input`，不写Turn的原状态。
+    """
     turn = thread.latest_turn
     items = cli.recorded_items()
     answers = [
@@ -280,6 +295,22 @@ def _summary(
 
 @dataclass(frozen=True)
 class _Launch:
+    """一次无头运行的启动参数，由`_prepare`从命令行与产品配置解析得到。
+
+    Attributes:
+        command: 启动App Server子进程的argv。
+        workspace: 工作区目录。
+        prompt: 任务文本；None表示恢复`resume_thread`并跟随它已有的Turn。
+        budget: 本Turn的预算。
+        mode: 审批模式。
+        quiet: 是否不输出过程文本。
+        pricing: `free`表示活动Profile链全是本地端点，费用计0；否则未知。
+        list_price: 已核对的牌价；有它才能给出费用上限。
+        events: 公开事件JSONL的输出路径。
+        resume_thread: 要恢复的Thread。
+        sandbox: 启动时显示的沙箱状态说明。
+    """
+
     command: tuple[str, ...]
     workspace: Path
     prompt: str | None
@@ -419,6 +450,15 @@ async def _run_turn(launch: _Launch) -> tuple[ThinAgentCLI, ThreadView, bool]:
 
 
 def exec_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix exec`入口：无头运行（或恢复）一个任务到终态，输出JSON摘要。
+
+    流程：确认工作区受信 → 探测Git → 启动预检 → 启动App Server子进程，运行或恢复一个
+    Turn并按审批模式回应审批 → 写摘要。摘要写到`--summary-file`或stdout；过程文本与提示
+    写到stderr。启动前未就绪时不写摘要。
+
+    Raises:
+        SystemExit: 总是抛出，退出码见`EXIT_*`常量。
+    """
     arguments = _parser().parse_args(list(sys.argv[1:] if argv is None else argv))
     if not confirm_workspace_trust(
         Path(arguments.workspace).absolute(), assume_trusted=arguments.trust_workspace

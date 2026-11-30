@@ -36,6 +36,7 @@ def changed_state() -> KernelError:
 
 
 def _snapshot(path: Path, plan: ProductStateRestorePlan, control: MaintenanceIOControl) -> None:
+    """核对`path`处的状态树与计划里的清单完全一致。"""
     with PrivateStateTree(path) as tree:
         verify_state_snapshot(tree, plan.manifest, control)
 
@@ -46,6 +47,12 @@ def _complete(
     control: MaintenanceIOControl,
     fault: Callable[[str], None],
 ) -> None:
+    """把目录切换推进到终点（状态目录就是候选）；可以从任何中间位置重入。
+
+    先看状态目录、候选、保留目录三个位置上实际是哪个对象，再决定下一步：已经切换完成则
+    只验真；否则先把原状态目录改名保留，再把候选改名为状态目录。位置与计划对不上时以
+    `product_restore_state_changed`拒绝，不删除也不覆盖任何未知目录。
+    """
     candidate, previous = restore_paths(owner, plan.restore_id)
     root_id, copy_id, old_id = (
         directory_identity(path) for path in (owner.state_root, candidate, previous)
@@ -81,6 +88,11 @@ def _rollback(
     control: MaintenanceIOControl,
     fault: Callable[[str], None],
 ) -> None:
+    """把目录切换退回起点（状态目录就是恢复前的状态）；可以从任何中间位置重入。
+
+    已在起点则不动；候选已经成为状态目录时先把它改名回候选位置，再把保留的原状态改名
+    回来。恢复前没有状态目录的，回退后状态目录同样不存在。候选目录保留，不删除。
+    """
     candidate, previous = restore_paths(owner, plan.restore_id)
     root_id, copy_id, old_id = (
         directory_identity(path) for path in (owner.state_root, candidate, previous)
@@ -118,7 +130,24 @@ def settle_restore(
     control: MaintenanceIOControl,
     fault: Callable[[str], None],
 ) -> ProductStateRestoreResult:
-    """沿原计划结算命名空间；原终态先验真，回退决定先耐久，再撤销启动保护。"""
+    """沿原计划结算命名空间；原终态先验真，回退决定先耐久，再撤销启动保护。
+
+    Args:
+        owner: 状态目录的Owner。
+        plan: 从Journal读出的原计划。
+        digest: 计划原字节的SHA-256，绑定活动指针与回退决定。
+        mode: 继续完成或回退。
+        control: 期限与取消的检查点。
+        fault: 故障注入钩子，仅测试使用。
+
+    Returns:
+        本次恢复的结果；已有结果时核对当前目录仍与它相符后原样返回。
+
+    Raises:
+        KernelError: `product_restore_rollback_pending`，已经选择回退却要求继续；
+            `product_restore_state_changed`，目录的身份或位置与计划不一致；
+            `product_restore_journal_invalid`，Journal记录不匹配。
+    """
     owner.require(owner.state_root)
     prior = read_result(owner, plan.restore_id)
     if prior is not None:

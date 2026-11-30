@@ -36,6 +36,7 @@ from harnessix.sdk.agent_client import AgentClient, AgentSDKError, SubprocessAge
 from harnessix.sdk.approval_response import respond_approval_or_close_expired
 from harnessix.sdk.event_pages import read_event_page
 
+# Turn的终态；最新Turn到达其中之一时停止跟随。
 _TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
 
 ApprovalOutcome = Literal["approved", "rejected"]
@@ -99,6 +100,7 @@ def approval_prompt(items: Mapping[UUID, PublicItem], request: PublicApprovalReq
 
 
 def _visible(text: str) -> str:
+    """把控制字符与格式字符（Unicode类别Cc、Cf）换成可见的`\\uXXXX`转义；换行与制表符保留。"""
     return "".join(
         character
         if character in "\n\t" or unicodedata.category(character) not in {"Cc", "Cf"}
@@ -108,21 +110,32 @@ def _visible(text: str) -> str:
 
 
 def _event_page_limit(client: AgentClient) -> int:
+    """每页读取的事件数：不超过256，也不超过服务端协商的重放上限。"""
     initialized = client.initialized
     return 256 if initialized is None else min(256, initialized.limits.max_replay_events)
 
 
 class AgentConsole(Protocol):
-    def write(self, text: str, *, end: str = "\n") -> None: ...
+    """薄CLI的输入输出端口：输出一段文本，或向用户提问并等待一行回答。"""
 
-    async def prompt(self, text: str) -> str: ...
+    def write(self, text: str, *, end: str = "\n") -> None:
+        """输出`text`，以`end`结尾。"""
+        ...
+
+    async def prompt(self, text: str) -> str:
+        """显示提示`text`并等待用户输入一行；返回输入内容。无法取得输入时可以抛出异常。"""
+        ...
 
 
 class StandardAgentConsole:
+    """用标准输出与标准输入实现的Console。"""
+
     def write(self, text: str, *, end: str = "\n") -> None:
+        """实现`AgentConsole.write`：写到stdout并立即刷新。"""
         print(text, end=end, flush=True)
 
     async def prompt(self, text: str) -> str:
+        """实现`AgentConsole.prompt`：在线程里读取一行输入，不阻塞事件循环。"""
         return await asyncio.to_thread(input, text)
 
 
@@ -140,10 +153,12 @@ class LabelledThinkingConsole:
         self._thinking_line_open = False
 
     def write(self, text: str, *, end: str = "\n") -> None:
+        """实现`AgentConsole.write`；先结束未写完的思考行。"""
         self._end_thinking_line()
         self._console.write(text, end=end)
 
     async def prompt(self, text: str) -> str:
+        """实现`AgentConsole.prompt`；先结束未写完的思考行。"""
         self._end_thinking_line()
         return await self._console.prompt(text)
 
@@ -178,11 +193,17 @@ def _actors(actor: str, policy: ApprovalPolicy | None) -> tuple[str, str]:
 
 
 def _typed_decision(reply: str) -> ApprovalOutcome:
+    """把用户的输入解释为审批决定：只有`y`或`yes`（不分大小写）是批准，其余一律拒绝。"""
     return "approved" if reply.strip().lower() in {"y", "yes"} else "rejected"
 
 
 class ThinAgentCLI:
-    """只消费Agent SDK的薄交互层；Session和Agent状态机仍归App Server。"""
+    """只消费Agent SDK的薄交互层；Session和Agent状态机仍归App Server。
+
+    一个实例对应一条客户端连接。它记住已经显示过的Item、已经提交过的审批与回答，因此
+    重放历史或重复跟随同一个Thread时不会重复输出或重复提交。`client`由调用方创建、
+    初始化并关闭。
+    """
 
     def __init__(
         self,
@@ -193,6 +214,18 @@ class ThinAgentCLI:
         approval_policy: ApprovalPolicy | None = None,
         on_event: Callable[[PublicEvent], None] | None = None,
     ) -> None:
+        """绑定客户端与输入输出。
+
+        Args:
+            client: 已连接App Server的SDK客户端。
+            console: 输入输出端口；缺省用标准输入输出。
+            actor: 写入审批审计的主体名。
+            approval_policy: 自动决定审批的策略；None时全部询问用户。
+            on_event: 每个持久事件到达时调用一次的回调（按游标去重）。
+
+        Raises:
+            ValueError: `actor`为空，或派生的人工审批主体名超过256个字符。
+        """
         self.actor, self.human_actor = _actors(actor, approval_policy)
         self.client = client
         self.console = LabelledThinkingConsole(console or StandardAgentConsole())
@@ -212,6 +245,7 @@ class ThinAgentCLI:
         self._page_limit: int | None = None
 
     async def _render_artifact(self, thread_id: UUID, item: PublicItem) -> None:
+        """把审批请求附带的diff Artifact分页读出、逐条输出，供用户在回答之前查看。"""
         content = item.content
         if not isinstance(content, PublicApprovalRequestContent):
             return
@@ -238,6 +272,11 @@ class ThinAgentCLI:
             offset = page.next_offset
 
     def _record_event(self, event: PublicEvent, *, render: bool) -> None:
+        """处理一个持久事件：交给事件回调、记下Item，`render`为True时输出它。
+
+        助手正文结束时，已经由实时增量完整输出过的只补一个换行，否则输出全文；其余Item
+        每个只输出一次。
+        """
         if self._on_event is not None and event.cursor > self._emitted_cursor:
             self._emitted_cursor = event.cursor
             self._on_event(event)
@@ -294,6 +333,11 @@ class ThinAgentCLI:
         return page
 
     async def _load_replay(self, thread_id: UUID, *, display_after: int) -> int:
+        """从头重放Thread的持久事件以重建本地状态；只显示游标大于`display_after`的事件。
+
+        Returns:
+            已读到的游标。
+        """
         cursor = 0
         while True:
             page = await self._paged(self.client.replay_events, thread_id, after_cursor=cursor)
@@ -304,6 +348,11 @@ class ThinAgentCLI:
                 return cursor
 
     async def _answer_pending(self, thread: ThreadView) -> bool:
+        """回应最新Turn正在等待的审批或提问；提交了回应时返回True。
+
+        审批先交给策略；策略不决定时，过了宽限期才显示内容并询问用户。提问则列出选项并
+        读取回答，输入序号时换成对应的选项文本，空回答不提交。
+        """
         turn = thread.latest_turn
         if turn is None:
             return False
@@ -388,6 +437,7 @@ class ThinAgentCLI:
         return tuple(self._items.values())
 
     def _policy_decision(self, content: PublicApprovalRequestContent) -> ApprovalOutcome | None:
+        """让审批策略决定一个请求；没有策略，或策略把它留给人时返回None。"""
         if self.approval_policy is None:
             return None
         tool = next(
@@ -402,6 +452,22 @@ class ThinAgentCLI:
         return self.approval_policy(content, tool)
 
     async def follow(self, thread_id: UUID, *, display_after: int = 0) -> ThreadView:
+        """恢复并跟随一个Thread，直到它的最新Turn进入终态。
+
+        先重放历史重建本地状态，然后循环：回应待处理的审批与提问，等待并输出新事件与实时
+        文本。Thread还没有任何Turn时立即返回。
+
+        Args:
+            thread_id: 要跟随的Thread。
+            display_after: 只显示游标大于它的历史事件；0表示显示全部历史。
+
+        Returns:
+            最新Turn到达终态后的Thread视图。
+
+        Raises:
+            AgentSDKError: 与App Server的通信或请求失败。
+            Console的`prompt`抛出的异常原样传播（无头运行用它表示需要人工输入）。
+        """
         await self.client.resume_thread(thread_id)
         cursor = await self._load_replay(thread_id, display_after=display_after)
         while True:
@@ -427,6 +493,11 @@ class ThinAgentCLI:
                 self.render_delta(delta)
 
     def render_delta(self, delta: PublicItemDelta) -> None:
+        """输出一段实时文本增量。
+
+        所属Item已经完整输出过，或它的实时流出现过缺口时丢弃这段增量——那种情况下以随后
+        到达的持久事件为准。
+        """
         if delta.item_id in self._gapped_text or delta.item_id in self._completed_text:
             return
         self._streamed_text.add(delta.item_id)
@@ -440,6 +511,17 @@ class ThinAgentCLI:
         request_id: str,
         budget: PublicBudget | None = None,
     ) -> ThreadView:
+        """开始一个新Turn并跟随到终态；只显示这个Turn产生的事件。
+
+        Args:
+            thread_id: 目标Thread。
+            prompt: 用户输入。
+            request_id: 幂等键；同一个键重复提交不会开始第二个Turn。
+            budget: 本Turn的预算；None时用服务端默认值。
+
+        Returns:
+            Turn到达终态后的Thread视图。
+        """
         before = await self.client.get_thread(thread_id)
         await self.client.start_turn(thread_id, prompt, request_id=request_id, budget=budget)
         return await self.follow(thread_id, display_after=before.cursor)
@@ -451,6 +533,7 @@ class ThinAgentCLI:
         *,
         request_id: str,
     ) -> ThreadView:
+        """重试一个已经结束的Turn并跟随到终态；只显示重试产生的事件。"""
         before = await self.client.get_thread(thread_id)
         await self.client.retry_turn(
             thread_id,
@@ -460,6 +543,11 @@ class ThinAgentCLI:
         return await self.follow(thread_id, display_after=before.cursor)
 
     async def list_threads(self) -> None:
+        """分页列出全部未归档的Thread，每行输出ID与工作区。
+
+        Raises:
+            AgentSDKError: `pagination_stalled`，服务端返回的分页游标没有前进。
+        """
         cursor: str | None = None
         seen_cursors: set[str] = set()
         while True:
@@ -531,6 +619,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 async def _run(arguments: argparse.Namespace) -> int:
+    """启动服务程序子进程并建立连接，执行一个子命令，最后关闭连接；返回进程退出码。"""
     command = (arguments.server_program, *arguments.server_arg)
     client = AgentClient(
         SubprocessAgentTransport(command),
@@ -593,5 +682,10 @@ async def _run(arguments: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix agent`入口：解析参数，经stdio连接指定的服务程序并执行一个子命令。
+
+    Raises:
+        SystemExit: 总是抛出；子命令完成时退出码为0。
+    """
     arguments = _parser().parse_args(sys.argv[1:] if argv is None else argv)
     raise SystemExit(asyncio.run(_run(arguments)))

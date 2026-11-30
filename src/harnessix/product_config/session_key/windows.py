@@ -28,6 +28,10 @@ def _exists(path: Path) -> bool:
 
 
 def _decode(body: bytes) -> bytes:
+    """核对Windows密钥文件的封装并解除DPAPI保护，返回载荷原文。
+
+    返回前先试解析一次载荷（解析出的副本随即清零），保证交出的一定是合法载荷。
+    """
     if (
         not body.startswith(WINDOWS_MAGIC)
         or len(body) < 10
@@ -40,6 +44,12 @@ def _decode(body: bytes) -> bytes:
 
 
 def _load_locked(files: WindowsKeyFiles, root: Path, fault: Callable[[str], None]) -> bytes:
+    """持有`.lock`独占锁期间读取密钥，必要时先创建它或完成上次未结束的发布。
+
+    没有`key.v1`时：目录里已有Session库则拒绝（不为旧库生成新的身份）；否则沿用上次留下的
+    `key.v1.pending`或新写一个，再以不可覆盖的改名发布为`key.v1`。`key.v1`与候选并存不是
+    本流程能产生的状态，不自动删除，直接拒绝。
+    """
     folder = root / "session-auth"
     key, pending = folder / "key.v1", folder / "key.v1.pending"
     descriptor = files.lock(folder / ".lock")
@@ -70,7 +80,21 @@ def _load_locked(files: WindowsKeyFiles, root: Path, fault: Callable[[str], None
 
 
 def load_windows_key(path: Path, fault: Callable[[str], None]) -> bytes:
-    """复用逐段句柄链；私有子目录不接受继承、其他Owner或扩张ACL。"""
+    """复用逐段句柄链；私有子目录不接受继承、其他Owner或扩张ACL。
+
+    读取（必要时首次创建）`path`下`session-auth/key.v1`里的密钥载荷。UNC路径不受支持。
+
+    Args:
+        path: 产品状态目录。
+        fault: 故障注入钩子，仅测试使用。
+
+    Returns:
+        载荷原文（不可变`bytes`），交给`decode_payload`解析。
+
+    Raises:
+        KernelError: `publication_key_busy`，另一个进程正持有初始化锁；其余任何失败都是
+            `publication_key_unavailable`。
+    """
     if os.name != "nt" or str(path).startswith("\\\\"):
         raise unavailable()
     root, files = None, None

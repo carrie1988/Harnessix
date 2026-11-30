@@ -16,13 +16,27 @@ from harnessix.product_config.private_directory import make_private_directories
 
 
 def state_owner_anchor(state_root: Path) -> Path:
-    """从根目录地址派生外部锁目录；折叠名称宁可多互斥，不允许大小写别名绕过。"""
+    """从根目录地址派生外部锁目录；折叠名称宁可多互斥，不允许大小写别名绕过。
+
+    锚点是状态目录的同级目录`.harnessix-state-owner-<摘要>`，摘要取自目录名（NFC规范化并
+    折叠大小写后）的SHA-256。锁、备份回执与恢复Journal都放在锚点里，因此整体替换状态目录
+    不会带走它们。本函数只计算路径，不创建目录。
+    """
     name = unicodedata.normalize("NFC", state_root.name).casefold()
     digest = hashlib.sha256(os.fsencode(name)).hexdigest()
     return state_root.parent / (".harnessix-state-owner-" + digest)
 
 
 def _state_address(path: Path) -> Path:
+    """把状态目录路径规范成绝对地址，并准备好它的父目录；状态目录本身不创建。
+
+    状态目录已存在时必须是真实目录，不能是符号链接、Junction或其他Reparse Point；UNC路径
+    不受支持。POSIX上只解析父目录里的链接，末段名字保持原样；Windows上先用原生句柄逐段
+    确认父链里没有Reparse Point，再解析完整路径。
+
+    Raises:
+        OSError: 路径不符合以上要求，或父目录无法创建与核对。
+    """
     candidate = Path(os.path.abspath(path))
     if not candidate.name or (os.name == "nt" and str(candidate).startswith("\\\\")):
         raise OSError
@@ -64,7 +78,12 @@ def _lock_body(descriptor: int) -> bytes:
 
 
 class ProductStateOwner:
-    """仅在原上下文内有效的本地Owner；不得序列化、转交另一Root或延长生命周期。"""
+    """仅在原上下文内有效的本地Owner；不得序列化、转交另一Root或延长生命周期。
+
+    它代表“本进程正持有这个状态目录的独占锁”这一事实，只能由`product_state_owner`创建。
+    需要独占状态目录的代码接收一个Owner并在动手前调用`require`或`require_ready`；上下文
+    退出后Owner失效，这两个方法都会拒绝。
+    """
 
     _state_root: Path
     _checkpoint: Callable[[], None]
@@ -87,7 +106,15 @@ class ProductStateOwner:
         return self._state_root
 
     def require(self, state_root: Path) -> None:
-        """进入受管子生命周期前复核原地址、锁句柄和私有目录，不重入OS锁。"""
+        """进入受管子生命周期前复核原地址、锁句柄和私有目录，不重入OS锁。
+
+        Args:
+            state_root: 调用方准备操作的状态目录，必须就是取得锁时的那个地址。
+
+        Raises:
+            KernelError: `product_state_owner_invalid`，Owner已失效、地址不是原地址，或
+                锁文件与锚点目录的身份、权限发生了变化。
+        """
         if not self._active:
             raise KernelError("product_state_owner_invalid", "产品状态Owner已失效")
         candidate = Path(os.path.abspath(state_root))
@@ -101,7 +128,14 @@ class ProductStateOwner:
             raise KernelError("product_state_owner_invalid", "产品状态Owner身份无效") from None
 
     def require_ready(self, state_root: Path) -> None:
-        """恢复意图未结算时禁止初始化Root/Key/Store；恢复命令只借用原require。"""
+        """恢复意图未结算时禁止初始化Root/Key/Store；恢复命令只借用原require。
+
+        在`require`之上再要求没有未决的整体恢复（锚点里不存在`restore-active.json`）。
+
+        Raises:
+            KernelError: `product_state_owner_invalid`，同`require`；
+                `product_state_restore_pending`，存在未决恢复，须先完成或回退。
+        """
         self.require(state_root)
         if os.path.lexists(state_owner_anchor(self.state_root) / "restore-active.json"):
             raise KernelError(
@@ -111,7 +145,22 @@ class ProductStateOwner:
 
 @contextmanager
 def product_state_owner(state_root: Path) -> Iterator[ProductStateOwner]:
-    """非阻塞持有根外互斥；不创建状态Root、不删除锁文件，退出时由OS释放。"""
+    """非阻塞持有根外互斥；不创建状态Root、不删除锁文件，退出时由OS释放。
+
+    在上下文内，本进程是`state_root`唯一的持有者。锁文件位于`state_owner_anchor`给出的
+    锚点目录里，内容固定为一个零字节；锚点目录与锁文件在首次使用时创建，之后保留。
+
+    Args:
+        state_root: 产品状态目录，可以尚不存在。
+
+    Yields:
+        只在上下文内有效的Owner。
+
+    Raises:
+        KernelError: `product_state_busy`，另一个进程正持有这把锁（不等待）；
+            `product_state_owner_unavailable`，路径、父目录、锚点或锁文件不符合私有与
+            身份要求，或平台不受支持。
+    """
     with ExitStack() as resources:
         try:
             root = _state_address(state_root)

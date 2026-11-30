@@ -22,7 +22,16 @@ async def retry_after_host_stall[T](
     stalled: Callable[[Exception], bool],
     token: CancelToken,
 ) -> T:
-    """`stalled`认定的超时重做`attempt`；其他错误、取消与最后一次超时原样抛出。"""
+    """`stalled`认定的超时重做`attempt`；其他错误、取消与最后一次超时原样抛出。
+
+    Args:
+        attempt: 每次尝试都重新调用的操作；必须可以安全地重复执行。
+        stalled: 判断一个异常是否属于宿主卡顿造成的超时。
+        token: 两次尝试之间的等待受它取消。
+
+    Returns:
+        第一次成功的`attempt`的结果。
+    """
 
     for delay in (*STALL_RETRY_DELAYS_SECONDS, None):
         try:

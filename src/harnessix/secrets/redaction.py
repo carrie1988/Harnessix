@@ -9,12 +9,30 @@ from urllib.parse import quote_from_bytes
 
 from harnessix.domain.errors import KernelError
 
+# 替换受保护值的占位符。
 REDACTION_MARKER = b"[REDACTED]"
+# 短于这个长度的值无法安全脱敏，登记时以secret_redaction_unsafe拒绝。
 MIN_REDACTABLE_SECRET_BYTES = 4
+# 一组值派生出的模式总数上限；流式脱敏对每个位置逐一比较全部模式。
 MAX_REDACTION_PATTERNS = 256
 
 
 def secret_patterns(values: tuple[bytes, ...]) -> tuple[bytes, ...]:
+    """由受保护的值派生出全部匹配模式：原值加上它在输出里常见的编码形式。
+
+    每个值派生：原字节；标准与URL安全的Base64（带与不带填充）；大小写十六进制；百分号编码
+    及其整体转小写的形式；值是合法UTF-8时再加JSON字符串转义形式与shell引用形式。
+
+    Args:
+        values: 受保护的原值。
+
+    Returns:
+        去重后的模式，按长度从长到短排列，保证替换时优先匹配最长的形式。
+
+    Raises:
+        KernelError: `secret_redaction_unsafe`，某个值短于`MIN_REDACTABLE_SECRET_BYTES`，
+            或模式总数超过`MAX_REDACTION_PATTERNS`。
+    """
     patterns: set[bytes] = set()
     for value in values:
         if len(value) < MIN_REDACTABLE_SECRET_BYTES:
@@ -48,7 +66,11 @@ def secret_patterns(values: tuple[bytes, ...]) -> tuple[bytes, ...]:
 
 
 class StreamingSecretRedactor:
-    """保留最长模式窗口，确保跨输出块的Secret不会提前发布。"""
+    """保留最长模式窗口，确保跨输出块的Secret不会提前发布。
+
+    用法：对每个输出块调用`feed`并发出返回值，流结束时调用一次`finish`发出剩余部分。
+    内部最多缓存“最长模式长度减一”个字节；实例有状态，一条输出流用一个，不跨线程共享。
+    """
 
     def __init__(self, values: tuple[bytes, ...]) -> None:
         self._patterns = secret_patterns(values) if values else ()
@@ -57,6 +79,12 @@ class StreamingSecretRedactor:
         self._closed = False
 
     def feed(self, data: bytes) -> bytes:
+        """接收一个输出块，返回此刻可以安全发出的已脱敏字节（可能为空）。
+
+        Raises:
+            KernelError: `secret_redaction_closed`，已经`finish`；`secret_redaction_failed`，
+                `data`不是`bytes`。
+        """
         if self._closed:
             raise KernelError("secret_redaction_closed", "Secret脱敏器已经关闭")
         if type(data) is not bytes:
@@ -67,12 +95,17 @@ class StreamingSecretRedactor:
         return self._drain(final=False)
 
     def finish(self) -> bytes:
+        """结束流并返回缓存里剩余的已脱敏字节；之后不能再`feed`，重复调用返回空。"""
         if self._closed:
             return b""
         self._closed = True
         return self._drain(final=True)
 
     def _drain(self, *, final: bool) -> bytes:
+        """从缓存头部逐字节输出：头部是某个模式时整体换成占位符。
+
+        非结束时只处理到缓存不足一个最长模式为止，剩下的可能是某个模式的开头，留到下一块。
+        """
         output = bytearray()
         while self._buffer and (final or len(self._buffer) >= self._maximum):
             matched = next(
@@ -88,5 +121,6 @@ class StreamingSecretRedactor:
 
 
 def redact_bytes(data: bytes, values: tuple[bytes, ...]) -> bytes:
+    """一次性脱敏一段完整的字节；等价于对`StreamingSecretRedactor`先`feed`再`finish`。"""
     redactor = StreamingSecretRedactor(values)
     return redactor.feed(data) + redactor.finish()

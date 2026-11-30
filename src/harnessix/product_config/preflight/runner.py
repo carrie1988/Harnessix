@@ -34,7 +34,19 @@ from harnessix.sandbox.native_probe import probe_native_sandbox
 
 @dataclass(frozen=True, slots=True)
 class ProductPreflightRequest:
-    """一次离线产品检查所需的全部显式路径、选择和能力要求。"""
+    """一次离线产品检查所需的全部显式路径、选择和能力要求。
+
+    Attributes:
+        mode: `startup`是启动前检查，`doctor`是用户主动诊断；只写入报告，不改变检查内容。
+        config_path: 产品配置文件。
+        action_config_path: Action配置文件；None时使用内置配置。
+        profile_id: 要使用的模型Profile；None时用配置里的默认Profile。
+        workspace: 工作区目录。
+        state_directory: 产品状态目录；只检查位置与权限，不创建。
+        git_executable: Git可执行文件；None时跳过Git检查。
+        require_tui: 是否把TUI依赖当作必备项；无头入口传False。
+        zero_config_actions: 没有Action配置文件时，是否启用零配置的命令工具。
+    """
 
     mode: PreflightMode
     config_path: Path
@@ -58,7 +70,28 @@ def run_product_preflight(
     monotonic_clock: MonotonicClock = time.monotonic,
     sandbox_probe: Callable[[], HostSandboxProbeV2] = probe_native_sandbox,
 ) -> ProductPreflightReport:
-    """执行离线只读检查；预期失败转为稳定Check并继续独立检查。"""
+    """执行离线只读检查；预期失败转为稳定Check并继续独立检查。
+
+    依次检查配置、Action能力和宿主环境，汇总成一份带摘要的报告。报告的`ready`为True当且
+    仅当配置诊断就绪，并且全部`required`检查都通过。报告只含稳定的标识与原因码，工作区
+    以不可逆的指纹表示。
+
+    Args:
+        request: 要检查的路径与选择。
+        dependency_finder: 查找Python依赖是否已安装的函数。
+        environment: 读取Secret的环境映射；None时用进程环境。
+        workspace_probe: 绑定工作区并返回其规范根路径的函数。
+        platform_name: 覆盖宿主平台名。
+        monotonic_clock: 计量各项检查耗时的时钟。
+        sandbox_probe: 探测本机沙箱可用性的函数。
+        （`request`之外的参数都有产品默认值，主要供测试替换。）
+
+    Returns:
+        不可变的检查报告，`report_sha256`绑定其余全部字段。
+
+    Raises:
+        KernelError: `product_tools_platform_unsupported`，宿主平台既不是POSIX也不是Windows。
+    """
 
     platform = native_platform(platform_name)
     recorder = PreflightRecorder(monotonic_clock)

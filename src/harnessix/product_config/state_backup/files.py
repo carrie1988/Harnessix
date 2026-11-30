@@ -18,6 +18,7 @@ from harnessix.session.maintenance_io import MaintenanceIOControl
 
 
 def file_error() -> KernelError:
+    """构造私有文件端口的统一错误（`product_backup_files_invalid`），不说明具体原因。"""
     return KernelError("product_backup_files_invalid", "产品备份文件权限、身份或容量无效")
 
 
@@ -30,6 +31,7 @@ def absolute_address(path: Path) -> Path:
 
 
 def _parts(relative: str) -> tuple[str, ...]:
+    """把树内相对路径拆成各段；空路径、`.`、`..`、反斜杠、冒号和非规范写法一律拒绝。"""
     parts = PurePosixPath(relative).parts
     if (
         not parts
@@ -41,6 +43,7 @@ def _parts(relative: str) -> tuple[str, ...]:
 
 
 def _revision(info: os.stat_result) -> tuple[int, ...]:
+    """文件的身份与修订（设备、inode、权限、大小、链接数、时间戳），用来发现替换或改动。"""
     return (
         info.st_dev,
         info.st_ino,
@@ -53,9 +56,18 @@ def _revision(info: os.stat_result) -> tuple[int, ...]:
 
 
 class PrivateStateTree:
-    """只持有自有私有目录；关闭后才能发布目录，尤其不能遗留Windows共享句柄。"""
+    """只持有自有私有目录；关闭后才能发布目录，尤其不能遗留Windows共享句柄。
+
+    代表一棵打开的私有目录树（状态目录、备份目录或锚点目录）。树内对象一律用相对`path`的
+    POSIX路径指名，每次访问都重新核对树根没有被替换、各级目录与文件仍然私有。实例持有树根
+    的描述符（Windows上是原生句柄）直到`close()`，应作为上下文管理器使用。
+
+    核对不通过时抛出`KernelError`：本模块自己的检查用`product_backup_files_invalid`，POSIX上
+    复用密钥文件校验的部分用`publication_key_unavailable`；系统调用失败时是`OSError`。
+    """
 
     def __init__(self, path: Path) -> None:
+        """打开并核对树根`path`；它必须已存在且是当前用户的私有目录。"""
         self.path = path
         self._resources = ExitStack()
         self._windows: Any = None
@@ -65,6 +77,7 @@ class PrivateStateTree:
         _initialize_tree(self)
 
     def checkpoint(self) -> None:
+        """复核树根仍是打开时的那个目录并保持私有；每次文件操作前后都会调用。"""
         info = self.path.lstat()
         if not stat.S_ISDIR(info.st_mode) or (info.st_dev, info.st_ino) != self._identity:
             raise file_error()
@@ -85,6 +98,7 @@ class PrivateStateTree:
         )
 
     def directory(self, relative: str) -> None:
+        """确保`relative`及其各级父目录存在且私有：缺失的逐级创建，已有的只核对、不改权限。"""
         parts = _parts(relative)
         self.checkpoint()
         if os.name == "posix":
@@ -107,7 +121,19 @@ class PrivateStateTree:
         writable: bool = False,
         metadata_only: bool = False,
     ) -> AbstractContextManager[int]:
-        """原句柄验权及关闭后复核；创建只允许自有新文件，不覆盖原对象。"""
+        """原句柄验权及关闭后复核；创建只允许自有新文件，不覆盖原对象。
+
+        Args:
+            relative: 树内相对路径。
+            create: 新建文件（已存在则失败），缺失的父目录一并创建。
+            writable: 以读写方式打开已有文件。
+            metadata_only: 只观察属性、不读正文（Windows上可与别人的独占句柄并存）；
+                不能与`create`或`writable`同用。
+
+        Returns:
+            上下文管理器，交出文件描述符；退出时再次核对文件未被替换且仍然私有，然后
+            关闭描述符。
+        """
         return _open_private_file(
             self, relative, create=create, writable=writable, metadata_only=metadata_only
         )
@@ -119,10 +145,21 @@ class PrivateStateTree:
         directories: Callable[[str], bool] | None = None,
         transient: Callable[[str], bool] | None = None,
     ) -> tuple[str, ...]:
-        """有界列举受管事实；只容忍已知生命周期文件消失，拒绝其他漂移。"""
+        """有界列举受管事实；只容忍已知生命周期文件消失，拒绝其他漂移。
+
+        Args:
+            control: 期限与取消的检查点。
+            directories: 判断一个子目录是否允许出现；None表示不限制。
+            transient: 判断一个文件是否可以在列举途中消失（例如SQLite的WAL文件）。
+
+        Returns:
+            全部普通文件的树内相对路径，已排序。遇到既非目录也非普通文件的条目、不允许
+            的子目录，或条目数超过上限时失败。
+        """
         return _tree_files(self, control, directories=directories, transient=transient)
 
     def close(self) -> None:
+        """关闭本树持有的全部描述符与句柄；可重复调用。"""
         self._resources.close()
 
     def __enter__(self) -> PrivateStateTree:
@@ -133,7 +170,13 @@ class PrivateStateTree:
 
 
 def create_private_tree(path: Path) -> None:
-    """只在已存在、受信父目录创建自有叶目录；不修复宽权限存量目录。"""
+    """只在已存在、受信父目录创建自有叶目录；不修复宽权限存量目录。
+
+    Raises:
+        FileExistsError: `path`已经存在。
+        OSError: 父目录不受信或创建失败。
+        KernelError: 平台不受支持，或权限、ACL核对失败。
+    """
     if os.name == "posix":
         from harnessix.product_config.state_owner.posix import _trusted_parent
 
@@ -168,6 +211,11 @@ def copy_file(
     relative: str,
     control: MaintenanceIOControl,
 ) -> None:
+    """把`source`树里的一个文件按字节复制成`target`树里的同名新文件，并落盘。
+
+    目标必须不存在。逐块复制并在每块调用检查点；文件超过`MAX_STATE_FILE_BYTES`，或源文件
+    在复制期间被改动时失败。
+    """
     with source.open_file(relative) as reader, target.open_file(relative, create=True) as writer:
         before = os.fstat(reader)
         total = 0
@@ -183,6 +231,7 @@ def copy_file(
 
 
 def write_all(descriptor: int, body: bytes) -> None:
+    """把`body`全部写入描述符，自行处理短写；写不进去时失败。"""
     offset = 0
     while offset < len(body):
         written = os.write(descriptor, body[offset:])
@@ -194,6 +243,7 @@ def write_all(descriptor: int, body: bytes) -> None:
 def file_digest(
     tree: PrivateStateTree, relative: str, control: MaintenanceIOControl
 ) -> tuple[int, str]:
+    """返回文件的字节数与SHA-256（十六进制）；文件超限或在读取期间被改动时失败。"""
     with tree.open_file(relative) as descriptor:
         before = os.fstat(descriptor)
         digest, total = hashlib.sha256(), 0
@@ -221,6 +271,7 @@ def file_revisions(
 
 
 def read_small(tree: PrivateStateTree, relative: str, limit: int) -> bytes:
+    """一次读出一个小文件的全部内容；超过`limit`字节或在读取期间被改动时失败。"""
     with tree.open_file(relative) as descriptor:
         before = os.fstat(descriptor)
         body = os.read(descriptor, limit + 1)
@@ -232,13 +283,22 @@ def read_small(tree: PrivateStateTree, relative: str, limit: int) -> bytes:
 
 
 def write_new(tree: PrivateStateTree, relative: str, body: bytes) -> None:
+    """在树里新建文件、写入`body`并落盘；文件已存在时失败，不覆盖。"""
     with tree.open_file(relative, create=True) as descriptor:
         write_all(descriptor, body)
         os.fsync(descriptor)
 
 
 def publish_tree(source: Path, target: Path) -> None:
-    """平台原生不可覆盖目录Rename；不以exists检查加普通rename替代原子排他发布。"""
+    """平台原生不可覆盖目录Rename；不以exists检查加普通rename替代原子排他发布。
+
+    把`source`原子地改名为`target`；`target`已存在时失败，不会覆盖。对象可以是目录，也可以
+    是单个文件。调用方保证两者在同一个父目录下（Windows上会核对）；POSIX上随后同步父目录。
+
+    Raises:
+        OSError: POSIX上改名失败（包括目标已存在）。
+        KernelError: `product_backup_files_invalid`，Windows上改名或权限核对失败。
+    """
     if os.name == "nt":
         from harnessix.product_config.state_backup.windows import publish_private_object
 
@@ -276,6 +336,10 @@ def publish_tree(source: Path, target: Path) -> None:
 def _posix_directory(
     tree: PrivateStateTree, parts: tuple[str, ...], *, create: bool = False
 ) -> Iterator[int]:
+    """从树根起逐级打开目录并核对每一级私有，交出最末一级的描述符。
+
+    `create`时缺失的层级按0700创建。途中打开的描述符在退出上下文时全部关闭。
+    """
     from harnessix.product_config.session_key.posix import _private, _private_acl
 
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -308,6 +372,12 @@ def _open_private_file(
     writable: bool = False,
     metadata_only: bool = False,
 ) -> Iterator[int]:
+    """`PrivateStateTree.open_file`的实现。
+
+    打开前后各复核一次树根。POSIX上经逐级目录描述符打开、不跟随符号链接，退出前确认
+    描述符与路径仍指向同一个未被改动的文件；Windows上经原生句柄链打开并转成CRT描述符，
+    退出前用原生修订身份做同样的确认。
+    """
     if metadata_only and (create or writable):
         raise ValueError("元数据观察不能创建或修改文件")
     parts = _parts(relative)
@@ -413,6 +483,7 @@ def _tree_files(
     directories: Callable[[str], bool] | None = None,
     transient: Callable[[str], bool] | None = None,
 ) -> tuple[str, ...]:
+    """`PrivateStateTree.files`的实现：迭代遍历整棵树，逐个目录、逐个文件验权。"""
     output: list[str] = []
     pending = [""]
     count = 0
@@ -464,6 +535,7 @@ def _tree_files(
 
 
 def _initialize_tree(tree: PrivateStateTree) -> None:
+    """打开并核对树根，记下它的设备号与inode；失败时释放已经取得的资源。"""
     try:
         if os.name == "posix":
             tree._root_fd = tree._resources.enter_context(_posix_directory(tree, ()))

@@ -1,4 +1,4 @@
-"""Secret解析与脱敏：限定Secret在Workspace路径与环境中的可见范围。"""
+"""Secret解析与脱敏：输出离开受控边界前的泄露检查与结构化脱敏。"""
 
 from __future__ import annotations
 
@@ -9,22 +9,46 @@ from pydantic import BaseModel, JsonValue
 from harnessix.domain.errors import KernelError
 from harnessix.secrets.redaction import REDACTION_MARKER, secret_patterns
 
+# 一次脱敏最多遍历的JSON节点数，以及一次扫描（或单个字符串脱敏后）的字节上限；
+# 超过时拒绝，不做部分检查。
 MAX_GUARD_NODES = 100_000
 MAX_GUARD_BYTES = 16 * 1024 * 1024
 
 
 class SecretLeakGuard:
-    """持久化/模型/日志边界前的Canary防线；命中时阻断发布。"""
+    """持久化/模型/日志边界前的Canary防线；命中时阻断发布。
+
+    构造时由受保护的值派生出匹配模式（原值及其常见编码，见`secret_patterns`）；实例只保存
+    这些模式，不负责清零——传入的值由调用方管理。`values`为空时不做任何匹配。
+    """
 
     def __init__(self, values: tuple[bytes, ...]) -> None:
         self._patterns = secret_patterns(values) if values else ()
 
     def assert_safe(self, value: object) -> None:
+        """断言`value`序列化后不含任何受保护的值。
+
+        Args:
+            value: `bytes`按原样扫描；pydantic模型先转成JSON数据；其余按规范JSON序列化。
+
+        Raises:
+            KernelError: `secret_redaction_failed`，命中了某个模式、值无法序列化，或序列化
+                结果超过`MAX_GUARD_BYTES`。
+        """
         encoded = self._encode(value)
         if any(pattern in encoded for pattern in self._patterns):
             raise KernelError("secret_redaction_failed", "输出仍包含受保护Secret")
 
     def redact_json(self, value: JsonValue) -> JsonValue:
+        """返回`value`的副本，其中字符串里出现的受保护值替换为`[REDACTED]`。
+
+        只替换字符串值；键里出现受保护的值时直接拒绝。替换后再对整体的序列化结果做一次
+        `assert_safe`，仍然命中（例如值以数字形式出现）就拒绝。
+
+        Raises:
+            KernelError: `secret_redaction_failed`，键含受保护的值、结构超过
+                `MAX_GUARD_NODES`或64层深度、结果超过`MAX_GUARD_BYTES`，或替换后仍然命中。
+        """
         nodes = [0]
 
         def visit(item: JsonValue, depth: int) -> JsonValue:

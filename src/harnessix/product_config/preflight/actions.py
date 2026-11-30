@@ -104,6 +104,10 @@ def _load(
     zero_config: bool = False,
     sandbox_probe: Callable[[], HostSandboxProbeV2] = probe_native_sandbox,
 ) -> ProductActionConfigSnapshot | None:
+    """加载Action配置并登记`product_action_config_source`检查；失败时登记原因并返回None。
+
+    没有配置文件且请求了零配置时，使用按本机沙箱探测结果生成的零配置。
+    """
     began = recorder.started()
     try:
         snapshot = (
@@ -170,6 +174,7 @@ def _load_zero_config(
 
 
 def _record_catalog_prerequisite(recorder: PreflightRecorder, code: str) -> None:
+    """前置条件不满足时，把能力目录检查登记为跳过，`code`指明缺的是哪个前置。"""
     recorder.record(
         "product_action_capability_catalog",
         "action",
@@ -182,11 +187,13 @@ def _record_catalog_prerequisite(recorder: PreflightRecorder, code: str) -> None
 
 
 def _capability_check_id(capability_id: str) -> str:
+    """由能力ID派生检查ID：可读部分（至多72个字符）加能力ID的SHA-256前8位以避免重名。"""
     readable = re.sub(r"[^a-z0-9]+", "_", capability_id.casefold()).strip("_")[:72]
     suffix = hashlib.sha256(capability_id.encode("utf-8")).hexdigest()[:8]
     return f"product_action_{readable}_{suffix}"
 
 
+# 能力不可用的原因码 → 修复建议的标识；未列出的原因统一给inspect_action_capability。
 _REMEDIATIONS: Mapping[str, str] = {
     "disabled": "enable_action_capability",
     "platform_not_supported": "use_supported_platform",

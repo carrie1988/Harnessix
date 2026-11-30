@@ -35,6 +35,7 @@ from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenan
 
 @contextmanager
 def _restore_errors() -> Iterator[None]:
+    """把未归类的IO、SQLite与校验异常收敛为`product_restore_invalid`；`KernelError`原样通过。"""
     try:
         yield
     except KernelError:
@@ -58,6 +59,11 @@ def _restore(
     control: MaintenanceIOControl,
     fault: Callable[[str], None],
 ) -> ProductStateRestoreResult:
+    """`restore_product_state`的同步主体。
+
+    同一个`restore_id`已有结果时直接返回它；否则准备候选、写入Journal使计划生效，再按
+    计划完成目录切换。
+    """
     owner.require_ready(owner.state_root)
     prior = read_result(owner, restore_id)
     if prior is not None:
@@ -86,6 +92,10 @@ def _recover(
     control: MaintenanceIOControl,
     fault: Callable[[str], None],
 ) -> ProductStateRestoreResult:
+    """`recover_product_state_restore`的同步主体。
+
+    没有未决恢复时只返回该请求已有的结果；有未决恢复时读出原计划，以`mode`结算。
+    """
     active = os.path.lexists(state_owner_anchor(owner.state_root) / ACTIVE_RESTORE_FILE)
     if not active:
         prior = read_result(owner, restore_id)
@@ -105,7 +115,31 @@ async def restore_product_state(
     budget_seconds: float = 120.0,
     fault: Callable[[str], None] | None = None,
 ) -> ProductStateRestoreResult:
-    """显式替换完整受管Root；原目录保留，取消后先结算唯一原IO线程再释放Owner。"""
+    """显式替换完整受管Root；原目录保留，取消后先结算唯一原IO线程再释放Owner。
+
+    步骤：验真备份并复制成状态目录同级的候选目录 → 在锚点写入恢复计划与活动指针 → 把原
+    状态目录改名保留为`.harnessix-restore-<restore_id>.previous` → 把候选改名为状态目录 →
+    核对新状态 → 写入结果并清除活动指针。写入活动指针之后中断的恢复保持未决，须用
+    `recover_product_state_restore`完成或回退。同一个`restore_id`重复调用只返回原结果。
+
+    Args:
+        state_root: 产品状态目录。
+        backup: 备份目录。
+        restore_id: 调用方生成的请求ID，用于幂等，并派生候选与保留目录的名字。
+        confirm_backup_id: 必须等于备份清单的`backup_id`，确认恢复的是哪一份备份。
+        budget_seconds: 整个操作的期限（秒），大于0且不超过300。
+        fault: 故障注入钩子，仅测试使用。
+
+    Returns:
+        恢复结果；保留的原状态目录不会被删除。
+
+    Raises:
+        KernelError: 常见错误码——`product_restore_confirmation_invalid`、
+            `product_restore_confirmation_mismatch`、`product_restore_id_conflict`、
+            `product_state_busy`、`product_state_restore_pending`、
+            `product_restore_state_changed`、`product_restore_journal_invalid`，以及备份验真
+            的各种错误；未归类的IO或校验失败是`product_restore_invalid`。
+    """
     _require_budget(budget_seconds)
     _require_ids(restore_id, confirm_backup_id)
     with _restore_errors(), product_state_owner(state_root) as owner:
@@ -128,7 +162,26 @@ async def recover_product_state_restore(
     budget_seconds: float = 120.0,
     fault: Callable[[str], None] | None = None,
 ) -> ProductStateRestoreResult:
-    """沿原耐久计划明确继续或回退；已完成请求只返回原结果，不再切换任何目录。"""
+    """沿原耐久计划明确继续或回退；已完成请求只返回原结果，不再切换任何目录。
+
+    Args:
+        state_root: 产品状态目录。
+        confirm_restore_id: 要结算的恢复请求ID，必须等于活动指针指向的那一次。
+        mode: `complete`继续完成恢复，`rollback`回退到恢复前的状态。一旦选择过回退，
+            就不能再改为继续。
+        budget_seconds: 整个操作的期限（秒），大于0且不超过300。
+        fault: 故障注入钩子，仅测试使用。
+
+    Returns:
+        该请求的结果。
+
+    Raises:
+        KernelError: 常见错误码——`product_restore_mode_invalid`、
+            `product_restore_confirmation_invalid`、`product_restore_not_pending`（没有未决
+            恢复，也没有该请求的结果）、`product_restore_rollback_pending`、
+            `product_restore_journal_invalid`、`product_restore_state_changed`、
+            `product_state_busy`；未归类的IO或校验失败是`product_restore_invalid`。
+    """
     _require_budget(budget_seconds)
     _require_ids(confirm_restore_id)
     if type(mode) is not str or mode not in {"complete", "rollback"}:

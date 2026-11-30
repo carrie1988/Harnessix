@@ -58,6 +58,7 @@ from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenan
 
 @contextmanager
 def _backup_errors() -> Iterator[None]:
+    """把未归类的IO、SQLite与校验异常收敛为`product_backup_invalid`；`KernelError`原样通过。"""
     try:
         yield
     except KernelError:
@@ -69,6 +70,10 @@ def _backup_errors() -> Iterator[None]:
 
 
 def _paths(source: PrivateStateTree, control: MaintenanceIOControl) -> tuple[str, ...]:
+    """列出状态树里要备份的受管文件（WAL、锁等临时文件除外），并核对容量与必备数据库。
+
+    树里出现不属于受管集合的文件时失败，不会被悄悄跳过。
+    """
     managed = []
     total = 0
     for path in source.files(
@@ -146,6 +151,11 @@ def _copy_database(
     path: str,
     control: MaintenanceIOControl,
 ) -> None:
+    """用SQLite Backup把一个数据库复制成目标树里的新文件。
+
+    副本切到DELETE日志模式后落盘，因此是不带WAL的单个文件；页数折算的大小超过单文件上限
+    时以`product_backup_limit`中止。
+    """
     with source.open_file(path):
         with target.open_file(path, create=True) as descriptor:
             os.fsync(descriptor)
@@ -176,6 +186,7 @@ def _manifest(
     paths: tuple[str, ...],
     control: MaintenanceIOControl,
 ) -> ProductStateBackupManifest:
+    """先在副本上做完整的只读核验，再逐个文件计算大小与摘要，生成带新`backup_id`的清单。"""
     store_id, key_id = validate_product_state(target, paths, control)
     entries = []
     for path in paths:
@@ -194,6 +205,7 @@ def _manifest(
 
 
 def _destination(owner: ProductStateOwner, destination: Path) -> Path:
+    """规范备份目标的地址，并要求它尚不存在、与状态目录和锚点互不包含。"""
     target = absolute_address(destination)
     root, anchor = owner.state_root, state_owner_anchor(owner.state_root)
     if any(target.is_relative_to(path) or path.is_relative_to(target) for path in (root, anchor)):
@@ -209,6 +221,10 @@ def _backup(
     control: MaintenanceIOControl,
     fault: Callable[[str], None],
 ) -> ProductStateBackupManifest:
+    """`backup_product_state`的同步主体，在维护IO线程里运行。
+
+    副本先建在目标同级的临时目录里；只有核验通过、回执落盘之后才改名为目标。
+    """
     owner.require(owner.state_root)
     target = _destination(owner, destination)
     temporary = target.with_name(f".{target.name}.backup-{uuid4()}")
@@ -290,6 +306,10 @@ def _cleanup_unpublished_candidate(
 
 
 def _verify_current_key(owner: ProductStateOwner, candidate: PrivateStateTree) -> None:
+    """当前状态目录存在时，要求候选树里的密钥与它的密钥完全相同（身份与密钥字节）。
+
+    状态目录已不存在时不比较。两份密钥用完即清零。
+    """
     if not owner.state_root.exists():
         return
     with PrivateStateTree(owner.state_root) as current:
@@ -307,12 +327,27 @@ def _verify_current_key(owner: ProductStateOwner, candidate: PrivateStateTree) -
 
 
 def _require_budget(budget_seconds: float) -> None:
+    """期限必须是大于0且不超过300秒的有限数，否则以`product_backup_budget_invalid`拒绝。"""
     if not math.isfinite(budget_seconds) or not 0 < budget_seconds <= 300:
         raise KernelError("product_backup_budget_invalid", "产品备份期限必须在零至300秒之间")
 
 
 def trusted_backup_manifest(owner: ProductStateOwner, body: bytes) -> ProductStateBackupManifest:
-    """原Manifest字节必须匹配根外回执；Journal不能用重新序列化或自带Key冒充来源。"""
+    """原Manifest字节必须匹配根外回执；Journal不能用重新序列化或自带Key冒充来源。
+
+    Args:
+        owner: 当前状态目录的Owner；回执从它的锚点目录读取。
+        body: 清单文件的原字节；摘要按原字节计算，不能先解析再重新序列化。
+
+    Returns:
+        解析后的清单。
+
+    Raises:
+        KernelError: `product_backup_platform_mismatch`，备份来自另一种平台；
+            `product_backup_untrusted`，锚点里的回执与清单不符。
+        pydantic.ValidationError: 清单或回执不是合法合同。
+        OSError: 回执文件不存在或无法读取。
+    """
     manifest = ProductStateBackupManifest.model_validate_json(body)
     if manifest.platform != os.name:
         raise KernelError("product_backup_platform_mismatch", "备份仅支持原平台同机同用户验真")
@@ -333,7 +368,16 @@ def trusted_backup_manifest(owner: ProductStateOwner, body: bytes) -> ProductSta
 def verify_state_snapshot(
     state: PrivateStateTree, manifest: ProductStateBackupManifest, control: MaintenanceIOControl
 ) -> None:
-    """备份与恢复共用原Schema/MAC/引用核验；副本必须保持原文件集合及版本。"""
+    """备份与恢复共用原Schema/MAC/引用核验；副本必须保持原文件集合及版本。
+
+    核对一棵状态树与清单完全一致：文件集合相同，每个文件的大小与摘要相符，全部Store通过
+    只读核验且密钥身份等于清单记录的身份，核验期间没有文件被改动。
+
+    Raises:
+        KernelError: `product_backup_layout_invalid`，文件集合不同；`product_backup_changed`，
+            文件内容与清单不符或在核验期间变化；`product_backup_key_mismatch`，密钥身份
+            不符；以及只读核验自身的错误（`product_backup_state_invalid`等）。
+    """
     paths = tuple(entry.path for entry in manifest.files)
     if _paths(state, control) != paths:
         raise KernelError("product_backup_layout_invalid", "产品状态与备份清单不匹配")
@@ -353,6 +397,7 @@ def _verify(
     destination: Path,
     control: MaintenanceIOControl,
 ) -> ProductStateBackupManifest:
+    """`verify_product_backup`的同步主体；恢复准备也用它确认备份可信。"""
     owner.require(owner.state_root)
     target = absolute_address(destination)
     with PrivateStateTree(target) as bundle:
@@ -383,7 +428,31 @@ async def backup_product_state(
     budget_seconds: float = 120.0,
     fault: Callable[[str], None] | None = None,
 ) -> ProductStateBackupManifest:
-    """停机捕获完整产品事实；只有原工作线程结算后才能释放根外Owner。"""
+    """停机捕获完整产品事实；只有原工作线程结算后才能释放根外Owner。
+
+    流程：取得状态目录的独占锁 → 给全部数据库加写锁，确认没有活动写入者 → 把受管文件逐个
+    复制到目标同级的临时目录（数据库用SQLite Backup，其余按字节复制）→ 在副本上做完整的
+    只读核验 → 写清单 → 在锚点目录写回执 → 把临时目录不可覆盖地改名为`destination`。
+    失败时清理临时目录与回执；只有改名可能已经提交而无法确认时才保留回执，供之后验真。
+
+    Args:
+        state_root: 产品状态目录。
+        destination: 备份目录；必须尚不存在，且不能与状态目录、锚点或受管Workspace重叠。
+        budget_seconds: 整个操作的期限（秒），大于0且不超过300。
+        fault: 故障注入钩子，仅测试使用。
+
+    Returns:
+        已发布备份的清单。
+
+    Raises:
+        KernelError: 常见错误码——`product_state_busy`（另一个产品进程正在使用状态目录）、
+            `product_state_restore_pending`、`product_backup_not_quiet`（仍有活动写入者或
+            未过期的租约）、`product_backup_exists`、`product_backup_overlap`、
+            `product_backup_workspace_overlap`、`product_backup_limit`、
+            `product_backup_layout_invalid`、`product_backup_changed`、
+            `product_backup_state_invalid`、`product_backup_budget_invalid`、
+            `maintenance_io_timeout`；未归类的IO或校验失败是`product_backup_invalid`。
+    """
     _require_budget(budget_seconds)
     with _backup_errors(), product_state_owner(state_root) as owner:
         owner.require_ready(owner.state_root)
@@ -401,7 +470,28 @@ async def verify_product_backup(
     *,
     budget_seconds: float = 120.0,
 ) -> ProductStateBackupManifest:
-    """原根丢失时仍从独立本机回执验真；不修改备份、当前状态或原证明。"""
+    """原根丢失时仍从独立本机回执验真；不修改备份、当前状态或原证明。
+
+    确认`destination`是`state_root`在本机做出的一份完整备份：清单原字节与锚点里的回执
+    相符，目录内容与清单逐项一致，全部Store通过只读核验；当前状态目录还在时，两边的
+    Session密钥必须相同。
+
+    Args:
+        state_root: 备份所属的产品状态目录（可以已经不存在，但其锚点必须还在）。
+        destination: 备份目录。
+        budget_seconds: 整个操作的期限（秒），大于0且不超过300。
+
+    Returns:
+        通过验真的清单。
+
+    Raises:
+        KernelError: 常见错误码——`product_state_busy`、`product_state_restore_pending`、
+            `product_backup_untrusted`、`product_backup_platform_mismatch`、
+            `product_backup_layout_invalid`、`product_backup_changed`、
+            `product_backup_key_mismatch`、`product_backup_state_invalid`、
+            `product_backup_budget_invalid`、`maintenance_io_timeout`；未归类的IO或校验
+            失败（包括回执文件不存在）是`product_backup_invalid`。
+    """
     _require_budget(budget_seconds)
     with _backup_errors(), product_state_owner(state_root) as owner:
         owner.require_ready(owner.state_root)

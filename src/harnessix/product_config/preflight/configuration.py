@@ -39,6 +39,7 @@ class ConfigurationPreflight:
 
 
 def _read(path: Path, recorder: PreflightRecorder) -> bytes | None:
+    """读取配置文件的原字节并登记`product_config_file`检查；失败时返回None。"""
     began = recorder.started()
     try:
         body = read_product_config_bytes(path)
@@ -74,6 +75,10 @@ def _read(path: Path, recorder: PreflightRecorder) -> bytes | None:
 
 
 def _decode(body: bytes | None, recorder: PreflightRecorder) -> ProductConfigSnapshot | None:
+    """解析配置并登记`product_config_contract`检查；成功时返回带摘要的快照。
+
+    v1配置能被识别，但要求先迁移，记为失败。
+    """
     began = recorder.started()
     if body is None:
         recorder.record(
@@ -134,6 +139,7 @@ def _select(
     profile_id: str | None,
     recorder: PreflightRecorder,
 ) -> ProfileSelection | None:
+    """选择Profile并登记`product_profile_selection`检查；配置不可用时记为跳过。"""
     began = recorder.started()
     if snapshot is None:
         recorder.record(
@@ -192,6 +198,10 @@ def _provider_check(
     failure_code: str,
     remediation_id: str,
 ) -> None:
+    """把配置诊断里属于`scopes`的各项汇总成一项检查。
+
+    至少有一项且全部通过才算通过；没有诊断结果时记为跳过，诊断自身出错时记为内部失败。
+    """
     began = recorder.started()
     if internal_failure:
         recorder.record(
@@ -257,6 +267,7 @@ def _self_hosted_key_check(
     selection: ProfileSelection | None,
     environment: Mapping[str, str] | None,
 ) -> None:
+    """登记自托管端点占位Key的长度检查；配置、Profile或Secret不可用时记为跳过。"""
     check_id = "product_self_hosted_key_length"
     remediation_id = "use_long_self_hosted_key"
     began = recorder.started()
@@ -295,7 +306,13 @@ def inspect_configuration(
     environment: Mapping[str, str] | None,
     recorder: PreflightRecorder,
 ) -> ConfigurationPreflight:
-    """检查配置读取、合同、Profile和Provider运行前依赖。"""
+    """检查配置读取、合同、Profile和Provider运行前依赖。
+
+    各项结果登记到`recorder`；前一步失败时，依赖它的后续检查记为跳过而不是中止。
+
+    Returns:
+        解析出的配置快照与配置诊断报告；对应步骤没有成功时为None。
+    """
 
     snapshot = _decode(_read(path, recorder), recorder)
     selection = _select(snapshot, profile_id, recorder)
