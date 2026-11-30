@@ -1,5 +1,26 @@
 # 更新记录
 
+## 未发布：代码结构整理
+
+终端产品、`harnessix exec`、`agent-server` 和 SDK 的使用方式不变；本节只涉及评测命令和直接导入内部模块的代码。
+
+### 移除
+
+- `harnessix coding-eval-campaign` 和 `harnessix coding-eval-suite` 两个评测子命令已删除，按未知命令退出（退出码 2）。
+  真实模型的质量评测改用安装包之外的 Harbor 集成。
+- 安装包不再包含评测代码（`harnessix.evals`）。工程任务包与离线评测套件移到仓库的 `packages/harnessix-evals`，
+  只在开发与 CI 中使用。
+- 删除从未接入产品的功能：Git 交付、Hook、候选项、受管副本补丁及其整组 Diff、选择性开放的实验开关。
+  它们保存在标签 `archive/parked-features-b62`。
+
+### 面向直接导入内部模块的代码
+
+以下模块换了位置，没有保留旧路径：
+- 错误、取消令牌、ID、用量与计费观测：`harnessix.agent.*` → `harnessix.domain.*`；
+- 线程模型与归约器：`harnessix.agent.{models,reducer,approvals,lifecycle,...}` → `harnessix.thread.*`；
+- 规范摘要函数 `digest`：`harnessix.tools.workspace` → `harnessix.domain.digests`；
+- `product_config` 的 Session 密钥、状态目录锁、停机备份、整体恢复、启动前检查进入同名子包。
+
 ## 0.10.0b63（2026-11-29）
 
 ### 修复
