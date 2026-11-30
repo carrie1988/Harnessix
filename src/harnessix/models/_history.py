@@ -46,17 +46,37 @@ class InvalidModelRequest(ValueError):
 
 # 目录拒绝的调用回放给模型时使用的工具名；与它同名的真实工具总是加摘要后缀，不会混淆。
 REJECTED_TOOL_SENTINEL = "harnessix_rejected_tool_v1"
-# 线上工具名的长度上限，以及名称冲突时附加的摘要十六进制位数。
+# 线上工具名的长度上限，单位字符；服务限制工具名的字符与长度，别名因此只用`[A-Za-z0-9_-]`且不超过
+# 64 个字符。
 _WIRE_NAME_LIMIT = 64
+# 名称冲突时附加的SHA-256摘要十六进制位数（8 位，即 32 比特）。
 _SUFFIX_HEX_DIGITS = 8
 
 
 def _readable(name: str, limit: int) -> str:
+    """把工具名中`[A-Za-z0-9_-]`以外的字符逐个换成下划线，再截到`limit`个字符。
+
+    Args:
+        name: 原工具名。
+        limit: 结果的最大字符数。
+
+    Returns:
+        可读片段；原名为空时为`tool`。
+    """
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)[:limit] or "tool"
 
 
 def _suffixed(name: str) -> str:
-    """可读片段加原名精确UTF-8字节摘要的前8位；摘要不做Unicode规范化。"""
+    """可读片段加原名精确UTF-8字节摘要的前8位；摘要不做Unicode规范化。
+
+    结果形如`<可读片段>_<8位十六进制>`，可读片段截到 64 − 8 − 1 = 55 个字符，总长不超过 64。
+
+    Args:
+        name: 原工具名。
+
+    Returns:
+        带摘要后缀的线上别名。
+    """
     stem = _readable(name, _WIRE_NAME_LIMIT - _SUFFIX_HEX_DIGITS - 1)
     return f"{stem}_{hashlib.sha256(name.encode()).hexdigest()[:_SUFFIX_HEX_DIGITS]}"
 
@@ -67,6 +87,12 @@ def tool_alias(name: str) -> str:
     合法原名不变，其余字符逐个替换为下划线并截到64字符；模型照着工具名即可写对，
     不必抄写摘要。不同原名可能得到同一别名，目录内的一一对应由tool_aliases保证。
     拒绝哨兵只表达历史，别名与它相同的工具恒加后缀。
+
+    Args:
+        name: 原工具名。
+
+    Returns:
+        线上别名；与`REJECTED_TOOL_SENTINEL`相同时为带摘要后缀的形式。
     """
     alias = _readable(name, _WIRE_NAME_LIMIT)
     return _suffixed(name) if alias == REJECTED_TOOL_SENTINEL else alias
@@ -77,6 +103,12 @@ def tool_aliases(names: Iterable[str]) -> dict[str, str]:
 
     可读别名互不相同时直接使用；多个原名替换后相同时，本身就是该别名的合法原名保留它，
     其余加摘要后缀。加后缀后仍相同的目录由调用方整体拒绝。
+
+    Args:
+        names: 一份目录内的原工具名；重复的名字只算一次。
+
+    Returns:
+        原名到线上别名的映射。
     """
     readable = {name: tool_alias(name) for name in names}
     shared = {alias for alias, count in Counter(readable.values()).items() if count > 1}
@@ -87,12 +119,30 @@ def tool_aliases(names: Iterable[str]) -> dict[str, str]:
 
 
 def wire_aliases(request: ModelRequest) -> dict[str, str]:
-    """本次请求线上目录的原名到别名映射；工具定义、强制选择与历史投影共用。"""
+    """本次请求线上目录的原名到别名映射；工具定义、强制选择与历史投影共用。
+
+    Args:
+        request: 本次模型请求；目录取`request.wire_tools`。
+
+    Returns:
+        原名到线上别名的映射。
+    """
     return tool_aliases(definition.name for definition in request.wire_tools)
 
 
 def wire_directory(request: ModelRequest) -> dict[str, str]:
-    """本次线上目录的别名到原名反向映射，顺序同目录；名称、Schema或别名冲突时整体拒绝。"""
+    """本次线上目录的别名到原名反向映射，顺序同目录；名称、Schema或别名冲突时整体拒绝。
+
+    Args:
+        request: 本次模型请求；目录取`request.wire_tools`。
+
+    Returns:
+        线上别名到原工具名的映射，按目录顺序；流解析用它把模型给出的名称还原为原名。
+
+    Raises:
+        InvalidModelRequest: 某个工具名为空或超过 256 个字符、两个工具得到同一别名，或输入
+            Schema的`type`不是`object`。
+    """
     aliases = wire_aliases(request)
     names: dict[str, str] = {}
     for definition in request.wire_tools:
@@ -145,7 +195,15 @@ def require_tool_support(request: ModelRequest, *, supports_tool_calls: bool) ->
 
 
 def _history_alias(tool: str, aliases: Mapping[str, str]) -> str:
-    """历史调用沿用本次目录的别名；目录外的旧工具若与目录别名相同则加后缀，不让旧调用看似指向当前工具。"""
+    """历史调用沿用本次目录的别名；目录外的旧工具若与目录别名相同则加后缀，不让旧调用看似指向当前工具。
+
+    Args:
+        tool: 历史调用记录的原工具名。
+        aliases: 本次线上目录的原名到别名映射。
+
+    Returns:
+        这次历史调用在线上消息里使用的工具名。
+    """
     alias = aliases.get(tool)
     if alias is None:
         alias = tool_alias(tool)
@@ -157,7 +215,15 @@ def _history_alias(tool: str, aliases: Mapping[str, str]) -> str:
 def current_tool_catalog_instruction(request: ModelRequest, aliases: Iterable[str]) -> str | None:
     """仅用本次广告别名澄清历史边界，不复制历史名称、参数或执行权限。
 
-    说明已随历史持久化时（notes_in_history）不逐请求附加。
+    说明已随历史持久化时（notes_in_history）不逐请求附加。历史里没有任何工具调用或目录拒绝时也
+    不附加：没有旧调用需要与当前目录区分。
+
+    Args:
+        request: 本次模型请求。
+        aliases: 本步可执行工具的线上别名，按目录顺序（`callable_aliases`的结果）。
+
+    Returns:
+        英文的目录说明文本（发给模型，内容必须逐字节稳定）；不需要附加时为None。
     """
     if request.notes_in_history or not any(
         isinstance(item.content, ToolCallContent | ToolCallRejectionContent)
@@ -187,6 +253,16 @@ def tool_catalog_update(
     """持久目录说明的正文：自这一条起生效，直到更新的一条替换它。
 
     names是本步可执行工具的原名，只以线上别名出现；不复制历史名称、参数或执行权限。
+    `agent.request_notes`在`notes_in_history`模式下把它写成历史Item。
+
+    Args:
+        names: 本步可执行工具的原名，按目录顺序。
+        tool_choice: 本步的工具选择。
+        forced_tool: 必须调用的工具原名；None表示不强制。
+        notice: 目录受限的原因与解锁条件；None表示没有。
+
+    Returns:
+        英文的目录说明正文。
     """
     callable_names = tuple(names)
     # 与请求映射同一套别名规则（替换后相同的名字加后缀），说明里的名字才与模型看到的工具名一致。
@@ -207,7 +283,20 @@ def _catalog_rules(
     forced_alias: str | None,
     notice: str | None,
 ) -> str:
-    """两种目录说明共用的后半段：拒绝标记、受限原因与选择约束；强制工具以线上别名给出。"""
+    """两种目录说明共用的后半段：拒绝标记、受限原因与选择约束；强制工具以线上别名给出。
+
+    依次写出：拒绝哨兵不是可调用工具；目录为空时说明没有可调用工具；有受限原因时附上原因；最后按
+    强制、`required`、`auto`三种情况之一写出工具选择约束（强制优先）。
+
+    Args:
+        current: 本步可执行工具的线上别名。
+        tool_choice: 本步的工具选择。
+        forced_alias: 必须调用的工具的线上别名；None表示不强制。
+        notice: 目录受限的原因；None表示没有。
+
+    Returns:
+        英文的说明文本。
+    """
     note = "harnessix_rejected_tool_v1 is a history-only rejection sentinel, not a callable tool. "
     if not current:
         note += "No tools are callable. "
@@ -233,6 +322,18 @@ def budget_instruction(request: ModelRequest) -> str | None:
     """宿主账本的当前事实，不替代 Runtime 的预算准入或实际用量核验。
 
     预算关口已随历史持久化时（notes_in_history）不逐请求附加。
+
+    说明由三段组成：
+    1. 总是给出剩余Token = max(0, `Budget.max_tokens` − 已记账的输入加输出Token)，以及剩余模型调用
+       次数（`remaining_calls`；没有时为 max(0, `Budget.max_steps` − `step` + 1)）；
+    2. `input_tokens_upper_bound`不为None时，给出本次请求的保守输入上界；
+    3. `affordable_requests`不为None时，给出按上一请求大小估算还能负担的请求数。
+
+    Args:
+        request: 本次模型请求。
+
+    Returns:
+        英文的预算说明（发给模型）；`consumed_usage`为None或`notes_in_history`为真时为None。
     """
     if request.consumed_usage is None or request.notes_in_history:
         return None
@@ -268,6 +369,17 @@ def _public_result(content: ToolResultContent, rejection: RejectionReason | None
     """工具结果发给模型的公开字段；目录拒绝的固定结果只把说明换成给模型的英文反馈。
 
     持久结果、回放校验与界面不变；反馈由拒绝原因唯一确定，不随当前目录变化，历史前缀保持稳定。
+
+    Args:
+        content: 工具结果。
+        rejection: 这次调用的目录拒绝原因；None表示是真实调用的结果。
+
+    Returns:
+        只含`outcome`、`output`、`error`、`diff_artifact`的JSON字典；拒绝结果的`error.message`
+        换成`rejection_feedback`给出的英文反馈。
+
+    Raises:
+        InvalidModelRequest: 拒绝结果不符合固定合同（`require_rejection_result`拒绝）。
     """
     fields = {"outcome", "output", "error", "diff_artifact"}
     if rejection is None:
@@ -320,24 +432,40 @@ class _MessageBuilder:
     def __init__(
         self, aliases: dict[str, str], tool_result_format: Literal["json", "text"]
     ) -> None:
-        """Args:
-        aliases: 本次线上目录的原名到别名映射，用于历史调用的名称。
-        tool_result_format: 工具结果正文的格式。
+        """建立空的转换状态。
+
+        Args:
+            aliases: 本次线上目录的原名到别名映射，用于历史调用的名称。
+            tool_result_format: 工具结果正文的格式：`json`为规范JSON，`text`为紧凑文本
+                （`tool_result_text`）。
         """
         self._aliases = aliases
         self._encode_result = tool_result_text if tool_result_format == "text" else encode_json
+        # 已完成的消息，按历史顺序。
         self._messages: list[dict[str, Any]] = []
+        # 正在累积的助手消息（连续的助手文本与工具调用合并进这一条）；None表示当前没有。
         self._assistant: dict[str, Any] | None = None
+        # 已出现调用、还没有配对结果的调用ID。
         self._pending_call_ids: set[UUID] = set()
+        # 目录拒绝的调用ID到拒绝原因；它们的结果换成固定的英文反馈。
         self._rejections: dict[UUID, RejectionReason] = {}
+        # 历史里出现过的全部调用ID，用于拒绝重复的调用身份。
         self._seen_call_ids: set[UUID] = set()
+        # 为真表示正处在一组工具结果之中：在全部调用配对之前不能插入其他消息。
         self._is_taking_results = False
 
     def add(self, item: Item) -> None:
         """按Item类型转换下一条历史Item。
 
+        工具结果交给`_add_result`；其他Item先检查没有打断未配对完的结果组，然后：用户消息要求之前的
+        调用都已配对并结束当前助手消息；助手文本并入当前助手消息；工具调用与目录拒绝交给`_add_call`。
+
         Args:
             item: 下一条历史Item。
+
+        Raises:
+            InvalidModelRequest: Item未完成、打断了结果组、用户消息前有未配对的调用、Item类型不受
+                支持，或`_add_result`、`_add_call`拒绝。
         """
         if item.status != ItemStatus.COMPLETED:
             raise InvalidModelRequest("History 含未完成 Item")
@@ -365,6 +493,9 @@ class _MessageBuilder:
 
         Returns:
             完整的消息列表。
+
+        Raises:
+            InvalidModelRequest: 还有调用没有结果，或历史转换后没有任何消息。
         """
         if self._pending_call_ids:
             raise InvalidModelRequest("工具调用缺少结果")
@@ -378,6 +509,9 @@ class _MessageBuilder:
 
         Args:
             content: 工具结果内容。
+
+        Raises:
+            InvalidModelRequest: 结果没有对应的未配对调用，或拒绝结果不符合固定合同。
         """
         if content.call_id not in self._pending_call_ids:
             raise InvalidModelRequest("工具结果缺少唯一配对调用")
@@ -398,6 +532,9 @@ class _MessageBuilder:
 
         Args:
             content: 工具调用或目录拒绝内容。
+
+        Raises:
+            InvalidModelRequest: 调用ID在历史里已经出现过。
         """
         if content.call_id in self._seen_call_ids:
             raise InvalidModelRequest("工具调用身份重复")
