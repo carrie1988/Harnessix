@@ -25,8 +25,9 @@ from harnessix.context.compaction_runtime_contracts import (
 )
 from harnessix.thread.models import Thread
 
-# 主动压缩被跳过（规划不成立或摘要被截断）后，历史再增长四分之一才重试。校准后的触发点留出同样的
-# 余量：重试发生时请求仍在输入上限之内，一次失败的压缩不会让Turn因超出输入上限而终止。
+# 主动压缩被跳过（规划不成立、摘要写得太长等，见`model_history_runtime.PROACTIVE_SKIPPABLE`）后，
+# 历史再增长四分之一才重试。校准后的触发点留出同样的余量：重试发生时请求仍在输入上限之内，一次失败的
+# 压缩不会让Turn因超出输入上限而终止。
 # 取值是一个比例`(分子, 分母)` = `(5, 4)`，即“历史达到跳过时的 5/4 倍才重试”；
 # `model_history_runtime.compaction_backed_off`与本模块的`_trigger_ceiling_utf8_bytes`共用这一比例。
 SKIPPED_COMPACTION_GROWTH = (5, 4)
@@ -198,7 +199,7 @@ def calibrated_limit(window: CompactionTokenWindow | None, thread: Thread) -> in
     return observation.input_limit_utf8_bytes(window)
 
 
-def backoff_ceiling(window: CompactionTokenWindow | None, thread: Thread) -> int | None:
+def backoff_ceiling_utf8_bytes(window: CompactionTokenWindow | None, thread: Thread) -> int | None:
     """计算退避的历史上限：跳过压缩后的退避只在这个历史字节数以下生效。
 
     取值与触发点的上限相同：历史再增长四分之一仍在输入上限之内。跳过发生的位置可能远高于
@@ -218,7 +219,7 @@ def backoff_ceiling(window: CompactionTokenWindow | None, thread: Thread) -> int
     return _trigger_ceiling_utf8_bytes(observation, window)
 
 
-def relaxed_target_limit(config: CompactionRuntimeConfig) -> int:
+def relaxed_target_limit_utf8_bytes(config: CompactionRuntimeConfig) -> int:
     """计算压缩目标允许放宽到的上限：近期完整组超过压缩目标时，目标最多放宽到目标与触发点的中点。
 
     公式：放宽上限 = (`target_history_tokens` + `trigger_history_tokens`) ÷ 2，向下取整。

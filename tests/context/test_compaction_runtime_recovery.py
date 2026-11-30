@@ -153,7 +153,7 @@ async def test_window_activation_transaction_crash_recovers_exactly_once(
             compaction_id=identity,
             summary=summary(prepared),
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ),
     )
     record = source.turns[-1].compactions[-1]

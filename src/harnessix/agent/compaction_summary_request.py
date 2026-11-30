@@ -10,7 +10,8 @@
 
 两种形态的压缩计划、摘要来源摘要值、预留、校验与激活完全相同；只有发给模型的请求不同。
 
-写短的摘要请求（ADR 0182）：本Turn有摘要被输出上限截断之后，两种形态都在原说明后写明输出容量并要求
+写短的摘要请求（ADR 0182第2版）：本Turn有摘要写得太长之后（被输出上限截断，或正文、完整投影的UTF-8
+字节数超过字节预留，见`model_history_runtime.SUMMARY_TOO_LONG`），两种形态都在原说明后写明输出容量并要求
 写短（`concise_summary_text`）；预算压力压缩的指令本来就写明容量，不变。
 
 本模块只按给定的参数构造请求，不读取Session、不准备Context、不调用Provider；选择形态、准备共用
@@ -21,7 +22,7 @@ from __future__ import annotations
 
 from uuid import uuid5
 
-from harnessix.agent.model_input_budget import estimate_model_input_tokens
+from harnessix.agent.model_input_budget import model_input_token_upper_bound
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.turn_budget_compaction import (
     summary_request_item,
@@ -47,25 +48,27 @@ SHARED_PREFIX_SUMMARY_NOTE = (
 )
 
 
-def concise_summary_text(base: str, capacity: int) -> str:
-    """在原说明后写明输出容量并要求写短：摘要被截断过的Turn使用（ADR 0182）。
+def concise_summary_text(base: str, capacity_tokens: int) -> str:
+    """在原说明后写明输出容量并要求写短：本Turn有摘要写得太长过时使用（ADR 0182第2版）。
 
+    “写得太长”指摘要被输出上限截断，或摘要超过字节预留（`model_history_runtime.SUMMARY_TOO_LONG`）。
     共用前缀的说明本身不提容量，模型无从知道写多少会被截断；这段文字告诉模型上一份摘要已作废、
-    本次的容量，以及写到容量一半以内并正常结束。
+    本次的容量，以及写到容量一半以内并正常结束。上一份摘要是因为超过字节预留而作废时，这段文字
+    仍说它在输出上限处被截断：ADR 0182第2版决定发给模型的文字不变。
 
     Args:
         base: 原说明：独立请求的摘要指令，或共用前缀末尾的`SHARED_PREFIX_SUMMARY_NOTE`。
-        capacity: 这次请求实际允许的输出Token数（Provider 口径），大于 0。
+        capacity_tokens: 这次请求实际允许的输出Token数（Provider报告的Token口径），大于 0。
 
     Returns:
-        原说明后接一段固定英文；其中写明的建议长度是`max(1, capacity // 2)`个 Token。
+        原说明后接一段固定英文；其中写明的建议长度是`max(1, capacity_tokens // 2)`个 Token。
     """
     return (
         f"{base} An earlier summary in this task was cut off at the output limit and discarded. "
-        f"Output capacity: at most {capacity} tokens; write no more than about "
-        f"{max(1, capacity // 2)} and finish normally. Keep the three sections as compact factual "
-        "phrases with exact identifiers, observed outcomes and failed approaches; omit copied "
-        "source code, repeated logs and narrative."
+        f"Output capacity: at most {capacity_tokens} tokens; write no more than about "
+        f"{max(1, capacity_tokens // 2)} and finish normally. Keep the three sections as compact "
+        "factual phrases with exact identifiers, observed outcomes and failed approaches; omit "
+        "copied source code, repeated logs and narrative."
     )
 
 
@@ -75,7 +78,7 @@ def independent_summary_request(
     planned: PreparedCompaction,
     model_step: int,
     *,
-    capacity: int,
+    capacity_tokens: int,
     summary_instructions: str,
     concise: bool = False,
 ) -> ModelRequest:
@@ -86,9 +89,11 @@ def independent_summary_request(
         turn: 当前Turn；剩余Token预算由它的预算与已用量得出。
         planned: 本次压缩的规划结果，摘要来源取自其中。
         model_step: 摘要之后将要发起的主模型步骤号。
-        capacity: 摘要输出的Token上限（压缩配置的`max_summary_output_tokens`）。
+        capacity_tokens: 摘要输出的Token上限（压缩配置的`max_summary_output_tokens`，Provider的
+            Token数）。
         summary_instructions: 摘要指令。
-        concise: 本Turn有摘要被截断过，指令写明容量并要求写短（ADR 0182）。
+        concise: 本Turn有摘要被输出上限截断或超过字节预留过，指令写明容量并要求写短
+            （ADR 0182第2版）。
 
     Returns:
         可直接交给摘要Provider的请求；输出上限取容量与剩余预算中较小的一个。
@@ -100,17 +105,19 @@ def independent_summary_request(
     remaining_turn_tokens = turn.budget.max_tokens - turn.usage.total_tokens
     source_item = summary_request_item(planned)
     instructions = (
-        concise_summary_text(summary_instructions, capacity) if concise else summary_instructions
+        concise_summary_text(summary_instructions, capacity_tokens)
+        if concise
+        else summary_instructions
     )
     # 输入 Token 上界：不传`turn`，所以就是请求文本的 UTF-8 字节数（见`agent.model_input_budget`）。
     # 一个 Token 至少对应一个 UTF-8 字节，所以直接从Provider口径的剩余预算中扣除是保守的。
-    input_token_upper_bound = estimate_model_input_tokens((source_item,), (), instructions)
+    input_token_upper_bound = model_input_token_upper_bound((source_item,), (), instructions)
     # 本次请求允许的输出Token数：剩余预算扣除输入上界后的余量，不超过配置的摘要容量。
-    allowed_output_tokens = min(remaining_turn_tokens - input_token_upper_bound, capacity)
+    allowed_output_tokens = min(remaining_turn_tokens - input_token_upper_bound, capacity_tokens)
     if allowed_output_tokens <= 0:
         raise KernelError("budget_exceeded", "摘要请求的保守输入与最小输出超过剩余Token预算")
-    if concise and allowed_output_tokens < capacity:
-        # 剩余预算压低了实际上限时写实际数字；数字不比原来长，上面的输入估算仍然成立。
+    if concise and allowed_output_tokens < capacity_tokens:
+        # 剩余预算压低了实际上限时写实际数字；数字不比原来长，上面算出的输入 Token 上界仍然成立。
         instructions = concise_summary_text(summary_instructions, allowed_output_tokens)
     return ModelRequest(
         thread_id=thread.thread_id,
@@ -148,7 +155,7 @@ def summary_tool_call_error(
 
 
 def shared_prefix_note_item(
-    planned: PreparedCompaction, concise_capacity: int | None = None
+    planned: PreparedCompaction, concise_capacity_tokens: int | None = None
 ) -> Item:
     """构造共用前缀请求末尾的宿主说明Item。
 
@@ -157,15 +164,15 @@ def shared_prefix_note_item(
 
     Args:
         planned: 已规划的压缩，取其中的压缩身份。
-        concise_capacity: 写短请求的输出容量（Provider 口径的输出 Token 数）；None表示不要求写短，
-            正文就是`SHARED_PREFIX_SUMMARY_NOTE`。
+        concise_capacity_tokens: 写短请求的输出容量（Provider 口径的输出 Token 数）；None表示
+            不要求写短，正文就是`SHARED_PREFIX_SUMMARY_NOTE`。
 
     Returns:
         状态为`COMPLETED`的`user_message` Item。
     """
     text = SHARED_PREFIX_SUMMARY_NOTE
-    if concise_capacity is not None:
-        text = concise_summary_text(text, concise_capacity)
+    if concise_capacity_tokens is not None:
+        text = concise_summary_text(text, concise_capacity_tokens)
     return Item(
         item_id=uuid5(planned.plan.compaction_id, "harnessix.compaction-request/shared-prefix"),
         status=ItemStatus.COMPLETED,
@@ -181,7 +188,7 @@ def shared_prefix_summary_request(
     *,
     selection: ModelToolSelection,
     instructions: str | None,
-    capacity: int,
+    capacity_tokens: int,
     concise: bool,
     notes_in_history: bool,
 ) -> ModelRequest | None:
@@ -194,8 +201,10 @@ def shared_prefix_summary_request(
         model_step: 摘要之后将要发起的主模型步骤号。
         selection: 本步视图选出的工具；只作为线上目录出现，本步一律不可执行。
         instructions: 与下一次主请求相同的Context准备得到的系统指令；未配置Context端口时为None。
-        capacity: 摘要输出的Token上限。
-        concise: 本Turn有摘要被截断过，末尾说明写明容量并要求写短（ADR 0182）。
+        capacity_tokens: 摘要输出的Token上限（压缩配置的`max_summary_output_tokens`，Provider的
+            Token数）。
+        concise: 本Turn有摘要被输出上限截断或超过字节预留过，末尾说明写明容量并要求写短
+            （ADR 0182第2版）。
         notes_in_history: 宿主说明是否已落为历史Item（与主请求保持一致）。
 
     Returns:
@@ -204,20 +213,20 @@ def shared_prefix_summary_request(
         不大于 0 时返回None。
     """
     earlier = planned.model_history.history
-    history = (*earlier, shared_prefix_note_item(planned, capacity if concise else None))
+    history = (*earlier, shared_prefix_note_item(planned, capacity_tokens if concise else None))
     # 线上工具与主请求相同：本步视图选出的工具；本步一律不可执行。
     catalog = selection.tools
     # 输入 Token 上界：不传`turn`，所以就是请求文本的 UTF-8 字节数（见`agent.model_input_budget`），
     # 作为真实输入 Token 数的保守上界从剩余预算中扣除。
-    input_token_upper_bound = estimate_model_input_tokens(history, catalog, instructions)
+    input_token_upper_bound = model_input_token_upper_bound(history, catalog, instructions)
     # 本次请求允许的输出Token数：剩余累计预算扣除输入上界后的余量，不超过配置的摘要容量。
     allowed_output_tokens = min(
-        turn.budget.max_tokens - turn.usage.total_tokens - input_token_upper_bound, capacity
+        turn.budget.max_tokens - turn.usage.total_tokens - input_token_upper_bound, capacity_tokens
     )
     if allowed_output_tokens <= 0:
         return None
-    if concise and allowed_output_tokens < capacity:
-        # 剩余预算压低了实际上限时写实际数字；数字不比原来长，上面的输入估算仍然成立。
+    if concise and allowed_output_tokens < capacity_tokens:
+        # 剩余预算压低了实际上限时写实际数字；数字不比原来长，上面算出的输入 Token 上界仍然成立。
         history = (*earlier, shared_prefix_note_item(planned, allowed_output_tokens))
     return ModelRequest(
         thread_id=thread.thread_id,

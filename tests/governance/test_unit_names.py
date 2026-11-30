@@ -10,9 +10,8 @@
 
 已知的例外逐条登记，只减不增：新增错配、或登记的例外已经不存在，都会失败。
 
-- `KEPT_CONTRACT_FIELDS`：持久或公开的合同字段，按产品负责人的决定 D1 暂不改名（字段注释已写明
-  真实单位，改名留给带版本号的格式变更）。登记的是“在哪个文件里把字节数写进这个字段”。
-- `DEFERRED_RENAMES`：文件正被另一条分支修改，局部变量的改名推迟到那条分支合并之后。
+`KEPT_CONTRACT_FIELDS`：持久或公开的合同字段，按产品负责人的决定 D1 暂不改名（字段注释已写明
+真实单位，改名留给带版本号的格式变更）。登记的是“在哪个文件里把字节数写进这个字段”。
 """
 
 from __future__ import annotations
@@ -71,14 +70,26 @@ KEPT_CONTRACT_FIELDS: dict[tuple[str, str], str] = {
         "src/harnessix/product_config/context_budget.py",
         "trigger_history_tokens",
     ): "CompactionRuntimeConfig 字段，spec compaction-runtime-v1 与公开 API，D1",
-}
-
-# (源文件, 局部变量名): 推迟改名的原因。
-DEFERRED_RENAMES: dict[tuple[str, str], str] = {
     (
         "src/harnessix/context/compaction.py",
-        "summary_tokens",
-    ): "局部变量存 UTF-8 字节数；文件正被 V1/V5 修复分支修改，合并后改为 summary_utf8_bytes",
+        "source_history_tokens",
+    ): "CompactionPlan 字段，随 CompactionPlanned 写入 sessions.db 与 spec，D1",
+    (
+        "src/harnessix/context/compaction.py",
+        "retained_history_tokens",
+    ): "CompactionPlan 字段，随 CompactionPlanned 写入 sessions.db 与 spec，D1",
+    (
+        "src/harnessix/context/compaction.py",
+        "summary_input_tokens",
+    ): "CompactionPlan 字段，随 CompactionPlanned 写入 sessions.db 与 spec，D1",
+    (
+        "src/harnessix/context/compaction_window.py",
+        "history_tokens",
+    ): "CompactionWindow 字段，随 CompactionWindowActivated 写入 sessions.db 与 spec，D1",
+    (
+        "src/harnessix/agent/compaction_runner.py",
+        "candidate_history_tokens",
+    ): "CompactionSummarized 事件字段，写入 sessions.db 与 spec，D1",
 }
 
 
@@ -119,7 +130,7 @@ def test_repository_sources_have_no_unlisted_unit_mismatches() -> None:
     found = {
         (item.path, item.target) for item in checker.find_mismatches(list(checker.DEFAULT_ROOTS))
     }
-    listed = set(KEPT_CONTRACT_FIELDS) | set(DEFERRED_RENAMES)
+    listed = set(KEPT_CONTRACT_FIELDS)
 
     new = sorted(found - listed)
     stale = sorted(listed - found)
@@ -127,9 +138,8 @@ def test_repository_sources_have_no_unlisted_unit_mismatches() -> None:
     assert stale == [], "登记的例外已经不存在，请从允许清单中删除"
 
 
-def test_allow_lists_do_not_overlap_and_give_reasons() -> None:
-    assert not set(KEPT_CONTRACT_FIELDS) & set(DEFERRED_RENAMES)
-    for reason in [*KEPT_CONTRACT_FIELDS.values(), *DEFERRED_RENAMES.values()]:
+def test_allow_list_gives_reasons() -> None:
+    for reason in KEPT_CONTRACT_FIELDS.values():
         assert reason.strip()
 
 

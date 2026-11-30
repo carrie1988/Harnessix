@@ -156,7 +156,8 @@ def build_compaction_window(
         model_step=record.plan.model_step,
         history_item_ids=tuple(item.item_id for item in candidate.history),
         history_sha256=candidate.history_sha256,
-        history_tokens=candidate.history_tokens,
+        # 持久字段沿用旧名`history_tokens`（产品负责人决定D1），存的是候选窗口的UTF-8字节数。
+        history_tokens=candidate.history_utf8_bytes,
         raw_history_items=len(raw),
         raw_history_last_item_id=raw[-1].item_id,
         raw_history_ids_sha256=_digest_ids(raw),

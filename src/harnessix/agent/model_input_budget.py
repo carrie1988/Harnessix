@@ -14,9 +14,9 @@
 请求就不会因为输入被估小而让累计用量超出`Budget.max_tokens`。
 
 两条路径：
-- 内核自己的估算（`estimate_model_input_tokens`）：没有可用锚点时就是请求文本的UTF-8字节数；历史只
+- 内核自己的估算（`model_input_token_upper_bound`）：没有可用锚点时就是请求文本的UTF-8字节数；历史只
   追加时，以上一次完整成功尝试Provider报告的输入Token数为锚点，只给新增部分加UTF-8字节数与固定余量。
-- Provider提供输入估算端口（`ModelInputTokenEstimator`）时（`estimate_request_input_tokens`）：
+- Provider提供输入估算端口（`ModelInputTokenEstimator`）时（`request_input_token_upper_bound`）：
   用Provider按出站格式给出的上界；同一模型且前缀未变时，以锚点加Provider给出的增量上界收紧。
 锚点只在持久的模型历史检查记录证明“上一请求的历史是本次历史的前缀”时使用，否则回退到全额估算。
 """
@@ -49,7 +49,7 @@ from harnessix.thread.models import Item, Turn
 INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND = 512
 
 
-def estimate_model_input_tokens(
+def model_input_token_upper_bound(
     history: Sequence[Item],
     tools: Sequence[ToolDescriptor],
     instructions: str | None,
@@ -132,7 +132,7 @@ def estimate_model_input_tokens(
     )
 
 
-def estimate_request_input_tokens(
+def request_input_token_upper_bound(
     provider: ModelProvider, request: ModelRequest, turn: Turn, kernel_input_token_upper_bound: int
 ) -> int:
     """旧 Provider 原样回退；新端口按出站输入估算，持久锚点必须同模型且前缀不变。
@@ -149,8 +149,9 @@ def estimate_request_input_tokens(
         provider: 本次请求使用的主模型Provider。
         request: 候选模型请求（`ModelRequestBuilder._model_request`组装，`step`是本步序号）。
         turn: 当前Turn的持久投影，提供锚点尝试与模型历史检查记录。
-        kernel_input_token_upper_bound: 内核自己算出的输入 Token 上界（`estimate_model_input_tokens`
-            的结果，混合单位，见模块文档字符串），Provider没有估算端口时原样返回。
+        kernel_input_token_upper_bound: 内核自己算出的输入 Token 上界
+            （`model_input_token_upper_bound`的结果，混合单位，见模块文档字符串），Provider没有
+            估算端口时原样返回。
 
     Returns:
         输入 Token 上界。Provider有估算端口时，口径是Provider估算端口给出的上界
@@ -204,7 +205,7 @@ def estimate_request_input_tokens(
 class _InputAnchor:
     """用作输入估算锚点的一次已完成尝试：它所在的步骤，以及Provider报告的输入Token数。
 
-    只由`_anchored_attempt`创建，供`estimate_request_input_tokens`使用；不可变。
+    只由`_anchored_attempt`创建，供`request_input_token_upper_bound`使用；不可变。
     """
 
     # 锚点尝试所属的模型步骤序号，用于找到该步骤的模型历史检查记录。

@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 import harnessix.context.compaction_projection as compaction_projection
-from harnessix.agent.model_input_budget import estimate_model_input_tokens
+from harnessix.agent.model_input_budget import model_input_token_upper_bound
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
 from harnessix.agent.turn_budget_compaction import (
     closing_reserve,
@@ -96,7 +96,7 @@ async def pressure_plan(source: Thread, config: CompactionRuntimeConfig | None =
     config = config or budget_config()
     turn = source.turns[0]
     history = prepare_active_model_history(source, turn.model_steps + 1, ToolResultViewPolicy())
-    history_input = estimate_model_input_tokens(history.history, (), None)
+    history_input = model_input_token_upper_bound(history.history, (), None)
     selected = pressure_policy(turn, config, 12_000, history_input)
     assert selected is not None
     return await plan_compaction(
@@ -169,7 +169,7 @@ async def test_pressure_target_stops_at_pins_and_two_complete_recent_groups():
         ordinary.plan.policy,
         CancelToken(),
         compaction_id=ordinary.plan.compaction_id,
-        preferred_history_tokens=512,
+        preferred_history_utf8_bytes=512,
     )
     required = (source.turns[0].items[0], *source.turns[0].items[-6:])
     floor = sum(len(history_document(item).encode()) for item in required)
@@ -189,7 +189,7 @@ async def test_pressure_target_stops_at_pins_and_two_complete_recent_groups():
         ),
         CancelToken(),
     )
-    assert candidate.history_tokens <= compact.plan.policy.target_history_tokens
+    assert candidate.history_utf8_bytes <= compact.plan.policy.target_history_tokens
     assert source.model_dump_json() == before
     assert_paired_partition(compact)
 
@@ -204,7 +204,7 @@ async def test_preferred_target_at_ceiling_preserves_existing_plan_bytes():
         ordinary.plan.policy,
         CancelToken(),
         compaction_id=ordinary.plan.compaction_id,
-        preferred_history_tokens=ordinary.plan.policy.target_history_tokens,
+        preferred_history_utf8_bytes=ordinary.plan.policy.target_history_tokens,
     )
     assert compact == ordinary
     assert compact.plan.model_dump_json() == ordinary.plan.model_dump_json()
@@ -222,7 +222,7 @@ async def test_invalid_preferred_target_is_not_silently_clamped(target):
             ordinary.plan.policy,
             CancelToken(),
             compaction_id=uuid4(),
-            preferred_history_tokens=target,
+            preferred_history_utf8_bytes=target,
         )
     assert caught.value.code == "context_compaction_invalid_policy"
 
@@ -238,7 +238,7 @@ async def test_tight_target_preserves_entire_explicit_anchor_group():
         CancelToken(),
         compaction_id=uuid4(),
         anchors=(anchor(source.turns[0].items[5]),),
-        preferred_history_tokens=512,
+        preferred_history_utf8_bytes=512,
     )
     assert {item.item_id for item in source.turns[0].items[4:7]} <= set(
         compact.plan.pinned_item_ids
@@ -261,7 +261,7 @@ async def test_pressure_summary_prompt_uses_actual_cap_not_low_trust_source():
 async def test_summary_request_estimate_includes_outer_item_json_and_instructions():
     prepared = await pressure_plan(pressure_thread())
     request_item = summary_request_item(prepared)
-    estimate = estimate_model_input_tokens((request_item,), (), SUMMARY_INSTRUCTIONS)
+    estimate = model_input_token_upper_bound((request_item,), (), SUMMARY_INSTRUCTIONS)
     assert estimate == len(history_document(request_item).encode()) + len(
         SUMMARY_INSTRUCTIONS.encode()
     )
@@ -290,8 +290,8 @@ async def test_candidate_next_input_counts_full_summary_projection_not_only_body
     candidate = await validate_compaction(source, prepared.plan, summary, CancelToken())
     projected_bytes = len(history_document(compaction_summary_item(summary)).encode())
     assert projected_bytes > len(summary.text.encode())
-    assert candidate.history_tokens == prepared.plan.retained_history_tokens + projected_bytes
-    assert candidate.history_tokens <= (
+    assert candidate.history_utf8_bytes == prepared.plan.retained_history_tokens + projected_bytes
+    assert candidate.history_utf8_bytes <= (
         prepared.plan.retained_history_tokens + prepared.plan.policy.summary_reserve_tokens
     )
     assert_paired_partition(prepared)

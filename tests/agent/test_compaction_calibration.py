@@ -9,11 +9,11 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.compaction_calibration import (
-    backoff_ceiling,
+    backoff_ceiling_utf8_bytes,
     calibrated_compaction,
     calibrated_limit,
     observed_input,
-    relaxed_target_limit,
+    relaxed_target_limit_utf8_bytes,
 )
 from harnessix.agent.model_history_runtime import compaction_backed_off
 from harnessix.agent.runtime import AgentRuntime
@@ -252,7 +252,7 @@ def test_a_skipped_compaction_never_backs_off_past_the_trigger_ceiling():
     seen = observing(67_521, 26_525, 20_628)
     limit = calibrated_limit(window, seen)
     assert limit == 105_042
-    ceiling = backoff_ceiling(window, seen)
+    ceiling = backoff_ceiling_utf8_bytes(window, seen)
     assert ceiling == (limit - 26_525) * 4 // 5 == 62_813
     # 触发点受同一上限约束；上限之下仍按增长四分之一退避，越过就重试。
     calibrated = calibrated_compaction(small.compaction_runtime(8192), window, seen)
@@ -273,7 +273,10 @@ def test_a_skipped_compaction_never_backs_off_past_the_trigger_ceiling():
     )
     # 没有窗口或观测时不设上限，沿用原退避。
     unbounded = SimpleNamespace(_compaction_backoff=host._compaction_backoff, _token_window=None)
-    assert backoff_ceiling(None, seen) is None and backoff_ceiling(window, thread()) is None
+    assert (
+        backoff_ceiling_utf8_bytes(None, seen) is None
+        and backoff_ceiling_utf8_bytes(window, thread()) is None
+    )
     assert compaction_backed_off(
         unbounded._compaction_backoff, unbounded._token_window, seen, turn_id, history(80_000)
     )
@@ -282,11 +285,11 @@ def test_a_skipped_compaction_never_backs_off_past_the_trigger_ceiling():
 def test_recent_groups_may_widen_the_target_only_halfway_to_the_trigger():
     config = budget(65_536).compaction_runtime(OUTPUT)
     assert (
-        relaxed_target_limit(config)
+        relaxed_target_limit_utf8_bytes(config)
         == (config.policy.target_history_tokens + config.trigger_history_tokens) // 2
     )
-    assert config.policy.target_history_tokens < relaxed_target_limit(config)
-    assert relaxed_target_limit(config) < config.trigger_history_tokens
+    assert config.policy.target_history_tokens < relaxed_target_limit_utf8_bytes(config)
+    assert relaxed_target_limit_utf8_bytes(config) < config.trigger_history_tokens
 
 
 def test_the_latest_completed_request_of_the_thread_calibrates_the_next_turn():

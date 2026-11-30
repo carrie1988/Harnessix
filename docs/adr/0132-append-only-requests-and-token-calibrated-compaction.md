@@ -257,11 +257,11 @@ Anthropic都不再逐请求附加说明；`explicit_tail`的第二个缓存标�
 1. **压缩成功后退避作废。** 退避记录的是被跳过时的旧历史；新窗口生效后按新历史重新判断
    （[`model_history_runtime`](../../src/harnessix/agent/model_history_runtime.py)）。
 2. **退避不越过触发点的上限。** 上限与触发点相同：`(校准输入上限 − 工具定义与指令) × 4/5`
-   （[`compaction_calibration.backoff_ceiling`](../../src/harnessix/agent/compaction_calibration.py)）。
+   （[`compaction_calibration.backoff_ceiling_utf8_bytes`](../../src/harnessix/agent/compaction_calibration.py)）。
    历史越过它时，被跳过的主动压缩每一步都重试。没有声明窗口或还没有观测时不设上限，行为不变。
 3. **近期完整组超过目标时有限放宽目标。** 规划器可把目标放宽到恰好容纳固定项与近期完整组，不回填更早的组，
-   至多到目标与触发点的中点（`plan_compaction`的`relaxed_target_limit`，由`model_history_runtime.plan_history_compaction`传入；
-   [`relaxed_target_limit`](../../src/harnessix/agent/compaction_calibration.py)）。放宽后的目标写入Plan，
+   至多到目标与触发点的中点（`plan_compaction`的`relaxed_target_limit_utf8_bytes`，由`model_history_runtime.plan_history_compaction`传入；
+   [`relaxed_target_limit_utf8_bytes`](../../src/harnessix/agent/compaction_calibration.py)）。放宽后的目标写入Plan，
    重放与重开按Plan自带的策略校验。超过中点仍以`context_compaction_retained_overflow`失败；预算压力规划不变。
 
 **后果。**

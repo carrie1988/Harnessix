@@ -114,7 +114,7 @@ def grade_compaction_semantics(
         source_sha256=prepared.plan.summary_source_sha256,
         summary_sha256=candidate.summary_sha256,
         history_sha256=candidate.history_sha256,
-        history_tokens=candidate.history_tokens,
+        history_tokens=candidate.history_utf8_bytes,
         corpus_bound=corpus_bound,
         forbidden_summary_clean=forbidden_clean,
         covered_history_omitted=covered_omitted,

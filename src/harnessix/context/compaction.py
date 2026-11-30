@@ -51,8 +51,9 @@ from harnessix.thread.models import (
     TurnStatus,
 )
 
-# 优选历史预算的下限，与`CompactionPolicy.target_history_tokens`的下限 512 相同。
-_MIN_PREFERRED_HISTORY_TOKENS = 512
+# 优选历史预算的下限，单位是上下文估算器的UTF-8字节数；与`CompactionPolicy.target_history_tokens`
+# （字段沿用旧名，存的是UTF-8字节数）的下限 512 相同。
+_MIN_PREFERRED_HISTORY_UTF8_BYTES = 512
 # 固定锚点数的上限，与`CompactionPlan.anchors`的长度上限 64 相同。
 _MAX_ANCHOR_COUNT = 64
 
@@ -91,8 +92,10 @@ class ValidatedCompaction:
         summary: 核对通过的摘要副本。
         history: 候选窗口：首条保留Item、摘要Item、其余保留Item，按此顺序。
         history_sha256: 候选窗口的历史摘要，算法见`_hash_history_sha256`。
-        history_tokens: 候选窗口大小 = 摘要Item大小 + 保留大小，单位是上下文估算器的Token
-            （`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
+        history_utf8_bytes: 候选窗口大小 = 摘要Item大小 + 保留大小，单位是上下文估算器的UTF-8
+            字节数（`utf8-bytes/v1`）。Agent Runtime把它写入持久字段
+            `CompactionSummarized.candidate_history_tokens`与`CompactionWindow.history_tokens`
+            （字段沿用旧名，存的就是这个字节数）。
         summary_sha256: 摘要正文UTF-8编码的SHA-256十六进制摘要。
     """
 
@@ -100,7 +103,7 @@ class ValidatedCompaction:
     summary: CompactionSummary = field(repr=False)
     history: tuple[Item, ...] = field(repr=False)
     history_sha256: str
-    history_tokens: int
+    history_utf8_bytes: int
     summary_sha256: str
 
 
@@ -436,20 +439,20 @@ def _summary_source(items: tuple[Item, ...]) -> str:
 
 
 def _fit_retained(
-    policy: CompactionPolicy, retained_tokens: int, relaxed_target_limit: int | None
+    policy: CompactionPolicy, retained_utf8_bytes: int, relaxed_target_limit_utf8_bytes: int | None
 ) -> CompactionPolicy:
     """固定项与近期完整组放不进目标时，在放宽上限内把目标放宽到恰好容纳它们；仍放不下则失败。
 
     公式：所需目标 = 初选保留大小 + 摘要预留。所需目标不超过原目标时策略不变；否则只有给出
     放宽上限且所需目标不超过它时，才把目标改为所需目标。放宽后可用预算（目标 − 摘要预留）
     正好等于保留量，规划不会再回填更早的组；放宽后的目标写入Plan并可重放。Agent Runtime传入的
-    放宽上限是目标与触发点的中点（`agent.compaction_calibration.relaxed_target_limit`）。
+    放宽上限是目标与触发点的中点（`agent.compaction_calibration.relaxed_target_limit_utf8_bytes`）。
 
     Args:
         policy: 已按优选预算调整过的压缩策略。
-        retained_tokens: 初选组（近期组与含固定Item的组）的大小，单位是上下文估算器的Token
-            （`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
-        relaxed_target_limit: 目标允许放宽到的上限，单位同上；None表示不放宽。
+        retained_utf8_bytes: 初选组（近期组与含固定Item的组）的大小，单位是上下文估算器的
+            UTF-8字节数（`utf8-bytes/v1`）。
+        relaxed_target_limit_utf8_bytes: 目标允许放宽到的上限，单位同上；None表示不放宽。
 
     Returns:
         原策略，或目标改为所需目标的新策略（其余字段不变）。
@@ -458,12 +461,15 @@ def _fit_retained(
         KernelError: `context_compaction_invalid_policy`，放宽上限不是整数（含布尔值）；
             `context_compaction_retained_overflow`，所需目标超过原目标且没有放宽上限或超过放宽上限。
     """
-    if relaxed_target_limit is not None and type(relaxed_target_limit) is not int:
+    if (
+        relaxed_target_limit_utf8_bytes is not None
+        and type(relaxed_target_limit_utf8_bytes) is not int
+    ):
         raise KernelError("context_compaction_invalid_policy", "放宽目标上限必须是整数")
-    needed = retained_tokens + policy.summary_reserve_tokens
+    needed = retained_utf8_bytes + policy.summary_reserve_tokens
     if needed <= policy.target_history_tokens:
         return policy
-    if relaxed_target_limit is None or needed > relaxed_target_limit:
+    if relaxed_target_limit_utf8_bytes is None or needed > relaxed_target_limit_utf8_bytes:
         raise KernelError("context_compaction_retained_overflow", "固定项和近期完整组超过保留预算")
     return CompactionPolicy.model_validate({**policy.model_dump(), "target_history_tokens": needed})
 
@@ -476,8 +482,8 @@ def _plan_steps(
     *,
     compaction_id: UUID,
     anchors: tuple[CompactionAnchor, ...] = (),
-    preferred_history_tokens: int | None = None,
-    relaxed_target_limit: int | None = None,
+    preferred_history_utf8_bytes: int | None = None,
+    relaxed_target_limit_utf8_bytes: int | None = None,
 ) -> Generator[None, None, PreparedCompaction]:
     """规划首个压缩窗口；不调用Provider、读取Artifact或修改Session。
 
@@ -502,8 +508,9 @@ def _plan_steps(
             字节）。
         compaction_id: 新Compaction的ID。
         anchors: 必须保留的锚点Item，至多`_MAX_ANCHOR_COUNT`个。
-        preferred_history_tokens: 优选的目标历史大小；None表示使用策略目标。
-        relaxed_target_limit: 固定项放不进目标时允许放宽到的上限；None表示不放宽。
+        preferred_history_utf8_bytes: 优选的目标历史大小，单位是UTF-8字节数；None表示使用策略目标。
+        relaxed_target_limit_utf8_bytes: 固定项放不进目标时允许放宽到的上限，单位是UTF-8字节数；
+            None表示不放宽。
 
     Returns:
         生成器结束时返回规划结果（计划、模型历史、摘要来源与保留历史）；每次让出None作为取消点。
@@ -514,7 +521,7 @@ def _plan_steps(
     yield None
     # 1. 经JSON往返复制策略与锚点，调用方之后修改原对象不影响本次规划。
     policy = CompactionPolicy.model_validate_json(policy.model_dump_json())
-    _require_preferred_history_tokens(preferred_history_tokens, policy)
+    _require_preferred_history_utf8_bytes(preferred_history_utf8_bytes, policy)
     view_policy = ToolResultViewPolicy.model_validate_json(view_policy.model_dump_json())
     current_user_ids = _current_users(thread, model_step)
     anchors = _copy_anchors(anchors)
@@ -524,17 +531,17 @@ def _plan_steps(
     # 3～5. 切组、初选、确定有效目标与回填。
     groups = yield from _closed_group_steps(prepared.history)
     selection = yield from _select_groups_steps(
-        groups, pinned_ids, policy, preferred_history_tokens, relaxed_target_limit
+        groups, pinned_ids, policy, preferred_history_utf8_bytes, relaxed_target_limit_utf8_bytes
     )
     policy = selection.policy
     covered, retained = selection.covered, selection.retained
     # 6. 节省量检查。
-    _require_progress(covered, selection.source_tokens, selection.retained_tokens, policy)
+    _require_progress(covered, selection.source_utf8_bytes, selection.retained_utf8_bytes, policy)
     yield None
-    # 7. 摘要来源；summary_tokens是来源正文的UTF-8字节数，不截断。
+    # 7. 摘要来源；summary_utf8_bytes是来源正文的UTF-8字节数，不截断。
     summary_source = _summary_source(covered)
-    summary_tokens = len(summary_source.encode())
-    if summary_tokens > policy.max_summary_input_tokens:
+    summary_utf8_bytes = len(summary_source.encode())
+    if summary_utf8_bytes > policy.max_summary_input_tokens:
         raise KernelError(
             "context_compaction_source_overflow", "摘要来源超过有效输入预算，不截断重试"
         )
@@ -557,9 +564,10 @@ def _plan_steps(
         decisions_sha256=prepared.inspection.decisions_sha256,
         summary_source_sha256=_hash_text_sha256(summary_source),
         retained_history_sha256=_hash_history_sha256(retained),
-        source_history_tokens=selection.source_tokens,
-        retained_history_tokens=selection.retained_tokens,
-        summary_input_tokens=summary_tokens,
+        # 计划里以`_tokens`结尾的三个持久字段沿用旧名（D1），存的是UTF-8字节数。
+        source_history_tokens=selection.source_utf8_bytes,
+        retained_history_tokens=selection.retained_utf8_bytes,
+        summary_input_tokens=summary_utf8_bytes,
     )
     yield None
     return PreparedCompaction(plan, prepared, summary_source, retained)
@@ -580,18 +588,18 @@ class _GroupSelection:
     retained: tuple[Item, ...]
     # 含固定Item的组里的全部Item，按原顺序排列；是`retained`的子集，写入Plan的`pinned_item_ids`。
     pinned: tuple[Item, ...]
-    # 全部组的大小之和，单位是上下文估算器的Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
-    source_tokens: int
+    # 全部组的大小之和，单位是上下文估算器的UTF-8字节数（`utf8-bytes/v1`）。
+    source_utf8_bytes: int
     # 保留组的大小之和（含回填），单位同上。
-    retained_tokens: int
+    retained_utf8_bytes: int
 
 
 def _select_groups_steps(
     groups: tuple[tuple[Item, ...], ...],
     pinned_ids: set[UUID],
     policy: CompactionPolicy,
-    preferred_history_tokens: int | None,
-    relaxed_target_limit: int | None,
+    preferred_history_utf8_bytes: int | None,
+    relaxed_target_limit_utf8_bytes: int | None,
 ) -> Generator[None, None, _GroupSelection]:
     """选出保留的闭合组：初选近期组与含固定Item的组，确定有效目标，再向更早回填。
 
@@ -604,8 +612,8 @@ def _select_groups_steps(
         groups: 闭合组，按顺序。
         pinned_ids: 必须保留的Item ID。
         policy: 压缩策略。
-        preferred_history_tokens: 优选的目标历史大小；None表示不调整。
-        relaxed_target_limit: 放宽目标的上限；None表示不放宽。
+        preferred_history_utf8_bytes: 优选的目标历史大小，单位是UTF-8字节数；None表示不调整。
+        relaxed_target_limit_utf8_bytes: 放宽目标的上限，单位是UTF-8字节数；None表示不放宽。
 
     Returns:
         生成器结束时返回组选择结果；每次让出None作为取消点。
@@ -624,39 +632,41 @@ def _select_groups_steps(
     # 1. 初选；tail是近期组的起始下标，组数不足`retain_recent_groups`时为0（全部保留）。
     tail = max(0, len(groups) - policy.retain_recent_groups)
     selected = set(range(tail, len(groups))) | pinned_groups
-    retained_tokens = sum(sizes[index] for index in selected)
+    retained_utf8_bytes = sum(sizes[index] for index in selected)
     # 2. 有效目标。
-    policy = _apply_preferred_target(policy, preferred_history_tokens, retained_tokens)
-    policy = _fit_retained(policy, retained_tokens, relaxed_target_limit)
+    policy = _apply_preferred_target(policy, preferred_history_utf8_bytes, retained_utf8_bytes)
+    policy = _fit_retained(policy, retained_utf8_bytes, relaxed_target_limit_utf8_bytes)
     # 3. 回填；available是保留历史允许的最大大小，已扣除摘要预留。
     available = policy.target_history_tokens - policy.summary_reserve_tokens
-    retained_tokens = yield from _backfill_steps(selected, sizes, tail, retained_tokens, available)
+    retained_utf8_bytes = yield from _backfill_steps(
+        selected, sizes, tail, retained_utf8_bytes, available
+    )
     return _GroupSelection(
         policy=policy,
         covered=_items_of_groups(groups, lambda index: index not in selected),
         retained=_items_of_groups(groups, lambda index: index in selected),
         pinned=_items_of_groups(groups, lambda index: index in pinned_groups),
-        source_tokens=sum(sizes),
-        retained_tokens=retained_tokens,
+        source_utf8_bytes=sum(sizes),
+        retained_utf8_bytes=retained_utf8_bytes,
     )
 
 
-def _require_preferred_history_tokens(
-    preferred_history_tokens: int | None, policy: CompactionPolicy
+def _require_preferred_history_utf8_bytes(
+    preferred_history_utf8_bytes: int | None, policy: CompactionPolicy
 ) -> None:
-    """优选历史预算为None，或是介于`_MIN_PREFERRED_HISTORY_TOKENS`与原目标之间的整数。
+    """优选历史预算为None，或是介于`_MIN_PREFERRED_HISTORY_UTF8_BYTES`与原目标之间的整数。
 
     Args:
-        preferred_history_tokens: 优选的目标历史大小；None表示不使用。
+        preferred_history_utf8_bytes: 优选的目标历史大小，单位是UTF-8字节数；None表示不使用。
         policy: 压缩策略。
 
     Raises:
         KernelError: `context_compaction_invalid_policy`，优选预算类型不对或超出边界。
     """
-    if preferred_history_tokens is not None and (
-        type(preferred_history_tokens) is not int
-        or not _MIN_PREFERRED_HISTORY_TOKENS
-        <= preferred_history_tokens
+    if preferred_history_utf8_bytes is not None and (
+        type(preferred_history_utf8_bytes) is not int
+        or not _MIN_PREFERRED_HISTORY_UTF8_BYTES
+        <= preferred_history_utf8_bytes
         <= policy.target_history_tokens
     ):
         raise KernelError("context_compaction_invalid_policy", "优选历史预算不属于原策略边界")
@@ -721,15 +731,14 @@ def _pinned_item_ids(
 
 
 def _apply_preferred_target(
-    policy: CompactionPolicy, preferred_history_tokens: int | None, retained_tokens: int
+    policy: CompactionPolicy, preferred_history_utf8_bytes: int | None, retained_utf8_bytes: int
 ) -> CompactionPolicy:
     """有优选历史预算时把目标改为 max(优选预算, 初选大小 + 摘要预留)，且不超过原目标。
 
     Args:
         policy: 压缩策略。
-        preferred_history_tokens: 优选的目标历史大小；None表示不调整。
-        retained_tokens: 初选组的大小，单位是上下文估算器的Token（`utf8-bytes/v1`，1 Token = 1 个
-            UTF-8 字节）。
+        preferred_history_utf8_bytes: 优选的目标历史大小，单位是UTF-8字节数；None表示不调整。
+        retained_utf8_bytes: 初选组的大小，单位是上下文估算器的UTF-8字节数（`utf8-bytes/v1`）。
 
     Returns:
         目标调整后的策略；没有优选预算时原样返回。
@@ -737,17 +746,17 @@ def _apply_preferred_target(
     Raises:
         KernelError: `context_compaction_retained_overflow`，初选加摘要预留已超过原目标。
     """
-    if preferred_history_tokens is None:
+    if preferred_history_utf8_bytes is None:
         return policy
     # 均摊目标不能拆开近期工具组或删除用户锚点；最终有效目标进入原Plan并可重放。
-    target = max(preferred_history_tokens, retained_tokens + policy.summary_reserve_tokens)
+    target = max(preferred_history_utf8_bytes, retained_utf8_bytes + policy.summary_reserve_tokens)
     if target > policy.target_history_tokens:
         raise KernelError("context_compaction_retained_overflow", "固定项和近期完整组超过保留预算")
     return CompactionPolicy.model_validate({**policy.model_dump(), "target_history_tokens": target})
 
 
 def _backfill_steps(
-    selected: set[int], sizes: list[int], tail: int, retained_tokens: int, available: int
+    selected: set[int], sizes: list[int], tail: int, retained_utf8_bytes: int, available: int
 ) -> Generator[None, None, int]:
     """从下标`tail - 1`起向更早的组回填，直到第一个放不下的组；返回回填后的保留大小。
 
@@ -756,10 +765,10 @@ def _backfill_steps(
 
     Args:
         selected: 已选中的组下标，原地加入回填的组。
-        sizes: 每组的大小，单位是上下文估算器的Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
+        sizes: 每组的大小，单位是上下文估算器的UTF-8字节数（`utf8-bytes/v1`）。
         tail: 近期组的起始下标。
-        retained_tokens: 回填前的保留大小。
-        available: 可用预算（目标历史 − 摘要预留）。
+        retained_utf8_bytes: 回填前的保留大小，单位同上。
+        available: 可用预算（目标历史 − 摘要预留），单位同上。
 
     Returns:
         生成器结束时返回回填后的保留大小；每次让出None作为取消点。
@@ -768,11 +777,11 @@ def _backfill_steps(
         yield None
         if index in selected:
             continue
-        if retained_tokens + sizes[index] > available:
+        if retained_utf8_bytes + sizes[index] > available:
             break
         selected.add(index)
-        retained_tokens += sizes[index]
-    return retained_tokens
+        retained_utf8_bytes += sizes[index]
+    return retained_utf8_bytes
 
 
 def _items_of_groups(
@@ -791,20 +800,23 @@ def _items_of_groups(
 
 
 def _require_progress(
-    covered: tuple[Item, ...], source_tokens: int, retained_tokens: int, policy: CompactionPolicy
+    covered: tuple[Item, ...],
+    source_utf8_bytes: int,
+    retained_utf8_bytes: int,
+    policy: CompactionPolicy,
 ) -> None:
     """要求有被替代的Item，且节省量 = 来源大小 − 保留大小 − 摘要预留 不小于`min_savings_tokens`。
 
     Args:
         covered: 被替代的Item。
-        source_tokens: 来源大小。
-        retained_tokens: 保留大小。
+        source_utf8_bytes: 来源大小，单位是UTF-8字节数。
+        retained_utf8_bytes: 保留大小，单位是UTF-8字节数。
         policy: 有效压缩策略。
 
     Raises:
         KernelError: `context_compaction_no_progress`。
     """
-    savings = source_tokens - retained_tokens - policy.summary_reserve_tokens
+    savings = source_utf8_bytes - retained_utf8_bytes - policy.summary_reserve_tokens
     if not covered or savings < policy.min_savings_tokens:
         raise KernelError("context_compaction_no_progress", "没有可压缩前缀或预留后不足最小缩减量")
 
@@ -855,15 +867,16 @@ def _validation_steps(
         raise KernelError("context_compaction_source_changed", "候选来源或选择证据发生变化")
     # 3. 摘要Item大小按完整投影（含低信任封套与转义）计算，而不只是摘要正文。
     summary_item = _project_summary_item(thread, summary)
-    summary_tokens = len(history_document(summary_item).encode())
-    if summary_tokens > plan.policy.summary_reserve_tokens:
+    summary_utf8_bytes = len(history_document(summary_item).encode())
+    if summary_utf8_bytes > plan.policy.summary_reserve_tokens:
         raise KernelError("context_compaction_summary_overflow", "摘要完整投影超过预留预算")
-    # 4. 候选窗口与预算；after_tokens是候选窗口的估算大小（UTF-8字节）。
+    # 4. 候选窗口与预算；candidate_history_utf8_bytes是候选窗口的估算大小（UTF-8字节）。
     history = (prepared.retained_history[0], summary_item, *prepared.retained_history[1:])
-    after_tokens = summary_tokens + plan.retained_history_tokens
+    candidate_history_utf8_bytes = summary_utf8_bytes + plan.retained_history_tokens
     if (
-        after_tokens > plan.policy.target_history_tokens
-        or plan.source_history_tokens - after_tokens < plan.policy.min_savings_tokens
+        candidate_history_utf8_bytes > plan.policy.target_history_tokens
+        or plan.source_history_tokens - candidate_history_utf8_bytes
+        < plan.policy.min_savings_tokens
     ):
         raise KernelError("context_compaction_no_progress", "候选窗口未达到目标预算和缩减量")
     # 5. 插入摘要Item后仍须能切成闭合组，保证不会拆开调用与结果。
@@ -873,7 +886,7 @@ def _validation_steps(
         summary=summary,
         history=history,
         history_sha256=_hash_history_sha256(history),
-        history_tokens=after_tokens,
+        history_utf8_bytes=candidate_history_utf8_bytes,
         summary_sha256=_hash_text_sha256(summary.text),
     )
 
@@ -1062,13 +1075,13 @@ async def plan_compaction(
     *,
     compaction_id: UUID,
     anchors: tuple[CompactionAnchor, ...] = (),
-    preferred_history_tokens: int | None = None,
-    relaxed_target_limit: int | None = None,
+    preferred_history_utf8_bytes: int | None = None,
+    relaxed_target_limit_utf8_bytes: int | None = None,
 ) -> PreparedCompaction:
     """可取消纯规划；可选紧凑目标不突破原上限及完整组保留边界。
 
-    给出relaxed_target_limit时，固定项与近期完整组超过目标的情况下，目标可放宽到恰好容纳它们，
-    但不超过该上限；超过上限仍以context_compaction_retained_overflow失败。
+    给出`relaxed_target_limit_utf8_bytes`时，固定项与近期完整组超过目标的情况下，目标可放宽到恰好
+    容纳它们，但不超过该上限；超过上限仍以context_compaction_retained_overflow失败。
     算法步骤见`_plan_steps`；必须同时满足：
     保留大小 + 摘要预留 ≤ 有效目标；来源大小 − 保留大小 − 摘要预留 ≥ `min_savings_tokens`；
     摘要来源字节数 ≤ `max_summary_input_tokens`。不调用Provider、不读取Artifact、不写Session。
@@ -1082,8 +1095,9 @@ async def plan_compaction(
         cancel: 当前Turn的取消令牌；每一步之前检查。
         compaction_id: 新Compaction的ID，写入计划。
         anchors: 宿主固定的锚点，至多64个，Item ID互不相同；锚点所在的整个闭合组被保留。
-        preferred_history_tokens: 优选的紧凑目标，介于512与原目标之间；None表示使用原目标。
-        relaxed_target_limit: 目标允许放宽到的上限，单位同上；None表示不放宽。
+        preferred_history_utf8_bytes: 优选的紧凑目标，单位是UTF-8字节数，介于512与原目标之间；
+            None表示使用原目标。
+        relaxed_target_limit_utf8_bytes: 目标允许放宽到的上限，单位同上；None表示不放宽。
 
     Returns:
         规划结果：计划、活动模型历史、摘要来源正文与保留历史。
@@ -1105,8 +1119,8 @@ async def plan_compaction(
             policy,
             compaction_id=compaction_id,
             anchors=anchors,
-            preferred_history_tokens=preferred_history_tokens,
-            relaxed_target_limit=relaxed_target_limit,
+            preferred_history_utf8_bytes=preferred_history_utf8_bytes,
+            relaxed_target_limit_utf8_bytes=relaxed_target_limit_utf8_bytes,
         ),
         cancel,
     )

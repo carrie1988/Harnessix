@@ -189,7 +189,7 @@ async def main(mode, root):
                     compaction_id=identity,
                     summary=summary,
                     candidate_history_sha256=candidate.history_sha256,
-                    candidate_history_tokens=candidate.history_tokens,
+                    candidate_history_tokens=candidate.history_utf8_bytes,
                 ),
             )
         ],

@@ -277,13 +277,13 @@ async def test_capacity_lowered_by_the_remaining_budget_is_the_one_stated(
     """剩余Token预算压低实际输出上限时，说明里写的是这次请求真正能写的数量。"""
     budget = Budget(max_tokens=200_000, max_steps=16)
     # 第二次摘要请求之前本轮已用26个Token（一次主请求、一次摘要）；估算输入使其只剩100。
-    real = compaction_summary_request.estimate_model_input_tokens
+    real = compaction_summary_request.model_input_token_upper_bound
 
     def estimate(history, tools, instructions):
         real(history, tools, instructions)
         return budget.max_tokens - 26 - 100
 
-    monkeypatch.setattr(compaction_summary_request, "estimate_model_input_tokens", estimate)
+    monkeypatch.setattr(compaction_summary_request, "model_input_token_upper_bound", estimate)
     summary = ScriptedProvider([truncated_summary(1), accounted_text("短摘要。", step=2)])
     main = SequenceProvider(
         [accounted_text(LONG_ANSWER), read_step(1), accounted_text("已完成后续修复。", step=2)]
