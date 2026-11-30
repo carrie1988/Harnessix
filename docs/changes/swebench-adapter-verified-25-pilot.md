@@ -1508,7 +1508,7 @@ v38[真实执行与独立认证](../../benchmarks/swebench/verified-25-focused-c
 ## v40：显式定义读取的纵向验证
 
 本轮针对v39公共基线源码审计发现的实现读取效率问题，不扩展预算、不给Case专用提示或参考Patch。
-需求及工具详设收敛在[定义视图](../modules/tools.md#显式定义视图候选默认关闭)。
+需求及工具详设收敛在[定义视图](../modules/tools.md#已删除显式定义视图)。
 [`definition_config`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/definition_config.py)显式v12保留故障隔离、原压力压缩及认证回收，
 独立开启定义视图，禁止混入正则、收尾限制、可选预测试、规划或思考；旧v2～v11读取与序列化保持。
 

@@ -22,10 +22,8 @@ from harnessix.tools.contracts import (
     ReadContract,
     ReadFileInput,
     ReadFileInputV3,
-    ReadFileInputV4,
     ReadFileOutput,
     ReadFileSnapshotOutput,
-    ReadFileViewOutput,
 )
 from harnessix.tools.git_contracts import (
     GitDiffInput,
@@ -45,7 +43,6 @@ from harnessix.tools.search_contracts import (
     GlobOutput,
     GrepInput,
     GrepOutput,
-    GrepSnapshotInput,
     GrepSnapshotOutput,
     RegexGrepInput,
     SearchInput,
@@ -119,17 +116,6 @@ _TIME_LIMIT_NOTE = (
     "其余文件没有搜过，需要完整结果时缩小path或收窄include再搜"
 )
 
-_SNAPSHOT_GREP_BINDING = _ReadBinding(
-    "grep",
-    "按大小写敏感字面量搜索，不支持正则；默认前后各2行（最多20行）、最多10项。"
-    "include不含“/”时按文件名匹配任意深度（如*.py），含“/”时按起点相对路径匹配。"
-    "每项content_sha256来自同次完整原始文件读取，可作Patch expected_sha256；"
-    "revision不是内容SHA。片段截断与文件摘要完整性独立，证据不足仍用read_file扩读。"
-    + _TIME_LIMIT_NOTE,
-    GrepSnapshotInput,
-    GrepSnapshotOutput,
-)
-
 
 _REGEX_GREP_BINDING = _ReadBinding(
     "grep",
@@ -145,7 +131,7 @@ _REGEX_GREP_BINDING = _ReadBinding(
     GrepSnapshotOutput,
 )
 
-# ADR 0165：快照与正则搜索模式下Glob与Grep同一组整仓库上限（Beta Issue #35）。
+# ADR 0165：正则搜索模式下Glob与Grep同一组整仓库上限（Beta Issue #35）。
 _WHOLE_REPOSITORY_GLOB_BINDING = _ReadBinding(
     "glob",
     "在文件或目录起点定位文件；支持 * ? [] 和 ** 路径段，显式报告截断。"
@@ -154,38 +140,14 @@ _WHOLE_REPOSITORY_GLOB_BINDING = _ReadBinding(
     WholeRepositoryGlobOutput,
 )
 
-_DEFINITION_READ_BINDING = _ReadBinding(
-    "read_file",
-    "读取原始文本页及完整SHA。已知Python(.py/.pyi)定义可显式view=definition、唯一def/class头anchor，"
-    "同时取得真实声明头和连续实现页；省略前导文档的行范围会明确标记，需文档或其他语言用view=text。"
-    "声明头与正文不可拼成原文件，也不可把片段当全文件。分页及expected_revision边界不变",
-    ReadFileInputV4,
-    ReadFileViewOutput,
-)
 
-
-def _read_bindings(
-    enable_grep_snapshots: bool = False,
-    enable_regex_search: bool = False,
-    enable_definition_views: bool = False,
-) -> tuple[_ReadBinding, ...]:
-    """显式候选只替换所选绑定，其他只读工具和默认合同保持不变。"""
-    if type(enable_grep_snapshots) is not bool:
-        raise KernelError("tool_snapshot_policy_invalid", "搜索快照开关必须显式为布尔值")
+def _read_bindings(enable_regex_search: bool = False) -> tuple[_ReadBinding, ...]:
+    """正则搜索只替换Glob与Grep绑定，其他只读工具和默认合同保持不变。"""
     if type(enable_regex_search) is not bool:
         raise KernelError("tool_regex_policy_invalid", "正则搜索开关必须显式为布尔值")
-    if type(enable_definition_views) is not bool:
-        raise KernelError("tool_definition_policy_invalid", "定义视图开关必须显式为布尔值")
-    if enable_grep_snapshots and enable_regex_search:
-        raise KernelError("tool_search_policy_conflict", "搜索快照与正则搜索开关不能同时启用")
-    whole_repository = enable_grep_snapshots or enable_regex_search
-    replacements = {
-        "read_file": _DEFINITION_READ_BINDING if enable_definition_views else None,
-        "glob": _WHOLE_REPOSITORY_GLOB_BINDING if whole_repository else None,
-        "grep": (_REGEX_GREP_BINDING if enable_regex_search else _SNAPSHOT_GREP_BINDING)
-        if whole_repository
-        else None,
-    }
+    if not enable_regex_search:
+        return _BINDINGS
+    replacements = {"glob": _WHOLE_REPOSITORY_GLOB_BINDING, "grep": _REGEX_GREP_BINDING}
     return tuple(replacements.get(b.name) or b for b in _BINDINGS)
 
 
@@ -218,12 +180,8 @@ def _descriptor(
     require_approval: bool,
 ) -> ToolDescriptor:
     major = 1
-    if binding.input_model is ReadFileInputV4:
-        major = 3
-    elif binding.input_model is RegexGrepInput:
+    if binding.input_model is RegexGrepInput:
         major = 4
-    elif binding.output_model is GrepSnapshotOutput:
-        major = 3
     elif binding.output_model in {ReadFileSnapshotOutput, GrepOutput}:
         major = 2
     return ToolDescriptor(
@@ -273,20 +231,9 @@ def _binding_rules(
             "max_digest_bytes": MAX_SCAN_BYTES,
             "oversize": "omitted_limit_or_platform_limit_exceeded",
         }
-        if binding.output_model is ReadFileViewOutput:
-            rules["definition_view"] = {
-                "spec_version": "harnessix.definition-view/v1",
-                "parser": "python-tokenize/v1",
-                "max_source_bytes": MAX_SCAN_BYTES,
-                "max_header_bytes": MAX_LINE_BYTES,
-                "max_source_lines": 100_000,
-                "source_execution": False,
-                "omission": "explicit_leading_literal_docstring_range",
-            }
     if issubclass(binding.input_model, SearchInput):
         rules["search"] = search_execution_contract(
             enable_regex_search=binding.input_model is RegexGrepInput,
-            snapshot_grep=binding.input_model is GrepSnapshotInput,
             whole_repository_glob=binding.input_model is WholeRepositoryGlobInput,
         )
         if issubclass(binding.input_model, GrepInput):

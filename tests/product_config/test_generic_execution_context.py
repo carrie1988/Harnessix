@@ -39,17 +39,9 @@ async def test_generic_context_preserves_task_rules_without_forced_repair_stages
     assert len(project) == 1 and "不修改锁文件" in project[0]["content"]
 
 
-@pytest.mark.parametrize(
-    "options",
-    [
-        {"generic_execution": "true"},
-        {"generic_execution": True, "allow_optional_pre_edit_profile": True},
-        {"generic_execution": True, "compact_instructions": True},
-    ],
-)
-def test_generic_context_rejects_conflicting_workflow_modes(tmp_path: Path, options: dict):
+def test_generic_context_rejects_implicit_enablement(tmp_path: Path):
     with pytest.raises(ValueError):
-        build_product_agent_context(tmp_path, **options)
+        build_product_agent_context(tmp_path, generic_execution="true")  # type: ignore[arg-type]
 
 
 async def _runtime_fragment(root: Path, **options: bool) -> dict[str, str]:

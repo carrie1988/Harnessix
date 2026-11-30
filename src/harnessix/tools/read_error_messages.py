@@ -19,10 +19,6 @@ READ_ERROR_MESSAGES: Final = {
     "anchor_outside_page": (
         "The page ended before the anchor line. Use a smaller lines_before or a larger max_lines"
     ),
-    "definition_unavailable": (
-        "view=definition works only for a real def/class header in a Python file within the "
-        "size limit. Use view=text, or check that anchor is the def/class line"
-    ),
     "limit_exceeded": (
         "The scan hit a tool limit (entries, bytes or depth) and returned nothing. Do not "
         "retry unchanged: set path to a more specific subdirectory, or find candidate files "

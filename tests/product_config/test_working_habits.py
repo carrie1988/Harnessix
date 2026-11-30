@@ -73,7 +73,6 @@ async def test_every_command_execution_mode_reads_the_same_habits_after_its_inst
     [
         {},
         {"enable_planning": True, "enable_regex_search": True},
-        {"require_pre_edit_profile": False, "compact_instructions": True},
     ],
 )
 async def test_fixed_stage_workflow_without_command_tools_gets_no_habits(

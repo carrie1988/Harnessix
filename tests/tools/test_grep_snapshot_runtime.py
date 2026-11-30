@@ -1,4 +1,4 @@
-"""搜索快照的宿主版本、旧合同及Scoped Artifact接线。"""
+"""搜索快照输出的一致性校验及Scoped Artifact接线（产品的正则Grep返回同一输出合同）。"""
 
 import hashlib
 import json
@@ -11,7 +11,6 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import prepare_model_history
-from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -20,52 +19,7 @@ from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.tools.search_contracts import GrepSnapshotMatch, GrepSnapshotOutput
 from tests.agent.helpers import answer
 from tests.artifacts.helpers import results, step
-from tests.tools.test_files import call, execute
-
-
-async def test_snapshot_mode_binds_new_contract_and_preserves_default(tmp_path):
-    body = b"before\r\nneedle = 1\r\nafter\r\n"
-    (tmp_path / "source.py").write_bytes(body)
-    async with CodingToolRuntime(tmp_path) as legacy:
-        old_definition = next(d for d in legacy.definitions() if d.name == "grep")
-        old_call = call(legacy, "grep", query="needle")
-        old = await legacy.execute(old_call, CancelToken())
-    async with CodingToolRuntime(tmp_path, enable_grep_snapshots=True) as candidate:
-        definition = next(d for d in candidate.definitions() if d.name == "grep")
-        assert definition.version.startswith("3.") and old_definition.version.startswith("2.")
-        assert definition.input_schema["properties"]["context_lines"]["default"] == 2
-        assert definition.input_schema["properties"]["max_results"]["default"] == 10
-        with pytest.raises(KernelError, match="已变化"):
-            await candidate.execute(old_call, CancelToken())
-        new = await execute(candidate, "grep", query="needle")
-    assert old.outcome == new.outcome == "succeeded"
-    assert "spec_version" not in old.output
-    assert "content_sha256" not in old.output["matches"][0]
-    hit = new.output["matches"][0]
-    assert hit["content_sha256"] == hashlib.sha256(body).hexdigest()
-    assert hit["file_bytes"] == len(body)
-    assert hit["revision"] != hit["content_sha256"]
-    assert len(hit["context"]["lines"]) == 3
-
-
-@pytest.mark.parametrize("invalid", [None, 1, "true", []])
-def test_invalid_snapshot_flag_fails_before_opening_workspace(tmp_path, invalid):
-    with pytest.raises(KernelError) as error:
-        CodingToolRuntime(tmp_path / "missing", enable_grep_snapshots=invalid)
-    assert error.value.code == "tool_snapshot_policy_invalid"
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-async def test_snapshot_mode_does_not_broaden_path_authority(tmp_path, enabled):
-    (tmp_path / "secret.py").write_text("needle\n")
-    (tmp_path / "visible.py").write_text("needle\n")
-    (tmp_path / "linked.py").symlink_to("secret.py")
-    async with CodingToolRuntime(
-        tmp_path, denied_paths=("secret.py",), enable_grep_snapshots=enabled
-    ) as tools:
-        result = await execute(tools, "grep", query="needle")
-    assert result.outcome == "succeeded"
-    assert [hit["path"] for hit in result.output["matches"]] == ["visible.py"]
+from tests.tools.test_files import execute
 
 
 async def test_snapshot_archive_ownership_omission_and_replay_preserve_full_observation(tmp_path):
@@ -76,7 +30,7 @@ async def test_snapshot_archive_ownership_omission_and_replay_preserve_full_obse
     store = SQLiteSessionStore(tmp_path / "session.db")
     artifacts = SQLiteArtifactStore(store)
     policy = ToolResultViewPolicy(max_inline_utf8_bytes=2048)
-    async with CodingToolRuntime(root, artifacts=artifacts, enable_grep_snapshots=True) as tools:
+    async with CodingToolRuntime(root, artifacts=artifacts, enable_regex_search=True) as tools:
         provider = ScriptedProvider([step(query="needle", max_results=10), answer()])
         async with AgentRuntime(
             store, provider, scoped_tools=tools, artifacts=artifacts, tool_result_view_policy=policy
@@ -125,7 +79,7 @@ async def test_snapshot_archive_ownership_omission_and_replay_preserve_full_obse
 )
 async def test_same_file_snapshot_output_rejects_inconsistent_observation(tmp_path, field, value):
     (tmp_path / "source.py").write_bytes(b"needle\nneedle\n")
-    async with CodingToolRuntime(tmp_path, enable_grep_snapshots=True) as tools:
+    async with CodingToolRuntime(tmp_path, enable_regex_search=True) as tools:
         output = (await execute(tools, "grep", query="needle")).output
     output["matches"][1][field] = value
     with pytest.raises(ValidationError, match="必须一致"):

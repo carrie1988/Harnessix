@@ -36,9 +36,6 @@ _USER_REASONS = {
     "tool_anchor_not_found": "文件中没有该字面锚点；核对文件或改用窄范围grep定位",
     "tool_anchor_ambiguous": "字面锚点不唯一；使用更具体的锚点或grep返回的行号",
     "tool_anchor_outside_page": "文本页未覆盖锚点；减小lines_before或增大页容量",
-    "tool_definition_unavailable": (
-        "定义视图仅支持有界Python实际声明；请用text查看原文或核对anchor"
-    ),
     "tool_limit_exceeded": (
         "扫描超过工具上限（条目、字节或深度），未返回结果；不要原样重试，请把path缩小到更具体的"
         "子目录，或先用glob定位候选文件再grep"

@@ -36,7 +36,7 @@ PREIMAGES = (
 
 async def grep_snapshot(root, before):
     # 只读Runtime与产品Patch共享规范根，不注入摘要，也不替换文件执行器。
-    async with CodingToolRuntime(root, enable_grep_snapshots=True) as tools:
+    async with CodingToolRuntime(root, enable_regex_search=True) as tools:
         assert tools.workspace_root == root.resolve()
         searched = await execute(tools, "grep", path="src/modified.py", query="old")
     assert searched.outcome == "succeeded"

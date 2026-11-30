@@ -12,7 +12,7 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.tools import runtime as tool_runtime
 from harnessix.tools import search, windows_search
 from harnessix.tools.argument_repair import repair_read_arguments
-from harnessix.tools.contracts import ListFilesInput, ReadFileInputV4
+from harnessix.tools.contracts import ListFilesInput, ReadFileInputV3
 from harnessix.tools.read_backend import _ReadBackend
 from harnessix.tools.runtime import CodingToolRuntime
 from harnessix.tools.search_contracts import GlobInput, GrepSnapshotInput, RegexGrepInput
@@ -76,8 +76,8 @@ ARTIFACT_ID = "01a1b916-a6b7-7ca0-97c6-4ccbac662005"
 )
 def test_read_file_repairs_common_model_conventions(arguments, repaired):
     original = dict(arguments)
-    assert repair_read_arguments("read_file", arguments, ReadFileInputV4) == repaired
-    ReadFileInputV4.model_validate(repaired)
+    assert repair_read_arguments("read_file", arguments, ReadFileInputV3) == repaired
+    ReadFileInputV3.model_validate(repaired)
     assert arguments == original  # 只返回副本，审计保留模型原始参数
 
 
@@ -97,9 +97,9 @@ def test_read_file_repairs_common_model_conventions(arguments, repaired):
     ],
 )
 def test_read_file_leaves_misrouted_and_invalid_values_for_strict_rejection(arguments):
-    repaired = repair_read_arguments("read_file", arguments, ReadFileInputV4)
+    repaired = repair_read_arguments("read_file", arguments, ReadFileInputV3)
     with pytest.raises(ValueError):
-        ReadFileInputV4.model_validate(repaired)
+        ReadFileInputV3.model_validate(repaired)
 
 
 @pytest.mark.parametrize(

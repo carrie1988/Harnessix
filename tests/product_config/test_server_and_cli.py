@@ -450,7 +450,7 @@ async def test_product_server_model_catalog_reflects_verified_workspace_patch(
     )
     # 产品默认开启正则检索与计划工具：指令为正则版本，计划说明是独立片段。
     assert runtime_fragment["source"] == _REGEX_CODING_INSTRUCTIONS_VERSION
-    assert runtime_fragment["content"] == _coding_instructions(True, enable_regex_search=True)
+    assert runtime_fragment["content"] == _coding_instructions(enable_regex_search=True)
     assert any(item["content"] == _PLANNING_INSTRUCTIONS for item in instructions["fragments"])
     assert any(
         item["source"] == "AGENTS.md" and item["content"] == "遵守公开接口与失败恢复约束。"
