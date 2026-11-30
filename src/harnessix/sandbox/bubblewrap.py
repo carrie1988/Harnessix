@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -146,57 +146,83 @@ def workspace_env_files(workspace: Path, *, git: Path | None) -> tuple[str, ...]
     return _walk_env_files(workspace)
 
 
+# 工作区可以是仓库的子目录（如monorepo里的一个服务）。ls-files的路径相对工作区；status的
+# porcelain路径总是相对仓库根，因此用`-- .`限定在工作区之内，再去掉工作区在仓库里的前缀。
+_GIT_PREFIX = ("rev-parse", "--show-prefix")
+_GIT_WORKSPACE_IGNORED = ("check-ignore", "-q", ".")
 # 已跟踪文件，以及按忽略规则逐个列出的未跟踪/被忽略文件；整体被忽略的目录只列一项、不深入。
-_GIT_LISTINGS = (
-    ("ls-files", "-z", "--cached"),
-    (
-        "status",
-        "--porcelain=v1",
-        "-z",
-        "--ignored=matching",
-        "--untracked-files=all",
-        "--ignore-submodules=all",
-    ),
+_GIT_TRACKED = ("ls-files", "-z", "--cached")
+_GIT_UNTRACKED_AND_IGNORED = (
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--ignored=matching",
+    "--untracked-files=all",
+    "--ignore-submodules=all",
+    "--",
+    ".",
 )
 
 
 def _git_env_files(workspace: Path, git: Path) -> tuple[str, ...] | None:
-    paths: set[str] = set()
-    for listing in _GIT_LISTINGS:
-        argv = (str(git), "-c", "core.fsmonitor=false", "-C", str(workspace), *listing)
-        try:
-            completed = subprocess.run(
-                argv,
-                capture_output=True,
-                check=False,
-                timeout=_GIT_TIMEOUT_SECONDS,
-                env={
-                    "PATH": os.pathsep.join((str(git.parent), os.defpath)),
-                    "LANG": "C",
-                    "GIT_CONFIG_GLOBAL": os.devnull,
-                    "GIT_CONFIG_NOSYSTEM": "1",
-                    "GIT_OPTIONAL_LOCKS": "0",
-                    "GIT_TERMINAL_PROMPT": "0",
-                },
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if completed.returncode != 0:
-            return None
-        if len(completed.stdout) > _GIT_OUTPUT_LIMIT:
-            raise KernelError("workspace_secret_files_unmaskable", "工作区文件清单超出查找上限")
-        for raw in completed.stdout.split(b"\0"):
-            if listing[0] == "status":
-                # 只取未跟踪（??）与被忽略（!!）条目；已跟踪文件由ls-files覆盖。
-                if raw[:3] not in {b"?? ", b"!! "}:
-                    continue
-                raw = raw[3:]
-            if not raw or raw.endswith(b"/"):
-                continue
-            path = workspace / os.fsdecode(raw)
-            if is_workspace_env_file(path.name) and path.is_file():
-                paths.add(str(path))
-    return tuple(sorted(paths))
+    prefix = _git_output(workspace, git, _GIT_PREFIX)
+    if prefix is None or (prefix != b"\n" and _workspace_ignored(workspace, git)):
+        # 工作区本身被外层仓库忽略时，Git把其下每个子目录都当作整体被忽略的目录，不再深入。
+        return None
+    tracked = _git_output(workspace, git, _GIT_TRACKED)
+    others = _git_output(workspace, git, _GIT_UNTRACKED_AND_IGNORED)
+    if tracked is None or others is None:
+        return None
+    listed = (*tracked.split(b"\0"), *_status_paths(others, prefix.removesuffix(b"\n")))
+    paths = {workspace / os.fsdecode(raw) for raw in listed if raw and not raw.endswith(b"/")}
+    return tuple(
+        sorted(str(path) for path in paths if is_workspace_env_file(path.name) and path.is_file())
+    )
+
+
+def _status_paths(status: bytes, prefix: bytes) -> Iterator[bytes]:
+    """未跟踪（??）与被忽略（!!）条目相对工作区的路径；已跟踪文件由ls-files覆盖。"""
+    for entry in status.split(b"\0"):
+        if entry[:3] in {b"?? ", b"!! "} and entry[3:].startswith(prefix):
+            yield entry[3 + len(prefix) :]
+
+
+def _workspace_ignored(workspace: Path, git: Path) -> bool:
+    """工作区或其上级目录命中外层仓库的忽略规则；无法判定时按被忽略处理，改用目录遍历。"""
+    completed = _git_run(workspace, git, _GIT_WORKSPACE_IGNORED)
+    return completed is None or completed.returncode != 1
+
+
+def _git_output(workspace: Path, git: Path, arguments: tuple[str, ...]) -> bytes | None:
+    completed = _git_run(workspace, git, arguments)
+    return completed.stdout if completed is not None and completed.returncode == 0 else None
+
+
+def _git_run(
+    workspace: Path, git: Path, arguments: tuple[str, ...]
+) -> subprocess.CompletedProcess[bytes] | None:
+    """不读用户与系统配置、不取可选锁、不提示输入地运行一条Git命令；无法运行或超时返回None。"""
+    argv = (str(git), "-c", "core.fsmonitor=false", "-C", str(workspace), *arguments)
+    try:
+        completed = subprocess.run(
+            argv,
+            capture_output=True,
+            check=False,
+            timeout=_GIT_TIMEOUT_SECONDS,
+            env={
+                "PATH": os.pathsep.join((str(git.parent), os.defpath)),
+                "LANG": "C",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_OPTIONAL_LOCKS": "0",
+                "GIT_TERMINAL_PROMPT": "0",
+            },
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if len(completed.stdout) > _GIT_OUTPUT_LIMIT:
+        raise KernelError("workspace_secret_files_unmaskable", "工作区文件清单超出查找上限")
+    return completed
 
 
 def _walk_env_files(workspace: Path) -> tuple[str, ...]:

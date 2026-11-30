@@ -196,3 +196,55 @@ def test_git_listing_covers_tracked_untracked_and_ignored(tmp_path: Path) -> Non
     assert str(workspace / "deep/a/b/c/d/e/f/g/h/i/.env") in found
     assert not any("node_modules" in item for item in found)
     assert not any(item.endswith(".envrc") for item in found)
+
+
+def _git_repository(root: Path) -> Path:
+    git = Path(shutil.which("git") or "git")
+    subprocess.run([str(git), "init", "-q", str(root)], check=True)
+    return git
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="需要git")
+def test_git_listing_in_a_repository_subdirectory_finds_the_workspace_env_files(
+    tmp_path: Path,
+) -> None:
+    """monorepo里的子目录工作区：status的路径相对仓库根，去掉工作区前缀后才落在工作区内。
+
+    0.10.0b63及以前直接拼到工作区下，未跟踪与被忽略的`.env`全部漏掉，沙箱里的命令可以读到。
+    """
+    repository = tmp_path / "mono"
+    workspace = repository / "服务 a"
+    _layout(workspace)
+    (workspace / "tracked").mkdir()
+    (workspace / "tracked/.env.example").write_text("KEY=\n")
+    (repository / "other").mkdir()
+    (repository / "other/.env").write_text("SECRET=1\n")
+    (repository / ".gitignore").write_text(".env\n.env.local\nnode_modules/\n")
+    git = _git_repository(repository)
+    subprocess.run([str(git), "-C", str(workspace), "add", "tracked/.env.example"], check=True)
+
+    found = workspace_env_files(workspace, git=git)
+
+    expected = (
+        ".env",  # 被忽略
+        "svc/.env.local",  # 被忽略
+        "svc/.ENV.prod",  # 未跟踪
+        "deep/a/b/c/d/e/f/g/h/i/.env",  # 被忽略，超出目录遍历的深度
+        "tracked/.env.example",  # 已跟踪
+    )
+    assert found == tuple(sorted(str(workspace / item) for item in expected))
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="需要git")
+def test_workspace_ignored_by_the_enclosing_repository_is_walked(tmp_path: Path) -> None:
+    """工作区本身被外层仓库忽略时，Git把其下每个子目录当作整体被忽略的目录，改用目录遍历。"""
+    repository = tmp_path / "home"
+    workspace = repository / "scratch/app"
+    _layout(workspace)
+    (repository / ".gitignore").write_text("scratch/\n")
+    git = _git_repository(repository)
+
+    found = workspace_env_files(workspace, git=git)
+
+    assert found == workspace_env_files(workspace, git=None)
+    assert str(workspace / "svc/.env.local") in found
