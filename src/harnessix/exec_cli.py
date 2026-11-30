@@ -259,12 +259,57 @@ def _summary(
     """
     turn = thread.latest_turn
     items = cli.recorded_items()
+    final_answer = _find_final_answer(items)
+    approvals = _list_approvals(items)
+    return {
+        "spec_version": "harnessix.exec-summary/v1",
+        "thread_id": str(thread.thread_id),
+        # 键的顺序就是摘要JSON里字段的顺序：Turn的五个字段排在`thread_id`之后。
+        **_summarize_turn(turn, needs_input=needs_input),
+        # 本地自托管端点计0元；其他端点不公开价格，费用未知。
+        "cost": _cost_summary(turn, pricing, list_price),
+        "approval_mode": mode,
+        "approvals": approvals,
+        "final_answer": final_answer,
+        "changed_paths": changed,
+        "commands": _commands(items),
+        "verification": verification_summary(items),
+        "elapsed_seconds": round(elapsed, 3),
+    }
+
+
+def _summarize_turn(turn: TurnView | None, *, needs_input: bool) -> dict[str, Any]:
+    """摘要里描述Turn的五个字段：`turn_id`、`status`、`error`、`model_steps`、`usage`。
+
+    Thread还没有Turn时五个字段都是None；`needs_input`为True时`status`写`needs_input`，
+    不写Turn的原状态。
+    """
+    if needs_input:
+        status: str | None = "needs_input"
+    else:
+        status = None if turn is None else turn.status
+    return {
+        "turn_id": None if turn is None else str(turn.turn_id),
+        "status": status,
+        "error": None if turn is None or turn.error is None else turn.error.model_dump(),
+        "model_steps": None if turn is None else turn.model_steps,
+        "usage": None if turn is None else turn.usage.model_dump(),
+    }
+
+
+def _find_final_answer(items: Sequence[PublicItem]) -> str | None:
+    """找出最后一段助手正文作为最终回答；Turn没有助手正文时返回None。"""
     answers = [
         item.content.text
         for item in items
         if isinstance(item.content, PublicTextContent) and item.content.kind == "assistant_message"
     ]
-    approvals = [
+    return answers[-1] if answers else None
+
+
+def _list_approvals(items: Sequence[PublicItem]) -> list[dict[str, Any]]:
+    """按出现顺序列出每个审批请求的种类、决定与决定者；尚未决定的请求后两项为None。"""
+    return [
         {
             "type": item.content.approval_type,
             "outcome": None if item.content.decision is None else item.content.decision.outcome,
@@ -273,24 +318,6 @@ def _summary(
         for item in items
         if isinstance(item.content, PublicApprovalRequestContent)
     ]
-    return {
-        "spec_version": "harnessix.exec-summary/v1",
-        "thread_id": str(thread.thread_id),
-        "turn_id": None if turn is None else str(turn.turn_id),
-        "status": "needs_input" if needs_input else (None if turn is None else turn.status),
-        "error": None if turn is None or turn.error is None else turn.error.model_dump(),
-        "model_steps": None if turn is None else turn.model_steps,
-        "usage": None if turn is None else turn.usage.model_dump(),
-        # 本地自托管端点计0元；其他端点不公开价格，费用未知。
-        "cost": _cost_summary(turn, pricing, list_price),
-        "approval_mode": mode,
-        "approvals": approvals,
-        "final_answer": answers[-1] if answers else None,
-        "changed_paths": changed,
-        "commands": _commands(items),
-        "verification": verification_summary(items),
-        "elapsed_seconds": round(elapsed, 3),
-    }
 
 
 @dataclass(frozen=True)
@@ -366,22 +393,9 @@ def _prepare(arguments: argparse.Namespace) -> _Launch | None:
     pricing = _chain_pricing(config, arguments.profile)
     defaults = turn_budget_for(pricing)
     list_price = chain_list_price(config, arguments.profile)
-    max_tokens = arguments.max_tokens
-    if arguments.max_cost is not None:
-        if list_price is None:
-            print("--max-cost 只支持已核对牌价的模型，请改用 --max-tokens", file=sys.stderr)
-            return None
-        from_cost = tokens_for_cost(list_price, arguments.max_cost)
-        max_tokens = from_cost if max_tokens is None else min(max_tokens, from_cost)
-    budget = PublicBudget(
-        max_steps=_or(arguments.max_steps, defaults.max_steps),
-        max_tokens=_or(max_tokens, defaults.max_tokens),
-        timeout_seconds=_or(arguments.timeout_seconds, defaults.timeout_seconds),
-        max_output_chars=_or(arguments.max_output_chars, defaults.max_output_chars),
-        max_tool_calls_per_step=_or(
-            arguments.max_tool_calls_per_step, defaults.max_tool_calls_per_step
-        ),
-    )
+    budget = _build_budget(arguments, defaults, list_price)
+    if budget is None:
+        return None
     return _Launch(
         command=command,
         workspace=workspace,
@@ -394,6 +408,33 @@ def _prepare(arguments: argparse.Namespace) -> _Launch | None:
         events=Path(arguments.events_file).absolute() if arguments.events_file else None,
         resume_thread=arguments.resume_thread,
         sandbox=sandbox_status_line(preflight),
+    )
+
+
+def _build_budget(
+    arguments: argparse.Namespace, defaults: PublicBudget, list_price: ListPrice | None
+) -> PublicBudget | None:
+    """由命令行参数与按计价方式给出的默认值组成本Turn的预算。
+
+    命令行没有给出的项取`defaults`。给出`--max-cost`时，把金额按牌价换算成Token上限，与
+    `--max-tokens`同时给出时取两者中较小的一个。模型没有已核对的牌价时，`--max-cost`无法
+    换算：在stderr提示改用`--max-tokens`并返回None，调用方按未就绪退出。
+    """
+    max_tokens = arguments.max_tokens
+    if arguments.max_cost is not None:
+        if list_price is None:
+            print("--max-cost 只支持已核对牌价的模型，请改用 --max-tokens", file=sys.stderr)
+            return None
+        from_cost = tokens_for_cost(list_price, arguments.max_cost)
+        max_tokens = from_cost if max_tokens is None else min(max_tokens, from_cost)
+    return PublicBudget(
+        max_steps=_or(arguments.max_steps, defaults.max_steps),
+        max_tokens=_or(max_tokens, defaults.max_tokens),
+        timeout_seconds=_or(arguments.timeout_seconds, defaults.timeout_seconds),
+        max_output_chars=_or(arguments.max_output_chars, defaults.max_output_chars),
+        max_tool_calls_per_step=_or(
+            arguments.max_tool_calls_per_step, defaults.max_tool_calls_per_step
+        ),
     )
 
 
@@ -420,13 +461,7 @@ async def _run_turn(launch: _Launch) -> tuple[ThinAgentCLI, ThreadView, bool]:
             approval_policy=approval_policy(launch.mode),
             on_event=None if events is None else emit,
         )
-        if launch.resume_thread is not None:
-            thread_id = launch.resume_thread
-        else:
-            created = await client.create_thread(
-                str(launch.workspace), request_id=f"exec-{uuid4()}"
-            )
-            thread_id = created.thread_id
+        thread_id = await _select_thread(client, launch)
         try:
             if launch.prompt is None:
                 # 恢复：App Server启动时先对账未决效果，再跟随原Turn到终态，不重放未知效果。
@@ -436,17 +471,39 @@ async def _run_turn(launch: _Launch) -> tuple[ThinAgentCLI, ThreadView, bool]:
             )
             return cli, thread, False
         except NeedsHumanInput:
-            thread = await client.get_thread(thread_id)
-            if thread.active_turn_id is not None:
-                await client.cancel_turn(
-                    thread_id, thread.active_turn_id, request_id=f"exec-{uuid4()}"
-                )
-                thread = await client.get_thread(thread_id)
-            return cli, thread, True
+            return cli, await _cancel_active_turn(client, thread_id), True
     finally:
         await client.close()
         if events is not None:
             events.close()
+
+
+async def _select_thread(client: AgentClient, launch: _Launch) -> UUID:
+    """返回本次运行使用的Thread：恢复运行时是指定的Thread，否则在工作区新建一个。"""
+    if launch.resume_thread is not None:
+        return launch.resume_thread
+    created = await client.create_thread(str(launch.workspace), request_id=f"exec-{uuid4()}")
+    return created.thread_id
+
+
+async def _cancel_active_turn(client: AgentClient, thread_id: UUID) -> ThreadView:
+    """无头运行遇到需要人工输入时，取消仍在活动的Turn，返回取消后的Thread视图。
+
+    Thread已经没有活动Turn时不取消，直接返回当前视图。
+    """
+    thread = await client.get_thread(thread_id)
+    if thread.active_turn_id is not None:
+        await client.cancel_turn(thread_id, thread.active_turn_id, request_id=f"exec-{uuid4()}")
+        thread = await client.get_thread(thread_id)
+    return thread
+
+
+def _exit_code(thread: ThreadView, *, needs_input: bool) -> int:
+    """按运行结果选择退出码：需要人工输入、Turn正常完成、Turn没有正常完成三种情况。"""
+    if needs_input:
+        return EXIT_NEEDS_INPUT
+    completed = thread.latest_turn is not None and thread.latest_turn.status == "completed"
+    return EXIT_COMPLETED if completed else EXIT_TURN_FAILED
 
 
 def exec_main(argv: Sequence[str] | None = None) -> None:
@@ -484,10 +541,7 @@ def exec_main(argv: Sequence[str] | None = None) -> None:
             pricing=launch.pricing,
             list_price=launch.list_price,
         )
-        completed = thread.latest_turn is not None and thread.latest_turn.status == "completed"
-        code = (
-            EXIT_NEEDS_INPUT if needs_input else (EXIT_COMPLETED if completed else EXIT_TURN_FAILED)
-        )
+        code = _exit_code(thread, needs_input=needs_input)
     except AgentSDKError as error:
         code, summary = EXIT_INTERNAL, {"status": "error", "error": {"code": error.code}}
     if summary is not None:

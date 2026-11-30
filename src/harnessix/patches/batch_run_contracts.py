@@ -87,7 +87,15 @@ class BatchMemberEffect(ReadContract):
 
 def aggregate(members: tuple[BatchMemberEffect, ...]) -> BatchEffect:
     """汇总成员效果：有未知即unknown，全部已应用为applied，部分已应用为partial，否则not_applied。"""
-    effects = {member.effect for member in members}
+    return aggregate_effects({member.effect for member in members})
+
+
+def aggregate_effects(effects: set[MemberEffect]) -> BatchEffect:
+    """把成员效果的集合汇总成整组效果。
+
+    规则按顺序匹配：含`unknown`时为`unknown`；全部是`applied`时为`applied`；含`applied`时为
+    `partial`；其余（包括空集合）为`not_applied`。
+    """
     if "unknown" in effects:
         return "unknown"
     if effects == {"applied"}:

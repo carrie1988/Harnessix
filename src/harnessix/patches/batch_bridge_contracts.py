@@ -12,6 +12,7 @@ from harnessix.patches.batch_run_contracts import (
     BatchEffect,
     MemberEffect,
     StopReason,
+    aggregate_effects,
     member_effect,
     ordered_progress,
 )
@@ -96,17 +97,9 @@ class ManagedPatchBatchOutput(ReadContract):
         if len({f.path for f in self.files}) != len(self.files):
             raise ValueError("公开成员路径重复")
         ordered_progress(tuple(f.state for f in self.files))
-        effects = {f.effect for f in self.files}
-        expected = (
-            "unknown"
-            if "unknown" in effects
-            else "applied"
-            if effects == {"applied"}
-            else "partial"
-            if "applied" in effects
-            else "not_applied"
-        )
-        if self.effect != expected or (self.phase == "finished") != (self.stop_reason is not None):
+        expected_effect = aggregate_effects({f.effect for f in self.files})
+        is_finished = self.phase == "finished"
+        if self.effect != expected_effect or is_finished != (self.stop_reason is not None):
             raise ValueError("公开整组效果或终止阶段不一致")
         if self.phase == "not_started" and any(f.state != "pending" for f in self.files):
             raise ValueError("未消费整组不能带成员执行事实")
