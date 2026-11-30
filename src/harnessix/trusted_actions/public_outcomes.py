@@ -107,8 +107,11 @@ _PROCESS_CODES = frozenset(
         "process_effect_unknown",
     }
 )
-# 内置补丁与回滚在执行阶段可公开的失败码：确定未应用、效果未知。
-_PATCH_EXECUTE = frozenset({"delivery_not_applied", "delivery_effect_unknown"})
+# 内置补丁与回滚在执行阶段可公开的失败码：确定未应用、效果未知、旧版本（0.10.0b40及更早）记录的
+# 事务当前版本无法复核（ADR 0200）。
+_PATCH_EXECUTE = frozenset(
+    {"delivery_not_applied", "delivery_effect_unknown", "workspace_patch_recorded_by_old_version"}
+)
 # 内置补丁与回滚在对账阶段可公开的失败码：执行阶段的码，加上部分生效、计划缺失、来源已变化。
 _PATCH_RECONCILE = _PATCH_EXECUTE | frozenset(
     {

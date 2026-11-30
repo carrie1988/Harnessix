@@ -69,6 +69,7 @@ from harnessix.product_config.skill_composition import (
     ProductSkills,
     skill_context_fragments,
 )
+from harnessix.product_config.state_format.inspection import require_current_state_format
 from harnessix.product_config.state_owner.owner import ProductStateOwner, product_state_owner
 from harnessix.product_config.wrap_up import WrapUpToolView
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
@@ -424,6 +425,25 @@ async def _validated_runtime_paths(
         await asyncio.to_thread(_git_path, git_executable) if git_executable is not None else None
     )
     return state_root, git_path
+
+
+async def _require_owned_current_state(owner: ProductStateOwner, state_root: Path) -> None:
+    """复核状态目录仍由本进程独占，再只读确认其中没有旧版本写下的数据（ADR 0200）。
+
+    在任何Store打开、任何启动恢复扫描读取之前调用：启动恢复会加载全部Route与执行计划，旧版本的
+    记录在那里只会表现为损坏。检查只读，不改动任何文件；在线程里执行，不阻塞事件循环。
+
+    Args:
+        owner: 本次启动持有的产品状态Owner。
+        state_root: `_validated_runtime_paths`解析出的私有状态目录。
+
+    Raises:
+        KernelError: `product_state_owner_invalid`，Owner已失效或身份变化（见
+            `ProductStateOwner.require`）；`product_state_version_unsupported`，状态目录里有旧版本
+            写下的数据，消息写明哪个Store以及导出、清理的做法。
+    """
+    owner.require(state_root)
+    await asyncio.to_thread(require_current_state_format, state_root)
 
 
 def _prepare_state_root(path: str | Path, control: MaintenanceIOControl) -> Path:
@@ -931,7 +951,8 @@ async def run_product_stdio(
        运行配置离线诊断；
     6. 只读核对状态目录与Workspace不重叠，然后独占产品状态目录（非阻塞，另一进程持有
        时立即失败），要求没有未决的整体恢复；
-    7. 创建或核对私有状态目录与Git路径，复核Owner身份，汇总启动事实；
+    7. 创建或核对私有状态目录与Git路径，复核Owner身份；只读检查状态目录里已有的数据是不是由
+       当前格式写成（ADR 0200），有旧版本写下的数据时拒绝，原数据不动；汇总启动事实；
     8. 交给`_serve_product_stdio`装配全部组件、切换活动指针并运行stdio，直到连接结束；
        退出时按相反顺序关闭组件，最后释放状态目录Owner。
 
@@ -963,6 +984,7 @@ async def run_product_stdio(
             `product_config_overlap`、`product_action_config_overlap`、`product_state_invalid`、
             `product_state_overlap`、`product_state_busy`、`product_state_owner_unavailable`、
             `product_state_owner_invalid`、`product_state_restore_pending`、`product_git_invalid`、
+            `product_state_version_unsupported`（消息写明哪个Store由旧版本写入、如何导出与清理）、
             `product_profile_not_found`、`product_config_conflict`，以及各组件启动失败的错误码。
     """
     # 第1步：两种Action配置来源互斥。
@@ -1017,7 +1039,7 @@ async def run_product_stdio(
             state_directory=owner.state_root,
             git_executable=git_executable,
         )
-        owner.require(state_root)
+        await _require_owned_current_state(owner, state_root)
         startup = _ProductRuntimeStartup(
             config=loaded,
             profile=selection,

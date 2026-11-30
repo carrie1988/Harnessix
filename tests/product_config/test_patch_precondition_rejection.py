@@ -341,9 +341,9 @@ async def test_bad_sha_fails_without_executor_or_transaction_and_cannot_be_appro
         monkeypatch.setattr(transactions, "save", forbidden_save)
         if tampered:
 
-            def tampered_validation(*args):
+            def tampered_validation(*args, **kwargs):
                 try:
-                    _validate_mutation(*args)
+                    _validate_mutation(*args, **kwargs)
                 except WorkspacePatchPreconditionError as error:
                     error.code = "internal-code-canary"
                     error.message = "internal-message-canary"

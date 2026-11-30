@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -59,6 +60,7 @@ from harnessix.delivery.workspace_patch_compact import (
 from harnessix.delivery.workspace_patch_errors import (
     PLANNER_EDIT_REJECTIONS,
     _sha_mismatch_error,
+    edit_recorded_by_old_version_error,
     locating_patch_file,
     target_exists_error,
     target_missing_error,
@@ -98,6 +100,11 @@ from harnessix.workspace.paths import (
     path_comparison_key,
 )
 from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
+
+# ADR 0141改变了edit的换行处理，首个包含新语义的发布版本是0.10.0b41，这是它的发布时间（标签时间，
+# UTC）。早于它创建的事务由0.10.0b40或更早的版本记录，其中edit成员的后像可能按旧语义（只逐字节
+# 匹配、new_text原样写入）算出；这类成员复核不通过时报“旧版本创建、无法回滚”（ADR 0200）。
+EDIT_NEWLINE_SEMANTICS_RELEASED_AT = datetime(2026, 11, 14, 15, 58, 11, tzinfo=UTC)
 
 # 内置补丁Tool在Router里的身份：Tool名、合同版本、执行器ID，以及产品内置Tool共用的来源ID。
 # 模型调用时使用的Tool名。
@@ -884,7 +891,8 @@ def _validate_transaction(
 
     Raises:
         KernelError: `delivery_action_mismatch`事务未绑定这条Route；成员不符的错误见
-            `_validate_mutation`，并带上files下标。
+            `_validate_mutation`，并带上files下标；事务早于`EDIT_NEWLINE_SEMANTICS_RELEASED_AT`
+            创建、其中edit成员复核不通过时为`workspace_patch_recorded_by_old_version`。
     """
     files = _normalized_files(proposal, transaction.source.platform)
     expected = {path: item for path, item in files}
@@ -896,15 +904,23 @@ def _validate_transaction(
     ):
         raise KernelError("delivery_action_mismatch", "Delivery计划未绑定原Action计划")
     positions = _file_positions(proposal, transaction.source.platform)
+    recorded_by_old_version = transaction.created_at < EDIT_NEWLINE_SEMANTICS_RELEASED_AT
     for mutation in transaction.mutations:
         with locating_patch_file(positions[mutation.path]):
-            _validate_mutation(expected[mutation.path], mutation, read_blob)
+            _validate_mutation(
+                expected[mutation.path],
+                mutation,
+                read_blob,
+                recorded_by_old_version=recorded_by_old_version,
+            )
 
 
 def _validate_mutation(
     item: WorkspacePatchFile,
     mutation: WorkspaceMutation,
     read_blob: Callable[[str], bytes] | None = None,
+    *,
+    recorded_by_old_version: bool = False,
 ) -> None:
     """要求一个事务成员的前后像符合对应的文件项。
 
@@ -916,13 +932,16 @@ def _validate_mutation(
         item: 对应的文件项。
         mutation: 事务里的成员。
         read_blob: 按摘要读取前像正文的函数；edit成员必须提供，其他操作不使用。
+        recorded_by_old_version: 事务是否由0.10.0b40或更早的版本记录（创建时间早于
+            `EDIT_NEWLINE_SEMANTICS_RELEASED_AT`）；为真时edit成员复核不通过改报旧版本错误。
 
     Raises:
         WorkspacePatchPreparationError: 目标存在性与操作不符；replace内容过短
             （`workspace_patch_unsafe_full_replace`）；编辑无法应用。
         WorkspacePatchPreconditionError: 前像摘要不等于`expected_sha256`。
         KernelError: `workspace_patch_precondition_failed`后像与文件项推出的结果不同；
-            `delivery_action_mismatch`edit成员缺少`read_blob`。
+            `delivery_action_mismatch`edit成员缺少`read_blob`；
+            `workspace_patch_recorded_by_old_version`旧版本记录的edit成员复核不通过。
     """
     _require_target_presence(item, mutation)
     if item.operation != "create" and mutation.before.sha256 != item.expected_sha256:
@@ -930,8 +949,9 @@ def _validate_mutation(
     if item.operation == "delete":
         is_after_valid = mutation.after.presence == "absent"
     elif item.operation == "edit":
-        expected_body = _reapply_edits(item, mutation, read_blob)
-        is_after_valid = _is_file_image(mutation.after, expected_body, mode=mutation.before.mode)
+        is_after_valid = _is_reapplied_edit(
+            item, mutation, read_blob, recorded_by_old_version=recorded_by_old_version
+        )
     else:
         expected_body = (item.content or "").encode("utf-8")
         # 新内容不足原文件的3/4时拒绝：多半是把局部片段当成了全文。
@@ -940,6 +960,49 @@ def _validate_mutation(
         is_after_valid = _is_file_image(mutation.after, expected_body, mode=item.mode)
     if not is_after_valid:
         raise KernelError("workspace_patch_precondition_failed", "Workspace Patch前置条件不成立")
+
+
+def _is_reapplied_edit(
+    item: WorkspacePatchFile,
+    mutation: WorkspaceMutation,
+    read_blob: Callable[[str], bytes] | None,
+    *,
+    recorded_by_old_version: bool,
+) -> bool:
+    """判断edit成员记录的后像是否等于把编辑重新应用到前像的结果。
+
+    流程：
+    1. 用`_reapply_edits`把编辑重新应用到事务前像，得到应得的后像正文；
+    2. 比较记录的后像与应得正文的存在性、摘要、大小与权限（权限沿用前像）。
+    旧版本（0.10.0b40及更早）记录的成员在第1步抛出编辑错误、或第2步不相等时，改报
+    `workspace_patch_recorded_by_old_version`：这类后像可能按ADR 0141之前的语义算出，当前版本
+    无法复核，用户看到的是“旧版本创建、无法回滚”，而不是笼统的前置条件失败。缺少前像读取端口
+    （`delivery_action_mismatch`）是调用方的装配错误，原样传出。
+
+    Args:
+        item: edit文件项。
+        mutation: 对应的事务成员。
+        read_blob: 按摘要读取前像正文的函数。
+        recorded_by_old_version: 事务是否由0.10.0b40或更早的版本记录。
+
+    Returns:
+        记录的后像与应得结果相同时为True；不同且不是旧版本记录时为False。
+
+    Raises:
+        KernelError: `workspace_patch_recorded_by_old_version`，见上；`delivery_action_mismatch`
+            缺少`read_blob`；不是旧版本记录时，编辑无法应用的错误原样传出
+            （见`_apply_workspace_exact_edits`）。
+    """
+    try:
+        expected_body = _reapply_edits(item, mutation, read_blob)
+    except KernelError as error:
+        if not recorded_by_old_version or error.code == "delivery_action_mismatch":
+            raise
+        raise edit_recorded_by_old_version_error() from None
+    is_after_valid = _is_file_image(mutation.after, expected_body, mode=mutation.before.mode)
+    if recorded_by_old_version and not is_after_valid:
+        raise edit_recorded_by_old_version_error()
+    return is_after_valid
 
 
 def _reapply_edits(

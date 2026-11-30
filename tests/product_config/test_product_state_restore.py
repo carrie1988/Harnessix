@@ -25,9 +25,13 @@ from harnessix.product_config.state_backup.operations import (
 from harnessix.product_config.state_owner.owner import state_owner_anchor
 from tests.product_config.conftest import write_config
 from tests.product_config.test_product_state_backup import complete_state as _complete_state
+from tests.product_config.test_product_state_backup import (
+    current_complete_state as _current_complete_state,
+)
 
 # 共享原真实产品Fixture，不复制第二套六库、Key和Artifact装配过程。
 complete_state = _complete_state
+current_complete_state = _current_complete_state
 
 pytestmark = pytest.mark.skipif(
     os.name not in {"posix", "nt"}, reason="完整产品恢复只验证POSIX和Windows原生端口"
@@ -726,12 +730,13 @@ async def test_invalid_budget_never_creates_root_or_anchor(tmp_path, budget):
 
 
 async def test_restored_product_reopens_original_thread_and_artifact(
-    complete_state, tmp_path, config, monkeypatch
+    current_complete_state, tmp_path, config, monkeypatch
 ):
     from harnessix.product_config.state_restore.operations import restore_product_state
     from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 
-    root, _ = complete_state
+    # 产品要重新打开恢复后的目录，状态必须全是当前格式（ADR 0200）。
+    root, _ = current_complete_state
     with closing(sqlite3.connect(root / "sessions.db")) as database:
         thread_id, artifact_id = database.execute(
             "SELECT thread_id, artifact_id FROM agent_artifacts LIMIT 1"

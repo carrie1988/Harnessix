@@ -106,6 +106,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0197 | [内核去掉受管副本Patch端口与六个没人打开的开关](0197-the-kernel-loses-the-managed-patch-ports-and-six-switches.md) | 评审中 |
 | 0198 | [Thread模型与归约规则独立成包](0198-thread-model-and-reducers-become-their-own-package.md) | 评审中 |
 | 0199 | [词汇模块只依赖词汇模块](0199-vocabulary-modules-import-only-vocabulary-modules.md) | 评审中 |
+| 0200 | [beta阶段不兼容旧数据：当前格式冻结，旧数据只读拒绝并给出处理办法](0200-beta-drops-old-data-compatibility.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复
@@ -287,6 +288,8 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 - [ADR 0136：可读工具别名、给模型的英文反馈与计划调用位置](0136-readable-tool-aliases-and-model-facing-feedback.md)：别名只替换非法字符，目录内冲突才加8位后缀；目录拒绝、计划校验、命令非零退出与超时给模型英文说明，持久结果与界面文案不变；`update_plan`可写在响应任意位置，宿主把它排到调用组末尾。
 - [ADR 0137：新建文件时由事务补建缺失的父目录](0137-create-with-missing-parent-directories.md)：`apply_patch_batch`的create在父目录不存在时于同一次审批、同一笔事务内补建目录；失败只清理自己建的空目录，回滚删除原Patch补建且为空的目录，审批Diff以`new directory`行列出；不跟随符号链接，合同与Schema不变，Windows暂不补建。
 - [ADR 0141：CRLF与混合换行文件上的精确编辑](0141-newline-aware-exact-edits.md)：edit的锚点先逐字节匹配，找不到时忽略CRLF/LF差异再匹配并映射回原始字节区间；`new_text`的换行按被替换处的风格写入；升级前保存的计划按当时的语义复核，仍可执行与回滚。
+
+- [ADR 0200：beta阶段不兼容旧数据](0200-beta-drops-old-data-compatibility.md)：事件v22、投影22、32个Session迁移与各Store当前存储版本冻结不变；旧格式的数据在任何读取之前只读识别，以`product_state_version_unsupported`（备份为`product_backup_state_version_unsupported`、配置为`product_config_version_unsupported`）拒绝，原数据不动，提示用原版本`harnessix data export`导出、再`harnessix data delete`清理；0.10.0b40及更早记录、复核不通过的edit事务报`workspace_patch_recorded_by_old_version`（不能回滚，不阻塞启动）；兼容读取按变更设计分批删除。
 - [ADR 0142：批准后过期的计划以确定失败结束](0142-stale-approved-plan-fails-without-effect.md)：修订ADR 0069的Route状态机；执行前复核发现批准时绑定的工作区事实已变化时，Route由ready直接进入failed，操作不执行并如实反馈，本轮继续，不再报告为未知效果。
 - [ADR 0143：计划对目录只绑定对象与权限，不绑定成员](0143-plans-bind-directories-without-their-members.md)：Workspace快照里的目录（补丁的各级父目录、命令的工作目录与工作区根）只绑定是哪个目录及其权限，链接数、成员列表与成员数不再参与；审批期间出现或消失无关文件不使计划过期，目标文件、待新建路径、父目录对象与权限变化仍然过期。
 - [ADR 0144：交互模式下服务方故障后的自动重试](0144-automatic-retry-after-service-failures-in-interactive-mode.md)：修订ADR 0123第6节；付费端点的交互模式下，网络中断、限流、服务端错误造成的用量未知不再立即停止，连续至多自动重试5次，其他原因的用量未知照旧停止。第3版起断开前只显示过思考与进度的请求自动重试；第5版起正文写到一半断开时作废半截正文、整步重新请求（工具调用与完整回复之后仍不重试）。

@@ -19,6 +19,7 @@ from harnessix.product_config.preflight.environment import (
     default_workspace_probe,
     inspect_environment,
 )
+from harnessix.product_config.preflight.state_format import check_state_format
 from harnessix.product_config.preflight.support import (
     MonotonicClock,
     PreflightRecorder,
@@ -51,6 +52,8 @@ class ProductPreflightRequest:
         git_executable: Git可执行文件；None时跳过Git检查。
         require_tui: 是否把TUI依赖当作必备项；无头入口传False。
         zero_config_actions: 没有Action配置文件时，是否启用零配置的命令工具。
+        store_directory: 产品各Store所在的目录（`harnessix code`状态目录下的`runtime`），给出时
+            检查其中已有的数据是不是由当前格式写成；None时不做这项检查。
     """
 
     mode: PreflightMode
@@ -63,6 +66,9 @@ class ProductPreflightRequest:
     require_tui: bool = True
     # 用户入口未指定Action配置时请求零配置命令工具（ADR 0111第2.2节）。
     zero_config_actions: bool = False
+    # 旧数据检查的目录（ADR 0200）；用户入口传状态目录下的`runtime`。`agent-server`不传：它在取得
+    # 状态目录独占锁之后另行检查，并以带Store名的错误拒绝启动。
+    store_directory: Path | None = None
 
 
 def run_product_preflight(
@@ -77,7 +83,7 @@ def run_product_preflight(
 ) -> ProductPreflightReport:
     """执行离线只读检查；预期失败转为稳定Check并继续独立检查。
 
-    依次检查配置、Action能力和宿主环境，汇总成一份带摘要的报告。报告的`ready`为True当且
+    依次检查配置、Action能力、宿主环境与状态目录里已有数据的格式，汇总成一份带摘要的报告。报告的`ready`为True当且
     仅当配置诊断就绪，并且全部`required`检查都通过。报告只含稳定的标识与原因码，工作区
     以不可逆的指纹表示。
 
@@ -132,6 +138,7 @@ def run_product_preflight(
         dependency_finder=dependency_finder,
         recorder=recorder,
     )
+    check_state_format(request.store_directory, recorder)
     return _build_preflight_report(request, platform, configuration, actions, recorder.ordered())
 
 

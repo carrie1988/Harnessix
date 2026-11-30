@@ -1,6 +1,7 @@
 """用户数据管理：列出、导出和删除本机会话数据，生成不含正文的诊断信息。
 
-删除必须输入目录指纹确认，并持有状态锁，运行中的工作区会被拒绝。
+删除必须输入目录指纹确认，并持有状态锁，运行中的工作区会被拒绝。删除不读取、不解析任何数据，所以
+旧版本写下、当前版本读不了的数据也用它清理（ADR 0200）；导出要经服务端读取，只能导出当前格式的数据。
 卸载产品不会调用这里的逻辑，用户数据只有在这里才会被删除。
 """
 
@@ -20,6 +21,7 @@ from typing import Any
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.preflight.runner import run_product_preflight
+from harnessix.product_config.state_format.inspection import require_current_state_format
 from harnessix.product_config.state_owner.owner import product_state_owner, state_owner_anchor
 from harnessix.product_ui.cli import (
     _default_config,
@@ -435,10 +437,31 @@ def _ensure_not_in_use(runtime: Path) -> None:
         raise
 
 
+def _require_current_state(runtime: Path) -> None:
+    """要求状态目录里没有旧版本写下的数据；有时直接拒绝，不启动读取会话的服务端。
+
+    当前版本读不了旧版本写下的数据，服务端启动也会拒绝；在这里先只读检查一次，用户得到的是带清理
+    办法的明确说明，而不是“无法读取会话”。
+
+    Args:
+        runtime: 状态目录下的`runtime`子目录；不存在时没有任何数据，直接返回。
+
+    Raises:
+        ProductUIError: `product_state_version_unsupported`——消息写明哪个Store由旧版本写入，以及
+            用原版本导出、再用`harnessix data delete`清理的做法。
+    """
+    try:
+        require_current_state_format(runtime)
+    except KernelError as error:
+        raise ProductUIError(error.code, error.message) from None
+
+
 async def _read_threads(
     workspace: Path, arguments: argparse.Namespace, *, with_events: bool
 ) -> list[dict[str, object]]:
     """启动一个Agent Server读出工作区的会话，用完即关闭。
+
+    启动服务端之前先确认工作区没有被另一个进程使用，再只读确认状态目录里没有旧版本写下的数据。
 
     Args:
         workspace: 解析后的工作区目录。
@@ -449,10 +472,13 @@ async def _read_threads(
         每个Thread一项：导出时为`thread`与`events`，否则为`thread_diagnostics`的摘要。
 
     Raises:
-        ProductUIError: `data_workspace_busy`——工作区正被另一个Harnessix进程使用。
+        ProductUIError: `data_workspace_busy`——工作区正被另一个Harnessix进程使用；
+            `product_state_version_unsupported`——状态目录里有旧版本写下的数据。
         AgentSDKError: 服务端无法启动或读取失败。
     """
-    _ensure_not_in_use(_state_directory(workspace, arguments) / "runtime")
+    runtime = _state_directory(workspace, arguments) / "runtime"
+    _ensure_not_in_use(runtime)
+    _require_current_state(runtime)
     client = _client(workspace, arguments)
     try:
         await client.initialize()
@@ -599,7 +625,8 @@ def _run(arguments: argparse.Namespace) -> Iterable[object]:
         `list`为各数据目录；`delete`为一项`{"deleted": 目录名}`；`export`与`diagnostics`为一项回执。
 
     Raises:
-        ProductUIError: 各子命令的拒绝（如`data_delete_unconfirmed`、`data_workspace_busy`）。
+        ProductUIError: 各子命令的拒绝（如`data_delete_unconfirmed`、`data_workspace_busy`；
+            导出时状态目录里有旧版本数据为`product_state_version_unsupported`）。
         FileExistsError: 输出文件已存在。
         AgentSDKError: 导出时服务端无法启动或读取失败。
     """

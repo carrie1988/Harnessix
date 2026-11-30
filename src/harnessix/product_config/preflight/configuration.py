@@ -94,7 +94,8 @@ def _read(path: Path, recorder: PreflightRecorder) -> bytes | None:
 def _decode(body: bytes | None, recorder: PreflightRecorder) -> ProductConfigSnapshot | None:
     """解析配置并登记`product_config_contract`检查；成功时返回带摘要的快照。
 
-    v1配置能被识别，但要求先迁移，记为失败（`product_config_migration_required`）。
+    v1配置能被识别，但要求先迁移，记为失败（`product_config_migration_required`）；其他版本的配置
+    记为失败（`product_config_version_unsupported`，修复标识`regenerate_config`）。
 
     Args:
         body: 配置文件原字节；None表示读取已失败，本检查记为跳过。
@@ -136,13 +137,19 @@ def _decode(body: bytes | None, recorder: PreflightRecorder) -> ProductConfigSna
         )
         return snapshot
     except KernelError as error:
+        # 其他版本写下的配置给出“重新生成”的专门说明，其余合同错误沿用通用说明。
+        remediation = (
+            "regenerate_config"
+            if error.code == "product_config_version_unsupported"
+            else "migrate_or_configure"
+        )
         recorder.record(
             "product_config_contract",
             "config",
             "required",
             "failed",
             error.code,
-            "migrate_or_configure",
+            remediation,
             began,
         )
     except Exception:

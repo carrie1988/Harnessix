@@ -2,6 +2,15 @@
 
 ## 未发布
 
+### 旧版本数据
+
+beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不再兼容更早版本留下的数据。0.10.0b1 及以后版本写入的会话、命令记录和配置不受影响，升级后照常打开。
+
+- 打开含有较早版本数据的工作区时，`harnessix code` 和 `harnessix exec` 在启动前说明：这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出；需要保留时，先用写入它们的旧版本运行 `harnessix data export` 导出，再运行说明里给出的 `harnessix data delete` 命令清理，或者用 `--state-directory` 换一个状态目录。原数据不会被改动或移走。`harnessix data export`、`harnessix data diagnostics` 和 `agent-server` 以 JSON 报告同一个错误码 `product_state_version_unsupported`，并写明是哪个库；`harnessix code doctor` 列出这项检查。此前这类数据会在启动时报“历史来源无法证明”“账本损坏”等看起来像数据损坏的错误。三个平台相同
+- 配置文件的格式版本不是当前的 `harnessix.product-config/v2`（也不是还能迁移的 v1，例如由其他版本写入）时，启动和 `harnessix code doctor` 提示“配置文件来自其他版本的 Harnessix”，请运行 `harnessix code configure` 重新生成（`product_config_version_unsupported`），而不是笼统的“配置无效”。三个平台相同
+- `harnessix state backup`、`verify` 和 `restore` 现在只接受当前格式的状态：较早版本写入的状态或备份以 `product_backup_state_version_unsupported` 拒绝，写明是哪个库，不再笼统地报“备份Schema不完整”；原状态不变，也不会生成备份。三个平台相同
+- 撤销 0.10.0b40 或更早版本做的修改时，如果当前版本无法复核那次修改，Harnessix 明确说明“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”，按 F1 可以看到手动还原的办法，工作区文件不受影响；此前同样的情形只报“Action规划上下文构造失败”。这类修改升级时如果还没执行完，重新启动时记为需要人工处理，不再阻止启动。目前这些修改仍能正常回滚；之后的版本删除旧语义的复核后，CRLF 换行文件上的单行锚点修改会出现这条说明。三个平台相同
+
 ### 修复
 
 - 在 Linux 上，如果你在 Git 仓库的某个子目录里打开 Harnessix（例如 monorepo 里的一个服务），沙箱现在会遮住这个目录里所有的 `.env`、`.env.*` 文件。此前只遮住提交进仓库的那些，被 `.gitignore` 忽略或尚未提交的 `.env` 没有遮住，沙箱里的命令可以读到其中的内容。外层仓库忽略了整个工作区目录时，同样能全部遮住。macOS 和 Windows 不受影响

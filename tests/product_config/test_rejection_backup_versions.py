@@ -1,4 +1,7 @@
-"""备份冻结v30/v31迁移集合、原认证字节恢复及正式升级的离线矩阵。"""
+"""备份只接受当前格式（ADR 0200）：完整的32个迁移、v22事件与投影；旧迁移集合与旧记录以旧数据拒绝。
+
+0.10.0b64及以前，备份还接受冻结的v30/v31迁移集合与v20记录，并能原样恢复后再由正式初始化升级。
+"""
 
 from __future__ import annotations
 
@@ -8,26 +11,24 @@ import json
 import sqlite3
 from contextlib import closing
 from importlib.resources import files
-from uuid import uuid4
 
 import pytest
 
+from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config import server as product
 from harnessix.product_config.runtime import build_provider_bundle
 from harnessix.product_config.state_backup.files import PrivateStateTree
 from harnessix.product_config.state_backup.operations import (
     backup_product_state,
-    verify_product_backup,
 )
 from harnessix.product_config.state_backup.validation import (
     _SESSION_MIGRATION_CHECKSUMS,
     _session_schema,
     original_key,
 )
-from harnessix.product_config.state_restore.operations import restore_product_state
 from tests.product_config.conftest import write_config
-from tests.session.test_authenticated_history import binding, business_rows, read
+from tests.session.test_authenticated_history import binding, business_rows
 from tests.session.test_rejection_publication_versions import (
     calling_model,
     original_v20_store,
@@ -66,10 +67,12 @@ def test_resource_checksums_equal_frozen_complete_v32_contract():
 
 
 @pytest.mark.parametrize("version", range(34))
-def test_backup_only_accepts_complete_published_sets_not_arbitrary_prefix(version):
+def test_backup_only_accepts_the_complete_current_set_not_any_prefix(version):
+    # 旧前缀（含此前接受的30、31个）在核对Schema之前已由旧数据检查以专门的错误码拒绝；
+    # 走到Schema核对时只有完整的32个才通过。
     with closing(sqlite3.connect(":memory:")) as database:
         schema_fixture(database, version)
-        if version in (30, 31, 32):
+        if version == 32:
             _session_schema(database)
         else:
             with raises_code("product_backup_state_invalid"):
@@ -172,40 +175,25 @@ async def empty_product_state(tmp_path, config, monkeypatch):
 
 
 @pytest.mark.parametrize("version", [30, 32])
-async def test_full_backup_restore_keeps_original_bytes_then_formal_initialize_upgrades(
+async def test_backup_of_original_v30_or_v20_state_is_refused_as_old_data(
     empty_product_state, tmp_path, version
 ):
+    # 30：只应用了前30个迁移的原v30库；32：迁移已补齐，但Thread的首个事件仍是v20。
     root = empty_product_state
     with PrivateStateTree(root) as tree, closing(original_key(tree)) as material:
         with binding(material.store_id, material.key_id, key=bytes(material.key)) as proof:
-            store, tid, original = await original_v20_store(
+            store, tid, _ = await original_v20_store(
                 root / "sessions.db", proof, workspace=root.parent / "workspace"
             )
             if version == 32:
                 await store.initialize()
                 turn_id, sequence = await calling_model(store, tid, 1)
-                original = await store.append(
-                    tid, rejection_batch(turn_id), expected_sequence=sequence
-                )
+                await store.append(tid, rejection_batch(turn_id), expected_sequence=sequence)
             before = business_rows(store.path)
             destination = tmp_path / "backup"
-            manifest = await backup_product_state(root, destination)
-            assert await verify_product_backup(root, destination) == manifest
+            with pytest.raises(KernelError) as refused:
+                await backup_product_state(root, destination)
+            assert refused.value.code == "product_backup_state_version_unsupported"
+            assert "sessions.db" in refused.value.message
+            assert not (destination / "manifest.json").exists()
             assert business_rows(store.path) == before
-            candidate = destination / "state"
-            assert business_rows(candidate / "sessions.db") == before
-            result = await restore_product_state(
-                root, destination, restore_id=uuid4(), confirm_backup_id=manifest.backup_id
-            )
-            assert result is not None
-            assert (root / "sessions.db").read_bytes() == (candidate / "sessions.db").read_bytes()
-            assert (root / "session-auth/key.v1").read_bytes() == (
-                candidate / "session-auth/key.v1"
-            ).read_bytes()
-            assert business_rows(store.path) == before
-            assert (await read(store, tid)).thread == original
-            await store.initialize()
-            after = business_rows(store.path)
-            assert after["agent_migrations"][-1][0] == 32
-            for name in before.keys() - {"agent_migrations"}:
-                assert after[name] == before[name]

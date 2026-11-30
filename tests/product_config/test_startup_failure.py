@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shlex
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -101,3 +103,43 @@ def test_a_failed_config_read_does_not_say_the_model_is_not_configured() -> None
     )
     assert "还没有配置模型" not in text
     assert "这次没能读取配置文件" in text and "不需要重新配置" in text
+
+
+def test_old_state_says_export_with_the_old_version_and_gives_the_cleanup_command() -> None:
+    """ADR 0200：旧版本数据的说明写明不能读取也不能导出、用旧版本导出，再附上完整清理命令。"""
+    check = _check(
+        "product_state_version_unsupported", "export_and_delete_old_state", category="state"
+    )
+    text = startup_failure_text(_report(check), None, cleanup_command="harnessix data delete x")
+    assert text.startswith("Harnessix 无法启动：状态目录里有旧版本写入的数据。")
+    assert "不能读取，也不能导出" in text and "harnessix data export" in text
+    assert f"{startup_failure.CLEANUP_COMMAND_LABEL}harnessix data delete x" in text
+    assert startup_failure.CLEANUP_COMMAND_LABEL not in startup_failure_text(_report(check), None)
+
+
+@pytest.mark.parametrize("platform", ["posix", "nt"])
+def test_the_cleanup_command_is_quoted_for_the_platform_shell(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    monkeypatch.setattr(startup_failure.os, "name", platform)
+    workspace, state = Path("/work/my repo"), Path("/state/dir with space")
+    command = startup_failure.data_delete_command(workspace, state, explicit_state_directory=True)
+    arguments = [
+        "harnessix",
+        "data",
+        "delete",
+        "--workspace",
+        str(workspace),
+        "--state-directory",
+        str(state),
+        "--confirm",
+        "dir with space",
+    ]
+    if platform == "posix":
+        assert shlex.split(command) == arguments
+    else:
+        assert command == subprocess.list2cmdline(arguments)
+    default = startup_failure.data_delete_command(
+        workspace, Path("/state/abc"), explicit_state_directory=False
+    )
+    assert "--state-directory" not in default and default.endswith("--confirm abc")

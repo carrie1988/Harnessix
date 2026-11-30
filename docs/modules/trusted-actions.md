@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 61
-code_revision: f55a206d5609867665323e554cfe89f929495556
+version: 62
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -59,6 +59,10 @@ supersedes: []
 ---
 
 # Trusted Actions模块设计
+
+## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
+
+- [`public_outcomes._PATCH_EXECUTE`](../../src/harnessix/trusted_actions/public_outcomes.py)（对账阶段沿用）登记`workspace_patch_recorded_by_old_version`，补丁执行与对账的结论保留这个码，不再被换成通用码；[`public_errors._GATEWAY_ERRORS`](../../src/harnessix/trusted_actions/public_errors.py)的`context`阶段登记同一码，固定消息“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”。回滚的规划上下文以此结束这一轮，此前是笼统的`trusted_action_context_failed`。
 
 ## 当前增量：升级或宿主变化后过期的计划在Claim之前结束（ADR 0142第2版）
 
@@ -1672,6 +1676,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 62 | ADR 0200增量 | 2026-11-30 | 公开码表登记`workspace_patch_recorded_by_old_version`：补丁执行与对账、回滚的规划上下文 |
 | 61 | ADR 0179增量 | 2026-11-28 | `workspace_patch_planning_rejection`对`delivery_path_denied`与`workspace_path_denied`按模型所发参数点名出错的`files[i]`及固定保护名称，定位不到时沿用码表里的通用说明；`builtin_success._validate_patch_summary`接受v3并要求`notes`逐字等于由计划参数算出的说明，有说明的计划不接受v1/v2 |
 | 60 | ADR 0177增量 | 2026-11-20 | 输出投影（`terminal_result`里的`_project_output`与`_inline_success`）本层10秒期限到了时按宿主卡顿稍等重做，最多三次；投影按审计终态重建同一份输出、存档发布返回已有收据，不重执行、不重对账 |
 | 59 | `6af5a4b1` 增量 | 2026-11-18 | 本机沙箱里非零退出且输出有明确拦截措辞时，模型反馈追加改用沙箱外命令的提示（`sandbox_denial`，ADR 0176，Beta Issue #44后续） |
