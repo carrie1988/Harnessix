@@ -94,14 +94,6 @@
       "max_lines": 40,
       "max_decision_complexity": 24
     },
-    "harnessix.context.compaction:_current_users": {
-      "max_lines": 28,
-      "max_decision_complexity": 26
-    },
-    "harnessix.context.compaction:_plan_steps": {
-      "max_lines": 117,
-      "max_decision_complexity": 40
-    },
     "harnessix.context.compaction_ledger_contracts:CompactionRecord.coherent_state": {
       "max_lines": 65,
       "max_decision_complexity": 38

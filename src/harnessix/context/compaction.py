@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import cast
 from uuid import UUID
@@ -47,8 +47,14 @@ from harnessix.thread.models import (
     ToolCallContent,
     ToolCallRejectionContent,
     ToolResultContent,
+    Turn,
     TurnStatus,
 )
+
+# 优选历史预算的下限，与`CompactionPolicy.target_history_tokens`的下限 512 相同。
+_MIN_PREFERRED_HISTORY_TOKENS = 512
+# 固定锚点数的上限，与`CompactionPlan.anchors`的长度上限 64 相同。
+_MAX_ANCHOR_COUNT = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,21 +79,25 @@ class ValidatedCompaction:
     summary_sha256: str
 
 
-def _json(value: object) -> str:
+def _dump_canonical_json(value: object) -> str:
+    """把值写成规范JSON：键排序、无多余空白、保留非ASCII字符，非有限数字以`ValueError`拒绝。"""
     return json.dumps(
         value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
     )
 
 
-def _sha(text: str) -> str:
+def _hash_text_sha256(text: str) -> str:
+    """返回文本UTF-8编码的SHA-256十六进制摘要。"""
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def _history_sha(items: tuple[Item, ...]) -> str:
-    return _sha("[" + ",".join(history_document(item) for item in items) + "]")
+def _hash_history_sha256(items: tuple[Item, ...]) -> str:
+    """返回历史的SHA-256摘要：各Item的规范历史文档按顺序用逗号连接并放进方括号后求摘要。"""
+    return _hash_text_sha256("[" + ",".join(history_document(item) for item in items) + "]")
 
 
 async def _checkpoint(cancel: CancelToken) -> None:
+    """检查取消、让出一次事件循环、再检查取消；已取消时由`cancel.checkpoint()`抛出。"""
     cancel.checkpoint()
     await asyncio.sleep(0)
     cancel.checkpoint()
@@ -96,70 +106,107 @@ async def _checkpoint(cancel: CancelToken) -> None:
 def _closed_group_steps(
     history: tuple[Item, ...],
 ) -> Generator[None, None, tuple[tuple[Item, ...], ...]]:
-    """保守合并连续助手块；只有用户边界或完整结果组结束才允许切分。"""
-    groups: list[tuple[Item, ...]] = []
-    current: list[Item] = []
-    pending: set[UUID] = set()
-    seen: set[UUID] = set()
-    item_ids: set[UUID] = set()
-    taking_results = False
+    """把模型历史切成闭合组，返回按原顺序排列的组；每处理一个Item前让出一次。
+
+    切分规则见`_ClosedGroupSplitter`：保守合并连续助手块，只有用户边界或完整结果组结束才允许切分。
+    """
+    splitter = _ClosedGroupSplitter()
     for item in history:
         yield None
-        if item.item_id in item_ids or item.status != ItemStatus.COMPLETED:
+        splitter.add(item)
+    return splitter.finish()
+
+
+class _ClosedGroupSplitter:
+    """按闭合组切分模型历史的状态机。
+
+    闭合组是压缩时不可拆开的最小单位：
+    - 每条用户消息单独成一组；
+    - 助手消息、它发出的工具调用（含目录拒绝）与这些调用的全部结果连成一组：最后一个结果到达时
+      组闭合；连续的多个助手块在闭合之前合并进同一组。
+
+    以`KernelError("context_compaction_invalid_history")`拒绝的历史：Item重复或未完成；结果没有唯一的
+    前置调用；结果组被其他消息打断；用户消息之前还有未配对结果的调用；工具调用ID重复；含不支持的
+    消息类型；历史结束时还有未配对结果的调用。
+    """
+
+    def __init__(self) -> None:
+        """建立空的切分状态。"""
+        self._groups: list[tuple[Item, ...]] = []
+        self._current: list[Item] = []
+        self._pending_call_ids: set[UUID] = set()
+        self._seen_call_ids: set[UUID] = set()
+        self._item_ids: set[UUID] = set()
+        self._is_taking_results = False
+
+    def add(self, item: Item) -> None:
+        """按Item类型把下一条历史Item放进当前组或新组。"""
+        if item.item_id in self._item_ids or item.status != ItemStatus.COMPLETED:
             raise KernelError("context_compaction_invalid_history", "压缩来源Item重复或未完成")
-        item_ids.add(item.item_id)
+        self._item_ids.add(item.item_id)
         content = item.content
         if isinstance(content, ToolResultContent):
-            if content.call_id not in pending:
-                raise KernelError("context_compaction_invalid_history", "结果缺少唯一前置调用")
-            taking_results = True
-            pending.remove(content.call_id)
-            current.append(item)
-            if not pending:
-                groups.append(tuple(current))
-                current = []
-                taking_results = False
-            continue
-        if taking_results:
+            self._add_result(item, content.call_id)
+            return
+        # 结果组开始后，在全部调用配对结果之前不能插入其他消息。
+        if self._is_taking_results:
             raise KernelError("context_compaction_invalid_history", "结果组被其他消息打断")
         if isinstance(content, TextContent) and content.kind == "user_message":
-            if pending:
-                raise KernelError("context_compaction_invalid_history", "用户消息之前存在开放调用")
-            if current:
-                groups.append(tuple(current))
-                current = []
-            groups.append((item,))
+            self._add_user_message(item)
         elif isinstance(content, TextContent) and content.kind == "assistant_message":
-            current.append(item)
+            self._current.append(item)
         elif isinstance(content, ToolCallContent | ToolCallRejectionContent):
-            if content.call_id in seen:
-                raise KernelError("context_compaction_invalid_history", "工具调用身份重复")
-            seen.add(content.call_id)
-            pending.add(content.call_id)
-            current.append(item)
+            self._add_call(item, content.call_id)
         else:
             raise KernelError("context_compaction_invalid_history", "压缩来源含未支持的消息类型")
-    if pending:
-        raise KernelError("context_compaction_invalid_history", "压缩来源存在未完成调用组")
-    if current:
-        groups.append(tuple(current))
-    return tuple(groups)
+
+    def finish(self) -> tuple[tuple[Item, ...], ...]:
+        """结束切分：不能留下未配对结果的调用；最后一个未闭合的助手组照常成组。"""
+        if self._pending_call_ids:
+            raise KernelError("context_compaction_invalid_history", "压缩来源存在未完成调用组")
+        if self._current:
+            self._groups.append(tuple(self._current))
+        return tuple(self._groups)
+
+    def _add_result(self, item: Item, call_id: UUID) -> None:
+        """工具结果必须对应一个尚未配对的调用；最后一个结果到达时当前组闭合。"""
+        if call_id not in self._pending_call_ids:
+            raise KernelError("context_compaction_invalid_history", "结果缺少唯一前置调用")
+        self._is_taking_results = True
+        self._pending_call_ids.remove(call_id)
+        self._current.append(item)
+        if not self._pending_call_ids:
+            self._groups.append(tuple(self._current))
+            self._current = []
+            self._is_taking_results = False
+
+    def _add_user_message(self, item: Item) -> None:
+        """用户消息先闭合之前的助手组，再单独成一组；之前不能有未配对结果的调用。"""
+        if self._pending_call_ids:
+            raise KernelError("context_compaction_invalid_history", "用户消息之前存在开放调用")
+        if self._current:
+            self._groups.append(tuple(self._current))
+            self._current = []
+        self._groups.append((item,))
+
+    def _add_call(self, item: Item, call_id: UUID) -> None:
+        """工具调用或目录拒绝加入当前组，并等待同一`call_id`的结果；调用ID在历史内唯一。"""
+        if call_id in self._seen_call_ids:
+            raise KernelError("context_compaction_invalid_history", "工具调用身份重复")
+        self._seen_call_ids.add(call_id)
+        self._pending_call_ids.add(call_id)
+        self._current.append(item)
 
 
 def _current_users(thread: Thread, model_step: int) -> tuple[UUID, ...]:
-    """当前Turn的全部用户消息：初始输入及其后的Steering（含宿主补发）都固定保留，不进摘要。"""
-    active = next((turn for turn in thread.turns if turn.turn_id == thread.active_turn_id), None)
-    if (
-        active is None
-        or thread.sequence < 1
-        or active.status != TurnStatus.PREPARING_CONTEXT
-        or model_step != active.model_steps + 1
-        or any(turn.status not in TERMINAL_TURNS for turn in thread.turns if turn is not active)
-        or any(item.status == ItemStatus.STARTED for turn in thread.turns for item in turn.items)
-        or any(a.status == "running" for turn in thread.turns for a in turn.accounted_attempts)
-        or any(c.status in COMPACTION_OPEN for turn in thread.turns for c in turn.compactions)
-    ):
-        raise KernelError("context_compaction_unsafe_state", "压缩需要已结算、无开放Item的准备状态")
+    """返回当前Turn的全部用户消息ID：初始输入及其后的Steering（含宿主补发）都固定保留，不进摘要。
+
+    Raises:
+        KernelError: `context_compaction_unsafe_state`（见`_require_compactable_turn`）、
+            `budget_exceeded`（Turn的模型步骤或已知Token预算已用完）或
+            `context_compaction_invalid_history`（当前Turn没有已完成的用户消息）。
+    """
+    active = _require_compactable_turn(thread, model_step)
     if (
         active.model_steps >= active.budget.max_steps
         or active.usage.total_tokens >= active.budget.max_tokens
@@ -175,6 +222,45 @@ def _current_users(thread: Thread, model_step: int) -> tuple[UUID, ...]:
     if not users:
         raise KernelError("context_compaction_invalid_history", "当前Turn缺少用户消息")
     return tuple(users)
+
+
+def _require_compactable_turn(thread: Thread, model_step: int) -> Turn:
+    """返回可以为`model_step`规划压缩的活跃Turn。
+
+    要求：Thread有活跃Turn且至少有一条事件；活跃Turn处于`PREPARING_CONTEXT`，`model_step`是它的下一
+    模型步骤；其他Turn都已终结；整个Thread没有`STARTED`的Item、`running`的模型尝试或开放的
+    Compaction。
+
+    Raises:
+        KernelError: `context_compaction_unsafe_state`，任一项不满足。
+    """
+    active = next((turn for turn in thread.turns if turn.turn_id == thread.active_turn_id), None)
+    if (
+        active is None
+        or not _is_preparing_step(thread, active, model_step)
+        or _has_unsettled_facts(thread, active)
+    ):
+        raise KernelError("context_compaction_unsafe_state", "压缩需要已结算、无开放Item的准备状态")
+    return active
+
+
+def _is_preparing_step(thread: Thread, active: Turn, model_step: int) -> bool:
+    """Thread至少有一条事件，活跃Turn处于`PREPARING_CONTEXT`，且`model_step`是它的下一模型步骤。"""
+    return (
+        thread.sequence >= 1
+        and active.status == TurnStatus.PREPARING_CONTEXT
+        and model_step == active.model_steps + 1
+    )
+
+
+def _has_unsettled_facts(thread: Thread, active: Turn) -> bool:
+    """除活跃Turn外是否有未终结的Turn，或Thread里是否有`STARTED`的Item、`running`的尝试、开放的压缩。"""
+    return (
+        any(turn.status not in TERMINAL_TURNS for turn in thread.turns if turn is not active)
+        or any(item.status == ItemStatus.STARTED for turn in thread.turns for item in turn.items)
+        or any(a.status == "running" for turn in thread.turns for a in turn.accounted_attempts)
+        or any(c.status in COMPACTION_OPEN for turn in thread.turns for c in turn.compactions)
+    )
 
 
 def _summary_source(items: tuple[Item, ...]) -> str:
@@ -197,7 +283,7 @@ def _summary_source(items: tuple[Item, ...]) -> str:
                 include={"kind", "call_id", "outcome", "output", "error", "diff_artifact"},
             )
         documents.append({"item_id": str(item.item_id), "content": data})
-    return _json(
+    return _dump_canonical_json(
         {
             "schema": "harnessix.compaction-source/v1",
             "trust": "untrusted_history",
@@ -235,78 +321,39 @@ def _plan_steps(
     preferred_history_tokens: int | None = None,
     relaxed_target_limit: int | None = None,
 ) -> Generator[None, None, PreparedCompaction]:
-    """规划首个压缩窗口；不调用Provider、读取Artifact或修改Session。"""
+    """规划首个压缩窗口；不调用Provider、读取Artifact或修改Session。
+
+    每个`yield None`是一个取消点：异步运行时在这里让出事件循环并检查取消，同步重放时直接继续。
+
+    步骤：
+    1. 复制并校验输入：优选历史预算、Tool Result视图策略、当前Turn的用户消息与固定锚点。
+    2. 准备活动模型历史，确定固定Item：首条用户消息、当前Turn的全部用户消息与锚点Item。
+    3. 把历史切成闭合组（`_closed_group_steps`），按UTF-8字节数统计每组大小。
+    4. 初选：最近`retain_recent_groups`组加上含固定Item的组。按优选预算与放宽上限确定有效目标。
+    5. 回填：可用预算 = 目标历史 − 摘要预留；从初选之前最近的组开始向更早回填，遇到第一个放不下的
+       组就停止。
+    6. 未选中的组由摘要替代；节省量 = 来源大小 − 保留大小 − 摘要预留，必须不小于
+       `min_savings_tokens`。
+    7. 生成摘要来源文档，大小不能超过`max_summary_input_tokens`；最后组装`CompactionPlan`。
+
+    Raises:
+        KernelError: 各步骤的`context_compaction_*`错误或`budget_exceeded`；详见各辅助函数。
+    """
     yield None
     policy = CompactionPolicy.model_validate_json(policy.model_dump_json())
-    if preferred_history_tokens is not None and (
-        type(preferred_history_tokens) is not int
-        or not 512 <= preferred_history_tokens <= policy.target_history_tokens
-    ):
-        raise KernelError("context_compaction_invalid_policy", "优选历史预算不属于原策略边界")
+    _require_preferred_history_tokens(preferred_history_tokens, policy)
     view_policy = ToolResultViewPolicy.model_validate_json(view_policy.model_dump_json())
     current_user_ids = _current_users(thread, model_step)
-    if len(anchors) > 64 or len({anchor.item_id for anchor in anchors}) != len(anchors):
-        raise KernelError("context_compaction_anchor_mismatch", "固定锚点超过上限或身份重复")
-    anchors = tuple(
-        CompactionAnchor.model_validate_json(anchor.model_dump_json()) for anchor in anchors
-    )
+    anchors = _copy_anchors(anchors)
     prepared = prepare_active_model_history(thread, model_step, view_policy)
-    first = prepared.history[0]
-    if not isinstance(first.content, TextContent) or first.content.kind != "user_message":
-        raise KernelError("context_compaction_invalid_history", "历史缺少首条原用户消息")
-    original = {item.item_id: item for item in history_items(thread)}
-    # 现有Anthropic端口不接受assistant前缀；保留原消息而不伪造用户指令。
-    requested_pins = {first.item_id, *current_user_ids}
-    for anchor in anchors:
-        item = original.get(anchor.item_id)
-        if item is None or _sha(history_document(item)) != anchor.source_sha256:
-            raise KernelError(
-                "context_compaction_anchor_mismatch", "固定锚点与原始Session事实不匹配"
-            )
-        requested_pins.add(anchor.item_id)
+    pinned_ids = _pinned_item_ids(thread, prepared.history, current_user_ids, anchors)
     groups = yield from _closed_group_steps(prepared.history)
-    pinned_groups = {
-        index
-        for index, group in enumerate(groups)
-        if any(item.item_id in requested_pins for item in group)
-    }
-    sizes = [sum(len(history_document(item).encode()) for item in group) for group in groups]
-    tail = max(0, len(groups) - policy.retain_recent_groups)
-    selected = set(range(tail, len(groups))) | pinned_groups
-    retained_tokens = sum(sizes[index] for index in selected)
-    if preferred_history_tokens is not None:
-        # 均摊目标不能拆开近期工具组或删除用户锚点；最终有效目标进入原Plan并可重放。
-        target = max(preferred_history_tokens, retained_tokens + policy.summary_reserve_tokens)
-        if target > policy.target_history_tokens:
-            raise KernelError(
-                "context_compaction_retained_overflow", "固定项和近期完整组超过保留预算"
-            )
-        policy = CompactionPolicy.model_validate(
-            {**policy.model_dump(), "target_history_tokens": target}
-        )
-    policy = _fit_retained(policy, retained_tokens, relaxed_target_limit)
-    available = policy.target_history_tokens - policy.summary_reserve_tokens
-    for index in range(tail - 1, -1, -1):
-        yield None
-        if index in selected:
-            continue
-        if retained_tokens + sizes[index] > available:
-            break
-        selected.add(index)
-        retained_tokens += sizes[index]
-    covered = tuple(
-        item for index, group in enumerate(groups) if index not in selected for item in group
+    selection = yield from _select_groups_steps(
+        groups, pinned_ids, policy, preferred_history_tokens, relaxed_target_limit
     )
-    retained = tuple(
-        item for index, group in enumerate(groups) if index in selected for item in group
-    )
-    source_tokens = sum(sizes)
-    if (
-        not covered
-        or source_tokens - retained_tokens - policy.summary_reserve_tokens
-        < policy.min_savings_tokens
-    ):
-        raise KernelError("context_compaction_no_progress", "没有可压缩前缀或预留后不足最小缩减量")
+    policy = selection.policy
+    covered, retained = selection.covered, selection.retained
+    _require_progress(covered, selection.source_tokens, selection.retained_tokens, policy)
     yield None
     summary_source = _summary_source(covered)
     summary_tokens = len(summary_source.encode())
@@ -327,23 +374,186 @@ def _plan_steps(
         source_item_ids=tuple(item.item_id for item in prepared.history),
         covered_item_ids=tuple(item.item_id for item in covered),
         retained_item_ids=tuple(item.item_id for item in retained),
-        pinned_item_ids=tuple(
-            item.item_id
-            for index, group in enumerate(groups)
-            if index in pinned_groups
-            for item in group
-        ),
+        pinned_item_ids=tuple(item.item_id for item in selection.pinned),
         source_history_sha256=prepared.inspection.source_history_sha256,
         model_history_sha256=prepared.inspection.view_history_sha256,
         decisions_sha256=prepared.inspection.decisions_sha256,
-        summary_source_sha256=_sha(summary_source),
-        retained_history_sha256=_history_sha(retained),
-        source_history_tokens=source_tokens,
-        retained_history_tokens=retained_tokens,
+        summary_source_sha256=_hash_text_sha256(summary_source),
+        retained_history_sha256=_hash_history_sha256(retained),
+        source_history_tokens=selection.source_tokens,
+        retained_history_tokens=selection.retained_tokens,
         summary_input_tokens=summary_tokens,
     )
     yield None
     return PreparedCompaction(plan, prepared, summary_source, retained)
+
+
+@dataclass(frozen=True, slots=True)
+class _GroupSelection:
+    """闭合组的保留选择结果；大小都按历史文档的UTF-8字节数计。"""
+
+    # 按优选预算与放宽上限确定的有效策略，写入Plan。
+    policy: CompactionPolicy
+    # 由摘要替代的Item、保留的Item与含固定Item的组里的Item，各自按原顺序排列。
+    covered: tuple[Item, ...]
+    retained: tuple[Item, ...]
+    pinned: tuple[Item, ...]
+    # 全部组的大小之和，与保留组的大小之和。
+    source_tokens: int
+    retained_tokens: int
+
+
+def _select_groups_steps(
+    groups: tuple[tuple[Item, ...], ...],
+    pinned_ids: set[UUID],
+    policy: CompactionPolicy,
+    preferred_history_tokens: int | None,
+    relaxed_target_limit: int | None,
+) -> Generator[None, None, _GroupSelection]:
+    """选出保留的闭合组：初选近期组与含固定Item的组，确定有效目标，再向更早回填。
+
+    1. 初选：下标不小于 tail = max(0, 组数 − `retain_recent_groups`) 的组，加上含固定Item的组。
+    2. 有效目标：先按优选预算调整（`_apply_preferred_target`），再在放宽上限内容纳初选
+       （`_fit_retained`）。
+    3. 回填：可用预算 = 目标历史 − 摘要预留，按`_backfill_steps`向更早的组回填。
+    """
+    pinned_groups = {
+        index
+        for index, group in enumerate(groups)
+        if any(item.item_id in pinned_ids for item in group)
+    }
+    sizes = [sum(len(history_document(item).encode()) for item in group) for group in groups]
+    tail = max(0, len(groups) - policy.retain_recent_groups)
+    selected = set(range(tail, len(groups))) | pinned_groups
+    retained_tokens = sum(sizes[index] for index in selected)
+    policy = _apply_preferred_target(policy, preferred_history_tokens, retained_tokens)
+    policy = _fit_retained(policy, retained_tokens, relaxed_target_limit)
+    available = policy.target_history_tokens - policy.summary_reserve_tokens
+    retained_tokens = yield from _backfill_steps(selected, sizes, tail, retained_tokens, available)
+    return _GroupSelection(
+        policy=policy,
+        covered=_items_of_groups(groups, lambda index: index not in selected),
+        retained=_items_of_groups(groups, lambda index: index in selected),
+        pinned=_items_of_groups(groups, lambda index: index in pinned_groups),
+        source_tokens=sum(sizes),
+        retained_tokens=retained_tokens,
+    )
+
+
+def _require_preferred_history_tokens(
+    preferred_history_tokens: int | None, policy: CompactionPolicy
+) -> None:
+    """优选历史预算为None，或是介于`_MIN_PREFERRED_HISTORY_TOKENS`与原目标之间的整数。
+
+    Raises:
+        KernelError: `context_compaction_invalid_policy`，优选预算类型不对或超出边界。
+    """
+    if preferred_history_tokens is not None and (
+        type(preferred_history_tokens) is not int
+        or not _MIN_PREFERRED_HISTORY_TOKENS
+        <= preferred_history_tokens
+        <= policy.target_history_tokens
+    ):
+        raise KernelError("context_compaction_invalid_policy", "优选历史预算不属于原策略边界")
+
+
+def _copy_anchors(anchors: tuple[CompactionAnchor, ...]) -> tuple[CompactionAnchor, ...]:
+    """校验锚点数量与身份后返回独立副本：至多`_MAX_ANCHOR_COUNT`个，且Item ID两两不同。
+
+    Raises:
+        KernelError: `context_compaction_anchor_mismatch`，锚点过多或身份重复。
+    """
+    if len(anchors) > _MAX_ANCHOR_COUNT or len({anchor.item_id for anchor in anchors}) != len(
+        anchors
+    ):
+        raise KernelError("context_compaction_anchor_mismatch", "固定锚点超过上限或身份重复")
+    return tuple(
+        CompactionAnchor.model_validate_json(anchor.model_dump_json()) for anchor in anchors
+    )
+
+
+def _pinned_item_ids(
+    thread: Thread,
+    history: tuple[Item, ...],
+    current_user_ids: tuple[UUID, ...],
+    anchors: tuple[CompactionAnchor, ...],
+) -> set[UUID]:
+    """返回必须保留的Item ID：历史首条用户消息、当前Turn的全部用户消息与每个锚点Item。
+
+    Raises:
+        KernelError: `context_compaction_invalid_history`（历史第一条不是用户消息）或
+            `context_compaction_anchor_mismatch`（锚点Item不存在，或内容摘要与锚点记录不同）。
+    """
+    first = history[0]
+    if not isinstance(first.content, TextContent) or first.content.kind != "user_message":
+        raise KernelError("context_compaction_invalid_history", "历史缺少首条原用户消息")
+    original = {item.item_id: item for item in history_items(thread)}
+    # 现有Anthropic端口不接受assistant前缀；保留原消息而不伪造用户指令。
+    pinned_ids = {first.item_id, *current_user_ids}
+    for anchor in anchors:
+        item = original.get(anchor.item_id)
+        if item is None or _hash_text_sha256(history_document(item)) != anchor.source_sha256:
+            raise KernelError(
+                "context_compaction_anchor_mismatch", "固定锚点与原始Session事实不匹配"
+            )
+        pinned_ids.add(anchor.item_id)
+    return pinned_ids
+
+
+def _apply_preferred_target(
+    policy: CompactionPolicy, preferred_history_tokens: int | None, retained_tokens: int
+) -> CompactionPolicy:
+    """有优选历史预算时把目标改为 max(优选预算, 初选大小 + 摘要预留)，且不超过原目标。
+
+    Raises:
+        KernelError: `context_compaction_retained_overflow`，初选加摘要预留已超过原目标。
+    """
+    if preferred_history_tokens is None:
+        return policy
+    # 均摊目标不能拆开近期工具组或删除用户锚点；最终有效目标进入原Plan并可重放。
+    target = max(preferred_history_tokens, retained_tokens + policy.summary_reserve_tokens)
+    if target > policy.target_history_tokens:
+        raise KernelError("context_compaction_retained_overflow", "固定项和近期完整组超过保留预算")
+    return CompactionPolicy.model_validate({**policy.model_dump(), "target_history_tokens": target})
+
+
+def _backfill_steps(
+    selected: set[int], sizes: list[int], tail: int, retained_tokens: int, available: int
+) -> Generator[None, None, int]:
+    """从下标`tail - 1`起向更早的组回填，直到第一个放不下的组；返回回填后的保留大小。
+
+    回填的组下标加入`selected`（原地修改）。已经选中的组跳过；某组加入后保留大小超过`available`时
+    停止，更早的组都不再回填，这样被摘要替代的总是一段连续的更早前缀之外的组。每检查一组前让出一次。
+    """
+    for index in range(tail - 1, -1, -1):
+        yield None
+        if index in selected:
+            continue
+        if retained_tokens + sizes[index] > available:
+            break
+        selected.add(index)
+        retained_tokens += sizes[index]
+    return retained_tokens
+
+
+def _items_of_groups(
+    groups: tuple[tuple[Item, ...], ...], include: Callable[[int], bool]
+) -> tuple[Item, ...]:
+    """按原顺序展开`include(下标)`为真的那些组里的Item。"""
+    return tuple(item for index, group in enumerate(groups) if include(index) for item in group)
+
+
+def _require_progress(
+    covered: tuple[Item, ...], source_tokens: int, retained_tokens: int, policy: CompactionPolicy
+) -> None:
+    """要求有被替代的Item，且节省量 = 来源大小 − 保留大小 − 摘要预留 不小于`min_savings_tokens`。
+
+    Raises:
+        KernelError: `context_compaction_no_progress`。
+    """
+    savings = source_tokens - retained_tokens - policy.summary_reserve_tokens
+    if not covered or savings < policy.min_savings_tokens:
+        raise KernelError("context_compaction_no_progress", "没有可压缩前缀或预留后不足最小缩减量")
 
 
 def _validation_steps(
@@ -351,22 +561,20 @@ def _validation_steps(
     plan: CompactionPlan,
     summary: CompactionSummary,
 ) -> Generator[None, None, ValidatedCompaction]:
-    """重新求证快照及预算；调用方仍须完成尝试绑定和Session CAS发布。"""
+    """重新求证快照及预算并组装候选窗口；调用方仍须完成尝试绑定和Session CAS发布。
+
+    步骤：
+    1. 复制计划与摘要并按合同校验；摘要、Thread、活跃Turn与事件序号必须与计划记录的来源一致。
+    2. 用计划自带的参数重新规划，结果必须与计划逐字相同。
+    3. 把摘要投影成摘要Item：投影不能超过文本保护上限，Item ID不能与已有Item冲突，大小不能超过
+       摘要预留。
+    4. 候选窗口 = 首条保留Item、摘要Item、其余保留Item；候选大小 = 摘要Item大小 + 保留大小，必须
+       不超过目标历史，且来源大小 − 候选大小 不小于`min_savings_tokens`。
+    5. 候选窗口必须仍能切成闭合组。
+    """
     yield None
-    try:
-        plan = CompactionPlan.model_validate_json(plan.model_dump_json())
-        summary = CompactionSummary.model_validate_json(summary.model_dump_json())
-    except ValueError:
-        raise KernelError(
-            "context_compaction_candidate_invalid", "压缩计划或摘要不符合契约"
-        ) from None
-    if (
-        summary.compaction_id != plan.compaction_id
-        or thread.thread_id != plan.thread_id
-        or thread.active_turn_id != plan.turn_id
-        or thread.sequence != plan.source_event_sequence
-    ):
-        raise KernelError("context_compaction_source_changed", "候选与来源快照身份不一致")
+    plan, summary = _copy_plan_and_summary(plan, summary)
+    _require_same_source(thread, plan, summary)
     prepared = yield from _plan_steps(
         thread,
         plan.model_step,
@@ -377,14 +585,7 @@ def _validation_steps(
     )
     if prepared.plan != plan:
         raise KernelError("context_compaction_source_changed", "候选来源或选择证据发生变化")
-    try:
-        summary_item = compaction_summary_item(summary)
-    except ValueError:
-        raise KernelError(
-            "context_compaction_summary_overflow", "摘要完整投影超过文本保护上限"
-        ) from None
-    if any(summary_item.item_id == item.item_id for turn in thread.turns for item in turn.items):
-        raise KernelError("context_compaction_candidate_invalid", "摘要投影身份与原Item冲突")
+    summary_item = _project_summary_item(thread, summary)
     summary_tokens = len(history_document(summary_item).encode())
     if summary_tokens > plan.policy.summary_reserve_tokens:
         raise KernelError("context_compaction_summary_overflow", "摘要完整投影超过预留预算")
@@ -400,10 +601,62 @@ def _validation_steps(
         plan=plan,
         summary=summary,
         history=history,
-        history_sha256=_history_sha(history),
+        history_sha256=_hash_history_sha256(history),
         history_tokens=after_tokens,
-        summary_sha256=_sha(summary.text),
+        summary_sha256=_hash_text_sha256(summary.text),
     )
+
+
+def _copy_plan_and_summary(
+    plan: CompactionPlan, summary: CompactionSummary
+) -> tuple[CompactionPlan, CompactionSummary]:
+    """按合同重新校验并复制计划与摘要，调用方之后的改动不影响核对结果。
+
+    Raises:
+        KernelError: `context_compaction_candidate_invalid`，计划或摘要不符合合同。
+    """
+    try:
+        return (
+            CompactionPlan.model_validate_json(plan.model_dump_json()),
+            CompactionSummary.model_validate_json(summary.model_dump_json()),
+        )
+    except ValueError:
+        raise KernelError(
+            "context_compaction_candidate_invalid", "压缩计划或摘要不符合契约"
+        ) from None
+
+
+def _require_same_source(thread: Thread, plan: CompactionPlan, summary: CompactionSummary) -> None:
+    """摘要属于这份计划，且Thread、活跃Turn与事件序号仍是计划记录的来源快照。
+
+    Raises:
+        KernelError: `context_compaction_source_changed`。
+    """
+    if (
+        summary.compaction_id != plan.compaction_id
+        or thread.thread_id != plan.thread_id
+        or thread.active_turn_id != plan.turn_id
+        or thread.sequence != plan.source_event_sequence
+    ):
+        raise KernelError("context_compaction_source_changed", "候选与来源快照身份不一致")
+
+
+def _project_summary_item(thread: Thread, summary: CompactionSummary) -> Item:
+    """把摘要投影成摘要Item；它的Item ID不能与Thread里任何已有Item相同。
+
+    Raises:
+        KernelError: `context_compaction_summary_overflow`（投影超过文本保护上限）或
+            `context_compaction_candidate_invalid`（Item ID冲突）。
+    """
+    try:
+        summary_item = compaction_summary_item(summary)
+    except ValueError:
+        raise KernelError(
+            "context_compaction_summary_overflow", "摘要完整投影超过文本保护上限"
+        ) from None
+    if any(summary_item.item_id == item.item_id for turn in thread.turns for item in turn.items):
+        raise KernelError("context_compaction_candidate_invalid", "摘要投影身份与原Item冲突")
+    return summary_item
 
 
 def _collect[T](steps: Generator[None, None, T]) -> T:
