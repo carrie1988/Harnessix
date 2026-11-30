@@ -158,6 +158,10 @@ def attest_native_process_profile(
 
     不创建任何Store、不启动命令；沙箱后端会运行后端探测（Seatbelt另跑一次空命令预检）。
 
+    先要求Process Owner可用且支持该后端，再按后端分别证明：`host`（沙箱外命令）见`_attest_host`；
+    `external_boundary`见`_attest_external_boundary`；其余（本机沙箱）须提供`site`，见
+    `_attest_sandboxed`。
+
     Args:
         profile: 要证明的原生Profile。
         owner_capability: Process Owner的能力探测结果；None表示Owner不可用。
@@ -186,6 +190,20 @@ def attest_native_process_profile(
             secret_names=secret_names,
             sandbox_probe=sandbox_probe,
         )
+    return _attest_external_boundary(profile, owner_capability, environ)
+
+
+def _attest_external_boundary(
+    profile: ProductNativeProcessProfile,
+    owner_capability: ProcessCapabilityProbe,
+    environ: Mapping[str, str],
+) -> tuple[str, AttestedNativeProcessProfile | None]:
+    """证明外部边界后端：命令在启动方提供的任务环境里执行。
+
+    只有启动方把环境变量`HARNESSIX_EXTERNAL_BOUNDARY`（`EXTERNAL_BOUNDARY_ENVIRONMENT`）设为`1`时才
+    成立，否则返回`external_boundary_unasserted`。成立时级别记为`host_guarded`、网络记为`full`（Harnessix
+    不证明断网），命令环境是固定基础环境加Profile预设。
+    """
     if environ.get(EXTERNAL_BOUNDARY_ENVIRONMENT) != "1":
         return "external_boundary_unasserted", None
     environment = MappingProxyType({**_BASE_ENVIRONMENT, **dict(profile.environment)})
