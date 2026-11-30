@@ -1,4 +1,17 @@
-"""协调Session CAS、Context、Provider、Tool、取消与恢复；持久状态只经Session端口提交。"""
+"""内核门面`AgentRuntime`：公共API、生命周期、启动恢复、Turn循环、审批与提问的答复、取消。
+
+`AgentRuntime`协调Session CAS、Context、Provider、Tool、取消与恢复；全部持久状态只经Session
+端口提交。各项内核职责由协作者承担（见`kernel_services`模块与`docs/modules/agent.md`的
+“内核协作者划分”一节），本模块只保留门面独占的状态：Thread锁表、正在执行的Turn表（取消令牌与
+所在Task）、增量订阅者，以及Turn循环`_drive`的调度。
+
+并发约定：同一Thread的状态命令在该Thread的`RuntimeThreadLock`内串行执行，锁不可重入；不同
+Thread可以并行。用户取消（`CancelToken`，表现为`TurnCancelled`）与宿主收回任务（父
+`asyncio.Task`被取消，表现为`asyncio.CancelledError`）是两种不同的取消，分别落为不同的失败消息。
+
+本模块重新导出压缩摘要指令`SUMMARY_INSTRUCTIONS`（定义在`compaction_runner`），测试从这里导入它
+核对摘要请求的正文。
+"""
 
 from __future__ import annotations
 
@@ -154,6 +167,9 @@ from harnessix.thread.models import (
 from harnessix.thread.reducer import get_turn, pending_calls
 from harnessix.tools.runtime import _drain
 
+# Retry Turn的用户消息正文：`retry_turn`与`accept_retry_turn`把它作为新Turn的输入落账，并计入
+# 请求指纹。正文要求模型先核对Workspace与持久效果事实，避免重复执行来源Turn已经完成的副作用。
+# 这段文字会发给模型，属于提示词，不得改动。
 RETRY_INSTRUCTIONS = (
     "继续完成上一轮未完成的请求。不要重复已完成的副作用；先核对当前Workspace与持久效果事实。"
 )
@@ -168,7 +184,18 @@ type _ForkSpecVersion = Literal["harnessix.thread-fork/v1", "harnessix.thread-fo
 
 
 def _fork_spec_version(existing: Thread | None) -> _ForkSpecVersion:
-    """返回冻结Fork快照使用的规格版本：已有子Thread时沿用它的版本，否则用`harnessix.thread-fork/v2`。"""
+    """返回冻结Fork快照使用的规格版本：已有子Thread时沿用它的版本，否则用`harnessix.thread-fork/v2`。
+
+    沿用已有版本是为了让重复的Fork请求按同一规格重建快照，再与已有子Thread的快照逐字段比较
+    （`_require_same_fork`）。
+
+    Args:
+        existing: 同一Fork请求先前创建的子Thread（`_load_existing_fork`的结果）；None表示还没有
+            创建。
+
+    Returns:
+        `existing`带有Fork快照时返回快照记录的规格版本；否则返回`harnessix.thread-fork/v2`。
+    """
     if existing is not None and existing.fork_snapshot is not None:
         return existing.fork_snapshot.spec_version
     return "harnessix.thread-fork/v2"
@@ -179,6 +206,11 @@ def _require_same_fork(
 ) -> None:
     """核对已存在的子Thread来自同一来源历史：Workspace相同，冻结的快照也相同。
 
+    Args:
+        existing: 同一Fork请求先前创建的子Thread。
+        source: 本次在来源Thread锁内读取的来源Thread。
+        snapshot: 本次按`existing`的规格版本重新冻结的快照。
+
     Raises:
         KernelError: `event_conflict`，同一Fork请求已经绑定了另一段来源历史。
     """
@@ -187,7 +219,27 @@ def _require_same_fork(
 
 
 class AgentRuntime:
-    """进程内 Kernel 宿主；不承担 CLI、模型 SDK、Shell 或 Sandbox 职责。"""
+    """进程内 Kernel 宿主；不承担 CLI、模型 SDK、Shell 或 Sandbox 职责。
+
+    职责：对外提供Thread与Turn的公共API（创建、Fork、归档Thread；接受、执行、重试、续跑、取消
+    Turn；Steering；答复提问与审批）；在`async with`的进入阶段取得Session的Runtime宿主身份并恢复
+    上次进程留下的活跃Turn，在退出阶段取消并回收仍在执行的Turn；以`_drive`调度Turn循环，各步骤
+    交给`kernel_services`模块列出的协作者执行。
+
+    创建与使用：产品组合、App Server、SDK与测试构造本对象，必须在`async with AgentRuntime(...)`
+    之内调用公共方法，否则以`runtime_closed`拒绝。一个Session数据库同一时刻只允许一个打开的
+    Runtime（`SessionStore.runtime_owner`，冲突时为`runtime_busy`）。
+
+    并发：所有方法都在创建它的事件循环里使用。同一Thread的状态命令在该Thread的
+    `RuntimeThreadLock`内串行；锁不可重入，持锁时不得再调用会取同一把锁的方法。正在执行的Turn
+    登记在`_active`中，`cancel`经其中的取消令牌通知执行方，关闭时逐个取消并等待它们结束。
+
+    Attributes:
+        store: Session端口；全部持久事实只经它读写。
+        provider: 主模型Provider。
+        tools: 实际使用的工具入口：配置了`scoped_tools`时是它，否则是`tools`参数；两者都没有
+            配置时是`NoTools`。
+    """
 
     def __init__(
         self,
@@ -228,16 +280,75 @@ class AgentRuntime:
 
         步骤：
         1. 校验工具入口、Context Planner与压缩配置的组合（`validate_runtime_switches`），把行为开关
-           换算为`RuntimeOptions`（`_build_runtime_options`）。
-        2. 核对Artifact发布器与Session、Scoped入口一致（`_require_matching_artifact_publisher`）。
+           换算为`RuntimeOptions`（`build_runtime_options`）。
+        2. 核对Artifact发布器与Session、Scoped入口一致（`require_matching_artifact_publisher`）。
         3. 登记工具：宿主工具入口的契约、Trusted Action的工具、按开关启用的内置工具；名称必须互不
-           相同（`_require_unique_tool_names`）。Trusted Action协调器在构造时就要拿到契约核对函数，
+           相同（`require_unique_tool_names`）。Trusted Action协调器在构造时就要拿到契约核对函数，
            因此先把一个空字典交给核对函数，全部工具登记进去之后再用它建目录。
         4. 建立`KernelServices`与各协作者（压缩、采样、关闭步骤、工具执行、终结、宿主说明）。
 
-        任一步不合法时抛出`KernelError`（错误码见各步骤的函数），对象不可使用。参数含义见
-        `RuntimeOptions`与`KernelServices`的同名字段。
+        任一步不合法时抛出`KernelError`，对象不可使用；构造不打开Session，也不启动任何Task。
+
+        Args:
+            store: Session端口；`__aenter__`时取得其Runtime宿主身份并初始化。
+            provider: 主模型Provider。
+            tools: 旧工具入口（不带执行范围）；None表示不使用旧入口。与`scoped_tools`互斥；两者都
+                为None时使用`NoTools`（没有宿主工具）。
+            scoped_tools: 带执行范围的工具入口；None表示不使用。配置了`artifacts`时必须提供。
+            trusted_actions: Trusted Action Gateway；None表示不接入Trusted Action，此时持久的
+                Trusted Action审批在答复时以`trusted_action_not_enabled`拒绝。
+            artifacts: Artifact发布器；None表示工具不得返回Artifact载荷。必须绑定同一`store`，
+                且必须同时提供`scoped_tools`。
+            public_output_protection: 公开输出保护（Secret扫描）；None表示不做入站与出站检查。
+            artifact_verifier: 模型历史中Artifact引用的验证器；None时改用`artifacts`，两者都为
+                None时不提供验证器。两者中不为None的都必须绑定同一`store`。
+            artifact_access: 当前Workspace对Artifact的访问能力；None时取实现了
+                `ArtifactAccessScope`的`scoped_tools`，仍没有则为None。
+            on_delta: 宿主的live-only增量回调，在所有订阅者之前调用；None表示不回调。它抛出的
+                异常不被拦截，原样传给发出增量的调用方。
+            enable_questions: 是否注册内置`ask_user`工具并接受`reply_question`；必须是`bool`。
+            enable_planning: 是否注册内置`update_plan`工具并由内核原子发布计划；必须是`bool`。
+            observability: Trace与指标出口；None时使用`NoOpObservability`（不导出）。
+            fault: 故障注入回调，参数是注入点名（例如`runtime.before_approval_decision`）；测试
+                用它在指定位置抛出异常或终止进程。None时为不做任何事的函数。
+            max_parallel_tools: 一步内并行执行的只读工具调用上限，取值为 1 到 16 的整数；默认 4。
+            context: 同步Context Planner；与`async_context`互斥；两者都为None时不准备Context。
+            async_context: 异步Context Planner；与`context`互斥。
+            tool_result_view_policy: 工具结果在模型历史中的视图策略；None时使用默认策略。
+                保存的是深拷贝，调用方之后修改原对象不影响本Runtime。
+            model_tool_view: 宿主工具视图，按当前Turn选出本步向模型展示的工具；None表示展示
+                全部可广告工具。
+            compaction: 自动压缩配置，保存深拷贝；None表示不自动压缩。必须与
+                `summary_provider`同时提供或同时省略。
+            summary_provider: 生成压缩摘要使用的Provider。
+            normalize_stringified_arguments: 是否按工具Schema还原被字符串化的数组或对象参数；
+                必须是`bool`。
+            completion_guard: 完成守卫：`True`或`"full"`为完整模式，`False`或`"off"`为关闭，
+                `"interactive"`为交互模式（见`completion_guard_mode`）。
+            unknown_usage: 已有尝试未完整报回用量时的处理策略；默认`STOP_ON_UNKNOWN_USAGE`，
+                不在费用不明时继续发起付费请求。
+            approval_responder: 宿主应答器，对Trusted Action审批请求当场给出系统决定，返回None
+                表示交给人工（ADR 0113）；参数为None表示全部审批交给人工。
+            recover_truncated_replies: 回复被输出上限截断等可恢复情况下是否补发提示继续；必须是
+                `bool`。
+            step_notices: 工具步骤说明的来源；None表示不补发工具步骤说明。
+            session_baseline: 会话基线的Workspace观察端口；提供即启用会话基线（ADR 0131）。
+            history_notes: 预算与目录的宿主说明是否落为历史Item（ADR 0132）；只有严格为`True`
+                时开启。
+            limits_notice: 是否在Turn开头向模型说明时限与调用上限（ADR 0180）；只有严格为
+                `True`时开启。
+            compaction_window: 模型窗口的Token声明；提供时压缩触发点与Context输入上限按真实输入
+                Token校准；None表示不校准。
+
+        Raises:
+            KernelError: `tool_concurrency_invalid`（并行上限不是 1 到 16 的整数）、
+                `question_runtime_invalid`（`enable_questions`不是`bool`）、
+                `tool_runtime_conflict`、`context_runtime_conflict`、
+                `compaction_runtime_incomplete`、`invalid_runtime_configuration`（布尔开关或完成
+                守卫取值不合法）、`artifact_store_mismatch`、`duplicate_tool`，以及工具契约或
+                Trusted Action配置不合法时由对应模块抛出的错误。
         """
+        # 第 1、2 步：先校验全部开关与端口组合，任何不合法都在建立状态之前抛出。
         validate_runtime_switches(
             max_parallel_tools,
             enable_questions,
@@ -258,12 +369,15 @@ class AgentRuntime:
             compaction_window=compaction_window,
         )
         require_matching_artifact_publisher(artifacts, store, scoped_tools)
+        # 过期Artifact正文的后台回收器；`__aenter__`启动，`_close_runtime`停止；未启动时为None。
         self._reclaimer: ArtifactReclaimer | None = None
         self.store = store
         telemetry = KernelTelemetry(observability or NoOpObservability())
         self.provider = provider
         legacy_tools = tools if tools is not None else NoTools()
         self.tools = scoped_tools if scoped_tools is not None else legacy_tools
+        # 第 3 步：登记工具。`registered`先以空字典交给Trusted Action协调器的契约核对函数，
+        # 下面`registered.update`之后核对函数看到的就是完整目录。
         host_definitions = self.tools.definitions()
         fault_hook = fault or (lambda _: None)
         registered: dict[str, ToolDescriptor] = {}
@@ -287,12 +401,22 @@ class AgentRuntime:
         access = resolve_artifact_access(artifact_access, scoped_tools)
         require_unique_tool_names(definitions)
         registered.update({d.name: d.model_copy(deep=True) for d in definitions})
+        # 门面独占的状态：增量回调与订阅者、宿主身份、打开标志、Thread锁表、正在执行的Turn表。
         self._on_delta = on_delta or (lambda _: None)
+        # `subscribe_deltas`登记的live-only增量订阅者；订阅者故障不影响Provider流。
         self._delta_listeners: set[Callable[[ItemDelta], None]] = set()
+        # 已进入的`store.runtime_owner()`上下文；None表示尚未打开或已经关闭。
         self._owner: AbstractAsyncContextManager[None] | None = None
+        # 公共方法是否可用（`_ensure_open`）；`__aenter__`取得宿主身份后置为True，`__aexit__`一开始
+        # 就置为False，关闭期间到达的新调用以`runtime_closed`拒绝。
         self._open = False
+        # Thread ID到该Thread的Runtime锁；首次使用时登记，此后在本Runtime存续期间不删除。
         self._locks: dict[UUID, RuntimeThreadLock] = {}
+        # 正在本Runtime执行的Turn：Turn ID到（Thread ID、取消令牌、执行它的asyncio Task）。
+        # `run_turn`、`retry_turn`与`_resume_turn`登记并在结束时移除；`cancel`经令牌通知执行方，
+        # `_close_runtime`取消令牌并等待这些Task结束。
         self._active: dict[UUID, tuple[UUID, CancelToken, asyncio.Task[object]]] = {}
+        # 第 4 步：共用依赖与各协作者；此后字段不再替换。
         self._services = KernelServices(
             store=store,
             provider=provider,
@@ -329,6 +453,27 @@ class AgentRuntime:
         self._finisher = TurnFinisher(self._services)
 
     async def __aenter__(self) -> Self:
+        """打开Runtime：取得Session的Runtime宿主身份，初始化Session，恢复上次进程留下的活跃Turn。
+
+        流程：
+        1. 已经打开（持有宿主身份）时以`runtime_open`拒绝，不改变任何状态。
+        2. 进入`store.runtime_owner()`取得宿主身份；已有其他宿主时以`runtime_busy`失败，本对象
+           保持未打开。
+        3. 置为已打开，初始化Session（建立或升级存储结构）。
+        4. 一次读取校验全部Thread（`recovery_threads`），对每个仍有活跃Turn的Thread执行
+           `_recover`。任一Thread损坏时启动失败关闭，即使它没有活跃Turn。
+        5. 启动过期Artifact正文的后台回收（ADR 0164）；发布器不支持回收时不启动。
+
+        第 3 至 5 步抛出任何异常（包括`asyncio.CancelledError`）时：置为未打开，释放宿主身份，
+        原样抛出；已经提交的恢复事实保留，下次打开时从新的持久状态继续恢复。
+
+        Returns:
+            本对象。
+
+        Raises:
+            KernelError: `runtime_open`、`runtime_busy`，Session初始化或校验失败，或恢复某个
+                Turn失败（错误码见`_recover_open_turn`）。
+        """
         if self._owner is not None:
             raise KernelError("runtime_open", "Runtime 不能重复打开")
         owner = self.store.runtime_owner()
@@ -342,6 +487,7 @@ class AgentRuntime:
             # 过期正文不自动回收会使工作区存储只增不减，最终每次归档都撞全局配额（ADR 0164）。
             self._reclaimer = await start_artifact_reclaim(self._services.artifacts)
         except BaseException:
+            # 打开失败必须释放宿主身份，否则同一Session的下一个Runtime会一直以`runtime_busy`失败。
             self._open = False
             self._owner = None
             await owner.__aexit__(None, None, None)
@@ -353,6 +499,13 @@ class AgentRuntime:
 
         在一个`recovery`遥测区间内处理`thread`的活跃Turn（`_recover_open_turn`）。Turn在恢复中被
         终结时，遥测带上终结的失败；Turn保持原状态时只记录状态。
+
+        Args:
+            thread: `SessionStore.recovery_threads`返回的Thread，`active_turn_id`不为None（由
+                该方法保证，这里只断言）。
+
+        Raises:
+            KernelError: 见`_recover_open_turn`；异常经遥测区间记录后原样抛出，使启动失败。
         """
         assert thread.active_turn_id is not None
         turn = get_turn(thread, thread.active_turn_id)
@@ -383,12 +536,19 @@ class AgentRuntime:
         7. `waiting_approval`：见`_recover_waiting_approval`。
         8. 其余状态：以`interrupted`（`process_interrupted`）终结，不自动重放。
 
+        本方法在启动阶段调用，不持有Thread锁；各协作者在需要时自行取锁。
+
+        Args:
+            thread: 启动时读取的Thread。
+            turn: `thread`的活跃Turn。
+
         Returns:
             处理之后的Turn，以及它是否在本次恢复中被终结。
 
         Raises:
-            KernelError: 激活压缩窗口、Trusted Action恢复或终结失败。
+            KernelError: 激活压缩窗口、Trusted Action恢复或终结失败；Turn停在失败前已提交的状态。
         """
+        # 规则 1：摘要已落账、窗口未激活的压缩，先补做激活。
         pending_compaction = recoverable_compaction(turn, thread.sequence)
         if turn.status == TurnStatus.PREPARING_CONTEXT and pending_compaction is not None:
             thread = await self._compaction_coordinator.activate_window(
@@ -397,6 +557,7 @@ class AgentRuntime:
                 pending_compaction.plan.compaction_id,
             )
             turn = get_turn(thread, turn.turn_id)
+        # 规则 2 至 4：停在安全边界的Turn保留原状，等待显式续跑或用户输入。
         if turn.status == TurnStatus.ACCEPTED and turn.execution_mode == "deferred":
             return turn, False
         if turn.status == TurnStatus.WAITING_INPUT:
@@ -405,6 +566,7 @@ class AgentRuntime:
             return await self._fail_for_time_budget(thread.thread_id, turn.turn_id), True
         if turn.status == TurnStatus.EXECUTING_TOOLS and result_resume_safe(turn):
             return turn, False
+        # 规则 5：执行边界归Trusted Action Gateway所有时，由协调器按稳定身份核对或续跑。
         action_turn = await resume_trusted_action(
             self._services.trusted_actions,
             thread,
@@ -414,10 +576,12 @@ class AgentRuntime:
         )
         if action_turn is not None:
             return action_turn, False
+        # 规则 6、7：历史等待状态只供读取；等待审批的Turn按时间预算决定。
         if turn.status == TurnStatus.WAITING_ACTION:
             return turn, False
         if turn.status == TurnStatus.WAITING_APPROVAL:
             return await self._recover_waiting_approval(thread, turn)
+        # 规则 8：无法证明外部效果安全，宁可中断，也不猜测执行结果后重放。
         interrupted = await self._finisher.finish(
             thread.thread_id,
             turn.turn_id,
@@ -432,8 +596,15 @@ class AgentRuntime:
         时间预算未用完，或等待的是0.5时期的Process Action审批（只供读取）时保留；否则以
         `time_budget_exceeded`终结。
 
+        Args:
+            thread: 启动时读取的Thread。
+            turn: `thread`中停在`waiting_approval`的活跃Turn。
+
         Returns:
             处理之后的Turn，以及它是否被终结。
+
+        Raises:
+            KernelError: 同步Router决定失败，或终结失败。
         """
         turn = await synchronize_waiting_action(self._services.trusted_actions, thread, turn)
         calls = pending_calls(turn)
@@ -445,7 +616,18 @@ class AgentRuntime:
         return await self._fail_for_time_budget(thread.thread_id, turn.turn_id), True
 
     async def _fail_for_time_budget(self, thread_id: UUID, turn_id: UUID) -> Turn:
-        """以`failed`（`time_budget_exceeded`，“Turn 时间预算耗尽”）终结Turn，返回终结后的Turn。"""
+        """以`failed`（`time_budget_exceeded`，“Turn 时间预算耗尽”）终结Turn，返回终结后的Turn。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 时间预算（`Budget.timeout_seconds`，从Turn创建起算的墙钟秒数）已经用完的Turn。
+
+        Returns:
+            终结后的Turn；Turn已经是终态时原样返回（见`TurnFinisher.finish`）。
+
+        Raises:
+            KernelError: 终结时核对待结算效果失败，或提交失败。
+        """
         return await self._finisher.finish(
             thread_id,
             turn_id,
@@ -459,6 +641,23 @@ class AgentRuntime:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """关闭Runtime：拒绝新的调用，在独立Task中完成关闭（`_close_runtime`），并保证它做完。
+
+        流程：
+        1. 置为未打开；此后公共方法以`runtime_closed`拒绝。
+        2. 在新建的Task中执行`_close_runtime`，用`asyncio.shield`等待它。
+        3. 调用本方法的Task在等待期间被取消时，关闭Task不随之取消：先等它真正结束（`_drain`，
+           期间再到达的取消也不打断），再把`asyncio.CancelledError`原样抛出。关闭必须做完，
+           否则会留下仍可提交事件的后台执行，宿主身份也不会释放。
+
+        Args:
+            exc_type: `async with`块内抛出的异常类型；正常退出时为None。
+            exc: `async with`块内抛出的异常；正常退出时为None。
+            traceback: 该异常的回溯；正常退出时为None。三者原样转交宿主身份上下文的退出。
+
+        Raises:
+            asyncio.CancelledError: 调用本方法的Task在关闭期间被取消；关闭已经完成。
+        """
         self._open = False
         closing = asyncio.create_task(self._close_runtime(exc_type, exc, traceback))
         try:
@@ -473,6 +672,24 @@ class AgentRuntime:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """取消并回收正在执行的Turn，等待持锁操作结束，关闭各端口，最后释放宿主身份。
+
+        流程：
+        1. 对`_active`中每个Turn置位取消令牌（用户级取消：执行方在下一个检查点以`cancelled`
+           终结Turn），并等待执行这些Turn的Task全部结束；Task的异常被收集，不在这里抛出。
+        2. 依次取得再释放每个Thread锁：答复审批、答复提问、Steering等命令不登记在`_active`中，
+           它们可能仍在锁内提交，必须等它们提交完。
+        3. 关闭Trusted Action协调器，停止Artifact回收器。
+        4. 退出宿主身份上下文（`runtime_owner`），把`async with`块的异常信息原样转交。
+
+        任一步抛出异常时后续步骤不再执行，异常原样抛出。
+
+        Args:
+            exc_type: 见`__aexit__`。
+            exc: 见`__aexit__`。
+            traceback: 见`__aexit__`。
+        """
+        # 第 1 步：用令牌取消而不是取消Task，使每个Turn都能提交确定的`cancelled`终态。
         tasks = []
         for _, token, task in tuple(self._active.values()):
             token.cancel()
@@ -483,6 +700,7 @@ class AgentRuntime:
         for lock in tuple(self._locks.values()):
             async with lock:
                 pass
+        # 第 3、4 步：先关闭各端口，最后释放宿主身份，此后另一个Runtime才能打开同一Session。
         close_trusted_actions(self._services.trusted_actions)
         if self._reclaimer is not None:
             await self._reclaimer.stop()
@@ -492,35 +710,85 @@ class AgentRuntime:
             self._owner = None
 
     def _ensure_open(self) -> None:
+        """核对Runtime已经打开且尚未开始关闭；公共方法在做任何事之前调用。
+
+        Raises:
+            KernelError: `runtime_closed`，不在`async with AgentRuntime`之内，或已开始关闭。
+        """
         if not self._open:
             raise KernelError("runtime_closed", "请在 async with AgentRuntime 中执行")
 
     def _lock(self, thread_id: UUID) -> asyncio.Lock:
+        """返回Thread的Runtime锁；首次使用时创建并登记，同一Thread总是返回同一把锁。
+
+        锁不可重入，只能由取得它的Task释放（见`RuntimeThreadLock`）。
+
+        Args:
+            thread_id: 要串行化状态命令的Thread。
+
+        Returns:
+            该Thread的`RuntimeThreadLock`。
+        """
         return self._locks.setdefault(thread_id, RuntimeThreadLock())
 
     def _active_token(self, turn_id: UUID) -> CancelToken | None:
-        """返回正在本Runtime执行的Turn的取消令牌；该Turn不在执行中时返回None。"""
+        """返回正在本Runtime执行的Turn的取消令牌；该Turn不在执行中时返回None。
+
+        Args:
+            turn_id: 要查询的Turn。
+
+        Returns:
+            Turn登记在`_active`中时返回其取消令牌；否则为None（Turn停在等待边界、已经终结，
+            或由其他Runtime执行）。
+        """
         active = self._active.get(turn_id)
         return active[1] if active else None
 
     def _require_thread_lock(self, thread_id: UUID) -> None:
-        """仅核对本 Runtime 已登记锁的当前 Task 所有权，不创建锁。"""
+        """仅核对本 Runtime 已登记锁的当前 Task 所有权，不创建锁。
+
+        Args:
+            thread_id: 要核对的Thread。
+
+        Raises:
+            KernelError: `runtime_thread_lock_unowned`，该Thread还没有登记锁，或当前Task没有
+                持有这把锁。
+        """
         lock = self._locks.get(thread_id)
         if type(lock) is not RuntimeThreadLock:
             raise KernelError("runtime_thread_lock_unowned", "当前 Task 未持有 Runtime Thread 锁")
         lock.require_current_owner()
 
     def subscribe_deltas(self, listener: Callable[[ItemDelta], None]) -> Callable[[], None]:
-        """订阅live-only文本增量；持久恢复仍以ItemFinished和Replay为准。"""
+        """订阅live-only文本增量；持久恢复仍以ItemFinished和Replay为准。
+
+        增量不持久化，订阅之前已经发出的增量不会补发。订阅者在发出增量的Task中同步调用，它抛出
+        的`Exception`被忽略。本方法不要求Runtime已经打开。
+
+        Args:
+            listener: 接收每条`ItemDelta`的回调；同一个回调重复订阅只登记一次。
+
+        Returns:
+            取消订阅的函数；可以重复调用，回调已经移除时什么也不做。
+        """
 
         self._delta_listeners.add(listener)
 
         def unsubscribe() -> None:
+            """移除本次订阅的回调；回调已经移除时什么也不做。"""
             self._delta_listeners.discard(listener)
 
         return unsubscribe
 
     def _emit_delta(self, delta: ItemDelta) -> None:
+        """把一条live-only增量交给构造时的`on_delta`回调与全部订阅者；不持久化。
+
+        先调用`on_delta`，它抛出的异常原样抛出；再按订阅快照逐个调用订阅者，订阅者抛出的
+        `Exception`被忽略，不影响其他订阅者。
+
+        Args:
+            delta: 协作者（模型采样等）发出的文本增量。
+        """
         self._on_delta(delta)
         for listener in tuple(self._delta_listeners):
             try:
@@ -530,21 +798,75 @@ class AgentRuntime:
                 continue
 
     async def validate_public_input(self, value: JsonValue) -> None:
-        """协议和直接调用共用入站保护；独立父取消，不借用其他活跃Turn的Token。"""
+        """协议和直接调用共用入站保护；独立父取消，不借用其他活跃Turn的Token。
+
+        每次使用新建的取消令牌，入站检查不会因为某个活跃Turn被取消而中止。未配置公开输出保护
+        时不检查。调用方必须在写入任何持久事实之前调用，被拒绝的输入不留下痕迹。
+
+        Args:
+            value: 用户可控的输入，已解析为JSON值（例如`{"answer": ...}`或整条协议消息）。
+
+        Raises:
+            KernelError: `runtime_closed`；检查未通过或没有做完时为输入侧错误码
+                （`public_input_secret_leak`、`public_input_limit`等，见`INPUT_FAILURE_CODES`）。
+        """
         self._ensure_open()
         await protect_input(self._services.public_output_protection, value, CancelToken())
 
     async def validate_public_output(self, value: JsonValue) -> None:
-        """新Receipt或Fork投影的完整检查，不据此授权未登记版本的历史正文。"""
+        """新Receipt或Fork投影的完整检查，不据此授权未登记版本的历史正文。
+
+        App Server在把命令结果、查询结果发给客户端之前调用。每次使用新建的取消令牌；未配置
+        公开输出保护时不检查。
+
+        Args:
+            value: 即将公开的完整JSON值。
+
+        Raises:
+            KernelError: `runtime_closed`；检查未通过或没有做完时为输出侧错误码
+                （`public_output_secret_leak`、`public_output_limit`等）。
+        """
         self._ensure_open()
         await protect_json(self._services.public_output_protection, value, CancelToken())
 
     async def validate_public_frame(self, body: bytes) -> None:
-        """检查编码后的完整协议JSONL原字节；不根据预览或部分字段授权响应。"""
+        """检查编码后的完整协议JSONL原字节；不根据预览或部分字段授权响应。
+
+        App Server在写出每个协议帧之前调用。每次使用新建的取消令牌；未配置公开输出保护时
+        不检查。
+
+        Args:
+            body: 编码完成、即将写出的完整JSONL字节。
+
+        Raises:
+            KernelError: `runtime_closed`；检查未通过或没有做完时为输出侧错误码。
+        """
         self._ensure_open()
         await protect_jsonl(self._services.public_output_protection, body, CancelToken())
 
     async def create_thread(self, workspace: str, *, thread_id: UUID | None = None) -> Thread:
+        """创建一个绑定`workspace`的新Thread；指定的`thread_id`已存在且Workspace相同时原样返回。
+
+        流程：
+        1. 对`workspace`做入站保护检查。
+        2. 给出`thread_id`时先读取：已存在且Workspace相同则返回它（幂等）；Workspace不同则以
+           `thread_create_conflict`拒绝；不存在（`thread_not_found`）时继续创建；其他读取错误
+           原样抛出。
+        3. 以期望序号 0 追加`ThreadCreated`；并发创建了同一ID时由Session的CAS拒绝。
+
+        本方法不取Thread锁：新Thread的创建由Session的期望序号保证只成功一次。
+
+        Args:
+            workspace: Thread绑定的Workspace，由调用方给出，原样持久化。
+            thread_id: 调用方指定的Thread ID，用于幂等创建；None时生成新ID。
+
+        Returns:
+            新创建的Thread，或已存在的同一Thread。
+
+        Raises:
+            KernelError: `runtime_closed`、入站保护拒绝、`thread_create_conflict`，或Session读取、
+                追加失败。
+        """
         self._ensure_open()
         await self.validate_public_input({"workspace": workspace})
         identity = thread_id or new_id()
