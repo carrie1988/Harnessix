@@ -13,7 +13,6 @@ from harnessix.product_config.codec import decode_product_config_bytes, read_pro
 from harnessix.product_config.contracts import (
     ConfigurationDiagnosticReport,
     ProductConfigSnapshot,
-    ProductConfigV1,
     ProfileSelection,
     product_config_digest,
 )
@@ -94,7 +93,8 @@ def _read(path: Path, recorder: PreflightRecorder) -> bytes | None:
 def _decode(body: bytes | None, recorder: PreflightRecorder) -> ProductConfigSnapshot | None:
     """解析配置并登记`product_config_contract`检查；成功时返回带摘要的快照。
 
-    v1配置能被识别，但要求先迁移，记为失败（`product_config_migration_required`）。
+    只接受v2配置；其他版本（包括旧版本写下的v1）与内容不符合合同的配置记为失败，错误码是
+    `product_config_invalid`。
 
     Args:
         body: 配置文件原字节；None表示读取已失败，本检查记为跳过。
@@ -116,9 +116,7 @@ def _decode(body: bytes | None, recorder: PreflightRecorder) -> ProductConfigSna
         )
         return None
     try:
-        document = decode_product_config_bytes(body, allow_legacy=True)
-        if isinstance(document, ProductConfigV1):
-            raise KernelError("product_config_migration_required", "产品配置必须先迁移到v2")
+        document = decode_product_config_bytes(body)
         snapshot = ProductConfigSnapshot(
             source_sha256=hashlib.sha256(body).hexdigest(),
             config_sha256=product_config_digest(document),

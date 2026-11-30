@@ -935,7 +935,6 @@ Windows 上第一次读到一个文件，Windows Defender 会先扫描它，约 
 | 命令 | 作用 |
 |---|---|
 | `harnessix config diagnose` | 离线诊断配置中的 Provider、Profile 和 Key 引用 |
-| `harnessix config migrate` | 把旧版（v1）配置迁移为 v2 |
 | `harnessix license` | 显示许可证、源代码和商业许可信息 |
 
 ---

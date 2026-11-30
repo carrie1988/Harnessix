@@ -22,7 +22,6 @@ from uuid import UUID
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.endpoint_probe import EndpointProbe, probe_provider_endpoint
 from harnessix.product_config.errors import ProductConfigError
 from harnessix.product_config.mcp_status import mcp_doctor_lines
@@ -175,8 +174,6 @@ def _chain_pricing(config: Path, profile: str | None) -> Literal["free", "unknow
         snapshot = load_product_config(config)
     except (OSError, ValueError, KernelError):
         return "unknown"
-    if not isinstance(snapshot, ProductConfigSnapshot):
-        return "unknown"
     try:
         return snapshot.config.chain_pricing(profile)
     except (KeyError, ValueError):
@@ -211,8 +208,6 @@ def _probe_model(arguments: argparse.Namespace) -> list[EndpointProbe]:
     config_path = Path(arguments.config).absolute() if arguments.config else _default_config()
     try:
         snapshot = load_product_config(config_path)
-        if not isinstance(snapshot, ProductConfigSnapshot):
-            raise ValueError
         config = snapshot.config
         profile = config.profile_chain(arguments.profile)[0]
         provider = next(

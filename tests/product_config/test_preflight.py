@@ -23,7 +23,6 @@ from harnessix.product_config.product_contracts import (
 )
 from harnessix.product_config.wizard import build_product_config
 from tests.product_config.conftest import write_config
-from tests.product_config.test_migration_and_store import legacy_body
 
 _ENVIRONMENT = {
     "PRIMARY_API_KEY": "primary-secret",
@@ -147,10 +146,9 @@ def test_explicit_action_config_failure_blocks_but_capability_omission_is_adviso
     [
         ("missing", "failed", "product_config_missing"),
         ("invalid", "failed", "product_config_invalid"),
-        ("legacy", "failed", "product_config_migration_required"),
     ],
 )
-def test_reports_missing_invalid_and_legacy_configuration(
+def test_reports_missing_and_invalid_configuration(
     tmp_path: Path,
     config: ProductConfigV2,
     kind: str,
@@ -160,9 +158,6 @@ def test_reports_missing_invalid_and_legacy_configuration(
     path = tmp_path / "config.json"
     if kind == "invalid":
         path.write_text("{invalid", encoding="utf-8")
-        path.chmod(0o600)
-    elif kind == "legacy":
-        path.write_bytes(legacy_body(config))
         path.chmod(0o600)
 
     report = run_product_preflight(

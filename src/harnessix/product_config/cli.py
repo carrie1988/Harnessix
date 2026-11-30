@@ -11,8 +11,6 @@ from typing import TextIO
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot
-from harnessix.product_config.migration import migrate_product_config_file
 from harnessix.product_config.runtime import (
     diagnose_configuration,
     environment_secret_provider,
@@ -25,9 +23,8 @@ from harnessix.product_config.store import SQLiteProductConfigStore
 def _config_parser() -> argparse.ArgumentParser:
     """构造`harnessix config`的参数解析器。
 
-    子命令`diagnose`：`--config`配置文件（必填）、`--profile`要诊断的Profile（默认活动Profile）、
-    `--state-database`保存快照的状态库（可选）。子命令`migrate`：`--config`（必填）、
-    `--expected-source-sha256`调用方读到的配置文件SHA-256（必填）、`--state-database`（可选）。
+    唯一的子命令`diagnose`：`--config`配置文件（必填）、`--profile`要诊断的Profile（默认活动
+    Profile）、`--state-database`保存快照的状态库（可选）。
 
     Returns:
         参数解析器。
@@ -38,10 +35,6 @@ def _config_parser() -> argparse.ArgumentParser:
     diagnose.add_argument("--config", required=True)
     diagnose.add_argument("--profile")
     diagnose.add_argument("--state-database")
-    migrate = commands.add_parser("migrate", help="以源摘要CAS迁移v1配置")
-    migrate.add_argument("--config", required=True)
-    migrate.add_argument("--expected-source-sha256", required=True)
-    migrate.add_argument("--state-database")
     return parser
 
 
@@ -103,44 +96,30 @@ def _exit_with_error(code: str, message: str, *, retryable: bool = False) -> Non
 
 
 def config_main(argv: Sequence[str] | None = None) -> None:
-    """`harnessix config`的入口：`diagnose`离线诊断配置，`migrate`把v1配置文件迁移到v2。
+    """`harnessix config`的入口：`diagnose`离线诊断配置。
 
-    结果以一行JSON写到标准输出。`diagnose`在报告就绪时以退出码0结束，未就绪时为2；
-    `migrate`成功时正常返回。给出`--state-database`时，`diagnose`把配置快照存入该状态库，
-    `migrate`把迁移记入它的审计链。失败时以`{"code", "message", "retryable"}`写到标准错误，
-    退出码2；非`KernelError`的异常统一报为`product_internal_failure`，不输出异常原文。
+    诊断报告以一行JSON写到标准输出；报告就绪时以退出码0结束，未就绪时为2。给出`--state-database`
+    时把配置快照存入该状态库。失败时以`{"code", "message", "retryable"}`写到标准错误，退出码2；
+    配置文件不是v2（例如旧版本写下的v1）时报`product_config_invalid`；非`KernelError`的异常统一报为
+    `product_internal_failure`，不输出异常原文。
 
     Args:
         argv: 命令行参数（不含`harnessix config`本身）；None表示取进程参数。
     """
     args = _config_parser().parse_args(argv)
     try:
-        if args.operation == "diagnose":
-            # 认出v1才能报“需要迁移”；只认v2时v1被报成笼统的product_config_invalid。
-            loaded = load_product_config(args.config, allow_legacy=True)
-            if not isinstance(loaded, ProductConfigSnapshot):
-                raise KernelError("product_config_migration_required", "产品配置必须迁移到v2")
-            selection = select_profile(loaded, args.profile)
-            report = diagnose_configuration(
-                loaded,
-                selection,
-                environment_secret_provider(loaded.config),
-            )
-            if args.state_database:
-                with SQLiteProductConfigStore(args.state_database) as store:
-                    store.save_snapshot(loaded)
-            _print(report)
-            raise SystemExit(0 if report.ready else 2)
-        receipt = migrate_product_config_file(
-            args.config,
-            expected_source_sha256=args.expected_source_sha256,
+        loaded = load_product_config(args.config)
+        selection = select_profile(loaded, args.profile)
+        report = diagnose_configuration(
+            loaded,
+            selection,
+            environment_secret_provider(loaded.config),
         )
         if args.state_database:
-            loaded = load_product_config(args.config)
-            assert isinstance(loaded, ProductConfigSnapshot)
             with SQLiteProductConfigStore(args.state_database) as store:
-                store.record_migration(receipt, loaded)
-        _print(receipt)
+                store.save_snapshot(loaded)
+        _print(report)
+        raise SystemExit(0 if report.ready else 2)
     except KernelError as error:
         _exit_with_error(error.code, error.message, retryable=error.retryable)
     except Exception:

@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Final
 
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.product_contracts import ProductPreflightCheck, ProductPreflightReport
 from harnessix.product_ui.preflight_text import remediation_text
 
@@ -154,8 +153,6 @@ def _secret_variables(config: Path | None) -> tuple[str, ...]:
     try:
         snapshot = load_product_config(config)
     except Exception:
-        return ()
-    if not isinstance(snapshot, ProductConfigSnapshot):
         return ()
     names = (
         getattr(source, "environment_variable", None) for source in snapshot.config.secret_sources

@@ -44,6 +44,12 @@ supersedes: []
 
 # Product UI终端产品模块设计
 
+## 当前增量：配置只按v2读取（Beta删除兼容代码）
+
+- `product_config.codec.load_product_config`只返回v2快照（v1迁移已删除，见[产品配置模块设计](product-config.md)），
+  [`cost_estimate`](../../src/harnessix/product_ui/cost_estimate.py)、[`startup_failure`](../../src/harnessix/product_ui/startup_failure.py)
+  与[`cli.py`](../../src/harnessix/product_ui/cli.py)去掉了针对未包装v1结果的类型分支，行为不变；顶层`harnessix config`的帮助改为“诊断产品配置”。
+
 ## 当前增量：批准已过期时说明原因（ADR 0142第2版）
 
 - [`tool_summary._ERRORS`](../../src/harnessix/product_ui/tool_summary.py)新增`execution_plan_stale`：对话区显示“失败：批准已过期，没有执行：批准后工作区文件、Harnessix 版本或沙箱与容器环境发生了变化，Agent 会重新发起，需要你再批准一次”。同一错误码现在也覆盖“升级前批准、升级后执行”的计划（Process Owner实现摘要变化，Router在Claim之前按计划过期结束）；给模型的说明、错误码与合同不变，界面只是不再沿用只提工作区的模型侧说明。回归见`tests/product_ui/test_tool_summary.py`。

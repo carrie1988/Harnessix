@@ -1,0 +1,96 @@
+---
+doc_type: change-design
+status: current
+version: 1
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
+owners:
+  - core
+modules:
+  - product_config
+  - product_ui
+related_adrs:
+  - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
+related_tests:
+  - tests/product_config/test_config_store.py
+  - tests/product_config/test_preflight.py
+  - tests/product_config/test_server_and_cli.py
+  - tests/product_config/test_schemas.py
+supersedes: []
+---
+
+# Beta删除只为兼容而存在的代码（第一批）
+
+## 1. 文档摘要
+
+产品负责人2026-11-30决定：Beta阶段不兼容旧数据，“只是为了兼容性的代码逻辑/配置（新版本已经不走了）请删除”。
+当前格式保持不变（事件v22、32个Session迁移、各Store的当前存储版本）；旧数据由另一批改动在启动前识别并给出明确提示，
+本批不做识别。本批删除可以独立完成、不依赖Thread/Session旧事件决定的条目，盘点依据见
+`build/refactor-logs/compat-inventory/`的四份报告（条目编号沿用报告）。
+
+## 2. 需求背景
+
+| 条目 | 删除内容 | 只为兼容的依据 |
+|---|---|---|
+| P1 | 产品配置v1合同、`allow_legacy`解码、`migration.py`、`harnessix config migrate`、`record_migration`、迁移收据合同与两份Schema | v1与v2在同一提交（2026-09-09）引入，早于首个公开版本0.10.0b1（2026-11-10）；没有任何发布版本写过v1配置 |
+
+## 3. 设计目标与非目标
+
+- 目标：删除上表代码、测试、Schema与现行文档中的描述；当前格式与当前数据上的行为不变。
+- 非目标：不识别旧数据、不改错误码合同以外的提示（另一批负责）；不动Thread/Session/Agent事件与投影兼容、
+  执行计划与事务代际、Process输出版本、Artifact旧读取与历史事件Schema（后续批次）。
+
+## 4. 总体架构
+
+不新增组件。配置解码收敛为单一路径：`decode_product_config_bytes`只接受v2，`load_product_config`只返回快照。
+
+## 5. 接口设计与数据结构
+
+- `decode_product_config_bytes(body) -> ProductConfigV2`、`load_product_config(path) -> ProductConfigSnapshot`：删除
+  `allow_legacy`参数；其他版本报`product_config_invalid`。
+- `harnessix config`只剩`diagnose`子命令。
+- 包根`harnessix.product_config`不再导出`ProductConfigV1`、`ConfigMigrationReceipt`。
+- 领域契约：`ConfigAuditEvent`的`migrated`取值与`migration_receipt_sha256`字段保留（进入事件`digest`，删除会让现有
+  `product-config.db`审计链校验失败）；当前版本只写`loaded`、`activated`，字段恒为None。
+
+## 6. 流程与数据流
+
+预检、`config diagnose`与Server重载三处原先用`allow_legacy=True`认出v1并报`product_config_migration_required`；
+现在与其他无效配置相同，报`product_config_invalid`，不读取后改写文件。
+
+## 7. 失败、恢复、取消与超时
+
+删除的迁移事务（锁、备份、原子替换）不再存在，配置文件只由配置向导写入；其余失败语义不变。
+
+## 8. 持久化与数据流程
+
+不改任何持久格式：配置v2、配置审计事件、配置快照、Session迁移与各Store存储版本都不变。
+
+## 9. 安全与信任边界
+
+不放宽任何检查；删除的是只读旧格式的分支，拒绝范围只会变大。
+
+## 10. 可观测与错误分类
+
+不再产生`product_config_migration_required`、`product_config_busy`、`product_config_backup_conflict`、
+`product_config_migration_failed`、`product_config_migration_invalid`、`product_config_migration_mismatch`；
+v1配置归入`product_config_invalid`。
+
+## 11. 部署、兼容与回退
+
+Beta不承诺兼容旧数据。v1配置文件需要重新运行`harnessix code configure`。回退到旧版本时旧版本照常读取v2配置。
+
+## 12. 风险与取舍
+
+- `config migrate`与包根导出减少属于公开接口收缩，Beta阶段接受。
+- 保留`migrated`/`migration_receipt_sha256`是为了不让所有用户的配置审计库失效；代价是合同里留一个当前不写的取值。
+
+## 13. 验证
+
+ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文档门禁；`tests/product_config`、`tests/product_ui`、
+`tests/governance`与相关目录的测试失败集合与基线相同（只剩本机沙箱禁止套接字与进程组信号造成的既有失败）。
+
+## 14. 源码与测试映射
+
+| 条目 | 源码 | 测试 |
+|---|---|---|
+| P1 | [`codec.py`](../../src/harnessix/product_config/codec.py)、[`cli.py`](../../src/harnessix/product_config/cli.py)、[`store.py`](../../src/harnessix/product_config/store.py)、[`contracts.py`](../../src/harnessix/product_config/contracts.py) | [`test_config_store.py`](../../tests/product_config/test_config_store.py)、[`test_preflight.py`](../../tests/product_config/test_preflight.py)、[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |

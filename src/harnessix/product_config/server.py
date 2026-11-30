@@ -925,7 +925,7 @@ async def run_product_stdio(
     流程（任一步失败都以`KernelError`结束，此时还没有开放stdio协议）：
     1. 拒绝同时给出Action配置文件与内存Action配置；
     2. 运行启动预检（配置、Action、Workspace、平台与依赖），未就绪时失败；
-    3. 严格重载产品配置：仍是v1时要求先迁移；摘要与预检时不同时视为配置已变化；
+    3. 严格重载产品配置：摘要与预检时不同时视为配置已变化；
     4. 选择Profile，解析Workspace并拒绝配置文件或Action配置文件位于Workspace内；
     5. 构造环境变量Secret Provider，冻结Action配置快照（文件时核对与预检的摘要），
        运行配置离线诊断；
@@ -957,8 +957,7 @@ async def run_product_stdio(
 
     Raises:
         KernelError: `product_action_config_conflict`（同时给出两种Action配置，或活动指针与期望
-            不符）、启动预检未通过项的错误码、`product_config_migration_required`、
-            `product_config_changed`、`product_action_config_changed`、
+            不符）、启动预检未通过项的错误码、`product_config_changed`、`product_action_config_changed`、
             `product_config_diagnostic_failed`、`product_workspace_invalid`、
             `product_config_overlap`、`product_action_config_overlap`、`product_state_invalid`、
             `product_state_overlap`、`product_state_busy`、`product_state_owner_unavailable`、
@@ -981,9 +980,7 @@ async def run_product_stdio(
     preflight = await _require_startup_preflight(request)
 
     # 第3步：重新加载配置并与预检时的摘要比较。
-    loaded = load_product_config(config_path, allow_legacy=True)
-    if not isinstance(loaded, ProductConfigSnapshot):
-        raise KernelError("product_config_migration_required", "产品配置必须先迁移到v2")
+    loaded = load_product_config(config_path)
     if loaded.config_sha256 != preflight.config_sha256:
         raise KernelError("product_config_changed", "产品配置在预检后发生变化")
     # 第4步：选择Profile并确认配置文件都在Workspace之外。

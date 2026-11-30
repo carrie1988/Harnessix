@@ -17,7 +17,6 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.product_config.contracts import (
     ProductConfigSnapshot,
-    ProductConfigV1,
     ProductConfigV2,
     product_config_digest,
 )
@@ -28,9 +27,6 @@ from harnessix.workspace.snapshot import SecureWorkspaceReader
 MAX_PRODUCT_CONFIG_BYTES = 256 * 1024  # 字节数上限：256 KiB
 MAX_PRODUCT_CONFIG_DEPTH = 32  # 嵌套深度上限：根对象为第 0 层，超过 32 层即拒绝
 MAX_PRODUCT_CONFIG_NODES = 20_000  # 节点总数上限，单位是个
-
-# 解码配置文件可能得到的两种合同：v1只在迁移与预检识别旧文件时接受。
-type ProductConfigDocument = ProductConfigV1 | ProductConfigV2
 
 
 class BoundedConfigSizeError(ValueError):
@@ -133,21 +129,21 @@ def decode_bounded_config_json(body: bytes) -> tuple[str, dict[str, Any]]:
     return text, raw
 
 
-def decode_product_config_bytes(
-    body: bytes, *, allow_legacy: bool = False
-) -> ProductConfigDocument:
-    """把配置文件的字节解析成v2配置（允许时也接受v1），并完成全部合同校验。
+def decode_product_config_bytes(body: bytes) -> ProductConfigV2:
+    """把配置文件的字节解析成v2配置，并完成全部合同校验。
+
+    只接受`spec_version`为`harnessix.product-config/v2`的配置；其他版本（包括旧版本写下的v1）
+    与缺少版本的正文都按无效配置拒绝。
 
     Args:
         body: 配置文件的原始字节。
-        allow_legacy: 是否接受v1配置；迁移和预检用它识别旧文件，正常启动不接受。
 
     Returns:
-        `spec_version`为v2时是`ProductConfigV2`；`allow_legacy`为真且为v1时是`ProductConfigV1`。
+        通过全部合同校验的v2配置。
 
     Raises:
         KernelError: `product_config_size`，正文为空、含NUL或超过字节上限；
-            `product_config_invalid`，JSON不合法、版本不受支持或内容不符合合同。
+            `product_config_invalid`，JSON不合法、版本不是v2或内容不符合合同。
             错误消息不含校验细节与文件内容。
     """
     try:
@@ -161,8 +157,6 @@ def decode_product_config_bytes(
         if version == "harnessix.product-config/v2":
             # 使用 JSON 校验路径保留 strict 模式，同时允许 JSON Array 映射为不可变 Tuple。
             return ProductConfigV2.model_validate_json(text, strict=True)
-        if allow_legacy and version == "harnessix.product-config/v1":
-            return ProductConfigV1.model_validate_json(text, strict=True)
         raise ValueError("unsupported version")
     except (UnicodeError, json.JSONDecodeError, ValidationError, ValueError, RecursionError):
         raise KernelError("product_config_invalid", "产品配置JSON或领域契约无效") from None
@@ -285,25 +279,20 @@ def _read_once(parent: Path, name: str, target: Path) -> bytes:
     return body
 
 
-def load_product_config(
-    path: str | Path, *, allow_legacy: bool = False
-) -> ProductConfigSnapshot | ProductConfigV1:
+def load_product_config(path: str | Path) -> ProductConfigSnapshot:
     """读取并解析配置文件；v2配置连同文件摘要、内容摘要和读取时间包成快照返回。
 
     Args:
         path: 配置文件路径。
-        allow_legacy: 是否接受v1配置。
 
     Returns:
-        v2配置的快照；文件是v1且`allow_legacy`为True时返回未包装的v1配置，调用方需先迁移。
+        配置快照：`source_sha256`是文件原始字节的SHA-256，`config_sha256`是配置内容的规范摘要。
 
     Raises:
         KernelError: 见`read_product_config_bytes`与`decode_product_config_bytes`。
     """
     body = read_product_config_bytes(path)
-    document = decode_product_config_bytes(body, allow_legacy=allow_legacy)
-    if isinstance(document, ProductConfigV1):
-        return document
+    document = decode_product_config_bytes(body)
     return ProductConfigSnapshot(
         source_sha256=hashlib.sha256(body).hexdigest(),
         config_sha256=product_config_digest(document),

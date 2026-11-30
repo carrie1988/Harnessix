@@ -204,7 +204,7 @@ export MODEL_API_KEY='<由Secret系统注入>'
 | 不超过 256 KiB、非空、不含 NUL 字节 | `product_config_size` | |
 | 读取前后文件的身份与元数据没有变化 | `product_config_changed` | `product_config_unavailable` 与 `product_config_changed` 在 2 秒内自动重试 |
 | 严格 UTF-8；合法 JSON；根是对象；没有重复键；没有 `NaN`/`Infinity`；嵌套深度不超过 32；节点总数不超过 20,000 | `product_config_invalid` | |
-| `spec_version` 等于 `harnessix.product-config/v2`，且满足第4.3～4.7节的全部字段与跨字段约束 | `product_config_invalid` | 错误消息固定为“产品配置JSON或领域契约无效”，不指出具体字段；`spec_version` 为 v1 时预检报告 `product_config_migration_required`，用 `harnessix config migrate` 迁移 |
+| `spec_version` 等于 `harnessix.product-config/v2`，且满足第4.3～4.7节的全部字段与跨字段约束 | `product_config_invalid` | 错误消息固定为“产品配置JSON或领域契约无效”，不指出具体字段；其他版本（包括旧版本的 v1）同样报这个错误，重新运行 `harnessix code configure` 生成 v2 配置 |
 
 字段的通用规则：未知字段一律拒绝；类型严格匹配（例如整数字段不接受 `4096.0` 或 `"4096"`，布尔字段只接受 `true`/`false`）；
 标有“默认”的字段可以省略，省略即取默认值；标有“必填”的字段省略时整份配置无效。

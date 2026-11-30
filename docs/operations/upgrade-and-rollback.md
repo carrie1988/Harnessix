@@ -19,7 +19,7 @@ related_tests:
   - tests/product_config/test_product_state_restore.py
   - tests/agent/test_session_upgrade.py
   - tests/governance/test_legacy_action_archive.py
-  - tests/product_config/test_migration_and_store.py
+  - tests/product_config/test_config_store.py
   - tests/trusted_actions/test_router.py
 supersedes: []
 ---
@@ -40,7 +40,7 @@ Revision支持的操作规则。
 |---|---|---|---|
 | Agent Session `sessions.db` | `agent_migrations(version, checksum)`，当前资源到0031 | 初始化时同一事务顺序执行 | 不支持Down Migration；恢复升级前完整备份或Plan绑定维护备份 |
 | 旧Action SQLite/PostgreSQL Journal | 冻结历史Schema | 当前产品不自动升级 | 停写归档；按[归档手册](legacy-action-archive.md)处理 |
-| Product Config源 | v1/v2严格JSON与源摘要CAS | 只通过显式`config migrate` | v1备份文件或配置管理系统版本 |
+| Product Config源 | 只接受v2严格JSON；v1与其他版本报`product_config_invalid` | 不迁移（`config migrate`已删除） | 配置管理系统版本，或重新运行`harnessix code configure` |
 | Product Config审计库 | 内部SQLite表和Hash链 | Store初始化 | 与对应配置源和Session一起恢复 |
 | 当前Trusted Action Audit | 默认Schema v2；准入带父闭包的新Route Plan后v3 | v1启动时前向补齐Owner/Operation；v3不是每次Runtime初始化自动产生 | 不支持Down Migration；恢复升级前完整State Root备份 |
 | Workspace事务 | 初始化Schema v2；实际准入新v2记录后v3；Reader支持1/2/3 | 初始化将v1前向升v2；新记录准入升v3 | 旧0.1.0只接受v1；恢复匹配完整备份，不手改版本 |
@@ -168,41 +168,11 @@ uv run pytest tests/agent/test_store_maintenance.py
 旧Journal不再随Harnessix Code升级。保留源版本、Schema版本、数据库摘要和外部Receipt核对报告；不能证明的效果保持
 `UNKNOWN`。禁止由新版本自动迁移、Claim或重放旧记录；按归档手册执行只读导出和组织保留期策略。
 
-## 9. Product Config v1→v2
+## 9. Product Config版本
 
-### 9.1 计算源摘要
-
-```bash
-python - ./private/product-config.json <<'PY'
-import hashlib
-import pathlib
-import sys
-
-print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
-PY
-```
-
-### 9.2 显式迁移
-
-```bash
-uv run harnessix config migrate \
-  --config ./private/product-config.json \
-  --expected-source-sha256 <64位源摘要> \
-  --state-database ./private/state/product-config.db
-```
-
-迁移使用私有锁、源摘要CAS、`0600`临时文件、目录同步、原子替换和内容寻址的v1备份。源在迁移期间变化、备份同名
-但内容冲突或锁不安全时失败关闭。对已是v2的文件执行返回`changed=false`，不重写正文。
-
-迁移后必须运行：
-
-```bash
-uv run harnessix config diagnose \
-  --config ./private/product-config.json \
-  --state-database ./private/state/product-config.db
-```
-
-v1备份包含环境变量名但不应包含API Key；仍按私有配置保护。
+当前版本只接受`harnessix.product-config/v2`。v1配置的迁移命令`harnessix config migrate`已于2026-11-30删除
+（Beta不兼容旧数据；没有任何发布版本写过v1配置）。配置文件不是v2时，预检、`config diagnose`与Server启动都报
+`product_config_invalid`，原文件不被读取后改写；重新运行`harnessix code configure`生成v2配置即可。
 
 ## 10. 激活与灰度
 
@@ -252,8 +222,7 @@ Agent Server通过`--expected-active-sha256`和`--expected-active-profile`对配
 | Session Migration | [`session/sqlite.py`](../../src/harnessix/session/sqlite.py)、[`session/migrations`](../../src/harnessix/session/migrations/) | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) |
 | 旧SQLite Journal归档 | [`archive_legacy_action_state.py`](../../scripts/archive_legacy_action_state.py) | [`test_legacy_action_archive.py`](../../tests/governance/test_legacy_action_archive.py) |
 | 旧PostgreSQL Journal归档 | [归档手册](legacy-action-archive.md) | 停写后原生`pg_dump`与组织恢复演练 |
-| 配置Migration | [`product_config/migration.py`](../../src/harnessix/product_config/migration.py) | [`test_migration_and_store.py`](../../tests/product_config/test_migration_and_store.py) |
-| 配置活动CAS | [`product_config/store.py`](../../src/harnessix/product_config/store.py) | [`test_migration_and_store.py`](../../tests/product_config/test_migration_and_store.py) |
+| 配置活动CAS | [`product_config/store.py`](../../src/harnessix/product_config/store.py) | [`test_config_store.py`](../../tests/product_config/test_config_store.py) |
 | Action Audit v1→v2 | [`trusted_actions/store.py`](../../src/harnessix/trusted_actions/store.py)、[`trusted_actions/operation_store.py`](../../src/harnessix/trusted_actions/operation_store.py)、[`trusted_actions/ownership_store.py`](../../src/harnessix/trusted_actions/ownership_store.py) | [`test_router.py`](../../tests/trusted_actions/test_router.py)中的Migration、Owner和Operation故障用例 |
 
 ## 14. 未完成项

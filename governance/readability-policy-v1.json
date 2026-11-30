@@ -165,7 +165,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.product_config.store:SQLiteProductConfigStore": {
-      "max_lines": 373,
+      "max_lines": 340,
       "max_decision_complexity": 0
     },
     "harnessix.product_config.task_dependencies:TaskDependencyEnvironments": {
@@ -513,7 +513,6 @@
     ],
     "harnessix.product_config": [
       "ConfigAuditEvent",
-      "ConfigMigrationReceipt",
       "ConfigurationDiagnostic",
       "ConfigurationDiagnosticReport",
       "ConfigurationDraft",
@@ -523,7 +522,6 @@
       "ModelCapabilities",
       "ModelProfile",
       "ProductConfigSnapshot",
-      "ProductConfigV1",
       "ProductConfigV2",
       "ProductPreflightCheck",
       "ProductPreflightReport",

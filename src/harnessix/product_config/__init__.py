@@ -2,14 +2,12 @@
 
 from harnessix.product_config.contracts import (
     ConfigAuditEvent,
-    ConfigMigrationReceipt,
     ConfigurationDiagnostic,
     ConfigurationDiagnosticReport,
     EnvironmentSecretSourceConfig,
     ModelCapabilities,
     ModelProfile,
     ProductConfigSnapshot,
-    ProductConfigV1,
     ProductConfigV2,
     ProfileSelection,
     ProviderDefinition,
@@ -31,7 +29,6 @@ from harnessix.product_config.wizard import (
 
 __all__ = [
     "ConfigAuditEvent",
-    "ConfigMigrationReceipt",
     "ConfigurationDraft",
     "ConfigurationDiagnostic",
     "ConfigurationDiagnosticReport",
@@ -41,7 +38,6 @@ __all__ = [
     "ModelCapabilities",
     "ModelProfile",
     "ProductConfigSnapshot",
-    "ProductConfigV1",
     "ProductConfigV2",
     "ProductPreflightCheck",
     "ProductPreflightReport",
