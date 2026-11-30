@@ -423,7 +423,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.workspace.windows:WindowsWorkspaceRoot": {
-      "max_lines": 212,
+      "max_lines": 204,
       "max_decision_complexity": 0
     }
   },

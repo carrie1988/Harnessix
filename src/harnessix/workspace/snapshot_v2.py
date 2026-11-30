@@ -17,7 +17,7 @@ from harnessix.workspace.parent_closure_paths import target_set_payload
 from harnessix.workspace.parent_closure_wire import canonical_bytes, canonical_digest
 from harnessix.workspace.snapshot_capture import SnapshotCapture, capture_snapshot_facts
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2, snapshot_requests
-from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
+from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory, open_pure_progress
 
 
 def _encode_snapshot(
@@ -105,7 +105,7 @@ def capture_workspace_snapshot_v2(
             checkpoint=native_check,
             patch_targets=patch_targets,
         )
-    with pure_progress() if pure_progress is not None else nullcontext(checkpoint) as pure_check:
+    with open_pure_progress(pure_progress, checkpoint) as pure_check:
         snapshot, blobs = _encode_snapshot(facts, pure_check)
     for digest, body in blobs:
         checkpoint()
@@ -165,7 +165,7 @@ def verify_workspace_snapshot_v2(
             patch_targets=patch_targets,
         )
     # 原生捕获已经结束；新纯段只重编码事实，不读取或追加 CAS。
-    with pure_progress() if pure_progress is not None else nullcontext(checkpoint) as pure_check:
+    with open_pure_progress(pure_progress, checkpoint) as pure_check:
         current, _ = _encode_snapshot(facts, pure_check)
     if current != expected or facts.parents != historical:
         raise KernelError("execution_plan_stale", "Workspace Snapshot已变化")
