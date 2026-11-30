@@ -228,7 +228,7 @@
     },
     "harnessix.processes.posix_owner:_Owner._event_loop": {
       "max_lines": 39,
-      "max_decision_complexity": 23
+      "max_decision_complexity": 22
     },
     "harnessix.processes.runtime:HostProcessRuntime": {
       "max_lines": 254,

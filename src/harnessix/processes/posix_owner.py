@@ -33,6 +33,7 @@ import subprocess
 import sys
 import termios
 import time
+from collections.abc import Collection
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
@@ -58,6 +59,9 @@ from harnessix.processes.supervision_contracts import ProcessStopReason
 _PROGRESS_INTERVAL_SECONDS = 0.25
 # 每次从控制管道或输出管道读取的最大字节数。
 _READ_CHUNK_BYTES = 64 * 1024
+# 脱离进程组的后代（setsid）占着输出管道时最多再读这么久（与HostProcessRuntime的pipe_drain_seconds
+# 默认值相同，ADR 0038）。
+_PIPE_DRAIN_SECONDS = 0.5
 
 
 def _read_start(control_fd: int) -> tuple[ProcessOwnerStart, tuple[bytes, ...], bytearray]:
@@ -130,6 +134,21 @@ def _signal_group(pid: int, number: int) -> bool:
     except OSError:
         return False
     return True
+
+
+class _PipeDrain:
+    """根进程已退出时判断能否收尾：进程组结束且管道都关闭；管道还开着就最多再读_PIPE_DRAIN_SECONDS。"""
+
+    def __init__(self) -> None:
+        self._since: float | None = None
+
+    def settled(self, pid: int, streams_open: Collection[str]) -> bool:
+        if _group_exists(pid):
+            return False
+        if not streams_open:
+            return True
+        self._since = self._since or time.monotonic()
+        return time.monotonic() - self._since >= _PIPE_DRAIN_SECONDS
 
 
 def _safe_run_directory(value: str) -> Path:
@@ -293,7 +312,7 @@ class _Owner:
         时向组发SIGTERM，停止原因仍记为`exited`。
         """
         assert self.process is not None and self.started_at is not None
-        deadline = self.request.deadline.timestamp()
+        deadline, drain = self.request.deadline.timestamp(), _PipeDrain()
         while True:
             now = time.time()
             if self.stop_reason is None and now >= deadline:
@@ -322,9 +341,9 @@ class _Owner:
                 and time.monotonic() - self.last_progress >= _PROGRESS_INTERVAL_SECONDS
             ):
                 self._publish("running")
-            if code is not None and not self.streams_open and not _group_exists(self.process.pid):
+            if code is not None and drain.settled(self.process.pid, self.streams_open):
                 break
-        self._finish_streams(eof=True)
+        self._finish_streams(eof=not self.streams_open)
         code = self.process.wait()
         if self.io_failed or self.stop_reason == "cleanup_failed":
             self._publish_unknown()

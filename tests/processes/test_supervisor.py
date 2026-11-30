@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import signal
 import sys
@@ -237,6 +238,46 @@ async def test_timeout_kills_descendant_process_group(tmp_path: Path) -> None:
     assert lease.state == "exited" and lease.stop_reason == "timeout"
     assert lease.returncode == -signal.SIGKILL
     await stopped(child_pid)
+
+
+async def test_a_detached_descendant_holding_stdout_does_not_hold_the_command(
+    tmp_path: Path,
+) -> None:
+    # 0.10.0b63及以前：根进程退出后，setsid脱离进程组的后代占着stdout，命令一直等到后代退出
+    # （2秒时限，后代睡30秒就等30秒）。现在进程组结束后管道最多再读0.5秒（ADR 0038）。
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    marker = workspace / "detached.pid"
+    code = (
+        "import subprocess,sys; "
+        "p=subprocess.Popen([sys.executable,'-I','-c','import time; time.sleep(30)'],"
+        "start_new_session=True); "
+        "open(sys.argv[1],'w').write(str(p.pid)); print('root done', flush=True)"
+    )
+    async with PosixProcessSupervisor(
+        tmp_path / "state", terminate_grace_seconds=0.05
+    ) as supervisor:
+        spec = build_process_spec(
+            invocation="argv",
+            argv=(sys.executable, "-I", "-c", code, str(marker)),
+            timeout_seconds=2.0,
+        )
+        handle = await supervisor.start(
+            _plan(workspace, spec, supervisor),
+            spec,
+            supervisor.capability,
+            workspace=workspace,
+            environment={},
+        )
+        began = asyncio.get_running_loop().time()
+        try:
+            lease = await asyncio.wait_for(handle.wait(), 10)
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(marker.read_text(encoding="utf-8")), signal.SIGKILL)
+    assert asyncio.get_running_loop().time() - began < 5
+    assert lease.state == "exited" and lease.stop_reason == "exited" and lease.returncode == 0
+    assert lease.stdout.observed_bytes == len(b"root done\n") and not lease.stdout.eof
 
 
 async def test_cancel_token_and_close_are_durable_stop_reasons(tmp_path: Path) -> None:

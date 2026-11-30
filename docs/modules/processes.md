@@ -55,6 +55,12 @@ supersedes: []
 
 # Harnessix Code Process Runtime模块设计
 
+## 当前增量：脱离进程组的后代不再拖住命令（0.10.0b64）
+
+- **现象：** POSIX Process Owner在根进程退出后，把停止原因记为`exited`并结束进程组，然后等全部输出管道EOF。用`setsid`脱离进程组的后代收不到组信号，却继承了stdout或stderr；管道一直不关，命令就一直不返回，超时与取消此时都不再起作用（停止原因已经是`exited`）。2026-11-29在0.10.0b63上实测：时限2秒，后代睡8秒等8.1秒，睡25秒等25.0秒。模型启动一个不重定向输出的守护进程就会卡住这一步。
+- **修改：** [`posix_owner`](../../src/harnessix/processes/posix_owner.py)在根进程已退出、进程组已不存在而管道仍开着时，最多再读`_PIPE_DRAIN_SECONDS`（0.5秒，与`HostProcessRuntime`的`pipe_drain_seconds`默认值相同，ADR 0038）就关闭管道，已读到的输出照常保存，未读到结尾的流记为`eof=false`。停止原因、退出码与回执格式不变；后代本身不被终止，与ADR 0038“进程组不是完整树容器”的边界一致。
+- **Windows：** 不受影响。根进程退出时Owner终止整个Job，Job没有允许脱离的标志，管道随之关闭。
+
 ## 当前增量：下一条命令的Owner提前启动（ADR 0168第2版D6）
 
 - 产品负责人2026-11-18批准，条件是三个平台正式验证。每条命令此前都要现场启动一个Owner解释器并导入pydantic与合同
