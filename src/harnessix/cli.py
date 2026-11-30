@@ -11,6 +11,7 @@ from harnessix.licensing import render_license_notice
 
 
 def _installed_version() -> str:
+    """已安装包的版本号；没有包元数据（直接从源码目录运行）时返回一句说明。"""
     try:
         return version("harnessix")
     except PackageNotFoundError:
@@ -18,6 +19,11 @@ def _installed_version() -> str:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """顶层解析器：负责`--version`、`--help`、未知命令的报错和`license`子命令。
+
+    其余子命令在解析之前已由`_delegate_special_command`交给各自的入口；这里登记它们，
+    只是为了让它们出现在帮助里。
+    """
     parser = argparse.ArgumentParser(description="Harnessix Code")
     # 用户习惯先试`--version`；此前它报“缺少子命令”（2026-11-10 macOS实测）。
     parser.add_argument(
@@ -39,6 +45,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _delegate_special_command(args: list[str]) -> bool:
+    """按第一个参数把命令行交给对应子命令的入口；交出去了就返回True。
+
+    每个子命令的模块在被选中时才导入，所以`--help`和其他子命令不会加载它的依赖。
+    """
     if not args:
         return False
     if args[0] == "model-smoke":
@@ -112,6 +122,14 @@ def _use_utf8_output() -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix`命令的入口：统一输出编码，再把子命令分派给各自的实现。
+
+    Args:
+        argv: 不含程序名的参数列表；缺省取`sys.argv[1:]`。
+
+    Raises:
+        SystemExit: 参数无效，或子命令以退出码结束。
+    """
     _use_utf8_output()
     args = list(sys.argv[1:] if argv is None else argv)
     if _delegate_special_command(args):
