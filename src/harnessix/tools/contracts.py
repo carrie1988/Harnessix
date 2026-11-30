@@ -1,4 +1,12 @@
-"""内置Coding Tool：定义版本化数据合同及其跨字段一致性校验。"""
+"""内置只读Coding Tool的数据合同：文件读取的输入输出、读取上限与读取错误。
+
+合同的JSON Schema就是模型看到的参数说明，上限常量也进入Tool定义的摘要：改动其中任何一项都会改变
+Tool版本。跨字段的一致性（分页游标、截断状态、摘要状态）由各合同的`model_validator`保证，
+因此读工具产出的结果只要构造成功就自洽。
+
+本模块不负责：执行读取（见`tools.files`）、搜索与Git合同（见`tools.search_contracts`、
+`tools.git_contracts`），也不负责把错误码翻译成写给模型的说明（见`tools.read_error_messages`）。
+"""
 
 from __future__ import annotations
 
@@ -10,12 +18,22 @@ from pydantic_core import PydanticCustomError
 
 from harnessix.domain.models import ContractModel
 
+# 以下五个上限写进Tool定义的规则摘要（`tools.read_catalog`），改动即改变Tool版本。
+# read_file一页文本的UTF-8字节上限；也是v2输入`max_utf8_bytes`的默认值与最大值。
 MAX_TEXT_BYTES = 24 * 1024
+# 单行字节上限：read_file遇到更长的行按limit_exceeded失败而不切断它；grep跳过更长的行并计入
+# long_lines。
 MAX_LINE_BYTES = 4096
+# 一次读取最多扫描的原始字节数：文件读取、目录项名字累计，以及完整内容摘要允许的最大文件。
 MAX_SCAN_BYTES = 2 * 1024 * 1024
+# list_files一个目录最多扫描的条目数，超过即limit_exceeded；也是offset的上限。
 MAX_DIRECTORY_ENTRIES = 10000
+# 一个只读工具结果序列化为JSON后的字节上限；超过时不返回结果，报tool_limit_exceeded。
 MAX_RESULT_BYTES = 60000
+# 一次读取操作的默认时限（秒）；宿主可以另行指定（Windows见`product_config.read_time_limit`），
+# 实际采用的时限同样进入规则摘要。
 READ_TIMEOUT_SECONDS = 5
+# 读结果的修订号：64位小写十六进制的SHA-256摘要，后续分页用它确认看到的仍是同一对象。
 Revision = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 # 仅向模型公开正式合同的固定规则（英文，写给模型），不转发ValidationError正文或调用值。
@@ -32,10 +50,13 @@ READ_ARGUMENT_CONSTRAINT_HINTS = MappingProxyType(
 )
 
 
+# 全部只读工具合同的基类：禁止多余字段、不可变、严格类型（不做隐式类型转换）。
 class ReadContract(ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+# list_files的输入：按名字排序后分页列出一个目录（不递归）。offset大于0的后续页必须携带
+# 上一页的revision，目录在两页之间有变化时报page_changed。
 class ListFilesInput(ReadContract):
     path: str = Field(default=".", min_length=1, max_length=1024)
     limit: int = Field(default=100, ge=1, le=200)
@@ -44,11 +65,14 @@ class ListFilesInput(ReadContract):
 
     @model_validator(mode="after")
     def validate_page(self) -> Self:
+        """后续页（offset大于0）必须携带expected_revision。"""
         if self.offset and self.expected_revision is None:
             raise ValueError("后续页必须携带 revision")
         return self
 
 
+# read_file v1输入：从start_line起读至多max_lines行；给出expected_revision时文件必须仍是那次
+# 观察到的修订，否则报page_changed。v2、v3在此基础上增加字节上限与锚点定位。
 class ReadFileInput(ReadContract):
     path: str = Field(min_length=1, max_length=1024)
     start_line: int = Field(default=1, ge=1, le=MAX_SCAN_BYTES)
@@ -80,6 +104,11 @@ class ReadFileInputV3(ReadFileInputV2):
 
     @model_validator(mode="after")
     def validate_anchor(self) -> Self:
+        """锚点必须是单行字面量且不超过256个UTF-8字节，并与start_line、lines_before互相一致。
+
+        违反时抛出`PydanticCustomError`，错误类型取自`READ_ARGUMENT_CONSTRAINT_HINTS`的键，
+        失败说明只转述该表里的固定规则。
+        """
         if self.anchor is None:
             if self.lines_before:
                 code = "harnessix_read_anchor_required"
@@ -98,11 +127,14 @@ class ReadFileInputV3(ReadFileInputV2):
         return self
 
 
+# 目录中的一项：名字与类型（不跟随链接判断，链接报symlink，FIFO、设备等报special）。
 class DirectoryEntry(ReadContract):
     name: str = Field(min_length=1, max_length=255)
     kind: Literal["file", "directory", "symlink", "special"]
 
 
+# list_files的一页结果。revision覆盖目录本身与每个可见条目的身份和类型，不覆盖文件内容；
+# truncated为真时用next_offset与revision取下一页。
 class ListFilesOutput(ReadContract):
     path: str
     entries: tuple[DirectoryEntry, ...] = Field(max_length=200)
@@ -112,6 +144,7 @@ class ListFilesOutput(ReadContract):
 
     @model_validator(mode="after")
     def validate_page(self) -> Self:
+        """截断与next_offset一致；条目按名字严格升序且无重复，截断页不得为空。"""
         if self.truncated != (self.next_offset is not None):
             raise ValueError("分页状态与下一位置不一致")
         names = [entry.name for entry in self.entries]
@@ -120,6 +153,8 @@ class ListFilesOutput(ReadContract):
         return self
 
 
+# read_file v1的一页文本。end_line为None表示空文件；truncated为真时truncation_reason说明是
+# 行数还是字节数用尽，next_line是下一页的start_line。
 class ReadFileOutput(ReadContract):
     path: str
     text: str
@@ -133,6 +168,7 @@ class ReadFileOutput(ReadContract):
 
     @model_validator(mode="after")
     def validate_page(self) -> Self:
+        """字节数、行号范围与正文一致；截断状态、原因与next_line三者一致。"""
         lines = self.text.count("\n") + int(bool(self.text) and not self.text.endswith("\n"))
         if self.truncated and not lines:
             raise ValueError("截断页必须返回可继续的非空片段")
@@ -159,6 +195,7 @@ class ReadFileSnapshotOutput(ReadFileOutput):
 
     @model_validator(mode="after")
     def validate_digest(self) -> Self:
+        """只有文件超过`MAX_SCAN_BYTES`时才允许省略摘要；文本页不能比完整文件大。"""
         if self.digest_status == "complete":
             if self.content_sha256 is None or self.file_bytes > MAX_SCAN_BYTES:
                 raise ValueError("完整摘要必须存在且文件未超限")
@@ -169,6 +206,8 @@ class ReadFileSnapshotOutput(ReadFileOutput):
         return self
 
 
+# 读工具的稳定错误码；运行时加上“tool_”前缀写入失败结果，写给模型的说明见
+# `tools.read_error_messages`。
 ReadErrorCode = Literal[
     "path_denied",
     "not_found",
@@ -189,6 +228,15 @@ ReadErrorCode = Literal[
 
 
 class ReadToolError(Exception):
+    """读工具的预期失败，只携带一个`ReadErrorCode`，不带路径或查询值。
+
+    由读取代码在工作线程中抛出，`CodingToolRuntime`把它转成带“tool_”前缀错误码的失败结果；
+    其他使用读取能力的模块（如上下文来源、工作区快照）按`code`自行处理。
+
+    Attributes:
+        code: 错误码。
+    """
+
     def __init__(self, code: ReadErrorCode) -> None:
         super().__init__(code)
         self.code = code

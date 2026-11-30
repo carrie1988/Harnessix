@@ -1,4 +1,12 @@
-"""内置Coding Tool：执行有界、无链接跟随的Workspace文件读取。"""
+"""内置Coding Tool：执行有界、无链接跟随的Workspace文件读取。
+
+POSIX上list_files与read_file的实现，以及供补丁提案核对用的完整字节读取与权限位读取。所有读取都
+经`Workspace.open`取得描述符，在同一个描述符上计算`revision`并读取内容，结果与那次观察绑定。
+这里的函数是同步的，在`run_read_operation`的工作线程中执行，每个步骤之间检查取消与时限。
+
+本模块不负责：路径校验与打开（见`tools.workspace`）、Windows上的同名实现（见
+`tools.windows_file_read`）、结果大小限制与错误说明（见`tools.runtime`）。
+"""
 
 from __future__ import annotations
 
@@ -28,6 +36,7 @@ from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
 
 
 def _check_revision(expected: str | None, actual: str) -> None:
+    """调用方给出了先前的revision而当前修订不同时报`page_changed`。"""
     if expected is not None and expected != actual:
         raise ReadToolError("page_changed")
 
@@ -38,6 +47,11 @@ _CONTROL_CHARACTER = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def _decode(data: bytes) -> str:
+    """把一行原始字节解码为文本。
+
+    Raises:
+        ReadToolError: `invalid_utf8`（不是合法UTF-8）或`binary_file`（含控制字符）。
+    """
     try:
         text = data.decode("utf-8")
     except UnicodeError:
@@ -52,6 +66,15 @@ def list_files(
     args: ListFilesInput,
     operation: ReadOperation,
 ) -> ListFilesOutput:
+    """按名字排序后返回目录的一页条目；被读取策略拒绝的名字不出现，也不计入revision。
+
+    先扫描整个目录（有条目数与名字字节数上限）计算revision，再按offset与limit切页；
+    条目类型按`lstat`判断，不跟随链接。
+
+    Raises:
+        ReadToolError: `limit_exceeded`（目录过大）、`page_changed`（expected_revision不符）、
+            `offset_out_of_range`（offset超过条目数），以及`Workspace.open`的各错误码。
+    """
     with workspace.open(args.path, operation, directory=True) as fd:
         entries: list[DirectoryEntry] = []
         observed: list[tuple[str, tuple[int, ...]]] = []
@@ -105,6 +128,13 @@ def read_file(
     args: ReadFileInput,
     operation: ReadOperation,
 ) -> ReadFileOutput:
+    """读取文本文件的一页；v3输入给出锚点时先定位到锚点所在行，并要求该行出现在页内。
+
+    Raises:
+        ReadToolError: `page_changed`、`limit_exceeded`（文件或单行超限）、`invalid_utf8`、
+            `binary_file`、`offset_out_of_range`、`anchor_not_found`、`anchor_ambiguous`、
+            `anchor_outside_page`，以及`Workspace.open`的各错误码。
+    """
     with workspace.open(args.path, operation, directory=False) as fd:
         revision = digest((workspace.scope, args.path, revision_state(os.fstat(fd))))
         _check_revision(args.expected_revision, revision)
@@ -147,6 +177,10 @@ def _resolve_read_anchor(
 def _resolve_fd_anchor(
     fd: int, args: ReadFileInput, operation: ReadOperation
 ) -> tuple[ReadFileInput, int | None]:
+    """在描述符上解析锚点，返回换成start_line的输入与锚点行号，并把读位置移回文件开头。
+
+    没有锚点时原样返回且锚点行号为None；描述符仍归调用方所有。
+    """
     if not isinstance(args, ReadFileInputV3) or args.anchor is None:
         return args, None
     with os.fdopen(fd, "rb", buffering=8192, closefd=False) as stream:
@@ -156,6 +190,7 @@ def _resolve_fd_anchor(
 
 
 def _require_visible_anchor(page: ReadFileOutput, anchor_line: int | None) -> None:
+    """锚点行不在返回的页内（max_lines不大于lines_before或字节上限先用尽）时报`anchor_outside_page`。"""
     if anchor_line is not None and not (
         page.end_line is not None and page.start_line <= anchor_line <= page.end_line
     ):
