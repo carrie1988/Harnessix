@@ -24,7 +24,18 @@ from harnessix.sdk.response import _decode_response
 
 
 def _frame_id(frame: bytes) -> str | int:
-    """从出站请求帧里取出JSON-RPC id，用来登记等待它的Response。"""
+    """从出站请求帧里取出JSON-RPC id，用来登记等待它的Response。
+
+    Args:
+        frame: 调用方要发送的一行请求帧。
+
+    Returns:
+        请求的id：字符串或整数（不接受布尔值）。
+
+    Raises:
+        AgentSDKError: `invalid_request`——帧不是有效的UTF-8 JSON、顶层不是对象，
+            或没有字符串/整数类型的`id`。
+    """
     try:
         wire = json.loads(frame)
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -37,17 +48,25 @@ def _frame_id(frame: bytes) -> str | int:
     return request_id
 
 
-# 子进程的输出流结束、又没有报告原因时的固定说明。
+# 子进程的输出流结束、又没有在stderr报告原因时的固定失败说明。
 _STREAM_CLOSED = "App Server输出流已经关闭"
-# 服务端在stderr报告的错误码必须是这个形状，否则整条报告不采用。
+# 服务端在stderr报告的错误码必须是这个形状（小写字母开头，其后最多63个小写字母、数字或下划线），
+# 否则整条报告不采用。
 _ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
 def _reported_error(stderr_tail: bytes) -> str | None:
-    """服务端退出前写在stderr最后一行的公开错误；不是这种固定形状的内容一律不外传。
+    """提取服务端退出前写在stderr最后一行的公开错误；不是固定形状的内容一律不外传。
 
-    服务端启动失败时把`{"code","message","retryable"}`写到stderr后退出（消息是面向用户的公开文案）。
-    此前客户端只报“输出流已经关闭”，用户看不到原因（2026-11-11：Key无效时界面只显示连接中断）。
+    服务端启动失败时把`{"code","message","retryable"}`写到stderr的最后一行后退出（消息是面向用户的公
+    开文案）。客户端据此在“输出流已经关闭”之外给出原因，例如Provider Key无效。
+
+    Args:
+        stderr_tail: 保留下来的stderr尾部字节（最多64 KiB），按UTF-8解码，无法解码的字节被替换。
+
+    Returns:
+        “说明（错误码）”形式的文本；最后一行不是恰好含这三个键的JSON对象，或错误码、
+        说明不符合`_is_public_report`时返回`None`。
     """
 
     lines = stderr_tail.decode("utf-8", "replace").strip().splitlines()
@@ -66,7 +85,14 @@ def _reported_error(stderr_tail: bytes) -> str | None:
 def _is_public_report(code: object, message: object) -> bool:
     """判断错误码与说明是否符合可以外传的固定形状。
 
-    错误码匹配`_ERROR_CODE`；说明是 1 到 300 个字符的字符串，且不含控制字符（码位小于 32）。
+    错误码匹配`_ERROR_CODE`；说明是1到300个字符的字符串，且不含控制字符（码位小于32）。
+
+    Args:
+        code: stderr报告里的`code`值。
+        message: stderr报告里的`message`值。
+
+    Returns:
+        两项都符合时返回真；否则返回假。
     """
     return (
         isinstance(code, str)
@@ -106,6 +132,11 @@ class _RequestCapacity:
     """
 
     def __init__(self, limit: int) -> None:
+        """创建有`limit`个名额的计数信号量。
+
+        Args:
+            limit: 未决请求数上限，1到1024。
+        """
         self._slots = asyncio.BoundedSemaphore(limit)
         self._unavailable = asyncio.Event()
 
@@ -114,17 +145,30 @@ class _RequestCapacity:
         self._unavailable.set()
 
     def release(self, count: int = 1) -> None:
-        """归还`count`个名额。"""
+        """归还`count`个名额。
+
+        Args:
+            count: 归还的名额数，默认1。
+
+        Raises:
+            ValueError: 归还后超过初始名额数（`BoundedSemaphore`的保护，说明记账出错）。
+        """
         for _ in range(count):
             self._slots.release()
 
     async def reserve(self, check_available: Callable[[], None]) -> None:
         """等到一个名额并占用它。
 
-        被取消或`check_available`抛出时不占用名额：已经到手的名额会归还。
+        同时等待“拿到名额”与“传输失效”两件事，先发生的一件结束等待；然后调用`check_available`，
+        传输已失效时它抛出失败原因。被取消或`check_available`抛出时不占用名额：
+        已经到手的名额会归还。
 
         Args:
             check_available: 传输失效时抛出错误的检查；拿到名额之前调用一次。
+
+        Raises:
+            AgentSDKError: `check_available`抛出的传输失败原因。
+            asyncio.CancelledError: 等待期间调用方被取消。
         """
         acquired = asyncio.create_task(self._slots.acquire(), name="harnessix-sdk-request-slot")
         unavailable = asyncio.create_task(
@@ -148,7 +192,14 @@ class _RequestCapacity:
 
 
 def _has_acquired(acquire_task: asyncio.Task[bool]) -> bool:
-    """判断取名额的任务是否已经成功拿到名额（正常结束且结果为True）。"""
+    """判断取名额的任务是否已经成功拿到名额（正常结束且结果为`True`）。
+
+    Args:
+        acquire_task: 执行`BoundedSemaphore.acquire()`的任务。
+
+    Returns:
+        任务已完成、没有被取消、没有异常且结果为真时返回真；否则返回假。
+    """
     return (
         acquire_task.done()
         and not acquire_task.cancelled()
@@ -158,9 +209,27 @@ def _has_acquired(acquire_task: asyncio.Task[bool]) -> bool:
 
 
 class _ResponseRouter:
-    """拥有未决Future和迟到Response身份，不拥有子进程。"""
+    """按JSON-RPC id把Response交还给等待它的请求；拥有未决Future、已放弃请求的身份与名额，
+    不拥有子进程。
+
+    状态：每个已登记的id要么在`pending`（等待Response），要么在`abandoned`（调用方已取消、
+    Response未到）；Response到达、请求撤销或传输失败时离开这两个集合并归还名额。
+    传输失败后（`failure`非空）不再接受新请求。只在一个事件循环里使用。
+
+    Attributes:
+        max_message_bytes: 单条Response的最大字节数。
+        pending: 正在等待Response的请求id到Future的映射。
+        abandoned: 调用方已取消、Response尚未到达的请求id。
+        failure: 传输记录的第一个失败（错误码，说明）；没有失败时为`None`。
+    """
 
     def __init__(self, max_message_bytes: int, max_pending_requests: int) -> None:
+        """创建空的路由表与名额。
+
+        Args:
+            max_message_bytes: 单条Response的最大字节数。
+            max_pending_requests: 未决请求数上限。
+        """
         self.max_message_bytes = max_message_bytes
         self.pending: dict[str | int, asyncio.Future[bytes]] = {}
         self.abandoned: set[str | int] = set()
@@ -172,6 +241,10 @@ class _ResponseRouter:
 
         所有等待中的请求以该错误结束，已放弃的身份清空，它们占用的名额全部归还，
         排队等名额的调用被唤醒。
+
+        Args:
+            code: 失败的错误码，例如`server_closed`、`invalid_response`。
+            message: 失败的说明。
         """
         if self.failure is None:
             self.failure = (code, message)
@@ -184,16 +257,30 @@ class _ResponseRouter:
         self.abandoned.clear()
 
     def raise_if_failed(self) -> None:
-        """传输已记录失败时，以当时的错误码与说明抛出`AgentSDKError`。"""
+        """传输已记录失败时，以当时的错误码与说明抛出`AgentSDKError`；没有失败时什么都不做。
+
+        Raises:
+            AgentSDKError: 传输记录的第一个失败。
+        """
         if self.failure is not None:
             raise AgentSDKError(*self.failure)
 
     async def reserve(self) -> None:
-        """为一个新请求占用一个未决名额；名额用尽时等待，传输失效时抛出失败原因。"""
+        """为一个新请求占用一个未决名额；名额用尽时等待，传输失效时抛出失败原因。
+
+        Raises:
+            AgentSDKError: 传输已记录的失败。
+        """
         await self._capacity.reserve(self.raise_if_failed)
 
     def register(self, request_id: str | int) -> asyncio.Future[bytes]:
         """登记一个请求并返回等待其Response的Future；调用之前必须已经`reserve`到名额。
+
+        Args:
+            request_id: 请求的JSON-RPC id。
+
+        Returns:
+            Response到达时以原始帧字节完成的Future；传输失败时以`AgentSDKError`完成。
 
         Raises:
             AgentSDKError: `duplicate_request_id`——同id的请求还在等待，或已放弃但Response未到；
@@ -209,15 +296,24 @@ class _ResponseRouter:
     def abandon(self, request_id: str | int, future: asyncio.Future[bytes]) -> None:
         """调用方取消了等待：请求转为“已放弃”，名额继续占用，直到它迟到的Response到达或传输失效。
 
-        请求可能已经发出，Response仍会到来；记住它的id，迟到的Response才不会被当成未知id
-        而判定连接损坏。
+        请求可能已经发出，Response仍会到来；记住它的id，迟到的Response才不会被当成未知id而判定连接损
+        坏。
+
+        Args:
+            request_id: 被取消的请求id。
+            future: 该请求的Future，在这里被取消。
         """
         if self.pending.pop(request_id, None) is not None:
             future.cancel()
             self.abandoned.add(request_id)
 
     def discard(self, request_id: str | int, future: asyncio.Future[bytes]) -> None:
-        """请求没有发出或以错误结束：撤销登记并归还名额。"""
+        """请求没有发出或以错误结束：撤销登记并归还名额。
+
+        Args:
+            request_id: 要撤销的请求id；已不在等待中时不做任何事。
+            future: 该请求的Future，在这里被取消。
+        """
         if self.pending.pop(request_id, None) is not None:
             future.cancel()
             self._capacity.release()
@@ -226,7 +322,14 @@ class _ResponseRouter:
         """把一条Response交给等待它的请求，并归还它占用的名额。
 
         已放弃请求的迟到Response只归还名额、丢弃正文。id缺失或不属于任何未决、已放弃的请求时，
-        把传输记为`invalid_response`失败并返回False，读取循环随之结束。
+        把传输记为`invalid_response`失败并返回`False`，读取循环随之结束。
+
+        Args:
+            response_id: 解码出的Response id；`None`表示Response的id为null。
+            response: Response的原始帧字节。
+
+        Returns:
+            交付成功或丢弃了迟到Response时为`True`；传输因此失败时为`False`。
         """
         if response_id is None:
             self.fail("invalid_response", "App Server Response缺少有效id")
@@ -281,11 +384,33 @@ class _ResponseRouter:
 
 
 class _ChildProcess:
-    """拥有子进程、标准流锁和Reader/Stderr后台任务。"""
+    """拥有App Server子进程、它的标准流写锁与两个后台任务（stdout读取、stderr收集）。
+
+    由`SubprocessAgentTransport`创建并独占；子进程只启动一次，`shutdown`负责回收。
+    只在一个事件循环里使用。
+
+    Attributes:
+        command: 启动子进程的命令行。
+        max_message_bytes: 单条Response的最大字节数，也决定stdout读取缓冲上限（多1个字节）。
+        router: 交付Response的路由。
+        process: 已启动的子进程；尚未启动时为`None`。
+        start_lock: 串行化启动与关闭时读取`process`的锁，保证只启动一次。
+        write_lock: 串行化stdin写入的锁，保证帧不交错。
+        reader_task: stdout读取任务；尚未启动时为`None`。
+        stderr_task: stderr收集任务；尚未启动时为`None`。
+        stderr_tail: 保留的stderr尾部，最多64 KiB（65536字节）。
+    """
 
     def __init__(
         self, command: tuple[str, ...], max_message_bytes: int, router: _ResponseRouter
     ) -> None:
+        """记录命令与上限；不启动子进程。
+
+        Args:
+            command: 启动App Server的命令行，非空。
+            max_message_bytes: 单条Response的最大字节数。
+            router: 交付Response的路由。
+        """
         self.command = command
         self.max_message_bytes = max_message_bytes
         self.router = router
@@ -301,6 +426,9 @@ class _ChildProcess:
 
         Args:
             closed: 传输是否已经关闭；已关闭时不再启动。
+
+        Returns:
+            正在运行（或已退出但尚未回收）的子进程。
 
         Raises:
             AgentSDKError: `server_closed`——传输已经关闭；`server_start_failed`——无法启动子进程；
@@ -331,7 +459,13 @@ class _ChildProcess:
             return self.process
 
     async def _closed_message(self) -> str:
-        """输出流关闭时的说明：服务端退出前报告了公开错误就带上原因。"""
+        """生成输出流关闭时的失败说明：服务端退出前在stderr报告了公开错误就带上原因。
+
+        最多等待1 秒让stderr收集任务读完，再从stderr尾部提取报告。
+
+        Returns:
+            “App Server已退出：说明（错误码）”；没有可外传的报告时为`_STREAM_CLOSED`。
+        """
 
         if self.stderr_task is not None:
             # 服务端已经关闭stdout，stderr通常随即读完；最多等1秒。
@@ -340,7 +474,15 @@ class _ChildProcess:
         return _STREAM_CLOSED if reported is None else f"App Server已退出：{reported}"
 
     async def _drain_stderr(self, process: asyncio.subprocess.Process) -> None:
-        """持续读走子进程的stderr，只保留最后64 KiB，供进程退出后提取它报告的错误。"""
+        """持续读走子进程的stderr（每次最多4096字节），只保留最后64 KiB，
+        供进程退出后提取它报告的错误；
+        读到EOF时结束。
+
+        持续读走是为了不让子进程因stderr管道写满而阻塞。
+
+        Args:
+            process: 已启动的子进程。
+        """
         assert process.stderr is not None
         while chunk := await process.stderr.read(4096):
             self.stderr_tail.extend(chunk)
@@ -349,6 +491,10 @@ class _ChildProcess:
 
     async def write(self, process: asyncio.subprocess.Process, frame: bytes) -> None:
         """把一帧完整写入子进程的stdin；写入逐帧串行，帧不会交错。
+
+        Args:
+            process: 已启动的子进程。
+            frame: 要写入的一行帧（含行尾换行）。
 
         Raises:
             AgentSDKError: `server_closed`——子进程已退出或写入失败；或传输此前记录的失败。
@@ -396,8 +542,13 @@ async def _wait_for_exit(
     graceful_seconds: float,
     terminate_seconds: float,
 ) -> None:
-    """等子进程退出：先等`graceful_seconds`，超时则终止并再等`terminate_seconds`，
-    仍未退出则强制杀死。
+    """等子进程退出：先等`graceful_seconds`，超时则发终止信号并再等`terminate_seconds`，
+    仍未退出则强制杀死并等到它退出。
+
+    Args:
+        process: 要回收的子进程。
+        graceful_seconds: 自行退出的等待时间，单位秒。
+        terminate_seconds: 发出终止信号后的等待时间，单位秒。
     """
     try:
         async with asyncio.timeout(graceful_seconds):
@@ -422,11 +573,30 @@ class SubprocessAgentTransport:
     子进程退出或应答不合协议之后，传输进入失败状态，之后的调用都抛出`AgentSDKError`，
     需要新建对象才能重新连接。
 
-    并发：可以同时发出多个请求，Response按JSON-RPC id交还给各自的调用，到达顺序不必与发出顺序
-    相同。未决请求数不超过`max_pending_requests`，达到上限时新的`exchange`排队等待；调用方已取消、
+    并发：可以同时发出多个请求，Response按JSON-RPC id交还给各自的调用，到达顺序不必与发出顺序相同。
+    未决请求数不超过`max_pending_requests`，达到上限时新的`exchange`排队等待；调用方已取消、
     Response尚未到达的请求同样计入，所以服务端一直不应答时新请求会被挡住，直到关闭传输。
+    只在创建它的事件循环里使用。
 
-    只回收直接启动的子进程，不负责它的后代进程。
+    子进程的stderr被持续读走（只保留最后64 KiB）；输出流关闭时，
+    若服务端在stderr最后一行报告了`{"code","message","retryable"}`形状的公开错误，
+    失败说明里会带上它。只回收直接启动的子进程，不负责它的后代进程。
+
+    Attributes:
+        max_message_bytes: 单条Response的最大字节数。
+        max_pending_requests: 未决请求数上限。
+        graceful_shutdown_timeout_seconds: `close()`关闭stdin后等待子进程自行退出的时间，单位秒。
+        terminate_timeout_seconds: 发出终止信号后等待退出的时间，单位秒，之后强制杀死。
+
+    Example:
+        把传输交给`AgentClient`，由客户端负责关闭（`server_command`是启动App Server的命令行）：
+
+            client = AgentClient(SubprocessAgentTransport(server_command))
+            try:
+                await client.initialize()
+                ...
+            finally:
+                await client.close()
     """
 
     def __init__(
@@ -473,7 +643,13 @@ class SubprocessAgentTransport:
         self._closed = False
 
     def snapshot(self) -> SubprocessTransportSnapshot:
-        """返回传输当前的状态与资源占用（见`SubprocessTransportSnapshot`）；只读，不做I/O。"""
+        """返回传输当前的状态与资源占用（见`SubprocessTransportSnapshot`）；只读，不做I/O。
+
+        Returns:
+            状态按以下顺序判定：已调用`close()`时为`closing`（回收未完成）或`closed`；
+            已记录失败时为`failed`；尚未启动子进程时为`not_started`；子进程仍在运行为`running`，
+            否则为`exited`。
+        """
         if self._closed:
             state = "closed" if self._close_task and self._close_task.done() else "closing"
         elif self._router.failure is not None:
@@ -499,15 +675,22 @@ class SubprocessAgentTransport:
         第一次调用时启动子进程；未决请求数达到上限时先等待名额。调用被取消时请求可能已经发出：
         它的名额保留到迟到的Response到达，那条Response被丢弃。
 
+        Args:
+            frame: 一行编码好的请求帧，必须带字符串或整数id。
+
         Returns:
             只含一条Response帧的元组。
 
         Raises:
-            AgentSDKError: `invalid_request`——帧不是带有效id的JSON对象；`duplicate_request_id`——
-                同id的请求尚未结束；`server_start_failed`——无法启动子进程；`server_closed`——传输已
-                关闭、子进程已退出或读写失败；`invalid_response`——服务端的应答不合协议（此后传输
-                不能再用）。
+            AgentSDKError: `invalid_request`——帧不是带有效id的JSON对象；
+                `duplicate_request_id`——同id的请求尚未结束；`server_start_failed`——无法启动子进程；
+                `server_closed`——传输已关闭、子进程已退出或读写失败；
+                `invalid_response`——服务端的应答不合协议（此后传输不能再用）。
+            asyncio.CancelledError: 调用方取消了等待。
         """
+        # 步骤：取id → 按需启动子进程 → 占用名额 → 登记 → 写出 → 等待Response。
+        # `asyncio.shield`保证调用方取消只结束等待，Future由路由在Response到达时完成或在`abandon`里
+        # 取消。
         request_id = _frame_id(frame)
         process = await self._child.start(self._closed)
         await self._router.reserve()
@@ -526,6 +709,9 @@ class SubprocessAgentTransport:
 
     async def notify(self, frame: bytes) -> None:
         """发送一条通知帧，不等待应答（实现`AgentTransport.notify`）；必要时先启动子进程。
+
+        Args:
+            frame: 一行编码好的通知帧。
 
         Raises:
             AgentSDKError: `server_closed`或`server_start_failed`，含义同`exchange`。

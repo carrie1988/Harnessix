@@ -43,7 +43,17 @@ class PreparedInitialization:
 
 
 def validation_path(error: ValidationError) -> tuple[str | int, ...]:
-    """保持既有有界路径语义；路径本身仍须经完整出站保护。"""
+    """从pydantic校验错误里取出第一个出错字段的位置，作为错误Response的`data.path`。
+
+    路径最多保留前64段，与`JsonRpcErrorData.path`的上限一致；路径本身仍须随整条Response经过出站保
+    护。
+
+    Args:
+        error: 参数合同校验失败时的错误。
+
+    Returns:
+        第一个错误的位置（字段名字符串与数组下标整数组成的元组），最多64段；错误没有位置时为空元组。
+    """
     first = error.errors(include_url=False, include_context=False)[0]
     return tuple(first.get("loc", ()))[:64]
 
@@ -126,7 +136,15 @@ def prepare_initialization(
 
 
 def _negotiate_limits(server: ProtocolLimits, client: ProtocolLimits) -> ProtocolLimits:
-    """协商生效上限：每一项取服务端上限与客户端所提上限中较小的那个。"""
+    """协商生效上限：每一项取服务端上限与客户端所提上限中较小的那个。
+
+    Args:
+        server: 服务端自己的上限。
+        client: 客户端在`initialize`里提出的上限（省略时是协议默认值）。
+
+    Returns:
+        逐字段取较小值后的生效上限。
+    """
     return ProtocolLimits(
         max_message_bytes=min(server.max_message_bytes, client.max_message_bytes),
         max_pending_requests=min(server.max_pending_requests, client.max_pending_requests),
@@ -136,9 +154,16 @@ def _negotiate_limits(server: ProtocolLimits, client: ProtocolLimits) -> Protoco
 
 
 def _enabled_previews(requested: ClientCapabilities) -> PreviewStreams:
-    """客户端请求并且可以生效的预览流。
+    """计算客户端请求并且可以生效的预览流。
 
     思考预览与生成进度都复用正文Delta通道，只有客户端同时开启`item_deltas`才生效。
+
+    Args:
+        requested: 客户端在`initialize`里声明的能力。
+
+    Returns:
+        `reasoning`为`item_deltas`与`reasoning_deltas`都为真；
+        `progress`为`item_deltas`与`generation_progress`都为真。
     """
     return PreviewStreams(
         reasoning=requested.item_deltas and requested.reasoning_deltas,

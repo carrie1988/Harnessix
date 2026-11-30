@@ -14,9 +14,21 @@ OVERSIZED_PAGE_CODES = frozenset({"response_too_large", "public_output_limit"})
 async def read_event_page[PageT](
     fetch: Callable[[int], Awaitable[PageT]], limit: int
 ) -> tuple[PageT, int]:
-    """按limit读一页，被以超限拒绝时减半重读；返回这一页和读出它所用的页长。
+    """按`limit`读一页事件；服务端以超限拒绝时把页长减半重读，直到成功或页长为1。
 
-    调用方此后沿用返回的页长，不必每页从头试探。单个事件仍被拒绝、或其他错误，原样抛出。
+    调用方此后沿用返回的页长，不必每页从头试探。页长为1仍被拒绝（单个事件就超限）、或其他错误，
+    原样抛出。
+
+    Args:
+        fetch: 以页长为参数读取一页的协程函数，
+            例如包装`AgentClient.replay_events`或`next_events`的匿名函数。
+        limit: 首次尝试的页长，至少为1。
+
+    Returns:
+        （读到的一页，读出它所用的页长）。
+
+    Raises:
+        AgentSDKError: `fetch`抛出的错误：错误码不在`OVERSIZED_PAGE_CODES`里，或页长已为1。
     """
     while True:
         try:

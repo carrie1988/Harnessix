@@ -20,11 +20,24 @@ from harnessix.protocol.contracts import EventsNextResult
 class PreviewStreams:
     """握手时确定的预览流开关；两种都只在客户端同时开启item_deltas时生效。"""
 
+    # 为真时把思考预览增量交给客户端；只有客户端同时声明了`item_deltas`与`reasoning_deltas`才为真。
     reasoning: bool = False
+    # 为真时把生成进度与压缩进度增量交给客户端；
+    # 只有客户端同时声明了`item_deltas`与`generation_progress`才为真。
     progress: bool = False
 
     def visible(self, page: EventsNextResult) -> EventsNextResult:
-        """去掉客户端没有声明的预览流增量；正文增量与其余内容原样返回。"""
+        """去掉客户端没有声明的预览流增量；正文增量与其余内容原样返回。
+
+        按身份识别预览增量：思考预览、生成进度、压缩进度各有由`turn_id`与`model_step`派生的固定
+        `item_id`。
+
+        Args:
+            page: `events/next`的结果页。
+
+        Returns:
+            没有需要去掉的增量时原样返回`page`；否则返回只替换了`deltas`的副本。
+        """
 
         hidden = [
             identity

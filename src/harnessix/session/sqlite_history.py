@@ -33,24 +33,52 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class AuthenticatedThreadHistory:
-    """原读版本的普通历史聚合；无Key、签发或执行能力。"""
+    """同一读版本里认证通过的Thread投影、全部事件与各事件原字节的摘要；只是读出的事实，不含密钥，
+    也不带签发或执行能力。
+
+    由`read_authenticated_thread_history`创建，不可变。
+
+    Attributes:
+        thread: 认证通过、且等于全部事件重放结果的投影。
+        events: 该Thread的全部认证事件，按序号升序。
+        body_refs: 与`events`一一对应的原字节摘要。只传两个参数构造（测试夹具）时为空元组；
+            空元组不得被当作原字节来源。
+    """
 
     thread: Thread
     events: tuple[AgentEvent, ...]
-    # 旧两参构造仍可用于纯语义夹具；空引用不得作为原字节来源。
+    # 见类文档`Attributes`；旧的两参数构造仍可用于只关心语义的测试夹具。
     body_refs: tuple[EventBodyRef, ...] = ()
 
 
 class _OwnerCheckpointFailure(Exception):
-    """只隔离Owner原OS/SQLite异常；真实回滚/关闭失败仍由原存储层优先分类。"""
+    """包装宿主检查点回调抛出的`OSError`或`sqlite3.Error`，
+    使它穿过存储层的错误映射（`storage_errors`）
+    时不被改写成存储错误码；`read_authenticated_thread_history`在最外层取出原异常重新抛出。
+    真正的回滚或关闭失败仍由存储层先分类。
+
+    Attributes:
+        original: 宿主回调抛出的原异常。
+    """
 
     def __init__(self, original: OSError | sqlite3.Error) -> None:
+        """保存宿主回调抛出的原异常。
+
+        Args:
+            original: 宿主回调抛出的`OSError`或`sqlite3.Error`。
+        """
         self.original = original
         super().__init__()
 
 
 class _HistoryReadControl:
-    """原取消和绝对期限贯穿SQL/事件；用户回调只在调用方事件循环运行。"""
+    """一次认证历史读取的停止控制：把调用方的取消令牌、绝对期限与父Task取消贯穿到SQL执行与逐事件验证
+    中。
+
+    `checkpoint`只在调用方的事件循环上调用，可以运行宿主回调；
+    `interrupt`作为SQLite进度回调在驱动工作线程里调用，只检查停止信号、不运行宿主回调、
+    不访问事件循环。首次中断原因记在`_interrupted`里，SQL被中断后由`rethrow_interruption`重新抛出。
+    """
 
     def __init__(
         self,
@@ -60,6 +88,15 @@ class _HistoryReadControl:
         deadline: float,
         checkpoint: Callable[[], None] | None,
     ) -> None:
+        """记下本次读取的Store、Binding与全部停止条件。
+
+        Args:
+            store: 发起读取的Store；每次检查点都确认它的Binding没有被更换。
+            publication: 读取开始时Store的Binding。
+            cancel: 调用方的取消令牌。
+            deadline: 绝对期限，单位是`time.monotonic()`的秒。
+            checkpoint: 宿主的额外检查函数；`None`表示没有。
+        """
         self._store = store
         self._publication = publication
         self._cancel = cancel
@@ -70,7 +107,16 @@ class _HistoryReadControl:
         self._parent_check = parent_cancel_checkpointer(self._signals)
 
     def _signals(self) -> None:
-        """SQLite工作线程仅检查停止信号，不执行Owner回调或访问事件循环。"""
+        """检查停止信号；可在SQLite工作线程里调用，不执行宿主回调，也不访问事件循环。
+
+        检查顺序：已记下的首次中断原因、父Task取消标志、取消令牌、绝对期限。
+
+        Raises:
+            BaseException: 已记下的首次中断原因（原样重新抛出）。
+            asyncio.CancelledError: 父Task已被取消。
+            TurnCancelled: 取消令牌已置位。
+            KernelError: `publication_history_timeout`——已到绝对期限。
+        """
         if self._interrupted is not None:
             raise self._interrupted
         if self._parent_aborted.is_set():
@@ -104,7 +150,14 @@ class _HistoryReadControl:
         self._publication._ensure_open()
 
     def interrupt(self) -> int:
-        """驱动回调返回中断信号；上层在storage包装前传播首次原异常。"""
+        """作为SQLite进度回调（每执行1000条虚拟机指令调用一次）检查停止信号；
+        SQLite回调不能抛Python异常，所以只返回是否中断。
+
+        首次检查到停止条件时记下它的异常，上层在存储层的错误映射之前重新抛出这个原因。
+
+        Returns:
+            应中断正在执行的SQL时返回1，否则返回0。
+        """
         try:
             self._signals()
         except BaseException as error:
@@ -131,13 +184,21 @@ async def read_authenticated_thread_history(
     deadline: float,
     checkpoint: Callable[[], None] | None,
 ) -> AuthenticatedThreadHistory:
-    """单连接完整认证与语义重放；无DML、修复、补签或跨库原子承诺。
+    """在单个只读连接的同一读版本里完整认证并语义重放一个Thread的历史；不写库、不修复、不补签，
+    也不承诺与其他库之间的原子性。
+
+    流程：
+    1. 核对参数类型（`deadline`必须是有限的`float`）；
+       Store没有Binding时以`publication_history_unproven`拒绝；
+    2. 建立停止控制，先做一次检查点；
+    3. 在读事务里读取并核对（见`_read_in_transaction`）；
+    4. 宿主回调抛出的`OSError`、`sqlite3.Error`在这里取出原异常原样抛出。
 
     Args:
         store: 已绑定`SessionPublicationBinding`的Store。
         thread_id: 要读取的Thread。
         cancel: 当前操作的取消令牌。
-        deadline: 绝对期限，`time.monotonic()`时钟。
+        deadline: 绝对期限，单位是`time.monotonic()`的秒。
         checkpoint: 宿主的额外检查点，只在调用方的事件循环上运行；它抛出的异常原样传播。
 
     Returns:
@@ -148,6 +209,7 @@ async def read_authenticated_thread_history(
             `publication_history_unproven`（Store未启用认证、任一认证不成立、或投影与重放不一致）、
             `publication_history_timeout`、`publication_history_limit`。
         TurnCancelled: `cancel`已置位。
+        asyncio.CancelledError: 父Task被取消。
     """
     if (
         type(thread_id) is not UUID
@@ -174,7 +236,33 @@ async def _read_in_transaction(
     publication: SessionPublicationBinding,
     control: _HistoryReadControl,
 ) -> AuthenticatedThreadHistory:
-    """原Header认证在BEGIN内；连接退出后才交付候选或传播原Owner异常。"""
+    """在一个只读连接的一个读事务里取得认证投影与全部事件，并确认投影等于事件的重放结果。
+
+    流程：
+    1. 打开只读连接（不做连接级认证核对），装上进度回调，使SQL执行期间也能被停止信号中断；
+    2. 检查点后`BEGIN`读事务，读取并认证投影；Thread不存在时抛`thread_not_found`；
+    3. 认证并读取全部事件，同时收集每条事件原字节的摘要；
+    4. 重放事件，结果必须等于投影，否则抛`publication_history_unproven`；
+    5. 组装候选结果；连接关闭（读事务随之结束）之后再做一次检查点才交付。
+    SQL被进度回调中断时，抛出的是进度回调记下的首个原因，而不是驱动的中断错误；
+    父Task被取消时先置位停止信号再让连接回滚与关闭。每一步之间都调用一次检查点。
+
+    Args:
+        store: 已绑定Binding的Store。
+        thread_id: 要读取的Thread。
+        publication: 读取开始时Store的Binding。
+        control: 本次读取的停止控制。
+
+    Returns:
+        认证通过的投影、全部事件与原字节摘要。
+
+    Raises:
+        KernelError: `thread_not_found`、`publication_history_unproven`、
+            `publication_history_timeout`、`publication_history_limit`，以及存储错误码。
+        TurnCancelled: 取消令牌已置位。
+        asyncio.CancelledError: 父Task被取消。
+        _OwnerCheckpointFailure: 宿主回调抛出`OSError`或`sqlite3.Error`。
+    """
     async with store._connection(authenticate=False, read_only=True) as database:
         await database.set_progress_handler(control.interrupt, 1000)
         try:

@@ -22,12 +22,29 @@ class _ExchangeTransport(Protocol):
     """`exchange_agent_request`对Transport的最小要求（见`AgentTransport.exchange`）。"""
 
     async def exchange(self, frame: bytes) -> tuple[bytes, ...]:
-        """发送一条请求帧并返回收到的Response帧。"""
+        """发送一条请求帧并返回收到的Response帧。
+
+        Args:
+            frame: 一条JSON-RPC请求帧。
+
+        Returns:
+            收到的Response帧；`exchange_agent_request`要求恰好一条。
+        """
         ...
 
 
 def _frame(message: ProtocolModel) -> bytes:
-    """把一条协议消息编码成一行UTF-8 JSON：camelCase字段、紧凑分隔、以换行结尾。"""
+    """把一条协议消息编码成一行UTF-8 JSON：camelCase字段、紧凑分隔、不转义非ASCII、以换行结尾。
+
+    Args:
+        message: 要发出的请求或通知合同对象。
+
+    Returns:
+        以`\n`结尾的一行UTF-8字节。
+
+    Raises:
+        ValueError: 消息里含有非有限浮点数。
+    """
     return (
         json.dumps(
             message.model_dump(mode="json", by_alias=True),
@@ -40,10 +57,14 @@ def _frame(message: ProtocolModel) -> bytes:
 
 
 def require_replay_limit(initialized: InitializeResult | None, limit: int) -> None:
-    """握手之后，请求的事件条数不得超过协商的`max_replay_events`；握手之前不核对。
+    """核对事件页长：握手之后，请求的事件条数不得超过协商的`max_replay_events`；握手之前不核对。
+
+    Args:
+        initialized: 握手结果；`None`表示尚未握手。
+        limit: 调用方请求的页长。
 
     Raises:
-        AgentSDKError: `negotiated_limit_exceeded`——`limit`超过协商上限。
+        AgentSDKError: `negotiated_limit_exceeded`——`limit`超过协商上限；请求不会发出。
     """
     if initialized is not None and limit > initialized.limits.max_replay_events:
         raise AgentSDKError(
@@ -79,11 +100,13 @@ async def exchange_agent_request(
             服务端返回错误时，`code`、`retryable`与`path`取自错误Response。
     """
 
+    # 发送前的两项协商核对：方法已协商，请求帧不超过消息字节上限。任一不满足都不发出请求。
     _require_negotiated_method(method, initialized)
     frame = _frame(JsonRpcRequest(id=request_id, method=method, params=params))
     message_limit = _message_limit(initialized)
     if len(frame) > message_limit:
         raise AgentSDKError("negotiated_limit_exceeded", "Request超过协商消息字节上限")
+    # 收到后核对：恰好一条Response，Envelope合法，id与请求相同；错误Response转成`AgentSDKError`。
     responses = await transport.exchange(frame)
     if len(responses) != 1:
         raise AgentSDKError("invalid_response", "Request未收到唯一Response")
@@ -104,6 +127,10 @@ async def exchange_agent_request(
 def _require_negotiated_method(method: str, initialized: InitializeResult | None) -> None:
     """要求方法在握手结果的`methods`里；`initialize`本身与握手之前的请求不核对。
 
+    Args:
+        method: 要发送的方法名。
+        initialized: 握手结果；`None`表示尚未握手。
+
     Raises:
         AgentSDKError: `method_not_negotiated`。
     """
@@ -116,7 +143,14 @@ def _require_negotiated_method(method: str, initialized: InitializeResult | None
 
 
 def _message_limit(initialized: InitializeResult | None) -> int:
-    """一帧允许的最大字节数：握手之后取协商值，握手之前取协议默认值。"""
+    """返回一帧允许的最大字节数：握手之后取协商值，握手之前取协议默认值（1 MiB）。
+
+    Args:
+        initialized: 握手结果；`None`表示尚未握手。
+
+    Returns:
+        消息字节上限。
+    """
     if initialized is None:
         return ProtocolLimits().max_message_bytes
     return initialized.limits.max_message_bytes

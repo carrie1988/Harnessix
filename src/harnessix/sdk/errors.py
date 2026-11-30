@@ -25,6 +25,14 @@ class AgentSDKError(RuntimeError):
         retryable: bool = False,
         path: tuple[str | int, ...] = (),
     ) -> None:
+        """创建一个SDK错误；`str(error)`为`code: message`，`path`非空时追加` [字段/下标/...]`。
+
+        Args:
+            code: 稳定的机器可读标识。
+            message: 可以展示给用户的说明。
+            retryable: 原样重试同一操作是否可能成功；默认假。
+            path: 参数或结果里出错字段的位置（字段名与下标）；默认空元组。
+        """
         location = "/".join(str(part) for part in path)
         super().__init__(f"{code}: {message}" + (f" [{location}]" if location else ""))
         self.code = code

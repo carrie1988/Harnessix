@@ -87,10 +87,16 @@ SERVER_METHODS = (
 class ConnectionState(StrEnum):
     """单个JSON-RPC连接的初始化、关闭和请求状态。"""
 
+    # 刚建立、尚未成功握手；只接受`initialize`，其他请求回复`not_initialized`。
     NEW = "new"
+    # `initialize`已成功，等待客户端的`notifications/initialized`确认；
+    # 业务请求仍回复`not_initialized`。
     INITIALIZED_PENDING_ACK = "initialized_pending_ack"
+    # 握手完成，处理全部业务方法。
     READY = "ready"
+    # `close()`已开始、应用服务正在关闭；合法通知不回应，请求一律回复`server_closing`。
     CLOSING = "closing"
+    # 关闭完成；行为同CLOSING，再次`close()`直接返回。
     CLOSED = "closed"
 
 
@@ -98,12 +104,28 @@ class InvalidProtocolParams(ValueError):
     """方法参数没有通过合同校验；带着原始的校验错误，供分派层取出出错字段的位置。"""
 
     def __init__(self, error: ValidationError) -> None:
+        """保存原始校验错误，消息固定为“协议参数无效”。
+
+        Args:
+            error: pydantic给出的校验错误；分派层从中取出出错字段的位置。
+        """
         super().__init__("协议参数无效")
         self.error = error
 
 
 def _params[Params: ProtocolModel](model: type[Params], value: dict[str, JsonValue]) -> Params:
-    """按参数合同解析`params`；校验失败转成`InvalidProtocolParams`。"""
+    """按参数合同解析`params`；校验失败转成`InvalidProtocolParams`。
+
+    Args:
+        model: 方法的参数合同。
+        value: 请求Envelope里的`params`对象。
+
+    Returns:
+        校验通过的参数对象。
+
+    Raises:
+        InvalidProtocolParams: 参数没有通过合同校验（含出现未知字段）。
+    """
     try:
         return validate_protocol_input(model, value)
     except ValidationError as error:
@@ -111,7 +133,11 @@ def _params[Params: ProtocolModel](model: type[Params], value: dict[str, JsonVal
 
 
 def _product_version() -> str:
-    """已安装的产品版本；从源码直接运行、没有安装元数据时用固定的占位版本。"""
+    """读取已安装的产品版本，写进握手结果的`server_info.version`。
+
+    Returns:
+        `harnessix`包的安装版本；从源码直接运行、没有安装元数据时返回固定的占位版本"0.0.0+source"。
+    """
     try:
         return version("harnessix")
     except PackageNotFoundError:
@@ -171,7 +197,19 @@ class AgentProtocolServer:
         retryable: bool = False,
         path: tuple[str | int, ...] = (),
     ) -> bytes:
-        """构造一条已编码的错误Response（见`error_frame`）。"""
+        """构造一条已编码的错误Response（见`frame_publication.error_frame`）。
+
+        Args:
+            request_id: 所回应请求的id；`None`表示无法确认请求身份。
+            rpc_code: JSON-RPC数值错误码。
+            code: 稳定错误码。
+            message: 可以展示的错误文案。
+            retryable: 原样重试是否可能成功。
+            path: 参数校验失败时出错字段的位置；其他错误为空元组。
+
+        Returns:
+            一行编码好的错误Response（含行尾换行）。
+        """
         return error_frame(request_id, rpc_code, code, message, retryable=retryable, path=path)
 
     def _notification(self, notification: JsonRpcNotification) -> None:
@@ -179,8 +217,12 @@ class AgentProtocolServer:
 
         其他通知与其他状态下的确认都被忽略。
 
+        Args:
+            notification: 已通过入站保护的通知。
+
         Raises:
-            ValidationError: 确认通知的参数没有通过`InitializedParams`校验；连接状态不变。
+            ValidationError: 确认通知的参数没有通过`InitializedParams`校验（必须是空对象）；
+                连接状态不变。
         """
         if notification.method == "notifications/initialized":
             if self.state is not ConnectionState.INITIALIZED_PENDING_ACK:
@@ -191,9 +233,21 @@ class AgentProtocolServer:
     async def _dispatch(self, method: str, params: dict[str, JsonValue]) -> ProtocolModel:
         """按方法名解析参数并调用应用服务的对应方法；返回尚未编码的结果合同。
 
+        按方法族分派：`thread/*`交给`_call_thread_method`，`turn/*`、`approval/*`、
+        `question/*`交给`_call_turn_command`，`events/next`带上本连接协商的增量开关与预览流，
+        `events/replay`与`artifact/read`直接调用。只在READY状态、方法已在`methods`里时调用。
+
+        Args:
+            method: 请求的方法名。
+            params: 请求Envelope里的`params`对象。
+
+        Returns:
+            方法的结果合同对象。
+
         Raises:
             InvalidProtocolParams: 参数没有通过方法的参数合同。
-            AgentServiceError: `method_not_found`，方法名没有对应的应用服务方法。
+            AgentServiceError: `method_not_found`，方法名没有对应的应用服务方法；
+                以及应用服务抛出的错误。
         """
         assert self.client_instance_id is not None
         client = self.client_instance_id
@@ -218,9 +272,15 @@ class AgentProtocolServer:
         """处理一个已通过入站保护的请求，返回编码好的Response或握手候选。
 
         `initialize`只准备握手候选（`PreparedInitialization`），由`_respond`在出站检查通过后提交；
-        连接还不是READY时，其他方法回复`not_initialized`；本连接没有的方法回复
-        `method_not_found`；分派中抛出的异常按`_failure_frame`映射成错误Response。所有Response
-        都由外层统一做出站检查。
+        连接还不是READY时，其他方法回复`not_initialized`（-32012）；
+        本连接没有的方法回复`method_not_found`（-32601）；
+        分派中抛出的异常按`_failure_frame`映射成错误Response。所有Response都由外层统一做出站检查。
+
+        Args:
+            message: 已解码并通过入站保护的请求。
+
+        Returns:
+            编码好的Response，或`initialize`的握手候选。
         """
         if message.method == "initialize":
             return prepare_initialization(
@@ -266,35 +326,47 @@ class AgentProtocolServer:
             通知（含被拒绝的通知）返回空元组；请求返回恰好一条Response。无法确认请求身份时
             （帧无法解析、id未通过公开数据保护、连接正在关闭），错误Response的id为null。
         """
+        # 第1步：连接已经开始关闭。
         if self._is_closing():
             return closing_response(frame, max_message_bytes=self.limits.max_message_bytes)
+        # 第2步：解码帧。
         try:
             message = decode_client_frame(frame, max_message_bytes=self.limits.max_message_bytes)
         except ProtocolDecodeError as error:
             # 解析/关闭控制帧仅含固定字段，无原id、键、正文或第三方诊断。
             return (self._error(None, error.rpc_code, error.code, error.message),)
+        # 第3步：入站公开数据保护。
         rejected = await admit_message(self.service.runtime, message)
         if rejected is not None:
             return rejected
-        # 入站保护会等待，连接在等待期间开始关闭时，不再处理这条通知或请求。
+        # 第4步：入站保护会等待，连接在等待期间开始关闭时，不再处理这条通知或请求。
         if self._is_closing():
             return (
                 ()
                 if isinstance(message, JsonRpcNotification)
                 else (self._error(None, -32015, "server_closing", "服务端正在关闭"),)
             )
+        # 第5步：通知交给`_notification`。
         if isinstance(message, JsonRpcNotification):
             # 通知没有Response，参数无效的通知只能丢弃。
             with suppress(ValidationError, TypeError, ValueError):
                 self._notification(message)
             return ()
+        # 第6步：请求。
         return await self._respond(message)
 
     async def _respond(self, message: JsonRpcRequest) -> tuple[bytes, ...]:
         """处理一个请求，对它的Response做出站检查；握手Response通过检查后才提交握手结果。
 
-        `_handle_request`抛出的任何异常都变成`internal_error`，原始异常不公开。握手的Response
-        按握手协商出的上限检查，其余Response按连接当前的上限检查。
+        `_handle_request`抛出的任何异常都变成`internal_error`（-32603），原始异常不公开。
+        握手的Response按握手协商出的上限检查，其余Response按连接当前的上限检查。
+
+        Args:
+            message: 已通过入站保护的请求。
+
+        Returns:
+            恰好一条Response：出站检查通过时是原Response（握手时是提交握手后的Response），
+            未通过时是替代的错误Response。
         """
         try:
             candidate = await self._handle_request(message)
@@ -323,6 +395,15 @@ class AgentProtocolServer:
 
         出站检查会等待，连接可能在这期间开始关闭，或被并发的另一个`initialize`抢先完成握手：
         前者返回id为null的`server_closing`，后者返回`already_initialized`，两者都不改变连接状态。
+        提交本身不含`await`，所以提交过程中不会被取消打断，连接状态要么全部更新、要么保持NEW。
+
+        Args:
+            message: `initialize`请求。
+            candidate: `prepare_initialization`准备的握手候选。
+            published: 已通过出站检查的握手Response帧。
+
+        Returns:
+            恰好一条Response：成功时是`published`，否则是上述错误之一。
         """
         if self._is_closing():
             return (self._error(None, -32015, "server_closing", "服务端正在关闭"),)
@@ -343,11 +424,19 @@ class AgentProtocolServer:
         return (published,)
 
     def _is_closing(self) -> bool:
-        """判断连接是否已经开始关闭（CLOSING）或已经关闭（CLOSED）。"""
+        """判断连接是否已经开始关闭（CLOSING）或已经关闭（CLOSED）。
+
+        Returns:
+            状态是CLOSING或CLOSED时返回真；否则返回假。
+        """
         return self.state in {ConnectionState.CLOSING, ConnectionState.CLOSED}
 
     async def close(self) -> None:
-        """关闭连接并关闭应用服务（它会等待或取消后台Turn）；结束后状态为CLOSED，可以重复调用。"""
+        """关闭连接并关闭应用服务（它会等待或取消后台Turn）；结束后状态为CLOSED，可以重复调用。
+
+        进入时立即把状态置为CLOSING，此后到达的帧都回复`server_closing`；
+        应用服务关闭完成后置为CLOSED。
+        """
         if self.state is ConnectionState.CLOSED:
             return
         self.state = ConnectionState.CLOSING
@@ -364,9 +453,18 @@ async def _call_thread_method(
 ) -> ProtocolModel:
     """调用`thread/*`方法；创建、分叉与归档带上客户端身份，用于命令幂等。
 
+    Args:
+        service: 应用服务。
+        client: 握手时确定的客户端身份。
+        method: `thread/`族的方法名。
+        params: 请求Envelope里的`params`对象。
+
+    Returns:
+        方法的结果合同对象（`ThreadResult`或`ThreadListResult`）。
+
     Raises:
         InvalidProtocolParams: 参数没有通过方法的参数合同。
-        AgentServiceError: `method_not_found`，`thread/`族里没有这个方法。
+        AgentServiceError: `method_not_found`，`thread/`族里没有这个方法；以及应用服务抛出的错误。
     """
     if method == "thread/create":
         return await service.create_thread(client, _params(ThreadCreateParams, params))
@@ -388,9 +486,18 @@ async def _call_turn_command(
 ) -> ProtocolModel:
     """调用作用于Turn的命令（`turn/*`、`approval/respond`、`question/respond`），带上客户端身份。
 
+    Args:
+        service: 应用服务。
+        client: 握手时确定的客户端身份。
+        method: 方法名。
+        params: 请求Envelope里的`params`对象。
+
+    Returns:
+        命令执行后的`TurnResult`。
+
     Raises:
         InvalidProtocolParams: 参数没有通过方法的参数合同。
-        AgentServiceError: `method_not_found`，这三个方法族里没有这个方法。
+        AgentServiceError: `method_not_found`，这三个方法族里没有这个方法；以及应用服务抛出的错误。
     """
     if method == "turn/start":
         return await service.start_turn(client, _params(TurnStartParams, params))
@@ -415,10 +522,17 @@ def _failure_frame(request_id: JsonRpcId, error: Exception) -> bytes:
     映射规则（按顺序匹配）：
     - `InvalidProtocolParams`：-32602 `invalid_params`，`path`为出错字段的位置；
     - `UnexpectedQueryError`：-32603，沿用它的错误码与消息；
-    - `AgentServiceError`：`idempotency_conflict`为-32011，其余为-32010，沿用错误码、消息与
-      是否可重试；
+    - `AgentServiceError`：`idempotency_conflict`为-32011，其余为-32010，沿用错误码、
+      消息与是否可重试；
     - `KernelError`：-32010，沿用错误码、消息与是否可重试；
     - 其他异常：-32603 `internal_error`，原始异常不公开。
+
+    Args:
+        request_id: 所回应请求的id。
+        error: 分派中抛出的异常。
+
+    Returns:
+        一行编码好的错误Response。
     """
     if isinstance(error, InvalidProtocolParams):
         return error_frame(

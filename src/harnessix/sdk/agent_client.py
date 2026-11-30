@@ -80,7 +80,14 @@ class AgentTransport(Protocol):
         ...
 
     async def notify(self, frame: bytes) -> None:
-        """发送一条通知帧；通知没有Response，发出即返回。"""
+        """发送一条通知帧；通知没有Response，发出即返回。
+
+        Args:
+            frame: 一条JSON-RPC通知，一行以换行结尾的UTF-8 JSON。
+
+        Raises:
+            AgentSDKError: 传输不可用或已经关闭。
+        """
         ...
 
     async def close(self) -> None:
@@ -103,14 +110,30 @@ class InProcessAgentTransport:
     """
 
     def __init__(self, server: AgentProtocolServer) -> None:
+        """保存要直接调用的协议服务端；不做I/O。
+
+        Args:
+            server: 尚未握手的协议服务端；一个服务端只对应一个客户端连接，
+                此后由本Transport负责关闭。
+        """
         self.server = server
 
     async def exchange(self, frame: bytes) -> tuple[bytes, ...]:
-        """把请求帧交给服务端处理并返回它的Response（实现`AgentTransport.exchange`）。"""
+        """把请求帧交给服务端处理并返回它的Response（实现`AgentTransport.exchange`）。
+
+        Args:
+            frame: 一条JSON-RPC请求帧。
+
+        Returns:
+            服务端返回的帧；对请求恰好一条。
+        """
         return await self.server.process_frame(frame)
 
     async def notify(self, frame: bytes) -> None:
         """把通知帧交给服务端处理（实现`AgentTransport.notify`）。
+
+        Args:
+            frame: 一条JSON-RPC通知帧。
 
         Raises:
             AgentSDKError: `invalid_response`——服务端对通知给出了应答。
@@ -124,7 +147,17 @@ class InProcessAgentTransport:
 
 
 def _capabilities(generation_progress: bool) -> ClientCapabilities:
-    """正文与思考预览的增量照常声明；生成进度流是一行行数字，只有会单独处理它的客户端才声明。"""
+    """构造握手时声明的客户端能力。
+
+    正文与思考预览的增量照常声明；生成进度流是一行行数字，只有会单独处理它的客户端才声明。
+
+    Args:
+        generation_progress: 是否声明接收生成进度流。
+
+    Returns:
+        `item_deltas`与`reasoning_deltas`为真、`generation_progress`取参数值、
+        其余取默认值的能力声明。
+    """
 
     return ClientCapabilities(
         item_deltas=True, reasoning_deltas=True, generation_progress=generation_progress
@@ -135,16 +168,17 @@ class AgentClient:
     """Agent Protocol 2.0的异步客户端。
 
     生命周期：构造时不做I/O；`initialize()`完成握手（或使用`async with`，进入时握手、退出时关闭）；
-    之后调用各协议方法；最后`close()`。客户端拥有传入的Transport，`close()`会关闭它。握手失败的
-    客户端不能复用，要连同Transport一起重建。握手之前调用其他方法，服务端以`not_initialized`拒绝。
+    之后调用各协议方法；最后`close()`。客户端拥有传入的Transport，`close()`会关闭它。
+    握手失败的客户端不能复用，要连同Transport一起重建。握手之前调用其他方法，
+    服务端以`not_initialized`拒绝。
 
-    命令与幂等：会改变状态的方法都要求调用方给出`request_id`。服务端按
-    （`client_instance_id`，`request_id`）记账：同一身份、相同参数的重发返回第一次的结果而不重复
-    执行，参数不同则以`idempotency_conflict`拒绝。连接中断、不知道命令是否生效时，用同一个
-    `client_instance_id`新建客户端，以原`request_id`重发即可。
+    命令与幂等：会改变状态的方法都要求调用方给出`request_id`。服务端按（`client_instance_id`，
+    `request_id`）记账：同一身份、相同参数的重发返回第一次的结果而不重复执行，
+    参数不同则以`idempotency_conflict`拒绝。连接中断、不知道命令是否生效时，
+    用同一个`client_instance_id`新建客户端，以原`request_id`重发即可。
 
-    并发：各方法可以并发调用，例如一边长轮询`next_events`一边提交审批；能否真正并行取决于
-    Transport，`SubprocessAgentTransport`按JSON-RPC id把乱序到达的Response交还给各自的调用。
+    并发：各方法可以并发调用，例如一边长轮询`next_events`一边提交审批；能否真正并行取决于Transport，
+    `SubprocessAgentTransport`按JSON-RPC id把乱序到达的Response交还给各自的调用。
 
     错误：失败以`AgentSDKError`抛出，按`code`区分——
 
@@ -155,13 +189,33 @@ class AgentClient:
     - 传输失败：`server_closed`、`server_start_failed`等，见所用的Transport；
     - 握手没有完成：`handshake_failed`。
 
-    传入的参数本身不符合协议合同（例如超长的文本、不是绝对路径的Workspace）时，在发送之前抛出
-    `pydantic.ValidationError`。
+    传入的参数本身不符合协议合同（例如超长的文本、不是绝对路径的Workspace）时，
+    在发送之前抛出`pydantic.ValidationError`。
 
     Attributes:
         transport: 收发帧的Transport。
         client_instance_id: 本客户端的身份，命令的幂等按它记账。
+        client_name: 握手时上报的客户端名称。
+        client_version: 握手时上报的客户端版本。
+        generation_progress: 握手时是否声明接收生成进度流。
         initialized: 握手结果，握手完成前为`None`；其中的`limits`与`capabilities`是本连接的生效值。
+
+    Example:
+        以子进程方式启动App Server，创建Thread、开始一轮并跟随到它停下。
+        `server_command`是启动App Server的命令行（例如产品界面拼出的
+        `python -m harnessix agent-server ...`），`STOPPED`是调用方关心的停止状态集合，
+        例如{"completed", "failed", "cancelled", "interrupted", "waiting_approval",
+        "waiting_input"}：
+
+            async with AgentClient(SubprocessAgentTransport(server_command)) as client:
+                thread = await client.create_thread("/abs/path/to/repo", request_id="c-1")
+                await client.start_turn(
+                    thread.thread_id, "修复失败的测试", request_id="t-1"
+                )
+                async for _page in client.watch_thread(thread.thread_id):
+                    latest = (await client.get_thread(thread.thread_id)).latest_turn
+                    if latest is not None and latest.status in STOPPED:
+                        break
     """
 
     def __init__(
@@ -197,19 +251,54 @@ class AgentClient:
         self.initialized: InitializeResult | None = None
 
     async def __aenter__(self) -> Self:
+        """进入`async with`时完成握手（见`initialize`）。
+
+        Returns:
+            已握手的客户端自身。
+
+        Raises:
+            AgentSDKError: 握手失败，含义同`initialize`。
+        """
         await self.initialize()
         return self
 
     async def __aexit__(self, *_: object) -> None:
+        """离开`async with`时关闭Transport（见`close`）；不吞掉块内抛出的异常。
+
+        Args:
+            *_: 异常类型、异常对象与回溯，不使用。
+        """
         await self.close()
 
     async def _send(self, method: str, params: dict[str, JsonValue]) -> JsonValue:
+        """为请求分配下一个序号作为JSON-RPC id，
+        发出请求并返回校验过的`result`（见`request.exchange_agent_request`）。
+
+        Args:
+            method: 协议方法名。
+            params: 线上形状（camelCase）的方法参数。
+
+        Returns:
+            成功Response里的`result`值，尚未按结果合同校验。
+
+        Raises:
+            AgentSDKError: 协商核对失败、传输失败、服务端返回错误或应答不合协议。
+        """
         self._sequence += 1
         return await exchange_agent_request(
             self.transport, method, params, self._sequence, self.initialized
         )
 
     async def _notify(self, method: str, params: dict[str, JsonValue]) -> None:
+        """构造并发出一条通知。
+
+        Args:
+            method: 通知方法名。
+            params: 通知参数。
+
+        Raises:
+            AgentSDKError: 传输失败。
+        """
         notification = JsonRpcNotification(method=method, params=params)
         await self.transport.notify(_frame(notification))
 
@@ -283,6 +372,12 @@ class AgentClient:
     async def get_thread(self, thread_id: UUID) -> ThreadView:
         """读取Thread的当前快照。
 
+        Args:
+            thread_id: 要读取的Thread。
+
+        Returns:
+            Thread的快照。
+
         Raises:
             AgentSDKError: `thread_not_found`——没有这个Thread。
         """
@@ -322,14 +417,18 @@ class AgentClient:
     async def resume_thread(self, thread_id: UUID) -> ThreadView:
         """重新附着到一个Thread，并让服务端继续驱动它尚未结束的活动Turn。
 
-        用于重新连接或服务端重启之后：活动Turn停在可以继续的持久边界（已接受、执行工具中、
-        等待审批）时，服务端在后台继续执行它。不带`request_id`，可以重复调用。
+        用于重新连接或服务端重启之后：活动Turn停在可以继续的持久边界（已接受、执行工具中、等待审批、
+        等待动作）时，服务端在后台继续执行它。不带`request_id`，可以重复调用。
+
+        Args:
+            thread_id: 要恢复的Thread。
 
         Returns:
             Thread的当前快照。
 
         Raises:
-            AgentSDKError: `thread_not_found`；`thread_archived`——已归档的Thread不能恢复。
+            AgentSDKError: `thread_not_found`；`thread_archived`——已归档的Thread不能恢复；
+                `server_closing`——服务端正在关闭。
         """
         params = ThreadResumeParams(thread_id=thread_id)
         result = _validate_result(
@@ -520,9 +619,14 @@ class AgentClient:
     async def cancel_turn(self, thread_id: UUID, turn_id: UUID, *, request_id: str) -> TurnView:
         """请求取消一个Turn。
 
-        正在执行的Turn收到取消信号后自行收尾：返回的快照可能还是`cancelling`，继续读取事件直到
-        `cancelled`。没有在执行的未结束Turn（例如停在等待审批）直接结算为`cancelled`。对已经结束的
-        Turn调用，返回它的现状。
+        正在执行的Turn收到取消信号后自行收尾：返回的快照可能还是`cancelling`，
+        继续读取事件直到`cancelled`。没有在执行的未结束Turn（例如停在等待审批）直接结算为
+        `cancelled`。对已经结束的Turn调用，返回它的现状。
+
+        Args:
+            thread_id: Turn所属的Thread。
+            turn_id: 要取消的Turn。
+            request_id: 命令的幂等身份。
 
         Returns:
             取消请求记录之后的Turn快照。
@@ -582,16 +686,19 @@ class AgentClient:
         """对一条待决审批提交批准或拒绝。
 
         `params`里的`approval_id`与`fingerprint`取自审批请求Item（`PublicApprovalRequestContent`的
-        `approval_id`与`request_fingerprint`）；`decision.actor`是调用方自定的审批人标识，不能以系统
-        保留前缀开头。决定落盘后，服务端在后台继续执行Turn。
+        `approval_id`与`request_fingerprint`）；`decision.actor`是调用方自定的审批人标识，
+        不能以系统保留前缀开头。决定落盘后，服务端在后台继续执行Turn。
+
+        Args:
+            params: 完整的审批参数，含`request_id`、Thread、Turn、审批身份、指纹与决定。
 
         Returns:
             决定落盘后的Turn快照。
 
         Raises:
-            AgentSDKError: `approval_expired`——决定晚于Turn时限，这一轮仍停在等待审批
-                （`approval_response.respond_approval_or_close_expired`封装了随后的收尾）；
-                `approval_mismatch`——指纹或调用与待决审批不符；`approval_not_found`；
+            AgentSDKError: `approval_expired`——决定晚于Turn时限，
+                这一轮仍停在等待审批（`approval_response.respond_approval_or_close_expired`封装了随
+                后的收尾）；`approval_mismatch`——指纹或调用与待决审批不符；`approval_not_found`；
                 `invalid_params`——审批人使用了系统保留前缀。
         """
         result = _validate_result(
@@ -603,8 +710,11 @@ class AgentClient:
     async def respond_question(self, params: QuestionRespondParams) -> TurnView:
         """回答Turn正在等待的一个提问。
 
-        `params.question_id`取自提问Item（`PublicQuestionRequestContent`）。回答落盘后，服务端在后台
-        继续执行Turn。
+        `params.question_id`取自提问Item（`PublicQuestionRequestContent`）。回答落盘后，
+        服务端在后台继续执行Turn。
+
+        Args:
+            params: 完整的回答参数，含`request_id`、Thread、Turn、提问身份与回答。
 
         Returns:
             回答落盘后的Turn快照。
