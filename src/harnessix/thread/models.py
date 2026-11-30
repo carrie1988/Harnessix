@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -655,13 +655,13 @@ class ForkArtifactOwner(ContractModel):
     owner_thread_id: UUID
 
 
-# Fork快照两个版本的共同字段与校验，由`lifecycle.prepare_fork_snapshot`从来源Thread确定性地构造，
-# 随ThreadForked（Agent Event v16起）写入子Thread的首个事件，归约后保存在`Thread.fork_snapshot`。
-class _ThreadForkSnapshotBase(ContractModel):
-    """Fork继承的只读历史；不属于子Thread的可执行Turn。"""
+# Fork快照（第二版，`spec/thread-fork-v2.schema.json`）：由`lifecycle.prepare_fork_snapshot`从来源
+# Thread确定性地构造，随ThreadForked写入子Thread的首个事件，归约后保存在`Thread.fork_snapshot`。
+# 继承历史可以含已闭合的目录拒绝及其固定结果。只由较早版本写入的第一版快照已不再读取（ADR 0200）；
+# 类名与`spec_version`都保留v2，字段顺序不变，当前快照的JSON与Schema逐字不变。
+class ThreadForkSnapshotV2(ContractModel):
+    """v2继承闭合拒绝历史；拒绝记录不携带执行权限。"""
 
-    # 继承历史里是否允许目录拒绝及其固定结果：v1为False，v2为True。类变量，不进入JSON。
-    _allow_rejections: ClassVar[bool] = False
     # 固定为`none`：快照不携带任何执行、审批或重试权限，继承的调用不能在子Thread里执行。
     authority: Literal["none"] = "none"
     # Fork请求ID，1 至 256 个字符；子Thread的ID由来源Thread ID与它派生，同一请求总是得到同一个
@@ -693,37 +693,37 @@ class _ThreadForkSnapshotBase(ContractModel):
     )
     # 视图引用的每个Artifact的历史所有者，与视图引用一一对应，至多 16384 个。
     artifact_owners: tuple[ForkArtifactOwner, ...] = Field(default_factory=tuple, max_length=16384)
+    # 快照格式版本，固定为`harnessix.thread-fork/v2`。
+    spec_version: Literal["harnessix.thread-fork/v2"] = "harnessix.thread-fork/v2"
 
     @model_validator(mode="after")
     def safe_history(self) -> Self:
         """继承历史必须闭合、可复现，否则校验失败。
 
-        具体为：只含已完成的文本、调用与结果Item（v2另允许目录拒绝及其固定结果），每个调用恰好有
-        一个后续结果；每个Tool Result恰好冻结一个模型视图决定；Artifact所有者与视图引用一一对应；
-        规范JSON不超过8 MiB，且摘要等于source_history_sha256。
+        具体为：只含已完成的文本、调用、目录拒绝与结果Item，每个调用与目录拒绝恰好有一个后续结果，
+        目录拒绝的结果是固定的拒绝结果；每个Tool Result恰好冻结一个模型视图决定；Artifact所有者与
+        视图引用一一对应；规范JSON不超过8 MiB，且摘要等于source_history_sha256。
 
-        Item ID重复时抛出`ValueError("Fork历史Item身份重复")`；v2的拒绝配对不完整时抛出
+        Item ID重复时抛出`ValueError("Fork历史Item身份重复")`；拒绝配对不完整时抛出
         `ValueError("Fork工具拒绝事实及结果不完整或无效")`；视图决定与Tool Result不一一对应时抛出
         `ValueError("Fork历史必须为每个Tool Result冻结唯一模型视图")`；其余检查的错误消息见
         `model_invariants`里对应的校验函数。
         """
         if len({item.item_id for item in self.items}) != len(self.items):
             raise ValueError("Fork历史Item身份重复")
+        from harnessix.domain.errors import KernelError
         from harnessix.thread.model_invariants import (
             validate_fork_artifact_owners,
             validate_fork_call_results,
             validate_fork_history_digest,
         )
+        from harnessix.thread.tool_rejections import require_closed_rejection_items
 
-        result_ids = validate_fork_call_results(self.items, self._allow_rejections)
-        if self._allow_rejections:
-            from harnessix.domain.errors import KernelError
-            from harnessix.thread.tool_rejections import require_closed_rejection_items
-
-            try:
-                require_closed_rejection_items(self.items)
-            except KernelError:
-                raise ValueError("Fork工具拒绝事实及结果不完整或无效") from None
+        result_ids = validate_fork_call_results(self.items)
+        try:
+            require_closed_rejection_items(self.items)
+        except KernelError:
+            raise ValueError("Fork工具拒绝事实及结果不完整或无效") from None
         decisions = self.tool_result_view_decisions
         decision_item_ids = [decision.item_id for decision in decisions]
         if len(set(decision_item_ids)) != len(decisions) or set(decision_item_ids) != result_ids:
@@ -731,31 +731,6 @@ class _ThreadForkSnapshotBase(ContractModel):
         validate_fork_artifact_owners(self.artifact_owners, decisions)
         validate_fork_history_digest(self.items, self.source_history_sha256)
         return self
-
-
-# 第一版Fork快照（Agent Event v16起，`spec/thread-fork-v1.schema.json`）：继承历史不能含目录拒绝。
-class ThreadForkSnapshot(_ThreadForkSnapshotBase):
-    """冻结v1白名单；禁止在旧快照中加入拒绝历史。"""
-
-    # 快照格式版本，固定为`harnessix.thread-fork/v1`，也是两个版本之间的判别字段。
-    spec_version: Literal["harnessix.thread-fork/v1"] = "harnessix.thread-fork/v1"
-
-
-# 第二版Fork快照（Agent Event v21起，`spec/thread-fork-v2.schema.json`）：继承历史可以含已闭合的
-# 目录拒绝及其固定结果。
-class ThreadForkSnapshotV2(_ThreadForkSnapshotBase):
-    """v2继承闭合拒绝历史；拒绝记录不携带执行权限。"""
-
-    # 允许继承历史里出现目录拒绝及其固定结果。类变量，不进入JSON。
-    _allow_rejections: ClassVar[bool] = True
-    # 快照格式版本，固定为`harnessix.thread-fork/v2`，也是两个版本之间的判别字段。
-    spec_version: Literal["harnessix.thread-fork/v2"] = "harnessix.thread-fork/v2"
-
-
-# 按spec_version区分的Fork快照。新Fork写v2；同一Fork请求已有子Thread时沿用它原来的版本。
-ThreadForkSnapshotRecord = Annotated[
-    ThreadForkSnapshot | ThreadForkSnapshotV2, Field(discriminator="spec_version")
-]
 
 
 # Thread的归档记录（v16起），由ThreadArchived归约产生；archived_event_sequence等于归档事件的序号。
@@ -920,7 +895,7 @@ class Thread(ContractModel):
     # 链尾窗口的ID，此后的模型历史以它为基础；None表示还没有窗口（agent-thread v15起）。
     active_compaction_window_id: UUID | None = None
     # Fork来源冻结的只读历史；None表示不是Fork得到的Thread（agent-thread v16起）。
-    fork_snapshot: ThreadForkSnapshotRecord | None = None
+    fork_snapshot: ThreadForkSnapshotV2 | None = None
     # 归档记录；None表示未归档（agent-thread v16起）。
     archive: ThreadArchiveRecord | None = None
     # 首个事件的发生时间。
@@ -992,8 +967,8 @@ class ThreadForked(ContractModel):
     # Workspace的绝对路径，1 至 4096 个字符，不能含NUL；Runtime写入来源Thread的Workspace，
     # Reducer不核对两者相同。
     workspace: str = Field(min_length=1, max_length=4096)
-    # 来源Thread冻结的只读历史快照（v1或v2）。
-    snapshot: ThreadForkSnapshotRecord
+    # 来源Thread冻结的只读历史快照。
+    snapshot: ThreadForkSnapshotV2
 
     @field_validator("workspace")
     @classmethod

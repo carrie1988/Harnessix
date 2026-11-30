@@ -304,7 +304,7 @@ Git 消费者接线见[原 Runtime Thread 绑定](../changes/m09-r4-git-runtime-
 
 ## 当前增量：类型化工具拒绝与配套协议升级
 
-拒绝事实属于独立 `ToolCallRejectionContent`，不进入 `pending_calls`、审批或执行。v21由migration31引入；当前新写Agent Event/Thread v22（migration32），旧事件只读兼容。全拒绝步骤按有证据的 `tool_rejection` 沿原预算重入。Fork新建v2，旧v1快照重建与确定性请求身份不变。
+拒绝事实属于独立 `ToolCallRejectionContent`，不进入 `pending_calls`、审批或执行。v21由migration31引入；当前Agent Event/Thread只有v22（migration32），较早版本的事件不再读取（ADR 0200）。全拒绝步骤按有证据的 `tool_rejection` 沿原预算重入。Fork快照只有v2，第一版快照不再读取；确定性请求身份（`harnessix.thread-fork/v1:{request_id}`命名空间）不变。
 
 完整契约、流程/时序/数据流、异常、迁移与回退见[专项详细设计](../changes/m09-r3-unknown-tool-recovery.md)。
 对应回归见[验证用例](../../tests/agent/test_tool_rejection_runtime.py)。此增量不构成R3真实编码质量或R4完整Git交付通过。

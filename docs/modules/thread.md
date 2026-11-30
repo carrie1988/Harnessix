@@ -140,6 +140,6 @@ sequenceDiagram
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
-| 3 | 2026-11-30 | 删除旧数据兼容（ADR 0200）：`event_compatibility.py`与事件v1～v21、Reducer里的版本守卫；`patch_batch_effects.py`、单文件Patch与Process的历史合同与校验、`WAITING_ACTION`、早期Compaction摘要Item |
+| 3 | 2026-11-30 | 删除旧数据兼容（ADR 0200）：`event_compatibility.py`与事件v1～v21、Reducer里的版本守卫；`patch_batch_effects.py`、单文件Patch与Process的历史合同与校验、`WAITING_ACTION`、早期Compaction摘要Item；第一版Fork快照（`ThreadForkSnapshot`与`ThreadForkSnapshotRecord`合并为唯一的`ThreadForkSnapshotV2`） |
 | 2 | 2026-11-30 | 删除工作集模型视图与v3检查记录（ADR 0197第2版）；`turn_reducer`直接调用`compaction_window.prepare_active_model_history`，事件兼容表去掉对应规则 |
 | 1 | 2026-11-29 | 由`harnessix.agent`移出15个模块建立本包（ADR 0198）；`agent.batch_patching`改名`patch_batch_effects`，`agent.execution`改名`execution_scope` |

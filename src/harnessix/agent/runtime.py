@@ -154,7 +154,7 @@ from harnessix.thread.models import (
     ThreadArchived,
     ThreadCreated,
     ThreadForked,
-    ThreadForkSnapshotRecord,
+    ThreadForkSnapshotV2,
     TrustedActionApprovalRequestContent,
     Turn,
     TurnStarted,
@@ -176,37 +176,15 @@ RETRY_INSTRUCTIONS = (
 ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
 
 
-# Fork快照的规格版本；v1只用于沿用升级前已经创建的子Thread。
-type _ForkSpecVersion = Literal["harnessix.thread-fork/v1", "harnessix.thread-fork/v2"]
-
-
-def _fork_spec_version(existing: Thread | None) -> _ForkSpecVersion:
-    """返回冻结Fork快照使用的规格版本：已有子Thread时沿用它的版本，否则用`harnessix.thread-fork/v2`。
-
-    沿用已有版本是为了让重复的Fork请求按同一规格重建快照，再与已有子Thread的快照逐字段比较
-    （`_require_same_fork`）。
-
-    Args:
-        existing: 同一Fork请求先前创建的子Thread（`_load_existing_fork`的结果）；None表示还没有
-            创建。
-
-    Returns:
-        `existing`带有Fork快照时返回快照记录的规格版本；否则返回`harnessix.thread-fork/v2`。
-    """
-    if existing is not None and existing.fork_snapshot is not None:
-        return existing.fork_snapshot.spec_version
-    return "harnessix.thread-fork/v2"
-
-
 def _require_same_fork(
-    existing: Thread, source: Thread, snapshot: ThreadForkSnapshotRecord
+    existing: Thread, source: Thread, snapshot: ThreadForkSnapshotV2
 ) -> None:
     """核对已存在的子Thread来自同一来源历史：Workspace相同，冻结的快照也相同。
 
     Args:
         existing: 同一Fork请求先前创建的子Thread。
         source: 本次在来源Thread锁内读取的来源Thread。
-        snapshot: 本次按`existing`的规格版本重新冻结的快照。
+        snapshot: 本次重新冻结的快照。
 
     Raises:
         KernelError: `event_conflict`，同一Fork请求已经绑定了另一段来源历史。
@@ -959,7 +937,6 @@ class AgentRuntime:
                     request_id=request_id,
                     through_turn_id=through_turn_id,
                     policy=self._services.tool_result_view_policy,
-                    spec_version=_fork_spec_version(existing),
                 )
                 if prepared.model_history is not None:
                     await self._compaction_coordinator.verify_history_artifacts(

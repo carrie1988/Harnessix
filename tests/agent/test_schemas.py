@@ -293,9 +293,6 @@ def test_historical_schemas_are_frozen() -> None:
         "cost-report-v2.schema.json": (
             "17d97a6290f3bd4ea8af706d435637ac4c43ae29d122cd7e12fbf7c67c01d694"
         ),
-        "thread-fork-v1.schema.json": (
-            "9e7f154ce8b45369ef4f3ab9900151c0355345ffafab44e85d68b59430e0466c"
-        ),
     }
     for name, digest in expected.items():
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest

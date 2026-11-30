@@ -273,7 +273,6 @@ async def authenticated_v2_fork(path, proof, with_rejections, generations):
             request_id=f"authenticated-v2-{generation}",
             through_turn_id=None,
             policy=ToolResultViewPolicy(),
-            spec_version="harnessix.thread-fork/v2",
         ).snapshot
         draft = EventDraft(payload=ThreadForked(workspace=source.workspace, snapshot=snapshot))
         child = await store.fork(

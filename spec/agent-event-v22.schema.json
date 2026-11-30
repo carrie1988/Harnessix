@@ -3182,119 +3182,6 @@
       "title": "ThreadCreated",
       "type": "object"
     },
-    "ThreadForkSnapshot": {
-      "additionalProperties": false,
-      "description": "冻结v1白名单；禁止在旧快照中加入拒绝历史。",
-      "properties": {
-        "authority": {
-          "const": "none",
-          "default": "none",
-          "title": "Authority",
-          "type": "string"
-        },
-        "request_id": {
-          "maxLength": 256,
-          "minLength": 1,
-          "title": "Request Id",
-          "type": "string"
-        },
-        "source_thread_id": {
-          "format": "uuid",
-          "title": "Source Thread Id",
-          "type": "string"
-        },
-        "source_sequence": {
-          "minimum": 1,
-          "title": "Source Sequence",
-          "type": "integer"
-        },
-        "through_turn_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Through Turn Id"
-        },
-        "source_compaction_window_id": {
-          "anyOf": [
-            {
-              "format": "uuid",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Source Compaction Window Id"
-        },
-        "source_thread_sha256": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Source Thread Sha256",
-          "type": "string"
-        },
-        "source_history_sha256": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "Source History Sha256",
-          "type": "string"
-        },
-        "view_history_sha256": {
-          "pattern": "^[0-9a-f]{64}$",
-          "title": "View History Sha256",
-          "type": "string"
-        },
-        "tool_result_view_policy": {
-          "$ref": "#/$defs/ToolResultViewPolicy"
-        },
-        "items": {
-          "items": {
-            "$ref": "#/$defs/Item"
-          },
-          "maxItems": 8192,
-          "title": "Items",
-          "type": "array"
-        },
-        "tool_result_view_decisions": {
-          "items": {
-            "$ref": "#/$defs/ToolResultViewDecision"
-          },
-          "maxItems": 8192,
-          "title": "Tool Result View Decisions",
-          "type": "array"
-        },
-        "artifact_owners": {
-          "items": {
-            "$ref": "#/$defs/ForkArtifactOwner"
-          },
-          "maxItems": 16384,
-          "title": "Artifact Owners",
-          "type": "array"
-        },
-        "spec_version": {
-          "const": "harnessix.thread-fork/v1",
-          "default": "harnessix.thread-fork/v1",
-          "title": "Spec Version",
-          "type": "string"
-        }
-      },
-      "required": [
-        "request_id",
-        "source_thread_id",
-        "source_sequence",
-        "source_thread_sha256",
-        "source_history_sha256",
-        "view_history_sha256",
-        "tool_result_view_policy"
-      ],
-      "title": "ThreadForkSnapshot",
-      "type": "object"
-    },
     "ThreadForkSnapshotV2": {
       "additionalProperties": false,
       "description": "v2继承闭合拒绝历史；拒绝记录不携带执行权限。",
@@ -3424,22 +3311,7 @@
           "type": "string"
         },
         "snapshot": {
-          "discriminator": {
-            "mapping": {
-              "harnessix.thread-fork/v1": "#/$defs/ThreadForkSnapshot",
-              "harnessix.thread-fork/v2": "#/$defs/ThreadForkSnapshotV2"
-            },
-            "propertyName": "spec_version"
-          },
-          "oneOf": [
-            {
-              "$ref": "#/$defs/ThreadForkSnapshot"
-            },
-            {
-              "$ref": "#/$defs/ThreadForkSnapshotV2"
-            }
-          ],
-          "title": "Snapshot"
+          "$ref": "#/$defs/ThreadForkSnapshotV2"
         }
       },
       "required": [

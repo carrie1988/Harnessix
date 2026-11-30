@@ -9,9 +9,6 @@ FROZEN = {
     "spec/provider-event-v3.schema.json": (
         "af529e302e99bd793737262054235fd5f3c9352fbdbef2f9d138220361bfd0d5"
     ),
-    "spec/thread-fork-v1.schema.json": (
-        "9e7f154ce8b45369ef4f3ab9900151c0355345ffafab44e85d68b59430e0466c"
-    ),
     "spec/agent-protocol-command-params-v1.schema.json": (
         "601a1d507747c6c2e04e4431cd1e1ff1fe873b364798fbeb4c0855edbca0f90f"
     ),

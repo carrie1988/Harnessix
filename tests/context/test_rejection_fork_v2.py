@@ -1,4 +1,4 @@
-"""Fork v2只继承闭合只读拒绝历史；旧v1事件与请求身份保持原样。"""
+"""Fork快照（v2）只继承闭合的只读拒绝历史；第一版快照已不再读取（ADR 0200）。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.lifecycle import prepare_fork_snapshot, validate_fork_snapshot
 from harnessix.thread.models import (
     EventDraft,
-    ThreadForkSnapshot,
     ThreadForkSnapshotV2,
     ToolCallContent,
     ToolCallRejectionContent,
@@ -66,19 +65,17 @@ async def test_fork_preserves_rejection_and_original_owners_without_execution(tm
     assert nested.fork_snapshot.artifact_owners == snapshot.artifact_owners
 
 
-async def test_v1_rejects_new_nested_history_even_when_outer_event_is_new(tmp_path):
+async def test_first_version_fork_snapshot_is_refused(tmp_path):
+    """第一版Fork快照只由较早版本写入（ADR 0200），声明v1的快照解析失败。"""
     _, source = await source_with_rejection(tmp_path)
     snapshot = prepare_fork_snapshot(
         source, request_id="f", through_turn_id=None, policy=ToolResultViewPolicy()
     ).snapshot
     raw = snapshot.model_dump(mode="json")
     raw["spec_version"] = "harnessix.thread-fork/v1"
-    with pytest.raises(ValidationError, match="Fork只能"):
-        ThreadForkSnapshot.model_validate(raw)
     with pytest.raises(ValidationError):
-        EventDraft(
-            schema_version=21,
-            payload={"type": "thread_forked", "workspace": source.workspace, "snapshot": raw},
+        EventDraft.model_validate(
+            {"payload": {"type": "thread_forked", "workspace": source.workspace, "snapshot": raw}}
         )
 
 
