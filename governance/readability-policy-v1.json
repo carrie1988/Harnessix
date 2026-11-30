@@ -38,7 +38,7 @@
       "max_decision_complexity": 9
     },
     "harnessix.agent.telemetry:KernelTelemetry": {
-      "max_lines": 226,
+      "max_lines": 217,
       "max_decision_complexity": 0
     },
     "harnessix.agent.tool_execution:ToolCallExecutor": {
