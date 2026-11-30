@@ -31,6 +31,10 @@ def _read_only(cmd: str, shell: str) -> tuple[str, ...] | None:
         ("tail -5 'docs/user guide.md'", ("docs/user guide.md",)),
         ("wc -l src/app.py", ("src/app.py",)),
         ("diff a.txt b.txt", ("a.txt", "b.txt")),
+        ("tree -L 2 -a src", ("2", "src")),
+        ("tree -H . -J", (".",)),
+        ("file src/app.py", ("src/app.py",)),
+        ("file -b --mime-type logo.png", ("logo.png",)),
         ("git status", ()),
         ("git diff --stat", ()),
         ("git log --oneline -n 5", ("5",)),
@@ -76,6 +80,16 @@ def test_posix_read_only_commands_are_recognised(cmd: str, paths: tuple[str, ...
         "file -f.env",
         "wc --files0-from=.env",
         "diff --from-file=/etc/passwd a.txt",
+        # 只读命令里会写文件的选项（ADR 0128第2版）：tree -o覆盖目标文件，-R在每层子目录写
+        # 00Tree.html，tree接受合写的短选项；file -C写出<名字>.mgc，长选项可以缩写。
+        "tree -o src/main.py",
+        "tree -ao out.txt",
+        "tree -R -H . -o out.html",
+        "tree -R -L 1",
+        "tree -aRL 1",
+        "file -C -m magic",
+        "file --compile -m magic",
+        "file --comp -m magic",
         # 不在只读集合内
         "grep -r SECRET .",
         "find . -name x -delete",

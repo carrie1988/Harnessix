@@ -51,6 +51,9 @@ def test_read_only_commands_inside_the_workspace_need_no_question(rules: Command
     # 敏感文件、工作区外、复合命令和会修改的命令照旧询问。
     for cmd in ("cat .env", "cat /etc/passwd", "cat src/app.py | sh", "rm src/app.py", "pytest"):
         assert rules.reason(cmd) is None, cmd
+    # 只读命令带上会写文件的选项也要询问：tree -o会覆盖src/app.py（ADR 0128第2版）。
+    assert rules.reason("tree -L 2 src") == READ_ONLY_REASON
+    assert rules.reason("tree -o src/app.py") is None
 
 
 @pytest.mark.skipif(os.name != "posix", reason="创建符号链接在Windows上需要额外权限")
