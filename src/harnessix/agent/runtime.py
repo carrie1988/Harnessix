@@ -46,7 +46,6 @@ from harnessix.agent.runtime_configuration import (
     validate_runtime_switches,
 )
 from harnessix.agent.runtime_recovery import (
-    recover_pending_effects,
     recoverable_compaction,
     result_resume_safe,
 )
@@ -74,17 +73,13 @@ from harnessix.agent.turn_budget_compaction import (
     UnknownUsagePolicy,
     require_reserved_unknown_usage,
 )
+from harnessix.agent.turn_finish import TurnFinisher
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
     ArtifactReferenceVerifier,
 )
 from harnessix.artifacts.reclaim import ArtifactReclaimer, start_artifact_reclaim
-from harnessix.context.compaction_ledger_contracts import (
-    COMPACTION_OPEN,
-    CompactionAttemptFinished,
-    CompactionRejected,
-)
 from harnessix.context.compaction_runtime_contracts import (
     CompactionRuntimeConfig,
     CompactionTokenWindow,
@@ -118,7 +113,6 @@ from harnessix.domain.publication import (
     protect_json,
     protect_jsonl,
 )
-from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ModelInputTokenEstimator,
     ModelProvider,
@@ -127,7 +121,6 @@ from harnessix.models.contracts import (
 from harnessix.observability.core import NoOpObservability, Observability
 from harnessix.session.ports import SessionStore
 from harnessix.thread.approvals import (
-    approval_action_id,
     approval_for,
     approval_matches,
     approval_was_decided,
@@ -141,7 +134,6 @@ from harnessix.thread.models import (
     ApprovalContent,
     AskUserInput,
     Budget,
-    ErrorContent,
     EventDraft,
     EventPayload,
     Item,
@@ -358,6 +350,7 @@ class AgentRuntime:
         self._compaction_coordinator = CompactionCoordinator(self._services)
         self._sampler = ModelSampler(self._services)
         self._tool_executor = ToolCallExecutor(self._services)
+        self._finisher = TurnFinisher(self._services)
 
     async def __aenter__(self) -> Self:
         if self._owner is not None:
@@ -406,7 +399,7 @@ class AgentRuntime:
                 if remaining_seconds(turn) > 0:
                     operation.finish(turn.status.value)
                     return
-                recovered = await self._finish(
+                recovered = await self._finisher.finish(
                     thread.thread_id,
                     turn.turn_id,
                     TurnStatus.FAILED,
@@ -445,14 +438,14 @@ class AgentRuntime:
                 ):
                     operation.finish(turn.status.value)
                     return
-                recovered = await self._finish(
+                recovered = await self._finisher.finish(
                     thread.thread_id,
                     turn.turn_id,
                     TurnStatus.FAILED,
                     AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
                 )
             else:
-                recovered = await self._finish(
+                recovered = await self._finisher.finish(
                     thread.thread_id,
                     turn.turn_id,
                     TurnStatus.INTERRUPTED,
@@ -971,7 +964,7 @@ class AgentRuntime:
             if not expire_waiting_input:
                 self._active[turn_id] = (thread_id, token, task)
         if expire_waiting_input:
-            return await self._finish(
+            return await self._finisher.finish(
                 thread_id,
                 turn_id,
                 TurnStatus.FAILED,
@@ -1062,7 +1055,7 @@ class AgentRuntime:
             return
         if thread.active_turn_id == turn_id:
             await self._record_cancel(thread_id, turn_id)
-            await self._finish(
+            await self._finisher.finish(
                 thread_id,
                 turn_id,
                 TurnStatus.CANCELLED,
@@ -1087,7 +1080,7 @@ class AgentRuntime:
                 return result
         except TurnCancelled:
             await self._record_cancel(thread_id, turn_id)
-            return await self._finish(
+            return await self._finisher.finish(
                 thread_id,
                 turn_id,
                 TurnStatus.CANCELLED,
@@ -1097,7 +1090,7 @@ class AgentRuntime:
             await self._cancel_task(thread_id, turn_id)
             raise
         except TimeoutError:
-            return await self._finish(
+            return await self._finisher.finish(
                 thread_id,
                 turn_id,
                 TurnStatus.FAILED,
@@ -1106,7 +1099,7 @@ class AgentRuntime:
         except Exception as exc:
             if token.cancelled:
                 await self._record_cancel(thread_id, turn_id)
-                return await self._finish(
+                return await self._finisher.finish(
                     thread_id,
                     turn_id,
                     TurnStatus.CANCELLED,
@@ -1119,7 +1112,7 @@ class AgentRuntime:
                     code="runtime_error", message="Runtime 执行失败；原始异常未持久化"
                 )
             )
-            return await self._finish(thread_id, turn_id, TurnStatus.FAILED, failure)
+            return await self._finisher.finish(thread_id, turn_id, TurnStatus.FAILED, failure)
 
     async def _record_cancel(self, thread_id: UUID, turn_id: UUID) -> Turn:
         async with self._lock(thread_id):
@@ -1277,7 +1270,7 @@ class AgentRuntime:
         if active is not None:
             active[1].cancel()
         elif turn.status not in TERMINAL_TURNS:
-            return await self._finish(
+            return await self._finisher.finish(
                 thread_id,
                 turn_id,
                 TurnStatus.CANCELLED,
@@ -1616,7 +1609,9 @@ class AgentRuntime:
                     target = await self._sampler.close_model_step(request, recovery=recovery)
                     if target == TurnStatus.PREPARING_CONTEXT:
                         continue
-                    return await self._finish(thread_id, turn_id, TurnStatus.COMPLETED, None)
+                    return await self._finisher.finish(
+                        thread_id, turn_id, TurnStatus.COMPLETED, None
+                    )
                 if turn.usage.total_tokens >= turn.budget.max_tokens:
                     raise KernelError("budget_exceeded", "Token 预算耗尽，停止调度工具")
                 token.checkpoint()
@@ -1625,158 +1620,6 @@ class AgentRuntime:
             if waiting is not None:
                 return waiting
             await self._notices.append_step_notice(thread_id, turn_id)
-
-    async def _finish(
-        self,
-        thread_id: UUID,
-        turn_id: UUID,
-        status: TurnStatus,
-        error: AgentFailure | None,
-    ) -> Turn:
-        """在Thread锁内补齐未结算调用与尝试，再以单向状态迁移提交Turn终态。"""
-        async with self._lock(thread_id):
-            thread = await self.store.get_thread(thread_id)
-            turn = get_turn(thread, turn_id)
-            if turn.status in TERMINAL_TURNS:
-                return turn
-            recovered = await recover_pending_effects(
-                thread,
-                turn,
-                trusted_actions=self._services.trusted_actions,
-            )
-            if turn.status == TurnStatus.CANCELLING and status != TurnStatus.INTERRUPTED:
-                status = TurnStatus.CANCELLED
-                error = AgentFailure(code="cancelled", message="取消已生效")
-            if any(
-                isinstance(i.content, ToolResultContent) and i.content.outcome == "unknown"
-                for i in turn.items
-            ) or any(
-                c.effect_class != EffectClass.READ_ONLY
-                and (c.call_id not in recovered or recovered[c.call_id].outcome == "unknown")
-                for c in pending_calls(turn)
-            ):
-                # 保留触发收尾的原失败码（枚举码，不含异常正文），便于区分崩溃、超时与执行未知。
-                trigger = (
-                    ""
-                    if error is None or error.code == "uncertain_effect"
-                    else f"；触发原因：{error.code}"
-                )
-                status = TurnStatus.INTERRUPTED
-                error = AgentFailure(
-                    code="uncertain_effect", message="存在未知效果，禁止自动重放" + trigger
-                )
-            payloads: list[EventPayload] = []
-            for compaction in turn.compactions:
-                if compaction.status not in COMPACTION_OPEN:
-                    continue
-                if status == TurnStatus.COMPLETED:
-                    status = TurnStatus.INTERRUPTED
-                    error = AgentFailure(code="compaction_incomplete", message="摘要运行未结算")
-                summary_error = error or AgentFailure(
-                    code="compaction_incomplete", message="摘要运行未结算"
-                )
-                summary_outcome: Literal["failed", "cancelled", "interrupted"] = (
-                    "cancelled"
-                    if status == TurnStatus.CANCELLED
-                    else "interrupted"
-                    if status == TurnStatus.INTERRUPTED
-                    else "failed"
-                )
-                if compaction.attempt is not None and compaction.attempt.status == "running":
-                    payloads.append(
-                        CompactionAttemptFinished(
-                            compaction_id=compaction.plan.compaction_id,
-                            event=ModelAttemptFinished(
-                                attempt_id=compaction.attempt.attempt_id,
-                                outcome=summary_outcome,
-                                error=summary_error,
-                            ),
-                        )
-                    )
-                payloads.append(
-                    CompactionRejected(
-                        compaction_id=compaction.plan.compaction_id,
-                        outcome=summary_outcome,
-                        failure=summary_error,
-                    )
-                )
-            for attempt in turn.model_attempts:
-                if attempt.status == "running":
-                    payloads.append(
-                        ModelAttemptFinished(
-                            attempt_id=attempt.attempt_id,
-                            outcome="cancelled"
-                            if status == TurnStatus.CANCELLED
-                            else "interrupted"
-                            if status == TurnStatus.INTERRUPTED
-                            else "failed",
-                            error=error
-                            or AgentFailure(
-                                code="provider_stream_incomplete", message="模型尝试未结束"
-                            ),
-                        )
-                    )
-            for item in turn.items:
-                if item.status == ItemStatus.STARTED:
-                    payloads.append(
-                        ItemFinished(
-                            item_id=item.item_id,
-                            status=ItemStatus.CANCELLED
-                            if status == TurnStatus.CANCELLED
-                            else ItemStatus.FAILED,
-                            content=item.content,
-                            error=error,
-                        )
-                    )
-            recorded_results = {
-                i.content.call_id for i in turn.items if isinstance(i.content, ToolResultContent)
-            }
-            for call in pending_calls(turn):
-                if call.call_id in recorded_results:
-                    continue
-                # Patch 只允许上面的专用核对；不调用通用 ToolRuntime 或重放写入。
-                result = recovered.get(call.call_id) or ToolResultContent(
-                    call_id=call.call_id,
-                    outcome=(
-                        "unknown"
-                        if call.effect_class != EffectClass.READ_ONLY
-                        else "cancelled"
-                        if status == TurnStatus.CANCELLED
-                        else "failed"
-                    ),
-                    error=error,
-                    action_id=approval_action_id(turn, call),
-                )
-                item_id = new_id()
-                payloads.extend(
-                    [
-                        ItemStarted(item_id=item_id, content=result),
-                        ItemFinished(item_id=item_id, status=ItemStatus.COMPLETED, content=result),
-                    ]
-                )
-            if error is not None:
-                error_content = ErrorContent(failure=error)
-                error_item_id = new_id()
-                payloads.extend(
-                    [
-                        ItemStarted(item_id=error_item_id, content=error_content),
-                        ItemFinished(
-                            item_id=error_item_id,
-                            content=error_content,
-                            status=ItemStatus.COMPLETED,
-                        ),
-                    ]
-                )
-            payloads.append(TurnStateChanged(status=status, error=error))
-            self._services.fault("runtime.before_terminal")
-            thread = await self.store.append(
-                thread_id,
-                [EventDraft(turn_id=turn_id, payload=p) for p in payloads],
-                expected_sequence=thread.sequence,
-            )
-            completed = get_turn(thread, turn_id)
-            self._services.telemetry.finished(completed)
-            return completed
 
     async def inspect_context(
         self, thread_id: UUID, turn_id: UUID, *, model_step: int | None = None

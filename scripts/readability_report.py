@@ -39,7 +39,7 @@ HIGH_RISK_SYMBOL_GROUPS = (
     ),
     ("harnessix.agent.runtime:AgentRuntime._drive",),
     ("harnessix.agent.tool_execution:ToolCallExecutor.execute_calls",),
-    ("harnessix.agent.runtime:AgentRuntime._finish",),
+    ("harnessix.agent.turn_finish:TurnFinisher.finish",),
     ("harnessix.agent.runtime:AgentRuntime._recover",),
     ("harnessix.agent.runtime:AgentRuntime._reply_approval",),
     (

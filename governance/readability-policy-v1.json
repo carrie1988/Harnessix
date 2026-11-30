@@ -11,7 +11,7 @@
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
     "src/harnessix/agent/compaction_runner.py": 806,
-    "src/harnessix/agent/runtime.py": 1681,
+    "src/harnessix/agent/runtime.py": 1528,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
     "src/harnessix/product_config/process_action.py": 693,
@@ -39,20 +39,16 @@
       "max_decision_complexity": 0
     },
     "harnessix.agent.runtime:AgentRuntime": {
-      "max_lines": 1493,
+      "max_lines": 1348,
       "max_decision_complexity": 0
     },
     "harnessix.agent.runtime:AgentRuntime.__init__": {
-      "max_lines": 147,
+      "max_lines": 148,
       "max_decision_complexity": 20
     },
     "harnessix.agent.runtime:AgentRuntime._drive": {
-      "max_lines": 229,
+      "max_lines": 231,
       "max_decision_complexity": 35
-    },
-    "harnessix.agent.runtime:AgentRuntime._finish": {
-      "max_lines": 148,
-      "max_decision_complexity": 38
     },
     "harnessix.agent.telemetry:KernelTelemetry": {
       "max_lines": 226,
