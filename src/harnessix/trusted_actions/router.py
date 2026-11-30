@@ -82,11 +82,16 @@ def canonical_action_resource(
     Args:
         kind: 资源种类。
         access: 访问方式，须与种类相容。
-        identifier: 资源标识，例如`{"location": "workspace", "path": ...}`。
-        attributes: 本次操作在该资源上的属性，缺省为空。
+        identifier: 资源标识，例如`{"location": "workspace", "path": ...}`；必须能做规范JSON编码。
+        attributes: 本次操作在该资源上的属性，缺省为空元组（编码为空JSON数组）。
+
+    Returns:
+        只含标识摘要与属性摘要、不含原文的规范资源。
 
     Raises:
         KernelError: `action_resource_invalid`，种类与访问方式不相容。
+        TypeError: `identifier`或`attributes`含不能做JSON编码的值；本函数不转换这类异常。
+        ValueError: `identifier`或`attributes`含NaN或无穷大；本函数不转换这类异常。
     """
     try:
         return CanonicalActionResource(
@@ -164,6 +169,9 @@ class TrustedActionExecutor(Protocol):
         Args:
             plan: 已通过执行前复核的Route计划。
             arguments: 持久化的调用参数按注册时的输入合同解码出的对象。
+
+        Returns:
+            执行结论：`succeeded`、`failed`或`unknown`；不得返回`manual_intervention`。
         """
         ...
 
@@ -174,6 +182,13 @@ class TrustedActionExecutor(Protocol):
 
         能确定时返回`succeeded`或`failed`；仍不能确定时返回`unknown`，Router可在尝试上限内再次
         对账；需要人处理时返回`manual_intervention`。
+
+        Args:
+            plan: 处于`unknown`的Route计划。
+            arguments: 持久化的调用参数按注册时的输入合同解码出的对象。
+
+        Returns:
+            对账结论，`external_action_id`必须等于计划里的值。
         """
         ...
 
@@ -218,6 +233,7 @@ class TrustedActionDefinition:
     patch_targets: bool = False
 
 
+# 读取Route时可选的取消与期限检查；None表示不检查。
 _ReadCheckpoint = Callable[[], None] | None
 
 
@@ -228,7 +244,22 @@ def _read_action_snapshot(
     *,
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> ActionRouteSnapshot:
-    """有单次控制时显式传递；旧Reader调用不添加参数或替换共享属性。"""
+    """读取Route投影，只把调用方实际给出的检查参数传给`audit.load`。
+
+    没有给出检查时以无额外参数调用`load`，与旧调用方式完全相同，不修改审计库的共享属性。
+
+    Args:
+        audit: 审计库。
+        plan_id: 计划ID。
+        checkpoint: 读取期间的取消与期限检查；None表示不检查。
+        pure_progress: 纯计算阶段的进度检查点工厂；None表示不插入检查。
+
+    Returns:
+        经`load`核对的Route投影。
+
+    Raises:
+        KernelError: 见`SQLiteActionAuditStore.load`。
+    """
     if pure_progress is not None:
         return audit.load(plan_id, checkpoint=checkpoint, pure_progress=pure_progress)
     if checkpoint is None:
@@ -253,13 +284,22 @@ _STATES_AFTER_REJECTION: frozenset[ActionRouteState] = frozenset({"denied"})
 
 
 class _ActionReadRouter:
-    """原批准、状态与事件的只读转发；不持有计划或执行入口。"""
+    """Router的只读部分：读取批准检查点、Route投影与审计事件；不规划、不执行。"""
 
+    # Execution Plan与批准检查点的Store。
     _plans: SQLiteExecutionPlanStore
+    # Route状态、Operation与审计事件的Store。
     _audit: SQLiteActionAuditStore
 
     def approval(self, plan_id: UUID) -> ExecutionApprovalCheckpoint | None:
-        """读取Router执行批准检查点；调用方只能据此补齐相同Session投影。"""
+        """读取Router执行批准检查点；调用方只能据此补齐相同Session投影。
+
+        Args:
+            plan_id: 计划ID。
+
+        Returns:
+            批准检查点的深拷贝；该计划还没有决定时为None。
+        """
 
         checkpoint = self._plans.load_approval(plan_id)
         return checkpoint.model_copy(deep=True) if checkpoint is not None else None
@@ -278,6 +318,9 @@ class _ActionReadRouter:
             checkpoint: 读取期间调用的取消与期限检查。
             pure_progress: 解码父目录历史等纯计算阶段使用的进度检查点工厂。
 
+        Returns:
+            当前Route投影。
+
         Raises:
             KernelError: `action_route_not_found`计划不存在；`action_audit_store_corrupt`审计记录
                 损坏或彼此不一致。
@@ -288,6 +331,12 @@ class _ActionReadRouter:
 
     def events(self, plan_id: UUID) -> tuple[ActionAuditEvent, ...]:
         """按序返回计划的全部审计事件，并核对哈希链完整且与当前投影一致。
+
+        Args:
+            plan_id: 计划ID。
+
+        Returns:
+            按序号从1起排列的全部审计事件。
 
         Raises:
             KernelError: `action_route_not_found`；`action_audit_store_corrupt`事件链损坏或不完整。
@@ -348,14 +397,31 @@ class TrustedActionRouter(_ActionReadRouter):
         self._execute_timeout_seconds = execute_timeout_seconds
         self._reconcile_timeout_seconds = reconcile_timeout_seconds
         self._max_reconciliation_attempts = max_reconciliation_attempts
+        # Tool注册表，键是(source, source_id, tool)；只在内存里，不持久化，不支持注销或替换。
+        # 进程重启后宿主必须注册与持久计划完全相同的绑定，才能执行或对账旧计划。
         self._definitions: dict[tuple[str, str, str], TrustedActionDefinition] = {}
 
     def register(self, definition: TrustedActionDefinition) -> None:
-        """注册一个Tool定义；等价于只含一项的`register_many`。"""
+        """注册一个Tool定义；等价于只含一项的`register_many`。
+
+        Args:
+            definition: 要注册的Tool定义。
+
+        Raises:
+            KernelError: 见`register_many`。
+        """
         self.register_many((definition,))
 
     def register_many(self, definitions: Sequence[TrustedActionDefinition]) -> None:
         """先验证全部定义与冲突，再一次发布注册表，避免目录安装留下部分集合。
+
+        流程：
+        1. 逐个复核定义（`_validated_definition`），得到规范化副本；
+        2. 要求这批定义的键互不相同，且都不在已有注册表里；
+        3. 复制已有注册表，加入这批定义后整体替换。
+
+        Args:
+            definitions: 要一起注册的Tool定义；可以为空。
 
         Raises:
             KernelError: `trusted_tool_duplicate`同一(source, source_id, tool)重复；
@@ -378,7 +444,15 @@ class TrustedActionRouter(_ActionReadRouter):
     def bindings(
         self, *, source: str | None = None, source_id: str | None = None
     ) -> tuple[TrustedToolBinding, ...]:
-        """返回已注册Tool绑定的副本，可按来源种类与来源ID过滤；按(source, source_id, tool)排序。"""
+        """返回已注册Tool绑定的副本，可按来源种类与来源ID过滤；按(source, source_id, tool)排序。
+
+        Args:
+            source: 只返回该来源种类的绑定；None表示不按来源种类过滤。
+            source_id: 只返回该来源ID的绑定；None表示不按来源ID过滤。
+
+        Returns:
+            绑定的深拷贝；没有匹配的绑定时为空元组。
+        """
         selected = (
             definition.binding.model_copy(deep=True)
             for definition in self._definitions.values()
@@ -438,6 +512,15 @@ class TrustedActionRouter(_ActionReadRouter):
         再次调用会补完迁移。同一计划只接受一个决定：重复提交相同的结果、审批人与原因返回当前
         Route，不产生新事件；不同的决定被拒绝。
 
+        流程：
+        1. 经JSON往返重新校验决定，读出Route；计划的策略决定不是“需要审批”时拒绝；
+        2. 读取或写入批准检查点（`_record_approval_checkpoint`）；已有不同决定时拒绝；
+        3. Route已在该决定之后才可能到达的状态（批准后：`ready`及其后续状态；拒绝后：`denied`）
+           时直接返回，不产生新事件；
+        4. Route不在`pending_approval`时以`action_route_conflict`拒绝；
+        5. 把Route迁到`ready`或`denied`（拒绝时错误码`approval_rejected`），事件时间取检查点
+           记录的决定时间。
+
         Args:
             plan_id: 计划ID。
             decision: 审批结果、审批人与原因。
@@ -491,6 +574,15 @@ class TrustedActionRouter(_ActionReadRouter):
         新检查点绑定计划的Execution指纹，时间取`decided_at`，未给出时取当前时间。检查点写在
         Route迁移之前：两步之间崩溃时，以同一决定再次调用`decide`会补完迁移。
 
+        Args:
+            plan_id: 计划ID。
+            current: 当前Route投影，提供Execution Plan指纹。
+            decision: 已校验的审批决定。
+            decided_at: 决定时间；None时新检查点取当前时间，核对已有检查点时不比较时间。
+
+        Returns:
+            已有的或新写入的批准检查点。
+
         Raises:
             KernelError: `approval_conflict`，已有检查点的结果、审批人或原因与`decision`不同，
                 或给出的`decided_at`与记录的时间不同。
@@ -530,6 +622,9 @@ class TrustedActionRouter(_ActionReadRouter):
         `failed`；有副作用记为`unknown`——效果可能已经发生，本方法不重试，之后只能`reconcile`。
         批准后Workspace已变化的计划以`failed`（`execution_plan_stale`）结束，执行器没有被调用。
 
+        Args:
+            plan_id: 计划ID；Route必须处于`ready`。
+
         Returns:
             已归一公开失败码的结论；其`kind`就是Route的新状态。
 
@@ -550,6 +645,12 @@ class TrustedActionRouter(_ActionReadRouter):
         对应终态，仍不能确定（含超时、取消、执行器异常）时回到`unknown`，可在尝试上限内再次对账。
         不支持对账的Tool（`recovery_mode`为`none`）与尝试已用尽的计划直接转`manual_intervention`。
 
+        Args:
+            plan_id: 计划ID；Route必须处于`unknown`。
+
+        Returns:
+            已提交的对账结论；其`kind`就是Route的新状态。
+
         Raises:
             KernelError: `action_route_not_found`；`trusted_tool_not_registered`或
                 `trusted_tool_contract_changed`注册表里已没有计划冻结的绑定；
@@ -563,14 +664,29 @@ class TrustedActionRouter(_ActionReadRouter):
     def recover_interrupted(self) -> tuple[UUID, ...]:
         """把全部遗留执行态收敛为UNKNOWN，不调用Executor。
 
+        宿主冷启动、取得审计库所有权之后调用；详见`operation_router.recover_interrupted_actions`。
+
         Returns:
             本次由`running`或`reconciling`收敛为`unknown`的计划ID。
+
+        Raises:
+            KernelError: 读取或迁移Route失败。
         """
 
         return recover_interrupted_actions(self)
 
     def recover_interrupted_plan(self, plan_id: UUID) -> ActionRouteSnapshot:
-        """把单个遗留执行态收敛为UNKNOWN，不调用Executor；不在执行中的计划原样返回。"""
+        """把单个遗留执行态收敛为UNKNOWN，不调用Executor；不在执行中的计划原样返回。
+
+        Args:
+            plan_id: 计划ID。
+
+        Returns:
+            处理后的Route投影：原为`running`或`reconciling`时状态为`unknown`，否则是原投影。
+
+        Raises:
+            KernelError: `action_route_not_found`；迁移失败时见`interrupt_operation`。
+        """
 
         return recover_interrupted_action(self, plan_id)
 
@@ -588,6 +704,9 @@ class TrustedActionRouter(_ActionReadRouter):
             source_id: 该来源的稳定ID。
             context: 每次规划时调用，返回当时的规划上下文。
 
+        Returns:
+            绑定本Router、固定来源种类与来源ID的端口。
+
         Raises:
             KernelError: `extension_source_invalid`，来源种类不是扩展。
         """
@@ -603,6 +722,21 @@ class TrustedActionRouter(_ActionReadRouter):
         依次核对：审计库与Execution Plan库里的计划相同；注册表里的绑定与计划冻结的相同；
         Workspace（及由受信定义重建的外部根）仍与规划时的快照相同；批准检查点对该计划有效。
         最后用注册的解码器还原持久化的参数。
+
+        本方法不检查Route状态：Route不在`ready`时由随后的Claim以`action_route_conflict`拒绝。
+
+        Args:
+            plan_id: 计划ID。
+
+        Returns:
+            (当前Route投影, 匹配的注册定义, 解码后的参数对象)。
+
+        Raises:
+            KernelError: `action_route_not_found`；`action_plan_mismatch`两库计划不同；
+                `trusted_tool_not_registered`、`trusted_tool_contract_changed`绑定已变；
+                `execution_plan_stale`Workspace自规划以来有变化，其他快照复核错误见
+                `verify_host_workspace_snapshot`；`action_not_approved`批准无效；
+                参数解码失败时见`decode_persisted_action_arguments`。
         """
         current = self._audit.load(plan_id)
         plan = current.plan
@@ -626,7 +760,18 @@ class TrustedActionRouter(_ActionReadRouter):
         return current, definition, arguments
 
     def _matching_definition(self, plan: ActionRoutePlan) -> TrustedActionDefinition:
-        """取计划对应的注册定义，并要求其绑定与计划冻结的完全相同。"""
+        """取计划对应的注册定义，并要求其绑定与计划冻结的完全相同。
+
+        Args:
+            plan: Route计划。
+
+        Returns:
+            绑定与`plan.binding`逐字段相同的注册定义。
+
+        Raises:
+            KernelError: `trusted_tool_not_registered`没有注册；`trusted_tool_contract_changed`
+                注册的绑定任一字段（版本、Schema、风险、恢复方式、执行器身份）与计划不同。
+        """
         definition = self._definition(
             plan.binding.source, plan.binding.source_id, plan.binding.tool
         )
@@ -635,6 +780,19 @@ class TrustedActionRouter(_ActionReadRouter):
         return definition
 
     def _definition(self, source: str, source_id: str, tool: str) -> TrustedActionDefinition:
+        """按(source, source_id, tool)在注册表里查找定义。
+
+        Args:
+            source: 来源种类。
+            source_id: 来源ID。
+            tool: Tool名。
+
+        Returns:
+            注册的定义。
+
+        Raises:
+            KernelError: `trusted_tool_not_registered`，注册表里没有这个键。
+        """
         try:
             return self._definitions[(source, source_id, tool)]
         except KeyError:
@@ -644,7 +802,15 @@ class TrustedActionRouter(_ActionReadRouter):
 
     @staticmethod
     def _validate_outcome_identity(plan: ActionRoutePlan, outcome: ActionExecutionOutcome) -> None:
-        """要求执行器返回的`external_action_id`等于计划里的值。"""
+        """要求执行器返回的`external_action_id`等于计划里的值。
+
+        Args:
+            plan: 正在执行或对账的Route计划。
+            outcome: 执行器返回、已通过合同校验的结论。
+
+        Raises:
+            KernelError: `external_action_identity_mismatch`，两者不同（包括一方为None）。
+        """
         if outcome.external_action_id != plan.external_action_id:
             raise KernelError("external_action_identity_mismatch", "外部Action身份与计划不一致")
 
@@ -666,13 +832,25 @@ class ExtensionActionPort:
         source_id: str,
         context: Callable[[], ActionPlanningContext],
     ) -> None:
+        """保存Router与固定的来源身份；属性名经名称改写为私有，扩展无法直接取用Router。
+
+        Args:
+            router: 签发端口的Router。
+            source: 扩展来源种类，由`TrustedActionRouter.extension_port`校验过。
+            source_id: 扩展来源ID。
+            context: 每次规划时调用，返回当时的规划上下文。
+        """
         self.__router = router
         self.__source = source
         self.__source_id = source_id
         self.__context = context
 
     def bindings(self) -> tuple[TrustedToolBinding, ...]:
-        """返回本来源已注册的Tool绑定。"""
+        """返回本来源已注册的Tool绑定。
+
+        Returns:
+            本来源绑定的深拷贝，按(source, source_id, tool)排序；没有时为空元组。
+        """
         return self.__router.bindings(source=self.__source, source_id=self.__source_id)
 
     def plan(
@@ -688,6 +866,21 @@ class ExtensionActionPort:
         """以本来源的身份规划一次调用；来源种类与来源ID由端口固定，调用方不能指定。
 
         规划上下文取自签发端口时给定的工厂；其余语义与`TrustedActionRouter.plan`相同。
+
+        Args:
+            invocation_id: 调用ID，也是计划ID；同一ID重复规划返回原计划。
+            tool: 本来源内的Tool名。
+            tool_version: 调用方认定的Tool版本，须与注册的绑定相同。
+            tool_fingerprint: 调用方看到的Tool描述指纹，须与注册的绑定相同。
+            arguments: 不可信的调用参数（JSON对象）。
+            idempotency_key: 幂等键；非幂等写与破坏性Tool必须提供，None表示不提供。
+
+        Returns:
+            新建或已存在的Route投影。
+
+        Raises:
+            pydantic.ValidationError: 调用字段不符合`CodingActionInvocation`合同。
+            KernelError: 见`TrustedActionRouter.plan`。
         """
         invocation = CodingActionInvocation(
             invocation_id=invocation_id,
@@ -704,8 +897,15 @@ class ExtensionActionPort:
     async def execute(self, plan_id: UUID) -> ActionExecutionOutcome:
         """执行本来源的一份计划，语义同`TrustedActionRouter.execute`。
 
+        Args:
+            plan_id: 计划ID；计划的来源种类与来源ID必须等于本端口的。
+
+        Returns:
+            执行结论，见`TrustedActionRouter.execute`。
+
         Raises:
-            KernelError: `extension_plan_denied`，计划属于其他来源。
+            KernelError: `extension_plan_denied`，计划属于其他来源；其余见
+                `TrustedActionRouter.execute`。
         """
         current = self.__router.status(plan_id)
         if (
@@ -718,8 +918,15 @@ class ExtensionActionPort:
     async def reconcile(self, plan_id: UUID) -> ActionExecutionOutcome:
         """对账本来源的一份计划，语义同`TrustedActionRouter.reconcile`。
 
+        Args:
+            plan_id: 计划ID；计划的来源种类与来源ID必须等于本端口的。
+
+        Returns:
+            对账结论，见`TrustedActionRouter.reconcile`。
+
         Raises:
-            KernelError: `extension_plan_denied`，计划属于其他来源。
+            KernelError: `extension_plan_denied`，计划属于其他来源；其余见
+                `TrustedActionRouter.reconcile`。
         """
         current = self.__router.status(plan_id)
         if (
@@ -732,8 +939,15 @@ class ExtensionActionPort:
     def status(self, plan_id: UUID) -> ActionRouteSnapshot:
         """读取本来源一份计划的Route投影。
 
+        Args:
+            plan_id: 计划ID。
+
+        Returns:
+            当前Route投影。
+
         Raises:
-            KernelError: `extension_plan_denied`，计划属于其他来源。
+            KernelError: `extension_plan_denied`，计划属于其他来源；`action_route_not_found`计划
+                不存在。
         """
         current = self.__router.status(plan_id)
         if (
@@ -749,6 +963,19 @@ def _validated_definition(definition: TrustedActionDefinition) -> TrustedActionD
 
     要求：绑定能重新通过合同校验；显式Schema与解码器成对出现；输入Schema的摘要等于绑定声明的
     `input_schema_sha256`。
+
+    Args:
+        definition: 宿主提交注册的定义。
+
+    Returns:
+        新的定义对象：绑定是经JSON往返重新校验的副本，显式Schema换成规范JSON副本，
+        其余字段原样保留。
+
+    Raises:
+        pydantic.ValidationError: 绑定不能重新通过合同校验。
+        KernelError: `trusted_tool_decoder_invalid`显式Schema与解码器没有成对提供；
+            `trusted_tool_schema_invalid`显式Schema不是规范JSON对象；
+            `trusted_tool_schema_mismatch`输入Schema的摘要与绑定声明的不同。
     """
     binding = TrustedToolBinding.model_validate_json(definition.binding.model_dump_json())
     if (definition.input_schema is None) != (definition.decode_arguments is None):
