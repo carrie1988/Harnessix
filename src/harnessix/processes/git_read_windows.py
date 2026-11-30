@@ -322,16 +322,7 @@ async def _execute_git(
         pin_windows_git_state(config.state),
         pin_windows_git(config.root, config.executable) as binding,
     ):
-        current = canonical_digest(
-            {
-                "native_binding": binding.fingerprint,
-                "capability": config.capability.digest,
-                "executable": os.path.normcase(str(config.executable)),
-                "state": os.path.normcase(str(config.state)),
-                **_purpose(for_delivery=config.for_delivery, user_config=config.user_config),
-            }
-        )
-        if current != config.fingerprint:
+        if _current_binding_fingerprint(config, binding.fingerprint) != config.fingerprint:
             raise KernelError("process_binding_changed", "Git只读绑定已变化")
         async with WindowsProcessSupervisor(
             config.state / "process-owner", output_redaction=config.output_redaction
@@ -341,12 +332,7 @@ async def _execute_git(
                 for_delivery=config.for_delivery,
                 user_config=config.user_config,
             )
-            spec = build_process_spec(
-                invocation="argv",
-                argv=(str(config.executable), *request.arguments),
-                timeout_seconds=request.timeout_seconds,
-                output_bytes=(9 if config.for_delivery else 8) * MAX_CAPTURE_BYTES,
-            )
+            spec = _git_process_spec(config, request)
             plan = _git_read_plan(config, spec, environment)
             # 与正式备份共用原Plan/Process目录；不能留下只有Lease摘要的孤立事实。
             with SQLiteExecutionPlanStore(config.state / "execution-plans.db") as plans:
@@ -359,14 +345,7 @@ async def _execute_git(
                 environment=environment,
             )
             lease = await handle.wait(cancel)
-            if lease.stop_reason == "cancelled":
-                raise TurnCancelled
-            if lease.stop_reason == "timeout":
-                raise ReadToolError("timeout")
-            if lease.state != "exited" or lease.stop_reason != "exited":
-                raise ReadToolError("io_failed")
-            if lease.returncode != 0:
-                raise ReadToolError("not_found")
+            _require_successful_exit(lease)
             stdout = await handle.output("stdout")
             stderr = await handle.output("stderr")
             assert lease.pid is not None
@@ -392,6 +371,53 @@ async def _execute_git(
             observed = GitBaselineReadResult(result, receipt.raw_stdout, receipt.raw_stderr)
             binding.verify()
             return observed
+
+
+def _current_binding_fingerprint(config: _GitReadConfiguration, native_binding: str) -> str:
+    """按当前固定住的原生句柄重新计算绑定指纹，与构造时记录的`config.fingerprint`比较。
+
+    指纹覆盖原生句柄的指纹、Owner能力摘要、Git可执行文件与状态目录（按Windows规则规范大小写），
+    以及这次读取的用途（是否用于交付、是否读取用户配置）；任一项变化都说明绑定已经不是构造时的那份。
+    """
+    return canonical_digest(
+        {
+            "native_binding": native_binding,
+            "capability": config.capability.digest,
+            "executable": os.path.normcase(str(config.executable)),
+            "state": os.path.normcase(str(config.state)),
+            **_purpose(for_delivery=config.for_delivery, user_config=config.user_config),
+        }
+    )
+
+
+def _git_process_spec(config: _GitReadConfiguration, request: ProcessRequest) -> ProcessSpec:
+    """构造这次Git读取的ProcessSpec：直接以argv运行固定的Git可执行文件，不经过Shell。
+
+    两路输出合计的落盘预算是`MAX_CAPTURE_BYTES`的 8 倍；用于交付时是 9 倍，与POSIX端
+    `tools/git.py`给`HostProcessRuntime`设定的`stop_output_bytes`相同。
+    """
+    return build_process_spec(
+        invocation="argv",
+        argv=(str(config.executable), *request.arguments),
+        timeout_seconds=request.timeout_seconds,
+        output_bytes=(9 if config.for_delivery else 8) * MAX_CAPTURE_BYTES,
+    )
+
+
+def _require_successful_exit(lease: ProcessLease) -> None:
+    """要求Git进程自行退出且退出码为 0，否则把Lease的结局换算成读取错误。
+
+    按以下顺序判断：被取消时抛出`TurnCancelled`；超时时报`timeout`；不是自行退出（Owner终止、
+    启动失败或结局未知）时报`io_failed`；退出码非 0 时报`not_found`。
+    """
+    if lease.stop_reason == "cancelled":
+        raise TurnCancelled
+    if lease.stop_reason == "timeout":
+        raise ReadToolError("timeout")
+    if lease.state != "exited" or lease.stop_reason != "exited":
+        raise ReadToolError("io_failed")
+    if lease.returncode != 0:
+        raise ReadToolError("not_found")
 
 
 def _git_read_plan(
