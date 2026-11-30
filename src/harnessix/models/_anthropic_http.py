@@ -40,7 +40,10 @@ class MessageFrames:
             data: 帧数据，必须是严格JSON对象，且`type`等于事件名。
 
         Raises:
-            InvalidWireData: 帧不符合协议。
+            InvalidWireData: 事件名不在允许集合内、已见到`message_stop`、数据不是对象或`type`与
+                事件名不同，以及`strict_json`拒绝的重复键与非有限数值。
+            ValueError: 数据不是合法JSON（`strict_json`），或事件不符合SDK的流事件类型（pydantic的
+                `ValidationError`）。
         """
         allowed = {
             b"message_start",
