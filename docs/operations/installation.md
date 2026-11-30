@@ -119,8 +119,8 @@ uv sync --locked --extra tui --extra openai
 uv run harnessix code /srv/project --config /srv/harnessix-private/config.json
 ```
 
-基础Wheel不会隐式安装Textual。缺少Extra时`harnessix code`输出稳定`tui_dependency_missing` JSON并退出2，不会
-运行时联网下载。上述命令是源码工作流，不从PyPI安装；独立候选安装必须使用第5节的实际Wheel及原锁哈希。
+Textual是基础依赖，基础Wheel已包含终端界面；`tui`、`openai` Extra与基础依赖中的同名包相同，保留只为兼容旧命令。
+环境里缺少Textual时`harnessix code`输出稳定`tui_dependency_missing` JSON并退出2，不会运行时联网下载。上述命令是源码工作流，不从PyPI安装；独立候选安装必须使用第5节的实际Wheel及原锁哈希。
 
 ### 4.3 安装后验收
 

@@ -19,7 +19,8 @@ def _unset(value: object) -> bool:
     return value is None
 
 
-# 读工具（读文件/搜索）单次时限；未设置沿用5秒。大仓库或与推理、构建共用机器时可放宽。
+# 读工具（读文件/搜索）单次时限，单位为秒；未设置时 Windows 为 30 秒、其他平台为 5 秒（见
+# `read_time_limit.workspace_read_timeout`）。大仓库或与推理、构建共用机器时可放宽。
 WorkspaceReadTimeout = Annotated[int | None, Field(ge=1, le=60, strict=True, exclude_if=_unset)]
 
 # 一次模型请求因网络中断、限流、服务端错误失败后最多自动重试的次数（ADR 0144）。
