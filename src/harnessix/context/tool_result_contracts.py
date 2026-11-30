@@ -83,10 +83,7 @@ class ToolResultViewDecision(ContractModel):
         引用的用途与Artifact不重复，视图不超过上限；inline没有替换且摘要相同；artifact_reference的
         替换正文只含预览、Artifact与省略说明，并与决定的字段一致。
         """
-        purposes = [binding.purpose for binding in self.references]
-        artifact_ids = [binding.artifact.artifact_id for binding in self.references]
-        if len(set(purposes)) != len(purposes) or len(set(artifact_ids)) != len(artifact_ids):
-            raise ValueError("Tool Result Artifact绑定重复")
+        _validate_unique_bindings(self.references)
         if self.view_utf8_bytes > self.limit_utf8_bytes:
             raise ValueError("Tool Result模型视图超过冻结上限")
         if self.strategy == "inline":
@@ -97,41 +94,93 @@ class ToolResultViewDecision(ContractModel):
             ):
                 raise ValueError("Inline Tool Result不得包含替换且摘要必须一致")
             return self
-        bindings = [binding for binding in self.references if binding.purpose == "tool_result"]
-        if (
-            self.source_utf8_bytes <= self.limit_utf8_bytes
-            or len(bindings) != 1
-            or not bindings[0].artifact.complete
-            or not isinstance(self.replacement_output, dict)
-        ):
-            raise ValueError("Artifact Tool Result替换缺少完整引用或未超过上限")
-        preview = self.replacement_output.get("preview")
-        if (
-            set(self.replacement_output) != {"preview", "artifact", "model_view"}
-            or self.replacement_output.get("artifact")
-            != bindings[0].artifact.model_dump(mode="json")
-            or not isinstance(self.replacement_output.get("model_view"), dict)
-        ):
-            raise ValueError("Tool Result替换正文与冻结决定不一致")
-        omission = self.replacement_output["model_view"]
-        assert isinstance(omission, dict)
-        field = omission.get("omitted_field")
-        if (
-            not isinstance(field, str)
-            or field not in {"preview", "matches", "paths"}
-            or (field == "preview" and preview is not None)
-            or (field != "preview" and (not isinstance(preview, dict) or field in preview))
-            or omission
-            != {
-                "spec_version": TOOL_RESULT_OMISSION_VERSION,
-                "reason": "inline_budget_exceeded",
-                "source_utf8_bytes": self.source_utf8_bytes,
-                "source_sha256": self.source_sha256,
-                "omitted_field": field,
-            }
-        ):
-            raise ValueError("Tool Result替换正文与冻结决定不一致")
+        _validate_reference_replacement(self)
         return self
+
+
+def _validate_unique_bindings(references: tuple[ToolResultArtifactBinding, ...]) -> None:
+    """校验同一决定里每种用途、每个Artifact都只绑定一次。
+
+    Args:
+        references: 决定里的Artifact绑定。
+
+    Raises:
+        ValueError: 用途或Artifact重复，消息为“Tool Result Artifact绑定重复”。
+    """
+    purposes = [binding.purpose for binding in references]
+    artifact_ids = [binding.artifact.artifact_id for binding in references]
+    if len(set(purposes)) != len(purposes) or len(set(artifact_ids)) != len(artifact_ids):
+        raise ValueError("Tool Result Artifact绑定重复")
+
+
+def _validate_reference_replacement(decision: ToolResultViewDecision) -> None:
+    """校验`artifact_reference`决定：原正文超过上限，恰有一个完整的`tool_result` Artifact，替换正文
+    恰好由`preview`、`artifact`与`model_view`三项组成，其中`artifact`等于绑定的Artifact，
+    `model_view`是与决定一致的省略说明（`_validate_omission`）。
+
+    Args:
+        decision: 策略为`artifact_reference`的决定。
+
+    Raises:
+        ValueError: 缺少完整引用或原正文没有超过上限，或替换正文与决定不一致。
+    """
+    bindings = [binding for binding in decision.references if binding.purpose == "tool_result"]
+    replacement = decision.replacement_output
+    if (
+        decision.source_utf8_bytes <= decision.limit_utf8_bytes
+        or len(bindings) != 1
+        or not bindings[0].artifact.complete
+        or not isinstance(replacement, dict)
+    ):
+        raise ValueError("Artifact Tool Result替换缺少完整引用或未超过上限")
+    preview = replacement.get("preview")
+    if (
+        set(replacement) != {"preview", "artifact", "model_view"}
+        or replacement.get("artifact") != bindings[0].artifact.model_dump(mode="json")
+        or not isinstance(replacement.get("model_view"), dict)
+    ):
+        raise ValueError("Tool Result替换正文与冻结决定不一致")
+    omission = replacement["model_view"]
+    assert isinstance(omission, dict)
+    _validate_omission(omission, preview, decision)
+
+
+# 替换正文可以省略的输出字段：整段预览，或预览里的匹配列表、路径列表。
+_OMITTABLE_FIELDS = frozenset({"preview", "matches", "paths"})
+
+
+def _validate_omission(
+    omission: dict[str, JsonValue], preview: JsonValue, decision: ToolResultViewDecision
+) -> None:
+    """省略说明必须与决定一致。
+
+    省略字段只能是`_OMITTABLE_FIELDS`之一：省略整段`preview`时替换正文里的预览为None；省略
+    `matches`或`paths`时预览是不含该字段的字典。说明本身逐字等于由决定的来源字节数与摘要构造的说明。
+
+    Args:
+        omission: 替换正文里的`model_view`省略说明。
+        preview: 替换正文里的`preview`值；不存在时为None。
+        decision: 所属的决定，提供来源字节数与摘要。
+
+    Raises:
+        ValueError: 省略说明与决定不一致，消息为“Tool Result替换正文与冻结决定不一致”。
+    """
+    field = omission.get("omitted_field")
+    expected_omission = {
+        "spec_version": TOOL_RESULT_OMISSION_VERSION,
+        "reason": "inline_budget_exceeded",
+        "source_utf8_bytes": decision.source_utf8_bytes,
+        "source_sha256": decision.source_sha256,
+        "omitted_field": field,
+    }
+    if (
+        not isinstance(field, str)
+        or field not in _OMITTABLE_FIELDS
+        or (field == "preview" and preview is not None)
+        or (field != "preview" and (not isinstance(preview, dict) or field in preview))
+        or omission != expected_omission
+    ):
+        raise ValueError("Tool Result替换正文与冻结决定不一致")
 
 
 # 一个模型步骤的模型历史检查v1（v13起）：历史Item数、两种策略的结果数、Artifact引用数、结果原正文与

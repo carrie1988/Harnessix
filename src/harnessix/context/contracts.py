@@ -293,13 +293,7 @@ class ContextInspection(ContractModel):
     @model_validator(mode="after")
     def internally_consistent(self) -> Self:
         """可用预算与限额一致，三部分之和等于总估算且不超过可用预算，片段身份不重复。"""
-        if self.available_input_tokens != self.limits.available_input_tokens:
-            raise ValueError("Context 可用预算与 Limits 不一致")
-        expected = self.history_tokens + self.tool_tokens + self.instruction_tokens
-        if self.estimated_input_tokens != expected:
-            raise ValueError("Context 输入估算分项与总量不一致")
-        if self.estimated_input_tokens > self.available_input_tokens:
-            raise ValueError("Context 检查记录超过可用输入预算")
+        _validate_input_budget(self)
         if len({fragment.fragment_id for fragment in self.fragments}) != len(self.fragments):
             raise ValueError("Context Fragment 决策身份重复")
         return self
@@ -324,39 +318,8 @@ class ContextInspectionV2(ContractModel):
     @model_validator(mode="after")
     def internally_consistent(self) -> Self:
         """v1的规则之外：来源身份不重复，每个片段至多属于一个来源，且与来源文档快照一致。"""
-        if self.available_input_tokens != self.limits.available_input_tokens:
-            raise ValueError("Context 可用预算与 Limits 不一致")
-        expected = self.history_tokens + self.tool_tokens + self.instruction_tokens
-        if self.estimated_input_tokens != expected:
-            raise ValueError("Context 输入估算分项与总量不一致")
-        if self.estimated_input_tokens > self.available_input_tokens:
-            raise ValueError("Context 检查记录超过可用输入预算")
-        decisions = {fragment.fragment_id: fragment for fragment in self.fragments}
-        if len(decisions) != len(self.fragments):
-            raise ValueError("Context Fragment 决策身份重复")
-        if len({source.source_id for source in self.sources}) != len(self.sources):
-            raise ValueError("Context Source 身份重复")
-        source_fragments = [
-            document.fragment_id
-            for source in self.sources
-            for document in source.documents
-            if document.fragment_id is not None
-        ]
-        if len(set(source_fragments)) != len(source_fragments):
-            raise ValueError("Context Fragment 不可属于多个 Source")
-        if not set(source_fragments).issubset(decisions):
-            raise ValueError("Context Source 快照引用了未知 Fragment")
-        for source in self.sources:
-            for document in source.documents:
-                if document.fragment_id is None:
-                    continue
-                decision = decisions[document.fragment_id]
-                if (
-                    decision.kind != source.kind
-                    or decision.source != document.source
-                    or decision.estimated_tokens != max(1, document.utf8_bytes)
-                ):
-                    raise ValueError("Context Source 文档快照与 Fragment 决策不一致")
+        _validate_input_budget(self)
+        _validate_source_fragments(self.fragments, self.sources)
         return self
 
 
@@ -380,39 +343,8 @@ class ContextInspectionV3(ContractModel):
     @model_validator(mode="after")
     def internally_consistent(self) -> Self:
         """v2的规则之外：一致性快照的来源数与Workspace范围必须与各来源一致。"""
-        if self.available_input_tokens != self.limits.available_input_tokens:
-            raise ValueError("Context 可用预算与 Limits 不一致")
-        expected = self.history_tokens + self.tool_tokens + self.instruction_tokens
-        if self.estimated_input_tokens != expected:
-            raise ValueError("Context 输入估算分项与总量不一致")
-        if self.estimated_input_tokens > self.available_input_tokens:
-            raise ValueError("Context 检查记录超过可用输入预算")
-        decisions = {fragment.fragment_id: fragment for fragment in self.fragments}
-        if len(decisions) != len(self.fragments):
-            raise ValueError("Context Fragment 决策身份重复")
-        if len({source.source_id for source in self.sources}) != len(self.sources):
-            raise ValueError("Context Source 身份重复")
-        source_fragments = [
-            document.fragment_id
-            for source in self.sources
-            for document in source.documents
-            if document.fragment_id is not None
-        ]
-        if len(set(source_fragments)) != len(source_fragments):
-            raise ValueError("Context Fragment 不可属于多个 Source")
-        if not set(source_fragments).issubset(decisions):
-            raise ValueError("Context Source 快照引用了未知 Fragment")
-        for source in self.sources:
-            for document in source.documents:
-                if document.fragment_id is None:
-                    continue
-                decision = decisions[document.fragment_id]
-                if (
-                    decision.kind != source.kind
-                    or decision.source != document.source
-                    or decision.estimated_tokens != max(1, document.utf8_bytes)
-                ):
-                    raise ValueError("Context Source 文档快照与 Fragment 决策不一致")
+        _validate_input_budget(self)
+        _validate_source_fragments(self.fragments, self.sources)
         if self.consistency.source_count != len(self.sources):
             raise ValueError("Context 一致性来源数量不匹配")
         if any(
@@ -420,6 +352,87 @@ class ContextInspectionV3(ContractModel):
         ):
             raise ValueError("Context Source Workspace scope不一致")
         return self
+
+
+def _validate_input_budget(
+    inspection: ContextInspection | ContextInspectionV2 | ContextInspectionV3,
+) -> None:
+    """校验检查记录的预算字段：可用预算等于限额里的可用预算；总估算 = 历史 + 工具 + 指令三部分
+    之和，且不超过可用预算。
+
+    Args:
+        inspection: 任一版本的Context检查记录；各估算量的单位是上下文估算器的Token
+            （`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
+
+    Raises:
+        ValueError: 任一项不成立。
+    """
+    if inspection.available_input_tokens != inspection.limits.available_input_tokens:
+        raise ValueError("Context 可用预算与 Limits 不一致")
+    expected = inspection.history_tokens + inspection.tool_tokens + inspection.instruction_tokens
+    if inspection.estimated_input_tokens != expected:
+        raise ValueError("Context 输入估算分项与总量不一致")
+    if inspection.estimated_input_tokens > inspection.available_input_tokens:
+        raise ValueError("Context 检查记录超过可用输入预算")
+
+
+def _validate_source_fragments(
+    fragments: tuple[ContextFragmentDecision, ...], sources: tuple[ContextSourceSnapshot, ...]
+) -> None:
+    """来源快照与片段决定一致（v2与v3共用）。
+
+    依次要求：片段决定的ID不重复；来源ID不重复；每个片段至多属于一个来源的文档；来源文档引用的片段
+    都有决定；每个被引用片段与文档快照一致（`_validate_document_decisions`）。
+
+    Args:
+        fragments: 检查记录里的片段决定。
+        sources: 检查记录里的来源快照；文档的`fragment_id`为None表示该文档没有生成片段。
+
+    Raises:
+        ValueError: 任一项不成立。
+    """
+    decisions = {fragment.fragment_id: fragment for fragment in fragments}
+    if len(decisions) != len(fragments):
+        raise ValueError("Context Fragment 决策身份重复")
+    if len({source.source_id for source in sources}) != len(sources):
+        raise ValueError("Context Source 身份重复")
+    source_fragments = [
+        document.fragment_id
+        for source in sources
+        for document in source.documents
+        if document.fragment_id is not None
+    ]
+    if len(set(source_fragments)) != len(source_fragments):
+        raise ValueError("Context Fragment 不可属于多个 Source")
+    if not set(source_fragments).issubset(decisions):
+        raise ValueError("Context Source 快照引用了未知 Fragment")
+    _validate_document_decisions(sources, decisions)
+
+
+def _validate_document_decisions(
+    sources: tuple[ContextSourceSnapshot, ...], decisions: dict[str, ContextFragmentDecision]
+) -> None:
+    """校验每个被来源文档引用的片段：种类等于来源种类，来源路径等于文档路径，估算量等于
+    max(1, 文档的UTF-8字节数)。
+
+    Args:
+        sources: 检查记录里的来源快照。
+        decisions: 按片段ID索引的片段决定；调用方已保证被引用的片段都在其中。
+
+    Raises:
+        ValueError: 任一被引用片段与文档快照不一致。
+    """
+    for source in sources:
+        for document in source.documents:
+            if document.fragment_id is None:
+                continue
+            decision = decisions[document.fragment_id]
+            if (
+                decision.kind != source.kind
+                or decision.source != document.source
+                or decision.estimated_tokens != max(1, document.utf8_bytes)
+            ):
+                raise ValueError("Context Source 文档快照与 Fragment 决策不一致")
 
 
 # 按spec_version区分的三版检查记录。

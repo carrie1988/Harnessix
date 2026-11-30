@@ -94,10 +94,6 @@
       "max_lines": 40,
       "max_decision_complexity": 24
     },
-    "harnessix.context.contracts:ContextInspectionV3.internally_consistent": {
-      "max_lines": 41,
-      "max_decision_complexity": 22
-    },
     "harnessix.context.engine:ContextEngine": {
       "max_lines": 133,
       "max_decision_complexity": 0
@@ -121,10 +117,6 @@
     "harnessix.context.sources:SourcedContextEngine": {
       "max_lines": 102,
       "max_decision_complexity": 0
-    },
-    "harnessix.context.tool_result_contracts:ToolResultViewDecision.strategy_is_consistent": {
-      "max_lines": 50,
-      "max_decision_complexity": 27
     },
     "harnessix.delivery.filesystem:WorkspaceTransactionRuntime": {
       "max_lines": 118,
