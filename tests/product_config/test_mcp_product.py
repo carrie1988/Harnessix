@@ -64,6 +64,18 @@ def test_config_accepts_the_common_format_and_isolates_bad_entries(tmp_path: Pat
     assert load_mcp_config(tmp_path / "dup.json").file_problem == "mcp_config_invalid_json"
 
 
+def test_an_unreadable_config_is_not_reported_as_invalid_json(tmp_path: Path) -> None:
+    # 0.10.0b63及以前：读不了mcp.json（没有读权限、路径是目录）也报“不是合法JSON”。
+    folder = tmp_path / "folder.json"
+    folder.mkdir()
+    assert load_mcp_config(folder).file_problem == "mcp_config_unreadable"
+    if os.name == "posix" and os.geteuid() != 0:
+        locked = tmp_path / "locked.json"
+        locked.write_text('{"mcpServers": {}}')
+        locked.chmod(0)
+        assert load_mcp_config(locked).file_problem == "mcp_config_unreadable"
+
+
 def test_env_references_are_expanded_at_launch_and_kept_out_of_the_fingerprint(
     tmp_path: Path,
 ) -> None:

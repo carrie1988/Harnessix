@@ -67,10 +67,15 @@ def load_mcp_config(path: Path) -> McpConfigReport:
     try:
         if path.stat().st_size > _MAX_CONFIG_BYTES:
             return McpConfigReport((), (), "mcp_config_too_large")
-        document = json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
+        body = path.read_bytes()
     except FileNotFoundError:
         return McpConfigReport((), ())
-    except (OSError, ValueError):
+    except OSError:
+        # 没有读权限、路径是目录等：内容本身没有问题，不能报成“不是合法JSON”。
+        return McpConfigReport((), (), "mcp_config_unreadable")
+    try:
+        document = json.loads(body, object_pairs_hook=_unique_object)
+    except ValueError:
         return McpConfigReport((), (), "mcp_config_invalid_json")
     servers = document.get("mcpServers") if isinstance(document, dict) else None
     if not isinstance(servers, dict):

@@ -371,6 +371,8 @@ supersedes: []
 
 - `harnessix mcp list|trust|untrust`由[`mcp_cli.py`](../../src/harnessix/product_ui/mcp_cli.py)解析参数，状态来自`product_config/mcp_status.py`，读取`~/.harnessix/mcp.json`，不读写状态库：
   - `list`逐个列出Server的状态（已信任、未信任、定义已变化、不可用）、解析后的命令和参数；配置文件本身无效时写到stderr并返回2。
+    读不了文件（没有读权限、路径是目录）时报`mcp_config_unreadable`“mcp.json 无法读取”，只有内容解析失败才报“不是合法 JSON”
+    （0.10.0b64起；此前两者都报后者）。
   - `trust <id>`先打印命令、参数和所需环境变量的名称（不打印值），说明它以用户权限在本机运行，再把定义指纹写入`~/.harnessix/mcp-trust.json`；定义或命令文件变化后需要重新信任。
   - `untrust <id>`删除该Server的信任记录。
 - `code doctor`文本在检查结果之后追加MCP小节（`mcp_doctor_lines`），没有配置时不输出；JSON报告不变。
