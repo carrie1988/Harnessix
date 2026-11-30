@@ -351,7 +351,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.skills.runtime:SkillRegistry": {
-      "max_lines": 485,
+      "max_lines": 439,
       "max_decision_complexity": 0
     },
     "harnessix.skills.store:SQLiteSkillStore": {
