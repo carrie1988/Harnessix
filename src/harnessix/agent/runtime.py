@@ -176,9 +176,7 @@ RETRY_INSTRUCTIONS = (
 ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
 
 
-def _require_same_fork(
-    existing: Thread, source: Thread, snapshot: ThreadForkSnapshotV2
-) -> None:
+def _require_same_fork(existing: Thread, source: Thread, snapshot: ThreadForkSnapshotV2) -> None:
     """核对已存在的子Thread来自同一来源历史：Workspace相同，冻结的快照也相同。
 
     Args:
