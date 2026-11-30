@@ -79,14 +79,14 @@ class _ReconstructedReview:
 
     Attributes:
         entry_count: 已接受的`entry`记录数，即文件数。
-        text_utf8_bytes: 已重建原文的UTF-8字节数。
+        size: 已重建原文的UTF-8字节数。
         text_chunks: 按顺序排列的原文片段。
         text_sha256: 已重建原文的SHA-256摘要对象（`hashlib`对象，取十六进制值时调用`hexdigest`）。
     """
 
     def __init__(self) -> None:
         self.entry_count = 0
-        self.text_utf8_bytes = 0
+        self.size = 0
         self.text_chunks: list[str] = []
         self.text_sha256 = hashlib.sha256()
 
@@ -118,8 +118,8 @@ class _ReconstructedReview:
         """
         text = _read_text_chunk(record, expected_sequence=len(self.text_chunks))
         encoded = text.encode("utf-8", "strict")
-        self.text_utf8_bytes += len(encoded)
-        if self.text_utf8_bytes > MAX_ARTIFACT_BYTES:
+        self.size += len(encoded)
+        if self.size > MAX_ARTIFACT_BYTES:
             raise ValueError("完整审阅正文超限")
         self.text_chunks.append(text)
         self.text_sha256.update(encoded)
@@ -141,7 +141,7 @@ def _check_complete_summary(summary: dict[str, object], review: _ReconstructedRe
     )
     is_text_consistent = (
         type(summary.get("diff_utf8_bytes")) is int
-        and review.text_utf8_bytes == summary["diff_utf8_bytes"]
+        and review.size == summary["diff_utf8_bytes"]
         and review.text_sha256.hexdigest() == summary.get("diff_sha256")
     )
     is_complete = summary.get("complete") is True

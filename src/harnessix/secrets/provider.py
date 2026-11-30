@@ -91,17 +91,11 @@ class EnvironmentSecretProvider:
         """
         self._environment = os.environ if environment is None else environment
         self._sources = {source.name: source for source in sources}
+        has_duplicate_names = len(self._sources) != len(sources)
         if (
             not self._sources
-            or len(self._sources) != len(sources)
-            or any(
-                re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", source.name) is None
-                or not source.version.strip()
-                or len(source.version) > 128
-                or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", source.environment_variable)
-                is None
-                for source in sources
-            )
+            or has_duplicate_names
+            or any(not _is_valid_source(source) for source in sources)
         ):
             raise KernelError("secret_provider_invalid", "Secret Provider配置无效")
 
@@ -228,17 +222,13 @@ def resolve_secret_environment(
     total = 0
     try:
         for binding in bindings:
+            # Windows的环境变量名不区分大小写，`PATH`与`Path`是同一个注入目标。
             target_key = binding.target.casefold() if platform == "windows" else binding.target
             if target_key in comparison_targets:
                 raise KernelError("secret_target_conflict", "Secret注入目标重复")
             comparison_targets.add(target_key)
             material = provider.resolve(binding.name)
-            if material.name != binding.name:
-                material.clear()
-                raise KernelError("secret_provider_invalid", "Secret Provider返回错误引用")
-            if material.version != binding.version:
-                material.clear()
-                raise KernelError("secret_version_changed", "Secret版本已经变化")
+            _require_bound_material(material, binding)
             total += len(material.value)
             if total > MAX_SECRET_BYTES:
                 material.clear()
@@ -249,3 +239,32 @@ def resolve_secret_environment(
         for material in values.values():
             material.clear()
         raise
+
+
+def _is_valid_source(source: EnvironmentSecretSource) -> bool:
+    """判断一条来源配置的形状是否合法。
+
+    名称以字母开头、最多128个字符（字母、数字、`_`、`.`、`-`）；版本去掉空白后不为空且最多
+    128个字符；环境变量名以字母或`_`开头、最多128个字符（字母、数字、`_`）。
+    """
+    return (
+        re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,127}", source.name) is not None
+        and bool(source.version.strip())
+        and len(source.version) <= 128
+        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", source.environment_variable) is not None
+    )
+
+
+def _require_bound_material(material: SecretMaterial, binding: SecretVersionBinding) -> None:
+    """要求Provider给出的材料正是计划绑定的名称与版本；不符时先清零材料再抛出。
+
+    Raises:
+        KernelError: `secret_provider_invalid`（名称不符）、`secret_version_changed`（版本不符，
+            不拿新版本的值顶替批准时的版本）。
+    """
+    if material.name != binding.name:
+        material.clear()
+        raise KernelError("secret_provider_invalid", "Secret Provider返回错误引用")
+    if material.version != binding.version:
+        material.clear()
+        raise KernelError("secret_version_changed", "Secret版本已经变化")

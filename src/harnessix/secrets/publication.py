@@ -18,7 +18,7 @@ import json
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol, Self
+from typing import Protocol, Self, TypeGuard
 from uuid import UUID, uuid4
 
 from pydantic import JsonValue
@@ -68,24 +68,36 @@ def _capture_material(
     raw = None
     try:
         raw = provider.resolve(binding.name)
-        if (
-            type(raw) is not SecretMaterial
-            or (raw.name, raw.version) != (binding.name, binding.version)
-            or type(raw.value) is not bytearray
-            or not 4 <= len(raw.value) <= remaining
-            or b"\0" in raw.value
-        ):
+        if not _is_expected_material(raw, binding, remaining):
             raise _unavailable()
         return SecretMaterial(raw.name, raw.version, bytearray(raw.value))
     except Exception:
         raise _unavailable() from None
     finally:
+        # 成功与失败都清零Provider交出的那份；类型不对或值超过`MAX_SECRET_BYTES`字节的对象不去改写。
         if (
             type(raw) is SecretMaterial
             and type(raw.value) is bytearray
             and len(raw.value) <= MAX_SECRET_BYTES
         ):
             raw.clear()
+
+
+def _is_expected_material(
+    raw: object, binding: SecretVersionReference, remaining: int
+) -> TypeGuard[SecretMaterial]:
+    """判断Provider交出的对象是否是登记的那份材料，并且形状可以接收。
+
+    要求：类型确是`SecretMaterial`；名称与版本等于绑定；值确是`bytearray`，长度在 4 到
+    `remaining`字节之间，且不含NUL字节。
+    """
+    return (
+        type(raw) is SecretMaterial
+        and (raw.name, raw.version) == (binding.name, binding.version)
+        and type(raw.value) is bytearray
+        and 4 <= len(raw.value) <= remaining
+        and b"\0" not in raw.value
+    )
 
 
 # 一次检查的资源上限：累计扫描的UTF-8字节数、JSON节点数、嵌套深度，以及模式比较的总工作量
@@ -169,7 +181,7 @@ class _ScanBudget:
         self.checkpoint()
 
 
-def _scan_native(
+def _scan_json_tree(
     value: JsonValue,
     patterns: tuple[bytes, ...],
     checkpoint: Callable[[], None],
@@ -180,38 +192,70 @@ def _scan_native(
 
     先逐个检查键与标量（数字、布尔和null按其JSON文本检查），再把整棵树按规范JSON序列化后
     整体检查一遍。只接受原生JSON类型，其余以`trusted_action_output_mismatch`拒绝。
+
+    遍历用显式栈：每弹出一个节点先计入预算（节点数与深度），容器把子节点压栈，键与标量按文本
+    查找全部模式。任一受保护值出现时抛出`trusted_action_secret_leak`；超过任何资源上限时抛出
+    `trusted_action_output_limit`，不做部分检查。
+
+    Args:
+        value: 待公开的JSON值。
+        patterns: 由受保护Secret派生的字节模式。
+        checkpoint: 取消或期限检查点；它抛出的异常原样传播。
+        budget: 与调用方共用的资源计数器；None时新建一个，使用默认节点上限。
     """
     budget = budget or _ScanBudget(checkpoint)
     stack: list[tuple[object, int]] = [(value, 1)]
     while stack:
         node, depth = stack.pop()
         budget.step(depth)
-        if type(node) is str:
-            budget.scan(node, patterns)
-        elif type(node) is dict:
-            if budget.nodes + len(stack) + len(node) * 2 > budget.node_limit:
-                budget.reject()
-            for key, child in node.items():
-                if type(key) is not str:
-                    raise KernelError("trusted_action_output_mismatch", "公开结果类型无效")
-                stack.extend(((key, depth + 1), (child, depth + 1)))
-        elif type(node) is list:
-            if budget.nodes + len(stack) + len(node) > budget.node_limit:
-                budget.reject()
-            stack.extend((child, depth + 1) for child in node)
-        elif node is None or type(node) is bool:
-            budget.scan(json.dumps(node), patterns)
-        elif type(node) is int and node.bit_length() <= 128:
-            budget.scan(str(node), patterns)
-        elif type(node) is float and math.isfinite(node):
-            budget.scan(json.dumps(node, allow_nan=False), patterns)
+        if type(node) is dict or type(node) is list:
+            _push_children(stack, node, depth, budget)
         else:
-            raise KernelError("trusted_action_output_mismatch", "公开结果类型无效")
+            budget.scan(_scalar_text(node), patterns)
     checkpoint()
     # 树已被原生预算验证；规范JSON再检查结构边界，避免数字或整段JSON凭据旁路。
     serialized = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     budget.scan(serialized, patterns, account_size=False)
     checkpoint()
+
+
+def _push_children(
+    stack: list[tuple[object, int]], node: object, depth: int, budget: _ScanBudget
+) -> None:
+    """把对象或数组的子节点压栈，压栈前先确认已访问与待访问的节点总数不超过上限。
+
+    对象的每个成员压入两个节点：键与值，键也要扫描。对象的键不是字符串时以
+    `trusted_action_output_mismatch`拒绝。
+    """
+    if type(node) is dict:
+        if budget.nodes + len(stack) + len(node) * 2 > budget.node_limit:
+            budget.reject()
+        for key, child in node.items():
+            if type(key) is not str:
+                raise KernelError("trusted_action_output_mismatch", "公开结果类型无效")
+            stack.extend(((key, depth + 1), (child, depth + 1)))
+    elif type(node) is list:
+        if budget.nodes + len(stack) + len(node) > budget.node_limit:
+            budget.reject()
+        stack.extend((child, depth + 1) for child in node)
+
+
+def _scalar_text(node: object) -> str:
+    """返回标量被扫描的文本：字符串原样，null、布尔与浮点数用JSON文本，整数用十进制文本。
+
+    Raises:
+        KernelError: `trusted_action_output_mismatch`；不是原生JSON标量，整数超过128位，
+            或浮点数不是有限值。
+    """
+    if type(node) is str:
+        return node
+    if node is None or type(node) is bool:
+        return json.dumps(node)
+    if type(node) is int and node.bit_length() <= 128:
+        return str(node)
+    if type(node) is float and math.isfinite(node):
+        return json.dumps(node, allow_nan=False)
+    raise KernelError("trusted_action_output_mismatch", "公开结果类型无效")
 
 
 def _unique_object(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
@@ -241,7 +285,7 @@ def _scan_jsonl(
         for line in text.splitlines():
             checkpoint()
             value = json.loads(line, object_pairs_hook=_unique_object)
-            _scan_native(value, patterns, checkpoint, budget=budget)
+            _scan_json_tree(value, patterns, checkpoint, budget=budget)
     except (ValueError, UnicodeError, RecursionError):
         raise KernelError("trusted_action_output_mismatch", "公开结果类型无效") from None
     checkpoint()
@@ -378,7 +422,7 @@ class SecretPublicationScope:
     ) -> None:
         """扫描原生树与规范JSON；不执行用户钩子或替换正文，所有模式共用工作预算。"""
         self.require(bindings)
-        _scan_native(value, self._patterns, checkpoint)
+        _scan_json_tree(value, self._patterns, checkpoint)
 
     def assert_public_json(self, value: JsonValue, *, checkpoint: Callable[[], None]) -> None:
         """保护宿主登记的全部值，不增加执行计划的Secret注入权限。"""
@@ -389,7 +433,7 @@ class SecretPublicationScope:
         深度、工作量与全部模式检查不变。"""
         self.require(())
         budget = _ScanBudget(checkpoint, max_nodes=MAX_SCAN_BYTES)
-        _scan_native(value, self._patterns, checkpoint, budget=budget)
+        _scan_json_tree(value, self._patterns, checkpoint, budget=budget)
 
     def assert_public_jsonl(self, body: bytes, *, checkpoint: Callable[[], None]) -> None:
         """检查全部原始JSONL与解码键值；仅预览不能授权Artifact全文。"""
