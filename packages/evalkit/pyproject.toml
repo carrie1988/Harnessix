@@ -1,18 +1,34 @@
+# 系统无关的评测平台核心evalkit的打包配置（ADR 0120 决策1）。
+# 它是独立的发行包，不进入产品wheel、uv.lock与SBOM：仓库测试经根目录pyproject.toml里pytest的
+# `pythonpath`直接从`packages/evalkit/src`导入；评测环境与其他被测系统单独安装本包，
+# 或把`packages/evalkit/src`加入`PYTHONPATH`。
+
+# 发行元数据。
 [project]
+# 发行名；导入名是`evalkit`（见下方wheel配置）。
 name = "harnessix-evalkit"
+# evalkit自己的版本号，与产品Harnessix的版本号无关。
 version = "0.1.0"
 description = "系统无关的智能体评测证据合同、判分汇总与Langfuse投影"
+# 源码使用Python 3.12的泛型函数语法（`files.read_model[T: BaseModel]`），因此最低为3.12。
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
 authors = [{ name = "Zhang Jinhui" }]
+# 只依赖这两个包，不依赖`harnessix`（治理测试`tests/governance/test_evalkit_boundary.py`强制）。
+# 版本范围与产品包根目录pyproject.toml中的约束相同。
 dependencies = [
+    # Langfuse发送与读回的HTTP客户端（`evalkit.langfuse.transport`、`readback`）。
     "httpx>=0.28,<1",
+    # 全部证据合同（`evalkit.contracts`、`evalkit.steps`、`evalkit.langfuse.contracts`、
+    # `evalkit.grading`中的合同类）的校验与JSON序列化。
     "pydantic>=2.11,<3",
 ]
 
+# 构建后端：用hatchling构建wheel与sdist。
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# wheel只打包`src/evalkit`目录（含`py.typed`类型标记），安装后的顶层包是`evalkit`。
 [tool.hatch.build.targets.wheel]
 packages = ["src/evalkit"]
