@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 45
+version: 46
 code_revision: a69806a85ee6b3028415830f1e3aee2ab1868bc4
 owners:
   - core
@@ -23,6 +23,7 @@ related_adrs:
   - docs/adr/0069-unified-coding-action-risk-route.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
   - docs/adr/0168-host-overhead-per-model-step.md
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
 related_tests:
   - tests/processes/test_owner_standby.py
   - tests/processes/test_diagnostic_preview.py
@@ -53,6 +54,15 @@ supersedes: []
 ---
 
 # Harnessix Code Process Runtime模块设计
+
+## 当前增量：旧Process审批链与`process_output`正文的合同删除（ADR 0200）
+
+- 删除`bridge_contracts.py`（`AgentProcessCallPlan`、`PROCESS_AGENT_FRONTENDS`与身份派生函数）、
+  `test_contracts.py`（`RunTestsInput`）与`output_artifact.py`（`process-output/v1`文档与解析器）。它们只为
+  Session历史里0.5时期的Process审批与`process_output`正文保留；Thread模型里的`ProcessApprovalRequestContent`、
+  `ProcessActionEffect`与Artifact的`process_output`读取分支同时删除，含它们的会话由启动前的旧数据检查拒绝。
+- 随之删除三个Schema：`agent-process-call-plan-v1`、`process-output-document-v1`、`process-output-record-v1`。
+  当前Process输出的归档（`trusted-process-output/v1`）与公开摘要（v4）不变。
 
 ## 当前增量：公开输出只有v4（ADR 0200）
 
@@ -271,7 +281,7 @@ R4仍须原期限只读重开及默认完整写链验收。
 > **0.9.1f3收敛说明：** 旧`ProcessActionExecutor`、`ProcessAgentBridge`、`RunTestsAgentBridge`和
 > Process Artifact发布器已物理删除；第10～12节、22.3、32.3和35.4只保留删除前设计的历史解释，不是当前调用链。
 > 新运行统一经Trusted Action、Execution Plan、Process Supervisor/Owner执行。旧Session中的Process事件和旧Artifact
-> 仍可只读解码，但审批、恢复和重放均被拒绝。
+> 不再读取（ADR 0200），由启动前的旧数据检查拒绝。
 
 ## 1. 模块摘要
 
@@ -279,7 +289,7 @@ R4仍须原期限只读重开及默认完整写链验收。
 |---|---|
 | 源码包 | [`src/harnessix/processes/`](../../src/harnessix/processes/) |
 | 当前职责 | 定义固定Host Process工具与受监督进程合同，完成POSIX/Windows进程树所有权、pipe/PTY、stdin、输出脱敏与持久化、Lease/CAS、取消/超时/关闭及重启后保守恢复；向产品Action恢复扫描提供只读Active Lease清单 |
-| 兼容职责 | 保留旧Process Session事件、Action状态枚举和旧Process Output Artifact的只读解码；不保留旧执行、审批或发布能力 |
+| 兼容职责 | 无：旧Process Session事件、Action状态枚举与旧Process Output Artifact的读取已删除（ADR 0200） |
 | 非职责 | 不决定模型是否应运行命令，不替代Execution Plan审批，不提供OS文件/网络隔离，不拥有Action Journal或Session Store，不把进程退出码解释为测试/业务成功 |
 | 上游调用者 | Trusted Action/Sandbox、Product Config固定Process与Eval Action、只读Git工具 |
 | 下游依赖 | `execution`授权计划、`workspace`快照、`secrets`解析/脱敏、SQLite Lease Store、POSIX进程组、Windows Job Object/ConPTY |
@@ -320,7 +330,7 @@ Coding Agent执行命令具有比普通函数调用更复杂的生命周期：
 7. **有界I/O**：stdin单帧、累计输入、输出持久前缀、控制帧和终端尺寸均有显式上限；
 8. **Secret零持久明文**：Secret只经内存启动帧注入，输出先流式脱敏再计量、摘要和写盘；
 9. **真实终态**：退出、启动失败、清理失败和未知效果分开，非零returncode不等于运行时失败；
-10. **兼容历史数据**：0.5 Process Session事件和Artifact保持可读，但不再批准、恢复或执行；
+10. **不读取旧数据**：0.5 Process Session事件和Artifact由启动前的旧数据检查拒绝（ADR 0200），不批准、恢复或执行；
 11. **跨平台合同一致**：macOS/Linux和Windows共享Spec/Lease语义，平台差异由Capability与Owner实现显式表达。
 
 ### 3.2 明确非目标
@@ -338,7 +348,7 @@ Coding Agent执行命令具有比普通函数调用更复杂的生命周期：
 
 ## 4. 当前执行链与历史兼容边界
 
-模块中存在固定Host Runtime与Supervised Runtime两层执行能力；旧Agent/Action Saga只剩事件与Artifact读取合同：
+模块中存在固定Host Runtime与Supervised Runtime两层执行能力；旧Agent/Action Saga已删除，它的事件与Artifact读取合同也随ADR 0200删除：
 
 ```mermaid
 flowchart TB
@@ -460,12 +470,12 @@ flowchart LR
 | 2 | [`capture.py`](../../src/harnessix/processes/capture.py) | `CaptureProtocol` | 理解旧双流有界内存捕获 |
 | 3 | [`runtime.py`](../../src/harnessix/processes/runtime.py) | `HostProcessRuntime` | 理解固定程序、环境、取消和组回收 |
 | 4 | [`action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/action_executor.py) | `ProcessActionExecutor`、`process_action_tool` | 理解Action Journal准入和UNKNOWN |
-| 5 | [`bridge_contracts.py`](../../src/harnessix/processes/bridge_contracts.py) | `AgentProcessCallPlan` | 理解Thread/Turn/Call到Action的稳定身份 |
+| 5 | [`bridge_contracts.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/bridge_contracts.py) | `AgentProcessCallPlan` | 理解Thread/Turn/Call到Action的稳定身份 |
 | 6 | [`agent_bridge.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/agent_bridge.py) | `prepare_process_action`、`process_snapshot_matches` | 理解确定性Action构造与跨库核对 |
 | 7 | [`session_projection.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/session_projection.py) | `process_approval_request`、`process_action_state` | 理解Action事实到Session的只读投影 |
 | 8 | [`agent_runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/agent_runtime.py) | `ProcessAgentBridge` | 理解prepare/decide/sync/observe Saga |
-| 9 | [`output_artifact.py`](../../src/harnessix/processes/output_artifact.py) | `ProcessOutputDocument` | 理解旧ProcessResult的二进制安全Artifact |
-| 10 | [`test_contracts.py`](../../src/harnessix/processes/test_contracts.py)、[`test_profiles.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/test_profiles.py) | `TestProfile`、`RunTestsAgentBridge` | 理解模型仅选Profile的测试入口 |
+| 9 | [`output_artifact.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/output_artifact.py) | `ProcessOutputDocument` | 理解旧ProcessResult的二进制安全Artifact |
+| 10 | [`test_contracts.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/test_contracts.py)、[`test_profiles.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/test_profiles.py) | `TestProfile`、`RunTestsAgentBridge` | 理解模型仅选Profile的测试入口 |
 
 ## 7. 公共合同与Schema
 
@@ -477,8 +487,6 @@ flowchart LR
 | `ProcessLimits` | 结构v1 | [`process-limits-v1`](../../spec/process-limits-v1.schema.json) | 捕获、输出停止、TERM宽限和pipe排水预算 |
 | `ProcessStream` | 结构v1 | [`process-stream-v1`](../../spec/process-stream-v1.schema.json) | Base64捕获前缀、观察摘要、截断与EOF |
 | `ProcessResult` | `host-process-result/v1` | [`process-result-v1`](../../spec/process-result-v1.schema.json) | PID、returncode、停止/终止事实和双流 |
-| `AgentProcessCallPlan` | `agent-host-process/v1` | [`agent-process-call-plan-v1`](../../spec/agent-process-call-plan-v1.schema.json) | Agent调用、Action、主体和批准的稳定跨库身份 |
-| `ProcessOutputDocument` | `process-output/v1`摘要+chunk | [`process-output-document-v1`](../../spec/process-output-document-v1.schema.json) | 旧Action结果捕获前缀的规范JSONL Artifact |
 
 ### 7.2 0.7 Supervised合同
 
@@ -626,7 +634,7 @@ Session中的`ProcessApprovalRequestContent`只是用于UI、Replay和Turn状态
 
 ### 11.2 稳定身份
 
-[`AgentProcessCallPlan`](../../src/harnessix/processes/bridge_contracts.py)绑定：
+[`AgentProcessCallPlan`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/bridge_contracts.py)（ADR 0200删除）绑定：
 
 - Thread、Turn、Call和绝对Workspace；
 - Agent ToolCall fingerprint与稳定request ID；
@@ -712,7 +720,7 @@ flowchart LR
     Judge -->|效果不确定| Unknown[unknown，不伪装测试失败]
 ```
 
-这是0.5兼容链里面向模型的命令入口，以宿主权限运行，不能替代Container Sandbox。Bridge、`TestProfile`与`TestProfiles`均已删除，后来接替它的Eval专用Trusted Action组合也随历史任务Campaign删除（ADR 0196）。源码里只保留[`RunTestsInput`](../../src/harnessix/processes/test_contracts.py)，用于校验Session历史中已有的`run_tests`审批记录。
+这是0.5兼容链里面向模型的命令入口，以宿主权限运行，不能替代Container Sandbox。Bridge、`TestProfile`与`TestProfiles`均已删除，后来接替它的Eval专用Trusted Action组合也随历史任务Campaign删除（ADR 0196）。只为校验Session历史里`run_tests`审批记录而保留的[`RunTestsInput`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/test_contracts.py)也随ADR 0200删除。
 
 ## 13. `ProcessSpec`设计
 
@@ -1110,7 +1118,10 @@ stdout/stderr共享`ProcessSpec.output_bytes`。超过预算会请求停止进�
 POSIX和Windows PTY都投影为组合stdout流；stderr记录为空且`eof=True`。终端本身已合并输出，调用方不能再把
 stderr空值解释为目标没有写标准错误。
 
-### 22.3 0.5 Process Output Artifact（只读历史合同）
+### 22.3 0.5 Process Output Artifact（历史，ADR 0200删除）
+
+文档合同与解析器（[`output_artifact.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/output_artifact.py)）及Artifact的`process_output`读取分支
+已删除，含这类正文的会话由启动前的旧数据检查拒绝。以下是当时的设计。
 
 兼容链的`ProcessResult`在Action Journal中保存每流最多1 MiB Base64前缀。`ProcessOutputDocument`把它转换为：
 
@@ -1617,7 +1628,7 @@ function agent_observe(plan):
 | Action审批与执行一次 | [`action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/action_executor.py) | `ProcessActionExecutor` | [`test_action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_action_executor.py) | `test_persistent_approval_executes_once_and_records_binary_result` |
 | 非零退出是结果 | [`action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/action_executor.py) | `execute` | [`test_action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_action_executor.py) | `test_command_exit_is_result_not_action_transport_failure` |
 | 兼容硬退出UNKNOWN不重放 | [`action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/action_executor.py) | `reconcile` | [`test_action_crash_boundary.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_action_crash_boundary.py) | `test_hard_exit_recovers_unknown_without_pid_kill_or_replay` |
-| 稳定Agent/Action身份 | [`bridge_contracts.py`](../../src/harnessix/processes/bridge_contracts.py)、[`agent_bridge.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/agent_bridge.py) | `AgentProcessCallPlan`、`prepare_process_action` | [`test_agent_bridge_contracts.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_agent_bridge_contracts.py) | `test_prepare_is_deterministic_and_binds_complete_action_identity`、`test_action_identity_changes_with_authority_or_intent` |
+| 稳定Agent/Action身份 | [`bridge_contracts.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/bridge_contracts.py)、[`agent_bridge.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/agent_bridge.py) | `AgentProcessCallPlan`、`prepare_process_action` | [`test_agent_bridge_contracts.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_agent_bridge_contracts.py) | `test_prepare_is_deterministic_and_binds_complete_action_identity`、`test_action_identity_changes_with_authority_or_intent` |
 | Action事实唯一投影 | [`agent_bridge.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/agent_bridge.py)、[`session_projection.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/session_projection.py) | `process_snapshot_matches`、`process_action_state` | [`test_agent_bridge_contracts.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_agent_bridge_contracts.py) | `test_journal_snapshot_is_the_only_matching_action_fact` |
 | `run_tests` Profile限制 | [`test_profiles.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/test_profiles.py) | `RunTestsAgentBridge` | [`test_test_profiles.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_test_profiles.py) | `test_run_tests_only_exposes_profile_and_reports_test_failure`、`test_run_tests_rejects_unknown_profile_and_model_arguments` |
 | ProcessSpec/Lease合同 | [`supervision_contracts.py`](../../src/harnessix/processes/supervision_contracts.py) | `ProcessSpec`、`ProcessLease` | [`test_supervision_contracts.py`](../../tests/processes/test_supervision_contracts.py) | `test_process_spec_requires_one_exact_invocation_and_self_digest`、`test_process_lease_binds_plan_spec_capability_and_deadline` |
@@ -1721,7 +1732,7 @@ function agent_observe(plan):
 - [x] Container客户端生命周期复用统一Supervisor并由Sandbox补充实例清理；
 - [x] 固定Container Profile产品链使用ExecutionPlanV2 + Supervisor且恢复不重放；
 - [x] 历史Eval新运行从旧Process Bridge/Worker迁入Trusted Action + Supervisor链，审批与结果响应丢失不重放已通过全矩阵CI验收；
-- [x] 旧Process执行Bridge、Worker和发布器已删除；历史Session事件与`process_output`正文只保留只读Reader并有稳定拒绝/损坏测试；
+- [x] 旧Process执行Bridge、Worker和发布器已删除；历史Session事件与`process_output`正文的读取也已删除（ADR 0200），由启动前的旧数据检查拒绝；
 - [ ] POSIX恶意脱组、Owner强杀和长后台Soak达到预冻结阈值；
 - [ ] 可执行文件身份、状态路径、全事件完整性、容量和安全GC闭环；
 - [ ] 产品级后台列表、认证重连、分页输出和低基数Telemetry；
@@ -1796,6 +1807,7 @@ Action Route的Execute Deadline由所有固定Process Profile最大超时加30�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 46 | ADR 0200增量 | 2026-11-30 | 删除旧Process审批链与`process_output`正文的合同：`bridge_contracts.py`、`test_contracts.py`、`output_artifact.py`与三个Schema（`agent-process-call-plan-v1`、`process-output-document-v1`、`process-output-record-v1`） |
 | 45 | ADR 0200增量 | 2026-11-30 | 公开输出只有`trusted-process-output/v4`：删除v1～v3的公开合同、Schema、构造与按审计Hash回退的重建（`recorded_process_public_output`、`LEGACY_PREVIEW_VERSIONS`） |
 | 44 | ADR 0168第2版D6增量 | 2026-11-18 | 产品运行时的POSIX Supervisor保有待命Owner：交出Start帧后为下一条命令提前启动Owner，按Start帧里的Process ID定位运行目录；一次只一个、用一次，任何异常回收并现场启动、此后不再准备；Windows不变（`owner_standby.py`） |
 | 43 | ADR 0168增量 | 2026-11-16 | Owner回执的轮询间隔从1毫秒起加倍到原固定间隔（等待终态20毫秒、等待启动结果10毫秒），启动结果仍最多轮询500次（`receipt_polling.receipt_poll_delays`） |

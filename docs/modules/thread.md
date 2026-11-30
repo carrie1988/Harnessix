@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 3
+version: 4
 code_revision: 595d730e0158fb2ed85dc4f87545aeae292cec39
 owners:
   - core
@@ -29,8 +29,9 @@ supersedes: []
 - 事件只有当前格式v22：删除`event_compatibility.py`（按版本拒绝新语义、按版本导出删字段）与Reducer里
   12处按事件版本的守卫；`schema_version`收窄为`Literal[22]`，其他版本的事件解析失败。
 - 删除已删除功能的内容：单文件Patch审批与效果、0.5时期Process状态观察与`WAITING_ACTION`、早期Compaction
-  摘要Item、`patch_batch_effects.py`，以及第一版Fork快照。整组Patch审批、Process审批与`patch_batch`、
-  `process`效果字段的类型暂留给`artifacts`尚未删除的读取分支，校验器一律拒绝。
+  摘要Item、`patch_batch_effects.py`，以及第一版Fork快照。随后`artifacts`的历史读取分支删除，整组Patch审批
+  （`PatchBatchApprovalRequestContent`）、Process审批（`ProcessApprovalRequestContent`）、`PatchBatchEffect`、
+  `ProcessActionEffect`与Tool Result的`patch_batch`、`process`字段一并删除；本包不再依赖patches与processes。
 - 当前格式不变：Item与Thread的JSON形状、`ToolCallContent`全部字段、Fork快照v2都逐字不变。分批计划见
   [变更设计](../changes/beta-drops-old-data-compatibility.md)第14节。
 
@@ -42,7 +43,7 @@ supersedes: []
 | 职责 | Thread的持久模型（事件、Item、Turn、审批与效果内容）；把有序事件确定性归约为Thread状态；审批指纹与执行作用域；Thread生命周期与Fork快照校验 |
 | 非职责 | 不驱动Turn、不调用模型或工具（见[Agent模块](agent.md)）；不持久化事件（见[Session模块](session.md)）；不做I/O，不持有连接、锁或后台任务 |
 | 使用者 | session、artifacts、tools、models、context、protocol、trusted_actions、delivery等存储与基础设施包，以及内核`harnessix.agent` |
-| 依赖 | `domain`，以及artifacts、context、patches、processes、tools各包的合同模块 |
+| 依赖 | `domain`，以及artifacts、context、tools各包的合同模块 |
 | 持久格式 | 事件与Thread的JSON Schema由`scripts/generate_specs.py`生成到`spec/`并冻结 |
 
 ## 2. 需求背景
@@ -110,9 +111,9 @@ sequenceDiagram
 
 - 归约失败即事件流损坏：上层（Session读取、内核恢复）原样传出，不尝试重建。
 - 已删除功能的内容不再接受（ADR 0200）：早期Compaction摘要Item、0.5时期的Process状态观察与`waiting_action`、
-  单文件Patch审批与效果、Tool Result的`patch`字段都已不是合同的一部分，含它们的事件或投影解析失败；
-  整组Patch审批、Process审批与Tool Result的`patch_batch`、`process`字段的类型暂时保留（`artifacts`里尚未删除
-  的历史读取分支按这些类型收窄），但校验器一律拒绝，归约器也不再处理它们。
+  单文件与整组Patch的审批与效果、0.5时期的Process审批、Tool Result的`patch`、`patch_batch`、`process`字段都已
+  不是合同的一部分，含它们的事件或投影解析失败（未知的`kind`或额外字段）。Tool Result序列化时本来就不输出这些
+  字段，当前事件与投影的字节、`thread_sha256`与Fork历史摘要因此不变。
 - 工作集模型视图及其v3检查记录（`ModelHistoryInspectionV3`）已删除（ADR 0197第2版，产品负责人2026-11-30决定：
   beta阶段不考虑旧数据兼容）：模型历史检查记录只有v1、v2；含v3记录的会话在结构校验时以
   `projection_corrupt`/`event_corrupt`失败。产品从未写出过v3记录。
@@ -140,17 +141,15 @@ sequenceDiagram
 
 ## 11. 限制与风险
 
-- `models.py`聚合了artifacts、context、patches、processes、tools各包的内容合同，本包因此依赖这些包的合同
+- `models.py`聚合了artifacts、context、tools各包的内容合同，本包因此依赖这些包的合同
   模块；它们的存储模块又依赖本包，包级的依赖环仍然存在（成员见可读性策略的`approved_dependency_cycles`）。
   要彻底消除，需要把这些内容合同也移成叶子模块，留待后续。
-- `PatchBatchApprovalRequestContent`、`ProcessApprovalRequestContent`、`PatchBatchEffect`、`ProcessActionEffect`
-  及`ToolResultContent.patch_batch`、`process`只为`artifacts`尚未删除的历史读取分支保留，本包因此仍依赖
-  patches、processes的两个合同模块；那些分支删除时一并删除（ADR 0200变更设计第14节第4批）。
 
 ## 12. 变更记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 4 | 2026-11-30 | 删除为`artifacts`历史读取分支保留的类型（ADR 0200）：`PatchBatchApprovalRequestContent`、`ProcessApprovalRequestContent`、`PatchBatchEffect`、`ProcessActionEffect`、`PROCESS_WAITING_STATUSES`、`PROCESS_RESOLVED_STATUSES`与`ToolResultContent.patch_batch`、`process`；本包不再依赖patches、processes |
 | 3 | 2026-11-30 | 删除旧数据兼容（ADR 0200）：`event_compatibility.py`与事件v1～v21、Reducer里的版本守卫；`patch_batch_effects.py`、单文件Patch与Process的历史合同与校验、`WAITING_ACTION`、早期Compaction摘要Item；第一版Fork快照（`ThreadForkSnapshot`与`ThreadForkSnapshotRecord`合并为唯一的`ThreadForkSnapshotV2`） |
 | 2 | 2026-11-30 | 删除工作集模型视图与v3检查记录（ADR 0197第2版）；`turn_reducer`直接调用`compaction_window.prepare_active_model_history`，事件兼容表去掉对应规则 |
 | 1 | 2026-11-29 | 由`harnessix.agent`移出15个模块建立本包（ADR 0198）；`agent.batch_patching`改名`patch_batch_effects`，`agent.execution`改名`execution_scope` |

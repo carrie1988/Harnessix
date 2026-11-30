@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 31
+version: 32
 code_revision: 52c843b1d781e05aab717d89cfb368fc6177cca4
 owners:
   - core
@@ -26,6 +26,7 @@ related_adrs:
   - docs/adr/0158-history-artifact-bodies-verified-once-per-store.md
   - docs/adr/0163-artifact-archives-are-optional-when-storage-is-full.md
   - docs/adr/0164-expired-artifacts-are-reclaimed-automatically.md
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
 related_tests:
   - tests/artifacts/test_binary_publication.py
   - tests/artifacts/test_contracts.py
@@ -36,7 +37,6 @@ related_tests:
   - tests/artifacts/test_runtime.py
   - tests/artifacts/test_recovery.py
   - tests/artifacts/test_batch_diff.py
-  - tests/artifacts/test_legacy_process_output_reader.py
   - tests/artifacts/test_model_history.py
   - tests/artifacts/test_verified_history_bodies.py
   - tests/artifacts/test_sdk.py
@@ -48,6 +48,18 @@ supersedes: []
 ---
 
 # Artifact模块设计
+
+## 当前增量：只读写三种用途，历史用途的读取分支删除（ADR 0200）
+
+- 当前写入的用途只有`tool_result`、`action_review`与`action_output`。已删除功能留下的`process_output`（0.5时期
+  Process输出）、`batch_plan`与`batch_effect`（受管副本整组Patch的Diff）只由首个公开版本之前的版本写入：
+  [`reference.py`](../../src/harnessix/artifacts/reference.py)删除它们的引用证明，`sqlite.py`删除
+  `_validate_process_output_body`，`HistoryArtifactPurpose`去掉`batch_effect`与`process_output`（引用核对遇到报
+  `artifact_invalid`），[`binary_projection.decode_process_artifact`](../../src/harnessix/artifacts/binary_projection.py)
+  只解码`action_output`、不再带用途参数。`ArtifactPublicationSeal.artifact_purpose`同样只剩三种取值。
+- 含这些用途的会话由启动前的旧数据检查拒绝；仍被读到时，带来源认证的Store报`artifact_publication_unproven`，
+  其余报`artifact_corrupt`。迁移里`purpose`的CHECK约束不变（迁移文件冻结）。
+- 当前格式不变：三种用途的行、Manifest与Seal的字节和MAC输入都与删除前相同。
 
 ## 当前增量：Action输出正文只按v4公开输出核对（ADR 0200）
 
@@ -67,16 +79,17 @@ supersedes: []
 | 项目 | 内容 |
 |---|---|
 | 当前能力 | 有界JSONL正文、不可变Manifest、Session同事务发布、分页读取、归属/用途/完整性验证、TTL、显式回收、Plan-first离线保留和Action恢复低敏索引清单 |
-| Artifact用途 | 只读Tool Result、Batch Plan/Effect Diff、Process Output、Action Review、Trusted Action Output；模型历史另识别Artifact Page |
+| Artifact用途 | 只读Tool Result、Action Review、Trusted Action Output；模型历史另识别Artifact Page（Batch Plan/Effect Diff与旧Process Output已删除，ADR 0200） |
 | 本文状态 | 当前实现；`artifacts`包现行实现的事实源 |
 | 代码版本 | 历史用途与迁移保持；基线 `29402f7` 上同步单件读取/验证的显式只读参数和 prepared 终端核验，增量结果需按完整候选另行固定 |
-| 当前实现 | `SQLiteArtifactStore`、`SQLiteBatchDiffPublisher`、`ActionOutputArtifactMixin` |
+| 当前实现 | `SQLiteArtifactStore`、`ActionOutputArtifactMixin` |
 | 默认产品装配 | `run_product_stdio`创建Session绑定Store并注入Tool、Agent和Scoped Reader；POSIX Patch Review及Verified固定Process Output均复用该Owner |
-| 核心保证 | 标准Tool/Batch正文、Manifest和对应引用同事务；Review/Output原行需后续Session反向授权才可读；读取时重新验证归属、用途、原认证和正文 |
+| 核心保证 | 标准Tool正文、Manifest和对应引用同事务；Review/Output原行需后续Session反向授权才可读；读取时重新验证归属、用途、原认证和正文 |
 
 Artifact不是通用对象存储，也不是外部副作用的事实账本。它保存模型或客户端需要按页读取的有界证据；
 Tool Result和Patch效果的权威状态分别属于Session与Patch账本；Trusted Process效果属于专用Process Owner/Lease。
-旧`process_output`只为历史Session保留读取校验，当前运行使用`action_output`，不存在旧Effect Journal写链。
+旧`process_output`、`batch_plan`与`batch_effect`正文不再读取（ADR 0200）；当前运行使用`tool_result`、`action_review`与
+`action_output`，不存在旧Effect Journal写链。
 `code_revision` 表示增量共同基础，不是新增接口的完整输入版本标识；本文的接口与边界说明不是最终测试或发布通过结论。
 
 ## 2. 需求背景
@@ -165,8 +178,6 @@ Process正文属于附加展示证据，准备、预算或配额失败时允许�
 |---|---|---|---|
 | Tool捕获 | Scoped Runtime生成的正文和Scope | 模型参数、旧路径标签 | 只接受绑定同一Publisher实例的`ArtifactToolResult` |
 | Session发布 | 当前Thread、Turn、Call、批准和Sequence | 调用方自报归属 | 事务内重新读取和校验 |
-| Batch报告 | Bridge从持久Patch计划/运行生成的Document | 任意Diff文本 | 无真实批次证据则不发布 |
-| 历史Process报告 | 旧Session中已结算Process结果和Action指纹 | 任意stdout/stderr字节 | 仅只读验证，不再发布新`process_output` |
 | 公共读取 | Session Thread和当前Workspace能力 | 客户端Scope、用途、数据库位置 | 输入只接收Artifact ID及分页参数 |
 | 模型历史 | 冻结View Decision和完整Artifact绑定 | Manifest自报完整 | Provider调用前重新验证全部引用 |
 
@@ -320,11 +331,10 @@ erDiagram
 | `size_bytes` | 0～1048576；Published时等于BLOB长度 |
 | `state` | 仅`published`或`expired` |
 | `body` | Published非空；Expired必须为NULL |
-| `purpose` | `tool_result`、`batch_plan`、`batch_effect`、历史`process_output`、`action_review`、`action_output` |
+| `purpose` | 当前写入`tool_result`、`action_review`、`action_output`；CHECK约束另允许已删除功能的`batch_plan`、`batch_effect`、`process_output`（迁移冻结），读取时拒绝 |
 | `created_at` | Migration 26后新写入为真实发布时间；旧行无法还原，保守以`expires_at`回填 |
 
-`UNIQUE(call_id, purpose)`允许同一Patch Batch调用同时拥有Plan和Effect两份证据，但禁止同一用途重复
-发布。Migration 0006创建基础表；0009在事务中迁移为多用途表；0011加入`process_output`；0024/0025加入
+`UNIQUE(call_id, purpose)`禁止同一调用以同一用途重复发布。Migration 0006创建基础表；0009在事务中迁移为多用途表；0011加入`process_output`；0024/0025加入
 `action_review/action_output`；0026增加`created_at`和索引。迁移只复制或回填列，不改写Session Event。当前所有发布路径
 通过[`persistence.py`](../../src/harnessix/artifacts/persistence.py)的显式列清单插入，避免扩列破坏位置参数。Artifact公共Schema由`spec/artifact-*.schema.json`和
 `spec/read-artifact-*.schema.json`冻结。
@@ -355,7 +365,10 @@ sequenceDiagram
 进入Event。若正文无效、超限、配额不足、调用已变化或引用加Preview超过Turn输出预算，整个结果发布
 失败，不产生“只保存引用但没有正文”的状态。
 
-## 11. Batch Diff发布流程
+## 11. Batch Diff发布流程（历史）
+
+> 整组Diff发布器随受管副本Patch删除（ADR 0197），`batch_plan`与`batch_effect`的读取分支随ADR 0200删除；本节保留
+> 当时的设计。
 
 ```mermaid
 sequenceDiagram
@@ -381,7 +394,10 @@ Plan引用绑定完整审批请求；Effect引用绑定已结算Patch Batch结�
 Bridge从原计划、批准、镜像和运行记录生成。报告不可用或配额不足时，原审批/效果事件仍然提交；部分
 或Unknown效果不能伪造已应用编辑。提交后异常通过Event身份确认已提交批次，禁止重放写入。
 
-## 12. 历史Process Output只读兼容
+## 12. 历史Process Output（ADR 0200删除）
+
+> 下面的读取校验已删除：`process_output`正文的解析器（`processes/output_artifact.py`）与
+> `_validate_process_output_body`不在当前源码里，含这类正文的会话由启动前的旧数据检查拒绝。本节保留当时的设计。
 
 ```mermaid
 sequenceDiagram
@@ -439,7 +455,7 @@ TTL、正文类型、长度、SHA-256、JSONL和记录数；Process用途再验�
 检查与错误码（归属、用途、manifest一致性、正文SHA-256/记录数、分页/省略覆盖）；其他`ArtifactReferenceVerifier`
 实现回退逐条`verify_reference`循环，端口契约不变。批量入口是规模修复：逐条路径每步为N个引用加载N份完整
 Thread快照，单步成本O(N²)，约280个引用时超过5秒预算（0.9.3d Artifact增长Soak实测）。`tool_result`可额外要求
-`omitted_field`覆盖证明；`batch_effect`和`process_output`只能证明各自证据，不可替换整个通用结果。
+`omitted_field`覆盖证明；`action_output`与`action_review`只能证明各自证据，不可替换整个通用结果。
 `artifact_page`验证新的分页Tool Call参数、真实切片和结果完全一致。整组验证由Agent Runtime限制为5秒，
 失败、取消或超时均发生在Provider发网前；正文逐字节校验成本随历史正文总量线性增长，超出预算的历史规模仍失败关闭。
 5秒到了时先按宿主卡顿处理（ADR 0177）：核对只读，等1秒、2秒后各重做一次，三次都超时才失败。
@@ -639,8 +655,8 @@ collect(limit, after):
 | Runtime装配 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `AgentRuntime.__init__`、`_record_tool_result` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_misconfigured_publisher_is_not_silently_used`、`test_default_definitions_unchanged_and_artifact_policy_is_versioned` | 同Session/Scoped绑定与工具版本 |
 | 搜索捕获和读取Tool | [`runtime.py`](../../src/harnessix/tools/runtime.py) | `execute_scoped`、`_read_artifact`、`artifact_workspace_scope` | [`test_runtime.py`](../../tests/artifacts/test_runtime.py) | `test_glob_archive_and_incomplete_grep_are_truthful`、`test_read_tool_uses_actual_thread_and_rebound_workspace` | 受信Scope和真实完整性 |
 | 取消线性化 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_record_tool_result` | [`test_recovery.py`](../../tests/artifacts/test_recovery.py) | `test_cancel_linearizes_with_artifact_transaction` | 提交前回滚或提交后成对事实 |
-| Batch Diff | `batch_diff.py` | `SQLiteBatchDiffPublisher.append`、`_prepare` | [`test_batch_diff.py`](../../tests/artifacts/test_batch_diff.py) | `test_real_plan_and_effect_are_distinct_atomic_refs`、`test_partial_unknown_reports_do_not_invent_edits` | 两用途、真实证据和Unknown |
-| 历史Process正文 | [`output_artifact.py`](../../src/harnessix/processes/output_artifact.py)、[`sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `parse_process_output_document`、`_validate_process_output_body` | [`test_legacy_process_output_reader.py`](../../tests/artifacts/test_legacy_process_output_reader.py) | `test_historical_process_output_is_binary_safe_and_canonical`、`test_historical_process_output_rejects_tampered_chunks` | 只读Base64、顺序、摘要、完整性与冻结Schema |
+| 已删除功能的用途 | [`reference.py`](../../src/harnessix/artifacts/reference.py)、[`sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `_PURPOSES`、`_HISTORY_ARTIFACT_PURPOSES` | [`test_model_history.py`](../../tests/artifacts/test_model_history.py) | `test_purposes_of_removed_features_are_not_history_purposes` | `batch_plan`、`batch_effect`、`process_output`按不合契约拒绝 |
+| Process输出的二进制扫描 | [`binary_projection.py`](../../src/harnessix/artifacts/binary_projection.py)、[`publication.py`](../../src/harnessix/artifacts/publication.py) | `decode_process_artifact`、`ArtifactPublicationGuard.check_body` | [`test_binary_publication.py`](../../tests/artifacts/test_binary_publication.py) | `test_binary_streams_are_not_text_or_concatenated_to_each_other`、`test_contract_tampering_is_denied_before_publication` | 只对`action_output`按正式合同解码后扫描 |
 | Trusted Process终态输出 | [`action_output_store.py`](../../src/harnessix/artifacts/action_output_store.py) | `ActionOutputArtifactMixin.publish_action_output`、`validate_action_output_reference`、`validate_action_output_body` | [`test_store.py`](../../tests/artifacts/test_store.py) | Action输出发布、引用与正文 | 查询优先发布、Session反向授权和正文摘要一致性 |
 | 模型历史顺序 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_verify_history_artifacts` | [`test_model_history.py`](../../tests/artifacts/test_model_history.py) | `test_invalid_history_stops_before_provider`、`test_verifier_cancellation_timeout_drains_without_provider_or_decision` | 发网前验证与取消排空 |
 | 协议读取 | [`artifacts.py`](../../src/harnessix/app_server/artifacts.py) | `ScopedProtocolArtifactReader.read` | [`test_sdk.py`](../../tests/artifacts/test_sdk.py) | `test_real_sdk_reads_beyond_preview_without_exposing_host_scope` | SDK分页不暴露内部Scope |
@@ -653,10 +669,8 @@ collect(limit, after):
 2. 按`records` → `publish` → `_check_quota`阅读标准写链和同库事务；
 3. 按`_reference` → `_body` → `read` → `verify_reference`阅读双向完整性；
 4. 读`collect`与`test_store.py`，区分过期、清理、Tombstone和物理空间；
-5. 读`batch_diff.py`及Patch Bridge，理解报告为何不能授予执行权；
-6. 读`processes/output_artifact.py`与`artifacts/sqlite.py`，理解历史`process_output`为何只读；
-7. 读`action_output_store.py`，区分当前可信Process终态正文、Router审计摘要和Session结果引用；
-8. 最后读Agent Runtime、Tool Runtime、Context模型视图和App Server读取器，建立端到端调用链。
+5. 读`action_output_store.py`与`binary_projection.py`，区分当前可信Process终态正文、Router审计摘要和Session结果引用；
+6. 最后读Agent Runtime、Tool Runtime、Context模型视图和App Server读取器，建立端到端调用链。
    `session/maintenance_execution.py`，理解离线Plan为何比`collect`更保守。
 
 ## 21. 测试设计与验收标准
@@ -666,8 +680,7 @@ collect(limit, after):
 | 合同 | 严格类型、大小/记录/页边界、冻结Schema | `test_contracts.py` |
 | 存储 | 发布、分页、归属、TTL、损坏、配额、并发、磁盘满、GC | `test_store.py`、`test_runtime.py` |
 | 取消/崩溃 | Tool捕获、事务前后、用户取消、真实进程退出 | `test_recovery.py`及Crash测试 |
-| Batch Diff | Plan/Effect两用途、Unknown、预算、配额、引用错绑 | `test_batch_diff.py` |
-| Process证据 | 当前`action_output`发布/授权，以及历史`process_output`二进制、损坏和只读Schema | `test_store.py`、`test_legacy_process_output_reader.py` |
+| Process证据 | 当前`action_output`发布/授权、二进制双流扫描与篡改拒绝 | `test_store.py`、`test_binary_publication.py` |
 | 模型历史 | 冻结视图、覆盖证明、全部引用验证、双Provider、发网前失败 | `test_model_history.py` |
 | SDK/协议 | 多页读取、公开投影、Scope不外泄 | `test_sdk.py`、App Server测试 |
 | 共库维护 | Body过期、accepted全局保护、Thread整组删除、候选漂移、批次崩溃和备份恢复 | `test_store_maintenance.py` |
@@ -814,6 +827,7 @@ Manifest、路径、摘要或Thread内容，也不修改状态。
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 32 | ADR 0200增量 | 2026-11-30 | 只读写`tool_result`、`action_review`、`action_output`三种用途：删除`process_output`、`batch_plan`、`batch_effect`的引用证明与正文校验，`HistoryArtifactPurpose`与Seal用途收窄，`decode_process_artifact`只解码`action_output` |
 | 31 | ADR 0200增量 | 2026-11-30 | Action输出正文只按v4公开输出核对，不再按已提交版本重建v1～v3 |
 | 30 | 重构分支 | 2026-11-30 | 删除已移出主干的待审批Git关联核验说明（§13.4，ADR 0192）；§13.2批量核对改为“同一连接上的一个读事务”，与`batch_verify.py`一致 |
 | 29 | ADR 0177增量 | 2026-11-20 | 历史Artifact核对的5秒时限到了时按宿主卡顿稍等重做（等1秒、2秒），三次都超时才以`context_artifact_timeout`失败；核对只读，时限与错误码不变 |
@@ -848,7 +862,7 @@ Migration 0028新增可空`publication_epoch`和`publication_policy`。首次INS
 
 ## 0.9.4a 类型化二进制公开与持久前保护
 
-`ArtifactPublicationGuard.check_body`按持久purpose选择正式Process解码桥。`action_output`与旧只读`process_output`分别用既有规范解析器；集中写入、分页、单件及批量历史验证均传实际用途。原正文/Hash及Migration 0028历史Epoch字段保持；有Key分支由后续Migration 0030认证。
+`ArtifactPublicationGuard.check_body`按持久purpose选择正式Process解码桥。`action_output`与旧只读`process_output`分别用既有规范解析器（`process_output`的解析器随ADR 0200删除，现在只对`action_output`解码）；集中写入、分页、单件及批量历史验证均传实际用途。原正文/Hash及Migration 0028历史Epoch字段保持；有Key分支由后续Migration 0030认证。
 
 [完整增量详设](../changes/m09-4a-typed-binary-output-publication.md)提供接口/字段、四种图、伪代码和逐步源码阅读路径；
 [固定版本验收](../validation/typed-binary-publication-2026-09-28-v1/README.md)区分真实本机Owner、产品合同替身、独立旧版负例及完整回归。

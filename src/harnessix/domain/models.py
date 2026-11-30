@@ -1,4 +1,4 @@
-"""各运行时共享的基础领域合同：合同基类、工具描述、Action状态词汇、审批决定与Trace上下文。
+"""各运行时共享的基础领域合同：合同基类、工具描述、策略裁决、审批决定与Trace上下文。
 
 本模块只定义数据形状与校验，不执行策略、审批或状态迁移。它位于依赖图底部：除
 `domain.public_output_schema`外不导入本项目的其他模块，任何包都可以导入它。
@@ -69,89 +69,13 @@ class RiskLevel(StrEnum):
     CRITICAL = "critical"
 
 
-# Action在Session投影里的状态词汇（`agent.models.ProcessActionEffect.status`），合法迁移见
-# ALLOWED_ACTION_TRANSITIONS。主线：RECEIVED → VALIDATED → POLICY_EVALUATED →
-# （DENIED | PENDING_APPROVAL | READY）→ LEASED → RUNNING →（SUCCEEDED | FAILED | UNKNOWN）。
-# UNKNOWN表示效果可能已经提交但结果不确定：只能经RECONCILING核对后落到终态，或转
-# MANUAL_INTERVENTION交给人处理，不会回到READY重新执行。
-# 可信Action Router的审计状态另用`trusted_actions.contracts.ActionRouteState`，两者不是同一类型。
-class ActionStatus(StrEnum):
-    # 已收到调用请求，尚未校验参数。
-    RECEIVED = "received"
-    # 参数已通过校验。
-    VALIDATED = "validated"
-    # 策略已给出裁决，下一步按裁决进入DENIED、PENDING_APPROVAL或READY。
-    POLICY_EVALUATED = "policy_evaluated"
-    # 被策略或审批人拒绝，终态，没有执行。
-    DENIED = "denied"
-    # 等待审批人决定。
-    PENDING_APPROVAL = "pending_approval"
-    # 可以执行，等待取得执行租约。
-    READY = "ready"
-    # 已取得执行租约；可以退回READY，这是迁移表里唯一的回退。
-    LEASED = "leased"
-    # 正在执行。
-    RUNNING = "running"
-    # 执行成功，终态。
-    SUCCEEDED = "succeeded"
-    # 确定失败（效果没有发生），终态。
-    FAILED = "failed"
-    # 效果可能已经发生但结果不确定，只能对账或转人工。
-    UNKNOWN = "unknown"
-    # 正在向外部系统核对效果是否已经发生。
-    RECONCILING = "reconciling"
-    # 需要人工处理，终态。
-    MANUAL_INTERVENTION = "manual_intervention"
-
-
-# 不再有后继状态的四个终态（在ALLOWED_ACTION_TRANSITIONS里对应空集合）。
-TERMINAL_ACTION_STATUSES = frozenset(
-    {
-        ActionStatus.DENIED,
-        ActionStatus.SUCCEEDED,
-        ActionStatus.FAILED,
-        ActionStatus.MANUAL_INTERVENTION,
-    }
-)
-
-# 每个状态允许直接进入的下一状态。Session的Reducer沿这张表判断新观察到的状态能否从上一次
-# 观察到的状态到达（允许跨过中间状态），到达不了的观察被拒绝。
-# 只有LEASED可以退回READY；RUNNING之后只能进入结果状态。
-ALLOWED_ACTION_TRANSITIONS: dict[ActionStatus, frozenset[ActionStatus]] = {
-    ActionStatus.RECEIVED: frozenset({ActionStatus.VALIDATED, ActionStatus.FAILED}),
-    ActionStatus.VALIDATED: frozenset({ActionStatus.POLICY_EVALUATED, ActionStatus.FAILED}),
-    ActionStatus.POLICY_EVALUATED: frozenset(
-        {ActionStatus.DENIED, ActionStatus.PENDING_APPROVAL, ActionStatus.READY}
-    ),
-    ActionStatus.PENDING_APPROVAL: frozenset({ActionStatus.DENIED, ActionStatus.READY}),
-    ActionStatus.READY: frozenset({ActionStatus.LEASED}),
-    ActionStatus.LEASED: frozenset({ActionStatus.READY, ActionStatus.RUNNING}),
-    ActionStatus.RUNNING: frozenset(
-        {ActionStatus.SUCCEEDED, ActionStatus.FAILED, ActionStatus.UNKNOWN}
-    ),
-    ActionStatus.UNKNOWN: frozenset({ActionStatus.RECONCILING, ActionStatus.MANUAL_INTERVENTION}),
-    ActionStatus.RECONCILING: frozenset(
-        {
-            ActionStatus.SUCCEEDED,
-            ActionStatus.FAILED,
-            ActionStatus.UNKNOWN,
-            ActionStatus.MANUAL_INTERVENTION,
-        }
-    ),
-    ActionStatus.DENIED: frozenset(),
-    ActionStatus.SUCCEEDED: frozenset(),
-    ActionStatus.FAILED: frozenset(),
-    ActionStatus.MANUAL_INTERVENTION: frozenset(),
-}
-
-
 # 策略对一次Action的裁决：直接放行、直接拒绝，或先取得审批。
 class PolicyDecisionKind(StrEnum):
-    # 直接放行，进入READY。
+    # 直接放行，Route进入`ready`（`trusted_actions.contracts.ActionRouteState`）。
     ALLOW = "allow"
-    # 直接拒绝，进入DENIED。
+    # 直接拒绝，Route进入`denied`。
     DENY = "deny"
-    # 需要审批，进入PENDING_APPROVAL。
+    # 需要审批，Route进入`pending_approval`。
     REQUIRE_APPROVAL = "require_approval"
 
 

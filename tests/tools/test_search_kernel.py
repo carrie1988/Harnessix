@@ -208,29 +208,29 @@ async def test_reopened_search_approval_and_old_contract_compatibility(
     "name,model,frozen",
     [
         (
-            "glob-input",
+            "glob-input-v1",
             GlobInput,
             "5b7e407d90782eedd5967bd77e1dc5a52342a07aa21f9914cba74651a187689c",
         ),
         (
-            "glob-output",
+            "glob-output-v1",
             GlobOutput,
             "741151585d31cb5834e333c4d5ff94b326ebe30a3cb10785be7c24f2dcf1b1a1",
         ),
         (
-            "grep-input",
+            "grep-input-v2",
             GrepInput,
-            "a801eed4c6755949524bb5044b59df1b2456cd0f1f88df5fbc7aca59c79b6e14",
+            "2cfe7bcf76ac3697b1fb127aaaf9245720b1c12d511ac061bd68b7656b606c87",
         ),
         (
-            "grep-output",
+            "grep-output-v2",
             GrepOutput,
-            "8b9aa9306bfdd4ddb2f517277fb6c245a705873c3999c9190852866abb8aa83e",
+            "b28e788524d581b764c8e7d20f5af238628295fafed7e61b341984a9af05640a",
         ),
     ],
 )
 def test_frozen_search_schema(name, model, frozen):
-    path = Path(__file__).parents[2] / "spec" / f"{name}-v1.schema.json"
+    """当前搜索合同的Schema字节冻结；不再生成的grep v1 Schema已删除（ADR 0200）。"""
+    path = Path(__file__).parents[2] / "spec" / f"{name}.schema.json"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == frozen
-    active_path = path.with_name(f"{name}-v2.schema.json") if name.startswith("grep-") else path
-    assert json.loads(active_path.read_text(encoding="utf-8")) == model.model_json_schema()
+    assert json.loads(path.read_text(encoding="utf-8")) == model.model_json_schema()

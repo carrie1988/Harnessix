@@ -244,37 +244,13 @@ def test_contents_of_removed_features_are_refused(content: dict[str, object]) ->
         )
 
 
-def test_kept_historical_types_cannot_be_constructed() -> None:
-    """为artifacts尚未删除的读取分支保留的历史类型一律拒绝构造，当前事件不可能携带它们。"""
-    from harnessix.thread.models import (
-        PatchBatchApprovalRequestContent,
-        ProcessApprovalRequestContent,
-        ToolResultContent,
-    )
-
-    for model in (PatchBatchApprovalRequestContent, ProcessApprovalRequestContent):
-        with pytest.raises(ValueError, match="较早版本"):
-            model.model_construct().refuse_historical()
-    with pytest.raises(ValidationError):
-        ToolResultContent.model_validate(
-            {"call_id": str(uuid4()), "outcome": "succeeded", "patch_batch": {}}
-        )
-
-
-def test_historical_schemas_are_frozen() -> None:
+def test_schemas_of_formats_still_written_keep_their_bytes() -> None:
+    """这些Schema描述仍在写出的格式，含按内容选择的较低版本（例如没有来源快照时的Context检查v1）；
+    字节冻结。"""
     import hashlib
 
     root = Path(__file__).parents[2] / "spec"
     expected = {
-        "provider-event-v1.schema.json": (
-            "50f9652a58b75137240b8fd8d955d077947cd02a989b79dc94939c1b09905537"
-        ),
-        "provider-event-v2.schema.json": (
-            "278d5032650328c24e0939011864e8928cddce5c0106b81bae1554bc9c9f0eb5"
-        ),
-        "provider-event-v3.schema.json": (
-            "af529e302e99bd793737262054235fd5f3c9352fbdbef2f9d138220361bfd0d5"
-        ),
         "context-fragment-v1.schema.json": (
             "7be23065910b021658379b6273e96bf8c31fca9ac630dc49745823ba42a7e48c"
         ),

@@ -29,12 +29,7 @@ Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 # 模型历史里的Artifact引用可以声明的用途。`artifact_page`表示引用出现在read_artifact的分页结果里，
 # 核对的是那一页确实取自该正文；其余取值必须等于Artifact行自身的用途。
 type HistoryArtifactPurpose = Literal[
-    "tool_result",
-    "batch_effect",
-    "process_output",
-    "action_review",
-    "action_output",
-    "artifact_page",
+    "tool_result", "action_review", "action_output", "artifact_page"
 ]
 # 模型视图里被省略、改由完整存档证明的结果字段：预览整体，或预览中的matches/paths列表。
 type ArtifactOmittedField = Literal["preview", "matches", "paths"]

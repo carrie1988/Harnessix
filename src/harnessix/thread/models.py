@@ -48,7 +48,6 @@ from harnessix.context.tool_result_contracts import (
 from harnessix.domain.errors import AgentFailure as AgentFailure
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
-    ActionStatus,
     ApprovalRecord,
     ContractModel,
     EffectClass,
@@ -61,14 +60,10 @@ from harnessix.domain.usage import (
     ModelAttemptStarted,
     ModelUsageObserved,
 )
-from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchCallPlan
-from harnessix.patches.batch_run_contracts import BatchExecutionResult
-from harnessix.processes.bridge_contracts import AgentProcessCallPlan
 from harnessix.thread.trusted_action_contracts import (
     TrustedActionApprovalRequestContent as TrustedActionApprovalRequestContent,
 )
 from harnessix.thread.trusted_action_contracts import TrustedActionEffect as TrustedActionEffect
-from harnessix.tools.contracts import Revision
 
 
 # 一个Turn的资源预算，随TurnStarted持久化到`Turn.budget`，此后（包括重启续跑）不再改变。
@@ -323,109 +318,21 @@ class QuestionAnswerContent(ContractModel):
     answer: str = Field(min_length=1, max_length=4000)
 
 
-# 历史合同：受管副本整组Patch（`apply_patch_batch`）的效果证据，`ToolResultContent.patch_batch`的
-# 类型。当前格式不再接受（ADR 0200）：`ToolResultContent`的校验器拒绝非空的`patch_batch`；类只为
-# `artifacts.reference`尚未删除的历史读取分支保留类型，那些分支删除时连同字段一并删除。
-class PatchBatchEffect(ContractModel):
-    """有界组效果证据；完整批准留在审批 Item，不回灌模型。"""
-
-    # 受管副本Workspace的ID，等于整组计划后端的`workspace_id`。
-    workspace_id: UUID
-    # 整组Patch的ID，等于整组计划后端的`batch_id`。
-    batch_id: UUID
-    # 调用的稳定请求ID（64位小写十六进制），等于整组计划后端的`request_id`。
-    request_id: Revision
-    # 被批准整组计划的审批指纹，等于计划的`approval_fingerprint`。
-    approval_fingerprint: Revision
-    # 证据来源：`execution`只能在`EXECUTING_TOOLS`发布；`recovery`来自重启后的核对。
-    origin: Literal["execution", "recovery"]
-    # 已结束的整组运行事实（各成员状态与总效果）；None表示没有发生运行，总效果按`not_applied`
-    # 核对。非None时运行必须已结束且属于本组。
-    execution: BatchExecutionResult | None = None
-
-    @model_validator(mode="after")
-    def bound_execution(self) -> Self:
-        """附带的运行必须已结束且属于本组；整个效果序列化后不超过8192字节。
-
-        运行未结束或身份不符时抛出`ValueError("组效果与终止运行身份不一致")`；序列化后的UTF-8
-        字节数超过 8192 时抛出`ValueError("私有组效果超过字节上限")`。
-        """
-        if self.execution is not None and (
-            self.execution.run.phase != "finished"
-            or self.execution.run.workspace_id != self.workspace_id
-            or self.execution.run.batch_id != self.batch_id
-        ):
-            raise ValueError("组效果与终止运行身份不一致")
-        if len(self.model_dump_json().encode()) > 8192:
-            raise ValueError("私有组效果超过字节上限")
-        return self
-
-
-# 0.5时期Process Action的两类状态：等待中与已有结论。只由下面保留的历史合同`ProcessActionEffect`
-# 的校验器使用，当前格式不再出现这类状态投影。
-PROCESS_WAITING_STATUSES = frozenset(
-    {ActionStatus.READY, ActionStatus.LEASED, ActionStatus.RUNNING, ActionStatus.RECONCILING}
-)
-# 已有结论的Action状态：拒绝、成功、失败、未知与需要人工介入。
-PROCESS_RESOLVED_STATUSES = frozenset(
-    {
-        ActionStatus.DENIED,
-        ActionStatus.SUCCEEDED,
-        ActionStatus.FAILED,
-        ActionStatus.UNKNOWN,
-        ActionStatus.MANUAL_INTERVENTION,
-    }
-)
-
-
-# 历史合同：0.5时期受管Process Action的终止证据，`ToolResultContent.process`的类型。当前格式不再
-# 接受（ADR 0200）：`ToolResultContent`的校验器拒绝非空的`process`；类只为`artifacts.reference`与
-# `artifacts.sqlite`尚未删除的历史读取分支保留类型，那些分支删除时连同字段一并删除。
-class ProcessActionEffect(ContractModel):
-    """Session私有Action投影；不包含argv、输出或执行许可。"""
-
-    # 被批准计划的审批指纹，等于`AgentProcessCallPlan.approval_fingerprint`。
-    plan_fingerprint: Revision
-    # 宿主侧Action的ID，等于计划的`action_id`；Tool Result的`action_id`必须与它相同。
-    action_id: UUID
-    # 宿主侧Action的指纹，等于计划的`action_fingerprint`；审批决定也绑定这个指纹。
-    action_fingerprint: Revision
-    # 观察到的Action状态，只能是`PROCESS_WAITING_STATUSES`或`PROCESS_RESOLVED_STATUSES`之一。
-    status: ActionStatus
-    # 宿主Action Result的指纹（64位小写十六进制）；状态已有结论时必填，等待中时可以为None。
-    result_fingerprint: Revision | None = None
-    # 观察来源：`execution`来自执行路径，`recovery`来自重启后的核对。
-    origin: Literal["execution", "recovery"]
-
-    @model_validator(mode="after")
-    def resolved_result(self) -> Self:
-        """状态必须可投影（等待中或已有结论）；已有结论时必须带Action Result指纹。
-
-        状态不在两个集合里时抛出`ValueError("Process Action状态不可投影到等待边界")`；已有结论却
-        缺少指纹时抛出`ValueError("Process终止投影缺少Action Result指纹")`。
-        """
-        if self.status not in PROCESS_WAITING_STATUSES | PROCESS_RESOLVED_STATUSES:
-            raise ValueError("Process Action状态不可投影到等待边界")
-        if self.status in PROCESS_RESOLVED_STATUSES and self.result_fingerprint is None:
-            raise ValueError("Process终止投影缺少Action Result指纹")
-        return self
-
-
 # 一次工具调用的结果；每个调用恰好一个，结果完成后调用才算结算。outcome=unknown表示副作用可能已提交
 # 但结论不确定：所在Turn不能以COMPLETED或CANCELLED结束，也不能被重试。
 # trusted_action是宿主写入的私有效果证据（不是模型输出）；diff_artifact只能随它出现。两者为None时
 # 序列化省略，当前JSON的形状（Fork历史摘要与`lifecycle.thread_sha256`依赖它）因此不变。
-# 已删除功能的效果证据不再接受（ADR 0200）：单文件Patch的patch已不是合同字段，带它的旧事件按未知
-# 字段解析失败；patch_batch与process只为artifacts尚未删除的历史读取分支保留类型，校验器拒绝非空值。
+# 已删除功能的效果证据（单文件Patch的`patch`、受管副本整组Patch的`patch_batch`、0.5时期Process的
+# `process`）不是合同字段（ADR 0200）：带它们的旧事件按未知字段解析失败。
 class ToolResultContent(ContractModel):
     # 判别字段，固定为`tool_result`。
     kind: Literal["tool_result"] = "tool_result"
     # 被结算的调用ID。普通结果必须属于当前第一个未结算调用；目录拒绝的固定结果配对同一步骤的拒绝。
     call_id: UUID
-    # 调用结论：`succeeded`成功；`failed`已确定失败；`cancelled`调用被取消（带Patch证据的结果
-    # 不能用它）；`unknown`副作用可能已提交但结论不确定。
+    # 调用结论：`succeeded`成功；`failed`已确定失败；`cancelled`调用被取消（带`trusted_action`证据的
+    # 结果不能用它）；`unknown`副作用可能已提交但结论不确定。
     outcome: Literal["succeeded", "failed", "cancelled", "unknown"]
-    # 工具的公开输出（任意JSON值），默认None表示没有输出。整个结果去掉四个类型化效果字段后的
+    # 工具的公开输出（任意JSON值），默认None表示没有输出。整个结果去掉`trusted_action`效果字段后的
     # JSON字符数受`Budget.max_output_chars`限制。
     output: JsonValue = None
     # 结果的结构化错误；None表示没有错误。合同与Reducer都不强制它与`outcome`对应；Runtime写入的
@@ -434,10 +341,6 @@ class ToolResultContent(ContractModel):
     # 结果绑定的宿主执行身份：Trusted Action为计划ID；带`trusted_action`证据时，校验器要求它等于
     # 证据里的计划ID。None表示没有执行身份。
     action_id: UUID | None = None
-    # 已删除的整组Patch效果证据，只能为None（校验器拒绝其他值），序列化时省略。
-    patch_batch: PatchBatchEffect | None = None
-    # 已删除的0.5时期Process效果证据，只能为None（校验器拒绝其他值），序列化时省略。
-    process: ProcessActionEffect | None = None
     # Trusted Action的效果证据，当前唯一的效果字段；None表示结果不带效果证据。
     trusted_action: TrustedActionEffect | None = None
     # 差异归档的Artifact引用，只能随`trusted_action`出现；None表示没有差异归档。
@@ -445,10 +348,8 @@ class ToolResultContent(ContractModel):
 
     @model_serializer(mode="wrap")
     def serialize_result(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        """省略为空的效果字段与diff_artifact，使不带它们的结果保持当前JSON形状。"""
+        """省略为None的trusted_action与diff_artifact，使不带它们的结果保持当前JSON形状。"""
         data: dict[str, Any] = handler(self)
-        data.pop("patch_batch", None)
-        data.pop("process", None)
         if self.trusted_action is None:
             data.pop("trusted_action", None)
         if self.diff_artifact is None:
@@ -457,17 +358,13 @@ class ToolResultContent(ContractModel):
 
     @model_validator(mode="after")
     def independent_effects(self) -> Self:
-        """不接受已删除功能的效果证据；diff_artifact必须附属于Trusted Action证据，且证据与结果的
-        action_id、outcome一致。
+        """diff_artifact必须附属于Trusted Action证据，且证据与结果的action_id、outcome一致。
 
         Trusted Action的manual_intervention与unknown都对应outcome=unknown。
 
-        拒绝时抛出`ValueError`，消息依次为：`受管副本Patch与旧Process的效果证据由较早版本写入，当前
-        版本不再读取`、`差异效果引用必须附属于Trusted Action证据`、`Trusted Action效果与Tool Result
-        终态不一致`。
+        拒绝时抛出`ValueError`，消息依次为：`差异效果引用必须附属于Trusted Action证据`、
+        `Trusted Action效果与Tool Result终态不一致`。
         """
-        if self.patch_batch is not None or self.process is not None:
-            raise ValueError("受管副本Patch与旧Process的效果证据由较早版本写入，当前版本不再读取")
         if self.diff_artifact is not None and self.trusted_action is None:
             raise ValueError("差异效果引用必须附属于Trusted Action证据")
         if self.trusted_action is not None:
@@ -500,66 +397,6 @@ class ApprovalRequestContent(ContractModel):
     decision: ApprovalRecord | None = None
     # 审批策略版本，只有`kernel-read-only/v1`一个取值，参与指纹计算。
     policy_version: Literal["kernel-read-only/v1"] = "kernel-read-only/v1"
-
-
-# 历史合同：受管副本整组Patch（apply_patch_batch）的审批请求。当前格式不再接受（ADR 0200）：校验器
-# 一律拒绝，含它的旧事件与投影解析失败。它仍留在`ItemContent`里，只为`artifacts.reference`尚未删除
-# 的历史读取分支能按类型收窄，那些分支删除时一并删除。
-class PatchBatchApprovalRequestContent(ContractModel):
-    # 判别字段，固定为`patch_batch_approval_request`。
-    kind: Literal["patch_batch_approval_request"] = "patch_batch_approval_request"
-    # 审批策略版本，只有`kernel-managed-patch-batch/v1`一个取值。
-    policy_version: Literal["kernel-managed-patch-batch/v1"] = "kernel-managed-patch-batch/v1"
-    # 审批请求的ID。
-    approval_id: UUID
-    # 被审批的`apply_patch_batch`调用ID。
-    call_id: UUID
-    # 待批准的整组Patch计划。
-    plan: ManagedPatchBatchCallPlan
-    # 审批指纹。
-    request_fingerprint: Revision
-    # 审批决定；None表示尚未决定。
-    decision: ApprovalRecord | None = None
-    # 供审批人查看的完整差异归档；None表示没有归档。
-    diff_artifact: ArtifactRef | None = None
-
-    @model_validator(mode="after")
-    def refuse_historical(self) -> Self:
-        """一律拒绝：这种审批只由较早的版本写入，当前版本不再读取。
-
-        抛出`ValueError("受管副本整组Patch审批由较早版本写入，当前版本不再读取")`。
-        """
-        raise ValueError("受管副本整组Patch审批由较早版本写入，当前版本不再读取")
-
-
-# 历史合同：0.5时期受管Process Action的审批请求。当前格式不再接受（ADR 0200）：校验器一律拒绝，
-# 含它的旧事件与投影解析失败。它仍留在`ItemContent`里，只为`artifacts.reference`尚未删除的历史读取
-# 分支能按类型收窄，那些分支删除时一并删除。
-class ProcessApprovalRequestContent(ContractModel):
-    # 判别字段，固定为`process_approval_request`。
-    kind: Literal["process_approval_request"] = "process_approval_request"
-    # 审批策略版本，只有`kernel-process-action/v1`一个取值。
-    policy_version: Literal["kernel-process-action/v1"] = "kernel-process-action/v1"
-    # 审批请求的ID。
-    approval_id: UUID
-    # 被审批的Process前端调用ID。
-    call_id: UUID
-    # 待批准的Process调用计划。
-    plan: AgentProcessCallPlan
-    # 审批指纹。
-    request_fingerprint: Revision
-    # 审批时宿主侧Action的状态投影，默认`PENDING_APPROVAL`。
-    action_status: ActionStatus = ActionStatus.PENDING_APPROVAL
-    # 审批决定；None表示尚未决定。
-    decision: ApprovalRecord | None = None
-
-    @model_validator(mode="after")
-    def refuse_historical(self) -> Self:
-        """一律拒绝：这种审批只由较早的版本写入，当前版本不再读取。
-
-        抛出`ValueError("0.5时期的Process审批由较早版本写入，当前版本不再读取")`。
-        """
-        raise ValueError("0.5时期的Process审批由较早版本写入，当前版本不再读取")
 
 
 # 全部审批请求Item正文：只读审批与Trusted Action审批。
@@ -619,8 +456,6 @@ ItemContent = Annotated[
     | ToolCallRejectionContent
     | ToolResultContent
     | ApprovalRequestContent
-    | PatchBatchApprovalRequestContent
-    | ProcessApprovalRequestContent
     | TrustedActionApprovalRequestContent
     | QuestionRequestContent
     | QuestionAnswerContent

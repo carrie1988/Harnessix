@@ -68,8 +68,8 @@ class ArtifactPublicationGuard:
     async def check_body(self, body: bytes, *, purpose: str = "tool_result") -> None:
         """确认正文可以公开；未通过时抛出保护层的`KernelError`，未启用保护时不检查。
 
-        扫描方式随用途而定：Process与Action输出先按正式合同解码出各输出流的原字节再扫描，审批
-        Review另外重建原文扫描，其余按JSONL扫描。带`binding`时扫描前后各确认一次Session的保护
+        扫描方式随用途而定：Action输出（`action_output`）先按可信Process输出合同解码出各输出流的
+        原字节再扫描，审批Review另外重建原文扫描，其余按JSONL扫描。带`binding`时扫描前后各确认一次Session的保护
         Scope没有被更换。
 
         写入前与每次读取都调用：保护材料变化后，当初可以公开的旧正文可能不再可读。
@@ -85,12 +85,9 @@ class ArtifactPublicationGuard:
         if self.binding is not None:
             assert self.protection is not None
             self.binding.artifact.scope_digest(self.protection)
-        if purpose in {"action_output", "process_output"}:
+        if purpose == "action_output":
             await protect_binary_jsonl(
-                self.protection,
-                body,
-                lambda data, checkpoint: decode_process_artifact(data, purpose, checkpoint),
-                CancelToken(),
+                self.protection, body, decode_process_artifact, CancelToken()
             )
         elif purpose == "action_review":
             await protect_review_jsonl(self.protection, body, CancelToken())

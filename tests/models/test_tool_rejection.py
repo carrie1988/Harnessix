@@ -953,8 +953,6 @@ def test_rejection_history_requires_completed_unique_closed_pairing(fault: str) 
         "succeeded",
         "output",
         "action_id",
-        "patch_batch",
-        "process",
         "trusted_action",
         "diff_artifact",
         "missing_error",
@@ -976,7 +974,7 @@ def test_rejection_history_requires_fixed_effect_free_result_before_serializatio
         result = result.model_copy(update={"output": {"raw": canary}})
     elif fault == "action_id":
         result = result.model_copy(update={"action_id": uuid4()})
-    elif fault in {"patch_batch", "process", "trusted_action", "diff_artifact"}:
+    elif fault in {"trusted_action", "diff_artifact"}:
         # 模拟独立调用者通过 model_copy 注入未再次校验的效果，必须在序列化前拦截。
         result = result.model_copy(update={fault: {"raw": canary}})
     elif fault == "missing_error":

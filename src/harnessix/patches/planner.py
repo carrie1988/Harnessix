@@ -1,34 +1,21 @@
-"""精确编辑的规划算法，以及历史受管Patch的单文件准备与复核。
+"""精确编辑的规划算法。
 
 `apply_exact_edits`把一组精确编辑应用到完整前镜像：每条old_text必须唯一出现（逐字节找不到时忽略
 CRLF/LF差异再找一次），编辑之间不能重叠，写入的换行风格跟随被替换处。拒绝信息以edits下标开头并给出
-可行动的定位事实；密钥与证书文件不报行号或片段。现行工作区补丁动作（`delivery.trusted_action`）只用
-这个函数；`prepare_patch`、`validate_prepared`与`verify_prepared`是历史受管Patch的准备与复核。
+可行动的定位事实；密钥与证书文件不报行号或片段。使用者是现行工作区补丁动作（`delivery.trusted_action`）。
 
-不负责：写文件、审批，以及与写入原子关联的compare-and-swap。
+不负责：读写文件、审批，以及与写入原子关联的compare-and-swap。
 """
 
 from __future__ import annotations
 
-import errno
-import hashlib
-import os
-import stat
 from bisect import bisect_left
 from functools import cached_property
 
-from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
-from harnessix.patches.contracts import (
-    MAX_PATCH_BYTES,
-    ExactEdit,
-    PatchManifest,
-    PatchProposal,
-    PreparedPatch,
-)
+from harnessix.patches.contracts import MAX_PATCH_BYTES, ExactEdit
 from harnessix.tools.contracts import ReadToolError
-from harnessix.tools.files import _decode
-from harnessix.tools.workspace import ReadOperation, Workspace, revision_state
+from harnessix.tools.workspace import ReadOperation
 
 # 两种换行的字节串：LF与CRLF。
 _LF, _CRLF = b"\n", b"\r\n"
@@ -59,87 +46,6 @@ def _checkpoint(operation: ReadOperation) -> None:
         operation.checkpoint()
     except ReadToolError as error:
         raise KernelError(f"patch_{error.code}", "Patch 准备或复核已超时") from None
-
-
-def _read_image(
-    workspace: Workspace, path: str, operation: ReadOperation, expected_revision: str
-) -> tuple[bytes, str, int]:
-    """读取Patch前镜像，返回(字节, revision, 权限)。
-
-    revision必须等于expected_revision；文件不超过MAX_PATCH_BYTES、没有特殊权限位，且是UTF-8文本。
-
-    Args:
-        workspace: 已打开的Workspace。
-        path: 相对路径。
-        operation: 读取操作，提供期限与取消。
-        expected_revision: 模型读取该文件时得到的revision（Workspace范围、路径与修订状态的摘要）。
-
-    Returns:
-        `(完整正文, revision, 权限位)`。
-
-    Raises:
-        KernelError: `patch_source_changed`、`patch_limit_exceeded`、`patch_unsupported_mode`，以及
-            读取失败映射出的`patch_<原因>`（如`patch_not_found`、`patch_path_denied`、
-            `patch_invalid_utf8`）。
-    """
-    try:
-        with workspace.open(path, operation, directory=False) as fd:
-            info = os.fstat(fd)
-            mode = stat.S_IMODE(info.st_mode)
-            if mode & ~0o777:
-                raise KernelError("patch_unsupported_mode", "Patch 不支持特殊文件权限")
-            if info.st_size > MAX_PATCH_BYTES:
-                raise KernelError("patch_limit_exceeded", "Patch 完整前镜像超限")
-            revision = digest((workspace.scope, path, revision_state(info)))
-            if revision != expected_revision:
-                raise KernelError("patch_source_changed", "前镜像 revision 已变化，请重新读取")
-            body = _read_bounded(fd, operation)
-            _decode(body)
-        return body, revision, mode
-    except ReadToolError as error:
-        raise KernelError(f"patch_{error.code}", "Patch 前镜像读取未完成") from None
-    except OSError as error:
-        code = _OS_ERROR_CODES.get(error.errno or 0, "io_failed")
-        raise KernelError(f"patch_{code}", "Patch 前镜像读取未完成") from None
-
-
-# 读取前镜像时操作系统错误到`patch_<原因>`错误码的映射；表外的错误一律为`io_failed`。
-_OS_ERROR_CODES = {
-    errno.ENOENT: "not_found",
-    errno.EACCES: "path_denied",
-    errno.EPERM: "path_denied",
-    errno.ENOTDIR: "wrong_file_type",
-}
-# 读取前镜像时每次`os.read`最多读取的字节数。
-_READ_CHUNK_BYTES = 65536
-
-
-def _read_bounded(fd: int, operation: ReadOperation) -> bytes:
-    """从`fd`读完整个文件，最多`MAX_PATCH_BYTES`字节；每读一块之前检查读取期限。
-
-    每次请求的字节数不超过剩余额度加 1：`fstat`之后文件仍可能变大，总量一超过`MAX_PATCH_BYTES`
-    就停止并拒绝，最多多读 1 个字节。
-
-    Args:
-        fd: 已打开的文件描述符。
-        operation: 读取操作。
-
-    Returns:
-        完整正文，不超过`MAX_PATCH_BYTES`（1 MiB）。
-
-    Raises:
-        KernelError: `patch_limit_exceeded`，内容超过`MAX_PATCH_BYTES`。
-        ReadToolError: 超过读取期限（由调用方映射成`patch_<原因>`）。
-    """
-    content = bytearray()
-    while True:
-        operation.checkpoint()
-        chunk = os.read(fd, min(_READ_CHUNK_BYTES, MAX_PATCH_BYTES - len(content) + 1))
-        if not chunk:
-            return bytes(content)
-        content.extend(chunk)
-        if len(content) > MAX_PATCH_BYTES:
-            raise KernelError("patch_limit_exceeded", "Patch 完整前镜像超限")
 
 
 class _FoldedNewlines:
@@ -594,167 +500,3 @@ def apply_exact_edits(
             "these edits leave the file exactly as it is; remove this entry or change new_text",
         )
     return after
-
-
-def _target(before: bytes, proposal: PatchProposal, operation: ReadOperation) -> bytes:
-    """保留受管Patch内部验证接缝，并把实际编辑委托给通用精确编辑器。
-
-    Args:
-        before: 完整前镜像。
-        proposal: 受管Patch提案。
-        operation: 读取操作。
-
-    Returns:
-        编辑后的完整正文。
-
-    Raises:
-        KernelError: 见`apply_exact_edits`。
-    """
-
-    return apply_exact_edits(before, proposal.edits, operation)
-
-
-def _manifest(
-    workspace: Workspace, proposal: PatchProposal, before: bytes, after: bytes, mode: int
-) -> PatchManifest:
-    """由提案与前后镜像构造计划清单，fingerprint取其余字段的摘要。
-
-    Args:
-        workspace: Workspace，提供`scope`。
-        proposal: 受管Patch提案。
-        before: 前镜像。
-        after: 后镜像。
-        mode: 文件的权限位。
-
-    Returns:
-        完整校验过的计划清单。
-    """
-    data = {
-        "version": "patch-plan/v1",
-        "path": proposal.path,
-        "workspace_scope": workspace.scope,
-        "source_revision": proposal.expected_revision,
-        "source_mode": mode,
-        "proposal_sha256": digest(proposal.model_dump(mode="json")),
-        "before_sha256": hashlib.sha256(before).hexdigest(),
-        "after_sha256": hashlib.sha256(after).hexdigest(),
-        "before_bytes": len(before),
-        "after_bytes": len(after),
-        "edit_count": len(proposal.edits),
-    }
-    return PatchManifest.model_validate({**data, "fingerprint": digest(data)})
-
-
-def prepare_patch(
-    workspace: Workspace, proposal: PatchProposal, operation: ReadOperation
-) -> PreparedPatch:
-    """读取前镜像并应用提案的编辑，返回宿主私有的准备结果。
-
-    同步、协作取消的宿主准备器；调用方在线程中运行时必须等待其退出。现行产品不调用它
-    （受管副本Patch的运行时已删除，ADR 0197），只有`tests/patches`与`examples/patch_plan.py`使用。
-
-    Args:
-        workspace: 已打开的Workspace。
-        proposal: 受管Patch提案（会重新严格校验一次）。
-        operation: 读取操作，提供期限与取消。
-
-    Returns:
-        清单、提案与前后镜像组成的准备结果。
-
-    Raises:
-        KernelError: 前镜像读取与编辑规划的`patch_*`错误（见`_read_image`与`apply_exact_edits`）。
-    """
-    _checkpoint(operation)
-    proposal = PatchProposal.model_validate_json(proposal.model_dump_json())
-    before, _, mode = _read_image(workspace, proposal.path, operation, proposal.expected_revision)
-    after = _target(before, proposal, operation)
-    _checkpoint(operation)
-    return PreparedPatch(
-        _manifest(workspace, proposal, before, after, mode), proposal, before, after
-    )
-
-
-def validate_prepared(
-    workspace: Workspace, prepared: PreparedPatch, operation: ReadOperation
-) -> None:
-    """只核对计划内部内容与工作区绑定，不观察当前文件。
-
-    Args:
-        workspace: 当前Workspace。
-        prepared: 要核对的准备结果。
-        operation: 读取操作。
-
-    Raises:
-        KernelError: `patch_plan_corrupt`，提案、正文与清单不一致；`patch_workspace_changed`，工作区
-            范围已变化；`patch_timeout`，超过读取期限。
-    """
-    _checkpoint(operation)
-    try:
-        proposal = PatchProposal.model_validate_json(prepared.proposal.model_dump_json())
-        manifest = PatchManifest.model_validate_json(prepared.manifest.model_dump_json())
-    except ValueError:
-        raise KernelError("patch_plan_corrupt", "Patch 计划契约不一致") from None
-    if not _are_bounded_images(prepared):
-        raise KernelError("patch_plan_corrupt", "Patch 私有内容不符合契约")
-    if workspace.scope != manifest.workspace_scope:
-        raise KernelError("patch_workspace_changed", "Patch 工作区能力已变化")
-    try:
-        expected = _manifest(
-            workspace, proposal, prepared.before, prepared.after, manifest.source_mode
-        )
-        _decode(prepared.before)
-        if expected != manifest or _target(prepared.before, proposal, operation) != prepared.after:
-            raise ValueError("载荷不一致")
-    except KernelError as error:
-        if error.code == "patch_timeout":
-            raise
-        raise KernelError("patch_plan_corrupt", "Patch 提案、正文或 manifest 不一致") from None
-    except (ValueError, ReadToolError):
-        raise KernelError("patch_plan_corrupt", "Patch 提案、正文或 manifest 不一致") from None
-
-
-def _are_bounded_images(prepared: PreparedPatch) -> bool:
-    """判断计划保存的前后镜像都确是`bytes`，且都不超过`MAX_PATCH_BYTES`字节。
-
-    Args:
-        prepared: 准备结果。
-
-    Returns:
-        两个镜像都合规时为`True`。
-    """
-    return (
-        type(prepared.before) is bytes
-        and type(prepared.after) is bytes
-        and len(prepared.before) <= MAX_PATCH_BYTES
-        and len(prepared.after) <= MAX_PATCH_BYTES
-    )
-
-
-def verify_prepared(
-    workspace: Workspace, prepared: PreparedPatch, operation: ReadOperation
-) -> None:
-    """在`validate_prepared`之上重新读取文件，确认前镜像、revision与权限都没变。
-
-    只读复核，不是与未来文件提交原子关联的 compare-and-swap。
-
-    Args:
-        workspace: 当前Workspace。
-        prepared: 要复核的准备结果。
-        operation: 读取操作。
-
-    Raises:
-        KernelError: `patch_source_changed`，文件已变化；以及`validate_prepared`与`_read_image`
-            的错误。
-    """
-    validate_prepared(workspace, prepared, operation)
-    manifest = prepared.manifest
-    current, revision, mode = _read_image(
-        workspace, manifest.path, operation, manifest.source_revision
-    )
-    if (
-        current != prepared.before
-        or revision != manifest.source_revision
-        or mode != manifest.source_mode
-    ):
-        raise KernelError("patch_source_changed", "Patch 前镜像已变化，未修改文件")
-    _checkpoint(operation)

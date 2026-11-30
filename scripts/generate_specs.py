@@ -67,6 +67,7 @@ from harnessix.context.contracts import (
     ContextConsistencySnapshot,
     ContextFragment,
     ContextInspection,
+    ContextInspectionV2,
     ContextInspectionV3,
     ContextLimits,
     ContextSourceDocument,
@@ -130,27 +131,12 @@ from harnessix.mcp.contracts import (
 )
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ProviderEvent
-from harnessix.patches.batch_approval_contracts import (
-    ManagedPatchBatchApproval,
-    ManagedPatchBatchPlan,
-)
-from harnessix.patches.batch_bridge_contracts import (
-    ManagedPatchBatchCallPlan,
-    ManagedPatchBatchOutput,
-)
-from harnessix.patches.batch_contracts import PatchBatchManifest, PatchBatchProposal
-from harnessix.patches.batch_run_contracts import BatchExecutionResult, BatchRunRecord
-from harnessix.patches.bridge_contracts import ManagedPatchCallPlan, ManagedPatchOutput
-from harnessix.patches.contracts import PatchManifest, PatchProposal
-from harnessix.patches.managed_contracts import CopyManifest, PatchRecord
-from harnessix.processes.bridge_contracts import AgentProcessCallPlan
 from harnessix.processes.contracts import (
     ProcessLimits,
     ProcessRequest,
     ProcessResult,
     ProcessStream,
 )
-from harnessix.processes.output_artifact import ProcessOutputDocument, ProcessOutputRecord
 from harnessix.processes.owner_protocol import (
     ProcessOwnerCommand,
     ProcessOwnerStart,
@@ -308,6 +294,9 @@ def generate_specs(output: Path) -> None:
     write_json(output / "agent-thread-v22.schema.json", Thread.model_json_schema())
     write_json(output / "thread-fork-v2.schema.json", ThreadForkSnapshotV2.model_json_schema())
     write_json(
+        output / "context-inspection-v2.schema.json", ContextInspectionV2.model_json_schema()
+    )
+    write_json(
         output / "context-inspection-v3.schema.json", ContextInspectionV3.model_json_schema()
     )
     write_json(output / "provider-event-v4.schema.json", TypeAdapter(ProviderEvent).json_schema())
@@ -353,10 +342,6 @@ def generate_specs(output: Path) -> None:
     write_json(output / "model-smoke-config-v1.schema.json", SmokeConfig.model_json_schema())
     write_json(output / "model-smoke-report-v1.schema.json", SmokeReport.model_json_schema())
     write_json(
-        output / "process-output-record-v1.schema.json",
-        TypeAdapter(ProcessOutputRecord).json_schema(),
-    )
-    write_json(
         output / "workspace-patch-rollback-input-v1.schema.json",
         WorkspaceRollbackInput.model_json_schema(),
     )
@@ -398,12 +383,10 @@ def generate_specs(output: Path) -> None:
         ("context-source-document", ContextSourceDocument),
         ("context-source-observation", ContextSourceObservation),
         ("context-source-snapshot", ContextSourceSnapshot),
-        ("agent-process-call-plan", AgentProcessCallPlan),
         ("process-request", ProcessRequest),
         ("process-limits", ProcessLimits),
         ("process-stream", ProcessStream),
         ("process-result", ProcessResult),
-        ("process-output-document", ProcessOutputDocument),
         ("process-spec", ProcessSpec),
         ("process-capability", ProcessCapabilityProbe),
         ("process-launch-binding", ProcessLaunchBinding),
@@ -435,20 +418,6 @@ def generate_specs(output: Path) -> None:
         ("whole-repository-glob-input", WholeRepositoryGlobInput),
         ("whole-repository-glob-output", WholeRepositoryGlobOutput),
         ("archived-whole-repository-glob-output", ArchivedWholeRepositoryGlobOutput),
-        ("patch-proposal", PatchProposal),
-        ("patch-manifest", PatchManifest),
-        ("managed-copy-manifest", CopyManifest),
-        ("managed-patch-record", PatchRecord),
-        ("managed-patch-call-plan", ManagedPatchCallPlan),
-        ("managed-patch-output", ManagedPatchOutput),
-        ("patch-batch-proposal", PatchBatchProposal),
-        ("patch-batch-manifest", PatchBatchManifest),
-        ("managed-patch-batch-plan", ManagedPatchBatchPlan),
-        ("managed-patch-batch-approval", ManagedPatchBatchApproval),
-        ("managed-patch-batch-call-plan", ManagedPatchBatchCallPlan),
-        ("managed-patch-batch-output", ManagedPatchBatchOutput),
-        ("managed-patch-batch-run", BatchRunRecord),
-        ("managed-patch-batch-result", BatchExecutionResult),
         ("coding-eval-task", CodingEvalTask),
         ("coding-eval-final-answer", EvalFinalAnswer),
         ("coding-eval-report", CodingEvalReport),
@@ -626,7 +595,18 @@ def generate_specs(output: Path) -> None:
 
 
 def check_specs(expected: Path) -> list[str]:
-    """校验当前生成集合；额外文件是仍受支持的历史合同，不按陈旧文件删除。"""
+    """把`expected`目录与按当前合同重新生成的集合逐文件比较，返回全部不一致；一致时返回空列表。
+
+    三类不一致：生成器产出而目录里没有的文件（缺少）、两边都有但字节不同的文件（漂移）、目录里有而
+    生成器不产出的文件（多出）。`spec/`只放当前代码写出或读取的格式（ADR 0200）：不再生成的合同
+    连同Schema一起删除，不作为“历史合同”留在目录里。
+
+    Args:
+        expected: 已提交的合同目录，通常是仓库的`spec/`。
+
+    Returns:
+        每条不一致一行的中文说明，按类别、再按相对路径排序；目录不存在或含符号链接时只有一条说明。
+    """
 
     if not expected.is_dir():
         return [f"合同目录不存在：{expected.as_posix()}"]
@@ -654,6 +634,10 @@ def check_specs(expected: Path) -> list[str]:
             f"已提交合同内容漂移：{path}"
             for path in sorted(expected_files.keys() & generated_files.keys())
             if expected_files[path].read_bytes() != generated_files[path].read_bytes()
+        )
+        findings.extend(
+            f"已提交合同多出未生成文件：{path}"
+            for path in sorted(expected_files.keys() - generated_files.keys())
         )
         return findings
 

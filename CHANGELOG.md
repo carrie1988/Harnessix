@@ -65,6 +65,15 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   `approval_type` 的 `patch` 随之删除（协议版本不变），终端界面对应的状态文字与显示也删除。
 - 删除 39 个冻结的历史 Schema：`spec/agent-event-v1`–`v21`、`agent-thread-v1`–`v21` 与 `thread-fork-v1`；
   当前生成的 Schema 只去掉上述已删除的定义。
+- 删除已删除功能留下的历史合同（ADR 0200）：受管副本补丁的计划、审批、批次运行与效果合同，0.5 时期进程审批的
+  调用计划与 `run_tests` 输入，旧 `process_output` 归档正文的文档合同，以及会话里引用它们的审批与效果类型；
+  Artifact 不再读取 `process_output`、`batch_plan`、`batch_effect` 三种用途（含它们的会话由启动前的旧数据检查
+  拒绝）。单文件补丁的准备与复核入口（`prepare_patch`、`validate_prepared`、`verify_prepared`）与示例
+  `examples/patch_plan.py` 一并删除，产品只用 `apply_exact_edits`。对应的 17 个 Schema 文件删除，当前事件与
+  Thread 的 Schema 只去掉这些定义；当前格式的数据逐字节不变。
+- `scripts/generate_specs.py --check` 遇到 `spec/` 里生成器不产出的文件即失败，不再把它们当作“历史合同”放过。
+  随之删除 7 个只描述旧数据的 Schema（`provider-event-v1`–`v3`、`grep-input-v1`、`grep-output-v1`、
+  `archived-grep-output-v1`、`artifact-policy-v1`），并让生成器产出此前漏掉的当前格式 `context-inspection-v2`。
 
 #### 面向直接导入内部模块的代码
 

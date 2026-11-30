@@ -57,7 +57,8 @@ quality: lint typecheck readability comments structure ratchet
 documentation:
 	uv run python scripts/documentation_check.py
 
-# 接口描述门禁：由代码中的合同重新生成 JSON Schema，与 `spec/` 下已提交的文件逐字节比较，不一致时失败。
+# 接口描述门禁：由代码中的合同重新生成 JSON Schema，与 `spec/` 下已提交的文件逐字节比较；缺少文件、内容不一致，
+# 或 `spec/` 里有生成器不产出的文件（不再生成的历史 Schema 要删除，ADR 0200）时失败。
 contracts:
 	uv run python scripts/generate_specs.py --check
 
@@ -94,6 +95,7 @@ check: quality documentation contracts taskpacks supply-chain test
 run:
 	uv run harnessix code
 
-# 重新生成 `spec/` 下的 JSON Schema（修改合同后运行，再提交生成结果）。
+# 重新生成 `spec/` 下的 JSON Schema（修改合同后运行，再提交生成结果）。只写不删：删除或换掉一个合同版本时，
+# 同时删除它不再生成的 Schema 文件，否则 `make contracts` 报“多出未生成文件”。
 spec:
 	uv run python scripts/generate_specs.py

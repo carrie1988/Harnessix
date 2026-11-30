@@ -45,7 +45,7 @@ supersedes: []
   [`test_schemas.py`](../../tests/protocol/test_schemas.py)逐字比对，不再另设“发布后字节不变”的冻结。
 - 该冻结测试里另有三项历史事件Schema（`agent-event-v20`、`agent-thread-v20`、`provider-event-v3`），移入
   `tests/agent/test_schemas.py`的历史冻结表；其中两份v20随后与其他历史事件Schema一起删除（见上一节），
-  `provider-event-v3`仍在该表里冻结。
+  `provider-event-v3`（当前为v4）随生成器改为严格模式时删除（ADR 0200）。
 - 变更设计见[Beta删除兼容代码（第一批）](../changes/beta-compat-removal-batch-q.md)。
 
 ## 当前增量：用户消息注明是否由Harnessix发出（ADR 0173，Beta Issue #46）

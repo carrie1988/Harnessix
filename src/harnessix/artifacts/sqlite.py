@@ -54,7 +54,6 @@ from harnessix.domain.models import ApprovalOutcome, EffectClass
 # 显式导出：批量核对用同一个时钟判断过期，测试替换它时两条路径一致。
 from harnessix.domain.models import utc_now as utc_now
 from harnessix.domain.publication import PROTECTION_LIMIT_FAILURES, PublicOutputProtection
-from harnessix.processes.output_artifact import parse_process_output_document
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.approvals import approval_for, request_fingerprint
 from harnessix.thread.execution_scope import ToolExecutionScope
@@ -70,14 +69,7 @@ from harnessix.thread.reducer import get_turn
 
 # 运行时核对`HistoryArtifactPurpose`取值用的集合，须与该类型的字面量保持一致。
 _HISTORY_ARTIFACT_PURPOSES: frozenset[str] = frozenset(
-    {
-        "tool_result",
-        "batch_effect",
-        "process_output",
-        "action_review",
-        "action_output",
-        "artifact_page",
-    }
+    {"tool_result", "action_review", "action_output", "artifact_page"}
 )
 
 
@@ -125,58 +117,6 @@ def records(body: bytes) -> list[str]:
         return lines
     except (ValueError, RecursionError):
         raise KernelError("artifact_invalid", "Artifact 不是受支持的有界 UTF-8 JSONL") from None
-
-
-def _validate_process_output_body(
-    row: aiosqlite.Row,
-    thread: Thread,
-    ref: ArtifactRef,
-    body: bytes,
-) -> None:
-    """核对历史Process归档正文与Session中已提交的公共流摘要（只读兼容旧`process_output`）。
-
-    要求：正文能解析为Process输出文档；同一Turn里有这次调用已完成、带Process效果的结果；结果
-    输出里stdout与stderr的公共摘要（捕获字节数、观察字节数、观察摘要、是否截断、是否EOF）等于
-    文档摘要；文档的完整性等于Manifest的`complete`。
-
-    Args:
-        row: 存档行，提供`turn_id`与`call_id`。
-        thread: 同一读事务内取得的Thread快照。
-        ref: 已核对的Manifest。
-        body: 已核对摘要的正文字节。
-
-    Raises:
-        KernelError: `artifact_corrupt`，任一项不符。
-    """
-
-    try:
-        document = parse_process_output_document(body)
-        turn = get_turn(thread, UUID(row["turn_id"]))
-        result = next(
-            item.content
-            for item in turn.items
-            if isinstance(item.content, ToolResultContent)
-            and item.status == ItemStatus.COMPLETED
-            and str(item.content.call_id) == row["call_id"]
-            and item.content.process is not None
-        )
-        if not isinstance(result.output, dict):
-            raise ValueError("结果类型不匹配")
-        for name in ("stdout", "stderr"):
-            public = result.output[name]
-            stream = getattr(document.summary, name)
-            if not isinstance(public, dict) or public != {
-                "captured_bytes": stream.captured_bytes,
-                "observed_bytes": stream.observed_bytes,
-                "observed_sha256": stream.observed_sha256,
-                "truncated": stream.truncated,
-                "eof": stream.eof,
-            }:
-                raise ValueError("流摘要不匹配")
-        if document.summary.complete != ref.complete:
-            raise ValueError("完整性不匹配")
-    except (KeyError, StopIteration, ValueError):
-        raise KernelError("artifact_corrupt", "Process Artifact正文与结果不一致") from None
 
 
 def _require_archivable_result(
@@ -648,7 +588,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         """返回一行的正文记录，并证明它仍然可读。
 
         要求：状态为published且未过期（否则`artifact_expired`）；正文长度、SHA-256与记录数等于
-        Manifest；Process与Action输出的正文摘要等于Session里已提交的结果（否则`artifact_corrupt`）。
+        Manifest；Action输出的正文摘要等于Session里已提交的结果（否则`artifact_corrupt`）。
 
         Args:
             row: 存档行。
@@ -679,8 +619,6 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             raise KernelError("artifact_corrupt", "Artifact 记录损坏") from None
         if len(lines) != ref.records:
             raise KernelError("artifact_corrupt", "Artifact 记录数不一致")
-        if row["purpose"] == "process_output":
-            _validate_process_output_body(row, thread, ref, body)
         if row["purpose"] == "action_output":
             validate_action_output_body(row, thread, ref, body)
         return lines
