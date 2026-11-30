@@ -14,7 +14,6 @@
     "src/harnessix/agent/runtime.py": 2429,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
-    "src/harnessix/product_config/process_action.py": 693,
     "src/harnessix/thread/models.py": 743
   },
   "approved_oversized_symbols": {

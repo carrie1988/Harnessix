@@ -30,11 +30,11 @@ from harnessix.product_config.native_process import (
     native_tool_name,
 )
 from harnessix.product_config.native_sandbox import NativeSandboxSite
-from harnessix.product_config.process_action import product_process_binding
 from harnessix.product_config.process_profile import (
     probe_product_process_profile_attestation,
     process_tool_name,
 )
+from harnessix.product_config.process_tool import product_process_binding
 from harnessix.secrets.provider import SecretProvider
 from harnessix.workspace.contracts import PlatformKind
 
