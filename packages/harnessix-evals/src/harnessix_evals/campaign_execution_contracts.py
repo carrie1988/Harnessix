@@ -68,8 +68,8 @@ class CodingEvalCampaignExecutionState(CampaignExecutionContract):
 
         已完成 Run ID 重复时报“Campaign已完成运行ID必须唯一”；更新时间早于开始时间时报“Campaign更新
         时间早于开始时间”；`ready`状态已有完成运行时报“Campaign ready状态不能已有完成运行”；
-        状态是否为`stopped`与是否有停止原因不一致时报“Campaign停止状态与原因不一致”；状态是否为`completed`与是否有
-        报告摘要不一致时报“Campaign完成状态与报告摘要不一致”。
+        状态是否为`stopped`与是否有停止原因不一致时报“Campaign停止状态与原因不一致”；
+        状态是否为`completed`与是否有报告摘要不一致时报“Campaign完成状态与报告摘要不一致”。
         """
         if len(set(self.completed_run_ids)) != len(self.completed_run_ids):
             raise ValueError("Campaign已完成运行ID必须唯一")

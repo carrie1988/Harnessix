@@ -697,12 +697,13 @@ def materialize_task_pack_case(
 
     Raises:
         KernelError: Pack 核验、Case 查找与 Git 校验的错误码同`load_materialized_task_pack_case`；
-            运行根目录无法解析或与资源目录互相包含时为`eval_task_pack_materialization_path_invalid`；
-            Archive 无效时为`eval_task_pack_archive_invalid`；Finding 不匹配时为
-            `eval_task_pack_review_oracle_invalid`；Git 命令失败时为`eval_task_pack_git_failed`；
-            重建出的提交或树与声明不一致时为`eval_task_pack_source_mismatch`；清单过大时为
-            `eval_task_pack_materialization_too_large`；其他文件系统错误为
-            `eval_task_pack_materialization_failed`。重开路径的错误码见
+            运行根目录无法解析或与资源目录互相包含时
+            为`eval_task_pack_materialization_path_invalid`；Archive 无效时
+            为`eval_task_pack_archive_invalid`；Finding 不匹配时
+            为`eval_task_pack_review_oracle_invalid`；Git 命令失败时为`eval_task_pack_git_failed`；
+            重建出的提交或树与声明不一致时为`eval_task_pack_source_mismatch`；
+            清单过大时为`eval_task_pack_materialization_too_large`；其他文件系统错误
+            为`eval_task_pack_materialization_failed`。重开路径的错误码见
             `load_materialized_task_pack_case`。
     """
 

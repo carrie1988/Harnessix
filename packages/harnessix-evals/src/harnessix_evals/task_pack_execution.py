@@ -603,8 +603,8 @@ def _publish_campaign(
 ) -> CodingEvalSuiteCaseRunResult:
     """生成并发布 Campaign 报告，再把账本标为完成。
 
-    先写`campaign-report.json`并触发注入点`task_pack_case.after_campaign_report`，再写`completed`账本；
-    宿主在两步之间崩溃时，下次进入由`_recover_campaign_report`补写完成状态。
+    先写`campaign-report.json`并触发注入点`task_pack_case.after_campaign_report`，
+    再写`completed`账本；宿主在两步之间崩溃时，下次进入由`_recover_campaign_report`补写完成状态。
 
     Args:
         context: 本次 Case 执行的参数。
@@ -728,9 +728,10 @@ class TaskPackCaseExecutor:
 
         Raises:
             KernelError: Case 身份不一致时
-                为`eval_task_pack_case_not_found`或`eval_suite_case_mismatch`；目录不安全时为`eval_task_pack_case_root_invalid`；已有活跃宿主时为
-                `eval_task_pack_case_busy`；锁文件不可用时为`eval_task_pack_case_lock_invalid`；其余错误码见
-                `_run_locked_case`。
+                为`eval_task_pack_case_not_found`或`eval_suite_case_mismatch`；
+                目录不安全时为`eval_task_pack_case_root_invalid`；已有活跃宿主时
+                为`eval_task_pack_case_busy`；锁文件不可用时为`eval_task_pack_case_lock_invalid`；
+                其余错误码见`_run_locked_case`。
             TurnCancelled: 取消令牌在 Trial 执行中触发时抛出。
         """
         case = _require_case_scope(self.loaded, expected, campaign)

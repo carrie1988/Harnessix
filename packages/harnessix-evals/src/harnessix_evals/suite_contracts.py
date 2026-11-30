@@ -258,8 +258,8 @@ class CodingEvalTrialTestEvidence(SuiteContract):
         """校验测试结论与检查计数一致。
 
         `not_applicable`携带非零计数时报“不适用测试不能携带检查计数”；其他结论的`total_checks`为 0
-        或`passed_checks`超过它时报“测试结论缺少有效检查计数”；结论为`passed`与“通过数等于总数”不一致时
-        报“测试结论与检查计数不一致”。
+        或`passed_checks`超过它时报“测试结论缺少有效检查计数”；结论为`passed`与“通过数等于总数”
+        不一致时报“测试结论与检查计数不一致”。
         """
         if self.outcome == "not_applicable":
             if self.total_checks or self.passed_checks:
@@ -366,8 +366,8 @@ class CodingEvalSuiteSummary(SuiteContract):
 
         依次检查：成本不完整的 Run ID 不重复（“Suite成本不完整Run ID必须唯一”）且个数不超过 Trial 数
         （“Suite成本不完整Run数量超过计划试验数”）；通过数、测试计数与人工干预数不超过对应总数
-        （“Suite汇总计数超过计划试验数”）；三个比率等于按计数重算的值（“Suite汇总比率与计数不一致”）；
-        `unknown`不带金额且覆盖全部 Trial，`complete`不带不完整 Run 且带金额，
+        （“Suite汇总计数超过计划试验数”）；三个比率等于按计数重算的值（“Suite汇总比率与计数不一
+        致”）；`unknown`不带金额且覆盖全部 Trial，`complete`不带不完整 Run 且带金额，
         `partial`带金额且带不完整 Run，不满足时分别报对应消息。
         """
         if len(self.incomplete_cost_run_ids) != len(set(self.incomplete_cost_run_ids)):

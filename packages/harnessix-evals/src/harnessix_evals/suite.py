@@ -194,7 +194,8 @@ def build_coding_eval_suite_case_report(
 
     Raises:
         KernelError: 第 1 步不一致时错误码为`eval_suite_case_mismatch`；Campaign 汇总与 Transcript
-            证据的错误码见`campaign.build_coding_eval_campaign_report`与`build_transcript_evidence`。
+            证据的错误码
+            见`campaign.build_coding_eval_campaign_report`与`build_transcript_evidence`。
         pydantic.ValidationError: 测试证据或 Case 报告不满足合同时抛出。
     """
 

@@ -76,7 +76,8 @@ def validate_publishable_suite_evidence(
 
     Raises:
         KernelError: 发现违规内容时抛出，错误码都是`eval_suite_evidence_sensitive`，消息分别为
-            “公开Suite证据包含禁止字段”“公开Suite证据包含宿主绝对路径”“公开Suite证据包含私有运行身份”。
+            “公开Suite证据包含禁止字段”“公开Suite证据包含宿主绝对路径”“公开Suite证据包含私有运行身
+            份”。
     """
 
     if isinstance(value, dict):

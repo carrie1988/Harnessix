@@ -93,9 +93,9 @@ class CodingEvalCampaignPlan(CampaignContract):
 
         Run ID 重复或与 Campaign ID 相同时报“Campaign运行ID必须唯一”；环境模型与价格快照不同时
         报“Campaign必须使用与价格快照一致的固定模型”；计费 Provider、区域、服务等级或推理模式不同时
-        报“Campaign计费上下文与价格快照范围不一致”；缓存写入时长与价格快照不一致（分段输入价格取其`cache_write_ttl`，其他
-        价格要求为`None`）时报“Campaign缓存计费上下文与价格快照不一致”；创建时间不在
-        `[valid_from, valid_until)`内时报“Campaign创建时间不在价格快照有效期内”。
+        报“Campaign计费上下文与价格快照范围不一致”；缓存写入时长与价格快照不一致（分段输入价格取
+        其`cache_write_ttl`，其他价格要求为`None`）时报“Campaign缓存计费上下文与价格快照不一致”；
+        创建时间不在`[valid_from, valid_until)`内时报“Campaign创建时间不在价格快照有效期内”。
         """
         if len(set(self.run_ids)) != len(self.run_ids) or self.campaign_id in self.run_ids:
             raise ValueError("Campaign运行ID必须唯一")
@@ -214,12 +214,13 @@ class CodingEvalCampaignTrial(CampaignContract):
         """校验摘要内部一致。
 
         依次拒绝：失败分类不唯一或未排序（“Campaign失败分类必须唯一并排序”）；实际模型不唯一或未排序
-        （“Campaign实际模型必须唯一并排序”）；完成早于开始（“Campaign试验完成时间早于开始时间”）；主分类
-        与重算结果不同（“Campaign主失败分类与Eval证据不一致”）；评分结论与失败分类不一致（“Campaign
-        Eval 结论与失败集合不一致”）；Provider 类错误与 Provider 失败的存在性不一致（“Campaign
-        Provider分类与规范失败不一致”）；`passed`带 Agent 失败（“Campaign通过试验不能携带Agent失
-        败”）或 Turn 不是`completed`（“Campaign通过试验必须由完成Turn产生”）；
-        `unknown`带金额（“未知成本不能携带已知金额”）；`complete`或`partial`缺金额或币种（“完整或部分成本必须携带已知小计”）。
+        （“Campaign实际模型必须唯一并排序”）；完成早于开始（“Campaign试验完成时间早于开始时间”）；
+        主分类与重算结果不同（“Campaign主失败分类与Eval证据不一致”）；评分结论与失败分类不一
+        致（“Campaign Eval结论与失败集合不一致”）；Provider 类错误与 Provider 失败的存在性不一
+        致（“Campaign Provider分类与规范失败不一致”）；`passed`带 Agent 失败（“Campaign通过试验不能
+        携带Agent失败”）或 Turn 不是`completed`（“Campaign通过试验必须由完成Turn产生”）；
+        `unknown`带金额（“未知成本不能携带已知金额”）；`complete`或`partial`缺金额或币种（“完整或部
+        分成本必须携带已知小计”）。
         """
         if list(self.failure_categories) != sorted(set(self.failure_categories)):
             raise ValueError("Campaign失败分类必须唯一并排序")
@@ -399,7 +400,8 @@ class CodingEvalCampaignReport(CampaignContract):
 
         计划指纹不符时报“Campaign计划指纹不匹配”；Trial 的 Run ID 顺序与计划不同时报“Campaign试验顺
         序或运行ID与计划不一致”；任一 Trial 开始早于计划创建时间、或完成时间不等于各 Trial 完成时间
-        的最大值时报“Campaign报告完成时间无效”；汇总不等于重算结果时报“Campaign汇总与单次证据不一致”。
+        的最大值时报“Campaign报告完成时间无效”；汇总不等于重算结果时报“Campaign汇总与单次证据不一
+        致”。
         """
         if self.plan_fingerprint != self.plan.fingerprint:
             raise ValueError("Campaign计划指纹不匹配")

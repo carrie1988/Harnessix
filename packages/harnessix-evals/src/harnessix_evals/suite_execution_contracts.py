@@ -203,9 +203,9 @@ class CodingEvalSuiteExecutionState(SuiteExecutionContract):
 
         已完成 Case ID 重复时报“Suite已完成Case ID必须唯一”；更新时间早于开始时间时报“Suite更新时间
         早于开始时间”；`ready`状态已有进度时报“Suite ready状态不能已有Case进度”；
-        状态是否为`stopped`与是否有停止原因不一致时报“Suite停止状态与原因不一致”；状态是否为`completed`与是否有报告摘要不一致时报
-        “Suite完成状态与报告摘要不一致”；`completed`状态保留当前 Case 时报“Suite完成状态不能保留当
-        前Case”。
+        状态是否为`stopped`与是否有停止原因不一致时报“Suite停止状态与原因不一致”；
+        状态是否为`completed`与是否有报告摘要不一致时报“Suite完成状态与报告摘要不一致”；
+        `completed`状态保留当前 Case 时报“Suite完成状态不能保留当前Case”。
         """
         if len(self.completed_case_ids) != len(set(self.completed_case_ids)):
             raise ValueError("Suite已完成Case ID必须唯一")
@@ -252,8 +252,8 @@ class CodingEvalSuiteRunReport(SuiteExecutionContract):
     def report_shape(self) -> Self:
         """校验结果的计数与原因一致。
 
-        完成数超过计划数时报“Suite完成Case数超过计划”；原因为`completed`但未发布报告或完成数不等于计划数
-        时报“Suite完成结果必须已发布全部Case报告”，保留当前 Case 时报“Suite完成结果不能保留当
+        完成数超过计划数时报“Suite完成Case数超过计划”；原因为`completed`但未发布报告或完成数不等于计
+        划数时报“Suite完成结果必须已发布全部Case报告”，保留当前 Case 时报“Suite完成结果不能保留当
         前Case”；原因不是`completed`却声称已发布报告时报“Suite未完成结果不能声称已发布报告”。
         """
         if self.completed_cases > self.scheduled_cases:
