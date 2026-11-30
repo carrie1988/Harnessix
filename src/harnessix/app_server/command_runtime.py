@@ -12,7 +12,13 @@ from harnessix.protocol.requests import ProtocolRequestError, ProtocolRequestSto
 
 
 class AgentServiceError(RuntimeError):
-    """App Server业务命令返回的稳定服务错误。"""
+    """应用服务向协议层报告的失败：只带稳定错误码与可以公开的说明。
+
+    Attributes:
+        code: 稳定的机器可读标识，原样进入错误Response的`data.code`。
+        message: 说明文字；写入账本或发给客户端之前都要经过公开数据保护。
+        retryable: 原样重试是否可能成功。
+    """
 
     def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
         super().__init__(message)
@@ -39,7 +45,31 @@ async def execute_command[Params: CommandParams, Result: ProtocolModel](
     *,
     after_result: Callable[[Result], None] | None = None,
 ) -> Result:
-    """保护原输入后认领命令，重放或执行；原结果检查后结算幂等回执。"""
+    """按幂等语义执行一条协议命令：认领、执行或重放、结算。
+
+    顺序是：整条命令的输入先过公开数据保护；在账本里认领；账本已有终态时重放它（成功结果重新
+    解析后返回，失败结果重新抛出）；否则执行`operation`，结果通过公开数据保护后记为`completed`。
+    `KernelError`与账本错误转成`AgentServiceError`并记为`failed`（`idempotency_conflict`不改写
+    原记录）。其他异常不结算，记录保持`accepted`，同一命令重发时会再次执行`operation`，
+    因此`operation`自身必须按request_id幂等。
+
+    Args:
+        runtime: 提供公开数据保护的Agent Runtime。
+        requests: 命令幂等账本。
+        client_instance_id: 握手时确定的客户端身份。
+        method: 协议方法名，与参数一起构成命令指纹。
+        params: 已通过合同校验的参数。
+        operation: 真正执行命令的协程。
+        result_model: 结果合同；重放时用它解析账本里的结果。
+        after_result: 结果确定可以公开之后调用的回调（执行与重放都会调用），用来调度后台工作。
+
+    Returns:
+        命令的结果。
+
+    Raises:
+        AgentServiceError: 输入或输出未通过公开数据保护、命令失败、重放到失败结果，或
+            `idempotency_conflict`。
+    """
     wire = params.model_dump(mode="json", by_alias=True)
     try:
         await runtime.validate_public_input(

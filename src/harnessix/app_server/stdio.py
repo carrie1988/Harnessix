@@ -1,4 +1,12 @@
-"""Headless Agent Protocol服务：以有界stdio帧运行Headless App Server。"""
+"""App Server的stdio传输：从stdin逐行读入请求帧，把Response逐帧写到stdout。
+
+同步的读与写各由一个守护线程承担，事件循环只经有界队列与它们交接：读一帧交一帧，写队列有上限。
+握手完成之前逐帧串行处理；之后每个请求在自己的任务里处理，同时处理的请求数受协商上限约束，
+所以长轮询不会挡住审批、取消等请求。
+
+本模块不负责：协议状态与方法分派（见`server`）、帧的内容；线程阻塞在底层读写上时不能被强行
+中断，只保证它不妨碍进程退出。
+"""
 
 from __future__ import annotations
 
@@ -11,7 +19,14 @@ from harnessix.app_server.server import AgentProtocolServer, ConnectionState
 
 
 class _StdioReader:
-    """用守护线程读取同步stdin，避免Writer故障时遗留非守护线程。"""
+    """stdin的唯一读取者：守护线程逐行读入，经容量为1的队列交给事件循环。
+
+    上一行被取走之后才读下一行。读到EOF（空字节串）或读取出错后线程结束。必须在事件循环里创建。
+
+    Args:
+        stream: 二进制输入流。
+        max_message_bytes: 单帧字节上限；一次最多读入比它多1个字节，供下游判定超长。
+    """
 
     def __init__(self, stream: BinaryIO, max_message_bytes: int) -> None:
         self._stream = stream
@@ -54,12 +69,14 @@ class _StdioReader:
                 return
 
     async def readline(self) -> bytes:
+        """取下一行；EOF时返回空字节串，读取线程出过错时抛出那个异常。"""
         item = await self._inbox.get()
         if isinstance(item, BaseException):
             raise item
         return item
 
     def stop(self) -> None:
+        """让读取线程不再交付新行；已经阻塞在底层读取上的线程要等那次读取返回才会结束。"""
         self._stopped.set()
         with self._future_lock:
             if self._put_future is not None:
@@ -67,7 +84,18 @@ class _StdioReader:
 
 
 class _StdioWriter:
-    """单守护线程顺序写stdout；队列满或写阻塞时允许主协程有界退出。"""
+    """stdout的唯一写入者：守护线程按入队顺序逐帧写出并刷新，帧不会交错。
+
+    写出是同步的，可能长时间阻塞；事件循环一侧的入队与关闭都有时限，不会被它拖住。
+    线程结束（正常或出错）后不再接受新帧。必须在事件循环里创建。
+
+    Args:
+        stream: 二进制输出流。
+        max_outbound_messages: 队列的物理容量。
+
+    Attributes:
+        failure: 写入线程遇到的异常；正常结束或尚未结束时为`None`。
+    """
 
     def __init__(self, stream: BinaryIO, max_outbound_messages: int) -> None:
         self._stream = stream
@@ -123,6 +151,19 @@ class _StdioWriter:
         self._done.set()
 
     async def enqueue(self, frame: bytes | None, *, limit: int, timeout_seconds: float) -> None:
+        """把一帧排入写队列；`None`是让写入线程结束的哨兵。
+
+        写入线程此前出过错时，原样抛出它遇到的异常。
+
+        Args:
+            frame: 待写出的帧，或`None`。
+            limit: 队列里允许的最大帧数（协商的出站上限）；达到时等待。
+            timeout_seconds: 最长等待时间。
+
+        Raises:
+            TimeoutError: 到时仍没有空位。
+            BrokenPipeError: 写入线程已经正常结束。
+        """
         deadline = asyncio.get_running_loop().time() + timeout_seconds
         while True:
             if self._done.is_set():
@@ -144,6 +185,11 @@ class _StdioWriter:
                 await self._space.wait()
 
     async def close(self, *, limit: int, timeout_seconds: float) -> bool:
+        """排入结束哨兵并等写入线程把已有的帧写完。
+
+        Returns:
+            线程在时限内结束时为`True`；超时则让线程停止并返回`False`，队列里的帧可能没有写出。
+        """
         if self._done.is_set():
             return True
         try:
@@ -156,9 +202,11 @@ class _StdioWriter:
         return True
 
     async def wait_done(self) -> None:
+        """等到写入线程结束（正常结束或出错）。"""
         await self._done.wait()
 
     def stop(self) -> None:
+        """让写入线程不再取新帧；已经阻塞在底层写入上的线程要等那次写入返回才会结束。"""
         self._stopped.set()
         with self._future_lock:
             if self._take_future is not None:
@@ -170,6 +218,11 @@ async def _read_until_stopping(
     writer: _StdioWriter,
     stopping: asyncio.Event,
 ) -> bytes | None:
+    """等下一行输入，同时观察写入线程结束与停止信号。
+
+    Returns:
+        读到的一行（EOF时为空字节串）；写入线程已结束或收到停止信号时为`None`，不再等待输入。
+    """
     read_task = asyncio.create_task(reader.readline(), name="harnessix-stdio-read")
     writer_task = asyncio.create_task(writer.wait_done(), name="harnessix-stdio-writer-done")
     stop_task = asyncio.create_task(stopping.wait(), name="harnessix-stdio-stop")
@@ -193,7 +246,21 @@ async def run_stdio(
     *,
     outbound_timeout_seconds: float = 5.0,
 ) -> None:
-    """运行可多路复用的单客户端stdio JSONL；EOF后关闭并收敛未决请求。"""
+    """在一对二进制流上运行一个客户端连接，直到输入结束或传输失败。
+
+    结束时依次：停止读取、关闭`server`（连同应用服务）、等未完成的请求处理完、把队列里的
+    Response写完。输入EOF是正常结束；写入线程出过错时，在关闭完成后原样抛出它遇到的I/O异常。
+
+    Args:
+        server: 尚未握手的协议服务端；本函数负责关闭它。
+        input_stream: 读入请求帧的二进制流，每帧一行。
+        output_stream: 写出Response的二进制流。
+        outbound_timeout_seconds: 一帧等待写队列空位、以及结束时排空队列的最长时间。
+
+    Raises:
+        ValueError: `outbound_timeout_seconds`不是正数。
+        TimeoutError: 出站写入没有在时限内完成（例如客户端不再读取stdout）。
+    """
 
     if outbound_timeout_seconds <= 0:
         raise ValueError("stdio出站超时必须大于零")

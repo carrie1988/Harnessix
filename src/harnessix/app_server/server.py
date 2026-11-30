@@ -1,4 +1,11 @@
-"""管理单连接Agent Protocol状态、参数校验与方法分派；领域执行委托应用服务。"""
+"""单个客户端连接的Agent Protocol服务端：连接状态机、握手、参数校验与方法分派。
+
+每一帧的处理顺序固定：解码→入站公开数据保护→按连接状态与方法分派→对已编码的Response做出站
+检查→返回要写出的帧。领域操作全部委托给`AgentApplicationService`。
+
+本模块不负责：读写stdio（见`stdio`）、命令幂等与领域执行（见`service`、`command_runtime`）、
+帧的编解码细节（见`protocol.codec`与`frame_publication`）。
+"""
 
 from __future__ import annotations
 
@@ -52,6 +59,8 @@ from harnessix.protocol.contracts import (
     validate_protocol_input,
 )
 
+# 任何连接都可以调用的方法，按字典序排列（握手结果要求如此）；`artifact/read`只在装配了
+# Artifact读取端口时追加。
 SERVER_METHODS = (
     "approval/respond",
     "events/next",
@@ -72,6 +81,8 @@ SERVER_METHODS = (
 )
 
 
+# 握手推进：NEW→（initialize成功）INITIALIZED_PENDING_ACK→（收到notifications/initialized）READY；
+# close()从任一状态进入CLOSING，完成后为CLOSED。只有READY状态处理业务方法。
 class ConnectionState(StrEnum):
     """单个JSON-RPC连接的初始化、关闭和请求状态。"""
 
@@ -83,12 +94,15 @@ class ConnectionState(StrEnum):
 
 
 class InvalidProtocolParams(ValueError):
+    """方法参数没有通过合同校验；带着原始的校验错误，供分派层取出出错字段的位置。"""
+
     def __init__(self, error: ValidationError) -> None:
         super().__init__("协议参数无效")
         self.error = error
 
 
 def _params[Params: ProtocolModel](model: type[Params], value: dict[str, JsonValue]) -> Params:
+    """按参数合同解析`params`；校验失败转成`InvalidProtocolParams`。"""
     try:
         return validate_protocol_input(model, value)
     except ValidationError as error:
@@ -96,6 +110,7 @@ def _params[Params: ProtocolModel](model: type[Params], value: dict[str, JsonVal
 
 
 def _product_version() -> str:
+    """已安装的产品版本；从源码直接运行、没有安装元数据时用固定的占位版本。"""
     try:
         return version("harnessix")
     except PackageNotFoundError:
@@ -103,7 +118,20 @@ def _product_version() -> str:
 
 
 class AgentProtocolServer:
-    """单客户端JSON-RPC会话；领域状态与执行权仍归AgentRuntime。"""
+    """一个客户端连接的协议会话：维护连接状态，把每一帧变成零或一条Response。
+
+    一个实例只服务一个连接，握手只能成功一次。它不做I/O：传输层把收到的帧交给`process_frame`，
+    再把返回的帧写出。握手完成后`process_frame`可以并发调用。`close()`同时关闭应用服务。
+
+    Attributes:
+        service: 执行领域操作的应用服务。
+        methods: 本连接可以调用的全部方法名，按字典序排列。
+        limits: 资源上限；握手前是服务端自己的上限，握手成功后是与客户端协商的生效值。
+        state: 连接状态。
+        client_instance_id: 握手时客户端给出的身份；握手前为`None`。
+        item_deltas_enabled: 客户端是否接收实时增量。
+        previews: 客户端声明并已生效的预览流。
+    """
 
     def __init__(
         self,
@@ -111,6 +139,12 @@ class AgentProtocolServer:
         *,
         limits: ProtocolLimits | None = None,
     ) -> None:
+        """创建处于NEW状态的会话。
+
+        Args:
+            service: 应用服务；装配了Artifact读取端口时会多提供`artifact/read`方法。
+            limits: 服务端愿意接受的资源上限，省略时用协议默认值。
+        """
         self.service = service
         self.methods = tuple(
             sorted(
@@ -139,6 +173,7 @@ class AgentProtocolServer:
         return error_frame(request_id, rpc_code, code, message, retryable=retryable, path=path)
 
     def _notification(self, notification: JsonRpcNotification) -> None:
+        """处理通知：只认`notifications/initialized`，且只在等待确认时把连接推进到READY。"""
         if notification.method == "notifications/initialized":
             if self.state is not ConnectionState.INITIALIZED_PENDING_ACK:
                 return
@@ -146,6 +181,7 @@ class AgentProtocolServer:
             self.state = ConnectionState.READY
 
     async def _dispatch(self, method: str, params: dict[str, JsonValue]) -> ProtocolModel:
+        """按方法名解析参数并调用应用服务的对应方法；返回尚未编码的结果合同。"""
         assert self.client_instance_id is not None
         client = self.client_instance_id
         if method == "thread/create":
@@ -237,7 +273,18 @@ class AgentProtocolServer:
         )
 
     async def process_frame(self, frame: bytes) -> tuple[bytes, ...]:
-        """完整原封套先准入，原响应字节先保护；通知无响应，拒绝不回显未授权身份。"""
+        """处理一条入站帧，返回要写回客户端的帧。
+
+        握手结果只有在它的Response通过出站检查之后才写入连接状态；检查失败时连接保持NEW。
+        业务处理中的失败都变成一条错误Response，不向调用方抛出。
+
+        Args:
+            frame: 客户端发来的一行字节。
+
+        Returns:
+            通知（含被拒绝的通知）返回空元组；请求返回恰好一条Response。无法确认请求身份时
+            （帧无法解析、id未通过公开数据保护、连接正在关闭），错误Response的id为null。
+        """
         if self.state in {ConnectionState.CLOSING, ConnectionState.CLOSED}:
             return closing_response(frame, max_message_bytes=self.limits.max_message_bytes)
         try:
@@ -296,6 +343,7 @@ class AgentProtocolServer:
         return (published,)
 
     async def close(self) -> None:
+        """关闭连接并关闭应用服务（它会等待或取消后台Turn）；结束后状态为CLOSED，可以重复调用。"""
         if self.state is ConnectionState.CLOSED:
             return
         self.state = ConnectionState.CLOSING

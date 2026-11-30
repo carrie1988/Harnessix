@@ -18,6 +18,7 @@ from harnessix.protocol.contracts import (
     ProtocolModel,
 )
 
+# 出站保护失败时可以原样告诉客户端的错误码；其余失败一律报public_output_protection_failed。
 OUTPUT_FAILURE_CODES = frozenset(
     {
         "public_output_secret_leak",
@@ -67,7 +68,15 @@ def error_frame(
 async def admit_message(
     runtime: AgentRuntime, message: JsonRpcRequest | JsonRpcNotification
 ) -> tuple[bytes, ...] | None:
-    """先检查相关ID，再检查完整原封套；拒绝通知不响应，未授权ID使用null。"""
+    """让一条已解码的入站消息通过公开数据保护：先单独检查请求id，再检查完整Envelope。
+
+    id先行检查，是为了在Envelope被拒绝时仍能用一个已确认安全的id回应；id本身没有通过时回应的
+    id为null。
+
+    Returns:
+        `None`表示放行；否则是代替正常处理要发回的帧——通知被拒绝时为空元组（不回应），
+        请求被拒绝时是一条错误Response。
+    """
     checked_id: JsonRpcId | None = None
     try:
         if isinstance(message, JsonRpcRequest):
@@ -89,7 +98,18 @@ async def admit_message(
 async def publish_frame(
     runtime: AgentRuntime, frame: bytes, checked_id: JsonRpcId, *, max_message_bytes: int
 ) -> tuple[bytes, bool]:
-    """原响应字节检查先于Writer；失败保留已授权相关ID并仅发固定控制错误。"""
+    """在写出之前检查一条已编码的Response：字节上限与公开数据保护。
+
+    Args:
+        runtime: 提供公开数据保护的Agent Runtime。
+        frame: 待发出的Response的完整字节。
+        checked_id: 已通过入站检查的请求id，用在替换的错误Response里。
+        max_message_bytes: 本连接协商的消息字节上限。
+
+    Returns:
+        （实际应发出的帧，原帧是否被放行）。原帧超长（`response_too_large`）或未通过保护时，
+        返回一条只含固定文案的错误Response与`False`。
+    """
     if len(frame) > max_message_bytes:
         return error_frame(
             checked_id,
@@ -108,7 +128,10 @@ async def publish_frame(
 
 
 def closing_response(frame: bytes, *, max_message_bytes: int) -> tuple[bytes, ...]:
-    """关闭后只用有界Codec区分通知；不准入业务，不回应合法通知，不回显原身份。"""
+    """连接正在关闭时对一帧的固定回应：合法通知不回应，其余一律回`server_closing`。
+
+    这时不再做公开数据保护与业务处理，所以回应的id固定为null，不回显帧里的任何内容。
+    """
     try:
         message = decode_client_frame(frame, max_message_bytes=max_message_bytes)
         if isinstance(message, JsonRpcNotification):

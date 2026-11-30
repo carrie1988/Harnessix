@@ -24,7 +24,15 @@ from harnessix.protocol.contracts import (
 
 @dataclass(frozen=True, slots=True)
 class PreparedInitialization:
-    """未提交握手候选；原响应字节通过检查后由Server一次提交，无数据库状态。"""
+    """尚未生效的握手结果：响应帧通过出站检查之后，由Server一次性写入连接状态。
+
+    Attributes:
+        frame: 已编码的`initialize`成功Response。
+        client_instance_id: 客户端身份。
+        item_deltas_enabled: 客户端是否接收实时增量。
+        limits: 取双方较小值后的生效上限。
+        previews: 客户端声明并已生效的预览流。
+    """
 
     frame: bytes
     client_instance_id: UUID
@@ -48,7 +56,20 @@ def prepare_initialization(
     artifact_pages: bool,
     version: str,
 ) -> bytes | PreparedInitialization:
-    """核对原合同和协商限额，返回错误或纯候选；不改变连接或执行领域命令。"""
+    """校验`initialize`请求并算出握手结果；纯计算，不修改连接状态。
+
+    Args:
+        request: `initialize`请求。
+        is_new: 连接是否还没有握手过。
+        limits: 服务端自己的上限；生效值取它与客户端所提值中较小的。
+        methods: 本连接可以调用的全部方法名。
+        artifact_pages: 是否提供`artifact/read`。
+        version: 产品版本，写入握手结果。
+
+    Returns:
+        握手候选；或一条已编码的错误Response：`already_initialized`、`invalid_params`、
+        `unsupported_protocol_version`。
+    """
     if not is_new:
         return error_frame(request.id, -32600, "already_initialized", "连接已经执行初始化")
     try:
@@ -77,7 +98,6 @@ def prepare_initialization(
         ),
         max_replay_events=min(limits.max_replay_events, params.limits.max_replay_events),
     )
-    # 思考预览复用正文Delta通道，只有同时开启item_deltas才生效。
     # 思考预览与生成进度都复用正文Delta通道，只有同时开启item_deltas才生效。
     requested = params.capabilities
     previews = PreviewStreams(
