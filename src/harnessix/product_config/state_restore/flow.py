@@ -92,6 +92,16 @@ def _rollback(
 
     已在起点则不动；候选已经成为状态目录时先把它改名回候选位置，再把保留的原状态改名
     回来。恢复前没有状态目录的，回退后状态目录同样不存在。候选目录保留，不删除。
+
+    三个位置（状态目录、候选位置、保留位置）上的对象按目录身份识别，可能的状态与迁移：
+    1. 起点：状态目录是恢复前的状态（恢复前没有状态目录时为空），保留位置为空，候选位置为空或
+       是候选。直接返回。
+    2. 候选在状态目录、候选位置为空、原状态在保留位置：把状态目录改名回候选位置，然后触发故障点
+       `restore.rollback_after_candidate`，进入状态 3。
+    3. 状态目录为空、候选在候选位置、原状态在保留位置（恢复前没有状态目录时保留位置为空）：把保留
+       的原状态改名回状态目录（原来没有时不改名），然后触发故障点`restore.rollback_after_previous`，
+       最后确认状态目录就是恢复前的状态。
+    其他任何组合都抛出`product_restore_state_changed`，不删除、不覆盖未知目录。
     """
     candidate, previous = restore_paths(owner, plan.restore_id)
     root_id, copy_id, old_id = (
@@ -108,11 +118,7 @@ def _rollback(
         publish_tree(owner.state_root, candidate)
         fault("restore.rollback_after_candidate")
         root_id, copy_id = directory_identity(owner.state_root), directory_identity(candidate)
-    if (
-        root_id is not None
-        or copy_id != plan.candidate_identity
-        or old_id != plan.previous_identity
-    ):
+    if not _is_candidate_moved_out(plan, root_id, copy_id, old_id):
         raise changed_state()
     if plan.previous_identity is not None:
         control.checkpoint()
@@ -120,6 +126,18 @@ def _rollback(
         fault("restore.rollback_after_previous")
     if directory_identity(owner.state_root) != plan.previous_identity:
         raise changed_state()
+
+
+def _is_candidate_moved_out(
+    plan: ProductStateRestorePlan,
+    root_id: tuple[int, int] | None,
+    copy_id: tuple[int, int] | None,
+    old_id: tuple[int, int] | None,
+) -> bool:
+    """判断回退是否处于状态 3：状态目录为空，候选在候选位置，保留位置是恢复前的状态（或为空）。"""
+    return (
+        root_id is None and copy_id == plan.candidate_identity and old_id == plan.previous_identity
+    )
 
 
 def settle_restore(
