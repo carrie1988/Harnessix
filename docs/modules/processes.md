@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 44
+version: 45
 code_revision: a69806a85ee6b3028415830f1e3aee2ab1868bc4
 owners:
   - core
@@ -54,6 +54,19 @@ supersedes: []
 ---
 
 # Harnessix Code Process Runtime模块设计
+
+## 当前增量：公开输出只有v4（ADR 0200）
+
+- [`trusted_output.trusted_process_public_output`](../../src/harnessix/processes/trusted_output.py)只派生
+  `trusted-process-output/v4`（去掉`include_preview`与`legacy_preview`），删除`recorded_process_public_output`、
+  `LEGACY_PREVIEW_VERSIONS`与v2前缀、v3尾部两种预览的构造函数。
+- [`public_output.py`](../../src/harnessix/processes/public_output.py)删除v1纯摘要与v2、v3的公开合同及
+  `MAX_PROCESS_PREVIEW_STREAM_BYTES`；`_PublicProcessOutputFields`与`PublicProcessStreamTail`只作为v4的基类保留。
+  三个Schema（`public-process-output-summary-v1/v2/v3`）随之删除，v4 Schema逐字节不变。
+- 容器与宿主命令的Owner重建（`product_config/process_action.py`、`host_process_action.py`）重建v4后与审计记录的
+  公开输出摘要直接比较，不再依次尝试更早的版本；Artifact读取与公开校验只接受v4。0.10.0b1之前审计的v1～v3输出
+  因此以`trusted_action_output_mismatch`或`artifact_corrupt`拒绝；产品只写过v4（v1带`passed`的评测动作已删除）。
+- 归档文档`trusted-process-output/v1`（首行摘要与Base64分片）是唯一的归档格式，不受影响。
 
 ## 当前增量：脱离进程组的后代不再拖住命令（0.10.0b64）
 
@@ -171,23 +184,21 @@ C1控制符、Bidi控制符和非法UTF-8仍使该流`text=null`；转义序列�
 预览区间不越过持久字节、`truncated`如实（布尔值无法校验这两点），也让读取方按`offset`在归档中定位原文。
 紧凑文本渲染在其大于0时注明`terminal escape sequences removed`，模型不会把正文当作逐字节原样输出。
 
-兼容：v3、v2与v1只用于已审计历史。`trusted_process_public_output(include_preview=True)`派生v4，
-`legacy_preview="trusted-process-output/v3"`或`"…/v2"`按原版本重建；`recorded_process_public_output`
-按原审计Hash依次匹配v4、v3、v2、v1，不给旧终态追加新预览；Artifact读取按已提交版本重建并精确比较；
-公开校验按`version`选择v1/v2/v3/v4闭合DTO。v3的常量、DTO与Schema不变，原v3用例改用`legacy_preview`继续覆盖；
-无转义序列的流上v4与v3预览相同，只多`removed_escape_bytes=0`。Secret扫描仍覆盖整个原始归档双流。
+版本：`trusted_process_public_output`只派生v4；Owner重建与Artifact读取按v4重建，与审计Hash或已提交结果
+精确比较，不一致即拒绝；公开校验只用v4闭合DTO。v1～v3的重建与合同已按ADR 0200删除。无转义序列的流上，v4
+预览与此前的v3尾部相同，只多`removed_escape_bytes=0`。Secret扫描仍覆盖整个原始归档双流。
 回归见[预览合同](../../tests/processes/test_diagnostic_preview.py)、
 [产品批准链](../../tests/product_config/test_process_diagnostic_preview.py)与
 [投影边界](../../tests/trusted_actions/test_process_preview_projection.py)。
 
 ## 当前增量：v3尾部诊断预览（每流8 KiB）
 
-> v3现只用于已审计历史；新结果见上一节v4。
+> v3的合同、Schema与重建已按ADR 0200删除；本节保留它的背景与8 KiB的取舍，现行字段见上一节v4。
 
 **背景。** 2026-11-09 holdout part 1步数分析：v2每流只给前1024字节，Python Traceback的异常行和pytest
 失败摘要都在流末尾，模型只能另发`read_artifact`读取日志。新结果改为
 [`PublicProcessOutputSummaryV3`](../../src/harnessix/processes/public_output.py)
-（`version=trusted-process-output/v3`，[Schema](../../spec/public-process-output-summary-v3.schema.json)）：
+（`version=trusted-process-output/v3`，Schema `public-process-output-summary-v3`已删除）：
 
 | 字段 | 约束 |
 |---|---|
@@ -200,17 +211,13 @@ C1控制符、Bidi控制符和非法UTF-8仍使该流`text=null`；转义序列�
 65536及1 MiB公开扫描预算（`secrets/publication.py`的`MAX_SCAN_BYTES`）；Secret扫描仍覆盖整个归档双流。
 若宿主把单结果视图配置得比约34 KiB更小，大输出的命令结果可能超限，需要相应放宽。
 
-兼容：v2与v1只用于已审计历史。`trusted_process_public_output(include_preview=True)`派生v3，
-`legacy_preview=True`只重建v2；Owner重建（容器与宿主命令共用
-[`recorded_process_public_output`](../../src/harnessix/processes/trusted_output.py)）按原审计Hash依次匹配v3、v2、v1，
-不给旧终态追加新预览；Artifact读取按已提交版本重建并精确比较；公开校验按`version`选择v1/v2/v3闭合DTO。
-v2的1024字节常量与Schema不变，原v2用例改用`legacy_preview`继续覆盖。回归见[预览合同](../../tests/processes/test_diagnostic_preview.py)、
+当时的兼容方式（按原审计Hash依次匹配更早版本）已按ADR 0200删除。回归见[预览合同](../../tests/processes/test_diagnostic_preview.py)、
 [产品批准链](../../tests/product_config/test_process_diagnostic_preview.py)与
 [投影边界](../../tests/trusted_actions/test_process_preview_projection.py)。
 
 ## 当前增量：经审计的有界诊断预览
 
-> v2（1 KiB前缀）现只用于已审计历史；新结果见本文开头的v4。
+> v2（1 KiB前缀）的合同、Schema与重建已按ADR 0200删除；本节保留当时的背景与验收记录，新结果见本文开头的v4。
 
 **背景与目标。** R3旧候选四份报告的八次模型调用累计输入约5.4～5.8万Token；
 Profile只返回元数据，模型另发`read_artifact`读取Base64日志。现在直接提供可显示的短诊断，
@@ -237,12 +244,12 @@ sequenceDiagram
 
 | 对象／字段 | 源码及约束 |
 |---|---|
-| `PublicProcessOutputSummaryV2` | [`public_output.py`](../../src/harnessix/processes/public_output.py)：`version=trusted-process-output/v2`，严格禁止额外字段；旧v1及Eval DTO不变 |
+| `PublicProcessOutputSummaryV2` | 当时在[`public_output.py`](../../src/harnessix/processes/public_output.py)：`version=trusted-process-output/v2`，严格禁止额外字段；已按ADR 0200删除 |
 | `diagnostic_preview.stdout/stderr` | 各流`text`、`size_bytes`、`truncated`；最多1024 UTF-8字节，`truncated`按已观察字节判断，不等同于归档`complete` |
 | `text=null` | 归档前缀含非法UTF-8或非显示控制字符时不替换字节、不展示伪造文本；模型仍可用原Artifact分页 |
 | 原文档 | [`trusted_output.py`](../../src/harnessix/processes/trusted_output.py)：文档及Base64分片保持v1、原规范字节及SHA；多字节文本只在完整字符处截断 |
-| 审计与恢复 | [`process_action.py`](../../src/harnessix/product_config/process_action.py)：新执行的预览进入原输出Hash；重建先匹配v2，再精确匹配历史v1，均不匹配则拒绝，无重新执行 |
-| 读取与公开 | [`action_output_store.py`](../../src/harnessix/artifacts/action_output_store.py)按已提交版本重建并精确比较；[`public_outcomes.py`](../../src/harnessix/trusted_actions/public_outcomes.py)按版本选闭合DTO并核对计划、Hash |
+| 审计与恢复 | [`process_action.py`](../../src/harnessix/product_config/process_action.py)：新执行的预览进入原输出Hash；重建结果与审计Hash不符则拒绝，无重新执行（ADR 0200起只重建v4） |
+| 读取与公开 | [`action_output_store.py`](../../src/harnessix/artifacts/action_output_store.py)按v4重建并精确比较；[`public_outcomes.py`](../../src/harnessix/trusted_actions/public_outcomes.py)只用v4闭合DTO并核对计划、Hash |
 
 核心流程为：`验真Owner流 → 构造原归档 → 派生v2预览 → 终态审计 → Owner重建与双Hash复核
 → 全归档二进制/Secret保护 → 原Session发布 → Artifact分页按相同版本回验`。
@@ -1790,6 +1797,7 @@ Action Route的Execute Deadline由所有固定Process Profile最大超时加30�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 45 | ADR 0200增量 | 2026-11-30 | 公开输出只有`trusted-process-output/v4`：删除v1～v3的公开合同、Schema、构造与按审计Hash回退的重建（`recorded_process_public_output`、`LEGACY_PREVIEW_VERSIONS`） |
 | 44 | ADR 0168第2版D6增量 | 2026-11-18 | 产品运行时的POSIX Supervisor保有待命Owner：交出Start帧后为下一条命令提前启动Owner，按Start帧里的Process ID定位运行目录；一次只一个、用一次，任何异常回收并现场启动、此后不再准备；Windows不变（`owner_standby.py`） |
 | 43 | ADR 0168增量 | 2026-11-16 | Owner回执的轮询间隔从1毫秒起加倍到原固定间隔（等待终态20毫秒、等待启动结果10毫秒），启动结果仍最多轮询500次（`receipt_polling.receipt_poll_delays`） |
 | 42 | `a69806a8` 增量 | 2026-11-14 | Windows固定Git读取新增换行设置探测用途：不关闭系统级配置、用户级配置经`GIT_CONFIG_GLOBAL`指向宿主解析的文件，绑定指纹另记用途（ADR 0043第2版） |

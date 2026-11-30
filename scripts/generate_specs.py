@@ -158,9 +158,6 @@ from harnessix.processes.owner_protocol import (
 )
 from harnessix.processes.owner_receipt import ProcessOwnerReceipt, ProcessOwnerReceiptV2
 from harnessix.processes.public_output import (
-    PublicProcessOutputSummary,
-    PublicProcessOutputSummaryV2,
-    PublicProcessOutputSummaryV3,
     PublicProcessOutputSummaryV4,
     PublicProcessStreamSummary,
 )
@@ -417,7 +414,6 @@ def generate_specs(output: Path) -> None:
         ("process-output-observation", ProcessOutputObservation),
         ("action-output-budget", ActionOutputBudget),
         ("public-process-stream-summary", PublicProcessStreamSummary),
-        ("public-process-output-summary", PublicProcessOutputSummary),
         ("process-owner-start", ProcessOwnerStart),
         ("process-owner-command", ProcessOwnerCommand),
         ("process-owner-receipt", ProcessOwnerReceipt),
@@ -593,8 +589,6 @@ def generate_specs(output: Path) -> None:
         ("execution-plan-v3", ExecutionPlanV3),
         ("action-route-plan-v2", ActionRoutePlanV2),
         ("action-route-snapshot-v2", ActionRouteSnapshotV2),
-        ("public-process-output-summary-v2", PublicProcessOutputSummaryV2),
-        ("public-process-output-summary-v3", PublicProcessOutputSummaryV3),
         ("public-process-output-summary-v4", PublicProcessOutputSummaryV4),
     ):
         write_json(output / f"{name}.schema.json", model.model_json_schema())

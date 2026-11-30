@@ -872,9 +872,7 @@ def _binding(
             owner, route, cast(RunCommandInput, arguments)
         ),
         workspace=lambda route: workspace_root(route.execution.workspace.workspace_id),
-        public_output=lambda document: trusted_process_public_output(
-            document, include_preview=True
-        ),
+        public_output=trusted_process_public_output,
         nonzero_exit_fails=True,
         preflight_codes=frozenset(
             {"native_process_plan_mismatch", "product_workspace_mismatch"}

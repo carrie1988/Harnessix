@@ -30,12 +30,7 @@ from harnessix.domain.public_output_schema import (
     validate_public_output,
 )
 from harnessix.execution.contracts import canonical_digest
-from harnessix.processes.public_output import (
-    PublicProcessOutputSummary,
-    PublicProcessOutputSummaryV2,
-    PublicProcessOutputSummaryV3,
-    PublicProcessOutputSummaryV4,
-)
+from harnessix.processes.public_output import PublicProcessOutputSummaryV4
 from harnessix.trusted_actions.builtin_success import validate_builtin_success
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.public_errors import PublicActionStage
@@ -600,47 +595,28 @@ def _validate_process_success(plan: ActionRoutePlan, output: JsonValue) -> None:
         raise ValueError("成功Process摘要与计划或终态不匹配")
 
 
-def _process_summary(
-    plan: ActionRoutePlan, output: JsonValue
-) -> (
-    PublicProcessOutputSummary
-    | PublicProcessOutputSummaryV2
-    | PublicProcessOutputSummaryV3
-    | PublicProcessOutputSummaryV4
-):
-    """按`version`选用v1～v4的Process摘要合同解码，并核对摘要属于本次计划；成功与失败共用。
+def _process_summary(plan: ActionRoutePlan, output: JsonValue) -> PublicProcessOutputSummaryV4:
+    """按v4的Process摘要合同解码，并核对摘要属于本次计划；成功与失败共用。
+
+    0.10.0b1之前写过的v1～v3公开输出不再接受（ADR 0200），`version`不是`trusted-process-output/v4`
+    时合同校验失败。
 
     不把解码出的对象写回原JSON：审计摘要按原JSON计算。身份核对：参数里给了`profile`时须等于
     摘要的Profile；摘要的`process_id`等于计划ID；(Tool, 执行器)是摘要Profile对应的三种产品配对之一。
 
     Args:
         plan: Process来源的Route计划。
-        output: Process输出摘要；`version`缺失或未知时按v1解码。
+        output: Process输出摘要，必须是v4。
 
     Returns:
         解码出的摘要对象。
 
     Raises:
         ValueError: 摘要与计划身份不符。
-        pydantic.ValidationError: 不符合所选版本的合同。
+        pydantic.ValidationError: 不符合v4合同（包括`version`不是v4）。
     """
 
-    version = output.get("version") if isinstance(output, dict) else None
-    model: (
-        type[PublicProcessOutputSummary]
-        | type[PublicProcessOutputSummaryV2]
-        | type[PublicProcessOutputSummaryV3]
-        | type[PublicProcessOutputSummaryV4]
-    ) = (
-        PublicProcessOutputSummaryV4
-        if version == "trusted-process-output/v4"
-        else PublicProcessOutputSummaryV3
-        if version == "trusted-process-output/v3"
-        else PublicProcessOutputSummaryV2
-        if version == "trusted-process-output/v2"
-        else PublicProcessOutputSummary
-    )
-    summary = model.model_validate(output)
+    summary = PublicProcessOutputSummaryV4.model_validate(output)
     # Profile由工具名与执行器绑定确定：参数可以省略，传入时必须与摘要一致。
     supplied = plan.invocation.arguments.get("profile")
     if (

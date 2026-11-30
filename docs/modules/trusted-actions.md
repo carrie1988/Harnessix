@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 64
+version: 65
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -73,6 +73,10 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   在调用的Tool合同已变化时原样抛出`trusted_tool_contract_changed`，不再为旧custom来源的已终结Route补出无正文结论。
 - [`builtin_success._validate_patch_summary`](../../src/harnessix/trusted_actions/builtin_success.py)只接受
   `spec_version`为v2或v3的Patch输出，没有标签的五字段v1输出（2026-11-08停写）按合同不符拒绝。
+- [`public_outcomes._process_summary`](../../src/harnessix/trusted_actions/public_outcomes.py)只用
+  `PublicProcessOutputSummaryV4`校验Process输出，不再按`version`选v1～v3；
+  [`agent_gateway_output._nonzero_exit_feedback`](../../src/harnessix/trusted_actions/agent_gateway_output.py)只认v4的
+  诊断预览（`_PREVIEW_VERSION`）。见[Process模块设计](processes.md)。
 
 ## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
 
@@ -1691,6 +1695,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 65 | ADR 0200增量 | 2026-11-30 | Process输出只按v4校验与生成说明，删除v1～v3的分派 |
 | 64 | ADR 0200增量 | 2026-11-30 | Patch成功输出只接受v2、v3，删除没有`spec_version`时按v1解码的回退 |
 | 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1"；删除旧custom终态投影`legacy_projection` |
 | 62 | ADR 0200增量 | 2026-11-30 | 公开码表登记`workspace_patch_recorded_by_old_version`：补丁执行与对账、回滚的规划上下文 |

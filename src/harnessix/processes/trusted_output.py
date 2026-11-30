@@ -2,8 +2,8 @@
 
 归档文档是一份JSONL的Artifact正文：首行摘要同时记录Owner观察、落盘前缀和归档前缀三层事实，
 其后是先stdout后stderr的Base64分片；两路合计最多归档512 KiB。宿主与容器两种Process Action共用这一文
-档。模型可见的公开摘要（v1纯摘要，或带诊断预览的v2至v4）都从同一份已验真的文档派生；旧预览版本只为按
-原审计Hash重建历史结果而保留。
+档。模型可见的公开摘要`trusted-process-output/v4`（带诊断预览）从同一份已验真的文档派生；0.10.0b1之前
+的v1～v3公开摘要不再重建（ADR 0200）。
 
 本模块不读取Lease库或输出文件，也不写Artifact存储；公开摘要的校验合同在`public_output.py`。
 """
@@ -11,21 +11,15 @@
 from __future__ import annotations
 
 import base64
-import codecs
 import hashlib
 import json
 import re
-from collections.abc import Callable
 from typing import Annotated, Literal, NamedTuple, Self, cast
 
 from pydantic import Field, JsonValue, TypeAdapter, ValidationError, model_validator
 
 from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES, MAX_PAGE_BYTES
-from harnessix.execution.contracts import canonical_digest
-from harnessix.processes.public_output import (
-    MAX_PROCESS_PREVIEW_STREAM_BYTES,
-    MAX_PROCESS_TAIL_PREVIEW_STREAM_BYTES,
-)
+from harnessix.processes.public_output import MAX_PROCESS_TAIL_PREVIEW_STREAM_BYTES
 from harnessix.processes.supervision_contracts import ProcessLease, ProcessOutputObservation
 from harnessix.tools.contracts import ReadContract, Revision
 
@@ -127,7 +121,8 @@ class TrustedProcessOutputSummary(ReadContract):
     """模型可见摘要与Artifact首记录共享的唯一事实。"""
 
     kind: Literal["summary"] = "summary"  # 记录类型判别值，摘要记录固定为`summary`。
-    # 归档文档与v1公开摘要的格式版本；带预览的公开版本（v2～v4）只改公开输出，不改归档文档。
+    # 归档文档的格式版本；公开输出由`trusted_process_public_output`改写为v4并追加预览，
+    # 归档文档不变。
     version: Literal["trusted-process-output/v1"] = "trusted-process-output/v1"
     # 产生这次输出的Process Profile标识（容器Profile的`profile_id`或宿主命令绑定的`label`）：
     # 1～64 个字符，小写字母开头，其余是小写字母、数字、`_`、`-`。
@@ -169,8 +164,8 @@ class TrustedProcessOutputSummary(ReadContract):
         与`archive_truncated`不公开。`complete`照抄本摘要，所以它为假也可能只是归档层截断。
 
         Returns:
-            `trusted-process-output/v1`形状的公开摘要，可用`PublicProcessOutputSummary`校验；
-            带预览的版本由`trusted_process_public_output`在它之上改写`version`并追加预览。
+            不带预览的公开字段，`version`是归档文档的版本；`trusted_process_public_output`在它之上
+            把`version`改为`trusted-process-output/v4`并追加预览，得到给模型的公开输出。
         """
 
         def stream(value: TrustedProcessStreamSummary) -> dict[str, JsonValue]:
@@ -314,93 +309,30 @@ class TrustedProcessOutputDocument(ReadContract):
         return self
 
 
-# 新结果带预览时使用的公开版本；更早的预览版本见_LEGACY_PREVIEWS，只用于重建历史结果。
+# 公开输出的版本：每流去除终端转义序列后最后至多 8 KiB 的诊断预览。
 _CURRENT_PREVIEW_VERSION = "trusted-process-output/v4"
-# 只用于重建已审计历史结果的预览版本：v2是每流前1 KiB前缀，v3是每流最后8 KiB尾部（不去除转义序列）。
-LegacyPreviewVersion = Literal["trusted-process-output/v2", "trusted-process-output/v3"]
 
 
-def trusted_process_public_output(
-    document: TrustedProcessOutputDocument,
-    *,
-    include_preview: bool = False,
-    legacy_preview: LegacyPreviewVersion | None = None,
-) -> dict[str, JsonValue]:
-    """从同一验真文档派生公开合同；默认形状是不带预览的v1纯摘要。
+def trusted_process_public_output(document: TrustedProcessOutputDocument) -> dict[str, JsonValue]:
+    """从已验真的归档文档派生给模型的公开输出`trusted-process-output/v4`。
 
-    include_preview派生当前v4预览；legacy_preview只用于按原版本重建已审计的v2前缀或v3尾部预览。
+    在`document.summary.public_output()`的公开字段之上把`version`改为v4，并追加每流去除终端转义
+    序列后的尾部预览（`_stream_display_tail`）。同一文档总是得到相同的输出，恢复时据此与审计
+    记录的摘要比较。
 
     Args:
         document: 已通过合同校验的归档文档。
-        include_preview: 为真时把`version`改为`trusted-process-output/v4`，并追加每流去除转义
-            序列后的尾部预览。
-        legacy_preview: 要重建的历史预览版本（v2或v3）；为`None`时不重建历史预览。不能与
-            `include_preview`同时给出。
 
     Returns:
-        公开摘要的JSON对象：两个选项都没给出时是v1纯摘要；否则是对应版本，多出
-        `diagnostic_preview`（`stdout`、`stderr`各一项）。每次调用返回新对象。
-
-    Raises:
-        ValueError: `include_preview`与`legacy_preview`同时给出。
+        公开输出的JSON对象，`diagnostic_preview`含`stdout`、`stderr`各一项；每次调用返回新对象。
     """
 
-    if include_preview and legacy_preview:
-        raise ValueError("Process公开输出只能选择一个预览版本")
     public = document.summary.public_output()
-    if include_preview:
-        public["version"] = _CURRENT_PREVIEW_VERSION
-        public["diagnostic_preview"] = {
-            name: _stream_display_tail(document, name) for name in ("stdout", "stderr")
-        }
-    if legacy_preview:
-        build = _LEGACY_PREVIEWS[legacy_preview]
-        public["version"] = legacy_preview
-        public["diagnostic_preview"] = {
-            name: build(document, name) for name in ("stdout", "stderr")
-        }
+    public["version"] = _CURRENT_PREVIEW_VERSION
+    public["diagnostic_preview"] = {
+        name: _stream_display_tail(document, name) for name in ("stdout", "stderr")
+    }
     return public
-
-
-def recorded_process_public_output(
-    document: TrustedProcessOutputDocument,
-    current: dict[str, JsonValue],
-    expected_sha256: str,
-) -> dict[str, JsonValue] | None:
-    """按原审计Hash选择同一文档的公开形状：当前合同，或当前预览版之前的各预览版与v1纯摘要。
-
-    只重建已审计事实，不给旧终态追加新预览；无预览的形状没有历史候选。
-
-    流程：
-    1. 候选的第一个是`current`；
-    2. `current`的版本是某个预览版本（v4、v3或v2）时，再依次加入比它更早的预览版本（v4之后是
-       v3、v2，v3之后是v2，v2之后没有），最后加入v1纯摘要；
-    3. 返回第一个规范JSON摘要（`canonical_digest`）等于`expected_sha256`的候选。
-
-    Args:
-        document: 由同一Process重建的归档文档。
-        current: 调用方按当前规则派生的公开摘要（容器Profile带v4预览；宿主命令按绑定的形状）。
-        expected_sha256: Router审计记录里的公开输出摘要。
-
-    Returns:
-        摘要匹配的那个公开摘要；没有候选匹配时为`None`，调用方据此报输出与审计不一致。
-    """
-
-    # 1～2. 候选按“当前形状、更早的预览版本、v1纯摘要”的顺序排列。
-    candidates = [current]
-    versions = (_CURRENT_PREVIEW_VERSION, *LEGACY_PREVIEW_VERSIONS)
-    version = current.get("version")
-    if isinstance(version, str) and version in versions:
-        candidates.extend(
-            trusted_process_public_output(document, legacy_preview=older)
-            for older in LEGACY_PREVIEW_VERSIONS[versions.index(version) :]
-        )
-        candidates.append(trusted_process_public_output(document))
-    # 3. 按原审计Hash选中第一个匹配的形状。
-    return next(
-        (item for item in candidates if canonical_digest(item) == expected_sha256),
-        None,
-    )
 
 
 # 终端转义序列（ECMA-48/35）：CSI如颜色与光标移动；OSC与DCS、SOS、PM、APC控制串以BEL或ST结束，
@@ -454,26 +386,6 @@ def _is_displayable(text: str) -> bool:
     return all(char.isprintable() or char in "\t\r\n" for char in text)
 
 
-def _visible_stream(document: TrustedProcessOutputDocument, name: str) -> bytes | None:
-    """v2/v3规则：整个归档前缀须是可显示UTF-8；不将后半段含乱码/控制符的流伪装成普通文本。
-
-    归档前缀在多字节字符中间被截断时同样不是合法UTF-8，结果为`None`。
-
-    Args:
-        document: 已校验的归档文档。
-        name: 流名。
-
-    Returns:
-        整个归档前缀是合法UTF-8且解码后可显示时返回它本身；否则为`None`。
-    """
-    data = _archived_stream(document, name)
-    try:
-        decoded = data.decode("utf-8")
-    except UnicodeError:
-        return None
-    return data if _is_displayable(decoded) else None
-
-
 def _display_stream(document: TrustedProcessOutputDocument, name: str) -> _DisplayStream | None:
     """v4规则：原流须是合法UTF-8，去除完整终端转义序列后整个正文仍须可显示。
 
@@ -504,37 +416,11 @@ def _display_stream(document: TrustedProcessOutputDocument, name: str) -> _Displ
     return _DisplayStream(text, escapes) if _is_displayable(text.decode("utf-8")) else None
 
 
-def _stream_preview(document: TrustedProcessOutputDocument, name: str) -> dict[str, JsonValue]:
-    """v2：取归档流最前至多1 KiB，截到完整UTF-8字符；整流不可显示时text为null。
-
-    Args:
-        document: 已校验的归档文档。
-        name: 流名。
-
-    Returns:
-        `{"text", "size_bytes", "truncated"}`：`text`是前至多 1024 字节、去掉末尾不完整字符后的
-        文本，不可显示时为`None`；`size_bytes`是`text`的UTF-8字节数（`None`时为 0）；
-        `truncated`为真当且仅当`size_bytes`小于该路的观察字节数。
-    """
-    data = _visible_stream(document, name)
-    # 增量解码器以`final=False`解码前1 KiB：末尾不完整的多字节字符留在解码器里，不进入正文。
-    text = (
-        None
-        if data is None
-        else codecs.getincrementaldecoder("utf-8")().decode(
-            data[:MAX_PROCESS_PREVIEW_STREAM_BYTES], final=False
-        )
-    )
-    size = len(text.encode("utf-8")) if text is not None else 0
-    summary = document.summary.stdout if name == "stdout" else document.summary.stderr
-    return {"text": text, "size_bytes": size, "truncated": size < summary.observed_bytes}
-
-
 def _tail_start(data: bytes) -> int:
     """最后至多8 KiB的起点，后移到完整UTF-8字符。
 
     Args:
-        data: 合法UTF-8字节串（v3的归档流，或v4去除转义序列后的正文）。
+        data: 合法UTF-8字节串（去除终端转义序列后的正文）。
 
     Returns:
         尾部预览在`data`中的起始字节下标：先取`len(data) - 8192`（不小于 0），再跳过UTF-8后续
@@ -545,33 +431,6 @@ def _tail_start(data: bytes) -> int:
     while start < len(data) and data[start] & 0xC0 == 0x80:
         start += 1
     return start
-
-
-def _stream_tail(document: TrustedProcessOutputDocument, name: str) -> dict[str, JsonValue]:
-    """v3：取归档流最后至多8 KiB；offset为起点在流中的字节偏移。
-
-    Args:
-        document: 已校验的归档文档。
-        name: 流名。
-
-    Returns:
-        `{"text", "offset", "size_bytes", "truncated"}`。整个归档前缀不可显示时为
-        `text=None, offset=0, size_bytes=0, truncated=True`；否则`text`是尾部文本，`offset`是它在
-        该流中的起始字节偏移，`size_bytes`是它的字节数，`truncated`为真当且仅当`size_bytes`小于
-        观察字节数（前面另有输出，或落盘、归档层截断）。
-    """
-    summary = document.summary.stdout if name == "stdout" else document.summary.stderr
-    data = _visible_stream(document, name)
-    if data is None:
-        return {"text": None, "offset": 0, "size_bytes": 0, "truncated": True}
-    start = _tail_start(data)
-    size = len(data) - start
-    return {
-        "text": data[start:].decode("utf-8"),
-        "offset": start,
-        "size_bytes": size,
-        "truncated": size < summary.observed_bytes,
-    }
 
 
 def _stream_display_tail(document: TrustedProcessOutputDocument, name: str) -> dict[str, JsonValue]:
@@ -647,18 +506,6 @@ def _raw_offset(escapes: tuple[tuple[int, int], ...], text_start: int) -> int:
             break
         position += end - begin
     return position + 1
-
-
-# 历史预览版本由新到旧；重建已审计终态时只尝试原版本及更早的形状，不给旧事实追加新预览。
-_LEGACY_PREVIEWS: dict[
-    LegacyPreviewVersion, Callable[[TrustedProcessOutputDocument, str], dict[str, JsonValue]]
-] = {
-    "trusted-process-output/v3": _stream_tail,
-    "trusted-process-output/v2": _stream_preview,
-}
-# 历史预览版本的有序元组，由新到旧：`("trusted-process-output/v3", "trusted-process-output/v2")`；
-# Artifact读取端据此按已提交结果的`version`选择重建方式。
-LEGACY_PREVIEW_VERSIONS: tuple[LegacyPreviewVersion, ...] = tuple(_LEGACY_PREVIEWS)
 
 
 def _archive_lengths(stdout_bytes: int, stderr_bytes: int) -> tuple[int, int]:

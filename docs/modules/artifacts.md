@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 30
+version: 31
 code_revision: 52c843b1d781e05aab717d89cfb368fc6177cca4
 owners:
   - core
@@ -49,6 +49,12 @@ supersedes: []
 ---
 
 # Artifact模块设计
+
+## 当前增量：Action输出正文只按v4公开输出核对（ADR 0200）
+
+[`action_output_store.validate_action_output_body`](../../src/harnessix/artifacts/action_output_store.py)用正文重建
+`trusted-process-output/v4`公开输出，与Session里已提交的结果逐字段比较；不再按结果记录的版本重建v1～v3
+（删除`LEGACY_PREVIEW_VERSIONS`的使用）。0.10.0b1之前写下的v1～v3结果因此按`artifact_corrupt`报告；产品只写过v4。
 
 ## 当前增量：历史正文在同一存储对象里只完整核对一次（ADR 0158）
 
@@ -748,7 +754,7 @@ Process ID、Workspace Scope、记录数、正文摘要和Artifact配额，并�
 唯一已批准Process请求、唯一终态Tool Result、Plan ID/Fingerprint、Artifact摘要和公开输出引用。Session结果尚未提交的
 正文保持不可见；不一致返回`artifact_unreferenced`或`artifact_corrupt`。migration25只扩展用途约束，不重写历史记录。
 
-Eval的公开结果允许增加`passed`，但该字段不是Executor可自由提交的扩展值。`trusted_process_public_output`只在调用者显式请求时，根据受信文档的`state=exited`、`stop_reason=exited`和`returncode == 0`确定性派生；`validate_action_output_body`读取Artifact时使用同一函数重算并逐字段比较。任意伪造`passed`、额外字段、摘要、Chunk或Artifact引用仍返回损坏。该设计让测试失败可以反馈为`passed=false`，同时不把Action输出变成可任意扩展的非冻结Schema。
+Eval的公开结果允许增加`passed`，但该字段不是Executor可自由提交的扩展值。`trusted_process_public_output`只在调用者显式请求时，根据受信文档的`state=exited`、`stop_reason=exited`和`returncode == 0`确定性派生；`validate_action_output_body`读取Artifact时使用同一函数重算并逐字段比较。任意伪造`passed`、额外字段、摘要、Chunk或Artifact引用仍返回损坏。该设计让测试失败可以反馈为`passed=false`，同时不把Action输出变成可任意扩展的非冻结Schema。Eval动作已删除，现行`trusted_process_public_output`没有选项，只派生v4（见本文开头的ADR 0200增量）。
 
 ## 26. Artifact容量与Plan-first保留（0.9.3b）
 
@@ -811,6 +817,7 @@ Manifest、路径、摘要或Thread内容，也不修改状态。
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 31 | ADR 0200增量 | 2026-11-30 | Action输出正文只按v4公开输出核对，不再按已提交版本重建v1～v3 |
 | 30 | 重构分支 | 2026-11-30 | 删除已移出主干的待审批Git关联核验说明（§13.4，ADR 0192）；§13.2批量核对改为“同一连接上的一个读事务”，与`batch_verify.py`一致 |
 | 29 | ADR 0177增量 | 2026-11-20 | 历史Artifact核对的5秒时限到了时按宿主卡顿稍等重做（等1秒、2秒），三次都超时才以`context_artifact_timeout`失败；核对只读，时限与错误码不变 |
 | 28 | `d82e71cc` 增量 | 2026-11-18 | 存档正文的保护检查做不完时不保存存档、结果照常提交，`artifact_omitted`新增取值`protection_limit`（ADR 0174，Beta Issue #37遗留） |
