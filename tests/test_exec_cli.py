@@ -87,21 +87,21 @@ def test_decisions_typed_at_the_prompt_are_recorded_apart_from_policy_ones():
 
     此前都记harnessix-exec:auto，审计里分不出手工批准与自动批准。没有策略的普通CLI不变。
     """
-    from harnessix.agent_cli import _actors, _typed_decision
+    from harnessix.agent_cli import _derive_actors, _parse_typed_decision
 
-    assert _actors("harnessix-exec:auto", approval_policy("auto")) == (
+    assert _derive_actors("harnessix-exec:auto", approval_policy("auto")) == (
         "harnessix-exec:auto",
         "harnessix-exec:auto:interactive",
     )
-    assert _actors("local-user", None) == ("local-user", "local-user")
-    assert [_typed_decision(reply) for reply in ("y", "yes", "n", "")] == [
+    assert _derive_actors("local-user", None) == ("local-user", "local-user")
+    assert [_parse_typed_decision(reply) for reply in ("y", "yes", "n", "")] == [
         "approved",
         "approved",
         "rejected",
         "rejected",
     ]
     with pytest.raises(ValueError):
-        _actors("x" * 250, approval_policy("manual"))
+        _derive_actors("x" * 250, approval_policy("manual"))
 
 
 def test_exec_requires_exactly_one_task_source():

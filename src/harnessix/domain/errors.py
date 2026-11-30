@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
@@ -56,58 +57,75 @@ class FailureCategory(StrEnum):
     INTERNAL = "internal"
 
 
-def failure_category(code: str) -> FailureCategory:
-    """按错误`code`给出失败分类。
+@dataclass(frozen=True)
+class _CategoryRule:
+    """一条归类规则：当`code`属于`codes`，或以`prefixes`中任一前缀开头时，归入`category`。"""
 
-    规则自上而下匹配，先命中者生效：先是精确的`code`集合，再是前缀。顺序有意义——
-    例如`context_budget_exceeded`必须先归入BUDGET，才轮到`context_`前缀的INPUT。
+    category: FailureCategory
+    codes: frozenset[str] = frozenset()
+    prefixes: tuple[str, ...] = ()
 
-    Args:
-        code: 错误的稳定标识。
+    def applies_to(self, code: str) -> bool:
+        """判断`code`是否属于本规则的精确集合，或以本规则的某个前缀开头。"""
+        return code.startswith(self.prefixes) or code in self.codes
 
-    Returns:
-        对应的分类；没有任何规则命中时是`FailureCategory.INTERNAL`。
-    """
-    if code in {"cancelled", "provider_cancelled"}:
-        return FailureCategory.CANCELLED
-    if code in {"process_interrupted", "uncertain_effect", "retry_unsafe_effect"}:
-        return FailureCategory.INTERRUPTED
-    if code in {
-        "public_input_limit",
-        "public_input_timeout",
-        "budget_exceeded",
-        "time_budget_exceeded",
-        "model_output_too_large",
-        "tool_output_too_large",
-        "context_budget_exceeded",
-        "context_compaction_retained_overflow",
-        "context_compaction_source_overflow",
-        "context_compaction_summary_overflow",
-        "context_compaction_no_progress",
-    }:
-        return FailureCategory.BUDGET
-    if code in {
-        "request_conflict",
-        "sequence_conflict",
-        "event_conflict",
-        "runtime_busy",
-        "turn_busy",
-        "turn_retry_not_latest",
-        "context_compaction_source_changed",
-    }:
-        return FailureCategory.CONFLICT
-    if code.startswith(
-        ("storage_", "projection_", "event_corrupt", "database_", "schema_", "migration_")
-    ) or code in {"wrong_database", "invalid_migration"}:
-        return FailureCategory.STORAGE
-    if code.startswith("approval_"):
-        return FailureCategory.APPROVAL
-    if code.startswith("provider_") or code == "invalid_provider_output":
-        return FailureCategory.PROVIDER
-    if code.startswith("context_"):
-        return FailureCategory.INPUT
-    if code.startswith(
-        (
+
+# `failure_category`使用的规则表：自上而下匹配，第一条命中的规则生效。顺序有意义：精确的`code`
+# 集合在前，前缀在后。例如`context_budget_exceeded`必须先由`BUDGET`行的精确集合命中，才不会落到
+# `context_`前缀的`INPUT`行。
+_CATEGORY_RULES = (
+    _CategoryRule(FailureCategory.CANCELLED, codes=frozenset({"cancelled", "provider_cancelled"})),
+    _CategoryRule(
+        FailureCategory.INTERRUPTED,
+        codes=frozenset({"process_interrupted", "uncertain_effect", "retry_unsafe_effect"}),
+    ),
+    _CategoryRule(
+        FailureCategory.BUDGET,
+        codes=frozenset(
+            {
+                "public_input_limit",
+                "public_input_timeout",
+                "budget_exceeded",
+                "time_budget_exceeded",
+                "model_output_too_large",
+                "tool_output_too_large",
+                "context_budget_exceeded",
+                "context_compaction_retained_overflow",
+                "context_compaction_source_overflow",
+                "context_compaction_summary_overflow",
+                "context_compaction_no_progress",
+            }
+        ),
+    ),
+    _CategoryRule(
+        FailureCategory.CONFLICT,
+        codes=frozenset(
+            {
+                "request_conflict",
+                "sequence_conflict",
+                "event_conflict",
+                "runtime_busy",
+                "turn_busy",
+                "turn_retry_not_latest",
+                "context_compaction_source_changed",
+            }
+        ),
+    ),
+    _CategoryRule(
+        FailureCategory.STORAGE,
+        prefixes=("storage_", "projection_", "event_corrupt", "database_", "schema_", "migration_"),
+        codes=frozenset({"wrong_database", "invalid_migration"}),
+    ),
+    _CategoryRule(FailureCategory.APPROVAL, prefixes=("approval_",)),
+    _CategoryRule(
+        FailureCategory.PROVIDER,
+        prefixes=("provider_",),
+        codes=frozenset({"invalid_provider_output"}),
+    ),
+    _CategoryRule(FailureCategory.INPUT, prefixes=("context_",)),
+    _CategoryRule(
+        FailureCategory.TOOL,
+        prefixes=(
             "tool_",
             "patch_",
             "process_",
@@ -116,21 +134,43 @@ def failure_category(code: str) -> FailureCategory:
             "git_",
             "workspace_",
             "mcp_",
-        )
-    ) or code in {"unknown_tool", "duplicate_tool"}:
-        return FailureCategory.TOOL
-    if code in {
-        "public_input_secret_leak",
-        "invalid_event",
-        "invalid_batch",
-        "invalid_cursor",
-        "invalid_history_request",
-        "thread_not_found",
-        "turn_not_found",
-        "turn_not_retryable",
-        "empty_transcript",
-    }:
-        return FailureCategory.INPUT
+        ),
+        codes=frozenset({"unknown_tool", "duplicate_tool"}),
+    ),
+    _CategoryRule(
+        FailureCategory.INPUT,
+        codes=frozenset(
+            {
+                "public_input_secret_leak",
+                "invalid_event",
+                "invalid_batch",
+                "invalid_cursor",
+                "invalid_history_request",
+                "thread_not_found",
+                "turn_not_found",
+                "turn_not_retryable",
+                "empty_transcript",
+            }
+        ),
+    ),
+)
+
+
+def failure_category(code: str) -> FailureCategory:
+    """按错误`code`给出失败分类。
+
+    按`_CATEGORY_RULES`自上而下匹配，第一条命中的规则生效：先是精确的`code`集合，再是前缀。
+    顺序有意义：例如`context_budget_exceeded`必须先归入`BUDGET`，才轮到`context_`前缀的`INPUT`。
+
+    Args:
+        code: 错误的稳定标识。
+
+    Returns:
+        对应的分类；没有任何规则命中时是`FailureCategory.INTERNAL`。
+    """
+    for rule in _CATEGORY_RULES:
+        if rule.applies_to(code):
+            return rule.category
     return FailureCategory.INTERNAL
 
 

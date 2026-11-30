@@ -203,7 +203,7 @@ async def test_custom_validation_stays_inside_gateway_deadline_and_cancellation(
     gateway, actions, plans, audit = build_gateway(root, executor, tool=tool)
     token = CancelToken()
     clock = [agent_gateway_output.monotonic()]
-    original = contracts._Work.step
+    original = contracts._ValidationBudget.spend_step
 
     def step(work):
         if mode == "timeout":
@@ -214,7 +214,7 @@ async def test_custom_validation_stays_inside_gateway_deadline_and_cancellation(
             asyncio.current_task().cancel()
         original(work)
 
-    monkeypatch.setattr(contracts._Work, "step", step)
+    monkeypatch.setattr(contracts._ValidationBudget, "spend_step", step)
     monkeypatch.setattr(agent_gateway_output, "monotonic", lambda: clock[0])
     monkeypatch.setattr(output_budget, "monotonic", lambda: clock[0])
     try:

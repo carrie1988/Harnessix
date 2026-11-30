@@ -51,26 +51,8 @@ class UsageObservation(ContractModel):
         未知用量不得带任何计数；部分或完整用量至少有一项计数；完整用量必须有输入与输出总量。
         输入的三个分项之和不超过输入总量，三项齐全时必须相等；推理用量不超过输出总量。
         """
-        known = any(getattr(self, field) is not None for field in TOKEN_FIELDS)
-        if self.completeness == "unknown" and known:
-            raise ValueError("未知用量不得填零或其他计数")
-        if self.completeness != "unknown" and not known:
-            raise ValueError("部分/完整用量必须有观测")
-        if self.completeness == "complete" and (
-            self.input_tokens is None or self.output_tokens is None
-        ):
-            raise ValueError("完整用量必须具备输入和输出总量")
-        partitions = (
-            self.uncached_input_tokens,
-            self.cache_read_input_tokens,
-            self.cache_creation_input_tokens,
-        )
-        if self.input_tokens is not None:
-            subtotal = sum(value for value in partitions if value is not None)
-            if subtotal > self.input_tokens:
-                raise ValueError("输入子集超过输入总量")
-            if all(value is not None for value in partitions) and subtotal != self.input_tokens:
-                raise ValueError("输入分项之和与总量不一致")
+        _check_completeness(self)
+        _check_input_partitions(self)
         if (
             self.output_tokens is not None
             and self.reasoning_output_tokens is not None
@@ -87,16 +69,52 @@ class UsageObservation(ContractModel):
         Raises:
             ValueError: 违反以上任一条。
         """
-        if previous.completeness == "complete" and self.completeness != "complete":
+        is_previous_final = previous.completeness == "complete"
+        if is_previous_final and self.completeness != "complete":
             raise ValueError("完整用量不可降级")
         for field in TOKEN_FIELDS:
             before, after = getattr(previous, field), getattr(self, field)
-            if before is not None and (
-                after is None
-                or after < before
-                or (previous.completeness == "complete" and after != before)
-            ):
+            if before is None:
+                continue
+            # 已知计数变为未知或变小都是回退；`previous`是完整用量时它的计数是终值，增大也不允许。
+            if after is None or after < before or (is_previous_final and after != before):
                 raise ValueError("累计用量回退或修改了已知终值")
+
+
+def _check_completeness(usage: UsageObservation) -> None:
+    """检查完整度与计数相符，不符时抛出`ValueError`。
+
+    `unknown`不带任何计数；`partial`与`complete`至少有一项计数；`complete`必须有输入与输出总量。
+    """
+    has_counts = any(getattr(usage, field) is not None for field in TOKEN_FIELDS)
+    if usage.completeness == "unknown" and has_counts:
+        raise ValueError("未知用量不得填零或其他计数")
+    if usage.completeness != "unknown" and not has_counts:
+        raise ValueError("部分/完整用量必须有观测")
+    if usage.completeness == "complete" and (
+        usage.input_tokens is None or usage.output_tokens is None
+    ):
+        raise ValueError("完整用量必须具备输入和输出总量")
+
+
+def _check_input_partitions(usage: UsageObservation) -> None:
+    """检查输入分项与输入总量一致，不一致时抛出`ValueError`；输入总量未知时不检查。
+
+    已知的输入分项（未缓存、缓存读取、缓存写入）之和不超过输入总量；三项都已知时，三项之和
+    必须等于输入总量。
+    """
+    if usage.input_tokens is None:
+        return
+    partitions = (
+        usage.uncached_input_tokens,
+        usage.cache_read_input_tokens,
+        usage.cache_creation_input_tokens,
+    )
+    subtotal = sum(value for value in partitions if value is not None)
+    if subtotal > usage.input_tokens:
+        raise ValueError("输入子集超过输入总量")
+    if all(value is not None for value in partitions) and subtotal != usage.input_tokens:
+        raise ValueError("输入分项之和与总量不一致")
 
 
 # 以下三个事件按顺序记录一次模型尝试：开始 → 零到多次用量观测 → 结束。
@@ -172,12 +190,19 @@ class ModelAttempt(ContractModel):
             if self.error is not None or self.finished_at is not None:
                 raise ValueError("运行中尝试不能预置终态")
         else:
-            if self.finished_at is None or (self.status == "completed") != (self.error is None):
-                raise ValueError("模型尝试终态不完整")
-            if self.status == "completed" and (
-                self.usage.completeness != "complete"
-                or self.actual_model is None
-                or self.response_id is None
-            ):
-                raise ValueError("成功尝试缺少完整用量或响应身份")
+            _check_finished_attempt(self)
         return self
+
+
+def _check_finished_attempt(attempt: ModelAttempt) -> None:
+    """检查终态尝试记录自洽，不自洽时抛出`ValueError`。
+
+    终态尝试必须有结束时间；只有`completed`不带错误，其余终态必须带错误；`completed`还必须有
+    完整用量、实际模型和响应ID。
+    """
+    is_completed = attempt.status == "completed"
+    if attempt.finished_at is None or is_completed != (attempt.error is None):
+        raise ValueError("模型尝试终态不完整")
+    has_response_identity = attempt.actual_model is not None and attempt.response_id is not None
+    if is_completed and (attempt.usage.completeness != "complete" or not has_response_identity):
+        raise ValueError("成功尝试缺少完整用量或响应身份")
