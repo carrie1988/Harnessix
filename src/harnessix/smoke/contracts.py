@@ -133,20 +133,60 @@ class SmokeReport(ContractModel):
     @model_validator(mode="after")
     def validate_pass(self) -> Self:
         """`reason`为`passed`时，本场景的全部检查项必须同时成立，否则校验失败。"""
-        if self.reason == "passed" and not (
-            self.provider is not None
-            and self.scenario is not None
-            and self.turn_status == TurnStatusV18.COMPLETED
-            and self.failure_category is None
-            and self.provider_failure is None
-            and self.usage_complete
-            and self.content_verified
-            and self.replay_verified
-            and self.known_input_tokens is not None
-            and self.known_output_tokens is not None
-            and self.attempts_started == (1 if self.scenario == "text" else 2)
-            and self.tool_calls == (0 if self.scenario == "text" else 1)
-            and (self.scenario != "approval" or self.approval_restart_verified)
-        ):
+        if self.reason == "passed" and not _scenario_checks_hold(self):
             raise ValueError("Smoke 通过必须满足全部场景检查")
         return self
+
+
+def expected_model_attempts(scenario: Scenario | None) -> int:
+    """本场景应发起的模型尝试次数：text一次，tool与approval两次（调用工具、再给出回答）。"""
+    return 1 if scenario == "text" else 2
+
+
+def expected_tool_calls(scenario: Scenario | None) -> int:
+    """本场景应执行的工具调用次数：text不调用工具，tool与approval恰好调用一次。"""
+    return 0 if scenario == "text" else 1
+
+
+def _scenario_checks_hold(report: SmokeReport) -> bool:
+    """报告是否满足本场景的全部检查项；四组检查按顺序短路。"""
+    return (
+        _identifies_run(report)
+        and _turn_completed_cleanly(report)
+        and _observations_verified(report)
+        and _counts_match_scenario(report)
+    )
+
+
+def _identifies_run(report: SmokeReport) -> bool:
+    """报告标明了验收的Provider与场景。"""
+    return report.provider is not None and report.scenario is not None
+
+
+def _turn_completed_cleanly(report: SmokeReport) -> bool:
+    """Turn正常完成，且没有记录任何失败类别或Provider失败。"""
+    return (
+        report.turn_status == TurnStatusV18.COMPLETED
+        and report.failure_category is None
+        and report.provider_failure is None
+    )
+
+
+def _observations_verified(report: SmokeReport) -> bool:
+    """用量完整且输入、输出Token都已知，回答内容与事件重放都已核对。"""
+    return (
+        report.usage_complete
+        and report.content_verified
+        and report.replay_verified
+        and report.known_input_tokens is not None
+        and report.known_output_tokens is not None
+    )
+
+
+def _counts_match_scenario(report: SmokeReport) -> bool:
+    """模型尝试与工具调用次数符合场景；approval场景还要求审批恢复已验证。"""
+    return (
+        report.attempts_started == expected_model_attempts(report.scenario)
+        and report.tool_calls == expected_tool_calls(report.scenario)
+        and (report.scenario != "approval" or report.approval_restart_verified)
+    )

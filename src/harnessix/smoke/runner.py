@@ -7,6 +7,7 @@ from contextlib import AbstractAsyncContextManager
 from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
 from harnessix.agent.ports import NoTools
 from harnessix.agent.runtime import AgentRuntime
@@ -22,7 +23,14 @@ from harnessix.domain.models import (
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.contracts import ModelProvider, ResponseFailed
 from harnessix.session.sqlite import SQLiteSessionStore
-from harnessix.smoke.contracts import Execution, SmokeConfig, SmokeReport
+from harnessix.smoke.contracts import (
+    Execution,
+    SmokeConfig,
+    SmokeReason,
+    SmokeReport,
+    expected_model_attempts,
+    expected_tool_calls,
+)
 from harnessix.thread.models import (
     ApprovalRequestContent,
     TextContent,
@@ -106,51 +114,23 @@ def _report(
     通过还要求：Turn正常完成、用量完整、模型尝试次数与工具调用次数符合场景、重放一致，
     approval场景另需审批恢复已验证。Provider类失败只把错误码映射进固定枚举，不带原文。
     """
-    results = [
-        i for i, item in enumerate(turn.items) if isinstance(item.content, ToolResultContent)
-    ]
-    final_items = turn.items[results[-1] + 1 :] if results else turn.items
-    answer = "".join(
-        item.content.text
-        for item in final_items
-        if isinstance(item.content, TextContent) and item.content.kind == "assistant_message"
-    ).strip()
-    expected = TEXT_MARKER if config.scenario == "text" else tool.marker
-    content_verified = answer == expected
-    calls_verified = tool.calls == (0 if config.scenario == "text" else 1) and all(
-        item.content.outcome == "succeeded"
-        for item in turn.items
-        if isinstance(item.content, ToolResultContent)
-    )
+    content_verified = _final_answer(turn) == _expected_answer(config, tool)
+    calls_verified = _tool_calls_verified(config, turn, tool)
     passed = (
         turn.status == TurnStatus.COMPLETED
         and content_verified
         and calls_verified
         and turn.usage_is_complete
-        and len(turn.model_attempts) == (1 if config.scenario == "text" else 2)
+        and len(turn.model_attempts) == expected_model_attempts(config.scenario)
         and replay_verified
         and (config.scenario != "approval" or approval_verified)
     )
-    provider_failure = None
-    if turn.error is not None and turn.error.category == FailureCategory.PROVIDER:
-        try:
-            provider_failure = ResponseFailed.model_validate(
-                {
-                    "code": turn.error.code.removeprefix("provider_"),
-                    "retryable": turn.error.retryable,
-                }
-            )
-        except ValueError:
-            provider_failure = ResponseFailed(code="unknown")
+    provider_failure = _provider_failure(turn)
     return SmokeReport(
         provider=config.provider,
         scenario=config.scenario,
         execution=execution,
-        reason="passed"
-        if passed
-        else "check_failed"
-        if turn.status == TurnStatus.COMPLETED
-        else "runtime_failed",
+        reason=_reason(turn, passed=passed),
         turn_status=TurnStatusV18(turn.status),
         failure_category=turn.error.category if turn.error else None,
         provider_failure=provider_failure,
@@ -165,6 +145,64 @@ def _report(
     )
 
 
+def _final_answer(turn: Turn) -> str:
+    """模型的最终回答：最后一个工具结果之后的全部助手文本，去掉首尾空白。
+
+    没有工具结果（text场景）时取整个Turn里的助手文本。
+    """
+    result_positions = [
+        i for i, item in enumerate(turn.items) if isinstance(item.content, ToolResultContent)
+    ]
+    final_items = turn.items[result_positions[-1] + 1 :] if result_positions else turn.items
+    return "".join(
+        item.content.text
+        for item in final_items
+        if isinstance(item.content, TextContent) and item.content.kind == "assistant_message"
+    ).strip()
+
+
+def _expected_answer(config: SmokeConfig, tool: _MarkerTool) -> str:
+    """回答应当完全等于的标记：text场景是固定标记，其余场景是工具本次返回的随机标记。"""
+    return TEXT_MARKER if config.scenario == "text" else tool.marker
+
+
+def _tool_calls_verified(config: SmokeConfig, turn: Turn, tool: _MarkerTool) -> bool:
+    """工具执行次数符合场景，且Turn里的每个工具结果都是成功。"""
+    return tool.calls == expected_tool_calls(config.scenario) and all(
+        item.content.outcome == "succeeded"
+        for item in turn.items
+        if isinstance(item.content, ToolResultContent)
+    )
+
+
+def _provider_failure(turn: Turn) -> ResponseFailed | None:
+    """Provider类失败映射成的固定枚举；不是Provider失败时为None。
+
+    错误码去掉`provider_`前缀后按`ResponseFailed`校验，不在枚举里的记为`unknown`，
+    报告因此不携带供应商的原始文字。
+    """
+    if turn.error is None or turn.error.category != FailureCategory.PROVIDER:
+        return None
+    try:
+        return ResponseFailed.model_validate(
+            {
+                "code": turn.error.code.removeprefix("provider_"),
+                "retryable": turn.error.retryable,
+            }
+        )
+    except ValueError:
+        return ResponseFailed(code="unknown")
+
+
+def _reason(turn: Turn, *, passed: bool) -> SmokeReason:
+    """报告结论：全部检查通过为passed；Turn完成但检查不符为check_failed；否则runtime_failed。"""
+    if passed:
+        return "passed"
+    if turn.status == TurnStatus.COMPLETED:
+        return "check_failed"
+    return "runtime_failed"
+
+
 async def _exercise(
     config: SmokeConfig, execution: Execution, provider: ModelProvider, root: Path
 ) -> SmokeReport:
@@ -175,11 +213,7 @@ async def _exercise(
     """
     tool = _MarkerTool(approval=config.scenario == "approval")
     runtime_tools = NoTools() if config.scenario == "text" else tool
-    prompt = (
-        f"请只输出 {TEXT_MARKER}，不要添加其他内容。"
-        if config.scenario == "text"
-        else "请调用唯一的内存标记读取工具一次，参数为空对象；随后只输出结果中的 marker 值。"
-    )
+    prompt = _prompt(config)
     store = SQLiteSessionStore(root / "session.db")
     async with AgentRuntime(store, provider, runtime_tools) as runtime:
         thread = await runtime.create_thread(str(root))
@@ -191,22 +225,9 @@ async def _exercise(
     async with AgentRuntime(reopened, provider, runtime_tools) as runtime:
         recovered = get_turn(await reopened.get_thread(thread.thread_id), turn.turn_id)
         if config.scenario == "approval" and recovered.status == TurnStatus.WAITING_APPROVAL:
-            requests = [
-                i.content for i in recovered.items if isinstance(i.content, ApprovalRequestContent)
-            ]
-            if recovered == turn and len(requests) == 1 and tool.calls == 0:
-                approval = requests[0]
-                await runtime.reply_approval(
-                    thread.thread_id,
-                    turn.turn_id,
-                    approval.approval_id,
-                    fingerprint=approval.request_fingerprint,
-                    decision=ApprovalDecision(
-                        outcome=ApprovalOutcome.APPROVED, actor="受控内存夹具验收"
-                    ),
-                )
-                approval_verified = tool.calls == 0
-                recovered = await runtime.resume_turn(thread.thread_id, turn.turn_id)
+            recovered, approval_verified = await _approve_after_restart(
+                runtime, thread.thread_id, turn, recovered, tool
+            )
         snapshot = await reopened.get_thread(thread.thread_id)
         replay_verified = replay(await reopened.events(thread.thread_id)) == snapshot
         return _report(
@@ -217,6 +238,40 @@ async def _exercise(
             approval_verified=approval_verified,
             replay_verified=replay_verified,
         )
+
+
+def _prompt(config: SmokeConfig) -> str:
+    """本场景发给模型的固定指令。"""
+    if config.scenario == "text":
+        return f"请只输出 {TEXT_MARKER}，不要添加其他内容。"
+    return "请调用唯一的内存标记读取工具一次，参数为空对象；随后只输出结果中的 marker 值。"
+
+
+async def _approve_after_restart(
+    runtime: AgentRuntime, thread_id: UUID, turn: Turn, recovered: Turn, tool: _MarkerTool
+) -> tuple[Turn, bool]:
+    """重新打开Session库后提交批准，并把停在等待审批的Turn继续到结束。
+
+    只有恢复出的Turn与停下时完全一致、恰好有一个审批请求、工具尚未执行时才提交批准；
+    否则原样返回`recovered`，审批恢复记为未验证。
+
+    Returns:
+        继续后的Turn，以及审批恢复是否已验证（提交批准后工具仍未执行）。
+    """
+    requests = [i.content for i in recovered.items if isinstance(i.content, ApprovalRequestContent)]
+    if not (recovered == turn and len(requests) == 1 and tool.calls == 0):
+        return recovered, False
+    approval = requests[0]
+    await runtime.reply_approval(
+        thread_id,
+        turn.turn_id,
+        approval.approval_id,
+        fingerprint=approval.request_fingerprint,
+        decision=ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="受控内存夹具验收"),
+    )
+    # 提交批准本身不应执行工具，工具要等继续Turn时才运行；此刻计数仍为0才记为已验证。
+    approval_verified = tool.calls == 0
+    return await runtime.resume_turn(thread_id, turn.turn_id), approval_verified
 
 
 async def run_smoke(
