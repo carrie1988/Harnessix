@@ -84,7 +84,19 @@ async def _fetch_rows(
     entries: Sequence[HistoryReferenceCheck],
     workspace_scope: str,
 ) -> dict[str, aiosqlite.Row]:
-    """按分批IN查询取回全部候选归属行，调用方负责事务边界。"""
+    """按分批IN查询取回全部候选归属行，调用方负责事务边界。
+
+    Artifact ID去重排序后每`_ROW_CHUNK`个一批查询，条件同时限定Workspace Scope；Thread归属与
+    调用、用途留给逐条检查。
+
+    Args:
+        database: 调用方读事务的连接。
+        entries: 待核对的引用。
+        workspace_scope: 当前Workspace能力给出的Scope。
+
+    Returns:
+        Artifact ID字符串到存档行的映射；库里没有或Scope不同的ID不在其中。
+    """
 
     rows: dict[str, aiosqlite.Row] = {}
     identities = sorted({str(entry.reference.artifact_id) for entry in entries})
@@ -120,6 +132,18 @@ async def _check_entry(
     3. 若`key`已在`verified`里，只用`_require_same_body`确认正文仍是同一份，然后结束。
     4. 否则完整核对正文与公开输出保护，按用途补充证明，通过后把`key`记入`verified`；
        `verified`已有`MAX_VERIFIED_REFERENCES`条时先清空再记入。
+
+    Args:
+        store: 被核对的Artifact存储。
+        rows: `_fetch_rows`取回的存档行。
+        snapshots: 归属Thread ID到同一读事务内快照的映射；快照不存在时值为None。
+        entry: 待核对的一条引用。
+        verified: 本存储已完整核对过的引用身份集合，本函数会向其加入`key`。
+        key: `entry`的完整身份（`_verified_key`）。
+
+    Raises:
+        KernelError: `artifact_not_found`、`artifact_expired`、`artifact_corrupt`、
+            `artifact_publication_unproven`，以及保护检查拒绝正文时的错误码；与单条路径相同。
     """
 
     record = rows.get(str(entry.reference.artifact_id))
@@ -149,7 +173,15 @@ async def _check_entry(
 
 
 def _verified_key(entry: HistoryReferenceCheck, workspace_scope: str) -> str:
-    """一条引用的完整身份：作用域、归属、调用、用途、省略字段与整份清单（含SHA-256与过期时间）。"""
+    """一条引用的完整身份：作用域、归属、调用、用途、省略字段与整份清单（含SHA-256与过期时间）。
+
+    Args:
+        entry: 待核对的引用。
+        workspace_scope: 当前Workspace Scope。
+
+    Returns:
+        以`:`连接的字符串；没有省略字段时该段为`-`。任一组成部分不同即是另一条引用。
+    """
 
     return ":".join(
         (
@@ -164,7 +196,18 @@ def _verified_key(entry: HistoryReferenceCheck, workspace_scope: str) -> str:
 
 
 def _require_same_body(record: aiosqlite.Row, ref: ArtifactRef) -> None:
-    """与完整核对相同的状态、过期与SHA-256检查及错误码，不再解析记录或扫描正文。"""
+    """与完整核对相同的状态、过期与SHA-256检查及错误码，不再解析记录或扫描正文。
+
+    过期判断使用`sqlite.utc_now`，与完整核对共用同一个时钟（测试替换它时两条路径一致）。
+
+    Args:
+        record: 存档行。
+        ref: 已证明被Session引用的Manifest。
+
+    Raises:
+        KernelError: `artifact_expired`已回收或已到过期时间；`artifact_corrupt`状态不是
+            `published`、正文缺失，或长度、SHA-256与Manifest不符。
+    """
 
     body = record["body"]
     expired = record["state"] == "expired" or ref.expires_at <= artifact_sqlite.utc_now()
@@ -182,13 +225,30 @@ async def verify_references(
     *,
     workspace_scope: str,
 ) -> None:
-    """一次连接与每归属一次快照完成同步骤全部历史引用验证。"""
+    """一次连接与每归属一次快照完成同步骤全部历史引用验证。
+
+    流程：
+    1. 没有引用时直接返回；任一引用的用途不在合同内时以`artifact_invalid`拒绝；
+    2. 打开一个读事务，分批取回全部候选行，每个归属Thread只取一次快照；
+    3. 用空正文确认公开输出保护仍然有效（作用域关闭后拒绝）；
+    4. 按原顺序逐条核对（`_check_entry`），第一条失败即抛错。
+
+    Args:
+        store: SQLite Artifact存储。
+        entries: 待核对的引用，按模型历史顺序。
+        workspace_scope: 当前Workspace能力给出的Scope。
+
+    Raises:
+        KernelError: `artifact_invalid`用途不合法；其余与
+            `SQLiteArtifactStore.verify_reference`相同。
+    """
 
     if not entries:
         return
     for entry in entries:
         if entry.purpose not in _HISTORY_ARTIFACT_PURPOSES:
             raise KernelError("artifact_invalid", "Artifact用途不符合契约")
+    # 同一读事务内取全部行与快照，逐条核对不跨快照。
     async with store.session._connection() as database:  # noqa: SLF001
         await database.execute("BEGIN")
         rows = await _fetch_rows(database, entries, workspace_scope)
@@ -208,7 +268,15 @@ async def verify_references(
 
 
 def _entry(reference: _PreparedReference, thread: Thread) -> HistoryReferenceCheck:
-    """把context准备的历史引用转换为批量验证输入。"""
+    """把context准备的历史引用转换为批量验证输入。
+
+    Args:
+        reference: context准备的一条历史引用。
+        thread: 当前Thread；引用没有声明归属Thread时用它的ID。
+
+    Returns:
+        批量验证输入。
+    """
 
     return HistoryReferenceCheck(
         owner_thread_id=reference.owner_thread_id or thread.thread_id,
@@ -226,7 +294,21 @@ async def verify_history_references(
     references: Sequence[_PreparedReference],
     token: CancelToken,
 ) -> None:
-    """验证当前步骤全部历史引用；SQLite存储走共享批量读取，其他Verifier回退逐条路径。"""
+    """验证当前步骤全部历史引用；SQLite存储走共享批量读取，其他Verifier回退逐条路径。
+
+    在每次Provider请求之前调用；全部引用都成立才返回，任一失败、取消都发生在发网之前。
+
+    Args:
+        verifier: Artifact引用验证端口。
+        access: 给出当前Workspace能力Scope的端口。
+        thread: 当前Thread。
+        references: 本步模型历史里的全部Artifact引用。
+        token: 本轮的取消令牌；每个等待都在`token.run`下进行。
+
+    Raises:
+        KernelError: 任一引用不成立时的错误码，见`SQLiteArtifactStore.verify_reference`。
+        TurnCancelled: 本轮被取消。
+    """
 
     scope = await token.run(access.artifact_workspace_scope(thread.workspace, token))
     if isinstance(verifier, SQLiteArtifactStore):

@@ -1,4 +1,12 @@
-"""尚未进入Executor的正式拒绝：保留稳定错误并关闭不可再批准的Route。"""
+"""尚未进入Executor的正式拒绝：保留稳定错误并关闭不可再批准的Route。
+
+这里的拒绝都发生在执行器被调用之前，因此可以确定没有效果，调用以`failed`或`cancelled`结束，
+Turn继续，而不是按未知效果中断。涉及已有Route时先在Router里关闭它：
+- `pending_approval`：以系统身份拒绝（`system.validation`用于准备期拒绝，`system.cancel`用于本轮
+  结束），Route迁到`denied`，之后不能再被批准；
+- `ready`（已批准未Claim）：经`end_unstarted_plan`以`ready→failed`结束，错误码`action_not_started`。
+只有Router里的关闭确实生效后，才返回失败结果。
+"""
 
 from __future__ import annotations
 
@@ -77,7 +85,14 @@ _BUILTIN_PATCH_IDENTITY = (
 
 
 def _binding_identity(binding: TrustedToolBinding) -> tuple[str, str, str, str]:
-    """取出绑定的(来源, 来源ID, Tool名称, 执行器ID)，用于与内置Tool的身份比较。"""
+    """取出绑定的(来源, 来源ID, Tool名称, 执行器ID)，用于与内置Tool的身份比较。
+
+    Args:
+        binding: Tool绑定。
+
+    Returns:
+        四元组(来源, 来源ID, Tool名称, 执行器ID)。
+    """
     return (binding.source, binding.source_id, binding.tool, binding.executor_id)
 
 
@@ -90,7 +105,19 @@ def workspace_patch_planning_rejection(
     call: ToolCallContent,
     rejection: Exception,
 ) -> ToolResultContent | None:
-    """把内置Patch规划期的确定性边界拒绝投影为可修正Tool Result；其他可信操作与其他异常返回None。"""
+    """把内置Patch规划期的确定性边界拒绝投影为可修正Tool Result；其他可信操作与其他异常返回None。
+
+    规划期拒绝发生在Route建立之前，不需要关闭Route；整批没有写入。
+
+    Args:
+        binding: 调用的Tool绑定；只有内置补丁Tool（`_BUILTIN_PATCH_IDENTITY`）才转换。
+        call: 模型的Tool Call，用于定位出错的文件项与统计文件数。
+        rejection: 规划抛出的异常。
+
+    Returns:
+        错误码在`_WORKSPACE_PATCH_PLANNING_FAILURES`里时，返回`failed`的Tool Result：说明是定位到
+        具体文件项的说明或码表里的通用说明，后接整批未应用的事实；否则为None。
+    """
 
     code = _planning_failure_code(rejection)
     is_builtin_patch = _binding_identity(binding) == _BUILTIN_PATCH_IDENTITY
@@ -122,7 +149,16 @@ _LOCATED_PATH_ADVICE = {
 
 
 def _located_path_denial(code: str, call: ToolCallContent) -> str | None:
-    """路径不能写的文件项及其原因；不是路径类拒绝、平台未知或定位不到时为None。"""
+    """路径不能写的文件项及其原因；不是路径类拒绝、平台未知或定位不到时为None。
+
+    Args:
+        code: 规划失败的公开码。
+        call: 模型的Tool Call；从其`files`参数重新定位不能写的文件项。
+
+    Returns:
+        “被拒文件项；…”加上`_LOCATED_PATH_ADVICE`里的改法；`code`不是路径类拒绝、当前平台不是
+        POSIX或Windows、或一项都定位不到时为None。
+    """
     advice = _LOCATED_PATH_ADVICE.get(code)
     platform = {"posix": "posix", "nt": "windows"}.get(os.name)
     if advice is None or platform is None:
@@ -135,7 +171,15 @@ def _planning_failure_code(rejection: Exception) -> str | None:
     """规划失败的公开码。POSIX规划按写目标策略观察要写的路径，保护名称（.ssh、.env.*、id_rsa等）
     以ReadToolError("path_denied")失败：它与Delivery层的保护路径同属“这个路径不能写”。
     此前未转换，整轮以runtime_error中断（2026-11-17 NL2RepoBench冒烟：wsgidav新建
-    sample_bogo_server.key）。密钥与证书文件自ADR 0172起可写，不再走到这里。"""
+    sample_bogo_server.key）。密钥与证书文件自ADR 0172起可写，不再走到这里。
+
+    Args:
+        rejection: 规划抛出的异常。
+
+    Returns:
+        `KernelError`的错误码；`ReadToolError("path_denied")`映射为`delivery_path_denied`；
+        其他异常为None。
+    """
     if isinstance(rejection, KernelError):
         return rejection.code
     if isinstance(rejection, ReadToolError) and rejection.code == "path_denied":
@@ -144,6 +188,14 @@ def _planning_failure_code(rejection: Exception) -> str | None:
 
 
 def _file_count(call: ToolCallContent) -> int:
+    """统计补丁调用的文件项数，用于“整批未应用”的说明。
+
+    Args:
+        call: 模型的Tool Call。
+
+    Returns:
+        参数`files`是列表时为它的长度；否则按1个计。
+    """
     files = call.arguments.get("files")
     return len(files) if isinstance(files, list) else 1
 
@@ -168,6 +220,21 @@ def workspace_patch_preparation_rejection(
 
     第1到3步任一不满足时返回None，计划不被关闭，调用方按普通Review错误处理；第5步不满足时
     拒绝已经写入Router，同样返回None。
+
+    Args:
+        router: Router。
+        binding: 调用的Tool绑定。
+        call: 模型的Tool Call。
+        rejection: Review Provider抛出的异常。
+        route: 处于`pending_approval`的Route投影。
+        provider: 抛出异常的Review Provider。
+
+    Returns:
+        计划已关闭时为`failed`的Tool Result（错误码与说明见`_patch_rejection_failure`）；
+        否则为None。
+
+    Raises:
+        KernelError: `router.status`或`router.decide`失败时抛出的错误。
     """
 
     patch_rejection = _as_builtin_patch_rejection(rejection)
@@ -204,6 +271,12 @@ def _as_builtin_patch_rejection(rejection: Exception) -> _PatchReviewRejection |
     “确由内置规划器给出”由`is_workspace_patch_sha_mismatch`、`is_workspace_patch_no_change`与
     `is_workspace_patch_preparation_error`判定：三者核对实例上的来源标记；标记只由
     `workspace_patch_errors`模块里的构造函数设置，直接实例化异常类得到的实例不带标记。
+
+    Args:
+        rejection: Review Provider抛出的异常。
+
+    Returns:
+        符合条件时为同一个异常对象；否则为None。
     """
     if (
         type(rejection) is not WorkspacePatchPreconditionError
@@ -227,6 +300,14 @@ def _is_review_of_builtin_patch(
 
     条件全部成立才是：拒绝记录的`review_plan_id`等于计划ID；Route处于`pending_approval`；
     计划冻结的绑定就是当前绑定；当前绑定是内置补丁Tool。
+
+    Args:
+        rejection: 内置规划器给出的Patch拒绝。
+        route: 待审批的Route投影。
+        binding: 调用的Tool绑定。
+
+    Returns:
+        全部条件成立时为True。
     """
     return (
         rejection.review_plan_id == route.plan.execution.plan_id
@@ -242,6 +323,16 @@ def _is_still_awaiting_approval(router: TrustedActionRouter, route: ActionRouteS
     条件全部成立才能关闭：Router当前的计划与`route`的计划相同；Route仍处于`pending_approval`；
     Router还没有这份计划的批准检查点。已有检查点说明这份计划已经记录了决定，再提交系统拒绝会与
     它冲突（`approval_conflict`）。
+
+    Args:
+        router: Router。
+        route: 调用方持有的Route投影。
+
+    Returns:
+        可以由系统拒绝关闭时为True。
+
+    Raises:
+        KernelError: 读取Route或批准检查点失败。
     """
     plan_id = route.plan.execution.plan_id
     current = router.status(plan_id)
@@ -259,6 +350,13 @@ def _patch_rejection_failure(
 
     SHA不符与无变化两类拒绝重建固定正文，不沿用异常实例上的消息；准备错误使用实例自己的
     错误码与正文（由内置规划器生成）。下标不是合同范围内的整数时，正文不加下标与说明。
+
+    Args:
+        rejection: 内置规划器给出的Patch拒绝。
+        call: 模型的Tool Call，用于统计文件数。
+
+    Returns:
+        写给模型的失败：错误码与定位到文件项的说明。
     """
     reported: KernelError = rejection
     if is_workspace_patch_sha_mismatch(rejection):
@@ -293,7 +391,29 @@ def preparation_rejection_result(
     rejection: KernelError,
     route: ActionRouteSnapshot | None = None,
 ) -> ToolResultContent | None:
-    """尚未执行的准备期拒绝：任意Action的Review存档存不下或检查做不完，或内置回滚的授权/版本拒绝。"""
+    """尚未执行的准备期拒绝：任意Action的Review存档存不下或检查做不完，或内置回滚的授权/版本拒绝。
+
+    流程：
+    1. 错误码不在`_UNSAVED_REVIEW`里或没有Route时，交给`rollback_preparation_rejection`；
+    2. 要求调用方持有的Route与Router当前的Route是同一份计划、都处于`pending_approval`，且还没有
+       批准检查点；任一不满足返回None，计划不被关闭；
+    3. 以`system.validation`身份拒绝计划（原因为错误码），Route迁到`denied`；
+    4. 只有拒绝后Route确实是`denied`且计划未变，才返回失败结果。
+
+    Args:
+        router: Router。
+        binding: 调用的Tool绑定。
+        call: 模型的Tool Call。
+        rejection: 已归一的公开错误。
+        route: 待审批的Route投影；规划上下文阶段的拒绝还没有Route，为None。
+
+    Returns:
+        `failed`的Tool Result（错误码不变，说明取`_UNSAVED_REVIEW`或回滚拒绝的消息）；不适用时
+        为None，调用方原样抛出`rejection`。
+
+    Raises:
+        KernelError: 读取Route、检查点或提交拒绝失败。
+    """
 
     message = _UNSAVED_REVIEW.get(rejection.code)
     if message is None or route is None:
@@ -329,7 +449,25 @@ def rollback_preparation_rejection(
     rejection: KernelError,
     route: ActionRouteSnapshot | None = None,
 ) -> ToolResultContent | None:
-    """只处理已知内置回滚的授权/版本拒绝；不泛化自定义回调或执行阶段异常。"""
+    """只处理已知内置回滚的授权/版本拒绝；不泛化自定义回调或执行阶段异常。
+
+    两种情况：没有Route（规划上下文阶段）时，`workspace_rollback_not_owned`与
+    `workspace_rollback_arguments_invalid`直接返回失败结果；有Route（Review阶段）时，只有
+    `workspace_rollback_conflict`且Route待审批才以`system.validation`身份拒绝计划后返回失败结果。
+
+    Args:
+        router: Router。
+        binding: 调用的Tool绑定；不是内置回滚Tool时返回None。
+        call: 模型的Tool Call。
+        rejection: 已归一的公开错误。
+        route: 待审批的Route投影；没有Route时为None。
+
+    Returns:
+        `failed`的Tool Result，错误码与消息取自`rejection`；不适用时为None。
+
+    Raises:
+        KernelError: 提交拒绝失败，例如`approval_conflict`。
+    """
 
     if (binding.source, binding.source_id, binding.tool, binding.executor_id) != (
         "builtin",
@@ -376,6 +514,20 @@ def close_unstarted_route(
     待审批：系统拒绝（用户取消、时限已过，或本轮因其他原因结束）；已批准未Claim：Executor从未
     调用，以确定失败结束。此前都记为未知效果，整轮以uncertain_effect中断（Beta Issue #39、#37）。
     其他状态返回None，由调用方照常核对。
+
+    Args:
+        router: Router。
+        route: 当前Route投影。
+        turn: 正在收尾的Turn；其状态与剩余时限决定拒绝原因与失败说明（见`_turn_ending`）。
+        call: 模型的Tool Call。
+
+    Returns:
+        `pending_approval`或`ready`时为`cancelled`的Tool Result；`ready`的说明固定为“本轮在这次
+        调用开始前结束，调用没有执行”。其他状态为None。
+
+    Raises:
+        KernelError: `action_route_conflict`，系统拒绝后Route不是`denied`，或`ready`已被Claim；
+            其余见`TrustedActionRouter.decide`。
     """
 
     plan_id = route.plan.execution.plan_id
@@ -394,11 +546,21 @@ def close_unstarted_route(
     return ToolResultContent(call_id=call.call_id, outcome="cancelled", error=failure)
 
 
+# 未开始即结束的调用写给用户与模型的说明。
 _UNSTARTED_MESSAGE = "本轮在这次调用开始前结束，调用没有执行"
 
 
 def _turn_ending(turn: Turn) -> tuple[str, AgentFailure]:
-    """本轮为什么结束：用户取消、时限已过，或其他原因（另一个调用失败、宿主中断等）。"""
+    """判断本轮为什么结束：用户取消、时限已过，或其他原因（另一个调用失败、宿主中断等）。
+
+    Args:
+        turn: 正在收尾的Turn。
+
+    Returns:
+        (系统拒绝的原因, 调用结果的失败)：Turn处于`CANCELLING`时为(`turn_cancelled`, `cancelled`)；
+        剩余时限不大于0时为(`turn_time_budget_exceeded`, `time_budget_exceeded`)；其余为
+        (`turn_ended`, `action_not_started`)。
+    """
     if turn.status is TurnStatus.CANCELLING:
         return "turn_cancelled", AgentFailure(
             code="cancelled", message="用户取消了尚未批准的Action"
@@ -414,6 +576,12 @@ def unplanned_result(call: ToolCallContent) -> ToolResultContent | None:
     """本轮收尾时写调用连Route都没有：从未规划，Executor不可能被调用，记为未执行（Issue #37）。
 
     只读调用不会被记为未知效果，照常按本轮错误收尾，返回None。
+
+    Args:
+        call: 模型的Tool Call。
+
+    Returns:
+        写调用为`cancelled`的Tool Result，错误码`action_not_started`；只读调用为None。
     """
     if call.effect_class is EffectClass.READ_ONLY:
         return None

@@ -99,7 +99,14 @@ class RouterBackedAgentActionGateway:
         self._closed = False
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
-        """返回本网关的Tool描述副本，按名称排序。"""
+        """返回本网关的Tool描述副本，按名称排序。
+
+        Returns:
+            Tool描述的深拷贝。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`，网关已关闭。
+        """
         self._ensure_open()
         return gateway_definitions(self._state)
 
@@ -111,6 +118,19 @@ class RouterBackedAgentActionGateway:
         策略要求审批时返回审批请求（不执行）；策略放行时立即执行并返回Tool Result；策略拒绝，
         或规划与Review阶段出现可由模型改正的确定性拒绝时，返回失败的Tool Result。
         同一调用重复进入得到同一份计划，不会产生第二个效果。见`prepare_action`。
+
+        Args:
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型的Tool Call。
+            cancel: 本轮的取消令牌。
+
+        Returns:
+            审批请求内容，或终态Tool Result。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`网关已关闭；其余见`prepare_action`。
+            TurnCancelled: 本轮被取消。
         """
         self._ensure_open()
         return await prepare_action(self._state, thread, turn, call, cancel)
@@ -123,7 +143,21 @@ class RouterBackedAgentActionGateway:
         approval: TrustedActionApprovalRequestContent,
         decision: ApprovalDecision,
     ) -> TrustedActionApprovalRequestContent:
-        """把审批决定提交给Router，返回带该决定的审批内容，供Session以同一时间戳保存。"""
+        """把审批决定提交给Router，返回带该决定的审批内容，供Session以同一时间戳保存。
+
+        Args:
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型的Tool Call。
+            approval: Session里保存的审批请求内容。
+            decision: 审批结果、审批人与原因。
+
+        Returns:
+            带Router决定与当前Route状态的审批内容副本。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`网关已关闭；其余见`decide_action`。
+        """
         self._ensure_open()
         return decide_action(self._state, thread, turn, call, approval, decision)
 
@@ -134,7 +168,20 @@ class RouterBackedAgentActionGateway:
         call: ToolCallContent,
         approval: TrustedActionApprovalRequestContent,
     ) -> TrustedActionApprovalRequestContent | None:
-        """Router已有该计划的决定而Session还没有时，返回带该决定的审批内容；否则返回None。"""
+        """Router已有该计划的决定而Session还没有时，返回带该决定的审批内容；否则返回None。
+
+        Args:
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型的Tool Call。
+            approval: Session里保存的审批请求内容。
+
+        Returns:
+            带Router决定的审批内容副本；Router还没有决定时为None。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`网关已关闭；其余见`sync_action_decision`。
+        """
         self._ensure_open()
         return sync_action_decision(self._state, thread, turn, call, approval)
 
@@ -150,6 +197,20 @@ class RouterBackedAgentActionGateway:
 
         批准且Route就绪时执行；已拒绝时返回被拒的结果；Route停在执行中或未知时只对账，
         不重新执行。
+
+        Args:
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型的Tool Call。
+            approval: 已保存决定的审批请求内容。
+            cancel: 本轮的取消令牌。
+
+        Returns:
+            终态Tool Result。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`网关已关闭；其余见`execute_action`。
+            TurnCancelled: 本轮被取消。
         """
         self._ensure_open()
         return await execute_action(self._state, thread, turn, call, approval, cancel)
@@ -166,17 +227,39 @@ class RouterBackedAgentActionGateway:
 
         尚未开始的计划（待审批、已批准未Claim）关闭并记为未执行；执行中或未知的Route经对账得出
         结论；已有终态的只补投影。返回None表示只读调用从未规划，由调用方按本轮错误收尾。
+
+        Args:
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型的Tool Call。
+            approval: Session里的审批请求内容；None表示没有审批项。
+            cancel: 本轮的取消令牌。
+
+        Returns:
+            调用的定论Tool Result；只读调用从未规划时为None。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`网关已关闭；其余见`recover_action`。
+            TurnCancelled: 本轮被取消。
         """
         self._ensure_open()
         return await recover_action(self._state, thread, turn, call, approval, cancel)
 
     def close(self) -> None:
-        """关闭能力视图；底层Router及Stores仍由产品组合Owner关闭。"""
+        """关闭能力视图；底层Router及Stores仍由产品组合Owner关闭。
+
+        可重复调用；构造时`owns_secret_scope`为True时同时关闭Secret保护能力（每次调用都会关闭一次）。
+        """
 
         self._closed = True
         if self._owns_secret_scope and self._state.secret_scope is not None:
             self._state.secret_scope.close()
 
     def _ensure_open(self) -> None:
+        """要求网关未关闭。
+
+        Raises:
+            KernelError: `trusted_action_gateway_closed`，已调用过`close`。
+        """
         if self._closed:
             raise KernelError("trusted_action_gateway_closed", "Trusted Action Gateway已关闭")

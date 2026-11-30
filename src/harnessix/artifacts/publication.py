@@ -43,7 +43,17 @@ class ArtifactPublicationGuard:
         protection: PublicOutputProtection | None,
         binding: SessionPublicationBinding | None = None,
     ) -> None:
-        """给出`binding`时必须同时给出`protection`，否则按`publication_scope_unavailable`失败。"""
+        """给出`binding`时必须同时给出`protection`，否则按`publication_scope_unavailable`失败。
+
+        启用保护时为本实例生成新的发布Epoch（随机UUID），因此只靠Epoch证明的行换一个实例就读不出。
+
+        Args:
+            protection: 公开输出保护；None表示不检查正文。
+            binding: Session的来源认证Binding；None表示不签发持久Seal。
+
+        Raises:
+            KernelError: `publication_scope_unavailable`，给出`binding`却没有`protection`。
+        """
         if binding is not None and protection is None:
             raise KernelError("publication_scope_unavailable", "Artifact认证发布缺少保护作用域")
         self.protection = protection
@@ -63,6 +73,14 @@ class ArtifactPublicationGuard:
         Scope没有被更换。
 
         写入前与每次读取都调用：保护材料变化后，当初可以公开的旧正文可能不再可读。
+
+        Args:
+            body: 待检查的正文字节；空正文用于只确认保护仍然有效（批量核对开始时）。
+            purpose: 正文用途，决定扫描方式；缺省`tool_result`。
+
+        Raises:
+            KernelError: 保护层拒绝正文时的错误码（例如发现Secret、超出资源上限或期限），或
+                Session的保护Scope已被更换或关闭。
         """
         if self.binding is not None:
             assert self.protection is not None
@@ -87,6 +105,12 @@ class ArtifactPublicationGuard:
 
         带`binding`时验证行内Seal与当前行逐字段相符（已过期的行没有正文，直接通过）；否则在启用
         保护时要求行的Epoch与策略等于本实例的。未启用保护时任何行都通过。
+
+        Args:
+            row: 存档行（`ARTIFACT_READ_SELECT`的列）。
+
+        Raises:
+            KernelError: `artifact_publication_unproven`，证明缺失、Seal不符或行超限。
         """
         if self.binding is not None:
             if row["state"] == "expired":
@@ -105,7 +129,18 @@ class ArtifactPublicationGuard:
             raise KernelError("artifact_publication_unproven", "Artifact缺少当前运行保护证明")
 
     def issue_proof(self, row: aiosqlite.Row) -> bytes | None:
-        """仅对已完成持久前保护的原行签发；调用者在同一事务内写回。"""
+        """对刚插入、已通过正文保护检查的原行签发Seal；调用者在同一事务内写回`publication_seal`列。
+
+        Args:
+            row: 刚插入的原行（全部列）。
+
+        Returns:
+            Seal字节；没有`binding`时为None（不签发）。
+
+        Raises:
+            KernelError: `artifact_publication_unproven`，原行超限或状态不是`published`。
+            ValueError: 行内的身份列不是规范UUID文本。
+        """
         if self.binding is None:
             return None
         assert self.protection is not None
@@ -115,7 +150,23 @@ class ArtifactPublicationGuard:
 def artifact_claims(
     row: aiosqlite.Row, binding: SessionPublicationBinding
 ) -> ArtifactPublicationSeal:
-    """从有界原行构造待签/待验声明；不得规范化旧Manifest后再签。"""
+    """从有界原行构造待签/待验声明；不得规范化旧Manifest后再签。
+
+    要求：正文是不超过1 MiB的字节串；Manifest是字符数与UTF-8字节数都不超过8192的字符串；
+    `size_bytes`等于正文长度；状态为`published`；身份列是规范UUID文本。Manifest与正文只以
+    SHA-256进入声明。
+
+    Args:
+        row: 存档行。
+        binding: Session的来源认证Binding，提供Store与密钥身份。
+
+    Returns:
+        绑定行身份、归属、用途、发布Epoch与策略、Manifest与正文摘要、大小与时间的声明。
+
+    Raises:
+        KernelError: `artifact_publication_unproven`，行超限或状态不符。
+        ValueError: 身份列不是规范UUID文本。
+    """
     body, manifest = row["body"], row["manifest_json"]
     if (
         type(body) is not bytes
@@ -130,6 +181,17 @@ def artifact_claims(
         raise KernelError("artifact_publication_unproven", "Artifact原行超限或状态不匹配")
 
     def identity(name: str) -> UUID:
+        """读出一个身份列并要求它是规范的UUID文本（小写、带连字符）。
+
+        Args:
+            name: 列名。
+
+        Returns:
+            解析出的UUID。
+
+        Raises:
+            ValueError: 列值不是字符串或不是规范形式。
+        """
         raw = row[name]
         value = UUID(raw)
         if type(raw) is not str or str(value) != raw:

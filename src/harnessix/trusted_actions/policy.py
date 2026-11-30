@@ -1,4 +1,8 @@
-"""统一可信Action路由：评估统一Action的资源、风险与审批要求。"""
+"""Trusted Action的默认风险策略：按宿主绑定、规范资源、Sandbox与Secret绑定判定拒绝、审批或放行。
+
+策略只在规划时运行一次，结论冻结进Execution Plan；之后的审批与执行都只读这份结论，
+策略版本升级不会改写已记录的计划。
+"""
 
 from __future__ import annotations
 
@@ -18,9 +22,13 @@ from harnessix.trusted_actions.contracts import (
 # 本机沙箱内的命令自动执行，越出沙箱才询问（ADR 0113第2.1节）。
 # Agent内核要求写调用成功前必有已批准的审批项，所以这类命令仍走审批，但以专门的策略ID标记，
 # 由宿主以系统身份立即批准；其余写调用的人工审批不变。
+# 本机沙箱的后端：macOS的Seatbelt与Linux的Bubblewrap。
 _NATIVE_SANDBOX_BACKENDS = frozenset({"seatbelt", "bubblewrap"})
+# 沙箱内命令允许声明的资源种类；声明了`secret`或`git_ref`资源的命令不走自动批准。
 _SANDBOXED_COMMAND_RESOURCES = frozenset({"process", "workspace", "external", "network"})
+# 产品命令Profile执行器的`executor_id`前缀；只有这类执行器可能被标记为沙箱内命令。
 _COMMAND_EXECUTOR_PREFIX = "product.command-profile."
+# 沙箱内命令的策略ID；`product_config/sandbox_approval.py`据此识别可由宿主以系统身份批准的审批。
 SANDBOXED_COMMAND_POLICY_ID = "default.approve-sandboxed-command"
 
 
@@ -29,6 +37,11 @@ class DefaultCodingRiskPolicy:
 
     v2只新增“本机沙箱内的命令可由宿主自动批准”一条标记规则，其余判定与v1相同；
     已记录的v1计划保持原决策。
+
+    无状态，可在多个Router之间共享；`TrustedActionRouter`未指定策略时创建一个实例。
+
+    Attributes:
+        version: 策略版本，写入`ExecutionPolicyBinding.version`与每条审计事件的`policy_version`。
     """
 
     version = "trusted-coding-action/v2"
@@ -89,7 +102,16 @@ class DefaultCodingRiskPolicy:
         policy_id: str,
         reason_code: str,
     ) -> ExecutionPolicyBinding:
-        """构造冻结进Execution Plan的策略绑定，版本取本策略的`version`。"""
+        """构造冻结进Execution Plan的策略绑定，版本取本策略的`version`。
+
+        Args:
+            decision: 拒绝、需要审批或放行。
+            policy_id: 命中规则的策略ID，例如`default.deny-critical`。
+            reason_code: 命中规则的原因码；决定为拒绝时它成为Route首条事件的错误码。
+
+        Returns:
+            策略绑定。
+        """
         return ExecutionPolicyBinding(
             version=self.version,
             decision=decision,
@@ -100,6 +122,7 @@ class DefaultCodingRiskPolicy:
 
 # 有副作用的资源种类与访问方式：只读Tool声明其中任何一项即拒绝，有副作用的Tool一项都不声明也拒绝。
 _EFFECT_RESOURCE_KINDS = frozenset({"process", "network", "secret"})
+# 有副作用的访问方式；任一资源的访问方式在其中，即视为声明了有副作用的资源。
 _EFFECT_RESOURCE_ACCESSES = frozenset({"write", "execute", "connect", "use", "update"})
 
 
@@ -117,6 +140,17 @@ def _denial_reason(
        都没声明：`default.deny-resource-missing`。
     3. 声明了network资源与Sandbox是否放开网络不一致：`default.deny-network-mismatch`；声明了secret
        资源与是否注入Secret不一致：`default.deny-secret-mismatch`。
+
+    第3条只比较“是否存在”，不核对每个网络目标或Secret名称与资源摘要一一对应。
+
+    Args:
+        binding: Tool绑定，提供效果类别与风险等级。
+        resources: 规范资源。
+        sandbox: Sandbox绑定；`network`为`none`表示不放开网络。
+        secrets: 注入的Secret版本；空表示不注入。
+
+    Returns:
+        第一条命中规则的(策略ID, 原因码)；都不命中时为None。
     """
     kinds = {item.kind for item in resources}
     accesses = {item.access for item in resources}
@@ -146,6 +180,14 @@ def _requires_human_approval(
 
     命中任一条件即需要审批：Tool有副作用；风险等级为`MEDIUM`或`HIGH`；Sandbox放开了网络；
     注入了Secret；Tool靠外部对账（`external_reconcile`）恢复。
+
+    Args:
+        binding: Tool绑定。
+        sandbox: Sandbox绑定。
+        secrets: 注入的Secret版本。
+
+    Returns:
+        需要人工审批时为True；为False时调用是低风险只读调用，策略放行。
     """
     return bool(
         binding.effect_class is not EffectClass.READ_ONLY
@@ -162,7 +204,21 @@ def _is_sandboxed_command(
     sandbox: SandboxBindingV2,
     secrets: Sequence[SecretVersionBinding],
 ) -> bool:
-    """命令执行器在已证明的本机沙箱内运行，且只声明沙箱边界内的资源、不注入Secret。"""
+    """判断调用是否是本机沙箱内的命令（`evaluate`的规则4）。
+
+    全部条件成立才是：Sandbox级别为`host_sandboxed`且后端是Seatbelt或Bubblewrap；执行器是产品
+    命令Profile执行器；不注入Secret；资源种类都在`_SANDBOXED_COMMAND_RESOURCES`内；network资源
+    的访问方式只能是`connect`。
+
+    Args:
+        binding: Tool绑定，提供`executor_id`。
+        resources: 规范资源。
+        sandbox: Sandbox绑定，提供级别与后端。
+        secrets: 注入的Secret版本。
+
+    Returns:
+        全部条件成立时为True。
+    """
 
     return (
         sandbox.level == "host_sandboxed"

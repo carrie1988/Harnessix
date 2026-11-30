@@ -1,4 +1,10 @@
-"""目录合同漂移时只观察旧custom终态效果；不复用旧权限公开正文或启动执行。"""
+"""Tool目录合同变化后，为旧custom来源调用补出已确定终态的结果投影；不执行、不复用旧审批。
+
+收尾核对（`agent_gateway_support.recover_action`）发现调用携带的Tool版本或指纹已与当前目录
+不同（`trusted_tool_contract_changed`）时调用本模块。只有旧Route已是`succeeded`或`failed`、
+属于custom失败族、调用与审批都对得上冻结计划时，才生成一个不含输出正文的结果；其余情况返回
+None，由调用方原样抛出原错误。
+"""
 
 from __future__ import annotations
 
@@ -47,7 +53,31 @@ def project_legacy_terminal(
     approval: TrustedActionApprovalRequestContent | None,
     cancel: CancelToken,
 ) -> ToolResultContent | None:
-    """只承认同来源、同原调用和有效原审批的确定终态；未执行/未知状态不走兼容路径。"""
+    """只承认同来源、同原调用和有效原审批的确定终态；未执行/未知状态不走兼容路径。
+
+    流程：
+    1. 当前目录里没有该Tool名时返回None；
+    2. 由Thread、Turn与调用导出计划ID，读出Route；
+    3. Route不是custom来源的`succeeded`/`failed`、或调用与冻结计划不符时返回None；
+    4. 调用需要审批却没有审批内容，或审批内容与旧计划不符时返回None；
+    5. 最后一条审计事件的目标状态与Route状态不同时返回None；
+    6. 以终态与最后事件的错误码构造不带输出的结论，归一公开失败码，生成Tool Result。
+
+    Args:
+        state: 网关的当前目录与只读Router。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+        approval: 该调用的审批请求内容；None表示Session里没有审批项。
+        cancel: 本轮的取消令牌，开始与结束时各检查一次。
+
+    Returns:
+        确定终态的Tool Result（不含输出正文，`origin`为`execution`）；不满足条件时为None。
+
+    Raises:
+        KernelError: `action_route_not_found`计划不存在，或读取审计库失败。
+        TurnCancelled: `cancel`已请求取消。
+    """
 
     cancel.checkpoint()
     current = state.bindings.get(call.tool)
@@ -62,6 +92,7 @@ def project_legacy_terminal(
         return None
     if not _legacy_approval_matches(plan, thread, turn, call, approval):
         return None
+    # 审计链尾必须就是当前终态；错误码取自这条事件，不取自任何正文。
     event = state.router.events(plan_id)[-1]
     if event.to_state != route.state:
         return None
@@ -82,6 +113,14 @@ def _is_same_custom_terminal(
 
     “仍是那一次调用”指：当前目录与冻结绑定同来源；调用的Tool身份、效果类别与参数都与冻结计划
     相同；调用的审批要求等于由冻结绑定推出的值。
+
+    Args:
+        route: 旧Route投影。
+        current: 当前目录里同名Tool的绑定。
+        call: 模型的Tool Call。
+
+    Returns:
+        全部条件成立时为True。
     """
     plan = route.plan
     frozen = plan.binding
@@ -108,7 +147,19 @@ def _legacy_approval_matches(
     call: ToolCallContent,
     approval: TrustedActionApprovalRequestContent | None,
 ) -> bool:
-    """有审批内容时，它必须与调用匹配并绑定这份旧计划的指纹与策略；没有审批内容视为相符。"""
+    """有审批内容时，它必须与调用匹配并绑定这份旧计划的指纹与策略；没有审批内容视为相符。
+
+    Args:
+        plan: 旧Route计划。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+        approval: 审批请求内容；None表示没有审批项。
+
+    Returns:
+        `approval`为None，或它与调用匹配且计划ID、计划指纹、Execution指纹、策略ID与策略版本
+        都等于旧计划的值时为True；否则为False。
+    """
     if approval is not None and (
         not approval_matches(thread, turn, call, approval)
         or approval.plan_id != plan.execution.plan_id

@@ -26,7 +26,15 @@ class ArtifactAccessScope(Protocol):
     """
 
     async def artifact_workspace_scope(self, workspace: str, cancel: CancelToken) -> str:
-        """确认`workspace`就是已绑定且仍可访问的工作区，返回其`scope`；不符时以`KernelError`失败。"""
+        """确认`workspace`就是已绑定且仍可访问的工作区，返回其`scope`；不符时以`KernelError`失败。
+
+        Args:
+            workspace: Thread记录的Workspace标识。
+            cancel: 本轮的取消令牌。
+
+        Returns:
+            当前读取能力的Scope，64位小写十六进制摘要；发布与读取都以它限定Artifact归属。
+        """
         ...
 
 
@@ -80,6 +88,17 @@ class ArtifactPublisher(ArtifactReferenceVerifier, Protocol):
         """在一个事务里存档`output`的完整记录并追加带引用的Tool Result，返回追加后的Thread。
 
         存档放不下时结果照常提交并说明省略原因；`expected_sequence`与Thread当前序号不符时失败。
+
+        Args:
+            thread_id: 调用所属的Thread。
+            turn_id: 调用所属的Turn。
+            call: 产生输出的只读工具调用。
+            output: Scoped Tool的捕获结果；它的`publisher`必须是本发布器。
+            expected_sequence: 调用方读到的Thread序号。
+            max_output_chars: 带引用的结果JSON允许的最大Unicode字符数。
+
+        Returns:
+            追加结果之后的Thread。
 
         Raises:
             KernelError: 发布失败；错误码由实现给出。

@@ -1,4 +1,8 @@
-"""Agent 首次 Route 前的可信异步准备；复用原规范化、查询、策略和真实捕获。"""
+"""Agent调用首次建立Route之前的可信异步准备，之后复用同步规划的规范化、查询、策略与快照捕获。
+
+只有注册了`agent_prepare`的Tool走准备流程；准备器只能给出资源、Workspace请求与预期快照，
+策略判定、快照捕获与持久化仍由`planning._plan_normalized_action`完成。
+"""
 
 from __future__ import annotations
 
@@ -50,9 +54,18 @@ class _PreparationCheckpoint:
     实例把自己最后一次抛出的异常记在`raised_error`里。准备器把这个异常原样传出时，
     `_run_preparer`原样重新抛出它，而不是归一成`stage="preparation"`的固定错误：取消与宿主期限
     异常因此保留原身份。
+
+    Attributes:
+        raised_error: 本检查点最后一次抛出的异常；还没有抛出过时为None。
     """
 
     def __init__(self, context: ActionPlanningContext, cancel: CancelToken) -> None:
+        """保存宿主上下文与本轮取消令牌。
+
+        Args:
+            context: 规划上下文；其`checkpoint`为None时只检查取消。
+            cancel: 本轮的取消令牌。
+        """
         self._context = context
         self._cancel = cancel
         self.raised_error: BaseException | None = None
@@ -82,6 +95,26 @@ async def plan_agent_action(
     有准备器时的顺序：核对调用确由这次Agent调用导出；已有Route则直接返回，不再准备；否则在Router
     的执行期限内运行准备器，重建并校验其结果，再以该结果规划。规划后还要核对落库的计划确实绑定
     这次准备的资源与快照：并发的另一个持有者可能先落了库，旧Route不能被新观察悄悄替换。
+
+    流程（有准备器时）：
+    1. 运行检查点；要求调用就是这次Agent调用导出的那一份；规范化调用；
+    2. 已有Route：补写Execution Plan并返回，不运行准备器；
+    3. 非幂等写或破坏性Tool没有幂等键时拒绝（在准备之前，避免先做观察再被拒绝）；
+    4. 在Router执行期限内运行准备器，重建并校验其结果；
+    5. 以准备结果规划；再核对落库的计划绑定的正是这次准备的资源与快照。
+    每一步之间运行检查点；检查点抛出的取消与期限异常保留原身份向上传播。
+
+    Args:
+        router: Router，提供注册表、Store、策略与执行期限。
+        invocation: 由`build_agent_action_invocation`导出的调用请求。
+        context: 规划上下文；其`checkpoint`已接上本轮的取消。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+        cancel: 本轮的取消令牌。
+
+    Returns:
+        新建或已存在的Route投影。
 
     Raises:
         KernelError: `trusted_action_plan_mismatch`调用不是由这次Agent调用导出；
@@ -143,6 +176,15 @@ def _require_agent_derived_invocation(
 ) -> None:
     """要求调用就是由这次Agent调用经`build_agent_action_invocation`导出的那一份。
 
+    防止调用方绕过Agent身份导出、自选计划ID或幂等键后进入准备流程。
+
+    Args:
+        invocation: 待核对的调用请求。
+        binding: 该Tool的绑定。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+
     Raises:
         KernelError: `trusted_action_plan_mismatch`，调用与导出结果不同。
     """
@@ -174,10 +216,26 @@ async def _run_preparer(
     返回值尚未经`snapshot_prepared_resolution`重建与校验。准备器收到的调用、参数、Thread、Turn
     与Tool Call都是深拷贝，规划上下文的`checkpoint`换成`check`。
 
+    Args:
+        router: Router，提供执行期限`_execute_timeout_seconds`（秒）。
+        preparer: 注册的可信准备器。
+        checked: 参数已规范化的调用。
+        arguments: 解码后的参数对象。
+        context: 规划上下文。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+        cancel: 本轮的取消令牌；准备器在`cancel.run(preserve_failure=True)`下运行。
+        check: 本次准备的检查点，记录自己抛出的异常。
+
+    Returns:
+        准备器返回的原始对象，尚未重建与校验。
+
     Raises:
         TurnCancelled: 本轮被取消。
         BaseException: 检查点自己抛出的异常原样传出。
-        KernelError: 准备器的其余异常按固定码表归一（`stage="preparation"`）。
+        KernelError: 准备器的其余异常（含超过执行期限的`TimeoutError`）按固定码表归一
+            （`stage="preparation"`），未登记的为`action_plan_failed`。
     """
     try:
         # 使用原 Router 操作上限兜住等待；具体宿主仍消费其原更短绝对期限。

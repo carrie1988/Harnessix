@@ -82,6 +82,14 @@ _HISTORY_ARTIFACT_PURPOSES: frozenset[str] = frozenset(
 
 
 def _reject_constant(value: str) -> None:
+    """作为`json.loads`的`parse_constant`钩子，拒绝`NaN`、`Infinity`与`-Infinity`。
+
+    Args:
+        value: 解析器遇到的常量文本。
+
+    Raises:
+        ValueError: 总是抛出；调用方把它归为`artifact_invalid`。
+    """
     raise ValueError("JSON 不允许非有限数字")
 
 
@@ -90,6 +98,10 @@ def records(body: bytes) -> list[str]:
 
     要求：UTF-8；非空时以换行结束；记录数不超过`MAX_ARTIFACT_RECORDS`；每条记录连同换行不超过
     `MAX_PAGE_BYTES`，保证任何一条都放得进一页；每条都是合法JSON且不含NaN或Infinity。
+
+    Args:
+        body: 正文字节；类型必须恰好是`bytes`，长度不超过`MAX_ARTIFACT_BYTES`（1 MiB）。
+            空正文合法，得到空列表。
 
     Returns:
         各条记录，不含行尾换行。
@@ -121,7 +133,21 @@ def _validate_process_output_body(
     ref: ArtifactRef,
     body: bytes,
 ) -> None:
-    """核对Process归档正文与Session中已提交的公共流摘要。"""
+    """核对历史Process归档正文与Session中已提交的公共流摘要（只读兼容旧`process_output`）。
+
+    要求：正文能解析为Process输出文档；同一Turn里有这次调用已完成、带Process效果的结果；结果
+    输出里stdout与stderr的公共摘要（捕获字节数、观察字节数、观察摘要、是否截断、是否EOF）等于
+    文档摘要；文档的完整性等于Manifest的`complete`。
+
+    Args:
+        row: 存档行，提供`turn_id`与`call_id`。
+        thread: 同一读事务内取得的Thread快照。
+        ref: 已核对的Manifest。
+        body: 已核对摘要的正文字节。
+
+    Raises:
+        KernelError: `artifact_corrupt`，任一项不符。
+    """
 
     try:
         document = parse_process_output_document(body)
@@ -161,6 +187,11 @@ def _require_archivable_result(
     `result`必须属于`call`这次调用，`call`是只读调用，`output.workspace_scope`是 64 位小写十六进制的
     SHA-256摘要，`output.complete`的类型恰好是`bool`。
 
+    Args:
+        call: 产生输出的工具调用。
+        output: Scoped Tool的捕获结果。
+        result: 经JSON往返重新校验的结果。
+
     Raises:
         KernelError: `artifact_invalid`。
     """
@@ -178,6 +209,11 @@ def _require_archivable_result(
 def _require_matching_approval(thread: Thread, turn: Turn, call: ToolCallContent) -> None:
     """要求`call`的审批Item已完成且结论为批准，并且批准记录的请求指纹等于这次请求的指纹。
 
+    Args:
+        thread: 发布事务内的Thread快照。
+        turn: 调用所在的Turn。
+        call: 需要审批的工具调用。
+
     Raises:
         KernelError: `approval_mismatch`。
     """
@@ -194,7 +230,16 @@ def _require_matching_approval(thread: Thread, turn: Turn, call: ToolCallContent
 
 
 def _is_row_published_by(row: aiosqlite.Row, call_id: UUID, purpose: str) -> bool:
-    """判断存档行是否由`call_id`这次调用以`purpose`用途发布：两列都相同才返回True。"""
+    """判断存档行是否由`call_id`这次调用以`purpose`用途发布。
+
+    Args:
+        row: 存档行。
+        call_id: 引用声明的调用。
+        purpose: 引用声明的用途。
+
+    Returns:
+        行的`call_id`与`purpose`两列都相同时为True。
+    """
     stored_call_id: str = row["call_id"]
     if stored_call_id != str(call_id):
         return False
@@ -203,7 +248,15 @@ def _is_row_published_by(row: aiosqlite.Row, call_id: UUID, purpose: str) -> boo
 
 
 def _iter_completed_results(thread: Thread, call_id: UUID) -> Iterator[ToolResultContent]:
-    """按Thread历史顺序逐个给出`call_id`这次调用状态为已完成的Tool Result。"""
+    """按Thread历史顺序逐个给出`call_id`这次调用状态为已完成的Tool Result。
+
+    Args:
+        thread: Thread快照。
+        call_id: 调用ID。
+
+    Returns:
+        惰性迭代器；没有匹配的结果时立即耗尽。
+    """
     return (
         item.content
         for turn in thread.turns
@@ -218,6 +271,14 @@ def _parse_committed_page(
     calls: list[ToolCallContent], results: list[ToolResultContent], ref: ArtifactRef
 ) -> tuple[ReadArtifactInput, ArtifactPage]:
     """解析唯一一次`read_artifact`调用的参数与该调用已提交的分页结果，并确认被读的Artifact就是`ref`。
+
+    Args:
+        calls: Thread里`call_id`对应的全部工具调用。
+        results: 该调用已完成的全部结果。
+        ref: 引用声明的Artifact。
+
+    Returns:
+        (分页调用的参数, 已提交的分页结果)。
 
     Raises:
         ValueError: 调用或结果不是恰好一个、调用的工具不是`read_artifact`、读的是另一个Artifact、
@@ -237,6 +298,16 @@ def _encode_canonical_json(value: object) -> str:
 
     比较文本而不是比较Python值：JSON类型必须一致，而Python里`True == 1`成立，按值比较会把布尔值
     与整数误判为相同，不能证明存档覆盖了被省略的字段。
+
+    Args:
+        value: 只含JSON可表示类型的值。
+
+    Returns:
+        规范JSON文本（不转义非ASCII）。
+
+    Raises:
+        ValueError: 值含NaN或Infinity。
+        TypeError: 值含不能编码为JSON的对象。
     """
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
@@ -312,7 +383,11 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         return self._policy
 
     def contract(self) -> dict[str, object]:
-        """返回本存储的能力合同（版本、配额、分页上限、引用与分页的Schema），供工具目录引用。"""
+        """返回本存储的能力合同（版本、配额、分页上限、引用与分页的Schema），供工具目录引用。
+
+        Returns:
+            `artifact_store_contract(self.policy)`的结果；同一策略总是得到同一份合同。
+        """
         return artifact_store_contract(self.policy)
 
     async def publish(
@@ -348,7 +423,8 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             call: 产生这份输出的只读工具调用。
             output: 结果与完整记录流；它的`publisher`必须是本Store。
             expected_sequence: 调用方读到的Thread序号。
-            max_output_chars: 带引用的结果JSON允许的最大字符数。
+            max_output_chars: 带引用的结果JSON允许的最大Unicode字符数；三种结果（带引用、两种
+                不带存档的原因）都在事务前按它核对。
 
         Returns:
             追加结果之后的Thread。
@@ -368,6 +444,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         lines = records(output.body)
         result = ToolResultContent.model_validate_json(output.result.model_dump_json())
         _require_archivable_result(call, output, result)
+        # 发布时刻：既是行的`created_at`，也是过期时间的起点。
         now = utc_now()
         ref = ArtifactRef(
             artifact_id=new_id(),
@@ -380,6 +457,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         batch, omitted = result_batches(
             self.session._freeze_batch, turn_id, result, ref, max_output_chars
         )
+        # 写事务：序号CAS、调用与批准核对、配额与插入、追加结果在同一事务内完成。
         async with self.session._connection() as database:
             await database.execute("BEGIN IMMEDIATE")
             thread = await self.session._snapshot(database, thread_id)
@@ -415,7 +493,28 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         workspace_scope: str,
         expected_sequence: int,
     ) -> ArtifactRef:
-        """查询优先发布审批Review；孤儿正文不可读，重放必须复用同一收据。"""
+        """查询优先发布审批Review；孤儿正文不可读，重放必须复用同一收据。
+
+        先校验正文是有界JSONL，再交给`action_review_store.publish_action_review`在一个写事务内
+        发布（配额检查用本Store的`_check_quota`）。本方法不追加Session事件：引用这份Review的审批
+        请求由调用方随后提交，在那之前正文读不出来。
+
+        Args:
+            thread_id: 调用所属的Thread。
+            turn_id: 调用所属的Turn。
+            call: 需要审批的写调用。
+            body: Review正文（有界JSONL）。
+            artifact_id: 调用方给定的稳定Artifact ID；重试必须用同一个值。
+            workspace_scope: 受信Workspace能力给出的Scope（64位小写十六进制摘要）。
+            expected_sequence: 调用方读到的Thread序号。
+
+        Returns:
+            新发布或已存在的Review收据（`complete`恒为True）。
+
+        Raises:
+            KernelError: `artifact_invalid`正文不是有界JSONL；其余见
+                `action_review_store.publish_action_review`。
+        """
 
         from harnessix.artifacts.action_review_store import publish_action_review
 
@@ -450,6 +549,22 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         """在发布事务内插入存档；存不下（ADR 0163）或检查做不完（ADR 0174）时返回不保存的原因。
 
         正文在插入前检查，检查做不完时什么都没写入，已单独通过检查的预览照常提交。
+
+        Args:
+            database: 发布事务的连接（已`BEGIN IMMEDIATE`）。
+            ref: 本次的Manifest。
+            output: Scoped Tool的捕获结果，提供正文与Workspace Scope。
+            call: 产生输出的调用。
+            thread_id: 调用所属的Thread。
+            turn_id: 调用所属的Turn。
+            created_at: 发布时刻，写入行的`created_at`。
+
+        Returns:
+            已插入时为None；配额不足时为`storage_full`；保护检查超出资源上限或期限时为
+            `protection_limit`。
+
+        Raises:
+            KernelError: 保护检查的其他拒绝（例如发现Secret泄漏），以及插入失败。
         """
         if not await self._has_room(database, thread_id, turn_id, ref.size_bytes):
             return ARTIFACT_STORAGE_FULL
@@ -476,7 +591,17 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
     async def _check_quota(
         self, database: aiosqlite.Connection, thread_id: UUID, turn_id: UUID, size: int
     ) -> None:
-        """配额不足时按`artifact_quota_exceeded`失败；Action Artifact的发布事务用它做配额检查。"""
+        """配额不足时按`artifact_quota_exceeded`失败；Action Artifact的发布事务用它做配额检查。
+
+        Args:
+            database: 发布事务的连接。
+            thread_id: 调用所属的Thread。
+            turn_id: 调用所属的Turn。
+            size: 待插入正文的字节数。
+
+        Raises:
+            KernelError: `artifact_quota_exceeded`，四项配额中任一项不足。
+        """
         if not await self._has_room(database, thread_id, turn_id, size):
             raise KernelError("artifact_quota_exceeded", "Artifact 配额不足，未发布正文或结果")
 
@@ -486,6 +611,20 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         """在发布事务内判断再存`size`字节是否仍在四项配额之内。
 
         全库两项只计仍有正文的行；单Turn两项按该Turn的全部行累计，已回收的也算。
+        统计与随后的插入在同一个`BEGIN IMMEDIATE`写事务里，并发发布不能基于旧总量同时通过。
+
+        判定（任一成立即没有空间）：已有正文件数 ≥ `max_manifests`；已有正文字节数 + `size` >
+        `max_live_bytes`；该Turn累计字节数 + `size` > `max_turn_bytes`；该Turn累计件数 ≥
+        `max_turn_count`。
+
+        Args:
+            database: 发布事务的连接。
+            thread_id: 调用所属的Thread。
+            turn_id: 调用所属的Turn。
+            size: 待插入正文的字节数。
+
+        Returns:
+            四项配额都还容得下时为True。
         """
         # 全局件数只计仍有正文的Manifest：回收后的Tombstone不再占名额（ADR 0164）。
         cursor = await database.execute(
@@ -510,6 +649,18 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
 
         要求：状态为published且未过期（否则`artifact_expired`）；正文长度、SHA-256与记录数等于
         Manifest；Process与Action输出的正文摘要等于Session里已提交的结果（否则`artifact_corrupt`）。
+
+        Args:
+            row: 存档行。
+            thread: 同一读事务内取得的Thread快照。
+            ref: 已证明被Session引用的Manifest。
+
+        Returns:
+            正文的各条记录，不含行尾换行。
+
+        Raises:
+            KernelError: `artifact_expired`行已回收或已到过期时间；`artifact_corrupt`正文缺失、
+                长度、摘要、记录数或用途特有的校验不符。
         """
         body = row["body"]
         if (
@@ -536,7 +687,19 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
 
     @staticmethod
     def _reference(row: aiosqlite.Row, thread: Thread) -> ArtifactRef:
-        """解析行内Manifest并证明它被Session里已提交的内容引用（见`validate_artifact_reference`）。"""
+        """解析行内Manifest并证明它被Session里已提交的内容引用（见`validate_artifact_reference`）。
+
+        Args:
+            row: 存档行。
+            thread: 同一事务内取得的Thread快照。
+
+        Returns:
+            行内的Manifest。
+
+        Raises:
+            KernelError: `artifact_unreferenced`尚未被Session引用；`artifact_corrupt`Manifest与行
+                或引用不一致。
+        """
         from harnessix.artifacts.reference import validate_artifact_reference
 
         return validate_artifact_reference(row, thread)
@@ -563,13 +726,19 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             artifact_id: 要读取的Artifact。
             offset: 起始记录序号（0起）；等于记录总数时返回空页。
             limit: 最多返回的记录数，1到200；一页另受`MAX_PAGE_BYTES`限制。
-            read_only: 为真时改用只读连接。
+            read_only: 为真时改用只读连接（URI `mode=ro`，不创建缺失的主数据库）；为假时用
+                原默认连接。
+
+        Returns:
+            一页完整记录：从`offset`起，记录数不超过`limit`、UTF-8字节数不超过`MAX_PAGE_BYTES`；
+            `next_offset`是下一页起点，读到最后一条时为None。
 
         Raises:
             KernelError: `artifact_invalid_cursor`、`artifact_not_found`（不存在、不属于该作用域，
                 或尚未被Session引用）、`artifact_expired`、`artifact_corrupt`、
                 `artifact_publication_unproven`，以及保护检查拒绝正文时的错误码。
         """
+        # 游标的类型与范围先于任何读库检查；布尔值不能冒充整数。
         if (
             type(offset) is not int
             or type(limit) is not int
@@ -578,8 +747,11 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         ):
             raise KernelError("artifact_invalid_cursor", "Artifact 分页参数不合法")
         connection = self.session._connection
+        # 一个读事务内同时取得存档行与Thread快照，归属与引用核对不跨快照。
         async with connection(read_only=True) if read_only else connection() as database:
             await database.execute("BEGIN")
+            # 按ID、Thread与Scope三者同时查询：其他Thread或Scope的行与不存在的行一样，
+            # 都报`artifact_not_found`，不泄露归属差异。
             cursor = await database.execute(
                 ARTIFACT_READ_SELECT + " WHERE artifact_id = ? "
                 "AND thread_id = ? AND workspace_scope = ?",
@@ -594,6 +766,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             ref = self._prove_reference(row, thread)
             lines = self._body(row, thread, ref)
             await self._publication.check_body(row["body"], purpose=row["purpose"])
+        # 分页在事务外进行：只按完整记录切页，不截断记录、Unicode字符或JSON结构。
         if offset > len(lines):
             raise KernelError("artifact_invalid_cursor", "Artifact 偏移超过记录范围")
         text, end = paginate_artifact_lines(lines, offset, limit)
@@ -629,6 +802,15 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         2. 存档行带有匹配的证明，行内Manifest被Session引用，且与`reference`逐字段相同。
         3. 正文可读且与Manifest一致，并且此刻仍通过公开输出保护。
         4. 按用途补充证明（见`_verify_purpose_proofs`）。
+
+        Args:
+            thread_id: 拥有该Artifact的Thread；Fork继承的历史传原Owner Thread。
+            call_id: 引用所在的Tool Call。
+            reference: 模型历史里记录的Artifact引用。
+            workspace_scope: 当前Workspace能力给出的Scope。
+            purpose: 引用声明的用途，取值见`HistoryArtifactPurpose`。
+            omitted_field: 模型视图省略、需要完整正文覆盖证明的字段；None表示不需要。
+            read_only: 为真时改用只读连接；为假时用原默认连接。
 
         Raises:
             KernelError: `artifact_invalid`（用途不在合同内）、`artifact_not_found`、
@@ -667,6 +849,13 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
 
         尚未被Session引用的存档行按`artifact_not_found`报告，调用方看到的与行不存在时相同。
 
+        Args:
+            row: 存档行。
+            thread: 同一读事务内取得的Thread快照。
+
+        Returns:
+            已证明被Session引用的Manifest。
+
         Raises:
             KernelError: `artifact_publication_unproven`、`artifact_not_found`（未被引用），以及
                 Manifest校验的其他错误码。
@@ -693,6 +882,14 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         """按引用的用途补充证明：`artifact_page`引用核对分页结果；给出`omitted_field`时核对完整正文
         覆盖了被省略的字段。
 
+        Args:
+            thread: 读事务内的Thread快照。
+            call_id: 引用所在的Tool Call。
+            purpose: 引用声明的用途。
+            stored: 库中的Manifest。
+            lines: 已核对的正文记录。
+            omitted_field: 需要覆盖证明的字段；None表示不需要。
+
         Raises:
             KernelError: `artifact_corrupt`。
         """
@@ -711,6 +908,15 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         从完整正文重新裁切出的那一页。
 
         重新裁切与`read`分页调用同一个`paginate_artifact_lines`，两处得到的页边界因此相同。
+
+        Args:
+            thread: 读事务内的Thread快照。
+            call_id: `read_artifact`调用的ID。
+            ref: 被读Artifact的Manifest。
+            lines: 完整正文的记录。
+
+        Raises:
+            KernelError: `artifact_corrupt`，调用或结果缺失、读的是另一个Artifact、或分页不一致。
         """
         calls = [
             item.content
@@ -740,6 +946,15 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         """核对结果里保留的预览是完整正文记录的前缀，或`preview`整体等于正文唯一的一条记录。
 
         只有这样，模型视图里省略该字段才没有丢失存档之外的信息。比较用规范JSON文本。
+
+        Args:
+            thread: 读事务内的Thread快照。
+            call_id: 发布这份`tool_result`存档的调用。
+            lines: 完整正文的记录。
+            field: 被省略的字段：`preview`整体，或预览里的`matches`、`paths`列表。
+
+        Raises:
+            KernelError: `artifact_corrupt`，预览没有被正文覆盖。
         """
         result = next(_iter_completed_results(thread, call_id))
         assert isinstance(result.output, dict)
@@ -758,6 +973,9 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         Args:
             limit: 本批最多扫描的行数，1到1000。
             after: 上一批返回的`next_after`；`None`从头扫描。
+
+        Returns:
+            本批的扫描、回收与保护计数，以及下一批的游标。
 
         Raises:
             KernelError: `artifact_invalid_cursor`（`limit`不合法）。

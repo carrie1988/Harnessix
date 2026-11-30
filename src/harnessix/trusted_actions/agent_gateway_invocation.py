@@ -42,6 +42,9 @@ class AgentActionPreparer(Protocol):
             turn: 调用所在轮次。
             call: 模型发出的Tool Call。
             cancel: 本轮的取消令牌。
+
+        Returns:
+            资源解析结果；可带`expected_workspace`，规划重新捕获的快照必须与它相同。
         """
         ...
 
@@ -65,6 +68,11 @@ def build_agent_action_invocation(
         call: 模型发出的Tool Call。
         binding: Router里该Tool的绑定；来源、版本与指纹取自它。
         requires_idempotency: 该Tool是否必须携带幂等键。
+
+    Returns:
+        调用请求：`invocation_id`为导出的计划ID，参数原样取自`call.arguments`（规划时再规范化）；
+        需要幂等键时为`harnessix.agent-trusted-action-idempotency/v1`身份对象的规范JSON摘要，
+        否则为None。
     """
     plan_id = trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
     idempotency_key = None

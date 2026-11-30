@@ -70,6 +70,24 @@ async def publish_action_review(
     4. 上述任一步抛出异常（包括提交确认丢失）时，用新连接再查询一次同一调用的Review行：已经
        存在就按第2步核对并返回原收据，否则原样抛出异常。
 
+    Args:
+        session: Artifact所在的Session Store。
+        policy: 保留期与配额策略。
+        fault: 故障注入钩子。
+        check_quota: 发布事务内的配额检查。
+        thread_id: 调用所属的Thread。
+        turn_id: 调用所属的Turn。
+        call: 需要审批的写调用。
+        body: Review正文（有界JSONL，调用方已校验）。
+        artifact_id: 稳定Artifact ID；重试必须用同一个值。
+        workspace_scope: 受信Workspace能力给出的Scope（64位小写十六进制摘要）。
+        expected_sequence: 调用方读到的Thread序号。
+        record_count: 正文记录数。
+        publication: 发布保护；None表示不检查正文、不签发证明。
+
+    Returns:
+        新发布的候选收据（`complete`为True），或同一调用已存在的原收据。
+
     Raises:
         KernelError: `artifact_runtime_required`（没有活跃宿主，或发布期间宿主已更换）、
             `artifact_invalid`、`artifact_conflict`（该调用已绑定另一份正文）、`sequence_conflict`、
@@ -150,6 +168,10 @@ async def publish_action_review(
 def _require_reviewable_call(call: ToolCallContent, workspace_scope: str) -> None:
     """要求调用是需要审批的写调用，且Workspace作用域是 64 位小写十六进制的SHA-256摘要。
 
+    Args:
+        call: 要发布Review的调用。
+        workspace_scope: Workspace Scope。
+
     Raises:
         KernelError: `artifact_invalid`。
     """
@@ -165,7 +187,15 @@ async def _stored_review(
     database: aiosqlite.Connection,
     call_id: UUID,
 ) -> aiosqlite.Row | None:
-    """查询同一调用已存的Review行；没有时返回None。"""
+    """查询同一调用已存的Review行；没有时返回None。
+
+    Args:
+        database: 已打开的连接。
+        call_id: 调用ID；`UNIQUE(call_id, purpose)`保证至多一行。
+
+    Returns:
+        该调用用途为`action_review`的行；没有时为None。
+    """
     cursor = await database.execute(
         ARTIFACT_READ_SELECT + " WHERE call_id = ? AND purpose = 'action_review'",
         (str(call_id),),
@@ -185,7 +215,29 @@ def matching_action_review(
     record_count: int,
     publication: ArtifactPublicationGuard | None = None,
 ) -> ArtifactRef:
-    """精确匹配稳定身份、作用域、正文和原始TTL。"""
+    """精确匹配稳定身份、作用域、正文和原始TTL。
+
+    `publish_action_review`在同一调用已有Review行时用它核对重试与原发布完全相同。Review必须是
+    完整的（`complete`为True）。
+
+    Args:
+        row: 同一调用已存的Review行。
+        thread_id: 期望的Thread。
+        turn_id: 期望的Turn。
+        call_id: 期望的调用。
+        artifact_id: 期望的Artifact ID。
+        workspace_scope: 期望的Workspace Scope。
+        body: 期望的正文。
+        record_count: 期望的记录数。
+        publication: 发布保护；给出时先核对行的来源证明。
+
+    Returns:
+        行里保存的原收据（过期时间不刷新）。
+
+    Raises:
+        KernelError: `artifact_conflict`，任一项不同或Manifest无法解析；`publication`核对证明
+            失败时的错误码（例如`artifact_publication_unproven`）。
+    """
 
     try:
         if publication is not None:
@@ -219,7 +271,21 @@ def validate_action_review_reference(
     turn: Turn,
     ref: ArtifactRef,
 ) -> ArtifactRef:
-    """只有Session中的唯一Patch审批可使暂存Review对外可读。"""
+    """只有Session中的唯一Patch审批可使暂存Review对外可读。
+
+    Args:
+        row: 存档行，提供`call_id`。
+        turn: 存档行所属的Turn。
+        ref: 行内的Manifest。
+
+    Returns:
+        通过核对的`ref`。
+
+    Raises:
+        KernelError: `artifact_unreferenced`该调用还没有Trusted Action审批请求（调用方据此报
+            `artifact_not_found`）；`artifact_corrupt`审批请求不是恰好一个、呈现方式不是
+            `patch_batch`、引用的Diff Artifact不是`ref`，或`ref`不完整。
+    """
 
     requests = [
         item.content

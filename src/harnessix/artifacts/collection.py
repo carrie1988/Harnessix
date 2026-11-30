@@ -37,7 +37,9 @@ async def collect_expired(
     Returns:
         本批的扫描、回收与保留计数；本批取满时`next_after`是最后一行的标识，否则为`None`。
     """
+    # 本批已回收与保留的行数。
     expired = protected = 0
+    # 一个写事务完成整批：任一结构损坏或故障都回滚本批全部状态修改，可重试。
     async with session._connection() as database:
         await database.execute("BEGIN IMMEDIATE")
         cursor = await database.execute(
@@ -46,6 +48,7 @@ async def collect_expired(
             (now.isoformat(), str(after) if after else "", limit),
         )
         rows = list(await cursor.fetchall())
+        # 同一批里同一Thread的快照只读取一次。
         threads: dict[str, Thread | None] = {}
         for row in rows:
             owner = row["thread_id"]
@@ -76,7 +79,19 @@ def _reclaimable(
     thread: Thread | None,
     reference: Callable[[aiosqlite.Row, Thread], ArtifactRef],
 ) -> bool:
-    """所属Thread有活跃Turn时保护；归属或Manifest无法核对的行保守保留，不中止整批（ADR 0164）。"""
+    """所属Thread有活跃Turn时保护；归属或Manifest无法核对的行保守保留，不中止整批（ADR 0164）。
+
+    尚未被Session引用（`artifact_unreferenced`）的Action行也可以回收：它的正文从未可读。
+
+    Args:
+        row: 到期的Published行。
+        thread: 所属Thread的快照；None表示Thread不存在。
+        reference: 核对Manifest与Session引用的函数。
+
+    Returns:
+        可以回收时为True；Thread不存在、引用核对失败（`artifact_unreferenced`除外）或Thread有
+        活跃Turn时为False。
+    """
     if thread is None:
         return False
     try:

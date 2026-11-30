@@ -11,7 +11,21 @@ from harnessix.processes.trusted_output import parse_trusted_process_output
 def decode_process_artifact(
     body: bytes, purpose: str, checkpoint: Callable[[], None]
 ) -> tuple[bytes, ...]:
-    """原规范、连续偏移和流Hash仍由既有解析器核验，逐流重建后扫描跨Chunk值。"""
+    """把Process输出正文按用途的正式合同解码，拼出stdout与stderr的原始字节，供保护层扫描。
+
+    规范编码、连续偏移与流摘要由各自的解析器核验；拼接后再扫描，跨Chunk的Secret值也能被发现。
+
+    Args:
+        body: Artifact正文字节。
+        purpose: `action_output`（可信Process输出）或`process_output`（历史Process输出）。
+        checkpoint: 取消与期限检查，开始、每个Chunk与结束时调用。
+
+    Returns:
+        (stdout字节, stderr字节)。
+
+    Raises:
+        ValueError: 用途不是这两种之一，或正文不符合对应合同。
+    """
     checkpoint()
     if purpose not in {"action_output", "process_output"}:
         raise ValueError("Artifact用途不是正式Process输出")

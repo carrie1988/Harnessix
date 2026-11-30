@@ -101,7 +101,11 @@ def plan_action(
         policy: 风险策略。
         plans: Execution Plan库。
         audit: 审计库。
-        prepared: 可信准备器已给出的解析结果；提供时不再调用Resolver。
+        prepared: 可信准备器已给出的解析结果；提供时不再调用Resolver。None表示由本函数调用
+            Resolver；定义设置了`agent_prepare`时必须提供。
+
+    Returns:
+        新建或已存在的Route投影；初始状态见`_INITIAL_STATE_BY_DECISION`。
 
     Raises:
         KernelError: 见`TrustedActionRouter.plan`。
@@ -131,13 +135,47 @@ def _plan_normalized_action(
     audit: SQLiteActionAuditStore,
     prepared: ResolvedAction | None = None,
 ) -> ActionRouteSnapshot:
-    """唯一规范化后的规划算法；异步准备后不得再次调用参数 Decoder。"""
+    """对已规范化的调用执行规划算法；Agent异步准备之后也走这里，不再调用参数解码器。
+
+    流程：
+    1. 该调用ID已有Route时：调用与绑定相同则把Execution Plan补写进`plans`并返回原Route，
+       不同则以`action_invocation_conflict`拒绝；
+    2. 定义要求可信准备而没有`prepared`时以`action_preparation_required`拒绝；
+       非幂等写或破坏性Tool没有幂等键时以`idempotency_key_required`拒绝；
+    3. 调用Resolver（或采用`prepared`），异常按`resolve`阶段码表归一；
+    4. 重新校验、排序并去重资源；
+    5. 调用策略判定，异常按`policy`阶段归一为`action_plan_failed`；
+    6. 捕获Workspace快照；`prepared`带预期快照而重新捕获的不同时以
+       `action_preparation_workspace_changed`拒绝；
+    7. 组装Route计划，先写审计库（按策略决定得到初始状态），再写Execution Plan库。
+    第1～6步失败时两个Store都不写；第7步两次写入之间崩溃时，下次规划同一调用会在第1步补写。
+
+    Args:
+        checked: 参数已规范化的调用。
+        arguments: 由规范参数解码出的参数对象，交给Resolver。
+        context: 宿主提供的执行环境。
+        definition: 该Tool的注册定义。
+        policy: 风险策略。
+        plans: Execution Plan库。
+        audit: 审计库。
+        prepared: 可信准备器给出的解析结果；None表示调用`definition.resolve`。
+
+    Returns:
+        新建或已存在的Route投影。
+
+    Raises:
+        KernelError: 上述流程中列出的错误码；Resolver异常按码表归一（未登记的为
+            `action_plan_failed`）；资源无效`action_resource_invalid`、重复`action_resource_duplicate`；
+            快照捕获与Store写入的错误原样抛出。
+    """
     binding = definition.binding
+    # 1. 幂等：同一调用ID只对应一份计划。
     existing = _load_existing_route(audit, checked, binding)
     if existing is not None:
         # Audit持有完整Execution Plan，可修复首次规划在第二个Store写入前中断的窗口。
         plans.save_plan(existing.plan.execution)
         return existing
+    # 2. 入口与幂等键前提。
     if definition.agent_prepare is not None and prepared is None:
         raise KernelError("action_preparation_required", "该Action必须经Agent可信准备入口规划")
     if (
@@ -145,6 +183,7 @@ def _plan_normalized_action(
         and checked.idempotency_key is None
     ):
         raise KernelError("idempotency_key_required", "该Action必须携带幂等键")
+    # 3～5. 解析资源并判定策略；回调异常只以固定码表公开。
     try:
         resolved = prepared if prepared is not None else definition.resolve(arguments, context)
     except Exception as error:
@@ -154,11 +193,13 @@ def _plan_normalized_action(
         decision = policy.evaluate(binding, resources, context.sandbox, context.secrets)
     except Exception as error:
         raise sanitize_plan_exception(error, stage="policy") from None
+    # 6. 冻结Workspace事实；可信准备时观察到的快照必须仍然成立。
     workspace = _capture_planned_workspace(context, resolved, definition)
     if resolved.expected_workspace is not None and workspace != resolved.expected_workspace:
         raise KernelError(
             "action_preparation_workspace_changed", "可信准备后Workspace完整观察已变化"
         )
+    # 7. 组装并持久化：先审计库（完整计划），再Execution Plan库。
     route = _build_route(checked, binding, resources, context, decision, workspace)
     snapshot = audit.save_plan(route, initial_state=_INITIAL_STATE_BY_DECISION[decision.decision])
     plans.save_plan(route.execution)
@@ -180,7 +221,18 @@ def _capture_planned_workspace(
     """按解析出的Workspace资源捕获快照。
 
     宿主提供了父目录历史的读写端口（`snapshot_ports`）时捕获带父目录历史的第2版快照，
-    否则捕获第1版。
+    否则捕获第1版。`definition.patch_targets`为True时按写目标策略观察（ADR 0172）。
+
+    Args:
+        context: 规划上下文，提供Workspace根、cwd、外部根、平台与快照端口。
+        resolved: Resolver的解析结果，提供要捕获的Workspace资源。
+        definition: 该Tool的注册定义。
+
+    Returns:
+        第1版或第2版Workspace快照。
+
+    Raises:
+        KernelError: 快照捕获失败时由捕获函数抛出，例如路径被拒绝。
     """
     if context.snapshot_ports is None:
         return capture_workspace_snapshot(
@@ -205,12 +257,26 @@ def _capture_planned_workspace(
 
 
 def _planning_checkpoint(context: ActionPlanningContext) -> Callable[[], None]:
-    """本次规划复用同一读取期限和上游Turn取消，不按父项重置。"""
+    """构造本次快照捕获使用的检查点：整次规划共用一个读取期限，不按每个父目录重置。
+
+    Args:
+        context: 规划上下文；`checkpoint`为None时只有读取期限检查，否则同时运行上游Turn的
+            取消与期限检查。
+
+    Returns:
+        无参检查函数；超过读取期限或上游取消时抛出异常。上游异常被解包后原样抛出，
+        不会被当作快照错误。
+    """
     if context.checkpoint is None:
         return ReadOperation().checkpoint
     operation = NativeReadOperation(context.checkpoint)
 
     def check() -> None:
+        """运行读取期限与上游检查；上游异常解包后原样抛出。
+
+        Raises:
+            BaseException: 上游检查抛出的原异常，或读取期限到达时的错误。
+        """
         try:
             operation.checkpoint()
         except UpstreamCheckpointError as error:
@@ -220,7 +286,20 @@ def _planning_checkpoint(context: ActionPlanningContext) -> Callable[[], None]:
 
 
 def canonical_json_object(value: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
-    """复制并规范化JSON对象，拒绝非有限数字、递归值和非对象结果。"""
+    """复制并规范化JSON对象，拒绝非有限数字、递归值和非对象结果。
+
+    规范化是一次键排序的JSON往返：结果与输入不共享任何可变对象，元组变为列表。
+
+    Args:
+        value: 待复制的JSON对象，例如显式输入Schema或调用参数。
+
+    Returns:
+        新的JSON对象副本。
+
+    Raises:
+        KernelError: `trusted_tool_schema_invalid`，含不能编码的值、NaN或无穷大、递归过深，
+            或结果不是JSON对象。
+    """
 
     try:
         decoded = json.loads(json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False))
@@ -237,7 +316,20 @@ def decode_action_arguments(
     definition: TrustedActionDefinition,
     arguments: Mapping[str, JsonValue],
 ) -> BaseModel:
-    """按注册时冻结的Pydantic合同或显式解码器解析参数。"""
+    """按注册时冻结的Pydantic合同或显式解码器解析参数。
+
+    Args:
+        definition: 该Tool的注册定义；有`decode_arguments`时用它，否则用`input_model`。
+        arguments: JSON参数对象。
+
+    Returns:
+        解码出的参数对象。
+
+    Raises:
+        KernelError: `trusted_tool_schema_invalid`参数不是规范JSON对象；解码器抛出的`KernelError`。
+        TypeError: 显式解码器返回的不是`BaseModel`。
+        ValidationError: 参数不符合`input_model`。
+    """
 
     copied = canonical_json_object(arguments)
     if definition.decode_arguments is not None:
@@ -253,7 +345,21 @@ def decode_action_arguments(
 def decode_persisted_action_arguments(
     definition: TrustedActionDefinition, invocation: CodingActionInvocation
 ) -> BaseModel:
-    """持久输入使用原Decoder；任何解码不一致均归类为审计历史损坏。"""
+    """用注册的解码器还原计划里持久化的参数；执行前复核时调用。
+
+    规划时同样的参数已经解码成功，所以此处任何解码失败都说明持久记录或注册合同已不一致，
+    一律归为审计记录损坏。
+
+    Args:
+        definition: 与计划绑定相同的注册定义。
+        invocation: 计划里冻结的规范化调用。
+
+    Returns:
+        解码出的参数对象，交给执行器。
+
+    Raises:
+        KernelError: `action_audit_store_corrupt`，参数不再能解码。
+    """
     try:
         return decode_action_arguments(definition, invocation.arguments)
     except (KernelError, ValidationError, ValueError, TypeError):
@@ -267,7 +373,24 @@ def _normalize_invocation(
     """核对调用携带的Tool版本与指纹，拒绝疑似明文凭据，并把参数换成规范形式。
 
     参数先按输入合同解码，再导出为JSON写回调用：缺省字段被补齐，冻结进计划的是这一规范形式。
-    返回参数已规范化的调用与解码出的参数对象。
+
+    流程：
+    1. 调用携带的版本或指纹与注册绑定不同时以`trusted_tool_contract_changed`拒绝；
+    2. 参数字段名疑似明文凭据时以`raw_secret_rejected`拒绝（只看字段名，不看值）；
+    3. 解码并导出规范JSON；`ValidationError`、`ValueError`、`TypeError`以
+       `tool_invalid_arguments`拒绝，消息只列出Schema的字段要求，不含参数值；
+       其余异常按`decode`阶段码表归一。
+
+    Args:
+        invocation: 已通过合同校验的调用。
+        definition: 该Tool的注册定义。
+
+    Returns:
+        (参数已换成规范形式的调用副本, 解码出的参数对象)。
+
+    Raises:
+        KernelError: 上述流程中列出的错误码，或`decode`阶段码表允许公开的解码器错误码，
+            未登记的为`action_plan_failed`。
     """
     binding = definition.binding
     if (
@@ -313,7 +436,20 @@ def _load_existing_route(
     invocation: CodingActionInvocation,
     binding: TrustedToolBinding,
 ) -> ActionRouteSnapshot | None:
-    """读取该调用ID已有的Route；没有时返回None，调用或绑定与已有计划不同时拒绝。"""
+    """读取该调用ID已有的Route；没有时返回None，调用或绑定与已有计划不同时拒绝。
+
+    Args:
+        audit: 审计库。
+        invocation: 参数已规范化的调用。
+        binding: 当前注册的绑定。
+
+    Returns:
+        已有的Route投影；该调用ID还没有计划时为None。
+
+    Raises:
+        KernelError: `action_invocation_conflict`已有计划的调用或绑定与本次不同；读取审计库的
+            其他错误（例如`action_audit_store_corrupt`）原样抛出。
+    """
     try:
         existing = audit.load(invocation.invocation_id)
     except KernelError as error:
@@ -331,6 +467,14 @@ def external_action_identity(
     """由调用ID与绑定摘要确定性导出外部效果的稳定身份；不靠外部对账的Tool没有该身份。
 
     同一调用重复规划得到同一个值，执行器返回的结论必须带回它。它只是标识，不签发权限。
+
+    Args:
+        invocation: 调用请求，取其`invocation_id`。
+        binding: Tool绑定，取其`binding_digest`与`recovery_mode`。
+
+    Returns:
+        `recovery_mode`为`external_reconcile`时返回
+        `uuid5(_EXTERNAL_ACTION_NAMESPACE, "<调用ID>:<绑定摘要>")`；其余Tool返回None。
     """
     return (
         uuid5(_EXTERNAL_ACTION_NAMESPACE, f"{invocation.invocation_id}:{binding.binding_digest}")
@@ -347,7 +491,22 @@ def _build_route(
     decision: ExecutionPolicyBinding,
     workspace: WorkspaceSnapshot | WorkspaceSnapshotV2,
 ) -> ActionRoutePlan:
-    """组装Execution Plan与Route计划并计算指纹；Workspace快照是第2版时生成第2版计划。"""
+    """组装Execution Plan与Route计划并计算指纹；Workspace快照是第2版时生成第2版计划。
+
+    Args:
+        invocation: 参数已规范化的调用。
+        binding: Tool绑定。
+        resources: 已排序、去重的规范资源。
+        context: 规划上下文，提供环境、Secret、Sandbox与能力证据。
+        decision: 策略决定。
+        workspace: 捕获的Workspace快照。
+
+    Returns:
+        通过全部合同校验、指纹正确的Route计划（第1版或第2版）。
+
+    Raises:
+        pydantic.ValidationError: 组装出的计划不符合合同，例如资源超过512项。
+    """
     execution = _build_execution_plan(invocation, binding, context, decision, workspace)
     external_action_id = external_action_identity(invocation, binding)
     identities = [
@@ -382,7 +541,18 @@ def _build_execution_plan(
 ) -> ExecutionPlanV2:
     """由绑定与规范化的调用组装Execution Intent，再按快照版本生成Execution Plan。
 
-    第2版快照生成第3版Execution Plan，第1版快照生成第2版；计划ID沿用调用ID。
+    第2版快照生成第3版Execution Plan，第1版快照生成第2版；计划ID沿用调用ID。效果类别与风险等级
+    取自绑定，不取自调用方。
+
+    Args:
+        invocation: 参数已规范化的调用。
+        binding: Tool绑定。
+        context: 规划上下文；环境变量只以摘要进入计划，Secret只记录名称、版本与目标。
+        decision: 策略决定。
+        workspace: 捕获的Workspace快照。
+
+    Returns:
+        不可变的Execution Plan（第2版或第3版）。
     """
     intent = ExecutionIntent(
         source=binding.source,
@@ -421,7 +591,18 @@ def _build_execution_plan(
 def _canonical_resources(
     resources: Sequence[CanonicalActionResource],
 ) -> tuple[CanonicalActionResource, ...]:
-    """重新校验Resolver给出的资源，按规范顺序排序并拒绝重复。"""
+    """重新校验Resolver给出的资源，按规范顺序排序并拒绝重复。
+
+    Args:
+        resources: Resolver声明的资源，可能是未经校验构造的对象。
+
+    Returns:
+        经JSON往返重新校验、按(种类, 访问方式, 标识摘要, 属性摘要)排序的资源。
+
+    Raises:
+        KernelError: `action_resource_invalid`任一资源不符合合同；`action_resource_duplicate`
+            存在完全相同的资源。
+    """
     try:
         checked = tuple(
             CanonicalActionResource.model_validate_json(item.model_dump_json())
@@ -449,6 +630,15 @@ def _find_sensitive_path(value: object, path: str = "") -> str | None:
     """返回参数里第一个疑似承载明文凭据的字段路径，没有时为None。
 
     只看字段名，不看值：名称归一为小写蛇形后命中`_SENSITIVE_KEYS`（如`apiKey`、`db_password`）。
+    归一规则：`-`换成`_`，小写字母或数字后紧跟大写字母处插入`_`，再转小写。深度优先遍历对象与
+    数组，按出现顺序返回第一个命中。
+
+    Args:
+        value: 待检查的参数值（对象、数组或标量）。
+        path: `value`在整个参数里的路径，顶层为空字符串；对象成员用`.`连接，数组元素用`[下标]`。
+
+    Returns:
+        第一个命中的字段路径，例如`headers.authorization`；没有命中时为None。
     """
     if isinstance(value, dict):
         for key, child in value.items():
