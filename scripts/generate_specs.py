@@ -213,7 +213,7 @@ from harnessix.protocol.contracts import (
     ThreadView,
     TurnView,
 )
-from harnessix.sandbox.capabilities import ContainerEngineProbe, HostSandboxProbe
+from harnessix.sandbox.capabilities import ContainerEngineProbe
 from harnessix.sandbox.contracts import (
     ContainerCommandSpec,
     ContainerExecutionSpec,
@@ -509,7 +509,6 @@ def generate_specs(output: Path) -> None:
         ("container-execution", ContainerExecutionSpec),
         ("managed-egress-binding", ManagedEgressBinding),
         ("container-engine-probe", ContainerEngineProbe),
-        ("host-sandbox-probe", HostSandboxProbe),
         ("mcp-server-identity", McpServerIdentity),
         ("mcp-tool-snapshot", McpToolSnapshot),
         ("mcp-catalog-snapshot", McpCatalogSnapshot),

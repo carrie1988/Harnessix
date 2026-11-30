@@ -9,6 +9,8 @@ modules:
   - product_config
   - product_ui
   - protocol
+  - sandbox
+  - models
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0146-thinking-intensity-tiers.md
@@ -42,6 +44,8 @@ supersedes: []
 | P4 | `action_composition.build_workspace_patch_composition` | 原样转调`build_product_action_composition`的测试别名，产品不调用 |
 | C1 | `protocol/compatibility.py`（`decode_known_notification`与9个旧通知方法名）及包级导出 | 服务端从不推送通知；SDK与界面不调用，只有它自己的测试 |
 | C3/C3b | 6份生成器已不输出的协议1.0 Schema与单独的字节冻结测试`tests/protocol/test_v1_frozen_schemas.py` | 服务端只接受协议2.0；仍在生成的8份v1由生成器检查与`tests/protocol/test_schemas.py`逐字比对 |
+| S1 | `sandbox/capabilities.HostSandboxProbe`（v1）、`probe_host_sandbox`、Seatbelt/bubblewrap预检与`spec/host-sandbox-probe-v1.schema.json` | 已被`HostSandboxProbeV2`取代；产品不读写，只剩生成器与测试引用 |
+| E1 | `models/tool_result_text.TOOL_RESULT_TEXT_VERSION` | 没有任何引用 |
 
 ## 3. 设计目标与非目标
 
@@ -68,6 +72,7 @@ supersedes: []
 - P1：`product-config-v1.schema.json`、`config-migration-receipt-v1.schema.json`；
 - C3：`agent-protocol-event-v1`、`agent-protocol-initialize-params-v1`、`agent-protocol-initialize-result-v1`、
   `agent-protocol-item-v1`、`agent-protocol-next-result-v1`、`agent-protocol-replay-result-v1`（`.schema.json`）。
+- S1：`host-sandbox-probe-v1.schema.json`。
 
 ## 6. 流程与数据流
 
@@ -117,6 +122,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 
 | 条目 | 源码 | 测试 |
 |---|---|---|
+| S1/E1 | [`sandbox/capabilities.py`](../../src/harnessix/sandbox/capabilities.py)、[`models/tool_result_text.py`](../../src/harnessix/models/tool_result_text.py) | [`tests/sandbox/test_capabilities.py`](../../tests/sandbox/test_capabilities.py) |
 | C1/C3 | [`protocol/__init__.py`](../../src/harnessix/protocol/__init__.py)、[`generate_specs.py`](../../scripts/generate_specs.py) | [`tests/protocol/test_schemas.py`](../../tests/protocol/test_schemas.py)、[`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
 | P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |
 | P4 | [`action_composition.py`](../../src/harnessix/product_config/action_composition.py) | [`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |

@@ -12,9 +12,6 @@ import json
 from collections.abc import Callable, Mapping
 from typing import Any
 
-# 文本渲染格式的版本标识；渲染规则改变时应换新版本。目前仓库里没有任何代码引用它。
-TOOL_RESULT_TEXT_VERSION = "harnessix.tool-result-text/v1"
-
 # 工具结果发给模型的公开字段；出现其他字段时不渲染，整体按JSON发送。
 _PUBLIC_FIELDS = {"outcome", "output", "error", "diff_artifact"}
 # 搜索统计`stats`里表示“跳过了哪类文件”的计数字段，按这个顺序写进附注；计数为 0 的不写。

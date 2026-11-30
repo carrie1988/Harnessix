@@ -52,6 +52,11 @@ supersedes: []
 
 # Model Runtime模块设计
 
+## 当前增量：删除未被引用的`TOOL_RESULT_TEXT_VERSION`
+
+- [`tool_result_text.py`](../../src/harnessix/models/tool_result_text.py)里的`TOOL_RESULT_TEXT_VERSION`没有任何代码引用（常量注释自述），
+  2026-11-30随Beta兼容清理删除；渲染规则与发给模型的文本不变。
+
 ## 当前增量：工具调用开始之后，静默只受本次请求的总期限约束（ADR 0166）
 
 - [`_provider_io.StreamSilence`](../../src/harnessix/models/_provider_io.py)替代流式请求里的HTTP读取期限：从请求交给传输层发送起计时，工具调用开始之前连续`io_timeout_seconds`没有任何字节（含SSE注释、心跳）按读取超时处理，异常类型、错误分类与诊断原因`httpx_read_timeout`都不变；收到任何工具调用分片之后只受`timeout_seconds`约束。`chunks`逐个取分片，每次等待都受这两条约束。
