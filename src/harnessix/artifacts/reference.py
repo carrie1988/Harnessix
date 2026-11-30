@@ -11,6 +11,7 @@ from harnessix.artifacts.action_review_store import validate_action_review_refer
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.errors import KernelError
 from harnessix.thread.models import (
+    Item,
     ItemStatus,
     PatchBatchApprovalRequestContent,
     ProcessApprovalRequestContent,
@@ -64,10 +65,10 @@ def validate_artifact_reference(row: aiosqlite.Row, thread: Thread) -> ArtifactR
         if purpose == "action_output":
             return validate_action_output_reference(row, thread, turn, ref)
         if purpose == "process_output":
-            return _process_reference(row, turn, ref)
+            return _validate_process_reference(row, turn, ref)
         if purpose != "tool_result":
-            return _batch_reference(row, turn, ref)
-        return _tool_result_reference(row, turn, ref)
+            return _validate_batch_reference(row, turn, ref)
+        return _validate_tool_result_reference(row, turn, ref)
     except KernelError as error:
         if error.code == "artifact_unreferenced":
             raise
@@ -76,14 +77,31 @@ def validate_artifact_reference(row: aiosqlite.Row, thread: Thread) -> ArtifactR
         raise KernelError("artifact_corrupt", "Artifact manifest 或结果引用不一致") from None
 
 
-def _process_reference(
+def _validate_process_reference(
     row: aiosqlite.Row,
     turn: Turn,
     ref: ArtifactRef,
 ) -> ArtifactRef:
-    """Process输出：同一调用恰有一个已完成的Process结果和一个已完成的审批请求，结果引用该Manifest，
-    且结果里的动作身份与指纹等于审批计划的。"""
-    results = [
+    """证明Process输出Artifact被同一调用的Process结果引用，且结果绑定的是已批准的计划。
+
+    同一调用必须恰好有一个已完成的Process结果和一个已完成的Process审批请求；结果的`artifact`
+    字段等于该Manifest，结果里的动作身份与两个指纹等于审批计划里的值。
+
+    Raises:
+        ValueError: 结果或审批请求不是恰好一个，或任一字段不相符。
+    """
+    results = _list_completed_process_results(turn, row)
+    requests = _list_completed_process_requests(turn, row)
+    if len(results) != 1 or len(requests) != 1:
+        raise ValueError("Process输出引用数量不匹配")
+    if not _is_process_result_bound_to_plan(results[0], requests[0], ref):
+        raise ValueError("Process输出引用不匹配")
+    return ref
+
+
+def _list_completed_process_results(turn: Turn, row: aiosqlite.Row) -> list[ToolResultContent]:
+    """列出Turn里属于该行调用、已完成且带Process信息的Tool Result。"""
+    return [
         item.content
         for item in turn.items
         if isinstance(item.content, ToolResultContent)
@@ -91,46 +109,49 @@ def _process_reference(
         and str(item.content.call_id) == row["call_id"]
         and item.content.process is not None
     ]
-    requests = [
+
+
+def _list_completed_process_requests(
+    turn: Turn, row: aiosqlite.Row
+) -> list[ProcessApprovalRequestContent]:
+    """列出Turn里属于该行调用、已完成的Process审批请求。"""
+    return [
         item.content
         for item in turn.items
         if isinstance(item.content, ProcessApprovalRequestContent)
         and item.status == ItemStatus.COMPLETED
         and str(item.content.call_id) == row["call_id"]
     ]
-    if len(results) != 1 or len(requests) != 1:
-        raise ValueError("Process输出引用数量不匹配")
-    result, request = results[0], requests[0]
-    if (
-        not isinstance(result.output, dict)
-        or result.output.get("artifact") != ref.model_dump(mode="json")
-        or result.process is None
-        or result.action_id != request.plan.action_id
-        or result.process.action_id != request.plan.action_id
-        or result.process.action_fingerprint != request.plan.action_fingerprint
-        or result.process.plan_fingerprint != request.plan.approval_fingerprint
-    ):
-        raise ValueError("Process输出引用不匹配")
-    return ref
 
 
-def _batch_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> ArtifactRef:
-    """差异Artifact：`batch_plan`由补丁批次的审批请求引用，`batch_effect`由已完成的补丁结果引用；
-    行的Workspace作用域必须等于审批计划里的。"""
-    contents = [
-        item.content
-        for item in turn.items
-        if isinstance(item.content, PatchBatchApprovalRequestContent | ToolResultContent)
-        and (
-            isinstance(item.content, PatchBatchApprovalRequestContent)
-            if row["purpose"] == "batch_plan"
-            else isinstance(item.content, ToolResultContent)
-            and item.status == ItemStatus.COMPLETED
-            and item.content.patch_batch is not None
-        )
-        and str(item.content.call_id) == row["call_id"]
-    ]
-    if len(contents) != 1 or contents[0].diff_artifact != ref:
+def _is_process_result_bound_to_plan(
+    result: ToolResultContent, request: ProcessApprovalRequestContent, ref: ArtifactRef
+) -> bool:
+    """判断Process结果是否引用`ref`，且动作身份、动作指纹与计划指纹都等于审批计划里的值。"""
+    return (
+        isinstance(result.output, dict)
+        and result.output.get("artifact") == ref.model_dump(mode="json")
+        and result.process is not None
+        and result.action_id == request.plan.action_id
+        and result.process.action_id == request.plan.action_id
+        and result.process.action_fingerprint == request.plan.action_fingerprint
+        and result.process.plan_fingerprint == request.plan.approval_fingerprint
+    )
+
+
+def _validate_batch_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> ArtifactRef:
+    """证明差异Artifact被同一调用引用，且存档行的Workspace作用域等于补丁批次审批计划里的作用域。
+
+    `batch_plan`由补丁批次的审批请求引用，`batch_effect`由已完成的补丁批次结果引用；引用者必须
+    恰好一个，且它记录的差异Artifact等于该Manifest。
+
+    Raises:
+        ValueError: 引用者不是恰好一个、记录的Manifest不同，或Workspace作用域不同。
+        StopIteration: 同一调用没有补丁批次审批请求。
+    """
+    candidates = [_pick_diff_reference_holder(item, row) for item in turn.items]
+    holders = [holder for holder in candidates if holder is not None]
+    if len(holders) != 1 or holders[0].diff_artifact != ref:
         raise ValueError("差异引用不匹配")
     request = next(
         item.content
@@ -143,8 +164,35 @@ def _batch_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> Artifa
     return ref
 
 
-def _tool_result_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> ArtifactRef:
-    """只读工具结果：同一调用恰有一个已完成且成功的结果，其输出的`artifact`字段等于该Manifest。"""
+def _pick_diff_reference_holder(
+    item: Item, row: aiosqlite.Row
+) -> PatchBatchApprovalRequestContent | ToolResultContent | None:
+    """若Item属于该行调用且按行的用途应当引用差异Artifact，则返回Item的内容，否则返回None。
+
+    用途为`batch_plan`时只接受补丁批次的审批请求；其余用途（`batch_effect`）只接受已完成且带
+    补丁批次的Tool Result。
+    """
+    content = item.content
+    if row["purpose"] == "batch_plan":
+        if not isinstance(content, PatchBatchApprovalRequestContent):
+            return None
+    elif not (
+        isinstance(content, ToolResultContent)
+        and item.status == ItemStatus.COMPLETED
+        and content.patch_batch is not None
+    ):
+        return None
+    return content if str(content.call_id) == row["call_id"] else None
+
+
+def _validate_tool_result_reference(
+    row: aiosqlite.Row, turn: Turn, ref: ArtifactRef
+) -> ArtifactRef:
+    """证明只读工具结果Artifact被引用：同一调用恰有一个已完成且成功的结果，其`artifact`字段等于该Manifest。
+
+    Raises:
+        ValueError: 不满足上述条件。
+    """
     results = [
         item.content
         for item in turn.items

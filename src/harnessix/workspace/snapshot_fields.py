@@ -19,8 +19,26 @@ class SnapshotResourceFields(Protocol):
 
 
 def validate_snapshot_resources(snapshot: SnapshotResourceFields) -> None:
-    """保留旧合同的根排序、规范路径、平台去重、授权与 cwd 绑定。"""
+    """保留旧合同的根排序、规范路径、平台去重、授权与 cwd 绑定。
+
+    按下列顺序校验，第一项不成立即抛出`ValueError`（由调用方的pydantic校验器转成校验错误）：
+
+    1. 外部根按名称升序且不重复，资源的`(location, path, access)`不重复。
+    2. cwd与资源路径都是规范形式，且按平台比较键不重复（见`_validate_paths`）。
+    3. 资源按根、路径比较键与访问方式排序。
+    4. 资源只引用已登记的根，且访问方式在该根的授权之内（见`_validate_access`）。
+    5. 恰好有一项cwd的read资源，且观察到的种类是目录。
+    """
     roots = [root.location for root in snapshot.external_roots]
+    _validate_unique_entries(snapshot, roots)
+    _validate_paths(snapshot)
+    _validate_resource_order(snapshot)
+    _validate_access(snapshot, roots)
+    _validate_cwd_binding(snapshot)
+
+
+def _validate_unique_entries(snapshot: SnapshotResourceFields, roots: list[str]) -> None:
+    """要求外部根名称升序排列且不重复，资源的`(location, path, access)`三元组不重复。"""
     resources = [(item.location, item.path, item.access) for item in snapshot.resources]
     if (
         roots != sorted(roots)
@@ -28,7 +46,10 @@ def validate_snapshot_resources(snapshot: SnapshotResourceFields) -> None:
         or len(set(resources)) != len(resources)
     ):
         raise ValueError("Workspace Snapshot包含重复根或资源")
-    _validate_paths(snapshot)
+
+
+def _validate_resource_order(snapshot: SnapshotResourceFields) -> None:
+    """要求资源按根、路径比较键与访问方式升序排列；Windows上的比较键不分大小写。"""
     expected_order = sorted(
         snapshot.resources,
         key=lambda item: (
@@ -39,7 +60,10 @@ def validate_snapshot_resources(snapshot: SnapshotResourceFields) -> None:
     )
     if list(snapshot.resources) != expected_order:
         raise ValueError("Workspace资源顺序不规范")
-    _validate_access(snapshot, roots)
+
+
+def _validate_cwd_binding(snapshot: SnapshotResourceFields) -> None:
+    """要求快照恰好有一项cwd的read资源，且这项资源观察到的种类是目录。"""
     cwd_observations = [
         item
         for item in snapshot.resources

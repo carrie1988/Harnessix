@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -39,7 +38,7 @@ from harnessix.workspace.parent_closure_wire import (
     observations_digest,
 )
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2, snapshot_requests
-from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
+from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory, open_pure_progress
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,6 +249,17 @@ def read_workspace_parent_closure(
     父目录个数与总字节数符合引用和上限；每个分块的下标连续；还原出的全部观察的摘要等于Manifest
     记录的摘要；同时是快照显式读资源的父目录，其观察与显式资源相同。
 
+    步骤如下；任一步不成立都抛出`workspace_closure_corrupt`，不返回已还原的前缀：
+
+    1. 严格重新解析快照，确认快照合同有效。
+    2. 按快照持有的引用回读Manifest（摘要、大小与规范编码都必须相符）。
+    3. 解码路径字典，并核对Manifest绑定的是这个快照（见`_decode_bound_paths`）。
+    4. 逐个回读分块，核对分块的起始下标与条目数，再把条目与路径字典拼回完整观察。
+    5. 核对全部观察的摘要等于Manifest记录的摘要，并核对根与显式读资源的观察。
+
+    第2、4步的CAS读取在纯计算段之外进行；给出`pure_progress`时，第4步的拼接与第5步的核对
+    在`pure_progress`提供的检查点下进行。
+
     Args:
         snapshot: 持有闭包引用的快照。
         read_blob: 按摘要从CAS读取正文。
@@ -264,17 +274,61 @@ def read_workspace_parent_closure(
             原样上抛。
     """
     checkpoint()
-    try:
-        snapshot = WorkspaceSnapshotV2.model_validate_json(
-            snapshot.model_dump_json(warnings="error"), strict=True
-        )
-    except (ValidationError, ValueError, TypeError, UnicodeError, RecursionError):
-        raise KernelError("workspace_closure_corrupt", "Workspace父目录引用合同无效") from None
+    snapshot = _revalidate_snapshot(snapshot)
     checkpoint()
     reference = snapshot.parent_closure
     manifest = _read_model(
         reference.sha256, reference.size, WorkspaceParentClosureManifest, read_blob, checkpoint
     )
+    paths = _decode_bound_paths(snapshot, manifest)
+    parents: list[WorkspaceResourceObservation] = []
+    for chunk_ref in manifest.chunks:
+        chunk = _read_model(
+            chunk_ref.sha256, chunk_ref.size, WorkspaceParentObservationChunk, read_blob, checkpoint
+        )
+        if chunk.start_index != chunk_ref.start_index or len(chunk.entries) != chunk_ref.count:
+            raise KernelError("workspace_closure_corrupt", "Workspace父目录历史索引无效")
+        # 分块的CAS摘要、规范正文与下标都核对通过后，才在纯计算段里展开条目；
+        # 下一个分块的CAS读取仍在纯计算段之外。
+        with open_pure_progress(pure_progress, checkpoint) as check:
+            _append_chunk_observations(chunk, paths, check, parents)
+    with open_pure_progress(pure_progress, checkpoint) as check:
+        if observations_digest(parents, check) != manifest.observations_digest:
+            raise KernelError("workspace_closure_corrupt", "Workspace父目录完整观察摘要无效")
+        _validate_shared_observations(snapshot, parents)
+    return tuple(parents)
+
+
+def _revalidate_snapshot(snapshot: WorkspaceSnapshotV2) -> WorkspaceSnapshotV2:
+    """把快照重新序列化后严格解析一遍，返回解析得到的新对象。
+
+    重新解析的结果只取决于序列化后的字段值，与传入对象是否经过pydantic构造校验无关。
+
+    Raises:
+        KernelError: `workspace_closure_corrupt`，快照不满足合同。
+    """
+    try:
+        return WorkspaceSnapshotV2.model_validate_json(
+            snapshot.model_dump_json(warnings="error"), strict=True
+        )
+    except (ValidationError, ValueError, TypeError, UnicodeError, RecursionError):
+        raise KernelError("workspace_closure_corrupt", "Workspace父目录引用合同无效") from None
+
+
+def _decode_bound_paths(
+    snapshot: WorkspaceSnapshotV2, manifest: WorkspaceParentClosureManifest
+) -> tuple[tuple[str, str], ...]:
+    """解码Manifest的路径字典，并核对这份Manifest绑定的正是`snapshot`。
+
+    只有下列条件全部成立才返回解码出的`(location, path)`列表：Manifest的范围字段等于快照的
+    范围字段；目标集合摘要等于快照引用里的摘要；路径字典还原出的路径等于由快照的资源请求重新
+    派生的全部父目录；父目录个数等于引用记录的个数；Manifest与全部分块的字节数之和不超过
+    `MAX_CLOSURE_TOTAL_BYTES`。
+
+    Raises:
+        KernelError: `workspace_closure_corrupt`，任何一项不成立，或路径字典本身无法解码。
+    """
+    reference = snapshot.parent_closure
     try:
         actual_scope = manifest.model_dump(mode="json", include=set(snapshot_scope(snapshot)))
         paths = decode_path_nodes(manifest.nodes, snapshot.platform)
@@ -284,38 +338,36 @@ def read_workspace_parent_closure(
             or paths != parent_paths(snapshot_requests(snapshot), snapshot.platform)
         ):
             raise ValueError
-        if (
-            len(paths) != reference.parent_count
-            or reference.size + sum(item.size for item in manifest.chunks) > MAX_CLOSURE_TOTAL_BYTES
-        ):
+        closure_bytes = reference.size + sum(item.size for item in manifest.chunks)
+        if len(paths) != reference.parent_count or closure_bytes > MAX_CLOSURE_TOTAL_BYTES:
             raise ValueError
     except (ValueError, TypeError, KernelError):
         raise KernelError("workspace_closure_corrupt", "Workspace父目录历史绑定无效") from None
-    parents: list[WorkspaceResourceObservation] = []
-    for chunk_ref in manifest.chunks:
-        chunk = _read_model(
-            chunk_ref.sha256, chunk_ref.size, WorkspaceParentObservationChunk, read_blob, checkpoint
+    return paths
+
+
+def _append_chunk_observations(
+    chunk: WorkspaceParentObservationChunk,
+    paths: Sequence[tuple[str, str]],
+    check: Callable[[], None],
+    parents: list[WorkspaceResourceObservation],
+) -> None:
+    """把一个分块的条目与路径字典拼成完整的read观察，按下标顺序追加到`parents`。
+
+    第`i`个条目（`i`从`chunk.start_index`起算）的根与路径取自`paths[i]`；每拼一条之前先调用一次
+    `check`。
+    """
+    for index, entry in enumerate(chunk.entries, start=chunk.start_index):
+        check()
+        location, path = paths[index]
+        parents.append(
+            WorkspaceResourceObservation(
+                location=location,
+                path=path,
+                access="read",
+                **entry.model_dump(),
+            )
         )
-        if chunk.start_index != chunk_ref.start_index or len(chunk.entries) != chunk_ref.count:
-            raise KernelError("workspace_closure_corrupt", "Workspace父目录历史索引无效")
-        # 完整 CAS／规范正文／索引验真后才展开已解析事实；下块读取仍在段外。
-        with pure_progress() if pure_progress is not None else nullcontext(checkpoint) as check:
-            for index, entry in enumerate(chunk.entries, start=chunk.start_index):
-                check()
-                location, path = paths[index]
-                parents.append(
-                    WorkspaceResourceObservation(
-                        location=location,
-                        path=path,
-                        access="read",
-                        **entry.model_dump(),
-                    )
-                )
-    with pure_progress() if pure_progress is not None else nullcontext(checkpoint) as check:
-        if observations_digest(parents, check) != manifest.observations_digest:
-            raise KernelError("workspace_closure_corrupt", "Workspace父目录完整观察摘要无效")
-        _validate_shared_observations(snapshot, parents)
-    return tuple(parents)
 
 
 def _validate_shared_observations(

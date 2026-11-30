@@ -49,6 +49,13 @@ MAX_SNAPSHOT_FILE_BYTES = 8 * 1024 * 1024
 MAX_SNAPSHOT_TOTAL_BYTES = 32 * 1024 * 1024
 # 单个目录可被观察的成员数上限。
 MAX_SNAPSHOT_DIRECTORY_ENTRIES = 10_000
+# 一次快照可绑定的资源项数上限（含自动补入的cwd），与`WorkspaceSnapshot.resources`的`max_length`
+# 相同。
+_MAX_SNAPSHOT_RESOURCE_COUNT = 256
+# 一次快照可声明的外部根个数上限，与`WorkspaceSnapshot.external_roots`的`max_length`相同。
+_MAX_SNAPSHOT_EXTERNAL_ROOT_COUNT = 16
+# Workspace根授予全部三种访问方式；外部根只授予`external_roots`配置里为该根列出的访问方式。
+_WORKSPACE_ROOT_ACCESS = frozenset({"read", "write", "execute"})
 # 外部根访问方式的规范顺序。
 _ACCESS_ORDER = {"read": 0, "write": 1, "execute": 2}
 
@@ -196,29 +203,11 @@ class _PosixRoot:
                 `workspace_timeout`、`workspace_workspace_changed`）。
         """
         parts = self._workspace.parts(path)
-        parent = "/".join(parts[:-1]) or "."
-        name = parts[-1] if parts else None
         operation = _read_operation(checkpoint, read_timeout_seconds)
+        # 读取层与操作系统抛出的异常在这里统一翻译成`workspace_`前缀的错误码；
+        # `KernelError`原样上抛。
         try:
-            if name is None:
-                return self._observe_existing(".", operation, directory=True, access=access)
-            with self._workspace.open(
-                parent,
-                operation,
-                directory=True,
-                same_device=self._root_device,
-            ) as parent_fd:
-                parent_info = os.fstat(parent_fd)
-                try:
-                    before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                except FileNotFoundError:
-                    return _missing_below(parent_info, name)
-                if stat.S_ISLNK(before.st_mode):
-                    raise KernelError("workspace_path_denied", "Workspace资源不能是符号链接")
-                directory = stat.S_ISDIR(before.st_mode)
-                if not directory and not stat.S_ISREG(before.st_mode):
-                    raise KernelError("workspace_path_denied", "Workspace资源类型不受支持")
-            return self._observe_existing(path, operation, directory=directory, access=access)
+            return self._observe_path_parts(path, parts, operation, access)
         except UpstreamCheckpointError as error:
             raise error.error from None
         except KernelError:
@@ -229,6 +218,36 @@ class _PosixRoot:
             raise KernelError(f"workspace_{error.code}", "Workspace资源观察失败") from None
         except OSError:
             raise KernelError("workspace_observation_failed", "Workspace资源观察失败") from None
+
+    def _observe_path_parts(
+        self, path: str, parts: Sequence[str], operation: ReadOperation, access: ResourceAccess
+    ) -> _Observed:
+        """执行`observe`的主体：在父目录描述符下检查末段的类型，再读出已存在的资源。
+
+        末段不存在时返回缺失观察；末段是符号链接或既不是普通文件也不是目录时抛出
+        `workspace_path_denied`。读取层异常不在这里翻译，由`observe`统一翻译。
+        """
+        parent = "/".join(parts[:-1]) or "."
+        name = parts[-1] if parts else None
+        if name is None:
+            return self._observe_existing(".", operation, directory=True, access=access)
+        with self._workspace.open(
+            parent,
+            operation,
+            directory=True,
+            same_device=self._root_device,
+        ) as parent_fd:
+            parent_info = os.fstat(parent_fd)
+            try:
+                before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return _missing_below(parent_info, name)
+            if stat.S_ISLNK(before.st_mode):
+                raise KernelError("workspace_path_denied", "Workspace资源不能是符号链接")
+            directory = stat.S_ISDIR(before.st_mode)
+            if not directory and not stat.S_ISREG(before.st_mode):
+                raise KernelError("workspace_path_denied", "Workspace资源类型不受支持")
+        return self._observe_existing(path, operation, directory=directory, access=access)
 
     def _observe_existing(
         self, path: str, operation: ReadOperation, *, directory: bool, access: ResourceAccess
@@ -276,14 +295,7 @@ class _PosixRoot:
     def _stable_directory_identity(info: os.stat_result) -> tuple[int, ...]:
         """目录跨观察身份只绑定执行相关元数据；成员变化由成员对象摘要绑定。"""
 
-        return (
-            info.st_dev,
-            info.st_ino,
-            info.st_mode,
-            info.st_nlink,
-            info.st_uid,
-            info.st_gid,
-        )
+        return (info.st_dev, info.st_ino, info.st_mode, info.st_nlink, info.st_uid, info.st_gid)
 
     def close(self) -> None:
         """关闭根描述符。"""
@@ -529,7 +541,7 @@ class SecureWorkspaceReader:
         self.close()
 
 
-def _snapshot_resource_requests(
+def _build_snapshot_requests(
     resources: Sequence[WorkspaceResourceRequest], cwd: str, platform: PlatformKind
 ) -> list[WorkspaceResourceRequest]:
     """保留原请求顺序，补齐cwd/read并在逐叶观察前检查完整资源额度。"""
@@ -540,7 +552,7 @@ def _snapshot_resource_requests(
     }
     if cwd_key not in keys:
         requested.append(WorkspaceResourceRequest(location="workspace", path=cwd, access="read"))
-    if len(requested) > 256:
+    if len(requested) > _MAX_SNAPSHOT_RESOURCE_COUNT:
         raise KernelError("workspace_snapshot_limit", "Workspace快照资源超过上限")
     return requested
 
@@ -555,6 +567,15 @@ def capture_workspace_snapshot(
     patch_targets: bool = False,
 ) -> WorkspaceSnapshot:
     """对计划涉及的根、cwd和资源生成有界内容快照；patch_targets见_open_native。
+
+    步骤如下；任一步失败都抛出`KernelError`，已打开的根全部关闭，不返回快照：
+
+    1. 规范化cwd，检查资源项数（至多 256 项）与外部根个数（至多 16 个）。
+    2. 打开Workspace根；按名称顺序校验并打开每个外部根，记下外部根的路径摘要与根身份摘要。
+    3. 确认cwd是目录，并把cwd作为一项read资源补进请求。
+    4. 逐项观察资源（查重、确认根存在且授予所需访问方式、累计内容不超过总量上限），观察记录
+       按根、路径比较键与访问方式排序。
+    5. 组装快照：Workspace标识由平台、根路径摘要与根身份摘要派生，`revision`是全部内容的摘要。
 
     Args:
         root: Workspace根目录。
@@ -574,118 +595,186 @@ def capture_workspace_snapshot(
     """
     selected_platform = platform or _native_platform()
     normalized_cwd = normalize_workspace_path(cwd, selected_platform)
-    if len(resources) > 256 or len(external_roots or {}) > 16:
+    declared_external_roots = external_roots or {}
+    has_too_many_resources = len(resources) > _MAX_SNAPSHOT_RESOURCE_COUNT
+    if has_too_many_resources or len(declared_external_roots) > _MAX_SNAPSHOT_EXTERNAL_ROOT_COUNT:
         raise KernelError("workspace_snapshot_limit", "Workspace快照资源超过上限")
     with ExitStack() as stack:
-        roots: dict[str, _NativeRoot] = {}
-        workspace = _open_native(Path(root), selected_platform, patch_targets=patch_targets)
-        roots["workspace"] = workspace
-        stack.callback(workspace.close)
+        workspace_root = _open_native(Path(root), selected_platform, patch_targets=patch_targets)
+        stack.callback(workspace_root.close)
+        roots_by_location: dict[str, _NativeRoot] = {"workspace": workspace_root}
+        # 外部根按名称顺序逐个校验并打开；每打开一个根就登记关闭回调，之后任一步失败时
+        # `ExitStack`关闭全部已打开的根。
         external_contracts: list[ExternalRoot] = []
-        for location, (path, access) in sorted((external_roots or {}).items()):
-            if (
-                location == "workspace"
-                or not access
-                or len(set(access)) != len(access)
-                or any(item not in _ACCESS_ORDER for item in access)
-                or tuple(sorted(access, key=_ACCESS_ORDER.__getitem__)) != access
-            ):
-                raise KernelError("workspace_external_root_invalid", "外部Workspace根配置无效")
-            external = _open_native(Path(path), selected_platform)
-            roots[location] = external
-            stack.callback(external.close)
+        for location, (path, access) in sorted(declared_external_roots.items()):
+            _require_valid_external_root(location, access)
+            external_root = _open_native(Path(path), selected_platform)
+            roots_by_location[location] = external_root
+            stack.callback(external_root.close)
             external_contracts.append(
-                ExternalRoot(
-                    location=location,
-                    path_digest=_digest(_root_path_key(external.path, selected_platform)),
-                    identity=_digest(external.root_identity),
-                    access=access,
-                )
+                _build_external_root_contract(location, external_root, access, selected_platform)
             )
-        cwd_observation = workspace.observe(normalized_cwd, access="read")
+        cwd_observation = workspace_root.observe(normalized_cwd, access="read")
         if cwd_observation.kind != "directory":
             raise KernelError("workspace_cwd_invalid", "Workspace cwd不是目录")
-        requested = _snapshot_resource_requests(resources, normalized_cwd, selected_platform)
-        observations: list[WorkspaceResourceObservation] = []
-        total_bytes = 0
-        seen: set[tuple[str, str, str]] = set()
-        for request in requested:
-            path = normalize_workspace_path(request.path, selected_platform)
-            key = (request.location, path_comparison_key(path, selected_platform), request.access)
-            if key in seen:
-                raise KernelError("workspace_snapshot_duplicate", "Workspace快照资源重复")
-            seen.add(key)
-            native = roots.get(request.location)
-            if native is None:
-                raise KernelError("workspace_external_root_invalid", "资源引用未知外部根")
-            allowed = (
-                {"read", "write", "execute"}
-                if request.location == "workspace"
-                else set(
-                    next(
-                        root.access
-                        for root in external_contracts
-                        if root.location == request.location
-                    )
-                )
-            )
-            if request.access not in allowed:
-                raise KernelError("workspace_access_denied", "外部根未授予所需访问模式")
-            observed = _observe_request(native, request, requested, selected_platform)
-            total_bytes += len(observed.content or b"")
-            if total_bytes > MAX_SNAPSHOT_TOTAL_BYTES:
-                raise KernelError("workspace_snapshot_limit", "Workspace快照总量超过上限")
-            observations.append(
-                WorkspaceResourceObservation(
-                    location=request.location,
-                    path=path,
-                    access=request.access,
-                    kind=observed.kind,
-                    identity=_digest(observed.binding),
-                    content_sha256=(
-                        hashlib.sha256(observed.content).hexdigest()
-                        if observed.kind == "file" and observed.content is not None
-                        else None
-                    ),
-                    size=bound_size(observed),
-                )
-            )
-        observations.sort(
-            key=lambda item: (
-                item.location,
-                path_comparison_key(item.path, selected_platform),
-                item.access,
-            )
+        requested = _build_snapshot_requests(resources, normalized_cwd, selected_platform)
+        observations = _observe_snapshot_resources(
+            requested, roots_by_location, external_contracts, selected_platform
         )
-        root_path_digest = _digest(_root_path_key(workspace.path, selected_platform))
-        root_identity = _digest(workspace.root_identity)
-        workspace_id = _digest(
-            {
-                "platform": selected_platform,
-                "root_path_digest": root_path_digest,
-                "root_identity": root_identity,
-            }
+        return _assemble_snapshot(
+            workspace_root, selected_platform, normalized_cwd, external_contracts, observations
         )
-        payload = {
-            "algorithm": "selected-resources-sha256/v1",
-            "platform": selected_platform,
-            "workspace_id": workspace_id,
+
+
+def _require_valid_external_root(location: str, access: tuple[ResourceAccess, ...]) -> None:
+    """要求外部根的配置合法：名称不是`workspace`；访问方式非空、不重复、只含read、write、execute，
+    且按这个顺序排列。
+
+    Raises:
+        KernelError: `workspace_external_root_invalid`。
+    """
+    if (
+        location == "workspace"
+        or not access
+        or len(set(access)) != len(access)
+        or any(item not in _ACCESS_ORDER for item in access)
+        or tuple(sorted(access, key=_ACCESS_ORDER.__getitem__)) != access
+    ):
+        raise KernelError("workspace_external_root_invalid", "外部Workspace根配置无效")
+
+
+def _build_external_root_contract(
+    location: str,
+    external: _NativeRoot,
+    access: tuple[ResourceAccess, ...],
+    platform: PlatformKind,
+) -> ExternalRoot:
+    """构造已打开的外部根在快照里的记录：根路径与根身份只以摘要出现，不记录明文路径。"""
+    return ExternalRoot(
+        location=location,
+        path_digest=_digest(_root_path_key(external.path, platform)),
+        identity=_digest(external.root_identity),
+        access=access,
+    )
+
+
+def _observe_snapshot_resources(
+    requested: Sequence[WorkspaceResourceRequest],
+    roots: Mapping[str, _NativeRoot],
+    external_contracts: Sequence[ExternalRoot],
+    platform: PlatformKind,
+) -> list[WorkspaceResourceObservation]:
+    """按请求顺序逐项观察资源，返回按根、路径比较键与访问方式排序的观察记录。
+
+    每一项先查重，再确认所在的根存在且授予了所需访问方式，然后才观察。观察内容的字节数逐项
+    累计，累计值超过`MAX_SNAPSHOT_TOTAL_BYTES`时立即抛出`workspace_snapshot_limit`。
+
+    Raises:
+        KernelError: `workspace_snapshot_duplicate`、`workspace_external_root_invalid`（资源引用
+            未知的根）、`workspace_access_denied`、`workspace_snapshot_limit`，以及逐项观察的错误码。
+    """
+    observations: list[WorkspaceResourceObservation] = []
+    total_bytes = 0
+    seen: set[tuple[str, str, str]] = set()
+    for request in requested:
+        path = normalize_workspace_path(request.path, platform)
+        key = (request.location, path_comparison_key(path, platform), request.access)
+        if key in seen:
+            raise KernelError("workspace_snapshot_duplicate", "Workspace快照资源重复")
+        seen.add(key)
+        native = roots.get(request.location)
+        if native is None:
+            raise KernelError("workspace_external_root_invalid", "资源引用未知外部根")
+        if request.access not in _find_granted_access(request.location, external_contracts):
+            raise KernelError("workspace_access_denied", "外部根未授予所需访问模式")
+        observed = _observe_request(native, request, requested, platform)
+        total_bytes += len(observed.content or b"")
+        if total_bytes > MAX_SNAPSHOT_TOTAL_BYTES:
+            raise KernelError("workspace_snapshot_limit", "Workspace快照总量超过上限")
+        observations.append(_build_resource_observation(request, path, observed))
+    observations.sort(
+        key=lambda item: (
+            item.location,
+            path_comparison_key(item.path, platform),
+            item.access,
+        )
+    )
+    return observations
+
+
+def _find_granted_access(
+    location: str, external_contracts: Sequence[ExternalRoot]
+) -> frozenset[str]:
+    """查出`location`这个根授予的访问方式。
+
+    调用方已确认`location`对应的根已打开，所以外部根一定有一条`external_contracts`记录。
+    """
+    if location == "workspace":
+        return _WORKSPACE_ROOT_ACCESS
+    return frozenset(next(root.access for root in external_contracts if root.location == location))
+
+
+def _build_resource_observation(
+    request: WorkspaceResourceRequest, path: str, observed: _NativeObservation
+) -> WorkspaceResourceObservation:
+    """构造一项资源在快照里的记录：身份只记计划绑定身份的摘要；只有读到正文的文件才有内容摘要。"""
+    content_sha256 = (
+        hashlib.sha256(observed.content).hexdigest()
+        if observed.kind == "file" and observed.content is not None
+        else None
+    )
+    return WorkspaceResourceObservation(
+        location=request.location,
+        path=path,
+        access=request.access,
+        kind=observed.kind,
+        identity=_digest(observed.binding),
+        content_sha256=content_sha256,
+        size=bound_size(observed),
+    )
+
+
+def _assemble_snapshot(
+    workspace: _NativeRoot,
+    platform: PlatformKind,
+    cwd: str,
+    external_contracts: Sequence[ExternalRoot],
+    observations: Sequence[WorkspaceResourceObservation],
+) -> WorkspaceSnapshot:
+    """把根、cwd、外部根与资源观察组装成快照。
+
+    `workspace_id`是平台、根路径摘要与根身份摘要的摘要；`revision`是`payload`（算法名、平台、
+    Workspace标识、根路径摘要、根身份摘要、cwd、外部根与资源）的规范JSON摘要。
+    """
+    root_path_digest = _digest(_root_path_key(workspace.path, platform))
+    root_identity = _digest(workspace.root_identity)
+    workspace_id = _digest(
+        {
+            "platform": platform,
             "root_path_digest": root_path_digest,
             "root_identity": root_identity,
-            "cwd": normalized_cwd,
-            "external_roots": [item.model_dump(mode="json") for item in external_contracts],
-            "resources": [item.model_dump(mode="json") for item in observations],
         }
-        return WorkspaceSnapshot(
-            platform=selected_platform,
-            workspace_id=workspace_id,
-            root_path_digest=root_path_digest,
-            root_identity=root_identity,
-            cwd=normalized_cwd,
-            external_roots=tuple(external_contracts),
-            resources=tuple(observations),
-            revision=_digest(payload),
-        )
+    )
+    payload = {
+        "algorithm": "selected-resources-sha256/v1",
+        "platform": platform,
+        "workspace_id": workspace_id,
+        "root_path_digest": root_path_digest,
+        "root_identity": root_identity,
+        "cwd": cwd,
+        "external_roots": [item.model_dump(mode="json") for item in external_contracts],
+        "resources": [item.model_dump(mode="json") for item in observations],
+    }
+    return WorkspaceSnapshot(
+        platform=platform,
+        workspace_id=workspace_id,
+        root_path_digest=root_path_digest,
+        root_identity=root_identity,
+        cwd=cwd,
+        external_roots=tuple(external_contracts),
+        resources=tuple(observations),
+        revision=_digest(payload),
+    )
 
 
 def verify_workspace_snapshot(

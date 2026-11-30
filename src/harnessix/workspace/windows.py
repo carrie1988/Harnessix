@@ -293,6 +293,39 @@ def _ancestors(path: Path) -> list[Path]:
     return [anchor.joinpath(*path.parts[1:end]) for end in range(1, len(path.parts) + 1)]
 
 
+def _chain_paths(root: Path, normalized: str, *, start_at_root: bool) -> tuple[list[Path], int]:
+    """列出句柄链要逐段打开的路径，以及根目录在列表里的下标。
+
+    `start_at_root`为真（根已绑定）时列表从根目录开始；为假（构造期间）时从盘符开始，逐级列出
+    根的每一级祖先。根之后依次是`normalized`的每一段；`normalized`为`.`时列表在根处结束。
+
+    根已绑定时不再打开根之上的祖先（Beta Issue #21）：根之上的段若被替换，`_open_chain`对根的
+    身份核对会发现。
+    """
+    paths = [root] if start_at_root else _ancestors(root)
+    root_index, current = len(paths) - 1, paths[-1]
+    if normalized != ".":
+        for part in normalized.split("/"):
+            current /= part
+            paths.append(current)
+    return paths, root_index
+
+
+def _require_plain_segment(info: _ByHandleFileInformation, *, is_last: bool) -> None:
+    """要求句柄链上的一段不是Reparse Point；不是末段时还必须是目录。
+
+    拒绝Reparse Point（含Junction与符号链接）使句柄链不会被重定向到根之外的对象。
+
+    Raises:
+        KernelError: `workspace_path_denied`（Reparse Point）、`workspace_wrong_file_type`
+            （中间段不是目录）。
+    """
+    if info.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
+        raise KernelError("workspace_path_denied", "Windows路径包含Reparse Point或Junction")
+    if not is_last and info.attributes & _FILE_ATTRIBUTE_DIRECTORY == 0:
+        raise KernelError("workspace_wrong_file_type", "Windows路径父段不是目录")
+
+
 class WindowsWorkspaceRoot:
     """Windows句柄链端口；逐段拒绝Reparse Point并禁止检查后重命名。"""
 
@@ -405,13 +438,9 @@ class WindowsWorkspaceRoot:
         关闭，失败时这里已经全部关闭。路径上有不存在的段时抛`OSError`。
         """
         normalized = normalize_workspace_path(logical_path, "windows")
-        # 根已绑定时从根开始（Beta Issue #21）；根之上的段被替换，由下面的根身份核对发现。
-        paths = [self.path] if self._root_handle is not None else _ancestors(self.path)
-        root_index, current = len(paths) - 1, paths[-1]
-        if normalized != ".":
-            for part in normalized.split("/"):
-                current /= part
-                paths.append(current)
+        is_root_bound = self._root_handle is not None
+        paths, root_index = _chain_paths(self.path, normalized, start_at_root=is_root_bound)
+        last_index = len(paths) - 1
         handles: list[int] = []
         try:
             for index, candidate in enumerate(paths):
@@ -419,18 +448,14 @@ class WindowsWorkspaceRoot:
                     checkpoint()
                 handle = self._open(
                     candidate,
-                    data=data and index == len(paths) - 1,
+                    data=data and index == last_index,
                     directory=self._allow_renames_inside and normalized == ".",
                 )
                 handles.append(handle)
                 info = self._information(handle)
-                if info.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
-                    raise KernelError(
-                        "workspace_path_denied", "Windows路径包含Reparse Point或Junction"
-                    )
-                if index < len(paths) - 1 and info.attributes & _FILE_ATTRIBUTE_DIRECTORY == 0:
-                    raise KernelError("workspace_wrong_file_type", "Windows路径父段不是目录")
-                if self._root_handle is not None and index == root_index:
+                _require_plain_segment(info, is_last=index == last_index)
+                # 按路径重新打开的根必须仍是构造时绑定的那个对象：身份与最终路径都要相同。
+                if is_root_bound and index == root_index:
                     if (
                         self._object_identity(info) != self.root_identity
                         or self._final_path(handle).casefold().rstrip("\\") != self._final_root

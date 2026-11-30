@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
 
 from harnessix.workspace.blob_read_control import ControlledBlobRead
@@ -11,6 +11,13 @@ from harnessix.workspace.native_observation_io import UpstreamCheckpointError
 
 # 每次调用给出一个上下文管理器；进入后得到一段纯计算（编码、解码）专用的检查点。
 type WorkspacePureProgressFactory = Callable[[], AbstractContextManager[Callable[[], None]]]
+
+
+def open_pure_progress(
+    pure_progress: WorkspacePureProgressFactory | None, checkpoint: Callable[[], None]
+) -> AbstractContextManager[Callable[[], None]]:
+    """打开一段纯计算的检查点上下文：给出了`pure_progress`时调用这个工厂，否则直接沿用`checkpoint`。"""
+    return pure_progress() if pure_progress is not None else nullcontext(checkpoint)
 
 
 def observed_workspace_pure_progress(

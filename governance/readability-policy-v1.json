@@ -87,12 +87,8 @@
       "max_decision_complexity": 0
     },
     "harnessix.artifacts.sqlite:SQLiteArtifactStore": {
-      "max_lines": 380,
+      "max_lines": 329,
       "max_decision_complexity": 0
-    },
-    "harnessix.artifacts.sqlite:SQLiteArtifactStore._verify_page": {
-      "max_lines": 40,
-      "max_decision_complexity": 24
     },
     "harnessix.context.compaction:_current_users": {
       "max_lines": 28,
@@ -346,12 +342,8 @@
       "max_lines": 368,
       "max_decision_complexity": 0
     },
-    "harnessix.skills.contracts:SkillCatalogSnapshot.canonical_catalog": {
-      "max_lines": 24,
-      "max_decision_complexity": 23
-    },
     "harnessix.skills.runtime:SkillRegistry": {
-      "max_lines": 485,
+      "max_lines": 439,
       "max_decision_complexity": 0
     },
     "harnessix.skills.store:SQLiteSkillStore": {
@@ -407,15 +399,11 @@
       "max_decision_complexity": 0
     },
     "harnessix.workspace.snapshot:_PosixRoot": {
-      "max_lines": 108,
+      "max_lines": 105,
       "max_decision_complexity": 0
     },
-    "harnessix.workspace.snapshot:capture_workspace_snapshot": {
-      "max_lines": 123,
-      "max_decision_complexity": 27
-    },
     "harnessix.workspace.windows:WindowsWorkspaceRoot": {
-      "max_lines": 212,
+      "max_lines": 204,
       "max_decision_complexity": 0
     }
   },
