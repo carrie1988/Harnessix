@@ -118,6 +118,7 @@ class ProcessResult(ProcessContract):
 
     @model_validator(mode="after")
     def consistent_termination(self) -> Self:
+        """校验`stop_reason`为cleanup_failed当且仅当`termination`为failed。"""
         if (self.stop_reason == "cleanup_failed") != (self.termination == "failed"):
             raise ValueError("组终止失败必须显式归因")
         return self
