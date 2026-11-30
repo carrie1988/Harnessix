@@ -1,4 +1,7 @@
-"""Agent Session持久化的Trusted Action审批与效果投影。"""
+"""Trusted Action在Thread里的持久投影（Agent Event v20起）：审批请求Item与Tool Result上的效果证据。
+
+另含审批前由宿主Review提供者生成的有界可见证据`TrustedActionReview`。
+"""
 
 from __future__ import annotations
 

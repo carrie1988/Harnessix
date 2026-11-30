@@ -1,4 +1,4 @@
-"""Trusted Action在Agent reducer中的纯校验规则。"""
+"""Trusted Action效果证据的归约校验；`item_reducer`写入Tool Result时调用。"""
 
 from __future__ import annotations
 
