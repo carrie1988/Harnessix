@@ -19,7 +19,15 @@ PROGRESS_STEP_BYTES: Final = 256
 
 @dataclass(slots=True)
 class ArgumentProgress:
-    """一次响应里全部工具调用参数的累计UTF-8字节数与已上报的位置。"""
+    """一次响应里全部工具调用参数的累计UTF-8字节数与已上报的位置。
+
+    两个流状态机每个尝试各建一个，所有工具调用共用同一个累计值。
+
+    Attributes:
+        received: 已收到的参数片段的累计UTF-8字节数。
+        reported: 最近一次上报时的累计字节数；0 表示还没有上报过非零进度。
+        announced: 是否已经通告过 0 字节（工具调用开始、参数还是空的时候）。
+    """
 
     received: int = 0
     reported: int = 0
@@ -29,6 +37,14 @@ class ArgumentProgress:
         """累计一段参数片段，到了上报点时返回一条进度事件，否则返回空列表。
 
         首批非空片段立即上报，之后每满PROGRESS_STEP_BYTES再报；空片段只在还没收到任何字节时通告一次0字节。
+
+        Args:
+            fragment: 新到的参数文本片段；空串表示工具调用开始但还没有参数。字节数按UTF-8编码计，
+                无法编码的字符（孤立代理）按 1 个字节（替换为`?`）计。
+            tool: 片段所属调用的原工具名；None表示未知或不在目录里。
+
+        Returns:
+            零或一条`ToolArgumentsProgress`，其中`utf8_bytes`是新的累计值。
         """
         size = len(fragment.encode("utf-8", "replace"))
         self.received += size
