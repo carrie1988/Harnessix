@@ -1,4 +1,11 @@
-"""持久Agent状态机：将有序Agent事件确定性投影为Session状态，不执行外部副作用。"""
+"""Thread的归约入口：把有序事件逐条校验并归约为新的不可变Thread。
+
+`apply_event`自己校验Thread级规则（首事件、序号连续、归档、活跃Turn唯一、各类ID唯一），再按载荷
+类型分派给`turn_reducer`、`item_reducer`与`compaction_reducer`。在线提交与离线重放走同一个函数：
+同一串事件总是归约出同一个Thread，不满足规则的事件以`KernelError("invalid_event")`拒绝。
+
+不负责：事件的持久化与并发控制（`harnessix.session`），也不执行任何外部副作用。
+"""
 
 from __future__ import annotations
 
@@ -48,9 +55,23 @@ from harnessix.thread.turn_reducer import (
 
 
 def apply_event(thread: Thread | None, event: AgentEvent) -> Thread:
-    """唯一的状态投影器；在线提交和离线 Replay 使用相同校验。
+    """把一条事件归约到Thread上并返回新的Thread；在线提交和离线重放使用同一套校验。
 
-    结果与输入的Thread、事件共享未变化的冻结子对象（ADR 0133）；不得原地修改其中的JSON容器。"""
+    `thread`为None时，事件必须是序号1的ThreadCreated或ThreadForked。之后的事件序号必须连续；
+    Turn事件只能修改当前活跃Turn，Turn到达终态时`active_turn_id`随之清空。
+
+    结果与输入的Thread、事件共享未变化的冻结子对象（ADR 0133）；不得原地修改其中的JSON容器。
+
+    Args:
+        thread: 已归约到上一条事件的Thread；归约首事件时为None。
+        event: 下一条事件。
+
+    Returns:
+        归约后的Thread；输入的Thread不被修改。
+
+    Raises:
+        KernelError: `invalid_event`，事件不满足归约规则。
+    """
     payload = event.payload
     if thread is None:
         require(event.sequence == 1, "首事件 sequence 必须为 1")
@@ -210,7 +231,14 @@ def apply_event(thread: Thread | None, event: AgentEvent) -> Thread:
 
 
 def replay(events: Iterable[AgentEvent]) -> Thread:
-    """按序重放完整Transcript；重复事件、序号缺口和空历史均拒绝恢复。"""
+    """从首事件起按序重放完整事件序列，返回最终的Thread。
+
+    除逐条归约的校验外，还拒绝重复的event_id，并在结束时要求每个目录拒绝都已配对结果——逐条归约
+    允许暂未配对的前缀，完整历史不允许。
+
+    Raises:
+        KernelError: `invalid_event`，事件重复或不满足归约规则；`empty_transcript`，没有任何事件。
+    """
     thread: Thread | None = None
     seen: set[UUID] = set()
     for event in events:

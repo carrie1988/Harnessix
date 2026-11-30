@@ -10,7 +10,9 @@ from harnessix.domain.models import ApprovalDecision
 from harnessix.patches.batch_contracts import MAX_BATCH_FILES, PatchBatchManifest
 from harnessix.tools.contracts import ReadContract, Revision
 
+# 整组计划序列化后的字节上限；调用计划在此之上另留1 KiB（batch_bridge_contracts）。
 MAX_BATCH_PLAN_BYTES = 64 * 1024
+# 整组审批决定序列化后的字节上限。
 MAX_BATCH_DECISION_BYTES = 16 * 1024
 MAX_BATCH_METADATA_BYTES = 1024 * 1024
 
@@ -18,6 +20,7 @@ MAX_BATCH_METADATA_BYTES = 1024 * 1024
 def member_request_id(
     workspace_id: UUID, batch_id: UUID, request_id: str, position: int, fingerprint: str
 ) -> str:
+    """整组中一个成员的稳定请求ID：工作区、整组、整组请求ID、成员位置与成员清单指纹的摘要。"""
     return digest(
         (
             "managed-patch-batch-member/v1",
@@ -30,12 +33,14 @@ def member_request_id(
     )
 
 
+# 整组中的一个成员：单文件计划身份、成员请求ID与成员审批指纹。
 class PatchBatchMember(ReadContract):
     plan_id: UUID
     request_id: Revision
     approval_fingerprint: Revision
 
 
+# 整组Patch的宿主计划：整组身份、清单与按清单顺序排列的成员；approval_fingerprint覆盖其余全部字段。
 class ManagedPatchBatchPlan(ReadContract):
     version: Literal["managed-patch-batch-plan/v1"] = "managed-patch-batch-plan/v1"
     batch_id: UUID
@@ -47,6 +52,11 @@ class ManagedPatchBatchPlan(ReadContract):
 
     @model_validator(mode="after")
     def bound_members(self) -> Self:
+        """校验成员绑定，任一不满足即校验失败。
+
+        成员与清单文件一一对应且身份不重复，各成员的请求ID与审批指纹能由位置与清单重算得出；整组
+        审批指纹一致；序列化后不超过MAX_BATCH_PLAN_BYTES。
+        """
         if len(self.members) != len(self.manifest.files) or len(
             {member.plan_id for member in self.members}
         ) != len(self.members):
@@ -74,6 +84,7 @@ class ManagedPatchBatchPlan(ReadContract):
         return self
 
 
+# 整组计划及其审批决定（未决定时为空）。
 class ManagedPatchBatchApproval(ReadContract):
     version: Literal["managed-patch-batch-approval/v1"] = "managed-patch-batch-approval/v1"
     plan: ManagedPatchBatchPlan
@@ -81,6 +92,7 @@ class ManagedPatchBatchApproval(ReadContract):
 
     @model_validator(mode="after")
     def bounded_decision(self) -> Self:
+        """决定序列化后不超过MAX_BATCH_DECISION_BYTES。"""
         if self.decision is not None and (
             len(self.decision.model_dump_json().encode()) > MAX_BATCH_DECISION_BYTES
         ):

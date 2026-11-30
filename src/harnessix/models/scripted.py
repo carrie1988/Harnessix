@@ -32,6 +32,12 @@ class ScriptedProvider:
     async def stream(
         self, request: ModelRequest, cancel: CancelToken
     ) -> AsyncGenerator[ProviderEvent, None]:
+        """记下请求副本，再按request.step交出对应脚本步骤里各事件的副本。
+
+        Raises:
+            KernelError: `script_exhausted`，脚本没有这个步骤。
+            TurnCancelled: 被取消。
+        """
         self.requests.append(request.model_copy(deep=True))
         try:
             if request.step > len(self.steps):
@@ -46,6 +52,8 @@ class ScriptedProvider:
 
 
 class FakeProvider(ScriptedProvider):
+    """只有一个步骤、以一段固定文本正常结束的脚本Provider。"""
+
     def __init__(self, text: str = "已完成") -> None:
         super().__init__(
             [

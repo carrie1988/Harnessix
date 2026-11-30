@@ -1,4 +1,7 @@
-"""保存Reducer共用查询和Process Action一致性守卫；不执行状态提交或外部副作用。"""
+"""Reducer共用的查询与守卫：未结算调用、Turn查找、事件拒绝，以及旧Process Action投影的一致性校验。
+
+只读Thread投影，不提交状态，也不执行外部副作用。
+"""
 
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ from harnessix.thread.models import (
 
 
 def require(condition: bool, message: str) -> None:
+    """条件不成立时以`KernelError("invalid_event", message)`拒绝当前事件。"""
     if not condition:
         raise KernelError("invalid_event", message)
 
@@ -42,6 +46,11 @@ def effect_origin_is_recovery(content: ToolResultContent) -> bool:
 
 
 def get_turn(thread: Thread, turn_id: UUID) -> Turn:
+    """按ID取Thread里的Turn。
+
+    Raises:
+        KernelError: `turn_not_found`，Thread里没有该Turn。
+    """
     for turn in thread.turns:
         if turn.turn_id == turn_id:
             return turn
@@ -49,6 +58,11 @@ def get_turn(thread: Thread, turn_id: UUID) -> Turn:
 
 
 def pending_calls(turn: Turn) -> list[ToolCallContent]:
+    """返回Turn里已完成、但还没有已完成结果的普通工具调用，按调用顺序排列。
+
+    目录拒绝不在其中；结果只开始未完成的调用仍算未结算。Reducer要求结果按这个顺序写入：下一个
+    普通Tool Result只能属于第一个未结算调用。
+    """
     settled = {
         item.content.call_id
         for item in turn.items
@@ -83,6 +97,7 @@ def _process_effects(turn: Turn, call: ToolCallContent) -> list[ProcessActionEff
 
 
 def _action_status_reachable(source: ActionStatus, target: ActionStatus) -> bool:
+    """target能否从source沿ALLOWED_ACTION_TRANSITIONS经一步或多步到达；source自身不算。"""
     pending = list(ALLOWED_ACTION_TRANSITIONS.get(source, frozenset()))
     visited = set(pending)
     while pending:
@@ -102,6 +117,11 @@ def _validate_process_state(
     call: ToolCallContent,
     content: ProcessActionStateContent,
 ) -> None:
+    """校验一条旧Process Action状态观察。
+
+    要求：Turn在WAITING_ACTION且Action审批已决定并仍与调用匹配；观察绑定同一计划与Action；拒绝决定
+    对应DENIED；已有结论后不再追加；新状态能从上一条观察（首条从审批投影的状态）到达。
+    """
     approval = _process_approval(turn, call)
     require(
         turn.status == TurnStatus.WAITING_ACTION
@@ -152,6 +172,11 @@ def _validate_process_state(
 
 
 def _validate_process_result(turn: Turn, call: ToolCallContent, content: ToolResultContent) -> None:
+    """校验旧Process调用的Tool Result与最后一条Action结论一致。
+
+    取消等待时没有结论，只允许写入保留原Action身份、outcome=unknown、错误为uncertain_effect的结果。
+    与Process无关的调用直接通过。
+    """
     approval = _process_approval(turn, call)
     if approval is None and content.process is None:
         return

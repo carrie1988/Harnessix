@@ -1,4 +1,7 @@
-"""受管Patch：定义版本化数据合同及其跨字段一致性校验。"""
+"""精确编辑与单文件Patch计划的合同：编辑、提案、计划清单，以及宿主私有的准备结果。
+
+`ExactEdit`由现行工作区补丁动作使用；提案与清单是历史受管Patch计划的组成部分（`bridge_contracts`）。
+"""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from harnessix.domain.digests import digest
 from harnessix.tools.contracts import ReadContract, ReadToolError, Revision
 from harnessix.tools.workspace import _parts
 
+# 单个文件前后镜像的字节上限、单条编辑与整份提案的UTF-8上限，以及一份提案的编辑数上限。
 MAX_PATCH_BYTES = 1024 * 1024
 MAX_EDIT_BYTES = 128 * 1024
 MAX_PROPOSAL_BYTES = 256 * 1024
@@ -19,6 +23,11 @@ MAX_EDITS = 32
 
 
 def text_bytes(value: str) -> bytes:
+    """返回编辑文本的UTF-8字节；文本必须能编码，且除制表、回车、换行外不含控制字符。
+
+    Raises:
+        ValueError: 文本不能编码或含不支持的控制字符。
+    """
     try:
         result = value.encode("utf-8")
     except UnicodeError:
@@ -29,6 +38,11 @@ def text_bytes(value: str) -> bytes:
 
 
 def patch_path(value: str) -> str:
+    """校验Patch路径是指向具体文件的受限相对路径，原样返回。
+
+    Raises:
+        ValueError: 路径为空、越界或含被拒绝的部分。
+    """
     try:
         if not _parts(value):
             raise ValueError("Patch 必须定位具体文件")
@@ -37,12 +51,15 @@ def patch_path(value: str) -> str:
     return value
 
 
+# 一条精确编辑：把文件里唯一出现的old_text换成new_text（规则见planner.apply_exact_edits）。
+# old_text与new_text相同的编辑合同照常接受，规划时跳过。
 class ExactEdit(ReadContract):
     old_text: str = Field(min_length=1, max_length=MAX_EDIT_BYTES)
     new_text: str = Field(max_length=MAX_EDIT_BYTES)
 
     @model_validator(mode="after")
     def valid_edit(self) -> Self:
+        """old_text与new_text的UTF-8合计不超过MAX_EDIT_BYTES，超出时给出可原样反馈给模型的固定错误。"""
         # old_text与new_text相同的编辑不改变文件：合同照常接受，规划时跳过（ADR 0179）。此前它让
         # 整批作废，而模型重发时几乎总是只删掉这一条（NL2RepoBench 2026-11-17：21次里20次）。
         # 固定措辞的harnessix_错误可原样反馈给模型（参数反馈白名单），不含输入值。
@@ -54,6 +71,7 @@ class ExactEdit(ReadContract):
         return self
 
 
+# 历史受管Patch的单文件提案（apply_patch的参数）：路径、读取时的revision与至多MAX_EDITS条编辑。
 class PatchProposal(ReadContract):
     path: str = Field(min_length=1, max_length=1024)
     expected_revision: Revision
@@ -63,6 +81,7 @@ class PatchProposal(ReadContract):
 
     @model_validator(mode="after")
     def bounded_proposal(self) -> Self:
+        """拒绝不改变内容的编辑（固定错误，点名下标），并限制全部编辑的UTF-8总量。"""
         # 受管Patch的成功结果没有可携带说明的字段：不改变内容的编辑在这里仍然拒绝，不静默跳过
         # （ADR 0129第2.3节）。Workspace Patch改为跳过并在成功结果里点名（ADR 0179）。
         for index, edit in enumerate(self.edits):
@@ -82,6 +101,8 @@ class PatchProposal(ReadContract):
         return self
 
 
+# 单文件Patch计划的清单：路径、工作区与源文件revision、权限、提案摘要、前后镜像的摘要与大小；
+# fingerprint是其余字段的摘要。
 class PatchManifest(ReadContract):
     version: Literal["patch-plan/v1"] = "patch-plan/v1"
     path: str = Field(min_length=1, max_length=1024)
@@ -100,6 +121,7 @@ class PatchManifest(ReadContract):
 
     @model_validator(mode="after")
     def valid_fingerprint(self) -> Self:
+        """fingerprint必须等于其余字段的摘要，且前后镜像不能相同。"""
         if self.fingerprint != digest(self.model_dump(mode="json", exclude={"fingerprint"})):
             raise ValueError("Patch manifest 指纹不一致")
         if self.before_sha256 == self.after_sha256:

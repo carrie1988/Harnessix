@@ -1,4 +1,10 @@
-"""模型Context规划：按优先级、信任和Token预算准备Context。"""
+"""纯Context规划器：按优先级、信任与估算预算组合指令片段，生成模型指令正文与无正文检查记录。
+
+历史与工具定义的大小先固定计入预算；必选片段（运行时与用户指令）必须全部放入，否则规划失败；可选
+片段按优先级逐个尝试，放不下的记为omitted_budget。指令渲染成一份带优先级规则与信任标记的JSON文档。
+
+不负责：读取文件、Git、环境或调用Provider（动态来源见`context.sources`）。
+"""
 
 from __future__ import annotations
 
@@ -24,6 +30,7 @@ from harnessix.context.contracts import (
     PreparedContext,
 )
 
+# 每种片段的（信任级别, 优先级, 是否必选）；优先级高的先渲染，也先占用预算。
 _METADATA: dict[ContextFragmentKind, tuple[ContextTrust, int, bool]] = {
     ContextFragmentKind.RUNTIME_INSTRUCTION: (ContextTrust.RUNTIME, 600, True),
     ContextFragmentKind.USER_INSTRUCTION: (ContextTrust.USER, 500, True),
@@ -49,6 +56,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def _render(fragments: Sequence[ContextFragment]) -> str | None:
+    """把片段渲染成指令正文：含优先级规则与各片段信任标记的规范JSON；没有片段时为None。"""
     if not fragments:
         return None
     body = {
@@ -84,6 +92,11 @@ def _overflow(history: int, tools: int, instructions: int | None, available: int
 
 
 def _copy_and_order(fragments: Sequence[ContextFragment]) -> tuple[ContextFragment, ...]:
+    """深拷贝片段，按优先级降序、来源、身份排序。
+
+    Raises:
+        ValueError: 片段超过128个、身份重复，或来源与正文总量超过128 KiB。
+    """
     copied = tuple(fragment.model_copy(deep=True) for fragment in fragments)
     if len(copied) > 128:
         raise ValueError("Context Fragment 数量超过 128")
@@ -117,10 +130,25 @@ class ContextEngine:
     """只生成模型视图和无正文检查记录；不读取文件、环境或 Provider SDK。"""
 
     def __init__(self, limits: ContextLimits, fragments: Sequence[ContextFragment] = ()) -> None:
+        """绑定窗口限额与静态片段；片段在这里一次性拷贝并排好序。
+
+        Args:
+            limits: 窗口限额；调用方可按步放宽输入上限（ContextBuildInput.input_limit_tokens）。
+            fragments: 每次规划都带上的静态片段，通常是运行时与用户指令。
+
+        Raises:
+            ValueError: 片段超过128个、身份重复或总量超过128 KiB。
+        """
         self._limits = limits.model_copy(deep=True)
         self._fragments = _copy_and_order(fragments)
 
     def prepare(self, request: ContextBuildInput) -> PreparedContext:
+        """只用静态片段为一个模型步骤规划Context，检查记录为v1。
+
+        Raises:
+            ContextPreparationError: `context_budget_exceeded`，历史、工具定义与必选指令放不进可用
+                输入预算。
+        """
         return self._prepare(request, self._fragments)
 
     def prepare_sourced(
@@ -130,6 +158,15 @@ class ContextEngine:
         snapshots: Sequence[ContextSourceSnapshot],
         consistency: ContextConsistencySnapshot | None = None,
     ) -> PreparedContext:
+        """用静态片段加动态来源的片段规划Context。
+
+        单个来源产生v2检查记录；多个来源必须带一致性快照，产生v3。
+
+        Raises:
+            ValueError: 没有来源快照、多来源缺少一致性快照、来源数不符、片段不合规，或快照引用了
+                不存在的片段。
+            ContextPreparationError: `context_budget_exceeded`。
+        """
         copied_snapshots = tuple(snapshot.model_copy(deep=True) for snapshot in snapshots)
         if not copied_snapshots:
             raise ValueError("动态 Context 规划必须包含 Source 快照")
@@ -152,6 +189,7 @@ class ContextEngine:
         snapshots: tuple[ContextSourceSnapshot, ...] | None = None,
         consistency: ContextConsistencySnapshot | None = None,
     ) -> PreparedContext:
+        """规划的共同部分：核对来源快照，先放必选片段再按优先级尝试可选片段，生成对应版本的检查记录。"""
         if snapshots is not None:
             decision_ids = {fragment.fragment_id for fragment in fragments}
             snapshot_ids = {

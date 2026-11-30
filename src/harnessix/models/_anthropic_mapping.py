@@ -1,4 +1,4 @@
-"""模型Provider适配：在Anthropic事件与Provider中立合同间转换。"""
+"""把Provider中立的`ModelRequest`映射为Anthropic Messages的流式请求体。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,15 @@ from harnessix.thread.models import ToolCallContent, ToolCallRejectionContent, T
 def build_request(
     request: ModelRequest, config: AnthropicConfig
 ) -> tuple[dict[str, Any], dict[str, str]]:
+    """把模型请求映射为Messages请求体，返回(请求体, 线上别名到原工具名的映射)。
+
+    历史先经`_history.messages_for`规范化，再转成content block：工具结果并入user消息，相邻同角色消息
+    合并，历史必须以user开始和结束。指令、预算说明与目录说明合并为system；thinking固定关闭。
+
+    Raises:
+        InvalidModelRequest: Provider不支持工具却有工具或工具历史、历史不符合Messages要求、工具目录
+            无效，或请求体超过max_request_bytes。
+    """
     if not config.capabilities.tool_calls and (
         request.tools
         or any(

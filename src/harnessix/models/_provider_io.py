@@ -1,4 +1,8 @@
-"""模型Provider适配：跟踪Provider输出暴露边界与资源关闭。"""
+"""两个Provider适配器共用的尝试与I/O规则。
+
+包括：尝试结束事件与零用量、退避与Retry-After、凭据读取与校验、带期限与取消的I/O等待、流式响应的
+静默期限，以及哪些已交出的事件允许请求断开后作废重来。
+"""
 
 from __future__ import annotations
 
@@ -22,7 +26,9 @@ from harnessix.models.contracts import (
     ToolArgumentsProgress,
 )
 
+# API Key的长度上限。
 MAX_PROVIDER_API_KEY_BYTES = 8 * 1024
+# 采纳服务端Retry-After的上限（秒）。
 MAX_RETRY_AFTER_SECONDS = 60.0
 
 
@@ -54,6 +60,7 @@ def retry_delay_seconds(base: float, attempt: int, retry_after: float) -> float:
 
 
 def finish_attempt(attempt_id: UUID, failure: ResponseFailed | None = None) -> ModelAttemptFinished:
+    """尝试结束事件：没有失败时为completed，否则为failed并带`provider_<失败分类>`错误。"""
     return ModelAttemptFinished(
         attempt_id=attempt_id,
         outcome="failed" if failure else "completed",
@@ -68,6 +75,12 @@ def finish_attempt(attempt_id: UUID, failure: ResponseFailed | None = None) -> M
 
 
 async def wait_for_io[T](operation: Awaitable[T], cancel: CancelToken, deadline: float) -> T:
+    """在总期限内可取消地等待一次I/O。
+
+    Raises:
+        TimeoutError: 到达期限。
+        TurnCancelled: 被取消。
+    """
     # 每次 anext 可来自不同 Task，不能让 timeout 上下文跨越 yield。
     async with asyncio.timeout(max(0, deadline - asyncio.get_running_loop().time())):
         return await cancel.run(operation)
@@ -90,6 +103,12 @@ class StreamSilence:
         timeout: Callable[[], Exception],
         tool_call_started: Callable[[], bool],
     ) -> None:
+        """Args:
+        idle_seconds: 工具调用开始之前允许的最长静默。
+        deadline: 本次请求的总期限（事件循环时间）。
+        timeout: 静默超限时要抛出的异常（适配器HTTP库的读取超时）。
+        tool_call_started: 流状态是否已开始工具调用。
+        """
         self._loop = asyncio.get_running_loop()
         self._idle = idle_seconds
         self._deadline = deadline
@@ -105,6 +124,7 @@ class StreamSilence:
         self._reschedule()
 
     def limit(self) -> float:
+        """当前允许等到的时刻：请求交出前或工具调用开始后只受总期限约束，否则为最近活动加静默期限。"""
         if self._activity is None or self._tool_call_started():
             return self._deadline
         return min(self._deadline, self._activity + self._idle)
@@ -156,6 +176,11 @@ class StreamSilence:
 
 
 def validate_key(key: str, *, headers_env: str) -> str:
+    """校验API Key是不超长的可打印ASCII，并拒绝设置了自定义Header环境变量的环境。
+
+    Raises:
+        ValueError: Key缺失或格式无效，或headers_env指定的环境变量非空。
+    """
     if (
         not key
         or len(key) > MAX_PROVIDER_API_KEY_BYTES
@@ -168,6 +193,7 @@ def validate_key(key: str, *, headers_env: str) -> str:
 
 
 def read_key(config: ModelHTTPConfig, *, headers_env: str) -> str:
+    """从配置指定的环境变量读取API Key并校验（规则见`validate_key`）。"""
     return validate_key(os.environ.get(config.api_key_env, ""), headers_env=headers_env)
 
 

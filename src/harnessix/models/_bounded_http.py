@@ -1,4 +1,7 @@
-"""模型Provider适配：限制错误响应读取大小并关闭HTTP资源。"""
+"""有界HTTP传输：在SDK解析之前限制响应的总字节、分片数、SSE帧大小与帧数，并保证响应流被关闭。
+
+同时向流静默计时（`_provider_io.StreamSilence`）通告传输活动：只计字节到达，不接触内容。
+"""
 
 from __future__ import annotations
 
@@ -13,10 +16,15 @@ from harnessix.models.config import ModelHTTPConfig
 
 
 class ByteStream(Protocol):
+    """被包装的响应字节流：可异步迭代，可关闭。"""
+
     def __aiter__(self) -> AsyncIterator[bytes]: ...
-    async def aclose(self) -> None: ...
+    async def aclose(self) -> None:
+        """关闭底层流。"""
+        ...
 
 
+# 逐帧校验回调：参数是SSE事件名与data（多行data以换行相连），不合规时抛出InvalidWireData。
 FrameValidator = Callable[[bytes, bytes], None]
 
 # 一次模型请求的传输活动回调（ADR 0166）：适配器只在执行这次请求的子Task里设置；传输层在请求交给
@@ -31,6 +39,11 @@ class InvalidWireData(ValueError):
 
 
 class BoundedStream(httpx.AsyncByteStream):
+    """边转发边按SSE规则切帧并检查上限的响应字节流；seen_done记录是否见到[DONE]终结符。
+
+    迭代结束或出错时总会关闭底层流（SDK读取HTTP错误正文时也一样）。
+    """
+
     def __init__(
         self,
         source: ByteStream,
@@ -56,6 +69,13 @@ class BoundedStream(httpx.AsyncByteStream):
             await self.aclose()
 
     async def _iterate(self) -> AsyncGenerator[bytes, None]:
+        """原样转发字节块，同时按LF、CRLF或CR切行、按空行切帧并检查各项上限。
+
+        每帧交给逐帧校验；[DONE]终结符必须独占一帧，之后不能再有数据。不缓存整个响应。
+
+        Raises:
+            InvalidWireData: 超过上限、终结符格式无效或终结符之后还有数据。
+        """
         total = chunks = frames = frame_size = 0
         line = bytearray()
         data_lines: list[bytes] = []
@@ -110,12 +130,18 @@ class BoundedStream(httpx.AsyncByteStream):
             yield chunk
 
     async def aclose(self) -> None:
+        """关闭底层流；可重复调用。"""
         if not self._closed:
             await self._source.aclose()
             self._closed = True
 
 
 class BoundedTransport(httpx.AsyncBaseTransport):
+    """Chat Completions的HTTP传输包装：通告传输活动，拒绝压缩或非流式响应，换上有界流。
+
+    SSE响应另做逐帧校验。
+    """
+
     def __init__(
         self,
         inner: httpx.AsyncBaseTransport,
@@ -128,6 +154,11 @@ class BoundedTransport(httpx.AsyncBaseTransport):
         self._validate_frame = validate_frame
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        """发送请求并包装响应流；有界流另放在response.extensions["harnessix_stream"]，供读完后检查[DONE]。
+
+        Raises:
+            InvalidWireData: 响应被压缩或不是异步流；响应已关闭。
+        """
         activity = TRANSFER_ACTIVITY.get()
         if activity is not None:
             activity()
@@ -152,4 +183,5 @@ class BoundedTransport(httpx.AsyncBaseTransport):
         return response
 
     async def aclose(self) -> None:
+        """关闭底层传输。"""
         await self._inner.aclose()

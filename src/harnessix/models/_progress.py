@@ -13,6 +13,7 @@ from typing import Final
 
 from harnessix.models.contracts import ProviderEvent, ToolArgumentsProgress
 
+# 首次上报之后，参数每再增加这么多字节才上报一次，避免进度事件过密。
 PROGRESS_STEP_BYTES: Final = 256
 
 
@@ -25,6 +26,10 @@ class ArgumentProgress:
     announced: bool = False
 
     def add(self, fragment: str, tool: str | None) -> list[ProviderEvent]:
+        """累计一段参数片段，到了上报点时返回一条进度事件，否则返回空列表。
+
+        首批非空片段立即上报，之后每满PROGRESS_STEP_BYTES再报；空片段只在还没收到任何字节时通告一次0字节。
+        """
         size = len(fragment.encode("utf-8", "replace"))
         self.received += size
         if not size:

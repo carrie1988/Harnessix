@@ -1,4 +1,7 @@
-"""模型Context规划：定义可恢复Compaction尝试账本合同。"""
+"""Compaction账本的合同：Turn里的账本记录，以及推进它的六种账本事件（Agent Event v14起）。
+
+记录如何随事件变化见`thread.compaction_reducer`；本模块只定义形状与记录自身的一致性。
+"""
 
 from __future__ import annotations
 
@@ -20,9 +23,14 @@ from harnessix.domain.usage import (
     TokenCount,
 )
 
+# 尚未结束的Compaction状态。Turn里有这样的记录时，只能推进账本或取消（thread.reducer.apply_event），
+# Turn也不能结束。
 COMPACTION_OPEN = frozenset({"planned", "sampling"})
 
 
+# 一次Compaction在Turn里的账本记录：planned；发起摘要请求后sampling；最后summarized，或failed、
+# cancelled、interrupted之一。input/output_tokens_before记规划时的Turn用量，核对候选时据此还原来源
+# 状态。unaccounted_request_possible表示摘要请求可能已发出却没有尝试记录。
 class CompactionRecord(ContractModel):
     plan: CompactionPlan
     status: Literal["planned", "sampling", "summarized", "failed", "cancelled", "interrupted"]
@@ -41,6 +49,12 @@ class CompactionRecord(ContractModel):
 
     @model_validator(mode="after")
     def coherent_state(self) -> Self:
+        """校验阶段与各字段一致，任一不满足即校验失败。
+
+        开放阶段没有结束时间与序号；planned没有尝试，sampling必须有；summarized必须有成功请求、摘要
+        与候选证据，其余状态不能有候选；失败类状态必须有失败事实；计划、请求与结束的时间和序号依次
+        排列；尝试绑定目标步骤且索引为1。
+        """
         if self.attempt is not None and (
             self.attempt.step != self.plan.model_step or self.attempt.index != 1
         ):
@@ -107,30 +121,35 @@ class CompactionRecord(ContractModel):
         return self
 
 
+# 规划一次Compaction：计划与随之新冻结的Tool Result视图决定。事件序号必须紧跟计划的来源事件序号。
 class CompactionPlanned(ContractModel):
     type: Literal["compaction_planned"] = "compaction_planned"
     plan: CompactionPlan
     decisions: tuple[ToolResultViewDecision, ...] = Field(default_factory=tuple, max_length=8192)
 
 
+# 以下三种是摘要请求的尝试账本事件，内嵌普通模型尝试的同名事件；每次Compaction只允许一次请求。
 class CompactionAttemptStarted(ContractModel):
     type: Literal["compaction_attempt_started"] = "compaction_attempt_started"
     compaction_id: UUID
     event: ModelAttemptStarted
 
 
+# 摘要请求的累计用量观测。
 class CompactionUsageObserved(ContractModel):
     type: Literal["compaction_usage_observed"] = "compaction_usage_observed"
     compaction_id: UUID
     event: ModelUsageObserved
 
 
+# 摘要请求的结束。
 class CompactionAttemptFinished(ContractModel):
     type: Literal["compaction_attempt_finished"] = "compaction_attempt_finished"
     compaction_id: UUID
     event: ModelAttemptFinished
 
 
+# 提交摘要候选：摘要正文与候选窗口的摘要和大小；Reducer从计划与摘要重算候选并比对。
 class CompactionSummarized(ContractModel):
     type: Literal["compaction_summarized"] = "compaction_summarized"
     compaction_id: UUID
@@ -140,11 +159,13 @@ class CompactionSummarized(ContractModel):
 
     @model_validator(mode="after")
     def matching_identity(self) -> Self:
+        """摘要必须属于本次Compaction。"""
         if self.summary.compaction_id != self.compaction_id:
             raise ValueError("摘要与压缩运行身份不一致")
         return self
 
 
+# Compaction以失败、取消或中断结束并附上失败事实；摘要请求必须已经结算。
 class CompactionRejected(ContractModel):
     type: Literal["compaction_rejected"] = "compaction_rejected"
     compaction_id: UUID
@@ -153,6 +174,7 @@ class CompactionRejected(ContractModel):
     unaccounted_request_possible: bool = False
 
 
+# 全部Compaction账本事件。
 CompactionEvent = (
     CompactionPlanned
     | CompactionAttemptStarted

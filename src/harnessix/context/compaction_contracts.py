@@ -16,14 +16,20 @@ class CompactionPolicy(ContractModel):
     """窗口规划预算，不是开启自动压缩或发起付费请求的配置。"""
 
     spec_version: Literal["harnessix.compaction-policy/v1"] = "harnessix.compaction-policy/v1"
+    # 压缩后窗口（保留Item加摘要）的目标大小。
     target_history_tokens: int = Field(ge=512, le=8_388_608, strict=True)
+    # 目标里留给摘要Item的份额；摘要的完整投影不能超过它。
     summary_reserve_tokens: int = Field(default=4096, ge=256, le=1_000_000, strict=True)
+    # 摘要请求的来源文档上限；超过时规划失败，不截断重试。
     max_summary_input_tokens: int = Field(ge=512, le=8_388_608, strict=True)
+    # 无论预算如何都原样保留的最近闭合组数。
     retain_recent_groups: int = Field(default=2, ge=1, le=8192, strict=True)
+    # 扣除摘要预留后至少要省下的量，达不到就不压缩。
     min_savings_tokens: int = Field(default=256, ge=1, le=8_388_608, strict=True)
 
     @model_validator(mode="after")
     def leave_retained_budget(self) -> Self:
+        """摘要预留必须小于目标历史预算。"""
         if self.summary_reserve_tokens >= self.target_history_tokens:
             raise ValueError("摘要预留必须小于目标历史预算")
         return self
@@ -50,9 +56,11 @@ class CompactionPlan(ContractModel):
     policy: CompactionPolicy
     tool_result_view_policy: ToolResultViewPolicy
     anchors: tuple[CompactionAnchor, ...] = Field(default_factory=tuple, max_length=64)
+    # 规划时的模型历史；covered（被摘要替代）与retained（原样保留）按原顺序把它分成两部分。
     source_item_ids: tuple[UUID, ...] = Field(min_length=2, max_length=8192)
     covered_item_ids: tuple[UUID, ...] = Field(min_length=1, max_length=8192)
     retained_item_ids: tuple[UUID, ...] = Field(min_length=1, max_length=8192)
+    # 必须保留的Item：首条用户消息、当前Turn的用户消息与锚点所在闭合组的全部Item。
     pinned_item_ids: tuple[UUID, ...] = Field(min_length=1, max_length=8192)
     source_history_sha256: Digest
     model_history_sha256: Digest
@@ -65,6 +73,11 @@ class CompactionPlan(ContractModel):
 
     @model_validator(mode="after")
     def partition_and_budgets(self) -> Self:
+        """校验分区与预算，任一不满足即校验失败。
+
+        覆盖集与保留集恰好划分来源且保持原顺序，固定集与锚点都在保留集里；保留量加摘要预留不超过
+        目标，扣除后省下的不少于最小缩减量；摘要来源不超过输入上限。
+        """
         source = set(self.source_item_ids)
         covered = set(self.covered_item_ids)
         retained = set(self.retained_item_ids)
@@ -106,6 +119,7 @@ class CompactionSummary(ContractModel):
     @field_validator("text")
     @classmethod
     def valid_text(cls, value: str) -> str:
+        """摘要不能全是空白或含NUL，且必须能编码为UTF-8。"""
         if not value.strip() or "\x00" in value:
             raise ValueError("摘要不允许空白或NUL")
         try:

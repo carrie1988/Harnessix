@@ -9,14 +9,23 @@ from harnessix.patches.batch_contracts import MAX_BATCH_FILES
 from harnessix.patches.managed_contracts import PatchState
 from harnessix.tools.contracts import ReadContract, Revision
 
+# 一条运行记录序列化后的字节上限。
 MAX_RUN_EVENT_BYTES = 1024
+# 整组运行的终止原因。
 StopReason = Literal["completed", "cancelled", "timeout", "failed", "interrupted"]
+# 单个成员对文件的效果。
 MemberEffect = Literal["not_applied", "applied", "unknown"]
+# 整组效果：partial表示只有部分成员已应用。
 BatchEffect = Literal["not_applied", "applied", "partial", "unknown"]
+# 视为已应用的成员状态（含恢复时观察到后像）。
 APPLIED = frozenset({"applied", "observed_after"})
 
 
 def member_effect(state: PatchState) -> MemberEffect:
+    """由成员状态得出它对文件的效果。
+
+    APPLIED中的状态为已应用；pending、approved、failed、observed_before为未应用；其余为未知。
+    """
     if state in APPLIED:
         return "applied"
     if state in {"pending", "approved", "failed", "observed_before"}:
@@ -25,6 +34,11 @@ def member_effect(state: PatchState) -> MemberEffect:
 
 
 def ordered_progress(states: tuple[PatchState, ...]) -> None:
+    """成员状态必须是已应用前缀、至多一个未成功成员、其后全为pending，且没有rejected。
+
+    Raises:
+        ValueError: 状态序列不符合这一形状。
+    """
     stopped = False
     for state in states:
         if state == "rejected" or (stopped and state != "pending"):
@@ -33,6 +47,7 @@ def ordered_progress(states: tuple[PatchState, ...]) -> None:
             stopped = True
 
 
+# 一次整组运行的记录：started，或带终止原因的finished；started、completed与interrupted不能带错误码。
 class BatchRunRecord(ReadContract):
     version: Literal["managed-patch-batch-run/v1"] = "managed-patch-batch-run/v1"
     batch_id: UUID
@@ -44,6 +59,7 @@ class BatchRunRecord(ReadContract):
 
     @model_validator(mode="after")
     def valid_terminal(self) -> Self:
+        """阶段与终止原因一致，相应阶段不带错误码，序列化后不超过MAX_RUN_EVENT_BYTES。"""
         if (self.phase == "started") != (self.stop_reason is None):
             raise ValueError("运行阶段与终止原因不一致")
         if self.phase == "started" or self.stop_reason in {"completed", "interrupted"}:
@@ -54,6 +70,7 @@ class BatchRunRecord(ReadContract):
         return self
 
 
+# 一个成员在整组运行后的状态与效果。
 class BatchMemberEffect(ReadContract):
     plan_id: UUID
     state: PatchState
@@ -62,12 +79,14 @@ class BatchMemberEffect(ReadContract):
 
     @model_validator(mode="after")
     def known_effect(self) -> Self:
+        """状态不能是rejected，且效果等于member_effect(state)。"""
         if self.state == "rejected" or self.effect != member_effect(self.state):
             raise ValueError("成员效果与单文件事实不符")
         return self
 
 
 def aggregate(members: tuple[BatchMemberEffect, ...]) -> BatchEffect:
+    """汇总成员效果：有未知即unknown，全部已应用为applied，部分已应用为partial，否则not_applied。"""
     effects = {member.effect for member in members}
     if "unknown" in effects:
         return "unknown"
@@ -76,6 +95,7 @@ def aggregate(members: tuple[BatchMemberEffect, ...]) -> BatchEffect:
     return "partial" if "applied" in effects else "not_applied"
 
 
+# 整组运行的结果：运行记录、各成员效果与汇总效果。
 class BatchExecutionResult(ReadContract):
     version: Literal["managed-patch-batch-result/v1"] = "managed-patch-batch-result/v1"
     run: BatchRunRecord
@@ -84,6 +104,7 @@ class BatchExecutionResult(ReadContract):
 
     @model_validator(mode="after")
     def valid_effect(self) -> Self:
+        """成员身份不重复且状态符合ordered_progress，汇总效果一致，正常完成必须全部已应用。"""
         if len({member.plan_id for member in self.members}) != len(self.members):
             raise ValueError("成员身份重复")
         ordered_progress(tuple(member.state for member in self.members))

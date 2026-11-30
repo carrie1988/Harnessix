@@ -34,6 +34,10 @@ class CompletedChatInput:
     def capture(
         cls, request: ModelRequest, body: dict[str, Any], config: OpenAIChatConfig
     ) -> CompletedChatInput:
+        """记下一次请求的封装证明：身份、步骤、历史长度，以及历史消息、工具、指令与配置的摘要。
+
+        只保存摘要，不保存正文。
+        """
         prefix = request.model_copy(
             update={
                 "tools": (),
@@ -63,6 +67,11 @@ class CompletedChatInput:
         config: OpenAIChatConfig,
         prefix_items: int,
     ) -> int:
+        """下一步请求里可以从输入上界中扣除的重复封装字节数。
+
+        只在紧接上一步、历史前缀与配置都没变时扣除：工具定义与指令各自与上一请求相同时各计一份；
+        否则返回0。
+        """
         if (
             (self.thread_id, self.turn_id, self.step)
             != (request.thread_id, request.turn_id, request.step - 1)

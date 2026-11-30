@@ -1,4 +1,10 @@
-"""模型Provider适配：增量解析Anthropic流并验证事件顺序。"""
+"""Anthropic Messages流的状态机：逐个校验事件的顺序与形状，转换为Provider中立事件。
+
+正文增量实时交出；正文终值、工具调用提案与终态只在message_stop之后由`finish`一次交出。用量是累计值，
+只增不减，四项计数齐全才算完整。引用、服务器工具、推理块等未开启的能力一律按协议错误处理。
+
+不负责：HTTP与SSE帧的校验（`_anthropic_http`）、重试与错误分类（`anthropic`）。
+"""
 
 from __future__ import annotations
 
@@ -44,6 +50,7 @@ from harnessix.models.contracts import (
 from harnessix.thread.models import Usage
 
 _EVENT: TypeAdapter[RawMessageStreamEvent] = TypeAdapter(RawMessageStreamEvent)
+# 服务端用量的四项计数：输入Token是除output_tokens外三项之和，四项都出现才算用量完整。
 _COUNTS = (
     "input_tokens",
     "output_tokens",
@@ -53,11 +60,14 @@ _COUNTS = (
 
 
 def validate_event(value: object) -> RawMessageStreamEvent:
+    """按SDK的流事件类型严格校验一个原始事件，不做类型转换（例如bool不能当作int）。"""
     return _EVENT.validate_python(value, strict=True)
 
 
 @dataclass
 class Block:
+    """一个内容块的累积状态：正文，或工具调用的ID、名称与参数片段。"""
+
     type: str
     text: str = ""
     call_id: str = ""
@@ -67,9 +77,17 @@ class Block:
 
 
 class AnthropicStream:
+    """一次Anthropic流式尝试的解析状态；每个尝试新建一个，不跨尝试复用。"""
+
     def __init__(
         self, request: ModelRequest, names: dict[str, str], *, parallel: bool, attempt_id: UUID
     ) -> None:
+        """Args:
+        request: 本次模型请求，提供工具调用数与输出字符预算。
+        names: 线上别名到原工具名的映射。
+        parallel: 是否允许一次响应包含多个工具调用。
+        attempt_id: 用量观测所属的尝试。
+        """
         self._request = request
         self._names = names
         self._parallel = parallel
@@ -95,6 +113,11 @@ class AnthropicStream:
         return bool(self._call_ids) or any(b.type == "tool_use" for b in self._blocks.values())
 
     def feed(self, value: RawMessageStreamEvent) -> list[ProviderEvent]:
+        """校验并处理一个流事件，返回由它产生的Provider事件（可以为空）。
+
+        Raises:
+            InvalidWireData: 事件的顺序、形状、用量或大小不符合协议。
+        """
         event = validate_event(value.model_dump(warnings="error"))
         if self._stopped:
             raise InvalidWireData("消息终态之后出现额外事件")
@@ -184,6 +207,7 @@ class AnthropicStream:
         raise InvalidWireData("不支持的流事件")
 
     def _update_counts(self, values: dict[str, object]) -> None:
+        """合并一次用量快照与计费元数据：计数只增不减，输入Token要四项齐全才给出。"""
         candidate = dict(self._counts)
         details = values.get("output_tokens_details")
         fields = {key: values.get(key) for key in _COUNTS}
@@ -220,6 +244,7 @@ class AnthropicStream:
         self._counts, self._usage, self._billing = candidate, usage, billing
 
     def _observe(self) -> list[ProviderEvent]:
+        """用量或计费元数据有变化时交出一条ModelUsageObserved。"""
         snapshot = (self._usage, self._billing)
         if snapshot == self._last_observed:
             return []
@@ -239,6 +264,14 @@ class AnthropicStream:
             raise InvalidWireData("文本或工具参数超过大小预算")
 
     def finish(self) -> list[ProviderEvent]:
+        """在message_stop之后交出正文终值、工具调用提案与终态事件。
+
+        model_context_window_exceeded映射为context_overflow失败；end_turn、stop_sequence与tool_use必须与
+        是否有工具调用一致。只有tool_use结束时才交出工具调用。
+
+        Raises:
+            InvalidWireData: 流没有正常结束、用量不完整、结束原因未知或与工具调用不一致。
+        """
         if not self._stopped or any(key not in self._counts for key in _COUNTS):
             raise InvalidWireData("缺少 message_stop 或无法确定完整 Usage")
         usage = Usage(

@@ -1,4 +1,4 @@
-"""Trusted Action在Agent reducer中的纯校验规则。"""
+"""Trusted Action效果证据的归约校验；`item_reducer`写入Tool Result时调用。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,14 @@ def validate_trusted_action_effect(
     call: ToolCallContent,
     result: ToolResultContent,
 ) -> None:
-    """绑定调用、Router计划、可选审批和效果来源。"""
+    """核对Tool Result上的Trusted Action效果属于该调用；结果不带该效果时直接通过。
+
+    Plan ID必须由调用身份导出且等于结果的action_id；调用有审批时审批须已完成且计划一致；执行来源
+    （而非恢复来源）的效果只能在EXECUTING_TOOLS发布。
+
+    Raises:
+        KernelError: `invalid_event`，效果与调用、审批或Turn阶段不一致。
+    """
 
     effect = result.trusted_action
     if effect is None:

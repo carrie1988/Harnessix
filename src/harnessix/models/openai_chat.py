@@ -1,4 +1,11 @@
-"""模型Provider适配：实现OpenAI-compatible Chat Completions Provider端口。"""
+"""OpenAI-compatible Chat Completions的Provider实现。
+
+把`ModelRequest`映射为流式请求（`_chat_mapping`），在有界传输（`_bounded_http`）上读取SSE，由
+`_chat_stream`校验分片并还原正文、工具调用与用量；失败按服务的错误码与HTTP状态归一为`ResponseFailed`。
+可重试的失败在尚未交出不可作废的输出时退避重试，全部尝试共用一个总期限。
+
+不负责：按环境选择代理（`models.proxy`）、持久化事件（`agent.runtime`）。
+"""
 
 from __future__ import annotations
 
@@ -45,6 +52,7 @@ from harnessix.thread.models import Item
 
 
 def _failure(error: Exception) -> ResponseFailed:
+    """把异常归一为Provider中立的失败分类；无法识别的异常按invalid_provider_output处理。"""
     if isinstance(error, InvalidModelRequest):
         return ResponseFailed(code="invalid_request")
     if isinstance(error, ContentRefused):
@@ -113,6 +121,17 @@ class OpenAIChatProvider:
         transport: httpx.AsyncBaseTransport | None = None,
         api_key: str | None = None,
     ) -> None:
+        """校验配置与凭据，建立不读环境代理、不跟随重定向、只接受未压缩响应的HTTP客户端。
+
+        Args:
+            config: Provider配置；在这里深拷贝并重新校验。
+            transport: 替换底层HTTP传输（测试，或产品按环境选定的代理）；None时按配置直连或经
+                本机代理。
+            api_key: 宿主注入的短期凭据；None时从config.api_key_env指定的环境变量读取。
+
+        Raises:
+            ValueError: API Key缺失或格式无效，或环境里设置了OPENAI_CUSTOM_HEADERS。
+        """
         self.config = OpenAIChatConfig.model_validate_json(config.model_dump_json())
         key = (
             read_key(self.config, headers_env="OPENAI_CUSTOM_HEADERS")
@@ -152,6 +171,7 @@ class OpenAIChatProvider:
 
     @property
     def input_token_identity(self) -> tuple[str, str]:
+        """估算口径身份：("openai_chat", 模型名)。"""
         return "openai_chat", self.config.model
 
     def estimate_input_tokens(self, request: ModelRequest, *, prefix_items: int = 0) -> int:
@@ -201,6 +221,7 @@ class OpenAIChatProvider:
         await self.aclose()
 
     async def aclose(self) -> None:
+        """关闭HTTP客户端并丢弃上一请求的封装证明；之后的stream直接以invalid_request失败。"""
         self._closed = True
         self._completed_input = None
         await self._client.close()
@@ -220,6 +241,17 @@ class OpenAIChatProvider:
     async def stream(
         self, request: ModelRequest, cancel: CancelToken
     ) -> AsyncGenerator[ProviderEvent, None]:
+        """为一个模型步骤发起流式请求并交出Provider事件（端口合同见`ModelProvider.stream`）。
+
+        每个尝试都交出ModelAttemptStarted与ModelAttemptFinished；连接未建立或服务端明确拒绝的尝试另记
+        完整的零用量。只有尚未交出不可作废的输出（`_provider_io.persistent_output`）、失败可重试、尝试
+        次数未用完且未到总期限时才退避重试。请求无法映射或Provider已关闭时直接交出invalid_request。
+
+        以completed或tool_calls成功结束时记下本次请求的封装证明，供下一步估算输入上界时扣除重复部分。
+
+        Raises:
+            TurnCancelled: 请求被取消。
+        """
         cancel.checkpoint()
         if self._closed:
             yield ResponseFailed(code="invalid_request")

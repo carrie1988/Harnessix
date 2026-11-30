@@ -1,4 +1,4 @@
-"""模型Provider适配：构造Anthropic HTTP请求边界与错误映射。"""
+"""Anthropic响应的传输层校验：在SDK解析之前限制响应大小，并逐帧严格校验SSE事件。"""
 
 from __future__ import annotations
 
@@ -19,6 +19,13 @@ class MessageFrames:
         self.stopped = False
 
     def validate(self, name: bytes, data: bytes) -> None:
+        """校验一帧：事件名在允许集合内且等于JSON的type，非ping/error事件按SDK类型严格校验。
+
+        message_stop之后不再接受任何帧。
+
+        Raises:
+            InvalidWireData: 帧不符合协议。
+        """
         allowed = {
             b"message_start",
             b"message_delta",
@@ -42,6 +49,8 @@ class MessageFrames:
 
 
 class AnthropicByteStream(httpx2.AsyncByteStream):
+    """把Anthropic响应字节流包进有界流，并对每一帧做`MessageFrames`校验。"""
+
     def __init__(
         self,
         source: httpx2.AsyncByteStream,
@@ -57,15 +66,23 @@ class AnthropicByteStream(httpx2.AsyncByteStream):
         return self._bounded.__aiter__()
 
     async def aclose(self) -> None:
+        """关闭底层响应流。"""
         await self._bounded.aclose()
 
 
 class AnthropicTransport(httpx2.AsyncBaseTransport):
+    """Anthropic请求的HTTP传输包装：通告传输活动，拒绝压缩或非流式响应，并换上逐帧校验的有界流。"""
+
     def __init__(self, inner: httpx2.AsyncBaseTransport, config: AnthropicConfig) -> None:
         self._inner = inner
         self._config = config
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        """发送请求并包装响应流。
+
+        Raises:
+            InvalidWireData: 响应被压缩或不是异步流；响应已关闭。
+        """
         activity = TRANSFER_ACTIVITY.get()
         if activity is not None:
             activity()
@@ -80,4 +97,5 @@ class AnthropicTransport(httpx2.AsyncBaseTransport):
         return response
 
     async def aclose(self) -> None:
+        """关闭底层传输。"""
         await self._inner.aclose()

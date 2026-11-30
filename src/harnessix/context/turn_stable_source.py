@@ -36,15 +36,21 @@ class TurnStableContextSource:
 
     @property
     def source_id(self) -> str:
+        """被包装来源的ID。"""
         return self._source.source_id
 
     @property
     def kind(self) -> ContextFragmentKind:
+        """被包装来源的片段种类。"""
         return self._source.kind
 
     async def observe(
         self, request: ContextBuildInput, cancel: CancelToken
     ) -> ContextSourceObservation:
+        """同一Thread、Turn与Workspace下返回首次观察；否则观察被包装来源并记住结果。
+
+        每个Thread只记最近一个Turn的观察，至多记_MAX_THREADS个Thread。观察失败时不记录，错误原样抛出。
+        """
         held = self._observed.get(request.thread_id)
         if held is not None and held[:2] == (request.turn_id, request.workspace):
             self._observed.move_to_end(request.thread_id)

@@ -1,4 +1,7 @@
-"""Agent Session持久化的Trusted Action审批与效果投影。"""
+"""Trusted Action在Thread里的持久投影（Agent Event v20起）：审批请求Item与Tool Result上的效果证据。
+
+另含审批前由宿主Review提供者生成的有界可见证据`TrustedActionReview`。
+"""
 
 from __future__ import annotations
 
@@ -54,6 +57,7 @@ class TrustedActionApprovalRequestContent(ContractModel):
 
     @model_serializer(mode="wrap")
     def serialize_request(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """diff_artifact为空时不输出该字段。"""
         data: dict[str, Any] = handler(self)
         if self.diff_artifact is None:
             data.pop("diff_artifact", None)
@@ -61,6 +65,11 @@ class TrustedActionApprovalRequestContent(ContractModel):
 
     @model_validator(mode="after")
     def bound_projection(self) -> Self:
+        """校验投影自洽，任一不满足即校验失败。
+
+        整组Patch审批必须带Diff Artifact，Process审批不能带；未决定时只能是pending_approval；决定
+        必须绑定本请求指纹，且拒绝与denied一一对应；序列化后不超过16384字节。
+        """
         if self.presentation == "patch_batch" and self.diff_artifact is None:
             raise ValueError("Patch审批必须携带完整Diff Artifact")
         if self.presentation == "process" and self.diff_artifact is not None:

@@ -29,6 +29,11 @@ from harnessix.thread.models import (
 def validate_effect(
     thread: Thread, turn: Turn, call: ToolCallContent, content: ToolResultContent
 ) -> None:
+    """校验历史整组Patch结果：效果证据、完整批准、终止运行、结论与公开摘要彼此一致。
+
+    Raises:
+        KernelError: `invalid_event`，任一处不一致或私有效果、公开输出不符合合同。
+    """
     from harnessix.thread.reducer import require
 
     effect = content.patch_batch

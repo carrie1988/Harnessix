@@ -1,4 +1,11 @@
-"""模型Provider适配：实现Anthropic Messages流式Provider端口。"""
+"""Anthropic Messages API的Provider实现（不开启thinking）。
+
+把`ModelRequest`映射为流式请求（`_anthropic_mapping`），在有界、逐帧校验的传输（`_anthropic_http`）上
+读取SSE，由`_anthropic_stream`校验事件并还原正文、工具调用与用量；失败按错误类型与HTTP状态归一为
+`ResponseFailed`。重试规则与OpenAI-compatible实现相同。
+
+不负责：按环境选择代理（`models.proxy`）、持久化事件（`agent.runtime`）。
+"""
 
 from __future__ import annotations
 
@@ -35,6 +42,7 @@ from harnessix.models.contracts import ModelRequest, ProviderEvent, ResponseFail
 
 
 def _failure(error: Exception) -> ResponseFailed:
+    """把异常归一为Provider中立的失败分类；无法识别的异常按invalid_provider_output处理。"""
     if isinstance(error, APIError) and isinstance(error.__cause__, InvalidWireData):
         return ResponseFailed(code="invalid_provider_output")
     if isinstance(error, APIConnectionError | httpx2.TransportError | TimeoutError):
@@ -98,6 +106,16 @@ class AnthropicProvider:
         transport: httpx2.AsyncBaseTransport | None = None,
         api_key: str | None = None,
     ) -> None:
+        """校验配置与凭据，建立不读环境代理、不跟随重定向、只接受未压缩响应的HTTP客户端。
+
+        Args:
+            config: Provider配置；在这里深拷贝并重新校验。
+            transport: 替换底层HTTP传输；None时按配置直连或经本机代理。
+            api_key: 宿主注入的短期凭据；None时从config.api_key_env指定的环境变量读取。
+
+        Raises:
+            ValueError: API Key缺失或格式无效，或环境里设置了ANTHROPIC_CUSTOM_HEADERS。
+        """
         self.config = AnthropicConfig.model_validate_json(config.model_dump_json())
         key = (
             read_key(self.config, headers_env="ANTHROPIC_CUSTOM_HEADERS")
@@ -138,12 +156,22 @@ class AnthropicProvider:
         await self.aclose()
 
     async def aclose(self) -> None:
+        """关闭HTTP客户端；之后的stream直接以invalid_request失败。"""
         self._closed = True
         await self._client.close()
 
     async def stream(
         self, request: ModelRequest, cancel: CancelToken
     ) -> AsyncGenerator[ProviderEvent, None]:
+        """为一个模型步骤发起流式请求并交出Provider事件（端口合同见`ModelProvider.stream`）。
+
+        每个尝试都交出ModelAttemptStarted与ModelAttemptFinished；连接未建立或服务端明确拒绝的尝试另记
+        完整的零用量。只有尚未交出不可作废的输出（`_provider_io.persistent_output`）、失败可重试、尝试
+        次数未用完且未到总期限时才退避重试。请求无法映射或Provider已关闭时直接交出invalid_request。
+
+        Raises:
+            TurnCancelled: 请求被取消。
+        """
         cancel.checkpoint()
         if self._closed:
             yield ResponseFailed(code="invalid_request")

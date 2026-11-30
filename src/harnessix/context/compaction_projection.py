@@ -1,4 +1,4 @@
-"""模型Context规划：从事件历史投影Compaction有效状态。
+"""模型Context规划：把Compaction摘要投影为模型历史里一条低信任的助手消息Item。
 
 宿主自2026-11-10起在摘要正文开头写入英文说明头（SUMMARY_PROJECTION_HEADER），这类摘要以助手消息
 纯文本投影。此前的摘要正文没有说明头，仍按v1包成JSON对象：投影只由持久的正文决定，已记录的
