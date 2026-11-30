@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import signal
 import sys
@@ -261,6 +262,52 @@ async def test_cancel_token_and_close_are_durable_stop_reasons(tmp_path: Path) -
     lease = await handle.wait(token)
     assert lease.state == "exited" and lease.stop_reason == "cancelled"
     await supervisor.aclose()
+
+
+@pytest.mark.parametrize("cancel_after_loss", [False, True])
+async def test_a_killed_owner_ends_the_wait_as_unknown(
+    tmp_path: Path, cancel_after_loss: bool
+) -> None:
+    # 0.10.0b63及以前：Owner写过running回执之后被SIGKILL，refresh只看到同一份回执，
+    # wait()永远不返回，取消也停在stopping。现在Owner已退出而回执不是终态时记为unknown/host_lost。
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    marker = workspace / "target.pid"
+    code = (
+        "import os,sys,time; open(sys.argv[1],'w').write(str(os.getpid())); "
+        "print('running', flush=True); time.sleep(30)"
+    )
+    async with PosixProcessSupervisor(
+        tmp_path / "state", terminate_grace_seconds=0.05
+    ) as supervisor:
+        spec = build_process_spec(
+            invocation="argv",
+            argv=(sys.executable, "-I", "-c", code, str(marker)),
+            timeout_seconds=60.0,
+        )
+        handle = await supervisor.start(
+            _plan(workspace, spec, supervisor),
+            spec,
+            supervisor.capability,
+            workspace=workspace,
+            environment={},
+        )
+        try:
+            while not marker.exists() or handle.lease.state != "running":
+                await handle.refresh()
+                await asyncio.sleep(0.05)
+            owner = handle._owner  # noqa: SLF001 - 模拟Owner被系统杀掉
+            assert owner is not None
+            os.kill(owner.pid, signal.SIGKILL)
+            token = CancelToken()
+            if cancel_after_loss:
+                token.cancel()
+            lease = await asyncio.wait_for(handle.wait(token), 10)
+            assert supervisor.status(spec.process_id).state == "unknown"
+        finally:
+            with contextlib.suppress(ProcessLookupError, FileNotFoundError, ValueError):
+                os.kill(int(marker.read_text(encoding="utf-8")), signal.SIGKILL)
+    assert lease.state == "unknown" and lease.stop_reason == "host_lost"
 
 
 async def test_control_loss_is_reconciled_without_pid_authority(tmp_path: Path) -> None:

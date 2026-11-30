@@ -57,6 +57,12 @@ supersedes: []
 
 # Harnessix Code Process Runtime模块设计
 
+## 当前增量：Owner被杀后等待不再挂住（0.10.0b64）
+
+- **现象：** `SupervisedProcess.refresh`只在“完全没有回执”时检查Owner是否已退出。Owner写过`running`回执之后被SIGKILL（内存不足被系统杀掉、用户误杀），之后每次读到的都是同一份回执，`refresh`直接返回`running`；`wait()`永远不返回，取消时`stop()`发不出命令（控制通道已断，`process_control_lost`被吞掉），接着等终态，同样挂住。2026-11-29在0.10.0b63上实测：杀掉Owner后12秒内`wait()`与其取消都没有结束，Lease停在`stopping`。
+- **修改：** [`supervisor`](../../src/harnessix/processes/supervisor.py)的`refresh`先看Owner是否已退出，再读回执（Owner退出前写下的最后一份回执一定读得到，不会把正常结束误判为丢失）。Owner已退出而回执缺失时照旧记为`unknown/cleanup_failed`；回执存在但不是终态时记为`unknown/host_lost`，与恢复端`reconcile`对丢失Owner的处理相同。目标进程是否还在运行无法由Supervisor确认（没有PID控制权限），所以结果是“未知”而不是“已停止”。
+- **平台：** `SupervisedProcess`由POSIX与Windows Supervisor共用，三个平台同样修复。
+
 ## 当前增量：下一条命令的Owner提前启动（ADR 0168第2版D6）
 
 - 产品负责人2026-11-18批准，条件是三个平台正式验证。每条命令此前都要现场启动一个Owner解释器并导入pydantic与合同
