@@ -113,7 +113,7 @@ def test_installed_acceptance_workflow_uploads_no_private_state() -> None:
     assert job["strategy"]["matrix"]["include"] == [{"platform": "macos", "runner": "macos-latest"}]
     assert job["strategy"]["fail-fast"] is False
     uploads = [step for step in job["steps"] if "upload-artifact@" in step.get("uses", "")]
-    assert {step["id"] for step in uploads} == {"installed-evidence", "upgrade-evidence"}
+    assert {step["id"] for step in uploads} == {"installed-evidence"}
     installed = next(step for step in uploads if step["id"] == "installed-evidence")
     paths = installed["with"]["path"].splitlines()
     assert len(paths) == 7

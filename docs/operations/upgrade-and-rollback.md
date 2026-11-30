@@ -18,7 +18,6 @@ related_adrs:
 related_tests:
   - tests/product_config/test_product_state_restore.py
   - tests/agent/test_session_upgrade.py
-  - tests/governance/test_legacy_action_archive.py
   - tests/product_config/test_config_store.py
   - tests/trusted_actions/test_router.py
 supersedes: []
@@ -39,7 +38,7 @@ Revision支持的操作规则。
 | 状态 | 当前Schema机制 | 自动升级 | 降级策略 |
 |---|---|---|---|
 | Agent Session `sessions.db` | `agent_migrations(version, checksum)`，当前资源到0031 | 初始化时同一事务顺序执行 | 不支持Down Migration；恢复升级前完整备份或Plan绑定维护备份 |
-| 旧Action SQLite/PostgreSQL Journal | 冻结历史Schema | 当前产品不自动升级 | 停写归档；按[归档手册](legacy-action-archive.md)处理 |
+| 旧Action SQLite/PostgreSQL Journal | 冻结历史Schema | 当前产品不读取 | 归档脚本已删除；需要时用删除前的版本只读归档，见[归档手册（历史）](legacy-action-archive.md) |
 | Product Config源 | 只接受v2严格JSON；v1与其他版本报`product_config_invalid` | 不迁移（`config migrate`已删除） | 配置管理系统版本，或重新运行`harnessix code configure` |
 | Product Config审计库 | 内部SQLite表和Hash链 | Store初始化 | 与对应配置源和Session一起恢复 |
 | 当前Trusted Action Audit | 默认Schema v2；准入带父闭包的新Route Plan后v3 | v1启动时前向补齐Owner/Operation；v3不是每次Runtime初始化自动产生 | 不支持Down Migration；恢复升级前完整State Root备份 |
@@ -220,7 +219,6 @@ Agent Server通过`--expected-active-sha256`和`--expected-active-profile`对配
 | 领域 | 源码 | 测试 |
 |---|---|---|
 | Session Migration | [`session/sqlite.py`](../../src/harnessix/session/sqlite.py)、[`session/migrations`](../../src/harnessix/session/migrations/) | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) |
-| 旧SQLite Journal归档 | [`archive_legacy_action_state.py`](../../scripts/archive_legacy_action_state.py) | [`test_legacy_action_archive.py`](../../tests/governance/test_legacy_action_archive.py) |
 | 旧PostgreSQL Journal归档 | [归档手册](legacy-action-archive.md) | 停写后原生`pg_dump`与组织恢复演练 |
 | 配置活动CAS | [`product_config/store.py`](../../src/harnessix/product_config/store.py) | [`test_config_store.py`](../../tests/product_config/test_config_store.py) |
 | Action Audit v1→v2 | [`trusted_actions/store.py`](../../src/harnessix/trusted_actions/store.py)、[`trusted_actions/operation_store.py`](../../src/harnessix/trusted_actions/operation_store.py)、[`trusted_actions/ownership_store.py`](../../src/harnessix/trusted_actions/ownership_store.py) | [`test_router.py`](../../tests/trusted_actions/test_router.py)中的Migration、Owner和Operation故障用例 |

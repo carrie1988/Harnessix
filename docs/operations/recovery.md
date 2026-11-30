@@ -301,7 +301,6 @@ Artifact事实，不是数据合并；相关Action/Delivery/Process等其他数�
 
 | 恢复域 | 源码 | 测试 |
 |---|---|---|
-| 旧Action归档核对 | [`archive_legacy_action_state.py`](../../scripts/archive_legacy_action_state.py)、[归档手册](legacy-action-archive.md) | [`test_legacy_action_archive.py`](../../tests/governance/test_legacy_action_archive.py)；不作为产品恢复入口 |
 | Agent启动恢复 | [`agent/runtime.py`](../../src/harnessix/agent/runtime.py)的`_recover` | [`test_crash_recovery.py`](../../tests/agent/test_crash_recovery.py)、[`test_interactions.py`](../../tests/agent/test_interactions.py) |
 | Patch | `patches/managed.py`、`patches/batch_execution.py` | [`tests/patches`](../../tests/patches/) |
 | Process | [`processes/supervisor.py`](../../src/harnessix/processes/supervisor.py) | [`tests/processes`](../../tests/processes/) |

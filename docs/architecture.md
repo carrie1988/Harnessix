@@ -89,7 +89,6 @@ related_tests:
   - tests/delivery/test_trusted_action_patch.py
   - tests/delivery/test_filesystem.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/governance/test_legacy_action_archive.py
   - tests/agent/test_legacy_process_compatibility.py
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
@@ -548,8 +547,7 @@ recover_route(route):
 5. [Process Supervisor](../src/harnessix/processes/supervisor.py)、[Workspace](../src/harnessix/workspace/)与
    [Delivery](../src/harnessix/delivery/)；
 6. [产品收敛门禁](../tests/governance/test_product_runtime_convergence.py)、
-   [历史Session兼容](../tests/agent/test_legacy_process_compatibility.py)和
-   [旧库归档测试](../tests/governance/test_legacy_action_archive.py)；
+   [历史Session兼容](../tests/agent/test_legacy_process_compatibility.py)；
 7. [工程Eval v1数据定义](../benchmarks/taskpacks/harnessix-engineering-v1/definition.json)、
    [当前v2数据定义](../benchmarks/taskpacks/harnessix-engineering-v2/definition.json)、
    [确定性生成器](../scripts/generate_engineering_task_pack.py)和

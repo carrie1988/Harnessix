@@ -52,6 +52,9 @@ supersedes: []
 | E1 | `models/tool_result_text.TOOL_RESULT_TEXT_VERSION` | 没有任何引用 |
 | U3 | Git交付基准读取用途：`GitReadRuntime(for_delivery=True)`、`_run_baseline`、`_run_git_baseline`、`git_observation.GitBaselineReadResult`与`git_reader_binding`、`WindowsGitReadProcess.run_baseline`与交付用途绑定、`HostProcessRuntime`白名单里的三个交付专用`GIT_*`键名 | Git交付功能已删除，源码里只有测试构造交付端口；普通读取端口逐项不变 |
 | U4 | `WorkspaceTransactionRuntime.build_rollback`与`_build_rollback`、`_rollback_targets`、`_plan_rollback`；`execution.planner.verify_execution_plan_v2` | 没有产品调用方的死代码（产品回滚走`rollback_action`）；负责人决定一并删除 |
+| R1 | 8个`scripts/*_upgrade_probe.py`（旧Wheel建库再升级的探针） | 已失效（断言迁移数为22，实际32）；CI、Makefile与测试都不引用 |
+| R3 | `scripts/installed_product_upgrade_acceptance.py`（0.1.0→候选的不同版本升级验收）、它的两项治理测试与手动工作流里的升级步骤和上传 | 验证的正是“新版本读取旧版本数据”；工作流只能手动触发，不是发布门禁 |
+| P6 | `scripts/archive_legacy_action_state.py`与`tests/governance/test_legacy_action_archive.py`；`docs/operations/legacy-action-archive.md`改为历史说明（保留路径） | Action Plane在0.10.0b1之前已删除，没有Beta用户持有其数据库 |
 
 ## 3. 设计目标与非目标
 
@@ -132,6 +135,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 |---|---|---|
 | U3 | [`tools/git.py`](../../src/harnessix/tools/git.py)、[`processes/git_read_windows.py`](../../src/harnessix/processes/git_read_windows.py)、[`processes/git_observation.py`](../../src/harnessix/processes/git_observation.py)、[`processes/runtime.py`](../../src/harnessix/processes/runtime.py) | [`test_git_read_port_offline.py`](../../tests/tools/test_git_read_port_offline.py)、[`test_windows_git.py`](../../tests/tools/test_windows_git.py) |
 | U4 | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`execution/planner.py`](../../src/harnessix/execution/planner.py) | [`test_parent_closure_runtime.py`](../../tests/delivery/test_parent_closure_runtime.py)、[`test_windows_filesystem.py`](../../tests/delivery/test_windows_filesystem.py)、[`test_container.py`](../../tests/sandbox/test_container.py) |
+| R1/R3/P6 | [`installed-product-acceptance.yml`](../../.github/workflows/installed-product-acceptance.yml) | [`test_installed_product_acceptance.py`](../../tests/governance/test_installed_product_acceptance.py)、[`test_ci_test_paths.py`](../../tests/governance/test_ci_test_paths.py) |
 | S1/E1 | [`sandbox/capabilities.py`](../../src/harnessix/sandbox/capabilities.py)、[`models/tool_result_text.py`](../../src/harnessix/models/tool_result_text.py) | [`tests/sandbox/test_capabilities.py`](../../tests/sandbox/test_capabilities.py) |
 | C1/C3 | [`protocol/__init__.py`](../../src/harnessix/protocol/__init__.py)、[`generate_specs.py`](../../scripts/generate_specs.py) | [`tests/protocol/test_schemas.py`](../../tests/protocol/test_schemas.py)、[`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
 | P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |
