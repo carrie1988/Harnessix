@@ -413,13 +413,13 @@ stateDiagram-v2
 | Limit | 合同范围/默认 | 当前实际使用 | 已知差距 |
 |---|---|---|---|
 | `maxMessageBytes` | 4096～8 MiB；默认1 MiB | 握手后Codec与stdio后续`readline`使用协商最小值 | `publish_frame`检查完整UTF8含换行字节，超限返回`response_too_large` |
-| `maxPendingRequests` | 1～1024；默认64 | stdio以Server构造时的值建立Semaphore | Queue在握手前创建，客户端提出的更小值不会缩小已创建Semaphore |
-| `maxOutboundMessages` | 8～4096；默认256 | stdio以Server构造时的值建立有界Queue | 同样在握手前创建，客户端更小值不改变Queue容量 |
+| `maxPendingRequests` | 1～1024；默认64 | 握手完成（READY）后，stdio按协商后的生效值建立Semaphore，限制同时处理的请求数 | 无 |
+| `maxOutboundMessages` | 8～4096；默认256 | 写队列的物理容量取Server构造时的值；每次排队按协商后的生效值判断是否已满，满时等待 | 客户端提出的更小值只降低排队上限，不缩小已创建Queue的物理容量 |
 | `maxReplayEvents` | 1～1000；默认256 | 协商值写入结果 | `AgentApplicationService`当前按请求`limit`执行，未再按协商值收紧 |
 
-因此`InitializeResult.limits`当前不能全部解释为服务端强制执行的动态配额。`maxMessageBytes`有真实入站
-门禁；另外三项主要描述配置与容量，部分客户端协商值尚未贯穿运行时。该差距必须在后续协议演进时
-修复或重新定义，不能在客户端文档中承诺为全部强制Limit。
+因此`InitializeResult.limits`中，`maxMessageBytes`、`maxPendingRequests`、`maxOutboundMessages`由stdio按协商值
+强制执行；`maxReplayEvents`只写入结果，`AgentApplicationService`仍按请求的`limit`执行。该差距必须在后续协议
+演进时修复或重新定义，不能在客户端文档中承诺为强制Limit。
 
 ## 11. 方法合同与职责分类
 
