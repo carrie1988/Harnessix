@@ -595,6 +595,7 @@ def resolve_native_command(
         KernelError: `process_profile_context_mismatch`，Context不是该Profile的那一组。
     """
 
+    # 规划Context必须正是本Profile探测得到的那一组，且不带凭据与外部目录。
     if (
         context.cwd != "."
         or context.capabilities != owner.capabilities
@@ -605,6 +606,7 @@ def resolve_native_command(
     ):
         raise KernelError("process_profile_context_mismatch", "Process Profile规划上下文不匹配")
     profile = owner.profile
+    # 声明的资源：执行本Profile的进程、Workspace、每个额外可写目录，以及（不断网时）网络。
     access: Literal["read", "write"] = "write" if profile.workspace_mode == "read_write" else "read"
     resources = [
         canonical_action_resource(
@@ -675,6 +677,7 @@ def _validate_route(
             `process_profile_context_mismatch`，重新解析时规划Context不匹配。
     """
 
+    # 1. 用Route里的Workspace重新解析应有的资源声明。
     resolved = resolve_native_command(
         owner,
         arguments,
@@ -696,6 +699,7 @@ def _validate_route(
             ),
         )
     )
+    # 2. 逐项比较Route的安全绑定，任何一项不同都拒绝。
     descriptor = native_process_descriptor(owner.profile)
     if (
         route.binding.tool != descriptor.name

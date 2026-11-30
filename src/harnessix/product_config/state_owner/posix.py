@@ -53,10 +53,12 @@ def open_state_owner(state_root: Path, anchor: Path) -> Iterator[tuple[int, Call
         三者仍是打开时的同一批对象，不符时抛出`OSError`。退出上下文时关闭全部描述符。
     """
     with ExitStack() as resources:
+        # 1. 打开并核对父目录，记下它的身份。
         parent = os.open(state_root.parent, _DIRECTORY_FLAGS)
         resources.callback(os.close, parent)
         _trusted_parent(parent)
         parent_identity = _directory_identity(os.fstat(parent))
+        # 2. 在父目录里创建（如缺失）并打开私有锚点目录。
         try:
             os.mkdir(anchor.name, 0o700, dir_fd=parent)
             os.fsync(parent)
@@ -67,6 +69,7 @@ def open_state_owner(state_root: Path, anchor: Path) -> Iterator[tuple[int, Call
         _private(os.fstat(directory), directory=True)
         _private_acl(directory)
         directory_identity = _directory_identity(os.fstat(directory))
+        # 3. 在锚点里打开（如缺失则创建）私有锁文件。
         descriptor = _open_file(directory, ".lock", create=True)
         resources.callback(os.close, descriptor)
         os.fsync(directory)
@@ -92,5 +95,6 @@ def open_state_owner(state_root: Path, anchor: Path) -> Iterator[tuple[int, Call
             ):
                 raise OSError
 
+        # 4. 交出前先复核一次。
         checkpoint()
         yield descriptor, checkpoint

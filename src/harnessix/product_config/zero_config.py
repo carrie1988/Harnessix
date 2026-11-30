@@ -96,6 +96,7 @@ def zero_config_action_config(
         return _windows_action_config(environ)
     if platform != "posix":
         return build_product_action_config()
+    # POSIX：沙箱可用时先加沙箱内命令，沙箱外命令总是提供；说明文字写明沙箱是否可用。
     result = probe()
     shell = zero_config_shell(environ)
     profiles: list[ProductNativeProcessProfile] = []

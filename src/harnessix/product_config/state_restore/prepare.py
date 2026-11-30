@@ -112,14 +112,17 @@ def prepare_restore(
             `product_restore_candidate_missing`，候选目录的身份中途改变；
             `product_backup_not_quiet`，当前状态仍有活动写入者；以及备份验真的各种错误。
     """
+    # 1. 验真备份、核对确认的备份ID、确认当前状态静止。
     manifest = _verify(owner, backup, control)
     if manifest.backup_id != confirm_backup_id:
         raise KernelError("product_restore_confirmation_mismatch", "恢复确认与原备份实例不匹配")
     require_current_quiet(owner, control)
+    # 2. 请求ID派生的候选与保留目录都必须尚不存在。
     target = absolute_address(backup)
     candidate, previous = restore_paths(owner, restore_id)
     if os.path.lexists(candidate) or os.path.lexists(previous):
         raise KernelError("product_restore_id_conflict", "恢复请求ID的目录已有对象，禁止覆盖")
+    # 3. 再确认备份清单未变、备份不在任何Workspace内，然后复制成候选目录。
     with PrivateStateTree(target) as bundle, PrivateStateTree(target / "state") as original:
         body = read_small(bundle, "manifest.json", MAX_BACKUP_MANIFEST_BYTES)
         if trusted_backup_manifest(owner, body) != manifest:
@@ -128,6 +131,7 @@ def prepare_restore(
         require_backup_outside_workspaces(original, candidate, control)
         identity = _copy_candidate(owner, original, candidate, manifest, control, fault)
     try:
+        # 4. 复制完成后再确认一次静止与候选身份，生成计划；失败时清理候选。
         control.checkpoint()
         require_current_quiet(owner, control)
         parent = owner.state_root.parent.stat()

@@ -570,10 +570,12 @@ def _open_private_file(
     """
     if metadata_only and (create or writable):
         raise ValueError("元数据观察不能创建或修改文件")
+    # 第 2 步：校验路径写法、复核树根，`create`时先建好父目录。
     parts = _parts(relative)
     tree.checkpoint()
     if create and len(parts) > 1:
         tree.directory("/".join(parts[:-1]))
+    # 第 3 步：按平台打开叶文件；描述符与句柄登记到`resources`，退出时关闭。
     with ExitStack() as resources:
         if os.name == "posix":
             parent, descriptor = _open_posix_file(
@@ -589,7 +591,9 @@ def _open_private_file(
                 writable=writable,
                 metadata_only=metadata_only,
             )
+        # 第 4 步：交给调用方读写。
         yield descriptor
+        # 第 5 步：调用方正常退出后复核树根与文件身份。
         tree.checkpoint()
         if os.name == "posix":
             _verify_posix_file(tree, relative, descriptor, parent, created=create)

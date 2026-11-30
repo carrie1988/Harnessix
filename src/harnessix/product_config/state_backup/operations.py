@@ -146,12 +146,14 @@ def _quiet_databases(
         sqlite3.Error: 其他SQLite错误。
     """
     with ExitStack() as resources:
+        # 1. 取得两个运行时锁文件的独占锁，挡住正在启动的产品进程。
         for lock in ("sessions.db.runtime.lock", "action-audit.db.runtime.lock"):
             if not os.path.lexists(tree.path / lock):
                 write_new(tree, lock, b"\0")
             descriptor = resources.enter_context(tree.open_file(lock, writable=True))
             os.lseek(descriptor, 0, os.SEEK_SET)
             acquire_exclusive_file_lock(descriptor)
+        # 2. 对每个数据库取得保留写锁；忙即说明仍有写入者。
         for path in paths:
             if path not in (*DATABASES, PROCESS_DATABASE):
                 continue
@@ -184,6 +186,7 @@ def _quiet_databases(
                 }:
                     continue
                 raise
+        # 3. 全部锁都在时交出控制权；退出时ExitStack回滚、关闭连接并释放锁。
         yield
         control.checkpoint()
 

@@ -244,8 +244,10 @@ def _session_schema(database: sqlite3.Connection) -> None:
     Raises:
         KernelError: `product_backup_state_invalid`，任一项检查不通过。
     """
+    # 1. 库标识必须是本产品的Session库。
     if database.execute("PRAGMA application_id").fetchone() != (0x4858534B,):
         raise invalid_state()
+    # 2. 迁移记录必须恰好是某个已发布集合的前缀，逐项比对校验和。
     rows = database.execute("SELECT version,checksum FROM agent_migrations").fetchall()
     if len(rows) not in _MAX_VERSION_BY_MIGRATIONS or any(
         type(version) is not int or type(checksum) is not str for version, checksum in rows
@@ -256,6 +258,7 @@ def _session_schema(database: sqlite3.Connection) -> None:
         enumerate(_SESSION_MIGRATION_CHECKSUMS[: len(rows)], 1)
     ):
         raise invalid_state()
+    # 3. 投影与事件版本不得超过该迁移集合允许的最大值。
     maximum = _MAX_VERSION_BY_MIGRATIONS[len(applied)]
     if (
         database.execute(
@@ -339,12 +342,14 @@ async def _session_facts(
         await database.set_progress_handler(control.interrupt, 1000)
         await database.execute("PRAGMA query_only=ON")
         await database.execute("BEGIN")
+        # 加载并认证全部Thread投影，再逐个Thread认证事件。
         facts = await load_thread_facts(database, binding)
         threads = {str(fact.thread.thread_id): fact.thread for fact in facts}
         for fact in facts:
             control.checkpoint()
             await authenticated_events(database, binding, fact.thread.thread_id, 0)
         await _protocol_capacity(database)
+        # 逐条核对Artifact：所属Thread、引用、发布证明与正文。
         guard = ArtifactPublicationGuard(_VerificationOnlyScope(), binding)
         cursor = await database.execute(ARTIFACT_READ_SELECT + " ORDER BY artifact_id")
         async for row in cursor:

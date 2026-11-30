@@ -217,6 +217,7 @@ def diagnose_configuration(
         )
         checks[(check.scope, check.subject_id, check.code)] = check
 
+    # 快照已通过合同校验，这一项总是通过；其余各项按回退链逐个Profile检查。
     record("config", "product", "config_contract_valid", True)
     selected = profiles[selection.selected_profile]
     for profile_id in selection.profile_chain:
@@ -233,6 +234,7 @@ def diagnose_configuration(
         available, usable = _check_provider_secret(provider, secrets)
         record("secret", provider.credential.name, "config_secret_version_available", available)
         record("provider", provider.provider_id, "config_provider_auth_usable", usable)
+    # 按（对象种类，对象，检查项）排序后封装成报告。
     ordered = tuple(checks[key] for key in sorted(checks))
     return _build_diagnostic_report(snapshot, selection, ordered)
 
@@ -346,12 +348,14 @@ def default_provider_factory(
         `openai_chat`端点为`OpenAIChatProvider`，`anthropic`端点为`AnthropicProvider`。
     """
     capabilities = ChatCapabilities(**profile.capabilities.model_dump())
+    # 代理：显式配置优先，否则看进程环境；本机回环与自托管端点直连。
     proxy = model_request_proxy(
         definition.base_url,
         os.environ,
         configured=definition.proxy_url,
         direct=definition.self_hosted,
     )
+    # OpenAI Chat端点另有思考与等待时间的运行时调整，见`_openai_chat_provider`。
     if definition.kind == "openai_chat":
         return _openai_chat_provider(definition, profile, api_key, capabilities, proxy)
     from harnessix.models.anthropic import AnthropicProvider

@@ -608,6 +608,7 @@ def _validate_process_files(
         linked_lease = leases.get(identity)
         if linked_lease is None:
             raise _invalid_state_error()
+        # 回执：MAC必须有效，且进程不在运行中。
         if path.endswith("receipt.json"):
             receipt = parse_owner_receipt(read_small(tree, path, MAX_OWNER_RECEIPT_BYTES))
             verify_owner_receipt(
@@ -618,6 +619,7 @@ def _validate_process_files(
             )
             if receipt.state == "running":
                 raise KernelError("product_backup_not_quiet", "Process原回执仍为运行中")
+        # 标准输出与标准错误：大小与摘要必须等于Lease记载的持久化值。
         else:
             observation = (
                 linked_lease.stdout if path.endswith("stdout.bin") else linked_lease.stderr

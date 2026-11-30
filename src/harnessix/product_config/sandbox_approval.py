@@ -46,6 +46,7 @@ def sandboxed_command_responder(router: TrustedActionRouter) -> ApprovalResponde
         """
         if content.policy_id != SANDBOXED_COMMAND_POLICY_ID or content.presentation != "process":
             return None
+        # 按Router里的持久计划再核对一次，读取失败时交给人工。
         try:
             route = router.status(content.plan_id)
         except KernelError:

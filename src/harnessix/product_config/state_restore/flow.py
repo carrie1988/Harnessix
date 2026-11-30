@@ -85,9 +85,11 @@ def _complete(
         KernelError: `product_restore_state_changed`，位置组合不属于上述状态；以及核对、改名的错误。
     """
     candidate, previous = restore_paths(owner, plan.restore_id)
+    # 按目录身份识别三个位置上现在各是哪个对象。
     root_id, copy_id, old_id = (
         directory_identity(path) for path in (owner.state_root, candidate, previous)
     )
+    # 状态 1（终点）：只验真。
     if root_id == plan.candidate_identity:
         if copy_id is not None or old_id != plan.previous_identity:
             raise changed_state()
@@ -96,6 +98,7 @@ def _complete(
     if copy_id != plan.candidate_identity:
         raise changed_state()
     _snapshot(candidate, plan, control)
+    # 状态 2（起点）：核对候选与当前密钥、确认静止后，把原状态目录改名到保留位置。
     if plan.previous_identity is not None and root_id == plan.previous_identity and old_id is None:
         with PrivateStateTree(candidate) as tree:
             _verify_current_key(owner, tree)
@@ -104,10 +107,12 @@ def _complete(
         publish_tree(owner.state_root, previous)
         fault("restore.after_previous")
         root_id, old_id = directory_identity(owner.state_root), directory_identity(previous)
+    # 状态 3：状态目录必须已空出，保留位置必须是恢复前的状态。
     if root_id is not None or old_id != plan.previous_identity:
         raise changed_state()
     control.checkpoint()
     owner.require(owner.state_root)
+    # 把候选改名为状态目录，然后核对新状态目录与清单一致。
     publish_tree(candidate, owner.state_root)
     fault("restore.after_publish")
     _snapshot(owner.state_root, plan, control)
@@ -144,10 +149,12 @@ def _rollback(
     root_id, copy_id, old_id = (
         directory_identity(path) for path in (owner.state_root, candidate, previous)
     )
+    # 状态 1（起点）：什么都不做。
     if root_id == plan.previous_identity and old_id is None:
         if copy_id not in {None, plan.candidate_identity}:
             raise changed_state()
         return
+    # 状态 2：候选在状态目录，先把它改名回候选位置。
     if root_id == plan.candidate_identity:
         if copy_id is not None or old_id != plan.previous_identity:
             raise changed_state()
@@ -157,6 +164,7 @@ def _rollback(
         root_id, copy_id = directory_identity(owner.state_root), directory_identity(candidate)
     if not _is_candidate_moved_out(plan, root_id, copy_id, old_id):
         raise changed_state()
+    # 状态 3：把保留的原状态改名回状态目录（恢复前没有状态目录时不改名）。
     if plan.previous_identity is not None:
         control.checkpoint()
         publish_tree(previous, owner.state_root)
@@ -214,19 +222,23 @@ def settle_restore(
             `product_restore_journal_invalid`，Journal记录不匹配。
     """
     owner.require(owner.state_root)
+    # 已有结果：只核对当前目录仍与结果相符，再清除活动指针，不重复切换。
     prior = read_result(owner, plan.restore_id)
     if prior is not None:
         _verify_finished(owner, plan, prior, control)
         clear_active_restore(owner, plan.restore_id, digest)
         return prior
+    # 回退决定一经写入不可撤销：已选回退时拒绝改为继续。
     requested = rollback_requested(owner, plan.restore_id, digest)
     if requested and mode != "rollback":
         raise KernelError("product_restore_rollback_pending", "恢复已选择回退，不能改为继续恢复")
+    # 回退先写决定再改名，崩溃后重入时沿用同一选择。
     if mode == "rollback":
         request_rollback(owner, plan.restore_id, digest)
         _rollback(owner, plan, control, fault)
     else:
         _complete(owner, plan, control, fault)
+    # 目录已到终点：先写结果，再清除活动指针、解除启动阻断。
     result = ProductStateRestoreResult(
         restore_id=plan.restore_id,
         backup_id=plan.manifest.backup_id,

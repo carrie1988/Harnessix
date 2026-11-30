@@ -73,6 +73,7 @@ def inspect_product_actions(
         Action配置快照与能力报告；各自不可用时为None。
     """
 
+    # 1、2. 加载Action配置；它或模型配置不可用时把能力目录记为跳过。
     snapshot = _load(path, recorder, zero_config=zero_config, sandbox_probe=sandbox_probe)
     if snapshot is None:
         _record_catalog_prerequisite(recorder, "product_action_config_prerequisite_failed")
@@ -80,6 +81,7 @@ def inspect_product_actions(
     if product_snapshot is None:
         _record_catalog_prerequisite(recorder, "product_config_prerequisite_failed")
         return ActionPreflight(snapshot, None)
+    # 3. 诊断全部Action能力。
     began = recorder.started()
     try:
         capabilities = diagnose_product_actions(
@@ -108,6 +110,7 @@ def inspect_product_actions(
         None,
         began,
     )
+    # 4. 每项能力登记一条建议项检查。
     for evidence in capabilities.capabilities:
         verified = evidence.status == "verified"
         recorder.record(

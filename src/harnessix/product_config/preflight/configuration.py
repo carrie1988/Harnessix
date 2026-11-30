@@ -390,10 +390,12 @@ def inspect_configuration(
         解析出的配置快照与配置诊断报告；对应步骤没有成功时为None。
     """
 
+    # 读取、解析配置并选择Profile；前一步失败时后一步记为跳过。
     snapshot = _decode(_read(path, recorder), recorder)
     selection = _select(snapshot, profile_id, recorder)
     diagnostics: ConfigurationDiagnosticReport | None = None
     internal_failure = False
+    # 离线诊断；诊断自身抛出异常时记为内部失败，不中止预检。
     if snapshot is not None and selection is not None:
         try:
             diagnostics = diagnose_configuration(
@@ -404,6 +406,7 @@ def inspect_configuration(
             )
         except Exception:
             internal_failure = True
+    # 把诊断结果汇总成依赖与凭据两项检查，再检查自托管端点的Key长度。
     _provider_check(
         recorder,
         diagnostics,

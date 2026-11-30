@@ -215,6 +215,7 @@ def product_state_owner(state_root: Path) -> Iterator[ProductStateOwner]:
     """
     with ExitStack() as resources:
         try:
+            # 1. 规范状态目录地址并准备父目录。
             root = _state_address(state_root)
             if os.name == "posix":
                 from harnessix.product_config.state_owner.posix import open_state_owner
@@ -222,10 +223,12 @@ def product_state_owner(state_root: Path) -> Iterator[ProductStateOwner]:
                 from harnessix.product_config.state_owner.windows import open_state_owner
             else:
                 raise OSError
+            # 2. 打开平台锁端口（锚点目录与锁文件），非阻塞加锁。
             descriptor, verify_files = resources.enter_context(
                 open_state_owner(root, state_owner_anchor(root))
             )
             acquire_exclusive_file_lock(descriptor)
+            # 3. 锁文件内容固定为一个零字节：新建时写入，已存在时核对。
             if os.fstat(descriptor).st_size == 0:
                 if os.write(descriptor, b"\0") != 1:
                     raise OSError
@@ -254,6 +257,7 @@ def product_state_owner(state_root: Path) -> Iterator[ProductStateOwner]:
             if _lock_identity(descriptor) != identity or _lock_body(descriptor) != b"\0":
                 raise OSError
 
+        # 4. 交出Owner；退出时先使它失效，再关闭锁与目录句柄。
         owner = ProductStateOwner._from_context(root, checkpoint)
         try:
             yield owner

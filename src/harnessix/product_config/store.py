@@ -171,18 +171,21 @@ class SQLiteProductConfigStore:
         checked = ProductConfigSnapshot.model_validate_json(snapshot.model_dump_json())
         try:
             self._db.execute("BEGIN IMMEDIATE")
+            # 1. 读出并核对整条配置审计链（损坏即抛出）。
             self.config_events()
             row = self._db.execute(
                 "SELECT source_sha256, payload FROM product_config_snapshots "
                 "WHERE config_sha256 = ?",
                 (checked.config_sha256,),
             ).fetchone()
+            # 2. 同一摘要已有快照：内容相同则沿用库里那份，不追加事件。
             if row is not None:
                 existing = self._snapshot_row(row, checked.config_sha256)
                 if existing.config != checked.config:
                     raise KernelError("product_config_store_corrupt", "配置摘要碰撞或正文损坏")
                 self._db.execute("COMMIT")
                 return existing
+            # 3. 新快照：插入并追加`loaded`事件，然后提交。
             self._insert_snapshot(checked)
             self._append_config_event(
                 operation="loaded",
@@ -590,8 +593,10 @@ class SQLiteProductConfigStore:
         row = self._db.execute(
             "SELECT sequence, digest FROM product_config_event_head WHERE singleton = 1"
         ).fetchone()
+        # 新事件的序号与前驱摘要取自链头；链为空时从 1 开始、没有前驱。
         sequence = 1 if row is None else row[0] + 1
         previous = None if row is None else row[1]
+        # 先以全零摘要构造未校验的候选，再按候选内容求真实摘要并完整校验。
         candidate = ConfigAuditEvent.model_construct(
             _fields_set=None,
             sequence=sequence,
