@@ -1052,8 +1052,8 @@ recover(thread):
 | Thread投影 | [`reducer.py`](../../src/harnessix/thread/reducer.py) | `apply_event`、`replay` | [`test_store.py`](../../tests/agent/test_store.py) | `test_replay_and_projection_rebuild`、`test_terminal_cannot_reopen` | 在线/重放同一规则 |
 | Turn状态 | [`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py) | `_change_state`、`_model_attempt` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_step_budget`、`test_token_budget_prevents_tool_dispatch` | 状态和预算守卫 |
 | Item状态 | [`item_reducer.py`](../../src/harnessix/thread/item_reducer.py) | `_start_item`、`_finish_item` | [`test_store.py`](../../tests/agent/test_store.py) | `test_tool_result_pairing_and_order_in_reducer` | Item不可错配/重开 |
-| Provider流 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_sample` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_invalid_provider_stream_never_dispatches_tools`、`test_text_deltas_idempotency_and_trace_context` | 协议校验和Delta |
-| Tool调度 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_execute_calls`、`_execute_tool` | [`test_tool_scheduling.py`](../../tests/agent/test_tool_scheduling.py) | `test_parallel_read_results_commit_in_provider_order`、`test_non_opt_in_reads_remain_serial_barrier` | 有界并行和稳定顺序 |
+| Provider流 | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | `ModelSampler.sample` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_invalid_provider_stream_never_dispatches_tools`、`test_text_deltas_idempotency_and_trace_context` | 协议校验和Delta |
+| Tool调度 | [`tool_execution.py`](../../src/harnessix/agent/tool_execution.py) | `ToolCallExecutor.execute_calls`、`_execute_tool` | [`test_tool_scheduling.py`](../../tests/agent/test_tool_scheduling.py) | `test_parallel_read_results_commit_in_provider_order`、`test_non_opt_in_reads_remain_serial_barrier` | 有界并行和稳定顺序 |
 | 取消 | [`cancellation.py`](../../src/harnessix/domain/cancellation.py) | `CancelToken`、`TurnCancelled` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_user_cancel_during_provider_and_active_turn_conflict`、`test_cancel_during_tool_stops_follow_up_model` | 取消和子Task回收 |
 | Retry | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `retry_turn` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_terminal_turn_retry_creates_new_turn_and_is_idempotent`、`test_retry_rejects_completed_and_non_latest_turns` | 新Turn与安全限制 |
 | 审批 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `reply_approval` | [`test_approval_crash_recovery.py`](../../tests/agent/test_approval_crash_recovery.py) | `test_approval_crash_boundaries` | 各提交边界恢复 |
@@ -1074,8 +1074,10 @@ recover(thread):
    [`item_reducer.py`](../../src/harnessix/thread/item_reducer.py)，掌握不变量；
 3. 阅读[`ports.py`](../../src/harnessix/agent/ports.py)和
    [`session/ports.py`](../../src/harnessix/session/ports.py)，确认依赖倒置边界；
-4. 按`run_turn` → `accept_turn` → `_drive` → `_sample` → `_execute_calls` → `_execute_tool`阅读
-   [`runtime.py`](../../src/harnessix/agent/runtime.py)；
+4. 按`run_turn` → `accept_turn` → `_drive`阅读[`runtime.py`](../../src/harnessix/agent/runtime.py)，
+   再按`ModelSampler.sample`（[`model_sampling.py`](../../src/harnessix/agent/model_sampling.py)）→
+   `ToolCallExecutor.execute_calls` → `_execute_tool`（[`tool_execution.py`](../../src/harnessix/agent/tool_execution.py)）
+   → `TurnFinisher.finish`（[`turn_finish.py`](../../src/harnessix/agent/turn_finish.py)）阅读协作者；
 5. 在`_drive`的历史准备调用处转读
    [`model_history_runtime.py`](../../src/harnessix/agent/model_history_runtime.py)，理解Artifact验证与
    `ModelHistoryPrepared`提交之间的乐观重备边界；
@@ -1415,19 +1417,28 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 | `ToolCatalog` | [`tool_catalog.py`](../../src/harnessix/agent/tool_catalog.py) | 已注册工具的契约校验；按当前Turn选出本步向模型广告的工具 | 无 |
 | `HostNoticePublisher` | [`host_notices.py`](../../src/harnessix/agent/host_notices.py) | 请求说明、工具步骤说明、Session基线说明的落账 | 无 |
 | `CompactionCoordinator` | [`compaction_runner.py`](../../src/harnessix/agent/compaction_runner.py) | 为每个模型步骤准备并提交模型历史；判断、规划、请求摘要、校验并激活压缩窗口；核对历史引用的Artifact | 主动压缩的退避点、改用独立或写短摘要请求的Turn |
-| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环、模型采样、工具执行、Turn终结 | 取消令牌、增量订阅 |
+| `ModelSampler` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 一个模型步骤的采样：请求公开检查，逐个校验Provider事件并随流提交正文、尝试与用量，修复、核对并原子提交调用组；本步没有工具调用时在锁内关闭这一步（完成、补发宿主说明或因Steering、拒绝重入） | 无（一次采样的流状态`_StepStream`只活在那次调用里） |
+| `ToolCallExecutor` | [`tool_execution.py`](../../src/harnessix/agent/tool_execution.py) | 按持久调用顺序执行待执行调用：只读前缀并行、计划更新、`ask_user`提问、审批关口、分派执行、结果校验与公开检查后落账 | 无 |
+| `TurnFinisher` | [`turn_finish.py`](../../src/harnessix/agent/turn_finish.py) | 在锁内按事实修正终态，补齐未结算的压缩、模型尝试、Item与调用结果，连同状态迁移同一事务提交 | 无 |
+| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环（`_drive`：预算、Context、请求组装与Overflow重入）、审批与提问的答复、取消记录 | Thread锁表、活跃Turn与取消令牌、增量订阅 |
 
 ```mermaid
 flowchart LR
     Drive[AgentRuntime._drive] --> Notes[HostNoticePublisher.append_request_notes]
     Notes --> History[CompactionCoordinator.prepare_model_history]
     History --> Tools[ToolCatalog.model_tools_for_turn]
-    Tools --> Sample[AgentRuntime._sample]
-    Sample --> Execute[AgentRuntime._execute_calls]
+    Tools --> Sample[ModelSampler.sample]
+    Sample -->|有工具调用| Execute[ToolCallExecutor.execute_calls]
+    Sample -->|没有工具调用| Close[ModelSampler.close_model_step]
+    Close -->|重入| Drive
+    Close -->|finalizing| Finish[TurnFinisher.finish]
     Execute --> Step[HostNoticePublisher.append_step_notice]
     Step --> Drive
 ```
 
-模型采样、工具执行与Turn终结仍在`runtime.py`里，是下一步拆分的对象。事件顺序、锁范围、故障注入点与遥测
-调用都未改变。
+失败、取消、中断、过期与恢复路径同样经`TurnFinisher.finish`终结。事件顺序与内容、锁范围、asyncio任务与
+取消结构、故障注入点与遥测调用都未改变。`ModelSampler._sample_events`拆成了流消费
+（`_consume_stream`、`_accept_event`、`_admit_attempt`、`_complete_response`）、提案修复
+（`_repaired_proposals`）、调用组核对（`_proposal_definitions`）与提交（`_commit_call_group`）几步；
+`TurnFinisher.finish`的收尾内容由同模块的纯函数按原顺序生成。
 

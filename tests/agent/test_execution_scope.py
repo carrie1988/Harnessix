@@ -8,6 +8,7 @@ import pytest
 
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_execution import ToolCallExecutor
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -261,22 +262,23 @@ async def test_scoped_approval_reopen_and_reject(tmp_path, decision):
 
 
 @pytest.mark.parametrize("kind", ["unknown", "write", "mismatch"])
-async def test_scoped_dispatch_does_not_bypass_kernel_guards(tmp_path, kind):
+async def test_scoped_dispatch_does_not_bypass_kernel_guards(tmp_path, kind, monkeypatch):
     tools = ScopedTools(
         effect=EffectClass.DESTRUCTIVE if kind == "write" else EffectClass.READ_ONLY
     )
     store = SQLiteSessionStore(tmp_path / "s.db")
+    execute_tool = ToolCallExecutor._execute_tool
 
-    class DriftRuntime(AgentRuntime):
-        async def _execute_tool(self, thread_id, turn_id, call, token):
-            if kind == "mismatch":
-                call = call.model_copy(update={"tool_version": "changed"})
-            return await super()._execute_tool(thread_id, turn_id, call, token)
+    async def drift_execute_tool(self, thread_id, turn_id, call, token):
+        if kind == "mismatch":
+            call = call.model_copy(update={"tool_version": "changed"})
+        return await execute_tool(self, thread_id, turn_id, call, token)
 
+    monkeypatch.setattr(ToolCallExecutor, "_execute_tool", drift_execute_tool)
     provider = ScriptedProvider(
         [tool_step("unknown" if kind == "unknown" else "test.read"), answer()]
     )
-    async with DriftRuntime(store, provider, scoped_tools=tools) as runtime:
+    async with AgentRuntime(store, provider, scoped_tools=tools) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "门禁", request_id="guard")
     assert tools.scopes == []

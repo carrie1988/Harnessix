@@ -219,9 +219,9 @@ flowchart LR
 1. [agent/runtime.py](../../src/harnessix/agent/runtime.py) `accept_turn`：验证请求并持久化`ACCEPTED`；
 2. 同文件`resume_turn`：获取Thread锁并创建Cancel Token；
 3. 同文件`_drive`：Context、模型尝试、Tool执行和最终回答主循环；
-4. 同文件`_sample`：消费规范化Provider事件；
-5. 同文件`_execute_calls`：按效果类别和Provider顺序调度；
-6. 同文件`_execute_tool`：分派只读Tool、Patch、Process、Question等专用端口；
+4. [agent/model_sampling.py](../../src/harnessix/agent/model_sampling.py) `ModelSampler.sample`：消费规范化Provider事件；
+5. [agent/tool_execution.py](../../src/harnessix/agent/tool_execution.py) `ToolCallExecutor.execute_calls`：按效果类别和Provider顺序调度；
+6. 同文件`_execute_tool`：分派只读Tool、Patch、Process、Question等专用端口；Turn终态由[agent/turn_finish.py](../../src/harnessix/agent/turn_finish.py) `TurnFinisher.finish`提交；
 7. [agent/execution.py](../../src/harnessix/thread/execution_scope.py)：pending call、结果和执行辅助规则；
 8. [agent/telemetry.py](../../src/harnessix/agent/telemetry.py)：Turn操作如何关联Trace与Metric。
 
@@ -230,10 +230,10 @@ flowchart TD
     Accept[accept_turn: 持久ACCEPTED]
     Resume[resume_turn: Thread锁和Cancel Token]
     Prepare[prepare context/history]
-    Sample[_sample ModelProvider]
+    Sample[ModelSampler.sample]
     Persist[persist normalized items/usage]
     Calls{有Tool Call?}
-    Execute[_execute_calls]
+    Execute[ToolCallExecutor.execute_calls]
     Finish[FINALIZING -> COMPLETED]
 
     Accept --> Resume --> Prepare --> Sample --> Persist --> Calls
