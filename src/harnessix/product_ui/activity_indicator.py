@@ -24,10 +24,12 @@ from harnessix.product_ui.generation_estimate import (
 from harnessix.product_ui.projection import ProductViewState, TurnProjection
 from harnessix.product_ui.rendering import turn_status_label
 
-# 转动符号与计时的刷新间隔。
+# 转动符号与计时的刷新间隔，单位秒。
 TICK_SECONDS: Final = 0.12
-# 模型服务这么久没有返回新内容时，运行提示改为说明等了多久，而不是停在一个不动的数字上。
+# 模型服务这么久（单位秒）没有返回新内容时，运行提示改为说明等了多久，而不是停在一个不动的
+# 数字上。
 SILENCE_NOTICE_SECONDS: Final = 5.0
+# 转动符号的各帧，按顺序循环，每次刷新前进一帧。
 _FRAMES: Final = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 # Agent自己在运行的Turn状态；等待用户审批或回答的状态不在其中。
 _RUNNING: Final = frozenset(
@@ -69,6 +71,20 @@ def activity_text(
     “⠹ 等待模型服务响应 · 已等待 3 分 01 秒 · …”。
     silent_seconds从最近一次有新内容、或这一步开始调用模型算起。请求失败后正在重试时立即说明：
     “⠹ 等待模型服务响应 · 第 2 次尝试，上次网络中断或超时 · 已等待 15 秒 · …”。
+
+    Args:
+        status: 当前Turn的状态值。
+        elapsed_seconds: 本轮已运行的秒数（从界面第一次看到这一轮算起）。
+        frame: 转动符号的帧序号，按`_FRAMES`的长度取模。
+        streaming: 正在调用模型的步骤是否已有回复正文在流式输出。
+        generation: 进行中请求的估算；None表示没有生成进度。
+        silent_seconds: 距最近一次有新内容（或进入当前状态）的秒数。
+        phase_seconds: 距进入当前生成阶段（或进入、离开压缩）的秒数。
+        retry: 正在重试时的尝试信息；None表示不是重试。
+        compaction: 是否正在压缩较早的对话。
+
+    Returns:
+        “<符号> <活动说明> · 已运行 <时长>”。
     """
 
     # 提示按下列顺序取第一条成立的：压缩较早的对话；请求发出后还没有任何内容（静默超过
@@ -89,7 +105,15 @@ def activity_text(
 
 
 def _awaiting_response_label(retry: RequestRetry | None, silent_seconds: float) -> str:
-    """请求发出后还没有收到任何内容时的提示：正在重试时写明第几次尝试，并写明已等待多久。"""
+    """生成请求发出后还没有收到任何内容时的提示：正在重试时写明第几次尝试，并写明已等待多久。
+
+    Args:
+        retry: 重试信息；None表示第一次尝试。
+        silent_seconds: 已等待的秒数。
+
+    Returns:
+        “等待模型服务响应[ · 第 N 次尝试，上次…] · 已等待 <时长>”。
+    """
     attempt = "" if retry is None else f" · {retry.text}"
     return f"等待模型服务响应{attempt} · 已等待 {_duration(silent_seconds)}"
 
@@ -102,6 +126,15 @@ def _generation_label(
     进度还在变化时显示进度本身（阶段与估算的Token数）。进度静默超过`SILENCE_NOTICE_SECONDS`秒时：
     若工具参数被服务端攒着（只到了开头几个字节），写明这一阶段已用时、写完才会返回；否则写明
     模型服务已有多少秒（取整）没有返回新内容。
+
+    Args:
+        generation: 进行中请求的估算。
+        is_silent: 进度是否已静默超过`SILENCE_NOTICE_SECONDS`秒。
+        silent_seconds: 静默的秒数。
+        phase_seconds: 进入当前生成阶段的秒数。
+
+    Returns:
+        提示文字（不含转动符号与已运行时间）。
     """
     if not is_silent:
         return generation.label
@@ -112,12 +145,26 @@ def _generation_label(
 
 
 def _phase(generation: InFlightRequest | None) -> str | None:
-    """返回进行中请求所处的生成阶段；没有进行中的请求时返回None。"""
+    """返回进行中请求所处的生成阶段；没有进行中的请求时返回None。
+
+    Args:
+        generation: 进行中请求的估算；None表示没有。
+
+    Returns:
+        生成阶段，或None。
+    """
     return None if generation is None else generation.phase
 
 
 def _duration(seconds: float) -> str:
-    """把秒数（负数按0计，小数舍去）写成“N 秒”，满 60 秒时写成“M 分 SS 秒”。"""
+    """把秒数（负数按0计，小数舍去）写成“N 秒”，满 60 秒时写成“M 分 SS 秒”。
+
+    Args:
+        seconds: 时长，单位秒。
+
+    Returns:
+        时长文字，例如“23 秒”“2 分 05 秒”。
+    """
     whole = max(0, int(seconds))
     if whole < 60:
         return f"{whole} 秒"
@@ -129,6 +176,13 @@ def _has_reply_stream(view: ProductViewState, turn: TurnProjection) -> bool:
 
     `turn.model_step`是已结算用量的步数，正在调用模型的步骤号比它大；思考预览与生成进度不算
     回复正文，没有文字的流也不算。
+
+    Args:
+        view: 当前Thread视图。
+        turn: 当前Turn的摘要。
+
+    Returns:
+        有符合条件的回复正文流时为True。
     """
     return any(
         stream.text
@@ -140,26 +194,40 @@ def _has_reply_stream(view: ProductViewState, turn: TurnProjection) -> bool:
 
 
 class ActivityIndicator(Static):
-    """只在Turn运行时显示；计时从界面第一次看到这一轮开始，等待审批或回答的时间也计入。"""
+    """只在Turn运行时显示；计时从界面第一次看到这一轮开始，等待审批或回答的时间也计入。
 
+    由`ProductMainView`创建，每次渲染快照时经`follow`更新，自己的定时器每`TICK_SECONDS`秒只重画
+    这一行。所有时刻都取单调时钟，只在Textual的事件循环里调用。
+    """
+
+    # 一行高、左右各留1列、强调色。
     DEFAULT_CSS = """
     ActivityIndicator { height: 1; padding: 0 1; color: $accent; }
     """
 
     def __init__(self) -> None:
+        """创建指示器；初始隐藏，组件id为`activity`，不解析markup。"""
         super().__init__("", id="activity", markup=False)
         self.display = False
+        # 正在计时的Turn；没有当前Turn时为None（此时定时器不重画）。
         self._turn: UUID | None = None
+        # 界面第一次看到这一轮的单调时钟读数（秒），“已运行”从这里算起。
         self._since = 0.0
+        # 最近一次看到的Turn状态；空串表示这一轮还没有记录过状态。
         self._status = ""
+        # 正在调用模型的步骤是否已有回复正文在流式输出。
         self._streaming = False
+        # 最近一次的生成进度估算；None表示没有。
         self._generation: InFlightRequest | None = None
+        # 是否正在压缩较早的对话。
         self._compaction = False
+        # 最近一次的重试信息；None表示不是重试。
         self._retry: RequestRetry | None = None
         # 最近一次有新内容（生成进度变化），或进入当前状态的时刻；等待提示从这里算起。
         self._generation_at = 0.0
         # 进入当前生成阶段（思考、生成修改内容……）的时刻；攒参数时的“已用时”从这里算起。
         self._phase_at = 0.0
+        # 转动符号的帧序号，每次定时刷新加一。
         self._frame = 0
 
     def on_mount(self) -> None:
@@ -167,7 +235,14 @@ class ActivityIndicator(Static):
         self.set_interval(TICK_SECONDS, self._tick)
 
     def follow(self, state: ProductControllerState) -> None:
-        """随Controller状态切换显示；同一轮内只更新状态，不重置计时。"""
+        """随Controller状态切换显示；同一轮内只更新状态，不重置计时。
+
+        控制器未就绪、没有Turn或Turn不在`_RUNNING`状态时隐藏（没有Turn时同时忘掉计时起点）；
+        否则记下Turn、回复流与进度，显示并重画。
+
+        Args:
+            state: Controller最近发布的快照。
+        """
 
         view = state.thread_view
         turn = None if view is None else view.current_turn
@@ -185,7 +260,11 @@ class ActivityIndicator(Static):
         self._render_line()
 
     def _follow_turn(self, turn: TurnProjection) -> None:
-        """记下当前Turn与状态：换了Turn时从现在起重新计时；状态变化时等待提示从现在起重新计算。"""
+        """记下当前Turn与状态：换了Turn时从现在起重新计时；状态变化时等待提示从现在起重新计算。
+
+        Args:
+            turn: 当前Turn的摘要。
+        """
         if turn.turn_id != self._turn:
             self._turn, self._since = turn.turn_id, monotonic()
             self._status = ""
@@ -198,6 +277,9 @@ class ActivityIndicator(Static):
 
         进入或离开压缩时，阶段用时从现在算起；生成进度或重试信息变化时，等待提示从现在算起，
         其中生成阶段也变了时，阶段用时同样从现在算起。
+
+        Args:
+            view: 当前Thread视图。
         """
         generation, retry = in_flight_request(view), request_retry(view)
         if compacting(view) != self._compaction:
@@ -210,6 +292,7 @@ class ActivityIndicator(Static):
             self._generation_at = monotonic()
 
     def _tick(self) -> None:
+        """定时器回调：显示中且有Turn时转动符号前进一帧并重画；否则什么也不做。"""
         if self._turn is None or not self.display:
             return
         self._frame += 1

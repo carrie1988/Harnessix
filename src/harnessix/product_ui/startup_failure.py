@@ -31,11 +31,23 @@ _TITLES: Final = {
     "choose_state_directory": "状态目录不可写",
     "run_outside_sandboxed_parent": "Harnessix 运行在另一个沙箱里",
 }
+# 每份启动失败说明的最后一行：完整检查清单留给doctor。
 _DOCTOR_HINT: Final = "需要排查时运行 harnessix code doctor 查看完整检查结果。"
 
 
 def startup_failure_text(report: ProductPreflightReport, config: Path | None) -> str:
-    """不可启动时的说明；只列阻止启动的项，每项给出标题与可照做的步骤。"""
+    """生成不可启动时的说明；只列阻止启动的项，每项给出标题与可照做的步骤。
+
+    选项规则：先取状态为失败且要求为必需的检查；没有时取全部失败的检查；仍然没有时只给通用
+    说明。只有一项时写成“请这样做：1. … 2. 重新运行”，多项时逐项编号。
+
+    Args:
+        report: 未通过的启动预检报告。
+        config: 产品配置文件；缺少API Key时从中读出环境变量名。None表示不读配置。
+
+    Returns:
+        多行中文说明，最后一行是`_DOCTOR_HINT`。
+    """
 
     blocking = [c for c in report.checks if c.status == "failed" and c.requirement == "required"]
     failed = blocking or [c for c in report.checks if c.status == "failed"]
@@ -65,11 +77,28 @@ def startup_failure_text(report: ProductPreflightReport, config: Path | None) ->
 
 
 def _title(check: ProductPreflightCheck) -> str:
+    """给出一个失败检查的一句话标题。
+
+    Args:
+        check: 失败的预检项。
+
+    Returns:
+        修复标识在`_TITLES`里时为对应标题；否则为“启动检查未通过（<错误码>）”。
+    """
     title = _TITLES.get(check.remediation_id or "")
     return title if title is not None else f"启动检查未通过（{check.code}）"
 
 
 def _steps(check: ProductPreflightCheck, config: Path | None) -> str:
+    """给出一个失败检查可照做的步骤。
+
+    Args:
+        check: 失败的预检项。
+        config: 产品配置文件；None表示不读配置。
+
+    Returns:
+        缺少API Key时为按平台的设置命令；修复标识有说明时为该说明；否则建议运行doctor。可能多行。
+    """
     if check.remediation_id == "set_environment_secret":
         return api_key_setup_text(_secret_variables(config))
     text = remediation_text(check.remediation_id) if check.remediation_id else None
@@ -77,7 +106,15 @@ def _steps(check: ProductPreflightCheck, config: Path | None) -> str:
 
 
 def api_key_setup_text(names: Sequence[str]) -> str:
-    """按平台给出设置API Key环境变量的命令；变量名来自配置，本身不是机密。"""
+    """按平台给出设置API Key环境变量的命令；变量名来自配置，本身不是机密。
+
+    Args:
+        names: 要设置的环境变量名；为空时用`MODEL_API_KEY`。
+
+    Returns:
+        多行文字：Windows为PowerShell的`$env:`命令与`setx`持久化说明；其他平台为`export`命令
+        与应写入的Shell配置文件。不包含Key的值。
+    """
 
     variables = names or ("MODEL_API_KEY",)
     if os.name == "nt":
@@ -90,7 +127,13 @@ def api_key_setup_text(names: Sequence[str]) -> str:
 
 
 def _shell_profiles() -> str:
-    """登录时读取的Shell配置：macOS终端开登录Shell（bash读~/.bash_profile），Linux的bash读~/.bashrc。"""
+    """给出交互终端读取的Shell配置文件。
+
+    macOS的终端开登录Shell（bash读`~/.bash_profile`）；Linux的bash交互Shell读`~/.bashrc`。
+
+    Returns:
+        按平台的配置文件说明文字。
+    """
 
     if sys.platform == "darwin":
         return "~/.zshrc（zsh）或 ~/.bash_profile（bash）"
@@ -98,7 +141,14 @@ def _shell_profiles() -> str:
 
 
 def _secret_variables(config: Path | None) -> tuple[str, ...]:
-    """配置里声明的API Key环境变量名，去重并保持顺序；没有配置或读不出时为空。"""
+    """读出配置里声明的API Key环境变量名，去重并保持顺序；没有配置或读不出时为空。
+
+    Args:
+        config: 产品配置文件；None表示没有。
+
+    Returns:
+        环境变量名元组；读配置的任何异常都按空处理（这里只为生成说明，不报告配置错误）。
+    """
     if config is None:
         return ()
     try:
@@ -114,4 +164,13 @@ def _secret_variables(config: Path | None) -> tuple[str, ...]:
 
 
 def _indent(text: str, prefix: str) -> str:
+    """给多行文字的每一行加上前缀。
+
+    Args:
+        text: 多行文字。
+        prefix: 每行的前缀，例如3个空格。
+
+    Returns:
+        加了前缀的文字。
+    """
     return "\n".join(prefix + line for line in text.splitlines())

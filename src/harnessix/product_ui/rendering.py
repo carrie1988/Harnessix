@@ -1,4 +1,8 @@
-"""把产品投影转换为不含终端框架语义的有界展示行。"""
+"""把产品投影转换为不含终端框架语义的有界展示行。
+
+`transcript_lines`决定对话区显示哪些行、每行的角色与文字、是否定稿；`turn_status_label`与
+`thread_label`给状态栏和会话列表用。全部是纯函数，不依赖Textual。
+"""
 
 from __future__ import annotations
 
@@ -35,12 +39,15 @@ from harnessix.protocol.contracts import (
     ThreadView,
 )
 
+# 工具调用被运行时拒绝（不执行）的原因码到中文说明；键是`PublicToolCallRejectionContent.reason`
+# 的全部取值，查不到会抛出`KeyError`。
 _REJECTION_REASONS = {
     "unregistered_tool": "工具未注册",
     "invalid_arguments_json": "工具参数不是合法JSON",
 }
 # 一轮结束后“修改之后没有检查”提示的稳定身份（由轮次派生）。
 _COMPLETION_NOTICE_VERSION: Final = "harnessix.completion-evidence-notice/v1"
+# 计划步骤状态到行首符号：已完成、进行中、未开始。
 _PLAN_MARKS: Final = {"completed": "✓", "in_progress": "▸", "pending": "○"}
 # 文本Item按种类显示的角色标签。
 _TEXT_ROLES: Final = {
@@ -91,9 +98,11 @@ _FAILURE_TEXT: Final = {
         "操作结果无法确认，本轮已停止且不会自动重做；请先检查工作区改动（如 git status）再继续"
     ),
 }
-# 思考预览只显示最近的内容，避免长思考把对话挤出屏幕。
+# 思考预览只显示最近的内容，避免长思考把对话挤出屏幕：最多取最后3个非空行。
 _REASONING_TAIL_LINES: Final = 3
+# 并成一行后最多保留的Unicode字符数；超过时只留末尾这么多字符并以省略号开头。
 _REASONING_TAIL_CHARS: Final = 240
+# Turn状态到状态栏与会话列表里的中文说明；不在表里的状态原样显示。
 _TURN_STATUS_LABELS: Final = {
     "accepted": "准备中",
     "preparing_context": "准备中",
@@ -112,7 +121,14 @@ _TURN_STATUS_LABELS: Final = {
 
 
 def turn_status_label(status: str) -> str:
-    """Turn状态的中文说明；未知状态原样显示。"""
+    """给出Turn状态的中文说明；未知状态原样显示。
+
+    Args:
+        status: Turn的状态值，例如`calling_model`。
+
+    Returns:
+        `_TURN_STATUS_LABELS`里的中文说明；表里没有时返回`status`本身。
+    """
 
     return _TURN_STATUS_LABELS.get(status, status)
 
@@ -142,7 +158,18 @@ def _tool_call_line(
     content: PublicToolCallContent,
     results: dict[UUID, ProjectedItem],
 ) -> tuple[TranscriptLine, ...]:
-    """操作与其结果合成一行；并行调用时也能看出哪个结果属于哪个操作。"""
+    """操作与其结果合成一行；并行调用时也能看出哪个结果属于哪个操作。
+
+    Args:
+        entry: 工具调用的持久条目。
+        content: 该条目的工具调用正文。
+        results: 按调用ID索引的工具结果条目。
+
+    Returns:
+        没有对应说明（`tool_call_text`返回None，例如`update_plan`由计划行展示）时为空元组；
+        结果还没到时为一行“<操作> …”，不定稿；结果已到时为一行“<操作> → <结果>”，调用与结果都
+        已结束才定稿。
+    """
 
     text = tool_call_text(content)
     if text is None:
@@ -164,7 +191,16 @@ def _tool_call_line(
 def _entry_lines(
     entry: ProjectedItem, results: dict[UUID, ProjectedItem]
 ) -> tuple[TranscriptLine, ...]:
-    """一个持久条目的展示行：工具调用与结果并成一行，审批按决定显示，其余按正文种类显示。"""
+    """一个持久条目的展示行：工具调用与结果并成一行，审批按决定显示，其余按正文种类显示。
+
+    Args:
+        entry: 持久条目。
+        results: 按调用ID索引的工具结果条目，供工具调用合并结果。
+
+    Returns:
+        这个条目的展示行；审批行在已结束且有决定时才定稿；`approval_text`返回None的审批
+        （系统自动放行）不显示，返回空元组。
+    """
     content = entry.item.content
     if isinstance(content, PublicToolCallContent):
         return _tool_call_line(entry, content, results)
@@ -181,7 +217,15 @@ def _entry_lines(
 
 
 def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
-    """一个Item按正文种类得到的展示行（角色与文字）；没有可显示的内容时为空。"""
+    """一个Item按正文种类得到的展示行（角色与文字）；没有可显示的内容时为空。
+
+    Args:
+        item: 持久Item；工具调用与审批由`_entry_lines`处理，不会传到这里。
+
+    Returns:
+        展示行，`final`取默认值True，由调用方按条目是否结束改写。上下文压缩行里的数字取自
+        `tokens_before`/`tokens_after`，单位由`content.tokenizer`决定。
+    """
     item_id = item.item_id
     content = item.content
     if isinstance(content, PublicTextContent):
@@ -212,7 +256,15 @@ def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
 
 
 def _text_lines(item: PublicItem, content: PublicTextContent) -> tuple[TranscriptLine, ...]:
-    """文本Item显示为一行，角色按文本种类取`_TEXT_ROLES`；失败且没有正文的文本Item不显示。"""
+    """文本Item显示为一行，角色按文本种类取`_TEXT_ROLES`；失败且没有正文的文本Item不显示。
+
+    Args:
+        item: 文本Item，提供身份与状态。
+        content: 它的文本正文。
+
+    Returns:
+        一行展示；Item状态为`failed`且正文为空时为空元组。
+    """
     if item.status == "failed" and not content.text:
         # 断开后作废的半截回复（ADR 0144第5版）或失败时尚无正文：没有可显示的内容。
         return ()
@@ -220,7 +272,15 @@ def _text_lines(item: PublicItem, content: PublicTextContent) -> tuple[Transcrip
 
 
 def _plan_lines(item_id: UUID, content: PublicPlanContent) -> tuple[TranscriptLine, ...]:
-    """计划的每一步显示为一行：从1起的序号、状态符号（见`_PLAN_MARKS`）与步骤说明。"""
+    """计划的每一步显示为一行：从1起的序号、状态符号（见`_PLAN_MARKS`）与步骤说明。
+
+    Args:
+        item_id: 计划Item的身份，各行共用。
+        content: 计划正文。
+
+    Returns:
+        每个步骤一行，顺序与计划相同。
+    """
     return tuple(
         TranscriptLine(item_id, "计划", f"{index}. {_PLAN_MARKS[step.status]} {step.description}")
         for index, step in enumerate(content.steps, 1)
@@ -229,7 +289,15 @@ def _plan_lines(item_id: UUID, content: PublicPlanContent) -> tuple[TranscriptLi
 
 def _error_lines(item_id: UUID, content: PublicErrorContent) -> tuple[TranscriptLine, ...]:
     """错误Item显示为一行：用户主动取消显示为“任务已取消”提示；其余失败优先显示`_FAILURE_TEXT`
-    里的白话说明，没有对应说明时显示原始说明并附错误码。"""
+    里的白话说明，没有对应说明时显示原始说明并附错误码。
+
+    Args:
+        item_id: 错误Item的身份。
+        content: 错误正文，提供公开失败的错误码与说明。
+
+    Returns:
+        一行展示：取消时角色为“提示”，其余为“错误”。
+    """
     failure = content.failure
     if failure.code == "cancelled":
         # 用户主动取消不是错误。
@@ -243,20 +311,30 @@ def transcript_lines(view: ProductViewState | None) -> tuple[TranscriptLine, ...
 
     输出顺序：先是按持久Item顺序展开的展示行（已并入操作行的结果、只给模型看的宿主说明与
     会话基线说明不显示），再是还没有被持久Item取代的实时流，最后是一轮完成后的检查提示。
+
+    Args:
+        view: 当前Thread视图；None表示没有选中会话。
+
+    Returns:
+        对话区的全部行；`view`为None时为空元组。界面把开头连续的定稿行追加进历史区，其余行
+        在实时区显示。
     """
 
     if view is None:
         return ()
+    # 1. 预先算出：有调用的结果、按调用索引的结果、只给模型看的说明、宿主说明的中文短句。
     paired_call_ids = _tool_call_ids(view)
     results = _tool_results_by_call_id(view)
     model_only = _model_only_item_ids(view)
     host_notices = _host_notice_texts(view)
+    # 2. 持久条目按顺序展开。
     lines = [
         line
         for entry in view.items
         if _is_entry_shown(entry, paired_call_ids, model_only)
         for line in _shown_lines(entry, results, host_notices)
     ]
+    # 3. 还没有被定稿Item取代的实时流，以及一轮完成后的检查提示。
     final_ids = {entry.item.item_id for entry in view.items if entry.final}
     lines.extend(
         _stream_line(stream) for stream in view.streams if _is_stream_shown(stream, final_ids)
@@ -266,7 +344,14 @@ def transcript_lines(view: ProductViewState | None) -> tuple[TranscriptLine, ...
 
 
 def _tool_call_ids(view: ProductViewState) -> set[UUID]:
-    """收集投影里全部工具调用的调用身份。"""
+    """收集投影里全部工具调用的调用身份。
+
+    Args:
+        view: 当前Thread视图。
+
+    Returns:
+        全部工具调用的`call_id`集合；没有工具调用时为空集合。
+    """
     return {
         entry.item.content.call_id
         for entry in view.items
@@ -275,7 +360,14 @@ def _tool_call_ids(view: ProductViewState) -> set[UUID]:
 
 
 def _tool_results_by_call_id(view: ProductViewState) -> dict[UUID, ProjectedItem]:
-    """按调用身份索引投影里的工具结果条目；同一调用有多个结果时保留最后一个。"""
+    """按调用身份索引投影里的工具结果条目；同一调用有多个结果时保留最后一个。
+
+    Args:
+        view: 当前Thread视图。
+
+    Returns:
+        `call_id`到工具结果条目的映射。
+    """
     return {
         entry.item.content.call_id: entry
         for entry in view.items
@@ -290,6 +382,14 @@ def _is_entry_shown(
 
     这三类条目不单独显示：调用也在投影里的工具结果（结果已并入调用那一行）；只给模型看的宿主
     说明；会话基线的两条英文说明（同样只给模型看，不当作用户发言显示）。
+
+    Args:
+        entry: 持久条目。
+        paired_call_ids: 投影里全部工具调用的`call_id`。
+        model_only: 只给模型看的说明的Item身份。
+
+    Returns:
+        需要单独显示时为True。
     """
     content = entry.item.content
     is_paired_result = (
@@ -303,7 +403,17 @@ def _is_entry_shown(
 
 
 def _is_stream_shown(stream: TransientItemStream, final_ids: set[UUID]) -> bool:
-    """判断实时流是否显示：对应Item已经定稿、有缺口的思考预览与生成进度都不显示。"""
+    """判断实时流是否显示：对应Item已经定稿、有缺口的思考预览与生成进度都不显示。
+
+    进度流（含压缩进度）由运行提示与底栏显示，不进入对话区。
+
+    Args:
+        stream: 实时文本流。
+        final_ids: 已定稿的持久Item身份。
+
+    Returns:
+        需要显示时为True。
+    """
     return (
         stream.item_id not in final_ids
         and not (stream.reasoning and stream.gap)
@@ -315,6 +425,13 @@ def _completion_notice(view: ProductViewState) -> tuple[TranscriptLine, ...]:
     """刚以“已完成”结束的一轮：最后一次修改之后没有检查、或检查没有通过时，在对话末尾如实说明。
 
     只在实时区显示（不定稿），下一轮开始后消失，不改动已经追加到历史区的内容（Beta Issue #9）。
+
+    Args:
+        view: 当前Thread视图。
+
+    Returns:
+        需要提示时为一行“提示”，身份由Turn ID与`_COMPLETION_NOTICE_VERSION`派生；当前Turn
+        不是`completed`或`unverified_notice`没有提示时为空元组。
     """
     turn = view.current_turn
     if turn is None or turn.status != "completed":
@@ -329,7 +446,17 @@ def _completion_notice(view: ProductViewState) -> tuple[TranscriptLine, ...]:
 
 
 def _model_only_item_ids(view: ProductViewState) -> set[UUID]:
-    """只给模型看的宿主说明：取消后的说明（对话里上一轮已显示“任务已取消”），以及预算与目录说明。"""
+    """收集只给模型看的宿主说明的Item身份：取消后的说明，以及预算与目录说明。
+
+    取消后的说明不显示，因为对话里上一轮已显示“任务已取消”。目录说明按序号递增识别，视图里
+    该Turn的Item不完整时可能漏掉个别说明（ADR 0132）。
+
+    Args:
+        view: 当前Thread视图。
+
+    Returns:
+        要隐藏的Item身份集合（按Turn派生，含视图里实际不存在的身份）。
+    """
 
     by_turn: dict[UUID, list[UUID]] = {}
     for entry in view.items:
@@ -344,7 +471,16 @@ def _model_only_item_ids(view: ProductViewState) -> set[UUID]:
 def _shown_lines(
     entry: ProjectedItem, results: dict[UUID, ProjectedItem], host_notices: dict[UUID, str]
 ) -> tuple[TranscriptLine, ...]:
-    """宿主补发的说明换成一行中文提示；其余条目照常显示。"""
+    """宿主补发的说明换成一行中文提示；其余条目照常显示。
+
+    Args:
+        entry: 要显示的持久条目。
+        results: 按调用ID索引的工具结果条目。
+        host_notices: 宿主说明的Item身份到中文短句。
+
+    Returns:
+        这个条目的展示行。
+    """
     notice = host_notices.get(entry.item.item_id)
     if notice is None:
         return _entry_lines(entry, results)
@@ -352,7 +488,18 @@ def _shown_lines(
 
 
 def _host_notice_texts(view: ProductViewState) -> dict[UUID, str]:
-    """宿主补发说明的Item身份到界面短句；身份由Turn与步骤派生，一个Turn的步骤数不超过它的Item数。"""
+    """找出视图里的宿主补发说明，给出Item身份到界面短句的映射。
+
+    身份由Turn与步骤派生（`_HOST_NOTICE_TEXT`里的派生函数）。一个Turn的步骤数不超过它的Item数，
+    所以对每个Turn尝试步骤1到Item数即可覆盖全部可能。判定只看身份，不看正文前缀：用户自己输入
+    同样的文字仍显示为“你”。
+
+    Args:
+        view: 当前Thread视图。
+
+    Returns:
+        出现在视图里、且是用户消息的宿主说明身份到中文短句；没有时为空字典。
+    """
 
     by_turn: dict[UUID, list[ProjectedItem]] = {}
     for entry in view.items:
@@ -379,12 +526,30 @@ def _host_notice_texts(view: ProductViewState) -> dict[UUID, str]:
 
 @lru_cache(maxsize=8192)
 def _host_notice_item_ids(turn_id: UUID, step: int) -> tuple[UUID, ...]:
-    """界面每次刷新都重算展示行；派生身份是纯函数，按Turn与步骤记住即可。"""
+    """派生一个Turn的某一步可能出现的全部宿主说明身份，并按参数缓存。
+
+    界面每次刷新都重算展示行；派生身份是纯函数，按Turn与步骤记住即可（最多8192组）。
+
+    Args:
+        turn_id: Turn的ID。
+        step: 模型步骤号，从1开始。
+
+    Returns:
+        与`_HOST_NOTICE_TEXT`同序的Item身份。
+    """
     return tuple(item_id_of(turn_id, step) for item_id_of, _ in _HOST_NOTICE_TEXT)
 
 
 def _stream_line(stream: TransientItemStream) -> TranscriptLine:
-    """正文流显示全部已收到的文字；思考预览只显示最近几行，弱化处理且不落入历史。"""
+    """正文流显示全部已收到的文字；思考预览只显示最近几行，弱化处理且不落入历史。
+
+    Args:
+        stream: 要显示的实时文本流。
+
+    Returns:
+        一行不定稿的临时行：思考预览角色为“思考”；正文流角色为“Harnessix（生成中）”，有缺口
+        时文字换成固定提示。
+    """
 
     if stream.reasoning:
         return TranscriptLine(
@@ -400,7 +565,15 @@ def _stream_line(stream: TransientItemStream) -> TranscriptLine:
 
 
 def _reasoning_tail(text: str) -> str:
-    """思考预览的最后几行并成一行，过长时只留末尾并以省略号开头。"""
+    """思考预览的最后几行并成一行，过长时只留末尾并以省略号开头。
+
+    Args:
+        text: 思考预览的全部文本。
+
+    Returns:
+        最后`_REASONING_TAIL_LINES`个非空行以空格连接；超过`_REASONING_TAIL_CHARS`个字符时
+        为“…”加最后这么多字符；文本为空时为空字符串。
+    """
     lines = [line for line in text.strip().splitlines() if line.strip()]
     tail = " ".join(lines[-_REASONING_TAIL_LINES:])
     return tail if len(tail) <= _REASONING_TAIL_CHARS else "…" + tail[-_REASONING_TAIL_CHARS:]
@@ -410,6 +583,13 @@ def thread_label(view: ThreadView, status: str | None = None) -> str:
     """会话列表标签：创建时间、状态和轮数，不显示内部ID或Workspace路径。
 
     选中会话的状态由调用方传入当前Turn的实时状态，列表快照可能落后。
+
+    Args:
+        view: 会话列表里的Thread元数据。
+        status: 选中会话当前Turn的实时状态；None表示取快照里最近Turn的状态。
+
+    Returns:
+        “月-日 时:分 · 状态 · N轮”；时间按本机时区显示，没有任何Turn时状态为“新会话”。
     """
 
     created = view.created_at.astimezone().strftime("%m-%d %H:%M")

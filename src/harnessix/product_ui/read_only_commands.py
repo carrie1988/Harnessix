@@ -19,6 +19,7 @@ from typing import Final
 
 from harnessix.product_config.command_rules import ShellFamily, read_only_paths, simple_command
 
+# 命令末尾为带出退出码追加的`; exit $?`或`; exit $LASTEXITCODE`（不区分大小写），判断前去掉。
 _EXIT_PASSTHROUGH: Final = re.compile(r"\s*;\s*exit\s+\$(\?|LASTEXITCODE)\s*$", re.IGNORECASE)
 # 管道第一段允许出现的搜索或读取程序。
 _SEARCH: Final = frozenset(
@@ -37,12 +38,26 @@ _SHAPING: Final = frozenset(
         *("more", "less", "out-host"),
     }
 )
-# 引号外出现即不认：串联、后台、重定向、子命令与变量展开。
+# 引号外出现即不认：串联（`;`、`&&`）、后台（`&`）、重定向（`>`、`<`）、子命令（反引号与`$(`）
+# 和换行。
 _COMPLEX: Final = (";", "&", ">", "<", "`", "$(", "\n")
 
 
 def is_read_only_command(command: str) -> bool:
-    """这条命令只读或只做搜索；判定不了时返回False（仍算检查）。"""
+    """判断这条命令是否只读或只做搜索；判定不了时返回False（仍算检查）。
+
+    流程：
+    1. 去掉末尾的退出码透传；
+    2. 是沙箱外命令规则认定的内置只读命令时为True（按本机Shell语法）；
+    3. 否则按引号外的`|`切分管道，第一段是`_SEARCH`里的程序、其后各段都是`_SHAPING`里的程序时
+       为True；切分失败（有复合写法、引号不闭合、空段）时为False。
+
+    Args:
+        command: 命令文本。
+
+    Returns:
+        只读或只做搜索时为True。
+    """
 
     text = _EXIT_PASSTHROUGH.sub("", command).strip()
     shell: ShellFamily = "powershell" if os.name == "nt" else "posix"
@@ -57,10 +72,19 @@ def is_read_only_command(command: str) -> bool:
 
 
 def _pipeline(text: str) -> list[str]:
-    """按引号外的`|`切分管道；遇到`||`或其他复合写法返回空表。"""
+    """按引号外的`|`切分管道；遇到`||`或其他复合写法返回空表。
+
+    Args:
+        text: 去掉退出码透传后的命令文本。
+
+    Returns:
+        各段文本；出现`||`、`_COMPLEX`里的写法、引号不闭合或有空段时为空列表。
+    """
 
     segments: list[str] = []
+    # 当前段已收集的字符。
     current: list[str] = []
+    # 正在其中的引号字符；空串表示在引号外。
     quote = ""
     index = 0
     while index < len(text):
@@ -87,7 +111,14 @@ def _pipeline(text: str) -> list[str]:
 
 
 def _program(segment: str) -> str:
-    """管道一段里的程序名：去掉引号、路径与`.exe`后缀，转成小写。"""
+    """取出管道一段里的程序名：去掉引号、路径与`.exe`后缀，转成小写。
+
+    Args:
+        segment: 管道的一段，调用方保证不全是空白。
+
+    Returns:
+        程序名，例如`select-string`、`grep`。
+    """
     name = segment.split()[0].strip("'\"")
     name = re.split(r"[\\/]", name)[-1].lower()
     return name.removesuffix(".exe")

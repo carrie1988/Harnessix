@@ -20,12 +20,24 @@ _SPEC_VERSION = "harnessix.trusted-workspaces/v1"
 
 
 def trust_store_path() -> Path:
-    """信任记录文件：`~/.harnessix/trusted-workspaces.json`。"""
+    """给出信任记录文件的位置。
+
+    Returns:
+        `~/.harnessix/trusted-workspaces.json`；不检查是否存在。
+    """
     return Path.home() / ".harnessix" / "trusted-workspaces.json"
 
 
 def _load(store: Path) -> tuple[Path, ...]:
-    """读取已信任目录；文件缺失或损坏都按没有信任记录处理。"""
+    """读取已信任目录；文件缺失或损坏都按没有信任记录处理。
+
+    Args:
+        store: 信任记录文件。
+
+    Returns:
+        记录里的绝对路径；文件缺失、不是合法JSON、版本不符或没有列表时为空元组，非字符串或相对
+        路径的条目被跳过。
+    """
 
     try:
         document = json.loads(store.read_text(encoding="utf-8"))
@@ -42,13 +54,31 @@ def _load(store: Path) -> tuple[Path, ...]:
 
 
 def is_trusted(workspace: Path, store: Path) -> bool:
-    """工作区（解析符号链接之后）是否位于某个已信任目录之内。"""
+    """判断工作区（解析符号链接之后）是否位于某个已信任目录之内。
+
+    Args:
+        workspace: 工作区路径。
+        store: 信任记录文件。
+
+    Returns:
+        解析后的工作区等于或位于某个已信任目录之下时为True。
+    """
     resolved = workspace.resolve()
     return any(resolved.is_relative_to(entry) for entry in _load(store))
 
 
 def remember_trust(workspace: Path, store: Path) -> None:
-    """用临时文件加原子替换写入，文件只允许当前用户读写；几个进程同时确认时逐个合并，不丢记录。"""
+    """把工作区（解析后的路径）加入信任记录。
+
+    用临时文件加原子替换写入，文件只允许当前用户读写；几个进程同时确认时逐个合并，不丢记录。
+
+    Args:
+        workspace: 用户确认信任的工作区。
+        store: 信任记录文件。
+
+    Raises:
+        OSError: 写入失败或跨进程锁忙（`PrivateJsonBusy`）。
+    """
 
     with serialized_update(store):
         entries = {str(item) for item in _load(store)} | {str(workspace.resolve())}
@@ -56,6 +86,14 @@ def remember_trust(workspace: Path, store: Path) -> None:
 
 
 def _notice(workspace: Path) -> str:
+    """生成询问前写到stderr的说明：会读取哪些文件、会做什么。
+
+    Args:
+        workspace: 工作区路径，原样写进说明。
+
+    Returns:
+        多行中文说明。
+    """
     return (
         f"Harnessix 将在这个目录工作：{workspace}\n"
         "- 目录里的 AGENTS.md 等指令文件会被读取，并发送给你配置的模型\n"
@@ -82,6 +120,11 @@ def confirm_workspace_trust(
         environ: 环境变量；省略时用进程环境。
         interactive: 是否可以询问用户；省略时看标准输入是不是终端。
         read_answer: 读取用户回答的函数。
+
+    Returns:
+        True表示可以继续：工作区不是目录（交给启动预检报告）、已信任、本次显式信任，或用户回答
+        y/yes（记录写不进去时也继续，只提示下次还会询问）。False表示不继续：非交互且未信任（stderr
+        说明怎样信任）、输入被中断或用户没有同意。
     """
 
     if not workspace.is_dir():

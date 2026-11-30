@@ -15,6 +15,13 @@ class ProductUIError(Exception):
     """
 
     def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+        """记下错误码、说明与可重试标志；异常文本就是`message`。
+
+        Args:
+            code: 稳定错误码，例如`controller_busy`。
+            message: 固定的中文说明，不含路径或异常原文。
+            retryable: 原样重试是否可能成功；默认False。它不授权自动重放领域命令。
+        """
         super().__init__(message)
         self.code = code
         self.message = message

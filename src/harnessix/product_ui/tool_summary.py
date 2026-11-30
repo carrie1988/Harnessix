@@ -16,14 +16,16 @@ from harnessix.protocol.contracts import (
 )
 from harnessix.thread.approvals import SYSTEM_APPROVAL_ACTOR_PREFIX
 
-# 一行说明里引用文字的最大长度；超出时截断并加省略号。
+# 一行说明里引用文字的最大长度，单位是Unicode字符；超出时截断并加省略号。
 _MAX_TEXT = 160
+# 不需要看参数的工具到固定说明。
 _FIXED = {
     "git_status": "查看 Git 状态",
     "git_diff": "查看 Git 差异",
     "git_review": "查看 Git 状态和差异",
     "rollback_workspace_patch": "撤销之前的一次修改",
 }
+# 常见失败错误码到简短中文原因；显示为“失败：<原因>”，不附错误码。
 _ERRORS = {
     "process_nonzero_exit": "命令以非零状态退出",
     "process_timeout": "命令超时",
@@ -104,13 +106,29 @@ _USER_REASONS = {
 
 
 def tool_call_text(content: PublicToolCallContent) -> str | None:
-    """返回调用说明；计划更新另有计划行展示，返回None。"""
+    """返回调用说明；计划更新另有计划行展示，返回None。
+
+    Args:
+        content: 工具调用正文。
+
+    Returns:
+        `describe_tool`的说明；`update_plan`为None。
+    """
 
     return describe_tool(content.tool, content.arguments)
 
 
 def describe_tool(tool: str, arguments: Mapping[str, JsonValue]) -> str | None:
-    """用一句话说明工具调用要做什么，供对话记录与审批窗口共用。"""
+    """用一句话说明工具调用要做什么，供对话记录与审批窗口共用。
+
+    Args:
+        tool: 工具名，例如`exec_command.run`、`apply_patch_batch`、`read_file`。
+        arguments: 工具调用参数。
+
+    Returns:
+        按工具种类得到的说明：命令写明在沙箱内还是沙箱外并附命令首行；修改写涉及的文件；读、
+        搜索、查找写目标；不认识的工具为“调用 <工具名>”。`update_plan`返回None（计划行另行展示）。
+    """
 
     if tool == "update_plan":
         return None
@@ -135,7 +153,23 @@ def describe_tool(tool: str, arguments: Mapping[str, JsonValue]) -> str | None:
 
 
 def tool_result_text(content: PublicToolResultContent) -> str:
-    """成功只说完成（命令附退出码）；失败给出简短原因，不转述写给模型的提示。"""
+    """成功只说完成（命令附退出码）；失败给出简短原因，不转述写给模型的提示。
+
+    规则（按顺序）：
+    1. 成功：“完成”，结果里有`returncode`时附“（退出码 N）”；
+    2. 未成功且没有错误：“未完成（<outcome>）”；
+    3. `process_cancelled`：“已取消”；
+    4. `process_nonzero_exit`且有整数退出码：“失败（退出码 N）”；
+    5. 错误码在`_ERRORS`里：“失败：<原因>”；
+    6. 其余：错误说明是英文（全ASCII）且`_USER_REASONS`有该码时用其中文原因，否则取说明的
+       首句；截短后显示为“失败：<原因>（<错误码>）”。
+
+    Args:
+        content: 工具结果正文。
+
+    Returns:
+        一行结果说明。
+    """
 
     returncode = content.output.get("returncode") if isinstance(content.output, dict) else None
     if content.outcome == "succeeded":
@@ -158,7 +192,15 @@ def tool_result_text(content: PublicToolResultContent) -> str:
 
 
 def approval_text(content: PublicApprovalRequestContent) -> str | None:
-    """系统策略自动放行的审批不展示；其余说明谁在何时做了什么决定。"""
+    """系统策略自动放行的审批不展示；其余说明审批的当前决定。
+
+    Args:
+        content: 审批请求正文。
+
+    Returns:
+        还没有决定时为“等待你审批（Ctrl+A）”；决定者以`SYSTEM_APPROVAL_ACTOR_PREFIX`开头时为
+        None；否则为“已批准”或“已拒绝”，有原因时附“：<原因>”（截短）。
+    """
 
     decision = content.decision
     if decision is None:
@@ -170,6 +212,15 @@ def approval_text(content: PublicApprovalRequestContent) -> str | None:
 
 
 def _text(arguments: Mapping[str, JsonValue], *keys: str) -> str:
+    """按顺序取第一个值为非空字符串的参数。
+
+    Args:
+        arguments: 工具调用参数。
+        *keys: 候选参数名，按优先顺序给出（不同工具用不同的名字表示同一含义）。
+
+    Returns:
+        第一个非空字符串值；都没有时为空字符串。
+    """
     for key in keys:
         value = arguments.get(key)
         if isinstance(value, str) and value:
@@ -178,6 +229,14 @@ def _text(arguments: Mapping[str, JsonValue], *keys: str) -> str:
 
 
 def _patch_paths(arguments: Mapping[str, JsonValue]) -> list[str]:
+    """从`apply_patch_batch`的参数里取出各文件的路径。
+
+    Args:
+        arguments: 工具调用参数，文件列表在`files`里。
+
+    Returns:
+        各文件条目的`path`，保持原顺序；`files`不是列表时为空列表，没有`path`的条目被跳过。
+    """
     files = arguments.get("files")
     if not isinstance(files, list):
         return []
@@ -185,7 +244,15 @@ def _patch_paths(arguments: Mapping[str, JsonValue]) -> list[str]:
 
 
 def _patch_summary(paths: list[str]) -> str:
-    """一两个文件全部列出；更多时只给数量和第一个路径，完整清单在审批窗口和差异中。"""
+    """一两个文件全部列出；更多时只给数量和第一个路径，完整清单在审批窗口和差异中。
+
+    Args:
+        paths: 修改涉及的文件路径。
+
+    Returns:
+        0～2个文件时为“修改文件：<路径, 路径>”（没有路径时写“（无）”）；3个及以上为
+        “修改 N 个文件：<第一个路径> 等”。
+    """
 
     if len(paths) <= 2:
         return "修改文件：" + _short(", ".join(paths) or "（无）")
@@ -193,7 +260,14 @@ def _patch_summary(paths: list[str]) -> str:
 
 
 def _short(text: str) -> str:
-    """取第一行并截到`_MAX_TEXT`个字符；被截断或原文不止一行时加省略号。"""
+    """取第一行并截到`_MAX_TEXT`个字符；被截断或原文不止一行时加省略号。
+
+    Args:
+        text: 任意文字，例如命令或原因。
+
+    Returns:
+        去掉首尾空白后的第一行，最多`_MAX_TEXT`个字符，必要时以“…”结尾；全是空白时为空字符串。
+    """
     line = text.strip().splitlines()[0] if text.strip() else ""
     more = len(line) > _MAX_TEXT or "\n" in text.strip()
     return line[:_MAX_TEXT] + ("…" if more else "")

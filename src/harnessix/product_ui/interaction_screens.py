@@ -33,6 +33,8 @@ from harnessix.product_ui.paste_input import PasteAwareInput
 from harnessix.product_ui.tool_summary import describe_tool
 from harnessix.product_ui.turn_checkpoint import CheckpointChoice, checkpoint_minutes
 
+# 五类弹窗共用的Textual CSS：居中的对话框（宽88%、高85%、最宽120列），标题、摘要、内容区、输入框、
+# 错误行、弱化细节行与右对齐按钮行各自的样式类。
 _MODAL_CSS = """
 ModalScreen { align: center middle; }
 .interaction-dialog {
@@ -51,7 +53,15 @@ ModalScreen { align: center middle; }
 
 
 def approval_summary(pending: PendingApproval) -> str:
-    """审批窗口开头的一句话：Agent要做什么；会删除或覆盖数据时额外提醒。"""
+    """生成审批窗口开头的一句话：Agent要做什么；会删除或覆盖数据时额外提醒。
+
+    Args:
+        pending: 当前待决审批。
+
+    Returns:
+        “Agent 请求：<说明>”；说明取自`describe_tool`，参数不是JSON对象或没有说明时为
+        “调用 <工具名>”；效果类别是`destructive`时第二行加删除或覆盖数据的提醒。
+    """
 
     try:
         arguments = json.loads(pending.arguments_json)
@@ -70,7 +80,16 @@ RuleOffer = Callable[[PendingApproval], str | None]
 
 
 def _remember_label(pending: PendingApproval, rule_offer: RuleOffer | None) -> str:
-    """第二个批准按钮：修改类整体自动接受；命令能保存规则时长期保存，否则只记住本会话。"""
+    """给出第二个批准按钮的文字：修改类整体自动接受；命令能保存规则时长期保存，否则只记住本会话。
+
+    Args:
+        pending: 当前待决审批。
+        rule_offer: 给出可长期保存的命令规则（如“python -m unittest *”）的函数；None表示没有规则。
+
+    Returns:
+        修改类审批为“批准并自动接受本会话的修改”；有可保存规则时为“批准并以后不再询问：<规则>”；
+        否则为“批准并在本会话允许相同操作”。
+    """
 
     if pending.approval_type in EDIT_APPROVAL_TYPES:
         return "批准并自动接受本会话的修改"
@@ -81,7 +100,15 @@ def _remember_label(pending: PendingApproval, rule_offer: RuleOffer | None) -> s
 
 
 def _evidence_lines(review: ApprovalReview) -> list[str | Text]:
-    """审批窗口证据区的内容：修改文件只看差异，其他操作看完整参数和差异证据的状态。"""
+    """生成审批窗口证据区的内容：修改文件只看差异，其他操作看完整参数和差异证据的状态。
+
+    Args:
+        review: 审批视图：待决审批、采用的证据与是否允许批准。
+
+    Returns:
+        修改类审批且差异存档已读取并能整理时，为“将要做的修改：”加整理后的差异；否则为完整参数，
+        再加一段按证据状态的说明（READY时附差异原文，不可用时附原因码）。
+    """
 
     pending, evidence = review.pending, review.evidence
     rendered = (
@@ -134,7 +161,9 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
     否则按键会落到原因输入框（删除右侧单词）或按钮上而悄无声息。
     """
 
+    # 弹窗共用样式，见`_MODAL_CSS`。
     CSS = _MODAL_CSS
+    # Esc关闭；Ctrl+F优先由窗口接住（收尾）；PgUp/PgDn翻看证据，不在快捷键栏显示。
     BINDINGS = [
         Binding("escape", "close_modal", "关闭"),
         Binding("ctrl+f", "wrap_up", "让它收尾", priority=True),
@@ -143,12 +172,24 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
     ]
 
     def __init__(self, review: ApprovalReview, rule_offer: RuleOffer | None = None) -> None:
+        """创建审批窗口；第二个批准按钮的文字在这里确定。
+
+        Args:
+            review: 打开窗口时的审批视图，窗口打开期间不变。
+            rule_offer: 给出可长期保存的命令规则的函数；None表示没有规则。
+        """
         super().__init__()
         self.review = review
         self.remember_label = _remember_label(review.pending, rule_offer)
 
     def compose(self) -> ComposeResult:
-        """Textual在挂载时调用：摘要、证据区、原因输入框、四个按钮与审计细节。"""
+        """Textual在挂载时调用：摘要、证据区、原因输入框、四个按钮与审计细节。
+
+        两个批准按钮在证据不允许批准时禁用；原因最长2000个字符。
+
+        Yields:
+            窗口内的各个组件，按显示顺序。
+        """
         pending = self.review.pending
         # 审计细节保留一行弱化显示，便于反馈问题时核对。
         detail = (
@@ -192,7 +233,11 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
             yield Static(detail, markup=False, classes="interaction-detail")
 
     def action_page_evidence(self, direction: int) -> None:
-        """PgUp/PgDn：按页翻看证据区，不需要先把焦点移进去。"""
+        """PgUp/PgDn：按页翻看证据区，不需要先把焦点移进去。
+
+        Args:
+            direction: 大于0向下翻一页，否则向上翻一页（绑定里写的是1与-1）。
+        """
         log = self.query_one("#approval-evidence", RichLog)
         if direction > 0:
             log.scroll_page_down(animate=False)
@@ -209,7 +254,11 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
 
     @on(Button.Pressed)
     def _button_pressed(self, event: Button.Pressed) -> None:
-        """按钮处理：“暂不处理”不产生结果；拒绝总是可用；两个批准按钮只在证据允许批准时生效。"""
+        """按钮处理：“暂不处理”不产生结果；拒绝总是可用；两个批准按钮只在证据允许批准时生效。
+
+        Args:
+            event: 按钮事件；按按钮ID区分。原因输入框的内容去掉首尾空白，为空时视为没有原因。
+        """
         if event.button.id == "approval-close":
             self.dismiss(None)
             return
@@ -234,15 +283,28 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
 class QuestionScreen(ModalScreen[str | None]):
     """把选项序号转换为明确答案；Escape不伪造拒绝结果。"""
 
+    # 弹窗共用样式，见`_MODAL_CSS`。
     CSS = _MODAL_CSS
+    # Esc关闭窗口，不提交回答。
     BINDINGS = [Binding("escape", "close_modal", "关闭")]
 
     def __init__(self, question: PendingQuestion) -> None:
+        """创建回答窗口。
+
+        Args:
+            question: 打开窗口时的待答问题。
+        """
         super().__init__()
         self.question = question
 
     def compose(self) -> ComposeResult:
-        """Textual在挂载时调用：问题、编号的备选项、回答输入框与按钮。"""
+        """Textual在挂载时调用：问题、编号的备选项、回答输入框与按钮。
+
+        回答输入框支持多行粘贴，最长4000个字符，与提交时的校验上限一致。
+
+        Yields:
+            窗口内的各个组件，按显示顺序。
+        """
         options = "无预设选项"
         if self.question.options:
             options = "\n".join(
@@ -277,10 +339,16 @@ class QuestionScreen(ModalScreen[str | None]):
 
     @on(Input.Submitted, "#question-answer")
     def _answer_submitted(self) -> None:
+        """在回答输入框里按Enter：与“提交回答”相同。"""
         self._submit()
 
     @on(Button.Pressed)
     def _button_pressed(self, event: Button.Pressed) -> None:
+        """按钮处理：“提交回答”提交，“暂不回答”关闭窗口且不产生回答。
+
+        Args:
+            event: 按钮事件；按按钮ID区分。
+        """
         if event.button.id == "question-submit":
             self._submit()
         elif event.button.id == "question-close":
@@ -294,15 +362,28 @@ class QuestionScreen(ModalScreen[str | None]):
 class SteerScreen(ModalScreen[str | None]):
     """收集当前Turn补充输入，不承担Cancel或退出语义。"""
 
+    # 弹窗共用样式，见`_MODAL_CSS`。
     CSS = _MODAL_CSS
+    # Esc关闭窗口，不发送补充说明。
     BINDINGS = [Binding("escape", "close_modal", "关闭")]
 
     def __init__(self, control: ActiveTurnControl) -> None:
+        """创建补充说明窗口。
+
+        Args:
+            control: 打开窗口时当前Turn的控制能力，标题下显示它的状态值。
+        """
         super().__init__()
         self.control = control
 
     def compose(self) -> ComposeResult:
-        """Textual在挂载时调用：当前状态、补充说明输入框与按钮。"""
+        """Textual在挂载时调用：当前状态、补充说明输入框与按钮。
+
+        输入框支持多行粘贴，最长100万个字符；协议文本上限在Controller提交时校验。
+
+        Yields:
+            窗口内的各个组件，按显示顺序。
+        """
         with Container(classes="interaction-dialog"):
             yield Label("补充当前Turn", classes="interaction-title")
             yield Static(
@@ -322,6 +403,7 @@ class SteerScreen(ModalScreen[str | None]):
                 yield Button("关闭", id="steer-close")
 
     def _submit(self) -> None:
+        """提交补充说明：全是空白时只提示，不关闭；否则以原文（不去空白）关闭窗口。"""
         text = self.query_one("#steer-text", PasteAwareInput).full_value
         if not text.strip():
             self.query_one("#steer-error", Static).update("补充输入不能为空")
@@ -330,10 +412,16 @@ class SteerScreen(ModalScreen[str | None]):
 
     @on(Input.Submitted, "#steer-text")
     def _text_submitted(self) -> None:
+        """在输入框里按Enter：与“发送补充”相同。"""
         self._submit()
 
     @on(Button.Pressed)
     def _button_pressed(self, event: Button.Pressed) -> None:
+        """按钮处理：“发送补充”提交，“关闭”关闭窗口且不发送。
+
+        Args:
+            event: 按钮事件；按按钮ID区分。
+        """
         if event.button.id == "steer-submit":
             self._submit()
         elif event.button.id == "steer-close":
@@ -347,7 +435,9 @@ class SteerScreen(ModalScreen[str | None]):
 class CheckpointScreen(ModalScreen[CheckpointChoice]):
     """任务实际运行满一段时间后的询问：继续、收尾或停止；无人回应时先暂停本轮再等用户。"""
 
+    # 弹窗共用样式，见`_MODAL_CSS`。
     CSS = _MODAL_CSS
+    # Esc关闭：任务还在运行时等同“继续”，已暂停时等同“停止”。
     BINDINGS = [Binding("escape", "close_modal", "关闭")]
 
     def __init__(
@@ -357,16 +447,23 @@ class CheckpointScreen(ModalScreen[CheckpointChoice]):
 
         Args:
             minutes: 任务已经实际运行的分钟数，用于标题。
-            pause_after_seconds: 无人回应多久后暂停本轮。
+            pause_after_seconds: 无人回应多久后暂停本轮，单位秒。
             pause: 暂停本轮的回调；返回是否确实暂停了任务。
         """
         super().__init__()
         self._minutes, self._pause_after, self._pause = minutes, pause_after_seconds, pause
+        # 已因无人回应而暂停了本轮；此后Esc按“停止”处理，调用方据此决定选“继续”或“收尾”时是否
+        # 等Turn结束后提交新的一轮。
         self.paused = False
+        # 已经给出选择；按钮、Esc与定时器只有第一次生效。
         self._answered = False
 
     def compose(self) -> ComposeResult:
-        """Textual在挂载时调用：说明文字与继续、收尾、停止三个按钮。"""
+        """Textual在挂载时调用：说明文字与继续、收尾、停止三个按钮。
+
+        Yields:
+            窗口内的各个组件，按显示顺序。
+        """
         with Container(classes="interaction-dialog"):
             yield Label(f"任务已实际运行 {self._minutes} 分钟", classes="interaction-title")
             yield Static(
@@ -402,13 +499,22 @@ class CheckpointScreen(ModalScreen[CheckpointChoice]):
             )
 
     def answer(self, choice: CheckpointChoice) -> None:
-        """关闭询问并返回选择；按钮、Esc、定时器可能先后触发，只生效一次。"""
+        """关闭询问并返回选择；按钮、Esc、定时器可能先后触发，只生效一次。
+
+        Args:
+            choice: `continue`、`wrap_up`或`stop`。
+        """
         if not self._answered:
             self._answered = True
             self.dismiss(choice)
 
     @on(Button.Pressed)
     def _button_pressed(self, event: Button.Pressed) -> None:
+        """把按下的按钮换成对应的选择并关闭询问。
+
+        Args:
+            event: 按钮事件；三个按钮的ID分别对应继续、收尾、停止。
+        """
         choices: dict[str | None, CheckpointChoice] = {
             "checkpoint-continue": "continue",
             "checkpoint-wrap-up": "wrap_up",
@@ -442,15 +548,26 @@ USAGE_HELP = "\n\n".join(
 class HelpScreen(ModalScreen[None]):
     """只显示静态脱敏帮助，不接受原始异常正文；没有错误时显示使用说明。"""
 
+    # 弹窗共用样式，见`_MODAL_CSS`。
     CSS = _MODAL_CSS
+    # Esc关闭帮助。
     BINDINGS = [Binding("escape", "close_modal", "关闭")]
 
     def __init__(self, help_item: ProductErrorHelp | None) -> None:
+        """创建帮助窗口。
+
+        Args:
+            help_item: 要说明的错误条目；None表示显示`USAGE_HELP`使用说明。
+        """
         super().__init__()
         self.help_item = help_item
 
     def compose(self) -> ComposeResult:
-        """Textual在挂载时调用：有错误条目时显示它的各项内容，否则显示使用说明。"""
+        """Textual在挂载时调用：有错误条目时显示它的各项内容，否则显示使用说明。
+
+        Yields:
+            标题、正文与“关闭”按钮。
+        """
         item = self.help_item
         title, content = (
             ("使用帮助", USAGE_HELP)
@@ -472,6 +589,7 @@ class HelpScreen(ModalScreen[None]):
 
     @on(Button.Pressed, "#help-close")
     def _close_pressed(self) -> None:
+        """按“关闭”：关闭帮助窗口。"""
         self.dismiss(None)
 
     def action_close_modal(self) -> None:

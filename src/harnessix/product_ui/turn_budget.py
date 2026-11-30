@@ -23,11 +23,19 @@ LOCAL_TURN_BUDGET = PRODUCT_TURN_BUDGET.model_copy(update={"max_tokens": 6_000_0
 
 
 # 交互模式下用户能看到费用并随时取消，累计Token不再作为任务上限；步数上限仍然生效。
+# 单位是Provider报告的Token数（10亿，实际不会达到）。
 UNCAPPED_TOKENS = 1_000_000_000
 
 
 def turn_budget_for(pricing: str) -> PublicBudget:
-    """无人值守运行的Turn预算：活动Profile全部是本地免费端点时放宽Token上限，否则用产品默认预算。"""
+    """给出无人值守运行的Turn预算：活动Profile全部是本地免费端点时放宽Token上限，否则用默认预算。
+
+    Args:
+        pricing: 活动Profile链的计价：`free`表示全部是本地自托管端点，其他值按费用未知处理。
+
+    Returns:
+        `free`时为`LOCAL_TURN_BUDGET`，否则为`PRODUCT_TURN_BUDGET`。
+    """
     return LOCAL_TURN_BUDGET if pricing == "free" else PRODUCT_TURN_BUDGET
 
 
@@ -36,6 +44,14 @@ def interactive_turn_budget(pricing: str, *, cost_visible: bool) -> PublicBudget
 
     时限由界面的运行时间检查点负责（实际运行每满60分钟询问一次，等待审批不计），
     内核墙钟预算放到最大值，不再在第60分钟把任务判为失败。
+
+    Args:
+        pricing: 活动Profile链的计价：`free`表示全部是本地自托管端点。
+        cost_visible: 活动模型有已核对的牌价、界面能显示费用时为真。
+
+    Returns:
+        时限为`INTERACTIVE_TIMEOUT_SECONDS`的产品预算；本地端点或费用可见时累计Token上限换成
+        `UNCAPPED_TOKENS`，否则保留`PRODUCT_TURN_BUDGET`的300万。
     """
 
     interactive = PRODUCT_TURN_BUDGET.model_copy(

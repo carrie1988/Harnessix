@@ -31,16 +31,26 @@ MAX_LISTED_COMMANDS = 50
 
 @dataclass(frozen=True, slots=True)
 class _Check:
-    """一次检查：命令（没有cmd时是工具名）、是否通过、最后一个原生程序的非零退出码。"""
+    """一次检查：命令（没有cmd时是工具名）、是否通过、最后一个原生程序的非零退出码。
 
+    由`_check`创建，只在本模块内使用；字段说明写在各字段上方的注释里。
+    """
+
+    # 命令文本（参数`cmd`）；参数里没有字符串`cmd`时为工具名。同一命令文本视为同一条检查。
     command: str
+    # 有结果、结果为成功、且stderr末尾没有注明原生程序失败时为True；还没有结果时为False。
     passed: bool
+    # stderr末尾注明的最后一个原生程序的退出码（Windows PowerShell，Beta Issue #27）；没有时为None。
     native: int | None
     # 是否算作检查；只读或只做搜索的命令为False。
     counted: bool
 
     def listed(self) -> dict[str, Any]:
-        """摘要里列出的一条命令：命令、是否通过、是否算作检查；有原生程序的非零退出码时一并给出。"""
+        """生成摘要里列出的一条命令：命令、是否通过、是否算作检查；有原生程序的非零退出码时一并给出。
+
+        Returns:
+            含`command`、`passed`、`counted_as_check`的字典；`native`非零时另含`native_returncode`。
+        """
         entry: dict[str, Any] = {
             "command": self.command,
             "passed": self.passed,
@@ -61,6 +71,14 @@ def verification_summary(items: Sequence[PublicItem]) -> dict[str, Any]:
     `unverified`；之后的检查全部通过时为`passed_after_last_edit`；仍有未通过的检查时为
     `failed_after_last_edit`。返回字典的键顺序固定：`status`在最前，其后依次是命令列表、
     省略条数与检查结论，`harnessix exec`按这个顺序输出JSON。
+
+    Args:
+        items: 这一轮的全部公开Item，按出现顺序；只看其中的工具调用与工具结果。
+
+    Returns:
+        摘要字典：至少含`status`；有修改且之后运行过命令时含`commands_after_last_edit`（与可能的
+        `commands_omitted`）；有算数的检查时含`last_check`，失败时另含`failed_check`与可能的
+        `last_native_returncode`。
     """
     evidence = _scan_after_last_edit(items)
     if not evidence.edited:
@@ -93,12 +111,20 @@ def _scan_after_last_edit(items: Sequence[PublicItem]) -> _EditEvidence:
 
     每遇到一次成功的修改，之前记下的命令与检查全部清空；修改之前运行的命令不记录。同一条检查
     命令再次运行时，新结果取代旧结果并移到最近的位置。
+
+    Args:
+        items: 这一轮的全部公开Item，按出现顺序。
+
+    Returns:
+        是否有成功修改、算数检查的最近结果（按最近运行排序）与全部命令。
     """
+    # 按调用ID索引的工具结果；还没有结果的调用不在其中。
     results = {
         item.content.call_id: item.content
         for item in items
         if isinstance(item.content, PublicToolResultContent)
     }
+    # 是否已经出现过成功的修改；之前的命令不记录。
     edited = False
     checks: dict[str, _Check] = {}
     commands: list[_Check] = []
@@ -124,6 +150,12 @@ def _listed_commands(commands: list[_Check]) -> dict[str, Any]:
     """摘要里的命令列表：只列最近的`MAX_LISTED_COMMANDS`条，超出的条数记在`commands_omitted`。
 
     没有命令时返回空字典，摘要里不出现这两个键。
+
+    Args:
+        commands: 最后一次修改之后运行的全部命令，按运行顺序。
+
+    Returns:
+        `commands_after_last_edit`（最近的至多50条），超出时另含`commands_omitted`（更早的条数）。
     """
     if not commands:
         return {}
@@ -140,6 +172,13 @@ def _check_conclusion(checks: dict[str, _Check]) -> dict[str, Any]:
 
     全部通过时`status`为`passed_after_last_edit`；否则为`failed_after_last_edit`，并记下仍未通过的
     检查中最近运行的一条（`failed_check`），以及它的最后一个原生程序的非零退出码（有时才记）。
+
+    Args:
+        checks: 每条算数检查命令最近一次的结果，按最近运行排序，不为空。
+
+    Returns:
+        要合并进摘要的键：`status`、`last_check`，失败时另有`failed_check`与可能的
+        `last_native_returncode`。
     """
     conclusion: dict[str, Any] = {
         "status": "passed_after_last_edit",
@@ -154,7 +193,16 @@ def _check_conclusion(checks: dict[str, _Check]) -> dict[str, Any]:
 
 
 def _check(call: PublicToolCallContent, result: PublicToolResultContent | None) -> _Check:
-    """把一次命令调用及其结果归成一条检查记录；还没有结果的调用按未通过处理。"""
+    """把一次命令调用及其结果归成一条检查记录；还没有结果的调用按未通过处理。
+
+    Args:
+        call: 命令类工具调用。
+        result: 它的结果；None表示还没有结果。
+
+    Returns:
+        检查记录；命令是只读或只做搜索的命令时`counted`为False，参数里没有字符串`cmd`时按工具名
+        记为算数的检查。
+    """
     command = call.arguments.get("cmd")
     native = _native_exit_code(result)
     # 命令本身成功、但其中最后一个原生程序失败（测试之后又打印了一行）不算通过。
@@ -165,7 +213,15 @@ def _check(call: PublicToolCallContent, result: PublicToolResultContent | None) 
 
 
 def _native_exit_code(result: PublicToolResultContent | None) -> int | None:
-    """命令stderr尾部注明的最后一个原生程序的非零退出码；没有时为None。"""
+    """取出命令stderr尾部注明的最后一个原生程序的退出码；没有时为None。
+
+    Args:
+        result: 命令的结果；None表示还没有结果。
+
+    Returns:
+        `diagnostic_preview.stderr.text`里最后一次匹配`_NATIVE_EXIT`的退出码；没有结果、没有
+        stderr预览或没有匹配时为None。
+    """
 
     output = None if result is None else result.output
     preview = output.get("diagnostic_preview") if isinstance(output, dict) else None
@@ -176,7 +232,15 @@ def _native_exit_code(result: PublicToolResultContent | None) -> int | None:
 
 
 def unverified_notice(items: Sequence[PublicItem]) -> str | None:
-    """一轮已完成的任务该附带的提示：最后一次修改之后没有检查，或有检查没有通过；否则None。"""
+    """给出一轮已完成的任务该附带的提示：最后一次修改之后没有检查，或有检查没有通过；否则None。
+
+    Args:
+        items: 这一轮的全部公开Item。
+
+    Returns:
+        `unverified`时说明修改之后没有检查；`failed_after_last_edit`时说明哪条检查没有通过；
+        其余（没有修改、检查全部通过）为None。
+    """
 
     summary = verification_summary(items)
     if summary["status"] == "unverified":

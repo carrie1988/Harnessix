@@ -28,7 +28,15 @@ _FLAGS = (
 
 
 def activation_arguments(runtime_state: Path, explicit: Activation) -> tuple[str, ...]:
-    """Agent Server命令行的切换前提参数；没有前提的项不出现。"""
+    """给出Agent Server命令行的切换前提参数；没有前提的项不出现。
+
+    Args:
+        runtime_state: Agent Server的运行状态目录（状态目录下的`runtime`）。
+        explicit: 用户在命令行显式给出的三项前提；全为None时读取当前活动指针。
+
+    Returns:
+        按`_FLAGS`顺序的“参数名、值”序列；三项都没有前提时为空元组。
+    """
 
     expected = expected_activation(runtime_state, explicit)
     return tuple(
@@ -40,7 +48,15 @@ def activation_arguments(runtime_state: Path, explicit: Activation) -> tuple[str
 
 
 def expected_activation(runtime_state: Path, explicit: Activation) -> Activation:
-    """调用方显式给出任一前提时原样使用；否则用工作区当前生效的（配置、Profile、Action配置）。"""
+    """决定切换前提：调用方显式给出任一前提时原样使用；否则用工作区当前生效的指针。
+
+    Args:
+        runtime_state: Agent Server的运行状态目录。
+        explicit: 显式给出的三项前提。
+
+    Returns:
+        三项前提（配置SHA-256、Profile、Action配置SHA-256），某项为None表示不设前提。
+    """
 
     if any(value is not None for value in explicit):
         return explicit
@@ -48,7 +64,17 @@ def expected_activation(runtime_state: Path, explicit: Activation) -> Activation
 
 
 def current_activation(runtime_state: Path) -> Activation:
-    """只读当前活动指针；没有状态库或读不出时返回空前提，交由Server按原规则判断。"""
+    """只读当前活动指针；没有状态库或读不出时返回空前提，交由Server按原规则判断。
+
+    以只读方式打开`product-config.db`，读完即关闭，不修改它。
+
+    Args:
+        runtime_state: Agent Server的运行状态目录。
+
+    Returns:
+        （活动配置的SHA-256，活动Profile，活动Action配置的SHA-256）；数据库不存在、打不开或某项
+        读不出时对应项为None。
+    """
 
     path = runtime_state / _RUNTIME_CONFIG_DATABASE
     if not path.is_file():
@@ -67,6 +93,14 @@ def current_activation(runtime_state: Path) -> Activation:
 
 
 def _read[T](reader: Callable[[], T]) -> T | None:
+    """调用一个读取函数；读取失败时返回None而不抛出。
+
+    Args:
+        reader: 从状态库读出一项指针的函数。
+
+    Returns:
+        读取结果；抛出`KernelError`或`sqlite3.Error`时为None。
+    """
     try:
         return reader()
     except (KernelError, sqlite3.Error):

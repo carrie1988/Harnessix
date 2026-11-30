@@ -11,6 +11,8 @@ from typing import Final
 from harnessix.product_config.preflight.actions import NATIVE_SANDBOX_CHECK_ID
 from harnessix.product_config.product_contracts import ProductPreflightReport
 
+# 预检修复标识到可照做的中文说明，按配置、运行环境、Action配置、本机沙箱分组；没有登记的标识
+# 只显示标识本身。
 _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     # 配置与Profile
     "run_configure": "运行 harnessix code configure 生成配置文件",
@@ -79,6 +81,7 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     "fix_sandbox_paths": "Profile里的路径必须是存在的绝对路径",
 }
 
+# 沙箱检查通过时的结果码到后端的显示名；没有登记的结果码原样显示。
 _SANDBOX_BACKEND_NAMES: Final[Mapping[str, str]] = {
     "native_sandbox_seatbelt": "macOS Seatbelt",
     "native_sandbox_bubblewrap": "bubblewrap",
@@ -86,13 +89,28 @@ _SANDBOX_BACKEND_NAMES: Final[Mapping[str, str]] = {
 
 
 def remediation_text(remediation_id: str) -> str | None:
-    """修复标识对应的可照做说明；未登记的标识返回None，调用方只显示标识。"""
+    """查出修复标识对应的可照做说明；未登记的标识返回None，调用方只显示标识。
+
+    Args:
+        remediation_id: 预检项给出的修复标识，例如`run_configure`。
+
+    Returns:
+        中文说明，或None。
+    """
 
     return _REMEDIATION_TEXT.get(remediation_id)
 
 
 def sandbox_status_line(report: ProductPreflightReport) -> str | None:
-    """零配置时的一行沙箱状态；未请求零配置（如显式Action配置）时返回None。"""
+    """生成零配置时的一行沙箱状态；未请求零配置（如显式Action配置）时返回None。
+
+    Args:
+        report: 启动预检报告。
+
+    Returns:
+        报告里没有本机沙箱检查时为None；检查通过时为“沙箱：已启用（<后端名>）”；否则为“沙箱：
+        不可用，命令逐条审批（…）”。
+    """
 
     check = next((item for item in report.checks if item.check_id == NATIVE_SANDBOX_CHECK_ID), None)
     if check is None:
