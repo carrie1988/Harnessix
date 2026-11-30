@@ -42,7 +42,6 @@ from harnessix.domain.errors import KernelError
 from harnessix.tools.workspace import Workspace, identity, revision_state
 from harnessix.workspace.contracts import WorkspaceLease, WorkspaceSnapshot
 from harnessix.workspace.leases import WorkspaceLeaseStore
-from harnessix.workspace.snapshot import verify_workspace_snapshot
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 from harnessix.workspace.snapshot_v2 import verify_workspace_snapshot_v2
 
@@ -902,8 +901,8 @@ def _prepare_publication(
     3. 计划平台必须是本机平台：POSIX历史不能落到Windows端口，反之亦然。
     4. 已`published`直接返回；`diverged`或`unknown`拒绝，这两种终态只能人工处置。
     5. 租约必须属于来源Workspace且仍然有效。
-    6. `prepared`：完整复核来源快照（第2代快照经Store读取父目录历史），通过后转为
-       `publishing`、游标0。快照不符时抛出复核函数的错误，记录保持`prepared`。
+    6. `prepared`：完整复核来源快照（经Store读取父目录历史），通过后转为`publishing`、游标0。
+       快照不符时抛出复核函数的错误，记录保持`prepared`。
     7. `publishing`或`interrupted`：先`reconcile`；全部已是后像则返回`published`；只有核对结论为
        `interrupted`才能以原游标转回`publishing`，其余抛出`delivery_not_executable`。
     8. 游标已等于成员数（例如零个剩余成员）时直接转为`published`。
@@ -914,16 +913,17 @@ def _prepare_publication(
         root: Workspace根目录。
         approval_fingerprint: 被批准的计划指纹。
         lease: 调用方持有的Workspace租约。
-        checkpoint: 取消与期限检查；第2代快照复核期间也会调用。
+        checkpoint: 取消与期限检查；快照复核期间也会调用。
 
     Returns:
         可以继续提交成员的`publishing`记录，或`published`记录。
 
     Raises:
         KernelError: `delivery_approval_mismatch`、`delivery_platform_unsupported`、
-            `delivery_not_executable`、`workspace_lease_lost`；快照复核失败的错误（如
-            `execution_plan_stale`）见`verify_workspace_snapshot`与`verify_workspace_snapshot_v2`；
-            核对与保存的错误见`reconcile`与`_advance`。
+            `delivery_not_executable`、`workspace_lease_lost`；`delivery_store_corrupt`，记录的
+            来源不是带父目录历史的快照（Store只保存这一代，ADR 0200）；快照复核失败的错误（如
+            `execution_plan_stale`）见`verify_workspace_snapshot_v2`；核对与保存的错误见
+            `reconcile`与`_advance`。
     """
 
     # 第1步：加载记录。
@@ -941,17 +941,17 @@ def _prepare_publication(
     # 第5步：租约。
     runtime._assert_lease(record, lease)
     if record.state == "prepared":
-        # 第6步：首次发布前复核来源快照。
-        if isinstance(record.plan.source, WorkspaceSnapshotV2):
-            verify_workspace_snapshot_v2(
-                record.plan.source,
-                root,
-                checkpoint=checkpoint,
-                read_blob=runtime._store.blob,
-                patch_targets=True,
-            )
-        else:
-            verify_workspace_snapshot(record.plan.source, root, patch_targets=True)
+        # 第6步：首次发布前复核来源快照。Store只读出带父目录历史的记录，这里的检查只为类型收窄。
+        source = record.plan.source
+        if not isinstance(source, WorkspaceSnapshotV2):
+            raise KernelError("delivery_store_corrupt", "Workspace事务账本损坏")
+        verify_workspace_snapshot_v2(
+            source,
+            root,
+            checkpoint=checkpoint,
+            read_blob=runtime._store.blob,
+            patch_targets=True,
+        )
         record = runtime._advance(record, "publishing", 0)
     else:
         # 第7步：续发前先按磁盘核对进度。

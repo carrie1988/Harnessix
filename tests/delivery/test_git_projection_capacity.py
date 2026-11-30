@@ -1,4 +1,8 @@
-"""以真实微小文件验证原 Snapshot 表示边界与 T Planner 父目录扩张。"""
+"""以真实微小文件验证第1代 Snapshot 的表示边界与当前事务规划器的容量。
+
+当前规划器（带父目录历史的 Snapshot v2）只把目标与根目录放进快照资源，父目录写入父目录历史，
+不占快照资源上限；第1版规划器把每个父目录都列为资源，已随 ADR 0200 删除。
+"""
 
 from __future__ import annotations
 
@@ -15,14 +19,14 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from harnessix.delivery.planner import (
-    DesiredWorkspaceFile,
-    PreparedWorkspaceTransaction,
-    prepare_workspace_transaction,
-)
+from harnessix.delivery.planner import DesiredWorkspaceFile, PreparedWorkspaceTransaction
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceResourceRequest, WorkspaceSnapshot
+from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure
 from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
+from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
+from harnessix.workspace.snapshot_v2 import capture_workspace_snapshot_v2
+from tests.support.workspace_transactions import MemoryBlobs, prepare_transaction
 
 _BEFORE = b"before\n"
 _AFTER = b"after\n"
@@ -41,10 +45,11 @@ def _record(group: str, name: str, facts: object) -> None:
 
 
 def _snapshot_requests(error: Exception) -> Sequence[WorkspaceResourceRequest]:
-    """读取原异常栈中的真实资源入参，不推测失败调用的父目录集合。"""
+    """读取原异常栈中两代快照捕获的真实资源入参，不推测失败调用的父目录集合。"""
+    captures = {capture_workspace_snapshot.__code__, capture_workspace_snapshot_v2.__code__}
     frame = error.__traceback__
     while frame is not None:
-        if frame.tb_frame.f_code is capture_workspace_snapshot.__code__:
+        if frame.tb_frame.f_code in captures:
             return frame.tb_frame.f_locals["resources"]
         frame = frame.tb_next
     return ()
@@ -114,8 +119,6 @@ def _members(root: Path, name: str, count: int, *, scattered: bool) -> tuple[str
             }
         )
     planner_keys = {(path, "write") for path in paths} | {(".", "read")}
-    if scattered:
-        planner_keys |= {(f"d{index:03}", "read") for index in range(count)}
     _record(
         "locked-inputs",
         name,
@@ -144,17 +147,20 @@ def _reads(paths: Sequence[str]) -> tuple[WorkspaceResourceRequest, ...]:
     return tuple(WorkspaceResourceRequest(path=path, access="read") for path in paths)
 
 
-def _keys(snapshot: WorkspaceSnapshot) -> set[tuple[str, str, str]]:
+def _keys(snapshot: WorkspaceSnapshot | WorkspaceSnapshotV2) -> set[tuple[str, str, str]]:
     """比较原观察中的完整位置、路径和访问模式，不折叠 read 与 write。"""
     return {(item.location, item.path, item.access) for item in snapshot.resources}
 
 
-def _prepare(root: Path, paths: Sequence[str]) -> PreparedWorkspaceTransaction:
+def _prepare(
+    root: Path, paths: Sequence[str], blobs: MemoryBlobs | None = None
+) -> PreparedWorkspaceTransaction:
     """固定事务元数据并完整提交所有目标，不拆分、裁剪或发布事务。"""
-    return prepare_workspace_transaction(
+    return prepare_transaction(
         root,
         {path: DesiredWorkspaceFile(_AFTER, 0o644) for path in paths},
         request_id="projection-capacity-proof",
+        blobs=blobs,
         transaction_id=UUID("00000000-0000-4000-8000-000000000001"),
         now=datetime(2026, 10, 3, tzinfo=UTC),
     )
@@ -162,12 +168,11 @@ def _prepare(root: Path, paths: Sequence[str]) -> PreparedWorkspaceTransaction:
 
 @pytest.mark.parametrize("count", [127, 128])
 def test_distinct_parent_projection_capacity(tmp_path: Path, count: int) -> None:
-    """127 个独立父目录准备通过；128 个叶可被原 Snapshot 表示但原 T 拒绝。"""
+    """127、128 个独立父目录都能规划：父目录写入父目录历史，不占快照资源上限。"""
     name = f"scattered-{count}"
     paths = _members(tmp_path, name, count, scattered=True)
-    expected = {("workspace", path, "write") for path in paths} | {
-        ("workspace", parent, "read") for parent in (".", *(f"d{i:03}" for i in range(count)))
-    }
+    expected = {("workspace", path, "write") for path in paths} | {("workspace", ".", "read")}
+    parents = {(f"d{i:03}", "read", "directory") for i in range(count)}
     source = _invoke(
         f"{name}-leaf-snapshot",
         lambda: capture_workspace_snapshot(tmp_path, resources=_reads(paths)),
@@ -182,31 +187,31 @@ def test_distinct_parent_projection_capacity(tmp_path: Path, count: int) -> None
     assert _invoke(
         f"{name}-snapshot-recheck", lambda: verify_workspace_snapshot(source, tmp_path)
     ) == (source)
-    if count == 128:
-        with pytest.raises(KernelError) as denied:
-            _invoke(f"{name}-planner", lambda: _prepare(tmp_path, paths))
-        assert len(expected) == 257
-        _assert_snapshot_limit(denied.value, expected)
-    else:
-        prepared = _invoke(f"{name}-planner", lambda: _prepare(tmp_path, paths))
-        assert len(prepared.plan.source.resources) == 255
-        assert _keys(prepared.plan.source) == expected
-        assert len(prepared.plan.mutations) == count
-        assert all(item.before.mode == item.after.mode == 0o644 for item in prepared.plan.mutations)
-        assert set(prepared.blobs.values()) == {_BEFORE, _AFTER}
+    blobs = MemoryBlobs()
+    prepared = _invoke(f"{name}-planner", lambda: _prepare(tmp_path, paths, blobs))
+    assert len(prepared.plan.source.resources) == count + 1
+    assert _keys(prepared.plan.source) == expected
+    closure = read_workspace_parent_closure(
+        prepared.plan.source, blobs.blob, checkpoint=lambda: None
+    )
+    assert {(item.path, item.access, item.kind) for item in closure} >= parents
+    assert len(prepared.plan.mutations) == count
+    assert all(item.before.mode == item.after.mode == 0o644 for item in prepared.plan.mutations)
+    assert set(prepared.blobs.values()) == {_BEFORE, _AFTER}
     assert all((tmp_path / path).read_bytes() == _BEFORE for path in paths)
 
 
 @pytest.mark.parametrize("count", [255, 256])
 def test_flat_projection_capacity(tmp_path: Path, count: int) -> None:
-    """cwd 内 255 叶合并为 256 资源通过，256 叶的原 T 保持限额拒绝。"""
+    """cwd 内 255 叶合并为 256 资源通过，256 叶以快照限额拒绝。"""
     name = f"flat-{count}"
     paths = _members(tmp_path, name, count, scattered=False)
     if count == 256:
         with pytest.raises(KernelError) as denied:
             _invoke(f"{name}-planner", lambda: _prepare(tmp_path, paths))
-        expected = {("workspace", path, "write") for path in paths} | {("workspace", ".", "read")}
-        assert len(expected) == 257
+        # 规划器只请求256个写目标，快照再补上隐式的cwd，共257项，超过256的上限。
+        expected = {("workspace", path, "write") for path in paths}
+        assert len(expected) == 256
         _assert_snapshot_limit(denied.value, expected)
     else:
         source = _invoke(

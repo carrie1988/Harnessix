@@ -213,6 +213,9 @@ def process_leases_v1(root: Path) -> None:
         ("CREATE TABLE process_store_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)", ()),
         ("INSERT INTO process_store_metadata VALUES ('schema_version', '1')", ()),
     )
+    # 与产品一样只有本人可读写：停机备份先核对状态树的私有性，再按旧数据规则检查。
+    path.parent.chmod(0o700)
+    path.chmod(0o600)
 
 
 # 每条旧格式规则一个夹具：改写函数与应当被点名的Store。
@@ -340,17 +343,21 @@ async def test_preflight_reports_old_state_as_a_blocking_check(product_state, tm
     assert "product_state_format" not in checks
 
 
+@pytest.mark.parametrize("name", sorted(OLD_FORMATS))
 async def test_backup_of_old_state_has_its_own_error_and_leaves_state_unchanged(
-    product_state, tmp_path
+    product_state, tmp_path, name: str
 ) -> None:
+    # 停机备份用同一组规则（含Workspace事务记录的形状）在读取任何Store之前拒绝旧数据。
     root, _ = product_state
-    execution_plan_v1(root)
+    mutate, store = OLD_FORMATS[name]
+    mutate(root)
     before = tree_digest(root)
     with pytest.raises(KernelError) as refused:
         await backup_product_state(root, tmp_path / "backup")
     assert refused.value.code == "product_backup_state_version_unsupported"
-    assert "execution-plans.db" in refused.value.message
+    assert store in refused.value.message
     assert tree_digest(root) == before
+    assert not (tmp_path / "backup").exists()
 
 
 @pytest.mark.parametrize("version", ["harnessix.product-config/v1", "harnessix.product-config/v3"])

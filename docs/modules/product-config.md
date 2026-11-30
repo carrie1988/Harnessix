@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 178
+version: 179
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
   - product_config
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0079-preflight-and-native-read-port.md
@@ -362,11 +363,27 @@ supersedes: []
 > 其源码与测试已自主干移除并保留在标签`archive/parked-features-b62`；决策见
 > [ADR 0192](../adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md)。
 
+## 当前增量：停机备份按记录形状拒绝旧的Workspace事务记录（ADR 0200）
+
+- [`state_backup/validation._require_current_formats`](../../src/harnessix/product_config/state_backup/validation.py)与启动
+  预检用完全相同的规则：`find_old_state_format`去掉`transaction_records`参数，Workspace事务记录的形状（整条内联的
+  第1版记录、装领域v1的`stored-record/v2`壳、装领域v3的`stored-record/v4`壳，当前记录与事件两张表）在备份、验真
+  与恢复里同样按旧数据报`product_backup_state_version_unsupported`，消息点名
+  `workspace-transactions/transactions.db`，原状态不变、不生成备份。此前备份不检查记录形状（第1版规划器还被测试
+  夹具使用），这类记录落到事务库Reader的`delivery_store_corrupt`。Delivery删除第1版规划器与这些代际的读取之后
+  打开（见[Delivery模块设计](delivery.md)开头的增量）。
+- 备份接受的存储版本不变，都是当前版本会写入的：Session库完整的32个迁移，审计库"2"/"3"，执行计划库"1"/"2"，
+  事务库"2"/"3"/"4"，产品配置库"1"，Process租约库"2"。冻结的30、31个迁移集合与事务库"1"已在第一批旧数据提示时
+  删除，本次清理只删掉文档里仍说接受它们的段落。
+- `complete_state`测试夹具改用当前规划器（原先用第1版规划器造“备份仍接受、产品启动拒绝”的事务），
+  `current_complete_state`随之合并；`tests/product_config/test_old_state_format.py`对13种旧格式各验证一次备份的
+  专门错误码，`test_workspace_reference_backup.py`在真实状态的历史行里植入三种旧记录形状。
+
 ## 当前增量：旧数据预检与“旧版本数据”的提示（ADR 0200）
 
 - 新子包[`state_format`](../../src/harnessix/product_config/state_format/__init__.py)：`find_old_state_format(directory)`按顺序只读检查`sessions.db`、`action-audit.db`、`execution-plans.db`、`workspace-transactions/transactions.db`与`process-owner/process-leases.db`，返回第一个由旧版本写成的Store与判定依据。规则只看存储版本、迁移集合与记录里的版本标记，不依赖各Store读取旧格式的代码；库用`sqlite_database.inspection_database`打开，库旁没有WAL辅助文件时以`immutable=1`打开，不创建任何文件。读不了的库与比当前更新的版本都不算旧数据，交给Store自己报错。
 - 入口：[`server.run_product_stdio`](../../src/harnessix/product_config/server.py)在取得状态目录独占锁之后、打开任何Store与启动恢复扫描之前调用`_require_owned_current_state`，命中时以`product_state_version_unsupported`拒绝；消息一行、不超过300个字符，写明Store、判定依据，以及用原版本`harnessix data export`导出、再`harnessix data delete`清理或改用另一个状态目录。`ProductPreflightRequest`新增`store_directory`（用户入口传状态目录下的`runtime`，`agent-server`不传），[`preflight/state_format.py`](../../src/harnessix/product_config/preflight/state_format.py)登记必需项`product_state_format`：通过为`product_state_format_current`，失败为`product_state_version_unsupported`、修复动作`export_and_delete_old_state`。
-- 停机备份：[`state_backup/validation.py`](../../src/harnessix/product_config/state_backup/validation.py)在完整性与Schema核对之前用同一组规则检查（受备份期限与取消约束），旧数据报`product_backup_state_version_unsupported`。备份与恢复读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前也先做这项检查：Session删除事件与投影的旧版本读取之后，旧版本的投影读不出来，检查放在前面才能给出“旧版本写入”的说明。Session库只接受完整的32个迁移（不再接受冻结的30、31项），全部事件与投影版本逐行必须是22（低于22为旧数据，高于22为`product_backup_state_invalid`）；事务库只接受存储版本"2"～"4"。Workspace事务记录的形状暂不在备份里检查：第1版规划器仍被测试夹具使用，删除它的批次一并打开。
+- 停机备份：[`state_backup/validation.py`](../../src/harnessix/product_config/state_backup/validation.py)在完整性与Schema核对之前用同一组规则检查（受备份期限与取消约束），旧数据报`product_backup_state_version_unsupported`。备份与恢复读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前也先做这项检查：Session删除事件与投影的旧版本读取之后，旧版本的投影读不出来，检查放在前面才能给出“旧版本写入”的说明。Session库只接受完整的32个迁移（不再接受冻结的30、31项），全部事件与投影版本逐行必须是22（低于22为旧数据，高于22为`product_backup_state_invalid`）；事务库只接受存储版本"2"～"4"。Workspace事务记录的形状在删除第1版规划器的批次打开，见上一节。
 - 配置：[`codec.decode_product_config_bytes`](../../src/harnessix/product_config/codec.py)遇到以`harnessix.product-config/`开头、但不是v2（包括v1）的`spec_version`报`product_config_version_unsupported`，只看版本标记；预检对它使用修复动作`regenerate_config`。
 - 回滚归属核对（[`workspace_rollback.authorize_workspace_rollback`](../../src/harnessix/product_config/workspace_rollback.py)）遇到0.10.0b40及更早记录、当前语义复核不通过的修改时，传出`workspace_patch_recorded_by_old_version`，网关以“不能回滚”的固定消息公开。
 
@@ -408,7 +425,9 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 ## 当前增量：类型化工具拒绝与配套协议升级
 
-产品备份只接受冻结完整Session v30、v31或v32 checksum集合；拒绝任意旧前缀、重复/混合集合，以及旧迁移集合隐藏更新版本（v30→v21+、v31→v22+）事实。恢复原字节后沿正式初始化升级，不重签历史；配套Protocol 2.0不改变原Provider预算或价格。
+产品备份只接受完整的32个Session迁移的checksum集合（ADR 0200起，冻结的30、31个迁移集合按旧数据以
+`product_backup_state_version_unsupported`拒绝）；拒绝任意旧前缀、重复/混合集合。恢复原字节，不升级、不重签
+历史；配套Protocol 2.0不改变原Provider预算或价格。
 
 完整契约、流程/时序/数据流、异常、迁移与回退见[专项详细设计](../changes/m09-r3-unknown-tool-recovery.md)。
 对应回归见[验证用例](../../tests/product_config/test_rejection_backup_versions.py)。此增量不构成R3真实编码质量或R4完整Git交付通过。
@@ -2302,6 +2321,7 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 179 | ADR 0200增量（第6批B3、第2批P5） | 2026-11-30 | 停机备份、验真与恢复按记录形状拒绝旧的Workspace事务记录（`find_old_state_format`去掉`transaction_records`参数），报`product_backup_state_version_unsupported`；删除文档里仍说备份接受30、31个迁移集合与事务库"1"的段落；`complete_state`夹具改用当前规划器并合并`current_complete_state` |
 | 178 | ADR 0200会话侧增量 | 2026-11-30 | 备份与恢复在读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前先做旧数据检查：Session删除旧版本事件与投影的读取后，旧版本的投影读不出来，先检查才能报`product_backup_state_version_unsupported` |
 | 177 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除配置v1、`allow_legacy`解码与`harnessix config migrate`（合入后v1报`product_config_version_unsupported`）；配置按字面生效，删除旧向导默认值的运行时升级（思考强度与等待时间）；删除0.10.0b13及更早的PowerShell参数与`build_workspace_patch_composition`别名 |
 | 176 | ADR 0200增量 | 2026-11-30 | 旧数据预检子包`state_format`、`agent-server`持锁后的检查、预检项`product_state_format`；备份只接受当前版本（`product_backup_state_version_unsupported`）；配置其他版本报`product_config_version_unsupported`；回滚归属核对传出旧版本edit的错误码 |
@@ -2566,13 +2586,13 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 ## Workspace引用记录的完整备份兼容（当前）
 
 [`state_backup_records._delivery`](../../src/harnessix/product_config/state_backup/records.py)复用正式
-`SQLiteWorkspaceTransactionStore.decode_payload`解码每条历史，不再直接假设SQL列永远内嵌领域Record v1。
+`SQLiteWorkspaceTransactionStore.decode_payload`解码每条历史（当前只有壳v3、v4两代）。
 原sequence／state／transaction_id／完整Plan一致性校验保留；解码后的每个物理Plan引用，
 以及before／after镜像都必须存在于原私有树清单并逐件核对大小和SHA。
 缺引用、错字节或遗漏清单不能用“当前行可读”替代完整历史验真。
 
 [`state_backup_validation._schemas`](../../src/harnessix/product_config/state_backup/validation.py)
-仅为Workspace数据库接受Schema1／2；其他Store版本、Key、Owner、原64 MiB列累计、
+为Workspace数据库只接受当前写入的存储版本"2"～"4"；其他Store版本、Key、Owner、原64 MiB列累计、
 256 MiB单文件及2 GiB总量保护不变。备份只读验真不迁移原数据库、不补签旧MAC、不获得新根执行权。
 物理记录合同与联合兼容矩阵见[完整闭包详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)，
 新旧及损坏回归见[`test_workspace_reference_backup.py`](../../tests/product_config/test_workspace_reference_backup.py)。

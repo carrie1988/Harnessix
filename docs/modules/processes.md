@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 46
+version: 47
 code_revision: a69806a85ee6b3028415830f1e3aee2ab1868bc4
 owners:
   - core
@@ -1807,7 +1807,8 @@ Action Route的Execute Deadline由所有固定Process Profile最大超时加30�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
-| 46 | ADR 0200增量 | 2026-11-30 | 删除旧Process审批链与`process_output`正文的合同：`bridge_contracts.py`、`test_contracts.py`、`output_artifact.py`与三个Schema（`agent-process-call-plan-v1`、`process-output-document-v1`、`process-output-record-v1`） |
+| 47 | ADR 0200增量 | 2026-11-30 | 删除旧Process审批链与`process_output`正文的合同：`bridge_contracts.py`、`test_contracts.py`、`output_artifact.py`与三个Schema（`agent-process-call-plan-v1`、`process-output-document-v1`、`process-output-record-v1`） |
+| 46 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除已删除的Git交付功能残留的基准读取用途：`HostProcessRuntime`环境白名单去掉`GIT_NO_REPLACE_OBJECTS`、`GIT_NO_LAZY_FETCH`、`GIT_ALLOW_PROTOCOL`，`WindowsGitReadProcess`去掉交付用途绑定、9MiB输出护栏与`run_baseline`，`git_observation`只保留`validate_git_result`；删除`tests/processes/test_git_raw_observation.py`。普通读取的绑定、阈值与Owner回执v2不变 |
 | 45 | ADR 0200增量 | 2026-11-30 | 公开输出只有`trusted-process-output/v4`：删除v1～v3的公开合同、Schema、构造与按审计Hash回退的重建（`recorded_process_public_output`、`LEGACY_PREVIEW_VERSIONS`） |
 | 44 | ADR 0168第2版D6增量 | 2026-11-18 | 产品运行时的POSIX Supervisor保有待命Owner：交出Start帧后为下一条命令提前启动Owner，按Start帧里的Process ID定位运行目录；一次只一个、用一次，任何异常回收并现场启动、此后不再准备；Windows不变（`owner_standby.py`） |
 | 43 | ADR 0168增量 | 2026-11-16 | Owner回执的轮询间隔从1毫秒起加倍到原固定间隔（等待终态20毫秒、等待启动结果10毫秒），启动结果仍最多轮询500次（`receipt_polling.receipt_poll_delays`） |

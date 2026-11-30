@@ -1,6 +1,6 @@
 """新建文件时由事务补建缺失的父目录（ADR 0137）：只补建、只清理自己建的、绝不跟随符号链接。
 
-事务层不变量在两代计划（父目录作为显式资源／写入父目录历史）上各验证一次。
+父目录的观察写在计划的父目录历史里（当前规划器，ADR 0200之后只有这一代）。
 """
 
 from __future__ import annotations
@@ -22,18 +22,17 @@ from harnessix.delivery.parent_directories import (
     planned_new_directories,
     remove_empty_directories,
 )
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
-from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.workspace.contracts import WorkspaceLease
 from harnessix.workspace.leases import WorkspaceLeaseStore
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="只有POSIX事务端口补建父目录")
 
 NEW = DesiredWorkspaceFile(b"created\n", 0o644)
-GENERATIONS = pytest.mark.parametrize("generation", [1, 2])
 
 _CRASH_BEFORE_REPLACE = """
 import os, sys
@@ -58,7 +57,7 @@ raise AssertionError('未到达硬退出切点')
 
 @contextmanager
 def _transaction(
-    tmp_path: Path, root: Path, desired: dict[str, DesiredWorkspaceFile], generation: int
+    tmp_path: Path, root: Path, desired: dict[str, DesiredWorkspaceFile]
 ) -> Iterator[
     tuple[
         SQLiteWorkspaceTransactionStore,
@@ -69,17 +68,7 @@ def _transaction(
 ]:
     with SQLiteWorkspaceTransactionStore(tmp_path / "state/transactions") as store:
         with WorkspaceLeaseStore(tmp_path / "state/leases.db") as leases:
-            if generation == 1:
-                prepared = prepare_workspace_transaction(root, desired, request_id="parents")
-            else:
-                prepared = prepare_workspace_transaction_v2(
-                    root,
-                    desired,
-                    request_id="parents",
-                    checkpoint=lambda: None,
-                    write_blob=store.put_blob,
-                    read_blob=store.blob,
-                )
+            prepared = prepare_transaction(root, desired, request_id="parents", blobs=store)
             record = store.save(prepared)
             lease = leases.acquire(record.plan.source.workspace_id, "test", ttl_seconds=60)
             yield store, WorkspaceTransactionRuntime(store, leases), record, lease
@@ -107,13 +96,12 @@ def _workspace(tmp_path: Path) -> Path:
     return root
 
 
-@GENERATIONS
-def test_create_builds_every_missing_parent_directory(tmp_path: Path, generation: int) -> None:
+def test_create_builds_every_missing_parent_directory(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     desired = {"pkg/sub/new.py": NEW, "pkg/other.py": NEW, "src/a.py": NEW}
     umask = os.umask(0o022)
     try:
-        with _transaction(tmp_path, root, desired, generation) as (_, runtime, record, lease):
+        with _transaction(tmp_path, root, desired) as (_, runtime, record, lease):
             assert _tree(root) == ["src", "src/a.py"]
             published = _publish(runtime, record, root, lease)
             assert _publish(runtime, record, root, lease) == published
@@ -130,7 +118,7 @@ def test_new_directory_mode_is_narrowed_by_the_process_umask(tmp_path: Path) -> 
     root = _workspace(tmp_path)
     umask = os.umask(0o077)
     try:
-        with _transaction(tmp_path, root, {"private/new.py": NEW}, 1) as (
+        with _transaction(tmp_path, root, {"private/new.py": NEW}) as (
             _,
             runtime,
             record,
@@ -143,9 +131,8 @@ def test_new_directory_mode_is_narrowed_by_the_process_umask(tmp_path: Path) -> 
     assert (root / "private").stat().st_mode & 0o7777 == 0o700
 
 
-@GENERATIONS
 def test_failed_create_removes_only_the_directories_it_made(
-    tmp_path: Path, generation: int, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """成员在换入文件前失败：本次补建的目录删净，原有目录（即使是空的）保留，工作区与之前相同。"""
     root = _workspace(tmp_path)
@@ -155,7 +142,7 @@ def test_failed_create_removes_only_the_directories_it_made(
     def fail(*_: object, **__: object) -> None:
         raise OSError("磁盘已满")
 
-    with _transaction(tmp_path, root, {"keep/new/deep/x.py": NEW}, generation) as (
+    with _transaction(tmp_path, root, {"keep/new/deep/x.py": NEW}) as (
         store,
         runtime,
         record,
@@ -178,7 +165,7 @@ def test_directories_holding_a_published_file_stay_when_a_later_member_fails(
     """发布到一半失败沿用原有语义：已发布的成员留在原处并如实记账，它所在的新目录不为空、不删除。"""
     root = _workspace(tmp_path)
     desired = {"new/a.py": NEW, "src/a.py": DesiredWorkspaceFile(b"changed\n", 0o644)}
-    with _transaction(tmp_path, root, desired, 1) as (store, runtime, record, lease):
+    with _transaction(tmp_path, root, desired) as (store, runtime, record, lease):
         first = runtime.publish_next(
             record.transaction_id, root, approval_fingerprint=record.plan.fingerprint, lease=lease
         )
@@ -194,15 +181,14 @@ def test_directories_holding_a_published_file_stay_when_a_later_member_fails(
     assert (root / "src/a.py").read_bytes() == b"user edit\n"
 
 
-@GENERATIONS
 @pytest.mark.parametrize("target", ["directory", "nowhere"])
 def test_symlink_put_in_place_of_a_planned_directory_is_never_followed(
-    tmp_path: Path, generation: int, target: str
+    tmp_path: Path, target: str
 ) -> None:
     root = _workspace(tmp_path)
     outside = tmp_path / "outside"
     outside.mkdir()
-    with _transaction(tmp_path, root, {"new/x.py": NEW}, generation) as (
+    with _transaction(tmp_path, root, {"new/x.py": NEW}) as (
         store,
         runtime,
         record,
@@ -222,12 +208,9 @@ def test_symlink_put_in_place_of_a_planned_directory_is_never_followed(
     assert (root / "new").is_symlink()
 
 
-@GENERATIONS
-def test_regular_file_put_in_place_of_a_planned_directory_is_refused(
-    tmp_path: Path, generation: int
-) -> None:
+def test_regular_file_put_in_place_of_a_planned_directory_is_refused(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
-    with _transaction(tmp_path, root, {"new/x.py": NEW}, generation) as (
+    with _transaction(tmp_path, root, {"new/x.py": NEW}) as (
         store,
         runtime,
         record,
@@ -244,13 +227,10 @@ def test_regular_file_put_in_place_of_a_planned_directory_is_refused(
     assert (root / "new").read_bytes() == b"a file now\n"
 
 
-@GENERATIONS
-def test_member_below_a_missing_directory_is_observed_as_absent(
-    tmp_path: Path, generation: int
-) -> None:
+def test_member_below_a_missing_directory_is_observed_as_absent(tmp_path: Path) -> None:
     """恢复只观察：父目录还没补建的新建成员就是“不存在”，不再是观察失败。"""
     root = _workspace(tmp_path)
-    with _transaction(tmp_path, root, {"pkg/sub/new.py": NEW}, generation) as (
+    with _transaction(tmp_path, root, {"pkg/sub/new.py": NEW}) as (
         _,
         runtime,
         record,
@@ -269,7 +249,7 @@ def test_existing_member_whose_directory_vanished_is_settled_as_a_third_fact(
         "a.txt": NEW,
         "src/a.py": DesiredWorkspaceFile(b"changed\n", 0o644),
     }
-    with _transaction(tmp_path, root, desired, 1) as (store, runtime, record, lease):
+    with _transaction(tmp_path, root, desired) as (store, runtime, record, lease):
         runtime.publish_next(
             record.transaction_id, root, approval_fingerprint=record.plan.fingerprint, lease=lease
         )
@@ -289,9 +269,11 @@ def test_process_killed_after_creating_directories_recovers_by_observation_and_r
 ) -> None:
     """硬退出发生在补建目录之后、换入文件之前：恢复不写入，留下的是空目录与事务自己的临时文件。"""
     root = _workspace(tmp_path)
-    prepared = prepare_workspace_transaction(root, {"pkg/sub/new.py": NEW}, request_id="crash")
     transaction_root, lease_path = tmp_path / "state/transactions", tmp_path / "state/leases.db"
     with SQLiteWorkspaceTransactionStore(transaction_root) as store:
+        prepared = prepare_transaction(
+            root, {"pkg/sub/new.py": NEW}, request_id="crash", blobs=store
+        )
         record = store.save(prepared)
     crashed = subprocess.run(
         [
@@ -327,10 +309,7 @@ def test_process_killed_after_creating_directories_recovers_by_observation_and_r
     assert (root / "pkg/sub/new.py").read_bytes() == b"created\n"
 
 
-@GENERATIONS
-def test_plan_names_exactly_the_missing_parents_of_created_files(
-    tmp_path: Path, generation: int
-) -> None:
+def test_plan_names_exactly_the_missing_parents_of_created_files(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     desired = {
         "src/a.py": DesiredWorkspaceFile(b"changed\n", 0o644),
@@ -338,7 +317,7 @@ def test_plan_names_exactly_the_missing_parents_of_created_files(
         "docs/guide/intro.md": NEW,
         "top.txt": NEW,
     }
-    with _transaction(tmp_path, root, desired, generation) as (store, _, record, _):
+    with _transaction(tmp_path, root, desired) as (store, _, record, _):
         assert planned_new_directories(record.plan, store.blob) == (
             "docs",
             "docs/guide",
@@ -353,12 +332,9 @@ def test_plan_names_exactly_the_missing_parents_of_created_files(
     assert diff.text.count("new directory ") == 3
 
 
-@GENERATIONS
-def test_plan_without_new_directories_has_the_same_diff_as_before(
-    tmp_path: Path, generation: int
-) -> None:
+def test_plan_without_new_directories_has_the_same_diff_as_before(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
-    with _transaction(tmp_path, root, {"src/b.py": NEW}, generation) as (store, _, record, _):
+    with _transaction(tmp_path, root, {"src/b.py": NEW}) as (store, _, record, _):
         assert planned_new_directories(record.plan, store.blob) == ()
         diff = build_workspace_diff(record.plan, store)
 

@@ -413,7 +413,7 @@ class WorkspacePatchTransactionPlanner:
                 的files下标：`expected_sha256`与当前内容不符、某一项不产生变化、目标存在性与
                 操作不符、编辑无法应用（`PLANNER_EDIT_REJECTIONS`里的错误码）、replace内容过短；
                 规划超时是`workspace_patch_preparation_timeout`。
-                其余见`prepare_workspace_transaction`与Store的`save`。
+                其余见`prepare_action_workspace_transaction`与Store的`save`。
         """
 
         # 第1步：Route与补丁必须是同一件事。

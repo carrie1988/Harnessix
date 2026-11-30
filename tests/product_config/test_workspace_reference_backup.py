@@ -14,11 +14,10 @@ import pytest
 
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
-    WorkspaceTransactionRecord,
     transition_transaction_record,
     workspace_transaction_record_digest,
 )
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
@@ -35,6 +34,7 @@ from harnessix.product_config.state_owner.owner import state_owner_anchor
 from harnessix.product_config.state_restore.operations import restore_product_state
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from tests.product_config.test_product_state_backup import complete_state as _complete_state
+from tests.support.workspace_transactions import prepare_transaction
 
 # 复用正式产品装配及离线Provider，不创建第二套数据库、认证身份或产物夹具。
 complete_state = _complete_state
@@ -112,7 +112,7 @@ def _events(root, transaction_id):
 
 def _wire(root, record, sequence=0):
     wire = json.loads(_events(root, record.transaction_id)[sequence][2])
-    assert wire["spec_version"] == "harnessix.workspace-stored-record/v2"
+    assert wire["spec_version"] == "harnessix.workspace-stored-record/v3"
     assert wire["domain_spec_version"] == record.spec_version
     return wire
 
@@ -157,7 +157,7 @@ def _assert_unpublished(root, destination):
     assert not list(state_owner_anchor(root).glob("backup-*.json"))
 
 
-def _long_prepared(workspace):
+def _long_prepared(workspace, store):
     """原生相对句柄创建200个长路径叶，避免绝对路径长度影响真实Planner输入。"""
     workspace.mkdir(mode=0o700)
     components = [f"d{index:02d}-" + "p" * 176 for index in range(8)]
@@ -184,8 +184,8 @@ def _long_prepared(workspace):
             desired["/".join([*components, name])] = DesiredWorkspaceFile(b"after\n", 0o644)
     finally:
         os.close(directory)
-    return prepare_workspace_transaction(
-        workspace, desired, request_id="reference-backup-long-path", now=utc_now()
+    return prepare_transaction(
+        workspace, desired, request_id="reference-backup-long-path", blobs=store, now=utc_now()
     )
 
 
@@ -203,30 +203,34 @@ async def test_real_reference_history_backup_verify_and_restore(
 ):
     root, records = reference_state
     if long_plan:
-        prepared = _long_prepared(tmp_path / "long-workspace")
         with SQLiteWorkspaceTransactionStore(root / "workspace-transactions") as store:
+            prepared = _long_prepared(tmp_path / "long-workspace", store)
             store.save(prepared)
         records = _advance_history(root, prepared.plan.transaction_id)
         assert len(records[0].model_dump_json().encode()) > 512 * 1024
         assert len(records[0].plan.mutations) == 200
-        assert len(records[0].plan.source.resources) == 209
+        # 200个写目标加根目录；8级父目录在父目录历史里。
+        assert len(records[0].plan.source.resources) == 201
         assert sum(m.before.size + m.after.size for m in records[0].plan.mutations) == 2600
 
     history = _events(root, records[0].transaction_id)
     assert [row[1] for row in history] == [record.state for record in records]
     assert [row[0] for row in history] == list(range(len(records)))
     references = set()
+    # 父目录历史的清单与分块：每条事件都引用同一份，备份里也必须有。
+    closure = set()
     with SQLiteWorkspaceTransactionStore(root / "workspace-transactions", read_only=True) as store:
         assert store.load(records[-1].transaction_id) == records[-1]
         for row, record in zip(history, records, strict=True):
             assert len(row[2].encode()) <= 512 * 1024
             decoded = store.decode_payload(row[2])
             assert decoded.record == record
-            assert len(decoded.references) == 1
+            assert len(decoded.references) >= 3
             reference = decoded.references[0]
             assert reference.fingerprint == record.plan.fingerprint
             assert reference.size <= MAX_TRANSACTION_FILE_BYTES
             references.add((reference.sha256, reference.size))
+            closure.update((item.sha256, item.size) for item in decoded.references[1:])
     assert len(references) == 1
 
     historical_path = _historical_plan_path(root, records[0])
@@ -236,7 +240,7 @@ async def test_real_reference_history_backup_verify_and_restore(
     assert await verify_product_backup(root, destination) == manifest
     entries = {entry.path: entry for entry in manifest.files}
     assert historical_path in entries
-    for digest, size in references:
+    for digest, size in references | closure:
         path = "workspace-transactions/blobs/" + digest
         assert (entries[path].size_bytes, entries[path].sha256) == (size, digest)
     for mutation in records[0].plan.mutations:
@@ -338,7 +342,7 @@ async def test_historical_sql_indices_remain_bound_to_domain_records(
     changed = original.model_copy(update={field: 3 if field == "sequence" else "interrupted"})
     digest = workspace_transaction_record_digest(changed)
     changed = changed.model_copy(update={"record_digest": digest})
-    WorkspaceTransactionRecord.model_validate_json(changed.model_dump_json(), strict=True)
+    type(original).model_validate_json(changed.model_dump_json(), strict=True)
     wire = _wire(root, original, sequence=1)
     wire.update({field: getattr(changed, field), "record_digest": digest})
     _replace_event(root, original, 1, wire)
@@ -356,15 +360,16 @@ async def test_foreign_historical_plan_or_identity_is_rejected(
     reference_state, tmp_path, same_identity
 ):
     root, records = reference_state
-    prepared = prepare_workspace_transaction(
-        tmp_path / "workspace",
-        {"x.txt": DesiredWorkspaceFile(b"different-plan\n", 0o644)},
-        request_id=records[0].plan.request_id,
-        transaction_id=records[0].transaction_id if same_identity else None,
-        now=utc_now(),
-    )
     foreign_root = tmp_path / "foreign-state"
     with SQLiteWorkspaceTransactionStore(foreign_root / "workspace-transactions") as store:
+        prepared = prepare_transaction(
+            tmp_path / "workspace",
+            {"x.txt": DesiredWorkspaceFile(b"different-plan\n", 0o644)},
+            request_id=records[0].plan.request_id,
+            transaction_id=records[0].transaction_id if same_identity else None,
+            now=utc_now(),
+            blobs=store,
+        )
         foreign = store.save(prepared)
     wire = _wire(foreign_root, foreign)
     with SQLiteWorkspaceTransactionStore(root / "workspace-transactions") as store:
@@ -409,11 +414,33 @@ async def test_schema_one_inline_bytes_backup_is_refused_as_old_data(reference_s
     assert (root / WORKSPACE_DATABASE).read_bytes() == original_bytes
 
 
-async def test_inline_history_record_is_refused_without_publishing(reference_state, tmp_path):
-    # 0.10.0b1之前整条内联的记录不再读取（ADR 0200）：历史里有这样一行时备份按账本损坏拒绝，
-    # 原字节不变。备份暂不按记录形状识别旧数据，见`find_old_state_format`的`transaction_records`。
+def _old_history_shape(record, wire, shape):
+    """把历史第一行改写成0.10.0b1之前的记录形状；旧数据判定只看版本标记，其余字段沿用当前记录。"""
+    if shape == "inline-record-v1":
+        inline = json.loads(record.model_dump_json())
+        inline["spec_version"] = "harnessix.workspace-transaction-record/v1"
+        return "\n" + json.dumps(inline, indent=2) + "\n"
+    if shape == "stored-record-v2":
+        wire.update(
+            spec_version="harnessix.workspace-stored-record/v2",
+            domain_spec_version="harnessix.workspace-transaction-record/v1",
+        )
+    else:
+        wire.update(
+            spec_version="harnessix.workspace-stored-record/v4",
+            domain_spec_version="harnessix.workspace-transaction-record/v3",
+        )
+    return json.dumps(wire)
+
+
+@pytest.mark.parametrize(
+    "shape", ["inline-record-v1", "stored-record-v2", "stored-record-v4-domain-v3"]
+)
+async def test_old_history_record_shape_is_refused_as_old_data(reference_state, tmp_path, shape):
+    # 0.10.0b1之前的记录形状不再读取（ADR 0200）：历史里有这样一行时，备份在读取事务账本之前按记录
+    # 形状识别为旧数据，以专门的错误码拒绝，原字节不变；Store自己读到这一行时报账本损坏。
     root, records = reference_state
-    payload = "\n" + json.dumps(json.loads(records[0].model_dump_json()), indent=2) + "\n"
+    payload = _old_history_shape(records[0], _wire(root, records[0]), shape)
     with sqlite3.connect(root / WORKSPACE_DATABASE) as database:
         database.execute(
             "UPDATE workspace_transaction_events SET payload=? "
@@ -426,19 +453,22 @@ async def test_inline_history_record_is_refused_without_publishing(reference_sta
             store.decode_payload(payload)
         assert corrupt.value.code == "delivery_store_corrupt"
         assert store.load(records[-1].transaction_id) == records[-1]
+    original_bytes = (root / WORKSPACE_DATABASE).read_bytes()
     destination = tmp_path / "backup"
     with pytest.raises(KernelError) as error:
         await backup_product_state(root, destination)
-    assert error.value.code == "delivery_store_corrupt"
+    assert error.value.code == "product_backup_state_version_unsupported"
+    assert WORKSPACE_DATABASE in error.value.message
     _assert_unpublished(root, destination)
     assert _events(root, records[0].transaction_id) == history
+    assert (root / WORKSPACE_DATABASE).read_bytes() == original_bytes
 
 
 @pytest.mark.skipif(os.name != "posix", reason="长路径夹具使用POSIX相对句柄")
 async def test_oversized_legacy_inline_record_is_not_repaired(complete_state, tmp_path):
     root, _ = complete_state
-    prepared = _long_prepared(tmp_path / "long-workspace")
     with SQLiteWorkspaceTransactionStore(root / "workspace-transactions") as store:
+        prepared = _long_prepared(tmp_path / "long-workspace", store)
         record = store.save(prepared)
     payload = record.model_dump_json()
     assert len(payload.encode()) > 512 * 1024

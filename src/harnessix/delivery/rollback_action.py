@@ -286,7 +286,7 @@ class WorkspaceRollbackTransactionPlanner:
             KernelError: `workspace_rollback_source_invalid`原事务未发布或属于别的Workspace；
                 `workspace_rollback_conflict`某个文件已不是原补丁写入后的版本；
                 `delivery_action_mismatch`Route、参数与原事务不是同一件事；
-                其余见`prepare_workspace_transaction`与Store的`save`。
+                其余见`prepare_action_workspace_transaction`与Store的`save`。
         """
 
         # 第1步：Route与原事务。

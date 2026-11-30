@@ -17,10 +17,11 @@ from harnessix.delivery.diff_content import (
     WorkspaceDiffContent,
     build_diff_content,
 )
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.cancellation import TurnCancelled
 from harnessix.domain.errors import KernelError
+from tests.support.workspace_transactions import prepare_transaction
 
 GOLDEN = Path(__file__).with_name("fixtures") / "workspace-diff-content-d3175f7-v1.json"
 MAX_DIFF = 64 * 1024 * 1024
@@ -99,12 +100,13 @@ def test_real_workspace_facade_preserves_transaction_identity_and_legacy_missing
     workspace.mkdir()
     (workspace / "f").write_bytes(b"before")
     (workspace / "f").chmod(0o644)
-    prepared = prepare_workspace_transaction(
-        workspace,
-        {"f": DesiredWorkspaceFile(b"after", 420)},
-        request_id="content-facade",
-    )
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
+        prepared = prepare_transaction(
+            workspace,
+            {"f": DesiredWorkspaceFile(b"after", 420)},
+            request_id="content-facade",
+            blobs=store,
+        )
         record = store.save(prepared)
         result = build_workspace_diff(record.plan, store)
         content = _render(record.plan.mutations, store.blob)

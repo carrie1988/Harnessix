@@ -11,11 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.trusted_action import _normalized_files
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.paths import has_windows_short_name
+from tests.support.workspace_transactions import prepare_transaction
 
 
 @pytest.mark.parametrize(
@@ -56,7 +57,7 @@ def test_posix_patch_keeps_tilde_digit_names() -> None:
 
 def test_windows_transaction_planner_rejects_short_names(tmp_path: Path) -> None:
     with pytest.raises(KernelError) as denied:
-        prepare_workspace_transaction(
+        prepare_transaction(
             tmp_path,
             {"GIT~1/config": DesiredWorkspaceFile(b"x", 0o644)},
             request_id="short-name",

@@ -12,12 +12,14 @@ from harnessix.delivery import store as store_module
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from tests.delivery.test_store import _prepared
+from tests.support.workspace_transactions import MemoryBlobs
 
 
 def test_readonly_save_rejects_before_persisting_any_new_blob(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    prepared = _prepared(workspace)
+    # 父目录历史写进内存CAS：只读账本的Blob目录在整个测试里都不能出现任何文件。
+    prepared = _prepared(workspace, MemoryBlobs())
     root = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(root):
         pass

@@ -32,6 +32,7 @@ from tests.delivery.test_trusted_action_patch import (
     _approval,
     _proposal,
 )
+from tests.support.workspace_transactions import history_reader, snapshot_ports
 
 
 @asynccontextmanager
@@ -52,14 +53,21 @@ async def product(
     (root / "tests").mkdir(exist_ok=True)
     (root / "tests/deleted.txt").write_bytes(b"remove\n")
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "state/audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "state/delivery")
+    plans = SQLiteExecutionPlanStore(
+        tmp_path / "state/plans.db", read_blob=history_reader(transactions)
+    )
+    audit = SQLiteActionAuditStore(
+        tmp_path / "state/audit.db", read_blob=history_reader(transactions)
+    )
     leases = WorkspaceLeaseStore(tmp_path / "state/leases.db")
     sessions = SQLiteSessionStore(tmp_path / "state/sessions.db")
     artifacts = SQLiteArtifactStore(sessions, policy=policy, public_output_protection=protection)
     router = TrustedActionRouter(
-        plans=plans, audit=audit, workspace_root=environment.workspace_root
+        plans=plans,
+        audit=audit,
+        workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         composition = build_product_action_composition(

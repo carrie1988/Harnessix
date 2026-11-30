@@ -14,11 +14,11 @@ from pathlib import Path
 
 from harnessix.delivery.contracts import WorkspaceTransactionPlan
 from harnessix.delivery.filesystem import _parent
+from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
 from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.workspace import Workspace
 from harnessix.workspace.parent_closure_codec import read_workspace_parent_closure
-from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 
 
 def _checkpoint() -> None:
@@ -30,28 +30,27 @@ def planned_new_directories(
 ) -> tuple[str, ...]:
     """返回该计划发布时要补建的父目录，由浅到深；计划不新建文件或父目录都已存在时为空。
 
-    规则：来源快照里访问方式为`read`、种类为`missing`、且是某个新建文件（前像`absent`）的祖先的
-    Workspace目录。第2代快照的父目录观察从父目录历史Blob读出，第1代直接取快照资源。
+    规则：来源快照的父目录历史里访问方式为`read`、种类为`missing`、且是某个新建文件（前像
+    `absent`）的祖先的Workspace目录。父目录观察从父目录历史Blob读出。
 
     Args:
-        plan: 已保存的事务计划。
-        read_blob: 按摘要读取Blob的函数（第2代快照需要）。
+        plan: 已保存或刚规划的事务计划（v2或v4）。
+        read_blob: 按摘要读取Blob的函数。
 
     Returns:
         规范路径按字典序排序（祖先排在后代之前）的目录元组；没有时为空元组。
 
     Raises:
-        KernelError: `workspace_closure_corrupt`父目录历史损坏；`read_blob`的其他错误原样传出。
+        KernelError: `delivery_plan_invalid`计划不是带父目录历史的当前代际（第1版计划不再生成，
+            ADR 0200）；`workspace_closure_corrupt`父目录历史损坏；`read_blob`的其他错误原样传出。
     """
+    if not isinstance(plan, WorkspaceTransactionPlanV2):
+        raise KernelError("delivery_plan_invalid", "Workspace事务计划缺少父目录历史")
     # 本计划新建的文件；只有它们之上的缺失目录会被补建。
     created = [item.path for item in plan.mutations if item.before.presence == "absent"]
     if not created:
         return ()
-    parents = (
-        read_workspace_parent_closure(plan.source, read_blob, checkpoint=_checkpoint)
-        if isinstance(plan.source, WorkspaceSnapshotV2)
-        else plan.source.resources
-    )
+    parents = read_workspace_parent_closure(plan.source, read_blob, checkpoint=_checkpoint)
     return tuple(
         sorted(
             item.path

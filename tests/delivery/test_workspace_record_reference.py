@@ -10,30 +10,35 @@ from pathlib import Path
 import pytest
 
 from harnessix.delivery.contracts import new_transaction_record, transition_transaction_record
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_record_contracts import MAX_STORED_RECORD_BYTES
 from harnessix.domain.errors import KernelError
-from harnessix.workspace.snapshot import verify_workspace_snapshot
+from harnessix.workspace.snapshot_v2 import verify_workspace_snapshot_v2
+from tests.support.workspace_transactions import prepare_transaction
 
 
-def _prepared(workspace: Path):
+def _prepared(workspace: Path, store: SQLiteWorkspaceTransactionStore):
     workspace.mkdir()
     (workspace / "target.txt").write_bytes(b"before\n")
     (workspace / "target.txt").chmod(0o644)
-    return prepare_workspace_transaction(
+    return prepare_transaction(
         workspace,
         {"target.txt": DesiredWorkspaceFile(b"after\n", 0o644)},
         request_id="reference-record",
+        blobs=store,
         now=datetime(2026, 10, 5, tzinfo=UTC),
     )
 
 
 def test_plan_metadata_uses_verified_cas_without_opening_file_image_port(tmp_path, monkeypatch):
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
-        record = store.save(_prepared(tmp_path / "workspace"))
+        record = store.save(_prepared(tmp_path / "workspace", store))
         payload = store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
         expected = json.loads(payload)["plan_ref"]["sha256"]
+        # 计划Blob在前，随后是父目录历史的清单与分块；每次解码都按这个顺序完整读一遍。
+        history = [item.sha256 for item in store.decode_payload(payload).references]
+        assert history[0] == expected and len(history) >= 3
         reads = []
         read_cas = store._read_blob
 
@@ -48,13 +53,13 @@ def test_plan_metadata_uses_verified_cas_without_opening_file_image_port(tmp_pat
         monkeypatch.setattr(store, "blob", forbidden_image)
         assert store.load(record.transaction_id) == record
         assert store.decode_payload(payload).record == record
-        assert reads == [expected, expected]
+        assert reads == history + history
 
 
 def test_corrupt_plan_metadata_never_falls_back_to_file_image_port(tmp_path, monkeypatch):
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
-        record = store.save(_prepared(tmp_path / "workspace"))
+        record = store.save(_prepared(tmp_path / "workspace", store))
         payload = store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
         (state / "blobs" / json.loads(payload)["plan_ref"]["sha256"]).unlink()
 
@@ -67,7 +72,7 @@ def test_corrupt_plan_metadata_never_falls_back_to_file_image_port(tmp_path, mon
         assert error.value.code == "delivery_store_corrupt"
 
 
-def _long_prepared(workspace: Path, component_bytes: int):
+def _long_prepared(workspace: Path, component_bytes: int, store: SQLiteWorkspaceTransactionStore):
     """通过真实相对句柄准备200叶；不以替代Snapshot制造长度反例。"""
     workspace.mkdir(mode=0o700)
     components = [f"d{i:02d}-" + "x" * (component_bytes - 4) for i in range(8)]
@@ -97,10 +102,11 @@ def _long_prepared(workspace: Path, component_bytes: int):
             desired["/".join([*components, name])] = DesiredWorkspaceFile(b"after\n", 0o644)
     finally:
         os.close(directory)
-    return prepare_workspace_transaction(
+    return prepare_transaction(
         workspace,
         desired,
         request_id=f"reference-long-{component_bytes}",
+        blobs=store,
         now=datetime(2026, 10, 5, tzinfo=UTC),
     )
 
@@ -109,12 +115,14 @@ def _long_prepared(workspace: Path, component_bytes: int):
 @pytest.mark.parametrize("component_bytes", [12, 180])
 def test_real_long_plan_reopens_without_enlarging_record_limit(tmp_path, component_bytes):
     workspace = tmp_path / "workspace"
-    prepared = _long_prepared(workspace, component_bytes)
-    assert len(prepared.plan.mutations) == 200
-    assert len(prepared.plan.source.resources) == 209
-    assert sum(m.before.size + m.after.size for m in prepared.plan.mutations) == 2600
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
+        prepared = _long_prepared(workspace, component_bytes, store)
+        assert len(prepared.plan.mutations) == 200
+        # 200个写目标加根目录；8级父目录在父目录历史里。
+        assert len(prepared.plan.source.resources) == 201
+        assert sum(m.before.size + m.after.size for m in prepared.plan.mutations) == 2600
+        history_blobs = set((state / "blobs").iterdir())
         record = store.save(prepared)
         assert (len(record.model_dump_json().encode()) > 512 * 1024) == (component_bytes == 180)
         assert store.load(record.transaction_id) == record
@@ -141,24 +149,28 @@ def test_real_long_plan_reopens_without_enlarging_record_limit(tmp_path, compone
         assert all(len(p.encode()) <= 512 * 1024 for p in payloads)
         references = [json.loads(p)["plan_ref"] for p in payloads]
         assert all(ref == references[0] for ref in references)
-        assert len(tuple((state / "blobs").iterdir())) == len(prepared.blobs) + 1
+        # 规划时写入的父目录历史Blob，加上前后像与计划正文各一份。
+        assert len(tuple((state / "blobs").iterdir())) == (
+            len(history_blobs) + len(prepared.blobs) + 1
+        )
         for payload in payloads:
             decoded = store.decode_payload(payload)
             assert decoded.record.plan == prepared.plan
-            assert len(decoded.references) == 1
+            assert len(decoded.references) == 1 + len(history_blobs)
         assert store.save(prepared) == interrupted
-    verify_workspace_snapshot(prepared.plan.source, workspace)
     with SQLiteWorkspaceTransactionStore(state, read_only=True) as reopened:
         assert reopened.load(record.transaction_id) == interrupted
+        verify_workspace_snapshot_v2(
+            prepared.plan.source, workspace, checkpoint=lambda: None, read_blob=reopened.blob
+        )
 
 
 @pytest.mark.parametrize("read_only", [False, True])
 def test_schema_1_ledger_is_rejected_without_upgrade(tmp_path, read_only):
     # 存储版本"1"只出现在0.10.0b1之前，不再升级（ADR 0200）：读写与只读打开都拒绝，版本不变。
-    prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
-        store.save(prepared)
+        store.save(_prepared(tmp_path / "workspace", store))
         store._db.execute("UPDATE delivery_metadata SET value='1' WHERE key='schema_version'")
         stored = store._db.execute("SELECT * FROM workspace_transactions").fetchall()
     with pytest.raises(KernelError) as error:
@@ -172,11 +184,11 @@ def test_schema_1_ledger_is_rejected_without_upgrade(tmp_path, read_only):
 @pytest.mark.parametrize("indent", [None, 2])
 def test_inline_record_without_envelope_is_corrupt_and_never_rewritten(tmp_path, indent):
     # 0.10.0b1之前整条内联、没有壳的记录不再读取（ADR 0200），按损坏报告，原字节不变。
-    prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
-    record = new_transaction_record(prepared.plan)
-    inline = record.model_dump_json(indent=indent)
     with SQLiteWorkspaceTransactionStore(state) as store:
+        prepared = _prepared(tmp_path / "workspace", store)
+        record = new_transaction_record(prepared.plan)
+        inline = record.model_dump_json(indent=indent)
         store.save(prepared)
         store._db.execute("UPDATE workspace_transactions SET payload=?", (inline,))
         store._db.execute("UPDATE workspace_transaction_events SET payload=?", (inline,))
@@ -199,10 +211,9 @@ def test_inline_record_without_envelope_is_corrupt_and_never_rewritten(tmp_path,
     "damage", ["missing", "body", "size", "fingerprint", "version", "domain", "cross_plan"]
 )
 def test_reference_damage_is_rejected_by_formal_reader(tmp_path, damage):
-    prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
-        record = store.save(prepared)
+        record = store.save(_prepared(tmp_path / "workspace", store))
         payload = store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
         value = json.loads(payload)
         reference = value["plan_ref"]
@@ -215,14 +226,15 @@ def test_reference_damage_is_rejected_by_formal_reader(tmp_path, damage):
         elif damage == "fingerprint":
             reference["fingerprint"] = "f" * 64
         elif damage == "version":
-            value["spec_version"] = "harnessix.workspace-stored-record/v3"
+            value["spec_version"] = "harnessix.workspace-stored-record/v4"
         elif damage == "domain":
-            value["domain_spec_version"] = "harnessix.workspace-transaction-record/v2"
+            value["domain_spec_version"] = "harnessix.workspace-transaction-record/v4"
         else:
-            other = prepare_workspace_transaction(
+            other = prepare_transaction(
                 tmp_path / "workspace",
                 {"target.txt": DesiredWorkspaceFile(b"other\n", 0o644)},
                 request_id="other-request",
+                blobs=store,
                 now=datetime(2026, 10, 5, tzinfo=UTC),
             )
             other_record = store.save(other)
@@ -246,9 +258,9 @@ def test_reference_damage_is_rejected_by_formal_reader(tmp_path, damage):
 
 
 def test_readonly_store_does_not_write_new_reference(tmp_path):
-    prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
+        prepared = _prepared(tmp_path / "workspace", store)
         store.save(prepared)
     before = {
         p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in (state / "blobs").iterdir()
@@ -274,9 +286,8 @@ def test_readonly_unknown_schema_is_rejected(tmp_path):
 
 
 def test_reader_keeps_exact_original_utf8_limit(tmp_path):
-    prepared = _prepared(tmp_path / "workspace")
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
-        record = store.save(prepared)
+        record = store.save(_prepared(tmp_path / "workspace", store))
         payload = store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
         padded = payload + " " * (MAX_STORED_RECORD_BYTES - len(payload.encode("utf-8")))
         assert len(padded.encode("utf-8")) == MAX_STORED_RECORD_BYTES
@@ -289,12 +300,11 @@ def test_reader_keeps_exact_original_utf8_limit(tmp_path):
 def test_unconfirmed_plan_blob_never_commits_success(tmp_path, monkeypatch):
     from harnessix.delivery import store as implementation
 
-    prepared = _prepared(tmp_path / "workspace")
-
     def fail_confirmation(*_):
         raise KernelError("delivery_storage_unavailable", "测试耐久确认失败")
 
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
+        prepared = _prepared(tmp_path / "workspace", store)
         monkeypatch.setattr(implementation, "confirm_blob_durable", fail_confirmation)
         with pytest.raises(KernelError) as error:
             store.save(prepared)
@@ -306,13 +316,12 @@ def test_unconfirmed_plan_blob_never_commits_success(tmp_path, monkeypatch):
 
 
 def test_two_owners_do_not_overwrite_current_reference(tmp_path):
-    prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
     with (
         SQLiteWorkspaceTransactionStore(state) as first,
         SQLiteWorkspaceTransactionStore(state) as second,
     ):
-        record = first.save(prepared)
+        record = first.save(_prepared(tmp_path / "workspace", first))
         started = transition_transaction_record(
             record,
             state="publishing",
@@ -329,12 +338,11 @@ def test_two_owners_do_not_overwrite_current_reference(tmp_path):
         ).fetchone() == (2,)
 
 
-@pytest.mark.parametrize("version", ["stored-record/v2", "stored-record/v3"])
+@pytest.mark.parametrize("version", ["stored-record/v3", "stored-record/v4"])
 def test_deep_payload_below_limit_is_classified_without_writes(tmp_path, version):
-    prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
-        record = store.save(prepared)
+        record = store.save(_prepared(tmp_path / "workspace", store))
         payload = (
             '{"spec_version":"harnessix.workspace-'
             + version
@@ -358,9 +366,8 @@ def test_deep_payload_below_limit_is_classified_without_writes(tmp_path, version
 def test_transition_confirmation_failure_keeps_actual_sql_bytes(tmp_path, monkeypatch):
     from harnessix.delivery import store as implementation
 
-    prepared = _prepared(tmp_path / "workspace")
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
-        record = store.save(prepared)
+        record = store.save(_prepared(tmp_path / "workspace", store))
         before = store._db.execute("SELECT * FROM workspace_transactions").fetchall()
         history = store._db.execute("SELECT * FROM workspace_transaction_events").fetchall()
         updated = transition_transaction_record(

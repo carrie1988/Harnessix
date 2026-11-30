@@ -7,19 +7,21 @@ from pathlib import Path
 import pytest
 
 from harnessix.delivery.contracts import transition_transaction_record
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
+from tests.support.workspace_transactions import BlobStore, prepare_transaction
 
 
-def _prepared(root: Path):
+def _prepared(root: Path, store: BlobStore):
     target = root / "target.txt"
     target.write_bytes(b"before\n")
     target.chmod(0o644)
-    return prepare_workspace_transaction(
+    return prepare_transaction(
         root,
         {"target.txt": DesiredWorkspaceFile(b"after\n", 0o644)},
         request_id="request-1",
+        blobs=store,
         now=datetime(2026, 9, 8, tzinfo=UTC),
     )
 
@@ -27,9 +29,9 @@ def _prepared(root: Path):
 def test_store_persists_blobs_events_and_progressed_idempotency(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    prepared = _prepared(workspace)
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
+        prepared = _prepared(workspace, store)
         record = store.save(prepared)
         started = transition_transaction_record(
             record,
@@ -49,14 +51,15 @@ def test_store_persists_blobs_events_and_progressed_idempotency(tmp_path: Path) 
 def test_store_rejects_request_conflict_and_blob_tampering(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    prepared = _prepared(workspace)
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:
+        prepared = _prepared(workspace, store)
         store.save(prepared)
-        conflicting = prepare_workspace_transaction(
+        conflicting = prepare_transaction(
             workspace,
             {"target.txt": DesiredWorkspaceFile(b"other\n", 0o644)},
             request_id="request-1",
+            blobs=store,
             now=datetime(2026, 9, 8, 2, tzinfo=UTC),
         )
         with pytest.raises(KernelError) as conflict:
@@ -85,9 +88,9 @@ def test_store_fails_closed_on_unknown_version_and_payload_corruption(tmp_path: 
 
     workspace = tmp_path / "workspace"
     workspace.mkdir()
-    prepared = _prepared(workspace)
     valid_state = tmp_path / "valid-state"
     with SQLiteWorkspaceTransactionStore(valid_state) as store:
+        prepared = _prepared(workspace, store)
         store.save(prepared)
     database = sqlite3.connect(valid_state / "transactions.db")
     database.execute("UPDATE workspace_transactions SET payload='{}'")
