@@ -1,12 +1,14 @@
 """Agent Event各历史版本的语义边界：旧`schema_version`的事件不得携带之后才引入的语义。
 
-`EventDraft`的校验器调用`validate_event_boundary`；新增事件版本时在这里补上新语义所需的最低版本。
-序列化时去掉新字段的规则在`EventDraft.serialize_event`。
+`EventDraft`的校验器调用`validate_event_boundary`；新增事件版本时在`_FEATURE_RULES`里补上新语义所需的
+最低版本。序列化时去掉新字段的规则在`EventDraft.serialize_event`。
 
 不负责：Reducer里按版本区分的归约规则（`turn_reducer`、`item_reducer`）。
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 from harnessix.context.compaction_ledger_contracts import CompactionEvent
 from harnessix.context.contracts import (
@@ -29,6 +31,7 @@ from harnessix.thread.models import (
     CompactionWindowActivated,
     ErrorContent,
     EventDraft,
+    ItemContent,
     ItemFinished,
     ItemStarted,
     ModelHistoryPrepared,
@@ -55,162 +58,233 @@ from harnessix.thread.models import (
 def validate_event_boundary(event: EventDraft) -> None:
     """拒绝把新语义伪装成旧版本事件。
 
+    按`_FEATURE_RULES`的顺序逐条检查：事件的`schema_version`低于某项语义的引入版本，且事件用到了
+    这项语义时，以这条规则的消息拒绝。
+
     Raises:
         ValueError: schema_version低于事件所携带语义需要的版本；在`EventDraft`校验中表现为
             pydantic.ValidationError。
     """
-
-    if (
-        event.schema_version < 22
-        and isinstance(event.payload, ModelHistoryPrepared)
-        and isinstance(event.payload.inspection, ModelHistoryInspectionV3)
-    ):
-        raise ValueError("工作集模型视图需要Agent Event v22")
-    if event.schema_version < 21 and (
-        (
-            isinstance(event.payload, ItemStarted | ItemFinished)
-            and isinstance(event.payload.content, ToolCallRejectionContent)
-        )
-        or (
-            isinstance(event.payload, TurnStateChanged) and event.payload.reason == "tool_rejection"
-        )
-        or (
-            isinstance(event.payload, ThreadForked)
-            and isinstance(event.payload.snapshot, ThreadForkSnapshotV2)
-        )
-    ):
-        raise ValueError("工具拒绝事实及重入需要Agent Event v21")
-    _validate_v20_to_v18(event)
-    _validate_v17_to_v15(event)
-    _validate_v14_to_v9(event)
-    _validate_v8_to_v4(event)
-    _validate_v3_to_v1(event)
+    for introduced_in, uses_feature, message in _FEATURE_RULES:
+        if event.schema_version < introduced_in and uses_feature(event):
+            raise ValueError(message)
 
 
-def _validate_v20_to_v18(event: EventDraft) -> None:
-    """Trusted Action投影（v20）、持久提问与交互状态（v19）、延迟驱动Turn（v18）。"""
-    if event.schema_version < 20 and isinstance(event.payload, ItemStarted | ItemFinished):
-        content = event.payload.content
-        if isinstance(content, TrustedActionApprovalRequestContent) or (
-            isinstance(content, ToolResultContent) and content.trusted_action is not None
-        ):
-            raise ValueError("Trusted Action投影需要Agent Event v20")
-    if event.schema_version < 19 and isinstance(event.payload, ItemStarted | ItemFinished):
-        if isinstance(event.payload.content, QuestionRequestContent | QuestionAnswerContent):
-            raise ValueError("持久提问需要Agent Event v19")
-    if (
-        event.schema_version < 19
-        and isinstance(event.payload, TurnStateChanged)
-        and (event.payload.reason != "normal" or event.payload.status == TurnStatus.WAITING_INPUT)
-    ):
-        raise ValueError("交互状态需要Agent Event v19")
-    if (
-        event.schema_version < 18
-        and isinstance(event.payload, TurnStarted)
-        and event.payload.execution_mode != "immediate"
-    ):
-        raise ValueError("延迟驱动Turn需要Agent Event v18")
+def _item_content(event: EventDraft) -> ItemContent | None:
+    """ItemStarted或ItemFinished携带的Item内容；其他事件返回None。"""
+    if isinstance(event.payload, ItemStarted | ItemFinished):
+        return event.payload.content
+    return None
 
 
-def _validate_v17_to_v15(event: EventDraft) -> None:
-    """Turn重试来源（v17）、Fork与归档事件（v16）、活动Compaction窗口（v15）。"""
-    if (
-        event.schema_version < 17
-        and isinstance(event.payload, TurnStarted)
-        and event.payload.retry_of_turn_id is not None
-    ):
-        raise ValueError("Turn Retry来源需要Agent Event v17")
-    if event.schema_version < 16 and isinstance(event.payload, ThreadForked | ThreadArchived):
-        raise ValueError("Thread生命周期事件需要Agent Event v16")
-    if event.schema_version < 15 and (
-        isinstance(event.payload, CompactionWindowActivated)
-        or (
-            isinstance(event.payload, ModelHistoryPrepared)
-            and isinstance(event.payload.inspection, ModelHistoryInspectionV2)
-        )
-    ):
-        raise ValueError("活动Compaction窗口需要Agent Event v15")
+def _result_content(event: EventDraft) -> ToolResultContent | None:
+    """事件携带的Tool Result内容；不是Tool Result的Item事件或其他事件返回None。"""
+    content = _item_content(event)
+    return content if isinstance(content, ToolResultContent) else None
 
 
-def _validate_v14_to_v9(event: EventDraft) -> None:
-    """Compaction账本（v14）、模型历史检查（v13）、Context检查（v10–v12）、Process Action（v9）。"""
-    if event.schema_version < 14 and isinstance(event.payload, CompactionEvent):
-        raise ValueError("摘要尝试账本需要Agent Event v14")
-    if event.schema_version < 13 and isinstance(event.payload, ModelHistoryPrepared):
-        raise ValueError("Tool Result模型历史检查需要Agent Event v13")
-    if (
-        event.schema_version < 12
-        and isinstance(event.payload, ContextPrepared)
-        and isinstance(event.payload.inspection, ContextInspectionV3)
-    ):
-        raise ValueError("Context 多来源一致性快照需要 Agent Event v12")
-    if (
-        event.schema_version < 11
-        and isinstance(event.payload, ContextPrepared)
-        and isinstance(event.payload.inspection, ContextInspectionV2)
-    ):
-        raise ValueError("Context Source 快照需要 Agent Event v11")
-    if event.schema_version < 10 and isinstance(event.payload, ContextPrepared):
-        raise ValueError("Context 检查记录需要 Agent Event v10")
-    if event.schema_version < 9:
-        if (
-            isinstance(event.payload, TurnStateChanged)
-            and event.payload.status == TurnStatus.WAITING_ACTION
-        ):
-            raise ValueError("Process Action等待状态需要Agent Event v9")
-        if isinstance(event.payload, ItemStarted | ItemFinished):
-            content = event.payload.content
-            if isinstance(content, ProcessApprovalRequestContent | ProcessActionStateContent) or (
-                isinstance(content, ToolResultContent) and content.process is not None
-            ):
-                raise ValueError("Process Action投影需要Agent Event v9")
+def _uses_working_set_view(event: EventDraft) -> bool:
+    """v22：模型历史检查记录是带工作集保留组的第三版。"""
+    return isinstance(event.payload, ModelHistoryPrepared) and isinstance(
+        event.payload.inspection, ModelHistoryInspectionV3
+    )
 
 
-def _validate_v8_to_v4(event: EventDraft) -> None:
-    """差异归档引用（v8）、整组与单文件Patch审批（v7、v6）、计费元数据（v5）、模型尝试账本（v4）。"""
-    if event.schema_version < 8 and isinstance(event.payload, ItemStarted | ItemFinished):
-        content = event.payload.content
-        if isinstance(content, ToolResultContent | PatchBatchApprovalRequestContent):
-            if content.diff_artifact is not None:
-                raise ValueError("差异归档引用需要 Agent Event v8")
-    if event.schema_version < 7 and isinstance(event.payload, ItemStarted | ItemFinished):
-        content = event.payload.content
-        if isinstance(content, PatchBatchApprovalRequestContent) or (
-            isinstance(content, ToolResultContent) and content.patch_batch is not None
-        ):
-            raise ValueError("整组审批与效果需要 Agent Event v7")
-    if event.schema_version < 6 and isinstance(event.payload, ItemStarted | ItemFinished):
-        content = event.payload.content
-        if isinstance(content, PatchApprovalRequestContent) or (
-            isinstance(content, ToolResultContent) and content.patch is not None
-        ):
-            raise ValueError("写审批和效果证据需要 Agent Event v6")
-    if (
-        event.schema_version < 5
-        and isinstance(event.payload, ModelUsageObserved)
-        and event.payload.billing is not None
-    ):
-        raise ValueError("响应计费元数据需要 Agent Event v5")
-    if event.schema_version < 4 and isinstance(
-        event.payload, ModelAttemptStarted | ModelUsageObserved | ModelAttemptFinished
-    ):
-        raise ValueError("模型尝试和用量观测需要 Agent Event v4")
-
-
-def _validate_v3_to_v1(event: EventDraft) -> None:
-    """Plan、Compaction与Error Item（v3），以及审批契约与审批等待状态（v2）。"""
-    if event.schema_version < 3 and isinstance(event.payload, ItemStarted | ItemFinished):
-        if isinstance(event.payload.content, PlanContent | CompactionContent | ErrorContent):
-            raise ValueError("Plan/Compaction/Error Item 需要 Agent Event v3")
-    if event.schema_version != 1:
-        return
+def _uses_tool_rejection(event: EventDraft) -> bool:
+    """v21：目录拒绝Item、以目录拒绝为原因的模型重入，或带拒绝事实的第二版Fork快照。"""
     payload = event.payload
-    if isinstance(payload, TurnStateChanged) and payload.status == TurnStatus.WAITING_APPROVAL:
-        raise ValueError("审批状态需要 Agent Event v2")
-    if isinstance(payload, ItemStarted | ItemFinished):
-        content = payload.content
-        if isinstance(content, ApprovalRequestContent) or (
+    return (
+        isinstance(_item_content(event), ToolCallRejectionContent)
+        or (isinstance(payload, TurnStateChanged) and payload.reason == "tool_rejection")
+        or (
+            isinstance(payload, ThreadForked) and isinstance(payload.snapshot, ThreadForkSnapshotV2)
+        )
+    )
+
+
+def _uses_trusted_action(event: EventDraft) -> bool:
+    """v20：Trusted Action审批请求，或带Trusted Action效果的Tool Result。"""
+    result = _result_content(event)
+    return isinstance(_item_content(event), TrustedActionApprovalRequestContent) or (
+        result is not None and result.trusted_action is not None
+    )
+
+
+def _uses_persistent_question(event: EventDraft) -> bool:
+    """v19：持久提问或回答Item。"""
+    return isinstance(_item_content(event), QuestionRequestContent | QuestionAnswerContent)
+
+
+def _uses_interaction_state(event: EventDraft) -> bool:
+    """v19：带重入原因的状态迁移，或进入`WAITING_INPUT`。"""
+    payload = event.payload
+    return isinstance(payload, TurnStateChanged) and (
+        payload.reason != "normal" or payload.status == TurnStatus.WAITING_INPUT
+    )
+
+
+def _uses_deferred_turn(event: EventDraft) -> bool:
+    """v18：不是立即执行的TurnStarted。"""
+    payload = event.payload
+    return isinstance(payload, TurnStarted) and payload.execution_mode != "immediate"
+
+
+def _uses_turn_retry(event: EventDraft) -> bool:
+    """v17：带重试来源的TurnStarted。"""
+    payload = event.payload
+    return isinstance(payload, TurnStarted) and payload.retry_of_turn_id is not None
+
+
+def _uses_thread_lifecycle(event: EventDraft) -> bool:
+    """v16：ThreadForked或ThreadArchived。"""
+    return isinstance(event.payload, ThreadForked | ThreadArchived)
+
+
+def _uses_active_window(event: EventDraft) -> bool:
+    """v15：发布活动Compaction窗口，或第二版模型历史检查记录。"""
+    payload = event.payload
+    return isinstance(payload, CompactionWindowActivated) or (
+        isinstance(payload, ModelHistoryPrepared)
+        and isinstance(payload.inspection, ModelHistoryInspectionV2)
+    )
+
+
+def _uses_compaction_ledger(event: EventDraft) -> bool:
+    """v14：任何Compaction账本事件。"""
+    return isinstance(event.payload, CompactionEvent)
+
+
+def _uses_model_history_inspection(event: EventDraft) -> bool:
+    """v13：任何ModelHistoryPrepared。"""
+    return isinstance(event.payload, ModelHistoryPrepared)
+
+
+def _uses_context_snapshot_v3(event: EventDraft) -> bool:
+    """v12：第三版Context检查（多来源一致性快照）。"""
+    payload = event.payload
+    return isinstance(payload, ContextPrepared) and isinstance(
+        payload.inspection, ContextInspectionV3
+    )
+
+
+def _uses_context_snapshot_v2(event: EventDraft) -> bool:
+    """v11：第二版Context检查（Context Source快照）。"""
+    payload = event.payload
+    return isinstance(payload, ContextPrepared) and isinstance(
+        payload.inspection, ContextInspectionV2
+    )
+
+
+def _uses_context_inspection(event: EventDraft) -> bool:
+    """v10：任何ContextPrepared。"""
+    return isinstance(event.payload, ContextPrepared)
+
+
+def _uses_action_wait(event: EventDraft) -> bool:
+    """v9：进入`WAITING_ACTION`。"""
+    payload = event.payload
+    return isinstance(payload, TurnStateChanged) and payload.status == TurnStatus.WAITING_ACTION
+
+
+def _uses_process_action(event: EventDraft) -> bool:
+    """v9：Process审批、Process Action状态观察，或带Process效果的Tool Result。"""
+    result = _result_content(event)
+    return isinstance(
+        _item_content(event), ProcessApprovalRequestContent | ProcessActionStateContent
+    ) or (result is not None and result.process is not None)
+
+
+def _uses_diff_artifact(event: EventDraft) -> bool:
+    """v8：Tool Result或整组Patch审批带有差异归档引用。"""
+    content = _item_content(event)
+    return (
+        isinstance(content, ToolResultContent | PatchBatchApprovalRequestContent)
+        and content.diff_artifact is not None
+    )
+
+
+def _uses_patch_batch(event: EventDraft) -> bool:
+    """v7：整组Patch审批，或带整组效果的Tool Result。"""
+    result = _result_content(event)
+    return isinstance(_item_content(event), PatchBatchApprovalRequestContent) or (
+        result is not None and result.patch_batch is not None
+    )
+
+
+def _uses_single_patch(event: EventDraft) -> bool:
+    """v6：单文件Patch审批，或带单文件效果的Tool Result。"""
+    result = _result_content(event)
+    return isinstance(_item_content(event), PatchApprovalRequestContent) or (
+        result is not None and result.patch is not None
+    )
+
+
+def _uses_billing_metadata(event: EventDraft) -> bool:
+    """v5：带计费元数据的用量观测。"""
+    payload = event.payload
+    return isinstance(payload, ModelUsageObserved) and payload.billing is not None
+
+
+def _uses_model_attempts(event: EventDraft) -> bool:
+    """v4：任何模型尝试或用量观测事件。"""
+    return isinstance(
+        event.payload, ModelAttemptStarted | ModelUsageObserved | ModelAttemptFinished
+    )
+
+
+def _uses_plan_compaction_or_error(event: EventDraft) -> bool:
+    """v3：Plan、Compaction或Error Item。"""
+    return isinstance(_item_content(event), PlanContent | CompactionContent | ErrorContent)
+
+
+def _uses_approval_wait(event: EventDraft) -> bool:
+    """v2：v1事件进入`WAITING_APPROVAL`。"""
+    payload = event.payload
+    return (
+        event.schema_version == 1
+        and isinstance(payload, TurnStateChanged)
+        and payload.status == TurnStatus.WAITING_APPROVAL
+    )
+
+
+def _uses_approval_contract(event: EventDraft) -> bool:
+    """v2：v1事件带审批请求，或带需要审批、带工具契约指纹的Tool Call。"""
+    content = _item_content(event)
+    return event.schema_version == 1 and (
+        isinstance(content, ApprovalRequestContent)
+        or (
             isinstance(content, ToolCallContent)
             and (content.requires_approval or content.tool_fingerprint is not None)
-        ):
-            raise ValueError("审批契约需要 Agent Event v2")
+        )
+    )
+
+
+# 每条规则：(引入该语义的事件版本, 事件是否用到该语义, 拒绝消息)。规则从新到旧排列，
+# `validate_event_boundary`按这个顺序检查，一个事件同时违反多条时报告排在前面的那条。
+# 新增事件版本时，在表头补上新语义的规则。v2的两条规则只适用于v1事件，谓词里直接比较版本。
+_FEATURE_RULES: tuple[tuple[int, Callable[[EventDraft], bool], str], ...] = (
+    (22, _uses_working_set_view, "工作集模型视图需要Agent Event v22"),
+    (21, _uses_tool_rejection, "工具拒绝事实及重入需要Agent Event v21"),
+    (20, _uses_trusted_action, "Trusted Action投影需要Agent Event v20"),
+    (19, _uses_persistent_question, "持久提问需要Agent Event v19"),
+    (19, _uses_interaction_state, "交互状态需要Agent Event v19"),
+    (18, _uses_deferred_turn, "延迟驱动Turn需要Agent Event v18"),
+    (17, _uses_turn_retry, "Turn Retry来源需要Agent Event v17"),
+    (16, _uses_thread_lifecycle, "Thread生命周期事件需要Agent Event v16"),
+    (15, _uses_active_window, "活动Compaction窗口需要Agent Event v15"),
+    (14, _uses_compaction_ledger, "摘要尝试账本需要Agent Event v14"),
+    (13, _uses_model_history_inspection, "Tool Result模型历史检查需要Agent Event v13"),
+    (12, _uses_context_snapshot_v3, "Context 多来源一致性快照需要 Agent Event v12"),
+    (11, _uses_context_snapshot_v2, "Context Source 快照需要 Agent Event v11"),
+    (10, _uses_context_inspection, "Context 检查记录需要 Agent Event v10"),
+    (9, _uses_action_wait, "Process Action等待状态需要Agent Event v9"),
+    (9, _uses_process_action, "Process Action投影需要Agent Event v9"),
+    (8, _uses_diff_artifact, "差异归档引用需要 Agent Event v8"),
+    (7, _uses_patch_batch, "整组审批与效果需要 Agent Event v7"),
+    (6, _uses_single_patch, "写审批和效果证据需要 Agent Event v6"),
+    (5, _uses_billing_metadata, "响应计费元数据需要 Agent Event v5"),
+    (4, _uses_model_attempts, "模型尝试和用量观测需要 Agent Event v4"),
+    (3, _uses_plan_compaction_or_error, "Plan/Compaction/Error Item 需要 Agent Event v3"),
+    (2, _uses_approval_wait, "审批状态需要 Agent Event v2"),
+    (2, _uses_approval_contract, "审批契约需要 Agent Event v2"),
+)
