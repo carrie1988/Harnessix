@@ -50,10 +50,6 @@
       "max_lines": 226,
       "max_decision_complexity": 0
     },
-    "harnessix.agent.tool_catalog:ToolCatalog.select_model_tools": {
-      "max_lines": 45,
-      "max_decision_complexity": 23
-    },
     "harnessix.agent.tool_execution:ToolCallExecutor": {
       "max_lines": 357,
       "max_decision_complexity": 0
