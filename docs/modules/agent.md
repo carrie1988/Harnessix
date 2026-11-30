@@ -1417,18 +1417,20 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 | `ToolCatalog` | [`tool_catalog.py`](../../src/harnessix/agent/tool_catalog.py) | 已注册工具的契约校验；按当前Turn选出本步向模型广告的工具 | 无 |
 | `HostNoticePublisher` | [`host_notices.py`](../../src/harnessix/agent/host_notices.py) | 请求说明、工具步骤说明、Session基线说明的落账 | 无 |
 | `CompactionCoordinator` | [`compaction_runner.py`](../../src/harnessix/agent/compaction_runner.py) | 为每个模型步骤准备并提交模型历史；判断、规划、请求摘要、校验并激活压缩窗口；核对历史引用的Artifact | 主动压缩的退避点、改用独立或写短摘要请求的Turn |
+| `ModelRequestBuilder` | [`model_request.py`](../../src/harnessix/agent/model_request.py) | 为一个模型步骤准备Context并提交检查记录，核对已有尝试的费用，估算保守输入，计算允许的输出上限，提交`calling_model`后组装正式请求 | 无 |
 | `ModelSampler` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 一个模型步骤的采样：请求公开检查，逐个校验Provider事件并随流提交正文、尝试与用量，修复、核对并原子提交调用组 | 无（一次采样的流状态`_StepStreamState`只存在于那一次调用中） |
 | `ModelStepCloser` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 本步没有工具调用时在Thread锁内关闭这一步：进入`finalizing`，或补发宿主说明、因Steering、调用拒绝回到`preparing_context` | 无 |
 | `ToolCallExecutor` | [`tool_execution.py`](../../src/harnessix/agent/tool_execution.py) | 按持久调用顺序执行待执行调用：只读前缀并行、计划更新、`ask_user`提问、审批关口、分派执行、结果校验与公开检查后落账 | 无 |
 | `TurnFinisher` | [`turn_finish.py`](../../src/harnessix/agent/turn_finish.py) | 在锁内按事实修正终态，补齐未结算的压缩、模型尝试、Item与调用结果，连同状态迁移同一事务提交 | 无 |
-| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环（`_drive`：预算、Context、请求组装与Overflow重入）、审批与提问的答复、取消记录 | Thread锁表、活跃Turn与取消令牌、增量订阅 |
+| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环（`_drive`：步骤预算、历史准备、采样后的分派与Overflow重入）、审批与提问的答复、取消记录 | Thread锁表、活跃Turn与取消令牌、增量订阅 |
 
 ```mermaid
 flowchart LR
     Drive[AgentRuntime._drive] --> Notes[HostNoticePublisher.append_request_notes]
     Notes --> History[CompactionCoordinator.prepare_model_history]
     History --> Tools[ToolCatalog.model_tools_for_turn]
-    Tools --> Sample[ModelSampler.sample]
+    Tools --> Request[ModelRequestBuilder.build_step_request]
+    Request --> Sample[ModelSampler.sample]
     Sample -->|有工具调用| Execute[ToolCallExecutor.execute_calls]
     Sample -->|没有工具调用| Close[ModelStepCloser.close_model_step]
     Close -->|重入| Drive

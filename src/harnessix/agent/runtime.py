@@ -5,34 +5,27 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from functools import partial
 from types import TracebackType
-from typing import Literal, Self, cast
+from typing import Literal, Self
 from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
 from harnessix.agent.cancelled_turn_notice import cancelled_turn_notice_payloads
-from harnessix.agent.compaction_calibration import calibrated_limit
 from harnessix.agent.compaction_runner import SUMMARY_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from harnessix.agent.compaction_runner import CompactionCoordinator
 from harnessix.agent.completion_guard import (
     CompletionGuardMode,
-    completion_guard_mode,
 )
 from harnessix.agent.host_notices import HostNoticePublisher
 from harnessix.agent.input_publication import protect_input
-from harnessix.agent.kernel_services import KernelServices, RuntimeOptions
-from harnessix.agent.model_input_budget import (
-    estimate_model_input_tokens,
-    estimate_request_input_tokens,
-)
+from harnessix.agent.kernel_services import KernelServices
+from harnessix.agent.model_request import ModelRequestBuilder, ModelStepInputs
 from harnessix.agent.model_sampling import ModelSampler, ModelStepCloser
-from harnessix.agent.planning import planning_tool_descriptor
 from harnessix.agent.ports import (
-    ModelToolSelection,
     ModelToolView,
     NoTools,
     ScopedToolRuntime,
@@ -40,9 +33,13 @@ from harnessix.agent.ports import (
     ToolStepNoticeSource,
     TrustedActionGateway,
 )
-from harnessix.agent.provider_stop import unknown_usage_stop
 from harnessix.agent.question_events import question_answer_events
 from harnessix.agent.runtime_configuration import (
+    build_runtime_options,
+    builtin_tool_definitions,
+    require_matching_artifact_publisher,
+    require_unique_tool_names,
+    resolve_artifact_access,
     select_artifact_verifier,
     validate_runtime_switches,
 )
@@ -59,7 +56,7 @@ from harnessix.agent.session_baseline import (
 from harnessix.agent.telemetry import KernelTelemetry
 from harnessix.agent.tool_catalog import ToolCatalog, validate_tool_contract
 from harnessix.agent.tool_execution import ToolCallExecutor
-from harnessix.agent.truncation_recovery import recovery_switch
+from harnessix.agent.truncation_recovery import RecoverableReply
 from harnessix.agent.trusted_action_runtime import (
     action_definitions,
     build_trusted_action_runtime,
@@ -72,7 +69,6 @@ from harnessix.agent.trusted_action_runtime import (
 from harnessix.agent.turn_budget_compaction import (
     STOP_ON_UNKNOWN_USAGE,
     UnknownUsagePolicy,
-    require_reserved_unknown_usage,
 )
 from harnessix.agent.turn_finish import TurnFinisher
 from harnessix.artifacts.ports import (
@@ -86,26 +82,16 @@ from harnessix.context.compaction_runtime_contracts import (
     CompactionTokenWindow,
 )
 from harnessix.context.contracts import (
-    ContextBuildInput,
     ContextInspectionRecord,
-    ContextPrepared,
-    PreparedContext,
 )
-from harnessix.context.engine import ContextPreparationError
 from harnessix.context.ports import AsyncContextPlanner, ContextPlanner
-from harnessix.context.sources import ContextSourceError
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
-from harnessix.context.tool_result_view import (
-    history_document,
-)
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalRecord,
-    EffectClass,
-    RiskLevel,
     ToolDescriptor,
     TraceContext,
     utc_now,
@@ -116,7 +102,6 @@ from harnessix.domain.publication import (
     protect_jsonl,
 )
 from harnessix.models.contracts import (
-    ModelInputTokenEstimator,
     ModelProvider,
     ModelRequest,
 )
@@ -134,7 +119,6 @@ from harnessix.thread.models import (
     TERMINAL_TURNS,
     AgentFailure,
     ApprovalContent,
-    AskUserInput,
     Budget,
     EventDraft,
     EventPayload,
@@ -168,34 +152,8 @@ RETRY_INSTRUCTIONS = (
 )
 
 
-def _estimated_model_input_tokens(
-    history: Sequence[Item],
-    tools: Sequence[ToolDescriptor],
-    instructions: str | None,
-    *,
-    turn: Turn | None = None,
-    model_step: int | None = None,
-) -> int:
-    """兼容旧调用点，并把持久 Turn 事实交给增量估算器。"""
-
-    return estimate_model_input_tokens(
-        history,
-        tools,
-        instructions,
-        turn=turn,
-        model_step=model_step,
-    )
-
-
 # 宿主以系统身份当场决定的审批（ADR 0113：本机沙箱内的命令）；返回None表示交给人工。
 ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
-
-
-def _switch(value: object, name: str) -> bool:
-    """Runtime的显式开关只接受布尔值；其余类型按配置错误拒绝。"""
-    if type(value) is not bool:
-        raise KernelError("invalid_runtime_configuration", f"{name}开关必须是布尔值")
-    return value
 
 
 class AgentRuntime:
@@ -236,6 +194,20 @@ class AgentRuntime:
         limits_notice: bool = False,
         compaction_window: CompactionTokenWindow | None = None,
     ) -> None:
+        """创建Kernel宿主：校验构造参数，登记全部工具，建立共用依赖与各协作者；不读写Session。
+
+        步骤：
+        1. 校验工具入口、Context Planner与压缩配置的组合（`validate_runtime_switches`），把行为开关
+           换算为`RuntimeOptions`（`_build_runtime_options`）。
+        2. 核对Artifact发布器与Session、Scoped入口一致（`_require_matching_artifact_publisher`）。
+        3. 登记工具：宿主工具入口的契约、Trusted Action的工具、按开关启用的内置工具；名称必须互不
+           相同（`_require_unique_tool_names`）。Trusted Action协调器在构造时就要拿到契约核对函数，
+           因此先把一个空字典交给核对函数，全部工具登记进去之后再用它建目录。
+        4. 建立`KernelServices`与各协作者（压缩、采样、关闭步骤、工具执行、终结、宿主说明）。
+
+        任一步不合法时抛出`KernelError`（错误码见各步骤的函数），对象不可使用。参数含义见
+        `RuntimeOptions`与`KernelServices`的同名字段。
+        """
         validate_runtime_switches(
             max_parallel_tools,
             enable_questions,
@@ -243,37 +215,27 @@ class AgentRuntime:
             (context, async_context),
             (compaction, summary_provider),
         )
-        if type(enable_planning) is not bool:
-            raise KernelError("invalid_runtime_configuration", "计划能力开关必须是布尔值")
-        options = RuntimeOptions(
-            questions_enabled=enable_questions,
-            planning_enabled=enable_planning,
+        options = build_runtime_options(
+            enable_questions=enable_questions,
+            enable_planning=enable_planning,
             max_parallel_tools=max_parallel_tools,
-            normalize_stringified_arguments=_switch(
-                normalize_stringified_arguments, "参数字符串化还原"
-            ),
-            completion_guard=completion_guard_mode(completion_guard),
+            normalize_stringified_arguments=normalize_stringified_arguments,
+            completion_guard=completion_guard,
             unknown_usage=unknown_usage,
-            recover_truncated_replies=recovery_switch(recover_truncated_replies),
-            # ADR 0132：宿主说明落为历史Item；ADR 0180：Turn开头告知上限。
-            history_notes=history_notes is True,
-            limits_notice=limits_notice is True,
+            recover_truncated_replies=recover_truncated_replies,
+            history_notes=history_notes,
+            limits_notice=limits_notice,
             compaction_window=compaction_window,
         )
-        if artifacts is not None and (artifacts.session is not store or scoped_tools is None):
-            raise KernelError(
-                "artifact_store_mismatch", "Artifact 发布器必须绑定同一 Session 和 Scoped 入口"
-            )
+        require_matching_artifact_publisher(artifacts, store, scoped_tools)
         self._reclaimer: ArtifactReclaimer | None = None
         self.store = store
         telemetry = KernelTelemetry(observability or NoOpObservability())
         self.provider = provider
         legacy_tools = tools if tools is not None else NoTools()
         self.tools = scoped_tools if scoped_tools is not None else legacy_tools
-        definitions = self.tools.definitions()
+        host_definitions = self.tools.definitions()
         fault_hook = fault or (lambda _: None)
-        # Trusted Action协调器构造时就要拿到契约核对函数，而完整目录又包含它的工具：
-        # 先把同一个字典交给核对函数，全部工具登记进去之后再建目录。
         registered: dict[str, ToolDescriptor] = {}
         trusted = build_trusted_action_runtime(
             trusted_actions,
@@ -282,38 +244,18 @@ class AgentRuntime:
             partial(validate_tool_contract, registered),
             fault_hook,
         )
-        definitions = (*definitions, *action_definitions(trusted))
         # 宿主以系统身份当场决定审批的应答器；只有审批入口使用，留在门面上。
         self._approval_responder = approval_responder
-        if enable_planning:
-            definitions = (*definitions, planning_tool_descriptor())
-        if enable_questions:
-            definitions = (
-                *definitions,
-                ToolDescriptor(
-                    name="ask_user",
-                    version="harnessix.ask-user/v1",
-                    description="向用户提出一个阻塞性问题；只在缺少关键决策时使用。",
-                    input_schema=AskUserInput.model_json_schema(),
-                    effect_class=EffectClass.READ_ONLY,
-                    risk_level=RiskLevel.LOW,
-                    requires_idempotency=False,
-                    requires_approval=False,
-                    supports_reconciliation=False,
-                    supports_parallel_calls=False,
-                ),
-            )
-        verifier = select_artifact_verifier(store, (artifact_verifier, artifacts))
-        access = artifact_access or next(
-            (
-                cast(ArtifactAccessScope, access)
-                for access in (scoped_tools,)
-                if isinstance(access, ArtifactAccessScope)
+        definitions = (
+            *host_definitions,
+            *action_definitions(trusted),
+            *builtin_tool_definitions(
+                planning_enabled=enable_planning, questions_enabled=enable_questions
             ),
-            None,
         )
-        if len({d.name for d in definitions}) != len(definitions):
-            raise KernelError("duplicate_tool", "Tool 名称重复")
+        verifier = select_artifact_verifier(store, (artifact_verifier, artifacts))
+        access = resolve_artifact_access(artifact_access, scoped_tools)
+        require_unique_tool_names(definitions)
         registered.update({d.name: d.model_copy(deep=True) for d in definitions})
         self._on_delta = on_delta or (lambda _: None)
         self._delta_listeners: set[Callable[[ItemDelta], None]] = set()
@@ -350,6 +292,7 @@ class AgentRuntime:
         )
         self._notices = HostNoticePublisher(self._services)
         self._compaction_coordinator = CompactionCoordinator(self._services)
+        self._request_builder = ModelRequestBuilder(self._services)
         self._sampler = ModelSampler(self._services)
         self._step_closer = ModelStepCloser(self._services)
         self._tool_executor = ToolCallExecutor(self._services)
@@ -1393,16 +1336,27 @@ class AgentRuntime:
     async def _drive(self, thread_id: UUID, turn_id: UUID, token: CancelToken) -> Turn:
         """推进单个Turn的Context、模型与Tool循环，直到等待外部输入或进入终态。
 
-        每一轮：进入准备阶段并检查预算→补记请求说明→准备模型历史（必要时先压缩）→选出本步
-        工具→准备Context（`_prepare_context`）→组装并提交正式请求（`_model_request`）→采样；
-        Provider报告Context Overflow且启用了压缩时，按被动压缩重入（`_reenter_after_overflow`）。
-        本步没有工具调用时关闭这一步，完成或重入；有调用时执行它们，停在等待边界则返回。
+        每一轮循环的步骤（Turn停在`waiting_approval`时跳过第 1 至 6 步，直接执行第 7 步）：
+        1. 进入`preparing_context`并核对步数、Token预算与付费请求额度（`_begin_model_step`）。
+        2. 补记到期的宿主请求说明（`HostNoticePublisher.append_request_notes`）。
+        3. 准备并冻结本步的模型历史，必要时先压缩（`_prepare_model_history`）。
+        4. 选出本步向模型展示的工具，准备Context并组装正式请求、提交`calling_model`
+           （`ModelRequestBuilder.build_step_request`）。
+        5. 采样（`ModelSampler.sample`）。Provider报告`provider_context_overflow`且启用了自动压缩
+           时，Turn回到`preparing_context`（`_reenter_after_overflow`），下一轮先做被动压缩。
+        6. 本步没有工具调用时关闭这一步（`_close_tool_less_step`）：Turn完成则返回，否则进入下一轮；
+           有工具调用时提交`executing_tools`。
+        7. 执行待执行调用（`ToolCallExecutor.execute_calls`）；Turn停在提问或审批的等待边界时返回该
+           Turn，否则补记工具步骤说明后进入下一轮。
+
+        每一步之前与关键提交之前检查取消令牌。任一步抛出的错误都不在这里处理，而由调用方
+        （`AgentRuntime._continue`）终结Turn。
 
         Returns:
-            停在等待边界（提问、审批）或已终结的Turn。
+            停在等待边界（提问、审批）的Turn，或已经终结的Turn。
 
         Raises:
-            KernelError: 预算耗尽、费用不明、Context或Provider失败等；由调用方终结Turn。
+            KernelError: 预算耗尽、费用不明、Context或Provider失败等。
             TurnCancelled: 循环期间Turn被取消。
         """
         reactive_compaction_required = False
@@ -1411,70 +1365,28 @@ class AgentRuntime:
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
             if turn.status != TurnStatus.WAITING_APPROVAL:
-                if turn.status != TurnStatus.PREPARING_CONTEXT:
-                    thread = await self._services.state(
-                        thread_id, turn_id, TurnStatus.PREPARING_CONTEXT
-                    )
-                    turn = get_turn(thread, turn_id)
-                if (
-                    turn.model_steps >= turn.budget.max_steps
-                    or turn.usage.total_tokens >= turn.budget.max_tokens
-                ):
-                    raise KernelError("budget_exceeded", "模型步骤或 Token 预算耗尽")
-                if self._services.compaction is not None:
-                    self._services.options.unknown_usage.request_slots(turn)
+                turn = await self._begin_model_step(thread_id, turn)
                 model_step = turn.model_steps + 1
                 await self._notices.append_request_notes(thread_id, turn)
-                with self._services.telemetry.operation(
-                    "history",
-                    thread_id=thread_id,
-                    turn_id=turn_id,
-                    step=model_step,
-                ) as operation:
-                    prepared_step = await self._compaction_coordinator.prepare_model_history(
-                        thread_id,
-                        turn_id,
-                        model_step,
-                        token,
-                        reactive_compaction_required=reactive_compaction_required,
-                    )
-                    thread = prepared_step.thread
-                    prepared_history = prepared_step.prepared
-                    reactive_compaction_required = prepared_step.reactive_compaction_required
-                    self._services.telemetry.model_history(prepared_history.inspection)
-                    operation.finish("ok")
-                    history = prepared_history.history
-                    turn = get_turn(thread, turn_id)
-                token.checkpoint()
-                tool_selection = self._services.catalog.model_tools_for_turn(turn)
-                instructions: str | None = None
-                output_token_limit = turn.budget.max_output_chars
-                context = await self._prepare_context(
-                    thread, turn, model_step, history, tool_selection.tools, token
+                thread, history, reactive_compaction_required = await self._prepare_model_history(
+                    thread_id, turn_id, model_step, token, reactive_compaction_required
                 )
-                if context is not None:
-                    thread, prepared = context
-                    instructions = prepared.instructions
-                    output_token_limit = min(
-                        output_token_limit,
-                        prepared.inspection.limits.reserved_output_tokens,
-                    )
-                    turn = get_turn(thread, turn_id)
-                request, estimated_input_tokens = await self._model_request(
-                    thread_id,
-                    turn,
-                    model_step,
-                    history,
-                    tool_selection,
-                    instructions,
-                    output_token_limit,
+                turn = get_turn(thread, turn_id)
+                token.checkpoint()
+                step_inputs = ModelStepInputs(
+                    model_step=model_step,
+                    history=history,
+                    tool_selection=self._services.catalog.model_tools_for_turn(turn),
+                )
+                request, estimated_input_tokens = await self._request_builder.build_step_request(
+                    thread, turn, step_inputs, token
                 )
                 try:
                     recovery = await self._sampler.sample(
                         request,
                         token,
                         estimated_input_tokens,
-                        exclusive_tool_groups=tool_selection.exclusive_tool_groups,
+                        exclusive_tool_groups=step_inputs.tool_selection.exclusive_tool_groups,
                     )
                 except KernelError as error:
                     if (
@@ -1490,17 +1402,12 @@ class AgentRuntime:
                 if turn.usage.total_tokens > turn.budget.max_tokens:
                     raise KernelError("budget_exceeded", "Provider 报告的 Token 用量超过预算")
                 if not calls:
-                    token.checkpoint()
-                    if recovery is None:
-                        await self._notices.session_baseline_notice(
-                            baseline_loss_notice, thread_id, turn_id, token
-                        )
-                    target = await self._step_closer.close_model_step(request, recovery=recovery)
-                    if target == TurnStatus.PREPARING_CONTEXT:
-                        continue
-                    return await self._finisher.finish(
-                        thread_id, turn_id, TurnStatus.COMPLETED, None
+                    finished = await self._close_tool_less_step(
+                        thread_id, turn_id, request, recovery, token
                     )
+                    if finished is None:
+                        continue
+                    return finished
                 if turn.usage.total_tokens >= turn.budget.max_tokens:
                     raise KernelError("budget_exceeded", "Token 预算耗尽，停止调度工具")
                 token.checkpoint()
@@ -1510,188 +1417,109 @@ class AgentRuntime:
                 return waiting
             await self._notices.append_step_notice(thread_id, turn_id)
 
-    async def _prepare_context(
-        self,
-        thread: Thread,
-        turn: Turn,
-        model_step: int,
-        history: Sequence[Item],
-        tools: Sequence[ToolDescriptor],
-        token: CancelToken,
-    ) -> tuple[Thread, PreparedContext] | None:
-        """在一个`context`遥测区间内为本步规划Context，并提交其检查记录；未配置Planner时返回None。
+    async def _begin_model_step(self, thread_id: UUID, turn: Turn) -> Turn:
+        """让Turn进入`preparing_context`，并核对还能开始一个新的模型步骤；返回最新的Turn。
 
-        Planner看到的是本步的模型历史与工具契约文档，以及按真实窗口校准的输入上限。检查记录
-        提交后经过`runtime.after_context_prepared`故障注入点。
-
-        Returns:
-            提交后的Thread与Planner的结果；未配置Context Planner时为None。
+        Turn已经处于`preparing_context`时不再提交状态迁移。随后核对：已用步数小于
+        `Budget.max_steps`，且已记账Token小于`Budget.max_tokens`；启用了自动压缩时，再按未知用量
+        策略核对还能发起付费请求（`request_slots`）。
 
         Raises:
-            KernelError: Planner拒绝（错误码沿用Planner的）、Context来源失败（保留可重试标记），
-                或提交失败。
-            TurnCancelled: 规划期间Turn被取消。
+            KernelError: `budget_exceeded`，步数或Token预算已经耗尽；付费请求额度耗尽；状态提交
+                失败。
         """
-        if self._services.context is None and self._services.async_context is None:
-            return None
-        thread_id, turn_id = thread.thread_id, turn.turn_id
-        with self._services.telemetry.operation(
-            "context",
-            thread_id=thread_id,
-            turn_id=turn_id,
-            step=turn.model_steps + 1,
-        ) as operation:
-            token.checkpoint()
-            try:
-                context_request = ContextBuildInput(
-                    thread_id=thread_id,
-                    turn_id=turn_id,
-                    model_step=model_step,
-                    workspace=thread.workspace,
-                    input_limit_tokens=calibrated_limit(
-                        self._services.options.compaction_window, thread
-                    ),
-                    history_documents=tuple(history_document(item) for item in history),
-                    tool_documents=tuple(
-                        json.dumps(
-                            definition.model_dump(mode="json"),
-                            ensure_ascii=False,
-                            sort_keys=True,
-                            separators=(",", ":"),
-                        )
-                        for definition in tools
-                    ),
-                )
-                if self._services.async_context is not None:
-                    prepared = await self._services.async_context.prepare(context_request, token)
-                else:
-                    assert self._services.context is not None
-                    prepared = self._services.context.prepare(context_request)
-            except ContextPreparationError as error:
-                raise KernelError(error.code, error.message) from None
-            except ContextSourceError as error:
-                raise KernelError(error.code, error.message, retryable=error.retryable) from None
-            token.checkpoint()
-            thread = await self._services.commit(
-                thread_id,
-                turn_id,
-                [ContextPrepared(inspection=prepared.inspection)],
+        if turn.status != TurnStatus.PREPARING_CONTEXT:
+            thread = await self._services.state(
+                thread_id, turn.turn_id, TurnStatus.PREPARING_CONTEXT
             )
-            self._services.fault("runtime.after_context_prepared")
-            self._services.telemetry.context(prepared.inspection)
-            operation.finish("ok")
-            return thread, prepared
+            turn = get_turn(thread, turn.turn_id)
+        if (
+            turn.model_steps >= turn.budget.max_steps
+            or turn.usage.total_tokens >= turn.budget.max_tokens
+        ):
+            raise KernelError("budget_exceeded", "模型步骤或 Token 预算耗尽")
+        if self._services.compaction is not None:
+            self._services.options.unknown_usage.request_slots(turn)
+        return turn
 
-    async def _model_request(
+    async def _prepare_model_history(
         self,
         thread_id: UUID,
-        turn: Turn,
+        turn_id: UUID,
         model_step: int,
-        history: tuple[Item, ...],
-        tool_selection: ModelToolSelection,
-        instructions: str | None,
-        output_token_limit: int,
-    ) -> tuple[ModelRequest, int]:
-        """核对费用与预算后组装本步的正式模型请求，并提交`calling_model`状态。
+        token: CancelToken,
+        reactive_compaction_required: bool,
+    ) -> tuple[Thread, tuple[Item, ...], bool]:
+        """在一个`history`遥测区间内准备并提交第`model_step`步的模型历史，必要时先压缩。
 
-        先以候选请求预付预算说明的最长合法数字，估算保守输入；正式请求换成较短的实际输入上界，
-        允许的输出取输出上限与剩余Token预算中较小者。
-
-        Args:
-            thread_id: Turn所在的Thread。
-            turn: 准备阶段末尾的Turn快照。
-            model_step: 本步的模型步骤序号。
-            history: 本步冻结的模型历史。
-            tool_selection: 本步向模型展示的工具与选择约束。
-            instructions: Context Planner给出的指令；未配置Planner时为None。
-            output_token_limit: 本步的输出上限（已按Context预留收紧）。
+        准备与压缩由`CompactionCoordinator.prepare_model_history`完成；本方法另外上报模型历史的
+        检查记录。`reactive_compaction_required`为True时（上一轮Provider报告了Context Overflow），
+        协调者先做一次被动压缩。
 
         Returns:
-            正式请求，以及它的保守输入估算。
+            提交后的Thread、本步冻结的模型历史，以及下一轮是否仍需被动压缩。
 
         Raises:
-            KernelError: 已有尝试费用不明且未允许按预留继续；`budget_exceeded`，保守输入与最小
-                输出超过剩余预算；状态提交失败。
+            KernelError: 历史准备、压缩或Artifact核对失败。
+            TurnCancelled: 准备期间Turn被取消。
         """
-        turn_id = turn.turn_id
-        tools = tool_selection.tools
-        if self._services.options.unknown_usage.continues(turn):
-            require_reserved_unknown_usage(turn)
-        elif any(
-            attempt.status != "running" and attempt.usage.completeness != "complete"
-            for attempt in turn.accounted_attempts
-        ):
-            raise unknown_usage_stop(turn, "已有模型尝试未完整上报用量，禁止发起下一付费请求")
-        estimated_input_tokens = _estimated_model_input_tokens(
-            history,
-            tools,
-            instructions,
-            turn=turn,
-            model_step=model_step,
-        )
-        input_budget_aware = isinstance(self.provider, ModelInputTokenEstimator)
-        candidate = ModelRequest(
+        with self._services.telemetry.operation(
+            "history",
             thread_id=thread_id,
             turn_id=turn_id,
             step=model_step,
-            history=history,
-            tools=tools,
-            instructions=instructions,
-            budget=turn.budget,
-            consumed_usage=(turn.usage if input_budget_aware else None),
-            # 先为预算说明预付最长合法数字；正式请求换成较短的实际上界。
-            input_tokens_upper_bound=(turn.budget.max_tokens if input_budget_aware else None),
-            remaining_calls=(
-                self._services.options.unknown_usage.request_slots(turn)
-                if input_budget_aware and self._services.compaction is not None
-                else None
-            ),
-            remaining_tokens=output_token_limit,
-            tool_choice=tool_selection.choice,
-            forced_tool=tool_selection.forced_tool,
-            tool_notice=tool_selection.notice,
-            notes_in_history=self._services.options.history_notes,
-        )
-        estimated_input_tokens = estimate_request_input_tokens(
-            self.provider, candidate, turn, estimated_input_tokens
-        )
-        allowed_output_tokens = min(
-            output_token_limit,
-            turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens,
-        )
-        if allowed_output_tokens <= 0:
-            raise KernelError(
-                "budget_exceeded",
-                "模型请求的保守输入与最小输出超过剩余Token预算",
+        ) as operation:
+            prepared_step = await self._compaction_coordinator.prepare_model_history(
+                thread_id,
+                turn_id,
+                model_step,
+                token,
+                reactive_compaction_required=reactive_compaction_required,
             )
-        thread = await self._services.state(thread_id, turn_id, TurnStatus.CALLING_MODEL)
-        turn = get_turn(thread, turn_id)
-        request = ModelRequest(
-            thread_id=thread_id,
-            turn_id=turn_id,
-            step=turn.model_steps,
-            history=history,
-            tools=tools,
-            instructions=instructions,
-            budget=turn.budget,
-            consumed_usage=candidate.consumed_usage,
-            input_tokens_upper_bound=(
-                estimated_input_tokens if candidate.input_tokens_upper_bound is not None else None
-            ),
-            remaining_calls=candidate.remaining_calls,
-            remaining_tokens=allowed_output_tokens,
-            tool_choice=tool_selection.choice,
-            forced_tool=tool_selection.forced_tool,
-            tool_notice=tool_selection.notice,
-            notes_in_history=self._services.options.history_notes,
-        )
-        return request, estimated_input_tokens
+            prepared_history = prepared_step.prepared
+            self._services.telemetry.model_history(prepared_history.inspection)
+            operation.finish("ok")
+            return (
+                prepared_step.thread,
+                prepared_history.history,
+                prepared_step.reactive_compaction_required,
+            )
 
-    async def _reenter_after_overflow(self, thread_id: UUID, turn_id: UUID) -> None:
-        """Provider报告Context Overflow后让Turn回到准备阶段，下一轮先做被动压缩。
+    async def _close_tool_less_step(
+        self,
+        thread_id: UUID,
+        turn_id: UUID,
+        request: ModelRequest,
+        recovery: RecoverableReply | None,
+        token: CancelToken,
+    ) -> Turn | None:
+        """关闭没有工具调用的一步：Turn完成时返回终结后的Turn，需要重入下一步时返回None。
+
+        回复正常可用（`recovery`为None）时，先做会话基线的丢失复核（`baseline_loss_notice`）：发现
+        改动丢失时补发的宿主说明使本步重入。随后由`ModelStepCloser.close_model_step`决定Turn进入
+        `finalizing`还是回到`preparing_context`；进入`finalizing`时以`completed`终结Turn。
 
         Raises:
-            KernelError: `budget_exceeded`，已没有剩余模型步骤或Token预算；或状态提交失败。
+            KernelError: 基线复核、关闭步骤或终结失败。
+            TurnCancelled: 复核期间Turn被取消。
+        """
+        token.checkpoint()
+        if recovery is None:
+            await self._notices.session_baseline_notice(
+                baseline_loss_notice, thread_id, turn_id, token
+            )
+        next_status = await self._step_closer.close_model_step(request, recovery=recovery)
+        if next_status == TurnStatus.PREPARING_CONTEXT:
+            return None
+        return await self._finisher.finish(thread_id, turn_id, TurnStatus.COMPLETED, None)
+
+    async def _reenter_after_overflow(self, thread_id: UUID, turn_id: UUID) -> None:
+        """Provider报告Context Overflow之后让Turn回到`preparing_context`，下一轮先做被动压缩。
+
+        只有还剩模型步数与Token预算时才重入；状态迁移的原因记为`context_overflow`。
+
+        Raises:
+            KernelError: `budget_exceeded`，已没有剩余模型步数或Token预算；或状态提交失败。
         """
         failed = get_turn(await self.store.get_thread(thread_id), turn_id)
         if (

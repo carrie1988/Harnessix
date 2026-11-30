@@ -1,13 +1,34 @@
-"""Agent Runtime构造参数与持久审批能力的集中失败关闭规则。"""
+"""`AgentRuntime`构造参数的校验与换算，以及持久审批能力的失败关闭规则。
+
+本模块集中`AgentRuntime.__init__`用到的构造规则：开关与端口组合的校验、`RuntimeOptions`的换算、
+Artifact发布器与Session的一致性、内置工具契约的登记与名称唯一；另有恢复与审批入口用来判断当前
+Runtime能否处理某种持久审批的规则。所有校验失败时都抛出`KernelError`，不做部分配置。
+
+本模块不负责：读写Session、建立协作者、调度Turn。
+"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import cast
 
-from harnessix.artifacts.ports import ArtifactReferenceVerifier
+from harnessix.agent.completion_guard import CompletionGuardMode, completion_guard_mode
+from harnessix.agent.kernel_services import RuntimeOptions
+from harnessix.agent.planning import planning_tool_descriptor
+from harnessix.agent.ports import ScopedToolRuntime
+from harnessix.agent.truncation_recovery import recovery_switch
+from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
+from harnessix.artifacts.ports import (
+    ArtifactAccessScope,
+    ArtifactPublisher,
+    ArtifactReferenceVerifier,
+)
+from harnessix.context.compaction_runtime_contracts import CompactionTokenWindow
 from harnessix.domain.errors import KernelError
+from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.session.ports import SessionStore
 from harnessix.thread.models import (
+    AskUserInput,
     ItemContent,
     PatchApprovalRequestContent,
     PatchBatchApprovalRequestContent,
@@ -70,3 +91,125 @@ def select_artifact_verifier(
             "artifact_store_mismatch", "模型历史Artifact验证器必须绑定同一Session和发布存储"
         )
     return verifiers[0] if verifiers else None
+
+
+def _require_bool_switch(value: object, name: str) -> bool:
+    """核对Runtime的显式开关是布尔值并原样返回；其余类型按配置错误拒绝。
+
+    Raises:
+        KernelError: `invalid_runtime_configuration`，`value`不是`bool`。
+    """
+    if type(value) is not bool:
+        raise KernelError("invalid_runtime_configuration", f"{name}开关必须是布尔值")
+    return value
+
+
+def build_runtime_options(
+    *,
+    enable_questions: bool,
+    enable_planning: bool,
+    max_parallel_tools: int,
+    normalize_stringified_arguments: bool,
+    completion_guard: bool | CompletionGuardMode,
+    unknown_usage: UnknownUsagePolicy,
+    recover_truncated_replies: bool,
+    history_notes: bool,
+    limits_notice: bool,
+    compaction_window: CompactionTokenWindow | None,
+) -> RuntimeOptions:
+    """把`AgentRuntime`的构造参数换算为`RuntimeOptions`，并校验只接受布尔值的开关。
+
+    参数与`AgentRuntime.__init__`的同名参数含义相同。`history_notes`与`limits_notice`只有严格为True
+    时才开启；其余开关的校验见各自的换算函数。
+
+    Raises:
+        KernelError: `invalid_runtime_configuration`，计划能力、参数字符串化还原、完成守卫或回复
+            恢复的开关取值不合法。
+    """
+    if type(enable_planning) is not bool:
+        raise KernelError("invalid_runtime_configuration", "计划能力开关必须是布尔值")
+    return RuntimeOptions(
+        questions_enabled=enable_questions,
+        planning_enabled=enable_planning,
+        max_parallel_tools=max_parallel_tools,
+        normalize_stringified_arguments=_require_bool_switch(
+            normalize_stringified_arguments, "参数字符串化还原"
+        ),
+        completion_guard=completion_guard_mode(completion_guard),
+        unknown_usage=unknown_usage,
+        recover_truncated_replies=recovery_switch(recover_truncated_replies),
+        # ADR 0132：宿主说明落为历史Item；ADR 0180：Turn开头告知上限。
+        history_notes=history_notes is True,
+        limits_notice=limits_notice is True,
+        compaction_window=compaction_window,
+    )
+
+
+def require_matching_artifact_publisher(
+    artifacts: ArtifactPublisher | None,
+    store: SessionStore,
+    scoped_tools: ScopedToolRuntime | None,
+) -> None:
+    """核对Artifact发布器绑定的是同一个Session，且配置了带执行范围的工具入口。
+
+    只有带执行范围的入口才能返回Artifact载荷；发布器绑定别的Session时，正文与结果会落在两个账本里。
+
+    Raises:
+        KernelError: `artifact_store_mismatch`，配置了发布器而以上任一条不满足。
+    """
+    if artifacts is not None and (artifacts.session is not store or scoped_tools is None):
+        raise KernelError(
+            "artifact_store_mismatch", "Artifact 发布器必须绑定同一 Session 和 Scoped 入口"
+        )
+
+
+def _ask_user_tool_descriptor() -> ToolDescriptor:
+    """返回内置`ask_user`工具的契约：只读、低风险、不需要审批、不并行。"""
+    return ToolDescriptor(
+        name="ask_user",
+        version="harnessix.ask-user/v1",
+        description="向用户提出一个阻塞性问题；只在缺少关键决策时使用。",
+        input_schema=AskUserInput.model_json_schema(),
+        effect_class=EffectClass.READ_ONLY,
+        risk_level=RiskLevel.LOW,
+        requires_idempotency=False,
+        requires_approval=False,
+        supports_reconciliation=False,
+        supports_parallel_calls=False,
+    )
+
+
+def builtin_tool_definitions(
+    *, planning_enabled: bool, questions_enabled: bool
+) -> tuple[ToolDescriptor, ...]:
+    """返回按开关启用的内置工具契约：先`update_plan`，后`ask_user`；两个开关都关闭时为空。"""
+    definitions: tuple[ToolDescriptor, ...] = ()
+    if planning_enabled:
+        definitions = (*definitions, planning_tool_descriptor())
+    if questions_enabled:
+        definitions = (*definitions, _ask_user_tool_descriptor())
+    return definitions
+
+
+def resolve_artifact_access(
+    artifact_access: ArtifactAccessScope | None, scoped_tools: ScopedToolRuntime | None
+) -> ArtifactAccessScope | None:
+    """返回当前Workspace的Artifact访问能力：显式传入的优先，否则取实现了该能力的Scoped入口。"""
+    return artifact_access or next(
+        (
+            cast(ArtifactAccessScope, access)
+            for access in (scoped_tools,)
+            if isinstance(access, ArtifactAccessScope)
+        ),
+        None,
+    )
+
+
+def require_unique_tool_names(definitions: Sequence[ToolDescriptor]) -> None:
+    """核对全部已登记工具的名称互不相同。
+
+    Raises:
+        KernelError: `duplicate_tool`，宿主工具、Trusted Action工具与内置工具中有同名工具。
+    """
+    if len({definition.name for definition in definitions}) != len(definitions):
+        raise KernelError("duplicate_tool", "Tool 名称重复")
