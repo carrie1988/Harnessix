@@ -73,7 +73,7 @@ def test_probe_warns_on_stringified_arrays_and_fails_on_missing_calls_or_model()
 
 
 def test_probe_reports_an_unreachable_endpoint() -> None:
-    results = probe_chat_endpoint("http://127.0.0.1:9/v1", "m", "k", timeout=2)
+    results = probe_chat_endpoint("http://127.0.0.1:9/v1", "m", "k", timeout_seconds=2)
     assert [(item.check, item.status) for item in results] == [("endpoint", "failed")]
 
 

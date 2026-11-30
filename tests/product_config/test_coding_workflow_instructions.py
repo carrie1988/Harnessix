@@ -16,7 +16,7 @@ from harnessix.product_config.agent_context import (
     CODING_INSTRUCTIONS_VERSION,
     build_product_agent_context,
 )
-from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT
+from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.context.test_compaction_runtime import SequenceProvider, accounted_text
 from tests.product_config.test_agent_context import _request
@@ -82,7 +82,7 @@ def test_workflow_refinement_keeps_instruction_size_and_original_boundaries(tmp_
     ):
         assert required in " ".join(CODING_INSTRUCTIONS.split())
     policy = build_product_agent_context(tmp_path, max_output_tokens=4096)
-    assert PRODUCT_CONTEXT_INPUT_LIMIT == 262_144
+    assert PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES == 262_144
     assert policy.compaction.trigger_history_tokens == 131_072
     assert policy.compaction.policy.target_history_tokens == 65_536
     assert policy.compaction.policy.retain_recent_groups == 2

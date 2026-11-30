@@ -411,7 +411,7 @@ def _openai_chat_provider(
 
     protocol = definition.thinking_protocol
     thinking = effective_thinking(profile, definition)
-    io_timeout, timeout = (
+    io_timeout_seconds, timeout_seconds = (
         (profile.io_timeout_seconds, profile.timeout_seconds)
         if definition.self_hosted
         else effective_timeouts(
@@ -429,8 +429,8 @@ def _openai_chat_provider(
             api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
             capabilities=capabilities,
             max_output_tokens=profile.max_output_tokens,
-            timeout_seconds=timeout,
-            io_timeout_seconds=io_timeout,
+            timeout_seconds=timeout_seconds,
+            io_timeout_seconds=io_timeout_seconds,
             max_attempts=profile.max_attempts,
             retry_delay_seconds=profile.retry_delay_seconds,
             max_request_bytes=profile.max_request_bytes,

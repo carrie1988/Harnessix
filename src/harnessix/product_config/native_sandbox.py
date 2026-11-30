@@ -62,12 +62,12 @@ _SCUTIL = "/usr/sbin/scutil"
 _PREFLIGHT_TIMEOUT_SECONDS = 10.0
 
 
-def _run_quietly(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+def _run_quietly(argv: Sequence[str], timeout_seconds: float) -> subprocess.CompletedProcess[str]:
     """运行一条预检命令并收集输出；环境只有固定的PATH与LANG，不继承进程环境。
 
     Args:
         argv: 预检命令的完整argv。
-        timeout: 时限，单位是秒；超时由`subprocess.run`抛出`TimeoutExpired`。
+        timeout_seconds: 时限，单位是秒；超时由`subprocess.run`抛出`TimeoutExpired`。
 
     Returns:
         已结束的进程结果，标准输出与标准错误按文本收集；非零退出码不抛出。
@@ -77,7 +77,7 @@ def _run_quietly(argv: Sequence[str], timeout: float) -> subprocess.CompletedPro
         capture_output=True,
         check=False,
         text=True,
-        timeout=timeout,
+        timeout=timeout_seconds,
         env={"PATH": "/usr/bin:/bin:/usr/sbin", "LANG": "C"},
     )
 

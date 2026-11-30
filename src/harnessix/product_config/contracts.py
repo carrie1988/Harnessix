@@ -39,7 +39,9 @@ ThinkingMode = Literal["tool_steps", "every_step", "off"]
 # SWE-bench v40实测单步推理可达1.35万Token，低于该值时推理易用满输出而截断。
 THINKING_MIN_OUTPUT_TOKENS = 16_384
 # 请求封装在模型上下文窗口中的固定预留，单位与`context_window_tokens`相同（模型的真实Token）。
-# `context_budget`用 窗口 − 输出上限 − 本预留 换算Context输入上限。
+# `context_budget`用 窗口 − 输出上限 − 本预留 换算Context输入上限。另有一处按数值使用：
+# `ProductContextBudget.context_limits`把它加进合成的`ContextLimits`窗口（UTF-8字节输入上限 +
+# 输出Token + 本值），只为与`ContextLimits`两项默认开销之和（512 + 1024）抵消，不表示字节数。
 CONTEXT_OVERHEAD_TOKENS: Final = 1536
 ContextCompaction = Literal["half_window", "third_window"]  # 声明窗口时的压缩点，见context_budget
 # 配置审计事件的种类：loaded是某份配置快照第一次存入状态库，activated是活动配置或活动Profile

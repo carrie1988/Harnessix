@@ -226,7 +226,7 @@ def test_probe_goes_through_the_configured_proxy_and_ignores_environment_proxies
         monkeypatch.setenv(name, "http://127.0.0.1:9")
     endpoint = "http://cloud.example.test/v1"
     with _forward_proxy() as (proxy, requested):
-        results = probe_chat_endpoint(endpoint, "m", "key", timeout=5, proxy_url=proxy)
+        results = probe_chat_endpoint(endpoint, "m", "key", timeout_seconds=5, proxy_url=proxy)
 
     assert [(item.check, item.status) for item in results] == [
         ("model", "passed"),
@@ -241,7 +241,7 @@ def test_probe_without_a_proxy_does_not_borrow_environment_proxies(
     with _forward_proxy() as (proxy, requested):
         monkeypatch.setenv("HTTP_PROXY", proxy)
         monkeypatch.setenv("http_proxy", proxy)
-        results = probe_chat_endpoint("http://cloud.example.test/v1", "m", "key", timeout=5)
+        results = probe_chat_endpoint("http://cloud.example.test/v1", "m", "key", timeout_seconds=5)
 
     assert requested == []
     assert [(item.check, item.status) for item in results] == [("endpoint", "failed")]

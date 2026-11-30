@@ -20,7 +20,7 @@ from harnessix.product_config.agent_context import (
     CODING_INSTRUCTIONS_VERSION,
     build_product_agent_context,
 )
-from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT
+from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
 from harnessix.secrets.publication import MAX_SCAN_BYTES
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import Budget, Item, ItemStatus, TextContent, Turn
@@ -47,7 +47,7 @@ async def test_shared_context_preserves_trust_sources_budget_and_does_not_captur
     prepared = await policy.context.prepare(_request(tmp_path), CancelToken())
 
     assert isinstance(prepared.inspection, ContextInspectionV3)
-    assert prepared.inspection.available_input_tokens == PRODUCT_CONTEXT_INPUT_LIMIT
+    assert prepared.inspection.available_input_tokens == PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
     assert prepared.inspection.limits.reserved_output_tokens == 4096
     fragments = json.loads(prepared.instructions or "")["fragments"]
     runtime = [item for item in fragments if item["kind"] == "runtime_instruction"]
@@ -94,7 +94,9 @@ async def test_fixed_history_overflow_fails_without_provider_request(tmp_path: P
     policy = build_product_agent_context(tmp_path)
     with pytest.raises(ContextPreparationError) as error:
         await policy.context.prepare(
-            _request(tmp_path, history_documents=("x" * (PRODUCT_CONTEXT_INPUT_LIMIT + 1),)),
+            _request(
+                tmp_path, history_documents=("x" * (PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES + 1),)
+            ),
             CancelToken(),
         )
     assert error.value.code == "context_budget_exceeded"
@@ -217,9 +219,17 @@ def test_declared_model_window_scales_context_and_compaction_limits(tmp_path: Pa
         )
         assert fixed.compaction.max_summary_output_tokens == 2048
         assert fixed.compaction.policy.summary_reserve_tokens == 12_288
-        assert fixed.compaction.trigger_history_tokens == PRODUCT_CONTEXT_INPUT_LIMIT // 2
-        assert fixed.compaction.policy.target_history_tokens == PRODUCT_CONTEXT_INPUT_LIMIT // 4
-        assert fixed.compaction.policy.max_summary_input_tokens == PRODUCT_CONTEXT_INPUT_LIMIT
+        assert (
+            fixed.compaction.trigger_history_tokens == PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES // 2
+        )
+        assert (
+            fixed.compaction.policy.target_history_tokens
+            == PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES // 4
+        )
+        assert (
+            fixed.compaction.policy.max_summary_input_tokens
+            == PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
+        )
 
 
 @pytest.mark.parametrize("compaction", ["one_third", "", None, 3, ("third_window",)])
