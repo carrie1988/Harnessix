@@ -1,8 +1,14 @@
+# Action 恢复正式 Soak：在 Linux、macOS、Windows 上各运行一次固定 22 轮 Action 故障矩阵的真实恢复扫描，
+# 由 `scripts/run_action_recovery_soak_release.py` 把这次运行的 Run 与 Attempt 证据写入 Runner 临时目录并独立重读，再作为工作流制品上传。
+# 这类运行产生的是基线证据（不是性能 PASS 结论）；各平台的冻结 Profile 由基线生成后提交到仓库，
+# 供同名的 `*-candidate.yml` 工作流复验。只能手动触发，结果不参与 CI 与发布前提。设计见 `docs/changes/m09-3d-action-recovery-soak.md`。
 name: Action恢复正式Soak
 
+# 只能在 Actions 页面手动触发（`workflow_dispatch`）。
 on:
   workflow_dispatch:
 
+# 工作流令牌只有读取仓库内容的权限。
 permissions:
   contents: read
 
@@ -10,10 +16,13 @@ jobs:
   action-recovery:
     name: Action恢复 ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    # 每个平台的任务最长 30 分钟。
     timeout-minutes: 30
     strategy:
+      # 一个平台失败时不取消其他平台。
       fail-fast: false
       matrix:
+        # `platform` 是证据与制品名里的平台名；`runner` 是 GitHub 托管 Runner 的标签。
         include:
           - platform: linux
             runner: ubuntu-latest
@@ -22,19 +31,25 @@ jobs:
           - platform: windows
             runner: windows-latest
     steps:
+      # 取完整 Git 历史；Soak 脚本把当前提交（`git rev-parse HEAD`）写入证据，并在写 Attempt 前核对工作树干净。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.12"
+      # 按 `uv.lock` 安装依赖。Python 由上一步固定为 3.12；仓库内各平台的冻结 Profile 只接受 3.12.0～3.12.99。
       - run: uv sync --locked --all-extras --dev
+      # 运行正式负载；`--evidence-root` 是证据目录，位于 Runner 临时目录下。
       - name: 固定22轮Action故障矩阵真实恢复扫描并重读Run和Attempt
         run: uv run python -m scripts.run_action_recovery_soak_release --evidence-root "$SOAK_EVIDENCE_ROOT"
+        # 三个平台都用 bash：Windows 的默认 Shell 是 PowerShell，其中 `$SOAK_EVIDENCE_ROOT` 不是环境变量的写法。
         shell: bash
         env:
           SOAK_EVIDENCE_ROOT: ${{ runner.temp }}/harnessix-action-soak-evidence
       - name: 保留已提交Run或失败Attempt
+        # `always()`：负载失败时也上传，保留已经生成的失败 Attempt；目录为空时不报错（`if-no-files-found: ignore`）；
+        # 保留 14 天。制品名包含平台、提交、Run ID 与重试序号，多次运行的制品互不覆盖。
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

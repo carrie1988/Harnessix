@@ -1,8 +1,16 @@
+# 完整产品重启冻结阈值复验：在 Linux、macOS、Windows 上，用输入 `baseline_set` 选定的基线集合中本平台唯一的冻结 Profile
+# （`authenticated-v1` 对应 `docs/validation/authenticated-restart-three-platform-2026-09-29-v1`，
+# `legacy-unprotected-v1` 对应 `docs/validation/soak-restart-three-platform-2026-09-23-v1`）运行第二次独立负载，独立重读基线与本次的 Run、Attempt，
+# 按冻结的上限比较并发布复验报告，再把证据与报告作为工作流制品上传。
+# 只能手动触发，结果不参与 CI 与发布前提。设计见 `docs/changes/m09-3d-product-restart-frozen-profile-candidate.md` 与 `docs/changes/m09-3d-threshold-verification.md`。
 name: 完整产品重启冻结阈值复验
 
+# 只能在 Actions 页面手动触发（`workflow_dispatch`）。
 on:
   workflow_dispatch:
     inputs:
+      # 复验使用的基线集合：`authenticated-v1` 是认证产品负载的基线（默认）；
+      # `legacy-unprotected-v1` 是历史未认证负载的基线，只用于显式的历史诊断。
       baseline_set:
         description: 明确选择认证负载或历史未认证负载基线
         type: choice
@@ -12,6 +20,7 @@ on:
           - authenticated-v1
           - legacy-unprotected-v1
 
+# 工作流令牌只有读取仓库内容的权限。
 permissions:
   contents: read
 
@@ -19,37 +28,49 @@ jobs:
   product-restart-candidate:
     name: 产品重启复验 ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
+    # 每个平台的任务最长 30 分钟。
     timeout-minutes: 30
     strategy:
+      # 一个平台失败时不取消其他平台。
       fail-fast: false
       matrix:
+        # `platform` 是证据与制品名里的平台名；`runner` 是 GitHub 托管 Runner 的标签。
         include:
           - platform: linux
             runner: ubuntu-latest
           - platform: macos
+            # macOS 使用版本化标签 `macos-26`（标准 Runner，不是付费的 Larger Runner）。标签只固定系统版本、不保证资源档位，
+            # 复验入口在负载开始前按实际读数核对资源档位与冻结 Profile 一致，不一致时返回 `soak_environment_mismatch`。
             runner: macos-26
           - platform: windows
             runner: windows-latest
     steps:
+      # 取完整 Git 历史；Soak 脚本把当前提交（`git rev-parse HEAD`）写入证据，并在写 Attempt 前核对工作树干净。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.12"
+      # 按 `uv.lock` 安装依赖。Python 由上一步固定为 3.12；仓库内各平台的冻结 Profile 只接受 3.12.0～3.12.99。
       - run: uv sync --locked --all-extras --dev
+      # 复验结论不是 PASS 时脚本以非零状态退出，这一步失败；冻结 Profile 缺失或不唯一时在负载开始前失败。
+      # `--evidence-root` 保存候选 Run 与 Attempt，`--report-root` 保存复验报告，两者都在 Runner 临时目录下。
       - name: 使用已冻结Profile运行第二独立产品重启Run与复验
         run: >-
           uv run python -m scripts.run_restart_soak_candidate
           --evidence-root "$SOAK_EVIDENCE_ROOT"
           --report-root "$SOAK_REPORT_ROOT"
           --baseline-set "$SOAK_BASELINE_SET"
+        # 三个平台都用 bash：Windows 的默认 Shell 是 PowerShell，其中 `$SOAK_EVIDENCE_ROOT` 不是环境变量的写法。
         shell: bash
         env:
           SOAK_EVIDENCE_ROOT: ${{ runner.temp }}/harnessix-restart-candidate-evidence
           SOAK_REPORT_ROOT: ${{ runner.temp }}/harnessix-restart-candidate-reports
           SOAK_BASELINE_SET: ${{ inputs.baseline_set }}
       - name: 保留候选Run、失败Attempt与报告
+        # `always()`：负载失败时也上传，保留已经生成的失败 Attempt；目录为空时不报错（`if-no-files-found: ignore`）；
+        # 保留 14 天。制品名包含平台、提交、Run ID 与重试序号，多次运行的制品互不覆盖。
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
