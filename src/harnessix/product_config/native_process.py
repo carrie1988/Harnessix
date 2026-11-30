@@ -38,6 +38,7 @@ from harnessix.sandbox.native_probe import probe_native_sandbox
 from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import (
     ActionRoutePlan,
+    CanonicalActionResource,
     TrustedToolBinding,
     build_trusted_tool_binding,
 )
@@ -651,20 +652,97 @@ def resolve_native_command(
     )
 
 
+def _expected_resources(
+    owner: VerifiedNativeProcessProfile,
+    workspace_root: WorkspaceRootResolver,
+    route: ActionRoutePlan,
+    arguments: RunCommandInput,
+) -> tuple[CanonicalActionResource, ...]:
+    """按本Profile当前的证明，为Route里的Workspace重新解析这次调用应有的资源声明。
+
+    用本Profile的沙箱、能力与环境组成规划Context调用`resolve_native_command`；进程资源的属性
+    因此带上当前的Profile摘要与Owner能力摘要。只读，没有副作用。
+
+    Args:
+        owner: 已验证的原生Profile。
+        workspace_root: 按`workspace_id`解析Workspace根目录的函数。
+        route: 待执行的Action Route，只取其中的Workspace标识。
+        arguments: 已按本Profile解码的命令参数。
+
+    Returns:
+        按（种类、访问方式、标识摘要、属性摘要）排序的资源声明，与Route里保存的顺序规则相同。
+
+    Raises:
+        KernelError: `process_profile_context_mismatch`，重新解析时规划Context不匹配；以及
+            `workspace_root`解析Workspace时的错误（例如`product_workspace_mismatch`）。
+    """
+    resolved = resolve_native_command(
+        owner,
+        arguments,
+        ActionPlanningContext(
+            workspace_root=workspace_root(route.execution.workspace.workspace_id),
+            sandbox=owner.sandbox,
+            capabilities=owner.capabilities,
+            environment=owner.environment,
+        ),
+    )
+    return tuple(
+        sorted(
+            resolved.resources,
+            key=lambda item: (
+                item.kind,
+                item.access,
+                item.identifier_sha256,
+                item.attributes_sha256,
+            ),
+        )
+    )
+
+
+def _route_matches_attestation(
+    owner: VerifiedNativeProcessProfile,
+    route: ActionRoutePlan,
+    expected: tuple[CanonicalActionResource, ...],
+) -> bool:
+    """判断Route冻结的执行事实是否仍是本Profile当前证明的那一组；纯比较，没有副作用。
+
+    比较四项：资源声明（进程资源属性含Profile摘要与Owner能力摘要，网络资源含沙箱网络策略）、
+    能力证据、沙箱绑定、按平台绑定后的命令环境。升级改变Owner实现、沙箱后端或命令环境变化时
+    其中至少一项不同。执行器的`_validate_route`与Router执行前的`_verify_route_current`都用它，
+    两处判断不会分叉。
+
+    Args:
+        owner: 已验证的原生Profile，提供当前的能力、沙箱与环境。
+        route: 待核对的Action Route。
+        expected: `_expected_resources`按当前证明重新解析的资源声明。
+
+    Returns:
+        四项全部相同时为True。
+    """
+    return (
+        route.resources == expected
+        and route.execution.capabilities == owner.capabilities
+        and route.execution.sandbox == owner.sandbox
+        and route.execution.environment
+        == bind_environment(owner.environment, platform=owner.capabilities.platform)
+    )
+
+
 def _validate_route(
     owner: VerifiedNativeProcessProfile,
     workspace_root: WorkspaceRootResolver,
     route: ActionRoutePlan,
     arguments: RunCommandInput,
 ) -> None:
-    """重新解析公共参数并核对Action Route的全部安全绑定。
+    """重新解析公共参数并核对Action Route的全部安全绑定；执行器在Claim之后的最后一道核对。
 
     流程：
-    1. 用Route里的Workspace与本Profile的沙箱、能力、环境重新调用`resolve_native_command`，
-       得到应有的资源声明并按（种类、访问方式、标识摘要、属性摘要）排序；
-    2. 逐项比较Route的工具名、执行器标识、调用参数、资源、能力、沙箱、环境与凭据，
-       任何一项不同都拒绝。
-    这一步防止批准后的Route被换成别的命令、别的Profile或更宽的资源与环境。
+    1. 用Route里的Workspace与本Profile的沙箱、能力、环境重新解析应有的资源声明
+       （`_expected_resources`）；
+    2. 逐项比较Route的工具名、执行器标识、调用参数、执行事实（`_route_matches_attestation`）
+       与凭据，任何一项不同都拒绝。
+    这一步防止批准后的Route被换成别的命令、别的Profile或更宽的资源与环境。执行事实不再成立的
+    计划正常情况下已被Router在Claim之前以`execution_plan_stale`结束（`_verify_route_current`）。
 
     Args:
         owner: 已验证的原生Profile。
@@ -678,41 +756,55 @@ def _validate_route(
     """
 
     # 1. 用Route里的Workspace重新解析应有的资源声明。
-    resolved = resolve_native_command(
-        owner,
-        arguments,
-        ActionPlanningContext(
-            workspace_root=workspace_root(route.execution.workspace.workspace_id),
-            sandbox=owner.sandbox,
-            capabilities=owner.capabilities,
-            environment=owner.environment,
-        ),
-    )
-    expected = tuple(
-        sorted(
-            resolved.resources,
-            key=lambda item: (
-                item.kind,
-                item.access,
-                item.identifier_sha256,
-                item.attributes_sha256,
-            ),
-        )
-    )
+    expected = _expected_resources(owner, workspace_root, route, arguments)
     # 2. 逐项比较Route的安全绑定，任何一项不同都拒绝。
     descriptor = native_process_descriptor(owner.profile)
     if (
         route.binding.tool != descriptor.name
         or route.binding.executor_id != native_process_executor_id(owner.profile)
         or route.invocation.arguments != arguments.model_dump(mode="json")
-        or route.resources != expected
-        or route.execution.capabilities != owner.capabilities
-        or route.execution.sandbox != owner.sandbox
-        or route.execution.environment
-        != bind_environment(owner.environment, platform=owner.capabilities.platform)
+        or not _route_matches_attestation(owner, route, expected)
         or route.execution.secrets
     ):
         raise KernelError("native_process_plan_mismatch", "原生Process Profile与Action Route不匹配")
+
+
+def _verify_route_current(
+    owner: VerifiedNativeProcessProfile,
+    workspace_root: WorkspaceRootResolver,
+    route: ActionRoutePlan,
+    arguments: BaseModel,
+) -> None:
+    """Router执行前（Claim之前）的复核：Route冻结的执行事实必须仍是本Profile当前证明的那一组。
+
+    升级会改变Owner实现摘要（Owner源码与解释器身份），沙箱后端或命令环境也可能在两次启动之间
+    变化；升级前规划、升级后才批准的计划因此不再成立。在这里发现时Router以`ready→failed`
+    （`execution_plan_stale`）结束计划，执行器不被调用；留到执行器的`_validate_route`才发现，
+    Route已被Claim，确定没有执行的命令会被记成未知效果。
+
+    流程：
+    1. 按本Profile的合同重新解码参数；
+    2. 按当前证明重新解析应有的资源声明（`_expected_resources`）；
+    3. 用`_route_matches_attestation`比较执行事实，不同则抛出`execution_plan_stale`。
+    工具名、执行器标识由Router的绑定复核保证；调用参数与凭据的一致性仍由`_validate_route`兜底。
+
+    Args:
+        owner: 已验证的原生Profile，即本次启动注册的那一份。
+        workspace_root: 按`workspace_id`解析Workspace根目录的函数。
+        route: Router待执行的Action Route。
+        arguments: Router按注册解码器还原的参数。
+
+    Raises:
+        KernelError: `execution_plan_stale`，执行事实已与当前证明不一致；第 1、2 步的错误原样
+            传出（`process_profile_arguments_invalid`、`process_profile_context_mismatch`、
+            `product_workspace_mismatch`）。
+    """
+    checked = _checked_arguments(arguments, owner)
+    expected = _expected_resources(owner, workspace_root, route, checked)
+    if not _route_matches_attestation(owner, route, expected):
+        raise KernelError(
+            "execution_plan_stale", "原生命令计划绑定的Owner实现、沙箱或环境已与当前宿主证明不一致"
+        )
 
 
 def _process_spec(
@@ -841,5 +933,8 @@ def build_native_process_definition(
         executor=executor,
         input_schema=descriptor.input_schema,
         decode_arguments=decode,
+        verify_plan_current=lambda route, arguments: _verify_route_current(
+            owner, workspace_root, route, arguments
+        ),
     )
     return definition, executor, descriptor

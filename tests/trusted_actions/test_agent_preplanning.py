@@ -45,11 +45,14 @@ def test_new_fields_preserve_old_positional_contracts_and_async_entrypoint() -> 
         "agent_prepare",
         "external_roots",
         "patch_targets",
+        "verify_plan_current",
     ]
+    assert definition_fields[-4].default is None
     assert definition_fields[-3].default is None
-    assert definition_fields[-2].default is None
     # ADR 0172：写目标策略默认关闭，只有内置补丁与回滚显式打开。
-    assert definition_fields[-1].default is False
+    assert definition_fields[-2].default is False
+    # ADR 0142第2版：执行事实复核默认不做，只有绑定Owner或沙箱证明的命令类定义提供。
+    assert definition_fields[-1].default is None
     assert [item.name for item in fields(ResolvedAction)][-1] == "expected_workspace"
     assert fields(ResolvedAction)[-1].default is None
     assert inspect.iscoroutinefunction(plan_agent_action)

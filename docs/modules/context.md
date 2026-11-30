@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 25
+version: 26
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -68,18 +68,6 @@ supersedes: []
 写短的请求再被截断才按上述规则退避。
 此前没有正文的摘要一律落到`invalid_provider_output`，整个Turn失败。回归见
 [`test_pressure_compaction_loop.py`](../../tests/agent/test_pressure_compaction_loop.py)。文档版本15～18由round-2与Beta反馈分支使用。
-
-## 当前增量：工作集模型视图（默认关闭）
-
-显式设置保留组数N后，[`working_set_view.py`](../../src/harnessix/context/working_set_view.py)在已冻结的
-Tool Result决定之上再做一次确定性投影：只保留最近N个工具调用组的结果正文，更早结果的`output`
-换成`harnessix.stale-tool-result/v1`占位（原字节数及路径、行号、revision、摘要等短标量）。
-Native Item、决定、Artifact和压缩规划均不变；拒绝结果、无更小占位的结果保持原样；活动摘要窗口内不叠加。
-实际发送视图记为`ModelHistoryInspectionV3`（v1字段＋保留组数＋遮蔽计数，view摘要绑定遮蔽后历史），
-需Agent Event/Thread v22；Reducer回放按记录重算并逐字节核对。上一步实际视图可由
-`previous_model_view`从持久事实重算，供[改写视图锚定上界](models.md#改写视图的锚定输入上界)使用。
-动机与离线依据见[累计预算重放](../../benchmarks/swebench/verified-25-budget-replay-p0/README.md)；
-回归见[视图与Runtime](../../tests/context/test_working_set_view.py)。离线通过不代表真实质量改善。
 
 ## 当前增量：类型化工具拒绝与配套协议升级
 

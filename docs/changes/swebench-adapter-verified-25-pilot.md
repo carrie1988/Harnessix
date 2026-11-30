@@ -1547,10 +1547,10 @@ v38[真实执行与独立认证](../../benchmarks/swebench/verified-25-focused-c
 
 ### 设计（P1～P2）
 
-- **改写视图锚定上界**（P1，[models](../modules/models.md#改写视图的锚定输入上界)）：同位置未变消息由上一请求实际usage覆盖，
+- **改写视图锚定上界**（P1，[models](https://github.com/carrie1988/Harnessix/blob/b54f2975e21157f95702d9f97c5b9e9d4ed5a158/docs/modules/models.md#改写视图的锚定输入上界)）：同位置未变消息由上一请求实际usage覆盖，
   缩短内容不抵扣，变化/新增消息及未证明封装按字节全额计入；上一视图须由持久记录逐字节证明，同模型完整用量才可锚定，
   不依赖私有分词器，换模型同样适用。
-- **工作集视图**（P2，[context](../modules/context.md#当前增量工作集模型视图默认关闭)）：只保留最近N个工具调用组结果正文，
+- **工作集视图**（P2，[context](https://github.com/carrie1988/Harnessix/blob/b54f2975e21157f95702d9f97c5b9e9d4ed5a158/docs/modules/context.md#当前增量工作集模型视图默认关闭)）：只保留最近N个工具调用组结果正文，
   更早结果换成含短标量的固定占位；Native事实、决定、Artifact、压缩规划不变；记录为`ModelHistoryInspectionV3`，
   需Agent Event/Thread v22（migration32，认证发布Seal与备份迁移集合同步）；回放按记录重算核对。
 - Runtime仅在工作集启用且锚定上界更紧时采用，实际输入超出即`model_input_bound_violated`失败关闭。

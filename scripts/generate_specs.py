@@ -76,7 +76,6 @@ from harnessix.context.contracts import (
 from harnessix.context.tool_result_contracts import (
     ModelHistoryInspection,
     ModelHistoryInspectionV2,
-    ModelHistoryInspectionV3,
     ToolResultViewDecision,
     ToolResultViewPolicy,
 )
@@ -561,10 +560,6 @@ def generate_specs(output: Path) -> None:
     write_json(
         output / "model-history-inspection-v2.schema.json",
         ModelHistoryInspectionV2.model_json_schema(),
-    )
-    write_json(
-        output / "model-history-inspection-v3.schema.json",
-        ModelHistoryInspectionV3.model_json_schema(),
     )
     write_json(output / "read-file-input-v2.schema.json", ReadFileInputV2.model_json_schema())
     write_json(output / "read-file-input-v3.schema.json", ReadFileInputV3.model_json_schema())

@@ -12,13 +12,10 @@ Turn状态机的全部迁移规则集中在`_change_state`的文档字符串里�
 from __future__ import annotations
 
 from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
+from harnessix.context.compaction_window import prepare_active_model_history
 from harnessix.context.contracts import ContextPrepared
-from harnessix.context.tool_result_contracts import (
-    ModelHistoryInspectionV2,
-    ModelHistoryInspectionV3,
-)
+from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
 from harnessix.context.tool_result_view import history_items
-from harnessix.context.working_set_view import prepare_model_view
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import (
     ModelAttempt,
@@ -878,15 +875,10 @@ def _record_model_history_inspection(
     )
     # 从Session事实重算本步骤的模型视图，用重算结果核对事件里的检查记录与新决定。
     try:
-        prepared = prepare_model_view(
+        prepared = prepare_active_model_history(
             thread,
             inspection.model_step,
             inspection.policy,
-            (
-                inspection.retain_recent_result_groups
-                if isinstance(inspection, ModelHistoryInspectionV3)
-                else None
-            ),
             decisions=payload.decisions,
             # 这里只比对检查记录与新决定，视图不离开本函数。
             detached=False,

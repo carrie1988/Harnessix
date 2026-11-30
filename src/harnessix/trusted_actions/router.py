@@ -12,7 +12,7 @@ Sandbox与策略决定）、审批（策略要求时）、执行前复核、Clai
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol, cast
@@ -231,6 +231,12 @@ class TrustedActionDefinition:
     # 写目标是补丁文件：规划与执行前复核的工作区快照用写目标策略（密钥与证书文件可写，ADR 0172）。
     # 只有内置补丁与其回滚设为True。
     patch_targets: bool = False
+    # 执行前（Claim之前）复核计划冻结的执行事实仍是当前宿主证明的那一组：能力证据、沙箱绑定、
+    # 进程资源属性（含Owner实现摘要）与命令环境。参数是Route计划与按注册解码器还原的参数。
+    # 不一致时（例如升级改变了Owner实现，或沙箱、容器引擎变了）必须抛出
+    # `KernelError("execution_plan_stale")`，Router据此以`ready→failed`结束计划、不调用执行器
+    # （ADR 0142）；其他异常原样传出，Route状态不变。None表示计划不绑定这类宿主证明，不复核。
+    verify_plan_current: Callable[[ActionRoutePlan, BaseModel], None] | None = None
 
 
 # 读取Route时可选的取消与期限检查；None表示不检查。
@@ -620,7 +626,8 @@ class TrustedActionRouter(_ActionReadRouter):
 
         结果不确定（超时、取消、执行器异常、返回值不合合同）时按Tool的效果类别归类：只读记为
         `failed`；有副作用记为`unknown`——效果可能已经发生，本方法不重试，之后只能`reconcile`。
-        批准后Workspace已变化的计划以`failed`（`execution_plan_stale`）结束，执行器没有被调用。
+        批准后Workspace已变化、或冻结的执行事实已与当前宿主证明不一致（例如升级改变了Owner实现）
+        的计划以`failed`（`execution_plan_stale`）结束，执行器没有被调用。
 
         Args:
             plan_id: 计划ID；Route必须处于`ready`。
@@ -721,7 +728,8 @@ class TrustedActionRouter(_ActionReadRouter):
 
         依次核对：审计库与Execution Plan库里的计划相同；注册表里的绑定与计划冻结的相同；
         Workspace（及由受信定义重建的外部根）仍与规划时的快照相同；批准检查点对该计划有效。
-        最后用注册的解码器还原持久化的参数。
+        然后用注册的解码器还原持久化的参数；定义提供了`verify_plan_current`时，最后由它核对
+        计划冻结的执行事实（Owner能力、沙箱、进程资源属性、环境）仍是当前宿主证明的那一组。
 
         本方法不检查Route状态：Route不在`ready`时由随后的Claim以`action_route_conflict`拒绝。
 
@@ -734,9 +742,11 @@ class TrustedActionRouter(_ActionReadRouter):
         Raises:
             KernelError: `action_route_not_found`；`action_plan_mismatch`两库计划不同；
                 `trusted_tool_not_registered`、`trusted_tool_contract_changed`绑定已变；
-                `execution_plan_stale`Workspace自规划以来有变化，其他快照复核错误见
-                `verify_host_workspace_snapshot`；`action_not_approved`批准无效；
-                参数解码失败时见`decode_persisted_action_arguments`。
+                `execution_plan_stale`Workspace自规划以来有变化，或计划冻结的执行事实已与
+                当前宿主证明不一致（升级改变了Owner实现、沙箱或容器引擎变化等），其他快照复核
+                错误见`verify_host_workspace_snapshot`；`action_not_approved`批准无效；
+                参数解码失败时见`decode_persisted_action_arguments`；`verify_plan_current`
+                抛出的其他错误原样传出。
         """
         current = self._audit.load(plan_id)
         plan = current.plan
@@ -756,7 +766,7 @@ class TrustedActionRouter(_ActionReadRouter):
         approval = self._plans.load_approval(plan_id)
         if not execution_is_approved(plan.execution, approval):
             raise KernelError("action_not_approved", "Action Execution Plan尚未获得有效批准")
-        arguments = decode_persisted_action_arguments(definition, plan.invocation)
+        arguments = _current_plan_arguments(definition, plan)
         return current, definition, arguments
 
     def _matching_definition(self, plan: ActionRoutePlan) -> TrustedActionDefinition:
@@ -958,6 +968,36 @@ class ExtensionActionPort:
         return current
 
 
+def _current_plan_arguments(
+    definition: TrustedActionDefinition, plan: ActionRoutePlan
+) -> BaseModel:
+    """还原计划持久化的参数，并在定义要求时复核计划冻结的执行事实仍是当前宿主证明的那一组。
+
+    升级或宿主变化后，旧计划绑定的Owner能力、沙箱或环境可能已不成立；这一点必须在Claim之前
+    发现，否则确定没有执行的调用会被记成未知效果。由`TrustedActionRouter._prepare_execution`
+    在其他复核全部通过之后调用。
+
+    流程：
+    1. 用注册的解码器还原参数；
+    2. 定义提供了`verify_plan_current`时用它复核计划；没有提供时不复核。
+
+    Args:
+        definition: 与计划绑定完全相同的注册定义。
+        plan: 待执行的Route计划。
+
+    Returns:
+        解码后的参数对象。
+
+    Raises:
+        KernelError: 参数解码失败时见`decode_persisted_action_arguments`；`execution_plan_stale`，
+            计划冻结的执行事实已与当前宿主证明不一致；`verify_plan_current`抛出的其他错误原样传出。
+    """
+    arguments = decode_persisted_action_arguments(definition, plan.invocation)
+    if definition.verify_plan_current is not None:
+        definition.verify_plan_current(plan, arguments)
+    return arguments
+
+
 def _validated_definition(definition: TrustedActionDefinition) -> TrustedActionDefinition:
     """注册前复核一份定义并返回规范化的副本。
 
@@ -991,14 +1031,9 @@ def _validated_definition(definition: TrustedActionDefinition) -> TrustedActionD
     schema_digest = canonical_digest(schema)
     if schema_digest != binding.input_schema_sha256:
         raise KernelError("trusted_tool_schema_mismatch", "Trusted Tool输入Schema摘要不匹配")
-    return TrustedActionDefinition(
+    # 用`replace`而不是逐字段重建：以后新增的字段（例如`verify_plan_current`）不会在注册时被丢掉。
+    return replace(
+        definition,
         binding=binding,
-        input_model=definition.input_model,
-        resolve=definition.resolve,
-        executor=definition.executor,
         input_schema=schema if definition.input_schema is not None else None,
-        decode_arguments=definition.decode_arguments,
-        agent_prepare=definition.agent_prepare,
-        external_roots=definition.external_roots,
-        patch_targets=definition.patch_targets,
     )

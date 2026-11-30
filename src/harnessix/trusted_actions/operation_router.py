@@ -62,8 +62,8 @@ async def execute_action(router: TrustedActionRouter, plan_id: UUID) -> ActionEx
 
     流程：
     1. 执行前复核（`router._prepare_execution`）：失败时Route状态不变、异常原样抛出；唯一例外是
-       计划过期（`execution_plan_stale`）且Route仍为`ready`，此时Route以`ready→failed`结束并返回
-       失败结论，执行器没有被调用；
+       计划过期（`execution_plan_stale`：Workspace或冻结的执行事实已变化）且Route仍为`ready`，
+       此时Route以`ready→failed`结束并返回失败结论，执行器没有被调用；
     2. Claim：把Route原子迁入`running`并写下带期限的Operation；Route不在`ready`时以
        `action_route_conflict`失败，没有效果；
     3. 在期限内调用一次执行器并校验返回值（`_run_claimed_operation`），得到要提交的结论；
@@ -147,10 +147,12 @@ def _build_execute_failure_outcome(
 def _reject_stale_plan(
     router: TrustedActionRouter, plan_id: UUID, error: KernelError
 ) -> ActionExecutionOutcome | None:
-    """批准后、Claim前Workspace事实已变化：计划以确定失败结束，不留在ready，也不算未知效果。
+    """批准后、Claim前计划绑定的事实已变化：计划以确定失败结束，不留在ready，也不算未知效果。
 
-    此时没有Operation、没有调用Executor，确定没有任何效果。旧批准绑定的事实已不成立，
-    不能刷新后复用；调用方按当前内容重新发起，重新规划并重新审批（ADR 0142）。
+    变化的可能是Workspace，也可能是计划冻结的执行事实（升级改变了Owner实现、沙箱或容器引擎
+    变化等，由定义的`verify_plan_current`发现）。此时没有Operation、没有调用Executor，确定没有
+    任何效果。旧批准绑定的事实已不成立，不能刷新后复用；调用方按当前内容重新发起，重新规划并
+    重新审批（ADR 0142）。
 
     Args:
         router: 发起执行的Router。

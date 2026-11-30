@@ -1256,8 +1256,8 @@ class UsageRecorded(ContractModel):
 
 
 # 下一模型步骤发给模型的历史视图的检查记录（v13起），只能在PREPARING_CONTEXT为下一步骤记录一次。
-# decisions是本步骤新冻结的Tool Result视图决定；Reducer用context.working_set_view.prepare_model_view
-# 从Session事实重算并逐字比对。
+# decisions是本步骤新冻结的Tool Result视图决定；Reducer用context.compaction_window的
+# `prepare_active_model_history`从Session事实重算并逐字比对。
 class ModelHistoryPrepared(ContractModel):
     # 判别字段，固定为`model_history_prepared`。
     type: Literal["model_history_prepared"] = "model_history_prepared"

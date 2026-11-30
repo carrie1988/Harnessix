@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 42
+version: 43
 code_revision: f55a206d5609867665323e554cfe89f929495556
 owners:
   - core
@@ -144,22 +144,6 @@ Runtime只在同Provider、同请求/实际模型、完整Usage及持久前缀�
 对应[实现](../../src/harnessix/agent/model_input_budget.py)、
 [SDK映射正负控](../../tests/models/test_provider_input_budget.py)及
 [Runtime预算正负控](../../tests/agent/test_provider_input_budget.py)。
-
-### 改写视图的锚定输入上界
-
-`RewrittenInputTokenEstimator.estimate_rewritten_input_tokens(request, previous_history)`是另一项
-可选纯能力，供模型视图逐条改写（如旧工具结果换成占位）后继续使用实际输入锚点，不依赖任何
-Provider私有分词器。Chat Provider逐位置比较本次与上一视图的历史出站消息：完全相同的消息视为
-已含在上一请求实际用量中；被缩短或删除的内容不抵扣，变化、新增消息及动态说明按UTF-8字节全额
-计入；工具/指令仍只在`CompletedChatInput`证明不变时免计，另加512余量。
-[`estimate_rewritten_request_input_tokens`](../../src/harnessix/agent/model_input_budget.py)
-要求上一视图与当前视图都和持久检查记录逐字节一致、锚点是同Provider同模型的完整用量，
-否则返回`None`由调用方采用完整出站上界；非法能力值失败关闭。该上界依赖“各消息由模板分隔、
-独立分词”的假设：Runtime仅在[工作集视图](context.md#当前增量工作集模型视图默认关闭)启用且该上界
-更紧时采用，并在实际用量返回后对账，超出即以`model_input_bound_violated`失败关闭。P0离线依据见
-[累计预算重放](../../benchmarks/swebench/verified-25-budget-replay-p0/README.md)；对应
-`SDK映射正负控`及
-`Runtime证据正负控`。
 
 ### 可负担请求提示（默认关闭）
 

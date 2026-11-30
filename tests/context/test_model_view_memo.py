@@ -17,7 +17,6 @@ from harnessix.context.tool_result_view import (
     PreparedModelHistory,
     history_items,
     prepare_model_history,
-    view_history_sha256,
 )
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, utc_now
@@ -117,6 +116,19 @@ def serialized(prepared: PreparedModelHistory) -> str:
     )
 
 
+def history_sha256(history: tuple[Item, ...]) -> str:
+    """独立于被测实现的历史摘要：各Item的JSON模式导出组成的规范JSON数组的SHA-256。"""
+    return hashlib.sha256(
+        json.dumps(
+            [item.model_dump(mode="json") for item in history],
+            ensure_ascii=False,
+            allow_nan=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode()
+    ).hexdigest()
+
+
 @pytest.fixture
 def memo(monkeypatch: pytest.MonkeyPatch) -> ModelViewMemo:
     """每个用例一张空表，不受其他用例留下的记录影响。"""
@@ -209,20 +221,8 @@ def test_reused_view_is_byte_identical_to_from_scratch_at_every_step(
             again = prepare_model_history(reread(thread), 1, POLICY, **kwargs)
             assert again == expected and serialized(again) == serialized(expected)
             assert again == from_scratch(monkeypatch, reread(thread), **kwargs)
-        source = history_items(thread)
-        assert (
-            reused.inspection.source_history_sha256
-            == hashlib.sha256(
-                json.dumps(
-                    [item.model_dump(mode="json") for item in source],
-                    ensure_ascii=False,
-                    allow_nan=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode()
-            ).hexdigest()
-        )
-        assert reused.inspection.view_history_sha256 == view_history_sha256(reused.history)
+        assert reused.inspection.source_history_sha256 == history_sha256(history_items(thread))
+        assert reused.inspection.view_history_sha256 == history_sha256(reused.history)
         decisions = (*decisions, *reused.new_decisions)
     assert [decision.strategy for decision in decisions].count("artifact_reference") == 1
     assert len(memo) > 0

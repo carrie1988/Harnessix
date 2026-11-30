@@ -4,8 +4,7 @@
 步骤与重放里逐项核对，结果、调用、决定与策略的内容都没变时复用进程内的核对结果（`model_view_memo`）。
 没有模型历史检查记录的旧Turn里的结果不能改换成引用：模型已经看过原文。
 
-不负责：写入Artifact、发布决定事件、Compaction窗口与工作集投影（`compaction_window`、
-`working_set_view`）。
+不负责：写入Artifact、发布决定事件、Compaction窗口（`compaction_window`）。
 """
 
 from __future__ import annotations
@@ -135,38 +134,6 @@ def _array_digest(elements: list[bytes]) -> str:
         `[` + 以逗号连接的元素 + `]`的SHA-256十六进制摘要（64个小写字符）。
     """
     return hashlib.sha256(b"[" + b",".join(elements) + b"]").hexdigest()
-
-
-def canonical_json_bytes(value: object) -> bytes:
-    """模型视图统一使用的有限值规范 JSON 字节。
-
-    供其他模块（如工作集视图）计算与本模块一致的大小与摘要。
-
-    Args:
-        value: JSON值。
-
-    Returns:
-        规范JSON的UTF-8字节，编码规则见`_canonical`。
-
-    Raises:
-        KernelError: `context_tool_result_invalid`，值不能规范化为有限值UTF-8 JSON。
-    """
-    return _canonical(value)
-
-
-def view_history_sha256(history: tuple[Item, ...]) -> str:
-    """实际模型历史的检查摘要；所有视图版本共用同一算法。
-
-    Args:
-        history: 实际发给模型的Item，按顺序。
-
-    Returns:
-        各Item以JSON模式导出后的规范JSON数组的SHA-256十六进制摘要。
-
-    Raises:
-        KernelError: `context_tool_result_invalid`，某个Item不能规范化。
-    """
-    return _array_digest([_canonical(item.model_dump(mode="json")) for item in history])
 
 
 def history_items(thread: Thread) -> tuple[Item, ...]:

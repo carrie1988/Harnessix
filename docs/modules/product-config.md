@@ -75,8 +75,26 @@ related_tests:
   - tests/product_config/test_generic_execution_context.py
   - tests/product_config/test_working_habits.py
   - tests/product_config/test_command_ledger.py
+  - tests/product_config/test_upgraded_owner_stale_plan.py
 supersedes: []
 ---
+
+## 当前增量：命令在Claim之前复核Owner与沙箱证明，升级前的批准以“计划已过期”结束（ADR 0142第2版）
+
+- Process Owner的实现摘要（[`posix_process_implementation_digest`](../../src/harnessix/processes/supervisor_capabilities.py)、
+  Windows同名函数）按Owner源码字节与解释器身份计算，任何发布都会改变它；它进入能力证据、沙箱Profile摘要与进程资源属性。
+  因此升级前规划、升级后才批准的命令不再与当前证明一致。这是有意的，变化的是发现它的位置：现在在Router的Claim之前。
+- [`native_process.py`](../../src/harnessix/product_config/native_process.py)：从`_validate_route`拆出`_expected_resources`
+  （按当前证明重新解析资源声明）与`_route_matches_attestation`（纯比较：资源声明、能力证据、沙箱绑定、按平台绑定的环境）。
+  新的`_verify_route_current`用同两个函数，不一致时抛出`execution_plan_stale`，由`build_native_process_definition`注册为
+  `verify_plan_current`，覆盖`host_command`（macOS、Linux、Windows）、Seatbelt、bubblewrap与外部边界。
+- [`process_action.py`](../../src/harnessix/product_config/process_action.py)（容器命令）：同样拆出
+  `_expected_process_resources`与`_process_route_matches_attestation`（另比较镜像证明、容器引擎与凭据版本），
+  `_verify_process_route_current`由`build_product_process_definition`注册。
+- 执行器里的`_validate_route`与`_validate_process_route`行为不变，仍是Claim之后的最后一道核对（`native_process_plan_mismatch`、
+  `process_profile_plan_mismatch`）。用户看到的是一条“未执行”的失败结果，本轮继续，模型按当前证明重新发起、再次审批。
+- 回归：`tests/product_config/test_upgraded_owner_stale_plan.py`（两段进程生命模拟升级：`host_command`、透传的bubblewrap、
+  容器命令）；Router层见`tests/trusted_actions/test_plan_currency_check.py`。
 
 ## 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
 

@@ -366,7 +366,6 @@
     "secrets->domain",
     "secrets->execution",
     "secrets->workspace",
-    "session->context",
     "session->domain",
     "session->file_lock",
     "session->sqlite_database",
