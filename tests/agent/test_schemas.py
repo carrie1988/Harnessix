@@ -3,6 +3,12 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from harnessix_evals.compaction_contracts import (
+    CompactionSemanticEvalCase,
+    CompactionSemanticEvalReport,
+)
+from harnessix_evals.costs import CostReport, CostReportV2, CostReportV3
+from harnessix_evals.pricing import PriceSnapshot
 from pydantic import TypeAdapter, ValidationError
 
 from harnessix.agent.models import (
@@ -41,14 +47,8 @@ from harnessix.context.tool_result_contracts import (
     ToolResultViewDecision,
     ToolResultViewPolicy,
 )
-from harnessix.evals.compaction_contracts import (
-    CompactionSemanticEvalCase,
-    CompactionSemanticEvalReport,
-)
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ProviderEvent
-from harnessix.models.costs import CostReport, CostReportV2, CostReportV3
-from harnessix.models.pricing import PriceSnapshot
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
 
 

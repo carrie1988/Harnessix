@@ -23,10 +23,9 @@ from evalkit.contracts import (
     summarize,
     trial_outcome,
 )
-
-from harnessix.evals.campaign_contracts import CodingEvalCampaignTrial
-from harnessix.evals.report import eval_suite_report_sha256
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.campaign_contracts import CodingEvalCampaignTrial
+from harnessix_evals.report import eval_suite_report_sha256
+from harnessix_evals.suite_contracts import (
     CodingEvalSuiteCaseReport,
     CodingEvalSuiteReport,
     CodingEvalTranscriptEvidence,

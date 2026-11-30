@@ -359,7 +359,7 @@ Task Pack不能以“Manifest能解析”作为完成判定，必须同时证明
 | 恢复 | 相同Run重开保留未提交修改；Manifest、权限、Pack、Case、Repository或HEAD漂移失败关闭 |
 | 产品执行 | 固定Profile经Agent Catalog、审批、Trusted Action、非root只读无网Container、Process Owner和Artifact链运行 |
 | 行为 | JavaScript与Python Baseline均先失败，唯一允许文件的最小修复后均通过，HEAD保持固定 |
-| 发行物 | Wheel包含同一Manifest与两个Archive，安装后离线可加载 |
+| 发行物 | Manifest与Archive是评测包`harnessix_evals`的包内数据，经包资源接口离线可加载；评测包不进入产品Wheel |
 | 平台 | macOS/Linux物化；Linux Docker真实检查；Windows当前不宣称Task Pack执行支持 |
 
 定向入口为：
@@ -367,7 +367,6 @@ Task Pack不能以“Manifest能解析”作为完成判定，必须同时证明
 ```bash
 uv run pytest -q tests/evals/test_task_pack.py
 uv run pytest -q tests/integration/test_task_pack_profiles.py
-uv build
 ```
 
 本地没有Docker或未配置固定镜像环境变量时，两个真实容器Case必须明确Skip，由CI `container-sandbox`预拉Manifest中
@@ -447,7 +446,7 @@ Windows、固定Digest Container和Documentation六实例验收。CI `container-
 ### 13.5 0.9.2d3 完整离线Suite验证矩阵
 
 d3不得新增第二套Runner，也不得由Golden直接构造通过报告。正式实现使用工程Pack v2和
-[`build_task_pack_offline_suite_config`](../src/harnessix/evals/task_pack_suite.py)稳定组合10 Case与20 Trial，继续执行
+[`build_task_pack_offline_suite_config`](../packages/harnessix-evals/src/harnessix_evals/task_pack_suite.py)稳定组合10 Case与20 Trial，继续执行
 `run_coding_eval_suite → TaskPackCaseExecutor → run_task_pack_coding_eval → Agent Runtime → Product Trusted Action`唯一主链。
 
 | 验证层 | 必须证明 | 验收证据 |

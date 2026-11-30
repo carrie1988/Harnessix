@@ -6,6 +6,17 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from harnessix_evals.contracts import (
+    CodingEvalEnvironment,
+    CodingEvalReport,
+    CodingEvalRunState,
+    CodingEvalTask,
+    EvalFinalAnswer,
+    EvalGitEvidence,
+    EvalRepository,
+    EvalTestObservation,
+)
+from harnessix_evals.grader import grade_coding_eval
 from pydantic import ValidationError
 
 from harnessix.agent.models import (
@@ -21,17 +32,6 @@ from harnessix.agent.models import (
     Usage,
 )
 from harnessix.domain.models import ContractModel, EffectClass
-from harnessix.evals.contracts import (
-    CodingEvalEnvironment,
-    CodingEvalReport,
-    CodingEvalRunState,
-    CodingEvalTask,
-    EvalFinalAnswer,
-    EvalGitEvidence,
-    EvalRepository,
-    EvalTestObservation,
-)
-from harnessix.evals.grader import grade_coding_eval
 
 SHA = "a" * 64
 SOURCE_REVISION = "b" * 40

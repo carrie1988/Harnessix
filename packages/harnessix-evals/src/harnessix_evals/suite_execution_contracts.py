@@ -9,12 +9,12 @@ from uuid import UUID
 from pydantic import AwareDatetime, ConfigDict, Field, field_validator, model_validator
 
 from harnessix.domain.models import ContractModel
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
+from harnessix_evals.pricing import Amount, Currency, amount_units, content_digest
+from harnessix_evals.suite_contracts import (
     CodingEvalSuiteCaseReport,
     CodingEvalSuitePlan,
 )
-from harnessix.models.pricing import Amount, Currency, amount_units, content_digest
 
 SuiteExecutionStatus = Literal["ready", "running", "stopped", "completed"]
 SuiteStopReason = Literal[

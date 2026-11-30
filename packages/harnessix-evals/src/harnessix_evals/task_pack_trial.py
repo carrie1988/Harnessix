@@ -24,37 +24,6 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, utc_now
-from harnessix.evals.contracts import (
-    CodingEvalEnvironment,
-    CodingEvalReport,
-    CodingEvalRunState,
-)
-from harnessix.evals.execution_fs import (
-    path_present,
-)
-from harnessix.evals.git_evidence import collect_git_evidence
-from harnessix.evals.grader import grade_coding_eval
-from harnessix.evals.report import (
-    eval_report_sha256,
-    read_eval_report,
-    write_eval_report,
-)
-from harnessix.evals.run_state import read_eval_run_state, write_eval_run_state
-from harnessix.evals.task_pack import (
-    LoadedCodingEvalTaskPack,
-    build_task_pack_product_profile,
-)
-from harnessix.evals.task_pack_contracts import CodingEvalTaskPackCase
-from harnessix.evals.task_pack_materializer import (
-    MaterializedCodingEvalTaskPackCase,
-    materialize_task_pack_case,
-)
-from harnessix.evals.task_pack_observations import profile_observations as _profile_observations
-from harnessix.evals.task_pack_publication import (
-    TaskPackHistoryReadControl,
-    TaskPackPublicationOwner,
-    open_task_pack_publication,
-)
 from harnessix.models.contracts import ModelProvider
 from harnessix.observability import NoOpObservability, Observability
 from harnessix.product_config.action_contracts import build_product_action_config
@@ -67,6 +36,37 @@ from harnessix.product_config.state_owner.owner import product_state_owner
 from harnessix.product_config.workspace_patch_review import decode_workspace_patch_input
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.tools.runtime import CodingToolRuntime
+from harnessix_evals.contracts import (
+    CodingEvalEnvironment,
+    CodingEvalReport,
+    CodingEvalRunState,
+)
+from harnessix_evals.execution_fs import (
+    path_present,
+)
+from harnessix_evals.git_evidence import collect_git_evidence
+from harnessix_evals.grader import grade_coding_eval
+from harnessix_evals.report import (
+    eval_report_sha256,
+    read_eval_report,
+    write_eval_report,
+)
+from harnessix_evals.run_state import read_eval_run_state, write_eval_run_state
+from harnessix_evals.task_pack import (
+    LoadedCodingEvalTaskPack,
+    build_task_pack_product_profile,
+)
+from harnessix_evals.task_pack_contracts import CodingEvalTaskPackCase
+from harnessix_evals.task_pack_materializer import (
+    MaterializedCodingEvalTaskPackCase,
+    materialize_task_pack_case,
+)
+from harnessix_evals.task_pack_observations import profile_observations as _profile_observations
+from harnessix_evals.task_pack_publication import (
+    TaskPackHistoryReadControl,
+    TaskPackPublicationOwner,
+    open_task_pack_publication,
+)
 
 TaskPackProviderFactory = Callable[
     [CodingEvalTaskPackCase, UUID], AbstractAsyncContextManager[ModelProvider]

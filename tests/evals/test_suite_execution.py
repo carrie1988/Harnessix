@@ -5,16 +5,12 @@ import os
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
-
-from harnessix.domain.cancellation import CancelToken
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ContractModel, utc_now
-from harnessix.evals.campaign_contracts import (
+from harnessix_evals.campaign_contracts import (
     CodingEvalCampaignPlan,
     summarize_campaign_trials,
 )
-from harnessix.evals.report import (
+from harnessix_evals.pricing import content_digest
+from harnessix_evals.report import (
     read_eval_suite_case_report,
     read_eval_suite_execution_state,
     read_eval_suite_plan,
@@ -22,20 +18,24 @@ from harnessix.evals.report import (
     write_eval_suite_case_report,
     write_eval_suite_execution_state,
 )
-from harnessix.evals.suite import build_coding_eval_suite_case_report
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.suite import build_coding_eval_suite_case_report
+from harnessix_evals.suite_contracts import (
     CodingEvalSuiteCasePlan,
     CodingEvalSuiteCaseReport,
 )
-from harnessix.evals.suite_execution import run_coding_eval_suite
-from harnessix.evals.suite_execution_contracts import (
+from harnessix_evals.suite_execution import run_coding_eval_suite
+from harnessix_evals.suite_execution_contracts import (
     CodingEvalSuiteCaseRunResult,
     CodingEvalSuiteExecutionState,
     CodingEvalSuiteRunConfig,
     CodingEvalSuiteRunReport,
 )
+from pydantic import ValidationError
+
+from harnessix.domain.cancellation import CancelToken
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ContractModel, utc_now
 from harnessix.file_lock import acquire_exclusive_file_lock
-from harnessix.models.pricing import content_digest
 from tests.evals.test_suite import _suite
 
 

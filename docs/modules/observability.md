@@ -163,7 +163,7 @@ Collector是进程外不可信可用性依赖，不是业务提交参与者。
 **源码映射：** 端口和No-op位于[`core.py`](../../src/harnessix/observability/core.py)；OTel实现位于
 [`opentelemetry.py`](../../src/harnessix/observability/opentelemetry.py)；Agent包装位于
 [`agent/telemetry.py`](../../src/harnessix/agent/telemetry.py)；Agent持久传播由
-[`agent/runtime.py`](../../src/harnessix/agent/runtime.py)发起，评测侧向Runtime注入端口见[`evals/task_pack_trial.py`](../../src/harnessix/evals/task_pack_trial.py)。
+[`agent/runtime.py`](../../src/harnessix/agent/runtime.py)发起，评测侧向Runtime注入端口见产品包之外的[`harnessix_evals/task_pack_trial.py`](../../packages/harnessix-evals/src/harnessix_evals/task_pack_trial.py)。
 
 ### 5.1 信任分区
 
@@ -214,7 +214,7 @@ Trace/Metric丢失最多降低诊断能力；理想边界是不改变业务结�
 | 5 | [`__init__.py`](../../src/harnessix/observability/__init__.py) | `build_observability` | 理解No-op/OTel惰性选择 |
 | 6 | [`agent/telemetry.py`](../../src/harnessix/agent/telemetry.py) | `KernelTelemetry`、`Operation` | 理解Agent低基数、异常抑制和熔断 |
 | 7 | [`agent/runtime.py`](../../src/harnessix/agent/runtime.py) | `AgentRuntime`各Telemetry调用点 | 对照Turn、Model、Tool、Context、Retry和恢复主链 |
-| 8 | [`evals/task_pack_trial.py`](../../src/harnessix/evals/task_pack_trial.py) | Eval Observability注入 | 理解显式库调用方和No-op默认值 |
+| 8 | [`harnessix_evals/task_pack_trial.py`](../../packages/harnessix-evals/src/harnessix_evals/task_pack_trial.py) | Eval Observability注入 | 理解显式库调用方和No-op默认值 |
 | 9 | [`tests/agent/test_telemetry.py`](../../tests/agent/test_telemetry.py) | Agent遥测测试组 | 用真实内存Exporter核验安全和故障语义 |
 | 10 | [`tests/integration/test_otlp_export.py`](../../tests/integration/test_otlp_export.py) | `test_otlp_http_exports_trace_and_metrics` | 核验真实OTLP HTTP路径和关闭Flush |
 

@@ -2,11 +2,11 @@ from datetime import timedelta
 from decimal import getcontext, localcontext
 
 import pytest
+from harnessix_evals.costs import bind_price, estimate_attempt
+from harnessix_evals.pricing import PriceSnapshot
 from pydantic import ValidationError
 
 from harnessix.domain.usage import UsageObservation
-from harnessix.models.costs import bind_price, estimate_attempt
-from harnessix.models.pricing import PriceSnapshot
 from tests.models.pricing_helpers import NOW, attempt, context, price
 
 

@@ -1,8 +1,8 @@
 import pytest
+from harnessix_evals.costs import CostReport, bind_price, build_cost_report
 
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.models.costs import CostReport, bind_price, build_cost_report
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.models.attempt_helpers import CANARY, KEY_ENV, Adapter
 from tests.models.pricing_helpers import context, price

@@ -6,13 +6,11 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / "src" / "harnessix"
-# 评测是开发者工具，不进入用户的产品路径。
-EXCLUDED = {"evals"}
 LOG_METHODS = {"exception", "error", "warning", "critical"}
 
 
 def _product_modules() -> list[Path]:
-    return [path for path in ROOT.rglob("*.py") if path.relative_to(ROOT).parts[0] not in EXCLUDED]
+    return list(ROOT.rglob("*.py"))
 
 
 def test_product_code_does_not_log_or_print_tracebacks() -> None:

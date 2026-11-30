@@ -6,18 +6,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid5
 
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
-from harnessix.evals.contracts import CodingEvalEnvironment
-from harnessix.evals.suite_contracts import CodingEvalSuiteCasePlan, CodingEvalSuitePlan
-from harnessix.evals.suite_execution_contracts import CodingEvalSuiteRunConfig
-from harnessix.evals.task_pack import LoadedCodingEvalTaskPack, _verified_builtin_task_pack
-from harnessix.evals.task_pack_contracts import CodingEvalTaskPackCase
-from harnessix.models.pricing import (
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
+from harnessix_evals.contracts import CodingEvalEnvironment
+from harnessix_evals.pricing import (
     Amount,
     BillingContext,
     FlatInputPrice,
     PriceSnapshot,
 )
+from harnessix_evals.suite_contracts import CodingEvalSuiteCasePlan, CodingEvalSuitePlan
+from harnessix_evals.suite_execution_contracts import CodingEvalSuiteRunConfig
+from harnessix_evals.task_pack import LoadedCodingEvalTaskPack, _verified_builtin_task_pack
+from harnessix_evals.task_pack_contracts import CodingEvalTaskPackCase
 
 _RECORDED_MODEL = "harnessix-recorded-v1"
 _PRICE_VERSION = "task-pack-recorded-v1"

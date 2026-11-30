@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from harnessix.evals.campaign_execution_contracts import CodingEvalCampaignExecutionState
+from harnessix_evals.campaign_execution_contracts import CodingEvalCampaignExecutionState
 
 
 def test_campaign_execution_state_schema_is_frozen() -> None:

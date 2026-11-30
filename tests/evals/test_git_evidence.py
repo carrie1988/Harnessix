@@ -5,8 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-
-from harnessix.evals.git_evidence import collect_git_evidence
+from harnessix_evals.git_evidence import collect_git_evidence
 
 
 def git_executable() -> Path:

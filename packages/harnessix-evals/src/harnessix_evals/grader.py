@@ -24,7 +24,7 @@ from harnessix.agent.models import (
     Turn,
     TurnStatus,
 )
-from harnessix.evals.contracts import (
+from harnessix_evals.contracts import (
     CodingEvalEnvironment,
     CodingEvalReport,
     CodingEvalTask,

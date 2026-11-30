@@ -10,13 +10,13 @@ from pydantic import AwareDatetime, ConfigDict, Field, model_validator
 
 from harnessix.agent.models import TurnStatusV18
 from harnessix.domain.models import ContractModel
-from harnessix.evals.campaign_contracts import (
+from harnessix_evals.campaign_contracts import (
     CodingEvalCampaignReport,
     CodingEvalCampaignTrial,
     CostCompleteness,
 )
-from harnessix.evals.contracts import CodingEvalEnvironment, EvalRepository
-from harnessix.models.pricing import (
+from harnessix_evals.contracts import CodingEvalEnvironment, EvalRepository
+from harnessix_evals.pricing import (
     Amount,
     Currency,
     amount_units,

@@ -11,11 +11,11 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
-from harnessix.evals.task_pack_contracts import CodingEvalTaskPack
 from harnessix.product_config.action_contracts import (
     ProductProcessProfile,
     build_product_process_profile,
 )
+from harnessix_evals.task_pack_contracts import CodingEvalTaskPack
 
 _MAX_TASK_PACK_MANIFEST_BYTES = 1024 * 1024
 _TASK_PACKS = {

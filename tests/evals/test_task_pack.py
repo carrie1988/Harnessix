@@ -11,30 +11,30 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
-
-from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ContractModel
-from harnessix.evals import task_pack as task_pack_module
-from harnessix.evals.task_pack import (
+from harnessix_evals import task_pack as task_pack_module
+from harnessix_evals.task_pack import (
     LoadedCodingEvalTaskPack,
     build_task_pack_product_profile,
     builtin_coding_eval_task_pack,
     builtin_coding_eval_task_pack_ids,
     builtin_coding_eval_task_pack_versions,
 )
-from harnessix.evals.task_pack_contracts import (
+from harnessix_evals.task_pack_contracts import (
     CodingEvalReviewFinding,
     CodingEvalReviewOracle,
     CodingEvalTaskPack,
     CodingEvalTaskPackMaterialization,
     build_coding_eval_review_oracle,
 )
-from harnessix.evals.task_pack_materializer import (
+from harnessix_evals.task_pack_materializer import (
     _safe_archive_members,
     load_materialized_task_pack_case,
     materialize_task_pack_case,
 )
+from pydantic import ValidationError
+
+from harnessix.domain.errors import KernelError
+from harnessix.domain.models import ContractModel
 
 
 def _git() -> Path:
@@ -188,7 +188,7 @@ def test_loader_rejects_root_symlink_and_tampered_archive(
         task_pack_module._load_builtin_directory("linked")
     assert symlink.value.code == "eval_task_pack_invalid"
 
-    source = Path(__file__).parents[2] / "src/harnessix/evals/taskpacks/v1"
+    source = Path(__file__).parents[2] / "packages/harnessix-evals/src/harnessix_evals/taskpacks/v1"
     copied = catalog / "copied"
     shutil.copytree(source, copied)
     archive = copied / "archives/javascript-slug.tar"
@@ -462,12 +462,12 @@ def test_task_pack_public_schema_is_frozen(name: str, model: type[ContractModel]
 
 
 def test_task_pack_resources_are_packaged_as_regular_files() -> None:
-    root = resources.files("harnessix.evals").joinpath("taskpacks", "v1")
+    root = resources.files("harnessix_evals").joinpath("taskpacks", "v1")
     assert root.joinpath("manifest.json").is_file()
     assert root.joinpath("archives", "javascript-slug.tar").is_file()
     assert root.joinpath("archives", "python-mathbox.tar").is_file()
     for version in (1, 2):
-        engineering = resources.files("harnessix.evals").joinpath(
+        engineering = resources.files("harnessix_evals").joinpath(
             "taskpacks", f"engineering-v{version}"
         )
         assert engineering.joinpath("manifest.json").is_file()

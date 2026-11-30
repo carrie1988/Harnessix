@@ -6,9 +6,27 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import harnessix_evals.task_pack_execution as case_execution
 import pytest
+from harnessix_evals.grader import grade_coding_eval
+from harnessix_evals.pricing import amount_units, format_amount
+from harnessix_evals.report import (
+    eval_report_sha256,
+    read_eval_campaign_execution_state,
+    read_eval_campaign_plan,
+    read_eval_suite_case_report,
+    read_eval_suite_execution_state,
+    read_eval_suite_plan,
+    write_eval_campaign_execution_state,
+    write_eval_report,
+)
+from harnessix_evals.run_state import write_eval_run_state
+from harnessix_evals.suite_execution import run_coding_eval_suite
+from harnessix_evals.task_pack_execution import TaskPackCaseExecutor
+from harnessix_evals.task_pack_publication import open_task_pack_publication
+from harnessix_evals.task_pack_suite import build_task_pack_suite_config
+from harnessix_evals.task_pack_trial import TaskPackCodingEvalResult
 
-import harnessix.evals.task_pack_execution as case_execution
 from harnessix.agent.models import (
     ErrorContent,
     EventDraft,
@@ -26,24 +44,6 @@ from harnessix.agent.models import (
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
-from harnessix.evals.grader import grade_coding_eval
-from harnessix.evals.report import (
-    eval_report_sha256,
-    read_eval_campaign_execution_state,
-    read_eval_campaign_plan,
-    read_eval_suite_case_report,
-    read_eval_suite_execution_state,
-    read_eval_suite_plan,
-    write_eval_campaign_execution_state,
-    write_eval_report,
-)
-from harnessix.evals.run_state import write_eval_run_state
-from harnessix.evals.suite_execution import run_coding_eval_suite
-from harnessix.evals.task_pack_execution import TaskPackCaseExecutor
-from harnessix.evals.task_pack_publication import open_task_pack_publication
-from harnessix.evals.task_pack_suite import build_task_pack_suite_config
-from harnessix.evals.task_pack_trial import TaskPackCodingEvalResult
-from harnessix.models.pricing import amount_units, format_amount
 from tests.evals.test_campaign import campaign_environment, evidence
 from tests.evals.test_task_pack_execution import _case_and_campaign
 from tests.models.pricing_helpers import NOW, context, price
@@ -271,7 +271,7 @@ async def test_case_evidence_stop_is_durable_without_trial_replay(
     }
     writes, providers, controls = [], [], []
     original_write = case_execution.write_eval_campaign_execution_state
-    from harnessix.evals.task_pack_publication import TaskPackHistoryReadControl
+    from harnessix_evals.task_pack_publication import TaskPackHistoryReadControl
 
     original_begin = TaskPackHistoryReadControl.begin
 

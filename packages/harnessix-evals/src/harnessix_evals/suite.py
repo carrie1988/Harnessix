@@ -23,13 +23,14 @@ from harnessix.agent.models import (
 )
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ActionStatus
-from harnessix.evals.campaign import (
+from harnessix_evals.campaign import (
     CompletedCodingEvalTrial,
     build_coding_eval_campaign_report,
 )
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
-from harnessix.evals.contracts import CodingEvalTask
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
+from harnessix_evals.contracts import CodingEvalTask
+from harnessix_evals.pricing import content_digest
+from harnessix_evals.suite_contracts import (
     CodingEvalSuiteCasePlan,
     CodingEvalSuiteCaseReport,
     CodingEvalSuitePlan,
@@ -38,7 +39,6 @@ from harnessix.evals.suite_contracts import (
     CodingEvalTrialTestEvidence,
     summarize_suite_cases,
 )
-from harnessix.models.pricing import content_digest
 
 _AUTOMATED_APPROVAL_ACTORS = frozenset({"harnessix-eval-runner"})
 

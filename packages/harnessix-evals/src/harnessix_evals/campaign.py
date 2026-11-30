@@ -7,17 +7,17 @@ from uuid import UUID
 
 from harnessix.agent.models import TERMINAL_TURNS, Turn, TurnStatusV18
 from harnessix.domain.errors import FailureCategory, KernelError
-from harnessix.evals.campaign_contracts import (
+from harnessix.models.contracts import ResponseFailed
+from harnessix_evals.campaign_contracts import (
     CodingEvalCampaignPlan,
     CodingEvalCampaignReport,
     CodingEvalCampaignTrial,
     expected_classification,
     summarize_campaign_trials,
 )
-from harnessix.evals.contracts import CodingEvalReport, CodingEvalRunState
-from harnessix.evals.report import eval_report_sha256
-from harnessix.models.contracts import ResponseFailed
-from harnessix.models.costs import COST_REPORT_ADAPTER, CostReportRecord, build_cost_report
+from harnessix_evals.contracts import CodingEvalReport, CodingEvalRunState
+from harnessix_evals.costs import COST_REPORT_ADAPTER, CostReportRecord, build_cost_report
+from harnessix_evals.report import eval_report_sha256
 
 
 @dataclass(frozen=True, slots=True)

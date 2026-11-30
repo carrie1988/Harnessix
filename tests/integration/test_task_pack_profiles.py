@@ -8,6 +8,11 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from harnessix_evals.task_pack import (
+    build_task_pack_product_profile,
+    builtin_coding_eval_task_pack,
+)
+from harnessix_evals.task_pack_materializer import materialize_task_pack_case
 
 from harnessix.agent.models import (
     ToolResultContent,
@@ -17,11 +22,6 @@ from harnessix.agent.models import (
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
-from harnessix.evals.task_pack import (
-    build_task_pack_product_profile,
-    builtin_coding_eval_task_pack,
-)
-from harnessix.evals.task_pack_materializer import materialize_task_pack_case
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.processes.trusted_output import parse_trusted_process_output

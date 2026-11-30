@@ -11,9 +11,9 @@ from harnessix.agent.models import TurnStatusV18
 from harnessix.domain.errors import FailureCategory
 from harnessix.domain.models import ContractModel
 from harnessix.domain.usage import ModelIdentifier
-from harnessix.evals.contracts import CodingEvalEnvironment, EvalFailureCategory, EvalOutcome
 from harnessix.models.contracts import ResponseFailed
-from harnessix.models.pricing import (
+from harnessix_evals.contracts import CodingEvalEnvironment, EvalFailureCategory, EvalOutcome
+from harnessix_evals.pricing import (
     Amount,
     BillingContext,
     Currency,

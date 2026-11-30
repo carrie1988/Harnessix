@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from harnessix_evals.costs import COST_REPORT_ADAPTER, build_cost_report
+
 from harnessix.agent.models import TextContent, TurnStatus, Usage
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
@@ -27,7 +29,6 @@ from harnessix.models.contracts import (
     TextStarted,
     ToolCallCompleted,
 )
-from harnessix.models.costs import COST_REPORT_ADAPTER, build_cost_report
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools
 

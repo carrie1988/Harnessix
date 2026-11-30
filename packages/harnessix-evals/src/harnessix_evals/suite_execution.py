@@ -12,13 +12,14 @@ from pydantic import Field
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel, utc_now
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
-from harnessix.evals.execution_fs import (
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
+from harnessix_evals.execution_fs import (
     ensure_private_directory,
     exclusive_execution_lock,
     path_present,
 )
-from harnessix.evals.report import (
+from harnessix_evals.pricing import amount_units, content_digest, format_amount
+from harnessix_evals.report import (
     eval_suite_report_sha256,
     read_eval_suite_case_report,
     read_eval_suite_execution_state,
@@ -29,12 +30,12 @@ from harnessix.evals.report import (
     write_eval_suite_plan,
     write_eval_suite_report,
 )
-from harnessix.evals.suite import build_coding_eval_suite_report_from_cases
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.suite import build_coding_eval_suite_report_from_cases
+from harnessix_evals.suite_contracts import (
     CodingEvalSuiteCasePlan,
     CodingEvalSuiteCaseReport,
 )
-from harnessix.evals.suite_execution_contracts import (
+from harnessix_evals.suite_execution_contracts import (
     CodingEvalSuiteCaseRunResult,
     CodingEvalSuiteExecutionState,
     CodingEvalSuiteRunConfig,
@@ -42,7 +43,6 @@ from harnessix.evals.suite_execution_contracts import (
     SuiteRunReason,
     SuiteStopReason,
 )
-from harnessix.models.pricing import amount_units, content_digest, format_amount
 
 SuiteCaseExecutor = Callable[
     [CodingEvalSuiteCasePlan, CodingEvalCampaignPlan, Path, CancelToken],

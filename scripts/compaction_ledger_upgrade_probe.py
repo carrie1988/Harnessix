@@ -118,6 +118,8 @@ async def main(mode, root):
         print("当前wheel仅追加migration16-22；v13历史原字节保留且Replay一致")
         return
     assert mode == "append"
+    from harnessix_evals.costs import COST_REPORT_ADAPTER, build_cost_report
+
     from harnessix.context.compaction_ledger_contracts import (
         CompactionAttemptFinished,
         CompactionAttemptStarted,
@@ -131,7 +133,6 @@ async def main(mode, root):
         ModelUsageObserved,
         UsageObservation,
     )
-    from harnessix.models.costs import COST_REPORT_ADAPTER, build_cost_report
 
     prepared = await plan_compaction(
         source,

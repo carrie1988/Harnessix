@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from harnessix_evals.contracts import CodingEvalReport
 
 from harnessix.agent.models import (
     AgentFailure,
@@ -14,7 +15,6 @@ from harnessix.agent.models import (
     ToolResultContent,
 )
 from harnessix.domain.models import EffectClass
-from harnessix.evals.contracts import CodingEvalReport
 from tests.evals.test_grader import (
     CHANGED_PATH,
     completed_turn,

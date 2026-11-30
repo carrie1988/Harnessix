@@ -4,9 +4,9 @@ import json
 from uuid import UUID
 
 import pytest
+from harnessix_evals.task_pack import builtin_coding_eval_task_pack
 from pydantic import ValidationError
 
-from harnessix.evals.task_pack import builtin_coding_eval_task_pack
 from scripts.recorded_task_pack import RecordedSolution, RecordedSolutionProvider
 from scripts.run_engineering_offline_suite import (
     OfflineSuiteEvidenceManifest,

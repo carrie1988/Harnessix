@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, ConfigDict, Field, model_validator
 
 from harnessix.domain.models import ContractModel
-from harnessix.models.pricing import Amount, Currency
+from harnessix_evals.pricing import Amount, Currency
 
 CampaignExecutionStatus = Literal["ready", "running", "stopped", "completed"]
 CampaignStopReason = Literal["fee_limit_reached", "cost_unknown", "evidence_missing"]

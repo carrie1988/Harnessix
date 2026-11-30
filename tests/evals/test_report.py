@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from harnessix_evals.report import read_eval_report, write_eval_report
 
 from harnessix.domain.errors import KernelError
-from harnessix.evals.report import read_eval_report, write_eval_report
 from tests.evals.test_grader import grade
 
 

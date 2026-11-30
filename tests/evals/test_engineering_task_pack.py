@@ -10,14 +10,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-
-from harnessix.domain.errors import KernelError
-from harnessix.evals.suite_contracts import EVAL_TASK_KINDS
-from harnessix.evals.task_pack import builtin_coding_eval_task_pack
-from harnessix.evals.task_pack_materializer import (
+from harnessix_evals.suite_contracts import EVAL_TASK_KINDS
+from harnessix_evals.task_pack import builtin_coding_eval_task_pack
+from harnessix_evals.task_pack_materializer import (
     _verify_review_oracle,
     materialize_task_pack_case,
 )
+
+from harnessix.domain.errors import KernelError
 from scripts.recorded_task_pack import prepare_recorded_solution
 
 _PROJECT_ROOT = Path(__file__).parents[2]

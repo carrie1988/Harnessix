@@ -15,6 +15,13 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from harnessix_evals import task_pack_publication, task_pack_trial
+from harnessix_evals.task_pack_execution import _completed_trial
+from harnessix_evals.task_pack_publication import (
+    PROVIDER_SECRET,
+    TaskPackHistoryReadControl,
+    open_task_pack_publication,
+)
 
 from harnessix.agent.models import (
     Budget,
@@ -36,13 +43,6 @@ from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
-from harnessix.evals import task_pack_publication, task_pack_trial
-from harnessix.evals.task_pack_execution import _completed_trial
-from harnessix.evals.task_pack_publication import (
-    PROVIDER_SECRET,
-    TaskPackHistoryReadControl,
-    open_task_pack_publication,
-)
 from harnessix.product_config.session_key.codec import OwnedSessionKey
 from harnessix.product_config.state_owner.owner import product_state_owner
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
@@ -726,8 +726,8 @@ async def test_session_symlink_is_rejected_before_any_sqlite_reader(tmp_path, sc
 
 
 async def test_case_prefix_and_trial_forward_the_exact_scope(tmp_path, scope, monkeypatch):
-    from harnessix.evals import task_pack_execution
-    from harnessix.evals.task_pack_execution import TaskPackCaseExecutor
+    from harnessix_evals import task_pack_execution
+    from harnessix_evals.task_pack_execution import TaskPackCaseExecutor
 
     loaded, expected, campaign = _case_and_campaign()
     seen = []
@@ -1062,7 +1062,7 @@ async def test_original_controls_interrupt_real_history_before_provider(
 
 
 async def test_case_prefix_shares_one_deadline_and_original_cancel(tmp_path, scope, monkeypatch):
-    from harnessix.evals import task_pack_execution
+    from harnessix_evals import task_pack_execution
 
     loaded, expected, campaign = _case_and_campaign()
     root = tmp_path / "case"

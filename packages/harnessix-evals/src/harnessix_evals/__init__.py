@@ -3,28 +3,28 @@
 from importlib import import_module
 from typing import TYPE_CHECKING
 
-from harnessix.evals.campaign import (
+from harnessix_evals.campaign import (
     CompletedCodingEvalTrial,
     build_coding_eval_campaign_report,
 )
-from harnessix.evals.campaign_contracts import (
+from harnessix_evals.campaign_contracts import (
     CodingEvalCampaignPlan,
     CodingEvalCampaignReport,
     CodingEvalCampaignSummary,
     CodingEvalCampaignTrial,
 )
-from harnessix.evals.campaign_execution_contracts import (
+from harnessix_evals.campaign_execution_contracts import (
     CodingEvalCampaignExecutionState,
 )
-from harnessix.evals.compaction import grade_compaction_semantics
-from harnessix.evals.compaction_contracts import (
+from harnessix_evals.compaction import grade_compaction_semantics
+from harnessix_evals.compaction_contracts import (
     COMPACTION_SEMANTIC_CATEGORIES,
     CompactionSemanticCheck,
     CompactionSemanticEvalCase,
     CompactionSemanticEvalReport,
     CompactionSemanticExpectation,
 )
-from harnessix.evals.contracts import (
+from harnessix_evals.contracts import (
     CODING_EVAL_GRADER_VERSION,
     CODING_EVAL_SPEC_VERSION,
     CodingEvalEnvironment,
@@ -37,9 +37,9 @@ from harnessix.evals.contracts import (
     EvalGitEvidence,
     EvalTestObservation,
 )
-from harnessix.evals.git_evidence import collect_git_evidence
-from harnessix.evals.grader import grade_coding_eval
-from harnessix.evals.report import (
+from harnessix_evals.git_evidence import collect_git_evidence
+from harnessix_evals.grader import grade_coding_eval
+from harnessix_evals.report import (
     read_eval_campaign_execution_state,
     read_eval_campaign_plan,
     read_eval_campaign_report,
@@ -57,15 +57,15 @@ from harnessix.evals.report import (
     write_eval_suite_plan,
     write_eval_suite_report,
 )
-from harnessix.evals.run_state import read_eval_run_state, write_eval_run_state
-from harnessix.evals.suite import (
+from harnessix_evals.run_state import read_eval_run_state, write_eval_run_state
+from harnessix_evals.suite import (
     CompletedCodingEvalSuiteCase,
     build_coding_eval_suite_case_report,
     build_coding_eval_suite_report,
     build_coding_eval_suite_report_from_cases,
     build_transcript_evidence,
 )
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.suite_contracts import (
     EVAL_TASK_KINDS,
     CodingEvalRate,
     CodingEvalSuiteCasePlan,
@@ -76,20 +76,20 @@ from harnessix.evals.suite_contracts import (
     CodingEvalTranscriptEvidence,
     CodingEvalTrialTestEvidence,
 )
-from harnessix.evals.suite_execution_contracts import (
+from harnessix_evals.suite_execution_contracts import (
     CodingEvalSuiteCaseRunResult,
     CodingEvalSuiteExecutionState,
     CodingEvalSuiteRunConfig,
     CodingEvalSuiteRunReport,
 )
-from harnessix.evals.task_pack import (
+from harnessix_evals.task_pack import (
     LoadedCodingEvalTaskPack,
     build_task_pack_product_profile,
     builtin_coding_eval_task_pack,
     builtin_coding_eval_task_pack_ids,
     builtin_coding_eval_task_pack_versions,
 )
-from harnessix.evals.task_pack_contracts import (
+from harnessix_evals.task_pack_contracts import (
     CodingEvalReviewFinding,
     CodingEvalReviewOracle,
     CodingEvalTaskPack,
@@ -102,18 +102,18 @@ from harnessix.evals.task_pack_contracts import (
     build_coding_eval_task_pack,
     build_coding_eval_task_pack_profile,
 )
-from harnessix.evals.task_pack_materializer import (
+from harnessix_evals.task_pack_materializer import (
     MaterializedCodingEvalTaskPackCase,
     load_materialized_task_pack_case,
     materialize_task_pack_case,
 )
-from harnessix.evals.task_pack_suite import (
+from harnessix_evals.task_pack_suite import (
     build_task_pack_offline_suite_config,
     build_task_pack_suite_config,
 )
 
 if TYPE_CHECKING:
-    from harnessix.evals.suite_execution import run_coding_eval_suite
+    from harnessix_evals.suite_execution import run_coding_eval_suite
 
 
 __all__ = [
@@ -206,7 +206,7 @@ __all__ = [
 
 # 仅延迟实际执行依赖，其他合同/纯数据入口保持原导出；不提供Windows执行替身。
 _LAZY_EXECUTION_EXPORTS = {
-    "run_coding_eval_suite": "harnessix.evals.suite_execution",
+    "run_coding_eval_suite": "harnessix_evals.suite_execution",
 }
 
 

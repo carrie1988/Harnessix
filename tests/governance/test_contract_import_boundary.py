@@ -10,14 +10,16 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
+# 子进程不继承pytest的pythonpath；评测包不随产品安装，从源码目录导入。
+EVALS_SOURCE = ROOT / "packages" / "harnessix-evals" / "src"
 BLOCKER = """
 import importlib.abc
 import sys
 class RejectExecutionImports(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname in {
-            'harnessix.evals.suite_execution',
-            'harnessix.evals.task_pack_execution',
+            'harnessix_evals.suite_execution',
+            'harnessix_evals.task_pack_execution',
             'harnessix.patches.managed',
         }:
             raise AssertionError('contract_import_loaded_posix_execution: ' + fullname)
@@ -29,8 +31,9 @@ sys.meta_path.insert(0, RejectExecutionImports())
 @pytest.mark.parametrize("mode", ["contracts", "help", "check"])
 def test_contracts_and_generator_never_load_posix_execution(mode: str) -> None:
     body = (
-        "import harnessix.evals.campaign_contracts; import harnessix.evals.suite_contracts; "
-        "import harnessix.evals as evals; assert set(evals.__all__) <= set(dir(evals))"
+        f"sys.path.insert(0, {str(EVALS_SOURCE)!r}); "
+        "import harnessix_evals.campaign_contracts; import harnessix_evals.suite_contracts; "
+        "import harnessix_evals as evals; assert set(evals.__all__) <= set(dir(evals))"
         if mode == "contracts"
         else (
             "import runpy; sys.argv=['generate_specs', '--"
@@ -58,7 +61,7 @@ def test_contracts_and_generator_never_load_posix_execution(mode: str) -> None:
 def test_lazy_exports_keep_original_objects_and_unknown_names_fail() -> None:
     from importlib import import_module
 
-    import harnessix.evals as evals
+    import harnessix_evals as evals
 
     for name, module_name in evals._LAZY_EXECUTION_EXPORTS.items():
         original = getattr(import_module(module_name), name)

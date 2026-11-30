@@ -6,16 +6,16 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from pydantic import ValidationError
-
-from harnessix.domain.errors import KernelError
-from harnessix.evals.contracts import CodingEvalEnvironment
-from harnessix.evals.task_pack import LoadedCodingEvalTaskPack, builtin_coding_eval_task_pack
-from harnessix.evals.task_pack_suite import (
+from harnessix_evals.contracts import CodingEvalEnvironment
+from harnessix_evals.pricing import BillingContext, FlatInputPrice, PriceSnapshot
+from harnessix_evals.task_pack import LoadedCodingEvalTaskPack, builtin_coding_eval_task_pack
+from harnessix_evals.task_pack_suite import (
     build_task_pack_offline_suite_config,
     build_task_pack_suite_config,
 )
-from harnessix.models.pricing import BillingContext, FlatInputPrice, PriceSnapshot
+from pydantic import ValidationError
+
+from harnessix.domain.errors import KernelError
 
 _SUITE_ID = UUID("79f70817-6fa0-5b4a-bf95-684b74f9fcb5")
 _REVISION = "3bf7b7b05254da99a9b9c20618b3dab038836c31"

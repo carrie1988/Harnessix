@@ -6,6 +6,32 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+from harnessix_evals.campaign import CompletedCodingEvalTrial
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
+from harnessix_evals.contracts import CodingEvalRunState, CodingEvalTask, EvalRepository
+from harnessix_evals.costs import bind_price, build_cost_report
+from harnessix_evals.grader import grade_coding_eval
+from harnessix_evals.report import (
+    eval_report_sha256,
+    read_eval_suite_plan,
+    read_eval_suite_report,
+    write_eval_suite_plan,
+    write_eval_suite_report,
+)
+from harnessix_evals.suite import (
+    CompletedCodingEvalSuiteCase,
+    build_coding_eval_suite_report,
+    build_transcript_evidence,
+)
+from harnessix_evals.suite_contracts import (
+    EVAL_TASK_KINDS,
+    CodingEvalSuiteCasePlan,
+    CodingEvalSuitePlan,
+    CodingEvalSuiteReport,
+    CodingEvalTranscriptEvidence,
+    CodingEvalTrialTestEvidence,
+    summarize_suite_cases,
+)
 from pydantic import ValidationError
 
 from harnessix.agent.models import (
@@ -17,32 +43,6 @@ from harnessix.agent.models import (
 )
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord, ContractModel
-from harnessix.evals.campaign import CompletedCodingEvalTrial
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
-from harnessix.evals.contracts import CodingEvalRunState, CodingEvalTask, EvalRepository
-from harnessix.evals.grader import grade_coding_eval
-from harnessix.evals.report import (
-    eval_report_sha256,
-    read_eval_suite_plan,
-    read_eval_suite_report,
-    write_eval_suite_plan,
-    write_eval_suite_report,
-)
-from harnessix.evals.suite import (
-    CompletedCodingEvalSuiteCase,
-    build_coding_eval_suite_report,
-    build_transcript_evidence,
-)
-from harnessix.evals.suite_contracts import (
-    EVAL_TASK_KINDS,
-    CodingEvalSuiteCasePlan,
-    CodingEvalSuitePlan,
-    CodingEvalSuiteReport,
-    CodingEvalTranscriptEvidence,
-    CodingEvalTrialTestEvidence,
-    summarize_suite_cases,
-)
-from harnessix.models.costs import bind_price, build_cost_report
 from tests.evals.test_campaign import campaign_environment
 from tests.evals.test_grader import (
     BASELINE_REVISION,

@@ -1,4 +1,4 @@
-"""模型Provider适配：依据版本化价格快照核算模型尝试成本。"""
+"""依据版本化价格快照核算模型尝试成本。"""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from harnessix.agent.models import TERMINAL_TURNS, Turn, TurnStatus, TurnStatusV
 from harnessix.context.compaction_ledger_contracts import COMPACTION_OPEN
 from harnessix.domain.models import ContractModel
 from harnessix.domain.usage import ModelAttempt, ModelIdentifier, TokenCount, UsageObservation
-from harnessix.models.billing import resolve_billing_context
-from harnessix.models.pricing import (
+from harnessix_evals.billing import resolve_billing_context
+from harnessix_evals.pricing import (
     Amount,
     BillingContext,
     Currency,

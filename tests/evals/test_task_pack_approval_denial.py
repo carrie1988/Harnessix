@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from harnessix_evals.task_pack import builtin_coding_eval_task_pack
+from harnessix_evals.task_pack_trial import _approval_decision, _drive_turn
 
 from harnessix.agent.models import (
     ItemStatus,
@@ -20,8 +22,6 @@ from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
-from harnessix.evals.task_pack import builtin_coding_eval_task_pack
-from harnessix.evals.task_pack_trial import _approval_decision, _drive_turn
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _approval
 from tests.evals.test_grader import completed_turn, item

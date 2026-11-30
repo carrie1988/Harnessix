@@ -6,30 +6,30 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
-
-from harnessix.agent.models import TurnStatus, Usage
-from harnessix.domain.errors import AgentFailure, KernelError
-from harnessix.domain.models import ContractModel
-from harnessix.domain.usage import UsageObservation
-from harnessix.evals.campaign import (
+from harnessix_evals.campaign import (
     CompletedCodingEvalTrial,
     build_coding_eval_campaign_report,
 )
-from harnessix.evals.campaign_contracts import (
+from harnessix_evals.campaign_contracts import (
     CodingEvalCampaignPlan,
     CodingEvalCampaignReport,
 )
-from harnessix.evals.contracts import CodingEvalRunState, EvalTestObservation
-from harnessix.evals.grader import grade_coding_eval
-from harnessix.evals.report import (
+from harnessix_evals.contracts import CodingEvalRunState, EvalTestObservation
+from harnessix_evals.costs import bind_price, build_cost_report
+from harnessix_evals.grader import grade_coding_eval
+from harnessix_evals.report import (
     eval_report_sha256,
     read_eval_campaign_plan,
     read_eval_campaign_report,
     write_eval_campaign_plan,
     write_eval_campaign_report,
 )
-from harnessix.models.costs import bind_price, build_cost_report
+from pydantic import ValidationError
+
+from harnessix.agent.models import TurnStatus, Usage
+from harnessix.domain.errors import AgentFailure, KernelError
+from harnessix.domain.models import ContractModel
+from harnessix.domain.usage import UsageObservation
 from tests.evals.test_grader import (
     BASELINE_REVISION,
     completed_turn,

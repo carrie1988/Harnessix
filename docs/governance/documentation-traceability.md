@@ -110,7 +110,7 @@ flowchart LR
 | 测试与Eval | [Evals模块设计](../modules/evals.md)、[测试与Eval规范](../testing-and-evals.md)、[验证证据索引](../validation/README.md) | [里程碑测试历史](../testing-and-evals-milestone-history.md)、[0.9.2研究](../research/eval-suite-and-transcript-baseline.md)、[ADR 0082](../adr/0082-multi-repository-eval-suite-and-transcript-evidence.md)～[ADR 0088](../adr/0088-controlled-real-provider-suite-baseline.md)、[总体设计](../changes/m09-2-eval-suite-and-transcript-baseline.md)、[0.9.2c详细设计](../changes/m09-2c-recoverable-suite-runner.md)、[0.9.2d详细设计](../changes/m09-2d-multi-repository-offline-baseline.md)与[0.9.2e详细设计](../changes/m09-2e-controlled-real-provider-baseline.md) | 当前策略、模块事实、历史运行数字和离线/真实Provider证据已分层；0.9.2a～e均已关闭，离线20/20执行链与真实Provider 0/20严格质量证据分别冻结 |
 | 部署与运维 | [部署总入口](../deployment.md)、[安装](../operations/installation.md)、[配置](../operations/configuration.md)、[升级](../operations/upgrade-and-rollback.md)、[恢复](../operations/recovery.md)、[诊断](../operations/diagnostics.md)、[平台](../operations/platforms.md) | [部署里程碑历史](../deployment-milestone-history.md)、平台、许可和产品边界ADR | 当前操作与历史命令已分层；Doctor已实现，正式制品、支持包、自动升级/回退和RPO/RTO仍属产品缺口 |
 
-## 4. 26个生产源码包覆盖矩阵
+## 4. 25个生产源码包覆盖矩阵
 
 “当前相关资料”表示可用于迁移或已经完成的现行入口；尚未创建的“目标模块设计”保持代码文本，已创建路径使用链接。
 
@@ -122,7 +122,6 @@ flowchart LR
 | [context](../../src/harnessix/context/) | Context Source、预算、压缩 | [Context模块设计](../modules/context.md) | [context](../../tests/context/) | [docs/modules/context.md](../modules/context.md) | 完整；e3 `action_review`模型历史绑定现行事实已同步 |
 | [delivery](../../src/harnessix/delivery/) | 事务性交付与Git发布 | [Delivery模块设计](../modules/delivery.md)、[0.7](../m07-trusted-execution-and-delivery.md)、[0.9.1f设计](../changes/m09-1f-single-product-runtime-convergence.md) | [delivery](../../tests/delivery/)、[默认Patch纵向链](../../tests/delivery/test_trusted_action_patch.py)、[Push Schema](../../tests/trusted_actions/test_schemas.py) | [docs/modules/delivery.md](../modules/delivery.md) | 完整；f2b Git Push直接Trusted Action、响应丢失和硬崩溃只对账已由CI 35442924441验收 |
 | [domain](../../src/harnessix/domain/) | 跨模块共享枚举、基础错误与历史状态只读兼容 | [Domain模块设计](../modules/domain.md) | [产品收敛治理](../../tests/governance/test_product_runtime_convergence.py)、[历史Process兼容](../../tests/agent/test_legacy_process_compatibility.py) | [docs/modules/domain.md](../modules/domain.md) | 完整；不再包含旧Service、Registry或端口 |
-| [evals](../../src/harnessix/evals/) | Coding Eval合同、执行、内置Task Pack/固定Profile、正式Case Adapter、Provider中立Suite组合、可恢复Suite/Transcript证据与公开证据的发布前检查 | [Evals模块设计](../modules/evals.md)、[最终修改反馈详设](../changes/m09-r3-final-patch-feedback.md)、[测试与Eval](../testing-and-evals.md)、[0.9.2d设计](../changes/m09-2d-multi-repository-offline-baseline.md)、[0.9.2e设计](../changes/m09-2e-controlled-real-provider-baseline.md)、[ADR 0087](../adr/0087-deterministic-offline-eval-suite-composition.md)、[ADR 0088](../adr/0088-controlled-real-provider-suite-baseline.md) | [evals](../../tests/evals/)、[Task Pack](../../tests/evals/test_task_pack.py)、[Case Adapter](../../tests/evals/test_task_pack_execution.py)、[Container Adapter](../../tests/integration/test_task_pack_execution.py)、[Suite聚合](../../tests/evals/test_suite.py)、[Suite组合](../../tests/evals/test_task_pack_suite.py)、[离线证据](../../tests/evals/test_offline_suite_runner.py)、[公开证据检查](../../tests/evals/test_suite_evidence.py) | [docs/modules/evals.md](../modules/evals.md) | 完整；历史任务Campaign、Eval专用交付与真实Provider Suite已移除（ADR 0196） |
 | [execution](../../src/harnessix/execution/) | Execution Plan与持久计划 | [Execution Plan模块设计](../modules/execution.md) | [execution](../../tests/execution/) | [docs/modules/execution.md](../modules/execution.md) | 完整，DOC-1.3 Wave B |
 | `hooks` | 声明式Hook注册与执行 | [Hook模块设计](../modules/hooks.md)、[0.8](../m08-product-runtime-and-extensions.md)、[Skill/Hook研究](../research/skills-hooks-and-supply-chain.md) | `hooks` | [docs/modules/hooks.md](../modules/hooks.md) | 完整，DOC-1.4扩展 |
 | [mcp](../../src/harnessix/mcp/) | MCP目录、客户端、Server与统一Action | [MCP模块设计](../modules/mcp.md)、[0.8](../m08-product-runtime-and-extensions.md)、[MCP研究](../research/mcp-runtime-and-security.md) | [mcp](../../tests/mcp/)、[真实Container](../../tests/integration/test_container_sandbox.py) | [docs/modules/mcp.md](../modules/mcp.md) | 完整，DOC-1.4扩展协议 |
@@ -142,6 +141,14 @@ flowchart LR
 | [tools](../../src/harnessix/tools/) | POSIX/Windows只读、Git和受控工具运行 | [Coding Tool Runtime模块设计](../modules/tools.md) | [tools](../../tests/tools/)、[默认产品目录](../../tests/product_config/test_server_and_cli.py) | [docs/modules/tools.md](../modules/tools.md) | 完整；e3只读Tool与独立Trusted Patch边界已同步 |
 | [trusted_actions](../../src/harnessix/trusted_actions/) | 高风险Coding Action统一路由、原子注册、幂等规划、Agent Gateway、直接Git Push与产品恢复语义 | [Trusted Actions模块设计](../modules/trusted-actions.md)、[0.9.1e详细设计](../changes/m09-1e-default-trusted-action-composition.md)、[0.9.1f设计](../changes/m09-1f-single-product-runtime-convergence.md) | [trusted_actions](../../tests/trusted_actions/)、[Agent Gateway](../../tests/trusted_actions/test_agent_gateway.py)、[产品恢复](../../tests/product_config/test_action_runtime.py)、`Git Push` | [docs/modules/trusted-actions.md](../modules/trusted-actions.md) | 完整；e1～e5与f2b直接Git Push均已关闭，恢复证据已同步 |
 | [workspace](../../src/harnessix/workspace/) | 路径、Snapshot和租约 | [Workspace模块设计](../modules/workspace.md)、[0.7](../m07-trusted-execution-and-delivery.md) | [workspace](../../tests/workspace/)、[delivery](../../tests/delivery/) | [docs/modules/workspace.md](../modules/workspace.md) | 完整；e3 Action/Delivery同身份、逐成员提交与恢复现行事实已同步 |
+
+### 4.1 产品wheel之外的源码包
+
+`packages`下的包不随产品wheel发布，不计入上面的生产源码包；它们依赖产品包，产品包不导入它们。
+
+| 源码包 | 核心职责 | 当前相关资料 | 主要测试入口 | 目标模块设计 | 当前结论 |
+|---|---|---|---|---|---|
+| [harnessix_evals](../../packages/harnessix-evals/src/harnessix_evals/) | Coding Eval合同、执行、成本核算、内置Task Pack/固定Profile、正式Case Adapter、Provider中立Suite组合、可恢复Suite/Transcript证据与公开证据的发布前检查 | [Evals模块设计](../modules/evals.md)、[最终修改反馈详设](../changes/m09-r3-final-patch-feedback.md)、[测试与Eval](../testing-and-evals.md)、[0.9.2d设计](../changes/m09-2d-multi-repository-offline-baseline.md)、[0.9.2e设计](../changes/m09-2e-controlled-real-provider-baseline.md)、[ADR 0087](../adr/0087-deterministic-offline-eval-suite-composition.md)、[ADR 0088](../adr/0088-controlled-real-provider-suite-baseline.md) | [evals](../../tests/evals/)、[Task Pack](../../tests/evals/test_task_pack.py)、[Case Adapter](../../tests/evals/test_task_pack_execution.py)、[Container Adapter](../../tests/integration/test_task_pack_execution.py)、[Suite聚合](../../tests/evals/test_suite.py)、[Suite组合](../../tests/evals/test_task_pack_suite.py)、[离线证据](../../tests/evals/test_offline_suite_runner.py)、[公开证据检查](../../tests/evals/test_suite_evidence.py) | [docs/modules/evals.md](../modules/evals.md) | 完整；历史任务Campaign、Eval专用交付与真实Provider Suite已移除，保留部分已移出产品wheel（ADR 0196） |
 
 ## 5. 根级生产模块归属
 
@@ -169,7 +176,7 @@ flowchart LR
 7. 相对链接与文档结构检查通过；
 8. 未实现能力和已知限制明确，不把路线图目标写成当前事实。
 
-当前已完成26/26个独立包级现行模块设计；已删除Action Plane的包级和子系统设计均标记为历史/退役资料。
+当前已完成25/25个生产包的现行模块设计，评测包`harnessix_evals`另有现行模块设计；已删除Action Plane的包级和子系统设计均标记为历史/退役资料。
 DOC-1.3与DOC-1.4的当前包级迁移已经完成。整改阶段和责任分组见
 [文档整改待办](documentation-remediation-backlog.md)。
 

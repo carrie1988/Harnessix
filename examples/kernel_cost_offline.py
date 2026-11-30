@@ -1,4 +1,7 @@
-"""实际 SDK/Kernel 的离线成本验收；费率与计费上下文均为虚构夹具，不是真实账单。"""
+"""实际 SDK/Kernel 的离线成本验收；费率与计费上下文均为虚构夹具，不是真实账单。
+
+成本核算位于不随产品wheel发布的harnessix_evals：运行前把packages/harnessix-evals/src加入PYTHONPATH。
+"""
 
 from __future__ import annotations
 
@@ -9,14 +12,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+from harnessix_evals.costs import CostReport, bind_price, build_cost_report
+from harnessix_evals.pricing import BillingContext, PriceSnapshot
 
 from examples.kernel_openai_offline import handle
 from harnessix.agent.reducer import replay
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.models.config import OpenAIChatConfig
-from harnessix.models.costs import CostReport, bind_price, build_cost_report
 from harnessix.models.openai_chat import OpenAIChatProvider
-from harnessix.models.pricing import BillingContext, PriceSnapshot
 from harnessix.session.sqlite import SQLiteSessionStore
 
 
