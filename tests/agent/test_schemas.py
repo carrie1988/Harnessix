@@ -484,6 +484,17 @@ def test_historical_schemas_are_frozen() -> None:
             "thread-fork-v1.schema.json": (
                 "9e7f154ce8b45369ef4f3ab9900151c0355345ffafab44e85d68b59430e0466c"
             ),
+            # 以下三项原先只在已删除的tests/protocol/test_v1_frozen_schemas.py里冻结；
+            # 历史事件Schema由后续批次处理，在那之前保持字节不变。
+            "agent-event-v20.schema.json": (
+                "b9b7ab20184832c017f25bd91a67bd90b5f30cbe7f37dd6b91a5891a20cb992c"
+            ),
+            "agent-thread-v20.schema.json": (
+                "23f7de0415044e6eae78d1b264df4551278d65a30d2298a52b62f1c425d3dbe7"
+            ),
+            "provider-event-v3.schema.json": (
+                "af529e302e99bd793737262054235fd5f3c9352fbdbef2f9d138220361bfd0d5"
+            ),
         }
     )
     for name, digest in expected.items():

@@ -629,7 +629,6 @@
       "TurnSteerParams",
       "TurnView",
       "decode_client_frame",
-      "decode_known_notification",
       "project_event",
       "project_replay",
       "project_thread",

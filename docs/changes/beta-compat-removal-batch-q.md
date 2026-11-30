@@ -8,6 +8,7 @@ owners:
 modules:
   - product_config
   - product_ui
+  - protocol
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0146-thinking-intensity-tiers.md
@@ -39,6 +40,8 @@ supersedes: []
 | P2b | `default_thinking.with_default_thinking_effort`：没有强度的配置运行时补预设协议与`medium` | 只为0.10.0b23之前向导写下的配置；它还把`--thinking-protocol none`的配置改成发送思考参数 |
 | P3 | `native_shells.fixed_shell`接受的0.10.0b13及更早PowerShell参数（`_LEGACY_POWERSHELL_ARGUMENTS`） | 只为b1–b13写下的显式Action配置与零配置快照 |
 | P4 | `action_composition.build_workspace_patch_composition` | 原样转调`build_product_action_composition`的测试别名，产品不调用 |
+| C1 | `protocol/compatibility.py`（`decode_known_notification`与9个旧通知方法名）及包级导出 | 服务端从不推送通知；SDK与界面不调用，只有它自己的测试 |
+| C3/C3b | 6份生成器已不输出的协议1.0 Schema与单独的字节冻结测试`tests/protocol/test_v1_frozen_schemas.py` | 服务端只接受协议2.0；仍在生成的8份v1由生成器检查与`tests/protocol/test_schemas.py`逐字比对 |
 
 ## 3. 设计目标与非目标
 
@@ -59,6 +62,12 @@ supersedes: []
 - 包根`harnessix.product_config`不再导出`ProductConfigV1`、`ConfigMigrationReceipt`。
 - 领域契约：`ConfigAuditEvent`的`migrated`取值与`migration_receipt_sha256`字段保留（进入事件`digest`，删除会让现有
   `product-config.db`审计链校验失败）；当前版本只写`loaded`、`activated`，字段恒为None。
+
+删除的`spec/`文件（都不随Wheel发布，运行时不读取）：
+
+- P1：`product-config-v1.schema.json`、`config-migration-receipt-v1.schema.json`；
+- C3：`agent-protocol-event-v1`、`agent-protocol-initialize-params-v1`、`agent-protocol-initialize-result-v1`、
+  `agent-protocol-item-v1`、`agent-protocol-next-result-v1`、`agent-protocol-replay-result-v1`（`.schema.json`）。
 
 ## 6. 流程与数据流
 
@@ -108,6 +117,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 
 | 条目 | 源码 | 测试 |
 |---|---|---|
+| C1/C3 | [`protocol/__init__.py`](../../src/harnessix/protocol/__init__.py)、[`generate_specs.py`](../../scripts/generate_specs.py) | [`tests/protocol/test_schemas.py`](../../tests/protocol/test_schemas.py)、[`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
 | P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |
 | P4 | [`action_composition.py`](../../src/harnessix/product_config/action_composition.py) | [`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
 | P2a/P2b | [`runtime.py`](../../src/harnessix/product_config/runtime.py)、[`reasoning_models.py`](../../src/harnessix/product_config/reasoning_models.py) | [`test_literal_thinking_config.py`](../../tests/product_config/test_literal_thinking_config.py)、[`test_reasoning_transport_limits.py`](../../tests/product_config/test_reasoning_transport_limits.py)、[`test_thinking_config.py`](../../tests/product_config/test_thinking_config.py) |
