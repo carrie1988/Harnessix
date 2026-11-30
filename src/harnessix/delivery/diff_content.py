@@ -129,12 +129,15 @@ def build_diff_content(
         DiffContentLimitError: 正文超过`max_utf8_bytes`。
     """
 
+    # 第1步：参数。
     _validate_diff_arguments(
         max_utf8_bytes, missing_newline_markers, hide_key_files, read_blob, checkpoint
     )
     checkpoint()
+    # 第2步：重命名配对；参与配对的路径不再单独成段。
     rename_pairs = _find_rename_pairs(mutations, checkpoint)
     renamed_paths = {item.path for pair in rename_pairs for item in pair}
+    # 第3步：逐段写正文，累计字节数超过上限时整体拒绝。
     output = _DiffTextBuffer(max_utf8_bytes)
     for directory in new_directories:
         output.append(f"new directory {directory}\n")
@@ -156,6 +159,7 @@ def build_diff_content(
                 hide_key_files and is_key_or_certificate_file(mutation.path),
             )
         )
+    # 第4步：条目排序，计算正文的字节数与摘要。
     entries.sort(key=lambda item: (item.original_path or item.path, item.path))
     checkpoint()
     text = output.stream.getvalue()

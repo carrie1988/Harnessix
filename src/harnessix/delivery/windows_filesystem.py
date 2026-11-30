@@ -475,6 +475,7 @@ def _replace_member(
 
     path = parent / temporary
     handle = operations.create_temporary(path)
+    # 改名请求是否已经发出；发出之后临时文件可能已成为成员文件，失败时不能再删除它。
     rename_requested = False
     try:
         native._assert_under_root(native._final_path(handle))
@@ -564,10 +565,11 @@ def apply_windows_mutation(
             `delivery_storage_unavailable`其他`OSError`或`ValueError`；其余见`_parent`。
     """
 
+    # 第1步：Windows不模拟POSIX可执行位。
     if any(version.mode == 0o755 for version in (mutation.before, mutation.after)):
         raise KernelError("delivery_metadata_unsupported", "Windows事务不模拟POSIX可执行模式")
     try:
-        # 只有新建文件的成员补建父目录；修改与删除的目标必然已有父目录。
+        # 第2步：固定父目录链；只有新建文件的成员补建父目录，修改与删除的目标必然已有父目录。
         creates_file = mutation.before.presence == "absent"
         with _parent(root, mutation.path, source, create_missing=creates_file) as (
             native,
@@ -576,6 +578,8 @@ def apply_windows_mutation(
             parent,
             name,
         ):
+            # 第3步：打开成员文件并确认它仍是前像；句柄只共享读（替换时另共享删除），
+            # 持有期间别的进程不能以写方式打开它。
             handle = operations.open_existing(
                 parent / name,
                 delete=mutation.after.presence == "absent",
@@ -586,6 +590,7 @@ def apply_windows_mutation(
                     native._assert_under_root(native._final_path(handle))
                 if _version(native, operations, handle) != mutation.before:
                     raise KernelError("delivery_source_changed", "Windows事务成员提交前已经漂移")
+                # 第4步：删除或替换。
                 if mutation.after.presence == "absent":
                     if handle is None:
                         raise KernelError("delivery_source_changed", "Windows事务删除来源已缺失")

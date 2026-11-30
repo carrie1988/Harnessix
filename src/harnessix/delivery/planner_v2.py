@@ -47,6 +47,15 @@ def prepare_workspace_transaction_v2(
     路径检查与前后像计算同`prepare_workspace_transaction`。区别在快照：只列目标文件，各级父目录的
     观察编码为父目录历史并经`write_blob`存入CAS。除这些历史Blob之外不写任何东西，工作区只读。
 
+    流程：
+    1. 校验参数：时间带时区、`request_id`为1～128个字符、目标非空。
+    2. 规范化路径并拒绝根、重复、保护路径与同批冲突。
+    3. 捕获目标快照，父目录历史写入CAS（`capture_workspace_snapshot_v2`）。
+    4. 逐个目标读出前像、算出后像（`_prepare_mutations`），第一个失败即停止。
+    5. 再核对一次快照未变。
+    6. 组装Plan v2或v4并计算指纹。
+    任何一步失败都不保存事务、不写工作区；第3步已写入CAS的历史Blob保留，没有记录引用它们。
+
     Args:
         root: Workspace根目录。
         desired: 目标状态，键是相对根的路径；内容为None表示删除该文件。
@@ -66,15 +75,18 @@ def prepare_workspace_transaction_v2(
         KernelError: 同`prepare_workspace_transaction`；另有`workspace_closure_corrupt`，
             父目录历史写入后回读不一致。
     """
+    # 第1步：参数。
     checkpoint()
     selected = platform or _native_platform()
     checked_now = now or datetime.now(UTC)
     if checked_now.tzinfo is None or not 1 <= len(request_id) <= 128 or not desired:
         raise KernelError("delivery_plan_invalid", "Workspace事务规划参数无效")
+    # 第2步：路径。
     normalized = _normalized_targets(desired, selected)
     # 大小写不敏感的文件系统上同一文件的不同写法（ADR 0068第2版）、同批既是文件又是父目录的路径
     # （ADR 0137），都在规划前整批拒绝。
     reject_path_conflicts(root, normalized, selected)
+    # 第3步：快照与父目录历史。
     checkpoint()
     snapshot = capture_workspace_snapshot_v2(
         root,
@@ -90,13 +102,15 @@ def prepare_workspace_transaction_v2(
         for item in snapshot.resources
         if item.location == "workspace"
     }
+    # 第4步：前像与后像。
     mutations, blobs = _prepare_mutations(
         Path(root), normalized, observations, selected, checkpoint=checkpoint
     )
+    # 第5步：规划结束前快照必须仍然成立。
     verify_workspace_snapshot_v2(
         snapshot, root, checkpoint=checkpoint, read_blob=read_blob, patch_targets=True
     )
-    # 涉及0644/0755以外的权限时才用保留权限代际v4（ADR 0068第2版），否则仍是v2。
+    # 第6步：涉及0644/0755以外的权限时才用保留权限代际v4（ADR 0068第2版），否则仍是v2。
     plan_type: type[WorkspaceTransactionPlanV2] = (
         WorkspaceTransactionPlanV4
         if type(mutations[0]) is WorkspaceMutationV2
