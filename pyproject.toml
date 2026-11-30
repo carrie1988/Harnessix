@@ -53,7 +53,7 @@ dependencies = [
     "textual>=8.2,<9",
 ]
 
-# 可选依赖（Extra），用 `harnessix[名字]` 的写法安装。
+# 可选依赖（Extra），用 `harnessix[名字]` 的写法安装。当前只有 `observability` 一个 Extra。
 [project.optional-dependencies]
 # `harnessix.observability.opentelemetry` 经 OTLP/HTTP 导出 Trace 与 Metric 时需要的依赖；
 # 没有安装时 `build_observability` 在给出导出地址的情况下抛出 `RuntimeError`。Docker 镜像安装了这个 Extra；
@@ -62,17 +62,6 @@ observability = [
     "opentelemetry-api>=1.30,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
     "opentelemetry-sdk>=1.30,<2",
-]
-# 下面三个 Extra 的内容与基础依赖中的同名包和版本范围完全相同：基础依赖已经包含这些包，
-# 用 `harnessix[openai]`、`harnessix[anthropic]`、`harnessix[tui]` 安装时不会多装任何包。
-openai = [
-    "openai>=2.54,<3",
-]
-anthropic = [
-    "anthropic>=1.3,<2",
-]
-tui = [
-    "textual>=8.2,<9",
 ]
 
 # 只在开发与 CI 中使用、不写入 Wheel 依赖的工具；`uv sync --dev` 安装（`make install` 与 CI 都带 `--dev`）。

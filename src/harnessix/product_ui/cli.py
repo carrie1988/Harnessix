@@ -328,7 +328,8 @@ def _product_app_type() -> type[ProductApp]:
         if error.name == "textual" or (error.name or "").startswith("textual."):
             raise ProductUIError(
                 "tui_dependency_missing",
-                "缺少终端依赖，请安装 harnessix[tui]",
+                "缺少终端依赖 Textual，请重新安装 harnessix"
+                "（例如 uv tool install --reinstall harnessix）",
             ) from None
         raise
     return ProductApp

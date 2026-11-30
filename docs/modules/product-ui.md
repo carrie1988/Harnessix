@@ -49,6 +49,9 @@ supersedes: []
 - `product_config.codec.load_product_config`只返回v2快照（v1迁移已删除，见[产品配置模块设计](product-config.md)），
   [`cost_estimate`](../../src/harnessix/product_ui/cost_estimate.py)、[`startup_failure`](../../src/harnessix/product_ui/startup_failure.py)
   与[`cli.py`](../../src/harnessix/product_ui/cli.py)去掉了针对未包装v1结果的类型分支，行为不变；顶层`harnessix config`的帮助改为“诊断产品配置”。
+- 安装包删去与基础依赖完全相同的`openai`、`anthropic`、`tui`三个Extra（Beta删除兼容配置）：
+  [`preflight_text`](../../src/harnessix/product_ui/preflight_text.py)的`install_provider_extra`、`install_tui_extra`说明与
+  `cli.py`的`tui_dependency_missing`消息改为“重新安装harnessix”，修复标识与错误码不变。
 
 ## 当前增量：批准已过期时说明原因（ADR 0142第2版）
 

@@ -23,6 +23,7 @@
 
 - 模型配置按配置文件里写的生效，运行时不再替旧版本向导写下的配置补默认值：没有思考强度的配置不再自动按“中档”（`medium`）发送；没有思考协议的配置（包括 `harnessix code configure --thinking-protocol none` 写出的）不发送任何思考参数，此前会被改成打开思考并按中档发送；百炼 qwen3.8 系列上旧向导写下的等待时间（空闲读取 30 秒、单次请求 120 秒）不再自动放宽到 180 秒、900 秒，你自己写 30 秒、120 秒时也按写的生效。用当前版本向导生成的配置不受影响。**如果你的配置是 0.10.0b22 及更早版本的向导写的，请重新运行 `harnessix code configure`**。三个平台相同
 - Windows 上，0.10.0b13 及更早版本写下的 PowerShell 参数（没有 `ProgramFiles(x86)` 那一段前缀）不再被接受：手写的 Action 配置文件里还是旧参数时报“Action 配置无效”，请去掉 `--action-config` 改用零配置，或按配置说明第 4.8 节更新参数
+- 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
 - `harnessix config migrate` 已删除，`harnessix config` 只剩 `diagnose`。旧格式（v1）的配置文件现在和其他无效配置一样报“配置无效”（`product_config_invalid`），重新运行 `harnessix code configure` 生成新配置即可。发布过的版本都只写新格式（v2）的配置，正常使用不会遇到 v1。三个平台相同
 
 ### 代码结构整理

@@ -55,6 +55,7 @@ supersedes: []
 | R1 | 8个`scripts/*_upgrade_probe.py`（旧Wheel建库再升级的探针） | 已失效（断言迁移数为22，实际32）；CI、Makefile与测试都不引用 |
 | R3 | `scripts/installed_product_upgrade_acceptance.py`（0.1.0→候选的不同版本升级验收）、它的两项治理测试与手动工作流里的升级步骤和上传 | 验证的正是“新版本读取旧版本数据”；工作流只能手动触发，不是发布门禁 |
 | P6 | `scripts/archive_legacy_action_state.py`与`tests/governance/test_legacy_action_archive.py`；`docs/operations/legacy-action-archive.md`改为历史说明（保留路径） | Action Plane在0.10.0b1之前已删除，没有Beta用户持有其数据库 |
+| K7/C6 | `pyproject.toml`的`openai`、`anthropic`、`tui`三个Extra，`uv.lock`里对应条目，文档与Harbor脚本里的`--extra tui/openai` | 内容与基础依赖完全相同，只为兼容旧安装命令保留 |
 
 ## 3. 设计目标与非目标
 
@@ -98,6 +99,9 @@ supersedes: []
 ## 8. 持久化与数据流程
 
 不改任何持久格式：配置v2、配置审计事件、配置快照、Session迁移与各Store存储版本都不变。
+K7/C6改变发行元数据：`uv.lock`只删去三个Extra的条目（`uv lock --offline`，解析出的79个包不变）；
+`governance/sbom.cyclonedx.json`、`governance/license-scan-v2.json`与`governance/license-evidence-v2/index.json`
+只变了`pyproject.toml`与`uv.lock`的摘要字段。
 U3不改Owner回执格式：回执v2的`raw_stdout`/`raw_stderr`由Owner照常写入并进入MAC，删除的只是读取它们的Git交付基准；
 它们与`SupervisedProcess._terminal_owner_receipt`现在只有测试使用，是否收窄回执格式留给Process输出相关批次决定。
 

@@ -20,8 +20,6 @@ def stage(directory: Path) -> str:
             "export",
             "--frozen",
             "--no-dev",
-            "--extra",
-            "openai",
             "--no-emit-project",
             "--format",
             "requirements-txt",
