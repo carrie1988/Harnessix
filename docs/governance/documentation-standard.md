@@ -1,8 +1,8 @@
 ---
 doc_type: documentation-standard
 status: current
-version: 7
-code_revision: ffdc6415dbc4d648b730556e06ad3ebc4d5bcedd
+version: 8
+code_revision: b071356d5f014679a9b3bdf6ef0671bb4e2560db
 owners:
   - core
 modules:
@@ -12,6 +12,7 @@ related_adrs:
   - docs/adr/0191-point-in-time-documents-may-reference-removed-code-paths.md
 related_tests:
   - tests/governance/test_documentation_policy.py
+  - tests/governance/test_code_comments.py
 supersedes: []
 ---
 
@@ -305,6 +306,7 @@ flowchart LR
 - [ ] 失败恢复、安全和兼容测试通过；
 - [ ] 路线图和README只声明已验证能力；
 - [ ] 文档不包含凭据、本机绝对路径或临时讨论过程；
+- [ ] 新增或修改的函数、类、字段、常量、模块级变量和配置文件按第15节写了完整注释，`scripts/code_comment_check.py`通过；
 - [ ] 变更设计、ADR和验证证据的状态正确。
 
 ## 13. 命名、版本与目录
@@ -329,3 +331,40 @@ DOC-1.0之前的133份文档作为存量基线保留，不因缺少新元数据�
 不得通过机械增加空章节、无意义图或重复源码来提高合规数字。迁移完成度以他人能否据文档定位、实现、测试和维护为准。
 
 DOC-1.5结束时，仓库内189份Markdown均已完成标准YAML元数据和生命周期迁移；该数字包含DOC-1期间新增的现行模块设计、运维资料、历史索引以及ADR/研究索引，不改写DOC-1.0的133份起始基线。加入ADR 0077和DOC-1.6详细设计后，DOC-1.6关闭时的191份Markdown全部执行严格门禁；后续新增或修改文档直接适用本规范，不再使用“存量暂不阻断”豁免。
+
+## 15. 源码注释规范
+
+源码是维护者最常读的文档。函数、类、字段、常量、模块级变量与配置文件都必须有清晰、完整、具体的注释，
+读者不看调用方、不读测试也能理解它做什么、为什么这样做以及失败时会发生什么。注释使用简体中文，节标题、
+代码标识符、错误码和配置键原样书写。
+
+### 15.1 必须写的内容
+
+| 对象 | 写法 | 必须说明 |
+|---|---|---|
+| 函数与方法 | 文档字符串，Google 风格 | 首句说明做什么；两步及以上的处理按顺序列出步骤和每一步失败的去向；`Args:` 逐个说明参数的含义、单位、取值范围和 `None` 的含义；有返回值时 `Returns:`（生成器为 `Yields:`）按情况说明返回什么；`Raises:` 说明会抛出的异常、条件与错误码 |
+| 普通类（含 dataclass、`NamedTuple`、`Protocol`、异常类） | 文档字符串 | 它是什么、职责、由谁创建和使用、并发约束；每个字段在 `Attributes:` 节中说明，或在字段上方写 `#` 注释 |
+| 合同类（pydantic 模型与 Enum） | 类上方的 `#` 注释块，字段与成员上方或行尾的 `#` 注释 | 它表示什么、在哪里持久化或传输、谁读谁写；每个字段的含义、单位、取值、默认值与 `None` 的含义；每个枚举成员代表的状态 |
+| 常量与模块级变量 | 上方或行尾的 `#` 注释 | 含义、单位、取值理由（只写能确认的理由） |
+| 函数体内的关键步骤 | 阶段开头的 `#` 注释 | 流程、算法、状态迁移、锁与取消、安全检查的每个阶段做什么、为什么 |
+| 配置文件（TOML、YAML、Makefile、Dockerfile、`.env`） | `#` 注释 | 文件用途；每个段落、作业、目标的作用；不能一眼看懂的键、步骤和命令的作用与取值理由 |
+
+合同类不写类文档字符串：pydantic 会把它写进 JSON Schema 的 `description`，从而改变冻结的 `spec/`
+和发给模型的工具 Schema。同理，不得为补注释而修改 `Field(description=...)`。
+
+### 15.2 不能直接加注释的文件
+
+- `src/harnessix/session/migrations/*.sql`：Session Store 把每个迁移文件的校验和写入用户数据库并在打开时比对，
+  修改文件内容（包括只加注释）会让已有数据库无法打开。迁移的说明写在[Session模块设计](../modules/session.md)中。
+- 产品读写的 JSON 配置文件不支持注释，格式也不因注释而改变。字段说明写在对应合同类的 `#` 注释和
+  [配置说明](../operations/configuration.md)中。
+- `governance/*.json` 由脚本生成，含义写在对应 ADR 与本目录的文档中。
+
+### 15.3 门禁
+
+[`scripts/code_comment_check.py`](../../scripts/code_comment_check.py)按 15.1 前四行的规则检查
+`src/harnessix`、`packages/harnessix-evals/src/harnessix_evals` 与 `packages/evalkit/src`，
+[`tests/governance/test_code_comments.py`](../../tests/governance/test_code_comments.py)要求问题数为 0。
+门禁只能确认注释存在、参数与字段逐个出现；内容是否准确、具体，由评审按 15.1 判断。检查器不能确认的
+内容（函数体内的阶段注释、配置文件注释）同样适用本节，在评审清单中检查。
+
