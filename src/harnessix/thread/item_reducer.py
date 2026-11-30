@@ -1,4 +1,11 @@
-"""校验Item开始与完成事件并生成不可变Turn投影；不持久化事件或执行Tool。"""
+"""Item事件的归约规则：ItemStarted与ItemFinished。
+
+`_start_item`按Item类型核对它与Turn阶段、未结算调用、审批及效果证据的绑定；`_finish_item`核对终态
+迁移与内容的可变范围（文本可变，审批只能补上决定，其余不可变）。不满足规则时以
+`KernelError("invalid_event")`拒绝。只由`reducer.apply_event`调用。
+
+不负责：持久化事件、执行工具或作出审批。
+"""
 
 from __future__ import annotations
 
@@ -58,7 +65,11 @@ from harnessix.thread.trusted_action_reducer import validate_trusted_action_effe
 def _append_step_item_before_pending_steering(
     thread: Thread, turn: Turn, item: Item
 ) -> tuple[Item, ...]:
-    """模型输出按语义位于当前步骤内收到的Steering之前。"""
+    """把模型输出Item插到本步骤内新到的Steering输入之前，返回新的Item序列。
+
+    本步骤模型历史冻结之后才到的用户消息模型还没看到；输出放在第一条这样的消息之前，Item顺序才与
+    模型实际所见一致。本步骤没有唯一的模型历史检查时直接追加在末尾。
+    """
 
     inspections = [
         inspection
@@ -370,6 +381,12 @@ def _start_item(thread: Thread, turn: Turn, event: AgentEvent, payload: ItemStar
 
 
 def _finish_item(turn: Turn, event: AgentEvent, payload: ItemFinished) -> Turn:
+    """校验Item完成事件，并把该Item替换为终态投影。
+
+    审批Item以COMPLETED结束时必须处于WAITING_APPROVAL，写入指纹匹配、时间等于事件时间且未超过Turn
+    时限的决定（旧Process审批不检查时限）；以失败或取消结束时不能带决定。目录拒绝及其结果只能无错误
+    地完成。
+    """
     original = next((i for i in turn.items if i.item_id == payload.item_id), None)
     require(original is not None, "Item 必须先开始")
     assert original is not None

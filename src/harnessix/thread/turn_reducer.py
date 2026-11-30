@@ -1,4 +1,10 @@
-"""校验Turn状态、模型尝试和Context事件并生成不可变投影；不执行运行时编排。"""
+"""Turn级事件的归约规则：状态迁移、模型尝试记账、Context与模型历史检查记录。
+
+各函数接收当前Thread、Turn与一条已通过Thread级校验的事件，返回更新后的Turn；不满足规则时以
+`KernelError("invalid_event")`拒绝。只由`reducer.apply_event`调用。
+
+不负责：Item事件（`item_reducer`）、Compaction账本（`compaction_reducer`）与驱动Turn的运行时编排。
+"""
 
 from __future__ import annotations
 
@@ -297,6 +303,11 @@ def _change_state(thread: Thread, turn: Turn, event: AgentEvent, payload: TurnSt
 
 
 def _model_attempt(turn: Turn, event: AgentEvent) -> Turn:
+    """归约模型尝试的开始、用量观测与结束事件。
+
+    开始：只能在CALLING_MODEL、属于当前未完成响应的步骤、序号连续、上一尝试已失败，且已知Token未达
+    预算。观测与结束：尝试必须仍在运行，按`settle_observation`算出的累计差额计入Turn用量。
+    """
     payload = event.payload
     if isinstance(payload, ModelAttemptStarted):
         require(turn.status == TurnStatus.CALLING_MODEL, "模型尝试只能在调用状态开始")
@@ -336,6 +347,7 @@ def _model_attempt(turn: Turn, event: AgentEvent) -> Turn:
 
 
 def _prepare_context(turn: Turn, payload: ContextPrepared) -> Turn:
+    """记录下一模型步骤的Context检查；只能在PREPARING_CONTEXT，每个步骤一份。"""
     inspection = payload.inspection
     require(turn.status == TurnStatus.PREPARING_CONTEXT, "Context 只能在准备阶段记录")
     require(inspection.model_step == turn.model_steps + 1, "Context 不属于下一个模型步骤")
@@ -347,6 +359,10 @@ def _prepare_context(turn: Turn, payload: ContextPrepared) -> Turn:
 
 
 def _prepare_model_history(thread: Thread, turn: Turn, payload: ModelHistoryPrepared) -> Turn:
+    """记录下一模型步骤的模型历史检查与新冻结的视图决定。
+
+    每个步骤一份；检查记录与新决定必须与从Session事实重算的结果逐字相同。
+    """
     inspection = payload.inspection
     require(turn.status == TurnStatus.PREPARING_CONTEXT, "模型历史只能在准备阶段记录")
     require(inspection.model_step == turn.model_steps + 1, "模型历史不属于下一个模型步骤")
