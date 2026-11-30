@@ -19,6 +19,7 @@ import hashlib
 import ntpath
 import os
 import re
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
@@ -539,10 +540,58 @@ def _status(result: ProcessResult, limit: int) -> GitStatusOutput:
     raw = result.stdout.data()
     if result.stdout.truncated:
         raise ReadToolError("limit_exceeded")
-    branch = head_oid = upstream = None
-    ahead = behind = None
+    header, entries = _parse_status_records(raw.split(b"\0"))
+    revision = hashlib.sha256(raw).hexdigest()
+    # 逐条试加：加上下一条后序列化超过结果上限就停，已选的条目原样保留。
+    selected: list[GitStatusEntry] = []
+    for entry in entries[:limit]:
+        candidate = _status_output(header, (*selected, entry), len(entries), revision)
+        if len(candidate.model_dump_json().encode()) > MAX_RESULT_BYTES:
+            break
+        selected.append(entry)
+    return _status_output(header, tuple(selected), len(entries), revision)
+
+
+@dataclass(slots=True)
+class _StatusHeader:
+    """porcelain v2的分支头信息；没有出现对应头记录的字段保持None。"""
+
+    branch: str | None = None
+    head_oid: str | None = None
+    upstream: str | None = None
+    ahead: int | None = None
+    behind: int | None = None
+
+
+def _status_output(
+    header: _StatusHeader, shown: tuple[GitStatusEntry, ...], total: int, revision: str
+) -> GitStatusOutput:
+    """用分支头和要列出的条目构造状态结果；列出的少于全部条目时标记为截断。"""
+    return GitStatusOutput(
+        branch=header.branch,
+        head_oid=header.head_oid,
+        upstream=header.upstream,
+        ahead=header.ahead,
+        behind=header.behind,
+        entries=shown,
+        total_entries=total,
+        truncated=total > len(shown),
+        revision=revision,
+    )
+
+
+def _parse_status_records(
+    records: list[bytes],
+) -> tuple[_StatusHeader, list[GitStatusEntry]]:
+    """按顺序解析porcelain v2的NUL分隔记录，返回分支头与全部变更条目。
+
+    空记录跳过；同一种分支头出现多次时以最后一次为准。改名记录（“2”）占两条记录，第二条是原路径。
+
+    Raises:
+        ReadToolError: `io_failed`（记录格式不符或种类未知）；`invalid_utf8`。
+    """
+    header = _StatusHeader()
     entries: list[GitStatusEntry] = []
-    records = raw.split(b"\0")
     index = 0
     while index < len(records):
         record = records[index]
@@ -550,70 +599,90 @@ def _status(result: ProcessResult, limit: int) -> GitStatusOutput:
         if not record:
             continue
         text = _decode(record)
-        if text.startswith("# branch.oid "):
-            value = text.removeprefix("# branch.oid ")
-            head_oid = None if value == "(initial)" else value
-        elif text.startswith("# branch.head "):
-            value = text.removeprefix("# branch.head ")
-            branch = None if value == "(detached)" else value
-        elif text.startswith("# branch.upstream "):
-            upstream = text.removeprefix("# branch.upstream ")
-        elif text.startswith("# branch.ab "):
-            values = text.removeprefix("# branch.ab ").split(" ")
-            if len(values) != 2 or not values[0].startswith("+") or not values[1].startswith("-"):
-                raise ReadToolError("io_failed")
-            try:
-                ahead, behind = int(values[0][1:]), int(values[1][1:])
-            except ValueError:
-                raise ReadToolError("io_failed") from None
-        elif text.startswith("1 "):
-            fields = text.split(" ", 8)
-            if len(fields) != 9:
-                raise ReadToolError("io_failed")
-            entries.append(_entry(fields[8], "ordinary", fields[1], fields[2]))
-        elif text.startswith("2 "):
-            fields = text.split(" ", 9)
-            if len(fields) != 10 or index >= len(records):
-                raise ReadToolError("io_failed")
-            original = _decode(records[index])
+        if _apply_branch_header(header, text):
+            continue
+        if text.startswith("2 "):
+            original = records[index] if index < len(records) else None
             index += 1
-            entries.append(_entry(fields[9], "renamed", fields[1], fields[2], original))
-        elif text.startswith("u "):
-            fields = text.split(" ", 10)
-            if len(fields) != 11:
-                raise ReadToolError("io_failed")
-            entries.append(_entry(fields[10], "unmerged", fields[1], fields[2]))
-        elif text.startswith("? "):
-            entries.append(_entry(text[2:], "untracked", "??", None))
-        elif not text.startswith("! "):
+            entries.append(_renamed_entry(text, original))
+            continue
+        entry = _single_record_entry(text)
+        if entry is not None:
+            entries.append(entry)
+        elif not text.startswith("! "):  # “!”是被忽略的文件，不列出
             raise ReadToolError("io_failed")
-    selected: list[GitStatusEntry] = []
-    for entry in entries[:limit]:
-        candidate = GitStatusOutput(
-            branch=branch,
-            head_oid=head_oid,
-            upstream=upstream,
-            ahead=ahead,
-            behind=behind,
-            entries=(*selected, entry),
-            total_entries=len(entries),
-            truncated=len(entries) > len(selected) + 1,
-            revision=hashlib.sha256(raw).hexdigest(),
-        )
-        if len(candidate.model_dump_json().encode()) > MAX_RESULT_BYTES:
-            break
-        selected.append(entry)
-    return GitStatusOutput(
-        branch=branch,
-        head_oid=head_oid,
-        upstream=upstream,
-        ahead=ahead,
-        behind=behind,
-        entries=tuple(selected),
-        total_entries=len(entries),
-        truncated=len(entries) > len(selected),
-        revision=hashlib.sha256(raw).hexdigest(),
-    )
+    return header, entries
+
+
+def _apply_branch_header(header: _StatusHeader, text: str) -> bool:
+    """把一条`# branch.*`头记录写进`header`；不是认得的分支头时返回False，不改动`header`。
+
+    Raises:
+        ReadToolError: `io_failed`，`# branch.ab`的格式不符。
+    """
+    if text.startswith("# branch.oid "):
+        value = text.removeprefix("# branch.oid ")
+        header.head_oid = None if value == "(initial)" else value
+    elif text.startswith("# branch.head "):
+        value = text.removeprefix("# branch.head ")
+        header.branch = None if value == "(detached)" else value
+    elif text.startswith("# branch.upstream "):
+        header.upstream = text.removeprefix("# branch.upstream ")
+    elif text.startswith("# branch.ab "):
+        header.ahead, header.behind = _ahead_behind(text.removeprefix("# branch.ab "))
+    else:
+        return False
+    return True
+
+
+def _ahead_behind(value: str) -> tuple[int, int]:
+    """解析`+<领先数> -<落后数>`。
+
+    Raises:
+        ReadToolError: `io_failed`，不是两个带正确符号的十进制数。
+    """
+    values = value.split(" ")
+    if len(values) != 2 or not values[0].startswith("+") or not values[1].startswith("-"):
+        raise ReadToolError("io_failed")
+    try:
+        return int(values[0][1:]), int(values[1][1:])
+    except ValueError:
+        raise ReadToolError("io_failed") from None
+
+
+def _renamed_entry(text: str, original: bytes | None) -> GitStatusEntry:
+    """解析改名记录（“2”）：字段固定10个，路径在最后；`original`是紧随其后的原路径记录。
+
+    Raises:
+        ReadToolError: `io_failed`（字段数不符，或后面没有原路径记录）；`invalid_utf8`。
+    """
+    fields = text.split(" ", 9)
+    if len(fields) != 10 or original is None:
+        raise ReadToolError("io_failed")
+    return _entry(fields[9], "renamed", fields[1], fields[2], _decode(original))
+
+
+def _single_record_entry(text: str) -> GitStatusEntry | None:
+    """解析只占一条记录的变更：普通（“1”，9个字段）、未合并（“u”，11个字段）与未跟踪（“?”）。
+
+    路径总在最后一个字段。不是这三种记录时返回None。
+
+    Raises:
+        ReadToolError: `io_failed`，字段数不符。
+    """
+    if text.startswith("1 "):
+        fields = text.split(" ", 8)
+        if len(fields) != 9:
+            raise ReadToolError("io_failed")
+        return _entry(fields[8], "ordinary", fields[1], fields[2])
+    if text.startswith("u "):
+        fields = text.split(" ", 10)
+        if len(fields) != 11:
+            raise ReadToolError("io_failed")
+        return _entry(fields[10], "unmerged", fields[1], fields[2])
+    if text.startswith("? "):
+        return _entry(text[2:], "untracked", "??", None)
+    return None
 
 
 def _entry(
