@@ -53,12 +53,13 @@ MAX_SKILL_RESOURCE_BYTES = 64 * 1024
 # Frontmatter的字节数与行数上限。
 MAX_FRONTMATTER_BYTES = 16 * 1024
 MAX_FRONTMATTER_LINES = 256
-# Frontmatter的结构上限：顶层键数、全部节点数、嵌套深度、单个键的字符数、单个数组的项数。
-_MAX_FRONTMATTER_KEYS = 64
-_MAX_FRONTMATTER_NODES = 512
+# Frontmatter的结构上限：顶层键的个数、全部节点的个数、嵌套深度（层数）、单个键的字符数、
+# 单个数组的项数。超过任一上限的Frontmatter被拒绝。
+_MAX_FRONTMATTER_KEY_COUNT = 64
+_MAX_FRONTMATTER_NODE_COUNT = 512
 _MAX_FRONTMATTER_DEPTH = 16
 _MAX_FRONTMATTER_KEY_CHARS = 128
-_MAX_FRONTMATTER_ARRAY_ITEMS = 256
+_MAX_FRONTMATTER_ARRAY_ITEM_COUNT = 256
 # 发现时每个来源的遍历上限：目录深度、目录数、条目数。
 MAX_DISCOVERY_DEPTH = 6
 MAX_DISCOVERY_DIRECTORIES = 2048
@@ -428,8 +429,8 @@ class SkillRegistry:
                 entries_seen += 1
                 if entries_seen > MAX_DISCOVERY_ENTRIES:
                     raise KernelError("skill_catalog_limit", "Skill发现条目数量超过上限")
-                path = _child_path(directory, entry.name)
-                denied_code = self._denied_entry_code(path, entry)
+                path = _join_child_path(directory, entry.name)
+                denied_code = self._find_denied_entry_code(path, entry)
                 if denied_code is not None:
                     issues.append(self._issue(source.source_id, path, denied_code))
                     continue
@@ -529,11 +530,11 @@ class SkillRegistry:
                 `skill_content_empty`、`skill_content_limit`。
         """
         lines = _decode_skill_document(raw).splitlines(keepends=True)
-        closing = _frontmatter_closing_line(lines)
+        closing = _find_frontmatter_closing_line(lines)
         loaded = _load_frontmatter_mapping(lines[1:closing])
-        # Frontmatter没有name时，用SKILL.md所在目录的名称。
-        fallback = relative_path.rpartition("/")[0].rpartition("/")[2]
-        name, description, version = _manifest_metadata(loaded, fallback)
+        # Frontmatter没有`name`时，用`SKILL.md`所在目录的名称作为Skill名称。
+        fallback_name = relative_path.rpartition("/")[0].rpartition("/")[2]
+        name, description, version = _extract_manifest_metadata(loaded, fallback_name)
         body = "".join(lines[closing + 1 :]).strip()
         if not body:
             raise KernelError("skill_content_empty", "Skill正文不能为空")
@@ -550,12 +551,12 @@ class SkillRegistry:
         节点不超过512个、深度不超过16层；键是不超过128个字符的字符串；数组不超过256项；叶子
         只能是标量。
         """
-        # 节点计数跨整个递归共享：顶层调用新建计数器，子节点沿用同一个。
+        # 节点计数器在整个递归中共享：顶层调用新建计数器，递归调用沿用同一个计数器。
         counter = nodes if nodes is not None else [0]
         counter[0] += 1
-        if counter[0] > _MAX_FRONTMATTER_NODES or depth > _MAX_FRONTMATTER_DEPTH:
+        if counter[0] > _MAX_FRONTMATTER_NODE_COUNT or depth > _MAX_FRONTMATTER_DEPTH:
             raise KernelError("skill_frontmatter_limit", "Skill Frontmatter结构超过上限")
-        for child in _checked_frontmatter_children(value):
+        for child in _validate_frontmatter_node(value):
             SkillRegistry._validate_yaml_shape(child, depth=depth + 1, nodes=counter)
 
     def _resources(self, reader: SecureWorkspaceReader, manifest_path: str) -> tuple[str, ...]:
@@ -566,7 +567,8 @@ class SkillRegistry:
         失败。
         """
         manifest_dir = manifest_path.rpartition("/")[0] or "."
-        # 队列项：来源根下的目录路径、它相对SKILL.md所在目录的路径（起点为空串）、深度。
+        # 队列项依次是：目录相对来源根的路径、目录相对`SKILL.md`所在目录的路径（起点为空串）、
+        # 目录的深度。
         queue: deque[tuple[str, str, int]] = deque([(manifest_dir, "", 0)])
         resources: list[str] = []
         while queue:
@@ -575,15 +577,15 @@ class SkillRegistry:
                 entries = reader.list_directory(directory, max_entries=MAX_DISCOVERY_ENTRIES)
             except KernelError as error:
                 raise self._reader_error(error, limit_code="skill_resource_limit") from None
-            # 自带SKILL.md的子目录是另一个Skill，整棵子树都不属于本Skill。
-            if relative and _contains_manifest_file(entries):
+            # 自带`SKILL.md`的子目录是另一个Skill，整棵子树都不属于正在列资源的这个Skill。
+            if relative and _has_manifest_file(entries):
                 continue
             for entry in entries:
-                child_relative = _resource_child_path(relative, entry.name)
-                if self._excluded_resource(entry.name, child_relative):
+                child_relative = _join_resource_child_path(relative, entry.name)
+                if self._is_excluded_resource(entry.name, child_relative):
                     continue
                 if entry.kind == "directory" and depth < MAX_DISCOVERY_DEPTH:
-                    full_path = _child_path(directory, entry.name)
+                    full_path = _join_child_path(directory, entry.name)
                     queue.append((full_path, child_relative, depth + 1))
                 elif entry.kind == "file":
                     self._validate_resource_path(child_relative)
@@ -631,8 +633,12 @@ class SkillRegistry:
         )
 
     @staticmethod
-    def _denied_entry_code(path: str, entry: SecureDirectoryEntry) -> str | None:
-        """发现时拒绝进入的成员对应的问题码：凭据类路径，或符号链接与特殊文件；其余为None。"""
+    def _find_denied_entry_code(path: str, entry: SecureDirectoryEntry) -> str | None:
+        """找出发现阶段拒绝的目录成员对应的问题码。
+
+        凭据类路径返回`skill_sensitive_path_denied`，符号链接与特殊文件返回`skill_path_denied`，
+        其余成员返回None。
+        """
         if SkillRegistry._sensitive_path(path):
             return "skill_sensitive_path_denied"
         if entry.kind in {"symlink", "special"}:
@@ -640,8 +646,8 @@ class SkillRegistry:
         return None
 
     @staticmethod
-    def _excluded_resource(name: str, relative_path: str) -> bool:
-        """资源列表不收SKILL.md本身（不分大小写），也不收凭据类路径。"""
+    def _is_excluded_resource(name: str, relative_path: str) -> bool:
+        """判断目录成员是否不计入资源：名为`SKILL.md`（不分大小写）或是凭据类路径时返回True。"""
         return name.casefold() == "skill.md" or SkillRegistry._sensitive_path(relative_path)
 
     @staticmethod
@@ -702,28 +708,28 @@ class SkillRegistry:
         return KernelError("skill_read_failed", "Skill安全读取失败")
 
 
-def _child_path(directory: str, name: str) -> str:
-    """来源根下一个目录成员的相对路径；`directory`为`.`时表示来源根本身。"""
+def _join_child_path(directory: str, name: str) -> str:
+    """拼出目录成员相对来源根的路径；`directory`为`.`时表示来源根本身，结果就是`name`。"""
     return name if directory == "." else f"{directory}/{name}"
 
 
-def _resource_child_path(relative: str, name: str) -> str:
-    """资源目录成员相对SKILL.md所在目录的路径；`relative`为空串时表示该目录本身。"""
+def _join_resource_child_path(relative: str, name: str) -> str:
+    """拼出资源目录成员相对`SKILL.md`所在目录的路径；`relative`为空串时结果就是`name`。"""
     return name if not relative else f"{relative}/{name}"
 
 
 def _is_manifest_name(name: str, platform: str) -> bool:
-    """文件名是否是SKILL.md：POSIX上须逐字相同，Windows上不分大小写。"""
+    """判断文件名是否是`SKILL.md`：POSIX上必须逐字相同，Windows上不分大小写。"""
     return name == "SKILL.md" if platform == "posix" else name.casefold() == "skill.md"
 
 
-def _contains_manifest_file(entries: Sequence[SecureDirectoryEntry]) -> bool:
-    """目录成员里是否有名为SKILL.md（不分大小写）的普通文件。"""
+def _has_manifest_file(entries: Sequence[SecureDirectoryEntry]) -> bool:
+    """判断目录成员里是否有名为`SKILL.md`（不分大小写）的普通文件。"""
     return any(entry.name.casefold() == "skill.md" and entry.kind == "file" for entry in entries)
 
 
 def _decode_skill_document(raw: bytes) -> str:
-    """把SKILL.md的原字节解码为文本：必须是有效UTF-8，且不含NUL。
+    """把`SKILL.md`的原字节解码为文本：原字节必须是有效UTF-8，解码后的文本不得含NUL字符。
 
     Raises:
         KernelError: `skill_invalid_utf8`、`skill_manifest_invalid`。
@@ -737,11 +743,11 @@ def _decode_skill_document(raw: bytes) -> str:
     return text
 
 
-def _frontmatter_closing_line(lines: list[str]) -> int:
-    """找到Frontmatter的结束分隔符所在的行号。
+def _find_frontmatter_closing_line(lines: list[str]) -> int:
+    """找出Frontmatter结束分隔符`---`所在行在`lines`里的下标。
 
-    第一行必须是`---`；结束分隔符要在其后`MAX_FRONTMATTER_LINES`行之内出现，分隔符之前的
-    Frontmatter累计不超过`MAX_FRONTMATTER_BYTES`字节（逐行累计，一超过就失败）。
+    第一行必须是`---`；结束分隔符必须出现在其后`MAX_FRONTMATTER_LINES`行之内。分隔符之前的
+    行逐行累计UTF-8字节数，累计值超过`MAX_FRONTMATTER_BYTES`时立即失败。
 
     Raises:
         KernelError: `skill_frontmatter_missing`、`skill_frontmatter_limit`、
@@ -760,7 +766,8 @@ def _frontmatter_closing_line(lines: list[str]) -> int:
 
 
 def _load_frontmatter_mapping(frontmatter_lines: list[str]) -> dict[Any, Any]:
-    """以安全YAML加载Frontmatter，要求它是有界对象且结构不超限。
+    """以安全YAML加载Frontmatter：结果必须是对象，顶层键不超过`_MAX_FRONTMATTER_KEY_COUNT`个，
+    结构不超过`_validate_yaml_shape`的上限。
 
     Raises:
         KernelError: `skill_frontmatter_invalid`、`skill_frontmatter_limit`。
@@ -769,16 +776,19 @@ def _load_frontmatter_mapping(frontmatter_lines: list[str]) -> dict[Any, Any]:
         loaded: Any = load_frontmatter("".join(frontmatter_lines))
     except FrontmatterYamlError:
         raise KernelError("skill_frontmatter_invalid", "Skill Frontmatter不是安全YAML") from None
-    if not isinstance(loaded, dict) or len(loaded) > _MAX_FRONTMATTER_KEYS:
+    if not isinstance(loaded, dict) or len(loaded) > _MAX_FRONTMATTER_KEY_COUNT:
         raise KernelError("skill_frontmatter_invalid", "Skill Frontmatter必须是有界对象")
     SkillRegistry._validate_yaml_shape(loaded)
     return loaded
 
 
-def _manifest_metadata(loaded: dict[Any, Any], fallback_name: str) -> tuple[str, str, str | None]:
-    """从Frontmatter取出名称、描述与版本，连续空白折叠成一个空格。
+def _extract_manifest_metadata(
+    loaded: dict[Any, Any], fallback_name: str
+) -> tuple[str, str, str | None]:
+    """从Frontmatter取出名称、描述与版本，三者中的连续空白都折叠成一个空格。
 
-    名称缺省为`fallback_name`；名称与描述必须是文本，版本可以没有，有时必须是文本或整数。
+    没有`name`时名称取`fallback_name`；名称与描述必须是字符串；`version`可以缺省，给出时必须是
+    字符串或整数（整数转成十进制文本）。
 
     Raises:
         KernelError: `skill_manifest_invalid`。
@@ -796,10 +806,11 @@ def _manifest_metadata(loaded: dict[Any, Any], fallback_name: str) -> tuple[str,
     return name, description, version
 
 
-def _checked_frontmatter_children(value: object) -> Iterable[object]:
-    """检查Frontmatter的一个节点本身，返回还要递归检查的子节点。
+def _validate_frontmatter_node(value: object) -> Iterable[object]:
+    """校验Frontmatter的一个节点本身，返回还需要递归校验的子节点。
 
-    对象的键必须是不超过128个字符的字符串，数组不超过256项，其余只能是标量（没有子节点）。
+    对象的键必须是不超过 128 个字符的字符串，返回对象的全部值；数组不超过 256 项，返回数组的
+    全部元素；其余节点只能是字符串、整数、浮点数、布尔值或空值，返回空元组。
 
     Raises:
         KernelError: `skill_frontmatter_invalid`、`skill_frontmatter_limit`。
@@ -809,7 +820,7 @@ def _checked_frontmatter_children(value: object) -> Iterable[object]:
             raise KernelError("skill_frontmatter_invalid", "Skill Frontmatter键无效")
         return value.values()
     if isinstance(value, list):
-        if len(value) > _MAX_FRONTMATTER_ARRAY_ITEMS:
+        if len(value) > _MAX_FRONTMATTER_ARRAY_ITEM_COUNT:
             raise KernelError("skill_frontmatter_limit", "Skill Frontmatter数组超过上限")
         return value
     if not isinstance(value, str | int | float | bool | None):

@@ -20,6 +20,11 @@ _DRIVE_PREFIX = re.compile(r"^[a-zA-Z]:")
 # 按短名称打开会落到长名称上，绕过按名称的拒绝（ADR 0170）。
 _WINDOWS_SHORT_NAME = re.compile(r"~[0-9]")
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
+# 逻辑路径的上限：编码为UTF-8后的字节数，以及按`/`切分后的段数。
+_MAX_PATH_BYTES = 4096
+_MAX_PATH_PART_COUNT = 128
+# Windows上单个路径段的长度上限，按UTF-16编码单元计数。
+_MAX_WINDOWS_PART_UTF16_UNITS = 255
 
 
 def normalize_workspace_path(value: str, platform: PlatformKind) -> str:
@@ -45,29 +50,54 @@ def normalize_workspace_path(value: str, platform: PlatformKind) -> str:
         encoded = value.encode("utf-8")
     except UnicodeError:
         raise KernelError("workspace_path_denied", "Workspace路径不是有效UTF-8") from None
-    if (
-        not encoded
-        or len(encoded) > 4096
-        or value.startswith(("/", "\\"))
-        or "\\" in value
-        or _DRIVE_PREFIX.match(value)
-        or _CONTROL_CHARACTER.search(value) is not None
-    ):
+    if not _is_relative_path_text(value, encoded):
         raise KernelError("workspace_path_denied", "Workspace路径不是规范相对路径")
     if value == ".":
         return value
     parts = value.split("/")
-    if len(parts) > 128 or any(part in {"", ".", ".."} for part in parts):
+    if len(parts) > _MAX_PATH_PART_COUNT or any(part in {"", ".", ".."} for part in parts):
         raise KernelError("workspace_path_denied", "Workspace路径包含非法段")
     if platform == "windows":
         for part in parts:
-            if ":" in part or part.endswith((".", " ")):
-                raise KernelError("workspace_path_denied", "Windows路径包含ADS或折叠段")
-            stem = part.split(".", 1)[0].upper()
-            if stem in _WINDOWS_RESERVED or len(part.encode("utf-16-le")) // 2 > 255:
-                raise KernelError("workspace_path_denied", "Windows路径包含保留名或超长段")
+            _validate_windows_path_part(part)
     # 全部段已拒绝空值、点与父引用；原输入就是规范形式，无需再构造路径对象。
     return value
+
+
+def _is_relative_path_text(value: str, encoded: bytes) -> bool:
+    """判断路径文本是否具备相对路径的形式。
+
+    只有同时满足下列条件才返回True：UTF-8编码非空且不超过`_MAX_PATH_BYTES`字节；不以`/`或`\\`
+    开头；不含`\\`；没有盘符前缀（如`C:`）；不含控制字符（U+0000到U+001F与U+007F）。
+    """
+    return (
+        bool(encoded)
+        and len(encoded) <= _MAX_PATH_BYTES
+        and not value.startswith(("/", "\\"))
+        and "\\" not in value
+        and _DRIVE_PREFIX.match(value) is None
+        and _CONTROL_CHARACTER.search(value) is None
+    )
+
+
+def _validate_windows_path_part(part: str) -> None:
+    """校验Windows上的一个路径段，拒绝会被系统改写或会打开设备的段。
+
+    下列段都被拒绝：含“:”（会打开备用数据流）；以点或空格结尾（Windows会去掉结尾的点和空格，
+    两个不同的名字会落到同一个文件上）；主名是保留设备名；超过 255 个UTF-16编码单元。
+
+    Raises:
+        KernelError: `workspace_path_denied`。
+    """
+    if ":" in part or part.endswith((".", " ")):
+        raise KernelError("workspace_path_denied", "Windows路径包含ADS或折叠段")
+    # 保留设备名带扩展名时同样指向设备（如`NUL.txt`），所以只比较第一个点之前的主名。
+    stem = part.split(".", 1)[0].upper()
+    if (
+        stem in _WINDOWS_RESERVED
+        or len(part.encode("utf-16-le")) // 2 > _MAX_WINDOWS_PART_UTF16_UNITS
+    ):
+        raise KernelError("workspace_path_denied", "Windows路径包含保留名或超长段")
 
 
 def has_windows_short_name(path: str) -> bool:

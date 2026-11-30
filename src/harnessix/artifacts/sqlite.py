@@ -158,7 +158,8 @@ def _require_archivable_result(
 ) -> None:
     """只有成功的只读调用结果才能存档。
 
-    结果必须属于该调用，Workspace作用域是小写十六进制的SHA-256摘要，`complete`是真正的布尔值。
+    `result`必须属于`call`这次调用，`call`是只读调用，`output.workspace_scope`是 64 位小写十六进制的
+    SHA-256摘要，`output.complete`的类型恰好是`bool`。
 
     Raises:
         KernelError: `artifact_invalid`。
@@ -175,7 +176,7 @@ def _require_archivable_result(
 
 
 def _require_matching_approval(thread: Thread, turn: Turn, call: ToolCallContent) -> None:
-    """需要审批的调用必须已经获批，且批准针对的正是这次请求（请求指纹一致）。
+    """要求`call`的审批Item已完成且结论为批准，并且批准记录的请求指纹等于这次请求的指纹。
 
     Raises:
         KernelError: `approval_mismatch`。
@@ -192,8 +193,8 @@ def _require_matching_approval(thread: Thread, turn: Turn, call: ToolCallContent
         raise KernelError("approval_mismatch", "Artifact 发布缺少匹配的批准")
 
 
-def _row_belongs_to(row: aiosqlite.Row, call_id: UUID, purpose: str) -> bool:
-    """存档行是否正是由该调用、以该用途发布的。"""
+def _is_row_published_by(row: aiosqlite.Row, call_id: UUID, purpose: str) -> bool:
+    """判断存档行是否由`call_id`这次调用以`purpose`用途发布：两列都相同才返回True。"""
     stored_call_id: str = row["call_id"]
     if stored_call_id != str(call_id):
         return False
@@ -201,8 +202,8 @@ def _row_belongs_to(row: aiosqlite.Row, call_id: UUID, purpose: str) -> bool:
     return stored_purpose == purpose
 
 
-def _completed_results(thread: Thread, call_id: UUID) -> Iterator[ToolResultContent]:
-    """按历史顺序逐个给出该调用已完成的Tool Result。"""
+def _iter_completed_results(thread: Thread, call_id: UUID) -> Iterator[ToolResultContent]:
+    """按Thread历史顺序逐个给出`call_id`这次调用状态为已完成的Tool Result。"""
     return (
         item.content
         for turn in thread.turns
@@ -213,14 +214,14 @@ def _completed_results(thread: Thread, call_id: UUID) -> Iterator[ToolResultCont
     )
 
 
-def _committed_page(
+def _parse_committed_page(
     calls: list[ToolCallContent], results: list[ToolResultContent], ref: ArtifactRef
 ) -> tuple[ReadArtifactInput, ArtifactPage]:
-    """解析唯一一次read_artifact调用的参数与它已提交的分页结果，并确认读的正是`ref`。
+    """解析唯一一次`read_artifact`调用的参数与该调用已提交的分页结果，并确认被读的Artifact就是`ref`。
 
     Raises:
-        ValueError: 调用或结果不唯一、不是read_artifact、读的是别的Artifact或没有成功；以及
-            参数与结果解析失败时pydantic的校验错误。
+        ValueError: 调用或结果不是恰好一个、调用的工具不是`read_artifact`、读的是另一个Artifact、
+            结果没有成功；参数或结果解析失败时抛出pydantic的`ValidationError`（`ValueError`的子类）。
     """
     if len(calls) != 1 or len(results) != 1 or calls[0].tool != "read_artifact":
         raise ValueError("分页调用缺失")
@@ -231,38 +232,40 @@ def _committed_page(
     return args, page
 
 
-def _canonical_json(value: object) -> str:
-    """覆盖比较用的规范JSON文本。
+def _encode_canonical_json(value: object) -> str:
+    """把值编码成覆盖比较用的规范JSON文本（键排序、紧凑分隔符、拒绝NaN与Infinity）。
 
-    比较文本而不是Python值：JSON类型必须一致，Python里`True == 1`不能证明归档覆盖。
+    比较文本而不是比较Python值：JSON类型必须一致，而Python里`True == 1`成立，按值比较会把布尔值
+    与整数误判为相同，不能证明存档覆盖了被省略的字段。
     """
     return json.dumps(
         value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")
     )
 
 
-def _preview_covers(preview: object, values: list[object], *, whole_preview: bool) -> bool:
-    """结果里保留的预览是否没有丢失存档之外的信息。
+def _is_preview_covered(preview: object, values: list[object], *, is_whole_preview: bool) -> bool:
+    """判断结果里保留的预览是否没有丢失存档之外的信息。
 
     Args:
         preview: 结果里保留下来的预览值。
         values: 完整正文的各条记录（已解析）。
-        whole_preview: 被省略的是整个`preview`字段，而不是其中的某个子字段。
+        is_whole_preview: 被省略的是整个`preview`字段，而不是其中的某个子字段。
 
     Returns:
-        预览是完整记录的前缀；或者被省略的是整个`preview`，且它整体等于正文唯一的一条记录。
+        True表示满足下列任一条件：`preview`是列表且是`values`的前缀；或者被省略的是整个`preview`，
+        正文恰好只有一条记录，且`preview`整体等于这条记录。
     """
     is_record_prefix = (
         isinstance(preview, list)
         and len(preview) <= len(values)
-        and _canonical_json(preview) == _canonical_json(values[: len(preview)])
+        and _encode_canonical_json(preview) == _encode_canonical_json(values[: len(preview)])
     )
     if is_record_prefix:
         return True
     return (
-        whole_preview
+        is_whole_preview
         and len(values) == 1
-        and _canonical_json(preview) == _canonical_json(values[0])
+        and _encode_canonical_json(preview) == _encode_canonical_json(values[0])
     )
 
 
@@ -328,6 +331,17 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         插入正文、追加Tool Result事件。配额不足，或正文太大、保护检查做不完时不存正文，结果照常
         提交，并以`artifact_omitted`说明原因。返回时结果事件已经持久。
 
+        步骤：
+
+        1. 事务外：确认载荷属于本Store、Session有活跃宿主；校验正文是有界JSONL、结果属于这次
+           成功的只读调用；生成Manifest，并预先算好正文存不下时改用的各个替代结果。
+        2. `BEGIN IMMEDIATE`后核对Thread序号（不等于`expected_sequence`即`sequence_conflict`）、
+           调用仍待执行、需要审批时已有匹配的批准。
+        3. 存档正文；配额不足或保护检查做不完时，不写正文，改用对应原因的替代结果，发布照常继续。
+        4. 同一事务追加Tool Result事件；提交前再确认宿主没有更换，然后提交。
+
+        第 2 步起的任何失败都在提交前抛出；异常离开Session连接时事务被回滚，正文与结果都不写入。
+
         Args:
             thread_id: 调用所属的Thread。
             turn_id: 调用所属的Turn。
@@ -350,7 +364,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         owner = self.session._runtime_owner_token
         if owner is None:
             raise KernelError("artifact_runtime_required", "Artifact 发布需要活跃的 Session 宿主")
-        # 事务外的准备：校验正文与结果，生成Manifest，预先算好“正文存不下时”的替代结果。
+        # 事务外的准备：校验正文与结果，生成Manifest，预先算好正文存不下时改用的替代结果。
         lines = records(output.body)
         result = ToolResultContent.model_validate_json(output.result.model_dump_json())
         _require_archivable_result(call, output, result)
@@ -577,7 +591,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             thread = await self.session._snapshot(database, thread_id)
             if thread is None:
                 raise KernelError("artifact_corrupt", "Artifact 归属不存在")
-            ref = self._proven_reference(row, thread)
+            ref = self._prove_reference(row, thread)
             lines = self._body(row, thread, ref)
             await self._publication.check_body(row["body"], purpose=row["purpose"])
         if offset > len(lines):
@@ -608,6 +622,14 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         确实取自该正文）；给出`omitted_field`时，完整的tool_result正文必须覆盖结果里被省略的字段。
         成立时没有返回值。
 
+        在一个读事务内依次核对，第一处不成立即抛错：
+
+        1. 存档行属于`thread_id`与`workspace_scope`；`purpose`不是`artifact_page`时，存档行还必须
+           由`call_id`以`purpose`发布。
+        2. 存档行带有匹配的证明，行内Manifest被Session引用，且与`reference`逐字段相同。
+        3. 正文可读且与Manifest一致，并且此刻仍通过公开输出保护。
+        4. 按用途补充证明（见`_verify_purpose_proofs`）。
+
         Raises:
             KernelError: `artifact_invalid`（用途不在合同内）、`artifact_not_found`、
                 `artifact_expired`、`artifact_corrupt`、`artifact_publication_unproven`，以及保护
@@ -626,23 +648,24 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             row = await cursor.fetchone()
             if row is None:
                 raise KernelError("artifact_not_found", "Artifact不存在或不属于当前作用域")
-            # artifact_page引用的是read_artifact所读的那份存档，它的归属由`_verify_page`核对。
-            if purpose != "artifact_page" and not _row_belongs_to(row, call_id, purpose):
+            # `artifact_page`引用的是`read_artifact`所读的那份存档，存档行记录的是原发布调用，
+            # 所以这里不比较`call_id`与用途，改由`_verify_page`核对分页调用。
+            if purpose != "artifact_page" and not _is_row_published_by(row, call_id, purpose):
                 raise KernelError("artifact_not_found", "Artifact不存在或不属于当前作用域")
             thread = await self.session._snapshot(database, thread_id)
             if thread is None:
                 raise KernelError("artifact_corrupt", "Artifact归属不存在")
-            stored = self._proven_reference(row, thread)
+            stored = self._prove_reference(row, thread)
             if stored != reference:
                 raise KernelError("artifact_corrupt", "Artifact引用与已提交manifest不一致")
             lines = self._body(row, thread, stored)
             await self._publication.check_body(row["body"], purpose=row["purpose"])
-            self._verify_purpose(thread, call_id, purpose, stored, lines, omitted_field)
+            self._verify_purpose_proofs(thread, call_id, purpose, stored, lines, omitted_field)
 
-    def _proven_reference(self, row: aiosqlite.Row, thread: Thread) -> ArtifactRef:
-        """先要求行带有匹配的保护或来源证明，再解析并证明它的Manifest已被Session引用。
+    def _prove_reference(self, row: aiosqlite.Row, thread: Thread) -> ArtifactRef:
+        """先要求存档行带有匹配的保护或来源证明，再解析行内Manifest并证明Session已引用它。
 
-        尚未被Session引用的行对外与不存在相同，避免泄露未提交发布的存在。
+        尚未被Session引用的存档行按`artifact_not_found`报告，调用方看到的与行不存在时相同。
 
         Raises:
             KernelError: `artifact_publication_unproven`、`artifact_not_found`（未被引用），以及
@@ -658,7 +681,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
                 ) from None
             raise
 
-    def _verify_purpose(
+    def _verify_purpose_proofs(
         self,
         thread: Thread,
         call_id: UUID,
@@ -667,7 +690,8 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         lines: list[str],
         omitted_field: ArtifactOmittedField | None,
     ) -> None:
-        """按引用的用途补充证明：分页引用核对分页结果；省略字段的引用核对完整正文覆盖了它。
+        """按引用的用途补充证明：`artifact_page`引用核对分页结果；给出`omitted_field`时核对完整正文
+        覆盖了被省略的字段。
 
         Raises:
             KernelError: `artifact_corrupt`。
@@ -676,7 +700,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             self._verify_page(thread, call_id, stored, lines)
         if omitted_field is None:
             return
-        # 只有完整的tool_result正文才能证明省略的字段没有丢失信息。
+        # 只有完整（`complete`为True）的`tool_result`正文才能证明被省略的字段没有丢失信息。
         if purpose != "tool_result" or not stored.complete:
             raise KernelError("artifact_corrupt", "局部Artifact不能证明结果省略")
         self._verify_coverage(thread, call_id, lines, omitted_field)
@@ -686,7 +710,7 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
         """核对`call_id`是一次成功的read_artifact调用，且它已提交的分页结果等于按同样的偏移与上限
         从完整正文重新裁切出的那一页。
 
-        重新裁切与`read`分页用同一个`paginate_artifact_lines`，两边的页边界不会不一致。
+        重新裁切与`read`分页调用同一个`paginate_artifact_lines`，两处得到的页边界因此相同。
         """
         calls = [
             item.content
@@ -694,9 +718,9 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
             for item in turn.items
             if isinstance(item.content, ToolCallContent) and item.content.call_id == call_id
         ]
-        results = list(_completed_results(thread, call_id))
+        results = list(_iter_completed_results(thread, call_id))
         try:
-            args, page = _committed_page(calls, results, ref)
+            args, page = _parse_committed_page(calls, results, ref)
             text, end = paginate_artifact_lines(lines, args.offset, args.limit)
             if (
                 page.artifact != ref
@@ -717,13 +741,13 @@ class SQLiteArtifactStore(ActionOutputArtifactMixin):
 
         只有这样，模型视图里省略该字段才没有丢失存档之外的信息。比较用规范JSON文本。
         """
-        result = next(_completed_results(thread, call_id))
+        result = next(_iter_completed_results(thread, call_id))
         assert isinstance(result.output, dict)
         preview = result.output.get("preview")
         values = [json.loads(line) for line in lines]
         if field != "preview":
             preview = preview.get(field) if isinstance(preview, dict) else None
-        if not _preview_covers(preview, values, whole_preview=field == "preview"):
+        if not _is_preview_covered(preview, values, is_whole_preview=field == "preview"):
             raise KernelError("artifact_corrupt", "Artifact正文未覆盖被省略的结果字段")
 
     async def collect(self, *, limit: int = 100, after: UUID | None = None) -> CollectionReport:

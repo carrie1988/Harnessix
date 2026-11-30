@@ -32,12 +32,12 @@ from harnessix.workspace.paths import normalize_workspace_path, path_comparison_
 from harnessix.workspace.snapshot import (
     _ACCESS_ORDER,
     MAX_SNAPSHOT_TOTAL_BYTES,
+    _build_snapshot_requests,
     _digest,
     _native_platform,
     _NativeRoot,
     _open_native,
     _root_path_key,
-    _snapshot_resource_requests,
     bound_size,
     observe_creatable_resource,
 )
@@ -249,7 +249,7 @@ def _prepare_requests(
     platform: PlatformKind,
 ) -> tuple[WorkspaceResourceRequest, ...]:
     """补入cwd、规范化路径、按平台语义拒绝重复，再按根、路径比较键与访问方式排序。"""
-    requested = _snapshot_resource_requests(resources, cwd, platform)
+    requested = _build_snapshot_requests(resources, cwd, platform)
     normalized = tuple(
         WorkspaceResourceRequest(
             location=item.location,

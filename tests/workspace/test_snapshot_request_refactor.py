@@ -10,7 +10,7 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceResourceRequest
-from harnessix.workspace.snapshot import _snapshot_resource_requests, capture_workspace_snapshot
+from harnessix.workspace.snapshot import _build_snapshot_requests, capture_workspace_snapshot
 from tests.governance.test_readability_policy import ROOT
 
 
@@ -101,7 +101,7 @@ def test_requested_sequence_preserves_mixed_locations_and_cwd_position(platform,
     if explicit:
         original.insert(1, cwd)
     resources = tuple(original)
-    requested = _snapshot_resource_requests(resources, ".", platform)
+    requested = _build_snapshot_requests(resources, ".", platform)
     assert requested == (original if explicit else [*original, cwd])
     assert resources == tuple(original)
     assert requested is not original
