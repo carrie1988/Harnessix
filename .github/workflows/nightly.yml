@@ -1,24 +1,33 @@
+# 每日慢测试工作流：运行 CI 跳过的 `nightly` 标记用例（标记在 `tests/conftest.py` 中登记）。
+# 结果不参与发布前提（`release.yml` 只核对 `ci.yml` 的运行）。
 name: Nightly
 
 # 每次推送的CI跳过标记为nightly的用例（单项耗时数分钟的容量用例），这里每天在main上补跑（Linux与macOS）。
 on:
+  # 每天 UTC 18:00（北京时间次日 02:00）运行一次；定时触发在默认分支上运行。
   schedule:
     - cron: "0 18 * * *"
+  # 也可以在 Actions 页面手动触发。
   workflow_dispatch:
 
+# 工作流令牌只有读取仓库内容的权限。
 permissions:
   contents: read
 
 jobs:
   slow-tests:
     runs-on: ${{ matrix.os }}
+    # 每个任务最长 90 分钟。
     timeout-minutes: 90
     strategy:
+      # 一个任务失败时不取消其他任务。
       fail-fast: false
       matrix:
+        # Linux 与 macOS 各 3 片，共 6 个任务；分片规则与 CI 相同（`tests/conftest.py` 的 `--shard`）。
         os: [ubuntu-latest, macos-latest]
         shard: [1, 2, 3]
     steps:
+      # 取完整 Git 历史，与 CI 的测试环境一致。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
@@ -26,4 +35,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 只运行 `nightly` 标记的用例（`-m nightly`），跳过治理测试；临时目录放在 Runner 临时目录下（理由见 `ci.yml` 的 python 任务）。
       - run: uv run pytest -n auto --durations=20 -m nightly --ignore=tests/governance --shard ${{ matrix.shard }}/3 --basetemp="$RUNNER_TEMP/pytest"

@@ -1,3 +1,6 @@
+# 发布工作流：推送 `v*` 版本标签时运行，把产品 Wheel 发布到 PyPI 并创建 GitHub Release。
+# 五个任务按顺序依赖：gate → build → smoke → publish → github-release，任一任务失败后其后的任务都不运行。
+# 完整流程、一次性设置与失败重试见 `docs/operations/release.md`；工作流形状由 `tests/governance/test_release_workflow.py` 测试。
 name: Release
 
 # 推送版本标签（如v0.10.0b1）即发布：核对版本与主线、确认该提交的CI全部通过，构建并扫描唯一Wheel，
@@ -7,18 +10,23 @@ on:
     tags:
       - "v*"
 
+# 默认只读；需要更多权限的任务在任务内单独声明。
 permissions:
   contents: read
 
+# 同一标签的发布排队执行，已在运行的发布不会被新的运行取消。
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  # 发布前提：标签、包版本与 CHANGELOG 一致，提交在 main 上，该提交的 CI 已通过。
+  # 输出 `version`（包版本原文）与 `prerelease`（`true`/`false`，PEP 440 预发布版本为 `true`）供后续任务使用。
   gate:
     name: 发布前提
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # `actions: read` 用于经 GitHub API 读取 CI 的运行与任务结果。
     permissions:
       contents: read
       actions: read
@@ -26,6 +34,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
+      # 取完整 Git 历史，下面的 `git merge-base` 需要 `origin/main` 的历史。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
@@ -33,18 +42,23 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # `release_check.py gate`：标签必须等于 `v` 加 `pyproject.toml` 的版本，版本必须是 PEP 440 规范形式，
+      # `CHANGELOG.md` 必须有该版本的非空小节且标题不含“未发布”；通过后把 `version`、`prerelease` 写入步骤输出。
       - name: 标签、包版本与CHANGELOG一致
         id: version
         run: uv run python scripts/release_check.py gate --tag "$GITHUB_REF_NAME"
+      # 只发布已合入 main 的提交：标签指向的提交必须是 `origin/main` 的祖先。
       - name: 标签指向主线上的提交
         run: |
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::标签指向的提交不在main上；只发布已合入main的提交"
             exit 1
           fi
+      # 在该提交最近 20 次 `ci.yml` 运行中查找一次合格的运行：排除 `windows-trusted-execution` 后任务数不少于 10，
+      # 且这些任务的结论全部是 `success`（仍在运行的任务没有结论，按未通过计）。找不到时失败，CI 通过后重新运行本工作流。
       - name: 该提交的CI已通过（Windows完整测试集除外）
         # Windows是1.0门槛、Beta先开放macOS与Linux（2026-11-10用户决定W1）；Windows完整测试集的存量失败
-        # 单独跟踪，在1.0前清零。其余任务（含三组Windows Git验收）必须全部通过。
+        # 单独跟踪，在1.0前清零。其余任务（含 windows-git-native-material 的 Windows Git 原生验收）必须全部通过。
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -60,6 +74,7 @@ jobs:
             exit 1
           fi
 
+  # 只构建一次 Wheel：后续冒烟、上传与 GitHub Release 都使用这一个文件，并按 SHA-256 核对它没有变化。
   build:
     name: 构建并扫描Wheel
     needs: gate
@@ -68,6 +83,8 @@ jobs:
     outputs:
       wheel-sha256: ${{ steps.wheel.outputs.sha256 }}
     steps:
+      # 经环境变量只为这次 checkout 设置 Git 的 `core.autocrlf=false` 与 `core.eol=lf`：文本文件按仓库中的 LF 原样检出，
+      # 不修改 Runner 的全局 Git 配置。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         env:
           GIT_CONFIG_COUNT: "2"
@@ -79,15 +96,19 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 离线构建 Wheel 到 `dist/`，再扫描仓库已跟踪文件与这个 Wheel，发现疑似 Secret 时失败。
       - name: 只构建一次Wheel并扫描实际制品
         run: |
           uv build --offline --wheel --out-dir dist
           uv run python scripts/secret_scan.py --artifact-dir dist
+      # `release_check.py wheel`：`dist/` 中必须恰好只有 `harnessix-<版本>-py3-none-any.whl`（隐藏文件不计），
+      # 计算它的 SHA-256 并写入步骤输出 `sha256`。
       - name: 核对文件名并记录摘要
         id: wheel
         env:
           VERSION: ${{ needs.gate.outputs.version }}
         run: uv run python scripts/release_check.py wheel --dist dist --version "$VERSION"
+      # 把 Wheel 作为工作流制品上传，供后续任务下载；保留 30 天。
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harnessix-release-wheel
@@ -95,19 +116,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # 在 Ubuntu、macOS、Windows 上用用户的安装方式（`uv tool install`）安装同一个 Wheel 并运行。
   smoke:
     name: 全新安装冒烟 ${{ matrix.os }}
     needs: [gate, build]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
+      # 一个平台失败时不取消其他平台，一次运行看到全部平台的结果。
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+    # 三个平台都用 bash 执行 `run`（Windows 上是 Git Bash），同一段脚本在三个平台上通用。
     defaults:
       run:
         shell: bash
     steps:
+      # 不检出源码：只用下载的 Wheel，模拟没有源码的用户环境。
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.12"
@@ -115,6 +140,8 @@ jobs:
         with:
           name: harnessix-release-wheel
           path: release-wheel
+      # 依次：核对下载的 Wheel 与 build 任务记录的 SHA-256 相同；`uv tool install` 安装；确认安装的版本号；
+      # 运行 `harnessix --help` 与 `harnessix license`。任一命令失败即冒烟失败。
       - name: 按用户方式安装并运行
         env:
           VERSION: ${{ needs.gate.outputs.version }}
@@ -127,14 +154,17 @@ jobs:
           uv tool run --from "$wheel" harnessix --help
           uv tool run --from "$wheel" harnessix license
 
+  # 用 PyPI 可信发布（OIDC，无长期 API Token）上传 Wheel。
   publish:
     name: 发布到PyPI
     needs: [gate, build, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 运行在 GitHub 环境 `pypi` 中：该环境只允许 `v*` 标签部署，PyPI 只信任本仓库 `release.yml` 在这个环境中签发的身份。
     environment:
       name: pypi
       url: https://pypi.org/project/harnessix/${{ needs.gate.outputs.version }}/
+    # 只有这个任务拥有 `id-token: write`，用于向 PyPI 换取上传凭据。
     permissions:
       id-token: write
     steps:
@@ -142,19 +172,23 @@ jobs:
         with:
           name: harnessix-release-wheel
           path: dist
+      # 上传前再核对一次 SHA-256，确认上传的就是冒烟通过的那个 Wheel。
       - name: 上传前再次核对摘要
         env:
           WHEEL_SHA256: ${{ needs.build.outputs.wheel-sha256 }}
         run: echo "$WHEEL_SHA256  $(ls dist/*.whl)" | sha256sum --check
+      # 官方上传 Action；同时生成来源证明（PEP 740）。同一版本号在 PyPI 上只能上传一次。
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
 
+  # 创建 GitHub Release，附上 Wheel、`SHA256SUMS` 和 CHANGELOG 中本版本的小节。
   github-release:
     name: 创建GitHub Release
     needs: [gate, build, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # `contents: write` 用于创建 Release 并上传附件。
     permissions:
       contents: write
     steps:
@@ -167,6 +201,8 @@ jobs:
         with:
           name: harnessix-release-wheel
           path: dist
+      # 写出 `SHA256SUMS`；用 `release_check.py notes` 提取本版本的 CHANGELOG 小节作为发布说明；
+      # `--verify-tag` 要求标签已存在于远端；预发布版本加 `--prerelease`，在 GitHub 上标为 Pre-release。
       - name: 附上Wheel、摘要和CHANGELOG说明
         env:
           GH_TOKEN: ${{ github.token }}
