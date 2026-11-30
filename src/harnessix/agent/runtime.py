@@ -887,7 +887,21 @@ class AgentRuntime:
         )
 
     async def resume_thread(self, thread_id: UUID) -> Thread:
-        """重新附着到已持久化Thread；恢复动作只发生在Runtime打开阶段。"""
+        """重新附着到已持久化Thread；恢复动作只发生在Runtime打开阶段。
+
+        在Thread锁内读取投影，使返回值不会是某个状态命令提交到一半时的快照。本方法不写入事件，
+        也不推进任何Turn；结果以`resume`遥测计数（`completed`或`rejected`）。
+
+        Args:
+            thread_id: 要附着的Thread。
+
+        Returns:
+            Thread当前投影的深拷贝。
+
+        Raises:
+            KernelError: `runtime_closed`、`thread_not_found`、`thread_archived`（已归档的
+                Thread不能恢复），或Session读取失败。
+        """
         self._ensure_open()
         try:
             async with self._lock(thread_id):
@@ -920,18 +934,33 @@ class AgentRuntime:
 
         任一步抛出`KernelError`时上报`fork rejected`遥测，不创建子Thread。
 
+        Args:
+            source_thread_id: 来源Thread。
+            request_id: 调用方给出的Fork请求身份，长度 1 至 256 个Unicode字符；同一来源与同一
+                `request_id`总是对应同一个子Thread，重复请求幂等。
+            through_turn_id: 冻结历史截止的Turn（包含该Turn），必须已终结；None表示截至来源的
+                最后一个Turn（来源还没有Turn时取它继承的Fork快照历史）。无论取哪个值，来源
+                Thread都不能有活跃Turn，也不能已归档。
+
+        Returns:
+            新创建的子Thread，或同一请求先前创建的子Thread。
+
         Raises:
             KernelError: `runtime_closed`、`thread_fork_invalid`、`thread_fork_conflict`、
-                `event_conflict`、快照或Artifact核对失败，或创建失败。
+                `event_conflict`、`thread_busy`、`thread_archived`、`turn_not_found`、
+                `sequence_conflict`（来源在冻结与创建之间发生变化）、快照或Artifact核对失败，
+                或创建失败。
         """
         self._ensure_open()
         try:
+            # 第 1 步：校验请求身份，并派生确定的子Thread ID（身份命名空间固定为v1）。
             if not request_id or len(request_id) > 256:
                 raise KernelError("thread_fork_invalid", "Fork request_id长度必须为1到256")
             await self.validate_public_input({"request_id": request_id})
             destination_thread_id = uuid5(
                 source_thread_id, f"harnessix.thread-fork/v1:{request_id}"
             )
+            # 第 2 步：持有来源Thread的锁，冻结期间来源不会被本Runtime的其他命令改变。
             async with self._lock(source_thread_id):
                 source = await self.store.get_thread(source_thread_id)
                 existing = await self._load_existing_fork(destination_thread_id)
@@ -946,11 +975,14 @@ class AgentRuntime:
                     await self._compaction_coordinator.verify_history_artifacts(
                         source, prepared.model_history, CancelToken()
                     )
+                # 事件ID由子Thread派生、时间取来源的`updated_at`，同一请求重复构造得到相同的事件，
+                # Session据此把重复的Fork当作幂等。
                 draft = EventDraft(
                     event_id=uuid5(destination_thread_id, "harnessix.thread-fork-event/v1"),
                     occurred_at=source.updated_at,
                     payload=ThreadForked(workspace=source.workspace, snapshot=prepared.snapshot),
                 )
+                # 第 3 步：已有子Thread时只核对来源一致；否则检查公开输出后以来源序号CAS创建。
                 if existing is not None:
                     _require_same_fork(existing, source, prepared.snapshot)
                     self._services.telemetry.thread_lifecycle(
@@ -979,6 +1011,12 @@ class AgentRuntime:
 
         子Thread的ID沿用v1的身份命名空间，升级之后同一请求也不会生成第二个子Thread。
 
+        Args:
+            destination_thread_id: 由来源Thread与`request_id`派生的子Thread ID。
+
+        Returns:
+            已存在的子Thread；该ID上还没有Thread时为None。
+
         Raises:
             KernelError: `thread_fork_conflict`，该ID上已有一个不是Fork的Thread；读取失败时
                 原样抛出。
@@ -994,7 +1032,27 @@ class AgentRuntime:
         return existing
 
     async def archive_thread(self, thread_id: UUID, *, reason: str | None = None) -> Thread:
-        """将无活跃Turn的Thread原子标记为只读归档；重复请求返回已有状态。"""
+        """将无活跃Turn的Thread原子标记为只读归档；重复请求返回已有状态。
+
+        流程：
+        1. 对`reason`做入站保护检查。
+        2. 在Thread锁内读取：已经归档时，原因相同则返回已有状态（遥测`idempotent`），原因不同
+           则以`thread_archive_conflict`拒绝；有活跃Turn时以`thread_busy`拒绝。
+        3. 以CAS追加`ThreadArchived`。归档之后不能再接受新Turn、恢复或作为Fork来源。
+
+        任一步抛出`KernelError`时上报`archive rejected`遥测，不写入事件。
+
+        Args:
+            thread_id: 要归档的Thread。
+            reason: 归档原因，原样持久化；None表示不记录原因。重复归档时必须与第一次相同。
+
+        Returns:
+            归档后的Thread；重复请求时为已有状态的深拷贝。
+
+        Raises:
+            KernelError: `runtime_closed`、入站保护拒绝、`thread_not_found`、
+                `thread_archive_conflict`、`thread_busy`，或追加失败。
+        """
         self._ensure_open()
         await self.validate_public_input({"reason": reason})
         try:
@@ -1039,6 +1097,18 @@ class AgentRuntime:
            （`require_retryable_source`）。
         3. 把`TurnStarted`、用户消息Item与取消说明（`cancelled_turn_notice_payloads`）在同一事务中
            以CAS追加。
+
+        Args:
+            thread_id: 接纳Turn的Thread。
+            turn_id: 新Turn的ID：`run_turn`、`retry_turn`传入随机ID，`accept_turn`、
+                `accept_retry_turn`传入由`request_id`派生的确定ID。重复请求时不使用它。
+            prompt: 用户消息正文；Retry时是`RETRY_INSTRUCTIONS`。
+            request_id: 调用方给出的请求身份；同一Thread内同一`request_id`只接纳一次。
+            budget: 新Turn的资源预算，随`TurnStarted`持久化后不再改变。
+            trace_context: 随`TurnStarted`持久化的Trace Context；None表示不记录。
+            retry_of_turn_id: Retry的来源Turn；None表示普通Turn。
+            execution_mode: `"immediate"`表示调用方随后立即驱动；`"deferred"`表示只持久化接受
+                边界，由之后的`resume_turn`驱动，启动恢复也保留这类Turn。
 
         Returns:
             Turn，以及它是否由本次调用新建（重复请求返回已有Turn时为False）。
@@ -1093,10 +1163,44 @@ class AgentRuntime:
         budget: Budget | None = None,
         trace_context: TraceContext | None = None,
     ) -> Turn:
+        """接受并在当前Task中执行一个新Turn，直到它终结或停在等待边界（提问、人工审批）。
+
+        流程：
+        1. 对`trace_context`做入站保护检查；生成随机的Turn ID与新的取消令牌，把（Thread、令牌、
+           当前Task）登记到`_active`，使`cancel`与关闭能找到正在执行的Turn。
+        2. 在`turn`遥测区间内接纳Turn（`_accept`，执行方式`immediate`）。`request_id`已被接纳过
+           时不再执行，直接取已有Turn作为结果。
+        3. 新接纳的Turn交给`_continue`驱动；`_continue`把Turn循环中的错误、用户取消与超时都
+           落为终态并返回。
+        4. 结果停在宿主可以当场决定的审批时，由宿主应答器批准并继续
+           （`_settle_automatic_approvals`）。
+        5. 无论成败，从`_active`移除登记。
+
+        调用本方法的Task被取消（`asyncio.CancelledError`）时：重新读取持久事实，若Turn已经接纳
+        且仍是活跃Turn，则以`cancelled`（“调用方任务取消”）终结它，然后原样抛出取消。
+
+        Args:
+            thread_id: 接纳Turn的Thread。
+            prompt: 用户消息正文。
+            request_id: 调用方给出的请求身份，用于幂等接纳。
+            budget: Turn的资源预算；None时使用`Budget()`的默认值。
+            trace_context: 上游Trace Context，作为`turn`遥测区间的父；None表示以当前上下文为父。
+
+        Returns:
+            终结的Turn，或停在`waiting_input`、`waiting_approval`的Turn；`request_id`重复时为
+            已有Turn的当前状态。
+
+        Raises:
+            KernelError: `runtime_closed`、入站保护拒绝、接纳失败（见`_accept`）、终结Turn本身
+                失败，或宿主应答器的决定提交失败。Turn循环中的错误已由`_continue`落为`failed`
+                终态，不再抛出。
+            asyncio.CancelledError: 调用本方法的Task被取消。
+        """
         self._ensure_open()
         if trace_context is not None:
             await self.validate_public_input(trace_context.model_dump(mode="json"))
         limits = budget or Budget()
+        # 第 1 步：先登记再接纳，接纳完成的瞬间`cancel`就能找到这个Turn的令牌。
         turn_id = new_id()
         token = CancelToken()
         task = asyncio.current_task()
@@ -1118,6 +1222,7 @@ class AgentRuntime:
                     self._services.telemetry.trace_context() or trace_context,
                 )
                 operation.bind_turn(turn.turn_id)
+                # 第 3、4 步：只驱动本次新接纳的Turn；重复请求返回已有Turn，不再驱动。
                 result = await self._continue(thread_id, turn_id, token) if accepted else turn
                 result = await self._settle_automatic_approvals(thread_id, turn_id, token, result)
                 operation.finish(result.status.value, result.error)
@@ -1138,7 +1243,26 @@ class AgentRuntime:
         budget: Budget | None = None,
         trace_context: TraceContext | None = None,
     ) -> Turn:
-        """只提交Turn接受边界；供产品服务在响应前持久化用户输入。"""
+        """只提交Turn接受边界；供产品服务在响应前持久化用户输入。
+
+        Turn以执行方式`deferred`接纳：不打开Provider流，也不执行工具。App Server先调用本方法
+        并响应客户端，再在后台任务中以`resume_turn`驱动；宿主在驱动之前退出时，启动恢复保留
+        这个`accepted`边界，之后仍可安全续跑。
+
+        Args:
+            thread_id: 接纳Turn的Thread。
+            prompt: 用户消息正文。
+            request_id: 调用方给出的请求身份；Turn ID由Thread与它确定性派生，重复请求得到同一
+                Turn。
+            budget: Turn的资源预算；None时使用`Budget()`的默认值。
+            trace_context: 随`TurnStarted`持久化的Trace Context；None表示不记录。
+
+        Returns:
+            新接纳的`accepted` Turn；`request_id`重复时为已有Turn的当前状态。
+
+        Raises:
+            KernelError: `runtime_closed`，或接纳失败（见`_accept`）。
+        """
 
         self._ensure_open()
         turn_id = uuid5(thread_id, f"harnessix.turn/v1:{request_id}")
@@ -1162,11 +1286,33 @@ class AgentRuntime:
         budget: Budget | None = None,
         trace_context: TraceContext | None = None,
     ) -> Turn:
-        """从最新可重试终态创建新Turn；不重开来源，也不自动越过未知效果。"""
+        """从最新可重试终态创建新Turn；不重开来源，也不自动越过未知效果。
+
+        流程与`run_turn`相同，区别是：用户消息是`RETRY_INSTRUCTIONS`，`TurnStarted`记录来源
+        Turn，接纳时核对来源可以重试（`require_retryable_source`），遥测区间名为`retry`。来源
+        Turn保持原样，它的错误、用量与Item仍可审计。
+
+        Args:
+            thread_id: 来源Turn所在的Thread。
+            source_turn_id: 要重试的来源Turn：必须是Thread中最新的Turn，状态为`failed`、
+                `cancelled`或`interrupted`，且没有结果为`unknown`的工具调用。
+            request_id: 调用方给出的请求身份，用于幂等接纳。
+            budget: 新Turn的资源预算；None时使用`Budget()`的默认值。
+            trace_context: 上游Trace Context；None表示以当前上下文为父。
+
+        Returns:
+            新Turn终结或停在等待边界时的状态；`request_id`重复时为已有Turn的当前状态。
+
+        Raises:
+            KernelError: `runtime_closed`、入站保护拒绝、`thread_busy`、`turn_retry_not_latest`、
+                `turn_not_retryable`、`retry_unsafe_effect`，或其他接纳与终结失败（见`run_turn`）。
+            asyncio.CancelledError: 调用本方法的Task被取消；已接纳的Turn以`cancelled`终结。
+        """
         self._ensure_open()
         if trace_context is not None:
             await self.validate_public_input(trace_context.model_dump(mode="json"))
         limits = budget or Budget()
+        # 与`run_turn`相同：先登记取消令牌与当前Task，再接纳。
         turn_id = new_id()
         token = CancelToken()
         task = asyncio.current_task()
@@ -1196,6 +1342,7 @@ class AgentRuntime:
                 operation.finish(result.status.value, result.error)
                 return result
         except asyncio.CancelledError:
+            # 宿主收回了调用方Task：重读持久事实，已接纳且仍活跃的Turn以`cancelled`终结。
             await self._cancel_task(thread_id, turn_id)
             raise
         finally:
@@ -1210,7 +1357,26 @@ class AgentRuntime:
         budget: Budget | None = None,
         trace_context: TraceContext | None = None,
     ) -> Turn:
-        """只提交Retry Turn接受边界；执行由显式resume继续。"""
+        """只提交Retry Turn接受边界；执行由显式resume继续。
+
+        与`accept_turn`相同地以`deferred`方式接纳，用户消息是`RETRY_INSTRUCTIONS`，并核对来源
+        Turn可以重试。
+
+        Args:
+            thread_id: 来源Turn所在的Thread。
+            source_turn_id: 要重试的来源Turn，条件见`retry_turn`。
+            request_id: 调用方给出的请求身份；新Turn的ID由Thread与它确定性派生（命名空间
+                `harnessix.turn-retry/v1`，与普通Turn不同）。
+            budget: 新Turn的资源预算；None时使用`Budget()`的默认值。
+            trace_context: 随`TurnStarted`持久化的Trace Context；None表示不记录。
+
+        Returns:
+            新接纳的`accepted` Turn；`request_id`重复时为已有Turn的当前状态。
+
+        Raises:
+            KernelError: `runtime_closed`、`thread_busy`、`turn_retry_not_latest`、
+                `turn_not_retryable`、`retry_unsafe_effect`，或其他接纳失败（见`_accept`）。
+        """
 
         self._ensure_open()
         turn_id = uuid5(thread_id, f"harnessix.turn-retry/v1:{request_id}")
@@ -1227,6 +1393,27 @@ class AgentRuntime:
         return turn
 
     async def resume_turn(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """显式续跑一个停在持久边界的Turn，直到它终结或再次停在等待边界。
+
+        App Server在`accept_turn`、`accept_retry_turn`之后的后台任务中调用它，客户端答复提问
+        或审批之后也经它继续。续跑的步骤见`_resume_turn`。
+
+        调用本方法的Task被取消（`asyncio.CancelledError`）时：若Turn没有登记在`_active`中（取消
+        在开始执行之前到达，或执行已经结束），只对仍停在`accepted`的Turn提交`cancelled`终态，
+        否则它会一直停在`accepted`；正由其他任务执行的Turn、停在等待审批或提问的Turn保持原状。
+        随后原样抛出取消。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要续跑的Turn。
+
+        Returns:
+            终结的Turn，或停在`waiting_input`、`waiting_approval`的Turn；Turn已经终结时原样返回。
+
+        Raises:
+            KernelError: 见`_resume_turn`。
+            asyncio.CancelledError: 调用本方法的Task被取消。
+        """
         try:
             return await self._resume_turn(thread_id, turn_id)
         except asyncio.CancelledError:
@@ -1249,14 +1436,25 @@ class AgentRuntime:
            （`resume_after_approval`→`_continue`），再处理续跑中出现的可由宿主决定的审批。
         4. 无论成败，从正在执行的Turn表中移除该Turn。
 
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要续跑的Turn。
+
+        Returns:
+            Turn已终结时原样返回；停在未过期的`waiting_input`时原样返回；超时终结时返回`failed`
+            的Turn；否则返回续跑之后终结或停在等待边界的Turn。
+
         Raises:
-            KernelError: `runtime_closed`、`legacy_process_state_archived`、`turn_not_resumable`、
-                `turn_busy`；续跑中的错误见`_continue`。
+            KernelError: `runtime_closed`、`turn_not_found`、`legacy_process_state_archived`、
+                `turn_not_resumable`、`turn_busy`（同一Turn已在本Runtime中执行）；续跑中的错误由
+                `_continue`落为终态，终结或宿主应答器提交决定本身失败时原样抛出。
         """
         self._ensure_open()
+        # 本次续跑专用的取消令牌；只有通过第 1 步的核对后才登记到`_active`。
         token = CancelToken()
         task = asyncio.current_task()
         assert task is not None
+        # 第 1 步：核对与登记在同一把锁内完成，两个并发续跑只有一个能登记为执行方。
         async with self._lock(thread_id):
             turn = get_turn(await self.store.get_thread(thread_id), turn_id)
             if turn.status in TERMINAL_TURNS:
@@ -1270,8 +1468,10 @@ class AgentRuntime:
                 raise KernelError("turn_busy", "Turn 已在执行")
             if not expire_waiting_input:
                 self._active[turn_id] = (thread_id, token, task)
+        # 第 2 步：终结在锁外进行，`TurnFinisher.finish`自己取同一把锁（锁不可重入）。
         if expire_waiting_input:
             return await self._fail_for_time_budget(thread_id, turn_id)
+        # 第 3 步在`turn`遥测区间内续跑；第 4 步在`finally`中移除登记，异常与取消时同样执行。
         try:
             with self._services.telemetry.operation(
                 "turn",
@@ -1297,7 +1497,26 @@ class AgentRuntime:
     async def _settle_automatic_approvals(
         self, thread_id: UUID, turn_id: UUID, token: CancelToken, result: Turn
     ) -> Turn:
-        """执行停在可由宿主决定的审批时，当场批准并继续；其余审批照常交给人工。"""
+        """执行停在可由宿主决定的审批时，当场批准并继续；其余审批照常交给人工。
+
+        循环：Turn停在`waiting_approval`且`_auto_approve`提交了决定时，续跑Turn
+        （`resume_after_approval`）并检查新的结果；Turn不再等待审批，或应答器不决定（没有
+        应答器、审批不是仍待决定的Trusted Action审批、应答器返回None）时结束。调用方不得持有
+        该Thread的锁。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 刚执行或续跑过的Turn。
+            token: 本次执行的取消令牌，续跑时沿用。
+            result: 执行或续跑得到的Turn。
+
+        Returns:
+            不再能由宿主当场决定时的Turn；`result`不在等待审批时原样返回。
+
+        Raises:
+            KernelError: 读取Turn失败，或提交决定失败（`approval_conflict`、`approval_closed`
+                除外，见`_auto_approve`）；续跑中的错误见`_continue`。
+        """
 
         while result.status == TurnStatus.WAITING_APPROVAL and await self._auto_approve(
             thread_id, turn_id
@@ -1308,7 +1527,26 @@ class AgentRuntime:
         return result
 
     async def _auto_approve(self, thread_id: UUID, turn_id: UUID) -> bool:
-        """当前待批审批由宿主应答器认可时，经公开审批入口落盘决定；调用时不得持有Thread锁。"""
+        """当前待批审批由宿主应答器认可时，经公开审批入口落盘决定；调用时不得持有Thread锁。
+
+        流程：
+        1. 没有宿主应答器时返回False。
+        2. 读取Turn；只有Turn停在`waiting_approval`、第一个待执行调用的审批Item仍是`started`、
+           且审批内容是Trusted Action审批时才继续，否则返回False。
+        3. 应答器返回None（交给人工）时返回False；否则以审批记录的ID与请求指纹调用
+           `reply_approval`提交决定。人工恰好先作出决定（`approval_conflict`或
+           `approval_closed`）时以已落盘的决定为准，同样返回True。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 可能停在审批的Turn。
+
+        Returns:
+            提交了决定，或审批已被他人决定时为True；没有可由宿主决定的审批时为False。
+
+        Raises:
+            KernelError: 读取Turn失败，或`reply_approval`以其他错误码拒绝。
+        """
 
         if self._approval_responder is None:
             return False
