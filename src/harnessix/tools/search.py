@@ -1,4 +1,12 @@
-"""内置Coding Tool：执行有界文件发现、Glob与文本搜索。"""
+"""内置Coding Tool：执行有界文件发现、Glob与文本搜索。
+
+POSIX上glob与grep的实现。遍历经`Workspace`逐段无链接跟随地打开目录，按完整路径的字典序给出候选
+文件；每个候选再打开一次并核对身份，遍历后被替换的文件报`workspace_changed`。逐行匹配、预览截取、
+字面量回退与结果组装也在这里，Windows实现（`tools.windows_search`）复用它们。
+
+本模块不负责：路径校验（见`tools.workspace`）、模式与include的匹配规则（见`tools.patterns`）、
+正则引擎（见`tools.grep_matcher`）和Artifact的发布（只把完整记录收进`SearchCapture`）。
+"""
 
 from __future__ import annotations
 
@@ -58,7 +66,11 @@ from harnessix.tools.workspace import ReadOperation, Workspace, identity, revisi
 
 
 class SearchCapture:
-    """预览之外的记录仍有硬上限；不将超过预算的前缀当作完整正文。"""
+    """预览之外的记录仍有硬上限；不将超过预算的前缀当作完整正文。
+
+    收集一次搜索的全部结果记录（每条一行JSON），供运行时另存为Artifact。`complete`由搜索在结束时
+    设置：只有扫描没有缺口、也没有因时限提前结束时才为真。只在一次搜索内由一个线程使用。
+    """
 
     def __init__(self) -> None:
         self.body = bytearray()
@@ -66,6 +78,12 @@ class SearchCapture:
         self.complete = False
 
     def append(self, encoded: str) -> None:
+        """追加一条已编码的记录。
+
+        Raises:
+            ReadToolError: `limit_exceeded`，超过Artifact的字节数或记录数上限；此时整次搜索失败，
+                不返回部分结果。
+        """
         data = (encoded + "\n").encode("utf-8")
         if len(self.body) + len(data) > MAX_ARTIFACT_BYTES or self.records >= MAX_ARTIFACT_RECORDS:
             raise ReadToolError("limit_exceeded")
@@ -75,6 +93,8 @@ class SearchCapture:
 
 @dataclass
 class _Scan:
+    """一次搜索的可变扫描计数与所用上限；结束时用`snapshot()`冻结为公开统计。"""
+
     entries_scanned: int = 0
     files_read: int = 0
     bytes_read: int = 0
@@ -91,6 +111,7 @@ class _Scan:
     stats_type: type[SearchStats] = SearchStats
 
     def snapshot(self) -> SearchStats:
+        """按本次合同的统计类型返回当前计数；只包含公开字段。"""
         return self.stats_type.model_validate(
             {name: getattr(self, name) for name in SearchStats.model_fields}
         )
@@ -110,6 +131,13 @@ def glob_walk(args: GlobInput, pattern: PathPattern) -> GlobWalk:
 
 @dataclass(frozen=True, slots=True)
 class GlobWalk:
+    """一种Glob合同的遍历方式与输出类型。
+
+    Attributes:
+        descend: 判断某个目录（相对起点）之下是否可能有命中；None表示进入全部目录。
+        output: 结果合同类型。
+    """
+
     descend: Callable[[str], bool] | None
     output: type[GlobOutput]
 
@@ -132,6 +160,8 @@ def _scan_for(args: SearchInput) -> _Scan:
 
 @dataclass(frozen=True)
 class _Candidate:
+    """遍历时看到的一个条目：相对工作区根的路径与当时`lstat`的结果，用于再次打开时核对身份。"""
+
     path: str
     info: os.stat_result
 
@@ -140,6 +170,11 @@ class _Candidate:
 def _open_candidate(
     workspace: Workspace, node: _Candidate, operation: ReadOperation, *, directory: bool
 ) -> Iterator[int]:
+    """打开遍历时看到的条目并确认仍是同一个对象。
+
+    条目已消失、变成被拒绝的路径或换了类型，说明遍历与读取之间工作区被改动，一律报
+    `workspace_changed`；`PermissionError`原样上抛，由调用方计入unreadable_entries。
+    """
     try:
         with workspace.open(node.path, operation, directory=directory) as fd:
             if identity(os.fstat(fd)) != identity(node.info):
@@ -235,6 +270,11 @@ def _collect(
 
 
 class _Records:
+    """可见结果的预算：条数不超过max_results，记录字节数不超过本合同的记录上限。
+
+    第一次放不下时记下原因（result_limit或output_limit），此后一律拒绝。
+    """
+
     def __init__(self, args: SearchInput) -> None:
         self.maximum = args.max_results
         self.max_bytes = (
@@ -246,6 +286,7 @@ class _Records:
         self.reason: Literal["result_limit", "output_limit"] | None = None
 
     def accept(self, encoded: str) -> bool:
+        """预算内时计入这条记录并返回True；否则记下截断原因并返回False。"""
         if self.count >= self.maximum:
             self.reason = "result_limit"
         elif self.bytes + len(encoded.encode("utf-8")) + 1 > self.max_bytes:
@@ -264,6 +305,15 @@ def glob(
     *,
     capture: SearchCapture | None = None,
 ) -> GlobOutput:
+    """列出起点下与pattern匹配的普通文件，按路径升序。
+
+    先完整遍历，再逐个打开匹配的文件确认仍可读。给出`capture`时把全部匹配写入其中，可见结果
+    照样按预算截断；不给时预算用尽即停止。
+
+    Raises:
+        ReadToolError: `limit_exceeded`（遍历超出条目、名字或深度上限，或`capture`超限）、
+            `workspace_changed`、`timeout`，以及打开起点时的各错误码。
+    """
     scan, pattern, records = _scan_for(args), PathPattern(args.pattern), _Records(args)
     walk, paths = glob_walk(args, pattern), []
     for node in list(_collect(workspace, args, operation, scan, walk.descend)):
@@ -297,6 +347,11 @@ def glob(
 
 
 def _read(fd: int, operation: ReadOperation, scan: _Scan) -> str | None:
+    """读取并解码一个候选文件；过大、不是UTF-8或是二进制时计入统计并返回None。
+
+    Raises:
+        ReadToolError: `limit_exceeded`，读取中文件长过单文件上限，或本次搜索的读取总量超限。
+    """
     if os.fstat(fd).st_size > MAX_SEARCH_FILE_BYTES:
         scan.oversized_files += 1
         return None
@@ -325,6 +380,7 @@ def _read(fd: int, operation: ReadOperation, scan: _Scan) -> str | None:
 
 
 def _preview(text: str, index: int) -> tuple[str, bool]:
+    """返回一行的有界片段与是否截断；`index`是命中位置，超长行从它之前16个字符处开始截取。"""
     # 整行放得下就原样返回（含行首缩进），模型可直接复制为精确编辑锚点；超长行才从匹配点前截取。
     fits = len(text.encode("utf-8")) <= MAX_MATCH_BYTES
     start = 0 if fits else max(0, index - 16)
@@ -334,10 +390,13 @@ def _preview(text: str, index: int) -> tuple[str, bool]:
 
 
 class _LineStats(Protocol):
+    """逐行匹配需要累加的统计：只有超长行计数。"""
+
     long_lines: int
 
 
 def _line_text(raw: str) -> str:
+    """去掉行尾的换行符（以及其前的回车），只用于匹配和显示。"""
     return raw[:-1].removesuffix("\r") if raw.endswith("\n") else raw
 
 
@@ -352,7 +411,28 @@ def grep_line_matches(
     content: bytes | None = None,
     matcher: LineMatcher | None = None,
 ) -> Iterator[GrepMatch]:
-    """单一内容观察内用有界滚动窗口生成命中；POSIX与原生读取端复用。"""
+    """单一内容观察内用有界滚动窗口生成命中；POSIX与原生读取端复用。
+
+    整份文本即可断定无命中时直接返回，不逐行扫描。否则每行只报告首个命中；超过`MAX_LINE_BYTES`
+    的行不匹配，计入`scan.long_lines`。前后各保留
+    context_lines行组成上下文。快照Grep的每个命中带上整份内容的SHA-256与字节数：`content`给出时
+    用它（原生端的原始字节），否则把`text`重新编码（严格解码保证能还原原始字节）。
+
+    Args:
+        path: 文件相对工作区根的路径。
+        revision: 这次观察的修订号，写入每个命中。
+        text: 文件的完整文本。
+        args: Grep输入。
+        operation: 取消与时限。
+        scan: 累加超长行计数的统计对象。
+        content: 文件的原始字节；None时由`text`编码得到。
+        matcher: 已编译的匹配器；None时按`args`现建一个。
+
+    Raises:
+        RegexSearchError: 匹配器构建失败或单行匹配超时。
+        ReadToolError: `timeout`。
+        TurnCancelled: 调用方取消。
+    """
     if matcher is None:
         matcher = build_line_matcher(args, operation)
     operation.checkpoint()
@@ -455,10 +535,12 @@ class LiteralFallback:
     def start(
         cls, args: GrepInput, operation: ReadOperation, capture: SearchCapture | None
     ) -> LiteralFallback | None:
+        """查询需要字面量回退时建立回退收集器，否则返回None；有`capture`时回退另有自己的捕获。"""
         literal = literal_fallback_args(args)
         return None if literal is None else cls(literal, operation, capture)
 
     def observe(self, hits: Iterator[GrepMatch]) -> None:
+        """收集一个文件的字面量命中；捕获超限时放弃回退，不影响正则结果。"""
         if self.abandoned:
             return
         try:
@@ -476,9 +558,11 @@ class LiteralFallback:
             self.abandoned = True
 
     def replaces(self, regex_matches: list[GrepMatch]) -> bool:
+        """正则没有任何命中、回退未被放弃且找到了字面量命中时，结果改用回退。"""
         return not regex_matches and not self.abandoned and bool(self.matches)
 
     def publish_to(self, capture: SearchCapture | None) -> None:
+        """把回退捕获的记录并入整次搜索的捕获；任一方不存在时不做任何事。"""
         if capture is not None and self.capture is not None:
             capture.body.extend(self.capture.body)
             capture.records += self.capture.records
@@ -545,6 +629,17 @@ def grep(
     *,
     capture: SearchCapture | None = None,
 ) -> GrepOutput:
+    """在起点下按include选出的文件里逐行查找query，命中按(路径, 行号)升序。
+
+    边遍历边读：候选按完整路径字典序给出，命中顺序与全部收集后排序相同。快照Grep要求文件在读取
+    前后修订状态不变。正则查询完整扫描无命中时可改用字面量回退的结果；快照Grep读取超时而已有命中
+    时返回这些命中并标为time_limit。
+
+    Raises:
+        ReadToolError: `no_files_searched`（起点下有文件但无一符合include）、`limit_exceeded`、
+            `workspace_changed`、`timeout`（没有可返回的命中时），以及打开起点时的各错误码。
+        RegexSearchError: `tool_regex_unavailable`、`tool_regex_invalid`、`tool_regex_timeout`。
+    """
     matcher = build_line_matcher(args, operation)
     fallback = LiteralFallback.start(args, operation, capture)
     scan, records = _scan_for(args), _Records(args)
