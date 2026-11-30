@@ -15,7 +15,8 @@ from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.workspace_patch_source_contracts import WorkspacePatchSourceReference
 from harnessix.thread.approvals import trusted_action_invocation_id
-from harnessix.thread.models import ItemStatus, Thread, ToolCallContent, ToolResultContent
+from harnessix.thread.models import ItemStatus, Thread, ToolCallContent, ToolResultContent, Turn
+from harnessix.trusted_actions.contracts import ActionRouteSnapshot
 from harnessix.trusted_actions.router import TrustedActionRouter
 from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
 
@@ -43,17 +44,16 @@ class OwnedWorkspacePatch:
 
 
 def completed_workspace_patches(thread: Thread) -> tuple[CompletedWorkspacePatch, ...]:
-    """只遍历本Thread的Turn，按成功Result持久顺序配对，不接纳Fork继承快照。"""
+    """列出本Thread里成功的Workspace Patch，按成功结果在Turn里的持久顺序排列。
+
+    只遍历本Thread自己的Turn，不接纳Fork继承的快照。一条结果算作成功的Patch，要求：结果Item已完成、
+    结果为`succeeded`、带Trusted Action效果且效果状态为`succeeded`；同一Turn里有对应的已完成Patch
+    调用（`_completed_patch_calls`）；效果的计划标识等于按Thread、Turn与调用算出的调用标识。
+    返回的引用尚未核对Router与事务，不构成授权。
+    """
     completed = []
     for turn in thread.turns:
-        calls = {
-            item.content.call_id: item.content
-            for item in turn.items
-            if isinstance(item.content, ToolCallContent)
-            and item.status is ItemStatus.COMPLETED
-            and item.content.tool == WORKSPACE_PATCH_TOOL
-            and item.content.tool_fingerprint is not None
-        }
+        calls = _completed_patch_calls(turn)
         for item in turn.items:
             result = item.content
             if (
@@ -69,6 +69,18 @@ def completed_workspace_patches(thread: Thread) -> tuple[CompletedWorkspacePatch
             if result.trusted_action.plan_id == target:
                 completed.append(CompletedWorkspacePatch(turn.turn_id, call, result, target))
     return tuple(completed)
+
+
+def _completed_patch_calls(turn: Turn) -> dict[UUID, ToolCallContent]:
+    """返回一个Turn里已完成、带工具指纹的Workspace Patch调用，按调用标识索引。"""
+    return {
+        item.content.call_id: item.content
+        for item in turn.items
+        if isinstance(item.content, ToolCallContent)
+        and item.status is ItemStatus.COMPLETED
+        and item.content.tool == WORKSPACE_PATCH_TOOL
+        and item.content.tool_fingerprint is not None
+    }
 
 
 def load_owned_workspace_patch(
@@ -99,22 +111,8 @@ def load_owned_workspace_patch(
             `workspace_patch_source_not_published`，原事务没有完成发布。
         KernelError: 读取Route或事务时的其他错误原样抛出。
     """
-    matching = [
-        item for item in completed_workspace_patches(thread) if item.transaction_id == target
-    ]
-    if len(matching) != 1:
-        raise WorkspacePatchOwnershipError(
-            "workspace_patch_source_not_owned", "Patch不属于本会话的成功修改"
-        )
-    completed = matching[0]
-    if pure_progress is not None:
-        route = router.status(target, checkpoint=checkpoint, pure_progress=pure_progress)
-    else:
-        route = (
-            router.status(target)
-            if checkpoint is None
-            else router.status(target, checkpoint=checkpoint)
-        )
+    completed = _require_single_owned_patch(thread, target)
+    route = _read_route_status(router, target, checkpoint, pure_progress)
     effect = completed.result.trusted_action
     if (
         effect is None
@@ -130,16 +128,7 @@ def load_owned_workspace_patch(
             "workspace_patch_source_not_owned", "原Patch调用与Route不一致"
         )
     planner = WorkspacePatchTransactionPlanner(transactions, lambda _: Path(thread.workspace))
-    if pure_progress is not None:
-        record = planner.load(
-            route.plan, proposal, checkpoint=checkpoint, pure_progress=pure_progress
-        )
-    else:
-        record = (
-            planner.load(route.plan, proposal)
-            if checkpoint is None
-            else planner.load(route.plan, proposal, checkpoint=checkpoint)
-        )
+    record = _load_transaction(planner, route, proposal, checkpoint, pure_progress)
     if record.state != "published":
         raise WorkspacePatchOwnershipError(
             "workspace_patch_source_not_published", "原Patch事务未完成发布"
@@ -154,3 +143,54 @@ def load_owned_workspace_patch(
         ),
         record,
     )
+
+
+def _require_single_owned_patch(thread: Thread, target: UUID) -> CompletedWorkspacePatch:
+    """要求本Thread里恰好有一次计划标识为`target`的成功Patch，并返回它。
+
+    Raises:
+        WorkspacePatchOwnershipError: `workspace_patch_source_not_owned`，没有或有多于一次。
+    """
+    matching = [
+        item for item in completed_workspace_patches(thread) if item.transaction_id == target
+    ]
+    if len(matching) != 1:
+        raise WorkspacePatchOwnershipError(
+            "workspace_patch_source_not_owned", "Patch不属于本会话的成功修改"
+        )
+    return matching[0]
+
+
+def _read_route_status(
+    router: TrustedActionRouter,
+    target: UUID,
+    checkpoint: Callable[[], None] | None,
+    pure_progress: WorkspacePureProgressFactory | None,
+) -> ActionRouteSnapshot:
+    """读取`target`的Route，只把调用方实际给出的检查点作为关键字参数传给`router.status`。
+
+    给出`pure_progress`时同时传`checkpoint`与`pure_progress`；只给出`checkpoint`时只传它；都没有
+    时不传。
+    """
+    if pure_progress is not None:
+        return router.status(target, checkpoint=checkpoint, pure_progress=pure_progress)
+    if checkpoint is None:
+        return router.status(target)
+    return router.status(target, checkpoint=checkpoint)
+
+
+def _load_transaction(
+    planner: WorkspacePatchTransactionPlanner,
+    route: ActionRouteSnapshot,
+    proposal: WorkspacePatchInput,
+    checkpoint: Callable[[], None] | None,
+    pure_progress: WorkspacePureProgressFactory | None,
+) -> WorkspaceTransactionRecord:
+    """加载Route对应的已保存事务，检查点参数的传法与`_read_route_status`相同。"""
+    if pure_progress is not None:
+        return planner.load(
+            route.plan, proposal, checkpoint=checkpoint, pure_progress=pure_progress
+        )
+    if checkpoint is None:
+        return planner.load(route.plan, proposal)
+    return planner.load(route.plan, proposal, checkpoint=checkpoint)
