@@ -94,10 +94,6 @@
       "max_lines": 40,
       "max_decision_complexity": 24
     },
-    "harnessix.context.compaction_ledger_contracts:CompactionRecord.coherent_state": {
-      "max_lines": 65,
-      "max_decision_complexity": 38
-    },
     "harnessix.context.contracts:ContextInspectionV3.internally_consistent": {
       "max_lines": 41,
       "max_decision_complexity": 22
