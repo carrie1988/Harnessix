@@ -32318,12 +32318,12 @@
       "version": "0.52.4"
     }
   ],
-  "evidence_index_sha256": "203d581150d0c006a353f4a240b8101007ee40c8d9e3463c15486fcd445616b6",
+  "evidence_index_sha256": "c74ffdeec307488e95ccb74b8fe3fcc9e145fd63c3dc4bba1cff9f59aa24cfa5",
   "legal_rights_or_notice_completeness_claimed": false,
-  "lock_sha256": "0b6fa9de2dccbd8eba518b6a03ebe045e01d16759a57abbd988bddabdb87adb7",
+  "lock_sha256": "a3eda7fe18e956477a5563ef34fd05fd8d6b079f683999da2cae62b5e7f7a1d5",
   "package_count": 79,
   "policy_sha256": "b57e8551689b01fec2580b2ba390cdab6a667fff808eac4218094a464e10212f",
-  "project_sha256": "f2aa5caa00fc7587cbbbacfd554822641c32a5e07deab024f0cf41f5c680561a",
+  "project_sha256": "cbd014f39176db56d26932ee059874a151b8f50e8948277b6d73477e6523a75c",
   "root": {
     "license": "AGPL-3.0-only",
     "license_file_sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee",
@@ -32331,7 +32331,7 @@
     "source": {
       "editable": "."
     },
-    "version": "0.10.0b62"
+    "version": "0.10.0b63"
   },
   "scope": "all_locked_distribution_archives",
   "spec_version": "harnessix.license-scan/v2",
