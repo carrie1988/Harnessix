@@ -11,6 +11,8 @@ modules:
   - protocol
   - sandbox
   - models
+  - tools
+  - processes
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0146-thinking-intensity-tiers.md
@@ -46,6 +48,7 @@ supersedes: []
 | C3/C3b | 6份生成器已不输出的协议1.0 Schema与单独的字节冻结测试`tests/protocol/test_v1_frozen_schemas.py` | 服务端只接受协议2.0；仍在生成的8份v1由生成器检查与`tests/protocol/test_schemas.py`逐字比对 |
 | S1 | `sandbox/capabilities.HostSandboxProbe`（v1）、`probe_host_sandbox`、Seatbelt/bubblewrap预检与`spec/host-sandbox-probe-v1.schema.json` | 已被`HostSandboxProbeV2`取代；产品不读写，只剩生成器与测试引用 |
 | E1 | `models/tool_result_text.TOOL_RESULT_TEXT_VERSION` | 没有任何引用 |
+| U3 | Git交付基准读取用途：`GitReadRuntime(for_delivery=True)`、`_run_baseline`、`_run_git_baseline`、`git_observation.GitBaselineReadResult`与`git_reader_binding`、`WindowsGitReadProcess.run_baseline`与交付用途绑定、`HostProcessRuntime`白名单里的三个交付专用`GIT_*`键名 | Git交付功能已删除，源码里只有测试构造交付端口；普通读取端口逐项不变 |
 
 ## 3. 设计目标与非目标
 
@@ -89,6 +92,8 @@ supersedes: []
 ## 8. 持久化与数据流程
 
 不改任何持久格式：配置v2、配置审计事件、配置快照、Session迁移与各Store存储版本都不变。
+U3不改Owner回执格式：回执v2的`raw_stdout`/`raw_stderr`由Owner照常写入并进入MAC，删除的只是读取它们的Git交付基准；
+它们与`SupervisedProcess._terminal_owner_receipt`现在只有测试使用，是否收窄回执格式留给Process输出相关批次决定。
 
 ## 9. 安全与信任边界
 
@@ -122,6 +127,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 
 | 条目 | 源码 | 测试 |
 |---|---|---|
+| U3 | [`tools/git.py`](../../src/harnessix/tools/git.py)、[`processes/git_read_windows.py`](../../src/harnessix/processes/git_read_windows.py)、[`processes/git_observation.py`](../../src/harnessix/processes/git_observation.py)、[`processes/runtime.py`](../../src/harnessix/processes/runtime.py) | [`test_git_read_port_offline.py`](../../tests/tools/test_git_read_port_offline.py)、[`test_windows_git.py`](../../tests/tools/test_windows_git.py) |
 | S1/E1 | [`sandbox/capabilities.py`](../../src/harnessix/sandbox/capabilities.py)、[`models/tool_result_text.py`](../../src/harnessix/models/tool_result_text.py) | [`tests/sandbox/test_capabilities.py`](../../tests/sandbox/test_capabilities.py) |
 | C1/C3 | [`protocol/__init__.py`](../../src/harnessix/protocol/__init__.py)、[`generate_specs.py`](../../scripts/generate_specs.py) | [`tests/protocol/test_schemas.py`](../../tests/protocol/test_schemas.py)、[`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
 | P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |

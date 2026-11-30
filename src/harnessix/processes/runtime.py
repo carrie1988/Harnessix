@@ -49,10 +49,6 @@ _ALLOWED_ENVIRONMENT_NAMES = frozenset(
         "GIT_OPTIONAL_LOCKS",
         "GIT_PAGER",
         "GIT_TERMINAL_PROMPT",
-        # Git交付基准由宿主固定关闭替换、延迟获取和网络协议；不接受模型环境。
-        "GIT_NO_REPLACE_OBJECTS",
-        "GIT_NO_LAZY_FETCH",
-        "GIT_ALLOW_PROTOCOL",
     }
 )
 # 调用方没有给出环境时使用的最小环境；子进程从不继承本进程的环境。

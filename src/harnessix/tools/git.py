@@ -32,11 +32,7 @@ from harnessix.processes.contracts import (
     ProcessRequest,
     ProcessResult,
 )
-from harnessix.processes.git_observation import (
-    GitBaselineReadResult,
-    git_reader_binding,
-    validate_git_result,
-)
+from harnessix.processes.git_observation import validate_git_result
 from harnessix.tools.contracts import MAX_RESULT_BYTES, ReadContract, ReadToolError
 from harnessix.tools.git_contracts import (
     MAX_GIT_DIFF_TEXT_BYTES,
@@ -96,7 +92,8 @@ _STATUS_ARGUMENTS: Final = (
     "-z",
 )
 
-# 读取端口对外声明的固定观察策略；实现、绑定与换行设置随端口用途另行给出。
+# 读取端口对外声明的固定观察策略；实现标识、绑定指纹与换行处理方式由
+# `GitReadRuntime.contract()`另行给出。
 # 这张表经 `GitReadRuntime.contract()` 进入 Git 工具的执行合同摘要，任何一项变化都会改变
 # 工具版本与指纹，旧版本的调用按 `tool_contract_changed` 拒绝。各键：时限（秒）、stdout 捕获
 # 上限（字节）、差异正文上限（字节）、最终工具 JSON 上限（字节），以及各项禁用的 Git 扩展点。
@@ -117,35 +114,18 @@ _PUBLIC_CONTRACT: Final = {
 }
 
 
-def _git_arguments(*, for_delivery: bool) -> tuple[str, ...]:
-    """按原生平台给出每条 Git 命令前的全局参数；交付基准用途只追加参数，不改变普通读取参数。
-
-    POSIX 用 `_GLOBAL_ARGUMENTS`，Windows 用 `processes.git_read_windows.WINDOWS_GIT_ARGUMENTS`。
-    交付基准用途另外追加：不使用替换对象（`--no-replace-objects`）、以空值关闭 fsmonitor
-    （旧版 Git 会把 `false` 当作外部帮助器名）、属性文件指向空设备、关闭子模块递归。
-
-    Args:
-        for_delivery: 为 True 时追加交付基准用途的参数。
+def _git_arguments() -> tuple[str, ...]:
+    """按原生平台给出每条 Git 命令前的全局参数。
 
     Returns:
-        冻结的全局参数元组，放在子命令之前。
+        冻结的全局参数元组，放在子命令之前：POSIX 是 `_GLOBAL_ARGUMENTS`，Windows 是
+        `processes.git_read_windows.WINDOWS_GIT_ARGUMENTS`。
     """
-    arguments: tuple[str, ...] = _GLOBAL_ARGUMENTS
     if os.name == "nt":
         from harnessix.processes.git_read_windows import WINDOWS_GIT_ARGUMENTS
 
-        arguments = WINDOWS_GIT_ARGUMENTS
-    if for_delivery:
-        arguments += (
-            "--no-replace-objects",
-            "-c",
-            "core.fsmonitor=",
-            "-c",
-            "core.attributesFile=" + os.devnull,
-            "-c",
-            "submodule.recurse=false",
-        )
-    return arguments
+        return WINDOWS_GIT_ARGUMENTS
+    return _GLOBAL_ARGUMENTS
 
 
 class GitReadRuntime:
@@ -154,12 +134,9 @@ class GitReadRuntime:
     两项能力是状态与差异；git_review按顺序组合二者。每次读取都新建一个进程端口，并核对其绑定
     指纹与构造时一致，宿主绑定变化时报`process_binding_changed`。换行设置在首次成功探测后缓存。
 
-    `for_delivery=True`构造交付基准读取端口：不追加用户换行设置，另外禁用替换对象、属性文件、
-    子模块递归、懒取与一切传输协议；只有这种端口能经`_run_baseline`取得原始输出统计。
-
     由 `read_backend.build_read_backend`（模型可见的 Git 工具）与 `context.sources` 的 Git
-    上下文来源创建，生命周期与所属运行时相同；当前源码里只有测试构造 `for_delivery=True` 的
-    端口。实例本身不持有进程或锁，并发读取的上限由调用方的信号量控制。
+    上下文来源创建，生命周期与所属运行时相同。实例本身不持有进程或锁，并发读取的上限由调用方的
+    信号量控制。
     """
 
     def __init__(
@@ -169,7 +146,6 @@ class GitReadRuntime:
         *,
         state_directory: Path | None = None,
         output_redaction: OutputRedactionSource | None = None,
-        for_delivery: bool = False,
     ) -> None:
         """固定仓库根与Git可执行文件，并构造一次进程端口取得绑定指纹。
 
@@ -179,7 +155,6 @@ class GitReadRuntime:
             state_directory: 进程端口的宿主私有状态目录；None 表示不提供（Windows 独立 SDK
                 需要显式给出，默认产品由产品根注入）。
             output_redaction: 进程输出的脱敏来源；None 表示不做脱敏。
-            for_delivery: 是否构造交付基准读取端口。
 
         Raises:
             KernelError: `git_workspace_denied`（根路径含控制字符），或进程端口构造失败的错误码。
@@ -192,35 +167,26 @@ class GitReadRuntime:
         self._executable = executable
         self._state_directory = state_directory
         self._output_redaction = output_redaction
-        self._for_delivery = for_delivery
-        # 2. 冻结全局参数；普通端口准备换行设置探测器（首次读取时才真正探测），交付端口不探测。
-        self._global_arguments = _git_arguments(for_delivery=for_delivery)
-        self._line_endings = None if for_delivery else _user_line_endings(self)
+        # 2. 冻结全局参数，并准备换行设置探测器（首次读取时才真正探测）。
+        self._global_arguments = _git_arguments()
+        self._line_endings = _user_line_endings(self)
         # 3. 构造一次进程端口只为取得绑定指纹；之后每条命令新建的端口都必须与它一致。
         sample = self._runtime()
         self._process_fingerprint = sample.binding_fingerprint
-        self._binding_fingerprint = git_reader_binding(self._process_fingerprint, for_delivery)
 
     def contract(self) -> dict[str, object]:
         """对外声明的观察合同：实现标识、绑定指纹、固定观察策略与换行处理方式；进入Tool版本摘要。
 
         Returns:
-            新建的字典：`implementation` 为 `git-baseline-read/v1`（交付端口）、
-            `git-read/windows-job-v1`（Windows 普通端口）或 `git-read/v1`（POSIX 普通端口）；
-            `binding` 为读取端口绑定指纹；其余为 `_PUBLIC_CONTRACT` 各项；`line_endings` 为
-            `raw`（交付端口按原始字节）或 `user-core-autocrlf-eol/v1`（普通端口）。
+            新建的字典：`implementation` 为 `git-read/windows-job-v1`（Windows）或 `git-read/v1`
+            （POSIX）；`binding` 为进程端口的绑定指纹；其余为 `_PUBLIC_CONTRACT` 各项；
+            `line_endings` 固定为 `user-core-autocrlf-eol/v1`（按用户实际生效的换行设置比较）。
         """
         return {
-            "implementation": (
-                "git-baseline-read/v1"
-                if self._for_delivery
-                else "git-read/windows-job-v1"
-                if os.name == "nt"
-                else "git-read/v1"
-            ),
-            "binding": self._binding_fingerprint,
+            "implementation": "git-read/windows-job-v1" if os.name == "nt" else "git-read/v1",
+            "binding": self._process_fingerprint,
             **_PUBLIC_CONTRACT,
-            "line_endings": "raw" if self._for_delivery else "user-core-autocrlf-eol/v1",
+            "line_endings": "user-core-autocrlf-eol/v1",
         }
 
     def _runtime(self) -> HostProcessRuntime | WindowsGitReadProcess:
@@ -237,7 +203,6 @@ class GitReadRuntime:
             self._executable,
             self._state_directory,
             self._output_redaction,
-            for_delivery=self._for_delivery,
         )
 
     async def execute(
@@ -326,39 +291,7 @@ class GitReadRuntime:
             KernelError: `process_binding_changed`。
             TurnCancelled: 调用方取消。
         """
-        result = await _run_git_process(
-            self._runtime(), self._process_fingerprint, arguments, cancel, repository_check
-        )
-        assert isinstance(result, ProcessResult)
-        return result
-
-    async def _run_baseline(
-        self,
-        arguments: tuple[str, ...],
-        cancel: CancelToken,
-        *,
-        repository_check: bool = False,
-    ) -> GitBaselineReadResult:
-        """执行一条Git命令并返回带原始输出统计的结果；只有交付基准端口可用，否则报
-        `git_baseline_reader_required`。
-
-        Args:
-            arguments: 完整的 Git 参数（含全局参数，不含程序名），由本模块或交付基准读取方固定生成。
-            cancel: 本次读取的取消令牌。
-            repository_check: 为 True 表示这是仓库根检查，Git 非零退出时报 `not_found`。
-
-        Returns:
-            安全进程结果与 stdout、stderr 原始字节统计（字节数、SHA-256、是否到达 EOF）。
-
-        Raises:
-            KernelError: `git_baseline_reader_required`（本端口不是交付基准端口）、
-                `process_binding_changed`。
-            ReadToolError: `not_found`、`io_failed`、`timeout`。
-            TurnCancelled: 调用方取消。
-        """
-        if not self._for_delivery:
-            raise KernelError("git_baseline_reader_required", "Git基准需要固定交付读取端口")
-        return await _run_git_baseline(
+        return await _run_git_process(
             self._runtime(), self._process_fingerprint, arguments, cancel, repository_check
         )
 
@@ -387,21 +320,6 @@ def _user_line_endings(runtime: GitReadRuntime) -> UserLineEndings:
         runtime._global_arguments,
         _TIMEOUT_SECONDS,
     )
-
-
-async def _line_ending_arguments(runtime: GitReadRuntime, cancel: CancelToken) -> tuple[str, ...]:
-    """交付基准按原始字节比较，不追加；其余读取追加探测得到的`-c`参数。
-
-    Args:
-        runtime: 发起查询的读取端口。
-        cancel: 本次读取的取消令牌。
-
-    Returns:
-        交付端口返回空元组；普通端口返回 `-c core.autocrlf=…`、`-c core.eol=…` 形式的参数，
-        探测不成立时本次为空元组。
-    """
-    endings = runtime._line_endings
-    return () if endings is None else await endings.arguments(cancel)
 
 
 async def _execute_git_read(
@@ -440,7 +358,7 @@ async def _execute_git_read(
     # 差异查询的完整参数：全局参数、用户换行设置，再加固定的 diff 选项。
     diff_args = [
         *runtime._global_arguments,
-        *await _line_ending_arguments(runtime, cancel),
+        *await runtime._line_endings.arguments(cancel),
         "diff",
         "--no-ext-diff",
         "--no-textconv",
@@ -479,7 +397,7 @@ async def _read_status(
         TurnCancelled: 调用方取消。
     """
     pathspec = ("--", *paths) if paths else ()
-    line_endings = await _line_ending_arguments(runtime, cancel)
+    line_endings = await runtime._line_endings.arguments(cancel)
     result = await runtime._run(
         (*runtime._global_arguments, *line_endings, *_STATUS_ARGUMENTS, *pathspec), cancel
     )
@@ -547,8 +465,7 @@ async def _require_git_repository_root(runtime: GitReadRuntime, cancel: CancelTo
     子目录当作授权仓库：父仓库的状态与差异会包含工作区之外的路径。
 
     流程：
-    1. 执行 `rev-parse --show-toplevel`；交付端口取原始统计核对过的完整 stdout，普通端口要求
-       stdout 未被截断；
+    1. 执行 `rev-parse --show-toplevel`，要求 stdout 未被截断；
     2. 严格按 UTF-8 解码；
     3. 与端口的工作区根比较（规则见 `repository_root_matches`），不相等即拒绝。
 
@@ -563,14 +480,10 @@ async def _require_git_repository_root(runtime: GitReadRuntime, cancel: CancelTo
         TurnCancelled: 调用方取消。
     """
     arguments = (*runtime._global_arguments, "rev-parse", "--show-toplevel")
-    if runtime._for_delivery:
-        observed = await runtime._run_baseline(arguments, cancel, repository_check=True)
-        body = observed.full_stdout()
-    else:
-        result = await runtime._run(arguments, cancel, repository_check=True)
-        if result.stdout.truncated:
-            raise ReadToolError("limit_exceeded")
-        body = result.stdout.data()
+    result = await runtime._run(arguments, cancel, repository_check=True)
+    if result.stdout.truncated:
+        raise ReadToolError("limit_exceeded")
+    body = result.stdout.data()
     try:
         root = body.decode("utf-8", errors="strict")
     except UnicodeError:
@@ -579,46 +492,13 @@ async def _require_git_repository_root(runtime: GitReadRuntime, cancel: CancelTo
         raise ReadToolError("path_denied")
 
 
-async def _run_git_baseline(
-    process: HostProcessRuntime | WindowsGitReadProcess,
-    fingerprint: str,
-    arguments: tuple[str, ...],
-    cancel: CancelToken,
-    repository_check: bool,
-) -> GitBaselineReadResult:
-    """`_run_git_process`的交付基准版本：结果带stdout与stderr的原始字节统计。
-
-    Args:
-        process: 新建、尚未进入的进程端口。
-        fingerprint: 端口构造时记下的绑定指纹，本次端口必须与之相同。
-        arguments: 完整的 Git 参数（含全局参数，不含程序名）。
-        cancel: 本次读取的取消令牌。
-        repository_check: 为 True 表示这是仓库根检查，Git 非零退出时报 `not_found`。
-
-    Returns:
-        安全进程结果与两个流的原始字节统计。
-
-    Raises:
-        KernelError: `process_binding_changed`。
-        ReadToolError: `not_found`、`io_failed`、`timeout`，条件见 `_run_git_process`。
-        TurnCancelled: 进程因取消而停止。
-    """
-    result = await _run_git_process(
-        process, fingerprint, arguments, cancel, repository_check, baseline=True
-    )
-    assert isinstance(result, GitBaselineReadResult)
-    return result
-
-
 async def _run_git_process(
     process: HostProcessRuntime | WindowsGitReadProcess,
     fingerprint: str,
     arguments: tuple[str, ...],
     cancel: CancelToken,
     repository_check: bool,
-    *,
-    baseline: bool = False,
-) -> ProcessResult | GitBaselineReadResult:
+) -> ProcessResult:
     """在新进程端口里执行一条Git命令，并要求它正常退出、输出完整。
 
     端口绑定与构造时不同报`process_binding_changed`。Git以非零退出时，仓库根检查报`not_found`，
@@ -626,8 +506,7 @@ async def _run_git_process(
 
     流程：
     1. 进入进程端口，核对绑定指纹；宿主绑定变化（例如可执行文件被替换）即失败；
-    2. Windows 交付基准经 `run_baseline` 取得带原始统计的结果；其余经 `run` 执行并立即校验，
-       POSIX 交付基准再从同一捕获生成原始统计；
+    2. 经 `run` 执行并立即校验；
     3. 非仓库根检查时把 `not_found` 改报为 `io_failed`；
     4. 退出端口（进程已回收）后，再对安全结果校验一次：被取消、超时、非零退出、被强制终止或
        两个流未到达 EOF 都不能算成功。
@@ -638,10 +517,9 @@ async def _run_git_process(
         arguments: 完整的 Git 参数（含全局参数，不含程序名）。
         cancel: 本次读取的取消令牌。
         repository_check: 为 True 表示这是仓库根检查。
-        baseline: 为 True 时返回带原始统计的 `GitBaselineReadResult`。
 
     Returns:
-        `baseline` 为 False 时返回 `ProcessResult`，为 True 时返回 `GitBaselineReadResult`。
+        正常退出且两个流都到达 EOF 的进程结果。
 
     Raises:
         KernelError: `process_binding_changed`。
@@ -649,8 +527,6 @@ async def _run_git_process(
             或输出不完整）、`timeout`。
         TurnCancelled: 进程因取消而停止。
     """
-    from harnessix.processes.git_read_windows import WindowsGitReadProcess
-
     async with process as runtime:
         if runtime.binding_fingerprint != fingerprint:
             raise KernelError("process_binding_changed", "Git只读宿主绑定已变化")
@@ -658,21 +534,13 @@ async def _run_git_process(
             request = ProcessRequest(
                 program="git", arguments=arguments, timeout_seconds=_TIMEOUT_SECONDS
             )
-            result: ProcessResult | GitBaselineReadResult
-            if baseline and isinstance(runtime, WindowsGitReadProcess):
-                result = await runtime.run_baseline(request, cancel)
-            else:
-                captured = await runtime.run(request, cancel)
-                validate_git_result(captured, repository_check=repository_check)
-                result = (
-                    GitBaselineReadResult.from_posix_capture(captured) if baseline else captured
-                )
+            result = await runtime.run(request, cancel)
+            validate_git_result(result, repository_check=repository_check)
         except ReadToolError as error:
             if error.code == "not_found" and not repository_check:
                 raise ReadToolError("io_failed") from None
             raise
-    safe_result = result.result if isinstance(result, GitBaselineReadResult) else result
-    validate_git_result(safe_result, repository_check=repository_check)
+    validate_git_result(result, repository_check=repository_check)
     return result
 
 
@@ -701,20 +569,16 @@ async def _reject_git_helpers(runtime: GitReadRuntime, cancel: CancelToken) -> N
         "--name-only",
         "--list",
     )
-    if runtime._for_delivery:  # noqa: SLF001 - 固定查询是同一Git端口的前置条件
-        observed = await runtime._run_baseline(arguments, cancel)  # noqa: SLF001
-        body = observed.full_stdout()
-    else:
-        result = await runtime._run(arguments, cancel)  # noqa: SLF001
-        if result.stdout.truncated:
-            raise ReadToolError("limit_exceeded")
-        body = result.stdout.data()
+    result = await runtime._run(arguments, cancel)  # noqa: SLF001
+    if result.stdout.truncated:
+        raise ReadToolError("limit_exceeded")
+    body = result.stdout.data()
     if any(_git_helper_key(key) for key in body.split(b"\0")):
         raise ReadToolError("path_denied")
 
 
 def _git_helper_key(key: bytes) -> bool:
-    """判断一个配置键名是否属于被拒绝的帮助器配置；首检与交付双观察共用同一规则。
+    """判断一个配置键名是否属于被拒绝的帮助器配置。
 
     Args:
         key: `git config --name-only --null --list` 输出里的一个键名（原始字节）；比较前转小写。
@@ -735,21 +599,18 @@ def _build_git_process(
     state_directory: Path | None,
     output_redaction: OutputRedactionSource | None,
     *,
-    for_delivery: bool = False,
     user_config: bool = False,
 ) -> HostProcessRuntime | WindowsGitReadProcess:
     """按平台构造Git进程端口；`user_config`为True时用于换行设置探测，能看到系统级与用户级配置。
 
-    POSIX 端口的限制：单条命令至多 5 秒；stdout 保留至多 1 MiB、stderr 至多 16 KiB；完整流
-    超过 8 MiB（交付端口 9 MiB，使 8 MiB 的合法 blob 也能读到 EOF）时停止进程。交付端口另在
-    环境里关闭替换对象、懒取与全部传输协议。
+    POSIX 端口的限制：单条命令至多 5 秒；stdout 保留至多 1 MiB、stderr 至多 16 KiB；两路输出
+    合计超过 8 MiB 时停止进程。
 
     Args:
         root: 仓库根，作为进程的工作目录。
         executable: 受信的 Git 可执行文件，登记为程序名 `git`。
         state_directory: Windows 进程端口的宿主私有状态目录；None 表示不提供。POSIX 不使用。
         output_redaction: Windows 进程端口的输出脱敏来源；None 表示不做脱敏。POSIX 不使用。
-        for_delivery: 为 True 时构造交付基准端口。
         user_config: 为 True 时构造换行设置探测端口，环境见 `probe_environment`。
 
     Returns:
@@ -763,7 +624,6 @@ def _build_git_process(
             executable,
             state_directory,
             output_redaction,
-            for_delivery=for_delivery,
             user_config=user_config,
         )
     # 延迟导入避免processes.runtime复用tools.runtime._drain时形成初始化环。
@@ -773,23 +633,12 @@ def _build_git_process(
     return HostProcessRuntime(
         root,
         {"git": executable},
-        environment={
-            **isolated,
-            **(
-                {
-                    "GIT_NO_REPLACE_OBJECTS": "1",
-                    "GIT_NO_LAZY_FETCH": "1",
-                    "GIT_ALLOW_PROTOCOL": "",
-                }
-                if for_delivery
-                else {}
-            ),
-        },
+        environment=dict(isolated),
         limits=ProcessLimits(
             max_timeout_seconds=_TIMEOUT_SECONDS,
             stdout_bytes=MAX_CAPTURE_BYTES,
             stderr_bytes=_STDERR_BYTES,
-            stop_output_bytes=(9 if for_delivery else 8) * MAX_CAPTURE_BYTES,
+            stop_output_bytes=8 * MAX_CAPTURE_BYTES,
         ),
     )
 
