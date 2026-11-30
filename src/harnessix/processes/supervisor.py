@@ -153,10 +153,11 @@ class SupervisedProcess:
         return self._lease
 
     async def refresh(self) -> ProcessLease:
-        """验证签名Owner回执并以CAS推进Lease；Owner丢失且无回执时保守标记UNKNOWN。"""
+        """验证签名Owner回执并以CAS推进Lease；Owner已退出而回执缺失或不是终态时保守标记UNKNOWN。"""
         async with self._lock:
             if self._lease.state in _TERMINAL_STATES:
                 return self._lease
+            owner_gone = self._owner_exited()  # 先于读回执：退出前写下的最后一份回执一定读得到
             try:
                 receipt = await asyncio.to_thread(
                     read_owner_receipt,
@@ -166,17 +167,16 @@ class SupervisedProcess:
                     owner_identity=self._owner_identity,
                 )
             except KernelError as error:
-                if error.code == "process_owner_receipt_missing" and not self._owner_exited():
-                    return self._lease
-                if error.code == "process_owner_receipt_missing":
-                    return self._mark_unknown("cleanup_failed")
-                raise
-            if self._owner_identity is None:
-                self._owner_identity = receipt.owner_identity
-            if receipt.sequence <= self._last_receipt_sequence:
-                return self._lease
-            self._last_receipt_sequence = receipt.sequence
-            return self._apply_receipt(receipt)
+                if error.code != "process_owner_receipt_missing":
+                    raise
+                return self._mark_unknown("cleanup_failed") if owner_gone else self._lease
+            self._owner_identity = self._owner_identity or receipt.owner_identity
+            if receipt.sequence > self._last_receipt_sequence:
+                self._last_receipt_sequence = receipt.sequence
+                self._apply_receipt(receipt)
+            if owner_gone and self._lease.state not in _TERMINAL_STATES:
+                return self._mark_unknown("host_lost")
+            return self._lease
 
     async def wait(self, cancel: CancelToken | None = None) -> ProcessLease:
         """轮询回执直到Lease进入终态，回收Owner子进程后返回终态Lease。
