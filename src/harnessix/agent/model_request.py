@@ -95,7 +95,8 @@ def _allowed_output_tokens(turn: Turn, output_token_limit: int, estimated_input_
         turn: 提交`calling_model`之前的Turn快照，提供`budget.max_tokens`与已记账用量
             （Provider报告的Token数）。
         output_token_limit: 本步请求的输出上限，来源见`ModelRequestBuilder.build_step_request`
-            （数值取自`Budget.max_output_chars`或Context Planner的`reserved_output_tokens`）。
+            （配置了Context Planner时是它的`reserved_output_tokens`，单位是Provider的Token；未配置
+            时沿用`Budget.max_output_chars`的数值）。
         estimated_input_tokens: 本次请求的保守输入估算，口径见`estimate_request_input_tokens`。
 
     Returns:
@@ -294,9 +295,15 @@ class ModelRequestBuilder:
     ) -> tuple[ModelRequest, int]:
         """准备本步的Context（配置了Context Planner时），再组装正式模型请求并提交`calling_model`。
 
-        本步请求的输出上限（`output_token_limit`）以`Budget.max_output_chars`为起点；Context Planner
-        给出了`reserved_output_tokens`时，取二者中较小的一个。该值随后决定请求的`remaining_tokens`，
-        详见`_model_request`。
+        本步请求的输出上限（`output_token_limit`）：
+        - 配置了Context Planner时取它给出的`reserved_output_tokens`（Provider的Token，产品里等于
+          Profile链的`max_output_tokens`）。`Budget.max_output_chars`是Unicode字符数，只限制流里的
+          正文与工具参数（`model_output_too_large`），不再压低这个上限。
+        - 未配置时内核没有以Token计的输出上限来源（端点的`max_output_tokens`只在Provider内部），
+          沿用`Budget.max_output_chars`的数值。这个值同时是每次模型尝试的保守预留
+          （`model_sampling`）；改成剩余的全部Token预算的话，同一步里的任何重试都会因预留超出预算
+          而被拒绝。
+        该值随后决定请求的`remaining_tokens`，详见`_model_request`。
 
         Args:
             thread: 准备阶段末尾的Thread快照（模型历史已提交）。
@@ -313,17 +320,15 @@ class ModelRequestBuilder:
             TurnCancelled: 准备期间Turn被取消。
         """
         instructions: str | None = None
-        # 名字说Token，起点的数值却是`Budget.max_output_chars`（Unicode字符数上限）；Context
-        # Planner给出`reserved_output_tokens`（窗口口径的Token）时取较小者。两者按同一数值比较。
+        # 未配置Context Planner时的输出上限：数值取自`Budget.max_output_chars`（Unicode字符数），
+        # 原因见上面的文档字符串。
         output_token_limit = turn.budget.max_output_chars
         context = await _prepare_context(self._services, thread, turn, step_inputs, token)
         if context is not None:
             thread, prepared = context
             instructions = prepared.instructions
-            output_token_limit = min(
-                output_token_limit,
-                prepared.inspection.limits.reserved_output_tokens,
-            )
+            # 有Planner时只用它预留的输出Token，字符上限不参与。
+            output_token_limit = prepared.inspection.limits.reserved_output_tokens
             turn = get_turn(thread, turn.turn_id)
         return await self._model_request(
             thread.thread_id, turn, step_inputs, instructions, output_token_limit

@@ -2,7 +2,8 @@
 
 `SummaryReader`承担`CompactionCoordinator`原先内联的这部分流程：请求的公开检查与界面宣布；请求意图
 （`ModelAttemptStarted`）先落账，Provider才能发起付费请求；用量与尝试终态逐条落账；正文只允许一个文本块
-且不超过候选窗口的预留；响应终态与已落账的尝试一致。
+且不超过候选窗口的预留；响应终态与已落账的尝试一致。正文超过预留时照常读完流，用量落账后在响应终态处
+以`context_compaction_summary_overflow`拒绝，与被输出上限截断的摘要同样处理（ADR 0182第2版）。
 
 本模块不负责：规划压缩、构造摘要请求、校验候选历史与激活窗口（`CompactionCoordinator`），也不在意图
 落账之后关闭压缩记录（由`CompactionCoordinator._run_compaction`统一关闭）。
@@ -19,7 +20,11 @@ from harnessix.agent.compaction_closing import close_compaction
 from harnessix.agent.compaction_summary_request import summary_tool_call_error
 from harnessix.agent.generation_progress import announce_compaction
 from harnessix.agent.kernel_services import KernelServices
-from harnessix.agent.model_history_runtime import SUMMARY_EMPTY, SUMMARY_TRUNCATED
+from harnessix.agent.model_history_runtime import (
+    SUMMARY_EMPTY,
+    SUMMARY_OVERFLOW,
+    SUMMARY_TRUNCATED,
+)
 from harnessix.agent.model_text import protect_request
 from harnessix.agent.telemetry import AccountedUsage
 from harnessix.context.compaction_ledger_contracts import (
@@ -101,10 +106,13 @@ class _SummaryStreamState:
     response_id: str | None = None
     # 唯一文本块的ID；收到`TextStarted`之前为None。
     content_id: str | None = None
-    # 已累计的摘要正文；流结束后调用方只读取它。
+    # 已累计的摘要正文；流结束后调用方只读取它。正文超过预留后清空，不再累计。
     text: str = ""
     # 唯一文本块是否已由`TextCompleted`结束。
     is_text_finished: bool = False
+    # 正文的UTF-8字节数是否已超过`reserve_utf8_bytes`。为True之后不再保存正文，`text`清空；流照常
+    # 读完，让这次尝试的用量与终态落账，再由`_complete_summary_response`以`SUMMARY_OVERFLOW`拒绝。
+    is_over_reserve: bool = False
     # `ResponseCompleted`是否已通过核对；为True之后流里不得再有事件。
     is_completed: bool = False
     # 已经收到的事件数，请求意图算第 1 个。
@@ -124,10 +132,10 @@ class _SummaryStreamState:
         self.response_id = event.response_id
 
     def accept_text(self, event: TextStarted | TextDelta | TextCompleted) -> None:
-        """接受摘要的一个正文事件：只允许一个文本块，正文累计字节不超过`reserve_utf8_bytes`。
+        """接受摘要的一个正文事件：只允许一个文本块，正文累计字节超过`reserve_utf8_bytes`时记下超出。
 
         `TextDelta`的增量追加到正文；`TextCompleted`的终值必须与已收到的增量一致（没有增量时直接
-        采用终值），之后文本块结束。
+        采用终值），之后文本块结束。正文超过预留之后不再保存，也不再比对终值（见`is_over_reserve`）。
 
         Args:
             event: 正文事件：`TextStarted`开始唯一的文本块，`TextDelta`追加增量，`TextCompleted`
@@ -135,8 +143,7 @@ class _SummaryStreamState:
 
         Raises:
             KernelError: `invalid_provider_output`，出现第二个文本块、文本块未开始或已结束、正文
-                不是合法的UTF-8、终值与增量不一致；`context_compaction_summary_overflow`，正文超过
-                预留。
+                不是合法的UTF-8、终值与增量不一致。
         """
         if isinstance(event, TextStarted):
             if self.content_id is not None:
@@ -151,33 +158,40 @@ class _SummaryStreamState:
             self._finish_text(event)
 
     def _append_delta(self, event: TextDelta) -> None:
-        """把一个正文增量追加到摘要正文。
+        """把一个正文增量追加到摘要正文；追加后超过`reserve_utf8_bytes`时记下超出并丢弃正文。
 
         Args:
             event: 属于当前文本块的增量事件。
 
         Raises:
-            KernelError: `invalid_provider_output`，增量不是合法的UTF-8；
-                `context_compaction_summary_overflow`，追加后正文超过`reserve_utf8_bytes`。
+            KernelError: `invalid_provider_output`，增量不是合法的UTF-8。
         """
         try:
             event.delta.encode()
         except UnicodeEncodeError:
             raise KernelError("invalid_provider_output", "摘要包含无效UTF-8文本") from None
+        if self.is_over_reserve:
+            # 已经超出预留：这段摘要不会被采用，增量只校验编码，不再保存。
+            return
         self.text += event.delta
         if len(self.text.encode()) > self.reserve_utf8_bytes:
-            raise KernelError("context_compaction_summary_overflow", "摘要正文超过候选预留")
+            self._discard_over_reserve_text()
 
     def _finish_text(self, event: TextCompleted) -> None:
         """以`TextCompleted`结束文本块：终值必须与已收到的增量一致，没有增量时直接采用终值。
+
+        增量已经超过预留时正文已丢弃，终值无从比对，只结束文本块；终值本身超过预留时记下超出并
+        丢弃正文。
 
         Args:
             event: 属于当前文本块的完成事件。
 
         Raises:
-            KernelError: `invalid_provider_output`，终值与增量不一致或不是合法的UTF-8；
-                `context_compaction_summary_overflow`，正文超过`reserve_utf8_bytes`。
+            KernelError: `invalid_provider_output`，终值与增量不一致或不是合法的UTF-8。
         """
+        if self.is_over_reserve:
+            self.is_text_finished = True
+            return
         if self.text and self.text != event.text:
             raise KernelError("invalid_provider_output", "摘要文本终值与增量不一致")
         if not self.text:
@@ -187,8 +201,18 @@ class _SummaryStreamState:
         except UnicodeEncodeError:
             raise KernelError("invalid_provider_output", "摘要包含无效UTF-8文本") from None
         if len(encoded) > self.reserve_utf8_bytes:
-            raise KernelError("context_compaction_summary_overflow", "摘要正文超过候选预留")
+            self._discard_over_reserve_text()
         self.is_text_finished = True
+
+    def _discard_over_reserve_text(self) -> None:
+        """记下正文已超过`reserve_utf8_bytes`，并丢弃已保存的正文。
+
+        摘要写得比预留长，与被输出上限截断一样是模型写多了（ADR 0182第2版）：这里不中断流，
+        调用方继续读到响应终态，让这次尝试的用量与终态照常落账；拒绝由`_complete_summary_response`
+        在终态处给出。丢弃正文使之后保存的内容不随模型继续输出而增长。
+        """
+        self.is_over_reserve = True
+        self.text = ""
 
 
 async def _start_summary_attempt(
@@ -330,9 +354,9 @@ async def _complete_summary_response(
 ) -> None:
     """核对摘要响应终态与已落账的尝试一致，并判定摘要正文可用。
 
-    核对依次是：压缩记录的尝试已完成、响应ID与终态一致、终态用量等于尝试报回的用量；终态
-    原因不是输出上限截断；终态原因是`completed`；正文去掉空白后不为空；文本块已经结束。
-    全部通过后把`summary.is_completed`置为True。
+    核对依次是：压缩记录的尝试已完成、响应ID与终态一致、终态用量等于尝试报回的用量；正文没有
+    超过预留；终态原因不是输出上限截断；终态原因是`completed`；正文去掉空白后不为空；文本块已经
+    结束。全部通过后把`summary.is_completed`置为True。
 
     Args:
         services: 内核共用依赖，用于读取最新的压缩记录。
@@ -341,8 +365,8 @@ async def _complete_summary_response(
 
     Raises:
         KernelError: `invalid_provider_output`（尝试、响应ID或用量不一致，未正常结束，文本块
-            未结束）；`provider_summary_truncated`、`provider_summary_empty`（用量已对账、窗口
-            未激活，主动压缩时调用方可以不压缩继续）。
+            未结束）；`context_compaction_summary_overflow`、`provider_summary_truncated`、
+            `provider_summary_empty`（用量已对账、窗口未激活，主动压缩时调用方可以不压缩继续）。
     """
     request = summary.request
     thread = await services.store.get_thread(request.thread_id)
@@ -359,7 +383,10 @@ async def _complete_summary_response(
         or event.usage != attempt_usage
     ):
         raise KernelError("invalid_provider_output", "摘要响应终态或用量不一致")
-    # 以下两种用独立代码：用量已对账、窗口未激活；主动压缩时调用方可不压缩继续。
+    # 以下三种用独立代码：用量已对账、窗口未激活；主动压缩时调用方可不压缩继续。超出预留与截断
+    # 同时成立时报超出预留：正文超出在读流时就已确定，截断要到终态才知道。
+    if summary.is_over_reserve:
+        raise KernelError(SUMMARY_OVERFLOW, "摘要正文超过候选预留")
     if event.finish_reason == "max_output_tokens":
         raise KernelError(SUMMARY_TRUNCATED, "摘要输出达到Token上限，拒绝激活截断窗口")
     if event.finish_reason != "completed":
@@ -399,7 +426,7 @@ class SummaryReader:
 
         流必须先给出请求意图（`ModelAttemptStarted`），内核把它落账后才继续读取，Provider
         因而只能在意图持久化之后发起HTTP请求；之后的用量与尝试终态逐条落账。正文只允许
-        一个文本块，累计字节不得超过`reserve_utf8_bytes`。
+        一个文本块，累计字节超过`reserve_utf8_bytes`时照常读完流，在响应终态处拒绝。
 
         步骤：
         1. 对请求做公开输出检查，并向界面宣布压缩开始（`announce_compaction`）。
@@ -422,8 +449,8 @@ class SummaryReader:
 
         Raises:
             KernelError: Provider违约（`invalid_provider_output`、`provider_stream_incomplete`、
-                `provider_event_limit`）、结构化失败（`provider_*`）或正文超出预留
-                （`context_compaction_summary_overflow`）。`provider_summary_truncated`、
+                `provider_event_limit`）或结构化失败（`provider_*`）。
+                `context_compaction_summary_overflow`（正文超出预留）、`provider_summary_truncated`、
                 `provider_summary_empty`、`provider_summary_tool_call`表示用量已对账、
                 窗口未激活，主动压缩时调用方可以不压缩继续。
             TurnCancelled: 读取期间Turn被取消。
@@ -480,7 +507,7 @@ class SummaryReader:
 
         Raises:
             KernelError: 违反以上任一条时的`invalid_provider_output`、`provider_event_limit`、
-                `provider_<code>`（结构化失败）、`context_compaction_summary_overflow`，或
+                `provider_<code>`（结构化失败）、`_complete_summary_response`给出的错误，或
                 `summary_tool_call_error`给出的错误。
         """
         if summary.is_completed:

@@ -3,6 +3,9 @@
 第一次截断的请求没写明容量：不等历史再增长四分之一，下一个主步骤之前就改用写明容量、要求写短的请求；
 本Turn之后的摘要请求一律写短。已经写明容量的请求（写短的请求、预算压力压缩）再被截断照原规则退避；
 被动压缩被截断仍以原错误结束本轮。每个主步骤之前仍然至多一次摘要请求。
+
+摘要超过字节预留（ADR 0182第2版）按同一条路处理：流照常读完、用量记账，主动压缩跳过并在
+下一步写短重试。
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ from harnessix.models.contracts import (
     ProviderEvent,
     ResponseCompleted,
     ResponseStarted,
+    TextCompleted,
+    TextDelta,
     ToolCallCompleted,
 )
 from harnessix.models.scripted import ScriptedProvider
@@ -350,3 +355,108 @@ def test_concise_text_keeps_the_original_rules_and_states_the_capacity(base: str
     # 容量变小时文字不会变长：先按配置上限估算输入、再写实际上限仍然成立。
     assert len(concise_summary_text(base, 100)) <= len(text)
     assert "about 1 " in concise_summary_text(base, 1)
+
+
+# 摘要写得超过字节预留（token-unit审计V5）：与被输出上限截断按同一条路处理。
+OVERFLOW = "context_compaction_summary_overflow"
+
+
+def overflowing_summary(step: int) -> list[ProviderEvent]:
+    """正文的UTF-8字节超过预留（每个汉字3字节，共1500字节，预留1024）；流照常报回用量并正常结束。"""
+    return accounted_text("超出预留。" * 100, step=step)
+
+
+def final_only_summary(step: int) -> list[ProviderEvent]:
+    """同样超过预留，但Provider不发增量，只在`TextCompleted`里给出整段正文。"""
+    return [event for event in overflowing_summary(step) if not isinstance(event, TextDelta)]
+
+
+def escaped_summary(step: int) -> list[ProviderEvent]:
+    """正文600字节放得进流上的上限，JSON转义加摘要Item封套后的完整投影超过1024字节的预留。"""
+    return accounted_text('x"' * 300, step=step)
+
+
+@pytest.mark.parametrize("too_long", [overflowing_summary, final_only_summary, escaped_summary])
+async def test_a_summary_over_the_byte_reserve_is_retried_concisely_before_the_next_step(
+    tmp_path: Path, too_long
+):
+    summary = ScriptedProvider([too_long(1), accounted_text("短摘要：事实与失败做法。", step=2)])
+    main = SequenceProvider(
+        [accounted_text(LONG_ANSWER), read_step(1), accounted_text("已完成后续修复。", step=2)]
+    )
+    turn, concise, backoff = await run(tmp_path, summary, main)
+
+    assert turn.status == "completed", turn.error
+    first, second = turn.compactions
+    assert (first.status, first.failure.code) == ("failed", OVERFLOW)
+    # 流读到终态：这次摘要请求的用量照常记账，不是用量未知的请求。
+    assert first.attempt.status == "completed" and first.attempt.usage.completeness == "complete"
+    assert not first.unaccounted_request_possible
+    assert second.status == "summarized"
+    assert turn.usage == Usage(input_tokens=40, output_tokens=12)
+    assert concise == {turn.turn_id} and turn.turn_id not in backoff
+    plain, retried = summary.requests
+    assert note(plain) == SHARED_PREFIX_SUMMARY_NOTE
+    assert note(retried) == concise_summary_text(SHARED_PREFIX_SUMMARY_NOTE, CAPACITY)
+    assert retried.remaining_tokens == CAPACITY == plain.remaining_tokens
+
+
+async def test_a_concise_summary_over_the_byte_reserve_backs_off_as_before(tmp_path: Path):
+    summary = ScriptedProvider([overflowing_summary(1), overflowing_summary(2)])
+    main = SequenceProvider(
+        [
+            accounted_text(LONG_ANSWER),
+            read_step(1),
+            read_step(2),
+            accounted_text("已完成后续修复。", step=3),
+        ]
+    )
+    turn, concise, backoff = await run(tmp_path, summary, main)
+
+    assert turn.status == "completed", turn.error
+    assert [(record.status, record.failure.code) for record in turn.compactions] == [
+        ("failed", OVERFLOW),
+        ("failed", OVERFLOW),
+    ]
+    assert len(summary.requests) == 2 and len(main.requests) == 4
+    assert concise == {turn.turn_id} and backoff[turn.turn_id] > 0
+
+
+async def test_a_reactive_summary_over_the_byte_reserve_still_ends_the_turn(tmp_path: Path):
+    summary = ScriptedProvider([[], overflowing_summary(2)])
+    main = SequenceProvider([accounted_text(LONG_ANSWER), context_overflow_events(step=1)])
+    turn, concise, _ = await run(tmp_path, summary, main, trigger_history_tokens=50_000)
+
+    assert turn.status == "failed" and turn.error.code == OVERFLOW
+    (record,) = turn.compactions
+    assert (record.status, record.failure.code) == ("failed", OVERFLOW)
+    assert record.attempt.status == "completed"
+    assert not concise
+
+
+def _mismatched_final_summary() -> list[ProviderEvent]:
+    events = accounted_text("增量里的摘要", step=1)
+    events[-2] = TextCompleted(content_id="text-1", text="终值不同的摘要")
+    return events
+
+
+def _content_filtered_summary() -> list[ProviderEvent]:
+    events = accounted_text("被拦下的摘要", step=1)
+    events[-1] = ResponseCompleted(
+        finish_reason="content_filter", usage=Usage(input_tokens=10, output_tokens=3)
+    )
+    return events
+
+
+@pytest.mark.parametrize("events", [_mismatched_final_summary, _content_filtered_summary])
+async def test_other_summary_failures_still_end_the_turn(tmp_path: Path, events):
+    summary = ScriptedProvider([events()])
+    main = SequenceProvider(
+        [accounted_text(LONG_ANSWER), read_step(1), accounted_text("已完成后续修复。", step=2)]
+    )
+    turn, concise, backoff = await run(tmp_path, summary, main)
+
+    assert turn.status == "failed" and turn.error.code == "invalid_provider_output"
+    (record,) = turn.compactions
+    assert (record.status, record.failure.code) == ("failed", "invalid_provider_output")
+    assert not concise and not backoff

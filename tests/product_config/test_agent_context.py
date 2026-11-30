@@ -15,12 +15,16 @@ from harnessix.context.tool_result_view import history_document
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
+from harnessix.models._anthropic_mapping import build_request as build_anthropic_request
+from harnessix.models._chat_mapping import build_request as build_chat_request
+from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ModelRequest
 from harnessix.product_config.agent_context import (
     CODING_INSTRUCTIONS_VERSION,
     build_product_agent_context,
 )
 from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
+from harnessix.product_ui.turn_budget import PRODUCT_TURN_BUDGET
 from harnessix.secrets.publication import MAX_SCAN_BYTES
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import Budget, Item, ItemStatus, TextContent, Turn
@@ -230,6 +234,45 @@ def test_declared_model_window_scales_context_and_compaction_limits(tmp_path: Pa
             fixed.compaction.policy.max_summary_input_tokens
             == PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
         )
+
+
+@pytest.mark.parametrize(
+    ("max_output_tokens", "max_output_chars", "expected"),
+    [
+        # 产品默认：Profile输出4096 Token，单步输出65536字符；请求与修复前相同。
+        (4096, 65_536, 4096),
+        # 字符上限比Profile的输出Token小：线上输出上限不再被压到字符数。
+        (4096, 1_000, 4096),
+        # Profile输出上限超过65536：不再被字符上限的默认值封顶。
+        (100_000, 65_536, 100_000),
+    ],
+)
+async def test_main_request_output_limit_comes_from_profile_tokens_not_output_chars(
+    tmp_path: Path, max_output_tokens: int, max_output_chars: int, expected: int
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    provider = SequenceProvider([accounted_text("已完成。")])
+    policy = build_product_agent_context(workspace, max_output_tokens=max_output_tokens)
+    budget = Budget.model_validate(
+        {**PRODUCT_TURN_BUDGET.model_dump(by_alias=False), "max_output_chars": max_output_chars}
+    )
+    async with AgentRuntime(
+        SQLiteSessionStore(tmp_path / "state.db"), provider, async_context=policy.context
+    ) as runtime:
+        thread = await runtime.create_thread(str(workspace))
+        turn = await runtime.run_turn(thread.thread_id, "调查", request_id="output", budget=budget)
+
+    assert turn.status == "completed", turn.error
+    (request,) = provider.requests
+    assert request.remaining_tokens == expected
+    chat_body, _ = build_chat_request(
+        request, OpenAIChatConfig(model="test", max_output_tokens=max_output_tokens)
+    )
+    anthropic_body, _ = build_anthropic_request(
+        request, AnthropicConfig(model="test", max_output_tokens=max_output_tokens)
+    )
+    assert chat_body["max_completion_tokens"] == anthropic_body["max_tokens"] == expected
 
 
 @pytest.mark.parametrize("compaction", ["one_third", "", None, 3, ("third_window",)])

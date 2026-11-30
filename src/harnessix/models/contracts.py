@@ -66,8 +66,9 @@ class ModelRequest(ContractModel):
     affordable_requests: int | None = Field(default=None, ge=0, le=1000, strict=True)
     # 本次请求的输出上限，至少为 1；None时Provider改用`Budget.max_tokens`。Provider把
     # min(端点`max_output_tokens`, 本值) 作为线上的`max_tokens`或`max_completion_tokens`发送，即按
-    # Provider的Token解释；Runtime计算本值时以`Budget.max_output_chars`（Unicode字符数）为起点，再与
-    # Token预算的剩余量取较小值。
+    # Provider的Token解释。Runtime的主请求取Token预算剩余量与输出预留中较小的一个：配置了Context
+    # Planner时输出预留是它的`reserved_output_tokens`（Provider的Token）；未配置时以
+    # `Budget.max_output_chars`的数值代替（见`agent.model_request`）。
     remaining_tokens: int | None = Field(default=None, ge=1)
     # 工具选择：`auto`表示模型可以只回复文本；`required`表示本步至少要调用一个工具（Runtime在响应
     # 既没有调用提案也没有目录拒绝时判为`invalid_provider_output`）。

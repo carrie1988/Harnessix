@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: pending
 owners: [core]
 modules: [agent, context]
@@ -23,6 +23,7 @@ supersedes: []
 - 日期：2026-11-28
 - 修订：主动压缩的摘要第一次被截断时不再等历史增长四分之一，下一步改用写明容量的请求重试；错误码、账本、
   用量记账与“每个主步骤之前至多一次摘要请求”不变
+- 第2版（2026-11-30）：摘要超过字节预留与被截断同样处理，见文末“修订（第2版）”
 
 ## 背景
 
@@ -111,3 +112,34 @@ supersedes: []
   - 调用工具与没有正文的摘要照原规则退避。
 - `tests/context/test_compaction_runtime.py::test_truncated_proactive_summary_backs_off_after_the_concise_retry`
   取代原来“截断一次就退避”的用例。
+
+## 修订（第2版，2026-11-30）：摘要超过字节预留按截断处理
+
+- 背景：摘要正文有两个上限：输出Token上限（`max_summary_output_tokens`）与字节预留
+  （`summary_reserve_tokens`，按UTF-8字节计）。声明了模型窗口时，产品按每Token 5字节从字节预留换算Token上限
+  （`product_config/context_budget.py`）。模型在Token上限内正常写完，正文仍可能超过字节预留：分词器每个Token
+  对应的字节更多，或正文里大量换行与引号在JSON投影中转义。此前这种情况报`context_compaction_summary_overflow`，
+  它不在主动压缩可跳过的失败里，整轮失败（Token单位审计V5，产品负责人决定按截断处理）。
+- 修订：
+  1. 超过字节预留与被截断一样是模型把摘要写得太长，按本ADR决策1～7处理：主动压缩跳过这次压缩，本Turn第一次
+     不退避，下一步之前改用写短的请求（`model_history_runtime.SUMMARY_TOO_LONG`）；写短的请求仍写得太长时按
+     历史增长退避；被动压缩仍以原错误结束本轮。写短的文字、容量与各项限额不变，文字仍说上一份摘要“在输出
+     上限处被截断”。
+  2. 摘要流发现正文超过预留时不再中断读取：丢弃已收到的正文，照常读完流，让这次尝试的用量与终态落账，在
+     响应终态处报同一个错误码。原因同ADR 0167第2版：中断时用量还没有上报，整轮会因“已有模型尝试未完整上报
+     用量”不能再发付费请求（付费的交互模式与内核默认策略都如此）。多等的最多是这次请求剩下的输出，不超过
+     `max_summary_output_tokens`；丢弃正文使内存不随之增长。正文同时被截断时仍报超出预留，与此前中断读取时的
+     错误码一致。
+  3. 按截断处理的两处：摘要流里正文的UTF-8字节超过预留（预留扣除说明头与时点）；`validate_compaction`里摘要
+     Item的完整投影（JSON转义加Item封套）超过预留。两处都在摘要尝试结束、用量对账之后，窗口未激活。
+  4. 仍是硬失败的：重放已持久化的计划与摘要时出现的超出，属于完整性失败。Reducer把重放失败一律报为
+     `invalid_event`；激活窗口时的重放与`CompactionSummarized`入账时Reducer已通过的重放输入相同，不会在那里
+     第一次超出。`compaction_summary_item`的1,000,000字符上限在运行时达不到：预留不超过1,000,000字节，流上的
+     检查已把正文限制在预留之内。
+- 不变：错误码、账本事件、失败记录的用量记账、校验与激活、发给模型的文字；其他摘要失败（Provider违约、
+  未正常结束等）照旧结束本轮。
+- 回归：`tests/agent/test_concise_summary_retry.py`中
+  `test_a_summary_over_the_byte_reserve_is_retried_concisely_before_the_next_step`（正文增量超出、只给终值超出、
+  转义后投影超出三种）、`test_a_concise_summary_over_the_byte_reserve_backs_off_as_before`、
+  `test_a_reactive_summary_over_the_byte_reserve_still_ends_the_turn`（修订前均失败），以及
+  `test_other_summary_failures_still_end_the_turn`（修订前后都通过）。

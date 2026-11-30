@@ -16,6 +16,8 @@
 - `~/.harnessix/mcp.json` 读不了（没有读权限，或者那个位置是一个目录）时，`harnessix mcp list`、`code doctor` 现在提示“mcp.json 无法读取”，而不是“不是合法 JSON”，免得你去改一个内容本来没问题的文件。三个平台相同
 - 同一个工作区状态目录被两种系统共用时（例如用 `HARNESSIX_PRODUCT_STATE_DIRECTORY` 指向共享目录，在 Windows 和 macOS/Linux 上都用），在一边选“以后不再询问”或用 `harnessix code approvals --remove` 撤销规则，不再把另一边保存的规则一起删掉
 - 启动 `harnessix code` 时用过 `--state-directory`（或设置了 `HARNESSIX_PRODUCT_STATE_DIRECTORY`）的话，`harnessix data list` 现在能列出这个目录，`harnessix data delete` 也能删除其中的会话数据，与 `data export`、`data diagnostics` 认同一个目录。此前 `list` 看不到、`delete` 删不掉。为防止填错路径误删，指定的目录里必须有 Harnessix 的状态才会删除，确认口令是目录名。三个平台相同
+- 用 `harnessix exec --max-output-chars`（或协议里的 `maxOutputChars`）把单步输出字符数设得比模型配置的输出上限（`max_output_tokens`）小时，发给模型服务的输出 Token 上限不再被压到这个字符数。思考模型的推理也计入输出上限，此前因此会提前截断，报“模型单次输出达到长度上限”；可见的回复正文仍受这个字符数限制。模型配置的输出上限超过 65536 时现在按配置生效，此前被悄悄限制在 65536，单次回复因此可能更长、费用更高。三个平台相同
+- 压缩较早的对话时，如果模型写的摘要超出了为摘要预留的空间（按字节计，例如摘要里大量换行和引号），任务不再以“摘要正文超过候选预留”失败：这次压缩按“摘要被截断”处理，保留原对话继续，下一步之前改用要求写短的请求再压缩一次。界面上的“正在压缩较早的对话”会持续到模型写完这次摘要，此前写到超出时立即中断。三个平台相同
 
 ### 代码结构整理
 
