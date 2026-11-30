@@ -42,34 +42,81 @@ from harnessix.models.contracts import ModelRequest, ProviderEvent, ResponseFail
 
 
 def _failure(error: Exception) -> ResponseFailed:
-    """把异常归一为Provider中立的失败分类；无法识别的异常按invalid_provider_output处理。"""
+    """把异常归一为Provider中立的失败分类；无法识别的异常按invalid_provider_output处理。
+
+    顺序：线上数据不符合协议（`InvalidWireData`导致的SDK错误）→ 连接与超时 → 带HTTP状态的错误
+    （`_status_failure`）→ 其他异常。
+
+    Args:
+        error: 一次流式尝试抛出的异常。
+
+    Returns:
+        对应的失败事件；只有连接、超时、限流与服务端内部错误标为可重试。
+    """
     if isinstance(error, APIError) and isinstance(error.__cause__, InvalidWireData):
         return ResponseFailed(code="invalid_provider_output")
     if isinstance(error, APIConnectionError | httpx2.TransportError | TimeoutError):
         return ResponseFailed(code="transport", retryable=True)
     if isinstance(error, APIStatusError):
-        body = error.body
-        detail = body.get("error") if isinstance(body, dict) else None
-        kind = detail.get("type") if isinstance(detail, dict) else None
-        if kind in ("authentication_error", "permission_error") or error.status_code in (401, 403):
-            return ResponseFailed(code="authentication")
-        if kind == "billing_error" or error.status_code == 402:
-            return ResponseFailed(code="quota")
-        if kind == "rate_limit_error" or error.status_code == 429:
-            return ResponseFailed(code="rate_limit", retryable=True)
-        if kind == "timeout_error" or error.status_code in (408, 504):
-            return ResponseFailed(code="transport", retryable=True)
-        if kind in ("overloaded_error", "api_error") or error.status_code >= 500:
-            return ResponseFailed(code="provider_internal", retryable=True)
-        if 200 <= error.status_code < 300 and kind not in (
-            "invalid_request_error",
-            "not_found_error",
-            "request_too_large",
-            "conflict_error",
-        ):
-            return ResponseFailed(code="unknown")
-        return ResponseFailed(code="invalid_request")
+        return _status_failure(error)
     return ResponseFailed(code="invalid_provider_output")
+
+
+# 2xx状态下仍按“请求无效”处理的Anthropic错误类型；其余2xx错误类型无法归类，记为unknown。
+_INVALID_REQUEST_ERROR_TYPES = (
+    "invalid_request_error",
+    "not_found_error",
+    "request_too_large",
+    "conflict_error",
+)
+
+
+def _status_failure(error: APIStatusError) -> ResponseFailed:
+    """按Anthropic错误类型（响应体`error.type`）与HTTP状态码归类，类型与状态码任一命中即采用。
+
+    依次为：认证（`authentication_error`、`permission_error`、401、403）、配额（`billing_error`、
+    402）、限流（`rate_limit_error`、429）、超时（`timeout_error`、408、504）、服务端内部错误
+    （`overloaded_error`、`api_error`、5xx）；2xx且错误类型不在`_INVALID_REQUEST_ERROR_TYPES`里时
+    为unknown，其余为请求无效。
+
+    Args:
+        error: 带HTTP状态的SDK错误。
+
+    Returns:
+        对应的失败事件。
+    """
+    body = error.body
+    detail = body.get("error") if isinstance(body, dict) else None
+    kind = detail.get("type") if isinstance(detail, dict) else None
+    known = _known_failure(kind, error.status_code)
+    if known is not None:
+        return known
+    if 200 <= error.status_code < 300 and kind not in _INVALID_REQUEST_ERROR_TYPES:
+        return ResponseFailed(code="unknown")
+    return ResponseFailed(code="invalid_request")
+
+
+def _known_failure(kind: object, status: int) -> ResponseFailed | None:
+    """按错误类型或状态码匹配五类已知失败；都不匹配时返回None。
+
+    Args:
+        kind: 响应体里的`error.type`；没有时为None。
+        status: HTTP状态码。
+
+    Returns:
+        认证、配额、限流、超时或服务端内部错误之一；都不匹配时为None。
+    """
+    if kind in ("authentication_error", "permission_error") or status in (401, 403):
+        return ResponseFailed(code="authentication")
+    if kind == "billing_error" or status == 402:
+        return ResponseFailed(code="quota")
+    if kind == "rate_limit_error" or status == 429:
+        return ResponseFailed(code="rate_limit", retryable=True)
+    if kind == "timeout_error" or status in (408, 504):
+        return ResponseFailed(code="transport", retryable=True)
+    if kind in ("overloaded_error", "api_error") or status >= 500:
+        return ResponseFailed(code="provider_internal", retryable=True)
+    return None
 
 
 def _silence(config: AnthropicConfig, deadline: float, state: AnthropicStream) -> StreamSilence:

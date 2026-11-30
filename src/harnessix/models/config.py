@@ -12,7 +12,7 @@ from __future__ import annotations
 import ipaddress
 from collections.abc import Mapping
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 from pydantic import Field, model_validator
 
@@ -58,28 +58,55 @@ def is_private_network_host(hostname: str | None) -> bool:
 
 
 def validate_endpoint_url(value: str, *, private_network: bool = False) -> str:
-    """校验并规范模型端点；明文HTTP只限本机回环，或已显式声明的内网自托管端点。"""
+    """校验并规范模型端点；明文HTTP只限本机回环，或已显式声明的内网自托管端点。
+
+    端点必须是HTTPS（本机回环，或`private_network`为真时的内网主机也可以是HTTP），有主机名，端口
+    合法，且不带用户信息、查询串、fragment或任何空白字符。
+
+    Args:
+        value: 配置里的端点URL。
+        private_network: 端点是否已声明为内网自托管端点；为真时内网主机允许明文HTTP。
+
+    Returns:
+        去掉末尾`/`后的URL。
+
+    Raises:
+        ValueError: 端口不合法（由标准库抛出），或端点不满足上述要求。
+    """
 
     url = urlsplit(value)
     # 访问 port 触发标准库对非数字和越界端口的验证。
     _ = url.port
-    plain_http_allowed = url.hostname in LOOPBACK_HOSTS or (
+    is_plain_http_allowed = url.hostname in LOOPBACK_HOSTS or (
         private_network and is_private_network_host(url.hostname)
     )
-    if (
-        not (url.scheme == "https" or (url.scheme == "http" and plain_http_allowed))
-        or not url.hostname
-        or url.username is not None
-        or url.password is not None
-        or url.query
-        or url.fragment
-        or any(character.isspace() for character in value)
-    ):
+    is_allowed_scheme = url.scheme == "https" or (url.scheme == "http" and is_plain_http_allowed)
+    if not is_allowed_scheme or _has_forbidden_url_parts(url, value):
         raise ValueError(
             "端点必须是无用户信息、查询串或 fragment 的 HTTPS URL"
             "（本机回环或已声明的内网自托管端点可用 HTTP）"
         )
     return value.rstrip("/")
+
+
+def _has_forbidden_url_parts(url: SplitResult, value: str) -> bool:
+    """端点URL是否缺少主机名，或带有用户名、密码、查询串、fragment或空白字符。
+
+    Args:
+        url: `value`的拆分结果。
+        value: 原始URL文本，用于检查空白字符。
+
+    Returns:
+        有任一不允许的部分时为真。
+    """
+    return (
+        not url.hostname
+        or url.username is not None
+        or url.password is not None
+        or bool(url.query)
+        or bool(url.fragment)
+        or any(character.isspace() for character in value)
+    )
 
 
 def with_validated_base_url(data: object, *, private_network_field: str) -> object:
