@@ -20,7 +20,21 @@ SUMMARY_PROJECTION_HEADER = (
 
 
 def compaction_summary_item(summary: CompactionSummary) -> Item:
-    """以稳定身份投影低信任摘要；正文不获得用户或系统权限。"""
+    """以稳定身份投影低信任摘要；正文不获得用户或系统权限。
+
+    正文以`SUMMARY_PROJECTION_HEADER`开头时原样作为助手消息文本；否则包成v1 JSON对象
+    （`schema`、`compaction_id`、`trust=derived_history`、`authority=none`、`summary`，规范JSON）。
+    Item ID = UUIDv5(`compaction_id`, `harnessix.compaction-summary/v1`)，同一摘要总得到同一Item。
+
+    Args:
+        summary: 账本中的摘要。
+
+    Returns:
+        状态为已完成的助手消息Item。
+
+    Raises:
+        ValueError: 投影文本超过`TextContent`的1,000,000个字符上限（pydantic校验失败）。
+    """
     text = (
         summary.text
         if summary.text.startswith(SUMMARY_PROJECTION_HEADER)

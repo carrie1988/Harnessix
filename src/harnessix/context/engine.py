@@ -42,21 +42,55 @@ _METADATA: dict[ContextFragmentKind, tuple[ContextTrust, int, bool]] = {
 
 
 class ContextPreparationError(Exception):
-    """Context准备失败的稳定错误及可诊断细节。"""
+    """Context准备失败的稳定错误及可诊断细节。
+
+    由`ContextEngine.prepare`与`prepare_sourced`抛出；目前唯一的错误码是`context_budget_exceeded`。
+    Agent Runtime收到它时本步不调用Provider。
+
+    Attributes:
+        code: 稳定错误码。
+        message: 可展示的中文说明，含历史、工具定义与必选指令的估算值和可用量（见`_overflow`）。
+    """
 
     def __init__(self, code: str, message: str) -> None:
+        """保存错误码与说明，并把说明作为异常文本。
+
+        Args:
+            code: 稳定错误码，目前为`context_budget_exceeded`。
+            message: 可展示的中文说明。
+        """
         super().__init__(message)
         self.code = code
         self.message = message
 
 
 def estimate_tokens(text: str) -> int:
-    """保守的供应商中立估算：一个 UTF-8 字节最多计一个 Token。"""
+    """保守的供应商中立估算：一个 UTF-8 字节最多计一个 Token。
+
+    这就是估算器`utf8-bytes/v1`：结果单位是上下文估算器的Token（1 Token = 1 个 UTF-8 字节），
+    不是任何Provider的真实Token数。
+
+    Args:
+        text: 要估算的文本。
+
+    Returns:
+        `text`的UTF-8字节数；空串为0。
+    """
     return len(text.encode())
 
 
 def _render(fragments: Sequence[ContextFragment]) -> str | None:
-    """把片段渲染成指令正文：含优先级规则与各片段信任标记的规范JSON；没有片段时为None。"""
+    """把片段渲染成指令正文：含优先级规则与各片段信任标记的规范JSON；没有片段时为None。
+
+    信任标记由片段种类映射（`_METADATA`），来源正文不能伪造。
+
+    Args:
+        fragments: 要放进指令的片段，已按优先级排好序。
+
+    Returns:
+        `harnessix.instructions/v1`规范JSON文本（键排序、无多余空白、保留非ASCII字符）；
+        `fragments`为空时为None。
+    """
     if not fragments:
         return None
     body = {
@@ -84,6 +118,16 @@ def _overflow(history: int, tools: int, instructions: int | None, available: int
 
     此前第二种情况一律写“Runtime或用户必选指令超过……”：0.10.0b42实测中指令约1万、工具定义约1.6万，
     超出的其实是历史（约7.6万），说明把人引向错误的方向。
+
+    Args:
+        history: 历史文档的估算量。
+        tools: 工具定义的估算量。
+        instructions: 必选指令的估算量；None表示超限发生在放入指令之前，说明里不写指令。
+        available: 本步可用输入预算。以上四者单位都是上下文估算器的Token（`utf8-bytes/v1`，
+            1 Token = 1 个 UTF-8 字节）。
+
+    Returns:
+        中文说明，例如“模型输入超过可用Context输入预算：历史…、工具定义…，可用…（估算值）”。
     """
     parts = f"历史{history}、工具定义{tools}"
     if instructions is not None:
@@ -93,6 +137,14 @@ def _overflow(history: int, tools: int, instructions: int | None, available: int
 
 def _copy_and_order(fragments: Sequence[ContextFragment]) -> tuple[ContextFragment, ...]:
     """深拷贝片段，按优先级降序、来源、身份排序。
+
+    排序键是（−优先级, 来源, 片段ID），同样的片段集合总得到同样的顺序，与传入顺序无关。
+
+    Args:
+        fragments: 待规划的片段。
+
+    Returns:
+        排好序的片段深拷贝。
 
     Raises:
         ValueError: 片段超过128个、身份重复，或来源与正文总量超过128 KiB。
@@ -117,7 +169,19 @@ def _copy_and_order(fragments: Sequence[ContextFragment]) -> tuple[ContextFragme
 
 
 def _step_limits(limits: ContextLimits, calibrated_limit: int | None) -> ContextLimits:
-    """本步限额：调用方给出更大的校准输入上限时放宽窗口，输出预留与固定开销不变。"""
+    """本步限额：调用方给出更大的校准输入上限时放宽窗口，输出预留与固定开销不变。
+
+    公式：放宽后的窗口 = 原窗口 + 校准上限 − 原可用输入预算，于是放宽后的可用输入预算正好等于
+    校准上限。校准上限不大于原可用输入预算时不收紧，原样返回。
+
+    Args:
+        limits: 构造时的固定限额。
+        calibrated_limit: 本步校准输入上限（`ContextBuildInput.input_limit_tokens`），单位是上下文
+            估算器的Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；None表示不校准。
+
+    Returns:
+        本步实际使用的限额。
+    """
     fixed = limits.available_input_tokens
     if calibrated_limit is None or calibrated_limit <= fixed:
         return limits
@@ -127,7 +191,11 @@ def _step_limits(limits: ContextLimits, calibrated_limit: int | None) -> Context
 
 
 class ContextEngine:
-    """只生成模型视图和无正文检查记录；不读取文件、环境或 Provider SDK。"""
+    """只生成模型视图和无正文检查记录；不读取文件、环境或 Provider SDK。
+
+    实现`ContextPlanner`端口。由宿主组合根用固定限额与静态片段创建，构造后不可变，可以在多个
+    Thread之间复用；相同输入总得到相同输出。
+    """
 
     def __init__(self, limits: ContextLimits, fragments: Sequence[ContextFragment] = ()) -> None:
         """绑定窗口限额与静态片段；片段在这里一次性拷贝并排好序。
@@ -145,6 +213,12 @@ class ContextEngine:
     def prepare(self, request: ContextBuildInput) -> PreparedContext:
         """只用静态片段为一个模型步骤规划Context，检查记录为v1。
 
+        Args:
+            request: 本步的规划输入：历史与工具定义文档、模型步骤与可选的校准输入上限。
+
+        Returns:
+            渲染后的指令与v1检查记录。
+
         Raises:
             ContextPreparationError: `context_budget_exceeded`，历史、工具定义与必选指令放不进可用
                 输入预算。
@@ -161,6 +235,15 @@ class ContextEngine:
         """用静态片段加动态来源的片段规划Context。
 
         单个来源产生v2检查记录；多个来源必须带一致性快照，产生v3。
+
+        Args:
+            request: 本步的规划输入。
+            fragments: 动态来源生成的片段，与静态片段合并后统一排序与选择。
+            snapshots: 每个动态来源一份无正文快照，至少一份。
+            consistency: 多来源一致性快照；单来源时为None。
+
+        Returns:
+            渲染后的指令与v2或v3检查记录。
 
         Raises:
             ValueError: 没有来源快照、多来源缺少一致性快照、来源数不符、片段不合规，或快照引用了
@@ -211,8 +294,10 @@ class ContextEngine:
             ValueError: 来源快照引用了未知片段。
             ContextPreparationError: `context_budget_exceeded`，固定开销或必选片段放不进预算。
         """
+        # 1. 来源快照引用的片段必须在本次片段里。
         if snapshots is not None:
             _require_known_snapshot_fragments(fragments, snapshots)
+        # 2. 固定开销：history_tokens与tool_tokens是两类文档的UTF-8字节数之和。
         history_tokens = sum(estimate_tokens(document) for document in request.history_documents)
         tool_tokens = sum(estimate_tokens(document) for document in request.tool_documents)
         limits = _step_limits(self._limits, request.input_limit_tokens)
@@ -221,9 +306,11 @@ class ContextEngine:
             raise ContextPreparationError(
                 "context_budget_exceeded", _overflow(history_tokens, tool_tokens, None, available)
             )
+        # 3. 选择片段。
         instructions, instruction_tokens, dispositions = _select_fragments(
             fragments, history_tokens, tool_tokens, available
         )
+        # 4. 三个版本共用的检查字段，再按有无来源快照与一致性快照选版本。
         common_fields: dict[str, Any] = {
             "model_step": request.model_step,
             "estimator": CONTEXT_ESTIMATOR,
