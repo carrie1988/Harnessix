@@ -11,7 +11,7 @@
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
     "src/harnessix/agent/models.py": 743,
-    "src/harnessix/agent/runtime.py": 3341,
+    "src/harnessix/agent/runtime.py": 3187,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
     "src/harnessix/product_config/coding_tool_view.py": 762,
@@ -43,28 +43,24 @@
       "max_decision_complexity": 38
     },
     "harnessix.agent.runtime:AgentRuntime": {
-      "max_lines": 3043,
+      "max_lines": 2895,
       "max_decision_complexity": 0
     },
     "harnessix.agent.runtime:AgentRuntime.__init__": {
-      "max_lines": 187,
-      "max_decision_complexity": 42
+      "max_lines": 149,
+      "max_decision_complexity": 26
     },
     "harnessix.agent.runtime:AgentRuntime._drive": {
       "max_lines": 261,
       "max_decision_complexity": 49
     },
     "harnessix.agent.runtime:AgentRuntime._execute_calls": {
-      "max_lines": 242,
-      "max_decision_complexity": 51
+      "max_lines": 191,
+      "max_decision_complexity": 41
     },
     "harnessix.agent.runtime:AgentRuntime._finish": {
-      "max_lines": 151,
-      "max_decision_complexity": 39
-    },
-    "harnessix.agent.runtime:AgentRuntime._reply_approval": {
-      "max_lines": 101,
-      "max_decision_complexity": 21
+      "max_lines": 148,
+      "max_decision_complexity": 38
     },
     "harnessix.agent.runtime:AgentRuntime._run_compaction": {
       "max_lines": 146,
@@ -109,14 +105,6 @@
     "harnessix.app_server.service:AgentApplicationService": {
       "max_lines": 373,
       "max_decision_complexity": 0
-    },
-    "harnessix.artifacts.batch_diff:SQLiteBatchDiffPublisher": {
-      "max_lines": 183,
-      "max_decision_complexity": 0
-    },
-    "harnessix.artifacts.batch_diff:SQLiteBatchDiffPublisher.append": {
-      "max_lines": 88,
-      "max_decision_complexity": 22
     },
     "harnessix.artifacts.sqlite:SQLiteArtifactStore": {
       "max_lines": 380,
@@ -276,42 +264,6 @@
     },
     "harnessix.observability.opentelemetry:OpenTelemetryObservability": {
       "max_lines": 111,
-      "max_decision_complexity": 0
-    },
-    "harnessix.patches.agent_bridge:ManagedPatchBridge": {
-      "max_lines": 270,
-      "max_decision_complexity": 0
-    },
-    "harnessix.patches.batch_agent_bridge:ManagedPatchBatchBridge": {
-      "max_lines": 374,
-      "max_decision_complexity": 0
-    },
-    "harnessix.patches.batch_agent_bridge:ManagedPatchBatchBridge._result": {
-      "max_lines": 70,
-      "max_decision_complexity": 25
-    },
-    "harnessix.patches.diff_document:batch_diff_document": {
-      "max_lines": 83,
-      "max_decision_complexity": 27
-    },
-    "harnessix.patches.diff_document_contracts:BatchDiffDocument.valid_document": {
-      "max_lines": 81,
-      "max_decision_complexity": 56
-    },
-    "harnessix.patches.ledger:load": {
-      "max_lines": 107,
-      "max_decision_complexity": 38
-    },
-    "harnessix.patches.managed:ManagedPatchWorkspace": {
-      "max_lines": 399,
-      "max_decision_complexity": 0
-    },
-    "harnessix.patches.managed:ManagedPatchWorkspace.__init__": {
-      "max_lines": 114,
-      "max_decision_complexity": 27
-    },
-    "harnessix.patches.managed_batches:ManagedPatchBatches": {
-      "max_lines": 121,
       "max_decision_complexity": 0
     },
     "harnessix.processes.owner_protocol:ProcessOwnerCommand.command_shape": {
@@ -551,7 +503,6 @@
     "app_server->session",
     "artifacts->agent",
     "artifacts->domain",
-    "artifacts->patches",
     "artifacts->processes",
     "artifacts->session",
     "cli->agent_cli",
@@ -604,7 +555,6 @@
     "models->context",
     "models->domain",
     "observability->domain",
-    "patches->agent",
     "patches->domain",
     "patches->tools",
     "processes->artifacts",

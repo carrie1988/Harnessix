@@ -12,6 +12,7 @@ import aiosqlite
 from pydantic import JsonValue
 
 from harnessix.agent.approvals import approval_for, approval_matches
+from harnessix.agent.execution import inspection_scope
 from harnessix.agent.models import (
     ItemStatus,
     Thread,
@@ -20,7 +21,6 @@ from harnessix.agent.models import (
     TrustedActionApprovalRequestContent,
     Turn,
 )
-from harnessix.agent.patching import inspection_scope
 from harnessix.agent.reducer import get_turn
 from harnessix.artifacts.action_publication_snapshot import action_publication_snapshot
 from harnessix.artifacts.contracts import (

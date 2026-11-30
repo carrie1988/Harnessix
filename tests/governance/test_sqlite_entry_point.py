@@ -13,7 +13,6 @@ _CONNECT = re.compile(r"\bsqlite3\.connect\(")
 _ALLOWED = {
     "sqlite_database.py": "连接入口本身",
     "product_config/state_backup/operations.py": "停机备份：源库只读、目标库临时，设置与运行时不同",
-    "patches/managed.py": "受管Patch副本自带的账本文件，位于副本目录内，生命周期随副本",
 }
 
 

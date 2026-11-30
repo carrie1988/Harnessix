@@ -43,7 +43,6 @@ from harnessix.agent.turn_budget_compaction import (
     summary_request_item,
     summary_requested,
 )
-from harnessix.artifacts.ports import BatchDiffPublisher
 from harnessix.context.compaction import PreparedCompaction, plan_compaction
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_runtime_contracts import (
@@ -92,7 +91,6 @@ class ModelHistoryHost(Protocol):
     store: SessionStore
     provider: ModelProvider
     _summary_provider: ModelProvider | None
-    _batch_diffs: BatchDiffPublisher | None
     _tool_result_view_policy: ToolResultViewPolicy
     _working_set_result_groups: int | None
     _compaction: CompactionRuntimeConfig | None
@@ -391,7 +389,7 @@ async def _commit_if_current(
         current = _model_view(host, thread, model_step, detached=False)
         if current != prepared:
             return None
-        return await (host._batch_diffs or host.store).append(
+        return await host.store.append(
             thread_id,
             [
                 EventDraft(

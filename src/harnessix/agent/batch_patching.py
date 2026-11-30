@@ -1,13 +1,16 @@
-"""Kernel 整组授权和效果投影；不持有文件、后台任务或存储连接。"""
+"""历史整组Patch效果的事件校验。
+
+受管副本Patch的专用端口已删除，现行产品不再产生`patch_batch`效果；Session历史里已有的这类
+Tool Result在归约时仍按原规则校验（见`item_reducer`），本模块只保留这一校验。
+"""
 
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Literal
 
 from pydantic import ValidationError
 
-from harnessix.agent.approvals import approval_for, approval_matches, remaining_seconds
+from harnessix.agent.approvals import approval_for, approval_matches
 from harnessix.agent.models import (
     ItemStatus,
     PatchBatchApprovalRequestContent,
@@ -19,33 +22,8 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
+from harnessix.domain.models import ApprovalOutcome
 from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchOutput
-
-if TYPE_CHECKING:
-    from harnessix.patches.batch_agent_bridge import BatchCallResult
-
-
-def execution_approval(
-    thread: Thread, turn: Turn, call: ToolCallContent
-) -> PatchBatchApprovalRequestContent:
-    from harnessix.agent.reducer import pending_calls
-
-    item = approval_for(turn, call)
-    if (
-        thread.active_turn_id != turn.turn_id
-        or turn.status != TurnStatus.EXECUTING_TOOLS
-        or not pending_calls(turn)
-        or pending_calls(turn)[0] != call
-        or remaining_seconds(turn) <= 0
-        or item is None
-        or item.status != ItemStatus.COMPLETED
-        or not isinstance(item.content, PatchBatchApprovalRequestContent)
-        or item.content.decision is None
-        or not approval_matches(thread, turn, call, item.content)
-    ):
-        raise KernelError("patch_batch_execution_not_authorized", "整组调用尚未取得持久执行准入")
-    return item.content
 
 
 def validate_effect(
@@ -137,55 +115,3 @@ def validate_effect(
                 ),
                 "整组公开成员与完整计划不一致",
             )
-
-
-def result_content(
-    result: BatchCallResult,
-    thread: Thread,
-    turn: Turn,
-    call: ToolCallContent,
-    origin: Literal["execution", "recovery"],
-) -> ToolResultContent:
-    if (
-        result.result.call_id != call.call_id
-        or result.result.patch is not None
-        or result.result.patch_batch is not None
-        or result.result.diff_artifact is not None
-    ):
-        raise KernelError("tool_result_mismatch", "整组结果归属错误或预置了私有效果")
-    plan, approval, execution = result.plan, result.approval, result.execution
-    if plan is None or approval is None:
-        if (
-            plan is not None
-            or approval is not None
-            or execution is not None
-            or result.result.outcome != "unknown"
-        ):
-            raise KernelError("patch_batch_result_mismatch", "整组结果缺少完整证据")
-        return result.result
-    item = approval_for(turn, call)
-    if (
-        item is None
-        or not isinstance(item.content, PatchBatchApprovalRequestContent)
-        or item.content.plan != plan
-        or item.content.decision is None
-        or plan.backend != approval.plan
-        or ApprovalDecision.model_validate_json(
-            item.content.decision.model_dump_json(include={"outcome", "actor", "reason"})
-        )
-        != approval.decision
-    ):
-        raise KernelError("patch_batch_result_mismatch", "桥接计划或决定与持久审批不一致")
-    effect = PatchBatchEffect(
-        workspace_id=plan.backend.workspace_id,
-        batch_id=plan.backend.batch_id,
-        request_id=plan.backend.request_id,
-        approval_fingerprint=plan.approval_fingerprint,
-        origin=origin,
-        execution=execution,
-    )
-    content = result.result.model_copy(update={"patch_batch": effect})
-    # 再校验可绕过模型构造的宿主返回值，在线与 Replay 共用边界。
-    content = ToolResultContent.model_validate_json(content.model_dump_json())
-    validate_effect(thread, turn, call, content)
-    return content

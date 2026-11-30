@@ -40,30 +40,16 @@ def validate_runtime_switches(
         )
 
 
-def uses_approval_boundary(
-    call_requires_read_approval: bool,
-    *,
-    trusted_action: bool,
-    patch: bool,
-    patch_batch: bool,
-) -> bool:
-    """合并统一Action与专用Patch端口的审批入口判定。"""
-
-    return any((trusted_action, patch, patch_batch, call_requires_read_approval))
-
-
 def ensure_approval_runtime(
     content: ItemContent,
     *,
-    patch_enabled: bool,
-    batch_enabled: bool,
     trusted_action_enabled: bool,
 ) -> None:
-    """持久审批存在时要求原专用执行能力仍由同一产品组合提供。"""
+    """持久审批存在时要求能执行它的能力仍在；已删除的专用端口对应的审批只供读取。"""
 
-    if isinstance(content, PatchBatchApprovalRequestContent) and not batch_enabled:
+    if isinstance(content, PatchBatchApprovalRequestContent):
         raise KernelError("patch_batch_not_enabled", "持久整组审批缺少原专用端口")
-    if isinstance(content, PatchApprovalRequestContent) and not patch_enabled:
+    if isinstance(content, PatchApprovalRequestContent):
         raise KernelError("patch_not_enabled", "持久单文件审批缺少原专用端口")
     if isinstance(content, ProcessApprovalRequestContent):
         raise KernelError(

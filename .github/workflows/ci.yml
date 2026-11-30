@@ -42,24 +42,6 @@ jobs:
         if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.patch_plan
         if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.managed_patch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.patch_bridge
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.kernel_patch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.patch_batch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.managed_batch_approval
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.managed_batch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.batch_patch_bridge
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.kernel_batch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.batch_diff
-        if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.host_process
         if: ${{ matrix.shard == 1 }}
 
@@ -154,24 +136,6 @@ jobs:
       - run: uv run python -m examples.kernel_artifacts
         if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.patch_plan
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.managed_patch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.patch_bridge
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.kernel_patch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.patch_batch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.managed_batch_approval
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.managed_batch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.batch_patch_bridge
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.kernel_batch
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.batch_diff
         if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.host_process
         if: ${{ matrix.shard == 1 }}

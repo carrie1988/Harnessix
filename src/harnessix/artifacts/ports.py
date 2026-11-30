@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 from uuid import UUID
 
-from harnessix.agent.models import EventDraft, Thread, ToolCallContent
+from harnessix.agent.models import Thread, ToolCallContent
 from harnessix.artifacts.contracts import (
     ArtifactOmittedField,
     ArtifactRef,
@@ -16,7 +15,6 @@ from harnessix.artifacts.contracts import (
 from harnessix.session.ports import SessionStore
 
 if TYPE_CHECKING:
-    from harnessix.agent.ports import PatchBatchRuntime
     from harnessix.domain.cancellation import CancelToken
 
 
@@ -51,19 +49,4 @@ class ArtifactPublisher(ArtifactReferenceVerifier, Protocol):
         *,
         expected_sequence: int,
         max_output_chars: int,
-    ) -> Thread: ...
-
-
-class BatchDiffPublisher(Protocol):
-    @property
-    def session(self) -> SessionStore: ...
-
-    @property
-    def bridge(self) -> PatchBatchRuntime: ...
-
-    @property
-    def artifacts(self) -> ArtifactReferenceVerifier: ...
-
-    async def append(
-        self, thread_id: UUID, drafts: Sequence[EventDraft], *, expected_sequence: int
     ) -> Thread: ...

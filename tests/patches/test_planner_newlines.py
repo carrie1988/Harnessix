@@ -8,10 +8,7 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.patches import planner
-from harnessix.patches.batch_contracts import PatchBatchProposal
-from harnessix.patches.batches import prepare_patch_batch
 from harnessix.patches.contracts import ExactEdit, PreparedPatch
-from harnessix.patches.diff import patch_batch_diff
 from harnessix.patches.planner import (
     _edit_ranges,
     _located_ranges,
@@ -326,33 +323,3 @@ def test_plans_recorded_before_newline_handling_still_validate(tmp_path):
     assert _edit_ranges(CRLF_FILE, single_line, ReadOperation(), LIMIT) == [
         (10, 19, b"    a = 1\r\n    z = 0")
     ]
-
-
-def test_diff_of_a_plan_recorded_before_newline_handling_shows_its_own_after_image(
-    tmp_path, monkeypatch
-):
-    # 结构化Diff由区间重建：升级前保存的批次必须用算出其后像的那一组区间，否则预览与后像不符。
-    (tmp_path / "main.py").write_bytes(CRLF_FILE)
-    single_line = edits(("    a = 1", "    a = 1\n    z = 0"))
-    with Workspace(tmp_path) as workspace:
-        with monkeypatch.context() as earlier_release:
-            earlier_release.setattr(
-                planner,
-                "_edit_ranges",
-                lambda before, edits, operation, limit, recorded_sha256=None, **_: _located_ranges(
-                    before, edits, operation, limit, newline_aware=False
-                ),
-            )
-            recorded = prepare_patch_batch(
-                workspace,
-                PatchBatchProposal(files=(proposal(workspace, edits=single_line),)),
-                ReadOperation(),
-            )
-        [patch] = recorded.patches
-        assert patch.after == CRLF_FILE.replace(b"    a = 1", b"    a = 1\n    z = 0")
-
-        [change] = patch_batch_diff(workspace, recorded, ReadOperation()).edits
-
-    written = change.after.text.encode()
-    assert written == b"    a = 1\n    z = 0"
-    assert patch.after[change.after_start : change.after_start + len(written)] == written

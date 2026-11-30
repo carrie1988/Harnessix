@@ -28,7 +28,6 @@ from harnessix.agent.models import (
     TurnStatus,
 )
 from harnessix.agent.reducer import get_turn, pending_calls
-from harnessix.artifacts.ports import BatchDiffPublisher
 from harnessix.context.compaction_contracts import CompactionAnchor
 from harnessix.context.tool_result_view import history_document, history_items
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
@@ -101,7 +100,6 @@ def plan_calls_last(proposals: Sequence[_Proposal], enabled: bool) -> list[_Prop
 
 class PlanningHost(Protocol):
     store: SessionStore
-    _batch_diffs: BatchDiffPublisher | None
     _public_output_protection: PublicOutputProtection | None
     _fault: Callable[[str], None]
 
@@ -258,7 +256,7 @@ async def execute_plan_update(
         )
         host._fault("runtime.before_plan_update_commit")
         _require_active_call(turn, call, cancel)
-        await (host._batch_diffs or host.store).append(
+        await host.store.append(
             thread_id,
             [EventDraft(turn_id=turn_id, payload=payload) for payload in payloads],
             expected_sequence=thread.sequence,

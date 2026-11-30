@@ -14,7 +14,6 @@ from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
-from harnessix.agent import batch_patching
 from harnessix.agent.approvals import (
     approval_action_id,
     approval_for,
@@ -94,7 +93,6 @@ from harnessix.agent.models import (
     Usage,
     UsageRecorded,
 )
-from harnessix.agent.patching import execution_approval, inspection_scope, result_content
 from harnessix.agent.planning import (
     UPDATE_PLAN_TOOL,
     execute_plan_update,
@@ -106,8 +104,6 @@ from harnessix.agent.ports import (
     ModelToolSelection,
     ModelToolView,
     NoTools,
-    PatchBatchRuntime,
-    PatchRuntime,
     ScopedToolRuntime,
     ToolRuntime,
     ToolStepNoticeSource,
@@ -120,7 +116,6 @@ from harnessix.agent.request_notes import append_request_notes, tool_view_turn
 from harnessix.agent.runtime_configuration import (
     ensure_approval_runtime,
     select_artifact_verifier,
-    uses_approval_boundary,
     validate_runtime_switches,
 )
 from harnessix.agent.runtime_recovery import (
@@ -185,7 +180,6 @@ from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
     ArtifactReferenceVerifier,
-    BatchDiffPublisher,
 )
 from harnessix.artifacts.reclaim import ArtifactReclaimer, start_artifact_reclaim
 from harnessix.context.compaction import (
@@ -328,13 +322,10 @@ class AgentRuntime:
         *,
         scoped_tools: ScopedToolRuntime | None = None,
         trusted_actions: TrustedActionGateway | None = None,
-        patches: PatchRuntime | None = None,
-        patch_batches: PatchBatchRuntime | None = None,
         artifacts: ArtifactPublisher | None = None,
         public_output_protection: PublicOutputProtection | None = None,
         artifact_verifier: ArtifactReferenceVerifier | None = None,
         artifact_access: ArtifactAccessScope | None = None,
-        batch_diffs: BatchDiffPublisher | None = None,
         on_delta: Callable[[ItemDelta], None] | None = None,
         enable_questions: bool = False,
         enable_planning: bool = False,
@@ -420,11 +411,6 @@ class AgentRuntime:
             raise KernelError(
                 "artifact_store_mismatch", "Artifact 发布器必须绑定同一 Session 和 Scoped 入口"
             )
-        if batch_diffs is not None and (
-            batch_diffs.session is not store or batch_diffs.bridge is not patch_batches
-        ):
-            raise KernelError("artifact_store_mismatch", "差异发布必须绑定原 Session 和整组端口")
-        self._batch_diffs = batch_diffs
         self._artifacts = artifacts
         self._reclaimer: ArtifactReclaimer | None = None
         self._public_output_protection = public_output_protection
@@ -440,34 +426,6 @@ class AgentRuntime:
             trusted_actions, store, self._lock, self._validate_tool_contract, self._fault
         )
         definitions = (*definitions, *action_definitions(self._trusted_actions))
-        self._patches = patches
-        if patches is not None:
-            definition = patches.definition()
-            if (
-                definition.name != "apply_patch"
-                or definition.effect_class != EffectClass.NON_IDEMPOTENT_WRITE
-                or not definition.requires_approval
-                or not definition.requires_idempotency
-                or not definition.supports_reconciliation
-            ):
-                raise KernelError(
-                    "patch_contract_invalid", "专用 Patch 入口必须声明一次性写入、审批和核对"
-                )
-            definitions = (*definitions, definition)
-        self._patch_batches = patch_batches
-        if patch_batches is not None:
-            definition = patch_batches.definition()
-            if (
-                definition.name != "apply_patch_batch"
-                or definition.effect_class != EffectClass.NON_IDEMPOTENT_WRITE
-                or not definition.requires_approval
-                or not definition.requires_idempotency
-                or not definition.supports_reconciliation
-            ):
-                raise KernelError(
-                    "patch_batch_contract_invalid", "整组专用端口必须声明一次性写、审批和核对"
-                )
-            definitions = (*definitions, definition)
         self._questions_enabled = enable_questions
         self._planning_enabled = enable_planning
         self._approval_responder = approval_responder
@@ -489,13 +447,11 @@ class AgentRuntime:
                     supports_parallel_calls=False,
                 ),
             )
-        self._artifact_verifier = select_artifact_verifier(
-            store, (artifact_verifier, artifacts, batch_diffs.artifacts if batch_diffs else None)
-        )
+        self._artifact_verifier = select_artifact_verifier(store, (artifact_verifier, artifacts))
         self._artifact_access = artifact_access or next(
             (
                 cast(ArtifactAccessScope, access)
-                for access in (scoped_tools, batch_diffs)
+                for access in (scoped_tools,)
                 if isinstance(access, ArtifactAccessScope)
             ),
             None,
@@ -867,7 +823,7 @@ class AgentRuntime:
         """已过公开检查的事实在Thread锁内CAS追加；期望序号取自投影行（ADR 0168 D4）。"""
         async with self._lock(thread_id):
             expected = await self.store.committed_sequence(thread_id)
-            return await (self._batch_diffs or self.store).append(
+            return await self.store.append(
                 thread_id,
                 [EventDraft(turn_id=turn_id, payload=p) for p in payloads],
                 expected_sequence=expected,
@@ -1580,36 +1536,11 @@ class AgentRuntime:
             )
             if trusted_result is not None:
                 return trusted_result
+            # 受管副本Patch的专用端口已删除：历史会话里这两类审批只供读取，不能再作出决定。
             if isinstance(content, PatchBatchApprovalRequestContent):
-                if self._patch_batches is None:
-                    raise KernelError("patch_batch_not_enabled", "未配置原整组 Patch 端口")
-                try:
-                    async with asyncio.timeout(remaining_seconds(turn)):
-                        await self._patch_batches.review(
-                            call,
-                            inspection_scope(thread, turn, call),
-                            content.plan,
-                            CancelToken(),
-                            verify_source=decision.outcome == ApprovalOutcome.APPROVED,
-                        )
-                except TimeoutError:
-                    raise KernelError(
-                        "approval_expired", "整组审批复核超过原 Turn 截止时间"
-                    ) from None
-                if remaining_seconds(turn) <= 0:
-                    raise KernelError("approval_expired", "整组审批复核后原 Turn 预算已耗尽")
+                raise KernelError("patch_batch_not_enabled", "未配置原整组 Patch 端口")
             if isinstance(content, PatchApprovalRequestContent):
-                if self._patches is None:
-                    raise KernelError("patch_not_enabled", "未配置原 Patch 专用入口")
-                await self._patches.review(
-                    call,
-                    inspection_scope(thread, turn, call),
-                    content.plan,
-                    CancelToken(),
-                    verify_source=decision.outcome == ApprovalOutcome.APPROVED,
-                )
-                if remaining_seconds(turn) <= 0:
-                    raise KernelError("approval_expired", "审批复核后 Turn 时间预算已耗尽")
+                raise KernelError("patch_not_enabled", "未配置原 Patch 专用入口")
             record = ApprovalRecord(
                 **decision.model_dump(),
                 request_fingerprint=fingerprint,
@@ -2286,8 +2217,6 @@ class AgentRuntime:
             for definition in self._definitions.values()
             if definition.effect_class == EffectClass.READ_ONLY
             or action_name_owned(self._trusted_actions, definition.name)
-            or (self._patches is not None and definition.name == "apply_patch")
-            or (self._patch_batches is not None and definition.name == "apply_patch_batch")
         )
 
     def _select_model_tools(
@@ -2710,18 +2639,11 @@ class AgentRuntime:
             if existing is not None:
                 ensure_approval_runtime(
                     existing.content,
-                    patch_enabled=self._patches is not None,
-                    batch_enabled=self._patch_batches is not None,
                     trusted_action_enabled=self._trusted_actions is not None,
                 )
-            is_patch = self._patches is not None and call.tool == "apply_patch"
-            is_batch = self._patch_batches is not None and call.tool == "apply_patch_batch"
             is_trusted_action = action_owned(self._trusted_actions, call)
-            if uses_approval_boundary(
-                call.requires_approval and call.effect_class == EffectClass.READ_ONLY,
-                trusted_action=is_trusted_action,
-                patch=is_patch,
-                patch_batch=is_batch,
+            if is_trusted_action or (
+                call.requires_approval and call.effect_class == EffectClass.READ_ONLY
             ):
                 self._validate_tool_contract(call)
                 item = approval_for(turn, call)
@@ -2734,49 +2656,6 @@ class AgentRuntime:
                         early_result, content = await prepare_trusted_action(
                             self._trusted_actions, thread, turn, call, token
                         )
-                    elif is_patch or is_batch:
-                        try:
-                            scope = ToolExecutionScope.for_pending_call(thread, turn_id, call)
-                            if is_batch:
-                                assert self._patch_batches is not None
-                                batch_plan = await self._patch_batches.prepare(call, scope, token)
-                                content = PatchBatchApprovalRequestContent(
-                                    approval_id=new_id(),
-                                    call_id=call.call_id,
-                                    plan=batch_plan,
-                                    request_fingerprint=batch_plan.approval_fingerprint,
-                                )
-                            else:
-                                assert self._patches is not None
-                                plan = await self._patches.prepare(call, scope, token)
-                                content = PatchApprovalRequestContent(
-                                    approval_id=new_id(),
-                                    call_id=call.call_id,
-                                    plan=plan,
-                                    request_fingerprint=plan.approval_fingerprint,
-                                )
-                        except KernelError as error:
-                            if error.code not in {
-                                "tool_invalid_arguments",
-                                "patch_source_changed",
-                                "patch_context_not_found",
-                                "patch_ambiguous_context",
-                                "patch_overlapping_edits",
-                                "patch_no_change",
-                                "patch_limit_exceeded",
-                                "patch_path_denied",
-                                "patch_not_found",
-                            }:
-                                raise
-                            early_result = ToolResultContent(
-                                call_id=call.call_id, outcome="failed", error=error.to_failure()
-                            )
-                        else:
-                            self._fault(
-                                "runtime.after_patch_batch_plan"
-                                if is_batch
-                                else "runtime.after_patch_plan"
-                            )
                     else:
                         content = ApprovalRequestContent(
                             approval_id=new_id(),
@@ -2803,8 +2682,7 @@ class AgentRuntime:
                     if decision is None or not approval_matches(thread, turn, call, item.content):
                         raise KernelError("approval_mismatch", "持久审批与当前调用不匹配")
                     rejected = (
-                        not (is_patch or is_batch or is_trusted_action)
-                        and decision.outcome == ApprovalOutcome.REJECTED
+                        not is_trusted_action and decision.outcome == ApprovalOutcome.REJECTED
                     )
                     thread, turn = await consume_decided_approval(
                         thread, turn, self._state, self._fault
@@ -3004,34 +2882,6 @@ class AgentRuntime:
             return await execute_trusted_action(
                 self._trusted_actions, thread_id, turn_id, call, token
             )
-        if self._patch_batches is not None and call.tool == "apply_patch_batch":
-            self._validate_tool_contract(call)
-            thread = await self.store.get_thread(thread_id)
-            turn = get_turn(thread, turn_id)
-            batch_approval = batch_patching.execution_approval(thread, turn, call)
-            assert batch_approval.decision is not None
-            batch_scope = ToolExecutionScope.for_pending_call(thread, turn_id, call)
-            token.checkpoint()
-            self._fault("runtime.before_tool")
-            batch_result = await self._patch_batches.execute(
-                call, batch_scope, batch_approval.plan, batch_approval.decision, token
-            )
-            self._fault("runtime.after_tool")
-            return batch_patching.result_content(batch_result, thread, turn, call, "execution")
-        if self._patches is not None and call.tool == "apply_patch":
-            self._validate_tool_contract(call)
-            thread = await self.store.get_thread(thread_id)
-            turn = get_turn(thread, turn_id)
-            approval = execution_approval(thread, turn, call)
-            assert approval.decision is not None
-            patch_scope = ToolExecutionScope.for_pending_call(thread, turn_id, call)
-            token.checkpoint()
-            self._fault("runtime.before_tool")
-            settled = await self._patches.execute(
-                call, patch_scope, approval.plan, approval.decision, token
-            )
-            self._fault("runtime.after_tool")
-            return result_content(settled, call, "execution")
         if definition.effect_class != EffectClass.READ_ONLY:
             return ToolResultContent(
                 call_id=call.call_id,
@@ -3385,10 +3235,7 @@ class AgentRuntime:
             recovered = await recover_pending_effects(
                 thread,
                 turn,
-                patches=self._patches,
-                patch_batches=self._patch_batches,
                 trusted_actions=self._trusted_actions,
-                validate_tool_contract=self._validate_tool_contract,
             )
             if turn.status == TurnStatus.CANCELLING and status != TurnStatus.INTERRUPTED:
                 status = TurnStatus.CANCELLED
@@ -3515,7 +3362,7 @@ class AgentRuntime:
                 )
             payloads.append(TurnStateChanged(status=status, error=error))
             self._fault("runtime.before_terminal")
-            thread = await (self._batch_diffs or self.store).append(
+            thread = await self.store.append(
                 thread_id,
                 [EventDraft(turn_id=turn_id, payload=p) for p in payloads],
                 expected_sequence=thread.sequence,

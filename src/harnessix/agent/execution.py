@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from harnessix.agent.approvals import execution_fingerprint, request_fingerprint
-from harnessix.agent.models import Thread, ToolCallContent, TurnStatus
+from harnessix.agent.models import Thread, ToolCallContent, Turn, TurnStatus
 from harnessix.agent.reducer import get_turn, pending_calls
 from harnessix.domain.errors import KernelError
 
@@ -45,3 +45,23 @@ class ToolExecutionScope:
             self.thread_id, self.turn_id, self.workspace, call
         ):
             raise KernelError("tool_scope_mismatch", "执行作用域与工具调用不匹配")
+
+
+def inspection_scope(thread: Thread, turn: Turn, call: ToolCallContent) -> ToolExecutionScope:
+    """为宿主核对一个未结算调用构造作用域；不授予执行许可。
+
+    与`ToolExecutionScope.for_pending_call`的区别：不要求Turn处于工具执行状态，因此只能用于
+    读取和核对（例如审批前复核、读取调用所属的输出），不能作为执行准入。
+
+    Raises:
+        KernelError: `tool_scope_mismatch`，Turn不是当前活跃Turn，或调用已经结算。
+    """
+    if thread.active_turn_id != turn.turn_id or call not in pending_calls(turn):
+        raise KernelError("tool_scope_mismatch", "核对对象不属于当前未结算调用")
+    return ToolExecutionScope(
+        thread.thread_id,
+        turn.turn_id,
+        call.call_id,
+        thread.workspace,
+        request_fingerprint(thread, turn, call),
+    )

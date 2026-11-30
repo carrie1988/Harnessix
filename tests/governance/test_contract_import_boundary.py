@@ -18,7 +18,6 @@ class RejectExecutionImports(importlib.abc.MetaPathFinder):
         if fullname in {
             'harnessix.evals.suite_execution',
             'harnessix.evals.task_pack_execution',
-            'harnessix.patches.managed',
         }:
             raise AssertionError('contract_import_loaded_posix_execution: ' + fullname)
         return None

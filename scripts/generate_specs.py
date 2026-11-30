@@ -146,12 +146,6 @@ from harnessix.patches.batch_contracts import PatchBatchManifest, PatchBatchProp
 from harnessix.patches.batch_run_contracts import BatchExecutionResult, BatchRunRecord
 from harnessix.patches.bridge_contracts import ManagedPatchCallPlan, ManagedPatchOutput
 from harnessix.patches.contracts import PatchManifest, PatchProposal
-from harnessix.patches.diff_contracts import PatchBatchDiff, PatchDiffOptions
-from harnessix.patches.diff_document_contracts import (
-    BatchDiffDocument,
-    BatchDiffDocumentOptions,
-    BatchDiffRecord,
-)
 from harnessix.patches.managed_contracts import CopyManifest, PatchRecord
 from harnessix.processes.bridge_contracts import AgentProcessCallPlan
 from harnessix.processes.contracts import (
@@ -365,9 +359,6 @@ def generate_specs(output: Path) -> None:
     write_json(output / "model-smoke-config-v1.schema.json", SmokeConfig.model_json_schema())
     write_json(output / "model-smoke-report-v1.schema.json", SmokeReport.model_json_schema())
     write_json(
-        output / "batch-diff-record-v1.schema.json", TypeAdapter(BatchDiffRecord).json_schema()
-    )
-    write_json(
         output / "process-output-record-v1.schema.json",
         TypeAdapter(ProcessOutputRecord).json_schema(),
     )
@@ -463,10 +454,6 @@ def generate_specs(output: Path) -> None:
         ("managed-patch-output", ManagedPatchOutput),
         ("patch-batch-proposal", PatchBatchProposal),
         ("patch-batch-manifest", PatchBatchManifest),
-        ("patch-batch-diff", PatchBatchDiff),
-        ("patch-diff-options", PatchDiffOptions),
-        ("batch-diff-document", BatchDiffDocument),
-        ("batch-diff-document-options", BatchDiffDocumentOptions),
         ("managed-patch-batch-plan", ManagedPatchBatchPlan),
         ("managed-patch-batch-approval", ManagedPatchBatchApproval),
         ("managed-patch-batch-call-plan", ManagedPatchBatchCallPlan),

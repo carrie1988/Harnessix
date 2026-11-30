@@ -11,20 +11,14 @@ import pytest
 from harnessix.agent.models import TextContent, ToolResultContent
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent_cli import ThinAgentCLI
-from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
-from harnessix.artifacts.batch_diff import SQLiteBatchDiffPublisher
-from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.patches.batch_agent_bridge import ManagedPatchBatchBridge
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import answer
-from tests.patches.kernel_batch_helpers import batch_step
-from tests.patches.test_managed_batches import group_case as group_case
 
 
 class ScriptedConsole:
@@ -221,45 +215,6 @@ async def test_thin_cli_hands_each_persisted_event_to_the_callback_once(tmp_path
     assert result.latest_turn is not None and result.latest_turn.status == "completed"
     # follow在开始和终态各回放一次；回调仍按游标严格递增、每个事件一次。
     assert seen == sorted(set(seen)) and seen == [event.cursor for event in replay.events]
-
-
-async def test_thin_cli_reads_diff_before_batch_approval(group_case, tmp_path: Path) -> None:
-    _, _, copy, _, prepared = group_case
-    store = SQLiteSessionStore(tmp_path / "session.db")
-    artifacts = SQLiteArtifactStore(store)
-    async with ManagedPatchBatchBridge(copy) as bridge:
-        publisher = SQLiteBatchDiffPublisher(artifacts, bridge)
-        provider = ScriptedProvider([batch_step(copy, bridge, prepared), answer("修改完成")])
-        async with AgentRuntime(
-            store,
-            provider,
-            patch_batches=bridge,
-            batch_diffs=publisher,
-        ) as runtime:
-            service = AgentApplicationService(
-                runtime,
-                store,
-                SQLiteProtocolRequestStore(store.path),
-                ScopedProtocolArtifactReader(store, artifacts, publisher),
-            )
-            client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
-            await client.initialize()
-            thread = await client.create_thread(str(copy.workspace.root), request_id="create-diff")
-            console = ScriptedConsole(["y"])
-            result = await ThinAgentCLI(client, console=console).run_turn(
-                thread.thread_id,
-                "修改多个文件",
-                request_id="turn-diff",
-            )
-
-            assert result.latest_turn is not None
-            assert result.latest_turn.status == "completed"
-            assert console.replies == []
-            output = "\n".join(text for text, _ in console.output)
-            assert "差异 Artifact" in output
-            assert '"view": "plan"' in output
-            assert output.index("差异 Artifact") < output.index("批准该操作")
-            await client.close()
 
 
 async def test_thin_cli_waits_for_a_system_decision_before_asking_a_person(

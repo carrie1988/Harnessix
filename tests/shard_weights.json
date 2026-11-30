@@ -5,7 +5,6 @@
     "tests/benchmarks/test_soak_artifact_growth.py": 46.8,
     "tests/benchmarks/test_soak_restart.py": 20.6,
     "tests/delivery/test_parent_closure_runtime.py": 829.3,
-    "tests/patches/test_kernel_batch_crash.py": 88.2,
     "tests/product_config/test_parent_closure_product_sdk.py": 39.5,
     "tests/product_config/test_product_state_backup.py": 31.9,
     "tests/product_config/test_product_state_restore.py": 47.2,

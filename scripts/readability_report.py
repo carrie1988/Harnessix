@@ -43,7 +43,6 @@ HIGH_RISK_SYMBOL_GROUPS = (
     ("harnessix.agent.runtime:AgentRuntime._sample_events",),
     ("harnessix.delivery.filesystem:WorkspaceTransactionRuntime.publish",),
     ("harnessix.delivery.filesystem:WorkspaceTransactionRuntime.reconcile",),
-    ("harnessix.patches.managed:ManagedPatchWorkspace.execute",),
     ("harnessix.processes.supervisor:SupervisedProcess.refresh",),
     ("harnessix.processes.supervisor:PosixProcessSupervisor.start",),
     ("harnessix.trusted_actions.router:TrustedActionRouter.execute",),
