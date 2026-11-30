@@ -28,6 +28,14 @@ _MAX_PORT = 65535
 def system_resolver(hostname: str) -> tuple[str, ...]:
     """用系统解析器把主机名解析成去重、升序的IP地址文本。
 
+    只取TCP类型的结果；`sockaddr`第一项不是字符串的条目（不属于IPv4或IPv6的地址族）忽略。
+
+    Args:
+        hostname: 规范域名。
+
+    Returns:
+        去重、升序的IP地址文本；系统没有返回地址时为空元组。
+
     Raises:
         KernelError: `network_resolution_failed`，解析失败。
     """
@@ -43,7 +51,22 @@ def system_resolver(hostname: str) -> tuple[str, ...]:
 
 
 def _allowed_address(value: str, *, allow_private: bool) -> str:
-    """校验一个解析结果并返回其压缩写法；不允许私有地址时，凡不是公网地址的一律拒绝。"""
+    """校验一个解析结果并返回其压缩写法；不允许私有地址时，凡不是公网地址的一律拒绝。
+
+    拒绝非公网地址（回环、私网、链路本地等，`is_global`为假）
+    防止一个公网域名被解析到内网或本机服务上，借策略里放行的域名访问宿主所在的内网。
+
+    Args:
+        value: 解析器返回的地址文本。
+        allow_private: 策略是否允许非公网地址（只有`restricted`模式可以为真）。
+
+    Returns:
+        地址的压缩写法（例如IPv6的`::1`）。
+
+    Raises:
+        KernelError: `network_resolution_failed`，不是合法IP地址；`network_destination_denied`，
+            不允许私有地址而地址不是公网地址。
+    """
     try:
         address = ipaddress.ip_address(value)
     except ValueError:
@@ -63,6 +86,12 @@ def resolve_network_policy(
 
     每条域名规则解析一次。解析结果里只要有一个地址不是公网地址，而策略又没有允许私有地址，
     整个策略就被拒绝，而不是丢掉那个地址。none、full模式和只有CIDR目标的策略不触发解析。
+
+    流程：
+    1. 确定解析时刻并要求带时区；
+    2. 按策略顺序逐条解析域名目标，校验每个地址，去重排序，地址数必须在 1 到 16 之间；
+    3. 每条域名生成一条解析记录，过期时刻是解析时刻加`resolution_ttl_seconds`；
+    4. 计算摘要并构造快照（合同校验每个域名恰有一条记录）。
 
     Args:
         policy: 要冻结的网络策略。
@@ -164,12 +193,17 @@ def authorized_addresses(
 def _verify_selective_snapshot(snapshot: NetworkPolicySnapshot) -> None:
     """确认快照未被改动，并且是需要逐个目标授权的选择性模式（`limited`或`restricted`）。
 
-    先重算摘要：快照内容在冻结后被改动过时，摘要与内容不再一致。然后排除两种不经选择性授权的
-    模式：`none`模式禁止一切网络；`full`模式直接接入默认网络，不经过选择性网关。
+    先重算摘要：快照内容在冻结后被改动过时，摘要与内容不再一致。
+    然后排除两种不经选择性授权的模式：`none`模式禁止一切网络；`full`模式直接接入默认网络，
+    不经过选择性网关。
+
+    Args:
+        snapshot: 网络策略快照。
 
     Raises:
-        KernelError: `network_policy_changed`（摘要与内容不符）；`network_destination_denied`
-            （`none`模式）；`network_gateway_not_required`（`full`模式）。
+        KernelError: `network_policy_changed`（摘要与内容不符）；
+            `network_destination_denied`（`none`模式）；`network_gateway_not_required`（`full`
+            模式）。
     """
     if snapshot.digest != network_policy_snapshot_digest(snapshot):
         raise KernelError("network_policy_changed", "网络策略快照已经变化")
@@ -180,7 +214,14 @@ def _verify_selective_snapshot(snapshot: NetworkPolicySnapshot) -> None:
 
 
 def _parse_ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    """`host`是IPv4或IPv6字面量时返回解析出的地址；不是IP字面量（按域名处理）时返回None。"""
+    """`host`是IPv4或IPv6字面量时返回解析出的地址；不是IP字面量（按域名处理）时返回None。
+
+    Args:
+        host: 连接目标的主机部分（IPv6不带方括号）。
+
+    Returns:
+        解析出的地址对象，或`None`。
+    """
     try:
         return ipaddress.ip_address(host)
     except ValueError:
@@ -196,11 +237,21 @@ def _authorize_domain(
 ) -> tuple[str, ...]:
     """按域名规则授权：返回快照里冻结的解析地址，不重新解析。
 
-    只有同时满足以下条件才授权：`host`能规范成域名；快照里有一条同名、同协议且端口列表含`port`的
-    域名规则；快照里有该域名的解析记录，并且`now`早于记录的过期时刻。
+    只有同时满足以下条件才授权：`host`能规范成域名；快照里有一条同名、同协议且端口列表含`port`
+    的域名规则；快照里有该域名的解析记录，并且`now`早于记录的过期时刻。
 
-    这里不重新解析域名：连接只能落在策略冻结时取证过的地址上。仅靠域名判定无法消除DNS重绑定
-    （见`docs/research/trusted-execution-and-delivery.md`），所以授权按冻结的IP地址进行。
+    这里不重新解析域名：连接只能落在策略冻结时取证过的地址上。仅靠域名判定无法消除DNS重绑定（见
+    `docs/research/trusted-execution-and-delivery.md`），所以授权按冻结的IP地址进行。
+
+    Args:
+        snapshot: 已确认未改动的选择性网络策略快照。
+        host: 连接目标的主机名。
+        port: 目标端口（已校验为 1 到 65535）。
+        protocol: 按哪种协议的规则匹配。
+        now: 判断过期的时刻，必须带时区。
+
+    Returns:
+        冻结的解析地址，至少一个。
 
     Raises:
         KernelError: `network_destination_denied`，主机名无效、没有匹配的规则、没有解析记录，
@@ -233,6 +284,15 @@ def _authorize_ip_literal(
 
     策略没有允许私有地址时，`address`必须是公网地址（`is_global`），否则直接拒绝，不再匹配规则；
     然后按策略里规则的顺序找第一条同协议、端口列表含`port`、网段包含`address`的CIDR规则。
+
+    Args:
+        snapshot: 已确认未改动的选择性网络策略快照。
+        address: 连接目标的IP地址。
+        port: 目标端口。
+        protocol: 按哪种协议的规则匹配。
+
+    Returns:
+        `(address的压缩写法,)`。
 
     Raises:
         KernelError: `network_destination_denied`，地址不是允许的公网地址，或没有匹配的规则。

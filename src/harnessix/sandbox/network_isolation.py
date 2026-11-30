@@ -14,8 +14,10 @@ from harnessix.sandbox.contracts import ManagedEgressBinding, NetworkPolicySnaps
 
 # 接受的`network inspect`输出字节上限。
 MAX_NETWORK_INSPECT_BYTES = 64 * 1024
-# 内部网络必须带的两个标签：它所服务的网络策略快照摘要，以及出口网关摘要。
+# 内部网络必须带的标签：它所服务的网络策略快照摘要（本标签）与出口网关摘要（`GATEWAY_LABEL`）。
+# 标签值必须与Profile绑定的摘要一致，防止容器被接入为另一份策略或另一个网关准备的网络。
 POLICY_LABEL = "com.harnessix.network-policy"
+# 内部网络上声明出口网关摘要的标签名。
 GATEWAY_LABEL = "com.harnessix.egress-gateway"
 # TCP端口号的最大值；合法的代理端口是 1 到 65535。
 _MAX_PORT = 65535
@@ -25,6 +27,15 @@ def _build_object_rejecting_duplicates(pairs: list[tuple[str, Any]]) -> dict[str
     """`json.loads`的对象钩子：按原顺序构造字典；同一个对象里出现重复键时抛出`ValueError`。
 
     重复键会让“同一份输出”有两种读法（取第一个值或最后一个值），所以整份输出被拒绝。
+
+    Args:
+        pairs: 一个JSON对象的（键，值）列表，按出现顺序。
+
+    Returns:
+        由这些键值构成的字典。
+
+    Raises:
+        ValueError: 有重复键。
     """
     value: dict[str, Any] = {}
     for key, item in pairs:
@@ -35,7 +46,14 @@ def _build_object_rejecting_duplicates(pairs: list[tuple[str, Any]]) -> dict[str
 
 
 def _reject_non_finite_constant(constant: str) -> NoReturn:
-    """`json.loads`的常量钩子：输出里出现`NaN`、`Infinity`或`-Infinity`时抛出`ValueError`。"""
+    """`json.loads`的常量钩子：输出里出现`NaN`、`Infinity`或`-Infinity`时抛出`ValueError`。
+
+    Args:
+        constant: JSON解析器遇到的非有限常量文本。
+
+    Raises:
+        ValueError: 总是抛出。
+    """
     raise ValueError("non-finite JSON")
 
 
@@ -109,6 +127,12 @@ def attest_internal_network(
 def _parse_single_network(inspect_output: bytes) -> dict[str, Any]:
     """把`network inspect`输出按UTF-8解码并解析为JSON，返回其中唯一的网络描述对象。
 
+    Args:
+        inspect_output: `docker network inspect`的标准输出原文。
+
+    Returns:
+        唯一的网络描述（JSON对象）。
+
     Raises:
         UnicodeError: 输出不是合法的UTF-8。
         ValueError: JSON无效、含重复键或非有限数，或顶层不是只含一个对象的数组。
@@ -129,10 +153,16 @@ def _verify_managed_internal_network(
 ) -> None:
     """确认网络描述就是受管的内部网络，只接入了出口网关容器。
 
-    要求：`Name`等于`network_name`；`Internal`恰好是`true`（容器无法经这个网络直接访问外网）；
-    `Driver`是`bridge`；`Labels`是对象，且两个受管标签分别等于`policy_digest`与`gateway_digest`；
-    `Containers`是对象，其中只有一个容器，名字是`harnessix-egress`，所以网络里除出口网关外
-    没有别的容器可以中转流量。
+    要求：`Name`等于`network_name`；`Internal`恰好是`true`
+    （容器无法经这个网络直接访问外网）；`Driver`是`bridge`；`Labels`是对象，
+    且两个受管标签分别等于`policy_digest`与`gateway_digest`；`Containers`是对象，
+    其中只有一个容器，名字是`harnessix-egress`，所以网络里除出口网关外没有别的容器可以中转流量。
+
+    Args:
+        network: 解析出的网络描述。
+        network_name: 期望的网络名。
+        policy_digest: 期望的网络策略快照摘要。
+        gateway_digest: 期望的出口网关摘要。
 
     Raises:
         ValueError: 任一项要求不满足。
@@ -155,6 +185,12 @@ def _verify_managed_internal_network(
 
 def _list_attached_container_names(containers: dict[str, Any]) -> list[str]:
     """按出现顺序列出网络描述里每个已接入容器的`Name`。
+
+    Args:
+        containers: 网络描述的`Containers`对象（容器ID到容器描述）。
+
+    Returns:
+        容器名列表；没有接入容器时为空列表。
 
     Raises:
         ValueError: 某个容器描述不是对象，或它的`Name`不是字符串。

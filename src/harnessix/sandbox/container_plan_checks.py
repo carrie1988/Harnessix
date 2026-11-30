@@ -48,6 +48,13 @@ def select_approved_arguments(
 
     若调用方给出了审批时冻结的公开调用参数`intent_arguments`，则返回它的副本；否则返回`command`
     的JSON形式。
+
+    Args:
+        command: 容器命令或执行合同。
+        intent_arguments: 审批时冻结的公开调用参数；`None`表示没有冻结的参数。
+
+    Returns:
+        新字典，可被调用方修改而不影响输入。
     """
 
     if intent_arguments is not None:
@@ -60,12 +67,16 @@ def verify_plan_environment(
 ) -> dict[str, str]:
     """校验非Secret环境，并确认按计划平台绑定后与计划记录的环境绑定相同。
 
+    Args:
+        plan: 已批准的计划。
+        environment: 调用方给出的非Secret环境。
+
     Returns:
         校验后的环境副本（新字典），调用方可以修改它而不影响`environment`。
 
     Raises:
-        KernelError: `sandbox_environment_invalid`（环境不符合`_validate_environment`的契约）；
-            `execution_plan_stale`（环境与计划不一致，说明计划批准后环境已经变化）。
+        KernelError: `sandbox_environment_invalid`（环境不符合`_validate_environment`
+            的契约）；`execution_plan_stale`（环境与计划不一致，说明计划批准后环境已经变化）。
     """
     checked = _validate_environment(environment)
     if bind_environment(checked, platform=plan.workspace.platform) != plan.environment:
@@ -77,8 +88,14 @@ def _validate_environment(environment: Mapping[str, str]) -> dict[str, str]:
     """复制并校验传给容器的非Secret环境。
 
     契约：变量数不超过`_MAX_ENVIRONMENT_VARIABLES_COUNT`；名字与值都是`str`；名字非空，且不含`=`
-    与NUL；值不含NUL；总大小不超过`_MAX_ENVIRONMENT_BYTES`。`environment`无法复制成字典、含有
-    无法编码为UTF-8的字符，或违反任一条契约时，都抛出同一个错误。
+    与NUL；值不含NUL；总大小不超过`_MAX_ENVIRONMENT_BYTES`。`environment`无法复制成字典、
+    含有无法编码为UTF-8的字符，或违反任一条契约时，都抛出同一个错误。
+
+    Args:
+        environment: 调用方给出的非Secret环境。
+
+    Returns:
+        环境的副本（新字典）。
 
     Raises:
         KernelError: `sandbox_environment_invalid`。
@@ -111,8 +128,12 @@ def verify_secret_bindings(
 ) -> None:
     """确认已解析的Secret与计划里的Secret绑定是同一组`(注入目标, 名称, 版本)`。
 
-    两边都按集合比较，顺序不影响结果；`secrets`为None时视为没有Secret，计划里也必须没有Secret绑定。
-    注入目标按`normalize_variable_name`的平台规则比较：Windows上不区分大小写。
+    两边都按集合比较，顺序不影响结果；`secrets`为None时视为没有Secret，计划里也必须没有Secret
+    绑定。注入目标按`normalize_variable_name`的平台规则比较：Windows上不区分大小写。
+
+    Args:
+        plan: 已批准的计划。
+        secrets: 已解析的Secret；`None`表示没有Secret。
 
     Raises:
         KernelError: `secret_binding_mismatch`（两组绑定不同）；`secret_scope_closed`（`secrets`
@@ -148,6 +169,12 @@ def verify_workspace(
     4. 计划持有Workspace根目录的相应权限（见`_verify_workspace_permission`）。
     任一步失败都不再执行后面的步骤。
 
+    Args:
+        plan: 已批准的计划，持有Workspace Snapshot与资源权限。
+        profile: 计划所绑定的Sandbox Profile。
+        workspace: 宿主上的工作区路径，必须是绝对路径。
+        external_roots: 调用方授权的外部根；`None`表示没有。
+
     Returns:
         `(Workspace根路径, 任务依赖根的宿主目录)`；Profile不挂载任务依赖时第二项为None。
 
@@ -173,8 +200,8 @@ def resolve_task_dependency_root(
     """确认任务依赖根只来自宿主绑定的单一目录，并返回该目录；容器内的挂载点不取自执行意图。
 
     安全边界：任务依赖根是Workspace之外唯一允许挂进容器的宿主目录，而且容器对它可写可执行。
-    下面的每条要求都用来防止执行意图把任意宿主目录挂进容器，或借符号链接、目录嵌套绕过只读的
-    Workspace挂载。
+    下面的每条要求都用来防止执行意图把任意宿主目录挂进容器，或借符号链接、
+    目录嵌套绕过只读的Workspace挂载。
 
     若Profile没有声明任务依赖，则计划与调用方都不能带外部根。若声明了，则要求：
     1. Workspace以只读模式挂载，计划与调用方各自恰有一个外部根；
@@ -182,6 +209,12 @@ def resolve_task_dependency_root(
     3. 计划里Workspace之外的资源恰好是该根目录的这三条权限（`_verify_dependency_permissions`）；
     4. 宿主目录是绝对路径、不是符号链接、是真实目录，并且与Workspace互不包含
        （`_resolve_dependency_directory`）。
+
+    Args:
+        plan: 已批准的计划。
+        profile: 计划所绑定的Sandbox Profile，`task_dependencies`决定是否挂载。
+        workspace: 宿主上的工作区绝对路径。
+        external_roots: 调用方授权的外部根；`None`表示没有。
 
     Returns:
         要挂到容器内固定位置`/harnessix/deps`的宿主目录（已解析为真实路径）；不挂载时为None。
@@ -211,6 +244,10 @@ def _verify_dependency_grant(dependency: ExternalRoot, actual: ExternalRoots) ->
     计划声明的位置必须符合`_TASK_DEPENDENCY_LOCATION`；调用方授权的位置集合必须只含这一个位置。
     先比较位置集合，再读取该位置的授权，所以调用方缺少该位置时不会出现`KeyError`。
 
+    Args:
+        dependency: 计划快照里声明的唯一外部根。
+        actual: 调用方授权的外部根。
+
     Raises:
         KernelError: `sandbox_capability_mismatch`，位置写法、声明的访问或调用方的授权不符。
     """
@@ -226,9 +263,13 @@ def _verify_dependency_grant(dependency: ExternalRoot, actual: ExternalRoots) ->
 def _verify_dependency_permissions(plan: ExecutionPlanV2, location: str) -> None:
     """确认计划里Workspace之外的资源恰好是依赖根目录（路径`.`）的读、写、执行三条目录权限。
 
+    Args:
+        plan: 已批准的计划。
+        location: 依赖根的位置名。
+
     Raises:
-        KernelError: `sandbox_capability_mismatch`，权限多于或少于三条，或其中有不是针对依赖根
-            目录本身的权限。
+        KernelError: `sandbox_capability_mismatch`，权限多于或少于三条，
+            或其中有不是针对依赖根目录本身的权限。
     """
     resources = tuple(item for item in plan.workspace.resources if item.location != "workspace")
     granted = {(item.location, item.path, item.access, item.kind) for item in resources}
@@ -241,8 +282,12 @@ def _resolve_dependency_directory(source: Path, workspace: Path) -> Path:
     """把依赖根的宿主路径解析为真实目录，并确认它独立于Workspace。
 
     要求：`source`是绝对路径；`source`本身不是符号链接（先检查再解析，所以符号链接不会被跟随）；
-    解析后是真实存在的目录；解析后的目录与解析后的Workspace互不包含。依赖根在容器内可写，若两者
-    有包含关系，容器经依赖根的写入就会改动以只读方式挂载的Workspace。
+    解析后是真实存在的目录；解析后的目录与解析后的Workspace互不包含。依赖根在容器内可写，
+    若两者有包含关系，容器经依赖根的写入就会改动以只读方式挂载的Workspace。
+
+    Args:
+        source: 调用方授权的依赖根宿主路径。
+        workspace: 宿主上的工作区路径。
 
     Returns:
         解析后的依赖根绝对路径。
@@ -269,6 +314,10 @@ def _verify_workspace_permission(plan: ExecutionPlanV2, profile: ContainerSandbo
 
     `read_write`模式要求写权限；`read_only`与`snapshot`模式要求读权限。
 
+    Args:
+        plan: 已批准的计划。
+        profile: 决定挂载方式的Sandbox Profile。
+
     Raises:
         KernelError: `sandbox_capability_mismatch`，计划里没有这条目录权限。
     """
@@ -293,8 +342,14 @@ def build_launch_environment(
     """把受管代理变量并入非Secret环境，并确认三方变量互不覆盖。
 
     受管变量指由Harnessix给值的变量：调用方的非Secret环境、Secret与受管代理变量。规则有两条：
-    调用方环境与Secret都不能使用代理变量名，否则容器内的代理设置会被调用方改写；Profile的
-    环境预设不能与任何受管变量重名，否则预设会在argv里覆盖受管的值。
+    调用方环境与Secret都不能使用代理变量名，否则容器内的代理设置会被调用方改写；Profile
+    的环境预设不能与任何受管变量重名，否则预设会在argv里覆盖受管的值。
+
+    Args:
+        environment: 已校验的非Secret环境。
+        secret_environment: Secret注入目标到明文的映射；只取变量名，不读值以外的信息。
+        proxy_environment: 受管代理变量；非选择性网络时为空。
+        presets: Profile的环境预设。
 
     Returns:
         `(引擎CLI进程的非Secret环境（新字典，调用方变量在前、代理变量在后）, 全部受管变量名)`。

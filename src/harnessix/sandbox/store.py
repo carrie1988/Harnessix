@@ -48,6 +48,15 @@ class SQLiteSandboxProfileStore:
             raise
 
     def _initialize(self) -> None:
+        """核对存储版本并建表。
+
+        新库写入版本`_SCHEMA_VERSION`；库里记录的是其他版本时拒绝。表`sandbox_profiles`
+        以摘要为主键，`payload`是Profile的JSON文本。
+
+        Raises:
+            KernelError: `sandbox_store_version`，库的存储版本不受支持。
+            sqlite3.Error: 建表失败。
+        """
         ensure_schema_version(
             self._db,
             metadata_table="sandbox_store_metadata",
@@ -64,6 +73,9 @@ class SQLiteSandboxProfileStore:
 
         入库前把Profile序列化后重新校验一遍，绕过校验构造出来的实例不能入库。
         写入在一个`BEGIN IMMEDIATE`事务里完成，出错时回滚。
+
+        Args:
+            profile: 要保存的Profile。
 
         Raises:
             KernelError: `sandbox_profile_invalid`（Profile不符合合同）；
@@ -92,6 +104,12 @@ class SQLiteSandboxProfileStore:
     def load(self, digest: str) -> ContainerSandboxProfile:
         """按摘要读出一份Profile；读出的记录要重新通过合同校验。
 
+        Args:
+            digest: Profile摘要。
+
+        Returns:
+            通过合同校验（含摘要自校验）的Profile。
+
         Raises:
             KernelError: `sandbox_profile_not_found`（没有该摘要的记录）；
                 `sandbox_store_corrupt`（库里的记录已不符合合同）。
@@ -108,7 +126,17 @@ class SQLiteSandboxProfileStore:
 
     @staticmethod
     def _validate(profile: ContainerSandboxProfile) -> ContainerSandboxProfile:
-        """把Profile序列化后重新构造一次，使跳过校验得到的实例在这里被拒绝。"""
+        """把Profile序列化后重新构造一次，使跳过校验得到的实例在这里被拒绝。
+
+        Args:
+            profile: 待校验的Profile（可能由`model_construct`构造）。
+
+        Returns:
+            重新构造并通过校验的Profile。
+
+        Raises:
+            KernelError: `sandbox_profile_invalid`，不符合合同。
+        """
         try:
             return ContainerSandboxProfile.model_validate_json(
                 profile.model_dump_json(warnings="error")
@@ -123,7 +151,17 @@ class SQLiteSandboxProfileStore:
             self._closed = True
 
     def __enter__(self) -> SQLiteSandboxProfileStore:
+        """进入上下文，返回本对象。
+
+        Returns:
+            本对象。
+        """
         return self
 
     def __exit__(self, *_: object) -> None:
+        """退出上下文时关闭连接；不吞掉块内抛出的异常。
+
+        Args:
+            *_: 上下文管理协议传入的异常类型、异常与回溯，不使用。
+        """
         self.close()

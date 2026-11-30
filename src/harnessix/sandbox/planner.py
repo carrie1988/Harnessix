@@ -28,6 +28,9 @@ def build_container_command(argv: tuple[str, ...], *, profile_digest: str) -> Co
         argv: 容器内要执行的命令行；第一项成为容器的entrypoint。
         profile_digest: 命令所绑定的Sandbox Profile摘要。
 
+    Returns:
+        通过合同校验的容器命令。
+
     Raises:
         KernelError: `sandbox_command_invalid`，argv或摘要不符合合同。
     """
@@ -56,9 +59,12 @@ def build_container_execution(
 
     Args:
         command: 容器命令。
-        process: 进程规格；必须是与`command`同一条argv的非终端调用，它的process_id就是这次
-            执行的身份。
+        process: 进程规格；必须是与`command`同一条argv的非终端调用，它的process_id
+            就是这次执行的身份。
         owner_capability_digest: 将要拉起引擎CLI的Process Owner的能力摘要。
+
+    Returns:
+        通过合同校验的执行合同。
 
     Raises:
         KernelError: `sandbox_execution_invalid`，各部分互不一致或不符合合同。
@@ -94,19 +100,22 @@ def build_container_sandbox_profile(
 ) -> ContainerSandboxProfile:
     """构造容器Sandbox Profile并算出摘要。
 
-    `task_dependencies`、`workspace_path`与`environment`取默认值时不进入摘要，
-    与Profile合同序列化时省略它们的规则一致。
+    `task_dependencies`、`workspace_path`与`environment`取默认值时不进入摘要，与Profile
+    合同序列化时省略它们的规则一致。
 
     Args:
         image: 以`@sha256:`摘要固定的镜像引用。
         workspace_mode: 工作区的挂载方式。
         network: 网络策略快照。
         limits: 资源上限；为None时用`SandboxResourceLimits`的默认值。
-        run_as: 容器内进程的`uid:gid`。
+        run_as: 容器内进程的`uid:gid`，两者都不能是 0；缺省`65532:65532`。
         egress_gateway_digest: 出口网关摘要；选择性网络必须提供，其余模式必须为None。
         task_dependencies: 是否挂载任务依赖目录。
         workspace_path: 工作区在容器内的挂载点。
         environment: 固定的非Secret环境预设，须按名称排序。
+
+    Returns:
+        通过合同校验的Profile。
 
     Raises:
         KernelError: `sandbox_profile_invalid`，任一项不符合Profile合同。
