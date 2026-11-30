@@ -71,7 +71,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.app_server.server:AgentProtocolServer": {
-      "max_lines": 187,
+      "max_lines": 148,
       "max_decision_complexity": 0
     },
     "harnessix.app_server.service:AgentApplicationService": {
