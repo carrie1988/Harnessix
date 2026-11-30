@@ -47,6 +47,8 @@ from .action_contracts import (
 
 # 运行探测命令的函数：（argv，超时秒数）到已完成的进程；测试用它换掉真实的容器引擎。
 ProfileProbeRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[str]]
+# 凭据名必须能直接用作环境变量名：字母或下划线开头，其后只有字母、数字、下划线，
+# 总长 1～128 个字符；`_probe_secrets`据此拒绝不能注入为环境变量的凭据。
 _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 # 一次`image inspect`的时限。
 _IMAGE_PROBE_TIMEOUT_SECONDS = 15.0
@@ -54,6 +56,7 @@ _IMAGE_PROBE_TIMEOUT_SECONDS = 15.0
 _IMAGE_INSPECT_FORMAT = "[{{json .Id}},{{json .RepoDigests}}]"
 # `image inspect`输出的上限：标准输出超过 64 KiB、标准错误超过 16 KiB时不再解析，镜像视为不可证明。
 _MAX_INSPECT_STDOUT_BYTES = 64 * 1024
+# `image inspect`标准错误的UTF-8字节上限：16 KiB，超过时镜像视为不可证明。
 _MAX_INSPECT_STDERR_BYTES = 16 * 1024
 
 
@@ -61,6 +64,14 @@ def process_tool_name(profile_id: str, selector_policy: SelectorPolicy = "none")
     """容器Profile对应的模型工具名。
 
     通用命令Profile是`exec_command.<id>`，其余是`run_profile.<id>`。
+
+    Args:
+        profile_id: Profile ID。
+        selector_policy: Profile的选择器策略；只有`shell_command`得到`exec_command`前缀，
+            默认`none`得到`run_profile`前缀。
+
+    Returns:
+        `<前缀>.<profile_id>`形式的工具名。
     """
     prefix = "exec_command" if selector_policy == "shell_command" else "run_profile"
     return f"{prefix}.{profile_id}"
@@ -71,13 +82,27 @@ def process_executor_id(profile: ProductProcessProfile) -> str:
 
     通用命令Profile是`product.command-profile.<id>`，其余是`product.process-profile.<id>`。
     启动恢复按这两个前缀识别命令类Route，改动格式会让已有的在途Route无法归类。
+
+    Args:
+        profile: 容器Profile。
+
+    Returns:
+        `product.command-profile.<id>`或`product.process-profile.<id>`。
     """
     prefix = "command-profile" if profile.selector_policy == "shell_command" else "process-profile"
     return f"product.{prefix}.{profile.profile_id}"
 
 
 def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
-    """运行一条探测命令；环境只有系统默认PATH，不继承进程环境。"""
+    """运行一条探测命令；环境只有系统默认PATH，不继承进程环境。
+
+    Args:
+        argv: 完整的命令行，第一项是容器引擎可执行文件的路径。
+        timeout: 超时，单位秒；超时由`subprocess.run`抛出`subprocess.TimeoutExpired`。
+
+    Returns:
+        已结束进程的退出码与文本形式的标准输出、标准错误；退出码非 0 不抛出。
+    """
     return subprocess.run(
         argv,
         capture_output=True,
@@ -89,7 +114,19 @@ def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProce
 
 
 def _engine(path: Path) -> ContainerEngineKind:
-    """按可执行文件名认出容器引擎；只支持docker与podman，否则报`container_engine_unsupported`。"""
+    """按可执行文件名认出容器引擎；只支持docker与podman，否则报`container_engine_unsupported`。
+
+    文件名不区分大小写，并去掉Windows的`.exe`后缀后再比较。
+
+    Args:
+        path: Profile声明的容器引擎可执行文件路径。
+
+    Returns:
+        `docker`或`podman`。
+
+    Raises:
+        KernelError: `container_engine_unsupported`，文件名不是这两者之一。
+    """
     name = path.name.casefold()
     if name.endswith(".exe"):
         name = name[:-4]
@@ -113,8 +150,16 @@ def _attest_image(
     本函数不拉取镜像。任何一步失败（含命令无法运行、超时、输出超限或格式不对）都抛出
     `KernelError("container_image_unavailable")`。
 
+    Args:
+        path: 容器引擎可执行文件路径。
+        image: Profile声明的镜像引用，必须是本机镜像ID或仓库摘要。
+        runner: 运行`image inspect`的函数。
+
     Returns:
         引用种类、镜像引用、镜像ID与排序去重后的仓库摘要四项的规范摘要。
+
+    Raises:
+        KernelError: `container_image_unavailable`，见上。
     """
     try:
         reference_type = product_process_image_reference_type(image)
@@ -144,8 +189,18 @@ def _read_inspected_image(
     输出超过`_MAX_INSPECT_STDOUT_BYTES`、标准错误超过`_MAX_INSPECT_STDERR_BYTES`、输出不是这个
     形状、镜像ID不是本机镜像ID格式或某个仓库摘要不是仓库摘要格式时，抛出`ValueError`。
 
+    Args:
+        path: 容器引擎可执行文件路径。
+        image: 要检查的镜像引用。
+        runner: 运行命令的函数，超时取`_IMAGE_PROBE_TIMEOUT_SECONDS`。
+
     Returns:
         镜像ID，以及排序并去重后的仓库摘要。
+
+    Raises:
+        ValueError: 见上；JSON解析失败时`json.JSONDecodeError`也是`ValueError`。
+        subprocess.SubprocessError: 命令超时等运行错误，由`runner`抛出。
+        OSError: 引擎可执行文件无法运行，由`runner`抛出。
     """
     completed = runner(
         (
@@ -175,7 +230,15 @@ def _read_inspected_image(
 
 
 def _is_inspect_output_shape(values: object) -> bool:
-    """判断`image inspect`的JSON输出是否是`[字符串, [字符串...]]`形状的二元数组。"""
+    """判断`image inspect`的JSON输出是否是`[字符串, [字符串...]]`形状的二元数组。
+
+    Args:
+        values: `json.loads`解析出的任意值。
+
+    Returns:
+        是二元列表、第一项是字符串、第二项是全部元素为字符串的列表（可以为空）时返回真，
+        否则返回假。
+    """
     return (
         isinstance(values, list)
         and len(values) == 2
@@ -194,6 +257,15 @@ def _matches_declared_reference(
     """判断引擎报告的镜像是否就是Profile按`reference_type`声明的那个镜像。
 
     按本机镜像ID声明时比较镜像ID是否相同；按仓库摘要声明时看`image`是否在报告的仓库摘要里。
+
+    Args:
+        reference_type: Profile声明的引用种类，`local_image_id`或`repo_digest`。
+        image: Profile声明的镜像引用。
+        image_id: 引擎报告的镜像ID。
+        repo_digests: 引擎报告的全部仓库摘要。
+
+    Returns:
+        引擎报告的镜像与声明一致时返回真，否则返回假。
     """
     if reference_type == "local_image_id":
         return image_id == image
@@ -203,7 +275,17 @@ def _matches_declared_reference(
 def _probe_secrets(profile: ProductProcessProfile, provider: SecretProvider) -> None:
     """确认Profile声明的每份凭据现在可解析、版本没变，且名称可以直接用作环境变量名。
 
-    读出的凭据只用于核对，随即清零。
+    读出的凭据只用于核对，随即清零。按Profile声明的顺序逐份检查，遇到第一份不合格的
+    凭据即抛出。
+
+    Args:
+        profile: 声明凭据引用的容器Profile。
+        provider: 解析凭据的Secret Provider。
+
+    Raises:
+        KernelError: `secret_target_invalid`，凭据名不能用作环境变量名；
+            `secret_version_changed`，解析出的名称或版本与声明不同；以及
+            `provider.resolve`抛出的错误（例如凭据不存在）。
     """
     for reference in profile.secret_refs:
         if _ENVIRONMENT_NAME.fullmatch(reference.name) is None:
@@ -218,7 +300,23 @@ def _probe_secrets(profile: ProductProcessProfile, provider: SecretProvider) -> 
 
 @dataclass(frozen=True, slots=True)
 class AttestedProductProcessProfile:
-    """不创建Process Store即可证明的Profile执行边界；不保存Secret明文。"""
+    """不创建Process Store即可证明的Profile执行边界；不保存Secret明文。
+
+    由`_attested_product_process_profile`创建，供Doctor展示与`probe_product_process_profile`
+    继续绑定Process Owner；创建后不可变。
+
+    Attributes:
+        profile: 被证明的容器Profile。
+        engine: 容器引擎的探测结果（种类、平台、服务端版本与探测摘要）。
+        image_attestation_sha256: 镜像核实事实的规范摘要（见`_attest_image`）。
+        capabilities: 执行能力证据：强容器沙箱、只允许无网络、不支持伪终端、支持后台与
+            进程树。
+        sandbox: Sandbox绑定，记录沙箱等级、后端与版本、网络`none`以及能力与Profile摘要。
+        sandbox_profile: 按Profile资源限制与工作区方式构造的容器Sandbox Profile。
+        environment: 容器内命令的固定环境变量（只读映射，见`_command_environment`）。
+        secret_bindings: 每份凭据的名称、版本与注入的同名环境变量；不含凭据的值。
+        executor_evidence_sha256: 以上事实连同Owner能力摘要汇总成的执行器证据摘要。
+    """
 
     profile: ProductProcessProfile
     engine: ContainerEngineProbe
@@ -233,14 +331,28 @@ class AttestedProductProcessProfile:
 
 @dataclass(frozen=True, slots=True)
 class VerifiedProductProcessProfile(AttestedProductProcessProfile):
-    """一次启动内已绑定持久Process Owner的可执行Profile能力。"""
+    """一次启动内已绑定持久Process Owner的可执行Profile能力。
+
+    由`probe_product_process_profile`在证明通过后创建，交给执行器与能力目录使用；只在本次
+    启动内有效。
+
+    Attributes:
+        runtime: 经本次启动的Process Owner运行容器命令的运行时。
+    """
 
     runtime: ContainerProcessRuntime
 
 
 @dataclass(frozen=True, slots=True)
 class ProductProcessProfileProbeResult:
-    """能力可用或诚实省略的互斥探测结果。"""
+    """能力可用或诚实省略的互斥探测结果。
+
+    Attributes:
+        profile: 被探测的容器Profile。
+        reason_code: 探测通过时是`verified`；否则是省略原因码（见`_profile_probe_reason`，
+            另有`snapshot_root_unavailable`）。
+        verified: 探测通过时的可执行Profile；`None`表示没有通过，此时`reason_code`说明原因。
+    """
 
     profile: ProductProcessProfile
     reason_code: str
@@ -249,7 +361,13 @@ class ProductProcessProfileProbeResult:
 
 @dataclass(frozen=True, slots=True)
 class ProductProcessProfileAttestationResult:
-    """Doctor使用的无状态Profile能力证明或稳定省略原因。"""
+    """Doctor使用的无状态Profile能力证明或稳定省略原因。
+
+    Attributes:
+        profile: 被证明的容器Profile。
+        reason_code: 证明通过时是`verified`；否则是省略原因码（见`_profile_probe_reason`）。
+        attested: 证明通过时的执行边界；`None`表示没有通过，此时`reason_code`说明原因。
+    """
 
     profile: ProductProcessProfile
     reason_code: str
@@ -276,15 +394,31 @@ def _attested_product_process_profile(
     5. 构造无网络的容器Sandbox Profile、能力证据与Sandbox绑定；
     6. 把以上事实连同命令环境与凭据绑定汇总成执行器证据摘要。
     第 2 至 4 步会运行容器引擎命令、解析凭据，但不创建Process Store，也不启动容器。
+
+    Args:
+        profile: 要证明的容器Profile。
+        owner_capability: Process Owner的能力探测结果，提供平台与能力摘要。
+        secrets: 核对凭据版本的Secret Provider。
+        probe_runner: 运行探测命令的函数；`None`表示引擎探测用`probe_container_engine`的
+            默认方式、`image inspect`用`_run_probe`。
+
+    Returns:
+        证明通过的执行边界。
+
+    Raises:
+        KernelError: 见上述各步；错误码由调用方归并为省略原因码。
     """
 
+    # 第 1、2 步：资源下限与容器引擎。
     _require_enforceable_limits(profile)
     path = Path(profile.container_engine)
     engine = _probe_engine(path, probe_runner)
     if engine.platform != owner_capability.platform:
         raise KernelError("process_owner_mismatch", "容器引擎与Process Owner平台不一致")
+    # 第 3、4 步：镜像与凭据，都只读核对。
     image_attestation = _attest_image(path, profile.image, probe_runner or _run_probe)
     _probe_secrets(profile, secrets)
+    # 第 5 步：沙箱与能力证据，网络固定为`none`。
     sandbox_profile = _build_sandbox_profile(profile)
     capabilities = build_capability_evidence_v2(
         platform=engine.platform,
@@ -305,6 +439,7 @@ def _attested_product_process_profile(
         capability_digest=capabilities.evidence_digest,
         profile_digest=sandbox_profile.digest,
     )
+    # 第 6 步：执行器证据摘要；任何一项事实变化都会得到不同的摘要。
     bindings = _secret_bindings(profile)
     environment = _command_environment(profile)
     evidence = canonical_digest(
@@ -334,13 +469,22 @@ def _attested_product_process_profile(
 
 # Profile资源限制的下限：内存上限低于 64 MiB或进程数上限低于 16 时，限制视为无法执行。
 _MIN_PROFILE_MEMORY_BYTES = 64 * 1024 * 1024
+# Profile进程数上限（容器`pids`限制）的下限：16 个进程。
 _MIN_PROFILE_PROCESS_COUNT = 16
 # Profile未声明`tmpfs_bytes`时，容器临时文件系统的大小：64 MiB。
 _DEFAULT_TMPFS_BYTES = 64 * 1024 * 1024
 
 
 def _require_enforceable_limits(profile: ProductProcessProfile) -> None:
-    """要求Profile的内存与进程数上限不低于下限，否则抛出`profile_limits_unenforceable`。"""
+    """要求Profile的内存与进程数上限不低于下限，否则抛出`profile_limits_unenforceable`。
+
+    Args:
+        profile: 要检查的容器Profile。
+
+    Raises:
+        KernelError: `profile_limits_unenforceable`，`memory_bytes`低于 64 MiB或
+            `process_limit`低于 16。
+    """
     if profile.memory_bytes < _MIN_PROFILE_MEMORY_BYTES:
         raise KernelError("profile_limits_unenforceable", "Process Profile资源限制无法执行")
     if profile.process_limit < _MIN_PROFILE_PROCESS_COUNT:
@@ -349,6 +493,13 @@ def _require_enforceable_limits(profile: ProductProcessProfile) -> None:
 
 def _probe_engine(path: Path, probe_runner: ProfileProbeRunner | None) -> ContainerEngineProbe:
     """按可执行文件名认出容器引擎并探测它；`probe_runner`为`None`时使用默认的探测方式。
+
+    Args:
+        path: 容器引擎可执行文件路径。
+        probe_runner: 运行探测命令的函数；`None`表示使用`probe_container_engine`的默认方式。
+
+    Returns:
+        容器引擎的探测结果。
 
     Raises:
         KernelError: `container_engine_unsupported`，文件名不是docker或podman；以及
@@ -361,7 +512,15 @@ def _probe_engine(path: Path, probe_runner: ProfileProbeRunner | None) -> Contai
 
 
 def _build_sandbox_profile(profile: ProductProcessProfile) -> ContainerSandboxProfile:
-    """按Profile声明的资源限制、工作区方式与环境构造容器Sandbox Profile；网络固定为`none`。"""
+    """按Profile声明的资源限制、工作区方式与环境构造容器Sandbox Profile；网络固定为`none`。
+
+    Args:
+        profile: 容器Profile；`tmpfs_bytes`为空时用 64 MiB，`workspace_path`为空时用
+            `DEFAULT_CONTAINER_WORKSPACE`。
+
+    Returns:
+        新建的容器Sandbox Profile。
+    """
     limits = SandboxResourceLimits(
         cpus=profile.cpu_limit,
         memory_bytes=profile.memory_bytes,
@@ -381,7 +540,14 @@ def _build_sandbox_profile(profile: ProductProcessProfile) -> ContainerSandboxPr
 
 
 def _secret_bindings(profile: ProductProcessProfile) -> tuple[SecretVersionBinding, ...]:
-    """把Profile声明的每份凭据绑定为同名环境变量，记下名称与版本；不含凭据的值。"""
+    """把Profile声明的每份凭据绑定为同名环境变量，记下名称与版本；不含凭据的值。
+
+    Args:
+        profile: 声明凭据引用的容器Profile。
+
+    Returns:
+        与`profile.secret_refs`同序的凭据版本绑定；没有凭据时是空元组。
+    """
     return tuple(
         SecretVersionBinding(name=reference.name, version=reference.version, target=reference.name)
         for reference in profile.secret_refs
@@ -392,6 +558,12 @@ def _command_environment(profile: ProductProcessProfile) -> dict[str, str]:
     """返回容器内命令的固定环境变量。
 
     `LANG`与`LC_ALL`都为`C`；Profile启用持久依赖时再加`HARNESSIX_DEPENDENCIES=/harnessix/deps`。
+
+    Args:
+        profile: 容器Profile。
+
+    Returns:
+        新建的环境变量字典。
     """
     environment = {"LANG": "C", "LC_ALL": "C"}
     if profile.persistent_dependencies:
@@ -400,7 +572,15 @@ def _command_environment(profile: ProductProcessProfile) -> dict[str, str]:
 
 
 def _profile_probe_reason(error: KernelError) -> str:
-    """把探测过程的错误码归并成能力报告里稳定的省略原因码；未列出的一律是`profile_probe_failed`。"""
+    """把探测过程的错误码归并成能力报告里稳定的省略原因码；未列出的一律是`profile_probe_failed`。
+
+    Args:
+        error: 探测过程抛出的错误。
+
+    Returns:
+        能力报告里的省略原因码。
+    """
+    # 探测错误码到省略原因码；多个底层错误归到同一个面向用户的原因。
     reasons = {
         "container_engine_unsupported": "container_engine_unsupported",
         "sandbox_unavailable": "container_unavailable",
@@ -435,7 +615,11 @@ def probe_product_process_profile_attestation(
         profile: 要证明的容器Profile。
         owner_capability: Process Owner的能力探测结果；平台须与容器引擎一致。
         secrets: 核对凭据版本的Secret Provider。
-        probe_runner: 运行探测命令的函数，测试时替换。
+        probe_runner: 运行探测命令的函数，测试时替换；`None`表示使用默认方式。
+
+    Returns:
+        证明通过时`reason_code`为`verified`并带执行边界；`KernelError`导致失败时只带省略
+        原因码。其他类型的异常不在此捕获，照常抛出。
     """
 
     try:
@@ -470,13 +654,19 @@ def probe_product_process_profile(
 
     快照模式Profile需要宿主快照目录；未提供时该Profile不可执行。
 
+    流程：
+    1. 做无状态只读证明（见`probe_product_process_profile_attestation`），失败时返回省略原因；
+    2. 快照模式而没有快照目录时返回`snapshot_root_unavailable`；
+    3. 构造容器命令构造器，并与Process Owner组成运行时，返回可执行的Profile。
+
     Args:
         profile: 要探测的容器Profile。
         supervisor: 本次启动的Process Owner；探测通过后命令都经它运行。
         secrets: 核对凭据版本的Secret Provider。
-        probe_runner: 运行探测命令的函数，测试时替换。
-        inspect_runner: 容器命令构造器用的inspect函数，测试时替换。
-        snapshot_root: 存放工作区一次性快照的宿主目录。
+        probe_runner: 运行探测命令的函数，测试时替换；`None`表示使用默认方式。
+        inspect_runner: 容器命令构造器用的inspect函数，测试时替换；`None`表示使用默认方式。
+        snapshot_root: 存放工作区一次性快照的宿主目录；`None`表示没有快照目录，此时快照模式
+            的Profile不可执行。
 
     Returns:
         探测结果：通过时带可执行的Profile，否则只有省略原因码；探测失败不抛出。
