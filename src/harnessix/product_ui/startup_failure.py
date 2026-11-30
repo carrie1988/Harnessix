@@ -98,6 +98,7 @@ def _shell_profiles() -> str:
 
 
 def _secret_variables(config: Path | None) -> tuple[str, ...]:
+    """配置里声明的API Key环境变量名，去重并保持顺序；没有配置或读不出时为空。"""
     if config is None:
         return ()
     try:

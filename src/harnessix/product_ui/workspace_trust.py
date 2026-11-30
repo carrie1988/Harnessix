@@ -15,6 +15,7 @@ from harnessix.product_config.private_json import serialized_update, write_priva
 
 # 这个环境变量的值为1时，本次运行把工作区视为已信任：不询问，也不记录。
 TRUST_ENVIRONMENT = "HARNESSIX_TRUST_WORKSPACE"
+# 信任记录文件的格式版本；版本不符的文件按没有信任记录处理。
 _SPEC_VERSION = "harnessix.trusted-workspaces/v1"
 
 

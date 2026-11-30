@@ -45,4 +45,5 @@ class PreviewStreams:
         return page if kept == page.deltas else page.model_copy(update={"deltas": kept})
 
 
+# 没有声明任何预览流：握手之前与未声明的连接都用它。
 NO_PREVIEWS: Final = PreviewStreams()

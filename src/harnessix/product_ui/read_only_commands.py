@@ -20,6 +20,7 @@ from typing import Final
 from harnessix.product_config.command_rules import ShellFamily, read_only_paths, simple_command
 
 _EXIT_PASSTHROUGH: Final = re.compile(r"\s*;\s*exit\s+\$(\?|LASTEXITCODE)\s*$", re.IGNORECASE)
+# 管道第一段允许出现的搜索或读取程序。
 _SEARCH: Final = frozenset(
     {
         *("select-string", "sls", "findstr", "grep", "egrep", "fgrep", "rg", "ag"),
@@ -27,6 +28,7 @@ _SEARCH: Final = frozenset(
         *("get-childitem", "gci", "ls", "dir", "tree"),
     }
 )
+# 管道后续各段允许出现的、只整理输出的程序。
 _SHAPING: Final = frozenset(
     {
         *("select-object", "select", "sort-object", "sort", "measure-object", "measure"),

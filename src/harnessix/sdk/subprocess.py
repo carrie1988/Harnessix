@@ -37,7 +37,9 @@ def _frame_id(frame: bytes) -> str | int:
     return request_id
 
 
+# 子进程的输出流结束、又没有报告原因时的固定说明。
 _STREAM_CLOSED = "App Server输出流已经关闭"
+# 服务端在stderr报告的错误码必须是这个形状，否则整条报告不采用。
 _ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 

@@ -190,6 +190,7 @@ class AgentApplicationService:
         *,
         after_result: Callable[[Result], None] | None = None,
     ) -> Result:
+        """经幂等账本执行一条命令（见`execute_command`）。"""
         return await execute_command(
             self.runtime,
             self.requests,

@@ -170,6 +170,7 @@ class AgentProtocolServer:
         retryable: bool = False,
         path: tuple[str | int, ...] = (),
     ) -> bytes:
+        """构造一条已编码的错误Response（见`error_frame`）。"""
         return error_frame(request_id, rpc_code, code, message, retryable=retryable, path=path)
 
     def _notification(self, notification: JsonRpcNotification) -> None:

@@ -54,6 +54,7 @@ class CostUpperBound:
 _DASHSCOPE: Final = "dashscope.aliyuncs.com"
 _DEEPSEEK: Final = "api.deepseek.com"
 _ZHIPU: Final = "open.bigmodel.cn"
+# 已核对的牌价，按（接口主机，确切型号）登记；价格是每百万Token的人民币金额。
 _LIST_PRICES: Final[dict[tuple[str, str], ListPrice]] = {
     (_DEEPSEEK, "deepseek-flash"): ListPrice("CNY", Decimal("2"), Decimal("8")),
     # 旧模型名仍可调用，由Flash模型提供服务并按Flash价格计费（DeepSeek价格页注1）。

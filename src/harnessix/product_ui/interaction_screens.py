@@ -209,6 +209,7 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
 
     @on(Button.Pressed)
     def _button_pressed(self, event: Button.Pressed) -> None:
+        """按钮处理：“暂不处理”不产生结果；拒绝总是可用；两个批准按钮只在证据允许批准时生效。"""
         if event.button.id == "approval-close":
             self.dismiss(None)
             return

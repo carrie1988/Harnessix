@@ -174,6 +174,7 @@ class ActivityIndicator(Static):
         self._render_line()
 
     def _render_line(self) -> None:
+        """按当前状态与各个计时起点重画这一行。"""
         self.update(
             activity_text(
                 self._status,

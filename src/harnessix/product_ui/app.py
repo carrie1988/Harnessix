@@ -171,6 +171,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
 
     @on(ControllerUpdated)
     async def _controller_updated(self, message: ControllerUpdated) -> None:
+        """消息循环收到一份Controller快照：应用还在运行时渲染它。"""
         if self.is_running:
             await self._render_state(message.state)
 
@@ -233,6 +234,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
 
     @on(Input.Submitted, "#composer")
     async def _submit_prompt(self, event: Input.Submitted) -> None:
+        """输入框回车：把内容作为新任务提交（多行粘贴还原成原文），并清空输入框。"""
         if self._intent_in_flight or not (text := submitted_text(event)).strip():
             return
         clear_input(event.input)
@@ -244,6 +246,7 @@ class ProductApp(TurnPacing, App[CloseReport]):
 
     @on(ListView.Selected, "#threads")
     async def _select_thread(self, event: ListView.Selected) -> None:
+        """会话列表里选中一项：从条目id取出Thread身份并切换到它。"""
         if self._intent_in_flight or event.item.id is None:
             return
         prefix = "thread-"

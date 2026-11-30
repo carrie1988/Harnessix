@@ -37,6 +37,7 @@ ACTIVE_TURN_STATES: Final = frozenset(
         "cancelling",
     }
 )
+# 可以取消的状态：尚未结束，且不是已经在取消中。
 _CANCELLABLE_TURN_STATES: Final = ACTIVE_TURN_STATES - {"cancelling"}
 # 可以补充说明的状态，与内核接受Steering的状态相同：进入收尾或取消之后不再接受。
 _STEERABLE_TURN_STATES: Final = frozenset(

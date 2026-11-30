@@ -24,6 +24,7 @@ from harnessix.product_config.command_rules import (
 from harnessix.product_config.private_json import serialized_update, write_private_json
 from harnessix.product_ui.interactions import PendingApproval
 
+# 规则文件的格式版本；版本不符的文件按没有规则处理。
 _SPEC_VERSION: Final = "harnessix.approval-rules/v1"
 _HOST_COMMAND_PREFIX: Final = "host_command."
 # 一个工作区最多读取和保存的规则条数。

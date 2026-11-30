@@ -44,6 +44,10 @@ class _StdioReader:
         self._thread.start()
 
     def _run(self) -> None:
+        """读取线程的主体：读一行，交给事件循环并等它被取走，再读下一行。
+
+        读到EOF或读取出错时把结果交出后结束；被`stop()`、或事件循环已经关闭时直接结束。
+        """
         while not self._stopped.is_set():
             try:
                 item: bytes | BaseException = self._stream.readline(self._max_message_bytes + 1)
@@ -115,6 +119,11 @@ class _StdioWriter:
         self._thread.start()
 
     def _run(self) -> None:
+        """写入线程的主体：向事件循环取一帧，写出并刷新，再取下一帧。
+
+        取到结束哨兵、被`stop()`、写出出错或事件循环已经关闭时结束；结束时把结果（含遇到的异常）
+        报告给事件循环，等待者据此得知不会再有帧被写出。
+        """
         failure: BaseException | None = None
         try:
             while not self._stopped.is_set():
