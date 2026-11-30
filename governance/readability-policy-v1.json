@@ -338,10 +338,6 @@
       "max_lines": 66,
       "max_decision_complexity": 26
     },
-    "harnessix.thread.compaction_reducer:apply_compaction": {
-      "max_lines": 115,
-      "max_decision_complexity": 20
-    },
     "harnessix.thread.models:_ThreadForkSnapshotBase.safe_history": {
       "max_lines": 58,
       "max_decision_complexity": 27
