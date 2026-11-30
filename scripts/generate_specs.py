@@ -8,6 +8,48 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+# harnessix_evals不随产品wheel安装；先登记packages下的源码目录，再导入它。
+if __package__ or __spec__ is not None:
+    import scripts._source_packages  # noqa: F401
+else:
+    import _source_packages  # noqa: F401
+
+from harnessix_evals.campaign_contracts import (
+    CodingEvalCampaignPlan,
+    CodingEvalCampaignReport,
+)
+from harnessix_evals.campaign_execution_contracts import (
+    CodingEvalCampaignExecutionState,
+)
+from harnessix_evals.compaction_contracts import (
+    CompactionSemanticEvalCase,
+    CompactionSemanticEvalReport,
+)
+from harnessix_evals.contracts import (
+    CodingEvalReport,
+    CodingEvalRunState,
+    CodingEvalTask,
+    EvalFinalAnswer,
+)
+from harnessix_evals.costs import CostReport, CostReportV2, CostReportV3
+from harnessix_evals.pricing import PriceSnapshot
+from harnessix_evals.suite_contracts import (
+    CodingEvalSuitePlan,
+    CodingEvalSuiteReport,
+    CodingEvalTranscriptEvidence,
+)
+from harnessix_evals.suite_execution_contracts import (
+    CodingEvalSuiteCaseRunResult,
+    CodingEvalSuiteExecutionState,
+    CodingEvalSuiteRunConfig,
+    CodingEvalSuiteRunReport,
+)
+from harnessix_evals.task_pack_contracts import (
+    CodingEvalReviewOracle,
+    CodingEvalTaskPack,
+    CodingEvalTaskPackMaterialization,
+)
+
 from harnessix.artifacts.contracts import (
     ArtifactPage,
     ArtifactPolicy,
@@ -69,39 +111,6 @@ from harnessix.delivery.workspace_v2_contracts import (
     WorkspaceTransactionPlanV2,
     WorkspaceTransactionRecordV2,
 )
-from harnessix.evals.campaign_contracts import (
-    CodingEvalCampaignPlan,
-    CodingEvalCampaignReport,
-)
-from harnessix.evals.campaign_execution_contracts import (
-    CodingEvalCampaignExecutionState,
-)
-from harnessix.evals.compaction_contracts import (
-    CompactionSemanticEvalCase,
-    CompactionSemanticEvalReport,
-)
-from harnessix.evals.contracts import (
-    CodingEvalReport,
-    CodingEvalRunState,
-    CodingEvalTask,
-    EvalFinalAnswer,
-)
-from harnessix.evals.suite_contracts import (
-    CodingEvalSuitePlan,
-    CodingEvalSuiteReport,
-    CodingEvalTranscriptEvidence,
-)
-from harnessix.evals.suite_execution_contracts import (
-    CodingEvalSuiteCaseRunResult,
-    CodingEvalSuiteExecutionState,
-    CodingEvalSuiteRunConfig,
-    CodingEvalSuiteRunReport,
-)
-from harnessix.evals.task_pack_contracts import (
-    CodingEvalReviewOracle,
-    CodingEvalTaskPack,
-    CodingEvalTaskPackMaterialization,
-)
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
     ExecutionCapabilityEvidence,
@@ -125,8 +134,6 @@ from harnessix.mcp.contracts import (
 )
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ProviderEvent
-from harnessix.models.costs import CostReport, CostReportV2, CostReportV3
-from harnessix.models.pricing import PriceSnapshot
 from harnessix.patches.batch_approval_contracts import (
     ManagedPatchBatchApproval,
     ManagedPatchBatchPlan,

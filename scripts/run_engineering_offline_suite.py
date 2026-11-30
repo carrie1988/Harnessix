@@ -20,25 +20,32 @@ from uuid import UUID, uuid4, uuid5
 
 from pydantic import Field
 
-from harnessix.domain.models import ContractModel
-from harnessix.evals.execution_fs import ensure_private_directory
-from harnessix.evals.report import (
+# harnessix_evals不随产品wheel安装；先登记packages下的源码目录，再导入它。
+if __package__:
+    import scripts._source_packages  # noqa: F401
+else:
+    import _source_packages  # noqa: F401
+
+from harnessix_evals.execution_fs import ensure_private_directory
+from harnessix_evals.report import (
     eval_suite_report_sha256,
     read_eval_suite_plan,
     read_eval_suite_report,
     write_eval_suite_plan,
     write_eval_suite_report,
 )
-from harnessix.evals.suite_contracts import CodingEvalSuiteReport
-from harnessix.evals.suite_evidence import (
+from harnessix_evals.suite_contracts import CodingEvalSuiteReport
+from harnessix_evals.suite_evidence import (
     distinct_evidence_roots,
     validate_publishable_suite_evidence,
 )
-from harnessix.evals.suite_execution import run_coding_eval_suite
-from harnessix.evals.suite_execution_contracts import CodingEvalSuiteRunConfig
-from harnessix.evals.task_pack import builtin_coding_eval_task_pack
-from harnessix.evals.task_pack_execution import TaskPackCaseExecutor
-from harnessix.evals.task_pack_suite import build_task_pack_offline_suite_config
+from harnessix_evals.suite_execution import run_coding_eval_suite
+from harnessix_evals.suite_execution_contracts import CodingEvalSuiteRunConfig
+from harnessix_evals.task_pack import builtin_coding_eval_task_pack
+from harnessix_evals.task_pack_execution import TaskPackCaseExecutor
+from harnessix_evals.task_pack_suite import build_task_pack_offline_suite_config
+
+from harnessix.domain.models import ContractModel
 
 if __package__:
     from scripts.recorded_task_pack import RecordedProviderFactory

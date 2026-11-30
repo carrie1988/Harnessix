@@ -17,8 +17,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from harnessix.evals.contracts import CodingEvalTask, EvalRepository
-from harnessix.evals.task_pack_contracts import (
+# harnessix_evals不随产品wheel安装；先登记packages下的源码目录，再导入它。
+if __package__:
+    import scripts._source_packages  # noqa: F401
+else:
+    import _source_packages  # noqa: F401
+
+from harnessix_evals.contracts import CodingEvalTask, EvalRepository
+from harnessix_evals.task_pack_contracts import (
     CodingEvalReviewFinding,
     CodingEvalTaskPackCase,
     CodingEvalTaskPackLicense,
@@ -27,12 +33,15 @@ from harnessix.evals.task_pack_contracts import (
     build_coding_eval_task_pack,
     build_coding_eval_task_pack_profile,
 )
+
 from harnessix.thread.models import Budget
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _SOURCE_ROOT = _PROJECT_ROOT / "benchmarks/taskpacks/harnessix-engineering-v2"
 _DEFINITION = _SOURCE_ROOT / "definition.json"
-_OUTPUT_ROOT = _PROJECT_ROOT / "src/harnessix/evals/taskpacks/engineering-v2"
+_OUTPUT_ROOT = (
+    _PROJECT_ROOT / "packages/harnessix-evals/src/harnessix_evals/taskpacks/engineering-v2"
+)
 _COMMIT_MESSAGE = "Harnessix Eval Task Pack baseline"
 _IMAGE_BY_LANGUAGE = {
     "python": "python@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757",

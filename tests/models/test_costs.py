@@ -1,9 +1,9 @@
 import json
 
 import pytest
+from harnessix_evals.costs import CostReport, bind_price, build_cost_report
 
 from harnessix.domain.usage import UsageObservation
-from harnessix.models.costs import CostReport, bind_price, build_cost_report
 from tests.models.pricing_helpers import attempt, context, price, turn
 
 

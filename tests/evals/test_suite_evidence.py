@@ -3,12 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
-from harnessix.domain.errors import KernelError
-from harnessix.evals.suite_evidence import (
+from harnessix_evals.suite_evidence import (
     distinct_evidence_roots,
     validate_publishable_suite_evidence,
 )
+
+from harnessix.domain.errors import KernelError
 
 
 def test_suite_evidence_rejects_content_fields_paths_and_private_fragments() -> None:

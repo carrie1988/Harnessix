@@ -10,7 +10,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
-from harnessix.evals.contracts import CodingEvalRunState
+from harnessix_evals.contracts import CodingEvalRunState
 
 MAX_EVAL_RUN_STATE_BYTES = 256 * 1024
 

@@ -11,6 +11,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid5
 
+from harnessix_evals.task_pack import LoadedCodingEvalTaskPack
+from harnessix_evals.task_pack_contracts import CodingEvalTaskPackCase
+from harnessix_evals.task_pack_materializer import materialize_task_pack_case
+
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.ids import new_id
 from harnessix.domain.usage import (
@@ -19,9 +23,6 @@ from harnessix.domain.usage import (
     ModelUsageObserved,
     UsageObservation,
 )
-from harnessix.evals.task_pack import LoadedCodingEvalTaskPack
-from harnessix.evals.task_pack_contracts import CodingEvalTaskPackCase
-from harnessix.evals.task_pack_materializer import materialize_task_pack_case
 from harnessix.models.contracts import (
     ModelProvider,
     ModelRequest,

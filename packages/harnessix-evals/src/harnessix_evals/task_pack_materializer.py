@@ -16,13 +16,13 @@ from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
-from harnessix.evals.task_pack import (
+from harnessix_evals.task_pack import (
     LoadedCodingEvalTaskPack,
     _read_regular,
     _resource,
     _verified_builtin_task_pack,
 )
-from harnessix.evals.task_pack_contracts import (
+from harnessix_evals.task_pack_contracts import (
     CodingEvalTaskPack,
     CodingEvalTaskPackCase,
     CodingEvalTaskPackMaterialization,

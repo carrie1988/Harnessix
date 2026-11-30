@@ -6,7 +6,6 @@ from pathlib import Path
 
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.evals.contracts import EvalGitEvidence
 from harnessix.tools.git import GitReadRuntime
 from harnessix.tools.git_contracts import (
     GitDiffInput,
@@ -14,6 +13,7 @@ from harnessix.tools.git_contracts import (
     GitStatusInput,
     GitStatusOutput,
 )
+from harnessix_evals.contracts import EvalGitEvidence
 
 
 async def collect_git_evidence(

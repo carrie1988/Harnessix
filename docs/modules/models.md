@@ -209,7 +209,7 @@ Context指令指纹或新的Session Schema，重启后从已验证Turn投影重�
 | 当前Provider | OpenAI-compatible Chat Completions、Anthropic Messages、确定性Scripted/Fake Provider |
 | 核心端口 | `ModelProvider.stream(ModelRequest, CancelToken) -> AsyncGenerator[ProviderEvent]` |
 | 当前事件合同 | Provider Event v4；文本、Tool Call、无执行能力的目录拒绝、结构化终态、尝试、累计用量和响应计费元数据 |
-| 计价合同 | Price Snapshot v1；Cost Report v1/v2/v3；显式绑定后的可重算事后估算 |
+| 计价合同 | Price Snapshot v1；Cost Report v1/v2/v3；显式绑定后的可重算事后估算；实现位于产品wheel之外的`harnessix_evals`，见第14节 |
 | 本文状态 | 当前实现；`models`包现行实现的事实源 |
 | 代码版本 | 设计基线`850c7ba90bab5b1821015f3182c6ba6ac253e8aa`；增量源码身份见专项验证包 |
 | 默认产品装配 | `product_config`按Profile与Secret构造Provider Bundle；安全Fallback位于产品配置层而非单Adapter |
@@ -308,7 +308,7 @@ flowchart LR
 
 Context准备后的同一历史同时用于预算和Provider请求。具体Adapter只做协议映射、传输控制、状态机和
 错误归一化；Agent Runtime将完成内容、Tool Call、Attempt、Usage和终态写入Session。Pricing/Cost不在
-请求路径上自动扣费，而是读取已持久Attempt并与显式价格快照结合。
+请求路径上自动扣费，而是读取已持久Attempt并与显式价格快照结合；它们不属于产品包，产品运行时不调用。
 
 ## 6. 组件职责与禁止边界
 
@@ -322,7 +322,7 @@ Context准备后的同一历史同时用于预算和Provider请求。具体Adapt
 | Chat/Anthropic Mapping | 工具别名、系统指令、消息和请求大小映射 | 改写Agent持久历史 |
 | Chat/Anthropic Stream | 供应商专用流状态机 | 在不完整终态前释放Tool Call |
 | Agent Attempt Reducer | 持久化Attempt/Usage并维护累计预算 | 推断未知计数或价格 |
-| Pricing/Costs | 严格价格、绑定和可重算估算 | 联网取价、汇率换算、账单认证 |
+| Pricing/Costs（位于`harnessix_evals`） | 严格价格、绑定和可重算估算 | 联网取价、汇率换算、账单认证 |
 | `SafeFallbackProvider` | 产品层候选编排、全局Attempt Index和审计 | 在语义暴露后切换Provider |
 
 ## 7. 核心合同与重点字段
@@ -611,6 +611,12 @@ TTL分项都完整覆盖缓存创建且仅一种为正时，才可解析为单�
 
 ## 14. 价格绑定与成本报告
 
+本节描述的三个模块[`pricing.py`](../../packages/harnessix-evals/src/harnessix_evals/pricing.py)、
+[`billing.py`](../../packages/harnessix-evals/src/harnessix_evals/billing.py)和
+[`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py)位于评测包`harnessix_evals`，不进入产品wheel；
+产品包里没有调用方，使用者是[Evals模块](evals.md)的Campaign与Suite成本重算。它们读取的`ModelAttempt`、
+`UsageObservation`和响应计费元数据仍由产品包定义和持久化（第13节）。
+
 ```mermaid
 flowchart TD
     Attempt[Durable Model Attempt] --> Snapshot[CostAttempt Snapshot]
@@ -837,11 +843,11 @@ estimate_cost(attempt, price, verified_context):
 | 取消和资源关闭 | [`_provider_io.py`](../../src/harnessix/models/_provider_io.py) | `wait_for_io` | [`provider.py`](../../tests/contracts/provider.py) | `test_cancel_closes_blocked_stream`、`test_consumer_exit_closes_stream` | 全等待点取消和Owned Stream |
 | Attempt/Usage合同 | [`usage.py`](../../src/harnessix/domain/usage.py) | `UsageObservation`、`ModelAttempt`及三类Event | [`test_attempt_usage.py`](../../tests/models/test_attempt_usage.py) | `test_native_usage_details_and_alias_identity`、`test_duplicate_cumulative_report_is_not_added_twice` | 累计、身份和不双记 |
 | Attempt崩溃恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `_sample_events`、`_finish` | [`test_attempt_crash_recovery.py`](../../tests/models/test_attempt_crash_recovery.py) | `test_sdk_crash_preserves_attempt_and_never_reissues_request` | 意图先提交和不重发 |
-| Billing元数据 | [`_billing.py`](../../src/harnessix/models/_billing.py)、[`billing.py`](../../src/harnessix/models/billing.py) | `merge_billing`、`resolve_billing_context` | [`test_billing_metadata.py`](../../tests/models/test_billing_metadata.py) | `test_usage_and_metadata_commit_atomically_and_omission_keeps_fact`、`test_anthropic_drift_preserves_previous_metadata_and_usage` | 同事件、后继和冲突 |
-| 价格合同 | [`pricing.py`](../../src/harnessix/models/pricing.py) | `PriceSnapshot`、`BillingContext`、`content_digest` | [`test_pricing.py`](../../tests/models/test_pricing.py) | `test_price_roundtrip_and_digest_are_content_bound`、`test_fixed_point_cost_is_exact_independent_of_decimal_context` | 快照绑定和定点精度 |
-| Attempt计价 | [`costs.py`](../../src/harnessix/models/costs.py) | `bind_price`、`estimate_attempt` | [`test_pricing.py`](../../tests/models/test_pricing.py) | `test_complete_usage_is_priced_even_when_attempt_failed`、`test_unknown_attempts_never_become_zero` | 失败计价和未知非零 |
-| Turn成本报告 | [`costs.py`](../../src/harnessix/models/costs.py) | `build_cost_report`、`CostReportV3` | [`test_costs.py`](../../tests/models/test_costs.py)、[`test_compaction_costs.py`](../../tests/models/test_compaction_costs.py) | `test_retries_count_attempts_not_usage_observations`、`test_possible_unaccounted_request_prevents_complete_cost_claim` | 重试、Compaction和完整性 |
-| 端到端成本 | [`costs.py`](../../src/harnessix/models/costs.py) | `COST_REPORT_ADAPTER` | [`test_cost_integration.py`](../../tests/models/test_cost_integration.py) | `test_real_sdk_to_durable_cost_report_replay` | SDK到Session再到重算报告 |
+| Billing元数据 | [`_billing.py`](../../src/harnessix/models/_billing.py)、[`billing.py`](../../packages/harnessix-evals/src/harnessix_evals/billing.py) | `merge_billing`、`resolve_billing_context` | [`test_billing_metadata.py`](../../tests/models/test_billing_metadata.py) | `test_usage_and_metadata_commit_atomically_and_omission_keeps_fact`、`test_anthropic_drift_preserves_previous_metadata_and_usage` | 同事件、后继和冲突 |
+| 价格合同 | [`pricing.py`](../../packages/harnessix-evals/src/harnessix_evals/pricing.py) | `PriceSnapshot`、`BillingContext`、`content_digest` | [`test_pricing.py`](../../tests/models/test_pricing.py) | `test_price_roundtrip_and_digest_are_content_bound`、`test_fixed_point_cost_is_exact_independent_of_decimal_context` | 快照绑定和定点精度 |
+| Attempt计价 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `bind_price`、`estimate_attempt` | [`test_pricing.py`](../../tests/models/test_pricing.py) | `test_complete_usage_is_priced_even_when_attempt_failed`、`test_unknown_attempts_never_become_zero` | 失败计价和未知非零 |
+| Turn成本报告 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `build_cost_report`、`CostReportV3` | [`test_costs.py`](../../tests/models/test_costs.py)、[`test_compaction_costs.py`](../../tests/models/test_compaction_costs.py) | `test_retries_count_attempts_not_usage_observations`、`test_possible_unaccounted_request_prevents_complete_cost_claim` | 重试、Compaction和完整性 |
+| 端到端成本 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `COST_REPORT_ADAPTER` | [`test_cost_integration.py`](../../tests/models/test_cost_integration.py) | `test_real_sdk_to_durable_cost_report_replay` | SDK到Session再到重算报告 |
 | 安全Fallback | [`runtime.py`](../../src/harnessix/product_config/runtime.py) | `SafeFallbackProvider.stream` | [`test_runtime.py`](../../tests/product_config/test_runtime.py) | `test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`、`test_never_falls_back_after_response_or_tool_exposure` | 审计先行和暴露边界 |
 | Scripted测试端口 | [`scripted.py`](../../src/harnessix/models/scripted.py) | `ScriptedProvider`、`FakeProvider` | [`test_runtime.py`](../../tests/agent/test_runtime.py)、[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)、[`test_controller_interactions.py`](../../tests/product_ui/test_controller_interactions.py) | Agent Runtime与产品交互测试套件 | 无网络确定性事件脚本；人为延时由`CancelToken.run`托管，取消立即回收Sleep而非等待延时结束 |
 
@@ -854,7 +860,7 @@ estimate_cost(attempt, price, verified_context):
 4. 分别阅读`_chat_stream.py`和`_anthropic_stream.py`，对照非法流测试画出状态机；
 5. 读两个Provider的`stream`，重点跟踪Started → HTTP → Exposure → Retry → Finished顺序；
 6. 转到`agent/usage.py`、Reducer和`AgentRuntime._sample_events`理解持久账本；
-7. 最后读`pricing.py`、`billing.py`和`costs.py`，区分响应事实、可信上下文、费率和估算结果。
+7. 最后读评测包`harnessix_evals`里的`pricing.py`、`billing.py`和`costs.py`，区分响应事实、可信上下文、费率和估算结果。
 
 ## 22. 测试设计与验收标准
 
@@ -1079,5 +1085,16 @@ Chat/Anthropic声明Native JSON string投影；不会改变公共ModelRequest/Ev
 
 ## 当前增量：删除没有调用方的`max_input_rate`
 
-- [`pricing.py`](../../src/harnessix/models/pricing.py)中的`max_input_rate`在源码、测试和脚本里都没有调用方，已删除。
+- [`pricing.py`](../../packages/harnessix-evals/src/harnessix_evals/pricing.py)中的`max_input_rate`在源码、测试和脚本里都没有调用方，已删除。
   价格合同、计价与估算的行为不变。
+
+## 当前增量：价格与成本核算随评测代码移出产品包（ADR 0196）
+
+- `pricing.py`、`costs.py`和`billing.py`从`src/harnessix/models`移到
+  [`packages/harnessix-evals/src/harnessix_evals`](../../packages/harnessix-evals/src/harnessix_evals/)，导入名改为
+  `harnessix_evals.pricing`、`harnessix_evals.costs`和`harnessix_evals.billing`，不再进入产品wheel。产品包里没有
+  导入它们的代码；移动前的调用方只有评测代码、两个脚本（接口描述生成、Compaction账本升级探针）、一个离线示例和测试。
+- 留在产品包的是响应计费元数据：[`_billing.py`](../../src/harnessix/models/_billing.py)的`merge_billing`和
+  [`domain/billing.py`](../../src/harnessix/domain/billing.py)的`ResponseBillingMetadata`，由两个流式适配器写入Attempt。
+- 价格合同、计价与成本报告的行为不变；`spec/price-snapshot-v1.schema.json`与`spec/cost-report-v1`～`v3`逐字节不变。
+  测试文件仍在`tests/models`。包的位置与导入方式见[Evals模块设计](evals.md)。

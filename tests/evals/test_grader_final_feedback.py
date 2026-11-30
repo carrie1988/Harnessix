@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 
 import pytest
+from harnessix_evals.contracts import CodingEvalReport
 
 from harnessix.domain.models import EffectClass
-from harnessix.evals.contracts import CodingEvalReport
 from harnessix.thread.models import (
     AgentFailure,
     Item,

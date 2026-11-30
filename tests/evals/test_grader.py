@@ -6,10 +6,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import ValidationError
-
-from harnessix.domain.models import ContractModel, EffectClass
-from harnessix.evals.contracts import (
+from harnessix_evals.contracts import (
     CodingEvalEnvironment,
     CodingEvalReport,
     CodingEvalRunState,
@@ -19,7 +16,10 @@ from harnessix.evals.contracts import (
     EvalRepository,
     EvalTestObservation,
 )
-from harnessix.evals.grader import grade_coding_eval
+from harnessix_evals.grader import grade_coding_eval
+from pydantic import ValidationError
+
+from harnessix.domain.models import ContractModel, EffectClass
 from harnessix.thread.models import (
     Budget,
     Item,

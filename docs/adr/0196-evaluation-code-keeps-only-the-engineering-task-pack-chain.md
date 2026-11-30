@@ -1,10 +1,10 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
-code_revision: d5f5fd1aa6ebe92201654d66b0d8aabf04fdb3a9
+version: 2
+code_revision: 334d02c96fea68faaef1e5f727799e36e98b0853
 owners: [core]
-modules: [evals, product_config, processes, trusted_actions, product_ui, governance]
+modules: [evals, models, product_config, processes, trusted_actions, product_ui, governance]
 related_adrs:
   - docs/adr/0120-system-neutral-evaluation-platform.md
   - docs/adr/0192-parked-features-leave-main-and-stay-under-an-archive-tag.md
@@ -15,6 +15,7 @@ related_tests:
   - tests/evals/test_suite_evidence.py
   - tests/evals/test_campaign_execution.py
   - tests/governance/test_contract_import_boundary.py
+  - tests/governance/test_evals_package_boundary.py
   - tests/integration/test_task_pack_execution.py
 supersedes: []
 ---
@@ -24,7 +25,7 @@ supersedes: []
 - 状态：评审中
 - 日期：2026-11-29
 - 修订：删除历史任务Campaign、Eval专用交付、真实Provider完整Suite及其复核脚本；保留工程Task Pack、
-  离线Suite与Compaction语义评测；保留部分随后移出产品安装包
+  离线Suite与Compaction语义评测；第2版记录保留部分移出产品安装包后的位置与导入名
 
 ## 背景
 
@@ -72,8 +73,13 @@ supersedes: []
 8. 只由`eval_action.py`产生的Trusted Action结果类别（公开工具`run_tests`绑定执行器`eval.run-tests`）及其
    公开输出合同`PublicEvalOutputSummary`、带`passed`结论的输出形状和两个专用错误码一并删除；产品目录从未
    登记过该执行器，产品状态目录里不会有这种形状的记录。
-9. 保留部分随后从`src/harnessix`移到`packages`下的独立包，不再进入产品安装包；CI的任务包校验与
-   离线Suite改从新位置运行。`model-smoke`是产品功能，留在安装包内。
+9. 保留部分从`src/harnessix/evals`移到`packages/harnessix-evals/src/harnessix_evals`，成为独立包`harnessix-evals`
+   （导入名`harnessix_evals`）：它依赖产品包，不进入产品安装包、锁文件和SBOM，产品包里不保留`harnessix.evals`
+   的兼容入口。只被评测代码导入的`harnessix.models.pricing`、`costs`、`billing`一并移入，导入名为
+   `harnessix_evals.pricing`、`harnessix_evals.costs`、`harnessix_evals.billing`。测试经根`pyproject.toml`的
+   `pythonpath`找到它，直接运行的脚本先导入`scripts/_source_packages.py`，`integrations/harnessix_eval`的Suite回填
+   由调用方设置`PYTHONPATH`；CI的任务包校验、离线Suite与接口描述生成从新位置运行。`model-smoke`是产品功能，
+   留在安装包内。
 10. 删除的代码与文档保留在标签`archive/parked-features-b62`。
 
 ## 后果
@@ -83,6 +89,10 @@ supersedes: []
 - 产品不再内置真实模型的评测入口。需要真实模型的质量评测使用Harbor集成；需要重跑0.9.2基线时从归档
   标签取回代码。
 - `harnessix.evals`里被删除的导出名不再可用；直接导入这些名字的外部代码需要调整。
+- 移出安装包之后，产品wheel不再包含评测代码、三个Task Pack的Archive和价格与成本核算模块（约7,400行Python、
+  约240 KiB数据）；评测包有27个模块，公共导出仍是84个。`harnessix.evals`与`harnessix.models.pricing`、`costs`、
+  `billing`这些导入名不再存在，使用方改用`harnessix_evals`。
+- 可读性门禁只统计`src`，移出的代码不再受它约束；`ruff`与`mypy`仍覆盖`packages/harnessix-evals/src`。
 - 历史文档继续引用已删除的路径（ADR 0191允许）；`docs/operations/provider-suite-baseline.md`改为历史文档。
 - 内核中只被历史任务Campaign使用的受管副本Patch链路失去最后一个使用者，另行删除。
 
@@ -92,3 +102,13 @@ supersedes: []
 - 全量功能测试的失败集合与删除前一致；
 - `make taskpacks`对应的任务包校验、Task Pack集成测试与离线Suite相关测试通过；
 - 两个已删除的子命令以退出码2被拒绝。
+
+移出安装包（第9条）：
+
+- `ruff`、`mypy`（目标含`packages/harnessix-evals/src`）、可读性策略、文档门禁、SBOM校验与许可证扫描通过；
+- 接口描述重新生成后逐字节不变，任务包校验通过；
+- 移动的模块逐文件比较语法树，除导入名、导入语句的排列和三个成本核算模块的模块说明外没有差异；
+- `tests/evals`、Task Pack集成测试、`tests/integrations`、`tests/models`、`tests/governance`、`tests/unit`的失败集合
+  与移动前一致；
+- `tests/governance/test_evals_package_boundary.py`确认产品源码不导入`harnessix_evals`与`evalkit`，产品包目录下
+  没有评测与成本模块。

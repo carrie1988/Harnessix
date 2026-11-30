@@ -9,7 +9,7 @@ from typing import Literal
 from harnessix.context.compaction import PreparedCompaction, ValidatedCompaction
 from harnessix.context.tool_result_view import history_document
 from harnessix.domain.errors import KernelError
-from harnessix.evals.compaction_contracts import (
+from harnessix_evals.compaction_contracts import (
     CompactionSemanticCheck,
     CompactionSemanticEvalCase,
     CompactionSemanticEvalReport,

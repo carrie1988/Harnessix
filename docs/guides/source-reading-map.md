@@ -67,7 +67,7 @@ supersedes: []
 5. 写文件、启动进程和交付为何不能直接复用只读Tool路径；
 6. 崩溃、取消、超时和外部效果不确定时由谁决定下一步；
 7. 旧Action Plane为何被物理删除、哪些历史数据仍只读兼容；
-8. 26个生产包各自从哪里开始读、用哪些测试验证。
+8. 25个生产包各自从哪里开始读、用哪些测试验证。
 
 ## 2. 阅读前提与事实边界
 
@@ -91,9 +91,13 @@ src/harnessix/
 ├── patches/, processes/, sandbox/         # Patch、进程监督与隔离
 ├── workspace/, delivery/                  # 路径/租约与事务性交付
 ├── mcp/, skills/, hooks/                   # 显式扩展能力
-├── evals/, smoke/                         # 评测与真实Provider验证
+├── smoke/                                 # 真实Provider验证
 ├── observability/, secrets/, domain/      # 横切能力和共享合同
 └── file_lock.py, licensing.py             # 基础设施
+
+packages/                                  # 不随产品wheel发布
+├── evalkit/src/evalkit/                   # 系统无关的评测证据合同与汇总
+└── harnessix-evals/src/harnessix_evals/   # 工程任务包回归与成本核算
 ```
 
 测试目录基本按生产包镜像组织。遇到复杂实现时，先找同名测试文件中的最小成功路径，再找`crash/recovery/boundaries`测试理解失败语义。
@@ -288,7 +292,7 @@ flowchart LR
 3. [models/openai_chat.py](../../src/harnessix/models/openai_chat.py)与[models/anthropic.py](../../src/harnessix/models/anthropic.py)：外部协议适配器；
 4. `_chat_mapping.py/_chat_stream.py`和`_anthropic_mapping.py/_anthropic_stream.py`：传输对象到规范化事件的映射；
 5. [models/_history.py](../../src/harnessix/models/_history.py)：Provider中立历史如何变成具体请求；
-6. [models/billing.py](../../src/harnessix/models/billing.py)、[pricing.py](../../src/harnessix/models/pricing.py)和[costs.py](../../src/harnessix/models/costs.py)：用量、价格事实和成本计算。
+6. 评测包里的[billing.py](../../packages/harnessix-evals/src/harnessix_evals/billing.py)、[pricing.py](../../packages/harnessix-evals/src/harnessix_evals/pricing.py)和[costs.py](../../packages/harnessix-evals/src/harnessix_evals/costs.py)：计费上下文、价格事实和成本计算；它们不在产品包内，产品运行时不调用。
 
 从[OpenAI合同测试](../../tests/models/test_openai_contract.py)和[Anthropic合同测试](../../tests/models/test_anthropic_contract.py)比较两个Provider，再看[尝试崩溃恢复](../../tests/models/test_attempt_crash_recovery.py)理解“请求是否已发出”与“结果是否已持久”的边界。
 
@@ -473,10 +477,10 @@ flowchart LR
 
 ### 10.5 Eval与Smoke
 
-- Eval契约从[evals/contracts.py](../../src/harnessix/evals/contracts.py)开始；
-- 单次Trial的执行读[task_pack_trial.py](../../src/harnessix/evals/task_pack_trial.py)，评分读[grader.py](../../src/harnessix/evals/grader.py)；
-- 同一Case多次Trial的汇总读[campaign_contracts.py](../../src/harnessix/evals/campaign_contracts.py)和[campaign.py](../../src/harnessix/evals/campaign.py)，整套Suite读[suite_execution.py](../../src/harnessix/evals/suite_execution.py)；
-- 报告读[report.py](../../src/harnessix/evals/report.py)；
+- 评测代码在产品包之外的[packages/harnessix-evals](../../packages/harnessix-evals/src/harnessix_evals/)，导入名`harnessix_evals`；Eval契约从[contracts.py](../../packages/harnessix-evals/src/harnessix_evals/contracts.py)开始；
+- 单次Trial的执行读[task_pack_trial.py](../../packages/harnessix-evals/src/harnessix_evals/task_pack_trial.py)，评分读[grader.py](../../packages/harnessix-evals/src/harnessix_evals/grader.py)；
+- 同一Case多次Trial的汇总读[campaign_contracts.py](../../packages/harnessix-evals/src/harnessix_evals/campaign_contracts.py)和[campaign.py](../../packages/harnessix-evals/src/harnessix_evals/campaign.py)，整套Suite读[suite_execution.py](../../packages/harnessix-evals/src/harnessix_evals/suite_execution.py)；
+- 报告读[report.py](../../packages/harnessix-evals/src/harnessix_evals/report.py)；
 - 真实Provider最小验证读[smoke/contracts.py](../../src/harnessix/smoke/contracts.py)和[smoke/runner.py](../../src/harnessix/smoke/runner.py)。
 
 对应测试入口为[tests/evals](../../tests/evals/)和[tests/smoke](../../tests/smoke/)。Smoke默认不应联网，必须显式启用并受预算约束。
@@ -502,7 +506,7 @@ flowchart LR
 
 这些模块不应承载Agent Loop或副作用业务逻辑。
 
-## 12. 26个生产包快速索引
+## 12. 25个生产包快速索引
 
 | 包 | 第一阅读文件 | 核心问题 | 测试入口 |
 |---|---|---|---|
@@ -512,7 +516,6 @@ flowchart LR
 | [context](../../src/harnessix/context/) | `contracts.py`、`engine.py` | Context如何预算和压缩 | [context](../../tests/context/) |
 | [delivery](../../src/harnessix/delivery/) | `contracts.py`、`planner.py` | 文件/Git交付如何形成事务 | [delivery](../../tests/delivery/) |
 | [domain](../../src/harnessix/domain/) | `models.py`、`errors.py` | 跨模块共享枚举和历史状态只读边界是什么 | [治理](../../tests/governance/test_product_runtime_convergence.py) |
-| [evals](../../src/harnessix/evals/) | `contracts.py`、`runner.py` | 真实任务结果如何分级 | [evals](../../tests/evals/) |
 | [execution](../../src/harnessix/execution/) | `contracts.py`、`planner.py` | 执行意图如何先持久化 | [execution](../../tests/execution/) |
 | `hooks` | `contracts.py`、`store.py`、`runtime.py`；[模块设计](../modules/hooks.md) | Definition/Grant、Matcher、状态、双账本和恢复如何约束Hook执行 | `hooks` |
 | [mcp](../../src/harnessix/mcp/) | [`contracts.py`](../../src/harnessix/mcp/contracts.py)、[`store.py`](../../src/harnessix/mcp/store.py)、[`runtime.py`](../../src/harnessix/mcp/runtime.py)、[`actions.py`](../../src/harnessix/mcp/actions.py)；[模块设计](../modules/mcp.md) | Target、目录、Schema、连接状态与Trusted Action如何共同约束MCP调用 | [mcp](../../tests/mcp/) |
@@ -533,7 +536,10 @@ flowchart LR
 | [trusted_actions](../../src/harnessix/trusted_actions/) | `contracts.py`、`router.py` | 扩展如何被统一计划和审批 | [trusted_actions](../../tests/trusted_actions/) |
 | [workspace](../../src/harnessix/workspace/) | `contracts.py`、`paths.py` | 路径、Snapshot与Lease如何建模 | [workspace](../../tests/workspace/) |
 
-包的所有权、依赖方向和禁止旁路规则见[总体架构第16节](../architecture.md#16-源码包边界26个)，文档覆盖状态见[追踪矩阵](../governance/documentation-traceability.md)。
+产品包之外的评测包[harnessix_evals](../../packages/harnessix-evals/src/harnessix_evals/)从`contracts.py`、`task_pack_trial.py`读起，回答“固定任务的结果如何判定和汇总”，
+测试入口是[evals](../../tests/evals/)，设计见[Evals模块设计](../modules/evals.md)。
+
+包的所有权、依赖方向和禁止旁路规则见[总体架构第16节](../architecture.md#16-源码包边界25个)，文档覆盖状态见[追踪矩阵](../governance/documentation-traceability.md)。
 
 ## 13. 根级模块快速索引
 

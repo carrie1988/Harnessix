@@ -8,6 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from harnessix_evals.costs import CostReportV3, build_cost_report
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
@@ -19,7 +20,6 @@ from harnessix.models.contracts import (
     ResponseStarted,
     ToolCallCompleted,
 )
-from harnessix.models.costs import CostReportV3, build_cost_report
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (

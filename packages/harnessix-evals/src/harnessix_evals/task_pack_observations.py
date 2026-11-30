@@ -6,8 +6,6 @@ from typing import Literal
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
-from harnessix.evals.contracts import EvalTestObservation
-from harnessix.evals.task_pack_contracts import CodingEvalTaskPackCase
 from harnessix.product_config.process_action import decode_run_profile
 from harnessix.thread.models import (
     ItemStatus,
@@ -17,6 +15,8 @@ from harnessix.thread.models import (
     Turn,
 )
 from harnessix.tools.workspace import digest
+from harnessix_evals.contracts import EvalTestObservation
+from harnessix_evals.task_pack_contracts import CodingEvalTaskPackCase
 
 
 def _input_rejected(

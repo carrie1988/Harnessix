@@ -12,15 +12,15 @@ from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan, CodingEvalCampaignReport
-from harnessix.evals.campaign_execution_contracts import CodingEvalCampaignExecutionState
-from harnessix.evals.contracts import CodingEvalReport
-from harnessix.evals.suite_contracts import (
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan, CodingEvalCampaignReport
+from harnessix_evals.campaign_execution_contracts import CodingEvalCampaignExecutionState
+from harnessix_evals.contracts import CodingEvalReport
+from harnessix_evals.suite_contracts import (
     CodingEvalSuiteCaseReport,
     CodingEvalSuitePlan,
     CodingEvalSuiteReport,
 )
-from harnessix.evals.suite_execution_contracts import CodingEvalSuiteExecutionState
+from harnessix_evals.suite_execution_contracts import CodingEvalSuiteExecutionState
 
 MAX_EVAL_REPORT_BYTES = 1024 * 1024
 MAX_EVAL_CAMPAIGN_PLAN_BYTES = 256 * 1024

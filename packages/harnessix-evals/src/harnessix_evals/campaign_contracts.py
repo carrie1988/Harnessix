@@ -10,9 +10,10 @@ from pydantic import AwareDatetime, ConfigDict, Field, model_validator
 from harnessix.domain.errors import FailureCategory
 from harnessix.domain.models import ContractModel
 from harnessix.domain.usage import ModelIdentifier
-from harnessix.evals.contracts import CodingEvalEnvironment, EvalFailureCategory, EvalOutcome
 from harnessix.models.contracts import ResponseFailed
-from harnessix.models.pricing import (
+from harnessix.thread.models import TurnStatusV18
+from harnessix_evals.contracts import CodingEvalEnvironment, EvalFailureCategory, EvalOutcome
+from harnessix_evals.pricing import (
     Amount,
     BillingContext,
     Currency,
@@ -22,7 +23,6 @@ from harnessix.models.pricing import (
     content_digest,
     format_amount,
 )
-from harnessix.thread.models import TurnStatusV18
 
 CampaignClassification = Literal[
     "passed",

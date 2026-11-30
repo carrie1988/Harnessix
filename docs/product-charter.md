@@ -138,3 +138,7 @@ Harnessix Code 1.0 必须满足：
 > 独立设计并实现生产级 Coding Agent Runtime，包含持久 Agent Loop、Provider 抽象、上下文压缩、代码工具、进程与沙箱、权限审批、MCP/Skills、双向事件协议和自动化评测；通过内置Trusted Action Runtime进一步解决高风险副作用的幂等、恢复与对账问题。
 
 这一定义同时体现 Coding Agent 的完整性和 Harnessix 独有的执行治理能力。
+
+## 附：许可证提示的源码说明（2026-11-29）
+
+[`licensing.py`](../src/harnessix/licensing.py)补全了文档字符串，`harnessix license`的输出与本文第5节的许可边界不变。

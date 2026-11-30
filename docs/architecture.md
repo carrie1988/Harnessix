@@ -204,7 +204,7 @@ flowchart TB
         Extensions[mcp / skills / hooks]
     end
     subgraph Quality[质量与诊断层]
-        Evals[evals / smoke]
+        Evals[smoke / 包外的harnessix_evals]
         Obs[observability]
     end
     Experience --> ProtocolLayer --> Kernel --> Capability
@@ -220,6 +220,10 @@ flowchart TB
 | Agent内核 | Loop、状态机、调度、取消、审批和历史 | 不持有OS/Container实现细节 |
 | 可信执行 | Plan、Policy、Approval、审计、效果Owner | 不接受模型伪造的身份、路径或权限 |
 | 质量与诊断 | 确定性测试、真实Eval、Trace/Metric | 不替代权威业务事实 |
+
+质量层里的评测代码不在产品包内：工程任务包回归是[`packages/harnessix-evals`](../packages/harnessix-evals/)下的独立包
+`harnessix_evals`，外部基准评测由[`packages/evalkit`](../packages/evalkit/)与`integrations`驱动。两者都依赖产品包，
+产品包不导入它们，产品wheel只打包`src/harnessix`。
 
 ## 5. 产品启动与配置流程
 
@@ -453,7 +457,7 @@ flowchart LR
 - 旧PostgreSQL Journal不是1.0依赖，只有外部归档流程；
 - stdio Writer故障会唤醒仍在等待stdin的主协程；同步I/O守护线程允许有界退出，但不声明底层系统调用已被强制中断。
 
-## 16. 源码包边界（26个）
+## 16. 源码包边界（25个）
 
 | 包 | 单一职责 | 主要下游 |
 |---|---|---|
@@ -463,11 +467,10 @@ flowchart LR
 | `context` | Source、预算、视图和Compaction | agent/models |
 | `delivery` | Workspace事务和Git交付 | workspace/execution |
 | `domain` | 最小共享值类型与错误信号 | 无基础设施下游 |
-| `evals` | Coding Eval任务、评分、Campaign | product_config/agent/processes |
 | `execution` | 不可变Plan和批准检查点 | workspace/sandbox/secrets |
 | `hooks` | 生命周期匹配与受限Action | trusted_actions |
 | `mcp` | 受管连接、目录和Tool Action | trusted_actions |
-| `models` | Provider合同、适配器、价格与用量 | 外部SDK |
+| `models` | Provider合同、适配器与用量 | 外部SDK |
 | `observability` | Trace/Metric/日志抽象与OTel | 可选OTel SDK |
 | `patches` | Patch提案、Review、桥接和Diff | agent/artifacts/delivery |
 | `processes` | 固定Host Runtime与跨平台Supervisor/Owner | execution/workspace/secrets |
@@ -486,6 +489,9 @@ flowchart LR
 
 根级`cli.py`、`agent_cli.py`和`__main__.py`只负责命令分发；`file_lock.py`提供受限文件锁；`licensing.py`输出许可信息；
 根包不导出旧Action合同。
+
+产品包之外另有两个不随wheel发布的包：`packages/evalkit`（系统无关的评测证据合同与汇总，不导入`harnessix`）和
+`packages/harnessix-evals`（Coding Eval任务、评分、Campaign、Suite与成本核算，见[Evals模块设计](modules/evals.md)）。
 
 ## 17. 关键接口与数据结构
 
@@ -547,9 +553,9 @@ recover_route(route):
 7. [工程Eval v1数据定义](../benchmarks/taskpacks/harnessix-engineering-v1/definition.json)、
    [当前v2数据定义](../benchmarks/taskpacks/harnessix-engineering-v2/definition.json)、
    [确定性生成器](../scripts/generate_engineering_task_pack.py)和
-   [Task Pack物化器](../src/harnessix/evals/task_pack_materializer.py)、
-   [Trial产品链](../src/harnessix/evals/task_pack_trial.py)和
-   [Case Adapter](../src/harnessix/evals/task_pack_execution.py)。
+   [Task Pack物化器](../packages/harnessix-evals/src/harnessix_evals/task_pack_materializer.py)、
+   [Trial产品链](../packages/harnessix-evals/src/harnessix_evals/task_pack_trial.py)和
+   [Case Adapter](../packages/harnessix-evals/src/harnessix_evals/task_pack_execution.py)。
 
 更细文件级路径见[源码阅读地图](guides/source-reading-map.md)，测试分层见[测试与Eval规范](testing-and-evals.md)。
 

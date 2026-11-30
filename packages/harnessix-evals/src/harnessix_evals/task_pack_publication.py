@@ -15,7 +15,6 @@ from uuid import UUID
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.evals.execution_fs import path_present
 from harnessix.product_config.contracts import SecretReference
 from harnessix.product_config.session_key.binding import (
     KEY_LOAD_TIMEOUT_SECONDS,
@@ -30,6 +29,7 @@ from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.sqlite_history import AuthenticatedThreadHistory
 from harnessix.session.store_publication import SessionPublicationBinding
 from harnessix.thread.models import Thread
+from harnessix_evals.execution_fs import path_present
 
 PROVIDER_SECRET = SecretReference(name="eval.provider", version="1")
 SESSION_FILE = "session.sqlite"

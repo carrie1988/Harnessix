@@ -15,12 +15,12 @@ from evalkit.files import read_model
 from evalkit.grading import build_report
 from evalkit.harbor import HarborRewardGrader, import_harbor_job
 from evalkit.langfuse import build_export
+from harnessix_evals.campaign_contracts import summarize_campaign_trials
+from harnessix_evals.pricing import content_digest
+from harnessix_evals.report import write_eval_suite_report
+from harnessix_evals.suite import build_coding_eval_suite_report
+from harnessix_evals.suite_contracts import CodingEvalSuiteReport, summarize_suite_cases
 
-from harnessix.evals.campaign_contracts import summarize_campaign_trials
-from harnessix.evals.report import write_eval_suite_report
-from harnessix.evals.suite import build_coding_eval_suite_report
-from harnessix.evals.suite_contracts import CodingEvalSuiteReport, summarize_suite_cases
-from harnessix.models.pricing import content_digest
 from integrations.harnessix_eval.__main__ import main as harnessix_eval_main
 from integrations.harnessix_eval.harbor_parser import HarnessixResultParser
 from integrations.harnessix_eval.suite import suite_run_report

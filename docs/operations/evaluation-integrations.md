@@ -32,16 +32,20 @@ supersedes: []
 
 评测平台核心是独立包[evalkit](../../packages/evalkit/)（[ADR 0120](../adr/0120-system-neutral-evaluation-platform.md)），
 不进入产品wheel、uv.lock和SBOM。Harnessix一侧的适配位于[integrations/harnessix_eval](../../integrations/harnessix_eval/)。
+Suite回填读取的Suite报告合同在评测包[harnessix_evals](../../packages/harnessix-evals/)里，它同样不进入产品wheel
+（[ADR 0196](../adr/0196-evaluation-code-keeps-only-the-engineering-task-pack-chain.md)）。
 所有evalkit证据都绑定执行前冻结的运行计划；由已有报告推出的计划标记为backfilled，不能作为预注册证据引用。
 本地报告及账本保留权威性。逐调用实时Trace、全量费用账单和生产无人值守权限策略仍单独验收。
 迁出产品包前的五场景容器与Langfuse读回证据见
 [第二阶段验收报告](../validation/langfuse-harbor-2026-11-05-v2/README.md)（historical）。
 
-以下命令在仓库根目录执行，先让evalkit与适配器可导入：
+以下命令在仓库根目录执行，先让evalkit、评测包与适配器可导入：
 
 ```bash
-export PYTHONPATH="$PWD:$PWD/packages/evalkit/src"
+export PYTHONPATH="$PWD:$PWD/packages/evalkit/src:$PWD/packages/harnessix-evals/src"
 ```
+
+只有`from-suite`需要评测包；Harbor导入、判分、导出与`export-steps`只需要仓库根目录与`packages/evalkit/src`。
 
 ## 1. 离线准备Langfuse投影
 

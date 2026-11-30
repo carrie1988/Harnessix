@@ -9,18 +9,23 @@ from uuid import UUID
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
-from harnessix.evals.campaign import CompletedCodingEvalTrial, build_coding_eval_campaign_report
-from harnessix.evals.campaign_contracts import CodingEvalCampaignPlan
-from harnessix.evals.campaign_execution_contracts import (
+from harnessix.observability import Observability
+from harnessix.secrets.publication import SecretPublicationScope
+from harnessix.tools.workspace import digest
+from harnessix_evals.campaign import CompletedCodingEvalTrial, build_coding_eval_campaign_report
+from harnessix_evals.campaign_contracts import CodingEvalCampaignPlan
+from harnessix_evals.campaign_execution_contracts import (
     CampaignStopReason,
     CodingEvalCampaignExecutionState,
 )
-from harnessix.evals.execution_fs import (
+from harnessix_evals.costs import bind_price, build_cost_report
+from harnessix_evals.execution_fs import (
     ensure_private_directory,
     exclusive_execution_lock,
     path_present,
 )
-from harnessix.evals.report import (
+from harnessix_evals.pricing import amount_units, format_amount
+from harnessix_evals.report import (
     eval_campaign_report_sha256,
     read_eval_campaign_execution_state,
     read_eval_campaign_plan,
@@ -29,23 +34,18 @@ from harnessix.evals.report import (
     write_eval_campaign_plan,
     write_eval_campaign_report,
 )
-from harnessix.evals.suite import CompletedCodingEvalSuiteCase, build_coding_eval_suite_case_report
-from harnessix.evals.suite_contracts import CodingEvalSuiteCasePlan
-from harnessix.evals.suite_execution_contracts import CodingEvalSuiteCaseRunResult
-from harnessix.evals.task_pack import LoadedCodingEvalTaskPack
-from harnessix.evals.task_pack_contracts import CodingEvalTaskPackCase
-from harnessix.evals.task_pack_publication import TaskPackHistoryReadControl
-from harnessix.evals.task_pack_trial import (
+from harnessix_evals.suite import CompletedCodingEvalSuiteCase, build_coding_eval_suite_case_report
+from harnessix_evals.suite_contracts import CodingEvalSuiteCasePlan
+from harnessix_evals.suite_execution_contracts import CodingEvalSuiteCaseRunResult
+from harnessix_evals.task_pack import LoadedCodingEvalTaskPack
+from harnessix_evals.task_pack_contracts import CodingEvalTaskPackCase
+from harnessix_evals.task_pack_publication import TaskPackHistoryReadControl
+from harnessix_evals.task_pack_trial import (
     Fault,
     TaskPackProviderFactory,
     _load_completed_run,
     run_task_pack_coding_eval,
 )
-from harnessix.models.costs import bind_price, build_cost_report
-from harnessix.models.pricing import amount_units, format_amount
-from harnessix.observability import Observability
-from harnessix.secrets.publication import SecretPublicationScope
-from harnessix.tools.workspace import digest
 
 _PLAN_FILE = "campaign-plan.json"
 _STATE_FILE = "campaign-state.json"

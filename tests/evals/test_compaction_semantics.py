@@ -3,17 +3,17 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from harnessix_evals.compaction import grade_compaction_semantics
+from harnessix_evals.compaction_contracts import (
+    CompactionSemanticEvalCase,
+    CompactionSemanticExpectation,
+)
 from pydantic import ValidationError
 
 from harnessix.context.compaction import validate_compaction
 from harnessix.context.compaction_contracts import CompactionSummary
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.evals.compaction import grade_compaction_semantics
-from harnessix.evals.compaction_contracts import (
-    CompactionSemanticEvalCase,
-    CompactionSemanticExpectation,
-)
 from tests.context.test_compaction import plan, text, thread_with, tool_group
 
 RAW_MARKER = "RAW_TRACE_BLOCK_7f91"

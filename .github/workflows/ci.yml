@@ -57,7 +57,7 @@ jobs:
       - run: uv sync --locked --all-extras --dev
       - run: uv run ruff format --check .
       - run: uv run ruff check .
-      - run: uv run mypy src packages/evalkit/src
+      - run: uv run mypy src packages/evalkit/src packages/harnessix-evals/src
 
   governance:
     # 可读性、文档、规格与Secret门禁；失败不影响功能测试结果。

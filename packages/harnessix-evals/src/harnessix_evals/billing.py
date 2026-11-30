@@ -1,9 +1,9 @@
-"""模型Provider适配：解析Provider计费上下文并形成领域观测。"""
+"""解析Provider计费上下文并形成领域观测。"""
 
 from __future__ import annotations
 
 from harnessix.domain.usage import ModelAttempt
-from harnessix.models.pricing import BillingContext
+from harnessix_evals.pricing import BillingContext
 
 
 def resolve_billing_context(attempt: ModelAttempt, verified: BillingContext) -> BillingContext:

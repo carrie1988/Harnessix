@@ -17,9 +17,7 @@ from evalkit.errors import EvalkitError
 from evalkit.files import write_model
 
 from harnessix.domain.errors import KernelError
-from harnessix.evals.report import read_eval_suite_report
 from integrations.harnessix_eval.steps import export_protocol_steps
-from integrations.harnessix_eval.suite import suite_run_report
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -37,6 +35,11 @@ def main(argv: list[str] | None = None) -> None:
     if args.command == "export-steps":
         _export_steps(args)
         return
+    # 只有Suite回填读取harnessix_evals；export-steps在只装了产品与evalkit的环境里也要能运行。
+    from harnessix_evals.report import read_eval_suite_report
+
+    from integrations.harnessix_eval.suite import suite_run_report
+
     try:
         if args.output.resolve() == args.suite_report.resolve():
             raise EvalkitError("output_conflicts_with_source", "输出不能覆盖源报告")

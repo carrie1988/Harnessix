@@ -5,16 +5,16 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
-from pydantic import ValidationError
-
-from harnessix.domain.usage import UsageObservation
-from harnessix.models.costs import (
+from harnessix_evals.costs import (
     COST_REPORT_ADAPTER,
     CostReport,
     CostReportV2,
     bind_price,
     build_cost_report,
 )
+from pydantic import ValidationError
+
+from harnessix.domain.usage import UsageObservation
 from harnessix.thread.models import TurnStatus
 from tests.context.test_compaction_ledger import finish, observation, planned, reject, start
 from tests.models.pricing_helpers import attempt, context, price, turn

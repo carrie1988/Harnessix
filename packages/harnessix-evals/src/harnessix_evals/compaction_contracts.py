@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import Field, field_validator, model_validator
 
-from harnessix.evals.contracts import EvalContract
+from harnessix_evals.contracts import EvalContract
 
 CompactionSemanticCategory = Literal[
     "objective",
