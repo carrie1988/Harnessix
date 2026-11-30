@@ -21,6 +21,7 @@ from harnessix.workspace.paths import (
 
 # 一条拒绝说明里最多列出的文件项数。
 MAX_LISTED_DENIALS = 4
+# 路径无法规范化（绝对路径、含`..`或反斜杠等）时给模型的固定英文说明。
 _NOT_A_WORKSPACE_PATH = (
     "its path is not a workspace path; use a path relative to the workspace root such as "
     'src/app.py (not absolute, without ".." and without backslashes)'
@@ -28,7 +29,15 @@ _NOT_A_WORKSPACE_PATH = (
 
 
 def protected_path_reason(path: str, platform: PlatformKind) -> str | None:
-    """规范路径为什么不能由补丁写入；与`planner._protected`判定一致，可以写时为None。"""
+    """规范路径为什么不能由补丁写入；与`planner._protected`判定一致，可以写时为None。
+
+    Args:
+        path: 规范路径。
+        platform: 路径语义所属的平台；只有`windows`才检查8.3短名称。
+
+    Returns:
+        英文原因（只含固定规则里的名称，不含模型提交的路径），或可以写时的`None`。
+    """
     for component in path.split("/"):
         folded = component.casefold()
         if folded in PROTECTED_COMPONENTS or folded in _DENIED_NAMES:
@@ -41,7 +50,15 @@ def protected_path_reason(path: str, platform: PlatformKind) -> str | None:
 
 
 def denied_patch_entries(files: object, platform: PlatformKind) -> tuple[str, ...]:
-    """每个路径不能写的文件项一句说明（至多MAX_LISTED_DENIALS句），按files下标排列。"""
+    """每个路径不能写的文件项一句说明（至多MAX_LISTED_DENIALS句），按files下标排列。
+
+    Args:
+        files: 模型调用参数里的`files`值（未经校验的JSON）；不是列表时视为无法定位。
+        platform: 路径语义所属的平台。
+
+    Returns:
+        形如`files[i]: <原因>`的说明，至多4句；没有可定位的拒绝时为空元组。
+    """
     if type(files) is not list:
         return ()
     denials: list[str] = []
@@ -61,7 +78,17 @@ def denied_patch_entries(files: object, platform: PlatformKind) -> tuple[str, ..
 def _entry_reason(
     path: str, platform: PlatformKind, index: int, first_use: dict[str, int]
 ) -> str | None:
-    """一个文件项的路径不能写的原因；可以写时为None，并登记它的比较键供后面的项判重。"""
+    """一个文件项的路径不能写的原因；可以写时为None，并登记它的比较键供后面的项判重。
+
+    Args:
+        path: 模型给出的原始路径。
+        platform: 路径语义所属的平台。
+        index: 该项在`files`里的下标。
+        first_use: 比较键到首次出现下标的登记表；可以写的项登记进去。
+
+    Returns:
+        英文原因（不能规范化、是根、与前面某项重复、命中保护名称），或可以写时的`None`。
+    """
     try:
         normalized = normalize_workspace_path(path, platform)
     except KernelError:
