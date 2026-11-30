@@ -20,6 +20,7 @@ from harnessix.artifacts.action_review_store import validate_action_review_refer
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.errors import KernelError
 
+# Artifact行`purpose`列的全部合法取值。
 _PURPOSES = frozenset(
     {
         "tool_result",
@@ -33,7 +34,19 @@ _PURPOSES = frozenset(
 
 
 def validate_artifact_reference(row: aiosqlite.Row, thread: Thread) -> ArtifactRef:
-    """解析manifest并按用途证明其由同一Session项目引用。"""
+    """解析manifest并按用途证明其由同一Session项目引用。
+
+    Args:
+        row: Artifact行（`ARTIFACT_READ_SELECT`的列）。
+        thread: 该行所属Thread在同一事务内读到的投影。
+
+    Returns:
+        行内的Manifest。
+
+    Raises:
+        KernelError: `artifact_unreferenced`——Action的Review或输出已经入库，但Session里还没有
+            引用它的审批或结果；`artifact_corrupt`——其余任何不一致。
+    """
 
     try:
         ref = ArtifactRef.model_validate_json(row["manifest_json"])
@@ -68,6 +81,8 @@ def _process_reference(
     turn: Turn,
     ref: ArtifactRef,
 ) -> ArtifactRef:
+    """Process输出：同一调用恰有一个已完成的Process结果和一个已完成的审批请求，结果引用该Manifest，
+    且结果里的动作身份与指纹等于审批计划的。"""
     results = [
         item.content
         for item in turn.items
@@ -100,6 +115,8 @@ def _process_reference(
 
 
 def _batch_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> ArtifactRef:
+    """差异Artifact：`batch_plan`由补丁批次的审批请求引用，`batch_effect`由已完成的补丁结果引用；
+    行的Workspace作用域必须等于审批计划里的。"""
     contents = [
         item.content
         for item in turn.items
@@ -127,6 +144,7 @@ def _batch_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> Artifa
 
 
 def _tool_result_reference(row: aiosqlite.Row, turn: Turn, ref: ArtifactRef) -> ArtifactRef:
+    """只读工具结果：同一调用恰有一个已完成且成功的结果，其输出的`artifact`字段等于该Manifest。"""
     results = [
         item.content
         for item in turn.items

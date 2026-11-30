@@ -26,11 +26,24 @@ from harnessix.session.store_publication import (
 
 
 class ArtifactPublicationGuard:
+    """一个Artifact存储实例的发布保护：写入前检查正文可以公开，读取前要求行带有匹配的证明。
+
+    证明分两级。带`binding`（认证Session）时，每行有HMAC Seal，绑定行身份、Manifest与正文摘要，
+    重开进程后仍可验证。只有`protection`时，行内只记本实例的发布Epoch与保护策略，证明只在本实例
+    存续期间成立，换一个实例后旧行不可读。两者都没有时不做任何检查。
+
+    Attributes:
+        protection: 公开输出保护；`None`表示未启用。
+        binding: Session的来源认证Binding。
+        epoch: 本实例的发布Epoch（UUID字符串）；未启用保护时为`None`。
+    """
+
     def __init__(
         self,
         protection: PublicOutputProtection | None,
         binding: SessionPublicationBinding | None = None,
     ) -> None:
+        """给出`binding`时必须同时给出`protection`，否则按`publication_scope_unavailable`失败。"""
         if binding is not None and protection is None:
             raise KernelError("publication_scope_unavailable", "Artifact认证发布缺少保护作用域")
         self.protection = protection
@@ -39,9 +52,18 @@ class ArtifactPublicationGuard:
 
     @property
     def policy(self) -> str | None:
+        """写入行内的保护策略版本；未启用保护时为`None`。"""
         return PUBLIC_PROTECTION_POLICY if self.protection is not None else None
 
     async def check_body(self, body: bytes, *, purpose: str = "tool_result") -> None:
+        """确认正文可以公开；未通过时抛出保护层的`KernelError`，未启用保护时不检查。
+
+        扫描方式随用途而定：Process与Action输出先按正式合同解码出各输出流的原字节再扫描，审批
+        Review另外重建原文扫描，其余按JSONL扫描。带`binding`时扫描前后各确认一次Session的保护
+        Scope没有被更换。
+
+        写入前与每次读取都调用：保护材料变化后，当初可以公开的旧正文可能不再可读。
+        """
         if self.binding is not None:
             assert self.protection is not None
             self.binding.artifact.scope_digest(self.protection)
@@ -61,6 +83,11 @@ class ArtifactPublicationGuard:
             self.binding.artifact.scope_digest(self.protection)
 
     def require_proof(self, row: aiosqlite.Row) -> None:
+        """要求Artifact行带有与本实例匹配的证明，否则按`artifact_publication_unproven`失败。
+
+        带`binding`时验证行内Seal与当前行逐字段相符（已过期的行没有正文，直接通过）；否则在启用
+        保护时要求行的Epoch与策略等于本实例的。未启用保护时任何行都通过。
+        """
         if self.binding is not None:
             if row["state"] == "expired":
                 return

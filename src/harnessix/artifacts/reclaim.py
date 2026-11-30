@@ -14,6 +14,7 @@ _LOGGER = logging.getLogger(__name__)
 
 # 每批在一个写事务里完成；批次小，宿主同时提交的事件等待时间短。
 RECLAIM_BATCH = 50
+# 运行期间两轮回收之间的间隔。
 RECLAIM_INTERVAL_SECONDS = 3600.0
 # 打开Runtime时最多等这么久；积压更多时剩余部分立即转入后台。
 STARTUP_BUDGET_SECONDS = 2.0
@@ -21,7 +22,11 @@ STARTUP_BUDGET_SECONDS = 2.0
 
 @runtime_checkable
 class ArtifactCollector(Protocol):
-    async def collect(self, *, limit: int = 100, after: UUID | None = None) -> CollectionReport: ...
+    """能分批回收过期正文的Artifact存储；`ArtifactReclaimer`只依赖这一个方法。"""
+
+    async def collect(self, *, limit: int = 100, after: UUID | None = None) -> CollectionReport:
+        """回收`after`之后的一批过期正文并返回本批结果；`next_after`为`None`表示一轮已扫完。"""
+        ...
 
 
 class ArtifactReclaimer:
@@ -40,10 +45,12 @@ class ArtifactReclaimer:
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
+        """先在启动预算内同步回收，再启动后台定期任务；预算内没扫完时后台立即从头接着扫。"""
         finished = await self._sweep(deadline=monotonic() + self._startup_budget)
         self._task = asyncio.create_task(self._periodic(0.0 if not finished else self._interval))
 
     async def stop(self) -> None:
+        """取消后台任务并等它结束；没有启动或已经停止时什么都不做。"""
         task, self._task = self._task, None
         if task is None:
             return
