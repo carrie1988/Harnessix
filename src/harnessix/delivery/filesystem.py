@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from harnessix.delivery.contracts import (
@@ -36,6 +37,9 @@ from harnessix.delivery.contracts import (
 from harnessix.delivery.file_modes import observed_permission_mode
 from harnessix.delivery.preserved_mode_contracts import WorkspaceFileVersionV2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+
+if TYPE_CHECKING:
+    from harnessix.delivery.planner import DesiredWorkspaceFile, PreparedWorkspaceTransaction
 from harnessix.domain.errors import KernelError
 
 # 事务只服务内置补丁与回滚：成员观察与发布都按写目标策略，密钥与证书文件可写（ADR 0172）。
@@ -45,6 +49,14 @@ from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 from harnessix.workspace.snapshot_v2 import verify_workspace_snapshot_v2
+
+# 打开Workspace路径时允许的最大UTF-8字节数与最大路径段数。
+_PATH_MAX_BYTES = 4096
+_PATH_MAX_PARTS = 128
+# 写入成员临时文件时每次`os.write`最多写出的字节数（64 KiB）。
+_WRITE_CHUNK_BYTES = 65_536
+# 已经结束、不再推进的事务状态；核对遇到这些状态时原样返回记录。
+_SETTLED_STATES = frozenset({"published", "diverged", "unknown"})
 
 # 打开父目录与成员文件用的标志；两者都不跟随符号链接。
 _DIRECTORY_FLAGS = (
@@ -177,37 +189,17 @@ class WorkspaceTransactionRuntime:
                 `delivery_transaction_stale`记录已被别的持有者推进。
         """
         record = self._store.load(transaction_id)
-        if record.state in {"published", "diverged", "unknown"}:
+        if record.state in _SETTLED_STATES:
             return record
         facts = _observe_members(record, Path(root))
-        after = tuple(
-            index
-            for index, (fact, item) in enumerate(zip(facts, record.plan.mutations, strict=True))
-            if same_file_version(fact, item.after)
-        )
-        before = tuple(
-            index
-            for index, (fact, item) in enumerate(zip(facts, record.plan.mutations, strict=True))
-            if same_file_version(fact, item.before)
-        )
-        if len(after) == len(facts):
-            if record.state == "prepared":
-                return self._advance(record, "diverged", 0, error_code="delivery_unowned_effect")
-            return self._advance(record, "published", len(facts))
-        if len(before) + len(after) != len(facts):
-            return self._advance(
-                record, "diverged", record.cursor, error_code="delivery_source_changed"
-            )
-        prefix = tuple(range(len(after)))
-        if after != prefix or before != tuple(range(len(after), len(facts))):
-            return self._advance(
-                record, "diverged", record.cursor, error_code="delivery_order_diverged"
-            )
-        if record.state == "prepared":
+        mutations = record.plan.mutations
+        published = _matching_members(facts, [item.after for item in mutations])
+        unpublished = _matching_members(facts, [item.before for item in mutations])
+        progress = _reconciled_progress(record, published, unpublished, member_count=len(facts))
+        if progress is None:
             return record
-        if record.state == "interrupted" and record.cursor == len(after):
-            return record
-        return self._advance(record, "interrupted", len(after))
+        state, cursor, error_code = progress
+        return self._advance(record, state, cursor, error_code=error_code)
 
     def build_rollback(
         self,
@@ -275,6 +267,56 @@ class WorkspaceTransactionRuntime:
         self._leases.assert_current(lease)
 
 
+def _matching_members(
+    facts: tuple[WorkspaceFileVersion, ...], versions: list[WorkspaceFileVersion]
+) -> tuple[int, ...]:
+    """返回观察结果与给定版本相同的成员下标，按计划顺序排列。"""
+    return tuple(
+        index
+        for index, (fact, version) in enumerate(zip(facts, versions, strict=True))
+        if same_file_version(fact, version)
+    )
+
+
+# 核对得出的新进度：(新状态, 新游标, 原因码)。
+type _ReconciledProgress = tuple[TransactionState, int, str | None]
+
+
+def _reconciled_progress(
+    record: WorkspaceTransactionRecord,
+    published: tuple[int, ...],
+    unpublished: tuple[int, ...],
+    *,
+    member_count: int,
+) -> _ReconciledProgress | None:
+    """由成员的观察分类算出记录应推进到的进度；记录不需要改变时返回None。
+
+    `published`是观察到后像的成员下标，`unpublished`是观察到前像的成员下标。判定顺序：
+    1. 全部是后像：记录是`prepared`（本事务从未开始写）时为`diverged`
+       （`delivery_unowned_effect`），否则为`published`，游标等于成员数。
+    2. 有成员既不是前像也不是后像：`diverged`（`delivery_source_changed`），游标不变。
+    3. 观察到后像的成员不是计划顺序的前若干个，或其余成员不全是前像：`diverged`
+       （`delivery_order_diverged`），游标不变。
+    4. 记录是`prepared`，或记录已是`interrupted`且游标就在后像数处：不需要改变。
+    5. 其余：`interrupted`，游标等于后像的个数。
+    """
+    if len(published) == member_count:
+        if record.state == "prepared":
+            return "diverged", 0, "delivery_unowned_effect"
+        return "published", member_count, None
+    if len(unpublished) + len(published) != member_count:
+        return "diverged", record.cursor, "delivery_source_changed"
+    is_published_prefix = published == tuple(range(len(published)))
+    is_rest_unpublished = unpublished == tuple(range(len(published), member_count))
+    if not is_published_prefix or not is_rest_unpublished:
+        return "diverged", record.cursor, "delivery_order_diverged"
+    if record.state == "prepared":
+        return None
+    if record.state == "interrupted" and record.cursor == len(published):
+        return None
+    return "interrupted", len(published), None
+
+
 def _build_rollback(
     runtime: WorkspaceTransactionRuntime,
     transaction_id: UUID,
@@ -285,9 +327,16 @@ def _build_rollback(
     now: datetime | None,
     checkpoint: Callable[[], None],
 ) -> WorkspaceTransactionRecord:
-    """绑定原根后构造逆向目标，并在独立Planner捕获之后才保存新事务。"""
+    """绑定原根后构造逆向目标，并在独立Planner捕获之后才保存新事务。
 
-    from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+    步骤：
+    1. 原事务必须已是`published`，否则抛出`delivery_rollback_invalid`。
+    2. 捕获根身份，必须仍是原事务的Workspace，否则抛出`delivery_source_changed`。
+    3. 由原事务每个成员的前像构造回滚目标（`_rollback_targets`）。
+    4. 按原快照代际选用规划器，规划回滚事务（`_plan_rollback`）。
+    5. 规划捕获的根身份必须仍与第2步相同，否则抛出`delivery_source_changed`，不保存；
+       相同时保存为`prepared`记录并返回。
+    """
 
     checkpoint()
     original = runtime._store.load(transaction_id)
@@ -297,45 +346,93 @@ def _build_rollback(
     current_root = capture_workspace_snapshot(root, platform=original.plan.source.platform)
     if current_root.workspace_id != original.plan.source.workspace_id:
         raise KernelError("delivery_source_changed", "Rollback来源Workspace身份已变化")
+    desired = _rollback_targets(runtime, original, checkpoint)
+    checkpoint()
+    prepared = _plan_rollback(
+        runtime,
+        original,
+        root,
+        desired,
+        request_id=request_id,
+        transaction_id=rollback_id or uuid4(),
+        now=now or datetime.now(UTC),
+        checkpoint=checkpoint,
+    )
+    # Planner独立捕获完整来源；根在两次捕获之间被替换时不能保存新批准计划。
+    if prepared.plan.source.workspace_id != current_root.workspace_id:
+        raise KernelError("delivery_source_changed", "Rollback来源Workspace身份已变化")
+    return runtime._store.save(prepared)
+
+
+def _rollback_targets(
+    runtime: WorkspaceTransactionRuntime,
+    original: WorkspaceTransactionRecord,
+    checkpoint: Callable[[], None],
+) -> dict[str, DesiredWorkspaceFile]:
+    """由原事务每个成员的前像构造回滚的目标状态：原先不存在的文件删除，其余恢复原正文与权限。
+
+    原正文从Store的Blob读出；每处理一个成员前调用一次`checkpoint`。
+
+    Raises:
+        KernelError: `delivery_record_invalid`，某个现有文件的前像缺少摘要或权限；
+            读取Blob的错误见`SQLiteWorkspaceTransactionStore.blob`。
+    """
+    from harnessix.delivery.planner import DesiredWorkspaceFile
+
     desired: dict[str, DesiredWorkspaceFile] = {}
     for mutation in original.plan.mutations:
         checkpoint()
         if mutation.before.presence == "absent":
             desired[mutation.path] = DesiredWorkspaceFile(None)
-        else:
-            if mutation.before.sha256 is None or mutation.before.mode is None:
-                raise KernelError("delivery_record_invalid", "Rollback来源版本不完整")
-            desired[mutation.path] = DesiredWorkspaceFile(
-                runtime._store.blob(mutation.before.sha256), mutation.before.mode
-            )
-    checkpoint()
+            continue
+        if mutation.before.sha256 is None or mutation.before.mode is None:
+            raise KernelError("delivery_record_invalid", "Rollback来源版本不完整")
+        desired[mutation.path] = DesiredWorkspaceFile(
+            runtime._store.blob(mutation.before.sha256), mutation.before.mode
+        )
+    return desired
+
+
+def _plan_rollback(
+    runtime: WorkspaceTransactionRuntime,
+    original: WorkspaceTransactionRecord,
+    root: str | Path,
+    desired: dict[str, DesiredWorkspaceFile],
+    *,
+    request_id: str,
+    transaction_id: UUID,
+    now: datetime,
+    checkpoint: Callable[[], None],
+) -> PreparedWorkspaceTransaction:
+    """规划回滚事务，规划器与原事务的快照代际一致。
+
+    原快照带完整父目录历史（`WorkspaceSnapshotV2`）时用`prepare_workspace_transaction_v2`，
+    新Blob直接写进Store；否则用`prepare_workspace_transaction`。平台沿用原快照的平台。
+    """
+    from harnessix.delivery.planner import prepare_workspace_transaction
+
     if isinstance(original.plan.source, WorkspaceSnapshotV2):
         from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
 
-        prepared = prepare_workspace_transaction_v2(
+        return prepare_workspace_transaction_v2(
             root,
             desired,
             request_id=request_id,
-            transaction_id=rollback_id or uuid4(),
-            now=now or datetime.now(UTC),
+            transaction_id=transaction_id,
+            now=now,
             platform=original.plan.source.platform,
             checkpoint=checkpoint,
             write_blob=runtime._store.put_blob,
             read_blob=runtime._store.blob,
         )
-    else:
-        prepared = prepare_workspace_transaction(
-            root,
-            desired,
-            request_id=request_id,
-            transaction_id=rollback_id or uuid4(),
-            now=now or datetime.now(UTC),
-            platform=original.plan.source.platform,
-        )
-    # Planner独立捕获完整来源；根在两次捕获之间被替换时不能保存新批准计划。
-    if prepared.plan.source.workspace_id != current_root.workspace_id:
-        raise KernelError("delivery_source_changed", "Rollback来源Workspace身份已变化")
-    return runtime._store.save(prepared)
+    return prepare_workspace_transaction(
+        root,
+        desired,
+        request_id=request_id,
+        transaction_id=transaction_id,
+        now=now,
+        platform=original.plan.source.platform,
+    )
 
 
 class _MissingParent(FileNotFoundError):
@@ -422,7 +519,7 @@ def _observe(
         return observe_windows_file(root, path, source=source)
     try:
         with Workspace(
-            root, path_max_bytes=4096, path_max_parts=128, patch_targets=True
+            root, path_max_bytes=_PATH_MAX_BYTES, path_max_parts=_PATH_MAX_PARTS, patch_targets=True
         ) as workspace:
             with _parent(workspace, path) as (parent, name):
                 return _observe_at(parent, name)
@@ -514,7 +611,9 @@ def _apply(
             checkpoint=_fault,
         )
         return
-    with Workspace(root, path_max_bytes=4096, path_max_parts=128, patch_targets=True) as workspace:
+    with Workspace(
+        root, path_max_bytes=_PATH_MAX_BYTES, path_max_parts=_PATH_MAX_PARTS, patch_targets=True
+    ) as workspace:
         # 只有新建文件的成员补建父目录；修改与删除的目标必然已有父目录。
         creates_file = mutation.before.presence == "absent"
         with _parent(workspace, mutation.path, create_missing=creates_file) as (parent, name):
@@ -528,43 +627,70 @@ def _apply(
                 raise KernelError("delivery_record_invalid", "Workspace事务目标版本不完整")
             body = store.blob(mutation.after.sha256)
             temporary = f".harnessix-{transaction_id.hex}-{index}-{uuid4().hex}.tmp"
-            descriptor: int | None = None
-            try:
-                descriptor = os.open(
-                    temporary,
-                    os.O_WRONLY
-                    | os.O_CREAT
-                    | os.O_EXCL
-                    | getattr(os, "O_NOFOLLOW", 0)
-                    | getattr(os, "O_CLOEXEC", 0),
-                    0o600,
-                    dir_fd=parent,
-                )
-                offset = 0
-                while offset < len(body):
-                    written = os.write(descriptor, body[offset : offset + 65_536])
-                    if written <= 0:
-                        raise OSError
-                    offset += written
-                os.fchmod(descriptor, mutation.after.mode)
-                os.fsync(descriptor)
-                if not same_file_version(_observe_at(parent, name), mutation.before):
-                    raise KernelError("delivery_source_changed", "Workspace事务成员替换前已经漂移")
-                os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
-                os.fsync(parent)
-            except KernelError:
-                raise
-            except OSError:
-                raise KernelError(
-                    "delivery_storage_unavailable", "Workspace事务成员写入失败"
-                ) from None
-            finally:
-                if descriptor is not None:
-                    os.close(descriptor)
-                try:
-                    os.unlink(temporary, dir_fd=parent)
-                except OSError:
-                    pass
+            _replace_member_file(
+                parent,
+                name,
+                temporary,
+                body,
+                mode=mutation.after.mode,
+                expected_before=mutation.before,
+            )
+
+
+def _replace_member_file(
+    parent: int,
+    name: str,
+    temporary: str,
+    body: bytes,
+    *,
+    mode: int,
+    expected_before: WorkspaceFileVersion,
+) -> None:
+    """在父目录`parent`里先写临时文件，再用`rename`原子替换成员文件`name`。
+
+    步骤：以`O_EXCL`、不跟随符号链接、权限0600新建临时文件；分块写完正文；把权限设为`mode`；
+    刷盘；再观察一次成员文件，必须仍等于`expected_before`；`os.replace`原子替换；刷父目录项。无论成功与否，
+    最后都关闭描述符并尝试删除临时文件（替换成功后临时文件名已不存在，删除失败被忽略）。
+
+    Raises:
+        KernelError: `delivery_source_changed`，替换前成员文件已不是前像；
+            `delivery_storage_unavailable`，创建、写入、刷盘或替换时出现`OSError`。
+    """
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY
+            | os.O_CREAT
+            | os.O_EXCL
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0),
+            0o600,
+            dir_fd=parent,
+        )
+        offset = 0
+        while offset < len(body):
+            written = os.write(descriptor, body[offset : offset + _WRITE_CHUNK_BYTES])
+            if written <= 0:
+                raise OSError
+            offset += written
+        os.fchmod(descriptor, mode)
+        os.fsync(descriptor)
+        if not same_file_version(_observe_at(parent, name), expected_before):
+            raise KernelError("delivery_source_changed", "Workspace事务成员替换前已经漂移")
+        os.replace(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+        os.fsync(parent)
+    except KernelError:
+        raise
+    except OSError:
+        raise KernelError("delivery_storage_unavailable", "Workspace事务成员写入失败") from None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+        try:
+            os.unlink(temporary, dir_fd=parent)
+        except OSError:
+            pass
 
 
 def _publish_next(

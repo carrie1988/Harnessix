@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Literal, Protocol, cast
+from uuid import UUID
 
 from harnessix.domain.cancellation import CancelToken, TurnCancelled, parent_cancel_checkpointer
 from harnessix.domain.errors import KernelError
@@ -128,30 +129,17 @@ def build_gateway_state(
             Review；`trusted_action_gateway_mismatch`Tool描述与Router里该来源的绑定不一致。
     """
     copied = tuple(item.model_copy(deep=True) for item in definitions)
-    if len({item.name for item in copied}) != len(copied):
+    tool_names = {item.name for item in copied}
+    if len(tool_names) != len(copied):
         raise KernelError("trusted_action_gateway_invalid", "Gateway Tool名称重复")
     requested = dict(presentations or {})
-    if set(requested) - {item.name for item in copied}:
-        raise KernelError("trusted_action_gateway_invalid", "Gateway呈现包含未知Tool")
+    _require_known_tools(requested, tool_names, "Gateway呈现包含未知Tool")
     output_providers = dict(outputs or {})
-    if set(output_providers) - {item.name for item in copied}:
-        raise KernelError("trusted_action_gateway_invalid", "Gateway输出包含未知Tool")
+    _require_known_tools(output_providers, tool_names, "Gateway输出包含未知Tool")
     if any(requested.get(name, "tool") != "process" for name in output_providers):
         raise KernelError("trusted_action_gateway_invalid", "Gateway输出只适用于Process呈现")
-    if reviews is None:
-        review_providers: dict[str, TrustedActionReviewProvider] = {}
-    elif isinstance(reviews, Mapping):
-        review_providers = dict(reviews)
-    else:
-        if len(copied) != 1:
-            raise KernelError(
-                "trusted_action_gateway_invalid",
-                "多Tool Gateway必须显式按Tool绑定Review",
-            )
-        # 保留既有单Tool调用方兼容性，避免把Review静默扩散给其他Action。
-        review_providers = {item.name: reviews for item in copied}
-    if set(review_providers) - {item.name for item in copied}:
-        raise KernelError("trusted_action_gateway_invalid", "Gateway Review包含未知Tool")
+    review_providers = _build_review_providers(reviews, copied)
+    _require_known_tools(review_providers, tool_names, "Gateway Review包含未知Tool")
     catalog = {item.name: item for item in copied}
     bindings = _validate_bindings(router, catalog, source, source_id)
     return AgentActionGatewayState(
@@ -164,6 +152,43 @@ def build_gateway_state(
         outputs=output_providers,
         secret_scope=secret_scope,
     )
+
+
+def _require_known_tools(
+    configured: Mapping[str, object], tool_names: set[str], message: str
+) -> None:
+    """配置里出现网关目录之外的Tool名称时拒绝。
+
+    Raises:
+        KernelError: `trusted_action_gateway_invalid`，消息是调用方给的`message`。
+    """
+    if set(configured) - tool_names:
+        raise KernelError("trusted_action_gateway_invalid", message)
+
+
+def _build_review_providers(
+    reviews: TrustedActionReviewProvider | Mapping[str, TrustedActionReviewProvider] | None,
+    definitions: tuple[ToolDescriptor, ...],
+) -> dict[str, TrustedActionReviewProvider]:
+    """把Review配置展开为“Tool名称→Provider”的映射。
+
+    未配置（`None`）时返回空映射；给的是映射时复制一份；给的是单个Provider时，只有网关恰好
+    有1个Tool才把它配给这个Tool。
+
+    Raises:
+        KernelError: `trusted_action_gateway_invalid`，多个Tool共用一个未按名称绑定的Review。
+    """
+    if reviews is None:
+        return {}
+    if isinstance(reviews, Mapping):
+        return dict(reviews)
+    if len(definitions) != 1:
+        raise KernelError(
+            "trusted_action_gateway_invalid",
+            "多Tool Gateway必须显式按Tool绑定Review",
+        )
+    # 保留既有单Tool调用方兼容性，避免把Review静默扩散给其他Action。
+    return {item.name: reviews for item in definitions}
 
 
 def gateway_definitions(state: AgentActionGatewayState) -> tuple[ToolDescriptor, ...]:
@@ -233,30 +258,52 @@ async def prepare_action(
         raise
     _validate_route(route, thread, turn, call, binding)
     if route.state == "pending_approval":
-        review = TrustedActionReview()
-        provider = state.reviews.get(call.tool)
-        if provider is not None:
-            try:
-                review = await cancel.run(provider.review(route, thread, turn, call, cancel))
-            except TurnCancelled:
-                raise
-            except Exception as error:
-                result = workspace_patch_preparation_rejection(
-                    router, binding, call, error, route, provider
-                )
-                if result is not None:
-                    return result
-                rejection = sanitize_gateway_exception(error, stage="review")
-                result = preparation_rejection_result(router, binding, call, rejection, route)
-                if result is not None:
-                    return result
-                raise rejection from None
-        return build_approval(
-            thread, turn, call, route, review, presentation=state.presentations[call.tool]
-        )
+        return await _request_approval(state, route, thread, turn, call, binding, cancel)
     if route.state == "ready":
         return await _execute_ready(state, route, thread, turn, call, cancel, origin="execution")
     return await _project_status(state, route, thread, turn, call, cancel, origin="execution")
+
+
+async def _request_approval(
+    state: AgentActionGatewayState,
+    route: ActionRouteSnapshot,
+    thread: Thread,
+    turn: Turn,
+    call: ToolCallContent,
+    binding: TrustedToolBinding,
+    cancel: CancelToken,
+) -> TrustedActionApprovalRequestContent | ToolResultContent:
+    """为待审批的计划生成Review（若该Tool配置了Provider），返回审批请求。
+
+    Review阶段出现登记过的确定性拒绝时，计划先以`system.validation`身份被拒绝（不能再被批准），
+    再返回失败的Tool Result；未登记的错误经`sanitize_gateway_exception`归一为固定错误码后抛出。
+
+    Raises:
+        KernelError: 未被转成Tool Result的Review错误。
+        TurnCancelled: 本轮被取消。
+    """
+    review = TrustedActionReview()
+    provider = state.reviews.get(call.tool)
+    if provider is not None:
+        try:
+            review = await cancel.run(provider.review(route, thread, turn, call, cancel))
+        except TurnCancelled:
+            raise
+        except Exception as error:
+            router = state.router
+            result = workspace_patch_preparation_rejection(
+                router, binding, call, error, route, provider
+            )
+            if result is not None:
+                return result
+            rejection = sanitize_gateway_exception(error, stage="review")
+            result = preparation_rejection_result(router, binding, call, rejection, route)
+            if result is not None:
+                return result
+            raise rejection from None
+    return build_approval(
+        thread, turn, call, route, review, presentation=state.presentations[call.tool]
+    )
 
 
 def decide_action(
@@ -346,20 +393,8 @@ async def execute_action(
     if route.state in {"running", "reconciling"}:
         route = state.router.recover_interrupted_plan(approval.plan_id)
     if route.state == "unknown":
-        cancel.checkpoint()
-        outcome = await cancel.run(state.router.reconcile(approval.plan_id))
-        route = state.router.status(approval.plan_id)
-        return await terminal_result(
-            state,
-            route,
-            thread,
-            turn,
-            call,
-            outcome,
-            cancel,
-            origin="recovery",
-            approval=approval,
-            descriptor=state.definitions.get(call.tool),
+        return await _reconcile_unknown_route(
+            state, approval.plan_id, thread, turn, call, cancel, approval=approval
         )
     return await _project_status(
         state,
@@ -412,20 +447,8 @@ async def recover_action(
     if route.state in {"running", "reconciling"}:
         route = state.router.recover_interrupted_plan(plan_id)
     if route.state == "unknown":
-        cancel.checkpoint()
-        outcome = await cancel.run(state.router.reconcile(plan_id))
-        route = state.router.status(plan_id)
-        return await terminal_result(
-            state,
-            route,
-            thread,
-            turn,
-            call,
-            outcome,
-            cancel,
-            origin="recovery",
-            approval=approval,
-            descriptor=state.definitions.get(call.tool),
+        return await _reconcile_unknown_route(
+            state, plan_id, thread, turn, call, cancel, approval=approval
         )
     return await _project_status(
         state,
@@ -457,26 +480,36 @@ def _validate_bindings(
     if set(bindings) != set(definitions):
         raise KernelError("trusted_action_gateway_mismatch", "Gateway目录与Router绑定不一致")
     for name, descriptor in definitions.items():
-        binding = bindings[name]
-        expected_idempotency = binding.effect_class in {
-            EffectClass.NON_IDEMPOTENT_WRITE,
-            EffectClass.DESTRUCTIVE,
-        }
-        expected_approval = (
-            binding.effect_class is not EffectClass.READ_ONLY or binding.risk_level.value != "low"
-        )
-        if (
-            binding.tool_version != descriptor.version
-            or binding.tool_fingerprint != tool_fingerprint(descriptor)
-            or binding.input_schema_sha256 != canonical_digest(descriptor.input_schema)
-            or binding.effect_class is not descriptor.effect_class
-            or binding.risk_level is not descriptor.risk_level
-            or descriptor.requires_idempotency != expected_idempotency
-            or descriptor.requires_approval != expected_approval
-            or descriptor.supports_reconciliation != (binding.recovery_mode != "none")
-        ):
+        if not _is_descriptor_consistent(descriptor, bindings[name]):
             raise KernelError("trusted_action_gateway_mismatch", "Gateway描述与Router合同不一致")
     return bindings
+
+
+def _is_descriptor_consistent(descriptor: ToolDescriptor, binding: TrustedToolBinding) -> bool:
+    """判断Tool描述与Router绑定是否逐字段相符。
+
+    比较的字段：Tool版本与指纹、输入Schema摘要、效果类别、风险等级，以及由绑定推出的
+    `requires_idempotency`、`requires_approval`与`supports_reconciliation`。
+    """
+    # 非幂等写与破坏性操作必须带幂等键；只读且低风险以外的操作都要审批。
+    expected_idempotency = binding.effect_class in {
+        EffectClass.NON_IDEMPOTENT_WRITE,
+        EffectClass.DESTRUCTIVE,
+    }
+    expected_approval = (
+        binding.effect_class is not EffectClass.READ_ONLY or binding.risk_level.value != "low"
+    )
+    expected_reconciliation = binding.recovery_mode != "none"
+    return (
+        binding.tool_version == descriptor.version
+        and binding.tool_fingerprint == tool_fingerprint(descriptor)
+        and binding.input_schema_sha256 == canonical_digest(descriptor.input_schema)
+        and binding.effect_class is descriptor.effect_class
+        and binding.risk_level is descriptor.risk_level
+        and descriptor.requires_idempotency == expected_idempotency
+        and descriptor.requires_approval == expected_approval
+        and descriptor.supports_reconciliation == expected_reconciliation
+    )
 
 
 def _validate_call(state: AgentActionGatewayState, call: ToolCallContent) -> TrustedToolBinding:
@@ -620,6 +653,34 @@ async def _execute_ready(
         outcome,
         cancel,
         origin=origin,
+        approval=approval,
+        descriptor=state.definitions.get(call.tool),
+    )
+
+
+async def _reconcile_unknown_route(
+    state: AgentActionGatewayState,
+    plan_id: UUID,
+    thread: Thread,
+    turn: Turn,
+    call: ToolCallContent,
+    cancel: CancelToken,
+    *,
+    approval: TrustedActionApprovalRequestContent | None,
+) -> ToolResultContent:
+    """经Router对账一份效果未知的计划，并把对账结论投影为`recovery`来源的Tool Result。"""
+    cancel.checkpoint()
+    outcome = await cancel.run(state.router.reconcile(plan_id))
+    route = state.router.status(plan_id)
+    return await terminal_result(
+        state,
+        route,
+        thread,
+        turn,
+        call,
+        outcome,
+        cancel,
+        origin="recovery",
         approval=approval,
         descriptor=state.definitions.get(call.tool),
     )

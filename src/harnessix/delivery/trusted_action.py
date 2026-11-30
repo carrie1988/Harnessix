@@ -31,6 +31,7 @@ from harnessix.delivery.action_transaction_planning import (
 )
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
+    WorkspaceFileVersion,
     WorkspaceMutation,
     WorkspaceTransactionPlan,
     WorkspaceTransactionRecord,
@@ -629,33 +630,54 @@ def _validate_mutation(
     if item.operation != "create" and mutation.before.sha256 != item.expected_sha256:
         raise _sha_mismatch_error()
     if item.operation == "delete":
-        after_valid = mutation.after.presence == "absent"
+        is_after_valid = mutation.after.presence == "absent"
     elif item.operation == "edit":
-        assert item.edits is not None and mutation.before.sha256 is not None
-        if read_blob is None:
-            raise KernelError("delivery_action_mismatch", "edit校验缺少受信前镜像读取端口")
-        before = read_blob(mutation.before.sha256)
-        expected_body = _apply_workspace_exact_edits(
-            before, item.edits, ReadOperation(), mutation.after.sha256, path=mutation.path
-        )
-        after_valid = (
-            mutation.after.presence == "file"
-            and mutation.after.sha256 == hashlib.sha256(expected_body).hexdigest()
-            and mutation.after.size == len(expected_body)
-            and mutation.after.mode == mutation.before.mode
-        )
+        expected_body = _reapply_edits(item, mutation, read_blob)
+        is_after_valid = _is_file_image(mutation.after, expected_body, mode=mutation.before.mode)
     else:
         expected_body = (item.content or "").encode("utf-8")
+        # 新内容不足原文件的3/4时拒绝：多半是把局部片段当成了全文。
         if item.operation == "replace" and len(expected_body) * 4 < mutation.before.size * 3:
             raise unsafe_full_replace_error(len(expected_body), mutation.before.size)
-        after_valid = (
-            mutation.after.presence == "file"
-            and mutation.after.sha256 == hashlib.sha256(expected_body).hexdigest()
-            and mutation.after.size == len(expected_body)
-            and mutation.after.mode == item.mode
-        )
-    if not after_valid:
+        is_after_valid = _is_file_image(mutation.after, expected_body, mode=item.mode)
+    if not is_after_valid:
         raise KernelError("workspace_patch_precondition_failed", "Workspace Patch前置条件不成立")
+
+
+def _reapply_edits(
+    item: WorkspacePatchFile,
+    mutation: WorkspaceMutation,
+    read_blob: Callable[[str], bytes] | None,
+) -> bytes:
+    """把edit文件项的编辑重新应用到事务前像的正文上，返回应得的后像正文。
+
+    前像正文经受信的`read_blob`端口按摘要读出；编辑的应用与规划时使用同一个函数
+    （`_apply_workspace_exact_edits`）。
+
+    Raises:
+        KernelError: `delivery_action_mismatch`，没有提供`read_blob`；编辑无法应用时的错误见
+            `_apply_workspace_exact_edits`。
+    """
+    assert item.edits is not None and mutation.before.sha256 is not None
+    if read_blob is None:
+        raise KernelError("delivery_action_mismatch", "edit校验缺少受信前镜像读取端口")
+    before = read_blob(mutation.before.sha256)
+    return _apply_workspace_exact_edits(
+        before, item.edits, ReadOperation(), mutation.after.sha256, path=mutation.path
+    )
+
+
+def _is_file_image(version: WorkspaceFileVersion, body: bytes, *, mode: int | None) -> bool:
+    """判断文件版本是否正好是“内容为`body`、权限为`mode`的普通文件”。
+
+    比较存在性、内容摘要、大小与权限四项；摘要只在版本是普通文件时才计算。
+    """
+    return (
+        version.presence == "file"
+        and version.sha256 == hashlib.sha256(body).hexdigest()
+        and version.size == len(body)
+        and version.mode == mode
+    )
 
 
 def _require_target_presence(item: WorkspacePatchFile, mutation: WorkspaceMutation) -> None:

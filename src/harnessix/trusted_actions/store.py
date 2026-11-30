@@ -19,7 +19,7 @@ import sqlite3
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
 from pydantic import Field, TypeAdapter, ValidationError
@@ -93,6 +93,81 @@ def _validate_plan(plan: ActionRoutePlanAny) -> ActionRoutePlanAny:
         return _decode_plan(plan.model_dump_json(warnings="error"))
     except (ValidationError, ValueError, TypeError, RecursionError):
         raise KernelError("action_route_plan_invalid", "Action Route Plan不符合契约") from None
+
+
+def _is_event_bound_to_plan(
+    event: ActionAuditEvent, plan_id: UUID, plan: ActionRoutePlanAny
+) -> bool:
+    """判断审计事件是否绑定这份计划：计划ID、计划指纹、资源摘要、策略ID与策略版本都相同。"""
+    return (
+        event.plan_id == plan_id
+        and event.plan_fingerprint == plan.fingerprint
+        and event.resource_sha256 == plan.resources_sha256
+        and event.policy_id == plan.execution.policy.policy_id
+        and event.policy_version == plan.execution.policy.version
+    )
+
+
+def _is_event_linked(
+    event: ActionAuditEvent,
+    sequence: int,
+    previous_digest: str | None,
+    previous_state: str | None,
+) -> bool:
+    """判断事件是否以序号`sequence`接在前一条事件之后。
+
+    接上的条件：事件序号等于`sequence`，`previous_digest`等于前一条事件的摘要，`from_state`等于
+    前一条事件的目标状态。第1条事件没有前一条，两者都应为None。
+    """
+    return (
+        event.sequence == sequence
+        and event.previous_digest == previous_digest
+        and event.from_state == previous_state
+    )
+
+
+def _is_projection_tail(
+    event: ActionAuditEvent, snapshot: ActionRouteSnapshotAny, *, stored_digest: object
+) -> bool:
+    """判断事件是否正是投影记录的最后一条事件。
+
+    条件全部成立才是：事件序号与目标状态等于投影的序号与状态，事件摘要等于投影记录的最后事件
+    摘要，也等于事件行摘要列的值`stored_digest`。
+    """
+    return (
+        event.sequence == snapshot.sequence
+        and event.to_state == snapshot.state
+        and event.digest == snapshot.last_event_digest
+        and event.digest == stored_digest
+    )
+
+
+def _build_route_snapshot(
+    plan: ActionRoutePlanAny, snapshot_row: tuple[Any, ...]
+) -> ActionRouteSnapshotAny:
+    """由计划与投影行构造Route投影；第2版计划构造第2版投影。
+
+    Raises:
+        ValidationError: 投影行的字段不合合同。
+        ValueError: 更新时间不是ISO 8601格式。
+        TypeError: 更新时间不是字符串。
+    """
+    state, sequence, last_event_digest, updated_at = snapshot_row
+    if isinstance(plan, ActionRoutePlanV2):
+        return ActionRouteSnapshotV2(
+            plan=plan,
+            state=state,
+            sequence=sequence,
+            last_event_digest=last_event_digest,
+            updated_at=datetime.fromisoformat(updated_at),
+        )
+    return ActionRouteSnapshot(
+        plan=plan,
+        state=state,
+        sequence=sequence,
+        last_event_digest=last_event_digest,
+        updated_at=datetime.fromisoformat(updated_at),
+    )
 
 
 class _ActionAuditSchema:
@@ -260,28 +335,24 @@ class _ActionAuditHistoryReader:
             events = tuple(ActionAuditEvent.model_validate_json(row[2]) for row in rows)
         except (ValidationError, ValueError, TypeError):
             raise KernelError("action_audit_store_corrupt", "Action审计事件损坏") from None
-        previous: str | None = None
-        state: str | None = None
+        previous_digest: str | None = None
+        previous_state: str | None = None
         for index, (row, event) in enumerate(zip(rows, events, strict=True), start=1):
-            if (
-                row[0] != index
-                or row[1] != event.digest
-                or event.plan_id != plan_id
-                or event.plan_fingerprint != snapshot.plan.fingerprint
-                or event.resource_sha256 != snapshot.plan.resources_sha256
-                or event.policy_id != snapshot.plan.execution.policy.policy_id
-                or event.policy_version != snapshot.plan.execution.policy.version
-                or event.sequence != index
-                or event.previous_digest != previous
-                or event.from_state != state
+            # 行的序号列与摘要列必须就是这条事件自己的序号与摘要，不一致即视为审计库损坏。
+            is_stored_in_place = row[0] == index and row[1] == event.digest
+            if not (
+                is_stored_in_place
+                and _is_event_bound_to_plan(event, plan_id, snapshot.plan)
+                and _is_event_linked(event, index, previous_digest, previous_state)
             ):
                 raise KernelError("action_audit_store_corrupt", "Action审计事件链损坏")
-            previous = event.digest
-            state = event.to_state
+            previous_digest = event.digest
+            previous_state = event.to_state
+        # 链尾必须正好是当前投影：事件条数等于投影序号，最后一条的摘要与目标状态等于投影记录的值。
         if (
             len(events) != snapshot.sequence
-            or previous != snapshot.last_event_digest
-            or state != snapshot.state
+            or previous_digest != snapshot.last_event_digest
+            or previous_state != snapshot.state
         ):
             raise KernelError("action_audit_store_corrupt", "Action审计事件链不完整")
         return events
@@ -393,37 +464,7 @@ class SQLiteActionAuditStore(
             ).fetchone()
             expected = (str(checked.invocation.invocation_id), checked.fingerprint, payload)
             if row is None:
-                collision = self._db.execute(
-                    "SELECT plan_id FROM action_route_plans WHERE invocation_id = ?",
-                    (str(checked.invocation.invocation_id),),
-                ).fetchone()
-                if collision is not None:
-                    raise KernelError(
-                        "action_invocation_conflict", "Action调用标识已经绑定其他计划"
-                    )
-                self._db.execute(
-                    "INSERT INTO action_route_plans VALUES (?, ?, ?, ?)",
-                    (str(checked.execution.plan_id), *expected),
-                )
-                self._db.execute(
-                    "INSERT INTO action_route_snapshots VALUES (?, ?, ?, ?, ?)",
-                    (
-                        str(checked.execution.plan_id),
-                        initial_state,
-                        1,
-                        event.digest,
-                        now.isoformat(),
-                    ),
-                )
-                self._db.execute(
-                    "INSERT INTO action_audit_events VALUES (?, ?, ?, ?)",
-                    (
-                        str(checked.execution.plan_id),
-                        event.sequence,
-                        event.digest,
-                        event.model_dump_json(warnings="error"),
-                    ),
-                )
+                self._insert_new_plan(checked, expected, initial_state, event, now)
             elif row != expected:
                 raise KernelError("action_route_plan_conflict", "Action Route Plan内容冲突")
             if isinstance(checked, ActionRoutePlanV2):
@@ -438,6 +479,52 @@ class SQLiteActionAuditStore(
                 self._db.execute("ROLLBACK")
             raise
         return self.load(checked.execution.plan_id)
+
+    def _insert_new_plan(
+        self,
+        plan: ActionRoutePlanAny,
+        plan_row: tuple[str, str, str],
+        initial_state: ActionRouteState,
+        first_event: ActionAuditEvent,
+        now: datetime,
+    ) -> None:
+        """在调用方已开启的事务里写入一份新计划：计划行、初始投影与第1条审计事件，按这个顺序。
+
+        `plan_row`是(调用ID, 计划指纹, 计划JSON)。写入前确认调用ID没有绑定别的计划ID；
+        事务的提交与回滚由调用方（`save_plan`）负责。
+
+        Raises:
+            KernelError: `action_invocation_conflict`，该调用ID已绑定另一个计划ID。
+        """
+        collision = self._db.execute(
+            "SELECT plan_id FROM action_route_plans WHERE invocation_id = ?",
+            (str(plan.invocation.invocation_id),),
+        ).fetchone()
+        if collision is not None:
+            raise KernelError("action_invocation_conflict", "Action调用标识已经绑定其他计划")
+        self._db.execute(
+            "INSERT INTO action_route_plans VALUES (?, ?, ?, ?)",
+            (str(plan.execution.plan_id), *plan_row),
+        )
+        self._db.execute(
+            "INSERT INTO action_route_snapshots VALUES (?, ?, ?, ?, ?)",
+            (
+                str(plan.execution.plan_id),
+                initial_state,
+                1,
+                first_event.digest,
+                now.isoformat(),
+            ),
+        )
+        self._db.execute(
+            "INSERT INTO action_audit_events VALUES (?, ?, ?, ?)",
+            (
+                str(plan.execution.plan_id),
+                first_event.sequence,
+                first_event.digest,
+                first_event.model_dump_json(warnings="error"),
+            ),
+        )
 
     def load(
         self,
@@ -458,17 +545,7 @@ class SQLiteActionAuditStore(
                 解码、彼此不一致，或第2版计划的父目录历史损坏。
         """
         _check_read_checkpoint(checkpoint)
-        plan_row = self._db.execute(
-            "SELECT invocation_id, fingerprint, payload FROM action_route_plans WHERE plan_id = ?",
-            (str(plan_id),),
-        ).fetchone()
-        snapshot_row = self._db.execute(
-            "SELECT state, sequence, last_event_digest, updated_at "
-            "FROM action_route_snapshots WHERE plan_id = ?",
-            (str(plan_id),),
-        ).fetchone()
-        if plan_row is None or snapshot_row is None:
-            raise KernelError("action_route_not_found", "Action Route Plan不存在")
+        plan_row, snapshot_row = self._read_route_rows(plan_id)
         try:
             plan = _decode_plan(plan_row[2])
         except (ValidationError, ValueError, TypeError, RecursionError):
@@ -488,45 +565,47 @@ class SQLiteActionAuditStore(
             if event_row is None:
                 raise ValueError
             event = ActionAuditEvent.model_validate_json(event_row[1])
-            snapshot: ActionRouteSnapshotAny
-            if isinstance(plan, ActionRoutePlanV2):
-                snapshot = ActionRouteSnapshotV2(
-                    plan=plan,
-                    state=snapshot_row[0],
-                    sequence=snapshot_row[1],
-                    last_event_digest=snapshot_row[2],
-                    updated_at=datetime.fromisoformat(snapshot_row[3]),
-                )
-            else:
-                snapshot = ActionRouteSnapshot(
-                    plan=plan,
-                    state=snapshot_row[0],
-                    sequence=snapshot_row[1],
-                    last_event_digest=snapshot_row[2],
-                    updated_at=datetime.fromisoformat(snapshot_row[3]),
-                )
+            snapshot = _build_route_snapshot(plan, snapshot_row)
         except (ValidationError, ValueError, TypeError):
             raise KernelError("action_audit_store_corrupt", "Action审计记录损坏") from None
         try:
             indexed_invocation_id = UUID(plan_row[0])
         except (TypeError, ValueError):
             raise KernelError("action_audit_store_corrupt", "Action审计索引损坏") from None
-        if (
-            plan.execution.plan_id != plan_id
-            or plan.invocation.invocation_id != indexed_invocation_id
-            or plan.fingerprint != plan_row[1]
-            or event.plan_id != plan_id
-            or event.plan_fingerprint != plan.fingerprint
-            or event.resource_sha256 != plan.resources_sha256
-            or event.policy_id != plan.execution.policy.policy_id
-            or event.policy_version != plan.execution.policy.version
-            or event.sequence != snapshot.sequence
-            or event.to_state != snapshot.state
-            or event.digest != snapshot.last_event_digest
-            or event.digest != event_row[0]
+        # 计划正文与它的索引行一致：计划ID、调用ID与指纹都相同。
+        is_indexed_consistently = (
+            plan.execution.plan_id == plan_id
+            and plan.invocation.invocation_id == indexed_invocation_id
+            and plan.fingerprint == plan_row[1]
+        )
+        if not (
+            is_indexed_consistently
+            and _is_event_bound_to_plan(event, plan_id, plan)
+            and _is_projection_tail(event, snapshot, stored_digest=event_row[0])
         ):
             raise KernelError("action_audit_store_corrupt", "Action审计索引与事件不一致")
         return snapshot
+
+    def _read_route_rows(self, plan_id: UUID) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+        """读出计划行(调用ID, 指纹, 计划JSON)与投影行(状态, 序号, 最后事件摘要, 更新时间)。
+
+        两行都只读出、不解码；先读计划行，再读投影行。
+
+        Raises:
+            KernelError: `action_route_not_found`，任一行不存在。
+        """
+        plan_row = self._db.execute(
+            "SELECT invocation_id, fingerprint, payload FROM action_route_plans WHERE plan_id = ?",
+            (str(plan_id),),
+        ).fetchone()
+        snapshot_row = self._db.execute(
+            "SELECT state, sequence, last_event_digest, updated_at "
+            "FROM action_route_snapshots WHERE plan_id = ?",
+            (str(plan_id),),
+        ).fetchone()
+        if plan_row is None or snapshot_row is None:
+            raise KernelError("action_route_not_found", "Action Route Plan不存在")
+        return plan_row, snapshot_row
 
     def active(self) -> tuple[ActionRouteSnapshotAny, ...]:
         """返回尚未到终态的全部Route（待审批、就绪、执行中、未知、对账中），按计划ID排序。"""

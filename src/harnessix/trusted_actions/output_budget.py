@@ -72,43 +72,86 @@ def _scalar_bytes(value: object, remaining: int) -> int:
 def _inspect_projection(
     value: object, budget: ActionOutputBudget, cancel: CancelToken, deadline: float
 ) -> None:
-    """迭代预检；在扩展栈前检查节点预算，退出标记区分环与合法共享子树。"""
+    """迭代预检；在扩展栈前检查节点预算，退出标记区分环与合法共享子树。
+
+    预检不递归、不序列化，只按预算累计紧凑JSON编码的字节数：深度、节点数或字节数在哪一步
+    超限，就在哪一步抛错，超限的对象不会先被完整遍历或编码。
+
+    算法（显式栈上的深度优先遍历）：
+    1. 栈里每项是(节点, 深度, 是否为退出标记)，从(value, 1)开始；每弹出一项先调用
+       `projection_checkpoint`检查取消与时限。
+    2. 弹出退出标记：该容器的子树已处理完，把它移出“正在展开”的集合。
+    3. 弹出普通节点：深度超过`max_depth`即拒绝；容器交给`_enter_container`压入退出标记与子节点，
+       标量按`_scalar_bytes`计入编码字节数。
+    4. 每处理一个节点后，累计字节数超过`max_bytes`即拒绝。
+
+    不变量：“正在展开”的集合正好是当前路径上的容器，所以同一容器在其中再次出现就是环；
+    已经退出的容器再次出现只是合法的共享子树，照常再计一次。
+
+    Raises:
+        KernelError: `trusted_action_output_limit`超过深度、节点数或字节数预算；
+            `trusted_action_output_mismatch`出现环、非字符串键或非原生JSON值。
+    """
 
     stack: list[tuple[object, int, bool]] = [(value, 1, False)]
-    active: set[int] = set()
-    scheduled, size = 1, 0
+    open_container_ids: set[int] = set()
+    scheduled_node_count, size = 1, 0
     while stack:
         projection_checkpoint(cancel, deadline)
-        item, depth, leaving = stack.pop()
-        if leaving:
-            active.remove(id(item))
+        item, depth, is_exit_marker = stack.pop()
+        if is_exit_marker:
+            open_container_ids.remove(id(item))
             continue
         if depth > budget.max_depth:
             raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
         if type(item) is dict or type(item) is list:
-            container = cast(dict[str, object] | list[object], item)
-            if id(item) in active:
-                raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配")
-            count = len(container)
-            scheduled += count * (2 if type(item) is dict else 1)
-            if scheduled > budget.max_nodes:
-                raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
-            size += 2 + max(0, count - 1) + (count if type(item) is dict else 0)
-            active.add(id(item))
-            stack.append((item, depth, True))
-            if type(item) is dict:
-                for key, child in cast(dict[object, object], item).items():
-                    if type(key) is not str:
-                        raise KernelError(
-                            "trusted_action_output_mismatch", "Action输出与审计终态不匹配"
-                        )
-                    stack.extend(((key, depth + 1, False), (child, depth + 1, False)))
-            else:
-                stack.extend((child, depth + 1, False) for child in cast(list[object], item))
+            scheduled_node_count, container_bytes = _enter_container(
+                item, depth, stack, open_container_ids, scheduled_node_count, budget
+            )
+            size += container_bytes
         else:
             size += _scalar_bytes(item, budget.max_bytes - size)
         if size > budget.max_bytes:
             raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
+
+
+def _enter_container(
+    item: object,
+    depth: int,
+    stack: list[tuple[object, int, bool]],
+    open_container_ids: set[int],
+    scheduled_node_count: int,
+    budget: ActionOutputBudget,
+) -> tuple[int, int]:
+    """展开一个dict或list：压入它的退出标记与全部子节点，返回(新的已排程节点数, 它自身的字节数)。
+
+    节点预算在压栈之前检查：成员数超出节点预算的容器在压入任何子节点之前就被拒绝。自身字节数
+    = 2（一对括号）+ 成员数−1（逗号）+ 对象的成员数（冒号）；子节点的字节数在弹出时再计。
+
+    Raises:
+        KernelError: `trusted_action_output_mismatch`容器在自己内部再次出现（环）或对象有非字符串
+            键；`trusted_action_output_limit`排程的节点数超过预算。
+    """
+    container = cast(dict[str, object] | list[object], item)
+    if id(item) in open_container_ids:
+        raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配")
+    is_object = type(item) is dict
+    member_count = len(container)
+    # 对象的每个成员排程键和值两个节点，数组的每个元素一个节点。
+    scheduled_node_count += member_count * (2 if is_object else 1)
+    if scheduled_node_count > budget.max_nodes:
+        raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
+    container_own_bytes = 2 + max(0, member_count - 1) + (member_count if is_object else 0)
+    open_container_ids.add(id(item))
+    stack.append((item, depth, True))
+    if is_object:
+        for key, child in cast(dict[object, object], item).items():
+            if type(key) is not str:
+                raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配")
+            stack.extend(((key, depth + 1, False), (child, depth + 1, False)))
+    else:
+        stack.extend((child, depth + 1, False) for child in cast(list[object], item))
+    return scheduled_node_count, container_own_bytes
 
 
 def bounded_projection(

@@ -126,25 +126,41 @@ class WorkspaceTransactionPlan(DeliveryContract):
         ]
         keys = [path_comparison_key(path, self.source.platform) for path in normalized]
         if (
-            any(
-                item.path != path or path == "."
-                for item, path in zip(self.mutations, normalized, strict=True)
-            )
-            or keys != sorted(keys)
-            or len(keys) != len(set(keys))
-            or any(
-                component.casefold() in PROTECTED_COMPONENTS
-                or component.casefold().startswith(".env")
-                for path in normalized
-                for component in path.split("/")
-            )
-            or sum(item.before.size + item.after.size for item in self.mutations)
-            > MAX_TRANSACTION_IMAGE_BYTES
+            not _are_paths_normalized(self.mutations, normalized)
+            or not _are_keys_sorted_and_unique(keys)
+            or _touches_protected_component(normalized)
+            or _total_image_bytes(self.mutations) > MAX_TRANSACTION_IMAGE_BYTES
         ):
             raise ValueError("Workspace Transaction路径、顺序或容量无效")
         if self.fingerprint != workspace_transaction_plan_fingerprint(self):
             raise ValueError("Workspace Transaction Plan指纹不一致")
         return self
+
+
+def _are_paths_normalized(mutations: tuple[WorkspaceMutation, ...], normalized: list[str]) -> bool:
+    """判断每个成员的路径都已是规范形式（等于规范化后的结果），且都不是根`.`。"""
+    return all(
+        item.path == path and path != "." for item, path in zip(mutations, normalized, strict=True)
+    )
+
+
+def _are_keys_sorted_and_unique(keys: list[str]) -> bool:
+    """判断路径比较键已按升序排列且互不相同；比较键在大小写不敏感的平台上已折叠大小写。"""
+    return keys == sorted(keys) and len(keys) == len(set(keys))
+
+
+def _touches_protected_component(paths: list[str]) -> bool:
+    """判断是否有路径的某一段（不区分大小写）是保护组件，或以`.env`开头。"""
+    return any(
+        component.casefold() in PROTECTED_COMPONENTS or component.casefold().startswith(".env")
+        for path in paths
+        for component in path.split("/")
+    )
+
+
+def _total_image_bytes(mutations: tuple[WorkspaceMutation, ...]) -> int:
+    """计算全部成员前像与后像的字节数之和。"""
+    return sum(item.before.size + item.after.size for item in mutations)
 
 
 def workspace_transaction_plan_fingerprint(plan: WorkspaceTransactionPlan) -> str:
@@ -176,29 +192,42 @@ class WorkspaceTransactionRecord(DeliveryContract):
     @model_validator(mode="after")
     def complete_record(self) -> Self:
         """校验记录绑定自己的计划、各状态下序号、游标与时间的组合合法，以及摘要与内容一致。"""
-        count = len(self.plan.mutations)
-        if self.transaction_id != self.plan.transaction_id or self.cursor > count:
+        member_count = len(self.plan.mutations)
+        if self.transaction_id != self.plan.transaction_id or self.cursor > member_count:
             raise ValueError("Workspace Transaction Record绑定无效")
-        if self.state == "prepared":
-            valid = self.sequence == 0 and self.cursor == 0 and self.started_at is None
-        elif self.state in {"publishing", "interrupted"}:
-            valid = self.sequence > 0 and self.started_at is not None and self.finished_at is None
-        elif self.state == "published":
-            valid = (
-                self.cursor == count
-                and self.started_at is not None
-                and self.finished_at is not None
-            )
-        else:
-            valid = self.started_at is not None and self.finished_at is not None
-        if not valid or (
-            self.finished_at is not None
-            and (self.started_at is None or self.finished_at < self.started_at)
-        ):
+        if not _has_state_fields(self, member_count) or _finishes_before_start(self):
             raise ValueError("Workspace Transaction Record状态字段无效")
         if self.record_digest != workspace_transaction_record_digest(self):
             raise ValueError("Workspace Transaction Record摘要不一致")
         return self
+
+
+def _has_state_fields(record: WorkspaceTransactionRecord, member_count: int) -> bool:
+    """判断记录的序号、游标与时间符合其状态的要求。
+
+    - `prepared`：序号与游标都为0，没有开始时间。
+    - `publishing`、`interrupted`：序号大于0，有开始时间，没有结束时间。
+    - `published`：游标等于成员数，有开始与结束时间。
+    - `diverged`、`unknown`：有开始与结束时间。
+    """
+    if record.state == "prepared":
+        return record.sequence == 0 and record.cursor == 0 and record.started_at is None
+    if record.state in {"publishing", "interrupted"}:
+        return record.sequence > 0 and record.started_at is not None and record.finished_at is None
+    if record.state == "published":
+        return (
+            record.cursor == member_count
+            and record.started_at is not None
+            and record.finished_at is not None
+        )
+    return record.started_at is not None and record.finished_at is not None
+
+
+def _finishes_before_start(record: WorkspaceTransactionRecord) -> bool:
+    """判断记录有结束时间却没有开始时间，或结束时间早于开始时间。"""
+    if record.finished_at is None:
+        return False
+    return record.started_at is None or record.finished_at < record.started_at
 
 
 def workspace_transaction_record_digest(record: WorkspaceTransactionRecord) -> str:
@@ -332,27 +361,31 @@ class WorkspaceDiffEntry(DeliveryContract):
     @model_validator(mode="after")
     def complete_entry(self) -> Self:
         """校验变化种类与原路径、前后存在性的组合自洽。"""
-        renamed = self.kind == "renamed"
-        if renamed != (self.original_path is not None):
+        is_rename = self.kind == "renamed"
+        if is_rename != (self.original_path is not None):
             raise ValueError("只有重命名Diff携带原路径")
-        if renamed and (
+        if is_rename and (
             self.before.presence != "file"
             or self.after.presence != "file"
             or self.before != self.after
             or self.original_path == self.path
         ):
             raise ValueError("重命名Diff必须绑定相同文件版本的两个路径")
-        if self.kind == "added" and not (
-            self.before.presence == "absent" and self.after.presence == "file"
-        ):
-            raise ValueError("新增Diff状态无效")
-        if self.kind == "deleted" and not (
-            self.before.presence == "file" and self.after.presence == "absent"
-        ):
-            raise ValueError("删除Diff状态无效")
-        if self.kind == "modified" and not (self.before.presence == self.after.presence == "file"):
-            raise ValueError("修改Diff状态无效")
+        presence_rule = _DIFF_PRESENCE_RULES.get(self.kind)
+        if presence_rule is not None:
+            required_presences, message = presence_rule
+            if (self.before.presence, self.after.presence) != required_presences:
+                raise ValueError(message)
         return self
+
+
+# 新增、删除、修改三种Diff各自要求的(前像存在性, 后像存在性)，以及不符时的错误消息。
+# 重命名不在表里：它的前后像都必须是文件，由`complete_entry`单独校验。
+_DIFF_PRESENCE_RULES: dict[str, tuple[tuple[str, str], str]] = {
+    "added": (("absent", "file"), "新增Diff状态无效"),
+    "deleted": (("file", "absent"), "删除Diff状态无效"),
+    "modified": (("file", "file"), "修改Diff状态无效"),
+}
 
 
 # 一笔事务的完整审阅Diff：结构化条目加Diff正文，绑定事务ID与计划指纹。

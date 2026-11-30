@@ -97,43 +97,90 @@ def _open_parent_chain(
     parent: str,
     created: list[tuple[Path, tuple[object, ...] | None]] | None,
 ) -> list[int]:
-    """打开并核对父目录链；created为None时缺失段按_MissingParent报出，否则逐段补建并登记。"""
+    """打开并核对父目录链；created为None时缺失段按_MissingParent报出，否则逐段补建并登记。
+
+    步骤：
+    1. 打开已存在的最深前缀（`_open_existing_prefix`）。
+    2. 该前缀的最终路径必须仍在Workspace根下，且是目录。
+    3. 确认所在卷是本地NTFS，然后才补建缺失的段（`_create_missing_directories`）：
+       不支持的卷上不会留下任何目录。
+
+    第2、3步失败时关闭第1步打开的全部句柄再抛出。
+
+    Returns:
+        从根到父目录逐段打开的句柄，最后一个是父目录本身。
+    """
 
     parts = parent.split("/") if parent else []
-    depth = len(parts)
-    while True:
-        try:
-            handles, final = native._open_chain("/".join(parts[:depth]) or ".", data=False)
-            break
-        except OSError as error:
-            if error.errno not in _NOT_FOUND or depth == 0:
-                raise
-            if created is None:
-                raise _MissingParent from None
-            depth -= 1
+    handles, final, depth = _open_existing_prefix(native, parts, may_create=created is not None)
     try:
         native._assert_under_root(final)
         if native._information(handles[-1]).attributes & _FILE_ATTRIBUTE_DIRECTORY == 0:
             raise KernelError("workspace_path_denied", "Windows事务父对象不是目录")
         # 先确认卷再补建：不支持的卷上不留下任何目录。
         operations.require_local_ntfs(handles[-1], native.path.anchor)
-        for index in range(depth, len(parts)):
-            directory = native.path / Path(*parts[: index + 1])
-            assert created is not None
-            operations.create_directory(directory)
-            created.append((directory, None))
-            handles.append(native._open(directory, data=False))
-            info = native._information(handles[-1])
-            if info.attributes & _FILE_ATTRIBUTE_REPARSE_POINT or not (
-                info.attributes & _FILE_ATTRIBUTE_DIRECTORY
-            ):
-                raise KernelError("delivery_source_changed", "Windows事务补建的目录已被替换")
-            native._assert_under_root(native._final_path(handles[-1]))
-            created[-1] = (directory, native._object_identity(info))
+        _create_missing_directories(native, operations, parts, depth, handles, created)
         return handles
     except BaseException:
         native._close_all(handles)
         raise
+
+
+def _open_existing_prefix(
+    native: WindowsWorkspaceRoot, parts: list[str], *, may_create: bool
+) -> tuple[list[int], str, int]:
+    """从完整路径开始逐段缩短，打开父目录链里已存在的最深前缀。
+
+    Returns:
+        (逐段打开的句柄, 前缀的最终路径, 前缀的段数)。段数小于`len(parts)`时，其后的段都不存在。
+
+    Raises:
+        _MissingParent: 有段不存在而`may_create`为False。
+        OSError: 打开失败的原因不是“不存在”，或连根都打不开。
+    """
+    depth = len(parts)
+    while True:
+        try:
+            handles, final = native._open_chain("/".join(parts[:depth]) or ".", data=False)
+            return handles, final, depth
+        except OSError as error:
+            if error.errno not in _NOT_FOUND or depth == 0:
+                raise
+            if not may_create:
+                raise _MissingParent from None
+            depth -= 1
+
+
+def _create_missing_directories(
+    native: WindowsWorkspaceRoot,
+    operations: WindowsFileOperations,
+    parts: list[str],
+    depth: int,
+    handles: list[int],
+    created: list[tuple[Path, tuple[object, ...] | None]] | None,
+) -> None:
+    """逐段补建第`depth`段之后缺失的目录，把每个新目录的句柄追加到`handles`。
+
+    每建一个目录先以“身份未知”（None）登记进`created`，打开并确认它是目录、不是重解析点（符号
+    链接或挂载点）、最终路径仍在根下之后，再把登记换成它的对象身份。失败后的清理
+    （`_remove_created_directories`）对已登记身份的目录要求身份仍相符才删除。
+
+    Raises:
+        KernelError: `delivery_source_changed`，新建的目录被替换成了重解析点或非目录。
+    """
+    for index in range(depth, len(parts)):
+        directory = native.path / Path(*parts[: index + 1])
+        assert created is not None
+        operations.create_directory(directory)
+        created.append((directory, None))
+        handles.append(native._open(directory, data=False))
+        info = native._information(handles[-1])
+        if info.attributes & _FILE_ATTRIBUTE_REPARSE_POINT or not (
+            info.attributes & _FILE_ATTRIBUTE_DIRECTORY
+        ):
+            raise KernelError("delivery_source_changed", "Windows事务补建的目录已被替换")
+        native._assert_under_root(native._final_path(handles[-1]))
+        created[-1] = (directory, native._object_identity(info))
 
 
 def _remove_created_directories(

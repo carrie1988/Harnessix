@@ -86,14 +86,7 @@ def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: s
     说明（v3的notes）必须等于由本计划参数算出的说明：有说明的计划只接受v3，没有说明的只接受v1/v2。
     """
 
-    version = output.get("spec_version") if isinstance(output, dict) else None
-    patch: PublicWorkspacePatchOutput
-    if version == "harnessix.workspace-patch-output/v3":
-        patch = PublicWorkspacePatchOutputV3.model_validate_json(encoded)
-    elif version == "harnessix.workspace-patch-output/v2":
-        patch = PublicWorkspacePatchOutputV2.model_validate_json(encoded)
-    else:
-        patch = PublicWorkspacePatchOutput.model_validate_json(encoded)
+    patch = _decode_patch_output(output, encoded)
     notes = patch.notes if isinstance(patch, PublicWorkspacePatchOutputV3) else ()
     if notes != workspace_patch_notes(plan.invocation.arguments):
         raise ValueError("公开Patch说明不属于当前计划")
@@ -102,13 +95,33 @@ def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: s
         for resource in plan.resources
         if resource.kind == "workspace" and resource.access == "write"
     )
-    files = plan.invocation.arguments.get("files")
-    count = len(files) if type(files) is list else None
-    if plan.binding.tool == "rollback_workspace_patch":
-        count = len(written)
-    if patch.transaction_id != plan.execution.plan_id or patch.files != count:
+    if patch.transaction_id != plan.execution.plan_id or patch.files != _count_planned_files(
+        plan, written
+    ):
         raise ValueError("公开Patch摘要不属于当前计划")
     if isinstance(patch, PublicWorkspacePatchOutputV2) and written != sorted(
         canonical_digest({"location": "workspace", "path": change.path}) for change in patch.changes
     ):
         raise ValueError("公开Patch文件不属于当前计划")
+
+
+def _decode_patch_output(output: JsonValue, encoded: str) -> PublicWorkspacePatchOutput:
+    """按输出声明的`spec_version`选用闭合的v3或v2合同解码；其余（含未声明）按v1解码。"""
+    version = output.get("spec_version") if isinstance(output, dict) else None
+    if version == "harnessix.workspace-patch-output/v3":
+        return PublicWorkspacePatchOutputV3.model_validate_json(encoded)
+    if version == "harnessix.workspace-patch-output/v2":
+        return PublicWorkspacePatchOutputV2.model_validate_json(encoded)
+    return PublicWorkspacePatchOutput.model_validate_json(encoded)
+
+
+def _count_planned_files(plan: ActionRoutePlan, written: list[str]) -> int | None:
+    """计划会改动的文件数：回滚按计划的Workspace写资源计，补丁按参数里的文件列表计。
+
+    补丁参数的`files`不是列表时返回None：公开摘要的`files`是整数，与None比较必然不等，
+    摘要校验因此失败。
+    """
+    if plan.binding.tool == "rollback_workspace_patch":
+        return len(written)
+    files = plan.invocation.arguments.get("files")
+    return len(files) if type(files) is list else None

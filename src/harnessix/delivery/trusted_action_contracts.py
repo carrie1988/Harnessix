@@ -385,34 +385,56 @@ def parse_workspace_action_review(body: bytes) -> WorkspaceActionReviewDocument:
         if not text.endswith("\n"):
             raise ValueError
         lines = text.splitlines()
-        first = json.loads(lines[0]) if lines else None
-        preserved = (
-            isinstance(first, dict)
-            and first.get("spec_version") == "harnessix.workspace-action-review/v2"
-        )
-        adapter = _RECORD_ADAPTER_V2 if preserved else _RECORD_ADAPTER
+        is_preserved_mode = _is_preserved_mode_review(lines)
+        adapter = _RECORD_ADAPTER_V2 if is_preserved_mode else _RECORD_ADAPTER
         document_type: type[WorkspaceActionReviewDocument] = (
-            WorkspaceActionReviewDocumentV2 if preserved else WorkspaceActionReviewDocument
+            WorkspaceActionReviewDocumentV2 if is_preserved_mode else WorkspaceActionReviewDocument
         )
         decoded = tuple(adapter.validate_json(line) for line in lines)
-        if not decoded or not isinstance(decoded[0], WorkspaceActionReviewSummary):
-            raise ValueError
-        entries = tuple(
-            item for item in decoded[1:] if isinstance(item, WorkspaceActionReviewEntry)
-        )
-        chunks = tuple(item for item in decoded[1:] if isinstance(item, WorkspaceActionReviewChunk))
-        if decoded != (decoded[0], *entries, *chunks):
-            raise ValueError
-        document = document_type(
-            summary=decoded[0],
-            entries=entries,
-            chunks=chunks,
-        )
+        summary, entries, chunks = _split_review_records(decoded)
+        document = document_type(summary=summary, entries=entries, chunks=chunks)
+        # 重新序列化必须逐字节等于输入：拒绝等价但写法不同的JSON（键序、空白、转义）。
         if document.to_jsonl() != body:
             raise ValueError
         return document
     except (UnicodeError, ValueError, TypeError):
         raise ValueError("Workspace Action Review JSONL无效") from None
+
+
+def _is_preserved_mode_review(lines: list[str]) -> bool:
+    """判断Review是否是保留权限代际：第一行是`spec_version`为`workspace-action-review/v2`的对象。
+
+    Raises:
+        ValueError: 第一行不是合法JSON。
+    """
+    first = json.loads(lines[0]) if lines else None
+    return (
+        isinstance(first, dict)
+        and first.get("spec_version") == "harnessix.workspace-action-review/v2"
+    )
+
+
+def _split_review_records(
+    decoded: tuple[object, ...],
+) -> tuple[
+    WorkspaceActionReviewSummary,
+    tuple[WorkspaceActionReviewEntry, ...],
+    tuple[WorkspaceActionReviewChunk, ...],
+]:
+    """把解码后的记录拆成摘要、条目与正文分块，并要求它们按这个顺序排列。
+
+    第一条必须是摘要；其后先是全部条目，再是全部分块，两类不能交错，也不能出现第二条摘要。
+
+    Raises:
+        ValueError: 记录为空、第一条不是摘要，或顺序不符。
+    """
+    if not decoded or not isinstance(decoded[0], WorkspaceActionReviewSummary):
+        raise ValueError
+    entries = tuple(item for item in decoded[1:] if isinstance(item, WorkspaceActionReviewEntry))
+    chunks = tuple(item for item in decoded[1:] if isinstance(item, WorkspaceActionReviewChunk))
+    if decoded != (decoded[0], *entries, *chunks):
+        raise ValueError
+    return decoded[0], entries, chunks
 
 
 def _chunks(text: str) -> tuple[str, ...]:

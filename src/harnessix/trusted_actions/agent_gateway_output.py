@@ -41,11 +41,13 @@ from harnessix.thread.models import (
 from harnessix.thread.trusted_action_contracts import TrustedActionReview
 from harnessix.trusted_actions.contracts import (
     STALE_PLAN_CODE,
+    ActionAuditEvent,
     ActionExecutionOutcome,
     ActionRouteSnapshot,
 )
 from harnessix.trusted_actions.output_budget import (
     DEFAULT_OUTPUT_BUDGET,
+    ActionOutputBudget,
     bounded_projection,
     projection_checkpointer,
 )
@@ -247,36 +249,22 @@ async def terminal_result(
 
     outcome = normalize_failure_outcome(route.plan, outcome, stage=None, allow_pending_output=True)
     provider = state.outputs.get(call.tool)
-    if outcome.kind != "succeeded" and outcome.artifact_sha256 is None:
-        return build_result(route, call, outcome, origin=origin, approval=approval)
+    # 本函数的每个出口都用同一Route、Tool Call、`origin`与`approval`生成Tool Result，只有结论不同。
+    build_result_for = partial(build_result, route, call, origin=origin, approval=approval)
+    is_failure_without_archive = outcome.kind != "succeeded" and outcome.artifact_sha256 is None
+    if is_failure_without_archive:
+        return build_result_for(outcome)
     if provider is None or route.state == "denied":
-        if outcome.kind == "succeeded" and outcome.output is not None:
-            outcome = await retry_after_host_stall(
-                partial(_inline_success, state, route, outcome, cancel, descriptor),
-                stalled=_projection_timed_out,
-                token=cancel,
-            )
-        return build_result(route, call, outcome, origin=origin, approval=approval)
+        return build_result_for(
+            await _project_inline_outcome(state, route, outcome, cancel, descriptor)
+        )
     event = state.router.events(route.plan.execution.plan_id)[-1]
     if event.output_sha256 is None and event.artifact_sha256 is None:
-        return build_result(route, call, outcome, origin=origin, approval=approval)
-    if (
-        event.to_state != route.state
-        or event.output_sha256 is None
-        or event.artifact_sha256 is None
-        or outcome.artifact_sha256 != event.artifact_sha256
-        or (outcome.output is not None and canonical_digest(outcome.output) != event.output_sha256)
-    ):
-        raise KernelError("trusted_action_output_mismatch", "Action输出与Router审计终态不匹配")
+        return build_result_for(outcome)
+    output_sha256, artifact_sha256 = _validate_audit_digests(route, outcome, event)
     if outcome.output is None and route.plan.execution.secrets:
         # 历史Hash不能证明原Secret值；只恢复已验真的效果元数据，不授予工件或正文。
-        return build_result(
-            route,
-            call,
-            outcome.model_copy(update={"artifact_sha256": None}),
-            origin=origin,
-            approval=approval,
-        )
+        return build_result_for(outcome.model_copy(update={"artifact_sha256": None}))
     try:
         # 投影按审计终态重建同一份输出，再次发布同一Artifact返回已有收据：
         # 卡顿超时可以重做（ADR 0177）。
@@ -290,37 +278,70 @@ async def terminal_result(
                 call,
                 outcome,
                 cancel,
-                output_sha256=event.output_sha256,
-                artifact_sha256=event.artifact_sha256,
+                output_sha256=output_sha256,
+                artifact_sha256=artifact_sha256,
                 descriptor=descriptor,
                 secret_scope=getattr(state, "secret_scope", None),
             ),
-            stalled=_projection_timed_out,
+            stalled=_is_projection_timeout,
             token=cancel,
         )
     except KernelError as error:
         if not metadata_only_on_rejection or error.code not in PUBLIC_OUTPUT_REJECTIONS:
             raise
         # 原Router终态和双Hash已在上方验真；拒绝正文不等于效果未知，也不能再次执行。
-        return build_result(
-            route,
-            call,
-            outcome.model_copy(update={"output": None, "artifact_sha256": None}),
-            origin=origin,
-            approval=approval,
+        return build_result_for(
+            outcome.model_copy(update={"output": None, "artifact_sha256": None})
         )
-
-    result = build_result(
-        route,
-        call,
-        outcome.model_copy(update={"output": projected}),
-        origin=origin,
-        approval=approval,
-    )
+    result = build_result_for(outcome.model_copy(update={"output": projected}))
     return _process_failure_feedback(route, result)
 
 
-def _projection_timed_out(error: Exception) -> bool:
+async def _project_inline_outcome(
+    state: GatewayOutputState,
+    route: ActionRouteSnapshot,
+    outcome: ActionExecutionOutcome,
+    cancel: CancelToken,
+    descriptor: ToolDescriptor | None,
+) -> ActionExecutionOutcome:
+    """在该Tool没有输出Provider、或计划已被拒绝时，给出要投影的结论。
+
+    只有带正文的成功结论需要检查：正文经`_inline_success`的有界预检、审计摘要核对、正式摘要
+    校验与Secret检查后保留；失败结论与没有正文的成功结论原样返回。检查因宿主卡顿抛出
+    `trusted_action_output_timeout`时，由`retry_after_host_stall`重做（ADR 0177）。
+    """
+    if outcome.kind != "succeeded" or outcome.output is None:
+        return outcome
+    return await retry_after_host_stall(
+        partial(_inline_success, state, route, outcome, cancel, descriptor),
+        stalled=_is_projection_timeout,
+        token=cancel,
+    )
+
+
+def _validate_audit_digests(
+    route: ActionRouteSnapshot, outcome: ActionExecutionOutcome, event: ActionAuditEvent
+) -> tuple[str, str]:
+    """核对结论与最后一条审计事件一致，返回审计记录的输出摘要与存档摘要。
+
+    一致指：事件的目标状态就是当前Route状态，两个摘要都已记录，结论的存档摘要相同，
+    结论带正文时正文的规范摘要也相同。
+
+    Raises:
+        KernelError: `trusted_action_output_mismatch`，任何一项不一致。
+    """
+    if (
+        event.to_state != route.state
+        or event.output_sha256 is None
+        or event.artifact_sha256 is None
+        or outcome.artifact_sha256 != event.artifact_sha256
+        or (outcome.output is not None and canonical_digest(outcome.output) != event.output_sha256)
+    ):
+        raise KernelError("trusted_action_output_mismatch", "Action输出与Router审计终态不匹配")
+    return event.output_sha256, event.artifact_sha256
+
+
+def _is_projection_timeout(error: Exception) -> bool:
     return isinstance(error, KernelError) and error.code == "trusted_action_output_timeout"
 
 
@@ -454,7 +475,17 @@ async def _project_output(
     descriptor: ToolDescriptor | None,
     secret_scope: SecretOutputProtection | None,
 ) -> JsonValue:
-    """回调、序列化及正式合同共用投影时限；不改写已持久化的动作事实。"""
+    """回调、序列化及正式合同共用投影时限；不改写已持久化的动作事实。
+
+    步骤：
+    1. `_validate_output_before_publication`在Owner发布Artifact之前检查结论自带的正文。
+    2. Owner按审计摘要重建正文并发布Artifact。
+    3. 对重建值做有界预检与Secret检查，再由`validate_public_projection`核对公开合同与两个摘要。
+
+    全部步骤共用`DEFAULT_OUTPUT_BUDGET.timeout_seconds`秒的时限：超时抛出
+    `trusted_action_output_timeout`；本轮取消（`TurnCancelled`）原样传出；其余异常经
+    `sanitize_gateway_exception`归一为固定错误码。
+    """
 
     budget = DEFAULT_OUTPUT_BUDGET
     deadline = monotonic() + budget.timeout_seconds
@@ -462,28 +493,9 @@ async def _project_output(
     try:
         async with asyncio.timeout(budget.timeout_seconds) as timer:
             await asyncio.sleep(0)
-            if outcome.output is None and route.plan.execution.secrets:
-                # 只有Hash的旧正文无法证明原Secret值；在Owner发布前拒绝恢复正文。
-                raise KernelError(
-                    "trusted_action_secret_unavailable", "Action输出缺少匹配的Secret保护能力"
-                )
-            if outcome.kind == "succeeded":
-                # 即使恢复没有原正文，也不允许无公开合同的Owner先发布工件。
-                public_success_schema(route.plan, descriptor)
-            if outcome.output is not None:
-                # 正式摘要在Owner发布工件之前验证；恢复缺少正文时再核对Owner重建值。
-                preview = bounded_projection(
-                    outcome.output, budget=budget, cancel=cancel, deadline=deadline
-                )
-                _check_secret_output(secret_scope, route, preview, checkpoint)
-                if outcome.kind == "succeeded":
-                    validate_success_summary(
-                        route.plan,
-                        preview,
-                        descriptor=descriptor,
-                        checkpoint=checkpoint,
-                    )
-                checkpoint()
+            _validate_output_before_publication(
+                route, outcome, descriptor, secret_scope, budget, cancel, deadline, checkpoint
+            )
             raw = await cancel.run(
                 provider.output(
                     route,
@@ -516,6 +528,42 @@ async def _project_output(
         raise sanitize_gateway_exception(error, stage="output") from None
     except Exception as error:
         raise sanitize_gateway_exception(error, stage="output") from None
+
+
+def _validate_output_before_publication(
+    route: ActionRouteSnapshot,
+    outcome: ActionExecutionOutcome,
+    descriptor: ToolDescriptor | None,
+    secret_scope: SecretOutputProtection | None,
+    budget: ActionOutputBudget,
+    cancel: CancelToken,
+    deadline: float,
+    checkpoint: Callable[[], None],
+) -> None:
+    """在Owner发布Artifact之前，检查结论自带的正文能否公开。
+
+    任一检查不通过即抛出`KernelError`，调用方不再调用Owner，因此不会发布Artifact。
+
+    Raises:
+        KernelError: `trusted_action_secret_unavailable`，计划绑定了Secret而结论只剩Hash；
+            公开合同缺失、预算超限、Secret检查或正式摘要校验的固定拒绝码。
+    """
+    if outcome.output is None and route.plan.execution.secrets:
+        # 只有Hash的旧正文无法证明原Secret值；在Owner发布前拒绝恢复正文。
+        raise KernelError("trusted_action_secret_unavailable", "Action输出缺少匹配的Secret保护能力")
+    if outcome.kind == "succeeded":
+        # 即使恢复没有原正文，也不允许无公开合同的Owner先发布工件。
+        public_success_schema(route.plan, descriptor)
+    if outcome.output is None:
+        # 结论不带正文（恢复路径）时这里没有可检查的正文；`_project_output`在Owner重建正文
+        # 之后检查重建值。
+        return
+    # 结论自带正文：先做有界预检与Secret检查，成功结论再校验正式摘要。
+    preview = bounded_projection(outcome.output, budget=budget, cancel=cancel, deadline=deadline)
+    _check_secret_output(secret_scope, route, preview, checkpoint)
+    if outcome.kind == "succeeded":
+        validate_success_summary(route.plan, preview, descriptor=descriptor, checkpoint=checkpoint)
+    checkpoint()
 
 
 def _check_secret_output(

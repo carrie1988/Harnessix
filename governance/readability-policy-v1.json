@@ -130,12 +130,8 @@
       "max_lines": 100,
       "max_decision_complexity": 35
     },
-    "harnessix.delivery.filesystem:WorkspaceTransactionRuntime": {
-      "max_lines": 118,
-      "max_decision_complexity": 0
-    },
     "harnessix.delivery.store:SQLiteWorkspaceTransactionStore": {
-      "max_lines": 294,
+      "max_lines": 291,
       "max_decision_complexity": 0
     },
     "harnessix.execution.store:SQLiteExecutionPlanStore": {
@@ -347,11 +343,11 @@
       "max_decision_complexity": 0
     },
     "harnessix.trusted_actions.router:TrustedActionRouter": {
-      "max_lines": 184,
+      "max_lines": 182,
       "max_decision_complexity": 0
     },
     "harnessix.trusted_actions.store:SQLiteActionAuditStore": {
-      "max_lines": 206,
+      "max_lines": 196,
       "max_decision_complexity": 0
     },
     "harnessix.workspace.leases:WorkspaceLeaseStore": {
