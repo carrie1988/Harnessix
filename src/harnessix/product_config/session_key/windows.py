@@ -20,6 +20,14 @@ from harnessix.workspace.windows import WindowsWorkspaceRoot
 
 
 def _exists(path: Path) -> bool:
+    """判断路径上是否有目录项（不跟随符号链接）。
+
+    Args:
+        path: 要检查的路径。
+
+    Returns:
+        目录项存在（包括悬空的符号链接）时为真。
+    """
     try:
         path.lstat()
     except FileNotFoundError:
@@ -31,6 +39,18 @@ def _decode(body: bytes) -> bytes:
     """核对Windows密钥文件的封装并解除DPAPI保护，返回载荷原文。
 
     返回前先试解析一次载荷（解析出的副本随即清零），保证交出的一定是合法载荷。
+
+    文件格式：`WINDOWS_MAGIC`（5 字节）+ 4 字节小端长度 + 经DPAPI保护的载荷；长度必须等于
+    文件总长减 9。
+
+    Args:
+        body: 密钥文件的全部字节。
+
+    Returns:
+        解除保护后的载荷原文。
+
+    Raises:
+        KernelError: `publication_key_unavailable`，魔数或长度不符、解除保护失败或载荷格式错误。
     """
     if (
         not body.startswith(WINDOWS_MAGIC)
@@ -49,6 +69,20 @@ def _load_locked(files: WindowsKeyFiles, root: Path, fault: Callable[[str], None
     没有`key.v1`时：目录里已有Session库则拒绝（不为旧库生成新的身份）；否则沿用上次留下的
     `key.v1.pending`或新写一个，再以不可覆盖的改名发布为`key.v1`。`key.v1`与候选并存不是
     本流程能产生的状态，不自动删除，直接拒绝。
+
+    Args:
+        files: 严格的密钥文件端口。
+        root: 产品状态目录。
+        fault: 故障注入钩子；依次以`key.after_pending`、`key.after_publish`、
+            `key.before_return`调用。
+
+    Returns:
+        载荷原文。
+
+    Raises:
+        BlockingIOError: 另一个进程正持有`.lock`。
+        KernelError: `publication_key_unavailable`，已有Session库却没有密钥、`key.v1`与候选并存，
+            或文件内容不合法。
     """
     folder = root / "session-auth"
     key, pending = folder / "key.v1", folder / "key.v1.pending"
@@ -98,8 +132,8 @@ def load_windows_key(path: Path, fault: Callable[[str], None]) -> bytes:
     if os.name != "nt" or str(path).startswith("\\\\"):
         raise unavailable()
     root, files = None, None
-    handles: list[int] = []
-    private: int | None = None
+    handles: list[int] = []  # 状态目录到`session-auth`的原生句柄链，退出时关闭
+    private: int | None = None  # `session-auth`目录句柄，用于返回前复核安全描述符
     try:
         root = WindowsWorkspaceRoot(path)
         files = WindowsKeyFiles(root)

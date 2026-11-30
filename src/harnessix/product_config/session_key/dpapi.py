@@ -12,11 +12,20 @@ from harnessix.product_config.session_key.codec import MAX_KEY_FILE_BYTES, unava
 class _Blob(ctypes.Structure):
     """Win32的`DATA_BLOB`：字节数与数据指针。"""
 
+    # ctypes结构布局：`size`是数据的字节数（32 位无符号），`data`是数据指针。
     _fields_ = [("size", ctypes.c_uint32), ("data", ctypes.c_void_p)]
 
 
 def _api() -> tuple[Any, Any]:
-    """加载`crypt32`与`kernel32`并声明所用函数的签名；非Windows平台直接拒绝。"""
+    """加载`crypt32`与`kernel32`并声明所用函数的签名；非Windows平台直接拒绝。
+
+    Returns:
+        二元组：`crypt32`库句柄（已声明`CryptProtectData`与`CryptUnprotectData`），`kernel32`
+        库句柄（已声明`LocalFree`）。
+
+    Raises:
+        KernelError: `publication_key_unavailable`，当前不是Windows。
+    """
     if os.name != "nt":
         raise unavailable()
     crypt = ctypes.__dict__["WinDLL"]("crypt32", use_last_error=True)
@@ -67,6 +76,7 @@ def transform(body: bytes, *, unprotect: bool) -> bytes:
     try:
         function = crypt.CryptUnprotectData if unprotect else crypt.CryptProtectData
         # 不使用LOCAL_MACHINE，不提供PromptStruct，也不为失败重试其他身份或明文。
+        # 标志`0x4`是`CRYPTPROTECT_UI_FORBIDDEN`：需要界面交互时直接失败，不弹窗。
         if not function(
             ctypes.byref(source), None, ctypes.byref(extra), None, None, 0x4, ctypes.byref(result)
         ):

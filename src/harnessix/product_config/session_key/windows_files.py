@@ -27,13 +27,22 @@ from harnessix.workspace.windows_private_security import PrivateWindowsSecurity
 # `CreateFileW`的访问权限位：`READ_CONTROL`读取Owner与DACL（每个句柄都要核对权限）；
 # `GENERIC_READ`读正文；`GENERIC_WRITE`写入。目录与只观察属性的句柄不读正文，用
 # `FILE_READ_ATTRIBUTES`代替`GENERIC_READ`。
-_READ_CONTROL = 0x00020000
-_GENERIC_READ = 0x80000000
-_GENERIC_WRITE = 0x40000000
+_READ_CONTROL = 0x00020000  # `READ_CONTROL`
+_GENERIC_READ = 0x80000000  # `GENERIC_READ`
+_GENERIC_WRITE = 0x40000000  # `GENERIC_WRITE`
 
 
 def _desired_access(*, writable: bool, directory: bool, metadata_only: bool) -> int:
-    """返回`CreateFileW`的访问权限：总有`READ_CONTROL`，按对象种类加读权限，写入时加写权限。"""
+    """返回`CreateFileW`的访问权限：总有`READ_CONTROL`，按对象种类加读权限，写入时加写权限。
+
+    Args:
+        writable: 是否请求写权限。
+        directory: 目标是否为目录；目录只取`FILE_READ_ATTRIBUTES`，不读正文。
+        metadata_only: 是否只观察属性；为真时同样只取`FILE_READ_ATTRIBUTES`。
+
+    Returns:
+        访问权限位的组合。
+    """
     read_access = _FILE_READ_ATTRIBUTES if directory or metadata_only else _GENERIC_READ
     access = _READ_CONTROL | read_access
     if writable:
@@ -43,12 +52,27 @@ def _desired_access(*, writable: bool, directory: bool, metadata_only: bool) -> 
 
 # `CreateFileW`的共享方式：只共享读（`FILE_SHARE_READ`）与共享读写（再加`FILE_SHARE_WRITE`）。
 # 0 表示不共享（独占）。
-_SHARE_READ = 1
-_SHARE_READ_WRITE = 3
+_SHARE_READ = 1  # `FILE_SHARE_READ`
+_SHARE_READ_WRITE = 3  # `FILE_SHARE_READ | FILE_SHARE_WRITE`
 
 
 def _raise_open_failure(error: int, *, metadata_only: bool, exclusive: bool) -> NoReturn:
-    """仅观察性缺失返回类型化错误，保留密钥正文及权限、共享冲突的原拒绝。"""
+    """把`CreateFileW`的失败转成异常：只有元数据观察遇到“不存在”时报`FileNotFoundError`。
+
+    Win32错误码：2 是`ERROR_FILE_NOT_FOUND`，3 是`ERROR_PATH_NOT_FOUND`，32 是
+    `ERROR_SHARING_VIOLATION`，33 是`ERROR_LOCK_VIOLATION`。读取密钥正文、权限不足等其他失败一律
+    报`publication_key_unavailable`，不能被调用方当作“文件已被安全删除”。
+
+    Args:
+        error: `GetLastError`返回的Win32错误码。
+        metadata_only: 这次打开是否只观察属性。
+        exclusive: 这次打开是否独占。
+
+    Raises:
+        FileNotFoundError: `metadata_only`为真且错误码是 2 或 3。
+        KernelError: `publication_key_busy`，`exclusive`为真且错误码是 32 或 33；
+            其余情况为`publication_key_unavailable`。
+    """
     if metadata_only and error in {2, 3}:
         raise FileNotFoundError("私有元数据目标不存在")
     if exclusive and error in {32, 33}:
@@ -65,6 +89,11 @@ class WindowsKeyFiles:
 
     归属：`root`是借用的，本类不关闭它；`open`返回的句柄归调用方，用`kernel.CloseHandle`关闭；
     `close()`只释放安全描述符。
+
+    Attributes:
+        root: 借用的Workspace根，提供`kernel32`句柄与对象身份查询。
+        kernel: `root`的`kernel32`库句柄，调用方用它的`CloseHandle`关闭句柄。
+        security: Owner与DACL的校验与创建策略，由`security_factory`构造。
     """
 
     def __init__(
@@ -104,7 +133,11 @@ class WindowsKeyFiles:
     def create_directory(self, path: Path) -> None:
         """以私有安全描述符创建目录；目录已存在时不报错，也不修改它的权限。
 
-        已存在的目录是否可信由调用方随后用`open(..., directory=True)`核对。
+        已存在的目录是否可信由调用方随后用`open(..., directory=True)`核对。Win32错误码 183 是
+        `ERROR_ALREADY_EXISTS`。
+
+        Args:
+            path: 要创建的目录的绝对路径。
 
         Raises:
             KernelError: `publication_key_unavailable`，创建失败且原因不是“已存在”。
@@ -139,6 +172,9 @@ class WindowsKeyFiles:
             exclusive: 是否独占（不与任何其他句柄共享）。
             metadata_only: 只请求读取属性与安全信息的权限，不读正文；只能用于已有的普通
                 文件，且可以与别人的独占读写句柄并存。
+
+        Returns:
+            已通过核对的原生句柄（整数）。
 
         Raises:
             ValueError: `metadata_only`与创建、写、目录或独占同时使用。
@@ -189,6 +225,13 @@ class WindowsKeyFiles:
 
         独占打开时不共享（0）；只观察属性的句柄共享读写（`_SHARE_READ_WRITE`）；其余按构造时的
         `shared_reads`只共享读或共享读写。
+
+        Args:
+            exclusive: 是否独占打开。
+            metadata_only: 是否只观察属性。
+
+        Returns:
+            共享方式位：0、`_SHARE_READ`或`_SHARE_READ_WRITE`。
         """
         if exclusive:
             return 0
@@ -203,6 +246,10 @@ class WindowsKeyFiles:
         拒绝Reparse Point，访问不会经链接落到受管目录之外；拒绝多硬链接的文件，避免借另一个
         名字绕开名称与权限检查（与ADR 0023读端口的规则相同）。前三项不成立时抛出
         `publication_key_unavailable`；Owner与DACL不符时由安全策略`self.security`抛出。
+
+        Args:
+            handle: 刚打开的原生句柄。
+            directory: 期望的对象类型是否为目录。
         """
         object_information = self.root._information(handle)
         if object_information.attributes & _FILE_ATTRIBUTE_REPARSE_POINT:
@@ -217,11 +264,28 @@ class WindowsKeyFiles:
         """读出一个私有文件的全部内容（不超过`MAX_KEY_FILE_BYTES`）。
 
         读取前后的大小与修订身份必须一致，否则视为被并发改动而拒绝。
+
+        Args:
+            path: 文件的绝对路径。
+
+        Returns:
+            文件的全部字节。
+
+        Raises:
+            KernelError: `publication_key_unavailable`，超限、读取失败、读取期间被改动或权限不符。
         """
         return _read_key_file(self, path)
 
     def write_new(self, path: Path, body: bytes) -> None:
-        """独占地新建文件并写入`body`，落盘后返回；目标已存在时失败，不覆盖。"""
+        """独占地新建文件并写入`body`，落盘后返回；目标已存在时失败，不覆盖。
+
+        Args:
+            path: 新文件的绝对路径。
+            body: 文件内容，1 到`MAX_KEY_FILE_BYTES`字节。
+
+        Raises:
+            KernelError: `publication_key_unavailable`，长度不合法、目标已存在或写入、刷新失败。
+        """
         _write_new_key_file(self, path, body)
 
     def lock(self, path: Path) -> int:
@@ -229,12 +293,27 @@ class WindowsKeyFiles:
 
         调用方用`os.close`关闭描述符，底层句柄随之释放。另一个进程持有时抛出
         `KernelError("publication_key_busy")`。
+
+        Args:
+            path: 锁文件的绝对路径。
+
+        Returns:
+            拥有锁文件句柄的CRT文件描述符。
         """
         return _lock_key_file(self, path)
 
     def publish(self, temporary: Path, target: Path) -> None:
-        """把`temporary`改名为`target`并落盘；`target`已存在或不在同一卷时失败。"""
+        """把`temporary`改名为`target`并落盘；`target`已存在或不在同一卷时失败。
+
+        Args:
+            temporary: 已写好的候选文件。
+            target: 发布后的名字，必须尚不存在。
+
+        Raises:
+            KernelError: `publication_key_unavailable`，改名失败。
+        """
         # 不设置REPLACE_EXISTING或COPY_ALLOWED；只允许同卷不可覆盖提交。
+        # 标志`0x8`是`MOVEFILE_WRITE_THROUGH`：改名落盘后才返回。
         if not self.kernel.MoveFileExW(_api_path(temporary), _api_path(target), 0x8):
             raise unavailable()
 
@@ -244,7 +323,19 @@ class WindowsKeyFiles:
 
 
 def _read_key_file(files: WindowsKeyFiles, path: Path) -> bytes:
-    """`WindowsKeyFiles.read`的实现：一次读完，并核对大小、修订身份与权限在读取前后一致。"""
+    """`WindowsKeyFiles.read`的实现：一次读完，并核对大小、修订身份与权限在读取前后一致。
+
+    Args:
+        files: 文件端口。
+        path: 文件的绝对路径。
+
+    Returns:
+        文件的全部字节。
+
+    Raises:
+        KernelError: `publication_key_unavailable`，超过`MAX_KEY_FILE_BYTES`、读取失败、读到的
+            字节数与大小不符、修订身份变化或权限不符。
+    """
     handle = files.open(path)
     try:
         before = files.root._information(handle)
@@ -266,7 +357,17 @@ def _read_key_file(files: WindowsKeyFiles, path: Path) -> bytes:
 
 
 def _write_new_key_file(files: WindowsKeyFiles, path: Path, body: bytes) -> None:
-    """`WindowsKeyFiles.write_new`的实现：只新建、独占，写完全部字节后刷新到磁盘。"""
+    """`WindowsKeyFiles.write_new`的实现：只新建、独占，写完全部字节后刷新到磁盘。
+
+    Args:
+        files: 文件端口。
+        path: 新文件的绝对路径。
+        body: 文件内容，1 到`MAX_KEY_FILE_BYTES`字节。
+
+    Raises:
+        KernelError: `publication_key_unavailable`，长度不合法、创建失败、某次写入失败或写入
+            字节数异常、刷新失败。
+    """
     if not 1 <= len(body) <= MAX_KEY_FILE_BYTES:
         raise unavailable()
     handle = files.open(path, create=1, writable=True, exclusive=True)
@@ -293,7 +394,21 @@ def _write_new_key_file(files: WindowsKeyFiles, path: Path, body: bytes) -> None
 
 
 def _lock_key_file(files: WindowsKeyFiles, path: Path) -> int:
-    """`WindowsKeyFiles.lock`的实现：独占打开锁文件，并把句柄转成CRT描述符交给调用方。"""
+    """`WindowsKeyFiles.lock`的实现：独占打开锁文件，并把句柄转成CRT描述符交给调用方。
+
+    `create=4`是`OPEN_ALWAYS`：不存在则创建，存在则打开。
+
+    Args:
+        files: 文件端口。
+        path: 锁文件的绝对路径。
+
+    Returns:
+        CRT文件描述符；转换失败时句柄在本函数里关闭后重新抛出。
+
+    Raises:
+        KernelError: `publication_key_busy`，另一个进程持有该文件；其余打开失败为
+            `publication_key_unavailable`。
+    """
     import msvcrt
 
     handle = files.open(path, create=4, writable=True, exclusive=True)
