@@ -1,4 +1,7 @@
-"""Sandbox与网络隔离：把已验证意图冻结为可执行且可重放的计划。"""
+"""Sandbox与网络隔离：构造容器命令、执行身份与Sandbox Profile三种合同，并算出各自的摘要。
+
+调用方只给出内容，摘要在这里计算；任何不符合合同的输入统一转成`KernelError`。
+"""
 
 from __future__ import annotations
 
@@ -19,6 +22,15 @@ from harnessix.sandbox.contracts import (
 
 
 def build_container_command(argv: tuple[str, ...], *, profile_digest: str) -> ContainerCommandSpec:
+    """构造容器命令合同并算出摘要。
+
+    Args:
+        argv: 容器内要执行的命令行；第一项成为容器的entrypoint。
+        profile_digest: 命令所绑定的Sandbox Profile摘要。
+
+    Raises:
+        KernelError: `sandbox_command_invalid`，argv或摘要不符合合同。
+    """
     payload = {
         "spec_version": "harnessix.container-command/v1",
         "argv": list(argv),
@@ -40,6 +52,17 @@ def build_container_execution(
     *,
     owner_capability_digest: str,
 ) -> ContainerExecutionSpec:
+    """把容器命令、进程规格与Owner能力摘要绑成一次执行的合同，并算出摘要。
+
+    Args:
+        command: 容器命令。
+        process: 进程规格；必须是与`command`同一条argv的非终端调用，它的process_id就是这次
+            执行的身份。
+        owner_capability_digest: 将要拉起引擎CLI的Process Owner的能力摘要。
+
+    Raises:
+        KernelError: `sandbox_execution_invalid`，各部分互不一致或不符合合同。
+    """
     payload = {
         "spec_version": "harnessix.container-execution/v1",
         "command": command.model_dump(mode="json", warnings="error"),
@@ -69,6 +92,25 @@ def build_container_sandbox_profile(
     workspace_path: str = DEFAULT_CONTAINER_WORKSPACE,
     environment: tuple[tuple[str, str], ...] = (),
 ) -> ContainerSandboxProfile:
+    """构造容器Sandbox Profile并算出摘要。
+
+    `task_dependencies`、`workspace_path`与`environment`取默认值时不进入摘要，
+    与Profile合同序列化时省略它们的规则一致。
+
+    Args:
+        image: 以`@sha256:`摘要固定的镜像引用。
+        workspace_mode: 工作区的挂载方式。
+        network: 网络策略快照。
+        limits: 资源上限；为None时用`SandboxResourceLimits`的默认值。
+        run_as: 容器内进程的`uid:gid`。
+        egress_gateway_digest: 出口网关摘要；选择性网络必须提供，其余模式必须为None。
+        task_dependencies: 是否挂载任务依赖目录。
+        workspace_path: 工作区在容器内的挂载点。
+        environment: 固定的非Secret环境预设，须按名称排序。
+
+    Raises:
+        KernelError: `sandbox_profile_invalid`，任一项不符合Profile合同。
+    """
     selected_limits = limits or SandboxResourceLimits()
     payload: dict[str, object] = {
         "spec_version": "harnessix.container-sandbox-profile/v1",

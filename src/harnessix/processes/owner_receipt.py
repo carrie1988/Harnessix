@@ -1,4 +1,13 @@
-"""受监督进程：签名、原子发布并验证Process Owner事实回执。"""
+"""受监督进程：签名、原子发布并验证Process Owner事实回执。
+
+回执是Owner向Supervisor报告进程事实的唯一通道。Owner在进程启动后、输出有进展时和结束时，
+把一份完整的回执原子地写到Run目录的`receipt.json`，覆盖上一份；Supervisor轮询读取。回执用Lease中的
+`owner_token`做HMAC-SHA256签名，并带`process_id`与`owner_identity`，读取方据此拒绝被改动、
+串到别的进程或出自其他Owner的回执。
+
+本模块不决定何时轮询，也不把回执写进Lease（见`receipt_polling.py`、`receipt_projection.py`）；
+Windows上打开与替换回执文件的细节在`windows_receipt.py`。
+"""
 
 from __future__ import annotations
 
@@ -24,8 +33,12 @@ from harnessix.processes.supervision_contracts import (
 )
 from harnessix.tools.contracts import Revision
 
+# 回执文件的字节上限，写入和读取两侧都按它拒绝。
 MAX_OWNER_RECEIPT_BYTES = 64 * 1024
+# 原始输出字节计数的上限（有符号64位整数的最大值）；原始输出只计数和求摘要，不落盘。
 MAX_RAW_PROCESS_OUTPUT_BYTES = 2**63 - 1
+# 读取回执时每次尝试之前的等待秒数。只有两种情况会进入下一次尝试：Windows上的瞬时共享或访问冲突，
+# 以及读取期间回执文件被新版本替换；其他失败立即报错。
 _WINDOWS_RECEIPT_READ_DELAYS = (0.0, 0.002, 0.01, 0.05, 0.1, 0.25, 0.5)
 
 
@@ -39,17 +52,25 @@ class RawProcessOutputObservation(SupervisionContract):
 
     @model_validator(mode="after")
     def consistent_empty_output(self) -> Self:
+        """校验字节数为零时摘要是空串的SHA-256。"""
         if self.observed_bytes == 0 and self.sha256 != hashlib.sha256(b"").hexdigest():
             raise ValueError("空Process原始输出摘要不一致")
         return self
 
 
+# v1与v2回执共有的字段和形状校验；不直接实例化。
+#
+# 校验保证：`pid`与`started_at`同有同无；running必须有二者，并且没有`finished_at`、`stop_reason`和
+# `returncode`；终态必须有带时区的`finished_at`和`stop_reason`；exited必须启动过并带`returncode`，
+# 其他状态不带；failed必须从未启动，原因只能是launch_failed；unknown的原因只能是cleanup_failed或
+# unknown；结束不早于开始。
 class _ProcessOwnerReceiptFacts(SupervisionContract):
     # 版本占位保持原v1字段顺序；具体子类各自约束Literal，不相互覆写。
     spec_version: str
     process_id: UUID
     owner_identity: Revision
     state: Literal["running", "exited", "failed", "unknown"]
+    # Owner一侧的回执序号，从1起递增；Supervisor忽略序号不大于已接受值的回执。它与Lease的序号无关。
     sequence: int = Field(ge=1)
     pid: int | None = Field(default=None, ge=2, le=2**32 - 1)
     started_at: datetime | None = None
@@ -58,10 +79,12 @@ class _ProcessOwnerReceiptFacts(SupervisionContract):
     stop_reason: ProcessStopReason | None = None
     stdout: ProcessOutputObservation
     stderr: ProcessOutputObservation
+    # 以owner_token为密钥、对除本字段外全部字段的规范JSON计算的HMAC-SHA256。
     mac: Revision = Field(repr=False)
 
     @model_validator(mode="after")
     def receipt_shape(self) -> Self:
+        """校验运行态与终态各自必须出现和不得出现的字段；逐项条件见类上方的说明。"""
         running = self.state == "running"
         started = self.pid is not None and self.started_at is not None
         if (self.pid is None) != (self.started_at is None):
@@ -93,12 +116,15 @@ class _ProcessOwnerReceiptFacts(SupervisionContract):
         return self
 
 
+# v1回执：只含脱敏后的输出观察。PTY与ConPTY终端下Owner发布这一版。
 class ProcessOwnerReceipt(_ProcessOwnerReceiptFacts):
     spec_version: Literal["harnessix.process-owner-receipt/v1"] = (
         "harnessix.process-owner-receipt/v1"
     )
 
 
+# v2回执：在v1之上增加两路输出脱敏之前的原始观察（字节数、摘要、是否结束）。pipe终端下Owner发布这一
+# 版；需要证明原始字节的读取方（Git基准）要求必须是它。
 class ProcessOwnerReceiptV2(_ProcessOwnerReceiptFacts):
     spec_version: Literal["harnessix.process-owner-receipt/v2"] = (
         "harnessix.process-owner-receipt/v2"
@@ -127,6 +153,7 @@ def parse_owner_receipt(body: bytes | str) -> OwnerReceipt:
 
 
 def _canonical_payload(receipt: OwnerReceipt) -> bytes:
+    """返回MAC的输入：除`mac`外全部字段的规范JSON（键排序、无空白、UTF-8）。"""
     payload = receipt.model_dump(mode="json", exclude={"mac"}, warnings="error")
     return json.dumps(
         payload,
@@ -138,6 +165,11 @@ def _canonical_payload(receipt: OwnerReceipt) -> bytes:
 
 
 def owner_receipt_mac(receipt: OwnerReceipt, owner_token: Revision) -> str:
+    """用`owner_token`计算回执的HMAC-SHA256（十六进制）；不读取回执里已有的`mac`。
+
+    Raises:
+        KernelError: `process_owner_token_invalid`，`owner_token`不是32字节的十六进制。
+    """
     try:
         key = bytes.fromhex(owner_token)
     except ValueError:
@@ -224,6 +256,21 @@ def sign_owner_receipt(
     raw_stdout: RawProcessOutputObservation | None = None,
     raw_stderr: RawProcessOutputObservation | None = None,
 ) -> OwnerReceipt:
+    """按给定事实构造一份回执并签名；Owner发布回执前调用。
+
+    两路原始观察都给出时生成v2回执，都不给出时生成v1回执。函数只在内存中构造，
+    写文件由`write_owner_receipt`完成。
+
+    Args:
+        sequence: Owner一侧的回执序号，从1起递增。
+        owner_token: 签名密钥，来自启动请求。
+        raw_stdout: 脱敏之前的stdout观察；必须与`raw_stderr`同时给出或同时省略。
+
+    Raises:
+        KernelError: `process_owner_receipt_invalid`，只给出了一路原始观察；
+            `process_owner_token_invalid`，密钥格式无效。
+        pydantic.ValidationError: 事实不满足回执的形状约束。
+    """
     if (raw_stdout is None) != (raw_stderr is None):
         raise KernelError("process_owner_receipt_invalid", "Process owner原始双流观察不完整")
     facts = dict(
@@ -257,6 +304,20 @@ def verify_owner_receipt(
     process_id: UUID,
     owner_identity: Revision | None = None,
 ) -> OwnerReceipt:
+    """核对回执的合同形状、所属进程、Owner标识与MAC，返回重新校验过的回执。
+
+    MAC用常数时间比较。通过核对只说明回执出自持有`owner_token`的Owner并且属于这个进程；是否比已接受
+    的回执更新由调用方按`sequence`判断。
+
+    Args:
+        owner_token: Lease中保存的签名密钥。
+        process_id: 期望的进程标识。
+        owner_identity: 期望的Owner实例标识；为`None`时不核对这一项。
+
+    Raises:
+        KernelError: `process_owner_receipt_invalid`，形状、进程、Owner标识或MAC任一不符；
+            `process_owner_token_invalid`，密钥格式无效。
+    """
     try:
         checked = parse_owner_receipt(receipt.model_dump_json(warnings="error"))
     except (ValidationError, ValueError, TypeError):
@@ -271,6 +332,12 @@ def verify_owner_receipt(
 
 
 def _read_owner_receipt_once(path: Path) -> OwnerReceipt:
+    """读一次回执文件并按合同解析，不验证MAC。
+
+    POSIX上不跟随符号链接；文件大小必须在上限内，读到的字节数必须与打开时的大小一致。
+    Windows经`windows_receipt.open_owner_receipt`打开，其“回执已被替换”的错误原样传播，
+    供调用方重试。
+    """
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -319,6 +386,16 @@ def read_owner_receipt(
     process_id: UUID,
     owner_identity: Revision | None = None,
 ) -> OwnerReceipt:
+    """读取并验证Run目录中的当前回执；Supervisor每次轮询调用。
+
+    读取可能因重试而阻塞近一秒，异步调用方应放到线程中执行。
+
+    Raises:
+        KernelError: `process_owner_receipt_missing`，回执文件不存在（Owner尚未发布）；
+            `process_owner_receipt_invalid`，文件损坏、读取失败、重试耗尽，或回执未通过
+            `verify_owner_receipt`；`process_owner_token_invalid`，密钥格式无效。失败阶段记录在异常
+            的notes里，不含回执内容。
+    """
     receipt: OwnerReceipt | None = None
     for index, delay in enumerate(_WINDOWS_RECEIPT_READ_DELAYS):
         if delay:

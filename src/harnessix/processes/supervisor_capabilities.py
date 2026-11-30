@@ -16,7 +16,14 @@ from harnessix.processes.windows_conpty import conpty_available
 
 
 def posix_process_implementation_digest() -> str:
-    """绑定POSIX Owner源码、解释器对象和文件身份。"""
+    """绑定POSIX Owner源码、解释器对象和文件身份。
+
+    摘要按列出的源码文件的字节计算，其中任何文件的改动（包括注释）都会改变摘要；Supervisor启动
+    进程时要求计划绑定的能力与当前探测结果相同，所以按旧摘要构建的计划此后不能再启动。
+
+    Raises:
+        KernelError: `process_capability_unavailable`，解释器或源码文件无法读取。
+    """
 
     root = Path(__file__).parent
     paths = tuple(
@@ -64,7 +71,15 @@ def probe_posix_process_capability() -> ProcessCapabilityProbe:
 
 
 def windows_process_implementation_digest() -> str:
-    """绑定Windows Owner源码与三个必要可执行文件。"""
+    """绑定Windows Owner源码与三个必要可执行文件。
+
+    三个可执行文件是当前解释器和PATH上的`cmd.exe`、`powershell.exe`，各取路径、大小与修改时间。
+    源码部分的规则同`posix_process_implementation_digest`。
+
+    Raises:
+        KernelError: `process_platform_unsupported`，不是Windows；`process_capability_unavailable`，
+            某个可执行文件找不到，或文件无法读取。
+    """
 
     if os.name != "nt":
         raise KernelError("process_platform_unsupported", "Windows Process能力不可用")

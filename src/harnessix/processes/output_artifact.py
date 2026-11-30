@@ -1,4 +1,10 @@
-"""ProcessResult已捕获双流的有界、二进制安全 JSONL 文档。"""
+"""ProcessResult已捕获双流的有界、二进制安全 JSONL 文档。
+
+文档是一份Artifact正文：首行是摘要记录，其后是先stdout后stderr的Base64分片。每行不超过Artifact单页上
+限，整份不超过Artifact上限。Artifact读取路径用`parse_process_output_document`核对已归档的正文。
+
+本模块不写Artifact存储，也不处理受监督进程的输出归档（见`trusted_output.py`）。
+"""
 
 from __future__ import annotations
 
@@ -13,12 +19,16 @@ from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES, MAX_PAGE_BYTES
 from harnessix.processes.contracts import MAX_CAPTURE_BYTES, ProcessResult, ProcessStream
 from harnessix.tools.contracts import ReadContract, Revision
 
+# 每个分片承载的原始字节数；Base64后为16 KiB，连同JSON字段仍低于Artifact单页上限。
 PROCESS_OUTPUT_CHUNK_BYTES = 12 * 1024
+# 分片数上限：两路输出各自最多MAX_CAPTURE_BYTES字节。
 MAX_PROCESS_OUTPUT_CHUNKS = 2 * (
     (MAX_CAPTURE_BYTES + PROCESS_OUTPUT_CHUNK_BYTES - 1) // PROCESS_OUTPUT_CHUNK_BYTES
 )
 
 
+# 文档摘要里的一路输出：文档实际携带的前缀（字节数与摘要）以及进程实际写出的总量（字节数与摘要）。
+# 校验保证携带的字节不多于观察到的字节，`truncated`当且仅当两者不等。
 class ProcessOutputStreamSummary(ReadContract):
     stream: Literal["stdout", "stderr"]
     captured_bytes: int = Field(ge=0, le=MAX_CAPTURE_BYTES)
@@ -30,6 +40,7 @@ class ProcessOutputStreamSummary(ReadContract):
 
     @model_validator(mode="after")
     def consistent_counts(self) -> Self:
+        """校验携带字节数不超过观察字节数，并且截断标志与两者的差一致。"""
         if self.observed_bytes < self.captured_bytes or self.truncated != (
             self.observed_bytes > self.captured_bytes
         ):
@@ -37,6 +48,8 @@ class ProcessOutputStreamSummary(ReadContract):
         return self
 
 
+# 文档的首条记录：两路输出的摘要与整体是否完整。校验保证`complete`为真当且仅当两路都读到结尾
+# 并且没有截断。
 class ProcessOutputSummary(ReadContract):
     kind: Literal["summary"] = "summary"
     version: Literal["process-output/v1"] = "process-output/v1"
@@ -46,12 +59,15 @@ class ProcessOutputSummary(ReadContract):
 
     @model_validator(mode="after")
     def truthful_completeness(self) -> Self:
+        """校验`complete`与两路输出的EOF、截断事实一致。"""
         expected = all(stream.eof and not stream.truncated for stream in (self.stdout, self.stderr))
         if self.complete != expected:
             raise ValueError("进程输出完整性与双流证据不一致")
         return self
 
 
+# 一个输出分片：所属的流、在该流已捕获前缀中的字节偏移、长度和Base64数据。校验保证数据是规范Base64并
+# 且长度与`size_bytes`相同。
 class ProcessOutputChunk(ReadContract):
     kind: Literal["chunk"] = "chunk"
     stream: Literal["stdout", "stderr"]
@@ -60,10 +76,12 @@ class ProcessOutputChunk(ReadContract):
     data_base64: str = Field(max_length=4 * ((PROCESS_OUTPUT_CHUNK_BYTES + 2) // 3), repr=False)
 
     def data(self) -> bytes:
+        """返回分片的原始字节。"""
         return base64.b64decode(self.data_base64, validate=True)
 
     @model_validator(mode="after")
     def canonical_data(self) -> Self:
+        """校验数据是规范Base64，并且解码后的长度等于`size_bytes`。"""
         data = self.data()
         if (
             len(data) != self.size_bytes
@@ -86,15 +104,22 @@ def _reject_constant(_: str) -> None:
     raise ValueError("JSON不允许非有限数字")
 
 
+# 完整的输出文档：一条摘要加全部分片。由`process_output_document`从ProcessResult生成，
+# 或由`parse_process_output_document`从Artifact正文读回。
+#
+# 校验保证：分片先stdout后stderr，同一流内偏移连续；拼回的每路字节与摘要里的字节数、SHA-256一致（未
+# 截断时还要等于观察摘要）；序列化后每行与整份都在Artifact的字节边界之内。
 class ProcessOutputDocument(ReadContract):
     summary: ProcessOutputSummary
     chunks: tuple[ProcessOutputChunk, ...] = Field(max_length=MAX_PROCESS_OUTPUT_CHUNKS)
 
     def to_jsonl(self) -> bytes:
+        """序列化为规范JSONL正文：摘要在首行，分片按原顺序各占一行。"""
         return b"".join(_record_bytes(record) for record in (self.summary, *self.chunks))
 
     @model_validator(mode="after")
     def complete_captured_prefix(self) -> Self:
+        """校验分片顺序与偏移、拼回的字节与摘要一致，以及序列化后的大小在Artifact边界之内。"""
         grouped: dict[str, bytearray] = {"stdout": bytearray(), "stderr": bytearray()}
         previous_stream = "stdout"
         for chunk in self.chunks:

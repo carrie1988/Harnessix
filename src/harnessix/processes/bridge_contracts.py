@@ -9,9 +9,13 @@ from pydantic import Field, field_validator, model_validator
 from harnessix.domain.digests import digest
 from harnessix.tools.contracts import ReadContract, Revision
 
+# Process Action工具版本的固定前缀；完整版本是该前缀加`.`和64位十六进制的宿主绑定指纹。
 PROCESS_ACTION_POLICY: Literal["host-process-action/v1"] = "host-process-action/v1"
+# AgentProcessCallPlan的版本，同时作为各身份摘要的域标签，避免与其他用途的摘要相撞。
 PROCESS_AGENT_POLICY: Literal["agent-host-process/v1"] = "agent-host-process/v1"
+# 审批请求可以携带AgentProcessCallPlan的两个模型工具名。
 PROCESS_AGENT_FRONTENDS = frozenset({"host.process", "run_tests"})
+# 由稳定调用身份派生Action ID（UUIDv5）时使用的固定命名空间；改动它会使已记录的Action ID全部对不上。
 PROCESS_ACTION_NAMESPACE = UUID("6bdd9f7c-58cf-56ba-9561-45aa4030bf71")
 
 
@@ -42,6 +46,10 @@ def process_action_identity(
     binding_fingerprint: str,
     principal_fingerprint: str,
 ) -> str:
+    """把稳定请求身份与Action的指纹、工具版本、宿主绑定和主体指纹合成一个摘要。
+
+    Action ID与幂等键都由它派生，所以同一次Agent调用在同一宿主绑定下重放时得到相同的Action。
+    """
     return digest(
         (
             PROCESS_AGENT_POLICY,
@@ -55,6 +63,11 @@ def process_action_identity(
 
 
 def process_binding_from_version(version: str) -> str:
+    """从Process Action工具版本中取出宿主绑定指纹。
+
+    Raises:
+        ValueError: 版本不是`host-process-action/v1.`加64位小写十六进制的形式。
+    """
     prefix = f"{PROCESS_ACTION_POLICY}."
     binding = version.removeprefix(prefix)
     if (
@@ -90,12 +103,14 @@ class AgentProcessCallPlan(ReadContract):
     @field_validator("workspace")
     @classmethod
     def absolute_workspace(cls, value: str) -> str:
+        """校验工作区是绝对路径。"""
         if not Path(value).is_absolute():
             raise ValueError("Process调用工作区必须使用绝对路径")
         return value
 
     @model_validator(mode="after")
     def validate_binding(self) -> Self:
+        """校验请求身份、Action ID、幂等键、宿主绑定和审批指纹都能由本计划的其余字段重新算出。"""
         request_id = process_call_request_id(
             self.thread_id,
             self.turn_id,

@@ -1,4 +1,9 @@
-"""Process公开输出合同：历史纯摘要与经审计的有界诊断预览分版验证。"""
+"""Process公开输出合同：历史纯摘要与经审计的有界诊断预览分版验证。
+
+这些合同只用于校验。公开摘要的JSON由`trusted_output.trusted_process_public_output`从归档文档派生，
+`trusted_actions.public_outcomes`再按`version`选出对应的合同验证；审计摘要按原JSON计算，不经这里重新
+编码。v1到v4并存，是为了让已经审计过的旧结果仍能按原形状通过验证。
+"""
 
 from __future__ import annotations
 
@@ -29,6 +34,7 @@ class PublicProcessStreamSummary(ReadContract):
 
     @model_validator(mode="after")
     def consistent_prefix(self) -> Self:
+        """校验落盘字节不多于观察字节、截断标志与两者的差一致，并且空流的摘要是空串的SHA-256。"""
         if (
             self.persisted_bytes > self.observed_bytes
             or self.truncated != (self.persisted_bytes < self.observed_bytes)
@@ -55,6 +61,11 @@ class _PublicProcessOutputFields(ReadContract):
 
     @model_validator(mode="after")
     def truthful_terminal(self) -> Self:
+        """校验终态事实自洽。
+
+        只有exited带`returncode`；`complete`为真时两路都已读到结尾且未截断；
+        failed、unknown的停止原因在各自允许的范围内。
+        """
         if (self.state == "exited") != (self.returncode is not None) or (
             self.complete
             and not all(item.eof and not item.truncated for item in (self.stdout, self.stderr))
@@ -86,6 +97,11 @@ class PublicProcessStreamPreview(ReadContract):
 
     @model_validator(mode="after")
     def truthful_text(self) -> Self:
+        """校验正文的字节数与可显示性。
+
+        `size_bytes`是正文的UTF-8字节数；正文只含可显示字符与制表、回车、换行；
+        正文为null时长度必须为零。
+        """
         if self.text is None:
             if self.size_bytes != 0:
                 raise ValueError("不可见预览不能携带正文长度")
@@ -96,6 +112,7 @@ class PublicProcessStreamPreview(ReadContract):
         return self
 
 
+# v2诊断预览：stdout与stderr各一段前缀。
 class PublicProcessDiagnosticPreview(ReadContract):
     stdout: PublicProcessStreamPreview
     stderr: PublicProcessStreamPreview
@@ -109,6 +126,7 @@ class PublicProcessOutputSummaryV2(_PublicProcessOutputFields):
 
     @model_validator(mode="after")
     def consistent_preview(self) -> Self:
+        """校验各流预览不超过落盘字节数，并且`truncated`当且仅当预览字节少于观察字节。"""
         for name in ("stdout", "stderr"):
             stream = getattr(self, name)
             preview = getattr(self.diagnostic_preview, name)
@@ -129,6 +147,7 @@ class PublicProcessStreamTail(ReadContract):
 
     @model_validator(mode="after")
     def truthful_text(self) -> Self:
+        """校验正文的字节数与可显示性；正文为null时长度与偏移都必须为零。"""
         if self.text is None:
             if self.size_bytes != 0 or self.offset != 0:
                 raise ValueError("不可见预览不能携带正文长度或偏移")
@@ -139,6 +158,7 @@ class PublicProcessStreamTail(ReadContract):
         return self
 
 
+# v3诊断预览：stdout与stderr各一段尾部。
 class PublicProcessDiagnosticTail(ReadContract):
     stdout: PublicProcessStreamTail
     stderr: PublicProcessStreamTail
@@ -152,6 +172,7 @@ class PublicProcessOutputSummaryV3(_PublicProcessOutputFields):
 
     @model_validator(mode="after")
     def consistent_preview(self) -> Self:
+        """校验各流预览区间落在落盘字节之内，并且`truncated`当且仅当预览字节少于观察字节。"""
         for name in ("stdout", "stderr"):
             stream = getattr(self, name)
             preview = getattr(self.diagnostic_preview, name)
@@ -172,11 +193,13 @@ class PublicProcessStreamTailV4(PublicProcessStreamTail):
 
     @model_validator(mode="after")
     def truthful_removal(self) -> Self:
+        """校验正文为null的预览不携带被去除的转义字节数。"""
         if self.text is None and self.removed_escape_bytes != 0:
             raise ValueError("不可见预览不能携带去除字节数")
         return self
 
 
+# v4诊断预览：stdout与stderr各一段去除终端转义序列后的尾部。
 class PublicProcessDiagnosticTailV4(ReadContract):
     stdout: PublicProcessStreamTailV4
     stderr: PublicProcessStreamTailV4
@@ -193,6 +216,11 @@ class PublicProcessOutputSummaryV4(_PublicProcessOutputFields):
 
     @model_validator(mode="after")
     def consistent_preview(self) -> Self:
+        """校验各流预览覆盖的原流区间与观察摘要一致。
+
+        覆盖区间是正文加被去除的转义序列，必须落在落盘字节之内；
+        `truncated`当且仅当覆盖的字节少于观察字节。
+        """
         for name in ("stdout", "stderr"):
             stream = getattr(self, name)
             preview = getattr(self.diagnostic_preview, name)

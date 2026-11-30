@@ -1,4 +1,16 @@
-"""受监督进程：跨平台启动、控制、恢复并回收独立Process Owner。"""
+"""受监督进程：跨平台启动、控制、恢复并回收独立Process Owner。
+
+Supervisor运行在宿主进程里。每次启动的顺序固定：核对审批与Owner能力 → 写入prepared Lease → 创建Run
+目录 → Lease进入starting → 启动（或取用待命的）Owner并交付Start帧 → 轮询签名回执并据此推进Lease。
+目标进程由Owner拥有；Supervisor只持有控制管道写端和Owner子进程句柄，从不按PID向目标进程发信号。
+
+崩溃与恢复：Lease与回执都在磁盘上。宿主重启后`reconcile`只依据这两者判断结局——旧宿主的控制管道
+已随它关闭，Owner会以`host_lost`终止进程并留下终态回执；等不到回执时Lease记为`unknown`，不猜测进程
+是否还在。同一个Process ID只能启动一次：Lease已经存在即拒绝，不自动重放。
+
+本模块不负责：构建Spec、启动绑定与Lease初值（`supervision_planner.py`），Lease的存储与迁移规则
+（`supervision_store.py`），Owner一侧的行为（`posix_owner.py`、`windows_owner.py`），以及沙箱。
+"""
 
 from __future__ import annotations
 
@@ -68,10 +80,15 @@ from harnessix.workspace.contracts import ResourceAccess
 from harnessix.workspace.snapshot import verify_workspace_snapshot
 
 _TERMINAL_STATES = frozenset({"exited", "failed", "unknown"})
+# 串行化Windows上Owner的启动：启动期间控制管道句柄被临时设为可继承。
 _WINDOWS_SPAWN_LOCK = threading.Lock()
 
 
 def _validated_lease(lease: ProcessLease, **changes: object) -> ProcessLease:
+    """返回应用了`changes`的新Lease，并按合同重新校验；不满足时抛出`process_lease_invalid`。
+
+    `model_copy`不运行校验器，所以经JSON往返一次。
+    """
     candidate = lease.model_copy(update=changes)
     try:
         return ProcessLease.model_validate_json(candidate.model_dump_json(warnings="error"))
@@ -80,6 +97,7 @@ def _validated_lease(lease: ProcessLease, **changes: object) -> ProcessLease:
 
 
 def _materialize_argv(spec: ProcessSpec) -> tuple[str, ...]:
+    """把Spec变成POSIX上实际执行的命令行：argv原样使用，`posix_sh`交给`/bin/sh -c`。"""
     if spec.invocation == "argv":
         return spec.argv
     if spec.invocation == "posix_sh":
@@ -89,6 +107,16 @@ def _materialize_argv(spec: ProcessSpec) -> tuple[str, ...]:
 
 
 class SupervisedProcess:
+    """一个受监督进程在宿主一侧的句柄：读取回执推进Lease，并经控制管道向Owner下发命令。
+
+    由Supervisor启动进程时创建的句柄持有控制管道写端和Owner子进程，可以写stdin、调整终端尺寸和
+    停止进程。恢复或只读查询时创建的句柄两者都没有，只能`refresh`与`output`；它上面的控制调用
+    以`process_not_owned`失败。
+
+    `_lock`串行化同一句柄上的回执读取、Lease迁移和控制帧写入。Lease进入终态时控制管道随即关闭；
+    Owner子进程在`wait`正常返回前回收。句柄绑定创建它的事件循环。
+    """
+
     def __init__(
         self,
         store: SQLiteProcessLeaseStore,
@@ -99,6 +127,16 @@ class SupervisedProcess:
         control_fd: int | None = None,
         owner: subprocess.Popen[bytes] | None = None,
     ) -> None:
+        """绑定一份已落盘的Lease及其Run目录；不启动任何东西。
+
+        Args:
+            store: Lease库；句柄经它提交每次迁移，但不负责关闭它。
+            lease: 当前Lease快照。
+            run_directory: 回执与输出文件所在的Run目录。
+            owner_identity: 期望的Owner实例标识；为`None`时采用第一份通过验证的回执里的标识。
+            control_fd: 控制管道写端，句柄接管并负责关闭；没有控制权时为`None`。
+            owner: Owner子进程，用于发现它已经退出并回收它；没有时为`None`。
+        """
         self._store = store
         self._lease = lease
         self._run_directory = run_directory
@@ -111,6 +149,7 @@ class SupervisedProcess:
 
     @property
     def lease(self) -> ProcessLease:
+        """最近一次迁移后的Lease快照；读取它不访问磁盘，也不刷新回执。"""
         return self._lease
 
     async def refresh(self) -> ProcessLease:
@@ -140,6 +179,19 @@ class SupervisedProcess:
             return self._apply_receipt(receipt)
 
     async def wait(self, cancel: CancelToken | None = None) -> ProcessLease:
+        """轮询回执直到Lease进入终态，回收Owner子进程后返回终态Lease。
+
+        取消不会让本调用提前返回：`cancel`置位时向Owner发一次`cancelled`停止命令，然后继续等到
+        终态，结果体现在Lease的`stop_reason`里而不是异常。调用方任务被取消时同样先请求停止并等到
+        终态，再抛出`CancelledError`。
+
+        Args:
+            cancel: 当前Turn的取消令牌；省略时只能靠任务取消或进程自行结束。
+
+        Raises:
+            KernelError: 回执无法通过验证（`process_owner_receipt_invalid`等），或Lease迁移被
+                存储拒绝（`process_lease_stale`、`process_transition_invalid`等）。
+        """
         cancellation_sent, delays = False, receipt_poll_delays(0.02)
         try:
             while self._lease.state not in _TERMINAL_STATES:
@@ -157,6 +209,18 @@ class SupervisedProcess:
         return self._lease
 
     async def send_stdin(self, data: bytes) -> None:
+        """把一段数据经Owner写入目标进程的stdin。
+
+        返回只表示命令已写入控制管道，不表示目标进程已经读到。累计输入超过Spec的输入预算或stdin
+        已关闭时，Owner以`input_limit`终止进程。
+
+        Args:
+            data: 1到65536字节。
+
+        Raises:
+            KernelError: `process_input_invalid`（长度或类型不符）、`process_not_owned`（已到终态
+                或本句柄没有控制管道）、`process_control_lost`（控制管道已断开）。
+        """
         if type(data) is not bytes or not data or len(data) > 64 * 1024:
             raise KernelError("process_input_invalid", "Process stdin分片无效")
         await self._send(
@@ -166,9 +230,20 @@ class SupervisedProcess:
         )
 
     async def close_stdin(self) -> None:
+        """请求Owner关闭目标进程的stdin；已排队的输入先写完。
+
+        Raises:
+            KernelError: `process_not_owned`或`process_control_lost`，含义同`send_stdin`。
+        """
         await self._send(ProcessOwnerCommand(operation="close_stdin"))
 
     async def resize(self, columns: int, rows: int) -> None:
+        """请求Owner调整PTY尺寸。只对PTY终端有效：pipe终端的Owner收到后按故障终止进程。
+
+        Raises:
+            KernelError: `process_terminal_invalid`（列数不在20到1000或行数不在5到1000之间）、
+                `process_not_owned`、`process_control_lost`。
+        """
         try:
             command = ProcessOwnerCommand(operation="resize", columns=columns, rows=rows)
         except ValidationError:
@@ -176,6 +251,15 @@ class SupervisedProcess:
         await self._send(command)
 
     async def stop(self, reason: Literal["cancelled", "closed"] = "cancelled") -> None:
+        """请求Owner终止整个进程树；只发出请求，不等进程结束（等待用`wait`）。
+
+        Lease为running时先迁移为stopping再发命令。已到终态时什么都不做；控制管道已经断开时不报
+        错，结局仍由回执决定。Owner只记录最先到达的停止原因，所以本次的`reason`不一定是最终原因。
+
+        Raises:
+            KernelError: `process_not_owned`，本句柄没有控制管道；以及Lease迁移被存储拒绝时
+                的错误。
+        """
         async with self._lock:
             if self._lease.state in _TERMINAL_STATES:
                 return
@@ -194,6 +278,15 @@ class SupervisedProcess:
                     raise
 
     async def output(self, stream: Literal["stdout", "stderr"]) -> bytes:
+        """刷新Lease后读取一路已落盘的输出前缀，并按Lease里的字节数与SHA-256核对。
+
+        Returns:
+            脱敏后的落盘内容；输出超过预算时只是前缀。进程仍在运行时是截至最近一份回执的部分。
+
+        Raises:
+            KernelError: `process_output_corrupt`，文件不可读或与Lease不一致；以及`refresh`
+                可能抛出的错误。
+        """
         await self.refresh()
         observation = self._lease.stdout if stream == "stdout" else self._lease.stderr
         path = self._run_directory / f"{stream}.bin"
@@ -229,6 +322,7 @@ class SupervisedProcess:
             )
 
     async def aclose(self) -> None:
+        """释放句柄：进程还没到终态时以`closed`原因停止并等到终态，然后关闭控制管道。可重复调用。"""
         if self._closed:
             return
         self._closed = True
@@ -242,6 +336,7 @@ class SupervisedProcess:
             await self._send_locked(command)
 
     async def _send_locked(self, command: ProcessOwnerCommand) -> None:
+        """在已持有`_lock`时把一条控制帧完整写入管道；写失败即关闭管道并报控制通道断开。"""
         if self._lease.state in _TERMINAL_STATES or self._control_fd is None:
             raise KernelError("process_not_owned", "当前Runtime不拥有该Process控制通道")
         body = command.model_dump_json(warnings="error").encode("utf-8") + b"\n"
@@ -261,6 +356,7 @@ class SupervisedProcess:
             view = view[written:]
 
     def _apply_receipt(self, receipt: OwnerReceipt) -> ProcessLease:
+        """把一份已验证的回执投影成Lease迁移并提交；进入终态后关闭控制管道。"""
         current = self._lease
         updated = _validated_lease(current, **lease_changes_from_receipt(current, receipt))
         self._store.transition(current, updated)
@@ -270,6 +366,7 @@ class SupervisedProcess:
         return updated
 
     def _mark_unknown(self, reason: Literal["host_lost", "cleanup_failed"]) -> ProcessLease:
+        """没有回执可依据时把Lease记为`unknown`终态：不断言进程已经停止，也不断言它还在。"""
         current = self._lease
         updated = _validated_lease(
             current,
@@ -287,6 +384,7 @@ class SupervisedProcess:
         return self._owner is not None and self._owner.poll() is not None
 
     async def _wait_terminal(self) -> None:
+        """以固定20毫秒间隔轮询到终态；供任务被取消后的收尾使用。"""
         while self._lease.state not in _TERMINAL_STATES:
             await self.refresh()
             await asyncio.sleep(0.02)
@@ -320,6 +418,10 @@ class _ProcessObservation:
         return self._store.load(process_id)
 
     def active_leases(self) -> tuple[ProcessLease, ...]:
+        """只读返回Lease库里全部未到终态的Lease，按Process ID排序。
+
+        结果包含以前的宿主进程留下的Lease；启动恢复据此找出需要`reconcile`的进程。
+        """
         return self._store.active()
 
     async def output(self, process_id: UUID, stream: Literal["stdout", "stderr"]) -> bytes:
@@ -338,6 +440,16 @@ class _ProcessObservation:
 
 
 class PosixProcessSupervisor(_ProcessObservation):
+    """POSIX上的Process Supervisor：在一个状态根目录下启动、查询、恢复受监督进程。
+
+    状态根里是Lease库`process-leases.db`和各次运行的目录`runs/<process_id>/`（回执与落盘输出）。
+    实例拥有Lease库连接、它启动的全部句柄和可选的待命Owner；`aclose`以`closed`原因停止仍在运行的
+    进程并释放这些资源，用作异步上下文管理器时退出即关闭。
+
+    Owner能力在构造时探测并冻结，每次启动前重新探测：Owner实现或解释器发生变化后拒绝启动。
+    实例绑定一个事件循环。
+    """
+
     def __init__(
         self,
         state_root: str | Path,
@@ -346,7 +458,20 @@ class PosixProcessSupervisor(_ProcessObservation):
         output_redaction: OutputRedactionSource | None = None,
         standby_owner: bool = False,
     ) -> None:
-        """standby_owner为真时为下一条命令预先启动Owner（ADR 0168 D6），供连续执行命令的宿主用。"""
+        """standby_owner为真时为下一条命令预先启动Owner（ADR 0168 D6），供连续执行命令的宿主用。
+
+        Args:
+            state_root: 状态根目录；不存在时创建，必须是当前用户私有的真实目录。
+            terminate_grace_seconds: Owner发出SIGTERM后等多久补发SIGKILL，0到5秒。
+            output_redaction: 除注入的Secret之外，输出落盘前还要脱敏的原值来源。
+            standby_owner: 是否保有待命Owner。第一条命令仍然现场启动Owner，之后每次交付Start帧
+                后都在后台为下一条命令准备一个。
+
+        Raises:
+            KernelError: `process_platform_unsupported`、`process_invalid_limits`、
+                `process_state_invalid`（状态根不安全）、`process_store_version`、
+                `process_capability_unavailable`（Owner实现无法取证）。
+        """
         if os.name != "posix":
             raise KernelError("process_platform_unsupported", "POSIX Process Supervisor不可用")
         if not 0 <= terminate_grace_seconds <= 5:
@@ -368,6 +493,7 @@ class PosixProcessSupervisor(_ProcessObservation):
 
     @property
     def capability(self) -> ProcessCapabilityProbe:
+        """构造时冻结的Owner能力；构建计划和调用`start`必须使用这一份。"""
         return self._capability
 
     async def __aenter__(self) -> Self:
@@ -393,7 +519,36 @@ class PosixProcessSupervisor(_ProcessObservation):
         checkpoint: ExecutionApprovalCheckpoint | None = None,
         intent_arguments: Mapping[str, JsonValue] | None = None,
     ) -> SupervisedProcess:
-        """绑定Execution Plan后启动独立Owner；已有Process ID或失效审批均拒绝执行。"""
+        """绑定Execution Plan后启动独立Owner；已有Process ID或失效审批均拒绝执行。
+
+        返回时Owner已经报告了启动结果：Lease通常是running，目标进程没能启动时是failed，极快结束的
+        命令可能已经是exited。之后用返回的句柄`wait`或控制进程。
+
+        Lease写入之前的失败不留下任何持久状态。写入之后Lease就是这次启动的唯一事实：Owner启动或
+        交付失败时它被记为failed；等待Owner期间调用方任务被取消时它停在starting，交给`reconcile`
+        收尾。
+
+        Args:
+            plan: 已定稿的执行计划；它的Workspace快照、环境和Secret绑定都会在这里重新核对。
+            spec: 要运行的进程；其`process_id`同时是Lease与Run目录的标识。
+            capability: 构建计划时使用的Owner能力，必须等于`self.capability`。
+            workspace: Workspace根目录；进程的工作目录是它下面计划指定的相对路径。
+            environment: 目标进程的环境变量（不含Secret），必须与计划绑定的完全一致。
+            secrets: 已解析的Secret；其绑定必须与计划一致，名称不得与`environment`重复。
+            checkpoint: 计划的审批检查点；策略为需要审批时必须提供。
+            intent_arguments: 计划里记录的公开参数；省略时要求计划的参数就是Spec本身。
+
+        Returns:
+            持有控制管道的进程句柄，同时登记在本Supervisor上，随`aclose`一起关闭。
+
+        Raises:
+            KernelError: 写入Lease之前——`process_closed`、`approval_required`、
+                `process_capability_mismatch`、`process_already_exists`或`process_lease_conflict`
+                （该Process ID已有Lease）、`execution_plan_stale`（Workspace或环境已变化）、
+                `secret_binding_mismatch`、`process_spec_invalid`、
+                `process_output_protection_unavailable`等。写入Lease之后——`process_launch_failed`
+                （Run目录无法创建、Owner启动失败，或Owner在500次轮询、约5秒内没有报告结果）。
+        """
         binding = _host_binding(plan, spec, capability, environment, intent_arguments)
         return await self._start_bound(
             plan,
@@ -419,6 +574,19 @@ class PosixProcessSupervisor(_ProcessObservation):
         checkpoint: ExecutionApprovalCheckpoint | None = None,
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
     ) -> SupervisedProcess:
+        """按调用方已经构建好的Container启动绑定启动Owner。
+
+        与`start`的区别：启动绑定不在这里从计划推导，而由容器运行时给出（Spec的命令行是它物化出的
+        容器启动命令）；并且可以给出Workspace之外的资源根，供快照核对使用。其余语义、返回值与错误
+        同`start`。
+
+        Args:
+            binding: `kind`为container的启动绑定。
+            external_roots: 外部资源根的名称到（路径、访问方式）的映射。
+
+        Raises:
+            KernelError: `process_binding_invalid`，绑定不是Container绑定；其余同`start`。
+        """
         if binding.kind != "container":
             raise KernelError("process_binding_invalid", "预物化Process必须来自Container绑定")
         return await self._start_bound(
@@ -446,6 +614,12 @@ class PosixProcessSupervisor(_ProcessObservation):
         checkpoint: ExecutionApprovalCheckpoint | None,
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
     ) -> SupervisedProcess:
+        """`start`与`start_prepared`共用的启动流程。
+
+        顺序不能调换：全部核对（审批、能力、重复启动、Workspace快照、环境与Secret）和Start帧的
+        构造都在写入Lease之前完成，所以这些失败不留痕迹；Lease先于Run目录和Owner落盘，所以任何
+        已经启动的Owner都有Lease可查。
+        """
         if self._closed:
             raise KernelError("process_closed", "Process Supervisor已经关闭")
         if not execution_is_approved(plan, checkpoint):
@@ -552,12 +726,15 @@ class PosixProcessSupervisor(_ProcessObservation):
         raise KernelError("process_launch_failed", "Process owner未在时限内报告启动结果")
 
     def _probe_capability(self) -> ProcessCapabilityProbe:
+        """重新探测本平台的Owner能力；Windows子类覆盖。"""
         return probe_posix_process_capability()
 
     def _materialize_argv(self, spec: ProcessSpec) -> tuple[str, ...]:
+        """把Spec变成本平台实际执行的命令行；Windows子类覆盖。"""
         return _materialize_argv(spec)
 
     def _spawn_owner(self, read_fd: int, run_directory: Path) -> subprocess.Popen[bytes]:
+        """现场启动一个Owner子进程并把控制管道读端交给它；Windows子类覆盖。"""
         return spawn_posix_owner(self._root, read_fd, "--run-directory", str(run_directory))
 
     async def run(
@@ -573,6 +750,11 @@ class PosixProcessSupervisor(_ProcessObservation):
         intent_arguments: Mapping[str, JsonValue] | None = None,
         cancel: CancelToken | None = None,
     ) -> ProcessLease:
+        """启动进程并等它结束，返回终态Lease；等同于`start`之后对句柄调用`wait(cancel)`。
+
+        进程自身的结局（非零退出、超时、取消、超出预算）不抛异常，都体现在返回的Lease里。参数与
+        启动阶段的错误见`start`，等待阶段的取消语义与错误见`SupervisedProcess.wait`。
+        """
         handle = await self.start(
             plan,
             spec,
@@ -586,6 +768,17 @@ class PosixProcessSupervisor(_ProcessObservation):
         return await handle.wait(cancel)
 
     async def reconcile(self, process_id: UUID) -> ProcessLease:
+        """为一个可能由以前的宿主进程留下的Lease确定结局，返回终态Lease。
+
+        只读取回执和推进Lease，不发信号、不重新启动：
+        - 已是终态的Lease原样返回；
+        - prepared说明Owner从未启动，记为failed；
+        - 其余状态在一段有限时间内（至少1秒，随终止宽限期延长）等待Owner的终态回执；等不到则记
+          为`unknown`，原因`host_lost`。
+
+        Raises:
+            KernelError: `process_lease_not_found`；回执无法通过验证或迁移被存储拒绝时的错误。
+        """
         lease = self._store.load(process_id)
         if lease.state in _TERMINAL_STATES:
             return lease
@@ -613,6 +806,10 @@ class PosixProcessSupervisor(_ProcessObservation):
         return handle._mark_unknown("host_lost")  # noqa: SLF001 - 恢复端无PID控制权限
 
     async def aclose(self) -> None:
+        """关闭Supervisor：回收待命Owner，停止并等完它启动的全部进程，然后关闭Lease库。
+
+        仍在运行的进程以`closed`原因终止，前台与后台生命周期的进程都一样。可重复调用。
+        """
         if self._closed:
             return
         self._closed = True
@@ -626,6 +823,13 @@ class PosixProcessSupervisor(_ProcessObservation):
 
 
 class WindowsProcessSupervisor(PosixProcessSupervisor):
+    """Windows上的Process Supervisor：流程与POSIX版相同，只替换平台相关的三步。
+
+    替换的是能力探测、命令行物化（`cmd.exe`与`powershell.exe`调用方式）和Owner的启动方式（
+    `windows_owner`，控制管道以句柄继承传递）。目标进程树由Owner用Job Object约束。没有待命Owner，
+    每条命令现场启动。
+    """
+
     def __init__(
         self,
         state_root: str | Path,
@@ -633,6 +837,10 @@ class WindowsProcessSupervisor(PosixProcessSupervisor):
         terminate_grace_seconds: float = 0.5,
         output_redaction: OutputRedactionSource | None = None,
     ) -> None:
+        """参数与错误同POSIX版，只是没有`standby_owner`，并且只能在Windows上构造。
+
+        不调用父类构造函数：父类会拒绝非POSIX平台并探测POSIX能力。
+        """
         if os.name != "nt":
             raise KernelError("process_platform_unsupported", "Windows Process Supervisor不可用")
         if not 0 <= terminate_grace_seconds <= 5:
@@ -651,6 +859,12 @@ class WindowsProcessSupervisor(PosixProcessSupervisor):
         return probe_windows_process_capability()
 
     def _materialize_argv(self, spec: ProcessSpec) -> tuple[str, ...]:
+        """把Spec变成Windows命令行：argv原样使用，`cmd`与`powershell`交给PATH上找到的解释器。
+
+        Raises:
+            KernelError: `process_capability_unavailable`，找不到对应解释器（或调用方式是
+                `posix_sh`）；`process_spec_invalid`，命令行超过CreateProcessW的长度上限。
+        """
         if spec.invocation == "argv":
             argv = spec.argv
         else:
@@ -679,6 +893,11 @@ class WindowsProcessSupervisor(PosixProcessSupervisor):
         return argv
 
     def _spawn_owner(self, read_fd: int, run_directory: Path) -> subprocess.Popen[bytes]:
+        """启动Windows Owner，只让它继承控制管道读端这一个句柄。
+
+        Owner的环境只含解释器目录、System32与系统根，不继承宿主环境。句柄只在创建Owner的瞬间
+        可继承，并通过`handle_list`限定继承范围。
+        """
         import msvcrt
 
         handle = msvcrt.get_osfhandle(read_fd)  # type: ignore[attr-defined]

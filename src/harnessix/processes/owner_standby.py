@@ -20,6 +20,7 @@ from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from pathlib import Path
 
+# Owner进程自身的环境。目标进程的环境只来自Start帧，不继承这里的值。
 _OWNER_ENVIRONMENT = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C"}
 
 
@@ -40,7 +41,11 @@ class _Standby:
 
 
 def spawn_posix_owner(state_root: Path, read_fd: int, *location: str) -> subprocess.Popen[bytes]:
-    """启动一个POSIX Owner；location是`--run-directory`或`--runs-directory`加对应的目录。"""
+    """启动一个POSIX Owner；location是`--run-directory`或`--runs-directory`加对应的目录。
+
+    Owner在自己的会话里运行，工作目录是状态根，标准输入输出都接到空设备；除控制管道读端
+    `read_fd`外不继承任何描述符。调用方仍须自行关闭它手里的`read_fd`。
+    """
     return subprocess.Popen(
         (
             sys.executable,
@@ -85,6 +90,7 @@ def _discard(launch: OwnerLaunch) -> None:
 
 
 def _prepared(pending: Future[_Standby]) -> _Standby | None:
+    """返回一个已完成的future里启动成功的待命Owner；启动被取消或失败时返回None。"""
     if pending.cancelled() or pending.exception() is not None:
         return None
     return pending.result()
@@ -121,6 +127,7 @@ def _run_spawn(
     implementation: Callable[[], str],
     pending: Future[_Standby],
 ) -> None:
+    """后台线程主体：先测Owner实现摘要，再启动Owner，把结果或异常写进future。"""
     if not pending.set_running_or_notify_cancel():
         return
     try:
@@ -221,6 +228,11 @@ async def _start_on_the_spot(
     write: Callable[[int, bytes], None],
     body: bytes,
 ) -> OwnerLaunch:
+    """创建控制管道、现场启动一个Owner并写入Start帧。
+
+    普通异常时杀掉并回收已启动的Owner、关闭管道两端，再原样抛出；成功时读端已关闭，写端随
+    返回值交给调用方。
+    """
     read_fd = write_fd = -1
     owner: subprocess.Popen[bytes] | None = None
     try:

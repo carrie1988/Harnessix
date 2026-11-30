@@ -175,8 +175,10 @@ _PRIVATE_CACHE_VARIABLES = {
     "YARN_CACHE_FOLDER": "yarn",
     "GOCACHE": "go-build",
 }
+# 沙箱内一律指向私有临时目录的变量。
 _TEMPORARY_VARIABLES = ("TMPDIR", "TMP", "TEMP")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+# 代理地址没有写端口时，按协议取的默认端口。
 _DEFAULT_PROXY_PORTS = {
     "http": 80,
     "https": 443,
@@ -241,7 +243,16 @@ def denied_paths(
 
 
 def build_native_sandbox_policy(facts: NativeSandboxFacts) -> NativeSandboxPolicy:
-    """推导策略；工作区或可写目录与拒读路径冲突时报sandbox_root_overlaps_denied。"""
+    """推导策略；工作区或可写目录与拒读路径冲突时报sandbox_root_overlaps_denied。
+
+    可写目录是两个私有目录、`write_roots`，以及读写模式下的工作区。位于可写目录之内的Git目录
+    列为只读；只读模式下工作区本身也列为只读。拦截端口只保留给Seatbelt。
+
+    Raises:
+        KernelError: `sandbox_path_invalid`（有路径不是规范的绝对路径）；
+            `sandbox_root_overlaps_denied`（工作区或某个可写目录是根目录、HOME或HOME的上级，
+            或者位于拒读路径之内）。
+    """
 
     home = str(facts.home)
     workspace = str(facts.workspace)
@@ -342,6 +353,7 @@ def loopback_proxy_ports(proxy_urls: Iterable[str]) -> tuple[int, ...]:
 
 
 def environment_proxy_urls(environ: Mapping[str, str]) -> tuple[str, ...]:
+    """取出环境里各代理变量的值（大小写两种写法都算，`NO_PROXY`除外），按变量名的顺序返回。"""
     return tuple(
         environ[name]
         for name in sorted(PROXY_ENVIRONMENT_NAMES)
@@ -414,6 +426,11 @@ def host_environment(
 def _inherited(
     environ: Mapping[str, str], secret_names: Iterable[str], *, include_proxies: bool
 ) -> dict[str, str]:
+    """从启动环境里筛出允许命令继承的变量。
+
+    只保留白名单里的名字与`LC_`前缀；`include_proxies`为真时再加上代理变量与开发工具设置。
+    Secret的注入名、`HARNESSIX_`开头的变量和值里带NUL的变量一律不继承。
+    """
     excluded = set(secret_names)
     return {
         name: value

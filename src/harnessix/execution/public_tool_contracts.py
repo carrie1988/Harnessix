@@ -12,10 +12,19 @@ from pydantic import Field, JsonValue, field_validator, model_validator
 from harnessix.execution.contracts import ExecutionContract
 from harnessix.tools.contracts import Revision
 
+# 一次Workspace补丁最多涉及的文件数；补丁输入、Diff证据和公开结果的合同共用这个上限。
 MAX_WORKSPACE_PATCH_FILES = 16
 
 
 def skill_relative_path(value: str) -> str:
+    """校验并原样返回Skill内的规范相对路径；供Skill相关合同的字段校验使用。
+
+    规范指：非空、不以`/`开头、不含反斜杠与NUL，并且以`/`分段后没有空段、`.`或`..`。这样的路径无法指
+    到Skill目录之外。
+
+    Raises:
+        ValueError: 路径不规范；在pydantic校验器里会成为校验错误。
+    """
     if (
         not value
         or value.startswith("/")
@@ -68,6 +77,11 @@ class PublicWorkspacePatchOutputV2(PublicWorkspacePatchOutput):
 
     @model_validator(mode="after")
     def consistent_changes(self) -> Self:
+        """校验逐文件摘要与`files`数量一致、路径不重复，并且Diff预览与`diff_sha256`互相吻合。
+
+        预览未截断时，其字节数必须等于完整Diff的字节数、SHA-256等于`diff_sha256`；已截断时必须以固定
+        标记结尾，并且标记之前的字节数小于完整Diff。
+        """
         paths = [change.path for change in self.changes]
         preview = self.diff_preview
         body = preview.text.encode("utf-8")
@@ -91,6 +105,7 @@ class PublicWorkspacePatchOutputV2(PublicWorkspacePatchOutput):
         return self
 
 
+# v3结果里`notes`的条数上限；每条说明的长度上限见WorkspacePatchNote。
 MAX_WORKSPACE_PATCH_NOTES = 4
 # 说明里逐个点名的位置上限；其余只给个数。
 _MAX_LISTED_UNCHANGED_EDITS = 6
@@ -172,6 +187,7 @@ class SkillContent(ExecutionContract):
     @field_validator("resources")
     @classmethod
     def canonical_resources(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        """校验资源路径已排序、不重复，并且每一条都是规范相对路径。"""
         if list(value) != sorted(value) or len(set(value)) != len(value):
             raise ValueError("Skill资源路径必须规范排序且唯一")
         for path in value:
@@ -180,6 +196,7 @@ class SkillContent(ExecutionContract):
 
     @model_validator(mode="after")
     def content_matches_digest(self) -> Self:
+        """校验正文的UTF-8长度不超过262144字节，并且`content_sha256`是它的SHA-256。"""
         if (
             len(self.content.encode()) > 262_144
             or hashlib.sha256(self.content.encode()).hexdigest() != self.content_sha256
@@ -203,10 +220,12 @@ class SkillResourceContent(ExecutionContract):
     @field_validator("path")
     @classmethod
     def valid_path(cls, value: str) -> str:
+        """校验`path`是Skill内的规范相对路径。"""
         return skill_relative_path(value)
 
     @model_validator(mode="after")
     def content_matches_digest(self) -> Self:
+        """校验资源内容的UTF-8长度不超过65536字节，并且`content_sha256`是它的SHA-256。"""
         if (
             len(self.content.encode()) > 65_536
             or hashlib.sha256(self.content.encode()).hexdigest() != self.content_sha256

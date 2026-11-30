@@ -13,7 +13,9 @@ from collections.abc import Sequence
 from harnessix.domain.errors import KernelError
 from harnessix.sandbox.native_contracts import NativeSandboxPolicy
 
+# `seatbelt_argv`默认使用的sandbox-exec路径。
 SEATBELT_EXECUTABLE = "/usr/bin/sandbox-exec"
+# 完整argv的项数上限，取ProcessSpec.argv的项数上限。
 PROCESS_ARGV_LIMIT = 128
 # 名字解析、用户信息、偏好、日志与临时目录查询所需的最小Mach服务；
 # 不含LaunchServices、钥匙串（SecurityServer）、剪贴板与AppleEvents（ADR 0111第2.5节）。
@@ -28,6 +30,7 @@ _MACH_SERVICES = (
     "com.apple.system.notification_center",
     "com.apple.system.opendirectoryd.libinfo",
 )
+# 每份策略固定的开头：默认拒绝，再放行进程创建、同沙箱内的信号、所需的系统服务与整机读取。
 _BASE_RULES = (
     "(version 1)",
     "(deny default)",
@@ -56,7 +59,11 @@ _ENV_FILE_RULE = (
 
 
 def seatbelt_policy(policy: NativeSandboxPolicy) -> tuple[str, tuple[str, ...]]:
-    """返回（策略文本，`-D`参数）；参数名按类别编号，值为策略中的路径。"""
+    """返回（策略文本，`-D`参数）；参数名按类别编号，值为策略中的路径。
+
+    Raises:
+        KernelError: `sandbox_backend_mismatch`，策略不属于Seatbelt后端。
+    """
 
     if policy.backend != "seatbelt":
         raise KernelError("sandbox_backend_mismatch", "策略不属于Seatbelt后端")
@@ -97,7 +104,19 @@ def seatbelt_policy(policy: NativeSandboxPolicy) -> tuple[str, tuple[str, ...]]:
 def seatbelt_argv(
     policy: NativeSandboxPolicy, *, command: Sequence[str], executable: str = SEATBELT_EXECUTABLE
 ) -> tuple[str, ...]:
-    """完整argv；超出ProcessSpec项数上限时失败关闭。"""
+    """完整argv；超出ProcessSpec项数上限时失败关闭。
+
+    形状是`sandbox-exec -p <策略文本> -D名=路径… <command…>`。
+
+    Args:
+        policy: Seatbelt后端的沙箱策略。
+        command: 沙箱内要执行的命令行。
+        executable: sandbox-exec的路径。
+
+    Raises:
+        KernelError: `sandbox_backend_mismatch`（策略不属于Seatbelt后端）；
+            `sandbox_policy_too_large`（argv超过`PROCESS_ARGV_LIMIT`项）。
+    """
 
     text, parameters = seatbelt_policy(policy)
     argv = (executable, "-p", text, *parameters, *command)

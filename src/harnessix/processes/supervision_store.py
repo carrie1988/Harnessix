@@ -1,4 +1,11 @@
-"""受监督进程：以CAS持久化Process Lease状态转换。"""
+"""受监督进程：以CAS持久化Process Lease状态转换。
+
+一个SQLite库里有两张表：`process_leases`保存每个进程的当前Lease，`process_lease_events`按序号保存
+它经历过的每一份完整快照，只追加。每次迁移在一个`BEGIN IMMEDIATE`事务里把库中的当前记录与调用方
+手里的旧Lease逐项比较，完全相同才写入，所以同时推进同一份Lease的两方只有一方成功。
+
+本模块只负责存储和迁移的合法性；由谁推进、依据什么推进见`supervisor.py`。
+"""
 
 from __future__ import annotations
 
@@ -21,7 +28,9 @@ from harnessix.sqlite_database import (
     readonly_database,
 )
 
+# 存储版本。库里记录的版本与它不同即拒绝打开，没有迁移路径。
 _SCHEMA_VERSION = "2"
+# 允许的状态迁移。running→running与stopping→stopping是只更新输出进度的迁移；三个终态没有出边。
 _TRANSITIONS: dict[ProcessLeaseState, frozenset[ProcessLeaseState]] = {
     "prepared": frozenset({"starting", "failed", "unknown"}),
     "starting": frozenset({"running", "exited", "failed", "unknown"}),
@@ -34,9 +43,23 @@ _TRANSITIONS: dict[ProcessLeaseState, frozenset[ProcessLeaseState]] = {
 
 
 class SQLiteProcessLeaseStore:
-    """以完整快照事件持久化Process Lease；不以数字PID作为恢复权限。"""
+    """以完整快照事件持久化Process Lease；不以数字PID作为恢复权限。
+
+    实例持有一个同步SQLite连接，只在创建它的线程里使用；用完调用`close`，或用作上下文管理器。
+    多个实例（包括不同进程里的）可以打开同一个库，写入之间靠事务与CAS比较互斥。
+    """
 
     def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
+        """打开Lease库；默认读写，必要时创建库文件、父目录和表。
+
+        Args:
+            path: 库文件路径。
+            read_only: 为真时以只读方式打开已有的库，不建表，也不核对存储版本。
+
+        Raises:
+            KernelError: `process_store_version`，库的存储版本不受支持。
+            sqlite3.Error: 库无法打开；只读方式下库不存在。
+        """
         self._path = Path(path)
         self._closed = False
         if read_only:
@@ -81,6 +104,15 @@ class SQLiteProcessLeaseStore:
         )
 
     def create(self, lease: ProcessLease) -> None:
+        """写入一份新Lease及其第0号事件；Lease必须是prepared状态、序号为0。
+
+        幂等：库里已有内容完全相同的记录时不做任何事。
+
+        Raises:
+            KernelError: `process_lease_invalid`，Lease不满足合同或不是prepared/0；
+                `process_lease_conflict`，该Process ID已有内容不同的记录（包括已被推进过的同一
+                份Lease）。
+        """
         checked = _validate(lease)
         if checked.state != "prepared" or checked.sequence != 0:
             raise KernelError("process_lease_invalid", "新Process Lease必须从prepared/0开始")
@@ -123,6 +155,15 @@ class SQLiteProcessLeaseStore:
             raise
 
     def transition(self, current: ProcessLease, updated: ProcessLease) -> None:
+        """把Lease从`current`推进到`updated`：在同一事务里更新当前记录并追加一条事件。
+
+        前提是两份Lease的不可变字段相同、序号恰好加1、状态迁移在允许表内，并且库里的当前记录与
+        `current`完全相同。失败时库不变。
+
+        Raises:
+            KernelError: `process_lease_invalid`；`process_transition_invalid`，前三项前提之一不
+                满足；`process_lease_not_found`；`process_lease_stale`，库里的记录已被别人推进。
+        """
         before = _validate(current)
         after = _validate(updated)
         if (
@@ -172,6 +213,12 @@ class SQLiteProcessLeaseStore:
             raise
 
     def load(self, process_id: UUID) -> ProcessLease:
+        """读取一个进程的当前Lease，并核对索引列、正文与最新事件三者一致。
+
+        Raises:
+            KernelError: `process_lease_not_found`；`process_store_corrupt`，记录无法解析或三者
+                不一致。
+        """
         row = self._db.execute(
             "SELECT process_id, plan_id, plan_fingerprint, state, sequence, payload "
             "FROM process_leases WHERE process_id = ?",
@@ -182,6 +229,11 @@ class SQLiteProcessLeaseStore:
         return self._decode_current(row)
 
     def active(self) -> tuple[ProcessLease, ...]:
+        """返回全部未到终态的Lease，按Process ID排序。
+
+        库里的每一份Lease（包括已到终态的）都会被读取并做与`load`相同的核对，任何一份损坏都
+        以`process_store_corrupt`失败。
+        """
         rows = self._db.execute(
             "SELECT process_id, plan_id, plan_fingerprint, state, sequence, payload "
             "FROM process_leases ORDER BY process_id"
@@ -192,6 +244,7 @@ class SQLiteProcessLeaseStore:
         )
 
     def _decode_current(self, row: tuple[object, ...]) -> ProcessLease:
+        """解析一行当前记录，并要求索引列等于正文里的值、最新事件等于当前正文。"""
         if len(row) != 6 or not isinstance(row[5], str):
             raise KernelError("process_store_corrupt", "Process Lease当前记录损坏")
         lease = self._decode(row[5])
@@ -220,6 +273,7 @@ class SQLiteProcessLeaseStore:
             raise KernelError("process_store_corrupt", "Process Lease存储记录损坏") from None
 
     def close(self) -> None:
+        """关闭数据库连接；可重复调用。"""
         if not self._closed:
             self._db.close()
             self._closed = True
@@ -232,6 +286,7 @@ class SQLiteProcessLeaseStore:
 
 
 def _validate(lease: ProcessLease) -> ProcessLease:
+    """经JSON往返重新校验Lease；不满足合同时抛出`process_lease_invalid`。"""
     try:
         return ProcessLease.model_validate_json(lease.model_dump_json(warnings="error"))
     except (ValidationError, ValueError, TypeError):
