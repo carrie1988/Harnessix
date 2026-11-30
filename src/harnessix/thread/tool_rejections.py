@@ -23,7 +23,9 @@ from harnessix.thread.models import (
 
 # 目录拒绝的原因，与ToolCallRejectionContent.reason取值相同。
 RejectionReason = Literal["unregistered_tool", "invalid_arguments_json"]
-# 每种拒绝原因唯一允许的固定结果；文本只陈述合同，不含调用名称或参数值。
+# 每种拒绝原因唯一允许的固定结果：拒绝原因 → (错误码, 持久结果里的中文错误消息)。文本只陈述
+# 合同，不含调用名称或参数值；这些文字写入Session，改动会让已有历史里的拒绝结果无法通过
+# `require_rejection_result`的逐字比较。
 _REJECTION_FAILURES: dict[str, tuple[str, str]] = {
     "unregistered_tool": ("unknown_tool", "工具未注册"),
     "invalid_arguments_json": (
@@ -53,14 +55,35 @@ _MODEL_FEEDBACK: dict[RejectionReason, str] = {
 
 
 def rejection_feedback(reason: RejectionReason) -> str:
-    """该拒绝原因给模型的说明；持久结果仍是rejection_result的固定文本。"""
+    """返回发给模型的拒绝说明；持久结果里仍是`rejection_result`的固定中文消息。
+
+    `models._history`构造模型请求时用它替换固定结果的`error.message`。
+
+    Args:
+        reason: 目录拒绝的原因。
+
+    Returns:
+        `_MODEL_FEEDBACK`里该原因对应的英文说明。
+    """
     return _MODEL_FEEDBACK[reason]
 
 
 def rejection_result(
     call_id: UUID, reason: RejectionReason = "unregistered_tool"
 ) -> ToolResultContent:
-    """该原因唯一允许的拒绝结果；所有效果字段由原合同默认保持为空。"""
+    """构造该拒绝原因唯一允许的固定结果。
+
+    结果的`outcome`为`failed`，错误码与消息取自`_REJECTION_FAILURES`，分类为`TOOL`、不可重试；输出与
+    全部效果字段保持合同默认的None。由`agent.model_sampling`为模型步骤里的目录拒绝配对结果，
+    `agent.tool_execution`在执行时找不到工具定义时也用它返回结果。
+
+    Args:
+        call_id: 被拒绝调用的`call_id`，写入结果。
+        reason: 拒绝原因；默认`unregistered_tool`。
+
+    Returns:
+        新建的固定失败结果。
+    """
     code, message = _REJECTION_FAILURES[reason]
     return ToolResultContent(
         call_id=call_id,
@@ -77,10 +100,15 @@ def rejection_result(
 def require_rejection_result(
     content: ToolResultContent, reason: RejectionReason | None = None
 ) -> None:
-    """给定原因时须逐字等于该原因的固定结果；未知配对时须属于固定结果集合。
+    """要求结果逐字等于某个拒绝原因的固定结果，否则拒绝。
+
+    Args:
+        content: 要核对的Tool Result内容。
+        reason: 结果所配对的拒绝原因；None表示调用方不知道原因（例如只拿到结果），此时结果等于任一
+            原因的固定结果即可。
 
     Raises:
-        KernelError: `invalid_event`，结果不是允许的固定结果。
+        KernelError: 结果不是允许的固定结果时抛出，错误码`invalid_event`。
     """
     reasons: tuple[RejectionReason, ...] = (
         ("unregistered_tool", "invalid_arguments_json") if reason is None else (reason,)
@@ -116,16 +144,24 @@ class _RejectionPairing:
 
     def __init__(self) -> None:
         """建立空的配对状态。"""
+        # 已出现的目录拒绝：`call_id` → 拒绝原因。
         self._reasons_by_call_id: dict[UUID, RejectionReason] = {}
+        # 已配上固定结果的目录拒绝的`call_id`。
         self._settled_call_ids: set[UUID] = set()
+        # 已出现的普通工具调用的`call_id`。
         self._ordinary_call_ids: set[UUID] = set()
+        # 已出现的全部结果（含普通结果）的`call_id`。
         self._result_call_ids: set[UUID] = set()
 
     def add(self, item: Item) -> None:
         """按Item类型记录一条拒绝、普通调用或结果；其他Item不影响配对。
 
         Args:
-            item: 下一条Item。
+            item: 按顺序的下一条Item。
+
+        Raises:
+            KernelError: 普通调用复用了拒绝的`call_id`，或拒绝、结果不满足类文档里的规则时抛出，
+                错误码`invalid_event`。
         """
         content = item.content
         if isinstance(content, ToolCallRejectionContent):
@@ -138,7 +174,11 @@ class _RejectionPairing:
             self._add_result(item, content)
 
     def require_all_settled(self) -> None:
-        """每个目录拒绝都必须已经配对结果。"""
+        """要求每个目录拒绝都已经配对结果；在全部Item加入之后调用。
+
+        Raises:
+            KernelError: 有拒绝没有配对结果时抛出，错误码`invalid_event`。
+        """
         if set(self._reasons_by_call_id) != self._settled_call_ids:
             raise KernelError("invalid_event", "目录拒绝事实缺少配对结果")
 
@@ -148,6 +188,10 @@ class _RejectionPairing:
         Args:
             item: 目录拒绝Item。
             content: 目录拒绝内容。
+
+        Raises:
+            KernelError: `call_id`已被用过，或拒绝Item没有以`COMPLETED`结束、带了错误时抛出，
+                错误码`invalid_event`。
         """
         call_id = content.call_id
         if (
@@ -165,6 +209,10 @@ class _RejectionPairing:
         Args:
             item: Tool Result Item。
             content: Tool Result内容。
+
+        Raises:
+            KernelError: 拒绝已经有结果、结果Item没有以`COMPLETED`结束或带了错误，或结果不是固定
+                结果时抛出，错误码`invalid_event`。
         """
         call_id = content.call_id
         if call_id in self._reasons_by_call_id:
@@ -190,7 +238,14 @@ def _is_completed_without_error(item: Item) -> bool:
 def require_closed_rejections(thread: Thread) -> None:
     """对Fork继承的历史与每个Turn分别校验目录拒绝闭合（见`require_closed_rejection_items`）。
 
-    拒绝不得跨Turn结算；继承历史保持闭合，不转换为待执行调用。
+    拒绝不得跨Turn结算；继承历史保持闭合，不转换为待执行调用。由`reducer.replay`在重放结束时与
+    `Thread`合同的校验器调用。
+
+    Args:
+        thread: 要检查的完整Thread。
+
+    Raises:
+        KernelError: 任一范围内的目录拒绝没有闭合时抛出，错误码`invalid_event`。
     """
     if thread.fork_snapshot is not None:
         require_closed_rejection_items(thread.fork_snapshot.items)

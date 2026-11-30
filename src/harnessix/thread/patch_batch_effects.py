@@ -60,24 +60,33 @@ def validate_effect(
     Raises:
         KernelError: `invalid_event`，任一处不一致或私有效果、公开输出不符合合同。
     """
+    # 1. 私有效果按合同重新校验；整组结果不能同时带单文件效果。
     effect = _copy_effect(content)
+    # 防止同一结果同时声明整组与单文件两种效果，使结论无法确定由哪份证据决定。
     require(content.patch is None, "整组证据不能混入单文件效果")
+    # 2. 找到已决定且仍匹配的整组审批，效果身份必须与审批计划相同。
     request = _require_batch_approval(thread, turn, call)
     plan, backend = request.plan, request.plan.backend
+    # 防止把另一个批次或另一个审批的效果挪到这个调用上。
     require(
         (effect.workspace_id, effect.batch_id, effect.request_id, effect.approval_fingerprint)
         == (backend.workspace_id, backend.batch_id, backend.request_id, plan.approval_fingerprint),
         "整组效果与调用计划错绑",
     )
+    # 3. 执行路径的效果只能在执行工具阶段产生；恢复路径的效果不受此限制。
     require(
         effect.origin == "recovery" or turn.status == TurnStatus.EXECUTING_TOOLS,
         "执行效果只能在执行状态发布",
     )
+    # 4. 带运行事实时核对运行属于这次批准的批次。
     execution = effect.execution
     if execution is not None:
         _require_execution_matches(effect, execution, request)
+    # 5. 汇总效果（`BatchEffect`）决定结论；没有运行事实表示整组没有开始运行，按`not_applied`计。
     aggregate = execution.effect if execution else "not_applied"
+    # 防止把部分应用或未应用的整组记成成功，或把效果未知的整组记成确定的结论。
     require(content.outcome == _outcome_for_aggregate(aggregate), "整组结果与私有效果不一致")
+    # 6. 公开输出（发给模型的结果正文）必须与私有证据一致。
     if content.output is not None:
         _require_public_output_matches(content.output, aggregate, execution, backend)
 
@@ -119,6 +128,7 @@ def _require_batch_approval(
         KernelError: `invalid_event`，没有这样的审批。
     """
     item = approval_for(turn, call)
+    # 防止没有整组审批、审批还没决定或审批指纹已不匹配当前调用时发布整组效果。
     require(
         item is not None
         and item.status == ItemStatus.COMPLETED
@@ -149,6 +159,7 @@ def _require_execution_matches(
     """
     backend = request.plan.backend
     run = execution.run
+    # 防止未结束的运行、别的批次或别的审批的运行，以及成员顺序与计划不同的运行被当作本次执行。
     require(
         run.phase == "finished"
         and run.workspace_id == backend.workspace_id
@@ -158,11 +169,13 @@ def _require_execution_matches(
         == tuple(m.plan_id for m in backend.members),
         "整组运行或有序成员与完整批准不一致",
     )
+    # 被拒绝的整组不应有任何运行事实。
     require(
         request.decision is not None and request.decision.outcome == ApprovalOutcome.APPROVED,
         "未批准组不能带执行事实",
     )
     if effect.origin == "execution":
+        # 执行路径不能报告被中断的运行或恢复观察才有的成员状态，这些只能来自恢复路径。
         require(
             run.stop_reason != "interrupted"
             and all(m.state in _EXECUTION_MEMBER_STATES for m in execution.members),
@@ -174,10 +187,10 @@ def _outcome_for_aggregate(aggregate: str) -> str:
     """汇总效果对应的结果结论：`applied`为`succeeded`，`unknown`为`unknown`，其余为`failed`。
 
     Args:
-        aggregate: 汇总效果：`applied`、`unknown`、`not_applied`等。
+        aggregate: 汇总效果，取`BatchEffect`的值：`not_applied`、`applied`、`partial`或`unknown`。
 
     Returns:
-        对应的Tool Result结论。
+        `applied`返回`succeeded`；`unknown`返回`unknown`；`not_applied`与`partial`返回`failed`。
     """
     if aggregate == "applied":
         return "succeeded"
@@ -197,20 +210,22 @@ def _require_public_output_matches(
     没有运行事实时，阶段按`not_started`、停止原因按None、每个文件的状态按`pending`比较。
 
     Args:
-        output_value: 结果的公开输出。
-        aggregate: 汇总效果。
+        output_value: 结果的公开输出（JSON值），应符合`ManagedPatchBatchOutput`。
+        aggregate: 汇总效果，取`BatchEffect`的值。
         execution: 运行事实；None表示没有运行。
         backend: 审批计划里的整组计划。
 
     Raises:
         KernelError: `invalid_event`，输出不符合合同或与私有证据不一致。
     """
+    # 公开输出是任意JSON值，先按公开输出合同解析；不符合合同时拒绝。
     try:
         output = ManagedPatchBatchOutput.model_validate_json(
             json.dumps(output_value, allow_nan=False)
         )
     except (ValidationError, ValueError, TypeError):
         raise KernelError("invalid_event", "整组公开输出不符合契约") from None
+    # 汇总效果、阶段、停止原因与文件数必须与私有证据一致，防止公开摘要与实际效果不符。
     require(
         output.effect == aggregate
         and output.phase == (execution.run.phase if execution else "not_started")
@@ -218,6 +233,7 @@ def _require_public_output_matches(
         and len(output.files) == len(backend.members),
         "整组公开摘要与私有证据不一致",
     )
+    # 逐个文件核对路径、前后内容摘要与状态；成员数与清单文件数相等由计划合同保证。
     for index, (file, manifest) in enumerate(
         zip(output.files, backend.manifest.files, strict=True)
     ):
