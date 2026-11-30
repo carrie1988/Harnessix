@@ -94,14 +94,6 @@
       "max_lines": 40,
       "max_decision_complexity": 24
     },
-    "harnessix.context.engine:ContextEngine": {
-      "max_lines": 133,
-      "max_decision_complexity": 0
-    },
-    "harnessix.context.engine:ContextEngine._prepare": {
-      "max_lines": 106,
-      "max_decision_complexity": 24
-    },
     "harnessix.context.sources:EnvironmentContextSource": {
       "max_lines": 108,
       "max_decision_complexity": 0

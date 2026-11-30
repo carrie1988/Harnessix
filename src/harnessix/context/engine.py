@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Sequence
-from typing import Literal
+from typing import Any, Literal
 
 from harnessix.context.contracts import (
     CONTEXT_ESTIMATOR,
@@ -189,17 +189,30 @@ class ContextEngine:
         snapshots: tuple[ContextSourceSnapshot, ...] | None = None,
         consistency: ContextConsistencySnapshot | None = None,
     ) -> PreparedContext:
-        """规划的共同部分：核对来源快照，先放必选片段再按优先级尝试可选片段，生成对应版本的检查记录。"""
+        """规划的共同部分：核对来源快照，先放必选片段再按优先级尝试可选片段，生成对应版本的检查记录。
+
+        流程：
+        1. 有来源快照时，快照引用的片段都必须在本次片段里。
+        2. 固定开销 = 历史文档估算量 + 工具定义估算量，必须不超过本步可用输入预算。
+        3. 选择片段（`_select_fragments`）：必选片段全部放入；可选片段按顺序逐个尝试，渲染后的指令
+           加固定开销不超过预算才放入。
+        4. 生成每个片段的决定与指令指纹，按是否有来源快照、一致性快照生成v1、v2或v3检查记录。
+
+        Args:
+            request: 本步的构建输入：模型步骤、历史与工具文档、校准后的输入上限。
+            fragments: 已按优先级排好序的片段。
+            snapshots: 动态来源快照；None表示没有动态来源（生成v1记录）。
+            consistency: 多来源一致性快照；给出时生成v3记录，否则有快照时生成v2记录。
+
+        Returns:
+            渲染后的指令（没有片段时为None）与检查记录。
+
+        Raises:
+            ValueError: 来源快照引用了未知片段。
+            ContextPreparationError: `context_budget_exceeded`，固定开销或必选片段放不进预算。
+        """
         if snapshots is not None:
-            decision_ids = {fragment.fragment_id for fragment in fragments}
-            snapshot_ids = {
-                document.fragment_id
-                for snapshot in snapshots
-                for document in snapshot.documents
-                if document.fragment_id is not None
-            }
-            if not snapshot_ids.issubset(decision_ids):
-                raise ValueError("Context Source 快照与动态 Fragment 不一致")
+            _require_known_snapshot_fragments(fragments, snapshots)
         history_tokens = sum(estimate_tokens(document) for document in request.history_documents)
         tool_tokens = sum(estimate_tokens(document) for document in request.tool_documents)
         limits = _step_limits(self._limits, request.input_limit_tokens)
@@ -208,87 +221,128 @@ class ContextEngine:
             raise ContextPreparationError(
                 "context_budget_exceeded", _overflow(history_tokens, tool_tokens, None, available)
             )
-
-        required = [fragment for fragment in fragments if _METADATA[fragment.kind][2]]
-        optional = [fragment for fragment in fragments if not _METADATA[fragment.kind][2]]
-        included = list(required)
-        instructions = _render(included)
-        instruction_tokens = estimate_tokens(instructions or "")
-        if fixed_tokens + instruction_tokens > available:
-            raise ContextPreparationError(
-                "context_budget_exceeded",
-                _overflow(history_tokens, tool_tokens, instruction_tokens, available),
-            )
-
-        dispositions: dict[str, Literal["included", "omitted_budget"]] = {
-            fragment.fragment_id: "included" for fragment in required
-        }
-        for fragment in optional:
-            candidate = _render([*included, fragment])
-            candidate_tokens = estimate_tokens(candidate or "")
-            if fixed_tokens + candidate_tokens <= available:
-                included.append(fragment)
-                instructions = candidate
-                instruction_tokens = candidate_tokens
-                dispositions[fragment.fragment_id] = "included"
-            else:
-                dispositions[fragment.fragment_id] = "omitted_budget"
-
-        decisions = tuple(
-            ContextFragmentDecision(
-                fragment_id=fragment.fragment_id,
-                kind=fragment.kind,
-                source=fragment.source,
-                trust=_METADATA[fragment.kind][0],
-                priority=_METADATA[fragment.kind][1],
-                required=_METADATA[fragment.kind][2],
-                estimated_tokens=max(1, estimate_tokens(fragment.content)),
-                disposition=dispositions[fragment.fragment_id],
-            )
-            for fragment in fragments
+        instructions, instruction_tokens, dispositions = _select_fragments(
+            fragments, history_tokens, tool_tokens, available
         )
-        fingerprint = hashlib.sha256((instructions or "").encode()).hexdigest()
+        common_fields: dict[str, Any] = {
+            "model_step": request.model_step,
+            "estimator": CONTEXT_ESTIMATOR,
+            "limits": limits,
+            "available_input_tokens": available,
+            "history_tokens": history_tokens,
+            "tool_tokens": tool_tokens,
+            "instruction_tokens": instruction_tokens,
+            "estimated_input_tokens": fixed_tokens + instruction_tokens,
+            "instruction_fingerprint": hashlib.sha256((instructions or "").encode()).hexdigest(),
+            "fragments": _fragment_decisions(fragments, dispositions),
+        }
         inspection: ContextInspectionRecord
         if snapshots is None:
-            inspection = ContextInspection(
-                model_step=request.model_step,
-                estimator=CONTEXT_ESTIMATOR,
-                limits=limits,
-                available_input_tokens=available,
-                history_tokens=history_tokens,
-                tool_tokens=tool_tokens,
-                instruction_tokens=instruction_tokens,
-                estimated_input_tokens=fixed_tokens + instruction_tokens,
-                instruction_fingerprint=fingerprint,
-                fragments=decisions,
-            )
+            inspection = ContextInspection(**common_fields)
         elif consistency is not None:
             inspection = ContextInspectionV3(
-                model_step=request.model_step,
-                estimator=CONTEXT_ESTIMATOR,
-                limits=limits,
-                available_input_tokens=available,
-                history_tokens=history_tokens,
-                tool_tokens=tool_tokens,
-                instruction_tokens=instruction_tokens,
-                estimated_input_tokens=fixed_tokens + instruction_tokens,
-                instruction_fingerprint=fingerprint,
-                fragments=decisions,
-                sources=snapshots,
-                consistency=consistency,
+                **common_fields, sources=snapshots, consistency=consistency
             )
         else:
-            inspection = ContextInspectionV2(
-                model_step=request.model_step,
-                estimator=CONTEXT_ESTIMATOR,
-                limits=limits,
-                available_input_tokens=available,
-                history_tokens=history_tokens,
-                tool_tokens=tool_tokens,
-                instruction_tokens=instruction_tokens,
-                estimated_input_tokens=fixed_tokens + instruction_tokens,
-                instruction_fingerprint=fingerprint,
-                fragments=decisions,
-                sources=snapshots,
-            )
+            inspection = ContextInspectionV2(**common_fields, sources=snapshots)
         return PreparedContext(instructions=instructions, inspection=inspection)
+
+
+def _require_known_snapshot_fragments(
+    fragments: Sequence[ContextFragment], snapshots: tuple[ContextSourceSnapshot, ...]
+) -> None:
+    """来源快照里文档引用的片段都必须在本次片段里。
+
+    Args:
+        fragments: 本次规划的片段。
+        snapshots: 动态来源快照。
+
+    Raises:
+        ValueError: 快照引用了不在`fragments`里的片段。
+    """
+    decision_ids = {fragment.fragment_id for fragment in fragments}
+    snapshot_ids = {
+        document.fragment_id
+        for snapshot in snapshots
+        for document in snapshot.documents
+        if document.fragment_id is not None
+    }
+    if not snapshot_ids.issubset(decision_ids):
+        raise ValueError("Context Source 快照与动态 Fragment 不一致")
+
+
+def _select_fragments(
+    fragments: Sequence[ContextFragment], history_tokens: int, tool_tokens: int, available: int
+) -> tuple[str | None, int, dict[str, Literal["included", "omitted_budget"]]]:
+    """选出放进指令的片段，返回渲染后的指令、指令估算量与每个片段的处理。
+
+    必选片段（`_METADATA`第三项为真）全部放入；之后按`fragments`的顺序逐个尝试可选片段：把它加进去
+    重新渲染，固定开销加新指令估算量不超过`available`时放入，否则记为`omitted_budget`并继续尝试
+    下一个。
+
+    Args:
+        fragments: 已按优先级排好序的片段。
+        history_tokens: 历史文档的估算量。
+        tool_tokens: 工具定义的估算量。
+        available: 本步可用输入预算。以上三者单位都是上下文估算器的Token（`utf8-bytes/v1`，
+            1 Token = 1 个 UTF-8 字节）。
+
+    Returns:
+        (渲染后的指令，没有放入任何片段时为None；指令估算量；片段ID到处理的映射)。
+
+    Raises:
+        ContextPreparationError: `context_budget_exceeded`，必选片段放不进预算。
+    """
+    fixed_tokens = history_tokens + tool_tokens
+    required = [fragment for fragment in fragments if _METADATA[fragment.kind][2]]
+    optional = [fragment for fragment in fragments if not _METADATA[fragment.kind][2]]
+    included = list(required)
+    instructions = _render(included)
+    instruction_tokens = estimate_tokens(instructions or "")
+    if fixed_tokens + instruction_tokens > available:
+        raise ContextPreparationError(
+            "context_budget_exceeded",
+            _overflow(history_tokens, tool_tokens, instruction_tokens, available),
+        )
+    dispositions: dict[str, Literal["included", "omitted_budget"]] = {
+        fragment.fragment_id: "included" for fragment in required
+    }
+    for fragment in optional:
+        candidate = _render([*included, fragment])
+        candidate_tokens = estimate_tokens(candidate or "")
+        if fixed_tokens + candidate_tokens <= available:
+            included.append(fragment)
+            instructions = candidate
+            instruction_tokens = candidate_tokens
+            dispositions[fragment.fragment_id] = "included"
+        else:
+            dispositions[fragment.fragment_id] = "omitted_budget"
+    return instructions, instruction_tokens, dispositions
+
+
+def _fragment_decisions(
+    fragments: Sequence[ContextFragment],
+    dispositions: dict[str, Literal["included", "omitted_budget"]],
+) -> tuple[ContextFragmentDecision, ...]:
+    """按片段顺序生成片段决定：信任级别、优先级与是否必选取自`_METADATA`，估算量至少为 1。
+
+    Args:
+        fragments: 本次规划的片段。
+        dispositions: `_select_fragments`给出的每个片段的处理。
+
+    Returns:
+        与`fragments`一一对应的决定。
+    """
+    return tuple(
+        ContextFragmentDecision(
+            fragment_id=fragment.fragment_id,
+            kind=fragment.kind,
+            source=fragment.source,
+            trust=_METADATA[fragment.kind][0],
+            priority=_METADATA[fragment.kind][1],
+            required=_METADATA[fragment.kind][2],
+            estimated_tokens=max(1, estimate_tokens(fragment.content)),
+            disposition=dispositions[fragment.fragment_id],
+        )
+        for fragment in fragments
+    )
