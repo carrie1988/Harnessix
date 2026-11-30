@@ -165,3 +165,16 @@ def test_cli_missing_credentials_does_not_try_network(tmp_path, capsys, monkeypa
     assert (
         code == 1 and SmokeReport.model_validate_json(output.out).reason == "configuration_invalid"
     )
+
+
+def test_config_is_read_where_the_platform_has_no_nonblocking_flag(tmp_path, capsys, monkeypatch):
+    # Windows没有os.O_NONBLOCK：此前读配置抛AttributeError，报告internal_error。
+    cfg = config()
+    path = tmp_path / "config.json"
+    path.write_text(cfg.model_dump_json())
+    monkeypatch.delenv(cfg.api_key_env, raising=False)
+    monkeypatch.delattr(os, "O_NONBLOCK")
+    code, output = invoke(["--config", str(path), "--allow-network"], capsys)
+    assert (
+        code == 1 and SmokeReport.model_validate_json(output.out).reason == "configuration_invalid"
+    )

@@ -22,7 +22,9 @@ class _SafeParser(argparse.ArgumentParser):
 
 
 def _read_config(path: str) -> SmokeConfig:
-    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    # Windows没有O_NONBLOCK（打开FIFO不阻塞只在POSIX有意义），要O_BINARY才不做换行转换。
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    descriptor = os.open(path, flags)
     with os.fdopen(descriptor, "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError("配置必须是普通文件")
