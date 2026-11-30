@@ -9,8 +9,8 @@ import pytest
 
 from harnessix.agent.model_input_budget import (
     _history_digest,
-    estimate_model_input_tokens,
-    estimate_request_input_tokens,
+    model_input_token_upper_bound,
+    request_input_token_upper_bound,
 )
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.tool_result_view import history_document
@@ -180,10 +180,10 @@ async def test_third_party_fallback_unchanged(tmp_path):
     provider = ScriptedProvider([answer()])
     turn = await run(tmp_path, provider, budget=Budget(max_tokens=2_000, max_output_chars=900))
     request = provider.requests[0]
-    legacy = estimate_model_input_tokens(request.history, request.tools, request.instructions)
+    legacy = model_input_token_upper_bound(request.history, request.tools, request.instructions)
     assert request.consumed_usage is None
     assert request.input_tokens_upper_bound is None
-    assert estimate_request_input_tokens(provider, request, turn, legacy) == legacy
+    assert request_input_token_upper_bound(provider, request, turn, legacy) == legacy
     assert not isinstance(provider, ModelInputTokenEstimator)
     assert not isinstance(object.__new__(AnthropicProvider), ModelInputTokenEstimator)
     assert request.remaining_tokens == min(900, 2_000 - legacy)
@@ -272,11 +272,11 @@ async def test_rewritten_history_does_not_use_old_actual_anchor(tmp_path):
         for inspection in turn.model_history_inspections
     )
     turn = turn.model_copy(update={"model_history_inspections": inspections})
-    legacy = estimate_model_input_tokens(rewritten, request.tools, None, turn=turn, model_step=2)
-    full = estimate_model_input_tokens(rewritten, request.tools, None)
+    legacy = model_input_token_upper_bound(rewritten, request.tools, None, turn=turn, model_step=2)
+    full = model_input_token_upper_bound(rewritten, request.tools, None)
     assert legacy == full and legacy > 10
     expected = provider.adapter.estimate_input_tokens(request)
-    assert estimate_request_input_tokens(provider, request, turn, legacy) == expected
+    assert request_input_token_upper_bound(provider, request, turn, legacy) == expected
 
 
 async def test_quote_result_cannot_turn_descriptor_underestimate_into_wire_bound(tmp_path):
@@ -288,14 +288,14 @@ async def test_quote_result_cannot_turn_descriptor_underestimate_into_wire_bound
     provider = WireProvider([wire_read_step(input_tokens=10), answer()])
     turn = await run(tmp_path, provider, tools=QuoteTools())
     request = provider.requests[1]
-    legacy = estimate_model_input_tokens(
+    legacy = model_input_token_upper_bound(
         request.history, request.tools, None, turn=turn, model_step=2
     )
     wire = provider.adapter.estimate_input_tokens(request)
     assert wire > legacy
     prefix = turn.model_history_inspections[0].history_items
     incremental = provider.adapter.estimate_input_tokens(request, prefix_items=prefix)
-    assert estimate_request_input_tokens(provider, request, turn, legacy) == min(
+    assert request_input_token_upper_bound(provider, request, turn, legacy) == min(
         wire, 10 + incremental
     )
     assert incremental > legacy
@@ -334,11 +334,11 @@ async def test_proven_anchor_uses_only_added_wire_and_full_current_catalog(tmp_p
     previous = turn.model_history_inspections[0]
     full = provider.adapter.estimate_input_tokens(request)
     added = provider.adapter.estimate_input_tokens(request, prefix_items=previous.history_items)
-    legacy = estimate_model_input_tokens(
+    legacy = model_input_token_upper_bound(
         request.history, request.tools, None, turn=turn, model_step=2
     )
     assert full > 10 + added
-    assert estimate_request_input_tokens(provider, request, turn, legacy) == 10 + added
+    assert request_input_token_upper_bound(provider, request, turn, legacy) == 10 + added
     assert added >= 512
 
 
@@ -358,7 +358,7 @@ async def test_changed_model_or_provider_cannot_reuse_actual_anchor(tmp_path, fi
             )
         }
     )
-    assert estimate_request_input_tokens(
+    assert request_input_token_upper_bound(
         provider, request, turn, 1
     ) == provider.adapter.estimate_input_tokens(request)
 

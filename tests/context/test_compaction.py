@@ -180,7 +180,7 @@ async def test_closed_prefix_preserves_current_user_and_original_facts():
     assert_paired_partition(prepared)
     candidate = await validate_compaction(thread, p, summary(prepared), CancelToken())
     assert (candidate.history[0], *candidate.history[2:]) == prepared.retained_history
-    assert candidate.history_tokens <= p.policy.target_history_tokens
+    assert candidate.history_utf8_bytes <= p.policy.target_history_tokens
     assert thread.model_dump_json() == before
     assert candidate.history[1].content.kind == "assistant_message"
     assert json.loads(candidate.history[1].content.text)["authority"] == "none"
@@ -456,7 +456,7 @@ async def test_recent_groups_above_the_target_relax_it_only_up_to_the_given_limi
             policy(retain_recent_groups=retain_recent_groups),
             CancelToken(),
             compaction_id=uuid4(),
-            relaxed_target_limit=limit,
+            relaxed_target_limit_utf8_bytes=limit,
         )
 
     prepared = await relaxed(100_000)

@@ -141,7 +141,7 @@ async def test_summary_ledger_preserves_steps_items_and_cumulative_accounting():
             compaction_id=prepared.plan.compaction_id,
             summary=summary(prepared),
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ),
     )
     turn = thread.turns[-1]
@@ -281,7 +281,7 @@ async def test_failed_candidate_retains_successful_request_and_usage():
                 compaction_id=prepared.plan.compaction_id,
                 summary=summary(prepared),
                 candidate_history_sha256="0" * 64,
-                candidate_history_tokens=candidate.history_tokens,
+                candidate_history_tokens=candidate.history_utf8_bytes,
             ),
         )
     thread = reject(thread)
@@ -342,7 +342,7 @@ async def test_all_compaction_events_require_v14():
             compaction_id=prepared.plan.compaction_id,
             summary=summary(prepared),
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ),
     )
     for payload in payloads:
@@ -366,13 +366,13 @@ async def test_frozen_decisions_replay_after_ledger_sequence_advances():
     thread = finish(observation(start(thread)))
     for field, value in (
         ("summary", summary(prepared, "x" * 2000)),
-        ("candidate_history_tokens", candidate.history_tokens + 1),
+        ("candidate_history_tokens", candidate.history_utf8_bytes + 1),
     ):
         payload = CompactionSummarized(
             compaction_id=prepared.plan.compaction_id,
             summary=summary(prepared),
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ).model_copy(update={field: value})
         with pytest.raises(KernelError):
             apply(thread, payload)

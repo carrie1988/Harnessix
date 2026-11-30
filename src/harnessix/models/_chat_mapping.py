@@ -89,8 +89,10 @@ def build_request(
     require_tool_support(request, supports_tool_calls=config.capabilities.tool_calls)
     names = wire_directory(request)
     tools = _wire_tools(request, names)
-    # 本请求允许的输出上限来源；Runtime没有给出时取Turn的Token预算。
-    remaining = request.remaining_tokens or request.budget.max_tokens
+    # 本请求允许的输出上限，按Provider的Token数解释：取Runtime给出的`remaining_tokens`（未配置
+    # Context Planner时它的数值来自`Budget.max_output_chars`，见`ModelRequest.remaining_tokens`），
+    # 没有给出时取Turn的Token预算`Budget.max_tokens`。
+    output_limit_tokens = request.remaining_tokens or request.budget.max_tokens
     messages = messages_for(request, tool_result_format=config.tool_result_format)
     notes = _request_notes(request, names, include_catalog_note=include_catalog_note)
     # 第 3 步：按前缀缓存布局放置指令与说明。
@@ -107,7 +109,7 @@ def build_request(
             for message in messages
         ]
     # 第 5 步：组装请求体；输出上限按Provider的Token解释。
-    output_tokens = min(config.max_output_tokens, remaining)
+    output_tokens = min(config.max_output_tokens, output_limit_tokens)
     body: dict[str, Any] = {
         "model": config.model,
         "messages": messages,

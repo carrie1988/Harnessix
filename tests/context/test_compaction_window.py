@@ -57,7 +57,7 @@ async def summarized_window_source(thread=None):
             compaction_id=prepared.plan.compaction_id,
             summary=summary(prepared),
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ),
     )
     return source, prepared, candidate, ledger
@@ -238,7 +238,7 @@ async def test_repeated_compaction_uses_prior_window_plus_raw_delta_only():
             compaction_id=second.plan.compaction_id,
             summary=second_summary,
             candidate_history_sha256=second_candidate.history_sha256,
-            candidate_history_tokens=second_candidate.history_tokens,
+            candidate_history_tokens=second_candidate.history_utf8_bytes,
         ),
     )
     second_event = window_event(second_ledger, second_candidate)
@@ -287,7 +287,7 @@ async def test_reopen_activates_committed_candidate_without_provider_request(tmp
             compaction_id=compaction_id,
             summary=compaction_summary,
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ),
     )
     assert persisted.sequence == persisted.turns[-1].compactions[-1].finished_event_sequence

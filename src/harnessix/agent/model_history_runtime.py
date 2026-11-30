@@ -14,9 +14,9 @@ from uuid import UUID
 
 from harnessix.agent.compaction_calibration import (
     SKIPPED_COMPACTION_GROWTH,
-    backoff_ceiling,
+    backoff_ceiling_utf8_bytes,
     calibrated_compaction,
-    relaxed_target_limit,
+    relaxed_target_limit_utf8_bytes,
 )
 from harnessix.agent.compaction_summary_request import SUMMARY_TOOL_CALL
 from harnessix.agent.planning import planning_history_anchors
@@ -86,7 +86,9 @@ def requires_compaction(
 ) -> bool:
     """判断本步是否要压缩：超窗后的被动压缩，或历史超过触发点。
 
-    声明了窗口且已有真实用量时，触发点按真实Token校准。未配置压缩时恒为False。
+    触发点与历史大小都以上下文估算器的UTF-8字节数计（`utf8-bytes/v1`）。声明了窗口且已有真实用量时，
+    触发点按最近一次已完成主请求的“估算字节/真实输入Token”比例从真实窗口换算而来（方法见
+    `calibrated_compaction`），换算后的触发点仍是UTF-8字节数，不是真实Token数。未配置压缩时恒为False。
 
     Args:
         compaction: 自动压缩配置；None表示未配置压缩。
@@ -123,7 +125,7 @@ def history_utf8_bytes(prepared: PreparedModelHistory) -> int:
 
 
 def compaction_backed_off(
-    backoff: Mapping[UUID, int],
+    backoff_utf8_bytes: Mapping[UUID, int],
     token_window: CompactionTokenWindow | None,
     thread: Thread,
     turn_id: UUID,
@@ -134,7 +136,8 @@ def compaction_backed_off(
     历史再增长四分之一前不重试；但历史越过校准的退避上限后必须重试，否则会一直退避到放不下。
 
     Args:
-        backoff: 各Turn上次跳过压缩时的历史字节数。
+        backoff_utf8_bytes: 各Turn上次跳过压缩时的历史大小（退避点），单位是上下文估算器的
+            UTF-8字节数（`history_utf8_bytes`）；没有登记的Turn不在退避中。
         token_window: 模型窗口的Token声明；None时退避不设上限。
         thread: 当前Thread，用于按真实用量校准上限。
         turn_id: 当前Turn。
@@ -144,14 +147,19 @@ def compaction_backed_off(
         True表示仍在退避、本步不规划主动压缩：该Turn有退避点，历史没有越过退避上限，且历史小于
         退避点的 5/4。False表示没有退避点、历史越过了退避上限，或历史已增长到退避点的 5/4 及以上。
     """
-    failed_at = backoff.get(turn_id)
-    if failed_at is None:
+    # 退避点：该Turn上次跳过压缩时的历史UTF-8字节数；没有时不在退避中。
+    failed_at_utf8_bytes = backoff_utf8_bytes.get(turn_id)
+    if failed_at_utf8_bytes is None:
         return False
-    history = history_utf8_bytes(prepared)
-    ceiling = backoff_ceiling(token_window, thread)
-    if ceiling is not None and history > ceiling:
+    current_history_utf8_bytes = history_utf8_bytes(prepared)
+    # 退避上限（UTF-8字节数）：历史越过它时不再退避；None表示没有声明窗口或还没有观测，不设上限。
+    ceiling_utf8_bytes = backoff_ceiling_utf8_bytes(token_window, thread)
+    if ceiling_utf8_bytes is not None and current_history_utf8_bytes > ceiling_utf8_bytes:
         return False
-    return history * _BACKOFF_GROWTH_DENOMINATOR < failed_at * _BACKOFF_GROWTH_NUMERATOR
+    return (
+        current_history_utf8_bytes * _BACKOFF_GROWTH_DENOMINATOR
+        < failed_at_utf8_bytes * _BACKOFF_GROWTH_NUMERATOR
+    )
 
 
 async def plan_history_compaction(
@@ -193,7 +201,7 @@ async def plan_history_compaction(
         token,
         compaction_id=compaction_id,
         anchors=planning_history_anchors(thread),
-        relaxed_target_limit=relaxed_target_limit(calibrated),
+        relaxed_target_limit_utf8_bytes=relaxed_target_limit_utf8_bytes(calibrated),
     )
 
 

@@ -358,10 +358,11 @@ class CompactionCoordinator:
                 或工具视图返回了不合法的选择。
         """
         assert self._services.compaction is not None
-        capacity = self._services.compaction.max_summary_output_tokens
+        # 摘要输出的上限，单位是Provider的Token数，取自压缩配置。
+        capacity_tokens = self._services.compaction.max_summary_output_tokens
         if shared_prefix:
             request = await self._build_shared_prefix_request(
-                thread, turn, planned, model_step, token, capacity=capacity, concise=concise
+                thread, turn, planned, model_step, token, capacity=capacity_tokens, concise=concise
             )
             if request is not None:
                 return request
@@ -370,7 +371,7 @@ class CompactionCoordinator:
             turn,
             planned,
             model_step,
-            capacity=capacity,
+            capacity_tokens=capacity_tokens,
             summary_instructions=SUMMARY_INSTRUCTIONS,
             concise=concise,
         )
@@ -394,7 +395,8 @@ class CompactionCoordinator:
             planned: 已落账的压缩规划；其模型历史就是下一次主请求的历史。
             model_step: 摘要之后将要发起的主模型步骤号。
             token: 当前Turn的取消令牌。
-            capacity: 摘要输出的Token上限（压缩配置的`max_summary_output_tokens`）。
+            capacity: 摘要输出的上限，单位是Provider的Token数（压缩配置的
+                `max_summary_output_tokens`）。
             concise: 是否要求写短（ADR 0182）。
 
         Returns:
@@ -415,7 +417,7 @@ class CompactionCoordinator:
             model_step,
             selection=selection,
             instructions=context.instructions if context is not None else None,
-            capacity=capacity,
+            capacity_tokens=capacity,
             concise=concise,
             notes_in_history=self._services.options.history_notes,
         )
@@ -630,9 +632,9 @@ class CompactionCoordinator:
         )
         self._services.fault("runtime.after_compaction_planned")
         current = get_turn(persisted, turn.turn_id)
-        # 规划落账后剩余的累计Token预算（Provider报告的 Token 数）。
-        remaining = current.budget.max_tokens - current.usage.total_tokens
-        if remaining <= 0:
+        # 规划落账后剩余的累计Turn预算，单位是Provider报告的 Token 数。
+        remaining_turn_tokens = current.budget.max_tokens - current.usage.total_tokens
+        if remaining_turn_tokens <= 0:
             raise KernelError("budget_exceeded", "摘要请求的已知Token预算耗尽")
         return persisted, current
 
@@ -721,7 +723,8 @@ class CompactionCoordinator:
                     compaction_id=planned.plan.compaction_id,
                     summary=compaction_summary,
                     candidate_history_sha256=candidate.history_sha256,
-                    candidate_history_tokens=candidate.history_tokens,
+                    # 持久字段沿用旧名（D1），存的是候选窗口的UTF-8字节数。
+                    candidate_history_tokens=candidate.history_utf8_bytes,
                 )
             ],
         )

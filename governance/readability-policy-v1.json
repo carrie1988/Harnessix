@@ -20,12 +20,12 @@
       "max_lines": 431,
       "max_decision_complexity": 0
     },
-    "harnessix.agent.model_input_budget:estimate_model_input_tokens": {
+    "harnessix.agent.model_input_budget:model_input_token_upper_bound": {
       "max_lines": 46,
       "max_decision_complexity": 21
     },
     "harnessix.agent.model_sampling:ModelSampler": {
-      "max_lines": 280,
+      "max_lines": 279,
       "max_decision_complexity": 0
     },
     "harnessix.agent.runtime:AgentRuntime": {

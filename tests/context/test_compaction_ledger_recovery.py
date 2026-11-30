@@ -117,7 +117,7 @@ async def test_summary_transaction_crash_and_idempotent_recovery(tmp_path, mode,
             compaction_id=identity,
             summary=summary(prepared),
             candidate_history_sha256=candidate.history_sha256,
-            candidate_history_tokens=candidate.history_tokens,
+            candidate_history_tokens=candidate.history_utf8_bytes,
         ),
     )
     index = {"plan": 0, "start": 1, "partial": 2, "finish": 4, "candidate": 5, "recovery": 3}[mode]

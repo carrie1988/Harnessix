@@ -410,7 +410,7 @@ def _summarize(
     # 候选的摘要与大小必须由计划与摘要重算得出，防止伪造压缩后的历史。
     _require(
         candidate.history_sha256 == payload.candidate_history_sha256
-        and candidate.history_tokens == payload.candidate_history_tokens,
+        and candidate.history_utf8_bytes == payload.candidate_history_tokens,
         "摘要候选指纹或Token计数不一致",
     )
     return record.model_copy(
