@@ -221,7 +221,7 @@ supersedes: []
 
 ## 当前增量：Windows命令运行前补上`ProgramFiles(x86)`（0.10.0b14）
 
-- 用户决定（2026-11-11，方案A）：执行计划的环境变量名合同不允许括号且已冻结，`ProgramFiles(x86)`不能随环境继承（0.10.0b13起不再继承）。[`native_shells.POWERSHELL_ARGUMENTS`](../../src/harnessix/product_config/native_shells.py)的固定前缀在设置UTF-8输出之后增加一句`${env:ProgramFiles(x86)}=[Environment]::GetFolderPath('ProgramFilesX86');`，由PowerShell向系统查询该目录并在命令运行前补上，不依赖继承的环境。合同与Schema不变。0.10.0b13及更早版本写入显式配置的参数仍被`fixed_shell`接受。Windows实机用真实PowerShell命令验证读到的值与系统一致。
+- 用户决定（2026-11-11，方案A）：执行计划的环境变量名合同不允许括号且已冻结，`ProgramFiles(x86)`不能随环境继承（0.10.0b13起不再继承）。[`native_shells.POWERSHELL_ARGUMENTS`](../../src/harnessix/product_config/native_shells.py)的固定前缀在设置UTF-8输出之后增加一句`${env:ProgramFiles(x86)}=[Environment]::GetFolderPath('ProgramFilesX86');`，由PowerShell向系统查询该目录并在命令运行前补上，不依赖继承的环境。合同与Schema不变。0.10.0b13及更早版本写下的旧参数自2026-11-30起不再被`fixed_shell`接受（Beta不兼容旧配置）：显式Action配置报`product_action_config_invalid`，状态库里的旧零配置快照报`product_action_config_store_corrupt`。Windows实机用真实PowerShell命令验证读到的值与系统一致。
 
 ## 当前增量：启动前失败归为确定未执行（0.10.0b13）
 
@@ -2069,8 +2069,8 @@ flowchart LR
 
 [`build_product_action_composition`](../../src/harnessix/product_config/action_composition.py)是当前唯一正式产品组合函数。它把
 Workspace Patch能力和每个固定Process Profile的探测结果转换为同一份`ProductActionCapabilityReport`、同一个
-`ProductActionCatalog`和同一个`RouterBackedAgentActionGateway`。兼容函数`build_workspace_patch_composition`仅保留给e3专项测试，
-不再是默认产品组合根。
+`ProductActionCatalog`和同一个`RouterBackedAgentActionGateway`。原先只转调它、留给e3专项测试的兼容函数
+`build_workspace_patch_composition`已于2026-11-30删除，测试直接调用本函数。
 
 Patch在本机安全文件能力成立时生成`apply_patch_batch`及`rollback_workspace_patch`；POSIX需安全文件端口，
 Windows需原生本地NTFS准入。不满足本机端口时两者均生成`omitted/platform_not_supported`。Process按Profile逐项探测，任一Engine、镜像、Owner、Sandbox、资源或Secret证据失败只省略

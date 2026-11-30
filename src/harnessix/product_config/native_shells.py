@@ -34,8 +34,6 @@ POWERSHELL_ARGUMENTS = (
     *_POWERSHELL_OPTIONS,
     _UTF8_OUTPUT + "${env:ProgramFiles(x86)}=[Environment]::GetFolderPath('ProgramFilesX86');",
 )
-# 0.10.0b13及更早版本写入显式配置的参数，仍然接受。
-_LEGACY_POWERSHELL_ARGUMENTS = (*_POWERSHELL_OPTIONS, _UTF8_OUTPUT)
 
 
 # PowerShell以-Command运行时，退出码只看最后一条语句成功与否：原生程序退出2、42都报成1
@@ -82,8 +80,8 @@ def fixed_shell(program: str, arguments: tuple[str, ...], backend: str) -> bool:
     """判断Profile固定的Shell程序与参数是否是允许的组合。
 
     POSIX绝对路径：文件名属于`_POSIX_SHELLS`，参数恰为`("-c",)`或`("-lc",)`。其余（Windows路径）：
-    文件名属于`_POWERSHELLS`，参数是`POWERSHELL_ARGUMENTS`或旧版`_LEGACY_POWERSHELL_ARGUMENTS`，
-    且后端是`host`（PowerShell只用于沙箱外后端）。
+    文件名属于`_POWERSHELLS`，参数恰为`POWERSHELL_ARGUMENTS`，且后端是`host`（PowerShell只用于
+    沙箱外后端）。0.10.0b13及更早版本写下的旧参数（没有`ProgramFiles(x86)`前缀）不再接受。
 
     Args:
         program: Shell程序的绝对路径。
@@ -98,7 +96,7 @@ def fixed_shell(program: str, arguments: tuple[str, ...], backend: str) -> bool:
         return PurePosixPath(program).name in _POSIX_SHELLS and arguments in {("-c",), ("-lc",)}
     return (
         PureWindowsPath(program).name.lower() in _POWERSHELLS
-        and arguments in (POWERSHELL_ARGUMENTS, _LEGACY_POWERSHELL_ARGUMENTS)
+        and arguments == POWERSHELL_ARGUMENTS
         and backend == "host"
     )
 

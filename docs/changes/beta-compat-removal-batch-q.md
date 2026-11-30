@@ -37,6 +37,8 @@ supersedes: []
 | P1 | 产品配置v1合同、`allow_legacy`解码、`migration.py`、`harnessix config migrate`、`record_migration`、迁移收据合同与两份Schema | v1与v2在同一提交（2026-09-09）引入，早于首个公开版本0.10.0b1（2026-11-10）；没有任何发布版本写过v1配置 |
 | P2a | `reasoning_models.effective_timeouts`：默认思考模型上恰为30秒/120秒的等待时间运行时放宽到180秒/900秒 | 只为0.10.0b8之前向导写下的配置；负责人决定配置按字面生效 |
 | P2b | `default_thinking.with_default_thinking_effort`：没有强度的配置运行时补预设协议与`medium` | 只为0.10.0b23之前向导写下的配置；它还把`--thinking-protocol none`的配置改成发送思考参数 |
+| P3 | `native_shells.fixed_shell`接受的0.10.0b13及更早PowerShell参数（`_LEGACY_POWERSHELL_ARGUMENTS`） | 只为b1–b13写下的显式Action配置与零配置快照 |
+| P4 | `action_composition.build_workspace_patch_composition` | 原样转调`build_product_action_composition`的测试别名，产品不调用 |
 
 ## 3. 设计目标与非目标
 
@@ -106,5 +108,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 
 | 条目 | 源码 | 测试 |
 |---|---|---|
+| P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |
+| P4 | [`action_composition.py`](../../src/harnessix/product_config/action_composition.py) | [`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
 | P2a/P2b | [`runtime.py`](../../src/harnessix/product_config/runtime.py)、[`reasoning_models.py`](../../src/harnessix/product_config/reasoning_models.py) | [`test_literal_thinking_config.py`](../../tests/product_config/test_literal_thinking_config.py)、[`test_reasoning_transport_limits.py`](../../tests/product_config/test_reasoning_transport_limits.py)、[`test_thinking_config.py`](../../tests/product_config/test_thinking_config.py) |
 | P1 | [`codec.py`](../../src/harnessix/product_config/codec.py)、[`cli.py`](../../src/harnessix/product_config/cli.py)、[`store.py`](../../src/harnessix/product_config/store.py)、[`contracts.py`](../../src/harnessix/product_config/contracts.py) | [`test_config_store.py`](../../tests/product_config/test_config_store.py)、[`test_preflight.py`](../../tests/product_config/test_preflight.py)、[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |

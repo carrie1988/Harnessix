@@ -47,7 +47,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.patches.contracts import ExactEdit
 from harnessix.product_config.action_composition import (
     build_fixed_product_action_environment,
-    build_workspace_patch_composition,
+    build_product_action_composition,
 )
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -549,7 +549,7 @@ async def test_agent_patch_review_approval_delivery_and_artifact_are_one_bound_c
     provider = ScriptedProvider([_action_step(proposal), answer("修改完成")])
 
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        composition = build_workspace_patch_composition(
+        composition = build_product_action_composition(
             build_product_action_config(),
             environment,
             router,
@@ -692,7 +692,7 @@ async def test_review_committed_before_session_approval_is_not_readable(
             raise RuntimeError("模拟Review提交后Session提交前退出")
 
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        composition = build_workspace_patch_composition(
+        composition = build_product_action_composition(
             build_product_action_config(),
             environment,
             router,
@@ -754,7 +754,7 @@ def test_disabled_patch_is_omitted_without_router_binding(tmp_path: Path) -> Non
         workspace_root=environment.workspace_root,
     )
 
-    composition = build_workspace_patch_composition(
+    composition = build_product_action_composition(
         build_product_action_config(workspace_patch_enabled=False),
         environment,
         router,
