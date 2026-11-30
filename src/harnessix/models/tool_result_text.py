@@ -73,10 +73,10 @@ def _render(public: Mapping[str, Any]) -> str | None:
     if not isinstance(output, dict):
         return None
     renderers: tuple[Callable[[dict[str, Any]], str | None], ...] = (
-        _search,
-        _read_file,
-        _process,
-        _patch,
+        _render_search_output,
+        _render_read_file_output,
+        _render_process_output,
+        _render_patch_output,
     )
     for renderer in renderers:
         try:
@@ -98,7 +98,7 @@ def _archive_note(output: dict[str, Any], what: str) -> str:
     return "" if note is None else f"; full {what} {note}"
 
 
-def _search(output: dict[str, Any]) -> str | None:
+def _render_search_output(output: dict[str, Any]) -> str | None:
     """渲染glob或grep结果（可以是带存档的预览）；字段集合不是这两种时返回None。"""
     preview, archive = output, ""
     if isinstance(output.get("preview"), dict) and len(output) == 2:
@@ -193,7 +193,7 @@ def _grep_lines(hits: list[dict[str, Any]]) -> list[str]:
     return rendered
 
 
-def _read_file(output: dict[str, Any]) -> str | None:
+def _render_read_file_output(output: dict[str, Any]) -> str | None:
     """渲染read_file结果：范围与续读位置、revision（快照另带内容摘要），再接正文。"""
     keys = set(output)
     if keys not in (_READ_FIELDS, _READ_SNAPSHOT_FIELDS):
@@ -221,8 +221,21 @@ def _read_file(output: dict[str, Any]) -> str | None:
     return f"{span}\n{identity}\n----\n{output['text']}"
 
 
-def _process(output: dict[str, Any]) -> str | None:
-    """渲染可信命令输出：退出码或停止原因、两路输出的字节数与预览，截断时注明存档位置。"""
+def _render_process_output(output: dict[str, Any]) -> str | None:
+    """渲染可信命令输出：退出码或停止原因、两路输出的字节数与预览，截断时注明存档位置。
+
+    首行依次是退出码（或状态与停止原因）、stdout与stderr的字节数，任一路预览被截断时加上存档
+    说明，输出不完整时注明；其后是各路的预览段落（见`_stream_section`）。
+
+    Args:
+        output: Tool Result的输出；`version`以`trusted-process-output/`开头时才按命令输出渲染。
+
+    Returns:
+        渲染后的文本；不是可信命令输出时返回None，由调用方尝试其他格式。
+
+    Raises:
+        TypeError: 预览不是对象，或某一路的预览文本既不是字符串也不是None。
+    """
     version = output.get("version")
     if not isinstance(version, str) or not version.startswith("trusted-process-output/"):
         return None
@@ -237,26 +250,9 @@ def _process(output: dict[str, Any]) -> str | None:
     for stream in ("stdout", "stderr"):
         observed = output[stream]["observed_bytes"]
         head += f"; {stream} {observed} bytes"
-        stream_preview = preview[stream]
-        text = stream_preview["text"]
-        if text is None:
-            if observed:
-                shown.append(f"[{stream}: not shown, binary or control characters]")
-            continue
-        if not isinstance(text, str):
-            raise TypeError("process stream text")
-        if not text and not stream_preview["truncated"]:
-            continue
-        notes = []
-        if stream_preview["truncated"]:
-            # v3/v4预览是流的末尾（带offset），v2是开头。
-            part = "last" if "offset" in stream_preview else "first"
-            notes.append(f"{part} {stream_preview['size_bytes']} of {observed} bytes")
-        if stream_preview.get("removed_escape_bytes"):
-            # v4去除了颜色等终端转义序列；注明正文不是逐字节原样输出。
-            notes.append("terminal escape sequences removed")
-        label = f"{stream}: {'; '.join(notes)}" if notes else stream
-        shown.append(f"[{label}]\n{text}")
+        section = _stream_section(stream, observed, preview[stream])
+        if section is not None:
+            shown.append(section)
     if any(preview[stream]["truncated"] for stream in ("stdout", "stderr")):
         head += _archive_note(output, "output")
     if output.get("complete") is False:
@@ -264,12 +260,50 @@ def _process(output: dict[str, Any]) -> str | None:
     return "\n".join([head, *shown])
 
 
+def _stream_section(stream: str, observed: int, stream_preview: dict[str, Any]) -> str | None:
+    """渲染一路输出的预览段落：方括号标签行加预览正文。
+
+    - 预览文本为None（二进制或控制字符）时，只有确实有输出才给出“not shown”说明；
+    - 预览为空且没有截断时不给段落；
+    - 截断时标签注明预览是末尾（带`offset`的v3/v4预览）还是开头（v2预览）的多少字节；去除了终端
+      转义序列时也在标签里注明。
+
+    Args:
+        stream: `stdout`或`stderr`。
+        observed: 这一路实际产生的字节数。
+        stream_preview: 这一路的预览对象。
+
+    Returns:
+        段落文本；这一路不需要展示时返回None。
+
+    Raises:
+        TypeError: 预览文本既不是字符串也不是None。
+    """
+    text = stream_preview["text"]
+    if text is None:
+        return f"[{stream}: not shown, binary or control characters]" if observed else None
+    if not isinstance(text, str):
+        raise TypeError("process stream text")
+    if not text and not stream_preview["truncated"]:
+        return None
+    notes = []
+    if stream_preview["truncated"]:
+        # v3/v4预览是流的末尾（带offset），v2是开头。
+        part = "last" if "offset" in stream_preview else "first"
+        notes.append(f"{part} {stream_preview['size_bytes']} of {observed} bytes")
+    if stream_preview.get("removed_escape_bytes"):
+        # v4去除了颜色等终端转义序列；注明正文不是逐字节原样输出。
+        notes.append("terminal escape sequences removed")
+    label = f"{stream}: {'; '.join(notes)}" if notes else stream
+    return f"[{label}]\n{text}"
+
+
 _PATCH_OUTPUT_VERSIONS = frozenset(
     {"harnessix.workspace-patch-output/v2", "harnessix.workspace-patch-output/v3"}
 )
 
 
-def _patch(output: dict[str, Any]) -> str | None:
+def _render_patch_output(output: dict[str, Any]) -> str | None:
     """渲染工作区补丁结果：状态、事务ID、各文件的新内容摘要、未生效编辑的说明与Diff预览。"""
     if output.get("spec_version") not in _PATCH_OUTPUT_VERSIONS:
         return None
