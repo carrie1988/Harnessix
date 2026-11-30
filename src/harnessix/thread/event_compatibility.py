@@ -26,10 +26,7 @@ from harnessix.context.contracts import (
     ContextInspectionV3,
     ContextPrepared,
 )
-from harnessix.context.tool_result_contracts import (
-    ModelHistoryInspectionV2,
-    ModelHistoryInspectionV3,
-)
+from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
 from harnessix.domain.usage import (
     ModelAttemptFinished,
     ModelAttemptStarted,
@@ -108,20 +105,6 @@ def _result_content(event: EventDraft) -> ToolResultContent | None:
     """
     content = _item_content(event)
     return content if isinstance(content, ToolResultContent) else None
-
-
-def _uses_working_set_view(event: EventDraft) -> bool:
-    """v22：模型历史检查记录是带工作集保留组的第三版。
-
-    Args:
-        event: 待检查的事件草稿或事件（`EventDraft`或其子类`AgentEvent`）。
-
-    Returns:
-        事件用到这项语义时为True，否则为False。
-    """
-    return isinstance(event.payload, ModelHistoryPrepared) and isinstance(
-        event.payload.inspection, ModelHistoryInspectionV3
-    )
 
 
 def _uses_tool_rejection(event: EventDraft) -> bool:
@@ -458,7 +441,6 @@ def _uses_approval_contract(event: EventDraft) -> bool:
 # `validate_event_boundary`按这个顺序检查，一个事件同时违反多条时报告排在前面的那条。
 # 新增事件版本时，在表头补上新语义的规则。v2的两条规则只适用于v1事件，谓词里直接比较版本。
 _FEATURE_RULES: tuple[tuple[int, Callable[[EventDraft], bool], str], ...] = (
-    (22, _uses_working_set_view, "工作集模型视图需要Agent Event v22"),
     (21, _uses_tool_rejection, "工具拒绝事实及重入需要Agent Event v21"),
     (20, _uses_trusted_action, "Trusted Action投影需要Agent Event v20"),
     (19, _uses_persistent_question, "持久提问需要Agent Event v19"),

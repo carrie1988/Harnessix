@@ -35,7 +35,6 @@ from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConf
 from harnessix.context.tool_result_contracts import (
     ModelHistoryInspection,
     ModelHistoryInspectionV2,
-    ModelHistoryInspectionV3,
     ToolResultViewDecision,
     ToolResultViewPolicy,
 )
@@ -62,7 +61,6 @@ def test_generated_schemas_match_code() -> None:
         "compaction-summary-v1.schema.json": CompactionSummary.model_json_schema(),
         "model-history-inspection-v1.schema.json": ModelHistoryInspection.model_json_schema(),
         "model-history-inspection-v2.schema.json": ModelHistoryInspectionV2.model_json_schema(),
-        "model-history-inspection-v3.schema.json": ModelHistoryInspectionV3.model_json_schema(),
         "compaction-window-v1.schema.json": CompactionWindow.model_json_schema(),
         "thread-archive-v1.schema.json": ThreadArchiveRecord.model_json_schema(),
         "tool-result-view-decision-v1.schema.json": ToolResultViewDecision.model_json_schema(),

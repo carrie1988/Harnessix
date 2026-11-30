@@ -372,7 +372,7 @@ sequenceDiagram
 | 29 | `0029_authenticated_session_history.sql` | 建`STRICT`表`agent_publication_store`（单行`singleton = 1`，`seal`）、`agent_event_publications`（`event_id`引用`agent_events`，`prefix_sha256`，`seal`）、`agent_projection_publications`（`thread_id`引用`agent_threads`，`seal`），`seal`为1～4096字节 | 认证Session历史：事件前缀与投影带Seal，可验证来源；只建空表，旧事件与投影不补签（ADR 0103） |
 | 30 | `0030_authenticated_artifact_body.sql` | `agent_artifacts`加可空列`publication_seal`（1～4096字节） | Artifact正文与其Seal同一行、同一事务提交；旧正文不因升级获得来源认证（ADR 0105） |
 | 31 | `0031_unknown_tool_rejection.sql` | 只推进版本，对应v21 | 类型化工具调用拒绝事实与Fork v2（[未知工具恢复专项](../changes/m09-r3-unknown-tool-recovery.md)） |
-| 32 | `0032_tool_result_working_set.sql` | 只推进版本，对应v22 | 工作集模型视图（可选功能，默认关闭）：发给模型的历史只保留最近若干组工具调用的完整输出，更早的结果换成固定占位，检查记录可重放校验 |
+| 32 | `0032_tool_result_working_set.sql` | 只推进版本，对应v22 | 当初为工作集模型视图（可选功能，默认关闭）引入。该视图及其v3模型历史检查记录已于2026-11-30删除（ADR 0197第2版）：迁移仍推进到v22，含v3检查记录的Session打开时报`projection_corrupt`，重建投影时报`event_corrupt` |
 
 所有重建`agent_artifacts`的迁移（9、11、24、25）都先建带新约束的临时表、整表复制、删除旧表、改名，再重建两个索引，整个过程在初始化写事务内完成。
 

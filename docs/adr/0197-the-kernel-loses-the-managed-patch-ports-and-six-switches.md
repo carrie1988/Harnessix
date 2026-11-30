@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: b2d0a4a9e9de21caf8a0fc8955236336ab5c28fe
 owners: [core]
 modules: [agent, patches, artifacts, models, context, governance]
@@ -12,6 +12,7 @@ related_tests:
   - tests/agent/test_runtime.py
   - tests/agent/test_stable_tool_catalog.py
   - tests/context/test_shared_prefix_summary.py
+  - tests/context/test_tool_result_view.py
   - tests/patches/test_planner.py
 supersedes: []
 ---
@@ -23,6 +24,8 @@ supersedes: []
 - 修订：删除受管副本Patch运行时及内核的`patches`、`patch_batches`、`batch_diffs`三个端口；删除`AgentRuntime`的
   `budget_pressure_compaction`、`working_set_result_groups`、`report_affordable_requests`、`budget_capped_truncation`、
   `stable_tool_catalog`、`reject_forced_choice_violations`六个参数及只为它们存在的代码；默认行为不变
+- 第2版（2026-11-30）：工作集视图及其v3模型历史检查记录也删除；含v3检查记录的Session不再能打开（Beta阶段，
+  产品负责人2026-11-30决定），见文末“修订（第2版）”
 
 ## 背景
 
@@ -51,7 +54,7 @@ supersedes: []
 4. 六个开关折叠为默认值。随之删除：预算压力压缩的规划与预付、压缩运行器的“已规划”入口和“前后Context不变”检查、
    `agent/compaction_input_budget.py`；改写视图的输入上界及Provider能力`estimate_rewritten_input_tokens`；输出上限
    被压低时的截断重分类；请求里的可负担次数；稳定线上目录；强制选择违约的拒绝路径。
-5. 工作集视图本身保留：归约器需要按记录重算早先运行写下的视图。
+5. 工作集视图本身保留：归约器需要按记录重算早先运行写下的视图。（第2版撤销：一并删除，见文末。）
 6. 删除仅覆盖非默认值的测试、示例与升级探针；默认路径的测试断言不变。删除五份Diff相关的接口描述。
 7. 产品工具视图与Agent上下文里同类的未使用选项另行处理（同一减法阶段的后续提交）。
 
@@ -66,3 +69,23 @@ supersedes: []
 - `ruff`、`mypy`、可读性策略、接口描述冻结通过；
 - `tests/agent`、`tests/context`、`tests/models`、`tests/patches`、`tests/artifacts`、`tests/delivery`通过；
 - 全量功能测试的失败集合与删除前一致（在切换前的回归中确认）。
+
+## 修订（第2版，2026-11-30）：工作集视图与v3检查记录一并删除
+
+- 背景：决策5为了重放早先运行写下的工作集视图而保留了它。产品、集成与脚本从未开启过这个选项，开关删除后
+  运行时只会传“不启用”；剩下的代码只为重放开启过该选项的Session。产品负责人决定（原话）：“删除，当前产品还在
+  beta阶段，不需要考虑兼容性”。
+- 修订：
+  1. 删除`context/working_set_view.py`（遮蔽投影、旧结果占位`harnessix.stale-tool-result/v1`及其短标量规则），
+     以及只供它使用的`tool_result_view.canonical_json_bytes`与`view_history_sha256`。Agent Runtime与Turn归约器
+     直接调用`compaction_window.prepare_active_model_history`。
+  2. 删除合同`ModelHistoryInspectionV3`与版本常量；模型历史检查记录只剩v1与v2。删除
+     `spec/model-history-inspection-v3.schema.json`，重新生成的`spec/agent-event-v22.schema.json`与
+     `spec/agent-thread-v22.schema.json`不再含v3。
+  3. 删除事件版本规则“工作集模型视图需要Agent Event v22”与投影版本核对里对应的一条。Agent Event/Thread仍为
+     v22，migration32保留（迁移链不变）。
+- 后果：含v3检查记录的Session在结构校验处失败：打开时报`projection_corrupt`，从事件日志重建投影时报
+  `event_corrupt`；不会在归约或其他位置以无关异常崩溃。没有其他兼容处理。
+- 回归：`tests/context/test_tool_result_view.py`中
+  `test_removed_v3_inspection_fails_event_and_projection_validation`（v3事件与投影结构校验失败，未改动的v1正控
+  通过）；默认路径的测试断言不变。

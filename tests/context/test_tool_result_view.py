@@ -270,6 +270,38 @@ def test_history_event_validates_replay_and_rejects_invalid_transition(change):
     assert error.value.code == "invalid_event"
 
 
+def test_removed_v3_inspection_fails_event_and_projection_validation():
+    """已删除的v3模型历史检查记录不再是合法合同：事件与投影都在结构校验处失败，到不了归约。
+
+    Session Store把这两种结构校验失败分别报成`event_corrupt`与`projection_corrupt`。
+    """
+    thread = sample("x" * 10000, archived=True)
+    first = prepared(thread)
+    event = AgentEvent(
+        thread_id=thread.thread_id,
+        turn_id=thread.turns[0].turn_id,
+        sequence=thread.sequence + 1,
+        payload=ModelHistoryPrepared(inspection=first.inspection, decisions=first.new_decisions),
+    )
+    removed = {
+        "spec_version": "harnessix.model-history-inspection/v3",
+        "retain_recent_result_groups": 1,
+        "stale_results": 0,
+    }
+    accepted = apply_event(thread, event)
+    # 正控：未改动的v1记录照常解析，失败只来自v3。
+    assert AgentEvent.model_validate_json(event.model_dump_json()) == event
+    assert Thread.model_validate_json(accepted.model_dump_json()) == accepted
+    event_data = json.loads(event.model_dump_json())
+    event_data["payload"]["inspection"].update(removed)
+    with pytest.raises(ValidationError):
+        AgentEvent.model_validate_json(json.dumps(event_data))
+    projection = json.loads(accepted.model_dump_json())
+    projection["turns"][0]["model_history_inspections"][0].update(removed)
+    with pytest.raises(ValidationError):
+        Thread.model_validate_json(json.dumps(projection))
+
+
 @pytest.mark.parametrize("kind", ["patch", "patch_batch", "process"])
 def test_partial_effect_artifacts_cannot_replace_whole_large_result(kind):
     from harnessix.domain.models import ActionStatus

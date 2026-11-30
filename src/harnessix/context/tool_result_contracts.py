@@ -18,8 +18,7 @@ from pydantic import Field, JsonValue, model_validator
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.models import ContractModel
 
-# 各合同的spec_version取值。TOOL_RESULT_OMISSION_VERSION标记替换正文里的省略说明，
-# STALE_TOOL_RESULT_VERSION标记工作集视图里旧结果的占位。
+# 各合同的spec_version取值。TOOL_RESULT_OMISSION_VERSION标记替换正文里的省略说明。
 # 视图策略与视图决定的版本（`ToolResultViewPolicy`、`ToolResultViewDecision`）。
 TOOL_RESULT_VIEW_VERSION: Literal["harnessix.tool-result-model-view/v1"] = (
     "harnessix.tool-result-model-view/v1"
@@ -28,21 +27,13 @@ TOOL_RESULT_VIEW_VERSION: Literal["harnessix.tool-result-model-view/v1"] = (
 TOOL_RESULT_OMISSION_VERSION: Literal["harnessix.tool-result-omission/v1"] = (
     "harnessix.tool-result-omission/v1"
 )
-# 模型历史检查v1：没有活动摘要窗口、没有工作集遮蔽的视图。
+# 模型历史检查v1：没有活动摘要窗口的视图。
 MODEL_HISTORY_INSPECTION_VERSION: Literal["harnessix.model-history-inspection/v1"] = (
     "harnessix.model-history-inspection/v1"
 )
 # 模型历史检查v2：视图来自活动摘要窗口，另记窗口身份。
 MODEL_HISTORY_INSPECTION_V2_VERSION: Literal["harnessix.model-history-inspection/v2"] = (
     "harnessix.model-history-inspection/v2"
-)
-# 模型历史检查v3：在v1视图上叠加工作集遮蔽，另记保留组数与占位数。
-MODEL_HISTORY_INSPECTION_V3_VERSION: Literal["harnessix.model-history-inspection/v3"] = (
-    "harnessix.model-history-inspection/v3"
-)
-# 工作集视图里旧结果占位的版本，写在占位的`spec_version`里发给模型。
-STALE_TOOL_RESULT_VERSION: Literal["harnessix.stale-tool-result/v1"] = (
-    "harnessix.stale-tool-result/v1"
 )
 
 
@@ -315,63 +306,6 @@ class ModelHistoryInspectionV2(ContractModel):
         return self
 
 
-class ModelHistoryInspectionV3(ContractModel):
-    """工作集视图：v1字段描述按决定准备的基础视图，view摘要绑定遮蔽后实际模型历史。
-
-    只保留最近若干工具调用组的结果正文；更早结果的输出换成固定占位，Native事实不变。
-    """
-
-    # 检查记录版本，固定为`harnessix.model-history-inspection/v3`。
-    spec_version: Literal["harnessix.model-history-inspection/v3"] = (
-        MODEL_HISTORY_INSPECTION_V3_VERSION
-    )
-    # 本Turn内的模型步骤序号，1到1000。
-    model_step: int = Field(ge=1, le=1000)
-    # 准备视图所用的视图策略。
-    policy: ToolResultViewPolicy
-    # 视图来源历史的Item数，1到8192。
-    history_items: int = Field(ge=1, le=8192)
-    # 来源历史里的Tool Result数，等于`inline_results` + `artifact_reference_results`。
-    tool_results: int = Field(ge=0, le=8192)
-    # 取`inline`策略的结果数。
-    inline_results: int = Field(ge=0, le=8192)
-    # 取`artifact_reference`策略的结果数。
-    artifact_reference_results: int = Field(ge=0, le=8192)
-    # 视图引用的Artifact绑定总数。
-    artifact_bindings: int = Field(ge=0, le=16384)
-    # 各结果原公开字段规范JSON的UTF-8字节数之和。
-    source_tool_result_utf8_bytes: int = Field(ge=0, le=8_388_608)
-    # 各结果视图公开字段规范JSON的UTF-8字节数之和，不超过原字节数之和。
-    view_tool_result_utf8_bytes: int = Field(ge=0, le=8_388_608)
-    # 来源历史各Item规范JSON数组的SHA-256。
-    source_history_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    # 实际发给模型的视图历史（遮蔽之后）各Item规范JSON数组的SHA-256。
-    view_history_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    # 所用决定（按结果顺序）规范JSON数组的SHA-256。
-    decisions_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    # 保留结果正文的最近工具调用组数，1到64。
-    retain_recent_result_groups: int = Field(ge=1, le=64, strict=True)
-    # 输出被换成旧结果占位的结果数，不超过`tool_results`。
-    stale_results: int = Field(ge=0, le=8192, strict=True)
-
-    @model_validator(mode="after")
-    def counts_are_consistent(self) -> Self:
-        """同v1，另外旧结果占位数不超过结果数。
-
-        Raises:
-            ValueError: 同v1；占位数超过结果数时消息也是“Tool Result数量超过历史Item数量”。
-        """
-        if self.tool_results != self.inline_results + self.artifact_reference_results:
-            raise ValueError("Tool Result模型视图策略计数不一致")
-        if self.tool_results > self.history_items or self.stale_results > self.tool_results:
-            raise ValueError("Tool Result数量超过历史Item数量")
-        if self.view_tool_result_utf8_bytes > self.source_tool_result_utf8_bytes:
-            raise ValueError("Tool Result模型视图不得扩大正文")
-        return self
-
-
-# 三版模型历史检查。这是普通联合类型（没有`discriminator`）；三版的`spec_version`是互不相同的
-# 字面量，校验时只有对应版本能通过。
-ModelHistoryInspectionRecord = (
-    ModelHistoryInspection | ModelHistoryInspectionV2 | ModelHistoryInspectionV3
-)
+# 两版模型历史检查。这是普通联合类型（没有`discriminator`）；两版的`spec_version`是互不相同的
+# 字面量，校验时只有对应版本能通过；其他版本（包括已删除的v3）校验失败。
+ModelHistoryInspectionRecord = ModelHistoryInspection | ModelHistoryInspectionV2
