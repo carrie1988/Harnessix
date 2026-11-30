@@ -1,4 +1,12 @@
-"""从受控路径装配产品stdio运行时，并在平台或依赖不满足时于开放协议前失败关闭。"""
+"""从受控路径装配产品stdio运行时，并在平台或依赖不满足时于开放协议前失败关闭。
+
+`run_product_stdio`是`harnessix agent-server`的运行主体：先做启动预检与配置离线诊断，核对配置
+在预检后没有变化、产品配置与状态目录都不与Workspace重叠，再独占产品状态目录，依次打开Session
+存储、Provider、读工具、受控Action与AgentRuntime；全部就绪后才切换活动配置指针并开放stdio协议。
+任何一步失败都在开放协议之前以`KernelError`结束，不留下半启动的服务。
+
+本模块只负责装配顺序与组件之间的连接；各组件的行为、配置格式与协议本身分别见其所在模块。
+"""
 
 from __future__ import annotations
 
@@ -84,18 +92,29 @@ class _ProductRuntimeStartup:
     git_path: Path | None
     secrets: SecretProvider
     root_owner: ProductStateOwner
+    # 无人值守运行或配置开启时为真：用完整的完成守卫，否则只用交互式守卫。
     completion_guard: bool = False
     # 无人值守运行：Turn开头告知模型时限与调用上限，预算关口说明落为历史（ADR 0180）。
     limits_notice: bool = False
+    # 用量未知时仍继续（无人值守或免费端点）；否则只在服务方故障后有限次自动重试。
     continue_after_unknown_usage: bool = False
     service_failure_retries: int = SERVICE_FAILURE_RETRIES
 
 
 def _is_link_or_junction(path: Path) -> bool:
+    """路径本身是否是符号链接或Windows Junction（不跟随）。"""
     return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
 
 
 def _private_root(path: str | Path) -> Path:
+    """准备产品状态目录并返回其解析后的路径；不存在时以0700创建。
+
+    POSIX上要求目录不是链接、属于当前用户、组与其他用户没有任何权限，再把权限收为0700；
+    Windows上交给`private_state_directory`建立私有目录。
+
+    Raises:
+        KernelError: `product_state_invalid`，路径不是目录、是链接、所有者或权限不符，或无法创建。
+    """
     candidate = Path(path).absolute()
     try:
         if os.name == "nt":
@@ -121,6 +140,7 @@ def _private_root(path: str | Path) -> Path:
 
 
 def _workspace_root(path: str | Path) -> Path:
+    """解析Workspace根（跟随链接）并要求它是已存在的目录；否则报`product_workspace_invalid`。"""
     try:
         root = Path(path).resolve(strict=True)
     except (OSError, RuntimeError):
@@ -131,6 +151,7 @@ def _workspace_root(path: str | Path) -> Path:
 
 
 def _configuration_file(path: str | Path) -> Path:
+    """解析配置文件路径；文件已不存在时报`product_config_changed`（预检时它还在）。"""
     try:
         return Path(path).resolve(strict=True)
     except (OSError, RuntimeError):
@@ -138,10 +159,12 @@ def _configuration_file(path: str | Path) -> Path:
 
 
 def _absolute_path(path: str | Path) -> Path:
+    """只做词法上的绝对化，不访问文件系统、不解析链接。"""
     return Path(os.path.abspath(path))
 
 
 def _git_path(path: str | Path) -> Path:
+    """校验并解析Git可执行文件路径；POSIX上要求是已存在的普通文件，否则报`product_git_invalid`。"""
     if os.name == "nt":
         from harnessix.workspace.git_windows_binding import validate_windows_git_executable
 
@@ -165,6 +188,7 @@ def _preflight_request(
     git_executable: str | Path | None,
     zero_config_actions: bool = False,
 ) -> ProductPreflightRequest:
+    """构造启动模式的预检请求；零配置Action只在没有给出Action配置文件时生效。"""
     return ProductPreflightRequest(
         mode="startup",
         config_path=Path(config_path).absolute(),
@@ -181,6 +205,7 @@ def _preflight_request(
 
 
 async def _require_startup_preflight(request: ProductPreflightRequest) -> ProductPreflightReport:
+    """在线程中运行启动预检并返回报告；未就绪时以第一个未通过的必需检查项的错误码失败。"""
     preflight = await asyncio.to_thread(run_product_preflight, request)
     if preflight.ready:
         return preflight
@@ -499,6 +524,36 @@ async def run_product_stdio(
     zero_config_actions: bool = False,
     unattended: bool = False,
 ) -> None:
+    """预检、装配并在给定的二进制流上运行产品Agent Server，直到协议连接结束。
+
+    启动期间同一状态目录只允许一个进程持有；配置在预检之后发生变化即拒绝启动。活动配置指针以
+    比较并交换的方式切换：给出的期望值与库中不符时启动失败，不覆盖别人刚激活的配置。
+
+    Args:
+        config_path: 产品配置文件（v2），不能位于Workspace内。
+        action_config_path: Action配置文件；与`action_config`至多给出一个。
+        profile_id: 要使用的模型Profile；None时用配置里的活动Profile。
+        workspace: Workspace根目录。
+        state_directory: 产品私有状态目录，不能与Workspace互相包含；不存在时创建。
+        input_stream: 协议输入流。
+        output_stream: 协议输出流。
+        expected_active_sha256: 调用方认为的当前活动模型配置摘要。
+        expected_active_profile: 调用方认为的当前活动Profile。
+        expected_active_action_sha256: 调用方认为的当前活动Action配置摘要。
+        git_executable: 受信的Git可执行文件；None时不提供Git只读工具。
+        action_config: 内存中的Action配置，替代配置文件。
+        zero_config_actions: 没有任何Action配置时按零配置探测可用的命令能力。
+        unattended: 无人值守运行：启用完整完成守卫与时限说明，用量未知时继续。
+
+    Raises:
+        KernelError: `product_action_config_conflict`（同时给出两种Action配置，或活动指针与期望
+            不符）、启动预检未通过项的错误码、`product_config_migration_required`、
+            `product_config_changed`、`product_action_config_changed`、
+            `product_config_diagnostic_failed`、`product_workspace_invalid`、
+            `product_config_overlap`、`product_action_config_overlap`、`product_state_invalid`、
+            `product_state_overlap`、`product_state_busy`、`product_git_invalid`、
+            `product_profile_not_found`、`product_config_conflict`，以及各组件启动失败的错误码。
+    """
     if action_config_path is not None and action_config is not None:
         raise KernelError("product_action_config_conflict", "不能同时传入Action配置文件和内存配置")
     request = _preflight_request(
