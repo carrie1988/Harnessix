@@ -1,4 +1,11 @@
-"""模型Provider适配：增量解析Chat Completions流并验证事件顺序。"""
+"""Chat Completions流的状态机：逐个校验分片，转换为Provider中立事件。
+
+正文与思考增量实时交出；正文终值、工具调用提案与终态只在流以[DONE]结束后由`finish`交出。响应身份
+不能漂移，用量只能在结束原因之后出现一次。工具调用按index累积片段：名称或参数不可用时只拒绝该次
+调用，结构畸形的调用组整体按协议错误失败。
+
+不负责：SSE帧与传输上限（`_bounded_http`）、重试与错误分类（`openai_chat`）。
+"""
 
 from __future__ import annotations
 
@@ -33,6 +40,8 @@ from harnessix.thread.models import Usage
 
 @dataclass
 class CallParts:
+    """一个工具调用按index累积的片段：ID、名称、参数文本与类型。"""
+
     call_id: str | None = None
     name: str | None = None
     arguments: str = ""
@@ -96,6 +105,14 @@ def _reasoning(delta: object) -> list[ProviderEvent]:
 
 
 def validate_frame(name: bytes, data: bytes) -> None:
+    """传输层的逐帧校验，在SDK解析之前执行。
+
+    [DONE]放行；其余帧的事件名必须为空、message或error，带error字段的JSON交给SDK分类，其余按
+    ChatCompletionChunk严格校验。
+
+    Raises:
+        ChatProtocolError: 事件名不支持或帧不符合分片Schema。
+    """
     if data == b"[DONE]":
         return
     if name not in {b"", b"message", b"error"}:
@@ -185,6 +202,8 @@ def _append_arguments(stream: ChatStream, call: CallParts, fragment: str) -> lis
 
 
 class ChatStream:
+    """一次Chat Completions流式尝试的解析状态；每个尝试新建一个，不跨尝试复用。"""
+
     def __init__(
         self,
         request: ModelRequest,
@@ -195,6 +214,16 @@ class ChatStream:
         repair_arguments: bool = False,
         implicit_cache: bool = False,
     ) -> None:
+        """为一次尝试建立空的解析状态。
+
+        Args:
+            request: 本次模型请求，提供工具调用数与输出字符预算及工具选择。
+            names: 线上别名到原工具名的映射。
+            parallel: 是否允许一次响应包含多个工具调用。
+            attempt_id: 用量观测所属的尝试。
+            repair_arguments: 是否对不合法的工具参数做保意图的修复，并容忍调用序号空缺。
+            implicit_cache: 端点只报告缓存命中数时按无缓存创建项计量用量。
+        """
         self._request = request
         self._repair_arguments = repair_arguments
         self._implicit_cache = implicit_cache
@@ -220,6 +249,12 @@ class ChatStream:
         return bool(self._calls)
 
     def feed(self, value: ChatCompletionChunk) -> list[ProviderEvent]:
+        """校验并处理一个分片，返回由它产生的Provider事件（可以为空）。
+
+        Raises:
+            ChatProtocolError: 分片的顺序、身份、形状或大小不符合协议。
+            ContentRefused: 服务端在分片里给出拒绝说明。
+        """
         chunk = ChatCompletionChunk.model_validate(value.model_dump(warnings="error"), strict=True)
         events: list[ProviderEvent] = []
         if self._response_id is None:
@@ -293,6 +328,7 @@ class ChatStream:
         return events
 
     def _accept_usage(self, usage: CompletionUsage) -> list[ProviderEvent]:
+        """接受结束原因之后的唯一一次用量，并交出完整的用量观测。"""
         if (
             self._finish is None
             or usage.prompt_tokens < 0
@@ -319,6 +355,17 @@ class ChatStream:
         return [event]
 
     def finish(self, *, seen_done: bool) -> list[ProviderEvent]:
+        """在流结束后交出正文终值、工具调用提案与终态事件。
+
+        required选择下以stop结束但带工具调用时改记tool_calls；输出在工具调用中途用满上限时，截断的调用
+        按非法参数拒绝并改记tool_calls（tool_call_truncated为真）。
+
+        Args:
+            seen_done: 传输层是否见到[DONE]终结符。
+
+        Raises:
+            ChatProtocolError: 流没有完整结束、结束原因不支持或与工具调用不一致，或工具调用组畸形。
+        """
         if not seen_done or self._finish is None or self._usage is None:
             raise ChatProtocolError(ChatProtocolReason.COMPLETION_INCOMPLETE)
         events: list[ProviderEvent] = []
@@ -350,4 +397,6 @@ class ChatStream:
 
 
 class ContentRefused(Exception):
+    """服务端以refusal拒绝生成；适配器映射为content_policy失败。"""
+
     pass

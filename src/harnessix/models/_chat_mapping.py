@@ -1,4 +1,8 @@
-"""模型Provider适配：在Chat Completions消息与Provider中立合同间转换。"""
+"""把Provider中立的`ModelRequest`映射为Chat Completions的流式请求体。
+
+端点差异集中在这里：前缀缓存布局（prompt_cache）、思考开关的线上格式（thinking_format）、工具选择的
+省略或降级，以及输出上限参数名。
+"""
 
 from __future__ import annotations
 
@@ -39,6 +43,20 @@ def _thinking_switch(
 def build_request(
     request: ModelRequest, config: OpenAIChatConfig, *, include_catalog_note: bool = True
 ) -> tuple[dict[str, Any], dict[str, str]]:
+    """把模型请求映射为Chat Completions请求体，返回(请求体, 线上别名到原工具名的映射)。
+
+    指令与逐请求说明（目录说明、预算说明）的位置随prompt_cache变化：默认都是开头的system消息；
+    explicit_tail放在打了缓存标记的稳定前缀之后；stable_tail把说明作为末尾的user消息。
+
+    Args:
+        request: 模型请求。
+        config: 端点配置。
+        include_catalog_note: 是否附加目录说明；估算可复用历史时关闭。
+
+    Raises:
+        InvalidModelRequest: Provider不支持工具却有工具或工具历史、历史或工具目录无效、输出预算
+            放不下思考预算，或请求体超过max_request_bytes。
+    """
     if not config.capabilities.tool_calls and (
         request.tools
         or any(
@@ -125,9 +143,11 @@ def build_request(
     return body, names
 
 
+# explicit_tail在稳定前缀末端打的缓存标记。
 _CACHE_MARKER: dict[str, str] = {"type": "ephemeral"}
 
 
+# stable_tail布局里，作为末尾user消息发出的逐请求说明带这个前缀，标明来自宿主而不是用户。
 _HARNESS_NOTE = "[Harness note] "
 
 

@@ -11,6 +11,7 @@ from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models._bounded_http import InvalidWireData
 
 
+# Chat流协议错误的封闭原因；写入尝试失败消息作诊断（chat_protocol/v1:<原因>），不携带服务端原文。
 class ChatProtocolReason(StrEnum):
     FRAME_EVENT_UNSUPPORTED = "frame_event_unsupported"
     FRAME_SCHEMA_INVALID = "frame_schema_invalid"
@@ -49,9 +50,11 @@ class ChatProtocolError(InvalidWireData):
 
     @property
     def reason(self) -> ChatProtocolReason:
+        """协议错误的封闭原因。"""
         return self._reason
 
 
+# Chat传输失败的封闭原因（chat_transport/v1:<原因>），只由异常类型或408/409状态得出。
 class ChatTransportReason(StrEnum):
     HTTPX_CONNECT_TIMEOUT = "httpx_connect_timeout"
     HTTPX_READ_TIMEOUT = "httpx_read_timeout"
@@ -83,6 +86,7 @@ _HTTPX_TRANSPORT_REASONS = {
 
 
 def _transport_reason(error: Exception) -> ChatTransportReason | None:
+    """从异常类型（只看一层cause）或408/409状态得出传输失败原因；无法确定时返回None。"""
     if isinstance(error, APIStatusError):
         status = error.status_code
         if type(status) is not int or status != error.response.status_code:
