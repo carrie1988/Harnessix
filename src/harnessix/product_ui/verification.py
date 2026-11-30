@@ -56,17 +56,52 @@ def verification_summary(items: Sequence[PublicItem]) -> dict[str, Any]:
 
     `last_check`是最后运行的检查；`failed_check`是仍未通过的检查中最近运行的一条（失败时才有）。
     只读或只做搜索的命令不算检查，但与检查一起按运行顺序列在`commands_after_last_edit`里。
+
+    `status`的取值：这一轮没有成功的修改时为`no_changes`；有修改但之后没有算数的检查时为
+    `unverified`；之后的检查全部通过时为`passed_after_last_edit`；仍有未通过的检查时为
+    `failed_after_last_edit`。返回字典的键顺序固定：`status`在最前，其后依次是命令列表、
+    省略条数与检查结论，`harnessix exec`按这个顺序输出JSON。
+    """
+    evidence = _scan_after_last_edit(items)
+    if not evidence.edited:
+        return {"status": "no_changes"}
+    summary: dict[str, Any] = {"status": "unverified"}
+    summary.update(_listed_commands(evidence.commands))
+    if not evidence.checks:
+        return summary
+    summary.update(_check_conclusion(evidence.checks))
+    return summary
+
+
+@dataclass(frozen=True, slots=True)
+class _EditEvidence:
+    """扫描一轮的工具调用得到的事实。
+
+    Attributes:
+        edited: 这一轮是否有成功的修改。
+        checks: 最后一次修改之后每条算数的检查命令最近一次的结果，按最近运行的先后排列。
+        commands: 最后一次修改之后运行的全部命令（含不算检查的只读命令），按运行顺序排列。
     """
 
+    edited: bool
+    checks: dict[str, _Check]
+    commands: list[_Check]
+
+
+def _scan_after_last_edit(items: Sequence[PublicItem]) -> _EditEvidence:
+    """按调用顺序扫描工具调用，只保留最后一次成功修改之后运行的命令与检查。
+
+    每遇到一次成功的修改，之前记下的命令与检查全部清空；修改之前运行的命令不记录。同一条检查
+    命令再次运行时，新结果取代旧结果并移到最近的位置。
+    """
     results = {
         item.content.call_id: item.content
         for item in items
         if isinstance(item.content, PublicToolResultContent)
     }
     edited = False
-    # 每条检查命令最近一次的结果，按最近运行的先后排列：同一命令再运行即取代原结果。
     checks: dict[str, _Check] = {}
-    ran: list[_Check] = []
+    commands: list[_Check] = []
     for item in items:
         call = item.content
         if not isinstance(call, PublicToolCallContent):
@@ -75,31 +110,47 @@ def verification_summary(items: Sequence[PublicItem]) -> dict[str, Any]:
         if call.tool in PATCH_TOOLS and result is not None and result.outcome == "succeeded":
             edited = True
             checks.clear()  # 之后的检查才算数
-            ran.clear()
+            commands.clear()
         elif call.tool.startswith(CHECK_TOOL_PREFIXES) and edited:
             check = _check(call, result)
-            ran.append(check)
+            commands.append(check)
             if check.counted:
                 checks.pop(check.command, None)
                 checks[check.command] = check
-    if not edited:
-        return {"status": "no_changes"}
-    summary: dict[str, Any] = {"status": "unverified"}
-    if ran:
-        summary["commands_after_last_edit"] = [
-            check.listed() for check in ran[-MAX_LISTED_COMMANDS:]
-        ]
-        if len(ran) > MAX_LISTED_COMMANDS:
-            summary["commands_omitted"] = len(ran) - MAX_LISTED_COMMANDS
-    if not checks:
-        return summary
-    summary.update(status="passed_after_last_edit", last_check=list(checks)[-1])
+    return _EditEvidence(edited=edited, checks=checks, commands=commands)
+
+
+def _listed_commands(commands: list[_Check]) -> dict[str, Any]:
+    """摘要里的命令列表：只列最近的`MAX_LISTED_COMMANDS`条，超出的条数记在`commands_omitted`。
+
+    没有命令时返回空字典，摘要里不出现这两个键。
+    """
+    if not commands:
+        return {}
+    listed: dict[str, Any] = {
+        "commands_after_last_edit": [check.listed() for check in commands[-MAX_LISTED_COMMANDS:]]
+    }
+    if len(commands) > MAX_LISTED_COMMANDS:
+        listed["commands_omitted"] = len(commands) - MAX_LISTED_COMMANDS
+    return listed
+
+
+def _check_conclusion(checks: dict[str, _Check]) -> dict[str, Any]:
+    """由最后一次修改之后的检查得出结论：最近运行的检查记为`last_check`。
+
+    全部通过时`status`为`passed_after_last_edit`；否则为`failed_after_last_edit`，并记下仍未通过的
+    检查中最近运行的一条（`failed_check`），以及它的最后一个原生程序的非零退出码（有时才记）。
+    """
+    conclusion: dict[str, Any] = {
+        "status": "passed_after_last_edit",
+        "last_check": list(checks)[-1],
+    }
     failed = [check for check in checks.values() if not check.passed]
     if failed:
-        summary.update(status="failed_after_last_edit", failed_check=failed[-1].command)
+        conclusion.update(status="failed_after_last_edit", failed_check=failed[-1].command)
         if failed[-1].native:
-            summary["last_native_returncode"] = failed[-1].native
-    return summary
+            conclusion["last_native_returncode"] = failed[-1].native
+    return conclusion
 
 
 def _check(call: PublicToolCallContent, result: PublicToolResultContent | None) -> _Check:

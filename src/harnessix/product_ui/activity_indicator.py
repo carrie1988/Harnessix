@@ -21,6 +21,7 @@ from harnessix.product_ui.generation_estimate import (
     in_flight_request,
     request_retry,
 )
+from harnessix.product_ui.projection import ProductViewState, TurnProjection
 from harnessix.product_ui.rendering import turn_status_label
 
 # 转动符号与计时的刷新间隔。
@@ -70,36 +71,72 @@ def activity_text(
     “⠹ 等待模型服务响应 · 第 2 次尝试，上次网络中断或超时 · 已等待 15 秒 · …”。
     """
 
-    waiting = silent_seconds >= SILENCE_NOTICE_SECONDS
+    # 提示按下列顺序取第一条成立的：压缩较早的对话；请求发出后还没有任何内容（静默超过
+    # `SILENCE_NOTICE_SECONDS`秒或正在重试）；有生成进度；正在流式输出回复；其余按Turn状态显示。
+    is_silent = silent_seconds >= SILENCE_NOTICE_SECONDS
+    is_calling_model = status == "calling_model"
     if compaction and status == "preparing_context":
         label = f"正在压缩较早的对话 · 已用时 {_duration(phase_seconds)}"
-    elif status == "calling_model" and generation is None and not streaming and (waiting or retry):
-        attempt = "" if retry is None else f" · {retry.text}"
-        label = f"等待模型服务响应{attempt} · 已等待 {_duration(silent_seconds)}"
-    elif generation is not None and status == "calling_model":
-        if not waiting:
-            label = generation.label
-        elif generation.arguments_held_back:
-            elapsed = _duration(phase_seconds)
-            label = f"{generation.phase_label} · 已用时 {elapsed}，模型服务写完才会返回"
-        else:
-            label = f"{generation.phase_label} · 模型服务 {int(silent_seconds)} 秒未返回新内容"
+    elif is_calling_model and generation is None and not streaming and (is_silent or retry):
+        label = _awaiting_response_label(retry, silent_seconds)
+    elif generation is not None and is_calling_model:
+        label = _generation_label(generation, is_silent, silent_seconds, phase_seconds)
+    elif streaming and is_calling_model:
+        label = "生成回复中"
     else:
-        label = (
-            "生成回复中" if streaming and status == "calling_model" else turn_status_label(status)
-        )
+        label = turn_status_label(status)
     return f"{_FRAMES[frame % len(_FRAMES)]} {label} · 已运行 {_duration(elapsed_seconds)}"
 
 
+def _awaiting_response_label(retry: RequestRetry | None, silent_seconds: float) -> str:
+    """请求发出后还没有收到任何内容时的提示：正在重试时写明第几次尝试，并写明已等待多久。"""
+    attempt = "" if retry is None else f" · {retry.text}"
+    return f"等待模型服务响应{attempt} · 已等待 {_duration(silent_seconds)}"
+
+
+def _generation_label(
+    generation: InFlightRequest, is_silent: bool, silent_seconds: float, phase_seconds: float
+) -> str:
+    """有生成进度时的提示。
+
+    进度还在变化时显示进度本身（阶段与估算的Token数）。进度静默超过`SILENCE_NOTICE_SECONDS`秒时：
+    若工具参数被服务端攒着（只到了开头几个字节），写明这一阶段已用时、写完才会返回；否则写明
+    模型服务已有多少秒（取整）没有返回新内容。
+    """
+    if not is_silent:
+        return generation.label
+    if generation.arguments_held_back:
+        elapsed = _duration(phase_seconds)
+        return f"{generation.phase_label} · 已用时 {elapsed}，模型服务写完才会返回"
+    return f"{generation.phase_label} · 模型服务 {int(silent_seconds)} 秒未返回新内容"
+
+
 def _phase(generation: InFlightRequest | None) -> str | None:
+    """返回进行中请求所处的生成阶段；没有进行中的请求时返回None。"""
     return None if generation is None else generation.phase
 
 
 def _duration(seconds: float) -> str:
+    """把秒数（负数按0计，小数舍去）写成“N 秒”，满 60 秒时写成“M 分 SS 秒”。"""
     whole = max(0, int(seconds))
     if whole < 60:
         return f"{whole} 秒"
     return f"{whole // 60} 分 {whole % 60:02d} 秒"
+
+
+def _has_reply_stream(view: ProductViewState, turn: TurnProjection) -> bool:
+    """判断当前Turn正在调用模型的步骤是否已经有回复正文在流式输出。
+
+    `turn.model_step`是已结算用量的步数，正在调用模型的步骤号比它大；思考预览与生成进度不算
+    回复正文，没有文字的流也不算。
+    """
+    return any(
+        stream.text
+        and not (stream.reasoning or stream.progress)
+        and stream.turn_id == turn.turn_id
+        and stream.model_step > turn.model_step
+        for stream in view.streams
+    )
 
 
 class ActivityIndicator(Static):
@@ -141,20 +178,27 @@ class ActivityIndicator(Static):
                 self._turn = None
             self.display = False
             return
+        self._follow_turn(turn)
+        self._streaming = view is not None and _has_reply_stream(view, turn)
+        self._follow_progress(view)
+        self.display = True
+        self._render_line()
+
+    def _follow_turn(self, turn: TurnProjection) -> None:
+        """记下当前Turn与状态：换了Turn时从现在起重新计时；状态变化时等待提示从现在起重新计算。"""
         if turn.turn_id != self._turn:
             self._turn, self._since = turn.turn_id, monotonic()
             self._status = ""
         if turn.status != self._status:
             self._generation_at = monotonic()
         self._status = turn.status
-        # model_step是已结算用量的步数；正在调用模型的步骤号更大。思考预览不算回复正文。
-        self._streaming = view is not None and any(
-            stream.text
-            and not (stream.reasoning or stream.progress)
-            and stream.turn_id == turn.turn_id
-            and stream.model_step > turn.model_step
-            for stream in view.streams
-        )
+
+    def _follow_progress(self, view: ProductViewState | None) -> None:
+        """记下压缩状态、生成进度与重试信息，并在它们变化时重置对应的计时起点。
+
+        进入或离开压缩时，阶段用时从现在算起；生成进度或重试信息变化时，等待提示从现在算起，
+        其中生成阶段也变了时，阶段用时同样从现在算起。
+        """
         generation, retry = in_flight_request(view), request_retry(view)
         if compacting(view) != self._compaction:
             self._compaction = not self._compaction
@@ -164,8 +208,6 @@ class ActivityIndicator(Static):
                 self._phase_at = monotonic()
             self._generation, self._retry = generation, retry
             self._generation_at = monotonic()
-        self.display = True
-        self._render_line()
 
     def _tick(self) -> None:
         if self._turn is None or not self.display:
