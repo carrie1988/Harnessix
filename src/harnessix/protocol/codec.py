@@ -42,16 +42,37 @@ class ProtocolDecodeError(ValueError):
     message: str
 
     def __str__(self) -> str:
+        """返回固定的公开文案`message`，使日志与异常链里不出现原始帧内容。"""
         return self.message
 
 
 def _reject_constant(value: str) -> None:
-    """拒绝`NaN`、`Infinity`、`-Infinity`：它们不是合法JSON，Python的解析器默认却会接受。"""
+    """作为`json.loads`的`parse_constant`回调，拒绝`NaN`、`Infinity`、`-Infinity`：
+    它们不是合法JSON，
+    Python的解析器默认却会接受。
+
+    Args:
+        value: 解析器遇到的常量文本，取值是"NaN"、"Infinity"或"-Infinity"。
+
+    Raises:
+        ValueError: 总是抛出；`decode_client_frame`把它转成`parse_error`。
+    """
     raise ValueError(f"不支持的JSON常量：{value}")
 
 
 def _reject_duplicate_pairs(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
-    """拒绝含重复字段的对象：默认解析取最后一个值，两端可能对同一帧得出不同的理解。"""
+    """作为`json.loads`的`object_pairs_hook`回调，拒绝含重复字段的对象：默认解析取最后一个值，
+    两端可能对同一帧得出不同的理解。
+
+    Args:
+        pairs: 解析器按出现顺序给出的一个对象的全部（字段名，值）对。
+
+    Returns:
+        由这些字段构成的字典，字段顺序与原文一致。
+
+    Raises:
+        ValueError: 同一字段名出现两次及以上；`decode_client_frame`把它转成`parse_error`。
+    """
     result: dict[str, JsonValue] = {}
     for key, value in pairs:
         if key in result:
@@ -63,7 +84,17 @@ def _reject_duplicate_pairs(pairs: list[tuple[str, JsonValue]]) -> dict[str, Jso
 def _bounded_json(value: JsonValue, *, depth: int = 1) -> None:
     """递归核对已解析JSON值的嵌套深度与集合大小；越界时抛`ValueError`。
 
-    嵌套不超过`MAX_JSON_DEPTH`；对象字段数、字段名长度与数组长度都不超过`MAX_PROTOCOL_COLLECTION`。
+    嵌套不超过`MAX_JSON_DEPTH`层；对象字段数、单个字段名的长度（Unicode字符数）与数组长度都不超过
+    `MAX_PROTOCOL_COLLECTION`。标量（字符串、数值、布尔、null）不检查长度，
+    字符串长度由帧字节上限与合同字段限定。
+
+    Args:
+        value: `json.loads`的解析结果或其中的一个子值。
+        depth: `value`所在的层数，顶层是1；递归时由本函数加1传入，调用方不应传入其他值。
+
+    Raises:
+        ValueError: 嵌套超过`MAX_JSON_DEPTH`层，或任一对象、字段名、
+            数组超过`MAX_PROTOCOL_COLLECTION`。
     """
     if depth > MAX_JSON_DEPTH:
         raise ValueError("JSON递归深度超过限制")
@@ -91,9 +122,20 @@ def decode_client_frame(
     只校验JSON-RPC Envelope；`params`保持为原始JSON对象，由方法分派按各自的参数合同校验。
     协议不开放JSON-RPC Batch：顶层不是对象的帧被拒绝。
 
+    流程：
+    1. 帧为空或超过`max_message_bytes`字节时拒绝（`invalid_request`）；
+    2. 按严格UTF-8解码，失败时拒绝（`parse_error`）；
+    3. 去掉行尾的回车与换行后仍含换行，或只有空白时拒绝（`invalid_request`）；
+    4. 解析JSON：重复字段、非有限数值、
+       嵌套超过`MAX_JSON_DEPTH`层或集合超过`MAX_PROTOCOL_COLLECTION`时拒绝（`parse_error`）；
+    5. 顶层不是对象时拒绝（`invalid_request`，即不支持Batch）；
+    6. 有`id`键时按`JsonRpcRequest`校验，否则按`JsonRpcNotification`校验，
+       不符合时拒绝（`invalid_request`）。
+
     Args:
         frame: 一行UTF-8 JSON，行尾换行可有可无；中间不得再有换行。
-        max_message_bytes: 这一帧允许的最大字节数，握手后传入协商值。
+        max_message_bytes: 这一帧允许的最大字节数（含行尾换行）；默认是`DEFAULT_MAX_MESSAGE_BYTES`，
+            握手后传入协商值。
 
     Returns:
         通过Envelope校验的`JsonRpcRequest`或`JsonRpcNotification`。
@@ -104,15 +146,19 @@ def decode_client_frame(
             或JSON无法解析（含重复字段、非有限数值、嵌套或集合大小越界）。
     """
 
+    # 第1步：先按字节数拒绝空帧与超长帧，再做任何解码，限制不可信输入的处理开销。
     if not frame or len(frame) > max_message_bytes:
         raise ProtocolDecodeError(-32600, "invalid_request", "协议帧长度无效")
     try:
         text = frame.decode("utf-8")
     except UnicodeDecodeError:
         raise ProtocolDecodeError(-32700, "parse_error", "协议帧不是有效UTF-8") from None
+    # 第3步：一帧只能是一行；只容忍行尾的回车与换行。
     if "\n" in text.rstrip("\r\n") or not text.strip():
         raise ProtocolDecodeError(-32600, "invalid_request", "一帧只能包含一个JSON对象")
     try:
+        # 第4步：解析时拒绝重复字段与非有限数值，解析后再核对深度与集合大小；
+        # 三类失败都映射为`parse_error`。
         value = json.loads(
             text,
             object_pairs_hook=_reject_duplicate_pairs,
@@ -121,9 +167,12 @@ def decode_client_frame(
         _bounded_json(value)
     except (json.JSONDecodeError, RecursionError, ValueError):
         raise ProtocolDecodeError(-32700, "parse_error", "JSON解析失败") from None
+    # 第5步：数组顶层即JSON-RPC Batch，协议不支持。
     if not isinstance(value, Mapping):
         raise ProtocolDecodeError(-32600, "invalid_request", "JSON-RPC Batch未开放")
     try:
+        # 第6步：按是否存在`id`键区分Request与Notification；
+        # `"id": null`也走Request校验并因`id`类型不符被拒绝。
         if "id" in value:
             return JsonRpcRequest.model_validate(value)
         return JsonRpcNotification.model_validate(value)

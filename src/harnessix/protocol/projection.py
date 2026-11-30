@@ -83,28 +83,72 @@ from harnessix.thread.models import (
 
 
 def _failure(value: AgentFailure | None) -> PublicFailure | None:
+    """把内部失败记录逐字段投影成公开失败。
+
+    Args:
+        value: 内部`AgentFailure`；为`None`表示没有失败。
+
+    Returns:
+        字段相同的`PublicFailure`；`value`为`None`时返回`None`。
+
+    Raises:
+        pydantic.ValidationError: 内部记录超出公开合同的范围（例如`message`超过2000字符）。
+    """
     if value is None:
         return None
     return PublicFailure.model_validate(value.model_dump(mode="json"))
 
 
 def _budget(value: Budget) -> PublicBudget:
+    """把内部预算逐字段投影成公开预算；两者字段与取值范围相同。
+
+    Args:
+        value: Turn的内部预算。
+
+    Returns:
+        字段相同的`PublicBudget`。
+    """
     return PublicBudget.model_validate(value.model_dump(mode="json"))
 
 
 def _usage(value: Usage) -> PublicUsage:
-    """内部Usage的总数是计算属性，不在序列化结果里；公开合同要求显式给出total_tokens。"""
+    """把内部用量投影成公开用量，并补上显式的`total_tokens`。
+
+    内部`Usage`的总数是计算属性，不在序列化结果里；公开合同要求显式给出`total_tokens`。
+
+    Args:
+        value: 内部用量，单位是Provider报告的Token数。
+
+    Returns:
+        `total_tokens`等于输入与输出之和的`PublicUsage`。
+    """
     data = value.model_dump(mode="json")
     return PublicUsage(**data, total_tokens=data["input_tokens"] + data["output_tokens"])
 
 
 def _artifact(value: ArtifactRef | None) -> PublicArtifactRef | None:
+    """把内部Artifact引用逐字段投影成公开引用。
+
+    Args:
+        value: 内部`ArtifactRef`；为`None`表示没有存档。
+
+    Returns:
+        字段相同的`PublicArtifactRef`；`value`为`None`时返回`None`。
+    """
     if value is None:
         return None
     return PublicArtifactRef.model_validate(value.model_dump())
 
 
 def _decision(value: ApprovalRecord | None) -> PublicApprovalDecision | None:
+    """把内部审批记录投影成公开审批决定：结论、作出决定的一方与说明。
+
+    Args:
+        value: 已记录的内部审批决定；为`None`表示尚未决定。
+
+    Returns:
+        公开审批决定；`value`为`None`时返回`None`。
+    """
     if value is None:
         return None
     return PublicApprovalDecision(
@@ -115,10 +159,22 @@ def _decision(value: ApprovalRecord | None) -> PublicApprovalDecision | None:
 
 
 def _approval(value: object) -> PublicApprovalRequestContent:
-    """把五种内部审批内容归并成公开的四种approval_type。
+    """把五种内部审批内容归并成公开的四种`approval_type`。
 
-    Trusted Action审批按它自己声明的presentation呈现；只有整组修改与Trusted Action带差异存档引用。
+    Trusted Action审批按它自己声明的`presentation`呈现；只有整组修改与Trusted Action带差异存档引用。
     内部的执行计划与策略细节不公开，只保留策略版本。
+
+    Args:
+        value: 内部审批内容：`ApprovalRequestContent`、`PatchApprovalRequestContent`、
+            `PatchBatchApprovalRequestContent`、
+            `ProcessApprovalRequestContent`或`TrustedActionApprovalRequestContent`之一。
+
+    Returns:
+        公开审批请求；一般工具对应`tool`，单文件修改对应`patch`，整组修改对应`patch_batch`，
+        进程对应`process`，Trusted Action取它的`presentation`。
+
+    Raises:
+        TypeError: `value`不是上述五种内容之一。
     """
     approval_type: Literal["tool", "patch", "patch_batch", "process"]
     policy_version: str
@@ -156,7 +212,16 @@ def _approval(value: object) -> PublicApprovalRequestContent:
 
 
 def _origin(item: Item, turn_id: UUID | None) -> Literal["user", "harnessix"] | None:
-    """用户消息的来源：按身份认出Harnessix的自动说明（ADR 0173）；其他种类的文本不标。"""
+    """判断用户消息的来源：按身份认出Harnessix自动补发的说明（ADR 0173）；其他种类的文本不标来源。
+
+    Args:
+        item: 要投影的内部Item。
+        turn_id: Item所属的Turn；为`None`时无法认出自动说明，用户消息一律视为用户输入。
+
+    Returns:
+        Item不是`user_message`文本时返回`None`；是Harnessix按身份写入的自动说明时返回`"harnessix"`；
+        其余用户消息返回`"user"`。
+    """
     content = item.content
     if not isinstance(content, TextContent) or content.kind != "user_message":
         return None
@@ -188,6 +253,15 @@ def project_item(item: Item, turn_id: UUID | None = None) -> PublicItem:
 
 def _project_content(item: Item, turn_id: UUID | None) -> PublicItemContent:
     """按内部内容的种类构造对应的公开内容，只保留公开合同里有的字段。
+
+    `ToolCallRejectionContent`先于`ToolCallContent`判断，五种审批内容统一交给`_approval`。
+
+    Args:
+        item: 要投影的内部Item。
+        turn_id: Item所属的Turn，只用于文本内容的`origin`；为`None`时用户消息一律标为`user`。
+
+    Returns:
+        与内部内容种类对应的公开内容。
 
     Raises:
         TypeError: 内容是没有公开对应物的种类。
@@ -230,7 +304,14 @@ def _project_content(item: Item, turn_id: UUID | None) -> PublicItemContent:
 def _project_tool_call_rejection(
     content: ToolCallRejectionContent,
 ) -> PublicToolCallRejectionContent:
-    """被拒绝的工具调用：调用ID、所在模型步骤与拒绝原因。"""
+    """投影被拒绝的工具调用：调用身份、所在模型步骤与拒绝原因；不含供应商身份与原参数。
+
+    Args:
+        content: 内部拒绝内容。
+
+    Returns:
+        公开的拒绝内容。
+    """
     return PublicToolCallRejectionContent(
         call_id=content.call_id,
         model_step=content.model_step,
@@ -239,7 +320,16 @@ def _project_tool_call_rejection(
 
 
 def _project_tool_call(content: ToolCallContent) -> PublicToolCallContent:
-    """工具调用：工具名与版本、效果类别、参数，以及是否需要审批。"""
+    """投影工具调用：工具名与版本、效果类别、参数，以及是否需要审批；不含供应商侧的调用标识与工具契
+    约指
+    纹。
+
+    Args:
+        content: 内部工具调用内容。
+
+    Returns:
+        公开的工具调用内容。
+    """
     return PublicToolCallContent(
         call_id=content.call_id,
         tool=content.tool,
@@ -251,7 +341,15 @@ def _project_tool_call(content: ToolCallContent) -> PublicToolCallContent:
 
 
 def _project_tool_result(content: ToolResultContent) -> PublicToolResultContent:
-    """工具结果：结局、输出、公开的失败原因、Trusted Action的ID与diff Artifact引用。"""
+    """投影工具结果：结局、输出、公开的失败原因、受管动作身份与差异存档引用；不含Patch、
+    进程与Trusted Action的私有效果证据。
+
+    Args:
+        content: 内部工具结果内容。
+
+    Returns:
+        公开的工具结果内容。
+    """
     return PublicToolResultContent(
         call_id=content.call_id,
         outcome=content.outcome,
@@ -263,7 +361,14 @@ def _project_tool_result(content: ToolResultContent) -> PublicToolResultContent:
 
 
 def _project_question(content: QuestionRequestContent) -> PublicQuestionRequestContent:
-    """向用户的提问：问题文本与可选项。"""
+    """投影向用户的提问：问题文本与可选项。
+
+    Args:
+        content: 内部提问内容。
+
+    Returns:
+        公开的提问内容。
+    """
     return PublicQuestionRequestContent(
         question_id=content.question_id,
         call_id=content.call_id,
@@ -273,7 +378,14 @@ def _project_question(content: QuestionRequestContent) -> PublicQuestionRequestC
 
 
 def _project_answer(content: QuestionAnswerContent) -> PublicQuestionAnswerContent:
-    """用户对提问的回答。"""
+    """投影用户对提问的回答。
+
+    Args:
+        content: 内部回答内容。
+
+    Returns:
+        公开的回答内容。
+    """
     return PublicQuestionAnswerContent(
         question_id=content.question_id,
         call_id=content.call_id,
@@ -282,7 +394,14 @@ def _project_answer(content: QuestionAnswerContent) -> PublicQuestionAnswerConte
 
 
 def _project_process_state(content: ProcessActionStateContent) -> PublicProcessStateContent:
-    """进程Action的状态：Action ID、状态与来源；不含进程输出。"""
+    """投影进程动作的状态：动作身份、状态与来源；不含进程输出。
+
+    Args:
+        content: 内部进程动作状态内容，状态取自它的`effect`。
+
+    Returns:
+        公开的进程状态内容。
+    """
     return PublicProcessStateContent(
         call_id=content.call_id,
         action_id=content.effect.action_id,
@@ -292,7 +411,14 @@ def _project_process_state(content: ProcessActionStateContent) -> PublicProcessS
 
 
 def _project_plan(content: PlanContent) -> PublicPlanContent:
-    """计划：每一步的ID、描述与状态，以及它取代的旧计划。"""
+    """投影计划：每一步的身份、描述与状态，以及它取代的旧计划。
+
+    Args:
+        content: 内部计划内容。
+
+    Returns:
+        公开的计划内容，步骤顺序与内部相同。
+    """
     return PublicPlanContent(
         steps=tuple(
             PublicPlanStep(
@@ -307,9 +433,15 @@ def _project_plan(content: PlanContent) -> PublicPlanContent:
 
 
 def _project_compaction(content: CompactionContent) -> PublicCompactionContent:
-    """上下文压缩记录：被压缩的Item数、`tokens_before`、`tokens_after`与`tokenizer`。
+    """投影上下文压缩记录：被压缩的Item数、`tokens_before`、`tokens_after`与`tokenizer`。
 
-    不含摘要原文。
+    不含摘要原文与来源Item身份。
+
+    Args:
+        content: 内部压缩内容（早期Session里的压缩摘要Item）。
+
+    Returns:
+        公开的压缩内容；`source_items`是来源Item身份的个数。
     """
     return PublicCompactionContent(
         source_items=len(content.source_item_ids),
@@ -320,14 +452,33 @@ def _project_compaction(content: CompactionContent) -> PublicCompactionContent:
 
 
 def _project_error(content: ErrorContent) -> PublicErrorContent:
-    """错误Item：公开的失败原因。`ErrorContent.failure`不可为空，所以`_failure`不会返回None。"""
+    """投影错误Item：公开的失败原因。
+
+    `ErrorContent.failure`不可为空，所以`_failure`不会返回`None`。
+
+    Args:
+        content: 内部错误内容。
+
+    Returns:
+        公开的错误内容。
+    """
     failure = _failure(content.failure)
     assert failure is not None
     return PublicErrorContent(failure=failure)
 
 
 def project_turn(turn: Turn) -> TurnView:
-    """把Turn投影成公开快照：状态、预算、用量、模型步骤数与失败原因；不含Item。"""
+    """把Turn投影成公开快照：状态、预算、用量、模型步骤数与失败原因；不含Item。
+
+    Args:
+        turn: 由Session事件归约出的内部Turn。
+
+    Returns:
+        公开的Turn快照。
+
+    Raises:
+        pydantic.ValidationError: 内部值超出公开合同的范围。
+    """
     return TurnView(
         turn_id=turn.turn_id,
         request_id=turn.request_id,
@@ -345,7 +496,17 @@ def project_turn(turn: Turn) -> TurnView:
 def project_thread(thread: Thread) -> ThreadView:
     """把Thread聚合投影成公开快照。
 
-    `cursor`取Thread当前的事件序号；Turn只带最近一个的摘要（`latest_turn`）与总数。
+    `cursor`取Thread当前的事件序号；Turn只带最近一个的快照（`latest_turn`）与总数。
+
+    Args:
+        thread: 由Session事件归约出的内部Thread。
+
+    Returns:
+        公开的Thread快照；没有Turn时`latest_turn`为`None`，
+        不是分叉创建的`forked_from_thread_id`为`None`，未归档时`archive`为`None`。
+
+    Raises:
+        pydantic.ValidationError: 内部值超出公开合同的范围。
     """
     latest = project_turn(thread.turns[-1]) if thread.turns else None
     archive = (
@@ -396,9 +557,20 @@ def project_event(thread_id: UUID, event: AgentEvent) -> PublicEvent | None:
 
 
 def _project_event_data(event: AgentEvent) -> PublicEventData | None:
-    """按内部事件的种类构造公开事件的`data`；只供内核使用的事件种类返回None。
+    """按内部事件的种类构造公开事件的`data`。
 
-    Item事件里的Item按事件所属的Turn投影（见`project_item`的`turn_id`）。
+    Item事件里的Item按事件所属的Turn投影（见`project_item`的`turn_id`）；
+    `item_started`的Item状态固定为`started`，`item_finished`的Item带终态与失败原因。
+
+    Args:
+        event: 内部Agent事件。
+
+    Returns:
+        Thread创建、分叉、归档，Turn开始与状态变化，Item开始与结束，以及用量记录事件返回对应的公开内
+        容；只供内核使用的事件种类返回`None`。
+
+    Raises:
+        TypeError: Item事件的内容没有公开对应物。
     """
     payload = event.payload
     if isinstance(payload, ThreadCreated):
@@ -448,13 +620,14 @@ def project_replay(
         thread_id: 事件所属的Thread。
         events: 按序号递增的一页内部事件。
         scanned_through: 调用方已经扫描到的事件序号，不得小于本页最后一个事件的序号。
-        has_more: 其后是否还有事件。
+        has_more: 为真表示`scanned_through`之后还有事件。
 
     Returns:
         公开页面。因为有事件被跳过，`events`可以为空而`scanned_through`仍然前进。
 
     Raises:
-        ValueError: `scanned_through`落后于本页事件。
+        ValueError: `scanned_through`落后于本页最后一个事件的序号。
+        TypeError: 某个Item事件的内容没有公开对应物。
     """
 
     if events and events[-1].sequence > scanned_through:
