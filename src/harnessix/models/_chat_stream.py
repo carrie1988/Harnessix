@@ -380,7 +380,7 @@ class ChatStream:
         self._attempt_id = attempt_id
         self._text = ""
         self._has_text_started = False
-        self._output_chars = 0
+        self._characters = 0
         self._finish_reason: str | None = None
         self._response_usage: Usage | None = None
         self._calls: dict[int, CallParts] = {}
@@ -413,7 +413,7 @@ class ChatStream:
         events.extend(self._observe_usage_change())
         choice = _require_single_open_choice(chunk, has_finished=self._finish_reason is not None)
         events.extend(self._append_delta(choice.delta))
-        if self._output_chars > self._request.budget.max_output_chars:
+        if self._characters > self._request.budget.max_output_chars:
             raise ChatProtocolError(ChatProtocolReason.OUTPUT_CHAR_LIMIT_EXCEEDED)
         if choice.finish_reason is not None:
             self._finish_reason = choice.finish_reason
@@ -445,7 +445,7 @@ class ChatStream:
         _require_supported_delta(delta)
         events = _build_reasoning_events(delta)
         if delta.content:
-            self._output_chars += len(delta.content)
+            self._characters += len(delta.content)
             self._text += delta.content
             if not self._has_text_started:
                 self._has_text_started = True
@@ -474,7 +474,7 @@ class ChatStream:
         # 只有名称、参数为空的首个分片也追加一次：先通告 0 字节与工具名，因为有的服务写完参数才整段
         # 发出（ADR 0166）。
         fragment = part.function.arguments or ""
-        self._output_chars += len(fragment)
+        self._characters += len(fragment)
         call.arguments += fragment
         return self._progress.add(fragment, self._tool_names_by_wire_name.get(call.name or ""))
 

@@ -99,7 +99,8 @@ class AnthropicStream:
        不能再有任何事件。
 
     `feed`实时交出正文增量、参数进度与用量变化；`finish`在`message_stop`之后交出正文终值、工具调用
-    与终态。正文与工具参数的字符数合计超过请求的`budget.max_output_chars`时，以`InvalidWireData`拒绝。
+    与终态。正文与工具参数的字符数合计超过请求的`budget.max_output_chars`时，
+    以`InvalidWireData`拒绝。
     """
 
     def __init__(
@@ -121,7 +122,7 @@ class AnthropicStream:
         self._stop_reason: str | None = None
         self._blocks: dict[int, Block] = {}
         self._usage_counts: dict[str, int] = {}
-        self._output_chars = 0
+        self._characters = 0
         self._call_ids: set[str] = set()
         self._progress = ArgumentProgress()
         self._attempt_id = attempt_id
@@ -181,7 +182,9 @@ class AnthropicStream:
         return [ResponseStarted(response_id=message.id), *self._observe_usage_change()]
 
     def _start_block(self, event: RawContentBlockStartEvent) -> list[ProviderEvent]:
-        """处理`content_block_start`：块按`index`连续编号且在`message_delta`之前开始，只接受正文与工具调用。"""
+        """处理`content_block_start`：块按`index`连续编号且在`message_delta`之前开始，
+        只接受正文与工具调用。
+        """
         if (
             self._has_message_delta
             or event.index != len(self._blocks)
@@ -196,11 +199,13 @@ class AnthropicStream:
         raise InvalidWireData("不支持的内容 Block；不丢弃私有签名或推理后继续")
 
     def _start_text_block(self, index: int, content: TextBlock) -> list[ProviderEvent]:
-        """开始正文块：带Citations时以`InvalidWireData`拒绝（本适配器不开启Citations）；起始块自带的文字立即作为增量交出。"""
+        """开始正文块：带Citations时以`InvalidWireData`拒绝（本适配器不开启Citations）；
+        起始块自带的文字立即作为增量交出。
+        """
         if content.citations:
             raise InvalidWireData("未开启 Citations")
         self._blocks[index] = Block(type="text", text=content.text)
-        self._count_output_chars(len(content.text))
+        self._add_characters(len(content.text))
         events: list[ProviderEvent] = [TextStarted(content_id=str(index))]
         if content.text:
             events.append(TextDelta(content_id=str(index), delta=content.text))
@@ -233,7 +238,10 @@ class AnthropicStream:
         return self._progress.add("", self._tool_names_by_wire_name.get(name))
 
     def _require_open_block(self, index: int) -> Block:
-        """返回`index`对应的开放块；块未开始、已关闭或`message_delta`已到达时以`InvalidWireData`拒绝。"""
+        """返回`index`对应的开放块。
+
+        块未开始、已关闭或`message_delta`已到达时以`InvalidWireData`拒绝。
+        """
         block = self._blocks.get(index)
         if self._has_message_delta or block is None or block.closed:
             raise InvalidWireData("Block 未开始、已关闭或顺序无效")
@@ -248,11 +256,11 @@ class AnthropicStream:
         block = self._require_open_block(event.index)
         delta = event.delta
         if isinstance(delta, AnthropicTextDelta) and block.type == "text":
-            self._count_output_chars(len(delta.text))
+            self._add_characters(len(delta.text))
             block.text += delta.text
             return [TextDelta(content_id=str(event.index), delta=delta.text)]
         if isinstance(delta, InputJSONDelta) and block.type == "tool_use":
-            self._count_output_chars(len(delta.partial_json))
+            self._add_characters(len(delta.partial_json))
             block.arguments += delta.partial_json
             return self._progress.add(
                 delta.partial_json, self._tool_names_by_wire_name.get(block.name)
@@ -260,7 +268,9 @@ class AnthropicStream:
         raise InvalidWireData("Delta 与内容 Block 不匹配")
 
     def _apply_message_delta(self, event: RawMessageDeltaEvent) -> list[ProviderEvent]:
-        """处理`message_delta`：要求所有块已关闭且没有服务器工具容器，记下唯一的`stop_reason`并合并用量。"""
+        """处理`message_delta`：要求所有块已关闭且没有服务器工具容器，
+        记下唯一的`stop_reason`并合并用量。
+        """
         if any(not block.closed for block in self._blocks.values()):
             raise InvalidWireData("消息 Delta 到达时 Block 尚未关闭")
         if event.delta.container is not None:
@@ -274,7 +284,9 @@ class AnthropicStream:
         return self._observe_usage_change()
 
     def _stop_message(self) -> list[ProviderEvent]:
-        """处理`message_stop`：之前必须有带`stop_reason`的`message_delta`；四项计数齐全时用量标为`complete`。"""
+        """处理`message_stop`：之前必须有带`stop_reason`的`message_delta`；
+        四项计数齐全时用量标为`complete`。
+        """
         if not self._has_message_delta or self._stop_reason is None:
             raise InvalidWireData("消息结束缺少终态原因或最终 Usage")
         self._has_stopped = True
@@ -319,10 +331,12 @@ class AnthropicStream:
         self._last_observed = snapshot
         return [event]
 
-    def _count_output_chars(self, char_count: int) -> None:
-        """累计正文与工具参数的字符数；累计值超过请求的`budget.max_output_chars`时以`InvalidWireData`拒绝。"""
-        self._output_chars += char_count
-        if self._output_chars > self._request.budget.max_output_chars:
+    def _add_characters(self, count: int) -> None:
+        """累计正文与工具参数的字符数；
+        累计值超过请求的`budget.max_output_chars`时以`InvalidWireData`拒绝。
+        """
+        self._characters += count
+        if self._characters > self._request.budget.max_output_chars:
             raise InvalidWireData("文本或工具参数超过大小预算")
 
     def finish(self) -> list[ProviderEvent]:
@@ -364,7 +378,9 @@ class AnthropicStream:
 
 
 def _build_completions_by_stop_reason(usage: Usage) -> dict[str, ResponseCompleted]:
-    """各已知`stop_reason`对应的终态事件；`end_turn`与`stop_sequence`是正常完成，`pause_turn`记为`unknown`。"""
+    """各已知`stop_reason`对应的终态事件；`end_turn`与`stop_sequence`是正常完成，
+    `pause_turn`记为`unknown`。
+    """
     return {
         "end_turn": ResponseCompleted(usage=usage),
         "stop_sequence": ResponseCompleted(usage=usage),
