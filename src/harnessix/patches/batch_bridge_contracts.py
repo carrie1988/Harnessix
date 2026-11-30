@@ -12,6 +12,7 @@ from harnessix.patches.batch_run_contracts import (
     BatchEffect,
     MemberEffect,
     StopReason,
+    aggregate_effects,
     member_effect,
     ordered_progress,
 )
@@ -96,22 +97,23 @@ class ManagedPatchBatchOutput(ReadContract):
         if len({f.path for f in self.files}) != len(self.files):
             raise ValueError("公开成员路径重复")
         ordered_progress(tuple(f.state for f in self.files))
-        effects = {f.effect for f in self.files}
-        expected = (
-            "unknown"
-            if "unknown" in effects
-            else "applied"
-            if effects == {"applied"}
-            else "partial"
-            if "applied" in effects
-            else "not_applied"
-        )
-        if self.effect != expected or (self.phase == "finished") != (self.stop_reason is not None):
-            raise ValueError("公开整组效果或终止阶段不一致")
-        if self.phase == "not_started" and any(f.state != "pending" for f in self.files):
-            raise ValueError("未消费整组不能带成员执行事实")
-        if self.stop_reason == "completed" and self.effect != "applied":
-            raise ValueError("正常完成必须全部已应用")
+        _check_effect_and_phase(self)
         if len(self.model_dump_json().encode()) > MAX_BATCH_OUTPUT_BYTES:
             raise ValueError("公开整组结果超过字节上限")
         return self
+
+
+def _check_effect_and_phase(output: ManagedPatchBatchOutput) -> None:
+    """整组效果、运行阶段与终止原因互相一致，不一致时抛出`ValueError`。
+
+    整组效果等于成员效果的汇总（`aggregate_effects`）；阶段为`finished`当且仅当有终止原因；
+    `not_started`时所有成员都是`pending`；终止原因为`completed`时整组效果必须是`applied`。
+    """
+    expected_effect = aggregate_effects({f.effect for f in output.files})
+    is_finished = output.phase == "finished"
+    if output.effect != expected_effect or is_finished != (output.stop_reason is not None):
+        raise ValueError("公开整组效果或终止阶段不一致")
+    if output.phase == "not_started" and any(f.state != "pending" for f in output.files):
+        raise ValueError("未消费整组不能带成员执行事实")
+    if output.stop_reason == "completed" and output.effect != "applied":
+        raise ValueError("正常完成必须全部已应用")

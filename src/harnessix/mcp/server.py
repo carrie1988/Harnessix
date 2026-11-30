@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any, cast
@@ -175,14 +176,20 @@ class HarnessixMcpServer:
 
         计划不是ready（需要审批或被拒绝）时不执行。成功结果经公开检查后返回；任何失败都只返回
         错误码，不带异常文本。
+
+        步骤与每一步失败时返回的错误码：
+        1. 按公开名称找到导出项：找不到为`mcp_export_not_found`。
+        2. 找到导出项当前的Binding：Binding已注销为`mcp_export_not_registered`。
+        3. 重新核对Binding、按捕获的Schema校验参数并规划：失败时返回`KernelError`的错误码；计划
+           需要审批为`mcp_export_approval_required`，被拒绝为`mcp_export_denied`。
+        4. 执行计划，成功输出再经`_validate_export_output`公开检查：失败时返回执行结果或
+           `KernelError`的错误码，执行结果没有错误码时为`mcp_export_execution_failed`。
+        5. 成功结果按`_tool_success`限界后返回。
         """
         exported = self._by_public_name.get(params.name)
         if exported is None:
             return _tool_error("mcp_export_not_found")
-        binding = next(
-            (item for item in self._port.bindings() if item.tool == exported.binding_name),
-            None,
-        )
+        binding = _find_binding(self._port.bindings(), exported.binding_name)
         if binding is None:
             return _tool_error("mcp_export_not_registered")
         try:
@@ -196,23 +203,49 @@ class HarnessixMcpServer:
                 arguments=parsed.root,
             )
             if plan.state != "ready":
-                return _tool_error(
-                    "mcp_export_approval_required"
-                    if plan.state == "pending_approval"
-                    else "mcp_export_denied"
-                )
-            outcome = await self._port.execute(plan.plan.execution.plan_id)
-            if outcome.kind == "succeeded" and outcome.output is not None:
-                # MCP导出是独立公开路径，必须核对同一冻结Binding的字段授权。
-                public = await _validate_export_output(
-                    plan.plan, outcome.output, exported.descriptor, self._secret_scope
-                )
-                outcome = outcome.model_copy(update={"output": public})
+                return _tool_error(_refusal_code(plan.state))
+            outcome = await _execute_with_public_output(
+                self._port, plan.plan, exported.descriptor, self._secret_scope
+            )
         except KernelError as error:
             return _tool_error(error.code)
         if outcome.kind != "succeeded":
             return _tool_error(outcome.error_code or "mcp_export_execution_failed")
         return _tool_success(outcome)
+
+
+def _find_binding(bindings: Iterable[TrustedToolBinding], tool: str) -> TrustedToolBinding | None:
+    """在当前已注册的Binding里找到`tool`对应的那一个；已注销时返回None。"""
+    return next((binding for binding in bindings if binding.tool == tool), None)
+
+
+def _refusal_code(plan_state: str) -> str:
+    """返回不执行的计划对应的错误码。
+
+    计划需要审批时为`mcp_export_approval_required`；其余不是ready的状态为`mcp_export_denied`。
+    """
+    if plan_state == "pending_approval":
+        return "mcp_export_approval_required"
+    return "mcp_export_denied"
+
+
+async def _execute_with_public_output(
+    port: ExtensionActionPort,
+    plan: ActionRoutePlan,
+    descriptor: ToolDescriptor | None,
+    scope: SecretPublicationScope | None,
+) -> ActionExecutionOutcome:
+    """执行已就绪的计划；成功且有输出时，把输出换成通过`_validate_export_output`的公开副本。
+
+    Raises:
+        KernelError: 执行或公开检查失败。
+    """
+    outcome = await port.execute(plan.execution.plan_id)
+    if outcome.kind != "succeeded" or outcome.output is None:
+        return outcome
+    # MCP导出是独立公开路径，必须核对同一冻结Binding的字段授权。
+    public = await _validate_export_output(plan, outcome.output, descriptor, scope)
+    return outcome.model_copy(update={"output": public})
 
 
 async def _validate_export_output(

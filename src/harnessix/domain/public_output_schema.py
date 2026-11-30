@@ -32,7 +32,7 @@ MAX_ARRAY_ITEMS = 256
 MAX_STRING_LENGTH = 4096
 # Schema原对象里单个对象的成员数、单个数组的元素数、对象键的长度上限。
 _MAX_NATIVE_MEMBER_COUNT = 128
-_MAX_KEY_CHARS = 128
+_MAX_KEY_LENGTH = 128
 # Schema与正文里的整数最多占用的二进制位数。
 _MAX_INTEGER_BITS = 128
 _SUPPORTED_TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
@@ -96,7 +96,7 @@ def _check_native_node(node: object) -> None:
         if len(node) > _MAX_NATIVE_MEMBER_COUNT:
             raise ValueError("公开输出Schema对象过大")
         for key in node:
-            if type(key) is not str or len(key) > _MAX_KEY_CHARS:
+            if type(key) is not str or len(key) > _MAX_KEY_LENGTH:
                 raise ValueError("公开输出Schema键无效")
     elif type(node) is list:
         if len(node) > _MAX_NATIVE_MEMBER_COUNT:

@@ -79,18 +79,9 @@ async def exchange_agent_request(
             服务端返回错误时，`code`、`retryable`与`path`取自错误Response。
     """
 
-    if (
-        method != "initialize"
-        and initialized is not None
-        and method not in initialized.capabilities.methods
-    ):
-        raise AgentSDKError("method_not_negotiated", "App Server未协商当前方法")
+    _require_negotiated_method(method, initialized)
     frame = _frame(JsonRpcRequest(id=request_id, method=method, params=params))
-    message_limit = (
-        ProtocolLimits().max_message_bytes
-        if initialized is None
-        else initialized.limits.max_message_bytes
-    )
+    message_limit = _message_limit(initialized)
     if len(frame) > message_limit:
         raise AgentSDKError("negotiated_limit_exceeded", "Request超过协商消息字节上限")
     responses = await transport.exchange(frame)
@@ -108,3 +99,24 @@ async def exchange_agent_request(
             path=error.data.path,
         )
     return response.result
+
+
+def _require_negotiated_method(method: str, initialized: InitializeResult | None) -> None:
+    """要求方法在握手结果的`methods`里；`initialize`本身与握手之前的请求不核对。
+
+    Raises:
+        AgentSDKError: `method_not_negotiated`。
+    """
+    if (
+        method != "initialize"
+        and initialized is not None
+        and method not in initialized.capabilities.methods
+    ):
+        raise AgentSDKError("method_not_negotiated", "App Server未协商当前方法")
+
+
+def _message_limit(initialized: InitializeResult | None) -> int:
+    """一帧允许的最大字节数：握手之后取协商值，握手之前取协议默认值。"""
+    if initialized is None:
+        return ProtocolLimits().max_message_bytes
+    return initialized.limits.max_message_bytes

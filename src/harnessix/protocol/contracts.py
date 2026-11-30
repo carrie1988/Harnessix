@@ -781,15 +781,20 @@ class EventsNextResult(ProtocolModel):
         identities = tuple((delta.item_id, delta.stream_sequence) for delta in self.deltas)
         if len(set(identities)) != len(identities):
             raise ValueError("实时Delta身份重复")
-        if self.timed_out and (
-            self.replay.events
-            or self.replay.has_more
-            or self.deltas
-            or self.live_has_more
-            or self.live_gap
-        ):
+        if self.timed_out and _has_page_content(self):
             raise ValueError("超时结果不能同时携带事件或Delta")
         return self
+
+
+def _has_page_content(page: EventsNextResult) -> bool:
+    """判断一页长轮询结果是否带有任何内容：事件、后续事件、增量、后续增量或增量缺口。"""
+    return bool(
+        page.replay.events
+        or page.replay.has_more
+        or page.deltas
+        or page.live_has_more
+        or page.live_gap
+    )
 
 
 # artifact/read的一页：text是若干条以换行结尾的记录，offset是本页第一条记录的序号，

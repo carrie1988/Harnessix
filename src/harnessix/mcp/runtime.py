@@ -267,46 +267,22 @@ class McpClientConnection:
             )
             store.connected(catalog)
         except TimeoutError:
-            cleanup_failed = await _close_failed_start(stack, target)
-            store.failed(
-                target.server_id,
-                "mcp_process_cleanup_failed" if cleanup_failed else "mcp_startup_timeout",
-            )
-            if cleanup_failed:
-                raise KernelError(
-                    "mcp_process_cleanup_failed", "MCP服务端进程无法证明已清理"
-                ) from None
+            if await _record_failed_start(stack, target, store, "mcp_startup_timeout"):
+                raise _build_cleanup_failure_error() from None
             raise KernelError(
                 "mcp_startup_timeout", "MCP服务端启动或目录发现超时", retryable=True
             ) from None
         except asyncio.CancelledError:
-            cleanup_failed = await _close_failed_start(stack, target)
-            store.failed(
-                target.server_id,
-                "mcp_process_cleanup_failed" if cleanup_failed else "mcp_startup_cancelled",
-            )
+            # 取消必须原样传播；清理失败只记在Store里（`mcp_process_cleanup_failed`）。
+            await _record_failed_start(stack, target, store, "mcp_startup_cancelled")
             raise
         except KernelError as error:
-            cleanup_failed = await _close_failed_start(stack, target)
-            store.failed(
-                target.server_id,
-                "mcp_process_cleanup_failed" if cleanup_failed else error.code,
-            )
-            if cleanup_failed:
-                raise KernelError(
-                    "mcp_process_cleanup_failed", "MCP服务端进程无法证明已清理"
-                ) from None
+            if await _record_failed_start(stack, target, store, error.code):
+                raise _build_cleanup_failure_error() from None
             raise
         except Exception:
-            cleanup_failed = await _close_failed_start(stack, target)
-            store.failed(
-                target.server_id,
-                "mcp_process_cleanup_failed" if cleanup_failed else "mcp_connection_failed",
-            )
-            if cleanup_failed:
-                raise KernelError(
-                    "mcp_process_cleanup_failed", "MCP服务端进程无法证明已清理"
-                ) from None
+            if await _record_failed_start(stack, target, store, "mcp_connection_failed"):
+                raise _build_cleanup_failure_error() from None
             raise KernelError(
                 "mcp_connection_failed", "MCP服务端连接失败", retryable=True
             ) from None
@@ -393,13 +369,8 @@ class McpClientConnection:
                     ),
                     timeout=self._target.call_timeout_seconds,
                 )
-                if isinstance(result, InputRequiredResult):
-                    raise McpCallAfterSendError("mcp_input_required_unsupported")
-                if not isinstance(result, CallToolResult):
-                    raise McpCallAfterSendError("mcp_result_invalid")
-                if not result.is_error and output_schema is not None:
-                    validate_mcp_structured_output(output_schema, result.structured_content)
-                return _normalize_call_result(result, self._target.redaction_values())
+                checked = _require_tool_result(result, output_schema)
+                return _normalize_call_result(checked, self._target.redaction_values())
             except asyncio.CancelledError:
                 raise
             except McpCallAfterSendError:
@@ -428,14 +399,41 @@ class McpClientConnection:
 
         服务端的目录或该Tool有变化时，把新目录入库并换成连接的当前目录，连接转为schema_changed，
         本次调用按`mcp_tool_schema_changed`拒绝。刷新本身失败时把连接记为failed。
+
+        步骤：
+        1. 计划绑定的目录摘要或Tool摘要与连接持有的目录不同：`mcp_tool_contract_changed`，
+           不访问服务端。
+        2. 重新捕获目录（`_refresh_catalog`），失败的去向见该方法。
+        3. 新目录的摘要变化、Tool被移除或Tool摘要变化（`_describe_binding_change`）：把新目录
+           记为schema_changed并换成当前目录，然后抛出`mcp_tool_schema_changed`。
         """
         if (
             self._catalog.catalog_sha256 != expected_catalog_sha256
             or self.tool(raw_name).tool_sha256 != expected_tool_sha256
         ):
             raise KernelError("mcp_tool_contract_changed", "MCP Tool调用绑定与连接快照不一致")
+        current = await self._refresh_catalog()
+        change = _describe_binding_change(
+            current,
+            expected_catalog_sha256=expected_catalog_sha256,
+            expected_tool_sha256=expected_tool_sha256,
+            raw_name=raw_name,
+        )
+        if change is not None:
+            self._store.schema_changed(current)
+            self._catalog = current
+            raise KernelError("mcp_tool_schema_changed", change)
+
+    async def _refresh_catalog(self) -> McpCatalogSnapshot:
+        """在`call_timeout_seconds`秒内向服务端重新捕获目录；失败时把连接记为failed。
+
+        Raises:
+            KernelError: `mcp_catalog_timeout`（超时，可重试）；捕获时的`KernelError`原样抛出；
+                其他异常转成`mcp_connection_failed`（可重试）。
+            asyncio.CancelledError: 被取消；连接状态不变。
+        """
         try:
-            current = await asyncio.wait_for(
+            return await asyncio.wait_for(
                 _capture_catalog(
                     self._client,
                     self._target,
@@ -458,20 +456,6 @@ class McpClientConnection:
             raise KernelError(
                 "mcp_connection_failed", "MCP调用前连接失败", retryable=True
             ) from None
-        if current.catalog_sha256 != expected_catalog_sha256:
-            self._store.schema_changed(current)
-            self._catalog = current
-            raise KernelError("mcp_tool_schema_changed", "MCP目录已变化，旧计划未执行")
-        try:
-            current_tool = next(tool for tool in current.tools if tool.raw_name == raw_name)
-        except StopIteration:
-            self._store.schema_changed(current)
-            self._catalog = current
-            raise KernelError("mcp_tool_schema_changed", "MCP Tool已移除，旧计划未执行") from None
-        if current_tool.tool_sha256 != expected_tool_sha256:
-            self._store.schema_changed(current)
-            self._catalog = current
-            raise KernelError("mcp_tool_schema_changed", "MCP Tool Schema已变化，旧计划未执行")
 
     def _mark_failed(self, error_code: str) -> None:
         """连接仍处于活动状态时把它记为failed；已经是failed或closed时不再记录。"""
@@ -534,23 +518,11 @@ async def _capture_catalog(
     """向服务端分页列出全部Tool（不用缓存），冻结成一份目录快照。
 
     页数或Tool数超限、重复的Cursor、重名的Tool都按`mcp_catalog_invalid`拒绝。
+
+    目录摘要的计算方式：先用占位摘要构造快照，按快照内容算出`catalog_sha256`，再用真实摘要
+    重新构造并校验。每个Tool快照的`tool_sha256`用同样的方式计算（见`_tool_snapshot`）。
     """
-    tools: list[Tool] = []
-    cursors: set[str] = set()
-    cursor: str | None = None
-    for _ in range(MAX_MCP_LIST_PAGES):
-        page = await client.list_tools(cursor=cursor, cache_mode="bypass")
-        tools.extend(page.tools)
-        if len(tools) > MAX_MCP_TOOLS:
-            raise KernelError("mcp_catalog_invalid", "MCP Tool数量超过上限")
-        if page.next_cursor is None:
-            break
-        if page.next_cursor in cursors:
-            raise KernelError("mcp_catalog_invalid", "MCP目录返回重复Cursor")
-        cursors.add(page.next_cursor)
-        cursor = page.next_cursor
-    else:
-        raise KernelError("mcp_catalog_invalid", "MCP目录分页超过上限")
+    tools = await _list_all_tools(client)
     raw_names = [tool.name for tool in tools]
     if len(set(raw_names)) != len(raw_names):
         raise KernelError("mcp_catalog_invalid", "MCP目录包含重复Tool名称")
@@ -561,18 +533,7 @@ async def _capture_catalog(
             key=lambda item: item.raw_name,
         )
     )
-    capabilities = _model_json(client.server_capabilities)
-    capabilities_digest = canonical_digest(capabilities)
-    info = client.server_info
-    identity = McpServerIdentity(
-        server_id=target.server_id,
-        transport=target.transport,
-        target_sha256=target.target_sha256,
-        protocol_version=client.protocol_version,
-        reported_name=None if info is None else info.name,
-        reported_version=None if info is None else info.version,
-        capabilities_sha256=capabilities_digest,
-    )
+    identity = _server_identity(client, target)
     candidate = McpCatalogSnapshot.model_construct(
         _fields_set=None,
         server=identity,
@@ -587,38 +548,60 @@ async def _capture_catalog(
     )
 
 
+async def _list_all_tools(client: Client) -> list[Tool]:
+    """分页列出服务端的全部Tool，不使用客户端缓存。
+
+    最多读取`MAX_MCP_LIST_PAGES`页：每页的Tool追加到结果，累计超过`MAX_MCP_TOOLS`个即失败；
+    某一页没有`next_cursor`表示已经读完；`next_cursor`与之前任何一页的相同时，服务端的分页在
+    循环，立即失败；读满`MAX_MCP_LIST_PAGES`页仍有下一页时也失败。
+
+    Raises:
+        KernelError: `mcp_catalog_invalid`。
+    """
+    tools: list[Tool] = []
+    cursors: set[str] = set()
+    cursor: str | None = None
+    for _ in range(MAX_MCP_LIST_PAGES):
+        page = await client.list_tools(cursor=cursor, cache_mode="bypass")
+        tools.extend(page.tools)
+        if len(tools) > MAX_MCP_TOOLS:
+            raise KernelError("mcp_catalog_invalid", "MCP Tool数量超过上限")
+        if page.next_cursor is None:
+            return tools
+        if page.next_cursor in cursors:
+            raise KernelError("mcp_catalog_invalid", "MCP目录返回重复Cursor")
+        cursors.add(page.next_cursor)
+        cursor = page.next_cursor
+    raise KernelError("mcp_catalog_invalid", "MCP目录分页超过上限")
+
+
+def _server_identity(client: Client, target: McpClientTarget) -> McpServerIdentity:
+    """记录服务端的身份：配置的目标、协商的协议版本、服务端自报的名称与版本、能力的摘要。"""
+    capabilities = _model_json(client.server_capabilities)
+    capabilities_digest = canonical_digest(capabilities)
+    info = client.server_info
+    return McpServerIdentity(
+        server_id=target.server_id,
+        transport=target.transport,
+        target_sha256=target.target_sha256,
+        protocol_version=client.protocol_version,
+        reported_name=None if info is None else info.name,
+        reported_version=None if info is None else info.version,
+        capabilities_sha256=capabilities_digest,
+    )
+
+
 def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
     """校验服务端给出的一个Tool定义并冻结成快照。
 
     定义的规范JSON不得超过字节上限；输入、输出Schema与Annotation都必须合规。
     """
-    raw = cast(
-        dict[str, object],
-        tool.model_dump(mode="json", by_alias=True, exclude_none=True, warnings="error"),
-    )
-    definition_bytes = json.dumps(
-        raw,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    if len(definition_bytes) > MAX_MCP_DEFINITION_BYTES:
-        raise KernelError("mcp_catalog_invalid", "MCP Tool定义超过字节上限")
+    definition_bytes = _tool_definition_bytes(tool)
     schema = validate_mcp_input_schema(tool.input_schema)
     output_schema = (
         None if tool.output_schema is None else validate_mcp_input_schema(tool.output_schema)
     )
-    annotations = (
-        {}
-        if tool.annotations is None
-        else canonical_json_object(
-            tool.annotations.model_dump(
-                mode="json", by_alias=True, exclude_none=True, warnings="error"
-            ),
-            error_code="mcp_catalog_invalid",
-        )
-    )
+    annotations = _tool_annotations(tool)
     candidate = McpToolSnapshot.model_construct(
         _fields_set=None,
         raw_name=tool.name,
@@ -638,6 +621,44 @@ def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
         )
     except (ValidationError, ValueError, TypeError):
         raise KernelError("mcp_catalog_invalid", "MCP Tool定义不符合目录合同") from None
+
+
+def _tool_definition_bytes(tool: Tool) -> bytes:
+    """Tool定义的规范JSON字节（键排序、紧凑分隔符），供计算定义摘要。
+
+    Raises:
+        KernelError: `mcp_catalog_invalid`，超过`MAX_MCP_DEFINITION_BYTES`字节。
+    """
+    raw = cast(
+        dict[str, object],
+        tool.model_dump(mode="json", by_alias=True, exclude_none=True, warnings="error"),
+    )
+    definition_bytes = json.dumps(
+        raw,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    if len(definition_bytes) > MAX_MCP_DEFINITION_BYTES:
+        raise KernelError("mcp_catalog_invalid", "MCP Tool定义超过字节上限")
+    return definition_bytes
+
+
+def _tool_annotations(tool: Tool) -> dict[str, JsonValue]:
+    """Tool的Annotation规范化后的JSON对象；没有Annotation时为空对象。
+
+    Raises:
+        KernelError: `mcp_catalog_invalid`，Annotation不是规范JSON。
+    """
+    if tool.annotations is None:
+        return {}
+    return canonical_json_object(
+        tool.annotations.model_dump(
+            mode="json", by_alias=True, exclude_none=True, warnings="error"
+        ),
+        error_code="mcp_catalog_invalid",
+    )
 
 
 def _model_tool_names(server_id: str, raw_names: list[str]) -> dict[str, str]:
@@ -719,3 +740,67 @@ def _validate_server_id(value: str) -> None:
 def _validate_timeout(value: float, code: str) -> None:
     if type(value) not in {int, float} or not 0.1 <= value <= 3600:
         raise KernelError(code, "MCP超时必须位于0.1至3600秒")
+
+
+async def _record_failed_start(
+    stack: AsyncExitStack, target: McpClientTarget, store: SQLiteMcpStore, failure_code: str
+) -> bool:
+    """启动失败后关闭已启动的Client、清理目标，并在Store里把连接记为failed。
+
+    清理的任何一步失败或超时，Store记下的错误码是`mcp_process_cleanup_failed`，否则是
+    `failure_code`。
+
+    Returns:
+        清理是否失败；为True时调用方改为抛出`_build_cleanup_failure_error`的错误。
+    """
+    cleanup_failed = await _close_failed_start(stack, target)
+    store.failed(
+        target.server_id,
+        "mcp_process_cleanup_failed" if cleanup_failed else failure_code,
+    )
+    return cleanup_failed
+
+
+def _build_cleanup_failure_error() -> KernelError:
+    """构造`mcp_process_cleanup_failed`错误：启动失败之后无法确认服务端进程已经清理；不可重试。"""
+    return KernelError("mcp_process_cleanup_failed", "MCP服务端进程无法证明已清理")
+
+
+def _require_tool_result(
+    result: object, output_schema: dict[str, JsonValue] | None
+) -> CallToolResult:
+    """确认服务端的回应是一个普通的Tool结果；声明了输出Schema时，成功结果还要符合它。
+
+    Raises:
+        McpCallAfterSendError: `mcp_input_required_unsupported`（服务端要求补充输入）、
+            `mcp_result_invalid`（回应不是Tool结果）。
+        KernelError: 结构化输出不符合输出Schema（见`validate_mcp_structured_output`）。
+    """
+    if isinstance(result, InputRequiredResult):
+        raise McpCallAfterSendError("mcp_input_required_unsupported")
+    if not isinstance(result, CallToolResult):
+        raise McpCallAfterSendError("mcp_result_invalid")
+    if not result.is_error and output_schema is not None:
+        validate_mcp_structured_output(output_schema, result.structured_content)
+    return result
+
+
+def _describe_binding_change(
+    current: McpCatalogSnapshot,
+    *,
+    expected_catalog_sha256: str,
+    expected_tool_sha256: str,
+    raw_name: str,
+) -> str | None:
+    """比较刷新后的目录与计划的绑定，返回说明变化的消息；没有变化时返回None。
+
+    依次检查：目录摘要变化、Tool已经从目录移除、Tool摘要变化。
+    """
+    if current.catalog_sha256 != expected_catalog_sha256:
+        return "MCP目录已变化，旧计划未执行"
+    current_tool = next((tool for tool in current.tools if tool.raw_name == raw_name), None)
+    if current_tool is None:
+        return "MCP Tool已移除，旧计划未执行"
+    if current_tool.tool_sha256 != expected_tool_sha256:
+        return "MCP Tool Schema已变化，旧计划未执行"
+    return None

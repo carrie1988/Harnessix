@@ -177,37 +177,33 @@ def project_item(item: Item, turn_id: UUID | None = None) -> PublicItem:
     Raises:
         TypeError: Item内容是没有公开对应物的种类。
     """
+    public = _project_content(item, turn_id)
+    return PublicItem(
+        item_id=item.item_id,
+        status=item.status.value,
+        content=public,
+        error=_failure(item.error),
+    )
+
+
+def _project_content(item: Item, turn_id: UUID | None) -> PublicItemContent:
+    """按内部内容的种类构造对应的公开内容，只保留公开合同里有的字段。
+
+    Raises:
+        TypeError: 内容是没有公开对应物的种类。
+    """
     content = item.content
-    public: PublicItemContent
     if isinstance(content, TextContent):
-        public = PublicTextContent(
+        return PublicTextContent(
             kind=content.kind, text=content.text, origin=_origin(item, turn_id)
         )
-    elif isinstance(content, ToolCallRejectionContent):
-        public = PublicToolCallRejectionContent(
-            call_id=content.call_id,
-            model_step=content.model_step,
-            reason=content.reason,
-        )
-    elif isinstance(content, ToolCallContent):
-        public = PublicToolCallContent(
-            call_id=content.call_id,
-            tool=content.tool,
-            tool_version=content.tool_version,
-            effect_class=content.effect_class.value,
-            arguments=content.arguments,
-            requires_approval=content.requires_approval,
-        )
-    elif isinstance(content, ToolResultContent):
-        public = PublicToolResultContent(
-            call_id=content.call_id,
-            outcome=content.outcome,
-            output=content.output,
-            error=_failure(content.error),
-            action_id=content.action_id,
-            diff_artifact=_artifact(content.diff_artifact),
-        )
-    elif isinstance(
+    if isinstance(content, ToolCallRejectionContent):
+        return _project_tool_call_rejection(content)
+    if isinstance(content, ToolCallContent):
+        return _project_tool_call(content)
+    if isinstance(content, ToolResultContent):
+        return _project_tool_result(content)
+    if isinstance(
         content,
         ApprovalRequestContent
         | PatchApprovalRequestContent
@@ -215,58 +211,119 @@ def project_item(item: Item, turn_id: UUID | None = None) -> PublicItem:
         | ProcessApprovalRequestContent
         | TrustedActionApprovalRequestContent,
     ):
-        public = _approval(content)
-    elif isinstance(content, QuestionRequestContent):
-        public = PublicQuestionRequestContent(
-            question_id=content.question_id,
-            call_id=content.call_id,
-            question=content.question,
-            options=content.options,
-        )
-    elif isinstance(content, QuestionAnswerContent):
-        public = PublicQuestionAnswerContent(
-            question_id=content.question_id,
-            call_id=content.call_id,
-            answer=content.answer,
-        )
-    elif isinstance(content, ProcessActionStateContent):
-        public = PublicProcessStateContent(
-            call_id=content.call_id,
-            action_id=content.effect.action_id,
-            status=content.effect.status.value,
-            origin=content.effect.origin,
-        )
-    elif isinstance(content, PlanContent):
-        public = PublicPlanContent(
-            steps=tuple(
-                PublicPlanStep(
-                    step_id=step.step_id,
-                    description=step.description,
-                    status=step.status,
-                )
-                for step in content.steps
-            ),
-            supersedes=content.supersedes,
-        )
-    elif isinstance(content, CompactionContent):
-        public = PublicCompactionContent(
-            source_items=len(content.source_item_ids),
-            tokens_before=content.tokens_before,
-            tokens_after=content.tokens_after,
-            tokenizer=content.tokenizer,
-        )
-    elif isinstance(content, ErrorContent):
-        failure = _failure(content.failure)
-        assert failure is not None
-        public = PublicErrorContent(failure=failure)
-    else:
-        raise TypeError(f"不支持的Item内容：{type(content).__name__}")
-    return PublicItem(
-        item_id=item.item_id,
-        status=item.status.value,
-        content=public,
-        error=_failure(item.error),
+        return _approval(content)
+    if isinstance(content, QuestionRequestContent):
+        return _project_question(content)
+    if isinstance(content, QuestionAnswerContent):
+        return _project_answer(content)
+    if isinstance(content, ProcessActionStateContent):
+        return _project_process_state(content)
+    if isinstance(content, PlanContent):
+        return _project_plan(content)
+    if isinstance(content, CompactionContent):
+        return _project_compaction(content)
+    if isinstance(content, ErrorContent):
+        return _project_error(content)
+    raise TypeError(f"不支持的Item内容：{type(content).__name__}")
+
+
+def _project_tool_call_rejection(
+    content: ToolCallRejectionContent,
+) -> PublicToolCallRejectionContent:
+    """被拒绝的工具调用：调用ID、所在模型步骤与拒绝原因。"""
+    return PublicToolCallRejectionContent(
+        call_id=content.call_id,
+        model_step=content.model_step,
+        reason=content.reason,
     )
+
+
+def _project_tool_call(content: ToolCallContent) -> PublicToolCallContent:
+    """工具调用：工具名与版本、效果类别、参数，以及是否需要审批。"""
+    return PublicToolCallContent(
+        call_id=content.call_id,
+        tool=content.tool,
+        tool_version=content.tool_version,
+        effect_class=content.effect_class.value,
+        arguments=content.arguments,
+        requires_approval=content.requires_approval,
+    )
+
+
+def _project_tool_result(content: ToolResultContent) -> PublicToolResultContent:
+    """工具结果：结局、输出、公开的失败原因、Trusted Action的ID与diff Artifact引用。"""
+    return PublicToolResultContent(
+        call_id=content.call_id,
+        outcome=content.outcome,
+        output=content.output,
+        error=_failure(content.error),
+        action_id=content.action_id,
+        diff_artifact=_artifact(content.diff_artifact),
+    )
+
+
+def _project_question(content: QuestionRequestContent) -> PublicQuestionRequestContent:
+    """向用户的提问：问题文本与可选项。"""
+    return PublicQuestionRequestContent(
+        question_id=content.question_id,
+        call_id=content.call_id,
+        question=content.question,
+        options=content.options,
+    )
+
+
+def _project_answer(content: QuestionAnswerContent) -> PublicQuestionAnswerContent:
+    """用户对提问的回答。"""
+    return PublicQuestionAnswerContent(
+        question_id=content.question_id,
+        call_id=content.call_id,
+        answer=content.answer,
+    )
+
+
+def _project_process_state(content: ProcessActionStateContent) -> PublicProcessStateContent:
+    """进程Action的状态：Action ID、状态与来源；不含进程输出。"""
+    return PublicProcessStateContent(
+        call_id=content.call_id,
+        action_id=content.effect.action_id,
+        status=content.effect.status.value,
+        origin=content.effect.origin,
+    )
+
+
+def _project_plan(content: PlanContent) -> PublicPlanContent:
+    """计划：每一步的ID、描述与状态，以及它取代的旧计划。"""
+    return PublicPlanContent(
+        steps=tuple(
+            PublicPlanStep(
+                step_id=step.step_id,
+                description=step.description,
+                status=step.status,
+            )
+            for step in content.steps
+        ),
+        supersedes=content.supersedes,
+    )
+
+
+def _project_compaction(content: CompactionContent) -> PublicCompactionContent:
+    """上下文压缩记录：被压缩的Item数、`tokens_before`、`tokens_after`与`tokenizer`。
+
+    不含摘要原文。
+    """
+    return PublicCompactionContent(
+        source_items=len(content.source_item_ids),
+        tokens_before=content.tokens_before,
+        tokens_after=content.tokens_after,
+        tokenizer=content.tokenizer,
+    )
+
+
+def _project_error(content: ErrorContent) -> PublicErrorContent:
+    """错误Item：公开的失败原因。`ErrorContent.failure`不可为空，所以`_failure`不会返回None。"""
+    failure = _failure(content.failure)
+    assert failure is not None
+    return PublicErrorContent(failure=failure)
 
 
 def project_turn(turn: Turn) -> TurnView:
@@ -325,50 +382,8 @@ def project_event(thread_id: UUID, event: AgentEvent) -> PublicEvent | None:
     Returns:
         公开事件；事件种类没有公开对应物（只供内核使用的记录）时返回`None`。
     """
-    payload = event.payload
-    data: PublicEventData
-    if isinstance(payload, ThreadCreated):
-        data = ThreadPublicEvent(type="thread_created", workspace=payload.workspace)
-    elif isinstance(payload, ThreadForked):
-        data = ThreadPublicEvent(
-            type="thread_forked",
-            workspace=payload.workspace,
-            source_thread_id=payload.snapshot.source_thread_id,
-        )
-    elif isinstance(payload, ThreadArchived):
-        data = ThreadPublicEvent(type="thread_archived", reason=payload.reason)
-    elif isinstance(payload, TurnStarted):
-        data = TurnStartedPublicEvent(
-            request_id=payload.request_id,
-            retry_of_turn_id=payload.retry_of_turn_id,
-            budget=_budget(payload.budget),
-        )
-    elif isinstance(payload, TurnStateChanged):
-        data = TurnStatePublicEvent(status=payload.status.value, error=_failure(payload.error))
-    elif isinstance(payload, ItemStarted):
-        data = ItemPublicEvent(
-            type="item_started",
-            item=project_item(
-                Item(item_id=payload.item_id, status=ItemStatus.STARTED, content=payload.content),
-                event.turn_id,
-            ),
-        )
-    elif isinstance(payload, ItemFinished):
-        data = ItemPublicEvent(
-            type="item_finished",
-            item=project_item(
-                Item(
-                    item_id=payload.item_id,
-                    status=payload.status,
-                    content=payload.content,
-                    error=payload.error,
-                ),
-                event.turn_id,
-            ),
-        )
-    elif isinstance(payload, UsageRecorded):
-        data = UsagePublicEvent(step=payload.step, usage=_usage(payload.usage))
-    else:
+    data = _project_event_data(event)
+    if data is None:
         return None
     return PublicEvent(
         event_id=event.event_id,
@@ -378,6 +393,46 @@ def project_event(thread_id: UUID, event: AgentEvent) -> PublicEvent | None:
         occurred_at=event.occurred_at,
         data=data,
     )
+
+
+def _project_event_data(event: AgentEvent) -> PublicEventData | None:
+    """按内部事件的种类构造公开事件的`data`；只供内核使用的事件种类返回None。
+
+    Item事件里的Item按事件所属的Turn投影（见`project_item`的`turn_id`）。
+    """
+    payload = event.payload
+    if isinstance(payload, ThreadCreated):
+        return ThreadPublicEvent(type="thread_created", workspace=payload.workspace)
+    if isinstance(payload, ThreadForked):
+        return ThreadPublicEvent(
+            type="thread_forked",
+            workspace=payload.workspace,
+            source_thread_id=payload.snapshot.source_thread_id,
+        )
+    if isinstance(payload, ThreadArchived):
+        return ThreadPublicEvent(type="thread_archived", reason=payload.reason)
+    if isinstance(payload, TurnStarted):
+        return TurnStartedPublicEvent(
+            request_id=payload.request_id,
+            retry_of_turn_id=payload.retry_of_turn_id,
+            budget=_budget(payload.budget),
+        )
+    if isinstance(payload, TurnStateChanged):
+        return TurnStatePublicEvent(status=payload.status.value, error=_failure(payload.error))
+    if isinstance(payload, ItemStarted):
+        started = Item(item_id=payload.item_id, status=ItemStatus.STARTED, content=payload.content)
+        return ItemPublicEvent(type="item_started", item=project_item(started, event.turn_id))
+    if isinstance(payload, ItemFinished):
+        finished = Item(
+            item_id=payload.item_id,
+            status=payload.status,
+            content=payload.content,
+            error=payload.error,
+        )
+        return ItemPublicEvent(type="item_finished", item=project_item(finished, event.turn_id))
+    if isinstance(payload, UsageRecorded):
+        return UsagePublicEvent(step=payload.step, usage=_usage(payload.usage))
+    return None
 
 
 def project_replay(

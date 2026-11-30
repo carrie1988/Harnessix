@@ -58,15 +58,23 @@ def _reported_error(stderr_tail: bytes) -> str | None:
     if not isinstance(document, dict) or set(document) != {"code", "message", "retryable"}:
         return None
     code, message = document["code"], document["message"]
-    if (
-        not isinstance(code, str)
-        or not isinstance(message, str)
-        or _ERROR_CODE.fullmatch(code) is None
-        or not 0 < len(message) <= 300
-        or any(ord(character) < 32 for character in message)
-    ):
+    if not _is_public_report(code, message):
         return None
     return f"{message}（{code}）"
+
+
+def _is_public_report(code: object, message: object) -> bool:
+    """判断错误码与说明是否符合可以外传的固定形状。
+
+    错误码匹配`_ERROR_CODE`；说明是 1 到 300 个字符的字符串，且不含控制字符（码位小于 32）。
+    """
+    return (
+        isinstance(code, str)
+        and isinstance(message, str)
+        and _ERROR_CODE.fullmatch(code) is not None
+        and 0 < len(message) <= 300
+        and not any(ord(character) < 32 for character in message)
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,14 +142,19 @@ class _RequestCapacity:
             if not unavailable.done():
                 unavailable.cancel()
             await asyncio.gather(acquired, unavailable, return_exceptions=True)
-            if (
-                not transferred
-                and acquired.done()
-                and not acquired.cancelled()
-                and acquired.exception() is None
-                and acquired.result()
-            ):
+            # 取名额的任务可能在被取消之前已经拿到名额；没有交给调用方的名额要归还。
+            if not transferred and _has_acquired(acquired):
                 self._slots.release()
+
+
+def _has_acquired(acquire_task: asyncio.Task[bool]) -> bool:
+    """判断取名额的任务是否已经成功拿到名额（正常结束且结果为True）。"""
+    return (
+        acquire_task.done()
+        and not acquire_task.cancelled()
+        and acquire_task.exception() is None
+        and acquire_task.result()
+    )
 
 
 class _ResponseRouter:
@@ -209,6 +222,28 @@ class _ResponseRouter:
             future.cancel()
             self._capacity.release()
 
+    def _deliver(self, response_id: str | int | None, response: bytes) -> bool:
+        """把一条Response交给等待它的请求，并归还它占用的名额。
+
+        已放弃请求的迟到Response只归还名额、丢弃正文。id缺失或不属于任何未决、已放弃的请求时，
+        把传输记为`invalid_response`失败并返回False，读取循环随之结束。
+        """
+        if response_id is None:
+            self.fail("invalid_response", "App Server Response缺少有效id")
+            return False
+        if response_id in self.abandoned:
+            self.abandoned.remove(response_id)
+            self._capacity.release()
+            return True
+        future = self.pending.pop(response_id, None)
+        if future is None:
+            self.fail("invalid_response", "App Server返回了未知Response id")
+            return False
+        self._capacity.release()
+        if not future.done():
+            future.set_result(response)
+        return True
+
     async def read(
         self,
         process: asyncio.subprocess.Process,
@@ -229,21 +264,8 @@ class _ResponseRouter:
         try:
             while response := await process.stdout.readline():
                 decoded = _decode_response(response, max_message_bytes=self.max_message_bytes)
-                response_id = decoded.id
-                if response_id is None:
-                    self.fail("invalid_response", "App Server Response缺少有效id")
+                if not self._deliver(decoded.id, response):
                     return
-                if response_id in self.abandoned:
-                    self.abandoned.remove(response_id)
-                    self._capacity.release()
-                    continue
-                future = self.pending.pop(response_id, None)
-                if future is None:
-                    self.fail("invalid_response", "App Server返回了未知Response id")
-                    return
-                self._capacity.release()
-                if not future.done():
-                    future.set_result(response)
         except asyncio.CancelledError:
             self.fail("server_closed", "App Server响应读取已经停止")
             raise
