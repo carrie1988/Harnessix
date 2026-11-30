@@ -335,7 +335,7 @@ def test_every_closure_blob_is_durably_confirmed_before_commit(
         assert store._db.execute("SELECT * FROM workspace_transaction_events").fetchall() == history
 
 
-def test_old_pretty_bytes_schema2_and_raw_cas_compare_are_preserved(tmp_path):
+def test_stored_record_v2_pretty_bytes_schema2_and_raw_cas_compare_are_preserved(tmp_path):
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "target.txt").write_bytes(b"before\n")
@@ -351,7 +351,8 @@ def test_old_pretty_bytes_schema2_and_raw_cas_compare_are_preserved(tmp_path):
             json.loads(_payload(store, record))["spec_version"]
             == "harnessix.workspace-stored-record/v2"
         )
-        original = record.model_dump_json(indent=2)
+        # 同一个壳的另一种JSON排版：读取按结构解析，比较按库里实际存的字符串。
+        original = json.dumps(json.loads(_payload(store, record)), indent=2)
         store._db.execute("UPDATE workspace_transactions SET payload=?", (original,))
         store._db.execute("UPDATE workspace_transaction_events SET payload=?", (original,))
         new = _prepared(tmp_path / "new-workspace", store)
@@ -396,7 +397,7 @@ def test_readonly_priority_and_schema_admission_without_upgrade(tmp_path):
     with SQLiteWorkspaceTransactionStore(state) as store:
         prepared = _prepared(tmp_path / "workspace", store)
         assert _schema(store) == "2"
-    for version in ("1", "2", "3"):
+    for version in ("2", "3"):
         with sqlite3.connect(state / "transactions.db") as db:
             db.execute("UPDATE delivery_metadata SET value=?", (version,))
         with SQLiteWorkspaceTransactionStore(
@@ -406,6 +407,12 @@ def test_readonly_priority_and_schema_admission_without_upgrade(tmp_path):
             with pytest.raises(KernelError) as error:
                 store.save(prepared)
             assert error.value.code == "delivery_store_read_only"
+    # 0.10.0b1之前的存储版本"1"不再接受（ADR 0200）。
+    with sqlite3.connect(state / "transactions.db") as db:
+        db.execute("UPDATE delivery_metadata SET value='1'")
+    with pytest.raises(KernelError) as error:
+        SQLiteWorkspaceTransactionStore(state, read_only=True)
+    assert error.value.code == "delivery_store_version"
 
 
 def _rebind_plan(plan, source):

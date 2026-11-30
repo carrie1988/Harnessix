@@ -195,37 +195,47 @@ def test_real_long_plan_reopens_without_enlarging_record_limit(tmp_path, compone
         assert reopened.load(record.transaction_id) == interrupted
 
 
-def test_old_inline_bytes_survive_readonly_and_version_upgrade(tmp_path):
+@pytest.mark.parametrize("read_only", [False, True])
+def test_schema_1_ledger_is_rejected_without_upgrade(tmp_path, read_only):
+    # 存储版本"1"只出现在0.10.0b1之前，不再升级（ADR 0200）：读写与只读打开都拒绝，版本不变。
     prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
-    record = new_transaction_record(prepared.plan)
-    # 明确构造合法旧Schema1夹具，保存原v1字符串；不是缺失历史的自动迁移。
-    original = record.model_dump_json(indent=2)
     with SQLiteWorkspaceTransactionStore(state) as store:
         store.save(prepared)
         store._db.execute("UPDATE delivery_metadata SET value='1' WHERE key='schema_version'")
-        store._db.execute("UPDATE workspace_transactions SET payload=?", (original,))
-        store._db.execute("UPDATE workspace_transaction_events SET payload=?", (original,))
-    with SQLiteWorkspaceTransactionStore(state, read_only=True) as store:
-        assert store.load(record.transaction_id) == record
-        assert store.decode_payload(original).references == ()
-        assert store._db.execute("SELECT value FROM delivery_metadata").fetchone() == ("1",)
+        stored = store._db.execute("SELECT * FROM workspace_transactions").fetchall()
+    with pytest.raises(KernelError) as error:
+        SQLiteWorkspaceTransactionStore(state, read_only=read_only)
+    assert error.value.code == "delivery_store_version"
+    with sqlite3.connect(state / "transactions.db") as db:
+        assert db.execute("SELECT value FROM delivery_metadata").fetchone() == ("1",)
+        assert db.execute("SELECT * FROM workspace_transactions").fetchall() == stored
+
+
+@pytest.mark.parametrize("indent", [None, 2])
+def test_inline_record_without_envelope_is_corrupt_and_never_rewritten(tmp_path, indent):
+    # 0.10.0b1之前整条内联、没有壳的记录不再读取（ADR 0200），按损坏报告，原字节不变。
+    prepared = _prepared(tmp_path / "workspace")
+    state = tmp_path / "state"
+    record = new_transaction_record(prepared.plan)
+    inline = record.model_dump_json(indent=indent)
     with SQLiteWorkspaceTransactionStore(state) as store:
-        assert store._db.execute("SELECT value FROM delivery_metadata").fetchone() == ("2",)
+        store.save(prepared)
+        store._db.execute("UPDATE workspace_transactions SET payload=?", (inline,))
+        store._db.execute("UPDATE workspace_transaction_events SET payload=?", (inline,))
+    with SQLiteWorkspaceTransactionStore(state) as store:
+        with pytest.raises(KernelError) as loaded:
+            store.load(record.transaction_id)
+        assert loaded.value.code == "delivery_store_corrupt"
+        with pytest.raises(KernelError) as decoded:
+            store.decode_payload(inline)
+        assert decoded.value.code == "delivery_store_corrupt"
         assert store._db.execute("SELECT payload FROM workspace_transactions").fetchone() == (
-            original,
+            inline,
         )
-        started = transition_transaction_record(
-            record,
-            state="publishing",
-            cursor=0,
-            now=datetime(2026, 10, 5, 1, tzinfo=UTC),
+        assert store._db.execute("SELECT payload FROM workspace_transaction_events").fetchone() == (
+            inline,
         )
-        store.transition(record, started)
-        assert store.load(record.transaction_id) == started
-        assert store._db.execute(
-            "SELECT payload FROM workspace_transaction_events WHERE sequence=0"
-        ).fetchone() == (original,)
 
 
 @pytest.mark.parametrize(
@@ -306,16 +316,11 @@ def test_readonly_unknown_schema_is_rejected(tmp_path):
     assert error.value.code == "delivery_store_version"
 
 
-@pytest.mark.parametrize("inline", [True, False])
-def test_reader_keeps_exact_original_utf8_limit(tmp_path, inline):
+def test_reader_keeps_exact_original_utf8_limit(tmp_path):
     prepared = _prepared(tmp_path / "workspace")
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
         record = store.save(prepared)
-        payload = (
-            record.model_dump_json()
-            if inline
-            else store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
-        )
+        payload = store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
         padded = payload + " " * (MAX_STORED_RECORD_BYTES - len(payload.encode("utf-8")))
         assert len(padded.encode("utf-8")) == MAX_STORED_RECORD_BYTES
         assert store.decode_payload(padded).record == record
@@ -367,7 +372,7 @@ def test_two_owners_do_not_overwrite_current_reference(tmp_path):
         ).fetchone() == (2,)
 
 
-@pytest.mark.parametrize("version", ["transaction-record/v1", "stored-record/v2"])
+@pytest.mark.parametrize("version", ["stored-record/v2", "stored-record/v3"])
 def test_deep_payload_below_limit_is_classified_without_writes(tmp_path, version):
     prepared = _prepared(tmp_path / "workspace")
     state = tmp_path / "state"
@@ -417,34 +422,3 @@ def test_transition_confirmation_failure_keeps_actual_sql_bytes(tmp_path, monkey
         assert error.value.code == "delivery_storage_unavailable"
         assert store._db.execute("SELECT * FROM workspace_transactions").fetchall() == before
         assert store._db.execute("SELECT * FROM workspace_transaction_events").fetchall() == history
-
-
-def test_old_raw_record_two_owners_preserve_original_history(tmp_path):
-    prepared = _prepared(tmp_path / "workspace")
-    state = tmp_path / "state"
-    record = new_transaction_record(prepared.plan)
-    original = record.model_dump_json(indent=2)
-    with SQLiteWorkspaceTransactionStore(state) as store:
-        store.save(prepared)
-        store._db.execute("UPDATE delivery_metadata SET value='1' WHERE key='schema_version'")
-        store._db.execute("UPDATE workspace_transactions SET payload=?", (original,))
-        store._db.execute("UPDATE workspace_transaction_events SET payload=?", (original,))
-    with (
-        SQLiteWorkspaceTransactionStore(state) as first,
-        SQLiteWorkspaceTransactionStore(state) as second,
-    ):
-        assert first.load(record.transaction_id) == second.load(record.transaction_id) == record
-        updated = transition_transaction_record(
-            record,
-            state="publishing",
-            cursor=0,
-            now=datetime(2026, 10, 5, 1, tzinfo=UTC),
-        )
-        first.transition(record, updated)
-        with pytest.raises(KernelError) as error:
-            second.transition(record, updated)
-        assert error.value.code == "delivery_transaction_stale"
-        assert first._db.execute(
-            "SELECT payload FROM workspace_transaction_events WHERE sequence=0"
-        ).fetchone() == (original,)
-        assert second.load(record.transaction_id) == updated

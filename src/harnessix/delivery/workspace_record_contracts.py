@@ -15,7 +15,8 @@ from harnessix.delivery.contracts import (
 )
 from harnessix.tools.contracts import Revision
 
-# 账本行里一条物理记录（壳，或早期内联的整条记录）的UTF-8字节上限。
+# 账本行里一条物理记录（壳）的UTF-8字节上限；超过时编码报`delivery_record_invalid`，
+# 解码报`delivery_store_corrupt`。
 MAX_STORED_RECORD_BYTES = 512 * 1024
 
 

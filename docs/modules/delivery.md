@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 67
+version: 68
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -44,6 +44,18 @@ supersedes: []
 ---
 
 # Delivery模块设计
+
+## 当前增量：事务库只读取当前格式（ADR 0200）
+
+- [`workspace_store_schema`](../../src/harnessix/delivery/workspace_store_schema.py)只接受存储版本"2"～"4"：
+  0.10.0b1之前的"1"不再在可写打开时升级为"2"，读写与只读打开都以`delivery_store_version`拒绝，库保持原样；
+  `admit_*`的版本前移条件同步去掉"1"。
+- [`workspace_record_codec._parse_stored_payload`](../../src/harnessix/delivery/workspace_record_codec.py)只按
+  `spec_version`解析物理壳：0.10.0b1之前整条内联在行里、没有壳的第1版记录（无`spec_version`或为
+  `harnessix.workspace-transaction-record/v1`）按`delivery_store_corrupt`报告，`DecodedWorkspaceRecord.references`
+  至少含计划引用。产品启动前的旧数据预检已把这两种情形报告为`product_state_version_unsupported`；停机备份暂不按
+  记录形状识别，遇到内联记录时按账本损坏拒绝。
+- 删除不再生成的历史Schema `spec/workspace-patch-input-v1.schema.json`：代码里没有它的读取方。
 
 ## 当前增量：旧版本记录的edit事务给出明确结论（ADR 0200）
 
@@ -539,7 +551,8 @@ erDiagram
     WORKSPACE_TRANSACTIONS ||--o{ WORKSPACE_TRANSACTION_EVENTS : appends
 ```
 
-Schema版本固定为`1`；数据库启用Foreign Key、WAL、`synchronous=FULL`和5秒busy timeout。POSIX私有目录、
+存储版本：新库为"2"，保存第一条带父目录历史的记录后为"3"，保存第一条保留权限代际的记录后为"4"；0.10.0b1之前的
+"1"打开时以`delivery_store_version`拒绝（ADR 0200）。数据库启用Foreign Key、WAL、`synchronous=FULL`和5秒busy timeout。POSIX私有目录、
 Blob目录和数据库分别校验0700/0700/0600。Windows没有模块内DACL配置。
 
 ### 12.3 Save与CAS Transition
@@ -1426,6 +1439,7 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 68 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：事务库不再接受与升级存储版本"1"，不再读取整条内联、没有壳的第1版记录；删除不再生成的`workspace-patch-input-v1` Schema |
 | 67 | ADR 0200增量 | 2026-11-30 | 0.10.0b40及更早记录、当前语义复核不通过的edit事务报`workspace_patch_recorded_by_old_version`；执行为`failed`、对账为`manual_intervention`，不阻塞启动 |
 | 66 | ADR 0179增量 | 2026-11-28 | 补丁规划的路径类拒绝按模型所发参数定位到`files[i]`（[`patch_path_denial.py`](../../src/harnessix/delivery/patch_path_denial.py)，规则与`trusted_action._normalized_files`、`planner._protected`一致，只引用下标与固定保护名称）；成功结果在有说明时为`harnessix.workspace-patch-output/v3`（`transaction_action_executor._published_output`，说明来自`workspace_patch_notes`），没有说明时仍是v2、字节不变；事务、租约、游标与恢复不变 |
 | 63 | 第二轮合入 | 2026-11-14 | replace与delete缺`expected_sha256`时补本线程历史里最近读到的摘要；未执行拒绝的说明改为写给模型的英文并带`files[i]`、`edits[j]`下标与整批未应用的事实，目标是目录或缺失时各有改法（ADR 0129）；规划前的路径冲突与目标种类判断沿用主线的Windows实现 |
@@ -1548,8 +1562,9 @@ Owner Receipt和私有备份目录发布共享同一个类；原事务效果状�
 [`Store.decode_payload`](../../src/harnessix/delivery/store.py)供当前行与备份历史共同使用。
 缺Blob、篡改、跨事务Plan替换和未知版本固定拒绝；引用验证不等于MAC来源认证或执行授权。
 
-Workspace数据库Schema2可读取原合法内嵌v1；只读打开1／2不迁移，可写打开1只升级元数据，
-原JSON和全部历史事件不重写。推进使用原实际SQL字符串进行CAS，不用v2重编码覆盖旧字符串比较。
+0.10.0b1之前整条内嵌的v1记录与存储版本"1"不再读取（ADR 0200）：内嵌记录按`delivery_store_corrupt`报告，
+"1"库以`delivery_store_version`拒绝打开，读取不重写任何行。推进使用原实际SQL字符串进行CAS，不用重编码的结果
+覆盖原字符串比较。
 同一不可变Plan只存一次，状态事件使用同一引用；旧非法超限行不会被自动修复。
 总体架构、字段、伪代码、数据流、失败及兼容设计见
 [完整闭包与引用记录详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)。
