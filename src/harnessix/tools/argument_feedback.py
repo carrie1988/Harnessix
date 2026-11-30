@@ -24,9 +24,13 @@ _COMPOSED_KEYS = frozenset(
     {"$ref", "allOf", "anyOf", "oneOf", "not", "if", "then", "else", "dependentRequired"}
 )
 # 以下四个常量是发给模型的固定英文措辞；修改其中任一个都会改变模型看到的反馈。
+# 每条反馈末尾的修改说明。
 _INSTRUCTION = "Fix the listed fields to match the published input_schema and resend the call."
+# Schema 声明 `additionalProperties: false` 时接在修改说明之后的一句。
 _NO_EXTRA_FIELDS = " Fields outside the schema are rejected."
+# 多余字段（`extra_forbidden`）一行的固定文本。
 _EXTRA_FIELD_MESSAGE = "not a field of this contract, remove it"
+# 位置可公开、但错误文本不在白名单内时代替原文的固定文本。
 _UNSPECIFIED_MESSAGE = "value does not satisfy the contract"
 # 每个问题段落最多列出的条目数：类型不符、越界与校验问题三个段落各自计数；约束码只读取前 8 个。
 _MAX_LISTED_ITEMS_COUNT = 8
@@ -55,7 +59,9 @@ _MAX_REPORTED_BOUND_MAGNITUDE = 10**18
 # 只含字段清单的消息也超过 2000 个字符时，只给标签与通用说明。
 _MAX_MESSAGE_CHARS = 2000
 
+# JSON Schema 的七种基本类型名；反馈里的类型名只取这七个。
 _JsonType = Literal["string", "array", "object", "boolean", "integer", "number", "null"]
+# 反馈列出类型时的固定顺序，与 Schema 里的书写顺序无关，保证同一合同的反馈逐字稳定。
 _JSON_TYPE_ORDER: tuple[_JsonType, ...] = (
     "string",
     "array",
@@ -65,13 +71,23 @@ _JSON_TYPE_ORDER: tuple[_JsonType, ...] = (
     "number",
     "null",
 )
+# 七种类型名的集合，用于判断 Schema 里的 `type` 写法是否可识别。
 _JSON_TYPES = frozenset(_JSON_TYPE_ORDER)
 
 
 def _read_field_facts(
     schema: Mapping[str, JsonValue],
 ) -> tuple[list[str], list[str], dict[str, JsonValue]] | None:
-    """只投影直接object合同；条件、引用或不完整元数据不猜测字段。"""
+    """读取顶层 Schema 的字段清单；只投影直接object合同，条件、引用或不完整元数据不猜测字段。
+
+    Args:
+        schema: 工具输入模型的 JSON Schema（`model_json_schema()` 的结果）。
+
+    Returns:
+        `(按名排序的全部字段名, 按名排序的必填字段名, properties 原表)`；Schema 不是 `type` 为
+        `object` 的直接合同、含 `_COMPOSED_KEYS` 中的关键字、`properties` 或 `required` 写法
+        不对，或字段清单不可投影（见 `_is_projectable_field_list`）时为 None。
+    """
     if schema.get("type") != "object" or any(key in schema for key in _COMPOSED_KEYS):
         return None
     properties, required = schema.get("properties"), schema.get("required", [])
@@ -92,6 +108,13 @@ def _is_projectable_field_list(properties: dict[str, JsonValue], required: list[
     只有同时满足以下条件才返回True：`properties`与`required`各不超过 64 项；`properties`的
     字段名都是字符串且符合`_FIELD_NAME_PATTERN`；`required`的每项都是`properties`里的字段名，
     且没有重复。
+
+    Args:
+        properties: Schema 的 `properties` 表。
+        required: Schema 的 `required` 列表。
+
+    Returns:
+        全部条件满足时为 True，否则为 False。
     """
     if len(properties) > 64 or len(required) > 64:
         return False
@@ -106,7 +129,15 @@ def _is_projectable_field_list(properties: dict[str, JsonValue], required: list[
 
 
 def _normalize_types(value: JsonValue) -> tuple[_JsonType, ...] | None:
-    """把Schema的type（单个或无重复的列表）规范为固定顺序的类型元组；不认识的写法返回None。"""
+    """把Schema的type（单个或无重复的列表）规范为固定顺序的类型元组；不认识的写法返回None。
+
+    Args:
+        value: Schema 里 `type` 关键字的值。
+
+    Returns:
+        按 `_JSON_TYPE_ORDER` 排列的类型元组；`value` 不是已知类型名、不是非空且无重复的已知
+        类型名列表，或列表超过 7 项时为 None。
+    """
     if type(value) is str:
         return (value,) if value in _JSON_TYPES else None
     if type(value) is not list or not value or len(value) > len(_JSON_TYPE_ORDER):
@@ -119,7 +150,15 @@ def _normalize_types(value: JsonValue) -> tuple[_JsonType, ...] | None:
 
 
 def _read_expected_json_types(value: JsonValue) -> tuple[_JsonType, ...] | None:
-    """只读取直接type或由纯type分支组成的一层oneOf/anyOf。"""
+    """读取一个字段 Schema 允许的 JSON 类型；只读取直接type或由纯type分支组成的一层oneOf/anyOf。
+
+    Args:
+        value: 一个字段的 Schema。
+
+    Returns:
+        允许的类型元组，按 `_JSON_TYPE_ORDER` 排列；Schema 不是对象、`type` 与组合关键字同时
+        出现、组合关键字不止一种或含其他组合关键字、分支不可识别时为 None，调用方跳过该字段。
+    """
     if type(value) is not dict:
         return None
     schema = value
@@ -140,6 +179,12 @@ def _merge_option_types(options: JsonValue) -> tuple[_JsonType, ...] | None:
     分支列表须非空且不超过 7 项（JSON 类型的总数）；每个分支都须是对象，含有`type`、不含
     `_COMPOSED_KEYS`里的关键字，并且`type`能被`_normalize_types`识别。满足时返回各分支类型的
     并集，按`_JSON_TYPE_ORDER`排序；任一条件不满足时返回None。
+
+    Args:
+        options: `oneOf` 或 `anyOf` 的值。
+
+    Returns:
+        各分支类型的并集，或 None。
     """
     if type(options) is not list or not options or len(options) > len(_JSON_TYPE_ORDER):
         return None
@@ -157,7 +202,15 @@ def _merge_option_types(options: JsonValue) -> tuple[_JsonType, ...] | None:
 
 
 def _detect_json_type(value: JsonValue) -> _JsonType | None:
-    """参数值的JSON类型名；按精确类型判断（布尔不算整数），不是JSON值时返回None。"""
+    """参数值的JSON类型名；按精确类型判断（布尔不算整数），不是JSON值时返回None。
+
+    Args:
+        value: 模型给出的一个参数值。
+
+    Returns:
+        `null`、`boolean`、`integer`、`number`、`string`、`array` 或 `object`；类型不是
+        `None`、`bool`、`int`、`float`、`str`、`list`、`dict` 之一（含它们的子类）时为 None。
+    """
     if value is None:
         return "null"
     value_type = type(value)
@@ -182,6 +235,14 @@ def _list_type_mismatches(
     """按字段名顺序列出类型不符的已给字段（整数可当number），至多`_MAX_LISTED_ITEMS_COUNT`条。
 
     说明只含字段名与类型名，不含参数值；Schema写法无法可靠判断的字段跳过。
+
+    Args:
+        properties: 顶层 Schema 的 `properties` 表。
+        arguments: 模型给出的参数；只检查其中出现的字段。
+
+    Returns:
+        说明行列表，每行形如 `<字段> must be <类型> or <类型>, got <类型>`；期望容器却收到
+        字符串时追加“发送 JSON 值本身”的提示。没有类型不符时为空列表。
     """
     mismatches: list[str] = []
     for name in sorted(properties):
@@ -210,6 +271,13 @@ def _read_numeric_bounds(
     """字段Schema声明的数值上下限，形如(关键字, 比较符号, 界值)。
 
     界值不是有限数、绝对值过大，或下限大于上限时返回None：这样的声明不适合写进反馈。
+
+    Args:
+        schema: 一个直接数值字段的 Schema。
+
+    Returns:
+        按 `_NUMERIC_BOUNDS` 顺序排列的界值列表（没有声明界值时为空列表）；任一界值不是有限的
+        `int`/`float`、绝对值超过 10 的 18 次方，或最大下限大于最小上限时为 None。
     """
     bounds: list[tuple[str, str, int | float]] = []
     for key, symbol in _NUMERIC_BOUNDS:
@@ -227,7 +295,14 @@ def _read_numeric_bounds(
 
 
 def _is_reportable_number(value: object) -> TypeGuard[int | float]:
-    """判断值的类型恰好是`int`或`float`（`bool`等子类不算），并且不是`NaN`或正负无穷。"""
+    """判断值的类型恰好是`int`或`float`（`bool`等子类不算），并且不是`NaN`或正负无穷。
+
+    Args:
+        value: 待判断的值（界值或参数值）。
+
+    Returns:
+        满足条件时为 True，否则为 False。
+    """
     if not isinstance(value, (int, float)) or type(value) not in {int, float}:
         return False
     return not (type(value) is float and not math.isfinite(value))
@@ -236,7 +311,19 @@ def _is_reportable_number(value: object) -> TypeGuard[int | float]:
 def _list_range_mismatches(
     properties: Mapping[str, JsonValue], arguments: Mapping[str, JsonValue]
 ) -> list[str]:
-    """只投影直接数值合同的声明范围；不泄露实际值，不猜测复合规则。"""
+    """列出越过声明范围的数值字段；只投影直接数值合同的声明范围，不泄露实际值，不猜测复合规则。
+
+    跳过的情况：字段 Schema 不是直接数值合同、参数值不是有限数、`integer` 字段收到浮点数（由
+    类型不符段落报告）、没有可报告的界值。按字段名顺序至多列出 `_MAX_LISTED_ITEMS_COUNT` 条。
+
+    Args:
+        properties: 顶层 Schema 的 `properties` 表。
+        arguments: 模型给出的参数。
+
+    Returns:
+        说明行列表，每行形如 `<字段> must be >= 1 and <= 200`，写出该字段声明的全部界值，不写
+        实际值；没有越界时为空列表。
+    """
     mismatches: list[str] = []
     for name in sorted(properties):
         schema = _match_direct_numeric_schema(properties[name])
@@ -262,6 +349,12 @@ def _match_direct_numeric_schema(schema: JsonValue) -> Mapping[str, JsonValue] |
 
     直接的数值合同指：Schema是对象，`type`是单个字符串`integer`或`number`，并且不含
     `_COMPOSED_KEYS`里的任何关键字。
+
+    Args:
+        schema: 一个字段的 Schema。
+
+    Returns:
+        符合条件时返回同一个 Schema 对象，否则为 None。
     """
     if type(schema) is not dict:
         return None
@@ -303,7 +396,18 @@ _STRUCTURAL_ERROR_TYPES = frozenset(
 def _resolve_local_reference(
     schema: JsonValue, root: Mapping[str, JsonValue]
 ) -> Mapping[str, JsonValue] | None:
-    """只解析本地#/$defs引用；其他引用或组合不猜测。"""
+    """沿引用链取到实际的 Schema 节点；只解析本地#/$defs引用，其他引用或组合不猜测。
+
+    至多跟随 8 次引用：引用链更长或成环时返回 None，避免无限循环。
+
+    Args:
+        schema: 待解析的节点，可以是 `{"$ref": "#/$defs/<名称>"}`，也可以是普通节点。
+        root: 顶层 Schema，提供 `$defs`。
+
+    Returns:
+        第一个不含 `$ref` 的对象节点；节点不是对象、引用不是 `#/$defs/` 开头的字符串、
+        `$defs` 缺失或名称不存在、8 次之后仍是引用时为 None。
+    """
     for _ in range(8):
         if type(schema) is not dict:
             return None
@@ -322,7 +426,19 @@ def _resolve_local_reference(
 def _unwrap_nullable(
     node: Mapping[str, JsonValue], root: Mapping[str, JsonValue]
 ) -> Mapping[str, JsonValue] | None:
-    """可空字段（X或null）的anyOf/oneOf只有一个非null分支时进入该分支；其他组合不猜测。"""
+    """可空字段（X或null）的anyOf/oneOf只有一个非null分支时进入该分支；其他组合不猜测。
+
+    pydantic 把 `X | None` 写成恰好两个分支的 `anyOf`；只剥这一层包装，定位才能穿过可空字段
+    进入其中的对象或数组。
+
+    Args:
+        node: 当前 Schema 节点。
+        root: 顶层 Schema，用于解析分支里的本地引用。
+
+    Returns:
+        非 null 的那个分支；节点自身有 `type`、`properties` 或 `items`，组合关键字不是恰好一种，
+        分支数不是 2，或分支不符合“一个 null、一个非 null”时为 None，调用方继续使用原节点。
+    """
     if any(key in node for key in ("type", "properties", "items")):
         return None
     compositions = [key for key in ("anyOf", "oneOf") if key in node]
@@ -343,6 +459,12 @@ def _select_sole_non_null_branch(
 
     只有当两个分支都能解析、其中一个是`{"type": "null"}`、另一个不是`{"type": "null"}`时，
     才返回另一个分支；其余情况（含两个分支都是`{"type": "null"}`）返回None。
+
+    Args:
+        branches: 已解析引用的两个分支；无法解析的分支为 None。
+
+    Returns:
+        非 null 的分支，或 None。
     """
     if any(branch is None for branch in branches) or {"type": "null"} not in branches:
         return None
@@ -358,8 +480,13 @@ def _locate_schema_node(
     对位置的每个分量，先剥掉可空包装，再按该分量进入子Schema（见`_enter_schema_child`）；
     任一步无法进入子Schema时返回None。因此返回的路径只由公开合同里存在的字段名与下标组成。
 
+    Args:
+        loc: pydantic 校验错误的位置元组，由字段名（字符串）与数组下标（整数）组成。
+        root: 顶层 Schema。
+
     Returns:
         `(点分路径, 位置处的Schema节点)`；位置为空时路径是空字符串，节点是顶层Schema。
+        位置不能沿公开合同解析时为 None。
     """
     node: Mapping[str, JsonValue] | None = root
     parts: list[str] = []
@@ -385,6 +512,11 @@ def _enter_schema_child(
 ) -> tuple[str, Mapping[str, JsonValue] | None] | None:
     """沿一个位置分量进入子Schema：数组下标进入`items`，标识符字段名进入`properties`。
 
+    Args:
+        node: 当前 Schema 节点（已剥掉可空包装）。
+        part: 位置的一个分量：整数下标或字段名。
+        root: 顶层 Schema，用于解析子节点的本地引用。
+
     Returns:
         `(这一段的写法, 子节点)`，写法是`[下标]`或`.字段名`；子节点的引用无法解析时，子节点为None。
         分量既不是 0 到 9999 之间的整数下标，也不是符合标识符规则的字段名，或者当前节点没有
@@ -403,7 +535,15 @@ def _enter_schema_child(
 
 
 def _format_schema_location(loc: Sequence[Any], root: Mapping[str, JsonValue]) -> str | None:
-    """校验错误位置在公开合同中的点分写法；位置不在合同内或指向顶层时返回None。"""
+    """校验错误位置在公开合同中的点分写法；位置不在合同内或指向顶层时返回None。
+
+    Args:
+        loc: pydantic 校验错误的位置元组。
+        root: 顶层 Schema。
+
+    Returns:
+        形如 `files[0].edits[1].old_text` 的写法，或 None。
+    """
     found = _locate_schema_node(loc, root)
     if found is None or not found[0]:
         return None
@@ -416,6 +556,17 @@ def _describe_extra_field(
     """多余字段的父对象须在公开合同内；只回显符合标识符规则的字段名，不回显值。
 
     返回位置及该对象的允许字段提示；提示为空表示字段元数据不适合投影。
+
+    多余字段名本来就是模型自己发出的参数键，已随 Call Item 持久化，所以可以回显；值始终不回显。
+
+    Args:
+        loc: `extra_forbidden` 错误的位置元组，最后一项是多余的字段名。
+        root: 顶层 Schema。
+
+    Returns:
+        `(多余字段的点分位置, 允许字段提示)`；提示形如 `allowed here: a, b`，父对象没有字段、
+        字段超过 64 个或字段名不合规则时为空字符串。字段名不合规则、父对象不在公开合同内、
+        父对象没有 `properties` 或该名字其实是合同字段时为 None。
     """
     if not loc or type(loc[-1]) is not str or _FIELD_NAME_PATTERN.fullmatch(loc[-1]) is None:
         return None
@@ -438,7 +589,16 @@ def _describe_extra_field(
 
 
 def _select_public_error_text(kind: Any, message: Any) -> str | None:
-    """只有内置结构错误与本项目固定措辞的harnessix_错误可原样公开；其余返回None。"""
+    """只有内置结构错误与本项目固定措辞的harnessix_错误可原样公开；其余返回None。
+
+    Args:
+        kind: 校验错误的 `type` 字段。
+        message: 校验错误的 `msg` 字段。
+
+    Returns:
+        `kind` 在 `_STRUCTURAL_ERROR_TYPES` 中或以 `harnessix_` 开头时，返回 `message` 的前
+        `_MAX_DETAIL_CHARS`（320）个字符；两者任一不是字符串或不在白名单内时为 None。
+    """
     if type(kind) is not str or type(message) is not str:
         return None
     if kind in _STRUCTURAL_ERROR_TYPES or kind.startswith("harnessix_"):
@@ -462,7 +622,16 @@ def _describe_validation_errors(
 
     父级汇总错误（如全部元素无效后“0个有效元素”的too_short）只是子位置错误的结果：只要存在
     更深位置的错误就不报告父级，即使子位置因不在公开合同内而不能报告，以免给出误导原因。
+
+    Args:
+        errors: pydantic 校验错误明细（不含输入值与链接），保持原有顺序。
+        schema: 顶层 Schema。
+
+    Returns:
+        说明行列表，每行形如 `<位置>: <文本>`（调用级错误没有位置前缀），至多 8 行；没有可公开
+        的错误时为空列表。
     """
+    # `locations` 保留全部错误的原始位置（含不能公开的），父级抑制要看全部位置。
     locations = [tuple(error.get("loc", ())) for error in errors]
     located: list[_LocatedError] = []
     for loc, error in zip(locations, errors, strict=True):
@@ -493,6 +662,14 @@ def _locate_validation_error(
     按错误种类分三种情况：多余字段错误（`extra_forbidden`）的父对象在公开合同内时，报固定文本并附
     允许字段提示；没有位置的调用级错误，只有文本在白名单内时才报告；其余错误只要位置在公开
     合同内就报告，文本不在白名单内时用`_UNSPECIFIED_MESSAGE`代替。
+
+    Args:
+        loc: 错误的位置元组。
+        error: 一条 pydantic 校验错误明细。
+        schema: 顶层 Schema。
+
+    Returns:
+        `(原始位置, 公开位置, 公开文本, 允许字段提示)`；不能公开时为 None。
     """
     kind = error.get("type")
     if kind == "extra_forbidden":
@@ -507,7 +684,15 @@ def _locate_validation_error(
 
 
 def _has_deeper_error(loc: tuple[Any, ...], locations: list[tuple[Any, ...]]) -> bool:
-    """判断`locations`里是否有以`loc`为前缀、且比`loc`更长的位置。"""
+    """判断`locations`里是否有以`loc`为前缀、且比`loc`更长的位置。
+
+    Args:
+        loc: 待判断的位置。
+        locations: 全部校验错误的原始位置。
+
+    Returns:
+        存在更深位置时为 True，否则为 False。空位置（调用级错误）在有任何带位置的错误时也为 True。
+    """
     return any(len(other) > len(loc) and other[: len(loc)] == loc for other in locations)
 
 
@@ -525,6 +710,20 @@ def invalid_argument_message(
     若Schema不是可投影的直接object合同（见`_read_field_facts`），只返回标签与通用说明；
     若没有具体问题，或含具体问题的消息超过`_MAX_MESSAGE_CHARS`个字符，则返回只含字段清单的
     消息；只含字段清单的消息也超过`_MAX_MESSAGE_CHARS`个字符时，只返回标签与通用说明。
+
+    读工具（`tools.runtime`）与 Trusted Action 规划（`trusted_actions.planning`）共用这个函数。
+
+    Args:
+        schema: 正式输入模型的 JSON Schema，是字段反馈的唯一依据。
+        arguments: 模型给出的参数；只用来判断哪些字段出现、值的 JSON 类型与是否越界，值本身
+            不进入消息。
+        trusted_action: 为 True 时标签写成 Trusted Action 的措辞。
+        constraint_codes: 校验错误的类型码，在 `READ_ARGUMENT_CONSTRAINT_HINTS` 中登记过的才
+            生成“Constraint”段落。
+        validation_errors: pydantic 校验错误明细（不含输入值），用于“Problems”段落。
+
+    Returns:
+        写给模型的英文说明，至多 2000 个字符。
     """
     label = (
         "Action arguments do not match the trusted tool contract"
@@ -566,6 +765,16 @@ def _build_problem_sections(
     """按“校验问题、类型不符、越界、读取约束”的顺序列出非空的问题段落。
 
     每个段落形如`<标题>: <条目>; <条目>. `；条目为空的段落不列出，四个段落都为空时返回空列表。
+
+    Args:
+        schema: 顶层 Schema。
+        properties: 顶层 Schema 的 `properties` 表。
+        arguments: 模型给出的参数。
+        constraint_codes: 校验错误的类型码。
+        validation_errors: pydantic 校验错误明细。
+
+    Returns:
+        非空段落的列表，按上述顺序。
     """
     sections = (
         ("Problems", _describe_validation_errors(validation_errors, schema)),
@@ -580,6 +789,12 @@ def _collect_constraint_hints(constraint_codes: tuple[str, ...]) -> list[str]:
     """取前`_MAX_LISTED_ITEMS_COUNT`个约束码在`READ_ARGUMENT_CONSTRAINT_HINTS`里登记的提示。
 
     未登记的约束码跳过；提示去重后按字符串顺序排序。
+
+    Args:
+        constraint_codes: 校验错误的类型码，按出现顺序。
+
+    Returns:
+        去重并排序后的提示列表；没有登记的约束码时为空列表。
     """
     return sorted(
         {
