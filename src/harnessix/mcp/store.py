@@ -58,7 +58,20 @@ class SQLiteMcpStore:
     """
 
     def __init__(self, path: str | Path) -> None:
-        """打开（必要时创建）库并建表；存储版本不受支持时按`mcp_store_version`失败。"""
+        """打开（必要时创建）库并建表；存储版本不受支持时按`mcp_store_version`失败。
+
+        流程：
+        1. 创建父目录（POSIX上权限收为`0700`）；
+        2. 以私有权限打开数据库连接；
+        3. 核对存储版本并建表；这一步的任何失败（含被取消）都先关闭连接再向上抛出。
+
+        Args:
+            path: SQLite数据库文件的路径，父目录不存在时创建。
+
+        Raises:
+            KernelError: 库中记录的存储版本不是`_SCHEMA_VERSION`时为`mcp_store_version`。
+            sqlite3.Error: 打开数据库或建表失败时由SQLite抛出。
+        """
         self._path = Path(path)
         self._closed = False
         prepare_private_parent(self._path)
@@ -71,6 +84,15 @@ class SQLiteMcpStore:
             raise
 
     def _initialize(self) -> None:
+        """核对存储版本，并以`IF NOT EXISTS`建立三张表。
+
+        `mcp_catalog_snapshots`以（服务端标识，代次）为主键保存目录JSON；
+        `mcp_connection_snapshots`每个服务端一行当前投影；`mcp_connection_events`以（服务端标识，
+        序号）为主键保存事件JSON，事件摘要全局唯一。
+
+        Raises:
+            KernelError: 存储版本不受支持时为`mcp_store_version`。
+        """
         ensure_schema_version(
             self._db,
             metadata_table="mcp_metadata",
@@ -112,6 +134,12 @@ class SQLiteMcpStore:
 
         首次出现的服务端直接建立记录；已有记录时只能从failed、closed或schema_changed重新连接。
 
+        Args:
+            server_id: 服务端标识。
+
+        Returns:
+            迁移之后的连接投影，状态为connecting，仍引用上一次的目录（首次连接时没有目录）。
+
         Raises:
             KernelError: `mcp_connection_state_conflict`——该服务端正在连接或已经连接。
         """
@@ -133,7 +161,17 @@ class SQLiteMcpStore:
         )
 
     def next_generation(self, server_id: str) -> int:
-        """该服务端下一份目录应使用的代次：已入库的最大代次加一，从1起。"""
+        """该服务端下一份目录应使用的代次：已入库的最大代次加一，从1起。
+
+        Args:
+            server_id: 服务端标识。
+
+        Returns:
+            下一代代次；还没有目录时为 1。
+
+        Raises:
+            KernelError: 查询结果不是整数时为`mcp_store_corrupt`。
+        """
         row = self._db.execute(
             "SELECT COALESCE(MAX(generation), 0) FROM mcp_catalog_snapshots WHERE server_id = ?",
             (server_id,),
@@ -144,6 +182,12 @@ class SQLiteMcpStore:
 
     def connected(self, catalog: McpCatalogSnapshot) -> McpConnectionSnapshot:
         """把connecting的连接记为connected，并在同一事务里把`catalog`保存为新一代目录。
+
+        Args:
+            catalog: 连接建立时捕获的目录，代次必须是`next_generation`的值。
+
+        Returns:
+            迁移之后的连接投影，引用这份目录。
 
         Raises:
             KernelError: `mcp_connection_state_conflict`、`mcp_catalog_conflict`（目录的代次不是
@@ -161,6 +205,16 @@ class SQLiteMcpStore:
         """把connected的连接记为schema_changed，并把服务端的新目录保存为新一代。
 
         错误码固定为`mcp_tool_schema_changed`；可能的失败与`connected`相同。
+
+        Args:
+            catalog: 调用前刷新时捕获的新目录，代次必须是`next_generation`的值。
+
+        Returns:
+            迁移之后的连接投影，引用新目录。
+
+        Raises:
+            KernelError: 连接不是connected时为`mcp_connection_state_conflict`；代次冲突时为
+                `mcp_catalog_conflict`。
         """
         return self._transition(
             catalog.server.server_id,
@@ -175,6 +229,18 @@ class SQLiteMcpStore:
 
         已经是failed时再追加一条failed事件；closed的连接不能记为failed
         （`mcp_connection_state_conflict`）。
+
+        Args:
+            server_id: 服务端标识。
+            error_code: 失败原因的错误码，小写字母开头，只含小写字母、数字与下划线，最长 128
+                个字符。
+
+        Returns:
+            迁移之后的连接投影。
+
+        Raises:
+            KernelError: 服务端没有记录或当前是closed时为`mcp_connection_state_conflict`。
+            pydantic.ValidationError: 错误码格式不符合事件合同时抛出。
         """
         return self._transition(
             server_id,
@@ -185,7 +251,18 @@ class SQLiteMcpStore:
         )
 
     def closed(self, server_id: str) -> McpConnectionSnapshot:
-        """把连接记为closed；只能从connected、schema_changed或failed关闭。"""
+        """把连接记为closed；只能从connected、schema_changed或failed关闭。
+
+        Args:
+            server_id: 服务端标识。
+
+        Returns:
+            迁移之后的连接投影。
+
+        Raises:
+            KernelError: 当前状态是connecting或closed、或没有记录时为
+                `mcp_connection_state_conflict`。
+        """
         return self._transition(
             server_id,
             expected={"connected", "schema_changed", "failed"},
@@ -198,7 +275,15 @@ class SQLiteMcpStore:
         """把库里仍是connecting或connected的连接全部记为failed，返回这些服务端的标识。
 
         供宿主重新打开一个旧库时使用：这些状态属于已经不存在的进程，错误码记为
-        `mcp_host_interrupted`。
+        `mcp_host_interrupted`。每个服务端各在自己的事务里迁移；中途失败时，已迁移的服务端保持
+        failed，其余不变。
+
+        Returns:
+            被记为failed的服务端标识，按标识升序；没有需要恢复的连接时为空元组。
+
+        Raises:
+            KernelError: 投影索引中的服务端标识不是字符串时为`mcp_store_corrupt`；单个迁移失败时为
+                `failed`的错误码。
         """
         rows = self._db.execute(
             "SELECT server_id FROM mcp_connection_snapshots "
@@ -215,6 +300,12 @@ class SQLiteMcpStore:
     def load(self, server_id: str) -> McpConnectionSnapshot:
         """返回服务端当前的连接投影，已与最后一条事件和所引用的目录交叉核对。
 
+        Args:
+            server_id: 服务端标识。
+
+        Returns:
+            服务端当前的连接投影。
+
         Raises:
             KernelError: `mcp_connection_not_found`、`mcp_store_corrupt`。
         """
@@ -225,6 +316,13 @@ class SQLiteMcpStore:
 
     def catalog(self, server_id: str, generation: int | None = None) -> McpCatalogSnapshot:
         """返回服务端的一份目录快照；`generation`缺省取连接当前引用的那一代。
+
+        Args:
+            server_id: 服务端标识。
+            generation: 目录代次；为`None`时取连接投影当前引用的代次。
+
+        Returns:
+            校验通过的目录快照，且它的服务端、代次、摘要与索引列一致。
 
         Raises:
             KernelError: `mcp_catalog_not_found`、`mcp_connection_not_found`、`mcp_store_corrupt`
@@ -260,6 +358,12 @@ class SQLiteMcpStore:
 
         返回前核对整条链：序号连续、每条的前序摘要与起始状态衔接上一条，且链尾与当前投影一致。
 
+        Args:
+            server_id: 服务端标识。
+
+        Returns:
+            全部连接事件，按序号升序。
+
         Raises:
             KernelError: `mcp_connection_not_found`、`mcp_store_corrupt`。
         """
@@ -280,7 +384,20 @@ class SQLiteMcpStore:
         return events
 
     def _load_optional(self, server_id: str) -> McpConnectionSnapshot | None:
-        """读取连接投影并核对它与最后一条事件、所引用的目录一致；服务端没有记录时返回`None`。"""
+        """读取连接投影并核对它与最后一条事件、所引用的目录一致；服务端没有记录时返回`None`。
+
+        核对防止投影被单独改写（例如手工改库把failed改回connected）后被当作可信状态使用。
+
+        Args:
+            server_id: 服务端标识。
+
+        Returns:
+            核对通过的连接投影；服务端没有记录时为`None`。
+
+        Raises:
+            KernelError: 投影行无法解析、找不到最后一条事件、投影与该事件不一致、或引用的目录摘要
+                不一致时为`mcp_store_corrupt`；引用的目录缺失时为`mcp_catalog_not_found`。
+        """
         row = self._db.execute(
             "SELECT state, sequence, generation, catalog_digest, last_event_digest, "
             "error_code, updated_at FROM mcp_connection_snapshots WHERE server_id = ?",
@@ -331,6 +448,16 @@ class SQLiteMcpStore:
 
         任何一步失败都回滚整个事务，库里不留下部分写入：`sqlite3.IntegrityError`（目录代次或
         事件摘要与已有行冲突）转成`mcp_catalog_conflict`，其他异常原样抛出。
+
+        Args:
+            server_id: 服务端标识。
+            expected: 允许的当前状态集合；为空表示要求服务端还没有记录。
+            target: 迁移后的状态。
+            catalog: 随迁移写入的新一代目录；为`None`时投影沿用上一条事件引用的目录。
+            error_code: 新事件与投影记下的错误码；只有`failed`与`schema_changed`可以非`None`。
+
+        Returns:
+            提交之后重新读取并核对的连接投影。
 
         Raises:
             KernelError: `mcp_connection_state_conflict`、`mcp_catalog_conflict`、
@@ -383,6 +510,10 @@ class SQLiteMcpStore:
     def _insert_catalog(self, server_id: str, catalog: McpCatalogSnapshot) -> None:
         """在当前事务里写入新一代目录；目录不属于该服务端或代次不是下一代时失败。
 
+        Args:
+            server_id: 服务端标识。
+            catalog: 要写入的目录快照。
+
         Raises:
             KernelError: `mcp_catalog_conflict`。
         """
@@ -407,9 +538,11 @@ class SQLiteMcpStore:
             self._closed = True
 
     def __enter__(self) -> SQLiteMcpStore:
+        """进入上下文，返回本对象。"""
         return self
 
     def __exit__(self, *_: object) -> None:
+        """退出上下文时关闭连接，不吞掉异常。"""
         self.close()
 
 
@@ -443,6 +576,14 @@ def _next_link(
     服务端还没有记录时（`current`为None），只有`expected`为空且`target`为`connecting`才允许；
     已有记录时，当前状态必须在`expected`之内。
 
+    Args:
+        current: 当前连接投影；服务端没有记录时为`None`。
+        expected: 允许的当前状态集合；为空表示要求服务端还没有记录。
+        target: 迁移后的状态。
+
+    Returns:
+        下一条事件的位置与继承的目录绑定。
+
     Raises:
         KernelError: `mcp_connection_state_conflict`，迁移不被允许。
     """
@@ -475,6 +616,9 @@ def _write_projection(
     更新，抛出异常，由调用方回滚整个事务。
 
     Args:
+        db: 处在写事务中的连接，由调用方提交或回滚。
+        server_id: 服务端标识。
+        current: 事务开始时读到的投影；为`None`时插入新行，否则按它的序号与事件摘要做条件更新。
         projection: 按列顺序排列的新投影：状态、序号、目录代次、目录摘要、最后事件摘要、
             错误码、更新时间。
 
@@ -500,6 +644,13 @@ def _write_projection(
 def _snapshot_from_row(server_id: str, row: Any) -> McpConnectionSnapshot:
     """把`mcp_connection_snapshots`的一行（不含`server_id`列）解析成连接投影。
 
+    Args:
+        server_id: 服务端标识。
+        row: 按（状态，序号，代次，目录摘要，最后事件摘要，错误码，更新时间）顺序的列值。
+
+    Returns:
+        校验通过的连接投影。
+
     Raises:
         ValidationError: 列值不符合`McpConnectionSnapshot`。
         TypeError: `updated_at`不是字符串。
@@ -523,6 +674,14 @@ def _projection_matches_event(
     """判断投影与它的最后一条事件一致：摘要、目标状态、序号和目录摘要都相同。
 
     `stored_digest`是事件行`digest`列的值，它也必须等于投影记下的最后事件摘要。
+
+    Args:
+        snapshot: 连接投影。
+        stored_digest: 事件行`digest`列的值。
+        event: 由该事件行`payload`解析出的事件。
+
+    Returns:
+        五项全部相同时返回True，否则返回False。
     """
     return (
         stored_digest == snapshot.last_event_digest
@@ -534,7 +693,17 @@ def _projection_matches_event(
 
 
 def _decode_events(rows: list[Any]) -> tuple[McpConnectionEvent, ...]:
-    """解析事件行的`payload`列；任何一行无法解析时按`mcp_store_corrupt`失败。"""
+    """解析事件行的`payload`列；任何一行无法解析时按`mcp_store_corrupt`失败。
+
+    Args:
+        rows: 按序号升序读出的事件行，每行是（序号，摘要，正文）。
+
+    Returns:
+        与`rows`一一对应的事件；没有行时为空元组。
+
+    Raises:
+        KernelError: 任何一行无法解析时为`mcp_store_corrupt`。
+    """
     try:
         return tuple(McpConnectionEvent.model_validate_json(row[2]) for row in rows)
     except (ValidationError, ValueError, TypeError):
@@ -549,6 +718,14 @@ def _verify_event_chain(
     第`n`条事件（从1开始）必须满足：行的序号列与事件的序号都是`n`，行的摘要列等于事件摘要，
     事件属于`server_id`，事件的前序摘要等于上一条事件的摘要、起始状态等于上一条事件的目标
     状态（第一条事件两者都是None）。
+
+    Args:
+        server_id: 期望的服务端标识。
+        rows: 按序号升序读出的事件行。
+        events: 由`rows`逐行解析出的事件。
+
+    Returns:
+        二元组（链尾事件摘要，链尾事件的目标状态）；没有事件时两者都是`None`。
 
     Raises:
         KernelError: `mcp_store_corrupt`，任何一环不满足。

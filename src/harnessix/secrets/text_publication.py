@@ -26,14 +26,28 @@ class SecretTextStep:
         """
         self._patterns = patterns
         self._ensure_open = ensure_open
+        # 最长模式的字节数；每个文本块保留末尾最多“这个值减一”个字节不发出。
         self._maximum = max(map(len, patterns), default=1)
+        # 各个未结束文本块保留、尚未发出的尾部字节。
         self._pending: dict[str, bytes] = {}
+        # 已经结束的文本块标识；结束后不能再追加。
         self._finished: set[str] = set()
+        # 全步骤共用的资源计数器；检查点在每次调用时换成调用方给的那个。
         self._budget = publication._ScanBudget(lambda: None)
         self._closed = False
 
     def _prepare(self, content_id: str, checkpoint: Callable[[], None]) -> None:
-        """每次调用的公共前置：确认作用域与步骤仍然可用、文本块未结束，并登记新的文本块。"""
+        """每次调用的公共前置：确认作用域与步骤仍然可用、文本块未结束，并登记新的文本块。
+
+        Args:
+            content_id: 文本块标识。
+            checkpoint: 本次调用的取消与期限检查点；换入预算后立即调用一次。
+
+        Raises:
+            KernelError: 所属作用域已关闭时为`trusted_action_secret_unavailable`；步骤已关闭或
+                文本块已结束时为`trusted_action_output_mismatch`；新文本块使文本块总数达到 129
+                个时为`trusted_action_output_limit`。
+        """
         self._ensure_open()
         if self._closed or content_id in self._finished:
             raise KernelError("trusted_action_output_mismatch", "文本保护步骤已关闭或文本块已结束")
@@ -48,6 +62,14 @@ class SecretTextStep:
         """实现`PublicTextStep.feed`：追加增量并返回可以安全发出的原文前缀。
 
         前缀总在完整的UTF-8码点处截断。
+
+        Args:
+            content_id: 文本块标识。
+            text: 追加的增量文本。
+            checkpoint: 本次调用的取消与期限检查点。
+
+        Returns:
+            新增的可以安全发出的原文前缀，可能为空串。
 
         Raises:
             KernelError: `trusted_action_secret_leak`，保留的文本里出现了受保护的值；
@@ -68,6 +90,7 @@ class SecretTextStep:
         self._budget.size += len(encoded)
         pending = self._pending[content_id] + encoded
         self._budget.scan_bytes(pending, self._patterns, account_size=False)
+        # 可以发出的字节数：保留末尾“最长模式长度减一”个字节，其余全部发出。
         boundary = max(0, len(pending) - self._maximum + 1)
         # 原文必须按完整UTF8码点发布；切入最后一个码点时只多保留最多三字节。
         try:
@@ -79,7 +102,15 @@ class SecretTextStep:
         return prefix
 
     def finish(self, content_id: str, *, checkpoint: Callable[[], None]) -> str:
-        """实现`PublicTextStep.finish`：最后检查一次保留的尾部并返回它；错误码同`feed`。"""
+        """实现`PublicTextStep.finish`：最后检查一次保留的尾部并返回它；错误码同`feed`。
+
+        Args:
+            content_id: 文本块标识；从未追加过的文本块也可以结束，返回空串。
+            checkpoint: 本次调用的取消与期限检查点。
+
+        Returns:
+            此前保留的尾部原文。
+        """
         self._prepare(content_id, checkpoint)
         pending = self._pending[content_id]
         self._budget.scan_bytes(pending, self._patterns, account_size=False)

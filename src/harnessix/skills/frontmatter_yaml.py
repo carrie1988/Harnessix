@@ -23,12 +23,29 @@ if sys.version_info < (3, 15):
     from yaml.resolver import BaseResolver
 
     class _UniqueKeySafeLoader(yaml.SafeLoader):
-        """拒绝重复键与不可散列键的SafeLoader。"""
+        """拒绝重复键与不可散列键的SafeLoader。
+
+        只在Python 3.14及以下定义；映射构造器在模块加载时替换为`_construct_unique_mapping`。
+        重复键若按PyYAML默认行为让后者覆盖前者，Skill作者看到的元数据可能与解析结果不同。
+        """
 
     def _construct_unique_mapping(
         loader: yaml.SafeLoader, node: MappingNode, deep: bool = False
     ) -> dict[object, object]:
-        """构造映射时拒绝重复的键与不可散列的键，而不是让后出现的键覆盖前一个。"""
+        """构造映射时拒绝重复的键与不可散列的键，而不是让后出现的键覆盖前一个。
+
+        Args:
+            loader: 正在加载的SafeLoader。
+            node: 映射节点；合并键（`<<`）先由`flatten_mapping`展开。
+            deep: 是否立即递归构造子对象，由PyYAML传入。
+
+        Returns:
+            构造出的字典。
+
+        Raises:
+            ConstructorError: 出现不可散列的键或重复键时抛出，由`load_with_pyyaml`转换为
+                `FrontmatterYamlError`。
+        """
         loader.flatten_mapping(node)
         result: dict[object, object] = {}
         for key_node, value_node in node.value:
@@ -59,17 +76,42 @@ if sys.version_info < (3, 15):
 
 
 class FrontmatterYamlError(ValueError):
-    """Frontmatter不是安全YAML：语法错误、重复键、非安全标签等。"""
+    """Frontmatter不是安全YAML时由`load_frontmatter`抛出。
+
+    触发条件：YAML语法错误、重复键、不可散列的键、非安全标签（会构造任意Python对象的标签），
+    以及解析引擎报告的其他`YAMLError`。异常不携带原始错误文本，调用方把它换成
+    `skill_frontmatter_invalid`。
+    """
 
 
 def load_frontmatter(text: str) -> object:
-    """按当前Python版本选用的引擎解析一段Frontmatter。"""
+    """按当前Python版本选用的引擎解析一段Frontmatter。
+
+    Args:
+        text: 两个`---`分隔符之间的Frontmatter文本。
+
+    Returns:
+        解析出的Python对象（字典、列表、标量或`None`）；结构是否合规由调用方检查。
+
+    Raises:
+        FrontmatterYamlError: 文本不是安全YAML时抛出。
+    """
 
     return load_with_pyyaml(text) if USE_PYYAML else load_with_ruamel(text)
 
 
 def load_with_pyyaml(text: str) -> object:
-    """3.14及以下：PyYAML的SafeLoader加重复键检查，与此前相同。"""
+    """3.14及以下：PyYAML的SafeLoader加重复键检查，与此前相同。
+
+    Args:
+        text: Frontmatter文本。
+
+    Returns:
+        解析出的Python对象。
+
+    Raises:
+        FrontmatterYamlError: PyYAML报告任何`YAMLError`时抛出。
+    """
 
     try:
         return yaml.load(text, Loader=_UniqueKeySafeLoader)
@@ -78,7 +120,20 @@ def load_with_pyyaml(text: str) -> object:
 
 
 def load_with_ruamel(text: str) -> object:
-    """3.15起：ruamel.yaml的纯Python安全加载，按YAML 1.1解析，重复键报错。"""
+    """3.15起：ruamel.yaml的纯Python安全加载，按YAML 1.1解析，重复键报错。
+
+    调用时会在进程范围内忽略`YAMLWarning`类警告（`warnings.filterwarnings`），这项设置在调用后
+    仍然有效。
+
+    Args:
+        text: Frontmatter文本。
+
+    Returns:
+        解析出的Python对象。
+
+    Raises:
+        FrontmatterYamlError: ruamel.yaml报告任何`YAMLError`时抛出。
+    """
 
     from ruamel.yaml import YAML
     from ruamel.yaml.error import YAMLError, YAMLWarning

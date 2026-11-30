@@ -11,7 +11,12 @@ from harnessix.mcp.contracts import McpTransportKind
 
 
 class McpClientTarget(Protocol):
-    """各目标都是不可变的：成员只读，属性或冻结字段均可满足。"""
+    """各目标都是不可变的：成员只读，属性或冻结字段均可满足。
+
+    向`McpClientConnection`提供连接一个MCP服务端所需的全部能力：身份与摘要、时限、Sandbox声明、
+    构造Client、清理与秘密值。实现有`McpContainerStdioTarget`、`McpHostStdioTarget`与
+    `McpInProcessTarget`。
+    """
 
     @property
     def server_id(self) -> str:
@@ -49,7 +54,14 @@ class McpClientTarget(Protocol):
         ...
 
     def build_client(self, stack: AsyncExitStack) -> Client:
-        """构造尚未连接的MCP Client；须随Client一起释放的资源登记到`stack`上。"""
+        """构造尚未连接的MCP Client；须随Client一起释放的资源登记到`stack`上。
+
+        Args:
+            stack: 连接的退出栈，连接关闭时一并关闭。
+
+        Returns:
+            尚未进入上下文的MCP Client；进入上下文时才建立连接或启动进程。
+        """
         ...
 
     async def cleanup(self) -> None:
@@ -57,5 +69,9 @@ class McpClientTarget(Protocol):
         ...
 
     def redaction_values(self) -> tuple[bytes, ...]:
-        """必须从调用结果里抹去的秘密值。"""
+        """必须从调用结果里抹去的秘密值。
+
+        Returns:
+            每项是秘密值明文的精确字节；没有时为空元组。
+        """
         ...

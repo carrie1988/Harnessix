@@ -28,6 +28,12 @@ class HarnessixError(RuntimeError):
     """
 
     def __init__(self, code: str, message: str) -> None:
+        """记下错误码与消息；异常的字符串形式就是`message`。
+
+        Args:
+            code: 稳定的错误码，小写蛇形，如`workspace_path_denied`。
+            message: 可以展示给用户的说明，不含第三方异常原文、路径或凭据。
+        """
         super().__init__(message)
         self.code = code
         self.message = message
@@ -37,6 +43,10 @@ class UncertainEffectError(RuntimeError):
     """执行器确认外部副作用可能已提交，但无法给出确定结果。
 
     它不是失败：调用方必须把该效果记为“未知”，不得自动重试，也不得当作未执行。
+
+    由Trusted Action执行器（例如MCP写入类Tool请求已发出后失败）抛出，异常参数是稳定的错误码；
+    Trusted Action Router捕获后不论效果类别都把结局记为`unknown`（见
+    `trusted_actions.public_errors`），之后只能经对账或人工处理确定结果。
     """
 
 
@@ -45,28 +55,51 @@ class UncertainEffectError(RuntimeError):
 # APPROVAL是审批结果，BUDGET是预算或限额耗尽，CANCELLED是用户取消，INTERRUPTED是进程中断或
 # 效果未知，STORAGE是状态库，CONFLICT是并发或顺序冲突，INTERNAL是未归类的内部错误。
 class FailureCategory(StrEnum):
+    # 输入错误：请求、历史游标、上下文等由调用方提供的内容不合规，由调用方修正。
     INPUT = "input"
+    # 模型服务错误：Provider请求、流或输出出错。
     PROVIDER = "provider"
+    # 工具执行错误：工具、补丁、进程、Artifact、测试、Git、Workspace、MCP等。
     TOOL = "tool"
+    # 审批结果：被拒绝、过期或审批流程出错。
     APPROVAL = "approval"
+    # 预算或限额耗尽：Token、时间、输出大小、上下文压缩无法继续等。
     BUDGET = "budget"
+    # 用户或调用方取消。
     CANCELLED = "cancelled"
+    # 进程中断或效果未知。
     INTERRUPTED = "interrupted"
+    # 状态库错误：存储、投影、事件损坏、迁移等。
     STORAGE = "storage"
+    # 并发或顺序冲突：序号冲突、运行时忙、重试的不是最新Turn等。
     CONFLICT = "conflict"
+    # 没有任何规则命中的内部错误。
     INTERNAL = "internal"
 
 
 @dataclass(frozen=True)
 class _CategoryRule:
-    """一条归类规则：当`code`属于`codes`，或以`prefixes`中任一前缀开头时，归入`category`。"""
+    """一条归类规则：当`code`属于`codes`，或以`prefixes`中任一前缀开头时，归入`category`。
+
+    Attributes:
+        category: 命中时给出的分类。
+        codes: 精确匹配的错误码集合；默认为空集合。
+        prefixes: 前缀匹配的错误码前缀；默认为空元组。
+    """
 
     category: FailureCategory
     codes: frozenset[str] = frozenset()
     prefixes: tuple[str, ...] = ()
 
     def applies_to(self, code: str) -> bool:
-        """判断`code`是否属于本规则的精确集合，或以本规则的某个前缀开头。"""
+        """判断`code`是否属于本规则的精确集合，或以本规则的某个前缀开头。
+
+        Args:
+            code: 错误码。
+
+        Returns:
+            命中时返回True，否则返回False。
+        """
         return code.startswith(self.prefixes) or code in self.codes
 
 
@@ -177,15 +210,23 @@ def failure_category(code: str) -> FailureCategory:
 # 写入事件日志的失败记录：Turn、模型尝试和工具调用的失败都用这一形状持久化。
 # 旧事件没有category字段，读取时按code补出分类，因此历史数据无需迁移。
 class AgentFailure(ContractModel):
+    # 稳定的错误码，1 到 128 个字符。
     code: str = Field(min_length=1, max_length=128)
+    # 可以展示给用户的说明，最长 2000 个字符。
     message: str = Field(max_length=2000)
+    # 原样重试是否可能成功；默认否。
     retryable: bool = False
+    # 失败分类；输入缺少该字段时由校验器按`code`补出，显式给出时按给出的值。
     category: FailureCategory = FailureCategory.INTERNAL
 
     @model_validator(mode="before")
     @classmethod
     def classify_missing_category(cls, value: Any) -> Any:
-        """读取没有`category`字段的旧记录时按`code`补出分类；已带该字段的输入原样通过。"""
+        """读取没有`category`字段的旧记录时按`code`补出分类；已带该字段的输入原样通过。
+
+        输入是字典且没有`category`键时，返回补上分类的新字典（`code`缺失时按空串归类，结果为
+        `internal`）；其他输入原样交给后续校验。本校验器不拒绝任何输入。
+        """
         if isinstance(value, dict) and "category" not in value:
             return {**value, "category": failure_category(str(value.get("code", "")))}
         return value
@@ -202,9 +243,23 @@ class KernelError(HarnessixError):
     """
 
     def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
+        """记下错误码、消息与是否可重试。
+
+        Args:
+            code: 稳定的错误码，小写蛇形。
+            message: 可以展示给用户的说明。
+            retryable: 原样重试是否可能成功；默认否。
+        """
         super().__init__(code, message)
         self.retryable = retryable
 
     def to_failure(self) -> AgentFailure:
-        """转成可持久化的失败记录；分类由`code`推出。"""
+        """转成可持久化的失败记录；分类由`code`推出。
+
+        Returns:
+            错误码、消息与可重试标记相同的失败记录。
+
+        Raises:
+            pydantic.ValidationError: 错误码为空或超过 128 个字符、消息超过 2000 个字符时抛出。
+        """
         return AgentFailure(code=self.code, message=self.message, retryable=self.retryable)

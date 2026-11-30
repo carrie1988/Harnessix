@@ -16,19 +16,24 @@ from pydantic import ConfigDict, JsonValue, RootModel
 
 from harnessix.domain.errors import KernelError
 
-# 服务端给出的一份Tool Schema的上限：规范JSON字节数、嵌套深度、节点数。
+# 服务端给出的一份Tool Schema的规范JSON（UTF-8）字节上限：128 KiB（131072 字节）。
 MAX_MCP_SCHEMA_BYTES = 128 * 1024
+# Tool Schema的嵌套深度上限：根对象为第 0 层，任何节点超过第 32 层即拒绝。
 MAX_MCP_SCHEMA_DEPTH = 32
+# Tool Schema的节点总数上限：2048 个（对象、数组、标量各计 1 个）。
 MAX_MCP_SCHEMA_NODES = 2048
-# 一次调用参数的上限；其中深度与节点数的上限也用于调用结果。
+# 一次调用参数的规范JSON（UTF-8）字节上限：256 KiB（262144 字节）。
 MAX_MCP_ARGUMENT_BYTES = 256 * 1024
+# 调用参数与调用结果的嵌套深度上限：根为第 0 层，超过第 64 层即拒绝。
 MAX_MCP_ARGUMENT_DEPTH = 64
+# 调用参数与调用结果的节点总数上限：10000 个。
 MAX_MCP_ARGUMENT_NODES = 10_000
-# 一次调用结果的规范JSON字节上限。
+# 一次调用结果的规范JSON字节上限：1 MiB（1048576 字节）；超过时按`mcp_result_too_large`拒绝。
 MAX_MCP_OUTPUT_BYTES = 1024 * 1024
 
-# JSON树里单个对象键与单个字符串值的UTF-8字节上限，适用于Schema、调用参数和调用结果。
+# JSON树里单个对象键的UTF-8字节上限：16 KiB（16384 字节），适用于Schema、调用参数和调用结果。
 _MAX_KEY_BYTES = 16 * 1024
+# JSON树里单个字符串值的UTF-8字节上限：64 KiB（65536 字节），适用范围同上。
 _MAX_STRING_BYTES = 64 * 1024
 # 接受的`$schema`取值；Schema没有声明方言时同样按2020-12处理。
 _DRAFT_2020_12 = frozenset(
@@ -51,6 +56,17 @@ def canonical_json_object(value: Mapping[str, object], *, error_code: str) -> di
     """把映射往返成规范JSON对象并返回副本，以确认它是纯JSON（不含NaN、无穷或非JSON类型）。
 
     不是JSON对象或无法序列化时按`error_code`失败。
+
+    Args:
+        value: 待确认的映射，来自服务端或模型，不可信。
+        error_code: 失败时`KernelError`使用的错误码，由调用方按场景给出。
+
+    Returns:
+        往返后的新字典（与`value`不共享对象）。
+
+    Raises:
+        KernelError: 含NaN、无穷、非JSON类型、嵌套过深导致递归失败、或往返结果不是对象时，以
+            `error_code`抛出。
     """
     try:
         encoded = json.dumps(
@@ -74,6 +90,15 @@ def validate_mcp_input_schema(value: Mapping[str, object]) -> dict[str, JsonValu
     要求：根类型是object；方言是2020-12或没有声明；字节数、嵌套深度与节点数在上限之内；不含
     `pattern`、`patternProperties`与`$id`，`$ref`只能指向文档内部；符合2020-12的元Schema。
     Tool的输出Schema也用它校验。
+
+    流程：往返成规范JSON；检查字节上限；检查根类型与方言；遍历整棵树检查深度、节点数与被拒绝的
+    关键字；最后按2020-12元Schema校验。任何一步失败都以同一错误码抛出。
+
+    Args:
+        value: 服务端给出的JSON Schema（输入或输出Schema）。
+
+    Returns:
+        规范化后的Schema副本。
 
     Raises:
         KernelError: `mcp_tool_schema_invalid`。
@@ -108,6 +133,16 @@ def validate_mcp_arguments(
 ) -> McpToolArguments:
     """按固定MCP输入Schema校验并规范化参数。
 
+    流程：重新校验Schema；把参数往返成规范JSON对象；检查字节、深度与节点数上限；按Schema校验，
+    只要有一处不符就拒绝。
+
+    Args:
+        schema: 目录中捕获的Tool输入Schema。
+        arguments: 模型给出的参数。
+
+    Returns:
+        规范化后的参数，包成`McpToolArguments`。
+
     Raises:
         KernelError: `tool_invalid_arguments`（参数不是规范JSON对象、超过大小或复杂度上限，或
             不符合Schema）、`mcp_tool_schema_invalid`（Schema本身不合规）。
@@ -137,6 +172,14 @@ def validate_mcp_structured_output(
 ) -> dict[str, JsonValue]:
     """按Tool的输出Schema校验结构化结果，返回限界后的结果对象。
 
+    Args:
+        schema: 目录中捕获的Tool输出Schema。
+        value: 服务端返回的`structured_content`；没有结构化结果时为`None`，会以
+            `mcp_result_schema_invalid`拒绝。
+
+    Returns:
+        限界并往返后的结果对象。
+
     Raises:
         KernelError: `mcp_result_schema_invalid`（不是对象或不符合Schema）、`mcp_result_invalid`、
             `mcp_result_too_large`、`mcp_tool_schema_invalid`。
@@ -156,6 +199,12 @@ def validate_mcp_structured_output(
 
 def bounded_mcp_output(value: object) -> JsonValue:
     """确认值是规范JSON且在字节数、深度与节点数的上限之内，返回往返后的副本。
+
+    Args:
+        value: 服务端返回的数据（调用结果、能力对象等），不可信。
+
+    Returns:
+        往返后的JSON值副本。
 
     Raises:
         KernelError: `mcp_result_too_large`（超过字节上限）、`mcp_result_invalid`。
@@ -180,7 +229,18 @@ def bounded_mcp_output(value: object) -> JsonValue:
 
 
 def _json_bytes(value: object, error_code: str) -> bytes:
-    """值的规范JSON字节（键排序、紧凑分隔符、不含NaN）；无法序列化时按`error_code`失败。"""
+    """值的规范JSON字节（键排序、紧凑分隔符、不含NaN）；无法序列化时按`error_code`失败。
+
+    Args:
+        value: 待序列化的值。
+        error_code: 失败时使用的错误码。
+
+    Returns:
+        UTF-8编码的规范JSON字节。
+
+    Raises:
+        KernelError: 值含NaN、无穷、非JSON类型或嵌套过深时，以`error_code`抛出。
+    """
     try:
         return json.dumps(
             value,
@@ -218,6 +278,7 @@ def _validate_json_tree(
         KernelError: `error_code`；节点数或深度超限、对象键不是字符串或超过
             `_MAX_KEY_BYTES`字节、字符串超过`_MAX_STRING_BYTES`字节，或Schema使用了被拒绝的关键字。
     """
+    # 待访问的（节点，深度）；已访问的节点个数与`max_nodes`比较。
     stack: list[tuple[object, int]] = [(value, 0)]
     visited_count = 0
     while stack:
@@ -242,6 +303,12 @@ def _validate_object_member(
 ) -> None:
     """检查对象的一个成员：键必须是不超过`_MAX_KEY_BYTES`字节的字符串；Schema还要检查关键字。
 
+    Args:
+        key: 成员的键。
+        value: 成员的值；只在检查`$ref`时使用。
+        error_code: 失败时使用的错误码。
+        inspect_schema: 为真时把成员当作JSON Schema关键字检查。
+
     Raises:
         KernelError: `error_code`；键无效，或`inspect_schema`为True且关键字被拒绝。
     """
@@ -260,6 +327,11 @@ def _validate_schema_keyword(keyword: str, value: object, error_code: str) -> No
 
     检查在Schema的每一层对象上都执行，并且按键名匹配：这些关键字出现在任何嵌套位置都会被拒绝，
     属性名恰好是`pattern`或`$id`时同样被拒绝。
+
+    Args:
+        keyword: 对象成员的键。
+        value: 对象成员的值。
+        error_code: 失败时使用的错误码。
 
     Raises:
         KernelError: `error_code`；关键字属于上面三种被拒绝的情况。

@@ -11,6 +11,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
+# `CancelToken.run`所等待操作的结果类型。
 T = TypeVar("T")
 
 
@@ -25,6 +26,7 @@ class CancelToken:
     """
 
     def __init__(self) -> None:
+        """创建未置位的令牌；须在将要使用它的事件循环所在线程里创建。"""
         self._event = asyncio.Event()
 
     @property
@@ -89,6 +91,12 @@ def _find_operation_failure[ResultT](task: asyncio.Future[ResultT]) -> BaseExcep
     """返回`task`自身结束时抛出的异常。
 
     `task`尚未结束、已被取消、正常完成或以`TurnCancelled`结束时返回None。
+
+    Args:
+        task: `CancelToken.run`包装操作得到的任务。
+
+    Returns:
+        任务以`TurnCancelled`以外的异常结束时返回该异常，否则返回`None`。
     """
     if not task.done() or task.cancelled():
         return None
@@ -110,9 +118,11 @@ def parent_cancel_checkpointer(check: Callable[[], None]) -> Callable[[], None]:
         供同步计算周期性调用的检查点。
     """
     task = asyncio.current_task()
+    # 创建检查点时当前Task已挂起的取消请求数；之后只有新增的取消请求才在检查点里抛出。
     initial_count = task.cancelling() if task is not None else 0
 
     def checkpoint() -> None:
+        """先调用原检查点，再在当前Task新增了取消请求时抛出`asyncio.CancelledError`。"""
         check()
         if task is not None and task.cancelling() > initial_count:
             raise asyncio.CancelledError

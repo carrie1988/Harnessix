@@ -24,6 +24,8 @@ STORE_LOCK_WAIT_SECONDS: Final = 5.0
 # 十几秒，所以这个库上的连接等得更久（ADR 0183）。两处都从这里取值，保证同库的连接等锁上限相同。
 SESSION_LOCK_WAIT_MILLISECONDS = 60_000
 
+# 元数据表名允许的形状：小写字母开头，只含小写字母、数字与下划线。表名要拼进SQL语句，
+# 这项检查防止拼接出注入的SQL。
 _IDENTIFIER = re.compile(r"[a-z][a-z0-9_]*")
 
 
@@ -89,6 +91,12 @@ def prepare_private_parent(path: Path) -> None:
     """创建数据库文件的父目录；POSIX上把它的权限收为0700。
 
     只做创建与收紧，不核对目录的所有者或是否为符号链接；需要这些核对的Store使用各自更严格的准备步骤。
+
+    Args:
+        path: 数据库文件路径；创建的是它的父目录（含缺失的上级目录），已存在时只收紧权限。
+
+    Raises:
+        OSError: 无法创建目录或修改权限时抛出。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "posix":

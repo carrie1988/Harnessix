@@ -46,29 +46,43 @@ from harnessix.skills.frontmatter_yaml import FrontmatterYamlError, load_frontma
 from harnessix.skills.store import SQLiteSkillStore
 from harnessix.workspace.snapshot import SecureDirectoryEntry, SecureWorkspaceReader
 
-# 单个SKILL.md的字节上限；解析出的正文同样不得超过它。
+# 单个`SKILL.md`的字节上限：256 KiB（262144 字节），与合同字段`content_utf8_bytes`的上限相同；
+# 去掉Frontmatter与首尾空白后的正文按UTF-8编码同样不得超过它。超过时按`skill_content_limit`拒绝。
 MAX_SKILL_DOCUMENT_BYTES = 256 * 1024
-# 单个资源文件的字节上限。
+# 单个资源文件的字节上限：64 KiB（65536 字节）；超过时按`skill_resource_limit`拒绝。
 MAX_SKILL_RESOURCE_BYTES = 64 * 1024
-# Frontmatter的字节数与行数上限。
+# Frontmatter（开头`---`与结束`---`之间的行）按UTF-8编码累计的字节上限：16 KiB（16384 字节）。
 MAX_FRONTMATTER_BYTES = 16 * 1024
+# 结束分隔符`---`必须出现在开头`---`之后的前 256 行之内，否则按缺少结束分隔符拒绝。
 MAX_FRONTMATTER_LINES = 256
-# Frontmatter的结构上限：顶层键的个数、全部节点的个数、嵌套深度（层数）、单个键的字符数、
-# 单个数组的项数。超过任一上限的Frontmatter被拒绝。
+# Frontmatter的结构上限，超过任一上限的Frontmatter都被拒绝。
+# 顶层对象的键个数上限：64 个；超过时按`skill_frontmatter_invalid`拒绝。
 _MAX_FRONTMATTER_KEY_COUNT = 64
+# 整个Frontmatter的节点总数上限（对象、数组与标量各计 1 个，含顶层对象）：512 个。
 _MAX_FRONTMATTER_NODE_COUNT = 512
+# 节点嵌套深度上限：顶层对象为第 0 层，任何节点所在层数大于 16 时拒绝。
 _MAX_FRONTMATTER_DEPTH = 16
+# 对象中单个键的长度上限，单位是Unicode字符数：128 个字符。
 _MAX_FRONTMATTER_KEY_CHARS = 128
+# 单个数组的元素个数上限：256 项。
 _MAX_FRONTMATTER_ARRAY_ITEM_COUNT = 256
-# 发现时每个来源的遍历上限：目录深度、目录数、条目数。
+# 发现时目录遍历的深度上限：来源根为第 0 层，第 6 层的目录仍会列出，但其中的子目录不再进入，
+# 每个这样的子目录记一个`skill_discovery_depth`问题。列资源时以`SKILL.md`所在目录为第 0 层，
+# 同样不进入第 6 层之下的子目录（不记问题）。
 MAX_DISCOVERY_DEPTH = 6
+# 发现一个来源时最多遍历的目录个数（含来源根）：2048 个；超过时整次发现按`skill_catalog_limit`失败。
 MAX_DISCOVERY_DIRECTORIES = 2048
+# 目录成员个数上限：既是单个目录一次列出的成员上限（发现与列资源都适用），也是发现一个来源时
+# 累计看到的成员总数上限；超过时发现按`skill_catalog_limit`失败，列资源按
+# `skill_resource_limit`失败。
 MAX_DISCOVERY_ENTRIES = 8192
-# 一个来源以及整份目录可容纳的Skill数上限。
+# Skill个数上限：一个来源里找到的`SKILL.md`个数、以及全部来源合计的有效Skill个数都不得超过
+# 2048 个（与合同`SkillCatalogSnapshot.skills`的上限相同）；超过时按`skill_catalog_limit`失败。
 MAX_SKILLS = 2048
-# 一个Skill可列出的资源文件数上限。
+# 一个Skill可列出的资源文件个数上限：64 个；第 65 个出现时按`skill_resource_limit`失败。
 MAX_RESOURCES = 64
-# 凭据类的文件名、目录名与后缀：路径的任何一段命中（不分大小写）都既不发现也不读取。
+# 凭据类的文件名与目录名（比较前先`casefold`）：路径的任何一段与其中之一相同时，该路径既不发现
+# 也不读取，防止Skill目录里的密钥、凭据或Git对象被当作Skill内容或资源返回给模型。
 _SENSITIVE_NAMES = frozenset(
     {
         ".env",
@@ -82,19 +96,44 @@ _SENSITIVE_NAMES = frozenset(
         "id_ed25519",
     }
 )
+# 私钥与证书容器的文件后缀：路径的任何一段（`casefold`之后）以其中之一结尾时同样拒绝。
+# 以`.env.`开头的路径段（如`.env.local`）也被拒绝，判断写在`SkillRegistry._sensitive_path`里。
 _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
 
 @dataclass(frozen=True, slots=True)
 class SkillSource:
-    """一个受边界约束的Skill发现根目录。"""
+    """一个受边界约束的Skill发现根目录。
+
+    由受信宿主创建（产品里由`product_config.skill_composition.product_skill_sources`给出用户目录
+    与Workspace目录两个来源），交给`SkillRegistry`；创建时立即校验，创建后不可变。根目录之下的
+    全部文件都不可信。
+
+    Attributes:
+        source_id: 来源标识，小写字母开头，其后是小写字母、数字、`_`、`.`、`-`，总长 1 到 64 个
+            字符；同一个`SkillRegistry`内互不相同，也是限定名称`<source_id>/<name>`的前半段。
+        kind: 来源种类，取`bundled`（随产品内置）、`user`（用户目录）或`workspace`
+            （Workspace之内）；只作标签，不产生权限或覆盖优先级。
+        root: 来源根目录的绝对路径；必须是已存在的普通目录，本身不是符号链接或Windows Junction。
+    """
 
     source_id: str
     kind: SkillSourceKind
     root: Path
 
     def __post_init__(self) -> None:
-        """来源标识与种类须合规；根必须是已存在的绝对路径目录，本身不是符号链接或Junction。"""
+        """校验来源标识、种类与根目录，不合规时立即拒绝创建。
+
+        流程：
+        1. 来源标识不匹配`[a-z][a-z0-9_.-]{0,63}`或种类不在三种取值之内时拒绝；
+        2. 根目录不是绝对路径时拒绝；
+        3. 不跟随链接地读取根目录的状态，读取失败（不存在、无权限）时拒绝；
+        4. 根目录不是目录、是符号链接或是Junction时拒绝，防止来源根被替换为指向别处的链接。
+
+        Raises:
+            KernelError: 第 1、2、4 步不通过时错误码为`skill_source_invalid`；第 3 步读取失败时
+                错误码为`skill_source_unavailable`。
+        """
         if re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", self.source_id) is None or self.kind not in {
             "bundled",
             "user",
@@ -114,7 +153,16 @@ class SkillSource:
 
 @dataclass(frozen=True, slots=True)
 class _ParsedSkill:
-    """从一份SKILL.md解析出的元数据与正文。"""
+    """从一份`SKILL.md`解析出的元数据与正文，只在本模块内部传递。
+
+    Attributes:
+        name: Skill的普通名称：Frontmatter的`name`，缺省时取`SKILL.md`所在目录的名称；连续空白已
+            折叠成一个空格。是否符合名称格式由随后构造的`SkillManifestSnapshot`校验。
+        description: Frontmatter的`description`，连续空白已折叠成一个空格。
+        version: Frontmatter的`version`（整数已转成十进制文本），连续空白已折叠；未声明时为`None`。
+        body: Frontmatter之后的Markdown正文，已去掉首尾空白，非空，UTF-8编码不超过
+            `MAX_SKILL_DOCUMENT_BYTES`。
+    """
 
     name: str
     description: str
@@ -127,6 +175,11 @@ class SkillRegistry:
 
     本对象不缓存文件内容：每次`load`与`read_resource`都重新打开来源根并读取。目录快照与访问
     审计写入`store`，`store`归调用方所有，由调用方关闭。
+
+    由受信宿主创建（产品里由`product_config.skill_composition`与`skill_diagnostics`创建），被
+    `skills.actions`的执行器与模型工具使用。`discover`持有实例内的可重入锁，同一实例上的多次
+    发现串行执行；`load`与`read_resource`不持锁，它们写审计时依赖`store`自己的事务。`store`是
+    单线程SQLite连接，因此实例只应在创建`store`的线程上使用。
     """
 
     def __init__(
@@ -139,12 +192,14 @@ class SkillRegistry:
         """绑定目录标识、来源与存储；不访问文件系统。
 
         Args:
-            catalog_id: 目录标识，小写字母开头，最长64个字符。
-            sources: 发现的来源，1到32个，来源标识互不相同。
-            store: 保存目录快照与访问事件的存储。
+            catalog_id: 目录标识，匹配`[a-z][a-z0-9_.-]{0,63}`（小写字母开头，最长 64 个字符）；
+                快照与访问事件都按它归类保存。
+            sources: 发现的来源，1 到 32 个，来源标识互不相同；每个来源在创建时已校验过根目录。
+            store: 保存目录快照与访问事件的存储，归调用方所有，本对象不关闭它。
 
         Raises:
-            KernelError: `skill_source_invalid`、`skill_source_duplicate`、`skill_catalog_invalid`。
+            KernelError: 来源个数为 0 或超过 32 时为`skill_source_invalid`；来源标识重复时为
+                `skill_source_duplicate`；目录标识不合规时为`skill_catalog_invalid`。
         """
         if not sources or len(sources) > 32:
             raise KernelError("skill_source_invalid", "Skill来源数量必须为1到32")
@@ -164,15 +219,28 @@ class SkillRegistry:
         不影响其余Skill；不同来源的同名Skill都保留，并记入`conflicts`。来源根无法打开、遍历
         失败或超过上限时整体失败，不保存任何快照。
 
+        流程（全程持有实例锁）：
+        1. 按来源标识升序逐个发现来源，收集有效清单与问题，并为每个来源生成带摘要的来源快照；
+           任一来源失败时整次发现失败；
+        2. 全部来源的有效Skill合计超过`MAX_SKILLS`时失败；
+        3. 清单按限定名称排序，由普通名称推导同名冲突索引；
+        4. 向存储取下一代代次，组装目录快照并计算`catalog_sha256`（不含代次与捕获时间）；
+        5. 交给存储在一个事务内保存；代次已被其他发现占用时失败，已保存的快照不变。
+
+        Returns:
+            存储保存后的目录快照副本，代次是该目录标识已保存的最大代次加 1。
+
         Raises:
             KernelError: `skill_source_unavailable`（来源根无法绑定）、`skill_read_failed`
                 （遍历来源时的失败）、`skill_catalog_limit`（全部来源的Skill总数超限）、
                 `skill_catalog_conflict`（保存时代次已被占用）。
         """
         with self._lock:
+            # 全部来源的有效清单、来源快照与发现问题，按来源标识升序累积。
             manifests: list[SkillManifestSnapshot] = []
             source_snapshots: list[SkillSourceSnapshot] = []
             issues: list[SkillDiscoveryIssue] = []
+            # 第 1 步：逐个来源发现；来源快照先用占位摘要构造，再按其余字段算出真正的摘要。
             for source in sorted(self._sources.values(), key=lambda item: item.source_id):
                 source_manifests, source_issues, root_sha256, source_revision = (
                     self._discover_source(source)
@@ -194,6 +262,7 @@ class SkillRegistry:
                         source_sha256=skill_source_snapshot_digest(source_candidate),
                     )
                 )
+            # 第 2、3 步：总数检查、排序与同名冲突索引。
             if len(manifests) > MAX_SKILLS:
                 raise KernelError("skill_catalog_limit", "Skill目录数量超过上限")
             manifests.sort(key=lambda item: item.qualified_name)
@@ -202,6 +271,7 @@ class SkillRegistry:
                 for name, items in sorted(self._name_index(manifests).items())
                 if len(items) > 1
             )
+            # 第 4 步：组装快照；摘要字段先填占位值，再按不含代次与捕获时间的内容计算。
             generation = self._store.next_generation(self._catalog_id)
             catalog_candidate = SkillCatalogSnapshot.model_construct(
                 _fields_set=None,
@@ -220,13 +290,22 @@ class SkillRegistry:
                 **catalog_candidate.model_dump(exclude={"catalog_sha256"}),
                 catalog_sha256=skill_catalog_snapshot_digest(catalog_candidate),
             )
+            # 第 5 步：保存；存储会重新校验快照，并要求代次正好是下一代。
             return self._store.save_catalog(catalog)
 
     def catalog(self, *, digest: str | None = None) -> SkillCatalogSnapshot:
         """从存储读取本目录标识的快照：给出`digest`时取该摘要的，否则取最新一代。
 
+        Args:
+            digest: 目录快照的`catalog_sha256`（64 位小写十六进制）；多代快照摘要相同时取其中
+                最新的一代。为`None`时取最新一代。
+
+        Returns:
+            存储中校验通过的目录快照。
+
         Raises:
-            KernelError: `skill_catalog_not_found`、`skill_store_corrupt`。
+            KernelError: 没有符合条件的快照时为`skill_catalog_not_found`；保存的正文损坏或与
+                索引不符时为`skill_store_corrupt`。
         """
         return self._store.load_catalog(self._catalog_id, digest=digest)
 
@@ -241,11 +320,15 @@ class SkillRegistry:
         Args:
             catalog: 要查的目录快照，必须属于本运行时的目录标识。
             name: 含`/`时按限定名称（来源标识/名称）查找，否则按普通名称。
-            expected_manifest_sha256: 给出时要求找到的清单摘要与它相同。
+            expected_manifest_sha256: 给出时要求找到的清单摘要与它相同；为`None`时不核对摘要。
+
+        Returns:
+            名称对应的唯一一份清单快照。
 
         Raises:
-            KernelError: `skill_catalog_mismatch`、`skill_name_conflict`（普通名称在多个来源里
-                出现）、`skill_not_found`、`skill_contract_changed`。
+            KernelError: 目录标识不是本运行时的时为`skill_catalog_mismatch`；普通名称在多个来源
+                里出现时为`skill_name_conflict`（必须改用限定名称）；找不到时为`skill_not_found`；
+                清单摘要与`expected_manifest_sha256`不同时为`skill_contract_changed`。
         """
         if catalog.catalog_id != self._catalog_id:
             raise KernelError("skill_catalog_mismatch", "Skill目录不属于当前运行时")
@@ -269,6 +352,22 @@ class SkillRegistry:
         且根目录未被更换、重新解析出的清单与快照里的完全相同，才返回正文。解析出清单之后的失败
         同样记入审计。返回时审计事件已经提交。
 
+        流程：
+        1. 把请求按合同重新校验一遍（调用方可能传入用`model_construct`绕过校验的对象）；
+        2. 按`catalog_sha256`取目录快照，按名称与期望清单摘要解析出清单；这两步失败时直接抛出，
+           不记审计（此时还没有可绑定的清单）；
+        3. 重新打开来源根并核对根目录身份，重新读取并解析`SKILL.md`，要求得到的清单与快照中的
+           完全相同，再列出资源；
+        4. 第 3 步的任何`KernelError`先记一条失败审计（错误码不带`skill_`前缀时记为
+           `skill_access_failed`），再原样抛出；
+        5. 成功时记一条成功审计，结果摘要按不含正文的结果计算，然后返回结果。
+
+        Args:
+            request: 加载请求，绑定目录摘要、名称（普通名称或限定名称）与期望的清单摘要。
+
+        Returns:
+            Skill正文、正文的SHA-256、有效版本与资源相对路径列表（升序，最多`MAX_RESOURCES`项）。
+
         Raises:
             KernelError: `skill_catalog_not_found`、`skill_not_found`、`skill_name_conflict`、
                 `skill_contract_changed`、`skill_source_changed`、`skill_source_unavailable`、
@@ -278,6 +377,7 @@ class SkillRegistry:
         checked = SkillLoadInput.model_validate_json(request.model_dump_json())
         catalog = self.catalog(digest=checked.catalog_sha256)
         manifest = self.resolve(catalog, checked.name, checked.expected_manifest_sha256)
+        # 从这里起的失败都记入审计：重新绑定来源根、复核清单、列资源。
         try:
             source, reader = self._bound_reader(catalog, manifest)
             with reader:
@@ -313,6 +413,20 @@ class SkillRegistry:
         在`load`的全部核对之上，路径还必须出现在该Skill当前的资源列表里；资源须是不超过
         `MAX_SKILL_RESOURCE_BYTES`、不含NUL的UTF-8文本。
 
+        流程：
+        1. 按合同重新校验请求，并在访问任何文件之前拒绝不规范或凭据类的资源路径（不记审计）；
+        2. 取目录快照并解析清单（不记审计）；
+        3. 重新绑定来源根、复核`SKILL.md`的清单、列出当前资源，要求请求的路径在资源列表里，
+           再读取并解码资源文件；
+        4. 第 3 步的任何`KernelError`先记一条带资源路径摘要的失败审计，再原样抛出；
+        5. 成功时记一条成功审计（结果摘要不含资源正文），然后返回结果。
+
+        Args:
+            request: 资源读取请求，在加载请求之上带资源相对`SKILL.md`所在目录的路径（以`/`分隔）。
+
+        Returns:
+            资源的UTF-8文本、文本的SHA-256，以及绑定的目录摘要、清单摘要与限定名称。
+
         Raises:
             KernelError: `skill_resource_path_denied`、`skill_resource_not_found`、
                 `skill_resource_limit`、`skill_resource_invalid_utf8`，以及`load`的错误码。
@@ -321,6 +435,7 @@ class SkillRegistry:
         self._validate_resource_path(checked.path)
         catalog = self.catalog(digest=checked.catalog_sha256)
         manifest = self.resolve(catalog, checked.name, checked.expected_manifest_sha256)
+        # 从这里起的失败都记入审计，审计里的资源路径只保存摘要。
         try:
             source, reader = self._bound_reader(catalog, manifest)
             with reader:
@@ -330,6 +445,7 @@ class SkillRegistry:
                 resources = self._resources(reader, manifest.relative_path)
                 if checked.path not in resources:
                     raise KernelError("skill_resource_not_found", "Skill资源不存在或不可读取")
+                # 资源路径相对`SKILL.md`所在目录；`SKILL.md`在来源根时目录部分为空串。
                 manifest_dir = manifest.relative_path.rpartition("/")[0]
                 full_path = f"{manifest_dir}/{checked.path}" if manifest_dir else checked.path
                 body = self._read_utf8(reader, full_path, MAX_SKILL_RESOURCE_BYTES)
@@ -360,6 +476,24 @@ class SkillRegistry:
         """发现一个来源，返回（有效清单，问题，根摘要，来源修订摘要）。
 
         同一来源内限定名称重复的清单全部剔除，各记一个问题。
+
+        流程：
+        1. 打开来源根，计算根摘要（规范化绝对路径加根目录对象身份）；
+        2. 列出全部`SKILL.md`路径，并收集遍历时被拒绝的路径问题；
+        3. 逐个读取并解析`SKILL.md`；单个文件失败只记一个问题（错误码来自失败原因），继续下一个；
+        4. 同一来源内限定名称出现不止一次时，这些清单全部剔除，每份各记一个
+           `skill_duplicate_qualified_name`问题，防止目录遍历顺序决定哪一份生效；
+        5. 由根摘要、有效清单摘要与问题列表计算来源修订摘要。
+
+        Args:
+            source: 要发现的来源。
+
+        Returns:
+            四元组：按限定名称升序的有效清单；本来源的全部发现问题（未排序）；根摘要；来源修订摘要。
+
+        Raises:
+            KernelError: 打开来源根或遍历失败时抛出，错误码由`_reader_error`换成Skill错误码，
+                读取上限类错误换成`skill_catalog_limit`。
         """
         issues: list[SkillDiscoveryIssue] = []
         manifests: list[SkillManifestSnapshot] = []
@@ -378,6 +512,7 @@ class SkillRegistry:
                         issues.append(self._issue(source.source_id, path, error.code))
         except KernelError as error:
             raise self._reader_error(error, limit_code="skill_catalog_limit") from None
+        # 第 4 步：按限定名称分组，只保留恰好出现一次的清单。
         groups: dict[str, list[SkillManifestSnapshot]] = defaultdict(list)
         for manifest in manifests:
             groups[manifest.qualified_name].append(manifest)
@@ -391,6 +526,7 @@ class SkillRegistry:
                 for item in items
             )
         valid.sort(key=lambda item: item.qualified_name)
+        # 第 5 步：来源修订摘要；问题按（路径摘要，错误码）排序，使摘要与遍历顺序无关。
         source_revision = canonical_digest(
             {
                 "root": root_sha256,
@@ -410,10 +546,25 @@ class SkillRegistry:
 
         凭据类路径、符号链接与特殊文件不进入，只记问题；达到深度上限的目录不再下探。目录数、
         条目数或Skill数超过上限时失败。文件名在POSIX上须恰为`SKILL.md`，在Windows上不分大小写。
+
+        Args:
+            source: 正在发现的来源，只用它的来源标识记问题。
+            reader: 已打开的来源根安全读取器，由调用方关闭。
+
+        Returns:
+            二元组：全部`SKILL.md`相对来源根的路径（POSIX按原样升序，Windows按`casefold`后升序）；
+            遍历中被拒绝的路径与被截断的目录各自对应的问题。
+
+        Raises:
+            KernelError: 遍历的目录超过`MAX_DISCOVERY_DIRECTORIES`、累计成员超过
+                `MAX_DISCOVERY_ENTRIES`、`SKILL.md`超过`MAX_SKILLS`时为`skill_catalog_limit`；
+                列目录失败时为`_reader_error`换出的错误码。
         """
+        # 广度优先队列，每项是（目录相对来源根的路径，目录深度）；来源根记作`.`，深度为 0。
         queue: deque[tuple[str, int]] = deque([(".", 0)])
         paths: list[str] = []
         issues: list[SkillDiscoveryIssue] = []
+        # 已出队的目录个数与累计看到的目录成员个数，分别与两个上限比较。
         directories = 0
         entries_seen = 0
         while queue:
@@ -454,7 +605,20 @@ class SkillRegistry:
         """为读取一个Skill重新打开它的来源根，返回来源与已打开的reader（由调用方关闭）。
 
         来源必须仍在配置里、种类未变，且根目录的路径与对象身份等于发现时记下的；否则按
-        `skill_source_changed`失败。
+        `skill_source_changed`失败。这项核对防止来源根在发现之后被替换为另一个目录（例如被删除后
+        同名重建或换成挂载点），使读取落到与目录快照不同的对象上。
+
+        Args:
+            catalog: 清单所属的目录快照，提供发现时记下的根摘要。
+            manifest: 要读取的Skill清单。
+
+        Returns:
+            二元组：配置中的来源；已打开且核对过根身份的安全读取器，调用方负责关闭（用`with`）。
+
+        Raises:
+            KernelError: 来源已不在配置里、快照里没有该来源或来源种类改变、根摘要不一致时为
+                `skill_source_changed`；打开根目录失败时为`_reader_error`换出的错误码，读取上限类
+                错误换成`skill_source_unavailable`。
         """
         source = self._sources.get(manifest.source_id)
         snapshot = next(
@@ -483,6 +647,26 @@ class SkillRegistry:
         """读取并解析一份SKILL.md，返回它的清单快照与解析结果。
 
         清单绑定文件原字节的SHA-256；元数据不满足清单合同时按`skill_manifest_invalid`失败。
+
+        流程：
+        1. 读取文件原字节，最多`MAX_SKILL_DOCUMENT_BYTES`；
+        2. 解析Frontmatter与正文；
+        3. 计算元数据摘要（名称、描述、版本的规范JSON摘要）与原字节的SHA-256；没有声明版本时，
+           有效版本取`sha256:`加内容摘要的前 16 位十六进制；
+        4. 构造清单并计算`manifest_sha256`，再按合同完整校验。
+
+        Args:
+            source: 文件所属的来源，提供来源标识与种类。
+            reader: 已打开的来源根安全读取器。
+            relative_path: `SKILL.md`相对来源根的路径，以`/`分隔。
+
+        Returns:
+            二元组：清单快照；解析结果（含正文）。
+
+        Raises:
+            KernelError: 读取失败时为`_reader_error`换出的错误码，超过大小上限时为
+                `skill_content_limit`；解析失败时为`_parse_skill`的错误码；名称、描述、版本或路径
+                不满足清单合同时为`skill_manifest_invalid`。
         """
         try:
             raw = reader.read_file(relative_path, max_bytes=MAX_SKILL_DOCUMENT_BYTES)
@@ -524,6 +708,22 @@ class SkillRegistry:
         Frontmatter没有`name`时用文件所在目录的名称。名称、描述与版本里的连续空白折叠成一个空格；
         正文去掉首尾空白，不得为空。
 
+        流程：
+        1. 原字节按UTF-8解码，不得含NUL；
+        2. 找到Frontmatter的结束分隔符，过程中检查Frontmatter的行数与字节数；
+        3. 以安全YAML加载Frontmatter并检查结构上限；
+        4. 取出名称、描述与版本；
+        5. 结束分隔符之后的内容去掉首尾空白作为正文，正文为空或按UTF-8编码超过
+           `MAX_SKILL_DOCUMENT_BYTES`时拒绝。
+
+        Args:
+            raw: `SKILL.md`的原字节。
+            relative_path: `SKILL.md`相对来源根的路径；Frontmatter没有`name`时取其上一级目录名。
+                `SKILL.md`直接位于来源根时这个目录名是空串，随后的清单校验会拒绝空名称。
+
+        Returns:
+            解析出的名称、描述、版本与正文。
+
         Raises:
             KernelError: `skill_invalid_utf8`、`skill_frontmatter_missing`、
                 `skill_frontmatter_invalid`、`skill_frontmatter_limit`、`skill_manifest_invalid`、
@@ -549,7 +749,17 @@ class SkillRegistry:
         """递归限制Frontmatter的结构。
 
         节点不超过512个、深度不超过16层；键是不超过128个字符的字符串；数组不超过256项；叶子
-        只能是标量。
+        只能是标量。这些上限防止恶意Frontmatter用深层嵌套或大量节点耗尽解析与校验的资源。
+
+        Args:
+            value: 当前要检查的节点；顶层调用传入加载出的整个Frontmatter对象。
+            depth: 当前节点的层数，顶层为 0；只由递归调用传入。
+            nodes: 共享的节点计数器（单元素列表）；顶层调用传`None`，由本函数新建。
+
+        Raises:
+            KernelError: 节点总数超过`_MAX_FRONTMATTER_NODE_COUNT`或层数超过
+                `_MAX_FRONTMATTER_DEPTH`时为`skill_frontmatter_limit`；单个节点不合规时为
+                `_validate_frontmatter_node`的错误码。
         """
         # 节点计数器在整个递归中共享：顶层调用新建计数器，递归调用沿用同一个计数器。
         counter = nodes if nodes is not None else [0]
@@ -565,6 +775,19 @@ class SkillRegistry:
         不包括：SKILL.md本身、凭据类路径、符号链接与特殊文件，以及自带SKILL.md的子目录（那是
         另一个Skill）。超过深度上限的子目录不再下探；资源数超过上限时按`skill_resource_limit`
         失败。
+
+        Args:
+            reader: 已打开的来源根安全读取器。
+            manifest_path: `SKILL.md`相对来源根的路径。
+
+        Returns:
+            资源相对`SKILL.md`所在目录的路径（以`/`分隔），升序；没有资源时为空元组。
+
+        Raises:
+            KernelError: 资源超过`MAX_RESOURCES`个或单个目录成员超过`MAX_DISCOVERY_ENTRIES`个时
+                为`skill_resource_limit`；某个文件名不能构成规范相对路径（例如含反斜杠）时为
+                `skill_resource_path_denied`，整个列表失败；列目录的其他失败为`_reader_error`
+                换出的错误码。
         """
         manifest_dir = manifest_path.rpartition("/")[0] or "."
         # 队列项依次是：目录相对来源根的路径、目录相对`SKILL.md`所在目录的路径（起点为空串）、
@@ -596,7 +819,20 @@ class SkillRegistry:
 
     @staticmethod
     def _read_utf8(reader: SecureWorkspaceReader, path: str, maximum: int) -> str:
-        """读取一个资源文件并解码成UTF-8文本；不是UTF-8或含NUL时拒绝。"""
+        """读取一个资源文件并解码成UTF-8文本；不是UTF-8或含NUL时拒绝。
+
+        Args:
+            reader: 已打开的来源根安全读取器。
+            path: 资源文件相对来源根的路径。
+            maximum: 允许读取的最大字节数；调用方传`MAX_SKILL_RESOURCE_BYTES`。
+
+        Returns:
+            解码后的文本。
+
+        Raises:
+            KernelError: 文件超过`maximum`字节时为`skill_resource_limit`；不是有效UTF-8或含NUL
+                时为`skill_resource_invalid_utf8`；其他读取失败为`_reader_error`换出的错误码。
+        """
         try:
             raw = reader.read_file(path, max_bytes=maximum)
         except KernelError as error:
@@ -611,7 +847,17 @@ class SkillRegistry:
 
     @classmethod
     def _validate_resource_path(cls, path: str) -> None:
-        """资源路径必须是规范相对路径且不含凭据类名称，否则按`skill_resource_path_denied`失败。"""
+        """资源路径必须是规范相对路径且不含凭据类名称，否则按`skill_resource_path_denied`失败。
+
+        规范相对路径指：非空，不以`/`开头，不含反斜杠，按`/`切分后没有空段、`.`或`..`。这项检查
+        在读取文件之前拒绝越出Skill目录的路径与凭据文件。
+
+        Args:
+            path: 资源相对`SKILL.md`所在目录的路径。
+
+        Raises:
+            KernelError: 不满足上述条件或命中凭据类名称时为`skill_resource_path_denied`。
+        """
         parts = path.split("/")
         if (
             not path
@@ -624,7 +870,15 @@ class SkillRegistry:
 
     @staticmethod
     def _sensitive_path(path: str) -> bool:
-        """路径的任何一段是否命中凭据类名称、`.env.`前缀或私钥类后缀（不分大小写）。"""
+        """路径的任何一段是否命中凭据类名称、`.env.`前缀或私钥类后缀（不分大小写）。
+
+        Args:
+            path: 以`/`分隔的相对路径。
+
+        Returns:
+            任何一段`casefold`后在`_SENSITIVE_NAMES`中、以`.env.`开头或以`_SENSITIVE_SUFFIXES`
+            之一结尾时返回True，否则返回False。
+        """
         return any(
             part.casefold() in _SENSITIVE_NAMES
             or part.casefold().startswith(".env.")
@@ -638,6 +892,13 @@ class SkillRegistry:
 
         凭据类路径返回`skill_sensitive_path_denied`，符号链接与特殊文件返回`skill_path_denied`，
         其余成员返回None。
+
+        Args:
+            path: 成员相对来源根的路径。
+            entry: 安全读取器列出的目录成员，提供成员种类。
+
+        Returns:
+            应记录的问题码；成员是普通文件或目录且路径不敏感时返回`None`，表示可以继续处理。
         """
         if SkillRegistry._sensitive_path(path):
             return "skill_sensitive_path_denied"
@@ -647,16 +908,40 @@ class SkillRegistry:
 
     @staticmethod
     def _is_excluded_resource(name: str, relative_path: str) -> bool:
-        """判断目录成员是否不计入资源：名为`SKILL.md`（不分大小写）或是凭据类路径时返回True。"""
+        """判断目录成员是否不计入资源：名为`SKILL.md`（不分大小写）或是凭据类路径时返回True。
+
+        Args:
+            name: 成员的文件名或目录名。
+            relative_path: 成员相对`SKILL.md`所在目录的路径。
+
+        Returns:
+            应排除时返回True；否则返回False，由调用方按成员种类继续处理。
+        """
         return name.casefold() == "skill.md" or SkillRegistry._sensitive_path(relative_path)
 
     @staticmethod
     def _path_key(path: Path) -> str:
+        """把来源根路径换成用于根摘要的比较键。
+
+        Args:
+            path: 安全读取器解析出的来源根路径。
+
+        Returns:
+            绝对路径文本；在非POSIX系统（Windows）上再`casefold`，因为那里的路径不分大小写。
+        """
         value = os.path.abspath(path)
         return value if os.name == "posix" else value.casefold()
 
     @staticmethod
     def _name_index(skills: list[SkillManifestSnapshot]) -> dict[str, list[str]]:
+        """按普通名称为清单建立索引，用于推导跨来源的同名冲突。
+
+        Args:
+            skills: 全部有效清单。
+
+        Returns:
+            普通名称到限定名称列表的映射；列表按`skills`中的出现顺序排列，长度大于 1 的项即冲突。
+        """
         result: dict[str, list[str]] = defaultdict(list)
         for skill in skills:
             result[skill.name].append(skill.qualified_name)
@@ -664,7 +949,18 @@ class SkillRegistry:
 
     @staticmethod
     def _issue(source_id: str, path: str, code: str) -> SkillDiscoveryIssue:
-        """构造一个发现问题：只记路径的摘要；错误码没有`skill_`前缀时补上。"""
+        """构造一个发现问题：只记路径的摘要；错误码没有`skill_`前缀时补上。
+
+        路径只以摘要保存，避免把来源目录里的文件名（可能含用户信息）写进持久化的目录快照。
+
+        Args:
+            source_id: 问题所在来源的标识。
+            path: 问题路径，相对来源根。
+            code: 问题码；不以`skill_`开头时加上该前缀，以满足合同`SkillDiscoveryIssue.code`的格式。
+
+        Returns:
+            新建的发现问题。
+        """
         normalized = code if code.startswith("skill_") else f"skill_{code}"
         return SkillDiscoveryIssue(
             source_id=source_id,
@@ -680,7 +976,19 @@ class SkillRegistry:
         resource_path: str | None,
         error_code: str,
     ) -> None:
-        """记一条失败的访问事件；不带`skill_`前缀的错误码统一记为`skill_access_failed`。"""
+        """记一条失败的访问事件；不带`skill_`前缀的错误码统一记为`skill_access_failed`。
+
+        Args:
+            catalog: 访问绑定的目录快照。
+            manifest: 访问绑定的清单。
+            operation: 访问种类，取`load`或`read_resource`。
+            resource_path: `read_resource`时是资源相对路径（审计只存摘要）；`load`时为`None`。
+            error_code: 导致失败的`KernelError`错误码。
+
+        Raises:
+            KernelError: 写审计失败时由存储抛出（如`skill_store_corrupt`），此时调用方原本的错误
+                不再向上传出。
+        """
         safe_code = error_code if error_code.startswith("skill_") else "skill_access_failed"
         self._store.record_access(
             catalog=catalog,
@@ -696,6 +1004,18 @@ class SkillRegistry:
         """把安全读取层的`workspace_*`错误码换成Skill的稳定错误码。
 
         超过读取上限时用调用方给的`limit_code`；不在映射表里的错误码一律换成`skill_read_failed`。
+
+        Args:
+            error: 安全读取层抛出的错误。
+            limit_code: `workspace_snapshot_limit`要换成的Skill错误码，由调用方按场景给出
+                （发现时`skill_catalog_limit`，读正文时`skill_content_limit`，读资源时
+                `skill_resource_limit`，重新绑定来源根时`skill_source_unavailable`）。
+
+        Returns:
+            换码后的新错误（调用方用`raise ... from None`抛出）：`workspace_changed`与
+            `workspace_observation_failed`换成`skill_source_changed`；`workspace_path_denied`与
+            `workspace_wrong_file_type`换成`skill_path_denied`；`workspace_parent_missing`与
+            `workspace_binding_invalid`换成`skill_source_unavailable`；其余换成`skill_read_failed`。
         """
         if error.code in {"workspace_changed", "workspace_observation_failed"}:
             return KernelError("skill_source_changed", "Skill来源在读取期间发生变化")
@@ -709,30 +1029,67 @@ class SkillRegistry:
 
 
 def _join_child_path(directory: str, name: str) -> str:
-    """拼出目录成员相对来源根的路径；`directory`为`.`时表示来源根本身，结果就是`name`。"""
+    """拼出目录成员相对来源根的路径；`directory`为`.`时表示来源根本身，结果就是`name`。
+
+    Args:
+        directory: 成员所在目录相对来源根的路径，来源根本身记作`.`。
+        name: 成员名。
+
+    Returns:
+        以`/`分隔的相对路径。
+    """
     return name if directory == "." else f"{directory}/{name}"
 
 
 def _join_resource_child_path(relative: str, name: str) -> str:
-    """拼出资源目录成员相对`SKILL.md`所在目录的路径；`relative`为空串时结果就是`name`。"""
+    """拼出资源目录成员相对`SKILL.md`所在目录的路径；`relative`为空串时结果就是`name`。
+
+    Args:
+        relative: 成员所在目录相对`SKILL.md`所在目录的路径；`SKILL.md`所在目录本身为空串。
+        name: 成员名。
+
+    Returns:
+        以`/`分隔的相对路径。
+    """
     return name if not relative else f"{relative}/{name}"
 
 
 def _is_manifest_name(name: str, platform: str) -> bool:
-    """判断文件名是否是`SKILL.md`：POSIX上必须逐字相同，Windows上不分大小写。"""
+    """判断文件名是否是`SKILL.md`：POSIX上必须逐字相同，Windows上不分大小写。
+
+    Args:
+        name: 目录成员的文件名。
+        platform: 安全读取器的平台，取`posix`或`windows`。
+
+    Returns:
+        是`SKILL.md`时返回True，否则返回False。
+    """
     return name == "SKILL.md" if platform == "posix" else name.casefold() == "skill.md"
 
 
 def _has_manifest_file(entries: Sequence[SecureDirectoryEntry]) -> bool:
-    """判断目录成员里是否有名为`SKILL.md`（不分大小写）的普通文件。"""
+    """判断目录成员里是否有名为`SKILL.md`（不分大小写）的普通文件。
+
+    Args:
+        entries: 一个目录的全部成员。
+
+    Returns:
+        有这样的普通文件时返回True（该目录是另一个Skill），否则返回False。
+    """
     return any(entry.name.casefold() == "skill.md" and entry.kind == "file" for entry in entries)
 
 
 def _decode_skill_document(raw: bytes) -> str:
     """把`SKILL.md`的原字节解码为文本：原字节必须是有效UTF-8，解码后的文本不得含NUL字符。
 
+    Args:
+        raw: `SKILL.md`的原字节。
+
+    Returns:
+        解码后的完整文本。
+
     Raises:
-        KernelError: `skill_invalid_utf8`、`skill_manifest_invalid`。
+        KernelError: 不是有效UTF-8时为`skill_invalid_utf8`；含NUL时为`skill_manifest_invalid`。
     """
     try:
         text = raw.decode("utf-8")
@@ -749,12 +1106,20 @@ def _find_frontmatter_closing_line(lines: list[str]) -> int:
     第一行必须是`---`；结束分隔符必须出现在其后`MAX_FRONTMATTER_LINES`行之内。分隔符之前的
     行逐行累计UTF-8字节数，累计值超过`MAX_FRONTMATTER_BYTES`时立即失败。
 
+    Args:
+        lines: `SKILL.md`按行切分的文本，每行保留行尾换行符。
+
+    Returns:
+        结束分隔符的行下标（大于等于 1）；Frontmatter是下标 1 到该下标之前的行。
+
     Raises:
-        KernelError: `skill_frontmatter_missing`、`skill_frontmatter_limit`、
-            `skill_frontmatter_invalid`（没有结束分隔符）。
+        KernelError: 第一行不是`---`时为`skill_frontmatter_missing`；字节数超限时为
+            `skill_frontmatter_limit`；前`MAX_FRONTMATTER_LINES`行内没有结束分隔符时为
+            `skill_frontmatter_invalid`。
     """
     if not lines or lines[0].strip() != "---":
         raise KernelError("skill_frontmatter_missing", "Skill文档缺少YAML Frontmatter")
+    # 开头分隔符之后已累计的Frontmatter字节数（UTF-8编码，含换行符）。
     frontmatter_bytes = 0
     for index, line in enumerate(lines[1 : MAX_FRONTMATTER_LINES + 1], start=1):
         if line.strip() == "---":
@@ -769,8 +1134,15 @@ def _load_frontmatter_mapping(frontmatter_lines: list[str]) -> dict[Any, Any]:
     """以安全YAML加载Frontmatter：结果必须是对象，顶层键不超过`_MAX_FRONTMATTER_KEY_COUNT`个，
     结构不超过`_validate_yaml_shape`的上限。
 
+    Args:
+        frontmatter_lines: 两个`---`之间的行，保留行尾换行符。
+
+    Returns:
+        加载出的顶层对象。
+
     Raises:
-        KernelError: `skill_frontmatter_invalid`、`skill_frontmatter_limit`。
+        KernelError: 不是安全YAML、结果不是对象、顶层键超过 64 个或节点不合规时为
+            `skill_frontmatter_invalid`；结构超过上限时为`skill_frontmatter_limit`。
     """
     try:
         loaded: Any = load_frontmatter("".join(frontmatter_lines))
@@ -790,8 +1162,16 @@ def _extract_manifest_metadata(
     没有`name`时名称取`fallback_name`；名称与描述必须是字符串；`version`可以缺省，给出时必须是
     字符串或整数（整数转成十进制文本）。
 
+    Args:
+        loaded: 加载出的Frontmatter顶层对象。
+        fallback_name: 没有`name`键时使用的名称，即`SKILL.md`所在目录的名称。
+
+    Returns:
+        三元组（名称，描述，版本）；没有声明版本时版本为`None`。
+
     Raises:
-        KernelError: `skill_manifest_invalid`。
+        KernelError: 名称或描述不是字符串（缺少`description`也算）、或版本既不是字符串也不是
+            整数时为`skill_manifest_invalid`。
     """
     raw_name = loaded.get("name", fallback_name)
     raw_description = loaded.get("description")
@@ -812,8 +1192,15 @@ def _validate_frontmatter_node(value: object) -> Iterable[object]:
     对象的键必须是不超过 128 个字符的字符串，返回对象的全部值；数组不超过 256 项，返回数组的
     全部元素；其余节点只能是字符串、整数、浮点数、布尔值或空值，返回空元组。
 
+    Args:
+        value: 要校验的节点。
+
+    Returns:
+        需要继续递归校验的子节点：对象的值、数组的元素，标量时为空元组。
+
     Raises:
-        KernelError: `skill_frontmatter_invalid`、`skill_frontmatter_limit`。
+        KernelError: 键不是字符串或超过 128 个字符、或节点是其他类型（如日期）时为
+            `skill_frontmatter_invalid`；数组超过 256 项时为`skill_frontmatter_limit`。
     """
     if isinstance(value, dict):
         if any(not isinstance(key, str) or len(key) > _MAX_FRONTMATTER_KEY_CHARS for key in value):

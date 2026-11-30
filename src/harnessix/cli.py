@@ -11,7 +11,11 @@ from harnessix.licensing import render_license_notice
 
 
 def _installed_version() -> str:
-    """已安装包的版本号；没有包元数据（直接从源码目录运行）时返回一句说明。"""
+    """已安装包的版本号；没有包元数据（直接从源码目录运行）时返回一句说明。
+
+    Returns:
+        包元数据里的版本号；找不到`harnessix`包元数据时为“未知（未以包形式安装）”。
+    """
     try:
         return version("harnessix")
     except PackageNotFoundError:
@@ -23,6 +27,9 @@ def _parser() -> argparse.ArgumentParser:
 
     其余子命令在解析之前已由`_delegate_special_command`交给各自的入口；这里登记它们，
     只是为了让它们出现在帮助里。
+
+    Returns:
+        新建的解析器；子命令为必填，没有子命令时`parse_args`以退出码 2 结束。
     """
     parser = argparse.ArgumentParser(description="Harnessix Code")
     # 用户习惯先试`--version`；此前它报“缺少子命令”（2026-11-10 macOS实测）。
@@ -48,6 +55,17 @@ def _delegate_special_command(args: list[str]) -> bool:
     """按第一个参数把命令行交给对应子命令的入口；交出去了就返回True。
 
     每个子命令的模块在被选中时才导入，所以`--help`和其他子命令不会加载它的依赖。
+
+    Args:
+        args: 不含程序名的参数列表；只看第一个元素，其余原样交给子命令入口。
+
+    Returns:
+        第一个参数是`model-smoke`、`agent`、`agent-server`、`code`、`data`、`skills`、`mcp`、
+        `exec`、`config`或`state`之一、且对应入口正常返回时为True；参数为空或是其他值（包括
+        `license`、`--help`、`--version`）时为False，由顶层解析器处理。
+
+    Raises:
+        SystemExit: 子命令入口以退出码结束时原样传出。
     """
     if not args:
         return False

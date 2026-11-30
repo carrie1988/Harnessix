@@ -66,17 +66,30 @@ _LISTED_COMMAND_PREFIXES = ("exec_command.", "host_command.")
 
 # 进程退出码：Turn完成；Turn以其他状态结束；需要人工输入而无法继续；启动前未就绪
 # （工作区未受信、预检不通过或参数不可用）；与App Server的SDK层错误。
+# 退出码 0：最新Turn以`completed`结束。
 EXIT_COMPLETED = 0
+# 退出码 1：最新Turn以`completed`以外的状态结束（失败、取消、中断），或Thread没有Turn。
 EXIT_TURN_FAILED = 1
+# 退出码 2：非交互运行遇到只能由人回答的审批或提问，活动Turn已被取消，摘要状态为`needs_input`。
 EXIT_NEEDS_INPUT = 2
+# 退出码 3：启动前未就绪（工作区未受信、预检不通过或`--max-cost`无法换算），不写摘要。
 EXIT_NOT_READY = 3
+# 退出码 4：与App Server通信时出现SDK层错误，摘要只含`status`与错误码。
 EXIT_INTERNAL = 4
 
 
 def approval_policy(mode: ApprovalMode) -> ApprovalPolicy:
-    """manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准沙箱内进程调用。"""
+    """manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准沙箱内进程调用。
+
+    Args:
+        mode: 审批模式。
+
+    Returns:
+        审批策略：返回`approved`表示自动批准，返回`None`表示交给人；本策略从不自动拒绝。
+    """
 
     def decide(content: PublicApprovalRequestContent, tool: str | None) -> ApprovalOutcome | None:
+        """按审批模式、审批种类与工具名决定一个请求；`tool`为`None`时不视为沙箱内进程。"""
         if mode == "manual":
             return None
         if content.approval_type in ("patch", "patch_batch"):
@@ -90,23 +103,44 @@ def approval_policy(mode: ApprovalMode) -> ApprovalPolicy:
 
 
 class NeedsHumanInput(Exception):
-    """非交互运行遇到只能由人回答的审批或问题。"""
+    """非交互运行遇到只能由人回答的审批或问题。
+
+    由`HeadlessConsole.prompt`抛出，异常参数是提示文本；`_run_turn`捕获后取消活动Turn，
+    `exec_main`以`EXIT_NEEDS_INPUT`退出。
+    """
 
 
 class HeadlessConsole:
     """过程文本写到stderr（可静默）；非交互时把人工提示转为NeedsHumanInput。"""
 
     def __init__(self, *, quiet: bool, interactive: bool) -> None:
+        """记下输出与交互方式。
+
+        Args:
+            quiet: 为真时`write`不输出（对应`--quiet`）；提示仍会输出。
+            interactive: 标准输入是否是终端；为假时任何提示都转为`NeedsHumanInput`。
+        """
         self._quiet = quiet
         self._interactive = interactive
 
     def write(self, text: str, *, end: str = "\n") -> None:
-        """实现`AgentConsole.write`：写到stderr；`--quiet`时不输出。"""
+        """实现`AgentConsole.write`：写到stderr；`--quiet`时不输出。
+
+        Args:
+            text: 要输出的文本。
+            end: 结尾字符串，默认换行。
+        """
         if not self._quiet:
             print(text, end=end, file=sys.stderr, flush=True)
 
     async def prompt(self, text: str) -> str:
         """实现`AgentConsole.prompt`：交互终端下把提示写到stderr并读取一行。
+
+        Args:
+            text: 提示文本。
+
+        Returns:
+            用户输入的一行。
 
         Raises:
             NeedsHumanInput: 标准输入不是终端，或读到了输入结尾。
@@ -126,6 +160,15 @@ class HeadlessConsole:
 
 
 def _parser() -> argparse.ArgumentParser:
+    """构造`harnessix exec`的参数解析器。
+
+    `--prompt`、`--prompt-file`、`--resume-thread`三选一且必选；预算项（`--max-cost`、
+    `--max-steps`、`--max-tokens`、`--timeout-seconds`、`--max-output-chars`、
+    `--max-tool-calls-per-step`）未给出时取产品默认；`--approval-mode`默认`manual`。
+
+    Returns:
+        新建的解析器；参数无效时`parse_args`以退出码 2 结束（与`EXIT_NEEDS_INPUT`同值）。
+    """
     parser = argparse.ArgumentParser(
         prog="harnessix exec", description="无头运行一个Coding Agent任务并输出JSON摘要"
     )
@@ -169,7 +212,18 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _prompt(arguments: argparse.Namespace) -> str | None:
-    """任务文本，来自`--prompt`或`--prompt-file`；恢复既有Thread时没有任务文本，返回None。"""
+    """任务文本，来自`--prompt`或`--prompt-file`；恢复既有Thread时没有任务文本，返回None。
+
+    Args:
+        arguments: 解析后的命令行参数。
+
+    Returns:
+        任务文本；`--prompt-file`按UTF-8读取文件全文。
+
+    Raises:
+        OSError: `--prompt-file`指定的文件无法读取时抛出。
+        UnicodeDecodeError: 文件不是有效UTF-8时抛出。
+    """
     if arguments.prompt is not None:
         return str(arguments.prompt)
     if arguments.prompt_file is not None:
@@ -178,7 +232,18 @@ def _prompt(arguments: argparse.Namespace) -> str | None:
 
 
 def _changed_paths(workspace: Path, git_executable: str | None) -> list[str] | None:
-    """工作区相对HEAD的变更路径；不是Git仓库时为None。不获取可选锁，不改写index。"""
+    """工作区相对HEAD的变更路径；不是Git仓库时为None。不获取可选锁，不改写index。
+
+    运行`git status --porcelain=v1 -z`（最多等 60 秒），取每条记录第 4 个字符起的路径，
+    包括未跟踪文件。
+
+    Args:
+        workspace: 工作区目录。
+        git_executable: Git可执行文件；为`None`时用`PATH`里的`git`。
+
+    Returns:
+        去重并升序的路径列表；Git无法启动、超时或返回非零退出码（如不是仓库）时为`None`。
+    """
 
     command = [git_executable or "git", "-C", str(workspace), "status", "--porcelain=v1", "-z"]
     environment = {**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
@@ -198,6 +263,13 @@ def _commands(items: Sequence[PublicItem]) -> list[dict[str, Any]]:
     """按调用顺序列出运行过的命令及其结果（沙箱内外都列），供外层编排复用候选自己的检查命令。
 
     沙箱不可用时每条命令都是沙箱外命令；此前只列沙箱内命令，这时`commands`为空。
+
+    Args:
+        items: 本次运行收到的全部Item，按收到顺序。
+
+    Returns:
+        每条命令一个字典：`tool`、`cmd`、`outcome`（还没有结果时为`None`）、`returncode`（结果
+        输出里没有时为`None`）。
     """
 
     results = {
@@ -228,7 +300,17 @@ def _commands(items: Sequence[PublicItem]) -> list[dict[str, Any]]:
 def _cost_summary(
     turn: TurnView | None, pricing: str, list_price: ListPrice | None
 ) -> dict[str, Any]:
-    """本地端点计0元；已核对牌价的模型附带上限估算，其余费用未知，不报零。"""
+    """本地端点计0元；已核对牌价的模型附带上限估算，其余费用未知，不报零。
+
+    Args:
+        turn: 最新Turn；为`None`时不估算上限。
+        pricing: `free`表示活动Profile链全是本地端点，`unknown`表示费用未知。
+        list_price: 已核对的牌价；为`None`时不估算上限。
+
+    Returns:
+        `{"pricing", "amount_cny"}`，`amount_cny`在`free`时为 0、否则为`None`；有牌价且不是
+        `free`时另含`upper_bound`（币种与金额文本）。
+    """
 
     cost: dict[str, Any] = {"pricing": pricing, "amount_cny": 0 if pricing == "free" else None}
     if turn is not None and list_price is not None and pricing != "free":
@@ -256,6 +338,19 @@ def _summary(
 
     内容：Turn的状态、错误、步数与用量，费用，审批记录，最终回答，工作区变更路径，运行过的
     命令，以及验证结果。`needs_input`为True时状态写`needs_input`，不写Turn的原状态。
+
+    Args:
+        cli: 本次运行的薄CLI，提供已收到的Item。
+        thread: 运行结束时的Thread视图。
+        mode: 审批模式。
+        needs_input: 是否因需要人工输入而结束。
+        elapsed: 运行耗时，单位秒，摘要里保留 3 位小数。
+        changed: 工作区变更路径；不是Git仓库时为`None`。
+        pricing: 计价方式，见`_cost_summary`。
+        list_price: 已核对的牌价。
+
+    Returns:
+        可以直接序列化为JSON的摘要字典，字段顺序固定。
     """
     turn = thread.latest_turn
     items = cli.recorded_items()
@@ -283,6 +378,13 @@ def _summarize_turn(turn: TurnView | None, *, needs_input: bool) -> dict[str, An
 
     Thread还没有Turn时五个字段都是None；`needs_input`为True时`status`写`needs_input`，
     不写Turn的原状态。
+
+    Args:
+        turn: 最新Turn；可以为`None`。
+        needs_input: 是否因需要人工输入而结束。
+
+    Returns:
+        五个键的字典。
     """
     if needs_input:
         status: str | None = "needs_input"
@@ -298,7 +400,14 @@ def _summarize_turn(turn: TurnView | None, *, needs_input: bool) -> dict[str, An
 
 
 def _find_final_answer(items: Sequence[PublicItem]) -> str | None:
-    """找出最后一段助手正文作为最终回答；Turn没有助手正文时返回None。"""
+    """找出最后一段助手正文作为最终回答；Turn没有助手正文时返回None。
+
+    Args:
+        items: 本次运行收到的全部Item。
+
+    Returns:
+        最后一个`assistant_message`文本，或`None`。
+    """
     answers = [
         item.content.text
         for item in items
@@ -308,7 +417,14 @@ def _find_final_answer(items: Sequence[PublicItem]) -> str | None:
 
 
 def _list_approvals(items: Sequence[PublicItem]) -> list[dict[str, Any]]:
-    """按出现顺序列出每个审批请求的种类、决定与决定者；尚未决定的请求后两项为None。"""
+    """按出现顺序列出每个审批请求的种类、决定与决定者；尚未决定的请求后两项为None。
+
+    Args:
+        items: 本次运行收到的全部Item。
+
+    Returns:
+        每个审批请求一个字典：`type`、`outcome`、`actor`。
+    """
     return [
         {
             "type": item.content.approval_type,
@@ -352,6 +468,17 @@ class _Launch:
 
 
 def _positive_decimal(value: str) -> Decimal:
+    """`--max-cost`的参数类型：把文本解析为有限的正十进制数。
+
+    Args:
+        value: 命令行给出的文本。
+
+    Returns:
+        解析出的金额。
+
+    Raises:
+        argparse.ArgumentTypeError: 不是数字、不是有限值或不大于 0 时抛出，argparse据此报错退出。
+    """
     try:
         amount = Decimal(value)
     except InvalidOperation:
@@ -362,11 +489,33 @@ def _positive_decimal(value: str) -> Decimal:
 
 
 def _or[T](value: T | None, default: T) -> T:
+    """返回`value`；它为`None`时返回`default`（0 与空值不会被替换）。
+
+    Args:
+        value: 命令行给出的值，可能为`None`。
+        default: 缺省值。
+
+    Returns:
+        `value`或`default`。
+    """
     return default if value is None else value
 
 
 def _prepare(arguments: argparse.Namespace) -> _Launch | None:
-    """同步完成启动预检与参数解析；未就绪时打印预检报告并返回None。"""
+    """同步完成启动预检与参数解析；未就绪时打印预检报告并返回None。
+
+    流程：
+    1. 运行启动预检；不通过时把失败说明写到stderr并返回`None`；
+    2. 解析工作区与状态目录（缺省按工作区推出），构造无人值守的App Server命令行；
+    3. 按活动Profile链确定计价方式、默认预算与牌价，组成本Turn预算；`--max-cost`无法换算时
+       返回`None`。
+
+    Args:
+        arguments: 解析后的命令行参数（`git_executable`已按探测结果改写）。
+
+    Returns:
+        启动参数；未就绪时为`None`，调用方以`EXIT_NOT_READY`退出。
+    """
 
     preflight = run_product_preflight(
         _preflight_request(arguments, mode="startup", require_tui=False)
@@ -419,6 +568,14 @@ def _build_budget(
     命令行没有给出的项取`defaults`。给出`--max-cost`时，把金额按牌价换算成Token上限，与
     `--max-tokens`同时给出时取两者中较小的一个。模型没有已核对的牌价时，`--max-cost`无法
     换算：在stderr提示改用`--max-tokens`并返回None，调用方按未就绪退出。
+
+    Args:
+        arguments: 解析后的命令行参数。
+        defaults: 按计价方式给出的默认预算。
+        list_price: 已核对的牌价；为`None`时`--max-cost`不可用。
+
+    Returns:
+        本Turn的预算；`--max-cost`无法换算时为`None`。
     """
     max_tokens = arguments.max_tokens
     if arguments.max_cost is not None:
@@ -439,13 +596,31 @@ def _build_budget(
 
 
 async def _run_turn(launch: _Launch) -> tuple[ThinAgentCLI, ThreadView, bool]:
-    """运行单个Turn；非交互遇到人工输入时取消活动Turn并标记needs_input。"""
+    """运行单个Turn；非交互遇到人工输入时取消活动Turn并标记needs_input。
+
+    流程：
+    1. 创建Console与SDK客户端；给了`--events-file`时打开它，每个持久事件写一行JSON；
+    2. 初始化连接，选定Thread（恢复指定的，或新建一个）；
+    3. 有任务文本时开始新Turn并跟随到终态，否则跟随已有Turn到终态；
+    4. 跟随中抛出`NeedsHumanInput`时取消活动Turn；
+    5. 无论成败都关闭连接与事件文件。
+
+    Args:
+        launch: 启动参数。
+
+    Returns:
+        三元组（薄CLI，结束时的Thread视图，是否因需要人工输入而结束）。
+
+    Raises:
+        AgentSDKError: 初始化、建Thread或跟随时的SDK错误原样抛出。
+    """
 
     console = HeadlessConsole(quiet=launch.quiet, interactive=sys.stdin.isatty())
     client = AgentClient(SubprocessAgentTransport(launch.command), client_name="harnessix-exec")
     events = None if launch.events is None else launch.events.open("w", encoding="utf-8")
 
     def emit(event: PublicEvent) -> None:
+        """把一个持久事件按协议别名序列化为一行JSON写入事件文件，并立即刷新。"""
         assert events is not None
         events.write(event.model_dump_json(by_alias=True) + "\n")
         events.flush()
@@ -479,7 +654,18 @@ async def _run_turn(launch: _Launch) -> tuple[ThinAgentCLI, ThreadView, bool]:
 
 
 async def _select_thread(client: AgentClient, launch: _Launch) -> UUID:
-    """返回本次运行使用的Thread：恢复运行时是指定的Thread，否则在工作区新建一个。"""
+    """返回本次运行使用的Thread：恢复运行时是指定的Thread，否则在工作区新建一个。
+
+    Args:
+        client: 已初始化的SDK客户端。
+        launch: 启动参数。
+
+    Returns:
+        Thread标识。
+
+    Raises:
+        AgentSDKError: 新建Thread失败时抛出。
+    """
     if launch.resume_thread is not None:
         return launch.resume_thread
     created = await client.create_thread(str(launch.workspace), request_id=f"exec-{uuid4()}")
@@ -490,6 +676,16 @@ async def _cancel_active_turn(client: AgentClient, thread_id: UUID) -> ThreadVie
     """无头运行遇到需要人工输入时，取消仍在活动的Turn，返回取消后的Thread视图。
 
     Thread已经没有活动Turn时不取消，直接返回当前视图。
+
+    Args:
+        client: 已初始化的SDK客户端。
+        thread_id: 本次运行的Thread。
+
+    Returns:
+        取消请求之后的Thread视图。
+
+    Raises:
+        AgentSDKError: 查询或取消失败时抛出。
     """
     thread = await client.get_thread(thread_id)
     if thread.active_turn_id is not None:
@@ -499,7 +695,15 @@ async def _cancel_active_turn(client: AgentClient, thread_id: UUID) -> ThreadVie
 
 
 def _exit_code(thread: ThreadView, *, needs_input: bool) -> int:
-    """按运行结果选择退出码：需要人工输入、Turn正常完成、Turn没有正常完成三种情况。"""
+    """按运行结果选择退出码：需要人工输入、Turn正常完成、Turn没有正常完成三种情况。
+
+    Args:
+        thread: 结束时的Thread视图。
+        needs_input: 是否因需要人工输入而结束。
+
+    Returns:
+        `EXIT_NEEDS_INPUT`、`EXIT_COMPLETED`或`EXIT_TURN_FAILED`。
+    """
     if needs_input:
         return EXIT_NEEDS_INPUT
     completed = thread.latest_turn is not None and thread.latest_turn.status == "completed"
@@ -512,6 +716,9 @@ def exec_main(argv: Sequence[str] | None = None) -> None:
     流程：确认工作区受信 → 探测Git → 启动预检 → 启动App Server子进程，运行或恢复一个
     Turn并按审批模式回应审批 → 写摘要。摘要写到`--summary-file`或stdout；过程文本与提示
     写到stderr。启动前未就绪时不写摘要。
+
+    Args:
+        argv: 不含程序名的参数列表；缺省取`sys.argv[1:]`。
 
     Raises:
         SystemExit: 总是抛出，退出码见`EXIT_*`常量。
@@ -550,7 +757,15 @@ def exec_main(argv: Sequence[str] | None = None) -> None:
 
 
 def _write_summary(summary: dict[str, Any], summary_file: str | None) -> None:
-    """摘要文件按UTF-8写原文；标准输出不是终端时只写ASCII（Issue #26的Windows复测发现）。"""
+    """摘要文件按UTF-8写原文；标准输出不是终端时只写ASCII（Issue #26的Windows复测发现）。
+
+    Args:
+        summary: 摘要字典。
+        summary_file: `--summary-file`给出的路径；为`None`或空串时写到stdout（缩进 2 格）。
+
+    Raises:
+        OSError: 摘要文件无法写入时抛出。
+    """
     if summary_file:
         text = json.dumps(summary, ensure_ascii=False, indent=2)
         Path(summary_file).write_text(text + "\n", encoding="utf-8")
