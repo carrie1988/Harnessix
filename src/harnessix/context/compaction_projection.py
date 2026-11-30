@@ -1,8 +1,8 @@
 """模型Context规划：把Compaction摘要投影为模型历史里一条低信任的助手消息Item。
 
-宿主自2026-11-10起在摘要正文开头写入英文说明头（SUMMARY_PROJECTION_HEADER），这类摘要以助手消息
-纯文本投影。此前的摘要正文没有说明头，仍按v1包成JSON对象：投影只由持久的正文决定，已记录的
-候选与窗口Hash重放不变。v1的JSON形状曾让模型把自己“上一条回复”照抄成JSON答复。
+当前宿主在摘要正文开头写入英文说明头（SUMMARY_PROJECTION_HEADER），这类摘要以助手消息纯文本
+投影。较早记录的摘要正文没有说明头，仍按v1包成JSON对象：投影只由持久的正文决定，已记录的候选与
+窗口Hash重放不变。改用说明头的原因：v1的JSON形状曾让模型把自己“上一条回复”照抄成JSON答复。
 """
 
 from __future__ import annotations

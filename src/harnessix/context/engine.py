@@ -114,10 +114,10 @@ def _render(fragments: Sequence[ContextFragment]) -> str | None:
 
 
 def _overflow(history: int, tools: int, instructions: int | None, available: int) -> str:
-    """超出输入预算时如实给出各部分的估算量（Beta Issue #33）。
+    """超出输入预算时如实给出各部分的估算量。
 
-    此前第二种情况一律写“Runtime或用户必选指令超过……”：0.10.0b42实测中指令约1万、工具定义约1.6万，
-    超出的其实是历史（约7.6万），说明把人引向错误的方向。
+    说明里同时列出历史、工具定义与（已放入时的）必选指令的估算量，读者据此判断超出的是哪一部分；
+    不能笼统写成“必选指令超过上限”，因为超出的部分常常是历史。
 
     Args:
         history: 历史文档的估算量。
