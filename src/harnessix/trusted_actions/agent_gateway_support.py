@@ -58,7 +58,6 @@ from harnessix.trusted_actions.contracts import (
     CodingActionInvocation,
     TrustedToolBinding,
 )
-from harnessix.trusted_actions.legacy_projection import project_legacy_terminal
 from harnessix.trusted_actions.preparation_rejection import (
     close_unstarted_route,
     preparation_rejection_result,
@@ -592,8 +591,7 @@ async def recover_action(
     """观察或核对旧计划；pending/ready不在终结路径中启动副作用。
 
     本轮收尾或Thread重开时，为一次尚无结果的调用给出定论。流程：
-    1. 核对调用符合当前目录；合同已变化（`trusted_tool_contract_changed`）时尝试旧custom终态的
-       兼容投影，投影不出则原样抛出；
+    1. 核对调用符合当前目录；合同已变化时以`trusted_tool_contract_changed`拒绝，不读取Route；
     2. 读取Route；没有Route时写调用记为未执行（`cancelled`/`action_not_started`），只读调用返回
        None；
     3. 核对Route；Session已有决定而Route仍待审批时把决定补交给Router；
@@ -615,22 +613,13 @@ async def recover_action(
         调用的定论Tool Result；只读调用从未规划时为None，由调用方按本轮错误收尾。
 
     Raises:
-        KernelError: 合同变化且无法兼容投影时为`trusted_tool_contract_changed`；审批或计划核对
-            失败（`approval_mismatch`、`trusted_action_plan_mismatch`）；对账或投影阶段的错误。
+        KernelError: 调用的Tool合同已与当前目录不同时为`trusted_tool_contract_changed`；审批或
+            计划核对失败（`approval_mismatch`、`trusted_action_plan_mismatch`）；对账或投影阶段的错误。
         TurnCancelled: 本轮被取消。
     """
 
-    # 1. 核对调用；合同已变时只允许旧custom终态的无正文投影。
-    try:
-        binding = _validate_call(state, call)
-    except KernelError as error:
-        if error.code != "trusted_tool_contract_changed":
-            raise
-        # 新描述不能重用旧批准；已确认效果只补无正文元数据。
-        legacy = project_legacy_terminal(state, thread, turn, call, approval, cancel)
-        if legacy is not None:
-            return legacy
-        raise
+    # 1. 核对调用；合同已变时新描述不能重用旧计划与旧批准，原样拒绝。
+    binding = _validate_call(state, call)
     # 2. 没有Route即从未规划。
     plan_id = trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
     try:

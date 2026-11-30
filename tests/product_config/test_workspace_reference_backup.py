@@ -409,9 +409,9 @@ async def test_schema_one_inline_bytes_backup_is_refused_as_old_data(reference_s
     assert (root / WORKSPACE_DATABASE).read_bytes() == original_bytes
 
 
-async def test_mixed_inline_and_reference_history_preserves_original_bytes(
-    reference_state, tmp_path
-):
+async def test_inline_history_record_is_refused_without_publishing(reference_state, tmp_path):
+    # 0.10.0b1之前整条内联的记录不再读取（ADR 0200）：历史里有这样一行时备份按账本损坏拒绝，
+    # 原字节不变。备份暂不按记录形状识别旧数据，见`find_old_state_format`的`transaction_records`。
     root, records = reference_state
     payload = "\n" + json.dumps(json.loads(records[0].model_dump_json()), indent=2) + "\n"
     with sqlite3.connect(root / WORKSPACE_DATABASE) as database:
@@ -422,13 +422,16 @@ async def test_mixed_inline_and_reference_history_preserves_original_bytes(
         )
     history = _events(root, records[0].transaction_id)
     with SQLiteWorkspaceTransactionStore(root / "workspace-transactions", read_only=True) as store:
-        assert store.decode_payload(payload).references == ()
+        with pytest.raises(KernelError) as corrupt:
+            store.decode_payload(payload)
+        assert corrupt.value.code == "delivery_store_corrupt"
         assert store.load(records[-1].transaction_id) == records[-1]
     destination = tmp_path / "backup"
-    manifest = await backup_product_state(root, destination)
-    assert await verify_product_backup(root, destination) == manifest
+    with pytest.raises(KernelError) as error:
+        await backup_product_state(root, destination)
+    assert error.value.code == "delivery_store_corrupt"
+    _assert_unpublished(root, destination)
     assert _events(root, records[0].transaction_id) == history
-    assert _events(destination / "state", records[0].transaction_id) == history
 
 
 @pytest.mark.skipif(os.name != "posix", reason="长路径夹具使用POSIX相对句柄")

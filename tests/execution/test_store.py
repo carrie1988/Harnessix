@@ -8,17 +8,17 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, ApprovalRecord
-from harnessix.execution.contracts import ExecutionApprovalCheckpoint, ExecutionPlan
-from harnessix.execution.planner import build_execution_plan
-from harnessix.execution.store import SQLiteExecutionPlanStore
+from harnessix.execution.contracts import ExecutionApprovalCheckpoint, ExecutionPlanV2
+from harnessix.execution.planner import build_execution_plan_v2
+from harnessix.execution.store import ExecutionPlanAny, SQLiteExecutionPlanStore
 from tests.execution.test_plans import fixtures
 
 
 def _plan(
     root: Path, *, path_value: str = "/usr/bin", plan_id: UUID | None = None
-) -> ExecutionPlan:
+) -> ExecutionPlanV2:
     snapshot, capabilities, sandbox, intent, policy, secrets = fixtures(root)
-    return build_execution_plan(
+    return build_execution_plan_v2(
         intent,
         snapshot,
         environment={"PATH": path_value},
@@ -30,7 +30,7 @@ def _plan(
     )
 
 
-def _approval(plan: ExecutionPlan) -> ExecutionApprovalCheckpoint:
+def _approval(plan: ExecutionPlanAny) -> ExecutionApprovalCheckpoint:
     return ExecutionApprovalCheckpoint(
         plan_id=plan.plan_id,
         plan_fingerprint=plan.fingerprint,

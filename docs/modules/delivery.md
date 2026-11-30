@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 68
+version: 70
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -44,6 +44,18 @@ supersedes: []
 
 # Delivery模块设计
 
+## 当前增量：事务库只读取当前格式（ADR 0200）
+
+- [`workspace_store_schema`](../../src/harnessix/delivery/workspace_store_schema.py)只接受存储版本"2"～"4"：
+  0.10.0b1之前的"1"不再在可写打开时升级为"2"，读写与只读打开都以`delivery_store_version`拒绝，库保持原样；
+  `admit_*`的版本前移条件同步去掉"1"。
+- [`workspace_record_codec._parse_stored_payload`](../../src/harnessix/delivery/workspace_record_codec.py)只按
+  `spec_version`解析物理壳：0.10.0b1之前整条内联在行里、没有壳的第1版记录（无`spec_version`或为
+  `harnessix.workspace-transaction-record/v1`）按`delivery_store_corrupt`报告，`DecodedWorkspaceRecord.references`
+  至少含计划引用。产品启动前的旧数据预检已把这两种情形报告为`product_state_version_unsupported`；停机备份暂不按
+  记录形状识别，遇到内联记录时按账本损坏拒绝。
+- 删除不再生成的历史Schema `spec/workspace-patch-input-v1.schema.json`：代码里没有它的读取方。
+
 ## 当前增量：删除不被产品调用的宿主回滚API`build_rollback`
 
 - `WorkspaceTransactionRuntime.build_rollback`及其`_build_rollback`、`_rollback_targets`、`_plan_rollback`只有测试调用；
@@ -56,7 +68,7 @@ supersedes: []
 
 - [`trusted_action._validate_transaction`](../../src/harnessix/delivery/trusted_action.py)按事务计划的`created_at`判断它是否由0.10.0b40或更早的版本记录：早于`EDIT_NEWLINE_SEMANTICS_RELEASED_AT`（0.10.0b41的标签时间，2026-11-14T15:58:11Z）。这类事务里的edit成员重新应用编辑失败、或后像与记录不等时，`_is_reapplied_edit`报`workspace_patch_recorded_by_old_version`（[`workspace_patch_errors.edit_recorded_by_old_version_error`](../../src/harnessix/delivery/workspace_patch_errors.py)），不再报`workspace_patch_precondition_failed`或编辑错误。缺少前像读取端口仍原样报`delivery_action_mismatch`；发布时间之后创建的事务不受影响。
 - [`transaction_action_executor`](../../src/harnessix/delivery/transaction_action_executor.py)：`execute`加载到这类事务时返回`failed`（此时没有取得租约，也没有写入文件）；`reconcile`返回`manual_intervention`，启动恢复因此能结算这条Route，不会以`product_action_recovery_incomplete`阻止启动。
-- ADR 0141之前语义的复核（`recorded_sha256`）仍然保留，所以这类事务现在照常复核通过；删除它的批次之后，0.10.0b1–b40里CRLF文件上的单行锚点edit会得到上面的结论。
+- ADR 0141之前语义的复核已删除（见本文“CRLF与混合换行文件上的edit”一节）：复核只按当前语义重新应用编辑，0.10.0b1–b40里CRLF文件上的单行锚点edit现在得到上面的结论，不能再回滚；工作区文件不受影响。
 
 ## 当前增量：补丁可以写密钥与证书文件，其内容从不显示（ADR 0172）
 
@@ -83,9 +95,9 @@ supersedes: []
 - `apply_patch_batch`的edit此前只做逐字节匹配：模型从`read_file`读到带`\r\n`的正文，发回的多行`old_text`却是`\n`，在CRLF区永远匹配不上；单行锚点命中后又把`\n`写进CRLF区（Beta测试`state-ocr`事件594–726）。
 - 现在锚点先逐字节匹配，一处也没有时忽略CRLF/LF差异再匹配并映射回原始字节区间；`new_text`里的换行按被替换处的风格写入，CRLF处保持CRLF，LF处保持LF。规则在[`patches/planner.py`](../../src/harnessix/patches/planner.py)，见[Patch模块设计](patches.md)的当前增量与[ADR 0141](../adr/0141-newline-aware-exact-edits.md)。
 - `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。批次原子性、审批绑定、回滚与各项上限不变；拒绝说明的语言与结构不变。
-- [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时把记录的后像摘要交给`apply_exact_edits(recorded_sha256=...)`：按此前语义（只逐字节匹配、`new_text`原样写入）算出该摘要的事务照旧通过，升级前保存或发布的修改仍可执行、对账与回滚；两种语义都算不出的后像仍被拒绝。
+- [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时只按当前语义重新应用编辑（ADR 0200删除了按记录的后像摘要改用此前语义的`recorded_sha256`复核）：0.10.0b40及更早按此前语义（只逐字节匹配、`new_text`原样写入）记录、当前语义复核不通过的事务报`workspace_patch_recorded_by_old_version`，见本文开头的增量；之后创建的事务复核不通过仍按原错误拒绝。
 - 提案阶段补SHA的唯一性判定（`agent/call_repair.py`）与规划器同一顺序：先逐字计数，一处也没有时忽略CRLF/LF差异再计数，都要求恰好一处；见[Agent模块设计](agent.md)。
-- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[升级前发布的修改仍可回滚](../../tests/product_config/test_product_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
+- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[旧版本记录的修改不能回滚](../../tests/product_config/test_old_version_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
 
 ## 当前增量：目标是目录也是可修正的拒绝（0.10.0b16）
 
@@ -546,7 +558,8 @@ erDiagram
     WORKSPACE_TRANSACTIONS ||--o{ WORKSPACE_TRANSACTION_EVENTS : appends
 ```
 
-Schema版本固定为`1`；数据库启用Foreign Key、WAL、`synchronous=FULL`和5秒busy timeout。POSIX私有目录、
+存储版本：新库为"2"，保存第一条带父目录历史的记录后为"3"，保存第一条保留权限代际的记录后为"4"；0.10.0b1之前的
+"1"打开时以`delivery_store_version`拒绝（ADR 0200）。数据库启用Foreign Key、WAL、`synchronous=FULL`和5秒busy timeout。POSIX私有目录、
 Blob目录和数据库分别校验0700/0700/0600。Windows没有模块内DACL配置。
 
 ### 12.3 Save与CAS Transition
@@ -1263,9 +1276,8 @@ replace与delete缺`expected_sha256`时，宿主补上本线程历史中模型�
 **2026-11-12修订（[ADR 0141](../adr/0141-newline-aware-exact-edits.md)；第二轮分支上记为ADR 0129第2版，整批未应用的说明仍见ADR 0129）。** edit的锚点先逐字节匹配，一处也没有时忽略CRLF/LF差异再匹配并映射回原始字节区间；
 `new_text`里的换行按被替换处的风格写入，CRLF处保持CRLF，LF处保持LF（规则见[Patch模块设计](patches.md)的当前增量）。
 `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变
-（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。`_validate_mutation`复核已保存的事务时把记录的后像摘要交给
-`apply_exact_edits(recorded_sha256=...)`：按此前语义（只逐字节匹配、`new_text`原样写入）算出该摘要的事务照旧通过，
-升级前保存或发布的修改仍可执行、对账与回滚；两种语义都算不出的后像仍被拒绝。
+（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。`_validate_mutation`复核已保存的事务时只按当前语义重新
+应用编辑；按此前语义记录的旧事务的处理见本文开头的ADR 0200增量。
 已定位的拒绝由`located_patch_message`在正文后追加`unapplied_batch_notice`：批次是原子的，没有任何文件写入，
 同批的其余文件项也没有；未定位的拒绝（准备超时、权限位无法保留、路径只差大小写）正文已写明未执行，不变。
 回归见[Delivery路径测试](../../tests/delivery/test_trusted_action_patch.py)、
@@ -1309,9 +1321,10 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 | `diff_preview.text` | `diff_sha256`所指完整Diff的前缀，含截断标记最多4096 UTF-8字节（`MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES`），优先在行尾截断，无换行时只在完整字符处截断；截断时以固定标记`…[Diff预览已截断]`结尾 |
 | `diff_preview.total_bytes`、`truncated` | 完整Diff字节数；未截断时DTO要求正文字节数等于`total_bytes`且SHA-256等于`diff_sha256` |
 
-公开校验（[`builtin_success.py`](../../src/harnessix/trusted_actions/builtin_success.py)）按`spec_version`选择闭合v1或v2 DTO；
-v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
-文件数和事务ID检查不变；历史v1结果仍按原五字段合同验证，v1 Schema不变。预览是审批前已经过`protect_review_jsonl`
+公开校验（[`builtin_success.py`](../../src/harnessix/trusted_actions/builtin_success.py)）按`spec_version`选择闭合v2或v3 DTO，
+没有`spec_version`的五字段v1输出不再接受（ADR 0200，v1自2026-11-08停写，v1 Schema已删除）；
+另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
+文件数和事务ID检查不变。预览是审批前已经过`protect_review_jsonl`
 扫描的同一Review正文的前缀，提交Tool Result时又经Session公开输出保护扫描；Diff本身仍可经`diff_artifact`完整读取。
 回归见[执行器结果](../../tests/delivery/test_patch_result_output.py)、[产品链](../../tests/product_config/test_patch_result_feedback.py)
 与[公开合同](../../tests/execution/test_public_tool_contracts.py)。
@@ -1337,6 +1350,8 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 70 | ADR 0200增量 | 2026-11-30 | 删除ADR 0141之前编辑语义的复核：`_apply_workspace_exact_edits`与`_reapply_edits`不再传记录的后像摘要，0.10.0b40及更早按旧语义记录的edit事务得到`workspace_patch_recorded_by_old_version` |
+| 69 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：事务库不再接受与升级存储版本"1"，不再读取整条内联、没有壳的第1版记录；删除不再生成的`workspace-patch-input-v1` Schema |
 | 68 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除只有测试调用的宿主回滚API`WorkspaceTransactionRuntime.build_rollback`及其辅助函数与`test_rollback_binding.py`；借它构造逆向事务的发布测试改为直接按原前像规划，产品回滚仍经`rollback_workspace_patch` |
 | 67 | ADR 0200增量 | 2026-11-30 | 0.10.0b40及更早记录、当前语义复核不通过的edit事务报`workspace_patch_recorded_by_old_version`；执行为`failed`、对账为`manual_intervention`，不阻塞启动 |
 | 66 | ADR 0179增量 | 2026-11-28 | 补丁规划的路径类拒绝按模型所发参数定位到`files[i]`（[`patch_path_denial.py`](../../src/harnessix/delivery/patch_path_denial.py)，规则与`trusted_action._normalized_files`、`planner._protected`一致，只引用下标与固定保护名称）；成功结果在有说明时为`harnessix.workspace-patch-output/v3`（`transaction_action_executor._published_output`，说明来自`workspace_patch_notes`），没有说明时仍是v2、字节不变；事务、租约、游标与恢复不变 |
@@ -1364,8 +1379,8 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process/Eval语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)为内联正文补齐预算、当前Audit Hash、正式摘要、
@@ -1460,8 +1475,9 @@ Owner Receipt和私有备份目录发布共享同一个类；原事务效果状�
 [`Store.decode_payload`](../../src/harnessix/delivery/store.py)供当前行与备份历史共同使用。
 缺Blob、篡改、跨事务Plan替换和未知版本固定拒绝；引用验证不等于MAC来源认证或执行授权。
 
-Workspace数据库Schema2可读取原合法内嵌v1；只读打开1／2不迁移，可写打开1只升级元数据，
-原JSON和全部历史事件不重写。推进使用原实际SQL字符串进行CAS，不用v2重编码覆盖旧字符串比较。
+0.10.0b1之前整条内嵌的v1记录与存储版本"1"不再读取（ADR 0200）：内嵌记录按`delivery_store_corrupt`报告，
+"1"库以`delivery_store_version`拒绝打开，读取不重写任何行。推进使用原实际SQL字符串进行CAS，不用重编码的结果
+覆盖原字符串比较。
 同一不可变Plan只存一次，状态事件使用同一引用；旧非法超限行不会被自动修复。
 总体架构、字段、伪代码、数据流、失败及兼容设计见
 [完整闭包与引用记录详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)。

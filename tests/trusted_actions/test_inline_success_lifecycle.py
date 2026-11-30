@@ -20,8 +20,8 @@ async def test_inline_projection_stops_after_validation_without_reexecution(
     tmp_path, monkeypatch, mode
 ):
     root = tmp_path / "workspace"
-    executor = ReturningBuiltin("patch", "valid")
-    actions, plans, audit, initial = builtin_route(root, "patch", executor)
+    executor = ReturningBuiltin("patch_v2", "valid")
+    actions, plans, audit, initial = builtin_route(root, "patch_v2", executor)
     try:
         outcome = await actions.execute(initial.plan.execution.plan_id)
         route = actions.status(initial.plan.execution.plan_id)
@@ -77,8 +77,8 @@ async def test_inline_projection_stops_after_validation_without_reexecution(
 @pytest.mark.parametrize("case", ["digest", "state", "missing_digest"])
 async def test_inline_success_requires_current_audit_event(tmp_path, monkeypatch, case):
     root = tmp_path / "workspace"
-    executor = ReturningBuiltin("patch", "valid")
-    actions, plans, audit, initial = builtin_route(root, "patch", executor)
+    executor = ReturningBuiltin("patch_v2", "valid")
+    actions, plans, audit, initial = builtin_route(root, "patch_v2", executor)
     try:
         outcome = await actions.execute(initial.plan.execution.plan_id)
         route = actions.status(initial.plan.execution.plan_id)
@@ -114,8 +114,8 @@ async def test_inline_success_requires_current_audit_event(tmp_path, monkeypatch
 
 async def test_inline_success_returns_independent_native_json(tmp_path):
     root = tmp_path / "workspace"
-    executor = ReturningBuiltin("patch", "valid")
-    actions, plans, audit, initial = builtin_route(root, "patch", executor)
+    executor = ReturningBuiltin("patch_v2", "valid")
+    actions, plans, audit, initial = builtin_route(root, "patch_v2", executor)
     try:
         outcome = await actions.execute(initial.plan.execution.plan_id)
         route = actions.status(initial.plan.execution.plan_id)

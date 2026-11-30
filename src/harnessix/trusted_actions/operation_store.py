@@ -35,7 +35,7 @@ from harnessix.trusted_actions.recovery_contracts import (
 
 
 def initialize_action_operation_schema(database: sqlite3.Connection) -> None:
-    """建立Operation表与其索引；表已存在时不做任何事，因此打开旧库（存储版本"1"）时也可调用。
+    """建立Operation表与其索引；表已存在时不做任何事，因此每次读写打开都可重复调用。
 
     表约束与`ActionRouteOperation`一致：阶段只有`execute`、`reconcile`，尝试序号1～128，
     状态只有`active`、`completed`、`interrupted`；`(plan_id, phase, attempt)`唯一，

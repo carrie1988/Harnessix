@@ -17,17 +17,16 @@ from harnessix.domain.models import (
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
     ExecutionIntent,
-    ExecutionPlan,
+    ExecutionPlanV2,
     ExecutionPolicyBinding,
-    SandboxBinding,
+    SandboxBindingV2,
     SecretVersionBinding,
     execution_is_approved,
 )
 from harnessix.execution.planner import (
     bind_environment,
-    build_capability_evidence,
-    build_execution_plan,
-    verify_execution_plan,
+    build_capability_evidence_v2,
+    build_execution_plan_v2,
 )
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot import capture_workspace_snapshot
@@ -38,7 +37,7 @@ def fixtures(root: Path):
         root,
         resources=(WorkspaceResourceRequest(path="main.py", access="write"),),
     )
-    capabilities = build_capability_evidence(
+    capabilities = build_capability_evidence_v2(
         platform=snapshot.platform,
         provider="native",
         provider_version="1",
@@ -47,14 +46,16 @@ def fixtures(root: Path):
         supports_pty=False,
         supports_background=False,
         supports_process_tree=True,
+        provider_evidence_digest="1" * 64,
     )
     evidence = capabilities.evidence_digest
-    sandbox = SandboxBinding(
+    sandbox = SandboxBindingV2(
         level="host_guarded",
         backend="host",
         backend_version="1",
         network="full",
         capability_digest=evidence,
+        profile_digest="2" * 64,
     )
     intent = ExecutionIntent(
         source="builtin",
@@ -80,7 +81,7 @@ def fixtures(root: Path):
 def test_plan_binds_every_execution_fact_without_secret_plaintext(tmp_path: Path) -> None:
     (tmp_path / "main.py").write_text("before", encoding="utf-8")
     snapshot, capabilities, sandbox, intent, policy, secrets = fixtures(tmp_path)
-    plan = build_execution_plan(
+    plan = build_execution_plan_v2(
         intent,
         snapshot,
         environment={"PATH": "/usr/bin"},
@@ -90,20 +91,10 @@ def test_plan_binds_every_execution_fact_without_secret_plaintext(tmp_path: Path
         capabilities=capabilities,
         plan_id=UUID("00000000-0000-4000-8000-000000000001"),
     )
-    verify_execution_plan(
-        plan,
-        intent=intent,
-        workspace=snapshot,
-        environment={"PATH": "/usr/bin"},
-        secrets=secrets,
-        sandbox=sandbox,
-        policy=policy,
-        capabilities=capabilities,
-    )
     wire = plan.model_dump_json()
     assert "/usr/bin" not in wire
     assert "secret-value" not in wire
-    assert ExecutionPlan.model_validate_json(wire) == plan
+    assert ExecutionPlanV2.model_validate_json(wire) == plan
     approval = ExecutionApprovalCheckpoint(
         plan_id=plan.plan_id,
         plan_fingerprint=plan.fingerprint,
@@ -120,19 +111,31 @@ def test_plan_binds_every_execution_fact_without_secret_plaintext(tmp_path: Path
 def test_plan_rejects_argument_environment_workspace_policy_and_capability_drift(
     tmp_path: Path,
 ) -> None:
+    """任一执行事实变化都得到另一个指纹，原计划的批准不能用于按新事实构建的计划。"""
     target = tmp_path / "main.py"
     target.write_text("before", encoding="utf-8")
     snapshot, capabilities, sandbox, intent, policy, secrets = fixtures(tmp_path)
-    plan = build_execution_plan(
-        intent,
-        snapshot,
-        environment={"PATH": "/usr/bin"},
-        secrets=secrets,
-        sandbox=sandbox,
-        policy=policy,
-        capabilities=capabilities,
+    facts = {
+        "intent": intent,
+        "workspace": snapshot,
+        "environment": {"PATH": "/usr/bin"},
+        "secrets": secrets,
+        "sandbox": sandbox,
+        "policy": policy,
+        "capabilities": capabilities,
+    }
+    plan = build_execution_plan_v2(**facts)
+    approval = ExecutionApprovalCheckpoint(
+        plan_id=plan.plan_id,
+        plan_fingerprint=plan.fingerprint,
+        decision=ApprovalRecord(
+            outcome=ApprovalOutcome.APPROVED,
+            actor="reviewer",
+            request_fingerprint=plan.fingerprint,
+        ),
     )
-    changed_capabilities = build_capability_evidence(
+    assert build_execution_plan_v2(**facts, plan_id=plan.plan_id) == plan
+    changed_capabilities = build_capability_evidence_v2(
         platform=snapshot.platform,
         provider="native",
         provider_version="2",
@@ -141,6 +144,12 @@ def test_plan_rejects_argument_environment_workspace_policy_and_capability_drift
         supports_pty=True,
         supports_background=False,
         supports_process_tree=True,
+        provider_evidence_digest="1" * 64,
+    )
+    target.write_text("after", encoding="utf-8")
+    changed_workspace = capture_workspace_snapshot(
+        tmp_path,
+        resources=(WorkspaceResourceRequest(path="main.py", access="write"),),
     )
     mutations = [
         {"intent": intent.model_copy(update={"arguments": {"argv": ["python", "-VV"]}})},
@@ -153,45 +162,18 @@ def test_plan_rejects_argument_environment_workspace_policy_and_capability_drift
                 update={"capability_digest": changed_capabilities.evidence_digest}
             ),
         },
+        {"workspace": changed_workspace},
     ]
     for mutation in mutations:
-        values = {
-            "intent": intent,
-            "workspace": snapshot,
-            "environment": {"PATH": "/usr/bin"},
-            "secrets": secrets,
-            "sandbox": sandbox,
-            "policy": policy,
-            "capabilities": capabilities,
-            **mutation,
-        }
-        with pytest.raises(KernelError) as error:
-            verify_execution_plan(plan, **values)
-        assert error.value.code == "execution_plan_stale"
-
-    target.write_text("after", encoding="utf-8")
-    changed = capture_workspace_snapshot(
-        tmp_path,
-        resources=(WorkspaceResourceRequest(path="main.py", access="write"),),
-    )
-    with pytest.raises(KernelError) as error:
-        verify_execution_plan(
-            plan,
-            intent=intent,
-            workspace=changed,
-            environment={"PATH": "/usr/bin"},
-            secrets=secrets,
-            sandbox=sandbox,
-            policy=policy,
-            capabilities=capabilities,
-        )
-    assert error.value.code == "execution_plan_stale"
+        drifted = build_execution_plan_v2(**{**facts, **mutation}, plan_id=plan.plan_id)
+        assert drifted.fingerprint != plan.fingerprint
+        assert not execution_is_approved(drifted, approval)
 
 
 def test_plan_rejects_tampered_fingerprint(tmp_path: Path) -> None:
     (tmp_path / "main.py").write_text("before", encoding="utf-8")
     snapshot, capabilities, sandbox, intent, policy, secrets = fixtures(tmp_path)
-    plan = build_execution_plan(
+    plan = build_execution_plan_v2(
         intent,
         snapshot,
         environment={},
@@ -203,7 +185,7 @@ def test_plan_rejects_tampered_fingerprint(tmp_path: Path) -> None:
     data = json.loads(plan.model_dump_json())
     data["fingerprint"] = "0" * 64
     with pytest.raises(ValueError):
-        ExecutionPlan.model_validate(data)
+        ExecutionPlanV2.model_validate(data)
 
 
 def test_windows_environment_names_are_case_insensitive() -> None:
@@ -216,7 +198,7 @@ def test_plan_rejects_environment_and_secret_target_collision(tmp_path: Path) ->
     (tmp_path / "main.py").write_text("before", encoding="utf-8")
     snapshot, capabilities, sandbox, intent, policy, secrets = fixtures(tmp_path)
     with pytest.raises(KernelError) as error:
-        build_execution_plan(
+        build_execution_plan_v2(
             intent,
             snapshot,
             environment={"TOKEN": "plain"},
@@ -247,12 +229,13 @@ def test_sandbox_level_binds_supported_native_backends(
         "backend_version": "1",
         "network": "none",
         "capability_digest": "a" * 64,
+        "profile_digest": "b" * 64,
     }
     if valid:
-        assert SandboxBinding.model_validate(values).backend == backend
+        assert SandboxBindingV2.model_validate(values).backend == backend
     else:
         with pytest.raises(ValueError):
-            SandboxBinding.model_validate(values)
+            SandboxBindingV2.model_validate(values)
 
 
 def test_windows_host_environment_binds_every_inherited_system_variable() -> None:

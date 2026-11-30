@@ -269,7 +269,6 @@ def _anchor_range(
     index: int,
     edit: tuple[bytes, bytes],
     *,
-    newline_aware: bool,
     conceal_content: bool = False,
 ) -> tuple[int, int]:
     """一条编辑要替换的原始字节区间：先逐字节匹配；一处也没有时忽略CRLF/LF差异再匹配一次。
@@ -285,7 +284,6 @@ def _anchor_range(
         folded: 同一正文的折叠视图。
         index: 编辑在`edits`里的下标，写进拒绝信息。
         edit: `(old_text字节, new_text字节)`。
-        newline_aware: 为假时不做第二步（ADR 0141之前的语义）。
         conceal_content: 为真时拒绝信息不含行号或片段。
 
     Returns:
@@ -295,24 +293,21 @@ def _anchor_range(
         KernelError: `patch_context_not_found`、`patch_ambiguous_context`，消息以`edits[i]:`开头。
     """
     old, new = edit
-    exact = _exact_range(before, old, index, newline_aware=newline_aware, conceal=conceal_content)
+    exact = _exact_range(before, old, index, conceal=conceal_content)
     if exact is not None:
         return exact
-    return _folded_range(
-        folded, old, new, index, newline_aware=newline_aware, conceal=conceal_content
-    )
+    return _folded_range(folded, old, new, index, conceal=conceal_content)
 
 
-def _exact_range(
-    before: bytes, old: bytes, index: int, *, newline_aware: bool, conceal: bool
-) -> tuple[int, int] | None:
+def _exact_range(before: bytes, old: bytes, index: int, *, conceal: bool) -> tuple[int, int] | None:
     """逐字节查找`old`：恰好命中一处时返回它的区间，一处也没有时返回None。
+
+    以LF开头的锚点命中CRLF的后半时，区间向前扩一个字节，把CR包含进来。
 
     Args:
         before: 原始正文。
         old: 锚点字节。
         index: 编辑下标。
-        newline_aware: 为真时，以LF开头的锚点命中CRLF的后半时区间向前扩一个字节，把CR包含进来。
         conceal: 为真时拒绝只用通用说明。
 
     Returns:
@@ -328,7 +323,7 @@ def _exact_range(
         detail = _CONCEALED_AMBIGUOUS if conceal else _ambiguous_anchor_message(before, old)
         raise KernelError("patch_ambiguous_context", f"edits[{index}]: {detail}")
     # 以LF开头的old_text命中CRLF的后半时把\r一并纳入：区间不拆开换行，改写后不会留下孤立的\r。
-    if newline_aware and old.startswith(_LF) and before[start - 1 : start] == b"\r":
+    if old.startswith(_LF) and before[start - 1 : start] == b"\r":
         return start - 1, start + len(old)
     return start, start + len(old)
 
@@ -339,19 +334,15 @@ def _folded_range(
     new: bytes,
     index: int,
     *,
-    newline_aware: bool,
     conceal: bool,
 ) -> tuple[int, int]:
     """把`old`与正文里的CRLF都折成LF后再查找，恰好命中一处时返回它在原始字节里的区间。
-
-    `newline_aware`为False（ADR 0141之前的语义）时不做这一步，直接按找不到拒绝。
 
     Args:
         folded: 正文的折叠视图。
         old: 锚点字节。
         new: new_text字节（只用于找不到时的说明）。
         index: 编辑下标。
-        newline_aware: 是否做折叠查找。
         conceal: 为真时拒绝只用通用说明。
 
     Returns:
@@ -362,7 +353,7 @@ def _folded_range(
             折叠后命中不止一处。`conceal`为True时两者都只用通用说明。
     """
     needle = old.replace(_CRLF, _LF)
-    start = folded.text.find(needle) if newline_aware else -1
+    start = folded.text.find(needle)
     if start < 0:
         detail = _CONCEALED_MISSING if conceal else _missing_anchor_message(folded.text, old, new)
         raise KernelError("patch_context_not_found", f"edits[{index}]: {detail}")
@@ -420,26 +411,25 @@ def _written_text(before: bytes, start: int, stop: int, edit: tuple[bytes, bytes
     return new if style is None else new.replace(_CRLF, _LF).replace(_LF, style)
 
 
-def _located_ranges(
+def _edit_ranges(
     before: bytes,
     edits: tuple[ExactEdit, ...],
     operation: ReadOperation,
     max_bytes: int,
     *,
-    newline_aware: bool,
     conceal_content: bool = False,
 ) -> list[tuple[int, int, bytes]]:
-    """每条拒绝以edits下标开头：模型只需改正这一处，其余编辑原样重发。
+    """各条编辑的原始字节区间与写入文本，按起点排序（ADR 0141的换行感知语义）。
 
-    重叠与大小上限都按真实字节判定。newline_aware为False时是ADR 0141之前的语义
-    （只逐字节匹配、new_text原样写入），只用于复核此前保存的计划。
+    每条拒绝以edits下标开头：模型只需改正这一处，其余编辑原样重发。重叠与大小上限都按真实
+    字节判定。规划新计划与复核已保存的计划用同一套语义；ADR 0141之前（0.10.0b40及更早）只逐字节
+    匹配、new_text原样写入的语义不再保留（ADR 0200）。
 
     Args:
         before: 原始正文。
         edits: 精确编辑。
         operation: 读取操作，提供期限与取消。
         max_bytes: 编辑后文件的字节上限。
-        newline_aware: 是否使用ADR 0141的换行感知语义。
         conceal_content: 为真时拒绝信息不含行号或片段。
 
     Returns:
@@ -448,9 +438,7 @@ def _located_ranges(
     Raises:
         KernelError: 见`_locate_edits`与`_check_overlaps_and_size`。
     """
-    located = _locate_edits(
-        before, edits, operation, newline_aware=newline_aware, conceal_content=conceal_content
-    )
+    located = _locate_edits(before, edits, operation, conceal_content=conceal_content)
     _check_overlaps_and_size(before, located, max_bytes, conceal_content=conceal_content)
     return [(start, stop, new) for start, stop, new, _ in located]
 
@@ -460,7 +448,6 @@ def _locate_edits(
     edits: tuple[ExactEdit, ...],
     operation: ReadOperation,
     *,
-    newline_aware: bool,
     conceal_content: bool,
 ) -> list[tuple[int, int, bytes, int]]:
     """为每条会改变文件的编辑找出要替换的原始区间与实际写入的文本，按区间起点排序。
@@ -469,7 +456,6 @@ def _locate_edits(
         before: 原始正文。
         edits: 精确编辑。
         operation: 读取操作，每条编辑前检查期限。
-        newline_aware: 是否使用换行感知语义。
         conceal_content: 为真时拒绝信息不含行号或片段。
 
     Returns:
@@ -487,15 +473,8 @@ def _locate_edits(
             # 逐字节相同的编辑不改变文件，不定位锚点也不参与重叠判定（ADR 0179）；其余编辑的
             # 下标仍是模型所发edits数组里的下标。全部编辑都是这种时由调用方按无变化拒绝。
             continue
-        start, stop = _anchor_range(
-            before,
-            folded,
-            index,
-            texts,
-            newline_aware=newline_aware,
-            conceal_content=conceal_content,
-        )
-        new = _written_text(before, start, stop, texts) if newline_aware else texts[1]
+        start, stop = _anchor_range(before, folded, index, texts, conceal_content=conceal_content)
+        new = _written_text(before, start, stop, texts)
         located.append((start, stop, new, index))
     located.sort(key=lambda item: item[0])
     return located
@@ -570,59 +549,15 @@ def _spliced(
     return b"".join(chunks)
 
 
-def _edit_ranges(
-    before: bytes,
-    edits: tuple[ExactEdit, ...],
-    operation: ReadOperation,
-    max_bytes: int,
-    recorded_sha256: str | None = None,
-    *,
-    conceal_content: bool = False,
-) -> list[tuple[int, int, bytes]]:
-    """各条编辑的原始字节区间与写入文本，按起点排序。
-
-    recorded_sha256是已保存计划的后像摘要，只在复核时传入：ADR 0141之前保存的计划
-    按当时的语义算出后像，升级后的回滚、恢复与Diff仍须认得它们；当时的语义算不出该摘要时
-    按当前语义计算，由调用方照常比较。
-
-    Args:
-        before: 原始正文。
-        edits: 精确编辑。
-        operation: 读取操作。
-        max_bytes: 编辑后文件的字节上限。
-        recorded_sha256: 已保存计划的后像摘要；规划新计划时为`None`。
-        conceal_content: 为真时拒绝信息不含行号或片段（只作用于当前语义）。
-
-    Returns:
-        按起点排序、互不重叠的`(起点, 终点, 写入字节)`。
-
-    Raises:
-        KernelError: 当前语义下的拒绝，见`_located_ranges`。
-    """
-    if recorded_sha256 is not None:
-        try:
-            ranges = _located_ranges(before, edits, operation, max_bytes, newline_aware=False)
-        except KernelError:
-            # 当时的语义下编辑不成立，或已超时：交给下面按当前语义重算，超时会在那里再次抛出。
-            pass
-        else:
-            if hashlib.sha256(_spliced(before, ranges, operation)).hexdigest() == recorded_sha256:
-                return ranges
-    return _located_ranges(
-        before, edits, operation, max_bytes, newline_aware=True, conceal_content=conceal_content
-    )
-
-
 def apply_exact_edits(
     before: bytes,
     edits: tuple[ExactEdit, ...],
     operation: ReadOperation,
     *,
     max_bytes: int | None = None,
-    recorded_sha256: str | None = None,
     conceal_content: bool = False,
 ) -> bytes:
-    """把唯一锚定且不重叠的精确编辑应用到完整UTF-8前镜像；recorded_sha256见_edit_ranges。
+    """把唯一锚定且不重叠的精确编辑应用到完整UTF-8前镜像。
 
     conceal_content用于密钥与证书文件（ADR 0172）：锚点缺失、不唯一与重叠的拒绝
     不含行号、处数或片段。
@@ -639,7 +574,6 @@ def apply_exact_edits(
         edits: 精确编辑，按模型发送的顺序；拒绝信息里的下标就是这里的下标。
         operation: 读取操作，提供期限与取消检查。
         max_bytes: 编辑后文件的字节上限；`None`时取`MAX_PATCH_BYTES`（1 MiB）。
-        recorded_sha256: 复核已保存计划时传入其后像摘要，见`_edit_ranges`；规划时为`None`。
         conceal_content: 是否隐藏位置（密钥与证书文件）。
 
     Returns:
@@ -652,9 +586,7 @@ def apply_exact_edits(
     """
 
     limit = MAX_PATCH_BYTES if max_bytes is None else max_bytes
-    ranges = _edit_ranges(
-        before, edits, operation, limit, recorded_sha256, conceal_content=conceal_content
-    )
+    ranges = _edit_ranges(before, edits, operation, limit, conceal_content=conceal_content)
     after = _spliced(before, ranges, operation)
     if before == after:
         raise KernelError(
@@ -664,19 +596,13 @@ def apply_exact_edits(
     return after
 
 
-def _target(
-    before: bytes,
-    proposal: PatchProposal,
-    operation: ReadOperation,
-    recorded_sha256: str | None = None,
-) -> bytes:
+def _target(before: bytes, proposal: PatchProposal, operation: ReadOperation) -> bytes:
     """保留受管Patch内部验证接缝，并把实际编辑委托给通用精确编辑器。
 
     Args:
         before: 完整前镜像。
         proposal: 受管Patch提案。
         operation: 读取操作。
-        recorded_sha256: 复核时传入的已记录后像摘要；规划时为`None`。
 
     Returns:
         编辑后的完整正文。
@@ -685,7 +611,7 @@ def _target(
         KernelError: 见`apply_exact_edits`。
     """
 
-    return apply_exact_edits(before, proposal.edits, operation, recorded_sha256=recorded_sha256)
+    return apply_exact_edits(before, proposal.edits, operation)
 
 
 def _manifest(
@@ -777,10 +703,7 @@ def validate_prepared(
             workspace, proposal, prepared.before, prepared.after, manifest.source_mode
         )
         _decode(prepared.before)
-        # 传入已记录的后像摘要：此前版本保存的计划按当时的编辑语义复核，见_edit_ranges。
-        if expected != manifest or (
-            _target(prepared.before, proposal, operation, manifest.after_sha256) != prepared.after
-        ):
+        if expected != manifest or _target(prepared.before, proposal, operation) != prepared.after:
             raise ValueError("载荷不一致")
     except KernelError as error:
         if error.code == "patch_timeout":

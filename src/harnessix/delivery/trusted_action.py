@@ -745,11 +745,12 @@ def _apply_workspace_exact_edits(
     before: bytes,
     edits: tuple[ExactEdit, ...],
     operation: ReadOperation,
-    recorded_sha256: str | None = None,
     *,
     path: str,
 ) -> bytes:
-    """把精确编辑错误收敛为尚未执行、可由模型修正的正式拒绝；复核已保存计划时传入其后像摘要。
+    """把精确编辑错误收敛为尚未执行、可由模型修正的正式拒绝。
+
+    规划新事务与复核已保存的事务用同一套编辑语义（ADR 0141）。
 
     密钥与证书文件的锚点拒绝不透露内容位置（ADR 0172）。
 
@@ -757,8 +758,6 @@ def _apply_workspace_exact_edits(
         before: 当前文件（或事务前像）的完整正文。
         edits: 要应用的精确编辑，按模型发送的顺序。
         operation: 提供期限与取消状态的读取操作。
-        recorded_sha256: 复核已保存的事务时传入记录的后像摘要，使按此前语义（只逐字节匹配）
-            算出的后像仍被认得（ADR 0141）；规划新事务时为`None`。
         path: 规范路径，用来判断是否是密钥或证书文件。
 
     Returns:
@@ -778,7 +777,6 @@ def _apply_workspace_exact_edits(
             edits,
             operation,
             max_bytes=min(MAX_TRANSACTION_FILE_BYTES, MAX_SCAN_BYTES),
-            recorded_sha256=recorded_sha256,
             conceal_content=is_key_or_certificate_file(path),
         )
     except ReadToolError as error:
@@ -1013,7 +1011,8 @@ def _reapply_edits(
     """把edit文件项的编辑重新应用到事务前像的正文上，返回应得的后像正文。
 
     前像正文经受信的`read_blob`端口按摘要读出；编辑的应用与规划时使用同一个函数
-    （`_apply_workspace_exact_edits`）。
+    （`_apply_workspace_exact_edits`）和同一套语义，不按记录的后像改用ADR 0141之前的语义
+    （ADR 0200）。
 
     Args:
         item: edit文件项，`edits`不为`None`。
@@ -1031,9 +1030,7 @@ def _reapply_edits(
     if read_blob is None:
         raise KernelError("delivery_action_mismatch", "edit校验缺少受信前镜像读取端口")
     before = read_blob(mutation.before.sha256)
-    return _apply_workspace_exact_edits(
-        before, item.edits, ReadOperation(), mutation.after.sha256, path=mutation.path
-    )
+    return _apply_workspace_exact_edits(before, item.edits, ReadOperation(), path=mutation.path)
 
 
 def _is_file_image(version: WorkspaceFileVersion, body: bytes, *, mode: int | None) -> bool:

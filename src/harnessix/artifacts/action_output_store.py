@@ -29,7 +29,6 @@ from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome, EffectClass, utc_now
 from harnessix.processes.trusted_output import (
-    LEGACY_PREVIEW_VERSIONS,
     parse_trusted_process_output,
     trusted_process_public_output,
 )
@@ -530,8 +529,9 @@ def validate_action_output_body(
 ) -> None:
     """核对归档正文摘要与已提交Session Tool Result完全一致。
 
-    用正文重新生成公开输出（按结果记录的版本决定是否带预览），要求它等于结果输出去掉`artifact`后的
-    部分；结果的`artifact`字段等于`ref`；正文的完整性等于`ref.complete`。
+    用正文重新生成公开输出（`trusted-process-output/v4`），要求它等于结果输出去掉`artifact`后的
+    部分；结果的`artifact`字段等于`ref`；正文的完整性等于`ref.complete`。0.10.0b1之前写过的v1～v3
+    公开输出不再重建（ADR 0200），这样的结果与重建结果不等，按`artifact_corrupt`报告。
 
     Args:
         row: 存档行，提供`turn_id`与`call_id`。
@@ -550,16 +550,8 @@ def validate_action_output_body(
         if not isinstance(result.output, dict):
             raise ValueError
         public = {key: value for key, value in result.output.items() if key != "artifact"}
-        version = public.get("version")
-        expected = trusted_process_public_output(
-            document,
-            include_preview=version == "trusted-process-output/v4",
-            legacy_preview=next(
-                (item for item in LEGACY_PREVIEW_VERSIONS if item == version), None
-            ),
-        )
         if (
-            public != expected
+            public != trusted_process_public_output(document)
             or result.output.get("artifact") != ref.model_dump(mode="json")
             or document.summary.complete != ref.complete
         ):

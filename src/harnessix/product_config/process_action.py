@@ -15,13 +15,13 @@ from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
+from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.planner import bind_environment
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_planner import build_process_spec
 from harnessix.processes.trusted_output import (
     TrustedProcessOutputDocument,
     build_trusted_process_output,
-    recorded_process_public_output,
     trusted_process_public_output,
 )
 from harnessix.sandbox.contracts import ContainerExecutionSpec
@@ -659,7 +659,7 @@ async def _process_lease_outcome(
     body = document.to_jsonl()
     return ActionExecutionOutcome(
         kind=kind,
-        output=trusted_process_public_output(document, include_preview=True),
+        output=trusted_process_public_output(document),
         artifact_sha256=hashlib.sha256(body).hexdigest(),
         error_code=error_code,
     )
@@ -994,8 +994,8 @@ class ProductProcessOutputProvider:
         流程：
         1. 检查取消；
         2. 从Process Owner重建输出文档并序列化为JSONL；
-        3. 按Router审计记录的公开输出摘要找回当时的公开输出版本（v3、v2或v1），并核对JSONL的
-           SHA-256等于审计记录的Artifact摘要，任一不符即抛错，不归档；
+        3. 重建公开输出（`trusted-process-output/v4`），核对它的规范摘要等于审计记录的公开输出
+           摘要、JSONL的SHA-256等于审计记录的Artifact摘要，任一不符即抛错，不归档；
         4. 以计划标识派生的UUIDv5作为Artifact标识归档JSONL，同一计划重复归档得到同一Artifact。
 
         Args:
@@ -1017,13 +1017,13 @@ class ProductProcessOutputProvider:
         cancel.checkpoint()
         document = await self._executor.output_document(route.plan.execution.plan_id)
         body = document.to_jsonl()
-        # 历史终态只按原Hash恢复v3、v2或v1，不能给旧审计事实追加新预览或重放Process。
-        public = recorded_process_public_output(
-            document,
-            trusted_process_public_output(document, include_preview=True),
-            expected_output_sha256,
-        )
-        if public is None or hashlib.sha256(body).hexdigest() != expected_artifact_sha256:
+        # 重建结果必须与审计记录逐一相同；不同时不发布、不重放Process。0.10.0b1之前审计的v1～v3
+        # 公开输出不再重建（ADR 0200），同样在这里以输出与审计不一致拒绝。
+        public = trusted_process_public_output(document)
+        if (
+            canonical_digest(public) != expected_output_sha256
+            or hashlib.sha256(body).hexdigest() != expected_artifact_sha256
+        ):
             raise KernelError("trusted_action_output_mismatch", "Process输出与Router审计摘要不匹配")
         archive = await self._artifacts.archive_action_output(
             thread.thread_id,

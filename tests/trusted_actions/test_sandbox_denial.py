@@ -67,7 +67,7 @@ def test_commands_outside_the_local_sandbox_get_no_hint(level: str) -> None:
     "output",
     [
         None,
-        {"version": "trusted-process-output/v1"},
+        {"version": "trusted-process-output/v4"},
         {"diagnostic_preview": {"stdout": None, "stderr": {"text": None}}},
         {"diagnostic_preview": {"stdout": "Operation not permitted", "stderr": []}},
     ],

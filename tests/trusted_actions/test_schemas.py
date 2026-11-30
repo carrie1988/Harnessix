@@ -6,9 +6,6 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from harnessix.processes.public_output import (
-    PublicProcessOutputSummary,
-    PublicProcessOutputSummaryV2,
-    PublicProcessOutputSummaryV3,
     PublicProcessOutputSummaryV4,
     PublicProcessStreamSummary,
 )
@@ -35,18 +32,11 @@ def test_action_plane_public_schemas_match_generated_contracts() -> None:
         "action-route-snapshot": ActionRouteSnapshot,
         "action-output-budget": ActionOutputBudget,
         "public-process-stream-summary": PublicProcessStreamSummary,
-        "public-process-output-summary": PublicProcessOutputSummary,
     }
     root = Path(__file__).parents[2] / "spec"
     for name, model in contracts.items():
         persisted = json.loads((root / f"{name}-v1.schema.json").read_text(encoding="utf-8"))
         assert persisted == model.model_json_schema()
-    assert json.loads(
-        (root / "public-process-output-summary-v2.schema.json").read_text(encoding="utf-8")
-    ) == (PublicProcessOutputSummaryV2.model_json_schema())
-    assert json.loads(
-        (root / "public-process-output-summary-v3.schema.json").read_text(encoding="utf-8")
-    ) == (PublicProcessOutputSummaryV3.model_json_schema())
     assert json.loads(
         (root / "public-process-output-summary-v4.schema.json").read_text(encoding="utf-8")
     ) == (PublicProcessOutputSummaryV4.model_json_schema())

@@ -17,7 +17,6 @@ from harnessix.execution import public_tool_contracts
 from harnessix.execution.public_tool_contracts import (
     MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES,
     WORKSPACE_PATCH_DIFF_PREVIEW_MARKER,
-    PublicWorkspacePatchOutput,
     PublicWorkspacePatchOutputV2,
     PublicWorkspacePatchOutputV3,
 )
@@ -27,7 +26,6 @@ ALIASES = (
     ("harnessix.mcp.contracts", "McpToolCallOutput"),
     ("harnessix.skills.contracts", "SkillContent"),
     ("harnessix.skills.contracts", "SkillResourceContent"),
-    ("harnessix.delivery.trusted_action_contracts", "PublicWorkspacePatchOutput"),
 )
 ENTRIES = (
     "harnessix.mcp",
@@ -50,7 +48,6 @@ def test_existing_output_schemas_are_unchanged():
         ("McpToolCallOutput", "mcp-tool-call-output-v1.schema.json"),
         ("SkillContent", "skill-content-v1.schema.json"),
         ("SkillResourceContent", "skill-resource-content-v1.schema.json"),
-        ("PublicWorkspacePatchOutput", "workspace-patch-output-v1.schema.json"),
         ("PublicWorkspacePatchOutputV2", "workspace-patch-output-v2.schema.json"),
         ("PublicWorkspacePatchOutputV3", "workspace-patch-output-v3.schema.json"),
     ]:
@@ -113,9 +110,6 @@ def test_patch_output_v2_keeps_the_five_fields_and_adds_per_file_digests_and_pre
         for key, value in patch_v2().items()
         if key not in {"spec_version", "changes", "diff_preview"}
     }
-    validate(PublicWorkspacePatchOutput, five)
-    with pytest.raises(ValidationError):
-        validate(PublicWorkspacePatchOutput, patch_v2())
     with pytest.raises(ValidationError):
         validate(PublicWorkspacePatchOutputV2, five)
 

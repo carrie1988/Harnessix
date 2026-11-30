@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 8
+version: 9
 code_revision: b2d0a4a9e9de21caf8a0fc8955236336ab5c28fe
 owners:
   - core
@@ -172,7 +172,7 @@ prepare_patch(workspace, proposal, operation):
 
 ### 增量：密钥与证书文件的锚点拒绝不透露位置（ADR 0172）
 
-- [`apply_exact_edits`](../../src/harnessix/patches/planner.py)新增`conceal_content`（默认False），经`_edit_ranges`、`_located_ranges`传到`_anchor_range`：锚点缺失、不唯一与编辑重叠的拒绝只用通用说明，不含行号、处数或片段，也不说改动是否已在文件里，建议改用`replace`整体发送新内容。错误码与`edits[j]`前缀不变。
+- [`apply_exact_edits`](../../src/harnessix/patches/planner.py)新增`conceal_content`（默认False），经`_edit_ranges`、`_locate_edits`传到`_anchor_range`：锚点缺失、不唯一与编辑重叠的拒绝只用通用说明，不含行号、处数或片段，也不说改动是否已在文件里，建议改用`replace`整体发送新内容。错误码与`edits[j]`前缀不变。
 - Delivery的`_apply_workspace_exact_edits`对末段以`.key`、`.pem`、`.p12`、`.pfx`结尾的路径传True（规划与复核已保存计划时相同）。
 
 ### 增量：CRLF与混合换行文件上的精确编辑（ADR 0141）
@@ -182,7 +182,7 @@ prepare_patch(workspace, proposal, operation):
 - **匹配**（`_anchor_range`）：逐字节匹配仍是第一步，判定与区间不变。一处也没有时，把文件与`old_text`里的`\r\n`都折成`\n`再匹配一次，命中位置经`_FoldedNewlines.raw_offset`映射回原始字节区间，区间总是覆盖完整的`\r\n`。两步各自要求恰好一处，忽略换行后命中多处同样是`patch_ambiguous_context`。孤立的`\r`不算换行。以`\n`开头的`old_text`逐字节命中`\r\n`后半时，区间向前多取一个字节把`\r`纳入。
 - **写入**（`_written_text`、`_newline_style`）：`new_text`里的换行按被替换处的风格写入。区域内有换行时取占多数的一种，一样多取区域内第一个；区域内没有换行时取所在行的行尾，所在行是没有行尾的末行时取上一行的行尾；整个文件没有换行时原样写入。折叠换行后`old_text`与`new_text`相同的编辑是有意转换换行，原样写入。
 - **诊断**（`_missing_anchor_message`）：在折叠后的正文上比较。“可能已经应用”的判定忽略换行；首个非空行仍在文件中时陈述old_text在该处与文件的差异不只是换行，不再断言“其后内容不一致”；行号按`\n`计数，与`read_file`一致。三个分支不变，说明是写给模型的英文并以`edits[j]`开头（见下文“可定位的锚点拒绝”）。
-- **已保存的计划**（`_edit_ranges`的`recorded_sha256`）：`validate_prepared`与Diff传入计划记录的后像摘要。按此前语义（只逐字节匹配、`new_text`原样写入，即`_located_ranges(newline_aware=False)`）算出该摘要的计划沿用当时的区间，其余按当前语义重算并照常比较；两种语义都算不出的后像仍是`patch_plan_corrupt`。Delivery的Workspace Patch事务经`apply_exact_edits(recorded_sha256=...)`用同一规则，升级前发布的修改仍可回滚。
+- **已保存的计划**：复核只按当前语义重算（ADR 0200删除了`_edit_ranges`的`recorded_sha256`与`newline_aware`：此前按记录的后像摘要改用只逐字节匹配、`new_text`原样写入的旧语义）。按旧语义算出后像的计划在`validate_prepared`里是`patch_plan_corrupt`；Delivery的Workspace Patch事务里0.10.0b40及更早记录的这类edit报`workspace_patch_recorded_by_old_version`，见[Delivery模块设计](delivery.md)。
 - 摘要、大小上限、重叠检测与无变化判定都在真实字节上进行；`ExactEdit`、`PatchManifest`等合同与各拒绝的错误码不变。回归见[换行测试](../../tests/patches/test_planner_newlines.py)。
 
 ### 增量：可定位的锚点拒绝（ADR 0129）
@@ -240,6 +240,7 @@ revision漂移按源文件已变化拒绝。
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| 9 | 2026-11-30 | 删除ADR 0141之前编辑语义的复核（`recorded_sha256`、`newline_aware`），`_located_ranges`并入`_edit_ranges`（ADR 0200） |
 | 8 | 2026-11-29 | 受管副本Patch运行时与内核专用端口删除（ADR 0197）；本文改写为只描述计划算法与历史合同 |
 | 7 | 2026-11-28 | `ExactEdit`不再拒绝`old_text`与`new_text`相同的编辑（ADR 0179） |
 | 4–5 | 2026-11-12～14 | 换行感知的精确编辑（ADR 0141）；可定位的锚点拒绝（ADR 0129） |

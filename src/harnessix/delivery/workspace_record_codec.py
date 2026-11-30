@@ -2,8 +2,8 @@
 
 写入：计划正文单独存成CAS里的一个Blob，账本行里只放一个有界的壳（全部状态字段，加计划的摘要、
 大小与指纹）。读取：按壳的版本确定领域代际，回读计划Blob并核对摘要、大小与指纹，再重建并完整
-校验领域记录；带父目录历史的代际还要把整份历史读一遍。最早的记录整条内联在行里、没有壳，
-仍按原样读取。
+校验领域记录；带父目录历史的代际还要把整份历史读一遍。0.10.0b1之前把整条记录内联在行里、没有壳
+的格式不再读取，按损坏报告（ADR 0200）。
 
 各代际互不降级解析：不认识的版本直接报损坏。解码成功只说明记录自洽，不授予执行权限。
 """
@@ -96,7 +96,7 @@ class DecodedWorkspaceRecord:
     Attributes:
         record: 完整校验过的领域记录（实际代际的类型）。
         references: 解码时读过并核对过的全部物理引用：计划引用在前，带父目录历史的代际
-            再跟上清单引用与各分块引用；第1版内联记录为空元组。
+            再跟上清单引用与各分块引用；至少含计划引用。
     """
 
     record: WorkspaceTransactionRecord
@@ -273,8 +273,7 @@ def _decode(
     """解码的主体：读壳，回读并核对计划Blob，重建领域记录，再读完父目录历史。
 
     步骤：
-    1. 解析行里存的JSON（`_parse_stored_payload`）：第1版记录本身就是完整记录，直接返回，
-       不引用任何Blob；其余版本是只引用计划Blob的壳。
+    1. 解析行里存的JSON（`_parse_stored_payload`），得到只引用计划Blob的壳。
     2. 按壳里的引用读出计划Blob（`_read_plan_blob`）。
     3. 核对Blob的大小、摘要与计划指纹，把壳的字段与计划合成领域记录（`_rebuild_record`）。
     4. 带父目录历史的记录（`WorkspaceTransactionRecordV2`）再读完父目录历史，收集它引用的Blob。
@@ -293,8 +292,6 @@ def _decode(
     """
     check()
     stored = _parse_stored_payload(payload)
-    if isinstance(stored, WorkspaceTransactionRecord):
-        return DecodedWorkspaceRecord(stored, ())
     reference = stored.plan_ref
     check()
     body = _read_plan_blob(read_blob, reference.sha256)
@@ -312,19 +309,21 @@ def _decode(
     return DecodedWorkspaceRecord(record, references)
 
 
-def _parse_stored_payload(payload: str) -> WorkspaceTransactionRecord | WorkspaceStoredRecord:
-    """解析账本行里存的JSON：第1版是完整记录，其余版本按`spec_version`解析成对应的壳。
+def _parse_stored_payload(payload: str) -> WorkspaceStoredRecord:
+    """按`spec_version`把账本行里存的JSON解析成对应版本的壳。
 
-    没有`spec_version`的JSON按第1版处理。
+    0.10.0b1之前整条内联、没有壳的记录（没有`spec_version`，或为
+    `harnessix.workspace-transaction-record/v1`）不再读取，与其他未登记版本一样按损坏报告
+    （ADR 0200）。
 
     Args:
         payload: 账本行里的JSON文本。
 
     Returns:
-        第1版时是完整领域记录，其余版本是对应类型的壳。
+        对应版本的壳。
 
     Raises:
-        KernelError: `delivery_store_corrupt`，超过大小上限、不是JSON对象、版本未登记，
+        KernelError: `delivery_store_corrupt`，超过大小上限、不是JSON对象、版本缺失或未登记，
             或内容不合该版本的合同。
     """
     try:
@@ -332,10 +331,8 @@ def _parse_stored_payload(payload: str) -> WorkspaceTransactionRecord | Workspac
         value = json.loads(payload)
         if not isinstance(value, dict):
             raise ValueError
-        version = value.get("spec_version", "harnessix.workspace-transaction-record/v1")
-        if version == "harnessix.workspace-transaction-record/v1":
-            return WorkspaceTransactionRecord.model_validate_json(payload, strict=True)
-        envelope_type = _ENVELOPE_TYPES.get(version)
+        version = value.get("spec_version")
+        envelope_type = _ENVELOPE_TYPES.get(version) if isinstance(version, str) else None
         if envelope_type is None:
             raise ValueError
         return envelope_type.model_validate_json(payload, strict=True)

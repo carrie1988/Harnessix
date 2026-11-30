@@ -5,7 +5,9 @@ Execution Plan把执行意图、Workspace快照、环境变量摘要、Secret版
 原计划与原批准一起失效。
 
 本模块只定义合同与摘要算法：不构建计划（见`planner.py`），不持久化（见`store.py`），也不执行任何动
-作。多个代际并存是因为已落盘的计划要按原字节读回；v3定义在`versioned_contracts.py`。
+作。当前写入v2与v3两个代际：非补丁工具写v2，补丁与回滚写v3（定义在`versioned_contracts.py`）。
+`ExecutionPlan`、`SandboxBinding`、`ExecutionCapabilityEvidence`是v1合同，v1计划只在0.10.0b1之前写过，
+不再构建或保存（ADR 0200）；它们只作为v2合同的基类保留，提供共用字段与校验。
 """
 
 from __future__ import annotations
@@ -196,8 +198,8 @@ class ExecutionCapabilityEvidence(ExecutionContract):
         return self
 
 
-# v1执行计划：把意图、Workspace快照、环境、Secret、沙箱、策略和能力证据冻结在一个指纹下。由`planner`
-# 构建，由`store.SQLiteExecutionPlanStore`保存，执行方在启动前按它核对实际事实。
+# v1执行计划：把意图、Workspace快照、环境、Secret、沙箱、策略和能力证据冻结在一个指纹下。v1计划不再
+# 构建或保存（ADR 0200）；本类作为`ExecutionPlanV2`的基类保留，下面的字段与校验由各代际共用。
 #
 # 校验保证：环境变量名与Secret注入目标各自唯一、按平台规则排序（Windows不区分大小写），
 # 两者互不重名；沙箱级别和网络模式在能力证据范围内，沙箱绑定的正是这份能力证据；Workspace与执行器平

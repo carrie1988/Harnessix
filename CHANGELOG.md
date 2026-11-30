@@ -9,7 +9,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 打开含有较早版本数据的工作区时，`harnessix code` 和 `harnessix exec` 在启动前说明：这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出；需要保留时，先用写入它们的旧版本运行 `harnessix data export` 导出，再运行说明里给出的 `harnessix data delete` 命令清理，或者用 `--state-directory` 换一个状态目录。原数据不会被改动或移走。`harnessix data export`、`harnessix data diagnostics` 和 `agent-server` 以 JSON 报告同一个错误码 `product_state_version_unsupported`，并写明是哪个库；`harnessix code doctor` 列出这项检查。此前这类数据会在启动时报“历史来源无法证明”“账本损坏”等看起来像数据损坏的错误。三个平台相同
 - 配置文件的格式版本不是当前的 `harnessix.product-config/v2`（例如由其他版本写入，包括早期开发版本的 v1 格式）时，启动和 `harnessix code doctor` 提示“配置文件来自其他版本的 Harnessix”，请运行 `harnessix code configure` 重新生成（`product_config_version_unsupported`），而不是笼统的“配置无效”；`harnessix config diagnose` 与 `agent-server` 报告同一个错误码。发布过的版本都只写 v2 配置，正常使用不会遇到 v1。三个平台相同
 - `harnessix state backup`、`verify` 和 `restore` 现在只接受当前格式的状态：较早版本写入的状态或备份以 `product_backup_state_version_unsupported` 拒绝，写明是哪个库，不再笼统地报“备份Schema不完整”；原状态不变，也不会生成备份。三个平台相同
-- 撤销 0.10.0b40 或更早版本做的修改时，如果当前版本无法复核那次修改，Harnessix 明确说明“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”，按 F1 可以看到手动还原的办法，工作区文件不受影响；此前同样的情形只报“Action规划上下文构造失败”。这类修改升级时如果还没执行完，重新启动时记为需要人工处理，不再阻止启动。目前这些修改仍能正常回滚；之后的版本删除旧语义的复核后，CRLF 换行文件上的单行锚点修改会出现这条说明。三个平台相同
+- 撤销 0.10.0b40 或更早版本做的修改时，如果当前版本无法复核那次修改，Harnessix 明确说明“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”，按 F1 可以看到手动还原的办法，工作区文件不受影响；此前同样的情形只报“Action规划上下文构造失败”。这类修改升级时如果还没执行完，重新启动时记为需要人工处理，不再阻止启动。旧语义的复核已删除，0.10.0b40 或更早在 CRLF 换行文件上做的单行锚点修改不能再回滚，会出现这条说明。三个平台相同
 
 ### 修复
 
@@ -49,6 +49,15 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   它们保存在标签 `archive/parked-features-b62`。
 - 删除从未开启过的工作集模型视图（只给模型保留最近几组工具结果正文的实验选项）及其 v3 模型历史检查记录。
   开启过它的 Session（如果有）不再能打开，报 `projection_corrupt`；没有兼容处理。
+- 删除只为读取 0.10.0b1 之前开发版本数据而保留的代码（ADR 0200），0.10.0b1 及以后写入的数据不受影响：
+  - 缺少版本标记的 Route 计划与执行计划、存储版本“1”的 Action 审计库不再读取或升级。
+  - 第 1 版执行计划（`harnessix.execution-plan/v1`）不再构建或读取，对应的两个 Schema 文件删除。
+  - 工具描述变化后，不再为自定义来源工具的已结束调用补出无正文结果（产品没有这类工具）；这类调用与其他工具一样以 `trusted_tool_contract_changed` 结束。
+  - 存储版本“1”的工作区事务库不再读取或升级，账本里整条内联、没有外壳的第 1 版事务记录不再读取；删除不再生成的 `workspace-patch-input-v1` Schema 文件。
+  - 补丁成功结果只接受 v2、v3 两种形状，删除第 1 版（五字段、没有版本标记）的解码与 `workspace-patch-output-v1` Schema 文件。
+  - 复核已保存的补丁时不再按 ADR 0141 之前的编辑语义（只逐字节匹配、换行原样写入）重算。这是唯一影响 0.10.0b1 之后数据的一项：0.10.0b1–b40 在 CRLF 换行文件上做的单行锚点修改不能再回滚，说明见上文“旧版本数据”。
+  - 命令结果只有带诊断预览的 v4 一种公开形状：删除 v1～v3 的公开合同、Schema 文件，以及恢复时按审计记录回退重建这些旧形状的代码。
+  这类数据由启动前的旧数据检查以 `product_state_version_unsupported` 拒绝，处理办法见上文“旧版本数据”。
 
 #### 面向直接导入内部模块的代码
 

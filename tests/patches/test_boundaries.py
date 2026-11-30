@@ -149,9 +149,9 @@ def test_verify_timeout_is_not_mislabeled_as_corrupt(tmp_path, monkeypatch):
         prepared = prepare_patch(workspace, proposal(workspace), ReadOperation())
         original = planner._target
 
-        def timeout(before, proposal, operation, recorded_sha256):
+        def timeout(before, proposal, operation):
             operation.deadline = 0
-            return original(before, proposal, operation, recorded_sha256)
+            return original(before, proposal, operation)
 
         monkeypatch.setattr(planner, "_target", timeout)
         with pytest.raises(KernelError) as error:

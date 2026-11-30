@@ -99,7 +99,6 @@ from harnessix.delivery.preserved_mode_contracts import (
 )
 from harnessix.delivery.rollback_action import WorkspaceRollbackInput
 from harnessix.delivery.trusted_action_contracts import (
-    PublicWorkspacePatchOutput,
     WorkspaceActionReviewRecord,
     WorkspaceActionReviewRecordV2,
     WorkspacePatchInput,
@@ -112,10 +111,8 @@ from harnessix.delivery.workspace_v2_contracts import (
 )
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
-    ExecutionCapabilityEvidence,
     ExecutionCapabilityEvidenceV2,
     ExecutionIntent,
-    ExecutionPlan,
     ExecutionPlanV2,
 )
 from harnessix.execution.public_tool_contracts import (
@@ -161,9 +158,6 @@ from harnessix.processes.owner_protocol import (
 )
 from harnessix.processes.owner_receipt import ProcessOwnerReceipt, ProcessOwnerReceiptV2
 from harnessix.processes.public_output import (
-    PublicProcessOutputSummary,
-    PublicProcessOutputSummaryV2,
-    PublicProcessOutputSummaryV3,
     PublicProcessOutputSummaryV4,
     PublicProcessStreamSummary,
 )
@@ -371,10 +365,6 @@ def generate_specs(output: Path) -> None:
         WorkspacePatchInput.model_json_schema(),
     )
     write_json(
-        output / "workspace-patch-output-v1.schema.json",
-        PublicWorkspacePatchOutput.model_json_schema(),
-    )
-    write_json(
         output / "workspace-patch-output-v2.schema.json",
         PublicWorkspacePatchOutputV2.model_json_schema(),
     )
@@ -421,7 +411,6 @@ def generate_specs(output: Path) -> None:
         ("process-output-observation", ProcessOutputObservation),
         ("action-output-budget", ActionOutputBudget),
         ("public-process-stream-summary", PublicProcessStreamSummary),
-        ("public-process-output-summary", PublicProcessOutputSummary),
         ("process-owner-start", ProcessOwnerStart),
         ("process-owner-command", ProcessOwnerCommand),
         ("process-owner-receipt", ProcessOwnerReceipt),
@@ -482,8 +471,6 @@ def generate_specs(output: Path) -> None:
         ("workspace-snapshot", WorkspaceSnapshot),
         ("workspace-lease", WorkspaceLease),
         ("execution-intent", ExecutionIntent),
-        ("execution-capability-evidence", ExecutionCapabilityEvidence),
-        ("execution-plan", ExecutionPlan),
         ("execution-approval", ExecutionApprovalCheckpoint),
         ("workspace-file-version", WorkspaceFileVersion),
         ("workspace-mutation", WorkspaceMutation),
@@ -597,8 +584,6 @@ def generate_specs(output: Path) -> None:
         ("execution-plan-v3", ExecutionPlanV3),
         ("action-route-plan-v2", ActionRoutePlanV2),
         ("action-route-snapshot-v2", ActionRouteSnapshotV2),
-        ("public-process-output-summary-v2", PublicProcessOutputSummaryV2),
-        ("public-process-output-summary-v3", PublicProcessOutputSummaryV3),
         ("public-process-output-summary-v4", PublicProcessOutputSummaryV4),
     ):
         write_json(output / f"{name}.schema.json", model.model_json_schema())
