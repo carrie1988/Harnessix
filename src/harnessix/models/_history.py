@@ -1,4 +1,11 @@
-"""模型Provider适配：将持久Agent历史转换为Provider输入消息。"""
+"""模型历史到线协议的共用映射：工具名别名、目录与预算说明，以及规范化的消息序列。
+
+两个适配器都先用`messages_for`把历史Item转成中立的消息列表（user、assistant及其tool_calls、tool），
+再各自转成服务的格式。工具名在线上使用可读别名（服务限制名称字符与长度），别名只由目录内的名称集合
+决定；目录拒绝的调用以固定哨兵名回放。
+
+不负责：具体服务的请求体格式（`_chat_mapping`、`_anthropic_mapping`）。
+"""
 
 from __future__ import annotations
 
@@ -31,10 +38,14 @@ from harnessix.thread.tool_rejections import (
 
 
 class InvalidModelRequest(ValueError):
+    """模型请求无法映射为合法的线上请求（历史不闭合、目录无效、请求过大等）；适配器映射为invalid_request。"""
+
     pass
 
 
+# 目录拒绝的调用回放给模型时使用的工具名；与它同名的真实工具总是加摘要后缀，不会混淆。
 REJECTED_TOOL_SENTINEL = "harnessix_rejected_tool_v1"
+# 线上工具名的长度上限，以及名称冲突时附加的摘要十六进制位数。
 _WIRE_NAME_LIMIT = 64
 _SUFFIX_HEX_DIGITS = 8
 

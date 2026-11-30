@@ -50,6 +50,7 @@ _READ_SNAPSHOT_FIELDS = _READ_FIELDS | {
 
 
 def encode_json(value: object) -> str:
+    """紧凑、保留非ASCII、拒绝NaN的JSON编码；线上消息与工具结果正文都用它。"""
     return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 

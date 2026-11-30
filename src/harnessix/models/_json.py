@@ -1,4 +1,4 @@
-"""模型Provider适配：执行严格JSON序列化与错误归一化。"""
+"""严格JSON解析：拒绝重复键与非有限数值；工具参数可以选择先做保意图的修复。"""
 
 from __future__ import annotations
 
@@ -23,6 +23,11 @@ def _non_finite(value: str) -> None:
 
 
 def strict_json(value: str | bytes, *, control_characters: bool = False) -> JsonValue:
+    """严格解析JSON：重复键与NaN/Infinity被拒绝；默认也拒绝字符串内的原始控制字符。
+
+    Raises:
+        ValueError: 不是合法JSON；重复键或非有限数值时是其子类InvalidWireData。
+    """
     result: JsonValue = json.loads(
         value,
         object_pairs_hook=_object,

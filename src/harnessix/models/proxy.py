@@ -47,6 +47,7 @@ def openai_proxy_transport(proxy: str | None) -> httpx.AsyncHTTPTransport | None
 
 
 def anthropic_proxy_transport(proxy: str | None) -> httpx2.AsyncHTTPTransport | None:
+    """`openai_proxy_transport`的httpx2版本，交给Anthropic Provider。"""
     return None if proxy is None else httpx2.AsyncHTTPTransport(trust_env=False, proxy=proxy)
 
 
