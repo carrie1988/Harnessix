@@ -1,4 +1,9 @@
-"""复用原生观察器，叶和全部父目录共享一次捕获的正文与取消预算。"""
+"""复用原生观察器，叶和全部父目录共享一次捕获的正文与取消预算。
+
+第2代快照的事实捕获：在一次打开的根上观察cwd、全部请求的资源以及它们的每一级父目录，返回
+尚未编码的观察事实（`SnapshotCapture`）。同一路径的同种访问只观察一次，整个捕获受调用方的
+`checkpoint`约束。事实的编码、父目录历史的写入与回读在`snapshot_v2.py`。
+"""
 
 from __future__ import annotations
 
@@ -40,6 +45,15 @@ from harnessix.workspace.snapshot import (
 
 @dataclass(frozen=True, slots=True)
 class SnapshotCapture:
+    """一次捕获得到的事实，尚未编码成快照合同。
+
+    Attributes:
+        scope: 根作用域：平台、Workspace标识、根路径摘要、根身份摘要、cwd与外部根。
+        resources: 各项请求资源的观察，顺序与`requests`一致。
+        parents: 请求资源的全部父目录按read访问的观察。
+        requests: 规范化、去重并排序之后的请求，含自动补入的cwd。
+    """
+
     scope: dict[str, object]
     resources: tuple[WorkspaceResourceObservation, ...]
     parents: tuple[WorkspaceResourceObservation, ...]
@@ -82,6 +96,7 @@ def capture_workspace_binding(
 def _binding_scope(
     path: Path, root_identity: tuple[object, ...], platform: PlatformKind
 ) -> dict[str, object]:
+    """根作用域的四项事实：平台、根路径摘要、根身份摘要，以及由这三者导出的Workspace标识。"""
     root_path_digest = _digest(_root_path_key(path, platform))
     identity = _digest(root_identity)
     return {
@@ -121,6 +136,15 @@ class _Observations:
         self.total_bytes = 0
 
     def observe(self, request: WorkspaceResourceRequest) -> WorkspaceResourceObservation:
+        """观察一项请求并转成观察合同。
+
+        同一个根、路径比较键与访问方式的请求复用第一次的结果，只把路径换回本次请求的拼写。
+        观察内容计入本次捕获的总字节额度。
+
+        Raises:
+            KernelError: `workspace_external_root_invalid`（未知的根）、`workspace_access_denied`
+                （外部根没有授予该访问方式）、`workspace_snapshot_limit`，以及原生观察的错误码。
+        """
         self.checkpoint()
         key = (request.location, path_comparison_key(request.path, self.platform), request.access)
         if key in self.cache:
@@ -168,7 +192,15 @@ def capture_snapshot_facts(
     checkpoint: Callable[[], None],
     patch_targets: bool = False,
 ) -> SnapshotCapture:
-    """patch_targets只由补丁与回滚传True：工作区根用写目标策略（ADR 0172）。"""
+    """打开根与外部根，观察cwd、全部请求资源及其每一级父目录，返回尚未编码的事实。
+
+    patch_targets只由补丁与回滚传True：工作区根用写目标策略（ADR 0172）。
+
+    Raises:
+        KernelError: `workspace_snapshot_limit`、`workspace_snapshot_duplicate`、
+            `workspace_external_root_invalid`、`workspace_access_denied`、`workspace_cwd_invalid`，
+            以及逐项观察的错误码；`checkpoint`抛出的异常原样传播。
+    """
     checkpoint()
     selected = platform or _native_platform()
     cwd = normalize_workspace_path(cwd, selected)
@@ -216,6 +248,7 @@ def _prepare_requests(
     cwd: str,
     platform: PlatformKind,
 ) -> tuple[WorkspaceResourceRequest, ...]:
+    """补入cwd、规范化路径、按平台语义拒绝重复，再按根、路径比较键与访问方式排序。"""
     requested = _snapshot_resource_requests(resources, cwd, platform)
     normalized = tuple(
         WorkspaceResourceRequest(
@@ -251,6 +284,11 @@ def _open_roots(
     checkpoint: Callable[[], None],
     patch_targets: bool,
 ) -> tuple[dict[str, _NativeRoot], tuple[ExternalRoot, ...]]:
+    """打开Workspace根与各外部根，返回按名称索引的根句柄与外部根合同。
+
+    每个打开的根都登记在`stack`上，由调用方退出时关闭。外部根的名称或访问方式不合规时按
+    `workspace_external_root_invalid`失败。
+    """
     workspace = _open_native(root, platform, patch_targets=patch_targets)
     stack.callback(workspace.close)
     roots: dict[str, _NativeRoot] = {"workspace": workspace}

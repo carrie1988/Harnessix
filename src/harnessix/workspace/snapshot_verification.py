@@ -25,6 +25,16 @@ def verify_host_workspace_snapshot(
     """一次复核共用原读取期限；端口只读验证，不捕获写入或修复历史。
 
     patch_targets随Action定义（补丁与回滚为True，ADR 0172），与规划时的捕获一致。
+
+    Args:
+        expected: 规划时捕获的快照，第1代或第2代。
+        workspace_root: 按Workspace标识给出其根目录的解析函数。
+        ports: 第2代快照读取父目录历史所需的端口；第1代不使用。
+        external_roots: 外部根配置，须与规划时一致。
+
+    Raises:
+        KernelError: `workspace_closure_unavailable`——快照是第2代而没有提供端口；
+            `execution_plan_stale`——Workspace自规划以来有变化。
     """
     root = workspace_root(expected.workspace_id)
     if isinstance(expected, WorkspaceSnapshotV2):

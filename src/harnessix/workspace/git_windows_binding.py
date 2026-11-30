@@ -32,6 +32,10 @@ def validate_windows_git_executable(path: Path) -> Path:
 
 @contextmanager
 def _executable_handle(path: Path) -> Iterator[tuple[WindowsWorkspaceRoot, int]]:
+    """固定EXE所在的目录并沿句柄链打开EXE，交出父根与EXE句柄，退出时全部关闭。
+
+    EXE不能是目录或Reparse Point，也不能有多个硬链接。
+    """
     with ExitStack() as resources:
         parent = WindowsWorkspaceRoot(path.parent)
         resources.callback(parent.close)
@@ -54,6 +58,11 @@ class WindowsGitBinding:
     fingerprint: str
 
     def verify(self) -> None:
+        """重新观察Workspace根并重算指纹；根或Git可执行文件自固定以来有变化时失败。
+
+        Raises:
+            KernelError: `process_binding_changed`，以及观察根失败的错误码。
+        """
         self.root.observe(".", access="read")
         current = _fingerprint(self.root, self.executable_parent, self.executable_handle)
         if current != self.fingerprint:
@@ -61,6 +70,7 @@ class WindowsGitBinding:
 
 
 def _fingerprint(root: WindowsWorkspaceRoot, parent: WindowsWorkspaceRoot, handle: int) -> str:
+    """Workspace根的路径与身份、EXE所在目录、EXE当前修订身份（含大小与写入时间）的摘要。"""
     info = parent._information(handle)  # noqa: SLF001 - 同一原生句柄的前后身份
     return canonical_digest(
         {

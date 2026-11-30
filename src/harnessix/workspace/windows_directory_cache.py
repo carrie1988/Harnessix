@@ -30,6 +30,7 @@ from harnessix.workspace.windows import (
     _Observed,
 )
 
+# 一次读取操作最多缓存这么多个目录句柄；达到后其余路径由调用方走完整的句柄链。
 MAX_CACHED_DIRECTORIES: Final = 8192
 
 
@@ -80,6 +81,7 @@ class DirectoryHandles:
             root._close_all([handle])
 
     def close(self) -> None:
+        """关闭本次操作缓存的全部目录句柄；可重复调用。"""
         handles, self._handles = list(self._handles.values()), {}
         self._root._close_all(handles)
 
@@ -96,6 +98,7 @@ class DirectoryHandles:
         return self._root_checked
 
     def _directory(self, normalized: str, checkpoint: Callable[[], None] | None) -> bool:
+        """确保该目录及其各级父目录的句柄已打开并核对过；达到上限或打不开时返回False。"""
         if normalized in self._handles:
             return True
         parent = normalized.rpartition("/")[0]

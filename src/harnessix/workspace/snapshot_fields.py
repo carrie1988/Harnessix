@@ -10,6 +10,8 @@ from harnessix.workspace.paths import normalize_workspace_path, path_comparison_
 
 
 class SnapshotResourceFields(Protocol):
+    """两代快照合同里参与资源校验的公共字段。"""
+
     platform: PlatformKind
     cwd: str
     external_roots: tuple[ExternalRoot, ...]
@@ -48,6 +50,7 @@ def validate_snapshot_resources(snapshot: SnapshotResourceFields) -> None:
 
 
 def _validate_paths(snapshot: SnapshotResourceFields) -> None:
+    """cwd与各资源路径必须已经是规范形式，且按平台比较键不重复。"""
     try:
         normalized_cwd = normalize_workspace_path(snapshot.cwd, snapshot.platform)
         normalized_resources = [
@@ -69,6 +72,7 @@ def _validate_paths(snapshot: SnapshotResourceFields) -> None:
 
 
 def _validate_access(snapshot: SnapshotResourceFields, roots: list[str]) -> None:
+    """资源只能引用workspace或已登记的外部根，访问方式不得超出该外部根的授权。"""
     allowed = {"workspace", *roots}
     if any(item.location not in allowed for item in snapshot.resources):
         raise ValueError("资源引用了未绑定的外部根")

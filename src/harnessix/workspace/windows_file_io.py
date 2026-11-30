@@ -26,6 +26,8 @@ _POSIX_SEMANTICS = 0x2
 
 
 class _RenameInfo(ctypes.Structure):
+    """NT的`FILE_RENAME_INFORMATION`头部；名称的UTF-16码元从`name`字段起紧随其后。"""
+
     _fields_ = [
         ("flags", ctypes.c_uint32),
         ("root", ctypes.c_void_p),
@@ -35,10 +37,14 @@ class _RenameInfo(ctypes.Structure):
 
 
 class _IoStatus(ctypes.Union):
+    """`IO_STATUS_BLOCK`里状态码与指针共用的联合。"""
+
     _fields_ = [("status", ctypes.c_int32), ("pointer", ctypes.c_void_p)]
 
 
 class _IoStatusBlock(ctypes.Structure):
+    """NT的`IO_STATUS_BLOCK`：一次IO的完成状态。"""
+
     _fields_ = [("result", _IoStatus), ("information", ctypes.c_size_t)]
 
 
@@ -99,6 +105,7 @@ def _raise_io_error() -> None:
 
 
 def _configure(kernel: Any) -> None:
+    """声明所用kernel32函数的参数与返回类型。"""
     pointer, unsigned, boolean = ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int
     signatures = {
         "WriteFile": ([pointer, pointer, unsigned, ctypes.POINTER(unsigned), pointer], boolean),
@@ -133,6 +140,7 @@ class WindowsFileOperations:
     """仅作用于调用方已经固定的Workspace父目录，不降级到路径replace/unlink。"""
 
     def __init__(self, kernel: Any) -> None:
+        """`kernel`是调用方已加载、开启了`use_last_error`的kernel32；这里补齐所用函数的签名。"""
         self.kernel = kernel
         _configure(kernel)
         self._native = _native_rename_api()
