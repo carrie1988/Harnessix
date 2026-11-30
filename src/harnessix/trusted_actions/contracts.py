@@ -209,9 +209,9 @@ def build_trusted_tool_binding(
 
 
 # 一次Tool调用的请求：哪个来源、按哪份Tool合同、以什么参数调用。Agent网关从持久的线程、轮次与
-# 调用身份导出invocation_id与幂等键（agent_gateway_invocation.py），扩展经ExtensionActionPort提交；
-# 两者都不接受模型提供的计划或幂等身份。Router规划时消费它：同一invocation_id只对应一份计划，
-# 重复提交返回原计划。校验器只拒绝空白的来源、版本与幂等键。
+# 调用身份导出invocation_id与幂等键（agent_gateway_invocation.py），不接受模型提供的计划或幂等
+# 身份；扩展经ExtensionActionPort提交，来源由端口固定。Router规划时消费它：同一invocation_id
+# 只对应一份计划，重复提交返回原计划。校验器只拒绝空白的来源、版本与幂等键。
 class CodingActionInvocation(ExecutionContract):
     spec_version: Literal["harnessix.coding-action-invocation/v1"] = (
         "harnessix.coding-action-invocation/v1"

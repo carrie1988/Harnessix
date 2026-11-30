@@ -284,7 +284,8 @@ class TrustedActionRouter(_ActionReadRouter):
 
     分工：Router持有Tool注册表与策略；Execution Plan库（`plans`）保存计划与批准检查点；
     审计库（`audit`）保存Route状态、Operation与审计事件。批准的权威记录是Execution Plan库里的
-    批准检查点：执行前必须读到与计划指纹匹配的批准，Session里的审批内容只是它的投影。
+    批准检查点：策略要求审批的计划，执行前必须读到与计划指纹匹配的批准；Session里的审批内容
+    只是它的投影。
 
     Router不拥有也不关闭这两个Store；注册表只在宿主组合阶段写入。并发调用由Store的SQLite事务与
     状态CAS裁决：同一计划只有一个调用方能Claim执行。

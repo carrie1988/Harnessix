@@ -99,7 +99,7 @@ class WorkspaceMutation(DeliveryContract):
 
 
 # 一笔事务的不可变计划：来源Workspace快照加一组按路径排序的文件修改。由planner在规划时构造；
-# 审批针对它的指纹，Store保存它，发布与核对只按它执行。
+# 审批看到的Diff由它生成，Store保存它，发布与核对只按它执行。
 # 校验器保证：成员属于本代际；路径已规范化、不是根、按比较键排序且互不相同；不触及保护路径；
 # 前后像总字节不超过上限；fingerprint与内容一致。
 class WorkspaceTransactionPlan(DeliveryContract):
