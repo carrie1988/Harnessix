@@ -97,8 +97,9 @@ class AgentResult:
     创建后不可变。
 
     Attributes:
-        status: 智能体自报的试次状态；`None`或`completed`时由Harbor异常类型决定状态；
-            其他取值优先于智能体异常（但不优先于基础设施异常与超时）。
+        status: 智能体自报的试次状态；`None`或`completed`时由通用规则（Harbor异常类型与
+            智能体名称）决定状态；其他取值优先于智能体异常，但不优先于基础设施异常与超时
+            （判定顺序见`_status`）。
         reason: 与`status`配套的原因码；`None`时以`status`的取值作为原因码。
         usage: 智能体自报的用量；`None`时改用Harbor结果中的Token数，完整性记为`partial`。
         artifact_files: 制品名称 → 试次目录内的文件路径；超过 64 MiB 的文件不登记，

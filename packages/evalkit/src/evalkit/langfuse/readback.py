@@ -15,8 +15,8 @@ from evalkit.errors import EvalkitError
 from evalkit.langfuse.contracts import LangfuseExport, LangfuseReadback
 from evalkit.langfuse.transport import client
 
-# 一次分页读取最多请求的页数；每页至多 100 条，101 页可容纳`_MAX_ITEMS_PER_EXPERIMENT`条
-# 再多一页，用于发现超出上限的结果。超过页数仍有下一页时判为不符。
+# 一次分页读取最多请求的页数；每页至多 100 条，101 页最多 10100 条，多于
+# `_MAX_ITEMS_PER_EXPERIMENT`。读满这些页仍有下一页时判为不符。
 _MAX_PAGES = 101
 # 一次分页读取（一个实验的条目、或一个Trace的Observation）累计接受的最多条数。
 _MAX_ITEMS_PER_EXPERIMENT = 10_000
