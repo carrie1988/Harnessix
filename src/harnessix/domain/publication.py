@@ -32,7 +32,7 @@ from harnessix.domain.review_text import review_text_for_protection
 
 # 保护策略的版本标识：随事件的来源认证封印和Artifact的发布记录一起保存。
 PUBLIC_PROTECTION_POLICY = "harnessix.public-output-protection/v1"
-# 一次同步检查的期限（秒），从扫描开始时计起；超过后以public_output_timeout拒绝。
+# 一次同步检查的期限，单位秒：10 秒，从扫描开始时计起；超过后以`public_output_timeout`拒绝。
 PUBLIC_PROTECTION_TIMEOUT = 10.0
 # 检查没有做完（资源上限或期限），而不是发现了Secret：正文不公开，只有这一次调用受影响（ADR 0174）。
 PROTECTION_LIMIT_FAILURES = frozenset({"public_output_limit", "public_output_timeout"})
@@ -49,6 +49,11 @@ async def protect_review_jsonl(
     审阅记录把diff切成多条`text`记录保存，逐行检查JSON看不到跨在两条记录之间的值，所以对已知
     版本的完整审阅再把原文拼回去检查一次；其他格式只做JSONL检查。两步共用同一个期限。
     `protection`为None时不检查。
+
+    Args:
+        protection: 公开保护对象；为`None`表示宿主没有开启公开保护，直接返回。
+        body: 审阅Artifact的完整JSONL原字节。
+        cancel: 当前Turn的取消令牌；检查期间置位时抛出`TurnCancelled`。
 
     Raises:
         TurnCancelled: 检查期间Turn被取消。
@@ -75,33 +80,73 @@ class PublicOutputProtection(Protocol):
     """
 
     def assert_public_json(self, value: JsonValue, *, checkpoint: Callable[[], None]) -> None:
-        """检查一份已解析的JSON值（含全部键与标量）可以公开；不能公开时抛出异常。"""
+        """检查一份已解析的JSON值（含全部键与标量）可以公开；不能公开时抛出异常。
+
+        Args:
+            value: 待检查的JSON值。
+            checkpoint: 取消与期限检查点，实现应周期性调用，不得吞掉它抛出的异常。
+        """
         ...
 
     def assert_public_jsonl(self, body: bytes, *, checkpoint: Callable[[], None]) -> None:
-        """检查一段完整的JSONL原字节可以公开；不能公开时抛出异常。"""
+        """检查一段完整的JSONL原字节可以公开；不能公开时抛出异常。
+
+        Args:
+            body: 完整的JSONL原字节。
+            checkpoint: 取消与期限检查点。
+        """
         ...
 
 
 class PublicBinaryOutputProtection(Protocol):
-    """原JSONL和正式解码双流共享同一预算；解码器由受信Artifact层提供。"""
+    """原JSONL和正式解码双流共享同一预算；解码器由受信Artifact层提供。
+
+    可选能力：`protect_binary_jsonl`要求保护对象提供它，缺少时拒绝公开。
+    """
 
     def assert_public_binary_jsonl(
         self, body: bytes, decoder: BinaryStreamDecoder, *, checkpoint: Callable[[], None]
     ) -> None:
-        """检查原JSONL，再用`decoder`解出其中的二进制流逐一检查；不能公开时抛出异常。"""
+        """检查原JSONL，再用`decoder`解出其中的二进制流逐一检查；不能公开时抛出异常。
+
+        Args:
+            body: 完整的JSONL原字节。
+            decoder: 从原字节解出二进制流的函数，由受信Artifact层提供。
+            checkpoint: 取消与期限检查点。
+        """
         ...
 
 
 class PublicTextStep(Protocol):
-    """一个模型步骤共享资源预算；仅返回原文安全前缀，不替换正文。"""
+    """一个模型步骤共享资源预算；仅返回原文安全前缀，不替换正文。
+
+    由`PublicTextOutputProtection.begin_public_text_step`创建，经本模块的`protect_text`与
+    `close_text_step`使用；一个模型步骤内的全部文本块共用同一个实例。
+    """
 
     def feed(self, content_id: str, text: str, *, checkpoint: Callable[[], None]) -> str:
-        """给`content_id`文本块追加一段增量，返回此刻可以安全公开的原文前缀（可能为空串）。"""
+        """给`content_id`文本块追加一段增量，返回此刻可以安全公开的原文前缀（可能为空串）。
+
+        Args:
+            content_id: 文本块标识。
+            text: 追加的增量文本。
+            checkpoint: 取消与期限检查点。
+
+        Returns:
+            新增的可公开原文；末尾可能是某个受保护值开头的部分会被保留，暂不返回。
+        """
         ...
 
     def finish(self, content_id: str, *, checkpoint: Callable[[], None]) -> str:
-        """结束`content_id`文本块并返回此前保留的尾部；该文本块之后不能再追加。"""
+        """结束`content_id`文本块并返回此前保留的尾部；该文本块之后不能再追加。
+
+        Args:
+            content_id: 文本块标识。
+            checkpoint: 取消与期限检查点。
+
+        Returns:
+            此前保留、现在确认可以公开的尾部；没有保留内容时为空串。
+        """
         ...
 
     def close(self) -> None:
@@ -110,18 +155,36 @@ class PublicTextStep(Protocol):
 
 
 class PublicTextOutputProtection(Protocol):
-    """可选流式能力；开启公开保护的模型宿主必须提供此工厂。"""
+    """可选流式能力；开启公开保护的模型宿主必须提供此工厂。
+
+    `begin_text_step`在保护对象缺少该能力时以`public_output_stream_capability_missing`拒绝。
+    """
 
     def begin_public_text_step(self, *, checkpoint: Callable[[], None]) -> PublicTextStep:
-        """为一个模型步骤创建流式文本保护；返回的步骤由调用方关闭。"""
+        """为一个模型步骤创建流式文本保护；返回的步骤由调用方关闭。
+
+        Args:
+            checkpoint: 取消与期限检查点。
+
+        Returns:
+            新的流式文本保护步骤。
+        """
         ...
 
 
 class PublicRequestProtection(Protocol):
-    """可选的模型请求扫描能力：请求随历史增长，节点数只受累计字节上限约束。"""
+    """可选的模型请求扫描能力：请求随历史增长，节点数只受累计字节上限约束。
+
+    `protect_request_json`在保护对象有这个方法时使用它，否则退回`assert_public_json`。
+    """
 
     def assert_public_request(self, value: JsonValue, *, checkpoint: Callable[[], None]) -> None:
-        """检查一份发往模型的请求可以公开；与`assert_public_json`相比只放宽节点数预算。"""
+        """检查一份发往模型的请求可以公开；与`assert_public_json`相比只放宽节点数预算。
+
+        Args:
+            value: 发往模型的请求JSON。
+            checkpoint: 取消与期限检查点。
+        """
         ...
 
 
@@ -130,6 +193,22 @@ async def _protect[T](check: Callable[[Callable[[], None]], T], cancel: CancelTo
 
     交给`check`的检查点同时观察三件事：Turn取消（`cancel`）、本次期限和父Task取消。扫描是同步的，
     期间不让出事件循环，所以前后各让出一次，使已经排队的取消能够送达。
+
+    流程：
+    1. 让出一次事件循环，交付已排队的父取消；之后才开始计时（期限 = 现在 +
+       `PUBLIC_PROTECTION_TIMEOUT`）；
+    2. 调用检查点，运行`check`，再调用一次检查点；
+    3. 再让出一次事件循环，只检查取消（不检查期限），然后返回结果；
+    4. 任何失败按下面的规则转换：实现抛出的`TimeoutError`不代表本期限耗尽，归为
+       `public_output_protection_failed`；`KernelError`按映射表换成公开错误码，表外的归为
+       `public_output_protection_failed`；其他`Exception`同样归为`public_output_protection_failed`。
+
+    Args:
+        check: 同步检查函数，参数是检查点。
+        cancel: 当前Turn的取消令牌。
+
+    Returns:
+        `check`的返回值。
 
     Raises:
         TurnCancelled: `cancel`已置位，原样传播。
@@ -141,6 +220,7 @@ async def _protect[T](check: Callable[[Callable[[], None]], T], cancel: CancelTo
     deadline = monotonic() + PUBLIC_PROTECTION_TIMEOUT
 
     def check_budget() -> None:
+        """检查Turn取消与本次期限；超过期限时抛出`public_output_timeout`。"""
         cancel.checkpoint()
         if monotonic() >= deadline:
             raise KernelError("public_output_timeout", "公开结果保护超时")
@@ -179,6 +259,11 @@ async def protect_json(
 ) -> None:
     """检查一份JSON值可以公开；`protection`为None时不检查。
 
+    Args:
+        protection: 公开保护对象；为`None`时直接返回。
+        value: 待检查的JSON值。
+        cancel: 当前Turn的取消令牌；检查期间置位时抛出`TurnCancelled`。
+
     Raises:
         TurnCancelled: 检查期间Turn被取消。
         KernelError: 检查未通过或没有做完，错误码见模块说明。
@@ -196,6 +281,11 @@ async def protect_request_json(
 
     保护对象实现了`PublicRequestProtection`时使用请求预算（请求随历史增长，节点数更多）；
     没有该能力的宿主沿用`assert_public_json`的预算，只会更严格而不会放宽。
+
+    Args:
+        protection: 公开保护对象；为`None`时直接返回。
+        value: 发往模型的请求JSON。
+        cancel: 当前Turn的取消令牌；检查期间置位时抛出`TurnCancelled`。
 
     Raises:
         TurnCancelled: 检查期间Turn被取消。
@@ -219,6 +309,11 @@ async def protect_jsonl(
 ) -> None:
     """检查一段完整的JSONL原字节（协议帧或Artifact正文）可以公开；`protection`为None时不检查。
 
+    Args:
+        protection: 公开保护对象；为`None`时直接返回。
+        body: 完整的JSONL原字节。
+        cancel: 当前Turn的取消令牌；检查期间置位时抛出`TurnCancelled`。
+
     Raises:
         TurnCancelled: 检查期间Turn被取消。
         KernelError: 检查未通过或没有做完，错误码见模块说明。
@@ -240,6 +335,12 @@ async def protect_binary_jsonl(
     保护对象必须实现`PublicBinaryOutputProtection`；缺少该能力时以
     `public_output_binary_capability_missing`拒绝，不静默降级为只扫描JSON文本。
     `protection`为None时不检查。
+
+    Args:
+        protection: 公开保护对象；为`None`时直接返回。
+        body: 完整的JSONL原字节。
+        decoder: 从原字节解出二进制流的函数。
+        cancel: 当前Turn的取消令牌；检查期间置位时抛出`TurnCancelled`。
 
     Raises:
         TurnCancelled: 检查期间Turn被取消。
@@ -265,6 +366,13 @@ async def begin_text_step(
 
     返回的步骤归调用方所有，必须用`close_text_step`关闭。创建过程中的任何失败都会先关闭已经
     得到的步骤，再抛出。
+
+    Args:
+        protection: 公开保护对象；为`None`时返回`None`。
+        cancel: 当前Turn的取消令牌；检查期间置位时抛出`TurnCancelled`。
+
+    Returns:
+        新的流式文本保护步骤；`protection`为`None`时为`None`。
 
     Raises:
         TurnCancelled: Turn被取消。
@@ -306,6 +414,9 @@ async def protect_text(
         content_id: 文本块的标识；同一步骤里的不同文本块各自保留尾部。
         text: 要追加的增量；None表示结束该文本块并取回保留的尾部。
         cancel: 当前Turn的取消令牌。
+
+    Returns:
+        此刻可以安全公开的原文；`step`为`None`时是`text`本身（`text`为`None`时是空串）。
 
     Raises:
         TurnCancelled: Turn被取消。
