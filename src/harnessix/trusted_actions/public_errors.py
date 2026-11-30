@@ -113,13 +113,17 @@ PUBLIC_OUTPUT_REJECTIONS = frozenset(
         "public_output_binary_capability_missing",
     )
 )
-# 网关各阶段可公开的错误码与固定消息：`context`只有内置回滚的归属与参数拒绝；`review`含Artifact
-# 发布拒绝、回滚冲突与Review检查做不完（ADR 0174）；`output`含Artifact发布拒绝、公开保护拒绝、
-# 投影预算与Secret拒绝、Process终态输出错误。
+# 网关各阶段可公开的错误码与固定消息：`context`只有内置回滚的归属、参数与旧版本记录拒绝；
+# `review`含Artifact发布拒绝、回滚冲突与Review检查做不完（ADR 0174）；`output`含Artifact发布拒绝、
+# 公开保护拒绝、投影预算与Secret拒绝、Process终态输出错误。
 _GATEWAY_ERRORS: dict[PublicGatewayStage, dict[str, str]] = {
     "context": {
         "workspace_rollback_not_owned": "该Patch不属于本会话的成功修改",
         "workspace_rollback_arguments_invalid": "Patch回滚参数不符合契约",
+        # 0.10.0b40及更早版本记录的修改，当前版本无法复核（ADR 0200）。
+        "workspace_patch_recorded_by_old_version": (
+            "这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚"
+        ),
     },
     "review": {
         **_ARTIFACT_PUBLICATION_ERRORS,

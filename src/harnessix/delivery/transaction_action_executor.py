@@ -14,6 +14,7 @@ from harnessix.delivery.diff import build_workspace_diff
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action_contracts import build_workspace_action_review
+from harnessix.delivery.workspace_patch_errors import EDIT_RECORDED_BY_OLD_VERSION
 from harnessix.domain.errors import KernelError
 from harnessix.execution.public_tool_contracts import (
     MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES,
@@ -78,7 +79,9 @@ class WorkspaceTransactionActionExecutor:
         `reconcile`核对。租约在任何情况下都会释放。
 
         流程：
-        1. 加载并核对已保存的事务（`record_loader`）；不存在时抛错，不重建。
+        1. 加载并核对已保存的事务（`record_loader`）；不存在时抛错，不重建。旧版本记录、当前版本
+           无法复核的事务（`workspace_patch_recorded_by_old_version`）直接返回`failed`：此时还没有
+           取得租约，也没有写入任何文件。
         2. 以`workspace-patch:<计划ID>`为持有者取得Workspace租约；被他人占用时抛错，未写任何文件。
         3. 循环：先`await asyncio.sleep(0)`让出事件循环（取消只在这里生效），再同步调用一次
            `publish_next`提交一个成员，直到记录为`published`。
@@ -92,7 +95,8 @@ class WorkspaceTransactionActionExecutor:
             arguments: Route冻结的参数对象。
 
         Returns:
-            `succeeded`结论（见`_outcome`）。
+            `succeeded`结论（见`_outcome`）；第1步遇到旧版本记录的事务时为`failed`
+            （`workspace_patch_recorded_by_old_version`）。
 
         Raises:
             KernelError: 加载、租约与发布的错误原样传出，见`record_loader`、
@@ -100,7 +104,12 @@ class WorkspaceTransactionActionExecutor:
             asyncio.CancelledError: 任务在成员之间被取消。
         """
         # 第1步：只加载已保存的事务。
-        record = self._record_loader(plan, arguments)
+        try:
+            record = self._record_loader(plan, arguments)
+        except KernelError as error:
+            if error.code != EDIT_RECORDED_BY_OLD_VERSION:
+                raise
+            return ActionExecutionOutcome(kind="failed", error_code=EDIT_RECORDED_BY_OLD_VERSION)
         root = self._workspace_root(plan.execution.workspace.workspace_id)
         lease = self._leases.acquire(
             record.plan.source.workspace_id,
@@ -135,6 +144,8 @@ class WorkspaceTransactionActionExecutor:
         - 全部成员已是后像：`succeeded`，输出与执行成功时相同（`origin`为`recovery`）。
         - 没有任何成员被写入：`failed`（`delivery_not_applied`）。
         - 只写了一部分、磁盘与计划对不上，或事务记录不存在：`manual_intervention`。
+        - 事务由旧版本记录、当前版本无法复核：`manual_intervention`
+          （`workspace_patch_recorded_by_old_version`），Route因此结算，启动恢复不会被它阻塞。
 
         不取租约，不写Workspace文件。
 
@@ -144,8 +155,8 @@ class WorkspaceTransactionActionExecutor:
 
         Returns:
             核对结论：`succeeded`、`failed`（`delivery_not_applied`）或`manual_intervention`
-            （`delivery_plan_missing`事务不存在、`delivery_partial_effect`只写了一部分，或记录的
-            `diverged`/`unknown`原因码）。
+            （`delivery_plan_missing`事务不存在、`workspace_patch_recorded_by_old_version`旧版本
+            记录的事务、`delivery_partial_effect`只写了一部分，或记录的`diverged`/`unknown`原因码）。
 
         Raises:
             KernelError: 加载时除“事务不存在”以外的错误、核对时的观察与保存错误原样传出，
@@ -158,6 +169,10 @@ class WorkspaceTransactionActionExecutor:
                 return ActionExecutionOutcome(
                     kind="manual_intervention",
                     error_code="delivery_plan_missing",
+                )
+            if error.code == EDIT_RECORDED_BY_OLD_VERSION:
+                return ActionExecutionOutcome(
+                    kind="manual_intervention", error_code=EDIT_RECORDED_BY_OLD_VERSION
                 )
             raise
         root = self._workspace_root(plan.execution.workspace.workspace_id)

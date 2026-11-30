@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 66
-code_revision: f55a206d5609867665323e554cfe89f929495556
+version: 67
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -44,6 +44,12 @@ supersedes: []
 ---
 
 # Delivery模块设计
+
+## 当前增量：旧版本记录的edit事务给出明确结论（ADR 0200）
+
+- [`trusted_action._validate_transaction`](../../src/harnessix/delivery/trusted_action.py)按事务计划的`created_at`判断它是否由0.10.0b40或更早的版本记录：早于`EDIT_NEWLINE_SEMANTICS_RELEASED_AT`（0.10.0b41的标签时间，2026-11-14T15:58:11Z）。这类事务里的edit成员重新应用编辑失败、或后像与记录不等时，`_is_reapplied_edit`报`workspace_patch_recorded_by_old_version`（[`workspace_patch_errors.edit_recorded_by_old_version_error`](../../src/harnessix/delivery/workspace_patch_errors.py)），不再报`workspace_patch_precondition_failed`或编辑错误。缺少前像读取端口仍原样报`delivery_action_mismatch`；发布时间之后创建的事务不受影响。
+- [`transaction_action_executor`](../../src/harnessix/delivery/transaction_action_executor.py)：`execute`加载到这类事务时返回`failed`（此时没有取得租约，也没有写入文件）；`reconcile`返回`manual_intervention`，启动恢复因此能结算这条Route，不会以`product_action_recovery_incomplete`阻止启动。
+- ADR 0141之前语义的复核（`recorded_sha256`）仍然保留，所以这类事务现在照常复核通过；删除它的批次之后，0.10.0b1–b40里CRLF文件上的单行锚点edit会得到上面的结论。
 
 ## 当前增量：补丁可以写密钥与证书文件，其内容从不显示（ADR 0172）
 
@@ -1420,6 +1426,7 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 67 | ADR 0200增量 | 2026-11-30 | 0.10.0b40及更早记录、当前语义复核不通过的edit事务报`workspace_patch_recorded_by_old_version`；执行为`failed`、对账为`manual_intervention`，不阻塞启动 |
 | 66 | ADR 0179增量 | 2026-11-28 | 补丁规划的路径类拒绝按模型所发参数定位到`files[i]`（[`patch_path_denial.py`](../../src/harnessix/delivery/patch_path_denial.py)，规则与`trusted_action._normalized_files`、`planner._protected`一致，只引用下标与固定保护名称）；成功结果在有说明时为`harnessix.workspace-patch-output/v3`（`transaction_action_executor._published_output`，说明来自`workspace_patch_notes`），没有说明时仍是v2、字节不变；事务、租约、游标与恢复不变 |
 | 63 | 第二轮合入 | 2026-11-14 | replace与delete缺`expected_sha256`时补本线程历史里最近读到的摘要；未执行拒绝的说明改为写给模型的英文并带`files[i]`、`edits[j]`下标与整批未应用的事实，目标是目录或缺失时各有改法（ADR 0129）；规划前的路径冲突与目标种类判断沿用主线的Windows实现 |
 | 62 | `33f91ad7` 增量 | 2026-11-13 | Windows事务端口新建文件时补建缺失的父目录，失败与回滚时按句柄清理本次补建的空目录；Windows批次的文件与父目录冲突在规划期拒绝（ADR 0137第2版，Beta Issue #16） |
