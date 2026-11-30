@@ -15,13 +15,21 @@ from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import ExecutionContract
 
 
+# 执行器返回值与网关输出投影的预算；由宿主持有，模型参数与回调都不能修改。本包只使用默认值
+# 实例`DEFAULT_OUTPUT_BUDGET`。
 class ActionOutputBudget(ExecutionContract):
     """宿主持有的终态返回/投影预算，不能由模型参数或回调返回值修改。"""
 
+    # 合同版本标识，固定值。
     spec_version: Literal["harnessix.action-output-budget/v1"] = "harnessix.action-output-budget/v1"
+    # 紧凑JSON编码后的UTF-8字节数上限，默认与最大值都是1 MiB。
     max_bytes: int = Field(default=1024 * 1024, ge=1, le=1024 * 1024)
+    # 嵌套深度上限（顶层值的深度为1），默认与最大值都是64层。
     max_depth: int = Field(default=64, ge=1, le=64)
+    # 排程的节点数上限（对象的每个成员计键与值两个节点，数组每个元素一个节点，另加顶层值），
+    # 默认与最大值都是10256。
     max_nodes: int = Field(default=10256, ge=1, le=10256)
+    # 一次投影或返回值处理的时限（秒），默认10秒，允许0.001～30秒。
     timeout_seconds: float = Field(default=10.0, ge=0.001, le=30.0)
 
 
@@ -30,7 +38,15 @@ DEFAULT_OUTPUT_BUDGET = ActionOutputBudget()
 
 
 def projection_checkpoint(cancel: CancelToken, deadline: float) -> None:
-    """同步有界处理也检查取消和时限，不依赖事件循环及时运行超时回调。"""
+    """同步有界处理也检查取消和时限，不依赖事件循环及时运行超时回调。
+
+    Args:
+        cancel: 本次处理的取消令牌；已取消时`checkpoint()`抛出取消异常。
+        deadline: 处理期限，`time.monotonic()`时钟上的秒数。
+
+    Raises:
+        KernelError: `trusted_action_output_timeout`，当前单调时钟已到达或超过期限。
+    """
 
     cancel.checkpoint()
     if monotonic() >= deadline:
@@ -38,13 +54,37 @@ def projection_checkpoint(cancel: CancelToken, deadline: float) -> None:
 
 
 def projection_checkpointer(cancel: CancelToken, deadline: float) -> Callable[[], None]:
-    """只识别本次公开处理新增的父Task取消；已处理计数不污染后续对账。"""
+    """构造供同步投影反复调用的检查函数：先查父Task的新取消请求，再查取消令牌与时限。
+
+    只识别本次公开处理开始之后父Task新收到的取消请求；此前已处理过的取消计数不影响后续对账。
+
+    Args:
+        cancel: 本次处理的取消令牌。
+        deadline: 处理期限，`time.monotonic()`时钟上的秒数。
+
+    Returns:
+        无参检查函数；取消或超时时抛出异常。
+    """
 
     return parent_cancel_checkpointer(lambda: projection_checkpoint(cancel, deadline))
 
 
 def _string_bytes(value: str, remaining: int) -> int:
-    """先限制字符数，再计算转义后的UTF-8长度，避免先分配无界字符串。"""
+    """先限制字符数，再计算转义后的UTF-8长度，避免先分配无界字符串。
+
+    字符数超过剩余字节预算的字符串，编码后一定也超过预算（每个字符至少1个字节），所以先比较
+    Unicode字符数即可提前拒绝。
+
+    Args:
+        value: 原生字符串。
+        remaining: 剩余的字节预算（UTF-8字节数）。
+
+    Returns:
+        该字符串编码为JSON（含两侧引号与转义，不转义非ASCII）后的UTF-8字节数。
+
+    Raises:
+        KernelError: `trusted_action_output_limit`，Unicode字符数超过`remaining`。
+    """
 
     if len(value) > remaining:
         raise KernelError("trusted_action_output_limit", "Action输出投影超过资源上限")
@@ -52,7 +92,19 @@ def _string_bytes(value: str, remaining: int) -> int:
 
 
 def _scalar_bytes(value: object, remaining: int) -> int:
-    """只处理精确原生标量，不调用扩展对象的字符串化或序列化方法。"""
+    """计算一个原生JSON标量的紧凑编码字节数；只处理精确原生类型，不调用扩展对象的方法。
+
+    Args:
+        value: 标量：`str`、`None`、`bool`、`int`或有限`float`，类型必须恰好是这些内置类型。
+        remaining: 剩余的字节预算（UTF-8字节数），只用于字符串的提前拒绝。
+
+    Returns:
+        编码字节数：`null`为4，`true`为4，`false`为5，整数与浮点数为其JSON文本长度。
+
+    Raises:
+        KernelError: `trusted_action_output_limit`字符串超长或整数超过128位；
+            `trusted_action_output_mismatch`其他类型（含子类、NaN与无穷大）。
+    """
 
     if type(value) is str:
         return _string_bytes(value, remaining)
@@ -88,13 +140,22 @@ def _inspect_projection(
     不变量：“正在展开”的集合正好是当前路径上的容器，所以同一容器在其中再次出现就是环；
     已经退出的容器再次出现只是合法的共享子树，照常再计一次。
 
+    Args:
+        value: 待预检的值。
+        budget: 深度、节点数与字节数预算。
+        cancel: 本次处理的取消令牌。
+        deadline: 处理期限，`time.monotonic()`时钟上的秒数。
+
     Raises:
         KernelError: `trusted_action_output_limit`超过深度、节点数或字节数预算；
-            `trusted_action_output_mismatch`出现环、非字符串键或非原生JSON值。
+            `trusted_action_output_mismatch`出现环、非字符串键或非原生JSON值；
+            `trusted_action_output_timeout`超过期限。
     """
 
     stack: list[tuple[object, int, bool]] = [(value, 1, False)]
+    # 当前路径上正在展开的容器的`id`；用来区分环与共享子树。
     open_container_ids: set[int] = set()
+    # 已排程的节点数（含顶层值）与累计的紧凑JSON编码字节数。
     scheduled_node_count, size = 1, 0
     while stack:
         projection_checkpoint(cancel, deadline)
@@ -128,6 +189,17 @@ def _enter_container(
     节点预算在压栈之前检查：成员数超出节点预算的容器在压入任何子节点之前就被拒绝。自身字节数
     = 2（一对括号）+ 成员数−1（逗号）+ 对象的成员数（冒号）；子节点的字节数在弹出时再计。
 
+    Args:
+        item: 要展开的容器，类型恰好是`dict`或`list`。
+        depth: 容器自身的深度；子节点的深度是它加1。
+        stack: 遍历栈，本函数向其压入退出标记与子节点。
+        open_container_ids: 当前路径上正在展开的容器`id`集合，本函数加入`item`。
+        scheduled_node_count: 展开前已排程的节点数。
+        budget: 节点数预算的来源。
+
+    Returns:
+        (新的已排程节点数, 容器自身的编码字节数)。
+
     Raises:
         KernelError: `trusted_action_output_mismatch`容器在自己内部再次出现（环）或对象有非字符串
             键；`trusted_action_output_limit`排程的节点数超过预算。
@@ -157,7 +229,26 @@ def _enter_container(
 def bounded_projection(
     value: object, *, budget: ActionOutputBudget, cancel: CancelToken, deadline: float
 ) -> JsonValue:
-    """预检后复制原生JSON；仅有界数据进入Pydantic、摘要及Tool Result构造。"""
+    """预检后复制原生JSON；仅有界数据进入Pydantic、摘要及Tool Result构造。
+
+    流程：
+    1. `_inspect_projection`按预算预检，不编码；
+    2. 编码为紧凑JSON，再独立核对UTF-8字节数不超过`max_bytes`；
+    3. 解码得到与输入不共享对象的副本；每一步之间检查取消与时限。
+
+    Args:
+        value: 待复制的值，来自执行器或输出Provider，尚未信任。
+        budget: 预算，本包传入`DEFAULT_OUTPUT_BUDGET`。
+        cancel: 本次处理的取消令牌。
+        deadline: 处理期限，`time.monotonic()`时钟上的秒数。
+
+    Returns:
+        原生JSON值的副本。
+
+    Raises:
+        KernelError: `trusted_action_output_limit`超出预算；`trusted_action_output_timeout`超时；
+            `trusted_action_output_mismatch`含环、非字符串键、非原生JSON值，或编码失败。
+    """
 
     try:
         _inspect_projection(value, budget, cancel, deadline)
