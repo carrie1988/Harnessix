@@ -22,13 +22,28 @@ from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 
 
 def _checkpoint() -> None:
-    """清单只读已落盘的计划与父目录历史，沿用调用方的整体期限。"""
+    """空检查点：清单只读已落盘的计划与父目录历史，沿用调用方的整体期限，不另行检查。"""
 
 
 def planned_new_directories(
     plan: WorkspaceTransactionPlan, read_blob: Callable[[str], bytes]
 ) -> tuple[str, ...]:
-    """返回该计划发布时要补建的父目录，由浅到深；计划不新建文件或父目录都已存在时为空。"""
+    """返回该计划发布时要补建的父目录，由浅到深；计划不新建文件或父目录都已存在时为空。
+
+    规则：来源快照里访问方式为`read`、种类为`missing`、且是某个新建文件（前像`absent`）的祖先的
+    Workspace目录。第2代快照的父目录观察从父目录历史Blob读出，第1代直接取快照资源。
+
+    Args:
+        plan: 已保存的事务计划。
+        read_blob: 按摘要读取Blob的函数（第2代快照需要）。
+
+    Returns:
+        规范路径按字典序排序（祖先排在后代之前）的目录元组；没有时为空元组。
+
+    Raises:
+        KernelError: `workspace_closure_corrupt`父目录历史损坏；`read_blob`的其他错误原样传出。
+    """
+    # 本计划新建的文件；只有它们之上的缺失目录会被补建。
     created = [item.path for item in plan.mutations if item.before.presence == "absent"]
     if not created:
         return ()
@@ -54,6 +69,12 @@ def remove_empty_directories(root: Path, directories: Sequence[str]) -> None:
 
     rmdir只删除空目录且不跟随符号链接；父目录链仍逐段no-follow打开。清理是尽力而为：
     调用方的事务已经发布，留下一个空目录不改变任何文件内容。
+
+    Windows上交给`remove_empty_windows_directories`按句柄删除。
+
+    Args:
+        root: Workspace根目录。
+        directories: 要尝试删除的目录的规范路径（通常来自`planned_new_directories`）。
     """
     if not directories:
         return
