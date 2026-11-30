@@ -1417,6 +1417,7 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 | `ToolCatalog` | [`tool_catalog.py`](../../src/harnessix/agent/tool_catalog.py) | 已注册工具的契约校验；按当前Turn选出本步向模型广告的工具 | 无 |
 | `HostNoticePublisher` | [`host_notices.py`](../../src/harnessix/agent/host_notices.py) | 请求说明、工具步骤说明、Session基线说明的落账 | 无 |
 | `CompactionCoordinator` | [`compaction_runner.py`](../../src/harnessix/agent/compaction_runner.py) | 为每个模型步骤准备并提交模型历史；判断、规划、请求摘要、校验并激活压缩窗口；核对历史引用的Artifact | 主动压缩的退避点、改用独立或写短摘要请求的Turn |
+| `SummaryReader`、`close_compaction` | [`summary_stream.py`](../../src/harnessix/agent/summary_stream.py)、[`compaction_closing.py`](../../src/harnessix/agent/compaction_closing.py) | 读取压缩摘要流：请求意图先落账再允许付费请求，用量与尝试终态逐条落账，正文只允许一个文本块且不超过预留；按失败、取消或中断结算仍开放的压缩记录 | 无 |
 | `ModelRequestBuilder` | [`model_request.py`](../../src/harnessix/agent/model_request.py) | 为一个模型步骤准备Context并提交检查记录，核对已有尝试的费用，估算保守输入，计算允许的输出上限，提交`calling_model`后组装正式请求 | 无 |
 | `ModelSampler` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 一个模型步骤的采样：请求公开检查，逐个校验Provider事件并随流提交正文、尝试与用量，修复、核对并原子提交调用组 | 无（一次采样的流状态`_StepStreamState`只存在于那一次调用中） |
 | `ModelStepCloser` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 本步没有工具调用时在Thread锁内关闭这一步：进入`finalizing`，或补发宿主说明、因Steering、调用拒绝回到`preparing_context` | 无 |

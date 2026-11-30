@@ -10,7 +10,6 @@
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
-    "src/harnessix/agent/compaction_runner.py": 806,
     "src/harnessix/agent/runtime.py": 1248,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
@@ -19,16 +18,8 @@
   },
   "approved_oversized_symbols": {
     "harnessix.agent.compaction_runner:CompactionCoordinator": {
-      "max_lines": 677,
+      "max_lines": 431,
       "max_decision_complexity": 0
-    },
-    "harnessix.agent.compaction_runner:CompactionCoordinator._run_compaction": {
-      "max_lines": 146,
-      "max_decision_complexity": 12
-    },
-    "harnessix.agent.compaction_runner:CompactionCoordinator._summary_text": {
-      "max_lines": 229,
-      "max_decision_complexity": 53
     },
     "harnessix.agent.model_input_budget:estimate_model_input_tokens": {
       "max_lines": 46,
