@@ -5,24 +5,30 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.contracts import WorkspaceTransactionRecord
 from harnessix.delivery.planner import _target_kind
+from harnessix.delivery.rollback_action import (
+    WorkspaceRollbackInput,
+    build_workspace_rollback_definition,
+)
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import (
     PRODUCT_ACTION_SOURCE,
     WORKSPACE_PATCH_TOOL,
     WorkspacePatchActionExecutor,
     WorkspacePatchTransactionPlanner,
+    WorkspaceRootResolver,
     build_workspace_patch_definition,
     workspace_patch_descriptor,
 )
@@ -65,7 +71,7 @@ from harnessix.trusted_actions.contracts import (
     CodingActionInvocation,
     build_trusted_tool_binding,
 )
-from harnessix.trusted_actions.router import TrustedActionRouter
+from harnessix.trusted_actions.router import TrustedActionDefinition, TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.contracts import WorkspaceLease
 from harnessix.workspace.leases import WorkspaceLeaseStore
@@ -740,6 +746,77 @@ def test_disabled_patch_is_omitted_without_router_binding(tmp_path: Path) -> Non
     assert composition.report.capabilities[0].status == "omitted"
     assert composition.report.capabilities[0].reason_code == "disabled"
     assert router.bindings() == ()
+    transactions.close()
+    leases.close()
+    plans.close()
+    audit.close()
+
+
+@pytest.mark.parametrize(
+    ("build_definition", "arguments"),
+    [
+        (build_workspace_patch_definition, _proposal()),
+        (build_workspace_rollback_definition, WorkspaceRollbackInput(transaction_id=uuid4())),
+    ],
+    ids=["patch", "rollback"],
+)
+def test_resolution_without_parent_history_port_is_refused(
+    tmp_path: Path,
+    build_definition: Callable[
+        [SQLiteWorkspaceTransactionStore, WorkspaceLeaseStore, WorkspaceRootResolver],
+        TrustedActionDefinition,
+    ],
+    arguments: BaseModel,
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    environment = build_fixed_product_action_environment(root)
+    transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    leases = WorkspaceLeaseStore(tmp_path / "leases.db")
+    definition = build_definition(transactions, leases, environment.workspace_root)
+
+    with pytest.raises(KernelError) as refused:
+        definition.resolve(arguments, environment.context(str(root)))
+
+    assert refused.value.code == "workspace_closure_unavailable"
+    transactions.close()
+    leases.close()
+
+
+def test_router_without_parent_history_port_saves_no_patch_route(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    environment = build_fixed_product_action_environment(root)
+    transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
+    leases = WorkspaceLeaseStore(tmp_path / "leases.db")
+    router = TrustedActionRouter(
+        plans=plans, audit=audit, workspace_root=environment.workspace_root
+    )
+    router.register(
+        build_workspace_patch_definition(transactions, leases, environment.workspace_root)
+    )
+    descriptor = workspace_patch_descriptor()
+    invocation = CodingActionInvocation(
+        invocation_id=uuid4(),
+        source="builtin",
+        source_id=PRODUCT_ACTION_SOURCE,
+        tool=descriptor.name,
+        tool_version=descriptor.version,
+        tool_fingerprint=tool_fingerprint(descriptor),
+        arguments=_proposal().model_dump(mode="json"),
+        idempotency_key=_sha("no-parent-history"),
+    )
+
+    with pytest.raises(KernelError) as refused:
+        router.plan(invocation, environment.context(str(root)))
+
+    # Resolver的内部码不在公开码表里，Router按固定合同公开为action_plan_failed。
+    assert refused.value.code == "action_plan_failed"
+    with pytest.raises(KernelError) as missing:
+        audit.load(invocation.invocation_id)
+    assert missing.value.code == "action_route_not_found"
     transactions.close()
     leases.close()
     plans.close()

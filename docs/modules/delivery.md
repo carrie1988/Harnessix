@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 71
+version: 72
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -20,6 +20,7 @@ related_adrs:
   - docs/adr/0137-create-with-missing-parent-directories.md
   - docs/adr/0141-newline-aware-exact-edits.md
 related_tests:
+  - tests/delivery/test_trusted_action_patch.py
   - tests/product_config/test_patch_key_certificate_files.py
   - tests/delivery/test_key_certificate_patch_policy.py
   - tests/delivery/test_windows_short_names.py
@@ -45,6 +46,21 @@ supersedes: []
 
 # Delivery模块设计
 
+## 当前增量：补丁与回滚只按父目录历史规划（ADR 0200）
+
+- [`trusted_action.resolve_workspace_patch`](../../src/harnessix/delivery/trusted_action.py)与
+  [`rollback_action.resolve_workspace_rollback`](../../src/harnessix/delivery/rollback_action.py)删除`parent_closure`参数：
+  每个目标一项写资源，另有根目录`.`的读资源，父目录由快照的父目录历史覆盖；不再有逐级声明父目录读资源、
+  捕获第1代快照的分支。产品装配（`action_composition._product_call_context`）总是把Router的父目录历史端口
+  接到这两个工具的规划上下文上，b1–b63的产品从未走到这个分支。
+- 两个工具的Resolver先调用`trusted_action.require_parent_history`：规划上下文没有父目录历史端口（宿主装配不完整）
+  时以`workspace_closure_unavailable`拒绝，不声明资源、不读工作区、不保存Route。这个码不在Resolver的公开码表里，
+  经Router规划时公开为`action_plan_failed`，公开合同不变。
+- [`action_transaction_planning`](../../src/harnessix/delivery/action_transaction_planning.py)对冻结第1代快照的Route
+  报`delivery_plan_invalid`的检查保留为防御性复核。
+- 测试：`tests/delivery/test_trusted_action_patch.py`验证没有父目录历史端口的规划上下文在解析时被拒绝、Router不保存
+  Route，补丁与回滚的Resolver各有一例。
+
 ## 当前增量：事务领域只保留当前代际（ADR 0200）
 
 - 当前写入的只有两代：补丁与回滚经[`planner_v2.prepare_workspace_transaction_v2`](../../src/harnessix/delivery/planner_v2.py)
@@ -55,7 +71,7 @@ supersedes: []
 - 删除第1版规划器`planner.prepare_workspace_transaction`（第1代快照，把每级父目录列为快照资源）及其
   `_snapshot_requests`、`_build_plan`；`planner.py`只保留两代共用的输入输出类型、路径检查与前后像计算。
   [`action_transaction_planning`](../../src/harnessix/delivery/action_transaction_planning.py)遇到冻结第1代快照的
-  Route（Router没有提供父目录历史端口）在读取工作区之前以`delivery_plan_invalid`拒绝。
+  Route在读取工作区之前以`delivery_plan_invalid`拒绝；没有父目录历史端口的规划此后已在解析阶段拒绝，见本文开头的增量。
 - 删除只由第1版规划器产生的保留权限代际Plan v3、Record v3；`stored-record/v4`壳的`domain_spec_version`只能是v4。
   [`workspace_record_codec`](../../src/harnessix/delivery/workspace_record_codec.py)只登记壳v3、v4与领域v2、v4：
   装领域v1的`stored-record/v2`壳、装领域v3的v4壳与整条内联的记录一样按`delivery_store_corrupt`报告。
@@ -1276,7 +1292,7 @@ OID长度识别SHA-1/SHA-256。Git二进制身份和版本进入Binding，但没
 
 ### 46.1 输入与事务身份
 
-[`trusted_action_contracts.py`](../../src/harnessix/delivery/trusted_action_contracts.py)定义严格`WorkspacePatchInput`和Review JSONL。提案最多16个文件、512 KiB UTF-8正文，操作必须为带前置条件的`create/replace/delete`。每个规范文件生成写资源和父目录读资源；操作、before/after SHA及模式进入Action资源属性。
+[`trusted_action_contracts.py`](../../src/harnessix/delivery/trusted_action_contracts.py)定义严格`WorkspacePatchInput`和Review JSONL。提案最多16个文件、512 KiB UTF-8正文，操作必须为带前置条件的`create/replace/delete`。每个规范文件生成写资源，另有根目录读资源，父目录由快照的父目录历史覆盖；操作、before/after SHA及模式进入Action资源属性。
 
 模型可见Schema通过三个`oneOf`分支发布既有操作组合：create需要非null完整content和mode，
 expected_sha256省略或null；replace需要非null完整expected_sha256、content和mode；
@@ -1380,6 +1396,7 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 72 | ADR 0200增量 | 2026-11-30 | 补丁与回滚的Resolver删除`parent_closure`参数与逐级声明父目录读资源的第1代分支，只按父目录历史规划；规划上下文没有父目录历史端口时以`workspace_closure_unavailable`在解析阶段拒绝（经Router公开为`action_plan_failed`），不保存Route |
 | 71 | ADR 0200增量 | 2026-11-30 | 事务领域只保留当前代际：删除第1版规划器、Plan/Record v3、装领域v1的`stored-record/v2`壳与v4壳里的领域v3及5个Schema，`stored-record/v4`只装领域v4；第1代快照的Route规划报`delivery_plan_invalid`；发布复核与补建目录只读父目录历史；停机备份按记录形状拒绝旧数据；测试夹具改用当前规划器 |
 | 70 | ADR 0200增量 | 2026-11-30 | 删除ADR 0141之前编辑语义的复核：`_apply_workspace_exact_edits`与`_reapply_edits`不再传记录的后像摘要，0.10.0b40及更早按旧语义记录的edit事务得到`workspace_patch_recorded_by_old_version` |
 | 69 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：事务库不再接受与升级存储版本"1"，不再读取整条内联、没有壳的第1版记录；删除不再生成的`workspace-patch-input-v1` Schema |
