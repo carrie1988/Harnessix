@@ -481,9 +481,9 @@ class SafeFallbackProvider:
                         )
                         continue
                     if isinstance(event, ResponseFailed):
-                        following = self._fallback_target(position, event, exposed=exposed)
-                        if following is not None and self._record_switch(
-                            request, candidate, following, event
+                        following = _fallback_target(self, position, event, exposed=exposed)
+                        if following is not None and _record_switch(
+                            self, request, candidate, following, event
                         ):
                             switched = True
                             break
@@ -497,57 +497,6 @@ class SafeFallbackProvider:
                     yield event
             if not switched:
                 return
-
-    def _fallback_target(
-        self, position: int, event: ResponseFailed, *, exposed: bool
-    ) -> ProviderCandidate | None:
-        """返回第`position`个候选失败后可以改用的下一个候选；不能切换时返回None。
-
-        只有同时满足以下条件才能切换：还没有任何响应内容到达过调用方（`exposed`为假）；失败可重试，
-        且错误码属于`_FALLBACK_CODES`（传输、限流、服务端内部错误）；后面还有候选；有记录决策的
-        状态库。
-        """
-        can_switch = (
-            not exposed
-            and event.retryable
-            and event.code in _FALLBACK_CODES
-            and position + 1 < len(self.candidates)
-            and self.audit is not None
-        )
-        return self.candidates[position + 1] if can_switch else None
-
-    def _record_switch(
-        self,
-        request: ModelRequest,
-        candidate: ProviderCandidate,
-        following: ProviderCandidate,
-        event: ResponseFailed,
-    ) -> bool:
-        """把“从`candidate`改用`following`”的决策写入状态库的Fallback链，返回是否写入成功。
-
-        写入时抛出的任何`Exception`都视为写入失败（返回假），调用方据此不切换；`BaseException`
-        （例如取消）照常向上抛出。
-        """
-        audit = self.audit
-        try:
-            assert audit is not None
-            audit.record_fallback(
-                config_sha256=self.config_sha256,
-                thread_id=request.thread_id,
-                turn_id=request.turn_id,
-                step=request.step,
-                from_profile=candidate.profile.profile_id,
-                from_provider=candidate.definition.provider_id,
-                to_profile=following.profile.profile_id,
-                to_provider=following.definition.provider_id,
-                failure_code=cast(
-                    Literal["transport", "rate_limit", "provider_internal"],
-                    event.code,
-                ),
-            )
-        except Exception:
-            return False
-        return True
 
     async def aclose(self) -> None:
         """按与构造相反的顺序关闭全部候选Provider；可重复调用。
@@ -575,6 +524,59 @@ class SafeFallbackProvider:
 
     async def __aexit__(self, *_: object) -> None:
         await self.aclose()
+
+
+def _fallback_target(
+    provider: SafeFallbackProvider, position: int, event: ResponseFailed, *, exposed: bool
+) -> ProviderCandidate | None:
+    """返回`provider`的第`position`个候选失败后可以改用的下一个候选；不能切换时返回None。
+
+    只有同时满足以下条件才能切换：还没有任何响应内容到达过调用方（`exposed`为假）；失败可重试，
+    且错误码属于`_FALLBACK_CODES`（传输、限流、服务端内部错误）；后面还有候选；有记录决策的
+    状态库。
+    """
+    can_switch = (
+        not exposed
+        and event.retryable
+        and event.code in _FALLBACK_CODES
+        and position + 1 < len(provider.candidates)
+        and provider.audit is not None
+    )
+    return provider.candidates[position + 1] if can_switch else None
+
+
+def _record_switch(
+    provider: SafeFallbackProvider,
+    request: ModelRequest,
+    candidate: ProviderCandidate,
+    following: ProviderCandidate,
+    event: ResponseFailed,
+) -> bool:
+    """把“从`candidate`改用`following`”的决策写入状态库的Fallback链，返回是否写入成功。
+
+    写入时抛出的任何`Exception`都视为写入失败（返回假），调用方据此不切换；`BaseException`
+    （例如取消）照常向上抛出。
+    """
+    audit = provider.audit
+    try:
+        assert audit is not None
+        audit.record_fallback(
+            config_sha256=provider.config_sha256,
+            thread_id=request.thread_id,
+            turn_id=request.turn_id,
+            step=request.step,
+            from_profile=candidate.profile.profile_id,
+            from_provider=candidate.definition.provider_id,
+            to_profile=following.profile.profile_id,
+            to_provider=following.definition.provider_id,
+            failure_code=cast(
+                Literal["transport", "rate_limit", "provider_internal"],
+                event.code,
+            ),
+        )
+    except Exception:
+        return False
+    return True
 
 
 def provider_secret_references(
