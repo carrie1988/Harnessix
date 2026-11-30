@@ -29,6 +29,13 @@ class _StdioReader:
     """
 
     def __init__(self, stream: BinaryIO, max_message_bytes: int) -> None:
+        """创建读取队列并启动守护读取线程。
+
+        Args:
+            stream: 二进制输入流（通常是stdin）。
+            max_message_bytes: 单帧字节上限，取构造时服务端的值；一次最多读入比它多1个字节，
+                供下游判定超长。
+        """
         self._stream = stream
         self._max_message_bytes = max_message_bytes
         self._loop = asyncio.get_running_loop()
@@ -73,7 +80,14 @@ class _StdioReader:
                 return
 
     async def readline(self) -> bytes:
-        """取下一行；EOF时返回空字节串，读取线程出过错时抛出那个异常。"""
+        """取下一行；读取线程在交付之前一直阻塞在容量为1的队列上。
+
+        Returns:
+            读到的一行（含行尾换行，最多`max_message_bytes + 1`字节）；EOF时返回空字节串。
+
+        Raises:
+            BaseException: 读取线程读取时遇到的异常，原样重新抛出。
+        """
         item = await self._inbox.get()
         if isinstance(item, BaseException):
             raise item
@@ -102,6 +116,13 @@ class _StdioWriter:
     """
 
     def __init__(self, stream: BinaryIO, max_outbound_messages: int) -> None:
+        """创建写队列并启动守护写入线程。
+
+        Args:
+            stream: 二进制输出流（通常是stdout）。
+            max_outbound_messages: 队列的物理容量，取构造时服务端的值；
+                握手后`enqueue`按协商的生效值限制排队。
+        """
         self._stream = stream
         self._loop = asyncio.get_running_loop()
         self._outbox: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=max_outbound_messages)
@@ -155,6 +176,11 @@ class _StdioWriter:
                 pass
 
     def _finish(self, failure: BaseException | None) -> None:
+        """在事件循环里记录写入线程的结束：保存遇到的异常，唤醒等待空位与等待结束的协程。
+
+        Args:
+            failure: 写入线程遇到的异常；正常结束时为`None`。
+        """
         self.failure = failure
         self._space.set()
         self._done.set()
@@ -196,8 +222,17 @@ class _StdioWriter:
     async def close(self, *, limit: int, timeout_seconds: float) -> bool:
         """排入结束哨兵并等写入线程把已有的帧写完。
 
+        Args:
+            limit: 排入哨兵时使用的队列上限（协商的出站上限）。
+            timeout_seconds: 排入哨兵与等待写完各自的最长时间，单位秒。
+
         Returns:
-            线程在时限内结束时为`True`；超时则让线程停止并返回`False`，队列里的帧可能没有写出。
+            线程已经结束或在时限内结束时为`True`；超时则让线程停止并返回`False`，
+            队列里的帧可能没有写出。
+
+        Raises:
+            BaseException: 写入线程此前出过错时，`enqueue`原样抛出的那个异常。
+            BrokenPipeError: 写入线程在排入哨兵之前已经正常结束（`enqueue`抛出）。
         """
         if self._done.is_set():
             return True
@@ -227,10 +262,19 @@ async def _read_until_stopping(
     writer: _StdioWriter,
     stopping: asyncio.Event,
 ) -> bytes | None:
-    """等下一行输入，同时观察写入线程结束与停止信号。
+    """等下一行输入，同时观察写入线程结束与停止信号；三者谁先完成就按谁返回，
+    其余两个等待任务被取消并收尾。
+
+    Args:
+        reader: stdin读取者。
+        writer: stdout写入者；它的线程结束说明输出已不可用，不再读入新请求。
+        stopping: 连接停止信号（出站超时或请求任务异常时置位）。
 
     Returns:
         读到的一行（EOF时为空字节串）；写入线程已结束或收到停止信号时为`None`，不再等待输入。
+
+    Raises:
+        BaseException: 读取线程遇到的异常（见`_StdioReader.readline`）。
     """
     read_task = asyncio.create_task(reader.readline(), name="harnessix-stdio-read")
     writer_task = asyncio.create_task(writer.wait_done(), name="harnessix-stdio-writer-done")
@@ -273,6 +317,8 @@ async def run_stdio(
 
     if outbound_timeout_seconds <= 0:
         raise ValueError("stdio出站超时必须大于零")
+    # 读写线程按握手前的服务端上限建立；`slots`是握手完成后按生效值建立的并发名额，
+    # `pending`是进行中的请求任务，`outbound_timed_out`记录是否发生过出站超时。
     reader = _StdioReader(input_stream, server.limits.max_message_bytes)
     writer = _StdioWriter(output_stream, server.limits.max_outbound_messages)
     stopping = asyncio.Event()
@@ -313,6 +359,7 @@ async def run_stdio(
             stopping.set()
 
     try:
+        # 读取循环：EOF（空字节串）、写入线程结束或停止信号都让循环结束，转入关闭。
         while line := await _read_until_stopping(reader, writer, stopping):
             if server.state is not ConnectionState.READY:
                 # 握手完成之前逐帧串行处理：确认通知只有在`initialize`的结果提交之后处理才会
@@ -328,6 +375,7 @@ async def run_stdio(
             pending.add(task)
             task.add_done_callback(settled)
     finally:
+        # 关闭：先置位停止信号，再按`_shut_down`的顺序关闭；写入线程的错误优先于出站超时报告。
         stopping.set()
         if not await _shut_down(server, reader, writer, pending, outbound_timeout_seconds):
             outbound_timed_out = True
@@ -346,9 +394,23 @@ async def _shut_down(
 ) -> bool:
     """按顺序关闭连接，返回写队列是否在时限内排空。
 
-    关闭顺序：停止读取 → 关闭`server`（连同应用服务）→ 等待进行中的请求任务结束 → 排入结束
-    哨兵并等写入线程写完已有的帧 → 停止写入线程。写队列在`outbound_timeout_seconds`秒内排不空
-    时返回False，队列里剩下的帧可能没有写出。
+    关闭顺序：停止读取 → 关闭`server`（连同应用服务，等待或取消后台Turn）→ 等待进行中的请求任务结束
+    （它们的异常被收下）→ 排入结束哨兵并等写入线程写完已有的帧 → 停止写入线程。
+    写队列在`outbound_timeout_seconds`秒内排不空时返回`False`，队列里剩下的帧可能没有写出。
+
+    Args:
+        server: 本连接的协议服务端。
+        reader: stdin读取者。
+        writer: stdout写入者。
+        pending: 进行中的请求任务。
+        outbound_timeout_seconds: 排空写队列的最长时间，单位秒。
+
+    Returns:
+        写入线程在时限内结束时为`True`，否则为`False`。
+
+    Raises:
+        BaseException: 写入线程此前出过错时，排入哨兵抛出的那个异常。
+        BrokenPipeError: 写入线程在排入哨兵之前已经正常结束。
     """
     reader.stop()
     await server.close()

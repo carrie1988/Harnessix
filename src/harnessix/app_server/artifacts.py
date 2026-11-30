@@ -38,8 +38,11 @@ class ArtifactPageStore(Protocol):
             thread_id: Artifact所属的Thread。
             workspace_scope: 当前Workspace的访问作用域；与存档时的作用域不符的Artifact不可读。
             artifact_id: 要读取的Artifact。
-            offset: 起始记录序号。
+            offset: 起始记录序号，从0开始。
             limit: 本页最多返回的记录数。
+
+        Returns:
+            一页记录、记录所属Artifact的引用与下一页起点。
         """
         ...
 
@@ -65,6 +68,16 @@ class ScopedProtocolArtifactReader:
         artifacts: ArtifactPageStore,
         access: ArtifactAccessScope,
     ) -> None:
+        """绑定Session、Artifact存储与作用域端口，并确认存储绑定的是同一个Session。
+
+        Args:
+            session: App Server使用的Session。
+            artifacts: Artifact存储，必须绑定同一个Session。
+            access: 把Workspace换成访问作用域的端口。
+
+        Raises:
+            ValueError: `artifacts`绑定的不是`session`。
+        """
         if artifacts.session is not session:
             raise ValueError("Artifact Reader必须绑定App Server的同一Session")
         self.session = session
@@ -80,6 +93,21 @@ class ScopedProtocolArtifactReader:
         limit: int,
     ) -> ArtifactPageResult:
         """读取一页并投影成公开结果。
+
+        流程：
+        1. 从Session读取Thread，取得它的Workspace；
+        2. 向`access`换取该Workspace当前的访问作用域（使用一个新的、不会被取消的取消令牌）；
+        3. 按（Thread、作用域、Artifact）读取一页；
+        4. 把内部Artifact引用与页面投影成`ArtifactPageResult`。
+
+        Args:
+            thread_id: 客户端给出的Thread。
+            artifact_id: 客户端给出的Artifact。
+            offset: 本页第一条记录的序号，从0开始。
+            limit: 本页最多返回的记录数。
+
+        Returns:
+            公开的Artifact分页结果。
 
         Raises:
             KernelError: Thread不存在（`thread_not_found`）；确定作用域或读取Artifact失败时，

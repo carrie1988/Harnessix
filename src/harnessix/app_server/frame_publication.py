@@ -31,7 +31,20 @@ OUTPUT_FAILURE_CODES = frozenset(
 
 
 def encode(message: ProtocolModel) -> bytes:
-    """按既有UTF8与单行合同编码原DTO，不替换身份、字段或正文。"""
+    """把一个协议合同对象编码成一帧：按camelCase序列化为紧凑JSON（不转义非ASCII、拒绝NaN与无穷大），
+    UTF-8编码后加一个换行。
+
+    不替换身份、字段或正文；编码结果仍须经`publish_frame`检查后才能写出。
+
+    Args:
+        message: 要发出的Response或其他协议合同对象。
+
+    Returns:
+        以`\n`结尾的一行UTF-8字节。
+
+    Raises:
+        ValueError: 对象里含有非有限浮点数。
+    """
     return (
         json.dumps(
             message.model_dump(mode="json", by_alias=True),
@@ -52,7 +65,25 @@ def error_frame(
     retryable: bool = False,
     path: tuple[str | int, ...] = (),
 ) -> bytes:
-    """构造既有错误封套；动态错误必须通过出站保护，控制失败使用固定字段。"""
+    """构造一条已编码的JSON-RPC错误Response。
+
+    动态的错误文案必须经过出站保护才能发出；连接控制类失败（解码失败、正在关闭等）只用固定字段，
+    不回显未检查的输入。
+
+    Args:
+        request_id: 所回应请求的id；`None`表示无法确认请求身份，线上为null。
+        rpc_code: JSON-RPC数值错误码（见`JsonRpcError`的类注释）。
+        code: 稳定错误码，进入`data.code`。
+        message: 可以展示的错误文案，1到512字符。
+        retryable: 原样重试是否可能成功；默认假。
+        path: 参数校验失败时出错字段的位置；其他错误为空元组。
+
+    Returns:
+        以`\n`结尾的一行UTF-8字节。
+
+    Raises:
+        pydantic.ValidationError: 参数超出错误合同的范围（例如`message`为空或超过512字符）。
+    """
     return encode(
         JsonRpcErrorResponse(
             id=request_id,
@@ -70,8 +101,13 @@ async def admit_message(
 ) -> tuple[bytes, ...] | None:
     """让一条已解码的入站消息通过公开数据保护：先单独检查请求id，再检查完整Envelope。
 
-    id先行检查，是为了在Envelope被拒绝时仍能用一个已确认安全的id回应；id本身没有通过时回应的
-    id为null。
+    id先行检查，是为了在Envelope被拒绝时仍能用一个已确认安全的id回应；
+    id本身没有通过时回应的id为null。被拒绝的请求回复-32010，错误码属于入站保护的已知错误码时原样给
+    出，否则为`public_input_protection_failed`。
+
+    Args:
+        runtime: 提供公开数据保护的Agent Runtime。
+        message: 已解码的请求或通知。
 
     Returns:
         `None`表示放行；否则是代替正常处理要发回的帧——通知被拒绝时为空元组（不回应），
@@ -128,9 +164,16 @@ async def publish_frame(
 
 
 def closing_response(frame: bytes, *, max_message_bytes: int) -> tuple[bytes, ...]:
-    """连接正在关闭时对一帧的固定回应：合法通知不回应，其余一律回`server_closing`。
+    """连接正在关闭时对一帧的固定回应：合法通知不回应，其余一律回`server_closing`（-32015）。
 
     这时不再做公开数据保护与业务处理，所以回应的id固定为null，不回显帧里的任何内容。
+
+    Args:
+        frame: 客户端发来的一行字节。
+        max_message_bytes: 本连接的消息字节上限，用于判定这一帧能否解码。
+
+    Returns:
+        合法通知返回空元组；请求或无法解码的帧返回一条id为null的`server_closing`错误Response。
     """
     try:
         message = decode_client_frame(frame, max_message_bytes=max_message_bytes)
