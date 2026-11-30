@@ -1580,6 +1580,23 @@ class AgentRuntime:
     async def _cancel_task(
         self, thread_id: UUID, turn_id: UUID, *, only_accepted: bool = False
     ) -> None:
+        """在调用方Task已被取消之后，把被收回的Turn确定地落为`cancelled`终态。
+
+        调用方刚捕获`asyncio.CancelledError`，随后还要把它原样抛出。落账在新建的Task中执行
+        （`_settle_cancel_task`），用`asyncio.shield`等待：调用方Task再次被取消时，落账Task不随之
+        取消，而是由`_drain`等到它真正结束，再把取消抛出。这样Turn不会停在`cancelling`或活跃
+        状态，下一个续跑或启动恢复也不必猜测。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 被收回的Turn。
+            only_accepted: 为True时只处理仍停在`accepted`的Turn（`resume_turn`在开始执行之前
+                被取消的情形）；为False时处理任何仍活跃的Turn。
+
+        Raises:
+            KernelError: 落账失败（见`_settle_cancel_task`）。
+            asyncio.CancelledError: 等待落账期间调用方Task再次被取消；落账已经结束。
+        """
         settling = asyncio.create_task(self._settle_cancel_task(thread_id, turn_id, only_accepted))
         try:
             await asyncio.shield(settling)
@@ -1590,6 +1607,22 @@ class AgentRuntime:
     async def _settle_cancel_task(
         self, thread_id: UUID, turn_id: UUID, only_accepted: bool
     ) -> None:
+        """重读持久事实，Turn仍是Thread的活跃Turn时记录取消意图并以`cancelled`终结。
+
+        流程：
+        1. 读取Thread；`only_accepted`为True而Turn不在`accepted`时不做任何事。
+        2. Turn不是Thread的活跃Turn（接纳事务没有提交，或Turn已经终结）时不做任何事。
+        3. 先提交`cancelling`（`_record_cancel`），再以`cancelled`终结，失败码`cancelled`，消息
+           “调用方任务取消”，与用户取消的消息区分。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 被收回的Turn。
+            only_accepted: 见`_cancel_task`。
+
+        Raises:
+            KernelError: 读取Thread、提交取消意图或终结失败；Turn停在失败前已提交的状态。
+        """
         thread = await self.store.get_thread(thread_id)
         if only_accepted and get_turn(thread, turn_id).status != TurnStatus.ACCEPTED:
             return
@@ -1603,19 +1636,54 @@ class AgentRuntime:
             )
 
     async def _continue(self, thread_id: UUID, turn_id: UUID, token: CancelToken) -> Turn:
+        """在Turn剩余的时间预算内驱动Turn循环，并把循环的每种结局落为持久状态。
+
+        流程：
+        1. 读取Turn，计算剩余的墙钟秒数（`remaining_seconds`）；已经用完时按超时处理。
+        2. Turn仍在`accepted`（第一次驱动）时经过`runtime.after_turn_started`故障注入点。
+        3. 在`asyncio.timeout(剩余秒数)`之内：第一次驱动时先发布会话基线的开场说明，再执行
+           `_drive`；`_drive`返回后再检查一次取消令牌。
+
+        结局与去向：
+        - `_drive`正常返回且令牌未置位：返回它给出的Turn（终态或等待边界）。
+        - 用户取消（`TurnCancelled`）：提交`cancelling`后以`cancelled`终结，消息“用户取消了当前
+          Turn”。
+        - 宿主收回调用方Task（`asyncio.CancelledError`）：经`_cancel_task`以`cancelled`终结
+          （“调用方任务取消”），然后原样抛出取消。
+        - 超出时间预算（`TimeoutError`）：以`failed`（`time_budget_exceeded`）终结。
+        - 其他异常：令牌已置位时按用户取消处理（用户已经请求取消，之后出现的任何失败都归为
+          取消）；否则以`failed`终结，`KernelError`保留其错误码与消息，其他异常记为
+          `runtime_error`，原始异常文字不写入Session。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要驱动的Turn。
+            token: 本次执行的取消令牌，由调用方登记在`_active`中。
+
+        Returns:
+            终结的Turn，或停在等待边界（提问、审批）的Turn。
+
+        Raises:
+            KernelError: 终结Turn本身失败（核对待结算效果或提交失败）。
+            asyncio.CancelledError: 调用方Task被取消；Turn已落为`cancelled`。
+        """
         try:
+            # 第 1 步：时间预算从Turn创建时起算，暂停与重启都不重置；用完时不再进入循环。
             turn = get_turn(await self.store.get_thread(thread_id), turn_id)
             remaining = remaining_seconds(turn)
             if remaining <= 0:
                 raise TimeoutError
             if turn.status == TurnStatus.ACCEPTED:
                 self._services.fault("runtime.after_turn_started")
+            # 第 3 步：超时到达时`asyncio.timeout`取消循环中正在等待的操作，并在退出时改抛
+            # `TimeoutError`，由下面的分支落为`time_budget_exceeded`。
             async with asyncio.timeout(remaining):
                 if turn.status == TurnStatus.ACCEPTED:
                     await self._notices.publish_session_baseline_notice(
                         baseline_announcement, thread_id, turn_id, token
                     )
                 result = await self._drive(thread_id, turn_id, token)
+                # 循环返回与取消同时发生时以取消为准：停在等待边界的Turn也随之取消。
                 token.checkpoint()
                 return result
         except TurnCancelled:
@@ -1627,6 +1695,7 @@ class AgentRuntime:
                 AgentFailure(code="cancelled", message="用户取消了当前 Turn"),
             )
         except asyncio.CancelledError:
+            # 父Task被取消是宿主收回任务，不是用户取消；落账之后必须继续向上传播取消。
             await self._cancel_task(thread_id, turn_id)
             raise
         except TimeoutError:
@@ -1640,6 +1709,7 @@ class AgentRuntime:
                     TurnStatus.CANCELLED,
                     AgentFailure(code="cancelled", message="用户取消了当前 Turn"),
                 )
+            # 第三方异常的原文、请求头与SDK对象不得进入Session，只记录稳定的公开错误码。
             failure = (
                 exc.to_failure()
                 if isinstance(exc, KernelError)
@@ -1650,6 +1720,21 @@ class AgentRuntime:
             return await self._finisher.finish(thread_id, turn_id, TurnStatus.FAILED, failure)
 
     async def _record_cancel(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """在Thread锁内提交取消意图：把Turn迁移到`cancelling`；已终结或已在取消中时不写入。
+
+        取消意图先于通知执行方落账（`docs/modules/agent.md`第14节），进程在两者之间退出时，
+        持久事实仍显示用户请求过取消。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要取消的Turn。
+
+        Returns:
+            提交后的Turn；Turn已是终态或`cancelling`时为当前状态。
+
+        Raises:
+            KernelError: `turn_not_found`，或CAS提交失败。
+        """
         async with self._lock(thread_id):
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
@@ -1667,6 +1752,22 @@ class AgentRuntime:
             return get_turn(updated, turn_id)
 
     async def cancel(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """用户取消一个Turn：先持久化取消意图，再通知正在执行它的Task，或直接终结暂停的Turn。
+
+        在`cancel`遥测区间内执行`_cancel`，步骤与各情况的返回值见该方法。重复取消读取已有
+        状态，不重复写入。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要取消的Turn。
+
+        Returns:
+            正在本Runtime执行的Turn返回`cancelling`状态（终态由执行方随后提交）；暂停的Turn
+            返回`cancelled`；已经终结的Turn原样返回。
+
+        Raises:
+            KernelError: `runtime_closed`、`turn_not_found`，或提交失败。
+        """
         self._ensure_open()
         turn = get_turn(await self.store.get_thread(thread_id), turn_id)
         with self._services.telemetry.operation(
@@ -1687,7 +1788,33 @@ class AgentRuntime:
         *,
         request_id: str,
     ) -> Turn:
-        """把用户补充输入原子追加到当前Turn；不创建新Turn或取消当前Provider。"""
+        """把用户补充输入原子追加到当前Turn；不创建新Turn或取消当前Provider。
+
+        流程：
+        1. 校验`request_id`长度为 1 至 256、`text`长度为 1 至 1000000（两者都按Unicode字符数
+           计），并做入站保护检查。
+        2. 由Turn与`request_id`派生用户消息Item的ID，同一请求总是同一个Item。
+        3. 在Thread锁内读取Turn：Turn不在可接受Steering的状态（`finalizing`、`cancelling`或
+           终态）时拒绝；同一Item已存在时，内容相同则原样返回（幂等），不同则拒绝。
+        4. 以CAS在同一事务中追加该用户消息Item的开始与完成事件。
+
+        本方法不唤醒、不打断正在执行的Turn：执行中的Turn在下一个模型步骤边界看到这条消息
+        （`ModelStepCloser.close_model_step`据此重入，见`docs/modules/agent.md`第13.3节）；停在
+        等待边界的Turn在续跑后看到它。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 接收Steering的Turn。
+            text: 用户补充输入的正文。
+            request_id: 调用方给出的请求身份，用于幂等追加。
+
+        Returns:
+            追加之后的Turn；重复请求时为当前Turn。
+
+        Raises:
+            KernelError: `runtime_closed`、`steering_invalid`（长度不合法）、入站保护拒绝、
+                `turn_not_found`、`steering_closed`、`steering_conflict`，或CAS提交失败。
+        """
 
         self._ensure_open()
         if not request_id or len(request_id) > 256:
@@ -1697,6 +1824,7 @@ class AgentRuntime:
         await self.validate_public_input({"text": text, "request_id": request_id})
         content = TextContent(kind="user_message", text=text)
         item_id = uuid5(turn_id, f"harnessix.turn-steering/v1:{request_id}")
+        # 第 3、4 步在同一把锁内：状态判断与追加之间Turn不会被本Runtime的其他命令改变。
         async with self._lock(thread_id):
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
@@ -1743,7 +1871,32 @@ class AgentRuntime:
         *,
         answer: str,
     ) -> Turn:
-        """把Question、Answer和ask_user Tool Result按同一Session事务结算。"""
+        """把Question、Answer和ask_user Tool Result按同一Session事务结算。
+
+        流程：
+        1. 核对Runtime启用了提问能力，`answer`长度为 1 至 4000 个Unicode字符，并做入站保护检查。
+        2. 在Thread锁内：找到提问；已有回答时，回答相同则原样返回（幂等），不同则拒绝。
+        3. 核对提问仍可回答（`require_answerable_question`）与`ask_user`工具契约未变。
+        4. 以CAS在同一事务中追加回答Item、Turn从`waiting_input`回到`executing_tools`、`ask_user`
+           调用的Tool Result（`question_answer_events`）。
+
+        本方法不继续驱动Turn；之后由调用方以`resume_turn`续跑。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 停在`waiting_input`的Turn。
+            question_id: 要回答的提问Item的ID。
+            answer: 用户的回答原文。
+
+        Returns:
+            结算之后的Turn（处于`executing_tools`）；重复回答时为当前Turn。
+
+        Raises:
+            KernelError: `runtime_closed`、`question_not_enabled`、`question_answer_invalid`、
+                入站保护拒绝、`turn_not_found`、`question_not_found`、`question_conflict`、
+                `question_closed`、`question_expired`、`question_mismatch`、
+                `tool_contract_changed`，或CAS提交失败。
+        """
 
         self._ensure_open()
         if not self._services.options.questions_enabled:
@@ -1770,10 +1923,32 @@ class AgentRuntime:
             return get_turn(updated, turn_id)
 
     async def _cancel(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """执行用户取消：提交取消意图，再按Turn是否正在本Runtime执行决定由谁提交终态。
+
+        流程：
+        1. 提交`cancelling`（`_record_cancel`）；Turn已终结时不写入。
+        2. Turn登记在`_active`中（正在本Runtime执行）时置位它的取消令牌：执行方在下一个检查点
+           抛出`TurnCancelled`，由`_continue`以`cancelled`终结；本方法不等待，直接返回
+           `cancelling`的Turn。
+        3. 否则Turn处于暂停（`accepted`、等待审批或提问等边界），没有执行方，由本方法以
+           `cancelled`终结，消息“用户取消了暂停的 Turn”。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要取消的Turn。
+
+        Returns:
+            见`cancel`。
+
+        Raises:
+            KernelError: `runtime_closed`、`turn_not_found`，或提交、终结失败。
+        """
         self._ensure_open()
         turn = await self._record_cancel(thread_id, turn_id)
         active = self._active.get(turn_id)
         if active is not None:
+            # 只置位令牌，不取消执行Task：用户取消与宿主收回任务是两种取消，不能混同；执行方
+            # 据此以“用户取消了当前 Turn”终结。
             active[1].cancel()
         elif turn.status not in TERMINAL_TURNS:
             return await self._finisher.finish(
@@ -1793,6 +1968,31 @@ class AgentRuntime:
         fingerprint: str,
         decision: ApprovalDecision,
     ) -> Turn:
+        """答复一个审批请求：核对身份与请求指纹后持久化唯一决定。
+
+        流程：
+        1. 把`decision`经JSON往返重新校验，得到与调用方对象无关的独立副本；对指纹与决定做入站
+           保护检查。
+        2. 读取Turn以取得Trace Context，在`approval`遥测区间内执行`_reply_approval`，以决定的
+           结论（批准或拒绝）结束遥测。
+
+        本方法只记录决定，不继续执行被审批的调用；之后由调用方以`resume_turn`续跑（宿主应答器
+        的决定由`_settle_automatic_approvals`续跑）。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 停在`waiting_approval`的Turn。
+            approval_id: 审批请求的ID。
+            fingerprint: 审批请求的请求指纹，必须与持久的审批请求一致，绑定这一次具体请求。
+            decision: 用户或宿主应答器给出的决定（结论、决定者、原因）。
+
+        Returns:
+            记录决定之后的Turn；同一决定重复提交时为当前Turn。
+
+        Raises:
+            KernelError: `runtime_closed`、入站保护拒绝、`turn_not_found`，以及
+                `_reply_approval`列出的错误码。
+        """
         self._ensure_open()
         decision = ApprovalDecision.model_validate_json(decision.model_dump_json())
         await self.validate_public_input(
@@ -1835,15 +2035,31 @@ class AgentRuntime:
            `runtime.before_approval_decision`故障注入点后以CAS提交审批Item的结束事件（附决定），
            再经过`runtime.after_approval_decision`。
 
+        第 1、2 步与第 4 步的核对失败时不写入事件，Turn保持`waiting_approval`。Trusted Action
+        审批的记录失败语义见`record_trusted_action_decision`。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 停在`waiting_approval`的Turn。
+            approval_id: 审批请求的ID。
+            fingerprint: 调用方给出的请求指纹，必须等于审批请求记录的`request_fingerprint`。
+            decision: 已经重新校验的决定副本（见`reply_approval`）。
+
+        Returns:
+            记录决定之后的Turn；同一决定已经落账时为当前Turn。
+
         Raises:
-            KernelError: `runtime_closed`、`approval_not_found`、`approval_mismatch`、
-                `approval_closed`、`approval_expired`、`legacy_process_state_archived`、
-                `patch_not_enabled`、`patch_batch_not_enabled`、工具契约已变化，或提交失败。
+            KernelError: `runtime_closed`、`turn_not_found`、`approval_not_found`、
+                `approval_mismatch`、`approval_conflict`（已记录不同的决定）、`approval_closed`、
+                `approval_expired`、`legacy_process_state_archived`、`trusted_action_not_enabled`、
+                `patch_not_enabled`、`patch_batch_not_enabled`、`tool_contract_changed`，或提交
+                失败。
         """
         self._ensure_open()
         async with self._lock(thread_id):
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
+            # 第 1 步：审批ID与请求指纹共同绑定当次请求，任一不符都不能记录决定。
             item, content = find_approval(turn, approval_id)
             if fingerprint != content.request_fingerprint:
                 raise KernelError("approval_mismatch", "审批指纹不匹配")
