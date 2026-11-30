@@ -166,9 +166,10 @@ class PriceSnapshot(ContractModel):
 
     @model_validator(mode="after")
     def validate_ranges(self) -> Self:
-        """校验生效区间非空（“价格生效区间必须非空”）且输入阶梯上限不小于下限（“输入价格区间无
+        """校验生效区间与输入阶梯。
 
-        效”）。
+        `valid_until`不晚于`valid_from`时报“价格生效区间必须非空”；输入阶梯上限小于下限时报
+        “输入价格区间无效”。
         """
         if self.valid_until <= self.valid_from:
             raise ValueError("价格生效区间必须非空")
