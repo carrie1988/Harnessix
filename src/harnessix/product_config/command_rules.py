@@ -45,7 +45,7 @@ _POSIX_READ_ONLY: Final[dict[str, _Kind]] = {
 # 只读命令里会写文件的选项（ADR 0128第2版）：tree -o写出列表、-R在每层子目录写00Tree.html，
 # file -C编译魔数文件。短选项逐个字母查（tree接受-ao合写），长选项连缩写一起查（file接受--comp）。
 _POSIX_WRITE_SHORT_OPTIONS: Final = {"tree": frozenset("oR"), "file": frozenset("C")}
-_POSIX_WRITE_LONG_OPTIONS: Final = {"file": ("--compile",)}
+_POSIX_WRITE_LONG_OPTIONS: Final = {"file": ("--compile",)}  # 会写文件的长选项（完整写法）。
 # PowerShell内置只读命令（名称已转小写、不含`.exe`，含常用别名）到种类。
 _POWERSHELL_READ_ONLY: Final[dict[str, _Kind]] = {
     **dict.fromkeys(("get-childitem", "gci", "ls", "dir"), "list"),
