@@ -8,11 +8,21 @@ from collections.abc import Callable, Sequence
 
 from harnessix.workspace.contracts import WorkspaceResourceObservation
 
+# 父目录闭包中单个Blob（Manifest或一个观察分块）的字节上限。
 MAX_CLOSURE_BLOB_BYTES = 8 * 1024 * 1024
+# 一个闭包全部Blob（Manifest加各分块）合计的字节上限。
 MAX_CLOSURE_TOTAL_BYTES = 32 * 1024 * 1024
 
 
 def canonical_bytes(value: object) -> bytes:
+    """值的规范JSON编码：键排序、无多余空白、不转义非ASCII、拒绝NaN与无穷，按UTF-8编码。
+
+    同一个值总得到同一串字节，摘要与“回读后再编码必须逐字节相同”的校验都依赖这一点。
+
+    Raises:
+        ValueError: 值含NaN或无穷。
+        TypeError: 值含不能编码为JSON的对象。
+    """
     return json.dumps(
         value,
         ensure_ascii=False,
@@ -23,6 +33,7 @@ def canonical_bytes(value: object) -> bytes:
 
 
 def canonical_digest(value: object) -> str:
+    """值的规范JSON编码的SHA-256（小写十六进制）。"""
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
