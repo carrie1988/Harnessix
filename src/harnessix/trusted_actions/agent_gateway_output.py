@@ -85,6 +85,18 @@ class TrustedActionOutputProvider(Protocol):
         返回值须是JSON对象：去掉`artifact`（或表示未存档的键）后的部分，其规范摘要等于
         `expected_output_sha256`；Artifact引用的摘要等于`expected_artifact_sha256`。
         对同一终态重复调用须得到同一结果：投影因宿主卡顿超时后会重做。
+
+        Args:
+            route: 已有终态的Route投影。
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型的Tool Call。
+            expected_output_sha256: 审计事件记录的输出摘要。
+            expected_artifact_sha256: 审计事件记录的输出存档摘要。
+            cancel: 本轮的取消令牌。
+
+        Returns:
+            带Artifact引用（或未存档原因）的公开投影JSON对象。
         """
         ...
 
@@ -146,6 +158,18 @@ def build_approval(
     审批请求的ID由计划ID确定性导出；请求指纹绑定调用、计划指纹、Execution指纹、策略、呈现方式与
     Diff摘要，其中任何一项变化后旧的审批内容都不再匹配。
 
+    Args:
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+        route: 处于`pending_approval`的Route投影。
+        review: Review Provider给出的内容；没有Provider时为空Review。
+        presentation: 呈现方式：`tool`、`patch_batch`（必须带Diff Artifact）或`process`
+            （不能带Diff Artifact）。
+
+    Returns:
+        `route_state`为`pending_approval`、尚无决定的审批请求内容。
+
     Raises:
         KernelError: `trusted_action_review_missing`，`patch_batch`呈现没有Diff Artifact；
             `trusted_action_review_invalid`，`process`呈现带了Diff Artifact。
@@ -188,6 +212,13 @@ def decision_time(
     approval: TrustedActionApprovalRequestContent, decision: ApprovalDecision
 ) -> datetime:
     """给出这次决定应记录的时间：Session已有相同决定时沿用它的时间，否则取当前时间。
+
+    Args:
+        approval: Session里的审批内容。
+        decision: 本次提交的决定。
+
+    Returns:
+        带时区的UTC时间。
 
     Raises:
         KernelError: `approval_conflict`，Session已记录了不同的决定。
@@ -240,6 +271,11 @@ async def terminal_result(
         metadata_only_on_rejection: 为True时，正文被公开保护拒绝不算失败，返回只有效果元数据的
             结果。用于收尾恢复：效果已经验真，拒绝公开正文不等于效果未知。
 
+    Returns:
+        Tool Result。各出口依次是：没有存档的失败只带错误码；无Provider或已拒绝时带检查过的
+        内联正文；审计事件没有任何摘要时不带正文；计划绑定了Secret而结论只剩摘要时只带效果
+        元数据；Provider投影成功时带公开投影，命令失败的说明换成给模型的英文说明。
+
     Raises:
         KernelError: `trusted_action_output_mismatch`结论与审计终态不一致，或正文不合公开合同；
             `trusted_action_output_timeout`、`trusted_action_output_limit`超出投影预算；
@@ -247,6 +283,7 @@ async def terminal_result(
             `trusted_action_output_failed`。
     """
 
+    # 先按公开失败策略归一结论；允许暂不带正文的成功结论（正文由Provider重建）。
     outcome = normalize_failure_outcome(route.plan, outcome, stage=None, allow_pending_output=True)
     provider = state.outputs.get(call.tool)
     # 本函数的每个出口都用同一Route、Tool Call、`origin`与`approval`生成Tool Result，只有结论不同。
@@ -258,6 +295,7 @@ async def terminal_result(
         return build_result_for(
             await _project_inline_outcome(state, route, outcome, cancel, descriptor)
         )
+    # 有Provider：以最后一条审计事件为准核对结论，再由Provider重建正文。
     event = state.router.events(route.plan.execution.plan_id)[-1]
     if event.output_sha256 is None and event.artifact_sha256 is None:
         return build_result_for(outcome)
@@ -309,6 +347,20 @@ async def _project_inline_outcome(
     只有带正文的成功结论需要检查：正文经`_inline_success`的有界预检、审计摘要核对、正式摘要
     校验与Secret检查后保留；失败结论与没有正文的成功结论原样返回。检查因宿主卡顿抛出
     `trusted_action_output_timeout`时，由`retry_after_host_stall`重做（ADR 0177）。
+
+    Args:
+        state: 提供Router与Secret保护能力。
+        route: 当前Route投影。
+        outcome: 归一后的结论。
+        cancel: 本轮的取消令牌。
+        descriptor: 当前Tool描述；`custom`来源的成功正文以它声明的Schema校验。
+
+    Returns:
+        通过检查、正文换成有界副本的结论；无需检查时为原结论。
+
+    Raises:
+        KernelError: 见`_inline_success`；重做仍超时时为`trusted_action_output_timeout`。
+        TurnCancelled: 本轮被取消。
     """
     if outcome.kind != "succeeded" or outcome.output is None:
         return outcome
@@ -327,6 +379,14 @@ def _validate_audit_digests(
     一致指：事件的目标状态就是当前Route状态，两个摘要都已记录，结论的存档摘要相同，
     结论带正文时正文的规范摘要也相同。
 
+    Args:
+        route: 当前Route投影。
+        outcome: 归一后的结论。
+        event: 该计划最后一条审计事件。
+
+    Returns:
+        (审计记录的输出摘要, 审计记录的存档摘要)。
+
     Raises:
         KernelError: `trusted_action_output_mismatch`，任何一项不一致。
     """
@@ -342,6 +402,14 @@ def _validate_audit_digests(
 
 
 def _is_projection_timeout(error: Exception) -> bool:
+    """判断异常是否是输出投影超时；`retry_after_host_stall`据此决定是否按宿主卡顿重做。
+
+    Args:
+        error: 投影抛出的异常。
+
+    Returns:
+        错误码为`trusted_action_output_timeout`的`KernelError`时为True。
+    """
     return isinstance(error, KernelError) and error.code == "trusted_action_output_timeout"
 
 
@@ -364,6 +432,17 @@ def _process_failure_feedback(
     """把命令的超时与非零退出换成给模型的英文说明；界面按错误码显示固定文案，不读这段文字。
 
     只消费刚通过Owner、审计Hash、Secret及DTO验证的投影；不复制日志正文。
+
+    只处理Process族、结果为`failed`的情况：`process_timeout`换成`_PROCESS_TIMEOUT_FEEDBACK`；
+    `process_nonzero_exit`换成`_nonzero_exit_feedback`的说明，沙箱拦截迹象明显时再追加
+    `SANDBOX_DENIAL_HINT`。错误码、输出与效果证据不变。
+
+    Args:
+        route: 当前Route投影，用于判定来源族与Sandbox级别。
+        result: 已生成的Tool Result。
+
+    Returns:
+        错误说明被替换后的结果副本；不适用时为原`result`。
     """
     error = result.error
     if failure_family(route.plan) != "process" or result.outcome != "failed" or error is None:
@@ -384,11 +463,22 @@ def _process_failure_feedback(
 
 
 def _nonzero_exit_feedback(output: JsonValue) -> str | None:
-    """说明命令确实运行过，以及预览是否已是全部输出；没有诊断预览的旧版本输出不给说明。"""
+    """说明命令确实运行过，以及预览是否已是全部输出；没有诊断预览的旧版本输出不给说明。
+
+    三种说明：输出完整且两路预览都可显示、未截断时，告诉模型不必再读Artifact；完整输出因存储
+    已满或保护检查做不完而没有保存时，说明原因并建议缩小输出重跑；其余情况建议按引用分页读取。
+
+    Args:
+        output: 已通过公开合同校验的Process输出投影。
+
+    Returns:
+        英文说明；输出不是带`diagnostic_preview`的版本时为None。
+    """
     if not isinstance(output, dict) or output.get("version") not in _PREVIEW_VERSIONS:
         return None
     preview = output["diagnostic_preview"]
     assert isinstance(preview, dict)
+    # 两路预览都能显示且没有截断时，预览就是全部输出。
     visible = all(
         isinstance(stream, dict) and stream["text"] is not None and not stream["truncated"]
         for stream in (preview["stdout"], preview["stderr"])
@@ -421,9 +511,33 @@ async def _inline_success(
     cancel: CancelToken,
     descriptor: ToolDescriptor | None,
 ) -> ActionExecutionOutcome:
-    """无Owner的正文仍有投影预算、审计Hash和正式摘要检查；不改写已确认效果。"""
+    """检查没有输出Provider的成功正文能否公开；不改写已确认的效果。
+
+    流程（共用`DEFAULT_OUTPUT_BUDGET.timeout_seconds`秒的时限）：
+    1. 有界预检并复制正文；
+    2. 要求最后一条审计事件的目标状态等于Route状态，且正文摘要等于事件记录的输出摘要；
+    3. 按来源族的公开合同校验成功摘要；
+    4. Secret检查（计划绑定了Secret而没有保护能力时拒绝）。
+
+    Args:
+        state: 提供Router与Secret保护能力。
+        route: 当前Route投影。
+        outcome: 带正文的成功结论。
+        cancel: 本轮的取消令牌。
+        descriptor: 当前Tool描述。
+
+    Returns:
+        正文换成有界副本的结论。
+
+    Raises:
+        KernelError: 时限到达时为`trusted_action_output_timeout`；其余异常经
+            `sanitize_gateway_exception(stage="output")`归一，例如
+            `trusted_action_output_mismatch`、`trusted_action_secret_unavailable`。
+        TurnCancelled: 本轮被取消。
+    """
 
     budget = DEFAULT_OUTPUT_BUDGET
+    # 处理期限（单调时钟秒），供同步步骤的检查点使用；`asyncio.timeout`约束异步等待。
     deadline = monotonic() + budget.timeout_seconds
     checkpoint = projection_checkpointer(cancel, deadline)
     try:
@@ -485,6 +599,26 @@ async def _project_output(
     全部步骤共用`DEFAULT_OUTPUT_BUDGET.timeout_seconds`秒的时限：超时抛出
     `trusted_action_output_timeout`；本轮取消（`TurnCancelled`）原样传出；其余异常经
     `sanitize_gateway_exception`归一为固定错误码。
+
+    Args:
+        provider: 该Tool的输出Provider。
+        route: 当前Route投影。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型的Tool Call。
+        outcome: 归一后的结论；恢复路径上可能不带正文。
+        cancel: 本轮的取消令牌。
+        output_sha256: 审计事件记录的输出摘要。
+        artifact_sha256: 审计事件记录的存档摘要。
+        descriptor: 当前Tool描述。
+        secret_scope: Secret保护能力；None时计划绑定了Secret即拒绝。
+
+    Returns:
+        通过全部检查的公开投影（有界副本）。
+
+    Raises:
+        KernelError: 见上文。
+        TurnCancelled: 本轮被取消。
     """
 
     budget = DEFAULT_OUTPUT_BUDGET
@@ -544,6 +678,16 @@ def _validate_output_before_publication(
 
     任一检查不通过即抛出`KernelError`，调用方不再调用Owner，因此不会发布Artifact。
 
+    Args:
+        route: 当前Route投影。
+        outcome: 归一后的结论。
+        descriptor: 当前Tool描述。
+        secret_scope: Secret保护能力；None表示没有。
+        budget: 输出预算。
+        cancel: 本轮的取消令牌。
+        deadline: 处理期限，`time.monotonic()`时钟上的秒数。
+        checkpoint: 取消与期限检查。
+
     Raises:
         KernelError: `trusted_action_secret_unavailable`，计划绑定了Secret而结论只剩Hash；
             公开合同缺失、预算超限、Secret检查或正式摘要校验的固定拒绝码。
@@ -572,7 +716,20 @@ def _check_secret_output(
     value: JsonValue,
     checkpoint: Callable[[], None],
 ) -> None:
-    """未配置能力的Secret绑定正文默认拒绝；显式宿主快照同时扫描键和值。"""
+    """检查即将公开的值不含计划绑定的Secret；计划绑定了Secret而没有保护能力时拒绝。
+
+    配置了保护能力时由它扫描（检查对象的键和值）；没有配置且计划不绑定Secret时直接通过。
+
+    Args:
+        scope: Secret保护能力；None表示没有配置。
+        route: 当前Route投影，提供计划冻结的Secret版本绑定。
+        value: 即将公开的JSON值。
+        checkpoint: 取消与期限检查，检查前后各调用一次。
+
+    Raises:
+        KernelError: `trusted_action_secret_unavailable`，绑定了Secret却没有保护能力；保护能力
+            发现泄漏或无法完成检查时抛出的错误。
+    """
     checkpoint()
     if scope is not None:
         scope.assert_safe(value, route.plan.execution.secrets, checkpoint=checkpoint)
@@ -602,6 +759,18 @@ def build_result(
 
     非成功结论只带错误码与固定文案。`manual_intervention`在Tool Result里呈现为`unknown`，
     原状态保留在`trusted_action.state`里。
+
+    Args:
+        route: 当前Route投影，提供计划ID与指纹。
+        call: 模型的Tool Call。
+        outcome: 要投影的结论；其`output`原样进入结果，调用方负责先完成公开检查。
+        origin: 结果来源：`execution`或`recovery`。
+        approval: 审批内容；有则带上其中的Diff Artifact引用。
+
+    Returns:
+        Tool Result：`outcome`取结论种类（`manual_intervention`为`unknown`）；非成功时
+        `error`的错误码取结论的错误码（缺省`trusted_action_failed`），文案取
+        `_FAILURE_MESSAGES`或通用文案。
     """
 
     state = outcome.kind
