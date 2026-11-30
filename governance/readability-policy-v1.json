@@ -183,12 +183,8 @@
       "max_decision_complexity": 31
     },
     "harnessix.models._chat_stream:ChatStream": {
-      "max_lines": 153,
+      "max_lines": 150,
       "max_decision_complexity": 0
-    },
-    "harnessix.models._chat_stream:ChatStream.feed": {
-      "max_lines": 69,
-      "max_decision_complexity": 38
     },
     "harnessix.models._history:messages_for": {
       "max_lines": 79,
