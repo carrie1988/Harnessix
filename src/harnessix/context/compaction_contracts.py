@@ -78,24 +78,8 @@ class CompactionPlan(ContractModel):
         覆盖集与保留集恰好划分来源且保持原顺序，固定集与锚点都在保留集里；保留量加摘要预留不超过
         目标，扣除后省下的不少于最小缩减量；摘要来源不超过输入上限。
         """
-        source = set(self.source_item_ids)
-        covered = set(self.covered_item_ids)
-        retained = set(self.retained_item_ids)
+        _validate_partition(self)
         pinned = set(self.pinned_item_ids)
-        for ids in (
-            self.source_item_ids,
-            self.covered_item_ids,
-            self.retained_item_ids,
-            self.pinned_item_ids,
-        ):
-            if len(set(ids)) != len(ids):
-                raise ValueError("压缩计划Item身份重复")
-        if covered & retained or covered | retained != source or not pinned <= retained:
-            raise ValueError("压缩覆盖集、保留集和固定集不能构成来源分区")
-        for ids in (self.covered_item_ids, self.retained_item_ids, self.pinned_item_ids):
-            selected = set(ids)
-            if tuple(item_id for item_id in self.source_item_ids if item_id in selected) != ids:
-                raise ValueError("压缩分区必须维持原历史顺序")
         anchor_ids = [anchor.item_id for anchor in self.anchors]
         if len(set(anchor_ids)) != len(anchor_ids) or not set(anchor_ids) <= pinned:
             raise ValueError("压缩锚点重复或未固定保留")
@@ -107,6 +91,36 @@ class CompactionPlan(ContractModel):
         if self.summary_input_tokens > self.policy.max_summary_input_tokens:
             raise ValueError("摘要来源超过输入预算")
         return self
+
+
+def _validate_partition(plan: CompactionPlan) -> None:
+    """校验覆盖集、保留集与固定集：各自无重复，覆盖集与保留集恰好划分来源，固定集在保留集里，
+    三者都保持来源中的原顺序。
+
+    Args:
+        plan: 待校验的压缩计划。
+
+    Raises:
+        ValueError: 有重复、不构成划分，或顺序与来源不同。
+    """
+    source = set(plan.source_item_ids)
+    covered = set(plan.covered_item_ids)
+    retained = set(plan.retained_item_ids)
+    pinned = set(plan.pinned_item_ids)
+    for ids in (
+        plan.source_item_ids,
+        plan.covered_item_ids,
+        plan.retained_item_ids,
+        plan.pinned_item_ids,
+    ):
+        if len(set(ids)) != len(ids):
+            raise ValueError("压缩计划Item身份重复")
+    if covered & retained or covered | retained != source or not pinned <= retained:
+        raise ValueError("压缩覆盖集、保留集和固定集不能构成来源分区")
+    for ids in (plan.covered_item_ids, plan.retained_item_ids, plan.pinned_item_ids):
+        selected = set(ids)
+        if tuple(item_id for item_id in plan.source_item_ids if item_id in selected) != ids:
+            raise ValueError("压缩分区必须维持原历史顺序")
 
 
 class CompactionSummary(ContractModel):
