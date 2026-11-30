@@ -280,28 +280,34 @@ async def run_stdio(
     pending: set[asyncio.Task[None]] = set()
     outbound_timed_out = False
 
-    async def enqueue(frame: bytes) -> None:
-        await writer.enqueue(
-            frame,
-            limit=server.limits.max_outbound_messages,
-            timeout_seconds=outbound_timeout_seconds,
-        )
+    async def send_all(responses: tuple[bytes, ...]) -> None:
+        """把Response依次排入写队列。
+
+        某一帧在`outbound_timeout_seconds`秒内等不到队列空位时，记下出站超时并通知连接停止，
+        这一批里其余的Response不再排队；超时在关闭完成后以`TimeoutError`报告。
+        """
+        nonlocal outbound_timed_out
+        for response in responses:
+            try:
+                await writer.enqueue(
+                    response,
+                    limit=server.limits.max_outbound_messages,
+                    timeout_seconds=outbound_timeout_seconds,
+                )
+            except TimeoutError:
+                outbound_timed_out = True
+                stopping.set()
+                return
 
     async def dispatch(frame: bytes, limiter: asyncio.Semaphore) -> None:
-        nonlocal outbound_timed_out
+        """在独立任务里处理一个请求并发出Response；无论结局如何都归还并发名额。"""
         try:
-            responses = await server.process_frame(frame)
-            for response in responses:
-                try:
-                    await enqueue(response)
-                except TimeoutError:
-                    outbound_timed_out = True
-                    stopping.set()
-                    return
+            await send_all(await server.process_frame(frame))
         finally:
             limiter.release()
 
     def settled(task: asyncio.Task[None]) -> None:
+        """请求任务结束时的回调：移出待完成集合；任务以异常结束时通知连接停止。"""
         pending.discard(task)
         if not task.cancelled() and task.exception() is not None:
             stopping.set()
@@ -309,36 +315,48 @@ async def run_stdio(
     try:
         while line := await _read_until_stopping(reader, writer, stopping):
             if server.state is not ConnectionState.READY:
-                responses = await server.process_frame(line)
-                for response in responses:
-                    try:
-                        await enqueue(response)
-                    except TimeoutError:
-                        outbound_timed_out = True
-                        stopping.set()
-                        break
+                # 握手完成之前逐帧串行处理：确认通知只有在`initialize`的结果提交之后处理才会
+                # 生效（见`AgentProtocolServer._notification`）。
+                await send_all(await server.process_frame(line))
                 continue
             if slots is None:
                 # READY后协商值冻结，避免在握手前捕获默认上限。
                 slots = asyncio.Semaphore(server.limits.max_pending_requests)
+            # 名额用完时在这里等待，读取循环随之暂停，同时处理的请求数不超过协商上限。
             await slots.acquire()
             task = asyncio.create_task(dispatch(line, slots), name="harnessix-stdio-request")
             pending.add(task)
             task.add_done_callback(settled)
     finally:
         stopping.set()
-        reader.stop()
-        await server.close()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
-        closed = await writer.close(
-            limit=server.limits.max_outbound_messages,
-            timeout_seconds=outbound_timeout_seconds,
-        )
-        if not closed:
+        if not await _shut_down(server, reader, writer, pending, outbound_timeout_seconds):
             outbound_timed_out = True
-        writer.stop()
     if writer.failure is not None:
         raise writer.failure
     if outbound_timed_out:
         raise TimeoutError("stdio出站写入未在期限内完成")
+
+
+async def _shut_down(
+    server: AgentProtocolServer,
+    reader: _StdioReader,
+    writer: _StdioWriter,
+    pending: set[asyncio.Task[None]],
+    outbound_timeout_seconds: float,
+) -> bool:
+    """按顺序关闭连接，返回写队列是否在时限内排空。
+
+    关闭顺序：停止读取 → 关闭`server`（连同应用服务）→ 等待进行中的请求任务结束 → 排入结束
+    哨兵并等写入线程写完已有的帧 → 停止写入线程。写队列在`outbound_timeout_seconds`秒内排不空
+    时返回False，队列里剩下的帧可能没有写出。
+    """
+    reader.stop()
+    await server.close()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+    closed = await writer.close(
+        limit=server.limits.max_outbound_messages,
+        timeout_seconds=outbound_timeout_seconds,
+    )
+    writer.stop()
+    return closed

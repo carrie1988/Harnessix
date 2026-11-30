@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from uuid import UUID
+
+from pydantic import JsonValue
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.errors import KernelError
@@ -53,6 +56,16 @@ async def execute_command[Params: CommandParams, Result: ProtocolModel](
     原记录）。其他异常不结算，记录保持`accepted`，同一命令重发时会再次执行`operation`，
     因此`operation`自身必须按request_id幂等。
 
+    步骤与失败去向：
+    1. 输入保护：客户端身份、方法与参数整体通过`validate_public_input`；失败时抛出对应的
+       `AgentServiceError`，账本不认领。
+    2. 认领：`requests.claim`按客户端身份与`request_id`认领；指纹不同时为`idempotency_conflict`。
+    3. 账本已有终态：先对记下的结果做出站保护；`completed`重新解析成`result_model`后返回，
+       `failed`按记下的错误码重新抛出（`_replay_failure`）。
+    4. 执行`operation`，结果通过出站保护后记为`completed`并返回。
+    5. 第2至4步抛出`KernelError`或`ProtocolRequestError`时，由`_settle_failure`把失败记为
+       `failed`（未认领或`idempotency_conflict`时不记），再抛出。
+
     Args:
         runtime: 提供公开数据保护的Agent Runtime。
         requests: 命令幂等账本。
@@ -94,14 +107,7 @@ async def execute_command[Params: CommandParams, Result: ProtocolModel](
                 after_result(result)
             return result
         if claim.record.state == "failed":
-            outcome = claim.record.outcome
-            if isinstance(outcome, dict):
-                raise AgentServiceError(
-                    str(outcome.get("code", "command_failed")),
-                    str(outcome.get("message", "协议命令失败")),
-                    retryable=outcome.get("retryable") is True,
-                )
-            raise AgentServiceError("command_failed", "协议命令失败")
+            raise _replay_failure(claim.record.outcome)
         result = await operation()
         await runtime.validate_public_output(result.model_dump(mode="json", by_alias=True))
         await requests.complete(
@@ -113,28 +119,60 @@ async def execute_command[Params: CommandParams, Result: ProtocolModel](
             after_result(result)
         return result
     except (KernelError, ProtocolRequestError) as error:
-        failure = service_error(error)
-        try:
-            await runtime.validate_public_output(
-                {
-                    "code": failure.code,
-                    "message": failure.message,
-                    "retryable": failure.retryable,
-                }
-            )
-        except KernelError as protection_error:
-            failure = service_error(protection_error)
-        if claimed and error.code != "idempotency_conflict":
-            try:
-                await requests.fail(
-                    client_instance_id,
-                    params.request_id,
-                    {
-                        "code": failure.code,
-                        "message": failure.message,
-                        "retryable": failure.retryable,
-                    },
-                )
-            except ProtocolRequestError:
-                pass
+        # 认领之前的失败没有账本记录可写；`idempotency_conflict`属于另一条命令的记录，不能改写。
+        should_record = claimed and error.code != "idempotency_conflict"
+        failure = await _settle_failure(
+            runtime,
+            requests,
+            client_instance_id,
+            params.request_id,
+            error,
+            should_record=should_record,
+        )
         raise failure from None
+
+
+def _replay_failure(outcome: object) -> AgentServiceError:
+    """把账本里记下的失败结果重建成错误；记录不是对象时为`command_failed`。
+
+    缺少错误码或说明时分别用`command_failed`与“协议命令失败”；只有`retryable`严格为True时
+    才可重试。
+    """
+    if isinstance(outcome, dict):
+        return AgentServiceError(
+            str(outcome.get("code", "command_failed")),
+            str(outcome.get("message", "协议命令失败")),
+            retryable=outcome.get("retryable") is True,
+        )
+    return AgentServiceError("command_failed", "协议命令失败")
+
+
+async def _settle_failure(
+    runtime: AgentRuntime,
+    requests: ProtocolRequestStore,
+    client_instance_id: UUID,
+    request_id: str,
+    error: KernelError | ProtocolRequestError,
+    *,
+    should_record: bool,
+) -> AgentServiceError:
+    """把命令失败转成可公开的错误，需要时记入账本，返回要抛给协议层的错误。
+
+    错误的说明先经过出站保护；保护本身失败时改用保护失败的错误。`should_record`为True时把
+    这份错误记为命令的`failed`结果；记账失败（`ProtocolRequestError`）被忽略，客户端仍收到
+    同一个错误。
+    """
+    failure = service_error(error)
+    try:
+        await runtime.validate_public_output(_failure_outcome(failure))
+    except KernelError as protection_error:
+        failure = service_error(protection_error)
+    if should_record:
+        with suppress(ProtocolRequestError):
+            await requests.fail(client_instance_id, request_id, _failure_outcome(failure))
+    return failure
+
+
+def _failure_outcome(failure: AgentServiceError) -> dict[str, JsonValue]:
+    """账本与出站保护共用的失败结果形状：错误码、说明与是否可重试。"""
+    return {"code": failure.code, "message": failure.message, "retryable": failure.retryable}

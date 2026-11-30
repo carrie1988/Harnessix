@@ -11,6 +11,7 @@ from harnessix.app_server.frame_publication import encode, error_frame
 from harnessix.app_server.preview_streams import NO_PREVIEWS, PreviewStreams
 from harnessix.protocol.contracts import (
     AGENT_PROTOCOL_VERSION,
+    ClientCapabilities,
     InitializeParams,
     InitializeResult,
     JsonRpcRequest,
@@ -69,6 +70,14 @@ def prepare_initialization(
     Returns:
         握手候选；或一条已编码的错误Response：`already_initialized`、`invalid_params`、
         `unsupported_protocol_version`。
+
+    步骤：
+    1. 连接已经握手过：返回`already_initialized`（-32600）。
+    2. 按`InitializeParams`校验参数：失败时返回`invalid_params`（-32602），`path`为第一个出错
+       字段的位置。
+    3. 协议版本不是`AGENT_PROTOCOL_VERSION`：返回`unsupported_protocol_version`（-32602）。
+    4. 协商生效上限（`_negotiate_limits`）与生效的预览流（`_enabled_previews`），组成握手结果。
+       候选由调用方做出站检查，检查通过之后才写入连接状态。
     """
     if not is_new:
         return error_frame(request.id, -32600, "already_initialized", "连接已经执行初始化")
@@ -90,20 +99,8 @@ def prepare_initialization(
             "不支持的Agent Protocol版本",
             path=("protocolVersion",),
         )
-    effective = ProtocolLimits(
-        max_message_bytes=min(limits.max_message_bytes, params.limits.max_message_bytes),
-        max_pending_requests=min(limits.max_pending_requests, params.limits.max_pending_requests),
-        max_outbound_messages=min(
-            limits.max_outbound_messages, params.limits.max_outbound_messages
-        ),
-        max_replay_events=min(limits.max_replay_events, params.limits.max_replay_events),
-    )
-    # 思考预览与生成进度都复用正文Delta通道，只有同时开启item_deltas才生效。
-    requested = params.capabilities
-    previews = PreviewStreams(
-        reasoning=requested.item_deltas and requested.reasoning_deltas,
-        progress=requested.item_deltas and requested.generation_progress,
-    )
+    effective = _negotiate_limits(limits, params.limits)
+    previews = _enabled_previews(params.capabilities)
     result = InitializeResult(
         server_info=ServerInfo(version=version),
         capabilities=ServerCapabilities(
@@ -125,4 +122,25 @@ def prepare_initialization(
         item_deltas_enabled=params.capabilities.item_deltas,
         limits=effective,
         previews=previews,
+    )
+
+
+def _negotiate_limits(server: ProtocolLimits, client: ProtocolLimits) -> ProtocolLimits:
+    """协商生效上限：每一项取服务端上限与客户端所提上限中较小的那个。"""
+    return ProtocolLimits(
+        max_message_bytes=min(server.max_message_bytes, client.max_message_bytes),
+        max_pending_requests=min(server.max_pending_requests, client.max_pending_requests),
+        max_outbound_messages=min(server.max_outbound_messages, client.max_outbound_messages),
+        max_replay_events=min(server.max_replay_events, client.max_replay_events),
+    )
+
+
+def _enabled_previews(requested: ClientCapabilities) -> PreviewStreams:
+    """客户端请求并且可以生效的预览流。
+
+    思考预览与生成进度都复用正文Delta通道，只有客户端同时开启`item_deltas`才生效。
+    """
+    return PreviewStreams(
+        reasoning=requested.item_deltas and requested.reasoning_deltas,
+        progress=requested.item_deltas and requested.generation_progress,
     )
