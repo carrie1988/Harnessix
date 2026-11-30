@@ -22,6 +22,9 @@ def product_action_runtime_lock(
         state_root: 产品状态目录。
         root_owner: 调用方已持有的Owner；提供时只核对它确实是这个目录的Owner，退出时不释放。
 
+    Yields:
+        `None`；上下文期间持有（或借用）Owner锁。
+
     Raises:
         KernelError: `action_runtime_busy`，另一个进程持有该目录的锁；
             `action_runtime_owner_unavailable`，独立取锁因其他原因失败；
@@ -38,6 +41,19 @@ def product_action_runtime_lock(
 
 @contextmanager
 def _standalone_owner(state_root: Path) -> Iterator[None]:
+    """独立取得产品状态目录的Owner锁，并要求没有未决的状态恢复。
+
+    Args:
+        state_root: 产品状态目录。
+
+    Yields:
+        `None`；上下文期间持有Owner锁，退出时释放。
+
+    Raises:
+        KernelError: `action_runtime_busy`，取锁时报`product_state_busy`；
+            `action_runtime_owner_unavailable`，取锁因其他`KernelError`失败；以及
+            `require_ready`抛出的错误（例如`product_state_restore_pending`）。
+    """
     # 仅转换取得锁时的错误；不得把Action业务抛出的同名错误误认为启动失败。
     with ExitStack() as resources:
         try:
