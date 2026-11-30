@@ -7,7 +7,6 @@ import hashlib
 import json
 from collections.abc import Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import replace
 from functools import partial
 from types import TracebackType
 from typing import Literal, Self, cast
@@ -31,13 +30,8 @@ from harnessix.agent.model_input_budget import (
     estimate_request_input_tokens,
 )
 from harnessix.agent.model_sampling import ModelSampler
-from harnessix.agent.planning import (
-    UPDATE_PLAN_TOOL,
-    execute_plan_update,
-    planning_tool_descriptor,
-)
+from harnessix.agent.planning import planning_tool_descriptor
 from harnessix.agent.ports import (
-    ModelToolCallAdmission,
     ModelToolView,
     NoTools,
     ScopedToolRuntime,
@@ -48,36 +42,28 @@ from harnessix.agent.ports import (
 from harnessix.agent.provider_stop import unknown_usage_stop
 from harnessix.agent.question_events import question_answer_events
 from harnessix.agent.runtime_configuration import (
-    ensure_approval_runtime,
     select_artifact_verifier,
     validate_runtime_switches,
 )
 from harnessix.agent.runtime_recovery import (
-    consume_decided_approval,
     recover_pending_effects,
     recoverable_compaction,
     result_resume_safe,
 )
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
 from harnessix.agent.session_baseline import (
-    MARKED_GIT_TOOLS,
     WorkspaceChangeObserver,
     baseline_announcement,
     baseline_loss_notice,
-    mark_pre_existing,
-    recorded_baseline,
 )
 from harnessix.agent.telemetry import KernelTelemetry
 from harnessix.agent.tool_catalog import ToolCatalog, validate_tool_contract
-from harnessix.agent.tool_result_protection import protect_tool_result, validate_tool_result
+from harnessix.agent.tool_execution import ToolCallExecutor
 from harnessix.agent.truncation_recovery import recovery_switch
 from harnessix.agent.trusted_action_runtime import (
     action_definitions,
-    action_owned,
     build_trusted_action_runtime,
     close_trusted_actions,
-    execute_trusted_action,
-    prepare_trusted_action,
     record_trusted_action_decision,
     resume_after_approval,
     resume_trusted_action,
@@ -88,7 +74,6 @@ from harnessix.agent.turn_budget_compaction import (
     UnknownUsagePolicy,
     require_reserved_unknown_usage,
 )
-from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
@@ -121,7 +106,6 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
     ApprovalDecision,
-    ApprovalOutcome,
     ApprovalRecord,
     EffectClass,
     RiskLevel,
@@ -149,16 +133,12 @@ from harnessix.thread.approvals import (
     approval_was_decided,
     overdue_wait,
     remaining_seconds,
-    request_fingerprint,
-    with_rejection_reason,
 )
-from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.lifecycle import prepare_fork_snapshot
 from harnessix.thread.models import (
     TERMINAL_TURNS,
     AgentFailure,
     ApprovalContent,
-    ApprovalRequestContent,
     AskUserInput,
     Budget,
     ErrorContent,
@@ -179,7 +159,6 @@ from harnessix.thread.models import (
     ThreadArchived,
     ThreadCreated,
     ThreadForked,
-    ToolCallContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     Turn,
@@ -188,7 +167,6 @@ from harnessix.thread.models import (
     TurnStatus,
 )
 from harnessix.thread.reducer import get_turn, pending_calls
-from harnessix.thread.tool_rejections import rejection_result
 from harnessix.tools.runtime import _drain
 
 RETRY_INSTRUCTIONS = (
@@ -379,6 +357,7 @@ class AgentRuntime:
         self._notices = HostNoticePublisher(self._services)
         self._compaction_coordinator = CompactionCoordinator(self._services)
         self._sampler = ModelSampler(self._services)
+        self._tool_executor = ToolCallExecutor(self._services)
 
     async def __aenter__(self) -> Self:
         if self._owner is not None:
@@ -440,7 +419,11 @@ class AgentRuntime:
                 return
             calls = pending_calls(turn)
             action_turn = await resume_trusted_action(
-                self._services.trusted_actions, thread, turn, calls, self._execute_calls
+                self._services.trusted_actions,
+                thread,
+                turn,
+                calls,
+                self._tool_executor.execute_calls,
             )
             if action_turn is not None:
                 operation.finish(action_turn.status.value)
@@ -1411,20 +1394,6 @@ class AgentRuntime:
             self._services.fault("runtime.after_approval_decision")
             return get_turn(updated, turn_id)
 
-    def _call_admission_failure(
-        self, turn: Turn, call: ToolCallContent
-    ) -> ToolResultContent | None:
-        """视图拒绝的调用以可纠正的失败结果结束：不请求审批、不准备计划、不执行。"""
-        view = self._services.catalog.view
-        if not isinstance(view, ModelToolCallAdmission):
-            return None
-        failure = view.admit_call(turn, call)
-        if failure is None:
-            return None
-        if not isinstance(failure, AgentFailure):
-            raise KernelError("model_tool_view_invalid", "模型工具视图的调用准入结果无效")
-        return ToolResultContent(call_id=call.call_id, outcome="failed", error=failure)
-
     async def _drive(self, thread_id: UUID, turn_id: UUID, token: CancelToken) -> Turn:
         """推进单个Turn的Context、模型与Tool循环，直到等待外部输入或进入终态。"""
         reactive_compaction_required = False
@@ -1652,371 +1621,10 @@ class AgentRuntime:
                     raise KernelError("budget_exceeded", "Token 预算耗尽，停止调度工具")
                 token.checkpoint()
                 await self._services.state(thread_id, turn_id, TurnStatus.EXECUTING_TOOLS)
-            waiting = await self._execute_calls(thread_id, turn_id, token)
+            waiting = await self._tool_executor.execute_calls(thread_id, turn_id, token)
             if waiting is not None:
                 return waiting
             await self._notices.append_step_notice(thread_id, turn_id)
-
-    async def _execute_calls(
-        self,
-        thread_id: UUID,
-        turn_id: UUID,
-        token: CancelToken,
-    ) -> Turn | None:
-        """按持久调用顺序执行Tool；只读前缀可并行，写入及未知效果保持串行。"""
-        thread = await self.store.get_thread(thread_id)
-        turn = get_turn(thread, turn_id)
-        calls = pending_calls(turn)
-        parallel_calls = self._parallel_read_prefix(calls)
-        if len(parallel_calls) > 1:
-            results = await self._execute_parallel_reads(
-                thread_id,
-                turn_id,
-                parallel_calls,
-                token,
-                turn.budget.max_output_chars,
-            )
-            for call, result in zip(parallel_calls, results, strict=True):
-                token.checkpoint()
-                thread, settled = await self._record_tool_result(
-                    thread_id,
-                    turn_id,
-                    call,
-                    result,
-                    max_output_chars=turn.budget.max_output_chars,
-                )
-                if settled.outcome == "unknown":
-                    raise KernelError("uncertain_effect", "工具结果未知，禁止继续模型循环")
-            return await self._execute_calls(thread_id, turn_id, token)
-        for call in calls:
-            token.checkpoint()
-            if self._services.options.planning_enabled and call.tool == UPDATE_PLAN_TOOL:
-                self._services.catalog.validate_contract(call)
-                await execute_plan_update(self._services, thread_id, turn_id, call, token)
-                thread = await self.store.get_thread(thread_id)
-                turn = get_turn(thread, turn_id)
-                continue
-            rejected = False
-            early_result: ToolResultContent | None = None
-            if self._services.options.questions_enabled and call.tool == "ask_user":
-                self._services.catalog.validate_contract(call)
-                questions = [
-                    item
-                    for item in turn.items
-                    if isinstance(item.content, QuestionRequestContent)
-                    and item.content.call_id == call.call_id
-                ]
-                if questions:
-                    if len(questions) != 1 or questions[0].status != ItemStatus.COMPLETED:
-                        raise KernelError("question_projection_mismatch", "提问持久状态损坏")
-                    answers = [
-                        item
-                        for item in turn.items
-                        if isinstance(item.content, QuestionAnswerContent)
-                        and item.content.call_id == call.call_id
-                    ]
-                    if answers:
-                        raise KernelError("question_projection_mismatch", "回答缺少原子Tool Result")
-                    return turn
-                try:
-                    parsed = AskUserInput.model_validate_json(
-                        json.dumps(
-                            call.arguments,
-                            ensure_ascii=False,
-                            allow_nan=False,
-                            separators=(",", ":"),
-                        )
-                    )
-                except (TypeError, ValueError):
-                    early_result = ToolResultContent(
-                        call_id=call.call_id,
-                        outcome="failed",
-                        error=AgentFailure(
-                            code="tool_invalid_arguments",
-                            message="ask_user参数无效",
-                        ),
-                    )
-                else:
-                    question_id = uuid5(call.call_id, "harnessix.question/v1")
-                    question_content = QuestionRequestContent(
-                        question_id=question_id,
-                        call_id=call.call_id,
-                        question=parsed.question,
-                        options=parsed.options,
-                    )
-                    item_id = uuid5(question_id, "harnessix.question-request/v1")
-                    thread = await self._services.commit(
-                        thread_id,
-                        turn_id,
-                        [
-                            ItemStarted(item_id=item_id, content=question_content),
-                            ItemFinished(
-                                item_id=item_id,
-                                content=question_content,
-                                status=ItemStatus.COMPLETED,
-                            ),
-                            TurnStateChanged(status=TurnStatus.WAITING_INPUT),
-                        ],
-                    )
-                    self._services.fault("runtime.after_question_request")
-                    return get_turn(thread, turn_id)
-            existing = approval_for(turn, call)
-            if existing is not None:
-                ensure_approval_runtime(
-                    existing.content,
-                    trusted_action_enabled=self._services.trusted_actions is not None,
-                )
-            is_trusted_action = action_owned(self._services.trusted_actions, call)
-            if is_trusted_action or (
-                call.requires_approval and call.effect_class == EffectClass.READ_ONLY
-            ):
-                self._services.catalog.validate_contract(call)
-                item = approval_for(turn, call)
-                if item is None:
-                    content: ApprovalContent | None = None
-                    admission_failure = self._call_admission_failure(turn, call)
-                    if admission_failure is not None:
-                        early_result = admission_failure
-                    elif is_trusted_action:
-                        early_result, content = await prepare_trusted_action(
-                            self._services.trusted_actions, thread, turn, call, token
-                        )
-                    else:
-                        content = ApprovalRequestContent(
-                            approval_id=new_id(),
-                            call_id=call.call_id,
-                            request_fingerprint=request_fingerprint(thread, turn, call),
-                        )
-                    if content is not None:
-                        self._services.fault("runtime.before_approval_request")
-                        thread = await self._services.commit(
-                            thread_id,
-                            turn_id,
-                            [
-                                ItemStarted(item_id=new_id(), content=content),
-                                TurnStateChanged(status=TurnStatus.WAITING_APPROVAL),
-                            ],
-                        )
-                        self._services.fault("runtime.after_approval_request")
-                        return get_turn(thread, turn_id)
-                elif item.status == ItemStatus.STARTED:
-                    return turn
-                else:
-                    assert isinstance(item.content, ApprovalContent)
-                    decision = item.content.decision
-                    if decision is None or not approval_matches(thread, turn, call, item.content):
-                        raise KernelError("approval_mismatch", "持久审批与当前调用不匹配")
-                    rejected = (
-                        not is_trusted_action and decision.outcome == ApprovalOutcome.REJECTED
-                    )
-                    thread, turn = await consume_decided_approval(
-                        thread, turn, self._services.state, self._services.fault
-                    )
-            token.checkpoint()
-            result = early_result or (
-                ToolResultContent(
-                    call_id=call.call_id,
-                    outcome="failed",
-                    error=AgentFailure(code="approval_rejected", message="用户拒绝了工具调用"),
-                )
-                if rejected
-                else await self._execute(
-                    thread_id, turn_id, call, token, turn.budget.max_output_chars
-                )
-            )
-            result = with_rejection_reason(result, approval_for(turn, call))
-            token.checkpoint()
-            thread, settled_result = await self._record_tool_result(
-                thread_id,
-                turn_id,
-                call,
-                result,
-                max_output_chars=turn.budget.max_output_chars,
-            )
-            turn = get_turn(thread, turn_id)
-            if settled_result.outcome == "unknown":
-                raise KernelError("uncertain_effect", "工具结果未知，禁止继续模型循环")
-            if (
-                settled_result.patch_batch is not None
-                and settled_result.patch_batch.execution is not None
-            ):
-                reason = settled_result.patch_batch.execution.run.stop_reason
-                if reason == "cancelled":
-                    raise TurnCancelled
-                if reason != "completed":
-                    raise KernelError(
-                        "patch_timeout" if reason == "timeout" else "patch_batch_failed",
-                        "整组运行未正常完成；已归因效果仍保留",
-                    )
-        return None
-
-    def _parallel_read_prefix(
-        self, calls: Sequence[ToolCallContent]
-    ) -> tuple[ToolCallContent, ...]:
-        selected: list[ToolCallContent] = []
-        for call in calls:
-            if len(selected) == self._services.options.max_parallel_tools:
-                break
-            definition = self._services.catalog.definitions.get(call.tool)
-            if (
-                definition is None
-                or definition.effect_class is not EffectClass.READ_ONLY
-                or call.effect_class is not EffectClass.READ_ONLY
-                or call.requires_approval
-                or not definition.supports_parallel_calls
-                or action_owned(self._services.trusted_actions, call)
-            ):
-                break
-            self._services.catalog.validate_contract(call)
-            selected.append(call)
-        return tuple(selected)
-
-    async def _execute_parallel_reads(
-        self,
-        thread_id: UUID,
-        turn_id: UUID,
-        calls: Sequence[ToolCallContent],
-        token: CancelToken,
-        max_output_chars: int,
-    ) -> tuple[ToolResultContent | ArtifactToolResult, ...]:
-        tasks = tuple(
-            asyncio.create_task(self._execute(thread_id, turn_id, call, token, max_output_chars))
-            for call in calls
-        )
-        try:
-            pending = set(tasks)
-            while pending:
-                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                if any(task.cancelled() or task.exception() is not None for task in done):
-                    break
-            if pending:
-                for task in pending:
-                    task.cancel()
-            completed = await asyncio.gather(*tasks, return_exceptions=True)
-        except BaseException:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
-        results: list[ToolResultContent | ArtifactToolResult] = []
-        for result in completed:
-            if isinstance(result, BaseException):
-                raise result
-            results.append(result)
-        return tuple(results)
-
-    async def _record_tool_result(
-        self,
-        thread_id: UUID,
-        turn_id: UUID,
-        call: ToolCallContent,
-        result: ToolResultContent | ArtifactToolResult,
-        *,
-        max_output_chars: int,
-    ) -> tuple[Thread, ToolResultContent]:
-        protection = self._services.public_output_protection
-        if isinstance(result, ArtifactToolResult):
-            if self._services.artifacts is None:
-                raise KernelError("artifact_not_enabled", "未配置 Artifact 发布器，正文未保存")
-            checked = await protect_tool_result(protection, call, result.result)
-            if checked is result.result:
-                async with self._lock(thread_id):
-                    current = await self.store.get_thread(thread_id)
-                    thread = await self._services.artifacts.publish(
-                        thread_id,
-                        turn_id,
-                        call,
-                        result,
-                        expected_sequence=current.sequence,
-                        max_output_chars=max_output_chars,
-                    )
-                return thread, result.result
-        else:
-            validated = validate_tool_result(result, call, max_output_chars)
-            checked = await protect_tool_result(protection, call, validated)
-        item_id = new_id()
-        thread = await self._services.commit(
-            thread_id,
-            turn_id,
-            [
-                ItemStarted(item_id=item_id, content=checked),
-                ItemFinished(item_id=item_id, content=checked, status=ItemStatus.COMPLETED),
-            ],
-        )
-        self._services.fault("runtime.after_tool_result")
-        return thread, checked
-
-    async def _execute(
-        self,
-        thread_id: UUID,
-        turn_id: UUID,
-        call: ToolCallContent,
-        token: CancelToken,
-        max_output_chars: int,
-    ) -> ToolResultContent | ArtifactToolResult:
-        with self._services.telemetry.operation(
-            "tool",
-            thread_id=thread_id,
-            turn_id=turn_id,
-            call_id=call.call_id,
-        ) as operation:
-            result = await self._execute_tool(thread_id, turn_id, call, token)
-            if isinstance(result, ArtifactToolResult):
-                if self._services.artifacts is None:
-                    raise KernelError("artifact_not_enabled", "未配置 Artifact 发布器，正文未保存")
-                if result.publisher is not self._services.artifacts:
-                    raise KernelError("artifact_store_mismatch", "Artifact 载荷没有匹配的发布器")
-                checked = validate_tool_result(result.result, call, max_output_chars)
-                operation.finish(checked.outcome, checked.error)
-                return replace(result, result=checked)
-            if self._services.session_baseline is not None and call.tool in MARKED_GIT_TOOLS:
-                baseline = recorded_baseline(await self.store.get_thread(thread_id))
-                result = mark_pre_existing(call.tool, result, baseline, max_chars=max_output_chars)
-            result = validate_tool_result(result, call, max_output_chars)
-            operation.finish(result.outcome, result.error)
-            return result
-
-    async def _execute_tool(
-        self, thread_id: UUID, turn_id: UUID, call: ToolCallContent, token: CancelToken
-    ) -> ToolResultContent | ArtifactToolResult:
-        definition = self._services.catalog.definitions.get(call.tool)
-        if definition is None:
-            return rejection_result(call.call_id)
-        if action_owned(self._services.trusted_actions, call):
-            self._services.catalog.validate_contract(call)
-            return await execute_trusted_action(
-                self._services.trusted_actions, thread_id, turn_id, call, token
-            )
-        if definition.effect_class != EffectClass.READ_ONLY:
-            return ToolResultContent(
-                call_id=call.call_id,
-                outcome="failed",
-                error=AgentFailure(code="tool_not_enabled", message="当前 Kernel 切片未开放写工具"),
-            )
-        self._services.catalog.validate_contract(call)
-        scope = (
-            ToolExecutionScope.for_pending_call(
-                await self.store.get_thread(thread_id), turn_id, call
-            )
-            if self._services.scoped_tools is not None
-            else None
-        )
-        token.checkpoint()
-        self._services.fault("runtime.before_tool")
-        if self._services.scoped_tools is not None:
-            assert scope is not None
-            result = await token.run(
-                self._services.scoped_tools.execute_scoped(call.model_copy(deep=True), scope, token)
-            )
-        else:
-            result = await token.run(
-                self._services.legacy_tools.execute(call.model_copy(deep=True), token)
-            )
-            if isinstance(result, ArtifactToolResult):
-                raise KernelError("artifact_scope_required", "Artifact 只能由 Scoped 入口返回")
-        self._services.fault("runtime.after_tool")
-        return result
 
     async def _finish(
         self,
