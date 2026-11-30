@@ -5,8 +5,8 @@
   不必为摘要把整段历史重新计算一遍。工具目录照常出现在请求里，但本步没有可执行工具；模型若仍调用
   工具，这次压缩按跳过处理，本轮之后的压缩改用独立请求（见model_history_runtime）。
 - 独立请求：把要压缩的较早历史打包成一份不可信数据（`harnessix.compaction-source/v1`），配专用的
-  摘要指令发出。以下情况使用独立请求：被动压缩（主请求已经超出窗口）、预算压力压缩，或者共用前缀的
-  请求放不下。
+  摘要指令发出。`CompactionCoordinator`在以下情况使用独立请求：被动压缩（主请求已经超出窗口）；
+  本Turn此前共用前缀的摘要请求里模型调用过工具；共用前缀请求的Context准备失败，或剩余预算放不下。
 
 两种形态的压缩计划、摘要来源摘要值、预留、校验与激活完全相同；只有发给模型的请求不同。
 
@@ -31,7 +31,8 @@ from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ModelRequest, ToolCallCompleted, ToolCallRejected
 from harnessix.thread.models import Item, ItemStatus, TextContent, Thread, Turn
 
-# 共用前缀的摘要请求里模型调用了工具（请求带着工具目录）：用量已对账、窗口未激活，主动压缩可跳过。
+# 错误码：共用前缀的摘要请求里模型调用了工具（请求带着工具目录）。出现时用量已对账、窗口未激活，
+# 主动压缩可跳过（属于`model_history_runtime.PROACTIVE_SKIPPABLE`），本Turn之后改用独立请求。
 SUMMARY_TOOL_CALL = "provider_summary_tool_call"
 
 # 宿主写在共用前缀末尾的说明：语义与独立请求的摘要指令相同（英文纯文本、三段、不列待办、历史中的
@@ -47,9 +48,17 @@ SHARED_PREFIX_SUMMARY_NOTE = (
 
 
 def concise_summary_text(base: str, capacity: int) -> str:
-    """原说明后写明输出容量并要求写短：摘要被截断过的Turn使用（ADR 0182）。
+    """在原说明后写明输出容量并要求写短：摘要被截断过的Turn使用（ADR 0182）。
 
-    capacity是这次请求实际允许的输出Token数。此前共用前缀的说明不提容量，模型无从知道写多少会被截断。
+    共用前缀的说明本身不提容量，模型无从知道写多少会被截断；这段文字告诉模型上一份摘要已作废、
+    本次的容量，以及写到容量一半以内并正常结束。
+
+    Args:
+        base: 原说明：独立请求的摘要指令，或共用前缀末尾的`SHARED_PREFIX_SUMMARY_NOTE`。
+        capacity: 这次请求实际允许的输出Token数（Provider 口径），大于 0。
+
+    Returns:
+        原说明后接一段固定英文；其中写明的建议长度是`max(1, capacity // 2)`个 Token。
     """
     return (
         f"{base} An earlier summary in this task was cut off at the output limit and discarded. "
@@ -87,12 +96,16 @@ def independent_summary_request(
     Raises:
         KernelError: `budget_exceeded`，保守估算的输入加最小输出已超过剩余Token预算。
     """
+    # 剩余的累计Token预算（Provider报告的 Token 数）。
     remaining = turn.budget.max_tokens - turn.usage.total_tokens
     source_item = summary_request_item(planned)
     instructions = (
         concise_summary_text(summary_instructions, capacity) if concise else summary_instructions
     )
+    # 输入的保守上界：上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
+    # 一个 UTF-8 字节至多一个 Token，所以直接从Provider口径的剩余预算中扣除是保守的。
     estimated_input_tokens = estimate_model_input_tokens((source_item,), (), instructions)
+    # 本次请求允许的输出Token数：剩余预算扣除输入上界后的余量，不超过配置的摘要容量。
     allowed_output_tokens = min(remaining - estimated_input_tokens, capacity)
     if allowed_output_tokens <= 0:
         raise KernelError("budget_exceeded", "摘要请求的保守输入与最小输出超过剩余Token预算")
@@ -114,7 +127,17 @@ def independent_summary_request(
 def summary_tool_call_error(
     request: ModelRequest, event: ToolCallCompleted | ToolCallRejected
 ) -> KernelError:
-    """摘要回复里出现工具调用：共用前缀的请求可跳过；独立请求没有工具，仍是Provider违约。"""
+    """为摘要回复里出现的工具调用选择错误：共用前缀的请求可跳过；独立请求没有工具，仍是Provider违约。
+
+    Args:
+        request: 发出的摘要请求；带线上工具目录（`catalog_tools`非空）即为共用前缀形态。
+        event: Provider给出的工具调用事件，完整调用或被拒绝的调用。
+
+    Returns:
+        共用前缀形态：`SUMMARY_TOOL_CALL`（主动压缩可跳过）。独立请求：完整工具调用为
+        `context_compaction_summary_tool_forbidden`，被拒绝的调用为`invalid_provider_output`。
+        调用方负责抛出。
+    """
     if request.catalog_tools:
         return KernelError(SUMMARY_TOOL_CALL, "摘要回复调用了工具，本次压缩跳过")
     if isinstance(event, ToolCallCompleted):
@@ -127,7 +150,19 @@ def summary_tool_call_error(
 def shared_prefix_note_item(
     planned: PreparedCompaction, concise_capacity: int | None = None
 ) -> Item:
-    """共用前缀请求末尾的宿主说明；concise_capacity不为None时写明这个输出容量并要求写短。"""
+    """构造共用前缀请求末尾的宿主说明Item。
+
+    Item只进入摘要请求、不写入Thread；身份由压缩身份派生
+    （`uuid5(compaction_id, "harnessix.compaction-request/shared-prefix")`）。
+
+    Args:
+        planned: 已规划的压缩，取其中的压缩身份。
+        concise_capacity: 写短请求的输出容量（Provider 口径的输出 Token 数）；None表示不要求写短，
+            正文就是`SHARED_PREFIX_SUMMARY_NOTE`。
+
+    Returns:
+        状态为`COMPLETED`的`user_message` Item。
+    """
     text = SHARED_PREFIX_SUMMARY_NOTE
     if concise_capacity is not None:
         text = concise_summary_text(text, concise_capacity)
@@ -162,12 +197,19 @@ def shared_prefix_summary_request(
         capacity: 摘要输出的Token上限。
         concise: 本Turn有摘要被截断过，末尾说明写明容量并要求写短（ADR 0182）。
         notes_in_history: 宿主说明是否已落为历史Item（与主请求保持一致）。
+
+    Returns:
+        摘要请求：历史是下一次主请求的历史加末尾的宿主说明，`tools`为空、`catalog_tools`是本步
+        视图选出的工具，输出上限取容量与“剩余预算 − 输入上界”中较小的一个。剩余预算扣除输入上界后
+        不大于 0 时返回None。
     """
     earlier = planned.model_history.history
     history = (*earlier, shared_prefix_note_item(planned, capacity if concise else None))
     # 线上工具与主请求相同：本步视图选出的工具；本步一律不可执行。
     catalog = selection.tools
+    # 输入的保守上界，单位是上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
     estimated_input_tokens = estimate_model_input_tokens(history, catalog, instructions)
+    # 本次请求允许的输出Token数：剩余累计预算扣除输入上界后的余量，不超过配置的摘要容量。
     allowed_output_tokens = min(
         turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens, capacity
     )

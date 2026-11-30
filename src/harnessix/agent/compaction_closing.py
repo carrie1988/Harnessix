@@ -36,16 +36,32 @@ async def close_compaction(
     """把一条仍开放的压缩记录按失败、取消或中断结算；记录不存在或已结算时不写入。
 
     在Thread锁内读取最新事实后提交：摘要尝试仍在运行时先补`CompactionAttemptFinished`，
-    再写`CompactionRejected`，两者同一事务。调用方不得已持有该Thread的锁。
+    再写`CompactionRejected`，两者同一事务。调用方不得已持有该Thread的锁（锁不可重入）。
+
+    流程：
+    1. 取Thread锁，读取最新Thread与当前Turn；
+    2. 找不到`compaction_id`对应的记录，或记录已不在开放状态（`planned`、`sampling`以外）时，
+       不写入，直接返回当前投影；重复调用因此是安全的；
+    3. 记录的摘要尝试仍是`running`时，先生成以同一`outcome`与`failure`结束该尝试的事件；
+    4. 生成`CompactionRejected`，两条事件以读取时的序号做CAS一次追加。追加失败（序号冲突、
+       归约拒绝）时异常原样抛出，记录保持开放，由Turn终结时的`TurnFinisher`关闭。
 
     Args:
-        outcome: 结算结果。
-        failure: 写入记录的失败原因。
+        services: 内核共用依赖，使用其中的Thread锁与Session端口。
+        thread_id: 压缩记录所在的Thread。
+        turn_id: 压缩记录所在的Turn。
+        compaction_id: 要结算的压缩记录（`CompactionPlan.compaction_id`）。
+        outcome: 结算结果：`failed`（失败）、`cancelled`（用户取消）或`interrupted`（中断）。
+        failure: 写入记录的失败原因，同时作为仍在运行的摘要尝试的结束错误。
         unaccounted_request_possible: 摘要Provider可能已发出请求却没有留下尝试记录。
             只在记录确实没有尝试、且结果不是取消时落账；落账后本Turn不再发起付费请求。
 
     Returns:
         结算后的Thread投影；没有写入时是当前投影。
+
+    Raises:
+        KernelError: `turn_not_found`，Thread里没有该Turn；或Session追加失败（`sequence_conflict`
+            等，见`SessionStore.append`）。
     """
     async with services.thread_lock(thread_id):
         thread = await services.store.get_thread(thread_id)
@@ -56,6 +72,7 @@ async def close_compaction(
         )
         if record is None or record.status not in COMPACTION_OPEN:
             return thread
+        # 待同一事务追加的事件：可能有的尝试结束事件在前，拒绝记录在后。
         payloads: list[EventPayload] = []
         if record.attempt is not None and record.attempt.status == "running":
             payloads.append(
