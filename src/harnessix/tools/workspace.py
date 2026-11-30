@@ -268,6 +268,68 @@ class PatchTargetPolicy(WorkspaceReadPolicy):
     denied_suffixes = ()
 
 
+def _open_path_component(
+    stack: ExitStack,
+    parent: int,
+    part: str,
+    *,
+    expected_directory: bool,
+    same_device: int | None,
+) -> int:
+    """在`parent`下打开路径的一段，确认打开的正是检查过的对象，返回它的描述符。
+
+    安全边界：检查与打开之间名字可能被换掉（TOCTOU）。所以先按名字`lstat`并检查类型，再以
+    `O_NOFOLLOW`打开（名字被换成符号链接时打开失败，不会跟随到工作区外），打开后再对描述符
+    `fstat`检查类型，并要求前后两次的身份相同。`O_NONBLOCK`让名字被换成FIFO时打开也不会阻塞。
+    新描述符先登记到`stack`再做打开后的检查，任何检查失败时它都会被关闭。
+
+    Raises:
+        ReadToolError: `path_denied`（符号链接、硬链接，或`same_device`给出时跨越设备）、
+            `wrong_file_type`（类型不符）、`workspace_changed`（打开失败或身份改变）。
+        FileNotFoundError: 这一段不存在。
+        PermissionError: 无权访问这一段。
+    """
+    before = os.stat(part, dir_fd=parent, follow_symlinks=False)
+    Workspace._check_type(before, directory=expected_directory)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+    if expected_directory:
+        flags |= os.O_DIRECTORY
+    try:
+        fd = os.open(part, flags, dir_fd=parent)
+    except PermissionError:
+        raise
+    except OSError:
+        raise ReadToolError("workspace_changed") from None
+    stack.callback(os.close, fd)
+    after = os.fstat(fd)
+    Workspace._check_type(after, directory=expected_directory)
+    if same_device is not None and after.st_dev != same_device:
+        raise ReadToolError("path_denied")
+    if identity(before) != identity(after):
+        raise ReadToolError("workspace_changed")
+    return fd
+
+
+def _verify_links_unchanged(links: list[tuple[int, str, int]], operation: ReadOperation) -> None:
+    """复核打开过的每一段：父目录里的名字仍指向当时打开的那个对象。
+
+    读取期间若有任一段被替换（例如目录被换成指向工作区外的符号链接），刚读到的内容就不能
+    算作这个路径的内容。每一段之间检查一次取消与时限。
+
+    Raises:
+        ReadToolError: `workspace_changed`，某一段的身份变了，或名字已无法`lstat`。
+    """
+    try:
+        for parent, name, child in links:
+            operation.checkpoint()
+            if identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity(
+                os.fstat(child)
+            ):
+                raise ReadToolError("workspace_changed")
+    except OSError:
+        raise ReadToolError("workspace_changed") from None
+
+
 class Workspace:
     """宿主选择的本地目录能力；生命周期内保留根 FD，不等价于 OS Sandbox。
 
@@ -392,46 +454,30 @@ class Workspace:
         with ExitStack() as stack:
             fd = _root(self, operation)
             stack.callback(os.close, fd)
+            # 打开过的每一段：(父目录描述符, 段名, 该段的描述符)，退出时据此复核名字仍指向它。
             links: list[tuple[int, str, int]] = []
             for index, part in enumerate(parts):
                 operation.checkpoint()
                 parent = fd
-                expected_directory = index < len(parts) - 1 or directory
-                before = os.stat(part, dir_fd=parent, follow_symlinks=False)
-                self._check_type(before, directory=expected_directory)
-                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
-                if expected_directory:
-                    flags |= os.O_DIRECTORY
-                try:
-                    fd = os.open(part, flags, dir_fd=parent)
-                except PermissionError:
-                    raise
-                except OSError:
-                    raise ReadToolError("workspace_changed") from None
-                stack.callback(os.close, fd)
-                after = os.fstat(fd)
-                self._check_type(after, directory=expected_directory)
-                if same_device is not None and after.st_dev != same_device:
-                    raise ReadToolError("path_denied")
-                if identity(before) != identity(after):
-                    raise ReadToolError("workspace_changed")
+                is_intermediate = index < len(parts) - 1
+                fd = _open_path_component(
+                    stack,
+                    parent,
+                    part,
+                    expected_directory=is_intermediate or directory,
+                    same_device=same_device,
+                )
                 links.append((parent, part, fd))
             before_read = os.fstat(fd)
             self._check_type(before_read, directory=directory)
             yield fd
+            # 以下复核只在`with`块正常结束后执行：块内抛出的异常经`contextmanager`从`yield`处
+            # 传入，越过复核，由`ExitStack`关闭全部描述符。
             operation.checkpoint()
             if revision_state(before_read) != revision_state(os.fstat(fd)):
                 raise ReadToolError("workspace_changed")
             os.close(_root(self, operation))
-            try:
-                for parent, name, child in links:
-                    operation.checkpoint()
-                    if identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity(
-                        os.fstat(child)
-                    ):
-                        raise ReadToolError("workspace_changed")
-            except OSError:
-                raise ReadToolError("workspace_changed") from None
+            _verify_links_unchanged(links, operation)
 
     @staticmethod
     def _check_type(info: os.stat_result, *, directory: bool) -> None:

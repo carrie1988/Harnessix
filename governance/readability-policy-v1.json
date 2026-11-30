@@ -367,7 +367,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.tools.workspace:Workspace": {
-      "max_lines": 127,
+      "max_lines": 108,
       "max_decision_complexity": 0
     },
     "harnessix.trusted_actions.router:TrustedActionRouter": {

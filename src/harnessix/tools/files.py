@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import stat
+from dataclasses import dataclass
 from typing import BinaryIO, Literal
 
 from harnessix.domain.digests import digest
@@ -200,49 +201,81 @@ def _require_visible_anchor(page: ReadFileOutput, anchor_line: int | None) -> No
 def _read_file_page(
     fd: int, args: ReadFileInput, revision: str, operation: ReadOperation
 ) -> ReadFileOutput:
-    """复用旧文本分页规则；FD仍由外层Workspace观察统一拥有和复核。"""
+    """复用旧文本分页规则；FD仍由外层Workspace观察统一拥有和复核。
 
-    lines: list[str] = []
+    从文件开头逐行读到页满为止（见`_collect_page`）。页里没有任何行，并且起始行不是第一行或
+    文件不是空文件时，说明`start_line`越过了文件末尾，报`offset_out_of_range`；空文件的第一页
+    是合法的空页。
+
+    Raises:
+        ReadToolError: `offset_out_of_range`；`_collect_page`的`limit_exceeded`与解码错误。
+    """
+
     text_limit = args.max_utf8_bytes if isinstance(args, ReadFileInputV2) else MAX_TEXT_BYTES
-    scanned = returned = line_number = 0
-    reason: Literal["line_limit", "byte_limit"] | None = None
     # 有界预读最多额外8 KiB；closefd=False，不转移FD所有权。
     with os.fdopen(fd, "rb", buffering=8192, closefd=False) as stream:
-        while True:
-            operation.checkpoint()
-            raw = stream.readline(min(MAX_LINE_BYTES + 1, MAX_SCAN_BYTES - scanned + 1))
-            scanned += len(raw)
-            if scanned > MAX_SCAN_BYTES:
-                raise ReadToolError("limit_exceeded")
-            if not raw:
-                break
-            line_number += 1
-            if line_number >= args.start_line and len(lines) >= args.max_lines:
-                reason = "line_limit"
-                break
-            if len(raw) > MAX_LINE_BYTES:
-                raise ReadToolError("limit_exceeded")
-            text = _decode(raw)
-            if line_number < args.start_line:
-                continue
-            if returned + len(raw) > text_limit:
-                reason = "byte_limit"
-                break
-            returned += len(raw)
-            lines.append(text)
-    if not lines and (args.start_line > 1 or line_number > 0):
+        page = _collect_page(stream, args, text_limit, operation)
+    lines = page.lines
+    if not lines and (args.start_line > 1 or page.lines_read > 0):
         raise ReadToolError("offset_out_of_range")
+    reason = page.truncation_reason
     return ReadFileOutput(
         path=args.path,
         text="".join(lines),
         start_line=args.start_line,
         end_line=args.start_line + len(lines) - 1 if lines else None,
-        utf8_bytes=returned,
+        utf8_bytes=page.utf8_bytes,
         revision=revision,
         truncated=reason is not None,
         truncation_reason=reason,
         next_line=args.start_line + len(lines) if reason else None,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _PageLines:
+    """一页读取的结果：页内各行、页内UTF-8字节数、一共读过的行数（含页前与触发停止的行）与截断原因。"""
+
+    lines: list[str]
+    utf8_bytes: int
+    lines_read: int
+    truncation_reason: Literal["line_limit", "byte_limit"] | None
+
+
+def _collect_page(
+    stream: BinaryIO, args: ReadFileInput, text_limit: int, operation: ReadOperation
+) -> _PageLines:
+    """从`stream`开头逐行读，收集从`start_line`起的一页。
+
+    每读一行前检查一次取消与时限。规则依次是：累计读取超过`MAX_SCAN_BYTES`时报`limit_exceeded`；
+    读到文件末尾时停止；页里已有`max_lines`行时停止，原因是`line_limit`（触发停止的这一行不再
+    解码）；单行超过`MAX_LINE_BYTES`时报`limit_exceeded`；每一行（包括页前的行）都必须能严格解码；
+    加入这一行会让页内字节数超过`text_limit`时停止，原因是`byte_limit`。每次最多读
+    `MAX_LINE_BYTES + 1`字节，所以超长行在读满上限加 1 字节时就能被发现，不必读完整行。
+    """
+    lines: list[str] = []
+    scanned = returned = line_number = 0
+    while True:
+        operation.checkpoint()
+        raw = stream.readline(min(MAX_LINE_BYTES + 1, MAX_SCAN_BYTES - scanned + 1))
+        scanned += len(raw)
+        if scanned > MAX_SCAN_BYTES:
+            raise ReadToolError("limit_exceeded")
+        if not raw:
+            break
+        line_number += 1
+        if line_number >= args.start_line and len(lines) >= args.max_lines:
+            return _PageLines(lines, returned, line_number, "line_limit")
+        if len(raw) > MAX_LINE_BYTES:
+            raise ReadToolError("limit_exceeded")
+        text = _decode(raw)
+        if line_number < args.start_line:
+            continue
+        if returned + len(raw) > text_limit:
+            return _PageLines(lines, returned, line_number, "byte_limit")
+        returned += len(raw)
+        lines.append(text)
+    return _PageLines(lines, returned, line_number, None)
 
 
 def _complete_content_digest(fd: int, file_bytes: int, operation: ReadOperation) -> str:
