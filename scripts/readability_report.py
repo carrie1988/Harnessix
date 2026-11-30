@@ -46,7 +46,7 @@ HIGH_RISK_SYMBOL_GROUPS = (
         "harnessix.agent.runtime:AgentRuntime._run_compaction",
         "harnessix.agent.compaction_runner:CompactionCoordinator._run_compaction",
     ),
-    ("harnessix.agent.runtime:AgentRuntime._sample_events",),
+    ("harnessix.agent.model_sampling:ModelSampler._sample_events",),
     ("harnessix.delivery.filesystem:WorkspaceTransactionRuntime.publish",),
     ("harnessix.delivery.filesystem:WorkspaceTransactionRuntime.reconcile",),
     ("harnessix.processes.supervisor:SupervisedProcess.refresh",),

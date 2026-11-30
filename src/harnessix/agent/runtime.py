@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import AbstractAsyncContextManager, aclosing
+from collections.abc import Callable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import replace
 from functools import partial
 from types import TracebackType
@@ -15,9 +15,6 @@ from uuid import UUID, uuid5
 
 from pydantic import JsonValue
 
-from harnessix.agent.argument_normalization import normalize_proposal
-from harnessix.agent.attempt_fact_commits import AttemptFact, AttemptFactCommits
-from harnessix.agent.call_repair import fill_patch_preconditions, repair_proposal
 from harnessix.agent.cancelled_turn_notice import cancelled_turn_notice_payloads
 from harnessix.agent.compaction_calibration import calibrated_limit
 from harnessix.agent.compaction_runner import SUMMARY_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
@@ -25,9 +22,6 @@ from harnessix.agent.compaction_runner import CompactionCoordinator
 from harnessix.agent.completion_guard import (
     CompletionGuardMode,
     completion_guard_mode,
-    completion_notice,
-    completion_notice_events,
-    step_reply,
 )
 from harnessix.agent.host_notices import HostNoticePublisher
 from harnessix.agent.input_publication import protect_input
@@ -36,11 +30,10 @@ from harnessix.agent.model_input_budget import (
     estimate_model_input_tokens,
     estimate_request_input_tokens,
 )
-from harnessix.agent.model_text import ModelTextPublication, protect_request, restart_attempt
+from harnessix.agent.model_sampling import ModelSampler
 from harnessix.agent.planning import (
     UPDATE_PLAN_TOOL,
     execute_plan_update,
-    plan_calls_last,
     planning_tool_descriptor,
 )
 from harnessix.agent.ports import (
@@ -52,7 +45,7 @@ from harnessix.agent.ports import (
     ToolStepNoticeSource,
     TrustedActionGateway,
 )
-from harnessix.agent.provider_stop import service_failure_stop, unknown_usage_stop
+from harnessix.agent.provider_stop import unknown_usage_stop
 from harnessix.agent.question_events import question_answer_events
 from harnessix.agent.runtime_configuration import (
     ensure_approval_runtime,
@@ -74,18 +67,10 @@ from harnessix.agent.session_baseline import (
     mark_pre_existing,
     recorded_baseline,
 )
-from harnessix.agent.telemetry import AccountedUsage, KernelTelemetry
-from harnessix.agent.tool_call_groups import (
-    require_exclusive_tool_calls,
-)
+from harnessix.agent.telemetry import KernelTelemetry
 from harnessix.agent.tool_catalog import ToolCatalog, validate_tool_contract
 from harnessix.agent.tool_result_protection import protect_tool_result, validate_tool_result
-from harnessix.agent.truncation_recovery import (
-    RecoverableReply,
-    recovery_notice_events,
-    recovery_switch,
-    settle_reply,
-)
+from harnessix.agent.truncation_recovery import recovery_switch
 from harnessix.agent.trusted_action_runtime import (
     action_definitions,
     action_owned,
@@ -146,30 +131,14 @@ from harnessix.domain.models import (
 )
 from harnessix.domain.publication import (
     PublicOutputProtection,
-    PublicTextStep,
-    begin_text_step,
-    close_text_step,
     protect_json,
     protect_jsonl,
 )
-from harnessix.domain.usage import (
-    ModelAttempt,
-    ModelAttemptFinished,
-    ModelAttemptStarted,
-    ModelUsageObserved,
-)
+from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ModelInputTokenEstimator,
     ModelProvider,
     ModelRequest,
-    ResponseCompleted,
-    ResponseFailed,
-    ResponseStarted,
-    TextCompleted,
-    TextDelta,
-    TextStarted,
-    ToolCallCompleted,
-    ToolCallRejected,
 )
 from harnessix.observability.core import NoOpObservability, Observability
 from harnessix.session.ports import SessionStore
@@ -181,7 +150,6 @@ from harnessix.thread.approvals import (
     overdue_wait,
     remaining_seconds,
     request_fingerprint,
-    tool_fingerprint,
     with_rejection_reason,
 )
 from harnessix.thread.execution_scope import ToolExecutionScope
@@ -212,18 +180,16 @@ from harnessix.thread.models import (
     ThreadCreated,
     ThreadForked,
     ToolCallContent,
-    ToolCallRejectionContent,
     ToolResultContent,
     TrustedActionApprovalRequestContent,
     Turn,
     TurnStarted,
     TurnStateChanged,
     TurnStatus,
-    UsageRecorded,
 )
 from harnessix.thread.reducer import get_turn, pending_calls
 from harnessix.thread.tool_rejections import rejection_result
-from harnessix.tools.runtime import CodingToolRuntime, _drain
+from harnessix.tools.runtime import _drain
 
 RETRY_INSTRUCTIONS = (
     "继续完成上一轮未完成的请求。不要重复已完成的副作用；先核对当前Workspace与持久效果事实。"
@@ -412,6 +378,7 @@ class AgentRuntime:
         )
         self._notices = HostNoticePublisher(self._services)
         self._compaction_coordinator = CompactionCoordinator(self._services)
+        self._sampler = ModelSampler(self._services)
 
     async def __aenter__(self) -> Self:
         if self._owner is not None:
@@ -1458,59 +1425,6 @@ class AgentRuntime:
             raise KernelError("model_tool_view_invalid", "模型工具视图的调用准入结果无效")
         return ToolResultContent(call_id=call.call_id, outcome="failed", error=failure)
 
-    async def _close_model_step(
-        self, request: ModelRequest, *, recovery: RecoverableReply | None = None
-    ) -> TurnStatus:
-        """在线程CAS内决定完成或消费运行中Steering，避免终结竞态。"""
-
-        history_ids = {item.item_id for item in request.history}
-        async with self._lock(request.thread_id):
-            thread = await self.store.get_thread(request.thread_id)
-            turn = get_turn(thread, request.turn_id)
-            if pending_calls(turn):
-                raise KernelError("model_step_not_settled", "存在Tool Call时不能终结模型步骤")
-            steered = any(
-                item.item_id not in history_ids
-                and item.status == ItemStatus.COMPLETED
-                and isinstance(item.content, TextContent)
-                and item.content.kind == "user_message"
-                for item in turn.items
-            )
-            rejected = any(
-                isinstance(item.content, ToolCallRejectionContent)
-                and item.content.model_step == request.step
-                for item in turn.items
-            )
-            notice_events: list[EventDraft] = []
-            if recovery and not steered:
-                notice_events = recovery_notice_events(turn, request.step, recovery)
-            elif self._services.options.completion_guard != "off" and not steered and not rejected:
-                notice = completion_notice(
-                    turn,
-                    request.step,
-                    step_reply(turn.items, history_ids),
-                    self._services.options.completion_guard,
-                )
-                notice_events = completion_notice_events(request.turn_id, request.step, notice)
-            # 宿主补发与用户Steering同为新用户输入，按Steering语义重入下一步。
-            steered = steered or bool(notice_events)
-            target = TurnStatus.PREPARING_CONTEXT if steered or rejected else TurnStatus.FINALIZING
-            reason: Literal["normal", "steering", "tool_rejection"] = (
-                "steering" if steered else "tool_rejection" if rejected else "normal"
-            )
-            updated = await self.store.append(
-                request.thread_id,
-                [
-                    *notice_events,
-                    EventDraft(
-                        turn_id=request.turn_id,
-                        payload=TurnStateChanged(status=target, reason=reason),
-                    ),
-                ],
-                expected_sequence=thread.sequence,
-            )
-            return get_turn(updated, request.turn_id).status
-
     async def _drive(self, thread_id: UUID, turn_id: UUID, token: CancelToken) -> Turn:
         """推进单个Turn的Context、模型与Tool循环，直到等待外部输入或进入终态。"""
         reactive_compaction_required = False
@@ -1691,7 +1605,7 @@ class AgentRuntime:
                     notes_in_history=self._services.options.history_notes,
                 )
                 try:
-                    recovery = await self._sample(
+                    recovery = await self._sampler.sample(
                         request,
                         token,
                         estimated_input_tokens,
@@ -1730,7 +1644,7 @@ class AgentRuntime:
                         await self._notices.session_baseline_notice(
                             baseline_loss_notice, thread_id, turn_id, token
                         )
-                    target = await self._close_model_step(request, recovery=recovery)
+                    target = await self._sampler.close_model_step(request, recovery=recovery)
                     if target == TurnStatus.PREPARING_CONTEXT:
                         continue
                     return await self._finish(thread_id, turn_id, TurnStatus.COMPLETED, None)
@@ -2103,303 +2017,6 @@ class AgentRuntime:
                 raise KernelError("artifact_scope_required", "Artifact 只能由 Scoped 入口返回")
         self._services.fault("runtime.after_tool")
         return result
-
-    async def _sample(
-        self,
-        request: ModelRequest,
-        token: CancelToken,
-        estimated_input_tokens: int,
-        *,
-        exclusive_tool_groups: tuple[tuple[str, ...], ...] = (),
-    ) -> RecoverableReply | None:
-        with self._services.telemetry.operation(
-            "model",
-            thread_id=request.thread_id,
-            turn_id=request.turn_id,
-            step=request.step,
-        ):
-            await protect_request(request, self._services.public_output_protection, token)
-            protection = await begin_text_step(self._services.public_output_protection, token)
-            failed = True
-            try:
-                recovery = await self._sample_events(
-                    request,
-                    token,
-                    protection,
-                    estimated_input_tokens,
-                    exclusive_tool_groups=exclusive_tool_groups,
-                )
-                failed = False
-            finally:
-                close_text_step(protection, failed=failed)
-            return recovery
-
-    async def _sample_events(
-        self,
-        request: ModelRequest,
-        token: CancelToken,
-        protection: PublicTextStep | None,
-        estimated_input_tokens: int,
-        *,
-        exclusive_tool_groups: tuple[tuple[str, ...], ...] = (),
-    ) -> RecoverableReply | None:
-        """验证Provider事件顺序和预算并持久投影；开放尝试在异常或取消时保守结算。"""
-        started = False
-        recovery: RecoverableReply | None = None
-        completed: ResponseCompleted | None = None
-        texts = ModelTextPublication(
-            request, token, protection, self._services.commit, self._emit_delta
-        )
-        call_ids: set[str] = set()
-        proposals: list[ToolCallCompleted | ToolCallRejected] = []
-        event_count = 0
-        attempt_mode = False
-        open_attempt: UUID | None = None
-        attempt_response_id: str | None = None
-        response_id: str | None = None
-        accounted = AccountedUsage(
-            self._services.telemetry,
-            get_turn(await self.store.get_thread(request.thread_id), request.turn_id).usage,
-        )
-        unreported_reservations = 0
-        unreported_attempts: list[ModelAttempt] = []
-        assert request.remaining_tokens is not None
-        request_reservation = estimated_input_tokens + request.remaining_tokens
-
-        def attempt_fact_durable(fact: AttemptFact, snapshot: Thread) -> None:
-            nonlocal attempt_mode, open_attempt, attempt_response_id, unreported_reservations
-            if isinstance(fact, ModelAttemptStarted):
-                attempt_mode = True
-                open_attempt = fact.attempt_id
-                attempt_response_id = None
-                # 提交后才继续消费：Provider 必须在下次 anext 才发起 HTTP。
-                self._services.fault("runtime.after_model_attempt_started")
-            elif isinstance(fact, ModelUsageObserved):
-                attempt_response_id = fact.response_id or attempt_response_id
-                accounted.record(get_turn(snapshot, request.turn_id))
-                self._services.fault("runtime.after_model_usage_observed")
-            else:
-                open_attempt = None
-                attempt = next(
-                    attempt
-                    for attempt in get_turn(snapshot, request.turn_id).model_attempts
-                    if attempt.attempt_id == fact.attempt_id
-                )
-                if attempt.usage.completeness != "complete":
-                    known_tokens = (attempt.usage.input_tokens or 0) + (
-                        attempt.usage.output_tokens or 0
-                    )
-                    unreported_reservations += max(0, request_reservation - known_tokens)
-                    unreported_attempts.append(attempt)
-                self._services.fault("runtime.after_model_attempt_finished")
-
-        # 成功尝试的完整用量与“尝试完成”与响应终态同一事务提交（ADR 0168 D3）。
-        facts = AttemptFactCommits(
-            lambda payloads: self._services.protect_payloads(request.turn_id, payloads),
-            lambda payloads: self._services.append_payloads(
-                request.thread_id, request.turn_id, payloads
-            ),
-            attempt_fact_durable,
-        )
-        events = facts.flushing(texts.watch(self.provider.stream(request, token)))
-        async with aclosing(events) as stream:
-            while True:
-                token.checkpoint()
-                try:
-                    event = await token.run(anext(stream))
-                except StopAsyncIteration:
-                    break
-                if completed is not None:
-                    raise KernelError("invalid_provider_output", "Provider 在终态之后继续输出")
-                event_count += 1
-                if event_count > 10000:
-                    raise KernelError("provider_event_limit", "模型步骤事件数超过上限")
-                await facts.before(event)
-                if isinstance(
-                    event, ModelAttemptStarted | ModelUsageObserved | ModelAttemptFinished
-                ):
-                    if isinstance(event, ModelAttemptStarted):
-                        if self._services.compaction is not None:
-                            current = get_turn(
-                                await self.store.get_thread(request.thread_id), request.turn_id
-                            )
-                            self._services.options.unknown_usage.request_slots(current)
-                        if started:
-                            await restart_attempt(texts, proposals)
-                            started, response_id, event_count = False, None, 1
-                        if (
-                            accounted.total_tokens + unreported_reservations + request_reservation
-                            > request.budget.max_tokens
-                        ):
-                            # 仅因失败尝试的保守预留而超限时，如实归因于该服务方故障。
-                            only_unreported = (
-                                accounted.total_tokens + request_reservation
-                                <= request.budget.max_tokens
-                            )
-                            stop = (
-                                service_failure_stop(unreported_attempts)
-                                if only_unreported
-                                else None
-                            )
-                            raise stop or KernelError(
-                                "budget_exceeded",
-                                "下一模型尝试的保守输入与最大输出超过剩余Token预算",
-                            )
-                    if isinstance(event, ModelUsageObserved) and (
-                        response_id is not None
-                        and event.response_id is not None
-                        and event.response_id != response_id
-                    ):
-                        raise KernelError("invalid_provider_output", "用量响应身份与当前响应不一致")
-                    await facts.record(event)
-                    continue
-                if isinstance(event, ResponseFailed):
-                    raise KernelError(
-                        "provider_" + event.code,
-                        "Provider 返回结构化失败",
-                        retryable=event.retryable,
-                    )
-                if isinstance(event, ResponseStarted):
-                    if started or (attempt_mode and open_attempt is None):
-                        raise KernelError("invalid_provider_output", "Provider 重复开始响应")
-                    if attempt_response_id is not None and event.response_id != attempt_response_id:
-                        raise KernelError("invalid_provider_output", "当前响应与尝试身份不一致")
-                    response_id = event.response_id
-                    started = True
-                    continue
-                if not started:
-                    raise KernelError("invalid_provider_output", "Provider 尚未开始响应")
-                if await texts.preview(event):
-                    continue
-                if isinstance(event, TextStarted | TextDelta | TextCompleted):
-                    await texts.accept(event)
-                elif isinstance(event, ToolCallCompleted | ToolCallRejected):
-                    if event.call_id in call_ids:
-                        raise KernelError("invalid_provider_output", "Provider Tool Call ID 重复")
-                    call_ids.add(event.call_id)
-                    if len(call_ids) > request.budget.max_tool_calls_per_step:
-                        raise KernelError("tool_call_limit", "单步骤 Tool Call 数量超过上限")
-                    texts.account(len(event.model_dump_json()))
-                    if isinstance(event, ToolCallRejected):
-                        texts.account(event.argument_chars)
-                    proposals.append(event)
-                elif isinstance(event, ResponseCompleted):
-                    if not texts.all_completed:
-                        raise KernelError("invalid_provider_output", "响应结束时文本块尚未完成")
-                    try:
-                        terminal = UsageRecorded(step=request.step, usage=event.usage)
-                        snapshot = await facts.commit_with_terminal(terminal)
-                    except KernelError as error:
-                        if attempt_mode and error.code == "invalid_event":
-                            raise KernelError(
-                                "invalid_provider_output", "响应用量与尝试事实不一致"
-                            ) from None
-                        raise
-                    if not attempt_mode:
-                        accounted.record(get_turn(snapshot, request.turn_id))
-                    recovery = settle_reply(
-                        event, call_ids, texts, self._services.options.recover_truncated_replies
-                    )
-                    completed = event
-                else:
-                    raise KernelError("invalid_provider_output", "不支持的 Provider 事件")
-        if not started or completed is None:
-            raise KernelError("provider_stream_incomplete", "Provider 流缺少完整终态")
-        # 按本步可执行集做确定性修复；强制选择时不改写工具名。
-        offered: Mapping[str, ToolDescriptor] = (
-            {definition.name: definition for definition in request.tools}
-            if self._services.catalog.view is not None
-            else self._services.catalog.definitions
-        )
-        reroute = request.forced_tool is None
-        if self._services.options.normalize_stringified_arguments:
-            # 先还原字符串化容器，结构修复与前置条件补全才看得到真实的数组与对象。
-            proposals = [normalize_proposal(p, offered) for p in proposals]
-        proposals = [repair_proposal(p, offered, reroute=reroute) for p in proposals]
-        if isinstance(self._services.scoped_tools, CodingToolRuntime):
-            files, seen = self._services.scoped_tools, request.history
-            proposals = [await fill_patch_preconditions(p, offered, files, seen) for p in proposals]
-        completed_calls = tuple(
-            proposal for proposal in proposals if isinstance(proposal, ToolCallCompleted)
-        )
-        # 结构完整的目录拒绝也是调用提案；仅进入无执行权反馈和原预算内纠正。
-        if request.tool_choice == "required" and not proposals:
-            raise KernelError("invalid_provider_output", "Provider 未返回要求的工具调用")
-        if request.forced_tool is not None and any(
-            proposal.tool != request.forced_tool for proposal in completed_calls
-        ):
-            raise KernelError("invalid_provider_output", "Provider 未遵守强制工具选择")
-        advertised = {definition.name: definition for definition in request.tools}
-        proposal_definitions = (
-            advertised
-            if self._services.catalog.view is not None
-            else self._services.catalog.definitions
-        )
-        has_registered_call = any(
-            isinstance(proposal, ToolCallCompleted) and proposal.tool in proposal_definitions
-            for proposal in proposals
-        )
-        if has_registered_call and accounted.total_tokens >= request.budget.max_tokens:
-            # 已知用量已落账；未调度提案不得成为可恢复的写入调用。
-            raise KernelError("budget_exceeded", "Token 预算耗尽，未发布本步工具调用")
-        # 规则属于本次请求的宿主选择；已知用量保留，冲突不得形成可恢复调用。
-        require_exclusive_tool_calls(
-            (proposal.tool for proposal in completed_calls), exclusive_tool_groups
-        )
-        # 原用量路径独立保留；调用组仅在流正常关闭后原子形成，拒绝无执行权。
-        payloads: list[EventPayload] = []
-        rejected_results: list[ToolResultContent] = []
-        for proposal in plan_calls_last(proposals, self._services.options.planning_enabled):
-            definition = (
-                proposal_definitions.get(proposal.tool)
-                if isinstance(proposal, ToolCallCompleted)
-                else None
-            )
-            content: ToolCallContent | ToolCallRejectionContent
-            if isinstance(proposal, ToolCallRejected) or definition is None:
-                content = ToolCallRejectionContent(
-                    call_id=new_id(),
-                    provider_call_id=proposal.call_id,
-                    model_step=request.step,
-                    reason=(
-                        proposal.reason
-                        if isinstance(proposal, ToolCallRejected)
-                        else "unregistered_tool"
-                    ),
-                )
-                rejected_results.append(rejection_result(content.call_id, content.reason))
-            else:
-                assert isinstance(proposal, ToolCallCompleted)
-                content = ToolCallContent(
-                    call_id=new_id(),
-                    provider_call_id=proposal.call_id,
-                    tool=proposal.tool,
-                    tool_version=definition.version,
-                    effect_class=definition.effect_class,
-                    arguments=proposal.arguments,
-                    requires_approval=definition.requires_approval,
-                    tool_fingerprint=tool_fingerprint(definition),
-                )
-            item_id = new_id()
-            payloads.extend(
-                [
-                    ItemStarted(item_id=item_id, content=content),
-                    ItemFinished(item_id=item_id, status=ItemStatus.COMPLETED, content=content),
-                ]
-            )
-        for result in rejected_results:
-            item_id = new_id()
-            payloads.extend(
-                [
-                    ItemStarted(item_id=item_id, content=result),
-                    ItemFinished(item_id=item_id, status=ItemStatus.COMPLETED, content=result),
-                ]
-            )
-        if payloads:
-            await self._services.commit(request.thread_id, request.turn_id, payloads)
-            for _proposal in proposals:
-                self._services.fault("runtime.after_tool_call")
-        return recovery
 
     async def _finish(
         self,
