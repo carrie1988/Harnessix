@@ -26,17 +26,35 @@ class SelectableLog(RichLog):
     """可拖选的RichLog：选中的是各行的纯文字，不带颜色与排版标记。"""
 
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
-        """Textual取选中文字时调用：返回所选范围内的纯文字与行分隔符。"""
+        """Textual取选中文字时调用：返回所选范围内的纯文字与行分隔符。
+
+        Args:
+            selection: Textual给出的选择范围（行与字的位置）。
+
+        Returns:
+            （选中的纯文字，行分隔符`\\n`）；各行去掉行尾空格后再截取。
+        """
         # Markdown等按整行宽度补空格绘制；复制时去掉行尾空格，前面各字的位置不变。
         text = "\n".join(line.text.rstrip() for line in self.lines)
         return selection.extract(text), "\n"
 
     def selection_updated(self, selection: Selection | None) -> None:
-        """Textual在选择范围变化时调用：重绘以更新高亮。"""
+        """Textual在选择范围变化时调用：重绘以更新高亮。
+
+        Args:
+            selection: 新的选择范围；None表示取消选择。这里不使用，重绘时从`text_selection`读取。
+        """
         self.refresh()
 
     def render_line(self, y: int) -> Strip:
-        """Textual绘制每一行时调用：在基类结果上叠加选中高亮，并附上供鼠标定位的位置信息。"""
+        """Textual绘制每一行时调用：在基类结果上叠加选中高亮，并附上供鼠标定位的位置信息。
+
+        Args:
+            y: 可见区域内的行号，从0开始；加上纵向滚动量得到内容行号。
+
+        Returns:
+            这一行的绘制结果，带有内容行号与横向偏移的位置信息。
+        """
         scroll_x, scroll_y = self.scroll_offset
         index = scroll_y + y
         strip = super().render_line(y)
@@ -58,11 +76,27 @@ def selection_painter(selection: VisualStyle, background: Color) -> Paint:
 
     不能直接用选择样式的Rich形式：默认主题的选择前景是透明的，换算后字色等于背景色，
     选中的字全部看不见（0.10.0b30～b31，负责人2026-11-13截图）。
+
+    Args:
+        selection: 屏幕的`screen--selection`样式。
+        background: 组件的背景色，作为没有背景的文字段的底色。
+
+    Returns:
+        把一段文字原来的样式换成选中样式的函数：背景为“原背景叠加选择背景”；选择前景透明时
+        保留原字色，否则换成叠加后的字色。
     """
 
     keeps_color = selection.foreground is None or selection.foreground.a == 0
 
     def paint(original: Style | None) -> Style:
+        """把一段文字的原样式换成选中样式。
+
+        Args:
+            original: 原样式；None表示没有样式。
+
+        Returns:
+            原样式加上选中的背景（与必要时的字色）。
+        """
         original = original or Style()
         under = VisualStyle(background=background) + VisualStyle.from_rich_style(original)
         colors = (under + selection).rich_style
@@ -73,7 +107,19 @@ def selection_painter(selection: VisualStyle, background: Color) -> Paint:
 
 
 def highlight_characters(strip: Strip, start: int, end: int, paint: Paint) -> Strip:
-    """把一行里第start到end个字（end为-1表示到行尾）换成选中的样式，其余原样。"""
+    """把一行里第start到end个字（end为-1表示到行尾）换成选中的样式，其余原样。
+
+    位置按字符计（`len(text)`），跨段时逐段切开；控制段原样保留。
+
+    Args:
+        strip: 一行的绘制结果。
+        start: 选中起点（含），从0开始；小于0按0计。
+        end: 选中终点（不含）；-1表示到行尾。
+        paint: 把原样式换成选中样式的函数。
+
+    Returns:
+        新的一行，单元格宽度与原来相同。
+    """
 
     segments: list[Segment] = []
     position = 0
