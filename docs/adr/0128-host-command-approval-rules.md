@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: pending
 owners: [core]
 modules: [product_ui, product_config]
@@ -19,6 +19,7 @@ supersedes: []
 - 状态：评审中
 - 日期：2026-11-11
 - 修订：[ADR 0113](0113-sandboxed-command-approval-and-host-escalation.md)第2.2节“审批：每条都要用户批准……没有任何自动批准路径”
+- 第2版（2026-11-29）：内置只读命令带上会写文件的选项时询问（决策第3条、“成本与风险”）
 
 ## 背景
 
@@ -38,6 +39,8 @@ Claude Code在原生Windows上的做法减少不必要的询问——只读命�
 3. **内置只读命令不询问。**
    - POSIX：`ls`、`pwd`、`stat`、`du`、`tree`、`which`、`echo`（只输出名称与元数据），`cat`、`head`、`tail`、`wc`、
      `diff`、`file`（输出文件内容，选项从严、不允许通配符）。
+   - 会写文件的选项询问（第2版）：`tree -o`、`tree -R`、`file -C`（`--compile`及其缩写）。短选项逐个字母检查，
+     合写的`-ao`同样询问。
    - PowerShell：`Get-ChildItem`、`Get-Location`、`Test-Path`、`Get-Item`、`Resolve-Path`、`Get-Command`、
      `Write-Output`及常用别名，`Get-Content`、`Get-FileHash`及别名。
    - Git：`status`、`diff`、`log`、`show`、`rev-parse`、`ls-files`；不允许全局选项，不允许`--output`、`--ext-diff`、
@@ -73,6 +76,10 @@ Claude Code在原生Windows上的做法减少不必要的询问——只读命�
 ### 成本与风险
 
 - 判断基于命令文本。规则宁可多询问：新出现的绕过写法应当先加测试再修。
+- 第2版的起因：第1版对“只输出名称与元数据”的命令放行任意选项，对`file`只检查选项形状，于是`tree -o <文件>`可以
+  不经询问覆盖工作区内任意非敏感文件，`tree -R`在每层子目录写出`00Tree.html`，`file -C -m <文件>`写出`.mgc`
+  文件（0.10.0b14至0.10.0b62，macOS与Linux的沙箱外命令）。修复后其余内置只读命令逐个核对过，没有写文件的选项；
+  新增只读命令时要同样核对。
 - `git diff`、`git log`会执行仓库配置里的外部diff、textconv等程序。规则假定工作区的`.git/config`可信：Agent的写工具
   不能写`.git`，写入只能通过用户批准的命令发生。
 - 保存的前缀之后的参数不受限制，例如保存`git push *`后`git push --force`也会自动执行。保存是用户的显式选择，按钮上

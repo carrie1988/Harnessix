@@ -176,6 +176,7 @@ supersedes: []
 ## 当前增量：命令文本的免询问判定（ADR 0128，0.10.0b14）
 
 - [`command_rules.py`](../../src/harnessix/product_config/command_rules.py)只看命令文本、不执行、不访问文件系统：`simple_command`把一条简单命令切成单词（复合命令、重定向、子表达式、变量、转义和非ASCII字符返回None）；`read_only_paths`识别内置只读命令并返回它引用的工作区相对路径；`rule_prefix`、`rule_matches`、`rule_label`处理“以后不再询问”的命令前缀；`allowed_relative_path`供调用方复核解析符号链接后的路径。路径检查沿用读工具的`WorkspaceReadPolicy`，免询问读到的内容不多于读工具。POSIX与PowerShell两套规则分别用对抗性用例覆盖（引号拼接、通配符、Windows尾点与短名称、`-参数:值`、弯引号等）。
+- ADR 0128第2版（2026-11-29）：`read_only_paths`对内置只读命令里会写文件的选项返回None，交给用户：`tree`的`-o`（把列表写进指定文件，可覆盖工作区内任意非敏感文件）与`-R`（在每层子目录写`00Tree.html`），`file`的`-C`（写出`<魔数文件>.mgc`）。短选项逐个字母检查（`tree`接受`-ao`合写），长选项连同缩写检查（`file`的`--comp`即`--compile`）。其余内置只读命令逐个核对过，没有写文件的选项；PowerShell的只读集合不含这两个命令。
 
 ## 当前增量：Windows命令运行前补上`ProgramFiles(x86)`（0.10.0b14）
 

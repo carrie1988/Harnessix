@@ -396,7 +396,7 @@ Flag只表达调用者允许本次流程进入Provider构造。它不确认：
 [`_read_config`](../../src/harnessix/smoke/cli.py)执行以下步骤：
 
 ```text
-descriptor = os.open(path, O_RDONLY | O_NONBLOCK)
+descriptor = os.open(path, O_RDONLY | O_NONBLOCK | O_BINARY)   # 平台没有的标志取0
 with fdopen(descriptor, "rb"):
     若 fstat(fd) 不是普通文件：拒绝
     raw = read(16_385)
@@ -406,7 +406,7 @@ value = strict_json(text)
 return SmokeConfig.model_validate(value)
 ```
 
-`O_NONBLOCK`避免FIFO读取阻塞；打开后的`fstat`拒绝目录和FIFO；16,385字节哨兵读取使上限判断不依赖文件声明
+`O_NONBLOCK`避免FIFO读取阻塞；Windows没有这个标志（也没有FIFO），取0，另加`O_BINARY`使读取不做换行转换（0.10.0b63起；此前Windows上读配置抛`AttributeError`，报告为`internal_error`）；打开后的`fstat`拒绝目录和FIFO；16,385字节哨兵读取使上限判断不依赖文件声明
 长度。`strict_json`拒绝重复Key、`NaN`、`Infinity`及非JSON结构，Pydantic继续拒绝额外字段和宽松类型转换。
 
 ```mermaid

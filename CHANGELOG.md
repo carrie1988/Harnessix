@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.10.0b63（2026-11-29）
+
+### 修复
+
+- 在沙箱外运行的命令里，`tree -o <文件>`、`tree -R` 和 `file -C` 现在会先请你批准。此前它们被当作只看不改的命令直接执行，模型可以不经你同意，用目录列表覆盖工作区里的普通文件，或在各层目录里写出 `00Tree.html`、`.mgc` 文件（`.env`、密钥、`.git` 等受保护的文件不受影响）。只影响 macOS 和 Linux 上在沙箱外运行的命令，Windows 不受影响；`ls`、`cat`、`git status` 等其他只读命令照旧不询问
+- Windows 上 `harnessix model-smoke --allow-network` 现在能读取配置文件。此前读配置这一步就出错，报告为 `internal_error`，这个命令在 Windows 上从来不能用；macOS、Linux 不受影响
+
 ## 0.10.0b62（2026-11-29）
 
 ### 修复
