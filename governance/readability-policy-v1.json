@@ -374,10 +374,6 @@
       "max_lines": 115,
       "max_decision_complexity": 20
     },
-    "harnessix.thread.item_reducer:_start_item": {
-      "max_lines": 279,
-      "max_decision_complexity": 84
-    },
     "harnessix.thread.models:_ThreadForkSnapshotBase.safe_history": {
       "max_lines": 58,
       "max_decision_complexity": 27
