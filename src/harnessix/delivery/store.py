@@ -84,6 +84,16 @@ def _is_direct_successor(
 
     条件全部成立才是：同一事务ID与同一计划；序号正好加1；状态迁移在`_TRANSITIONS`里；
     游标不回退。
+
+    这一检查防止调用方借`transition`改写计划、跳过序号、从终态迁出或让游标后退，
+    从而把已确认的成员当作未发布。
+
+    Args:
+        before: 当前记录（CAS的旧值）。
+        after: 拟写入的新记录。
+
+    Returns:
+        全部条件成立时为`True`。
     """
     return (
         after.transaction_id == before.transaction_id
@@ -154,25 +164,46 @@ class SQLiteWorkspaceTransactionStore:
         同一请求或同一事务ID绑定了不同计划时拒绝。Blob先于记录落盘，中途失败只会留下无人引用的
         Blob，不会留下引用不到Blob的记录。
 
+        流程：
+        1. 拒绝只读或已关闭的账本，执行一次检查点。
+        2. 按摘要排序逐个写入Blob（`_put_blob`）；失败时已写入的Blob保留，没有记录。
+        3. 按`request_id`查已有记录：同一事务ID与同一计划时返回它，否则抛出
+           `delivery_request_conflict`。
+        4. 编码记录（计划正文写入CAS并确认落盘，见`encode_workspace_record`）。
+        5. 在`BEGIN IMMEDIATE`事务里：必要时升级存储版本（`_admit`）；同一事务ID不存在时插入当前行
+           与序号0的事件，已存在且各列完全相同时不再写入，不同则抛出`delivery_transaction_conflict`；
+           提交前再执行一次检查点。任何失败都回滚这个SQL事务，Blob保留。
+
+        Args:
+            prepared: 规划器返回的事务（计划与内存中的Blob；第2代规划器的Blob已写入Store）。
+
+        Returns:
+            新保存的`prepared`记录（序号0、游标0），或重复请求时已有的当前记录。
+
         Raises:
             KernelError: `delivery_request_conflict`该请求已绑定其他计划；
                 `delivery_transaction_conflict`该事务ID已绑定其他计划；
                 `delivery_blob_invalid`、`delivery_blob_conflict`Blob与摘要不符，或同摘要已有
                 不同内容；`delivery_storage_unavailable`Blob写入失败；
                 `delivery_record_invalid`记录不合合同；
-                `delivery_store_read_only`、`delivery_store_closed`。
+                `delivery_store_read_only`、`delivery_store_closed`；
+                `terminal_read_write_denied`处于同步末端读取作用域内。
         """
+        # 第1–2步：写入许可，然后先落盘全部Blob。
         self._require_writable()
         self._check()
         for digest, body in sorted(prepared.blobs.items()):
             self._put_blob(digest, body)
         record = new_transaction_record(prepared.plan)
+        # 第3步：按请求ID幂等。
         existing = self.lookup(record.plan.request_id)
         if existing is not None:
             if existing.transaction_id != record.transaction_id or existing.plan != record.plan:
                 raise KernelError("delivery_request_conflict", "Workspace事务请求已绑定其他计划")
             return existing
+        # 第4步：编码，计划Blob在此确认落盘。
         payload = self._encode(record)
+        # 第5步：单个SQL事务内插入当前行与首条事件。
         try:
             self._db.execute("BEGIN IMMEDIATE")
             self._admit(record)
@@ -219,6 +250,17 @@ class SQLiteWorkspaceTransactionStore:
         `updated`须是`current`的直接后继：同一事务与计划，序号加一，状态迁移在`_TRANSITIONS`里，
         游标不回退。库里的当前记录须仍等于`current`（CAS）；已被别的持有者推进时拒绝，
         调用方应重新`load`后再决定。
+
+        流程：
+        1. 拒绝只读或已关闭的账本；按精确代际重新校验两条记录；检查直接后继关系。
+        2. 编码`updated`（计划Blob已存在时重新确认落盘）。
+        3. 在`BEGIN IMMEDIATE`事务里：必要时升级存储版本；确认库里的当前行仍是`current`；
+           以“序号与原JSON文本都相同”为条件更新当前行，并追加事件；提交前执行检查点。
+        任何失败都回滚这个SQL事务，库里的记录保持`current`。
+
+        Args:
+            current: 调用方读到的当前记录。
+            updated: 拟写入的直接后继记录。
 
         Raises:
             KernelError: `delivery_transition_invalid`不是合法的后继记录；
@@ -268,6 +310,14 @@ class SQLiteWorkspaceTransactionStore:
         """在调用方的事务里确认库里的当前记录仍是`expected`，返回它存储的JSON。
 
         比较状态与序号两列，并把存储的JSON解码后与`expected`整体比较。
+        返回的原JSON文本用作UPDATE的条件：按实际存储的字符串比较，旧格式的行不会被重新编码后
+        误判为不同。
+
+        Args:
+            expected: 调用方认为的当前记录。
+
+        Returns:
+            库里当前行存储的JSON文本。
 
         Raises:
             KernelError: `delivery_transaction_stale`，记录不存在或已被别的持有者推进；
@@ -298,7 +348,10 @@ class SQLiteWorkspaceTransactionStore:
         Args:
             transaction_id: 事务ID。
             checkpoint: 读取期间调用的取消与期限检查。
-            pure_progress: 解码父目录历史时纯计算阶段使用的进度检查点工厂。
+            pure_progress: 解码父目录历史时纯计算阶段使用的进度检查点工厂；`None`表示不使用。
+
+        Returns:
+            完整校验过的当前记录（实际代际的记录类型）。
 
         Raises:
             KernelError: `delivery_transaction_not_found`事务不存在；
@@ -318,7 +371,17 @@ class SQLiteWorkspaceTransactionStore:
         return self._decode(row, checkpoint=checkpoint, pure_progress=pure_progress)
 
     def lookup(self, request_id: str) -> WorkspaceTransactionRecord | None:
-        """按`request_id`读取事务的当前记录，没有时返回None；核对与`load`相同。"""
+        """按`request_id`读取事务的当前记录，没有时返回None；核对与`load`相同。
+
+        Args:
+            request_id: 事务的幂等请求ID。
+
+        Returns:
+            当前记录；该请求ID没有事务时为`None`。
+
+        Raises:
+            KernelError: `delivery_store_corrupt`记录、它引用的Blob或事件链损坏。
+        """
         row = self._db.execute(
             "SELECT transaction_id, request_id, plan_fingerprint, state, sequence, payload "
             "FROM workspace_transactions WHERE request_id=?",
@@ -329,7 +392,15 @@ class SQLiteWorkspaceTransactionStore:
     def blob(self, digest: str, *, checkpoint: Callable[[], None] | None = None) -> bytes:
         """完整回读；显式操作检查点仅以原控制标记传播，不改变共享回调。
 
-        按摘要从CAS读出一个Blob并核对内容摘要。
+        按摘要从CAS读出一个Blob并核对内容摘要。读取前后各执行一次检查点；给了`checkpoint`时，
+        检查点抛出的异常以`UpstreamCheckpointError`包装后抛出。
+
+        Args:
+            digest: 64位小写十六进制的SHA-256。
+            checkpoint: 本次读取额外的取消与期限检查；`None`时只执行构造时的检查。
+
+        Returns:
+            Blob的完整正文。
 
         Raises:
             KernelError: `delivery_blob_invalid`摘要格式不合法；
@@ -343,12 +414,37 @@ class SQLiteWorkspaceTransactionStore:
 
         供需要区分“内容损坏”与“读取被取消或超时”的调用方使用：只有检查点的异常被标记，
         Blob损坏仍是`delivery_blob_corrupt`。
+
+        Args:
+            digest: 64位小写十六进制的SHA-256。
+            mark_error: 把检查点抛出的异常包装成带来源标记的`UpstreamCheckpointError`。
+
+        Returns:
+            Blob的完整正文。
+
+        Raises:
+            KernelError: `delivery_blob_invalid`摘要格式不合法；`delivery_blob_corrupt`Blob
+                缺失或损坏。
+            UpstreamCheckpointError: 检查点抛出的异常经`mark_error`包装后的结果。
         """
         check = _blob_checkpoint(self._check, None, mark_error=mark_error)
         return _read_checked_blob(digest, self._read_blob, check)
 
     def _read_blob(self, digest: str) -> bytes:
-        """共用原CAS严格IO；Plan元数据读取不触发文件镜像端口。"""
+        """共用原CAS严格IO；Plan元数据读取不触发文件镜像端口。
+
+        不执行检查点；编解码层经它读取计划与父目录历史Blob。
+
+        Args:
+            digest: Blob摘要。
+
+        Returns:
+            Blob的完整正文。
+
+        Raises:
+            KernelError: `delivery_blob_invalid`摘要格式不合法；`delivery_blob_corrupt`见
+                `read_blob_body`。
+        """
         if not _valid_digest(digest):
             raise KernelError("delivery_blob_invalid", "Workspace事务Blob摘要无效")
         return read_blob_body(self._blobs / digest, digest)
@@ -360,9 +456,24 @@ class SQLiteWorkspaceTransactionStore:
         checkpoint: Callable[[], None] | None = None,
         pure_progress: WorkspacePureProgressFactory | None = None,
     ) -> DecodedWorkspaceRecord:
-        """完整读取当前行或历史物理记录；校验引用不授予执行、迁移或补签权。"""
+        """完整读取当前行或历史物理记录；校验引用不授予执行、迁移或补签权。
+
+        当前行（`load`）与状态备份读取历史事件共用这里。
+
+        Args:
+            payload: 账本行或事件行里存储的JSON文本。
+            checkpoint: 解码期间额外的取消与期限检查；`None`时只执行构造时的检查。
+            pure_progress: 解码父目录历史时纯计算阶段的进度检查点工厂；`None`表示不使用。
+
+        Returns:
+            领域记录与解码时实际验证过的物理引用，见`decode_workspace_record`。
+
+        Raises:
+            KernelError: `delivery_store_corrupt`，见`decode_workspace_record`。
+        """
 
         def check() -> None:
+            """先执行构造时的检查，再执行本次调用的检查。"""
             self._check()
             if checkpoint is not None:
                 checkpoint()
@@ -377,21 +488,55 @@ class SQLiteWorkspaceTransactionStore:
         )
 
     def _encode(self, record: WorkspaceTransactionRecord) -> str:
+        """把领域记录编码为账本行的JSON文本，计划与父目录历史Blob经`put_blob`确认落盘。
+
+        Args:
+            record: 要保存的领域记录。
+
+        Returns:
+            要写进`payload`列的JSON文本。
+
+        Raises:
+            KernelError: 见`encode_workspace_record`。
+        """
         return encode_workspace_record(
             record, self.put_blob, read_blob=self._read_blob, checkpoint=self._checkpoint
         )
 
     def _admit(self, record: WorkspaceTransactionRecord) -> None:
+        """在当前SQL事务里按记录代际升级存储版本：保留权限代际升到4，带父目录历史的升到3。
+
+        升级随本次记录一起提交或回滚；只认识较低版本的程序随后打开这个账本时拒绝，而不是误读新记录。
+
+        Args:
+            record: 本次要写入的记录。
+
+        Raises:
+            KernelError: `delivery_store_version`当前存储版本不受支持。
+            RuntimeError: 不在SQL事务里调用（编程错误）。
+        """
         if preserves_file_modes(record.plan):
             admit_workspace_record_preserved_modes(self._db)
         elif isinstance(record, WorkspaceTransactionRecordV2):
             admit_workspace_record_v2(self._db)
 
     def _check(self) -> None:
+        """执行构造时的检查点；处于同步末端读取作用域时改为执行该作用域的检查。
+
+        检查点抛出的任何异常原样传出；构造时没有给检查点且不在作用域内时什么也不做。
+        """
         run_store_read_checkpoint(self, self._checkpoint)
 
     def _require_writable(self) -> None:
-        """只读权限在文件副作用与输入解析之前检查，不只依赖 SQLite 拒绝。"""
+        """只读权限在文件副作用与输入解析之前检查，不只依赖 SQLite 拒绝。
+
+        Blob写入发生在SQL之前，只靠SQLite的只读连接拒绝会让只读账本先写出Blob文件，所以每个
+        写入口第一步调用这里。
+
+        Raises:
+            KernelError: `terminal_read_write_denied`处于同步末端读取作用域；
+                `delivery_store_read_only`只读打开；`delivery_store_closed`已关闭。
+        """
         require_store_write_allowed(self)
         if self._read_only:
             raise KernelError("delivery_store_read_only", "Workspace事务只读账本不接受写入")
@@ -406,6 +551,19 @@ class SQLiteWorkspaceTransactionStore:
         写入一个Blob并确认落盘：同摘要已存在且内容相同时不重写；随后刷盘并完整回读核对。
         给了`checkpoint`时，检查点抛出的异常以`UpstreamCheckpointError`包装后抛出，调用方借此
         区分取消与存储故障。
+
+        流程：
+        1. 拒绝只读或已关闭的账本，执行检查点。
+        2. 写入（或确认已有相同内容的）Blob（`_write_blob_body`）。
+        3. 无论是新写入还是已存在，都再`fsync`文件与CAS目录并完整回读比较
+           （`confirm_blob_durable`）：已有的Blob可能是另一个进程写入后尚未落盘的。
+        4. 再执行一次检查点。
+
+        Args:
+            digest: 正文的SHA-256（64位小写十六进制）。
+            body: 完整正文，不超过`MAX_TRANSACTION_FILE_BYTES`（8 MiB）。
+            checkpoint: 本次写入额外的取消与期限检查；`None`时只执行构造时的检查，
+                检查点异常不包装。
 
         Raises:
             KernelError: `delivery_blob_invalid`正文与摘要不符，或超过单个Blob的上限；
@@ -441,6 +599,18 @@ class SQLiteWorkspaceTransactionStore:
     def _put_blob(
         self, digest: str, body: bytes, *, checkpoint: Callable[[], None] | None = None
     ) -> None:
+        """写入一个Blob（`_write_blob_body`），不做`put_blob`第3步的耐久复核。
+
+        `save`用它写入规划器交来的Blob：新写入的Blob在`_write_blob_body`里已刷盘并回读。
+
+        Args:
+            digest: 正文的SHA-256。
+            body: 完整正文。
+            checkpoint: 额外的取消与期限检查；`None`时只执行构造时的检查。
+
+        Raises:
+            KernelError: 见`_write_blob_body`与`_require_writable`。
+        """
         self._require_writable()
         read = (
             self.blob
@@ -456,7 +626,22 @@ class SQLiteWorkspaceTransactionStore:
         checkpoint: Callable[[], None] | None = None,
         pure_progress: WorkspacePureProgressFactory | None = None,
     ) -> WorkspaceTransactionRecord:
-        """解码一行当前记录，并核对索引列、同序号的事件与事件条数（应为序号加一）同记录一致。"""
+        """解码一行当前记录，并核对索引列、同序号的事件与事件条数（应为序号加一）同记录一致。
+
+        这些冗余核对能发现索引列被改、最新事件缺失或被改、事件被删的常见损坏；事件没有前序哈希，
+        所以不能防止同一用户有意篡改整条链。
+
+        Args:
+            row: `(transaction_id, request_id, plan_fingerprint, state, sequence, payload)`。
+            checkpoint: 解码期间的取消与期限检查。
+            pure_progress: 解码父目录历史时纯计算阶段的进度检查点工厂；`None`表示不使用。
+
+        Returns:
+            完整校验过的记录。
+
+        Raises:
+            KernelError: `delivery_store_corrupt`，任一核对不成立或记录无法解码。
+        """
         if not isinstance(row[5], str):
             raise KernelError("delivery_store_corrupt", "Workspace事务账本损坏")
         record = (
@@ -490,6 +675,17 @@ class SQLiteWorkspaceTransactionStore:
 
     @staticmethod
     def _validate(record: WorkspaceTransactionRecord) -> WorkspaceTransactionRecord:
+        """按记录的实际代际重新完整校验，见`validate_workspace_record`。
+
+        Args:
+            record: 调用方传入的记录。
+
+        Returns:
+            重新校验得到的同代际记录。
+
+        Raises:
+            KernelError: `delivery_record_invalid`，记录不合其代际的合同。
+        """
         return validate_workspace_record(record)
 
     def close(self) -> None:
@@ -499,16 +695,27 @@ class SQLiteWorkspaceTransactionStore:
             self._closed = True
 
     def __enter__(self) -> SQLiteWorkspaceTransactionStore:
+        """返回自身，供`with`语句使用。"""
         return self
 
     def __exit__(self, *_: object) -> None:
+        """离开`with`块时关闭连接；不吞掉异常。"""
         self.close()
 
 
 def _read_checked_blob(
     digest: str, read: Callable[[str], bytes], check: Callable[[], None]
 ) -> bytes:
-    """共用原读前／物理完整读取／读后顺序；不合并或新增检查点。"""
+    """共用原读前／物理完整读取／读后顺序；不合并或新增检查点。
+
+    Args:
+        digest: Blob摘要。
+        read: 物理读取函数。
+        check: 读取前后各调用一次的检查点。
+
+    Returns:
+        Blob的完整正文。
+    """
     check()
     body = read(digest)
     check()
@@ -521,11 +728,22 @@ def _blob_checkpoint(
     *,
     mark_error: BlobErrorMarker | None = None,
 ) -> Callable[[], None]:
-    """显式操作先消费原回调再消费调用方；仅实际检查点异常标为控制信号。"""
+    """显式操作先消费原回调再消费调用方；仅实际检查点异常标为控制信号。
+
+    Args:
+        original: Store构造时的检查（`_check`）。
+        checkpoint: 本次操作额外的检查；`None`表示没有。
+        mark_error: 包装异常的函数；`None`时使用`UpstreamCheckpointError`。
+
+    Returns:
+        `checkpoint`与`mark_error`都为`None`时原样返回`original`（异常不包装）；否则返回组合
+        检查：依次调用`original`与`checkpoint`，任一抛出的异常都被包装后抛出。
+    """
     if checkpoint is None and mark_error is None:
         return original
 
     def check() -> None:
+        """依次执行两个检查，把抛出的异常包装为控制信号。"""
         try:
             original()
             if checkpoint is not None:
@@ -537,7 +755,20 @@ def _blob_checkpoint(
 
 
 def _controlled_io[T](operation: Callable[[], T]) -> T:
-    """执行一次操作，把它抛出的异常包装成`UpstreamCheckpointError`，以穿过外层的OSError转换。"""
+    """执行一次操作，把它抛出的异常包装成`UpstreamCheckpointError`，以穿过外层的OSError转换。
+
+    `UpstreamCheckpointError`继承`BaseException`，不会被外层`except OSError`或`except KernelError`
+    捕获，外层在最后一层解包还原原异常。
+
+    Args:
+        operation: 要执行的无参操作。
+
+    Returns:
+        操作的返回值。
+
+    Raises:
+        UpstreamCheckpointError: 操作抛出任何异常时，包装后抛出。
+    """
     try:
         return operation()
     except BaseException as error:
@@ -562,6 +793,17 @@ def _write_blob_body(
 
     第3、4步的`OSError`转换为`delivery_storage_unavailable`；检查点与回读端口抛出的异常原样传出。
     临时文件只在本次`O_EXCL`创建成功后才删除，不会删掉同名的别人的文件。
+
+    Args:
+        blobs: CAS目录。
+        digest: 正文的SHA-256。
+        body: 完整正文。
+        read_blob: 按摘要回读Blob的函数，用于第2步比较与第4步确认。
+        checkpoint: 写入每块之前与刷盘之前调用的检查点。
+
+    Raises:
+        KernelError: `delivery_blob_invalid`、`delivery_blob_conflict`、
+            `delivery_storage_unavailable`，条件见上；回读端口的错误原样传出。
     """
     _require_valid_blob(digest, body)
     target = blobs / digest
@@ -607,6 +849,10 @@ def _write_blob_body(
 def _require_valid_blob(digest: str, body: bytes) -> None:
     """要求摘要格式合法、正文是不超过单文件上限的bytes，且正文的SHA-256等于摘要。
 
+    Args:
+        digest: 声称的摘要。
+        body: 正文，必须恰好是`bytes`类型，不超过`MAX_TRANSACTION_FILE_BYTES`（8 MiB）。
+
     Raises:
         KernelError: `delivery_blob_invalid`，任一条件不成立。
     """
@@ -626,6 +872,11 @@ _WRITE_CHUNK_BYTES = 65_536
 def _write_body(descriptor: int, body: bytes, checkpoint: Callable[[], None]) -> None:
     """分块写完正文并刷盘；每块之前与刷盘之前各调用一次检查点。
 
+    Args:
+        descriptor: 已打开的临时文件描述符（写模式）。
+        body: 完整正文。
+        checkpoint: 检查点。
+
     Raises:
         OSError: 写入返回0或负数字节，或写入、刷盘失败。
         UpstreamCheckpointError: 检查点抛出的异常（经`_controlled_io`包装）。
@@ -642,6 +893,16 @@ def _write_body(descriptor: int, body: bytes, checkpoint: Callable[[], None]) ->
 
 
 def _valid_digest(value: str) -> bool:
+    """判断是否是合法的Blob摘要：恰好64个小写十六进制字符的`str`。
+
+    这一检查防止把`../`等路径片段当作摘要拼进CAS目录的文件名。
+
+    Args:
+        value: 待检查的值。
+
+    Returns:
+        合法时为`True`。
+    """
     return (
         type(value) is str
         and len(value) == 64
@@ -650,7 +911,14 @@ def _valid_digest(value: str) -> bool:
 
 
 def _fsync_directory(path: Path) -> None:
-    """把目录项的变更刷到磁盘；只在POSIX上生效，其他平台不做任何事。"""
+    """把目录项的变更刷到磁盘；只在POSIX上生效，其他平台不做任何事。
+
+    Args:
+        path: 目录路径。
+
+    Raises:
+        OSError: 打开或`fsync`目录失败。
+    """
     if os.name != "posix":
         return
     descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
@@ -661,7 +929,18 @@ def _fsync_directory(path: Path) -> None:
 
 
 def _prepare_directory(path: Path) -> None:
-    """创建私有目录并核对：是真实目录而非符号链接；POSIX上属于当前用户且权限为0700。"""
+    """创建私有目录并核对：是真实目录而非符号链接；POSIX上属于当前用户且权限为0700。
+
+    Windows上由`private_state_directory`创建并设置私有访问控制。账本保存完整用户代码，
+    这一检查防止把它放进别的用户可读或被替换成符号链接的目录。
+
+    Args:
+        path: 要准备的目录（账本根或`blobs`子目录），不存在时连同父目录一起创建。
+
+    Raises:
+        KernelError: `delivery_store_invalid`，创建失败、不是真实目录、属主不是当前用户，
+            或权限无法收为0700。
+    """
     try:
         if os.name == "nt":
             from harnessix.workspace.windows_private_directory import private_state_directory
