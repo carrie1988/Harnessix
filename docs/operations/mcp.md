@@ -43,6 +43,9 @@ MCP Server 是给 Agent 提供额外工具的小程序，例如操作 GitHub、�
 
 请先运行一次 `harnessix code configure`，再创建这个文件。
 
+`command` 与 `args` 中也可以写 `${NAME}`，同样在启动时替换。每个字段的取值规则、文件不合规时的问题码，以及信任记录文件
+`~/.harnessix/mcp-trust.json` 的格式，见[配置参考](configuration.md)第14、15节。
+
 ## 信任
 
 配置里的 Server 默认不会启动，需要逐个信任：

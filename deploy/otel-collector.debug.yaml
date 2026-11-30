@@ -1,3 +1,10 @@
+# 本地连通性验收用的 OpenTelemetry Collector 配置：接收 OTLP 格式的 Trace 与 Metric，只打印到 Collector 自己的日志，
+# 不保存任何数据。发送端是 `harnessix[observability]` 提供的 OTLP/HTTP 导出实现（`harnessix.observability.opentelemetry`）；
+# 当前的产品入口（`harnessix code`、`agent-server`）不构造这个导出实现，它只在测试与示例中使用。
+# 用法：把本文件挂载为官方 `otel/opentelemetry-collector` 镜像的 `/etc/otelcol/config.yaml`（见
+# `docs/deployment-milestone-history.md` 第 8 节）。正式环境应把 `debug` 导出器换成实际的 Trace/Metric 后端。
+
+# 接收端：同时开放 OTLP/gRPC（4317）与 OTLP/HTTP（4318）两个标准端口，监听全部网络接口。
 receivers:
   otlp:
     protocols:
@@ -6,10 +13,12 @@ receivers:
       http:
         endpoint: 0.0.0.0:4318
 
+# 导出端：`debug` 导出器把收到的数据以最详细的级别写到 Collector 日志。
 exporters:
   debug:
     verbosity: detailed
 
+# 两条管道：Trace 与 Metric 都从 OTLP 接收端进入，交给 `debug` 导出器。
 service:
   pipelines:
     traces:

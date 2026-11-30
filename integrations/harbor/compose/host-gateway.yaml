@@ -1,5 +1,7 @@
 # 让任务容器经host.docker.internal访问宿主机Docker网桥上的模型转发（integrations/harbor/model_relay.py）。
+# 只覆盖 Harbor 任务容器（服务名 `main`）的设置，与 Harbor 的任务 Compose 文件合并。
 services:
   main:
+    # 在任务容器的 `/etc/hosts` 中把 `host.docker.internal` 指向 Docker 的特殊值 `host-gateway`，即宿主机在容器网桥上的地址。
     extra_hosts:
       - "host.docker.internal:host-gateway"

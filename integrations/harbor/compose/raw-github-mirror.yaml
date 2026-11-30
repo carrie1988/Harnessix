@@ -3,7 +3,11 @@
 # 变量由integrations/harbor/pipeline.py按运行说明中的compose_env设置。
 services:
   raw-github-mirror:
+    # 运行镜像脚本的镜像（`serve` 只需要 Python 3 标准库）；`:?required`：变量未设置时 Compose 报错退出。
     image: ${HARNESSIX_RAW_MIRROR_IMAGE:?required}
+    # 运行 `raw_mirror.py serve`：`--cache` 是已收集的文件目录，`--lock` 是逐文件摘要锁（只提供摘要一致的文件，其余返回 404），
+    # `--tls` 是该主机名的证书目录；在容器内监听全部地址的 443 端口（HTTPS 默认端口），
+    # `--container` 声明在独立容器网络内运行，允许监听通配地址。
     command:
       - python3
       - /mirror/raw_mirror.py
@@ -19,6 +23,7 @@ services:
       - --port
       - "443"
       - --container
+    # 缓存目录与脚本都以只读方式挂载；两个宿主机路径都由 `compose_env` 给出。
     volumes:
       - ${HARNESSIX_RAW_MIRROR_DIR:?required}:/mirror/data:ro
       - ${HARNESSIX_RAW_MIRROR_CODE:?required}:/mirror/raw_mirror.py:ro

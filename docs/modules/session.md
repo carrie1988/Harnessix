@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 24
-code_revision: af16bc871ed3f5809e992c587fde00479d42d870
+version: 25
+code_revision: b071356d5f014679a9b3bdf6ef0671bb4e2560db
 owners:
   - core
 modules:
@@ -77,7 +77,7 @@ Thread交给订阅者。`SessionStore`端口声明该属性。
 | 本文状态 | 当前实现；`session`包现行实现的事实源 |
 | 代码版本 | 当前研究基线`554618ccc47bcf537c034672631db7a11cef655e`；R1维护及Git记录认证增量分别见对应详设与验证包 |
 | 当前实现 | `SQLiteSessionStore`；`SessionStore`端口允许后续实现，但当前没有生产级远端Session Store |
-| 兼容边界 | 新投影版本21；Agent Event可读1～21；数据库迁移1～31连续且校验和不可变；认证状态不可降级为无Key旧式维护 |
+| 兼容边界 | 新投影版本22；Agent Event可读1～22；数据库迁移1～32连续且校验和不可变；认证状态不可降级为无Key旧式维护 |
 | 上游 | `AgentRuntime`、App Server恢复与Protocol事件查询 |
 | 核心保证 | 同一事件批次的Event与Snapshot同事务提交；在线与重放使用同一Reducer |
 
@@ -127,7 +127,7 @@ Runtime Owner关闭上述风险，同时保留从事件重建投影的能力。
 | Snapshot | `agent_threads.snapshot_json`中的`Thread`投影 | 可重建缓存，必须校验摘要和Sequence |
 | Sequence | 每Thread从1连续递增的整数 | CAS、游标和事件顺序依据 |
 | Event ID | 全数据库唯一UUID | 相同批次幂等、跨Thread冲突检测 |
-| Projection Version | 当前为20 | 未知未来版本拒绝读取 |
+| Projection Version | 当前为22 | 未知未来版本拒绝读取 |
 | Migration | 文件名版本连续的SQL资源 | 已应用文件摘要变化即失败 |
 | Runtime Owner | 数据库旁路文件锁 | 同一数据库最多一个Agent Runtime宿主 |
 | Fork Snapshot | 来源Thread前缀、历史摘要和Artifact Owner的只读证明 | `authority="none"`，不复制执行权限 |
@@ -145,7 +145,7 @@ flowchart LR
     App[App Server和SDK] -->|get events rebuild| Port
     Port --> SQLite[SQLiteSessionStore]
     SQLite --> Lock[Runtime Owner文件锁]
-    SQLite --> Migration[27个Migration]
+    SQLite --> Migration[32个Migration]
     SQLite --> Events[(agent_events)]
     SQLite --> Snapshot[(agent_threads)]
     SQLite --> Maintenance[Capacity和Maintenance]
@@ -170,7 +170,7 @@ flowchart LR
 | `SQLiteSessionStore` | 实现事务、Schema、CAS、摘要、游标、重建 | SQLite文件和Owner Token | aiosqlite、Reducer、文件锁 | 决定业务状态或调用副作用 | 每操作独立连接；写事务串行 |
 | `storage_errors` | 归一化SQLite/OSError | 无 | SQLite错误码 | 包围应用回调或上抛原始路径、SQL和驱动消息 | 仅包围明确I/O边界 |
 | `agent_migrations` | 保存已应用版本和校验和 | 数据库Schema历史 | 内置SQL资源 | 修改已发布Migration | 初始化事务 |
-| `agent_events` | 保存不可变Agent Event | Thread事件序列 | Event v1～20 | 部分批次可见、跳号、跨Thread复用ID | PK约束和单事务 |
+| `agent_events` | 保存不可变Agent Event | Thread事件序列 | Event v1～22 | 部分批次可见、跳号、跨Thread复用ID | PK约束和单事务 |
 | `agent_threads` | 保存Thread投影、摘要、版本 | 最新可重建Snapshot | Thread模型 | 被当成唯一事实源 | 与Event批次原子更新 |
 | `SQLiteStoreMaintenance` | 容量快照、不可变Plan、备份、批次执行与Restore | 三类共库维护进度 | Session内部表合同 | 执行Tool、在线GC、自动Vacuum | Runtime Owner下的静默维护窗口 |
 | `store_maintenance_*` | 保存Plan、按序Item和Progress | 维护审计与恢复游标 | Migration 26 | 保存公开正文或被业务Runtime当作权威 | Plan不可变；Progress与业务变更同事务 |
@@ -226,10 +226,10 @@ Thread、SHA-256和Projection Version；`agent_migrations`在初始化时建立�
 | `agent_events.thread_id` | append参数 | 与Event JSON中的Thread一致 | 低 | UUID文本格式 |
 | `sequence` | Store分配 | 从1连续；无缺口且与Snapshot一致 | 低 | 永不重排 |
 | `event_id` | EventDraft | 全数据库唯一；相同ID必须同载荷同Thread | 低 | 幂等身份不可复用 |
-| `event_json` | AgentEvent | 版本化完整事实，可含用户/模型/工具内容 | 高 | Event 1～19由模型和Upcast读取 |
+| `event_json` | AgentEvent | 版本化完整事实，可含用户/模型/工具内容 | 高 | Event 1～22由模型和Upcast读取 |
 | `snapshot_json` | Reducer投影 | 可重建，不可独立修改 | 高 | Thread当前模型格式 |
 | `snapshot_sha256` | Store | 检测篡改、截断和非原子修改 | 低 | 对精确JSON字节计算 |
-| `projection_version` | Store常量 | 当前19，未知版本失败关闭 | 低 | 不猜测未来Schema |
+| `projection_version` | Store常量 | 当前22，未知版本失败关闭 | 低 | 不猜测未来Schema |
 | `migration.checksum` | SQL文件 | 已应用内容不可变化 | 低 | 新变更只追加新版本 |
 
 ## 9. 正常追加与读取流程
@@ -325,28 +325,56 @@ sequenceDiagram
 ```
 
 数据库`application_id`固定为Harnessix Session标识；空文件可初始化，其他应用的非空库和Action
-数据库均拒绝。Migration必须从1连续到27，已应用摘要必须匹配当前资源，数据库含未知更高版本或缺口
-均失败关闭。SQL按分号拆为普通DDL执行，不使用会隐式提交的`executescript`。只有迁移事务提交后才用
+数据库均拒绝。已登记的Migration必须从1连续，已应用摘要必须匹配当前资源，数据库含本程序不认识的版本或缺口
+均失败关闭（规则与逐文件清单见12.1）。SQL按分号拆为普通DDL执行，不使用会隐式提交的`executescript`。只有迁移事务提交后才用
 新连接启用WAL；锁竞争仅重试WAL模式切换，绝不重放Migration。
 
-### 12.1 迁移能力索引
+### 12.1 迁移文件清单
 
-| 版本范围 | 主要能力 |
-|---|---|
-| 1～3 | Event/Snapshot基础表、Projection Version、语义合同 |
-| 4～5 | Model Attempt和Billing |
-| 6～11 | Artifact、Managed Patch/Batch、Batch Diff、Process投影与输出Artifact |
-| 12～15 | Context检查、Source一致性和Tool Result模型视图 |
-| 16～17 | Compaction Attempt Ledger与活动窗口 |
-| 18～19 | Thread Lifecycle/Fork与Turn Retry |
-| 20～22 | Protocol Request、Deferred Turn与Interactive Turn |
-| 23 | Trusted Action审批与有界效果的Agent Event/Thread v20读取边界 |
-| 24～25 | Action Review和Action Output Artifact用途 |
-| 26 | Artifact发布时间、不可变维护Plan/Item与可恢复Progress |
-| 27 | `agent_threads`归档表达式与Thread ID复合索引；不增加冗余状态列，旧投影保持原始字节 |
+迁移文件位于[`session/migrations`](../../src/harnessix/session/migrations/)，文件名是`<四位版本号>_<说明>.sql`。规则：
 
-这些迁移多数通过版本标记推进最低Reader，不代表每个版本都修改物理列。发布后禁止修改旧SQL文件，
-否则校验和会阻断启动。
+- `_apply_migrations`按文件名排序依次处理：已登记在`agent_migrations`的版本只核对SQL文本的SHA-256，未登记的版本在初始化写事务内逐条执行后登记版本与摘要；
+- 库中登记了本程序没有的版本时以`schema_too_new`拒绝，已登记版本不是从1开始的连续整数时以`invalid_migration`拒绝，已登记版本的摘要与当前文件不同时以`migration_changed`拒绝；
+- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_config/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了30、31或32个迁移的库，并分别要求事件与投影版本不超过20、21、22。
+
+很多迁移只有一条`SELECT 1;`：它们不改表，作用是登记一个新版本号，使不认识这个版本的旧程序以`schema_too_new`拒绝打开已经写入新版本Agent Event的库，而不是误读新事件或接管新状态（“推进最低Reader版本”）。这类迁移都不改写已有事件、投影或Artifact。
+
+| 版本 | 文件 | 创建或变更的内容 | 原因 |
+|---|---|---|---|
+| 1 | `0001_initial.sql` | 建表`agent_events`（`thread_id`、`sequence > 0`、全库唯一`event_id`、`event_json`；主键`(thread_id, sequence)`）与`agent_threads`（`thread_id`主键、`sequence`、`snapshot_json`、`snapshot_sha256`） | Event Log作为权威事实、Thread快照作为带摘要的可重建投影（ADR 0010） |
+| 2 | `0002_projection_version.sql` | `agent_threads`加列`projection_version INTEGER NOT NULL DEFAULT 1 CHECK (>= 1)` | 记录快照的投影版本，已有快照默认1；旧程序遇到迁移2拒绝启动，防止原地降级（ADR 0012） |
+| 3 | `0003_semantic_contract.sql` | 只推进版本，对应Agent Event/Thread v3 | 防止旧程序对不认识的新Item做局部接管（ADR 0013） |
+| 4 | `0004_model_attempts.sql` | 只推进版本，对应v4 | 模型尝试账本事件（ADR 0016） |
+| 5 | `0005_response_billing.sql` | 只推进版本，对应v5 | 观测到的计费上下文（ADR 0020） |
+| 6 | `0006_artifacts.sql` | 建表`agent_artifacts`（`artifact_id`主键；引用`agent_threads`的`thread_id`；`turn_id`；唯一`call_id`；64字符`workspace_scope`；`manifest_json`；`size_bytes`为0～1048576；`expires_at`；`state`为`published`或`expired`；`body`），约束“已发布时正文长度等于`size_bytes`，过期时正文为空”；索引`agent_artifacts_expiry(state, expires_at)`、`agent_artifacts_owner(thread_id, turn_id)` | 工具结果的大正文与Session同库同事务发布（ADR 0026） |
+| 7 | `0007_managed_patch.sql` | 只推进版本，对应v6 | 独立写审批与私有效果事实（ADR 0030） |
+| 8 | `0008_managed_patch_batch.sql` | 只推进版本，对应v7 | 整组审批与有界私有效果；旧程序不得接管新的整组等待（ADR 0035） |
+| 9 | `0009_batch_diff_artifacts.sql` | 重建`agent_artifacts`：加列`purpose`（默认`tool_result`，允许`tool_result`、`batch_plan`、`batch_effect`），唯一约束由`call_id`改为`(call_id, purpose)`；旧行全部复制并标为`tool_result`，重建两个索引 | 同一调用的只读结果、整组计划与历史效果需要各自独立的Artifact（ADR 0036） |
+| 10 | `0010_agent_process_projection.sql` | 只推进版本，对应v9 | Process审批与Action状态投影（ADR 0040） |
+| 11 | `0011_process_output_artifacts.sql` | 重建`agent_artifacts`，`purpose`增加`process_output`；逐行复制，重建两个索引 | 已核对的Process输出正文作为独立用途发布（ADR 0041） |
+| 12 | `0012_context_inspection.sql` | 只推进版本，对应v10 | 不含正文的Context检查记录（ADR 0054） |
+| 13 | `0013_context_sources.sql` | 只推进版本，对应v11 | Context Source新鲜度快照（ADR 0055） |
+| 14 | `0014_context_source_consistency.sql` | 只推进版本，对应v12 | 多Source乐观一致性快照（ADR 0056） |
+| 15 | `0015_tool_result_model_view.sql` | 只推进版本，对应v13 | Tool Result模型视图决定与步骤检查（ADR 0057） |
+| 16 | `0016_compaction_attempt_ledger.sql` | 只推进版本，对应v14 | 独立摘要尝试与累计用量账本（ADR 0058、ADR 0059） |
+| 17 | `0017_compaction_window.sql` | 只推进版本，对应v15 | 可验证的活动Compaction窗口（ADR 0058） |
+| 18 | `0018_thread_lifecycle.sql` | 只推进版本，对应v16 | 可恢复的Resume、Fork与Archive生命周期（ADR 0060） |
+| 19 | `0019_turn_retry.sql` | 只推进版本，对应v17 | 终态Turn Retry来源（ADR 0061） |
+| 20 | `0020_protocol_requests.sql` | 建表`protocol_requests`（主键`(client_instance_id, request_id)`；`method`；`params_sha256`；`state`为`accepted`、`completed`或`failed`；`outcome_json`与`outcome_sha256`同为空或同不为空，且只有`accepted`时为空；`created_at`、`updated_at`）；索引`protocol_requests_state_idx(state, updated_at)` | Agent Protocol写Command按`clientInstanceId + requestId`跨重启幂等：同方法同参数返回原结果，只保存参数摘要与有界终态（ADR 0070、[Protocol模块](protocol.md)） |
+| 21 | `0021_deferred_turn_execution.sql` | 只推进版本，对应v18 | `TurnStarted`与Turn投影持久化`immediate`或`deferred`执行方式（ADR 0071） |
+| 22 | `0022_interactive_turns.sql` | 只推进版本，对应v19 | 持久提问、回答、`WAITING_INPUT`与Steering原因（ADR 0072） |
+| 23 | `0023_trusted_action_gateway.sql` | 只推进版本，对应v20 | Router权威的Trusted Action审批与有界效果投影（[默认Trusted Action组合](../changes/m09-1e-default-trusted-action-composition.md)） |
+| 24 | `0024_trusted_action_review_artifacts.sql` | 重建`agent_artifacts`，`purpose`增加`action_review`；逐行复制，重建两个索引；事件与投影版本不变 | Trusted Action审批前先发布完整Review正文（第22节） |
+| 25 | `0025_trusted_action_output_artifacts.sql` | 重建`agent_artifacts`，`purpose`增加`action_output`；逐行复制，重建两个索引 | Trusted Process Action先发布终态输出（第23节） |
+| 26 | `0026_store_maintenance.sql` | `agent_artifacts`加列`created_at`并用`expires_at`回填旧行，建索引`agent_artifacts_created_at`；建`STRICT`表`store_maintenance_plans`（`plan_id`、`payload_json`、`payload_sha256`、`created_at`）、`store_maintenance_items`（`(plan_id, ordinal)`主键，`kind`为`artifact_body`、`protocol_request`或`session_thread`，`key_json`、`key_sha256`、`precondition_sha256`）、`store_maintenance_progress`（`state`为`planned`、`running`或`completed`，`next_ordinal`、`applied_items`、`skipped_items`、`backup_sha256`及时间） | Session、Protocol Request与Artifact容量清理先固定不可变Plan、备份后按序执行，崩溃后从Progress续跑（ADR 0090） |
+| 27 | `0027_thread_list_lookup.sql` | 建表达式索引`agent_threads_archive_list_idx(COALESCE(json_type(snapshot_json, '$.archive') NOT IN ('null'), 0), thread_id)` | Thread列表按是否归档与Thread ID分页筛选，不增加冗余状态列（[Thread读路径专项详设](../changes/m09-3d-thread-list-and-recovery-read-path.md)，见下文） |
+| 28 | `0028_artifact_publication_proof.sql` | `agent_artifacts`加两个可空列`publication_epoch`（36字符）与`publication_policy`（只能是`harnessix.public-output-protection/v1`，两列同为空或同不为空） | 记录Artifact发布时的公开输出保护证明；旧行没有证明，不回写（[产品发布边界](../changes/m09-4a-product-publication-boundary.md)、ADR 0096） |
+| 29 | `0029_authenticated_session_history.sql` | 建`STRICT`表`agent_publication_store`（单行`singleton = 1`，`seal`）、`agent_event_publications`（`event_id`引用`agent_events`，`prefix_sha256`，`seal`）、`agent_projection_publications`（`thread_id`引用`agent_threads`，`seal`），`seal`为1～4096字节 | 认证Session历史：事件前缀与投影带Seal，可验证来源；只建空表，旧事件与投影不补签（ADR 0103） |
+| 30 | `0030_authenticated_artifact_body.sql` | `agent_artifacts`加可空列`publication_seal`（1～4096字节） | Artifact正文与其Seal同一行、同一事务提交；旧正文不因升级获得来源认证（ADR 0105） |
+| 31 | `0031_unknown_tool_rejection.sql` | 只推进版本，对应v21 | 类型化工具调用拒绝事实与Fork v2（[未知工具恢复专项](../changes/m09-r3-unknown-tool-recovery.md)） |
+| 32 | `0032_tool_result_working_set.sql` | 只推进版本，对应v22 | 工作集模型视图（可选功能，默认关闭）：发给模型的历史只保留最近若干组工具调用的完整输出，更早的结果换成固定占位，检查记录可重放校验 |
+
+所有重建`agent_artifacts`的迁移（9、11、24、25）都先建带新约束的临时表、整表复制、删除旧表、改名，再重建两个索引，整个过程在初始化写事务内完成。
 
 Migration 27使用`COALESCE(json_type(snapshot_json, '$.archive') NOT IN ('null'), 0)`作为索引键；历史缺失或
 空归档字段归入未归档，非空对象归入已归档。投影正文仍必须经SHA、模型和Event序号校验；索引不是新的业务

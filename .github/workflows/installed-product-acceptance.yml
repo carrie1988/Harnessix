@@ -1,12 +1,20 @@
+# 源码外安装验收：在独立于源码的虚拟环境中安装发行 Wheel，验证完整产品状态的恢复、卸载重装、
+# 不同版本升级与备份回退。只构建一次规范 Wheel（Ubuntu），macOS 任务下载同一个文件、核对 SHA-256 后安装。
+# 只能手动触发，结果不参与 CI 与发布前提。设计见 `docs/changes/m09-r4-installed-product-acceptance.md`
+# 与 `docs/changes/m09-r4-different-version-upgrade.md`；工作流形状由 `tests/governance/test_installed_product_acceptance.py`
+# 与 `tests/governance/test_installed_product_upgrade_acceptance.py` 测试。
 name: macOS首发源码外安装与完整状态生命周期验收
 
+# 只能在 Actions 页面手动触发。
 on:
   workflow_dispatch:
 
+# 工作流令牌只有读取仓库内容的权限。
 permissions:
   contents: read
 
 jobs:
+  # 唯一的构建任务：构建一个 Wheel、扫描 Secret、记录原字节 SHA-256，并上传给同一次运行的验收任务。
   canonical-wheel:
     name: 构建并扫描唯一发行Wheel
     runs-on: ubuntu-latest
@@ -14,6 +22,8 @@ jobs:
     outputs:
       wheel-sha256: ${{ steps.wheel-identity.outputs.sha256 }}
     steps:
+      # 经环境变量只为这次 checkout 设置 Git 的 `core.autocrlf=false` 与 `core.eol=lf`：文本文件按仓库中的 LF 原样检出，
+      # 不修改 Runner 的全局 Git 配置。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         env:
           GIT_CONFIG_COUNT: "2"
@@ -27,6 +37,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 新建权限 0700 的输出目录（目录已存在时失败），离线构建 Wheel，再扫描仓库已跟踪文件与这个 Wheel。
       - name: 仅构建一次规范Wheel并扫描实际制品
         shell: bash
         env:
@@ -35,6 +46,7 @@ jobs:
           uv run python -c 'import os; from pathlib import Path; Path(os.environ["WHEEL_ROOT"]).mkdir(mode=0o700)'
           uv build --offline --wheel --out-dir "$WHEEL_ROOT"
           uv run python scripts/secret_scan.py --artifact-dir "$WHEEL_ROOT"
+      # 输出目录中必须恰好有一个 Wheel；把它的 SHA-256 写入步骤输出 `sha256`，作为任务输出 `wheel-sha256`。
       - name: 记录规范Wheel原字节身份
         id: wheel-identity
         shell: bash
@@ -50,6 +62,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write(f"sha256={digest}\n")
           PY
+      # 制品名包含提交、Run ID 与重试序号，下载端只能取到同一次运行的这个 Wheel；目录为空时失败；保留 14 天。
       - name: 仅发布规范Wheel给同一Run的验收Job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -57,6 +70,7 @@ jobs:
           path: ${{ runner.temp }}/harnessix-canonical-wheel/*.whl
           if-no-files-found: error
           retention-days: 14
+  # 验收任务：在矩阵列出的平台上安装同一个 Wheel 并运行两个验收脚本。当前矩阵只有 macOS。
   installed-product:
     name: 安装与恢复 ${{ matrix.platform }}
     needs: canonical-wheel
@@ -82,9 +96,13 @@ jobs:
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: "3.12"
+      # 源码检出中的开发环境只用于运行辅助命令与边界测试；被验收的产品安装在下面新建的独立虚拟环境中。
       - run: uv sync --locked --all-extras --dev
+      # 先运行验收脚本与工作流形状的治理测试；失败时不进行真实安装。
       - name: 安装证据边界正反例
         run: uv run pytest tests/governance/test_installed_product_acceptance.py tests/governance/test_installed_product_upgrade_acceptance.py tests/governance/test_installed_rollback_order.py
+      # 新建权限 0700 的验收根目录；把 `uv.lock` 导出为带哈希的 `requirements.txt`（不含开发依赖、不含产品自身），
+      # 并新建一个 Python 3.12 虚拟环境。
       - name: 新建独立环境并导出原锁依赖
         shell: bash
         env:
@@ -93,11 +111,14 @@ jobs:
           uv run python -c 'import os; from pathlib import Path; Path(os.environ["ACCEPTANCE_ROOT"]).mkdir(mode=0o700)'
           uv export --locked --no-dev --all-extras --no-emit-project --format requirements.txt --output-file "$ACCEPTANCE_ROOT/requirements.txt"
           uv venv --python 3.12 "$ACCEPTANCE_ROOT/venv"
+      # 下载 canonical-wheel 任务上传的 Wheel。
       - name: 获取同一Run唯一规范Wheel
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: harnessix-canonical-wheel-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/harnessix-installed-product/wheel
+      # 目录中必须恰好有一个 Wheel，且 SHA-256 等于构建任务的输出，否则以 `canonical_wheel_mismatch` 失败；
+      # 通过后写出 `wheel-requirement.txt`（Wheel 的文件 URI 加 `--hash`），供下一步按哈希安装。
       - name: 安装前校验构建Job的原Wheel摘要
         id: wheel-input
         shell: bash
@@ -119,6 +140,10 @@ jobs:
               encoding="utf-8",
           )
           PY
+      # 依次：用 `--require-hashes --no-deps` 安装锁定依赖；离线安装 Wheel；在验收根目录中用独立环境的解释器
+      # （`-I` 隔离模式：脚本所在目录与用户 site-packages 不进入模块搜索路径，`PYTHON*` 环境变量被忽略）运行
+      # `scripts/installed_product_acceptance.py`，
+      # 验证产品状态恢复与卸载重装。安装与验收的输出都重定向到日志文件，由后面的上传步骤保留。
       - name: 脱离源码安装与实际恢复卸载重装
         shell: bash
         env:
@@ -134,6 +159,9 @@ jobs:
             --environment-root "$ACCEPTANCE_ROOT" --source-root "$GITHUB_WORKSPACE" \
             --source-revision "$GITHUB_SHA" --wheel "$WHEEL" --uv "$UV_EXECUTABLE" \
             > "$ACCEPTANCE_ROOT/acceptance.log" 2> "$ACCEPTANCE_ROOT/acceptance.stderr.log"
+      # 在另一个新建的虚拟环境中运行 `scripts/installed_product_upgrade_acceptance.py`：以仓库归档的 0.1.0 Wheel
+      # （来源提交 `a4f7f334…`，SHA-256 `5a6e1444…`，两个值与归档原件固定绑定）为原发行物，
+      # 验证停机升级到候选 Wheel、匹配备份恢复与回退到原版本。
       - name: 原发行物与候选的不同版本升级及备份回退
         id: version-transition
         shell: bash
@@ -158,6 +186,8 @@ jobs:
             --baseline-source-revision a4f7f33449bb897d84fe3a8e8262307943233fb4 \
             --baseline-sha256 5a6e144487dd79679f609b709743db176ee28bdca077084ac8901efdc9f2fe30 \
             > "$UPGRADE_ROOT/acceptance.log" 2> "$UPGRADE_ROOT/acceptance.stderr.log"
+      # `always()`：验收失败时也上传；只上传列出的结果、Wheel 身份与日志文件，不上传整个环境目录；
+      # 文件不存在时不报错；保留 14 天。
       - name: 仅保留低敏不同版本验收输入与结果
         id: upgrade-evidence
         if: always()
@@ -175,6 +205,7 @@ jobs:
             ${{ runner.temp }}/harnessix-product-upgrade/acceptance.stderr.log
           if-no-files-found: ignore
           retention-days: 14
+      # 同上，上传安装验收的结果、安装输入与日志。
       - name: 仅保留低敏安装输入与结果
         id: installed-evidence
         if: always()

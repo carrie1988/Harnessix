@@ -5,5 +5,7 @@
 # 上限值由运行说明的compose_env给出（HARNESSIX_TASK_MEMORY，如32g）；不另设交换空间。
 services:
   main:
+    # 容器可用的内存上限；`:?required`：变量未设置时 Compose 报错退出。
     mem_limit: ${HARNESSIX_TASK_MEMORY:?required}
+    # 内存加交换空间的总上限取同一个值，即不允许使用交换空间。
     memswap_limit: ${HARNESSIX_TASK_MEMORY:?required}

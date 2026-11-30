@@ -1,3 +1,15 @@
+# 持续集成工作流：每次推送分支和每个 Pull Request 都运行。
+# 任务按职责拆开并行，互不阻挡，各自单独报告结果：
+# - python：Linux 全量功能测试（两个 Python 版本 × 6 片）；
+# - lint：ruff 格式与静态检查、mypy；
+# - governance：可读性、文档、接口描述、Secret 扫描门禁与治理测试；
+# - supply-chain：许可证与 SBOM 门禁；
+# - coding-tools-macos：macOS 上的工具、沙箱、执行相关测试（5 片）；
+# - windows-git-native-material、windows-trusted-execution：Windows 原生验收；
+# - container-sandbox：真实 Docker 容器沙箱测试与工程 Task Pack 完整离线 Suite；
+# - documentation：按改动路径检查文档同步规则并渲染改动文档中 Mermaid 图的差异文档门禁。
+# 发布工作流 `release.yml` 的发布前提要求某次运行中除 `windows-trusted-execution` 以外的任务全部成功。
+# 所有第三方 Action 都固定到完整提交 SHA（`tests/governance/test_supply_chain.py` 检查），行尾注释是对应的版本号。
 name: CI
 
 on:
@@ -6,6 +18,7 @@ on:
     branches: ["**"]
   pull_request:
 
+# 工作流令牌只有读取仓库内容的权限。
 permissions:
   contents: read
 
@@ -19,32 +32,45 @@ jobs:
     # 只跑功能测试；lint、governance、supply-chain各自独立报告，互不阻挡。
     runs-on: ubuntu-latest
     strategy:
+      # 一片失败时不取消其他片，一次运行就能看到全部失败。
       fail-fast: false
       matrix:
+        # 同时在支持的最低版本 3.12 和 3.13 上运行。
         python-version: ["3.12", "3.13"]
         # 全量测试按文件拆成6片并行（tests/conftest.py的--shard，慢文件按实测耗时均摊），每片各自用满4核。
         shard: [1, 2, 3, 4, 5, 6]
     steps:
+      # 取完整 Git 历史（`fetch-depth: 0`）：测试与门禁会读取历史提交，例如按 `git show <提交>:<路径>` 核对冻结证据。
+      # 本文件其他任务的 checkout 使用同样的设置。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
+      # 安装 uv 与矩阵指定的 Python。
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
           python-version: ${{ matrix.python-version }}
+      # 按 `uv.lock` 安装全部依赖；锁文件与 `pyproject.toml` 不一致时失败（与 `make install` 相同）。
       - run: uv sync --locked --all-extras --dev
       # 临时目录不放在/tmp：bubblewrap用私有挂载覆盖/tmp，真实沙箱测试的HOME会被遮住。
       # -n auto按CPU核数并行（GitHub托管Linux为4核），单进程约需1小时40分。
       # 标记为nightly的容量用例（单项数分钟）不在这里跑，见nightly.yml。
+      # `tests/governance` 由 governance 任务运行，这里跳过；`--durations=20` 在日志末尾列出最慢的 20 个用例。
       - run: uv run pytest -n auto --durations=20 -m "not nightly" --ignore=tests/governance --shard ${{ matrix.shard }}/6 --basetemp="$RUNNER_TEMP/pytest"
+      # 以下四个离线示例只需在每个 Python 版本上运行一次，放在第 1 片：
+      # 搜索后按 revision 读取并回答（固定决策夹具，不调用真实模型）。
       - run: uv run python -m examples.kernel_search
         if: ${{ matrix.shard == 1 }}
+      # 搜索记录超过预览长度后仍可分页读取（固定离线 Provider）。
       - run: uv run python -m examples.kernel_artifacts
         if: ${{ matrix.shard == 1 }}
+      # 对真实文件生成只读 Patch 计划（不开放写工具，不调用模型）。
       - run: uv run python -m examples.patch_plan
         if: ${{ matrix.shard == 1 }}
+      # 受信宿主进程验收（不启用模型 Shell，不执行仓库代码）。
       - run: uv run python -m examples.host_process
         if: ${{ matrix.shard == 1 }}
 
+  # 代码风格与类型检查：ruff 格式、ruff 静态检查、mypy 严格模式（检查范围与 `make typecheck` 相同）。
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -61,6 +87,8 @@ jobs:
 
   governance:
     # 可读性、文档、规格与Secret门禁；失败不影响功能测试结果。
+    # 每一步都带 `if: ${{ !cancelled() }}`：前一步失败后后续步骤仍然执行（只有整次运行被取消时才跳过），
+    # 一次运行就能看到全部门禁的结果。
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
@@ -70,20 +98,27 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 可读性与结构门禁（`governance/readability-policy-v1.json`），同 `make readability`。
       - run: uv run python scripts/readability_report.py --check --quiet
         if: ${{ !cancelled() }}
+      # 全部文档的元数据、链接与 Mermaid 结构门禁，同 `make documentation`。
       - run: uv run python scripts/documentation_check.py
         if: ${{ !cancelled() }}
+      # `spec/` 下的 JSON Schema 与代码中的合同逐字节一致，同 `make contracts`。
       - run: uv run python scripts/generate_specs.py --check
         if: ${{ !cancelled() }}
+      # Secret 扫描器的固定规则逐条通过正反例自检。
       - run: uv run python scripts/secret_scan.py --self-check
         if: ${{ !cancelled() }}
+      # 离线构建一个 Wheel，供下一步扫描实际发行物；限时 2 分钟。
       - run: uv build --offline --wheel --out-dir dist/secret-gate
         if: ${{ !cancelled() }}
         timeout-minutes: 2
+      # 扫描仓库已跟踪文件与上一步的 Wheel，任何疑似 Secret 都使这一步失败；限时 2 分钟。
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         if: ${{ !cancelled() }}
         timeout-minutes: 2
+      # 治理测试（仓库策略、发布工作流形状、供应链与证据清单等），python 任务不运行它们。
       - run: uv run pytest tests/governance
         if: ${{ !cancelled() }}
 
@@ -98,11 +133,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 由 `uv.lock`、`pyproject.toml` 与许可证证据重新计算报告，与 `governance/license-scan-v2.json` 逐字节比较。
       - run: uv run python scripts/license_scan.py --check
         if: ${{ !cancelled() }}
+      # 由 `uv.lock` 与 `pyproject.toml` 重新生成 SBOM，与 `governance/sbom.cyclonedx.json` 逐字节比较并做 Schema 校验。
       - run: uv run python scripts/sbom_generate.py --check
         if: ${{ !cancelled() }}
 
+  # macOS 上的测试：工具、Artifact、Patch、进程、沙箱（Seatbelt）、Secret、交付、MCP、Skill、产品配置与终端界面等目录，
+  # 以及 Session 存储与 Benchmark 测试。
   coding-tools-macos:
     runs-on: macos-latest
     strategy:
@@ -118,17 +157,23 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # Secret 扫描器与治理命令行中文输出在 macOS 上的测试。
       - run: uv run pytest tests/governance/test_secret_scan.py tests/governance/test_cli_console.py
         if: ${{ matrix.shard == 1 }}
+      # 在 macOS 上离线构建 Wheel 并扫描实际发行物；这两步没有限定分片，5 片都会执行。
       - run: uv build --offline --wheel --out-dir dist/secret-gate
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
+      # Session 存储与认证存储测试，整目录运行，不分片。
       - run: uv run pytest tests/session tests/agent/test_authenticated_store.py
         if: ${{ matrix.shard == 1 }}
+      # Benchmark 与 Soak 相关测试，整目录运行，不分片。
       - run: uv run pytest tests/benchmarks
         if: ${{ matrix.shard == 1 }}
+      # 列出的测试目录按文件分成 5 片并行；不运行 nightly 用例。
       - run: uv run pytest -n auto --durations=20 -m "not nightly" --shard ${{ matrix.shard }}/5 tests/tools tests/artifacts tests/patches tests/processes tests/evals tests/context tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/hooks tests/product_config tests/product_ui
+      # 以下离线示例只在第 1 片运行；`examples.kernel_files`（对真实临时文件的只读 Kernel 验收）只在 macOS 上运行。
       - run: uv run python -m examples.kernel_files
         if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.kernel_search
@@ -142,11 +187,14 @@ jobs:
 
   windows-git-native-material:
     # Windows原生回执与Git读取工具的独立验收；失败不忽略。
+    # 发布前提要求这个任务成功（只有 `windows-trusted-execution` 被排除）。
     name: Windows Git 原生验收 (${{ matrix.group }})
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
+        # 每组一个任务；`selectors` 是传给 pytest 的测试文件与用例 ID（带方括号参数的用例 ID 加引号）。
+        # 当前只有 `authenticated-raw` 一组：原生进程回执、原始输出回执与 Git 只读观察。
         include:
           - group: authenticated-raw
             selectors: >-
@@ -169,6 +217,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # `-vv` 逐个列出用例；`faulthandler_timeout=60`：单个用例超过 60 秒时打印全部线程的调用栈，便于定位挂起；
+      # 整步限时 5 分钟。
       - name: 验证原生Git回执与只读观察
         run: >-
           uv run pytest ${{ matrix.selectors }} -vv -o faulthandler_timeout=60
@@ -176,6 +226,8 @@ jobs:
 
   windows-trusted-execution:
     # Windows运行Workspace、Job Object Process、Sandbox/Secret与受管Git交付契约。
+    # 发布前提不计入这个任务（`release.yml` 按任务名排除，见 `docs/operations/release.md`）：最后一步的 Windows
+    # 完整测试集有存量失败，在 1.0 前清零；排除整个任务后，前面各步的结果也不阻挡发布。
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
@@ -185,6 +237,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 以下各组原生验收都用 `-vv -o faulthandler_timeout=60`：逐个列出用例，单个用例超过 60 秒时打印线程调用栈；
+      # 每步限时 10 分钟。这一步经 `PYTEST_ADDOPTS` 传入同样的参数，并多列出最慢的 10 个用例。
       - name: 验证原生NTFS文件事务与审批编码写链
         env:
           PYTEST_ADDOPTS: "-vv -o faulthandler_timeout=60 --durations=10"
@@ -197,6 +251,7 @@ jobs:
           tests/product_config/test_product_rollback_sdk.py
           tests/product_config/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch
         timeout-minutes: 10
+      # 运行 `tests/tools/test_windows_git.py` 时排除已由 windows-git-native-material 任务运行的五个用例，避免重复。
       - name: 验证原生Git读取与取消回收
         run: >-
           uv run pytest tests/tools/test_windows_git.py
@@ -237,20 +292,29 @@ jobs:
           tests/product_config/test_windows_metadata_contracts.py
           -vv -o faulthandler_timeout=60
         timeout-minutes: 10
+      # 在 Windows 上运行可读性与文档门禁。
       - run: uv run python scripts/readability_report.py --check --quiet
       - run: uv run python scripts/documentation_check.py
+      # 确认产品包在 Windows 上可以导入。
       - run: uv run python -c "import harnessix"
+      # 在 Windows 上离线构建 Wheel 并扫描实际发行物，各限时 2 分钟。
       - run: uv build --offline --wheel --out-dir dist/secret-gate
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
       - run: uv run pytest tests/session tests/agent/test_authenticated_store.py
       - run: uv run pytest tests/benchmarks
+      # Windows 完整测试集：存量失败在 1.0 前清零；单个用例超过 120 秒时打印线程调用栈，整步限时 30 分钟。
       - run: uv run pytest tests/governance tests/unit tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/hooks tests/product_config tests/product_ui tests/tools/test_windows_native_runtime.py tests/processes/test_supervision_contracts.py tests/processes/test_supervision_store.py tests/processes/test_windows_input.py tests/processes/test_windows_supervisor.py -o faulthandler_timeout=120
         timeout-minutes: 30
 
+  # 真实 Docker 容器测试：容器沙箱、产品 Process Profile、Task Pack Profile 与执行，以及工程 Task Pack 完整离线 Suite。
   container-sandbox:
     runs-on: ubuntu-latest
+    # 测试与离线 Suite 使用的镜像，全部按摘要固定，镜像内容不随标签变化。
+    # `HARNESSIX_TEST_CONTAINER_IMAGE`（busybox）供容器沙箱与 Process Profile 测试使用；
+    # Node 与 Python 镜像是工程 Task Pack 的 JavaScript、Python 任务镜像，与 `scripts/generate_engineering_task_pack.py`
+    # 中 `_IMAGE_BY_LANGUAGE` 的摘要相同。
     env:
       HARNESSIX_TEST_CONTAINER_IMAGE: busybox@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
       HARNESSIX_TEST_NODE_IMAGE: node@sha256:1b2479dd35a99687d6638f5976fd235e26c5b37e8122f786fcd5fe231d63de5b
@@ -263,6 +327,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # 先拉取三个镜像，后续测试与离线 Suite 运行时不再下载镜像。
       - run: |
           docker pull "$HARNESSIX_TEST_CONTAINER_IMAGE"
           docker pull "$HARNESSIX_TEST_NODE_IMAGE"
@@ -273,11 +338,14 @@ jobs:
           tests/integration/test_product_process_profile.py
           tests/integration/test_task_pack_profiles.py
           tests/integration/test_task_pack_execution.py
+      # 用录制的模型输出在固定 Container 中运行工程 Task Pack 的全部 20 个 Trial；
+      # 工作目录与证据目录都放在 Runner 临时目录下。
       - name: 运行20 Trial完整离线Suite
         run: >-
           uv run python scripts/run_engineering_offline_suite.py
           --work-root "${RUNNER_TEMP}/harnessix-offline-suite-work"
           --evidence-root "${RUNNER_TEMP}/harnessix-offline-suite-evidence"
+      # 上传离线 Suite 发布的脱敏证据；证据目录为空时这一步失败；保留 14 天。
       - name: 上传脱敏离线Suite证据
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -286,6 +354,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # 差异文档门禁：在全部文档的静态检查之外，按本次推送或 Pull Request 改动的路径检查文档同步规则
+  # （生产源码变化必须同步现行模块设计，重大变化必须有变更设计），并用 mermaid-cli 实际渲染改动文档中的 Mermaid 图。
   documentation:
     runs-on: ubuntu-latest
     steps:
@@ -296,14 +366,18 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # Mermaid 渲染器 mermaid-cli 需要 Node.js；安装固定版本 11.6.0。
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
       - run: npm install --global @mermaid-js/mermaid-cli@11.6.0
+      # 让 mermaid-cli 使用的 Puppeteer 改用 Runner 预装的 Google Chrome：找不到可执行的 Chrome 时这一步失败，
+      # 找到后把路径写入 `PUPPETEER_EXECUTABLE_PATH`，后续步骤都能读到。
       - run: |
           chrome_path="$(command -v google-chrome)"
           test -x "$chrome_path"
           echo "PUPPETEER_EXECUTABLE_PATH=$chrome_path" >> "$GITHUB_ENV"
+      # 比较基线：Pull Request 用目标分支的基线提交，推送用推送前的分支头（`github.event.before`）。
       - run: uv run python scripts/documentation_check.py --changed-from "$DOCS_BASE_REF" --render-mermaid
         env:
           DOCS_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}

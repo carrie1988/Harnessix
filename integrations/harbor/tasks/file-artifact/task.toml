@@ -1,18 +1,27 @@
+# Harbor 集成冒烟任务 `file-artifact` 的任务定义（Harbor 的 TaskConfig 格式）。任务要求在 `/app/result.txt` 写入固定文本，
+# 由独立 Verifier 检查转移出来的产物：Oracle 解法应得 1 分，什么都不做（Nop）应得 0 分。它只验证环境、产物转移与
+# 评分的正负路径，不衡量编码能力。用法见 `docs/operations/evaluation-integrations.md` 第 6 节。
+# 任务配置格式的版本号。
 schema_version = "1.4"
+# 智能体结束后从任务环境转移出来、交给 Verifier 检查的路径。
 artifacts = ["/app"]
 
+# 描述性元数据：任务用途是离线集成冒烟。
 [metadata]
 purpose = "offline-integration-smoke"
 
+# 智能体运行环境：不联网，工作目录 `/app`，1 个 CPU，内存 128 MB。
 [environment]
 network_mode = "no-network"
 workdir = "/app"
 cpus = 1
 memory_mb = 128
 
+# 智能体最长运行 30 秒。
 [agent]
 timeout_sec = 30
 
+# Verifier 最长运行 30 秒；在与智能体分开的独立环境中运行（`separate`），同样不联网。
 [verifier]
 timeout_sec = 30
 environment_mode = "separate"
