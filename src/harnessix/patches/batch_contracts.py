@@ -9,16 +9,19 @@ from harnessix.patches.contracts import PatchManifest, PatchProposal, PreparedPa
 from harnessix.tools.contracts import ReadContract, Revision
 from harnessix.tools.workspace import digest
 
+# 整组Patch的文件数、提案UTF-8总量与全部前后镜像总字节上限。
 MAX_BATCH_FILES = 16
 MAX_BATCH_PROPOSAL_BYTES = 512 * 1024
 MAX_BATCH_IMAGE_BYTES = 8 * 1024 * 1024
 
 
+# 历史整组Patch的提案（apply_patch_batch的参数）：至多MAX_BATCH_FILES个路径互不相同的单文件提案。
 class PatchBatchProposal(ReadContract):
     files: tuple[PatchProposal, ...] = Field(min_length=1, max_length=MAX_BATCH_FILES)
 
     @model_validator(mode="after")
     def bounded_files(self) -> Self:
+        """路径不能重复，全部编辑的UTF-8总量不超过MAX_BATCH_PROPOSAL_BYTES。"""
         if len({p.path for p in self.files}) != len(self.files):
             raise ValueError("整组提案不能重复定位同一路径")
         if (
@@ -33,6 +36,7 @@ class PatchBatchProposal(ReadContract):
         return self
 
 
+# 整组Patch的计划清单：同一工作区内各文件的单文件清单与提案摘要；fingerprint是其余字段的摘要。
 class PatchBatchManifest(ReadContract):
     version: Literal["patch-batch-plan/v1"] = "patch-batch-plan/v1"
     workspace_scope: Revision
@@ -42,6 +46,7 @@ class PatchBatchManifest(ReadContract):
 
     @model_validator(mode="after")
     def bound_files(self) -> Self:
+        """路径不重复、同属一个工作区、前后镜像总量不超限，且fingerprint等于其余字段的摘要。"""
         if len({m.path for m in self.files}) != len(self.files):
             raise ValueError("整组计划不能重复定位同一路径")
         if any(m.workspace_scope != self.workspace_scope for m in self.files):
@@ -55,6 +60,8 @@ class PatchBatchManifest(ReadContract):
 
 @dataclass(frozen=True, slots=True)
 class PreparedPatchBatch:
+    """整组Patch的准备结果：清单、提案与各文件的准备结果；宿主私有，不是审批凭证。"""
+
     manifest: PatchBatchManifest
     proposal: PatchBatchProposal = field(repr=False)
     patches: tuple[PreparedPatch, ...] = field(repr=False)
