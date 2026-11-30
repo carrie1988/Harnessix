@@ -7,7 +7,6 @@ import pytest
 from harnessix.agent.models import ToolCallContent, ToolCallRejectionContent, TurnStatus
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models._chat_mapping import build_request
 from harnessix.models.config import OpenAIChatConfig
@@ -57,8 +56,7 @@ def call(tool):
     ]
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-async def test_catalog_is_stable_and_out_of_phase_calls_are_rejected(tmp_path, enabled):
+async def test_out_of_phase_calls_are_rejected_and_the_wire_lists_callable_tools(tmp_path):
     tools = TwoTools()
     provider = RecordingProvider([call("test.other"), answer()])
     async with AgentRuntime(
@@ -66,16 +64,14 @@ async def test_catalog_is_stable_and_out_of_phase_calls_are_rejected(tmp_path, e
         provider,
         tools,
         model_tool_view=OnlyFirst(),
-        stable_tool_catalog=enabled,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="s")
     assert turn.status is TurnStatus.COMPLETED
     first = provider.seen[0]
     assert [t.name for t in first.tools] == ["test.read"]
-    expected_catalog = ["test.read", "test.other"] if enabled else ["test.read"]
-    assert [t.name for t in first.wire_tools] == expected_catalog
-    # 不论目录是否稳定，越权调用都不执行。
+    assert [t.name for t in first.wire_tools] == ["test.read"]
+    # 越权调用不执行。
     assert tools.calls == []
     assert any(isinstance(i.content, ToolCallRejectionContent) for i in turn.items)
     assert not any(isinstance(i.content, ToolCallContent) for i in turn.items)
@@ -109,17 +105,6 @@ def test_executable_tools_must_belong_to_the_catalog():
         ModelRequest.model_validate({**base.model_dump(), "catalog_tools": ()})
 
 
-@pytest.mark.parametrize("value", [None, 1, "true"])
-def test_switch_requires_literal_boolean(tmp_path, value):
-    with pytest.raises(KernelError):
-        AgentRuntime(
-            SQLiteSessionStore(tmp_path / "s.db"),
-            ScriptedProvider([]),
-            RecordingTools(),
-            stable_tool_catalog=value,
-        )
-
-
 def test_catalog_note_lists_only_the_callable_aliases():
     from harnessix.models._chat_mapping import _callable_aliases
 
@@ -145,9 +130,8 @@ class ForcedFirst:
         return ModelToolSelection(tools, "required", "test.read")
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-async def test_forced_choice_violation_is_rejected_without_execution(tmp_path, enabled):
-    """d3：DeepSeek在强制git_review时调用了其他工具，整Turn失败；开启后改走无效果拒绝并在原预算内纠正。"""
+async def test_forced_choice_violation_fails_the_turn_without_execution(tmp_path):
+    """强制选择某个工具时模型调用了其他工具：整Turn以Provider输出无效失败，越权调用不执行。"""
     tools = TwoTools()
     provider = RecordingProvider([call("test.other"), call("test.read"), answer()])
     async with AgentRuntime(
@@ -155,20 +139,12 @@ async def test_forced_choice_violation_is_rejected_without_execution(tmp_path, e
         provider,
         tools,
         model_tool_view=ForcedFirst(),
-        stable_tool_catalog=True,
-        reject_forced_choice_violations=enabled,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="f")
-    if enabled:
-        assert turn.status is TurnStatus.COMPLETED
-        assert any(isinstance(i.content, ToolCallRejectionContent) for i in turn.items)
-        # 违约的test.other从未执行；纠正后的强制调用照常执行。
-        assert [c.tool for c in tools.calls] == ["test.read"]
-    else:
-        assert tools.calls == []
-        assert turn.status is TurnStatus.FAILED
-        assert turn.error is not None and turn.error.code == "invalid_provider_output"
+    assert tools.calls == []
+    assert turn.status is TurnStatus.FAILED
+    assert turn.error is not None and turn.error.code == "invalid_provider_output"
 
 
 async def test_malformed_argument_rejection_lets_the_model_resend(tmp_path):

@@ -20,7 +20,6 @@ from harnessix.context.compaction_window import prepare_active_model_history
 from harnessix.context.tool_result_contracts import (
     STALE_TOOL_RESULT_VERSION,
     ModelHistoryInspection,
-    ModelHistoryInspectionRecord,
     ModelHistoryInspectionV3,
     ToolResultViewDecision,
     ToolResultViewPolicy,
@@ -28,8 +27,6 @@ from harnessix.context.tool_result_contracts import (
 from harnessix.context.tool_result_view import (
     PreparedModelHistory,
     canonical_json_bytes,
-    history_items,
-    prepare_model_history_items,
     view_history_sha256,
 )
 
@@ -58,25 +55,6 @@ def prepare_model_view(
     ):
         return prepared
     return apply_working_set(prepared, retain_recent_result_groups)
-
-
-def previous_model_view(
-    thread: Thread, inspection: ModelHistoryInspectionRecord
-) -> tuple[Item, ...] | None:
-    """按持久检查记录重算某一步实际发送的历史；无法逐字节复现时返回 None。"""
-    if not isinstance(inspection, ModelHistoryInspection | ModelHistoryInspectionV3):
-        return None
-    source = history_items(thread)[: inspection.history_items]
-    if len(source) != inspection.history_items:
-        return None
-    prepared = prepare_model_history_items(thread, source, inspection.model_step, inspection.policy)
-    if prepared.new_decisions:
-        return None
-    if isinstance(inspection, ModelHistoryInspectionV3):
-        prepared = apply_working_set(prepared, inspection.retain_recent_result_groups)
-    if prepared.inspection != inspection:
-        return None
-    return prepared.history
 
 
 def apply_working_set(

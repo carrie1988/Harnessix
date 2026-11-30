@@ -24,8 +24,6 @@ from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import Item, ItemStatus, TextContent, Thread, Turn
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.turn_budget_compaction import (
-    pressure_summary_instructions,
-    summary_output_limit,
     summary_request_item,
 )
 from harnessix.context.compaction import PreparedCompaction
@@ -68,7 +66,6 @@ def concise_summary_text(base: str, capacity: int) -> str:
 
 class SummaryRequestHost(Protocol):
     _compaction: CompactionRuntimeConfig | None
-    _stable_tool_catalog: bool
     _history_notes: bool
 
     def _model_tools_for_turn(self, turn: Turn) -> ModelToolSelection: ...
@@ -93,36 +90,26 @@ async def summary_request(
     token: CancelToken,
     *,
     summary_instructions: str,
-    budget_planned: bool,
     shared_prefix: bool,
     concise: bool = False,
 ) -> ModelRequest:
     """本次压缩发给摘要Provider的请求；共用前缀不成立时退回独立请求。
 
-    concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）；预算压力压缩不受它影响。
+    concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
     """
     assert host._compaction is not None
     remaining = turn.budget.max_tokens - turn.usage.total_tokens
-    concise = concise and not budget_planned
-    if shared_prefix and not budget_planned:
+    if shared_prefix:
         request = await _shared_prefix_request(
             host, thread, turn, planned, model_step, token, concise=concise
         )
         if request is not None:
             return request
     source_item = summary_request_item(planned)
-    if budget_planned:
-        capacity = summary_output_limit(host._compaction, planned)
-        instructions = pressure_summary_instructions(
-            summary_instructions, host._compaction, planned
-        )
-    else:
-        capacity = host._compaction.max_summary_output_tokens
-        instructions = (
-            concise_summary_text(summary_instructions, capacity)
-            if concise
-            else summary_instructions
-        )
+    capacity = host._compaction.max_summary_output_tokens
+    instructions = (
+        concise_summary_text(summary_instructions, capacity) if concise else summary_instructions
+    )
     estimated_input_tokens = estimate_model_input_tokens((source_item,), (), instructions)
     allowed_output_tokens = min(remaining - estimated_input_tokens, capacity)
     if allowed_output_tokens <= 0:
@@ -192,8 +179,8 @@ async def _shared_prefix_request(
     instructions = context.instructions if context is not None else None
     earlier = planned.model_history.history
     history = (*earlier, shared_prefix_note_item(planned, capacity if concise else None))
-    # 线上工具与主请求相同：有稳定目录时是整份目录，否则是本步视图选出的工具；本步一律不可执行。
-    catalog = host._model_facing_definitions() if host._stable_tool_catalog else selection.tools
+    # 线上工具与主请求相同：本步视图选出的工具；本步一律不可执行。
+    catalog = selection.tools
     estimated_input_tokens = estimate_model_input_tokens(history, catalog, instructions)
     allowed_output_tokens = min(
         turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens, capacity

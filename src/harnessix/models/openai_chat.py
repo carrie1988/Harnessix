@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator
 from types import TracebackType
-from typing import Any, Literal, Self, cast
+from typing import Any, Self, cast
 from uuid import UUID
 
 import httpx
@@ -106,10 +106,6 @@ def _failed_response(
 class OpenAIChatProvider:
     """拥有HTTP Client的Chat Completions Adapter；支持宿主注入短生命周期认证。"""
 
-    compaction_summary_projection: Literal["native-document-json-string/v1"] = (
-        "native-document-json-string/v1"
-    )
-
     def __init__(
         self,
         config: OpenAIChatConfig,
@@ -175,31 +171,6 @@ class OpenAIChatProvider:
                 )
                 byte_count = max(0, byte_count - redundant)
         return byte_count + INCREMENTAL_REQUEST_OVERHEAD_TOKENS
-
-    def estimate_rewritten_input_tokens(
-        self, request: ModelRequest, previous_history: tuple[Item, ...]
-    ) -> int:
-        """同位置未变的历史消息已含在上一请求实际用量中；其余仍按出站字节全额计入。"""
-        if not previous_history:
-            raise InvalidModelRequest("改写前视图不能为空")
-        body, _ = build_request(request, self.config)
-        previous_body = self._history_body(previous_history, request)
-        reused_bytes = sum(
-            len(encode_json(current).encode("utf-8"))
-            for current, previous in zip(
-                self._history_body(request.history, request)["messages"],
-                previous_body["messages"],
-                strict=False,
-            )
-            if current == previous
-        )
-        byte_count = len(encode_json(body).encode("utf-8")) - reused_bytes
-        anchor = getattr(self, "_completed_input", None)
-        if anchor is not None:
-            byte_count -= anchor.unchanged_wrapper_bytes(
-                request, body, previous_body, self.config, len(previous_history)
-            )
-        return max(0, byte_count) + INCREMENTAL_REQUEST_OVERHEAD_TOKENS
 
     def _history_body(self, history: tuple[Item, ...], request: ModelRequest) -> dict[str, Any]:
         """只含历史消息的出站映射；工具、指令与动态说明不属于可复用历史。"""

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-import harnessix.agent.compaction_input_budget as compaction_input_budget
 import harnessix.agent.runtime as agent_runtime
 import harnessix.agent.turn_budget_compaction as turn_budget_compaction
 import harnessix.context.compaction_projection as compaction_projection
@@ -19,7 +18,6 @@ def long_summary_header(monkeypatch):
     header = "[" + "h" * 140 + "]\n"
     for module in (
         compaction_projection,
-        compaction_input_budget,
         turn_budget_compaction,
         agent_runtime,
     ):

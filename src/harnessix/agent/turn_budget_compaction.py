@@ -22,7 +22,6 @@ from harnessix.context.compaction_projection import (
     compaction_summary_item,
 )
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
-from harnessix.context.contracts import PreparedContext
 from harnessix.context.tool_result_view import history_document
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptStarted
@@ -167,41 +166,6 @@ def pressure_policy(
     )
 
 
-def pressure_policies(
-    turn: Turn, config: CompactionRuntimeConfig, fixed_input: int, history_input: int
-) -> tuple[CompactionPolicy, ...]:
-    """只读选择有界摘要容量；不因大段保留历史而预留不必要的大摘要。
-
-    优先原容量；只有规划、摊销或完整预付不成立才尝试较小容量。最多三个
-    纯规划候选，不是模型请求重试，也不缩减原用户锚点和近期完整组。
-    """
-    initial = pressure_policy(turn, config, fixed_input, history_input)
-    if initial is None:
-        return ()
-    if config.max_summary_output_tokens < 256:
-        return (initial,)
-    # UUID 文本及稳定摘要 Item 的封装长度固定；正式Plan仍使用其原真实身份。
-    wrapper = _summary_wrapper_bytes(UUID(int=0))
-    reserves = tuple(
-        dict.fromkeys(
-            (
-                initial.summary_reserve_tokens,
-                *(
-                    min(
-                        initial.summary_reserve_tokens,
-                        wrapper + 4 * min(config.max_summary_output_tokens, capacity),
-                    )
-                    for capacity in (512, 256)
-                ),
-            )
-        )
-    )
-    return tuple(
-        CompactionPolicy.model_validate({**initial.model_dump(), "summary_reserve_tokens": reserve})
-        for reserve in reserves
-    )
-
-
 def summary_request_item(planned: PreparedCompaction) -> Item:
     return Item(
         item_id=uuid5(planned.plan.compaction_id, "harnessix.compaction-request/v1"),
@@ -278,11 +242,3 @@ def pressure_summary_instructions(
         "no to-do list. "
         "Omit copied source code, repeated logs and speculation; do not invent absent facts."
     )
-
-
-def require_context_unchanged(before: PreparedContext, after: PreparedContext) -> None:
-    """摘要期间只允许历史长度变化；指令、来源和权限事实必须重新求证。"""
-    old, new = before.inspection.model_dump(), after.inspection.model_dump()
-    fields = ("instruction_fingerprint", "limits", "fragments", "sources", "consistency")
-    if any(old.get(field) != new.get(field) for field in fields):
-        raise KernelError("context_compaction_source_changed", "摘要期间Context指令或来源发生漂移")

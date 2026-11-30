@@ -11,7 +11,7 @@
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
     "src/harnessix/agent/models.py": 743,
-    "src/harnessix/agent/runtime.py": 3187,
+    "src/harnessix/agent/runtime.py": 3083,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651,
     "src/harnessix/product_config/coding_tool_view.py": 762,
@@ -43,16 +43,16 @@
       "max_decision_complexity": 38
     },
     "harnessix.agent.runtime:AgentRuntime": {
-      "max_lines": 2895,
+      "max_lines": 2797,
       "max_decision_complexity": 0
     },
     "harnessix.agent.runtime:AgentRuntime.__init__": {
-      "max_lines": 149,
-      "max_decision_complexity": 26
+      "max_lines": 125,
+      "max_decision_complexity": 20
     },
     "harnessix.agent.runtime:AgentRuntime._drive": {
-      "max_lines": 261,
-      "max_decision_complexity": 49
+      "max_lines": 222,
+      "max_decision_complexity": 35
     },
     "harnessix.agent.runtime:AgentRuntime._execute_calls": {
       "max_lines": 191,
@@ -63,12 +63,12 @@
       "max_decision_complexity": 38
     },
     "harnessix.agent.runtime:AgentRuntime._run_compaction": {
-      "max_lines": 146,
-      "max_decision_complexity": 16
+      "max_lines": 138,
+      "max_decision_complexity": 12
     },
     "harnessix.agent.runtime:AgentRuntime._sample_events": {
-      "max_lines": 254,
-      "max_decision_complexity": 73
+      "max_lines": 246,
+      "max_decision_complexity": 67
     },
     "harnessix.agent.runtime:AgentRuntime._select_model_tools": {
       "max_lines": 45,
@@ -235,7 +235,7 @@
       "max_decision_complexity": 25
     },
     "harnessix.models.anthropic:AnthropicProvider": {
-      "max_lines": 144,
+      "max_lines": 141,
       "max_decision_complexity": 0
     },
     "harnessix.models.anthropic:AnthropicProvider.stream": {
@@ -255,7 +255,7 @@
       "max_decision_complexity": 41
     },
     "harnessix.models.openai_chat:OpenAIChatProvider": {
-      "max_lines": 232,
+      "max_lines": 206,
       "max_decision_complexity": 0
     },
     "harnessix.models.openai_chat:OpenAIChatProvider.stream": {

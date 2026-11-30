@@ -25,8 +25,6 @@ from harnessix.agent.tool_call_groups import (
     validate_exclusive_tool_groups,
 )
 from harnessix.agent.tool_rejections import require_closed_rejections
-from harnessix.context.compaction_contracts import CompactionPolicy
-from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -34,12 +32,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.attempt_helpers import attempt_start, observed
 from tests.agent.helpers import RecordingTools, answer, tool_step
-from tests.agent.test_pressure_compaction_loop import (
-    BudgetSummaryProvider,
-    investigation_responses,
-)
 from tests.agent.test_tool_rejection_runtime import rejected_step
-from tests.context.test_compaction_runtime import SequenceProvider
 
 GROUPS = (("Patch", "Test"),)
 
@@ -402,57 +395,3 @@ async def test_interleaved_requests_and_later_turns_do_not_share_group_rules(tmp
     assert open_turn.status == later.status == TurnStatus.COMPLETED
     assert [call.tool for call in tools.calls] == ["Patch", "Test", "Patch", "Test"]
     assert not pending_calls(gated_result)
-
-
-@pytest.mark.parametrize("drift", [False, True], ids=["retained", "changed"])
-async def test_compaction_comparison_includes_host_groups(tmp_path, drift):
-    class CompactionView:
-        def select(self, turn, definitions):
-            return ModelToolSelection(
-                definitions,
-                exclusive_tool_groups=()
-                if drift and turn.compactions
-                else (("test.read", "other"),),
-            )
-
-    tools = GroupTools(names=("test.read", "other"))
-    main = SequenceProvider(investigation_responses(9))
-    summary = BudgetSummaryProvider([])
-    config = CompactionRuntimeConfig(
-        policy=CompactionPolicy(
-            target_history_tokens=65536,
-            summary_reserve_tokens=12288,
-            max_summary_input_tokens=262144,
-            retain_recent_groups=2,
-        ),
-        trigger_history_tokens=131072,
-        max_summary_output_tokens=2048,
-    )
-    store = SQLiteSessionStore(tmp_path / "compaction.sqlite")
-    async with AgentRuntime(
-        store,
-        main,
-        tools,
-        model_tool_view=CompactionView(),
-        compaction=config,
-        summary_provider=summary,
-        budget_pressure_compaction=True,
-    ) as runtime:
-        thread = await runtime.create_thread(str(tmp_path))
-        turn = await runtime.run_turn(
-            thread.thread_id,
-            "压缩约束快照",
-            request_id="compaction",
-            budget=Budget(max_tokens=50_000, max_steps=16),
-        )
-    assert summary.requests and all(not request.tools for request in summary.requests)
-    assert all(
-        "exclusive_tool_groups" not in request.model_dump_json() for request in main.requests
-    )
-    if drift:
-        assert turn.status == TurnStatus.FAILED
-        assert turn.error.code == "context_compaction_source_changed"
-        assert len(summary.requests) == 1 and len(tools.calls) == len(main.requests) < 10
-    else:
-        assert turn.status == TurnStatus.COMPLETED and len(tools.calls) == 9
-    assert replay(await store.events(thread.thread_id)) == await store.get_thread(thread.thread_id)

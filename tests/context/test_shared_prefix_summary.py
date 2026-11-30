@@ -49,7 +49,6 @@ async def _run(
     tmp_path: Path,
     summary,
     *,
-    stable: bool = True,
     second=None,
     patch_context=None,
 ):
@@ -63,7 +62,6 @@ async def _run(
         RecordingTools(),
         compaction=config(),
         summary_provider=summary,
-        stable_tool_catalog=stable,
     ) as runtime:
         if patch_context is not None:
             runtime._prepare_budget_context = patch_context  # type: ignore[method-assign]
@@ -122,7 +120,7 @@ async def test_without_a_stable_catalog_the_wire_tools_still_match_the_main_requ
 ):
     """产品默认没有稳定目录：摘要请求的线上工具是本步视图选出的工具，与主请求逐字相同。"""
     summary = ScriptedProvider([accounted_text("摘要")])
-    normal, turn, _ = await _run(tmp_path, summary, stable=False)
+    normal, turn, _ = await _run(tmp_path, summary)
 
     assert turn.status == "completed", turn.error
     (request,) = summary.requests
@@ -175,7 +173,6 @@ async def test_reactive_compaction_keeps_the_isolated_request(tmp_path: Path):
         RecordingTools(),
         compaction=config(trigger_history_tokens=50_000),
         summary_provider=summary,
-        stable_tool_catalog=True,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         await runtime.run_turn(thread.thread_id, "调查解析器", request_id="seed")

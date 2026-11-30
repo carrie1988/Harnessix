@@ -13,7 +13,6 @@ import pytest
 
 from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
 from harnessix.agent.models import TextContent, ToolCallRejectionContent, ToolResultContent, Usage
-from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS
 from harnessix.agent.tool_rejections import rejection_feedback, rejection_result
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
@@ -30,15 +29,6 @@ from harnessix.models.contracts import (
     ToolCallRejected,
 )
 from harnessix.models.openai_chat import OpenAIChatProvider
-from tests.context.test_compaction_wire_prepay import (
-    input_budget,
-    last_requests,
-    plan,
-)
-from tests.context.test_compaction_wire_prepay import (
-    wire_host as wire_host,
-)
-from tests.context.test_turn_budget_compaction import pressure_thread
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire, wire
 from tests.models.test_chat_mapping import call, item
@@ -359,30 +349,6 @@ async def test_completed_sdk_tool_history_prefix_bound_covers_actual_next_wire(d
         assert anchored >= note_bytes + 512
         assert json.loads(sent[1]) == body
     assert len(sent) == 2
-
-
-async def test_compaction_full_wire_prepayment_keeps_catalog_feedback_billed(wire_host):
-    source = pressure_thread()
-    planned, context, selection = await plan(wire_host, source)
-    assert planned is not None
-    summary, original, successor = last_requests(wire_host)
-    costs = input_budget(wire_host, source, context, selection).estimate_costs(
-        planned, wire_host.host._compaction, SUMMARY_INSTRUCTIONS
-    )
-    # 只比较原请求与后继请求；两者都有真实工具历史，必须完整预付当前说明。
-    for request, paid in zip((original, successor), costs[1:], strict=True):
-        body, _ = chat_request(request, wire_host.main.config)
-        without_note, _ = chat_request(request, wire_host.main.config, include_catalog_note=False)
-        assert catalog_note("chat", body)
-        assert paid == len(encode_json(body).encode()) + 512
-        assert paid > len(encode_json(without_note).encode()) + 512
-    assert all(
-        call.kwargs.get("prefix_items", 0) == 0
-        for call in wire_host.main.estimate_input_tokens.call_args_list
-    )
-    assert CATALOG_PREFIX not in system_text(
-        "chat", chat_request(summary, wire_host.summary.config)[0]
-    )
 
 
 @pytest.mark.parametrize("kind", ["chat", "anthropic"])

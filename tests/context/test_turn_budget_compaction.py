@@ -1,23 +1,18 @@
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 import harnessix.context.compaction_projection as compaction_projection
-from harnessix.agent.model_history_runtime import _budget_plan, _prepaid_pressure_plan
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
 from harnessix.agent.models import Budget, Thread, TurnStatus, Usage
-from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
 from harnessix.agent.turn_budget_compaction import (
     closing_reserve,
-    pressure_policies,
     pressure_policy,
     pressure_summary_instructions,
-    require_context_unchanged,
     require_request_slots,
     require_summary_slot,
     summary_output_limit,
@@ -38,13 +33,12 @@ from harnessix.context.contracts import (
     ContextFragment,
     ContextFragmentKind,
     ContextLimits,
-    PreparedContext,
 )
 from harnessix.context.engine import ContextEngine
 from harnessix.context.sources import EnvironmentContextSource, ProjectInstructionSource
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import history_document
-from harnessix.domain.cancellation import CancelToken, TurnCancelled
+from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import utc_now
 from harnessix.domain.usage import ModelAttempt, UsageObservation
@@ -139,15 +133,6 @@ def preflight_host(tmp_path: Path, *, config=None, tools=None, context=None, too
     return host, main, summary
 
 
-async def preflight(host: AgentRuntime, source: Thread, *, token=None):
-    turn = source.turns[0]
-    history = prepare_active_model_history(source, turn.model_steps + 1, ToolResultViewPolicy())
-    planned, context, _ = await _budget_plan(
-        host, source, turn, history, token or CancelToken(), SUMMARY_INSTRUCTIONS
-    )
-    return planned, context
-
-
 async def test_pressure_trigger_does_not_force_three_request_allocation_as_target():
     source = pressure_thread()
     prepared = await pressure_plan(source)
@@ -171,131 +156,6 @@ async def test_pressure_trigger_does_not_force_three_request_allocation_as_targe
         prepared.plan.retained_item_ids
     )
     assert_paired_partition(prepared)
-
-
-def test_no_pressure_keeps_original_window_trigger():
-    turn = pressure_thread(remaining=50_000).turns[0]
-    assert pressure_policy(turn, budget_config(), 100, 1000) is None
-    assert pressure_policies(turn, budget_config(), 100, 1000) == ()
-
-
-@pytest.mark.parametrize("maximum", [128, 256, 300, 512, 2048])
-def test_capacity_candidates_are_bounded_unique_and_preserve_original_retention(maximum):
-    source = pressure_thread()
-    config = budget_config().model_copy(update={"max_summary_output_tokens": maximum})
-    turn = source.turns[0]
-    initial = pressure_policy(turn, config, 12_000, 12_000)
-    candidates = pressure_policies(turn, config, 12_000, 12_000)
-    assert initial is not None and candidates[0] == initial
-    reserves = [candidate.summary_reserve_tokens for candidate in candidates]
-    assert reserves == sorted(set(reserves), reverse=True)
-    assert 1 <= len(candidates) <= 3
-    if maximum < 256:
-        assert candidates == (initial,)
-    wrapper = (
-        len(
-            history_document(
-                compaction_summary_item(
-                    CompactionSummary(compaction_id=uuid4(), text=summary_sample())
-                )
-            ).encode()
-        )
-        - 1
-    )
-    for candidate in candidates:
-        assert candidate.model_dump(exclude={"summary_reserve_tokens"}) == initial.model_dump(
-            exclude={"summary_reserve_tokens"}
-        )
-    for candidate in candidates[1:]:
-        capacity = (candidate.summary_reserve_tokens - wrapper) // 4
-        assert capacity in {min(maximum, 512), min(maximum, 256)}
-
-
-def test_small_original_reserve_does_not_gain_an_unrequested_capacity():
-    turn = pressure_thread().turns[0]
-    config = budget_config(summary_reserve_tokens=256)
-    initial = pressure_policy(turn, config, 12_000, 12_000)
-    assert pressure_policies(turn, config, 12_000, 12_000) == (initial,)
-
-
-async def test_unchanged_history_does_not_need_fabricated_summary(tmp_path: Path):
-    source = pressure_thread()
-    original = source.model_dump_json()
-    host, main, summary = preflight_host(tmp_path)
-    planned, _ = await preflight(host, source)
-    assert planned is not None
-    prepared = prepare_active_model_history(source, 1, ToolResultViewPolicy())
-    context = await host._prepare_budget_context(
-        source, prepared, CancelToken(), host._model_tools_for_turn(source.turns[0])
-    )
-    assert context is not None
-    fixed = estimate_model_input_tokens((), tuple(host._definitions.values()), context.instructions)
-    assert (
-        planned.plan.policy.summary_reserve_tokens
-        == pressure_policies(
-            source.turns[0],
-            host._compaction,
-            fixed,
-            estimate_model_input_tokens(prepared.history, (), None),
-        )[0].summary_reserve_tokens
-    )
-    assert source.model_dump_json() == original
-    assert not main.requests and not summary.requests
-
-
-async def test_pressure_prepays_only_the_same_visible_catalog_as_the_main_request(tmp_path: Path):
-    class ExtraRegisteredTools(RecordingTools):
-        def definitions(self):
-            primary = super().definitions()[0]
-            hidden = tuple(
-                primary.model_copy(
-                    update={
-                        "name": f"unused-{index}",
-                        "input_schema": {
-                            "type": "object",
-                            "properties": {"large": {"const": "x" * 30000}},
-                        },
-                    }
-                )
-                for index in range(2)
-            )
-            return primary, *hidden
-
-    class CurrentPhaseView:
-        def select(self, turn, definitions):
-            return ModelToolSelection(tuple(d for d in definitions if d.name == "test.read"))
-
-    host, main, summary = preflight_host(
-        tmp_path, tools=ExtraRegisteredTools(), tool_view=CurrentPhaseView()
-    )
-    source = pressure_thread()
-    history = prepare_active_model_history(source, 1, ToolResultViewPolicy())
-    planned, context, selection = await _budget_plan(
-        host, source, source.turns[0], history, CancelToken(), SUMMARY_INSTRUCTIONS
-    )
-    assert planned is not None and context is not None and selection is not None
-    assert [d.name for d in selection.tools] == ["test.read"]
-    assert selection == host._model_tools_for_turn(source.turns[0])
-    assert context.inspection.tool_tokens == estimate_model_input_tokens((), selection.tools, None)
-    assert (
-        estimate_model_input_tokens((), tuple(host._definitions.values()), context.instructions)
-        > source.turns[0].budget.max_tokens
-    )
-    assert set(host._definitions) == {"test.read", "unused-0", "unused-1"}
-    assert not main.requests and not summary.requests
-
-
-@pytest.mark.parametrize("choice", [True, None, "invalid"])
-async def test_invalid_catalog_selection_is_rejected_before_summary_payment(tmp_path: Path, choice):
-    class InvalidChoiceView:
-        def select(self, turn, definitions):
-            return ModelToolSelection(definitions, choice)
-
-    host, main, summary = preflight_host(tmp_path, tool_view=InvalidChoiceView())
-    with pytest.raises(KernelError) as caught:
-        await preflight(host, pressure_thread())
-    assert caught.value.code == "model_tool_view_invalid"
-    assert not main.requests and not summary.requests
 
 
 async def test_pressure_target_stops_at_pins_and_two_complete_recent_groups():
@@ -398,40 +258,6 @@ async def test_pressure_summary_prompt_uses_actual_cap_not_low_trust_source():
     assert prepared.summary_source not in instructions
 
 
-@pytest.mark.parametrize("remaining", [0, 1, 2000])
-async def test_no_affordable_budget_never_enters_provider(tmp_path: Path, remaining: int):
-    host, main, summary = preflight_host(tmp_path)
-    try:
-        planned, _ = await preflight(host, pressure_thread(remaining=remaining))
-    except KernelError as error:
-        assert remaining == 0 and error.code == "budget_exceeded"
-    else:
-        assert planned is None
-    assert not main.requests and not summary.requests
-
-
-@pytest.mark.parametrize("groups", [0, 1, 2])
-async def test_pins_and_two_recent_closed_groups_leave_no_compressible_prefix(
-    tmp_path: Path, groups: int
-):
-    host, main, summary = preflight_host(tmp_path)
-    planned, _ = await preflight(host, pressure_thread(groups=groups))
-    assert planned is None
-    assert not main.requests and not summary.requests
-
-
-async def test_retained_overflow_is_not_fixed_by_dropping_a_recent_group(tmp_path: Path):
-    config = budget_config(target_history_tokens=2000, summary_reserve_tokens=1024)
-    source = pressure_thread()
-    with pytest.raises(KernelError) as caught:
-        await pressure_plan(source, config)
-    assert caught.value.code == "context_compaction_retained_overflow"
-    host, main, summary = preflight_host(tmp_path, config=config)
-    planned, _ = await preflight(host, source)
-    assert planned is None
-    assert not main.requests and not summary.requests
-
-
 async def test_summary_request_estimate_includes_outer_item_json_and_instructions():
     prepared = await pressure_plan(pressure_thread())
     request_item = summary_request_item(prepared)
@@ -489,133 +315,6 @@ def test_default_summary_header_fits_the_minimum_reserve():
         CompactionSummary(compaction_id=uuid4(), text=summary_sample())
     )
     assert len(history_document(projected).encode()) < 256
-
-
-async def test_reserve_below_minimum_summary_projection_cannot_authorize_payment(
-    tmp_path: Path, long_summary_header: str
-):
-    config = budget_config(summary_reserve_tokens=256)
-    source = pressure_thread()
-    projected = compaction_summary_item(
-        CompactionSummary(compaction_id=uuid4(), text=summary_sample())
-    )
-    assert len(history_document(projected).encode()) > config.policy.summary_reserve_tokens
-    unpayable = await pressure_plan(source, config)
-    assert summary_output_limit(config, unpayable) == 0
-    host, main, summary = preflight_host(tmp_path, config=config)
-    planned, _ = await preflight(host, source)
-    assert planned is None, "合法reserve连最短摘要完整Item都放不下，预付规划必须拒绝"
-    assert not main.requests and not summary.requests
-
-
-@pytest.mark.parametrize("shortfall", [0, 1, 1024])
-async def test_prepaid_cost_reserves_summary_next_catalog_context_and_close(
-    tmp_path: Path, shortfall: int
-):
-    source = pressure_thread()
-    host, main, summary = preflight_host(tmp_path)
-    prepared, context = await preflight(host, source)
-    assert prepared is not None and context is not None
-    fixed = estimate_model_input_tokens((), tuple(host._definitions.values()), context.instructions)
-    summary_input = estimate_model_input_tokens(
-        (summary_request_item(prepared),),
-        (),
-        pressure_summary_instructions(SUMMARY_INSTRUCTIONS, host._compaction, prepared),
-    )
-    cost = summary_input + summary_output_limit(host._compaction, prepared)
-    cost += prepared.plan.retained_history_tokens + prepared.plan.policy.summary_reserve_tokens
-    cost += fixed + closing_reserve(source.turns[0])
-    assert 0 < cost < 40_000
-
-    # 验证同一容量的精确预付边界；较小容量的合法候选另行验收，不把它当越界。
-    limited = pressure_thread(remaining=cost - shortfall)
-    planned = await _prepaid_pressure_plan(
-        host,
-        limited,
-        limited.turns[0],
-        CancelToken(),
-        prepared.plan.policy,
-        fixed,
-        SUMMARY_INSTRUCTIONS,
-    )
-    assert (planned is not None) == (shortfall == 0)
-    assert not main.requests and not summary.requests
-
-
-async def test_lower_capacity_is_selected_only_if_original_cannot_be_fully_prepaid(tmp_path: Path):
-    host, main, summary = preflight_host(tmp_path)
-    source = pressure_thread()
-    original, context = await preflight(host, source)
-    assert original is not None and context is not None
-    fixed = estimate_model_input_tokens((), tuple(host._definitions.values()), context.instructions)
-
-    def complete_cost(planned):
-        return (
-            estimate_model_input_tokens(
-                (summary_request_item(planned),),
-                (),
-                pressure_summary_instructions(SUMMARY_INSTRUCTIONS, host._compaction, planned),
-            )
-            + summary_output_limit(host._compaction, planned)
-            + planned.plan.retained_history_tokens
-            + planned.plan.policy.summary_reserve_tokens
-            + fixed
-            + closing_reserve(source.turns[0])
-        )
-
-    remaining = complete_cost(original) - 1
-    limited = pressure_thread(remaining=remaining)
-    before = limited.model_dump_json()
-    selected, _ = await preflight(host, limited)
-    assert selected is not None
-    assert selected.plan.policy.summary_reserve_tokens < original.plan.policy.summary_reserve_tokens
-    assert summary_output_limit(host._compaction, selected) in {256, 512}
-    assert complete_cost(selected) <= remaining < complete_cost(original)
-    assert selected.plan.pinned_item_ids == (limited.turns[0].items[0].item_id,)
-    assert set(item.item_id for item in limited.turns[0].items[-6:]) <= set(
-        selected.plan.retained_item_ids
-    )
-    assert_paired_partition(selected)
-    assert replay_compaction_plan(limited, selected.plan) == selected
-    assert limited.model_dump_json() == before
-    assert not main.requests and not summary.requests
-
-
-async def test_cancel_between_capacity_candidates_does_not_reach_any_provider(
-    tmp_path, monkeypatch
-):
-    host, main, summary = preflight_host(tmp_path)
-    token = CancelToken()
-    calls = []
-
-    async def observe(*args, **kwargs):
-        calls.append(args[3])
-        if len(calls) == 1:
-            token.cancel()
-            raise KernelError("context_compaction_retained_overflow", "首容量不满足保留边界")
-        return await plan_compaction(*args, **kwargs)
-
-    monkeypatch.setattr("harnessix.agent.model_history_runtime.plan_compaction", observe)
-    with pytest.raises(TurnCancelled):
-        await preflight(host, pressure_thread(), token=token)
-    assert len(calls) == 2
-    assert not main.requests and not summary.requests
-
-
-async def test_unsafe_history_is_not_retried_with_a_different_capacity(tmp_path, monkeypatch):
-    host, main, summary = preflight_host(tmp_path)
-    calls = []
-
-    async def unsafe(*args, **kwargs):
-        calls.append(args[3])
-        raise KernelError("context_compaction_invalid_history", "开放调用组")
-
-    monkeypatch.setattr("harnessix.agent.model_history_runtime.plan_compaction", unsafe)
-    with pytest.raises(KernelError) as caught:
-        await preflight(host, pressure_thread())
-    assert caught.value.code == "context_compaction_invalid_history"
-    assert len(calls) == 1
-    assert not main.requests and not summary.requests
 
 
 def settled_attempt(*, step=1, index=1, completeness="complete", outcome="completed"):
@@ -740,51 +439,6 @@ def test_unknown_charge_blocks_main_and_summary_slots(summary_record, kind):
     assert caught.value.code == "budget_exceeded"
 
 
-async def test_cancelled_planning_never_enters_summary_provider(tmp_path: Path):
-    host, main, summary = preflight_host(tmp_path)
-    token = CancelToken()
-    token.cancel()
-    with pytest.raises(TurnCancelled):
-        await preflight(host, pressure_thread(), token=token)
-    assert not main.requests and not summary.requests
-
-
-@pytest.mark.parametrize("with_instructions", [False, True])
-def test_context_without_source_drift_allows_history_and_catalog_lengths_to_change(
-    tmp_path: Path, with_instructions: bool
-):
-    fragments = (
-        (
-            ContextFragment(
-                kind=ContextFragmentKind.RUNTIME_INSTRUCTION, source="runtime", content="约束"
-            ),
-        )
-        if with_instructions
-        else ()
-    )
-    engine = ContextEngine(
-        ContextLimits(context_window_tokens=65_536, reserved_output_tokens=2048), fragments
-    )
-    original = request(tmp_path).model_copy(
-        update={
-            "history_documents": ("history" * 200,),
-            "tool_documents": ("catalog" * 20,),
-        }
-    )
-    before = engine.prepare(original)
-    after = engine.prepare(
-        original.model_copy(
-            update={
-                "history_documents": ("short",),
-                "tool_documents": ("short catalog",),
-            }
-        )
-    )
-    require_context_unchanged(before, after)
-    assert before.inspection.history_tokens != after.inspection.history_tokens
-    assert before.inspection.tool_tokens != after.inspection.tool_tokens
-
-
 @pytest.fixture
 async def sourced_context(tmp_path: Path):
     (tmp_path / "AGENTS.md").write_text("原始项目权限与边界。", encoding="utf-8")
@@ -797,40 +451,3 @@ async def sourced_context(tmp_path: Path):
         original.model_copy(update={"history_documents": ("short",)}), CancelToken()
     )
     return before, after
-
-
-def test_stable_real_sources_and_consistency_allow_normal_history_shrink(sourced_context):
-    before, after = sourced_context
-    require_context_unchanged(before, after)
-    assert before.inspection.history_tokens > after.inspection.history_tokens
-    assert before.instructions == after.instructions
-
-
-@pytest.mark.parametrize(
-    "field", ["instruction_fingerprint", "limits", "fragments", "sources", "consistency"]
-)
-def test_context_fact_drift_always_fails_closed(sourced_context, field):
-    before, stable = sourced_context
-    data = stable.model_dump()
-    inspection = data["inspection"]
-    if field == "instruction_fingerprint":
-        data["instructions"] += " "
-        inspection["instruction_fingerprint"] = hashlib.sha256(
-            data["instructions"].encode()
-        ).hexdigest()
-        inspection["instruction_tokens"] += 1
-        inspection["estimated_input_tokens"] += 1
-    elif field == "limits":
-        inspection["limits"]["reserved_output_tokens"] += 1
-        inspection["available_input_tokens"] -= 1
-    elif field == "fragments":
-        inspection["fragments"][0]["priority"] -= 1
-    elif field == "sources":
-        inspection["sources"][0]["source_revision"] = "a" * 64
-    else:
-        inspection["spec_version"] = "harnessix.context-inspection/v2"
-        del inspection["consistency"]
-    changed = PreparedContext.model_validate(data)
-    with pytest.raises(KernelError) as caught:
-        require_context_unchanged(before, changed)
-    assert caught.value.code == "context_compaction_source_changed"

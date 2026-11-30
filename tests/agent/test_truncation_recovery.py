@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from harnessix.agent.models import (
-    Budget,
     TextContent,
     ToolCallContent,
     ToolCallRejectionContent,
@@ -36,7 +35,6 @@ from harnessix.models.contracts import (
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools, answer, tool_step
-from tests.agent.test_provider_input_budget import WireProvider
 
 
 def cut(text: str = "Let me reason about every case in detail", output_tokens: int = 64):
@@ -53,13 +51,12 @@ def cut(text: str = "Let me reason about every case in detail", output_tokens: i
     ]
 
 
-async def run(tmp_path, provider, *, recover=True, tools=None, budget=None, capped=False):
+async def run(tmp_path, provider, *, recover=True, tools=None, budget=None):
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "session.db"),
         provider,
         tools,
         recover_truncated_replies=recover,
-        budget_capped_truncation=capped,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         return await runtime.run_turn(thread.thread_id, "任务", request_id="cut", budget=budget)
@@ -179,19 +176,6 @@ async def test_empty_reply_recovery_is_off_by_default(tmp_path):
     assert turn.status is TurnStatus.FAILED
     assert turn.error.code == "invalid_provider_output"
     assert len(provider.requests) == 1
-
-
-async def test_truncation_at_a_budget_lowered_cap_stays_budget_exhaustion(tmp_path):
-    budget = Budget(max_tokens=50_000)
-    probe = WireProvider([cut(output_tokens=0), answer()])
-    await run(tmp_path / "probe", probe, budget=budget, capped=True)
-    cap = probe.requests[0].remaining_tokens
-    assert cap < Budget().max_output_chars
-    provider = WireProvider([cut(output_tokens=cap), answer()])
-    turn = await run(tmp_path, provider, budget=budget, capped=True)
-    assert turn.status is TurnStatus.FAILED
-    assert turn.error.code == "budget_exceeded"
-    assert notices(turn) == []
 
 
 @pytest.mark.parametrize("value", [None, 1, "true"])

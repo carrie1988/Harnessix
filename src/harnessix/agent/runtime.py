@@ -52,8 +52,6 @@ from harnessix.agent.model_history_runtime import (
 from harnessix.agent.model_input_budget import (
     estimate_model_input_tokens,
     estimate_request_input_tokens,
-    estimate_rewritten_request_input_tokens,
-    require_input_within_bound,
 )
 from harnessix.agent.model_text import ModelTextPublication, protect_request, restart_attempt
 from harnessix.agent.models import (
@@ -166,14 +164,12 @@ from harnessix.agent.turn_budget_compaction import (
     UnknownUsagePolicy,
     covered_through_step,
     remaining_request_slots,
-    require_context_unchanged,
     require_request_slots,
     require_reserved_unknown_usage,
     require_summary_slot,
     summary_stamp,
     summary_stamp_bytes,
 )
-from harnessix.agent.turn_budget_hint import MAX_AFFORDABLE_REQUESTS, affordable_request_hint
 from harnessix.artifacts.batch_verify import verify_history_references
 from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.artifacts.ports import (
@@ -185,7 +181,6 @@ from harnessix.artifacts.reclaim import ArtifactReclaimer, start_artifact_reclai
 from harnessix.context.compaction import (
     PreparedCompaction,
     replay_compaction_candidate,
-    replay_compaction_plan,
     validate_compaction,
 )
 from harnessix.context.compaction_contracts import CompactionSummary
@@ -218,7 +213,6 @@ from harnessix.context.tool_result_view import (
     PreparedModelHistory,
     history_document,
 )
-from harnessix.context.working_set_view import previous_model_view
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.host_stall import retry_after_host_stall
@@ -338,13 +332,7 @@ class AgentRuntime:
         model_tool_view: ModelToolView | None = None,
         compaction: CompactionRuntimeConfig | None = None,
         summary_provider: ModelProvider | None = None,
-        budget_pressure_compaction: bool = False,
-        working_set_result_groups: int | None = None,
-        report_affordable_requests: bool = False,
-        budget_capped_truncation: bool = False,
         normalize_stringified_arguments: bool = False,
-        stable_tool_catalog: bool = False,
-        reject_forced_choice_violations: bool = False,
         completion_guard: bool | CompletionGuardMode = False,
         unknown_usage: UnknownUsagePolicy = STOP_ON_UNKNOWN_USAGE,
         approval_responder: ApprovalResponder | None = None,
@@ -364,37 +352,13 @@ class AgentRuntime:
         )
         if type(enable_planning) is not bool:
             raise KernelError("invalid_runtime_configuration", "计划能力开关必须是布尔值")
-        if type(budget_pressure_compaction) is not bool or (
-            budget_pressure_compaction and compaction is None
-        ):
-            raise KernelError(
-                "invalid_runtime_configuration", "预算压力压缩需显式启用并配置摘要端口"
-            )
-        # 未通过真实质量验收的提前压缩不进入默认产品路径；窗口及溢出恢复压缩不受影响。
-        self._budget_pressure_compaction = budget_pressure_compaction
         # 主动压缩摘要截断后的退避点（Turn → 当时历史UTF-8字节）；仅调度用，不进入事件。
         self._compaction_backoff: dict[UUID, int] = {}
         self._isolated_summary_turns: set[UUID] = set()
         self._concise_summary_turns: set[UUID] = set()
-        if working_set_result_groups is not None and (
-            type(working_set_result_groups) is not int or not 1 <= working_set_result_groups <= 64
-        ):
-            raise KernelError("invalid_runtime_configuration", "工作集保留组数必须是1到64")
-        # 显式开启时较旧工具结果正文只在模型视图中省略；默认保持完整历史视图。
-        self._working_set_result_groups = working_set_result_groups
-        self._report_affordable_requests = _switch(report_affordable_requests, "可负担请求提示")
-        # 显式开启时预算压低上限导致的截断归为预算耗尽；默认仍按Provider截断失败。
-        self._budget_capped_truncation = _switch(budget_capped_truncation, "预算截断归类")
         # 显式开启时按工具Schema还原被字符串化的数组/对象参数；默认保持Provider原样参数。
         self._normalize_stringified_arguments = _switch(
             normalize_stringified_arguments, "参数字符串化还原"
-        )
-        # 显式开启时整轮线上目录不变（前缀缓存不因阶段收窄而失效），本步可执行集仍由视图决定。
-        self._stable_tool_catalog = _switch(stable_tool_catalog, "稳定工具目录")
-        # 显式开启时，强制选择下调用其他工具不再使Turn失败：这些调用不在本步可执行集，
-        # 沿原目录拒绝路径记为无效果失败结果，模型在原预算内纠正；强制工具调用照常执行。
-        self._reject_forced_choice_violations = _switch(
-            reject_forced_choice_violations, "强制工具违约拒绝"
         )
         # 开启时，不像完成的纯文本回复改为补发继续提示（completion_guard的两种模式）；默认照常完成。
         self._completion_guard = completion_guard_mode(completion_guard)
@@ -1959,6 +1923,7 @@ class AgentRuntime:
         token: CancelToken,
         selection: ModelToolSelection,
     ) -> PreparedContext | None:
+        """为与主请求共用前缀的摘要请求准备同一份Context；未配置Context端口时返回None。"""
         if self._context is None and self._async_context is None:
             return None
         assert thread.active_turn_id is not None
@@ -1995,7 +1960,6 @@ class AgentRuntime:
         turn: Turn,
         prepared_history: PreparedModelHistory,
         token: CancelToken,
-        planned: PreparedCompaction | None = None,
         *,
         shared_prefix: bool = False,
         concise: bool = False,
@@ -2006,12 +1970,11 @@ class AgentRuntime:
         concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
         """
         assert self._compaction is not None and self._summary_provider is not None
-        budget_planned = planned is not None
         require_summary_slot(turn, allow_unknown_usage=self._unknown_usage.continues(turn))
-        if planned is not None:
-            planned = replay_compaction_plan(thread, planned.plan)
         model_step = turn.model_steps + 1
-        compaction_id = planned.plan.compaction_id if planned is not None else new_id()
+        compaction_id = new_id()
+        # 规划成功后才有需要关闭的Compaction记录；失败分支据此决定是否结算。
+        planned: PreparedCompaction | None = None
         with self._telemetry.operation(
             "compaction",
             thread_id=thread.thread_id,
@@ -2020,7 +1983,7 @@ class AgentRuntime:
         ) as operation:
             try:
                 await self._verify_history_artifacts(thread, prepared_history, token)
-                planned = planned or await plan_history_compaction(
+                planned = await plan_history_compaction(
                     self, thread, model_step, token, compaction_id
                 )
                 if len(planned.summary_source) > 1_000_000:
@@ -2051,23 +2014,17 @@ class AgentRuntime:
                     model_step,
                     token,
                     summary_instructions=SUMMARY_INSTRUCTIONS,
-                    budget_planned=budget_planned,
                     shared_prefix=shared_prefix,
                     concise=concise,
                 )
                 # 宿主说明头与时点写在正文前并从正文预留中扣除；说明头使摘要按纯文本投影。
-                # 预算压力压缩的容量已按带说明头、无时点的单段摘要精确预付。
-                stamp = (
-                    ""
-                    if budget_planned
-                    else summary_stamp(
-                        covered_through_step(
-                            await self.store.events(thread.thread_id),
-                            turn.turn_id,
-                            planned.plan.covered_item_ids,
-                        ),
-                        model_step,
-                    )
+                stamp = summary_stamp(
+                    covered_through_step(
+                        await self.store.events(thread.thread_id),
+                        turn.turn_id,
+                        planned.plan.covered_item_ids,
+                    ),
+                    model_step,
                 )
                 prefix = SUMMARY_PROJECTION_HEADER + stamp
                 summary_text = prefix + await self._summary_text(
@@ -2193,19 +2150,6 @@ class AgentRuntime:
             )
             return get_turn(updated, request.turn_id).status
 
-    def _working_set_input_bound(
-        self, thread: Thread, turn: Turn, request: ModelRequest
-    ) -> int | None:
-        """工作集视图逐步改写旧结果；以重算的上一实际视图锚定，未启用或无证据时不参与。"""
-        if self._working_set_result_groups is None:
-            return None
-        return estimate_rewritten_request_input_tokens(
-            self.provider,
-            request,
-            turn,
-            lambda inspection: previous_model_view(thread, inspection),
-        )
-
     def _model_tools_for_turn(self, turn: Turn) -> ModelToolSelection:
         """预付规划和实际请求共用执行端口过滤及当前阶段目录，不为摘要另选工具。"""
         return self._select_model_tools(turn, self._model_facing_definitions())
@@ -2311,14 +2255,6 @@ class AgentRuntime:
                     turn = get_turn(thread, turn_id)
                 token.checkpoint()
                 tool_selection = self._model_tools_for_turn(turn)
-                if (
-                    prepared_step.budget_tool_selection is not None
-                    and prepared_step.budget_tool_selection != tool_selection
-                ):
-                    raise KernelError(
-                        "context_compaction_source_changed",
-                        "摘要前后模型工具目录或选择约束发生漂移",
-                    )
                 tools = tool_selection.tools
                 instructions: str | None = None
                 output_token_limit = turn.budget.max_output_chars
@@ -2353,8 +2289,6 @@ class AgentRuntime:
                             else:
                                 assert self._context is not None
                                 prepared = self._context.prepare(context_request)
-                            if prepared_step.budget_context is not None:
-                                require_context_unchanged(prepared_step.budget_context, prepared)
                         except ContextPreparationError as error:
                             raise KernelError(error.code, error.message) from None
                         except ContextSourceError as error:
@@ -2393,20 +2327,12 @@ class AgentRuntime:
                     model_step=model_step,
                 )
                 input_budget_aware = isinstance(self.provider, ModelInputTokenEstimator)
-                affordable = (
-                    affordable_request_hint(turn)
-                    if input_budget_aware and self._report_affordable_requests
-                    else None
-                )
                 candidate = ModelRequest(
                     thread_id=thread_id,
                     turn_id=turn_id,
                     step=model_step,
                     history=history,
                     tools=tools,
-                    catalog_tools=(
-                        self._model_facing_definitions() if self._stable_tool_catalog else None
-                    ),
                     instructions=instructions,
                     budget=turn.budget,
                     consumed_usage=(turn.usage if input_budget_aware else None),
@@ -2419,7 +2345,6 @@ class AgentRuntime:
                         if input_budget_aware and self._compaction is not None
                         else None
                     ),
-                    affordable_requests=None if affordable is None else MAX_AFFORDABLE_REQUESTS,
                     remaining_tokens=output_token_limit,
                     tool_choice=tool_selection.choice,
                     forced_tool=tool_selection.forced_tool,
@@ -2429,13 +2354,6 @@ class AgentRuntime:
                 estimated_input_tokens = estimate_request_input_tokens(
                     self.provider, candidate, turn, estimated_input_tokens
                 )
-                rewritten_bound = self._working_set_input_bound(thread, turn, candidate)
-                # 只有改写视图锚点更紧时才采用，并在实际用量返回后对账其假设。
-                anchored_on_rewrite = (
-                    rewritten_bound is not None and rewritten_bound < estimated_input_tokens
-                )
-                if rewritten_bound is not None and anchored_on_rewrite:
-                    estimated_input_tokens = rewritten_bound
                 allowed_output_tokens = min(
                     output_token_limit,
                     turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens,
@@ -2453,9 +2371,6 @@ class AgentRuntime:
                     step=turn.model_steps,
                     history=history,
                     tools=tools,
-                    catalog_tools=(
-                        self._model_facing_definitions() if self._stable_tool_catalog else None
-                    ),
                     instructions=instructions,
                     budget=turn.budget,
                     consumed_usage=candidate.consumed_usage,
@@ -2465,7 +2380,6 @@ class AgentRuntime:
                         else None
                     ),
                     remaining_calls=candidate.remaining_calls,
-                    affordable_requests=affordable,
                     remaining_tokens=allowed_output_tokens,
                     tool_choice=tool_selection.choice,
                     forced_tool=tool_selection.forced_tool,
@@ -2480,10 +2394,6 @@ class AgentRuntime:
                         exclusive_tool_groups=tool_selection.exclusive_tool_groups,
                     )
                 except KernelError as error:
-                    if error.code == "provider_max_output_tokens":
-                        await self._reject_lowered_cap(
-                            thread_id, turn, allowed_output_tokens, output_token_limit
-                        )
                     if error.code != "provider_context_overflow" or self._compaction is None:
                         raise
                     failed = get_turn(await self.store.get_thread(thread_id), turn_id)
@@ -2503,13 +2413,7 @@ class AgentRuntime:
                     )
                     reactive_compaction_required = True
                     continue
-                if recovery == "truncated":
-                    await self._reject_lowered_cap(
-                        thread_id, turn, allowed_output_tokens, output_token_limit
-                    )
                 turn = get_turn(await self.store.get_thread(thread_id), turn_id)
-                if anchored_on_rewrite:
-                    require_input_within_bound(turn, request.step, estimated_input_tokens)
                 calls = pending_calls(turn)
                 if turn.usage.total_tokens > turn.budget.max_tokens:
                     raise KernelError("budget_exceeded", "Provider 报告的 Token 用量超过预算")
@@ -3128,16 +3032,7 @@ class AgentRuntime:
         if request.forced_tool is not None and any(
             proposal.tool != request.forced_tool for proposal in completed_calls
         ):
-            # 强制选择时本步可执行集只有该工具，其他调用必然走下方拒绝路径、不执行。
-            if not (
-                self._reject_forced_choice_violations
-                and self._model_tool_view is not None
-                and {definition.name for definition in request.tools} == {request.forced_tool}
-            ):
-                raise KernelError("invalid_provider_output", "Provider 未遵守强制工具选择")
-            completed_calls = tuple(
-                proposal for proposal in completed_calls if proposal.tool == request.forced_tool
-            )
+            raise KernelError("invalid_provider_output", "Provider 未遵守强制工具选择")
         advertised = {definition.name: definition for definition in request.tools}
         proposal_definitions = (
             advertised if self._model_tool_view is not None else self._definitions
@@ -3207,17 +3102,6 @@ class AgentRuntime:
             for _proposal in proposals:
                 self._fault("runtime.after_tool_call")
         return recovery
-
-    async def _reject_lowered_cap(
-        self, thread_id: UUID, before: Turn, allowed: int, limit: int
-    ) -> None:
-        """本步输出用满被剩余预算压低的上限时，截断归因于预算耗尽而非Provider上限。"""
-        if not self._budget_capped_truncation or allowed >= limit:
-            return
-        after = get_turn(await self.store.get_thread(thread_id), before.turn_id)
-        # 本步输出用满被预算压低的上限才算预算耗尽；截断提案从未执行。
-        if after.usage.output_tokens - before.usage.output_tokens >= allowed:
-            raise KernelError("budget_exceeded", "剩余Token预算压低的输出上限截断了模型响应")
 
     async def _finish(
         self,
