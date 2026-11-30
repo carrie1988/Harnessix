@@ -20,7 +20,15 @@ WINDOWS_READ_TIMEOUT_SECONDS: Final = 30
 
 
 def workspace_read_timeout(config: ProductConfigV2, *, windows: bool | None = None) -> int:
-    """配置的读取时限；未配置时Windows为30秒，其他平台为5秒。"""
+    """返回工作区读取的时限：配置优先；未配置时Windows为30秒，其他平台为5秒。
+
+    Args:
+        config: 产品配置。
+        windows: 是否按Windows处理；None表示按`os.name`判断（测试时显式给出）。
+
+    Returns:
+        时限，单位是秒。
+    """
 
     if config.workspace_read_timeout_seconds is not None:
         return config.workspace_read_timeout_seconds

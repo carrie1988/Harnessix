@@ -15,6 +15,13 @@ def make_private_directories(path: Path) -> None:
     `Path.mkdir(mode=0o700, parents=True)`只把权限用在最后一级，缺失的父目录按umask创建
     （通常是755）；`~/.harnessix`曾因此被建成755，之后`harnessix code configure`拒绝使用它。
     path最终不是目录时抛出OSError。
+
+    Args:
+        path: 要确保存在的目录。
+
+    Raises:
+        NotADirectoryError: 创建之后`path`仍不是目录（例如它是一个已存在的文件）。
+        OSError: 某一级目录创建失败，原因不是“已存在”。
     """
     missing: list[Path] = []
     level = path

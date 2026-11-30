@@ -10,10 +10,19 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import Field
 
+# 思考强度档位：`low`低、`medium`中、`high`高；由模型按档位自己规划思考的长短。
 ThinkingEffort = Literal["low", "medium", "high"]
 
 
 def _unset(value: object) -> bool:
+    """判断可选字段是否未设置，供`exclude_if`使用：未设置的字段不写入配置文件。
+
+    Args:
+        value: 字段值。
+
+    Returns:
+        `value`为None时为真。
+    """
     return value is None
 
 
@@ -60,12 +69,28 @@ class _ThinkingProfile(Protocol):
 
 
 def effort_wire_value(protocol: str | None, effort: str | None) -> str | None:
-    """强度档位在该思考协议下发送的取值；协议不支持或该档不发送时为None。"""
+    """查出强度档位在该思考协议下发送的取值。
+
+    Args:
+        protocol: Provider的思考协议；None表示没有声明。
+        effort: 强度档位；None表示未设置。
+
+    Returns:
+        `_EFFORT_WIRE_VALUES`里的取值；协议不支持强度、档位未设置，或该档不发送（例如百炼的
+        `high`）时为None。
+    """
     return _EFFORT_WIRE_VALUES.get(protocol or "", {}).get(effort or "")
 
 
 def validate_profile_thinking(profile: _ThinkingProfile, protocol: str | None) -> None:
-    """Profile的思考设置与Provider思考协议一致：有协议才能思考，协议支持才能设强度或上限。
+    """校验Profile的思考设置与Provider思考协议一致：有协议才能思考，协议支持才能设强度或上限。
+
+    检查顺序：要求思考（`thinking`不是None或`off`）却没有协议；设置了强度或上限，但协议不支持
+    强度或思考已关闭；强度与上限同时设置；上限不低于`max_output_tokens`。
+
+    Args:
+        profile: 待检查的Profile（只读取思考相关的四个字段）。
+        protocol: Provider的思考协议；None表示没有声明。
 
     Raises:
         ValueError: 设置不一致；由配置合同的校验器转成校验错误。
