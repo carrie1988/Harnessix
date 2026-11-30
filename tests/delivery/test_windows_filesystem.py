@@ -131,7 +131,18 @@ def test_native_create_replace_delete_rollback_and_idempotent_result(tmp_path: P
         )
         == record
     )
-    rollback = runtime.build_rollback(record.transaction_id, root, request_id="native-rollback")
+    # 逆向事务按原前像独立规划（产品回滚`rollback_action`也是这样做的），需要自己的批准。
+    rollback = store.save(
+        prepare_workspace_transaction(
+            root,
+            {
+                "src/existing.py": DesiredWorkspaceFile(b"before\n", 0o644),
+                "src/新增 😀.py": DesiredWorkspaceFile(None),
+                "delete.txt": DesiredWorkspaceFile(b"restore\n", 0o644),
+            },
+            request_id="native-rollback",
+        )
+    )
     restored = runtime.publish(
         rollback.transaction_id, root, approval_fingerprint=rollback.plan.fingerprint, lease=lease
     )

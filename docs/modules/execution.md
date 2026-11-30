@@ -148,7 +148,7 @@ flowchart LR
 | 顺序 | 文件 | 关键符号 | 阅读目的 |
 |---:|---|---|---|
 | 1 | [`contracts.py`](../../src/harnessix/execution/contracts.py) | `ExecutionIntent`、`ExecutionPlan`、`ExecutionPlanV2`、`ExecutionApprovalCheckpoint` | 理解版本化字段、跨字段不变量和批准真值表 |
-| 2 | [`planner.py`](../../src/harnessix/execution/planner.py) | `bind_environment`、`build_execution_plan_v2`、`verify_execution_plan_v2` | 理解规范化、Plan构造和执行前事实重建 |
+| 2 | [`planner.py`](../../src/harnessix/execution/planner.py) | `bind_environment`、`build_execution_plan_v2`、`verify_execution_plan` | 理解规范化、Plan构造和执行前事实重建 |
 | 3 | [`store.py`](../../src/harnessix/execution/store.py) | `SQLiteExecutionPlanStore` | 理解不可变写、一次性审批、事务和损坏失败关闭 |
 | 4 | [`router.py`](../../src/harnessix/trusted_actions/router.py) | `TrustedActionRouter.plan`、`decide`、`_prepare_execution` | 理解Plan在统一高风险Action链中的生产和消费 |
 | 5 | [`supervision_planner.py`](../../src/harnessix/processes/supervision_planner.py) | `build_process_launch_binding` | 理解Execution Plan如何继续绑定进程物化事实 |
@@ -466,14 +466,14 @@ Planner只捕获Pydantic合同错误并投影为稳定`KernelError`。调用方�
 
 ## 15. 执行前验证流程
 
-### 15.1 `verify_execution_plan`与`verify_execution_plan_v2`
+### 15.1 `verify_execution_plan`
 
 ```mermaid
 sequenceDiagram
     participant U as 消费方
-    participant V as verify_execution_plan_v2
+    participant V as verify_execution_plan
     participant C as Strict Contract
-    participant P as build_execution_plan_v2
+    participant P as build_execution_plan
     U->>V: 持久Plan + 当前全部事实
     V->>C: Plan JSON严格往返
     alt Plan自身损坏或fingerprint错误
@@ -508,7 +508,8 @@ sequenceDiagram
 
 因此传入旧Snapshot或旧Capability只能证明“旧事实和旧Plan相等”。当前生产消费者采用分层复核：Trusted Action
 Router重开Plan、核对Route和Tool Binding并重新验证Workspace；Process/Sandbox继续检查实际环境、Secret和后端
-能力。`verify_execution_plan_v2`是可复用完整比较API，但当前并非所有生产入口的单一强制门面。
+能力。完整比较API只有第一代计划的`verify_execution_plan`；只被一个测试调用的`verify_execution_plan_v2`已于2026-11-30
+删除（没有调用方的死代码），v2与v3计划的执行前复核由上述各消费方分层完成。
 
 ## 16. Policy与Approval语义
 
@@ -932,7 +933,6 @@ Execution API为同步构造/SQLite操作，没有`CancelToken`或业务重试�
 | `ExecutionApprovalCheckpoint` | 绑定审批 | Plan身份+ApprovalRecord | request fingerprint一致、actor非空 | 无 | ValidationError/包装错误 |
 | `bind_environment` | 环境规范化 | `Mapping[str,str]`→bindings | 平台排序、大小/数量限制 | 计算摘要 | `execution_environment_denied` |
 | `build_execution_plan_v2` | 生成当前主Plan | 当前事实→Plan v2 | 同一payload确定同一fingerprint | UUID生成（可选） | `execution_plan_invalid` |
-| `verify_execution_plan_v2` | 比较Plan与当前事实 | Plan+当前事实→None | 严格自身有效且重建完全相等 | 无 | mismatch/stale |
 | `execution_is_approved` | 批准纯判断 | Plan+可选Checkpoint→bool | 严格真值表 | 无 | 不抛业务错误 |
 | `SQLiteExecutionPlanStore` | 持久计划与审批 | save/load/record/load | 不可变、同对象幂等 | SQLite I/O、权限修改 | 稳定KernelError + 部分sqlite错误 |
 
@@ -1105,7 +1105,7 @@ Trusted Action和Delivery测试覆盖。Execution模块设计变更不能只运�
 
 以下是当前真实测试缺口，不得写成已验证能力：
 
-1. `tests/execution`没有直接覆盖v2构造和`verify_execution_plan_v2`的完整漂移矩阵；
+1. `tests/execution`没有直接覆盖v2构造的完整漂移矩阵；
 2. 没有直接覆盖`execution_is_approved`的全部`deny/allow/require_approval`真值表；
 3. `load_plan`没有测试冗余`fingerprint/workspace_id/workspace_revision`列与payload不一致；
 4. `load_approval`没有测试冗余`plan_fingerprint`列与payload或Plan不一致；
@@ -1145,7 +1145,7 @@ Audit、Process Lease和Delivery Store按一致恢复点处理；只恢复Plan�
 | 关闭后访问未投影稳定错误 | 生命周期错误不统一 | 所有公开方法增加`execution_store_closed`守卫 |
 | Planner公共API不检查参数Secret | 非Router调用方可能持久化凭据 | 抽取统一敏感输入守卫或收窄可信构造入口 |
 | `verify_*`依赖调用方提供当前事实 | 旧事实可被误当成重新验证 | 为标准消费链提供聚合Reattestation端口并保留职责分离 |
-| 当前生产链没有统一调用`verify_execution_plan_v2` | 各消费方复核范围分散，新增Executor容易漏检 | 统一Action门面按资源类型注册必需Reattestation合同 |
+| 当前生产链没有统一的v2/v3计划复核门面 | 各消费方复核范围分散，新增Executor容易漏检 | 统一Action门面按资源类型注册必需Reattestation合同 |
 | v1/v2同库读取但无消费能力标签 | 错误消费者可能接受能力不足的v1 Plan | 消费方类型和运行时检查均显式要求最低Plan版本 |
 | Execution包无Telemetry | 计划冲突、漂移和损坏只能依赖上游日志 | 添加不含payload的低基数事件与指标 |
 | 无事务崩溃/磁盘故障验证 | `FULL`和WAL不能替代目标文件系统证据 | 增加进程级故障注入、磁盘满和恢复矩阵 |

@@ -36,7 +36,6 @@ related_tests:
   - tests/delivery/test_store.py
   - tests/delivery/test_diff.py
   - tests/delivery/test_filesystem.py
-  - tests/delivery/test_rollback_binding.py
   - tests/product_config/test_preflight.py
   - tests/trusted_actions/test_schemas.py
   - tests/governance/test_product_runtime_convergence.py
@@ -44,6 +43,14 @@ supersedes: []
 ---
 
 # Delivery模块设计
+
+## 当前增量：删除不被产品调用的宿主回滚API`build_rollback`
+
+- `WorkspaceTransactionRuntime.build_rollback`及其`_build_rollback`、`_rollback_targets`、`_plan_rollback`只有测试调用；
+  产品回滚一直经[`rollback_action`](../../src/harnessix/delivery/rollback_action.py)（`rollback_workspace_patch`）。
+  2026-11-30按负责人“没有调用方的死代码删除”的决定删除，连同只测它的`tests/delivery/test_rollback_binding.py`。
+- 原先借它构造逆向事务的发布测试（父闭包容量、Windows原生创建/替换/删除）改为直接按原前像规划逆向事务，
+  覆盖的发布路径不变。变更设计见[Beta删除兼容代码（第一批）](../changes/beta-compat-removal-batch-q.md)。
 
 ## 当前增量：补丁可以写密钥与证书文件，其内容从不显示（ADR 0172）
 
@@ -235,7 +242,7 @@ Delivery把交付拆成四个可独立证明的层次：
 | 完整Diff | 已实现 | `build_workspace_diff` | 文本、二进制、模式和重命名测试 |
 | POSIX普通目录发布 | 已实现/显式装配 | `WorkspaceTransactionRuntime.publish` | 创建、修改、删除、崩溃和Lease测试 |
 | Windows本地NTFS普通文件发布 | 原生端口实现候选 | 同一`WorkspaceTransactionRuntime`选择`windows_filesystem` | 原生创建/替换/删除、硬退出、权限和Root身份验证；不以macOS跳过证明支持 |
-| Rollback新事务 | 默认产品实现候选；宿主API独立保留 | `rollback_workspace_patch` / `build_rollback` | 产品要求同Thread来源、新批准及原after精确匹配；宿主API第三内容语义不同；原生结果单独验收 |
+| Rollback新事务 | 默认产品实现候选 | `rollback_workspace_patch` | 产品要求同Thread来源、新批准及原after精确匹配；原生结果单独验收 |
 | Git Repository Binding | 已实现 | `bind_repository` | 干净状态与危险配置测试 |
 | 确定性Commit | 已实现 | `plan_commit/commit/reconcile_commit` | 对象写入/Ref更新硬退出测试 |
 | 公网Git认证 | 未实现 | Runner不继承完整宿主凭据环境 | 无真实GitHub/GitLab证据 |
@@ -685,105 +692,11 @@ flowchart TD
 
 ## 16. Rollback语义
 
-### 16.1 需求背景与设计目标
+### 16.1～16.4 宿主回滚API（已删除）
 
-`build_rollback`是宿主组件API，尚未进入默认stdio/SDK工具目录。旧实现仅要求原Transaction为`published`，
-随后把任意传入目录捕获为新来源；另一个目录、重定位的原目录或原路径下的新目录均能生成回滚计划。
-这使原事务正文可能与不属于它的Workspace关联，违背Workspace身份、原批准作用域和保留用户数据的边界。
-
-修正复用原Snapshot、Planner及Store，不新增数据库或授权机制。只有**原Workspace身份**成立才可读取原Blob；
-Planner完成后仍须绑定相同身份，之后生成独立Request ID、Transaction ID、Snapshot和Fingerprint。
-原Record保持published且不可变，执行依旧需要新批准和当前Lease，不因回滚意图继承原批准。
-
-### 16.2 总体结构、接口与重点字段
-
-入口是[`WorkspaceTransactionRuntime.build_rollback`](../../src/harnessix/delivery/filesystem.py)，
-输入为原`transaction_id`、宿主`root`、新`request_id`及可选新ID/时间，输出原
-`WorkspaceTransactionRecord`，不是已执行或已批准的恢复结果。
-
-| 事实/字段 | 来源 | 作用与边界 |
-|---|---|---|
-| `original.state` | 原Store读取 | 必须published；未知或中断效果不能先生成逆操作 |
-| `original.plan.source.platform` | 原不可变计划 | 选择原生POSIX/Windows观察端口，不从当前调用猜测平台 |
-| `source.workspace_id` | [Snapshot](../../src/harnessix/workspace/snapshot.py) | 绑定平台、规范根路径摘要及原生根对象身份；目录内容变化不改变此ID |
-| `source.revision` | 完整当前资源快照 | 回滚须生成新Revision，不以发布前资源快照检查已合法发布的after |
-| `before` Blob | 原私有事务Store | 只在根身份通过后读取；不导出正文到日志或验证报告 |
-| `prepared.plan.source.workspace_id` | 原Planner的独立捕获 | 再核对前后根身份，规划期间替换目录不得入库 |
-| 新Plan Fingerprint | 原规范Planner | 原批准不能授权新回滚；执行前仍复核Snapshot及Lease |
-
-```text
-原已发布Record → 原根身份 → 当前原生根身份核对
-    → 原before Blob → 原Planner完整当前来源 → 第二次根身份核对
-    → 新prepared Record/新Fingerprint → 新Approval + Lease → 原发布状态机
-```
-
-这里的两次观察不是OS级跨调用原子锁。第二次捕获之后仍可能发生外部变更；
-新Plan的执行前Snapshot、逐成员CAS和Lease继续承担发布阶段校验。
-不声称防止同UID攻击者的一切目录替换，也不把目录身份校验扩成任意文件DLP。
-
-### 16.3 时序、核心伪代码与持久化
-
-```mermaid
-sequenceDiagram
-    participant H as 可信宿主
-    participant R as Runtime
-    participant S as Store
-    participant P as Planner
-    participant W as 当前Workspace
-    H->>R: 规划原已发布事务的Rollback
-    R->>S: 读取原published Record
-    R->>W: 捕获原生根身份
-    R->>R: 核对原workspace_id
-    alt 原根身份不匹配
-        R-->>H: delivery_source_changed，不读取原Blob
-    else 原根身份一致
-        R->>S: 读取原before Blob
-        R->>P: 目标设为原before
-        P->>W: 捕获当前完整新来源
-        P-->>R: 返回新Plan与Fingerprint
-        R->>R: 核对Planner仍属于原根
-        alt Planner来源根已变化
-            R-->>H: delivery_source_changed，不保存新事务
-        else 根身份仍一致
-            R->>S: 保存独立prepared事务
-            S-->>H: 返回新Rollback Record
-        end
-    end
-```
-
-```text
-load original; require published
-capture current root with original native platform
-require current.workspace_id == original.source.workspace_id
-read original before blobs; derive inverse desired files
-prepared = original Planner(current root, desired, new request/id/time)
-require prepared.source.workspace_id == current.workspace_id
-save new prepared transaction; leave original record unchanged
-```
-
-身份不匹配统一返回既有`delivery_source_changed`及固定消息，不附加路径或正文。
-在两个比较通过前不会调用`Store.save`，不生成新批准依据，不写新回滚Blob或用户文件。
-Planner仍可能在内存中捕获正文；来源身份竞态拒绝后这些内容不写入新事务。
-原Schema、序列/CAS、来源Blob、原Record和发布状态机不变，无数据库迁移。
-
-### 16.4 测试、恢复与产品接线边界
-
-[跨平台回归](../../tests/delivery/test_rollback_binding.py)通过原实际Planner、Store、Lease及发布端口验证：
-异目录、原目录重定位、原路径对象置换、Blob读取前拒绝，以及第一轮检查后/Planner捕获前的目录置换。
-正例证明原根可回滚，且目录内无关用户修改保持；使用根ID而非发布前完整Revision，避免拒绝合法回滚。
-拒绝必须同时证明无新request Record、原Record不变、相关文件原字节保持。
-
-六项原用例加入原Windows NTFS焦点步骤，原三分钟保护及原测试均保留；
-非Windows执行结果不代替原生结果，当前CI状态按对应候选实际证据判断。
-专项原件、源码绑定及Go/No-Go见[验证报告](../validation/rollback-workspace-binding-2026-09-30-v1/README.md)。
-
-宿主`build_rollback`实现不会要求Workspace仍等于原Transaction的after。若用户已经写入第三内容，Rollback规划会把该
-第三内容捕获为新before，并生成“第三内容→原before”的新变更，等待新批准；它不会在`build_rollback`
-阶段自动冲突。这与[ADR 0068](../adr/0068-transactional-workspace-and-git-delivery.md)中“第三内容使Rollback
-冲突”的文字并不完全一致。根身份修正没有改变该宿主组件语义。默认模型Tool另行采用第三内容冲突拒绝，
-见16.5；不能把直接组件调用当作产品授权。
-Commit、Checkpoint仍须接通正式产品控制/审批、持久来源和恢复；
-底层Git API或本专项绿灯不能替代R4的三平台完整产品闭环。
+宿主组件API`WorkspaceTransactionRuntime.build_rollback`从未进入默认stdio/SDK工具目录，只有测试调用，已于2026-11-30删除。
+它的根身份绑定修正、验证报告与“第三内容成为新before”的语义只是历史记录，见
+[验证报告](../validation/rollback-workspace-binding-2026-09-30-v1/README.md)。产品回滚只有16.5的`rollback_workspace_patch`。
 
 ### 16.5 正式产品回滚总体与详细接线
 
@@ -1050,7 +963,6 @@ Trace可在受限属性中记录Transaction/Plan/Route ID，但Metric Label保�
 | `build_workspace_diff` | Plan Blob均存在 | 纯读取确定性输出 | 无Deadline | 完整源码读取 |
 | `WorkspaceTransactionRuntime.publish` | 指纹、Lease、POSIX Root | Published重复返回；中断先对账 | 无整体取消 | 必须由已批准宿主调用 |
 | `reconcile` | Transaction ID和Root | 事实收敛，不回退Cursor | 无 | 当前可推进Record |
-| `build_rollback` | 原Record published | 总是新Plan/新批准 | 无 | 不应自动执行 |
 | `bind_repository` | 绝对精确干净Git Root | 同事实确定Binding | 每命令20秒 | 固定Git能力 |
 | `plan_commit` | Checkpoint、新Branch和作者信息 | Commit正文确定 | 多命令 | 只读计算OID |
 | `commit/reconcile_commit` | Spec指纹、Binding、Lease | 对象内容寻址+Ref CAS | 多命令 | 创建本地Branch |
@@ -1118,7 +1030,6 @@ publish(transaction, root, approval, lease):
 | 效果后崩溃恢复 | 同上 | `reconcile`、`_fault` | 同上 | `test_reconcile_effect_after_crash_and_resume_remaining_members`、`test_real_process_exit_after_replace_reconciles_without_repeating_effect` |
 | 顺序/第三事实 | 同上 | `reconcile` | 同上 | `test_reconcile_rejects_unowned_or_out_of_order_effects` |
 | Lease中途过期 | 同上 | `_assert_lease` | 同上 | `test_expired_lease_stops_before_next_member_effect` |
-| Rollback新事务 | 同上 | `build_rollback` | 同上 | `test_rollback_is_a_new_approved_transaction_and_preserves_original` |
 | Approval/Fencing | 同上 | `WorkspaceTransactionRuntime.publish`、`WorkspaceTransactionRuntime._assert_lease` | 同上 | `test_approval_and_fencing_mismatch_fail_before_effect` |
 | 危险Git配置 | 同上 | `_reject_unsafe_configuration` | 同上 | `test_dirty_repository_and_configured_filter_fail_closed`、`test_git_repository_control_planes_fail_closed` |
 | 未批准旁路 | 同上 | `TrustedActionRouter.execute` | 同上 | `test_git_push_cannot_execute_before_router_approval` |
@@ -1280,7 +1191,7 @@ OID长度识别SHA-1/SHA-256。Git二进制身份和版本进入Binding，但没
 5. 阅读`WorkspaceTransactionRuntime.publish`，逐行标记效果前、效果后和记账后切点；
 6. 阅读`_parent/_observe_at/_apply`，定位最后一次检查到replace/unlink的竞态窗口；
 7. 用`test_reconcile_effect_after_crash_and_resume_remaining_members`验证Cursor前缀模型；
-8. 阅读`build_rollback`，确认第三内容成为新before而不是自动冲突；
+8. 阅读`rollback_action.resolve_workspace_rollback`，确认原after之后被改过的文件使整笔回滚以`workspace_rollback_conflict`拒绝；
 9. 阅读`build_workspace_diff`，区分Rename展示推断与实际两个Mutation；
 10. 阅读`_GitRunner`的固定参数、环境、协议、超时和输出上限；
 11. 阅读`bind_repository/_reject_unsafe_configuration`，理解来源仓库能力收缩；
@@ -1619,8 +1530,7 @@ Transaction Store／Record Codec 的[可选归属读进度](../changes/m09-r4-gi
   补建的目录，原有目录与非空目录不受影响。恢复仍只观察。
 - 清单：目录不是事务成员。[`parent_directories.planned_new_directories`](../../src/harnessix/delivery/parent_directories.py)
   从计划来源快照推导（第1代读显式`read`资源，第2代读父目录历史），供审批Diff的`new directory`行与回滚清理共用。
-- 回滚：`rollback_workspace_patch`发布后清理原Patch补建且为空的目录（`remove_empty_directories`）；
-  底层`build_rollback`生成的逆向事务不清理。
+- 回滚：`rollback_workspace_patch`发布后清理原Patch补建且为空的目录（`remove_empty_directories`）。
 - 残留：进程在补建目录后、换入文件前硬退出时留下空目录和事务自己的临时文件，恢复不写入、不清理。
 - Windows事务端口不补建父目录，行为不变。合同、Schema、账本与指纹算法均未修改。
 

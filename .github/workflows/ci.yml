@@ -242,7 +242,6 @@ jobs:
         run: >-
           uv run pytest tests/delivery/test_windows_filesystem.py
           tests/delivery/test_windows_io_contracts.py
-          tests/delivery/test_rollback_binding.py
           tests/delivery/test_trusted_action_patch.py
           tests/product_config/test_product_patch_rollback.py
           tests/product_config/test_product_rollback_sdk.py

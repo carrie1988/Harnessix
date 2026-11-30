@@ -276,48 +276,6 @@ def test_expired_lease_stops_before_next_member_effect(
     assert second.read_bytes() == b"b-after"
 
 
-def test_rollback_is_a_new_approved_transaction_and_preserves_original(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    (workspace / "modify.txt").write_bytes(b"before")
-    (workspace / "delete.txt").write_bytes(b"restore")
-    prepared = prepare_workspace_transaction(
-        workspace,
-        {
-            "modify.txt": DesiredWorkspaceFile(b"after", 0o644),
-            "delete.txt": DesiredWorkspaceFile(None),
-            "created.txt": DesiredWorkspaceFile(b"created", 0o644),
-        },
-        request_id="original",
-    )
-    store, leases, runtime = _runtime(tmp_path)
-    try:
-        original = store.save(prepared)
-        lease = leases.acquire(original.plan.source.workspace_id, "test", ttl_seconds=60)
-        runtime.publish(
-            original.transaction_id,
-            workspace,
-            approval_fingerprint=original.plan.fingerprint,
-            lease=lease,
-        )
-        rollback = runtime.build_rollback(original.transaction_id, workspace, request_id="rollback")
-        restored = runtime.publish(
-            rollback.transaction_id,
-            workspace,
-            approval_fingerprint=rollback.plan.fingerprint,
-            lease=lease,
-        )
-        original_after = store.load(original.transaction_id)
-    finally:
-        leases.close()
-        store.close()
-    assert restored.state == "published"
-    assert original_after.state == "published"
-    assert (workspace / "modify.txt").read_bytes() == b"before"
-    assert (workspace / "delete.txt").read_bytes() == b"restore"
-    assert not (workspace / "created.txt").exists()
-
-
 def test_approval_and_fencing_mismatch_fail_before_effect(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

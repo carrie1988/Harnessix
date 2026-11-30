@@ -51,49 +51,6 @@ def test_plan_metadata_uses_verified_cas_without_opening_file_image_port(tmp_pat
         assert reads == [expected, expected]
 
 
-def test_valid_rollback_reads_before_image_after_actual_root_binding(tmp_path, monkeypatch):
-    from harnessix.delivery import filesystem
-    from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
-    from harnessix.workspace.leases import WorkspaceLeaseStore
-
-    root = tmp_path / "workspace"
-    with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
-        with WorkspaceLeaseStore(tmp_path / "leases.db") as leases:
-            runtime = WorkspaceTransactionRuntime(store, leases)
-            record = store.save(_prepared(root))
-            lease = leases.acquire(record.plan.source.workspace_id, "reader-test", ttl_seconds=60)
-            original = runtime.publish(
-                record.transaction_id,
-                root,
-                approval_fingerprint=record.plan.fingerprint,
-                lease=lease,
-            )
-            root_checked = False
-            images = []
-            capture = filesystem.capture_workspace_snapshot
-            read_image = store.blob
-
-            def actual_root(*args, **kwargs):
-                nonlocal root_checked
-                observed = capture(*args, **kwargs)
-                assert observed.workspace_id == original.plan.source.workspace_id
-                root_checked = True
-                return observed
-
-            def bound_image(digest):
-                assert root_checked, "文件镜像读取必须晚于原根身份观察"
-                images.append(digest)
-                return read_image(digest)
-
-            monkeypatch.setattr(filesystem, "capture_workspace_snapshot", actual_root)
-            monkeypatch.setattr(store, "blob", bound_image)
-            rollback = runtime.build_rollback(original.transaction_id, root, request_id="inverse")
-            assert images[0] == original.plan.mutations[0].before.sha256
-            assert rollback.state == "prepared"
-            assert store.load(original.transaction_id) == original
-            assert (root / "target.txt").read_bytes() == b"after\n"
-
-
 def test_corrupt_plan_metadata_never_falls_back_to_file_image_port(tmp_path, monkeypatch):
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state) as store:

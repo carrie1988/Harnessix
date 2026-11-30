@@ -19,7 +19,6 @@ from harnessix.execution.contracts import (
 from harnessix.execution.planner import (
     build_capability_evidence_v2,
     build_execution_plan_v2,
-    verify_execution_plan_v2,
 )
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.sandbox.capabilities import probe_container_engine
@@ -152,16 +151,6 @@ def test_container_argv_is_fixed_and_never_contains_secret_value(tmp_path: Path)
     with resolve_secret_environment(
         plan.secrets, provider, platform=plan.workspace.platform
     ) as secret:
-        verify_execution_plan_v2(
-            plan,
-            intent=plan.intent,
-            workspace=plan.workspace,
-            environment={"LANG": "C"},
-            secrets=plan.secrets,
-            sandbox=plan.sandbox,
-            policy=plan.policy,
-            capabilities=plan.capabilities,
-        )
         launch = ContainerCommandBuilder(engine, probe, inspect_runner=_inspect).prepare(
             plan,
             None,

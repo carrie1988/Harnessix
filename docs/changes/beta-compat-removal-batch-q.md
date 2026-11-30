@@ -13,6 +13,8 @@ modules:
   - models
   - tools
   - processes
+  - delivery
+  - execution
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0146-thinking-intensity-tiers.md
@@ -49,6 +51,7 @@ supersedes: []
 | S1 | `sandbox/capabilities.HostSandboxProbe`（v1）、`probe_host_sandbox`、Seatbelt/bubblewrap预检与`spec/host-sandbox-probe-v1.schema.json` | 已被`HostSandboxProbeV2`取代；产品不读写，只剩生成器与测试引用 |
 | E1 | `models/tool_result_text.TOOL_RESULT_TEXT_VERSION` | 没有任何引用 |
 | U3 | Git交付基准读取用途：`GitReadRuntime(for_delivery=True)`、`_run_baseline`、`_run_git_baseline`、`git_observation.GitBaselineReadResult`与`git_reader_binding`、`WindowsGitReadProcess.run_baseline`与交付用途绑定、`HostProcessRuntime`白名单里的三个交付专用`GIT_*`键名 | Git交付功能已删除，源码里只有测试构造交付端口；普通读取端口逐项不变 |
+| U4 | `WorkspaceTransactionRuntime.build_rollback`与`_build_rollback`、`_rollback_targets`、`_plan_rollback`；`execution.planner.verify_execution_plan_v2` | 没有产品调用方的死代码（产品回滚走`rollback_action`）；负责人决定一并删除 |
 
 ## 3. 设计目标与非目标
 
@@ -128,6 +131,7 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 | 条目 | 源码 | 测试 |
 |---|---|---|
 | U3 | [`tools/git.py`](../../src/harnessix/tools/git.py)、[`processes/git_read_windows.py`](../../src/harnessix/processes/git_read_windows.py)、[`processes/git_observation.py`](../../src/harnessix/processes/git_observation.py)、[`processes/runtime.py`](../../src/harnessix/processes/runtime.py) | [`test_git_read_port_offline.py`](../../tests/tools/test_git_read_port_offline.py)、[`test_windows_git.py`](../../tests/tools/test_windows_git.py) |
+| U4 | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`execution/planner.py`](../../src/harnessix/execution/planner.py) | [`test_parent_closure_runtime.py`](../../tests/delivery/test_parent_closure_runtime.py)、[`test_windows_filesystem.py`](../../tests/delivery/test_windows_filesystem.py)、[`test_container.py`](../../tests/sandbox/test_container.py) |
 | S1/E1 | [`sandbox/capabilities.py`](../../src/harnessix/sandbox/capabilities.py)、[`models/tool_result_text.py`](../../src/harnessix/models/tool_result_text.py) | [`tests/sandbox/test_capabilities.py`](../../tests/sandbox/test_capabilities.py) |
 | C1/C3 | [`protocol/__init__.py`](../../src/harnessix/protocol/__init__.py)、[`generate_specs.py`](../../scripts/generate_specs.py) | [`tests/protocol/test_schemas.py`](../../tests/protocol/test_schemas.py)、[`tests/agent/test_schemas.py`](../../tests/agent/test_schemas.py) |
 | P3 | [`native_shells.py`](../../src/harnessix/product_config/native_shells.py) | [`test_windows_host_command.py`](../../tests/product_config/test_windows_host_command.py) |
