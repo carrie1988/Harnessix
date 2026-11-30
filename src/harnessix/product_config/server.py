@@ -101,7 +101,7 @@ class _ProductRuntimeStartup:
         git_path: 校验过的Git可执行文件；None表示调用方没有给出，编码工具运行时
             不提供`git_status`、`git_diff`与`git_review`。
         secrets: 从进程环境变量读取凭据的Secret Provider（`environment_secret_provider`）。
-        root_owner: 本进程持有的产品状态目录Owner，Action运行时借用它复核独占身份。
+        root_owner: 本进程持有的产品状态目录Owner；Action运行时只借用它核对身份，不另取锁。
         completion_guard: 无人值守运行或配置开启时为真：用完整的完成守卫，否则只用交互式守卫。
         limits_notice: 无人值守运行时为真：Turn开头告知模型时限与调用上限，预算关口说明
             落为历史（ADR 0180）。
