@@ -54,7 +54,7 @@ def _passes_held_facts(event: ProviderEvent) -> bool:
 
     Returns:
         事件本身也要留存（`holds`为真），或是`ToolCallCompleted`、`ToolCallRejected`、
-        `ResponseCompleted`时为True；其余事件（正文、思考、下一次尝试开始、失败等）为False。
+        `ResponseCompleted`时为True；其余事件一律为False。
     """
     return holds(event) or isinstance(
         event, ToolCallCompleted | ToolCallRejected | ResponseCompleted

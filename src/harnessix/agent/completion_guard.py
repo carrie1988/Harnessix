@@ -389,7 +389,7 @@ def last_tool_call_failed(items: Iterable[Item]) -> bool:
         items: 当前Turn的全部Item，按持久顺序排列。
 
     Returns:
-        最后一个工具结果的`outcome`不是`succeeded`（失败、未知等）时为True；否则为False。
+        最后一个工具结果的`outcome`是`failed`、`cancelled`或`unknown`时为True；否则为False。
     """
     results = [item.content for item in items if isinstance(item.content, ToolResultContent)]
     return bool(results) and results[-1].outcome != "succeeded"

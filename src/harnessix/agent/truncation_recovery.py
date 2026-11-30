@@ -317,7 +317,8 @@ def recoverable_reply(
     一次工具调用的文字形式的是写成正文的工具调用。截断的工具调用仍按ADR 0109第2节处理。
 
     Args:
-        finish_reason: 响应终态的停止原因（`completed`、`tool_calls`、`max_output_tokens`等）。
+        finish_reason: 响应终态`ResponseCompleted.finish_reason`的停止原因，取值为`completed`、
+            `tool_calls`、`max_output_tokens`、`content_filter`、`cancelled`、`unknown`之一。
         call_ids: 本步收到的Provider调用身份集合；非空表示本步有工具调用，此时不恢复。
         reply: 本步的回复。
         enabled: 截断恢复开关（`RuntimeOptions.recover_truncated_replies`）。
