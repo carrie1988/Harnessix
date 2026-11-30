@@ -57,7 +57,8 @@ def test_frozen_historical_sources_still_resolve_the_old_names_in_tests() -> Non
     for legacy, current in LEGACY_MODULE_NAMES.items():
         try:
             module = importlib.import_module(current)
-        except ImportError:
-            # 只在其他平台可导入的实现没有别名。
+        except (ImportError, AttributeError):
+            # 只在其他平台可导入的实现没有别名：缺少平台依赖时抛ImportError，模块级代码读取本平台
+            # 没有的常量时抛AttributeError（例如POSIX实现在Windows上读取`os.O_DIRECTORY`）。
             continue
         assert importlib.import_module(legacy) is module
