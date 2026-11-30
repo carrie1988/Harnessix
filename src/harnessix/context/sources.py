@@ -1,4 +1,12 @@
-"""模型Context规划：采集项目指令、Workspace、Git与环境Context Source。"""
+"""动态Context来源：每个模型步骤观测项目指令、Workspace概览、Git状态与准入的环境事实。
+
+每个来源在宿主绑定的Workspace内只读观测，返回带修订摘要的有界文档；观测前后核对Workspace绑定与
+目录修订，期间发生变化即以可重试的错误失败。`SourcedContextEngine`观测全部来源，多来源时再观测
+一遍并要求修订不变，然后交给`ContextEngine`规划。
+
+不负责：静态指令的组合与预算（`context.engine`）、路径安全与受控读取（`context.read_workspace`、
+`tools.workspace`）。
+"""
 
 from __future__ import annotations
 
@@ -41,7 +49,9 @@ from harnessix.tools.workspace import (
     run_read_operation,
 )
 
+# 来源ID形如`namespace/name`，与ContextSourceSnapshot.source_id的模式相同。
 _SOURCE_ID = re.compile(r"^[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._/-]*$")
+# 动态来源只能声明这些种类，不能冒充运行时或用户指令。
 _DYNAMIC_KINDS = frozenset(
     {
         ContextFragmentKind.PROJECT_INSTRUCTION,
@@ -54,12 +64,15 @@ _PROJECT_SOURCE_ID = "project/instructions"
 _WORKSPACE_SOURCE_ID = "workspace/layout"
 _GIT_SOURCE_ID = "git/status"
 _ENVIRONMENT_SOURCE_ID = "environment/runtime"
+# 每层目录按此顺序查找项目指令，取第一个存在的文件。
 _PROJECT_CANDIDATES = ("AGENTS.override.md", "AGENTS.md")
 _ENVIRONMENT_NAME = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
+# 名称像凭据的环境变量不能进入allowlist（匹配即拒绝），不把Secret放进模型Context。
 _SECRET_ENVIRONMENT_NAME = re.compile(
     r"TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|COOKIE|AUTH|PRIVATE|JWT|SESSION|"
     r"(?:^|_)KEY(?:_|$)|KEY$"
 )
+# 各来源正文的默认上限（UTF-8字节）；构造参数可以在各自的允许范围内调整。单个环境变量值另有上限。
 MAX_PROJECT_INSTRUCTION_BYTES = 64 * 1024
 MAX_WORKSPACE_CONTEXT_BYTES = 12 * 1024
 MAX_GIT_CONTEXT_BYTES = 16 * 1024
@@ -68,7 +81,13 @@ MAX_ENVIRONMENT_VALUE_BYTES = 1024
 
 
 class ContextSourceError(Exception):
-    """Context Source采集失败的稳定错误。"""
+    """Context Source采集失败的稳定错误。
+
+    Attributes:
+        code: 稳定错误码，如`context_source_unavailable`、`context_source_too_large`。
+        message: 可展示的说明。
+        retryable: 来源暂时不可用（例如观测期间Workspace变化、超时），重试可能成功。
+    """
 
     def __init__(self, code: str, message: str, *, retryable: bool = False) -> None:
         super().__init__(message)
@@ -81,20 +100,35 @@ class ContextSource(Protocol):
     """一个可刷新的Context来源及其最新快照。"""
 
     @property
-    def source_id(self) -> str: ...
+    def source_id(self) -> str:
+        """来源ID，形如`namespace/name`，在同一规划器内唯一。"""
+        ...
 
     @property
-    def kind(self) -> ContextFragmentKind: ...
+    def kind(self) -> ContextFragmentKind:
+        """来源产生的片段种类；只能是项目指令、Workspace、Git或环境。"""
+        ...
 
     async def observe(
         self, request: ContextBuildInput, cancel: CancelToken
-    ) -> ContextSourceObservation: ...
+    ) -> ContextSourceObservation:
+        """在请求的Workspace内观测一次来源，返回有界文档与修订摘要。
+
+        Raises:
+            ContextSourceError: 观测失败；`retryable`表示重试可能成功。
+        """
+        ...
 
 
 class SourcedContextEngine:
     """先刷新宿主准入的动态来源，再委托纯 Context Engine 规划模型视图。"""
 
     def __init__(self, engine: ContextEngine, sources: Sequence[ContextSource]) -> None:
+        """绑定规划器与动态来源；来源按给定顺序观测。
+
+        Raises:
+            ValueError: 来源不是1到16个、ID重复或不合模式，或声明了运行时、用户种类。
+        """
         copied = tuple(sources)
         if not copied or len(copied) > 16:
             raise ValueError("动态 Context Source 数量必须为 1 到 16")
@@ -111,6 +145,17 @@ class SourcedContextEngine:
         self._sources = copied
 
     async def prepare(self, request: ContextBuildInput, cancel: CancelToken) -> PreparedContext:
+        """观测全部动态来源后规划Context；正文全是空白的文档不生成片段。
+
+        多个来源时观测两遍，Workspace范围、修订与正文都不变才使用，并附上一致性快照。
+
+        Raises:
+            ContextSourceError: `context_sources_changed`（可重试），两遍观测之间来源变化；
+                `context_source_workspace_mismatch`，各来源的Workspace范围不同；
+                `context_source_invalid`，来源返回无效合同或组合结果不符合规划合同；以及各来源
+                `observe`的错误。
+            ContextPreparationError: `context_budget_exceeded`。
+        """
         observations = await self._observe_all(request, cancel)
         consistency = None
         if len(self._sources) > 1:
@@ -215,6 +260,18 @@ class ProjectInstructionSource:
         denied_paths: tuple[str, ...] = (),
         max_total_bytes: int = MAX_PROJECT_INSTRUCTION_BYTES,
     ) -> None:
+        """绑定Workspace根与工作目录。
+
+        Args:
+            root: 宿主绑定的Workspace根，必须存在。
+            working_directory: 相对根的工作目录；从根到它的每层目录都查找项目指令。
+            denied_paths: 不允许读取的路径。
+            max_total_bytes: 全部项目指令的总字节上限，1到131072。
+
+        Raises:
+            ValueError: 上限越界。
+            OSError: 根不存在。
+        """
         if type(max_total_bytes) is not int or not 1 <= max_total_bytes <= 131_072:
             raise ValueError("项目指令总量上限必须为 1 到 131072 字节")
         self._root = root.resolve(strict=True)
@@ -225,6 +282,14 @@ class ProjectInstructionSource:
     async def observe(
         self, request: ContextBuildInput, cancel: CancelToken
     ) -> ContextSourceObservation:
+        """从根到工作目录逐层读取第一个存在的项目指令文件；观测前后各层目录的修订必须相同。
+
+        Raises:
+            ContextSourceError: `context_source_workspace_mismatch`，请求的Workspace不是绑定的根；
+                `context_source_too_large`，超过总量上限；`context_source_unavailable`，读取超时、
+                目录变化或I/O失败（权限错误不可重试）；`context_source_invalid`，文件不符合安全读取
+                合同。
+        """
         try:
             return await cancel.run(
                 run_read_operation(
@@ -367,6 +432,19 @@ class WorkspaceContextSource:
         max_entries_per_directory: int = 64,
         max_content_bytes: int = MAX_WORKSPACE_CONTEXT_BYTES,
     ) -> None:
+        """绑定Workspace根与工作目录。
+
+        Args:
+            root: 宿主绑定的Workspace根，必须存在。
+            working_directory: 相对根的工作目录；概览列出根与它的一级条目。
+            denied_paths: 不允许列出的路径。
+            max_entries_per_directory: 每个目录最多列出的条目数，1到200。
+            max_content_bytes: 概览正文上限，512到32768字节。
+
+        Raises:
+            ValueError: 参数越界。
+            OSError: 根不存在。
+        """
         if type(max_entries_per_directory) is not int or not 1 <= max_entries_per_directory <= 200:
             raise ValueError("Workspace Context每目录条目上限必须为1到200")
         if type(max_content_bytes) is not int or not 512 <= max_content_bytes <= 32_768:
@@ -380,6 +458,14 @@ class WorkspaceContextSource:
     async def observe(
         self, request: ContextBuildInput, cancel: CancelToken
     ) -> ContextSourceObservation:
+        """列出根与工作目录的一级条目，复核目录修订不变后渲染为一份JSON文档。
+
+        正文超过上限时从后往前逐条删减并标记truncated。
+
+        Raises:
+            ContextSourceError: `context_source_workspace_mismatch`、`context_source_too_large`、
+                `context_source_unavailable`或`context_source_invalid`，含义同项目指令来源。
+        """
         try:
             return await cancel.run(
                 run_read_operation(
@@ -456,6 +542,21 @@ class GitContextSource:
         max_content_bytes: int = MAX_GIT_CONTEXT_BYTES,
         git_state_directory: Path | None = None,
     ) -> None:
+        """绑定Workspace根与Git只读运行时。
+
+        Args:
+            root: 宿主绑定的Workspace根，必须存在。
+            executable: 固定的Git可执行文件。
+            working_directory: 相对根的工作目录；观测前后核对它的修订。
+            denied_paths: 被拒绝的路径，其下的状态条目不进入正文。
+            status_limit: 最多读取的状态条目数，1到200。
+            max_content_bytes: 正文上限，1024到32768字节。
+            git_state_directory: Git只读运行时的状态目录；None时由运行时决定。
+
+        Raises:
+            ValueError: 参数越界。
+            OSError: 根不存在。
+        """
         if type(status_limit) is not int or not 1 <= status_limit <= 200:
             raise ValueError("Git Context状态条目上限必须为1到200")
         if type(max_content_bytes) is not int or not 1024 <= max_content_bytes <= 32_768:
@@ -469,6 +570,15 @@ class GitContextSource:
     async def observe(
         self, request: ContextBuildInput, cancel: CancelToken
     ) -> ContextSourceObservation:
+        """读取一次Git状态，去掉被拒绝路径的条目后渲染为JSON文档；不是Git仓库时记repository=false。
+
+        观测前后工作目录的绑定与修订必须相同；正文超过上限时从末尾删减条目。
+
+        Raises:
+            ContextSourceError: `context_source_unavailable`（可重试），观测期间Workspace变化，或Git
+                超时、启动失败、绑定变化；`context_source_invalid`，Git运行时绑定无效或返回无效合同；
+                以及读取错误映射出的其他错误。
+        """
         try:
             before = await _workspace_binding(
                 self._root,
@@ -562,6 +672,21 @@ class EnvironmentContextSource:
         denied_paths: tuple[str, ...] = (),
         max_content_bytes: int = MAX_ENVIRONMENT_CONTEXT_BYTES,
     ) -> None:
+        """绑定Workspace根与准入的环境变量。
+
+        Args:
+            root: 宿主绑定的Workspace根，必须存在。
+            values: 名称到值的映射，只读取allowlist里的名称；None表示没有任何变量（产品默认不传入
+                进程环境）。
+            allowlist: 允许投影的变量名，至多32个且互不相同，不能是像凭据的名称。
+            working_directory: 相对根的工作目录，写入正文并在观测前后核对修订。
+            denied_paths: 被拒绝的路径。
+            max_content_bytes: 正文上限，512到4096字节。
+
+        Raises:
+            ValueError: 参数不合规。
+            OSError: 根不存在。
+        """
         if values is not None and not isinstance(values, Mapping):
             raise ValueError("环境values必须是名称到文本的映射")
         if isinstance(allowlist, str):
@@ -588,6 +713,13 @@ class EnvironmentContextSource:
     async def observe(
         self, request: ContextBuildInput, cancel: CancelToken
     ) -> ContextSourceObservation:
+        """投影操作系统、平台、工作目录与allowlist中存在的环境变量值，渲染为JSON文档。
+
+        Raises:
+            ContextSourceError: `context_source_invalid`，值不是不含控制字符的UTF-8文本；
+                `context_source_too_large`，单值超过1024字节或正文超过上限；以及读取错误映射出的
+                其他错误。
+        """
         try:
             return await cancel.run(
                 run_read_operation(
@@ -672,6 +804,7 @@ def _content_revision(content: str) -> str:
 
 
 def _require_bound_root(root: Path, requested_workspace: str) -> None:
+    """请求的Workspace解析后必须就是来源绑定的根，否则以`context_source_workspace_mismatch`失败。"""
     try:
         requested_root = Path(requested_workspace).resolve(strict=True)
     except (OSError, ValueError):
@@ -709,6 +842,7 @@ def _workspace_binding_sync(
     denied_paths: tuple[str, ...],
     operation: ReadOperation,
 ) -> tuple[str, str]:
+    """返回（Workspace范围, 工作目录修订）；来源在观测前后各取一次，比较两者判断期间是否变化。"""
     _require_bound_root(root, requested_workspace)
     with ContextReadWorkspace(root, denied_paths=denied_paths) as workspace:
         parts = workspace.parts(working_directory)
@@ -722,6 +856,10 @@ def _workspace_content(
     pages: Sequence[ListFilesOutput],
     max_content_bytes: int,
 ) -> str:
+    """渲染Workspace概览。
+
+    超过上限时从最后一个仍有条目的目录末尾逐条删减并标记truncated；删光仍超限即失败。
+    """
     entries = [[entry.model_dump(mode="json") for entry in page.entries] for page in pages]
     truncated = [page.truncated for page in pages]
     while True:
@@ -751,6 +889,7 @@ def _workspace_content(
 
 
 def _git_content(status: GitStatusOutput | None, max_content_bytes: int) -> str:
+    """渲染Git状态正文；超过上限时从末尾删减条目并标记truncated，删光仍超限即失败。"""
     if status is None:
         content = _canonical_json({"schema": "harnessix.git-context/v1", "repository": False})
         if len(content.encode()) > max_content_bytes:
@@ -785,6 +924,7 @@ def _visible_git_status(
     status: GitStatusOutput,
     operation: ReadOperation,
 ) -> GitStatusOutput:
+    """去掉路径（或改名前路径）不可读的状态条目；去掉任何条目都标记truncated。"""
     visible = []
     with ContextReadWorkspace(root, denied_paths=denied_paths) as workspace:
         for entry in status.entries:
@@ -821,6 +961,7 @@ def _validated_environment_value(value: object) -> str:
 
 
 def _mapped_read_error(error: ReadToolError, label: str) -> ContextSourceError:
+    """把受控读取错误映射为来源错误：超限、暂时不可用（可重试）或不符合安全读取合同。"""
     if error.code in {"limit_exceeded", "offset_out_of_range"}:
         return ContextSourceError("context_source_too_large", f"{label}超过受控读取上限")
     if error.code in {"timeout", "workspace_changed", "page_changed", "io_failed"}:
@@ -831,6 +972,7 @@ def _mapped_read_error(error: ReadToolError, label: str) -> ContextSourceError:
 
 
 def _mapped_os_error(error: OSError, label: str) -> ContextSourceError:
+    """把操作系统错误映射为暂时不可用；权限错误（EACCES、EPERM）不可重试。"""
     retryable = (error.errno or 0) not in {errno.EACCES, errno.EPERM}
     return ContextSourceError(
         "context_source_unavailable",
