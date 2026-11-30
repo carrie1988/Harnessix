@@ -9956,7 +9956,7 @@
         "pkg:pypi/types-jsonschema@4.26.0.20260518",
         "pkg:pypi/types-pyyaml@6.0.12.20260906"
       ],
-      "ref": "pkg:pypi/harnessix@0.10.0b63"
+      "ref": "pkg:pypi/harnessix@0.10.0b64"
     },
     {
       "dependsOn": [
@@ -10343,16 +10343,16 @@
   ],
   "metadata": {
     "component": {
-      "bom-ref": "pkg:pypi/harnessix@0.10.0b63",
+      "bom-ref": "pkg:pypi/harnessix@0.10.0b64",
       "licenses": [
         {
           "expression": "AGPL-3.0-only"
         }
       ],
       "name": "harnessix",
-      "purl": "pkg:pypi/harnessix@0.10.0b63",
+      "purl": "pkg:pypi/harnessix@0.10.0b64",
       "type": "application",
-      "version": "0.10.0b63"
+      "version": "0.10.0b64"
     },
     "lifecycles": [
       {
@@ -10370,11 +10370,11 @@
       },
       {
         "name": "harnessix:lock_sha256",
-        "value": "a3eda7fe18e956477a5563ef34fd05fd8d6b079f683999da2cae62b5e7f7a1d5"
+        "value": "306369277708fcb7201a3e4fa98cccfacc97e0eeb549a79fdb83f844d13b4526"
       },
       {
         "name": "harnessix:project_sha256",
-        "value": "034104f2d5a4aab257473be33df667e080e331462d3d1664dbea7b2dc41de1c8"
+        "value": "a4e59c70c4fbde1c6e8901f1ab8969e4b574f1692289c2d8c729d8e158cbb9d3"
       }
     ]
   },
