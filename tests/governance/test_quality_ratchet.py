@@ -20,8 +20,9 @@ from scripts import ratchet_comparisons as comparisons
 
 # 仓库根目录。
 ROOT = Path(__file__).parents[2]
-# 可读性整改完成时的基线提交（ADR 0190 第3版）：当前规则不得比它更宽。
-BASELINE_REVISION = "c92d07ce34340105b237e828bc810220ee9d0378"
+# 基线提交（ADR 0190 第3版）：b64 发布的代码内容，即可读性整改完成并合入发布前修复后的状态；
+# 当前规则不得比它更宽。
+BASELINE_REVISION = "7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e"
 # 可读性策略文件的仓库相对路径。
 POLICY = ratchet.READABILITY_POLICY_PATH
 # 例外登记表的仓库相对路径。
