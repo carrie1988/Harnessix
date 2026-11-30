@@ -1,7 +1,8 @@
 """Agent Event各历史版本的语义边界：旧`schema_version`的事件不得携带之后才引入的语义。
 
 `EventDraft`的校验器调用`validate_event_boundary`；新增事件版本时在`_FEATURE_RULES`里补上新语义所需的
-最低版本。序列化时去掉新字段的规则在`EventDraft.serialize_event`。
+最低版本。`EventDraft.serialize_event`导出旧版本事件时按`PAYLOAD_FIELDS_BY_VERSION`与
+`drop_failure_categories`去掉该版本之后才新增的字段。
 
 不负责：Reducer里按版本区分的归约规则（`turn_reducer`、`item_reducer`）。
 """
@@ -9,6 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 from harnessix.context.compaction_ledger_contracts import CompactionEvent
 from harnessix.context.contracts import (
@@ -288,3 +290,20 @@ _FEATURE_RULES: tuple[tuple[int, Callable[[EventDraft], bool], str], ...] = (
     (2, _uses_approval_wait, "审批状态需要 Agent Event v2"),
     (2, _uses_approval_contract, "审批契约需要 Agent Event v2"),
 )
+
+
+# 导出旧版本事件时去掉的载荷字段：(引入该字段的事件版本, 载荷类型, 字段名)。版本低于引入版本时去掉。
+PAYLOAD_FIELDS_BY_VERSION: tuple[tuple[int, type, str], ...] = (
+    (19, TurnStateChanged, "reason"),
+    (18, TurnStarted, "execution_mode"),
+    (17, TurnStarted, "retry_of_turn_id"),
+    (5, ModelUsageObserved, "billing"),
+)
+
+
+def drop_failure_categories(data: dict[str, Any]) -> None:
+    """去掉v3之前没有的失败分类：载荷的`error`与载荷内容的`error`里的`category`字段。"""
+    payload = data.get("payload", {})
+    for failure in (payload.get("error"), payload.get("content", {}).get("error")):
+        if isinstance(failure, dict):
+            failure.pop("category", None)
