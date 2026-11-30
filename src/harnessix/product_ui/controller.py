@@ -49,6 +49,10 @@ from harnessix.sdk import AgentClient, AgentSDKError
 
 # 排队等待执行的Intent上限；队列满时`dispatch`以controller_busy拒绝。
 MAX_PENDING_INTENTS: Final = 64
+# `close`允许的最长时限。
+_MAX_CLOSE_DEADLINE_SECONDS: Final = 30
+# 关闭的每一步至少给这么长的时限：整体时限已经用完时，这一步立即超时。
+_MIN_CLOSE_STEP_SECONDS: Final = 0.001
 
 
 # 控制器的生命周期阶段：CREATED→STARTING→READY；启动失败或运行中连接中断时为BROKEN，
@@ -491,30 +495,38 @@ class ProductController:
             self._publish(auto_accept_edits=self._automation.auto_accept_edits, last_notice=None)
             return
         if isinstance(intent, InteractionIntent):
-            remembered = (
-                pending_approval(self._state.thread_view)
-                if isinstance(intent, RespondApprovalIntent)
-                and intent.remember_for_session
-                and intent.outcome == "approved"
-                else None
-            )
-            updated = await _execute_interaction(
-                self._interactions,
-                self._state.thread_view,
-                self._state.approval_evidence,
-                intent,
-            )
-            if remembered is not None:
-                self._automation.remember(remembered)
-            self._publish(
-                threads=await _read_all_threads(self._session),
-                thread_view=updated,
-                approval_evidence=None,
-                last_notice=None,
-                auto_accept_edits=self._automation.auto_accept_edits,
-            )
+            await self._apply_interaction(intent)
             return
         raise ProductUIError("controller_intent_invalid", "产品操作类型无效")
+
+    async def _apply_interaction(self, intent: InteractionIntent) -> None:
+        """提交一次审批、提问或Action的答复，并发布答复后的会话列表与Thread视图。
+
+        批准时勾选了“本会话不再询问”，则先在提交前取出这条待决审批，提交成功后才记入本会话
+        规则；提交失败时规则不变，异常原样上抛。
+        """
+        remembered = (
+            pending_approval(self._state.thread_view)
+            if isinstance(intent, RespondApprovalIntent)
+            and intent.remember_for_session
+            and intent.outcome == "approved"
+            else None
+        )
+        updated = await _execute_interaction(
+            self._interactions,
+            self._state.thread_view,
+            self._state.approval_evidence,
+            intent,
+        )
+        if remembered is not None:
+            self._automation.remember(remembered)
+        self._publish(
+            threads=await _read_all_threads(self._session),
+            thread_view=updated,
+            approval_evidence=None,
+            last_notice=None,
+            auto_accept_edits=self._automation.auto_accept_edits,
+        )
 
     async def _auto_approve(self) -> None:
         """按本会话规则处理待决审批；任何失败都退回人工审批，不中断轮询。"""
@@ -632,6 +644,15 @@ class ProductController:
         Actor没有在时限内退出时取消它：被打断的操作与仍在排队的操作都以
         `controller_operation_unknown`结束——它们可能已经生效，不能当作失败。
 
+        步骤：
+
+        1. 不再接收新操作，发布`CLOSING`。
+        2. 请Actor做完手头的操作后退出；时限内没有退出就取消它（见`_stop_actor`）。
+        3. 把仍在排队的操作以`controller_operation_unknown`结束（见`_abandon_queued_intents`）。
+        4. 在剩余时限内关闭Session连接。
+        5. 发布`CLOSED`并记下关闭报告：Actor被取消时错误码为`controller_close_timeout`；否则连接
+           没有在时限内关闭或关闭出错时为`controller_connection_close_failed`。
+
         Args:
             deadline_seconds: 整个关闭过程的时限，大于0且不超过30秒。
 
@@ -642,7 +663,7 @@ class ProductController:
             ValueError: `deadline_seconds`不在允许范围内。
         """
 
-        if not 0 < deadline_seconds <= 30:
+        if not 0 < deadline_seconds <= _MAX_CLOSE_DEADLINE_SECONDS:
             raise ValueError("关闭时限必须在0到30秒之间")
         if self._state.phase is ControllerPhase.CLOSED:
             assert self._close_report is not None
@@ -651,32 +672,11 @@ class ProductController:
         self._publish(phase=ControllerPhase.CLOSING)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + deadline_seconds
-        actor = self._actor
-        forced = False
-        if actor is not None and not actor.done():
-            try:
-                async with asyncio.timeout(max(0.001, deadline - loop.time())):
-                    await self._intents.put(_STOP)
-                    await asyncio.shield(actor)
-            except TimeoutError:
-                forced = True
-                actor.cancel()
-                await asyncio.gather(actor, return_exceptions=True)
-        abandoned = 0
-        closed_error = ProductUIError(
-            "controller_operation_unknown",
-            "产品操作未能在关闭时限内结算",
-            retryable=True,
-        )
-        while not self._intents.empty():
-            pending = self._intents.get_nowait()
-            if isinstance(pending, _QueuedIntent):
-                abandoned += 1
-                if not pending.completion.done():
-                    pending.completion.set_exception(closed_error)
+        forced = await self._stop_actor(loop, deadline)
+        abandoned = _abandon_queued_intents(self._intents)
         error_code = "controller_close_timeout" if forced else None
         try:
-            async with asyncio.timeout(max(0.001, deadline - loop.time())):
+            async with asyncio.timeout(max(_MIN_CLOSE_STEP_SECONDS, deadline - loop.time())):
                 await self._session.close()
         except (TimeoutError, AgentSDKError, ProductUIError):
             error_code = error_code or "controller_connection_close_failed"
@@ -697,3 +697,43 @@ class ProductController:
             error_code,
         )
         return self._close_report
+
+    async def _stop_actor(self, loop: asyncio.AbstractEventLoop, deadline: float) -> bool:
+        """请Actor在`deadline`（事件循环时钟）之前做完手头的操作后退出；返回是否不得不取消它。
+
+        放入停止标记后在`asyncio.shield`里等待Actor：时限到了只停止等待，不会因为超时把Actor
+        本身取消在半途；随后显式取消Actor，并等它真正结束。Actor不存在或已经结束时直接返回False。
+        """
+        actor = self._actor
+        if actor is None or actor.done():
+            return False
+        try:
+            async with asyncio.timeout(max(_MIN_CLOSE_STEP_SECONDS, deadline - loop.time())):
+                await self._intents.put(_STOP)
+                await asyncio.shield(actor)
+        except TimeoutError:
+            actor.cancel()
+            await asyncio.gather(actor, return_exceptions=True)
+            return True
+        return False
+
+
+def _abandon_queued_intents(intents: asyncio.Queue[_QueuedIntent | _Stop]) -> int:
+    """清空Intent队列，返回其中被放弃的操作个数。
+
+    每个尚未结束的操作都以`controller_operation_unknown`（可重试）结束：它们可能已经生效，
+    不能当作失败。队列里的停止标记不计入个数。
+    """
+    abandoned = 0
+    closed_error = ProductUIError(
+        "controller_operation_unknown",
+        "产品操作未能在关闭时限内结算",
+        retryable=True,
+    )
+    while not intents.empty():
+        pending = intents.get_nowait()
+        if isinstance(pending, _QueuedIntent):
+            abandoned += 1
+            if not pending.completion.done():
+                pending.completion.set_exception(closed_error)
+    return abandoned
