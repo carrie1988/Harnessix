@@ -337,6 +337,7 @@ def budget_instruction(request: ModelRequest) -> str | None:
     """
     if request.consumed_usage is None or request.notes_in_history:
         return None
+    # 第 1 段：剩余Token（不小于 0）与剩余模型调用次数。
     remaining = max(0, request.budget.max_tokens - request.consumed_usage.total_tokens)
     steps = (
         request.remaining_calls
@@ -349,6 +350,7 @@ def budget_instruction(request: ModelRequest) -> str | None:
         "Budget investigation, patch, validation, possible repair and review together; batch "
         "independent reads and avoid repeated no-match searches."
     )
+    # 第 2 段：本次请求的保守输入上界。
     if request.input_tokens_upper_bound is not None:
         note += (
             f" This request's conservative input bound is {request.input_tokens_upper_bound} "
@@ -356,6 +358,7 @@ def budget_instruction(request: ModelRequest) -> str | None:
             "limit; reserve input and output for validation, repair and final review. "
             "Narrow investigation when needed; never patch without source evidence."
         )
+    # 第 3 段：按上一请求大小估算的可负担请求数。
     if request.affordable_requests is not None:
         note += (
             f" At the size of the last request about {request.affordable_requests} requests fit, "

@@ -247,16 +247,19 @@ class BoundedTransport(httpx.AsyncBaseTransport):
         Raises:
             InvalidWireData: 响应被压缩或不是异步流；响应已关闭。
         """
+        # 第 1、2 步：通告传输活动后交给底层传输发送。
         activity = TRANSFER_ACTIVITY.get()
         if activity is not None:
             activity()
         response = await self._inner.handle_async_request(request)
+        # 第 3 步：压缩响应无法在解压前限制字节数，非异步流无法逐块检查，都先关闭再拒绝。
         if response.headers.get("content-encoding", "identity").lower() != "identity":
             await response.aclose()
             raise InvalidWireData("不接受压缩响应")
         if not isinstance(response.stream, httpx.AsyncByteStream):
             await response.aclose()
             raise InvalidWireData("响应不是异步流")
+        # 第 4 步：换上有界流。
         bounded = BoundedStream(
             response.stream,
             self._config,

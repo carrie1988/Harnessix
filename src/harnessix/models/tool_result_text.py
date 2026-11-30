@@ -97,6 +97,7 @@ def _render(public: Mapping[str, Any]) -> str | None:
     Returns:
         第一个认出这种输出的渲染器给出的文本；都认不出或形状不符时为None。
     """
+    # 只渲染成功、无错误、无差异引用、且只有公开字段的结果。
     if (
         set(public) - _PUBLIC_FIELDS
         or public.get("outcome") != "succeeded"
@@ -107,6 +108,7 @@ def _render(public: Mapping[str, Any]) -> str | None:
     output = public.get("output")
     if not isinstance(output, dict):
         return None
+    # 依次尝试各渲染器；形状不符抛出的异常一律退回JSON，不猜测字段含义。
     renderers: tuple[Callable[[dict[str, Any]], str | None], ...] = (
         _render_search_output,
         _render_read_file_output,
@@ -248,10 +250,12 @@ def _grep(preview: dict[str, Any], archive: str) -> str:
     note = _scan_note(preview, archive)
     if preview.get("literal_fallback"):
         note += "; the regex matched nothing, these are literal matches of the query"
+    # 没有命中时只写一行，并给出搜索过的文件数。
     if not matches:
         searched = preview["stats"]["files_read"]
         return f"grep {preview['path']}: no matches ({searched} files searched){note}"
     lines = [f"grep {preview['path']}: {_count(len(matches), 'match', 'matches')}{note}"]
+    # 按文件分组（保持第一次出现的顺序），每组先写文件标识行，再写合并后的行。
     files: dict[str, list[dict[str, Any]]] = {}
     for match in matches:
         files.setdefault(match["path"], []).append(match)
@@ -305,17 +309,25 @@ def _grep_lines(hits: list[dict[str, Any]]) -> list[str]:
 def _render_read_file_output(output: dict[str, Any]) -> str | None:
     """渲染read_file结果：范围与续读位置、revision（快照另带内容摘要），再接正文。
 
+    第一行是路径与行范围（没有行时写起始行）、快照的文件字节数、截断原因与`next_line`或“到文件
+    末尾”；第二行是`revision`，快照另在前面加`content_sha256`（摘要状态不是`complete`时写明省略）；
+    然后是一行`----`与正文。
+
     Args:
-        output: Tool Result的输出对象。
+        output: Tool Result的输出对象；字段集合必须恰好是`_READ_FIELDS`或`_READ_SNAPSHOT_FIELDS`。
 
     Returns:
         渲染后的文本；不是这种输出时为None。
+
+    Raises:
+        TypeError: `text`不是字符串（调用方据此退回JSON）。
     """
     keys = set(output)
     if keys not in (_READ_FIELDS, _READ_SNAPSHOT_FIELDS):
         return None
     if not isinstance(output["text"], str):
         raise TypeError("read_file text")
+    # 第一行：路径与行范围、文件大小、截断与续读位置。
     if output["end_line"] is None:
         span = f"{output['path']}: no lines from line {output['start_line']}"
     else:
@@ -326,6 +338,7 @@ def _render_read_file_output(output: dict[str, Any]) -> str | None:
         span += f"; truncated ({output['truncation_reason']}), next_line={output['next_line']}"
     else:
         span += "; to end of file"
+    # 第二行：版本身份；快照另带内容摘要。
     identity = f"revision={output['revision']}"
     if "digest_status" in output:
         digest = (
@@ -358,6 +371,7 @@ def _render_process_output(output: dict[str, Any]) -> str | None:
     preview = output["diagnostic_preview"]
     if not isinstance(preview, dict):
         raise TypeError("process preview")
+    # 首行：退出码（或状态与停止原因），然后是两路输出的字节数。
     if output["state"] == "exited":
         head = f"exit {output['returncode']}"
     else:
@@ -424,10 +438,14 @@ def _render_patch_output(output: dict[str, Any]) -> str | None:
     """渲染工作区补丁结果：状态、事务ID、各文件的新内容摘要、未生效编辑的说明与Diff预览。
 
     Args:
-        output: Tool Result的输出对象。
+        output: Tool Result的输出对象；`spec_version`必须在`_PATCH_OUTPUT_VERSIONS`里。
 
     Returns:
         渲染后的文本；不是这种输出时为None。
+
+    Raises:
+        TypeError: `notes`不是字符串列表。
+        KeyError: 缺少必需字段（调用方据此退回JSON）。
     """
     if output.get("spec_version") not in _PATCH_OUTPUT_VERSIONS:
         return None

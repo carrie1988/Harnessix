@@ -206,12 +206,15 @@ class OpenAIChatProvider:
         Raises:
             ValueError: API Key缺失或格式无效，或环境里设置了OPENAI_CUSTOM_HEADERS。
         """
+        # 深拷贝并重新校验配置，调用方之后修改原对象不影响实例。
         self.config = OpenAIChatConfig.model_validate_json(config.model_dump_json())
         key = (
             read_key(self.config, headers_env="OPENAI_CUSTOM_HEADERS")
             if api_key is None
             else validate_key(api_key, headers_env="OPENAI_CUSTOM_HEADERS")
         )
+        # HTTP客户端：底层传输外包一层有界传输；不读环境代理、不跟随重定向；读取期限关闭，
+        # 静默由`StreamSilence`判断。
         client = httpx.AsyncClient(
             transport=BoundedTransport(
                 transport
@@ -227,6 +230,8 @@ class OpenAIChatProvider:
             follow_redirects=False,
             timeout=httpx.Timeout(config.io_timeout_seconds, read=None),
         )
+        # 管理Key、组织、项目与Webhook密钥显式传空串：传None时SDK会从`OPENAI_ADMIN_KEY`、
+        # `OPENAI_ORG_ID`等环境变量读取。SDK自身不重试（`max_retries=0`），重试由`stream`负责。
         self._client = AsyncOpenAI(
             api_key=key,
             admin_api_key="",

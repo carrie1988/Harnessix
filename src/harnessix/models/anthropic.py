@@ -198,12 +198,14 @@ class AnthropicProvider:
         Raises:
             ValueError: API Key缺失或格式无效，或环境里设置了ANTHROPIC_CUSTOM_HEADERS。
         """
+        # 深拷贝并重新校验配置，调用方之后修改原对象不影响实例。
         self.config = AnthropicConfig.model_validate_json(config.model_dump_json())
         key = (
             read_key(self.config, headers_env="ANTHROPIC_CUSTOM_HEADERS")
             if api_key is None
             else validate_key(api_key, headers_env="ANTHROPIC_CUSTOM_HEADERS")
         )
+        # HTTP客户端：不读环境代理、不跟随重定向；读取期限关闭，静默由`StreamSilence`判断。
         client = httpx2.AsyncClient(
             transport=AnthropicTransport(
                 transport or _direct_or_proxied(self.config.proxy_url), self.config
@@ -212,6 +214,8 @@ class AnthropicProvider:
             follow_redirects=False,
             timeout=httpx2.Timeout(config.io_timeout_seconds, read=None),
         )
+        # Webhook签名密钥显式传空串：传None时SDK会从`ANTHROPIC_WEBHOOK_SIGNING_KEY`读取。SDK自身
+        # 不重试（`max_retries=0`），重试由`stream`负责。
         self._client = AsyncAnthropic(
             api_key=key,
             webhook_key="",
