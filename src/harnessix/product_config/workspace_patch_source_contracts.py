@@ -15,7 +15,7 @@ from harnessix.delivery.contracts import (
 )
 from harnessix.execution.contracts import canonical_digest
 from harnessix.tools.contracts import Revision
-from harnessix.workspace.contracts import WorkspaceSnapshot
+from harnessix.workspace.contracts import WorkspaceResourceObservation, WorkspaceSnapshot
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
 
 
@@ -48,37 +48,66 @@ class ProductGitDeliverySource(DeliveryContract):
         要求：事务不重复；路径已规范化、按比较键升序且唯一、都在Snapshot的读取观察里；前后
         镜像总字节不超过事务上限；每个变化的最终版本与Snapshot观察到的一致；摘要与内容相符。
         """
-        identities = [item.transaction_id for item in self.patches]
-        paths = [item.path for item in self.mutations]
-        normalized = [normalize_workspace_path(path, self.workspace.platform) for path in paths]
-        keys = [path_comparison_key(path, self.workspace.platform) for path in paths]
-        observed = {
-            item.path: item
-            for item in self.workspace.resources
-            if item.location == "workspace" and item.access == "read" and item.path != "."
-        }
-        if (
-            len(identities) != len(set(identities))
-            or paths != normalized
-            or keys != sorted(set(keys))
-            or not set(paths) <= observed.keys()
-            or sum(item.before.size + item.after.size for item in self.mutations)
-            > MAX_TRANSACTION_IMAGE_BYTES
-        ):
+        observations_by_path = _index_workspace_read_observations(self.workspace)
+        if not _has_valid_identities_paths_and_size(self, observations_by_path):
             raise ValueError("Git交付来源身份、路径或容量无效")
         for mutation in self.mutations:
-            observation = observed[mutation.path]
-            after = mutation.after
-            expected_kind = "missing" if after.presence == "absent" else "file"
-            if (observation.kind, observation.content_sha256, observation.size) != (
-                expected_kind,
-                after.sha256,
-                after.size,
-            ):
+            if not _is_final_version_observed(mutation, observations_by_path[mutation.path]):
                 raise ValueError("Git交付来源最终版本与Snapshot不一致")
         if self.digest != product_git_delivery_source_digest(self):
             raise ValueError("Git交付来源摘要不一致")
         return self
+
+
+def _index_workspace_read_observations(
+    workspace: WorkspaceSnapshot,
+) -> dict[str, WorkspaceResourceObservation]:
+    """返回Snapshot中位于Workspace内、访问方式为读取的观察（不含根目录`.`），按路径索引。"""
+    return {
+        item.path: item
+        for item in workspace.resources
+        if item.location == "workspace" and item.access == "read" and item.path != "."
+    }
+
+
+def _has_valid_identities_paths_and_size(
+    source: ProductGitDeliverySource, observations_by_path: dict[str, WorkspaceResourceObservation]
+) -> bool:
+    """判断Git交付来源的事务身份、变化路径与镜像容量是否有效。
+
+    要求：事务不重复；路径已按Snapshot的平台规范化，且比较键（Windows上大小写折叠）严格升序，
+    因此不会有两条路径指向同一文件；每条路径都被Snapshot读取观察过；前后镜像总字节不超过事务上限。
+    """
+    platform = source.workspace.platform
+    transaction_ids = [item.transaction_id for item in source.patches]
+    paths = [item.path for item in source.mutations]
+    normalized_paths = [normalize_workspace_path(path, platform) for path in paths]
+    comparison_keys = [path_comparison_key(path, platform) for path in paths]
+    has_unique_transactions = len(transaction_ids) == len(set(transaction_ids))
+    is_sorted_without_duplicates = comparison_keys == sorted(set(comparison_keys))
+    has_canonical_paths = paths == normalized_paths and is_sorted_without_duplicates
+    is_every_path_observed = set(paths) <= observations_by_path.keys()
+    image_bytes = sum(item.before.size + item.after.size for item in source.mutations)
+    return (
+        has_unique_transactions
+        and has_canonical_paths
+        and is_every_path_observed
+        and image_bytes <= MAX_TRANSACTION_IMAGE_BYTES
+    )
+
+
+def _is_final_version_observed(
+    mutation: WorkspaceMutation, observation: WorkspaceResourceObservation
+) -> bool:
+    """判断变化后的版本是否与Snapshot观察到的种类、SHA-256与大小都相同。
+
+    变化后文件不存在（`presence == "absent"`）时，Snapshot应观察到种类`missing`；否则应观察到
+    种类`file`。
+    """
+    after = mutation.after
+    expected_kind = "missing" if after.presence == "absent" else "file"
+    observed_version = (observation.kind, observation.content_sha256, observation.size)
+    return observed_version == (expected_kind, after.sha256, after.size)
 
 
 def product_git_delivery_source_digest(source: ProductGitDeliverySource) -> str:

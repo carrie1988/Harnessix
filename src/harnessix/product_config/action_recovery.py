@@ -17,6 +17,7 @@ from harnessix.thread.models import (
     ToolResultContent,
     TrustedActionApprovalRequestContent,
 )
+from harnessix.trusted_actions.contracts import ActionRouteSnapshot
 from harnessix.trusted_actions.recovery_contracts import (
     ActionRecoveryScanReport,
     ActionRuntimeFence,
@@ -72,59 +73,13 @@ async def scan_product_action_recovery(
     """
 
     routes = audit.routes()
-    repaired = 0
-    invalid = 0
-    for route in routes:
-        plan_id = route.plan.execution.plan_id
-        try:
-            persisted = plans.load_plan(plan_id)
-        except KernelError as error:
-            if error.code != "execution_plan_not_found":
-                raise
-            plans.save_plan(route.plan.execution)
-            repaired += 1
-        else:
-            if persisted != route.plan.execution:
-                invalid += 1
-
+    repaired, invalid = _restore_missing_plans(plans, routes)
     session_refs = await _session_action_references(sessions)
-    route_ids = frozenset(route.plan.execution.plan_id for route in routes)
-    product_route_ids = frozenset(
-        route.plan.execution.plan_id
-        for route in routes
-        if route.plan.binding.source == "builtin"
-        and route.plan.binding.source_id == "harnessix.product"
-    )
-    session_orphans = len(session_refs.plan_ids - route_ids)
-    routes_without_session = len(product_route_ids - session_refs.plan_ids)
-
-    artifact_orphans = 0
-    for purpose, call_id in await artifacts.action_recovery_inventory():
-        referenced = (
-            call_id in session_refs.review_call_ids
-            if purpose == "action_review"
-            else call_id in session_refs.output_call_ids
-        )
-        artifact_orphans += not referenced
-
+    session_orphans, routes_without_session = _count_route_reference_gaps(routes, session_refs)
+    artifact_orphans = await _count_artifact_orphans(artifacts, session_refs)
     process_orphans = 0
     if supervisor is not None:
-        process_routes = {
-            route.plan.execution.plan_id: route
-            for route in routes
-            if route.plan.binding.executor_id.startswith(
-                ("product.process-profile.", "product.command-profile.", "product.host-command.")
-            )
-        }
-        for lease in supervisor.active_leases():
-            process_route = process_routes.get(lease.plan_id)
-            if process_route is None or process_route.state not in {
-                "running",
-                "unknown",
-                "reconciling",
-            }:
-                process_orphans += 1
-                await supervisor.reconcile(lease.process_id)
+        process_orphans = await _reconcile_orphan_leases(supervisor, routes)
 
     operations = audit.operations(active_only=True)
     now = utc_now()
@@ -147,6 +102,107 @@ async def scan_product_action_recovery(
         **candidate.model_dump(exclude={"report_sha256"}),
         report_sha256=action_recovery_scan_report_digest(candidate),
     )
+
+
+def _restore_missing_plans(
+    plans: SQLiteExecutionPlanStore, routes: tuple[ActionRouteSnapshot, ...]
+) -> tuple[int, int]:
+    """把每条Route里的执行计划与执行计划库对照：库里缺失的计划按Route补存，内容不同的只计数。
+
+    Returns:
+        补存的计划数与内容不一致的计划数。
+
+    Raises:
+        KernelError: 读取计划时除`execution_plan_not_found`以外的错误。
+    """
+    repaired = 0
+    invalid = 0
+    for route in routes:
+        plan_id = route.plan.execution.plan_id
+        try:
+            persisted = plans.load_plan(plan_id)
+        except KernelError as error:
+            if error.code != "execution_plan_not_found":
+                raise
+            plans.save_plan(route.plan.execution)
+            repaired += 1
+        else:
+            if persisted != route.plan.execution:
+                invalid += 1
+    return repaired, invalid
+
+
+def _count_route_reference_gaps(
+    routes: tuple[ActionRouteSnapshot, ...], session_refs: _SessionActionReferences
+) -> tuple[int, int]:
+    """统计会话与Route之间两个方向的断链。
+
+    Returns:
+        二元组：会话引用了、但Audit里没有Route的计划个数；产品内置来源（`binding.source ==
+        "builtin"`且`source_id == "harnessix.product"`）的Route中，没有被任何会话引用的个数。
+    """
+    route_ids = frozenset(route.plan.execution.plan_id for route in routes)
+    product_route_ids = frozenset(
+        route.plan.execution.plan_id
+        for route in routes
+        if route.plan.binding.source == "builtin"
+        and route.plan.binding.source_id == "harnessix.product"
+    )
+    session_orphans = len(session_refs.plan_ids - route_ids)
+    routes_without_session = len(product_route_ids - session_refs.plan_ids)
+    return session_orphans, routes_without_session
+
+
+async def _count_artifact_orphans(
+    artifacts: SQLiteArtifactStore, session_refs: _SessionActionReferences
+) -> int:
+    """统计没有会话引用的Action Artifact个数。
+
+    用途为`action_review`的审批Diff Artifact，对照会话里审批请求的调用标识；其余用途（命令输出）
+    对照会话里Action结果的调用标识。
+    """
+    artifact_orphans = 0
+    for purpose, call_id in await artifacts.action_recovery_inventory():
+        referenced = (
+            call_id in session_refs.review_call_ids
+            if purpose == "action_review"
+            else call_id in session_refs.output_call_ids
+        )
+        artifact_orphans += not referenced
+    return artifact_orphans
+
+
+# 由Process Owner执行的三类产品Action（进程Profile、命令Profile、宿主命令）的执行器标识前缀。
+_PROCESS_EXECUTOR_PREFIXES = (
+    "product.process-profile.",
+    "product.command-profile.",
+    "product.host-command.",
+)
+# 命令Route处于这三种状态之一时，启动扫描不对它的Lease对账；没有对应Route、或Route处于其他
+# 状态的未终结Lease才算孤儿。
+_LIVE_PROCESS_ROUTE_STATES = frozenset({"running", "unknown", "reconciling"})
+
+
+async def _reconcile_orphan_leases(
+    supervisor: ProductProcessSupervisor, routes: tuple[ActionRouteSnapshot, ...]
+) -> int:
+    """对孤儿Lease逐个调用`supervisor.reconcile`，使其收敛到终态，返回对账的Lease个数。
+
+    孤儿Lease指Process Owner里尚未终结、且没有处于`_LIVE_PROCESS_ROUTE_STATES`的命令Route对应的
+    Lease。对账按`supervisor.active_leases()`返回的顺序逐个等待完成。
+    """
+    process_routes = {
+        route.plan.execution.plan_id: route
+        for route in routes
+        if route.plan.binding.executor_id.startswith(_PROCESS_EXECUTOR_PREFIXES)
+    }
+    process_orphans = 0
+    for lease in supervisor.active_leases():
+        process_route = process_routes.get(lease.plan_id)
+        if process_route is None or process_route.state not in _LIVE_PROCESS_ROUTE_STATES:
+            process_orphans += 1
+            await supervisor.reconcile(lease.process_id)
+    return process_orphans
 
 
 async def _session_action_references(

@@ -136,19 +136,37 @@ def read_only_paths(words: tuple[str, ...], shell: ShellFamily) -> tuple[str, ..
 
 
 def rule_prefix(words: tuple[str, ...], shell: ShellFamily) -> tuple[str, ...] | None:
-    """“以后不再询问”保存的命令前缀；删除、提权与内联代码类命令返回None，只能逐次批准。"""
+    """“以后不再询问”保存的命令前缀；删除、提权与内联代码类命令返回None，只能逐次批准。
+
+    前缀的长度按命令种类决定：
+    1. 运行器（`_RUNNERS`，如`uv run`）后跟普通单词时，保存三个单词，如`uv run pytest`；
+    2. 带子命令的工具（`_SUBCOMMAND_TOOLS`）后跟普通单词时，保存两个单词（`git status`）；
+    3. 其余命令只保存命令名。
+    第二、三个单词不是普通单词（`_plain`：选项或含特殊字符）时退回到更短的前缀。
+    """
 
     name = _command_name(words[0], shell)
-    if name in _NEVER_REMEMBER or "/" in name or "\\" in name:
+    if _is_never_remembered(name, words):
         return None
-    if name in _INTERPRETERS and any(word in _INLINE_CODE_OPTIONS for word in words[1:3]):
-        return None
-    following = [word for word in words[1:3]]
+    following = words[1:3]
     if len(following) == 2 and (name, following[0]) in _RUNNERS and _plain(following[1]):
         return (name, following[0], following[1])
     if name in _SUBCOMMAND_TOOLS and following and _plain(following[0]):
         return (name, following[0])
     return (name,)
+
+
+def _is_never_remembered(name: str, words: tuple[str, ...]) -> bool:
+    """判断命令是否只能逐次批准、不能保存为“以后不再询问”的规则。
+
+    以下三种情况只能逐次批准（ADR 0128第6条）：命令名在`_NEVER_REMEMBER`里（删除、提权、能执行
+    任意代码的Shell与命令）；命令名含`/`或`\\`（带路径的脚本或程序）；解释器（`_INTERPRETERS`）的
+    第二或第三个单词是内联代码选项（`_INLINE_CODE_OPTIONS`，如`python -c`）。
+    """
+    is_program_path = "/" in name or "\\" in name
+    if name in _NEVER_REMEMBER or is_program_path:
+        return True
+    return name in _INTERPRETERS and any(word in _INLINE_CODE_OPTIONS for word in words[1:3])
 
 
 def rule_matches(prefix: tuple[str, ...], words: tuple[str, ...], shell: ShellFamily) -> bool:
@@ -196,6 +214,12 @@ def _option_allowed(word: str, shell: ShellFamily, kind: _Kind) -> bool:
 
 
 def _writes_files(name: str, word: str) -> bool:
+    """判断只读命令`name`的选项`word`是否会写文件（ADR 0128第2版）。
+
+    长选项去掉`=值`后，只要是`_POSIX_WRITE_LONG_OPTIONS`里某个选项的前缀就算（GNU允许缩写，
+    `file --comp`即`--compile`）；单独的`--`不算。短选项逐个字母查`_POSIX_WRITE_SHORT_OPTIONS`，
+    合写的`-ao`里含`o`也算。
+    """
     if word.startswith("--"):
         option = word.split("=", 1)[0]
         return option != "--" and any(
@@ -233,26 +257,57 @@ def _git_paths(words: tuple[str, ...], shell: ShellFamily) -> tuple[str, ...] | 
 def _workspace_path(
     word: str, shell: ShellFamily, *, globs: bool, colon: bool = False
 ) -> str | None:
-    """工作区内的相对路径原样返回（统一为正斜杠）；绝对路径、越界、敏感名称等返回None。"""
+    """把命令参数当作工作区内的相对路径检查；通过时返回统一为正斜杠的路径，否则返回None。
+
+    免询问读到的内容不能多于读工具（ADR 0128第4条），所以依次拒绝：
+    1. PowerShell上（反斜杠先换成正斜杠）：含冒号（驱动器与提供程序路径`C:`、`Env:`、`HKLM:`；
+       `colon`为真时冒号由调用方处理）、含`~`（8.3短名称）、某一段以点或空格结尾（Win32会去掉段尾
+       的点和空格，文本与实际打开的文件不一致）；
+    2. 空参数、以`~`开头（主目录）、以驱动器号开头；
+    3. `globs`为假时含通配符`*?[]`（通配符展开后的文件无法从文本判断）；
+    4. 去掉开头的`./`后，交给读工具的`WorkspaceReadPolicy.parts`：拒绝绝对路径、`..`、反斜杠、
+       控制字符，以及命中读工具拒绝名单的敏感名称（如`.env`与密钥文件）。
+    参数只剩`.`或`./`时返回`"."`（工作区根）。文本检查看不到符号链接，调用方还须复核解析后的路径。
+    """
 
     text = word
     if shell == "powershell":
         text = word.replace("\\", "/")
-        # 驱动器与提供程序路径（C:、Env:、HKLM:）、8.3短名称；Win32会去掉段尾的点和空格。
-        if (":" in text and not colon) or "~" in text:
-            return None
-        if any(part not in (".", "..") and part.endswith((".", " ")) for part in text.split("/")):
+        if _is_ambiguous_powershell_path(text, colon=colon):
             return None
     if not text or text.startswith("~") or _DRIVE.match(text) is not None:
         return None
-    if not globs and any(ch in _GLOB for ch in text):
+    if not globs and any(character in _GLOB for character in text):
         return None
-    while text.startswith("./"):
-        text = text[2:]
+    text = _strip_leading_dot_slashes(text)
     if text in ("", "."):
         return "."
+    if not _is_allowed_by_read_policy(text):
+        return None
+    return text
+
+
+def _is_ambiguous_powershell_path(text: str, *, colon: bool) -> bool:
+    """判断PowerShell路径（已换成正斜杠）是否属于文本无法可靠判断的写法。
+
+    含冒号（`colon`为假时）或`~`，或者除`.`、`..`以外的某一段以点或空格结尾时返回真。
+    """
+    if (":" in text and not colon) or "~" in text:
+        return True
+    return any(part not in (".", "..") and part.endswith((".", " ")) for part in text.split("/"))
+
+
+def _strip_leading_dot_slashes(text: str) -> str:
+    """去掉路径开头连续重复的`./`，如`././src`变为`src`。"""
+    while text.startswith("./"):
+        text = text[2:]
+    return text
+
+
+def _is_allowed_by_read_policy(text: str) -> bool:
+    """判断路径（去掉结尾的`/`后）是否通过读工具的路径语法与敏感名称规则。"""
     try:
         _POLICY.parts(text.rstrip("/") or ".")
     except (ReadToolError, ValueError):
-        return None
-    return text
+        return False
+    return True
