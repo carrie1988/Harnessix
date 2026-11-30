@@ -37,6 +37,12 @@ supersedes: []
 
 # Sandbox模块设计
 
+## 当前增量：bubblewrap在仓库子目录工作区里遮盖`.env*`（0.10.0b64）
+
+- **现象：** 工作区是Git仓库的子目录时（monorepo里的一个服务），[`bubblewrap.workspace_env_files`](../../src/harnessix/sandbox/bubblewrap.py)只找到已跟踪的`.env*`。`git status --porcelain`的路径总是相对仓库根，代码却拼在工作区下，未跟踪与被忽略的`.env*`都落到不存在的路径而被丢弃；Git命令本身成功，也不会改用目录遍历。`.env`通常被忽略，因此这是常见情形：Linux沙箱里的命令可以读到这些文件，内容随工具结果进入模型服务商。由重构会话补注释时读代码发现，2026-11-30在0.10.0b63的代码上复现（子目录工作区找到0个，目录遍历找到2个）。
+- **修改：** 先用`git rev-parse --show-prefix`取工作区在仓库中的前缀；`status`加`-- .`只列工作区之内的条目，去掉前缀后再拼到工作区下。`ls-files`的路径本来就相对工作区，不变。工作区本身被外层仓库忽略时（`git check-ignore -q .`），Git把其下每个子目录都当作整体被忽略的目录、不再深入，改用有界目录遍历；无法判定时同样改用遍历。工作区就是仓库根时，清单与此前相同。
+- **平台：** 只影响Linux的bubblewrap。macOS的Seatbelt用不锚定路径的正则拒读所有`.env*`，不经过这份清单；Windows没有原生沙箱。
+
 ## 当前增量：Seatbelt放行macOS用户临时目录的写入（ADR 0111第2版，Beta Issue #44）
 
 - [`native_policy.darwin_user_temp_dir`](../../src/harnessix/sandbox/native_policy.py)经`confstr(_CS_DARWIN_USER_TEMP_DIR)`取系统给当前用户的临时目录（`/var/folders/…/T`，解析符号链接后），取不到时为`None`。macOS自带`mktemp`不读`TMPDIR`，总在这里建临时文件，Maven Wrapper的`mktemp -d`因此在沙箱里失败。
