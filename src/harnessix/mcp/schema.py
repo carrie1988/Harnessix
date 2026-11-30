@@ -27,6 +27,9 @@ MAX_MCP_ARGUMENT_NODES = 10_000
 # 一次调用结果的规范JSON字节上限。
 MAX_MCP_OUTPUT_BYTES = 1024 * 1024
 
+# JSON树里单个对象键与单个字符串值的UTF-8字节上限，适用于Schema、调用参数和调用结果。
+_MAX_KEY_BYTES = 16 * 1024
+_MAX_STRING_BYTES = 64 * 1024
 # 接受的`$schema`取值；Schema没有声明方言时同样按2020-12处理。
 _DRAFT_2020_12 = frozenset(
     {
@@ -84,7 +87,7 @@ def validate_mcp_input_schema(value: Mapping[str, object]) -> dict[str, JsonValu
     dialect = schema.get("$schema")
     if dialect is not None and dialect not in _DRAFT_2020_12:
         raise KernelError("mcp_tool_schema_invalid", "MCP Tool Schema方言不受支持")
-    _inspect_json_tree(
+    _validate_json_tree(
         schema,
         max_depth=MAX_MCP_SCHEMA_DEPTH,
         max_nodes=MAX_MCP_SCHEMA_NODES,
@@ -113,7 +116,7 @@ def validate_mcp_arguments(
     checked_arguments = canonical_json_object(arguments, error_code="tool_invalid_arguments")
     if len(_json_bytes(checked_arguments, "tool_invalid_arguments")) > MAX_MCP_ARGUMENT_BYTES:
         raise KernelError("tool_invalid_arguments", "MCP Tool参数超过字节上限")
-    _inspect_json_tree(
+    _validate_json_tree(
         checked_arguments,
         max_depth=MAX_MCP_ARGUMENT_DEPTH,
         max_nodes=MAX_MCP_ARGUMENT_NODES,
@@ -166,7 +169,7 @@ def bounded_mcp_output(value: object) -> JsonValue:
         raise
     except (TypeError, ValueError, UnicodeError, RecursionError):
         raise KernelError("mcp_result_invalid", "MCP Tool结果不是规范JSON") from None
-    _inspect_json_tree(
+    _validate_json_tree(
         decoded,
         max_depth=MAX_MCP_ARGUMENT_DEPTH,
         max_nodes=MAX_MCP_ARGUMENT_NODES,
@@ -190,7 +193,7 @@ def _json_bytes(value: object, error_code: str) -> bytes:
         raise KernelError(error_code, "MCP数据不是规范JSON") from None
 
 
-def _inspect_json_tree(
+def _validate_json_tree(
     value: object,
     *,
     max_depth: int,
@@ -198,30 +201,72 @@ def _inspect_json_tree(
     error_code: str,
     inspect_schema: bool,
 ) -> None:
-    """用显式栈遍历JSON树，限制节点数、深度以及键与字符串的字节数。
+    """用显式栈遍历JSON树，限制节点数、深度以及键与字符串的UTF-8字节数。
 
-    `inspect_schema`为真时把它当作JSON Schema，另外拒绝正则关键字、`$id`与指向文档之外的`$ref`。
+    显式栈代替递归，任意深的输入都不会触发`RecursionError`；节点数或深度一超过上限就停止遍历。
+    `inspect_schema`为True时把`value`当作JSON Schema，另外按`_validate_schema_keyword`拒绝
+    正则关键字、`$id`与指向文档之外的`$ref`。
+
+    Args:
+        value: 已往返成规范JSON的值。
+        max_depth: 允许的最大嵌套深度；根节点的深度为0。
+        max_nodes: 允许的最大节点数，对象、数组与标量各算一个节点。
+        error_code: 任何一项检查失败时`KernelError`使用的错误码。
+        inspect_schema: 是否同时检查JSON Schema关键字。
+
+    Raises:
+        KernelError: `error_code`；节点数或深度超限、对象键不是字符串或超过
+            `_MAX_KEY_BYTES`字节、字符串超过`_MAX_STRING_BYTES`字节，或Schema使用了被拒绝的关键字。
     """
-    stack = [(value, 0)]
-    nodes = 0
+    stack: list[tuple[object, int]] = [(value, 0)]
+    visited_count = 0
     while stack:
         current, depth = stack.pop()
-        nodes += 1
-        if nodes > max_nodes or depth > max_depth:
+        visited_count += 1
+        if visited_count > max_nodes or depth > max_depth:
             raise KernelError(error_code, "MCP JSON结构超过复杂度上限")
         if isinstance(current, dict):
             for key, child in current.items():
-                if type(key) is not str or len(key.encode("utf-8")) > 16 * 1024:
-                    raise KernelError(error_code, "MCP JSON对象键无效")
-                if inspect_schema:
-                    if key in _UNBOUNDED_REGEX_KEYWORDS:
-                        raise KernelError(error_code, "MCP Tool Schema包含未受支持的正则关键字")
-                    if key == "$id":
-                        raise KernelError(error_code, "MCP Tool Schema不得改变引用基址")
-                    if key == "$ref" and (type(child) is not str or not child.startswith("#")):
-                        raise KernelError(error_code, "MCP Tool Schema不得引用外部资源")
+                _validate_object_member(
+                    key, child, error_code=error_code, inspect_schema=inspect_schema
+                )
                 stack.append((child, depth + 1))
         elif isinstance(current, list):
             stack.extend((child, depth + 1) for child in current)
-        elif isinstance(current, str) and len(current.encode("utf-8")) > 64 * 1024:
+        elif isinstance(current, str) and len(current.encode("utf-8")) > _MAX_STRING_BYTES:
             raise KernelError(error_code, "MCP JSON字符串超过字节上限")
+
+
+def _validate_object_member(
+    key: object, value: object, *, error_code: str, inspect_schema: bool
+) -> None:
+    """检查对象的一个成员：键必须是不超过`_MAX_KEY_BYTES`字节的字符串；Schema还要检查关键字。
+
+    Raises:
+        KernelError: `error_code`；键无效，或`inspect_schema`为True且关键字被拒绝。
+    """
+    if type(key) is not str or len(key.encode("utf-8")) > _MAX_KEY_BYTES:
+        raise KernelError(error_code, "MCP JSON对象键无效")
+    if inspect_schema:
+        _validate_schema_keyword(key, value, error_code)
+
+
+def _validate_schema_keyword(keyword: str, value: object, error_code: str) -> None:
+    """拒绝会让JSON Schema校验器执行外来正则或读取文档之外资源的关键字。
+
+    - `pattern`与`patternProperties`：校验器会执行服务端给出的正则表达式，运行时间没有上限。
+    - `$id`：它改变`$ref`的解析基址，即使`$ref`以`#`开头，也会解析到文档之外的资源。
+    - `$ref`：只接受以`#`开头的字符串，即只引用同一份Schema内部的位置。
+
+    检查在Schema的每一层对象上都执行，并且按键名匹配：这些关键字出现在任何嵌套位置都会被拒绝，
+    属性名恰好是`pattern`或`$id`时同样被拒绝。
+
+    Raises:
+        KernelError: `error_code`；关键字属于上面三种被拒绝的情况。
+    """
+    if keyword in _UNBOUNDED_REGEX_KEYWORDS:
+        raise KernelError(error_code, "MCP Tool Schema包含未受支持的正则关键字")
+    if keyword == "$id":
+        raise KernelError(error_code, "MCP Tool Schema不得改变引用基址")
+    if keyword == "$ref" and (type(value) is not str or not value.startswith("#")):
+        raise KernelError(error_code, "MCP Tool Schema不得引用外部资源")

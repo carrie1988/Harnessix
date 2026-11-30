@@ -155,7 +155,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.mcp.store:SQLiteMcpStore": {
-      "max_lines": 322,
+      "max_lines": 264,
       "max_decision_complexity": 0
     },
     "harnessix.models._anthropic_mapping:build_request": {

@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -40,6 +42,19 @@ class SQLiteMcpStore:
     """MCP目录不可变快照、连接投影和Hash链事件。
 
     本对象持有一个SQLite连接，只在创建它的线程上使用；用完须`close`，或用作上下文管理器。
+
+    连接状态机（每次迁移追加一条事件，并在同一事务里更新投影）：
+    - 无记录 → `connecting`：`begin_connect`首次连接；
+    - `failed`、`closed`、`schema_changed` → `connecting`：`begin_connect`重新连接；
+    - `connecting` → `connected`：`connected`，同时写入新一代目录；
+    - `connected` → `schema_changed`：`schema_changed`，同时写入服务端的新目录，错误码为
+      `mcp_tool_schema_changed`；
+    - `connecting`、`connected`、`schema_changed`、`failed` → `failed`：`failed`；
+      `recover_interrupted`用它把旧进程遗留的`connecting`与`connected`记为失败；
+    - `connected`、`schema_changed`、`failed` → `closed`：`closed`。
+
+    其余迁移都以`mcp_connection_state_conflict`拒绝，例如正在连接或已经连接的服务端不能再次
+    开始连接，已经关闭的连接不能记为失败。
     """
 
     def __init__(self, path: str | Path) -> None:
@@ -254,28 +269,12 @@ class SQLiteMcpStore:
             "WHERE server_id = ? ORDER BY sequence",
             (server_id,),
         ).fetchall()
-        try:
-            events = tuple(McpConnectionEvent.model_validate_json(row[2]) for row in rows)
-        except (ValidationError, ValueError, TypeError):
-            raise KernelError("mcp_store_corrupt", "MCP连接事件损坏") from None
-        previous: str | None = None
-        state: McpConnectionState | None = None
-        for index, (row, event) in enumerate(zip(rows, events, strict=True), start=1):
-            if (
-                row[0] != index
-                or row[1] != event.digest
-                or event.server_id != server_id
-                or event.sequence != index
-                or event.previous_digest != previous
-                or event.from_state != state
-            ):
-                raise KernelError("mcp_store_corrupt", "MCP连接事件链损坏")
-            previous = event.digest
-            state = event.to_state
+        events = _decode_events(rows)
+        last_digest, last_state = _verify_event_chain(server_id, rows, events)
         if (
             len(events) != current.sequence
-            or previous != current.last_event_digest
-            or state != current.state
+            or last_digest != current.last_event_digest
+            or last_state != current.state
         ):
             raise KernelError("mcp_store_corrupt", "MCP连接事件链与投影不一致")
         return events
@@ -290,16 +289,7 @@ class SQLiteMcpStore:
         if row is None:
             return None
         try:
-            snapshot = McpConnectionSnapshot(
-                server_id=server_id,
-                state=row[0],
-                sequence=row[1],
-                generation=row[2],
-                catalog_sha256=row[3],
-                last_event_digest=row[4],
-                error_code=row[5],
-                updated_at=datetime.fromisoformat(row[6]),
-            )
+            snapshot = _snapshot_from_row(server_id, row)
             event_row = self._db.execute(
                 "SELECT digest, payload FROM mcp_connection_events "
                 "WHERE server_id = ? AND sequence = ?",
@@ -310,13 +300,7 @@ class SQLiteMcpStore:
             event = McpConnectionEvent.model_validate_json(event_row[1])
         except (ValidationError, ValueError, TypeError):
             raise KernelError("mcp_store_corrupt", "MCP连接投影损坏") from None
-        if (
-            event_row[0] != snapshot.last_event_digest
-            or event.digest != snapshot.last_event_digest
-            or event.to_state != snapshot.state
-            or event.sequence != snapshot.sequence
-            or event.catalog_sha256 != snapshot.catalog_sha256
-        ):
+        if not _projection_matches_event(snapshot, event_row[0], event):
             raise KernelError("mcp_store_corrupt", "MCP连接投影与事件不一致")
         if snapshot.generation:
             catalog = self.catalog(server_id, snapshot.generation)
@@ -338,80 +322,52 @@ class SQLiteMcpStore:
         当前状态必须在`expected`之内；`expected`为空表示服务端还没有记录，此时只能迁移到
         connecting。给出`catalog`时它的代次必须正好是下一代，并与事件、投影一起写入。投影按原序号
         与原事件摘要做条件更新，被别的连接抢先更新时整体回滚。
+
+        步骤（全部在同一个事务里）：
+        1. `BEGIN IMMEDIATE`取得写锁，读取并核对当前投影（`_load_optional`）。
+        2. 确认迁移允许，得到新事件在链上的位置（`_next_link`）。
+        3. 给出`catalog`时写入新一代目录（`_insert_catalog`），投影改为引用它。
+        4. 构造新事件，写入新投影（`_write_projection`）与事件行，然后提交。
+
+        任何一步失败都回滚整个事务，库里不留下部分写入：`sqlite3.IntegrityError`（目录代次或
+        事件摘要与已有行冲突）转成`mcp_catalog_conflict`，其他异常原样抛出。
+
+        Raises:
+            KernelError: `mcp_connection_state_conflict`、`mcp_catalog_conflict`、
+                `mcp_store_corrupt`。
         """
         try:
             self._db.execute("BEGIN IMMEDIATE")
             current = self._load_optional(server_id)
-            if current is None:
-                if expected or target != "connecting":
-                    raise KernelError("mcp_connection_state_conflict", "MCP连接状态冲突")
-                sequence = 1
-                previous_digest = None
-                generation = 0
-                catalog_digest = None
-                from_state = None
-            else:
-                if current.state not in expected:
-                    raise KernelError("mcp_connection_state_conflict", "MCP连接状态冲突")
-                sequence = current.sequence + 1
-                previous_digest = current.last_event_digest
-                generation = current.generation
-                catalog_digest = current.catalog_sha256
-                from_state = current.state
+            link = _next_link(current, expected=expected, target=target)
+            generation, catalog_digest = link.generation, link.catalog_digest
             if catalog is not None:
-                if (
-                    catalog.server.server_id != server_id
-                    or catalog.generation != self.next_generation(server_id)
-                ):
-                    raise KernelError("mcp_catalog_conflict", "MCP目录代次与连接不一致")
-                self._db.execute(
-                    "INSERT INTO mcp_catalog_snapshots VALUES (?, ?, ?, ?)",
-                    (
-                        server_id,
-                        catalog.generation,
-                        catalog.catalog_sha256,
-                        catalog.model_dump_json(warnings="error"),
-                    ),
-                )
-                generation = catalog.generation
-                catalog_digest = catalog.catalog_sha256
+                self._insert_catalog(server_id, catalog)
+                generation, catalog_digest = catalog.generation, catalog.catalog_sha256
             now = utc_now()
             event = build_mcp_connection_event(
                 server_id=server_id,
-                sequence=sequence,
-                from_state=from_state,
+                sequence=link.sequence,
+                from_state=link.from_state,
                 to_state=target,
-                previous_digest=previous_digest,
+                previous_digest=link.previous_digest,
                 occurred_at=now,
                 catalog_sha256=catalog_digest,
                 error_code=error_code,
             )
-            values = (
+            projection = (
                 target,
-                sequence,
+                link.sequence,
                 generation,
                 catalog_digest,
                 event.digest,
                 error_code,
                 now.isoformat(),
             )
-            if current is None:
-                self._db.execute(
-                    "INSERT INTO mcp_connection_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (server_id, *values),
-                )
-            else:
-                changed = self._db.execute(
-                    "UPDATE mcp_connection_snapshots SET state = ?, sequence = ?, "
-                    "generation = ?, catalog_digest = ?, last_event_digest = ?, error_code = ?, "
-                    "updated_at = ? WHERE server_id = ? AND sequence = ? AND last_event_digest = ?",
-                    (*values, server_id, current.sequence, current.last_event_digest),
-                )
-                if changed.rowcount != 1:
-                    raise KernelError("mcp_connection_state_conflict", "MCP连接并发更新冲突")
+            _write_projection(self._db, server_id, current, projection)
             self._db.execute(
                 "INSERT INTO mcp_connection_events VALUES (?, ?, ?, ?)",
-                (server_id, sequence, event.digest, event.model_dump_json(warnings="error")),
+                (server_id, link.sequence, event.digest, event.model_dump_json(warnings="error")),
             )
             self._db.execute("COMMIT")
         except sqlite3.IntegrityError:
@@ -424,6 +380,26 @@ class SQLiteMcpStore:
             raise
         return self.load(server_id)
 
+    def _insert_catalog(self, server_id: str, catalog: McpCatalogSnapshot) -> None:
+        """在当前事务里写入新一代目录；目录不属于该服务端或代次不是下一代时失败。
+
+        Raises:
+            KernelError: `mcp_catalog_conflict`。
+        """
+        if catalog.server.server_id != server_id or catalog.generation != self.next_generation(
+            server_id
+        ):
+            raise KernelError("mcp_catalog_conflict", "MCP目录代次与连接不一致")
+        self._db.execute(
+            "INSERT INTO mcp_catalog_snapshots VALUES (?, ?, ?, ?)",
+            (
+                server_id,
+                catalog.generation,
+                catalog.catalog_sha256,
+                catalog.model_dump_json(warnings="error"),
+            ),
+        )
+
     def close(self) -> None:
         """关闭数据库连接；可重复调用。"""
         if not self._closed:
@@ -435,3 +411,160 @@ class SQLiteMcpStore:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+@dataclass(frozen=True)
+class _EventLink:
+    """下一条连接事件在服务端事件链上的位置，以及它从上一条事件继承的目录绑定。
+
+    Attributes:
+        sequence: 下一条事件的序号；第一条事件为1。
+        previous_digest: 上一条事件的摘要；第一条事件为None。
+        from_state: 迁移前的状态；第一条事件为None。
+        generation: 上一条事件引用的目录代次；还没有目录时为0。
+        catalog_digest: 上一条事件引用的目录摘要；还没有目录时为None。
+    """
+
+    sequence: int
+    previous_digest: str | None
+    from_state: McpConnectionState | None
+    generation: int
+    catalog_digest: str | None
+
+
+def _next_link(
+    current: McpConnectionSnapshot | None,
+    *,
+    expected: Collection[McpConnectionState],
+    target: McpConnectionState,
+) -> _EventLink:
+    """确认迁移是允许的，返回下一条事件在链上的位置。
+
+    服务端还没有记录时（`current`为None），只有`expected`为空且`target`为`connecting`才允许；
+    已有记录时，当前状态必须在`expected`之内。
+
+    Raises:
+        KernelError: `mcp_connection_state_conflict`，迁移不被允许。
+    """
+    if current is None:
+        if expected or target != "connecting":
+            raise KernelError("mcp_connection_state_conflict", "MCP连接状态冲突")
+        return _EventLink(
+            sequence=1, previous_digest=None, from_state=None, generation=0, catalog_digest=None
+        )
+    if current.state not in expected:
+        raise KernelError("mcp_connection_state_conflict", "MCP连接状态冲突")
+    return _EventLink(
+        sequence=current.sequence + 1,
+        previous_digest=current.last_event_digest,
+        from_state=current.state,
+        generation=current.generation,
+        catalog_digest=current.catalog_sha256,
+    )
+
+
+def _write_projection(
+    db: sqlite3.Connection,
+    server_id: str,
+    current: McpConnectionSnapshot | None,
+    projection: tuple[object, ...],
+) -> None:
+    """在当前事务里写入服务端的新投影：第一次插入，之后按原序号与原事件摘要做条件更新。
+
+    条件更新保证读到`current`之后没有别的连接改过这一行；更新到的行数不是1时说明被抢先
+    更新，抛出异常，由调用方回滚整个事务。
+
+    Args:
+        projection: 按列顺序排列的新投影：状态、序号、目录代次、目录摘要、最后事件摘要、
+            错误码、更新时间。
+
+    Raises:
+        KernelError: `mcp_connection_state_conflict`，投影已被并发更新。
+    """
+    if current is None:
+        db.execute(
+            "INSERT INTO mcp_connection_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (server_id, *projection),
+        )
+        return
+    changed = db.execute(
+        "UPDATE mcp_connection_snapshots SET state = ?, sequence = ?, "
+        "generation = ?, catalog_digest = ?, last_event_digest = ?, error_code = ?, "
+        "updated_at = ? WHERE server_id = ? AND sequence = ? AND last_event_digest = ?",
+        (*projection, server_id, current.sequence, current.last_event_digest),
+    )
+    if changed.rowcount != 1:
+        raise KernelError("mcp_connection_state_conflict", "MCP连接并发更新冲突")
+
+
+def _snapshot_from_row(server_id: str, row: Any) -> McpConnectionSnapshot:
+    """把`mcp_connection_snapshots`的一行（不含`server_id`列）解析成连接投影。
+
+    Raises:
+        ValidationError: 列值不符合`McpConnectionSnapshot`。
+        TypeError: `updated_at`不是字符串。
+        ValueError: `updated_at`不是ISO 8601时间。
+    """
+    return McpConnectionSnapshot(
+        server_id=server_id,
+        state=row[0],
+        sequence=row[1],
+        generation=row[2],
+        catalog_sha256=row[3],
+        last_event_digest=row[4],
+        error_code=row[5],
+        updated_at=datetime.fromisoformat(row[6]),
+    )
+
+
+def _projection_matches_event(
+    snapshot: McpConnectionSnapshot, stored_digest: object, event: McpConnectionEvent
+) -> bool:
+    """判断投影与它的最后一条事件一致：摘要、目标状态、序号和目录摘要都相同。
+
+    `stored_digest`是事件行`digest`列的值，它也必须等于投影记下的最后事件摘要。
+    """
+    return (
+        stored_digest == snapshot.last_event_digest
+        and event.digest == snapshot.last_event_digest
+        and event.to_state == snapshot.state
+        and event.sequence == snapshot.sequence
+        and event.catalog_sha256 == snapshot.catalog_sha256
+    )
+
+
+def _decode_events(rows: list[Any]) -> tuple[McpConnectionEvent, ...]:
+    """解析事件行的`payload`列；任何一行无法解析时按`mcp_store_corrupt`失败。"""
+    try:
+        return tuple(McpConnectionEvent.model_validate_json(row[2]) for row in rows)
+    except (ValidationError, ValueError, TypeError):
+        raise KernelError("mcp_store_corrupt", "MCP连接事件损坏") from None
+
+
+def _verify_event_chain(
+    server_id: str, rows: list[Any], events: tuple[McpConnectionEvent, ...]
+) -> tuple[str | None, McpConnectionState | None]:
+    """核对事件链的每一环，返回链尾事件的摘要与目标状态；没有事件时两者都是None。
+
+    第`n`条事件（从1开始）必须满足：行的序号列与事件的序号都是`n`，行的摘要列等于事件摘要，
+    事件属于`server_id`，事件的前序摘要等于上一条事件的摘要、起始状态等于上一条事件的目标
+    状态（第一条事件两者都是None）。
+
+    Raises:
+        KernelError: `mcp_store_corrupt`，任何一环不满足。
+    """
+    previous_digest: str | None = None
+    state: McpConnectionState | None = None
+    for index, (row, event) in enumerate(zip(rows, events, strict=True), start=1):
+        if (
+            row[0] != index
+            or row[1] != event.digest
+            or event.server_id != server_id
+            or event.sequence != index
+            or event.previous_digest != previous_digest
+            or event.from_state != state
+        ):
+            raise KernelError("mcp_store_corrupt", "MCP连接事件链损坏")
+        previous_digest = event.digest
+        state = event.to_state
+    return previous_digest, state
