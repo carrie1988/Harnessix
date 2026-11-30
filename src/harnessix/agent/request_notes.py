@@ -17,25 +17,22 @@
 
 判定只读本Turn已持久化的事实与当前时刻；说明Item的身份由Turn与关口（或目录说明序号）派生，
 说明一经写入即是持久事实，重放不再读时钟。
-非职责：不做预算准入（仍由Runtime与Reducer负责），不改变可执行集合，不替模型收尾。
+非职责：不做预算准入（仍由Runtime与Reducer负责），不改变可执行集合，不替模型收尾；
+本模块只判定并构造说明事件，把它们写入Session的是`host_notices.HostNoticePublisher`。
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from contextlib import AbstractAsyncContextManager
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta
 from enum import IntEnum
-from typing import Protocol
 from uuid import UUID, uuid5
 
 from harnessix.agent.completion_guard import host_notice_events
 from harnessix.agent.ports import ModelToolSelection, ModelToolView
-from harnessix.domain.models import ToolDescriptor, utc_now
+from harnessix.domain.models import ToolDescriptor
 from harnessix.models._history import tool_catalog_update
-from harnessix.session.ports import SessionStore
-from harnessix.thread.models import EventDraft, TextContent, Turn, TurnStatus
-from harnessix.thread.reducer import get_turn
+from harnessix.thread.models import EventDraft, TextContent, Turn
 
 REQUEST_NOTES_VERSION = "harnessix.request-notes/v1"
 # “最后十次调用”关口：留给收尾（落实改动、验证、可能的一次修复、最终答复）的调用数。
@@ -67,19 +64,6 @@ _ADVICE = {
         "most relevant test or command, then reply with your final summary."
     ),
 }
-
-
-class RequestNotesHost(Protocol):
-    store: SessionStore
-    _history_notes: bool
-    _limits_notice: bool
-    _model_tool_view: ModelToolView | None
-
-    def _model_tools_for_turn(self, turn: Turn) -> ModelToolSelection: ...
-
-    def _model_facing_definitions(self) -> tuple[ToolDescriptor, ...]: ...
-
-    def _lock(self, thread_id: UUID) -> AbstractAsyncContextManager[None]: ...
 
 
 def budget_note_item_id(turn_id: UUID, level: BudgetLevel) -> UUID:
@@ -231,7 +215,7 @@ def request_note_events(
 ) -> list[EventDraft]:
     """下一步模型请求之前到期的说明事件；没有到期的说明时为空。
 
-    catalog是本步目录说明的完整正文（不需要说明时为None，见_catalog_note）：与本Turn上一条不同才发。
+    catalog是本步目录说明的完整正文（不需要说明时为None，见catalog_note）：与本Turn上一条不同才发。
     更紧的预算关口已提醒过时，不再补发较松的关口。now为None时不看时间预算。
     limits为真时，本Turn还没有发起过模型请求且没有上限说明，就先写一条：只在Turn开头写，
     中途才开启（例如升级后续跑的Turn）不补发。
@@ -255,35 +239,6 @@ def request_note_events(
     return events
 
 
-async def append_request_notes(host: RequestNotesHost, thread_id: UUID, turn: Turn) -> None:
-    """为下一步模型请求补记到期的说明；宿主两个开关（history_notes、limits_notice）都没开时不做任何事。
-
-    先用调用方手里的Turn快照判断，绝大多数步骤没有到期的说明，不加锁也不读Session；
-    有到期的说明时在线程CAS内重读并重判后追加。Turn已离开准备阶段（如正在取消）时不写。
-    """
-    now = utc_now()
-    if not _due_notes(host, turn, now):
-        return
-    async with host._lock(thread_id):
-        thread = await host.store.get_thread(thread_id)
-        current = get_turn(thread, turn.turn_id)
-        if current.status != TurnStatus.PREPARING_CONTEXT:
-            return
-        events = _due_notes(host, current, now)
-        if events:
-            await host.store.append(thread_id, events, expected_sequence=thread.sequence)
-
-
-def _due_notes(host: RequestNotesHost, turn: Turn, now: datetime) -> list[EventDraft]:
-    """按宿主开关判断本步到期的说明；只开limits_notice时不写目录说明（仍由Provider映射附加）。"""
-    if host._history_notes:
-        catalog = _catalog_note(host, turn)
-        return request_note_events(turn, catalog, now, limits=host._limits_notice)
-    if host._limits_notice:
-        return request_note_events(turn, None, now, limits=True)
-    return []
-
-
 def _tokens_left(turn: Turn) -> int:
     return max(0, turn.budget.max_tokens - turn.usage.total_tokens)
 
@@ -300,16 +255,21 @@ def _catalog_notes(turn: Turn) -> list[str]:
     return texts
 
 
-def _catalog_note(host: RequestNotesHost, turn: Turn) -> str | None:
-    """本步的目录说明正文；可执行集合与选择约束在本Turn还没有变过时不需要说明。
+def catalog_note(
+    turn: Turn, selection: ModelToolSelection, advertised: Sequence[ToolDescriptor]
+) -> str | None:
+    """本步的目录说明正文；可执行集合与选择约束在本Turn还没有变过时不需要说明，返回None。
 
-    没有工具视图，或视图至今没有收窄任何东西（例如只在用户要求收尾之后才收走工具的视图）：
-    请求里的工具定义就是全部可调用的工具。收窄之后的每次变化（包括恢复为全部）都说明。
+    只在配置了工具视图时调用。视图至今没有收窄任何东西（例如只在用户要求收尾之后才收走工具的
+    视图）时，请求里的工具定义就是全部可调用的工具，不发说明。收窄之后的每次变化（包括恢复为
+    全部）都说明。
+
+    Args:
+        turn: 当前Turn，用于读取本Turn已发出的目录说明。
+        selection: 视图为本步选出的工具与选择约束。
+        advertised: 没有视图时会向模型广告的全部工具。
     """
-    if host._model_tool_view is None:
-        return None
-    selection = host._model_tools_for_turn(turn)
-    if _unrestricted(host, selection) and not _catalog_notes(turn):
+    if _unrestricted(selection, advertised) and not _catalog_notes(turn):
         return None
     return _HOST_NOTICE + tool_catalog_update(
         (tool.name for tool in selection.tools),
@@ -319,7 +279,7 @@ def _catalog_note(host: RequestNotesHost, turn: Turn) -> str | None:
     )
 
 
-def _unrestricted(host: RequestNotesHost, selection: ModelToolSelection) -> bool:
+def _unrestricted(selection: ModelToolSelection, advertised: Sequence[ToolDescriptor]) -> bool:
     """视图的选择与没有视图时相同：全部可广告的工具、自由选择、没有附带说明。"""
     constraints = (
         selection.choice,
@@ -328,5 +288,5 @@ def _unrestricted(host: RequestNotesHost, selection: ModelToolSelection) -> bool
         selection.exclusive_tool_groups,
     )
     return constraints == ("auto", None, None, ()) and [tool.name for tool in selection.tools] == [
-        tool.name for tool in host._model_facing_definitions()
+        tool.name for tool in advertised
     ]

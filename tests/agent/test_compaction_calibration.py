@@ -15,7 +15,7 @@ from harnessix.agent.compaction_calibration import (
     observed_input,
     relaxed_target_limit,
 )
-from harnessix.agent.model_history_runtime import _compaction_backed_off
+from harnessix.agent.model_history_runtime import compaction_backed_off
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.context.compaction_runtime_contracts import CompactionTokenWindow
 from harnessix.context.contracts import ContextInspection, ContextLimits
@@ -266,12 +266,17 @@ def test_a_skipped_compaction_never_backs_off_past_the_trigger_ceiling():
 
     probe = history(1)
     overhead = len(history_document(probe.history[0]).encode()) - 1
-    assert _compaction_backed_off(host, seen, turn_id, history(ceiling - overhead))
-    assert not _compaction_backed_off(host, seen, turn_id, history(ceiling - overhead + 1))
+    backoff = host._compaction_backoff
+    assert compaction_backed_off(backoff, window, seen, turn_id, history(ceiling - overhead))
+    assert not compaction_backed_off(
+        backoff, window, seen, turn_id, history(ceiling - overhead + 1)
+    )
     # 没有窗口或观测时不设上限，沿用原退避。
     unbounded = SimpleNamespace(_compaction_backoff=host._compaction_backoff, _token_window=None)
     assert backoff_ceiling(None, seen) is None and backoff_ceiling(window, thread()) is None
-    assert _compaction_backed_off(unbounded, seen, turn_id, history(80_000))
+    assert compaction_backed_off(
+        unbounded._compaction_backoff, unbounded._token_window, seen, turn_id, history(80_000)
+    )
 
 
 def test_recent_groups_may_widen_the_target_only_halfway_to_the_trigger():

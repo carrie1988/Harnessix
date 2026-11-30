@@ -2,7 +2,7 @@
 
 模型改坏了原本通过的检查时，常把失败归咎于环境，而“哪条命令在哪次补丁之前通过、之后失败”
 宿主早已落账。说明的内容由注入的来源（ToolStepNoticeSource）只读Thread持久事实推导，本模块
-只负责发布（ADR 0135）：
+判定是否该发、给出身份与正文，写入Session由`host_notices.HostNoticePublisher`完成（ADR 0135）：
 
 - 说明落为紧随该步工具结果的一条用户消息Item，与完成守卫共用host_notice_events，进入持久历史，
   后续请求只在末尾追加。不写进工具结果本身：命令结果的output与输出Artifact逐字段绑定，
@@ -14,15 +14,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import Protocol
 from uuid import UUID, uuid5
 
 from harnessix.agent.completion_guard import host_notice_events
 from harnessix.agent.ports import ToolStepNoticeSource
-from harnessix.session.ports import SessionStore
-from harnessix.thread.models import EventPayload, Thread, Turn, TurnStatus
-from harnessix.thread.reducer_support import get_turn
+from harnessix.thread.models import EventDraft, Thread, Turn, TurnStatus
 
 STEP_NOTICE_VERSION = "harnessix.tool-step-notice/v1"
 MAX_STEP_NOTICES_PER_TURN = 6
@@ -30,15 +26,6 @@ MAX_STEP_NOTICE_CHARS = 2000
 _HOST_NOTICE_PREFIX = "[Harnessix host notice] "
 # 工具结果落账后Turn只会停在这两个状态；取消等其他状态不再接受新的用户消息Item。
 _OPEN_STATUSES = frozenset({TurnStatus.EXECUTING_TOOLS, TurnStatus.PREPARING_CONTEXT})
-
-
-class StepNoticeHost(Protocol):
-    store: SessionStore
-    _step_notices: ToolStepNoticeSource | None
-
-    async def _commit(
-        self, thread_id: UUID, turn_id: UUID, payloads: Sequence[EventPayload]
-    ) -> Thread: ...
 
 
 def step_notice_item_id(turn_id: UUID, step: int) -> UUID:
@@ -65,15 +52,16 @@ def step_notice_text(source: ToolStepNoticeSource, thread: Thread, turn: Turn) -
     return (_HOST_NOTICE_PREFIX + facts)[:MAX_STEP_NOTICE_CHARS]
 
 
-async def append_step_notice(host: StepNoticeHost, thread_id: UUID, turn_id: UUID) -> None:
-    """在一步的全部工具结果落账之后调用；有事实时追加一条宿主说明，否则不产生事件。"""
-    source = host._step_notices
-    if source is None:
-        return
-    thread = await host.store.get_thread(thread_id)
-    turn = get_turn(thread, turn_id)
+def step_notice_events(
+    source: ToolStepNoticeSource, thread: Thread, turn: Turn
+) -> list[EventDraft]:
+    """本步应发的工具步骤说明事件；没有可说的事实、本步已发过或达到上限时返回空列表。
+
+    身份由Turn与当前步骤派生（`step_notice_item_id`），重放同一Thread得到同样的事件。
+    """
     text = step_notice_text(source, thread, turn)
     if text is None:
-        return
-    drafts = host_notice_events(turn_id, step_notice_item_id(turn_id, turn.model_steps), text)
-    await host._commit(thread_id, turn_id, [draft.payload for draft in drafts])
+        return []
+    return host_notice_events(
+        turn.turn_id, step_notice_item_id(turn.turn_id, turn.model_steps), text
+    )

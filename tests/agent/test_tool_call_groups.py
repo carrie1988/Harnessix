@@ -225,7 +225,7 @@ async def test_allowed_calls_and_host_rules_are_not_advertised(tmp_path, names):
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "正常调用", request_id="allowed")
-        selected = runtime._select_model_tools(turn, tools.definitions())
+        selected = runtime._services.catalog.select_model_tools(turn, tools.definitions())
     assert turn.status == TurnStatus.COMPLETED
     assert sorted(call.tool for call in tools.calls) == sorted(names)
     assert selected.exclusive_tool_groups == GROUPS
@@ -271,7 +271,7 @@ async def test_selection_keeps_groups_choice_and_forced_tool_when_reordering(tmp
         turn = await runtime.run_turn(
             thread.thread_id, "强制选择", request_id="forced", budget=Budget(max_steps=1)
         )
-        selected = runtime._select_model_tools(turn, tools.definitions())
+        selected = runtime._services.catalog.select_model_tools(turn, tools.definitions())
     assert selected == ModelToolSelection(tools.definitions(), "required", "Test", GROUPS)
     assert provider.requests[0].tool_choice == "required"
     assert provider.requests[0].forced_tool == "Test" and len(tools.calls) == 1

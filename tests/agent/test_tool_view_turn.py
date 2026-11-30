@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.agent import runtime as runtime_module
+from harnessix.agent import tool_catalog as tool_catalog_module
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.request_notes import (
     request_note_events,
@@ -15,6 +15,7 @@ from harnessix.agent.request_notes import (
     without_request_notes,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_catalog import ToolCatalog
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.wrap_up import WRAP_UP_STEER, WrapUpToolView
@@ -98,20 +99,20 @@ async def test_every_selection_of_a_product_turn_equals_the_deep_copy_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """每次选择都再用深拷贝的Turn选一遍并逐项比对：共享路径不改变任何一步的工具目录。"""
-    original = AgentRuntime._select_model_tools
+    original = ToolCatalog.select_model_tools
     compared: list[bool] = []
 
-    def both(self: AgentRuntime, turn: Turn, available: tuple[ToolDescriptor, ...]):  # type: ignore[no-untyped-def]
+    def both(self: ToolCatalog, turn: Turn, available: tuple[ToolDescriptor, ...]):  # type: ignore[no-untyped-def]
         shared = original(self, turn, available)
         with monkeypatch.context() as patch:
             patch.setattr(
-                runtime_module, "tool_view_turn", lambda _view, t: without_request_notes(t)
+                tool_catalog_module, "tool_view_turn", lambda _view, t: without_request_notes(t)
             )
             copied = original(self, turn, available)
         compared.append(shared == copied)
         return shared
 
-    monkeypatch.setattr(AgentRuntime, "_select_model_tools", both)
+    monkeypatch.setattr(ToolCatalog, "select_model_tools", both)
     provider = ScriptedProvider([tool_step("test.read"), tool_step("test.read"), answer("done")])
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),

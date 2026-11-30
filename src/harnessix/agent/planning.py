@@ -4,21 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Sequence
-from contextlib import AbstractAsyncContextManager
-from typing import Any, Protocol
+from collections.abc import Sequence
+from typing import Any
 from uuid import UUID, uuid5
 
 from pydantic import Field
 
+from harnessix.agent.kernel_services import KernelServices
+from harnessix.agent.tool_result_protection import validate_tool_result
 from harnessix.context.compaction_contracts import CompactionAnchor
 from harnessix.context.tool_result_view import history_document, history_items
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
-from harnessix.domain.publication import PublicOutputProtection, protect_json
+from harnessix.domain.publication import protect_json
 from harnessix.models.contracts import ToolCallCompleted, ToolCallRejected
-from harnessix.session.ports import SessionStore
 from harnessix.thread.approvals import remaining_seconds, tool_fingerprint
 from harnessix.thread.models import (
     EventDraft,
@@ -96,18 +96,6 @@ def plan_calls_last(proposals: Sequence[_Proposal], enabled: bool) -> list[_Prop
     不读写工作区，后移不改变其他调用的输入与效果。未启用内置规划时同名工具不属于本模块，保持原序。
     """
     return sorted(proposals, key=_is_plan_call) if enabled else list(proposals)
-
-
-class PlanningHost(Protocol):
-    store: SessionStore
-    _public_output_protection: PublicOutputProtection | None
-    _fault: Callable[[str], None]
-
-    def _lock(self, thread_id: UUID) -> AbstractAsyncContextManager[None]: ...
-
-    def _validate_result(
-        self, result: ToolResultContent, call: ToolCallContent, max_chars: int
-    ) -> ToolResultContent: ...
 
 
 def _with_step_ids(arguments: dict[str, Any]) -> dict[str, Any]:
@@ -207,12 +195,32 @@ def _completed_item(item_id: UUID, content: ToolResultContent | PlanContent) -> 
 
 
 async def execute_plan_update(
-    host: PlanningHost, thread_id: UUID, turn_id: UUID, call: ToolCallContent, cancel: CancelToken
+    services: KernelServices,
+    thread_id: UUID,
+    turn_id: UUID,
+    call: ToolCallContent,
+    cancel: CancelToken,
 ) -> None:
-    """同一事务结算调用、进入准备阶段并追加计划；失败反馈不产生计划。"""
+    """同一事务结算`update_plan`调用、进入准备阶段并追加计划；失败反馈不产生计划。
+
+    整个过程持有Thread锁：读取最新Turn→确认调用仍待结算→构造结果（与计划）→公开保护检查→
+    再次确认调用仍待结算、未取消、未超时→一次追加。保护检查可能耗时，所以检查之后还要复核。
+
+    Args:
+        services: 内核共用依赖（Session、Thread锁、公开保护、故障注入点）。
+        thread_id: 目标Thread。
+        turn_id: 当前Turn。
+        call: 已持久化、尚无结果的`update_plan`调用。
+        cancel: 取消令牌。
+
+    Raises:
+        TurnCancelled: 令牌已取消或Turn正在取消；不写入任何事件。
+        KernelError: 调用已不在待结算工具组（`tool_call_not_pending`）、Turn期限或Token已耗尽、
+            计划或结果超过输出上限，或公开保护拒绝；不写入任何事件。
+    """
     parsed, violation = _decode_plan(call)
-    async with host._lock(thread_id):
-        thread = await host.store.get_thread(thread_id)
+    async with services.thread_lock(thread_id):
+        thread = await services.store.get_thread(thread_id)
         turn = get_turn(thread, turn_id)
         _require_active_call(turn, call, cancel)
         plan_id = uuid5(call.call_id, _PLAN_ITEM_NAMESPACE)
@@ -235,7 +243,7 @@ async def execute_plan_update(
                     "self_reported": True,
                 },
             )
-        checked = host._validate_result(result, call, turn.budget.max_output_chars)
+        checked = validate_tool_result(result, call, turn.budget.max_output_chars)
         payloads = _completed_item(uuid5(call.call_id, "harnessix.plan-result/v1"), checked)
         if checked.outcome == "succeeded":
             assert parsed is not None
@@ -250,18 +258,18 @@ async def execute_plan_update(
             )
         # 扫描实际发布批次，包括失败结果；保护后仍须在原锁内复核取消和期限。
         await protect_json(
-            host._public_output_protection,
+            services.public_output_protection,
             [payload.model_dump(mode="json") for payload in payloads],
             cancel,
         )
-        host._fault("runtime.before_plan_update_commit")
+        services.fault("runtime.before_plan_update_commit")
         _require_active_call(turn, call, cancel)
-        await host.store.append(
+        await services.store.append(
             thread_id,
             [EventDraft(turn_id=turn_id, payload=payload) for payload in payloads],
             expected_sequence=thread.sequence,
         )
-    host._fault("runtime.after_plan_update_commit")
+    services.fault("runtime.after_plan_update_commit")
 
 
 def planning_history_anchors(thread: Thread) -> tuple[CompactionAnchor, ...]:

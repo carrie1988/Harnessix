@@ -12,12 +12,13 @@
 
 写短的摘要请求（ADR 0182）：本Turn有摘要被输出上限截断之后，两种形态都在原说明后写明输出容量并要求
 写短（`concise_summary_text`）；预算压力压缩的指令本来就写明容量，不变。
+
+本模块只按给定的参数构造请求，不读取Session、不准备Context、不调用Provider；选择形态、准备共用
+前缀所需的Context并发出请求的是`compaction_runner.CompactionCoordinator`。
 """
 
 from __future__ import annotations
 
-from copy import deepcopy
-from typing import Protocol
 from uuid import uuid5
 
 from harnessix.agent.model_input_budget import estimate_model_input_tokens
@@ -26,12 +27,7 @@ from harnessix.agent.turn_budget_compaction import (
     summary_request_item,
 )
 from harnessix.context.compaction import PreparedCompaction
-from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
-from harnessix.context.contracts import PreparedContext
-from harnessix.context.tool_result_view import PreparedModelHistory
-from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import ModelRequest, ToolCallCompleted, ToolCallRejected
 from harnessix.thread.models import Item, ItemStatus, TextContent, Thread, Turn
 
@@ -64,49 +60,35 @@ def concise_summary_text(base: str, capacity: int) -> str:
     )
 
 
-class SummaryRequestHost(Protocol):
-    _compaction: CompactionRuntimeConfig | None
-    _history_notes: bool
-
-    def _model_tools_for_turn(self, turn: Turn) -> ModelToolSelection: ...
-
-    def _model_facing_definitions(self) -> tuple[ToolDescriptor, ...]: ...
-
-    async def _prepare_budget_context(
-        self,
-        thread: Thread,
-        prepared: PreparedModelHistory,
-        token: CancelToken,
-        selection: ModelToolSelection,
-    ) -> PreparedContext | None: ...
-
-
-async def summary_request(
-    host: SummaryRequestHost,
+def independent_summary_request(
     thread: Thread,
     turn: Turn,
     planned: PreparedCompaction,
     model_step: int,
-    token: CancelToken,
     *,
+    capacity: int,
     summary_instructions: str,
-    shared_prefix: bool,
     concise: bool = False,
 ) -> ModelRequest:
-    """本次压缩发给摘要Provider的请求；共用前缀不成立时退回独立请求。
+    """构造独立的摘要请求：较早历史打包成一份不可信数据，配专用的摘要指令，不带工具。
 
-    concise：本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
+    Args:
+        thread: 当前Thread。
+        turn: 当前Turn；剩余Token预算由它的预算与已用量得出。
+        planned: 本次压缩的规划结果，摘要来源取自其中。
+        model_step: 摘要之后将要发起的主模型步骤号。
+        capacity: 摘要输出的Token上限（压缩配置的`max_summary_output_tokens`）。
+        summary_instructions: 摘要指令。
+        concise: 本Turn有摘要被截断过，指令写明容量并要求写短（ADR 0182）。
+
+    Returns:
+        可直接交给摘要Provider的请求；输出上限取容量与剩余预算中较小的一个。
+
+    Raises:
+        KernelError: `budget_exceeded`，保守估算的输入加最小输出已超过剩余Token预算。
     """
-    assert host._compaction is not None
     remaining = turn.budget.max_tokens - turn.usage.total_tokens
-    if shared_prefix:
-        request = await _shared_prefix_request(
-            host, thread, turn, planned, model_step, token, concise=concise
-        )
-        if request is not None:
-            return request
     source_item = summary_request_item(planned)
-    capacity = host._compaction.max_summary_output_tokens
     instructions = (
         concise_summary_text(summary_instructions, capacity) if concise else summary_instructions
     )
@@ -156,27 +138,31 @@ def shared_prefix_note_item(
     )
 
 
-async def _shared_prefix_request(
-    host: SummaryRequestHost,
+def shared_prefix_summary_request(
     thread: Thread,
     turn: Turn,
     planned: PreparedCompaction,
     model_step: int,
-    token: CancelToken,
     *,
+    selection: ModelToolSelection,
+    instructions: str | None,
+    capacity: int,
     concise: bool,
+    notes_in_history: bool,
 ) -> ModelRequest | None:
-    assert host._compaction is not None
-    capacity = host._compaction.max_summary_output_tokens
-    selection = deepcopy(host._model_tools_for_turn(turn))
-    try:
-        # 与下一次主请求相同的Context准备：同样的历史与工具得到同样的系统指令。
-        context = await host._prepare_budget_context(
-            thread, planned.model_history, token, selection
-        )
-    except KernelError:
-        return None
-    instructions = context.instructions if context is not None else None
+    """构造沿用主请求前缀的摘要请求；剩余预算放不下时返回None，由调用方退回独立请求。
+
+    Args:
+        thread: 当前Thread。
+        turn: 当前Turn；剩余Token预算由它的预算与已用量得出。
+        planned: 本次压缩的规划结果，其模型历史就是下一次主请求的历史。
+        model_step: 摘要之后将要发起的主模型步骤号。
+        selection: 本步视图选出的工具；只作为线上目录出现，本步一律不可执行。
+        instructions: 与下一次主请求相同的Context准备得到的系统指令；未配置Context端口时为None。
+        capacity: 摘要输出的Token上限。
+        concise: 本Turn有摘要被截断过，末尾说明写明容量并要求写短（ADR 0182）。
+        notes_in_history: 宿主说明是否已落为历史Item（与主请求保持一致）。
+    """
     earlier = planned.model_history.history
     history = (*earlier, shared_prefix_note_item(planned, capacity if concise else None))
     # 线上工具与主请求相同：本步视图选出的工具；本步一律不可执行。
@@ -201,5 +187,5 @@ async def _shared_prefix_request(
         budget=turn.budget,
         remaining_tokens=allowed_output_tokens,
         tool_notice=selection.notice,
-        notes_in_history=host._history_notes,
+        notes_in_history=notes_in_history,
     )

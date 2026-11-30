@@ -1008,9 +1008,9 @@ async def test_denied_route_recovers_before_failed_result_is_persisted(
 
         monkeypatch.setattr(WorkspacePatchActionExecutor, "execute", forbidden_execute)
         monkeypatch.setattr(
-            runtime._trusted_actions,
+            runtime._services.trusted_actions,
             "_state",
-            replace(runtime._trusted_actions._state, fault=stop_before_result),
+            replace(runtime._services.trusted_actions._state, fault=stop_before_result),
         )
         provider.steps = (_action_step(no_change_proposal() if no_change else bad_proposal()),)
         thread = await runtime.create_thread(str(root))

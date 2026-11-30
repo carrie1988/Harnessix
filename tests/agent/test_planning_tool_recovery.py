@@ -89,7 +89,9 @@ async def test_reexecuting_a_settled_call_never_publishes_another_plan(tmp_path,
         if cancelled:
             token.cancel()
         with pytest.raises(TurnCancelled if cancelled else KernelError) as caught:
-            await execute_plan_update(runtime, thread.thread_id, turn.turn_id, call, token)
+            await execute_plan_update(
+                runtime._services, thread.thread_id, turn.turn_id, call, token
+            )
         if not cancelled:
             assert caught.value.code == "tool_call_not_pending"
         assert await store.get_thread(thread.thread_id) == before

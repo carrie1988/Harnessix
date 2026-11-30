@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.agent import runtime as runtime_module
+from harnessix.agent import compaction_runner
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts import batch_verify
 from harnessix.artifacts import sqlite as artifact_sqlite
@@ -248,7 +248,7 @@ async def test_verifier_cancellation_timeout_drains_without_provider_or_decision
 
     monkeypatch.setattr("harnessix.artifacts.batch_verify.verify_references", block)
     if kind == "timeout":
-        monkeypatch.setattr(runtime_module, "HISTORY_ARTIFACT_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(compaction_runner, "HISTORY_ARTIFACT_TIMEOUT_SECONDS", 0.05)
         monkeypatch.setattr(host_stall, "STALL_RETRY_DELAYS_SECONDS", (0.0, 0.0))
     provider = FakeProvider()
     async with CodingToolRuntime(tmp_path / "repo", artifacts=artifacts) as tools:
@@ -295,7 +295,7 @@ async def test_a_host_stall_during_verification_is_retried_and_the_turn_continue
         return await real(*args, **kwargs)
 
     monkeypatch.setattr(batch_verify, "verify_references", stall_once)
-    monkeypatch.setattr(runtime_module, "HISTORY_ARTIFACT_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(compaction_runner, "HISTORY_ARTIFACT_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(host_stall, "STALL_RETRY_DELAYS_SECONDS", (0.01, 0.01))
     provider = FakeProvider()
     async with CodingToolRuntime(tmp_path / "repo", artifacts=artifacts) as tools:
