@@ -359,4 +359,5 @@ async def test_a_single_event_that_is_still_rejected_is_reported_as_before(
 
         assert error.value.code == "public_output_limit"
         assert transport.limits("events/replay") == [16, 8, 4, 2, 1]
-        assert session.connection.phase is not ConnectionPhase.READY
+        # 连接本身没坏：回到就绪（此前停在HYDRATING，之后每个操作都被拒）。
+        assert session.connection.phase is ConnectionPhase.READY

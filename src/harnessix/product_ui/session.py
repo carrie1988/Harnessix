@@ -256,7 +256,10 @@ class RecoverableAgentSession:
                 self._state_store.select_thread(thread_id)
                 self._views[thread_id] = view
             except (AgentSDKError, ProductUIError) as error:
-                self.connection = _connection_after_error(self.connection, error)
+                # 非连接类错误（如单个历史事件超过公开数据上限）说明连接本身没坏：回到READY，
+                # 不停在HYDRATING——那样之后每个操作都报connection_not_ready，Ctrl+R也不出现。
+                ready = ProductConnection(generation, ConnectionPhase.READY)
+                self.connection = _connection_after_error(ready, error)
                 raise
             self.connection = ProductConnection(generation, ConnectionPhase.READY)
             return view

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 81
+version: 82
 code_revision: 1db45d3c93e42f25ad0ce6a22c675d170a2277b2
 owners:
   - product
@@ -23,6 +23,7 @@ related_tests:
   - tests/product_ui/test_state_store.py
   - tests/product_ui/test_projection.py
   - tests/product_ui/test_recoverable_session.py
+  - tests/product_ui/test_tui_recovery.py
   - tests/product_ui/test_controller.py
   - tests/product_ui/test_controller_interactions.py
   - tests/product_ui/test_interactions.py
@@ -43,6 +44,11 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：出错后界面仍可恢复
+
+- **会话打不开后界面仍可操作**：[`RecoverableAgentSession.hydrate_thread`](../../src/harnessix/product_ui/session.py)遇到非连接类错误（例如单个历史事件超过公开数据保护上限，页长减半到1仍被拒）时，连接回到`READY`再按`_connection_after_error`映射：连接类错误与Product UI自身的投影错误照旧进入`BROKEN`。此前连接停在`HYDRATING`，之后每个操作都报`connection_not_ready`，控制器却是就绪状态，不显示`Ctrl+R`，只能退出；现在可以换一个会话或新建会话。
+- 回归见`tests/product_ui/test_tui_recovery.py`与`tests/product_ui/test_recoverable_session.py`；设计见[tui-error-recovery](../changes/tui-error-recovery.md)。
 
 ## 当前增量：压缩较早的对话时写明在做什么（ADR 0167）
 
@@ -559,6 +565,7 @@ stateDiagram-v2
     HANDSHAKING --> BROKEN: any handshake failure
     READY --> HYDRATING: hydrate thread
     HYDRATING --> READY: replay complete and cursor committed
+    HYDRATING --> READY: non-connection SDK error (thread unreadable)
     HYDRATING --> BROKEN: protocol projection or state failure
     READY --> BROKEN: connection-class SDK error
     BROKEN --> CONNECTING: connect new generation
