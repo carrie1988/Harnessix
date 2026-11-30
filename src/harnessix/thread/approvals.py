@@ -1,4 +1,11 @@
-"""持久Agent状态机：校验审批请求指纹、有效期与决策绑定。"""
+"""审批与执行指纹的纯函数：计算指纹、查找审批Item、核对审批请求与调用的绑定和时效。
+
+指纹是规范JSON（键排序、紧凑分隔、拒绝NaN）的SHA-256，把审批或执行准入绑定到确定的Thread、Turn、
+Workspace与完整调用；调用或计划有任何变化，指纹就不再匹配。指纹不是密码学凭证，也不代表文件内容；
+磁盘与宿主侧的事实由各桥接自行核对。
+
+不负责：作出审批决定、执行工具、持久化事件。
+"""
 
 from __future__ import annotations
 
@@ -40,11 +47,14 @@ from harnessix.thread.models import (
 )
 from harnessix.tools.workspace import digest
 
+# 只读审批与执行作用域指纹里的策略版本，与ApprovalRequestContent.policy_version取值相同。
 READ_ONLY_POLICY_VERSION = "kernel-read-only/v1"
+# 导出Trusted Action Plan ID的UUIDv5命名空间；改动它会让已持久化的调用导出不同的Plan ID。
 _TRUSTED_ACTION_NAMESPACE = UUID("f5cc2cc0-5b13-4f37-bd6e-7b3111b10c03")
 
 
 def _fingerprint(value: object) -> str:
+    """规范JSON（键排序、紧凑分隔、保留非ASCII、拒绝NaN）的SHA-256十六进制摘要。"""
     return hashlib.sha256(
         json.dumps(
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
@@ -53,6 +63,11 @@ def _fingerprint(value: object) -> str:
 
 
 def tool_fingerprint(definition: ToolDescriptor) -> str:
+    """工具定义的契约指纹，即ToolDescriptor规范JSON的摘要。
+
+    调用发起时写入ToolCallContent；执行前与当前定义比对，任何字段变化都使旧调用不能执行
+    （tools.runtime以`tool_contract_changed`拒绝）。
+    """
     return _fingerprint(definition.model_dump(mode="json"))
 
 
@@ -63,7 +78,10 @@ def request_fingerprint(
     *,
     policy_version: str = READ_ONLY_POLICY_VERSION,
 ) -> str:
-    """绑定当前只读契约；不是 Workspace 内容哈希或未来的 OS 授权凭证。"""
+    """以Thread的身份与Workspace计算调用的审批与执行指纹（见`execution_fingerprint`）。
+
+    绑定当前只读契约；不是Workspace内容哈希，也不是操作系统层面的授权凭证。
+    """
     return execution_fingerprint(
         thread.thread_id, turn.turn_id, thread.workspace, call, policy_version=policy_version
     )
@@ -77,7 +95,10 @@ def execution_fingerprint(
     *,
     policy_version: str = READ_ONLY_POLICY_VERSION,
 ) -> str:
-    """审批和进程内作用域共享同一摘要格式，不引入第二套权限。"""
+    """一次调用的执行指纹：策略版本、Thread、Turn、Workspace与完整调用的规范JSON摘要。
+
+    审批请求与进程内执行作用域（`ToolExecutionScope`）共用这一格式，不引入第二套权限。
+    """
     return _fingerprint(
         {
             "policy": policy_version,
@@ -94,7 +115,11 @@ def trusted_action_invocation_id(
     turn_id: UUID,
     call: ToolCallContent,
 ) -> UUID:
-    """从持久调用身份导出稳定Plan ID，重启不得产生第二个副作用计划。"""
+    """从持久调用身份导出稳定Plan ID，重启不得产生第二个副作用计划。
+
+    Raises:
+        ValueError: 调用没有tool_fingerprint。
+    """
 
     if call.tool_fingerprint is None:
         raise ValueError("Trusted Action调用缺少Tool Fingerprint")
@@ -138,6 +163,7 @@ def trusted_action_request_fingerprint(
 
 
 def approval_for(turn: Turn, call: ToolCallContent) -> Item | None:
+    """返回Turn里属于该调用的审批请求Item（任一审批类型）；没有时返回None。每个调用至多一个。"""
     return next(
         (
             item
@@ -170,6 +196,12 @@ def approval_was_decided(content: ApprovalContent, decision: ApprovalDecision) -
 
     系统身份已作出决定后，客户端可能在看到审批请求的瞬间再回复一次（自动批准模式或人工）。
     结论相同时视为同一决定幂等返回；结论相反仍失败关闭。
+
+    Returns:
+        True表示请求已有等价决定，调用方应幂等返回；False表示尚未决定。
+
+    Raises:
+        KernelError: `approval_conflict`，已记录的决定与本次答复不同。
     """
 
     recorded = content.decision
@@ -212,7 +244,10 @@ def approval_type_matches(call: ToolCallContent, content: ApprovalContent) -> bo
 def validate_patch_plan(
     thread: Thread, turn: Turn, call: ToolCallContent, plan: ManagedPatchCallPlan
 ) -> bool:
-    """只校验事件归属和提案一致性；磁盘事实由受管桥接核对。"""
+    """核对历史受管Patch计划属于该apply_patch调用，且提案摘要与调用参数一致。
+
+    只校验事件归属和提案一致性；磁盘事实由受管桥接核对。
+    """
     try:
         checked = ManagedPatchCallPlan.model_validate_json(plan.model_dump_json())
         proposal = PatchProposal.model_validate_json(json.dumps(call.arguments, allow_nan=False))
@@ -233,6 +268,7 @@ def validate_patch_plan(
 def validate_batch_plan(
     thread: Thread, turn: Turn, call: ToolCallContent, plan: ManagedPatchBatchCallPlan
 ) -> bool:
+    """`validate_patch_plan`的整组版本：计划属于该apply_patch_batch调用，提案摘要与参数一致。"""
     try:
         checked = ManagedPatchBatchCallPlan.model_validate_json(plan.model_dump_json())
         proposal = PatchBatchProposal.model_validate_json(
@@ -297,6 +333,10 @@ def approval_matches(
     call: ToolCallContent,
     content: ApprovalContent,
 ) -> bool:
+    """审批请求是否仍与该调用绑定：按审批类型重算指纹或核对计划，任何不一致都返回False。
+
+    Trusted Action另核对Plan ID由调用身份导出。只使用Session内的事实，不访问磁盘或宿主。
+    """
     if isinstance(content, TrustedActionApprovalRequestContent):
         try:
             expected_plan_id = trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
@@ -342,6 +382,7 @@ def approval_matches(
 
 
 def remaining_seconds(turn: Turn) -> float:
+    """Turn时间预算的剩余秒数（可以为负），截止时间是Turn创建时间加timeout_seconds。"""
     # 持久墙钟截止时间：暂停、离线和重启均不刷新原 Turn 的预算。
     return (
         turn.created_at + timedelta(seconds=turn.budget.timeout_seconds) - utc_now()

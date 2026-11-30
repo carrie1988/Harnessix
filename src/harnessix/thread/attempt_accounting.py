@@ -1,4 +1,7 @@
-"""持久Agent状态机：根据Provider观测事实结算模型尝试用量。"""
+"""模型尝试的结算规则：把Provider的用量观测与尝试结束事件归约到`ModelAttempt`上。
+
+普通模型步骤（`turn_reducer`）与Compaction摘要请求（`compaction_reducer`）共用这一规则。
+"""
 
 from __future__ import annotations
 
@@ -13,7 +16,19 @@ def settle_observation(
     payload: ModelUsageObserved | ModelAttemptFinished,
     occurred_at: datetime,
 ) -> tuple[ModelAttempt, int, int]:
-    """共享累计差额规则；用途、状态阶段、预算和身份唯一性由调用方守卫。"""
+    """把一次用量观测或尝试结束归约到运行中的尝试上，返回新尝试与应计入Turn的Token差额。
+
+    用量观测是累计值：新观测必须是旧值的后继，差额为两者之差；响应身份（actual_model、response_id）
+    出现后不能改变。尝试以completed结束时必须已有完整用量与响应身份。用途、Turn状态、预算与身份
+    唯一性由调用方守卫。
+
+    Returns:
+        (更新后的尝试, 输入Token差额, 输出Token差额)；结束事件的差额为0。
+
+    Raises:
+        KernelError: `invalid_event`，尝试不在运行、用量或计费元数据冲突、响应身份变化，或成功结束
+            时缺少完整用量与响应身份。
+    """
     if attempt.attempt_id != payload.attempt_id or attempt.status != "running":
         raise KernelError("invalid_event", "模型尝试尚未开始或已结算")
     if isinstance(payload, ModelUsageObserved):

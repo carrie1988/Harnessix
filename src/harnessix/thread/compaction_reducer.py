@@ -1,4 +1,12 @@
-"""持久Agent状态机：校验并投影Compaction账本事件。"""
+"""Compaction账本事件与活动窗口发布的归约规则。
+
+一次Compaction在Turn里留下一条`CompactionRecord`：从planned开始，发起摘要请求后进入sampling，最后落到
+summarized、failed、cancelled或interrupted之一（拒绝也可以发生在请求之前）；同一时刻至多一条开放记录。每个账本事件都用`context.compaction`从Session
+事实重算计划或候选并要求一致；摘要请求的用量计入Turn用量。`CompactionWindowActivated`发布已摘要的
+候选，此后模型历史改用活动窗口。不满足规则时以`KernelError("invalid_event")`拒绝。
+
+不负责：规划压缩与调用摘要模型（`context.compaction`、`agent.runtime`），也不持久化事件。
+"""
 
 from __future__ import annotations
 
@@ -31,11 +39,13 @@ from harnessix.thread.models import (
 
 
 def _require(condition: bool, message: str) -> None:
+    """与`reducer_support.require`相同：条件不成立时以`invalid_event`拒绝事件。"""
     if not condition:
         raise KernelError("invalid_event", message)
 
 
 def _before_deadline(turn: Turn, event: AgentEvent) -> None:
+    """事件时间必须落在Turn创建与时间预算截止之间。"""
     _require(
         turn.created_at
         <= event.occurred_at
@@ -45,6 +55,10 @@ def _before_deadline(turn: Turn, event: AgentEvent) -> None:
 
 
 def _planned(thread: Thread, turn: Turn, event: AgentEvent, payload: CompactionPlanned) -> Turn:
+    """归约CompactionPlanned：在PREPARING_CONTEXT、目标步骤冻结模型历史之前新建planned记录。
+
+    计划必须能由当前Session事实重算得出，随计划提交的视图决定一并记入Turn。
+    """
     _require(turn.status == TurnStatus.PREPARING_CONTEXT, "压缩只能在准备阶段规划")
     _before_deadline(turn, event)
     _require(len(turn.compactions) < 1000, "压缩运行数量超过硬上限")
@@ -109,6 +123,14 @@ def compaction_source(thread: Thread, turn: Turn, record: CompactionRecord) -> T
 
 
 def apply_compaction(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
+    """归约一条Compaction账本事件，返回更新后的Turn。
+
+    摘要请求只能发起一次；请求开始与候选提交只能在PREPARING_CONTEXT且未超过时间预算，用量观测与
+    请求结束在取消后仍可结算；候选必须由计划与摘要重算得出。
+
+    Raises:
+        KernelError: `invalid_event`，事件不满足账本规则。
+    """
     _require(event.occurred_at >= thread.updated_at, "摘要事件时间不可倒序")
     payload = event.payload
     if isinstance(payload, CompactionPlanned):
@@ -231,6 +253,14 @@ def activate_compaction_window(
     event: AgentEvent,
     payload: CompactionWindowActivated,
 ) -> CompactionWindow:
+    """核对并返回要发布的活动窗口。
+
+    窗口必须对应紧挨在前的最新一次已摘要Compaction，且在目标步骤冻结模型历史与Context之前发布；
+    内容必须与从候选和Session事实重建的窗口逐字相同。
+
+    Raises:
+        KernelError: `invalid_event`，窗口不能由Session事实验证。
+    """
     _require(turn.status == TurnStatus.PREPARING_CONTEXT, "活动窗口只能在准备阶段发布")
     _require(
         all(i.model_step != payload.window.model_step for i in turn.model_history_inspections)

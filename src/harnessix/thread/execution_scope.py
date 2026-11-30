@@ -1,4 +1,8 @@
-"""持久Agent状态机：协调Tool调用的审批判定与Executor入口。"""
+"""工具执行作用域：把一个未结算调用绑定到它所属的Thread、Turn与Workspace。
+
+Kernel在执行准入时构造`ToolExecutionScope`，工具运行时执行前用它核对调用没有被替换；宿主核对
+未结算调用时用`inspection_scope`。作用域只表达调用归属，不是文件系统能力或密码学凭证。
+"""
 
 from __future__ import annotations
 
@@ -25,6 +29,12 @@ class ToolExecutionScope:
     def for_pending_call(
         cls, thread: Thread, turn_id: UUID, call: ToolCallContent
     ) -> ToolExecutionScope:
+        """为活跃Turn在EXECUTING_TOOLS状态下的一个未结算调用构造执行作用域。
+
+        Raises:
+            KernelError: `tool_scope_mismatch`，Turn不是活跃Turn、不在执行工具状态，或调用不是它的
+                未结算调用；`turn_not_found`，Thread里没有该Turn。
+        """
         turn = get_turn(thread, turn_id)
         if (
             thread.active_turn_id != turn_id
@@ -41,6 +51,11 @@ class ToolExecutionScope:
         )
 
     def validate_call(self, call: ToolCallContent) -> None:
+        """核对调用就是作用域绑定的那一个：call_id相同，且按作用域重算的执行指纹一致。
+
+        Raises:
+            KernelError: `tool_scope_mismatch`，调用与作用域不匹配。
+        """
         if self.call_id != call.call_id or self.request_fingerprint != execution_fingerprint(
             self.thread_id, self.turn_id, self.workspace, call
         ):

@@ -1,4 +1,10 @@
-"""冻结Agent Event历史版本的新增字段与事件边界。"""
+"""Agent Event各历史版本的语义边界：旧`schema_version`的事件不得携带之后才引入的语义。
+
+`EventDraft`的校验器调用`validate_event_boundary`；新增事件版本时在这里补上新语义所需的最低版本。
+序列化时去掉新字段的规则在`EventDraft.serialize_event`。
+
+不负责：Reducer里按版本区分的归约规则（`turn_reducer`、`item_reducer`）。
+"""
 
 from __future__ import annotations
 
@@ -47,7 +53,12 @@ from harnessix.thread.models import (
 
 
 def validate_event_boundary(event: EventDraft) -> None:
-    """拒绝把新语义伪装成旧版本事件。"""
+    """拒绝把新语义伪装成旧版本事件。
+
+    Raises:
+        ValueError: schema_version低于事件所携带语义需要的版本；在`EventDraft`校验中表现为
+            pydantic.ValidationError。
+    """
 
     if (
         event.schema_version < 22
@@ -77,6 +88,7 @@ def validate_event_boundary(event: EventDraft) -> None:
 
 
 def _validate_v20_to_v18(event: EventDraft) -> None:
+    """Trusted Action投影（v20）、持久提问与交互状态（v19）、延迟驱动Turn（v18）。"""
     if event.schema_version < 20 and isinstance(event.payload, ItemStarted | ItemFinished):
         content = event.payload.content
         if isinstance(content, TrustedActionApprovalRequestContent) or (
@@ -101,6 +113,7 @@ def _validate_v20_to_v18(event: EventDraft) -> None:
 
 
 def _validate_v17_to_v15(event: EventDraft) -> None:
+    """Turn重试来源（v17）、Fork与归档事件（v16）、活动Compaction窗口（v15）。"""
     if (
         event.schema_version < 17
         and isinstance(event.payload, TurnStarted)
@@ -120,6 +133,7 @@ def _validate_v17_to_v15(event: EventDraft) -> None:
 
 
 def _validate_v14_to_v9(event: EventDraft) -> None:
+    """Compaction账本（v14）、模型历史检查（v13）、Context检查（v10–v12）、Process Action（v9）。"""
     if event.schema_version < 14 and isinstance(event.payload, CompactionEvent):
         raise ValueError("摘要尝试账本需要Agent Event v14")
     if event.schema_version < 13 and isinstance(event.payload, ModelHistoryPrepared):
@@ -153,6 +167,7 @@ def _validate_v14_to_v9(event: EventDraft) -> None:
 
 
 def _validate_v8_to_v4(event: EventDraft) -> None:
+    """差异归档引用（v8）、整组与单文件Patch审批（v7、v6）、计费元数据（v5）、模型尝试账本（v4）。"""
     if event.schema_version < 8 and isinstance(event.payload, ItemStarted | ItemFinished):
         content = event.payload.content
         if isinstance(content, ToolResultContent | PatchBatchApprovalRequestContent):
@@ -183,6 +198,7 @@ def _validate_v8_to_v4(event: EventDraft) -> None:
 
 
 def _validate_v3_to_v1(event: EventDraft) -> None:
+    """Plan、Compaction与Error Item（v3），以及审批契约与审批等待状态（v2）。"""
     if event.schema_version < 3 and isinstance(event.payload, ItemStarted | ItemFinished):
         if isinstance(event.payload.content, PlanContent | CompactionContent | ErrorContent):
             raise ValueError("Plan/Compaction/Error Item 需要 Agent Event v3")

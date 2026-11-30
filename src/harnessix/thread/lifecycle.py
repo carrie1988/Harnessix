@@ -1,4 +1,12 @@
-"""持久Agent状态机：定义Thread生命周期与Fork快照校验。"""
+"""Thread Fork快照的构造与核对，以及Thread投影的规范摘要。
+
+`prepare_fork_snapshot`从来源Thread冻结一段只读模型历史，连同每个Tool Result的模型视图决定与
+Artifact所有者；`validate_fork_snapshot`在写入子Thread前从来源重新求得快照并要求逐字相同，所以
+快照只能由来源Session事实确定性地得出。
+
+不负责：分配子Thread身份、写入ThreadForked事件（`agent.runtime`、`session`），也不核对引用的
+Artifact是否仍然存在（由调用方用返回的模型历史核对）。
+"""
 
 from __future__ import annotations
 
@@ -30,11 +38,24 @@ from harnessix.thread.models import (
 
 @dataclass(frozen=True, slots=True)
 class PreparedForkSnapshot:
+    """`prepare_fork_snapshot`的结果。
+
+    Attributes:
+        snapshot: 待写入ThreadForked事件的快照。
+        model_history: 构造快照时得到的模型历史视图，调用方据此核对引用的Artifact；来源历史为空时
+            为None。
+    """
+
     snapshot: ThreadForkSnapshotRecord
     model_history: PreparedModelHistory | None
 
 
 def thread_sha256(thread: Thread) -> str:
+    """Thread投影的规范JSON摘要；Fork快照用它确认来源Thread在快照之后没有变化。
+
+    Raises:
+        KernelError: `thread_fork_invalid`，Thread不能规范化为有限值UTF-8 JSON。
+    """
     return hashlib.sha256(_canonical(thread.model_dump(mode="json"))).hexdigest()
 
 
@@ -56,6 +77,15 @@ def _history_sha256(items: tuple[Item, ...]) -> str:
 
 
 def _source_history(thread: Thread, through_turn_id: UUID | None) -> tuple[Item, ...]:
+    """Fork边界之前的来源模型历史。
+
+    through_turn_id为空时取最后一个Turn，没有Turn时取继承的快照历史。边界是最后一个Turn时沿用活动
+    Compaction窗口的历史；更早的边界取截至该Turn的原始历史（不套用之后才发布的窗口）。
+
+    Raises:
+        KernelError: `thread_busy`，有活跃Turn或边界Turn未终结；`thread_archived`；
+            `turn_not_found`，边界Turn不存在。
+    """
     if thread.active_turn_id is not None:
         raise KernelError("thread_busy", "活跃Turn结束前不能Fork Thread")
     if thread.archive is not None:
@@ -98,6 +128,7 @@ def _source_history(thread: Thread, through_turn_id: UUID | None) -> tuple[Item,
 
 
 def _existing_decisions(thread: Thread) -> dict[UUID, ToolResultViewDecision]:
+    """来源Thread已冻结的全部模型视图决定（含继承的），按Item ID索引；ID重复即判定来源无效。"""
     decisions = [
         *(thread.fork_snapshot.tool_result_view_decisions if thread.fork_snapshot else ()),
         *(decision for turn in thread.turns for decision in turn.tool_result_view_decisions),
@@ -113,6 +144,7 @@ def _ordered_decisions(
     source: tuple[Item, ...],
     created: tuple[ToolResultViewDecision, ...],
 ) -> tuple[ToolResultViewDecision, ...]:
+    """按来源历史中Tool Result的顺序给出各自的视图决定：已有的沿用，缺的取本次新建的。"""
     by_item = _existing_decisions(thread) | {decision.item_id: decision for decision in created}
     result_ids = [item.item_id for item in source if isinstance(item.content, ToolResultContent)]
     try:
@@ -132,6 +164,7 @@ def _owner_by_artifact(thread: Thread) -> dict[UUID, UUID]:
 def _artifact_owners(
     thread: Thread, prepared: PreparedModelHistory
 ) -> tuple[ForkArtifactOwner, ...]:
+    """视图引用的每个Artifact的历史所有者：继承来的沿用原所有者，其余属于来源Thread。"""
     inherited = _owner_by_artifact(thread)
     found: dict[UUID, UUID] = {}
     for reference in prepared.references:
@@ -156,6 +189,27 @@ def prepare_fork_snapshot(
         "harnessix.thread-fork/v2"
     ),
 ) -> PreparedForkSnapshot:
+    """从来源Thread构造截至through_turn_id的Fork快照。
+
+    快照冻结来源历史、每个Tool Result的模型视图决定（已有的沿用，缺的按policy新建）与Artifact
+    所有者，并记录来源Thread与历史的摘要；边界是最后一个Turn时同时记下活动Compaction窗口。同一来源
+    与参数总是得出同一快照，`validate_fork_snapshot`依赖这一点。
+
+    Args:
+        thread: 来源Thread，不能有活跃Turn，也不能已归档。
+        request_id: Fork请求ID，原样写入快照。
+        through_turn_id: 历史边界Turn；None表示最后一个Turn。
+        policy: Tool Result模型视图策略。
+        spec_version: 快照格式；v1不能继承目录拒绝历史。
+
+    Returns:
+        快照及构造它时的模型历史视图。
+
+    Raises:
+        KernelError: `thread_busy`、`thread_archived`、`turn_not_found`（见边界选择）；
+            `thread_fork_invalid`，来源不能规范化或缺少冻结视图；以及模型历史准备的`context_*`错误。
+        pydantic.ValidationError: 快照不满足合同，例如v1遇到目录拒绝历史或历史超过8 MiB。
+    """
     snapshot_type = (
         ThreadForkSnapshot if spec_version == "harnessix.thread-fork/v1" else ThreadForkSnapshotV2
     )
@@ -206,6 +260,12 @@ def prepare_fork_snapshot(
 def validate_fork_snapshot(
     source: Thread, snapshot: ThreadForkSnapshotRecord
 ) -> PreparedModelHistory | None:
+    """核对Fork快照能由来源Thread的当前状态确定性重建，返回重建时的模型历史视图。
+
+    Raises:
+        KernelError: `sequence_conflict`，来源Thread在快照之后有变化；`thread_fork_invalid`，快照
+            与重建结果不同；以及`prepare_fork_snapshot`的其他错误。
+    """
     if (
         snapshot.source_thread_id != source.thread_id
         or snapshot.source_sequence != source.sequence

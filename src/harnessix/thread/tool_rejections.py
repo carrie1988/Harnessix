@@ -1,4 +1,9 @@
-"""目录拒绝的固定结果及闭合配对；只验证事实，不签发执行或重试权限。"""
+"""目录拒绝的固定结果与闭合配对规则。
+
+模型调用了本次请求里没有的工具，或参数不是合法JSON对象时，Runtime不执行它，而是记一条
+`ToolCallRejectionContent`，并在同一模型步骤内配上该原因唯一允许的固定失败结果。本模块给出固定
+结果、给模型的反馈文本，以及“每个拒绝恰好配对一个固定结果”的校验；只验证事实，不签发执行或重试权限。
+"""
 
 from __future__ import annotations
 
@@ -16,6 +21,7 @@ from harnessix.thread.models import (
     ToolResultContent,
 )
 
+# 目录拒绝的原因，与ToolCallRejectionContent.reason取值相同。
 RejectionReason = Literal["unregistered_tool", "invalid_arguments_json"]
 # 每种拒绝原因唯一允许的固定结果；文本只陈述合同，不含调用名称或参数值。
 _REJECTION_FAILURES: dict[str, tuple[str, str]] = {
@@ -71,7 +77,11 @@ def rejection_result(
 def require_rejection_result(
     content: ToolResultContent, reason: RejectionReason | None = None
 ) -> None:
-    """给定原因时须逐字等于该原因的固定结果；未知配对时须属于固定结果集合。"""
+    """给定原因时须逐字等于该原因的固定结果；未知配对时须属于固定结果集合。
+
+    Raises:
+        KernelError: `invalid_event`，结果不是允许的固定结果。
+    """
     reasons: tuple[RejectionReason, ...] = (
         ("unregistered_tool", "invalid_arguments_json") if reason is None else (reason,)
     )
@@ -80,7 +90,13 @@ def require_rejection_result(
 
 
 def require_closed_rejection_items(items: Iterable[Item]) -> None:
-    """仅完整提交、重放及快照消费时调用，允许Reducer的临时事件前缀。"""
+    """校验一组Item里的目录拒绝全部闭合：每个拒绝唯一、已完成，且恰好配对一个固定结果。
+
+    只在完整提交、重放结束、Turn重入或终态以及快照消费时调用；逐条归约时允许暂未配对的前缀。
+
+    Raises:
+        KernelError: `invalid_event`，拒绝重复、未完成、复用了普通调用身份或缺少固定结果。
+    """
     rejected: dict[UUID, RejectionReason] = {}
     settled: set[UUID] = set()
     ordinary: set[UUID] = set()
@@ -117,7 +133,10 @@ def require_closed_rejection_items(items: Iterable[Item]) -> None:
 
 
 def require_closed_rejections(thread: Thread) -> None:
-    """拒绝不得跨Turn结算；继承历史保持闭合，不转换为待执行调用。"""
+    """对Fork继承的历史与每个Turn分别校验目录拒绝闭合（见`require_closed_rejection_items`）。
+
+    拒绝不得跨Turn结算；继承历史保持闭合，不转换为待执行调用。
+    """
     if thread.fork_snapshot is not None:
         require_closed_rejection_items(thread.fork_snapshot.items)
     for turn in thread.turns:
