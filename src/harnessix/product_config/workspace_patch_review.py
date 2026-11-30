@@ -39,7 +39,19 @@ _ACTION_REVIEW_NAMESPACE = UUID("2beb71e9-794e-4ffb-a789-f1d19fecc9f9")
 
 
 def decode_workspace_patch_input(arguments: object) -> WorkspacePatchInput:
-    """以产品Action使用的同一严格合同解析Workspace Patch公共参数。"""
+    """以产品Action使用的同一严格合同解析Workspace Patch公共参数。
+
+    参数先序列化成JSON（不转义非ASCII，拒绝NaN与无穷大）再严格校验。
+
+    Args:
+        arguments: Route里持久化的调用参数。
+
+    Returns:
+        校验通过的Workspace Patch参数。
+
+    Raises:
+        KernelError: `trusted_action_review_invalid`，参数无法序列化或不符合合同。
+    """
 
     try:
         return WorkspacePatchInput.model_validate_json(
@@ -50,7 +62,11 @@ def decode_workspace_patch_input(arguments: object) -> WorkspacePatchInput:
 
 
 class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
-    """先保存精确事务，再按稳定身份查询优先发布同一完整Review。"""
+    """先保存精确事务，再按稳定身份查询优先发布同一完整Review。
+
+    由`action_composition`为工作区Patch工具创建，Agent Gateway在模型调用该工具、进入审批前
+    调用`review`。实例只保存构造时的引用，不保存每次调用的状态。
+    """
 
     def __init__(
         self,
@@ -59,6 +75,13 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
         *,
         workspace_scope: str,
     ) -> None:
+        """绑定事务Planner与审批Artifact的发布位置。
+
+        Args:
+            planner: 准备并保存Patch事务的Planner，也提供事务库。
+            artifacts: 发布审批Diff Artifact的Store。
+            workspace_scope: 审批Artifact所属的工作区范围标识。
+        """
         self._planner = planner
         self._artifacts = artifacts
         self._workspace_scope = workspace_scope
@@ -82,6 +105,16 @@ class WorkspacePatchReviewProvider(OfficialWorkspacePatchReview):
         第 3 步被拒绝（基准摘要不符、没有变化或其他准备错误）时，只有拒绝确实来自原准备路径
         （由`is_workspace_patch_*`判断），才在异常上记下本计划的标识（无变化时再记下文件序号），
         然后原样抛出；上层据此确认这次拒绝来自本计划的准备阶段、调用没有执行。
+
+        Args:
+            route: 待批准的Action Route快照。
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型发出的Patch工具调用。
+            cancel: 取消令牌；在开始、准备事务期间与发布前后检查。
+
+        Returns:
+            指向已发布Diff Artifact的Review。
 
         Raises:
             KernelError: `trusted_action_review_invalid`，Route不在待批准状态、与本次调用不是
@@ -129,6 +162,15 @@ def _require_route_of_call(
 
     条件：`route.state`是`pending_approval`；调用的工具与Route绑定的工具相同；Route的计划标识等于
     按Thread、Turn与调用算出的调用标识。任一条不成立时抛出`trusted_action_review_invalid`。
+
+    Args:
+        route: Action Route快照。
+        thread: 调用所在的Thread。
+        turn: 调用所在的Turn。
+        call: 模型发出的工具调用。
+
+    Raises:
+        KernelError: `trusted_action_review_invalid`，见上。
     """
     if (
         route.state != "pending_approval"
@@ -147,6 +189,11 @@ def _bind_unchanged_replace(
     只有同时满足以下条件才在`error`上记下计划标识与文件序号：规范化后路径等于
     `error.unchanged_path`的文件项恰好一个；它是`replace`；它声明的基准摘要、它的新内容的
     SHA-256都等于`error.unchanged_sha256`；它的权限等于`error.unchanged_mode`。否则不改动`error`。
+
+    Args:
+        error: 准备事务时抛出的“没有变化”拒绝；满足条件时就地写入`review_plan_id`与`file_index`。
+        proposal: 本计划的Patch参数。
+        route: Action Route快照，提供计划标识与平台（用于路径规范化）。
     """
     platform = route.plan.execution.workspace.platform
     matching = tuple(
@@ -183,7 +230,19 @@ async def publish_workspace_review(
 ) -> TrustedActionReview:
     """Patch与回滚共享完整Diff发布，不复制分页、取消或稳定Artifact身份语义。
 
+    流程：
+    1. 检查取消，由事务计划与事务库生成完整Diff；
+    2. 构建审批文档并序列化为JSONL，超出审批上限时抛错；
+    3. 以“计划标识:action_review:v1”派生的UUIDv5作为Artifact标识发布（可被取消），同一计划
+       重复发布得到同一Artifact；
+    4. 再检查一次取消，返回Review。
+
     Args:
+        route: Action Route快照，提供计划标识。
+        thread: 调用所在的Thread；发布时以它的序号做乐观并发检查。
+        turn: 调用所在的Turn。
+        call: 模型发出的工具调用。
+        cancel: 取消令牌。
         record: 已保存的事务（Patch或回滚），Diff由它的计划生成。
         transactions: 读取事务前后镜像的Store。
         artifacts: 发布审批Artifact的Store；写入要求会话仍在`thread.sequence`。

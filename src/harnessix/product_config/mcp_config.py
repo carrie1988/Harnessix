@@ -17,20 +17,34 @@ from pathlib import Path
 
 from harnessix.execution.contracts import canonical_digest
 
+# 用户级MCP配置的文件名，位于`~/.harnessix/`下（见`mcp_config_path`）。
 MCP_CONFIG_FILENAME = "mcp.json"
 # 配置文件大小上限；超过时整个文件按不可用处理（mcp_config_too_large），不读入内存。
 _MAX_CONFIG_BYTES = 64 * 1024
 # 计算信任指纹时读取的可执行文件大小上限；超过时该Server按命令不可读处理。
 _MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
+# Server标识的格式（整体匹配）：字母开头，其后是字母、数字、`_`、`.`或`-`，总长 1～64 个字符。
 _SERVER_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,63}")
+# `env`里环境变量名的格式（整体匹配）：字母或下划线开头，总长 1～128 个字符。
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+# 值里引用用户环境变量的写法`${NAME}`；第 1 组是变量名，格式同`_ENV_NAME`。
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}")
+# 一个Server定义里允许出现的键；出现其他键时该Server报`mcp_server_field_unsupported`。
 _SERVER_KEYS = frozenset({"command", "args", "env", "type"})
 
 
 @dataclass(frozen=True, slots=True)
 class McpServerDefinition:
-    """配置文件里写下的原样定义；尚未解析命令与环境。"""
+    """配置文件里写下的原样定义；尚未解析命令与环境。
+
+    由`load_mcp_config`为每个形状合格的Server创建，交给`resolve_mcp_server`解析。
+
+    Attributes:
+        server_id: `mcpServers`里的键，格式见`_SERVER_ID`。
+        command: `command`的原文，可以含`${NAME}`引用。
+        arguments: `args`的原文，缺省时为空元组。
+        environment: `env`的（变量名，原文值）对，按变量名排序；缺省时为空元组。
+    """
 
     server_id: str
     command: str
@@ -40,7 +54,15 @@ class McpServerDefinition:
 
 @dataclass(frozen=True, slots=True)
 class McpConfigReport:
-    """整个文件不可用时只有file_problem；单个Server的问题不影响其他Server。"""
+    """整个文件不可用时只有file_problem；单个Server的问题不影响其他Server。
+
+    Attributes:
+        servers: 形状合格的Server定义，按Server标识排序。
+        problems: （Server标识，问题码）对，按Server标识排序；问题码见`_entry_problem`。
+        file_problem: 整个文件不可用时的问题码（`mcp_config_too_large`、`mcp_config_unreadable`、
+            `mcp_config_invalid_json`或`mcp_config_servers_missing`），此时前两项为空；文件可用或
+            不存在时为`None`。
+    """
 
     servers: tuple[McpServerDefinition, ...]
     problems: tuple[tuple[str, str], ...]
@@ -49,7 +71,18 @@ class McpConfigReport:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedMcpServer:
-    """可以启动的Server：绝对命令、展开后的参数与环境，以及据原样定义计算的指纹。"""
+    """可以启动的Server：绝对命令、展开后的参数与环境，以及据原样定义计算的指纹。
+
+    由`resolve_mcp_server`创建；其中含展开后的环境值，只在内存里使用，不写入持久文件。
+
+    Attributes:
+        definition: 原样定义。
+        command: 命令的绝对路径（不解析符号链接，启动时用它）。
+        arguments: 展开`${NAME}`之后的参数。
+        environment: 展开`${NAME}`之后的环境变量。
+        secret_values: `env`里引用到的环境变量的非空值，去重排序，用于输出脱敏。
+        fingerprint: 信任指纹（见`mcp_definition_fingerprint`）。
+    """
 
     definition: McpServerDefinition
     command: Path
@@ -60,12 +93,34 @@ class ResolvedMcpServer:
 
 
 def mcp_config_path(home: Path | None = None) -> Path:
-    """用户级MCP配置文件的位置：用户主目录下的`.harnessix/mcp.json`；不创建文件。"""
+    """用户级MCP配置文件的位置：用户主目录下的`.harnessix/mcp.json`；不创建文件。
+
+    Args:
+        home: 用户主目录；`None`表示取`Path.home()`。
+
+    Returns:
+        配置文件路径。
+    """
     return (home or Path.home()) / ".harnessix" / MCP_CONFIG_FILENAME
 
 
 def load_mcp_config(path: Path) -> McpConfigReport:
-    """文件不存在时返回空报告：没有MCP配置时产品行为不变。"""
+    """读取并解析MCP配置文件；文件不存在时返回空报告：没有MCP配置时产品行为不变。
+
+    流程：
+    1. 文件超过 64 KiB时报`mcp_config_too_large`，不读入；不存在时返回空报告；其他读取错误报
+       `mcp_config_unreadable`；
+    2. 按JSON解析，对象里有重复键也算不合法，报`mcp_config_invalid_json`；
+    3. 顶层不是对象或没有对象形式的`mcpServers`时报`mcp_config_servers_missing`；
+    4. 按Server标识排序，逐个检查形状：有问题的记入`problems`，其余成为定义。
+    不抛出异常，全部问题都体现在报告里。
+
+    Args:
+        path: 配置文件路径。
+
+    Returns:
+        解析报告。
+    """
 
     try:
         if path.stat().st_size > _MAX_CONFIG_BYTES:
@@ -104,7 +159,21 @@ def load_mcp_config(path: Path) -> McpConfigReport:
 def resolve_mcp_server(
     definition: McpServerDefinition, environ: Mapping[str, str]
 ) -> tuple[ResolvedMcpServer | None, str | None]:
-    """返回（可启动的Server，问题码）；任一引用的环境变量缺失或命令找不到都不启动。"""
+    """返回（可启动的Server，问题码）；任一引用的环境变量缺失或命令找不到都不启动。
+
+    流程：
+    1. 展开命令、参数与环境里的`${NAME}`；引用的变量不存在时问题码为`mcp_env_missing:<NAME>`；
+    2. 解析命令的绝对路径，找不到时为`mcp_command_not_found`；
+    3. 计算解析符号链接后的可执行文件的SHA-256，读不了或超过 512 MiB时为`mcp_command_unreadable`；
+    4. 收集`env`里引用到的非空值作为脱敏值，计算信任指纹。
+
+    Args:
+        definition: 原样定义。
+        environ: 用户环境，提供`${NAME}`的值与`PATH`。
+
+    Returns:
+        成功时为（Server，`None`）；失败时为（`None`，问题码）。
+    """
 
     # 只把env里引用的值当作秘密做输出脱敏；命令与参数里的引用多是路径，脱敏会误伤正常输出。
     references: set[str] = set()
@@ -139,7 +208,18 @@ def resolve_mcp_server(
 def mcp_definition_fingerprint(
     definition: McpServerDefinition, command: Path, executable_sha256: str
 ) -> str:
-    """覆盖原样定义、解析后的命令路径与可执行文件字节；环境值只取摘要，不落明文。"""
+    """覆盖原样定义、解析后的命令路径与可执行文件字节；环境值只取摘要，不落明文。
+
+    定义、命令解析结果或可执行文件内容任一变化都会得到不同的指纹，已有的信任随之失效。
+
+    Args:
+        definition: 原样定义（环境值是未展开的原文）。
+        command: 命令的绝对路径；计算时解析符号链接。
+        executable_sha256: 可执行文件内容的SHA-256。
+
+    Returns:
+        64 位小写十六进制的规范摘要。
+    """
 
     return canonical_digest(
         {
@@ -158,7 +238,17 @@ def mcp_definition_fingerprint(
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    """JSON对象里出现重复字段时拒绝整个文件：否则后一个定义会悄悄覆盖前一个。"""
+    """JSON对象里出现重复字段时拒绝整个文件：否则后一个定义会悄悄覆盖前一个。
+
+    Args:
+        pairs: `json.loads`交来的一个对象的（键，值）对，按出现顺序。
+
+    Returns:
+        由这些键值对组成的字典。
+
+    Raises:
+        ValueError: 有重复键时抛出，`load_mcp_config`据此报`mcp_config_invalid_json`。
+    """
     value: dict[str, object] = {}
     for key, item in pairs:
         if key in value:
@@ -168,7 +258,19 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _entry_problem(server_id: str, entry: object) -> str | None:
-    """一个Server定义的第一个问题码；定义可用时为None。只看形状，不解析命令与环境。"""
+    """一个Server定义的第一个问题码；定义可用时为None。只看形状，不解析命令与环境。
+
+    检查顺序：标识格式（`mcp_server_id_invalid`）；定义是对象（`mcp_server_entry_invalid`）；
+    没有`url`且`type`缺省或为`stdio`（`mcp_remote_unsupported`）；没有多余的键
+    （`mcp_server_field_unsupported`）；启动字段（见`_launch_fields_problem`）。
+
+    Args:
+        server_id: `mcpServers`里的键。
+        entry: 对应的值。
+
+    Returns:
+        第一个问题码；定义可用时返回`None`。
+    """
     if not _SERVER_ID.fullmatch(server_id):
         return "mcp_server_id_invalid"
     if not isinstance(entry, dict):
@@ -183,6 +285,12 @@ def _entry_problem(server_id: str, entry: object) -> str | None:
 def _launch_fields_problem(entry: dict[str, object]) -> str | None:
     """启动字段的第一个问题码：`command`须是非空白文本，`args`须是文本列表，`env`须是
     变量名合规、值为文本的对象；`args`与`env`缺省时分别视为空列表与空对象。
+
+    Args:
+        entry: 一个Server定义对象。
+
+    Returns:
+        `mcp_command_missing`、`mcp_args_invalid`或`mcp_env_invalid`；都合格时返回`None`。
     """
     command = entry.get("command")
     arguments, environment = entry.get("args", []), entry.get("env", {})
@@ -196,7 +304,14 @@ def _launch_fields_problem(entry: dict[str, object]) -> str | None:
 
 
 def _is_environment_mapping(environment: object) -> bool:
-    """判断`env`是否是对象，且每个键都是合规的环境变量名（`_ENV_NAME`）、每个值都是文本。"""
+    """判断`env`是否是对象，且每个键都是合规的环境变量名（`_ENV_NAME`）、每个值都是文本。
+
+    Args:
+        environment: `env`的值。
+
+    Returns:
+        合格时返回真（空对象也合格），否则返回假。
+    """
     return isinstance(environment, dict) and all(
         isinstance(name, str) and _ENV_NAME.fullmatch(name) is not None and isinstance(value, str)
         for name, value in environment.items()
@@ -204,9 +319,32 @@ def _is_environment_mapping(environment: object) -> bool:
 
 
 def _expand(value: str, environ: Mapping[str, str], references: set[str]) -> str:
-    """把`${NAME}`换成环境里的值，并把引用到的变量名记入references；变量不存在时抛KeyError。"""
+    """把`${NAME}`换成环境里的值，并把引用到的变量名记入references；变量不存在时抛KeyError。
+
+    Args:
+        value: 含引用的原文。
+        environ: 用户环境。
+        references: 收集引用变量名的集合，就地修改。
+
+    Returns:
+        替换后的文本；替换结果不再展开。
+
+    Raises:
+        KeyError: 引用的变量不在`environ`里，异常参数是变量名。
+    """
 
     def substitute(match: re.Match[str]) -> str:
+        """返回一处引用对应的环境变量值，并记下变量名。
+
+        Args:
+            match: `_REFERENCE`的一次匹配。
+
+        Returns:
+            环境变量的值。
+
+        Raises:
+            KeyError: 变量不在`environ`里。
+        """
         name = match.group(1)
         references.add(name)
         return environ[name]
@@ -215,7 +353,15 @@ def _expand(value: str, environ: Mapping[str, str], references: set[str]) -> str
 
 
 def _resolve_command(command: str, environ: Mapping[str, str]) -> Path | None:
-    """命令的绝对路径：绝对路径须是可执行文件，命令名在PATH里查找；相对路径与找不到时为None。"""
+    """命令的绝对路径：绝对路径须是可执行文件，命令名在PATH里查找；相对路径与找不到时为None。
+
+    Args:
+        command: 展开`${NAME}`后的命令；开头的`~`会展开为主目录。
+        environ: 用户环境，只使用其中的`PATH`（缺失时视为空，命令名查不到）。
+
+    Returns:
+        命令的绝对路径（不解析符号链接）；含路径分隔符的相对路径、不可执行或找不到时返回`None`。
+    """
     candidate = Path(command).expanduser()
     if candidate.is_absolute():
         found = str(candidate) if os.access(candidate, os.X_OK) and candidate.is_file() else None
@@ -229,6 +375,14 @@ def _resolve_command(command: str, environ: Mapping[str, str]) -> Path | None:
 
 
 def _file_digest(path: Path) -> str | None:
+    """按 1 MiB分块计算文件内容的SHA-256。
+
+    Args:
+        path: 已解析符号链接的可执行文件路径。
+
+    Returns:
+        64 位小写十六进制摘要；文件超过 512 MiB或读取出现`OSError`时返回`None`。
+    """
     try:
         if path.stat().st_size > _MAX_EXECUTABLE_BYTES:
             return None

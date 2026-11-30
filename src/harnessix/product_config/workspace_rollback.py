@@ -56,7 +56,11 @@ def authorize_workspace_rollback(
 
 
 class WorkspaceRollbackReviewProvider:
-    """以新事务完整逆向Diff进入原Session Artifact和人工批准链。"""
+    """以新事务完整逆向Diff进入原Session Artifact和人工批准链。
+
+    由`action_composition`为工作区回滚工具创建，Agent Gateway在模型调用回滚工具、进入审批前
+    调用`review`。实例只保存构造时的引用，不保存每次调用的状态。
+    """
 
     def __init__(
         self,
@@ -65,6 +69,13 @@ class WorkspaceRollbackReviewProvider:
         *,
         workspace_scope: str,
     ) -> None:
+        """绑定回滚事务Planner与审批Artifact的发布位置。
+
+        Args:
+            planner: 准备并保存回滚事务的Planner，也提供事务库。
+            artifacts: 发布审批Diff Artifact的Store。
+            workspace_scope: 审批Artifact所属的工作区范围标识。
+        """
         self._planner = planner
         self._artifacts = artifacts
         self._workspace_scope = workspace_scope
@@ -78,6 +89,23 @@ class WorkspaceRollbackReviewProvider:
         cancel: CancelToken,
     ) -> TrustedActionReview:
         """实现`TrustedActionReviewProvider.review`：保存回滚事务，把完整Diff发布为审批Artifact。
+
+        流程：
+        1. 检查取消；要求Route处于`pending_approval`、工具与调用一致、计划标识就是本次调用的
+           计划标识；
+        2. 解析Route记录的回滚参数，让Planner准备并保存逆向事务；
+        3. 发布完整Diff（`publish_workspace_review`）。
+        会话归属已在规划时由`authorize_workspace_rollback`核对，这里不重复核对。
+
+        Args:
+            route: 待批准的Action Route快照。
+            thread: 调用所在的Thread。
+            turn: 调用所在的Turn。
+            call: 模型发出的回滚工具调用。
+            cancel: 取消令牌。
+
+        Returns:
+            指向已发布Diff Artifact的Review。
 
         Raises:
             KernelError: `trusted_action_review_invalid`，Route不在待批准状态或与本次调用不是

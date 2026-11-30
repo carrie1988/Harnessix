@@ -98,7 +98,25 @@ class HostProcessBinding:
 async def _output_document(
     binding: HostProcessBinding, plan_id: UUID
 ) -> TrustedProcessOutputDocument:
-    """从Process Owner的Lease与持久输出重建一次已终结运行的、经摘要校验的输出文档。"""
+    """从Process Owner的Lease与持久输出重建一次已终结运行的、经摘要校验的输出文档。
+
+    流程：
+    1. 读取计划对应的Lease，状态必须是`exited`、`failed`或`unknown`之一；
+    2. 并发读取持久化的标准输出与标准错误；
+    3. 由Lease与两份输出构建可信输出文档，摘要与Lease记录不一致时报输出损坏。
+
+    Args:
+        binding: 这类宿主进程Action的执行绑定，提供Process Owner与输出文档里的名称。
+        plan_id: 运行的计划标识，也是Owner里的进程标识。
+
+    Returns:
+        经过摘要校验的终态输出文档。
+
+    Raises:
+        KernelError: `process_not_terminal`，进程尚未终结；`process_output_corrupt`，输出与
+            Lease记录的摘要不一致；以及Owner读取Lease或输出时的错误（例如
+            `process_lease_not_found`）。
+    """
     lease = binding.supervisor.status(plan_id)
     if lease.state not in {"exited", "failed", "unknown"}:
         raise KernelError("process_not_terminal", "宿主Process尚未形成终态")
@@ -118,7 +136,27 @@ async def _lease_outcome(
     *,
     origin: Literal["execution", "recovery"],
 ) -> ActionExecutionOutcome:
-    """把已终结的Lease折算成Action结果；状态或输出查不清时，执行路径报未知，恢复路径交人工。"""
+    """把已终结的Lease折算成Action结果；状态或输出查不清时，执行路径报未知，恢复路径交人工。
+
+    判定规则（自上而下第一条成立的生效）：
+    1. 无法重建输出文档：执行路径`unknown`、恢复路径`manual_intervention`，错误码
+       `process_output_unavailable`，不带输出；
+    2. Lease状态`unknown`：同上两种结果，错误码`process_state_unknown`；
+    3. Lease状态`failed`：`failed`，`process_launch_failed`；
+    4. 正常退出，且退出码为 0 或这类Action不把非零退出算失败：`succeeded`，没有错误码；
+    5. 正常退出、退出码非 0 且非零退出算失败：`failed`，`process_nonzero_exit`；
+    6. 其他停止原因：`failed`，错误码查`_STOP_REASON_CODES`，表中没有的是`process_failed`。
+    第 2～6 条的结果都带公开输出与输出文档JSONL的SHA-256。
+
+    Args:
+        binding: 这类宿主进程Action的执行绑定。
+        lease: 运行结束后Owner返回的Lease。
+        origin: `execution`表示刚执行完，`recovery`表示对账；只影响不确定时给`unknown`
+            还是`manual_intervention`。
+
+    Returns:
+        交给Router持久化的执行结果。
+    """
     try:
         document = await _output_document(binding, lease.process_id)
     except KernelError:
@@ -155,7 +193,24 @@ async def _execution_failure(
     plan_id: UUID,
     error: KernelError,
 ) -> ActionExecutionOutcome:
-    """根据可证明的Lease存在性区分前置失败与副作用不确定。"""
+    """根据可证明的Lease存在性区分前置失败与副作用不确定。
+
+    流程：
+    1. 读取计划对应的Lease；读取失败且错误码不是`process_lease_not_found`时，进程状态无从
+       得知，结果为`unknown`（`process_state_unavailable`）；
+    2. Lease不存在时：运行错误的错误码属于`_PREFLIGHT_CODES`或这类Action的
+       `preflight_codes`，结果为`failed`（`process_preflight_failed`），否则为`unknown`
+       （`process_effect_unknown`）；
+    3. Lease存在时按它的终态折算（见`_lease_outcome`，执行路径）。
+
+    Args:
+        binding: 这类宿主进程Action的执行绑定。
+        plan_id: 运行的计划标识。
+        error: 派生进程规格或经Process Owner运行时抛出的错误。
+
+    Returns:
+        交给Router持久化的执行结果。
+    """
 
     try:
         lease = binding.supervisor.status(plan_id)
@@ -171,10 +226,22 @@ async def _execution_failure(
 
 
 class HostProcessActionExecutor:
-    """从批准的参数确定性派生ProcessSpec，只经POSIX Process Owner执行。"""
+    """从批准的参数确定性派生ProcessSpec，只经POSIX Process Owner执行。
+
+    每类宿主进程Action一个实例，注册进Trusted Action Router；Router在审批之后调用`execute`，
+    恢复时调用`reconcile`。实例只保存构造时的引用，不保存每次调用的状态。
+
+    Attributes:
+        binding: 这类Action的固定执行绑定；输出发布器经它取公开输出的转换函数。
+    """
 
     def __init__(self, binding: HostProcessBinding, router: TrustedActionRouter) -> None:
-        """绑定一类宿主进程Action；`router`只用来取本次计划的批准检查点。"""
+        """绑定一类宿主进程Action；`router`只用来取本次计划的批准检查点。
+
+        Args:
+            binding: 这类宿主进程Action的固定执行绑定。
+            router: Trusted Action Router。
+        """
         self.binding = binding
         self._router = router
 
@@ -188,8 +255,28 @@ class HostProcessActionExecutor:
         参数或Route核对不通过时抛出（尚未运行）。之后的领域错误不抛出而是折算成结果：Owner里
         没有这次运行的Lease且错误属于前置错误码时是`failed`，否则效果未知；已有Lease时按
         Lease的终态给出结果。取消照常抛出。
+
+        流程：
+        1. 重新解码参数并核对Route的全部安全绑定（失败即抛出，尚未运行）；
+        2. 取本计划的批准检查点（Router没有记录时为`None`，交给Owner核对）；
+        3. 派生进程规格（可能含启动前准备），经Process Owner运行一次；
+        4. 第 3 步出现`KernelError`时按Lease是否存在折算结果（见`_execution_failure`）；
+           正常结束时按Lease终态折算。
+
+        Args:
+            route: Router已批准的Action Route。
+            arguments: Router交来的参数模型，会由`binding.check_arguments`重新解码。
+
+        Returns:
+            交给Router持久化的执行结果。
+
+        Raises:
+            Exception: `binding.check_arguments`与`binding.validate_route`抛出的任何异常，
+                原样传出，此时命令尚未运行。
+            asyncio.CancelledError: 运行中被取消。
         """
         binding = self.binding
+        # 第 1 步：只读核对，失败时尚未运行。
         checked = binding.check_arguments(arguments)
         binding.validate_route(route, checked)
         checkpoint = self._router.approval(route.execution.plan_id)
@@ -220,6 +307,23 @@ class HostProcessActionExecutor:
 
         不重新执行命令。Owner里没有这次运行的Lease时确定命令从未启动，结果是`failed`；
         对账本身失败时是`manual_intervention`。
+
+        流程：
+        1. 重新解码参数并核对Route（失败即抛出）；
+        2. 向Process Owner对账计划标识：`process_lease_not_found`时返回`failed`
+           （`process_not_started`），其他`KernelError`时返回`manual_intervention`
+           （`process_reconciliation_failed`）；
+        3. 取得Lease时按终态折算（恢复路径）。
+
+        Args:
+            route: 效果未知的那次运行的Action Route。
+            arguments: Router交来的参数模型。
+
+        Returns:
+            交给Router持久化的对账结果。
+
+        Raises:
+            Exception: 第 1 步的参数解码或Route核对抛出的异常，原样传出。
         """
         checked = self.binding.check_arguments(arguments)
         self.binding.validate_route(route, checked)
@@ -237,6 +341,12 @@ class HostProcessActionExecutor:
     async def output_document(self, plan_id: UUID) -> TrustedProcessOutputDocument:
         """从Process Owner的Lease与持久输出重建一次已终结运行的输出文档。
 
+        Args:
+            plan_id: 运行的计划标识。
+
+        Returns:
+            经过摘要校验的终态输出文档。
+
         Raises:
             KernelError: `process_not_terminal`，进程尚未终结；`process_output_corrupt`，
                 输出与Lease记录的摘要不一致；以及Lease不存在等Owner错误。
@@ -245,7 +355,11 @@ class HostProcessActionExecutor:
 
 
 class HostProcessOutputProvider:
-    """从Supervisor账本重建正文，发布与Router摘要绑定的Action Output。"""
+    """从Supervisor账本重建正文，发布与Router摘要绑定的Action Output。
+
+    实现`TrustedActionOutputProvider`：Router在一次宿主命令有了终态之后调用`output`，把完整
+    输出归档为Artifact，再把公开输出交给模型。与同一类Action的执行器配对创建。
+    """
 
     def __init__(
         self,
@@ -254,7 +368,13 @@ class HostProcessOutputProvider:
         *,
         workspace_scope: str,
     ) -> None:
-        """绑定输出的来源与去处：从`executor`重建正文，发布到`artifacts`的`workspace_scope`下。"""
+        """绑定输出的来源与去处：从`executor`重建正文，发布到`artifacts`的`workspace_scope`下。
+
+        Args:
+            executor: 同一类Action的执行器，用来重建输出文档并取公开输出的转换函数。
+            artifacts: 归档命令输出的Artifact存储。
+            workspace_scope: 归档Artifact所属的工作区范围标识。
+        """
         self._executor = executor
         self._artifacts = artifacts
         self._workspace_scope = workspace_scope
@@ -271,6 +391,22 @@ class HostProcessOutputProvider:
         cancel: CancelToken,
     ) -> JsonValue:
         """实现`TrustedActionOutputProvider.output`：重建命令输出、核对审计摘要并归档为Artifact。
+
+        流程：
+        1. 检查取消；
+        2. 从Process Owner重建输出文档并序列化为JSONL；
+        3. 按Router审计记录的公开输出摘要找回当时的公开输出版本，并核对JSONL的SHA-256等于
+           审计记录的Artifact摘要，任一不符即抛错，不归档；
+        4. 以计划标识派生的UUIDv5作为Artifact标识归档JSONL，同一计划重复归档得到同一Artifact。
+
+        Args:
+            route: Router记录的Action Route快照，提供计划标识。
+            thread: 调用所在的Thread；归档时以它的序号做乐观并发检查。
+            turn: 调用所在的Turn。
+            call: 模型发出的工具调用内容。
+            expected_output_sha256: Router审计记录里公开输出的摘要。
+            expected_artifact_sha256: Router审计记录里完整输出JSONL的SHA-256。
+            cancel: 取消令牌；只在开始时检查一次。
 
         Returns:
             给模型的公开输出，并入归档Artifact的引用信息。

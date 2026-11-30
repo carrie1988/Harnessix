@@ -59,8 +59,16 @@ def diagnose_product_actions(
         platform: 诊断所针对的平台；与本机不一致时工作区Patch记为不支持。
         secrets: 核对容器Profile凭据版本的Secret Provider。
         workspace: 工作区根；提供时用于判断Patch在该位置是否受支持，并作为原生沙箱的站点。
+
+    Returns:
+        绑定到`config`的能力报告，证据按能力标识排序：工作区Patch、回滚、每个容器Profile与
+        每个原生Profile各一条。
+
+    Raises:
+        pydantic.ValidationError: 证据或报告不满足合同（例如能力标识重复）。
     """
 
+    # 依次：工作区Patch与回滚、Process Owner能力、容器Profile、原生Profile。
     patch = _diagnose_patch(config, platform, workspace)
     evidence: list[ProductActionCapabilityEvidence] = [patch, _rollback_evidence(patch, platform)]
     owner_capability = _probe_owner_capability(config, platform)
@@ -81,7 +89,15 @@ def diagnose_product_actions(
 def _rollback_evidence(
     patch: ProductActionCapabilityEvidence, platform: PlatformKind
 ) -> ProductActionCapabilityEvidence:
-    """工作区回滚能力的证据：状态与原因码跟随工作区Patch，已验证时带回滚Binding的摘要。"""
+    """工作区回滚能力的证据：状态与原因码跟随工作区Patch，已验证时带回滚Binding的摘要。
+
+    Args:
+        patch: 工作区Patch能力的证据。
+        platform: 诊断所针对的平台。
+
+    Returns:
+        回滚能力证据；执行器证据摘要照抄Patch证据。
+    """
     return build_product_action_capability(
         capability_id=WORKSPACE_ROLLBACK_TOOL,
         kind="workspace_patch",
@@ -98,7 +114,15 @@ def _rollback_evidence(
 def _probe_owner_capability(
     config: ProductActionConfigV1, platform: PlatformKind
 ) -> ProcessCapabilityProbe | None:
-    """配置里有任何进程Profile时探测本平台的Process Owner能力；没有Profile或探测失败时返回None。"""
+    """配置里有任何进程Profile时探测本平台的Process Owner能力；没有Profile或探测失败时返回None。
+
+    Args:
+        config: Action配置。
+        platform: 诊断所针对的平台；`windows`探测Windows Owner，其余探测POSIX Owner。
+
+    Returns:
+        Process Owner的能力探测结果；没有任何命令Profile或探测抛出`KernelError`时返回`None`。
+    """
     if not (config.process_profiles or config.native_process_profiles):
         return None
     try:
@@ -121,6 +145,15 @@ def _container_profile_evidence(
 
     Process Owner不可用时记为省略（`process_owner_unavailable`）；否则做一次无状态的只读证明，
     不成立时记为省略并带证明给出的原因码，成立时记为已验证并带Binding与执行器证据的摘要。
+
+    Args:
+        profile: 容器Profile。
+        owner_capability: Process Owner能力；`None`表示不可用。
+        secrets: 核对凭据版本的Secret Provider。
+        platform: 诊断所针对的平台。
+
+    Returns:
+        该Profile对应工具的能力证据。
     """
     tool = process_tool_name(profile.profile_id, profile.selector_policy)
     if owner_capability is None:
@@ -162,7 +195,17 @@ def _native_profile_evidence(
     workspace: Path | None,
     platform: PlatformKind,
 ) -> ProductActionCapabilityEvidence:
-    """一个原生Profile的能力证据；给出工作区时把它作为原生沙箱的站点。"""
+    """一个原生Profile的能力证据；给出工作区时把它作为原生沙箱的站点。
+
+    Args:
+        native: 原生Profile。
+        owner_capability: Process Owner能力；`None`表示不可用，由证明函数给出原因码。
+        workspace: 工作区根；`None`表示没有沙箱站点。
+        platform: 诊断所针对的平台。
+
+    Returns:
+        证明成立时为已验证证据（带Binding与执行器证据摘要），否则为带原因码的省略证据。
+    """
     reason, attested = attest_native_process_profile(
         native,
         owner_capability,
@@ -189,7 +232,19 @@ def _diagnose_patch(
     platform: PlatformKind,
     workspace: Path | None,
 ) -> ProductActionCapabilityEvidence:
-    """工作区Patch能力的证据：配置关闭、平台不符或该位置不支持时为省略，否则为已验证。"""
+    """工作区Patch能力的证据：配置关闭、平台不符或该位置不支持时为省略，否则为已验证。
+
+    原因码按顺序判定：配置关闭为`disabled`；`platform`与当前进程的平台一致且该位置支持Patch
+    为`verified`；否则为`platform_not_supported`。
+
+    Args:
+        config: Action配置。
+        platform: 诊断所针对的平台。
+        workspace: 工作区根；`None`时交给`workspace_patch_supported`按无位置判断。
+
+    Returns:
+        工作区Patch能力证据；已验证时带标准Patch Binding的摘要与执行器证据摘要。
+    """
     reason = (
         "disabled"
         if not config.workspace_patch_enabled

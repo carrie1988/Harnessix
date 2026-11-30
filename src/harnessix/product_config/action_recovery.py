@@ -72,6 +72,7 @@ async def scan_product_action_recovery(
         KernelError: 读取各库时除“计划不存在”以外的错误原样抛出。
     """
 
+    # 依次：补存缺失的计划、收集会话引用、统计两个方向的断链与孤儿Artifact、收敛孤儿Lease。
     routes = audit.routes()
     repaired, invalid = _restore_missing_plans(plans, routes)
     session_refs = await _session_action_references(sessions)
@@ -81,6 +82,7 @@ async def scan_product_action_recovery(
     if supervisor is not None:
         process_orphans = await _reconcile_orphan_leases(supervisor, routes)
 
+    # 仍活动的操作；其中期限不晚于当前时间的计为已过期。
     operations = audit.operations(active_only=True)
     now = utc_now()
     candidate = ActionRecoveryScanReport.model_construct(
@@ -108,6 +110,10 @@ def _restore_missing_plans(
     plans: SQLiteExecutionPlanStore, routes: tuple[ActionRouteSnapshot, ...]
 ) -> tuple[int, int]:
     """把每条Route里的执行计划与执行计划库对照：库里缺失的计划按Route补存，内容不同的只计数。
+
+    Args:
+        plans: 执行计划库。
+        routes: Audit里的全部Route。
 
     Returns:
         补存的计划数与内容不一致的计划数。
@@ -137,6 +143,10 @@ def _count_route_reference_gaps(
 ) -> tuple[int, int]:
     """统计会话与Route之间两个方向的断链。
 
+    Args:
+        routes: Audit里的全部Route。
+        session_refs: 全部会话里对Action的引用。
+
     Returns:
         二元组：会话引用了、但Audit里没有Route的计划个数；产品内置来源（`binding.source ==
         "builtin"`且`source_id == "harnessix.product"`）的Route中，没有被任何会话引用的个数。
@@ -160,6 +170,13 @@ async def _count_artifact_orphans(
 
     用途为`action_review`的审批Diff Artifact，对照会话里审批请求的调用标识；其余用途（命令输出）
     对照会话里Action结果的调用标识。
+
+    Args:
+        artifacts: Artifact库，提供（用途，调用标识）清单。
+        session_refs: 全部会话里对Action的引用。
+
+    Returns:
+        没有会话引用的Action Artifact个数。
     """
     artifact_orphans = 0
     for purpose, call_id in await artifacts.action_recovery_inventory():
@@ -190,6 +207,16 @@ async def _reconcile_orphan_leases(
 
     孤儿Lease指Process Owner里尚未终结、且没有处于`_LIVE_PROCESS_ROUTE_STATES`的命令Route对应的
     Lease。对账按`supervisor.active_leases()`返回的顺序逐个等待完成。
+
+    Args:
+        supervisor: Process Owner。
+        routes: Audit里的全部Route；只看执行器标识以`_PROCESS_EXECUTOR_PREFIXES`开头的命令Route。
+
+    Returns:
+        对账过的孤儿Lease个数。
+
+    Raises:
+        KernelError: 某次对账失败时抛出，后面的Lease不再对账。
     """
     process_routes = {
         route.plan.execution.plan_id: route
@@ -208,7 +235,20 @@ async def _reconcile_orphan_leases(
 async def _session_action_references(
     sessions: SQLiteSessionStore,
 ) -> _SessionActionReferences:
-    """遍历全部会话的Turn（以及Fork继承的快照）收集对Action的引用。"""
+    """遍历全部会话的Turn（以及Fork继承的快照）收集对Action的引用。
+
+    审批请求Item贡献计划标识与审批调用标识；带Trusted Action效果的工具结果Item贡献计划标识与
+    输出调用标识。
+
+    Args:
+        sessions: 会话库。
+
+    Returns:
+        全部会话里的计划标识、审批调用标识与输出调用标识。
+
+    Raises:
+        KernelError: 读取会话时由会话库抛出。
+    """
     plan_ids: set[UUID] = set()
     review_calls: set[UUID] = set()
     output_calls: set[UUID] = set()

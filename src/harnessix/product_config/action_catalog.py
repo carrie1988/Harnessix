@@ -21,7 +21,17 @@ _PRODUCT_SOURCE_ID = "harnessix.product"
 
 @dataclass(frozen=True, slots=True)
 class ProductActionCatalogEntry:
-    """一个已验证产品能力的描述、执行定义与探测证据。"""
+    """一个已验证产品能力的描述、执行定义与探测证据。
+
+    由`action_composition`在启动探测通过后为每个能力创建一条，交给`ProductActionCatalog`
+    核对；创建后不可变。
+
+    Attributes:
+        description: 展示给模型的工具描述，必须是非空白的单行文本，不超过 1000 个Unicode字符。
+        definition: 交给`TrustedActionRouter`注册的执行定义，包含Binding、输入模型或输入Schema。
+        evidence: 本次启动探测得到的能力证据；能力标识必须等于Binding的工具名，
+            `binding_digest`必须等于Binding的摘要。
+    """
 
     description: str
     definition: TrustedActionDefinition
@@ -87,11 +97,28 @@ class ProductActionCatalog:
         return self._report.model_copy(deep=True)
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
-        """展示给模型的工具描述，与已验证条目一一对应、按能力标识排序；每次返回独立副本。"""
+        """返回展示给模型的工具描述。
+
+        Returns:
+            每个已验证条目一个工具描述，按能力标识排序；没有已验证能力时是空元组。
+            每次调用返回深拷贝，调用方修改返回值不影响目录。
+        """
         return tuple(item.model_copy(deep=True) for item in self._descriptors)
 
     def install(self, router: TrustedActionRouter) -> None:
         """在证据有效期内注册全部定义，并复核Router观察到的精确绑定。
+
+        流程：
+        1. 能力报告的创建时间晚于当前时间，或任一能力证据的`expires_at`不晚于当前时间时，
+           不注册，直接抛错；
+        2. Router的产品命名空间（来源`builtin`、来源标识`harnessix.product`）里已有任何Binding时，
+           不注册，直接抛错，防止两个目录叠加注册；
+        3. 一次性注册全部条目的执行定义；
+        4. 读回产品命名空间的全部Binding，按（来源、来源标识、工具名）比对Binding摘要，
+           与条目不完全相同时抛错。此时定义已经注册进Router，本方法不回滚注册。
+
+        Args:
+            router: 本次启动的Trusted Action Router；产品命名空间在调用前必须为空。
 
         Raises:
             KernelError: `product_action_capability_expired`，报告时间在未来或某条证据已过期；
@@ -134,6 +161,21 @@ def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
 
     描述的各项属性（是否需要审批、幂等、可对账、可并行）都从Binding推出；推导结果的指纹必须
     等于Binding里记录的工具指纹，否则模型看到的工具与Router执行的不是同一个。
+
+    流程：
+    1. 核对Binding属于产品命名空间、证据指向同一工具与同一Binding、描述是合格的单行文本；
+    2. 取输入Schema（定义里`input_schema`为`None`时由输入模型生成），其规范摘要必须等于
+       Binding的`input_schema_sha256`；
+    3. 由Binding推导工具描述，其规范摘要必须等于Binding的`tool_fingerprint`。
+
+    Args:
+        entry: 待核对的目录条目。
+
+    Returns:
+        由该条目的Binding、描述与输入Schema推导出的工具描述。
+
+    Raises:
+        KernelError: 任一步核对不通过时抛出，错误码都是`product_action_catalog_mismatch`。
     """
     definition = entry.definition
     binding = definition.binding
@@ -152,12 +194,20 @@ def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
     return descriptor
 
 
-# 工具描述的长度上限：1000 个字符。
+# 工具描述的长度上限，单位是Unicode字符数（`len(str)`）：1000 个字符。
 _MAX_DESCRIPTION_LENGTH = 1000
 
 
 def _is_product_binding(entry: ProductActionCatalogEntry) -> bool:
-    """判断条目的Binding是否来自产品内置来源，且能力证据指向同一个工具与同一个Binding。"""
+    """判断条目的Binding是否来自产品内置来源，且能力证据指向同一个工具与同一个Binding。
+
+    Args:
+        entry: 待核对的目录条目。
+
+    Returns:
+        Binding来源是`builtin`、来源标识是`harnessix.product`、证据的能力标识等于工具名、
+        证据的Binding摘要等于Binding摘要，四项全部成立时返回真，否则返回假。
+    """
     binding = entry.definition.binding
     evidence = entry.evidence
     return (
@@ -169,7 +219,15 @@ def _is_product_binding(entry: ProductActionCatalogEntry) -> bool:
 
 
 def _is_valid_description(description: str) -> bool:
-    """判断工具描述是否是非空白的单行文本（不含NUL、回车、换行），且不超过 1000 个字符。"""
+    """判断工具描述是否是非空白的单行文本（不含NUL、回车、换行），且不超过 1000 个字符。
+
+    Args:
+        description: 准备展示给模型的工具描述。
+
+    Returns:
+        描述去掉首尾空白后非空、不含NUL、回车与换行、长度不超过 1000 个Unicode字符时返回真，
+        否则返回假。
+    """
     return (
         bool(description.strip())
         and "\x00" not in description
@@ -186,6 +244,14 @@ def _descriptor_from_binding(
 
     各项属性都只看Binding：非幂等写与破坏性操作要求幂等键；只读且低风险以外的工具都需要审批；
     有恢复方式（`recovery_mode`不是`none`）的支持对账；只读工具可以并行调用。
+
+    Args:
+        binding: 条目的Trusted Tool Binding，提供工具名、版本、副作用类别、风险等级与恢复方式。
+        description: 展示给模型的工具描述，调用方已核对为合格的单行文本。
+        schema: 工具的输入JSON Schema，调用方已核对其摘要等于Binding记录的摘要。
+
+    Returns:
+        新建的工具描述；相同的三项输入总是得到相同的描述，因此它的摘要可以与Binding的工具指纹比对。
     """
     return ToolDescriptor(
         name=binding.tool,

@@ -88,7 +88,19 @@ from harnessix.workspace.snapshot import capture_workspace_snapshot
 
 @dataclass(frozen=True, slots=True)
 class FixedProductActionEnvironment:
-    """固定Workspace身份及本机执行能力；拒绝其他Thread根或漂移后的身份。"""
+    """固定Workspace身份及本机执行能力；拒绝其他Thread根或漂移后的身份。
+
+    由`build_fixed_product_action_environment`在每次启动时创建一次，供Action Runtime的Router、
+    组合与各执行器共用；创建后不可变。
+
+    Attributes:
+        root: 固定工作区根，已解析符号链接的绝对路径。
+        workspace_id: 启动时工作区快照给出的Workspace标识；计划里的标识必须等于它。
+        platform: 本机平台，`windows`或`posix`。
+        capabilities: 产品内置Action（Host Guard）的执行能力证据：只允许无网络、不支持伪终端
+            与后台运行、支持进程树。
+        sandbox: 产品内置Action的Sandbox绑定：等级`host_guarded`、后端`host`、网络`none`。
+    """
 
     root: Path
     workspace_id: str
@@ -98,6 +110,12 @@ class FixedProductActionEnvironment:
 
     def workspace_root(self, workspace_id: str) -> Path:
         """把计划里的Workspace标识解析成工作区根；只认本次启动固定的那一个。
+
+        Args:
+            workspace_id: 执行计划里记录的Workspace标识。
+
+        Returns:
+            固定工作区根`root`。
 
         Raises:
             KernelError: `product_workspace_mismatch`，标识不是固定工作区的标识。
@@ -111,6 +129,9 @@ class FixedProductActionEnvironment:
 
         Args:
             thread_workspace: 发起调用的会话记录的工作区路径；解析链接后必须就是固定工作区根。
+
+        Returns:
+            工作区根为`root`、带固定沙箱绑定与能力证据的规划Context，不带环境、凭据与外部目录。
 
         Raises:
             KernelError: `product_workspace_mismatch`，路径不可用或不是固定工作区。
@@ -130,7 +151,17 @@ class FixedProductActionEnvironment:
 
 @dataclass(frozen=True, slots=True)
 class ProductActionComposition:
-    """一次启动冻结的统一Action能力报告、目录和可选Agent Gateway。"""
+    """一次启动冻结的统一Action能力报告、目录和可选Agent Gateway。
+
+    由`build_product_action_composition`创建；`action_runtime`持有它，并在启动失败或退出时
+    关闭`gateway`以释放凭据作用域。
+
+    Attributes:
+        report: 全部内置能力（已验证与省略的）的能力报告。
+        catalog: 已验证能力的目录，展示给模型的工具描述与Router注册都出自这里。
+        gateway: 只含内置Action的Agent Gateway；没有任何已验证能力时为`None`。
+        approval_responder: 本机沙箱内命令的系统自动批准；没有沙箱命令工具时为`None`（ADR 0113）。
+    """
 
     report: ProductActionCapabilityReport
     catalog: ProductActionCatalog
@@ -140,7 +171,18 @@ class ProductActionComposition:
 
 
 def build_fixed_product_action_environment(root: Path) -> FixedProductActionEnvironment:
-    """探测本机平台并冻结固定Workspace身份、Host Guard与能力证据。"""
+    """探测本机平台并冻结固定Workspace身份、Host Guard与能力证据。
+
+    Args:
+        root: 工作区根；必须存在，会解析符号链接。
+
+    Returns:
+        本次启动固定的产品Action环境。
+
+    Raises:
+        OSError: `root`不存在或无法解析时由`Path.resolve(strict=True)`抛出。
+        KernelError: 工作区快照失败时由`capture_workspace_snapshot`抛出。
+    """
 
     platform: PlatformKind = "windows" if os.name == "nt" else "posix"
     snapshot = capture_workspace_snapshot(root, platform=platform)
@@ -187,7 +229,21 @@ def _workspace_patch_component(
     leases: WorkspaceLeaseStore,
     patch_contract: WorkspacePatchContract,
 ) -> tuple[ProductActionCapabilityEvidence, ProductActionCatalogEntry | None]:
-    """工作区Patch能力的证据与可执行条目；配置关闭或本机不支持时只有“省略”证据、没有条目。"""
+    """工作区Patch能力的证据与可执行条目；配置关闭或本机不支持时只有“省略”证据、没有条目。
+
+    原因码按顺序判定：配置关闭时为`disabled`；`environment.platform`与当前进程的平台一致且
+    工作区支持Patch时为`verified`；否则为`platform_not_supported`。
+
+    Args:
+        config: Action配置，读取`workspace_patch_enabled`。
+        environment: 固定产品环境。
+        transactions: 工作区事务库。
+        leases: 工作区Lease库。
+        patch_contract: 工作区Patch工具参数合同的形态，决定工具描述。
+
+    Returns:
+        （能力证据，目录条目）；省略时目录条目为`None`。
+    """
     reason = (
         "disabled"
         if not config.workspace_patch_enabled
@@ -248,7 +304,29 @@ def _process_components(
     dict[str, VerifiedProductProcessProfile],
     dict[str, ProductProcessOutputProvider],
 ]:
-    """把每个Profile探测结果一次性收敛为省略事实或完整可执行组件。"""
+    """把每个Profile探测结果一次性收敛为省略事实或完整可执行组件。
+
+    探测未通过的Profile只得到省略证据；通过的Profile得到已验证证据、目录条目、Owner与输出
+    发布器，四者以工具名为键对应。
+
+    Args:
+        config: Action配置。
+        probes: 容器Profile的探测结果，必须与`config.process_profiles`一一对应、顺序相同。
+        environment: 固定产品环境。
+        router: 执行器取批准检查点所用的Router。
+        secrets: 解析凭据的Secret Provider；有已验证的Profile时不能为`None`。
+        artifacts: 归档命令输出的Artifact库。
+        artifact_workspace_scope: 归档Artifact所属的工作区范围标识。
+        dependency_environments: 持久依赖目录的管理对象；有Profile开启持久依赖时必须提供。
+
+    Returns:
+        （全部能力证据，已验证的目录条目，工具名到已验证Profile，工具名到输出发布器）。
+
+    Raises:
+        KernelError: `product_process_probe_mismatch`，探测结果与配置的Profile不是同一组，或
+            有已验证Profile却没有Secret Provider；`task_dependencies_unavailable`，见
+            `build_product_process_definition`。
+    """
 
     if tuple(item.profile for item in probes) != config.process_profiles:
         raise KernelError("product_process_probe_mismatch", "Process Profile探测集合与配置不一致")
@@ -306,7 +384,22 @@ def _native_components(
     dict[str, VerifiedNativeProcessProfile],
     dict[str, HostProcessOutputProvider],
 ]:
-    """原生Profile探测结果收敛为省略事实或完整可执行组件（ADR 0121）。"""
+    """原生Profile探测结果收敛为省略事实或完整可执行组件（ADR 0121）。
+
+    Args:
+        config: Action配置。
+        probes: 原生Profile的探测结果，必须与`config.native_process_profiles`一一对应、顺序相同。
+        environment: 固定产品环境。
+        router: 执行器取批准检查点所用的Router。
+        artifacts: 归档命令输出的Artifact库。
+        artifact_workspace_scope: 归档Artifact所属的工作区范围标识。
+
+    Returns:
+        （全部能力证据，已验证的目录条目，工具名到已验证Profile，工具名到输出发布器）。
+
+    Raises:
+        KernelError: `product_process_probe_mismatch`，探测结果与配置的Profile不是同一组。
+    """
 
     if tuple(item.profile for item in probes) != config.native_process_profiles:
         raise KernelError("product_process_probe_mismatch", "原生Profile探测集合与配置不一致")
@@ -343,7 +436,16 @@ def _native_components(
 def _omitted_profile_evidence(
     tool: str, reason_code: str, environment: FixedProductActionEnvironment
 ) -> ProductActionCapabilityEvidence:
-    """进程Profile探测不成立时的能力证据：记为省略，带探测给出的原因码。"""
+    """进程Profile探测不成立时的能力证据：记为省略，带探测给出的原因码。
+
+    Args:
+        tool: Profile对应的工具名，作为能力标识。
+        reason_code: 探测给出的省略原因码。
+        environment: 固定产品环境，提供平台。
+
+    Returns:
+        种类为`process_profile`、状态为`omitted`的能力证据。
+    """
     return build_product_action_capability(
         capability_id=tool,
         kind="process_profile",
@@ -359,7 +461,17 @@ def _verified_profile_evidence(
     definition: TrustedActionDefinition,
     executor_evidence_sha256: str,
 ) -> ProductActionCapabilityEvidence:
-    """进程Profile探测成立时的能力证据：记为已验证，带Binding摘要与执行器证据摘要。"""
+    """进程Profile探测成立时的能力证据：记为已验证，带Binding摘要与执行器证据摘要。
+
+    Args:
+        tool: Profile对应的工具名，作为能力标识。
+        environment: 固定产品环境，提供平台。
+        definition: 该Profile的执行定义，提供Binding摘要。
+        executor_evidence_sha256: 探测得到的执行器证据摘要。
+
+    Returns:
+        种类为`process_profile`、状态为`verified`的能力证据。
+    """
     return build_product_action_capability(
         capability_id=tool,
         kind="process_profile",
@@ -380,6 +492,21 @@ def _planning_context(
 ) -> ActionPlanningContext:
     """按工具选规划Context：命令工具用各自Profile探测得到的沙箱、能力、环境（容器Profile另带
     凭据绑定），其余工具用固定产品环境的Host Guard Context。
+
+    先查原生Profile，再查容器Profile；两处都没有该工具时返回固定环境的Context。
+
+    Args:
+        environment: 固定产品环境。
+        process_owners: 工具名到已验证的容器Profile。
+        thread_workspace: 发起调用的会话记录的工作区路径，必须是固定工作区根。
+        tool: 被调用的工具名。
+        native_owners: 工具名到已验证的原生Profile；默认空映射。
+
+    Returns:
+        该工具的规划Context，工作区根总是固定工作区根。
+
+    Raises:
+        KernelError: `product_workspace_mismatch`，会话的工作区不是固定工作区。
     """
     base = environment.context(thread_workspace)
     native = native_owners.get(tool)
@@ -412,7 +539,32 @@ def _product_call_context(
     dependency_environments: TaskDependencyEnvironments | None = None,
     native_owners: Mapping[str, VerifiedNativeProcessProfile] = MappingProxyType({}),
 ) -> ActionPlanningContext:
-    """只在正式产品入口验证回滚原会话归属，先于资源解析与私有Blob读取。"""
+    """只在正式产品入口验证回滚原会话归属，先于资源解析与私有Blob读取。
+
+    流程：
+    1. 按工具取基础规划Context；
+    2. 开启持久依赖的容器命令工具，附上该会话的依赖目录（不存在时创建）；
+    3. 工作区Patch与回滚工具附上Router的快照端口（Router有快照端口时）；
+    4. 回滚工具先核对被回滚的事务属于本会话，不属于时抛错。
+
+    Args:
+        environment: 固定产品环境。
+        process_owners: 工具名到已验证的容器Profile。
+        thread: 发起调用的会话。
+        call: 模型发出的工具调用。
+        router: 本次启动的Router，提供快照端口并用于回滚归属核对。
+        transactions: 工作区事务库，用于回滚归属核对。
+        dependency_environments: 持久依赖目录的管理对象；`None`表示没有。
+        native_owners: 工具名到已验证的原生Profile。
+
+    Returns:
+        这次调用的规划Context。
+
+    Raises:
+        KernelError: `task_dependencies_unavailable`，需要依赖目录却没有管理对象；
+            `product_workspace_mismatch`，会话的工作区不是固定工作区；以及依赖目录与回滚归属
+            核对的错误。
+    """
     base = _planning_context(
         environment, process_owners, thread.workspace, call.tool, native_owners
     )
@@ -440,7 +592,20 @@ def _rollback_component(
     transactions: SQLiteWorkspaceTransactionStore,
     leases: WorkspaceLeaseStore,
 ) -> tuple[ProductActionCapabilityEvidence, ProductActionCatalogEntry | None]:
-    """原Patch门控制回滚广告、证据与可执行注册，不新增配置权限。"""
+    """原Patch门控制回滚广告、证据与可执行注册，不新增配置权限。
+
+    回滚能力的状态与原因码照抄Patch能力的证据：Patch已验证时回滚也已验证并得到目录条目，
+    否则回滚也被省略。
+
+    Args:
+        patch: 工作区Patch能力的证据。
+        environment: 固定产品环境。
+        transactions: 工作区事务库。
+        leases: 工作区Lease库。
+
+    Returns:
+        （回滚能力证据，回滚目录条目）；Patch未验证时目录条目为`None`。
+    """
 
     rollback_binding = workspace_rollback_binding()
     rollback_evidence = build_product_action_capability(
@@ -493,8 +658,30 @@ def _compose_product_actions(
     3. 没有任何可执行条目时返回不带Gateway的组合；
     4. 否则为命令工具与补丁工具设定展示方式与审批Review，组装Gateway；有本机沙箱命令时附带
        沙箱内命令的自动批准。
+
+    Args:
+        config: Action配置。
+        environment: 固定产品环境。
+        router: 接收注册的Router。
+        transactions: 工作区事务库。
+        leases: 工作区Lease库。
+        artifacts: 发布审批Diff与命令输出的Artifact库。
+        artifact_workspace_scope: 上述Artifact所属的工作区范围标识。
+        process_probes: 容器Profile的探测结果。
+        secrets: 解析凭据的Secret Provider（或凭据作用域）；`None`表示没有。
+        secret_scope: 交给Gateway管理的凭据作用域；`None`表示没有。
+        patch_contract: 工作区Patch工具参数合同的形态。
+        dependency_environments: 持久依赖目录的管理对象；`None`表示没有。
+        native_probes: 原生Profile的探测结果。
+
+    Returns:
+        能力报告、目录、Gateway与可选的沙箱命令自动批准。
+
+    Raises:
+        KernelError: 组件装配、目录核对或注册失败（见各步骤调用的函数）。
     """
 
+    # 第 1 步：各类组件。
     patch_evidence, patch_entry = _workspace_patch_component(
         config,
         environment,
@@ -523,6 +710,7 @@ def _compose_product_actions(
         artifacts,
         artifact_workspace_scope=artifact_workspace_scope,
     )
+    # 第 2 步：排序、生成报告与目录并注册。
     evidence = tuple(
         sorted(
             (patch_evidence, rollback_evidence, *process_evidence, *native_evidence),
@@ -542,6 +730,7 @@ def _compose_product_actions(
     if not entries:
         return ProductActionComposition(report, catalog, None)
 
+    # 第 4 步：工具名到展示方式；命令工具按进程输出展示，Patch与回滚按补丁批次展示。
     presentations: dict[str, Literal["patch_batch", "process"]] = {
         tool: "process" for tool in (*process_owners, *native_owners)
     }
@@ -586,7 +775,17 @@ def _workspace_review_providers(
     artifacts: SQLiteArtifactStore,
     workspace_scope: str,
 ) -> dict[str, TrustedActionReviewProvider]:
-    """工作区Patch与回滚两个工具的审批Review：各自保存精确事务，并把完整Diff发布为Artifact。"""
+    """工作区Patch与回滚两个工具的审批Review：各自保存精确事务，并把完整Diff发布为Artifact。
+
+    Args:
+        transactions: 工作区事务库。
+        environment: 固定产品环境，提供工作区根。
+        artifacts: 发布完整Diff的Artifact库。
+        workspace_scope: Diff Artifact所属的工作区范围标识。
+
+    Returns:
+        工具名（Patch与回滚）到对应Review提供者的字典。
+    """
     return {
         WORKSPACE_PATCH_TOOL: WorkspacePatchReviewProvider(
             WorkspacePatchTransactionPlanner(transactions, environment.workspace_root),
@@ -644,6 +843,7 @@ def build_product_action_composition(
             或有已验证的容器Profile却没有Secret Provider；目录核对与注册的错误见
             `ProductActionCatalog`。
     """
+    # 全部已验证容器Profile声明的凭据绑定；为空或没有Secret Provider时不建作用域。
     bindings = tuple(
         binding
         for probe in process_probes
@@ -686,7 +886,25 @@ def build_workspace_patch_composition(
     *,
     artifact_workspace_scope: str,
 ) -> ProductActionComposition:
-    """兼容现有Patch专项测试；正式产品统一使用build_product_action_composition。"""
+    """兼容现有Patch专项测试；正式产品统一使用build_product_action_composition。
+
+    等价于不带任何命令Profile探测结果、不带Secret Provider调用`build_product_action_composition`。
+
+    Args:
+        config: Action配置。
+        environment: 固定产品环境。
+        router: 接收注册的Router。
+        transactions: 工作区事务库。
+        leases: 工作区Lease库。
+        artifacts: 发布审批Diff的Artifact库。
+        artifact_workspace_scope: Diff Artifact所属的工作区范围标识。
+
+    Returns:
+        见`build_product_action_composition`。
+
+    Raises:
+        KernelError: 见`build_product_action_composition`。
+    """
 
     return build_product_action_composition(
         config,
