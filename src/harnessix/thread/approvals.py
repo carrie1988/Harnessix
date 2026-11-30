@@ -297,6 +297,15 @@ def validate_process_plan(
     计划按合同重新校验后，必须属于这次需要审批的Process前端调用（`_is_owned_process_call`）。
     `run_tests`调用只要求参数符合`RunTestsInput`；其他调用的参数按`ProcessRequest`解析后，计划的
     工具版本、程序、参数摘要与超时必须与之相同。任一项不满足时返回False。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 需要审批的Process前端调用。
+        plan: 审批请求里携带的调用计划。
+
+    Returns:
+        计划可以绑定到这次调用时为True；任一项不满足时为False。
     """
     try:
         checked = AgentProcessCallPlan.model_validate_json(plan.model_dump_json())
@@ -327,6 +336,15 @@ def _is_owned_process_call(
 ) -> bool:
     """计划是否属于这次调用：调用是需要审批、带工具契约指纹的非幂等写Process前端调用，计划绑定同一
     Thread、Turn、调用与Workspace，调用指纹与请求重算的指纹相同。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 需要审批的Process前端调用。
+        checked: 已按合同重新校验的调用计划。
+
+    Returns:
+        计划属于这次调用时为True。
     """
     return (
         call.tool in PROCESS_AGENT_FRONTENDS

@@ -51,6 +51,12 @@ def validate_effect(
        没有运行事实时汇总效果按`not_applied`计。
     6. 有公开输出时，它与私有证据一致（见`_require_public_output_matches`）。
 
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+        content: 带整组效果证据的Tool Result内容。
+
     Raises:
         KernelError: `invalid_event`，任一处不一致或私有效果、公开输出不符合合同。
     """
@@ -79,6 +85,12 @@ def validate_effect(
 def _copy_effect(content: ToolResultContent) -> PatchBatchEffect:
     """按合同重新校验并复制结果里的整组私有效果。
 
+    Args:
+        content: 带整组效果证据的Tool Result内容。
+
+    Returns:
+        重新校验后的整组效果副本。
+
     Raises:
         KernelError: `invalid_event`，私有效果不再符合合同。
     """
@@ -94,6 +106,14 @@ def _require_batch_approval(
     thread: Thread, turn: Turn, call: ToolCallContent
 ) -> PatchBatchApprovalRequestContent:
     """返回当前调用已完成、已决定且仍与调用匹配的整组审批请求。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+
+    Returns:
+        整组审批请求内容。
 
     Raises:
         KernelError: `invalid_event`，没有这样的审批。
@@ -118,6 +138,11 @@ def _require_execution_matches(
 ) -> None:
     """运行事实必须属于这次批准的批次：运行已结束，Workspace、批次与审批指纹相同，成员顺序与计划
     相同，审批结论是批准；执行路径发布的运行没有被中断，成员也不处于恢复观察才有的状态。
+
+    Args:
+        effect: 整组效果证据。
+        execution: 效果里的运行事实。
+        request: 整组审批请求内容。
 
     Raises:
         KernelError: `invalid_event`，任一项不一致。
@@ -146,7 +171,14 @@ def _require_execution_matches(
 
 
 def _outcome_for_aggregate(aggregate: str) -> str:
-    """汇总效果对应的结果结论：`applied`为`succeeded`，`unknown`为`unknown`，其余为`failed`。"""
+    """汇总效果对应的结果结论：`applied`为`succeeded`，`unknown`为`unknown`，其余为`failed`。
+
+    Args:
+        aggregate: 汇总效果：`applied`、`unknown`、`not_applied`等。
+
+    Returns:
+        对应的Tool Result结论。
+    """
     if aggregate == "applied":
         return "succeeded"
     if aggregate == "unknown":
@@ -163,6 +195,12 @@ def _require_public_output_matches(
     """公开输出必须符合合同，且汇总效果、阶段、停止原因与逐个文件都与私有证据一致。
 
     没有运行事实时，阶段按`not_started`、停止原因按None、每个文件的状态按`pending`比较。
+
+    Args:
+        output_value: 结果的公开输出。
+        aggregate: 汇总效果。
+        execution: 运行事实；None表示没有运行。
+        backend: 审批计划里的整组计划。
 
     Raises:
         KernelError: `invalid_event`，输出不符合合同或与私有证据不一致。

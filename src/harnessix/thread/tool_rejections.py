@@ -94,6 +94,9 @@ def require_closed_rejection_items(items: Iterable[Item]) -> None:
 
     只在完整提交、重放结束、Turn重入或终态以及快照消费时调用；逐条归约时允许暂未配对的前缀。
 
+    Args:
+        items: 一个Turn或Fork快照里的全部Item，按顺序。
+
     Raises:
         KernelError: `invalid_event`，拒绝重复、未完成、复用了普通调用身份或缺少固定结果。
     """
@@ -119,7 +122,11 @@ class _RejectionPairing:
         self._result_call_ids: set[UUID] = set()
 
     def add(self, item: Item) -> None:
-        """按Item类型记录一条拒绝、普通调用或结果；其他Item不影响配对。"""
+        """按Item类型记录一条拒绝、普通调用或结果；其他Item不影响配对。
+
+        Args:
+            item: 下一条Item。
+        """
         content = item.content
         if isinstance(content, ToolCallRejectionContent):
             self._add_rejection(item, content)
@@ -136,7 +143,12 @@ class _RejectionPairing:
             raise KernelError("invalid_event", "目录拒绝事实缺少配对结果")
 
     def _add_rejection(self, item: Item, content: ToolCallRejectionContent) -> None:
-        """记录一条目录拒绝：`call_id`没有被拒绝、普通调用或结果用过，且拒绝Item已完成、不带错误。"""
+        """记录一条目录拒绝：`call_id`没有被拒绝、普通调用或结果用过，且拒绝Item已完成、不带错误。
+
+        Args:
+            item: 目录拒绝Item。
+            content: 目录拒绝内容。
+        """
         call_id = content.call_id
         if (
             call_id in self._reasons_by_call_id
@@ -148,7 +160,12 @@ class _RejectionPairing:
         self._reasons_by_call_id[call_id] = content.reason
 
     def _add_result(self, item: Item, content: ToolResultContent) -> None:
-        """记录一条结果；属于目录拒绝时，它必须是第一条、已完成、不带错误的固定结果。"""
+        """记录一条结果；属于目录拒绝时，它必须是第一条、已完成、不带错误的固定结果。
+
+        Args:
+            item: Tool Result Item。
+            content: Tool Result内容。
+        """
         call_id = content.call_id
         if call_id in self._reasons_by_call_id:
             if call_id in self._result_call_ids or not _is_completed_without_error(item):
@@ -159,7 +176,14 @@ class _RejectionPairing:
 
 
 def _is_completed_without_error(item: Item) -> bool:
-    """`item`已以`COMPLETED`结束且不带Item错误。"""
+    """`item`已以`COMPLETED`结束且不带Item错误。
+
+    Args:
+        item: 任一Item。
+
+    Returns:
+        已完成且不带错误时为True。
+    """
     return item.status == ItemStatus.COMPLETED and item.error is None
 
 

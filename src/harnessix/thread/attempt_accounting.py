@@ -25,6 +25,11 @@ def settle_observation(
     Returns:
         (更新后的尝试, 输入Token差额, 输出Token差额)；结束事件的差额为0。
 
+    Args:
+        attempt: 仍在运行的模型尝试（普通模型步骤或Compaction摘要请求）。
+        payload: 用量观测或尝试结束事件。
+        occurred_at: 事件发生时间，写入结束时间。
+
     Raises:
         KernelError: `invalid_event`，尝试不在运行、用量或计费元数据冲突、响应身份变化，或成功结束
             时缺少完整用量与响应身份。
@@ -43,6 +48,13 @@ def _settle_usage(
 
     差额 = 新观测的累计值 − 尝试上已记的累计值（缺失的计数按 0 算）。计费元数据缺省时沿用尝试上
     已有的元数据；响应身份只能从无到有，不能改变。
+
+    Args:
+        attempt: 仍在运行的模型尝试。
+        payload: 累计用量观测。
+
+    Returns:
+        (更新后的尝试, 输入Token差额, 输出Token差额)；差额是Provider报告的Token数。
 
     Raises:
         KernelError: `invalid_event`，用量或计费元数据不是旧值的后继，或响应身份发生变化。
@@ -71,6 +83,10 @@ def _settle_usage(
 def _require_same_response_identity(attempt: ModelAttempt, payload: ModelUsageObserved) -> None:
     """`actual_model`与`response_id`在尝试和观测两边都出现时必须相同。
 
+    Args:
+        attempt: 仍在运行的模型尝试。
+        payload: 累计用量观测。
+
     Raises:
         KernelError: `invalid_event`，响应身份发生变化。
     """
@@ -84,6 +100,14 @@ def _settle_finish(
     attempt: ModelAttempt, payload: ModelAttemptFinished, occurred_at: datetime
 ) -> ModelAttempt:
     """归约尝试结束：写入结论、错误与结束时间；以`completed`结束时必须已有完整用量与响应身份。
+
+    Args:
+        attempt: 仍在运行的模型尝试。
+        payload: 尝试结束事件。
+        occurred_at: 事件发生时间，写入`finished_at`。
+
+    Returns:
+        以`payload.outcome`结束的尝试。
 
     Raises:
         KernelError: `invalid_event`，成功结束时用量不完整或缺少`actual_model`、`response_id`。

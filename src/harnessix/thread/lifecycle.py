@@ -82,6 +82,13 @@ def _source_history(thread: Thread, through_turn_id: UUID | None) -> tuple[Item,
     through_turn_id为空时取最后一个Turn，没有Turn时取继承的快照历史。边界是最后一个Turn时沿用活动
     Compaction窗口的历史；更早的边界取截至该Turn的原始历史（不套用之后才发布的窗口）。
 
+    Args:
+        thread: Fork来源Thread。
+        through_turn_id: Fork边界Turn；None表示最后一个Turn。
+
+    Returns:
+        边界之前的来源模型历史；没有任何Turn与快照时为空元组。
+
     Raises:
         KernelError: `thread_busy`，有活跃Turn或边界Turn未终结；`thread_archived`；
             `turn_not_found`，边界Turn不存在。
@@ -110,6 +117,13 @@ def _source_history(thread: Thread, through_turn_id: UUID | None) -> tuple[Item,
 def _inherited_history_through(thread: Thread, through_turn_id: UUID) -> tuple[Item, ...]:
     """边界Turn不在本Thread里时，只能是继承快照的边界Turn，返回快照历史。
 
+    Args:
+        thread: Fork来源Thread。
+        through_turn_id: Fork边界Turn。
+
+    Returns:
+        继承快照的历史。
+
     Raises:
         KernelError: `turn_not_found`，边界Turn既不在本Thread里，也不是继承快照的边界。
     """
@@ -120,7 +134,15 @@ def _inherited_history_through(thread: Thread, through_turn_id: UUID) -> tuple[I
 
 
 def _raw_history_through(thread: Thread, index: int) -> tuple[Item, ...]:
-    """截至第`index`个Turn（含）的原始模型历史，不套用之后才发布的Compaction窗口。"""
+    """截至第`index`个Turn（含）的原始模型历史，不套用之后才发布的Compaction窗口。
+
+    Args:
+        thread: Fork来源Thread。
+        index: 边界Turn在`thread.turns`里的下标。
+
+    Returns:
+        截至该Turn的原始模型历史。
+    """
     prefix = thread.model_copy(
         update={
             "turns": thread.turns[: index + 1],

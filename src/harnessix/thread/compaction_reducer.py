@@ -136,6 +136,14 @@ def apply_compaction(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
        差额计入Turn用量）、提交候选（`_summarize`）、拒绝（`_reject`）。
     4. 推进后的记录按`CompactionRecord`合同重新校验（时间、阶段与字段一致）。
 
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 携带Compaction账本载荷的事件。
+
+    Returns:
+        更新了Compaction记录（以及摘要请求用量）的Turn。
+
     Raises:
         KernelError: `invalid_event`，事件不满足账本规则。
     """
@@ -197,6 +205,16 @@ def _start_attempt(
     要求：Turn仍在`PREPARING_CONTEXT`且未超过时间预算；记录还是`planned`（只允许一次请求）；
     已知Token未达预算；请求属于计划的目标步骤且索引为 1；尝试ID在Thread内唯一；Thread里没有
     未结算的请求。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 摘要请求开始事件。
+
+    Returns:
+        进入`sampling`并带上尝试的记录。
     """
     _require(turn.status == TurnStatus.PREPARING_CONTEXT, "取消后不能发起摘要请求")
     _before_deadline(turn, event)
@@ -227,6 +245,15 @@ def _settle_attempt(
 
     取消之后仍可结算。请求必须已开始，观测时间不早于请求开始；`settle_observation`算出的累计差额
     加到Turn用量上。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 摘要请求的用量观测或结束事件。
+
+    Returns:
+        (更新了尝试的记录, 加上差额后的Turn用量)。
     """
     _require(record.attempt is not None, "摘要请求尚未开始")
     assert record.attempt is not None
@@ -250,6 +277,16 @@ def _summarize(
 
     要求：Turn仍在`PREPARING_CONTEXT`且未超过时间预算；请求已成功结算；从计划与摘要重算的候选与
     事件给出的摘要和大小相同。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 摘要候选事件。
+
+    Returns:
+        进入`summarized`并带上摘要与候选证据的记录。
     """
     _require(turn.status == TurnStatus.PREPARING_CONTEXT, "取消后不能提交摘要候选")
     _before_deadline(turn, event)
@@ -283,7 +320,16 @@ def _summarize(
 def _reject(
     event: AgentEvent, record: CompactionRecord, payload: CompactionRejected
 ) -> CompactionRecord:
-    """以`failed`、`cancelled`或`interrupted`结束记录；摘要请求（如有）必须已经结算。"""
+    """以`failed`、`cancelled`或`interrupted`结束记录；摘要请求（如有）必须已经结算。
+
+    Args:
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        record: 仍开放的Compaction记录。
+        payload: 拒绝事件，给出终态与失败事实。
+
+    Returns:
+        以`payload.outcome`结束的记录。
+    """
     _require(
         record.attempt is None or record.attempt.status != "running",
         "拒绝候选前必须结算请求",

@@ -136,6 +136,15 @@ def _start_item(thread: Thread, turn: Turn, event: AgentEvent, payload: ItemStar
 
     模型步骤的输出（模型文本、Tool Call、目录拒绝与Tool Result）插在本步骤新到的Steering输入之前，
     其余Item追加在末尾。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        payload: ItemStarted载荷。
+
+    Returns:
+        加入了`STARTED`状态新Item的Turn。
     """
     require(all(i.item_id != payload.item_id for i in turn.items), "Item ID 已存在")
     content = payload.content
@@ -150,7 +159,14 @@ def _start_item(thread: Thread, turn: Turn, event: AgentEvent, payload: ItemStar
 
 
 def _is_model_step_output(content: ItemContent) -> bool:
-    """`content`是否由模型步骤产生：模型文本、Tool Call、目录拒绝或Tool Result。"""
+    """`content`是否由模型步骤产生：模型文本、Tool Call、目录拒绝或Tool Result。
+
+    Args:
+        content: 新Item的内容。
+
+    Returns:
+        由模型步骤产生时为True。
+    """
     is_model_text = isinstance(content, TextContent) and content.kind != "user_message"
     return is_model_text or isinstance(
         content, ToolCallContent | ToolCallRejectionContent | ToolResultContent
@@ -162,6 +178,12 @@ def _require_item_binding(
 ) -> None:
     """按Item类型检查新Item与Turn阶段、未结算调用、审批及效果证据的绑定；
     Error Item在任何活跃阶段都可以开始。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: 新Item的内容。
     """
     if isinstance(content, TextContent):
         _require_text_start(turn, event, content)
@@ -190,6 +212,11 @@ def _require_text_start(turn: Turn, event: AgentEvent, content: TextContent) -> 
 
     初始输入是`ACCEPTED`状态下的第一个Item；其余用户消息都是Steering，需要v19起的事件，且Turn处于
     `_STEERING_STATUSES`之一。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: 文本Item内容。
     """
     if content.kind != "user_message":
         require(turn.status == TurnStatus.CALLING_MODEL, "模型 Item 只能在模型步骤内开始")
@@ -209,6 +236,12 @@ def _require_tool_call_start(
 ) -> None:
     """检查Tool Call或目录拒绝：只能在`CALLING_MODEL`产生，`call_id`在Thread模型历史内唯一；
     目录拒绝需要v21起的事件且属于当前模型步骤。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: Tool Call或目录拒绝内容。
     """
     require(turn.status == TurnStatus.CALLING_MODEL, "Tool Call 只能由模型步骤产生")
     if isinstance(content, ToolCallRejectionContent):
@@ -227,6 +260,12 @@ def _require_approval_start(
 ) -> None:
     """检查审批请求：在`EXECUTING_TOOLS`为第一个未结算调用生成，审批类型与工具效果匹配、
     调用带工具契约指纹、调用还没有审批、审批ID唯一、不预置决定，且审批指纹与调用匹配。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: 审批请求内容。
     """
     calls = pending_calls(turn)
     require(turn.status == TurnStatus.EXECUTING_TOOLS, "审批请求只能在执行边界生成")
@@ -251,6 +290,11 @@ def _require_process_state_start(
 ) -> None:
     """检查旧Process Action状态观察：属于第一个未结算调用，没有开放Item，
     并与Action生命周期一致（见`_validate_process_state`）。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        content: Process Action状态观察内容。
     """
     calls = pending_calls(turn)
     require(bool(calls) and calls[0].call_id == content.call_id, "Process状态与当前调用不匹配")
@@ -261,6 +305,11 @@ def _require_process_state_start(
 def _require_question_start(turn: Turn, event: AgentEvent, content: QuestionRequestContent) -> None:
     """检查持久提问（v19起）：在`EXECUTING_TOOLS`由第一个未结算的`ask_user`调用生成，
     每个调用只能提问一次。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: 持久提问内容。
     """
     calls = pending_calls(turn)
     require(event.schema_version >= 19, "持久提问需要Agent Event v19")
@@ -277,6 +326,11 @@ def _require_question_start(turn: Turn, event: AgentEvent, content: QuestionRequ
 def _require_answer_start(turn: Turn, event: AgentEvent, content: QuestionAnswerContent) -> None:
     """检查持久回答（v19起）：在`WAITING_INPUT`答复第一个未结算调用唯一的已完成提问，
     每个提问只能答复一次。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: 持久回答内容。
     """
     calls = pending_calls(turn)
     questions = [
@@ -306,7 +360,13 @@ def _require_answer_start(turn: Turn, event: AgentEvent, content: QuestionAnswer
 def _require_plan_or_compaction_start(
     thread: Thread, turn: Turn, content: PlanContent | CompactionContent
 ) -> None:
-    """检查Plan与Compaction Item：只能在`PREPARING_CONTEXT`且没有开放Item时记录。"""
+    """检查Plan与Compaction Item：只能在`PREPARING_CONTEXT`且没有开放Item时记录。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        content: Plan或Compaction内容。
+    """
     require(turn.status == TurnStatus.PREPARING_CONTEXT, "Plan/Compaction 只能在准备上下文时记录")
     require(all(i.status != ItemStatus.STARTED for i in turn.items), "存在未结算 Item")
     if isinstance(content, PlanContent):
@@ -319,6 +379,10 @@ def _require_plan_supersedes_latest(thread: Thread, content: PlanContent) -> Non
     """检查新计划的`supersedes`：必须等于Thread里最新完成的计划的Item ID。
 
     Thread里还没有完成的计划时，`supersedes`必须为None。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        content: 新计划内容。
     """
     plans = [
         i
@@ -333,6 +397,10 @@ def _require_plan_supersedes_latest(thread: Thread, content: PlanContent) -> Non
 def _require_compaction_sources(thread: Thread, content: CompactionContent) -> None:
     """检查Compaction来源：只能是已终结Turn里完成的消息或工具Item，
     且选中的工具调用与其结果必须同时选中。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        content: Compaction内容，列出被摘要的来源Item。
     """
     sources = {
         i.item_id: i
@@ -358,7 +426,15 @@ def _require_compaction_sources(thread: Thread, content: CompactionContent) -> N
 
 
 def _is_rejection_result(turn: Turn, content: ItemContent) -> bool:
-    """`content`是否为某条已完成目录拒绝的配对结果。"""
+    """`content`是否为某条已完成目录拒绝的配对结果。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        content: 新Item的内容。
+
+    Returns:
+        是已完成目录拒绝的配对结果时为True。
+    """
     return isinstance(content, ToolResultContent) and any(
         isinstance(item.content, ToolCallRejectionContent)
         and item.status == ItemStatus.COMPLETED
@@ -372,6 +448,11 @@ def _require_rejection_result_start(
 ) -> None:
     """检查目录拒绝的配对结果（v21起）：在`CALLING_MODEL`随模型步骤提交，形状符合拒绝结果，
     且每个拒绝只开始一次结果。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        content: 要开始的Tool Result内容。
     """
     require(event.schema_version >= 21, "目录拒绝结果需要Agent Event v21")
     require(turn.status == TurnStatus.CALLING_MODEL, "拒绝结果只能随完整模型步骤提交")
@@ -388,6 +469,11 @@ def _require_tool_result_start(thread: Thread, turn: Turn, content: ToolResultCo
 
     依次检查：组运行证据（`validate_effect`）、旧Process结果（`_validate_process_result`）、
     Trusted Action证据（`validate_trusted_action_effect`）、单个Patch证据，最后检查成功结论的前提。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        content: 要开始的Tool Result内容。
     """
     calls = pending_calls(turn)
     require(bool(calls) and calls[0].call_id == content.call_id, "Tool Result 缺失、重复或乱序")
@@ -416,6 +502,13 @@ def _require_patch_effect(
 ) -> None:
     """检查单个Patch的效果证据：只属于强制审批的`apply_patch`调用，归属本调用，
     与审批计划和结果结论一致；不是恢复路径时只能在`EXECUTING_TOOLS`发布。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+        content: 要开始的Tool Result内容。
+        patch_effect: 结果里的单个Patch效果证据。
     """
     is_approved_patch_call = (
         call.tool == "apply_patch"
@@ -441,6 +534,10 @@ def _require_patch_effect(
 def _require_patch_plan_matches(approval: Item, patch_effect: PatchEffect) -> None:
     """检查Patch证据与审批计划一致：审批必须是Patch审批，Workspace、计划、
     请求ID与审批指纹都与计划相同。
+
+    Args:
+        approval: 调用的审批Item。
+        patch_effect: 结果里的单个Patch效果证据。
     """
     require(
         isinstance(approval.content, PatchApprovalRequestContent),
@@ -463,6 +560,10 @@ def _require_patch_state_matches_outcome(
 ) -> None:
     """检查结果结论与Patch效果状态一致；带Patch证据的结果不能记为`cancelled`，只能记为`unknown`，
     因为调用被取消不等于文件效果被取消。
+
+    Args:
+        content: 要开始的Tool Result内容。
+        patch_effect: 结果里的单个Patch效果证据。
     """
     if content.outcome == "succeeded":
         require(patch_effect.state in _PATCH_SUCCESS_STATES, "成功结果缺少已应用证据")
@@ -479,6 +580,11 @@ def _require_patch_state_matches_outcome(
 def _require_success_allowed(turn: Turn, call: ToolCallContent, content: ToolResultContent) -> None:
     """检查成功结果：只能在`EXECUTING_TOOLS`记录或来自恢复路径；需要审批的调用必须已批准，
     并带上与审批类型对应的效果证据。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+        content: 结论为`succeeded`的Tool Result内容。
     """
     require(
         turn.status == TurnStatus.EXECUTING_TOOLS or is_recovery_effect(content),
@@ -505,6 +611,10 @@ def _require_typed_success_evidence(
 ) -> None:
     """检查成功结果带有与审批类型对应的类型化证据：整组Patch、单个Patch、
     Process与Trusted Action各一种；只读审批不要求证据。
+
+    Args:
+        approval_content: 调用已完成的审批内容。
+        content: 结论为`succeeded`的Tool Result内容。
     """
     if isinstance(approval_content, PatchBatchApprovalRequestContent):
         require(content.patch_batch is not None, "整组成功必须有类型化效果证据")
@@ -525,6 +635,14 @@ def _finish_item(turn: Turn, event: AgentEvent, payload: ItemFinished) -> Turn:
     时间且早于Turn时限的决定（旧Process审批不检查时限）；以`FAILED`或`CANCELLED`结束时不能带决定。
     目录拒绝及其结果只能以`COMPLETED`且不带Item错误完成。不满足时以`KernelError("invalid_event")`
     拒绝。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        payload: ItemFinished载荷。
+
+    Returns:
+        把对应Item替换为终态投影后的Turn。
     """
     original = next((i for i in turn.items if i.item_id == payload.item_id), None)
     require(original is not None, "Item 必须先开始")
@@ -554,7 +672,15 @@ def _finish_item(turn: Turn, event: AgentEvent, payload: ItemFinished) -> Turn:
 
 
 def _is_rejection_fact(turn: Turn, item: Item) -> bool:
-    """`item`是目录拒绝本身，或某条目录拒绝（不论状态）的配对结果。"""
+    """`item`是目录拒绝本身，或某条目录拒绝（不论状态）的配对结果。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        item: 要结束的Item。
+
+    Returns:
+        是目录拒绝或其配对结果时为True。
+    """
     if isinstance(item.content, ToolCallRejectionContent):
         return True
     if not isinstance(item.content, ToolResultContent):
@@ -571,6 +697,12 @@ def _require_approval_finish(
 ) -> None:
     """检查审批Item的完成事件：请求本身不可变；`COMPLETED`必须带合法决定，
     `FAILED`或`CANCELLED`不能带决定。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        original: 审批Item开始时的内容。
+        payload: ItemFinished载荷。
     """
     require(isinstance(payload.content, ApprovalContent), "审批 Item 类型不可改变")
     assert isinstance(payload.content, ApprovalContent)
@@ -588,6 +720,12 @@ def _build_request_restore_update(original: ApprovalContent) -> dict[str, object
 
     `decision`在请求时为空；旧Process审批的`action_status`与Trusted Action审批的`route_state`
     在完成时也允许改变，比较时取请求时的值。
+
+    Args:
+        original: 审批Item开始时的内容。
+
+    Returns:
+        传给`model_copy(update=...)`的字段字典。
     """
     fields: dict[str, object] = {"decision": None}
     if isinstance(original, ProcessApprovalRequestContent):
@@ -604,6 +742,12 @@ def _require_approval_decision(
     决定时间等于事件时间并落在Turn创建与时限之间。
 
     旧Process审批按Action指纹匹配，也不检查Turn时限。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        original: 审批Item开始时的内容。
+        decision: 完成事件写入的决定；None表示缺少决定。
     """
     require(turn.status == TurnStatus.WAITING_APPROVAL, "审批答复只能在等待状态提交")
     require(decision is not None, "审批答复缺少决定")

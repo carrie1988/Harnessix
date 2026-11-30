@@ -38,7 +38,14 @@ def require(condition: bool, message: str) -> None:
 
 
 def is_recovery_effect(content: ToolResultContent) -> bool:
-    """判断专用或统一副作用证据是否来自恢复路径。"""
+    """判断专用或统一副作用证据是否来自恢复路径。
+
+    Args:
+        content: Tool Result内容。
+
+    Returns:
+        任一效果证据来自恢复路径时为True。
+    """
 
     return (
         (content.patch is not None and content.patch.origin == "recovery")
@@ -48,7 +55,14 @@ def is_recovery_effect(content: ToolResultContent) -> bool:
 
 
 def has_unknown_effect(items: Iterable[Item]) -> bool:
-    """items里是否有效果未知（outcome=unknown）的Tool Result；这样的Turn不能算完成，也不能重试。"""
+    """items里是否有效果未知（outcome=unknown）的Tool Result；这样的Turn不能算完成，也不能重试。
+
+    Args:
+        items: 一组Item。
+
+    Returns:
+        有效果未知的Tool Result时为True。
+    """
     return any(
         isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
         for item in items
@@ -56,7 +70,15 @@ def has_unknown_effect(items: Iterable[Item]) -> bool:
 
 
 def is_before_turn_deadline(turn: Turn, moment: datetime) -> bool:
-    """moment是否早于Turn的时间预算截止点（创建时间加`budget.timeout_seconds`）。"""
+    """moment是否早于Turn的时间预算截止点（创建时间加`budget.timeout_seconds`）。
+
+    Args:
+        turn: 要检查的Turn。
+        moment: 要比较的时间。
+
+    Returns:
+        早于截止点时为True。
+    """
     return moment < turn.created_at + timedelta(seconds=turn.budget.timeout_seconds)
 
 
@@ -93,6 +115,15 @@ def pending_calls(turn: Turn) -> list[ToolCallContent]:
 
 
 def _find_process_approval(turn: Turn, call: ToolCallContent) -> Item | None:
+    """返回调用的审批Item，只有它是旧Process审批时才返回。
+
+    Args:
+        turn: 要查找的Turn。
+        call: 工具调用。
+
+    Returns:
+        Process审批Item；没有审批或审批不是Process类型时为None。
+    """
     item = approval_for(turn, call)
     return (
         item
@@ -102,6 +133,15 @@ def _find_process_approval(turn: Turn, call: ToolCallContent) -> Item | None:
 
 
 def _list_process_effects(turn: Turn, call: ToolCallContent) -> list[ProcessActionEffect]:
+    """按顺序列出调用已完成的Process Action状态观察里的效果。
+
+    Args:
+        turn: 要查找的Turn。
+        call: 工具调用。
+
+    Returns:
+        效果列表；没有观察时为空列表。
+    """
     return [
         item.content.effect
         for item in turn.items
@@ -112,7 +152,15 @@ def _list_process_effects(turn: Turn, call: ToolCallContent) -> list[ProcessActi
 
 
 def _is_action_status_reachable(source: ActionStatus, target: ActionStatus) -> bool:
-    """target能否从source沿ALLOWED_ACTION_TRANSITIONS经一步或多步到达；source自身不算。"""
+    """target能否从source沿ALLOWED_ACTION_TRANSITIONS经一步或多步到达；source自身不算。
+
+    Args:
+        source: 起点状态。
+        target: 目标状态。
+
+    Returns:
+        可以到达时为True。
+    """
     pending = list(ALLOWED_ACTION_TRANSITIONS.get(source, frozenset()))
     visited = set(pending)
     while pending:
@@ -136,6 +184,12 @@ def _validate_process_state(
 
     要求：Turn在WAITING_ACTION且Action审批已决定并仍与调用匹配；观察绑定同一计划与Action；拒绝决定
     对应DENIED；已有结论后不再追加；新状态能从上一条观察（首条从审批投影的状态）到达。
+
+    Args:
+        thread: 归约到上一条事件的Thread。
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+        content: Process Action状态观察内容。
     """
     approval = _find_process_approval(turn, call)
     require(
@@ -192,6 +246,11 @@ def _validate_process_result(turn: Turn, call: ToolCallContent, content: ToolRes
     取消等待时没有结论，只允许写入保留原Action身份、outcome=unknown、错误为uncertain_effect的结果。
     与Process无关的调用直接通过。其余情况要求：Action审批已完成并带有决定；最后一条Action观察已是
     终止状态；结果携带的Action证据等于这条观察；结论按`_PROCESS_OUTCOME_BY_STATUS`由Action状态决定。
+
+    Args:
+        turn: 当前活跃Turn，事件已通过Thread级校验。
+        call: 当前第一个未结算的工具调用。
+        content: 要开始的Tool Result内容。
     """
     approval = _find_process_approval(turn, call)
     if approval is None and content.process is None:
@@ -235,6 +294,10 @@ def _require_cancelled_wait_result(approval: Item, content: ToolResultContent) -
 
     结果必须保留原Action身份，`outcome`为`unknown`，错误码为`uncertain_effect`，且不带输出、Patch效果、
     整组效果或Diff Artifact。
+
+    Args:
+        approval: 调用的Process审批Item。
+        content: 要开始的Tool Result内容。
     """
     assert isinstance(approval.content, ProcessApprovalRequestContent)
     require(

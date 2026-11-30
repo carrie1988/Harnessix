@@ -63,6 +63,9 @@ def validate_event_boundary(event: EventDraft) -> None:
     按`_FEATURE_RULES`的顺序逐条检查：事件的`schema_version`低于某项语义的引入版本，且事件用到了
     这项语义时，以这条规则的消息拒绝。
 
+    Args:
+        event: 待校验的事件草稿或事件。
+
     Raises:
         ValueError: schema_version低于事件所携带语义需要的版本；在`EventDraft`校验中表现为
             pydantic.ValidationError。
@@ -73,27 +76,55 @@ def validate_event_boundary(event: EventDraft) -> None:
 
 
 def _item_content(event: EventDraft) -> ItemContent | None:
-    """ItemStarted或ItemFinished携带的Item内容；其他事件返回None。"""
+    """ItemStarted或ItemFinished携带的Item内容；其他事件返回None。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        Item内容；不是Item事件时为None。
+    """
     if isinstance(event.payload, ItemStarted | ItemFinished):
         return event.payload.content
     return None
 
 
 def _result_content(event: EventDraft) -> ToolResultContent | None:
-    """事件携带的Tool Result内容；不是Tool Result的Item事件或其他事件返回None。"""
+    """事件携带的Tool Result内容；不是Tool Result的Item事件或其他事件返回None。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        Tool Result内容；其他情况为None。
+    """
     content = _item_content(event)
     return content if isinstance(content, ToolResultContent) else None
 
 
 def _uses_working_set_view(event: EventDraft) -> bool:
-    """v22：模型历史检查记录是带工作集保留组的第三版。"""
+    """v22：模型历史检查记录是带工作集保留组的第三版。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(event.payload, ModelHistoryPrepared) and isinstance(
         event.payload.inspection, ModelHistoryInspectionV3
     )
 
 
 def _uses_tool_rejection(event: EventDraft) -> bool:
-    """v21：目录拒绝Item、以目录拒绝为原因的模型重入，或带拒绝事实的第二版Fork快照。"""
+    """v21：目录拒绝Item、以目录拒绝为原因的模型重入，或带拒绝事实的第二版Fork快照。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return (
         isinstance(_item_content(event), ToolCallRejectionContent)
@@ -105,7 +136,14 @@ def _uses_tool_rejection(event: EventDraft) -> bool:
 
 
 def _uses_trusted_action(event: EventDraft) -> bool:
-    """v20：Trusted Action审批请求，或带Trusted Action效果的Tool Result。"""
+    """v20：Trusted Action审批请求，或带Trusted Action效果的Tool Result。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     result = _result_content(event)
     return isinstance(_item_content(event), TrustedActionApprovalRequestContent) or (
         result is not None and result.trusted_action is not None
@@ -113,12 +151,26 @@ def _uses_trusted_action(event: EventDraft) -> bool:
 
 
 def _uses_persistent_question(event: EventDraft) -> bool:
-    """v19：持久提问或回答Item。"""
+    """v19：持久提问或回答Item。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(_item_content(event), QuestionRequestContent | QuestionAnswerContent)
 
 
 def _uses_interaction_state(event: EventDraft) -> bool:
-    """v19：带重入原因的状态迁移，或进入`WAITING_INPUT`。"""
+    """v19：带重入原因的状态迁移，或进入`WAITING_INPUT`。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, TurnStateChanged) and (
         payload.reason != "normal" or payload.status == TurnStatus.WAITING_INPUT
@@ -126,24 +178,52 @@ def _uses_interaction_state(event: EventDraft) -> bool:
 
 
 def _uses_deferred_turn(event: EventDraft) -> bool:
-    """v18：不是立即执行的TurnStarted。"""
+    """v18：不是立即执行的TurnStarted。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, TurnStarted) and payload.execution_mode != "immediate"
 
 
 def _uses_turn_retry(event: EventDraft) -> bool:
-    """v17：带重试来源的TurnStarted。"""
+    """v17：带重试来源的TurnStarted。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, TurnStarted) and payload.retry_of_turn_id is not None
 
 
 def _uses_thread_lifecycle(event: EventDraft) -> bool:
-    """v16：ThreadForked或ThreadArchived。"""
+    """v16：ThreadForked或ThreadArchived。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(event.payload, ThreadForked | ThreadArchived)
 
 
 def _uses_active_window(event: EventDraft) -> bool:
-    """v15：发布活动Compaction窗口，或第二版模型历史检查记录。"""
+    """v15：发布活动Compaction窗口，或第二版模型历史检查记录。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, CompactionWindowActivated) or (
         isinstance(payload, ModelHistoryPrepared)
@@ -152,17 +232,38 @@ def _uses_active_window(event: EventDraft) -> bool:
 
 
 def _uses_compaction_ledger(event: EventDraft) -> bool:
-    """v14：任何Compaction账本事件。"""
+    """v14：任何Compaction账本事件。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(event.payload, CompactionEvent)
 
 
 def _uses_model_history_inspection(event: EventDraft) -> bool:
-    """v13：任何ModelHistoryPrepared。"""
+    """v13：任何ModelHistoryPrepared。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(event.payload, ModelHistoryPrepared)
 
 
 def _uses_context_snapshot_v3(event: EventDraft) -> bool:
-    """v12：第三版Context检查（多来源一致性快照）。"""
+    """v12：第三版Context检查（多来源一致性快照）。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, ContextPrepared) and isinstance(
         payload.inspection, ContextInspectionV3
@@ -170,7 +271,14 @@ def _uses_context_snapshot_v3(event: EventDraft) -> bool:
 
 
 def _uses_context_snapshot_v2(event: EventDraft) -> bool:
-    """v11：第二版Context检查（Context Source快照）。"""
+    """v11：第二版Context检查（Context Source快照）。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, ContextPrepared) and isinstance(
         payload.inspection, ContextInspectionV2
@@ -178,18 +286,39 @@ def _uses_context_snapshot_v2(event: EventDraft) -> bool:
 
 
 def _uses_context_inspection(event: EventDraft) -> bool:
-    """v10：任何ContextPrepared。"""
+    """v10：任何ContextPrepared。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(event.payload, ContextPrepared)
 
 
 def _uses_action_wait(event: EventDraft) -> bool:
-    """v9：进入`WAITING_ACTION`。"""
+    """v9：进入`WAITING_ACTION`。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, TurnStateChanged) and payload.status == TurnStatus.WAITING_ACTION
 
 
 def _uses_process_action(event: EventDraft) -> bool:
-    """v9：Process审批、Process Action状态观察，或带Process效果的Tool Result。"""
+    """v9：Process审批、Process Action状态观察，或带Process效果的Tool Result。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     result = _result_content(event)
     return isinstance(
         _item_content(event), ProcessApprovalRequestContent | ProcessActionStateContent
@@ -197,7 +326,14 @@ def _uses_process_action(event: EventDraft) -> bool:
 
 
 def _uses_diff_artifact(event: EventDraft) -> bool:
-    """v8：Tool Result或整组Patch审批带有差异归档引用。"""
+    """v8：Tool Result或整组Patch审批带有差异归档引用。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     content = _item_content(event)
     return (
         isinstance(content, ToolResultContent | PatchBatchApprovalRequestContent)
@@ -206,7 +342,14 @@ def _uses_diff_artifact(event: EventDraft) -> bool:
 
 
 def _uses_patch_batch(event: EventDraft) -> bool:
-    """v7：整组Patch审批，或带整组效果的Tool Result。"""
+    """v7：整组Patch审批，或带整组效果的Tool Result。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     result = _result_content(event)
     return isinstance(_item_content(event), PatchBatchApprovalRequestContent) or (
         result is not None and result.patch_batch is not None
@@ -214,7 +357,14 @@ def _uses_patch_batch(event: EventDraft) -> bool:
 
 
 def _uses_single_patch(event: EventDraft) -> bool:
-    """v6：单文件Patch审批，或带单文件效果的Tool Result。"""
+    """v6：单文件Patch审批，或带单文件效果的Tool Result。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     result = _result_content(event)
     return isinstance(_item_content(event), PatchApprovalRequestContent) or (
         result is not None and result.patch is not None
@@ -222,25 +372,53 @@ def _uses_single_patch(event: EventDraft) -> bool:
 
 
 def _uses_billing_metadata(event: EventDraft) -> bool:
-    """v5：带计费元数据的用量观测。"""
+    """v5：带计费元数据的用量观测。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return isinstance(payload, ModelUsageObserved) and payload.billing is not None
 
 
 def _uses_model_attempts(event: EventDraft) -> bool:
-    """v4：任何模型尝试或用量观测事件。"""
+    """v4：任何模型尝试或用量观测事件。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(
         event.payload, ModelAttemptStarted | ModelUsageObserved | ModelAttemptFinished
     )
 
 
 def _uses_plan_compaction_or_error(event: EventDraft) -> bool:
-    """v3：Plan、Compaction或Error Item。"""
+    """v3：Plan、Compaction或Error Item。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     return isinstance(_item_content(event), PlanContent | CompactionContent | ErrorContent)
 
 
 def _uses_approval_wait(event: EventDraft) -> bool:
-    """v2：v1事件进入`WAITING_APPROVAL`。"""
+    """v2：v1事件进入`WAITING_APPROVAL`。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     payload = event.payload
     return (
         event.schema_version == 1
@@ -250,7 +428,14 @@ def _uses_approval_wait(event: EventDraft) -> bool:
 
 
 def _uses_approval_contract(event: EventDraft) -> bool:
-    """v2：v1事件带审批请求，或带需要审批、带工具契约指纹的Tool Call。"""
+    """v2：v1事件带审批请求，或带需要审批、带工具契约指纹的Tool Call。
+
+    Args:
+        event: 任一事件。
+
+    Returns:
+        事件用到这项语义时为True。
+    """
     content = _item_content(event)
     return event.schema_version == 1 and (
         isinstance(content, ApprovalRequestContent)
@@ -302,7 +487,11 @@ PAYLOAD_FIELDS_BY_VERSION: tuple[tuple[int, type, str], ...] = (
 
 
 def drop_failure_categories(data: dict[str, Any]) -> None:
-    """去掉v3之前没有的失败分类：载荷的`error`与载荷内容的`error`里的`category`字段。"""
+    """去掉v3之前没有的失败分类：载荷的`error`与载荷内容的`error`里的`category`字段。
+
+    Args:
+        data: 事件按旧版本导出的字典，原地修改。
+    """
     payload = data.get("payload", {})
     for failure in (payload.get("error"), payload.get("content", {}).get("error")):
         if isinstance(failure, dict):

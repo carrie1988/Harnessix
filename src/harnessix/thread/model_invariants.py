@@ -30,6 +30,13 @@ def validate_fork_call_results(items: tuple[Item, ...], allow_rejections: bool) 
 
     `allow_rejections`为真（v2快照）时另允许目录拒绝Item，它与Tool Call一样需要后续结果。
 
+    Args:
+        items: Fork快照继承的历史Item。
+        allow_rejections: 是否允许目录拒绝Item（v2快照为True）。
+
+    Returns:
+        结果Item的ID集合，用于核对视图决定。
+
     Raises:
         ValueError: Item未完成或类型不允许、调用ID重复、结果没有唯一的前置调用，或有调用没有结果。
     """
@@ -63,6 +70,10 @@ def validate_fork_artifact_owners(
 ) -> None:
     """Artifact所有者记录与视图决定引用的Artifact一一对应：每个Artifact恰好一条，不多不少。
 
+    Args:
+        owners: 快照记录的Artifact所有者。
+        decisions: 快照冻结的视图决定。
+
     Raises:
         ValueError: 所有者记录重复、缺少或多出。
     """
@@ -80,6 +91,10 @@ _MAX_FORK_HISTORY_BYTES = 8_388_608
 
 def validate_fork_history_digest(items: tuple[Item, ...], expected_sha256: str) -> None:
     """继承历史的规范JSON（键排序、无多余空白）不超过 8 MiB，且SHA-256摘要等于快照记录的摘要。
+
+    Args:
+        items: Fork快照继承的历史Item。
+        expected_sha256: 快照记录的历史摘要。
 
     Raises:
         ValueError: 超过大小上限或摘要不一致。
@@ -103,6 +118,10 @@ def validate_window_chain(
     """Compaction窗口组成一条线性链：窗口ID与Compaction ID都唯一，每个窗口的`previous_window_id`
     指向前一个窗口（第一个为None），活动窗口是链尾（没有窗口时为None）。
 
+    Args:
+        windows: Thread的Compaction窗口，按发布顺序。
+        active_window_id: 活动窗口ID；None表示没有活动窗口。
+
     Raises:
         ValueError: 身份重复、链路不连续，或活动窗口不是链尾。
     """
@@ -125,6 +144,9 @@ def validate_window_chain(
 
 def validate_retry_sources(turns: tuple[Turn, ...]) -> None:
     """每个重试Turn紧跟它的来源Turn；来源以失败、取消或中断结束，且没有效果未知的Tool Result。
+
+    Args:
+        turns: Thread的全部Turn，按开始顺序。
 
     Raises:
         ValueError: 来源不是直接前序Turn，或来源状态、工具效果不允许重试。
