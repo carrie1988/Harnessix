@@ -92,7 +92,7 @@ async def test_read_failures_keep_the_read_tool_error_codes(
     def too_many(result: object, limit: int) -> None:
         raise ReadToolError("limit_exceeded")
 
-    monkeypatch.setattr(git_tools, "_status", too_many)
+    monkeypatch.setattr(git_tools, "_parse_status_result", too_many)
     async with bound_tools(tmp_path / "repo", tmp_path / "state-repo") as tools:
         with pytest.raises(ReadToolError) as unlistable:
             await tools.workspace_changes(CancelToken())

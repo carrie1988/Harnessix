@@ -21,6 +21,8 @@ from harnessix.sandbox.contracts import (
 
 # 把主机名解析成IP地址文本的函数；测试用它替换系统解析器。
 AddressResolver = Callable[[str], Sequence[str]]
+# TCP与UDP端口号的最大值；合法端口是 1 到 65535。
+_MAX_PORT = 65535
 
 
 def system_resolver(hostname: str) -> tuple[str, ...]:
@@ -149,40 +151,92 @@ def authorized_addresses(
             无效）；`network_policy_changed`（快照摘要与内容不符）；
             `network_gateway_not_required`（full模式不经选择性授权）。
     """
+    _verify_selective_snapshot(snapshot)
+    if type(port) is not int or not 1 <= port <= _MAX_PORT:
+        raise KernelError("network_destination_denied", "网络端口无效")
+    checked_now = now or datetime.now(UTC)
+    address = _parse_ip_literal(host)
+    if address is None:
+        return _authorize_domain(snapshot, host, port, protocol, checked_now)
+    return _authorize_ip_literal(snapshot, address, port, protocol)
+
+
+def _verify_selective_snapshot(snapshot: NetworkPolicySnapshot) -> None:
+    """确认快照未被改动，并且是需要逐个目标授权的选择性模式（`limited`或`restricted`）。
+
+    先重算摘要：快照内容在冻结后被改动过时，摘要与内容不再一致。然后排除两种不经选择性授权的
+    模式：`none`模式禁止一切网络；`full`模式直接接入默认网络，不经过选择性网关。
+
+    Raises:
+        KernelError: `network_policy_changed`（摘要与内容不符）；`network_destination_denied`
+            （`none`模式）；`network_gateway_not_required`（`full`模式）。
+    """
     if snapshot.digest != network_policy_snapshot_digest(snapshot):
         raise KernelError("network_policy_changed", "网络策略快照已经变化")
     if snapshot.policy.mode == "none":
         raise KernelError("network_destination_denied", "当前Sandbox禁止网络")
     if snapshot.policy.mode == "full":
         raise KernelError("network_gateway_not_required", "full模式不由选择性网关授权")
-    if type(port) is not int or not 1 <= port <= 65535:
-        raise KernelError("network_destination_denied", "网络端口无效")
-    checked_now = now or datetime.now(UTC)
+
+
+def _parse_ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """`host`是IPv4或IPv6字面量时返回解析出的地址；不是IP字面量（按域名处理）时返回None。"""
     try:
-        address = ipaddress.ip_address(host)
+        return ipaddress.ip_address(host)
     except ValueError:
-        try:
-            hostname = canonical_domain(host)
-        except ValueError:
-            raise KernelError("network_destination_denied", "网络目标主机无效") from None
-        destination = next(
-            (
-                item
-                for item in snapshot.policy.destinations
-                if item.kind == "domain"
-                and item.value == hostname
-                and item.protocol == protocol
-                and port in item.ports
-            ),
-            None,
-        )
-        resolution = next(
-            (item for item in snapshot.resolutions if item.hostname == hostname), None
-        )
-        if destination is None or resolution is None or checked_now >= resolution.expires_at:
-            raise KernelError("network_destination_denied", "网络目标未授权或解析已过期") from None
-        return resolution.addresses
-    canonical = address.compressed
+        return None
+
+
+def _authorize_domain(
+    snapshot: NetworkPolicySnapshot,
+    host: str,
+    port: int,
+    protocol: DestinationProtocol,
+    now: datetime,
+) -> tuple[str, ...]:
+    """按域名规则授权：返回快照里冻结的解析地址，不重新解析。
+
+    只有同时满足以下条件才授权：`host`能规范成域名；快照里有一条同名、同协议且端口列表含`port`的
+    域名规则；快照里有该域名的解析记录，并且`now`早于记录的过期时刻。
+
+    这里不重新解析域名：连接只能落在策略冻结时取证过的地址上。仅靠域名判定无法消除DNS重绑定
+    （见`docs/research/trusted-execution-and-delivery.md`），所以授权按冻结的IP地址进行。
+
+    Raises:
+        KernelError: `network_destination_denied`，主机名无效、没有匹配的规则、没有解析记录，
+            或解析记录已过期。
+    """
+    try:
+        hostname = canonical_domain(host)
+    except ValueError:
+        raise KernelError("network_destination_denied", "网络目标主机无效") from None
+    has_matching_rule = any(
+        item.kind == "domain"
+        and item.value == hostname
+        and item.protocol == protocol
+        and port in item.ports
+        for item in snapshot.policy.destinations
+    )
+    resolution = next((item for item in snapshot.resolutions if item.hostname == hostname), None)
+    if not has_matching_rule or resolution is None or now >= resolution.expires_at:
+        raise KernelError("network_destination_denied", "网络目标未授权或解析已过期")
+    return resolution.addresses
+
+
+def _authorize_ip_literal(
+    snapshot: NetworkPolicySnapshot,
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    port: int,
+    protocol: DestinationProtocol,
+) -> tuple[str, ...]:
+    """按CIDR规则授权一个IP字面量，返回只含该地址压缩写法的元组。
+
+    策略没有允许私有地址时，`address`必须是公网地址（`is_global`），否则直接拒绝，不再匹配规则；
+    然后按策略里规则的顺序找第一条同协议、端口列表含`port`、网段包含`address`的CIDR规则。
+
+    Raises:
+        KernelError: `network_destination_denied`，地址不是允许的公网地址，或没有匹配的规则。
+    """
     if not snapshot.policy.allow_private_addresses and not address.is_global:
         raise KernelError("network_destination_denied", "网络IP不属于允许的公网范围")
     for destination in snapshot.policy.destinations:
@@ -192,5 +246,5 @@ def authorized_addresses(
             and port in destination.ports
             and address in ipaddress.ip_network(destination.value)
         ):
-            return (canonical,)
+            return (address.compressed,)
     raise KernelError("network_destination_denied", "网络IP或端口未授权")
