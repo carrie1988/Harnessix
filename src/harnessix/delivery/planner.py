@@ -1,4 +1,14 @@
-"""Workspace与Git交付：把已验证意图冻结为可执行且可重放的计划。"""
+"""Workspace事务规划：把“这些路径应当变成这些内容”冻结为可审阅、可重放的事务计划。
+
+规划只读工作区：规范化并检查目标路径，捕获目标与父目录的快照，读出每个现有文件的前像并与快照
+核对，再算出后像。产出是不可变的计划加一组按摘要索引的Blob（前像与后像的正文）；保存、审批与
+发布都在别处。
+
+规划时拒绝：保护路径与凭据文件名，同批内互相冲突的路径，目录目标，超过大小上限的文件，
+不产生任何变化的修改，以及带setuid、setgid或sticky位的现有文件。
+
+带完整父目录历史的规划在`planner_v2.py`，它复用这里的路径检查与前后像计算。
+"""
 
 from __future__ import annotations
 
@@ -64,6 +74,14 @@ class DesiredWorkspaceFile:
 
 @dataclass(frozen=True, slots=True)
 class PreparedWorkspaceTransaction:
+    """规划的产出：不可变的事务计划，加上计划引用的全部Blob。
+
+    Attributes:
+        plan: 事务计划。
+        blobs: 前像与后像的正文，按SHA-256索引，只读。交给Store保存之后，计划里的摘要才能
+            解引用。
+    """
+
     plan: WorkspaceTransactionPlan
     blobs: Mapping[str, bytes] = field(repr=False)
 
@@ -77,6 +95,29 @@ def prepare_workspace_transaction(
     now: datetime | None = None,
     platform: PlatformKind | None = None,
 ) -> PreparedWorkspaceTransaction:
+    """规划一笔事务（原Snapshot代际）：只读工作区，返回计划与其Blob，不保存，不写任何文件。
+
+    捕获全部目标（写）及其各级父目录（读）的快照，读出现有文件的前像并与快照核对，结束前再核对
+    一次快照未变。涉及0644/0755以外的权限时生成保留权限代际的计划，否则是原代际。
+
+    Args:
+        root: Workspace根目录。
+        desired: 目标状态，键是相对根的路径；内容为None表示删除该文件。
+        request_id: 调用方的幂等键（1～128个字符），Store以它识别重复请求。
+        transaction_id: 事务ID，缺省随机生成。
+        now: 计划的创建时间，须带时区；缺省取当前UTC时间。
+        platform: 路径语义所属的平台，缺省为本机平台。
+
+    Raises:
+        KernelError: `delivery_plan_invalid`参数无效；
+            `delivery_path_denied`路径是根、重复或受保护，或目标是目录；
+            `delivery_path_case_conflict`同批路径互相冲突，或与磁盘上的名称只差大小写；
+            `delivery_metadata_unsupported`现有文件带特殊权限位，或在Windows上要求可执行权限；
+            `delivery_source_changed`规划期间文件发生变化；
+            `delivery_plan_limit`文件超过大小上限；`delivery_no_change`某一项不产生变化；
+            `workspace_platform_unsupported`平台与宿主不符。
+            快照捕获与核对自身的错误原样抛出。
+    """
     selected_platform = platform or _native_platform()
     checked_now = now or datetime.now(UTC)
     if checked_now.tzinfo is None or not 1 <= len(request_id) <= 128 or not desired:
@@ -219,6 +260,7 @@ def _permission_mode(mode: object) -> bool:
 
 
 def _file_version(body: bytes, mode: int | None) -> WorkspaceFileVersionV2:
+    """由正文与权限构造文件版本；正文超过单文件上限或权限不是普通权限位时拒绝。"""
     if (
         type(body) is not bytes
         or len(body) > MAX_TRANSACTION_FILE_BYTES
@@ -245,8 +287,8 @@ def _read_existing_file(
 ) -> tuple[bytes, int]:
     """读取现有普通文件及其真实普通权限位；带setuid、setgid或sticky位的文件拒绝。
 
-    patch_targets只由补丁与回滚传True：密钥与证书文件可以读出前镜像（ADR 0172）；
-    Git交付等其余调用方不变。
+    patch_targets为True时按写目标策略打开：密钥与证书文件可以读出前镜像（ADR 0172）。
+    补丁与回滚的规划都传True。
     """
     if platform == "posix" and os.name == "posix":
         try:
@@ -351,7 +393,7 @@ def _protected(path: str, platform: PlatformKind) -> bool:
     敏感名称相同）与.env*；Windows上8.3短名称（GIT~1会落到.git，ADR 0170）也拒绝。
 
     POSIX的写目标策略同样拒绝凭据名称；Windows根不按文件名过滤，只靠这里（ADR 0172）。
-    PROTECTED_COMPONENTS本身不改：计划校验与Git树投影在用，已保存的计划必须仍能加载。
+    PROTECTED_COMPONENTS本身不改：计划合同的校验器在用，已保存的计划必须仍能加载。
     """
     return any(
         folded in PROTECTED_COMPONENTS or folded in _DENIED_NAMES or folded.startswith(".env")

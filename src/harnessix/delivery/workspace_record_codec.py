@@ -1,4 +1,12 @@
-"""通过原 CAS 完整认证新旧领域、父闭包及物理壳，不授予执行权限。"""
+"""事务记录在账本里的物理编码：把领域记录拆成“壳加计划引用”存取，读取时逐层验真。
+
+写入：计划正文单独存成CAS里的一个Blob，账本行里只放一个有界的壳（全部状态字段，加计划的摘要、
+大小与指纹）。读取：按壳的版本确定领域代际，回读计划Blob并核对摘要、大小与指纹，再重建并完整
+校验领域记录；带父目录历史的代际还要把整份历史读一遍。最早的记录整条内联在行里、没有壳，
+仍按原样读取。
+
+各代际互不降级解析：不认识的版本直接报损坏。解码成功只说明记录自洽，不授予执行权限。
+"""
 
 from __future__ import annotations
 
@@ -45,6 +53,7 @@ from harnessix.workspace.snapshot_ports import (
 WorkspaceRecordReference = (
     WorkspacePlanReference | WorkspaceParentClosureReference | WorkspaceParentChunkReference
 )
+# 编解码时视为“数据无效”的异常类型；统一转成固定的无效或损坏错误，不外传原异常。
 _INVALID_DATA = (ValidationError, ValueError, TypeError, UnicodeError, RecursionError)
 # 领域记录版本到精确Plan/Record类型；各代际互不降级解析。
 _DomainTypes = tuple[type[WorkspaceTransactionPlan], type[WorkspaceTransactionRecord]]
@@ -66,6 +75,7 @@ _DOMAIN_TYPES: dict[str, _DomainTypes] = {
         WorkspaceTransactionRecordV4,
     ),
 }
+# 物理壳的版本到壳类型。
 _ENVELOPE_TYPES: dict[str, type[WorkspaceStoredRecord]] = {
     "harnessix.workspace-stored-record/v2": WorkspaceStoredRecord,
     "harnessix.workspace-stored-record/v3": WorkspaceStoredRecordV3,
@@ -88,7 +98,21 @@ def encode_workspace_record(
     read_blob: Callable[[str], bytes] | None = None,
     checkpoint: Callable[[], None] | None = None,
 ) -> str:
-    """先耐久确认完整Plan，再产生满足原读限额的物理壳；不登记业务状态。"""
+    """先耐久确认完整Plan，再产生满足原读限额的物理壳；不登记业务状态。
+
+    返回要写进账本行的JSON文本。计划正文（以及带父目录历史的代际的全部历史Blob）经`write_blob`
+    写入并确认落盘之后才返回，账本行引用的Blob因此一定已经存在。
+
+    Args:
+        record: 要保存的领域记录。
+        write_blob: 耐久写入一个Blob；必须是Store的`put_blob`。
+        read_blob: 按摘要回读Blob；带父目录历史的代际必须提供。
+        checkpoint: 编码期间调用的取消与期限检查；它抛出的异常原样传出。
+
+    Raises:
+        KernelError: `delivery_record_invalid`记录不合合同、壳超过大小上限，或缺少`read_blob`；
+            `delivery_store_corrupt`父目录历史损坏。
+    """
 
     check = _protected_checkpoint(checkpoint)
     try:
@@ -141,7 +165,21 @@ def decode_workspace_record(
     checkpoint: Callable[[], None] | None = None,
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> DecodedWorkspaceRecord:
-    """严格版本分派、完整CAS回读和领域摘要核验；未知版本不降级解析。"""
+    """严格版本分派、完整CAS回读和领域摘要核验；未知版本不降级解析。
+
+    Args:
+        payload: 账本行里的JSON文本。
+        read_blob: 按摘要回读Blob。
+        checkpoint: 解码期间调用的取消与期限检查。
+        pure_progress: 解码父目录历史时纯计算阶段使用的进度检查点工厂。
+
+    Returns:
+        领域记录，以及解码时实际验证过的全部物理引用（计划引用、父目录历史清单及其分块）。
+
+    Raises:
+        KernelError: `delivery_store_corrupt`，壳、计划Blob或父目录历史损坏，或彼此不一致。
+            检查点与读端口抛出的其他异常原样传出，不会被改判为损坏。
+    """
 
     owned_errors: list[UpstreamCheckpointError] = []
 
@@ -185,6 +223,7 @@ def _decode(
     *,
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> DecodedWorkspaceRecord:
+    """解码的主体：读壳，回读并核对计划Blob，重建领域记录，再读完父目录历史。"""
     check()
     try:
         _bounded_payload(payload)
@@ -259,6 +298,7 @@ def validate_workspace_record(record: WorkspaceTransactionRecord) -> WorkspaceTr
 
 
 def _envelope_type(record: WorkspaceTransactionRecord) -> type[WorkspaceStoredRecord]:
+    """按领域记录的代际选择物理壳的类型。"""
     if isinstance(record, WorkspaceTransactionRecordV3 | WorkspaceTransactionRecordV4):
         return WorkspaceStoredRecordV4
     if isinstance(record, WorkspaceTransactionRecordV2):
@@ -274,6 +314,10 @@ def _closure_references(
     write_blob: Callable[[str, bytes], None] | None = None,
     pure_progress: WorkspacePureProgressFactory | None = None,
 ) -> tuple[WorkspaceRecordReference, ...]:
+    """完整读一遍快照的父目录历史，返回它的引用：清单加各分块。
+
+    给了`write_blob`时把读到的每个Blob再耐久写一遍：保存记录之前确认这些历史Blob确已落盘。
+    """
     manifest_body = b""
 
     def read(digest: str) -> bytes:
@@ -319,6 +363,8 @@ def _protected_checkpoint(
     *,
     mark_error: Callable[[BaseException], UpstreamCheckpointError] = UpstreamCheckpointError,
 ) -> Callable[[], None]:
+    """把检查点抛出的异常包装成上游控制异常，使它穿过编解码层时不被当成数据损坏。"""
+
     def check() -> None:
         if checkpoint is not None:
             try:

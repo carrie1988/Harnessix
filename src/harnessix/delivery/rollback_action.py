@@ -1,4 +1,9 @@
-"""产品Patch回滚：用原after作前置条件、原before作目标，保存独立逆向事务。"""
+"""产品Patch回滚（`rollback_workspace_patch`）：用原after作前置条件、原before作目标，保存独立逆向事务。
+
+回滚是一次新的Trusted Action，有自己的Route、Diff与人工批准；原补丁的批准不能当作回滚的授权。
+只有每个文件都仍是原补丁写入后的版本时才规划成功：之后被改动过的文件不会被覆盖，整笔回滚以
+`workspace_rollback_conflict`拒绝。回滚发布之后，原补丁补建且已变空的父目录一并删除。
+"""
 
 from __future__ import annotations
 
@@ -42,6 +47,7 @@ from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.snapshot import capture_workspace_snapshot
 
+# 回滚Tool在Router里的身份：Tool名、合同版本与执行器ID。
 WORKSPACE_ROLLBACK_TOOL = "rollback_workspace_patch"
 WORKSPACE_ROLLBACK_VERSION = "harnessix.workspace-patch-rollback/v1"
 WORKSPACE_ROLLBACK_EXECUTOR = "product.workspace-patch-rollback"
@@ -103,6 +109,7 @@ def workspace_rollback_binding() -> TrustedToolBinding:
 def _original(
     transactions: SQLiteWorkspaceTransactionStore, transaction_id: UUID, workspace_id: str
 ) -> WorkspaceTransactionRecord:
+    """加载要回滚的原事务；它必须已发布，且属于同一个Workspace。"""
     record = transactions.load(transaction_id)
     if record.state != "published" or record.plan.source.workspace_id != workspace_id:
         raise KernelError("workspace_rollback_source_invalid", "Patch回滚来源不符合条件")
@@ -174,7 +181,16 @@ class WorkspaceRollbackTransactionPlanner:
         *,
         checkpoint: Callable[[], None] | None = None,
     ) -> WorkspaceTransactionRecord:
-        """只在计划尚不存在时读取原镜像并规划；复用路径不重写文件。"""
+        """只在计划尚不存在时读取原镜像并规划；复用路径不重写文件。
+
+        在审批前调用：把逆向修改保存为与Route同ID的`prepared`事务。只读工作区。
+
+        Raises:
+            KernelError: `workspace_rollback_source_invalid`原事务未发布或属于别的Workspace；
+                `workspace_rollback_conflict`某个文件已不是原补丁写入后的版本；
+                `delivery_action_mismatch`Route、参数与原事务不是同一件事；
+                其余见`prepare_workspace_transaction`与Store的`save`。
+        """
 
         original = self._validate_route(route, arguments)
         try:
@@ -220,6 +236,7 @@ class WorkspaceRollbackTransactionPlanner:
     def _validate_route(
         self, route: ActionRoutePlan, arguments: BaseModel
     ) -> WorkspaceTransactionRecord:
+        """要求Route确是回滚计划，且它冻结的参数与资源能由原事务重新推出；返回原事务记录。"""
         proposal = decode_workspace_rollback_input(arguments.model_dump(mode="json"))
         original = _original(
             self.transactions, proposal.transaction_id, route.execution.workspace.workspace_id

@@ -42,7 +42,26 @@ def prepare_workspace_transaction_v2(
     now: datetime | None = None,
     platform: PlatformKind | None = None,
 ) -> PreparedWorkspaceTransaction:
-    """完整捕获、共享镜像读取及只读复核；不保存业务事务或批准。"""
+    """规划一笔带完整父目录历史的事务（Snapshot v2代际）；不保存业务事务或批准。
+
+    路径检查与前后像计算同`prepare_workspace_transaction`。区别在快照：只列目标文件，各级父目录的
+    观察编码为父目录历史并经`write_blob`存入CAS。除这些历史Blob之外不写任何东西，工作区只读。
+
+    Args:
+        root: Workspace根目录。
+        desired: 目标状态，键是相对根的路径；内容为None表示删除该文件。
+        request_id: 调用方的幂等键。
+        checkpoint: 规划期间反复调用的取消与期限检查。
+        write_blob: 把父目录历史Blob耐久写入CAS。
+        read_blob: 从CAS按摘要回读。
+        transaction_id: 事务ID，缺省随机生成。
+        now: 计划的创建时间，须带时区。
+        platform: 路径语义所属的平台，缺省为本机平台。
+
+    Raises:
+        KernelError: 同`prepare_workspace_transaction`；另有`workspace_closure_corrupt`，
+            父目录历史写入后回读不一致。
+    """
     checkpoint()
     selected = platform or _native_platform()
     checked_now = now or datetime.now(UTC)

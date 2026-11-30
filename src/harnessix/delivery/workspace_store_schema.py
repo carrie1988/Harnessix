@@ -6,6 +6,8 @@ import sqlite3
 
 from harnessix.domain.errors import KernelError
 
+# 存储版本。新库是"2"；保存第一条带父目录历史的记录时升到"3"，保存第一条保留权限代际的记录时
+# 升到"4"。版本只升不降：只认识较低版本的程序打开这样的库时拒绝，而不是误读新记录。
 _SCHEMA_VERSION = "2"
 SUPPORTED_SCHEMA_VERSIONS = frozenset({"1", _SCHEMA_VERSION, "3", "4"})
 

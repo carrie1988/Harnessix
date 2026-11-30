@@ -1,4 +1,20 @@
-"""Workspace与Git交付：执行并恢复原子Workspace事务。"""
+"""Workspace事务的发布与核对：按计划逐个成员原子替换文件，中断后只凭观察判断进度。
+
+发布规则：
+
+- 只有批准指纹等于计划指纹、调用方持有该Workspace的有效租约时才写入。
+- 成员按计划顺序逐个提交。写入前磁盘必须是该成员的前像；写入用同目录的临时文件加`rename`原子
+  替换；写入后必须观察到后像，才把游标前移并记账。
+- 对不上时不猜测：磁盘既非前像也非后像记为`diverged`，写完却观察不到后像记为`unknown`。
+
+核对（`reconcile`）只读磁盘、不写文件：把每个成员归为前像或后像，据此把记录收敛为已发布、
+在某个游标处中断，或`diverged`。
+
+整笔事务不是文件系统级的原子操作：成员是逐个替换的，中途中断会留下“前几个已写”的中间状态，
+由记录的游标如实反映。本模块不自动回滚；回滚是另一笔需要重新审批的事务。
+
+POSIX的成员端口在本模块，Windows的在`windows_filesystem.py`。
+"""
 
 from __future__ import annotations
 
@@ -30,6 +46,7 @@ from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_work
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 from harnessix.workspace.snapshot_v2 import verify_workspace_snapshot_v2
 
+# 打开父目录与成员文件用的标志；两者都不跟随符号链接。
 _DIRECTORY_FLAGS = (
     os.O_RDONLY
     | getattr(os, "O_DIRECTORY", 0)
@@ -53,7 +70,12 @@ def _fault(_: str) -> None:
 
 
 class WorkspaceTransactionRuntime:
-    """共享可恢复发布状态机；文件成员由POSIX或本地NTFS原生端口提交。"""
+    """共享可恢复发布状态机；文件成员由POSIX或本地NTFS原生端口提交。
+
+    自身没有状态：进度全部在Store的事务记录里，任何进程都可以凭事务ID接着发布或核对。
+    并发由两层保证：Workspace租约让同一工作区同时只有一个写入者；Store的CAS让同一笔事务的记录
+    不会被两个持有者各自推进。不拥有也不关闭传入的Store。
+    """
 
     def __init__(
         self,
@@ -72,7 +94,24 @@ class WorkspaceTransactionRuntime:
         lease: WorkspaceLease,
         checkpoint: Callable[[], None] | None = None,
     ) -> WorkspaceTransactionRecord:
-        """在批准指纹和Workspace Lease仍匹配时发布事务；部分效果转入可恢复状态。"""
+        """在批准指纹和Workspace Lease仍匹配时发布事务；部分效果转入可恢复状态。
+
+        反复调用`publish_next`直到全部成员发布。可以对中断过的事务再次调用：已写入的成员经观察
+        确认后跳过；已发布的事务直接返回。
+
+        Args:
+            transaction_id: 事务ID。
+            root: Workspace根目录。
+            approval_fingerprint: 被批准的计划指纹，必须等于记录里计划的指纹。
+            lease: 调用方持有的Workspace租约。
+            checkpoint: 每个成员之前调用的取消与期限检查。
+
+        Returns:
+            状态为`published`的记录。
+
+        Raises:
+            KernelError: 见`publish_next`。
+        """
         control = checkpoint or _checkpoint
         while True:
             record = self.publish_next(
@@ -94,7 +133,21 @@ class WorkspaceTransactionRuntime:
         lease: WorkspaceLease,
         checkpoint: Callable[[], None] | None = None,
     ) -> WorkspaceTransactionRecord:
-        """最多提交一个有界成员，供异步Owner在成员之间建立取消检查点。"""
+        """最多提交一个有界成员，供异步Owner在成员之间建立取消检查点。
+
+        首次调用时核对来源快照仍与规划时相同，并进入`publishing`；对中断过的事务先核对磁盘再续发。
+        返回的记录不是`published`时，调用方应继续调用。
+
+        Raises:
+            KernelError: `delivery_approval_mismatch`批准指纹不是该计划的；
+                `delivery_platform_unsupported`计划的平台与本机不同；
+                `delivery_not_executable`事务已是`diverged`或`unknown`，或核对后不能安全续发；
+                `workspace_lease_lost`租约不属于该Workspace，或已失效；
+                `execution_plan_stale`来源快照已变化；
+                `delivery_source_changed`当前成员既不是前像也不是后像，记录转为`diverged`；
+                `delivery_effect_unknown`写入后观察不到后像，记录转为`unknown`；
+                `delivery_storage_unavailable`成员写入失败。
+        """
 
         return _publish_next(
             self,
@@ -106,7 +159,23 @@ class WorkspaceTransactionRuntime:
         )
 
     def reconcile(self, transaction_id: UUID, root: str | Path) -> WorkspaceTransactionRecord:
-        """比较前后镜像恢复中断事务；混合或不可证明状态标记为diverged或unknown。"""
+        """只凭磁盘观察核对一笔未完成事务的进度并更新记录；不写任何Workspace文件。
+
+        逐个成员观察磁盘，归为“等于前像”或“等于后像”：
+
+        - 全部是后像：记为`published`。但记录仍是`prepared`（本事务从未开始写）时记为`diverged`
+          （`delivery_unowned_effect`）：这些效果不是本事务造成的。
+        - 后像恰好是计划顺序的前若干个、其余是前像：记为在该处`interrupted`；`prepared`的记录
+          保持不变。
+        - 有成员两者都不是，或已写的成员不是顺序前缀：记为`diverged`。
+
+        已是`published`、`diverged`或`unknown`的记录原样返回。
+
+        Raises:
+            KernelError: `delivery_transaction_not_found`；`delivery_platform_unsupported`计划的
+                平台与本机不同；`delivery_observation_failed`成员无法观察；
+                `delivery_transaction_stale`记录已被别的持有者推进。
+        """
         record = self._store.load(transaction_id)
         if record.state in {"published", "diverged", "unknown"}:
             return record
@@ -150,7 +219,25 @@ class WorkspaceTransactionRuntime:
         now: datetime | None = None,
         checkpoint: Callable[[], None] | None = None,
     ) -> WorkspaceTransactionRecord:
-        """在原Workspace中规划独立回滚；拒绝根重定位或规划期间的目录置换。"""
+        """在原Workspace中规划独立回滚；拒绝根重定位或规划期间的目录置换。
+
+        回滚是一笔新事务：以原事务每个成员的后像为前置条件、前像为目标，保存为`prepared`记录后
+        返回。它需要自己的批准与发布；本方法不写Workspace文件。
+
+        Args:
+            transaction_id: 要回滚的事务，必须已是`published`。
+            root: Workspace根目录，必须仍是原事务的那个Workspace。
+            request_id: 回滚事务的幂等键。
+            rollback_id: 回滚事务的ID，缺省随机生成。
+            now: 回滚计划的创建时间。
+            checkpoint: 规划期间调用的取消与期限检查。
+
+        Raises:
+            KernelError: `delivery_rollback_invalid`原事务不是`published`；
+                `delivery_source_changed`根已不是原Workspace；
+                `delivery_record_invalid`原事务的前像不完整；
+                其余见`prepare_workspace_transaction`与`SQLiteWorkspaceTransactionStore.save`。
+        """
 
         return _build_rollback(
             self,
@@ -170,6 +257,7 @@ class WorkspaceTransactionRuntime:
         *,
         error_code: str | None = None,
     ) -> WorkspaceTransactionRecord:
+        """构造下一条记录并经Store以CAS保存；别的持有者已推进时由Store拒绝。"""
         updated = transition_transaction_record(
             record,
             state=state,
@@ -181,6 +269,7 @@ class WorkspaceTransactionRuntime:
         return updated
 
     def _assert_lease(self, record: WorkspaceTransactionRecord, lease: WorkspaceLease) -> None:
+        """要求租约属于该事务的Workspace，且在租约Store里仍然有效。"""
         if lease.workspace_id != record.plan.source.workspace_id:
             raise KernelError("workspace_lease_lost", "Workspace事务租约不属于当前来源")
         self._leases.assert_current(lease)
@@ -326,6 +415,7 @@ def _remove_empty_directories(directories: list[tuple[int, str]]) -> None:
 def _observe(
     root: Path, path: str, *, source: WorkspaceSnapshot | WorkspaceSnapshotV2 | None = None
 ) -> WorkspaceFileVersion:
+    """观察一个成员在磁盘上的当前版本；父目录链上有缺失段时视为文件不存在。"""
     if os.name == "nt":
         from harnessix.delivery.windows_filesystem import observe_windows_file
 
@@ -405,6 +495,12 @@ def _apply(
     index: int,
     mutation: WorkspaceMutation,
 ) -> None:
+    """把一个成员从前像改成后像；只写文件，不记账。
+
+    POSIX上：固定父目录链后再观察一次，必须仍是前像。删除直接`unlink`；写入则在同一目录建临时
+    文件，写入、设权限、刷盘，再确认一次前像未变后用`rename`原子替换，最后刷目录项。
+    调用方在返回后重新观察磁盘，确认后像才前移游标。
+    """
     if os.name == "nt":
         from harnessix.delivery.windows_filesystem import apply_windows_mutation
 

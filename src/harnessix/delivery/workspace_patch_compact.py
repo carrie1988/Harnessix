@@ -14,7 +14,9 @@ from pydantic import BaseModel, JsonValue
 
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 
+# 补丁Tool向模型公布哪一份合同：standard是完整描述加由输入模型生成的Schema，compact是较短的一份。
 WorkspacePatchContract = Literal["standard", "compact"]
+# 紧凑合同的Tool版本；与标准合同的版本不同，两份合同的绑定因此互不相同。
 WORKSPACE_PATCH_COMPACT_VERSION = "harnessix.workspace-patch-compact/v1"
 
 COMPACT_WORKSPACE_PATCH_DESCRIPTION = (
@@ -65,6 +67,7 @@ _COMPACT_INPUT_SCHEMA: dict[str, JsonValue] = {
 
 
 def compact_workspace_patch_schema() -> dict[str, JsonValue]:
+    """返回紧凑输入Schema的一份独立副本。"""
     return deepcopy(_COMPACT_INPUT_SCHEMA)
 
 

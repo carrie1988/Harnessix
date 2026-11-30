@@ -22,6 +22,7 @@ from harnessix.tools.workspace import Workspace, identity
 from harnessix.workspace.contracts import PlatformKind
 from harnessix.workspace.paths import path_comparison_key
 
+# 路径与磁盘上的名称只差大小写或写法，或同批路径互相冲突时的错误码。
 CASE_CONFLICT = "delivery_path_case_conflict"
 _DIRECTORY_FLAGS = (
     os.O_RDONLY
@@ -112,6 +113,10 @@ class _Resolver:
             return self._walk(path, stack)
 
     def _walk(self, path: str, stack: ExitStack) -> tuple[tuple[int, int] | None, str]:
+        """沿路径逐段下行：遇到只差大小写或写法的已有名字即拒绝；走到末段或第一个不存在的段时返回。
+
+        某一段存在却打不开为目录时返回(None, 段名)，由调用方跳过，交规划器的原有检查报告。
+        """
         parts = self._workspace.parts(path)
         descriptor = self._workspace._current_root()
         stack.callback(os.close, descriptor)
@@ -176,6 +181,11 @@ class _Resolver:
 
 
 def _probe(descriptor: int, entries: frozenset[str]) -> bool | None:
+    """用目录里一个已有名字的大小写变体探测该目录是否不区分大小写。
+
+    变体解析到同一个对象即不区分（True），变体不存在即区分（False）；没有可用于探测的名字时
+    （名字没有大小写之分，或变体本身也是目录项）返回None。
+    """
     for entry in sorted(entries):
         variant = entry.swapcase()
         if variant == entry or variant in entries:
