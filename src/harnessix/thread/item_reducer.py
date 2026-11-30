@@ -55,8 +55,8 @@ from harnessix.thread.patch_batch_effects import validate_effect
 from harnessix.thread.reducer_support import (
     _validate_process_result,
     _validate_process_state,
-    before_turn_deadline,
-    effect_origin_is_recovery,
+    is_before_turn_deadline,
+    is_recovery_effect,
     pending_calls,
     require,
 )
@@ -166,7 +166,7 @@ def _require_item_binding(
         _require_plan_or_compaction_start(thread, turn, content)
     elif isinstance(content, ErrorContent):
         pass  # 失败可发生于任意活跃阶段；终态校验要求错误事实与终态一致。
-    elif _answers_rejection(turn, content):
+    elif _is_rejection_result(turn, content):
         _require_rejection_result_start(turn, event, content)
     else:
         _require_tool_result_start(thread, turn, content)
@@ -195,12 +195,12 @@ def _require_tool_call_start(
     if isinstance(content, ToolCallRejectionContent):
         require(event.schema_version >= 21, "目录拒绝需要Agent Event v21")
         require(content.model_step == turn.model_steps, "目录拒绝不属于当前模型步骤")
-    call_id_unused = all(
+    is_call_id_unused = all(
         not isinstance(item.content, ToolCallContent | ToolCallRejectionContent)
         or item.content.call_id != content.call_id
         for item in history_items(thread)
     )
-    require(call_id_unused, "Tool Call ID 在Thread模型历史内重复")
+    require(is_call_id_unused, "Tool Call ID 在Thread模型历史内重复")
 
 
 def _require_approval_start(
@@ -214,11 +214,11 @@ def _require_approval_start(
     require(approval_type_matches(call, content), "审批类型与工具效果不匹配")
     require(call.tool_fingerprint is not None, "审批缺少工具契约指纹")
     require(approval_for(turn, call) is None, "调用已存在审批请求")
-    approval_id_unused = all(
+    is_approval_id_unused = all(
         not isinstance(i.content, ApprovalContent) or i.content.approval_id != content.approval_id
         for i in turn.items
     )
-    require(approval_id_unused, "审批 ID 重复")
+    require(is_approval_id_unused, "审批 ID 重复")
     require(content.decision is None, "审批请求不能预置决定")
     if isinstance(content, TrustedActionApprovalRequestContent):
         require(event.schema_version >= 20, "Trusted Action审批需要Agent Event v20")
@@ -242,11 +242,11 @@ def _require_question_start(turn: Turn, event: AgentEvent, content: QuestionRequ
     require(turn.status == TurnStatus.EXECUTING_TOOLS, "提问只能在工具执行边界生成")
     require(bool(calls) and calls[0].call_id == content.call_id, "提问与当前调用不匹配")
     require(calls[0].tool == "ask_user", "提问只能来自ask_user工具")
-    already_asked = any(
+    is_already_asked = any(
         isinstance(item.content, QuestionRequestContent) and item.content.call_id == content.call_id
         for item in turn.items
     )
-    require(not already_asked, "当前调用已经生成提问")
+    require(not is_already_asked, "当前调用已经生成提问")
 
 
 def _require_answer_start(turn: Turn, event: AgentEvent, content: QuestionAnswerContent) -> None:
@@ -268,12 +268,12 @@ def _require_answer_start(turn: Turn, event: AgentEvent, content: QuestionAnswer
         and questions[0].call_id == content.call_id,
         "回答与当前调用不匹配",
     )
-    already_answered = any(
+    is_already_answered = any(
         isinstance(item.content, QuestionAnswerContent)
         and item.content.question_id == content.question_id
         for item in turn.items
     )
-    require(not already_answered, "提问已经答复")
+    require(not is_already_answered, "提问已经答复")
 
 
 def _require_plan_or_compaction_start(
@@ -325,7 +325,7 @@ def _require_compaction_sources(thread: Thread, content: CompactionContent) -> N
     require(selected_calls == results, "Compaction 不能拆散工具调用与结果")
 
 
-def _answers_rejection(turn: Turn, content: ItemContent) -> bool:
+def _is_rejection_result(turn: Turn, content: ItemContent) -> bool:
     """content是否为某条已完成目录拒绝的配对结果。"""
     return isinstance(content, ToolResultContent) and any(
         isinstance(item.content, ToolCallRejectionContent)
@@ -342,22 +342,22 @@ def _require_rejection_result_start(
     require(event.schema_version >= 21, "目录拒绝结果需要Agent Event v21")
     require(turn.status == TurnStatus.CALLING_MODEL, "拒绝结果只能随完整模型步骤提交")
     require_rejection_result(content)
-    already_started = any(
+    is_already_started = any(
         isinstance(item.content, ToolResultContent) and item.content.call_id == content.call_id
         for item in turn.items
     )
-    require(not already_started, "目录拒绝结果已经开始")
+    require(not is_already_started, "目录拒绝结果已经开始")
 
 
 def _require_tool_result_start(thread: Thread, turn: Turn, content: ToolResultContent) -> None:
     """普通Tool Result：属于第一个未结算调用且尚未开始，各类效果证据与调用及审批一致。"""
     calls = pending_calls(turn)
     require(bool(calls) and calls[0].call_id == content.call_id, "Tool Result 缺失、重复或乱序")
-    already_started = any(
+    is_already_started = any(
         isinstance(i.content, ToolResultContent) and i.content.call_id == content.call_id
         for i in turn.items
     )
-    require(not already_started, "Tool Result 已开始")
+    require(not is_already_started, "Tool Result 已开始")
     call = calls[0]
     if content.patch_batch is not None:
         validate_effect(thread, turn, call, content)
@@ -435,7 +435,7 @@ def _require_patch_state_matches_outcome(
 def _require_success_allowed(turn: Turn, call: ToolCallContent, content: ToolResultContent) -> None:
     """成功结果：只在执行阶段或来自恢复路径；需要审批的调用必须已批准并带上对应类型的效果证据。"""
     require(
-        turn.status == TurnStatus.EXECUTING_TOOLS or effect_origin_is_recovery(content),
+        turn.status == TurnStatus.EXECUTING_TOOLS or is_recovery_effect(content),
         "执行阶段之外不能记录普通成功结果",
     )
     if not call.requires_approval:
@@ -521,7 +521,7 @@ def _require_approval_finish(
     """审批Item完成：请求本身不可变；COMPLETED必须带合法决定，失败或取消不能带决定。"""
     require(isinstance(payload.content, ApprovalContent), "审批 Item 类型不可改变")
     assert isinstance(payload.content, ApprovalContent)
-    restored_request = payload.content.model_copy(update=_request_time_fields(original))
+    restored_request = payload.content.model_copy(update=_build_request_restore_update(original))
     require(original == restored_request, "审批请求身份与指纹不可变")
     decision = payload.content.decision
     if payload.status == ItemStatus.COMPLETED:
@@ -530,7 +530,7 @@ def _require_approval_finish(
         require(decision is None, "取消或失败不能伪造审批决定")
 
 
-def _request_time_fields(original: ApprovalContent) -> dict[str, object]:
+def _build_request_restore_update(original: ApprovalContent) -> dict[str, object]:
     """完成时允许改变的审批字段在请求时的取值，用来比较其余字段是否不变。
 
     决定在请求时为空；旧Process审批的Action状态与Trusted Action审批的路由状态随决定一起推进。
@@ -563,4 +563,4 @@ def _require_approval_decision(
     require(decision.decided_at == event.occurred_at, "审批决定时间必须与事件一致")
     require(turn.created_at <= event.occurred_at, "审批决定早于 Turn 创建时间")
     if not is_process_approval:
-        require(before_turn_deadline(turn, event.occurred_at), "审批答复超过 Turn 时间预算")
+        require(is_before_turn_deadline(turn, event.occurred_at), "审批答复超过 Turn 时间预算")

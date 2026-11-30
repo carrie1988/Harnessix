@@ -382,10 +382,6 @@
       "max_lines": 88,
       "max_decision_complexity": 31
     },
-    "harnessix.thread.reducer:apply_event": {
-      "max_lines": 157,
-      "max_decision_complexity": 38
-    },
     "harnessix.tools.argument_feedback:_expected_json_types": {
       "max_lines": 26,
       "max_decision_complexity": 21
