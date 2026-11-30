@@ -60,7 +60,6 @@ related_tests:
   - tests/integration/test_task_pack_execution.py
   - tests/product_config/test_schemas.py
   - tests/product_ui/test_cli.py
-  - tests/evals/test_runner.py
   - tests/product_config/test_action_recovery.py
   - tests/product_config/test_native_process_profile.py
   - tests/product_config/test_native_process_action.py
@@ -409,8 +408,6 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 [`action_recovery.py`](../../src/harnessix/product_config/action_recovery.py)、
 [`action_runtime.py`](../../src/harnessix/product_config/action_runtime.py)、
 [`action_catalog.py`](../../src/harnessix/product_config/action_catalog.py)、
-[`eval_process.py`](../../src/harnessix/product_config/eval_process.py)、
-[`eval_action.py`](../../src/harnessix/product_config/eval_action.py)、
 [`process_profile.py`](../../src/harnessix/product_config/process_profile.py)、
 [`process_action.py`](../../src/harnessix/product_config/process_action.py)、
 [`workspace_patch_review.py`](../../src/harnessix/product_config/workspace_patch_review.py)、
@@ -2274,55 +2271,6 @@ Executor或向新Binding迁移旧批准。
 | 真实Server顺序、Action切换、预检漂移 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
 | CLI与环境变量透传 | [`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
 | JSON Schema确定生成 | [`test_schemas.py`](../../tests/product_config/test_schemas.py) |
-
-## 52. 历史Eval专用Trusted Action组合（0.9.1f2c已验收）
-
-历史Eval需要复用产品统一风险路由，但其固定宿主检查不能进入默认C端产品目录。组合根因此位于`product_config`：[`eval_process.py`](../../src/harnessix/product_config/eval_process.py)负责把公开`run_tests {profile}`与Launcher、完整argv、Workspace Snapshot、`host_guarded + network=full`能力及Supervisor证明确定性绑定；[`eval_action.py`](../../src/harnessix/product_config/eval_action.py)负责Catalog、Gateway、Router、Execution Plan Store、Action Audit Store、POSIX Supervisor和Action Output Provider生命周期。Evals包只依赖这一组合根，不直接拼装Execution、Workspace或Trusted Action内部组件。
-
-该组合与默认`ProductActionRuntimeOwner`共享合同和基础组件，但不共享配置、状态目录或能力广告：
-
-| 维度 | 默认产品组合 | Eval组合 |
-|---|---|---|
-| 入口 | App Server/Agent Protocol | 固定历史Eval Runner |
-| Process | 经证明的固定Container Profile | 固定POSIX宿主检查Profile |
-| Sandbox声明 | `container_strong` | `host_guarded` |
-| 网络 | Profile固定，当前产品为`none` | 诚实声明`full` |
-| 状态 | 产品State Root与配置快照 | 每Run私有Plan/Audit/Process目录 |
-| 目录 | 用户可见已验证能力 | 单一`run_tests`，不进入产品能力报告 |
-
-Eval组合不接受任意命令、环境或Secret。Process ID固定等于Execution Plan ID；Router已终态但Session响应丢失时只从同一Lease与Artifact补结果投影，不能再次启动。未完成旧`effects.sqlite`运行由Runner在装配前拒绝，避免新旧账本双重消费。
-
-### 52.1 Workspace Patch公共参数的单一解码边界
-
-[`decode_workspace_patch_input`](../../src/harnessix/product_config/workspace_patch_review.py)
-是产品`apply_patch_batch`公共参数的单一严格解码入口。它继续以
-[`WorkspacePatchInput`](../../src/harnessix/delivery/trusted_action_contracts.py)为唯一数据合同，保留拒绝额外字段、
-非法路径、非法操作、非有限JSON值和字段类型错误的原有失败语义，并统一映射为
-`trusted_action_review_invalid`。本次抽取没有修改Tool Schema、审批文档、执行计划或产品Runtime行为。
-
-正式Task Pack Case Adapter复用该解码入口，只在成功得到产品合同对象后叠加评测专属自动审批约束：
-
-1. 仅允许Task Pack固定Profile且`selectors`为空；
-2. Patch路径必须属于任务的`allowed_changed_paths`，文件数不得超过`max_changed_files`；
-3. 自动评测不批准删除操作，且任何合同解析失败均拒绝审批；
-4. Adapter不导入Delivery内部解析细节，不复制第二套Patch DTO或宽松JSON解释器。
-
-```mermaid
-flowchart LR
-    Call[Agent apply_patch_batch参数] --> Decode[decode_workspace_patch_input]
-    Decode --> Contract[WorkspacePatchInput严格合同]
-    Contract --> ProductReview[产品Review与事务规划]
-    Contract --> EvalGuard[Task Pack允许路径与文件数约束]
-    EvalGuard --> AutoApproval[固定边界内自动审批]
-```
-
-源码与验证映射如下：
-
-| 责任 | 源码 | 验证 |
-|---|---|---|
-| 产品Patch严格解码与稳定错误 | [`workspace_patch_review.py`](../../src/harnessix/product_config/workspace_patch_review.py) | [`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
-| Task Pack附加审批约束 | [`task_pack_trial.py`](../../src/harnessix/evals/task_pack_trial.py) | [`test_task_pack_execution.py`](../../tests/evals/test_task_pack_execution.py) |
-| 产品Action、Container Profile与完整恢复链 | [`action_runtime.py`](../../src/harnessix/product_config/action_runtime.py) | [`test_task_pack_execution.py`](../../tests/integration/test_task_pack_execution.py) |
 
 ## 53. 产品Action双层Owner与恢复扫描（0.9.3c）
 

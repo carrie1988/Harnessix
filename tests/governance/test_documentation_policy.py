@@ -494,6 +494,28 @@ def test_sensitive_content_findings_never_echo_matched_values(tmp_path: Path) ->
     assert secret not in "\n".join(finding.message for finding in findings)
 
 
+def test_credential_pattern_ignores_words_that_merely_end_in_sk(tmp_path: Path) -> None:
+    """`task-pack-…`这类普通文件名不是凭据；凭据前缀`sk-`必须出现在词首。"""
+
+    module = _documentation_module()
+    _, findings = _write_document(
+        module,
+        tmp_path,
+        "docs/sample.md",
+        "# Sample\n\n见`spec/coding-eval-task-pack-materialization-v1.schema.json`。\n",
+    )
+    assert "content_possible_secret" not in _finding_codes(findings)
+
+    for prefix in ("", "key=", '"', "("):
+        _, findings = _write_document(
+            module,
+            tmp_path,
+            "docs/leak.md",
+            f"# Sample\n\n{prefix}sk-{'A' * 24}\n",
+        )
+        assert "content_possible_secret" in _finding_codes(findings), prefix
+
+
 def test_document_loader_enforces_size_boundary(tmp_path: Path) -> None:
     module = _documentation_module()
     policy = _policy(module)

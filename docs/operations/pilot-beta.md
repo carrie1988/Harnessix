@@ -261,13 +261,13 @@ macOS外层沙箱的6项文件/网络控制通过；本机启动时Chrome内层�
 证据位于本机`verification-working/beta-001-browser-baseline-20261010-v1`；源摘要不变、未访问原项目、未发付费请求，启动及检测器前置失败完整保留。
 这是整改前复现，不是Harnessix整改成绩；后继必须同时复验载荷与错误对象，真实后端、生产HTTPS及最终Beta接受仍未完成。
 
-**旧周期历史**：用户曾批准原60元周期内保留旧未决请求20.77824元预留，BETA-001新增费用封顶5元。
-[任务授权合同](../../scripts/provider_reverification_plan.py)使用独立task身份，不是R3 Suite授权；
-[账本](../../scripts/provider_verification_budget.py)保留原请求前缀并拒绝新增未决后的继续执行。
-[请求保护](../../scripts/provider_verification_guard.py)为本任务单独核验北京`qwen3-coder-next`价格与用量，
+**旧周期历史**（下列复核脚本与测试已随厂商复核链路移除，保留在标签`archive/parked-features-b62`）：曾批准原60元周期内保留旧未决请求20.77824元预留，BETA-001新增费用封顶5元。
+`任务授权合同`使用独立task身份，不是R3 Suite授权；
+`账本`保留原请求前缀并拒绝新增未决后的继续执行。
+`请求保护`为本任务单独核验北京`qwen3-coder-next`价格与用量，
 按模型完整输入上限预留；不改变R3模型、评分或原限额。模型兼容性及真实业务验收仍须单独取得证据，
-新unknown即停、无自动重试。离线回归见[任务边界](../../tests/evals/test_provider_reverification_task.py)及
-[原生Adapter预算测试](../../tests/evals/test_beta_verification_guard.py)，不计作Beta完成。
+新unknown即停、无自动重试。离线回归见`任务边界`及
+`原生Adapter预算测试`，不计作Beta完成。
 
 首次任务授权已登记，原129条请求前缀、60元额度和20.77824元旧预留保持不变。
 2026-10-09首次任务授权的真实SDK Turn在原生工具执行前因`provider_invalid_provider_output`失败，

@@ -35,9 +35,7 @@ related_tests:
   - tests/product_ui/test_cli.py
   - tests/product_ui/test_stdio_product.py
   - tests/tools/test_windows_native_runtime.py
-  - tests/evals/test_provider_suite_cli.py
-  - tests/evals/test_provider_suite_execution.py
-  - tests/evals/test_provider_suite_evidence.py
+  - tests/evals/test_suite_evidence.py
   - tests/product_config/test_action_recovery.py
 supersedes: []
 ---
@@ -162,7 +160,7 @@ uv run harnessix code doctor ./workspace \
 ```
 
 Doctor检查配置、Profile、Secret引用、Workspace、状态目录、平台原生读取端口、可选Git、TUI和Action能力。
-Doctor成功不是网络Provider调用证明；单次模型连通性由受控Smoke负责，完整工程Task Pack真实Provider基线由默认禁网的`coding-eval-suite`及[专项运维手册](operations/provider-suite-baseline.md)负责。0.9.2e已完成20 Trial真实运行并[冻结低敏证据](validation/provider-engineering-2026-09-20-v1/README.md)，其0/20严格质量结果不能外推为模型已达生产可用。
+Doctor成功不是网络Provider调用证明；单次模型连通性由受控Smoke负责。产品不再内置真实Provider的完整Task Pack基线入口（`coding-eval-suite`已删除，原操作步骤见[历史运维手册](operations/provider-suite-baseline.md)）；0.9.2e的20 Trial真实运行[低敏证据](validation/provider-engineering-2026-09-20-v1/README.md)保持冻结，其0/20严格质量结果不能外推为模型已达生产可用。
 
 ### 5.3 启动TUI
 

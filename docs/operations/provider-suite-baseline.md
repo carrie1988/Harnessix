@@ -1,6 +1,6 @@
 ---
 doc_type: deployment-design
-status: current
+status: historical
 version: 7
 code_revision: 234c661abcf05a386f1050f7d06e4f6dcd1e68f7
 owners:

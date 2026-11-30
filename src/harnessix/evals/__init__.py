@@ -15,19 +15,6 @@ from harnessix.evals.campaign_contracts import (
 )
 from harnessix.evals.campaign_execution_contracts import (
     CodingEvalCampaignExecutionState,
-    CodingEvalCampaignRunConfig,
-    CodingEvalCampaignRunReport,
-)
-from harnessix.evals.catalog import (
-    HistoricalCodingEval,
-    historical_coding_eval,
-    historical_coding_eval_ids,
-    historical_coding_eval_versions,
-)
-from harnessix.evals.checks import (
-    historical_check_arguments,
-    historical_python_launcher,
-    run_historical_checks,
 )
 from harnessix.evals.compaction import grade_compaction_semantics
 from harnessix.evals.compaction_contracts import (
@@ -39,10 +26,8 @@ from harnessix.evals.compaction_contracts import (
 )
 from harnessix.evals.contracts import (
     CODING_EVAL_GRADER_VERSION,
-    CODING_EVAL_MATERIALIZER_VERSION,
     CODING_EVAL_SPEC_VERSION,
     CodingEvalEnvironment,
-    CodingEvalMaterialization,
     CodingEvalReport,
     CodingEvalRunState,
     CodingEvalTask,
@@ -52,32 +37,8 @@ from harnessix.evals.contracts import (
     EvalGitEvidence,
     EvalTestObservation,
 )
-from harnessix.evals.delivery_contracts import (
-    CHANGE_PACKAGE_SPEC_VERSION,
-    DELIVERY_PLAN_SPEC_VERSION,
-    DELIVERY_RECORD_SPEC_VERSION,
-    CodingEvalChangeImage,
-    CodingEvalChangePackage,
-    CodingEvalDeliveryPlan,
-    CodingEvalDeliveryRecord,
-    CodingEvalDeliveryTransition,
-)
 from harnessix.evals.git_evidence import collect_git_evidence
 from harnessix.evals.grader import grade_coding_eval
-from harnessix.evals.materializer import (
-    MaterializedCodingEval,
-    load_materialized_coding_eval,
-    materialize_historical_coding_eval,
-)
-from harnessix.evals.provider_suite_contracts import (
-    CodingEvalProviderSuiteEvidenceManifest,
-    CodingEvalProviderSuiteRunConfig,
-    CodingEvalProviderSuiteRunReport,
-)
-from harnessix.evals.provider_suite_evidence import (
-    build_provider_suite_evidence_manifest,
-    publish_provider_suite_evidence,
-)
 from harnessix.evals.report import (
     read_eval_campaign_execution_state,
     read_eval_campaign_plan,
@@ -152,44 +113,19 @@ from harnessix.evals.task_pack_suite import (
 )
 
 if TYPE_CHECKING:
-    from harnessix.evals.campaign_execution import run_coding_eval_campaign
-    from harnessix.evals.delivery import (
-        CodingEvalDeliveryStore,
-        build_coding_eval_change_package,
-        read_coding_eval_change_package,
-        write_coding_eval_change_package,
-    )
-    from harnessix.evals.provider_suite_execution import run_task_pack_provider_suite
-    from harnessix.evals.runner import HistoricalCodingEvalResult, run_historical_coding_eval
     from harnessix.evals.suite_execution import run_coding_eval_suite
 
 
 __all__ = [
     "CODING_EVAL_GRADER_VERSION",
-    "CODING_EVAL_MATERIALIZER_VERSION",
     "CODING_EVAL_SPEC_VERSION",
     "COMPACTION_SEMANTIC_CATEGORIES",
-    "CHANGE_PACKAGE_SPEC_VERSION",
-    "DELIVERY_PLAN_SPEC_VERSION",
-    "DELIVERY_RECORD_SPEC_VERSION",
-    "CodingEvalChangeImage",
-    "CodingEvalChangePackage",
     "CodingEvalCampaignPlan",
     "CodingEvalCampaignReport",
     "CodingEvalCampaignExecutionState",
-    "CodingEvalCampaignRunConfig",
-    "CodingEvalCampaignRunReport",
     "CodingEvalCampaignSummary",
     "CodingEvalCampaignTrial",
     "CodingEvalEnvironment",
-    "CodingEvalDeliveryPlan",
-    "CodingEvalDeliveryRecord",
-    "CodingEvalDeliveryStore",
-    "CodingEvalDeliveryTransition",
-    "CodingEvalMaterialization",
-    "CodingEvalProviderSuiteEvidenceManifest",
-    "CodingEvalProviderSuiteRunConfig",
-    "CodingEvalProviderSuiteRunReport",
     "CodingEvalReport",
     "CodingEvalRunState",
     "CodingEvalRate",
@@ -225,9 +161,6 @@ __all__ = [
     "EvalFinalTest",
     "EvalGitEvidence",
     "EvalTestObservation",
-    "HistoricalCodingEval",
-    "HistoricalCodingEvalResult",
-    "MaterializedCodingEval",
     "MaterializedCodingEvalTaskPackCase",
     "LoadedCodingEvalTaskPack",
     "collect_git_evidence",
@@ -242,21 +175,12 @@ __all__ = [
     "build_task_pack_product_profile",
     "build_task_pack_offline_suite_config",
     "build_task_pack_suite_config",
-    "build_provider_suite_evidence_manifest",
     "builtin_coding_eval_task_pack",
     "builtin_coding_eval_task_pack_ids",
     "builtin_coding_eval_task_pack_versions",
-    "build_coding_eval_change_package",
     "grade_coding_eval",
     "grade_compaction_semantics",
-    "historical_check_arguments",
-    "historical_python_launcher",
-    "historical_coding_eval",
-    "historical_coding_eval_ids",
-    "historical_coding_eval_versions",
-    "load_materialized_coding_eval",
     "load_materialized_task_pack_case",
-    "materialize_historical_coding_eval",
     "materialize_task_pack_case",
     "read_eval_report",
     "read_eval_suite_plan",
@@ -267,13 +191,7 @@ __all__ = [
     "read_eval_campaign_report",
     "read_eval_campaign_execution_state",
     "read_eval_run_state",
-    "read_coding_eval_change_package",
-    "publish_provider_suite_evidence",
-    "run_historical_checks",
-    "run_historical_coding_eval",
-    "run_coding_eval_campaign",
     "run_coding_eval_suite",
-    "run_task_pack_provider_suite",
     "write_eval_report",
     "write_eval_suite_plan",
     "write_eval_suite_case_report",
@@ -283,20 +201,11 @@ __all__ = [
     "write_eval_campaign_report",
     "write_eval_campaign_execution_state",
     "write_eval_run_state",
-    "write_coding_eval_change_package",
 ]
 
 
 # 仅延迟实际执行依赖，其他合同/纯数据入口保持原导出；不提供Windows执行替身。
 _LAZY_EXECUTION_EXPORTS = {
-    "run_coding_eval_campaign": "harnessix.evals.campaign_execution",
-    "CodingEvalDeliveryStore": "harnessix.evals.delivery",
-    "build_coding_eval_change_package": "harnessix.evals.delivery",
-    "read_coding_eval_change_package": "harnessix.evals.delivery",
-    "write_coding_eval_change_package": "harnessix.evals.delivery",
-    "run_task_pack_provider_suite": "harnessix.evals.provider_suite_execution",
-    "HistoricalCodingEvalResult": "harnessix.evals.runner",
-    "run_historical_coding_eval": "harnessix.evals.runner",
     "run_coding_eval_suite": "harnessix.evals.suite_execution",
 }
 

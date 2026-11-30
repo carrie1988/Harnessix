@@ -16,11 +16,8 @@ import sys
 class RejectExecutionImports(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
         if fullname in {
-            'harnessix.evals.campaign_execution',
-            'harnessix.evals.delivery',
-            'harnessix.evals.runner',
             'harnessix.evals.suite_execution',
-            'harnessix.evals.provider_suite_execution',
+            'harnessix.evals.task_pack_execution',
             'harnessix.patches.managed',
         }:
             raise AssertionError('contract_import_loaded_posix_execution: ' + fullname)
@@ -32,7 +29,7 @@ sys.meta_path.insert(0, RejectExecutionImports())
 @pytest.mark.parametrize("mode", ["contracts", "help", "check"])
 def test_contracts_and_generator_never_load_posix_execution(mode: str) -> None:
     body = (
-        "import harnessix.evals.campaign_contracts; import harnessix.evals.delivery_contracts; "
+        "import harnessix.evals.campaign_contracts; import harnessix.evals.suite_contracts; "
         "import harnessix.evals as evals; assert set(evals.__all__) <= set(dir(evals))"
         if mode == "contracts"
         else (

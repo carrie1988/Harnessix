@@ -37,7 +37,6 @@ related_tests:
   - tests/product_ui/test_configure_vendors.py
   - tests/product_ui/test_approval_rules.py
   - tests/app_server/test_server_sdk.py
-  - tests/evals/test_provider_suite_cli.py
   - tests/product_config/test_zero_config.py
 supersedes: []
 ---
@@ -897,7 +896,7 @@ CLI通过当前Python解释器启动`python -m harnessix agent-server`，不依�
 `code_main`后延迟导入；基础安装缺少依赖时返回`{"code":"tui_dependency_missing",...}`并退出2，不动态下载。
 参数解析前或启动前错误输出为单行、排序、有界JSON，不包含路径、argv、stderr或异常正文。
 
-顶层[`src/harnessix/cli.py`](../../src/harnessix/cli.py)还负责把`coding-eval-campaign`和`coding-eval-suite`分派到Evals模块。后者是默认禁网的受控验证入口，不进入Product UI状态、Textual生命周期或Agent Protocol客户端；其合同和恢复事实归[Evals模块设计](evals.md)所有。原`coding-eval-swebench`分派已随旧本地SWE-bench适配于2026-11-10删除，该名称现按未知命令以退出码2拒绝。
+顶层[`src/harnessix/cli.py`](../../src/harnessix/cli.py)不再分派任何评测子命令：`coding-eval-campaign`、`coding-eval-suite`与更早的`coding-eval-swebench`均已删除，这些名称按未知命令以退出码2拒绝。保留的非UI入口只有`model-smoke`；评测代码的入口见[Evals模块设计](evals.md)。
 
 ## 8. 数据结构、重点字段与持久化格式
 
@@ -1185,7 +1184,6 @@ Controller为整个关闭序列提供大于0且不超过30秒的绝对时限，�
 | 专用Modal与错误帮助 | [`interaction_screens.py`](../../src/harnessix/product_ui/interaction_screens.py)四类Screen、[`error_help.py`](../../src/harnessix/product_ui/error_help.py) | [`test_interaction_screens.py`](../../tests/product_ui/test_interaction_screens.py)盲批、选项、Escape、输入及脱敏回退 |
 | Textual View生命周期 | [`app.py`](../../src/harnessix/product_ui/app.py) `ProductApp`、[`main_view.py`](../../src/harnessix/product_ui/main_view.py) `ProductMainView` | [`test_app.py`](../../tests/product_ui/test_app.py)基础View；[`test_app_interactions.py`](../../tests/product_ui/test_app_interactions.py)Approval、Question、Steer、Cancel、陈旧Modal、Usage/Cost与Quit分离 |
 | CLI组合根与可选依赖 | [`cli.py`](../../src/harnessix/product_ui/cli.py) `code_main`、`_server_command` | [`test_cli.py`](../../tests/product_ui/test_cli.py)顶层分派、精确argv和脱敏失败 |
-| 顶层非UI Eval分派 | [`src/harnessix/cli.py`](../../src/harnessix/cli.py) `main` | [`test_provider_suite_cli.py`](../../tests/evals/test_provider_suite_cli.py)真实Suite默认禁网与低敏结果 |
 | 跨进程产品恢复 | [`stdio_server.py`](../../tests/product_ui/stdio_server.py)测试Server、[`controller.py`](../../src/harnessix/product_ui/controller.py) | [`test_stdio_product.py`](../../tests/product_ui/test_stdio_product.py)关闭并重开真实JSONL子进程与Store |
 
 ## 14. 测试、验证与验收

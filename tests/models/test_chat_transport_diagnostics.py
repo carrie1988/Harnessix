@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
@@ -27,12 +26,9 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.openai_chat import OpenAIChatProvider, _failed_response
 from harnessix.session.sqlite import SQLiteSessionStore
-from scripts.provider_verification_budget import VerificationBudgetLedger
-from scripts.provider_verification_guard import MODEL, GuardedVerificationProvider
 from tests.agent.helpers import RecordingTools
 from tests.contracts.provider import assert_failed_attempts, model_request
 from tests.deadlines import capture_deadlines
-from tests.evals.test_provider_verification_budget import bounds
 from tests.models.test_openai_chat import config
 from tests.models.wire import WireStream, response, text_frames
 
@@ -382,31 +378,3 @@ async def test_native_session_reopen_and_replay_keep_diagnostic_and_usage(tmp_pa
     assert restored.turns[-1] == turn and replay(events) == restored
     assert CANARY not in repr(events)
     assert CANARY.encode() not in store.path.read_bytes()
-
-
-async def test_original_guard_stops_unknown_without_opening_a_fee_owner():
-    ledger = Mock(spec=VerificationBudgetLedger)
-    ledger.reserve.return_value = uuid4()
-    suite_cancel = CancelToken()
-    requests = 0
-
-    def handle(_):
-        nonlocal requests
-        requests += 1
-        raise httpx.ConnectTimeout(CANARY, request=private_request())
-
-    async with OpenAIChatProvider(
-        config(max_attempts=1).model_copy(update={"model": MODEL}),
-        api_key=CANARY,
-        transport=httpx.MockTransport(handle),
-    ) as provider:
-        guard = GuardedVerificationProvider(provider, ledger, bounds(), suite_cancel)
-        request = model_request()
-        events = [e async for e in guard.stream(request, CancelToken())]
-        assert_failed_attempts(events, ResponseFailed(code="transport", retryable=True))
-        assert_diagnostic(events, "httpx_connect_timeout")
-        ledger.settle.assert_called_once_with(ledger.reserve.return_value, None, sent=True)
-        assert suite_cancel.cancelled
-        with pytest.raises(TurnCancelled):
-            _ = [e async for e in guard.stream(request, CancelToken())]
-    assert requests == ledger.reserve.call_count == 1

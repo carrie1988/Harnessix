@@ -153,7 +153,7 @@
     },
     {
       "code": "content_possible_secret",
-      "pattern": "(?:sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,})",
+      "pattern": "(?:(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,})",
       "message": "文档包含疑似凭据，必须删除正文并只保留脱敏标识"
     },
     {

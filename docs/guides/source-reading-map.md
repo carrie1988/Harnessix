@@ -477,8 +477,8 @@ flowchart LR
 ### 10.5 Eval与Smoke
 
 - Eval契约从[evals/contracts.py](../../src/harnessix/evals/contracts.py)开始；
-- 单任务执行读[runner.py](../../src/harnessix/evals/runner.py)和[grader.py](../../src/harnessix/evals/grader.py)；
-- Campaign读[campaign_contracts.py](../../src/harnessix/evals/campaign_contracts.py)、[campaign.py](../../src/harnessix/evals/campaign.py)和[campaign_execution.py](../../src/harnessix/evals/campaign_execution.py)；
+- 单次Trial的执行读[task_pack_trial.py](../../src/harnessix/evals/task_pack_trial.py)，评分读[grader.py](../../src/harnessix/evals/grader.py)；
+- 同一Case多次Trial的汇总读[campaign_contracts.py](../../src/harnessix/evals/campaign_contracts.py)和[campaign.py](../../src/harnessix/evals/campaign.py)，整套Suite读[suite_execution.py](../../src/harnessix/evals/suite_execution.py)；
 - 报告读[report.py](../../src/harnessix/evals/report.py)；
 - 真实Provider最小验证读[smoke/contracts.py](../../src/harnessix/smoke/contracts.py)和[smoke/runner.py](../../src/harnessix/smoke/runner.py)。
 

@@ -15,8 +15,6 @@
     "src/harnessix/context/sources.py": 839,
     "src/harnessix/context/tool_result_view.py": 602,
     "src/harnessix/delivery/trusted_action.py": 622,
-    "src/harnessix/evals/delivery.py": 937,
-    "src/harnessix/evals/runner.py": 669,
     "src/harnessix/evals/task_pack_trial.py": 631,
     "src/harnessix/mcp/runtime.py": 634,
     "src/harnessix/processes/supervisor.py": 729,
@@ -199,49 +197,13 @@
       "max_lines": 109,
       "max_decision_complexity": 45
     },
-    "harnessix.evals.campaign_execution:run_coding_eval_campaign": {
-      "max_lines": 135,
-      "max_decision_complexity": 21
-    },
-    "harnessix.evals.checks:historical_python_launcher": {
-      "max_lines": 71,
-      "max_decision_complexity": 24
-    },
     "harnessix.evals.contracts:CodingEvalReport.consistent_report": {
       "max_lines": 31,
       "max_decision_complexity": 25
     },
-    "harnessix.evals.delivery:CodingEvalDeliveryStore": {
-      "max_lines": 371,
-      "max_decision_complexity": 0
-    },
-    "harnessix.evals.delivery:CodingEvalDeliveryStore.execute": {
-      "max_lines": 110,
-      "max_decision_complexity": 18
-    },
-    "harnessix.evals.delivery:build_coding_eval_change_package": {
-      "max_lines": 91,
-      "max_decision_complexity": 35
-    },
-    "harnessix.evals.delivery_contracts:CodingEvalDeliveryRecord.record_is_consistent": {
-      "max_lines": 53,
-      "max_decision_complexity": 29
-    },
     "harnessix.evals.grader:grade_coding_eval": {
       "max_lines": 159,
       "max_decision_complexity": 10
-    },
-    "harnessix.evals.materializer:materialize_historical_coding_eval": {
-      "max_lines": 115,
-      "max_decision_complexity": 18
-    },
-    "harnessix.evals.runner:_provision": {
-      "max_lines": 107,
-      "max_decision_complexity": 26
-    },
-    "harnessix.evals.runner:run_historical_coding_eval": {
-      "max_lines": 206,
-      "max_decision_complexity": 23
     },
     "harnessix.evals.task_pack_materializer:_safe_archive_members": {
       "max_lines": 47,
@@ -825,29 +787,15 @@
       "estimate_tokens"
     ],
     "harnessix.evals": [
-      "CHANGE_PACKAGE_SPEC_VERSION",
       "CODING_EVAL_GRADER_VERSION",
-      "CODING_EVAL_MATERIALIZER_VERSION",
       "CODING_EVAL_SPEC_VERSION",
       "COMPACTION_SEMANTIC_CATEGORIES",
       "CodingEvalCampaignExecutionState",
       "CodingEvalCampaignPlan",
       "CodingEvalCampaignReport",
-      "CodingEvalCampaignRunConfig",
-      "CodingEvalCampaignRunReport",
       "CodingEvalCampaignSummary",
       "CodingEvalCampaignTrial",
-      "CodingEvalChangeImage",
-      "CodingEvalChangePackage",
-      "CodingEvalDeliveryPlan",
-      "CodingEvalDeliveryRecord",
-      "CodingEvalDeliveryStore",
-      "CodingEvalDeliveryTransition",
       "CodingEvalEnvironment",
-      "CodingEvalMaterialization",
-      "CodingEvalProviderSuiteEvidenceManifest",
-      "CodingEvalProviderSuiteRunConfig",
-      "CodingEvalProviderSuiteRunReport",
       "CodingEvalRate",
       "CodingEvalReport",
       "CodingEvalReviewFinding",
@@ -877,28 +825,21 @@
       "CompactionSemanticExpectation",
       "CompletedCodingEvalSuiteCase",
       "CompletedCodingEvalTrial",
-      "DELIVERY_PLAN_SPEC_VERSION",
-      "DELIVERY_RECORD_SPEC_VERSION",
       "EVAL_TASK_KINDS",
       "EvalFinalAnswer",
       "EvalFinalAnswerEvidence",
       "EvalFinalTest",
       "EvalGitEvidence",
       "EvalTestObservation",
-      "HistoricalCodingEval",
-      "HistoricalCodingEvalResult",
       "LoadedCodingEvalTaskPack",
-      "MaterializedCodingEval",
       "MaterializedCodingEvalTaskPackCase",
       "build_coding_eval_campaign_report",
-      "build_coding_eval_change_package",
       "build_coding_eval_review_oracle",
       "build_coding_eval_suite_case_report",
       "build_coding_eval_suite_report",
       "build_coding_eval_suite_report_from_cases",
       "build_coding_eval_task_pack",
       "build_coding_eval_task_pack_profile",
-      "build_provider_suite_evidence_manifest",
       "build_task_pack_offline_suite_config",
       "build_task_pack_product_profile",
       "build_task_pack_suite_config",
@@ -909,17 +850,8 @@
       "collect_git_evidence",
       "grade_coding_eval",
       "grade_compaction_semantics",
-      "historical_check_arguments",
-      "historical_coding_eval",
-      "historical_coding_eval_ids",
-      "historical_coding_eval_versions",
-      "historical_python_launcher",
-      "load_materialized_coding_eval",
       "load_materialized_task_pack_case",
-      "materialize_historical_coding_eval",
       "materialize_task_pack_case",
-      "publish_provider_suite_evidence",
-      "read_coding_eval_change_package",
       "read_eval_campaign_execution_state",
       "read_eval_campaign_plan",
       "read_eval_campaign_report",
@@ -929,12 +861,7 @@
       "read_eval_suite_execution_state",
       "read_eval_suite_plan",
       "read_eval_suite_report",
-      "run_coding_eval_campaign",
       "run_coding_eval_suite",
-      "run_historical_checks",
-      "run_historical_coding_eval",
-      "run_task_pack_provider_suite",
-      "write_coding_eval_change_package",
       "write_eval_campaign_execution_state",
       "write_eval_campaign_plan",
       "write_eval_campaign_report",

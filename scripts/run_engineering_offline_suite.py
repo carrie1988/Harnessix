@@ -22,10 +22,6 @@ from pydantic import Field
 
 from harnessix.domain.models import ContractModel
 from harnessix.evals.execution_fs import ensure_private_directory
-from harnessix.evals.provider_suite_evidence import (
-    distinct_evidence_roots,
-    validate_publishable_suite_evidence,
-)
 from harnessix.evals.report import (
     eval_suite_report_sha256,
     read_eval_suite_plan,
@@ -34,6 +30,10 @@ from harnessix.evals.report import (
     write_eval_suite_report,
 )
 from harnessix.evals.suite_contracts import CodingEvalSuiteReport
+from harnessix.evals.suite_evidence import (
+    distinct_evidence_roots,
+    validate_publishable_suite_evidence,
+)
 from harnessix.evals.suite_execution import run_coding_eval_suite
 from harnessix.evals.suite_execution_contracts import CodingEvalSuiteRunConfig
 from harnessix.evals.task_pack import builtin_coding_eval_task_pack

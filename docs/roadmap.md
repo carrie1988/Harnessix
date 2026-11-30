@@ -47,10 +47,7 @@ related_tests:
   - tests/evals/test_task_pack_execution.py
   - tests/evals/test_task_pack_suite.py
   - tests/evals/test_offline_suite_runner.py
-  - tests/evals/test_provider_suite_contracts.py
-  - tests/evals/test_provider_suite_execution.py
-  - tests/evals/test_provider_suite_cli.py
-  - tests/evals/test_provider_suite_evidence.py
+  - tests/evals/test_suite_evidence.py
   - tests/integration/test_task_pack_execution.py
   - tests/app_server/test_server_sdk.py
   - tests/tools/test_argument_feedback.py

@@ -82,29 +82,16 @@ from harnessix.evals.campaign_contracts import (
 )
 from harnessix.evals.campaign_execution_contracts import (
     CodingEvalCampaignExecutionState,
-    CodingEvalCampaignRunConfig,
-    CodingEvalCampaignRunReport,
 )
 from harnessix.evals.compaction_contracts import (
     CompactionSemanticEvalCase,
     CompactionSemanticEvalReport,
 )
 from harnessix.evals.contracts import (
-    CodingEvalMaterialization,
     CodingEvalReport,
     CodingEvalRunState,
     CodingEvalTask,
     EvalFinalAnswer,
-)
-from harnessix.evals.delivery_contracts import (
-    CodingEvalChangePackage,
-    CodingEvalDeliveryPlan,
-    CodingEvalDeliveryRecord,
-)
-from harnessix.evals.provider_suite_contracts import (
-    CodingEvalProviderSuiteEvidenceManifest,
-    CodingEvalProviderSuiteRunConfig,
-    CodingEvalProviderSuiteRunReport,
 )
 from harnessix.evals.suite_contracts import (
     CodingEvalSuitePlan,
@@ -491,13 +478,10 @@ def generate_specs(output: Path) -> None:
         ("coding-eval-task", CodingEvalTask),
         ("coding-eval-final-answer", EvalFinalAnswer),
         ("coding-eval-report", CodingEvalReport),
-        ("coding-eval-materialization", CodingEvalMaterialization),
         ("coding-eval-run-state", CodingEvalRunState),
         ("coding-eval-campaign-plan", CodingEvalCampaignPlan),
         ("coding-eval-campaign-report", CodingEvalCampaignReport),
-        ("coding-eval-campaign-run-config", CodingEvalCampaignRunConfig),
         ("coding-eval-campaign-execution-state", CodingEvalCampaignExecutionState),
-        ("coding-eval-campaign-run-report", CodingEvalCampaignRunReport),
         ("coding-eval-suite-plan", CodingEvalSuitePlan),
         ("coding-eval-suite-report", CodingEvalSuiteReport),
         ("coding-eval-transcript-evidence", CodingEvalTranscriptEvidence),
@@ -505,15 +489,9 @@ def generate_specs(output: Path) -> None:
         ("coding-eval-suite-case-run-result", CodingEvalSuiteCaseRunResult),
         ("coding-eval-suite-execution-state", CodingEvalSuiteExecutionState),
         ("coding-eval-suite-run-report", CodingEvalSuiteRunReport),
-        ("coding-eval-provider-suite-run-config", CodingEvalProviderSuiteRunConfig),
-        ("coding-eval-provider-suite-run-report", CodingEvalProviderSuiteRunReport),
-        ("coding-eval-provider-suite-evidence", CodingEvalProviderSuiteEvidenceManifest),
         ("coding-eval-task-pack", CodingEvalTaskPack),
         ("coding-eval-task-pack-materialization", CodingEvalTaskPackMaterialization),
         ("coding-eval-review-oracle", CodingEvalReviewOracle),
-        ("coding-eval-change-package", CodingEvalChangePackage),
-        ("coding-eval-delivery-plan", CodingEvalDeliveryPlan),
-        ("coding-eval-delivery-record", CodingEvalDeliveryRecord),
         ("compaction-semantic-eval-case", CompactionSemanticEvalCase),
         ("compaction-semantic-eval-report", CompactionSemanticEvalReport),
         ("workspace-snapshot", WorkspaceSnapshot),
@@ -577,7 +555,6 @@ def generate_specs(output: Path) -> None:
             2
             if name
             in {
-                "coding-eval-provider-suite-run-config",
                 "grep-input",
                 "grep-output",
                 "archived-grep-output",

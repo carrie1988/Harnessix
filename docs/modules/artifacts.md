@@ -44,7 +44,6 @@ related_tests:
   - tests/artifacts/test_sdk.py
   - tests/product_config/test_server_and_cli.py
   - tests/processes/test_trusted_output.py
-  - tests/evals/test_runner.py
   - tests/product_config/test_action_recovery.py
   - tests/product_config/test_action_user_interruptions.py
 supersedes: []

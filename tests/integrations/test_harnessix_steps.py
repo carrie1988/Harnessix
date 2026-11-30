@@ -59,7 +59,7 @@ from tests.product_config.conftest import product_config, write_config
 
 
 def attempt(step: int, events: list) -> list:
-    """按真实提供方的顺序包上模型调用记录（参照tests/evals/test_campaign_execution.py）。"""
+    """按真实提供方的顺序包上模型调用记录：开始、用量、结束。"""
     identity = uuid4()
     usage = Usage(input_tokens=100, output_tokens=10)
     response_id = next(e.response_id for e in events if isinstance(e, ResponseStarted))

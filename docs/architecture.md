@@ -70,10 +70,7 @@ related_tests:
   - tests/integration/test_task_pack_profiles.py
   - tests/evals/test_task_pack_execution.py
   - tests/integration/test_task_pack_execution.py
-  - tests/evals/test_provider_suite_contracts.py
-  - tests/evals/test_provider_suite_execution.py
-  - tests/evals/test_provider_suite_cli.py
-  - tests/evals/test_provider_suite_evidence.py
+  - tests/evals/test_suite_evidence.py
   - tests/agent/test_session_upgrade.py
   - tests/protocol/test_projection.py
   - tests/app_server/test_server_sdk.py

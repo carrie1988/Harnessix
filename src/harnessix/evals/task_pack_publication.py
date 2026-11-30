@@ -26,7 +26,6 @@ from harnessix.product_config.session_key.codec import OwnedSessionKey
 from harnessix.product_config.state_backup.files import PrivateStateTree
 from harnessix.product_config.state_backup.validation import original_key
 from harnessix.product_config.state_owner.owner import ProductStateOwner, product_state_owner
-from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.sqlite_history import AuthenticatedThreadHistory
@@ -50,23 +49,6 @@ class _FixtureSecrets:
 
     def resolve(self, name: str) -> Never:
         raise KernelError("eval_publication_secret_denied", "离线评测没有可解析的凭据")
-
-
-def provider_publication_scope(api_key_env: str, api_key: str) -> SecretPublicationScope:
-    """冻结凭据 Owner 已解析的唯一材料，不读环境、Keychain 或 Provider 私有字段。"""
-    return SecretPublicationScope(
-        (PROVIDER_SECRET,),
-        EnvironmentSecretProvider(
-            (EnvironmentSecretSource(PROVIDER_SECRET.name, PROVIDER_SECRET.version, api_key_env),),
-            environment={api_key_env: api_key},
-        ),
-    )
-
-
-def require_provider_publication_scope(scope: SecretPublicationScope | None) -> None:
-    """真实自定义 Factory 由凭据 Owner 显式提供非空保护快照。"""
-    if scope is None or not scope.publication_context()["bindings"]:
-        raise KernelError("publication_scope_unavailable", "真实评测缺少同源凭据保护 Scope")
 
 
 def _existing_material(root: Path) -> OwnedSessionKey:

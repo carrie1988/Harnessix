@@ -49,7 +49,6 @@ related_tests:
   - tests/processes/test_windows_input.py
   - tests/processes/test_windows_supervisor.py
   - tests/integration/test_product_process_profile.py
-  - tests/evals/test_runner.py
   - tests/product_config/test_action_recovery.py
 supersedes: []
 ---
@@ -689,28 +688,7 @@ flowchart LR
     Judge -->|效果不确定| Unknown[unknown，不伪装测试失败]
 ```
 
-这是0.5兼容链最适合模型的命令入口；它仍以宿主权限运行，不能替代Container Sandbox。历史Eval新运行已经由下述f2c适配替代该Bridge/Worker链。
-
-### 12.1 Eval Trusted Action对Process Supervisor的复用
-
-[`product_config/eval_action.py`](../../src/harnessix/product_config/eval_action.py)保留相同公开合同`run_tests {profile}`，但不再构造旧`ProcessRequest`或Action Journal记录。宿主先冻结Launcher、Profile、Workspace Snapshot、Supervisor Capability、环境和`host_guarded + network=full`Sandbox证据；Router批准的公开Profile通过`intent_arguments`绑定，完整argv只由受信Profile确定性派生为`ProcessSpec`。
-
-`build_process_launch_binding`默认仍要求`ExecutionPlan.intent.arguments == ProcessSpec`，保证现有Container与Host调用无变化；只有显式传入`intent_arguments`的受信适配器才能证明“公开意图”和“派生物化”之间的关系。错误Profile、Workspace、Capability、Sandbox、Environment或资源摘要在启动前失败关闭。Process ID等于Execution Plan ID，因此同Plan不能生成第二个Lease。
-
-```mermaid
-flowchart LR
-    Model[模型固定Profile] --> Intent[公开Action Intent]
-    Host[Launcher + Profile + Capability] --> Derive[派生ProcessSpec]
-    Intent --> Router[Trusted Action Router]
-    Router --> Approval[Execution Approval]
-    Approval --> Bind[Process Launch Binding]
-    Derive --> Bind
-    Bind --> Supervisor[POSIX Supervisor]
-    Supervisor --> Lease[(Process Lease + Output)]
-    Lease --> Artifact[确定性passed投影]
-```
-
-测试正常退出但returncode非零时，可信Action本身成功而`passed=false`；超时、取消、输出限制、启动或清理失败保持Process失败/UNKNOWN语义。Router终态响应丢失后，恢复只读取同一Lease与输出并补Session投影；`reconcile`发现Lease不存在时返回`process_not_started`，绝不借恢复机会首次启动。
+这是0.5兼容链里面向模型的命令入口，以宿主权限运行，不能替代Container Sandbox。Bridge、`TestProfile`与`TestProfiles`均已删除，后来接替它的Eval专用Trusted Action组合也随历史任务Campaign删除（ADR 0196）。源码里只保留[`RunTestsInput`](../../src/harnessix/processes/test_contracts.py)，用于校验Session历史中已有的`run_tests`审批记录。
 
 ## 13. `ProcessSpec`设计
 

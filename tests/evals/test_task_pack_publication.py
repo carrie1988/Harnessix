@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import hashlib
 import os
@@ -37,19 +36,18 @@ from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
-from harnessix.evals import provider_suite_execution, task_pack_publication, task_pack_trial
-from harnessix.evals.provider_suite_execution import TaskPackOpenAIChatProviderFactory
+from harnessix.evals import task_pack_publication, task_pack_trial
 from harnessix.evals.task_pack_execution import _completed_trial
 from harnessix.evals.task_pack_publication import (
     PROVIDER_SECRET,
     TaskPackHistoryReadControl,
     open_task_pack_publication,
-    provider_publication_scope,
 )
 from harnessix.product_config.session_key.codec import OwnedSessionKey
 from harnessix.product_config.state_owner.owner import product_state_owner
+from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
+from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
-from tests.evals.provider_suite_helpers import provider_suite_config
 from tests.evals.test_task_pack_evidence_stop import _write_fixture_trial
 from tests.evals.test_task_pack_execution import _case_and_campaign
 
@@ -66,7 +64,12 @@ def no_external_effects(monkeypatch):
 
 @pytest.fixture
 def scope():
-    with provider_publication_scope("FIXTURE_KEY", "fixture-publication-credential") as scoped:
+    """带一条合成凭据的公开保护Scope：验证评测宿主原样借用调用方给出的Scope。"""
+    provider = EnvironmentSecretProvider(
+        (EnvironmentSecretSource(PROVIDER_SECRET.name, PROVIDER_SECRET.version, "FIXTURE_KEY"),),
+        environment={"FIXTURE_KEY": "fixture-publication-credential"},
+    )
+    with SecretPublicationScope((PROVIDER_SECRET,), provider) as scoped:
         yield scoped
 
 
@@ -487,75 +490,6 @@ async def test_output_cannot_issue_secret_from_same_scope(tmp_path, scope):
         assert denied.value.code == "public_output_secret_leak"
 
 
-async def test_default_suite_freezes_nonempty_credential_scope_before_provider(
-    tmp_path, monkeypatch
-):
-    config = provider_suite_config(tmp_path)
-    config = config.model_copy(
-        update={
-            "provider_config": config.provider_config.model_copy(
-                update={"api_key_env": "R3_FIXTURE_KEY"}
-            )
-        }
-    )
-    fake_executor = SimpleNamespace(publication_scope=None, provider_factory=None)
-    monkeypatch.setenv(config.provider_config.api_key_env, "fixture-first-key")
-    monkeypatch.setattr(provider_suite_execution, "_require_scope", lambda *args: fake_executor)
-    created = []
-
-    def native(config, *, api_key):
-        created.append(api_key)
-        return object()
-
-    monkeypatch.setattr(provider_suite_execution, "OpenAIChatProvider", native)
-
-    async def run(suite, executor, **kwargs):
-        assert executor.publication_scope.publication_context()["bindings"]
-        assert executor.provider_factory.publication_scope is executor.publication_scope
-        monkeypatch.setenv(config.provider_config.api_key_env, "fixture-second-key")
-        executor.provider_factory(None, uuid4())
-        return "fixture-no-suite-request"
-
-    monkeypatch.setattr(provider_suite_execution, "run_coding_eval_suite", run)
-    result = await provider_suite_execution.run_task_pack_provider_suite(config, allow_network=True)
-    assert result == "fixture-no-suite-request" and created == ["fixture-first-key"]
-    with pytest.raises(KernelError):
-        fake_executor.publication_scope.resolve(PROVIDER_SECRET.name)
-
-
-@pytest.mark.parametrize("provided", ["missing", "empty"])
-async def test_real_custom_factory_requires_explicit_nonempty_scope(
-    tmp_path, monkeypatch, provided
-):
-    config = provider_suite_config(tmp_path)
-    monkeypatch.setattr(
-        provider_suite_execution,
-        "_require_scope",
-        lambda *args, **kwargs: pytest.fail("无 Scope 不得进入执行宿主"),
-    )
-    async with open_task_pack_publication(run_root(tmp_path)) as owner:
-        with pytest.raises(KernelError) as denied:
-            await provider_suite_execution.run_task_pack_provider_suite(
-                config,
-                allow_network=True,
-                provider_factory=lambda *args: None,
-                provider_binding_sha256="a" * 64,
-                publication_scope=None if provided == "missing" else owner.scope,
-            )
-    assert denied.value.code == "publication_scope_unavailable"
-
-
-def test_default_factory_cannot_use_environment_without_scope(monkeypatch):
-    monkeypatch.setattr(
-        provider_suite_execution,
-        "OpenAIChatProvider",
-        lambda *args, **kwargs: pytest.fail("不得创建无保护的 Provider"),
-    )
-    with pytest.raises(KernelError) as denied:
-        TaskPackOpenAIChatProviderFactory(None)(None, uuid4())
-    assert denied.value.code == "publication_scope_unavailable"
-
-
 async def test_exception_and_owner_competition_release_key_and_lock(tmp_path, scope):
     root = run_root(tmp_path)
     with pytest.raises(RuntimeError, match="fixture-exit"):
@@ -615,39 +549,6 @@ async def test_existing_load_settles_and_clears_late_material(tmp_path, scope, m
     assert calls == [root] and not any(material.key)
     with product_state_owner(root):
         pass
-
-
-def test_budget_entry_only_forwards_scope_and_keeps_guard_owner():
-    # 静态核对实际入口，不调用费用入口、账本、凭据读取或 Provider。
-    tree = ast.parse(
-        (
-            Path(__file__).parents[2] / "scripts" / "run_engineering_provider_suite_budgeted.py"
-        ).read_text(encoding="utf-8")
-    )
-    function = next(
-        n
-        for n in tree.body
-        if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_budgeted_suite"
-    )
-    calls = [n for n in ast.walk(function) if isinstance(n, ast.Call)]
-    suite = next(
-        n
-        for n in calls
-        if isinstance(n.func, ast.Name) and n.func.id == "run_task_pack_provider_suite"
-    )
-    assert (
-        ast.unparse(next(k.value for k in suite.keywords if k.arg == "publication_scope"))
-        == "scope"
-    )
-    assert any(
-        isinstance(n.func, ast.Name) and n.func.id == "GuardedVerificationProvider" for n in calls
-    )
-    scopes = [
-        n
-        for n in calls
-        if isinstance(n.func, ast.Name) and n.func.id == "provider_publication_scope"
-    ]
-    assert len(scopes) == 1 and ast.unparse(scopes[0].args[1]) == "key"
 
 
 def fixture_file_snapshot(root):
@@ -1260,31 +1161,6 @@ async def test_phase_deadline_is_captured_once_and_never_refreshed(tmp_path, sco
         with pytest.raises(asyncio.CancelledError):
             await pending
         assert len(settled) == 3
-
-
-async def test_default_factory_rejects_unsupported_application_secret_version(
-    tmp_path, monkeypatch
-):
-    from harnessix.product_config.contracts import SecretReference
-    from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
-    from harnessix.secrets.publication import SecretPublicationScope
-
-    config = provider_suite_config(tmp_path)
-    monkeypatch.setattr(
-        provider_suite_execution,
-        "OpenAIChatProvider",
-        lambda *args, **kwargs: pytest.fail("版本不匹配不得构造 Provider"),
-    )
-    with SecretPublicationScope(
-        (SecretReference(name="eval.provider", version="2"),),
-        EnvironmentSecretProvider(
-            (EnvironmentSecretSource("eval.provider", "2", "FIXTURE_KEY"),),
-            environment={"FIXTURE_KEY": "fixture-second-version"},
-        ),
-    ) as unsupported:
-        with pytest.raises(KernelError) as denied:
-            TaskPackOpenAIChatProviderFactory(config.provider_config, unsupported)(None, uuid4())
-    assert denied.value.code == "publication_scope_unavailable"
 
 
 def settle_fixture_database(root):
