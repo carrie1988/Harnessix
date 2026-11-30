@@ -1,4 +1,11 @@
-"""以单写者任务编排产品Intent、连接恢复和投影更新。"""
+"""终端界面的控制器：一个后台任务串行执行界面发来的Intent、定时轮询当前Thread，并发布状态快照。
+
+界面只做两件事：用`dispatch`交来一个Intent，用`next_update`取下一份不可变快照。协议I/O、
+命令身份与Thread投影都经`RecoverableAgentSession`；审批、提问等领域交互的校验在
+`interaction_service`。
+
+本模块不负责：渲染与按键（`app`）、弹窗（`interaction_presenter`）、连接与事件重放（`session`）。
+"""
 
 from __future__ import annotations
 
@@ -40,9 +47,12 @@ from harnessix.product_ui.turn_budget import interactive_turn_budget
 from harnessix.protocol.contracts import MAX_PROTOCOL_TEXT_CHARS, ThreadView
 from harnessix.sdk import AgentClient, AgentSDKError
 
+# 排队等待执行的Intent上限；队列满时`dispatch`以controller_busy拒绝。
 MAX_PENDING_INTENTS: Final = 64
 
 
+# 控制器的生命周期阶段：CREATED→STARTING→READY；启动失败或运行中连接中断时为BROKEN，
+# 运行中的中断经ReconnectIntent重新连接成功后回到READY；close()经CLOSING到CLOSED。
 class ControllerPhase(StrEnum):
     CREATED = "created"
     STARTING = "starting"
@@ -67,12 +77,15 @@ class ProductControllerState:
 
     phase: ControllerPhase = ControllerPhase.CREATED
     workspace: str | None = None
+    # 连接代际：每次（重新）建立连接加一。
     connection_generation: int = 0
     threads: tuple[ThreadView, ...] = ()
     selected_thread_id: UUID | None = None
     thread_view: ProductViewState | None = None
     approval_evidence: ApprovalEvidence | None = None
+    # 最近一次失败的说明；之后成功的操作、或带来变化的轮询会清掉它。
     last_notice: ProductNotice | None = None
+    # 每发布一份快照加一；界面据此丢弃过期的快照。
     revision: int = 0
     # 活动Profile链的计价：free表示全部为本地自托管端点，界面显示本地0元。
     pricing: Literal["free", "unknown"] = "unknown"
@@ -136,6 +149,7 @@ class ToggleAutoAcceptIntent:
     pass
 
 
+# 界面可以交给Controller的全部操作。
 type ProductIntent = (
     CreateThreadIntent
     | SelectThreadIntent
@@ -153,7 +167,15 @@ type ProductIntent = (
 
 @dataclass(frozen=True, slots=True)
 class CloseReport:
-    """区分安全关闭、超时和未结算Intent的有界结果。"""
+    """`ProductController.close`的结果。
+
+    Attributes:
+        clean: Actor在时限内退出，且连接正常关闭。
+        processed_intents: 运行期间成功执行的Intent数。
+        abandoned_intents: 关闭时还在排队、没有执行的Intent数。
+        error_code: `controller_close_timeout`（Actor没有在时限内退出）、
+            `controller_connection_close_failed`（连接没有正常关闭）；正常关闭时为`None`。
+    """
 
     clean: bool
     processed_intents: int
@@ -163,11 +185,15 @@ class CloseReport:
 
 @dataclass(slots=True)
 class _QueuedIntent:
+    """排队中的Intent，以及执行完毕后用来通知`dispatch`调用方的Future。"""
+
     intent: ProductIntent
     completion: asyncio.Future[None]
 
 
 class _Stop:
+    """放进Intent队列的结束标记：Actor取到它即退出。"""
+
     pass
 
 
@@ -175,6 +201,7 @@ _STOP = _Stop()
 
 
 def _product_error(error: BaseException) -> ProductUIError:
+    """把任意异常归一成可以进入界面的`ProductUIError`；不认识的异常只给固定文案，不带原始内容。"""
     if isinstance(error, ProductUIError):
         return error
     if isinstance(error, AgentSDKError):
@@ -188,6 +215,7 @@ async def _execute_interaction(
     evidence: ApprovalEvidence | None,
     intent: InteractionIntent,
 ) -> ProductViewState:
+    """按Intent的种类调用`InteractionService`的对应方法，返回操作后的Thread视图。"""
     if isinstance(intent, RespondApprovalIntent):
         return await service.respond_approval(view, evidence, intent)
     if isinstance(intent, RespondQuestionIntent):
@@ -200,6 +228,11 @@ async def _execute_interaction(
 
 
 def _resolved_workspace(value: str) -> str:
+    """把工作区解析成真实存在的目录路径文本。
+
+    Raises:
+        ProductUIError: `product_workspace_invalid`——路径不存在、无法解析或不是目录。
+    """
     try:
         workspace = Path(value).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
@@ -210,12 +243,21 @@ def _resolved_workspace(value: str) -> str:
 
 
 def _poll_interval(state: ProductControllerState) -> float:
+    """轮询间隔：当前Turn在进行时0.1秒，空闲时1秒。"""
     turn = state.thread_view.current_turn if state.thread_view else None
     return 0.1 if turn is not None and turn.status in ACTIVE_TURN_STATES else 1.0
 
 
 class ProductController:
-    """串行执行UI Intent，并作为协议I/O与产品状态的唯一任务所有者。"""
+    """串行执行UI Intent，并作为协议I/O与产品状态的唯一任务所有者。
+
+    生命周期：`start()`建立连接、恢复会话并启动Actor任务；之后界面用`dispatch()`提交操作、
+    用`next_update()`取快照；`close()`排空已接纳的操作并关闭连接。`start()`只能调用一次。
+
+    并发：所有状态变更都发生在Actor任务里，一次只执行一个Intent；没有Intent时Actor定时轮询
+    当前Thread，并按本会话的规则自动处理待决审批。`dispatch`可以从多个协程调用，按到达顺序排队。
+    状态以不可变快照发布，读取`state`不需要加锁。
+    """
 
     def __init__(
         self,
@@ -227,6 +269,16 @@ class ProductController:
         model: str | None = None,
         automation: ApprovalAutomation | None = None,
     ) -> None:
+        """创建控制器；不做I/O。
+
+        Args:
+            session: 可重连的Agent会话；控制器负责关闭它。
+            pricing: 活动Profile链的计价：`free`表示全部是本地自托管端点。
+            sandbox: 启动预检得出的一行沙箱状态，显示在状态栏。
+            list_price: 活动模型已核对的牌价；没有时界面显示费用未知。
+            model: 活动Profile的首选模型名，显示在状态栏。
+            automation: 审批自动化规则；省略时没有任何规则。
+        """
         self._session = session
         self._interactions = InteractionService(session)
         self._automation = automation or ApprovalAutomation()
@@ -245,9 +297,14 @@ class ProductController:
 
     @property
     def state(self) -> ProductControllerState:
+        """最近发布的状态快照。"""
         return self._state
 
     def _publish(self, **changes: object) -> ProductControllerState:
+        """合成并发布一份新快照：Revision加一，队列里还没被取走的旧快照被它替换。
+
+        更换`thread_view`而没有同时给出审批证据时，只保留仍与当前待决审批身份一致的证据。
+        """
         if "thread_view" in changes and "approval_evidence" not in changes:
             changes["approval_evidence"] = retained_approval_evidence(
                 cast(ProductViewState | None, changes["thread_view"]),
@@ -269,7 +326,19 @@ class ProductController:
         return await self._updates.get()
 
     async def start(self, request: StartRequest) -> ProductControllerState:
-        """建立连接并恢复显式或最近选择的Thread，然后启动单写者Actor。"""
+        """建立连接并恢复显式或最近选择的Thread，然后启动单写者Actor。
+
+        显式要恢复的会话不在当前工作区时报错；上次选中的会话已经不在时只清除本地记录。
+        失败时控制器进入BROKEN并记下原因，Actor不会启动。
+
+        Returns:
+            启动完成后的状态快照。
+
+        Raises:
+            ProductUIError: `controller_already_started`——已经调用过；
+                `product_workspace_invalid`；`controller_thread_missing`——要恢复的会话不属于
+                当前工作区；连接与读取会话的失败以其错误码抛出。
+        """
 
         if self._state.phase is not ControllerPhase.CREATED:
             raise ProductUIError("controller_already_started", "产品控制器已经启动")
@@ -309,7 +378,13 @@ class ProductController:
         return self._state
 
     async def dispatch(self, intent: ProductIntent) -> None:
-        """排队一个Intent；取消调用者只停止等待，不取消已接纳的领域操作。"""
+        """排队一个Intent并等它执行完；取消调用者只停止等待，不取消已接纳的领域操作。
+
+        Raises:
+            ProductUIError: `controller_not_ready`——控制器没有在接收操作（尚未启动成功或正在
+                关闭）；`controller_busy`——队列已满；`controller_operation_unknown`——关闭时
+                操作没有得到确定结果；其余为操作本身的失败。
+        """
 
         if not self._accepting or self._actor is None or self._actor.done():
             raise ProductUIError("controller_not_ready", "产品控制器未接收新操作")
@@ -324,6 +399,10 @@ class ProductController:
         await asyncio.shield(completion)
 
     async def _run(self) -> None:
+        """Actor主循环：有Intent时执行它，否则到轮询间隔时轮询一次；取到结束标记即退出。
+
+        Intent失败时发布带原因的快照，并把同一错误交给`dispatch`的调用方；连接已断时阶段转为BROKEN。
+        """
         while True:
             try:
                 queued = await asyncio.wait_for(
@@ -366,6 +445,7 @@ class ProductController:
                 queued.completion.set_result(None)
 
     async def _apply(self, intent: ProductIntent) -> None:
+        """执行一个Intent并发布结果；失败以异常抛出，由`_run`统一处理。"""
         if isinstance(intent, RefreshThreadsIntent):
             self._publish(threads=await _read_all_threads(self._session), last_notice=None)
             return
@@ -457,6 +537,7 @@ class ProductController:
         )
 
     async def _create_thread(self) -> tuple[UUID, ProductViewState]:
+        """在当前工作区创建Thread并选中它；返回新Thread的身份与冷启动视图。"""
         workspace = self._state.workspace
         assert workspace is not None
         command = self._session.prepare_command()
@@ -476,6 +557,11 @@ class ProductController:
         return thread.thread_id, view
 
     async def _submit_prompt(self, prompt: str) -> None:
+        """提交用户输入：没有选中的会话时先新建；当前会话已有活动Turn时拒绝。
+
+        Raises:
+            ProductUIError: `controller_prompt_invalid`——输入为空或超长；`controller_turn_active`。
+        """
         if type(prompt) is not str or not prompt.strip() or len(prompt) > MAX_PROTOCOL_TEXT_CHARS:
             raise ProductUIError("controller_prompt_invalid", "输入内容为空或超过长度上限")
         thread_id, view = self._state.selected_thread_id, self._state.thread_view
@@ -504,6 +590,10 @@ class ProductController:
         )
 
     async def _poll_once(self) -> None:
+        """轮询当前Thread一次并发布变化，然后尝试自动处理待决审批。
+
+        轮询失败只发布原因，不中断Actor；Turn结束后的那次轮询顺便刷新会话列表。
+        """
         if self._state.phase is not ControllerPhase.READY:
             return
         thread_id = self._state.selected_thread_id
@@ -537,7 +627,20 @@ class ProductController:
         await self._auto_approve()
 
     async def close(self, *, deadline_seconds: float = 10.0) -> CloseReport:
-        """排空已接纳Intent并有界关闭连接；超时不把命令误报为失败。"""
+        """停止接收新操作，等Actor做完手头的操作，再关闭连接；可以重复调用。
+
+        Actor没有在时限内退出时取消它：被打断的操作与仍在排队的操作都以
+        `controller_operation_unknown`结束——它们可能已经生效，不能当作失败。
+
+        Args:
+            deadline_seconds: 整个关闭过程的时限，大于0且不超过30秒。
+
+        Returns:
+            关闭报告；重复调用返回第一次的报告。
+
+        Raises:
+            ValueError: `deadline_seconds`不在允许范围内。
+        """
 
         if not 0 < deadline_seconds <= 30:
             raise ValueError("关闭时限必须在0到30秒之间")

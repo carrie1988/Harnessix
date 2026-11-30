@@ -58,6 +58,7 @@ def _interaction_label(state: ProductControllerState, turn_status: str | None) -
 
 
 def _activity_text(state: ProductControllerState) -> str:
+    """状态栏开头的活动说明：未就绪时是阶段文案，否则是当前Turn正在做什么。"""
     if state.phase is not ControllerPhase.READY:
         return _PHASE_LABELS.get(state.phase, state.phase.value)
     turn = state.thread_view.current_turn if state.thread_view is not None else None
@@ -74,6 +75,7 @@ def _activity_text(state: ProductControllerState) -> str:
 def _cost_text(
     state: ProductControllerState, usage: UsageCostView, in_flight: InFlightRequest | None
 ) -> str:
+    """费用栏：本地端点显示0元，没有牌价显示未知，否则按牌价估算本轮的费用上限。"""
     if state.pricing == "free":
         return "本地 0 元"
     if state.list_price is None:
@@ -104,6 +106,7 @@ def _tokens_text(usage: UsageCostView, in_flight: InFlightRequest | None) -> str
 
 
 def _status_text(state: ProductControllerState) -> str:
+    """状态栏整行：活动、模型与沙箱、本轮用量与费用、待处理的交互、最近一次错误。"""
     turn = state.thread_view.current_turn if state.thread_view is not None else None
     usage = usage_cost_view(state.thread_view)
     usage_text = ""
@@ -196,6 +199,7 @@ class ProductMainView(Widget):
         )
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：会话列表与对话区并排，下面依次是运行指示、状态栏与输入框。"""
         with Horizontal(id="workspace"):
             yield self._threads
             yield self._conversation
@@ -204,6 +208,11 @@ class ProductMainView(Widget):
         yield self._composer
 
     async def render_state(self, state: ProductControllerState) -> bool:
+        """渲染一份快照：会话列表、对话、运行指示与状态栏。
+
+        Returns:
+            是否渲染了。视图没有挂载、快照不比已渲染的新，或渲染途中视图被卸载时为`False`。
+        """
         if not self.is_attached:
             return False
         if state.revision <= self._rendered_revision:
@@ -218,6 +227,7 @@ class ProductMainView(Widget):
         return True
 
     def on_resize(self, event: events.Resize) -> None:
+        """Textual在尺寸变化时调用：窄于`NARROW_WIDTH`时收起会话列表，并按新宽度重新折行对话。"""
         self._threads.display = event.size.width >= NARROW_WIDTH
         # 布局更新后按新宽度重新折行，并回到最新内容。
         self.call_after_refresh(self._rewrap)
@@ -237,6 +247,15 @@ class ProductMainView(Widget):
         intent_in_flight: bool,
         closing: bool,
     ) -> None:
+        """决定输入框是否可用，并在它恢复可用时把焦点交还给它。
+
+        未就绪、当前Turn在进行、有操作在进行或正在退出时停用。
+
+        Args:
+            state: 当前快照。
+            intent_in_flight: 界面是否有操作正在进行。
+            closing: 应用是否正在退出。
+        """
         if not self.is_attached:
             return
         turn = state.thread_view.current_turn if state.thread_view is not None else None
@@ -252,5 +271,6 @@ class ProductMainView(Widget):
             self._composer.focus()
 
     def show_error(self, error: ProductUIError) -> None:
+        """在状态栏显示一条错误与F1提示；下一次渲染快照时被状态文字覆盖。"""
         if self.is_attached:
             self._status.update(f"{error.code}：{error.message} · F1查看帮助")

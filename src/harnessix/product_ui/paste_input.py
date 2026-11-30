@@ -28,9 +28,11 @@ class PasteAwareInput(Input):
         return value
 
     def clear_pastes(self) -> None:
+        """忘掉已经记下的粘贴原文；内容提交之后调用。"""
         self._pastes.clear()
 
     def _on_paste(self, event: events.Paste) -> None:
+        """Textual的粘贴事件处理器：多行粘贴换成一个标记并记下原文；单行粘贴留给基类处理。"""
         text = event.text.replace("\r\n", "\n").replace("\r", "\n")
         if "\n" not in text.strip("\n"):
             return  # 单行：交给Input自己的处理（Textual随后调用基类的同名处理器）。

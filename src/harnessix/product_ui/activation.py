@@ -15,8 +15,11 @@ from pathlib import Path
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
 
+# （产品配置的SHA-256，Profile标识，Action配置的SHA-256）；某一项为None表示对它不设前提。
 Activation = tuple[str | None, str | None, str | None]
+# 运行时状态目录里记录活动配置指针的数据库文件名。
 _RUNTIME_CONFIG_DATABASE = "product-config.db"
+# 与`Activation`三项一一对应的Agent Server命令行参数。
 _FLAGS = (
     "--expected-active-sha256",
     "--expected-active-profile",

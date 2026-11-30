@@ -51,6 +51,7 @@ def _describe(status: McpServerStatus) -> str:
 
 
 def _list() -> int:
+    """打印各MCP Server及其信任状态；配置文件有问题时返回2。"""
     report = mcp_server_statuses(os.environ)
     if report.file_problem is not None:
         print(mcp_problem_text(report.file_problem), file=sys.stderr)
@@ -63,6 +64,7 @@ def _list() -> int:
 
 
 def _trust(server_id: str) -> int:
+    """显示将要信任的命令、参数与环境变量名，然后记录信任；Server没有配置或定义不可用时返回2。"""
     report = mcp_server_statuses(os.environ)
     status = next((item for item in report.servers if item.server_id == server_id), None)
     if status is None or status.resolved is None:
@@ -85,6 +87,14 @@ def _trust(server_id: str) -> int:
 
 
 def mcp_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix mcp`的入口：`list`、`trust`、`untrust`。
+
+    Args:
+        argv: 子命令及其参数；省略时取`sys.argv[1:]`。
+
+    Raises:
+        SystemExit: `list`与`trust`以结果码结束：0成功，2失败。`untrust`正常返回。
+    """
     arguments = _parser().parse_args(argv)
     if arguments.command == "list":
         raise SystemExit(_list())

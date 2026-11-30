@@ -18,6 +18,7 @@ from textual.strip import Strip
 from textual.style import Style as VisualStyle
 from textual.widgets import RichLog
 
+# 把一段文字原来的样式变成“选中”样式的函数。
 Paint = Callable[[Style | None], Style]
 
 
@@ -25,14 +26,17 @@ class SelectableLog(RichLog):
     """可拖选的RichLog：选中的是各行的纯文字，不带颜色与排版标记。"""
 
     def get_selection(self, selection: Selection) -> tuple[str, str] | None:
+        """Textual取选中文字时调用：返回所选范围内的纯文字与行分隔符。"""
         # Markdown等按整行宽度补空格绘制；复制时去掉行尾空格，前面各字的位置不变。
         text = "\n".join(line.text.rstrip() for line in self.lines)
         return selection.extract(text), "\n"
 
     def selection_updated(self, selection: Selection | None) -> None:
+        """Textual在选择范围变化时调用：重绘以更新高亮。"""
         self.refresh()
 
     def render_line(self, y: int) -> Strip:
+        """Textual绘制每一行时调用：在基类结果上叠加选中高亮，并附上供鼠标定位的位置信息。"""
         scroll_x, scroll_y = self.scroll_offset
         index = scroll_y + y
         strip = super().render_line(y)

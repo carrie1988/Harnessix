@@ -1,4 +1,12 @@
-"""Agent SDK子进程传输：有界归并JSON-RPC Response并收敛进程生命周期。"""
+"""Agent SDK的子进程传输：启动App Server子进程，经它的stdin与stdout收发JSON-RPC帧。
+
+内部三个对象各管一件事：`_RequestCapacity`限制未决请求数，`_ResponseRouter`按JSON-RPC id把
+Response交还给等待它的请求，`_ChildProcess`拥有子进程及其标准流；`SubprocessAgentTransport`
+把它们编排成`AgentTransport`。
+
+本模块不负责：协议方法与握手（见`agent_client`）、断线后的重连与命令重发、子进程自己启动的
+后代进程。
+"""
 
 from __future__ import annotations
 
@@ -16,6 +24,7 @@ from harnessix.sdk.response import _decode_response
 
 
 def _frame_id(frame: bytes) -> str | int:
+    """从出站请求帧里取出JSON-RPC id，用来登记等待它的Response。"""
     try:
         wire = json.loads(frame)
     except (json.JSONDecodeError, UnicodeDecodeError):
@@ -28,7 +37,9 @@ def _frame_id(frame: bytes) -> str | int:
     return request_id
 
 
+# 子进程的输出流结束、又没有报告原因时的固定说明。
 _STREAM_CLOSED = "App Server输出流已经关闭"
+# 服务端在stderr报告的错误码必须是这个形状，否则整条报告不采用。
 _ERROR_CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
 
@@ -60,7 +71,17 @@ def _reported_error(stderr_tail: bytes) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class SubprocessTransportSnapshot:
-    """不含请求身份和stderr正文的子进程传输资源快照。"""
+    """子进程传输的资源快照，供诊断用；不含命令行、请求身份与stderr正文。
+
+    Attributes:
+        state: `not_started`（尚未启动子进程）、`running`、`exited`（子进程已退出）、`failed`
+            （传输已记录失败）、`closing`、`closed`之一。
+        max_pending_requests: 未决请求数上限。
+        pending_requests: 正在等待Response的请求数。
+        abandoned_requests: 调用方已取消、Response尚未到达的请求数；它们仍占用未决名额。
+        stderr_tail_bytes: 已保留的子进程stderr尾部字节数。
+        failure_code: 传输记录的第一个失败的错误码；没有失败时为`None`。
+    """
 
     state: str
     max_pending_requests: int
@@ -71,20 +92,32 @@ class SubprocessTransportSnapshot:
 
 
 class _RequestCapacity:
-    """让活动与已取消待迟到Response的请求共享同一容量。"""
+    """未决请求的名额：等待Response的请求与已取消、Response未到的请求共用同一上限。
+
+    传输失效后，正在排队与之后到来的调用都立即得到传输的失败原因，不再占用名额。
+    """
 
     def __init__(self, limit: int) -> None:
         self._slots = asyncio.BoundedSemaphore(limit)
         self._unavailable = asyncio.Event()
 
     def mark_unavailable(self) -> None:
+        """传输已经失效：唤醒所有正在排队等名额的调用，由它们的可用性检查报告失败。"""
         self._unavailable.set()
 
     def release(self, count: int = 1) -> None:
+        """归还`count`个名额。"""
         for _ in range(count):
             self._slots.release()
 
     async def reserve(self, check_available: Callable[[], None]) -> None:
+        """等到一个名额并占用它。
+
+        被取消或`check_available`抛出时不占用名额：已经到手的名额会归还。
+
+        Args:
+            check_available: 传输失效时抛出错误的检查；拿到名额之前调用一次。
+        """
         acquired = asyncio.create_task(self._slots.acquire(), name="harnessix-sdk-request-slot")
         unavailable = asyncio.create_task(
             self._unavailable.wait(), name="harnessix-sdk-unavailable"
@@ -122,6 +155,11 @@ class _ResponseRouter:
         self._capacity = _RequestCapacity(max_pending_requests)
 
     def fail(self, code: str, message: str) -> None:
+        """把传输记为失败并结清全部未决状态；只记住第一次的原因，可以重复调用。
+
+        所有等待中的请求以该错误结束，已放弃的身份清空，它们占用的名额全部归还，
+        排队等名额的调用被唤醒。
+        """
         if self.failure is None:
             self.failure = (code, message)
         self._capacity.mark_unavailable()
@@ -133,13 +171,21 @@ class _ResponseRouter:
         self.abandoned.clear()
 
     def raise_if_failed(self) -> None:
+        """传输已记录失败时，以当时的错误码与说明抛出`AgentSDKError`。"""
         if self.failure is not None:
             raise AgentSDKError(*self.failure)
 
     async def reserve(self) -> None:
+        """为一个新请求占用一个未决名额；名额用尽时等待，传输失效时抛出失败原因。"""
         await self._capacity.reserve(self.raise_if_failed)
 
     def register(self, request_id: str | int) -> asyncio.Future[bytes]:
+        """登记一个请求并返回等待其Response的Future；调用之前必须已经`reserve`到名额。
+
+        Raises:
+            AgentSDKError: `duplicate_request_id`——同id的请求还在等待，或已放弃但Response未到；
+                此时名额已归还。
+        """
         if request_id in self.pending or request_id in self.abandoned:
             self._capacity.release()
             raise AgentSDKError("duplicate_request_id", "存在相同id的未决Request")
@@ -148,11 +194,17 @@ class _ResponseRouter:
         return future
 
     def abandon(self, request_id: str | int, future: asyncio.Future[bytes]) -> None:
+        """调用方取消了等待：请求转为“已放弃”，名额继续占用，直到它迟到的Response到达或传输失效。
+
+        请求可能已经发出，Response仍会到来；记住它的id，迟到的Response才不会被当成未知id
+        而判定连接损坏。
+        """
         if self.pending.pop(request_id, None) is not None:
             future.cancel()
             self.abandoned.add(request_id)
 
     def discard(self, request_id: str | int, future: asyncio.Future[bytes]) -> None:
+        """请求没有发出或以错误结束：撤销登记并归还名额。"""
         if self.pending.pop(request_id, None) is not None:
             future.cancel()
             self._capacity.release()
@@ -162,6 +214,17 @@ class _ResponseRouter:
         process: asyncio.subprocess.Process,
         closed_message: Callable[[], Awaitable[str]] | None = None,
     ) -> None:
+        """stdout的唯一读取循环：逐行解码Response，按id交还给等待它的请求，直到流结束或出错。
+
+        循环无论因何结束都把传输记为失败，使所有等待者得到结果：流正常结束记`server_closed`
+        （`closed_message`可以给出子进程退出前报告的原因）；Response不合协议、id未知或超过字节上限记
+        `invalid_response`；读取被取消或出现I/O错误记`server_closed`。已放弃请求的迟到Response只归还
+        名额，正文丢弃。
+
+        Args:
+            process: 已启动的子进程。
+            closed_message: 流正常结束时用来生成失败说明的回调；省略时用固定说明。
+        """
         assert process.stdout is not None
         try:
             while response := await process.stdout.readline():
@@ -212,6 +275,15 @@ class _ChildProcess:
         self.stderr_tail = bytearray()
 
     async def start(self, closed: bool) -> asyncio.subprocess.Process:
+        """按需启动子进程（只启动一次）并返回它，同时启动stdout读取与stderr收集任务。
+
+        Args:
+            closed: 传输是否已经关闭；已关闭时不再启动。
+
+        Raises:
+            AgentSDKError: `server_closed`——传输已经关闭；`server_start_failed`——无法启动子进程；
+                或传输此前记录的失败。
+        """
         async with self.start_lock:
             if closed:
                 raise AgentSDKError("server_closed", "App Server传输已经关闭")
@@ -246,6 +318,7 @@ class _ChildProcess:
         return _STREAM_CLOSED if reported is None else f"App Server已退出：{reported}"
 
     async def _drain_stderr(self, process: asyncio.subprocess.Process) -> None:
+        """持续读走子进程的stderr，只保留最后64 KiB，供进程退出后提取它报告的错误。"""
         assert process.stderr is not None
         while chunk := await process.stderr.read(4096):
             self.stderr_tail.extend(chunk)
@@ -253,6 +326,11 @@ class _ChildProcess:
                 del self.stderr_tail[:-65_536]
 
     async def write(self, process: asyncio.subprocess.Process, frame: bytes) -> None:
+        """把一帧完整写入子进程的stdin；写入逐帧串行，帧不会交错。
+
+        Raises:
+            AgentSDKError: `server_closed`——子进程已退出或写入失败；或传输此前记录的失败。
+        """
         assert process.stdin is not None
         async with self.write_lock:
             self.router.raise_if_failed()
@@ -265,6 +343,14 @@ class _ChildProcess:
                 raise AgentSDKError("server_closed", "App Server输入流写入失败") from None
 
     async def shutdown(self, graceful_seconds: float, terminate_seconds: float) -> None:
+        """回收子进程：关闭stdin让服务端自行退出，必要时终止、强制杀死，再等后台任务结束。
+
+        子进程从未启动时什么也不做。
+
+        Args:
+            graceful_seconds: 关闭stdin后等待子进程自行退出的时间。
+            terminate_seconds: 发出终止信号后等待退出的时间，之后强制杀死。
+        """
         async with self.start_lock:
             process = self.process
         if process is None:
@@ -288,6 +374,9 @@ async def _wait_for_exit(
     graceful_seconds: float,
     terminate_seconds: float,
 ) -> None:
+    """等子进程退出：先等`graceful_seconds`，超时则终止并再等`terminate_seconds`，
+    仍未退出则强制杀死。
+    """
     try:
         async with asyncio.timeout(graceful_seconds):
             await process.wait()
@@ -304,7 +393,19 @@ async def _wait_for_exit(
 
 
 class SubprocessAgentTransport:
-    """支持有界并发请求的单进程stdio传输；Response按JSON-RPC id归并。"""
+    """通过子进程的stdin与stdout同App Server通信的Transport。
+
+    生命周期：构造时不启动进程；第一次`exchange`或`notify`时启动子进程，此后一直复用它；
+    `close()`关闭stdin让服务端自行退出，超时后终止，再超时后强制杀死。一个对象只对应一个子进程：
+    子进程退出或应答不合协议之后，传输进入失败状态，之后的调用都抛出`AgentSDKError`，
+    需要新建对象才能重新连接。
+
+    并发：可以同时发出多个请求，Response按JSON-RPC id交还给各自的调用，到达顺序不必与发出顺序
+    相同。未决请求数不超过`max_pending_requests`，达到上限时新的`exchange`排队等待；调用方已取消、
+    Response尚未到达的请求同样计入，所以服务端一直不应答时新请求会被挡住，直到关闭传输。
+
+    只回收直接启动的子进程，不负责它的后代进程。
+    """
 
     def __init__(
         self,
@@ -315,6 +416,19 @@ class SubprocessAgentTransport:
         graceful_shutdown_timeout_seconds: float = 10.0,
         terminate_timeout_seconds: float = 5.0,
     ) -> None:
+        """创建传输；不启动子进程。
+
+        Args:
+            command: 启动App Server的命令行（程序及其参数），不能为空。
+            max_message_bytes: 单条Response的最大字节数（4096到8388608），超过即判定连接损坏；
+                不应小于握手时协商的消息上限。
+            max_pending_requests: 未决请求数上限（1到1024）。
+            graceful_shutdown_timeout_seconds: `close()`关闭stdin后等待子进程自行退出的时间。
+            terminate_timeout_seconds: 发出终止信号后等待退出的时间，之后强制杀死。
+
+        Raises:
+            ValueError: 命令为空、上限越界，或超时不是正数。
+        """
         if not command:
             raise ValueError("App Server命令不能为空")
         try:
@@ -337,6 +451,7 @@ class SubprocessAgentTransport:
         self._closed = False
 
     def snapshot(self) -> SubprocessTransportSnapshot:
+        """返回传输当前的状态与资源占用（见`SubprocessTransportSnapshot`）；只读，不做I/O。"""
         if self._closed:
             state = "closed" if self._close_task and self._close_task.done() else "closing"
         elif self._router.failure is not None:
@@ -357,6 +472,20 @@ class SubprocessAgentTransport:
         )
 
     async def exchange(self, frame: bytes) -> tuple[bytes, ...]:
+        """发送一条请求帧并等待同id的Response（实现`AgentTransport.exchange`）。
+
+        第一次调用时启动子进程；未决请求数达到上限时先等待名额。调用被取消时请求可能已经发出：
+        它的名额保留到迟到的Response到达，那条Response被丢弃。
+
+        Returns:
+            只含一条Response帧的元组。
+
+        Raises:
+            AgentSDKError: `invalid_request`——帧不是带有效id的JSON对象；`duplicate_request_id`——
+                同id的请求尚未结束；`server_start_failed`——无法启动子进程；`server_closed`——传输已
+                关闭、子进程已退出或读写失败；`invalid_response`——服务端的应答不合协议（此后传输
+                不能再用）。
+        """
         request_id = _frame_id(frame)
         process = await self._child.start(self._closed)
         await self._router.reserve()
@@ -374,12 +503,22 @@ class SubprocessAgentTransport:
             raise
 
     async def notify(self, frame: bytes) -> None:
+        """发送一条通知帧，不等待应答（实现`AgentTransport.notify`）；必要时先启动子进程。
+
+        Raises:
+            AgentSDKError: `server_closed`或`server_start_failed`，含义同`exchange`。
+        """
         process = await self._child.start(self._closed)
         if self._closed:
             raise AgentSDKError("server_closed", "App Server传输正在关闭")
         await self._child.write(process, frame)
 
     async def close(self) -> None:
+        """关闭传输并回收子进程（实现`AgentTransport.close`）；可以重复调用，也可以并发调用。
+
+        第一次调用使所有未决请求以`server_closed`结束，并启动唯一的回收任务。调用方取消对`close()`的
+        等待只取消等待本身，回收继续进行；再次调用可以等到同一次回收完成。
+        """
         async with self._close_lock:
             if self._close_task is None:
                 self._closed = True

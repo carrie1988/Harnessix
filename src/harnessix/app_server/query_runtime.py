@@ -21,6 +21,7 @@ from harnessix.session.append_signal import AppendSignal
 from harnessix.session.ports import SessionStore
 from harnessix.thread.models import Thread, TurnStatus
 
+# Turn停在这些状态时在等客户端作决定；这时的Session追加要立即唤醒长轮询。
 _AWAITING_CLIENT = frozenset({TurnStatus.WAITING_APPROVAL, TurnStatus.WAITING_INPUT})
 # 没有信号时events/next重读存储的间隔。
 _REREAD_SECONDS = 0.05
@@ -40,7 +41,21 @@ async def execute_query[Params: ProtocolModel, Result: ProtocolModel](
     *,
     after_result: Callable[[Result], None] | None = None,
 ) -> Result:
-    """先准入完整原参数，后保护原结果；安全结果之前不得执行恢复调度回调。"""
+    """执行一条只读查询：参数先过公开数据保护，结果通过保护之后才返回。
+
+    Args:
+        runtime: 提供公开数据保护的Agent Runtime。
+        params: 已通过合同校验的参数。
+        operation: 真正执行查询的协程。
+        after_result: 结果确定可以公开之后调用的回调；在这之前不得调度任何后台工作。
+
+    Returns:
+        查询结果。
+
+    Raises:
+        AgentServiceError: 参数或结果未通过公开数据保护、查询失败；意外异常以固定的
+            `UnexpectedQueryError`（`internal_error`）报告，不带原始异常内容。
+    """
     try:
         await runtime.validate_public_input(
             params.model_dump(mode="json", by_alias=True, warnings="error")
@@ -99,11 +114,13 @@ class ThreadSignals(dict[UUID, asyncio.Event]):
         self._unsubscribe = appends.subscribe(self._appended)
 
     def wake(self, thread_id: UUID) -> None:
+        """置位某个Thread的信号，让正在等它的长轮询立即重读；没有人等过的Thread不作处理。"""
         event = self.get(thread_id)
         if event is not None:
             event.set()
 
     def _appended(self, thread: Thread) -> None:
+        """Session追加回调：Thread没有活动Turn（例如Turn刚结束）或活动Turn在等客户端时唤醒。"""
         active = next(
             (turn for turn in thread.turns if turn.turn_id == thread.active_turn_id), None
         )
@@ -125,9 +142,19 @@ async def poll_events(
     replay: Callable[[], Awaitable[EventsReplayResult]],
     closed: Callable[[], bool],
 ) -> EventsNextResult:
-    """信号唤醒即重读，另有50ms定时重读；含清信号竞态防护和关闭唤醒。
+    """长轮询：反复取快照，直到有内容、到时或服务关闭。
 
-    公开保护由外层查询边界统一执行。
+    信号置位即重读，另外每50毫秒定时重读一次。结果的公开数据保护由外层的查询边界统一执行。
+
+    Args:
+        params: 查询参数；`wait_ms`决定最长等待时间。
+        signal: 该Thread的唤醒信号。
+        snapshot: 取一次快照；有可返回的事件或增量时给出结果，否则`None`。
+        replay: 只读持久事件的快照，用于到时后的最后一次检查。
+        closed: 服务是否正在关闭；关闭时不再等待。
+
+    Returns:
+        有内容的一页；到时或关闭时仍没有内容则是`timed_out=True`的空页。
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + params.wait_ms / 1000

@@ -113,6 +113,16 @@ def turn_status_label(status: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class TranscriptLine:
+    """对话区的一行。
+
+    Attributes:
+        item_id: 这一行所属的Item或实时流的身份。
+        role: 行首的角色标签，如“你”“Harnessix”“操作”；界面按它选择样式。
+        text: 这一行的文字。
+        transient: 来自还没有持久化的实时流。
+        final: 内容是否已经定稿。
+    """
+
     item_id: UUID
     role: str
     text: str
@@ -148,6 +158,7 @@ def _tool_call_line(
 def _entry_lines(
     entry: ProjectedItem, results: dict[UUID, ProjectedItem]
 ) -> tuple[TranscriptLine, ...]:
+    """一个持久条目的展示行：工具调用与结果并成一行，审批按决定显示，其余按正文种类显示。"""
     content = entry.item.content
     if isinstance(content, PublicToolCallContent):
         return _tool_call_line(entry, content, results)
@@ -164,6 +175,7 @@ def _entry_lines(
 
 
 def _item_lines(item: PublicItem) -> tuple[TranscriptLine, ...]:
+    """一个Item按正文种类得到的展示行（角色与文字）；没有可显示的内容时为空。"""
     item_id = item.item_id
     content = item.content
     if isinstance(content, PublicTextContent):
@@ -295,6 +307,7 @@ def _model_only_item_ids(view: ProductViewState) -> set[UUID]:
 def _shown_lines(
     entry: ProjectedItem, results: dict[UUID, ProjectedItem], host_notices: dict[UUID, str]
 ) -> tuple[TranscriptLine, ...]:
+    """宿主补发的说明换成一行中文提示；其余条目照常显示。"""
     notice = host_notices.get(entry.item.item_id)
     if notice is None:
         return _entry_lines(entry, results)
@@ -350,6 +363,7 @@ def _stream_line(stream: TransientItemStream) -> TranscriptLine:
 
 
 def _reasoning_tail(text: str) -> str:
+    """思考预览的最后几行并成一行，过长时只留末尾并以省略号开头。"""
     lines = [line for line in text.strip().splitlines() if line.strip()]
     tail = " ".join(lines[-_REASONING_TAIL_LINES:])
     return tail if len(tail) <= _REASONING_TAIL_CHARS else "…" + tail[-_REASONING_TAIL_CHARS:]

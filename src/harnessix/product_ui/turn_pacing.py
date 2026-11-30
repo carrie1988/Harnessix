@@ -37,6 +37,7 @@ from harnessix.product_ui.turn_checkpoint import (
 if TYPE_CHECKING:
     from harnessix.product_ui.interaction_presenter import InteractionPresenter
 
+# 累计运行时间并检查是否到点的间隔。
 CHECKPOINT_TICK_SECONDS = 1.0
 # 一键收尾替用户发送的补充说明：任务其实已经做完、模型还在自己加验证时用。
 # 宿主据此不再执行尚未开始的调用，之后的步骤不提供工具（Beta Issue #4）。
@@ -52,11 +53,17 @@ async def wrap_up(controller: ProductController) -> None:
 
 
 def _turn_is_active(controller: ProductController) -> bool:
+    """当前Turn是否还没有结束。"""
     control = active_turn_control(controller.state.thread_view)
     return control is not None and control.status in ACTIVE_TURN_STATES
 
 
 async def _until_idle(controller: ProductController, timeout_seconds: float = 15.0) -> None:
+    """等当前Turn停下来。
+
+    Raises:
+        ProductUIError: `turn_control_stale`——超过`timeout_seconds`仍没有停下。
+    """
     try:
         async with asyncio.timeout(timeout_seconds):
             while _turn_is_active(controller):  # noqa: ASYNC110
@@ -124,11 +131,13 @@ class TurnPacing:
 
     @property
     def pacing_meter(self) -> ActiveTimeMeter:
+        """本应用的运行时间计时器；第一次用到时创建。"""
         if self._pacing_meter is None:
             self._pacing_meter = ActiveTimeMeter()
         return self._pacing_meter
 
     async def on_mount(self) -> None:
+        """Textual在挂载后调用（与主应用的同名处理器各自执行）：启动运行时间检查点的定时器。"""
         # Textual按继承链逐个调用同名处理器：这里只负责启动自己的定时器。
         self.set_interval(CHECKPOINT_TICK_SECONDS, self._tick_checkpoint)
 
@@ -159,6 +168,7 @@ class TurnPacing:
             )
 
     def action_wrap_up_turn(self) -> None:
+        """Ctrl+F：让当前任务停止追加工作并给出总结。"""
         # 收尾不开窗口，经Controller串行发送，所以不经交互门闩：自动弹窗正在准备审批（读取证据）时
         # 门闩已被占用，经门闩发送会把这次按键悄悄丢掉（ADR 0148第6版）。
         self.run_worker(
@@ -166,6 +176,7 @@ class TurnPacing:
         )
 
     async def _send_wrap_up(self) -> None:
+        """发送收尾说明；失败显示在状态栏，然后刷新界面。"""
         if self._quitting:
             return
         try:

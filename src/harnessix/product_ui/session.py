@@ -1,4 +1,12 @@
-"""客户端连接代际、冷暖恢复与稳定命令身份编排。"""
+"""可重连的Agent会话：管理到Agent Server的连接、Thread视图的恢复，以及命令身份的发放与复核。
+
+连接按“代际”计数：每次（重新）连接是新的一代，先关闭旧连接，握手完成才算就绪。Thread视图在
+同一进程里保留，重连之后从内存里的游标续读；新进程则从0重放事件重建。命令身份先写进本地状态
+文件再使用，发送结果不明确时由调用方用同一身份重发。
+
+本模块不负责：何时重连、命令失败后是否重发（Controller）、把事件应用到视图的规则
+（`projection`）。
+"""
 
 from __future__ import annotations
 
@@ -25,6 +33,9 @@ from harnessix.sdk.agent_client import AgentTransport
 from harnessix.sdk.event_pages import read_event_page
 
 
+# 连接的生命周期：DISCONNECTED→CONNECTING→HANDSHAKING→READY；读取Thread期间为HYDRATING，
+# 成功后回到READY；连接类失败进入BROKEN，重新连接从CONNECTING再来；close()经CLOSING到CLOSED。
+# 只有READY状态可以执行操作。
 class ConnectionPhase(StrEnum):
     DISCONNECTED = "disconnected"
     CONNECTING = "connecting"
@@ -52,13 +63,17 @@ class PreparedClientCommand:
     client_instance_id: UUID
     request_id: str
     sequence: int
+    # 分配这条命令身份并写盘之后的本地状态Revision。
     allocated_state_revision: int
 
 
 class AgentTransportFactory(Protocol):
+    """每次（重新）连接时调用一次，返回一个全新的、还没有用过的Transport。"""
+
     def __call__(self) -> AgentTransport: ...
 
 
+# 表示连接本身已经不可用的SDK错误码；其余SDK错误只是某一次请求失败，连接仍然可用。
 _CONNECTION_FAILURES = frozenset(
     {
         "handshake_failed",
@@ -73,6 +88,7 @@ def _connection_after_error(
     connection: ProductConnection,
     error: AgentSDKError | ProductUIError,
 ) -> ProductConnection:
+    """出错之后的连接状态：连接类的SDK错误与任何`ProductUIError`把连接记为BROKEN，其余不变。"""
     if isinstance(error, AgentSDKError) and error.code not in _CONNECTION_FAILURES:
         return connection
     return ProductConnection(connection.generation, ConnectionPhase.BROKEN, error.code)
@@ -97,17 +113,35 @@ async def _read_page[PageT](
 def _replay(
     client: AgentClient, thread_id: UUID, after_cursor: int
 ) -> Callable[[int], Awaitable[EventsReplayResult]]:
+    """读取`after_cursor`之后一页持久事件的取页函数，页长由调用方给出。"""
     return lambda limit: client.replay_events(thread_id, after_cursor=after_cursor, limit=limit)
 
 
 class RecoverableAgentSession:
-    """管理一个可重连Agent SDK以及同进程可续传的Thread投影。"""
+    """管理一个可重连Agent SDK以及同进程可续传的Thread投影。
+
+    生命周期：`connect()`建立一代连接（可以反复调用以重连）；之后执行命令、查询与轮询；
+    `close()`关闭连接。会话拥有它创建的客户端与Transport；状态存储由调用方创建和关闭。
+
+    并发：所有协议操作由一把锁串行，同一时刻只有一个请求在途。
+    连接状态在`connection`上：出现连接类错误后它是BROKEN，此后的操作以`connection_not_ready`
+    拒绝，直到再次`connect()`。
+
+    Attributes:
+        connection: 当前的连接代际、阶段与最近的错误码。
+    """
 
     def __init__(
         self,
         state_store: ClientStateStore,
         transport_factory: AgentTransportFactory,
     ) -> None:
+        """创建会话；不建立连接。
+
+        Args:
+            state_store: 本地恢复状态：客户端身份、命令序号与各Thread的游标。
+            transport_factory: 每次连接时用来创建Transport的工厂。
+        """
         self._state_store = state_store
         self._transport_factory = transport_factory
         self._client: AgentClient | None = None
@@ -118,7 +152,18 @@ class RecoverableAgentSession:
         self.connection = ProductConnection()
 
     async def connect(self) -> ProductConnection:
-        """关闭旧代际并建立完整握手的新代际；半握手连接绝不复用。"""
+        """关闭旧代际并建立完整握手的新代际；半握手连接绝不复用。
+
+        客户端身份取自本地状态，所以重连之后命令的幂等身份不变。
+
+        Returns:
+            就绪的新连接。
+
+        Raises:
+            ProductUIError: `client_session_closed`——会话已经关闭；`connection_close_failed`——
+                旧连接无法关闭；`connection_start_failed`——连接无法建立。
+            AgentSDKError: 握手失败，错误码来自SDK或服务端。
+        """
 
         async with self._operation_lock:
             if self.connection.phase is ConnectionPhase.CLOSED:
@@ -168,7 +213,12 @@ class RecoverableAgentSession:
             return self.connection
 
     def prepare_command(self) -> PreparedClientCommand:
-        """先持久消费序列，再把可重放身份交给调用方。"""
+        """先持久消费序列，再把可重放身份交给调用方。
+
+        Raises:
+            ProductUIError: `connection_not_ready`——连接没有就绪；以及状态存储的错误
+                （如`client_command_exhausted`）。
+        """
 
         self._ready_client()
         allocation = self._state_store.allocate_command_id()
@@ -185,7 +235,17 @@ class RecoverableAgentSession:
         command: PreparedClientCommand,
         operation: Callable[[AgentClient, PreparedClientCommand], Awaitable[Result]],
     ) -> Result:
-        """执行已准备命令；失败不生成新ID，重连后由调用方显式重放同一对象。"""
+        """执行已准备命令；失败不生成新ID，重连后由调用方显式重放同一对象。
+
+        Args:
+            command: `prepare_command`返回的命令身份。
+            operation: 用就绪的客户端与该身份发出协议命令的协程。
+
+        Raises:
+            ProductUIError: `client_command_invalid`——身份不是本客户端分配的；
+                `connection_not_ready`。
+            AgentSDKError: 命令失败；连接类错误同时把连接记为BROKEN。
+        """
 
         async with self._operation_lock:
             client = self._ready_client()
@@ -223,7 +283,16 @@ class RecoverableAgentSession:
                 raise
 
     async def hydrate_thread(self, thread_id: UUID) -> ProductViewState:
-        """冷启动从0重建；同一Session已有完整投影时从内存游标暖续传。"""
+        """冷启动从0重建；同一Session已有完整投影时从内存游标暖续传。
+
+        逐页重放事件直到读全，每页之后把游标写入本地状态；完成后记下选中的Thread并保存视图。
+
+        Raises:
+            ProductUIError: `projection_replay_stalled`——分页没有推进；
+                `projection_replay_incomplete`——读到的事件没有覆盖Thread快照的游标；以及投影与
+                状态存储的错误。
+            AgentSDKError: 读取失败。
+        """
 
         async with self._operation_lock:
             client = self._ready_client()
@@ -304,7 +373,19 @@ class RecoverableAgentSession:
         *,
         wait_ms: int = 30_000,
     ) -> ProductViewState:
-        """读取一页持久事件与临时Delta，只有持久扫描位置写入ClientState。"""
+        """读取一页持久事件与临时Delta，只有持久扫描位置写入ClientState。
+
+        Args:
+            thread_id: 已经`hydrate_thread`过的Thread。
+            wait_ms: 服务端长轮询的最长等待时间；0表示只查一次。
+
+        Returns:
+            应用这一页之后的视图。
+
+        Raises:
+            ProductUIError: `projection_not_hydrated`——这个Thread还没有恢复过；以及投影错误。
+            AgentSDKError: 读取失败。
+        """
 
         async with self._operation_lock:
             client = self._ready_client()
@@ -329,6 +410,7 @@ class RecoverableAgentSession:
                 raise
 
     def view(self, thread_id: UUID) -> ProductViewState | None:
+        """同一进程里已经恢复的Thread视图；还没有恢复过时返回`None`。"""
         return self._views.get(thread_id)
 
     def _ready_client(self) -> AgentClient:
@@ -337,6 +419,11 @@ class RecoverableAgentSession:
         return self._client
 
     async def close(self) -> None:
+        """关闭连接，并把本地状态记为正常关闭；可以重复调用。
+
+        Raises:
+            ProductUIError: `connection_close_failed`——连接无法关闭，或关闭标志没有写下。
+        """
         async with self._operation_lock:
             if self.connection.phase is ConnectionPhase.CLOSED:
                 return

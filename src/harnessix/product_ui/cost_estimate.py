@@ -21,6 +21,7 @@ from harnessix.product_config.vendors import endpoint_host
 _MILLION: Final = Decimal(1_000_000)
 # 产品面向中国用户，金额一律以人民币显示；只登记以人民币计费的已核对牌价。
 _SYMBOLS: Final = {"CNY": "¥"}
+# 费用上限越过这些档位（元）时，状态栏提醒用户可以取消。
 _REMINDERS: Final = {"CNY": tuple(Decimal(item) for item in (5, 20, 50, 100, 200))}
 
 
@@ -35,6 +36,8 @@ class ListPrice:
 
 @dataclass(frozen=True, slots=True)
 class CostUpperBound:
+    """按牌价算出的费用上限：币种与金额；`text()`给出状态栏文案。"""
+
     currency: Literal["CNY"]
     amount: Decimal
 
@@ -51,6 +54,7 @@ class CostUpperBound:
 _DASHSCOPE: Final = "dashscope.aliyuncs.com"
 _DEEPSEEK: Final = "api.deepseek.com"
 _ZHIPU: Final = "open.bigmodel.cn"
+# 已核对的牌价，按（接口主机，确切型号）登记；价格是每百万Token的人民币金额。
 _LIST_PRICES: Final[dict[tuple[str, str], ListPrice]] = {
     (_DEEPSEEK, "deepseek-flash"): ListPrice("CNY", Decimal("2"), Decimal("8")),
     # 旧模型名仍可调用，由Flash模型提供服务并按Flash价格计费（DeepSeek价格页注1）。
@@ -104,6 +108,7 @@ def chain_model_name(config: Path, profile: str | None) -> str | None:
 
 
 def cost_upper_bound(price: ListPrice, *, input_tokens: int, output_tokens: int) -> CostUpperBound:
+    """按牌价计算给定用量的费用上限；输入全部按未命中缓存的单价计，所以实际费用通常更低。"""
     amount = input_tokens * price.input_per_million + output_tokens * price.output_per_million
     return CostUpperBound(price.currency, amount / _MILLION)
 

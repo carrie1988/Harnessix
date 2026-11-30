@@ -41,6 +41,7 @@ from harnessix.product_ui.cost_estimate import chain_model_name, list_price_for
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.startup_failure import api_key_setup_text
 
+# 手动填写接口时默认的API Key环境变量名。
 _MANUAL_API_KEY_ENV = "MODEL_API_KEY"
 _OTHER_VENDOR = "其他兼容 OpenAI 接口的服务（手动填写地址和模型名）"
 _OTHER_MODEL = "手动输入其他模型名"
@@ -73,6 +74,13 @@ class _Endpoint:
 
 @dataclass(frozen=True, slots=True)
 class _Replacement:
+    """是否替换已有配置，以及替换时期望的原文件摘要。
+
+    Attributes:
+        replace: 允许覆盖已有的配置文件。
+        expected_source_sha256: 期望的原文件SHA-256；写入时文件已被改动则冲突。
+    """
+
     replace: bool
     expected_source_sha256: str | None
 
@@ -155,6 +163,17 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def configure_main(argv: Sequence[str]) -> None:
+    """`harnessix code configure`的入口：选定服务商与模型，写入不含API Key值的产品配置。
+
+    命令行给出的字段优先且不再询问；交互模式下已有配置时先确认是否替换。成功后打印下一步说明，
+    `--json`时打印JSON回执。
+
+    Args:
+        argv: 子命令之后的命令行参数。
+
+    Raises:
+        SystemExit: 退出码2——参数不完整或不合法、配置无法写入，或用户中断。
+    """
     arguments = _parser().parse_args(argv)
     path = Path(arguments.config).absolute() if arguments.config else _default_config()
     try:
@@ -218,6 +237,7 @@ def _config_directory_problem(path: Path) -> str | None:
 
 
 def _fail(arguments: argparse.Namespace, error: ProductUIError) -> None:
+    """报告失败并以退出码2结束：`--json`时写JSON错误，否则写一行中文说明。"""
     if arguments.json:
         _emit_error(error)
     else:
@@ -242,6 +262,11 @@ def _replacement(arguments: argparse.Namespace, path: Path) -> _Replacement:
 
 
 def _endpoint(arguments: argparse.Namespace) -> _Endpoint:
+    """确定要配置的接口。
+
+    依次：`--vendor`指定的服务商；给了`--base-url`或`--provider-kind`时按手动填写；非交互模式下
+    两者都没有则报缺少参数；否则交互选择服务商（选“其他”即手动填写）。
+    """
     if arguments.vendor:
         return _vendor_endpoint(arguments, vendor_by_id(arguments.vendor))
     if arguments.base_url or arguments.provider_kind:
@@ -259,6 +284,7 @@ def _endpoint(arguments: argparse.Namespace) -> _Endpoint:
 
 
 def _vendor_endpoint(arguments: argparse.Namespace, vendor: Vendor) -> _Endpoint:
+    """服务商预设的接口：地址、模型与Key变量名取预设，命令行给出的值优先；交互模式下再选模型。"""
     if arguments.provider_kind not in (None, "openai_chat"):
         raise ProductUIError(
             "product_configure_invalid", "--vendor 使用 OpenAI 兼容接口，不能与 Anthropic 接口同用"
@@ -272,6 +298,7 @@ def _vendor_endpoint(arguments: argparse.Namespace, vendor: Vendor) -> _Endpoint
 
 
 def _manual_endpoint(arguments: argparse.Namespace, provider_kind: str | None) -> _Endpoint:
+    """手动填写的接口：缺少的字段在交互模式下询问，非交互模式下报缺少参数。"""
     quiet = arguments.non_interactive
     kind = provider_kind or _prompt(None, "Provider类型(openai_chat/anthropic)", quiet)
     base_url = _prompt(arguments.base_url, "接口地址（Base URL）", quiet)
@@ -327,6 +354,11 @@ def _ask(prompt: str) -> str:
 
 
 def _prompt(value: str | None, label: str, non_interactive: bool) -> str:
+    """取一个必填字段：已有值直接用，否则询问。
+
+    Raises:
+        ProductUIError: `product_configure_arguments_required`——非交互模式下缺少，或用户没有输入。
+    """
     if value is not None and value.strip():
         return value
     if non_interactive:
@@ -357,6 +389,7 @@ def _self_hosted_choice(arguments: argparse.Namespace, base_url: str) -> bool:
 
 
 def _draft(arguments: argparse.Namespace, endpoint: _Endpoint) -> ConfigurationDraft:
+    """把选定的接口与命令行参数合成配置草案；已知云模型的上下文窗口在没有显式给出时自动填写。"""
     self_hosted = _self_hosted_choice(arguments, endpoint.base_url)
     openai_chat = endpoint.provider_kind == "openai_chat"
     return ConfigurationDraft.model_validate(

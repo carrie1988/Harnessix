@@ -1,4 +1,10 @@
-"""Client State私有文件、进程锁和原子替换基础设施。"""
+"""客户端状态文件的底层读写：私有目录、生命周期锁、带身份核对的读取与原子替换写入。
+
+状态目录与文件只允许当前用户访问（POSIX上目录0700、文件0600）；符号链接、多硬链接、非普通文件
+与属主不符的文件一律拒绝，避免被引到别处读写。写入先写同目录的临时文件并落盘，再原子替换。
+
+本模块不负责：状态内容的变更规则（`state_store`）与合同（`contracts`）。
+"""
 
 from __future__ import annotations
 
@@ -21,6 +27,7 @@ def _is_link_or_junction(path: Path) -> bool:
 
 
 def _private_owner(info: os.stat_result, mode: int) -> bool:
+    """POSIX上要求属主是当前用户且权限恰好是`mode`；其他平台不检查。"""
     return os.name != "posix" or (info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == mode)
 
 
@@ -39,6 +46,13 @@ def _reject_json_constant(value: str) -> None:
 
 
 def prepare_private_directory(root: Path) -> None:
+    """确保状态目录存在且只属于当前用户。
+
+    不存在时逐级创建，本目录权限为0700；已存在时必须是真实目录，不能是符号链接或junction。
+
+    Raises:
+        ProductUIError: `client_state_permissions`——目录不是真实目录、属主或权限不符，或无法创建。
+    """
     try:
         if root.exists() or _is_link_or_junction(root):
             info = root.lstat()
@@ -55,7 +69,14 @@ def prepare_private_directory(root: Path) -> None:
 
 
 def open_state_lock(path: Path) -> int:
-    """安全打开并非阻塞获取生命周期锁，返回由调用方持有的描述符。"""
+    """安全打开并非阻塞获取生命周期锁，返回由调用方持有的描述符。
+
+    锁随描述符存在：调用方关闭描述符即释放。打开时核对锁文件是当前用户的单链接普通文件。
+
+    Raises:
+        ProductUIError: `client_state_busy`——另一个进程持有这把锁；`client_state_permissions`——
+            锁文件的身份或权限不安全，或无法打开。
+    """
 
     flags = os.O_RDWR
     flags |= getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
@@ -102,6 +123,16 @@ def open_state_lock(path: Path) -> int:
 
 
 def _open_state_file(path: Path) -> tuple[int, int]:
+    """以只读方式打开状态文件，并核对它是当前用户私有的单链接普通文件。
+
+    Returns:
+        （描述符，文件字节数）。
+
+    Raises:
+        ProductUIError: `client_state_permissions`——是链接、不是普通文件，或属主与权限不符。
+        ValueError: 文件为空或超过`MAX_CLIENT_STATE_BYTES`。
+        OSError: 文件不存在或无法打开。
+    """
     if _is_link_or_junction(path):
         raise ProductUIError("client_state_permissions", "客户端状态文件权限或身份不安全")
     flags = os.O_RDONLY
@@ -126,6 +157,7 @@ def _open_state_file(path: Path) -> tuple[int, int]:
 
 
 def _read_exact(descriptor: int, expected_size: int) -> bytes:
+    """读出全部内容；实际长度与打开时看到的不同（例如读取途中被改写）时抛`ValueError`。"""
     chunks: list[bytes] = []
     remaining = MAX_CLIENT_STATE_BYTES + 1
     while remaining:
@@ -141,6 +173,7 @@ def _read_exact(descriptor: int, expected_size: int) -> bytes:
 
 
 def _decode_state(body: bytes, workspace_fingerprint: str) -> ClientStateV1:
+    """解析并校验状态：拒绝重复字段与非有限数值，核对版本、合同以及它是否属于当前工作区。"""
     document = json.loads(
         body.decode("utf-8"),
         object_pairs_hook=_reject_duplicate_pairs,
@@ -159,6 +192,20 @@ def _decode_state(body: bytes, workspace_fingerprint: str) -> ClientStateV1:
 
 
 def read_state_file(path: Path, workspace_fingerprint: str) -> ClientStateV1:
+    """读取并完整校验状态文件。
+
+    Args:
+        path: 状态文件。
+        workspace_fingerprint: 当前工作区的身份指纹；状态必须属于它。
+
+    Returns:
+        通过合同与摘要校验的状态。
+
+    Raises:
+        ProductUIError: `client_state_corrupt`——文件缺失、损坏或摘要不符；
+            `client_state_permissions`——文件的身份或权限不安全；`client_state_version`——版本不受
+            支持；`client_state_workspace_mismatch`——状态属于另一个工作区。
+    """
     descriptor: int | None = None
     try:
         descriptor, expected_size = _open_state_file(path)
@@ -177,6 +224,7 @@ def read_state_file(path: Path, workspace_fingerprint: str) -> ClientStateV1:
 
 
 def _sync_directory(root: Path) -> None:
+    """POSIX上把目录项落盘，使刚完成的替换在断电后仍然有效；其他平台不处理。"""
     if os.name != "posix":
         return
     descriptor = os.open(
@@ -190,6 +238,19 @@ def _sync_directory(root: Path) -> None:
 
 
 def write_state_file(root: Path, path: Path, state: ClientStateV1) -> None:
+    """把状态原子写入`path`：写满并落盘同目录的临时文件，再替换目标。
+
+    替换之前的任何失败都不改动目标文件；临时文件总会被清除。
+
+    Args:
+        root: 状态目录，临时文件建在这里。
+        path: 目标状态文件。
+        state: 要写入的状态。
+
+    Raises:
+        ProductUIError: `client_state_limit`——内容超过`MAX_CLIENT_STATE_BYTES`；
+            `client_state_write_failed`——写入或替换失败。
+    """
     body = (state.model_dump_json(indent=2, warnings="error") + "\n").encode("utf-8")
     if len(body) > MAX_CLIENT_STATE_BYTES:
         raise ProductUIError("client_state_limit", "客户端状态超过大小上限")

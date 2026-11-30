@@ -35,6 +35,7 @@ from harnessix.protocol.contracts import EventsReplayResult, ThreadView
 from harnessix.sdk import AgentClient, AgentSDKError, SubprocessAgentTransport
 from harnessix.sdk.event_pages import read_event_page
 
+# 导出时每页事件的起始条数；被服务端以超限拒绝时逐次减半。
 _REPLAY_PAGE = 256
 WORKSPACE_BUSY = (
     "这个工作区的会话正被另一个 Harnessix 使用（例如仍打开着的 harnessix code）。"
@@ -43,10 +44,15 @@ WORKSPACE_BUSY = (
 
 
 def workspaces_root() -> Path:
+    """各工作区状态目录的默认根目录：`~/.harnessix/workspaces`。
+
+    `list`与`delete`只看这个目录，不包括用`--state-directory`或环境变量另行指定的状态目录。
+    """
     return Path.home() / ".harnessix" / "workspaces"
 
 
 def _directory_size(path: Path) -> int:
+    """目录下全部文件的字节数之和；读不到的文件跳过，不跟随符号链接。"""
     total = 0
     for directory, _, names in os.walk(path):
         for name in names:
@@ -130,6 +136,7 @@ def thread_diagnostics(thread: ThreadView) -> dict[str, object]:
 
 
 async def _all_threads(client: AgentClient) -> list[ThreadView]:
+    """读出工作区的全部Thread：先未归档，再已归档。"""
     threads: list[ThreadView] = []
     for archived in (False, True):
         cursor: str | None = None
@@ -180,6 +187,7 @@ def _state_directory(workspace: Path, arguments: argparse.Namespace) -> Path:
 
 
 def _client(workspace: Path, arguments: argparse.Namespace) -> AgentClient:
+    """按与`harnessix code`相同的规则拼出Agent Server命令，返回尚未握手的客户端。"""
     # 必须与产品运行时使用同样的启动参数，否则状态目录会因配置变化拒绝打开。
     config = Path(arguments.config).absolute() if arguments.config else _default_config()
     command = _server_command(
@@ -212,6 +220,15 @@ def _ensure_not_in_use(runtime: Path) -> None:
 async def _read_threads(
     workspace: Path, arguments: argparse.Namespace, *, with_events: bool
 ) -> list[dict[str, object]]:
+    """启动一个Agent Server读出工作区的会话，用完即关闭。
+
+    Args:
+        with_events: 为True时返回每个Thread的快照与全部事件（导出用）；否则只返回诊断摘要。
+
+    Raises:
+        ProductUIError: `data_workspace_busy`——工作区正被另一个Harnessix进程使用。
+        AgentSDKError: 服务端无法启动或读取失败。
+    """
     _ensure_not_in_use(_state_directory(workspace, arguments) / "runtime")
     client = _client(workspace, arguments)
     try:
@@ -231,6 +248,7 @@ async def _read_threads(
 
 
 def _doctor(arguments: argparse.Namespace) -> dict[str, object]:
+    """运行一次不要求终端界面的离线预检，返回报告的JSON形状。"""
     request = argparse.Namespace(
         workspace=arguments.workspace,
         config=arguments.config,
@@ -251,6 +269,7 @@ def _installed_version() -> str:
 
 
 def _diagnostics(arguments: argparse.Namespace) -> dict[str, object]:
+    """诊断信息：版本、平台、预检报告与各会话的状态摘要；读不出会话时只记错误码，不中断。"""
     workspace = _workspace(arguments.workspace)
     result: dict[str, object] = {
         "spec_version": "harnessix.diagnostics/v1",
@@ -305,6 +324,7 @@ def _receipt(
 
 
 def _run(arguments: argparse.Namespace) -> Iterable[object]:
+    """执行子命令并返回要打印的结果；`export`与`diagnostics`把内容写入新文件，只返回回执。"""
     root = workspaces_root()
     if arguments.operation == "list":
         return list_workspaces(root)
@@ -330,6 +350,17 @@ def _run(arguments: argparse.Namespace) -> Iterable[object]:
 
 
 def data_main(argv: Sequence[str] | None = None) -> None:
+    """`harnessix data`的入口：`list`、`delete`、`export`、`diagnostics`。
+
+    成功时把结果以JSON打印到标准输出。`export`与`diagnostics`只创建新文件（仅当前用户可读写），
+    不覆盖已有文件。
+
+    Args:
+        argv: 子命令及其参数；省略时取`sys.argv[1:]`。
+
+    Raises:
+        SystemExit: 退出码2——操作失败；此前已把`code`与`message`以JSON打印到标准输出。
+    """
     arguments = _parser().parse_args(argv)
     try:
         result = _run(arguments)

@@ -18,6 +18,7 @@ from typing import Any
 from harnessix.product_ui.read_only_commands import is_read_only_command
 from harnessix.protocol.contracts import PublicItem, PublicToolCallContent, PublicToolResultContent
 
+# 修改代码的工具；它们成功之后运行的检查才算数。
 PATCH_TOOLS = ("apply_patch", "apply_patch_batch")
 # 沙箱内命令、沙箱外命令（沙箱不可用时逐条审批，Windows与没有Seatbelt的macOS）与检查配置。
 CHECK_TOOL_PREFIXES = ("exec_command.", "host_command.", "run_profile.")
@@ -35,9 +36,11 @@ class _Check:
     command: str
     passed: bool
     native: int | None
+    # 是否算作检查；只读或只做搜索的命令为False。
     counted: bool
 
     def listed(self) -> dict[str, Any]:
+        """摘要里列出的一条命令：命令、是否通过、是否算作检查；有原生程序的非零退出码时一并给出。"""
         entry: dict[str, Any] = {
             "command": self.command,
             "passed": self.passed,
@@ -100,6 +103,7 @@ def verification_summary(items: Sequence[PublicItem]) -> dict[str, Any]:
 
 
 def _check(call: PublicToolCallContent, result: PublicToolResultContent | None) -> _Check:
+    """把一次命令调用及其结果归成一条检查记录；还没有结果的调用按未通过处理。"""
     command = call.arguments.get("cmd")
     native = _native_exit_code(result)
     # 命令本身成功、但其中最后一个原生程序失败（测试之后又打印了一行）不算通过。

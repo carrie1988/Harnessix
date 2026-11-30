@@ -1,4 +1,11 @@
-"""公共Agent Protocol：把内部领域事实脱敏投影为公共协议视图。"""
+"""公共Agent Protocol：把内部领域事实投影成公开协议视图（Thread、Turn、Item、事件）。
+
+投影是单向的纯函数，不做I/O。它同时是脱敏边界：公开合同里没有的内部字段（供应商侧的调用标识、
+工具契约指纹、压缩摘要正文、Patch与进程的执行细节等）在这里丢弃。投影结果仍要经App Server的
+公开数据保护检查后才能发出。
+
+本模块不负责：读取Session、确定分页与扫描边界（由调用方给出）、公开数据保护。
+"""
 
 from __future__ import annotations
 
@@ -86,6 +93,7 @@ def _budget(value: Budget) -> PublicBudget:
 
 
 def _usage(value: Usage) -> PublicUsage:
+    """内部Usage的总数是计算属性，不在序列化结果里；公开合同要求显式给出total_tokens。"""
     data = value.model_dump(mode="json")
     return PublicUsage(**data, total_tokens=data["input_tokens"] + data["output_tokens"])
 
@@ -107,6 +115,11 @@ def _decision(value: ApprovalRecord | None) -> PublicApprovalDecision | None:
 
 
 def _approval(value: object) -> PublicApprovalRequestContent:
+    """把五种内部审批内容归并成公开的四种approval_type。
+
+    Trusted Action审批按它自己声明的presentation呈现；只有整组修改与Trusted Action带差异存档引用。
+    内部的执行计划与策略细节不公开，只保留策略版本。
+    """
     approval_type: Literal["tool", "patch", "patch_batch", "process"]
     policy_version: str
     if isinstance(value, ApprovalRequestContent):
@@ -151,6 +164,19 @@ def _origin(item: Item, turn_id: UUID | None) -> Literal["user", "harnessix"] | 
 
 
 def project_item(item: Item, turn_id: UUID | None = None) -> PublicItem:
+    """把一个内部Item投影成公开Item，只保留公开合同里有的字段。
+
+    Args:
+        item: 内部Item。
+        turn_id: Item所属的Turn，用来认出用户消息里由Harnessix自动补发的说明（`origin`）；
+            省略时用户消息一律标为`user`。
+
+    Returns:
+        公开Item；`item_id`与状态原样保留。
+
+    Raises:
+        TypeError: Item内容是没有公开对应物的种类。
+    """
     content = item.content
     public: PublicItemContent
     if isinstance(content, TextContent):
@@ -244,7 +270,7 @@ def project_item(item: Item, turn_id: UUID | None = None) -> PublicItem:
 
 
 def project_turn(turn: Turn) -> TurnView:
-    """把Turn及其Items投影为公共协议视图。"""
+    """把Turn投影成公开快照：状态、预算、用量、模型步骤数与失败原因；不含Item。"""
     return TurnView(
         turn_id=turn.turn_id,
         request_id=turn.request_id,
@@ -260,7 +286,10 @@ def project_turn(turn: Turn) -> TurnView:
 
 
 def project_thread(thread: Thread) -> ThreadView:
-    """把Thread聚合投影为公共协议视图。"""
+    """把Thread聚合投影成公开快照。
+
+    `cursor`取Thread当前的事件序号；Turn只带最近一个的摘要（`latest_turn`）与总数。
+    """
     latest = project_turn(thread.turns[-1]) if thread.turns else None
     archive = (
         ThreadArchiveView(
@@ -287,7 +316,15 @@ def project_thread(thread: Thread) -> ThreadView:
 
 
 def project_event(thread_id: UUID, event: AgentEvent) -> PublicEvent | None:
-    """把内部Agent事件脱敏投影为公共协议事件。"""
+    """把一条内部Agent事件投影成公开事件。
+
+    Args:
+        thread_id: 事件所属的Thread。
+        event: 内部事件；它的`sequence`成为公开事件的`cursor`。
+
+    Returns:
+        公开事件；事件种类没有公开对应物（只供内核使用的记录）时返回`None`。
+    """
     payload = event.payload
     data: PublicEventData
     if isinstance(payload, ThreadCreated):
@@ -350,7 +387,20 @@ def project_replay(
     scanned_through: int,
     has_more: bool,
 ) -> EventsReplayResult:
-    """将一个已确定内部扫描边界的页面投影为公共Replay页面。"""
+    """把一页内部事件投影成公开的Replay页面；没有公开对应物的事件被跳过。
+
+    Args:
+        thread_id: 事件所属的Thread。
+        events: 按序号递增的一页内部事件。
+        scanned_through: 调用方已经扫描到的事件序号，不得小于本页最后一个事件的序号。
+        has_more: 其后是否还有事件。
+
+    Returns:
+        公开页面。因为有事件被跳过，`events`可以为空而`scanned_through`仍然前进。
+
+    Raises:
+        ValueError: `scanned_through`落后于本页事件。
+    """
 
     if events and events[-1].sequence > scanned_through:
         raise ValueError("扫描位置不能落后于页面事件")

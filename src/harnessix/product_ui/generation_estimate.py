@@ -15,6 +15,7 @@ from harnessix.product_ui.projection import ProductViewState
 
 # 与上下文预算相同的换算口径：约3个UTF-8字节折合1个Token（中文一字约1个，英文与代码约4个字符1个）。
 UTF8_BYTES_PER_TOKEN: Final = 3
+# 修改文件的工具：模型正在生成它的参数时，阶段显示为“正在生成修改内容”。
 _PATCH_TOOL: Final = "apply_patch_batch"
 # 工具调用开始后参数只到了开头这么多字节：服务端在把参数攒到写完才整段发出（ADR 0166），
 # 例如vLLM与百炼只先发出`{"files": `。逐段返回参数的服务几秒内就会超过这个数。
@@ -46,6 +47,7 @@ class InFlightRequest:
 
     @property
     def phase_label(self) -> str:
+        """所处阶段的界面文案，例如“思考中”。"""
         return _PHASE_LABELS[self.phase]
 
     @property
@@ -58,6 +60,7 @@ class InFlightRequest:
 
     @property
     def total_tokens(self) -> int:
+        """这次请求估算的Token数：输入加已生成的输出。"""
         return self.input_tokens + self.output_tokens
 
 

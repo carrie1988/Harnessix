@@ -13,8 +13,15 @@ from harnessix.session.ports import SessionStore
 
 
 class ArtifactPageStore(Protocol):
+    """`ScopedProtocolArtifactReader`对Artifact存储的要求。
+
+    存储要说得出自己绑定的Session，并能按（Thread、访问作用域、Artifact）读取一页记录。
+    """
+
     @property
-    def session(self) -> SessionStore: ...
+    def session(self) -> SessionStore:
+        """这个存储所绑定的Session；Reader据此确认两者是同一个。"""
+        ...
 
     async def read(
         self,
@@ -24,11 +31,33 @@ class ArtifactPageStore(Protocol):
         *,
         offset: int = 0,
         limit: int = 100,
-    ) -> ArtifactPage: ...
+    ) -> ArtifactPage:
+        """读取一页Artifact记录。
+
+        Args:
+            thread_id: Artifact所属的Thread。
+            workspace_scope: 当前Workspace的访问作用域；与存档时的作用域不符的Artifact不可读。
+            artifact_id: 要读取的Artifact。
+            offset: 起始记录序号。
+            limit: 本页最多返回的记录数。
+        """
+        ...
 
 
 class ScopedProtocolArtifactReader:
-    """把Session归属和当前Workspace能力绑定到公共Artifact分页。"""
+    """`artifact/read`的读取端口：客户端只给Thread与Artifact身份，访问作用域由服务端自己确定。
+
+    每次读取先从Session取得Thread的Workspace，再向`ArtifactAccessScope`换取当前的作用域，
+    最后按（Thread、作用域、Artifact）读取；客户端不能提交作用域，也接触不到存储。
+
+    Args:
+        session: App Server使用的Session。
+        artifacts: Artifact存储，必须绑定同一个Session。
+        access: 把Workspace换成访问作用域的端口。
+
+    Raises:
+        ValueError: `artifacts`绑定的不是`session`。
+    """
 
     def __init__(
         self,
@@ -50,6 +79,12 @@ class ScopedProtocolArtifactReader:
         offset: int,
         limit: int,
     ) -> ArtifactPageResult:
+        """读取一页并投影成公开结果。
+
+        Raises:
+            KernelError: Thread不存在（`thread_not_found`）；确定作用域或读取Artifact失败时，
+                由相应端口抛出。
+        """
         thread = await self.session.get_thread(thread_id)
         cancel = CancelToken()
         workspace_scope = await self.access.artifact_workspace_scope(thread.workspace, cancel)

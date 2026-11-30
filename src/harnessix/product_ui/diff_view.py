@@ -60,6 +60,7 @@ def _diff_lines(lines: list[str]) -> list[Text]:
 
 
 def _diff_path(line: str) -> str:
+    """从`diff --git a/旧 b/新`一行取出路径；改名时显示“旧 → 新”。"""
     parts = line.split()
     if len(parts) < 2:
         return line
