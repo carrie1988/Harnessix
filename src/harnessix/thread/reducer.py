@@ -53,7 +53,7 @@ from harnessix.thread.turn_reducer import (
     _record_model_history_inspection,
 )
 
-# 可以作为Turn Retry来源的终态：失败、取消与中断；成功完成的Turn不重试。
+# 可以作为Turn Retry来源的终态：`FAILED`、`CANCELLED`与`INTERRUPTED`；`COMPLETED`的Turn不能重试。
 _RETRYABLE_TURN_STATUSES = frozenset(
     {TurnStatus.FAILED, TurnStatus.CANCELLED, TurnStatus.INTERRUPTED}
 )
@@ -62,8 +62,13 @@ _RETRYABLE_TURN_STATUSES = frozenset(
 def apply_event(thread: Thread | None, event: AgentEvent) -> Thread:
     """把一条事件归约到Thread上并返回新的Thread；在线提交和离线重放使用同一套校验。
 
-    `thread`为None时，事件必须是序号1的ThreadCreated或ThreadForked。之后的事件序号必须连续；
-    Turn事件只能修改当前活跃Turn，Turn到达终态时`active_turn_id`随之清空。
+    `thread`为None时，事件必须是序号 1 的ThreadCreated或ThreadForked。之后的事件按以下步骤归约：
+
+    1. 事件属于同一Thread，序号等于上一条加 1，且不是第二次创建或Fork。
+    2. ThreadArchived：Thread还没有归档且没有活跃Turn时写入归档记录。归档之后任何事件都被拒绝。
+    3. 其余事件必须绑定Turn。TurnStarted在没有活跃Turn时新建Turn；其他Turn事件只能修改当前活跃
+       Turn，并按载荷类型交给`turn_reducer`、`item_reducer`或`compaction_reducer`。
+    4. Turn到达终态时`active_turn_id`随之清空；`sequence`与`updated_at`取这条事件的值。
 
     结果与输入的Thread、事件共享未变化的冻结子对象（ADR 0133）；不得原地修改其中的JSON容器。
 
@@ -107,7 +112,10 @@ def apply_event(thread: Thread | None, event: AgentEvent) -> Thread:
 
 
 def _create_thread(event: AgentEvent) -> Thread:
-    """归约首事件：序号1、不绑定Turn的ThreadCreated或ThreadForked创建空Thread。"""
+    """归约首事件：序号为 1、不绑定Turn的ThreadCreated或ThreadForked创建空Thread。
+
+    ThreadForked的快照写入`fork_snapshot`。
+    """
     payload = event.payload
     require(event.sequence == 1, "首事件 sequence 必须为 1")
     require(isinstance(payload, ThreadCreated | ThreadForked), "首事件必须创建或Fork Thread")
@@ -142,7 +150,7 @@ def _archive_thread(thread: Thread, event: AgentEvent, payload: ThreadArchived) 
 
 
 def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnStarted) -> Turn:
-    """归约TurnStarted：没有活跃Turn、Turn ID与request_id未被占用时新建Turn。"""
+    """归约TurnStarted：Thread没有活跃Turn、Turn ID与`request_id`都未被已有Turn占用时新建Turn。"""
     require(thread.active_turn_id is None, "同一 Thread 已存在活跃 Turn")
     require(all(t.turn_id != turn_id for t in thread.turns), "Turn ID 已存在")
     require(
@@ -164,7 +172,9 @@ def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnS
 
 
 def _require_retry_source(thread: Thread, event: AgentEvent, payload: TurnStarted) -> None:
-    """Turn Retry只能重试最新的Turn，且它以可重试的终态结束、没有留下未知工具效果。"""
+    """检查Turn Retry的来源（v17起）：只能重试最新的Turn，它以`_RETRYABLE_TURN_STATUSES`之一结束，
+    且没有留下效果未知的工具结果。
+    """
     require(event.schema_version >= 17, "Turn Retry来源需要Agent Event v17")
     require(bool(thread.turns), "Turn Retry来源不存在")
     source = thread.turns[-1]
@@ -177,6 +187,9 @@ def _apply_to_active_turn(
     thread: Thread, event: AgentEvent, turn_id: UUID
 ) -> tuple[Turn, dict[str, object]]:
     """把Turn级事件归约到当前活跃Turn上。
+
+    事件必须绑定当前活跃Turn，且Turn不在终态。Turn有开放的Compaction时，只接受Compaction账本事件
+    和转入`CANCELLING`的状态迁移。
 
     Returns:
         更新后的Turn，以及需要同时写回Thread的字段（只有发布活动窗口时非空）。
@@ -204,7 +217,7 @@ def _apply_to_active_turn(
 
 
 def _reduce_turn_payload(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
-    """按载荷类型把事件交给对应的Turn级归约函数；未列出的载荷不改变Turn。
+    """按载荷类型把事件交给对应的Turn级归约函数，返回更新后的Turn；未列出的载荷类型不改变Turn。
 
     Thread范围内的ID唯一性（Item ID、模型尝试ID）在这里检查，因为各归约函数只看得到当前Turn。
     """
@@ -237,17 +250,17 @@ def _reduce_turn_payload(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
 
 
 def _is_item_id_unused(thread: Thread, item_id: UUID) -> bool:
-    """item_id既不在模型历史（含Fork继承的Item）里，也不在本Thread任何Turn的Item里。"""
+    """`item_id`既不在模型历史（含Fork继承的Item）里，也不在本Thread任何Turn的Item里。"""
     return all(item.item_id != item_id for item in history_items(thread)) and all(
         item.item_id != item_id for turn_in_thread in thread.turns for item in turn_in_thread.items
     )
 
 
 def _record_usage(turn: Turn, payload: UsageRecorded) -> Turn:
-    """归约UsageRecorded：记下当前模型步骤的完整响应用量。
+    """归约UsageRecorded：在`CALLING_MODEL`记下当前模型步骤的完整响应用量，每个步骤只记一次。
 
     步骤有模型尝试时，用量已在尝试观测时逐次计入Turn，这里只核对它与最后一次（成功的）尝试一致；
-    没有尝试记录的旧事件直接把响应用量加到Turn上。
+    步骤没有尝试记录时，直接把响应用量加到Turn上。
     """
     require(turn.status == TurnStatus.CALLING_MODEL, "用量只能在模型步骤内记录")
     require(payload.step == turn.model_steps, "用量不属于当前模型步骤")
