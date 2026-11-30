@@ -283,6 +283,7 @@ def _bindings(
         return ()
     found: list[ToolResultArtifactBinding] = []
     output = content.output
+    # 输出里的Artifact：先按调用判定是不是分页结果，再按效果判定用途。
     if isinstance(output, dict) and "artifact" in output:
         if call.tool == "read_artifact":
             try:
@@ -308,6 +309,7 @@ def _bindings(
                 artifact=_artifact(output["artifact"]),
             )
         )
+    # 差异Artifact：Trusted Action的审查差异与旧专用Batch的效果差异用途不同，不能互换。
     if content.diff_artifact is not None:
         found.append(
             ToolResultArtifactBinding(
@@ -377,6 +379,7 @@ def _replacement(
             `context_tool_result_artifact_required`，没有唯一的结果Artifact；
             `context_tool_result_artifact_incomplete`，Artifact不完整。
     """
+    # 替换前提：没有专用效果证据、恰有一个完整的结果Artifact、输出恰好是preview与artifact两项。
     result_bindings = [binding for binding in bindings if binding.purpose == "tool_result"]
     if content.process is not None or content.patch is not None or content.patch_batch is not None:
         raise KernelError(
@@ -399,6 +402,7 @@ def _replacement(
             "context_tool_result_artifact_incomplete",
             "不完整Artifact不能替代超限Tool Result",
         )
+    # 组装替换输出：保留的预览元数据、省略说明与完整Artifact引用。
     metadata, omitted_field = _preview_metadata(content.output["preview"])
     return content.model_copy(
         deep=True,
@@ -448,6 +452,7 @@ def _new_decision(
     """
     assert isinstance(item.content, ToolResultContent)
     content = item.content
+    # 1. source是原结果公开字段的规范JSON字节，它的长度就是来源字节数。
     source = _canonical(_public_result(content))
     source_sha256 = hashlib.sha256(source).hexdigest()
     bindings = _bindings(content, call)
@@ -455,6 +460,7 @@ def _new_decision(
         view = content.model_copy(deep=True)
         strategy: Literal["inline", "artifact_reference"] = "inline"
         replacement_output = None
+    # 2. 超限：旧Turn的结果模型已看过原文，不能事后换成引用。
     else:
         if legacy:
             raise KernelError(
@@ -463,6 +469,7 @@ def _new_decision(
         view = _replacement(content, source_sha256, len(source), bindings)
         strategy = "artifact_reference"
         replacement_output = view.output
+    # 3. 视图本身也不能超过上限，然后冻结决定。
     encoded_view = _canonical(_public_result(view))
     if len(encoded_view) > policy.max_inline_utf8_bytes:
         raise KernelError(
@@ -528,6 +535,7 @@ def _apply_decision(
     """
     assert isinstance(item.content, ToolResultContent)
     content = item.content
+    # 1. 决定绑定的身份、来源摘要与大小、Artifact绑定都必须与当前结果事实相同。
     source = _canonical(_public_result(content))
     decision = ToolResultViewDecision.model_validate_json(decision.model_dump_json())
     bindings = _bindings(content, call)
@@ -542,9 +550,11 @@ def _apply_decision(
             "context_tool_result_decision_mismatch",
             "冻结的Tool Result模型视图决定与Session事实不一致",
         )
+    # 2. 按决定得出视图；引用策略只能替换已归档的字段。
     view = _decided_content(content, decision)
     if decision.strategy == "artifact_reference":
         _require_reference_keeps_unarchived_fields(content, view)
+    # 3. 视图不超过当前上限，大小与摘要都与决定记录的相同。
     encoded = _canonical(_public_result(view))
     if (
         len(encoded) > policy.max_inline_utf8_bytes
@@ -823,6 +833,7 @@ def prepare_model_history_items(
             `context_tool_result_decision_mismatch`，决定与事实不符、重复或引用未知Item；以及新建
             替换时的`context_tool_result_*`错误。
     """
+    # 1～2. 上限检查与决定收集。
     fingerprints, facts = _bounded_sources(source_history)
     decisions_by_item = _prior_decisions_by_item(thread)
     legacy_ids = _legacy_item_ids(thread)
@@ -835,6 +846,7 @@ def prepare_model_history_items(
         is_creating_decisions=decisions is None,
         detached=detached,
     )
+    # 3. 逐个Item准备视图。
     for item, mark, fact in zip(source_history, fingerprints, facts, strict=True):
         assembler.add(item, mark, fact)
     # `_supplied_decision`每取用一条就从`supplied`里删掉它；剩下的是没有对应结果的多余决定。
@@ -843,6 +855,7 @@ def prepare_model_history_items(
         and not set(decisions_by_item).issubset({i.item_id for i in source_history})
     ):
         raise KernelError("context_tool_result_decision_mismatch", "模型视图决定引用未知Item")
+    # 5. 汇总Artifact引用与检查记录。
     references = _references(thread, assembler.used)
     return PreparedModelHistory(
         history=tuple(assembler.prepared),
@@ -995,6 +1008,7 @@ class _HistoryViewAssembler:
             # 视图与原Item内容相同，规范JSON也相同。
             self.view_json.append(fact.canonical_json)
             return
+        # 结果：找到唯一前置调用后，按已冻结、新建或提交的决定得出视图。
         call, call_mark = self._calls.get(content.call_id, (None, None))
         if call is None or content.call_id in self._settled_call_ids:
             raise KernelError("context_tool_result_decision_mismatch", "历史结果缺少唯一前置调用")

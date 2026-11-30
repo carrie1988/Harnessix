@@ -380,9 +380,11 @@ def _select_fragments(
     Raises:
         ContextPreparationError: `context_budget_exceeded`，必选片段放不进预算。
     """
+    # fixed_tokens：历史与工具定义的固定开销，不随片段选择变化。
     fixed_tokens = history_tokens + tool_tokens
     required = [fragment for fragment in fragments if _METADATA[fragment.kind][2]]
     optional = [fragment for fragment in fragments if not _METADATA[fragment.kind][2]]
+    # 1. 必选片段全部放入；放不下时整个规划失败，不省略必选片段。
     included = list(required)
     instructions = _render(included)
     instruction_tokens = estimate_tokens(instructions or "")
@@ -394,6 +396,7 @@ def _select_fragments(
     dispositions: dict[str, Literal["included", "omitted_budget"]] = {
         fragment.fragment_id: "included" for fragment in required
     }
+    # 2. 可选片段逐个试放：按整份渲染后的大小判断，放不下的整片省略，不截断，继续试下一个。
     for fragment in optional:
         candidate = _render([*included, fragment])
         candidate_tokens = estimate_tokens(candidate or "")

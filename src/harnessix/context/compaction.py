@@ -406,6 +406,7 @@ def _summary_source(items: tuple[Item, ...]) -> str:
         规范JSON格式的摘要来源文档。
     """
     documents = []
+    # 逐个Item按类型取字段（字段清单见文档字符串）。
     for item in items:
         content = item.content
         if isinstance(content, TextContent):
@@ -423,6 +424,7 @@ def _summary_source(items: tuple[Item, ...]) -> str:
                 include={"kind", "call_id", "outcome", "output", "error", "diff_artifact"},
             )
         documents.append({"item_id": str(item.item_id), "content": data})
+    # 封套标明内容是不可信历史、不授予任何权限。
     return _dump_canonical_json(
         {
             "schema": "harnessix.compaction-source/v1",

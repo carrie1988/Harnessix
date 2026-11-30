@@ -285,12 +285,14 @@ def prepare_active_model_history(
         KernelError: 窗口核对失败的`context_compaction_window_*`错误，以及准备模型历史的错误。
     """
     window = active_window(thread)
+    # 没有活动窗口：完整原始历史，检查记录v1。
     if window is None:
         from harnessix.context.tool_result_view import prepare_model_history
 
         return prepare_model_history(
             thread, model_step, policy, decisions=decisions, detached=detached
         )
+    # 有活动窗口：先核对窗口并取得“窗口Item + 增量”，再准备视图，检查记录升级为v2。
     source = _window_source(thread, window)
     prepared = prepare_model_history_items(
         thread,

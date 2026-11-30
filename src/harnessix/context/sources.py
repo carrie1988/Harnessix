@@ -398,6 +398,7 @@ class ProjectInstructionSource:
                     lambda operation: self._observe_sync(operation, request.workspace)
                 )
             )
+        # 受控读取错误映射：超限、暂时不可用（可重试）、其余视为不符合安全读取合同。
         except ReadToolError as error:
             if error.code in {"limit_exceeded", "offset_out_of_range"}:
                 raise ContextSourceError(
@@ -412,6 +413,7 @@ class ProjectInstructionSource:
             raise ContextSourceError(
                 "context_source_invalid", "项目指令文件不符合安全读取契约"
             ) from None
+        # 操作系统错误：权限错误不可重试，其余可重试。
         except OSError as error:
             retryable = (error.errno or 0) not in {errno.EACCES, errno.EPERM}
             raise ContextSourceError(
@@ -929,6 +931,8 @@ class EnvironmentContextSource:
                 像凭据、正文上限越界。
             OSError: 根不存在。
         """
+        # 校验映射与allowlist：拒绝单个字符串（`tuple()`会把它拆成单个字符）、重复名、
+        # 超过32个、不合规或像凭据的名字。
         if values is not None and not isinstance(values, Mapping):
             raise ValueError("环境values必须是名称到文本的映射")
         if isinstance(allowlist, str):
@@ -943,6 +947,7 @@ class EnvironmentContextSource:
             for name in names
         ):
             raise ValueError("环境allowlist包含非法或Secret类名称")
+        # 校验正文上限；`type(...) is not int`同时拒绝布尔值。
         if type(max_content_bytes) is not int or not 512 <= max_content_bytes <= 4096:
             raise ValueError("环境Context正文上限必须为512到4096字节")
         self._root = root.resolve(strict=True)
@@ -1214,6 +1219,7 @@ def _workspace_content(
     # entries是每个目录仍保留的条目；truncated记录每个目录是否被列出上限或本函数删减过。
     entries = [[entry.model_dump(mode="json") for entry in page.entries] for page in pages]
     truncated = [page.truncated for page in pages]
+    # 每轮渲染一次；超限就删掉一个条目再渲染，直到放得下或无条目可删。
     while True:
         content = _canonical_json(
             {
@@ -1231,6 +1237,7 @@ def _workspace_content(
         )
         if len(content.encode()) <= max_content_bytes:
             return content
+        # 从最后一个目录（工作目录）向前找第一个仍有条目的目录，删掉它的最后一个条目。
         for index in range(len(entries) - 1, -1, -1):
             if entries[index]:
                 entries[index].pop()
@@ -1254,11 +1261,13 @@ def _git_content(status: GitStatusOutput | None, max_content_bytes: int) -> str:
     Raises:
         ReadToolError: `limit_exceeded`，非仓库正文或删光条目后的正文仍超过上限。
     """
+    # 不是Git仓库：固定的短正文。
     if status is None:
         content = _canonical_json({"schema": "harnessix.git-context/v1", "repository": False})
         if len(content.encode()) > max_content_bytes:
             raise ReadToolError("limit_exceeded")
         return content
+    # 是仓库：每轮渲染一次，超限就删掉最后一个条目再渲染；`truncated`在删减过时为真。
     entries = [entry.model_dump(mode="json") for entry in status.entries]
     while True:
         content = _canonical_json(
