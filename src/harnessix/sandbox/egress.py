@@ -1,4 +1,11 @@
-"""Sandbox与网络隔离：将网络策略物化为受管出口绑定。"""
+"""Sandbox与网络隔离：受管出口网关，一个只放行网络策略快照所授权目标的HTTP CONNECT代理。
+
+网关对每条连接：只接受`CONNECT host:port`；按快照授权目标，并且只连接快照里冻结的地址，不重新
+解析DNS；域名目标还要读完TLS ClientHello，SNI与CONNECT的主机名一致才开始转发。之后是不解密的
+双向字节转发，带空闲超时与单向字节上限。
+
+本模块只提供连接处理逻辑与网关摘要的算法：不监听端口，也不创建Docker内部网络或网关容器。
+"""
 
 from __future__ import annotations
 
@@ -18,14 +25,26 @@ from harnessix.sandbox.contracts import (
 )
 from harnessix.sandbox.network import authorized_addresses
 
+# CONNECT请求头（到空行为止）的字节上限，超过即拒绝。
 MAX_PROXY_HEADER_BYTES = 16 * 1024
+# 为取SNI而缓冲的TLS ClientHello上限（含记录头的字节合计），超过即拒绝。
 MAX_TLS_CLIENT_HELLO_BYTES = 64 * 1024
 
+# 建立到(地址, 端口)的上游连接的函数；测试用它替换真实的网络连接。
 Connector = Callable[[str, int], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]
 
 
 @dataclass(frozen=True, slots=True)
 class EgressGatewayLimits:
+    """出口网关对每条连接施加的时限与流量上限；各项都计入网关摘要。
+
+    Attributes:
+        header_timeout_seconds: 读完CONNECT请求头的时限；读取TLS ClientHello也用它。
+        connect_timeout_seconds: 连接每一个上游地址的时限。
+        idle_timeout_seconds: 转发阶段一个方向上持续没有数据的最长时间。
+        max_bytes_each_direction: 每个方向最多转发的字节数，默认1 GiB。
+    """
+
     header_timeout_seconds: float = 10.0
     connect_timeout_seconds: float = 10.0
     idle_timeout_seconds: float = 300.0
@@ -37,6 +56,11 @@ async def _connect(address: str, port: int) -> tuple[asyncio.StreamReader, async
 
 
 def egress_gateway_digest(snapshot: NetworkPolicySnapshot, limits: EgressGatewayLimits) -> str:
+    """计算出口网关的摘要：网关实现的版本标识、网络策略快照摘要与各项限额。
+
+    选择性网络的Sandbox Profile在`egress_gateway_digest`字段里绑定这个值，Docker内部网络的标签
+    也要声明它；策略、限额或实现版本任一改变，摘要随之改变。
+    """
     return canonical_digest(
         {
             "implementation": "harnessix-managed-egress/v1",
@@ -52,6 +76,7 @@ def egress_gateway_digest(snapshot: NetworkPolicySnapshot, limits: EgressGateway
 
 
 def _authority(value: str) -> tuple[str, int]:
+    """把CONNECT的目标拆成(主机, 端口)；必须恰好是`host:port`，带用户信息、路径或查询的都拒绝。"""
     try:
         parsed = urlsplit("//" + value)
         host = parsed.hostname
@@ -72,7 +97,20 @@ def _authority(value: str) -> tuple[str, int]:
 
 
 def parse_tls_server_name(handshake: bytes) -> str:
-    """解析完整TLS ClientHello握手正文；不接受ECH或无SNI连接。"""
+    """从一条完整的TLS ClientHello握手消息中取出SNI主机名；没有SNI的连接被拒绝。
+
+    只接受结构自洽的ClientHello：各长度字段与实际长度吻合，`server_name`扩展里恰有一个
+    `host_name`条目，且名字已是规范域名。其余扩展一概跳过，不解析其内容。
+
+    Args:
+        handshake: 握手消息，含4字节消息头（类型与长度），不含TLS记录头。
+
+    Returns:
+        SNI中的主机名。
+
+    Raises:
+        KernelError: `network_tls_identity_denied`，不是合法的ClientHello、SNI不规范或没有SNI。
+    """
 
     try:
         if len(handshake) < 4 or handshake[0] != 1:
@@ -120,6 +158,19 @@ def parse_tls_server_name(handshake: bytes) -> str:
 
 
 async def read_tls_client_hello(reader: asyncio.StreamReader) -> tuple[bytes, str]:
+    """从客户端流中读出完整的ClientHello，返回已读的原始TLS记录与其中的SNI。
+
+    ClientHello可以分在多条TLS记录里：逐条读取握手类型的记录，直到凑齐握手消息声明的长度。
+    返回的记录字节由调用方原样转发给上游，握手内容不被改动。
+
+    Returns:
+        （已读取的全部记录字节, SNI主机名）。
+
+    Raises:
+        KernelError: `network_tls_identity_denied`，记录不是握手类型、长度为零或累计超过
+            `MAX_TLS_CLIENT_HELLO_BYTES`、记录边界与握手长度不吻合，或SNI无效。
+        asyncio.IncompleteReadError: 客户端在握手读完之前断开。
+    """
     records = bytearray()
     handshake = bytearray()
     expected: int | None = None
@@ -145,7 +196,16 @@ async def read_tls_client_hello(reader: asyncio.StreamReader) -> tuple[bytes, st
 
 
 class ManagedEgressGateway:
-    """只允许CONNECT；域名规则同时校验批准DNS快照和TLS SNI。"""
+    """只允许CONNECT；域名规则同时校验批准DNS快照和TLS SNI。
+
+    一个实例对应一份网络策略快照，构造后不再变化，可以同时处理多条连接；每条连接由一次`handle`
+    调用负责到底。实例不持有监听套接字，监听与关闭由使用它的一方负责。
+
+    Attributes:
+        snapshot: 用于授权的网络策略快照。
+        limits: 生效的时限与流量上限。
+        digest: 网关摘要，见`egress_gateway_digest`。
+    """
 
     def __init__(
         self,
@@ -154,6 +214,17 @@ class ManagedEgressGateway:
         connector: Connector = _connect,
         limits: EgressGatewayLimits | None = None,
     ) -> None:
+        """绑定一份选择性网络策略快照，并校验各项限额。
+
+        Args:
+            snapshot: limited或restricted模式的网络策略快照。
+            connector: 建立上游连接的函数；测试用它替换真实连接。
+            limits: 时限与流量上限；为None时用默认值。
+
+        Raises:
+            KernelError: `network_policy_unenforceable`（快照不是选择性模式）；
+                `network_policy_invalid`（时限不是有限正数，或字节上限不在1字节到16 GiB之间）。
+        """
         selected_limits = limits or EgressGatewayLimits()
         if snapshot.policy.mode not in {"limited", "restricted"}:
             raise KernelError("network_policy_unenforceable", "出口网关只接受选择性网络策略")
@@ -174,6 +245,16 @@ class ManagedEgressGateway:
         self._connector = connector
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """处理一条客户端连接直到它结束；签名符合`asyncio.start_server`的连接回调。
+
+        流程：在时限内读完请求头 → 只接受`CONNECT host:port HTTP/1.1`，其余回405 → 按快照授权
+        目标 → 依次尝试快照里的地址建立上游连接 → 回200 → 域名目标先读完ClientHello，SNI等于
+        CONNECT的主机名才把它原样发给上游 → 双向转发，直到任一方向结束、空闲超时或超过字节上限。
+        IP字面量目标不核对SNI。
+
+        目标被拒绝、超时或连接出错时，只要客户端连接还开着就回一个403，不说明原因。无论结果
+        如何，返回前都关闭客户端与上游两端。
+        """
         upstream_writer: asyncio.StreamWriter | None = None
         try:
             header = await asyncio.wait_for(
@@ -227,6 +308,7 @@ class ManagedEgressGateway:
             await writer.wait_closed()
 
     def _ip_protocol(self, host: str, port: int) -> DestinationProtocol:
+        """为IP字面量目标找出授权它的协议：先按https、再按tcp匹配CIDR规则，都不匹配则拒绝。"""
         for protocol in ("https", "tcp"):
             try:
                 authorized_addresses(self.snapshot, host, port, protocol)
@@ -238,6 +320,7 @@ class ManagedEgressGateway:
     async def _open(
         self, addresses: tuple[str, ...], port: int
     ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        """按顺序尝试已授权的各个地址，返回第一条连上的；全部失败或超时报`network_connect_failed`。"""
         for address in addresses:
             try:
                 return await asyncio.wait_for(
@@ -254,6 +337,11 @@ class ManagedEgressGateway:
         upstream_reader: asyncio.StreamReader,
         upstream_writer: asyncio.StreamWriter,
     ) -> None:
+        """在两端之间双向复制字节；任一方向结束（含出错）就取消另一方向。
+
+        两个方向各自计空闲超时与字节上限。复制中的错误只让转发结束，不向调用方抛出。
+        """
+
         async def copy(source: asyncio.StreamReader, target: asyncio.StreamWriter) -> None:
             observed = 0
             while data := await asyncio.wait_for(
@@ -276,6 +364,7 @@ class ManagedEgressGateway:
 
     @staticmethod
     async def _response(writer: asyncio.StreamWriter, status: int, reason: str) -> None:
+        """向仍打开的客户端连接写一个无正文的HTTP响应；写不出去时忽略。"""
         if writer.is_closing():
             return
         writer.write(

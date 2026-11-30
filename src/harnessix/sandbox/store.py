@@ -14,13 +14,27 @@ from harnessix.sqlite_database import (
     prepare_private_parent,
 )
 
+# 写入新库的存储版本；库里记录的是其他版本时拒绝打开。
 _SCHEMA_VERSION = "1"
 
 
 class SQLiteSandboxProfileStore:
-    """按内容摘要持久化不可变Sandbox Profile，不存储Secret或宿主路径。"""
+    """按内容摘要持久化不可变Sandbox Profile，不存储Secret或宿主路径。
+
+    一个实例持有一条同步SQLite连接，只能在创建它的线程里使用；用完由创建方`close`，
+    也可以当作上下文管理器。记录一经写入不再修改或删除。
+    """
 
     def __init__(self, path: str | Path) -> None:
+        """打开（必要时创建）Profile库，并核对存储版本。
+
+        Args:
+            path: 数据库文件路径；父目录不存在时创建。POSIX上目录收为0700、文件收为0600。
+
+        Raises:
+            KernelError: `sandbox_store_version`，库的存储版本不受本程序支持。
+            sqlite3.Error: 数据库无法打开或初始化；此时连接已关闭。
+        """
         self._path = Path(path)
         self._closed = False
         prepare_private_parent(self._path)
@@ -46,6 +60,16 @@ class SQLiteSandboxProfileStore:
         )
 
     def save(self, profile: ContainerSandboxProfile) -> None:
+        """保存一份Profile；同一摘要下已存有相同内容时什么也不做，可以重复调用。
+
+        入库前把Profile序列化后重新校验一遍，绕过校验构造出来的实例不能入库。
+        写入在一个`BEGIN IMMEDIATE`事务里完成，出错时回滚。
+
+        Raises:
+            KernelError: `sandbox_profile_invalid`（Profile不符合合同）；
+                `sandbox_profile_conflict`（该摘要下已存有不同的内容）。
+            sqlite3.Error: 数据库写入失败。
+        """
         checked = self._validate(profile)
         payload = checked.model_dump_json(warnings="error")
         try:
@@ -66,6 +90,12 @@ class SQLiteSandboxProfileStore:
             raise
 
     def load(self, digest: str) -> ContainerSandboxProfile:
+        """按摘要读出一份Profile；读出的记录要重新通过合同校验。
+
+        Raises:
+            KernelError: `sandbox_profile_not_found`（没有该摘要的记录）；
+                `sandbox_store_corrupt`（库里的记录已不符合合同）。
+        """
         row = self._db.execute(
             "SELECT payload FROM sandbox_profiles WHERE digest = ?", (digest,)
         ).fetchone()
@@ -78,6 +108,7 @@ class SQLiteSandboxProfileStore:
 
     @staticmethod
     def _validate(profile: ContainerSandboxProfile) -> ContainerSandboxProfile:
+        """把Profile序列化后重新构造一次，使跳过校验得到的实例在这里被拒绝。"""
         try:
             return ContainerSandboxProfile.model_validate_json(
                 profile.model_dump_json(warnings="error")
@@ -86,6 +117,7 @@ class SQLiteSandboxProfileStore:
             raise KernelError("sandbox_profile_invalid", "Sandbox Profile不符合契约") from None
 
     def close(self) -> None:
+        """关闭数据库连接；可以重复调用。"""
         if not self._closed:
             self._db.close()
             self._closed = True

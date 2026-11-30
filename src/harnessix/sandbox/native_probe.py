@@ -24,12 +24,16 @@ from harnessix.sandbox.native_contracts import (
     native_backend_for_platform,
 )
 
+# 后端可执行文件只在这些固定位置查找；bubblewrap按顺序取第一个可执行的。
 SEATBELT_EXECUTABLE = Path("/usr/bin/sandbox-exec")
 BUBBLEWRAP_CANDIDATES = (Path("/usr/bin/bwrap"), Path("/usr/local/bin/bwrap"))
+# 每条预检命令的超时；超时按预检失败处理。
 _PREFLIGHT_TIMEOUT_SECONDS = 10.0
+# 预检用的最小Seatbelt策略：默认拒绝，只放行执行、fork与读文件。
 _SEATBELT_PREFLIGHT_POLICY = (
     "(version 1)(deny default)(allow process-exec)(allow process-fork)(allow file-read*)"
 )
+# 预检用的bubblewrap参数：固定标志与正式执行相同，在只读根文件系统上运行`/bin/true`。
 _BUBBLEWRAP_PREFLIGHT = (
     "--ro-bind",
     "/",
@@ -51,10 +55,12 @@ _NAMESPACE_DENIED = re.compile(
     r"namespace|uid map|setting up uid|operation not permitted|permission denied",
     re.IGNORECASE,
 )
+# 判断当前进程是否已在Seatbelt沙箱内的函数；测试用它注入结果。
 NestedSandboxCheck = Callable[[], bool]
 
 
 def native_sandbox_platform() -> NativeSandboxPlatform:
+    """按`sys.platform`把当前系统归为`macos`、`linux`或`other`。"""
     if sys.platform == "darwin":
         return "macos"
     if sys.platform.startswith("linux"):
@@ -76,6 +82,7 @@ def seatbelt_already_applied() -> bool:
 
 
 def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """默认的预检执行器：环境只有固定的PATH与`LANG=C`；失败原因按stderr的英文报错归类。"""
     return subprocess.run(
         argv,
         capture_output=True,
@@ -94,7 +101,20 @@ def probe_native_sandbox(
     bubblewrap_candidates: Sequence[Path] = BUBBLEWRAP_CANDIDATES,
     seatbelt_executable: Path = SEATBELT_EXECUTABLE,
 ) -> HostSandboxProbeV2:
-    """探测当前平台唯一对应的后端；任何异常都折算为不可用原因码。"""
+    """探测当前平台唯一对应的后端；任何异常都折算为不可用原因码。
+
+    Args:
+        platform: 要探测的平台；默认取当前系统。
+        runner: 执行预检命令的函数。
+        nested: 判断当前进程是否已在Seatbelt沙箱内的函数。
+        bubblewrap_candidates: 查找bwrap的固定路径。
+        seatbelt_executable: sandbox-exec的路径。后四项供测试替换。
+
+    Returns:
+        探测结果。可用时原因码是`verified`；不可用时原因码说明缺了什么：
+        `*_not_installed`、`seatbelt_nested_unavailable`、`*_preflight_failed`、
+        `bubblewrap_namespaces_denied`或`native_backend_platform_mismatch`。
+    """
 
     kind = native_sandbox_platform() if platform is None else platform
     backend = native_backend_for_platform(kind)
@@ -108,6 +128,10 @@ def probe_native_sandbox(
 def _probe_seatbelt(
     executable: Path, runner: ProbeRunner, nested: NestedSandboxCheck
 ) -> HostSandboxProbeV2:
+    """探测Seatbelt：确认sandbox-exec存在并记下身份，再用最小策略运行`/usr/bin/true`。
+
+    当前进程已在Seatbelt沙箱内时不运行预检，直接报`seatbelt_nested_unavailable`。
+    """
     if not (executable.is_file() and os.access(executable, os.X_OK)):
         return _result("macos", "seatbelt", reason="seatbelt_not_installed")
     try:
@@ -131,6 +155,10 @@ def _probe_seatbelt(
 
 
 def _probe_bubblewrap(candidates: Sequence[Path], runner: ProbeRunner) -> HostSandboxProbeV2:
+    """探测bubblewrap：取第一个可执行的候选，记下解析后文件的身份与版本，再运行一次最小沙箱。
+
+    预检失败时按stderr区分“不能创建命名空间”与其他原因。
+    """
     executable = next(
         (path for path in candidates if path.is_file() and os.access(path, os.X_OK)), None
     )
@@ -169,6 +197,7 @@ def _result(
     identity: str | None = None,
     version: str | None = None,
 ) -> HostSandboxProbeV2:
+    """组装探测结果并算出摘要；原因码是`verified`时才标记可用并附上该后端的保证清单。"""
     available = reason == "verified"
     candidate = HostSandboxProbeV2.model_construct(
         platform=platform,

@@ -31,6 +31,8 @@ NativeGuarantee = Literal[
     "process_group_terminated",
 ]
 
+# 每个后端在探测通过后声明的保证清单，按字母序排列；可用的`HostSandboxProbeV2`必须带的正是
+# 对应后端的这一份。
 NATIVE_GUARANTEES: dict[NativeSandboxBackend, tuple[NativeGuarantee, ...]] = {
     "seatbelt": (
         "configured_proxy_ports_blocked",
@@ -55,16 +57,19 @@ NATIVE_GUARANTEES: dict[NativeSandboxBackend, tuple[NativeGuarantee, ...]] = {
         "writes_confined",
     ),
 }
+# 每个平台唯一对应的后端；其余平台没有原生沙箱。
 _PLATFORM_BACKEND: dict[NativeSandboxPlatform, NativeSandboxBackend | None] = {
     "macos": "seatbelt",
     "linux": "bubblewrap",
     "other": None,
 }
 _REASON_CODE = r"^[a-z][a-z0-9_.-]{0,127}$"
+# 合同里每条路径的UTF-8字节上限。
 _MAX_PATH_BYTES = 4096
 
 
 def native_backend_for_platform(platform: NativeSandboxPlatform) -> NativeSandboxBackend | None:
+    """返回该平台唯一对应的原生沙箱后端：macOS是Seatbelt，Linux是bubblewrap，其余平台为None。"""
     return _PLATFORM_BACKEND[platform]
 
 
@@ -89,6 +94,10 @@ def path_within(path: str, root: str) -> bool:
     return path == root or root == "/" or path.startswith(root + "/")
 
 
+# 由`native_probe.probe_native_sandbox`产生。产品配置据它决定原生沙箱Profile是否可用，
+# 每条命令启动前再按`executable_identity`复核后端文件没有变化。
+# 不变量：后端与平台对应；可用时原因码是verified，并带完整身份与该后端的保证清单；不可用时
+# 不带保证项；可执行文件路径规范；摘要与内容一致。
 class HostSandboxProbeV2(SandboxContract):
     """一次探测的结果：后端是否可用、身份、原因码与实际生效的保证项。"""
 
@@ -105,6 +114,7 @@ class HostSandboxProbeV2(SandboxContract):
 
     @model_validator(mode="after")
     def consistent_probe(self) -> Self:
+        """校验后端与平台对应、可用性同身份和保证清单相符，且摘要与内容一致。"""
         if self.backend != native_backend_for_platform(self.platform):
             raise ValueError("沙箱后端与平台不一致")
         identified = (
@@ -130,9 +140,15 @@ class HostSandboxProbeV2(SandboxContract):
 
 
 def host_sandbox_probe_v2_digest(probe: HostSandboxProbeV2) -> str:
+    """重算探测结果的内容摘要（不含`digest`字段本身）。"""
     return canonical_digest(probe.model_dump(mode="json", exclude={"digest"}, warnings="error"))
 
 
+# 由`native_policy.build_native_sandbox_policy`从本机事实推导；`seatbelt.py`与`bubblewrap.py`
+# 各自把它翻译成后端参数。
+# 不变量：全部路径是规范绝对路径，三个路径集合各自去重并升序；可写目录包含两个私有目录，
+# 读写模式下还包含工作区，只读模式下不含；可写目录不能是根目录、HOME或HOME的上级，
+# 也不能落在拒读路径之内；拦截端口只用于Seatbelt；摘要与内容一致。
 class NativeSandboxPolicy(SandboxContract):
     """一个工作区、一个后端的完整文件与网络边界；后端只把它翻译成各自的参数。
 
@@ -146,11 +162,15 @@ class NativeSandboxPolicy(SandboxContract):
     home: str
     workspace: str
     workspace_mode: NativeWorkspaceMode
+    # 按工作区隔离的私有临时目录与缓存目录；沙箱内命令的TMPDIR与各类缓存变量指向它们。
     private_tmp: str
     private_cache: str
     writable_roots: tuple[str, ...] = Field(min_length=2, max_length=16)
+    # 必须保持只读的路径：位于可写目录之内的Git目录，以及只读模式下的工作区。
     read_only_roots: tuple[str, ...] = Field(default=(), max_length=8)
+    # 读写都拒绝的路径：凭据、命令历史、Harnessix自身的状态等。
     denied_paths: tuple[str, ...] = Field(max_length=128)
+    # 是否拒绝访问工作区内的`.env`与`.env.*`文件。
     deny_workspace_env_files: bool
     # 仅Seatbelt：放行宿主回环时单独拒绝的已配置代理端口（ADR 0111第2.4节）。
     blocked_loopback_ports: tuple[int, ...] = Field(default=(), max_length=16)
@@ -158,6 +178,7 @@ class NativeSandboxPolicy(SandboxContract):
 
     @model_validator(mode="after")
     def consistent_policy(self) -> Self:
+        """校验路径规范有序、可写范围不越界也不与拒读路径重叠、拦截端口合法，且摘要与内容一致。"""
         paths = (
             self.home,
             self.workspace,
@@ -196,4 +217,5 @@ class NativeSandboxPolicy(SandboxContract):
 
 
 def native_sandbox_policy_digest(policy: NativeSandboxPolicy) -> str:
+    """重算沙箱策略的内容摘要（不含`digest`字段本身）。"""
     return canonical_digest(policy.model_dump(mode="json", exclude={"digest"}, warnings="error"))

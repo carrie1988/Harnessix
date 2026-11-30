@@ -19,17 +19,22 @@ from harnessix.sandbox.native_policy import is_workspace_env_file
 
 # 与ProcessSpec.argv的项数上限一致（测试守护两者不漂移）。
 PROCESS_ARGV_LIMIT = 128
+# 每次都带的隔离标志：隔离全部命名空间（含网络）、随父进程退出、新会话、去除全部capability。
 _FIXED_FLAGS = ("--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL")
 # 宿主运行时目录：含Docker、D-Bus、ssh-agent等Unix套接字，换成私有tmpfs。
 _HIDDEN_RUNTIME_ROOTS = ("/tmp", "/run", "/var/run")
+# 每条Git清单命令的超时；超时或失败时改用目录遍历查找`.env`。
 _GIT_TIMEOUT_SECONDS = 10.0
+# Git清单输出的字节上限；超过时不能保证找全`.env`，失败关闭。
 _GIT_OUTPUT_LIMIT = 64 * 1024 * 1024
+# 非Git工作区的遍历界限：最多深入8层目录、累计5万个条目；条目超限时失败关闭。
 _WALK_MAX_DEPTH = 8
 _WALK_MAX_ENTRIES = 50_000
 # 非Git工作区不深入的依赖与构建目录，对应Git工作区“整体被忽略的目录不深入”。
 _WALK_SKIPPED_DIRECTORIES = frozenset(
     {".git", "node_modules", ".venv", "venv", "__pycache__", "target", "build", "dist", ".tox"}
 )
+# 私有缓存目录下那个用来遮盖拒读目录的空目录的名字。
 EMPTY_MASK_DIRECTORY = ".empty"
 
 
@@ -84,7 +89,21 @@ def bubblewrap_argv(
     env_files: Sequence[str] = (),
     hidden_roots: Sequence[str] = ("/tmp", "/run"),
 ) -> tuple[str, ...]:
-    """翻译完整argv；超出ProcessSpec项数上限时失败关闭，不截断任何遮盖。"""
+    """翻译完整argv；超出ProcessSpec项数上限时失败关闭，不截断任何遮盖。
+
+    Args:
+        policy: bubblewrap后端的沙箱策略。
+        executable: bwrap的路径。
+        command: 沙箱内要执行的命令行；工作目录是策略里的工作区。
+        masks: 启动前确定的拒读路径遮盖。
+        env_files: 要用`/dev/null`遮盖的工作区`.env`文件。
+        hidden_roots: 换成私有tmpfs的宿主运行时目录。
+
+    Raises:
+        KernelError: `sandbox_backend_mismatch`（策略不属于bubblewrap后端）；
+            `sandbox_policy_too_large`（不算`.env`遮盖就已超过argv项数上限）；
+            `workspace_secret_files_unmaskable`（加上`.env`遮盖后超过上限）。
+    """
 
     if policy.backend != "bubblewrap":
         raise KernelError("sandbox_backend_mismatch", "策略不属于bubblewrap后端")
@@ -113,7 +132,12 @@ def bubblewrap_argv(
 
 
 def prepare_private_directories(policy: NativeSandboxPolicy) -> None:
-    """每条命令前清空私有TMPDIR，并确保私有缓存与空遮盖目录存在。"""
+    """每条命令前清空私有TMPDIR，并确保私有缓存与空遮盖目录存在。
+
+    Raises:
+        KernelError: `sandbox_path_invalid`，私有临时目录是符号链接、空遮盖目录里有内容，
+            或目录无法创建与清空。
+    """
 
     tmp = Path(policy.private_tmp)
     cache = Path(policy.private_cache)
@@ -137,6 +161,16 @@ def workspace_env_files(workspace: Path, *, git: Path | None) -> tuple[str, ...]
 
     Git工作区列出已跟踪、未跟踪与被忽略的文件，整体被忽略的目录不深入；
     非Git工作区跳过常见依赖与构建目录、只查8层以内，条目超限时失败关闭。
+
+    Args:
+        workspace: 工作区根目录。
+        git: Git可执行文件；为None，或Git命令失败、超时时，改用目录遍历。
+
+    Returns:
+        需要遮盖的`.env`文件的绝对路径，去重并升序。
+
+    Raises:
+        KernelError: `workspace_secret_files_unmaskable`，清单或遍历超出查找上限。
     """
 
     if git is not None:
@@ -161,6 +195,10 @@ _GIT_LISTINGS = (
 
 
 def _git_env_files(workspace: Path, git: Path) -> tuple[str, ...] | None:
+    """用Git清单找出工作区内的`.env`文件；Git命令失败或超时时返回None，由调用方改用遍历。
+
+    Git在不读用户与系统配置、不取可选锁、不提示输入的环境里运行，并关闭fsmonitor。
+    """
     paths: set[str] = set()
     for listing in _GIT_LISTINGS:
         argv = (str(git), "-c", "core.fsmonitor=false", "-C", str(workspace), *listing)
@@ -200,6 +238,7 @@ def _git_env_files(workspace: Path, git: Path) -> tuple[str, ...] | None:
 
 
 def _walk_env_files(workspace: Path) -> tuple[str, ...]:
+    """遍历工作区查找`.env`文件：不跟随符号链接，跳过常见依赖与构建目录，不超过深度界限。"""
     paths: set[str] = set()
     seen = 0
     root_depth = len(workspace.parts)

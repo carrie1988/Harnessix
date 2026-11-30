@@ -1,4 +1,12 @@
-"""Sandbox与网络隔离：把Sandbox计划装配为统一Process Runtime。"""
+"""Sandbox与网络隔离：把Sandbox计划装配为统一Process Runtime。
+
+`ContainerProcessRuntime`把`ContainerCommandBuilder`（生成引擎argv、查询与删除容器）同Process
+Supervisor（拉起并监督进程、持久化Lease与输出）接在一起：容器里的命令在宿主上就是一个受监督的
+引擎CLI进程，超时、取消、输出持久化与崩溃恢复都沿用Supervisor的实现；本模块在此之上保证每次
+执行结束后容器与工作区副本已被删除。
+
+本模块自身不持久化任何状态，也不解释命令的输出。
+"""
 
 from __future__ import annotations
 
@@ -38,17 +46,35 @@ from harnessix.sandbox.contracts import (
 from harnessix.secrets.provider import ResolvedSecretEnvironment
 from harnessix.workspace.contracts import ResourceAccess
 
+# 容器运行时可以搭配的Process Supervisor；两个平台的实现对它来说没有区别。
 ProcessSupervisor = PosixProcessSupervisor | WindowsProcessSupervisor
 
 
 @dataclass(frozen=True, slots=True)
 class PreparedSupervisedContainer:
+    """`ContainerProcessRuntime.prepare`的结果：一次容器执行在交给Process Supervisor之前的备料。
+
+    Attributes:
+        launch: 引擎argv、非Secret环境与Secret引用。
+        process: 交给Process Owner的进程规格：argv是完整的引擎命令行，process_id与各项限额
+            沿用执行合同里的进程规格。
+        binding: 把计划指纹、上面的进程规格与Owner能力绑在一起的启动绑定。
+    """
+
     launch: PreparedContainerLaunch = field(repr=False)
     process: ProcessSpec = field(repr=False)
     binding: ProcessLaunchBinding
 
 
 class SupervisedContainerProcess:
+    """一次运行中容器执行的句柄：操作转发给底层`SupervisedProcess`，并保证结束时清理容器。
+
+    由`ContainerProcessRuntime.start`创建。“清理”指强制删除容器、确认它已不存在并删除工作区副本
+    （`ContainerCommandBuilder.cleanup_container`），在`wait`返回或被取消时以及`aclose`时进行。
+    清理成功一次后不再重复；多个协程同时触发时由锁保证只做一次；失败时抛出
+    `process_cleanup_failed`，下一次触发会重试。
+    """
+
     def __init__(
         self,
         process: SupervisedProcess,
@@ -65,28 +91,44 @@ class SupervisedContainerProcess:
 
     @property
     def lease(self) -> ProcessLease:
+        """返回句柄最近一次观察到的Lease；不向Owner刷新。"""
         return self._process.lease
 
     @property
     def launch_argv(self) -> tuple[str, ...]:
+        """返回实际交给Process Owner执行的引擎命令行；其中没有Secret的值。"""
         return self._launch_argv
 
     async def refresh(self) -> ProcessLease:
+        """读取Owner的最新回执并推进Lease，返回更新后的Lease；不触发容器清理。"""
         return await self._process.refresh()
 
     async def send_stdin(self, data: bytes) -> None:
+        """向引擎CLI进程的stdin写入一段字节；大小限制与错误同`SupervisedProcess.send_stdin`。"""
         await self._process.send_stdin(data)
 
     async def close_stdin(self) -> None:
+        """关闭引擎CLI进程的stdin。"""
         await self._process.close_stdin()
 
     async def stop(self) -> None:
+        """请求Owner停止引擎CLI进程；不等它结束，也不清理容器，清理由之后的`wait`或`aclose`完成。"""
         await self._process.stop()
 
     async def output(self, stream: Literal["stdout", "stderr"]) -> bytes:
+        """读取Owner已持久化的stdout或stderr前缀；校验与错误同`SupervisedProcess.output`。"""
         return await self._process.output(stream)
 
     async def wait(self, cancel: CancelToken | None = None) -> ProcessLease:
+        """等到进程进入终态，清理容器后返回终态Lease。
+
+        `cancel`被触发时，底层句柄请求停止并继续等到终态。协程自身被取消时，底层句柄同样先停止
+        进程并等到终态，这里再在`shield`保护下完成容器清理，然后重新抛出取消。
+
+        Raises:
+            KernelError: `process_cleanup_failed`，进程已结束但不能证明容器已删除；
+                在取消路径上它会取代`CancelledError`。
+        """
         try:
             lease = await self._process.wait(cancel)
         except asyncio.CancelledError:
@@ -96,10 +138,12 @@ class SupervisedContainerProcess:
         return lease
 
     async def aclose(self) -> None:
+        """停止仍在运行的进程并等它结束，释放底层句柄，然后清理容器；可以重复调用。"""
         await self._process.aclose()
         await self._cleanup()
 
     async def _cleanup(self) -> None:
+        """在锁内删除容器与工作区副本，成功后记为已清理；失败时不记，留给下一次触发重试。"""
         async with self._cleanup_lock:
             if self._cleaned:
                 return
@@ -128,6 +172,18 @@ class _ContainerProcessObservation:
         return self._supervisor.capability
 
     async def reconcile(self, execution: ContainerExecutionSpec) -> ProcessLease:
+        """收敛一次没有句柄可用的容器执行：先让Supervisor把Lease推进到终态，再清理容器。
+
+        用于上次运行中断后的恢复。不会重新执行命令；仍未结束的Lease由Supervisor按Owner回执推进，
+        等不到终态时标记为`unknown`。
+
+        Returns:
+            收敛后的Lease。
+
+        Raises:
+            KernelError: `process_lease_not_found`（这次执行从未登记Lease，此时也不清理容器）；
+                `process_cleanup_failed`（不能证明容器已删除）。
+        """
         lease = await self._supervisor.reconcile(execution.process.process_id)
         await asyncio.to_thread(self._builder.cleanup_container, execution)
         return lease
@@ -160,6 +216,17 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
         egress: ManagedEgressBinding | None = None,
     ) -> PreparedSupervisedContainer:
+        """核对并物化一次容器执行，得到引擎argv、交给Owner的进程规格与启动绑定；不启动任何东西。
+
+        在`ContainerCommandBuilder.prepare`的全部核对之外，还要求执行合同绑定的就是当前Supervisor
+        的Owner能力，并且总是在返回前重新取证选择性网络。参数含义同
+        `ContainerCommandBuilder.prepare`。同步阻塞（会运行引擎CLI）。
+
+        Raises:
+            KernelError: `process_capability_mismatch`（执行合同绑定的不是当前Owner能力，
+                或计划的平台与Owner不同）；`sandbox_capability_mismatch`；`process_spec_invalid`；
+                `process_binding_invalid`；其余同`ContainerCommandBuilder.prepare`。
+        """
         capability = self._supervisor.capability
         if execution.owner_capability_digest != capability.digest:
             raise KernelError("process_capability_mismatch", "Container未绑定当前Process owner能力")
@@ -220,6 +287,21 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
         egress: ManagedEgressBinding | None = None,
     ) -> SupervisedContainerProcess:
+        """启动一次容器执行并返回它的句柄。
+
+        顺序是：确认引擎里没有同身份的容器（并删掉遗留的工作区副本）→ `prepare`完成全部核对 →
+        快照模式下复制工作区 → Process Supervisor登记Lease并拉起引擎CLI。后两步失败或被取消时，
+        先清理同身份的容器与工作区副本，再抛出原来的错误；清理本身失败则抛出清理错误。
+        参数含义同`ContainerCommandBuilder.prepare`。
+
+        Returns:
+            运行中容器的句柄。调用方必须对它`wait`或`aclose`，容器与工作区副本才会被清理。
+
+        Raises:
+            KernelError: `process_already_exists`（同身份的容器或Lease已经存在，不自动重放）；
+                `sandbox_workspace_invalid`（无法创建工作区副本）；`process_launch_failed`；
+                `process_cleanup_failed`；其余同`prepare`与Supervisor的`start_prepared`。
+        """
         await asyncio.to_thread(self._builder.ensure_container_absent, execution)
         prepared = await asyncio.to_thread(
             self.prepare,
@@ -274,6 +356,14 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         egress: ManagedEgressBinding | None = None,
         cancel: CancelToken | None = None,
     ) -> ProcessLease:
+        """启动一次容器执行并等到终态，返回终态Lease；返回时容器与工作区副本已清理。
+
+        Args:
+            cancel: 被触发后请求停止进程，仍等到终态才返回。其余参数同`start`。
+
+        Raises:
+            KernelError: 同`start`与`SupervisedContainerProcess.wait`。
+        """
         handle = await self.start(
             plan,
             checkpoint,
