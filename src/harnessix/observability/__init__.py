@@ -29,7 +29,8 @@ def build_observability(
 
     Raises:
         RuntimeError: 给出了`endpoint`但没有安装可选依赖`harnessix[observability]`。
-        ValueError: 服务名为空或导出间隔不是正数。
+        ValueError: 给出了`endpoint`，且服务名为空或导出间隔不是正数；`endpoint`为None时
+            不校验这两个参数。
     """
     if endpoint is None:
         return NoOpObservability()
