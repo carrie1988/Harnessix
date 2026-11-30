@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 83
+version: 84
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -59,6 +59,13 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：主请求的输出上限只取Context Planner预留的Token
+
+- [`model_request.ModelRequestBuilder.build_step_request`](../../src/harnessix/agent/model_request.py)：配置了Context Planner时，本步的输出上限直接取`ContextLimits.reserved_output_tokens`（Provider的Token，产品里等于Profile链的`max_output_tokens`），不再与`Budget.max_output_chars`（Unicode字符数）取较小者。之后照旧与Token预算剩余量取较小者写入`ModelRequest.remaining_tokens`，同一个值也是每次尝试的保守预留（`model_sampling`）。
+- `max_output_chars`仍只限制流里的正文与工具参数（`model_output_too_large`）和单个工具结果（`tool_output_too_large`）。
+- 未配置Context Planner的内核用法维持原值（`max_output_chars`的数值）：内核没有以Token计的输出上限来源，改为剩余的全部Token预算会让每次尝试的预留占满预算，同一步里的重试全部被拒绝。
+- 用户可见：单步输出字符上限设得比Profile的输出Token小时，思考模型不再被提前截断；Profile输出上限超过65536时按配置生效。产品默认配置的请求不变。回归见`tests/product_config/test_agent_context.py`（`test_main_request_output_limit_comes_from_profile_tokens_not_output_chars`）。
 
 ## 当前增量：无人值守运行在开头告知上限（ADR 0180）
 
@@ -1224,6 +1231,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 84 | 输出上限取值修复 | 2026-11-30 | 有Context Planner时主请求的输出上限只取`reserved_output_tokens`，`max_output_chars`（字符数）不再压低它；未配置Planner的内核用法不变 |
 | 83 | ADR 0179增量 | 2026-11-28 | 提案阶段的Patch结构修复：delete条目多带的`content`与任意`mode`去掉（`call_repair._repair_patch_file`；带值的`edits`不改，照常拒绝）；`AgentRuntime.__init__`的五个布尔开关改用`_switch`统一校验，错误码与说明不变 |
 | 82 | ADR 0180增量 | 2026-11-28 | `limits_notice`：Turn首个请求之前写上限说明（时限、调用上限、到上限即中止且没有最终答复）；开启后预算关口说明在没有`history_notes`时也落为历史；最后一个关口写明后果；不做自动收尾 |
 | 81 | ADR 0182增量 | 2026-11-28 | 主动压缩的摘要第一次被截断后不按历史增长退避，下一步改用写明输出容量的请求重试（`concise_summary_text`、`_concise_summary_turns`）；写明容量仍被截断才退避；每个主步骤之前仍至多一次摘要请求 |
