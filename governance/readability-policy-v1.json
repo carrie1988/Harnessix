@@ -227,12 +227,8 @@
       "max_decision_complexity": 23
     },
     "harnessix.processes.runtime:HostProcessRuntime": {
-      "max_lines": 254,
+      "max_lines": 207,
       "max_decision_complexity": 0
-    },
-    "harnessix.processes.runtime:HostProcessRuntime.__init__": {
-      "max_lines": 65,
-      "max_decision_complexity": 21
     },
     "harnessix.processes.supervision_store:SQLiteProcessLeaseStore": {
       "max_lines": 184,
