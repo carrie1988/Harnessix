@@ -46,6 +46,7 @@ class InFlightRequest:
 
     @property
     def phase_label(self) -> str:
+        """所处阶段的界面文案，例如“思考中”。"""
         return _PHASE_LABELS[self.phase]
 
     @property
@@ -58,6 +59,7 @@ class InFlightRequest:
 
     @property
     def total_tokens(self) -> int:
+        """这次请求估算的Token数：输入加已生成的输出。"""
         return self.input_tokens + self.output_tokens
 
 

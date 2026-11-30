@@ -1,4 +1,10 @@
-"""领域交互的Artifact验证与Agent Protocol命令适配。"""
+"""领域交互的执行：读取并核对审批证据，把审批、回答、取消与补充说明变成协议命令。
+
+每个操作都先用当前视图复核身份（窗口打开之后状态可能已经变化）；复核不过就不分配命令身份、
+不发送任何请求。命令发出之后重新读取Thread，返回最新视图。
+
+本模块不负责：决定何时发起交互（Controller与界面）、自动审批规则（`approval_automation`）。
+"""
 
 from __future__ import annotations
 
@@ -45,15 +51,19 @@ from harnessix.protocol.contracts import (
 from harnessix.sdk import AgentClient, AgentSDKError
 from harnessix.sdk.approval_response import respond_approval_or_close_expired
 
+# 终端界面提交审批决定时使用的审批人标识。
 LOCAL_APPROVAL_ACTOR: Final = "harnessix-code-local-user"
 
 
 class _EvidenceFailure(Exception):
+    """读取差异证据时的失败，带稳定错误码；只在本模块内使用，最终转成“证据不可用”而不向上抛出。"""
+
     def __init__(self, code: str) -> None:
         self.code = code
 
 
 def _validate_reference(reference: PublicArtifactRef) -> None:
+    """只接受完整存档、格式为jsonl/v1的差异引用；其余按差异不可用处理。"""
     if not reference.complete or reference.format != "jsonl/v1":
         raise _EvidenceFailure("diff_unavailable")
 
@@ -63,6 +73,18 @@ async def _read_artifact(
     thread_id: UUID,
     reference: PublicArtifactRef,
 ) -> tuple[str, int]:
+    """把一个差异Artifact完整读出并逐项核对，任何不一致都拒绝使用。
+
+    逐页核对：返回的引用与审批绑定的引用相同、偏移连贯、每页以换行结尾且条数不超限；读完后核对
+    总记录数、UTF-8字节数与SHA-256都和引用一致。页数有上限，超过即视为分页没有推进。
+
+    Returns:
+        （完整正文，记录数）。
+
+    Raises:
+        _EvidenceFailure: `diff_unavailable`——引用不完整，或服务端没有提供Artifact分页；
+            `artifact_reference_changed`、`artifact_pagination_stalled`、`artifact_integrity_failed`。
+    """
     _validate_reference(reference)
 
     async def read(client: AgentClient) -> tuple[str, int]:
@@ -127,6 +149,14 @@ async def _respond_approval(
     evidence: ApprovalEvidence | None,
     intent: RespondApprovalIntent,
 ) -> ProductViewState:
+    """复核身份与证据后提交一次审批决定，返回提交后的Thread视图。
+
+    审批已经过期时由`respond_approval_or_close_expired`续跑同一Turn，使它以时限失败结束。
+
+    Raises:
+        ProductUIError: `approval_stale`——审批身份已经变化；`approval_decision_invalid`——决定或
+            原因不合法；`approval_evidence_required`——证据不完整时试图批准。
+    """
     review = approval_review(view, evidence)
     if review.pending.binding != intent.binding:
         raise ProductUIError("approval_stale", "审批身份已经变化")
@@ -164,6 +194,12 @@ async def _respond_question(
     view: ProductViewState | None,
     intent: RespondQuestionIntent,
 ) -> ProductViewState:
+    """复核身份后提交回答（去掉首尾空白），返回提交后的Thread视图。
+
+    Raises:
+        ProductUIError: `question_stale`——问题身份已经变化；`question_answer_invalid`——回答为空
+            或超过4000字符。
+    """
     pending = pending_question(view)
     if pending is None or pending.binding != intent.binding:
         raise ProductUIError("question_stale", "问题身份已经变化")
@@ -191,6 +227,11 @@ async def _cancel_turn(
     view: ProductViewState | None,
     intent: CancelTurnIntent,
 ) -> ProductViewState:
+    """复核身份后取消Turn，返回提交后的Thread视图。
+
+    Raises:
+        ProductUIError: `turn_control_stale`——Turn身份已经变化，或已经不可取消。
+    """
     control = active_turn_control(view)
     if control is None or control.binding != intent.binding or not control.can_cancel:
         raise ProductUIError("turn_control_stale", "当前Turn已经不可取消")
@@ -212,6 +253,12 @@ async def _steer_turn(
     view: ProductViewState | None,
     intent: SteerTurnIntent,
 ) -> ProductViewState:
+    """复核身份后向Turn追加补充说明，返回提交后的Thread视图。
+
+    Raises:
+        ProductUIError: `turn_control_stale`——Turn身份已经变化，或已经不接受补充说明；
+            `steering_invalid`——说明为空或超长。
+    """
     control = active_turn_control(view)
     if control is None or control.binding != intent.binding or not control.can_steer:
         raise ProductUIError("turn_control_stale", "当前Turn已经不可补充输入")
@@ -236,7 +283,11 @@ async def _steer_turn(
 
 
 class InteractionService:
-    """在Controller单Actor内复核交互身份并调用受控Session边界。"""
+    """领域交互的执行入口，由Controller在它的Actor任务里逐个调用。
+
+    不保存状态：每次调用都由调用方传入当前视图。提交类的方法先复核、再向Session领取命令身份、
+    然后发送；复核失败时不消耗命令身份。连接中断时`AgentSDKError`原样抛出，由Controller处理。
+    """
 
     def __init__(self, session: RecoverableAgentSession) -> None:
         self._session = session
@@ -246,6 +297,23 @@ class InteractionService:
         view: ProductViewState | None,
         binding: ApprovalBinding,
     ) -> ApprovalEvidence:
+        """为当前待决审批准备证据；需要差异存档时把它读出并核对。
+
+        不需要读取时（证据是内联的、这类审批不要求证据，或本来就不可用）直接返回默认证据。读取超时、
+        分页或完整性核对失败时，返回状态为UNAVAILABLE、带错误码的证据而不抛出：界面据此禁用批准，
+        拒绝仍然可用。
+
+        Args:
+            view: 当前Thread视图。
+            binding: 打开窗口时看到的审批身份。
+
+        Returns:
+            与`binding`绑定的证据。
+
+        Raises:
+            ProductUIError: `approval_stale`——当前没有待决审批，或它的身份已不是`binding`。
+            AgentSDKError: 读取期间连接已经中断。
+        """
         review = approval_review(view, None)
         if review.pending.binding != binding:
             raise ProductUIError("approval_stale", "审批身份已经变化")
@@ -294,6 +362,7 @@ class InteractionService:
         evidence: ApprovalEvidence | None,
         intent: RespondApprovalIntent,
     ) -> ProductViewState:
+        """复核身份与证据后提交审批决定（见`_respond_approval`）。"""
         return await _respond_approval(self._session, view, evidence, intent)
 
     async def respond_question(
@@ -301,6 +370,7 @@ class InteractionService:
         view: ProductViewState | None,
         intent: RespondQuestionIntent,
     ) -> ProductViewState:
+        """复核身份后提交对提问的回答（见`_respond_question`）。"""
         return await _respond_question(self._session, view, intent)
 
     async def cancel_turn(
@@ -308,6 +378,7 @@ class InteractionService:
         view: ProductViewState | None,
         intent: CancelTurnIntent,
     ) -> ProductViewState:
+        """复核身份后取消Turn（见`_cancel_turn`）。"""
         return await _cancel_turn(self._session, view, intent)
 
     async def steer_turn(
@@ -315,4 +386,5 @@ class InteractionService:
         view: ProductViewState | None,
         intent: SteerTurnIntent,
     ) -> ProductViewState:
+        """复核身份后向Turn追加补充说明（见`_steer_turn`）。"""
         return await _steer_turn(self._session, view, intent)

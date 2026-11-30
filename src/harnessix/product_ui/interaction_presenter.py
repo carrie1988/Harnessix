@@ -1,4 +1,11 @@
-"""Textual交互编排：Modal只返回值，领域决定只通过Controller。"""
+"""Textual交互编排：决定何时打开哪个弹窗，并把弹窗返回的选择交给Controller。
+
+弹窗（`interaction_screens`）只返回值；批准、回答、取消与补充说明都作为Intent经Controller执行。
+这里另外负责两件界面层的事：审批与提问出现后自动弹窗（每项只弹一次），以及本轮要求收尾之后
+不再请用户审批。
+
+本模块不负责：领域校验与协议命令（`interaction_service`）、自动审批规则（`approval_automation`）。
+"""
 
 from __future__ import annotations
 
@@ -37,6 +44,7 @@ from harnessix.product_ui.interactions import (
 from harnessix.product_ui.projection import ProductViewState
 from harnessix.product_ui.turn_pacing import wrap_up
 
+# 自动弹窗的种类；取值同时是打开它的应用动作名。
 PromptKind = Literal["approval", "question"]
 # 审批出现后等待片刻再弹窗：沙箱策略或“自动接受修改”通常在这之前就已决定，避免弹窗一闪而过。
 AUTO_PROMPT_DELAY_SECONDS = 2.0
@@ -80,6 +88,11 @@ class PendingDecisions:
         return wrap_up_requested(view) or (turn is not None and turn.turn_id in self._wrapping_up)
 
     def next_prompt(self) -> tuple[PromptKind, ApprovalBinding | QuestionBinding] | None:
+        """下一个该请用户处理的弹窗及其身份：审批优先于提问；没有时返回`None`。
+
+        本轮已要求收尾时不再返回审批；交互状态暂时不一致（事件分页之间）时也返回`None`，
+        等下一次更新再判断。
+        """
         view = self._controller.state.thread_view
         try:
             approval, question = pending_approval(view), pending_question(view)
@@ -143,6 +156,7 @@ class InteractionPresenter:
             )
 
     async def _prompt_now(self, can_open: Callable[[], bool]) -> None:
+        """定时器到点：仍有同一项待处理、此前没有弹过、界面空闲时，执行对应的应用动作打开它。"""
         self._prompt_timer = None
         pending = self._decisions.next_prompt()
         if pending is None or pending[1] in self._prompted or not can_open():
@@ -152,6 +166,14 @@ class InteractionPresenter:
         await self._app.run_action(pending[0])
 
     async def approval(self) -> None:
+        """打开当前待决审批的窗口，把用户的选择（批准、拒绝或收尾）交给Controller。
+
+        先经Controller读取差异证据；读取期间审批已被处理（按收尾拒绝或规则放行）时不再打开窗口。
+        用户关闭窗口不产生决定。
+
+        Raises:
+            ProductUIError: `approval_stale`——当前没有待决审批；以及Controller执行操作的失败。
+        """
         pending = pending_approval(self._controller.state.thread_view)
         if pending is None:
             raise ProductUIError("approval_stale", "当前没有可处理的审批")
@@ -176,12 +198,19 @@ class InteractionPresenter:
                 screen.dismiss(None)
 
     async def wrap_up(self) -> None:
+        """一键收尾：让当前任务停止追加工作并给出总结（见`PendingDecisions.wrap_up`）。"""
         await self._decisions.wrap_up()
 
     async def toggle_auto_accept(self) -> None:
+        """开关本会话的“自动接受修改”。"""
         await self._controller.dispatch(ToggleAutoAcceptIntent())
 
     async def question(self) -> None:
+        """打开当前待回答问题的窗口并提交回答；用户关闭窗口时不提交。
+
+        Raises:
+            ProductUIError: `question_stale`——当前没有待回答的问题；以及Controller执行操作的失败。
+        """
         pending = pending_question(self._controller.state.thread_view)
         if pending is None:
             raise ProductUIError("question_stale", "当前没有可回答的问题")
@@ -191,12 +220,22 @@ class InteractionPresenter:
             await self._controller.dispatch(RespondQuestionIntent(pending.binding, answer))
 
     async def cancel(self) -> None:
+        """取消当前任务。
+
+        Raises:
+            ProductUIError: `turn_control_stale`——当前没有可以取消的Turn。
+        """
         control = active_turn_control(self._controller.state.thread_view)
         if control is None or not control.can_cancel:
             raise ProductUIError("turn_control_stale", "当前Turn已经不可取消")
         await self._controller.dispatch(CancelTurnIntent(control.binding))
 
     async def steer(self) -> None:
+        """打开补充说明窗口，把输入追加给当前任务；用户关闭窗口时不发送。
+
+        Raises:
+            ProductUIError: `turn_control_stale`——当前Turn已经不接受补充说明。
+        """
         control = active_turn_control(self._controller.state.thread_view)
         if control is None or not control.can_steer:
             raise ProductUIError("turn_control_stale", "当前Turn已经不可补充输入")

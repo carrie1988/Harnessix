@@ -1,4 +1,9 @@
-"""产品错误自助的静态、脱敏目录。"""
+"""F1错误帮助的静态目录：每个错误码对应一条固定的原因、影响与处理办法。
+
+条目都是预先写好的文字，按错误码查表得到：不拼接异常原文、路径或模型服务返回的内容，没有登记的
+错误码落到通用条目。分两组：界面操作与连接类错误（`product_error_help`），以及一轮任务失败的
+原因（`current_error_help`）。
+"""
 
 from __future__ import annotations
 
@@ -8,7 +13,16 @@ from typing import Final
 
 @dataclass(frozen=True, slots=True)
 class ProductErrorHelp:
-    """可安全展示的错误原因、影响和处理动作。"""
+    """可安全展示的错误原因、影响和处理动作。
+
+    Attributes:
+        code: 条目的错误分类，显示在帮助窗口里。
+        title: 窗口标题。
+        cause: 常见原因。
+        impact: 这个错误之后哪些事发生了、哪些没有发生。
+        action: 用户可以照做的处理办法。
+        doc_anchor: 用户文档里的对应章节。
+    """
 
     code: str
     title: str
@@ -19,6 +33,7 @@ class ProductErrorHelp:
 
 
 _DIAGNOSTICS: Final = "docs/operations/diagnostics.md#9-常见错误分诊"
+# 界面操作与连接类错误的条目，按错误码索引。
 _HELP: Final = {
     "approval_stale": ProductErrorHelp(
         "approval_stale",
@@ -236,6 +251,7 @@ _TURN_HELP: Final = {
         ),
     )
 }
+# 内核里模型服务内部错误的错误码是provider_provider_internal，与provider_internal共用一条。
 _TURN_HELP["provider_provider_internal"] = _TURN_HELP["provider_internal"]
 _TURN_FAILED: Final = ProductErrorHelp(
     "turn_failed",
@@ -245,6 +261,7 @@ _TURN_FAILED: Final = ProductErrorHelp(
     "按对话记录中的说明处理后重新发送任务；需要排查时运行 harnessix code doctor。",
     _DIAGNOSTICS,
 )
+# 这些错误码都表示与Agent Server的连接不可用，共用connection_failure条目。
 _CONNECTION_CODES: Final = frozenset(
     {
         "connection_not_ready",

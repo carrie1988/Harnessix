@@ -1,4 +1,9 @@
-"""产品领域交互的冻结身份、公开投影与纯校验合同。"""
+"""领域交互的数据与纯函数：从产品视图推导出待决审批、待答问题与Turn控制能力。
+
+这里的类型把一次交互绑定到完整身份（Thread、Turn、Call、审批或问题）：界面打开窗口时拿到的
+身份与提交时的身份必须逐字段相等，否则操作作废。全部是没有I/O的纯函数；发送命令在
+`interaction_service`。
+"""
 
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ from harnessix.protocol.contracts import (
     PublicToolCallContent,
 )
 
+# Turn尚未结束的状态；界面在这些状态下不接受新任务，并以较短的间隔轮询。
 ACTIVE_TURN_STATES: Final = frozenset(
     {
         "accepted",
@@ -32,6 +38,7 @@ ACTIVE_TURN_STATES: Final = frozenset(
     }
 )
 _CANCELLABLE_TURN_STATES: Final = ACTIVE_TURN_STATES - {"cancelling"}
+# 可以补充说明的状态，与内核接受Steering的状态相同：进入收尾或取消之后不再接受。
 _STEERABLE_TURN_STATES: Final = frozenset(
     {
         "accepted",
@@ -116,6 +123,9 @@ class UsageCostView:
     cost_reason: Literal["price_not_exposed"] = "price_not_exposed"
 
 
+# 审批证据的状态。NOT_REQUIRED：这类审批不需要差异证据；INLINE：单文件修改，调用参数本身就是
+# 证据；REQUIRED：有差异存档但还没有读取；READY：已经读取并核对；UNAVAILABLE：读取或核对失败，
+# 或整组修改没有差异存档。只有NOT_REQUIRED、INLINE与READY允许批准。
 class ApprovalEvidenceStatus(StrEnum):
     NOT_REQUIRED = "not_required"
     INLINE = "inline"
@@ -203,6 +213,7 @@ class SteerTurnIntent(InteractionIntent):
 
 
 def _current_items(view: ProductViewState) -> tuple[object, ...]:
+    """当前Turn里全部Item的正文，按出现顺序。"""
     turn = view.current_turn
     if turn is None:
         return ()
@@ -210,7 +221,12 @@ def _current_items(view: ProductViewState) -> tuple[object, ...]:
 
 
 def pending_approval(view: ProductViewState | None) -> PendingApproval | None:
-    """严格推导唯一待审批事实，歧义状态失败关闭。"""
+    """推导当前Turn唯一的待决审批；Turn不在等待审批时返回`None`。
+
+    Raises:
+        ProductUIError: `interaction_state_invalid`——Turn在等待审批，但未决的审批请求不是恰好
+            一条，或它对应不到唯一的工具调用。宁可报错，也不猜测该批准哪一条。
+    """
 
     if view is None or view.current_turn is None or view.current_turn.status != "waiting_approval":
         return None
@@ -256,7 +272,11 @@ def pending_approval(view: ProductViewState | None) -> PendingApproval | None:
 
 
 def pending_question(view: ProductViewState | None) -> PendingQuestion | None:
-    """严格推导唯一未回答问题，歧义状态失败关闭。"""
+    """推导当前Turn唯一的未回答问题；Turn不在等待回答时返回`None`。
+
+    Raises:
+        ProductUIError: `interaction_state_invalid`——Turn在等待回答，但未回答的问题不是恰好一条。
+    """
 
     if view is None or view.current_turn is None or view.current_turn.status != "waiting_input":
         return None
@@ -379,7 +399,14 @@ def approval_review(
     view: ProductViewState | None,
     evidence: ApprovalEvidence | None,
 ) -> ApprovalReview:
-    """生成审批窗口模型并计算是否允许批准。"""
+    """生成审批窗口要显示的内容，并给出是否允许批准。
+
+    证据只在与当前审批身份逐字段相同时采用，否则换成按审批类型得出的默认证据。
+
+    Raises:
+        ProductUIError: `approval_stale`——当前没有待决审批；`interaction_state_invalid`——
+            待决审批无法唯一确定。
+    """
 
     pending = pending_approval(view)
     if pending is None:

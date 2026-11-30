@@ -1,4 +1,8 @@
-"""Approval、Question、Steer与错误帮助的专用Textual Modal。"""
+"""审批、提问、补充说明、运行时间检查点与帮助的Textual弹窗。
+
+弹窗只收集用户的选择并作为结果返回，不调用Controller；拿结果做什么由`interaction_presenter`与
+`turn_pacing`决定。关闭弹窗（Esc）一律不产生领域决定。
+"""
 
 from __future__ import annotations
 
@@ -104,6 +108,14 @@ def _evidence_lines(review: ApprovalReview) -> list[str | Text]:
 
 @dataclass(frozen=True, slots=True)
 class ApprovalScreenResult:
+    """审批窗口里用户作出的决定。
+
+    Attributes:
+        outcome: 批准或拒绝。
+        reason: 用户填写的原因；没有填写时为`None`。
+        remember: 批准的同时记住规则（第二个批准按钮）。
+    """
+
     outcome: Literal["approved", "rejected"]
     reason: str | None = None
     remember: bool = False
@@ -136,6 +148,7 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
         self.remember_label = _remember_label(review.pending, rule_offer)
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：摘要、证据区、原因输入框、四个按钮与审计细节。"""
         pending = self.review.pending
         # 审计细节保留一行弱化显示，便于反馈问题时核对。
         detail = (
@@ -179,6 +192,7 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
             yield Static(detail, markup=False, classes="interaction-detail")
 
     def action_page_evidence(self, direction: int) -> None:
+        """PgUp/PgDn：按页翻看证据区，不需要先把焦点移进去。"""
         log = self.query_one("#approval-evidence", RichLog)
         if direction > 0:
             log.scroll_page_down(animate=False)
@@ -186,6 +200,7 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
             log.scroll_page_up(animate=False)
 
     def on_mount(self) -> None:
+        """Textual在挂载后调用：焦点放在“批准”上（不允许批准时放在“拒绝”上），并写入证据内容。"""
         button = "#approval-approve" if self.review.approve_allowed else "#approval-reject"
         self.query_one(button, Button).focus()
         log = self.query_one("#approval-evidence", RichLog)
@@ -207,9 +222,11 @@ class ApprovalScreen(ModalScreen[ApprovalScreenResult | WrapUpFromApproval | Non
             self.dismiss(ApprovalScreenResult("approved", reason, remember=True))
 
     def action_close_modal(self) -> None:
+        """Esc：关闭窗口，不产生审批决定。"""
         self.dismiss(None)
 
     def action_wrap_up(self) -> None:
+        """Ctrl+F：关闭窗口并要求本轮收尾。"""
         self.dismiss(WrapUpFromApproval())
 
 
@@ -224,6 +241,7 @@ class QuestionScreen(ModalScreen[str | None]):
         self.question = question
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：问题、编号的备选项、回答输入框与按钮。"""
         options = "无预设选项"
         if self.question.options:
             options = "\n".join(
@@ -245,6 +263,7 @@ class QuestionScreen(ModalScreen[str | None]):
                 yield Button("暂不回答", id="question-close")
 
     def _submit(self) -> None:
+        """提交回答：输入的是有效的选项序号时换成该选项的原文；空回答只提示，不关闭。"""
         answer = self.query_one("#question-answer", PasteAwareInput).full_value.strip()
         if answer.isdecimal() and self.question.options:
             index = int(answer)
@@ -267,6 +286,7 @@ class QuestionScreen(ModalScreen[str | None]):
             self.dismiss(None)
 
     def action_close_modal(self) -> None:
+        """Esc：关闭窗口，不提交回答。"""
         self.dismiss(None)
 
 
@@ -281,6 +301,7 @@ class SteerScreen(ModalScreen[str | None]):
         self.control = control
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：当前状态、补充说明输入框与按钮。"""
         with Container(classes="interaction-dialog"):
             yield Label("补充当前Turn", classes="interaction-title")
             yield Static(
@@ -318,6 +339,7 @@ class SteerScreen(ModalScreen[str | None]):
             self.dismiss(None)
 
     def action_close_modal(self) -> None:
+        """Esc：关闭窗口，不发送补充说明。"""
         self.dismiss(None)
 
 
@@ -330,12 +352,20 @@ class CheckpointScreen(ModalScreen[CheckpointChoice]):
     def __init__(
         self, minutes: int, pause_after_seconds: float, pause: Callable[[], Awaitable[bool]]
     ) -> None:
+        """创建询问窗口。
+
+        Args:
+            minutes: 任务已经实际运行的分钟数，用于标题。
+            pause_after_seconds: 无人回应多久后暂停本轮。
+            pause: 暂停本轮的回调；返回是否确实暂停了任务。
+        """
         super().__init__()
         self._minutes, self._pause_after, self._pause = minutes, pause_after_seconds, pause
         self.paused = False
         self._answered = False
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：说明文字与继续、收尾、停止三个按钮。"""
         with Container(classes="interaction-dialog"):
             yield Label(f"任务已实际运行 {self._minutes} 分钟", classes="interaction-title")
             yield Static(
@@ -352,9 +382,11 @@ class CheckpointScreen(ModalScreen[CheckpointChoice]):
                 yield Button("停止", id="checkpoint-stop")
 
     def on_mount(self) -> None:
+        """Textual在挂载后调用：启动“无人回应即暂停”的定时器。"""
         self.set_timer(self._pause_after, self._pause_unanswered)
 
     async def _pause_unanswered(self) -> None:
+        """定时器到点仍没有回答：暂停本轮并改写说明；没有可暂停的任务时按“继续”关闭窗口。"""
         if self.paused or self._answered:
             return
         self.paused = True
@@ -384,10 +416,12 @@ class CheckpointScreen(ModalScreen[CheckpointChoice]):
         self.answer(choices[event.button.id])
 
     def action_close_modal(self) -> None:
+        """Esc：任务还在运行时按“继续”处理，已经暂停时按“停止”处理。"""
         # 关闭不等于停止任务：还在运行时按继续处理；已经暂停时就停在这里。
         self.answer("stop" if self.paused else "continue")
 
 
+# 没有错误可显示时，F1给出的使用说明。
 USAGE_HELP = "\n\n".join(
     (
         "开始任务：在底部输入框写下要做的事，按 Enter 发送。",
@@ -415,6 +449,7 @@ class HelpScreen(ModalScreen[None]):
         self.help_item = help_item
 
     def compose(self) -> ComposeResult:
+        """Textual在挂载时调用：有错误条目时显示它的各项内容，否则显示使用说明。"""
         item = self.help_item
         title, content = (
             ("使用帮助", USAGE_HELP)
@@ -439,4 +474,5 @@ class HelpScreen(ModalScreen[None]):
         self.dismiss(None)
 
     def action_close_modal(self) -> None:
+        """Esc：关闭帮助。"""
         self.dismiss(None)
