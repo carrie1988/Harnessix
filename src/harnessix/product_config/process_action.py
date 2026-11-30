@@ -357,42 +357,42 @@ def _process_execution(
     )
 
 
-def _validate_process_route(
+def _expected_process_resources(
     owner: VerifiedProductProcessProfile,
     workspace_root: WorkspaceRootResolver,
     route: ActionRoutePlan,
     arguments: RunProfileInput | RunCommandInput,
     dependency_environments: TaskDependencyEnvironments | None,
     *,
-    allow_quarantined: bool = False,
-) -> Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None:
-    """重新解析公共参数并核对Action Route所有安全绑定。
+    allow_quarantined: bool,
+) -> tuple[
+    tuple[CanonicalActionResource, ...],
+    Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None,
+]:
+    """按本Profile当前的证明，为Route重新推导这次调用应有的资源声明，并还原依赖目录。
 
     流程：
     1. Profile开启持久依赖时，从Route还原依赖目录（没有登记处时抛错）；
-    2. 以Profile探测得到的沙箱、能力、环境与凭据重建规划Context，重新推导资源声明；
-    3. 比对Route与重新推导的结果：工具名、执行器标识、调用参数、按（类型、访问、标识摘要、
-       属性摘要）排序后的资源、能力、沙箱、按平台绑定后的环境与凭据，任一项不同即抛错。
-    本函数只核对，不运行命令。
+    2. 以Profile探测得到的沙箱、能力、环境与凭据重建规划Context，重新推导资源声明；进程资源的
+       属性因此带上当前的Profile摘要、镜像证明摘要与Owner能力摘要。
+    只读，不运行命令。
 
     Args:
         owner: 已验证的Process Profile。
         workspace_root: 把Route里的Workspace标识解析成工作区根。
-        route: 待执行或待对账的已批准Action Route。
+        route: 待核对的Action Route。
         arguments: 已按本Profile合同解码的参数。
         dependency_environments: 依赖目录登记处；`None`表示本次启动没有绑定登记处。
         allow_quarantined: 为真时接受已隔离的依赖目录（只有对账路径传真）。
 
     Returns:
-        Profile开启持久依赖时返回依赖目录映射（位置名到宿主路径与权限），交给Process Owner
-        挂载；未开启时返回`None`。
+        （按（类型、访问、标识摘要、属性摘要）排序的资源声明，依赖目录映射）；Profile未开启
+        持久依赖时依赖目录映射为`None`。
 
     Raises:
-        KernelError: `task_dependencies_unavailable`，需要依赖目录却没有登记处；
-            `process_profile_plan_mismatch`，Route与重新推导的结果不一致；以及
-            `resolve_run_profile`与依赖目录还原抛出的错误。
+        KernelError: `task_dependencies_unavailable`，需要依赖目录却没有登记处；以及
+            `resolve_run_profile`、依赖目录还原与`workspace_root`抛出的错误。
     """
-
     # 依赖目录映射；Profile未开启持久依赖时保持`None`，规划Context里也不带外部目录。
     external_roots = None
     if owner.profile.persistent_dependencies:
@@ -426,20 +426,135 @@ def _validate_process_route(
             ),
         )
     )
+    return expected, external_roots
+
+
+def _process_route_matches_attestation(
+    owner: VerifiedProductProcessProfile,
+    route: ActionRoutePlan,
+    expected: tuple[CanonicalActionResource, ...],
+) -> bool:
+    """判断Route冻结的执行事实是否仍是本Profile当前证明的那一组；纯比较，没有副作用。
+
+    比较五项：资源声明（进程资源属性含Profile、镜像证明与Owner能力摘要，凭据资源含版本）、
+    能力证据（容器引擎）、沙箱绑定、按平台绑定后的命令环境、凭据版本绑定。升级改变Owner实现、
+    容器引擎或镜像变化、凭据轮换时其中至少一项不同。执行器的`_validate_process_route`与Router
+    执行前的`_verify_process_route_current`都用它，两处判断不会分叉。
+
+    Args:
+        owner: 已验证的Process Profile，提供当前的能力、沙箱、环境与凭据绑定。
+        route: 待核对的Action Route。
+        expected: `_expected_process_resources`按当前证明重新推导的资源声明。
+
+    Returns:
+        五项全部相同时为True。
+    """
+    return (
+        route.resources == expected
+        and route.execution.capabilities == owner.capabilities
+        and route.execution.sandbox == owner.sandbox
+        and route.execution.environment
+        == bind_environment(owner.environment, platform=route.execution.workspace.platform)
+        and route.execution.secrets == owner.secret_bindings
+    )
+
+
+def _validate_process_route(
+    owner: VerifiedProductProcessProfile,
+    workspace_root: WorkspaceRootResolver,
+    route: ActionRoutePlan,
+    arguments: RunProfileInput | RunCommandInput,
+    dependency_environments: TaskDependencyEnvironments | None,
+    *,
+    allow_quarantined: bool = False,
+) -> Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None:
+    """重新解析公共参数并核对Action Route所有安全绑定；执行器的最后一道核对。
+
+    流程：
+    1. 还原依赖目录并按当前证明重新推导资源声明（`_expected_process_resources`）；
+    2. 比对Route与重新推导的结果：工具名、执行器标识、调用参数与执行事实
+       （`_process_route_matches_attestation`），任一项不同即抛错。
+    本函数只核对，不运行命令。执行事实不再成立的计划正常情况下已被Router在Claim之前以
+    `execution_plan_stale`结束（`_verify_process_route_current`）。
+
+    Args:
+        owner: 已验证的Process Profile。
+        workspace_root: 把Route里的Workspace标识解析成工作区根。
+        route: 待执行或待对账的已批准Action Route。
+        arguments: 已按本Profile合同解码的参数。
+        dependency_environments: 依赖目录登记处；`None`表示本次启动没有绑定登记处。
+        allow_quarantined: 为真时接受已隔离的依赖目录（只有对账路径传真）。
+
+    Returns:
+        Profile开启持久依赖时返回依赖目录映射（位置名到宿主路径与权限），交给Process Owner
+        挂载；未开启时返回`None`。
+
+    Raises:
+        KernelError: `task_dependencies_unavailable`，需要依赖目录却没有登记处；
+            `process_profile_plan_mismatch`，Route与重新推导的结果不一致；以及
+            `resolve_run_profile`与依赖目录还原抛出的错误。
+    """
+
+    expected, external_roots = _expected_process_resources(
+        owner,
+        workspace_root,
+        route,
+        arguments,
+        dependency_environments,
+        allow_quarantined=allow_quarantined,
+    )
     descriptor = process_profile_descriptor(owner.profile)
     if (
         route.binding.tool != descriptor.name
         or route.binding.executor_id != process_executor_id(owner.profile)
         or route.invocation.arguments != arguments.model_dump(mode="json")
-        or route.resources != expected
-        or route.execution.capabilities != owner.capabilities
-        or route.execution.sandbox != owner.sandbox
-        or route.execution.environment
-        != bind_environment(owner.environment, platform=route.execution.workspace.platform)
-        or route.execution.secrets != owner.secret_bindings
+        or not _process_route_matches_attestation(owner, route, expected)
     ):
         raise KernelError("process_profile_plan_mismatch", "Process Profile与Action Route不匹配")
     return external_roots
+
+
+def _verify_process_route_current(
+    owner: VerifiedProductProcessProfile,
+    workspace_root: WorkspaceRootResolver,
+    route: ActionRoutePlan,
+    arguments: BaseModel,
+    dependency_environments: TaskDependencyEnvironments | None,
+) -> None:
+    """Router执行前（Claim之前）的复核：Route冻结的执行事实必须仍是本Profile当前证明的那一组。
+
+    升级会改变Owner实现摘要；容器引擎、镜像与凭据版本也可能在两次启动之间变化。升级前规划、
+    升级后才批准的计划在这里被发现时，Router以`ready→failed`（`execution_plan_stale`）结束它，
+    执行器不被调用；留到执行器的`_validate_process_route`才发现，Route已被Claim，确定没有执行
+    的命令会被记成未知效果。
+
+    流程：
+    1. 按本Profile的合同重新解码参数；
+    2. 还原依赖目录（不接受已隔离的目录）并按当前证明重新推导资源声明；
+    3. 用`_process_route_matches_attestation`比较执行事实，不同则抛出`execution_plan_stale`。
+    工具名、执行器标识由Router的绑定复核保证；调用参数的一致性仍由`_validate_process_route`兜底。
+
+    Args:
+        owner: 已验证的Process Profile，即本次启动注册的那一份。
+        workspace_root: 把Route里的Workspace标识解析成工作区根。
+        route: Router待执行的Action Route。
+        arguments: Router按注册解码器还原的参数。
+        dependency_environments: 依赖目录登记处；`None`表示本次启动没有绑定登记处。
+
+    Raises:
+        KernelError: `execution_plan_stale`，执行事实已与当前证明不一致；第 1、2 步的错误原样
+            传出（`process_profile_arguments_invalid`、`task_dependencies_unavailable`、
+            依赖目录校验与`workspace_root`的错误）。
+    """
+    checked = _arguments(arguments, owner)
+    expected, _ = _expected_process_resources(
+        owner, workspace_root, route, checked, dependency_environments, allow_quarantined=False
+    )
+    if not _process_route_matches_attestation(owner, route, expected):
+        raise KernelError(
+            "execution_plan_stale",
+            "容器命令计划绑定的Owner实现、容器引擎、镜像、沙箱、环境或凭据版本已与当前宿主证明不一致",
+        )
 
 
 async def _process_output_document(
@@ -1018,5 +1133,8 @@ def build_product_process_definition(
         input_schema=descriptor.input_schema,
         decode_arguments=decode,
         external_roots=execution_external_roots if owner.profile.persistent_dependencies else None,
+        verify_plan_current=lambda route, arguments: _verify_process_route_current(
+            owner, workspace_root, route, arguments, dependency_environments
+        ),
     )
     return definition, executor, descriptor

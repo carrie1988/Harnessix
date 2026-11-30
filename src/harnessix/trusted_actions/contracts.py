@@ -70,7 +70,8 @@ ReconciliationConclusion = Literal["succeeded", "failed", "unknown", "manual_int
 # 不再有任何迁移的状态：`ALLOWED_ROUTE_TRANSITIONS`里这四个状态的允许迁入集合都为空。
 TERMINAL_ROUTE_STATES = frozenset({"denied", "succeeded", "failed", "manual_intervention"})
 
-# 执行前复核发现批准时绑定的Workspace事实已变化；此时计划尚未执行（ADR 0142）。
+# 执行前复核发现批准时绑定的事实已变化：Workspace，或计划冻结的执行事实（升级改变了Owner实现、
+# 沙箱或容器引擎变化等）；此时计划尚未执行（ADR 0142）。
 STALE_PLAN_CODE = "execution_plan_stale"
 # 本轮在调用开始前结束：计划从未规划、仍待审批或已批准未Claim，确定没有效果（Beta Issue #37）。
 UNSTARTED_PLAN_CODE = "action_not_started"
