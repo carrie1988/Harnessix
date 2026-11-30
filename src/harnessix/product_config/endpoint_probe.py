@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 # warning：端点可用，但需要调整配置或环境才能正常工作（如开启工具参数还原、换掉不支持的代理）。
 ProbeStatus = Literal["passed", "warning", "failed"]
 
+# 补全探测请求里唯一的工具（OpenAI Chat工具格式）：参数`items`是字符串数组。探测据此判断
+# 端点交回的工具参数是真正的JSON数组，还是被编码成了字符串。
 _TOOL = {
     "type": "function",
     "function": {
@@ -35,6 +37,7 @@ _TOOL = {
         },
     },
 }
+# 补全探测的用户消息：要求模型以两个固定字符串调用`record_items`，不要用文本回答。
 _PROMPT = 'Call record_items with items ["alpha", "beta"]. Do not answer in text.'
 
 
@@ -58,7 +61,23 @@ class EndpointProbe:
 def _request(
     url: str, api_key: str, body: dict[str, Any] | None, timeout: float, proxy_url: str | None
 ) -> Any:
-    """发一次带Bearer凭据的请求（body为None时是GET，否则是POST JSON），返回解析后的JSON。"""
+    """发一次带Bearer凭据的请求（body为None时是GET，否则是POST JSON），返回解析后的JSON。
+
+    Args:
+        url: 完整的请求地址。
+        api_key: API Key明文，只放进`Authorization`请求头。
+        body: POST的JSON请求体；`None`表示发GET请求。
+        timeout: 连接与读取的时限，单位秒。
+        proxy_url: 请求所经的HTTP(S)代理地址；`None`表示直连，两种情况都不读取系统代理。
+
+    Returns:
+        响应正文按JSON解析出的值，形状不做检查。
+
+    Raises:
+        urllib.error.URLError: 连接失败或HTTP错误状态（`HTTPError`是它的子类）。
+        OSError: 超时等网络错误。
+        ValueError: 响应正文不是合法JSON。
+    """
     # 只经调用方选定的代理（与实际模型请求同一规则），不读取系统代理，避免探测通过而任务连不上。
     proxies = {} if proxy_url is None else {"http": proxy_url, "https": proxy_url}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
@@ -99,6 +118,7 @@ def probe_chat_endpoint(
 
     base = base_url.rstrip("/")
     results: list[EndpointProbe] = []
+    # 第一步：模型列表。`started`是本步开始的单调时钟读数，单位秒，用来算耗时。
     started = time.monotonic()
     try:
         listed = _request(f"{base}/models", api_key, None, timeout, proxy_url)
@@ -121,6 +141,8 @@ def probe_chat_endpoint(
     if not found:
         return results
 
+    # 第二步：带单个工具的补全请求；`max_tokens`是输出上限，单位是Provider报告的
+    # Token数。
     started = time.monotonic()
     body = {
         "model": model,
@@ -146,6 +168,7 @@ def probe_chat_endpoint(
             EndpointProbe("tool_call", "failed", type(error).__name__, time.monotonic() - started)
         )
         return results
+    # 第三步：检查第一个工具调用的参数；只看第一个调用。
     seconds = time.monotonic() - started
     if not calls:
         results.append(EndpointProbe("tool_call", "failed", "模型未发起工具调用", seconds))
@@ -185,7 +208,11 @@ def probe_provider_endpoint(
         model: 要探测的模型名。
         api_key: API Key明文。
         environ: 选代理所用的环境。
-        extra_body: 并入补全请求体的额外字段。
+        extra_body: 并入补全请求体的额外字段；`None`表示不加。
+
+    Returns:
+        环境里有不支持的代理时，第一项是`proxy`警告；其后是`probe_chat_endpoint`的一到两项
+        结果。网络与解析失败不抛出。
     """
 
     proxy = model_request_proxy(
