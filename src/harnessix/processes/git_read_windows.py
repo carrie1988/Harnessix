@@ -60,7 +60,7 @@ from harnessix.workspace.git_windows_binding import pin_windows_git, pin_windows
 from harnessix.workspace.snapshot import capture_workspace_snapshot
 
 # Windows上每条Git命令前固定加上的全局参数：关闭分页、可选锁、颜色、fsmonitor、hooks、全局属性
-# 文件和子模块递归。由`tools/git.py`取用。
+# 文件和子模块递归（`NUL`是Windows的空设备）。由`tools/git.py`取用。
 WINDOWS_GIT_ARGUMENTS = (
     "--no-pager",
     "--no-optional-locks",
@@ -85,6 +85,15 @@ def _environment(
     默认只含系统根、最小PATH（Git所在目录与System32）和一组GIT_*变量，后者关闭全局与系统级
     配置、可选锁、分页器、交互提示、对象替换和全部传输协议。`for_delivery`另外关闭延迟获取；
     `user_config`改为换行设置探测用的环境。
+
+    Args:
+        executable: Git可执行文件；它所在的目录放在`PATH`首位。
+        for_delivery: 交付基准用的端口，另加`GIT_NO_LAZY_FETCH=1`。
+        user_config: 换行设置探测用的端口，交给`probe_environment`改写成能看到系统级与用户级
+            配置的环境。
+
+    Returns:
+        Git子进程的完整环境（名到值）。
     """
     system_root = os.environ.get("SystemRoot", r"C:\Windows")
     isolated = {
@@ -113,6 +122,15 @@ def _stream(body: bytes, observation: ProcessOutputObservation, limit: int) -> P
     """把一路落盘输出和Lease里的观察换算成`ProcessStream`：只保留前`limit`字节。
 
     字节数与摘要沿用脱敏之后的统计，不是进程写出的原始字节。
+
+    Args:
+        body: 经Lease核对过的一路落盘输出（脱敏后）。
+        observation: Lease里这一路的观察：脱敏后观察字节数、SHA-256与是否读到结尾。
+        limit: 保留前缀的字节上限：stdout是`MAX_CAPTURE_BYTES`（1 MiB），stderr是 16 KiB。
+
+    Returns:
+        前缀为`body`前`limit`字节、计量取自`observation`的捕获结果；观察字节数多于前缀时
+        `truncated`为真。
     """
     prefix = body[:limit]
     return ProcessStream(
@@ -151,7 +169,16 @@ class _GitReadConfiguration:
 
 
 def _purpose(*, for_delivery: bool, user_config: bool) -> dict[str, str]:
-    """进入绑定指纹的用途：交付基准与换行设置探测各自独立绑定，与普通读取互不复用。"""
+    """进入绑定指纹的用途：交付基准与换行设置探测各自独立绑定，与普通读取互不复用。
+
+    Args:
+        for_delivery: 是否是交付基准用的端口；两项同时为真时按交付基准处理。
+        user_config: 是否是换行设置探测用的端口。
+
+    Returns:
+        交付基准是`{"purpose": "git-delivery-baseline/raw-v2"}`，换行设置探测是
+        `{"purpose": "git-user-line-endings/v1"}`，普通读取是空字典（不改变原有指纹）。
+    """
     if for_delivery:
         return {"purpose": "git-delivery-baseline/raw-v2"}
     if user_config:
@@ -196,14 +223,17 @@ class WindowsGitReadProcess:
                 `product_state_overlap`（状态目录与Workspace重叠），以及固定Workspace、可执行文件
                 或状态目录、探测Owner能力时的错误。
         """
+        # 1. 固定Workspace与Git可执行文件的原生句柄，取原生绑定指纹。
         with pin_windows_git(root, executable) as binding:
             self.binding_fingerprint = binding.fingerprint
+        # 2. 状态目录必须是绝对路径，固定其父链，且不能与Workspace互相包含。
         if state_directory is None or not state_directory.is_absolute():
             raise KernelError("product_git_state_required", "Windows Git读取需要私有状态目录")
         with pin_windows_git_state(state_directory):
             state = state_directory.resolve(strict=False)
         if state.is_relative_to(root) or root.is_relative_to(state):
             raise KernelError("product_state_overlap", "Git状态目录不能与Workspace重叠")
+        # 3. 探测Owner能力，与原生绑定、路径和用途一起算出端口的绑定指纹。
         capability = probe_windows_process_capability()
         self.binding_fingerprint = canonical_digest(
             {
@@ -224,9 +254,18 @@ class WindowsGitReadProcess:
             for_delivery,
             user_config,
         )
+        # 退出过上下文；之后`run`以`process_program_denied`拒绝，再次进入以`process_closed`拒绝。
         self._closed = False
 
     async def __aenter__(self) -> Self:
+        """返回端口本身；已关闭的端口拒绝进入。
+
+        Returns:
+            端口本身。
+
+        Raises:
+            KernelError: `process_closed`，端口已经退出过上下文。
+        """
         if self._closed:
             raise KernelError("process_closed", "Git只读端口已关闭")
         return self
@@ -237,6 +276,7 @@ class WindowsGitReadProcess:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """退出上下文时把端口标记为关闭；端口不持有进程或连接，没有别的资源要释放。"""
         self._closed = True
 
     async def run(self, request: ProcessRequest, cancel: CancelToken) -> ProcessResult:
@@ -246,8 +286,12 @@ class WindowsGitReadProcess:
         都以异常报告。返回或抛出前Owner已到终态，Supervisor已关闭。
 
         Args:
-            request: 程序名必须是`git`，超时不超过5秒。
+            request: 程序名必须是`git`，超时不超过 5 秒；参数由`tools/git.py`固定给出。
             cancel: 当前Turn的取消令牌。
+
+        Returns:
+            正常退出、退出码为 0、两路输出都读到结尾的结果：stdout前缀最多 1 MiB，stderr前缀
+            最多 16 KiB，计量是脱敏后的统计，`termination`固定为`none`。
 
         Raises:
             TurnCancelled: 调用时已取消，或运行中被取消（进程树已终止）。
@@ -269,6 +313,13 @@ class WindowsGitReadProcess:
         原始观察取自Owner的v2回执（重新验证MAC并与终态Lease比对），供交付基准证明读到的字节
         数与摘要。其余语义与错误同`run`。
 
+        Args:
+            request: 同`run`。
+            cancel: 同`run`。
+
+        Returns:
+            `run`的结果加上两路原始观察。
+
         Raises:
             KernelError: `git_baseline_reader_required`，端口不是以`for_delivery`创建的；
                 `git_baseline_raw_observation_required`，回执不含原始观察。
@@ -282,12 +333,37 @@ class WindowsGitReadProcess:
     async def _drive(
         self, request: ProcessRequest, cancel: CancelToken, *, baseline: bool
     ) -> ProcessResult | GitBaselineReadResult:
-        """检查请求后在独立任务里执行，并保证取消时先让Owner收到停止、等执行任务结束再抛出。"""
+        """检查请求后在独立任务里执行，并保证取消时先让Owner收到停止、等执行任务结束再抛出。
+
+        流程：
+        1. 取消检查点；端口未关闭、程序是`git`、超时不超过 5 秒；
+        2. 以一个内部取消令牌`operation`把`_execute_git`启动为独立任务；
+        3. 用`cancel.run`等待shield包住的任务：Turn取消（`TurnCancelled`）或调用方任务被取消
+           （`CancelledError`）时，置位`operation`（执行任务里的`wait`据此向Owner发停止命令），
+           再用`_drain`反复shield等待直到执行任务结束，最后原样抛出。执行任务启动Owner的线程
+           不能被打断，所以不直接取消执行任务。
+
+        Args:
+            request: Git读取请求。
+            cancel: 当前Turn的取消令牌。
+            baseline: 为真时执行基准读取，额外取回原始观察。
+
+        Returns:
+            `baseline`为假时是`ProcessResult`，为真时是`GitBaselineReadResult`。
+
+        Raises:
+            TurnCancelled: 见`run`。
+            asyncio.CancelledError: 调用方任务被取消；抛出前执行任务已结束。
+            ReadToolError: 见`run`。
+            KernelError: 见`run`与`run_baseline`。
+        """
+        # 1. 准入：任一项不满足都不启动任务。
         cancel.checkpoint()
         if self._closed or request.program != "git":
             raise KernelError("process_program_denied", "Git只读端口不可执行该请求")
         if request.timeout_seconds > 5.0:
             raise KernelError("process_budget_exceeded", "Git读取期限超过宿主上限")
+        # 2. `operation`只在本次取消时置位，转达给执行任务里的`handle.wait`。
         operation = CancelToken()
         task = asyncio.create_task(
             _execute_git(self._configuration, request, operation, baseline=baseline)
@@ -316,14 +392,43 @@ async def _execute_git(
     全程固定状态目录的父链、Workspace和Git可执行文件的原生句柄，并在开始时重新计算绑定指纹、
     结束前再验证一次绑定。中间依次：创建Supervisor、构建并保存只读Execution Plan、启动Owner、
     等到终态、按Lease核对并读取两路输出、换算成`ProcessResult`。`baseline`为真时再取回原始观察。
+
+    流程与失败去向：
+    1. 固定原生句柄并重算绑定指纹，与构造时不同即报`process_binding_changed`，不启动进程；
+    2. 打开`process-owner/`下的Supervisor（退出`async with`时关闭，仍在运行的进程以`closed`
+       停止）；
+    3. 构造环境、ProcessSpec与只读计划，先把计划存入`execution-plans.db`，再启动Owner；
+    4. `handle.wait(cancel)`等到终态；`_require_successful_exit`把非正常结局换成读取错误；
+    5. 读取两路输出（按Lease核对字节数与摘要），组装并校验`ProcessResult`；
+    6. 普通读取：再验证一次原生绑定后返回；基准读取：经原句柄重新认证终态回执，回执必须是v2，
+       取出原始观察，再验证绑定后返回。
+
+    Args:
+        config: 端口构造时冻结的配置。
+        request: 已通过准入检查的Git读取请求。
+        cancel: `_drive`的内部取消令牌；置位时`wait`向Owner发停止命令。
+        baseline: 为真时额外取回原始观察。
+
+    Returns:
+        普通读取是`ProcessResult`；基准读取是`GitBaselineReadResult`。
+
+    Raises:
+        KernelError: `process_binding_changed`；`git_baseline_raw_observation_required`；
+            Supervisor启动、回执认证、输出核对或绑定验证的错误。
+        TurnCancelled: 进程以`cancelled`结束。
+        ReadToolError: `timeout`、`io_failed`、`not_found`，见`_require_successful_exit`与
+            `validate_git_result`。
     """
+    # 本次读取的开始时刻（单调时钟，单位秒），用于结果的`elapsed_seconds`。
     began = time.monotonic()
     with (
         pin_windows_git_state(config.state),
         pin_windows_git(config.root, config.executable) as binding,
     ):
+        # 1. 绑定没变才启动进程。
         if _compute_current_binding_fingerprint(config, binding.fingerprint) != config.fingerprint:
             raise KernelError("process_binding_changed", "Git只读绑定已变化")
+        # 2～3. 每次读取现场创建Supervisor，先存计划再启动。
         async with WindowsProcessSupervisor(
             config.state / "process-owner", output_redaction=config.output_redaction
         ) as supervisor:
@@ -344,8 +449,10 @@ async def _execute_git(
                 workspace=config.root,
                 environment=environment,
             )
+            # 4. 等到终态，非正常结局换成读取错误。
             lease = await handle.wait(cancel)
             _require_successful_exit(lease)
+            # 5. 读取并核对输出；stderr只保留前 16 KiB。
             stdout = await handle.output("stdout")
             stderr = await handle.output("stderr")
             assert lease.pid is not None
@@ -359,6 +466,7 @@ async def _execute_git(
                 elapsed_seconds=time.monotonic() - began,
             )
             validate_git_result(result)
+            # 6. 返回前再验证一次原生绑定，确认读取期间Workspace与Git没有被替换。
             if not baseline:
                 binding.verify()
                 return result
@@ -378,6 +486,13 @@ def _compute_current_binding_fingerprint(config: _GitReadConfiguration, native_b
 
     指纹覆盖原生句柄的指纹、Owner能力摘要、Git可执行文件与状态目录（按Windows规则规范大小写），
     以及这次读取的用途（是否用于交付、是否读取用户配置）；任一项变化都说明绑定已经不是构造时的那份。
+
+    Args:
+        config: 端口构造时冻结的配置。
+        native_binding: 本次固定住的原生句柄的绑定指纹。
+
+    Returns:
+        与构造函数相同算法得到的规范JSON SHA-256（64 位小写十六进制）。
     """
     return canonical_digest(
         {
@@ -395,6 +510,17 @@ def _build_git_process_spec(config: _GitReadConfiguration, request: ProcessReque
 
     两路输出合计的落盘预算是`MAX_CAPTURE_BYTES`的 8 倍；用于交付时是 9 倍，与POSIX端
     `tools/git.py`给`HostProcessRuntime`设定的`stop_output_bytes`相同。
+
+    Args:
+        config: 端口配置，提供Git可执行文件与是否用于交付。
+        request: Git读取请求，提供参数与超时秒数。
+
+    Returns:
+        调用方式为`argv`、命令行为`(Git可执行文件, *参数)`的ProcessSpec；其余字段取
+        `build_process_spec`的默认值。
+
+    Raises:
+        KernelError: `process_spec_invalid`，参数不满足ProcessSpec合同（例如命令行超过上限）。
     """
     return build_process_spec(
         invocation="argv",
@@ -409,6 +535,13 @@ def _require_successful_exit(lease: ProcessLease) -> None:
 
     按以下顺序判断：被取消时抛出`TurnCancelled`；超时时报`timeout`；不是自行退出（Owner终止、
     启动失败或结局未知）时报`io_failed`；退出码非 0 时报`not_found`。
+
+    Args:
+        lease: `wait`返回的终态Lease。
+
+    Raises:
+        TurnCancelled: 停止原因是`cancelled`。
+        ReadToolError: `timeout`、`io_failed`或`not_found`，条件见上。
     """
     if lease.stop_reason == "cancelled":
         raise TurnCancelled
@@ -423,7 +556,24 @@ def _require_successful_exit(lease: ProcessLease) -> None:
 def _git_read_plan(
     config: _GitReadConfiguration, spec: ProcessSpec, environment: dict[str, str]
 ) -> ExecutionPlanV2:
-    """宿主授权固定只读查询；与模型任意Process及其审批计划完全分离。"""
+    """为一次Git读取构建宿主自行授权的只读Execution Plan。
+
+    宿主授权固定只读查询；与模型任意Process及其审批计划完全分离：来源`builtin`、来源标识
+    `harnessix.git_read`、工具`git.read`、效果类别只读、风险低、策略直接允许
+    （`git-read/windows-v1`），沙箱级别`host_guarded`（宿主进程，无文件或网络隔离）。
+    计划的参数就是ProcessSpec本身，幂等键是Process ID。
+
+    Args:
+        config: 端口配置，提供Workspace、Owner能力与绑定指纹。
+        spec: 本次读取的ProcessSpec。
+        environment: Git子进程的完整环境，写入计划的环境绑定。
+
+    Returns:
+        不需要审批即可执行的只读计划。
+
+    Raises:
+        KernelError: 捕获Workspace快照或构建计划失败时的错误。
+    """
     capability = build_capability_evidence_v2(
         platform="windows",
         provider="windows_git_read_owner",
@@ -470,7 +620,16 @@ def _git_read_plan(
 
 
 def _git_read_lease(plan: ExecutionPlanV2, lease: ProcessLease) -> bool:
-    """判断一份Lease是否属于本模块发起的Git只读查询：计划的来源、工具与效果类别相符且指纹对应。"""
+    """判断一份Lease是否属于本模块发起的Git只读查询：计划的来源、工具与效果类别相符且指纹对应。
+
+    Args:
+        plan: 按Lease的`plan_id`从计划库读出的计划。
+        lease: 待判断的Lease。
+
+    Returns:
+        计划来源是`builtin`、来源标识是`harnessix.git_read`、工具是`git.read`、效果类别只读，
+        且计划指纹等于Lease记录的计划指纹时为真，否则为假。
+    """
     return (
         plan.intent.source == "builtin"
         and plan.intent.source_id == "harnessix.git_read"
@@ -484,6 +643,14 @@ def _reject_uncertain_git_reads(state: Path, plans: SQLiteExecutionPlanStore) ->
     """Lease库里存在结局为unknown的Git只读查询时抛出`product_git_recovery_uncertain`。
 
     这样的Lease不会被本模块修改或删除，所以此后每次调用都会再次拒绝。
+
+    Args:
+        state: Git读取的私有状态目录。
+        plans: 已打开的计划库（只读）。
+
+    Raises:
+        KernelError: `product_git_recovery_uncertain`，存在结局为unknown的Git只读查询；以及
+            Lease库或计划库读取、校验失败时的错误。
     """
     # UNKNOWN不能因离开active集合而成为下一次启动的豁免。
     with SQLiteProcessLeaseStore(
@@ -504,6 +671,9 @@ async def reconcile_windows_git_reads(state: Path) -> None:
 
     状态目录里还没有Lease库时直接返回。否则先拒绝已有unknown结局的Git读取，再对每个未结束的Git
     读取Lease调用`reconcile`，要求它们都以exited结束。
+
+    Args:
+        state: Git读取的私有状态目录（含`process-owner/`与`execution-plans.db`）。
 
     Raises:
         KernelError: `product_git_recovery_uncertain`，存在unknown的Git读取，或某个未结束的读取
