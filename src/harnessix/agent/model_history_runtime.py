@@ -35,7 +35,8 @@ from harnessix.thread.models import Thread
 SUMMARY_TRUNCATED = "provider_summary_truncated"
 # 摘要请求正常结束却没有正文（思考模型只推理、不作答）：同样用量已对账、窗口未激活。
 SUMMARY_EMPTY = "provider_summary_empty"
-# 规划阶段判定本次无法压缩（尚未写入任何压缩记录）。
+# 规划阶段判定本次无法压缩（尚未写入任何压缩记录）的错误码：固定项与近期完整组超过保留预算、
+# 没有可压缩前缀或缩减量不足、摘要来源超过摘要请求的输入预算。
 _PLANNING_INFEASIBLE = frozenset(
     {
         "context_compaction_retained_overflow",
@@ -47,6 +48,8 @@ _PLANNING_INFEASIBLE = frozenset(
 # 历史再增长 1/4 前不再触发；超窗触发的被动压缩仍按原错误终止。
 # 例外：本Turn第一次摘要截断不退避，下一步换成写短的请求再试一次（ADR 0182）。
 PROACTIVE_SKIPPABLE = _PLANNING_INFEASIBLE | {SUMMARY_TRUNCATED, SUMMARY_EMPTY, SUMMARY_TOOL_CALL}
+# 退避增长比例的分子与分母（取自`SKIPPED_COMPACTION_GROWTH`，即 5/4）：历史达到跳过时的 5/4，
+# 也就是再增长四分之一之后，被跳过的主动压缩才重新规划。
 _BACKOFF_GROWTH_NUMERATOR, _BACKOFF_GROWTH_DENOMINATOR = SKIPPED_COMPACTION_GROWTH
 
 
@@ -54,12 +57,15 @@ _BACKOFF_GROWTH_NUMERATOR, _BACKOFF_GROWTH_DENOMINATOR = SKIPPED_COMPACTION_GROW
 class PreparedHistoryStep:
     """一次历史准备的结果。
 
-    `thread`是已提交`ModelHistoryPrepared`之后的投影，`prepared`是冻结的模型历史，
-    `reactive_compaction_required`说明超窗触发的被动压缩是否仍待完成。
+    由`CompactionCoordinator.prepare_model_history`在提交`ModelHistoryPrepared`之后创建并返回给
+    `AgentRuntime._drive`；不可变。
     """
 
+    # 已提交`ModelHistoryPrepared`之后的Thread投影。
     thread: Thread
+    # 本步冻结的模型历史（独立副本），随后放进模型请求。
     prepared: PreparedModelHistory
+    # 超窗触发的被动压缩是否仍待完成：压缩成功后为False；未配置压缩时保持调用方传入的值。
     reactive_compaction_required: bool
 
 
@@ -73,6 +79,17 @@ def requires_compaction(
     """判断本步是否要压缩：超窗后的被动压缩，或历史超过触发点。
 
     声明了窗口且已有真实用量时，触发点按真实Token校准。未配置压缩时恒为False。
+
+    Args:
+        compaction: 自动压缩配置；None表示未配置压缩。
+        token_window: 模型窗口的Token声明；None表示不校准，直接用配置的触发点。
+        thread: 当前Thread，用于读取最近一次真实输入用量做校准。
+        prepared: 本步的模型历史视图。
+        reactive_compaction_required: Provider报告上下文超窗后是否要求本步先做被动压缩。
+
+    Returns:
+        已配置压缩，且要求被动压缩或历史大小（UTF-8字节数）超过校准后的`trigger_history_tokens`
+        时为True；否则为False。
     """
     if compaction is None:
         return False
@@ -84,7 +101,16 @@ def requires_compaction(
 
 
 def history_utf8_bytes(prepared: PreparedModelHistory) -> int:
-    """模型历史各文档的UTF-8字节总数；触发点与退避点都按这个口径比较。"""
+    """计算模型历史各文档的UTF-8字节总数；触发点与退避点都按这个口径比较。
+
+    这个数就是上下文估算器的 Token 数（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
+
+    Args:
+        prepared: 本步的模型历史视图。
+
+    Returns:
+        每个历史Item规范JSON文档（`history_document`）的UTF-8字节数之和；没有历史时为0。
+    """
     return sum(len(history_document(item).encode()) for item in prepared.history)
 
 
@@ -105,6 +131,10 @@ def compaction_backed_off(
         thread: 当前Thread，用于按真实用量校准上限。
         turn_id: 当前Turn。
         prepared: 本步的模型历史。
+
+    Returns:
+        True表示仍在退避、本步不规划主动压缩：该Turn有退避点，历史没有越过退避上限，且历史小于
+        退避点的 5/4。False表示没有退避点、历史越过了退避上限，或历史已增长到退避点的 5/4 及以上。
     """
     failed_at = backoff.get(turn_id)
     if failed_at is None:
@@ -129,6 +159,19 @@ async def plan_history_compaction(
 
     只做规划，不写入Session。
 
+    Args:
+        compaction: 自动压缩配置。
+        token_window: 模型窗口的Token声明；None表示不按真实用量校准。
+        policy: 工具结果在模型历史中的视图策略。
+        thread: 当前Thread。
+        model_step: 压缩之后将要执行的模型步骤序号。
+        token: 本Turn的取消令牌。
+        compaction_id: 本次压缩记录的身份，由调用方生成。
+
+    Returns:
+        规划证据（见`PreparedCompaction`）：压缩计划、规划所用的模型历史、摘要来源正文与保留的
+        历史Item；调用方仍须核对来源Artifact并持久化尝试。
+
     Raises:
         KernelError: 规划判定本次无法压缩（保留部分仍超限、没有进展等）。
         TurnCancelled: 规划期间Turn被取消。
@@ -152,6 +195,17 @@ def model_view(
     """按工具结果视图策略生成第`model_step`步的模型历史视图。
 
     `detached`为False时结果与Thread共享对象，只能用于比对后丢弃。
+
+    Args:
+        policy: 工具结果在模型历史中的视图策略。
+        thread: 当前Thread。
+        model_step: 要生成视图的模型步骤序号。
+        detached: 为True（默认）时返回独立副本，可以放进模型请求；为False时未改写的Item与Thread
+            共享对象（ADR 0155），调用方不得修改或保留。
+
+    Returns:
+        第`model_step`步的模型历史视图：发给模型的Item、检查记录、新冻结的视图决定与引用的
+        Artifact。
     """
     return prepare_model_view(
         thread,
