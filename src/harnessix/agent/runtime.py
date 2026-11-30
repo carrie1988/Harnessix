@@ -2116,35 +2116,58 @@ class AgentRuntime:
         每一步之前与关键提交之前检查取消令牌。任一步抛出的错误都不在这里处理，而由调用方
         （`AgentRuntime._continue`）终结Turn。
 
+        预算检查：采样之后Provider报告的Turn累计用量（Provider报告的Token数）超过
+        `Budget.max_tokens`时以`budget_exceeded`失败；用量恰好等于上限时，没有工具调用的一步仍可
+        正常关闭，有工具调用时不再调度工具，同样以`budget_exceeded`失败。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要推进的Turn：新接纳的Turn，或已通过续跑核对（`require_resumable_turn`）
+                的Turn。
+            token: 本次执行的取消令牌。
+
         Returns:
             停在等待边界（提问、审批）的Turn，或已经终结的Turn。
 
         Raises:
-            KernelError: 预算耗尽、费用不明、Context或Provider失败等。
+            KernelError: `budget_exceeded`（步数或Token预算耗尽、未知用量策略拒绝继续，或Overflow
+                之后没有剩余预算）；`provider_context_overflow`（没有启用自动压缩时）；以及各
+                协作者抛出的错误：Context准备、压缩、Artifact核对、Provider输出不合契约、工具
+                执行与结果核对失败。
             TurnCancelled: 循环期间Turn被取消。
         """
+        # 上一轮Provider报告了Context Overflow、本轮必须先做被动压缩时为True。
         reactive_compaction_required = False
         while True:
             token.checkpoint()
             thread = await self.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
+            # 停在`waiting_approval`时跳过采样，直接回到工具执行，由执行器消费审批决定。
             if turn.status != TurnStatus.WAITING_APPROVAL:
+                # 第 1、2 步：进入`preparing_context`并核对预算，补记到期的请求说明。
                 turn = await self._begin_model_step(thread_id, turn)
+                # 本轮的模型步骤号，从 1 开始：已完成的模型步骤数加 1。
                 model_step = turn.model_steps + 1
                 await self._notices.append_request_notes(thread_id, turn)
+                # 第 3 步：冻结本步的模型历史；之后Session再变化（例如Steering）也不影响本步请求。
                 thread, history, reactive_compaction_required = await self._prepare_model_history(
                     thread_id, turn_id, model_step, token, reactive_compaction_required
                 )
                 turn = get_turn(thread, turn_id)
                 token.checkpoint()
+                # 第 4 步：选出工具并组装请求；返回时Turn已经提交`calling_model`。
                 step_inputs = ModelStepInputs(
                     model_step=model_step,
                     history=history,
                     tool_selection=self._services.catalog.model_tools_for_turn(turn),
                 )
+                # `estimated_input_tokens`是正式请求的保守输入估算，口径见
+                # `estimate_request_input_tokens`：Provider实现了估算端口时是Provider的Token，
+                # 否则是内核估算（估算器Token与锚点尝试的Provider Token之和）。
                 request, estimated_input_tokens = await self._request_builder.build_step_request(
                     thread, turn, step_inputs, token
                 )
+                # 第 5 步：采样；只有Context Overflow且启用了自动压缩时才重入，其余错误直接上抛。
                 try:
                     recovery = await self._sampler.sample(
                         request,
@@ -2161,6 +2184,7 @@ class AgentRuntime:
                     await self._reenter_after_overflow(thread_id, turn_id)
                     reactive_compaction_required = True
                     continue
+                # 第 6 步：重读采样落账后的Turn，先核对用量，再按有无待执行调用分流。
                 turn = get_turn(await self.store.get_thread(thread_id), turn_id)
                 calls = pending_calls(turn)
                 if turn.usage.total_tokens > turn.budget.max_tokens:
@@ -2176,6 +2200,7 @@ class AgentRuntime:
                     raise KernelError("budget_exceeded", "Token 预算耗尽，停止调度工具")
                 token.checkpoint()
                 await self._services.transition_turn(thread_id, turn_id, TurnStatus.EXECUTING_TOOLS)
+            # 第 7 步：执行待执行调用；停在提问或审批时返回，全部有结果时补记步骤说明后进入下一轮。
             waiting = await self._tool_executor.execute_calls(thread_id, turn_id, token)
             if waiting is not None:
                 return waiting
@@ -2185,8 +2210,18 @@ class AgentRuntime:
         """让Turn进入`preparing_context`，并核对还能开始一个新的模型步骤；返回最新的Turn。
 
         Turn已经处于`preparing_context`时不再提交状态迁移。随后核对：已用步数小于
-        `Budget.max_steps`，且已记账Token小于`Budget.max_tokens`；启用了自动压缩时，再按未知用量
-        策略核对还能发起付费请求（`request_slots`）。
+        `Budget.max_steps`，且已记账Token（Provider报告的Token数）小于`Budget.max_tokens`；启用了
+        自动压缩时，再按未知用量策略核对还能发起付费请求（`request_slots`）。
+
+        状态迁移先于预算核对提交：预算耗尽时Turn停在`preparing_context`，由`_continue`以
+        `failed`终结。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn: 本轮开始时读取的Turn。
+
+        Returns:
+            处于`preparing_context`的最新Turn。
 
         Raises:
             KernelError: `budget_exceeded`，步数或Token预算已经耗尽；付费请求额度耗尽；状态提交
@@ -2219,6 +2254,13 @@ class AgentRuntime:
         准备与压缩由`CompactionCoordinator.prepare_model_history`完成；本方法另外上报模型历史的
         检查记录。`reactive_compaction_required`为True时（上一轮Provider报告了Context Overflow），
         协调者先做一次被动压缩。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 正在准备模型步骤的Turn，处于`preparing_context`。
+            model_step: 即将发起的模型步骤号，从 1 开始。
+            token: 本次执行的取消令牌。
+            reactive_compaction_required: 本步是否必须先做被动压缩。
 
         Returns:
             提交后的Thread、本步冻结的模型历史，以及下一轮是否仍需被动压缩。
@@ -2263,6 +2305,17 @@ class AgentRuntime:
         改动丢失时补发的宿主说明使本步重入。随后由`ModelStepCloser.close_model_step`决定Turn进入
         `finalizing`还是回到`preparing_context`；进入`finalizing`时以`completed`终结Turn。
 
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 本步没有待执行工具调用的Turn。
+            request: 本步的正式模型请求，用来区分请求之后才到达的用户消息（Steering）。
+            recovery: 采样判定的可恢复回复情况；回复正常可用时为None。
+            token: 本次执行的取消令牌。
+
+        Returns:
+            Turn完成时为以`completed`请求终结后的Turn，实际终态由`TurnFinisher.finish`按持久
+            事实修正；Turn回到`preparing_context`、需要进入下一轮时为None。
+
         Raises:
             KernelError: 基线复核、关闭步骤或终结失败。
             TurnCancelled: 复核期间Turn被取消。
@@ -2281,6 +2334,10 @@ class AgentRuntime:
         """Provider报告Context Overflow之后让Turn回到`preparing_context`，下一轮先做被动压缩。
 
         只有还剩模型步数与Token预算时才重入；状态迁移的原因记为`context_overflow`。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 本步采样以`provider_context_overflow`失败的Turn。
 
         Raises:
             KernelError: `budget_exceeded`，已没有剩余模型步数或Token预算；或状态提交失败。
@@ -2304,6 +2361,22 @@ class AgentRuntime:
     async def inspect_context(
         self, thread_id: UUID, turn_id: UUID, *, model_step: int | None = None
     ) -> ContextInspectionRecord:
+        """读取Turn的Context检查记录：指定模型步骤时取该步骤的，否则取最新一条。
+
+        本方法只读Session，不取Thread锁，也不检查Runtime是否已经打开。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 要查询的Turn。
+            model_step: 模型步骤号；None表示不限步骤。同一步骤有多条记录时取最后一条。
+
+        Returns:
+            匹配记录中最后一条的深拷贝。
+
+        Raises:
+            KernelError: `thread_not_found`、`turn_not_found`，或`context_not_found`（Turn没有
+                Context检查记录，或指定步骤没有）。
+        """
         turn = get_turn(await self.store.get_thread(thread_id), turn_id)
         inspections = turn.context_inspections
         if model_step is not None:
