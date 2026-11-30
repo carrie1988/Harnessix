@@ -6,8 +6,9 @@ from __future__ import annotations
 class EvalkitError(Exception):
     """evalkit各模块拒绝输入、核验失败或外部服务失败时抛出的唯一异常。
 
-    错误码按领域加前缀（`file_`、`artifact_`、`harbor_`、`grader_`、`langfuse_`等），
-    例如`file_invalid`、`harbor_source_invalid`、`langfuse_readback_mismatch`。
+    错误码是小写蛇形标识，以所属领域开头：`file_`、`artifact_`、`plugin_`、`output_`、
+    `trials_`、`grader_`、`harbor_`、`langfuse_`，例如`file_invalid`、`harbor_source_invalid`、
+    `langfuse_readback_mismatch`。
     命令行入口`evalkit.cli.main`捕获后只输出`{"reason": <错误码>}`并以退出码 1 结束，
     不输出说明文字；调用方按`code`区分失败类别（例如`evalkit.harbor`把`file_invalid`
     改写为`harbor_source_invalid`）。evalkit内部把其他异常转换成本异常时一律使用`from None`，

@@ -41,7 +41,8 @@ class _Parser(argparse.ArgumentParser):
         """丢弃argparse生成的错误说明，向标准错误输出固定提示，并以退出码 2 结束进程。
 
         Args:
-            message: argparse生成的错误说明，可能包含用户输入的参数值，因此不输出。
+            message: argparse生成的错误说明；说明里会出现无效的参数值（例如
+                `invalid float value: 'abc'`），因此不输出。
 
         Raises:
             SystemExit: 总是抛出，退出码 2（与argparse的参数错误退出码相同）。
@@ -60,7 +61,7 @@ def _load(reference: str) -> Any:
             的引用，冒号前是可导入的模块名，冒号后是模块中的属性名，两段都不能为空。
 
     Returns:
-        模块中的该属性，通常是一个类，由调用方实例化。
+        模块中的该属性；解析器与判分器的引用都指向类，由调用方实例化。
 
     Raises:
         EvalkitError: 引用缺少模块名或属性名时为`plugin_reference_invalid`；模块无法导入或

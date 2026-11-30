@@ -5,8 +5,8 @@
 
 Harbor 0.25.0的Job目录形状（本模块只读取其中列出的文件）：
 - `<Job>/lock.json`：冻结输入锁，含`schema_version`、`created_at`、`harbor.version`、
-  `retry.max_retries`与每个试次的输入锁列表`trials`（`task.name`、`task.digest`、`agent`、
-  `environment`等）；
+  `retry.max_retries`与每个试次的输入锁列表`trials`（本模块读取其中的`task.name`、
+  `task.digest`、`agent`与`environment`，并以整个试次锁的摘要匹配结果目录）；
 - `<Job>/result.json`：Job结果，含Job的`id`、`n_total_trials`、`finished_at`、`stats.n_retries`；
 - `<Job>/<试次目录>/lock.json`与`result.json`：单个试次的输入锁与结果；
 - `<试次目录>/verifier/`下的奖励与判分报告，`<试次目录>/agent/environment.json`运行环境记录。

@@ -379,7 +379,7 @@ def trial_outcome(
 
     Args:
         trial: 要判定的试次。
-        grader: 提供通过分数的判分器，通常是计划的主指标判分器。
+        grader: 提供通过分数的判分器；`summarize`与Langfuse投影都传入计划的主指标判分器。
         require_normal_end: 为真时系统失败或超时的试次一律记失败（v1主指标与稳定性指标）；
             为假时只看判分结果（v2主指标）。
 

@@ -19,7 +19,8 @@ authors = [{ name = "Zhang Jinhui" }]
 dependencies = [
     # Langfuse发送与读回的HTTP客户端（`evalkit.langfuse.transport`、`readback`）。
     "httpx>=0.28,<1",
-    # 全部证据合同的校验与JSON序列化（`evalkit.contracts`等）。
+    # 全部证据合同（`evalkit.contracts`、`evalkit.steps`、`evalkit.langfuse.contracts`、
+    # `evalkit.grading`中的合同类）的校验与JSON序列化。
     "pydantic>=2.11,<3",
 ]
 
