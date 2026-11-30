@@ -1,7 +1,11 @@
 """Thread合同的跨字段不变量：Fork继承历史、Compaction窗口链与Turn Retry来源。
 
-由`thread.models`里对应合同的校验器在校验时调用（延迟导入，避免与`thread.models`循环导入）；
-每个函数在不变量不成立时抛出`ValueError`，在合同校验中表现为`pydantic.ValidationError`。
+由`thread.models`里对应合同的校验器在校验时调用（延迟导入，避免与`thread.models`循环导入）：
+Fork快照的`safe_history`调用三个`validate_fork_*`函数，`Thread`的`linear_compaction_windows`调用
+`validate_window_chain`与`validate_retry_sources`。每个函数在不变量不成立时抛出`ValueError`，在合同
+校验中表现为`pydantic.ValidationError`。这些检查在用构造函数或`model_validate`创建Thread、Fork快照时
+执行（`model_copy`不触发校验），与归约器的逐条检查互为补充：归约器逐条核对事件，这里核对成形对象的
+整体结构。
 """
 
 from __future__ import annotations
@@ -40,13 +44,17 @@ def validate_fork_call_results(items: tuple[Item, ...], allow_rejections: bool) 
     Raises:
         ValueError: Item未完成或类型不允许、调用ID重复、结果没有唯一的前置调用，或有调用没有结果。
     """
+    # 允许出现在继承历史里的Item内容类型：模型历史里的文本、调用与结果，v2快照另加目录拒绝。
     history_types: tuple[type, ...] = (
         (TextContent, ToolCallContent, ToolResultContent, ToolCallRejectionContent)
         if allow_rejections
         else (TextContent, ToolCallContent, ToolResultContent)
     )
+    # 已出现的调用与目录拒绝的`call_id`。
     calls: set[UUID] = set()
+    # 已出现结果的`call_id`；结果必须排在它的调用之后，且每个调用只有一个结果。
     settled: set[UUID] = set()
+    # 结果Item的`item_id`，返回给调用方核对每个结果恰好有一个视图决定。
     result_ids: set[UUID] = set()
     for item in items:
         if item.status != ItemStatus.COMPLETED or not isinstance(item.content, history_types):
@@ -60,6 +68,7 @@ def validate_fork_call_results(items: tuple[Item, ...], allow_rejections: bool) 
                 raise ValueError("Fork历史Tool Result缺少唯一前置调用")
             settled.add(item.content.call_id)
             result_ids.add(item.item_id)
+    # 每个调用都必须有结果：子Thread只继承已闭合的历史，不继承待执行的调用。
     if calls != settled:
         raise ValueError("Fork历史不能继承未结算Tool Call")
     return result_ids
@@ -71,8 +80,8 @@ def validate_fork_artifact_owners(
     """Artifact所有者记录与视图决定引用的Artifact一一对应：每个Artifact恰好一条，不多不少。
 
     Args:
-        owners: 快照记录的Artifact所有者。
-        decisions: 快照冻结的视图决定。
+        owners: 快照记录的Artifact所有者，每条给出Artifact ID与它所属的源Thread。
+        decisions: 快照冻结的视图决定；每个决定的`references`列出它引用的Artifact。
 
     Raises:
         ValueError: 所有者记录重复、缺少或多出。
@@ -85,7 +94,8 @@ def validate_fork_artifact_owners(
         raise ValueError("Fork历史Artifact所有者必须完整且唯一")
 
 
-# Fork快照里继承历史的规范JSON上限：8 MiB（8 × 1024 × 1024 字节）。
+# Fork快照里继承历史的规范JSON上限，单位是字节：8 MiB（8 × 1024 × 1024 = 8388608 字节）。
+# 按`validate_fork_history_digest`的规范编码（键排序、无多余空白、保留非ASCII字符）计算UTF-8长度。
 _MAX_FORK_HISTORY_BYTES = 8_388_608
 
 
@@ -93,8 +103,8 @@ def validate_fork_history_digest(items: tuple[Item, ...], expected_sha256: str) 
     """继承历史的规范JSON（键排序、无多余空白）不超过 8 MiB，且SHA-256摘要等于快照记录的摘要。
 
     Args:
-        items: Fork快照继承的历史Item。
-        expected_sha256: 快照记录的历史摘要。
+        items: Fork快照继承的历史Item，按顺序。
+        expected_sha256: 快照记录的历史摘要（`source_history_sha256`），64 位小写十六进制。
 
     Raises:
         ValueError: 超过大小上限或摘要不一致。
@@ -125,8 +135,10 @@ def validate_window_chain(
     Raises:
         ValueError: 身份重复、链路不连续，或活动窗口不是链尾。
     """
+    # 已见过的窗口ID与Compaction ID，用于发现重复。
     ids: set[UUID] = set()
     compactions: set[UUID] = set()
+    # 上一个窗口的ID；第一个窗口的`previous_window_id`必须为None。
     previous: UUID | None = None
     for window in windows:
         if (
@@ -144,6 +156,8 @@ def validate_window_chain(
 
 def validate_retry_sources(turns: tuple[Turn, ...]) -> None:
     """每个重试Turn紧跟它的来源Turn；来源以失败、取消或中断结束，且没有效果未知的Tool Result。
+
+    与`reducer._require_retry_source`的逐条检查规则相同，这里对已经成形的整个Thread再核对一次。
 
     Args:
         turns: Thread的全部Turn，按开始顺序。
@@ -165,7 +179,8 @@ def validate_retry_sources(turns: tuple[Turn, ...]) -> None:
             raise ValueError("Retry来源状态或工具效果不安全")
 
 
-# 可以作为Turn Retry来源的终态。
+# 可以作为Turn Retry来源的终态：`FAILED`、`CANCELLED`与`INTERRUPTED`；`COMPLETED`的Turn不能重试。
+# 与`reducer._RETRYABLE_TURN_STATUSES`取值相同。
 _RETRYABLE_SOURCE_STATUSES = frozenset(
     {TurnStatus.FAILED, TurnStatus.CANCELLED, TurnStatus.INTERRUPTED}
 )
