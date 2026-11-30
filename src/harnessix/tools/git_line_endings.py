@@ -30,13 +30,18 @@ LINE_ENDING_PROBE: Final = (
     "--get-regexp",
     r"^core\.(autocrlf|eol|repositoryformatversion)$",
 )
+# Git认可的布尔取值（小写比较）；core.autocrlf另有“input”。
 _TRUE: Final = frozenset({"true", "yes", "on", "1"})
 _FALSE: Final = frozenset({"false", "no", "off", "0", ""})
 _EOL: Final = frozenset({"lf", "crlf", "native"})
 
 
 class _GitProcess(Protocol):
-    async def run(self, request: ProcessRequest, cancel: CancelToken) -> ProcessResult: ...
+    """探测所需的最小进程端口：POSIX的`HostProcessRuntime`与Windows的Git读取端口都满足。"""
+
+    async def run(self, request: ProcessRequest, cancel: CancelToken) -> ProcessResult:
+        """执行一条已固定的Git命令并返回捕获的结果。"""
+        ...
 
 
 async def probe_line_endings(
@@ -172,6 +177,7 @@ def line_ending_arguments(stdout: bytes) -> tuple[str, ...]:
 
 
 def _autocrlf(value: str | None) -> str | None:
+    """把core.autocrlf的取值规范为true、false或input；未设置或无法识别时为None。"""
     if value is None:
         return None
     if value == "input":

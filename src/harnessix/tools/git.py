@@ -1,4 +1,17 @@
-"""固定Git只读命令；不接受模型命令、路径或配置注入。"""
+"""固定Git只读命令；不接受模型命令、路径或配置注入。
+
+`GitReadRuntime`为一个仓库根提供git_status、git_diff、git_review三个工具的执行，以及宿主内部的
+未提交改动观察。命令行全部在这里写死，模型只能选择上下文行数、条目上限等有界参数。每次读取前
+先确认仓库顶层就是工作区根，并拒绝配置了include或可执行过滤器的仓库；Git在隔离的环境里运行
+（不读系统级与用户级配置，只额外取用户的换行设置，见`tools.git_line_endings`），禁用分页器、
+Hook、fsmonitor、外部diff和textconv。
+
+失败以`ReadToolError`的错误码表达：`path_denied`（仓库根不符或配置了帮助器）、`not_found`
+（不是仓库）、`limit_exceeded`、`invalid_utf8`、`io_failed`、`timeout`。
+
+本模块不负责：进程的启动、隔离与输出捕获（见`processes.runtime`与`processes.git_read_windows`），
+也不提供任何写入Git的能力。
+"""
 
 from __future__ import annotations
 
@@ -42,8 +55,12 @@ if TYPE_CHECKING:
     from harnessix.processes.owner_protocol import OutputRedactionSource
     from harnessix.processes.runtime import HostProcessRuntime
 
+# 每条Git命令的时限（秒）。
 _TIMEOUT_SECONDS: Final = 5.0
+# stderr的捕获上限；stdout的上限沿用进程层的`MAX_CAPTURE_BYTES`。
 _STDERR_BYTES: Final = 16 * 1024
+# Git进程的完整环境：不读全局与系统配置、pathspec按字面解释、不取可选锁、不分页、不提示输入凭据、
+# 固定C locale与最小PATH。
 _ENVIRONMENT: Final = {
     "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -55,6 +72,8 @@ _ENVIRONMENT: Final = {
     "LC_ALL": "C",
     "PATH": "/usr/bin:/bin",
 }
+# POSIX上每条命令前的全局参数：关闭颜色与fsmonitor，把Hook目录指向空设备（Windows见
+# `_git_arguments`）。
 _GLOBAL_ARGUMENTS: Final = (
     "--no-pager",
     "--no-optional-locks",
@@ -65,6 +84,7 @@ _GLOBAL_ARGUMENTS: Final = (
     "-c",
     "core.hooksPath=/dev/null",
 )
+# 状态查询：porcelain v2格式、含分支信息、列出全部未跟踪文件、不查询子模块、以NUL分隔记录。
 _STATUS_ARGUMENTS: Final = (
     "status",
     "--porcelain=v2",
@@ -113,7 +133,14 @@ def _git_arguments(*, for_delivery: bool) -> tuple[str, ...]:
 
 
 class GitReadRuntime:
-    """对一个明确仓库根和一个受信Git可执行文件提供两项只读能力。"""
+    """对一个明确仓库根和一个受信Git可执行文件提供两项只读能力。
+
+    两项能力是状态与差异；git_review按顺序组合二者。每次读取都新建一个进程端口，并核对其绑定
+    指纹与构造时一致，宿主绑定变化时报`process_binding_changed`。换行设置在首次成功探测后缓存。
+
+    `for_delivery=True`构造交付基准读取端口：不追加用户换行设置，另外禁用替换对象、属性文件、
+    子模块递归、懒取与一切传输协议；只有这种端口能经`_run_baseline`取得原始输出统计。
+    """
 
     def __init__(
         self,
@@ -124,6 +151,19 @@ class GitReadRuntime:
         output_redaction: OutputRedactionSource | None = None,
         for_delivery: bool = False,
     ) -> None:
+        """固定仓库根与Git可执行文件，并构造一次进程端口取得绑定指纹。
+
+        Args:
+            root: 仓库根；POSIX上解析符号链接，Windows上只取绝对路径。
+            executable: 受信的Git可执行文件。
+            state_directory: 进程端口的宿主私有状态目录。
+            output_redaction: 进程输出的脱敏来源。
+            for_delivery: 是否构造交付基准读取端口。
+
+        Raises:
+            KernelError: `git_workspace_denied`（根路径含控制字符），或进程端口构造失败的错误码。
+            OSError: POSIX上根目录不存在。
+        """
         self._root = root.absolute() if os.name == "nt" else root.resolve(strict=True)
         if any(ord(character) < 32 or ord(character) == 127 for character in str(self._root)):
             raise KernelError("git_workspace_denied", "Git工作区路径包含控制字符")
@@ -138,6 +178,7 @@ class GitReadRuntime:
         self._binding_fingerprint = git_reader_binding(self._process_fingerprint, for_delivery)
 
     def contract(self) -> dict[str, object]:
+        """对外声明的观察合同：实现标识、绑定指纹、固定观察策略与换行处理方式；进入Tool版本摘要。"""
         return {
             "implementation": (
                 "git-baseline-read/v1"
@@ -152,6 +193,7 @@ class GitReadRuntime:
         }
 
     def _runtime(self) -> HostProcessRuntime | WindowsGitReadProcess:
+        """新建一个本端口的进程端口；每条命令各用一个。"""
         return _build_git_process(
             self._root,
             self._executable,
@@ -163,6 +205,13 @@ class GitReadRuntime:
     async def execute(
         self, args: GitStatusInput | GitDiffInput | GitReviewInput, cancel: CancelToken
     ) -> ReadContract:
+        """执行一个Git只读工具调用并返回其输出合同。
+
+        Raises:
+            ReadToolError: 见模块说明中的错误码。
+            KernelError: `process_binding_changed`、`tool_output_invalid`。
+            TurnCancelled: 调用方取消。
+        """
         return await _execute_git_read(self, args, cancel)
 
     async def workspace_changes(
@@ -301,6 +350,10 @@ async def _review(
 
 
 async def _require_git_repository_root(runtime: GitReadRuntime, cancel: CancelToken) -> None:
+    """确认`git rev-parse --show-toplevel`就是工作区根：子目录或父仓库都报`path_denied`。
+
+    不在仓库里时Git以非零退出，经`repository_check`报`not_found`。
+    """
     arguments = (*runtime._global_arguments, "rev-parse", "--show-toplevel")
     if runtime._for_delivery:
         observed = await runtime._run_baseline(arguments, cancel, repository_check=True)
@@ -341,6 +394,11 @@ async def _run_git_process(
     *,
     baseline: bool = False,
 ) -> ProcessResult | GitBaselineReadResult:
+    """在新进程端口里执行一条Git命令，并要求它正常退出、输出完整。
+
+    端口绑定与构造时不同报`process_binding_changed`。Git以非零退出时，仓库根检查报`not_found`，
+    其他命令报`io_failed`。
+    """
     from harnessix.processes.git_read_windows import WindowsGitReadProcess
 
     async with process as runtime:
@@ -369,6 +427,7 @@ async def _run_git_process(
 
 
 async def _reject_git_helpers(runtime: GitReadRuntime, cancel: CancelToken) -> None:
+    """仓库配置了include或可执行的clean/smudge/process过滤器时报`path_denied`。"""
     # 只读取配置键名，避免把HTTP Header等配置值持久写入Process输出。
     arguments = (
         *runtime._global_arguments,
@@ -407,6 +466,7 @@ def _build_git_process(
     for_delivery: bool = False,
     user_config: bool = False,
 ) -> HostProcessRuntime | WindowsGitReadProcess:
+    """按平台构造Git进程端口；`user_config`为True时用于换行设置探测，能看到系统级与用户级配置。"""
     if os.name == "nt":
         from harnessix.processes.git_read_windows import WindowsGitReadProcess
 
@@ -459,6 +519,7 @@ def repository_root_matches(observed: str, expected: str, *, windows: bool) -> b
 
 
 def _decode(data: bytes) -> str:
+    """严格按UTF-8解码一条Git记录；不合法时报`invalid_utf8`。"""
     try:
         return data.decode("utf-8", errors="strict")
     except UnicodeError:
@@ -466,6 +527,11 @@ def _decode(data: bytes) -> str:
 
 
 def _status(result: ProcessResult, limit: int) -> GitStatusOutput:
+    """解析porcelain v2输出为状态结果，至多`limit`条且序列化后不超过`MAX_RESULT_BYTES`。
+
+    `revision`是完整原始输出的SHA-256；被忽略的文件（“!”记录）不列出。格式不符报`io_failed`，
+    输出被截断或单条记录超出合同上限报`limit_exceeded`。
+    """
     raw = result.stdout.data()
     if result.stdout.truncated:
         raise ReadToolError("limit_exceeded")
@@ -553,6 +619,7 @@ def _entry(
     submodule: str | None,
     original_path: str | None = None,
 ) -> GitStatusEntry:
+    """构造一条状态记录；`xy`是索引与工作区两个状态字符。"""
     if len(xy) != 2:
         raise ReadToolError("io_failed")
     try:
@@ -569,6 +636,11 @@ def _entry(
 
 
 def _diff(result: ProcessResult, target: Literal["worktree", "staged"]) -> GitDiffOutput:
+    """取差异输出的前`MAX_GIT_DIFF_TEXT_BYTES`字节作为文本，切在完整的UTF-8字符边界上。
+
+    只容许末尾被切断的不完整字符；其余不合法的UTF-8报`invalid_utf8`。`observed_bytes`与
+    `observed_sha256`描述完整输出，据此判断是否截断。
+    """
     data = result.stdout.data()
     prefix = data[:MAX_GIT_DIFF_TEXT_BYTES]
     while True:
