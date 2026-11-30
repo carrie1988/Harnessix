@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.errors import KernelError
+from harnessix.product_config.cli import config_main
 from harnessix.product_config.codec import decode_product_config_bytes, load_product_config
 from harnessix.product_config.contracts import (
     ConfigMigrationReceipt,
@@ -332,3 +333,17 @@ def test_fallback_audit_chain_detects_payload_and_head_corruption(
         assert error.value.code == "product_config_store_corrupt"
         after = store._db.execute("SELECT COUNT(*) FROM provider_fallback_events").fetchone()
         assert before == after
+
+
+def test_config_diagnose_on_a_v1_file_says_it_must_be_migrated(
+    tmp_path: Path, config: ProductConfigV2, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 0.10.0b63及以前：diagnose按只认v2的方式读取，v1报笼统的product_config_invalid，
+    # 用户看不出该运行config migrate；“需要迁移”的分支走不到。
+    path = tmp_path / "config.json"
+    path.write_bytes(legacy_body(config))
+    path.chmod(0o600)
+    with pytest.raises(SystemExit) as exited:
+        config_main(["diagnose", "--config", str(path)])
+    assert exited.value.code == 2
+    assert json.loads(capsys.readouterr().err)["code"] == "product_config_migration_required"

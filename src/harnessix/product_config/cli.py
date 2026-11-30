@@ -72,7 +72,8 @@ def config_main(argv: Sequence[str] | None = None) -> None:
     args = _config_parser().parse_args(argv)
     try:
         if args.operation == "diagnose":
-            loaded = load_product_config(args.config)
+            # 认出v1才能报“需要迁移”；只认v2时v1被报成笼统的product_config_invalid。
+            loaded = load_product_config(args.config, allow_legacy=True)
             if not isinstance(loaded, ProductConfigSnapshot):
                 raise KernelError("product_config_migration_required", "产品配置必须迁移到v2")
             selection = select_profile(loaded, args.profile)

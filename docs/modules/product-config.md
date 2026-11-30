@@ -1583,7 +1583,9 @@ uv run harnessix config diagnose \
 - `--state-database`可选，提供时保存Snapshot和`loaded`事件，即使报告`ready=false`；
 - stdout输出一行排序JSON报告；
 - `ready=true`退出0，`ready=false`退出2；
-- 稳定错误写stderr并退出2。
+- 稳定错误写stderr并退出2；
+- 配置仍是v1时报`product_config_migration_required`，提示先运行`config migrate`（0.10.0b64起；此前按只认v2的方式读取，
+  报笼统的`product_config_invalid`）。stdio Agent Server在预检之后读取配置时同样认出v1。
 
 ### 32.2 显式迁移
 

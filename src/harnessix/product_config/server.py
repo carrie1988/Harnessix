@@ -512,7 +512,7 @@ async def run_product_stdio(
     )
     preflight = await _require_startup_preflight(request)
 
-    loaded = load_product_config(config_path)
+    loaded = load_product_config(config_path, allow_legacy=True)
     if not isinstance(loaded, ProductConfigSnapshot):
         raise KernelError("product_config_migration_required", "产品配置必须先迁移到v2")
     if loaded.config_sha256 != preflight.config_sha256:
