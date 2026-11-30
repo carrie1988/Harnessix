@@ -7,6 +7,7 @@ Operation；此前执行器在Claim之后才发现，确定没有执行的命令
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,12 +29,15 @@ from tests.trusted_actions.test_router import (
 )
 
 _APPROVED = ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="reviewer")
+# 规划时声明的平台必须是当前宿主：Workspace快照按宿主平台捕获，平台不一致时规划以
+# `workspace_platform_unsupported`失败。复核逻辑与平台无关，Windows Owner同样适用。
+_HOST_PLATFORM = "windows" if os.name == "nt" else "posix"
 
 
 def _context(root: Path, owner: str) -> ActionPlanningContext:
     """规划Context，能力证据绑定名为`owner`的Owner实现（与产品一样经provider_evidence_digest）。"""
     capabilities = build_capability_evidence_v2(
-        platform="posix",
+        platform=_HOST_PLATFORM,
         provider="host",
         provider_version="1",
         sandbox_levels=("host_guarded",),
