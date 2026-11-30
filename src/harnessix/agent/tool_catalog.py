@@ -51,6 +51,14 @@ def validate_tool_contract(
 def _coerce_view_selection(returned_selection: object) -> ModelToolSelection:
     """把宿主视图的返回值统一为`ModelToolSelection`：工具元组按默认选择约束包装，选择契约原样返回。
 
+    Args:
+        returned_selection: 宿主`ModelToolView.select`的返回值，未经任何校验；必须恰好是
+            `tuple`或`ModelToolSelection`类型，子类也被拒绝。
+
+    Returns:
+        返回值是工具元组时，返回以它为`tools`、其余字段取默认值（`"auto"`、无强制工具、无互斥组、
+        无说明）的选择；返回值已是选择契约时原样返回。
+
     Raises:
         KernelError: `model_tool_view_invalid`，返回值既不是`tuple`也不是`ModelToolSelection`。
     """
@@ -63,6 +71,9 @@ def _coerce_view_selection(returned_selection: object) -> ModelToolSelection:
 
 def _require_known_choice_mode(selection: ModelToolSelection) -> None:
     """核对选择模式是`"auto"`或`"required"`。
+
+    Args:
+        selection: 宿主视图给出的选择；`choice`必须恰好是`str`类型。
 
     Raises:
         KernelError: `model_tool_view_invalid`，选择模式不是这两个字符串之一。
@@ -78,6 +89,10 @@ def _require_registered_contracts(
 
     视图交出的是契约的深拷贝；按指纹比较，防止视图改写契约（例如改掉效果类别或审批要求）后把
     改写后的契约交给模型。
+
+    Args:
+        selected: 视图选出的工具契约，顺序由视图决定。
+        available: 交给视图选择之前的原始契约，即`model_facing_definitions`的结果。
 
     Returns:
         选出的工具，按名称索引。
@@ -108,6 +123,10 @@ def _require_consistent_choice(
     选择模式为`"required"`时至少要选出一个工具；指定了强制工具时，选择模式必须是`"required"`，
     且强制工具必须在选出的工具里。
 
+    Args:
+        selection: 宿主视图给出的选择，选择模式已通过`_require_known_choice_mode`。
+        selected_by_name: 选出的工具，按名称索引（`_require_registered_contracts`的结果）。
+
     Raises:
         KernelError: `model_tool_view_invalid`，以上任一条不满足。
     """
@@ -120,6 +139,10 @@ def _require_consistent_choice(
 
 def _require_valid_notice(selection: ModelToolSelection) -> None:
     """核对视图说明为None，或是长度在1到1024字符之间的字符串。
+
+    Args:
+        selection: 宿主视图给出的选择；`notice`为 None 表示本步没有工具受限说明，否则长度
+            按 Unicode 字符数计算。
 
     Raises:
         KernelError: `model_tool_view_invalid`，说明的类型或长度不合法。
@@ -136,6 +159,13 @@ class ToolCatalog:
     生命周期：`AgentRuntime.__init__`登记完所有工具后创建，随Runtime存续。
     所有权：`definitions`是构造时深拷贝后的契约，目录不修改它；`view`由宿主注入，目录只调用它。
     并发：只读且无内部状态，可在任意Task中调用，不需要Thread锁。
+    使用者：`ToolCallExecutor`与`AgentRuntime`在执行、审批和恢复前调用`validate_contract`；
+    Turn 循环、压缩前缀请求与宿主说明调用`model_tools_for_turn`。
+
+    Attributes:
+        definitions: 本 Runtime 注册的全部工具契约（宿主工具、Trusted Action 工具与内置工具），
+            键是工具名，名字唯一。
+        view: 宿主注入的模型工具视图；None 表示不做按步选择，每步广告全部可广告工具。
     """
 
     def __init__(
@@ -144,19 +174,41 @@ class ToolCatalog:
         trusted_actions: TrustedActionSessionRuntime | None,
         view: ModelToolView | None,
     ) -> None:
-        """记下注册契约、Trusted Action协调器和宿主工具视图；不做校验，名称唯一由调用方保证。"""
+        """记下注册契约、Trusted Action协调器和宿主工具视图；不做校验，名称唯一由调用方保证。
+
+        Args:
+            definitions: 已深拷贝的注册契约，键是工具名；由`AgentRuntime.__init__`在
+                `require_unique_tool_names`通过后建成。
+            trusted_actions: Trusted Action 协调器，用于判断哪些写入类工具归它所有、可以向模型
+                广告；None 表示没有配置 Trusted Action，此时只广告只读工具。
+            view: 宿主的模型工具视图；None 表示每步广告全部可广告工具。
+        """
         self.definitions = definitions
         self.view = view
         self._trusted_actions = trusted_actions
 
     def validate_contract(self, call: ToolCallContent) -> None:
-        """核对持久调用的契约仍与本目录一致；不一致时抛出`tool_contract_changed`。"""
+        """核对持久调用的契约仍与本目录一致；不一致时抛出`tool_contract_changed`。
+
+        Args:
+            call: 已持久化的工具调用，执行、审批或恢复之前核对。
+
+        Raises:
+            KernelError: `tool_contract_changed`，见`validate_tool_contract`。
+        """
         validate_tool_contract(self.definitions, call)
 
     def model_tools_for_turn(self, turn: Turn) -> ModelToolSelection:
         """返回本步向模型展示的工具及选择约束。
 
         预付规划和实际请求共用执行端口过滤及当前阶段目录，不为摘要另选工具。
+
+        Args:
+            turn: 正在准备模型步骤的当前 Turn。
+
+        Returns:
+            从`model_facing_definitions`中经宿主视图选出的工具及选择约束；没有视图时是全部
+            可广告工具、选择模式`"auto"`。
 
         Raises:
             KernelError: `model_tool_view_invalid`，宿主视图返回了不合法的选择。
@@ -166,7 +218,11 @@ class ToolCatalog:
     def model_facing_definitions(self) -> tuple[ToolDescriptor, ...]:
         """返回可向模型广告的全部已注册工具：只读工具，以及Trusted Action名下的工具。
 
-        阶段视图只从中选择本步可执行的子集。
+        阶段视图只从中选择本步可执行的子集。效果类别不是只读、又不归 Trusted Action 所有的
+        工具不向模型广告。
+
+        Returns:
+            按注册顺序排列的可广告工具契约；没有可广告工具时为空元组。
         """
         return tuple(
             definition

@@ -17,6 +17,8 @@ from harnessix.domain.publication import (
 )
 from harnessix.thread.models import ToolCallContent, ToolResultContent
 
+# 只读调用的结果因公开保护检查超出资源上限或期限（`PROTECTION_LIMIT_FAILURES`）而不能公开时，
+# 替代结果正文写给模型的英文说明：结果没有展示、没有其他影响，请缩小请求后重试（ADR 0174）。
 PROTECTION_LIMIT_FEEDBACK = (
     "The result of this call was too large to check for protected values before it could be "
     "shown, so it was not shown and nothing else was affected. Retry with a narrower request, "
@@ -34,11 +36,12 @@ def validate_tool_result(
 
     Args:
         result: 工具入口返回的结果。
-        call: 结果应当对应的调用。
-        max_chars: 本Turn的单个工具结果字符上限。
+        call: 结果应当对应的、已持久化的调用。
+        max_chars: 本 Turn 的单个工具结果上限（`turn.budget.max_output_chars`），按结果去掉
+            类型化效果字段后的 JSON 序列化文本长度计算，单位是 Unicode 字符数。
 
     Returns:
-        重新解析后的结果。
+        重新解析后的结果副本，与入参不是同一对象。
 
     Raises:
         KernelError: `tool_result_mismatch`（调用ID不符）或`tool_output_too_large`。
@@ -61,7 +64,28 @@ async def protect_tool_result(
     call: ToolCallContent,
     result: ToolResultContent,
 ) -> ToolResultContent:
-    """返回可提交的结果：通过检查时原样返回，只读调用检查做不完时换成这一次调用的失败结果。"""
+    """对工具结果做公开保护检查，返回可以提交的结果。
+
+    流程：
+    1. 把结果的 JSON 形式交给公开输出保护检查；通过时原样返回`result`；
+    2. 检查失败且错误码属于`PROTECTION_LIMIT_FAILURES`（检查超出资源上限或期限），并且这次调用
+       是没有任何效果的只读调用时，换成一条`failed`结果，正文为`PROTECTION_LIMIT_FEEDBACK`；
+    3. 其他失败（发现 Secret、保护能力缺失，或带副作用的调用）原样向上抛出，失败关闭。
+
+    检查使用新建的`CancelToken`，Turn 的取消不会中断这次检查。
+
+    Args:
+        protection: 公开输出保护端口；None 表示宿主没有配置保护，此时不做检查，原样返回`result`。
+        call: 结果对应的调用，用于判断效果类别。
+        result: 已通过`validate_tool_result`的结果。
+
+    Returns:
+        通过检查时返回`result`本身；只读调用检查做不完时返回同一`call_id`的失败结果，错误码
+        沿用检查给出的错误码。
+
+    Raises:
+        KernelError: `protect_json`抛出的、不满足第 2 步替换条件的错误，原样传出。
+    """
     try:
         await protect_json(protection, result.model_dump(mode="json"), CancelToken())
     except KernelError as error:
@@ -76,6 +100,16 @@ async def protect_tool_result(
 
 
 def _without_effects(call: ToolCallContent, result: ToolResultContent) -> bool:
+    """判断一次调用与其结果都不带副作用，因而可以只让这一次调用失败而不失败关闭。
+
+    Args:
+        call: 结果对应的调用。
+        result: 工具结果。
+
+    Returns:
+        调用的效果类别是`READ_ONLY`、结果没有差异 Artifact、也没有补丁、补丁批次、进程或
+        Trusted Action 效果时返回 True；任一条件不满足返回 False。
+    """
     effects = (result.patch, result.patch_batch, result.process, result.trusted_action)
     return (
         call.effect_class is EffectClass.READ_ONLY

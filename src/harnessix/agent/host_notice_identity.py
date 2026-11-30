@@ -29,6 +29,8 @@ from harnessix.agent.truncation_recovery import (
 
 # Budget.max_steps的上限：每步至多一条的说明按步骤（或序号）派生，至多这么多条。
 MAX_NOTICE_STEPS = 1000
+# 按（Turn身份，步骤号或序号）派生身份的说明：完成守卫补发、回复恢复补发、截断调用补发、
+# 工具步骤说明与目录说明；判定时对步骤号0到`MAX_NOTICE_STEPS`逐一派生。
 _PER_STEP: tuple[Callable[[UUID, int], UUID], ...] = (
     completion_notice_item_id,
     recovery_notice_item_id,
@@ -36,6 +38,8 @@ _PER_STEP: tuple[Callable[[UUID, int], UUID], ...] = (
     step_notice_item_id,
     catalog_note_item_id,
 )
+# 每个Turn至多一条、只按Turn身份派生的说明：会话基线说明、基线丢失补发、取消后说明与上限说明。
+# 预算关口说明按（Turn身份，关口）派生，在`_notice_ids`里单独展开。
 _PER_TURN: tuple[Callable[[UUID], UUID], ...] = (
     session_baseline_item_id,
     baseline_loss_item_id,
@@ -45,12 +49,33 @@ _PER_TURN: tuple[Callable[[UUID], UUID], ...] = (
 
 
 def is_host_notice(turn_id: UUID | None, item_id: UUID) -> bool:
-    """这条Item是不是本Turn里Harnessix自动发出的说明。"""
+    """判断这条Item是不是本Turn里Harnessix自动发出的说明。
+
+    只按身份判定，不看正文：用户自己输入与说明相同的文字仍算用户发言。
+
+    Args:
+        turn_id: Item所在Turn的身份；None表示Item不属于任何Turn，一律不是说明。
+        item_id: 要判断的Item身份。
+
+    Returns:
+        `item_id`是本Turn任一已登记宿主说明的派生身份时为True，否则为False。
+    """
     return turn_id is not None and item_id in _notice_ids(turn_id)
 
 
 @lru_cache(maxsize=256)
 def _notice_ids(turn_id: UUID) -> frozenset[UUID]:
+    """列出一个Turn里全部可能的宿主说明身份。
+
+    每个按步骤派生的规则展开步骤号0到`MAX_NOTICE_STEPS`，共约5000个身份；结果按Turn缓存
+    （最多256个Turn），同一Turn的多条Item只计算一次。
+
+    Args:
+        turn_id: Turn身份。
+
+    Returns:
+        该Turn全部按步骤、按Turn与按预算关口派生的说明身份。
+    """
     per_step = (
         derive(turn_id, step) for derive in _PER_STEP for step in range(MAX_NOTICE_STEPS + 1)
     )

@@ -84,7 +84,9 @@ from harnessix.thread.models import (
 from harnessix.thread.reducer import get_turn
 from harnessix.tools.runtime import _drain
 
-# 核对一批历史Artifact引用的单次时限；超时按整机卡顿稍等重做（ADR 0177）。
+# 核对一批历史Artifact引用的单次时限（秒）；超时按整机卡顿稍等重做，连续三次超时才以
+# `context_artifact_timeout`失败（ADR 0177）。5 秒与逐条验证的预算一致
+# （`docs/modules/agent.md`第 11 节）。
 HISTORY_ARTIFACT_TIMEOUT_SECONDS = 5.0
 # 摘要只覆盖较早历史，其后对话原样保留：不列可能已完成的待办，保留环境事实与失败做法。英文纯文本，
 # 按已验证事实、待验证假设、与假设矛盾的观察分段，避免中文摘要带偏回复语言、把假设写成已确认。
@@ -111,12 +113,22 @@ async def _commit_if_current(
     由调用方按新的Session重新准备。比对与追加在同一把锁内，提交的检查记录因此与当时的
     Session严格对应。
 
+    Args:
+        services: 内核共用依赖。
+        thread_id: 目标Thread。
+        turn_id: 当前Turn。
+        model_step: 即将发起的模型步骤号，用于在锁内重新生成同一步骤的模型视图。
+        prepared: 锁外准备并已核对Artifact引用的模型历史。
+        token: 当前Turn的取消令牌。
+
     Returns:
         提交后的Thread投影；Session已变化时为None，不写入任何事件。
 
     Raises:
         TurnCancelled: 令牌已取消，或Turn已进入取消流程。
+        KernelError: `turn_not_found`，或追加失败（见`SessionStore.append`）。
     """
+    # 持锁期间其他协作者（Steering、取消记录）无法写入同一Thread，比对与追加之间Session不会变化。
     async with services.thread_lock(thread_id):
         token.checkpoint()
         thread = await services.store.get_thread(thread_id)
@@ -157,7 +169,12 @@ class CompactionCoordinator:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖并建立空的调度状态。"""
+        """记下共用依赖并建立空的调度状态。
+
+        Args:
+            services: 内核共用依赖；使用其中的Session、摘要Provider、压缩配置、工具目录、
+                Context端口、Artifact核对端口与遥测。
+        """
         self._services = services
         self._summary_reader = SummaryReader(services)
         # 主动压缩被跳过后的退避点（Turn → 当时历史UTF-8字节）；仅调度用，不进入事件。
@@ -200,11 +217,14 @@ class CompactionCoordinator:
             TurnCancelled: 准备期间Turn被取消。
         """
         services = self._services
+        # 每一轮基于一份Session快照；只有`_commit_if_current`确认快照未变时才退出循环。
         while True:
             token.checkpoint()
+            # 第 1 步：读取Session并生成本步的模型视图（独立副本）。
             thread = await services.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
             prepared = model_view(services.tool_result_view_policy, thread, model_step)
+            # 第 2 步：判断是否压缩；被动压缩不受主动压缩的退避影响。
             backed_off = not reactive_compaction_required and self._is_proactive_compaction_paused(
                 thread, turn, prepared
             )
@@ -237,7 +257,10 @@ class CompactionCoordinator:
                     reactive_compaction_required = False
                     # 退避记录的是被跳过时的旧历史；新窗口生效后它不再成立，按新历史重新判断。
                     self._compaction_backoff.pop(turn_id, None)
+                # 压缩成功或跳过后`thread`是重新读取的快照（新窗口或已关闭的压缩记录可能已写入），
+                # 按这份快照重新生成模型视图。
                 prepared = model_view(services.tool_result_view_policy, thread, model_step)
+            # 第 3 步：核对历史引用的Artifact；第 4 步：Session未变时原子提交，否则整轮重做。
             await self.verify_history_artifacts(thread, prepared, token)
             services.fault("runtime.after_history_artifacts_verified")
             committed = await _commit_if_current(
@@ -255,6 +278,15 @@ class CompactionCoordinator:
         每个主步骤之前至多一次摘要请求（require_summary_slot与Reducer都这样核对），摘要第一次被
         截断后的重试因此不在同一步发出。那一次不记退避点，这里挡住同一步里因Session变化而
         重新准备时的再次规划。
+
+        Args:
+            thread: 本轮准备读取的Thread，用于按真实用量校准退避上限。
+            turn: 同一快照中的当前Turn。
+            prepared: 本步的模型历史，用于和退避点比较历史大小。
+
+        Returns:
+            True表示本步跳过主动压缩：退避仍有效（见`compaction_backed_off`），或本Turn已记为
+            写短且下一主步骤之前已发过摘要请求；否则为False，按触发点判断。
         """
         return compaction_backed_off(
             self._compaction_backoff,
@@ -276,6 +308,11 @@ class CompactionCoordinator:
         - 摘要被输出上限截断：本Turn之后的摘要请求写明容量并要求写短（ADR 0182）。本Turn第一次
           截断不记退避点，下一步就再试；已经写短的请求再次截断时与其余情况一样退避。
         - 其余情况：历史再增长四分之一前不再规划。
+
+        Args:
+            turn_id: 跳过压缩的Turn。
+            code: 跳过原因的错误码，属于`PROACTIVE_SKIPPABLE`。
+            prepared: 跳过时的模型历史；退避点记为它的UTF-8字节数。
         """
         if code == SUMMARY_TOOL_CALL:
             self._isolated_summary_turns.add(turn_id)
@@ -302,8 +339,17 @@ class CompactionCoordinator:
         """构造本次压缩发给摘要Provider的请求；共用前缀不成立时退回独立请求（ADR 0167）。
 
         Args:
+            thread: 规划落账之后的Thread投影。
+            turn: 同一投影中的当前Turn；剩余Token预算由它得出。
+            planned: 已落账的压缩规划。
+            model_step: 摘要之后将要发起的主模型步骤号。
+            token: 当前Turn的取消令牌，用于共用前缀形态的Context准备。
             shared_prefix: 先尝试沿用主请求前缀的形态。
             concise: 本Turn有摘要被截断过，请求写明容量并要求写短（ADR 0182）。
+
+        Returns:
+            共用前缀形态的请求；该形态不成立（Context准备失败或剩余预算放不下）或
+            `shared_prefix`为False时，返回独立请求。
 
         Raises:
             KernelError: `budget_exceeded`，独立请求的保守输入加最小输出超过剩余Token预算；
@@ -340,6 +386,15 @@ class CompactionCoordinator:
     ) -> ModelRequest | None:
         """准备与下一次主请求相同的工具选择和Context，构造共用前缀的摘要请求。
 
+        Args:
+            thread: 规划落账之后的Thread投影。
+            turn: 同一投影中的当前Turn。
+            planned: 已落账的压缩规划；其模型历史就是下一次主请求的历史。
+            model_step: 摘要之后将要发起的主模型步骤号。
+            token: 当前Turn的取消令牌。
+            capacity: 摘要输出的Token上限（压缩配置的`max_summary_output_tokens`）。
+            concise: 是否要求写短（ADR 0182）。
+
         Returns:
             请求；Context准备失败或剩余预算放不下时为None，调用方退回独立请求。
         """
@@ -369,7 +424,13 @@ class CompactionCoordinator:
         """核对模型历史引用的Artifact正文仍然存在，且当前工作区有权访问。
 
         没有引用时立即返回。核对只读，不修改Session；整机卡顿造成的超时稍等重做，
-        连续三次超时才失败（ADR 0177）。
+        连续三次超时才失败（ADR 0177）。每次核对的时限是`HISTORY_ARTIFACT_TIMEOUT_SECONDS`，
+        两次之间分别等待 1 秒、2 秒（`STALL_RETRY_DELAYS_SECONDS`）。
+
+        Args:
+            thread: 模型历史所在的Thread（Fork时是来源Thread）。
+            prepared: 要核对的模型历史，取其中的Artifact引用。
+            token: 取消令牌；核对与重试之间的等待都随它中止。
 
         Raises:
             KernelError: `context_artifact_verifier_required`或`context_artifact_scope_required`
@@ -390,6 +451,7 @@ class CompactionCoordinator:
             )
 
         async def verify() -> None:
+            """在时限内核对一次全部引用；超时抛出`TimeoutError`，由外层判定为卡顿并重做。"""
             async with asyncio.timeout(HISTORY_ARTIFACT_TIMEOUT_SECONDS):
                 await verify_history_references(
                     verifier, access, thread, prepared.references, token
@@ -412,6 +474,11 @@ class CompactionCoordinator:
         重放出候选历史，再写入`CompactionWindowActivated`。启动恢复对“摘要已落账、窗口未
         激活”的记录调用同一方法，因此激活可以在进程中断后补做。调用方不得已持有该Thread的锁。
 
+        Args:
+            thread_id: 压缩记录所在的Thread。
+            turn_id: 压缩记录所在的Turn。
+            compaction_id: 要激活的压缩记录。
+
         Returns:
             窗口激活后的Thread投影。
 
@@ -419,6 +486,7 @@ class CompactionCoordinator:
             KernelError: `context_compaction_window_conflict`，记录不存在、未完成摘要，
                 或摘要之后Session已有新事件。
         """
+        # 持锁：核对“摘要是最新事实”与追加激活事件之间不能插入其他写入。
         async with self._services.thread_lock(thread_id):
             thread = await self._services.store.get_thread(thread_id)
             turn = get_turn(thread, turn_id)
@@ -430,6 +498,7 @@ class CompactionCoordinator:
                 ),
                 None,
             )
+            # 只有摘要落账事件仍是Thread最后一个事件时才激活；否则摘要依据的快照已过时。
             if (
                 record is None
                 or record.status != "summarized"
@@ -439,6 +508,7 @@ class CompactionCoordinator:
                 raise KernelError(
                     "context_compaction_window_conflict", "摘要候选不再是活动发布边界"
                 )
+            # 按持久的计划与摘要重放候选历史，不信任内存中的任何中间结果。
             candidate = replay_compaction_candidate(
                 compaction_source(thread, turn, record), record.plan, record.summary
             )
@@ -476,6 +546,16 @@ class CompactionCoordinator:
 
         输入与下一次主请求的Context准备相同（同样的历史文档与工具文档），得到的系统指令因此
         逐字相同。不写入Session，也不记录Context检查事件。
+
+        Args:
+            thread: 规划落账之后的Thread投影，`active_turn_id`必须非空。
+            prepared: 规划得到的模型历史（`PreparedCompaction.model_history`）。
+            token: 当前Turn的取消令牌，交给异步Context规划器。
+            selection: 本步向模型广告的工具，生成工具文档。
+
+        Returns:
+            Context规划器给出的准备结果，其中的系统指令供摘要请求沿用；同步与异步规划器都
+            未配置时为None。
 
         Raises:
             KernelError: Context规划器拒绝（例如放不下）或来源读取失败；调用方据此退回独立请求。
@@ -515,8 +595,14 @@ class CompactionCoordinator:
     ) -> tuple[Thread, Turn]:
         """落账压缩规划（`CompactionPlanned`），并核对规划之后还有Token预算发出摘要请求。
 
-        摘要来源的长度超过 1000000 时不落账，直接拒绝。规划与本次新冻结的工具结果视图决定同一批
-        提交，提交后经过`runtime.after_compaction_planned`故障注入点。
+        摘要来源超过 1000000 个 Unicode 字符时不落账，直接拒绝：摘要来源会作为摘要请求里的
+        用户消息Item发出，`TextContent.text`的上限就是 1000000 个字符。规划与本次新冻结的工具
+        结果视图决定同一批提交，提交后经过`runtime.after_compaction_planned`故障注入点。
+
+        Args:
+            thread: 准备本步历史时读取的Thread。
+            turn: 同一快照中的当前Turn。
+            planned: 规划结果，包含计划与本次新冻结的工具结果视图决定。
 
         Returns:
             提交后的Thread与其中的当前Turn。
@@ -542,6 +628,7 @@ class CompactionCoordinator:
         )
         self._services.fault("runtime.after_compaction_planned")
         current = get_turn(persisted, turn.turn_id)
+        # 规划落账后剩余的累计Token预算（Provider报告的 Token 数）。
         remaining = current.budget.max_tokens - current.usage.total_tokens
         if remaining <= 0:
             raise KernelError("budget_exceeded", "摘要请求的已知Token预算耗尽")
@@ -560,6 +647,13 @@ class CompactionCoordinator:
         说明头（`SUMMARY_PROJECTION_HEADER`）使摘要按纯文本投影；时点说明摘要覆盖到第几步。二者
         写在正文前，它们的长度从正文预留中扣除（`summary_stamp_bytes`）。
 
+        Args:
+            thread: 准备本步历史时读取的Thread，提供Thread身份。
+            turn: 当前Turn。
+            planned: 已落账的压缩规划，提供覆盖的Item、目标步骤与摘要预留。
+            request: 已构造的摘要请求。
+            token: 当前Turn的取消令牌。
+
         Returns:
             待校验的压缩摘要。
 
@@ -569,6 +663,7 @@ class CompactionCoordinator:
             TurnCancelled: 请求期间Turn被取消。
         """
         model_step = planned.plan.model_step
+        # 时点：摘要覆盖到当前Turn的第几个主步骤、写于哪一步之前。
         stamp = summary_stamp(
             covered_through_step(
                 await self._services.store.events(thread.thread_id),
@@ -578,12 +673,14 @@ class CompactionCoordinator:
             model_step,
         )
         prefix = SUMMARY_PROJECTION_HEADER + stamp
+        # 正文的字节上限 = 计划的摘要预留 − 说明头与时点在JSON投影中占用的字节。
         summary_text = prefix + await self._summary_reader.read_summary_text(
             request,
             planned.plan.compaction_id,
             planned.plan.policy.summary_reserve_tokens - summary_stamp_bytes(prefix),
             token,
         )
+        # 摘要尝试的用量已落账；重新读取Turn，按Provider报告的累计用量核对预算。
         latest = get_turn(await self._services.store.get_thread(thread.thread_id), turn.turn_id)
         if latest.usage.total_tokens > latest.budget.max_tokens:
             raise KernelError("budget_exceeded", "摘要Provider报告的Token用量超过预算")
@@ -601,6 +698,13 @@ class CompactionCoordinator:
 
         落账内容包括候选历史的SHA-256与估算规模，激活窗口时据此核对；落账后经过
         `runtime.after_compaction_summarized`故障注入点。
+
+        Args:
+            thread: 准备本步历史时读取的Thread，候选历史按它校验。
+            turn: 当前Turn。
+            planned: 已落账的压缩规划。
+            compaction_summary: 带宿主说明头与时点的摘要。
+            token: 当前Turn的取消令牌。
 
         Raises:
             KernelError: 候选历史校验失败，或提交失败。
@@ -626,6 +730,15 @@ class CompactionCoordinator:
     ) -> PreparedCompaction:
         """按自动压缩配置与校准后的窗口规划第`model_step`步的历史压缩；只规划，不写Session。
 
+        Args:
+            thread: 准备本步历史时读取的Thread。
+            model_step: 摘要之后将要发起的主模型步骤号。
+            token: 当前Turn的取消令牌。
+            compaction_id: 预先生成的压缩身份，写入计划。
+
+        Returns:
+            规划结果：计划、规划所用的模型历史与摘要来源。
+
         Raises:
             KernelError: 规划判定本次无法压缩（见`plan_history_compaction`）。
             TurnCancelled: 规划期间Turn被取消。
@@ -647,7 +760,13 @@ class CompactionCoordinator:
         """在独立Task中激活压缩窗口，并用`asyncio.shield`保护它不被调用方的取消打断。
 
         调用方所在的Task被取消时，本方法先等激活Task结束（`_drain`），再把取消继续抛出；因此不会
-        留下“摘要已落账、窗口未激活”的半截状态。
+        留下“摘要已落账、窗口未激活”的半截状态。这里防的是宿主中断（`asyncio.CancelledError`）；
+        用户取消经`CancelToken`表达，激活过程中不检查令牌。
+
+        Args:
+            thread_id: 压缩记录所在的Thread。
+            turn_id: 压缩记录所在的Turn。
+            compaction_id: 要激活的压缩记录。
 
         Returns:
             窗口激活后的Thread投影。
@@ -696,6 +815,7 @@ class CompactionCoordinator:
         require_summary_slot(
             turn, allow_unknown_usage=self._services.options.unknown_usage.continues(turn)
         )
+        # 摘要之后将要发起的主模型步骤号；压缩计划绑定这一步。
         model_step = turn.model_steps + 1
         compaction_id = new_id()
         # 规划成功后才有需要关闭的Compaction记录；失败分支据此决定是否结算。
@@ -707,9 +827,12 @@ class CompactionCoordinator:
             step=model_step,
         ) as operation:
             try:
+                # 1. 核对Artifact并规划；此前失败不留任何压缩记录。
                 await self.verify_history_artifacts(thread, prepared_history, token)
                 planned = await self._plan_compaction(thread, model_step, token, compaction_id)
+                # 2. 规划落账；此后的失败都要先关闭这条记录。
                 persisted, current = await self._record_compaction_plan(thread, turn, planned)
+                # 3. 构造摘要请求并读取摘要。
                 request = await self._build_summary_request(
                     persisted,
                     current,
@@ -722,6 +845,7 @@ class CompactionCoordinator:
                 compaction_summary = await self._request_compaction_summary(
                     thread, turn, planned, request, token
                 )
+                # 4. 校验候选历史并落账摘要；5. 受保护地激活窗口。
                 await self._record_compaction_summary(
                     thread, turn, planned, compaction_summary, token
                 )
@@ -730,6 +854,7 @@ class CompactionCoordinator:
                 )
                 operation.finish("completed")
                 return activated
+            # 失败分支：规划已落账时按取消或失败关闭记录，再把原异常（或固定的替代错误）抛出。
             except TurnCancelled:
                 if planned is not None:
                     await close_compaction(

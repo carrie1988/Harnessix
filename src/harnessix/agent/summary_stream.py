@@ -54,7 +54,16 @@ from harnessix.thread.reducer import get_turn
 
 
 def _reported_attempt_usage(attempt: ModelAttempt | None) -> Usage | None:
-    """返回摘要尝试报回的完整用量；没有尝试，或输入、输出用量有一项未报回时返回None。"""
+    """返回摘要尝试报回的完整用量；没有尝试，或输入、输出用量有一项未报回时返回None。
+
+    用于和`ResponseCompleted.usage`逐项比较：两者都为None也算一致。
+
+    Args:
+        attempt: 压缩记录里的摘要尝试；None表示记录还没有尝试。
+
+    Returns:
+        输入、输出都已报回时返回对应的`Usage`（Provider报告的 Token 数）；否则返回None。
+    """
     if (
         attempt is not None
         and attempt.usage.input_tokens is not None
@@ -80,7 +89,9 @@ class _SummaryStreamState:
     `text`。所有权与并发：实例只属于那一次摘要请求，不跨Task共享。
     """
 
+    # 本次摘要请求；提交事实时取其中的Thread与Turn身份，工具调用的错误按它的形态选择。
     request: ModelRequest
+    # 本次压缩的身份；摘要尝试事实都挂在这条压缩记录上。
     compaction_id: UUID
     # 摘要正文的字节上限，即候选窗口为它预留的空间。
     reserve_utf8_bytes: int
@@ -90,14 +101,20 @@ class _SummaryStreamState:
     response_id: str | None = None
     # 唯一文本块的ID；收到`TextStarted`之前为None。
     content_id: str | None = None
+    # 已累计的摘要正文；流结束后调用方只读取它。
     text: str = ""
+    # 唯一文本块是否已由`TextCompleted`结束。
     is_text_finished: bool = False
+    # `ResponseCompleted`是否已通过核对；为True之后流里不得再有事件。
     is_completed: bool = False
     # 已经收到的事件数，请求意图算第 1 个。
     event_count: int = 1
 
     def start_response(self, event: ResponseStarted) -> None:
         """记下摘要响应的响应ID。
+
+        Args:
+            event: Provider的响应开始事件。
 
         Raises:
             KernelError: `invalid_provider_output`，摘要响应已经开始过。
@@ -111,6 +128,10 @@ class _SummaryStreamState:
 
         `TextDelta`的增量追加到正文；`TextCompleted`的终值必须与已收到的增量一致（没有增量时直接
         采用终值），之后文本块结束。
+
+        Args:
+            event: 正文事件：`TextStarted`开始唯一的文本块，`TextDelta`追加增量，`TextCompleted`
+                给出终值并结束文本块。
 
         Raises:
             KernelError: `invalid_provider_output`，出现第二个文本块、文本块未开始或已结束、正文
@@ -132,6 +153,9 @@ class _SummaryStreamState:
     def _append_delta(self, event: TextDelta) -> None:
         """把一个正文增量追加到摘要正文。
 
+        Args:
+            event: 属于当前文本块的增量事件。
+
         Raises:
             KernelError: `invalid_provider_output`，增量不是合法的UTF-8；
                 `context_compaction_summary_overflow`，追加后正文超过`reserve_utf8_bytes`。
@@ -146,6 +170,9 @@ class _SummaryStreamState:
 
     def _finish_text(self, event: TextCompleted) -> None:
         """以`TextCompleted`结束文本块：终值必须与已收到的增量一致，没有增量时直接采用终值。
+
+        Args:
+            event: 属于当前文本块的完成事件。
 
         Raises:
             KernelError: `invalid_provider_output`，终值与增量不一致或不是合法的UTF-8；
@@ -178,10 +205,18 @@ async def _start_summary_attempt(
     `provider_summary_accounting_required`：流在第一个事件之前结束；读取第一个事件时出现
     `TurnCancelled`以外的异常；第一个事件不是请求意图；请求意图不符合账本契约。
 
+    Args:
+        services: 内核共用依赖。
+        request: 本次摘要请求，提供Thread与Turn身份。
+        compaction_id: 本次压缩的身份。
+        stream: 摘要Provider的事件流，本函数只读取其中第一个事件。
+        token: 当前Turn的取消令牌；读取第一个事件时随它中止。
+
     Raises:
         KernelError: `provider_summary_accounting_required`。
         TurnCancelled: 读取第一个事件时Turn被取消；此时不关闭记录，由调用方统一结算。
     """
+    # 第 1 步：读取第一个事件；读不到或读取出错时，Provider是否已发出请求无法确认。
     try:
         first = await token.run(anext(stream))
     except StopAsyncIteration:
@@ -196,11 +231,13 @@ async def _start_summary_attempt(
             services, request, compaction_id, "摘要Provider在请求意图前异常"
         )
         raise KernelError(failure.code, failure.message) from None
+    # 第 2 步：第一个事件必须是请求意图。
     if not isinstance(first, ModelAttemptStarted):
         failure = await _close_unaccounted_summary(
             services, request, compaction_id, "摘要Provider首事件不是请求意图"
         )
         raise KernelError(failure.code, failure.message)
+    # 第 3 步：意图落账；落账成功之后Provider才可能发起付费请求。
     try:
         await services.commit(
             request.thread_id,
@@ -221,6 +258,12 @@ async def _close_unaccounted_summary(
     """以`provider_summary_accounting_required`关闭压缩记录，并标记“可能有未记账的请求”。
 
     标记落账之后，本Turn不再发起付费请求（见`close_compaction`）。
+
+    Args:
+        services: 内核共用依赖。
+        request: 本次摘要请求，提供Thread与Turn身份。
+        compaction_id: 要关闭的压缩记录。
+        message: 写入失败记录的说明，指出意图落账之前哪一步出了问题。
 
     Returns:
         写入记录的失败，调用方据此抛出`KernelError`。
@@ -245,7 +288,13 @@ async def _record_summary_attempt_fact(
 ) -> None:
     """把摘要尝试的一条用量或终态事实落账，并经过对应的故障注入点。
 
-    用量事实的响应ID必须与`ResponseStarted`的响应ID一致；用量落账后上报用量遥测。
+    用量事实的响应ID必须与`ResponseStarted`的响应ID一致（任一方还没有响应ID时不比较）；
+    用量落账后上报用量遥测。
+
+    Args:
+        services: 内核共用依赖。
+        summary: 本次摘要请求的流状态；用量落账后更新其中已上报遥测的用量。
+        event: Provider的用量事实或尝试终态。
 
     Raises:
         KernelError: `invalid_provider_output`，响应ID不一致，或事实不符合账本契约（Session以
@@ -283,6 +332,12 @@ async def _complete_summary_response(
 
     核对依次是：压缩记录的尝试已完成、响应ID与终态一致、终态用量等于尝试报回的用量；终态
     原因不是输出上限截断；终态原因是`completed`；正文去掉空白后不为空；文本块已经结束。
+    全部通过后把`summary.is_completed`置为True。
+
+    Args:
+        services: 内核共用依赖，用于读取最新的压缩记录。
+        summary: 本次摘要请求的流状态。
+        event: Provider的响应终态。
 
     Raises:
         KernelError: `invalid_provider_output`（尝试、响应ID或用量不一致，未正常结束，文本块
@@ -326,7 +381,11 @@ class SummaryReader:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖。"""
+        """记下共用依赖。
+
+        Args:
+            services: 内核共用依赖；使用其中的摘要Provider、Session、公开输出保护与遥测。
+        """
         self._services = services
 
     async def read_summary_text(
@@ -370,6 +429,7 @@ class SummaryReader:
             TurnCancelled: 读取期间Turn被取消。
         """
         assert self._services.summary_provider is not None
+        # 遥测的用量起点：本次请求开始前Turn已记账的用量，之后只上报增量。
         accounted = AccountedUsage(
             self._services.telemetry,
             get_turn(
@@ -377,9 +437,12 @@ class SummaryReader:
             ).usage,
         )
 
+        # 步骤 1：公开检查与界面宣布；检查不通过时尚未写入任何尝试事实。
         await protect_request(request, self._services.public_output_protection, token)
         announce_compaction(request, self._services.emit_delta)
+        # `aclosing`保证无论正常结束、出错还是取消，退出时都调用Provider流的`aclose`释放它。
         async with aclosing(self._services.summary_provider.stream(request, token)) as stream:
+            # 步骤 2：请求意图落账。
             await _start_summary_attempt(self._services, request, compaction_id, stream, token)
             summary = _SummaryStreamState(
                 request=request,
@@ -387,6 +450,7 @@ class SummaryReader:
                 reserve_utf8_bytes=reserve_utf8_bytes,
                 accounted=accounted,
             )
+            # 步骤 3：逐个读取事件；每次读取前检查取消，读取本身也随令牌中止。
             while True:
                 token.checkpoint()
                 try:
@@ -394,6 +458,7 @@ class SummaryReader:
                 except StopAsyncIteration:
                     break
                 await self._accept_summary_event(summary, event)
+            # 步骤 4：流已结束却没有通过核对的响应终态。
             if not summary.is_completed:
                 raise KernelError("provider_stream_incomplete", "摘要Provider流缺少完整终态")
             return summary.text
@@ -408,6 +473,10 @@ class SummaryReader:
         出现一次，其后才允许正文；思考增量与工具参数进度被忽略；正文只允许一个文本块
         （规则见`_SummaryStreamState.accept_text`）；工具调用一律拒绝；
         `ResponseCompleted`由`_complete_summary_response`核对。
+
+        Args:
+            summary: 本次摘要请求的流状态。
+            event: 刚读到的Provider事件。
 
         Raises:
             KernelError: 违反以上任一条时的`invalid_provider_output`、`provider_event_limit`、

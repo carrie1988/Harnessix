@@ -113,11 +113,14 @@ class _StepStreamState:
     所有权与并发：实例只属于那一次采样，不跨模型步骤共享，也不跨Task共享。
     """
 
+    # 本步的正式模型请求（已提交`calling_model`）。
     request: ModelRequest
+    # 本步正文的公开投影与输出字符计量；提案的大小也计入它（见`add_proposal`）。
     text_publication: ModelTextPublication
     # 已经上报遥测的Turn用量；收到用量事实或响应终态时前进。
     accounted_usage: AccountedUsage
-    # 一次尝试的保守预留：估算输入加本次请求允许的最大输出。
+    # 一次尝试的保守预留：估算输入加本次请求允许的最大输出（`request.remaining_tokens`），
+    # 与`Budget.max_tokens`同一口径。
     request_reservation: int
     # 故障注入点（见`KernelServices.fault`）。
     fault: Callable[[str], None]
@@ -129,6 +132,7 @@ class _StepStreamState:
     completed_response: ResponseCompleted | None = None
     # 本步已经收到的Provider调用ID，用于查重与核对每步调用数上限。
     provider_call_ids: set[str] = field(default_factory=set)
+    # 本步按到达顺序收到的工具调用提案（含Provider已拒绝的提案）；响应终态之后才修复与提交。
     proposals: list[_ToolCallProposal] = field(default_factory=list)
     # 本次采样已收到的事件数；重置规则见`_MAX_STEP_EVENT_COUNT`。
     step_event_count: int = 0
@@ -140,8 +144,10 @@ class _StepStreamState:
     usage_response_id: str | None = None
     # 当前尝试`ResponseStarted`给出的响应ID；之后用量事实的响应ID必须与它一致。
     started_response_id: str | None = None
-    # 已结束但没有完整报回用量的尝试，按“保守预留减去已知用量”累计的预留。
+    # 已结束但没有完整报回用量的尝试，按“保守预留减去已知用量”累计的预留，与`Budget.max_tokens`
+    # 同一口径。
     unreported_reservations: int = 0
+    # 本次采样中已结束但没有完整报回用量的尝试，按结束顺序排列；超预算时用来归因服务方故障。
     unreported_attempts: list[ModelAttempt] = field(default_factory=list)
 
     def apply_committed_attempt_fact(self, fact: AttemptFact, snapshot: Thread) -> None:
@@ -151,6 +157,16 @@ class _StepStreamState:
         当一次尝试结束而用量没有完整报回时，本方法把“该尝试的保守预留减去已知用量”（不小于 0）
         计入`unreported_reservations`：服务方对这次尝试的计费未知，后续尝试的预算核对按
         最坏情况计算。
+
+        Args:
+            fact: 刚落盘的尝试事实：`ModelAttemptStarted`、`ModelUsageObserved`或
+                `ModelAttemptFinished`。
+            snapshot: 已经包含该事实的Thread投影。
+
+        Raises:
+            Exception: 测试配置的故障注入点（`runtime.after_model_attempt_started`、
+                `runtime.after_model_usage_observed`、`runtime.after_model_attempt_finished`）
+                抛出的异常原样传出；生产环境不抛出。
         """
         if isinstance(fact, ModelAttemptStarted):
             self.has_attempt_facts = True
@@ -171,6 +187,7 @@ class _StepStreamState:
                 if attempt.attempt_id == fact.attempt_id
             )
             if attempt.usage.completeness != "complete":
+                # 这次尝试已知的部分用量（Provider报告的Token数），没有报告的项按0计。
                 known_tokens = (attempt.usage.input_tokens or 0) + (
                     attempt.usage.output_tokens or 0
                 )
@@ -180,6 +197,9 @@ class _StepStreamState:
 
     def start_response(self, event: ResponseStarted) -> None:
         """接受当前尝试的`ResponseStarted`，记下它的响应ID。
+
+        Args:
+            event: Provider给出的响应开始事件。
 
         Raises:
             KernelError: `invalid_provider_output`。当本尝试已经开始过响应、Provider报告了尝试
@@ -197,6 +217,9 @@ class _StepStreamState:
 
         提案事件的JSON长度计入输出字符；被拒绝的提案另外计入其原始参数的字符数
         （`argument_chars`），因为拒绝事件本身不携带参数正文。
+
+        Args:
+            event: `ResponseStarted`之后收到的工具调用提案。
 
         Raises:
             KernelError: `invalid_provider_output`，Provider调用ID在本步重复；`tool_call_limit`，
@@ -218,6 +241,13 @@ def _has_steering_after(turn: Turn, history_item_ids: set[UUID]) -> bool:
     """判断本步请求发出之后是否又有用户消息落账（运行中Steering）。
 
     判定条件：Turn里存在一条已完成的`user_message`文本Item，且它的ID不在本步请求的模型历史里。
+
+    Args:
+        turn: 在Thread锁内重读的当前Turn。
+        history_item_ids: 本步请求模型历史中全部Item的ID。
+
+    Returns:
+        存在这样的用户消息时为True，否则为False。
     """
     return any(
         item.item_id not in history_item_ids
@@ -232,6 +262,13 @@ def _has_rejected_calls(turn: Turn, model_step: int) -> bool:
     """判断第`model_step`步是否有被拒绝的调用提案（`ToolCallRejectionContent`）。
 
     有被拒绝的提案时，Turn必须重入下一步，让模型在原预算内纠正。
+
+    Args:
+        turn: 在Thread锁内重读的当前Turn。
+        model_step: 要检查的模型步骤序号。
+
+    Returns:
+        该步骤至少有一条拒绝记录时为True，否则为False。
     """
     return any(
         isinstance(item.content, ToolCallRejectionContent) and item.content.model_step == model_step
@@ -246,6 +283,13 @@ def _select_call_definitions(
 
     有宿主工具视图时，只认本步向模型广告的工具（`request.tools`）；没有工具视图时，认全部
     已注册工具（`ToolCatalog.definitions`）。
+
+    Args:
+        catalog: Runtime的工具目录。
+        request: 本步的正式模型请求。
+
+    Returns:
+        工具名到工具契约的映射；提案的工具名不在其中时，提案会被记为`unregistered_tool`拒绝。
     """
     if catalog.view is not None:
         return {definition.name: definition for definition in request.tools}
@@ -262,6 +306,11 @@ def _require_tool_choice_followed(
     当请求要求调用工具（`tool_choice="required"`）时，本步至少要有一个提案；结构完整的目录拒绝
     也算提案，它只换来无执行权的失败反馈，让模型在原预算内纠正。当请求强制选择某个工具时，每个
     结构完整的调用都必须调用那个工具。
+
+    Args:
+        request: 本步的正式模型请求，提供`tool_choice`与`forced_tool`。
+        proposals: 修复后的全部提案（含拒绝）。
+        completed_calls: `proposals`中结构完整的调用。
 
     Raises:
         KernelError: `invalid_provider_output`，以上任一条不满足。
@@ -282,6 +331,13 @@ def _validate_proposals(
     exclusive_tool_groups: tuple[tuple[str, ...], ...],
 ) -> None:
     """核对本步提案符合请求的工具选择约束与剩余预算；不符合时抛错，不提交任何调用。
+
+    Args:
+        request: 本步的正式模型请求。
+        proposals: 修复后的全部提案（含拒绝）。
+        call_definitions: 本步解析提案所用的工具契约（见`_select_call_definitions`）。
+        accounted_usage: 已上报遥测的Turn用量，即已落账的已知用量（Provider报告的Token数）。
+        exclusive_tool_groups: 宿主工具视图为本步声明的互斥工具组；空元组表示没有互斥约束。
 
     Raises:
         KernelError: `invalid_provider_output`，请求要求调用工具（`tool_choice="required"`）
@@ -318,7 +374,11 @@ class ModelSampler:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖。"""
+        """记下共用依赖。
+
+        Args:
+            services: 本Runtime实例的内核共用依赖，由`AgentRuntime.__init__`创建。
+        """
         self._services = services
 
     async def sample(
@@ -342,8 +402,9 @@ class ModelSampler:
         Args:
             request: 已经提交`calling_model`状态的正式请求。
             token: 本Turn的取消令牌。
-            estimated_input_tokens: 正式请求的保守输入估算，用于每次尝试的预算预留。
-            exclusive_tool_groups: 宿主工具视图为本步声明的互斥工具组。
+            estimated_input_tokens: 正式请求的保守输入估算（口径见
+                `estimate_request_input_tokens`），用于每次尝试的预算预留。
+            exclusive_tool_groups: 宿主工具视图为本步声明的互斥工具组；空元组表示没有互斥约束。
 
         Returns:
             可恢复的回复情况（取值见`RecoverableReply`，例如回复被输出上限截断）；回复正常可用时
@@ -359,8 +420,10 @@ class ModelSampler:
             turn_id=request.turn_id,
             step=request.step,
         ):
+            # 第 1、2 步：请求检查不通过时Provider不会收到请求，也不会开启公开文本步骤。
             await protect_request(request, self._services.public_output_protection, token)
             protection = await begin_text_step(self._services.public_output_protection, token)
+            # 第 3 步是否失败（含取消）；`finally`据此决定关闭文本步骤时是否吞掉关闭异常。
             failed = True
             try:
                 recoverable_reply = await self._sample_events(
@@ -399,6 +462,13 @@ class ModelSampler:
         任一步抛出的错误都交给`AgentRuntime._drive`：错误码为`provider_context_overflow`且启用了
         自动压缩时Turn重入并先做被动压缩，其余情况由调用方终结Turn。
 
+        Args:
+            request: 已经提交`calling_model`状态的正式请求。
+            token: 本Turn的取消令牌。
+            protection: 本步的公开文本保护步骤；None表示宿主未开启保护。
+            estimated_input_tokens: 正式请求的保守输入估算，用于每次尝试的预算预留。
+            exclusive_tool_groups: 宿主工具视图为本步声明的互斥工具组。
+
         Returns:
             可恢复的回复情况；回复正常可用时为None。
 
@@ -436,11 +506,23 @@ class ModelSampler:
         `AttemptFactCommits.flushing`先提交留存的尝试事实，再关闭Provider的流，Provider在关闭时
         断开网络连接。
 
+        Args:
+            request: 已经提交`calling_model`状态的正式请求。
+            token: 本Turn的取消令牌；每读一个事件之前检查一次。
+            protection: 本步的公开文本保护步骤；None表示宿主未开启保护。
+            estimated_input_tokens: 正式请求的保守输入估算，与`request.remaining_tokens`相加得到
+                每次尝试的保守预留。
+
+        Returns:
+            流正常结束后的流状态：`proposals`是本步全部提案，`recoverable_reply`是终态判定的可恢复
+            情况，`accounted_usage`是已上报的用量。
+
         Raises:
             KernelError: 事件不合契约或超出预算；`provider_stream_incomplete`，流在
                 `ResponseCompleted`之前结束。
             TurnCancelled: 消费期间Turn被取消。
         """
+        # 准备本次采样的流状态：已上报用量从本步开始时Session里的Turn用量算起。
         text_publication = ModelTextPublication(
             request, token, protection, self._services.commit, self._services.emit_delta
         )
@@ -469,6 +551,7 @@ class ModelSampler:
         events = attempt_facts.flushing(
             text_publication.watch(self._services.provider.stream(request, token))
         )
+        # 逐个读取并处理事件；离开`aclosing`块（正常、异常或取消）时先补提交留存事实再关闭流。
         async with aclosing(events) as stream:
             while True:
                 token.checkpoint()
@@ -477,6 +560,7 @@ class ModelSampler:
                 except StopAsyncIteration:
                     break
                 await self._accept_event(stream_state, attempt_facts, event)
+        # 流已正常结束：必须见过`ResponseStarted`与`ResponseCompleted`，否则视为不完整。
         if not stream_state.is_response_started or stream_state.completed_response is None:
             raise KernelError("provider_stream_incomplete", "Provider 流缺少完整终态")
         return stream_state
@@ -491,6 +575,11 @@ class ModelSampler:
 
         分派顺序：模型尝试事实、结构化失败、`ResponseStarted`、思考预览与生成进度、正文块、
         工具调用提案、`ResponseCompleted`。顺序规则见模块文档。
+
+        Args:
+            stream_state: 本次采样的流状态。
+            attempt_facts: 本次采样的尝试事实提交器。
+            event: Provider流中的下一个事件。
 
         Raises:
             KernelError: `invalid_provider_output`，终态之后仍有输出、响应尚未开始或事件类型不受
@@ -537,6 +626,11 @@ class ModelSampler:
     ) -> None:
         """核对并提交一个模型尝试事实；事实是`ModelAttemptStarted`时先做尝试准入（`_begin_attempt`）。
 
+        Args:
+            stream_state: 本次采样的流状态。
+            attempt_facts: 本次采样的尝试事实提交器；成功尝试的终态事实可能被留存到响应终态。
+            event: 尝试开始、用量观测或尝试结束事实。
+
         Raises:
             KernelError: 新尝试未通过准入（见`_begin_attempt`）；`invalid_provider_output`，用量事实
                 的响应ID与当前`ResponseStarted`的响应ID不一致。
@@ -561,6 +655,9 @@ class ModelSampler:
         3. 按最坏情况核对Token预算：已知用量 + 未报回用量的已结束尝试的保守预留 + 本次尝试的
            保守预留，若大于`Budget.max_tokens`则不再发起本次尝试。
 
+        Args:
+            stream_state: 本次采样的流状态；第 2 步会清空它的响应状态并把事件计数重置为1。
+
         Raises:
             KernelError: 第 1 步额度耗尽；第 2 步上一尝试已经交付完整正文或工具调用
                 （`invalid_provider_output`）；第 3 步超出预算——若去掉未报回尝试的预留就不超出，
@@ -578,6 +675,7 @@ class ModelSampler:
             stream_state.is_response_started = False
             stream_state.started_response_id = None
             stream_state.step_event_count = 1
+        # 第 3 步：已落账的已知用量（Provider报告的Token数）与本次尝试的保守预留。
         known_tokens = stream_state.accounted_usage.total_tokens
         request_reservation = stream_state.request_reservation
         if (
@@ -608,6 +706,18 @@ class ModelSampler:
 
         报告模型尝试的Provider，其用量已经随尝试事实上报遥测；只有不报告尝试的Provider，才由
         本方法按响应终态上报用量，避免同一用量被计两次。
+
+        流程：
+        1. 仍有未结束的正文块时抛出`invalid_provider_output`，不提交终态；
+        2. 把`UsageRecorded`与留存的成功尝试事实在同一事务中提交；Session以`invalid_event`拒绝
+           且Provider报告过尝试事实时，换成`invalid_provider_output`，其他提交错误原样抛出；
+        3. Provider不报告尝试时，按提交后的Turn上报用量遥测；
+        4. 判定回复可用、可恢复还是失败（`settle_reply`），并记下响应终态。
+
+        Args:
+            stream_state: 本次采样的流状态。
+            attempt_facts: 本次采样的尝试事实提交器。
+            event: Provider给出的响应终态。
 
         Raises:
             KernelError: `invalid_provider_output`，仍有未完成的文本块，或响应用量与尝试事实不一致
@@ -645,6 +755,15 @@ class ModelSampler:
         修复（`repair_proposal`）；工具入口是`CodingToolRuntime`时补全补丁调用缺失的前置条件。
         请求强制选择某个工具时，结构修复不改写工具名。本方法不读写Session，补全前置条件时只读
         Workspace文件。
+
+        Args:
+            request: 本步的正式模型请求；`forced_tool`决定能否改写工具名，`history`供补全前置条件
+                查找各文件在历史中最近一次完整内容的摘要。
+            proposals: 本步按到达顺序收到的提案。
+            call_definitions: 本步解析提案所用的工具契约。
+
+        Returns:
+            与`proposals`等长、顺序相同的修复后提案；无需修复的提案原样返回。
         """
         may_reroute = request.forced_tool is None
         if self._services.options.normalize_stringified_arguments:
@@ -670,6 +789,11 @@ class ModelSampler:
         `ToolCallRejectionContent`，并配一条无执行权的失败结果。计划更新调用排在其余调用之后
         （`plan_calls_last`）。没有任何提案时不提交。提交之后，每个提案经过一次
         `runtime.after_tool_call`故障注入点。
+
+        Args:
+            request: 本步的正式模型请求，提供Thread、Turn身份与步骤号。
+            proposals: 修复并核对后的提案。
+            call_definitions: 本步解析提案所用的工具契约。
 
         Raises:
             KernelError: 公开保护拒绝或提交失败（见`KernelServices.commit`）；此时没有任何调用落账。
@@ -738,7 +862,11 @@ class ModelStepCloser:
     """
 
     def __init__(self, services: KernelServices) -> None:
-        """记下共用依赖。"""
+        """记下共用依赖。
+
+        Args:
+            services: 本Runtime实例的内核共用依赖，由`AgentRuntime.__init__`创建。
+        """
         self._services = services
 
     async def close_model_step(
@@ -777,6 +905,7 @@ class ModelStepCloser:
         """
 
         history_item_ids = {item.item_id for item in request.history}
+        # 持有Thread锁直到状态提交完成：判定所依据的Turn与写入时的序号是同一个快照（CAS）。
         async with self._services.thread_lock(request.thread_id):
             thread = await self._services.store.get_thread(request.thread_id)
             turn = get_turn(thread, request.turn_id)
@@ -830,6 +959,17 @@ class ModelStepCloser:
         规则见`close_model_step`的第 1 至 3 步：有Steering时不补发；`recovery`不为None时补发恢复
         说明；否则当完成守卫开启且本步没有被拒绝的调用时，由`completion_notice`判定是否补发继续
         提示（它在剩余步数为 0、Token预算耗尽或补发次数达到上限时不补发）。
+
+        Args:
+            turn: 在Thread锁内重读的当前Turn。
+            model_step: 正在关闭的模型步骤序号。
+            history_item_ids: 本步请求模型历史中全部Item的ID，用于找出本步的回复。
+            recovery: 采样判定的可恢复情况；None表示回复正常可用。
+            is_steered: 本步请求之后是否又有用户消息落账。
+            has_rejected_calls: 本步是否有被拒绝的调用提案。
+
+        Returns:
+            要与状态迁移同批提交的宿主说明事件；不补发时为空列表。
 
         Raises:
             KernelError: 恢复说明的补发次数或预算已经用尽（见`recovery_notice_events`）。
