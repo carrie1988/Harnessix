@@ -328,7 +328,7 @@ def test_process_owner_receipt_retries_windows_sharing_conflict(
         return read_once(candidate)
 
     monkeypatch.setattr(owner_receipt_module, "_read_owner_receipt_once", sharing_then_read)
-    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS", (0.0,) * 7)
+    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS_SECONDS", (0.0,) * 7)
 
     assert (
         read_owner_receipt(
@@ -371,7 +371,7 @@ def test_process_owner_receipt_retries_windows_crt_access_denied(
         return receipt
 
     monkeypatch.setattr(owner_receipt_module, "_read_owner_receipt_once", denied_then_read)
-    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS", (0.0,) * 7)
+    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS_SECONDS", (0.0,) * 7)
     monkeypatch.setattr(owner_receipt_module.os, "name", "nt")
 
     assert (
@@ -397,7 +397,7 @@ def test_process_owner_receipt_does_not_retry_posix_access_denied(
         raise PermissionError(errno.EACCES, "access denied")
 
     monkeypatch.setattr(owner_receipt_module, "_read_owner_receipt_once", denied)
-    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS", (0.0,) * 7)
+    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS_SECONDS", (0.0,) * 7)
     monkeypatch.setattr(owner_receipt_module.os, "name", "posix")
 
     with pytest.raises(KernelError) as invalid:
@@ -424,7 +424,7 @@ def test_process_owner_receipt_bounds_persistent_windows_sharing_conflict(
         raise error
 
     monkeypatch.setattr(owner_receipt_module, "_read_owner_receipt_once", always_conflicted)
-    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS", (0.0,) * 7)
+    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS_SECONDS", (0.0,) * 7)
 
     with pytest.raises(KernelError) as invalid:
         read_owner_receipt(
@@ -448,7 +448,7 @@ def test_process_owner_receipt_does_not_retry_invalid_content(
         raise ValueError("invalid JSON")
 
     monkeypatch.setattr(owner_receipt_module, "_read_owner_receipt_once", invalid_content)
-    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS", (0.0,) * 7)
+    monkeypatch.setattr(owner_receipt_module, "_WINDOWS_RECEIPT_READ_DELAYS_SECONDS", (0.0,) * 7)
 
     with pytest.raises(KernelError) as invalid:
         read_owner_receipt(

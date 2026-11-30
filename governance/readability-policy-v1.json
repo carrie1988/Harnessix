@@ -218,10 +218,6 @@
       "max_lines": 111,
       "max_decision_complexity": 0
     },
-    "harnessix.processes.owner_protocol:ProcessOwnerCommand.command_shape": {
-      "max_lines": 31,
-      "max_decision_complexity": 23
-    },
     "harnessix.processes.posix_owner:_Owner": {
       "max_lines": 402,
       "max_decision_complexity": 0

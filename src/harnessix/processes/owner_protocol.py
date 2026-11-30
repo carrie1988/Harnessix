@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Literal, Protocol, Self
 from uuid import UUID
@@ -36,6 +37,10 @@ from harnessix.tools.contracts import Revision
 MAX_OWNER_CONTROL_FRAME_BYTES = 1024 * 1024
 # Start帧中目标环境的总字节上限：各变量名与值的UTF-8字节数之和，每项另计2字节。
 MAX_OWNER_ENVIRONMENT_BYTES = 128 * 1024
+# 目标环境里合法的变量名：ASCII字母或下划线开头，后接字母、数字或下划线，总长 1 到 128 个字符。
+_ENVIRONMENT_NAME_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
+# 一条`stdin`命令携带的原始字节上限（64 KiB）；`SupervisedProcess.send_stdin`拒绝更大的分片。
+_MAX_STDIN_COMMAND_BYTES = 64 * 1024
 
 
 # Supervisor发给Owner的启动请求：要运行的命令行、工作目录、完整目标环境、终端与stdin形态、
@@ -84,7 +89,11 @@ class ProcessOwnerStart(SupervisionContract):
 
     @model_validator(mode="after")
     def start_shape(self) -> Self:
-        """校验cwd、deadline、stdin预算和目标环境的形状；逐项条件见类上方的说明。"""
+        """校验cwd、deadline、stdin预算和目标环境的形状；逐项条件见类上方的说明。
+
+        检查按固定顺序进行，第一项不满足的检查决定错误消息：cwd是不含NUL的绝对路径；deadline带
+        时区；stdin与输入预算搭配；目标环境与`secret_names`有效（见`_is_valid_owner_environment`）。
+        """
         if not os.path.isabs(self.cwd) or "\0" in self.cwd:
             raise ValueError("Process owner cwd无效")
         if self.deadline.tzinfo is None:
@@ -93,22 +102,37 @@ class ProcessOwnerStart(SupervisionContract):
             raise ValueError("Process owner stdin预算无效")
         if self.stdin == "closed" and self.input_bytes != 0:
             raise ValueError("Process owner关闭stdin时预算必须为零")
-        names = tuple(self.environment)
-        if (
-            any(
-                re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) is None or "\0" in value
-                for name, value in self.environment.items()
-            )
-            or sum(
-                len(name.encode("utf-8")) + len(value.encode("utf-8")) + 2
-                for name, value in self.environment.items()
-            )
-            > MAX_OWNER_ENVIRONMENT_BYTES
-            or self.secret_names != tuple(sorted(set(self.secret_names)))
-            or not set(self.secret_names) <= set(names)
-        ):
+        if not _is_valid_owner_environment(self.environment, self.secret_names):
             raise ValueError("Process owner环境无效")
         return self
+
+
+def _is_valid_owner_environment(environment: dict[str, str], secret_names: tuple[str, ...]) -> bool:
+    """判断Start帧的目标环境与Secret变量名清单是否有效。
+
+    只有同时满足以下条件才返回True，并按此顺序判断：每个变量名符合`_ENVIRONMENT_NAME_PATTERN`、
+    每个值不含NUL；全部变量名与值的UTF-8字节数之和（每个变量另计 2 字节）不超过
+    `MAX_OWNER_ENVIRONMENT_BYTES`；`secret_names`已升序排列且不重复；`secret_names`里的每个名字
+    都是`environment`里的变量名。
+
+    Raises:
+        UnicodeEncodeError: 变量名或值含有无法编码为UTF-8的字符（例如孤立的代理项）；只有名字与
+            NUL检查都通过后才会计算字节数，因此才可能出现。
+    """
+    if any(
+        _ENVIRONMENT_NAME_PATTERN.fullmatch(name) is None or "\0" in value
+        for name, value in environment.items()
+    ):
+        return False
+    total_bytes = sum(
+        len(name.encode("utf-8")) + len(value.encode("utf-8")) + 2
+        for name, value in environment.items()
+    )
+    if total_bytes > MAX_OWNER_ENVIRONMENT_BYTES:
+        return False
+    if secret_names != tuple(sorted(set(secret_names))):
+        return False
+    return set(secret_names) <= set(environment)
 
 
 class OutputRedactionSource(Protocol):
@@ -211,7 +235,9 @@ class ProcessOwnerCommand(SupervisionContract):
         "harnessix.process-owner-command/v1"
     )
     operation: Literal["stdin", "close_stdin", "resize", "stop"]
-    data_base64: str | None = Field(default=None, max_length=4 * ((64 * 1024 + 2) // 3))
+    data_base64: str | None = Field(
+        default=None, max_length=4 * ((_MAX_STDIN_COMMAND_BYTES + 2) // 3)
+    )
     columns: int | None = Field(default=None, ge=20, le=1000)
     rows: int | None = Field(default=None, ge=5, le=1000)
     reason: ProcessStopReason | None = None
@@ -224,34 +250,69 @@ class ProcessOwnerCommand(SupervisionContract):
 
     @model_validator(mode="after")
     def command_shape(self) -> Self:
-        """校验数据是规范Base64，并且每种操作只携带属于自己的字段。"""
+        """校验数据是规范Base64，并且每种操作只携带属于自己的字段。
+
+        先确认`data_base64`能解码，并且重新编码后与原文完全相同（拒绝带多余填充或换行等非规范
+        写法，使同一份数据只有一种编码）；再按`operation`查`_COMMAND_FIELD_RULES`，检查这种操作
+        的字段搭配。
+        """
         try:
             data = self.data()
         except ValueError:
             raise ValueError("Process owner stdin不是规范Base64") from None
         if self.data_base64 is not None and base64.b64encode(data).decode() != self.data_base64:
             raise ValueError("Process owner stdin不是规范Base64")
-        if self.operation == "stdin":
-            if (
-                not data
-                or len(data) > 64 * 1024
-                or any(value is not None for value in (self.columns, self.rows, self.reason))
-            ):
-                raise ValueError("Process owner stdin命令无效")
-        elif self.operation == "resize":
-            if self.columns is None or self.rows is None or self.data_base64 or self.reason:
-                raise ValueError("Process owner resize命令无效")
-        elif self.operation == "stop":
-            if (
-                self.reason not in {"cancelled", "closed"}
-                or self.data_base64
-                or any(value is not None for value in (self.columns, self.rows))
-            ):
-                raise ValueError("Process owner stop命令无效")
-        elif (
-            self.data_base64
-            or self.reason
-            or any(value is not None for value in (self.columns, self.rows))
-        ):
-            raise ValueError("Process owner close_stdin命令无效")
+        _COMMAND_FIELD_RULES[self.operation](self, data)
         return self
+
+
+# 以下四个函数分别检查一种操作的字段搭配。`data_base64`与`reason`按真假值判断（空字符串视为没有
+# 数据），`columns`、`rows`按是否为None判断，与校验器原有的写法一致。
+
+
+def _require_stdin_fields(command: ProcessOwnerCommand, data: bytes) -> None:
+    """`stdin`命令必须带 1 到`_MAX_STDIN_COMMAND_BYTES`字节的数据，且不带尺寸与停止原因。"""
+    if (
+        not data
+        or len(data) > _MAX_STDIN_COMMAND_BYTES
+        or any(value is not None for value in (command.columns, command.rows, command.reason))
+    ):
+        raise ValueError("Process owner stdin命令无效")
+
+
+def _require_resize_fields(command: ProcessOwnerCommand, data: bytes) -> None:
+    """`resize`命令必须同时带列数与行数，且不带数据与停止原因。"""
+    if command.columns is None or command.rows is None or command.data_base64 or command.reason:
+        raise ValueError("Process owner resize命令无效")
+
+
+def _require_stop_fields(command: ProcessOwnerCommand, data: bytes) -> None:
+    """`stop`命令的原因只能是`cancelled`或`closed`，且不带数据与尺寸。
+
+    其余停止原因（例如`timeout`、`output_limit`）由Owner自己判定，Supervisor不能通过命令指定。
+    """
+    if (
+        command.reason not in {"cancelled", "closed"}
+        or command.data_base64
+        or any(value is not None for value in (command.columns, command.rows))
+    ):
+        raise ValueError("Process owner stop命令无效")
+
+
+def _require_close_stdin_fields(command: ProcessOwnerCommand, data: bytes) -> None:
+    """`close_stdin`命令不带任何可选字段。"""
+    if (
+        command.data_base64
+        or command.reason
+        or any(value is not None for value in (command.columns, command.rows))
+    ):
+        raise ValueError("Process owner close_stdin命令无效")
+
+
+# 每种操作对应的字段检查；`operation`字段的Literal保证这里的四个键覆盖全部取值。
+_COMMAND_FIELD_RULES: dict[str, Callable[[ProcessOwnerCommand, bytes], None]] = {
+    "stdin": _require_stdin_fields,
+    "resize": _require_resize_fields,
+    "stop": _require_stop_fields,
+    "close_stdin": _require_close_stdin_fields,
+}
