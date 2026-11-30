@@ -355,7 +355,7 @@
       "max_decision_complexity": 0
     },
     "harnessix.skills.store:SQLiteSkillStore": {
-      "max_lines": 222,
+      "max_lines": 189,
       "max_decision_complexity": 0
     },
     "harnessix.smoke.runner:_report": {

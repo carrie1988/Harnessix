@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -208,16 +210,7 @@ class SQLiteSkillStore:
             )
             if stored != catalog:
                 raise KernelError("skill_store_corrupt", "Skill访问绑定目录不一致")
-            row = self._db.execute(
-                "SELECT sequence, digest FROM skill_access_heads WHERE catalog_id = ?",
-                (catalog.catalog_id,),
-            ).fetchone()
-            sequence = 1 if row is None else row[0] + 1
-            previous = None if row is None else row[1]
-            if type(sequence) is not int or (
-                previous is not None and not isinstance(previous, str)
-            ):
-                raise KernelError("skill_store_corrupt", "Skill访问事件头损坏")
+            sequence, previous = _next_access_position(self._db, catalog.catalog_id)
             event = build_skill_access_event(
                 catalog_id=catalog.catalog_id,
                 sequence=sequence,
@@ -234,21 +227,7 @@ class SQLiteSkillStore:
                 occurred_at=utc_now(),
                 previous_digest=previous,
             )
-            self._db.execute(
-                "INSERT INTO skill_access_events VALUES (?, ?, ?, ?)",
-                (
-                    catalog.catalog_id,
-                    sequence,
-                    event.digest,
-                    event.model_dump_json(warnings="error"),
-                ),
-            )
-            self._db.execute(
-                "INSERT INTO skill_access_heads VALUES (?, ?, ?) "
-                "ON CONFLICT(catalog_id) DO UPDATE SET sequence=excluded.sequence, "
-                "digest=excluded.digest",
-                (catalog.catalog_id, sequence, event.digest),
-            )
+            _append_access_event(self._db, catalog.catalog_id, sequence, event)
             self._db.execute("COMMIT")
             return event
         except BaseException:
@@ -277,20 +256,10 @@ class SQLiteSkillStore:
             events = tuple(SkillAccessEvent.model_validate_json(row[2]) for row in rows)
         except (ValidationError, ValueError, TypeError):
             raise KernelError("skill_store_corrupt", "Skill访问事件正文损坏") from None
-        previous: str | None = None
-        for index, (row, event) in enumerate(zip(rows, events, strict=True), start=1):
-            if (
-                row[0] != index
-                or row[1] != event.digest
-                or event.catalog_id != catalog_id
-                or event.sequence != index
-                or event.previous_digest != previous
-            ):
-                raise KernelError("skill_store_corrupt", "Skill访问事件链损坏")
-            previous = event.digest
+        tail_digest = _require_linked_chain(rows, events, catalog_id)
         if (not events) != (head is None):
             raise KernelError("skill_store_corrupt", "Skill访问事件头缺失")
-        if events and (head[0] != len(events) or head[1] != previous):
+        if events and (head[0] != len(events) or head[1] != tail_digest):
             raise KernelError("skill_store_corrupt", "Skill访问事件头与链不一致")
         return events
 
@@ -305,3 +274,68 @@ class SQLiteSkillStore:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+def _next_access_position(database: sqlite3.Connection, catalog_id: str) -> tuple[int, str | None]:
+    """读出目录标识的访问链头，返回下一条事件的序号与它的前序摘要。
+
+    还没有链头时从序号1开始，前序摘要为None；否则序号是链头序号加1，前序摘要是链头摘要。
+
+    Raises:
+        KernelError: `skill_store_corrupt`——链头的序号不是整数或摘要不是字符串。
+    """
+    row = database.execute(
+        "SELECT sequence, digest FROM skill_access_heads WHERE catalog_id = ?",
+        (catalog_id,),
+    ).fetchone()
+    sequence = 1 if row is None else row[0] + 1
+    previous = None if row is None else row[1]
+    if type(sequence) is not int or (previous is not None and not isinstance(previous, str)):
+        raise KernelError("skill_store_corrupt", "Skill访问事件头损坏")
+    return sequence, previous
+
+
+def _append_access_event(
+    database: sqlite3.Connection, catalog_id: str, sequence: int, event: SkillAccessEvent
+) -> None:
+    """在调用方的写事务内写入第`sequence`条访问事件，并把`catalog_id`的链头移到这条事件上；不提交。"""
+    database.execute(
+        "INSERT INTO skill_access_events VALUES (?, ?, ?, ?)",
+        (
+            catalog_id,
+            sequence,
+            event.digest,
+            event.model_dump_json(warnings="error"),
+        ),
+    )
+    database.execute(
+        "INSERT INTO skill_access_heads VALUES (?, ?, ?) "
+        "ON CONFLICT(catalog_id) DO UPDATE SET sequence=excluded.sequence, "
+        "digest=excluded.digest",
+        (catalog_id, sequence, event.digest),
+    )
+
+
+def _require_linked_chain(
+    rows: list[Any], events: tuple[SkillAccessEvent, ...], catalog_id: str
+) -> str | None:
+    """要求访问事件组成一条完整的Hash链，返回链尾事件的摘要（没有事件时为None）。
+
+    第`i`条（从1起）的行序号与事件序号都必须是`i`，行记录的摘要等于事件摘要，事件属于
+    `catalog_id`，且事件的前序摘要等于上一条的摘要（第1条为None）。
+
+    Raises:
+        KernelError: `skill_store_corrupt`。
+    """
+    previous: str | None = None
+    for index, (row, event) in enumerate(zip(rows, events, strict=True), start=1):
+        if (
+            row[0] != index
+            or row[1] != event.digest
+            or event.catalog_id != catalog_id
+            or event.sequence != index
+            or event.previous_digest != previous
+        ):
+            raise KernelError("skill_store_corrupt", "Skill访问事件链损坏")
+        previous = event.digest
+    return previous

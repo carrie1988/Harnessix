@@ -121,43 +121,13 @@ def build_skill_action_definitions(
         raise KernelError("skill_catalog_mismatch", "Skill Action目录与运行时不一致")
     guard = SecretLeakGuard(tuple(bytes(value) for value in protected_secret_values))
 
-    def load_resolver(arguments: BaseModel, _: ActionPlanningContext) -> ResolvedAction:
-        parsed = SkillLoadInput.model_validate(arguments)
-        return ResolvedAction(
-            resources=(
-                canonical_action_resource(
-                    kind="external",
-                    access="read",
-                    identifier={
-                        "catalog": parsed.catalog_sha256,
-                        "manifest": parsed.expected_manifest_sha256,
-                    },
-                ),
-            )
-        )
-
-    def resource_resolver(arguments: BaseModel, _: ActionPlanningContext) -> ResolvedAction:
-        parsed = SkillResourceReadInput.model_validate(arguments)
-        return ResolvedAction(
-            resources=(
-                canonical_action_resource(
-                    kind="external",
-                    access="read",
-                    identifier={
-                        "catalog": parsed.catalog_sha256,
-                        "manifest": parsed.expected_manifest_sha256,
-                        "path": parsed.path,
-                    },
-                ),
-            )
-        )
-
     def definition(
         tool: str,
         model: type[BaseModel],
         resolver: ResourceResolver,
         operation: str,
     ) -> TrustedActionDefinition:
+        """构造一项Action定义：Binding的版本由目录代次与摘要前16位组成，指纹绑定操作与目录摘要。"""
         schema = model.model_json_schema()
         binding = build_trusted_tool_binding(
             source="skill",
@@ -181,13 +151,48 @@ def build_skill_action_definitions(
         )
 
     return (
-        definition(SKILL_LOAD_TOOL, SkillLoadInput, load_resolver, "load"),
+        definition(SKILL_LOAD_TOOL, SkillLoadInput, _resolve_skill_load, "load"),
         definition(
             SKILL_RESOURCE_TOOL,
             SkillResourceReadInput,
-            resource_resolver,
+            _resolve_skill_resource,
             "read_resource",
         ),
+    )
+
+
+def _resolve_skill_load(arguments: BaseModel, _: ActionPlanningContext) -> ResolvedAction:
+    """`skill.load`读取的资源：由目录摘要与清单摘要标识的一项外部只读资源。"""
+    parsed = SkillLoadInput.model_validate(arguments)
+    return ResolvedAction(
+        resources=(
+            canonical_action_resource(
+                kind="external",
+                access="read",
+                identifier={
+                    "catalog": parsed.catalog_sha256,
+                    "manifest": parsed.expected_manifest_sha256,
+                },
+            ),
+        )
+    )
+
+
+def _resolve_skill_resource(arguments: BaseModel, _: ActionPlanningContext) -> ResolvedAction:
+    """`skill.read_resource`读取的资源：由目录摘要、清单摘要与资源路径标识的一项外部只读资源。"""
+    parsed = SkillResourceReadInput.model_validate(arguments)
+    return ResolvedAction(
+        resources=(
+            canonical_action_resource(
+                kind="external",
+                access="read",
+                identifier={
+                    "catalog": parsed.catalog_sha256,
+                    "manifest": parsed.expected_manifest_sha256,
+                    "path": parsed.path,
+                },
+            ),
+        )
     )
 
 
