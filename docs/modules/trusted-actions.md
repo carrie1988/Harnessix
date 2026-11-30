@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 62
+version: 63
 code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
@@ -59,6 +59,16 @@ supersedes: []
 ---
 
 # Trusted Actions模块设计
+
+## 当前增量：只读写当前格式的审计库与计划（ADR 0200）
+
+beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-beta-drops-old-data-compatibility.md)）：
+
+- [`store._decode_plan`](../../src/harnessix/trusted_actions/store.py)只按`spec_version`选择Route计划的版本，
+  缺少该键的计划行以`action_audit_store_corrupt`报告，不再按第1版读取；任何版本都没有写过这样的行。
+- 审计库只接受存储版本"2"与"3"；"1"（没有Owner代次与Operation表的库）不再升级，读写与只读打开都以
+  `action_audit_store_version`拒绝，库保持原样。产品启动前的旧数据预检已把它报告为
+  `product_state_version_unsupported`。
 
 ## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
 
@@ -849,7 +859,8 @@ erDiagram
     }
 ```
 
-另有`action_audit_metadata(key,value)`保存`schema_version="1"`。初始化使用SQLite `STRICT`表、
+另有`action_audit_metadata(key,value)`保存`schema_version`：新库为"2"，保存过第2版计划后为"3"；其余版本
+（包括0.10.0b1之前的"1"）打开时以`action_audit_store_version`拒绝（ADR 0200）。初始化使用SQLite `STRICT`表、
 `foreign_keys=ON`、WAL、`synchronous=FULL`和5秒busy timeout；POSIX父目录设为`0700`、数据库文件
 设为`0600`。Windows依赖ACL/安装目录权限，没有在该Store内设置等价DACL。
 
@@ -1668,7 +1679,7 @@ Plan可由Route内嵌不可变Plan修复，Plan冲突和Session悬空引用失�
 [0.9.3c详细设计](../changes/m09-3c-action-runtime-fencing-and-recovery.md)及
 [ADR 0091](../adr/0091-action-runtime-fencing-and-bounded-reconciliation.md)。
 
-专项测试覆盖v1→v2迁移、产品Owner门禁、两个进程竞争、旧Generation、写超时、有界Reconcile、效果返回后Audit故障、取消恢复、
+专项测试覆盖v1→v2迁移（ADR 0200起改为拒绝"1"）、产品Owner门禁、两个进程竞争、旧Generation、写超时、有界Reconcile、效果返回后Audit故障、取消恢复、
 Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8aeb22747a06515732936d1a312cd02`本地`make check`为
 首版3595 passed、32 skipped；修复版3597 passed、32 skipped，并由[CI 35691402329](https://github.com/carrie1988/Harnessix/actions/runs/35691402329)六实例验收关闭。
 
@@ -1676,6 +1687,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1" |
 | 62 | ADR 0200增量 | 2026-11-30 | 公开码表登记`workspace_patch_recorded_by_old_version`：补丁执行与对账、回滚的规划上下文 |
 | 61 | ADR 0179增量 | 2026-11-28 | `workspace_patch_planning_rejection`对`delivery_path_denied`与`workspace_path_denied`按模型所发参数点名出错的`files[i]`及固定保护名称，定位不到时沿用码表里的通用说明；`builtin_success._validate_patch_summary`接受v3并要求`notes`逐字等于由计划参数算出的说明，有说明的计划不接受v1/v2 |
 | 60 | ADR 0177增量 | 2026-11-20 | 输出投影（`terminal_result`里的`_project_output`与`_inline_success`）本层10秒期限到了时按宿主卡顿稍等重做，最多三次；投影按审计终态重建同一份输出、存档发布返回已有收据，不重执行、不重对账 |

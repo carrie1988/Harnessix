@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 10
+version: 11
 code_revision: 420f68f0fe78997bc38b7b8ec620772a16439cb9
 owners:
   - core
@@ -30,6 +30,12 @@ supersedes: []
 ---
 
 # Harnessix Code Execution Plan模块设计
+
+## 当前增量：只读取当前格式的计划（ADR 0200）
+
+beta阶段不再读取0.10.0b1之前写下的计划格式（[ADR 0200](../adr/0200-beta-drops-old-data-compatibility.md)）。
+[`store._decode_plan`](../../src/harnessix/execution/store.py)只按`spec_version`严格选择代际，缺少该键的记录
+不再按字段形状当作v1或v2读取，以`execution_store_corrupt`报告；任何版本都没有写过这样的记录。
 
 ## 当前增量：`host_sandboxed` 绑定后端（ADR 0111）
 
@@ -239,7 +245,8 @@ v2没有原地增加可选字段，而是使用新的Plan、Capability和Sandbox
 - `SandboxBindingV2.profile_digest`绑定完整Sandbox Profile；
 - `ExecutionCapabilityEvidenceV2.provider_evidence_digest`绑定Container Engine或Process owner等底层探测证明；
 - v2 fingerprint包含上述新增事实；
-- Store Schema仍为v1，因为表结构无需变化，`payload`以严格union读取v1/v2；
+- 存储版本仍为"1"，因为表结构无需变化（保存过v3计划后为"2"）；`payload`按`spec_version`严格选择代际，
+  缺少该键的记录按`execution_store_corrupt`报告（ADR 0200）；
 - 读取v1不会自动升级、补字段或重算为v2；
 - 消费方若依赖Profile或Provider证据，必须显式要求`ExecutionPlanV2`，不能只接受基类语义。
 
@@ -1203,6 +1210,7 @@ ADR和里程碑资料描述决策及当时增量；本文维护`execution`包与
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 11 | ADR 0200增量 | 2026-11-30 | 计划库只按`spec_version`选择代际，缺少该键的记录按损坏报告 |
 | 10 | ADR 0179增量 | 2026-11-28 | 新增公开合同`PublicWorkspacePatchOutputV3`（v2加`notes`，1到4条、每条至多600字符）与`workspace_patch_notes`：由规范化参数算出“`old_text`与`new_text`相同的编辑被跳过”的说明，执行、恢复与公开边界用同一函数；v1、v2的Schema不变，新增`spec/workspace-patch-output-v3.schema.json` |
 | 3 | `e2d8c24b8a09518dc05a4ce113887800cbe4c9fa` | 2026-09-19 | 记录f2b Git Push直接消费Execution Approval、Action Audit及Remote事实由CI 35442924441验收关闭 |
 | 2 | `b835fcef06803bf0e957a59a50bd5535e127502b` | 2026-09-19 | 同步f2b Git Push直接消费Execution Approval、Action Audit状态及Remote事实的实现候选；等待全矩阵CI |

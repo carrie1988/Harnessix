@@ -23,7 +23,7 @@ from harnessix.workspace.terminal_read_control import require_store_write_allowe
 
 
 def initialize_action_owner_schema(database: sqlite3.Connection) -> None:
-    """为审计库补齐Owner代次元数据；已有的值不覆盖，因此对新库与旧库都可重复调用。
+    """为审计库写入Owner代次元数据的初值；已有的值不覆盖，因此每次读写打开都可重复调用。
 
     初始代次是`0`，Token摘要是64个`0`；第一次`runtime_owner()`把代次改为1。
 

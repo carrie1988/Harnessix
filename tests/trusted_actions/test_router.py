@@ -859,7 +859,9 @@ def test_audit_store_rejects_unknown_schema(tmp_path: Path) -> None:
     assert version.value.code == "action_audit_store_version"
 
 
-def test_audit_store_migrates_v1_and_requires_runtime_owner(tmp_path: Path) -> None:
+@pytest.mark.parametrize("read_only", [False, True])
+def test_audit_store_rejects_version_1_without_upgrading(tmp_path: Path, read_only: bool) -> None:
+    # 存储版本"1"（没有Owner代次与Operation表）只出现在0.10.0b1之前，不再升级（ADR 0200）。
     path = tmp_path / "audit.db"
     database = sqlite3.connect(path)
     database.execute(
@@ -869,8 +871,23 @@ def test_audit_store_migrates_v1_and_requires_runtime_owner(tmp_path: Path) -> N
     database.commit()
     database.close()
 
-    audit = SQLiteActionAuditStore(path, require_runtime_owner=True)
-    assert audit._db.execute(  # noqa: SLF001 - 验证向前迁移
+    with pytest.raises(KernelError) as version:
+        SQLiteActionAuditStore(path, read_only=read_only)
+    assert version.value.code == "action_audit_store_version"
+    database = sqlite3.connect(path)
+    try:
+        assert database.execute("SELECT key, value FROM action_audit_metadata").fetchall() == [
+            ("schema_version", "1")
+        ]
+        tables = database.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        assert tables.fetchall() == [("action_audit_metadata",)]
+    finally:
+        database.close()
+
+
+def test_audit_store_requires_runtime_owner(tmp_path: Path) -> None:
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", require_runtime_owner=True)
+    assert audit._db.execute(  # noqa: SLF001 - 验证新库的存储版本
         "SELECT value FROM action_audit_metadata WHERE key = 'schema_version'"
     ).fetchone() == ("2",)
     assert audit._db.execute(  # noqa: SLF001 - 验证恢复表已创建

@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Callable
 from datetime import datetime
@@ -62,9 +61,9 @@ from harnessix.workspace.terminal_read_control import (
     terminal_parent_reader,
 )
 
-# 存储版本。新库写入"2"；版本"1"的库打开时补齐Owner代次与Operation表后升到"2"。
-# 库里第一次保存第2版计划（带完整父目录历史）时升到"3"：只认识旧版本的程序打开这样的库时，
-# 会因版本不被接受而拒绝，不会把读不懂的计划当成损坏。
+# 存储版本。新库写入"2"；库里第一次保存第2版计划（带完整父目录历史）时升到"3"：只认识"2"的
+# 程序打开这样的库时，会因版本不被接受而拒绝，不会把读不懂的计划当成损坏。其余版本（包括更早的
+# "1"）一律以`action_audit_store_version`拒绝打开（ADR 0200）。
 _SCHEMA_VERSION = "2"
 # 库里保存过第2版计划之后的存储版本，见上一条注释。
 _PARENT_CLOSURE_SCHEMA_VERSION = "3"
@@ -72,7 +71,7 @@ _PARENT_CLOSURE_SCHEMA_VERSION = "3"
 ActionRoutePlanAny = ActionRoutePlan | ActionRoutePlanV2
 # 与`ActionRoutePlanAny`对应的Route投影：第1版计划配第1版投影，第2版计划配第2版投影。
 ActionRouteSnapshotAny = ActionRouteSnapshot | ActionRouteSnapshotV2
-# 按`spec_version`区分两版计划的严格解码器；只用于带`spec_version`键的计划JSON。
+# 按`spec_version`区分两版计划的严格解码器；缺少该键的计划JSON不符合合同。
 _PLAN_ADAPTER: TypeAdapter[ActionRoutePlanAny] = TypeAdapter(
     Annotated[ActionRoutePlanAny, Field(discriminator="spec_version")]
 )
@@ -90,10 +89,9 @@ def _check_read_checkpoint(checkpoint: Callable[[], None] | None) -> None:
 
 
 def _decode_plan(payload: str) -> ActionRoutePlanAny:
-    """把计划行里的JSON严格解码为第1版或第2版Route计划。
+    """把计划行里的JSON按`spec_version`严格解码为第1版或第2版Route计划。
 
-    没有`spec_version`键的JSON只按第1版解码（第1版模型给该键提供默认值）；带键的按键值选择版本。
-    因此没有版本标签的JSON不会被当作第2版接受。
+    缺少`spec_version`键或值未登记的JSON不符合合同，不按字段形状猜测版本（ADR 0200）。
 
     Args:
         payload: 计划行`payload`列的JSON文本。
@@ -102,13 +100,8 @@ def _decode_plan(payload: str) -> ActionRoutePlanAny:
         解码并通过全部合同校验的计划。
 
     Raises:
-        ValidationError: JSON不符合合同，包括摘要与指纹不一致。
-        ValueError: `payload`不是合法JSON（`json.JSONDecodeError`是它的子类）。
+        ValidationError: JSON无效、缺少`spec_version`或不符合该版本的合同，包括摘要与指纹不一致。
     """
-    value = json.loads(payload)
-    if isinstance(value, dict) and "spec_version" not in value:
-        # 原Route1默认值只在旧模型内生效，不修改正文或接纳无标签Route2。
-        return ActionRoutePlan.model_validate_json(payload, strict=True)
     return _PLAN_ADAPTER.validate_json(payload, strict=True)
 
 
@@ -241,34 +234,33 @@ def _build_route_snapshot(
 
 
 class _ActionAuditSchema:
-    """建表、核对与升级审计库的存储版本；由`SQLiteActionAuditStore`在打开库时调用。
+    """建表与核对审计库的存储版本；由`SQLiteActionAuditStore`在打开库时调用。
 
-    存储版本："1"是没有Owner代次与Operation表的旧库，打开时补齐后升为"2"；"2"是当前新库；
-    "3"表示库里保存过第2版计划，只认识"1"与"2"的旧程序会拒绝打开。
+    存储版本："2"是当前新库；"3"表示库里保存过第2版计划，只认识"2"的程序会拒绝打开。
+    其余版本（包括更早的"1"）都拒绝打开，不升级。
     """
 
     # 审计库的SQLite连接，由组合类在`__init__`里打开。
     _db: sqlite3.Connection
 
     def _initialize(self) -> None:
-        """以读写方式建立或升级审计库的表结构。
+        """以读写方式建立审计库的表结构；已有库只核对版本，不改写版本。
 
         流程：
-        1. `ensure_schema_version`建立元数据表并核对版本：新库写入"2"，已有库只接受"1"、"2"、"3"；
+        1. `ensure_schema_version`建立元数据表并核对版本：新库写入"2"，已有库只接受"2"、"3"；
         2. 建立计划、投影与事件三张表（已存在则跳过）；
-        3. 补齐Owner代次元数据与Operation表（`initialize_action_owner_schema`、
-           `initialize_action_operation_schema`，都可重复执行）；
-        4. 原版本为"1"时把版本改为"2"；原版本为"3"时保持"3"。
+        3. 建立Owner代次元数据与Operation表（`initialize_action_owner_schema`、
+           `initialize_action_operation_schema`，都可重复执行）。
 
         Raises:
             KernelError: `action_audit_store_version`，库里的版本不在可接受的集合里。
             sqlite3.Error: 建表或写元数据失败。
         """
-        previous_version = ensure_schema_version(
+        ensure_schema_version(
             self._db,
             metadata_table="action_audit_metadata",
             current=_SCHEMA_VERSION,
-            accepted={"1", _PARENT_CLOSURE_SCHEMA_VERSION},
+            accepted={_PARENT_CLOSURE_SCHEMA_VERSION},
             mismatch=KernelError("action_audit_store_version", "Action审计存储版本不受支持"),
         )
         self._db.executescript(
@@ -300,23 +292,18 @@ class _ActionAuditSchema:
         )
         initialize_action_owner_schema(self._db)
         initialize_action_operation_schema(self._db)
-        if previous_version == "1":
-            self._db.execute(
-                "UPDATE action_audit_metadata SET value = ? WHERE key = 'schema_version'",
-                (_SCHEMA_VERSION,),
-            )
 
     def _check_schema(self) -> None:
         """只读打开时核对库里的存储版本，不建表、不升级。
 
         Raises:
-            KernelError: `action_audit_store_version`，没有版本记录，或版本不是"1"、"2"、"3"之一。
+            KernelError: `action_audit_store_version`，没有版本记录，或版本不是"2"、"3"之一。
             sqlite3.Error: 元数据表不存在或无法读取。
         """
         row = self._db.execute(
             "SELECT value FROM action_audit_metadata WHERE key = 'schema_version'"
         ).fetchone()
-        if row is None or row[0] not in {"1", _SCHEMA_VERSION, _PARENT_CLOSURE_SCHEMA_VERSION}:
+        if row is None or row[0] not in {_SCHEMA_VERSION, _PARENT_CLOSURE_SCHEMA_VERSION}:
             raise KernelError("action_audit_store_version", "Action审计存储版本不受支持")
 
 
