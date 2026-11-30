@@ -18,6 +18,7 @@ from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.vendors import endpoint_host
 
+# 牌价的计价单位：每百万Token；用Decimal避免金额的二进制舍入误差。
 _MILLION: Final = Decimal(1_000_000)
 # 产品面向中国用户，金额一律以人民币显示；只登记以人民币计费的已核对牌价。
 _SYMBOLS: Final = {"CNY": "¥"}
@@ -27,7 +28,13 @@ _REMINDERS: Final = {"CNY": tuple(Decimal(item) for item in (5, 20, 50, 100, 200
 
 @dataclass(frozen=True, slots=True)
 class ListPrice:
-    """每百万Token的牌价。"""
+    """每百万Token的牌价，来自`_LIST_PRICES`里已核对的确切型号。
+
+    Attributes:
+        currency: 币种，只有`CNY`（人民币）。
+        input_per_million: 每百万输入Token的价格（元），按未命中缓存的价格登记。
+        output_per_million: 每百万输出Token的价格（元）；DeepSeek按高峰价登记。
+    """
 
     currency: Literal["CNY"]
     input_per_million: Decimal
@@ -36,13 +43,28 @@ class ListPrice:
 
 @dataclass(frozen=True, slots=True)
 class CostUpperBound:
-    """按牌价算出的费用上限：币种与金额；`text()`给出状态栏文案。"""
+    """按牌价算出的费用上限：币种与金额；`text()`给出状态栏文案。
+
+    由`cost_upper_bound`创建；不扣缓存折扣，所以实际账单通常更低。
+
+    Attributes:
+        currency: 币种，只有`CNY`。
+        amount: 金额（元），未舍入。
+    """
 
     currency: Literal["CNY"]
     amount: Decimal
 
     def text(self, *, estimated: bool = False) -> str:
-        """费用上限文案；越过提醒档位后提示用户可以取消。含进行中请求的估算时写“≈”。"""
+        """生成费用上限文案；越过提醒档位后提示用户可以取消。含进行中请求的估算时写“≈”。
+
+        Args:
+            estimated: 为真表示金额含进行中请求的估算，写“≈”；否则写“≤”。
+
+        Returns:
+            “费用≤¥0.1234”（金额保留4位小数）；金额不低于某个提醒档位时追加
+            “ · 已超过 ¥<最高的已越过档位>，可按 Ctrl+X 取消”。
+        """
 
         symbol = _SYMBOLS[self.currency]
         # 上限按牌价且不扣缓存折扣估算，实际账单通常更低；说明见用户手册，状态栏只放数字。
@@ -51,8 +73,11 @@ class CostUpperBound:
         return f"{base} · 已超过 {symbol}{crossed[-1]}，可按 Ctrl+X 取消" if crossed else base
 
 
+# 阿里云百炼接口主机（`endpoint_host`把业务空间专属域名也归一到这里）。
 _DASHSCOPE: Final = "dashscope.aliyuncs.com"
+# DeepSeek官方接口主机。
 _DEEPSEEK: Final = "api.deepseek.com"
+# 智谱接口主机。
 _ZHIPU: Final = "open.bigmodel.cn"
 # 已核对的牌价，按（接口主机，确切型号）登记；价格是每百万Token的人民币金额。
 _LIST_PRICES: Final[dict[tuple[str, str], ListPrice]] = {
@@ -72,13 +97,30 @@ _LIST_PRICES: Final[dict[tuple[str, str], ListPrice]] = {
 
 
 def list_price_for(base_url: str, model: str) -> ListPrice | None:
-    """只返回确切型号的已核对牌价。"""
+    """只返回确切型号的已核对牌价。
+
+    Args:
+        base_url: 接口地址；按`endpoint_host`取出的主机查表。
+        model: 模型名，必须与登记的型号完全相同（不做前缀匹配）。
+
+    Returns:
+        已核对的牌价；主机或型号没有登记时为None（界面显示费用未知）。
+    """
 
     return _LIST_PRICES.get((endpoint_host(base_url) or "", model))
 
 
 def chain_list_price(config: Path, profile: str | None) -> ListPrice | None:
-    """只有活动Profile没有回退链时才能确定价格；读不到配置时按未知处理。"""
+    """给出活动Profile的牌价；只有活动Profile没有回退链时才能确定价格，读不到配置时按未知处理。
+
+    Args:
+        config: 产品配置文件。
+        profile: 指定的Profile；None表示配置里的默认Profile。
+
+    Returns:
+        唯一模型的已核对牌价；配置读不到、Profile链多于一个（回退后可能换模型）或型号没有登记时
+        为None。
+    """
 
     try:
         snapshot = load_product_config(config)
@@ -96,7 +138,15 @@ def chain_list_price(config: Path, profile: str | None) -> ListPrice | None:
 
 
 def chain_model_name(config: Path, profile: str | None) -> str | None:
-    """活动Profile的首选模型名，供状态栏显示；读不到配置时返回None。"""
+    """读出活动Profile的首选模型名，供状态栏与配置向导显示；读不到配置时返回None。
+
+    Args:
+        config: 产品配置文件。
+        profile: 指定的Profile；None表示配置里的默认Profile。
+
+    Returns:
+        Profile链第一个Profile的模型名；配置读不到、格式不对或Profile不存在时为None。
+    """
 
     try:
         snapshot = load_product_config(config)
@@ -108,12 +158,34 @@ def chain_model_name(config: Path, profile: str | None) -> str | None:
 
 
 def cost_upper_bound(price: ListPrice, *, input_tokens: int, output_tokens: int) -> CostUpperBound:
-    """按牌价计算给定用量的费用上限；输入全部按未命中缓存的单价计，所以实际费用通常更低。"""
+    """按牌价计算给定用量的费用上限；输入全部按未命中缓存的单价计，所以实际费用通常更低。
+
+    公式：金额（元）=（输入Token数×输入单价 + 输出Token数×输出单价）÷ 1,000,000。
+
+    Args:
+        price: 已核对的牌价。
+        input_tokens: 输入用量，单位是Provider报告的Token数（请求进行中时可含估算值）。
+        output_tokens: 输出用量，单位同上。
+
+    Returns:
+        同币种的费用上限。
+    """
     amount = input_tokens * price.input_per_million + output_tokens * price.output_per_million
     return CostUpperBound(price.currency, amount / _MILLION)
 
 
 def tokens_for_cost(price: ListPrice, amount: Decimal) -> int:
-    """把金额上限按输入单价折算成累计Token；输入占绝大多数，输出的差额可以忽略。"""
+    """把金额上限按输入单价折算成累计Token；输入占绝大多数，输出的差额可以忽略。
+
+    公式：Token数 = 金额 × 1,000,000 ÷ 输入单价，向下取整，至少为1。`exec --max-cost`用它把金额
+    换成Turn预算的累计Token上限。
+
+    Args:
+        price: 已核对的牌价。
+        amount: 金额上限（元）。
+
+    Returns:
+        累计Token上限，单位是Provider报告的Token数。
+    """
 
     return max(1, int(amount * _MILLION / price.input_per_million))
