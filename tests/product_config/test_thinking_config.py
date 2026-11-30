@@ -432,15 +432,15 @@ def test_thinking_off_with_protocol_none_means_no_thinking_parameter(tmp_path, c
     assert _provider_config(config).enable_thinking is None
 
 
-def test_configurations_written_before_the_new_defaults_think_at_medium(tmp_path, capsys):
-    """旧配置文件不变，运行时在核实过档位的模型上按中档思考（ADR 0146第2版）。"""
-    # 旧向导为百炼qwen3.8写下的配置没有思考协议：此前不发送任何思考参数，服务端按最强档思考。
+def test_configurations_written_by_older_wizards_take_effect_literally(tmp_path, capsys):
+    """旧向导写下的配置照常加载，运行时按字面使用，不补思考协议或强度（负责人2026-11-30决定）。"""
+    # 旧向导为百炼qwen3.8写下的配置没有思考协议：不发送任何思考参数（服务端按自己的默认思考）。
     old_qwen = build_product_config(
         _draft(model="qwen3.8-flash", output_token_parameter="max_tokens")
     )
     assert old_qwen.providers[0].thinking_protocol is None
     old_wire = _provider_config(old_qwen)
-    assert old_wire.enable_thinking is True and old_wire.reasoning_effort == "medium"
+    assert old_wire.enable_thinking is None and old_wire.reasoning_effort is None
     # 旧向导在40K窗口下保留思考并给出窗口允许的最大输出上限：这样的配置照常加载、照常思考。
     new_40k = _configure(
         tmp_path / "config.json", *_BAILIAN_QWEN, "--context-window-tokens", "40000"
@@ -454,7 +454,7 @@ def test_configurations_written_before_the_new_defaults_think_at_medium(tmp_path
     assert effective_thinking(old_40k.profiles[0], old_40k.providers[0]) == "tool_steps"
     wire = _provider_config(old_40k)
     assert wire.enable_thinking is True and wire.max_output_tokens == 18_463
-    assert wire.reasoning_effort == "medium"
+    assert old_40k.profiles[0].thinking_effort is None and wire.reasoning_effort is None
 
 
 def test_verified_models_default_to_medium_thinking_intensity(tmp_path, capsys):
@@ -523,15 +523,15 @@ def test_unverified_endpoints_and_no_thinking_get_no_intensity_setting(tmp_path,
         assert _provider_config(config).reasoning_effort is None
 
 
-def test_configurations_without_an_intensity_send_medium_without_changing_the_file():
-    """没有强度字段的Profile序列化不变，运行时发送中档（ADR 0146第2版）。"""
+def test_configurations_without_an_intensity_send_no_intensity():
+    """没有强度字段的Profile序列化不变，运行时也不补强度：只发送思考开关（负责人2026-11-30决定）。"""
     config = _bailian(model="qwen3.8-flash")
     data = config.model_dump(mode="json")
     assert data["profiles"][0].pop("thinking_effort") == "medium"
     old = ProductConfigV2.model_validate_json(json.dumps(data))
     assert "thinking_effort" not in old.profiles[0].model_dump(mode="json")
     wire = _provider_config(old)
-    assert wire.enable_thinking is True and wire.reasoning_effort == "medium"
+    assert wire.enable_thinking is True and wire.reasoning_effort is None
 
 
 @pytest.mark.parametrize(

@@ -71,13 +71,25 @@ related_tests:
   - tests/product_config/test_private_directory.py
   - tests/product_config/test_retry_limit.py
   - tests/product_config/test_bailian_workspace_endpoint.py
-  - tests/product_config/test_default_thinking_effort.py
+  - tests/product_config/test_literal_thinking_config.py
   - tests/product_config/test_generic_execution_context.py
   - tests/product_config/test_working_habits.py
   - tests/product_config/test_command_ledger.py
   - tests/product_config/test_upgraded_owner_stale_plan.py
 supersedes: []
 ---
+
+## 当前增量：配置按字面生效，运行时不再升级旧向导的默认值（Beta不兼容旧数据）
+
+- 负责人2026-11-30决定：删除`default_thinking.with_default_thinking_effort`（ADR 0146第2版的运行时补齐）与
+  `reasoning_models.effective_timeouts`（0.10.0b9的等待时间放宽）。`runtime._openai_chat_provider`原样使用Profile的
+  思考协议、思考强度、`io_timeout_seconds`与`timeout_seconds`。
+- 后果：旧向导写下、没有思考强度的配置不再自动按`medium`发送；没有思考协议的配置（包括
+  `harnessix code configure --thinking-protocol none`写出的配置）不发送任何思考参数，此前会被改成`dashscope_enable_thinking`
+  加`medium`；默认思考模型上恰为30秒/120秒的等待时间不再被放宽到180秒/900秒。当前向导写出的配置不受影响。
+  旧配置的用户重新运行`harnessix code configure`即可。
+- `reasoning_models.reasons_by_default`保留，只供向导决定是否写入思考型传输限额。回归见
+  `tests/product_config/test_literal_thinking_config.py`与`test_reasoning_transport_limits.py`。
 
 ## 当前增量：删除配置v1与`harnessix config migrate`（Beta不兼容旧数据）
 
@@ -155,11 +167,10 @@ supersedes: []
 - `write_private_json`在Windows上替换被拒绝（`PermissionError`，目标正被其他进程读取）时重试至多2秒；POSIX的rename不受读者影响，那里的`PermissionError`照旧立即报出。
 - 回归见`tests/product_config/test_private_json_concurrency.py`。
 
-## 当前增量：旧配置在核实过档位的模型上运行时按中档思考（ADR 0146第2版）
+## 历史增量：旧配置在核实过档位的模型上运行时按中档思考（ADR 0146第2版，2026-11-30已删除）
 
-- [`default_thinking.with_default_thinking_effort`](../../src/harnessix/product_config/default_thinking.py)：`runtime.default_provider_factory`创建OpenAI Chat适配器前调用。活动模型核实过档位（`wizard.effort_tiers_verified`）、不是自托管、Profile没有强度与思考上限且没有关闭思考、Provider没有思考协议或协议与`wizard.thinking_preset`一致时，补上预设协议（及`omit_tool_choice`）与`medium`；配置文件不变，候选记录的Profile与Provider也不变。
-- 此前0.10.0b22及更早的配置在百炼qwen3.8上按服务端默认的最强档思考，只有启动提示建议重新configure；提示（`product_ui/config_hints.py`）已删除。
-- 回归见`tests/product_config/test_default_thinking_effort.py`（含真实OpenAI Chat适配器发出的请求带`enable_thinking`与`reasoning_effort=medium`）。
+- 曾由`default_thinking.with_default_thinking_effort`在创建OpenAI Chat适配器前给没有强度的旧配置补上预设协议与`medium`；
+  2026-11-30起配置按字面生效，见本文开头“配置按字面生效”一节。启动提示（`product_ui/config_hints.py`）此前已删除，没有恢复。
 
 ## 当前增量：PowerShell命令带出原生程序的真实退出码
 
@@ -270,9 +281,11 @@ supersedes: []
 - **智谱端点**（官方文档核对于2026-11-10）：OpenAI兼容地址`https://open.bigmodel.cn/api/paas/v4`；GLM-5.3系列上下文100万Token，强制思考、不能关闭，因此不声明思考协议，按[`reasoning_models.reasons_by_default`](../../src/harnessix/product_config/reasoning_models.py)使用思考型传输限额；`tool_choice`“默认且仅支持auto”，[`wizard.auto_tool_choice_only`](../../src/harnessix/product_config/wizard.py)使向导写入`omit_tool_choice`；请求只认`max_tokens`，向导对该端点写入`output_token_parameter=max_tokens`。
 - `wizard.current_config_digest`读出现有配置的摘要，交互向导询问替换时与原有的替换提示共用。
 
-## 当前增量：旧配置自动使用思考型等待时间（0.10.0b9）
+## 历史增量：旧配置自动使用思考型等待时间（0.10.0b9，2026-11-30已删除）
 
-- 用户升级到0.10.0b8后没有重新运行`configure`，配置仍是旧向导写下的空闲读取30秒、单请求120秒，写带注释的长代码时仍报“连不上模型服务”。[`reasoning_models.effective_timeouts`](../../src/harnessix/product_config/reasoning_models.py)在构造Provider时，只把默认思考模型（百炼qwen3.8系列）的这组旧默认值按180秒、900秒使用；用户改过的值、其他模型、自托管端点和输出上限等参数都不变。`reasons_by_default`移到同一模块，向导与运行时共用。
+- 曾由`reasoning_models.effective_timeouts`在构造Provider时把默认思考模型上恰为30秒/120秒的旧默认值按180秒/900秒使用；
+  2026-11-30起等待时间按配置字面生效（用户显式写30秒/120秒时此前也会被改掉）。[`reasons_by_default`](../../src/harnessix/product_config/reasoning_models.py)
+  仍在同一模块，只供向导使用。
 
 ## 当前增量：默认思考模型的传输限额与改配置后的切换（0.10.0b8）
 

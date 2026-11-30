@@ -10,11 +10,14 @@ modules:
   - product_ui
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
+  - docs/adr/0146-thinking-intensity-tiers.md
 related_tests:
   - tests/product_config/test_config_store.py
   - tests/product_config/test_preflight.py
   - tests/product_config/test_server_and_cli.py
   - tests/product_config/test_schemas.py
+  - tests/product_config/test_literal_thinking_config.py
+  - tests/product_config/test_reasoning_transport_limits.py
 supersedes: []
 ---
 
@@ -32,10 +35,13 @@ supersedes: []
 | 条目 | 删除内容 | 只为兼容的依据 |
 |---|---|---|
 | P1 | 产品配置v1合同、`allow_legacy`解码、`migration.py`、`harnessix config migrate`、`record_migration`、迁移收据合同与两份Schema | v1与v2在同一提交（2026-09-09）引入，早于首个公开版本0.10.0b1（2026-11-10）；没有任何发布版本写过v1配置 |
+| P2a | `reasoning_models.effective_timeouts`：默认思考模型上恰为30秒/120秒的等待时间运行时放宽到180秒/900秒 | 只为0.10.0b8之前向导写下的配置；负责人决定配置按字面生效 |
+| P2b | `default_thinking.with_default_thinking_effort`：没有强度的配置运行时补预设协议与`medium` | 只为0.10.0b23之前向导写下的配置；它还把`--thinking-protocol none`的配置改成发送思考参数 |
 
 ## 3. 设计目标与非目标
 
-- 目标：删除上表代码、测试、Schema与现行文档中的描述；当前格式与当前数据上的行为不变。
+- 目标：删除上表代码、测试、Schema与现行文档中的描述；当前格式与当前数据上的行为不变，唯一例外是P2a/P2b：
+  配置按字面生效（负责人决定）。
 - 非目标：不识别旧数据、不改错误码合同以外的提示（另一批负责）；不动Thread/Session/Agent事件与投影兼容、
   执行计划与事务代际、Process输出版本、Artifact旧读取与历史事件Schema（后续批次）。
 
@@ -56,6 +62,9 @@ supersedes: []
 
 预检、`config diagnose`与Server重载三处原先用`allow_legacy=True`认出v1并报`product_config_migration_required`；
 现在与其他无效配置相同，报`product_config_invalid`，不读取后改写文件。
+
+模型Provider装配（`runtime._openai_chat_provider`）不再改写端点定义与Profile：思考协议、思考强度与两项等待时间都取
+配置里写的值。没有思考协议时不发送任何思考参数。
 
 ## 7. 失败、恢复、取消与超时
 
@@ -78,11 +87,15 @@ v1配置归入`product_config_invalid`。
 ## 11. 部署、兼容与回退
 
 Beta不承诺兼容旧数据。v1配置文件需要重新运行`harnessix code configure`。回退到旧版本时旧版本照常读取v2配置。
+0.10.0b22及更早向导写下的配置（没有思考强度或思考协议、等待时间为30秒/120秒）照常加载，但按字面生效：
+百炼qwen3.8按服务端默认的最强档思考、等待时间较短；CHANGELOG提示这些用户重新运行`harnessix code configure`。
 
 ## 12. 风险与取舍
 
 - `config migrate`与包根导出减少属于公开接口收缩，Beta阶段接受。
 - 保留`migrated`/`migration_receipt_sha256`是为了不让所有用户的配置审计库失效；代价是合同里留一个当前不写的取值。
+- P2a/P2b：旧配置的用户若不重新配置，会回到当年的慢思考或较短等待（可能被当成断线）；换来的是配置含义唯一、
+  `--thinking-protocol none`名实相符。产品启动时没有对此的提示（`config_hints.py`早已删除）。
 
 ## 13. 验证
 
@@ -93,4 +106,5 @@ ruff、mypy、`generate_specs.py --check`、可读性门禁、注释检查、文
 
 | 条目 | 源码 | 测试 |
 |---|---|---|
+| P2a/P2b | [`runtime.py`](../../src/harnessix/product_config/runtime.py)、[`reasoning_models.py`](../../src/harnessix/product_config/reasoning_models.py) | [`test_literal_thinking_config.py`](../../tests/product_config/test_literal_thinking_config.py)、[`test_reasoning_transport_limits.py`](../../tests/product_config/test_reasoning_transport_limits.py)、[`test_thinking_config.py`](../../tests/product_config/test_thinking_config.py) |
 | P1 | [`codec.py`](../../src/harnessix/product_config/codec.py)、[`cli.py`](../../src/harnessix/product_config/cli.py)、[`store.py`](../../src/harnessix/product_config/store.py)、[`contracts.py`](../../src/harnessix/product_config/contracts.py) | [`test_config_store.py`](../../tests/product_config/test_config_store.py)、[`test_preflight.py`](../../tests/product_config/test_preflight.py)、[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |

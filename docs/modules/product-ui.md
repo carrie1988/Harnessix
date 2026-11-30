@@ -124,7 +124,7 @@ supersedes: []
 
 ## 当前增量：去掉“没有设置思考强度”的启动提示
 
-- 旧配置在核实过档位的模型上已由运行时按中档思考（Product Config模块设计，ADR 0146第2版），提示内容不再成立：删除`config_hints.py`、`doctor`里的那一行，以及只为它服务的`StartRequest.config_hint`→`ProductMainView`→`TranscriptPane`显示通道；空会话只显示原来的输入提示。
+- 当时旧配置在核实过档位的模型上已由运行时按中档思考（ADR 0146第2版；2026-11-30起删除，配置按字面生效，见Product Config模块设计），提示内容不再成立：删除`config_hints.py`、`doctor`里的那一行，以及只为它服务的`StartRequest.config_hint`→`ProductMainView`→`TranscriptPane`显示通道；空会话只显示原来的输入提示。
 
 ## 当前增量：选中的字保持原来的字色
 
