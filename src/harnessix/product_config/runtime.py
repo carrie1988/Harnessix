@@ -195,33 +195,60 @@ def diagnose_configuration(
             "config_capabilities_satisfied",
             profile.capabilities.satisfies(selected.required_capabilities),
         )
-        dependency = "openai" if provider.kind == "openai_chat" else "anthropic"
-        try:
-            present = dependency_finder(dependency) is not None
-        except (ImportError, AttributeError, ValueError):
-            present = False
+        present = _is_sdk_installed(provider, dependency_finder)
         record("dependency", provider.provider_id, "config_dependency_available", present)
-        material = None
-        available = False
-        usable = False
-        try:
-            material = secrets.resolve(provider.credential.name)
-            available = (
-                material.name == provider.credential.name
-                and material.version == provider.credential.version
-                and bool(material.value)
-            )
-            if available:
-                _provider_api_key(provider, material.value)
-                usable = True
-        except (KernelError, ValueError, TypeError):
-            pass
-        finally:
-            if material is not None:
-                material.clear()
+        available, usable = _check_provider_secret(provider, secrets)
         record("secret", provider.credential.name, "config_secret_version_available", available)
         record("provider", provider.provider_id, "config_provider_auth_usable", usable)
     ordered = tuple(checks[key] for key in sorted(checks))
+    return _build_diagnostic_report(snapshot, selection, ordered)
+
+
+def _is_sdk_installed(provider: ProviderDefinition, dependency_finder: DependencyFinder) -> bool:
+    """判断Provider协议对应的SDK（`openai`或`anthropic`）是否已安装；查找本身出错时视为未安装。"""
+    dependency = "openai" if provider.kind == "openai_chat" else "anthropic"
+    try:
+        return dependency_finder(dependency) is not None
+    except (ImportError, AttributeError, ValueError):
+        return False
+
+
+def _check_provider_secret(
+    provider: ProviderDefinition, secrets: SecretProvider
+) -> tuple[bool, bool]:
+    """解析Provider的凭据，检查它是否可用；读出的凭据在返回前清零。
+
+    Returns:
+        二元组：凭据可以解析且名称、版本与配置一致、值非空；凭据格式可以用作API Key。
+        解析或格式检查抛出`KernelError`、`ValueError`或`TypeError`时，对应的一项为假。
+    """
+    material = None
+    available = False
+    usable = False
+    try:
+        material = secrets.resolve(provider.credential.name)
+        available = (
+            material.name == provider.credential.name
+            and material.version == provider.credential.version
+            and bool(material.value)
+        )
+        if available:
+            _provider_api_key(provider, material.value)
+            usable = True
+    except (KernelError, ValueError, TypeError):
+        pass
+    finally:
+        if material is not None:
+            material.clear()
+    return available, usable
+
+
+def _build_diagnostic_report(
+    snapshot: ProductConfigSnapshot,
+    selection: ProfileSelection,
+    ordered: tuple[ConfigurationDiagnostic, ...],
+) -> ConfigurationDiagnosticReport:
+    """把已排序的检查结果封装成带摘要的诊断报告；全部检查通过时`ready`为真。"""
     candidate = ConfigurationDiagnosticReport.model_construct(
         _fields_set=None,
         config_sha256=snapshot.config_sha256,
@@ -269,62 +296,7 @@ def default_provider_factory(
         direct=definition.self_hosted,
     )
     if definition.kind == "openai_chat":
-        from harnessix.models.openai_chat import OpenAIChatProvider
-
-        definition, profile = with_default_thinking_effort(definition, profile)
-
-        protocol = definition.thinking_protocol
-        thinking = effective_thinking(profile, definition)
-        io_timeout, timeout = (
-            (profile.io_timeout_seconds, profile.timeout_seconds)
-            if definition.self_hosted
-            else effective_timeouts(
-                definition.base_url,
-                profile.model,
-                profile.io_timeout_seconds,
-                profile.timeout_seconds,
-            )
-        )
-        return OpenAIChatProvider(
-            OpenAIChatConfig(
-                base_url=definition.base_url,
-                model=profile.model,
-                # Key经api_key显式传入；这个变量名只为满足配置合同，不会被读取。
-                api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
-                capabilities=capabilities,
-                max_output_tokens=profile.max_output_tokens,
-                timeout_seconds=timeout,
-                io_timeout_seconds=io_timeout,
-                max_attempts=profile.max_attempts,
-                retry_delay_seconds=profile.retry_delay_seconds,
-                max_request_bytes=profile.max_request_bytes,
-                max_response_bytes=profile.max_response_bytes,
-                max_frame_bytes=profile.max_frame_bytes,
-                max_chunks=profile.max_chunks,
-                private_network_endpoint=definition.self_hosted,
-                output_token_parameter=(
-                    definition.output_token_parameter or "max_completion_tokens"
-                ),
-                # 声明思考协议的端点显式发送开关（如百炼DeepSeek默认开启思考，关闭须显式false）。
-                enable_thinking=None if protocol is None else thinking != "off",
-                # 显式给出思考Token上限时发上限，否则发强度档位（协议不支持或该档不发送时为None）。
-                thinking_budget=profile.thinking_budget_tokens if thinking != "off" else None,
-                reasoning_effort=(
-                    effort_wire_value(protocol, profile.thinking_effort)
-                    if thinking != "off" and profile.thinking_budget_tokens is None
-                    else None
-                ),
-                thinking_format=_WIRE_THINKING_FORMAT.get(protocol) if protocol else None,
-                thinking_tool_steps_only=thinking == "tool_steps",
-                omit_tool_choice=definition.omit_tool_choice,
-                repair_tool_arguments=definition.repair_tool_arguments,
-                prompt_cache="stable_tail" if definition.stable_prompt_prefix else None,
-                tool_result_format="text" if definition.compact_tool_results else "json",
-                proxy_url=definition.proxy_url,
-            ),
-            api_key=api_key,
-            transport=openai_proxy_transport(proxy),
-        )
+        return _openai_chat_provider(definition, profile, api_key, capabilities, proxy)
     from harnessix.models.anthropic import AnthropicProvider
 
     return AnthropicProvider(
@@ -350,6 +322,70 @@ def default_provider_factory(
     )
 
 
+def _openai_chat_provider(
+    definition: ProviderDefinition,
+    profile: ModelProfile,
+    api_key: str,
+    capabilities: ChatCapabilities,
+    proxy: str | None,
+) -> ModelProvider:
+    """构造OpenAI Chat Provider：先补默认思考强度、放宽默认等待时间，再换算思考相关的请求字段。"""
+    from harnessix.models.openai_chat import OpenAIChatProvider
+
+    definition, profile = with_default_thinking_effort(definition, profile)
+
+    protocol = definition.thinking_protocol
+    thinking = effective_thinking(profile, definition)
+    io_timeout, timeout = (
+        (profile.io_timeout_seconds, profile.timeout_seconds)
+        if definition.self_hosted
+        else effective_timeouts(
+            definition.base_url,
+            profile.model,
+            profile.io_timeout_seconds,
+            profile.timeout_seconds,
+        )
+    )
+    return OpenAIChatProvider(
+        OpenAIChatConfig(
+            base_url=definition.base_url,
+            model=profile.model,
+            # Key经api_key显式传入；这个变量名只为满足配置合同，不会被读取。
+            api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
+            capabilities=capabilities,
+            max_output_tokens=profile.max_output_tokens,
+            timeout_seconds=timeout,
+            io_timeout_seconds=io_timeout,
+            max_attempts=profile.max_attempts,
+            retry_delay_seconds=profile.retry_delay_seconds,
+            max_request_bytes=profile.max_request_bytes,
+            max_response_bytes=profile.max_response_bytes,
+            max_frame_bytes=profile.max_frame_bytes,
+            max_chunks=profile.max_chunks,
+            private_network_endpoint=definition.self_hosted,
+            output_token_parameter=(definition.output_token_parameter or "max_completion_tokens"),
+            # 声明思考协议的端点显式发送开关（如百炼DeepSeek默认开启思考，关闭须显式false）。
+            enable_thinking=None if protocol is None else thinking != "off",
+            # 显式给出思考Token上限时发上限，否则发强度档位（协议不支持或该档不发送时为None）。
+            thinking_budget=profile.thinking_budget_tokens if thinking != "off" else None,
+            reasoning_effort=(
+                effort_wire_value(protocol, profile.thinking_effort)
+                if thinking != "off" and profile.thinking_budget_tokens is None
+                else None
+            ),
+            thinking_format=_WIRE_THINKING_FORMAT.get(protocol) if protocol else None,
+            thinking_tool_steps_only=thinking == "tool_steps",
+            omit_tool_choice=definition.omit_tool_choice,
+            repair_tool_arguments=definition.repair_tool_arguments,
+            prompt_cache="stable_tail" if definition.stable_prompt_prefix else None,
+            tool_result_format="text" if definition.compact_tool_results else "json",
+            proxy_url=definition.proxy_url,
+        ),
+        api_key=api_key,
+        transport=openai_proxy_transport(proxy),
+    )
+
+
 def _resolve_provider(
     definition: ProviderDefinition,
     profile: ModelProfile,
@@ -371,6 +407,10 @@ def _resolve_provider(
         return factory(definition, profile, key)
     finally:
         material.clear()
+
+
+# 一次请求跨全部候选最多开始的尝试次数；超过时以`invalid_request`结束。
+_MAX_ATTEMPTS_PER_REQUEST = 32
 
 
 class SafeFallbackProvider:
@@ -430,7 +470,7 @@ class SafeFallbackProvider:
                     cancel.checkpoint()
                     if isinstance(event, ModelAttemptStarted):
                         global_index += 1
-                        if global_index > 32:
+                        if global_index > _MAX_ATTEMPTS_PER_REQUEST:
                             yield ResponseFailed(code="invalid_request")
                             return
                         yield event.model_copy(
@@ -441,37 +481,13 @@ class SafeFallbackProvider:
                         )
                         continue
                     if isinstance(event, ResponseFailed):
-                        audit = self.audit
-                        can_switch = (
-                            not exposed
-                            and event.retryable
-                            and event.code in _FALLBACK_CODES
-                            and position + 1 < len(self.candidates)
-                            and audit is not None
-                        )
-                        if can_switch:
-                            following = self.candidates[position + 1]
-                            try:
-                                assert audit is not None
-                                audit.record_fallback(
-                                    config_sha256=self.config_sha256,
-                                    thread_id=request.thread_id,
-                                    turn_id=request.turn_id,
-                                    step=request.step,
-                                    from_profile=candidate.profile.profile_id,
-                                    from_provider=candidate.definition.provider_id,
-                                    to_profile=following.profile.profile_id,
-                                    to_provider=following.definition.provider_id,
-                                    failure_code=cast(
-                                        Literal["transport", "rate_limit", "provider_internal"],
-                                        event.code,
-                                    ),
-                                )
-                            except Exception:
-                                yield event
-                                return
+                        following = self._fallback_target(position, event, exposed=exposed)
+                        if following is not None and self._record_switch(
+                            request, candidate, following, event
+                        ):
                             switched = True
                             break
+                        # 不能切换，或切换决策没有写进状态库：原样交出这次失败。
                         yield event
                         return
                     # 只把已冻结的尝试/用量账本事件视为零暴露元数据；未来新增事件默认
@@ -481,6 +497,57 @@ class SafeFallbackProvider:
                     yield event
             if not switched:
                 return
+
+    def _fallback_target(
+        self, position: int, event: ResponseFailed, *, exposed: bool
+    ) -> ProviderCandidate | None:
+        """返回第`position`个候选失败后可以改用的下一个候选；不能切换时返回None。
+
+        只有同时满足以下条件才能切换：还没有任何响应内容到达过调用方（`exposed`为假）；失败可重试，
+        且错误码属于`_FALLBACK_CODES`（传输、限流、服务端内部错误）；后面还有候选；有记录决策的
+        状态库。
+        """
+        can_switch = (
+            not exposed
+            and event.retryable
+            and event.code in _FALLBACK_CODES
+            and position + 1 < len(self.candidates)
+            and self.audit is not None
+        )
+        return self.candidates[position + 1] if can_switch else None
+
+    def _record_switch(
+        self,
+        request: ModelRequest,
+        candidate: ProviderCandidate,
+        following: ProviderCandidate,
+        event: ResponseFailed,
+    ) -> bool:
+        """把“从`candidate`改用`following`”的决策写入状态库的Fallback链，返回是否写入成功。
+
+        写入时抛出的任何`Exception`都视为写入失败（返回假），调用方据此不切换；`BaseException`
+        （例如取消）照常向上抛出。
+        """
+        audit = self.audit
+        try:
+            assert audit is not None
+            audit.record_fallback(
+                config_sha256=self.config_sha256,
+                thread_id=request.thread_id,
+                turn_id=request.turn_id,
+                step=request.step,
+                from_profile=candidate.profile.profile_id,
+                from_provider=candidate.definition.provider_id,
+                to_profile=following.profile.profile_id,
+                to_provider=following.definition.provider_id,
+                failure_code=cast(
+                    Literal["transport", "rate_limit", "provider_internal"],
+                    event.code,
+                ),
+            )
+        except Exception:
+            return False
+        return True
 
     async def aclose(self) -> None:
         """按与构造相反的顺序关闭全部候选Provider；可重复调用。
