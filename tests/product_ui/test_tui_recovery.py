@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -15,10 +16,12 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.scripted import FakeProvider
+from harnessix.product_ui.app import ProductApp
 from harnessix.product_ui.controller import (
     ControllerPhase,
     CreateThreadIntent,
     ProductController,
+    ReconnectIntent,
     SelectThreadIntent,
     StartRequest,
 )
@@ -125,3 +128,72 @@ async def test_a_session_that_cannot_be_opened_leaves_the_ui_usable(tmp_path: Pa
         assert len(controller.state.threads) == 3
         report = await controller.close(deadline_seconds=5)
         assert report.clean
+
+
+async def test_reconnect_after_a_failed_start_opens_the_saved_session(tmp_path: Path) -> None:
+    """B2：启动时连接失败，界面提示“连接中断，按 Ctrl+R 重新连接”，
+    此前按下后必然报controller_not_ready。"""
+    faults = _Faults()
+    async with _product(tmp_path, faults) as (workspace, make):
+        first = make()
+        await first.start(StartRequest(workspace=str(workspace)))
+        await first.dispatch(CreateThreadIntent())
+        saved = first.state.selected_thread_id
+        assert saved is not None
+        await first.close(deadline_seconds=5)
+
+        faults.failed_starts = len(faults.starts) + 1
+        controller = make()
+        with pytest.raises(ProductUIError) as failed:
+            await controller.start(StartRequest(workspace=str(workspace)))
+        assert failed.value.code == "connection_start_failed"
+        assert controller.state.phase is ControllerPhase.BROKEN
+
+        await controller.dispatch(ReconnectIntent())
+
+        # 重连按启动的规则恢复上次选中的会话。
+        assert controller.state.phase is ControllerPhase.READY
+        assert controller.state.selected_thread_id == saved
+        assert controller.state.thread_view is not None
+        assert controller.state.last_notice is None
+        report = await controller.close(deadline_seconds=5)
+        assert report.clean and report.processed_intents == 1
+
+
+async def test_only_reconnect_is_accepted_before_the_first_successful_start(
+    tmp_path: Path,
+) -> None:
+    faults = _Faults(failed_starts=2)
+    async with _product(tmp_path, faults) as (workspace, make):
+        controller = make()
+        with pytest.raises(ProductUIError):
+            await controller.start(StartRequest(workspace=str(workspace)))
+        with pytest.raises(ProductUIError) as refused:
+            await controller.dispatch(CreateThreadIntent())
+        assert refused.value.code == "controller_not_ready"
+        # 第二次启动仍失败：保持“连接中断”，Ctrl+R仍可用。
+        with pytest.raises(ProductUIError) as again:
+            await controller.dispatch(ReconnectIntent())
+        assert again.value.code == "connection_start_failed"
+        assert controller.state.phase is ControllerPhase.BROKEN
+        await controller.dispatch(ReconnectIntent())
+        assert controller.state.phase is ControllerPhase.READY
+        await controller.close(deadline_seconds=5)
+
+
+async def _wait_until(predicate: Callable[[], bool], *, timeout_seconds: float = 10) -> None:
+    async with asyncio.timeout(timeout_seconds):
+        while not predicate():  # noqa: ASYNC110 - Textual视图没有可订阅完成事件
+            await asyncio.sleep(0.02)
+
+
+async def test_ctrl_r_in_the_real_app_recovers_from_a_failed_start(tmp_path: Path) -> None:
+    faults = _Faults(failed_starts=1)
+    async with _product(tmp_path, faults) as (workspace, make):
+        controller = make()
+        app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+        async with app.run_test(size=(100, 30)) as pilot:
+            await _wait_until(lambda: controller.state.phase is ControllerPhase.BROKEN)
+            await pilot.press("ctrl+r")
+            await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+            assert app._last_error_code is None

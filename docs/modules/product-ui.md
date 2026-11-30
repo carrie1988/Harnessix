@@ -48,6 +48,7 @@ supersedes: []
 ## 当前增量：出错后界面仍可恢复
 
 - **会话打不开后界面仍可操作**：[`RecoverableAgentSession.hydrate_thread`](../../src/harnessix/product_ui/session.py)遇到非连接类错误（例如单个历史事件超过公开数据保护上限，页长减半到1仍被拒）时，连接回到`READY`再按`_connection_after_error`映射：连接类错误与Product UI自身的投影错误照旧进入`BROKEN`。此前连接停在`HYDRATING`，之后每个操作都报`connection_not_ready`，控制器却是就绪状态，不显示`Ctrl+R`，只能退出；现在可以换一个会话或新建会话。
+- **启动失败后Ctrl+R能重连**：[`ProductController.start`](../../src/harnessix/product_ui/controller.py)失败时照旧发布`BROKEN`快照并抛出稳定错误，同时启动Actor并保留这次启动请求（`_unstarted`）。此后只接受`ReconnectIntent`，它按启动的规则（`_open`：显式恢复的会话或上次选中的会话）重新连接并恢复，成功后进入`READY`；其他Intent报`controller_not_ready`，失败时阶段保持`BROKEN`。启动与重连共用[`thread_selection._open_threads`](../../src/harnessix/product_ui/thread_selection.py)；平时的重连恢复客户端状态里上次选中的会话（打开成功时写入，与界面当时的选择相同）。此前启动失败后不启动Actor，界面提示“按 Ctrl+R 重新连接”，按下却必然报`controller_not_ready`，只能退出重开。
 - 回归见`tests/product_ui/test_tui_recovery.py`与`tests/product_ui/test_recoverable_session.py`；设计见[tui-error-recovery](../changes/tui-error-recovery.md)。
 
 ## 当前增量：压缩较早的对话时写明在做什么（ADR 0167）
@@ -853,7 +854,7 @@ Session另有两个只读/幂等边界：`list_threads_page(cursor, limit)`在�
 
 | 方法 | 输入/输出 | 所有权与顺序 | 失败/取消语义 |
 |---|---|---|---|
-| `start(request)` | `StartRequest → ProductControllerState` | 只允许一次；规范Workspace、连接、分页列举并恢复显式或持久选择 | 启动失败发布`BROKEN`快照并抛稳定错误 |
+| `start(request)` | `StartRequest → ProductControllerState` | 只允许一次；规范Workspace、连接、分页列举并恢复显式或持久选择 | 启动失败发布`BROKEN`快照并抛稳定错误；Actor照常启动，只接受`ReconnectIntent`，重连按同一请求恢复 |
 | `dispatch(intent)` | 十类封闭Intent，无业务结果正文 | `put_nowait`进入64项Actor队列；Actor串行执行 | 调用者取消只停止等待，`shield`保护已接纳Intent |
 | `next_update()` | 下一份`ProductControllerState` | 更新队列大小1，较旧未消费快照被最新状态覆盖 | 不保证每个中间Revision都送达，但状态事实不丢失 |
 | `close(deadline_seconds)` | `CloseReport` | 停止接收、排空、关闭Session；重复调用幂等 | 超时标记未知并消费已分配身份，不误报业务失败 |
