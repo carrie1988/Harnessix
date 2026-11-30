@@ -271,27 +271,25 @@ def build_workspace_patch_definition(
     binding = workspace_patch_binding(contract)
 
     def resolve(arguments: BaseModel, context: ActionPlanningContext) -> ResolvedAction:
-        """规划阶段的资源解析：校验参数并声明写资源与父目录读资源，不读文件内容。
+        """规划阶段的资源解析：校验参数并声明写资源与根目录读资源，不读文件内容。
 
         Args:
             arguments: Router解码出的参数对象。
-            context: Router提供的规划上下文；用到它的`cwd`、平台与是否提供快照端口。
+            context: Router提供的规划上下文；用到它的父目录历史端口、`cwd`与平台。
 
         Returns:
             Action资源与Workspace资源，见`resolve_workspace_patch`。
 
         Raises:
-            KernelError: `workspace_patch_cwd_unsupported`当前目录不是Workspace根；
+            KernelError: 规划上下文没有父目录历史端口时见`require_parent_history`；
+                `workspace_patch_cwd_unsupported`当前目录不是Workspace根；
                 `workspace_patch_arguments_invalid`参数不是补丁输入；路径错误见`_normalized_files`。
         """
+        require_parent_history(context)
         checked = _arguments(arguments)
         if context.cwd != ".":
             raise KernelError("workspace_patch_cwd_unsupported", "Workspace Patch只支持根级cwd")
-        return resolve_workspace_patch(
-            checked,
-            context.capabilities.platform,
-            parent_closure=context.snapshot_ports is not None,
-        )
+        return resolve_workspace_patch(checked, context.capabilities.platform)
 
     compact = contract == "compact"
     return TrustedActionDefinition(
@@ -310,23 +308,34 @@ def build_workspace_patch_definition(
     )
 
 
-def resolve_workspace_patch(
-    proposal: WorkspacePatchInput,
-    platform: PlatformKind,
-    *,
-    parent_closure: bool = False,
-) -> ResolvedAction:
-    """按目标平台规范化路径，并绑定目标内容摘要、操作和所有父目录。
+def require_parent_history(context: ActionPlanningContext) -> None:
+    """补丁与回滚只按父目录历史规划：规划上下文必须带父目录历史端口。
 
-    每个文件项产生一项Action写资源（属性见`_action_resource`）与一项Workspace写资源；
-    不使用父目录闭包时，还为根目录`.`和每一级父目录各声明一项读资源，使快照能发现规划到执行
-    之间父目录被替换。使用父目录闭包（第2代快照）时只声明根目录读资源，父目录由快照的
-    父目录历史覆盖。只看参数，不读工作区。
+    快照捕获带父目录历史的第2代快照，审批前的事务规划只接受这一代（ADR 0200）。产品装配总是
+    给这两个工具的规划上下文接上Router的父目录历史端口；没有端口的上下文来自不完整的宿主装配，
+    在声明资源和捕获快照之前拒绝。
+
+    Args:
+        context: Router提供的规划上下文。
+
+    Raises:
+        KernelError: `workspace_closure_unavailable`，规划上下文没有父目录历史端口。
+    """
+    if context.snapshot_ports is None:
+        raise KernelError("workspace_closure_unavailable", "补丁与回滚的规划缺少父目录历史端口")
+
+
+def resolve_workspace_patch(
+    proposal: WorkspacePatchInput, platform: PlatformKind
+) -> ResolvedAction:
+    """按目标平台规范化路径，并绑定目标内容摘要与操作。
+
+    每个文件项产生一项Action写资源（属性见`_action_resource`）与一项Workspace写资源；另声明
+    根目录`.`的读资源，父目录由快照的父目录历史覆盖。只看参数，不读工作区。
 
     Args:
         proposal: 已通过严格校验的补丁输入。
         platform: 目标Workspace的平台（`posix`或`windows`），决定路径规范化与比较规则。
-        parent_closure: 为真时不逐级声明父目录读资源。
 
     Returns:
         Action资源（按文件项排序）与按`(路径, 访问方式)`排序且去重的Workspace资源。
@@ -341,10 +350,7 @@ def resolve_workspace_patch(
     for path, item in normalized:
         resources.append(_action_resource(path, item))
         workspace[(path, "write")] = WorkspaceResourceRequest(path=path, access="write")
-        parts = [] if parent_closure else path.split("/")[:-1]
-        for index in range(len(parts) + 1):
-            parent = "/".join(parts[:index]) or "."
-            workspace[(parent, "read")] = WorkspaceResourceRequest(path=parent, access="read")
+        workspace[(".", "read")] = WorkspaceResourceRequest(path=".", access="read")
     return ResolvedAction(
         resources=tuple(resources),
         workspace_resources=tuple(workspace[key] for key in sorted(workspace)),

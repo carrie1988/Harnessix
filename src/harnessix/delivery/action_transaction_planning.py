@@ -30,9 +30,10 @@ def prepare_action_workspace_transaction(
     """为一条Route规划同身份的Workspace事务：事务ID取计划ID，请求ID是`action:<计划ID>`。
 
     两个产品动作（补丁与回滚）复用相同CAS、来源及请求身份；调用方仍须核对完整Route。
-    Route冻结的必须是带父目录历史的快照（产品Router总是提供父目录历史端口）：经
-    `prepare_workspace_transaction_v2`规划，受`checkpoint`与`ACTION_PLANNING_READ_TIMEOUT_SECONDS`
-    约束，并把父目录历史写入`transactions`的CAS；不保存事务。
+    Route冻结的必须是带父目录历史的快照（两者的解析只在规划上下文带父目录历史端口时成功，见
+    `trusted_action.require_parent_history`）：经`prepare_workspace_transaction_v2`规划，受
+    `checkpoint`与`ACTION_PLANNING_READ_TIMEOUT_SECONDS`约束，并把父目录历史写入`transactions`的
+    CAS；不保存事务。
 
     Args:
         route: Router冻结的计划；提供计划ID（作事务ID）、来源快照与平台。
@@ -45,8 +46,8 @@ def prepare_action_workspace_transaction(
         规划好的事务（尚未保存为记录），创建时间取当前UTC时间。
 
     Raises:
-        KernelError: `delivery_plan_invalid`，Route冻结的是第1代快照（没有父目录历史，Router
-            未提供父目录历史端口；按第1代快照规划的事务已不再生成，ADR 0200）；其余见
+        KernelError: `delivery_plan_invalid`，Route冻结的是第1代快照（没有父目录历史；补丁与回滚
+            的规划不会冻结这种快照，这里是防御性复核，ADR 0200）；其余见
             `prepare_workspace_transaction_v2`。
         ReadToolError: `timeout`，规划超过`ACTION_PLANNING_READ_TIMEOUT_SECONDS`。
     """
