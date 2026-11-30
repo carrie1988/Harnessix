@@ -20,15 +20,24 @@ from harnessix.domain.publication import (
     protect_jsonl,
 )
 
+# 事件Seal序列化后的字节上限；证明表的CHECK约束用的是同一个值。
 MAX_SEAL_BYTES = 4096
+# 事件Seal的MAC域前缀，与Store身份、检查点、Artifact的Seal相区分。
 _DOMAIN = b"harnessix.session-event-seal/v1\x00"
+# 小写十六进制的SHA-256摘要。
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$", strict=True)]
 
 
 class PublicationScope(PublicOutputProtection, Protocol):
     """签发者必须绑定一个有独立身份的冻结材料快照，不接受无保护签发。"""
 
-    def publication_context(self) -> dict[str, object]: ...
+    def publication_context(self) -> dict[str, object]:
+        """返回Scope的身份与版本元数据，不含材料值。
+
+        形状固定为`{"scope_id": <UUID字符串>, "bindings": [{"name": ..., "version": ...}, ...]}`；
+        签发方对它取摘要写入Seal，并在每次签发前确认它没有变化。
+        """
+        ...
 
 
 class EventPublicationSeal(BaseModel):
@@ -71,6 +80,10 @@ def _claims(seal: EventPublicationSeal) -> bytes:
 
 
 def _context(protection: PublicationScope) -> str:
+    """校验Scope元数据的形状与大小，返回其规范JSON的SHA-256。
+
+    读取或校验中的任何异常都收敛为`publication_scope_unavailable`，不向上暴露Scope实现的错误。
+    """
     try:
         value = protection.publication_context()
         if type(value) is not dict or set(value) != {"scope_id", "bindings"}:
@@ -148,6 +161,12 @@ class EventPublicationAuthority:
     """绑定独立持久密钥与原Scope；签发经保护的新事件、验证来源认证，不持有Store。"""
 
     def __init__(self, key_id: UUID, key: bytes | bytearray, protection: PublicationScope) -> None:
+        """`key`必须是32字节，本对象保存自己的可变副本；构造时记下Scope元数据的摘要。
+
+        Raises:
+            KernelError: `publication_key_unavailable`、`publication_policy_unsupported`、
+                `publication_scope_unavailable`。
+        """
         if type(key_id) is not UUID or type(key) not in (bytes, bytearray) or len(key) != 32:
             raise _failure("publication_key_unavailable")
         if PUBLIC_PROTECTION_POLICY != "harnessix.public-output-protection/v1":
@@ -163,6 +182,7 @@ class EventPublicationAuthority:
             raise _failure("publication_key_unavailable")
 
     def _ensure_original_scope(self) -> None:
+        """要求密钥仍可用，且Scope元数据与构造时相同（否则`publication_scope_changed`）。"""
         self._ensure_open()
         if _context(self._protection) != self._context_sha256:
             raise _failure("publication_scope_changed")

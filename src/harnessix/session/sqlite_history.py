@@ -1,4 +1,11 @@
-"""同一只读事务中的认证Thread与完整事件；元数据不授予执行权。"""
+"""同一只读事务中的认证Thread与完整事件；元数据不授予执行权。
+
+供需要完整且可核对的历史的调用方使用：在一个只读连接的一个读事务里取得认证通过的投影与
+全部事件，并确认投影等于事件的重放结果。读取全程受调用方的取消令牌、绝对
+期限和宿主检查点约束；SQL执行期间由SQLite进度回调观察同一组停止信号。
+
+本模块不写库、不修复、不补签，也不承诺与其他库之间的原子性。
+"""
 
 from __future__ import annotations
 
@@ -73,6 +80,16 @@ class _HistoryReadControl:
             raise KernelError("publication_history_timeout", "Session历史认证超时")
 
     def checkpoint(self) -> None:
+        """事件循环一侧的检查点：观察停止信号、运行宿主回调，再确认Binding未被更换且密钥仍可用。
+
+        Raises:
+            TurnCancelled: 取消令牌已置位。
+            asyncio.CancelledError: 父Task被取消。
+            KernelError: `publication_history_timeout`、`publication_history_unproven`（Store的
+                Binding已更换）、`publication_key_unavailable`。
+            _OwnerCheckpointFailure: 宿主回调抛出`OSError`或`sqlite3.Error`，原异常包在其中，
+                免得被存储层的错误映射改写。
+        """
         self._parent_check()
         if self._owner_check is not None:
             try:
@@ -97,9 +114,11 @@ class _HistoryReadControl:
         return 0
 
     def stop_for_parent_cancel(self) -> None:
+        """父Task取消后置位停止信号，让SQLite工作线程在下一次进度回调时中断正在执行的SQL。"""
         self._parent_aborted.set()
 
     def rethrow_interruption(self) -> None:
+        """进度回调曾中断过SQL时，重新抛出它当时记下的首个原因，取代驱动报出的中断错误。"""
         if self._interrupted is not None:
             raise self._interrupted
 
@@ -112,7 +131,24 @@ async def read_authenticated_thread_history(
     deadline: float,
     checkpoint: Callable[[], None] | None,
 ) -> AuthenticatedThreadHistory:
-    """单连接完整认证与语义重放；无DML、修复、补签或跨库原子承诺。"""
+    """单连接完整认证与语义重放；无DML、修复、补签或跨库原子承诺。
+
+    Args:
+        store: 已绑定`SessionPublicationBinding`的Store。
+        thread_id: 要读取的Thread。
+        cancel: 当前操作的取消令牌。
+        deadline: 绝对期限，`time.monotonic()`时钟。
+        checkpoint: 宿主的额外检查点，只在调用方的事件循环上运行；它抛出的异常原样传播。
+
+    Returns:
+        同一读版本下的投影、全部事件与各事件原字节的定位；投影已确认等于事件的重放结果。
+
+    Raises:
+        KernelError: `invalid_history_request`（参数类型不合规）、`thread_not_found`、
+            `publication_history_unproven`（Store未启用认证、任一认证不成立、或投影与重放不一致）、
+            `publication_history_timeout`、`publication_history_limit`。
+        TurnCancelled: `cancel`已置位。
+    """
     if (
         type(thread_id) is not UUID
         or not isinstance(cancel, CancelToken)

@@ -1,4 +1,14 @@
-"""Session身份、事件/投影与Artifact的来源认证；来源认证不授予公开或执行权。"""
+"""Session身份、事件/投影与Artifact的来源认证；来源认证不授予公开或执行权。
+
+`SessionPublicationBinding`持有宿主提供的一把独立密钥，为一个逻辑Store签发并验证Seal
+（HMAC-SHA256）：Store身份、Thread投影的签名检查点、Artifact正文；事件Seal委托给
+`publication_seal.py`。相邻事件用无密钥的链前缀摘要串接，前缀只因被检查点签名才可信。
+
+“认证”证明的是：这些字节由持有该密钥的宿主为这个Store写下，且此后未被改动。它不证明内容
+可以公开，也不构成执行或恢复的授权。
+
+本模块不访问数据库、不决定事务边界（见`sqlite_publication.py`），也不负责密钥的持久化。
+"""
 
 from __future__ import annotations
 
@@ -23,15 +33,23 @@ from harnessix.session.publication_seal import (
     original_artifact_scope_digest,
 )
 
+# 空事件链的前缀摘要；也用作签发前Seal里`tag`字段的占位值。
 EMPTY_PREFIX = "0" * 64
+# 认证读取接受的单个投影原文上限。
 MAX_PROJECTION_BYTES = 64 * 1024 * 1024
+# 单个Thread可认证历史的上限：事件原字节与Seal的累计字节数、事件个数。超过后追加被拒绝。
 MAX_HISTORY_BYTES = 64 * 1024 * 1024
 MAX_HISTORY_EVENTS = 100_000
+# MAC输入的域前缀：Artifact的Seal与Store身份/检查点的Seal即使声明相同也不能互相冒充。
 _DOMAIN = b"harnessix.session-store-publication/v1\x00"
 _ARTIFACT_DOMAIN = b"harnessix.artifact-publication/v1\x00"
 
 
 def unproven() -> KernelError:
+    """构造“历史缺少匹配的来源认证”错误（`publication_history_unproven`）。
+
+    各条认证失败路径都用它，有意不区分失败在哪一步。
+    """
     return KernelError("publication_history_unproven", "Session历史缺少匹配的来源认证")
 
 
@@ -71,6 +89,7 @@ def require_projection_content_version(thread: Thread, version: int) -> None:
 
 
 def _uses_working_set_view(thread: Thread) -> bool:
+    """任一Turn的模型历史检查记录是否使用了v3合同（工作集视图）。"""
     return any(
         isinstance(inspection, ModelHistoryInspectionV3)
         for turn in thread.turns
@@ -85,6 +104,9 @@ def extend_prefix(previous: str, encoded_event_seal: bytes) -> str:
     ).hexdigest()
 
 
+# 各类Seal的公共部分：格式版本、用途、签发它的Store与Key身份，以及对其余全部字段的HMAC（tag）。
+# 由SessionPublicationBinding及其Artifact签发方构造和验证，序列化后与被认证的事实同事务入库；
+# 严格模式、拒绝未知字段、不可变。
 class _Identity(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     version: Annotated[int, Field(ge=1, le=1)] = 1
@@ -141,6 +163,7 @@ class ArtifactPublicationSeal(_Identity):
 
 
 def _claims(value: _Identity, domain: bytes = _DOMAIN) -> bytes:
+    """Seal的MAC输入：域前缀加上除`tag`外全部字段的规范JSON（键排序、紧凑分隔符）。"""
     return (
         domain
         + json.dumps(
@@ -154,6 +177,7 @@ def _claims(value: _Identity, domain: bytes = _DOMAIN) -> bytes:
 
 
 def _signed[T: _Identity](value: T, key: bytearray, domain: bytes = _DOMAIN) -> bytes:
+    """计算声明的HMAC并填入`tag`，返回可以直接入库的Seal字节。"""
     return (
         value.model_copy(update={"tag": hmac.digest(key, _claims(value, domain), "sha256").hex()})
         .model_dump_json()
@@ -169,6 +193,10 @@ def _verified[T: _Identity](
     key_id: UUID,
     domain: bytes = _DOMAIN,
 ) -> T:
+    """解析并验证一份入库的Seal：限长、结构合法、Store与Key身份相符、MAC以常数时间比较通过。
+
+    任何一步失败都抛`publication_history_unproven`。
+    """
     if type(body) is not bytes or not 1 <= len(body) <= 4096:
         raise unproven()
     try:
@@ -193,14 +221,32 @@ class ArtifactPublicationAuthority:
         self._binding = binding
 
     def identity(self) -> tuple[UUID, UUID]:
+        """返回所属Binding的`(store_id, key_id)`；密钥已关闭时按`publication_key_unavailable`失败。
+
+        调用方把这两个身份写进待签发的Artifact声明。
+        """
         self._binding._ensure_open()
         return self._binding._store_id, self._binding._key_id
 
     def scope_digest(self, protection: PublicOutputProtection) -> str:
+        """返回Session冻结保护Scope的摘要。
+
+        `protection`必须就是签发事件所用的那个对象，且其Scope元数据未变，否则按
+        `publication_scope_changed`失败：Artifact不能由另一个保护对象代为签发。
+        """
         self._binding._ensure_open()
         return original_artifact_scope_digest(self._binding._events, protection)
 
     def issue(self, claims: ArtifactPublicationSeal, protection: PublicOutputProtection) -> bytes:
+        """为Artifact声明签发Seal并返回其字节，由调用方与正文同一行、同一事务入库。
+
+        声明里的Store与Key身份必须属于本Binding；`scope_sha256`由这里按当前Scope填写，调用方
+        给出的值被覆盖。
+
+        Raises:
+            KernelError: `publication_history_unproven`（身份不属于本Binding）、
+                `publication_scope_changed`、`publication_key_unavailable`。
+        """
         if (claims.store_id, claims.key_id) != self.identity():
             raise unproven()
         scope = self.scope_digest(protection)
@@ -211,6 +257,14 @@ class ArtifactPublicationAuthority:
         )
 
     def verify(self, body: object, claims: ArtifactPublicationSeal) -> None:
+        """验证入库的Artifact Seal由本Binding签发，且除`tag`与`scope_sha256`外逐字段等于`claims`。
+
+        `claims`由调用方从当前Artifact行重新构造，因此行内任何被认证字段的改动都会使验证失败。
+        `scope_sha256`受MAC保护但不参与比较：它记录的是签发当时的Scope。
+
+        Raises:
+            KernelError: `publication_history_unproven`、`publication_key_unavailable`。
+        """
         store_id, key_id = self.identity()
         actual = _verified(
             ArtifactPublicationSeal,
@@ -232,6 +286,18 @@ class SessionPublicationBinding:
     def __init__(
         self, store_id: UUID, key_id: UUID, key: bytes | bytearray, protection: PublicationScope
     ) -> None:
+        """绑定一个逻辑Store的身份、密钥与保护Scope。
+
+        Args:
+            store_id: 逻辑Store的稳定身份，写入每一份Seal。
+            key_id: 密钥的身份；验证时Seal里的Key身份必须与它相同。
+            key: 32字节的HMAC密钥；本对象保存自己的可变副本，`close`时清零。
+            protection: 签发新事件与Artifact时使用的冻结保护Scope。
+
+        Raises:
+            KernelError: `publication_history_unproven`（`store_id`类型不对）、
+                `publication_key_unavailable`（密钥不合规）、`publication_scope_unavailable`。
+        """
         if type(store_id) is not UUID:
             raise unproven()
         self._events = EventPublicationAuthority(key_id, key, protection)
@@ -245,6 +311,7 @@ class SessionPublicationBinding:
             raise KernelError("publication_key_unavailable", "Session认证密钥不可用")
 
     def header(self) -> bytes:
+        """签发本Store的身份Seal；初始化空库时写入`agent_publication_store`。"""
         self._ensure_open()
         return _signed(
             StoreIdentitySeal(store_id=self._store_id, key_id=self._key_id, tag=EMPTY_PREFIX),
@@ -252,10 +319,15 @@ class SessionPublicationBinding:
         )
 
     def verify_header(self, body: object) -> None:
+        """验证库中的身份Seal由本Binding的Store与密钥签发；不符时按`publication_history_unproven`失败。"""
         self._ensure_open()
         _verified(StoreIdentitySeal, body, self._key, self._store_id, self._key_id)
 
     async def issue_event(self, event: AgentEvent) -> tuple[bytes, bytes]:
+        """保护并签发一条新事件，返回`(事件原字节, Seal字节)`；两者须在同一事务内入库。
+
+        入库的必须是这里返回的原字节：Seal绑定的是它的摘要，重新序列化事件得到的字节不保证相同。
+        """
         self._ensure_open()
         body, seal = await self._events.issue_new_event(self._store_id, event, CancelToken())
         return body, seal.model_dump_json().encode()
@@ -263,6 +335,7 @@ class SessionPublicationBinding:
     def verify_event(
         self, seal: object, body: bytes, event_id: UUID, thread_id: UUID, sequence: int
     ) -> AgentEvent:
+        """验证事件Seal与原字节属于本Store的这个Thread、事件与序号，返回解析出的事件。"""
         self._ensure_open()
         if type(seal) is not bytes:
             raise unproven()
@@ -276,6 +349,14 @@ class SessionPublicationBinding:
         )
 
     def projection(self, thread: Thread, encoded: str, prefix: str, history_bytes: int) -> bytes:
+        """为Thread投影签发检查点Seal并返回其字节。
+
+        Args:
+            thread: 已归约出的Thread；提供身份与序号，并须满足拒绝闭合。
+            encoded: 即将入库的投影原文；Seal绑定它的SHA-256。
+            prefix: 到`thread.sequence`为止的事件链前缀摘要。
+            history_bytes: 到该序号为止事件原字节与Seal的累计字节数。
+        """
         self._ensure_open()
         require_closed_rejections(thread)
         return _signed(
@@ -296,6 +377,7 @@ class SessionPublicationBinding:
         )
 
     def verify_projection(self, body: object, thread_id: UUID) -> ProjectionPublicationSeal:
+        """验证检查点Seal并确认它属于`thread_id`，返回其中的声明。"""
         self._ensure_open()
         value = _verified(ProjectionPublicationSeal, body, self._key, self._store_id, self._key_id)
         if value.thread_id != thread_id:
@@ -303,6 +385,7 @@ class SessionPublicationBinding:
         return value
 
     def close(self) -> None:
+        """清零密钥副本并关闭事件签发方；可重复调用，此后签发与验证都按`publication_key_unavailable`失败。"""
         if not self._closed:
             self._events.close()
             self._key[:] = b"\0" * len(self._key)

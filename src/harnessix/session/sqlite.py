@@ -1,4 +1,17 @@
-"""Session事件存储：以SQLite事务实现对应持久化端口。"""
+"""Session事件存储：以SQLite事务实现对应持久化端口。
+
+`SQLiteSessionStore`实现`session/ports.py`的`SessionStore`，并提供认证历史的读取入口。本模块负责：
+
+- 连接的建立与收敛：打开、回滚、关闭都等到驱动线程结算才返回，取消不会留下打开的文件句柄；
+- Schema迁移与库身份核对、WAL模式、单Runtime宿主锁；
+- 事务边界：读方法在一个读事务里核对投影与事件日志，写方法以`BEGIN IMMEDIATE`串行化，
+  事件、投影及其来源证明在同一事务内提交，提交之后才通知订阅者。
+
+持久性：连接一律`synchronous=FULL`，写方法返回即已落盘；事务中途失败或进程退出时整体回滚。
+
+本模块不负责：事件归约（`agent/reducer.py`）、追加的幂等与CAS判定（`sqlite_append.py`）、来源认证的
+签发与验真（`sqlite_publication.py`、`store_publication.py`），以及同库的Artifact与协议请求表。
+"""
 
 from __future__ import annotations
 
@@ -40,7 +53,9 @@ from harnessix.session.store_publication import SessionPublicationBinding
 from harnessix.session.verified_prefix_cache import VerifiedPrefixCache
 from harnessix.sqlite_database import SESSION_LOCK_WAIT_MILLISECONDS
 
+# 写入SQLite文件头`application_id`的固定标识（ASCII“HXSK”），据此拒绝在其他应用的库里初始化。
 _APPLICATION_ID = 0x4858534B
+# 切换WAL模式遇到锁冲突时，重试的总时限。
 _WAL_TIMEOUT_SECONDS = 5.0
 
 
@@ -99,6 +114,11 @@ async def _session_connection(
 
 
 def _open_runtime_owner_lock(path: Path) -> int:
+    """打开`<库路径>.runtime.lock`并非阻塞地取得独占锁，返回持锁的文件描述符。
+
+    关闭描述符即释放锁，进程退出时由操作系统释放。锁已被占用时抛`runtime_busy`，其他失败抛
+    `storage_unavailable`；失败时描述符已关闭。
+    """
     with storage_errors():
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         descriptor = os.open(
@@ -206,7 +226,17 @@ async def _scan_recovery_threads(
 
 
 class SQLiteSessionStore:
-    """事件与聚合投影原子提交；多连接 CAS，单 Runtime 宿主。"""
+    """事件与聚合投影原子提交；多连接 CAS，单 Runtime 宿主。
+
+    实例不持有连接：每次调用各开一个连接并在返回前关闭，因此可被同一事件循环上的多个协程并发
+    使用，也可与其他进程同时读写同一个库；并发写入由期望序号（CAS）发现冲突。
+    给出`publication`时是认证Store：每条事件与每个投影都带Seal，读取只交付认证通过的内容。
+    驱动与文件系统故障统一映射为稳定的`KernelError`（见`session/errors.py`）。
+
+    Attributes:
+        path: 库文件的绝对路径。
+        appends: 追加提交后的进程内通知。
+    """
 
     def __init__(
         self,
@@ -215,6 +245,15 @@ class SQLiteSessionStore:
         fault: Callable[[str], None] | None = None,
         publication: SessionPublicationBinding | None = None,
     ) -> None:
+        """只记录配置，不触碰磁盘；建库与迁移在`initialize`。
+
+        Args:
+            path: 库文件路径。
+            fault: 故障注入钩子，在提交各阶段以阶段名（如`session.after_commit`）被调用；
+                只供崩溃恢复测试使用，缺省不做任何事。
+            publication: 来源认证的Binding。给出时本Store只接受已登记为认证库或全空的库；
+                它的生命周期归调用方，本Store不关闭它。
+        """
         self.path = Path(path).resolve()
         self._publication = publication
         self._verified_prefixes = VerifiedPrefixCache()  # ADR 0126
@@ -227,16 +266,30 @@ class SQLiteSessionStore:
     async def _connection(
         self, *, authenticate: bool = True, read_only: bool = False
     ) -> AsyncIterator[aiosqlite.Connection]:
+        """打开本次调用专用的连接；`authenticate`为真时先核对库的认证状态与本Store的Binding相符。"""
         async with _session_connection(self.path, read_only=read_only) as database:
             if authenticate:
                 await verify_store(database, self._publication)
             yield database
 
     async def initialize(self) -> None:
+        """创建或升级库到当前Schema，并确认它是本Store可以使用的Session库；可重复调用。
+
+        目录与库文件在POSIX上收为0700/0600。库身份核对、全部待应用的迁移、完整性检查和认证
+        登记在同一个事务里提交，中途失败不留下半迁移的库；提交后再切换到WAL模式。
+        认证Store首次初始化一个全空的库时写入Store身份Seal；库里已有未认证的事实时拒绝登记。
+
+        Raises:
+            KernelError: `wrong_database`（文件属于其他应用）、`schema_too_new`、
+                `invalid_migration`、`migration_changed`、`database_corrupt`、
+                `publication_history_unproven`、`publication_key_unavailable`，以及
+                `storage_busy`、`storage_full`、`storage_unavailable`。
+        """
         with storage_errors():
             await self._initialize()
 
     async def _initialize(self) -> None:
+        """`initialize`的主体；驱动与文件系统故障由`initialize`统一映射。"""
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         try:
             descriptor = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
@@ -302,6 +355,7 @@ class SQLiteSessionStore:
         await self._enable_wal()
 
     async def _enable_wal(self) -> None:
+        """把库切换到WAL日志模式；遇到锁冲突在`_WAL_TIMEOUT_SECONDS`内重试，仍不成功则失败。"""
         async with self._connection() as database:
             # 模式切换遇到锁升级冲突时 SQLite 可跳过 busy handler；只重试这一幂等操作。
             await database.execute("PRAGMA busy_timeout = 0")
@@ -330,6 +384,7 @@ class SQLiteSessionStore:
 
         descriptor = _open_runtime_owner_lock(self.path)
         try:
+            # 进程内的宿主代次标记：Artifact发布在开始时记下它、提交前再比对，宿主已更换则放弃提交。
             owner = object()
             self._runtime_owner_token = owner
             try:
@@ -341,6 +396,11 @@ class SQLiteSessionStore:
             _close_runtime_owner_lock(descriptor)
 
     async def _snapshot(self, database: aiosqlite.Connection, thread_id: UUID) -> Thread | None:
+        """在调用方的事务内读取并核对Thread的投影；Thread没有任何事件与投影时返回`None`。
+
+        核对内容见`_validated_snapshot`；认证Store另按签名检查点认证投影原字节，读取时把原文
+        截断在上限加一个字符，超限的行不会被整段载入内存。
+        """
         fields = (
             (
                 "thread_id,sequence,substr(snapshot_json,1,67108865) AS snapshot_json,"
@@ -364,6 +424,13 @@ class SQLiteSessionStore:
         return _validated_snapshot(thread_id, row, *last_row, snapshot_sha256=digest, parsed=cache)
 
     async def get_thread(self, thread_id: UUID) -> Thread:
+        """返回Thread当前已提交的投影；投影与事件日志在同一个读事务里核对。
+
+        Raises:
+            KernelError: `thread_not_found`；`event_corrupt`（事件序号有缺口）、
+                `projection_missing`、`projection_too_new`、`projection_corrupt`；
+                认证不成立时为`publication_history_unproven`；以及`storage_*`。
+        """
         async with self._connection() as database:
             await database.execute("BEGIN")
             thread = await self._snapshot(database, thread_id)
@@ -397,6 +464,14 @@ class SQLiteSessionStore:
         )
 
     async def thread_ids(self) -> list[UUID]:
+        """返回有事件或投影的全部Thread标识，按标识文本升序。
+
+        认证Store先在同一读事务里校验全库每个Thread，任何一个不成立即失败，不返回部分列表；
+        无认证Store只读索引、不核对投影。
+
+        Raises:
+            KernelError: `event_corrupt`（索引里有无效标识），以及认证Store的校验错误码。
+        """
         async with self._connection() as database:
             await database.execute("BEGIN")
             if self._publication is not None:
@@ -466,6 +541,7 @@ class SQLiteSessionStore:
         prefix: str | None = None,
         history_bytes: int | None = None,
     ) -> None:
+        """在调用方的写事务内写入投影及其签名检查点，并暂存写入结果供提交成功后预填解析缓存。"""
         written = await save_projection(database, self._publication, thread, prefix, history_bytes)
         self._parsed_projections.stage_written(thread, written)
 
@@ -476,6 +552,17 @@ class SQLiteSessionStore:
         *,
         expected_sequence: int,
     ) -> Thread:
+        """实现`SessionStore.append`：一个`BEGIN IMMEDIATE`事务内完成CAS、归约、写事件与投影。
+
+        返回时事务已提交并落盘。确有新事件写入时，提交后依次预填解析缓存、通知`appends`的
+        订阅者；幂等重放（整批事件早已原样存在）不写入也不通知，返回的是当前投影，可能已包含
+        这批之后的事件。任何失败都回滚整批。
+
+        Raises:
+            KernelError: `invalid_batch`、`thread_fork_requires_cas`（批内含Fork创建事件）、
+                `sequence_conflict`、`event_conflict`、`publication_history_limit`、归约与
+                事件保护拒绝该事件时的错误码，以及`storage_*`。
+        """
         batch = self._freeze_batch(drafts)
         if any(isinstance(draft.payload, ThreadForked) for draft in batch):
             raise KernelError("thread_fork_requires_cas", "Fork必须同时校验来源Thread")
@@ -504,6 +591,16 @@ class SQLiteSessionStore:
         *,
         expected_source_sequence: int,
     ) -> Thread:
+        """实现`SessionStore.fork`：在一个写事务内核对来源并写入新Thread的首个事件。
+
+        目标Thread已存在时不再核对来源，直接按追加的幂等规则处理：同一创建事件返回现有投影，
+        否则冲突。目标不存在时要求来源序号等于期望值、Workspace不变、Fork快照能由来源确定性
+        重建；认证Store还先完整认证来源的事件历史。
+
+        Raises:
+            KernelError: `thread_fork_invalid`、`thread_not_found`（来源不存在）、
+                `sequence_conflict`、`event_conflict`，以及`append`的其余错误码。
+        """
         batch = self._freeze_batch((draft,))
         payload = batch[0].payload
         if (
@@ -555,6 +652,11 @@ class SQLiteSessionStore:
     async def _events(
         self, database: aiosqlite.Connection, thread_id: UUID, after: int
     ) -> list[AgentEvent]:
+        """在调用方的事务内读取序号大于`after`的事件。
+
+        认证Store交付前验证每条事件的Seal并核对事件链与签名检查点；无认证Store只解析事件行并
+        核对返回区间内序号连续。
+        """
         if self._publication is not None:
             verified = self._verified_prefixes
             return await authenticated_events(
@@ -573,6 +675,13 @@ class SQLiteSessionStore:
         return events
 
     async def events(self, thread_id: UUID, *, after: int = 0) -> list[AgentEvent]:
+        """返回Thread中序号大于`after`的事件，按序号升序；Thread不存在时为空列表。
+
+        Raises:
+            KernelError: `invalid_cursor`（`after`为负）、`event_corrupt`；认证Store另有
+                `publication_history_unproven`、`publication_history_limit`、
+                `publication_history_timeout`。
+        """
         if after < 0:
             raise KernelError("invalid_cursor", "事件游标不能为负数")
         async with self._connection() as database:
@@ -581,6 +690,15 @@ class SQLiteSessionStore:
             return await self._events(database, thread_id, after)
 
     async def rebuild(self, thread_id: UUID) -> Thread:
+        """从事件日志重放出Thread，覆盖写回投影并提交，返回重建结果。
+
+        只改写投影，不改动事件。Thread经Fork得来时沿来源链逐级重放并核对每一级的Fork快照。
+        认证Store以已认证的事件链重新签发检查点，因此原检查点必须存在。不通知`appends`的订阅者。
+
+        Raises:
+            KernelError: `thread_fork_invalid`（来源链成环或来源前缀缺失）、`sequence_conflict`、
+                事件损坏或认证不成立的错误码，以及归约无法重放时的错误码。
+        """
         async with self._connection() as database:
             await database.execute("BEGIN IMMEDIATE")
             thread = await self._validated_replay(database, thread_id, None, frozenset())
@@ -595,6 +713,11 @@ class SQLiteSessionStore:
         through_sequence: int | None,
         ancestors: frozenset[UUID],
     ) -> Thread:
+        """重放Thread的事件（可只取前`through_sequence`个），并递归核对它的Fork来源。
+
+        `ancestors`是当前递归路径上的Thread，用来发现成环的来源链。来源按Fork快照记录的序号
+        重放，重放结果必须能确定性地重建出该快照。
+        """
         if thread_id in ancestors:
             raise KernelError("thread_fork_invalid", "Fork来源链存在循环")
         events = await self._events(database, thread_id, 0)
