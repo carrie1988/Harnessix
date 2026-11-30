@@ -329,7 +329,7 @@ def _summary(
     *,
     mode: ApprovalMode,
     needs_input: bool,
-    elapsed: float,
+    elapsed_seconds: float,
     changed: list[str] | None,
     pricing: Literal["free", "unknown"] = "unknown",
     list_price: ListPrice | None = None,
@@ -344,7 +344,7 @@ def _summary(
         thread: 运行结束时的Thread视图。
         mode: 审批模式。
         needs_input: 是否因需要人工输入而结束。
-        elapsed: 运行耗时，单位秒，摘要里保留 3 位小数。
+        elapsed_seconds: 运行耗时，单位秒，摘要里保留 3 位小数。
         changed: 工作区变更路径；不是Git仓库时为`None`。
         pricing: 计价方式，见`_cost_summary`。
         list_price: 已核对的牌价。
@@ -369,7 +369,7 @@ def _summary(
         "changed_paths": changed,
         "commands": _commands(items),
         "verification": verification_summary(items),
-        "elapsed_seconds": round(elapsed, 3),
+        "elapsed_seconds": round(elapsed_seconds, 3),
     }
 
 
@@ -743,7 +743,7 @@ def exec_main(argv: Sequence[str] | None = None) -> None:
             thread,
             mode=launch.mode,
             needs_input=needs_input,
-            elapsed=time.monotonic() - started,
+            elapsed_seconds=time.monotonic() - started,
             changed=_changed_paths(launch.workspace, arguments.git_executable),
             pricing=launch.pricing,
             list_price=launch.list_price,

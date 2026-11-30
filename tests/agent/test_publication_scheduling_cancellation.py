@@ -24,7 +24,7 @@ async def test_delayed_tail_still_delivers_queued_cancellation(monkeypatch, kind
         if sys._getframe(1).f_code.co_name == "_protect":
             handoffs.append(delay)
             if len(handoffs) == 2:
-                clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT + 1
+                clock[0] += boundary.PUBLIC_PROTECTION_TIMEOUT_SECONDS + 1
         await original_sleep(delay)
 
     async def operation():

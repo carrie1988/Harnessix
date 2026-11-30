@@ -48,7 +48,7 @@ class InvalidModelRequest(ValueError):
 REJECTED_TOOL_SENTINEL = "harnessix_rejected_tool_v1"
 # 线上工具名的长度上限，单位字符；服务限制工具名的字符与长度，别名因此只用`[A-Za-z0-9_-]`且不超过
 # 64 个字符。
-_WIRE_NAME_LIMIT = 64
+_MAX_WIRE_NAME_CHARS = 64
 # 名称冲突时附加的SHA-256摘要十六进制位数（8 位，即 32 比特）。
 _SUFFIX_HEX_DIGITS = 8
 
@@ -77,7 +77,7 @@ def _suffixed(name: str) -> str:
     Returns:
         带摘要后缀的线上别名。
     """
-    stem = _readable(name, _WIRE_NAME_LIMIT - _SUFFIX_HEX_DIGITS - 1)
+    stem = _readable(name, _MAX_WIRE_NAME_CHARS - _SUFFIX_HEX_DIGITS - 1)
     return f"{stem}_{hashlib.sha256(name.encode()).hexdigest()[:_SUFFIX_HEX_DIGITS]}"
 
 
@@ -94,7 +94,7 @@ def tool_alias(name: str) -> str:
     Returns:
         线上别名；与`REJECTED_TOOL_SENTINEL`相同时为带摘要后缀的形式。
     """
-    alias = _readable(name, _WIRE_NAME_LIMIT)
+    alias = _readable(name, _MAX_WIRE_NAME_CHARS)
     return _suffixed(name) if alias == REJECTED_TOOL_SENTINEL else alias
 
 

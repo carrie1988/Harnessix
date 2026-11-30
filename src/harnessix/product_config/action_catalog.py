@@ -195,7 +195,7 @@ def _validate_entry(entry: ProductActionCatalogEntry) -> ToolDescriptor:
 
 
 # 工具描述的长度上限，单位是Unicode字符数（`len(str)`）：1000 个字符。
-_MAX_DESCRIPTION_LENGTH = 1000
+_MAX_DESCRIPTION_CHARS = 1000
 
 
 def _is_product_binding(entry: ProductActionCatalogEntry) -> bool:
@@ -233,7 +233,7 @@ def _is_valid_description(description: str) -> bool:
         and "\x00" not in description
         and "\r" not in description
         and "\n" not in description
-        and len(description) <= _MAX_DESCRIPTION_LENGTH
+        and len(description) <= _MAX_DESCRIPTION_CHARS
     )
 
 

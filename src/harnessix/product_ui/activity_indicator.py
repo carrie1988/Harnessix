@@ -139,8 +139,8 @@ def _generation_label(
     if not is_silent:
         return generation.label
     if generation.arguments_held_back:
-        elapsed = _duration(phase_seconds)
-        return f"{generation.phase_label} · 已用时 {elapsed}，模型服务写完才会返回"
+        elapsed_text = _duration(phase_seconds)
+        return f"{generation.phase_label} · 已用时 {elapsed_text}，模型服务写完才会返回"
     return f"{generation.phase_label} · 模型服务 {int(silent_seconds)} 秒未返回新内容"
 
 

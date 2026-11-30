@@ -17,13 +17,13 @@ class MaintenanceIOControl:
     由`run_maintenance_io`为每次操作创建一个，传给在工作线程里执行的操作函数。
     """
 
-    def __init__(self, timeout: float = 30.0) -> None:
+    def __init__(self, timeout_seconds: float = 30.0) -> None:
         """记下从构造时刻起算的总期限。
 
         Args:
-            timeout: 总期限，单位秒（单调时钟），默认30 秒。
+            timeout_seconds: 总期限，单位秒（单调时钟），默认30 秒。
         """
-        self._deadline = monotonic() + timeout
+        self._deadline = monotonic() + timeout_seconds
         self._cancelled = Event()
 
     def cancel(self) -> None:

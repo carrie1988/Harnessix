@@ -345,8 +345,9 @@ class ModelInputTokenEstimator(Protocol):
                 0 表示估算完整输入。
 
         Returns:
-            输入大小的上界，以Token的名义使用；`OpenAIChatProvider`的实现是请求体JSON的UTF-8字节数
-            加固定余量`INCREMENTAL_REQUEST_OVERHEAD_TOKENS`（512），不是Provider分词器的Token数。
+            输入 Token 上界（不小于真实输入Token数，见`agent.model_input_budget`）；
+            `OpenAIChatProvider`的实现是请求体JSON的UTF-8字节数加固定余量
+            `INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND`（512），不是Provider分词器的Token数。
 
         Raises:
             InvalidModelRequest: `prefix_items`不是整数或超出范围，或请求无法映射。

@@ -59,7 +59,11 @@ class EndpointProbe:
 
 
 def _request(
-    url: str, api_key: str, body: dict[str, Any] | None, timeout: float, proxy_url: str | None
+    url: str,
+    api_key: str,
+    body: dict[str, Any] | None,
+    timeout_seconds: float,
+    proxy_url: str | None,
 ) -> Any:
     """发一次带Bearer凭据的请求（body为None时是GET，否则是POST JSON），返回解析后的JSON。
 
@@ -67,7 +71,7 @@ def _request(
         url: 完整的请求地址。
         api_key: API Key明文，只放进`Authorization`请求头。
         body: POST的JSON请求体；`None`表示发GET请求。
-        timeout: 连接与读取的时限，单位秒。
+        timeout_seconds: 连接与读取的时限，单位秒。
         proxy_url: 请求所经的HTTP(S)代理地址；`None`表示直连，两种情况都不读取系统代理。
 
     Returns:
@@ -86,7 +90,7 @@ def _request(
         data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
     )
-    with opener.open(request, timeout=timeout) as response:
+    with opener.open(request, timeout=timeout_seconds) as response:
         return json.loads(response.read())
 
 
@@ -96,7 +100,7 @@ def probe_chat_endpoint(
     api_key: str,
     *,
     extra_body: dict[str, Any] | None = None,
-    timeout: float = 300.0,
+    timeout_seconds: float = 300.0,
     proxy_url: str | None = None,
 ) -> list[EndpointProbe]:
     """依次探测模型列表与工具调用；前一步失败时不再继续。
@@ -109,7 +113,7 @@ def probe_chat_endpoint(
         model: 要探测的模型名。
         api_key: API Key明文，只放进请求头。
         extra_body: 并入补全请求体的额外字段（如思考开关），可覆盖默认字段。
-        timeout: 每次请求的时限（秒）。
+        timeout_seconds: 每次请求的时限，单位秒。
         proxy_url: 请求所经的代理；None表示直连，不读取系统代理。
 
     Returns:
@@ -121,7 +125,7 @@ def probe_chat_endpoint(
     # 第一步：模型列表。`started`是本步开始的单调时钟读数，单位秒，用来算耗时。
     started = time.monotonic()
     try:
-        listed = _request(f"{base}/models", api_key, None, timeout, proxy_url)
+        listed = _request(f"{base}/models", api_key, None, timeout_seconds, proxy_url)
         names = {item.get("id") for item in listed.get("data", []) if isinstance(item, dict)}
     except (OSError, ValueError, AttributeError, TypeError, urllib.error.URLError) as error:
         # AttributeError、TypeError：响应不是预期形状（列表不是对象、data为null、id不可哈希）。
@@ -153,7 +157,7 @@ def probe_chat_endpoint(
         **(extra_body or {}),
     }
     try:
-        reply = _request(f"{base}/chat/completions", api_key, body, timeout, proxy_url)
+        reply = _request(f"{base}/chat/completions", api_key, body, timeout_seconds, proxy_url)
         calls = reply["choices"][0]["message"].get("tool_calls") or []
     except (
         OSError,

@@ -180,7 +180,7 @@ async def test_a_change_inside_the_throttle_window_is_published_when_the_window_
     """实测百炼在补丁内容生成完之前不返回任何片段：参数开头的十个字节到达后可能几十秒没有新事件。
     这十个字节落在节流期内也必须发出去，否则界面要等到整段结束才知道模型在生成修改。"""
     published: list[ItemDelta] = []
-    progress = GenerationProgress(model_request(), published.append, interval=0.05)
+    progress = GenerationProgress(model_request(), published.append, interval_seconds=0.05)
 
     progress.reasoning("想")
     assert progress.observe(ToolArgumentsProgress(utf8_bytes=10, tool="apply_patch_batch"))

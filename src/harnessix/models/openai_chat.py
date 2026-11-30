@@ -20,7 +20,7 @@ from openai import APIConnectionError, APIError, APIStatusError, AsyncOpenAI, As
 from openai.types.chat import ChatCompletionChunk
 from openai.types.chat.completion_create_params import CompletionCreateParamsStreaming
 
-from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
+from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.ids import new_id
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
@@ -261,18 +261,19 @@ class OpenAIChatProvider:
 
         流程：
         1. 校验`prefix_items`是 0 到历史长度之间的整数；
-        2. 把完整请求映射成请求体，计它的紧凑JSON的UTF-8字节数；
+        2. 把完整请求映射成请求体，计它的紧凑JSON的UTF-8字节数（`body_bytes`）；
         3. `prefix_items`大于 0 时，减去只含前`prefix_items`个历史Item的请求体的字节数；若有上一次
            成功请求的封装证明，再减去与上一请求相同的工具定义与指令的字节数（`unchanged_wrapper_bytes`），
            结果不小于 0；
-        4. 加上固定余量`INCREMENTAL_REQUEST_OVERHEAD_TOKENS`（512）。
+        4. 加上固定余量`INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND`（512）。
 
         Args:
             request: 要估算的模型请求。
             prefix_items: 已由上一请求的Provider用量覆盖的历史Item个数；0 表示估算完整输入。
 
         Returns:
-            输入大小的上界：UTF-8字节数加 512，以Token的名义使用。
+            输入 Token 上界：UTF-8字节数加 512。一个Token至少对应一个UTF-8字节，所以它不小于真实
+            输入Token数；Runtime把它当作输入 Token 上界使用（见`agent.model_input_budget`）。
 
         Raises:
             InvalidModelRequest: `prefix_items`不是整数或超出范围，或请求无法映射。
@@ -280,18 +281,18 @@ class OpenAIChatProvider:
         if type(prefix_items) is not int or not 0 <= prefix_items <= len(request.history):
             raise InvalidModelRequest("输入预算前缀长度无效")
         body, _ = build_request(request, self.config)
-        byte_count = len(encode_json(body).encode("utf-8"))
+        body_bytes = len(encode_json(body).encode("utf-8"))
         if prefix_items:
             # 重启、改写、跨 Turn 或失败请求没有封装证明，仍全额计入当前工具和指令。
             prefix_body = self._history_body(request.history[:prefix_items], request)
-            byte_count = max(0, byte_count - len(encode_json(prefix_body).encode("utf-8")))
+            body_bytes = max(0, body_bytes - len(encode_json(prefix_body).encode("utf-8")))
             anchor = getattr(self, "_completed_input", None)
             if anchor is not None:
-                redundant = anchor.unchanged_wrapper_bytes(
+                unchanged_wrapper_utf8_bytes = anchor.unchanged_wrapper_bytes(
                     request, body, prefix_body, self.config, prefix_items
                 )
-                byte_count = max(0, byte_count - redundant)
-        return byte_count + INCREMENTAL_REQUEST_OVERHEAD_TOKENS
+                body_bytes = max(0, body_bytes - unchanged_wrapper_utf8_bytes)
+        return body_bytes + INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND
 
     def _history_body(self, history: tuple[Item, ...], request: ModelRequest) -> dict[str, Any]:
         """只含历史消息的出站映射；工具、指令与动态说明不属于可复用历史。

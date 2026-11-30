@@ -93,12 +93,12 @@ def process_executor_id(profile: ProductProcessProfile) -> str:
     return f"product.{prefix}.{profile.profile_id}"
 
 
-def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+def _run_probe(argv: Sequence[str], timeout_seconds: float) -> subprocess.CompletedProcess[str]:
     """运行一条探测命令；环境只有系统默认PATH，不继承进程环境。
 
     Args:
         argv: 完整的命令行，第一项是容器引擎可执行文件的路径。
-        timeout: 超时，单位秒；超时由`subprocess.run`抛出`subprocess.TimeoutExpired`。
+        timeout_seconds: 超时，单位秒；超时由`subprocess.run`抛出`subprocess.TimeoutExpired`。
 
     Returns:
         已结束进程的退出码与文本形式的标准输出、标准错误；退出码非 0 不抛出。
@@ -108,7 +108,7 @@ def _run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProce
         capture_output=True,
         check=False,
         text=True,
-        timeout=timeout,
+        timeout=timeout_seconds,
         env={"PATH": os.defpath},
     )
 

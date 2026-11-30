@@ -2,7 +2,7 @@
 
 这里定义保护能力的Protocol（产品里的实现是`secrets.publication.SecretPublicationScope`），以及
 调用这些能力的`protect_*`协程。协程统一负责四件事：`protection`为None时跳过检查；给每次同步
-扫描一个独立的`PUBLIC_PROTECTION_TIMEOUT`期限；响应Turn取消与父Task取消；把实现抛出的任何
+扫描一个独立的`PUBLIC_PROTECTION_TIMEOUT_SECONDS`期限；响应Turn取消与父Task取消；把实现抛出的任何
 错误收敛为固定的错误码，不透传实现的错误细节。
 
 检查只有通过与拒绝两种结果，不修改被检查的内容。拒绝时抛出的`KernelError`只有以下错误码：
@@ -33,7 +33,7 @@ from harnessix.domain.review_text import review_text_for_protection
 # 保护策略的版本标识：随事件的来源认证封印和Artifact的发布记录一起保存。
 PUBLIC_PROTECTION_POLICY = "harnessix.public-output-protection/v1"
 # 一次同步检查的期限，单位秒：10 秒，从扫描开始时计起；超过后以`public_output_timeout`拒绝。
-PUBLIC_PROTECTION_TIMEOUT = 10.0
+PUBLIC_PROTECTION_TIMEOUT_SECONDS = 10.0
 # 检查没有做完（资源上限或期限），而不是发现了Secret：正文不公开，只有这一次调用受影响（ADR 0174）。
 PROTECTION_LIMIT_FAILURES = frozenset({"public_output_limit", "public_output_timeout"})
 
@@ -196,7 +196,7 @@ async def _protect[T](check: Callable[[Callable[[], None]], T], cancel: CancelTo
 
     流程：
     1. 让出一次事件循环，交付已排队的父取消；之后才开始计时（期限 = 现在 +
-       `PUBLIC_PROTECTION_TIMEOUT`）；
+       `PUBLIC_PROTECTION_TIMEOUT_SECONDS`）；
     2. 调用检查点，运行`check`，再调用一次检查点；
     3. 再让出一次事件循环，只检查取消（不检查期限），然后返回结果；
     4. 任何失败按下面的规则转换：实现抛出的`TimeoutError`不代表本期限耗尽，归为
@@ -217,7 +217,7 @@ async def _protect[T](check: Callable[[Callable[[], None]], T], cancel: CancelTo
     """
     # 先交付已有父取消。调度等待不是同步扫描工作，不能消耗尚未开始的扫描期限。
     await asyncio.sleep(0)
-    deadline = monotonic() + PUBLIC_PROTECTION_TIMEOUT
+    deadline = monotonic() + PUBLIC_PROTECTION_TIMEOUT_SECONDS
 
     def check_budget() -> None:
         """检查Turn取消与本次期限；超过期限时抛出`public_output_timeout`。"""

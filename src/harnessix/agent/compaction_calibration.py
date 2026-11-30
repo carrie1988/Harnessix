@@ -28,7 +28,7 @@ from harnessix.thread.models import Thread
 # 主动压缩被跳过（规划不成立或摘要被截断）后，历史再增长四分之一才重试。校准后的触发点留出同样的
 # 余量：重试发生时请求仍在输入上限之内，一次失败的压缩不会让Turn因超出输入上限而终止。
 # 取值是一个比例`(分子, 分母)` = `(5, 4)`，即“历史达到跳过时的 5/4 倍才重试”；
-# `model_history_runtime.compaction_backed_off`与本模块的`_trigger_ceiling`共用这一比例。
+# `model_history_runtime.compaction_backed_off`与本模块的`_trigger_ceiling_utf8_bytes`共用这一比例。
 SKIPPED_COMPACTION_GROWTH = (5, 4)
 
 
@@ -41,9 +41,9 @@ class InputObservation:
     比例“估算字节/真实Token” = `estimated_input_bytes / input_tokens`，本类的换算都按这个比例。
 
     Attributes:
-        estimated_input_bytes: 该请求的估算输入总量（历史、工具定义与指令之和），单位是上下文
-            估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节），取自Context检查记录的
-            `estimated_input_tokens`。
+        estimated_input_bytes: 该请求的估算输入总量（历史、工具定义与指令之和），单位是 UTF-8
+            字节（估算器`utf8-bytes/v1`），取自Context检查记录的`estimated_input_tokens`（该字段
+            沿用旧名，存的就是 UTF-8 字节数）。
         history_bytes: 其中模型历史部分的估算大小，单位同上，取自Context检查记录的`history_tokens`。
         input_tokens: Provider为同一请求报告的输入 Token 数；`observed_input`保证它大于 0。
     """
@@ -57,7 +57,7 @@ class InputObservation:
         """工具定义与指令：每个请求都带、不随历史压缩变化的部分，单位是 UTF-8 字节。"""
         return self.estimated_input_bytes - self.history_bytes
 
-    def input_limit(self, window: CompactionTokenWindow) -> int:
+    def input_limit_utf8_bytes(self, window: CompactionTokenWindow) -> int:
         """窗口扣除输出预留与封装开销后的输入上限，按观测比例换算，封顶于出站请求容量。
 
         公式：输入上限 = min(`window.input_limit_tokens` × 观测比例, `window.max_input_bytes`)。
@@ -68,9 +68,9 @@ class InputObservation:
         Returns:
             估算器口径（UTF-8 字节）的输入上限，不超过`window.max_input_bytes`。
         """
-        return min(self._bytes(window.input_limit_tokens), window.max_input_bytes)
+        return min(self._tokens_to_utf8_bytes(window.input_limit_tokens), window.max_input_bytes)
 
-    def history_share(self, window: CompactionTokenWindow, divisor: int) -> int:
+    def history_share_utf8_bytes(self, window: CompactionTokenWindow, divisor: int) -> int:
         """整个请求的真实输入占窗口1/divisor时的历史字节数（已扣除工具定义与指令）。
 
         公式：历史份额 = `window.window_tokens` × 观测比例 ÷ `divisor` − `fixed_bytes`。
@@ -83,9 +83,9 @@ class InputObservation:
             估算器口径（UTF-8 字节）的历史大小；工具定义与指令已超过该份额时结果为负数，
             调用方用`max`与原配置比较，负数不会被采用。
         """
-        return self._bytes(window.window_tokens) // divisor - self.fixed_bytes
+        return self._tokens_to_utf8_bytes(window.window_tokens) // divisor - self.fixed_bytes
 
-    def _bytes(self, tokens: int) -> int:
+    def _tokens_to_utf8_bytes(self, tokens: int) -> int:
         """把真实Token数按观测到的“估算字节/真实Token”比例换算成估算器口径的字节数。
 
         Args:
@@ -130,7 +130,7 @@ def calibrated_compaction(
 ) -> CompactionRuntimeConfig:
     """按真实用量校准压缩配置：触发点与目标改为真实窗口的同一比例，其余字段不变。
 
-    校准只放宽：每个数值都不低于原配置。触发点另有上限（见`_trigger_ceiling`），出站请求容量
+    校准只放宽：每个数值都不低于原配置。触发点另有上限（见`_trigger_ceiling_utf8_bytes`），出站请求容量
     先于真实窗口的一半到达时，触发点停在容量允许的位置。
 
     Args:
@@ -147,24 +147,36 @@ def calibrated_compaction(
     policy = config.policy
 
     # 触发点：真实输入占窗口1/trigger_divisor时的历史大小，不超过“再增长四分之一仍放得下”的上限。
-    trigger_for_window = observation.history_share(window, window.trigger_divisor)
-    trigger_cap = _trigger_ceiling(observation, window)
-    trigger = max(config.trigger_history_tokens, min(trigger_for_window, trigger_cap))
+    window_trigger_utf8_bytes = observation.history_share_utf8_bytes(window, window.trigger_divisor)
+    trigger_cap_utf8_bytes = _trigger_ceiling_utf8_bytes(observation, window)
+    trigger_utf8_bytes = max(
+        config.trigger_history_tokens, min(window_trigger_utf8_bytes, trigger_cap_utf8_bytes)
+    )
 
     # 目标：真实输入占窗口1/target_divisor时的历史大小。触发点被上限压低时，目标按原有的
     # 触发点:目标比例一起压低，两者的间隔不变，压缩不会因为间隔变短而每几步就发生一次。
-    target_for_window = observation.history_share(window, window.target_divisor)
-    target_at_trigger_ratio = trigger * window.trigger_divisor // window.target_divisor
-    target = max(policy.target_history_tokens, min(target_for_window, target_at_trigger_ratio))
+    window_target_utf8_bytes = observation.history_share_utf8_bytes(window, window.target_divisor)
+    trigger_ratio_target_utf8_bytes = (
+        trigger_utf8_bytes * window.trigger_divisor // window.target_divisor
+    )
+    target_utf8_bytes = max(
+        policy.target_history_tokens, min(window_target_utf8_bytes, trigger_ratio_target_utf8_bytes)
+    )
 
     # 摘要请求的来源历史最多可以用满整个输入上限。
-    summary_input = max(policy.max_summary_input_tokens, observation.input_limit(window))
+    summary_input_utf8_bytes = max(
+        policy.max_summary_input_tokens, observation.input_limit_utf8_bytes(window)
+    )
 
+    # 压缩配置中以`_tokens`结尾的字段沿用旧名（持久格式），存的就是上面这些 UTF-8 字节数。
     calibrated_policy = policy.model_copy(
-        update={"target_history_tokens": target, "max_summary_input_tokens": summary_input}
+        update={
+            "target_history_tokens": target_utf8_bytes,
+            "max_summary_input_tokens": summary_input_utf8_bytes,
+        }
     )
     return config.model_copy(
-        update={"trigger_history_tokens": trigger, "policy": calibrated_policy}
+        update={"trigger_history_tokens": trigger_utf8_bytes, "policy": calibrated_policy}
     )
 
 
@@ -183,7 +195,7 @@ def calibrated_limit(window: CompactionTokenWindow | None, thread: Thread) -> in
     observation = _observation(window, thread)
     if window is None or observation is None:
         return None
-    return observation.input_limit(window)
+    return observation.input_limit_utf8_bytes(window)
 
 
 def backoff_ceiling(window: CompactionTokenWindow | None, thread: Thread) -> int | None:
@@ -203,7 +215,7 @@ def backoff_ceiling(window: CompactionTokenWindow | None, thread: Thread) -> int
     observation = _observation(window, thread)
     if window is None or observation is None:
         return None
-    return _trigger_ceiling(observation, window)
+    return _trigger_ceiling_utf8_bytes(observation, window)
 
 
 def relaxed_target_limit(config: CompactionRuntimeConfig) -> int:
@@ -216,7 +228,7 @@ def relaxed_target_limit(config: CompactionRuntimeConfig) -> int:
         config: 已校准的压缩配置（见`calibrated_compaction`）。
 
     Returns:
-        目标放宽的上限，单位是上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
+        目标放宽的上限，单位是 UTF-8 字节（估算器`utf8-bytes/v1`）。
     """
     return (config.policy.target_history_tokens + config.trigger_history_tokens) // 2
 
@@ -234,7 +246,9 @@ def _observation(window: CompactionTokenWindow | None, thread: Thread) -> InputO
     return observed_input(thread) if window is not None else None
 
 
-def _trigger_ceiling(observation: InputObservation, window: CompactionTokenWindow) -> int:
+def _trigger_ceiling_utf8_bytes(
+    observation: InputObservation, window: CompactionTokenWindow
+) -> int:
     """计算触发点的上限：输入上限扣除工具定义与指令后的五分之四。
 
     主动压缩被跳过后要等历史再增长四分之一才重试（`SKIPPED_COMPACTION_GROWTH`）。触发点停在
@@ -250,5 +264,5 @@ def _trigger_ceiling(observation: InputObservation, window: CompactionTokenWindo
     """
     grown, base = SKIPPED_COMPACTION_GROWTH
     # 历史可用的空间：校准输入上限中扣除工具定义与指令之后剩给模型历史的 UTF-8 字节数。
-    history_room = observation.input_limit(window) - observation.fixed_bytes
-    return history_room * base // grown
+    history_room_utf8_bytes = observation.input_limit_utf8_bytes(window) - observation.fixed_bytes
+    return history_room_utf8_bytes * base // grown

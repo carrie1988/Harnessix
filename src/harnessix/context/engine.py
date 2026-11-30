@@ -65,10 +65,11 @@ class ContextPreparationError(Exception):
 
 
 def estimate_tokens(text: str) -> int:
-    """保守的供应商中立估算：一个 UTF-8 字节最多计一个 Token。
+    """返回文本的 UTF-8 字节数，这就是上下文估算器`utf8-bytes/v1`的估算值。
 
-    这就是估算器`utf8-bytes/v1`：结果单位是上下文估算器的Token（1 Token = 1 个 UTF-8 字节），
-    不是任何Provider的真实Token数。
+    结果是字节数，不是任何 Provider 的真实 Token 数。一个 Token 至少对应一个 UTF-8 字节，所以调用方
+    把这个字节数当作真实 Token 数的保守上界使用。函数名沿用公开接口（`harnessix.context.__all__`）
+    的旧名，名字中的“tokens”指的就是这个字节数。
 
     Args:
         text: 要估算的文本。
@@ -113,26 +114,31 @@ def _render(fragments: Sequence[ContextFragment]) -> str | None:
     return json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _overflow(history: int, tools: int, instructions: int | None, available: int) -> str:
+def _overflow(
+    history_utf8_bytes: int,
+    tool_utf8_bytes: int,
+    instruction_utf8_bytes: int | None,
+    available_utf8_bytes: int,
+) -> str:
     """超出输入预算时如实给出各部分的估算量。
 
     说明里同时列出历史、工具定义与（已放入时的）必选指令的估算量，读者据此判断超出的是哪一部分；
     不能笼统写成“必选指令超过上限”，因为超出的部分常常是历史。
 
     Args:
-        history: 历史文档的估算量。
-        tools: 工具定义的估算量。
-        instructions: 必选指令的估算量；None表示超限发生在放入指令之前，说明里不写指令。
-        available: 本步可用输入预算。以上四者单位都是上下文估算器的Token（`utf8-bytes/v1`，
-            1 Token = 1 个 UTF-8 字节）。
+        history_utf8_bytes: 历史文档的 UTF-8 字节数之和。
+        tool_utf8_bytes: 工具定义文档的 UTF-8 字节数之和。
+        instruction_utf8_bytes: 必选指令渲染后的 UTF-8 字节数；None表示超限发生在放入指令之前，
+            说明里不写指令。
+        available_utf8_bytes: 本步可用输入预算，单位是 UTF-8 字节（上下文估算器`utf8-bytes/v1`）。
 
     Returns:
         中文说明，例如“模型输入超过可用Context输入预算：历史…、工具定义…，可用…（估算值）”。
     """
-    parts = f"历史{history}、工具定义{tools}"
-    if instructions is not None:
-        parts += f"、必选指令{instructions}"
-    return f"模型输入超过可用Context输入预算：{parts}，可用{available}（估算值）"
+    parts = f"历史{history_utf8_bytes}、工具定义{tool_utf8_bytes}"
+    if instruction_utf8_bytes is not None:
+        parts += f"、必选指令{instruction_utf8_bytes}"
+    return f"模型输入超过可用Context输入预算：{parts}，可用{available_utf8_bytes}（估算值）"
 
 
 def _copy_and_order(fragments: Sequence[ContextFragment]) -> tuple[ContextFragment, ...]:
@@ -168,7 +174,7 @@ def _copy_and_order(fragments: Sequence[ContextFragment]) -> tuple[ContextFragme
     )
 
 
-def _step_limits(limits: ContextLimits, calibrated_limit: int | None) -> ContextLimits:
+def _step_limits(limits: ContextLimits, calibrated_limit_utf8_bytes: int | None) -> ContextLimits:
     """本步限额：调用方给出更大的校准输入上限时放宽窗口，输出预留与固定开销不变。
 
     公式：放宽后的窗口 = 原窗口 + 校准上限 − 原可用输入预算，于是放宽后的可用输入预算正好等于
@@ -176,17 +182,24 @@ def _step_limits(limits: ContextLimits, calibrated_limit: int | None) -> Context
 
     Args:
         limits: 构造时的固定限额。
-        calibrated_limit: 本步校准输入上限（`ContextBuildInput.input_limit_tokens`），单位是上下文
-            估算器的Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；None表示不校准。
+        calibrated_limit_utf8_bytes: 本步校准输入上限（`ContextBuildInput.input_limit_tokens`，
+            该字段名沿用旧名，实际单位是 UTF-8 字节），单位是 UTF-8 字节；None表示不校准。
 
     Returns:
         本步实际使用的限额。
     """
-    fixed = limits.available_input_tokens
-    if calibrated_limit is None or calibrated_limit <= fixed:
+    fixed_available_utf8_bytes = limits.available_input_tokens
+    if (
+        calibrated_limit_utf8_bytes is None
+        or calibrated_limit_utf8_bytes <= fixed_available_utf8_bytes
+    ):
         return limits
     return limits.model_copy(
-        update={"context_window_tokens": limits.context_window_tokens + calibrated_limit - fixed}
+        update={
+            "context_window_tokens": limits.context_window_tokens
+            + calibrated_limit_utf8_bytes
+            - fixed_available_utf8_bytes
+        }
     )
 
 
@@ -297,29 +310,36 @@ class ContextEngine:
         # 1. 来源快照引用的片段必须在本次片段里。
         if snapshots is not None:
             _require_known_snapshot_fragments(fragments, snapshots)
-        # 2. 固定开销：history_tokens与tool_tokens是两类文档的UTF-8字节数之和。
-        history_tokens = sum(estimate_tokens(document) for document in request.history_documents)
-        tool_tokens = sum(estimate_tokens(document) for document in request.tool_documents)
+        # 2. 固定开销：`history_utf8_bytes`与`tool_utf8_bytes`是两类文档的UTF-8字节数之和。
+        # 检查记录的`*_tokens`字段沿用旧名，存的就是这些 UTF-8 字节数。
+        history_utf8_bytes = sum(
+            estimate_tokens(document) for document in request.history_documents
+        )
+        tool_utf8_bytes = sum(estimate_tokens(document) for document in request.tool_documents)
         limits = _step_limits(self._limits, request.input_limit_tokens)
-        fixed_tokens, available = history_tokens + tool_tokens, limits.available_input_tokens
-        if fixed_tokens > available:
+        fixed_utf8_bytes, available_utf8_bytes = (
+            history_utf8_bytes + tool_utf8_bytes,
+            limits.available_input_tokens,
+        )
+        if fixed_utf8_bytes > available_utf8_bytes:
             raise ContextPreparationError(
-                "context_budget_exceeded", _overflow(history_tokens, tool_tokens, None, available)
+                "context_budget_exceeded",
+                _overflow(history_utf8_bytes, tool_utf8_bytes, None, available_utf8_bytes),
             )
         # 3. 选择片段。
-        instructions, instruction_tokens, dispositions = _select_fragments(
-            fragments, history_tokens, tool_tokens, available
+        instructions, instruction_utf8_bytes, dispositions = _select_fragments(
+            fragments, history_utf8_bytes, tool_utf8_bytes, available_utf8_bytes
         )
         # 4. 三个版本共用的检查字段，再按有无来源快照与一致性快照选版本。
         common_fields: dict[str, Any] = {
             "model_step": request.model_step,
             "estimator": CONTEXT_ESTIMATOR,
             "limits": limits,
-            "available_input_tokens": available,
-            "history_tokens": history_tokens,
-            "tool_tokens": tool_tokens,
-            "instruction_tokens": instruction_tokens,
-            "estimated_input_tokens": fixed_tokens + instruction_tokens,
+            "available_input_tokens": available_utf8_bytes,
+            "history_tokens": history_utf8_bytes,
+            "tool_tokens": tool_utf8_bytes,
+            "instruction_tokens": instruction_utf8_bytes,
+            "estimated_input_tokens": fixed_utf8_bytes + instruction_utf8_bytes,
             "instruction_fingerprint": hashlib.sha256((instructions or "").encode()).hexdigest(),
             "fragments": _fragment_decisions(fragments, dispositions),
         }
@@ -359,39 +379,43 @@ def _require_known_snapshot_fragments(
 
 
 def _select_fragments(
-    fragments: Sequence[ContextFragment], history_tokens: int, tool_tokens: int, available: int
+    fragments: Sequence[ContextFragment],
+    history_utf8_bytes: int,
+    tool_utf8_bytes: int,
+    available_utf8_bytes: int,
 ) -> tuple[str | None, int, dict[str, Literal["included", "omitted_budget"]]]:
     """选出放进指令的片段，返回渲染后的指令、指令估算量与每个片段的处理。
 
     必选片段（`_METADATA`第三项为真）全部放入；之后按`fragments`的顺序逐个尝试可选片段：把它加进去
-    重新渲染，固定开销加新指令估算量不超过`available`时放入，否则记为`omitted_budget`并继续尝试
-    下一个。
+    重新渲染，固定开销加新指令的 UTF-8 字节数不超过`available_utf8_bytes`时放入，否则记为
+    `omitted_budget`并继续尝试下一个。
 
     Args:
         fragments: 已按优先级排好序的片段。
-        history_tokens: 历史文档的估算量。
-        tool_tokens: 工具定义的估算量。
-        available: 本步可用输入预算。以上三者单位都是上下文估算器的Token（`utf8-bytes/v1`，
-            1 Token = 1 个 UTF-8 字节）。
+        history_utf8_bytes: 历史文档的 UTF-8 字节数之和。
+        tool_utf8_bytes: 工具定义文档的 UTF-8 字节数之和。
+        available_utf8_bytes: 本步可用输入预算，单位是 UTF-8 字节（上下文估算器`utf8-bytes/v1`）。
 
     Returns:
-        (渲染后的指令，没有放入任何片段时为None；指令估算量；片段ID到处理的映射)。
+        (渲染后的指令，没有放入任何片段时为None；指令的 UTF-8 字节数；片段ID到处理的映射)。
 
     Raises:
         ContextPreparationError: `context_budget_exceeded`，必选片段放不进预算。
     """
-    # fixed_tokens：历史与工具定义的固定开销，不随片段选择变化。
-    fixed_tokens = history_tokens + tool_tokens
+    # 历史与工具定义的固定开销（UTF-8 字节），不随片段选择变化。
+    fixed_utf8_bytes = history_utf8_bytes + tool_utf8_bytes
     required = [fragment for fragment in fragments if _METADATA[fragment.kind][2]]
     optional = [fragment for fragment in fragments if not _METADATA[fragment.kind][2]]
     # 1. 必选片段全部放入；放不下时整个规划失败，不省略必选片段。
     included = list(required)
     instructions = _render(included)
-    instruction_tokens = estimate_tokens(instructions or "")
-    if fixed_tokens + instruction_tokens > available:
+    instruction_utf8_bytes = estimate_tokens(instructions or "")
+    if fixed_utf8_bytes + instruction_utf8_bytes > available_utf8_bytes:
         raise ContextPreparationError(
             "context_budget_exceeded",
-            _overflow(history_tokens, tool_tokens, instruction_tokens, available),
+            _overflow(
+                history_utf8_bytes, tool_utf8_bytes, instruction_utf8_bytes, available_utf8_bytes
+            ),
         )
     dispositions: dict[str, Literal["included", "omitted_budget"]] = {
         fragment.fragment_id: "included" for fragment in required
@@ -399,15 +423,15 @@ def _select_fragments(
     # 2. 可选片段逐个试放：按整份渲染后的大小判断，放不下的整片省略，不截断，继续试下一个。
     for fragment in optional:
         candidate = _render([*included, fragment])
-        candidate_tokens = estimate_tokens(candidate or "")
-        if fixed_tokens + candidate_tokens <= available:
+        candidate_utf8_bytes = estimate_tokens(candidate or "")
+        if fixed_utf8_bytes + candidate_utf8_bytes <= available_utf8_bytes:
             included.append(fragment)
             instructions = candidate
-            instruction_tokens = candidate_tokens
+            instruction_utf8_bytes = candidate_utf8_bytes
             dispositions[fragment.fragment_id] = "included"
         else:
             dispositions[fragment.fragment_id] = "omitted_budget"
-    return instructions, instruction_tokens, dispositions
+    return instructions, instruction_utf8_bytes, dispositions
 
 
 def _fragment_decisions(

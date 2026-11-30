@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import httpx
 import pytest
 
-from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
+from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models import openai_chat
 from harnessix.models._chat_input_anchor import CompletedChatInput
@@ -198,7 +198,7 @@ def test_wire_utf8_includes_alias_literals_closed_group_and_overhead(choice, par
     assert function["parameters"]["properties"]["title"]["const"] == '字面量"\\\n🙂'
     assert body["parallel_tool_calls"] is parallel
     assert request.model_dump_json() == before
-    assert INCREMENTAL_REQUEST_OVERHEAD_TOKENS == 512
+    assert INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND == 512
     prefix = request.model_copy(
         update={
             "history": request.history[:1],

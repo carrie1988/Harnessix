@@ -13,6 +13,7 @@ related_adrs:
 related_tests:
   - tests/governance/test_documentation_policy.py
   - tests/governance/test_code_comments.py
+  - tests/governance/test_unit_names.py
 supersedes: []
 ---
 
@@ -367,4 +368,18 @@ DOC-1.5结束时，仓库内189份Markdown均已完成标准YAML元数据和生�
 [`tests/governance/test_code_comments.py`](../../tests/governance/test_code_comments.py)要求问题数为 0。
 门禁只能确认注释存在、参数与字段逐个出现；内容是否准确、具体，由评审按 15.1 判断。检查器不能确认的
 内容（函数体内的阶段注释、配置文件注释）同样适用本节，在评审清单中检查。
+
+### 15.4 数值名字的单位
+
+数值名字的后缀写出真实单位：`_seconds`、`_milliseconds`、`_bytes`、`_utf8_bytes`、`_tokens`、`_chars`、
+`_count`。`_tokens` 只用于 Provider 的真实 Token 数；上下文估算器（`utf8-bytes/v1`）算出的是 UTF-8
+字节数，写作 `_utf8_bytes`。Turn 预算准入用的输入上界由 UTF-8 字节数与真实 Token 数相加而成，写作
+`_token_upper_bound`，含义见 `agent/model_input_budget.py` 的模块文档字符串。
+
+[`scripts/unit_name_check.py`](../../scripts/unit_name_check.py)找出语法上直接可见的错配：把
+`len(<文本>.encode(...))` 或 `_bytes`/`_chars` 名字赋给 `_tokens` 名字，把 `len(<字符串>)` 或 `_chars`
+名字赋给 `_bytes` 名字，以及反过来把字节赋给 `_chars` 名字；赋值、关键字参数与字典字面量的字符串键都算。
+[`tests/governance/test_unit_names.py`](../../tests/governance/test_unit_names.py)要求 `src/harnessix`
+中没有未登记的错配。经函数调用、算术运算或中间变量传递的值检查不到，由评审判断。持久或公开的合同
+字段暂不改名时（字段注释写明真实单位），登记在该测试的允许清单里，清单只减不增。
 

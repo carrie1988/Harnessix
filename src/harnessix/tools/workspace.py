@@ -112,11 +112,11 @@ class ReadOperation:
         """
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
             raise ValueError("读取操作时限必须是有限正数")
-        timeout = float(timeout_seconds)
-        if not math.isfinite(timeout) or timeout <= 0:
+        float_timeout_seconds = float(timeout_seconds)
+        if not math.isfinite(float_timeout_seconds) or float_timeout_seconds <= 0:
             raise ValueError("读取操作时限必须是有限正数")
         self.stopped = Event()
-        self.deadline = time.monotonic() + timeout
+        self.deadline = time.monotonic() + float_timeout_seconds
         # Workspace.pinned_root在本次操作期间固定的根目录描述符；为None时每次打开都按路径核对根。
         self.pinned_root: int | None = None
         # Windows：本次操作内已核对的目录句柄（windows_read_port.directory_scope）；

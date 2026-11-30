@@ -11,7 +11,7 @@ import httpx
 import httpx2
 import pytest
 
-from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKENS
+from harnessix.agent.model_input_budget import INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_input_anchor import CompletedChatInput
@@ -284,7 +284,7 @@ def test_real_tool_history_prefix_never_subtracts_a_fictitious_catalog_or_discou
             redundant += len(
                 encode_json({"role": "system", "content": current.instructions}).encode()
             )
-    overhead = INCREMENTAL_REQUEST_OVERHEAD_TOKENS
+    overhead = INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND
     expected = (
         len(encode_json(body).encode())
         - len(encode_json(prefix_body).encode())

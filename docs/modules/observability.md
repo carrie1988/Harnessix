@@ -605,7 +605,7 @@ Usage指标使用持久提交后的累计差值，不直接累计Provider重复�
 | 名称 | 值语义 | 属性 | 当前单位结果 |
 |---|---|---|---|
 | `harnessix.agent.operation.duration` | 单个操作单调时钟耗时 | `operation,outcome,category?` | `s`，正确 |
-| `harnessix.agent.context.tokens` | available/history/tools/instructions/estimated_input Token数 | `component` | 被错误标为`s` |
+| `harnessix.agent.context.tokens` | available/history/tools/instructions/estimated_input 的UTF-8字节数（上下文估算器`utf8-bytes/v1`；指标名沿用旧名） | `component` | 被错误标为`s` |
 | `harnessix.agent.model_history.tool_result_bytes` | Source/View UTF-8字节数 | `component` | 被错误标为`s` |
 | `harnessix.agent.model_history.artifact_bindings` | Artifact绑定数量 | 无 | 被错误标为`s` |
 | `harnessix.agent.thread.fork.inherited_items` | Fork继承Item数量 | 无 | 被错误标为`s` |

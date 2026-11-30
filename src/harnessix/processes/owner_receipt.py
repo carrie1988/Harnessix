@@ -604,9 +604,9 @@ def _read_receipt_with_retries(path: Path) -> OwnerReceipt:
     receipt: OwnerReceipt | None = None
     # 最后一次尝试的下标（从 0 起）；到这一次时可重试的失败也不再重试。
     last_attempt = len(_WINDOWS_RECEIPT_READ_DELAYS_SECONDS) - 1
-    for index, delay in enumerate(_WINDOWS_RECEIPT_READ_DELAYS_SECONDS):
-        if delay:
-            time.sleep(delay)
+    for index, delay_seconds in enumerate(_WINDOWS_RECEIPT_READ_DELAYS_SECONDS):
+        if delay_seconds:
+            time.sleep(delay_seconds)
         try:
             receipt = _read_owner_receipt_once(path)
             break

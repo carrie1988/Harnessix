@@ -323,7 +323,7 @@ class KernelTelemetry:
         """导出一次Context准备的大小与组成。
 
         记录指标`harnessix.agent.context.tokens`（按组件：可用输入、历史、工具、指令、估算输入），
-        单位是上下文估算器的Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；按片段的种类与处理
+        值是UTF-8字节数（上下文估算器`utf8-bytes/v1`，指标名沿用旧名）；按片段的种类与处理
         方式计数`harnessix.agent.context.fragments`；v2与v3记录按来源计数`.context.sources`；
         v3记录另计一次`.context.consistency`。
 

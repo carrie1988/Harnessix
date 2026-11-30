@@ -305,19 +305,22 @@ def budget_note(turn: Turn, level: BudgetLevel, now: datetime | None = None) -> 
     return f"{_HOST_NOTICE}Budget checkpoint: {facts}. {_ADVICE[level]}"
 
 
-def _time_left(seconds: float, timeout: float) -> str:
+def _time_left(remaining_seconds: float, timeout_seconds: float) -> str:
     """把剩余时间写成给模型看的英文短语。
 
     Args:
-        seconds: 剩余秒数，不小于0。
-        timeout: Turn的时间预算，单位秒。
+        remaining_seconds: 剩余时间，单位秒，不小于0。
+        timeout_seconds: Turn的时间预算，单位秒。
 
     Returns:
         时间预算不小于120秒时按分钟四舍五入（`about N of M minutes are left`），否则按秒四舍五入。
     """
-    if timeout >= 120:
-        return f"about {round(seconds / 60)} of {round(timeout / 60)} minutes are left"
-    return f"about {round(seconds)} of {round(timeout)} seconds are left"
+    if timeout_seconds >= 120:
+        return (
+            f"about {round(remaining_seconds / 60)} of {round(timeout_seconds / 60)} "
+            "minutes are left"
+        )
+    return f"about {round(remaining_seconds)} of {round(timeout_seconds)} seconds are left"
 
 
 def limits_note(turn: Turn) -> str:
@@ -332,10 +335,14 @@ def limits_note(turn: Turn) -> str:
     Returns:
         以`[Harnessix host notice] `开头的英文正文；时间预算不小于120秒时按分钟四舍五入，否则按秒。
     """
-    timeout = turn.budget.timeout_seconds
-    duration = f"{round(timeout / 60)} minutes" if timeout >= 120 else f"{round(timeout)} seconds"
+    timeout_seconds = turn.budget.timeout_seconds
+    duration_text = (
+        f"{round(timeout_seconds / 60)} minutes"
+        if timeout_seconds >= 120
+        else f"{round(timeout_seconds)} seconds"
+    )
     return (
-        f"{_HOST_NOTICE}This run has fixed limits: about {duration} and "
+        f"{_HOST_NOTICE}This run has fixed limits: about {duration_text} and "
         f"{turn.budget.max_steps} model calls (a token budget also applies). When a limit is "
         "reached the run is cut off at once and ends as failed, without a final answer. Have "
         "your work in place and give your final answer before then. Later notices will tell "

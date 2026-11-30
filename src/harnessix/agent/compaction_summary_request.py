@@ -96,17 +96,17 @@ def independent_summary_request(
     Raises:
         KernelError: `budget_exceeded`，保守估算的输入加最小输出已超过剩余Token预算。
     """
-    # 剩余的累计Token预算（Provider报告的 Token 数）。
-    remaining = turn.budget.max_tokens - turn.usage.total_tokens
+    # 剩余的累计Turn预算，单位是Provider报告的 Token 数。
+    remaining_turn_tokens = turn.budget.max_tokens - turn.usage.total_tokens
     source_item = summary_request_item(planned)
     instructions = (
         concise_summary_text(summary_instructions, capacity) if concise else summary_instructions
     )
-    # 输入的保守上界：上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
-    # 一个 UTF-8 字节至多一个 Token，所以直接从Provider口径的剩余预算中扣除是保守的。
-    estimated_input_tokens = estimate_model_input_tokens((source_item,), (), instructions)
+    # 输入 Token 上界：不传`turn`，所以就是请求文本的 UTF-8 字节数（见`agent.model_input_budget`）。
+    # 一个 Token 至少对应一个 UTF-8 字节，所以直接从Provider口径的剩余预算中扣除是保守的。
+    input_token_upper_bound = estimate_model_input_tokens((source_item,), (), instructions)
     # 本次请求允许的输出Token数：剩余预算扣除输入上界后的余量，不超过配置的摘要容量。
-    allowed_output_tokens = min(remaining - estimated_input_tokens, capacity)
+    allowed_output_tokens = min(remaining_turn_tokens - input_token_upper_bound, capacity)
     if allowed_output_tokens <= 0:
         raise KernelError("budget_exceeded", "摘要请求的保守输入与最小输出超过剩余Token预算")
     if concise and allowed_output_tokens < capacity:
@@ -207,11 +207,12 @@ def shared_prefix_summary_request(
     history = (*earlier, shared_prefix_note_item(planned, capacity if concise else None))
     # 线上工具与主请求相同：本步视图选出的工具；本步一律不可执行。
     catalog = selection.tools
-    # 输入的保守上界，单位是上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）。
-    estimated_input_tokens = estimate_model_input_tokens(history, catalog, instructions)
+    # 输入 Token 上界：不传`turn`，所以就是请求文本的 UTF-8 字节数（见`agent.model_input_budget`），
+    # 作为真实输入 Token 数的保守上界从剩余预算中扣除。
+    input_token_upper_bound = estimate_model_input_tokens(history, catalog, instructions)
     # 本次请求允许的输出Token数：剩余累计预算扣除输入上界后的余量，不超过配置的摘要容量。
     allowed_output_tokens = min(
-        turn.budget.max_tokens - turn.usage.total_tokens - estimated_input_tokens, capacity
+        turn.budget.max_tokens - turn.usage.total_tokens - input_token_upper_bound, capacity
     )
     if allowed_output_tokens <= 0:
         return None

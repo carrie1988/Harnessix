@@ -331,7 +331,7 @@ def _resolved_workspace(value: str) -> str:
     return str(workspace)
 
 
-def _poll_interval(state: ProductControllerState) -> float:
+def _poll_interval_seconds(state: ProductControllerState) -> float:
     """给出Actor下一次等待Intent的时限，也就是没有Intent时的轮询间隔。
 
     Args:
@@ -552,7 +552,7 @@ class ProductController:
         """Actor主循环：有Intent时执行它，否则到轮询间隔时轮询一次；取到结束标记即退出。
 
         流程（每一轮）：
-        1. 按`_poll_interval`等待下一个Intent；等待超时则轮询一次当前Thread并进入下一轮；
+        1. 按`_poll_interval_seconds`等待下一个Intent；等待超时则轮询一次当前Thread并进入下一轮；
         2. 取到`_STOP`时退出循环；
         3. 执行Intent：成功时累计`processed_intents`并通知调用方；
         4. 执行失败时发布带原因的快照，并把归一后的同一错误交给`dispatch`的调用方；Session连接
@@ -564,7 +564,7 @@ class ProductController:
             # 1. 等待Intent，超时即轮询。
             try:
                 queued = await asyncio.wait_for(
-                    self._intents.get(), timeout=_poll_interval(self._state)
+                    self._intents.get(), timeout=_poll_interval_seconds(self._state)
                 )
             except TimeoutError:
                 await self._poll_once()

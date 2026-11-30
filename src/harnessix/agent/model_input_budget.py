@@ -1,10 +1,21 @@
-"""重复模型请求的保守 Turn Token 预算估算。
+"""Turn Token 预算准入使用的模型请求“输入 Token 上界”。
 
-估算结果是“一次模型请求的输入最多有多少Token”的保守上界，与`Budget.max_tokens`、Provider报告的
-用量放在同一个数轴上比较。两条路径：
-- 内核自己的估算（`estimate_model_input_tokens`）：按上下文估算器计（`utf8-bytes/v1`，1 Token = 1 个
-  UTF-8字节，每个字节至多计一个Provider Token，因此是上界）；历史只追加时，以上一次完整成功尝试
-  Provider报告的输入Token数为锚点，只给新增部分加估算器Token与固定余量。
+输入 Token 上界（变量名写作`*_input_token_upper_bound`）是一个保守上界：它不小于Provider将为这次
+请求报告的真实输入Token数，所以可以直接与`Budget.max_tokens`、Provider报告的用量相加减和比较，在发出
+请求之前判断剩余的Turn预算放不放得下。它是混合单位的量，不是对真实Token数的估计：
+
+- 文本部分按UTF-8字节数计（估算器`utf8-bytes/v1`，每个字节计 1）。一个Provider Token至少对应一个
+  UTF-8字节，所以同一段文本的字节数不小于它的Token数；
+- 锚点部分是上一次完整成功的请求由Provider报告的真实输入Token数；
+- 增量部分另加固定余量`INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND`。
+
+按字节计的部分通常比真实Token数大数倍，所以Turn预算快用完时，请求会比按真实Token计算更早被拒
+（`budget_exceeded`）。产品保留这一严格上界语义：只要上界成立、Provider也遵守请求的输出上限，发出的
+请求就不会因为输入被估小而让累计用量超出`Budget.max_tokens`。
+
+两条路径：
+- 内核自己的估算（`estimate_model_input_tokens`）：没有可用锚点时就是请求文本的UTF-8字节数；历史只
+  追加时，以上一次完整成功尝试Provider报告的输入Token数为锚点，只给新增部分加UTF-8字节数与固定余量。
 - Provider提供输入估算端口（`ModelInputTokenEstimator`）时（`estimate_request_input_tokens`）：
   用Provider按出站格式给出的上界；同一模型且前缀未变时，以锚点加Provider给出的增量上界收紧。
 锚点只在持久的模型历史检查记录证明“上一请求的历史是本次历史的前缀”时使用，否则回退到全额估算。
@@ -33,9 +44,9 @@ from harnessix.thread.models import Item, Turn
 
 # 上一轮 Provider 用量已包含旧请求封装；为新增消息边界保留固定余量，
 # 避免预算安全依赖某个 Provider 的私有 Tokenizer。
-# 单位是上下文估算器的 Token（`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；
-# `models/openai_chat.py`的输入估算端口也加同一余量。
-INCREMENTAL_REQUEST_OVERHEAD_TOKENS = 512
+# 单位是输入 Token 上界（见模块文档字符串）：增量估算把它加在锚点的真实Token数上，
+# `models/openai_chat.py`的输入估算端口把它加在出站JSON的UTF-8字节数上，两处都是 512。
+INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND = 512
 
 
 def estimate_model_input_tokens(
@@ -46,22 +57,24 @@ def estimate_model_input_tokens(
     turn: Turn | None = None,
     model_step: int | None = None,
 ) -> int:
-    """安全时以持久 Provider 用量为锚点估算下一请求。
+    """计算下一请求的输入 Token 上界；安全时以持久 Provider 用量为锚点收紧。
 
-    首次请求及历史改写使用 UTF-8 上界。对于仅追加历史的后续请求，以上一轮
+    首次请求及历史改写使用请求文本的 UTF-8 字节数。对于仅追加历史的后续请求，以上一轮
     Provider 上报的实际输入为更紧的持久锚点，只累加新历史；旧事件没有工具
     目录指纹，因此当前工具目录始终全额计入。未变化的运行指令由持久 Context
     指纹证明，不保存其正文副本。
 
     流程：
-    1. 全额估算：每个历史Item的规范JSON、每个工具契约的紧凑JSON与指令正文，按估算器Token相加；
+    1. 全额估算：每个历史Item的规范JSON、每个工具契约的紧凑JSON与指令正文，按UTF-8字节数相加
+       （`full_input_utf8_bytes`）；
     2. 没有给出`turn`或`model_step`时直接返回全额估算（压缩摘要请求走这条路径）；
     3. 取本步之前最后一次完整成功、用量完整的主模型尝试作锚点；以下任一条不成立时返回全额估算：
        锚点存在且报告了输入Token数；锚点步骤与本步都有模型历史检查记录；本步检查记录的Item数与
        摘要与`history`一致；锚点步骤记录的Item数不超过`history`，且`history`的同长前缀摘要与它一致
        （证明历史只追加）；
-    4. 增量估算 = 锚点的输入Token数 + 新增历史Item的估算器Token + 全部工具契约的估算器Token
-       + 指令的估算器Token（只有指令无法证明未变时才计入）+ `INCREMENTAL_REQUEST_OVERHEAD_TOKENS`。
+    4. 增量估算 = 锚点的真实输入Token数 + 新增历史Item的UTF-8字节数 + 全部工具契约的UTF-8字节数
+       + 指令的UTF-8字节数（只有指令无法证明未变时才计入）
+       + `INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND`。
 
     Args:
         history: 本次请求的模型历史，按顺序排列。
@@ -71,18 +84,18 @@ def estimate_model_input_tokens(
         model_step: 本次请求的模型步骤序号；None表示不使用锚点，只做全额估算。
 
     Returns:
-        输入的保守上界，与`Budget.max_tokens`同一口径：全额估算时单位是上下文估算器的Token
-        （`utf8-bytes/v1`，1 Token = 1 个 UTF-8 字节）；增量估算时是锚点尝试Provider报告的输入
-        Token数加上新增部分的估算器Token。
+        输入 Token 上界（混合单位，见模块文档字符串），可直接与`Budget.max_tokens`比较：全额估算时
+        就是请求文本的UTF-8字节数；增量估算时是锚点尝试Provider报告的真实输入Token数，加上新增部分
+        的UTF-8字节数与固定余量。
     """
 
     history_documents = tuple(history_document(item) for item in history)
     tool_documents = tuple(_tool_document(tool) for tool in tools)
-    full_estimate = sum(estimate_tokens(document) for document in history_documents)
-    full_estimate += sum(estimate_tokens(document) for document in tool_documents)
-    full_estimate += estimate_tokens(instructions or "")
+    full_input_utf8_bytes = sum(estimate_tokens(document) for document in history_documents)
+    full_input_utf8_bytes += sum(estimate_tokens(document) for document in tool_documents)
+    full_input_utf8_bytes += estimate_tokens(instructions or "")
     if turn is None or model_step is None:
-        return full_estimate
+        return full_input_utf8_bytes
 
     anchor = _previous_completed_attempt(turn, model_step)
     previous_history = _history_inspection(turn, anchor.step) if anchor is not None else None
@@ -98,34 +111,34 @@ def estimate_model_input_tokens(
         or _history_digest(history_documents[: previous_history.history_items])
         != previous_history.view_history_sha256
     ):
-        return full_estimate
+        return full_input_utf8_bytes
 
-    new_history_tokens = sum(
+    new_history_utf8_bytes = sum(
         estimate_tokens(document)
         for document in history_documents[previous_history.history_items :]
     )
-    instruction_tokens = 0
+    instruction_utf8_bytes = 0
     previous_context = _context_inspection(turn, anchor.step)
     current_context = _context_inspection(turn, model_step)
     if not _instructions_unchanged(previous_context, current_context, instructions):
-        instruction_tokens = estimate_tokens(instructions or "")
+        instruction_utf8_bytes = estimate_tokens(instructions or "")
 
     return (
         anchor.usage.input_tokens
-        + new_history_tokens
+        + new_history_utf8_bytes
         + sum(estimate_tokens(document) for document in tool_documents)
-        + instruction_tokens
-        + INCREMENTAL_REQUEST_OVERHEAD_TOKENS
+        + instruction_utf8_bytes
+        + INCREMENTAL_REQUEST_OVERHEAD_TOKEN_UPPER_BOUND
     )
 
 
 def estimate_request_input_tokens(
-    provider: ModelProvider, request: ModelRequest, turn: Turn, legacy_estimate: int
+    provider: ModelProvider, request: ModelRequest, turn: Turn, kernel_input_token_upper_bound: int
 ) -> int:
     """旧 Provider 原样回退；新端口按出站输入估算，持久锚点必须同模型且前缀不变。
 
     流程：
-    1. Provider没有实现`ModelInputTokenEstimator`时返回`legacy_estimate`；
+    1. Provider没有实现`ModelInputTokenEstimator`时返回`kernel_input_token_upper_bound`；
     2. 读取并校验Provider的估算身份（Provider种类, 模型），再请Provider估算整个请求的输入上界；
     3. 取本步之前最后一次完整成功、用量完整的尝试作锚点，要求它的Provider与请求模型等于估算身份、
        实际模型等于请求模型；锚点不存在，或本步与锚点步骤的模型历史检查记录不能证明锚点历史是
@@ -136,23 +149,24 @@ def estimate_request_input_tokens(
         provider: 本次请求使用的主模型Provider。
         request: 候选模型请求（`ModelRequestBuilder._model_request`组装，`step`是本步序号）。
         turn: 当前Turn的持久投影，提供锚点尝试与模型历史检查记录。
-        legacy_estimate: 内核自己的估算（`estimate_model_input_tokens`的结果），Provider没有估算
-            端口时原样返回。
+        kernel_input_token_upper_bound: 内核自己算出的输入 Token 上界（`estimate_model_input_tokens`
+            的结果，混合单位，见模块文档字符串），Provider没有估算端口时原样返回。
 
     Returns:
-        输入Token的保守上界。Provider有估算端口时，口径是Provider估算端口的Token（锚点部分是
-        Provider报告的输入Token数）；否则就是`legacy_estimate`。
+        输入 Token 上界。Provider有估算端口时，口径是Provider估算端口给出的上界
+        （`OpenAIChatProvider`按出站JSON的UTF-8字节数加固定余量计；锚点部分是Provider报告的真实
+        输入Token数）；否则就是`kernel_input_token_upper_bound`。
 
     Raises:
         KernelError: `invalid_provider_output`，Provider的估算身份无效，或估算抛出异常、返回的
             不是正整数。
     """
     if not isinstance(provider, ModelInputTokenEstimator):
-        return legacy_estimate
+        return kernel_input_token_upper_bound
     identity = _provider_identity(provider)
 
-    def wire_bound(*, prefix_items: int = 0) -> int:
-        """请Provider估算本次请求的输入上界；`prefix_items`大于0时只估算前缀之外的部分。
+    def provider_input_token_upper_bound(*, prefix_items: int = 0) -> int:
+        """请Provider给出本次请求的输入 Token 上界；`prefix_items`大于0时只计前缀之外的部分。
 
         Args:
             prefix_items: 已证明重复发送、不再计入的历史Item数；0表示估算整个请求。
@@ -167,7 +181,7 @@ def estimate_request_input_tokens(
             lambda: provider.estimate_input_tokens(request, prefix_items=prefix_items)
         )
 
-    wire = wire_bound()
+    whole_request_input_token_upper_bound = provider_input_token_upper_bound()
     anchor = _anchored_attempt(turn, request.step, identity)
     previous = _history_inspection(turn, anchor.step) if anchor is not None else None
     documents = tuple(history_document(item) for item in request.history)
@@ -178,9 +192,12 @@ def estimate_request_input_tokens(
         or previous.history_items > len(documents)
         or not _view_matches(previous, documents[: previous.history_items])
     ):
-        return wire
+        return whole_request_input_token_upper_bound
     # 由 Provider 证明新增封装上界，不在 Runtime 中相减任意第三方的两个估算值。
-    return min(wire, anchor.input_tokens + wire_bound(prefix_items=previous.history_items))
+    return min(
+        whole_request_input_token_upper_bound,
+        anchor.input_tokens + provider_input_token_upper_bound(prefix_items=previous.history_items),
+    )
 
 
 @dataclass(frozen=True, slots=True)
