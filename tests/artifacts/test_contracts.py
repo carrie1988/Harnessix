@@ -22,46 +22,42 @@ from harnessix.tools.search_contracts import ArchivedGlobOutput, ArchivedGrepOut
     "name,model,frozen",
     [
         (
-            "artifact-ref",
+            "artifact-ref-v1",
             ArtifactRef,
             "d1945eb40800c40093e763266c8e5a36855b6c00295fdbd8a1731bb8903a506f",
         ),
         (
-            "artifact-policy",
+            "artifact-policy-v2",
             ArtifactPolicy,
-            "66feb581a6c734af8d39da49213185aa5066c0c531a9770d863bdb52d36662b5",
+            "d012595ecf3c11bc1b786d4076cbbe9f0e28f45c7fafc8fa321440f651c7c24d",
         ),
         (
-            "read-artifact-input",
+            "read-artifact-input-v1",
             ReadArtifactInput,
             "153964e26bab2951839fb7318312d3a20566f182efbf1993946d3a6a393ae211",
         ),
         (
-            "read-artifact-output",
+            "read-artifact-output-v1",
             ArtifactPage,
             "0ac493b51701b3d69a91a472cc466ac2c7e9074e984223a695c2b8fb90869345",
         ),
         (
-            "archived-glob-output",
+            "archived-glob-output-v1",
             ArchivedGlobOutput,
             "acda1498a694ed7d7981beca4c552824ea3826c378f735e86361c1ac3f893c15",
         ),
         (
-            "archived-grep-output",
+            "archived-grep-output-v2",
             ArchivedGrepOutput,
-            "14f4451b3bb6dba4416932c64f9fc5440cda2938918881b432d6ed735ee875b6",
+            "b965a210e3a3340c456fb5a86c2517d5800108b01d8748c0f5de840e41bc8e11",
         ),
     ],
 )
 def test_frozen_artifact_schema(name, model, frozen):
-    path = Path(__file__).parents[2] / "spec" / f"{name}-v1.schema.json"
+    """当前Artifact合同的Schema字节冻结；不再生成的v1 Schema已删除（ADR 0200）。"""
+    path = Path(__file__).parents[2] / "spec" / f"{name}.schema.json"
     assert hashlib.sha256(path.read_bytes()).hexdigest() == frozen
-    active_path = (
-        path.with_name(f"{name}-v2.schema.json")
-        if name in {"archived-grep-output", "artifact-policy"}
-        else path
-    )
-    assert json.loads(active_path.read_text(encoding="utf-8")) == model.model_json_schema()
+    assert json.loads(path.read_text(encoding="utf-8")) == model.model_json_schema()
 
 
 @pytest.mark.parametrize(
