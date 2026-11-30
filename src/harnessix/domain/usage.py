@@ -16,10 +16,13 @@ from harnessix.domain.billing import ResponseBillingMetadata
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ContractModel
 
+# 非负的Token计数；strict表示只接受整数，不接受布尔值或字符串形式的数字。
 TokenCount = Annotated[int, Field(ge=0, strict=True)]
+# 模型名与响应ID共用的标识符形状。
 ModelIdentifier = Annotated[
     str, Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_.:/-]+$")
 ]
+# UsageObservation的全部计数字段；校验器按这个列表遍历。
 TOKEN_FIELDS = (
     "input_tokens",
     "output_tokens",
@@ -43,6 +46,11 @@ class UsageObservation(ContractModel):
 
     @model_validator(mode="after")
     def validate_counts(self) -> Self:
+        """核对完整度与计数自洽。
+
+        未知用量不得带任何计数；部分或完整用量至少有一项计数；完整用量必须有输入与输出总量。
+        输入的三个分项之和不超过输入总量，三项齐全时必须相等；推理用量不超过输出总量。
+        """
         known = any(getattr(self, field) is not None for field in TOKEN_FIELDS)
         if self.completeness == "unknown" and known:
             raise ValueError("未知用量不得填零或其他计数")
@@ -72,7 +80,13 @@ class UsageObservation(ContractModel):
         return self
 
     def validate_successor(self, previous: UsageObservation) -> None:
-        """完整快照不能丢字段或回退；终值允许补明细，不允许修改已知数值。"""
+        """核对本次观测可以接在`previous`之后：已知计数不能丢失或减小，完整用量不能降级。
+
+        `previous`已是完整用量时，已知数值不允许再变，只能补上原先未知的明细。
+
+        Raises:
+            ValueError: 违反以上任一条。
+        """
         if previous.completeness == "complete" and self.completeness != "complete":
             raise ValueError("完整用量不可降级")
         for field in TOKEN_FIELDS:
@@ -96,6 +110,8 @@ class ModelAttemptStarted(ContractModel):
     requested_model: ModelIdentifier
 
 
+# 尝试期间的一次用量观测，可出现零到多次；usage是到此刻为止的累计值，不是增量。
+# 同时带上Provider已经报告的实际模型、响应ID与计费属性。
 class ModelUsageObserved(ContractModel):
     type: Literal["model_usage_observed"] = "model_usage_observed"
     attempt_id: UUID
@@ -106,11 +122,13 @@ class ModelUsageObserved(ContractModel):
 
     @model_validator(mode="after")
     def validate_billing(self) -> Self:
+        """计费属性里的缓存写入分项不得超过用量里的缓存写入总量。"""
         if self.billing is not None:
             self.billing.validate_usage(self.usage)
         return self
 
 
+# 尝试的结束事件，每次尝试恰好一个：completed不带错误，其余三种结局必须带错误。
 class ModelAttemptFinished(ContractModel):
     type: Literal["model_attempt_finished"] = "model_attempt_finished"
     attempt_id: UUID
@@ -119,6 +137,7 @@ class ModelAttemptFinished(ContractModel):
 
     @model_validator(mode="after")
     def validate_error(self) -> Self:
+        """`completed`不得带错误；其余结局必须带错误。"""
         if (self.outcome == "completed") != (self.error is None):
             raise ValueError("失败尝试需要错误，成功尝试不能携带错误")
         return self
@@ -143,6 +162,11 @@ class ModelAttempt(ContractModel):
 
     @model_validator(mode="after")
     def validate_state(self) -> Self:
+        """核对尝试记录自洽。
+
+        运行中不带错误与结束时间；终态必须有结束时间，且只有成功不带错误；成功还必须有完整用量、
+        实际模型和响应ID。任何状态下计费分项都不得超过用量总量。
+        """
         self.billing.validate_usage(self.usage)
         if self.status == "running":
             if self.error is not None or self.finished_at is not None:

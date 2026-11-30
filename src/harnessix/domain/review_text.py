@@ -17,7 +17,23 @@ _VERSIONS = {
 
 
 def review_text_for_protection(body: bytes, *, checkpoint: Callable[[], None]) -> str | None:
-    """原行完整性先由Artifact验证；已知Review再核对全文，旧通用格式保持原保护。"""
+    """从一份完整审阅Artifact的JSONL里重建diff原文，供公开保护对原文再检查一遍。
+
+    只处理`_VERSIONS`列出的审阅格式：首行是`summary`，随后是连续编号的`entry`记录，再是连续
+    编号的`text`记录；重建出的原文必须与首行声明的文件数、UTF-8字节数和SHA-256一致。
+    各行自身的完整性与来源认证由Artifact层负责，不在这里验证。
+
+    Args:
+        body: Artifact的完整JSONL原字节。
+        checkpoint: 取消或期限检查点，逐条记录调用。
+
+    Returns:
+        重建出的diff原文；首行为空或不是已知审阅格式时返回None，调用方只按普通JSONL保护。
+
+    Raises:
+        ValueError: 正文超限或不是合法的UTF-8与JSON，或声明为已知审阅格式但记录的结构、
+            顺序、摘要与原文不一致。
+    """
     checkpoint()
     if type(body) is not bytes or len(body) > MAX_ARTIFACT_BYTES:
         raise ValueError("审阅正文超限")

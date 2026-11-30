@@ -1,4 +1,15 @@
-"""纯公开输出合同：闭合JSON Schema子集、有界捕获及共享工作预算。"""
+"""工具公开输出合同：一个闭合的JSON Schema子集，以及按它严格校验输出正文。
+
+工具可以在`ToolDescriptor.public_output_schema`里声明成功输出的形状。Schema由工具提供，不能
+假定可信，所以先限制Schema自身的大小与结构，再限制一次校验的工作量。
+
+支持的子集：七种基本`type`；对象的`properties`、`required`和必须为false的
+`additionalProperties`；数组的`items`、`minItems`、`maxItems`；字符串的`minLength`、`maxLength`；
+数值的`minimum`、`maximum`；标量的`enum`与`const`；非根节点上的`anyOf`；注解`title`与
+`description`。其余关键词（`$ref`、`pattern`、`format`等）一律拒绝。
+
+本模块只有纯函数：不做IO，不补默认值，不转换类型，不裁剪字段。
+"""
 
 from __future__ import annotations
 
@@ -10,10 +21,13 @@ from typing import cast
 
 from pydantic import JsonValue
 
+# 一份Schema的规模上限：紧凑序列化后的字节数、嵌套深度、节点总数。
 MAX_SCHEMA_BYTES = 32 * 1024
 MAX_SCHEMA_DEPTH = 16
 MAX_SCHEMA_NODES = 512
+# 校验一份正文最多进入的节点次数；`anyOf`的每个分支都计入，用来限制组合展开的总量。
 MAX_VALIDATION_WORK = 32768
+# `maxItems`与`maxLength`可以声明的最大值；后者同时是Schema里任一字符串自身的长度上限。
 MAX_ARRAY_ITEMS = 256
 MAX_STRING_LENGTH = 4096
 _TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean", "null"})
@@ -31,7 +45,20 @@ _KEYWORDS = {
 
 
 def capture_public_output_schema(value: object) -> dict[str, JsonValue]:
-    """先检查原生树，再序列化；复制合同，不执行引用、正则或任意对象钩子。"""
+    """校验一份公开输出Schema，返回与输入无关的独立副本。
+
+    先在原对象上检查类型与规模（不调用任何对象钩子），再序列化、限制字节数、重新解析并检查
+    关键词。返回值只含普通的dict、list与标量，之后修改输入不会影响它。
+
+    Args:
+        value: 待检查的Schema，只能由原生的dict、list、str、int、float、bool和None组成。
+
+    Returns:
+        通过检查的Schema副本。
+
+    Raises:
+        ValueError: 含非原生JSON值、规模超限、根节点不是封闭的对象，或使用了不支持的关键词。
+    """
 
     _inspect_native_schema(value)
     encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
@@ -43,6 +70,10 @@ def capture_public_output_schema(value: object) -> dict[str, JsonValue]:
 
 
 def _inspect_native_schema(value: object) -> None:
+    """在序列化之前迭代检查原对象：只接受原生JSON类型，并限制深度、节点数和各节点的大小。
+
+    类型用`type(x) is ...`判断：dict、list、str等的子类实例一律拒绝，不触发它们的自定义行为。
+    """
     stack = [(value, 0)]
     count = 0
     while stack:
@@ -82,6 +113,7 @@ def _integer_bound(schema: dict[str, JsonValue], key: str, limit: int, default: 
 
 
 def _check_schema(schema: object, *, root: bool = False) -> None:
+    """递归检查一个Schema节点只使用受支持的关键词；根节点必须是`object`且不能是`anyOf`。"""
     if type(schema) is not dict:
         raise ValueError("公开输出Schema节点必须是对象")
     if "anyOf" in schema:
@@ -97,6 +129,7 @@ def _check_schema(schema: object, *, root: bool = False) -> None:
 
 
 def _check_choices(schema: dict[str, JsonValue], root: bool) -> None:
+    """检查`anyOf`节点：除注解外不能带其他关键词，分支数为1到8，每个分支本身是合法节点。"""
     choices = schema["anyOf"]
     if root or set(schema) - (_ANNOTATIONS | {"anyOf"}) or type(choices) is not list:
         raise ValueError("公开输出Schema组合无效")
@@ -108,6 +141,7 @@ def _check_choices(schema: dict[str, JsonValue], root: bool) -> None:
 
 
 def _check_literals(schema: dict[str, JsonValue]) -> None:
+    """检查`$schema`方言、注解的类型，以及`enum`（1到32个标量）与`const`（标量）。"""
     if "$schema" in schema and schema["$schema"] != "https://json-schema.org/draft/2020-12/schema":
         raise ValueError("公开输出Schema方言不受支持")
     if any(type(schema[key]) is not str for key in _ANNOTATIONS & schema.keys()):
@@ -132,6 +166,10 @@ def _check_kind(schema: dict[str, JsonValue], kind: str, root: bool) -> None:
 
 
 def _check_object(schema: dict[str, JsonValue], root: bool) -> None:
+    """对象节点必须声明`properties`并以`additionalProperties: false`封闭。
+
+    `required`必须是属性名的不重复子集；根对象不能声明名为`artifact`的属性。
+    """
     props = schema.get("properties")
     required = schema.get("required", [])
     if type(props) is not dict or schema.get("additionalProperties") is not False:
@@ -147,6 +185,7 @@ def _check_object(schema: dict[str, JsonValue], root: bool) -> None:
 
 
 def _check_sequence(schema: dict[str, JsonValue], kind: str) -> None:
+    """数组与字符串必须声明有限的上限，且下限不大于上限；数组还要检查`items`。"""
     suffix, limit = ("Items", MAX_ARRAY_ITEMS) if kind == "array" else ("Length", MAX_STRING_LENGTH)
     if "max" + suffix not in schema:
         raise ValueError("公开输出Schema必须声明有限上限")
@@ -168,10 +207,18 @@ def _check_numeric(schema: dict[str, JsonValue]) -> None:
 
 @dataclass
 class _Work:
+    """一次校验的工作量计数器；全部递归与`anyOf`分支共用同一个实例。
+
+    Attributes:
+        checkpoint: 每一步调用的取消或期限检查点，可以为None。
+        remaining: 还可以进入的节点次数。
+    """
+
     checkpoint: Callable[[], None] | None
     remaining: int = MAX_VALIDATION_WORK
 
     def step(self) -> None:
+        """记一步工作并调用检查点；工作量用完时抛出`ValueError`。"""
         self.remaining -= 1
         if self.remaining < 0:
             raise ValueError("公开输出验证超过工作上限")
@@ -182,7 +229,20 @@ class _Work:
 def validate_public_output(
     schema: dict[str, JsonValue], value: JsonValue, *, checkpoint: Callable[[], None] | None = None
 ) -> None:
-    """严格验证原JSON；所有组合共用工作计数，不补默认值、不过滤或转换字段。"""
+    """按公开输出Schema严格校验一份JSON正文；正文不会被修改。
+
+    不补默认值、不过滤多余字段、不转换类型（`True`与`1.0`都不是整数）；`anyOf`的全部分支共用
+    同一个工作量计数。Schema在每次调用时重新检查，调用方不必先调用
+    `capture_public_output_schema`。
+
+    Args:
+        schema: 工具声明的公开输出Schema。
+        value: 待校验的正文。
+        checkpoint: 每进入一个节点调用一次的取消或期限检查点；它抛出的异常原样传播。
+
+    Raises:
+        ValueError: Schema本身不合法、正文不符合Schema，或校验超过`MAX_VALIDATION_WORK`。
+    """
 
     checked = capture_public_output_schema(schema)
     if not _matches(checked, value, _Work(checkpoint, remaining=MAX_VALIDATION_WORK)):
@@ -190,6 +250,7 @@ def validate_public_output(
 
 
 def _matches(schema: dict[str, JsonValue], value: JsonValue, work: _Work) -> bool:
+    """判断`value`是否符合`schema`节点；每进入一个节点记一步工作。"""
     work.step()
     choices = schema.get("anyOf")
     if isinstance(choices, list):
@@ -208,6 +269,7 @@ def _matches(schema: dict[str, JsonValue], value: JsonValue, work: _Work) -> boo
 def _content_matches(
     schema: dict[str, JsonValue], kind: str, value: JsonValue, work: _Work
 ) -> bool:
+    """类型已匹配后检查内容：对象的字段集合与各字段、数组的长度与各元素、字符串长度、数值范围。"""
     if kind == "object":
         props = cast(dict[str, dict[str, JsonValue]], schema["properties"])
         fields = cast(dict[str, JsonValue], value)
@@ -237,6 +299,7 @@ def _content_matches(
 
 
 def _type_matches(kind: str, value: JsonValue) -> bool:
+    """按原生类型严格判断：bool不算整数或数值，整数最多128位，浮点数必须有限。"""
     if kind == "integer":
         return type(value) is int and value.bit_length() <= 128
     if kind == "number":
@@ -250,6 +313,7 @@ def _type_matches(kind: str, value: JsonValue) -> bool:
 
 
 def _same_atom(expected: JsonValue, value: JsonValue) -> bool:
+    """比较`enum`或`const`里的标量；布尔值只与布尔值相等，避免`True == 1`。"""
     if type(expected) is bool or type(value) is bool:
         return type(expected) is type(value) and expected == value
     return expected == value

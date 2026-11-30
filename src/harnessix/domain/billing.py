@@ -14,7 +14,9 @@ from harnessix.domain.models import ContractModel
 if TYPE_CHECKING:
     from harnessix.domain.usage import UsageObservation
 
+# Provider原样报告的标签（服务档位、推理地域）允许的字符与长度。
 BillingLabel = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:/-]+$")]
+# 两类字段的演进规则不同：标签一旦出现就不能改变；计数是累计值，只能增大。
 _LABELS = ("service_tier", "inference_geo")
 _COUNTS = ("cache_creation_5m_tokens", "cache_creation_1h_tokens")
 
