@@ -73,28 +73,46 @@ def _read_image(
             revision = digest((workspace.scope, path, revision_state(info)))
             if revision != expected_revision:
                 raise KernelError("patch_source_changed", "前镜像 revision 已变化，请重新读取")
-            content = bytearray()
-            while True:
-                operation.checkpoint()
-                chunk = os.read(fd, min(65536, MAX_PATCH_BYTES - len(content) + 1))
-                if not chunk:
-                    break
-                content.extend(chunk)
-                if len(content) > MAX_PATCH_BYTES:
-                    raise KernelError("patch_limit_exceeded", "Patch 完整前镜像超限")
-            body = bytes(content)
+            body = _read_bounded(fd, operation)
             _decode(body)
         return body, revision, mode
     except ReadToolError as error:
         raise KernelError(f"patch_{error.code}", "Patch 前镜像读取未完成") from None
     except OSError as error:
-        code = {
-            errno.ENOENT: "not_found",
-            errno.EACCES: "path_denied",
-            errno.EPERM: "path_denied",
-            errno.ENOTDIR: "wrong_file_type",
-        }.get(error.errno or 0, "io_failed")
+        code = _OS_ERROR_CODES.get(error.errno or 0, "io_failed")
         raise KernelError(f"patch_{code}", "Patch 前镜像读取未完成") from None
+
+
+# 读取前镜像时操作系统错误到`patch_<原因>`错误码的映射；表外的错误一律为`io_failed`。
+_OS_ERROR_CODES = {
+    errno.ENOENT: "not_found",
+    errno.EACCES: "path_denied",
+    errno.EPERM: "path_denied",
+    errno.ENOTDIR: "wrong_file_type",
+}
+# 读取前镜像时每次`os.read`最多读取的字节数。
+_READ_CHUNK_BYTES = 65536
+
+
+def _read_bounded(fd: int, operation: ReadOperation) -> bytes:
+    """从`fd`读完整个文件，最多`MAX_PATCH_BYTES`字节；每读一块之前检查读取期限。
+
+    每次请求的字节数不超过剩余额度加 1：`fstat`之后文件仍可能变大，总量一超过`MAX_PATCH_BYTES`
+    就停止并拒绝，最多多读 1 个字节。
+
+    Raises:
+        KernelError: `patch_limit_exceeded`，内容超过`MAX_PATCH_BYTES`。
+        ReadToolError: 超过读取期限（由调用方映射成`patch_<原因>`）。
+    """
+    content = bytearray()
+    while True:
+        operation.checkpoint()
+        chunk = os.read(fd, min(_READ_CHUNK_BYTES, MAX_PATCH_BYTES - len(content) + 1))
+        if not chunk:
+            return bytes(content)
+        content.extend(chunk)
+        if len(content) > MAX_PATCH_BYTES:
+            raise KernelError("patch_limit_exceeded", "Patch 完整前镜像超限")
 
 
 class _FoldedNewlines:
@@ -185,34 +203,63 @@ def _anchor_range(
 
     两步各自要求唯一：逐字节命中多处、或忽略换行后命中多处，都按锚点不唯一拒绝，不从中挑选。
     conceal_content用于密钥与证书文件：拒绝只用通用说明。
+
+    第二步只在逐字节一处也没有命中时才做：逐字节命中一处的编辑不会因为折叠换行后还有别的
+    命中而被拒绝。
     """
     old, new = edit
+    exact = _exact_range(before, old, index, newline_aware=newline_aware, conceal=conceal_content)
+    if exact is not None:
+        return exact
+    return _folded_range(
+        folded, old, new, index, newline_aware=newline_aware, conceal=conceal_content
+    )
+
+
+def _exact_range(
+    before: bytes, old: bytes, index: int, *, newline_aware: bool, conceal: bool
+) -> tuple[int, int] | None:
+    """逐字节查找`old`：恰好命中一处时返回它的区间，一处也没有时返回None。
+
+    Raises:
+        KernelError: `patch_ambiguous_context`，命中不止一处；`conceal`为True时只用通用说明。
+    """
     start = before.find(old)
-    if start >= 0:
-        if before.find(old, start + 1) >= 0:
-            detail = (
-                _CONCEALED_AMBIGUOUS if conceal_content else _ambiguous_anchor_message(before, old)
-            )
-            raise KernelError("patch_ambiguous_context", f"edits[{index}]: {detail}")
-        # 以LF开头的old_text命中CRLF的后半时把\r一并纳入：区间不拆开换行，改写后不会留下孤立的\r。
-        if newline_aware and old.startswith(_LF) and before[start - 1 : start] == b"\r":
-            return start - 1, start + len(old)
-        return start, start + len(old)
+    if start < 0:
+        return None
+    if before.find(old, start + 1) >= 0:
+        detail = _CONCEALED_AMBIGUOUS if conceal else _ambiguous_anchor_message(before, old)
+        raise KernelError("patch_ambiguous_context", f"edits[{index}]: {detail}")
+    # 以LF开头的old_text命中CRLF的后半时把\r一并纳入：区间不拆开换行，改写后不会留下孤立的\r。
+    if newline_aware and old.startswith(_LF) and before[start - 1 : start] == b"\r":
+        return start - 1, start + len(old)
+    return start, start + len(old)
+
+
+def _folded_range(
+    folded: _FoldedNewlines,
+    old: bytes,
+    new: bytes,
+    index: int,
+    *,
+    newline_aware: bool,
+    conceal: bool,
+) -> tuple[int, int]:
+    """把`old`与正文里的CRLF都折成LF后再查找，恰好命中一处时返回它在原始字节里的区间。
+
+    `newline_aware`为False（ADR 0141之前的语义）时不做这一步，直接按找不到拒绝。
+
+    Raises:
+        KernelError: `patch_context_not_found`，折叠后仍找不到；`patch_ambiguous_context`，
+            折叠后命中不止一处。`conceal`为True时两者都只用通用说明。
+    """
     needle = old.replace(_CRLF, _LF)
     start = folded.text.find(needle) if newline_aware else -1
     if start < 0:
-        detail = (
-            _CONCEALED_MISSING
-            if conceal_content
-            else _missing_anchor_message(folded.text, old, new)
-        )
+        detail = _CONCEALED_MISSING if conceal else _missing_anchor_message(folded.text, old, new)
         raise KernelError("patch_context_not_found", f"edits[{index}]: {detail}")
     if folded.text.find(needle, start + 1) >= 0:
-        detail = (
-            _CONCEALED_AMBIGUOUS
-            if conceal_content
-            else _ambiguous_anchor_message(folded.text, needle)
-        )
+        detail = _CONCEALED_AMBIGUOUS if conceal else _ambiguous_anchor_message(folded.text, needle)
         raise KernelError("patch_ambiguous_context", f"edits[{index}]: {detail}")
     return folded.raw_offset(start), folded.raw_offset(start + len(needle))
 
@@ -262,6 +309,26 @@ def _located_ranges(
     重叠与大小上限都按真实字节判定。newline_aware为False时是ADR 0141之前的语义
     （只逐字节匹配、new_text原样写入），只用于复核此前保存的计划。
     """
+    located = _locate_edits(
+        before, edits, operation, newline_aware=newline_aware, conceal_content=conceal_content
+    )
+    _check_overlaps_and_size(before, located, max_bytes, conceal_content=conceal_content)
+    return [(start, stop, new) for start, stop, new, _ in located]
+
+
+def _locate_edits(
+    before: bytes,
+    edits: tuple[ExactEdit, ...],
+    operation: ReadOperation,
+    *,
+    newline_aware: bool,
+    conceal_content: bool,
+) -> list[tuple[int, int, bytes, int]]:
+    """为每条会改变文件的编辑找出要替换的原始区间与实际写入的文本，按区间起点排序。
+
+    Returns:
+        每项是（起点，终点，写入的字节，编辑在`edits`里的下标）。
+    """
     located: list[tuple[int, int, bytes, int]] = []
     folded = _FoldedNewlines(before)
     for index, edit in enumerate(edits):
@@ -282,6 +349,24 @@ def _located_ranges(
         new = _written_text(before, start, stop, texts) if newline_aware else texts[1]
         located.append((start, stop, new, index))
     located.sort(key=lambda item: item[0])
+    return located
+
+
+def _check_overlaps_and_size(
+    before: bytes,
+    located: list[tuple[int, int, bytes, int]],
+    max_bytes: int,
+    *,
+    conceal_content: bool,
+) -> None:
+    """检查已排序的区间互不重叠，且全部替换后的文件不超过`max_bytes`字节。
+
+    按起点依次扫描：一个区间的起点小于上一个区间的终点即为重叠，拒绝信息给出两条编辑的下标；
+    文件大小按“原长度 + 每处写入的字节数 − 被替换的字节数”累计。
+
+    Raises:
+        KernelError: `patch_overlapping_edits`、`patch_limit_exceeded`。
+    """
     end, previous, size = 0, 0, len(before)
     for start, stop, new, index in located:
         if start < end:
@@ -302,7 +387,6 @@ def _located_ranges(
             "the file would exceed the patch size limit after these edits; make the change "
             "smaller or use the command tool",
         )
-    return [(start, stop, new) for start, stop, new, _ in located]
 
 
 def _spliced(
@@ -450,12 +534,7 @@ def validate_prepared(
         manifest = PatchManifest.model_validate_json(prepared.manifest.model_dump_json())
     except ValueError:
         raise KernelError("patch_plan_corrupt", "Patch 计划契约不一致") from None
-    if (
-        type(prepared.before) is not bytes
-        or type(prepared.after) is not bytes
-        or len(prepared.before) > MAX_PATCH_BYTES
-        or len(prepared.after) > MAX_PATCH_BYTES
-    ):
+    if not _are_bounded_images(prepared):
         raise KernelError("patch_plan_corrupt", "Patch 私有内容不符合契约")
     if workspace.scope != manifest.workspace_scope:
         raise KernelError("patch_workspace_changed", "Patch 工作区能力已变化")
@@ -475,6 +554,16 @@ def validate_prepared(
         raise KernelError("patch_plan_corrupt", "Patch 提案、正文或 manifest 不一致") from None
     except (ValueError, ReadToolError):
         raise KernelError("patch_plan_corrupt", "Patch 提案、正文或 manifest 不一致") from None
+
+
+def _are_bounded_images(prepared: PreparedPatch) -> bool:
+    """判断计划保存的前后镜像都确是`bytes`，且都不超过`MAX_PATCH_BYTES`字节。"""
+    return (
+        type(prepared.before) is bytes
+        and type(prepared.after) is bytes
+        and len(prepared.before) <= MAX_PATCH_BYTES
+        and len(prepared.after) <= MAX_PATCH_BYTES
+    )
 
 
 def verify_prepared(
