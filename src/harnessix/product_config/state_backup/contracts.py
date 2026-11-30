@@ -12,13 +12,13 @@ from pydantic import AwareDatetime, Field, model_validator
 from harnessix.domain.models import ContractModel
 
 # 一份备份的规模上限：受管文件数、总字节数、单个文件字节数、清单JSON的字节数。
-MAX_STATE_FILES = 4096
-MAX_STATE_BYTES = 2 * 1024**3
-MAX_STATE_FILE_BYTES = 256 * 1024**2
-MAX_BACKUP_MANIFEST_BYTES = 1024**2
+MAX_STATE_FILES = 4096  # 受管文件数上限，单位是个
+MAX_STATE_BYTES = 2 * 1024**3  # 全部受管文件合计字节数上限：2 GiB
+MAX_STATE_FILE_BYTES = 256 * 1024**2  # 单个受管文件字节数上限：256 MiB
+MAX_BACKUP_MANIFEST_BYTES = 1024**2  # `manifest.json`字节数上限：1 MiB
 # 只读核验时的上限：每张表的行数，以及每个载荷列的合计字节数。
-MAX_STATE_ROWS = 100_000
-MAX_STATE_PAYLOAD_BYTES = 64 * 1024**2
+MAX_STATE_ROWS = 100_000  # 每张表的行数上限，单位是行
+MAX_STATE_PAYLOAD_BYTES = 64 * 1024**2  # 每个载荷列的合计字节数上限：64 MiB
 
 # 完整状态必须具备的数据库（相对状态目录的路径）；缺任何一个都不能备份。
 DATABASES = (
@@ -66,7 +66,18 @@ def state_file_kind(path: str) -> Literal["database", "key", "blob", "process"]:
 
 
 def ephemeral_state_file(path: str) -> bool:
-    """WAL由SQLite Backup消费；OS锁与初始化锁不是可恢复的业务所有权。"""
+    """判断状态目录里的`path`是否是不备份、可以在列举途中消失的生命周期文件。
+
+    受管数据库的`-wal`、`-shm`、`-journal`文件由SQLite Backup消费，不单独复制；四个锁文件
+    （`session-auth/.lock`、`product-action-runtime.lock`与两个`*.runtime.lock`）是OS锁与初始化锁，
+    不是可恢复的业务所有权。
+
+    Args:
+        path: 相对状态目录的POSIX路径。
+
+    Returns:
+        属于上述生命周期文件时为真。
+    """
     return path in {
         "session-auth/.lock",
         "product-action-runtime.lock",
@@ -80,7 +91,15 @@ def ephemeral_state_file(path: str) -> bool:
 
 
 def state_directory_allowed(path: str) -> bool:
-    """`path`是否是状态目录里允许出现的子目录：固定的几个容器目录，或某次进程运行的目录。"""
+    """判断`path`是否是状态目录里允许出现的子目录：固定的几个容器目录，或某次进程运行的目录。
+
+    Args:
+        path: 相对状态目录的POSIX路径。
+
+    Returns:
+        是`session-auth`、`workspace-transactions`、`workspace-transactions/blobs`、`process-owner`、
+        `process-owner/runs`之一，或是`process-owner/runs/<规范小写UUID>`时为真。
+    """
     if path in {
         "session-auth",
         "workspace-transactions",
@@ -96,10 +115,12 @@ def state_directory_allowed(path: str) -> bool:
 # 清单里的一个受管文件：相对状态目录的POSIX路径、类别、字节数与SHA-256。
 # 校验器保证类别就是该路径所属的类别，不属于受管集合的路径进不了清单。
 class ProductStateFile(ContractModel):
-    path: str = Field(min_length=1, max_length=160)
+    path: str = Field(min_length=1, max_length=160)  # 相对状态目录的POSIX路径，1 到 160 个字符
+    # 文件类别（`state_file_kind`）：`database`数据库，`key`Session密钥文件，`blob`工作区事务
+    # 的内容块，`process`某次进程运行的回执或输出。
     kind: Literal["database", "key", "blob", "process"]
-    size_bytes: int = Field(ge=0, le=MAX_STATE_FILE_BYTES)
-    sha256: Digest
+    size_bytes: int = Field(ge=0, le=MAX_STATE_FILE_BYTES)  # 文件字节数
+    sha256: Digest  # 文件内容的SHA-256，小写十六进制
 
     @model_validator(mode="after")
     def valid_path(self) -> Self:
@@ -115,12 +136,16 @@ class ProductStateFile(ContractModel):
 # 校验器保证：文件按路径升序且不重复，必备数据库与密钥文件齐全，总容量不超限，
 # 带进程文件时进程租约库也在。
 class ProductStateBackupManifest(ContractModel):
+    # 合同版本标识，固定为`harnessix.product-state-backup/v1`。
     spec_version: Literal["harnessix.product-state-backup/v1"] = "harnessix.product-state-backup/v1"
-    backup_id: UUID
-    created_at: AwareDatetime
+    backup_id: UUID  # 本次备份的随机标识；回执文件名是`backup-<backup_id>.json`
+    created_at: AwareDatetime  # 创建备份的时间（带时区）
+    # 创建备份的平台（`os.name`）：`posix`或`nt`；验真时平台不同即拒绝
+    # （`product_backup_platform_mismatch`）。
     platform: Literal["posix", "nt"]
-    store_id: UUID
-    key_id: UUID
+    store_id: UUID  # Session密钥文件记录的逻辑Store身份
+    key_id: UUID  # Session密钥文件记录的密钥标识
+    # 全部受管文件，按路径升序且不重复；至少 7 项（6 个必备数据库加密钥文件）。
     files: tuple[ProductStateFile, ...] = Field(min_length=7, max_length=MAX_STATE_FILES)
 
     @model_validator(mode="after")
@@ -139,10 +164,11 @@ class ProductStateBackupManifest(ContractModel):
 class ProductStateBackupReceipt(ContractModel):
     """只能从原Root的外部私有锚点读取，不能由不可信备份自身提供。"""
 
+    # 合同版本标识，固定为`harnessix.product-state-backup-receipt/v1`。
     spec_version: Literal["harnessix.product-state-backup-receipt/v1"] = (
         "harnessix.product-state-backup-receipt/v1"
     )
-    backup_id: UUID
-    manifest_sha256: Digest
-    store_id: UUID
-    key_id: UUID
+    backup_id: UUID  # 对应备份的`backup_id`
+    manifest_sha256: Digest  # 对应备份`manifest.json`原字节的SHA-256
+    store_id: UUID  # 备份时Session密钥文件记录的逻辑Store身份
+    key_id: UUID  # 备份时Session密钥文件记录的密钥标识
