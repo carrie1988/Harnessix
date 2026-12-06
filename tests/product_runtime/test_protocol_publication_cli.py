@@ -21,7 +21,8 @@ from tests.app_server.test_frame_publication import frame, initialization
 from tests.product_config.conftest import write_config
 
 
-async def test_actual_product_cli_does_not_echo_sensitive_rpc_metadata(tmp_path, monkeypatch):
+def offline_config(tmp_path, monkeypatch):
+    """写一份指向不可达地址的产品配置并设置它引用的Key（值为`CANARY`）；返回配置文件路径。"""
     reference = SecretReference(name="api", version="9")
     config = ProductConfigV2(
         active_profile="offline",
@@ -47,11 +48,15 @@ async def test_actual_product_cli_does_not_echo_sensitive_rpc_metadata(tmp_path,
             ),
         ),
     )
-    path = write_config(tmp_path / "config.json", config)
+    monkeypatch.setenv("HARNESSIX_FRAME_TEST_KEY", CANARY)
+    return write_config(tmp_path / "config.json", config)
+
+
+async def test_actual_product_cli_does_not_echo_sensitive_rpc_metadata(tmp_path, monkeypatch):
+    path = offline_config(tmp_path, monkeypatch)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     state = tmp_path / "state"
-    monkeypatch.setenv("HARNESSIX_FRAME_TEST_KEY", CANARY)
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",

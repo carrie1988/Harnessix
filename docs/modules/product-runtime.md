@@ -916,9 +916,13 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 - **边界**：不读取输出正文。检查的退出码被`| tail`、`; echo exit=$?`掩盖时没有“通过变失败”的事实可说；Shell命令自己对工作区的修改不被观察。
 - **装配**：[`server.py`](../../src/harnessix/product_runtime/server.py)以`step_notices=command_ledger_notices(verified)`注入，没有新增配置字段。
 
-### 当前增量：产品运行时启用会话基线（ADR 0131）
+### 当前增量：MCP启动结果交给握手，启动途中的SIGTERM先收尾（ADR 0127第2版）
 
 - [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造协议Server时传入`unavailable_mcp_servers=_unavailable_mcp_servers(action_owner)`：产品Action运行时持有的MCP连接结果里没连上的Server（`ProductMcp.failures`，名称与错误码，最多64项）写进握手结果，终端界面据此提示（ADR 0127第2版）。Windows上收敛遗留Git只读读取Lease的一步提成`_reconcile_windows_git_reads`，其他平台什么也不做，行为不变。
+- 启动途中收到SIGTERM时先收尾再退出（[`startup_termination.py`](../../src/harnessix/product_runtime/startup_termination.py)）：MCP SDK在POSIX上把每个Server放进独立的进程会话启动，只有SDK正常收尾时才结束它。客户端在启动途中退出时关闭stdin，等10秒再发SIGTERM；此前SIGTERM按默认处理直接结束Agent Server，不读输入的Server（例如卡在启动里的）一直留着（MCP端到端测试LIF-09H）。现在[`agent_server_main`](../../src/harnessix/product_runtime/cli.py)在主任务里登记`cancel_startup_on_terminate`：启动期间收到SIGTERM时取消主任务，各组件按相反顺序收尾，SDK结束已启动的Server；`asyncio.run`抛出取消后`exit_as_terminated`恢复默认处理并向自身再发SIGTERM，退出状态与以前相同。`_serve_product_stdio`在开始运行stdio之前调用`restore_default_terminate`，服务期间SIGTERM仍直接结束进程，运行中Turn的中断与恢复语义不变；同一进程里运行服务的测试没有登记，撤销时什么也不做。Windows上SDK把Server放进Job Object，Agent Server结束时它们随之结束，三个函数什么也不做。测试见[`test_startup_termination.py`](../../tests/product_runtime/test_startup_termination.py)。
+
+### 当前增量：产品运行时启用会话基线（ADR 0131）
+
 - [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造`AgentRuntime`时传入`session_baseline=tools`：会话基线的观察端口就是本进程的`CodingToolRuntime`，与模型所用`git_status`、`git_review`共用同一个Git只读运行时。会话开始前工作区已有的未提交改动由此被记录、告知模型并在完成前复核（见[Agent模块设计](agent.md)“会话基线”）。
 - 产品配置与Action配置的Schema不变，没有新增开关。入口没有git可执行文件（`--git-executable`未给出，或`harnessix code`、`harnessix exec`探测不到）时端口返回`None`，行为与此前相同。
 - 测试：[`tests/product_runtime/test_session_baseline_wiring.py`](../../tests/product_runtime/test_session_baseline_wiring.py)以真实Git仓库核对接线，以及没有git时不生效。

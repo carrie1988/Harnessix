@@ -18,6 +18,10 @@ from harnessix.product_runtime.provider_bundle import (
     select_profile,
 )
 from harnessix.product_runtime.server import run_product_stdio
+from harnessix.product_runtime.startup_termination import (
+    cancel_startup_on_terminate,
+    exit_as_terminated,
+)
 
 
 def _config_parser() -> argparse.ArgumentParser:
@@ -126,34 +130,46 @@ def config_main(argv: Sequence[str] | None = None) -> None:
         _exit_with_error("product_internal_failure", "产品配置操作发生内部错误")
 
 
+async def _serve_agent_server(args: argparse.Namespace) -> None:
+    """登记启动期间的SIGTERM处理，然后按命令行参数运行产品Agent Server，直到服务结束。
+
+    Args:
+        args: `harnessix agent-server`解析后的命令行参数。
+    """
+    cancel_startup_on_terminate()
+    await run_product_stdio(
+        config_path=args.config,
+        action_config_path=args.action_config,
+        profile_id=args.profile,
+        workspace=args.workspace,
+        state_directory=args.state_directory,
+        input_stream=sys.stdin.buffer,
+        output_stream=sys.stdout.buffer,
+        expected_active_sha256=args.expected_active_sha256,
+        expected_active_profile=args.expected_active_profile,
+        expected_active_action_sha256=args.expected_active_action_sha256,
+        git_executable=args.git_executable,
+        zero_config_actions=args.zero_config_actions,
+        unattended=args.unattended,
+    )
+
+
 def agent_server_main(argv: Sequence[str] | None = None) -> None:
     """`harnessix agent-server`的入口：在标准输入输出上运行已配置的Agent Server，直到服务结束。
 
     协议消息走标准输入输出的二进制流；启动或运行失败时把错误以一行JSON写到标准错误，
-    退出码2。
+    退出码2。启动期间收到SIGTERM时先取消启动、各组件收尾（结束已启动的MCP Server），再按
+    SIGTERM退出（见`startup_termination`）。
 
     Args:
         argv: 命令行参数（不含`harnessix agent-server`本身）；None表示取进程参数。
     """
     args = _server_parser().parse_args(argv)
     try:
-        asyncio.run(
-            run_product_stdio(
-                config_path=args.config,
-                action_config_path=args.action_config,
-                profile_id=args.profile,
-                workspace=args.workspace,
-                state_directory=args.state_directory,
-                input_stream=sys.stdin.buffer,
-                output_stream=sys.stdout.buffer,
-                expected_active_sha256=args.expected_active_sha256,
-                expected_active_profile=args.expected_active_profile,
-                expected_active_action_sha256=args.expected_active_action_sha256,
-                git_executable=args.git_executable,
-                zero_config_actions=args.zero_config_actions,
-                unattended=args.unattended,
-            )
-        )
+        asyncio.run(_serve_agent_server(args))
+    except asyncio.CancelledError:
+        # 只有启动期间的SIGTERM会取消主任务；此时各组件已经收尾。
+        exit_as_terminated()
     except KernelError as error:
         _exit_with_error(error.code, error.message, retryable=error.retryable)
     except Exception:

@@ -73,6 +73,7 @@ from harnessix.product_runtime.provider_bundle import (
     provider_secret_references,
     select_profile,
 )
+from harnessix.product_runtime.startup_termination import restore_default_terminate
 from harnessix.product_runtime.wrap_up import WrapUpToolView
 from harnessix.product_state.session_key.binding import open_product_session_binding
 from harnessix.product_state.state_format.inspection import require_current_state_format
@@ -538,8 +539,9 @@ async def _serve_product_stdio(
     4. 进入编码工具运行时与默认产品Action运行时，保存Action恢复扫描与恢复报告；
        Windows上再收敛上次遗留的Git只读读取Lease（`reconcile_windows_git_reads`）；
     5. 进入Agent Runtime，然后按调用方期望值比较并交换产品与Action两个活动配置指针；
-    6. 构造固定Workspace的应用服务与协议Server（握手结果带上启动时没连上的MCP Server），在给定
-       流上运行stdio，直到EOF、关闭或失败。
+    6. 构造固定Workspace的应用服务与协议Server（握手结果带上启动时没连上的MCP Server），撤销
+       启动期间的SIGTERM处理（`restore_default_terminate`），在给定流上运行stdio，直到EOF、
+       关闭或失败。
     第1到第5步任一步失败都不会开放stdio；第1步保存的快照（`loaded`事件）可能已经持久化，
     但活动指针保持不变。
 
@@ -623,6 +625,8 @@ async def _serve_product_stdio(
                                 service,
                                 unavailable_mcp_servers=_unavailable_mcp_servers(action_owner),
                             )
+                            # 启动结束：SIGTERM恢复为直接结束进程，服务期间的行为不变。
+                            restore_default_terminate()
                             await run_stdio(server, input_stream, output_stream)
 
 

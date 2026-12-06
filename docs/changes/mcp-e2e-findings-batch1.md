@@ -20,6 +20,7 @@ related_tests:
   - tests/app_server/test_handshake_protocol_v2.py
   - tests/product_actions/test_mcp_product.py
   - tests/product_runtime/test_mcp_startup_handshake.py
+  - tests/product_runtime/test_startup_termination.py
   - tests/product_ui/test_app_interactions.py
   - tests/product_ui/test_activity_indicator.py
   - tests/product_ui/test_tool_summary.py
@@ -95,7 +96,7 @@ supersedes: []
 | App Server（`handshake.py`、`server.py`） | `AgentProtocolServer(unavailable_mcp_servers=…)` 原样写进握手结果；计算方法表提成 `_connection_methods` |
 | 产品 Action（`mcp_composition.py`） | 启动期限 `_STARTUP_TIMEOUT_SECONDS = 120.0` |
 | 产品配置（`mcp_config.py`、`mcp_status.py`） | 继承变量白名单加上代理变量；代理变量里含 `@` 的值当作秘密；新增启动阶段错误码的说明；新增启动提示语 `mcp_startup_line`；doctor 措辞修改 |
-| 产品运行时（`product_runtime/server.py`） | `_unavailable_mcp_servers` 把 `ProductMcp.failures` 交给协议 Server |
+| 产品运行时（`product_runtime/server.py`、`cli.py`、`startup_termination.py`） | `_unavailable_mcp_servers` 把 `ProductMcp.failures` 交给协议 Server；启动期间收到 SIGTERM 时先取消启动、结束已启动的 MCP Server 再退出，开始服务前恢复默认处理 |
 | 产品界面（`product_ui/*`） | 后台启动 Controller（`controller_startup.py`）；启动期间显示在等什么、等了多久；`Ctrl+Q` 设为优先绑定；新增 `mcp_notice.py`（状态栏一段和 F1 条目）；`tool_summary.py` 为每个公开失败码给出说明，结果未知时有兜底说明；`mcp trust` 找不到名字时列出现有的 Server |
 
 ## 5. 接口设计与数据结构
@@ -155,6 +156,10 @@ supersedes: []
   - `Ctrl+Q` 先取消后台启动并等它收尾，再关闭 Controller。
   - Agent Server 在启动途中不读输入，客户端等 10 秒后终止它。
   - 实测退出码 0，用时约 11 秒（LIF-09Q）。
+  - 卡在启动里、不读输入的 Server：MCP SDK 在 POSIX 上把它放在独立的进程会话里，此前 SIGTERM 直接结束
+    Agent Server，这个 Server 会一直留着（LIF-09H）。现在 Agent Server 在启动期间收到 SIGTERM 时先取消启动，
+    SDK 结束已启动的 Server，再按 SIGTERM 退出，退出状态不变；开始服务后恢复默认处理。
+    Windows 上 SDK 用 Job Object，Agent Server 结束时 Server 随之结束。
 - **弹窗期间退出**：`Ctrl+Q` 直接退出，待审批的操作不会执行（原有行为，已补测试）。
 - **结果未知**：
   - 原有语义不变：不自动重试，不把未知当作失败。
@@ -212,7 +217,8 @@ supersedes: []
 - **120 秒期限**：Server 真的卡死时，会话最多多等 90 秒才开始。启动期间界面显示等待时间，可以按 `Ctrl+Q` 退出。
 - **状态栏变长**：只在有 Server 没启动时出现；多个 Server 时只写个数。
 - **Schema 检查改动最敏感**：已经过独立复查和模糊测试，见第 9 节。
-- **已知没解决**：启动期间按 `Ctrl+Q` 后，可能有 MCP 子进程残留，正在调查，结论记入第三平台复测。
+- **启动期间的 SIGTERM**：只在启动阶段改为先收尾。客户端发 SIGTERM 后再等 5 秒才强制结束，SDK 清理一个卡住的
+  Server 最多约 4 秒；同时有多个卡住的 Server 时可能来不及，被强制结束后仍会留下来。
 
 ## 13. 验证
 
@@ -221,7 +227,7 @@ supersedes: []
   - `test_endpoint_probe`（2 项）
   - `test_provider_proxy`
 - 门禁全部通过：lint、mypy、可读性、注释、文档、只紧不松检查、许可证、SBOM。
-- 真实终端复测：macOS 上 UX-02、LIF-03、LIF-09Q 通过。三个平台用 main 构建的 wheel 全量复测，结果写进测试报告后
+- 真实终端复测：macOS 上 UX-02、LIF-03、LIF-09Q 通过；LIF-09H（卡在启动里的 Server）修复前残留，修复后见三平台复测。三个平台用 main 构建的 wheel 全量复测，结果写进测试报告后
   再合入。
 
 ## 14. 源码与测试映射
@@ -232,6 +238,7 @@ supersedes: []
 | [`protocol/contracts.py`](../../src/harnessix/protocol/contracts.py)、[`app_server/handshake.py`](../../src/harnessix/app_server/handshake.py)、[`app_server/server.py`](../../src/harnessix/app_server/server.py) | `tests/app_server/test_handshake_protocol_v2.py` |
 | [`product_actions/mcp_composition.py`](../../src/harnessix/product_actions/mcp_composition.py)、[`product_config/mcp_config.py`](../../src/harnessix/product_config/mcp_config.py)、[`product_config/mcp_status.py`](../../src/harnessix/product_config/mcp_status.py) | `tests/product_actions/test_mcp_product.py` |
 | [`product_runtime/server.py`](../../src/harnessix/product_runtime/server.py) | `tests/product_runtime/test_mcp_startup_handshake.py` |
+| [`product_runtime/startup_termination.py`](../../src/harnessix/product_runtime/startup_termination.py)、[`product_runtime/cli.py`](../../src/harnessix/product_runtime/cli.py) | `tests/product_runtime/test_startup_termination.py` |
 | [`product_ui/app.py`](../../src/harnessix/product_ui/app.py)、[`product_ui/controller_startup.py`](../../src/harnessix/product_ui/controller_startup.py)、[`product_ui/activity_indicator.py`](../../src/harnessix/product_ui/activity_indicator.py) | `tests/product_ui/test_app_interactions.py`、`tests/product_ui/test_activity_indicator.py` |
 | [`product_ui/tool_summary.py`](../../src/harnessix/product_ui/tool_summary.py)、[`product_ui/rendering.py`](../../src/harnessix/product_ui/rendering.py)、[`product_ui/error_help.py`](../../src/harnessix/product_ui/error_help.py) | `tests/product_ui/test_tool_summary.py`、`tests/product_ui/test_rendering.py` |
 | [`product_ui/mcp_notice.py`](../../src/harnessix/product_ui/mcp_notice.py)、[`product_ui/session.py`](../../src/harnessix/product_ui/session.py)、[`product_ui/thread_selection.py`](../../src/harnessix/product_ui/thread_selection.py)、[`product_ui/controller.py`](../../src/harnessix/product_ui/controller.py) | `tests/product_ui/test_mcp_notice.py` |
