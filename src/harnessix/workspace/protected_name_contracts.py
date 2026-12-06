@@ -1,4 +1,4 @@
-"""模型不能经读取或补丁触及的工作区路径名称：各通道共用的一份定义（ADR 0206）。
+"""模型与沙箱命令不能读或不能写的工作区路径名称：各通道共用的一份定义（ADR 0206）。
 
 只定义名称、后缀与一个判定函数，不访问文件系统，也不依赖其他模块，所以是词汇模块（ADR 0199）：
 补丁合同（`delivery.contracts`）这样的词汇模块也可以导入它。名称都是`casefold`之后的形式，
@@ -12,14 +12,17 @@
   （`delivery.patch_path_denial`）。
 - 补丁合同：`PATCH_CONTRACT_PROTECTED_NAMES`与同一前缀（`delivery.contracts`）；
   已保存的计划按它校验，取值不能变。
-- 原生沙箱：只隐藏环境变量文件（`is_env_file_name`）。
+- 原生沙箱：拒读`SANDBOX_DENIED_WORKSPACE_PATHS`，其中`SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS`
+  只读可见（ADR 0205），并遮盖环境变量文件（`is_env_file_name`）；两组路径进入沙箱策略摘要。
 - Skill来源：`SKILL_SENSITIVE_NAMES`、`.env.*`与密钥证书后缀（`skills.runtime`）。
 """
 
 from __future__ import annotations
 
+# 本程序在工作区里的状态目录名。
+AGENT_STATE_DIRECTORY_NAME = ".harnessix"
 # 版本库与Agent自身的状态目录：读取与补丁都拒绝。
-REPOSITORY_AND_AGENT_STATE_NAMES = frozenset({".git", ".harnessix", ".codex"})
+REPOSITORY_AND_AGENT_STATE_NAMES = frozenset({".git", AGENT_STATE_DIRECTORY_NAME, ".codex"})
 # 凭据目录与私钥文件名：读取、补丁与Skill都拒绝。
 CREDENTIAL_NAMES = frozenset(
     {".ssh", ".aws", ".gnupg", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
@@ -45,6 +48,16 @@ PATCH_CONTRACT_PROTECTED_NAMES = REPOSITORY_AND_AGENT_STATE_NAMES | WRITE_PROTEC
 PATCH_DENIED_NAMES = PATCH_CONTRACT_PROTECTED_NAMES | READ_DENIED_NAMES
 # Skill来源拒绝的精确名称：凭据、`.git`与`.env`；不含`.harnessix`、`.codex`（现行范围，ADR 0206）。
 SKILL_SENSITIVE_NAMES = CREDENTIAL_NAMES | {".git", ENV_FILE_NAME}
+
+# 原生沙箱在工作区里拒读的目录（相对工作区根，读写都拒绝）：本程序的状态目录，与读取工具一致。
+# `.git`要留给命令读写，不在内；`.env`、`.env.*`文件由沙箱策略字段`deny_workspace_env_files`
+# 单独遮盖（可被`allow_workspace_env_files`放行）。
+SANDBOX_DENIED_WORKSPACE_PATHS = (AGENT_STATE_DIRECTORY_NAME,)
+# 沙箱拒读目录之内仍然只读可见的目录（ADR 0205）：仓库Skill目录`.harnessix/skills`。
+# 仓库Skill通常提交进Git并自带脚本；整个`.harnessix`都读不到时，沙箱内的Git把这些文件显示为
+# 已删除，脚本也只能改到沙箱外运行。Skill正文本来就能经`skill.load`读到，所以放开为只读可见；
+# 写入仍被拒绝，其中的`.env`、`.env.*`照常遮盖。
+SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS = (f"{AGENT_STATE_DIRECTORY_NAME}/skills",)
 
 
 def is_env_file_name(name: str) -> bool:

@@ -56,7 +56,8 @@ supersedes: []
 
 ## 当前增量：工作区`.env*`的判定来自共用定义（ADR 0206）
 
-- [`bubblewrap`](../../src/harnessix/sandbox/bubblewrap.py)找工作区`.env`、`.env.*`文件时改用`workspace.protected_name_contracts.is_env_file_name`，`native_policy.is_workspace_env_file`删除。判定不变（`.envrc`、`env`不遮盖），与读取工具同一份名称。HOME下的拒读清单`_DENIED_HOME_PATHS`是另一类规则，不并入。
+- [`bubblewrap`](../../src/harnessix/sandbox/bubblewrap.py)找工作区`.env`、`.env.*`文件时改用`workspace.protected_name_contracts.is_env_file_name`，`native_policy.is_workspace_env_file`删除。判定不变（`.envrc`、`env`不遮盖），与读取工具同一份名称。
+- 工作区拒读目录（`.harnessix`）与其中只读可见的仓库Skill目录（`.harnessix/skills`，ADR 0205）改为`protected_name_contracts`的`SANDBOX_DENIED_WORKSPACE_PATHS`、`SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS`，[`native_policy`](../../src/harnessix/sandbox/native_policy.py)的`_DENIED_WORKSPACE_PATHS`、`_VISIBLE_WORKSPACE_PATHS`删除；取值与顺序不变，策略摘要不变。HOME下的拒读清单`_DENIED_HOME_PATHS`是另一类规则，不并入。
 
 ## 当前增量：选择性网络出口整条链移出主干（ADR 0204）
 

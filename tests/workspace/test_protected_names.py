@@ -17,6 +17,8 @@ from harnessix.tools.workspace import PatchTargetPolicy, WorkspaceReadPolicy
 from harnessix.workspace.protected_name_contracts import (
     PATCH_CONTRACT_PROTECTED_NAMES,
     READ_DENIED_NAMES,
+    SANDBOX_DENIED_WORKSPACE_PATHS,
+    SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS,
     is_env_file_name,
 )
 
@@ -94,7 +96,8 @@ def test_every_channel_keeps_its_current_decision(name):
 
 
 def test_name_sets_that_persisted_data_depends_on_keep_their_values():
-    """读取名称进入工作区`scope`摘要与读取工具版本，合同名称用于校验已保存的计划：取值不能变。"""
+    """读取名称进入工作区`scope`摘要与读取工具版本，合同名称用于校验已保存的计划，沙箱的两组路径
+    进入沙箱策略摘要：取值与顺序都不能变。"""
     assert (
         WorkspaceReadPolicy().scope_fields()["denied_names"]
         == sorted(READ_DENIED_NAMES)
@@ -121,3 +124,5 @@ def test_name_sets_that_persisted_data_depends_on_keep_their_values():
         ".harnessix",
         ".lfsconfig",
     }
+    assert SANDBOX_DENIED_WORKSPACE_PATHS == (".harnessix",)
+    assert SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS == (".harnessix/skills",)

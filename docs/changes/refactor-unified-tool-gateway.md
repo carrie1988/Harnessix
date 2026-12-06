@@ -78,6 +78,7 @@ workspace.protected_name_contracts（名称与组合）
         ├─ delivery.patch_path_denial.protected_path_reason ← planner._protected   补丁规划与拒绝说明
         ├─ delivery.contracts._touches_protected_component           补丁合同
         ├─ sandbox.bubblewrap（is_env_file_name）                     原生沙箱遮盖`.env*`
+        ├─ sandbox.native_policy（工作区拒读与只读可见目录）           原生沙箱策略
         └─ skills.runtime.SkillRegistry._sensitive_path              Skill来源
 ```
 
@@ -135,8 +136,8 @@ workspace.protected_name_contracts（名称与组合）
 | 检查 | 内容 |
 |---|---|
 | `tests/agent/test_tool_gateway.py` | 没有网关时目录为空；两层同名拒绝构造；只有直接层时读取可用；直接层从不执行有副作用的工具 |
-| `tests/workspace/test_protected_names.py` | 34个名称在读取、补丁写目标、补丁规划、补丁合同、沙箱、Skill六个通道上的判定固定为集中前`main`的结果；进入持久数据的两组名称取值固定 |
-| 集中前后对照脚本 | 七处判定（另含逐字的补丁拒绝说明）、读取工具四个定义与`scope`摘要在`main`与本分支逐字节相同 |
+| `tests/workspace/test_protected_names.py` | 34个名称在读取、补丁写目标、补丁规划、补丁合同、沙箱、Skill六个通道上的判定固定为集中前`main`的结果；进入持久数据与摘要的名称和沙箱路径取值固定 |
+| 集中前后对照脚本 | 七处判定（另含逐字的补丁拒绝说明）、读取工具四个定义与`scope`摘要在`main`与本分支逐字节相同；原生沙箱策略（8组固定事实）逐字段相同、摘要相同 |
 | 整Turn计时 | 每Turn 6个模型步骤、每步4个并行读取，`main`与本分支交替各4轮，中位数差异在噪声范围内 |
 | `make quality`、`make documentation`、`make contracts`、`tests/governance` | 全部通过，棘轮基线为`main` |
 | 全量功能测试（不含nightly） | 失败集合与`main`逐条一致 |
