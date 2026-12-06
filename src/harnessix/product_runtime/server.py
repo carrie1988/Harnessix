@@ -1045,9 +1045,17 @@ async def run_product_stdio(
             `product_profile_not_found`、`product_config_conflict`，以及各组件启动失败的错误码。
     """
     # 第1步：两种Action配置来源互斥。
+    # Action配置决定Agent能执行哪些命令（每条命令对应一个Profile）。它可以来自文件
+    # （action_config_path），也可以来自内存（action_config，供测试或嵌入场景使用）。
+    # 两个来源同时给出时无法判断哪份生效，因此直接拒绝。
     if action_config_path is not None and action_config is not None:
         raise KernelError("product_action_config_conflict", "不能同时传入Action配置文件和内存配置")
-    # 第2步：启动预检；给出内存Action配置时不请求零配置。
+    # 第2步：启动预检，只检查、不修改任何东西。
+    # 预检回答的是"环境能不能跑起来"：Python依赖、git、工作区是否存在、平台是否支持等。
+    # 每个检查项标注required（不通过就不启动）或advisory（只是提示）。
+    # _preflight_request把参数打包成预检请求；给了内存Action配置时不做零配置探测。
+    # _require_startup_preflight在线程里运行预检，不阻塞事件循环；未就绪时抛出第一个
+    # required检查项的错误码。预检返回的两个摘要（sha256）在第3步和第5步用来比对。
     request = _preflight_request(
         config_path=config_path,
         action_config_path=action_config_path,
@@ -1059,18 +1067,30 @@ async def run_product_stdio(
     )
     preflight = await _require_startup_preflight(request)
 
-    # 第3步：重新加载配置并与预检时的摘要比较。
+    # 第3步：重新加载产品配置，并与预检时的摘要比较。
+    # 摘要（sha256）是内容的指纹：内容一变，摘要就变。预检与这一步之间有时间差，
+    # 期间若有人改了配置文件，预检结论就不再适用。摘要不一致时拒绝启动，
+    # 保证"检查过的"和"要运行的"是同一份内容。
     loaded = load_product_config(config_path)
     if loaded.config_sha256 != preflight.config_sha256:
         raise KernelError("product_config_changed", "产品配置在预检后发生变化")
-    # 第4步：选择Profile并确认配置文件都在Workspace之外。
+    # 第4步：选定模型Profile，解析工作区，确认配置文件不在工作区里。
+    # select_profile：从配置中选出要用的模型Profile（profile_id为None时用配置里的活动Profile）。
+    # Profile决定用哪个模型、走哪个服务，以及失败时回退到谁。
+    # _validated_workspace：工作区必须是已存在的目录；配置文件或Action配置文件若放在工作区内，
+    # 直接拒绝，否则Agent可能通过读写工作区改动配置。
     selection = select_profile(loaded, profile_id)
     workspace_root = await _validated_workspace(
         config_path=config_path,
         action_config_path=action_config_path,
         workspace=workspace,
     )
-    # 第5步：凭据来源、Action配置快照与配置离线诊断。
+    # 第5步：凭据、Action配置快照与配置离线诊断。
+    # environment_secret_provider：凭据从环境变量读取，诊断报告里不含凭据值。
+    # action_snapshot：把Action配置冻结成快照，运行期间不再重读文件。文件来源还要核对摘要，
+    # 确保与预检时一致；零配置时按本机能力探测生成配置。
+    # diagnose_configuration：离线诊断（不发网络请求），检查所选Profile及回退链上每个Profile的
+    # 能力、SDK是否安装、凭据能否解析；不通过则启动失败。
     secrets = environment_secret_provider(loaded.config)
     action_snapshot = (
         product_action_config_snapshot(action_config)
@@ -1084,11 +1104,25 @@ async def run_product_stdio(
     report = diagnose_configuration(loaded, selection, secrets)
     if not report.ready:
         raise KernelError("product_config_diagnostic_failed", "产品配置离线诊断未通过")
-    # 第6步：只读路径预检先于创建根外锁，拒绝Workspace重叠时不向用户仓库写入锚点。
+    # 第6步：独占状态目录。
+    # 状态目录存放会话库、审计库等数据，同一时间只能由一个进程使用。
+    # 6a. _check_state_overlap（只读）：状态目录不能在工作区里面，也不能包含工作区。
+    #     先做这个检查且不创建任何文件，重叠时就不会在用户仓库里留下锁文件。
+    #     to_thread让文件系统访问在线程里进行，不阻塞事件循环。
+    # 6b. product_state_owner：用操作系统文件锁独占状态目录，非阻塞。拿不到锁立即报
+    #     product_state_busy，不排队等待。锁文件放在状态目录之外的锚点目录里。
+    #     with退出时释放锁；进程结束（包括崩溃）时系统也会释放，不会留下死锁。
+    # 6c. require_ready：确认没有未决的恢复，否则报product_state_restore_pending。
     await asyncio.to_thread(_check_state_overlap, state_directory, workspace_root)
     with product_state_owner(Path(state_directory)) as owner:
         owner.require_ready(owner.state_root)
-        # 第7步：持有Owner后才创建私有状态目录，然后复核Owner身份没有变化。
+        # 第7步：创建私有目录，复核所有权，检查数据版本，汇总启动事实。
+        # _validated_runtime_paths：创建或核对私有状态目录（权限0700），并用真实路径再次检查
+        #   与工作区的重叠，防止经父目录符号链接绕过第6步的字面检查。
+        # _require_owned_current_state：确认拿锁之后状态目录仍归本进程；只读检查其中是否有
+        #   旧版本写下的数据（ADR 0200）。这一步必须早于任何Store打开和恢复扫描，否则旧格式
+        #   记录会被当成"损坏"。发现旧数据就拒绝启动，不迁移，也不改动原数据。
+        # _ProductRuntimeStartup：把前面所有结论打包成一个启动对象，交给第8步。
         state_root, git_path = await _validated_runtime_paths(
             workspace_root=workspace_root,
             state_directory=owner.state_root,
@@ -1104,19 +1138,28 @@ async def run_product_stdio(
             git_path=git_path,
             secrets=secrets,
             root_owner=owner,
+            # 完成守卫：模型准备结束回合时的检查（具体规则见完成守卫的实现）。
+            # 无人值守时强制使用完整版本。
             completion_guard=unattended or loaded.config.completion_guard,
+            # 时限说明：无人值守时，告诉模型本次运行的时限约束。
             limits_notice=unattended,
-            # 本地端点没有费用风险；付费交互模式下只对服务方故障自动重试有限次，其余停止并交给用户。
+            # 用量未知时是否继续：免费端点（例如本地模型）没有费用风险，继续；
+            # 付费交互模式下停止，交给用户决定；无人值守时一律继续。
             continue_after_unknown_usage=(
                 unattended or loaded.config.chain_pricing(selection.selected_profile) == "free"
             ),
+            # 服务方故障（如接口报错）时的自动重试次数；配置没写就用默认值SERVICE_FAILURE_RETRIES。
             service_failure_retries=(
                 SERVICE_FAILURE_RETRIES
                 if loaded.config.service_failure_retries is None
                 else loaded.config.service_failure_retries
             ),
         )
-        # 第8步：装配组件并运行stdio；返回或抛错后退出`with`，释放状态目录Owner。
+        # 第8步：装配组件，切换活动配置指针，运行stdio协议直到连接结束。
+        # _serve_product_stdio内部依次建立Provider、Tool、Action、Agent等组件，最后以CAS
+        #   （比较并交换）切换"当前生效的配置"：调用方给出它认为的当前配置，库中不符就失败，
+        #   不覆盖别人刚激活的配置。之后在stdin/stdout上收发协议消息。
+        # 无论正常结束还是抛错，离开with块时：组件按相反顺序关闭，最后释放状态目录的锁。
         await _serve_product_stdio(
             startup,
             input_stream=input_stream,
