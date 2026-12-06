@@ -39,7 +39,7 @@ supersedes: []
 | 当前职责 | 使用官方MCP Python SDK连接受管stdio或受信进程内Server；捕获并持久化不可变Tool目录；限制Schema、参数和结果；在调用前检测目录漂移；把宿主准入Tool绑定到统一Trusted Action；可选导出低风险只读Action |
 | 非职责 | 不实现模型规划、Agent Loop、用户审批UI、远端OAuth、Streamable HTTP Target、通用MCP代理、资源/Prompt消费、MCP进程包管理或默认产品自动装配 |
 | 主要入口 | `McpClientConnection`、`McpContainerStdioTarget`、`McpInProcessTarget`、`SQLiteMcpStore`、`build_mcp_action_definition`、`McpActionGateway`、`HarnessixMcpServer` |
-| 外部依赖 | `mcp>=2.2,<3`、`jsonschema`、Pydantic；锁文件当前固定`mcp==2.2.0` |
+| 外部依赖 | `mcp>=2.2,<3`、`jsonschema`、Pydantic；锁文件当前固定`mcp==2.3.0`（2026-12-06起，与用户按`uv tool install`装到的版本一致） |
 | 传输现状 | `container_stdio`与`in_process`已实现；`streamable_http`仅为合同枚举，没有对应Target、认证、出口或测试 |
 | 持久化 | MCP独立SQLite保存目录代次、连接事件Hash链和当前投影；Action计划、审批、执行审计及UNKNOWN恢复保存在Trusted Action独立账本 |
 | 默认产品接线 | 未接入默认`agent-server`或Product Config；宿主必须显式创建Store、Target、Connection、Policy、Definition、Router Port与Gateway |
@@ -263,7 +263,7 @@ flowchart TD
 | MCP研究基线 | 规范`2026-07-28` | 研究与合同常量的目标协议版本 |
 | `MCP_PROTOCOL_VERSION` | `2026-07-28` | 导出的合同常量；当前Runtime不强制协商值等于该常量 |
 | Python依赖范围 | `mcp>=2.2,<3` | 安装合同 |
-| 锁定测试版本 | `mcp==2.2.0` | 当前直接验证版本 |
+| 锁定测试版本 | `mcp==2.3.0` | 当前直接验证版本；此前锁定2.2.0，而用户安装得到2.3.0，CI测的不是用户用的版本（MCP端到端测试P14） |
 | Client模式 | `mode="auto"` | 由SDK选择现代Discover或兼容旧协议 |
 | Cache | `cache=None`且列表显式`cache_mode="bypass"` | 目录每次权威读取，不使用SDK缓存 |
 
@@ -793,7 +793,7 @@ flowchart LR
 ```
 
 如果Tool声明`output_schema`且结果不是`is_error`，Connection在规范化前要求`structured_content`为JSON对象并按
-捕获Schema验证。MCP SDK 2.2.0的`CallToolResult.structured_content`类型本身是`Any`，Harnessix的对象根约束来自
+捕获Schema验证。MCP SDK 2.2.0与2.3.0的`CallToolResult.structured_content`类型本身都是`Any`，Harnessix的对象根约束来自
 自己的Schema函数，而不是SDK自动保证。
 
 结果先完成总大小和结构限制，再替换Target提供的精确Secret值，最后重新验证`McpToolCallOutput`。替换覆盖值，
@@ -1106,7 +1106,7 @@ Server不会代替用户批准。即使错误地为导出Tool配置了需要审�
 
 ### 33.3 公开结果和协议面
 
-成功结果同时返回一个JSON文本Content块和原始有界`structured_content`；官方SDK 2.2.0允许结构化结果为任意JSON
+成功结果同时返回一个JSON文本Content块和原始有界`structured_content`；官方SDK 2.2.0与2.3.0都允许结构化结果为任意JSON
 值。Server未声明`output_schema`，也不输出Title、Annotation或分页Cursor，列表设置`ttl_ms=0`、
 `cache_scope="private"`。默认Server版本字符串仍为`0.8.4`，与包版本`0.1.0`和路线图阶段不是同一版本源，调用方
 应显式传入发行版本；后续需统一产品版本注入。

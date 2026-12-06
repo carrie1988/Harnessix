@@ -10461,151 +10461,151 @@
     {
       "kind": "wheel",
       "metadata": {
-        "member": "mcp-2.2.0.dist-info/METADATA",
-        "sha256": "dffdec58283e1c0964a57f5fba19aa80272686ab5b03283d9398f7daac4fe45a",
-        "size_bytes": 7794
+        "member": "mcp-2.3.0.dist-info/METADATA",
+        "sha256": "a94577513a4fa0cb639c279c1ad6f4d49650872d45f2f4ab9bb2d9c2a505d457",
+        "size_bytes": 6632
       },
       "name": "mcp",
       "notices": [
         {
-          "member": "mcp-2.2.0.dist-info/licenses/LICENSE",
+          "member": "mcp-2.3.0.dist-info/licenses/LICENSE",
           "sha256": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
           "size_bytes": 1071
         }
       ],
       "registry": "https://pypi.org/simple",
-      "sha256": "bde982589473a060ae145e3406e9a5333fe538c97229ba841f5a7f92be004f81",
-      "size_bytes": 365656,
-      "url": "https://files.pythonhosted.org/packages/1b/ff/8e7eade68b8a28f7da0ed1085544341b51f9c935dbf6b95c76b7edfea6a0/mcp-2.2.0-py3-none-any.whl",
-      "version": "2.2.0"
+      "sha256": "dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377",
+      "size_bytes": 368664,
+      "url": "https://files.pythonhosted.org/packages/20/d7/4a2878f128df729db3ca04e71bfce26405cc2e0c9ebe19c592feeb4c61b9/mcp-2.3.0-py3-none-any.whl",
+      "version": "2.3.0"
     },
     {
       "kind": "sdist",
       "metadata": {
-        "member": "mcp-2.2.0/PKG-INFO",
-        "sha256": "dffdec58283e1c0964a57f5fba19aa80272686ab5b03283d9398f7daac4fe45a",
-        "size_bytes": 7794
+        "member": "mcp-2.3.0/PKG-INFO",
+        "sha256": "a94577513a4fa0cb639c279c1ad6f4d49650872d45f2f4ab9bb2d9c2a505d457",
+        "size_bytes": 6632
       },
       "name": "mcp",
       "notices": [
         {
-          "member": "mcp-2.2.0/LICENSE",
+          "member": "mcp-2.3.0/LICENSE",
           "sha256": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
           "size_bytes": 1071
         },
         {
-          "member": "mcp-2.2.0/i18n/de/notices.md",
+          "member": "mcp-2.3.0/i18n/de/notices.md",
           "sha256": "6982688ca227377f0dff3844443eec0c73535ee21a4e3e16fd853b6f264b4be1",
           "size_bytes": 1102
         },
         {
-          "member": "mcp-2.2.0/i18n/es/notices.md",
+          "member": "mcp-2.3.0/i18n/es/notices.md",
           "sha256": "4a1df8740bc381847590254aede19093d51f6cb2e02d49b566f3e42e6f21b05c",
           "size_bytes": 1100
         },
         {
-          "member": "mcp-2.2.0/i18n/fr/notices.md",
+          "member": "mcp-2.3.0/i18n/fr/notices.md",
           "sha256": "dfea3ec1b97cfb981e3c5b71e325e53faa5b39d7c178fc60bab4e2acbe3cd3b7",
           "size_bytes": 1090
         },
         {
-          "member": "mcp-2.2.0/i18n/hi/notices.md",
+          "member": "mcp-2.3.0/i18n/hi/notices.md",
           "sha256": "d21f31c6550ff9d0fcbe343d58f4bc78722857bf95febebe7234afe46a5b1d9e",
           "size_bytes": 1847
         },
         {
-          "member": "mcp-2.2.0/i18n/ja/notices.md",
+          "member": "mcp-2.3.0/i18n/ja/notices.md",
           "sha256": "d48d6c968ab81d36a1cadfd12a0cc64885cd2e04a1dfc34d2402ad6a4708552d",
           "size_bytes": 1236
         },
         {
-          "member": "mcp-2.2.0/i18n/ko/notices.md",
+          "member": "mcp-2.3.0/i18n/ko/notices.md",
           "sha256": "5292e6766e616a5f98aab10b390973ce5f439506fa5f589c4e91b7386a243f4a",
           "size_bytes": 1143
         },
         {
-          "member": "mcp-2.2.0/i18n/notices.md",
+          "member": "mcp-2.3.0/i18n/notices.md",
           "sha256": "870c00ee5071b3de0a24b6246d6ffb45132d55922a7d01c28d857f2e6abbab68",
           "size_bytes": 854
         },
         {
-          "member": "mcp-2.2.0/i18n/pt/notices.md",
+          "member": "mcp-2.3.0/i18n/pt/notices.md",
           "sha256": "f1a2e87322d22dcc091c99dea4251101cce8d0dbe0bd53bfb3c886f10c3a60cf",
           "size_bytes": 1056
         },
         {
-          "member": "mcp-2.2.0/i18n/ru/notices.md",
+          "member": "mcp-2.3.0/i18n/ru/notices.md",
           "sha256": "73696fb8ba96f943e989e6f8c63add5cbfed22bb231c8c9c525739e47304a5a3",
           "size_bytes": 1749
         },
         {
-          "member": "mcp-2.2.0/i18n/tr/notices.md",
+          "member": "mcp-2.3.0/i18n/tr/notices.md",
           "sha256": "253eb6050ed3b13279809715b15095021882bb5e429310110ee349133a2e1691",
           "size_bytes": 1111
         },
         {
-          "member": "mcp-2.2.0/i18n/uk/notices.md",
+          "member": "mcp-2.3.0/i18n/uk/notices.md",
           "sha256": "b863153b677919c1b62280ced35ae2ba87234958530901dc19665da0fc3b05cb",
           "size_bytes": 1714
         },
         {
-          "member": "mcp-2.2.0/i18n/zh-hant/notices.md",
+          "member": "mcp-2.3.0/i18n/zh-hant/notices.md",
           "sha256": "71408a73f0418b1639d67e4969c778b2e28521e4206b99f1700b573786aa6d7b",
           "size_bytes": 879
         },
         {
-          "member": "mcp-2.2.0/i18n/zh/notices.md",
+          "member": "mcp-2.3.0/i18n/zh/notices.md",
           "sha256": "0b06ca8942fa082b70e21c3f903d3edb0f04ae92090c92e163c377150ee40b74",
           "size_bytes": 873
         }
       ],
       "registry": "https://pypi.org/simple",
-      "sha256": "2dc37ecb1974becdcebdbf7561e7c15a07dbbf20ba21ba16c3593b3038b3afbd",
-      "size_bytes": 4084129,
-      "url": "https://files.pythonhosted.org/packages/76/31/ac54fb0fdd5b37de704486e288bba4fbbb463f24cfcfedbede407b854513/mcp-2.2.0.tar.gz",
-      "version": "2.2.0"
-    },
-    {
-      "kind": "wheel",
-      "metadata": {
-        "member": "mcp_types-2.2.0.dist-info/METADATA",
-        "sha256": "f29cd43b57497e73976271607090609e7cf79d50c3ea3362196ac36275cdd0f0",
-        "size_bytes": 1914
-      },
-      "name": "mcp-types",
-      "notices": [
-        {
-          "member": "mcp_types-2.2.0.dist-info/licenses/LICENSE",
-          "sha256": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
-          "size_bytes": 1071
-        }
-      ],
-      "registry": "https://pypi.org/simple",
-      "sha256": "ea476b73ee86709ab5abc9452385ed36cc05907e582355622e294595c9a04f13",
-      "size_bytes": 69106,
-      "url": "https://files.pythonhosted.org/packages/8f/d7/6ffba5d8cd5dd9b8a19478875c50e04945314ba5074e84d749283f27f62d/mcp_types-2.2.0-py3-none-any.whl",
-      "version": "2.2.0"
+      "sha256": "8b147a50441cf059dc88c684e0aeed3687f0aa0f39c6cde7b90330effd2b34d8",
+      "size_bytes": 4171955,
+      "url": "https://files.pythonhosted.org/packages/9d/8d/e0d339616f4810e9051d4aba6887afab289ab1f81875fe908b606cdfd0e3/mcp-2.3.0.tar.gz",
+      "version": "2.3.0"
     },
     {
       "kind": "sdist",
       "metadata": {
-        "member": "mcp_types-2.2.0/PKG-INFO",
-        "sha256": "3ae489ce003c44157e568121e75a944318566081fc649cf37551180c96a2cf5b",
+        "member": "mcp_types-2.3.0/PKG-INFO",
+        "sha256": "c36675a2c1c0ec97b5d13bd06d32fe17bea5cc374cb687364b541ee2f87afbe3",
         "size_bytes": 1892
       },
       "name": "mcp-types",
       "notices": [
         {
-          "member": "mcp_types-2.2.0/LICENSE",
+          "member": "mcp_types-2.3.0/LICENSE",
           "sha256": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
           "size_bytes": 1071
         }
       ],
       "registry": "https://pypi.org/simple",
-      "sha256": "d3ed53703ddd10d9c6399f29d322bb66f3f67ab41348ac8556ba23e07fedefad",
-      "size_bytes": 65892,
-      "url": "https://files.pythonhosted.org/packages/ae/91/762d7755d971aff8a28d75f7961656148edf27875c8026e6385aaab08ae7/mcp_types-2.2.0.tar.gz",
-      "version": "2.2.0"
+      "sha256": "d1e46549edb35ee19a94940fcee6d1addd7e589ab7ea92dda83f5d84781fc362",
+      "size_bytes": 65898,
+      "url": "https://files.pythonhosted.org/packages/9e/2d/7c251e34207f6c51000312fc8839111ac45cfe02023f90b44e7f1051dd8e/mcp_types-2.3.0.tar.gz",
+      "version": "2.3.0"
+    },
+    {
+      "kind": "wheel",
+      "metadata": {
+        "member": "mcp_types-2.3.0.dist-info/METADATA",
+        "sha256": "eb973e8b7f53d52ab1df9d1f18854ffa84f074f6052e310089e2655961c48ca9",
+        "size_bytes": 1914
+      },
+      "name": "mcp-types",
+      "notices": [
+        {
+          "member": "mcp_types-2.3.0.dist-info/licenses/LICENSE",
+          "sha256": "5e13dbbc1d120fc2a03cecde7c91424ae2d7de11b63d58ded2f4431e261ee50d",
+          "size_bytes": 1071
+        }
+      ],
+      "registry": "https://pypi.org/simple",
+      "sha256": "968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d",
+      "size_bytes": 69108,
+      "url": "https://files.pythonhosted.org/packages/ce/48/32583066b155bb5d4507e7887dc88ee23118cc4de8e2a12870c49719e2a8/mcp_types-2.3.0-py3-none-any.whl",
+      "version": "2.3.0"
     },
     {
       "kind": "sdist",
@@ -21062,6 +21062,6 @@
       "version": "0.52.4"
     }
   ],
-  "lock_sha256": "cd954c2ef6e6105e0e914aa766acb54ef7739111211e652cf66de0b5dd878aee",
+  "lock_sha256": "dc7ba6fb0503c9ee1ed1b09835663eee382a0b14154e4bcef256bc5c1b0437ce",
   "spec_version": "harnessix.license-evidence/v2"
 }
