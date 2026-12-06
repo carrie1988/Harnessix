@@ -251,8 +251,12 @@ class ProductMainView(Widget):
     #composer { dock: bottom; }
     """
 
-    def __init__(self) -> None:
-        """创建主视图的子组件；输入框初始停用，等控制器就绪后启用。"""
+    def __init__(self, connecting_note: str | None = None) -> None:
+        """创建主视图的子组件；输入框初始停用，等控制器就绪后启用。
+
+        Args:
+            connecting_note: 启动时连接在等什么的一句话，交给运行指示在连接期间显示。
+        """
         super().__init__()
         # 已渲染快照的Revision；Revision不大于它的快照被忽略。-1表示还没有渲染过。
         self._rendered_revision = -1
@@ -261,7 +265,7 @@ class ProductMainView(Widget):
         self._last_state: ProductControllerState | None = None
         self._status = Static("正在启动…", id="status")
         self.error_code: str | None = None  # 状态栏上正显示的操作错误；重画状态栏时清除，F1据此说明
-        self._activity = ActivityIndicator()
+        self._activity = ActivityIndicator(connecting_note)
         self._composer = PasteAwareInput(
             placeholder="输入任务，Enter发送",
             id="composer",

@@ -30,6 +30,7 @@ from harnessix.product_ui.controller import (
     StartRequest,
     SubmitPromptIntent,
 )
+from harnessix.product_ui.controller_startup import ControllerStartup
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.interaction_presenter import InteractionPresenter
 from harnessix.product_ui.interactions import (
@@ -94,8 +95,19 @@ _MAIN_SCREEN_ACTIONS = frozenset(
 )
 # 只在可用时显示和响应的操作，底部快捷键栏随状态变化。
 _CONTEXTUAL_ACTIONS = frozenset(
-    {"approval", "question", "cancel_turn", "steer_turn", "wrap_up_turn", "reconnect"}
+    {
+        "approval",
+        "question",
+        "cancel_turn",
+        "steer_turn",
+        "wrap_up_turn",
+        "reconnect",
+        "new_thread",
+        "toggle_auto_accept",
+    }
 )
+# Controller还没有启动完的阶段：此时它不接收任何操作，新建会话与自动接受修改暂不可用。
+_STARTUP_PHASES = frozenset({ControllerPhase.CREATED, ControllerPhase.STARTING})
 
 
 def available_actions(state: ProductControllerState) -> frozenset[str]:
@@ -107,7 +119,8 @@ def available_actions(state: ProductControllerState) -> frozenset[str]:
     Returns:
         `_CONTEXTUAL_ACTIONS`的子集：有待决审批时含`approval`，有待答问题时含`question`，当前
         Turn可取消时含`cancel_turn`，可补充说明时含`steer_turn`与`wrap_up_turn`，控制器为
-        BROKEN时含`reconnect`。交互状态无法唯一确定时返回全部情境操作，打开后显示具体错误。
+        BROKEN时含`reconnect`，控制器启动完之后含`new_thread`与`toggle_auto_accept`。
+        交互状态无法唯一确定时返回全部情境操作，打开后显示具体错误。
     """
 
     view = state.thread_view
@@ -126,6 +139,8 @@ def available_actions(state: ProductControllerState) -> frozenset[str]:
             ("steer_turn", control is not None and control.can_steer),
             ("wrap_up_turn", control is not None and control.can_steer),
             ("reconnect", state.phase is ControllerPhase.BROKEN),
+            ("new_thread", state.phase not in _STARTUP_PHASES),
+            ("toggle_auto_accept", state.phase not in _STARTUP_PHASES),
         )
         if present
     }
@@ -186,10 +201,12 @@ class ProductApp(TurnPacing, App[CloseReport]):
         super().__init__()
         self.controller = controller
         self.request = request
-        self._main_view = ProductMainView()
+        self._main_view = ProductMainView(request.connecting_note)
         self._presenter = InteractionPresenter(self, controller)
         # 把Controller快照转成消息的后台任务；挂载前为None，卸载时取消。
         self._watch_task: asyncio.Task[None] | None = None
+        # Controller的后台启动；退出时若还在启动，先取消它再关闭Controller。
+        self._startup = ControllerStartup(self, controller, request, self._render_state)
         # 交互门闩：为真表示已有一个Intent或弹窗交互在进行，期间输入框停用、新的操作被丢弃。
         self._intent_in_flight = False
         # 不能叫_closing：那是Textual消息泵的内部属性，设为True后应用丢弃全部消息，退出时卡死。
@@ -206,18 +223,14 @@ class ProductApp(TurnPacing, App[CloseReport]):
         yield Footer()
 
     async def on_mount(self) -> None:
-        """Textual在挂载后调用：开始监听Controller的快照，并启动Controller。
+        """Textual在挂载后调用：开始监听Controller的快照，并在后台启动Controller。
 
-        启动失败时照常渲染Controller当时的状态，由状态栏显示原因。
+        启动不在这里等待（见`ControllerStartup`）：挂载处理完界面才画第一帧。
         """
         self._watch_task = asyncio.create_task(
             self._watch_controller(), name="harnessix-product-view-updates"
         )
-        try:
-            state = await self.controller.start(self.request)
-        except ProductUIError:
-            state = self.controller.state
-        await self._render_state(state)
+        self._startup.begin()
 
     async def _watch_controller(self) -> None:
         """把Controller发布的每份快照转成消息送回Textual的消息循环。"""
@@ -420,7 +433,11 @@ class ProductApp(TurnPacing, App[CloseReport]):
         )
 
     async def _close_and_exit(self) -> None:
-        """在退出期限内关闭Controller，然后以关闭报告退出应用（`run()`的返回值）。"""
+        """先停下还在进行的启动，再在退出期限内关闭Controller，然后以关闭报告退出应用。
+
+        关闭报告是`run()`的返回值。
+        """
+        await self._startup.cancel()
         report = await self.controller.close(deadline_seconds=PRODUCT_QUIT_DEADLINE_SECONDS)
         self.exit(report)
 
@@ -430,4 +447,5 @@ class ProductApp(TurnPacing, App[CloseReport]):
             self._watch_task.cancel()
             await asyncio.gather(self._watch_task, return_exceptions=True)
         if self.controller.state.phase is not ControllerPhase.CLOSED:
+            await self._startup.cancel()
             await self.controller.close(deadline_seconds=PRODUCT_QUIT_DEADLINE_SECONDS)

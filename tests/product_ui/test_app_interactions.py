@@ -19,6 +19,7 @@ from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolC
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_ui.app import PRODUCT_QUIT_DEADLINE_SECONDS, ProductApp, action_enabled
 from harnessix.product_ui.controller import (
+    ControllerPhase,
     CreateThreadIntent,
     ProductController,
     ProductControllerState,
@@ -45,6 +46,24 @@ class _RecordingTransport(InProcessAgentTransport):
         wire = json.loads(frame)
         self._methods.append(wire["method"])
         return await super().exchange(frame)
+
+
+class _GatedTransport(InProcessAgentTransport):
+    """握手要等`gate`放行的Transport：模拟Agent Server启动慢（例如在逐个启动MCP Server）。"""
+
+    def __init__(self, server: AgentProtocolServer, gate: asyncio.Event, closed: list[str]) -> None:
+        super().__init__(server)
+        self._gate = gate
+        self._closed = closed
+
+    async def exchange(self, frame: bytes) -> tuple[bytes, ...]:
+        if json.loads(frame)["method"] == "initialize":
+            await self._gate.wait()
+        return await super().exchange(frame)
+
+    async def close(self) -> None:
+        self._closed.append("closed")
+        await super().close()
 
 
 def test_product_quit_budget_covers_transport_shutdown() -> None:
@@ -111,6 +130,7 @@ async def test_product_app_completes_approval_modal_flow(tmp_path: Path) -> None
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
                 await _wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
@@ -182,6 +202,7 @@ async def test_product_app_quits_with_ctrl_q_while_approval_modal_is_open(tmp_pa
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
                 await _wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
@@ -200,9 +221,92 @@ async def test_product_app_quits_with_ctrl_q_while_approval_modal_is_open(tmp_pa
             assert tools.calls == []
 
 
+async def test_product_app_shows_the_wait_while_connecting_and_can_quit(tmp_path: Path) -> None:
+    """MCP端到端测试P4：Agent Server启动慢时终端一片空白，直到连接完成才画出界面。
+
+    界面要先画出来并说明在等什么；这期间新建会话还用不了，Ctrl+Q可以直接退出并回收连接。
+    """
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
+    requests = SQLiteProtocolRequestStore(sessions.path)
+    gate, closed = asyncio.Event(), []
+    async with AgentRuntime(sessions, ScriptedProvider([]), RecordingTools()) as runtime:
+
+        def transport() -> InProcessAgentTransport:
+            service = AgentApplicationService(
+                runtime, sessions, requests, workspace=workspace.resolve()
+            )
+            return _GatedTransport(AgentProtocolServer(service), gate, closed)
+
+        with ClientStateStore(
+            tmp_path / "client", workspace_identity=str(workspace.resolve())
+        ) as store:
+            note = "正在启动 1 个 MCP Server（slow）"
+            controller = ProductController(RecoverableAgentSession(store, transport))
+            request = StartRequest(workspace=str(workspace), connecting_note=note)
+            app = ProductApp(controller, request)
+            # 握手还没有放行，界面已经可以操作：此前`run_test`要等连接完成才返回。
+            async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.STARTING)
+                await pilot.pause()
+                assert "正在连接" in str(app.query_one("#status", Static).render())
+                assert note in str(app.query_one("#activity", Static).render())
+                assert app.query_one("#composer", Input).disabled
+                assert not app.check_action("new_thread", ())
+                assert not app.check_action("toggle_auto_accept", ())
+                assert app.check_action("quit_product", ())
+
+                await pilot.press("ctrl+q")
+                await _wait_until(lambda: app.return_value is not None)
+
+    assert app.return_value.clean
+    assert controller.state.phase is ControllerPhase.CLOSED
+    # 握手途中退出：半握手的连接被关闭，不留下没人回收的Agent Server。
+    assert closed
+
+
+async def test_product_app_becomes_usable_once_a_slow_connection_completes(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
+    requests = SQLiteProtocolRequestStore(sessions.path)
+    gate, closed = asyncio.Event(), []
+    async with AgentRuntime(sessions, ScriptedProvider([]), RecordingTools()) as runtime:
+
+        def transport() -> InProcessAgentTransport:
+            service = AgentApplicationService(
+                runtime, sessions, requests, workspace=workspace.resolve()
+            )
+            return _GatedTransport(AgentProtocolServer(service), gate, closed)
+
+        with ClientStateStore(
+            tmp_path / "client", workspace_identity=str(workspace.resolve())
+        ) as store:
+            controller = ProductController(RecoverableAgentSession(store, transport))
+            app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+            async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.STARTING)
+                gate.set()
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await pilot.pause()
+                assert not app.query_one("#activity", Static).display
+                assert "就绪" in str(app.query_one("#status", Static).render())
+                assert app.check_action("new_thread", ())
+                await pilot.press("ctrl+n")
+                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                await _wait_until(lambda: not app.query_one("#composer", Input).disabled)
+                await pilot.press("ctrl+q")
+                await _wait_until(lambda: app.return_value is not None)
+
+    assert app.return_value.clean
+
+
 def test_only_quit_stays_available_while_a_modal_is_open() -> None:
     # 弹窗打开期间同一时刻只允许这一个交互；快捷键栏只留下仍然有效的退出键。
-    state = ProductControllerState()
+    state = ProductControllerState(phase=ControllerPhase.READY)
 
     assert action_enabled("quit_product", state, modal_open=True)
     for action in ("new_thread", "error_help"):
@@ -254,6 +358,7 @@ async def test_product_app_answers_question_from_dedicated_modal(tmp_path: Path)
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
                 await _wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
@@ -319,6 +424,7 @@ async def test_product_app_steers_then_explicitly_cancels_active_turn(tmp_path: 
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
                 await _wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
@@ -381,6 +487,7 @@ async def test_product_app_rejects_steer_from_stale_modal_without_command(tmp_pa
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
                 await _wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)

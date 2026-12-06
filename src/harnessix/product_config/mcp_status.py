@@ -34,6 +34,8 @@ _PROBLEM_TEXT = {
     "mcp_command_not_found": "找不到命令（相对路径不支持，请用命令名或绝对路径）",
     "mcp_command_unreadable": "命令文件无法读取",
 }
+# 启动提示里最多列出几个Server的名字；更多时以“等”带过，一行放得下。
+_MAX_LISTED_SERVERS = 3
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +119,26 @@ def trusted_mcp_servers(
         for status in report.servers
         if status.state == "trusted" and status.resolved is not None
     )
+
+
+def mcp_startup_line(servers: tuple[ResolvedMcpServer, ...]) -> str | None:
+    """打开会话时界面显示的一句话：正在启动哪些MCP Server。
+
+    会话要等这些Server逐个启动完才能用，这句话让用户知道启动慢是在等什么。
+
+    Args:
+        servers: 本次会话要启动的Server（`trusted_mcp_servers`的结果）。
+
+    Returns:
+        例如“正在启动 2 个 MCP Server（git、time）”；超过3个时只列前3个名字，写成
+        “正在启动 5 个 MCP Server（a、b、c 等）”。没有要启动的Server时为None。
+    """
+    if not servers:
+        return None
+    names = [server.definition.server_id for server in servers]
+    listed = "、".join(names[:_MAX_LISTED_SERVERS])
+    more = " 等" if len(names) > _MAX_LISTED_SERVERS else ""
+    return f"正在启动 {len(names)} 个 MCP Server（{listed}{more}）"
 
 
 def mcp_doctor_lines(environ: Mapping[str, str], *, home: Path | None = None) -> list[str]:

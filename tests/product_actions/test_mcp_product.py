@@ -127,6 +127,26 @@ def test_trust_is_bound_to_the_definition(tmp_path: Path) -> None:
     assert trusted_mcp_servers(environ, home=tmp_path) == ()
 
 
+def test_startup_line_names_the_servers_a_session_waits_for(tmp_path: Path) -> None:
+    # 打开会话要等已信任的Server逐个启动：界面用这句话说明在等什么，未信任的不在其中。
+    from harnessix.product_config.mcp_status import mcp_startup_line
+
+    environ = {"PATH": os.environ.get("PATH", "")}
+    assert mcp_startup_line(trusted_mcp_servers(environ, home=tmp_path)) is None
+    names = ["alpha", "beta", "gamma", "delta", "untrusted"]
+    _write_config(tmp_path, {name: _fixture_server(tmp_path / name) for name in names})
+    for status in mcp_server_statuses(environ, home=tmp_path).servers:
+        if status.server_id != "untrusted":
+            assert status.resolved is not None
+            trust_mcp_server(
+                mcp_trust_path(tmp_path), status.server_id, status.resolved.fingerprint
+            )
+
+    trusted = trusted_mcp_servers(environ, home=tmp_path)
+    assert mcp_startup_line(trusted) == "正在启动 4 个 MCP Server（alpha、beta、delta 等）"
+    assert mcp_startup_line(trusted[:2]) == "正在启动 2 个 MCP Server（alpha、beta）"
+
+
 def test_cli_lists_trusts_and_untrusts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

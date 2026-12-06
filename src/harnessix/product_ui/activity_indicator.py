@@ -1,8 +1,9 @@
-"""任务运行时的动态指示：转动的符号与已运行时间，让用户知道Agent仍在工作。
+"""任务运行时与启动连接期间的动态指示：转动的符号与已用时间，让用户知道Harnessix仍在工作。
 
 模型思考或整段生成写文件内容时，流中可能几十秒没有可显示的正文（百炼qwen3.8实测13～27秒），
 界面此前只有静止的“思考中”，看起来像卡住。指示器只在Agent自己在跑时转动；等待用户审批或回答时
-不显示，因为那时是在等人。定时器只刷新这一行，不重绘对话。
+不显示，因为那时是在等人。启动时连接Agent Server可能要几十秒（它要先逐个启动MCP Server），
+这段时间同样显示转动的符号、在等什么和已等待的时间。定时器只刷新这一行，不重绘对话。
 """
 
 from __future__ import annotations
@@ -103,6 +104,23 @@ def activity_text(
     return f"{_FRAMES[frame % len(_FRAMES)]} {label} · 已运行 {_duration(elapsed_seconds)}"
 
 
+def connecting_text(waiting_for: str | None, elapsed_seconds: float, frame: int) -> str:
+    """启动时连接Agent Server期间的一行提示，例如“⠹ 正在连接 · 已等待 3 秒”。
+
+    连接要等某件具体的事时写明它：“⠹ 正在启动 2 个 MCP Server（git、time） · 已等待 12 秒”。
+
+    Args:
+        waiting_for: 连接在等什么的一句话；None表示没有特别要等的事，写“正在连接”。
+        elapsed_seconds: 开始连接以来的秒数。
+        frame: 转动符号的帧序号，按`_FRAMES`的长度取模。
+
+    Returns:
+        “<符号> <在等什么> · 已等待 <时长>”。
+    """
+    label = waiting_for or "正在连接"
+    return f"{_FRAMES[frame % len(_FRAMES)]} {label} · 已等待 {_duration(elapsed_seconds)}"
+
+
 def _awaiting_response_label(retry: RequestRetry | None, silent_seconds: float) -> str:
     """生成请求发出后还没有收到任何内容时的提示：正在重试时写明第几次尝试，并写明已等待多久。
 
@@ -193,7 +211,10 @@ def _has_reply_stream(view: ProductViewState, turn: TurnProjection) -> bool:
 
 
 class ActivityIndicator(Static):
-    """只在Turn运行时显示；计时从界面第一次看到这一轮开始，等待审批或回答的时间也计入。
+    """在Turn运行时、以及启动时连接Agent Server期间显示。
+
+    Turn的计时从界面第一次看到这一轮开始，等待审批或回答的时间也计入；连接的计时从界面第一次
+    看到`STARTING`阶段开始。
 
     由`ProductMainView`创建，每次渲染快照时经`follow`更新，自己的定时器每`TICK_SECONDS`秒只重画
     这一行。所有时刻都取单调时钟，只在Textual的事件循环里调用。
@@ -204,10 +225,18 @@ class ActivityIndicator(Static):
     ActivityIndicator { height: 1; padding: 0 1; color: $accent; }
     """
 
-    def __init__(self) -> None:
-        """创建指示器；初始隐藏，组件id为`activity`，不解析markup。"""
+    def __init__(self, connecting_note: str | None = None) -> None:
+        """创建指示器；初始隐藏，组件id为`activity`，不解析markup。
+
+        Args:
+            connecting_note: 启动时连接在等什么的一句话，连接期间显示；None时显示“正在连接”。
+        """
         super().__init__("", id="activity", markup=False)
         self.display = False
+        # 界面第一次看到控制器在连接（`STARTING`）的单调时钟读数（秒）；不在连接时为None。
+        self._connecting_since: float | None = None
+        # 连接在等什么的一句话；None表示没有特别要等的事。
+        self._waiting_for = connecting_note
         # 正在计时的Turn；没有当前Turn时为None（此时定时器不重画）。
         self._turn: UUID | None = None
         # 界面第一次看到这一轮的单调时钟读数（秒），“已运行”从这里算起。
@@ -236,13 +265,21 @@ class ActivityIndicator(Static):
     def follow(self, state: ProductControllerState) -> None:
         """随Controller状态切换显示；同一轮内只更新状态，不重置计时。
 
-        控制器未就绪、没有Turn或Turn不在`_RUNNING`状态时隐藏（没有Turn时同时忘掉计时起点）；
-        否则记下Turn、回复流与进度，显示并重画。
+        控制器正在连接（`STARTING`）时显示连接提示，计时从第一次看到这一阶段算起。其余未就绪的
+        阶段、没有Turn或Turn不在`_RUNNING`状态时隐藏（没有Turn时同时忘掉计时起点）；否则记下
+        Turn、回复流与进度，显示并重画。
 
         Args:
             state: Controller最近发布的快照。
         """
 
+        if state.phase is ControllerPhase.STARTING:
+            if self._connecting_since is None:
+                self._connecting_since = monotonic()
+            self.display = True
+            self._render_line()
+            return
+        self._connecting_since = None
         view = state.thread_view
         turn = None if view is None else view.current_turn
         if state.phase is not ControllerPhase.READY or turn is None or turn.status not in _RUNNING:
@@ -291,14 +328,18 @@ class ActivityIndicator(Static):
             self._generation_at = monotonic()
 
     def _tick(self) -> None:
-        """定时器回调：显示中且有Turn时转动符号前进一帧并重画；否则什么也不做。"""
-        if self._turn is None or not self.display:
+        """定时器回调：显示中且正在连接或有Turn时，转动符号前进一帧并重画；否则什么也不做。"""
+        if not self.display or (self._turn is None and self._connecting_since is None):
             return
         self._frame += 1
         self._render_line()
 
     def _render_line(self) -> None:
-        """按当前状态与各个计时起点重画这一行。"""
+        """按当前状态与各个计时起点重画这一行：正在连接时是连接提示，否则是Turn的运行提示。"""
+        if self._connecting_since is not None:
+            elapsed = monotonic() - self._connecting_since
+            self.update(connecting_text(self._waiting_for, elapsed, self._frame))
+            return
         self.update(
             activity_text(
                 self._status,

@@ -140,10 +140,13 @@ class StartRequest:
         workspace: 工作区目录的路径文本；`start`在后台线程里把它解析成真实存在的目录。
         resume_thread_id: `--resume`给出的Thread；None表示恢复客户端状态里上次选中的会话。
             给出的Thread不在当前工作区时`start`以`controller_thread_missing`失败。
+        connecting_note: 这次启动连接Agent Server要等什么的一句话（例如正在启动哪些MCP
+            Server），界面在连接期间显示；None表示没有特别要等的事。Controller不使用它。
     """
 
     workspace: str
     resume_thread_id: UUID | None = None
+    connecting_note: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

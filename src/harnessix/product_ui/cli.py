@@ -25,7 +25,11 @@ from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.endpoint_probe import EndpointProbe, probe_provider_endpoint
 from harnessix.product_config.errors import ProductConfigError
-from harnessix.product_config.mcp_status import mcp_doctor_lines
+from harnessix.product_config.mcp_status import (
+    mcp_doctor_lines,
+    mcp_startup_line,
+    trusted_mcp_servers,
+)
 from harnessix.product_config.product_contracts import (
     PreflightMode,
     ProductPreflightReport,
@@ -616,6 +620,8 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
             StartRequest(
                 workspace=str(workspace),
                 resume_thread_id=arguments.resume,
+                # Agent Server子进程继承本进程的环境，这里算出的就是它要启动的那些Server。
+                connecting_note=mcp_startup_line(trusted_mcp_servers(os.environ)),
             ),
         ).run()
     # 4. 界面没有安全关闭时以退出码2结束。

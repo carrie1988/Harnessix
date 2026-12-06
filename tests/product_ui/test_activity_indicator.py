@@ -7,7 +7,12 @@ from uuid import uuid4
 
 from textual.app import App, ComposeResult
 
-from harnessix.product_ui.activity_indicator import ActivityIndicator, activity_text
+from harnessix.product_ui.activity_indicator import (
+    ActivityIndicator,
+    activity_text,
+    connecting_text,
+)
+from harnessix.product_ui.controller import ControllerPhase, ProductControllerState
 from harnessix.product_ui.projection import ProductViewState, TransientItemStream, TurnProjection
 from tests.product_ui.test_tui_usability import _state, _thread
 
@@ -23,9 +28,21 @@ def test_activity_text_spins_and_counts() -> None:
     assert activity_text("executing_tools", 3, 0, streaming=False).startswith("⠋ 执行中")
 
 
+def test_connecting_text_says_what_startup_waits_for_and_for_how_long() -> None:
+    assert connecting_text(None, 3.9, 0) == "⠋ 正在连接 · 已等待 3 秒"
+    assert (
+        connecting_text("正在启动 2 个 MCP Server（git、time）", 75, 1)
+        == "⠙ 正在启动 2 个 MCP Server（git、time） · 已等待 1 分 15 秒"
+    )
+
+
 class _Host(App[None]):
+    def __init__(self, connecting_note: str | None = None) -> None:
+        super().__init__()
+        self._connecting_note = connecting_note
+
     def compose(self) -> ComposeResult:
-        yield ActivityIndicator()
+        yield ActivityIndicator(self._connecting_note)
 
 
 def _view(status: str, *, streaming: bool = False) -> ProductViewState:
@@ -69,6 +86,34 @@ async def test_indicator_moves_while_running_and_hides_when_waiting_or_done() ->
         done = replace(running, current_turn=replace(running.current_turn, status="completed"))
         indicator.follow(_state(done, 4))
         assert not indicator.display
+
+
+async def test_indicator_counts_the_wait_while_connecting_and_hides_once_ready(monkeypatch) -> None:
+    """MCP端到端测试P4：连接Agent Server的几十秒里界面没有任何动静，看起来像卡死。"""
+    from harnessix.product_ui import activity_indicator
+
+    clock = [100.0]
+    monkeypatch.setattr(activity_indicator, "monotonic", lambda: clock[0])
+    note = "正在启动 1 个 MCP Server（git）"
+    app = _Host(note)
+    async with app.run_test(size=(80, 10)) as pilot:
+        indicator = app.query_one(ActivityIndicator)
+        indicator.follow(ProductControllerState(phase=ControllerPhase.STARTING, revision=1))
+        await pilot.pause()
+        first = str(indicator.render())
+        assert indicator.display and first.endswith(f"{note} · 已等待 0 秒")
+        clock[0] += 12
+        await pilot.pause(0.4)
+        # 没有新快照时定时器照样重画：符号在转，等待时间在走。
+        later = str(indicator.render())
+        assert later.endswith(f"{note} · 已等待 12 秒") and later[0] != first[0]
+
+        indicator.follow(ProductControllerState(phase=ControllerPhase.READY, revision=2))
+        assert not indicator.display
+        # 之后的任务照常计时，不沿用连接期间的起点。
+        indicator.follow(_state(_view("calling_model"), 3))
+        await pilot.pause()
+        assert "思考中 · 已运行 0 秒" in str(indicator.render())
 
 
 async def test_elapsed_time_continues_across_an_approval_in_the_same_turn(monkeypatch) -> None:
