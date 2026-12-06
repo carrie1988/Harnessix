@@ -101,9 +101,9 @@ jobs:
       # 源码注释门禁：函数、类、字段、常量和模块级变量都要有完整注释，同 `make comments`。
       - run: uv run python scripts/code_comment_check.py
         if: ${{ !cancelled() }}
-      # 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块旧名，以及可读性、注释检查器
-      # 和质量棘轮自身的测试，同 `make structure`。
-      - run: uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py
+      # 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块旧名、模型协议种类只在
+      # `harnessix.models` 登记，以及可读性、注释检查器和质量棘轮自身的测试，同 `make structure`。
+      - run: uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py tests/governance/test_provider_kind_registry.py
         if: ${{ !cancelled() }}
       # 质量棘轮：与基线提交相比，阈值、批准清单、例外清单和 ruff/mypy 设置只能收紧，同 `make ratchet`。
       # 基线：Pull Request 用目标分支的基线提交；推送用推送前的分支头（`github.event.before`）。新分支的
