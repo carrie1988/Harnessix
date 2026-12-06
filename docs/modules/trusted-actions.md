@@ -78,6 +78,19 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   [`agent_gateway_output._nonzero_exit_feedback`](../../src/harnessix/trusted_actions/agent_gateway_output.py)只认v4的
   诊断预览（`_PREVIEW_VERSION`）。见[Process模块设计](processes.md)。
 
+## 当前增量：Skill工具失败时给模型固定的英文说明
+
+- [`agent_gateway_output._FAILURE_MESSAGES`](../../src/harnessix/trusted_actions/agent_gateway_output.py)登记七个Skill
+  错误码：`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、`skill_resource_not_found`、
+  `skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`。每条按ADR 0129的约定用英文，
+  先说发生了什么，再说最小的改法，例如`skill_name_conflict`要求按清单里的限定名（`user/<名字>`或
+  `workspace/<名字>`）重新调用，`skill_content_changed`要求不要重试、请用户重新启动Harnessix。
+- 0.10.0b65及以前这七个码给模型的只有通用说明“Trusted Action未成功；详细事实请查询审计记录”，模型在回答里
+  原样转述，也不知道该怎么改。2026-12-06的Skill端到端测试在三个平台上都看到了。
+- 说明是固定文本，不含Skill名称、路径或文件内容。对话区仍由`product_ui/tool_summary._ERRORS`按错误码显示中文原因。
+- 回归：`tests/skills/test_agent_tools.py`、`tests/product_ui/test_tool_summary.py`（每个有英文说明的Skill错误码在对话区都有
+  中文原因）。
+
 ## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
 
 - [`public_outcomes._PATCH_EXECUTE`](../../src/harnessix/trusted_actions/public_outcomes.py)（对账阶段沿用）登记`workspace_patch_recorded_by_old_version`，补丁执行与对账的结论保留这个码，不再被换成通用码；[`public_errors._GATEWAY_ERRORS`](../../src/harnessix/trusted_actions/public_errors.py)的`context`阶段登记同一码，固定消息“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”。回滚的规划上下文以此结束这一轮，此前是笼统的`trusted_action_context_failed`。

@@ -196,6 +196,42 @@ async def test_bad_requests_are_tool_failures_the_model_can_recover_from(
 
 
 @pytest.mark.asyncio
+async def test_skill_failures_tell_the_model_what_went_wrong_and_what_to_do_next(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """模型看到的失败说明写明原因和下一步。
+
+    0.10.0b64及以前这些失败都是同一句“Trusted Action未成功；详细事实请查询审计记录”，模型被问到
+    失败原因时会把这句话原样写进给用户的回答。
+    """
+    user, project = tmp_path / "user", tmp_path / "project"
+    write_skill(user, "review", name="review", body="body")
+    notes = write_skill(user, "notes", name="notes", body="body")
+    write_skill(project, "review", name="review", body="body")
+    for item in harness(tmp_path, workspace, ("user", user), ("workspace", project)):
+        missing = await item.run(SKILL_LOAD_TOOL, name="missing")
+        conflict = await item.run(SKILL_LOAD_TOOL, name="review")
+        denied = await item.run(SKILL_RESOURCE_TOOL, name="notes", path="../../etc/passwd")
+        absent = await item.run(SKILL_RESOURCE_TOOL, name="notes", path="absent.md")
+        notes.write_text("---\nname: notes\ndescription: x\n---\nEDITED\n", encoding="utf-8")
+        changed = await item.run(SKILL_LOAD_TOOL, name="notes")
+
+        expected = {
+            "skill_not_found": (missing, "exactly as it appears in the installed skills list"),
+            "skill_name_conflict": (conflict, "user/<name> or workspace/<name>"),
+            "skill_resource_path_denied": (denied, "resources list returned by skill.load"),
+            "skill_resource_not_found": (absent, "resources list returned by skill.load"),
+            "skill_content_changed": (changed, "tell the user to restart Harnessix"),
+        }
+        for code, (result, phrase) in expected.items():
+            assert error_of(result) == code
+            assert result.error is not None
+            message = result.error.message
+            assert phrase in message, (code, message)
+            assert message.isascii() and "Trusted Action" not in message
+
+
+@pytest.mark.asyncio
 async def test_same_name_in_two_roots_requires_the_qualified_name(
     tmp_path: Path, workspace: Path
 ) -> None:
