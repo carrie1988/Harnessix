@@ -102,7 +102,7 @@ flowchart TD
 ```
 
 “可证明”必须由稳定身份、持久事件和外部事实共同支持，不能由日志缺失、进程不存在或操作员直觉推出。当前
-产品的Route/Operation恢复由[`action_runtime.py`](../../src/harnessix/product_config/action_runtime.py)和
+产品的Route/Operation恢复由[`action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)和
 [`TrustedActionRouter`](../../src/harnessix/trusted_actions/router.py)执行；本节流程不表示存在独立Worker。
 
 ## 4. 旧Action Plane归档恢复边界
@@ -303,7 +303,7 @@ Artifact事实，不是数据合并；相关Action/Delivery/Process等其他数�
 | Patch | `patches/managed.py`、`patches/batch_execution.py` | [`tests/patches`](../../tests/patches/) |
 | Process | [`processes/supervisor.py`](../../src/harnessix/processes/supervisor.py) | [`tests/processes`](../../tests/processes/) |
 | 文件交付与默认Patch | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`delivery/trusted_action.py`](../../src/harnessix/delivery/trusted_action.py) | [`tests/delivery`](../../tests/delivery/)、[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
-| 产品Action冷启动恢复 | [`product_config/action_owner.py`](../../src/harnessix/product_config/action_owner.py)、[`product_config/action_runtime.py`](../../src/harnessix/product_config/action_runtime.py)、[`product_config/action_recovery.py`](../../src/harnessix/product_config/action_recovery.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、[`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
+| 产品Action冷启动恢复 | [`product_actions/action_owner.py`](../../src/harnessix/product_actions/action_owner.py)、[`product_actions/action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`product_actions/action_recovery.py`](../../src/harnessix/product_actions/action_recovery.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、[`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
 
 ## 13. 已知限制
 

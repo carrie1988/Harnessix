@@ -385,7 +385,7 @@ supersedes: []
 
 ## 当前增量：Skill清单命令（ADR 0125）
 
-`harnessix skills list [工作区]`由`skills_cli.py`解析参数，内容来自`product_config/skill_diagnostics.py`，使用与Agent启动相同的来源和解析规则，不读写状态库。
+`harnessix skills list [工作区]`由`skills_cli.py`解析参数，内容来自`product_actions/skill_diagnostics.py`，使用与Agent启动相同的来源和解析规则，不读写状态库。
 
 ## 当前增量：对话记录用人话描述工具调用（0.10.0b2）
 
@@ -1375,7 +1375,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 | 64 | `40b90d3b` 增量 | 2026-11-14 | 完成证据：检查命令退出0、但stderr末尾注明最后一个原生程序非零退出时，记为`failed_after_last_edit`并给出`last_native_returncode`（`verification._native_exit_code`，Beta Issue #27） |
 | 63 | `9dca9d42` 增量 | 2026-11-13 | 收尾之后还在等的审批由界面直接拒绝、不再弹窗（`approval_automation.wrap_up_requested`，ADR 0148第3版，Beta Issue #4） |
 | 62 | `1d8132c3` 增量 | 2026-11-13 | 多行粘贴不再只剩第一行：任务输入框、补充说明与回答问题的输入框改用`paste_input.PasteAwareInput`（Beta Issue #19） |
-| 61 | `76f7dfed` 增量 | 2026-11-13 | 一键收尾与检查点“收尾”的说明文本改为引用`product_config/wrap_up.py`的常量，宿主据此保证收尾（ADR 0148第2版，Beta Issue #4） |
+| 61 | `76f7dfed` 增量 | 2026-11-13 | 一键收尾与检查点“收尾”的说明文本改为引用`product_runtime/wrap_up.py`的常量，宿主据此保证收尾（ADR 0148第2版，Beta Issue #4） |
 | 50 | `49cf3d92` 增量 | 2026-11-13 | 运行时间检查点的定时器在界面已全部移除时直接返回，应用关闭时不再抛出`IndexError`（0.10.0b25） |
 | 60 | `458dda3e` 增量 | 2026-11-13 | 工作区信任与命令免询问规则的保存跨进程串行；记录写不进去时本次照常进入并提示，不出现Traceback（Beta Issue #15） |
 | 59 | `8b07c214` 增量 | 2026-11-13 | 选中的字保持原来的字色，选择背景按透明度叠加（`selection_painter`）；此前选中部分字色等于背景色，看不见 |
@@ -1436,7 +1436,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 ## 停机状态命令与在线产品界面的边界
 
 顶层[`cli.py`](../../src/harnessix/cli.py)新增`state`懒加载分派，委派
-[`state_backup_cli.py`](../../src/harnessix/product_config/state_backup/cli.py)的`backup`、`verify`、`restore`和`recover`命令。
+[`state_backup_cli.py`](../../src/harnessix/product_state/state_backup/cli.py)的`backup`、`verify`、`restore`和`recover`命令。
 该入口是停机维护命令，不启动TUI、App Server或Provider，也不引入第二个Action服务。
 在线`code`和`agent-server`命令、Agent Protocol及TUI交互保持原合同，不新增在线备份按钮。
 

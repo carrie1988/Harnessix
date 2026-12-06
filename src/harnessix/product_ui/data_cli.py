@@ -20,9 +20,9 @@ from typing import Any
 
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
-from harnessix.product_config.preflight.runner import run_product_preflight
-from harnessix.product_config.state_format.inspection import require_current_state_format
-from harnessix.product_config.state_owner.owner import product_state_owner, state_owner_anchor
+from harnessix.product_runtime.preflight.runner import run_product_preflight
+from harnessix.product_state.state_format.inspection import require_current_state_format
+from harnessix.product_state.state_owner.owner import product_state_owner, state_owner_anchor
 from harnessix.product_ui.cli import (
     _default_config,
     _default_state_directory,

@@ -30,7 +30,7 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
 )

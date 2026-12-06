@@ -391,7 +391,7 @@ b2c3 补齐完整恢复与取消：Runtime可从“ToolCall已提交但Session�
 
 - `CodingToolRuntime(..., git_executable=<绝对路径>)`才注册`git_status`和`git_diff`；模型不能提交仓库路径、revision、pathspec、Git配置或任意子命令；
 - Git固定禁用分页器、可选锁、Hook、fsmonitor、外部Diff和textconv，并要求工作区就是精确仓库根；状态最多200项，Diff返回最多48 KiB完整UTF-8前缀及已观察流摘要；
-- 旧`RunTestsAgentBridge`已删除；当前产品Profile由`product_config/process_action.py`和`eval_action.py`冻结为Trusted Action定义，经Execution Plan、Action Audit和Process Supervisor执行；
+- 旧`RunTestsAgentBridge`已删除；当前产品Profile由`product_actions/process_action.py`和`eval_action.py`冻结为Trusted Action定义，经Execution Plan、Action Audit和Process Supervisor执行；
 - 测试非零退出是确定的执行结果，返回`passed=false`供模型继续修复；启动/清理或输出证据不完整仍按Process failed/unknown语义处理；
 - 离线闭环已覆盖失败测试→读取Process Artifact→受管Patch审批→测试通过→Git状态/差异→最终回答；OpenAI与Anthropic官方SDK路径均不向模型wire泄漏固定argv和私有Action证据。
 

@@ -198,7 +198,7 @@ Profile或审批合同，也不将显式Engine宿主验证外推为Docker Deskto
 | 三平台强隔离发行 | 未完成 | 不可宣称支持 | 0.9.5发布门禁 |
 
 生产调用方包含[`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py)的显式Container Target与
-[`product_config/process_profile.py`](../../src/harnessix/product_config/process_profile.py)的固定Process Profile。
+[`product_actions/process_profile.py`](../../src/harnessix/product_actions/process_profile.py)的固定Process Profile。
 后者在Doctor及正式启动装配中探测引擎、镜像和资源，只广告可验证的Tool；没有配置Profile时不自动创建
 通用Shell或容器能力。Profile Store与Egress Gateway仍为显式宿主组合能力。
 `sandbox/__init__.py`不导出公共类型，调用方通过具体子模块导入。
@@ -1327,7 +1327,7 @@ handle_connect(request):
 | 真实Linux隔离 | Container/Process/Secret组合 | `ContainerProcessRuntime.start` | [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) | `test_real_container_enforces_read_only_no_network_limits_and_secret_boundary` |
 | 网络隔离负对照 | 同一实际接口、地址和路由检查 | `_NO_EXTERNAL_NETWORK` | 同上 | `test_network_boundary_check_rejects_real_bridge_container` |
 | 真实MCP Container | [`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py) | `McpContainerStdioTarget` | 同上 | `test_real_container_runs_mcp_stdio_with_frozen_sandbox_binding` |
-| 默认产品固定Profile | [`product_config/process_profile.py`](../../src/harnessix/product_config/process_profile.py)、[`process_action.py`](../../src/harnessix/product_config/process_action.py) | `probe_product_process_profile`、`ProductProcessActionExecutor` | [`test_product_process_profile.py`](../../tests/integration/test_product_process_profile.py) | 固定镜像、批准后运行、只读Workspace、输出Artifact |
+| 默认产品固定Profile | [`product_actions/process_profile.py`](../../src/harnessix/product_actions/process_profile.py)、[`process_action.py`](../../src/harnessix/product_actions/process_action.py) | `probe_product_process_profile`、`ProductProcessActionExecutor` | [`test_product_process_profile.py`](../../tests/integration/test_product_process_profile.py) | 固定镜像、批准后运行、只读Workspace、输出Artifact |
 
 ## 29. 测试设计与验证证据
 
@@ -1463,7 +1463,7 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
 
 ### 33.1 e5 Doctor与启动重复证明
 
-[`probe_product_process_profile_attestation`](../../src/harnessix/product_config/process_profile.py)为Doctor复用正式Container Engine、镜像和
+[`probe_product_process_profile_attestation`](../../src/harnessix/product_actions/process_profile.py)为Doctor复用正式Container Engine、镜像和
 Sandbox构造逻辑，但只接收平台Owner能力证明，不创建Process Lease或执行容器命令。报告只保存能力/Binding/Executor Evidence摘要与
 稳定省略原因，不暴露Engine绝对路径、argv、环境值或Secret。正式启动不会信任旧报告，而是以真实Supervisor重复证明并绑定
 `ContainerProcessRuntime`，从而把Doctor瞬时观察与可执行Owner严格分开。

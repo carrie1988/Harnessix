@@ -11,7 +11,7 @@
 事务与Route的绑定在每一步都重新核对：事务ID等于计划ID，来源快照等于Route冻结的快照，每个成员的
 前后像都能由模型提交的参数重新推出。被批准的Diff、Router冻结的计划与实际写入的内容因此是同一件事。
 
-本模块不负责：Review Artifact的发布（`product_config/workspace_patch_review.py`），
+本模块不负责：Review Artifact的发布（`product_actions/workspace_patch_review.py`），
 回滚（`rollback_action.py`）。
 """
 

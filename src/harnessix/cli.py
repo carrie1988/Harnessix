@@ -80,7 +80,7 @@ def _delegate_special_command(args: list[str]) -> bool:
         agent_main(args[1:])
         return True
     if args[0] == "agent-server":
-        from harnessix.product_config.cli import agent_server_main
+        from harnessix.product_runtime.cli import agent_server_main
 
         agent_server_main(args[1:])
         return True
@@ -110,12 +110,12 @@ def _delegate_special_command(args: list[str]) -> bool:
         exec_main(args[1:])
         return True
     if args[0] == "config":
-        from harnessix.product_config.cli import config_main
+        from harnessix.product_runtime.cli import config_main
 
         config_main(args[1:])
         return True
     if args[0] == "state":
-        from harnessix.product_config.state_backup.cli import state_main
+        from harnessix.product_state.state_backup.cli import state_main
 
         state_main(args[1:])
         return True

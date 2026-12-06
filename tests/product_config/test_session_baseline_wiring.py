@@ -9,7 +9,7 @@ import pytest
 
 from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_config.server import run_product_stdio
+from harnessix.product_runtime.server import run_product_stdio
 from harnessix.tools.git_contracts import GitStatusOutput
 from tests.product_config.conftest import write_config
 from tests.product_config.test_server_and_cli import _credentials
@@ -20,7 +20,7 @@ from tests.tools.test_git import _git, _repository
 async def test_product_runtime_observes_pre_existing_changes_through_its_git_reader(
     tmp_path: Path, config: ProductConfigV2, monkeypatch: pytest.MonkeyPatch, with_git: bool
 ) -> None:
-    from harnessix.product_config import server
+    from harnessix.product_runtime import server
 
     _credentials(monkeypatch)
     workspace = tmp_path / "workspace"

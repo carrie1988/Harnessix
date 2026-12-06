@@ -10,7 +10,7 @@ from harnessix.context.contracts import ContextBuildInput
 from harnessix.context.sources import WorkspaceContextSource
 from harnessix.context.turn_stable_source import _MAX_THREADS, TurnStableContextSource
 from harnessix.domain.cancellation import CancelToken
-from harnessix.product_config.agent_context import build_product_agent_context
+from harnessix.product_runtime.agent_context import build_product_agent_context
 
 
 def _request(root: Path, thread: UUID, turn: UUID, step: int) -> ContextBuildInput:

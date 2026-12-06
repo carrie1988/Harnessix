@@ -1674,10 +1674,10 @@ Target可能长期保存Prepared对象，旧Probe与transport文字字段都不�
   [`mcp_trust.py`](../../src/harnessix/product_config/mcp_trust.py)保存指纹；
   [`mcp_status.py`](../../src/harnessix/product_config/mcp_status.py)汇总状态，供`harnessix mcp list`、`code doctor`和会话启动共用。
   只有`env`里引用的值作为秘密参与输出脱敏。
-- [`mcp_composition.py`](../../src/harnessix/product_config/mcp_composition.py)把每个工具注册为外部写入、高风险、需审批，
+- [`mcp_composition.py`](../../src/harnessix/product_actions/mcp_composition.py)把每个工具注册为外部写入、高风险、需审批，
   Server的只读标注与描述不参与；资源声明为该Server的外部写入。调用发出后的失败报告为结果未知，
   Reconcile固定返回人工处理，不重放。描述加`[MCP <id>]`前缀并截断到2048字符。
-- [`extension_composition.py`](../../src/harnessix/product_config/extension_composition.py)把Skill与MCP作为一个扩展资源交给
+- [`extension_composition.py`](../../src/harnessix/product_actions/extension_composition.py)把Skill与MCP作为一个扩展资源交给
   产品Action运行时；单个Server连接失败只记录原因，不阻塞会话。
 - 1.0不读仓库内配置，不支持远端MCP、resources、prompts、sampling。会话中断时在途的MCP调用不在启动恢复范围内，不会重放。
 

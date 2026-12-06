@@ -26,6 +26,7 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
+from harnessix.product_actions.process_profile import probe_product_process_profile
 from harnessix.product_config.action_codec import (
     canonical_product_action_config_bytes,
     load_product_action_config,
@@ -36,20 +37,19 @@ from harnessix.product_config.action_contracts import (
     build_product_process_profile,
 )
 from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
-from harnessix.product_config.agent_context import (
+from harnessix.product_config.codec import load_product_config
+from harnessix.product_config.contracts import ProductConfigSnapshot, ProductConfigV2
+from harnessix.product_config.store import SQLiteProductConfigStore
+from harnessix.product_runtime.agent_context import (
     _PLANNING_INSTRUCTIONS,
     _REGEX_CODING_INSTRUCTIONS_VERSION,
     ProductAgentContext,
     _coding_instructions,
 )
-from harnessix.product_config.cli import config_main
-from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot, ProductConfigV2
-from harnessix.product_config.model_identity import MODEL_IDENTITY_SOURCE
-from harnessix.product_config.process_profile import probe_product_process_profile
-from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.session_key.binding import open_product_session_binding
-from harnessix.product_config.store import SQLiteProductConfigStore
+from harnessix.product_runtime.cli import config_main
+from harnessix.product_runtime.model_identity import MODEL_IDENTITY_SOURCE
+from harnessix.product_runtime.server import run_product_stdio
+from harnessix.product_state.session_key.binding import open_product_session_binding
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     PublicApprovalDecision,
@@ -157,8 +157,8 @@ async def test_windows_product_sdk_git_diff_uses_private_redacted_owner(
         assert "[REDACTED]" in result.output["text"]
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -178,7 +178,7 @@ async def test_windows_product_sdk_git_diff_uses_private_redacted_owner(
     # 首次读取另有一次换行设置探测（tools/git_line_endings），之后复用其结果。
     assert len(captures) == 3 * 3 + 1
     assert all(CANARY.encode() not in capture.read_bytes() for capture in captures)
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -201,8 +201,8 @@ async def test_windows_product_sdk_git_diff_uses_private_redacted_owner(
     from hashlib import sha256
     from uuid import uuid4
 
-    from harnessix.product_config.state_backup.files import PrivateStateTree, write_new
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_backup.files import PrivateStateTree, write_new
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     original_key = (state / "session-auth/key.v1").read_bytes()
     marker = b"post-backup-private-state"
@@ -230,7 +230,7 @@ async def test_windows_product_sdk_git_diff_uses_private_redacted_owner(
         assert len(bundle.requests) == 2  # 只恢复旧事实，不重放原Git或请求新模型。
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", reopen)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", reopen)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -368,7 +368,7 @@ async def test_product_server_rejects_action_config_changed_after_preflight(
     )
 
     monkeypatch.setattr(
-        "harnessix.product_config.server.load_product_action_config",
+        "harnessix.product_runtime.server.load_product_action_config",
         lambda _path: changed,
     )
     with pytest.raises(KernelError) as error:
@@ -428,8 +428,8 @@ async def test_product_server_model_catalog_reflects_verified_workspace_patch(
             raise AssertionError("默认产品Turn未在有界时间内完成")
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -543,10 +543,10 @@ async def test_product_server_catalog_includes_only_verified_process_profile(
             raise AssertionError("默认产品Turn未在有界时间内完成")
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     monkeypatch.setattr(
-        "harnessix.product_config.action_runtime.probe_product_process_profile",
+        "harnessix.product_actions.action_runtime.probe_product_process_profile",
         probe,
     )
     await run_product_stdio(
@@ -714,8 +714,8 @@ async def test_product_server_sdk_approves_review_and_applies_workspace_patch(
             assert "execution_plan_stale" in failures
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -805,7 +805,7 @@ async def test_provider_construction_failure_does_not_activate_config(
     async def fail_build(*_args: object, **_kwargs: object) -> None:
         raise KernelError("product_provider_unavailable", "Provider构造失败")
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", fail_build)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", fail_build)
     with pytest.raises(KernelError) as error:
         await run_product_stdio(
             config_path=path,
@@ -853,7 +853,7 @@ async def test_session_initialization_failure_never_constructs_provider_bundle(
     async def fail_initialize(_store: SQLiteSessionStore) -> None:
         raise KernelError("storage_unavailable", "Session初始化失败")
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
     monkeypatch.setattr(SQLiteSessionStore, "initialize", fail_initialize)
     with pytest.raises(KernelError) as error:
         await run_product_stdio(
@@ -995,7 +995,7 @@ def test_config_cli_redacts_unexpected_exception(
     def fail(_path: str) -> None:
         raise RuntimeError(CANARY)
 
-    monkeypatch.setattr("harnessix.product_config.cli.load_product_config", fail)
+    monkeypatch.setattr("harnessix.product_runtime.cli.load_product_config", fail)
     with pytest.raises(SystemExit) as failure:
         config_main(["diagnose", "--config", "/missing"])
     assert failure.value.code == 2
@@ -1011,7 +1011,7 @@ def test_config_cli_redacts_unexpected_exception(
 
 def test_profile_chain_shares_the_smallest_declared_context_window() -> None:
     from harnessix.product_config.contracts import ModelProfile
-    from harnessix.product_config.server import _chain_context_window
+    from harnessix.product_runtime.server import _chain_context_window
 
     def profile(profile_id: str, window: int | None) -> ModelProfile:
         return ModelProfile(
@@ -1034,7 +1034,7 @@ async def _served_context_options(
     action_config: Path | None = None,
 ) -> tuple[dict[str, object], ProductAgentContext]:
     """启动产品Server并截获Context装配参数与结果；协议循环不运行。"""
-    from harnessix.product_config import server
+    from harnessix.product_runtime import server
 
     _credentials(monkeypatch)
     workspace = tmp_path / "workspace"
@@ -1105,7 +1105,7 @@ async def _served_runtime_options(
     unattended: bool = False,
 ) -> dict[str, object]:
     """启动产品Server并截获AgentRuntime的装配参数；协议循环不运行。"""
-    from harnessix.product_config import server
+    from harnessix.product_runtime import server
 
     _credentials(monkeypatch)
     workspace = tmp_path / "workspace"
@@ -1210,8 +1210,8 @@ async def test_an_unattended_turn_starts_with_the_limits_the_client_set(
                 public_user_messages.append((content.origin, content.text))
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -1294,8 +1294,8 @@ async def test_product_server_calibrates_compaction_only_for_declared_windows(
 
 def test_native_command_backends_select_instructions_that_match_them() -> None:
     """只按实际验证通过的原生命令后端选择指令；外部边界从不得到本机沙箱指令。"""
-    from harnessix.product_config.native_process import native_tool_name
-    from harnessix.product_config.server import _native_instructions
+    from harnessix.product_actions.native_process import native_tool_name
+    from harnessix.product_runtime.server import _native_instructions
     from tests.product_config.test_native_process_profile import native_profile
 
     profiles = {
@@ -1324,7 +1324,7 @@ async def test_product_server_gives_external_boundary_commands_their_own_instruc
     asserted: bool,
 ) -> None:
     """外部边界命令经环境断言验证后才可用，此时系统指令换成外部边界版本；未断言时没有命令工具。"""
-    from harnessix.product_config.native_process import EXTERNAL_BOUNDARY_ENVIRONMENT
+    from harnessix.product_actions.native_process import EXTERNAL_BOUNDARY_ENVIRONMENT
     from tests.product_config.test_native_process_profile import native_profile
 
     if asserted:

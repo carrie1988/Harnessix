@@ -15,8 +15,8 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectCla
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.action_composition import build_fixed_product_action_environment
-from harnessix.product_config.mcp_composition import open_product_mcp
+from harnessix.product_actions.action_composition import build_fixed_product_action_environment
+from harnessix.product_actions.mcp_composition import open_product_mcp
 from harnessix.product_config.mcp_config import load_mcp_config, resolve_mcp_server
 from harnessix.product_config.mcp_status import mcp_server_statuses, trusted_mcp_servers
 from harnessix.product_config.mcp_trust import mcp_trust_path, trust_mcp_server

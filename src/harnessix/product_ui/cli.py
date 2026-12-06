@@ -3,7 +3,7 @@
 子命令`configure`、`doctor`、`approvals`在这里分派，默认行为是打开全屏终端界面。其他入口
 （`exec`、`data`）也使用这里的约定：默认配置文件、默认状态目录、Agent Server的启动命令。
 
-本模块不负责：预检项本身（`product_config.preflight`）、界面与交互（`app`、`controller`）、
+本模块不负责：预检项本身（`product_runtime.preflight`）、界面与交互（`app`、`controller`）、
 Agent Server的实现。
 """
 
@@ -25,12 +25,15 @@ from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.endpoint_probe import EndpointProbe, probe_provider_endpoint
 from harnessix.product_config.errors import ProductConfigError
 from harnessix.product_config.mcp_status import mcp_doctor_lines
-from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import (
     PreflightMode,
     ProductPreflightReport,
 )
 from harnessix.product_config.zero_config import zero_config_wanted
+from harnessix.product_runtime.preflight.runner import (
+    ProductPreflightRequest,
+    run_product_preflight,
+)
 from harnessix.product_ui.activation import activation_arguments
 from harnessix.product_ui.approval_automation import ApprovalAutomation
 from harnessix.product_ui.approval_rules import CommandRules, rules_path

@@ -190,7 +190,7 @@ Provider实现或控制操作系统的主体。它也不对Secret Source和值�
 | 3 | [`redaction.py`](../../src/harnessix/secrets/redaction.py) | `secret_patterns`、`StreamingSecretRedactor` | 理解精确模式集合与跨Chunk状态机 |
 | 4 | [`guard.py`](../../src/harnessix/secrets/guard.py) | `SecretLeakGuard` | 理解结构化值替换、键拒绝、节点/深度/字节限制 |
 | 5 | [`execution/contracts.py`](../../src/harnessix/execution/contracts.py) | `SecretVersionBinding`、`ExecutionPlan` | 理解持久计划如何绑定目标和批准 |
-| 6 | [`product_config/runtime.py`](../../src/harnessix/product_config/runtime.py) | `environment_secret_provider`、`_resolve_provider` | 理解默认模型Provider凭据路径 |
+| 6 | [`product_runtime/provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `environment_secret_provider`、`_resolve_provider` | 理解默认模型Provider凭据路径 |
 | 7 | [`processes/supervisor.py`](../../src/harnessix/processes/supervisor.py) | `PosixProcessSupervisor._start_bound` | 理解明文如何通过内存控制管道到独立Owner |
 | 8 | [`processes/owner_output.py`](../../src/harnessix/processes/owner_output.py) | `CapturedProcessOutput` | 理解先脱敏、再计量、摘要和落盘 |
 | 9 | [`sandbox/container.py`](../../src/harnessix/sandbox/container.py) | `PreparedContainerLaunch`、`ContainerCommandBuilder.prepare` | 理解值不进argv和Container CLI环境边界 |
@@ -496,7 +496,7 @@ flowchart TD
 
 ## 15. 默认Product Config凭据路径
 
-默认`agent-server`通过[`run_product_stdio`](../../src/harnessix/product_config/server.py)执行以下流程：
+默认`agent-server`通过[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)执行以下流程：
 
 ```mermaid
 sequenceDiagram
@@ -944,7 +944,7 @@ on later construction failure:
 | MCP结果替换 | [`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py) | `_normalize_call_result` | [`test_runtime_actions.py`](../../tests/mcp/test_runtime_actions.py) | `test_tool_result_is_redacted_before_crossing_action_boundary` |
 | Skill输出阻断 | [`skills/actions.py`](../../src/harnessix/skills/actions.py) | `_SkillExecutor.execute` | [`skills/test_runtime.py`](../../tests/skills/test_runtime.py) | `test_secret_canary_in_skill_output_is_blocked_by_action_boundary` |
 | Hook不获得Secret能力 | Trusted Action Policy/Hook组合 | `TrustedCodingPolicy.evaluate` | 同上 | `test_hook_action_requiring_secret_or_approval_fails_closed` |
-| Product API Key显式注入 | [`product_config/runtime.py`](../../src/harnessix/product_config/runtime.py) | `_resolve_provider`、`default_provider_factory` | [`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py) | OpenAI/Anthropic显式凭据且事件无Canary |
+| Product API Key显式注入 | [`product_runtime/provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `_resolve_provider`、`default_provider_factory` | [`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py) | OpenAI/Anthropic显式凭据且事件无Canary |
 | 离线诊断不暴露值 | 同上 | `diagnose_configuration` | [`product_config/test_runtime.py`](../../tests/product_config/test_runtime.py) | `test_diagnostics_are_offline_bounded_and_do_not_expose_secret` |
 | 配置Source唯一性 | [`product_config/contracts.py`](../../src/harnessix/product_config/contracts.py) | `ProductConfigV2.valid_graph` | [`test_contracts_and_codec.py`](../../tests/product_config/test_contracts_and_codec.py) | `test_rejects_multiple_secret_references_for_same_environment_variable` |
 | Action v1未接线 | [`processes/action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/processes/action_executor.py) | `ProcessActionExecutor.execute` | [`test_action_executor.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/processes/test_action_executor.py) | `test_secret_refs_fail_after_approval_without_launch` |

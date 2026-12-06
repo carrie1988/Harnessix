@@ -5,7 +5,7 @@ import json
 import pytest
 
 from harnessix.domain.cancellation import CancelToken
-from harnessix.product_config.agent_context import build_product_agent_context
+from harnessix.product_runtime.agent_context import build_product_agent_context
 from tests.product_config.test_agent_context import _request
 
 

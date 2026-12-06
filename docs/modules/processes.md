@@ -72,7 +72,7 @@ supersedes: []
 - [`public_output.py`](../../src/harnessix/processes/public_output.py)删除v1纯摘要与v2、v3的公开合同及
   `MAX_PROCESS_PREVIEW_STREAM_BYTES`；`_PublicProcessOutputFields`与`PublicProcessStreamTail`只作为v4的基类保留。
   三个Schema（`public-process-output-summary-v1/v2/v3`）随之删除，v4 Schema逐字节不变。
-- 容器与宿主命令的Owner重建（`product_config/process_action.py`、`host_process_action.py`）重建v4后与审计记录的
+- 容器与宿主命令的Owner重建（`product_actions/process_action.py`、`host_process_action.py`）重建v4后与审计记录的
   公开输出摘要直接比较，不再依次尝试更早的版本；Artifact读取与公开校验只接受v4。0.10.0b1之前审计的v1～v3输出
   因此以`trusted_action_output_mismatch`或`artifact_corrupt`拒绝；产品只写过v4（v1带`passed`的评测动作已删除）。
 - 归档文档`trusted-process-output/v1`（首行摘要与Base64分片）是唯一的归档格式，不受影响。
@@ -257,7 +257,7 @@ sequenceDiagram
 | `diagnostic_preview.stdout/stderr` | 各流`text`、`size_bytes`、`truncated`；最多1024 UTF-8字节，`truncated`按已观察字节判断，不等同于归档`complete` |
 | `text=null` | 归档前缀含非法UTF-8或非显示控制字符时不替换字节、不展示伪造文本；模型仍可用原Artifact分页 |
 | 原文档 | [`trusted_output.py`](../../src/harnessix/processes/trusted_output.py)：文档及Base64分片保持v1、原规范字节及SHA；多字节文本只在完整字符处截断 |
-| 审计与恢复 | [`process_action.py`](../../src/harnessix/product_config/process_action.py)：新执行的预览进入原输出Hash；重建结果与审计Hash不符则拒绝，无重新执行（ADR 0200起只重建v4） |
+| 审计与恢复 | [`process_action.py`](../../src/harnessix/product_actions/process_action.py)：新执行的预览进入原输出Hash；重建结果与审计Hash不符则拒绝，无重新执行（ADR 0200起只重建v4） |
 | 读取与公开 | [`action_output_store.py`](../../src/harnessix/artifacts/action_output_store.py)按v4重建并精确比较；[`public_outcomes.py`](../../src/harnessix/trusted_actions/public_outcomes.py)只用v4闭合DTO并核对计划、Hash |
 
 核心流程为：`验真Owner流 → 构造原归档 → 派生v2预览 → 终态审计 → Owner重建与双Hash复核
@@ -268,7 +268,7 @@ Secret扫描仍覆盖整个归档双流，包括预览之外及分片边界，�
 
 ### 指令、测试与验收边界
 
-共享[`agent_context.py`](../../src/harnessix/product_config/agent_context.py)升至v6：先用预览，截断、
+共享[`agent_context.py`](../../src/harnessix/product_runtime/agent_context.py)升至v6：先用预览，截断、
 null或诊断不足时再读日志；正文2745 UTF-8字节，仍小于原2751护栏。它不是自动跳过验证的规则。
 三个新增测试文件覆盖UTF-8边界、控制字符、双流、公示字段/Hash篡改、原v1恢复、取消/期限、
 Owner缺失、Secret跨分片及预览外拒绝；实际Product批准链和分页均有回归，不将模拟Owner当作容器验收。
@@ -1329,7 +1329,7 @@ flowchart LR
 
 ### 28.1 默认产品固定Profile适配
 
-[`ProductProcessActionExecutor`](../../src/harnessix/product_config/process_action.py)把Agent公共`profile/selectors`调用适配为
+[`ProductProcessActionExecutor`](../../src/harnessix/product_actions/process_action.py)把Agent公共`profile/selectors`调用适配为
 `ExecutionPlanV2 + ContainerExecutionSpec + ProcessSpec`，再复用本节的Supervisor和Lease。`process_id`与Action `plan_id`相同，
 使Router Audit、Execution Approval、Process Lease和输出Artifact可以按同一稳定身份对账。
 
@@ -1777,7 +1777,7 @@ function agent_observe(plan):
 
 ### 41.1 e5无状态证明与旧Profile恢复
 
-e5把固定Profile探测拆为[`AttestedProductProcessProfile`](../../src/harnessix/product_config/process_profile.py)和
+e5把固定Profile探测拆为[`AttestedProductProcessProfile`](../../src/harnessix/product_actions/process_profile.py)和
 `VerifiedProductProcessProfile`。Doctor只构造前者：验证平台Owner实现、Container Engine、不可变镜像、Sandbox、资源和Secret版本，
 但不创建`ContainerProcessRuntime`、Lease数据库或业务进程；正式启动才把同一证明与平台Supervisor绑定为后者。
 
@@ -1790,7 +1790,7 @@ e5把固定Profile探测拆为[`AttestedProductProcessProfile`](../../src/harnes
 
 [`PosixProcessSupervisor`](../../src/harnessix/processes/supervisor.py)与`WindowsProcessSupervisor`共享的观察层新增
 `active_leases()`，只返回Lease Store中当前非终态的严格`ProcessLease`副本，不返回PID、输出正文、命令或控制句柄。产品恢复扫描
-通过最小[`ProductProcessSupervisor`](../../src/harnessix/product_config/action_runtime_types.py)协议使用该清单，避免恢复模块依赖具体
+通过最小[`ProductProcessSupervisor`](../../src/harnessix/product_actions/action_runtime_types.py)协议使用该清单，避免恢复模块依赖具体
 平台实现。
 
 扫描按`lease.plan_id`匹配`executor_id`前缀为`product.process-profile.`的Action Route。只有Route处于
@@ -1874,7 +1874,7 @@ Gateway核对Output SHA及ArtifactRef SHA，但Shape验证不替代Owner字节�
 [`SQLiteProcessLeaseStore`](../../src/harnessix/processes/supervision_store.py)新增只读构造模式，不准备目录或执行DDL。
 完整备份可携带原Process Lease库和受管Run目录；缺少相应库的输出文件不能被接纳。
 原Lease的执行计划、Owner身份、回执HMAC及stdout/stderr摘要由
-[`state_backup_records.py`](../../src/harnessix/product_config/state_backup/records.py)核验。
+[`state_backup_records.py`](../../src/harnessix/product_state/state_backup/records.py)核验。
 
 运行中Process事实拒绝形成停机备份；终态和`UNKNOWN`按原事实保存。
 验真不构造Supervisor，不读取历史PID的当前系统归属，不杀进程，也不再次执行命令。
@@ -1969,7 +1969,7 @@ Git交付基准读取用途已于2026-11-30删除（见[Tools模块设计](tools
 [`Supervisor`](../../src/harnessix/processes/supervisor.py)的私有终态读取端口重新核验MAC，
 并与原退出Lease的身份、时间、退出原因、发布观察及已接受序号交叉核对；终态缓存不能代替原件认证。
 这个终态读取端口原先只供Git交付基准取用原始观察；交付基准删除后，产品代码不再调用它，只有测试用它核对回执。
-[`完整备份Reader`](../../src/harnessix/product_config/state_backup/records.py)共用双版本解析，
+[`完整备份Reader`](../../src/harnessix/product_state/state_backup/records.py)共用双版本解析，
 恢复保留原Receipt字节、只校验现有文件、不按PID控制或重放进程。含v2的新状态不能广告可供旧Reader降级恢复。
 
 总体及详细设计、字段、伪代码、失败矩阵和原生验收条件见

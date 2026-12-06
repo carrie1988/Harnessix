@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from harnessix.product_config.command_rules import (
+from harnessix.product_actions.command_rules import (
     ShellFamily,
     allowed_relative_path,
     read_only_paths,

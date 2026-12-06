@@ -97,7 +97,7 @@ class ClaimedActionOperation(ContractModel):
     token: Revision = Field(repr=False)
 
 
-# 由产品启动恢复扫描（product_config/action_recovery.py）在核对审计库、Execution Plan库、Session、
+# 由产品启动恢复扫描（product_actions/action_recovery.py）在核对审计库、Execution Plan库、Session、
 # Process与Artifact之后生成，并存入产品Action库。只有计数，不含任何标识。
 # 校验器保证：补写与不一致的Execution Plan数之和不超过扫描的Route数；过期Operation数不超过
 # 活跃Operation数；report_sha256与内容一致。

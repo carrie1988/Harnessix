@@ -13,12 +13,12 @@ from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, Work
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionRecordV2
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.execution.versioned_contracts import ExecutionPlanV3
-from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.state_backup.operations import (
+from harnessix.product_runtime.server import run_product_stdio
+from harnessix.product_state.state_backup.operations import (
     backup_product_state,
     verify_product_backup,
 )
-from harnessix.product_config.state_restore.operations import restore_product_state
+from harnessix.product_state.state_restore.operations import restore_product_state
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     PublicApprovalDecision,
@@ -154,9 +154,9 @@ async def test_default_authenticated_sdk_patch_rollback_reopen_backup_and_restor
         finally:
             await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
     for drive in (first, reopened):
-        monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+        monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
         await run_product_stdio(
             config_path=path,
             profile_id=None,
@@ -176,7 +176,7 @@ async def test_default_authenticated_sdk_patch_rollback_reopen_backup_and_restor
     )
     assert restored.backup_id == manifest.backup_id
     assert (state / "session-auth/key.v1").read_bytes() == key
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", reopened)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", reopened)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -223,8 +223,8 @@ async def test_default_sdk_waiting_cancel_preserves_complete_prepared_history(
         finally:
             await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,
@@ -302,8 +302,8 @@ async def test_default_sdk_workspace_drift_while_approval_is_open(
         finally:
             await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,

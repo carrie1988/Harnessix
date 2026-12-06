@@ -836,9 +836,9 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 - **剩余边界**：e3交付时尚未提供产品启动前全局在途Route扫描、固定Container Process、远端租户身份或自动支持包。前两项已由e4/e5关闭；审批后来源漂移会保守保留Route为`ready`且不产生文件效果，必须创建新提案；统一可靠性统计仍由0.9.3关闭。
 
 实现入口见[`delivery/trusted_action.py`](../src/harnessix/delivery/trusted_action.py)、
-[`product_config/workspace_patch_review.py`](../src/harnessix/product_config/workspace_patch_review.py)、
+[`product_actions/workspace_patch_review.py`](../src/harnessix/product_actions/workspace_patch_review.py)、
 [`artifacts/action_review_store.py`](../src/harnessix/artifacts/action_review_store.py)和
-[`product_config/server.py`](../src/harnessix/product_config/server.py)。攻击与恢复回归见
+[`product_runtime/server.py`](../src/harnessix/product_runtime/server.py)。攻击与恢复回归见
 [`test_trusted_action_patch.py`](../tests/delivery/test_trusted_action_patch.py)及
 [`test_server_and_cli.py`](../tests/product_config/test_server_and_cli.py)。完整合同与时序以
 [0.9.1e详细设计](changes/m09-1e-default-trusted-action-composition.md)为准。
@@ -866,8 +866,8 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 
 源码入口见[`action_codec.py`](../src/harnessix/product_config/action_codec.py)、
 [`action_store.py`](../src/harnessix/product_config/action_store.py)、
-[`action_runtime.py`](../src/harnessix/product_config/action_runtime.py)和
-[`server.py`](../src/harnessix/product_config/server.py)。攻击与恢复回归见
+[`action_runtime.py`](../src/harnessix/product_actions/action_runtime.py)和
+[`server.py`](../src/harnessix/product_runtime/server.py)。攻击与恢复回归见
 [`test_action_config_runtime.py`](../tests/product_config/test_action_config_runtime.py)、
 [`test_action_runtime.py`](../tests/product_config/test_action_runtime.py)、
 [`test_preflight.py`](../tests/product_config/test_preflight.py)与

@@ -18,7 +18,7 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_catalog import ToolCatalog
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.wrap_up import WRAP_UP_STEER, WrapUpToolView
+from harnessix.product_runtime.wrap_up import WRAP_UP_STEER, WrapUpToolView
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import Item, Turn
 from tests.agent.helpers import RecordingTools, answer, tool_step

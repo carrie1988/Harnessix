@@ -47,7 +47,7 @@ APPROVED_EXCEPTIONS: dict[tuple[str, str], str] = {
         "harnessix.product_config.runtime_options",
     ): "运行选项",
     (
-        "harnessix.product_config.workspace_patch_source_contracts",
+        "harnessix.product_actions.workspace_patch_source_contracts",
         "harnessix.workspace.paths",
     ): "Workspace路径规范化与比较键",
     ("harnessix.smoke.contracts", "harnessix.models.config"): "模型Provider配置",

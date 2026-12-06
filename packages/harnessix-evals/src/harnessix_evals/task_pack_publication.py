@@ -16,14 +16,14 @@ from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.session_key.binding import (
+from harnessix.product_state.session_key.binding import (
     KEY_LOAD_TIMEOUT_SECONDS,
     open_product_session_binding,
 )
-from harnessix.product_config.session_key.codec import OwnedSessionKey
-from harnessix.product_config.state_backup.files import PrivateStateTree
-from harnessix.product_config.state_backup.validation import original_key
-from harnessix.product_config.state_owner.owner import ProductStateOwner, product_state_owner
+from harnessix.product_state.session_key.codec import OwnedSessionKey
+from harnessix.product_state.state_backup.files import PrivateStateTree
+from harnessix.product_state.state_backup.validation import original_key
+from harnessix.product_state.state_owner.owner import ProductStateOwner, product_state_owner
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.session.sqlite_history import AuthenticatedThreadHistory

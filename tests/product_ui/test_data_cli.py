@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.product_config.state_owner.owner import product_state_owner
+from harnessix.product_state.state_owner.owner import product_state_owner
 from harnessix.product_ui import data_cli
 from harnessix.product_ui.data_cli import (
     _all_threads,

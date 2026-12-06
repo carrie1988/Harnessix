@@ -45,7 +45,7 @@ supersedes: []
 ## 当前增量：迁移清单单一入口与冻结的当前格式（ADR 0200）
 
 - 新模块[`migration_catalog.py`](../../src/harnessix/session/migration_catalog.py)：`session_migrations()`按文件名顺序读出随程序发布的迁移（版本号、SQL文本、SHA-256），`current_migration_checksums()`给出当前完整集合；`CURRENT_EVENT_SCHEMA_VERSION`与`CURRENT_PROJECTION_VERSION`都是22。[`_apply_migrations`](../../src/harnessix/session/sqlite.py)改用这份清单，版本号、摘要算法与执行顺序都不变。
-- beta阶段当前格式冻结（32个迁移、事件v22、投影与Seal 22），不压缩迁移、不重新编号。产品打开`sessions.db`之前由[`product_config/state_format/session_store.py`](../../src/harnessix/product_config/state_format/session_store.py)只读判断，命中下列任一条即以`product_state_version_unsupported`拒绝、库不改动：已应用的迁移不是完整的32个（真子集或摘要不同；含更高版本时仍由本模块报`schema_too_new`）；签名检查点的投影版本低于22或缺少该字段；某个Thread序号1的事件低于v22；含`process_output`、`batch_plan`、`batch_effect`用途的Artifact。
+- beta阶段当前格式冻结（32个迁移、事件v22、投影与Seal 22），不压缩迁移、不重新编号。产品打开`sessions.db`之前由[`product_state/state_format/session_store.py`](../../src/harnessix/product_state/state_format/session_store.py)只读判断，命中下列任一条即以`product_state_version_unsupported`拒绝、库不改动：已应用的迁移不是完整的32个（真子集或摘要不同；含更高版本时仍由本模块报`schema_too_new`）；签名检查点的投影版本低于22或缺少该字段；某个Thread序号1的事件低于v22；含`process_output`、`batch_plan`、`batch_effect`用途的Artifact。
 - 本模块的兼容读取已删除（[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节）：只登记了前若干个迁移的库由Store以`schema_too_old`拒绝、库不改动（见12.1）；投影行版本不是22时，高于22报`projection_too_new`、低于22报`projection_too_old`；事件Seal的`event_schema_version`与检查点的`projection_version`只能是22（字段仍参与MAC，名字与取值不变），缺少字段或取其他值的Seal按`publication_history_unproven`拒绝；解析缓存不再按投影版本区分。
 - Artifact的来源认证（[`ArtifactPublicationSeal`](../../src/harnessix/session/store_publication.py)）的`artifact_purpose`只剩
   `tool_result`、`action_review`、`action_output`：已删除功能的`batch_plan`、`batch_effect`、`process_output`不再接受，
@@ -351,7 +351,7 @@ sequenceDiagram
 
 - `_apply_migrations`按文件名排序：`agent_migrations`为空的新库在初始化写事务内逐条执行全部迁移并登记版本与摘要；已有库只核对每个版本的SQL文本SHA-256，不补做任何迁移；
 - 库中登记了本程序没有的版本时以`schema_too_new`拒绝，已登记版本不是从1开始的连续整数时以`invalid_migration`拒绝，只登记了前若干个迁移（较早版本写入的库）时以`schema_too_old`拒绝，已登记版本的摘要与当前文件不同时以`migration_changed`拒绝；拒绝时初始化事务回滚，库不改动。产品在打开`sessions.db`之前已由旧数据预检给出`product_state_version_unsupported`与导出、清理的说明，`schema_too_old`是Store自身的兜底；
-- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_config/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了完整32个迁移、全部事件与投影都是版本22的库。
+- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_state/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了完整32个迁移、全部事件与投影都是版本22的库。
 
 很多迁移只有一条`SELECT 1;`：它们不改表，作用是登记一个新版本号，使不认识这个版本的旧程序以`schema_too_new`拒绝打开已经写入新版本Agent Event的库，而不是误读新事件或接管新状态（“推进最低Reader版本”）。这类迁移都不改写已有事件、投影或Artifact。
 

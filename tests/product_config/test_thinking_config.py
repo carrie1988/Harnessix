@@ -18,8 +18,8 @@ from harnessix.product_config.contracts import (
     product_config_digest,
 )
 from harnessix.product_config.product_contracts import ConfigurationDraft
-from harnessix.product_config.runtime import default_provider_factory
 from harnessix.product_config.wizard import build_product_config, thinking_preset
+from harnessix.product_runtime.provider_bundle import default_provider_factory
 from harnessix.product_ui.configure_cli import configure_main
 
 BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"

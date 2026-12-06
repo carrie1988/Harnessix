@@ -4,7 +4,7 @@
 没有显式配置代理时，本机回环与已声明的内网自托管端点直连。SOCKS等其他协议的代理暂不支持，按直连
 处理并由诊断提示。代理地址可能含账号密码，只在内存里使用，不写入配置、事件或日志。
 
-调用方：`product_config.runtime`构造真实Provider时选代理并注入传输；`product_config.endpoint_probe`
+调用方：`product_runtime.provider_bundle`构造真实Provider时选代理并注入传输；`product_config.endpoint_probe`
 探测端点时用同一规则选代理，并显示`unsupported_proxy_notice`的提示。
 """
 

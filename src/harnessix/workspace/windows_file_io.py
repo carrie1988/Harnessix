@@ -206,7 +206,7 @@ class WindowsFileOperations:
     """仅作用于调用方已经固定的Workspace父目录的Windows文件原语，不降级到按路径的replace/unlink。
 
     由交付事务（`delivery.windows_io`）、进程回执（`processes.windows_receipt`）与状态备份
-    （`product_config.state_backup.windows`）在持有`WindowsWorkspaceRoot`的前提下创建。
+    （`product_state.state_backup.windows`）在持有`WindowsWorkspaceRoot`的前提下创建。
     所有写操作都按句柄进行（同目录改名、按句柄删除），因此在检查与写入之间，
     路径被替换成链接或其他对象也不会让写入落到别处。本类不做路径校验与身份核对，
     那些由调用方的句柄链负责。

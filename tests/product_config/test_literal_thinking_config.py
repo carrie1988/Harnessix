@@ -14,9 +14,9 @@ import httpx
 import pytest
 
 from harnessix.domain.cancellation import CancelToken
-from harnessix.product_config import runtime as product_runtime
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.runtime import (
+from harnessix.product_runtime import provider_bundle as product_runtime
+from harnessix.product_runtime.provider_bundle import (
     build_provider_bundle,
     environment_secret_provider,
     select_profile,

@@ -766,7 +766,7 @@ flowchart TD
 
 [`rollback_workspace_patch`](../../src/harnessix/delivery/rollback_action.py)采用独立Tool Binding，
 只接受本认证Thread成功`apply_patch_batch`返回的原事务UUID；不接受正文、根或原批准。
-[`authorize_workspace_rollback`](../../src/harnessix/product_config/workspace_rollback.py)先核对原调用的
+[`authorize_workspace_rollback`](../../src/harnessix/product_actions/workspace_rollback.py)先核对原调用的
 Thread/Turn/Call确定性ID、配对成功效果、Router成功终态以及原Patch计划/事务，之后才允许逆向规划。
 跨Thread、Fork继承调用和未知UUID拒绝，不读取原Blob，不创建新Route。
 
@@ -1445,7 +1445,7 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
 在受管目录初始化、权限修改和DDL之前返回。候选库先通过Schema检查，再复用原Record/History Reader；
 该模式不会创建`blobs`目录或修复缺失文件。
 
-[`state_backup_records.py`](../../src/harnessix/product_config/state_backup/records.py)验证当前事务、连续历史版本、
+[`state_backup_records.py`](../../src/harnessix/product_state/state_backup/records.py)验证当前事务、连续历史版本、
 Plan身份及每个before/after文件引用的长度与SHA。所有受管Blob以原CAS路径复制并重新验真，
 单独复制事务数据库不构成完整备份。备份不得落入原认证Thread所属Git Workspace，避免原Key进入项目仓库。
 备份不写Workspace、不Commit、不回滚业务文件；整个产品状态恢复仍需后续独立实现。

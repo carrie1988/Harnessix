@@ -105,7 +105,7 @@ _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 class SkillSource:
     """一个受边界约束的Skill发现根目录。
 
-    由受信宿主创建（产品里由`product_config.skill_composition.product_skill_sources`给出用户目录
+    由受信宿主创建（产品里由`product_actions.skill_composition.product_skill_sources`给出用户目录
     与Workspace目录两个来源），交给`SkillRegistry`；创建时立即校验，创建后不可变。根目录之下的
     全部文件都不可信。
 
@@ -176,7 +176,7 @@ class SkillRegistry:
     本对象不缓存文件内容：每次`load`与`read_resource`都重新打开来源根并读取。目录快照与访问
     审计写入`store`，`store`归调用方所有，由调用方关闭。
 
-    由受信宿主创建（产品里由`product_config.skill_composition`与`skill_diagnostics`创建），被
+    由受信宿主创建（产品里由`product_actions.skill_composition`与`skill_diagnostics`创建），被
     `skills.actions`的执行器与模型工具使用。`discover`持有实例内的可重入锁，同一实例上的多次
     发现串行执行；`load`与`read_resource`不持锁，它们写审计时依赖`store`自己的事务。`store`是
     单线程SQLite连接，因此实例只应在创建`store`的线程上使用。

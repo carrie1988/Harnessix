@@ -47,7 +47,7 @@ class ThreadFact:
     """一个通过完整性核对的Thread投影：事件数与最大序号都等于投影序号、行内摘要与原文一致、
     结构可解析且身份与行一致；认证Store另验过原投影Seal后才解析。
 
-    由`load_thread_facts`创建，供容量扫描与状态备份校验（`product_config.state_backup.validation`）
+    由`load_thread_facts`创建，供容量扫描与状态备份校验（`product_state.state_backup.validation`）
     使用；不可变。
 
     Attributes:

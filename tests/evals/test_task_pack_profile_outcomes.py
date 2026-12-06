@@ -9,7 +9,7 @@ from harnessix_evals.task_pack_trial import _profile_observations
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.domain.digests import digest
 from harnessix.domain.errors import AgentFailure, KernelError
-from harnessix.product_config.process_action import decode_run_profile
+from harnessix.product_actions.process_action import decode_run_profile
 from harnessix.thread.models import (
     ItemStatus,
     ToolResultContent,

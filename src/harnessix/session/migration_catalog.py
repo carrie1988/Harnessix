@@ -2,7 +2,7 @@
 
 `sessions.db`的表结构由`harnessix.session.migrations`里的迁移文件逐个建成，库里的`agent_migrations`
 表记下每个已应用版本的SQL摘要。本模块是这份清单的唯一读取入口：`session/sqlite.py`据此应用迁移，
-产品的旧数据预检（`product_config/state_format`）据此判断一个已有的库是不是由当前格式写成。
+产品的旧数据预检（`product_state/state_format`）据此判断一个已有的库是不是由当前格式写成。
 
 beta阶段的当前格式冻结为：32 个迁移、事件格式版本 22、投影版本 22（ADR 0200）。迁移文件一个字节都
 不能改（包括注释），否则已有用户的库在打开时以`migration_changed`拒绝。

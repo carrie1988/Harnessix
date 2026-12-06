@@ -10,9 +10,9 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.service import AgentServiceError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.runtime import build_provider_bundle
-from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.session_key.binding import open_product_session_binding
+from harnessix.product_runtime.provider_bundle import build_provider_bundle
+from harnessix.product_runtime.server import run_product_stdio
+from harnessix.product_state.session_key.binding import open_product_session_binding
 from harnessix.protocol.contracts import (
     EventsNextParams,
     EventsReplayParams,
@@ -89,8 +89,8 @@ async def test_default_root_guards_exported_queries_without_transport_proxy(
         finally:
             await server.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,

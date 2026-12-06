@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.session_key.windows_security import PrivateKeySecurity
+from harnessix.product_state.session_key.windows_security import PrivateKeySecurity
 from harnessix.workspace.windows_private_security import (
     PrivateStateSecurity,
     _AclSize,
@@ -151,7 +151,7 @@ def test_explicit_private_running_root_is_valid():
     "relative", ["session-auth/key.v1", "SESSION-AUTH/key.v1", "Session-Auth/.lock"]
 )
 def test_key_port_selection_is_case_insensitive_on_windows(relative):
-    from harnessix.product_config.state_backup.files import PrivateStateTree
+    from harnessix.product_state.state_backup.files import PrivateStateTree
 
     tree = object.__new__(PrivateStateTree)
     tree._windows, tree._windows_keys = object(), object()

@@ -7,8 +7,8 @@ import json
 
 import pytest
 
-from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
-from harnessix.product_config.state_backup import operations as backup
+from harnessix.product_state.session_key.windows_files import WindowsKeyFiles
+from harnessix.product_state.state_backup import operations as backup
 from tests.product_config.windows_backup_diagnostics import install_backup_diagnostics
 
 

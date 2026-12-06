@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from textual.app import App
 
-from harnessix.product_config.wrap_up import WRAP_UP_STEER
+from harnessix.product_runtime.wrap_up import WRAP_UP_STEER
 from harnessix.product_ui.controller import (
     ProductController,
     ProductControllerState,

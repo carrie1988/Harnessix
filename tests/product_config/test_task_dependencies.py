@@ -19,18 +19,18 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.processes.supervisor import PosixProcessSupervisor
-from harnessix.product_config import task_dependencies
+from harnessix.product_actions import task_dependencies
+from harnessix.product_actions.process_action import (
+    build_product_process_definition,
+    process_profile_descriptor,
+)
+from harnessix.product_actions.process_profile import probe_product_process_profile
+from harnessix.product_actions.task_dependencies import DependencyRoots, TaskDependencyEnvironments
 from harnessix.product_config.action_contracts import (
     ProductProcessProfile,
     build_product_process_profile,
 )
 from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.process_action import (
-    build_product_process_definition,
-    process_profile_descriptor,
-)
-from harnessix.product_config.process_profile import probe_product_process_profile
-from harnessix.product_config.task_dependencies import DependencyRoots, TaskDependencyEnvironments
 from harnessix.trusted_actions.contracts import ActionRoutePlan, CodingActionInvocation
 from harnessix.trusted_actions.router import ActionPlanningContext, TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

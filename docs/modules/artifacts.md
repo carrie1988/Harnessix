@@ -713,7 +713,7 @@ Artifact字段和状态属于本文；模型历史裁剪属于[Context模块设�
 
 ## 23. 0.9.1e1默认产品所有权与分页链
 
-默认产品在[`run_product_stdio`](../../src/harnessix/product_config/server.py)内创建一个绑定
+默认产品在[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)内创建一个绑定
 `SQLiteSessionStore`的`SQLiteArtifactStore`，并把同一对象交给`CodingToolRuntime`、`AgentRuntime`和
 `ScopedProtocolArtifactReader`。这保证Tool完整捕获、Session引用提交、模型历史校验和客户端分页读取共享同一数据库及同一
 Artifact身份，而不是由三个组件各自打开不一致的存储。

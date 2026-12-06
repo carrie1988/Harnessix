@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from harnessix.product_actions.workspace_patch_source_contracts import ProductGitDeliverySource
 from harnessix.product_config.action_contracts import (
     ProductActionCapabilityEvidence,
     ProductActionCapabilityReport,
@@ -26,7 +27,6 @@ from harnessix.product_config.product_contracts import (
     ConfigurationWriteReceipt,
     ProductPreflightReport,
 )
-from harnessix.product_config.workspace_patch_source_contracts import ProductGitDeliverySource
 
 
 def test_committed_product_config_schemas_match_runtime_contracts() -> None:

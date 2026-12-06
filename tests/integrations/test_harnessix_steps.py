@@ -29,8 +29,8 @@ from harnessix.domain.usage import (
 )
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config import server as product
-from harnessix.product_config.runtime import build_provider_bundle
+from harnessix.product_runtime import server as product
+from harnessix.product_runtime.provider_bundle import build_provider_bundle
 from harnessix.protocol.contracts import PublicBudget, PublicEvent
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport

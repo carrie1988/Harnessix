@@ -537,7 +537,7 @@ recover_route(route):
 
 ## 19. 源码与测试阅读路径
 
-1. [产品组合根](../src/harnessix/product_config/server.py)与[产品配置模块](modules/product-config.md)；
+1. [产品组合根](../src/harnessix/product_runtime/server.py)与[产品配置模块](modules/product-config.md)；
 2. [协议合同](../src/harnessix/protocol/contracts.py)、[App Server](../src/harnessix/app_server/server.py)和
    [Agent SDK](../src/harnessix/sdk/agent_client.py)；
 3. [Agent Runtime](../src/harnessix/agent/runtime.py)、[Reducer](../src/harnessix/thread/reducer.py)和

@@ -12,7 +12,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor, utc_now
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore
-from harnessix.product_config.action_catalog import (
+from harnessix.product_actions.action_catalog import (
     ProductActionCatalog,
     ProductActionCatalogEntry,
 )

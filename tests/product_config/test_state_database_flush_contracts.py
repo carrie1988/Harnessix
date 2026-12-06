@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.product_config.state_backup import operations as backup
+from harnessix.product_state.state_backup import operations as backup
 from harnessix.session.maintenance_io import MaintenanceIOControl
 
 

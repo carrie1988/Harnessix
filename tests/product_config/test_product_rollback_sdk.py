@@ -14,12 +14,12 @@ import pytest
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.server import run_product_stdio
-from harnessix.product_config.state_backup.operations import (
+from harnessix.product_runtime.server import run_product_stdio
+from harnessix.product_state.state_backup.operations import (
     backup_product_state,
     verify_product_backup,
 )
-from harnessix.product_config.state_restore.operations import restore_product_state
+from harnessix.product_state.state_restore.operations import restore_product_state
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     ItemPublicEvent,
@@ -107,7 +107,7 @@ async def test_default_sdk_rollback_wait_reopen_and_complete_backup_restore(
         return bundle
 
     async def run(drive):
-        monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+        monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
         await run_product_stdio(
             config_path=path,
             profile_id=None,
@@ -172,7 +172,7 @@ async def test_default_sdk_rollback_wait_reopen_and_complete_backup_restore(
         assert (root / "src/modified.py").read_bytes() == b"old\n"
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
     await run(first)
     key = (state / "session-auth/key.v1").read_bytes()
     await run(second)
@@ -228,8 +228,8 @@ async def test_default_product_hard_exit_reconciles_without_replaying_members(
         assert not bundle.requests
         await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     if point == "member_recorded:0":
         with pytest.raises(KernelError) as refused:
             await run_product_stdio(

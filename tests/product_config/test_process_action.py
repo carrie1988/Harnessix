@@ -27,22 +27,22 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.processes.supervision_contracts import ProcessLease, ProcessOutputObservation
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.trusted_output import parse_trusted_process_output
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
+)
+from harnessix.product_actions.process_action import (
+    build_product_process_definition,
+    decode_run_profile,
+)
+from harnessix.product_actions.process_profile import (
+    ProductProcessProfileProbeResult,
+    probe_product_process_profile,
 )
 from harnessix.product_config.action_contracts import (
     ProductProcessProfile,
     build_product_action_config,
     build_product_process_profile,
-)
-from harnessix.product_config.process_action import (
-    build_product_process_definition,
-    decode_run_profile,
-)
-from harnessix.product_config.process_profile import (
-    ProductProcessProfileProbeResult,
-    probe_product_process_profile,
 )
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.session.sqlite import SQLiteSessionStore

@@ -111,11 +111,11 @@ supersedes: []
 - Process Owner的实现摘要（[`posix_process_implementation_digest`](../../src/harnessix/processes/supervisor_capabilities.py)、
   Windows同名函数）按Owner源码字节与解释器身份计算，任何发布都会改变它；它进入能力证据、沙箱Profile摘要与进程资源属性。
   因此升级前规划、升级后才批准的命令不再与当前证明一致。这是有意的，变化的是发现它的位置：现在在Router的Claim之前。
-- [`native_process.py`](../../src/harnessix/product_config/native_process.py)：从`_validate_route`拆出`_expected_resources`
+- [`native_process.py`](../../src/harnessix/product_actions/native_process.py)：从`_validate_route`拆出`_expected_resources`
   （按当前证明重新解析资源声明）与`_route_matches_attestation`（纯比较：资源声明、能力证据、沙箱绑定、按平台绑定的环境）。
   新的`_verify_route_current`用同两个函数，不一致时抛出`execution_plan_stale`，由`build_native_process_definition`注册为
   `verify_plan_current`，覆盖`host_command`（macOS、Linux、Windows）、Seatbelt、bubblewrap与外部边界。
-- [`process_action.py`](../../src/harnessix/product_config/process_action.py)（容器命令）：同样拆出
+- [`process_action.py`](../../src/harnessix/product_actions/process_action.py)（容器命令）：同样拆出
   `_expected_process_resources`与`_process_route_matches_attestation`（另比较镜像证明、容器引擎与凭据版本），
   `_verify_process_route_current`由`build_product_process_definition`注册。
 - 执行器里的`_validate_route`与`_validate_process_route`行为不变，仍是Claim之后的最后一道核对（`native_process_plan_mismatch`、
@@ -125,13 +125,13 @@ supersedes: []
 
 ## 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
 
-- [`server.run_product_stdio`](../../src/harnessix/product_config/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`AgentRuntime(limits_notice=True)`：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
+- [`server.run_product_stdio`](../../src/harnessix/product_runtime/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`AgentRuntime(limits_notice=True)`：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
 - 交互启动的Server（终端界面）不开启；是否有稳定前缀（`history_notes`）不影响这一项。配置与Schema不变。
 - 回归：`tests/product_config/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
 
 ## 当前增量：产品运行时的Supervisor保有待命Owner（ADR 0168第2版D6）
 
-- [`_process_supervisor`](../../src/harnessix/product_config/action_runtime.py)在POSIX上以`standby_owner=True`构造本次产品启动
+- [`_process_supervisor`](../../src/harnessix/product_actions/action_runtime.py)在POSIX上以`standby_owner=True`构造本次产品启动
   共享的`PosixProcessSupervisor`：每条命令交出Start帧后为下一条命令提前启动Owner，下一条命令不再等解释器启动与
   导入（Linux评测机上约215毫秒）。命令Profile、原生命令Profile和借用该Supervisor的Git进程宿主都经过它；每次启动
   的第一条命令仍现场启动。Windows仍每条命令现场启动Owner。
@@ -148,11 +148,11 @@ supersedes: []
 
 ## 当前增量：`config`与`state`的JSON输出在管道里只写ASCII
 
-- `product_config.cli`（`config diagnose`）与`state_backup_cli`经`cli_json.print_json`打印结果与错误：输出流不是终端时只写ASCII，与`exec`、`data`相同（见Product UI模块）。
+- `product_runtime.cli`（`config diagnose`）与`state_backup_cli`经`cli_json.print_json`打印结果与错误：输出流不是终端时只写ASCII，与`exec`、`data`相同（见Product UI模块）。
 
 ## 当前增量：收尾由宿主保证（ADR 0148第2版，Beta Issue #4）
 
-- [`wrap_up.WrapUpToolView`](../../src/harnessix/product_config/wrap_up.py)：本轮记入固定收尾说明之后，`select`返回空的工具集，`admit_call`以`tool_wrap_up_requested`拒绝尚未开始、经审批边界的调用；之前照原视图（通用执行时为全部工具）。
+- [`wrap_up.WrapUpToolView`](../../src/harnessix/product_runtime/wrap_up.py)：本轮记入固定收尾说明之后，`select`返回空的工具集，`admit_call`以`tool_wrap_up_requested`拒绝尚未开始、经审批边界的调用；之前照原视图（通用执行时为全部工具）。
 - `server._model_tool_view`始终安装它；`WRAP_UP_STEER`、`WRAP_UP_PROMPT`由界面直接引用。回归见`tests/product_config/test_wrap_up_stops_work.py`。
 - 没有内层视图（通用执行）时`select`只读本轮用户消息的正文，`reads_turn_in_place`为`True`：Runtime把Session中的Turn直接交给它，
   不先深拷贝（ADR 0168）；有内层编码阶段视图时为`False`，内层视图照旧拿到独立的深拷贝。回归见`tests/agent/test_tool_view_turn.py`。
@@ -160,7 +160,7 @@ supersedes: []
 
 ## 当前增量：按配置告诉模型它是谁（Beta Issue #17）
 
-- [`model_identity.model_identity_fragment`](../../src/harnessix/product_config/model_identity.py)按当前Profile链生成一段运行时指令（`harnessix.model-identity/v1`）：主模型名与服务商（已知厂商写名称加主机名，百炼北京专属域名按`vendors.endpoint_host`归到百炼，自托管与未知端点只写主机名），回退模型依次列出；说明运行在Harnessix Code中，被问到身份时按配置回答，不自称配置以外的模型或厂商。
+- [`model_identity.model_identity_fragment`](../../src/harnessix/product_runtime/model_identity.py)按当前Profile链生成一段运行时指令（`harnessix.model-identity/v1`）：主模型名与服务商（已知厂商写名称加主机名，百炼北京专属域名按`vendors.endpoint_host`归到百炼，自托管与未知端点只写主机名），回退模型依次列出；说明运行在Harnessix Code中，被问到身份时按配置回答，不自称配置以外的模型或厂商。
 - `server.py`经`build_product_agent_context(extra_fragments=...)`放在Skill片段之前，主指令正文与版本不变。终端界面与`exec`都走这条装配，三个平台相同。
 - 此前运行时指令没有任何身份说明：0.10.0b32上百炼qwen3.8-flash被问到时自称Claude（Issue截图）或Kimi（本机真实请求）；补上后真实请求2/2答“qwen3.8-flash，由阿里云百炼提供”。回归见`tests/product_config/test_model_identity.py`与`test_server_and_cli.py::test_product_server_model_catalog_reflects_verified_workspace_patch`。
 
@@ -192,14 +192,14 @@ supersedes: []
 
 - **现象（Beta Issue #2）。** `configure --service-failure-retries 2`之后，端点连续返回HTTP 503时仍发出6次请求。
 - **原因。** 两层机制：适配器在一次请求内按Profile的`max_attempts`重试（向导写6）；`service_failure_retries`只限制“用量未知”的失败连续多少次后停止。503、429这类明确拒绝和没建立的连接确定没有计费，记为完整的零用量，不属于“用量未知”，所以这个设置对它们不起作用。
-- **修改。** [`runtime_options.request_attempts`](../../src/harnessix/product_config/runtime_options.py)：配置了`service_failure_retries`时，一次请求最多尝试N+1次（上限`MAX_REQUEST_ATTEMPTS = 6`）；没有配置时沿用Profile的`max_attempts`。[`build_provider_bundle`](../../src/harnessix/product_config/runtime.py)把这个次数交给每个候选（含回退Profile）的适配器；候选记录的Profile仍是配置里的原样。
+- **修改。** [`runtime_options.request_attempts`](../../src/harnessix/product_config/runtime_options.py)：配置了`service_failure_retries`时，一次请求最多尝试N+1次（上限`MAX_REQUEST_ATTEMPTS = 6`）；没有配置时沿用Profile的`max_attempts`。[`build_provider_bundle`](../../src/harnessix/product_runtime/provider_bundle.py)把这个次数交给每个候选（含回退Profile）的适配器；候选记录的Profile仍是配置里的原样。
 - **边界。** 交互与无人值守模式相同；评测与冒烟直接使用模型配置的`max_attempts=1`，不经过这里。配置的回退模型是另一个Profile，主模型用完次数后仍会按同样的次数尝试回退模型。
 - 回归见`tests/product_config/test_retry_limit.py`（含真实OpenAI Chat适配器面对一直503的服务）。
 
 ## 当前增量：状态目录缺失的各级父目录都按0700创建
 
 - **现象。** 还没有运行过`harnessix code configure`就先用`harnessix exec --config <别处>`，`~/.harnessix`与`~/.harnessix/workspaces`被建成755，之后`configure`以“配置目录的权限是 755，需要 700”拒绝。
-- **原因。** POSIX上`Path.mkdir(mode=0o700, parents=True)`只把权限用在最后一级，缺失的父目录按umask创建。服务端启动时[`state_owner._state_address`](../../src/harnessix/product_config/state_owner/owner.py)准备状态目录的上一级，是先用`exec`的用户第一次创建`~/.harnessix`的地方。Windows分支原本就逐级创建私有目录（`prepare_state_parent`）。
+- **原因。** POSIX上`Path.mkdir(mode=0o700, parents=True)`只把权限用在最后一级，缺失的父目录按umask创建。服务端启动时[`state_owner._state_address`](../../src/harnessix/product_state/state_owner/owner.py)准备状态目录的上一级，是先用`exec`的用户第一次创建`~/.harnessix`的地方。Windows分支原本就逐级创建私有目录（`prepare_state_parent`）。
 - **修改。** 新增[`private_directory.make_private_directories`](../../src/harnessix/product_config/private_directory.py)：逐级创建缺失的目录，每一级0700；已有的目录不改动；最终不是目录时抛出`OSError`。向上查找到文件系统根（上一级等于自己）就停止：Windows上不存在的盘符或共享由随后的`os.mkdir`报错，而不是无限循环。`_state_address`的POSIX分支改用它。
 - **边界。** 显式指定的状态目录（`--state-directory`、`HARNESSIX_PRODUCT_STATE_DIRECTORY`）缺失的父目录同样按0700创建，需要共享的上级目录应事先建好。已经是755的目录不自动修改，`configure`照旧给出`chmod 700`的提示。
 - 回归见`tests/product_config/test_private_directory.py`。
@@ -219,7 +219,7 @@ supersedes: []
 
 ## 当前增量：命令文本的免询问判定（ADR 0128，0.10.0b14）
 
-- [`command_rules.py`](../../src/harnessix/product_config/command_rules.py)只看命令文本、不执行、不访问文件系统：`simple_command`把一条简单命令切成单词（复合命令、重定向、子表达式、变量、转义和非ASCII字符返回None）；`read_only_paths`识别内置只读命令并返回它引用的工作区相对路径；`rule_prefix`、`rule_matches`、`rule_label`处理“以后不再询问”的命令前缀；`allowed_relative_path`供调用方复核解析符号链接后的路径。路径检查沿用读工具的`WorkspaceReadPolicy`，免询问读到的内容不多于读工具。POSIX与PowerShell两套规则分别用对抗性用例覆盖（引号拼接、通配符、Windows尾点与短名称、`-参数:值`、弯引号等）。
+- [`command_rules.py`](../../src/harnessix/product_actions/command_rules.py)只看命令文本、不执行、不访问文件系统：`simple_command`把一条简单命令切成单词（复合命令、重定向、子表达式、变量、转义和非ASCII字符返回None）；`read_only_paths`识别内置只读命令并返回它引用的工作区相对路径；`rule_prefix`、`rule_matches`、`rule_label`处理“以后不再询问”的命令前缀；`allowed_relative_path`供调用方复核解析符号链接后的路径。路径检查沿用读工具的`WorkspaceReadPolicy`，免询问读到的内容不多于读工具。POSIX与PowerShell两套规则分别用对抗性用例覆盖（引号拼接、通配符、Windows尾点与短名称、`-参数:值`、弯引号等）。
 - ADR 0128第2版（2026-11-29）：`read_only_paths`对内置只读命令里会写文件的选项返回None，交给用户：`tree`的`-o`（把列表写进指定文件，可覆盖工作区内任意非敏感文件）与`-R`（在每层子目录写`00Tree.html`），`file`的`-C`（写出`<魔数文件>.mgc`）。短选项逐个字母检查（`tree`接受`-ao`合写），长选项连同缩写检查（`file`的`--comp`即`--compile`）。其余内置只读命令逐个核对过，没有写文件的选项；PowerShell的只读集合不含这两个命令。
 
 ## 当前增量：Windows命令运行前补上`ProgramFiles(x86)`（0.10.0b14）
@@ -232,7 +232,7 @@ supersedes: []
 
 ## 当前增量：默认工作习惯指令（ADR 0134）
 
-- **内容**：[`agent_context.py`](../../src/harnessix/product_config/agent_context.py)的`_WORKING_HABITS`是运行时指令片段
+- **内容**：[`agent_context.py`](../../src/harnessix/product_runtime/agent_context.py)的`_WORKING_HABITS`是运行时指令片段
   `harnessix.working-habits/v2`（2026-11-12，ADR 0134第2版），约1.6 KiB，六条习惯各带适用场合：
   1. 带工具调用的回复先用一句话写出当前判断或下一步；独立的只读查询合并发出（一次回复多个调用，或一条Shell命令多条命令）；
   2. 原因从代码与报告已能看清时先改后验；看不清时先复现，方式取代价最低且在项目默认配置下走到真实代码的那种（项目自己的测试运行器里的临时测试，或小脚本，仓库内外均可），代价高时先改后验；
@@ -255,7 +255,7 @@ supersedes: []
 ## 当前增量：命令账本（ADR 0135）
 
 - **问题**：模型改坏了原本通过的检查后把失败归咎于环境，或把同一份补丁应用又回滚、原地重复同一条验证命令直到步数用尽；每条命令的结果和每次补丁事务宿主都已落账，却从不说明。
-- **行为**：[`command_ledger.CommandLedgerNotices`](../../src/harnessix/product_config/command_ledger.py)实现Agent内核的`ToolStepNoticeSource`，每步工具结果落账后从本Thread各Turn的原始Item推导，只为刚结束的这一步给出事实：
+- **行为**：[`command_ledger.CommandLedgerNotices`](../../src/harnessix/product_runtime/command_ledger.py)实现Agent内核的`ToolStepNoticeSource`，每步工具结果落账后从本Thread各Turn的原始Item推导，只为刚结束的这一步给出事实：
 
   | 事实 | 判定 | 说明内容 |
   |---|---|---|
@@ -266,17 +266,17 @@ supersedes: []
 - **只说明一次**：回归只看紧邻的上一次运行，命令重新通过之前不重复，从未通过的命令永远不说明，失败早于补丁的不归到补丁上；另两类只在次数恰好到阈值的那一步给出。
 - **范围**：只含`exec_command.*`与`host_command.*`；`command_ledger_notices(verified)`在没有通过验证的命令工具时返回`None`，固定Profile流程不启用。超时或被终止的运行不算退出；失败或结果未知的补丁不算工作区变化；Fork继承的历史不进账本。
 - **边界**：不读取输出正文。检查的退出码被`| tail`、`; echo exit=$?`掩盖时没有“通过变失败”的事实可说；Shell命令自己对工作区的修改不被观察。
-- **装配**：[`server.py`](../../src/harnessix/product_config/server.py)以`step_notices=command_ledger_notices(verified)`注入，没有新增配置字段。
+- **装配**：[`server.py`](../../src/harnessix/product_runtime/server.py)以`step_notices=command_ledger_notices(verified)`注入，没有新增配置字段。
 
 ## 当前增量：产品运行时启用会话基线（ADR 0131）
 
-- [`_serve_product_stdio`](../../src/harnessix/product_config/server.py)构造`AgentRuntime`时传入`session_baseline=tools`：会话基线的观察端口就是本进程的`CodingToolRuntime`，与模型所用`git_status`、`git_review`共用同一个Git只读运行时。会话开始前工作区已有的未提交改动由此被记录、告知模型并在完成前复核（见[Agent模块设计](agent.md)“会话基线”）。
+- [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造`AgentRuntime`时传入`session_baseline=tools`：会话基线的观察端口就是本进程的`CodingToolRuntime`，与模型所用`git_status`、`git_review`共用同一个Git只读运行时。会话开始前工作区已有的未提交改动由此被记录、告知模型并在完成前复核（见[Agent模块设计](agent.md)“会话基线”）。
 - 产品配置与Action配置的Schema不变，没有新增开关。入口没有git可执行文件（`--git-executable`未给出，或`harnessix code`、`harnessix exec`探测不到）时端口返回`None`，行为与此前相同。
 - 测试：[`tests/product_config/test_session_baseline_wiring.py`](../../tests/product_config/test_session_baseline_wiring.py)以真实Git仓库核对接线，以及没有git时不生效。
 
 ## 当前增量：状态宿主锁不再阻止客户端状态改名（0.10.0b12）
 
-- Windows上服务端运行期间，[`state_owner_windows.open_state_owner`](../../src/harnessix/product_config/state_owner/windows.py)一直固定状态父目录（即工作区状态目录）；此前该句柄只共享读，TUI以“临时文件再改名”保存客户端状态时WinError 32，每次提交任务都报`client_state_write_failed`（2026-11-11实机）。现以`allow_renames_inside=True`固定：允许目录内改名，目录本身、锚点与锁文件的身份复核不变。
+- Windows上服务端运行期间，[`state_owner_windows.open_state_owner`](../../src/harnessix/product_state/state_owner/windows.py)一直固定状态父目录（即工作区状态目录）；此前该句柄只共享读，TUI以“临时文件再改名”保存客户端状态时WinError 32，每次提交任务都报`client_state_write_failed`（2026-11-11实机）。现以`allow_renames_inside=True`固定：允许目录内改名，目录本身、锚点与锁文件的身份复核不变。
 
 ## 当前增量：服务商菜单与智谱端点（0.10.0b11）
 
@@ -301,7 +301,7 @@ supersedes: []
   - 新字段取默认值时不序列化，外部边界 Profile 与已有 Action 配置的摘要不变。
   - 沙箱专属字段只允许沙箱后端使用；非外部边界后端的环境预设不得覆盖 `HOME`、临时目录、`XDG_*` 与缓存变量。
 - **bubblewrap 已接线**（第 2 步）：
-  - [`native_sandbox.py`](../../src/harnessix/product_config/native_sandbox.py) 用启动时的工作区与状态目录（`NativeSandboxSite`）探测后端、推导策略，并把执行计划绑定为 `host_sandboxed/bubblewrap/none`。
+  - [`native_sandbox.py`](../../src/harnessix/product_actions/native_sandbox.py) 用启动时的工作区与状态目录（`NativeSandboxSite`）探测后端、推导策略，并把执行计划绑定为 `host_sandboxed/bubblewrap/none`。
   - 每条命令启动前：复核后端身份，清空私有 TMPDIR，遮盖工作区 `.env`。
   - 资源声明：工作区读或写、`write_roots` 写；断网时不声明网络资源。
   - 启动准备失败按 `process_preflight_failed` 记为未执行：共享宿主执行器现在把派生 `ProcessSpec` 纳入与启动相同的失败判定。
@@ -314,14 +314,14 @@ supersedes: []
   - 计划如实记为 `host_guarded/host/full`，环境继承白名单并额外继承代理变量；
   - 始终需要人工批准。
 - **宿主自动批准**：
-  - [`sandbox_approval.py`](../../src/harnessix/product_config/sandbox_approval.py) 只批准按 Router 持久计划复核确为本机沙箱命令的审批，批准人为 `harnessix:sandbox-policy`；
+  - [`sandbox_approval.py`](../../src/harnessix/product_actions/sandbox_approval.py) 只批准按 Router 持久计划复核确为本机沙箱命令的审批，批准人为 `harnessix:sandbox-policy`；
   - 组合根在存在沙箱命令时提供应答器，`server.py` 把它传给 Agent 运行时。
 - **零配置**：
   - [`zero_config.py`](../../src/harnessix/product_config/zero_config.py) 在用户入口显式请求时（预检请求的 `zero_config_actions`，App Server 的 `--zero-config-actions`），按本机探测生成命令工具：沙箱可用时为 `exec_command.shell` 加 `host_command.host-shell`，不可用时只有后者，并在说明中写明原因；
   - `load_product_action_config(None, zero_config=True)` 才使用它；不传时仍是原内建配置。
 - **系统指令**：存在本机沙箱或沙箱外命令时，使用 `harnessix.native-execution-instructions/v5`（v4起要求工具调用之间的进度说明也使用用户的语言；提交时缺少Git作者身份就询问用户，不得沿用历史里其他人的身份；v5加入完成规则：只做被要求的事，用项目已有的检查验证一次，无法用现有工具验证的要求写进最终回答而不另造检查手段，做完立即给出最终回答，ADR 0149）；只有外部边界命令时使用 `harnessix.external-boundary-execution-instructions/v3`（ADR 0121第2版：命令直接在任务环境运行、改动保留，不断言网络，执行环境一段以外与通用指令逐字相同；v3按ADR 0134删除“临时文件只放/tmp”）；容器使用通用指令（`harnessix.generic-execution-instructions/v6`）。三者自2026-11-09起允许把同一文件最近一次成功`apply_patch_batch`结果中的`changes[].content_sha256`直接用作下一次修改的前置摘要，不必为取摘要重读（v1/v3只认完整read_file结果）。三者之后都附带同一份工作习惯片段（ADR 0134；自2026-11-28为`harnessix.working-habits/v3`，同日通用指令升为v7、外部边界指令升为v4并加入与本机指令相同的完成规则，ADR 0181）。
 - **诊断**：Doctor 为沙箱原因码给出修复动作标识，例如 `install_bubblewrap`、`enable_unprivileged_user_namespaces`、`run_outside_sandboxed_parent`。
-  - 零配置时 [`preflight_actions.py`](../../src/harnessix/product_config/preflight/actions.py) 用一次探测同时生成命令工具和建议性检查 `product_native_sandbox`（可用：`native_sandbox_<后端>`；不可用：原因码与修复标识），不影响能否启动；`run_product_preflight(sandbox_probe=...)` 可注入探测。可读说明在 `product_ui` 渲染时查表，报告合同不变。
+  - 零配置时 [`preflight_actions.py`](../../src/harnessix/product_runtime/preflight/actions.py) 用一次探测同时生成命令工具和建议性检查 `product_native_sandbox`（可用：`native_sandbox_<后端>`；不可用：原因码与修复标识），不影响能否启动；`run_product_preflight(sandbox_probe=...)` 可注入探测。可读说明在 `product_ui` 渲染时查表，报告合同不变。
 - 进度见[原生进程沙箱变更设计](../changes/native-process-sandbox.md)。
 
 ## 当前增量：Skill产品装配（ADR 0125）
@@ -339,7 +339,7 @@ supersedes: []
 - 语义：命令以工作区根为当前目录直接读写，改动保留；只得到Profile预设环境变量，不继承App Server环境；
   系统指令使用如实描述这些语义的外部边界版本（见上文“系统指令”）；
   非零退出码报`process_nonzero_exit`，超时、输出上限、账本对账与Eval测试Profile共用
-  [`host_process_action.py`](../../src/harnessix/product_config/host_process_action.py)宿主执行器。
+  [`host_process_action.py`](../../src/harnessix/product_actions/host_process_action.py)宿主执行器。
 - 回归：[合同与证明](../../tests/product_config/test_native_process_profile.py)、
   [端到端执行](../../tests/product_config/test_native_process_action.py)。
 
@@ -365,7 +365,7 @@ supersedes: []
 
 ## 当前增量：停机备份按记录形状拒绝旧的Workspace事务记录（ADR 0200）
 
-- [`state_backup/validation._require_current_formats`](../../src/harnessix/product_config/state_backup/validation.py)与启动
+- [`state_backup/validation._require_current_formats`](../../src/harnessix/product_state/state_backup/validation.py)与启动
   预检用完全相同的规则：`find_old_state_format`去掉`transaction_records`参数，Workspace事务记录的形状（整条内联的
   第1版记录、装领域v1的`stored-record/v2`壳、装领域v3的`stored-record/v4`壳，当前记录与事件两张表）在备份、验真
   与恢复里同样按旧数据报`product_backup_state_version_unsupported`，消息点名
@@ -381,23 +381,23 @@ supersedes: []
 
 ## 当前增量：旧数据预检与“旧版本数据”的提示（ADR 0200）
 
-- 新子包[`state_format`](../../src/harnessix/product_config/state_format/__init__.py)：`find_old_state_format(directory)`按顺序只读检查`sessions.db`、`action-audit.db`、`execution-plans.db`、`workspace-transactions/transactions.db`与`process-owner/process-leases.db`，返回第一个由旧版本写成的Store与判定依据。规则只看存储版本、迁移集合与记录里的版本标记，不依赖各Store读取旧格式的代码；库用`sqlite_database.inspection_database`打开，库旁没有WAL辅助文件时以`immutable=1`打开，不创建任何文件。读不了的库与比当前更新的版本都不算旧数据，交给Store自己报错。
-- 入口：[`server.run_product_stdio`](../../src/harnessix/product_config/server.py)在取得状态目录独占锁之后、打开任何Store与启动恢复扫描之前调用`_require_owned_current_state`，命中时以`product_state_version_unsupported`拒绝；消息一行、不超过300个字符，写明Store、判定依据，以及用原版本`harnessix data export`导出、再`harnessix data delete`清理或改用另一个状态目录。`ProductPreflightRequest`新增`store_directory`（用户入口传状态目录下的`runtime`，`agent-server`不传），[`preflight/state_format.py`](../../src/harnessix/product_config/preflight/state_format.py)登记必需项`product_state_format`：通过为`product_state_format_current`，失败为`product_state_version_unsupported`、修复动作`export_and_delete_old_state`。
-- 停机备份：[`state_backup/validation.py`](../../src/harnessix/product_config/state_backup/validation.py)在完整性与Schema核对之前用同一组规则检查（受备份期限与取消约束），旧数据报`product_backup_state_version_unsupported`。备份与恢复读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前也先做这项检查：Session删除事件与投影的旧版本读取之后，旧版本的投影读不出来，检查放在前面才能给出“旧版本写入”的说明。Session库只接受完整的32个迁移（不再接受冻结的30、31项），全部事件与投影版本逐行必须是22（低于22为旧数据，高于22为`product_backup_state_invalid`）；事务库只接受存储版本"2"～"4"。Workspace事务记录的形状在删除第1版规划器的批次打开，见上一节。
+- 新子包[`state_format`](../../src/harnessix/product_state/state_format/__init__.py)：`find_old_state_format(directory)`按顺序只读检查`sessions.db`、`action-audit.db`、`execution-plans.db`、`workspace-transactions/transactions.db`与`process-owner/process-leases.db`，返回第一个由旧版本写成的Store与判定依据。规则只看存储版本、迁移集合与记录里的版本标记，不依赖各Store读取旧格式的代码；库用`sqlite_database.inspection_database`打开，库旁没有WAL辅助文件时以`immutable=1`打开，不创建任何文件。读不了的库与比当前更新的版本都不算旧数据，交给Store自己报错。
+- 入口：[`server.run_product_stdio`](../../src/harnessix/product_runtime/server.py)在取得状态目录独占锁之后、打开任何Store与启动恢复扫描之前调用`_require_owned_current_state`，命中时以`product_state_version_unsupported`拒绝；消息一行、不超过300个字符，写明Store、判定依据，以及用原版本`harnessix data export`导出、再`harnessix data delete`清理或改用另一个状态目录。`ProductPreflightRequest`新增`store_directory`（用户入口传状态目录下的`runtime`，`agent-server`不传），[`preflight/state_format.py`](../../src/harnessix/product_runtime/preflight/state_format.py)登记必需项`product_state_format`：通过为`product_state_format_current`，失败为`product_state_version_unsupported`、修复动作`export_and_delete_old_state`。
+- 停机备份：[`state_backup/validation.py`](../../src/harnessix/product_state/state_backup/validation.py)在完整性与Schema核对之前用同一组规则检查（受备份期限与取消约束），旧数据报`product_backup_state_version_unsupported`。备份与恢复读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前也先做这项检查：Session删除事件与投影的旧版本读取之后，旧版本的投影读不出来，检查放在前面才能给出“旧版本写入”的说明。Session库只接受完整的32个迁移（不再接受冻结的30、31项），全部事件与投影版本逐行必须是22（低于22为旧数据，高于22为`product_backup_state_invalid`）；事务库只接受存储版本"2"～"4"。Workspace事务记录的形状在删除第1版规划器的批次打开，见上一节。
 - 配置：[`codec.decode_product_config_bytes`](../../src/harnessix/product_config/codec.py)遇到以`harnessix.product-config/`开头、但不是v2（包括v1）的`spec_version`报`product_config_version_unsupported`，只看版本标记；预检对它使用修复动作`regenerate_config`。
-- 回滚归属核对（[`workspace_rollback.authorize_workspace_rollback`](../../src/harnessix/product_config/workspace_rollback.py)）遇到0.10.0b40及更早记录、当前语义复核不通过的修改时，传出`workspace_patch_recorded_by_old_version`，网关以“不能回滚”的固定消息公开。
+- 回滚归属核对（[`workspace_rollback.authorize_workspace_rollback`](../../src/harnessix/product_actions/workspace_rollback.py)）遇到0.10.0b40及更早记录、当前语义复核不通过的修改时，传出`workspace_patch_recorded_by_old_version`，网关以“不能回滚”的固定消息公开。
 
 ## 可选规划装配（不改变默认产品入口）
 
-[`agent_context.py`](../../src/harnessix/product_config/agent_context.py)通过显式布尔开关新增独立
-规划片段；[`coding_tool_view.py`](../../src/harnessix/product_config/coding_tool_view.py)对规划工具不作专门处理
+[`agent_context.py`](../../src/harnessix/product_runtime/agent_context.py)通过显式布尔开关新增独立
+规划片段；[`coding_tool_view.py`](../../src/harnessix/product_runtime/coding_tool_view.py)对规划工具不作专门处理
 （视图自己的`enable_planning`开关从未被产品开启，已删除），baseline及强制测试／Review顺序不变。
 契约、恢复与真实质量边界见[统一设计](../changes/swebench-adapter-verified-25-pilot.md#原生规划控制候选默认关闭真实质量未验收)，
 默认字节兼容和阶段负控见[测试](../../tests/product_config/test_planning_workflow.py)。
 
 ## 当前编码工作流：非零测试退出后的诊断
 
-[`CodingWorkflowToolView.select`](../../src/harnessix/product_config/coding_tool_view.py)在修改后的
+[`CodingWorkflowToolView.select`](../../src/harnessix/product_runtime/coding_tool_view.py)在修改后的
 受控Profile以`process_nonzero_exit`结束时，开放原目录中的`read_file/grep/glob`及同一个Profile。
 测试失败可能需要调查未改动的调用者，也可能需要纠正已观察的公开测试目标；不再限定为反复读取已改文件。
 这不是自动重试：是否重测仍由Agent提案，并经过原Profile参数校验、审批、隔离和Turn资源门。
@@ -452,28 +452,28 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 本文是[`contracts.py`](../../src/harnessix/product_config/contracts.py)、
 [`codec.py`](../../src/harnessix/product_config/codec.py)、
 [`store.py`](../../src/harnessix/product_config/store.py)、
-[`runtime.py`](../../src/harnessix/product_config/runtime.py)、
+[`runtime.py`](../../src/harnessix/product_runtime/provider_bundle.py)、
 [`action_contracts.py`](../../src/harnessix/product_config/action_contracts.py)、
 [`action_codec.py`](../../src/harnessix/product_config/action_codec.py)、
-[`action_diagnostics.py`](../../src/harnessix/product_config/action_diagnostics.py)、
+[`action_diagnostics.py`](../../src/harnessix/product_actions/action_diagnostics.py)、
 [`action_store.py`](../../src/harnessix/product_config/action_store.py)、
-[`action_owner.py`](../../src/harnessix/product_config/action_owner.py)、
-[`action_recovery.py`](../../src/harnessix/product_config/action_recovery.py)、
-[`action_runtime.py`](../../src/harnessix/product_config/action_runtime.py)、
-[`action_catalog.py`](../../src/harnessix/product_config/action_catalog.py)、
-[`process_profile.py`](../../src/harnessix/product_config/process_profile.py)、
-[`process_action.py`](../../src/harnessix/product_config/process_action.py)、
-[`workspace_patch_review.py`](../../src/harnessix/product_config/workspace_patch_review.py)、
-[`server.py`](../../src/harnessix/product_config/server.py)和
-[`cli.py`](../../src/harnessix/product_config/cli.py)的当前事实源。决策理由见
+[`action_owner.py`](../../src/harnessix/product_actions/action_owner.py)、
+[`action_recovery.py`](../../src/harnessix/product_actions/action_recovery.py)、
+[`action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、
+[`action_catalog.py`](../../src/harnessix/product_actions/action_catalog.py)、
+[`process_profile.py`](../../src/harnessix/product_actions/process_profile.py)、
+[`process_action.py`](../../src/harnessix/product_actions/process_action.py)、
+[`workspace_patch_review.py`](../../src/harnessix/product_actions/workspace_patch_review.py)、
+[`server.py`](../../src/harnessix/product_runtime/server.py)和
+[`cli.py`](../../src/harnessix/product_runtime/cli.py)的当前事实源。决策理由见
 [ADR 0075](../adr/0075-provider-profile-secret-and-safe-fallback.md)，历史研究证据见
 [Provider、Profile、配置与安全Fallback源码研究](../research/provider-profile-config-and-safe-fallback.md)。
 
 ### 1.1 正式Coding Context装配
 
 默认产品在认证Session、Provider、Tools和Action Owner均就绪后，通过
-[`agent_context.py`](../../src/harnessix/product_config/agent_context.py)统一安装编码指令和三类动态Source，
-输入上限与压缩阈值由[`context_budget.py`](../../src/harnessix/product_config/context_budget.py)换算。输出预留取当前Fallback链的最大`max_output_tokens`，不从未选用Profile扩大预留。输入估算按UTF-8字节计（一个字节至多一个Token）：链上Profile都声明`context_window_tokens`时取最小窗口，按每Token 3字节换算输入上限（窗口扣除输出预留与1536开销），压缩点由顶层`compaction`选择：默认`half_window`在历史达到窗口一半时压缩、压到四分之一；`third_window`在三分之一时压缩、压到六分之一（单次请求与累计输入更小，但有损压缩更频繁、每次都要等摘要，只用于有累计Token预算的无人值守任务；Harbor评测组别自ADR 0132起不再选择它，沿用产品默认）。摘要预留至多为压缩目标的四分之一（上限20480字节，`half_window`下即窗口的十六分之一），摘要输出至多4096 Token；出站请求整体须通过公开输出保护扫描（规范JSON至多`MAX_SCAN_BYTES`即1 MiB），换算后的窗口与输入上限因此不超过扫描容量的四分之三（786432字节，其余留给稳定线上目录与信封字段），262144 Token窗口恰在此上限（`half_window`触发393216字节、目标196608字节；`third_window`触发262144字节、目标131072字节），声明更大窗口不再提高阈值；任一Profile未声明窗口时沿用固定上限262144、触发131072、目标65536及2048 Token摘要，`compaction`不生效。实测代码与英文约3.5～4字节/Token，偶发超窗由Provider超限后的被动压缩兜底。
+[`agent_context.py`](../../src/harnessix/product_runtime/agent_context.py)统一安装编码指令和三类动态Source，
+输入上限与压缩阈值由[`context_budget.py`](../../src/harnessix/product_runtime/context_budget.py)换算。输出预留取当前Fallback链的最大`max_output_tokens`，不从未选用Profile扩大预留。输入估算按UTF-8字节计（一个字节至多一个Token）：链上Profile都声明`context_window_tokens`时取最小窗口，按每Token 3字节换算输入上限（窗口扣除输出预留与1536开销），压缩点由顶层`compaction`选择：默认`half_window`在历史达到窗口一半时压缩、压到四分之一；`third_window`在三分之一时压缩、压到六分之一（单次请求与累计输入更小，但有损压缩更频繁、每次都要等摘要，只用于有累计Token预算的无人值守任务；Harbor评测组别自ADR 0132起不再选择它，沿用产品默认）。摘要预留至多为压缩目标的四分之一（上限20480字节，`half_window`下即窗口的十六分之一），摘要输出至多4096 Token；出站请求整体须通过公开输出保护扫描（规范JSON至多`MAX_SCAN_BYTES`即1 MiB），换算后的窗口与输入上限因此不超过扫描容量的四分之三（786432字节，其余留给稳定线上目录与信封字段），262144 Token窗口恰在此上限（`half_window`触发393216字节、目标196608字节；`third_window`触发262144字节、目标131072字节），声明更大窗口不再提高阈值；任一Profile未声明窗口时沿用固定上限262144、触发131072、目标65536及2048 Token摘要，`compaction`不生效。实测代码与英文约3.5～4字节/Token，偶发超窗由Provider超限后的被动压缩兜底。
 
 固定的每Token 3字节只在还没有真实用量时使用（ADR 0132）。工具结果以紧凑文本发送时，估算字节与真实输入Token之比实测为4.3～6.7（Multilingual正式评测，中位5.35），按3换算的“窗口一半”实际在真实窗口的30%左右触发。声明窗口时`product_context_budget`另给出真实Token口径的窗口（`ProductAgentContext.compaction_window`），产品Server把它交给`AgentRuntime(compaction_window=...)`：Runtime用上一请求的Context检查与Provider报告的输入Token校准触发点、目标与输入上限，使触发时整个请求的真实输入约为窗口的一半。校准只放宽上述数值；输入上限仍不超过786432字节，触发点另在其下留出一次退避的余量（约为输入上限扣除工具定义与指令后的五分之四），观测比例按每Token 8字节封顶。262144 Token窗口按固定比例换算已等于该容量，所以比例高于约4.8时触发点落在窗口一半之前（中位比例下约11.8万Token，45%）。未声明窗口时不校准。
 
@@ -658,11 +658,11 @@ Workspace之外。App Server只在配置、Provider、Session和Tool全部就绪
 
 | 子包 | 职责 | 入口 |
 |---|---|---|
-| [`session_key/`](../../src/harnessix/product_config/session_key) | Session签名密钥的按平台保管与读取 | `binding.open_product_session_binding` |
-| [`state_owner/`](../../src/harnessix/product_config/state_owner) | 整个状态目录的独占锁 | `owner.product_state_owner` |
-| [`state_backup/`](../../src/harnessix/product_config/state_backup) | 停机备份与只读验真 | `operations.backup_product_state`、`cli.state_main` |
-| [`state_restore/`](../../src/harnessix/product_config/state_restore) | 用备份整体替换状态目录，可中断后继续或回退 | `operations.restore_product_state` |
-| [`preflight/`](../../src/harnessix/product_config/preflight) | 启动前检查与`doctor` | `runner.run_product_preflight` |
+| [`session_key/`](../../src/harnessix/product_state/session_key) | Session签名密钥的按平台保管与读取 | `binding.open_product_session_binding` |
+| [`state_owner/`](../../src/harnessix/product_state/state_owner) | 整个状态目录的独占锁 | `owner.product_state_owner` |
+| [`state_backup/`](../../src/harnessix/product_state/state_backup) | 停机备份与只读验真 | `operations.backup_product_state`、`cli.state_main` |
+| [`state_restore/`](../../src/harnessix/product_state/state_restore) | 用备份整体替换状态目录，可中断后继续或回退 | `operations.restore_product_state` |
+| [`preflight/`](../../src/harnessix/product_runtime/preflight) | 启动前检查与`doctor` | `runner.run_product_preflight` |
 
 其余模块仍在包的顶层：配置合同与存储、Provider装配、组合根（`server.py`、`action_*`）、进程执行器、提示词与工具视图。
 
@@ -671,19 +671,19 @@ Workspace之外。App Server只在配置、Provider、Session和Tool全部就绪
 | 1 | [`contracts.py`](../../src/harnessix/product_config/contracts.py) | 动态 | v2、Snapshot、Selection、Diagnostic和两类Audit合同 |
 | 2 | [`test_contracts_and_codec.py`](../../tests/product_config/test_contracts_and_codec.py) | 201行 | 严格类型、排序、图、能力、路径与资源上限 |
 | 3 | [`codec.py`](../../src/harnessix/product_config/codec.py) | 165行 | JSON解码、私有文件检查、安全读取和双摘要构造 |
-| 4 | [`runtime.py`](../../src/harnessix/product_config/runtime.py) | 410行 | 选择核验、诊断、Secret生命周期、Factory和Fallback状态机 |
+| 4 | [`runtime.py`](../../src/harnessix/product_runtime/provider_bundle.py) | 410行 | 选择核验、诊断、Secret生命周期、Factory和Fallback状态机 |
 | 5 | [`test_runtime.py`](../../tests/product_config/test_runtime.py) | 419行 | 零暴露边界、审计门禁、构造回滚和关闭语义 |
 | 6 | [`store.py`](../../src/harnessix/product_config/store.py) | 496行 | SQLite Schema、CAS、事务和Hash链校验 |
 | 7 | [`test_config_store.py`](../../tests/product_config/test_config_store.py) | 动态 | 活动指针CAS、Hash链篡改、权限与失败关闭 |
-| 8 | [`server.py`](../../src/harnessix/product_config/server.py) | 166行 | 产品组合根、路径隔离、平台门禁和生命周期事务 |
-| 9 | [`cli.py`](../../src/harnessix/product_config/cli.py) | 116行 | 命令参数、stdout/stderr与错误脱敏 |
+| 8 | [`server.py`](../../src/harnessix/product_runtime/server.py) | 166行 | 产品组合根、路径隔离、平台门禁和生命周期事务 |
+| 9 | [`cli.py`](../../src/harnessix/product_runtime/cli.py) | 116行 | 命令参数、stdout/stderr与错误脱敏 |
 | 10 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | 311行 | 启动、失败回滚、固定Workspace与CLI输出 |
 | 11 | [`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py) | 121行 | 真实Adapter显式凭据注入及canary不泄漏 |
 | 12 | [`test_schemas.py`](../../tests/product_config/test_schemas.py) | 46行 | 提交Schema和示例与运行时合同同步 |
 | 13 | [`action_contracts.py`](../../src/harnessix/product_config/action_contracts.py) | 动态 | 理解固定Process Profile、Secret引用和能力报告合同 |
-| 14 | [`process_profile.py`](../../src/harnessix/product_config/process_profile.py) | 动态 | 理解Engine、镜像、Owner、Sandbox和Secret能力如何全部证明后才形成可执行Profile |
-| 15 | [`process_action.py`](../../src/harnessix/product_config/process_action.py) | 动态 | 理解公共`profile/selectors`如何派生执行合同、进入Router并发布终态Artifact |
-| 16 | [`action_composition.py`](../../src/harnessix/product_config/action_composition.py) | 动态 | 区分已接入的Patch组合与尚未接入Server的Process候选链 |
+| 14 | [`process_profile.py`](../../src/harnessix/product_actions/process_profile.py) | 动态 | 理解Engine、镜像、Owner、Sandbox和Secret能力如何全部证明后才形成可执行Profile |
+| 15 | [`process_action.py`](../../src/harnessix/product_actions/process_action.py) | 动态 | 理解公共`profile/selectors`如何派生执行合同、进入Router并发布终态Artifact |
+| 16 | [`action_composition.py`](../../src/harnessix/product_actions/action_composition.py) | 动态 | 区分已接入的Patch组合与尚未接入Server的Process候选链 |
 
 ## 7. 内部架构与责任分层
 
@@ -923,7 +923,7 @@ flowchart LR
 | `model_chain` | 与Profile链等长的精确模型链 |
 | `selection_sha256` | 排除自身字段后的规范摘要 |
 
-Selection自身只验证基本结构和摘要；[`_verify_selection`](../../src/harnessix/product_config/runtime.py)
+Selection自身只验证基本结构和摘要；[`_verify_selection`](../../src/harnessix/product_runtime/provider_bundle.py)
 还会从Snapshot重新构造期望Selection并逐字段比较，防止合法摘要包裹伪造链。
 
 ### 12.3 `ConfigurationDiagnosticReport`
@@ -1035,7 +1035,7 @@ Reader拒绝映射为稳定配置错误。安全读取的底层跨平台语义�
 
 选择流程分两层：
 
-1. [`select_profile`](../../src/harnessix/product_config/runtime.py)从显式`profile_id`或
+1. [`select_profile`](../../src/harnessix/product_runtime/provider_bundle.py)从显式`profile_id`或
    `active_profile`生成Selection；未知Profile或无效图映射为`product_profile_not_found`；
 2. 诊断和Provider构造调用`_verify_selection`，比较Config SHA后从Snapshot重新展开并要求对象完全相等。
 
@@ -1112,7 +1112,7 @@ flowchart LR
     SDK --> Close["Bundle close释放Client引用"]
 ```
 
-[`environment_secret_provider`](../../src/harnessix/product_config/runtime.py)只把配置声明的Source转换为
+[`environment_secret_provider`](../../src/harnessix/product_runtime/provider_bundle.py)只把配置声明的Source转换为
 白名单，不枚举环境。当未显式传入Mapping时，Provider保存对实时`os.environ`对象的引用，而不是启动时副本。
 诊断和后续构造会分别解析，因此同一环境变量若在两阶段间改变，构造使用后值；声明版本不会自动变化。
 
@@ -1125,7 +1125,7 @@ Provider Event、诊断、SQLite和CLI错误，不声称完成进程内存取证
 
 ## 19. Provider Factory映射
 
-[`default_provider_factory`](../../src/harnessix/product_config/runtime.py)把产品合同转换为Model合同：
+[`default_provider_factory`](../../src/harnessix/product_runtime/provider_bundle.py)把产品合同转换为Model合同：
 
 | Product字段 | OpenAI-compatible | Anthropic |
 |---|---|---|
@@ -1459,7 +1459,7 @@ sequenceDiagram
     CLI->>DB: 关闭Store
 ```
 
-[`run_product_stdio`](../../src/harnessix/product_config/server.py)的精确顺序为：
+[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)的精确顺序为：
 
 1. 执行共享配置、Workspace、平台与依赖预检；
 2. 严格重载v2 Product Config，拒绝v1及预检后摘要改变；
@@ -1863,7 +1863,7 @@ Shell历史或工单。POSIX下配置和State使用当前用户私有目录。
 
 ### 43.4 Server未开放stdio
 
-按[`run_product_stdio`](../../src/harnessix/product_config/server.py)顺序定位：配置→选择→路径→诊断→平台→State→
+按[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)顺序定位：配置→选择→路径→诊断→平台→State→
 Store→Provider→Session→Tool→Runtime Owner→CAS。stdout为空通常表示失败发生在协议开放之前，是预期失败关闭行为。
 
 ## 43.5 0.9.1d配置就绪与启动门禁
@@ -1893,10 +1893,10 @@ flowchart LR
 |---|---|---|
 | [`product_contracts.py`](../../src/harnessix/product_config/product_contracts.py) | `ConfigurationDraft`、`ConfigurationWriteReceipt`、`ProductPreflightCheck/Report` | 把产品就绪合同从基础配置图拆出，保持每个合同严格、冻结、摘要自校验 |
 | [`wizard.py`](../../src/harnessix/product_config/wizard.py) | `ConfigurationWriteRequest`、`build_product_config`、`write_product_config` | 只接收Secret引用；新建或显式`replace + expected_source_sha256`事务 |
-| [`preflight.py`](../../src/harnessix/product_config/preflight/runner.py) | `ProductPreflightRequest`、`run_product_preflight` | 编排配置与环境检查并生成有序报告 |
-| [`preflight_configuration.py`](../../src/harnessix/product_config/preflight/configuration.py) | `inspect_configuration` | 文件、v2合同、Profile、Provider依赖和Secret引用检查 |
-| [`preflight_environment.py`](../../src/harnessix/product_config/preflight/environment.py) | `inspect_environment` | 平台、Workspace、State、TUI和Git检查 |
-| [`preflight_support.py`](../../src/harnessix/product_config/preflight/support.py) | `PreflightRecorder` | 稳定耗时、排序和路径脱敏指纹 |
+| [`preflight.py`](../../src/harnessix/product_runtime/preflight/runner.py) | `ProductPreflightRequest`、`run_product_preflight` | 编排配置与环境检查并生成有序报告 |
+| [`preflight_configuration.py`](../../src/harnessix/product_runtime/preflight/configuration.py) | `inspect_configuration` | 文件、v2合同、Profile、Provider依赖和Secret引用检查 |
+| [`preflight_environment.py`](../../src/harnessix/product_runtime/preflight/environment.py) | `inspect_environment` | 平台、Workspace、State、TUI和Git检查 |
+| [`preflight_support.py`](../../src/harnessix/product_runtime/preflight/support.py) | `PreflightRecorder` | 稳定耗时、排序和路径脱敏指纹 |
 | [`errors.py`](../../src/harnessix/product_config/errors.py) | `ProductConfigError` | 为产品调用方提供稳定错误边界，避免其直接依赖Agent内部包 |
 
 ### 43.5.3 Writer事务与失败语义
@@ -2045,7 +2045,7 @@ Product Config模块现行设计满足以下条件时可判定DOC-1.4中的本�
 | 同上 `ProductActionConfigV1` | `workspace_patch_enabled`、`process_profiles`、`config_sha256` | Patch功能门和固定Profile形成独立规范摘要；Profile按ID排序且唯一 |
 | 同上 `ProductActionCapabilityEvidence` | `status`、`reason_code`、`binding_digest`、`executor_evidence_digest`、`expires_at` | `verified`必须同时持有两个摘要，`omitted`不得持有；有效期最多600秒 |
 | 同上 `ProductActionCapabilityReport` | `config_sha256`、`capabilities`、`created_at`、`report_sha256` | 报告绑定精确Action配置并按能力ID排序唯一；创建时间必须落在每项证据有效区间内 |
-| [`action_catalog.py`](../../src/harnessix/product_config/action_catalog.py) `ProductActionCatalog` | `report`、`entries`、派生Descriptors | Verified集合必须与Entry集合精确相等；Schema、Tool Fingerprint、Binding和Evidence逐项闭合 |
+| [`action_catalog.py`](../../src/harnessix/product_actions/action_catalog.py) `ProductActionCatalog` | `report`、`entries`、派生Descriptors | Verified集合必须与Entry集合精确相等；Schema、Tool Fingerprint、Binding和Evidence逐项闭合 |
 
 四份合同由[`generate_specs.py`](../../scripts/generate_specs.py)生成并提交到[`spec`](../../spec/)；严格往返、摘要防篡改、
 非法Profile、诚实省略和目录漂移分别由[`test_action_contracts.py`](../../tests/product_config/test_action_contracts.py)与
@@ -2076,7 +2076,7 @@ sequenceDiagram
 
 ### 48.4 默认Artifact所有权
 
-[`run_product_stdio`](../../src/harnessix/product_config/server.py)在Session初始化后创建唯一`SQLiteArtifactStore`，并把同一实例注入
+[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)在Session初始化后创建唯一`SQLiteArtifactStore`，并把同一实例注入
 `CodingToolRuntime`、`AgentRuntime`和`ScopedProtocolArtifactReader`。产品只有在这三个消费者均构造成功后才激活配置并开放stdio。
 初始化能力因此真实包含`artifact/read`与`artifactPages=true`，正文读取仍需重新验证Thread、Workspace Scope、Artifact摘要及Session
 反向引用，客户端不能提交Scope。
@@ -2101,7 +2101,7 @@ flowchart LR
 
 ## 49. 默认统一Action产品组合（0.9.1e3～e4）
 
-[`build_product_action_composition`](../../src/harnessix/product_config/action_composition.py)是当前唯一正式产品组合函数。它把
+[`build_product_action_composition`](../../src/harnessix/product_actions/action_composition.py)是当前唯一正式产品组合函数。它把
 Workspace Patch能力和每个固定Process Profile的探测结果转换为同一份`ProductActionCapabilityReport`、同一个
 `ProductActionCatalog`和同一个`RouterBackedAgentActionGateway`。原先只转调它、留给e3专项测试的兼容函数
 `build_workspace_patch_composition`已于2026-11-30删除，测试直接调用本函数。
@@ -2111,7 +2111,7 @@ Windows需原生本地NTFS准入。不满足本机端口时两者均生成`omitt
 该Profile，不影响已经验证的Patch或其他Profile。Report和Catalog都按Capability ID稳定排序，并在Router批量注册前断言Verified
 集合与Entry集合精确相等。
 
-[`open_default_product_action_runtime`](../../src/harnessix/product_config/action_runtime.py)使用一个`AsyncExitStack`拥有Execution Plan
+[`open_default_product_action_runtime`](../../src/harnessix/product_actions/action_runtime.py)使用一个`AsyncExitStack`拥有Execution Plan
 Store、Action Audit Store、Delivery Store、Workspace Lease Store和可选平台Process Supervisor。只有配置包含Profile时才创建
 Supervisor并执行阻塞能力探测；Agent Runtime退出后先关闭Gateway，再关闭Supervisor和Store。`run_product_stdio`在全部组件进入
 生命周期后才激活Product Config并开放stdio。
@@ -2139,7 +2139,7 @@ Gateway的规划上下文按Tool选择：Patch使用固定Workspace的`host_guar
 ## 50. 固定Container Process默认链（0.9.1e4已验收）
 
 Process公共输入限制为固定`profile`和有界`selectors`。宿主在
-[`process_profile.py`](../../src/harnessix/product_config/process_profile.py)中重新证明Container Engine文件身份、平台Owner能力、镜像
+[`process_profile.py`](../../src/harnessix/product_actions/process_profile.py)中重新证明Container Engine文件身份、平台Owner能力、镜像
 Repo Digest、无网络只读Sandbox、资源上限及Secret版本；失败返回稳定省略原因，不降级到Host Shell。
 
 工具名已确定Profile（`run_profile.<id>`、`exec_command.<id>`、`host_command.<id>`），`profile`可省略，
@@ -2152,7 +2152,7 @@ Repo Digest、无网络只读Sandbox、资源上限及Secret版本；失败返�
 共同合同、源码链及SDK拒绝/修正/批准/取消/重开验证见
 [完整详设](../changes/m09-r3-trusted-input-feedback.md)。这不是实际模型遵循率验收。
 
-[`process_action.py`](../../src/harnessix/product_config/process_action.py)从公共参数确定性派生`ContainerExecutionSpec`，复核Action Route
+[`process_action.py`](../../src/harnessix/product_actions/process_action.py)从公共参数确定性派生`ContainerExecutionSpec`，复核Action Route
 中的Tool Binding、资源、Workspace、Environment、Sandbox、Capability和Secret Binding，再经`ContainerProcessRuntime`执行。
 只有能证明Lease不存在的确定性前置失败才返回`failed/process_preflight_failed`；取消或副作用不可证明先进入`unknown`，恢复只查
 Process Ledger并Reconcile，不再次调用`run`。非零退出、超时和输出上限是具有稳定错误码的可证明终态。
@@ -2193,8 +2193,8 @@ Python 3.12/3.13、macOS、Windows、PostgreSQL、固定镜像Container和Docume
 省略路径时构造版本化内建配置；显式路径失败不会降级内建配置。`ProductActionConfigSnapshot`同时保存原始来源摘要和规范配置摘要，
 不保存Secret值。
 
-[`preflight_actions.py`](../../src/harnessix/product_config/preflight/actions.py)先加载配置，再调用
-[`diagnose_product_actions`](../../src/harnessix/product_config/action_diagnostics.py)。Patch诊断复用正式`workspace_patch_binding`；
+[`preflight_actions.py`](../../src/harnessix/product_runtime/preflight/actions.py)先加载配置，再调用
+[`diagnose_product_actions`](../../src/harnessix/product_actions/action_diagnostics.py)。Patch诊断复用正式`workspace_patch_binding`；
 Process诊断通过`AttestedProductProcessProfile`验证Owner能力、Engine、固定镜像、Sandbox、资源和Secret版本，但不构造
 `ContainerProcessRuntime`、不创建Lease Store、不执行Profile命令。文件/目录错误属于Required；单项能力`omitted`属于Advisory，
 允许产品保持只读启动。
@@ -2218,7 +2218,7 @@ erDiagram
 ### 51.3 Owner与恢复顺序
 
 `run_product_stdio`通过私有`_ProductRuntimeStartup`把验证完成的配置、Profile、Action快照、根目录、Git路径和Secret Provider传给
-`_serve_product_stdio`。后者先读取上一活动Action快照，再打开[`ProductActionRuntimeOwner`](../../src/harnessix/product_config/action_runtime.py)：
+`_serve_product_stdio`。后者先读取上一活动Action快照，再打开[`ProductActionRuntimeOwner`](../../src/harnessix/product_actions/action_runtime.py)：
 
 1. 上一配置构造恢复Router和完整Binding；
 2. 所有产品来源`running/reconciling` Route持久转为`unknown`；
@@ -2244,8 +2244,8 @@ Executor或向新Binding迁移旧批准。
 
 ## 53. 产品Action双层Owner与恢复扫描（0.9.3c）
 
-[`open_default_product_action_runtime`](../../src/harnessix/product_config/action_runtime.py)现在先取得
-[`product_action_runtime_lock`](../../src/harnessix/product_config/action_owner.py)，再打开Execution Plan、Action Audit、Workspace
+[`open_default_product_action_runtime`](../../src/harnessix/product_actions/action_runtime.py)现在先取得
+[`product_action_runtime_lock`](../../src/harnessix/product_actions/action_owner.py)，再打开Execution Plan、Action Audit、Workspace
 Transaction、Workspace Lease和可选Process Supervisor。Action Audit以`require_runtime_owner=True`打开，并立即取得第二层持久
 Generation Fence。外层锁避免不同Store各自打开后才发现竞争，内层Fence阻止旧宿主迟到提交Action事实。
 
@@ -2269,7 +2269,7 @@ flowchart TD
     Persist --> Agent[Open Agent Runtime and stdio]
 ```
 
-跨Store扫描由[`scan_product_action_recovery`](../../src/harnessix/product_config/action_recovery.py)完成：
+跨Store扫描由[`scan_product_action_recovery`](../../src/harnessix/product_actions/action_recovery.py)完成：
 
 | 引用关系 | 自动动作 | 启动策略 |
 |---|---|---|
@@ -2325,7 +2325,7 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 | 178 | ADR 0200会话侧增量 | 2026-11-30 | 备份与恢复在读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前先做旧数据检查：Session删除旧版本事件与投影的读取后，旧版本的投影读不出来，先检查才能报`product_backup_state_version_unsupported` |
 | 177 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除配置v1、`allow_legacy`解码与`harnessix config migrate`（合入后v1报`product_config_version_unsupported`）；配置按字面生效，删除旧向导默认值的运行时升级（思考强度与等待时间）；删除0.10.0b13及更早的PowerShell参数与`build_workspace_patch_composition`别名 |
 | 176 | ADR 0200增量 | 2026-11-30 | 旧数据预检子包`state_format`、`agent-server`持锁后的检查、预检项`product_state_format`；备份只接受当前版本（`product_backup_state_version_unsupported`）；配置其他版本报`product_config_version_unsupported`；回滚归属核对传出旧版本edit的错误码 |
-| 175 | ADR 0181增量与两处拒绝说明 | 2026-11-28 | 工作习惯升为`harnessix.working-habits/v3`（加一段“按说明从头写新代码”的做法，片段移到[`working_habits.py`](../../src/harnessix/product_config/working_habits.py)）；通用指令v7、外部边界指令v4与本机指令v5以同一段完成规则结尾（`_COMPLETION_AND_DELIVERY`，本机正文逐字节不变）；命令超过16384字节的拒绝改为固定措辞的`harnessix_command_too_long`（实际字节数、上限与改法），空白或含NUL为`harnessix_command_invalid`，`decode_run_command`/`decode_host_command`原样抛出校验错误交给参数反馈；`agent-server --unattended`的注释写明评测协议运行器也传入 |
+| 175 | ADR 0181增量与两处拒绝说明 | 2026-11-28 | 工作习惯升为`harnessix.working-habits/v3`（加一段“按说明从头写新代码”的做法，片段移到[`working_habits.py`](../../src/harnessix/product_runtime/working_habits.py)）；通用指令v7、外部边界指令v4与本机指令v5以同一段完成规则结尾（`_COMPLETION_AND_DELIVERY`，本机正文逐字节不变）；命令超过16384字节的拒绝改为固定措辞的`harnessix_command_too_long`（实际字节数、上限与改法），空白或含NUL为`harnessix_command_invalid`，`decode_run_command`/`decode_host_command`原样抛出校验错误交给参数反馈；`agent-server --unattended`的注释写明评测协议运行器也传入 |
 | 174 | ADR 0180增量 | 2026-11-28 | 无人值守启动的Server以`limits_notice=True`构造Runtime：Turn开头告知时限与调用上限，预算关口说明对所有Provider落为历史；交互启动不变，配置与Schema不变 |
 | 173 | ADR 0168第2版D6增量 | 2026-11-18 | `action_runtime._process_supervisor`在POSIX上以`standby_owner=True`构造产品运行时的Supervisor，命令的Owner提前启动；Windows与直接构造的Supervisor不变，配置与Schema不变 |
 | 172 | ADR 0168增量 | 2026-11-16 | `wrap_up.WrapUpToolView.reads_turn_in_place`：没有内层视图时为`True`，Runtime不再为它深拷贝整个Turn；选择结果不变 |
@@ -2392,8 +2392,8 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 ## 现行Secret快照与组合生命周期
 
-[版本化公开详设](../changes/m09-4a-versioned-secret-publication.md)在[统一装配](../../src/harnessix/product_config/action_composition.py)中只捕获已验证Process Profile显式引用；同一SecretPublicationScope传入Executor和Gateway，构造失败清零，Gateway拥有并关闭。
-[产品Owner](../../src/harnessix/product_config/action_runtime.py)用AsyncExitStack登记候选/恢复组合关闭，启动扫描或绑定验证失败也回收。旧配置JSON、能力指纹和恢复原Approval不变；Secret绑定的旧Hash正文不追认安全，只恢复效果元数据。真实产品测试使用Lease合同替身，不等于真实Container或Windows发行验收。
+[版本化公开详设](../changes/m09-4a-versioned-secret-publication.md)在[统一装配](../../src/harnessix/product_actions/action_composition.py)中只捕获已验证Process Profile显式引用；同一SecretPublicationScope传入Executor和Gateway，构造失败清零，Gateway拥有并关闭。
+[产品Owner](../../src/harnessix/product_actions/action_runtime.py)用AsyncExitStack登记候选/恢复组合关闭，启动扫描或绑定验证失败也回收。旧配置JSON、能力指纹和恢复原Approval不变；Secret绑定的旧Hash正文不追认安全，只恢复效果元数据。真实产品测试使用Lease合同替身，不等于真实Container或Windows发行验收。
 
 ## 模型原凭据与产品公开作用域
 
@@ -2445,13 +2445,13 @@ Key和锁普通文件继续完整状态检查，原目录替换、权限或ACL�
 
 ## 完整产品停机备份与原来源验真
 
-[`state_backup.py`](../../src/harnessix/product_config/state_backup/operations.py)在根外Owner下同时持有全部数据库的保留写锁，
+[`state_backup.py`](../../src/harnessix/product_state/state_backup/operations.py)在根外Owner下同时持有全部数据库的保留写锁，
 捕获六个固定库、可选Process事实、原独立Key和事务Blob。SQLite使用Backup API消费已提交WAL，
 候选不携带OS锁或SQLite生命周期文件。源文件身份、版本和清单前后复核，拒绝备份期间业务文件漂移。
 
-[`state_backup_validation.py`](../../src/harnessix/product_config/state_backup/validation.py)复用原认证Reader，
+[`state_backup_validation.py`](../../src/harnessix/product_state/state_backup/validation.py)复用原认证Reader，
 核对Schema、原Session/Event/Artifact证明及跨Store引用；不迁移、不补签、不初始化新Key。
-[`state_backup_contracts.py`](../../src/harnessix/product_config/state_backup/contracts.py)固定路径、容量、Manifest和根外回执合同。
+[`state_backup_contracts.py`](../../src/harnessix/product_state/state_backup/contracts.py)固定路径、容量、Manifest和根外回执合同。
 备份发布前先耐久写入原Root外的本机可信回执，再不可覆盖发布私有目录；仅备份自身的Manifest和Key不足以取得恢复来源授权。
 
 正式命令为`harnessix state backup`及`harnessix state verify`；原Root丢失时仍可沿原地址根外回执验真。
@@ -2462,21 +2462,21 @@ Windows端口测试不能替代Windows完整产品安装、升级和恢复验收
 
 ## 完整产品停机恢复与启动前未决保护
 
-[`state_restore.py`](../../src/harnessix/product_config/state_restore/operations.py)取得根外Owner后先验原回执、
+[`state_restore.py`](../../src/harnessix/product_state/state_restore/operations.py)取得根外Owner后先验原回执、
 完整副本及当前Key，再通过耐久Plan/活动指针与同父目录Rename替换整个Root，原目录保留。
 回退决定先落盘且不可改向；客户端确认丢失按原UUID结算，不重复切换。
 
-[`server.py`](../../src/harnessix/product_config/server.py)的`require_ready`先于Root、Key、Store和Provider准备；
-[`action_owner.py`](../../src/harnessix/product_config/action_owner.py)的独立及借用Owner同样拒绝未决恢复。
+[`server.py`](../../src/harnessix/product_runtime/server.py)的`require_ready`先于Root、Key、Store和Provider准备；
+[`action_owner.py`](../../src/harnessix/product_actions/action_owner.py)的独立及借用Owner同样拒绝未决恢复。
 终态但活动指针仍在时重新核对目录身份和原快照；已清除指针的重复请求只返回原历史元数据。
 完整字段、类、接口、状态表、失败/取消/超时和测试映射见[总体与详设](../changes/m09-r1-product-state-restore.md)。
 Windows原生安装、升级、完整恢复和R1整体保持开放。
 
 ## Windows Git默认产品装配候选
 
-[`server.py`](../../src/harnessix/product_config/server.py)从原产品私有Root注入Git状态及公开输出保护，
+[`server.py`](../../src/harnessix/product_runtime/server.py)从原产品私有Root注入Git状态及公开输出保护，
 在Root Owner持有下、开放Agent协议前核对旧只读Git查询的原签名终态。
-[`preflight_environment.py`](../../src/harnessix/product_config/preflight/environment.py)只读检查实际EXE及Owner能力，
+[`preflight_environment.py`](../../src/harnessix/product_runtime/preflight/environment.py)只读检查实际EXE及Owner能力，
 不启动Git或新建Process数据库；模拟平台不能充当原生证明。
 完整设计和SDK/备份验收入口见[Windows Git读取设计](../changes/m09-r4-windows-native-git-read.md)。
 
@@ -2496,7 +2496,7 @@ Windows叶修订不混用Python的FD ChangeTime与路径兼容创建时间，改
 使用同一原生修订API比较，仍检查原权限、链接、身份及FD读前后变化。
 元数据观察无正文读写及DELETE共享，正常或异常退出均关闭；接口、字段和测试见同一详设第17节。
 数据库复制关闭全部SQLite连接后，Windows才独占打开可写私有FD同步；原只读端口和POSIX行为不变。
-备份目录、Root切换与Restore Journal发布由[state_backup_windows](../../src/harnessix/product_config/state_backup/windows.py)
+备份目录、Root切换与Restore Journal发布由[state_backup_windows](../../src/harnessix/product_state/state_backup/windows.py)
 复用原同目录NT句柄Rename；flags=0，不覆盖、不重试、不绕过权限，资源归原ExitStack回收。
 完整字段、流程、失败及测试映射见同一详设第18节；原生未通过前仍是实现候选。
 文件集合枚举在Windows只申请原元数据访问，不与原排他运行锁重新争用正文读权；仍逐项检查所有生命周期文件，
@@ -2511,9 +2511,9 @@ Windows叶修订不混用Python的FD ChangeTime与路径兼容创建时间，改
 证据和完整Job的实际状态见[原生集中报告](../validation/windows-business-state-recovery-2026-09-29-v1/README.md)。
 步骤成功不继承旧Wheel安装成绩，不等于Windows11消费者发行或整体R1/R4通过。
 
-[`session_key_windows_files.py`](../../src/harnessix/product_config/session_key/windows_files.py)
+[`session_key_windows_files.py`](../../src/harnessix/product_state/session_key/windows_files.py)
 的`_raise_open_failure`只在元数据观察模式中将Win32 2/3保留为无私有路径的FileNotFoundError。
-[`state_backup_files.py`](../../src/harnessix/product_config/state_backup/files.py)沿用原Transient规则，仅忽略已消失的SQLite生命周期文件；
+[`state_backup_files.py`](../../src/harnessix/product_state/state_backup/files.py)沿用原Transient规则，仅忽略已消失的SQLite生命周期文件；
 普通数据库、Key或Blob缺失仍拒绝，权限/共享错误不变成合法删除。原Root、父链、Reparse、单链及DACL检查不减少。
 Key正文读取仍保持固定错误；测试使用另一实例的合法原平台编码区分错Key与损坏DPAPI密文，不放宽错误码断言。
 
@@ -2523,17 +2523,17 @@ Key正文读取仍保持固定错误；测试使用另一实例的合法原平�
 
 ## Windows Process物理输出与完整备份验真
 
-[`state_backup_records.py`](../../src/harnessix/product_config/state_backup/records.py)继续对原输出文件的
+[`state_backup_records.py`](../../src/harnessix/product_state/state_backup/records.py)继续对原输出文件的
 完整物理字节比较原Lease长度/SHA及Receipt MAC，不使用可能文本转换的公开前缀读取规避失败。
 Process捕获及读取已改为显式二进制模式；旧摘要不符仍拒绝，不能自动转换或重新签名。
-[`state_backup_windows.py`](../../src/harnessix/product_config/state_backup/windows.py)改为复用Workspace
+[`state_backup_windows.py`](../../src/harnessix/product_state/state_backup/windows.py)改为复用Workspace
 共享原生IO，原不覆盖目录发布合同保持；
 [第20节详设](../changes/m09-r1-windows-private-state.md#20-原始字节持久化与windows回执并发发布)
 覆盖新捕获、Receipt并发、原生正反例及三平台恢复尚待验收的边界。
 
 ## 固定Process Profile资源能力准入
 
-[`process_profile.py`](../../src/harnessix/product_config/process_profile.py)的Doctor Attestation与正式装配
+[`process_profile.py`](../../src/harnessix/product_actions/process_profile.py)的Doctor Attestation与正式装配
 继续共用Engine探测。内存、CPU CFS或PIDs机制缺失、超时或响应无效时，
 `sandbox_resources_unavailable`映射到原`profile_limits_unenforceable`省略原因；此时不继续证明镜像或
 解析Secret，也不广告执行Tool、不提供Host回退。
@@ -2546,14 +2546,14 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 ## 正式Patch回滚与同源能力目录
 
 同一`workspace_patch_enabled`控制原Patch与`rollback_workspace_patch`，不新增配置版本、数据库或第二套权限。
-[`_rollback_component`](../../src/harnessix/product_config/action_composition.py)复用Patch能力及执行器证明，
+[`_rollback_component`](../../src/harnessix/product_actions/action_composition.py)复用Patch能力及执行器证明，
 捕获独立Rollback Binding；Report、Catalog和Router始终按同一verified集合构造。
-[`diagnose_product_actions`](../../src/harnessix/product_config/action_diagnostics.py)使用相同Descriptor/Binding及平台门，
+[`diagnose_product_actions`](../../src/harnessix/product_actions/action_diagnostics.py)使用相同Descriptor/Binding及平台门，
 不创建事务、Lease、Process或Session状态；专项在固定同一探测时间时比较Doctor和真实运行组合报告的全部字段，包含有效期与摘要。
 
-回滚上下文在Router规划前调用[`authorize_workspace_rollback`](../../src/harnessix/product_config/workspace_rollback.py)。
+回滚上下文在Router规划前调用[`authorize_workspace_rollback`](../../src/harnessix/product_actions/workspace_rollback.py)。
 使用本认证Thread原成功调用和效果，不把共享Workspace、模型UUID或Fork继承历史当作授权。
-同Thread来源通过后，专用Review Provider复用[`publish_workspace_review`](../../src/harnessix/product_config/workspace_patch_review.py)
+同Thread来源通过后，专用Review Provider复用[`publish_workspace_review`](../../src/harnessix/product_actions/workspace_patch_review.py)
 发布完整逆向Diff，使用原Artifact作用域、稳定ID及Session序列校验；CLI/TUI/SDK不新增审批协议。
 
 默认`run_product_stdio`专项以真实产品Root、Session Key、SDK及文件执行器验证等待后重开、
@@ -2566,9 +2566,9 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 ## 42. 产品Git交付来源与共用Patch归属Reader
 
 [`完整总体与详细设计`](../changes/m09-r4-product-git-delivery-source.md)把实际产品Patch成功后的
-修改归属、连续版本链和当前最终版本冻结为[`正式来源合同`](../../src/harnessix/product_config/workspace_patch_source_contracts.py)。
-[`workspace_patch_source.py`](../../src/harnessix/product_config/workspace_patch_source.py)是唯一同Thread成功Patch归属Reader，
-既有[`Rollback入口`](../../src/harnessix/product_config/workspace_rollback.py)复用该Reader，原公开错误、新Diff、新批准与执行恢复保持。
+修改归属、连续版本链和当前最终版本冻结为[`正式来源合同`](../../src/harnessix/product_actions/workspace_patch_source_contracts.py)。
+[`workspace_patch_source.py`](../../src/harnessix/product_actions/workspace_patch_source.py)是唯一同Thread成功Patch归属Reader，
+既有[`Rollback入口`](../../src/harnessix/product_actions/workspace_rollback.py)复用该Reader，原公开错误、新Diff、新批准与执行恢复保持。
 
 `git_delivery_source.py`先完成整个显式选择集合的会话预检，
 再沿原Route和Transaction验证published来源；按成功Result持久顺序合并同路径before/after，遗漏中间修改拒绝。
@@ -2585,13 +2585,13 @@ Plan、Approval、Store与错误公开合同均不增加字段。
 
 ## Workspace引用记录的完整备份兼容（当前）
 
-[`state_backup_records._delivery`](../../src/harnessix/product_config/state_backup/records.py)复用正式
+[`state_backup_records._delivery`](../../src/harnessix/product_state/state_backup/records.py)复用正式
 `SQLiteWorkspaceTransactionStore.decode_payload`解码每条历史（当前只有壳v3、v4两代）。
 原sequence／state／transaction_id／完整Plan一致性校验保留；解码后的每个物理Plan引用，
 以及before／after镜像都必须存在于原私有树清单并逐件核对大小和SHA。
 缺引用、错字节或遗漏清单不能用“当前行可读”替代完整历史验真。
 
-[`state_backup_validation._schemas`](../../src/harnessix/product_config/state_backup/validation.py)
+[`state_backup_validation._schemas`](../../src/harnessix/product_state/state_backup/validation.py)
 为Workspace数据库只接受当前写入的存储版本"2"～"4"；其他Store版本、Key、Owner、原64 MiB列累计、
 256 MiB单文件及2 GiB总量保护不变。备份只读验真不迁移原数据库、不补签旧MAC、不获得新根执行权。
 物理记录合同与联合兼容矩阵见[完整闭包详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)，
@@ -2739,7 +2739,7 @@ Sandbox Profile摘要不变；配置后路径进入两级摘要，变化需新�
 
 ## 已删除：编码工作流视图与Context的候选开关
 
-产品只以默认值构造[`CodingWorkflowToolView`](../../src/harnessix/product_config/coding_tool_view.py)。
+产品只以默认值构造[`CodingWorkflowToolView`](../../src/harnessix/product_runtime/coding_tool_view.py)。
 以下开关从未被产品入口开启，已于2026-11-29连同只为它们服务的代码与测试删除，默认行为逐字不变：
 
 - 视图：`require_pre_edit_profile=False`（post-patch-only）、`enable_planning`、`allow_optional_pre_edit_profile`、
@@ -2767,7 +2767,7 @@ Sandbox Profile摘要不变；配置后路径进入两级摘要，变化需新�
 ## 当前增量：Provider思考协议与Profile思考模式（已求证端点默认开启）
 
 产品默认采用SWE-bench v40验证的思考方式：Provider声明`thinking_protocol`后，Profile默认`tool_steps`——只在提供工具的请求开启思考，
-压缩摘要与收尾回复（无工具、输出预算小）不思考，避免推理耗尽输出而无正文。[运行时装配](../../src/harnessix/product_config/runtime.py)
+压缩摘要与收尾回复（无工具、输出预算小）不思考，避免推理耗尽输出而无正文。[运行时装配](../../src/harnessix/product_runtime/provider_bundle.py)
 据此为OpenAI-compatible Provider显式发送开关（百炼DeepSeek默认开启思考，关闭也须显式`false`）、选择`thinking_type`格式并传递
 `omit_tool_choice`。[配置向导](../../src/harnessix/product_config/wizard.py)的`thinking_preset`只对已求证端点与模型族预设，其余端点
 保持不发送思考参数；预设Profile带v40实测的传输上限。验证见[思考配置测试](../../tests/product_config/test_thinking_config.py)。

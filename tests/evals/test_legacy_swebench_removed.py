@@ -9,8 +9,8 @@ import pytest
 import harnessix
 from harnessix.agent.ports import ModelToolCallAdmission
 from harnessix.cli import main
-from harnessix.product_config.agent_context import build_product_agent_context
-from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
+from harnessix.product_runtime.agent_context import build_product_agent_context
+from harnessix.product_runtime.coding_tool_view import CodingWorkflowToolView
 
 PACKAGE_ROOT = Path(harnessix.__file__).parent
 RETIRED_COMMAND = "coding-eval-swebench"

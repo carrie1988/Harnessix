@@ -22,7 +22,7 @@ from harnessix.domain.ids import new_id
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore
-from harnessix.product_config.action_recovery import scan_product_action_recovery
+from harnessix.product_actions.action_recovery import scan_product_action_recovery
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import EventDraft, ThreadCreated
 from harnessix.trusted_actions.contracts import (

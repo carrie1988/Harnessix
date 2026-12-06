@@ -249,7 +249,7 @@ flowchart TD
 
 ### 9.2 产品默认装配
 
-产品启动时由`product_config/skill_composition.py`完成装配，设计见[ADR 0125](../adr/0125-skill-product-wiring.md)：
+产品启动时由`product_actions/skill_composition.py`完成装配，设计见[ADR 0125](../adr/0125-skill-product-wiring.md)：
 
 - 只读取已存在的`~/.harnessix/skills`和`<工作区>/.harnessix/skills`，不创建目录；没有可用Skill时，工具列表和提示词都不变；
 - 目录快照写入进程私有临时目录，每次启动重新发现，不进入状态备份；调用审计由Action Audit持久化；

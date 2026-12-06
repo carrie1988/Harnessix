@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup import windows as port
+from harnessix.product_state.state_backup import windows as port
 
 # Windows上无盘符的“/private”不算绝对路径，发布会在校验路径时提前拒绝；按当前平台取绝对路径。
 PRIVATE = Path(os.path.abspath("/private"))

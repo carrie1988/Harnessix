@@ -25,7 +25,7 @@ from harnessix.mcp.runtime import (
 class McpHostStdioTarget:
     """用户已信任的本机Server；目标摘要即信任指纹，定义变化后不能复用旧目录与绑定。
 
-    产品里由`product_config.mcp_composition.mcp_host_target`按已解析的配置创建；服务端进程以
+    产品里由`product_actions.mcp_composition.mcp_host_target`按已解析的配置创建；服务端进程以
     用户本人权限运行，不在Sandbox里。`environment`与`secret_values`不出现在`repr`里，防止秘密值
     进入日志。
 
