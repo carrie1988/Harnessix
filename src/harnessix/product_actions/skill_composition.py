@@ -66,12 +66,57 @@ def product_skill_roots(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RejectedSkillRoot:
+    """一个存在、但没有被采用为来源的Skill Root。
+
+    由`partition_product_skill_roots`创建，供`harnessix skills list`向用户说明原因；不可变。
+
+    Attributes:
+        kind: Root的种类，`user`或`workspace`。
+        root: Root的路径。
+        code: `SkillSource`拒绝该Root时的错误码：`skill_source_invalid`（符号链接、Windows
+            Junction或不是目录）或`skill_source_unavailable`（无法读取目录状态）。
+    """
+
+    kind: Literal["user", "workspace"]
+    root: Path
+    code: str
+
+
+def partition_product_skill_roots(
+    workspace_root: Path, *, home: Path | None = None
+) -> tuple[tuple[SkillSource, ...], tuple[RejectedSkillRoot, ...]]:
+    """把已存在的Root分成可用来源与被拒绝的Root；不创建目录，也不写日志。
+
+    路径存在（含悬空的符号链接）才尝试建立来源；`SkillSource`拒绝的Root连同错误码一起返回。
+
+    Args:
+        workspace_root: 工作区根。
+        home: 用户主目录；`None`表示取`Path.home()`。
+
+    Returns:
+        二元组：可用的Skill来源；被拒绝的Root。两者的顺序都同`product_skill_roots`，没有时为空元组。
+    """
+
+    sources: list[SkillSource] = []
+    rejected: list[RejectedSkillRoot] = []
+    for kind, root in product_skill_roots(workspace_root, home=home):
+        if not os.path.lexists(root):
+            continue
+        try:
+            sources.append(SkillSource(kind, kind, root))
+        except KernelError as error:
+            rejected.append(RejectedSkillRoot(kind, root, error.code))
+    return tuple(sources), tuple(rejected)
+
+
 def product_skill_sources(
     workspace_root: Path, *, home: Path | None = None
 ) -> tuple[SkillSource, ...]:
     """只收录已存在的Root，不创建目录；没有Root时产品行为与未装配Skill相同。
 
-    路径存在（含悬空的符号链接）才尝试建立来源；`SkillSource`拒绝该Root时记一条警告并跳过。
+    被`SkillSource`拒绝的Root记一条警告并跳过；`harnessix skills list`会列出它们与原因。
 
     Args:
         workspace_root: 工作区根。
@@ -81,15 +126,10 @@ def product_skill_sources(
         可用的Skill来源，顺序同`product_skill_roots`；没有时为空元组。
     """
 
-    sources: list[SkillSource] = []
-    for kind, root in product_skill_roots(workspace_root, home=home):
-        if not os.path.lexists(root):
-            continue
-        try:
-            sources.append(SkillSource(kind, kind, root))
-        except KernelError as error:
-            _logger.warning("skill root ignored: kind=%s code=%s", kind, error.code)
-    return tuple(sources)
+    sources, rejected = partition_product_skill_roots(workspace_root, home=home)
+    for item in rejected:
+        _logger.warning("skill root ignored: kind=%s code=%s", item.kind, item.code)
+    return sources
 
 
 @contextmanager

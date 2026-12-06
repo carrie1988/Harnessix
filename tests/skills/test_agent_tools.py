@@ -30,7 +30,7 @@ from harnessix.product_actions.skill_composition import (
     product_skill_sources,
     skill_context_fragments,
 )
-from harnessix.product_actions.skill_diagnostics import list_product_skills
+from harnessix.product_actions.skill_diagnostics import _REASONS, list_product_skills
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.skills import (
     SKILL_LOAD_TOOL,
@@ -41,6 +41,12 @@ from harnessix.skills import (
     SQLiteSkillStore,
 )
 from harnessix.skills.prompt import MAX_LISTED_SKILLS, MAX_LISTING_BYTES, render_skill_listing
+from harnessix.skills.runtime import (
+    MAX_DISCOVERY_DEPTH,
+    MAX_FRONTMATTER_BYTES,
+    MAX_FRONTMATTER_LINES,
+    MAX_SKILL_DOCUMENT_BYTES,
+)
 from harnessix.thread.approvals import tool_fingerprint, trusted_action_invocation_id
 from harnessix.thread.models import (
     Budget,
@@ -364,9 +370,90 @@ def test_cli_lists_skills_and_explains_rejected_files(tmp_path: Path, workspace:
     lines = list_product_skills(workspace, home=home)
 
     assert any(line.startswith("review  [user]  Review code") for line in lines)
-    assert any(
-        "未采用：user/broken/SKILL.md（skill_frontmatter_missing）" in line for line in lines
+    assert (
+        "未采用：user/broken/SKILL.md：文件第一行必须是 ---，接着写 name 和 description，"
+        "再用单独一行 --- 结束（skill_frontmatter_missing）"
+    ) in lines
+
+
+def test_cli_tells_how_to_fix_a_misnamed_or_wrongly_encoded_file(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """清单对每个没有被采用的文件写明原因与改法；BOM开头的文件照常采用。"""
+    home = tmp_path / "home"
+    root = home / ".harnessix/skills"
+    with_bom = write_skill(root, "bom", name="bom", body="body", description="Has a BOM")
+    with_bom.write_bytes(b"\xef\xbb\xbf" + with_bom.read_bytes())
+    lower = write_skill(root, "lower", name="lower", body="body")
+    lower.rename(lower.with_name("skill.md"))
+    utf16 = write_skill(root, "utf16", name="utf16", body="body")
+    utf16.write_bytes(utf16.read_text(encoding="utf-8").encode("utf-16"))
+
+    lines = list_product_skills(workspace, home=home)
+
+    assert "bom  [user]  Has a BOM" in lines
+    assert (
+        "未采用：user/lower/skill.md：文件名必须是大写的 SKILL.md，请把这个文件改名"
+        "（skill_manifest_name_case）"
+    ) in lines
+    assert (
+        "未采用：user/utf16/SKILL.md：文件不是 UTF-8 编码，请另存为 UTF-8（skill_invalid_utf8）"
+    ) in lines
+
+
+def test_cli_reports_credential_files_as_skipped_not_as_rejected_skills(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """Skill目录里的`.env`、密钥与`.git`目录只是不提供给Agent，同目录的Skill照常可用。"""
+    home = tmp_path / "home"
+    root = home / ".harnessix/skills"
+    skill = write_skill(root, "review", name="review", body="body", description="Review code")
+    (skill.parent / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    (skill.parent / "secret.pem").write_text("KEY\n", encoding="utf-8")
+    (skill.parent / ".git").mkdir()
+
+    lines = list_product_skills(workspace, home=home)
+
+    assert "review  [user]  Review code" in lines
+    for name in (".env", "secret.pem", ".git"):
+        assert (
+            f"已跳过：user/review/{name}：凭据类文件或目录，不提供给 Agent"
+            "（skill_sensitive_path_denied）"
+        ) in lines
+    assert not any(line.startswith("未采用") for line in lines)
+
+
+def test_cli_lists_a_symlinked_skill_directory_with_the_reason(
+    tmp_path: Path, workspace: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Skill目录是符号链接时不采用：清单写明是哪个目录、为什么，不再只留一行英文日志。"""
+    home = tmp_path / "home"
+    write_skill(home / ".harnessix/skills", "review", name="review", body="body")
+    target = tmp_path / "elsewhere"
+    write_skill(target, "shared", name="shared", body="body")
+    (workspace / ".harnessix").mkdir()
+    link = workspace / ".harnessix/skills"
+    link.symlink_to(target, target_is_directory=True)
+
+    lines = list_product_skills(workspace, home=home)
+
+    assert any(line.startswith("review  [user]") for line in lines)
+    assert not any(line.startswith("shared") for line in lines)
+    assert lines[-1] == (
+        f"未采用：workspace 的 Skill 目录 {link}：这个目录是符号链接、Junction，或不是目录；"
+        "请改成普通目录（skill_source_invalid）"
     )
+    assert caplog.records == []
+
+
+def test_cli_reasons_quote_the_limits_the_runtime_enforces() -> None:
+    """清单里写给用户的数值与运行时的上限一致。"""
+    assert (MAX_SKILL_DOCUMENT_BYTES, MAX_FRONTMATTER_BYTES) == (256 * 1024, 16 * 1024)
+    assert (MAX_FRONTMATTER_LINES, MAX_DISCOVERY_DEPTH) == (256, 6)
+    assert "256 KiB" in _REASONS["skill_content_limit"]
+    assert "16 KiB" in _REASONS["skill_frontmatter_limit"]
+    assert "256 行" in _REASONS["skill_frontmatter_invalid"]
+    assert "6 层" in _REASONS["skill_discovery_depth"]
 
 
 def test_cli_without_roots_says_where_skills_go(tmp_path: Path, workspace: Path) -> None:

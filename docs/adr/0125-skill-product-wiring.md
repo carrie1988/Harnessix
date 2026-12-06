@@ -35,7 +35,7 @@ ADR 0074实现了Skill的发现、快照和只读Action，但默认产品没有�
 4. **统一入口**：`CompositeAgentActionGateway`按工具名分派，内置Action和Skill仍走同一个Agent入口，路由、审计和输出校验不变。
 5. **目录快照只在进程内**：写进私有临时目录，每次启动重新发现，不进入状态备份。每次调用的审计已由Action Audit持久化，Skill Store自身的访问事件在产品中不再持久。
 6. **模型可见内容**：名称和描述按项目指令优先级进入Context，整体不超过48项、8 KiB，超出时说明省略数量。正文只经工具读取。这段内容是不受信数据，不能提升权限。
-7. **目录损坏不阻塞启动**：发现失败时记录日志并按无Skill运行，`harnessix skills list`显示同一错误和具体文件。
+7. **目录损坏不阻塞启动**：发现失败时记录日志并按无Skill运行，`harnessix skills list`显示同一错误和具体文件。清单对每个没有被采用的文件写出原因与改法并附问题码；Skill目录本身被拒绝（符号链接、Junction或不是目录）时，清单同样列出该目录与原因。
 8. **只在通用执行下宣告**：固定流程的工作流视图不暴露Skill工具，此时不写入清单，避免提示模型调用不存在的工具。
 9. **依赖方向**：`product_config`作为组合根依赖`skills`。`trusted_actions`原本为判断具体类型而延迟导入`product_config`，这条向上依赖会把`skills`卷入依赖环。现改为下层定义标记基类`OfficialWorkspacePatchReview`，由产品的Review继承，`product_config`因此退出原依赖环。
 

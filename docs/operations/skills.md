@@ -44,6 +44,8 @@ version: 1.0.0
 - `name`：小写字母、数字以及 `.`、`_`、`-`，最多 64 个字符。
 - `description`：最多 1024 个字符。Agent 靠它判断何时使用，请写清楚适用场景。
 - `version`：可选。
+- 文件名必须是大写的 `SKILL.md`。写成 `skill.md` 不会被采用，`harnessix skills list` 会提示改名。
+- 文件用 UTF-8 编码，开头带不带 BOM 都可以（Windows 记事本和 PowerShell 5.1 的 `Set-Content -Encoding UTF8` 会写入 BOM）。
 - 正文最多 256 KiB。同一目录下的文本文件可以作为资源读取，最多 64 个，每个最多 64 KiB。
 
 ## 检查是否生效
@@ -52,7 +54,19 @@ version: 1.0.0
 harnessix skills list /path/to/repo
 ```
 
-输出可用的 Skill，以及未被采用的文件和原因。
+输出可用的 Skill，以及未被采用的文件、原因和改法：
+
+```text
+Skill 目录：~/.harnessix/skills
+Skill 目录：/path/to/repo/.harnessix/skills
+python-style  [workspace]  这个仓库的 Python 约定。修改 Python 代码时使用。
+未采用：user/notes/skill.md：文件名必须是大写的 SKILL.md，请把这个文件改名（skill_manifest_name_case）
+已跳过：workspace/python-style/.env：凭据类文件或目录，不提供给 Agent（skill_sensitive_path_denied）
+```
+
+- “未采用”表示这份 Skill 没有生效，冒号后面是原因和改法，括号里是错误码。
+- “已跳过”表示 Skill 目录里的这个文件或目录不会提供给 Agent：`.env`、密钥文件、`.git` 这类凭据类内容，以及符号链接。同一目录里的 Skill 不受影响。
+- Skill 目录本身是符号链接（Windows 上包括 Junction）时不会被采用，清单最后一行会列出这个目录和原因。
 
 ## 行为说明
 
