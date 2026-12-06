@@ -46,6 +46,11 @@ supersedes: []
 
 # Product UI终端产品模块设计
 
+## 当前增量：读取Skill失败时说明原因
+
+- [`tool_summary._ERRORS`](../../src/harnessix/product_ui/tool_summary.py)新增七个Skill错误码：`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、`skill_resource_not_found`、`skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`。对话区显示“失败：没有这个名称的 Skill”这类原因。0.10.0b64及以前，Skill工具的失败结果只带错误码与通用说明，对话区显示“失败：Trusted Action未成功；详细事实请查询审计记录（skill_not_found）”。
+- 给模型的工具结果（错误码与通用说明）不变；其余Skill错误码仍按既有规则显示说明的首句加错误码。回归见`tests/product_ui/test_tool_summary.py`。
+
 ## 当前增量：命令行按协议种类的特征判断（ADR 0201）
 
 - [`configure_cli.py`](../../src/harnessix/product_ui/configure_cli.py)：`--provider-kind`的可选值与交互提示

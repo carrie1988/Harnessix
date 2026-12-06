@@ -37,6 +37,15 @@ _ERRORS = {
         "批准已过期，没有执行：批准后工作区文件、Harnessix 版本或沙箱与容器环境发生了变化，"
         "Agent 会重新发起，需要你再批准一次"
     ),
+    # 读取Skill失败：工具结果只带错误码和一句通用说明（“Trusted Action未成功；详细事实请查询审计
+    # 记录”），这里按错误码给用户写出原因。
+    "skill_not_found": "没有这个名称的 Skill",
+    "skill_name_conflict": "有多个同名的 Skill，Agent 需要用“user/名称”或“workspace/名称”指明",
+    "skill_content_changed": "Skill 文件在本次启动后被修改，重新启动 Harnessix 后才能读取新内容",
+    "skill_resource_not_found": "这个 Skill 里没有该资源文件，或该文件不提供给 Agent",
+    "skill_resource_path_denied": "这个路径不能作为 Skill 的资源文件读取",
+    "skill_resource_limit": "资源文件超过 64 KiB，或这个 Skill 的资源文件超过 64 个",
+    "skill_resource_invalid_utf8": "资源文件不是 UTF-8 文本",
 }
 # 读取、搜索与修改文件的失败说明已改为写给模型的英文（ADR 0129）；这里保留用户此前看到的原因，
 # 界面只在收到英文说明时改用它，仍是中文的说明照原样截取首句。

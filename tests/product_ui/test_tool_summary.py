@@ -15,6 +15,7 @@ from harnessix.protocol.contracts import (
     PublicToolCallContent,
     PublicToolResultContent,
 )
+from harnessix.skills.runtime import MAX_RESOURCES, MAX_SKILL_RESOURCE_BYTES
 from harnessix.thread.tool_rejections import rejection_result
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
 
@@ -106,6 +107,48 @@ def test_results_hide_model_facing_hints(code: str, hint: str, shown: str) -> No
         error=PublicFailure(code=code, message=hint, retryable=False, category="tool"),
     )
     assert tool_result_text(failed) == shown
+
+
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [
+        ("skill_not_found", "失败：没有这个名称的 Skill"),
+        (
+            "skill_name_conflict",
+            "失败：有多个同名的 Skill，Agent 需要用“user/名称”或“workspace/名称”指明",
+        ),
+        (
+            "skill_content_changed",
+            "失败：Skill 文件在本次启动后被修改，重新启动 Harnessix 后才能读取新内容",
+        ),
+        ("skill_resource_not_found", "失败：这个 Skill 里没有该资源文件，或该文件不提供给 Agent"),
+        ("skill_resource_path_denied", "失败：这个路径不能作为 Skill 的资源文件读取"),
+        ("skill_resource_limit", "失败：资源文件超过 64 KiB，或这个 Skill 的资源文件超过 64 个"),
+        ("skill_resource_invalid_utf8", "失败：资源文件不是 UTF-8 文本"),
+    ],
+)
+def test_skill_read_failures_say_why_instead_of_pointing_to_the_audit_log(
+    code: str, shown: str
+) -> None:
+    """读取Skill失败时工具结果只带错误码和通用说明；用户看到的是原因，不是内部用语。
+
+    0.10.0b64及以前显示“失败：Trusted Action未成功；详细事实请查询审计记录（skill_not_found）”。
+    """
+    failed = PublicToolResultContent(
+        call_id=uuid4(),
+        outcome="failed",
+        error=PublicFailure(
+            code=code,
+            message="Trusted Action未成功；详细事实请查询审计记录",
+            retryable=False,
+            category="tool",
+        ),
+    )
+    assert tool_result_text(failed) == shown
+
+
+def test_skill_resource_limits_shown_to_the_user_match_the_runtime() -> None:
+    assert (MAX_SKILL_RESOURCE_BYTES, MAX_RESOURCES) == (64 * 1024, 64)
 
 
 def test_successful_command_shows_its_exit_code() -> None:
