@@ -15,16 +15,15 @@ import os
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from harnessix.sandbox.native_contracts import HostSandboxProbeV2
-from harnessix.sandbox.native_probe import probe_native_sandbox
-
-from .action_contracts import (
+from harnessix.product_config.action_contracts import (
     ProductActionConfigV1,
     ProductNativeProcessProfile,
     build_product_action_config,
     build_product_native_process_profile,
 )
-from .native_shells import POWERSHELL_ARGUMENTS, windows_powershell
+from harnessix.product_config.native_shells import POWERSHELL_ARGUMENTS, windows_powershell
+from harnessix.sandbox.native_contracts import HostSandboxProbeV2
+from harnessix.sandbox.native_probe import probe_native_sandbox
 
 # 用户把这个环境变量设为"0"即关闭零配置命令工具。
 ZERO_CONFIG_ENVIRONMENT = "HARNESSIX_ZERO_CONFIG_ACTIONS"

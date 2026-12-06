@@ -18,18 +18,18 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.supervisor_capabilities import probe_posix_process_capability
-from harnessix.product_config.native_process import (
+from harnessix.product_actions.native_process import (
     attest_native_process_profile,
     native_process_descriptor,
     probe_native_process_profile,
     resolve_native_command,
 )
-from harnessix.product_config.native_sandbox import (
+from harnessix.product_actions.native_sandbox import (
     NativeSandboxSite,
     attest_native_sandbox,
     prepare_sandboxed_argv,
 )
-from harnessix.product_config.process_command import RunCommandInput
+from harnessix.product_actions.process_command import RunCommandInput
 from harnessix.sandbox.native_contracts import HostSandboxProbeV2
 from harnessix.sandbox.native_probe import probe_native_sandbox
 from harnessix.thread.models import TrustedActionApprovalRequestContent
@@ -399,7 +399,7 @@ def test_seatbelt_makes_the_macos_user_temp_dir_writable(tmp_path, monkeypatch) 
     """Beta Issue #44：macOS自带mktemp不读TMPDIR，总在/var/folders/…/T建目录，Maven Wrapper的
     `mktemp -d`在沙箱里失败。Seatbelt把这个目录列入可写目录（负责人选方案A）；HOME、工作区或
     受保护目录位于其中时不放行（可写目录不能包含它们）。"""
-    from harnessix.product_config import native_sandbox
+    from harnessix.product_actions import native_sandbox
 
     user_temp = (tmp_path / "user-temp").resolve()
     user_temp.mkdir()

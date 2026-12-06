@@ -16,13 +16,13 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config import server as product
-from harnessix.product_config.state_backup.files import PrivateStateTree, write_new
-from harnessix.product_config.state_backup.operations import (
+from harnessix.product_runtime import server as product
+from harnessix.product_state.state_backup.files import PrivateStateTree, write_new
+from harnessix.product_state.state_backup.operations import (
     backup_product_state,
     verify_product_backup,
 )
-from harnessix.product_config.state_owner.owner import state_owner_anchor
+from harnessix.product_state.state_owner.owner import state_owner_anchor
 from tests.product_config.conftest import write_config
 from tests.product_config.test_product_state_backup import complete_state as _complete_state
 
@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(
 
 
 async def test_restore_switches_all_state_and_preserves_previous_root(complete_state, tmp_path):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root, _ = complete_state
     backup = tmp_path / "backup"
@@ -59,7 +59,7 @@ async def test_restore_switches_all_state_and_preserves_previous_root(complete_s
 
 
 async def test_missing_root_restores_original_key_without_enrollment(complete_state, tmp_path):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -75,7 +75,7 @@ async def test_missing_root_restores_original_key_without_enrollment(complete_st
 
 @pytest.mark.parametrize("damage", ["database", "key", "receipt"])
 async def test_invalid_restore_never_changes_current_state(complete_state, tmp_path, damage):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -108,7 +108,7 @@ async def test_invalid_restore_never_changes_current_state(complete_state, tmp_p
 async def test_interruption_blocks_startup_before_root_preparation_and_recovers(
     complete_state, tmp_path, monkeypatch, config, phase
 ):
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -156,7 +156,7 @@ async def test_interruption_blocks_startup_before_root_preparation_and_recovers(
     "phase", ["restore.after_intent", "restore.after_previous", "restore.after_publish"]
 )
 async def test_explicit_rollback_returns_original_root_identity(complete_state, tmp_path, phase):
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -190,7 +190,7 @@ async def test_explicit_rollback_returns_original_root_identity(complete_state, 
     "phase", ["restore.after_intent", "restore.after_previous", "restore.after_publish"]
 )
 async def test_real_process_hard_exit_recovers_original_journal(complete_state, tmp_path, phase):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -199,7 +199,7 @@ async def test_real_process_hard_exit_recovers_original_journal(complete_state, 
 import asyncio, os, sys
 from pathlib import Path
 from uuid import UUID
-from harnessix.product_config.state_restore.operations import restore_product_state
+from harnessix.product_state.state_restore.operations import restore_product_state
 def fault(phase):
     if phase == sys.argv[5]:
         os._exit(19)
@@ -237,7 +237,7 @@ asyncio.run(restore_product_state(Path(sys.argv[1]), Path(sys.argv[2]),
 async def test_restore_can_replace_corrupt_current_database_without_repairing_previous(
     complete_state, tmp_path, original_bytes
 ):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -252,7 +252,7 @@ async def test_restore_can_replace_corrupt_current_database_without_repairing_pr
 
 
 async def test_completed_request_never_overwrites_newer_state(complete_state, tmp_path):
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -278,7 +278,7 @@ async def test_completed_request_never_overwrites_newer_state(complete_state, tm
 
 
 async def test_cli_restore_and_recover_keep_stable_request_id(complete_state, tmp_path):
-    from harnessix.product_config.state_backup.cli import state_main
+    from harnessix.product_state.state_backup.cli import state_main
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -322,7 +322,7 @@ async def test_cli_restore_and_recover_keep_stable_request_id(complete_state, tm
 
 
 async def test_terminal_record_does_not_clear_pending_guard_for_lost_root(complete_state, tmp_path):
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -355,8 +355,8 @@ async def test_terminal_record_does_not_clear_pending_guard_for_lost_root(comple
 async def test_repeated_cancel_settles_original_worker_before_owner_release(
     complete_state, tmp_path, phase
 ):
-    from harnessix.product_config.state_owner.owner import product_state_owner
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_owner.owner import product_state_owner
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -417,8 +417,8 @@ async def test_repeated_cancel_settles_original_worker_before_owner_release(
 async def test_native_rename_confirmation_loss_uses_actual_identity_not_retry(
     complete_state, tmp_path, monkeypatch, target_role
 ):
-    from harnessix.product_config.state_restore import flow as state_restore_flow
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_restore import flow as state_restore_flow
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -452,7 +452,7 @@ async def test_native_rename_confirmation_loss_uses_actual_identity_not_retry(
 
 async def _interrupt_restore(root, backup, restore_id, manifest, phase):
     """通过正式恢复入口制造单一已声明中断，不伪造计划或目录布局。"""
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     def fault(current):
         if current == phase:
@@ -468,7 +468,7 @@ async def _interrupt_restore(root, backup, restore_id, manifest, phase):
 async def test_wrong_confirmation_or_current_key_preserves_existing_root(
     complete_state, tmp_path, damage
 ):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -502,7 +502,7 @@ async def test_wrong_confirmation_or_current_key_preserves_existing_root(
 async def test_interrupted_rollback_is_sticky_and_returns_original_identity(
     complete_state, tmp_path, phase
 ):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -535,7 +535,7 @@ async def test_interrupted_rollback_is_sticky_and_returns_original_identity(
 async def test_missing_original_root_rollback_returns_missing_state(
     complete_state, tmp_path, phase
 ):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -554,7 +554,7 @@ async def test_missing_original_root_rollback_returns_missing_state(
 async def test_pending_recovery_rejects_tampered_source_or_foreign_directory(
     complete_state, tmp_path, damage
 ):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -588,7 +588,7 @@ async def test_pending_recovery_rejects_tampered_source_or_foreign_directory(
 
 
 async def test_terminal_record_revalidates_snapshot_before_clearing_guard(complete_state, tmp_path):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -606,7 +606,7 @@ async def test_terminal_record_revalidates_snapshot_before_clearing_guard(comple
 async def test_pending_recovery_uses_pinned_manifest_without_original_bundle(
     complete_state, tmp_path
 ):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root, _ = complete_state
     manifest = await backup_product_state(root, tmp_path / "backup")
@@ -626,8 +626,8 @@ async def test_pending_recovery_uses_pinned_manifest_without_original_bundle(
 async def test_activation_failure_cleans_only_uncommitted_candidate(
     complete_state, tmp_path, monkeypatch, committed
 ):
-    from harnessix.product_config.state_restore import journal as state_restore_journal
-    from harnessix.product_config.state_restore.operations import (
+    from harnessix.product_state.state_restore import journal as state_restore_journal
+    from harnessix.product_state.state_restore.operations import (
         recover_product_state_restore,
         restore_product_state,
     )
@@ -666,7 +666,7 @@ async def test_activation_failure_cleans_only_uncommitted_candidate(
 
 @pytest.mark.parametrize("mode", ["unknown", [], None])
 async def test_invalid_recover_mode_does_not_create_state_or_owner(tmp_path, mode):
-    from harnessix.product_config.state_restore.operations import recover_product_state_restore
+    from harnessix.product_state.state_restore.operations import recover_product_state_restore
 
     root = tmp_path / "missing-state"
     with pytest.raises(KernelError) as error:
@@ -678,7 +678,7 @@ async def test_invalid_recover_mode_does_not_create_state_or_owner(tmp_path, mod
 async def test_prepare_timeout_cleans_private_candidate_and_preserves_root(
     complete_state, tmp_path, monkeypatch
 ):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
     from harnessix.session import maintenance_io
 
     root, _ = complete_state
@@ -710,7 +710,7 @@ async def test_prepare_timeout_cleans_private_candidate_and_preserves_root(
 
 @pytest.mark.parametrize("budget", [0.0, -1.0, float("nan"), float("inf"), 301.0])
 async def test_invalid_budget_never_creates_root_or_anchor(tmp_path, budget):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root = tmp_path / "missing-state"
     with pytest.raises(KernelError) as error:
@@ -728,7 +728,7 @@ async def test_invalid_budget_never_creates_root_or_anchor(tmp_path, budget):
 async def test_restored_product_reopens_original_thread_and_artifact(
     complete_state, tmp_path, config, monkeypatch
 ):
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
     from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 
     # 产品要重新打开恢复后的目录，状态必须全是当前格式（ADR 0200）。

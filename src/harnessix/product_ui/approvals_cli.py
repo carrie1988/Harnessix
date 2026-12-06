@@ -7,7 +7,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from harnessix.product_config.command_rules import rule_label
+from harnessix.product_actions.command_rules import rule_label
 from harnessix.product_config.private_json import serialized_update
 from harnessix.product_ui.approval_rules import load_rules, native_shell, rules_path, save_rules
 from harnessix.product_ui.cli import _default_state_directory, _workspace

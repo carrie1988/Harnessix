@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from harnessix.product_config.product_contracts import ConfigurationDraft
-from harnessix.product_config.runtime import default_provider_factory
 from harnessix.product_config.wizard import build_product_config, reasons_by_default
+from harnessix.product_runtime.provider_bundle import default_provider_factory
 
 BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 

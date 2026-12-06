@@ -16,7 +16,7 @@ import pytest
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.state_backup.validation import _VerificationOnlyScope
+from harnessix.product_state.state_backup.validation import _VerificationOnlyScope
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session import sqlite as sqlite_module

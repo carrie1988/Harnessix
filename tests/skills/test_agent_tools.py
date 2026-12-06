@@ -23,14 +23,14 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.action_composition import build_fixed_product_action_environment
-from harnessix.product_config.skill_composition import (
+from harnessix.product_actions.action_composition import build_fixed_product_action_environment
+from harnessix.product_actions.skill_composition import (
     ProductSkills,
     open_product_skills,
     product_skill_sources,
     skill_context_fragments,
 )
-from harnessix.product_config.skill_diagnostics import list_product_skills
+from harnessix.product_actions.skill_diagnostics import list_product_skills
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.skills import (
     SKILL_LOAD_TOOL,

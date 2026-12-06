@@ -15,13 +15,16 @@ from harnessix.product_config.action_contracts import (
     build_product_process_profile,
 )
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import (
     ConfigurationDraft,
     ProductPreflightCheck,
     ProductPreflightReport,
 )
 from harnessix.product_config.wizard import build_product_config
+from harnessix.product_runtime.preflight.runner import (
+    ProductPreflightRequest,
+    run_product_preflight,
+)
 from tests.product_config.conftest import write_config
 
 _ENVIRONMENT = {

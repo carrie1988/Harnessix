@@ -467,7 +467,7 @@ Runtime原样写入`ModelRequest.tool_notice`；目录说明在列出可执行�
 旧`ProcessRuntime`、`ProcessArtifactPublisher`及独立Action Plane服务均已删除；历史Process审批与
 `WAITING_ACTION`也不再读取（ADR 0200），较早版本写下的这类会话由启动前的旧数据检查拒绝。
 代码库中存在的Patch、Patch Batch、Artifact和Compaction端口，也不等于薄CLI默认启用了对应写能力；默认产品边界以
-[`product_config/server.py`](../../src/harnessix/product_config/server.py)的装配为准。
+[`product_runtime/server.py`](../../src/harnessix/product_runtime/server.py)的装配为准。
 
 ## 2. 需求背景
 
@@ -884,7 +884,7 @@ Fork继承的历史同样生效；由多条助手消息拼成的回复不替换�
 
 说明不写进工具结果：命令结果的`output`与输出Artifact逐字段绑定，补丁结果与审计摘要绑定，追加字段会使
 既有校验失败（ADR 0135第2.3节）。当前Turn的用户消息在压缩时整组保留，所以说明在压缩后仍对模型可见。
-默认不注入；产品实现是[`product_config/command_ledger.py`](../../src/harnessix/product_config/command_ledger.py)。
+默认不注入；产品实现是[`product_runtime/command_ledger.py`](../../src/harnessix/product_runtime/command_ledger.py)。
 
 ## 14. 取消、超时和关闭
 

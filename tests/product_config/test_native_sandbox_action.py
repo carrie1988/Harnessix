@@ -17,8 +17,8 @@ from typing import Any
 import pytest
 
 from harnessix.processes.supervisor_capabilities import probe_posix_process_capability
-from harnessix.product_config.native_process import attest_native_process_profile
-from harnessix.product_config.native_sandbox import NativeSandboxSite, prepare_sandboxed_argv
+from harnessix.product_actions.native_process import attest_native_process_profile
+from harnessix.product_actions.native_sandbox import NativeSandboxSite, prepare_sandboxed_argv
 from harnessix.sandbox.native_probe import probe_native_sandbox
 from harnessix.thread.models import TurnStatus
 from harnessix.trusted_actions.sandbox_denial import SANDBOX_DENIAL_HINT

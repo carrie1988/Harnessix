@@ -7,7 +7,7 @@ from uuid import UUID
 
 from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.process_action import decode_run_profile
+from harnessix.product_actions.process_action import decode_run_profile
 from harnessix.thread.models import (
     ItemStatus,
     ToolCallContent,

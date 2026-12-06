@@ -31,8 +31,8 @@ from harnessix.models.contracts import (
     TextDelta,
     TextStarted,
 )
-from harnessix.product_config.agent_context import build_product_agent_context
-from harnessix.product_config.context_budget import product_context_budget
+from harnessix.product_runtime.agent_context import build_product_agent_context
+from harnessix.product_runtime.context_budget import product_context_budget
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (
     Budget,

@@ -28,7 +28,7 @@ _NATIVE_SANDBOX_BACKENDS = frozenset({"seatbelt", "bubblewrap"})
 _SANDBOXED_COMMAND_RESOURCES = frozenset({"process", "workspace", "external", "network"})
 # 产品命令Profile执行器的`executor_id`前缀；只有这类执行器可能被标记为沙箱内命令。
 _COMMAND_EXECUTOR_PREFIX = "product.command-profile."
-# 沙箱内命令的策略ID；`product_config/sandbox_approval.py`据此识别可由宿主以系统身份批准的审批。
+# 沙箱内命令的策略ID；`product_actions/sandbox_approval.py`据此识别可由宿主以系统身份批准的审批。
 SANDBOXED_COMMAND_POLICY_ID = "default.approve-sandboxed-command"
 
 

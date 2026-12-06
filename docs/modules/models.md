@@ -147,7 +147,7 @@ supersedes: []
 - [`_progress.ArgumentProgress`](../../src/harnessix/models/_progress.py)负责节流：第一批参数片段立即上报，之后每满256字节再报；空片段不报。
   [`ChatStream`](../../src/harnessix/models/_chat_stream.py)在`_append_arguments`里、[`AnthropicStream`](../../src/harnessix/models/_anthropic_stream.py)在`input_json_delta`处接入。
   工具调用本身仍在整段到齐并通过校验后才给出，行为不变。
-- 多候选回退（`product_config/runtime.py`）把未登记的新事件视为“已有输出”，进度事件出现后不再切换候选，与正文增量一致。
+- 多候选回退（`product_runtime/provider_bundle.py`）把未登记的新事件视为“已有输出”，进度事件出现后不再切换候选，与正文增量一致。
 - 回归见`tests/agent/test_generation_progress.py`。详见[ADR 0156](../adr/0156-generation-progress-and-live-usage-estimate.md)。
 
 ## 当前增量：可读工具别名与目录拒绝的英文反馈（ADR 0136）
@@ -895,7 +895,7 @@ estimate_cost(attempt, price, verified_context):
 | Attempt计价 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `bind_price`、`estimate_attempt` | [`test_pricing.py`](../../tests/models/test_pricing.py) | `test_complete_usage_is_priced_even_when_attempt_failed`、`test_unknown_attempts_never_become_zero` | 失败计价和未知非零 |
 | Turn成本报告 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `build_cost_report`、`CostReportV3` | [`test_costs.py`](../../tests/models/test_costs.py)、[`test_compaction_costs.py`](../../tests/models/test_compaction_costs.py) | `test_retries_count_attempts_not_usage_observations`、`test_possible_unaccounted_request_prevents_complete_cost_claim` | 重试、Compaction和完整性 |
 | 端到端成本 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `COST_REPORT_ADAPTER` | [`test_cost_integration.py`](../../tests/models/test_cost_integration.py) | `test_real_sdk_to_durable_cost_report_replay` | SDK到Session再到重算报告 |
-| 安全Fallback | [`runtime.py`](../../src/harnessix/product_config/runtime.py) | `SafeFallbackProvider.stream` | [`test_runtime.py`](../../tests/product_config/test_runtime.py) | `test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`、`test_never_falls_back_after_response_or_tool_exposure` | 审计先行和暴露边界 |
+| 安全Fallback | [`runtime.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `SafeFallbackProvider.stream` | [`test_runtime.py`](../../tests/product_config/test_runtime.py) | `test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`、`test_never_falls_back_after_response_or_tool_exposure` | 审计先行和暴露边界 |
 | Scripted测试端口 | [`scripted.py`](../../src/harnessix/models/scripted.py) | `ScriptedProvider`、`FakeProvider` | [`test_runtime.py`](../../tests/agent/test_runtime.py)、[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)、[`test_controller_interactions.py`](../../tests/product_ui/test_controller_interactions.py) | Agent Runtime与产品交互测试套件 | 无网络确定性事件脚本；人为延时由`CancelToken.run`托管，取消立即回收Sleep而非等待延时结束 |
 
 ### 21.1 推荐源码阅读路线
@@ -945,8 +945,8 @@ estimate_cost(attempt, price, verified_context):
 | 默认Provider配置不支持热重载 | 活动Turn使用旧Bundle直到重启 | 当前有意保持可复现；后续需独立迁移语义 |
 
 Provider协议、Usage和Cost事实属于本文；Agent Loop消费规则见[Agent Runtime模块设计](agent.md)，Context
-输入构造见[Context模块设计](context.md)，Profile/Secret/Fallback持久审计由
-[Product Config模块设计](product-config.md)维护。里程碑文档只索引当前结论，不复制维护这些状态机。
+输入构造见[Context模块设计](context.md)，Profile/Secret/Fallback的选择与状态机由
+[Product Runtime模块设计](product-runtime.md)维护，持久审计的合同与存储由[Product Config模块设计](product-config.md)维护。里程碑文档只索引当前结论，不复制维护这些状态机。
 
 ## 24. 变更记录
 

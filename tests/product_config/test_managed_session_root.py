@@ -12,10 +12,10 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config import server as product
-from harnessix.product_config.runtime import build_provider_bundle
-from harnessix.product_config.session_key.binding import open_product_session_binding
-from harnessix.product_config.session_key.loader import load_session_key
+from harnessix.product_runtime import server as product
+from harnessix.product_runtime.provider_bundle import build_provider_bundle
+from harnessix.product_state.session_key.binding import open_product_session_binding
+from harnessix.product_state.session_key.loader import load_session_key
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import EventDraft, ThreadCreated

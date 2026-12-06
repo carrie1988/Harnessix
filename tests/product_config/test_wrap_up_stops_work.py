@@ -19,7 +19,7 @@ from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ModelRequest, ProviderEvent
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.wrap_up import (
+from harnessix.product_runtime.wrap_up import (
     WRAP_UP_NOTICE,
     WRAP_UP_PROMPT,
     WRAP_UP_STEER,

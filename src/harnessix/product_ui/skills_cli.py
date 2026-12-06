@@ -6,7 +6,7 @@ import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-from harnessix.product_config.skill_diagnostics import list_product_skills
+from harnessix.product_actions.skill_diagnostics import list_product_skills
 
 
 def _parser() -> argparse.ArgumentParser:

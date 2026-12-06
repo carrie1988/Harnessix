@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.delivery import filesystem
-from harnessix.product_config.server import run_product_stdio
+from harnessix.product_runtime.server import run_product_stdio
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     PublicApprovalDecision,
@@ -32,7 +32,7 @@ from tests.product_config.test_product_rollback_sdk import (
 
 async def run(parent: Path, point: str) -> None:
     bundle = ProductBundle([])
-    import harnessix.product_config.server as product_server
+    import harnessix.product_runtime.server as product_server
 
     async def build(*_args, **_kwargs):
         return bundle

@@ -17,7 +17,7 @@ import os
 import re
 from typing import Final
 
-from harnessix.product_config.command_rules import ShellFamily, read_only_paths, simple_command
+from harnessix.product_actions.command_rules import ShellFamily, read_only_paths, simple_command
 
 # 命令末尾为带出退出码追加的`; exit $?`或`; exit $LASTEXITCODE`（不区分大小写），判断前去掉。
 _EXIT_PASSTHROUGH: Final = re.compile(r"\s*;\s*exit\s+\$(\?|LASTEXITCODE)\s*$", re.IGNORECASE)

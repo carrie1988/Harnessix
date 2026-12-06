@@ -1058,7 +1058,7 @@ close_runtime():
 
 ### 23.1 当前产品装配
 
-`product_config.server`在启动默认App Server时先执行平台能力检查，再创建
+`product_runtime.server`在启动默认App Server时先执行平台能力检查，再创建
 `CodingToolRuntime(workspace_root, git_executable=git_path)`，并以`scoped_tools`传入Agent Runtime。
 默认产品现传入Session绑定Artifact Store，因此四个文件/搜索工具可归档有界完整搜索结果，并开放受Scope保护的Artifact读取；Git仍只有用户显式配置受信绝对路径时出现。
 产品状态目录与Workspace必须互不包含。
@@ -1152,7 +1152,7 @@ flowchart LR
 
 ## 26. 0.9.1e1默认Artifact接线
 
-[`run_product_stdio`](../../src/harnessix/product_config/server.py)创建一个Session绑定`SQLiteArtifactStore`并传入
+[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)创建一个Session绑定`SQLiteArtifactStore`并传入
 `CodingToolRuntime`。因此默认产品中的Glob/Grep不再只在预览上限处停止：存在Capture时可继续在既有扫描预算内生成完整、
 不完整或截断语义明确的JSONL Artifact，Tool Result仅携带有界预览和引用。相同Store同时由Agent提交引用、由Scoped Reader
 分页读取，客户端不能在Tool参数中伪造Thread或Workspace Scope。

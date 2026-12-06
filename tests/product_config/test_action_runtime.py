@@ -8,7 +8,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.store import SQLiteExecutionPlanStore
-from harnessix.product_config.action_runtime import (
+from harnessix.product_actions.action_runtime import (
     _recover_product_actions,
     _verify_active_product_bindings,
 )

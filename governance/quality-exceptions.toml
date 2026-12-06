@@ -23,3 +23,41 @@
 # entry = "harnessix.agent.runtime:AgentRuntime"
 # adr = "docs/adr/0200-example.md"
 # approved_by = "产品负责人"
+
+# ADR 0203：product_config 拆成四个包。下面 6 条的键里含有模块路径，文件搬家之后键跟着变；
+# 每个白名单的条数与搬家之前相同，被豁免的代码逐字相同（产品负责人 2026-12-05 批准）。
+[[exceptions]]
+check = "module_layers.APPROVED_EXCEPTIONS"
+entry = "('harnessix.product_actions.workspace_patch_source_contracts', 'harnessix.workspace.paths')"
+adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
+approved_by = "产品负责人"
+
+[[exceptions]]
+check = "unit_names.KEPT_CONTRACT_FIELDS"
+entry = "('src/harnessix/product_runtime/context_budget.py', 'max_summary_input_tokens')"
+adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
+approved_by = "产品负责人"
+
+[[exceptions]]
+check = "unit_names.KEPT_CONTRACT_FIELDS"
+entry = "('src/harnessix/product_runtime/context_budget.py', 'summary_reserve_tokens')"
+adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
+approved_by = "产品负责人"
+
+[[exceptions]]
+check = "unit_names.KEPT_CONTRACT_FIELDS"
+entry = "('src/harnessix/product_runtime/context_budget.py', 'target_history_tokens')"
+adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
+approved_by = "产品负责人"
+
+[[exceptions]]
+check = "unit_names.KEPT_CONTRACT_FIELDS"
+entry = "('src/harnessix/product_runtime/context_budget.py', 'trigger_history_tokens')"
+adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
+approved_by = "产品负责人"
+
+[[exceptions]]
+check = "sqlite_entry_point._ALLOWED"
+entry = "product_state/state_backup/operations.py"
+adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
+approved_by = "产品负责人"

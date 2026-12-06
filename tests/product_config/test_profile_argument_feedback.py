@@ -8,13 +8,13 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.execution.store import SQLiteExecutionPlanStore
-from harnessix.product_config.action_contracts import build_product_process_profile
-from harnessix.product_config.process_action import (
+from harnessix.product_actions.process_action import (
     RunProfileInput,
     decode_run_profile,
     process_profile_descriptor,
     product_process_binding,
 )
+from harnessix.product_config.action_contracts import build_product_process_profile
 from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.router import TrustedActionDefinition, TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore

@@ -9,7 +9,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from harnessix.context.contracts import ContextFragmentKind
-from harnessix.product_config.model_identity import MODEL_IDENTITY_SOURCE, model_identity_fragment
+from harnessix.product_runtime.model_identity import MODEL_IDENTITY_SOURCE, model_identity_fragment
 
 
 def _profile(model: str, provider_id: str) -> SimpleNamespace:

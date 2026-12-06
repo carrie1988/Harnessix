@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
-from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
+from harnessix.product_runtime.coding_tool_view import CodingWorkflowToolView
 from harnessix.thread.models import (
     AgentFailure,
     Budget,

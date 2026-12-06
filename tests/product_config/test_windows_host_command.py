@@ -15,9 +15,9 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.processes.supervision_planner import build_process_capability
+from harnessix.product_actions.native_process import attest_native_process_profile
 from harnessix.product_config import zero_config
 from harnessix.product_config.action_contracts import build_product_native_process_profile
-from harnessix.product_config.native_process import attest_native_process_profile
 from harnessix.product_config.native_shells import (
     NATIVE_EXIT_NOTE,
     POWERSHELL_ARGUMENTS,

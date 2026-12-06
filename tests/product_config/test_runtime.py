@@ -30,13 +30,13 @@ from harnessix.product_config.contracts import (
     ProfileSelection,
     profile_selection_digest,
 )
-from harnessix.product_config.runtime import (
+from harnessix.product_config.store import SQLiteProductConfigStore
+from harnessix.product_runtime.provider_bundle import (
     build_provider_bundle,
     diagnose_configuration,
     environment_secret_provider,
     select_profile,
 )
-from harnessix.product_config.store import SQLiteProductConfigStore
 from harnessix.thread.models import Budget, Usage
 from tests.product_config.conftest import write_config
 

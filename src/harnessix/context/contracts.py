@@ -269,7 +269,7 @@ class ContextConsistencySnapshot(ContractModel):
 # 预算，至少为1。
 # 公式：可用输入预算 = `context_window_tokens` − `reserved_output_tokens`
 #                      − `provider_overhead_tokens` − `safety_margin_tokens`。
-# 产品装配（`product_config.context_budget`）把窗口设为“输入上限 + 输出上限 + 固定开销”，使可用
+# 产品装配（`product_runtime.context_budget`）把窗口设为“输入上限 + 输出上限 + 固定开销”，使可用
 # 输入预算正好等于输入上限；其中输出预留取的是Provider的最大输出Token数。
 # 单位：字段名沿用旧名（持久格式）。产品装配下，窗口 = 输入上限（UTF-8字节）+ 输出预留（Provider
 # Token）+ 1536，减去输出预留与两项默认开销（512 + 1024 = 1536）后，可用输入预算是UTF-8字节数；

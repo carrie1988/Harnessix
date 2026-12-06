@@ -12,7 +12,7 @@ import pytest
 
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.preflight.environment import validate_windows_git
+from harnessix.product_runtime.preflight.environment import validate_windows_git
 from harnessix.product_ui.git_detection import bindable_windows_git
 from harnessix.tools import git as git_tools
 from harnessix.tools import runtime as tool_runtime

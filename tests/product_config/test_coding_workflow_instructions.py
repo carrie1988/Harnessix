@@ -11,12 +11,12 @@ from harnessix.domain.cancellation import CancelToken
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
-from harnessix.product_config.agent_context import (
+from harnessix.product_runtime.agent_context import (
     CODING_INSTRUCTIONS,
     CODING_INSTRUCTIONS_VERSION,
     build_product_agent_context,
 )
-from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
+from harnessix.product_runtime.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.context.test_compaction_runtime import SequenceProvider, accounted_text
 from tests.product_config.test_agent_context import _request

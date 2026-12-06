@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from harnessix.product_config.action_contracts import ProductActionConfigV1
-from harnessix.product_config.agent_context import build_product_agent_context
 from harnessix.product_config.contracts import ProductConfigV2
+from harnessix.product_runtime.agent_context import build_product_agent_context
 from integrations.harbor import harnessix_configs
 from integrations.harbor.harnessix_configs import (
     CONTEXT_WINDOW_TOKENS,

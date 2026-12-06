@@ -734,7 +734,7 @@ class SecureWorkspaceReader:
     """复用Workspace句柄链，为只读扩展提供跨平台、无跟随的根能力。
 
     使用者是产品配置的读取（`product_config.codec`）与预检
-    （`product_config.preflight.environment`）。构造时打开并固定根目录；
+    （`product_runtime.preflight.environment`）。构造时打开并固定根目录；
     之后的每次读取都从这个根出发逐段以不跟随链接的方式打开，路径中的符号链接、Reparse Point、
     硬链接文件与非普通文件都被拒绝，因此只读扩展不会被链接引到根外。调用方负责`close`，
     或把本对象用作上下文管理器；同一实例不在多个线程间并发使用。

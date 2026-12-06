@@ -149,8 +149,8 @@ class ModelToolSelection:
 class ModelToolView(Protocol):
     """宿主工具视图：按当前Turn的持久事实为下一个模型步骤选出要广告的已注册工具。
 
-    实现者：产品的`product_config.coding_tool_view.CodingWorkflowToolView`与
-    `product_config.wrap_up.WrapUpToolView`。使用者：`ToolCatalog.select_model_tools`；Turn循环组装
+    实现者：产品的`product_runtime.coding_tool_view.CodingWorkflowToolView`与
+    `product_runtime.wrap_up.WrapUpToolView`。使用者：`ToolCatalog.select_model_tools`；Turn循环组装
     模型请求、主动压缩组装沿用主请求前缀的摘要请求、`host_notices`生成请求说明时，各自经
     `ToolCatalog.model_tools_for_turn`调用一次。视图只能缩小模型可见的工具，不能新增或改写
     工具契约；返回值不合法时内核以`model_tool_view_invalid`失败。
@@ -197,7 +197,7 @@ class ModelToolCallAdmission(Protocol):
 
     判定只依赖持久Turn事实，恢复重放得到相同结论；拒绝的调用不请求审批、不执行。
 
-    实现者：产品的`product_config.wrap_up.WrapUpToolView`。使用者：`ToolCallExecutor`，只对需要过
+    实现者：产品的`product_runtime.wrap_up.WrapUpToolView`。使用者：`ToolCallExecutor`，只对需要过
     审批关口（Trusted Action调用或`requires_approval`为True的只读调用）且还没有审批Item的调用
     询问一次。本协议带`runtime_checkable`，内核以`isinstance`判断视图是否提供该能力。
     """
@@ -222,7 +222,7 @@ class ToolStepNoticeSource(Protocol):
     结论只依赖Thread持久事实（不读模型历史视图，压缩后不变），恢复重放得到相同结论；
     只是模型提示，不授予执行权限，也不改写已落账的工具结果。
 
-    实现者：产品的`product_config.command_ledger.CommandLedgerNotices`。使用者：
+    实现者：产品的`product_runtime.command_ledger.CommandLedgerNotices`。使用者：
     `step_notices.step_notice_text`，每个模型步骤至多询问一次；本步已发布说明、Turn已达到说明
     条数上限或Turn不在可发布状态时不询问。说明的落账规则见`docs/modules/agent.md`第 13.5 节。
     """

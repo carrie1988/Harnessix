@@ -33,18 +33,18 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.processes import supervisor_capabilities
 from harnessix.processes.supervision_planner import build_process_capability
 from harnessix.processes.supervisor import PosixProcessSupervisor
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
 )
+from harnessix.product_actions.native_process import native_tool_name, probe_native_process_profile
+from harnessix.product_actions.native_sandbox import NativeSandboxSite
+from harnessix.product_actions.process_action import build_product_process_definition
+from harnessix.product_actions.process_profile import probe_product_process_profile
 from harnessix.product_config.action_contracts import (
     ProductNativeProcessProfile,
     build_product_action_config,
 )
-from harnessix.product_config.native_process import native_tool_name, probe_native_process_profile
-from harnessix.product_config.native_sandbox import NativeSandboxSite
-from harnessix.product_config.process_action import build_product_process_definition
-from harnessix.product_config.process_profile import probe_product_process_profile
 from harnessix.sandbox.native_contracts import HostSandboxProbeV2
 from harnessix.sandbox.native_probe import probe_native_sandbox
 from harnessix.session.sqlite import SQLiteSessionStore

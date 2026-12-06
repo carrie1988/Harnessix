@@ -12,12 +12,12 @@ import pytest
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.runtime import (
+from harnessix.product_runtime.provider_bundle import (
     build_provider_bundle,
     provider_secret_references,
     select_profile,
 )
-from harnessix.product_config.server import run_product_stdio
+from harnessix.product_runtime.server import run_product_stdio
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from tests.agent.helpers import answer
 from tests.agent.test_publication import CANARY
@@ -89,7 +89,7 @@ async def test_product_root_owns_selected_provider_snapshot_and_clears_on_exit(
         finally:
             await client.close()
 
-    from harnessix.product_config.server import open_default_product_action_runtime
+    from harnessix.product_runtime.server import open_default_product_action_runtime
 
     @asynccontextmanager
     async def open_actions(*args, **kwargs):
@@ -100,10 +100,10 @@ async def test_product_root_owns_selected_provider_snapshot_and_clears_on_exit(
             yield runtime
 
     monkeypatch.setattr(
-        "harnessix.product_config.server.open_default_product_action_runtime", open_actions
+        "harnessix.product_runtime.server.open_default_product_action_runtime", open_actions
     )
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     arguments = dict(
         config_path=path,
         profile_id=None,
@@ -142,8 +142,8 @@ async def test_provider_reference_selection_does_not_capture_unused_profile(tmp_
 
 
 async def test_process_dependencies_receive_same_model_protection_without_injection(tmp_path):
+    from harnessix.product_actions.action_runtime import _open_action_dependencies
     from harnessix.product_config.action_contracts import build_product_action_config
-    from harnessix.product_config.action_runtime import _open_action_dependencies
     from tests.agent.test_publication import protected
     from tests.product_config.test_process_action import _fake_engine, _NoSecrets, _profile
 

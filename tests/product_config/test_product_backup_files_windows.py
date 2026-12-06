@@ -10,7 +10,7 @@ from contextlib import closing
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_config.state_backup.files import (
+from harnessix.product_state.state_backup.files import (
     PrivateStateTree,
     create_private_tree,
     publish_tree,
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.skipif(os.name != "nt", reason="仅在原生Windows验�
 
 
 def test_running_state_directory_and_sqlite_children_have_private_inheritance(tmp_path):
-    from harnessix.product_config.server import _private_root
+    from harnessix.product_runtime.server import _private_root
 
     root = _private_root(tmp_path / "state")
     with closing(sqlite3.connect(root / "database.db")) as database:
@@ -52,7 +52,7 @@ def test_private_listing_observes_metadata_without_reopening_exclusive_lock_data
 
 
 def test_ordinary_mkdir_acl_is_rejected_without_repair(tmp_path):
-    from harnessix.product_config.server import _private_root
+    from harnessix.product_runtime.server import _private_root
 
     root = tmp_path / "legacy"
     root.mkdir(mode=0o700)
@@ -65,7 +65,7 @@ def test_ordinary_mkdir_acl_is_rejected_without_repair(tmp_path):
 
 @pytest.mark.parametrize("target", ["root", "file"])
 def test_public_acl_is_rejected_without_repairing_existing_state(tmp_path, target):
-    from harnessix.product_config.server import _private_root
+    from harnessix.product_runtime.server import _private_root
 
     root = _private_root(tmp_path / "state")
     path = root / "fixture.bin"
@@ -138,7 +138,7 @@ def test_private_reader_rejects_hardlink(tmp_path):
 
 @pytest.mark.parametrize("fault", ["none", "body", "verification"])
 def test_native_fd_and_file_handles_close_before_tree_exit(tmp_path, monkeypatch, fault):
-    from harnessix.product_config.state_backup import files as backup
+    from harnessix.product_state.state_backup import files as backup
 
     root = tmp_path / "private"
     create_private_tree(root)

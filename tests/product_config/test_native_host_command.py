@@ -10,14 +10,14 @@ import pytest
 
 from harnessix.exec_cli import approval_policy
 from harnessix.processes.supervisor_capabilities import probe_posix_process_capability
-from harnessix.product_config.agent_context import _NATIVE_EXECUTION_INSTRUCTIONS
-from harnessix.product_config.native_process import (
+from harnessix.product_actions.native_process import (
     attest_native_process_profile,
     native_process_binding,
     native_process_descriptor,
     native_process_executor_id,
 )
-from harnessix.product_config.process_command import decode_host_command
+from harnessix.product_actions.process_command import decode_host_command
+from harnessix.product_runtime.agent_context import _NATIVE_EXECUTION_INSTRUCTIONS
 from harnessix.protocol.contracts import PublicApprovalRequestContent
 from tests.product_config.test_native_process_action import _native_case, _result
 from tests.product_config.test_native_process_profile import native_profile

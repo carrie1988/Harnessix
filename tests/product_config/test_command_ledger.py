@@ -21,7 +21,7 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.command_ledger import (
+from harnessix.product_runtime.command_ledger import (
     REPEATED_ROLLBACK_THRESHOLD,
     REPEATED_RUN_THRESHOLD,
     CommandLedgerNotices,

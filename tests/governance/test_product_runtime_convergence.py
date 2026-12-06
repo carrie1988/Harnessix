@@ -143,8 +143,15 @@ def test_legacy_action_runtime_has_no_production_callers_or_source_tree() -> Non
 
 
 def test_default_product_composition_does_not_import_legacy_action_runtime() -> None:
-    product_files = tuple((SOURCE / "product_config").glob("*.py")) + tuple(
-        (SOURCE / "product_ui").glob("*.py")
+    product_packages = (
+        "product_config",
+        "product_state",
+        "product_actions",
+        "product_runtime",
+        "product_ui",
+    )
+    product_files = tuple(
+        path for package in product_packages for path in (SOURCE / package).glob("*.py")
     )
 
     assert all(not _legacy_imports(path) for path in product_files)

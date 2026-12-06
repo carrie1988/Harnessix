@@ -14,7 +14,7 @@ from harnessix.product_config.contracts import (
     ProviderDefinition,
     SecretReference,
 )
-from harnessix.product_config.session_key.binding import open_product_session_binding
+from harnessix.product_state.session_key.binding import open_product_session_binding
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.test_publication import CANARY, protected
 from tests.app_server.test_frame_publication import frame, initialization

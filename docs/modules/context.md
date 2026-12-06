@@ -106,7 +106,7 @@ Context不是“把尽可能多的文本拼进Prompt”。它在每个Model Step
 
 ### 1.1 默认产品与正式评测装配
 
-[`build_product_agent_context`](../../src/harnessix/product_config/agent_context.py)固定生成版本化Coding
+[`build_product_agent_context`](../../src/harnessix/product_runtime/agent_context.py)固定生成版本化Coding
 指令、Project/Workspace/Environment三Source和Compaction配置。默认stdio组合根与正式Task Pack复用该函数，
 每模型步骤双观察后保存无正文Inspection；不枚举进程环境，不插入任务答案。输入估算上限262,144，
 历史触发131,072、目标65,536；这些是宿主`utf8-bytes/v1`策略，不是Provider真实Tokenizer或窗口认证。

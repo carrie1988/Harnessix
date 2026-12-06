@@ -112,11 +112,11 @@ packages/                                  # 不随产品wheel发布
 4. [src/harnessix/product_ui/cli.py](../../src/harnessix/product_ui/cli.py)：追踪Workspace、配置/状态默认值、当前解释器子进程argv和TUI延迟导入；
 5. [src/harnessix/product_ui/app.py](../../src/harnessix/product_ui/app.py)：理解Textual事件如何只产生类型化Intent；
 6. [src/harnessix/product_ui/controller.py](../../src/harnessix/product_ui/controller.py)：理解单Actor、轮询、快照和有界关闭；
-7. [src/harnessix/product_config/cli.py](../../src/harnessix/product_config/cli.py)：读子进程`agent_server_main`如何解析产品参数；
-8. [src/harnessix/product_config/server.py](../../src/harnessix/product_config/server.py)：逐行跟踪`run_product_stdio`及默认Patch状态Owner；
-9. [src/harnessix/product_config/action_owner.py](../../src/harnessix/product_config/action_owner.py)、[action_runtime.py](../../src/harnessix/product_config/action_runtime.py)与[action_recovery.py](../../src/harnessix/product_config/action_recovery.py)：理解产品最外层Owner、Store/Process生命周期、跨Store扫描与恢复顺序；
-10. [src/harnessix/product_config/workspace_patch_review.py](../../src/harnessix/product_config/workspace_patch_review.py)：理解Delivery计划、完整Diff和Review Artifact；
-11. [Product Config模块设计](../modules/product-config.md)：理解双摘要、严格合同、迁移、审计和零暴露Fallback；
+7. [src/harnessix/product_runtime/cli.py](../../src/harnessix/product_runtime/cli.py)：读子进程`agent_server_main`如何解析产品参数；
+8. [src/harnessix/product_runtime/server.py](../../src/harnessix/product_runtime/server.py)：逐行跟踪`run_product_stdio`及默认Patch状态Owner；
+9. [src/harnessix/product_actions/action_owner.py](../../src/harnessix/product_actions/action_owner.py)、[action_runtime.py](../../src/harnessix/product_actions/action_runtime.py)与[action_recovery.py](../../src/harnessix/product_actions/action_recovery.py)：理解产品最外层Owner、Store/Process生命周期、跨Store扫描与恢复顺序；
+10. [src/harnessix/product_actions/workspace_patch_review.py](../../src/harnessix/product_actions/workspace_patch_review.py)：理解Delivery计划、完整Diff和Review Artifact；
+11. [Product Config模块设计](../modules/product-config.md)与[Product Runtime模块设计](../modules/product-runtime.md)：理解双摘要、严格合同、审计和零暴露Fallback；状态目录的锁与备份见[Product State模块设计](../modules/product-state.md)，Action装配见[Product Actions模块设计](../modules/product-actions.md)；
 12. [tests/product_ui/test_stdio_product.py](../../tests/product_ui/test_stdio_product.py)：从真实JSONL子进程关闭、重开和完整Replay反证产品链；
 13. [tests/product_config/test_server_and_cli.py](../../tests/product_config/test_server_and_cli.py)：从启动成功、失败关闭、路径隔离和生命周期测试反证组合根。
 
@@ -127,7 +127,7 @@ sequenceDiagram
     participant CLI as cli.main / product_ui.cli
     participant UI as ProductApp
     participant C as ProductController
-    participant PC as product_config.cli
+    participant PC as product_runtime.cli
     participant PS as run_product_stdio
     participant CFG as ProductConfigStore
     participant P as Provider Bundle
@@ -376,7 +376,7 @@ Process顺序：
 3. [processes/supervision_planner.py](../../src/harnessix/processes/supervision_planner.py)和[supervision_store.py](../../src/harnessix/processes/supervision_store.py)；
 4. [processes/supervisor.py](../../src/harnessix/processes/supervisor.py)；
 5. POSIX读取[posix_owner.py](../../src/harnessix/processes/posix_owner.py)，Windows读取[windows_owner.py](../../src/harnessix/processes/windows_owner.py)、[windows_job.py](../../src/harnessix/processes/windows_job.py)和[windows_conpty.py](../../src/harnessix/processes/windows_conpty.py)；
-6. [product_config/process_action.py](../../src/harnessix/product_config/process_action.py)把固定Profile装配为Trusted Action Definition/Executor；
+6. [product_actions/process_action.py](../../src/harnessix/product_actions/process_action.py)把固定Profile装配为Trusted Action Definition/Executor；
 7. [agent/trusted_action_runtime.py](../../src/harnessix/agent/trusted_action_runtime.py)负责Session与Router双账本编排。
 
 Sandbox顺序：
@@ -400,7 +400,7 @@ Sandbox顺序：
 8. [delivery/filesystem.py](../../src/harnessix/delivery/filesystem.py)：文件提交；
 9. [delivery/trusted_action_contracts.py](../../src/harnessix/delivery/trusted_action_contracts.py)：默认Workspace Patch输入和Review JSONL合同；
 10. [delivery/trusted_action.py](../../src/harnessix/delivery/trusted_action.py)：Action资源、事务同身份、Executor与Reconcile；
-11. [product_config/workspace_patch_review.py](../../src/harnessix/product_config/workspace_patch_review.py)：Review Artifact编排；
+11. [product_actions/workspace_patch_review.py](../../src/harnessix/product_actions/workspace_patch_review.py)：Review Artifact编排；
 
 关键测试：[路径](../../tests/workspace/test_paths.py)、[Snapshot](../../tests/workspace/test_snapshot.py)、[Lease](../../tests/workspace/test_leases.py)、[文件事务](../../tests/delivery/test_filesystem.py)、[默认Patch纵向链](../../tests/delivery/test_trusted_action_patch.py)、`Git`和`Push`。
 
@@ -415,7 +415,7 @@ Sandbox顺序：
 7. [trusted_actions/ownership_store.py](../../src/harnessix/trusted_actions/ownership_store.py)、[operation_store.py](../../src/harnessix/trusted_actions/operation_store.py)与[transition_store.py](../../src/harnessix/trusted_actions/transition_store.py)：Owner Fence、Operation事务与Route Hash链；
 8. [trusted_actions/agent_gateway.py](../../src/harnessix/trusted_actions/agent_gateway.py)：把Agent调用稳定映射到Router身份和状态；
 9. [agent/trusted_action_contracts.py](../../src/harnessix/thread/trusted_action_contracts.py)与[trusted_action_runtime.py](../../src/harnessix/agent/trusted_action_runtime.py)：Gateway端口和Session双账本编排；
-10. [product_config/action_composition.py](../../src/harnessix/product_config/action_composition.py)：默认POSIX Patch的能力报告、目录和环境；
+10. [product_actions/action_composition.py](../../src/harnessix/product_actions/action_composition.py)：默认POSIX Patch的能力报告、目录和环境；
 11. `ExtensionActionPort`：MCP/Skill/Hook只能看到的受限能力面。
 
 对应[Execution Plan测试](../../tests/execution/test_plans.py)、[Store测试](../../tests/execution/test_store.py)、[Agent Gateway测试](../../tests/trusted_actions/test_agent_gateway.py)、[Agent集成恢复测试](../../tests/agent/test_trusted_action_runtime.py)、[默认Patch纵向测试](../../tests/delivery/test_trusted_action_patch.py)和[Trusted Action Router测试](../../tests/trusted_actions/test_router.py)。
@@ -516,7 +516,10 @@ flowchart LR
 | [observability](../../src/harnessix/observability/) | `core.py` | 业务身份如何进入观测 | [integration](../../tests/integration/) |
 | [patches](../../src/harnessix/patches/) | `contracts.py`、`planner.py` | Patch如何指纹、审批和恢复 | [patches](../../tests/patches/) |
 | [processes](../../src/harnessix/processes/) | `contracts.py`、`runtime.py` | 进程如何拥有、监督和恢复 | [processes](../../tests/processes/) |
-| [product_config](../../src/harnessix/product_config/) | [`contracts.py`](../../src/harnessix/product_config/contracts.py)、[`server.py`](../../src/harnessix/product_config/server.py)；[模块设计](../modules/product-config.md) | 产品如何诊断、迁移、审计并安全装配 | [product_config](../../tests/product_config/) |
+| [product_actions](../../src/harnessix/product_actions/) | [`action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`action_composition.py`](../../src/harnessix/product_actions/action_composition.py)；[模块设计](../modules/product-actions.md) | 能力如何证明、装配成Trusted Action并在启动时恢复 | [product_config](../../tests/product_config/) |
+| [product_config](../../src/harnessix/product_config/) | [`contracts.py`](../../src/harnessix/product_config/contracts.py)、[`store.py`](../../src/harnessix/product_config/store.py)；[模块设计](../modules/product-config.md) | 配置如何校验、读写、审计 | [product_config](../../tests/product_config/) |
+| [product_runtime](../../src/harnessix/product_runtime/) | [`server.py`](../../src/harnessix/product_runtime/server.py)、[`provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py)；[模块设计](../modules/product-runtime.md) | 产品如何预检、诊断并安全装配 | [product_config](../../tests/product_config/) |
+| [product_state](../../src/harnessix/product_state/) | [`state_owner/owner.py`](../../src/harnessix/product_state/state_owner/owner.py)、[`state_backup/operations.py`](../../src/harnessix/product_state/state_backup/operations.py)；[模块设计](../modules/product-state.md) | 状态目录如何独占、备份和恢复 | [product_config](../../tests/product_config/) |
 | [product_ui](../../src/harnessix/product_ui/) | `contracts.py`、`controller.py` | TUI状态如何持久、投影和冷恢复 | [product_ui](../../tests/product_ui/) |
 | [protocol](../../src/harnessix/protocol/) | `contracts.py`、`requests.py` | 版本、投影和命令幂等如何工作 | [protocol](../../tests/protocol/) |
 | [sandbox](../../src/harnessix/sandbox/) | `contracts.py`、`planner.py` | 能力和强制隔离如何区分 | [sandbox](../../tests/sandbox/) |
@@ -532,7 +535,7 @@ flowchart LR
 产品包之外的评测包[harnessix_evals](../../packages/harnessix-evals/src/harnessix_evals/)从`contracts.py`、`task_pack_trial.py`读起，回答“固定任务的结果如何判定和汇总”，
 测试入口是[evals](../../tests/evals/)，设计见[Evals模块设计](../modules/evals.md)。
 
-包的所有权、依赖方向和禁止旁路规则见[总体架构第16节](../architecture.md#16-源码包边界25个)，文档覆盖状态见[追踪矩阵](../governance/documentation-traceability.md)。
+包的所有权、依赖方向和禁止旁路规则见[总体架构第16节](../architecture.md#16-源码包边界28个)，文档覆盖状态见[追踪矩阵](../governance/documentation-traceability.md)。
 
 ## 13. 根级模块快速索引
 

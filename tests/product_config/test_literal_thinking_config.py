@@ -16,7 +16,7 @@ import pytest
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models import proxy as model_proxy
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.runtime import (
+from harnessix.product_runtime.provider_bundle import (
     build_provider_bundle,
     environment_secret_provider,
     select_profile,

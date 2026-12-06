@@ -179,7 +179,7 @@ def _failed_response(
 class OpenAIChatProvider:
     """拥有HTTP Client的Chat Completions Adapter；支持宿主注入短生命周期认证。
 
-    由产品的Provider构造（`product_config.runtime`）或测试创建，实现`ModelProvider`与
+    由产品的Provider构造（`product_runtime.provider_bundle`）或测试创建，实现`ModelProvider`与
     `ModelInputTokenEstimator`。实例拥有自己的HTTP客户端，用完必须调用`aclose`（或用`async with`）；
     关闭之后`stream`直接以`invalid_request`结束。实例在内存里保存上一次成功请求的封装证明
     （`_completed_input`），只用于估算下一步的输入上界，不持久化。

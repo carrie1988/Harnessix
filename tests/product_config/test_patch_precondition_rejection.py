@@ -30,7 +30,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.patches.contracts import ExactEdit
-from harnessix.product_config.workspace_patch_review import WorkspacePatchReviewProvider
+from harnessix.product_actions.workspace_patch_review import WorkspacePatchReviewProvider
 from harnessix.thread.approvals import trusted_action_invocation_id
 from harnessix.thread.models import (
     ToolCallContent,

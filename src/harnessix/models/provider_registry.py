@@ -1,6 +1,6 @@
 """Provider种类注册表：从协议种类到“构造这种协议的Provider”的函数。
 
-产品装配（`product_config.runtime`）、冒烟验收（`smoke.runner`）都经`create_provider`构造Provider，
+产品装配（`product_runtime.provider_bundle`）、冒烟验收（`smoke.runner`）都经`create_provider`构造Provider，
 不按协议种类写分支；`tests/governance/test_provider_kind_registry.py`检查`harnessix.models`包之外没有
 协议种类的字面量，也没有对具体适配器或具体配置类的导入。
 
@@ -14,7 +14,7 @@
 适配器模块与代理传输都在构造函数内部导入：进程只加载实际用到的那一种协议的SDK；没有安装对应SDK时，
 `ImportError`在调用`create_provider`时抛出，而不是在导入本模块时抛出。
 
-不负责：把产品配置换算成连接配置（`product_config.runtime`）；选择代理地址（`models.proxy`）。
+不负责：把产品配置换算成连接配置（`product_runtime.provider_bundle`）；选择代理地址（`models.proxy`）。
 """
 
 from __future__ import annotations

@@ -20,8 +20,8 @@ from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.processes.trusted_output import parse_trusted_process_output
+from harnessix.product_actions.action_runtime import open_default_product_action_runtime
 from harnessix.product_config.action_contracts import build_product_action_config
-from harnessix.product_config.action_runtime import open_default_product_action_runtime
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (

@@ -10,7 +10,7 @@ import pytest
 
 from harnessix.context.contracts import ContextBuildInput
 from harnessix.domain.cancellation import CancelToken
-from harnessix.product_config.agent_context import build_product_agent_context
+from harnessix.product_runtime.agent_context import build_product_agent_context
 
 
 async def test_generic_context_preserves_task_rules_without_forced_repair_stages(tmp_path: Path):

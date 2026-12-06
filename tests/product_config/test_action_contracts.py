@@ -239,7 +239,7 @@ def test_capability_report_is_sorted_unique_and_digest_protected() -> None:
 
 
 def test_read_tools_learn_every_container_workspace_mount(tmp_path: Path) -> None:
-    from harnessix.product_config.server import _container_workspace_paths
+    from harnessix.product_runtime.server import _container_workspace_paths
 
     mounted = process_profile(tmp_path, profile_id="testbed", workspace_path="/testbed")
     default = process_profile(tmp_path, profile_id="unit-tests")

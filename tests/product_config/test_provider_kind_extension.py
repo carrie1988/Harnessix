@@ -21,8 +21,8 @@ from harnessix.models.config import LoopbackProxyUrl, ModelHTTPConfig, ProviderK
 from harnessix.models.contracts import ModelRequest, ProviderEvent
 from harnessix.product_config.contracts import ProductConfigV2
 from harnessix.product_config.product_contracts import ConfigurationDraft
-from harnessix.product_config.runtime import default_provider_factory
 from harnessix.product_config.wizard import build_product_config
+from harnessix.product_runtime.provider_bundle import default_provider_factory
 from harnessix.smoke.contracts import SmokeConfig
 
 ENVIRONMENT_PROXY = "http://proxy.corp.example:8080"

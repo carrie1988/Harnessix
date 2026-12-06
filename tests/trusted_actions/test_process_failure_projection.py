@@ -26,7 +26,7 @@ from harnessix.processes.trusted_output import (
     build_trusted_process_output,
     trusted_process_public_output,
 )
-from harnessix.product_config.process_action import RunProfileInput
+from harnessix.product_actions.process_action import RunProfileInput
 from harnessix.trusted_actions.agent_gateway_output import terminal_result
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,

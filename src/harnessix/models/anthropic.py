@@ -173,7 +173,7 @@ def _direct_or_proxied(proxy_url: str | None) -> httpx2.AsyncHTTPTransport:
 class AnthropicProvider:
     """仅支持非 Thinking 的 Messages 配置；拥有独立 SDK 和 HTTPX2 Client。
 
-    由产品的Provider构造（`product_config.runtime`）或测试创建，实现`ModelProvider`；不实现
+    由产品的Provider构造（`product_runtime.provider_bundle`）或测试创建，实现`ModelProvider`；不实现
     `ModelInputTokenEstimator`。实例拥有自己的HTTP客户端，用完必须调用`aclose`（或用`async with`）；
     关闭之后`stream`直接以`invalid_request`结束。
 
