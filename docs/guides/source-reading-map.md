@@ -384,10 +384,9 @@ Sandbox顺序：
 1. [sandbox/contracts.py](../../src/harnessix/sandbox/contracts.py)；
 2. [sandbox/capabilities.py](../../src/harnessix/sandbox/capabilities.py)探测宿主能力；
 3. [sandbox/planner.py](../../src/harnessix/sandbox/planner.py)形成执行计划；
-4. [sandbox/container.py](../../src/harnessix/sandbox/container.py)、[network_isolation.py](../../src/harnessix/sandbox/network_isolation.py)和[egress.py](../../src/harnessix/sandbox/egress.py)执行隔离策略；
-5. [sandbox/store.py](../../src/harnessix/sandbox/store.py)保存Profile事实。
+4. [sandbox/container.py](../../src/harnessix/sandbox/container.py)把已批准的计划物化成固定的容器命令，[process_runtime.py](../../src/harnessix/sandbox/process_runtime.py)把它交给Process Supervisor运行。选择性网络出口（出口网关、内部网络证明、Profile Store）已移出主干，见[ADR 0204](../adr/0204-selective-network-egress-leaves-main.md)。
 
-关键测试：[Process生命周期](../../tests/processes/test_lifecycle.py)、[Process崩溃边界](../../tests/processes/test_crash_boundary.py)、[Windows Supervisor](../../tests/processes/test_windows_supervisor.py)、[Sandbox能力](../../tests/sandbox/test_capabilities.py)和[网络隔离](../../tests/sandbox/test_network_isolation.py)。能力探测结果只是“可用能力”，不等于隔离已经强制生效。
+关键测试：[Process生命周期](../../tests/processes/test_lifecycle.py)、[Process崩溃边界](../../tests/processes/test_crash_boundary.py)、[Windows Supervisor](../../tests/processes/test_windows_supervisor.py)、[Sandbox能力](../../tests/sandbox/test_capabilities.py)和[容器命令物化](../../tests/sandbox/test_container.py)。能力探测结果只是“可用能力”，不等于隔离已经强制生效。
 
 ### 8.4 Workspace与Delivery
 

@@ -297,15 +297,11 @@
     },
     "harnessix.sandbox.container:ContainerCommandBuilder": {
       "kind": "class",
-      "max_lines": 282
-    },
-    "harnessix.sandbox.egress:ManagedEgressGateway": {
-      "kind": "class",
-      "max_lines": 124
+      "max_lines": 210
     },
     "harnessix.sandbox.process_runtime:ContainerProcessRuntime": {
       "kind": "class",
-      "max_lines": 139
+      "max_lines": 132
     },
     "harnessix.sdk.agent_client:AgentClient": {
       "kind": "class",
@@ -461,7 +457,6 @@
     "sandbox->execution",
     "sandbox->processes",
     "sandbox->secrets",
-    "sandbox->sqlite_database",
     "sandbox->tools",
     "sandbox->workspace",
     "sdk->app_server",
