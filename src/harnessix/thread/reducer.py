@@ -167,7 +167,7 @@ def _archive_thread(thread: Thread, event: AgentEvent, payload: ThreadArchived) 
 
     Args:
         thread: 归约到上一条事件的Thread。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         payload: 归档载荷。
 
     Returns:
@@ -200,7 +200,7 @@ def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnS
 
     Args:
         thread: 归约到上一条事件的Thread。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         turn_id: 事件绑定的Turn ID。
         payload: TurnStarted载荷。
 
@@ -221,7 +221,7 @@ def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnS
         "request_id 已绑定其他 Turn",
     )
     if payload.retry_of_turn_id is not None:
-        _require_retry_source(thread, event, payload)
+        _require_retry_source(thread, payload)
     return Turn(
         turn_id=turn_id,
         request_id=payload.request_id,
@@ -234,20 +234,17 @@ def _start_turn(thread: Thread, event: AgentEvent, turn_id: UUID, payload: TurnS
     )
 
 
-def _require_retry_source(thread: Thread, event: AgentEvent, payload: TurnStarted) -> None:
-    """检查Turn Retry的来源（v17起）：只能重试最新的Turn，它以`_RETRYABLE_TURN_STATUSES`之一结束，
+def _require_retry_source(thread: Thread, payload: TurnStarted) -> None:
+    """检查Turn Retry的来源：只能重试最新的Turn，它以`_RETRYABLE_TURN_STATUSES`之一结束，
     且没有留下效果未知的工具结果。
 
     Args:
         thread: 归约到上一条事件的Thread。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
         payload: 带重试来源的TurnStarted载荷，`retry_of_turn_id`不为None。
 
     Raises:
-        KernelError: `invalid_event`，事件版本低于 17，或来源不满足上述条件。
+        KernelError: `invalid_event`，来源不满足上述条件。
     """
-    # v17之前的事件格式没有重试来源，旧版本事件不能携带这项语义。
-    require(event.schema_version >= 17, "Turn Retry来源需要Agent Event v17")
     # Thread里还没有任何Turn时没有可以重试的来源。
     require(bool(thread.turns), "Turn Retry来源不存在")
     source = thread.turns[-1]
@@ -272,7 +269,7 @@ def _apply_to_active_turn(
 
     Args:
         thread: 归约到上一条事件的Thread。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
         turn_id: 事件绑定的Turn ID。
 
     Returns:
@@ -315,7 +312,7 @@ def _reduce_turn_payload(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
     Args:
         thread: 归约到上一条事件的Thread。
         turn: 当前活跃Turn，事件已通过Thread级校验。
-        event: 正在归约的事件，提供`schema_version`、序号与发生时间。
+        event: 正在归约的事件，提供序号与发生时间。
 
     Returns:
         更新后的Turn；载荷类型不在分派表里时原样返回。
@@ -329,7 +326,7 @@ def _reduce_turn_payload(thread: Thread, turn: Turn, event: AgentEvent) -> Turn:
     if isinstance(payload, ItemStarted):
         # Item ID在整个Thread（含Fork继承的历史）内唯一，防止新Item与已有Item混淆。
         require(_is_item_id_unused(thread, payload.item_id), "Item ID 在 Thread 内重复")
-        return _start_item(thread, turn, event, payload)
+        return _start_item(thread, turn, payload)
     if isinstance(payload, ItemFinished):
         return _finish_item(turn, event, payload)
     if isinstance(payload, ModelAttemptStarted | ModelUsageObserved | ModelAttemptFinished):

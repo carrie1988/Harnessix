@@ -1,0 +1,25 @@
+# 质量棘轮的例外登记表，由 `scripts/quality_ratchet.py` 读取（ADR 0190 第3版）。
+#
+# main 分支的合入门禁以 b64 发布的代码内容（提交 7a9386e0，可读性整改完成并合入发布前修复后的状态）为基线：可读性阈值、超限批准清单、
+# 例外清单与 ruff/mypy 设置只能收紧。重新生成策略文件不能批准任何放宽；确需放宽一项规则时，按
+# `docs/governance/coding-standard.md` 第 10.3 节办理：
+# 1. 写一份 ADR，说明为什么不能先整改、放宽什么、放宽多少、何时收回；
+# 2. 产品负责人批准该 ADR；
+# 3. 在本文件末尾为棘轮报告的每一项放宽追加一条 `[[exceptions]]`，与 ADR 放在同一次变更中提交。
+#
+# 一条登记只在新增它的那次变更中生效：棘轮只用“当前有、基线没有”的登记放行放宽，已合入的登记
+# 不能再次使用。登记只追加、不修改、不删除，作为审计记录保留。
+#
+# 每条登记的字段（四项都必填）：
+# - `check`：被放宽的检查项，原样抄写棘轮输出中“放宽：”一行的检查项，例如
+#   `readability.approved_oversized_symbols`；
+# - `entry`：被放宽的条目，原样抄写同一行的条目，例如符号 ID `harnessix.agent.runtime:AgentRuntime`；
+# - `adr`：批准这项放宽的 ADR，仓库相对路径；文件必须存在，否则登记不生效；
+# - `approved_by`：批准人的角色，例如 `产品负责人`。
+#
+# 示例（不生效，仅说明格式）：
+# [[exceptions]]
+# check = "readability.approved_oversized_symbols"
+# entry = "harnessix.agent.runtime:AgentRuntime"
+# adr = "docs/adr/0200-example.md"
+# approved_by = "产品负责人"

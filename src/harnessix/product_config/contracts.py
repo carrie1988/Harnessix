@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Final, Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -14,7 +13,6 @@ from harnessix.execution.contracts import canonical_digest
 from harnessix.models.config import (
     LOOPBACK_HOSTS,
     LoopbackProxyUrl,
-    ModelHTTPConfig,
     is_private_network_host,
     with_validated_base_url,
 )
@@ -45,7 +43,9 @@ THINKING_MIN_OUTPUT_TOKENS = 16_384
 CONTEXT_OVERHEAD_TOKENS: Final = 1536
 ContextCompaction = Literal["half_window", "third_window"]  # 声明窗口时的压缩点，见context_budget
 # 配置审计事件的种类：loaded是某份配置快照第一次存入状态库，activated是活动配置或活动Profile
-# 发生切换，migrated是一次v1到v2的迁移被记录。
+# 发生切换。migrated是已删除的`harnessix config migrate`命令记录v1到v2迁移时写的种类，当前版本
+# 不再写它；这个取值与`ConfigAuditEvent.migration_receipt_sha256`字段仍是状态库审计事件格式与
+# 事件摘要的一部分，所以保留在合同里，格式不变。
 ConfigAuditOperation = Literal["loaded", "activated", "migrated"]
 # 一项配置诊断检查的结论：`passed`表示通过，`failed`表示未通过。
 DiagnosticStatus = Literal["passed", "failed"]
@@ -57,7 +57,7 @@ _IDENTIFIER = r"^[a-z][a-z0-9_-]{0,63}$"
 # 凭据名称的格式：字母开头，由字母、数字、`_`、`.`、`-`组成，共 1 到 128 个字符。
 _SECRET_NAME = r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$"
 # 回退链的上限：一条链展开后最多 6 个Profile（`ProfileSelection`的三个链元组也最多 6 项），
-# 链上各Profile的`max_attempts`合计最多 32 次。v1与v2的配置校验使用同一组上限。
+# 链上各Profile的`max_attempts`合计最多 32 次。
 _MAX_CHAIN_PROFILE_COUNT = 6
 _MAX_CHAIN_ATTEMPT_COUNT = 32  # 一条回退链上各Profile的`max_attempts`合计上限，单位是次
 # 实际会思考的Profile，其`max_response_bytes`不得小于`max_output_tokens`× 128 字节：
@@ -91,9 +91,9 @@ def _single_line(value: str) -> str:
 # 对一份凭据的引用：名称加版本，不含凭据的值。Provider用它声明使用哪份凭据，Secret来源用它
 # 声明提供哪份凭据；ProductConfigV2要求两边的名称和版本完全相同。
 class SecretReference(ProductConfigContract):
-    # 凭据的逻辑名称，格式见`_SECRET_NAME`；v1迁移生成的名称是`<provider_id>-api-key`。
+    # 凭据的逻辑名称，格式见`_SECRET_NAME`；配置向导默认写`model-api-key`。
     name: str = Field(pattern=_SECRET_NAME)
-    # 凭据版本，1 到 128 个字符的非空单行文本；v1迁移生成的版本是`env-v1`。
+    # 凭据版本，1 到 128 个字符的非空单行文本；配置向导默认写`environment-v1`。
     version: str = Field(min_length=1, max_length=128)
 
     @field_validator("version")
@@ -113,7 +113,7 @@ class EnvironmentSecretSourceConfig(ProductConfigContract):
 
 
 # 一个模型服务端点：协议种类、地址、凭据引用，以及该端点在请求格式上的特殊约定（见各字段）。
-# 由配置向导（wizard.build_product_config）或v1迁移生成；运行时由
+# 由配置向导（wizard.build_product_config）生成，也可以由用户手写；运行时由
 # runtime.default_provider_factory按它和ModelProfile构造模型Provider。
 # 校验保证：base_url是HTTPS或本机回环HTTP，声明self_hosted时才接受内网明文地址；
 # Anthropic端点不带OpenAI专属选项；声明思考协议时输出Token参数必须是max_tokens；
@@ -327,13 +327,13 @@ def effective_thinking(profile: ModelProfile, provider: ProviderDefinition) -> T
 
 
 # 用户配置文件的当前版本：凭据来源、Provider、Profile三张表，加活动Profile与少数宿主运行选项。
-# 由配置向导写出或由v1迁移得到；读入后包成ProductConfigSnapshot，运行时与诊断都以快照为准。
+# 由配置向导写出，也可以由用户手写；读入后包成ProductConfigSnapshot，运行时与诊断都以快照为准。
 # 校验保证整张引用图自洽：三张表各按标识排序且唯一，一个环境变量只对应一份凭据；活动Profile
 # 存在；Provider的凭据引用与来源的名称和版本一致；Profile引用的Provider与回退Profile都存在；
 # 回退链无环、不超过6个Profile且尝试次数合计不超过32，链上每个候选满足首选Profile要求的能力；
 # 实际会思考的Profile其输出上限与传输上限足以容纳推理输出。
 class ProductConfigV2(ProductConfigContract):
-    # 合同版本标识，固定为`harnessix.product-config/v2`；解码器据此区分v1与v2。
+    # 合同版本标识，固定为`harnessix.product-config/v2`；解码器只接受这个版本，其余版本一律拒绝。
     spec_version: Literal["harnessix.product-config/v2"] = "harnessix.product-config/v2"
     # 未在命令行指定Profile时使用的Profile，必须是`profiles`里已有的标识。
     active_profile: str = Field(pattern=_IDENTIFIER)
@@ -571,111 +571,6 @@ def _validate_fallback_chain(
         raise ValueError("Fallback候选不能满足首选Profile要求能力")
 
 
-# v1配置里的Provider：直接写API Key的环境变量名，没有凭据引用。只在读取旧配置和迁移时使用，
-# migration.migrate_v1把它转成ProviderDefinition加一条凭据来源。
-class LegacyProviderDefinition(ProductConfigContract):
-    provider_id: str = Field(pattern=_IDENTIFIER)  # Provider标识，格式见`_IDENTIFIER`
-    kind: ProviderKind  # 端点的协议种类
-    # 端点地址，最长 2048 个字符，只接受HTTPS或本机回环HTTP（v1没有内网明文端点）。
-    base_url: str = Field(max_length=2048)
-    # 保存API Key的环境变量名；迁移时变成一条凭据来源。
-    api_key_env: str = Field(pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
-    # OpenAI Chat请求里承载输出上限的参数名；Anthropic端点必须为None。
-    output_token_parameter: Literal["max_completion_tokens", "max_tokens"] | None = None
-
-    @field_validator("base_url")
-    @classmethod
-    def valid_base_url(cls, value: str) -> str:
-        """地址必须是HTTPS或本机回环HTTP；v1不接受内网明文端点。"""
-        return ModelHTTPConfig.validate_url(value)
-
-    @model_validator(mode="after")
-    def provider_options(self) -> Self:
-        """Anthropic端点不能带OpenAI的输出Token参数。"""
-        if self.kind == "anthropic" and self.output_token_parameter is not None:
-            raise ValueError("Anthropic不能配置OpenAI输出Token参数")
-        return self
-
-
-# 旧版用户配置文件，只读：解码器在allow_legacy时接受它，唯一的用途是迁移到v2。
-# 校验保证Provider与Profile各按标识排序且唯一、活动Profile与各引用存在、回退链无环且不超过上限；
-# 不检查回退候选的能力与思考上限，这两项在迁移成v2时才校验。
-class ProductConfigV1(ProductConfigContract):
-    # 合同版本标识，固定为`harnessix.product-config/v1`。
-    spec_version: Literal["harnessix.product-config/v1"] = "harnessix.product-config/v1"
-    # 活动Profile，必须是`profiles`里已有的标识。
-    active_profile: str = Field(pattern=_IDENTIFIER)
-    # 端点表，1 到 16 个，按`provider_id`升序且不重复。
-    providers: tuple[LegacyProviderDefinition, ...] = Field(min_length=1, max_length=16)
-    # Profile表，1 到 32 个，按`profile_id`升序且不重复；与v2使用同一个Profile合同。
-    profiles: tuple[ModelProfile, ...] = Field(min_length=1, max_length=32)
-
-    @model_validator(mode="after")
-    def valid_references(self) -> Self:
-        """核对v1的排序、唯一性、引用与回退链；凭据在迁移时才补齐，这里不检查。"""
-        provider_ids = [item.provider_id for item in self.providers]
-        profile_ids = [item.profile_id for item in self.profiles]
-        has_valid_references = (
-            _is_sorted_unique(provider_ids)
-            and _is_sorted_unique(profile_ids)
-            and self.active_profile in profile_ids
-            and all(item.provider_id in provider_ids for item in self.profiles)
-        )
-        if not has_valid_references:
-            raise ValueError("v1 Provider/Profile引用或顺序无效")
-        # 复用v2图检查，Secret在迁移后补齐。
-        profiles = {item.profile_id: item for item in self.profiles}
-        for profile in self.profiles:
-            if any(item not in profiles for item in profile.fallback_profiles):
-                raise ValueError("v1 Fallback Profile引用不存在")
-            _legacy_chain(profile.profile_id, profiles)
-        return self
-
-
-def _legacy_chain(profile_id: str, profiles: dict[str, ModelProfile]) -> tuple[ModelProfile, ...]:
-    """按v2相同的规则展开v1的回退链，并套用同样的长度与尝试次数上限。
-
-    Args:
-        profile_id: 链首Profile；调用方保证它在`profiles`里。
-        profiles: v1配置里全部Profile，键是`profile_id`；调用方已确认回退引用都存在。
-
-    Returns:
-        按尝试顺序排列的Profile，第一项是`profile_id`对应的Profile。
-
-    Raises:
-        ValueError: 回退关系有环或展开后重复，或链超过`_MAX_CHAIN_PROFILE_COUNT`个Profile，
-            或`max_attempts`合计超过`_MAX_CHAIN_ATTEMPT_COUNT`。
-    """
-    ordered: list[ModelProfile] = []
-    visiting: set[str] = set()
-    visited: set[str] = set()
-
-    def visit(identity: str) -> None:
-        """把`identity`追加到`ordered`，再递归展开它的回退Profile。
-
-        Args:
-            identity: 要展开的Profile标识。
-
-        Raises:
-            ValueError: `identity`正在展开中或已展开过。
-        """
-        if identity in visiting or identity in visited:
-            raise ValueError("v1 Fallback Profile存在环或重复")
-        visiting.add(identity)
-        profile = profiles[identity]
-        ordered.append(profile)
-        for fallback in profile.fallback_profiles:
-            visit(fallback)
-        visiting.remove(identity)
-        visited.add(identity)
-
-    visit(profile_id)
-    attempt_count = sum(item.max_attempts for item in ordered)
-    if len(ordered) > _MAX_CHAIN_PROFILE_COUNT or attempt_count > _MAX_CHAIN_ATTEMPT_COUNT:
-        raise ValueError("v1 Fallback链超过上限")
-    return tuple(ordered)
-
-
 def product_config_digest(config: ProductConfigV2) -> str:
     """计算配置内容的规范摘要：与文件的排版、键序无关，内容相同的配置摘要相同。
 
@@ -699,7 +594,7 @@ class ProductConfigSnapshot(ProductConfigContract):
     source_sha256: Revision  # 配置文件原始字节的SHA-256，64 个小写十六进制字符
     config_sha256: Revision  # `product_config_digest(config)`
     loaded_at: AwareDatetime  # 读入配置文件的时间（带时区，UTC）
-    config: ProductConfigV2  # 解析后的v2配置；v1文件不能生成快照，须先迁移
+    config: ProductConfigV2  # 解析后的v2配置；解码器不接受其他版本，所以快照里只会是v2
 
     @model_validator(mode="after")
     def valid_digest(self) -> Self:
@@ -809,63 +704,11 @@ def diagnostic_report_digest(report: ConfigurationDiagnosticReport) -> str:
     )
 
 
-# 一次配置文件迁移的结果凭证，三个摘要都是文件字节的SHA-256：迁移前的文件、迁移后的文件、
-# 备份文件。由migration.migrate_product_config_file生成，`harnessix config migrate`输出它，
-# 并可记入状态库的配置审计链。校验保证：v1来源一定改了文件并留下与来源字节相同的备份；
-# 已是v2的来源什么都没改、没有备份、目标摘要等于来源摘要。
-class ConfigMigrationReceipt(ProductConfigContract):
-    # 合同版本标识，固定为`harnessix.config-migration-receipt/v1`。
-    spec_version: Literal["harnessix.config-migration-receipt/v1"] = (
-        "harnessix.config-migration-receipt/v1"
-    )
-    from_version: Literal["v1", "v2"]  # 迁移前配置文件的版本
-    to_version: Literal["v2"] = "v2"  # 迁移后的版本，固定为`v2`
-    source_sha256: Revision  # 迁移前文件字节的SHA-256
-    target_sha256: Revision  # 迁移后文件字节的SHA-256；来源已是v2时等于`source_sha256`
-    # 备份文件字节的SHA-256，等于`source_sha256`；None表示没有写备份（来源已是v2）。
-    backup_sha256: Revision | None = None
-    changed: bool  # 是否改写了配置文件；当且仅当`from_version`为`v1`时为真
-    occurred_at: AwareDatetime  # 完成迁移的时间（带时区）
-    receipt_sha256: Revision  # 除本字段外全部内容的规范摘要（`migration_receipt_digest`）
-
-    @model_validator(mode="after")
-    def valid_receipt(self) -> Self:
-        """changed、备份摘要、目标摘要三者与来源版本相互一致，摘要与内容相符。"""
-        if (
-            self.changed != (self.from_version == "v1")
-            or self.changed != (self.backup_sha256 is not None)
-            or (
-                self.from_version == "v1"
-                and (
-                    self.backup_sha256 != self.source_sha256
-                    or self.target_sha256 == self.source_sha256
-                )
-            )
-            or (self.from_version == "v2" and self.target_sha256 != self.source_sha256)
-            or self.receipt_sha256 != migration_receipt_digest(self)
-        ):
-            raise ValueError("配置迁移收据不一致")
-        return self
-
-
-def migration_receipt_digest(receipt: ConfigMigrationReceipt) -> str:
-    """计算迁移收据除`receipt_sha256`外全部内容的规范摘要。
-
-    Args:
-        receipt: 迁移收据；可以是`model_construct`构造、尚未校验的候选对象。
-
-    Returns:
-        64 个小写十六进制字符的SHA-256摘要。
-    """
-    return canonical_digest(
-        receipt.model_dump(mode="json", exclude={"receipt_sha256"}, warnings="error")
-    )
-
-
-# 状态库里配置审计链的一环：某份配置被保存、被激活或完成迁移。只由SQLiteProductConfigStore
+# 状态库里配置审计链的一环：某份配置被保存或被激活。只由SQLiteProductConfigStore
 # 在写事务里追加；sequence从1连续递增，每个事件记下前一个事件的摘要，读取时整条链重新核对。
 # 校验保证：第一个事件没有前驱摘要、其余都有；只有activated带Profile与切换前的活动配置
-# （首次激活时为空）；只有migrated带迁移收据摘要；摘要与内容相符。
+# （首次激活时为空）；只有migrated带迁移收据摘要；摘要与内容相符。当前版本只写loaded与activated，
+# migrated及其收据摘要字段的含义见`ConfigAuditOperation`。
 class ConfigAuditEvent(ProductConfigContract):
     # 合同版本标识，固定为`harnessix.config-audit-event/v1`。
     spec_version: Literal["harnessix.config-audit-event/v1"] = "harnessix.config-audit-event/v1"
@@ -878,7 +721,8 @@ class ConfigAuditEvent(ProductConfigContract):
     previous_active_sha256: Revision | None = None
     # 切换前的活动Profile；与`previous_active_sha256`同时为None或同时有值。
     previous_active_profile: str | None = Field(default=None, pattern=_IDENTIFIER)
-    # 迁移收据的`receipt_sha256`；只有`migrated`事件带它，其余为None。
+    # 迁移收据的`receipt_sha256`；只有`migrated`事件带它，其余为None。当前版本写入的事件恒为None，
+    # 字段保留是因为它进入`digest`的计算（见`ConfigAuditOperation`）。
     migration_receipt_sha256: Revision | None = None
     # 链上前一个事件的digest；第一个事件为None。
     previous_digest: Revision | None = None
@@ -994,45 +838,4 @@ def build_profile_selection(
     return ProfileSelection(
         **candidate.model_dump(exclude={"selection_sha256"}),
         selection_sha256=profile_selection_digest(candidate),
-    )
-
-
-def build_migration_receipt(
-    *,
-    from_version: Literal["v1", "v2"],
-    source_sha256: str,
-    target_sha256: str,
-    backup_sha256: str | None,
-    occurred_at: datetime,
-) -> ConfigMigrationReceipt:
-    """按给定事实生成带摘要的迁移收据；`changed`由来源版本推出。
-
-    流程：先用`model_construct`构造不经校验的候选对象并计算摘要，再用完整校验构造最终收据。
-
-    Args:
-        from_version: 迁移前配置文件的版本，`v1`或`v2`。
-        source_sha256: 迁移前文件字节的SHA-256。
-        target_sha256: 迁移后文件字节的SHA-256；来源已是v2时必须等于`source_sha256`。
-        backup_sha256: 备份文件字节的SHA-256；来源是v1时必须等于`source_sha256`，是v2时为None。
-        occurred_at: 完成迁移的时间，必须带时区。
-
-    Returns:
-        已通过校验的迁移收据。
-
-    Raises:
-        pydantic.ValidationError: 各摘要与来源版本不相容（见`ConfigMigrationReceipt`的约束）。
-    """
-    candidate = ConfigMigrationReceipt.model_construct(
-        _fields_set=None,
-        from_version=from_version,
-        source_sha256=source_sha256,
-        target_sha256=target_sha256,
-        backup_sha256=backup_sha256,
-        changed=from_version == "v1",
-        occurred_at=occurred_at,
-        receipt_sha256="0" * 64,
-    )
-    return ConfigMigrationReceipt(
-        **candidate.model_dump(exclude={"receipt_sha256"}),
-        receipt_sha256=migration_receipt_digest(candidate),
     )

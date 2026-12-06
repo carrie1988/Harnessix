@@ -10,7 +10,7 @@ import pytest
 
 from harnessix.delivery import filesystem, windows_filesystem
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import workspace_patch_supported
 from harnessix.delivery.windows_filesystem import _parent
@@ -18,6 +18,7 @@ from harnessix.delivery.windows_io import WindowsFileOperations, _rename_buffer
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from harnessix.workspace.windows import _last_error
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="原生Windows NTFS句柄写入与故障恢复")
 
@@ -88,7 +89,7 @@ def state(tmp_path: Path):
 
 def _publish(state, workspace: Path, desired: dict[str, DesiredWorkspaceFile]):
     store, leases, runtime = state
-    record = store.save(prepare_workspace_transaction(workspace, desired, request_id="native"))
+    record = store.save(prepare_transaction(workspace, desired, request_id="native", blobs=store))
     lease = leases.acquire(record.plan.source.workspace_id, "native-owner", ttl_seconds=60)
     try:
         return runtime.publish(
@@ -131,7 +132,19 @@ def test_native_create_replace_delete_rollback_and_idempotent_result(tmp_path: P
         )
         == record
     )
-    rollback = runtime.build_rollback(record.transaction_id, root, request_id="native-rollback")
+    # 逆向事务按原前像独立规划（产品回滚`rollback_action`也是这样做的），需要自己的批准。
+    rollback = store.save(
+        prepare_transaction(
+            root,
+            {
+                "src/existing.py": DesiredWorkspaceFile(b"before\n", 0o644),
+                "src/新增 😀.py": DesiredWorkspaceFile(None),
+                "delete.txt": DesiredWorkspaceFile(b"restore\n", 0o644),
+            },
+            request_id="native-rollback",
+            blobs=store,
+        )
+    )
     restored = runtime.publish(
         rollback.transaction_id, root, approval_fingerprint=rollback.plan.fingerprint, lease=lease
     )
@@ -164,8 +177,11 @@ def test_source_drift_and_approval_fencing_leave_before_untouched(tmp_path: Path
     target.write_bytes(b"before")
     store, leases, runtime = state
     record = store.save(
-        prepare_workspace_transaction(
-            tmp_path, {"target.py": DesiredWorkspaceFile(b"after", 0o644)}, request_id="guard"
+        prepare_transaction(
+            tmp_path,
+            {"target.py": DesiredWorkspaceFile(b"after", 0o644)},
+            request_id="guard",
+            blobs=store,
         )
     )
     lease = leases.acquire(record.plan.source.workspace_id, "native-owner", ttl_seconds=60)
@@ -391,13 +407,14 @@ def test_expired_lease_stops_before_next_native_member(
     with SQLiteWorkspaceTransactionStore(tmp_path / "state/transactions") as store:
         with WorkspaceLeaseStore(tmp_path / "state/leases.db", clock=lambda: clock[0]) as leases:
             record = store.save(
-                prepare_workspace_transaction(
+                prepare_transaction(
                     root,
                     {
                         "a.py": DesiredWorkspaceFile(b"a-after", 0o644),
                         "b.py": DesiredWorkspaceFile(b"b-after", 0o644),
                     },
                     request_id="expired-lease",
+                    blobs=store,
                 )
             )
             lease = leases.acquire(record.plan.source.workspace_id, "native-owner", ttl_seconds=1)
@@ -438,13 +455,14 @@ def test_real_exit_reopen_only_observes_then_explicitly_resumes(
     state = tmp_path / "state"
     with SQLiteWorkspaceTransactionStore(state / "transactions") as store:
         record = store.save(
-            prepare_workspace_transaction(
+            prepare_transaction(
                 root,
                 {
                     "a.py": DesiredWorkspaceFile(b"a-after", 0o644),
                     "b.py": DesiredWorkspaceFile(b"b-after", 0o644),
                 },
                 request_id="native-crash",
+                blobs=store,
             )
         )
     process = subprocess.run(

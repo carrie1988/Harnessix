@@ -19,12 +19,12 @@ from pydantic import BaseModel, JsonValue
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
+from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.supervision_contracts import ProcessLease, ProcessSpec
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.trusted_output import (
     TrustedProcessOutputDocument,
     build_trusted_process_output,
-    recorded_process_public_output,
 )
 from harnessix.thread.models import Thread, ToolCallContent, Turn
 from harnessix.trusted_actions.contracts import (
@@ -395,8 +395,8 @@ class HostProcessOutputProvider:
         流程：
         1. 检查取消；
         2. 从Process Owner重建输出文档并序列化为JSONL；
-        3. 按Router审计记录的公开输出摘要找回当时的公开输出版本，并核对JSONL的SHA-256等于
-           审计记录的Artifact摘要，任一不符即抛错，不归档；
+        3. 按绑定的`public_output`重建公开输出，核对它的规范摘要等于审计记录的公开输出摘要、
+           JSONL的SHA-256等于审计记录的Artifact摘要，任一不符即抛错，不归档；
         4. 以计划标识派生的UUIDv5作为Artifact标识归档JSONL，同一计划重复归档得到同一Artifact。
 
         Args:
@@ -418,11 +418,12 @@ class HostProcessOutputProvider:
         cancel.checkpoint()
         document = await self._executor.output_document(route.plan.execution.plan_id)
         body = document.to_jsonl()
-        # 升级前已审计的终态按原Hash匹配旧预览版本，不追加新预览。
-        public = recorded_process_public_output(
-            document, self._executor.binding.public_output(document), expected_output_sha256
-        )
-        if public is None or hashlib.sha256(body).hexdigest() != expected_artifact_sha256:
+        # 重建结果必须与审计记录逐一相同；0.10.0b1之前审计的v1～v3公开输出不再重建（ADR 0200）。
+        public = self._executor.binding.public_output(document)
+        if (
+            canonical_digest(public) != expected_output_sha256
+            or hashlib.sha256(body).hexdigest() != expected_artifact_sha256
+        ):
             raise KernelError("trusted_action_output_mismatch", "宿主Process输出与Router审计不一致")
         archive = await self._artifacts.archive_action_output(
             thread.thread_id,

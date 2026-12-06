@@ -1,5 +1,57 @@
 # 更新记录
 
+## 未发布
+
+### 旧版本数据
+
+beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不再兼容更早版本留下的数据。0.10.0b1 及以后版本写入的会话、命令记录和配置不受影响，升级后照常打开。
+
+- 打开含有较早版本数据的工作区时，`harnessix code` 和 `harnessix exec` 在启动前说明：这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出；需要保留时，先用写入它们的旧版本运行 `harnessix data export` 导出，再运行说明里给出的 `harnessix data delete` 命令清理，或者用 `--state-directory` 换一个状态目录。原数据不会被改动或移走。`harnessix data export`、`harnessix data diagnostics` 和 `agent-server` 以 JSON 报告同一个错误码 `product_state_version_unsupported`，并写明是哪个库；`harnessix code doctor` 列出这项检查。此前这类数据会在启动时报“历史来源无法证明”“账本损坏”等看起来像数据损坏的错误。三个平台相同
+- 配置文件的格式版本不是当前的 `harnessix.product-config/v2`（例如由其他版本写入，包括早期开发版本的 v1 格式）时，启动和 `harnessix code doctor` 提示“配置文件来自其他版本的 Harnessix”，请运行 `harnessix code configure` 重新生成（`product_config_version_unsupported`），而不是笼统的“配置无效”；`harnessix config diagnose` 与 `agent-server` 报告同一个错误码。发布过的版本都只写 v2 配置，正常使用不会遇到 v1。三个平台相同
+- `harnessix state backup`、`verify` 和 `restore` 现在只接受当前格式的状态：较早版本写入的状态或备份以 `product_backup_state_version_unsupported` 拒绝，写明是哪个库，不再笼统地报“备份Schema不完整”；原状态不变，也不会生成备份。三个平台相同
+- 撤销 0.10.0b40 或更早版本做的修改时，如果当前版本无法复核那次修改，Harnessix 明确说明“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”，按 F1 可以看到手动还原的办法，工作区文件不受影响；此前同样的情形只报“Action规划上下文构造失败”。这类修改升级时如果还没执行完，重新启动时记为需要人工处理，不再阻止启动。旧语义的复核已删除，0.10.0b40 或更早在 CRLF 换行文件上做的单行锚点修改不能再回滚，会出现这条说明。三个平台相同
+
+### 改变
+
+- 模型配置按配置文件里写的生效，运行时不再替旧版本向导写下的配置补默认值：没有思考强度的配置不再自动按“中档”（`medium`）发送；没有思考协议的配置（包括 `harnessix code configure --thinking-protocol none` 写出的）不发送任何思考参数，此前会被改成打开思考并按中档发送；百炼 qwen3.8 系列上旧向导写下的等待时间（空闲读取 30 秒、单次请求 120 秒）不再自动放宽到 180 秒、900 秒，你自己写 30 秒、120 秒时也按写的生效。用当前版本向导生成的配置不受影响。**如果你的配置是 0.10.0b22 及更早版本的向导写的，请重新运行 `harnessix code configure`**。三个平台相同
+- Windows 上，0.10.0b13 及更早版本写下的 PowerShell 参数（没有 `ProgramFiles(x86)` 那一段前缀）不再被接受：手写的 Action 配置文件里还是旧参数时报“Action 配置无效”，请去掉 `--action-config` 改用零配置，或按配置说明第 4.8 节更新参数
+- 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
+- `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
+
+### 代码结构整理
+
+终端产品、`harnessix exec`、`agent-server` 和 SDK 的使用方式不变；本节只涉及读取旧版本数据的代码、`spec/` 下的接口描述文件
+和直接导入内部模块的代码。
+
+#### 移除
+
+- 删除只为读取 0.10.0b1 之前开发版本数据而保留的代码（ADR 0200），0.10.0b1 及以后写入的数据不受影响：
+  - 会话：不再读取事件格式 v1–v21、Thread 投影 1–21、来源证明里的版本 20、21 与缺省值和第一版 Fork 快照，也不再原地升级只应用了一部分迁移的 `sessions.db`。当前格式（事件与投影 22、完整的 32 个迁移）不变；Store 自身遇到只有一部分迁移的库时报 `schema_too_old`、投影版本低于 22 时报 `projection_too_old`，库不改动。
+  - 缺少版本标记的 Route 计划与执行计划、存储版本“1”的 Action 审计库不再读取或升级。
+  - 第 1 版执行计划（`harnessix.execution-plan/v1`）不再构建或读取，对应的两个 Schema 文件删除。
+  - 工具描述变化后，不再为自定义来源工具的已结束调用补出无正文结果（产品没有这类工具）；这类调用与其他工具一样以 `trusted_tool_contract_changed` 结束。
+  - 存储版本“1”的工作区事务库不再读取或升级，账本里整条内联、没有外壳的第 1 版事务记录不再读取；删除不再生成的 `workspace-patch-input-v1` Schema 文件。
+  - 工作区事务只保留当前两代（v2，以及保留文件权限的 v4）：删除第 1 版事务规划器、只由它产生的第 3 版事务，以及第 2 版外壳（`stored-record/v2`）与装着第 3 版事务的 v4 外壳的读取，删除对应的 5 个 Schema 文件；`workspace-stored-record-v4` Schema 只允许装 v4 事务。补丁与回滚写下的格式不变。停机备份、验真与恢复现在也按记录形状识别这类旧记录，以 `product_backup_state_version_unsupported` 拒绝，此前报“事务账本损坏”。
+  - 补丁成功结果只接受 v2、v3 两种形状，删除第 1 版（五字段、没有版本标记）的解码与 `workspace-patch-output-v1` Schema 文件。
+  - 复核已保存的补丁时不再按 ADR 0141 之前的编辑语义（只逐字节匹配、换行原样写入）重算。这是唯一影响 0.10.0b1 之后数据的一项：0.10.0b1–b40 在 CRLF 换行文件上做的单行锚点修改不能再回滚，说明见上文“旧版本数据”。
+  - 命令结果只有带诊断预览的 v4 一种公开形状：删除 v1～v3 的公开合同、Schema 文件，以及恢复时按审计记录回退重建这些旧形状的代码。
+  这类数据由启动前的旧数据检查以 `product_state_version_unsupported` 拒绝，处理办法见上文“旧版本数据”。
+- 删除已删除功能留在会话里的内容：受管副本补丁的审批与效果、0.5 时期进程操作的审批、状态观察与
+  `waiting_action` 状态、早期的上下文压缩摘要条目；错误码 `legacy_process_state_archived`、`patch_not_enabled`、
+  `patch_batch_not_enabled` 不再出现。公开协议的 Item 种类 `process_action_state`、`context_compaction` 与
+  `approval_type` 的 `patch` 随之删除（协议版本不变），终端界面对应的状态文字与显示也删除。
+- 删除 39 个冻结的历史 Schema：`spec/agent-event-v1`–`v21`、`agent-thread-v1`–`v21` 与 `thread-fork-v1`；
+  当前生成的 Schema 只去掉上述已删除的定义。
+- 删除已删除功能留下的历史合同（ADR 0200）：受管副本补丁的计划、审批、批次运行与效果合同，0.5 时期进程审批的
+  调用计划与 `run_tests` 输入，旧 `process_output` 归档正文的文档合同，以及会话里引用它们的审批与效果类型；
+  Artifact 不再读取 `process_output`、`batch_plan`、`batch_effect` 三种用途（含它们的会话由启动前的旧数据检查
+  拒绝）。单文件补丁的准备与复核入口（`prepare_patch`、`validate_prepared`、`verify_prepared`）与示例
+  `examples/patch_plan.py` 一并删除，产品只用 `apply_exact_edits`。对应的 17 个 Schema 文件删除，当前事件与
+  Thread 的 Schema 只去掉这些定义；当前格式的数据逐字节不变。
+- `scripts/generate_specs.py --check` 遇到 `spec/` 里生成器不产出的文件即失败，不再把它们当作“历史合同”放过。
+  随之删除 7 个只描述旧数据的 Schema（`provider-event-v1`–`v3`、`grep-input-v1`、`grep-output-v1`、
+  `archived-grep-output-v1`、`artifact-policy-v1`），并让生成器产出此前漏掉的当前格式 `context-inspection-v2`。
+
 ## 0.10.0b64（2026-11-30）
 
 ### 修复

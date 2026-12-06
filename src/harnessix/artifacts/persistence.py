@@ -48,8 +48,7 @@ async def insert_artifact(
         call_id: 发布这份正文的调用；`UNIQUE(call_id, purpose)`拒绝同一用途重复发布。
         workspace_scope: Workspace Scope。
         body: 正文字节。
-        purpose: 用途：`tool_result`、`batch_plan`、`batch_effect`、`action_review`或
-            `action_output`。
+        purpose: 用途：`tool_result`、`action_review`或`action_output`。
         created_at: 发布时刻（带时区），以ISO 8601文本写入。
         publication: 发布保护；None表示不检查正文、发布Epoch与策略列写NULL、不签发Seal。
 

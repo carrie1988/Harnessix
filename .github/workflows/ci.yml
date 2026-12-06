@@ -1,8 +1,9 @@
 # 持续集成工作流：每次推送分支和每个 Pull Request 都运行。
 # 任务按职责拆开并行，互不阻挡，各自单独报告结果：
 # - python：Linux 全量功能测试（两个 Python 版本 × 6 片）；
-# - lint：ruff 格式与静态检查、mypy；
-# - governance：可读性、文档、接口描述、Secret 扫描门禁与治理测试；
+# - lint：代码质量合入门禁（main 的必需检查）：ruff 格式与静态检查、mypy、可读性策略、源码注释、结构门禁测试、
+#   质量棘轮；
+# - governance：文档、接口描述、Secret 扫描门禁与全部治理测试；
 # - supply-chain：许可证与 SBOM 门禁；
 # - coding-tools-macos：macOS 上的工具、沙箱、执行相关测试（5 片）；
 # - windows-git-native-material、windows-trusted-execution：Windows 原生验收；
@@ -70,7 +71,10 @@ jobs:
       - run: uv run python -m examples.host_process
         if: ${{ matrix.shard == 1 }}
 
-  # 代码风格与类型检查：ruff 格式、ruff 静态检查、mypy 严格模式（检查范围与 `make typecheck` 相同）。
+  # 代码质量合入门禁（ADR 0190 第3版）：main 的分支保护把本任务列为必需状态检查，任何一步失败的变更都不能合入。
+  # 结构与可读性相关的门禁都在这一个任务里，与本地 `make quality` 运行同一组命令
+  # （`tests/governance/test_quality_ratchet.py` 检查两边一致），规范见 `docs/governance/coding-standard.md`。
+  # 每个门禁步骤都带 `if: ${{ !cancelled() }}`：前一步失败后后续步骤仍然执行，一次运行就能看到全部门禁的结果。
   lint:
     runs-on: ubuntu-latest
     steps:
@@ -81,12 +85,38 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
+      # ruff 格式检查，同 `make lint`。
       - run: uv run ruff format --check .
+        if: ${{ !cancelled() }}
+      # ruff 静态检查（规则集见 `pyproject.toml` 的 `[tool.ruff.lint]`），同 `make lint`。
       - run: uv run ruff check .
+        if: ${{ !cancelled() }}
+      # mypy 严格模式，检查范围与 `make typecheck` 相同。
       - run: uv run mypy src packages/evalkit/src packages/harnessix-evals/src
+        if: ${{ !cancelled() }}
+      # 可读性与结构门禁（`governance/readability-policy-v1.json`）：文件、类、函数的大小与复杂度，
+      # 依赖边与依赖环，公共导出快照，同 `make readability`。
+      - run: uv run python scripts/readability_report.py --check --quiet
+        if: ${{ !cancelled() }}
+      # 源码注释门禁：函数、类、字段、常量和模块级变量都要有完整注释，同 `make comments`。
+      - run: uv run python scripts/code_comment_check.py
+        if: ${{ !cancelled() }}
+      # 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块旧名，以及可读性、注释检查器
+      # 和质量棘轮自身的测试，同 `make structure`。
+      - run: uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py
+        if: ${{ !cancelled() }}
+      # 质量棘轮：与基线提交相比，阈值、批准清单、例外清单和 ruff/mypy 设置只能收紧，同 `make ratchet`。
+      # 基线：Pull Request 用目标分支的基线提交；推送用推送前的分支头（`github.event.before`）。新分支的
+      # 第一次推送时它是 40 个 0，强制推送后它可能已不在历史中，这两种情况脚本改与
+      # `git merge-base HEAD origin/main` 比较（`fetch-depth: 0` 已取回 `origin/main`）。
+      - name: 质量棘轮（规则只能收紧）
+        run: uv run python scripts/quality_ratchet.py --base "$RATCHET_BASE"
+        if: ${{ !cancelled() }}
+        env:
+          RATCHET_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
 
   governance:
-    # 可读性、文档、规格与Secret门禁；失败不影响功能测试结果。
+    # 文档、规格与Secret门禁及全部治理测试；失败不影响功能测试结果。可读性与源码注释门禁在 lint 任务中。
     # 每一步都带 `if: ${{ !cancelled() }}`：前一步失败后后续步骤仍然执行（只有整次运行被取消时才跳过），
     # 一次运行就能看到全部门禁的结果。
     runs-on: ubuntu-latest
@@ -98,12 +128,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
-      # 可读性与结构门禁（`governance/readability-policy-v1.json`），同 `make readability`。
-      - run: uv run python scripts/readability_report.py --check --quiet
-        if: ${{ !cancelled() }}
-      # 源码注释门禁：函数、类、字段、常量和模块级变量都要有完整注释，同 `make comments`。
-      - run: uv run python scripts/code_comment_check.py
-        if: ${{ !cancelled() }}
       # 全部文档的元数据、链接与 Mermaid 结构门禁，同 `make documentation`。
       - run: uv run python scripts/documentation_check.py
         if: ${{ !cancelled() }}
@@ -197,20 +221,14 @@ jobs:
       fail-fast: false
       matrix:
         # 每组一个任务；`selectors` 是传给 pytest 的测试文件与用例 ID（带方括号参数的用例 ID 加引号）。
-        # 当前只有 `authenticated-raw` 一组：原生进程回执、原始输出回执与 Git 只读观察。
+        # 当前只有 `authenticated-raw` 一组：原生进程回执、原始输出回执与 Git 只读端口的离线契约。
         include:
           - group: authenticated-raw
             selectors: >-
               tests/processes/test_windows_raw_receipt.py
-              tests/tools/test_windows_git.py::test_windows_git_authenticated_historical_v1_never_supplies_raw_baseline
-              "tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[timeout-raw-baseline]"
-              "tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[token-raw-baseline]"
-              "tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[task-raw-baseline]"
-              "tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[during_launch-raw-baseline]"
               tests/processes/test_raw_output_receipt.py
               tests/processes/test_raw_receipt_supervision.py
-              tests/processes/test_git_raw_observation.py
-              tests/tools/test_git_delivery_reader.py
+              tests/tools/test_git_read_port_offline.py
               tests/delivery/test_cas_write_authority.py
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
@@ -248,21 +266,15 @@ jobs:
         run: >-
           uv run pytest tests/delivery/test_windows_filesystem.py
           tests/delivery/test_windows_io_contracts.py
-          tests/delivery/test_rollback_binding.py
           tests/delivery/test_trusted_action_patch.py
           tests/product_config/test_product_patch_rollback.py
           tests/product_config/test_product_rollback_sdk.py
           tests/product_config/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch
         timeout-minutes: 10
-      # 运行 `tests/tools/test_windows_git.py` 时排除已由 windows-git-native-material 任务运行的五个用例，避免重复。
+      # 原生Git只读工具的读取、取消回收与Owner回执，以及参数反馈与Windows回执合同。
       - name: 验证原生Git读取与取消回收
         run: >-
           uv run pytest tests/tools/test_windows_git.py
-          --deselect=tests/tools/test_windows_git.py::test_windows_git_authenticated_historical_v1_never_supplies_raw_baseline
-          "--deselect=tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[timeout-raw-baseline]"
-          "--deselect=tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[token-raw-baseline]"
-          "--deselect=tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[task-raw-baseline]"
-          "--deselect=tests/tools/test_windows_git.py::test_windows_git_owner_timeout_and_cancellation_leave_no_active_lease[during_launch-raw-baseline]"
           tests/tools/test_argument_feedback.py
           tests/tools/test_git_platform_contracts.py
           tests/processes/test_windows_owner_lifecycle.py

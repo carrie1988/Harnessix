@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from harnessix.protocol.compatibility import decode_known_notification
 from harnessix.protocol.contracts import (
     ClientInfo,
     EventsNextResult,
@@ -126,23 +125,6 @@ def test_old_client_ignores_unknown_outputs_but_known_fields_remain_strict() -> 
     invalid = {**wire, "cursor": "not-an-integer"}
     with pytest.raises(ValidationError):
         validate_server_output(ThreadView, invalid)
-
-
-def test_unknown_notification_is_ignored_after_envelope_validation() -> None:
-    assert (
-        decode_known_notification(
-            {"jsonrpc": "2.0", "method": "future/notification", "params": {"value": 1}}
-        )
-        is None
-    )
-    known = decode_known_notification(
-        {"jsonrpc": "2.0", "method": "thread/updated", "params": {"cursor": 2}}
-    )
-    assert known is not None and known.method == "thread/updated"
-    with pytest.raises(ValidationError):
-        decode_known_notification(
-            {"jsonrpc": "2.0", "method": "thread/updated", "params": {}, "id": 1}
-        )
 
 
 def test_replay_accepts_cursor_gaps_but_rejects_reordering() -> None:

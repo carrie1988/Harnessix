@@ -26,7 +26,6 @@ from harnessix.product_config.contracts import (
     THINKING_MIN_OUTPUT_TOKENS,
     EnvironmentSecretSourceConfig,
     ModelProfile,
-    ProductConfigSnapshot,
     ProductConfigV2,
     ProviderDefinition,
     SecretReference,
@@ -894,7 +893,7 @@ def _verify_commit(prepared: _PreparedWrite) -> None:
             （调用方会把落位之后的任何`KernelError`改报为`product_config_commit_unknown`）。
     """
     reopened = load_product_config(prepared.target)
-    if not isinstance(reopened, ProductConfigSnapshot) or (
+    if (
         reopened.source_sha256 != prepared.source_sha256
         or reopened.config_sha256 != prepared.config_sha256
         or reopened.config != prepared.config

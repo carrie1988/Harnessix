@@ -204,7 +204,7 @@ async def test_driver_uses_original_reply_boundary_for_denial(tmp_path, fault):
         assert (tid, turn_id, approval_id) == (thread.thread_id, turn.turn_id, request.approval_id)
         assert fingerprint == request.request_fingerprint
         decisions.append(decision)
-        return turn.model_copy(update={"status": TurnStatus.WAITING_ACTION})
+        return turn.model_copy(update={"status": TurnStatus.EXECUTING_TOOLS})
 
     async def resume(tid, turn_id):
         resumes.append((tid, turn_id))

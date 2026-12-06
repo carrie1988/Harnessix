@@ -34,16 +34,29 @@ from harnessix.product_config.state_backup.contracts import (
 )
 from harnessix.product_config.state_backup.files import PrivateStateTree, read_small
 from harnessix.product_config.state_backup.records import validate_state_records
+from harnessix.product_config.state_format.inspection import (
+    OldStateFormat,
+    find_old_state_format,
+    old_backup_error,
+)
+from harnessix.product_config.state_format.session_store import (
+    OLD_EVENT_REASON,
+    OLD_PROJECTION_REASON,
+)
 from harnessix.session.capacity import _protocol_capacity, load_thread_facts
 from harnessix.session.maintenance_io import MaintenanceIOControl
+from harnessix.session.migration_catalog import (
+    CURRENT_EVENT_SCHEMA_VERSION,
+    CURRENT_PROJECTION_VERSION,
+)
 from harnessix.session.sqlite_publication import authenticated_events
 from harnessix.session.store_publication import SessionPublicationBinding
 from harnessix.sqlite_database import readonly_database
 from harnessix.thread.models import Thread
 
-# 冻结已发布的完整v30/v31/v32迁移集合，不能用当前资源或任意旧前缀替代原合同。
+# 冻结当前格式的完整迁移集合（32 个，ADR 0200），不用运行时读到的迁移资源替代，资源被改动也能发现。
 # 第`n`项（从 1 计）是`sessions.db`第`n`个迁移的校验和；库里`agent_migrations`的记录必须恰好
-# 等于本元组的前 30、31 或 32 项。
+# 等于整个元组。只有其中一个前缀的库由旧版本写入，在核对Schema之前已按旧数据拒绝。
 _SESSION_MIGRATION_CHECKSUMS = (
     "f511dc6c2c86db4995b8a68b7812d8e6072aa82a1f19b0a559e0975a9e7d2c95",
     "043a8da8a557c8eaf18562d0e1679eb7fb56d1203b54cf866fb4d6684e6a0a33",
@@ -78,9 +91,6 @@ _SESSION_MIGRATION_CHECKSUMS = (
     "0c4203f385ceb42ceb191e0f847cd5fa3525e7ac5c33eb99870fd3defd72d380",
     "9712cb65d1a1e3c0fce3c601b3ca8e12cd50d6e38eca286bab49266624239846",
 )
-# 每个已发布迁移集合可容纳的最高事件/投影版本；旧迁移集合不得夹带新语义。
-# 键是已应用的迁移个数，值是`projection_version`与事件`schema_version`允许的最大值。
-_MAX_VERSION_BY_MIGRATIONS = {30: 20, 31: 21, 32: 22}
 
 
 def invalid_state() -> KernelError:
@@ -228,58 +238,78 @@ def _bounded_tables(database: sqlite3.Connection, control: MaintenanceIOControl)
 
 
 def _session_schema(database: sqlite3.Connection) -> None:
-    """核对`sessions.db`是本产品的库，且迁移记录与某个已发布的迁移集合逐项一致。
-
-    库里事件与投影的版本不得高于该迁移集合允许的最高版本。
+    """核对`sessions.db`是本产品的库，迁移记录与当前格式的迁移集合逐项一致，全部记录都是当前版本。
 
     流程：
     1. `application_id`必须是`0x4858534B`（本产品的Session库标识）；
-    2. 迁移记录条数必须是`_MAX_VERSION_BY_MIGRATIONS`的键之一，版本与校验和类型正确、版本不重复，
-       且版本 1 到 N 的校验和与`_SESSION_MIGRATION_CHECKSUMS`的前N项逐项相同；
-    3. 不得有Thread投影版本或事件`schema_version`超过该迁移集合允许的最大值。
+    2. 迁移记录必须恰好是`_SESSION_MIGRATION_CHECKSUMS`的全部 32 项：条数相同、版本与校验和类型
+       正确、版本不重复、校验和逐项相同；
+    3. 逐行核对Thread投影版本与事件`schema_version`（见`_require_current_record_versions`）。
 
     Args:
         database: 以只读方式打开的`sessions.db`连接。
 
     Raises:
-        KernelError: `product_backup_state_invalid`，任一项检查不通过。
+        KernelError: `product_backup_state_invalid`，第1、2步不通过，或有记录的版本高于当前版本；
+            `product_backup_state_version_unsupported`，有记录的版本低于当前版本（旧版本写入）。
     """
     # 1. 库标识必须是本产品的Session库。
     if database.execute("PRAGMA application_id").fetchone() != (0x4858534B,):
         raise invalid_state()
-    # 2. 迁移记录必须恰好是某个已发布集合的前缀，逐项比对校验和。
+    # 2. 迁移记录必须恰好是当前格式的完整集合，逐项比对校验和。
     rows = database.execute("SELECT version,checksum FROM agent_migrations").fetchall()
-    if len(rows) not in _MAX_VERSION_BY_MIGRATIONS or any(
+    if len(rows) != len(_SESSION_MIGRATION_CHECKSUMS) or any(
         type(version) is not int or type(checksum) is not str for version, checksum in rows
     ):
         raise invalid_state()
     applied = dict(rows)
-    if len(applied) != len(rows) or applied != dict(
-        enumerate(_SESSION_MIGRATION_CHECKSUMS[: len(rows)], 1)
-    ):
+    if len(applied) != len(rows) or applied != dict(enumerate(_SESSION_MIGRATION_CHECKSUMS, 1)):
         raise invalid_state()
-    # 3. 投影与事件版本不得超过该迁移集合允许的最大值。
-    maximum = _MAX_VERSION_BY_MIGRATIONS[len(applied)]
-    if (
-        database.execute(
-            "SELECT 1 FROM agent_threads WHERE projection_version > ? LIMIT 1", (maximum,)
-        ).fetchone()
-        is not None
-        or database.execute(
-            "SELECT 1 FROM agent_events "
-            "WHERE json_extract(event_json,'$.schema_version') > ? LIMIT 1",
-            (maximum,),
-        ).fetchone()
-        is not None
-    ):
-        raise invalid_state()
+    # 3. 投影与事件逐行都必须是当前版本。
+    _require_current_record_versions(database)
+
+
+def _require_current_record_versions(database: sqlite3.Connection) -> None:
+    """逐行核对全部Thread投影版本与全部事件的`schema_version`都等于当前版本 22。
+
+    启动预检只抽查每个Thread的首个事件；备份不在乎耗时，这里读遍每一行，Thread中间夹着的旧事件
+    也会被发现。低于当前版本的记录由旧版本写入，给出旧数据的专门错误；高于当前版本的记录由更新的
+    程序写入，按Schema不一致拒绝。
+
+    Args:
+        database: 以只读方式打开的`sessions.db`连接。
+
+    Raises:
+        KernelError: `product_backup_state_version_unsupported`，有低于当前版本的记录；
+            `product_backup_state_invalid`，有高于当前版本的记录。
+    """
+    checks = (
+        (
+            "SELECT MIN(projection_version), MAX(projection_version) FROM agent_threads",
+            CURRENT_PROJECTION_VERSION,
+            OLD_PROJECTION_REASON,
+        ),
+        (
+            "SELECT MIN(version), MAX(version) FROM "
+            "(SELECT json_extract(event_json,'$.schema_version') AS version FROM agent_events)",
+            CURRENT_EVENT_SCHEMA_VERSION,
+            OLD_EVENT_REASON,
+        ),
+    )
+    for query, current, old_reason in checks:
+        lowest, highest = database.execute(query).fetchone()
+        if lowest is not None and lowest < current:
+            raise old_backup_error(OldStateFormat("sessions.db", old_reason))
+        if highest is not None and highest > current:
+            raise invalid_state()
 
 
 def _schemas(root: Path, process: bool, control: MaintenanceIOControl) -> None:
-    """逐个只读打开受管数据库：检查完整性与规模，并要求各自的存储版本属于已知集合。
+    """逐个只读打开受管数据库：检查完整性与规模，并要求各自的存储版本是当前格式。
 
-    `sessions.db`按迁移集合核对（`_session_schema`）；其余数据库读取各自元数据表里的
-    `schema_version`，必须属于下面`metadata`表中列出的版本。
+    `sessions.db`按迁移集合与记录版本核对（`_session_schema`）；其余数据库读取各自元数据表里的
+    `schema_version`，必须属于下面`metadata`表中列出的版本。旧版本的存储版本在调用本函数之前已由
+    `_require_current_formats`按旧数据拒绝，这里遇到的其他版本按Schema不一致处理。
 
     Args:
         root: 状态树根目录。
@@ -287,14 +317,17 @@ def _schemas(root: Path, process: bool, control: MaintenanceIOControl) -> None:
         control: 期限与取消的检查点。
 
     Raises:
-        KernelError: `product_backup_state_invalid`，任一数据库检查不通过。
+        KernelError: `product_backup_state_invalid`，任一数据库检查不通过；
+            `product_backup_state_version_unsupported`，`sessions.db`里有旧版本写下的记录。
         sqlite3.Error: 打开或查询数据库失败。
     """
+    # 各库当前版本会写入的存储版本（只接受当前格式，ADR 0200）：审计库"2"、保存过第2版Route后
+    # 的"3"；执行计划库"1"、保存过v3计划后的"2"；事务库"2"、"3"、"4"（见各Store的说明）。
     metadata = {
         "action-audit.db": ("action_audit_metadata", ("2", "3")),
         "execution-plans.db": ("execution_store_metadata", ("1", "2")),
         "product-config.db": ("product_config_metadata", ("1",)),
-        "workspace-transactions/transactions.db": ("delivery_metadata", ("1", "2", "3", "4")),
+        "workspace-transactions/transactions.db": ("delivery_metadata", ("2", "3", "4")),
         PROCESS_DATABASE: ("process_store_metadata", ("2",)),
     }
     for path in (*DATABASES, *((PROCESS_DATABASE,) if process else ())):
@@ -309,6 +342,29 @@ def _schemas(root: Path, process: bool, control: MaintenanceIOControl) -> None:
                 ).fetchone()
                 if row is None or row[0] not in versions:
                     raise invalid_state()
+
+
+def _require_current_formats(root: Path, control: MaintenanceIOControl) -> None:
+    """用启动预检的同一组规则只读检查状态树，有Store由旧版本写入时以旧数据的专门错误拒绝。
+
+    在完整性与Schema核对之前运行，使旧版本的存储版本、迁移集合、Session记录版本与Workspace事务
+    记录的形状（整条内联的第1版记录、`stored-record/v2`壳、装领域v3的`stored-record/v4`壳）得到
+    “旧版本写入”的明确说明，而不是笼统的`product_backup_state_invalid`或事务库Reader的
+    `delivery_store_corrupt`。检查受备份期限与取消约束：SQLite查询被`control.interrupt`中断时规则
+    不下结论，随后的`control.checkpoint`给出确切的超时或取消错误。
+
+    Args:
+        root: 状态树根目录（与产品状态目录同样的布局）。
+        control: 期限与取消的检查点。
+
+    Raises:
+        KernelError: `product_backup_state_version_unsupported`，消息写明哪个Store与判定依据；
+            `maintenance_io_timeout`或`maintenance_io_cancelled`，检查期间超过期限或被取消。
+    """
+    finding = find_old_state_format(root, interrupt=control.interrupt)
+    control.checkpoint()
+    if finding is not None:
+        raise old_backup_error(finding)
 
 
 async def _session_facts(
@@ -388,11 +444,13 @@ def validate_product_state(
         密钥文件记录的`(store_id, key_id)`。
 
     Raises:
-        KernelError: `product_backup_state_invalid`，Schema、来源认证或跨库引用不一致；
+        KernelError: `product_backup_state_version_unsupported`，有Store由旧版本写入；
+            `product_backup_state_invalid`，Schema、来源认证或跨库引用不一致；
             `product_backup_not_quiet`，仍有未过期的租约或运行中的进程；以及各Store的
             只读Reader抛出的错误。
     """
     process = PROCESS_DATABASE in paths
+    _require_current_formats(tree.path, control)
     _schemas(tree.path, process, control)
     with verification_publication_binding(tree) as binding:
         threads = asyncio.run(_session_facts(tree.path, binding, control))
@@ -432,6 +490,8 @@ def require_backup_outside_workspaces(
     """复制Key之前，从原认证投影核对目标，避免把私有备份写入用户Git工作区。
 
     备份里含Session密钥；若备份目录位于某个Workspace之内，密钥会进入用户的Git仓库或被工具读取。
+    读取投影之前先按旧数据规则检查状态树（`_require_current_formats`）：当前版本只能读取当前格式的
+    投影，旧版本写下的状态必须得到“旧版本写入”的明确说明，而不是读取投影时的来源无法证明。
 
     Args:
         tree: 状态树。
@@ -439,9 +499,11 @@ def require_backup_outside_workspaces(
         control: 期限与取消的检查点。
 
     Raises:
-        KernelError: `product_backup_workspace_overlap`，备份目录与某个Thread的Workspace互相包含；
+        KernelError: `product_backup_state_version_unsupported`，状态树里有旧版本写下的数据；
+            `product_backup_workspace_overlap`，备份目录与某个Thread的Workspace互相包含；
             以及读取密钥、认证投影的错误。
     """
+    _require_current_formats(tree.path, control)
     with verification_publication_binding(tree) as binding:
         for workspace in asyncio.run(_workspaces(tree, binding, control)):
             control.checkpoint()

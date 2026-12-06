@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -59,6 +60,7 @@ from harnessix.delivery.workspace_patch_compact import (
 from harnessix.delivery.workspace_patch_errors import (
     PLANNER_EDIT_REJECTIONS,
     _sha_mismatch_error,
+    edit_recorded_by_old_version_error,
     locating_patch_file,
     target_exists_error,
     target_missing_error,
@@ -98,6 +100,11 @@ from harnessix.workspace.paths import (
     path_comparison_key,
 )
 from harnessix.workspace.snapshot_ports import WorkspacePureProgressFactory
+
+# ADR 0141改变了edit的换行处理，首个包含新语义的发布版本是0.10.0b41，这是它的发布时间（标签时间，
+# UTC）。早于它创建的事务由0.10.0b40或更早的版本记录，其中edit成员的后像可能按旧语义（只逐字节
+# 匹配、new_text原样写入）算出；这类成员复核不通过时报“旧版本创建、无法回滚”（ADR 0200）。
+EDIT_NEWLINE_SEMANTICS_RELEASED_AT = datetime(2026, 11, 14, 15, 58, 11, tzinfo=UTC)
 
 # 内置补丁Tool在Router里的身份：Tool名、合同版本、执行器ID，以及产品内置Tool共用的来源ID。
 # 模型调用时使用的Tool名。
@@ -264,27 +271,25 @@ def build_workspace_patch_definition(
     binding = workspace_patch_binding(contract)
 
     def resolve(arguments: BaseModel, context: ActionPlanningContext) -> ResolvedAction:
-        """规划阶段的资源解析：校验参数并声明写资源与父目录读资源，不读文件内容。
+        """规划阶段的资源解析：校验参数并声明写资源与根目录读资源，不读文件内容。
 
         Args:
             arguments: Router解码出的参数对象。
-            context: Router提供的规划上下文；用到它的`cwd`、平台与是否提供快照端口。
+            context: Router提供的规划上下文；用到它的父目录历史端口、`cwd`与平台。
 
         Returns:
             Action资源与Workspace资源，见`resolve_workspace_patch`。
 
         Raises:
-            KernelError: `workspace_patch_cwd_unsupported`当前目录不是Workspace根；
+            KernelError: 规划上下文没有父目录历史端口时见`require_parent_history`；
+                `workspace_patch_cwd_unsupported`当前目录不是Workspace根；
                 `workspace_patch_arguments_invalid`参数不是补丁输入；路径错误见`_normalized_files`。
         """
+        require_parent_history(context)
         checked = _arguments(arguments)
         if context.cwd != ".":
             raise KernelError("workspace_patch_cwd_unsupported", "Workspace Patch只支持根级cwd")
-        return resolve_workspace_patch(
-            checked,
-            context.capabilities.platform,
-            parent_closure=context.snapshot_ports is not None,
-        )
+        return resolve_workspace_patch(checked, context.capabilities.platform)
 
     compact = contract == "compact"
     return TrustedActionDefinition(
@@ -303,23 +308,34 @@ def build_workspace_patch_definition(
     )
 
 
-def resolve_workspace_patch(
-    proposal: WorkspacePatchInput,
-    platform: PlatformKind,
-    *,
-    parent_closure: bool = False,
-) -> ResolvedAction:
-    """按目标平台规范化路径，并绑定目标内容摘要、操作和所有父目录。
+def require_parent_history(context: ActionPlanningContext) -> None:
+    """补丁与回滚只按父目录历史规划：规划上下文必须带父目录历史端口。
 
-    每个文件项产生一项Action写资源（属性见`_action_resource`）与一项Workspace写资源；
-    不使用父目录闭包时，还为根目录`.`和每一级父目录各声明一项读资源，使快照能发现规划到执行
-    之间父目录被替换。使用父目录闭包（第2代快照）时只声明根目录读资源，父目录由快照的
-    父目录历史覆盖。只看参数，不读工作区。
+    快照捕获带父目录历史的第2代快照，审批前的事务规划只接受这一代（ADR 0200）。产品装配总是
+    给这两个工具的规划上下文接上Router的父目录历史端口；没有端口的上下文来自不完整的宿主装配，
+    在声明资源和捕获快照之前拒绝。
+
+    Args:
+        context: Router提供的规划上下文。
+
+    Raises:
+        KernelError: `workspace_closure_unavailable`，规划上下文没有父目录历史端口。
+    """
+    if context.snapshot_ports is None:
+        raise KernelError("workspace_closure_unavailable", "补丁与回滚的规划缺少父目录历史端口")
+
+
+def resolve_workspace_patch(
+    proposal: WorkspacePatchInput, platform: PlatformKind
+) -> ResolvedAction:
+    """按目标平台规范化路径，并绑定目标内容摘要与操作。
+
+    每个文件项产生一项Action写资源（属性见`_action_resource`）与一项Workspace写资源；另声明
+    根目录`.`的读资源，父目录由快照的父目录历史覆盖。只看参数，不读工作区。
 
     Args:
         proposal: 已通过严格校验的补丁输入。
         platform: 目标Workspace的平台（`posix`或`windows`），决定路径规范化与比较规则。
-        parent_closure: 为真时不逐级声明父目录读资源。
 
     Returns:
         Action资源（按文件项排序）与按`(路径, 访问方式)`排序且去重的Workspace资源。
@@ -334,10 +350,7 @@ def resolve_workspace_patch(
     for path, item in normalized:
         resources.append(_action_resource(path, item))
         workspace[(path, "write")] = WorkspaceResourceRequest(path=path, access="write")
-        parts = [] if parent_closure else path.split("/")[:-1]
-        for index in range(len(parts) + 1):
-            parent = "/".join(parts[:index]) or "."
-            workspace[(parent, "read")] = WorkspaceResourceRequest(path=parent, access="read")
+        workspace[(".", "read")] = WorkspaceResourceRequest(path=".", access="read")
     return ResolvedAction(
         resources=tuple(resources),
         workspace_resources=tuple(workspace[key] for key in sorted(workspace)),
@@ -406,7 +419,7 @@ class WorkspacePatchTransactionPlanner:
                 的files下标：`expected_sha256`与当前内容不符、某一项不产生变化、目标存在性与
                 操作不符、编辑无法应用（`PLANNER_EDIT_REJECTIONS`里的错误码）、replace内容过短；
                 规划超时是`workspace_patch_preparation_timeout`。
-                其余见`prepare_workspace_transaction`与Store的`save`。
+                其余见`prepare_action_workspace_transaction`与Store的`save`。
         """
 
         # 第1步：Route与补丁必须是同一件事。
@@ -738,11 +751,12 @@ def _apply_workspace_exact_edits(
     before: bytes,
     edits: tuple[ExactEdit, ...],
     operation: ReadOperation,
-    recorded_sha256: str | None = None,
     *,
     path: str,
 ) -> bytes:
-    """把精确编辑错误收敛为尚未执行、可由模型修正的正式拒绝；复核已保存计划时传入其后像摘要。
+    """把精确编辑错误收敛为尚未执行、可由模型修正的正式拒绝。
+
+    规划新事务与复核已保存的事务用同一套编辑语义（ADR 0141）。
 
     密钥与证书文件的锚点拒绝不透露内容位置（ADR 0172）。
 
@@ -750,8 +764,6 @@ def _apply_workspace_exact_edits(
         before: 当前文件（或事务前像）的完整正文。
         edits: 要应用的精确编辑，按模型发送的顺序。
         operation: 提供期限与取消状态的读取操作。
-        recorded_sha256: 复核已保存的事务时传入记录的后像摘要，使按此前语义（只逐字节匹配）
-            算出的后像仍被认得（ADR 0141）；规划新事务时为`None`。
         path: 规范路径，用来判断是否是密钥或证书文件。
 
     Returns:
@@ -771,7 +783,6 @@ def _apply_workspace_exact_edits(
             edits,
             operation,
             max_bytes=min(MAX_TRANSACTION_FILE_BYTES, MAX_SCAN_BYTES),
-            recorded_sha256=recorded_sha256,
             conceal_content=is_key_or_certificate_file(path),
         )
     except ReadToolError as error:
@@ -884,7 +895,8 @@ def _validate_transaction(
 
     Raises:
         KernelError: `delivery_action_mismatch`事务未绑定这条Route；成员不符的错误见
-            `_validate_mutation`，并带上files下标。
+            `_validate_mutation`，并带上files下标；事务早于`EDIT_NEWLINE_SEMANTICS_RELEASED_AT`
+            创建、其中edit成员复核不通过时为`workspace_patch_recorded_by_old_version`。
     """
     files = _normalized_files(proposal, transaction.source.platform)
     expected = {path: item for path, item in files}
@@ -896,15 +908,23 @@ def _validate_transaction(
     ):
         raise KernelError("delivery_action_mismatch", "Delivery计划未绑定原Action计划")
     positions = _file_positions(proposal, transaction.source.platform)
+    recorded_by_old_version = transaction.created_at < EDIT_NEWLINE_SEMANTICS_RELEASED_AT
     for mutation in transaction.mutations:
         with locating_patch_file(positions[mutation.path]):
-            _validate_mutation(expected[mutation.path], mutation, read_blob)
+            _validate_mutation(
+                expected[mutation.path],
+                mutation,
+                read_blob,
+                recorded_by_old_version=recorded_by_old_version,
+            )
 
 
 def _validate_mutation(
     item: WorkspacePatchFile,
     mutation: WorkspaceMutation,
     read_blob: Callable[[str], bytes] | None = None,
+    *,
+    recorded_by_old_version: bool = False,
 ) -> None:
     """要求一个事务成员的前后像符合对应的文件项。
 
@@ -916,13 +936,16 @@ def _validate_mutation(
         item: 对应的文件项。
         mutation: 事务里的成员。
         read_blob: 按摘要读取前像正文的函数；edit成员必须提供，其他操作不使用。
+        recorded_by_old_version: 事务是否由0.10.0b40或更早的版本记录（创建时间早于
+            `EDIT_NEWLINE_SEMANTICS_RELEASED_AT`）；为真时edit成员复核不通过改报旧版本错误。
 
     Raises:
         WorkspacePatchPreparationError: 目标存在性与操作不符；replace内容过短
             （`workspace_patch_unsafe_full_replace`）；编辑无法应用。
         WorkspacePatchPreconditionError: 前像摘要不等于`expected_sha256`。
         KernelError: `workspace_patch_precondition_failed`后像与文件项推出的结果不同；
-            `delivery_action_mismatch`edit成员缺少`read_blob`。
+            `delivery_action_mismatch`edit成员缺少`read_blob`；
+            `workspace_patch_recorded_by_old_version`旧版本记录的edit成员复核不通过。
     """
     _require_target_presence(item, mutation)
     if item.operation != "create" and mutation.before.sha256 != item.expected_sha256:
@@ -930,8 +953,9 @@ def _validate_mutation(
     if item.operation == "delete":
         is_after_valid = mutation.after.presence == "absent"
     elif item.operation == "edit":
-        expected_body = _reapply_edits(item, mutation, read_blob)
-        is_after_valid = _is_file_image(mutation.after, expected_body, mode=mutation.before.mode)
+        is_after_valid = _is_reapplied_edit(
+            item, mutation, read_blob, recorded_by_old_version=recorded_by_old_version
+        )
     else:
         expected_body = (item.content or "").encode("utf-8")
         # 新内容不足原文件的3/4时拒绝：多半是把局部片段当成了全文。
@@ -942,6 +966,49 @@ def _validate_mutation(
         raise KernelError("workspace_patch_precondition_failed", "Workspace Patch前置条件不成立")
 
 
+def _is_reapplied_edit(
+    item: WorkspacePatchFile,
+    mutation: WorkspaceMutation,
+    read_blob: Callable[[str], bytes] | None,
+    *,
+    recorded_by_old_version: bool,
+) -> bool:
+    """判断edit成员记录的后像是否等于把编辑重新应用到前像的结果。
+
+    流程：
+    1. 用`_reapply_edits`把编辑重新应用到事务前像，得到应得的后像正文；
+    2. 比较记录的后像与应得正文的存在性、摘要、大小与权限（权限沿用前像）。
+    旧版本（0.10.0b40及更早）记录的成员在第1步抛出编辑错误、或第2步不相等时，改报
+    `workspace_patch_recorded_by_old_version`：这类后像可能按ADR 0141之前的语义算出，当前版本
+    无法复核，用户看到的是“旧版本创建、无法回滚”，而不是笼统的前置条件失败。缺少前像读取端口
+    （`delivery_action_mismatch`）是调用方的装配错误，原样传出。
+
+    Args:
+        item: edit文件项。
+        mutation: 对应的事务成员。
+        read_blob: 按摘要读取前像正文的函数。
+        recorded_by_old_version: 事务是否由0.10.0b40或更早的版本记录。
+
+    Returns:
+        记录的后像与应得结果相同时为True；不同且不是旧版本记录时为False。
+
+    Raises:
+        KernelError: `workspace_patch_recorded_by_old_version`，见上；`delivery_action_mismatch`
+            缺少`read_blob`；不是旧版本记录时，编辑无法应用的错误原样传出
+            （见`_apply_workspace_exact_edits`）。
+    """
+    try:
+        expected_body = _reapply_edits(item, mutation, read_blob)
+    except KernelError as error:
+        if not recorded_by_old_version or error.code == "delivery_action_mismatch":
+            raise
+        raise edit_recorded_by_old_version_error() from None
+    is_after_valid = _is_file_image(mutation.after, expected_body, mode=mutation.before.mode)
+    if recorded_by_old_version and not is_after_valid:
+        raise edit_recorded_by_old_version_error()
+    return is_after_valid
+
+
 def _reapply_edits(
     item: WorkspacePatchFile,
     mutation: WorkspaceMutation,
@@ -950,7 +1017,8 @@ def _reapply_edits(
     """把edit文件项的编辑重新应用到事务前像的正文上，返回应得的后像正文。
 
     前像正文经受信的`read_blob`端口按摘要读出；编辑的应用与规划时使用同一个函数
-    （`_apply_workspace_exact_edits`）。
+    （`_apply_workspace_exact_edits`）和同一套语义，不按记录的后像改用ADR 0141之前的语义
+    （ADR 0200）。
 
     Args:
         item: edit文件项，`edits`不为`None`。
@@ -968,9 +1036,7 @@ def _reapply_edits(
     if read_blob is None:
         raise KernelError("delivery_action_mismatch", "edit校验缺少受信前镜像读取端口")
     before = read_blob(mutation.before.sha256)
-    return _apply_workspace_exact_edits(
-        before, item.edits, ReadOperation(), mutation.after.sha256, path=mutation.path
-    )
+    return _apply_workspace_exact_edits(before, item.edits, ReadOperation(), path=mutation.path)
 
 
 def _is_file_image(version: WorkspaceFileVersion, body: bytes, *, mode: int | None) -> bool:

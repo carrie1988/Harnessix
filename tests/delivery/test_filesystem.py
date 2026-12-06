@@ -9,10 +9,11 @@ import pytest
 
 from harnessix.delivery import filesystem
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.leases import WorkspaceLeaseStore
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="普通Workspace发布使用POSIX端口")
 
@@ -52,7 +53,8 @@ def test_publish_create_modify_delete_and_idempotent_result(tmp_path: Path) -> N
     (workspace / "src").mkdir()
     (workspace / "src/modify.py").write_bytes(b"before\n")
     (workspace / "delete.txt").write_bytes(b"delete\n")
-    prepared = prepare_workspace_transaction(
+    store, leases, runtime = _runtime(tmp_path)
+    prepared = prepare_transaction(
         workspace,
         {
             "src/modify.py": DesiredWorkspaceFile(b"after\n", 0o755),
@@ -60,8 +62,8 @@ def test_publish_create_modify_delete_and_idempotent_result(tmp_path: Path) -> N
             "delete.txt": DesiredWorkspaceFile(None),
         },
         request_id="publish",
+        blobs=store,
     )
-    store, leases, runtime = _runtime(tmp_path)
     try:
         record = store.save(prepared)
         lease = leases.acquire(record.plan.source.workspace_id, "test", ttl_seconds=60)
@@ -92,12 +94,13 @@ def test_source_drift_before_first_effect_preserves_workspace(tmp_path: Path) ->
     workspace.mkdir()
     target = workspace / "target.txt"
     target.write_bytes(b"before")
-    prepared = prepare_workspace_transaction(
+    store, leases, runtime = _runtime(tmp_path)
+    prepared = prepare_transaction(
         workspace,
         {"target.txt": DesiredWorkspaceFile(b"after", 0o644)},
         request_id="drift",
+        blobs=store,
     )
-    store, leases, runtime = _runtime(tmp_path)
     try:
         record = store.save(prepared)
         lease = leases.acquire(record.plan.source.workspace_id, "test", ttl_seconds=60)
@@ -124,15 +127,16 @@ def test_reconcile_effect_after_crash_and_resume_remaining_members(
     workspace.mkdir()
     (workspace / "a.txt").write_bytes(b"a-before")
     (workspace / "b.txt").write_bytes(b"b-before")
-    prepared = prepare_workspace_transaction(
+    store, leases, runtime = _runtime(tmp_path)
+    prepared = prepare_transaction(
         workspace,
         {
             "a.txt": DesiredWorkspaceFile(b"a-after", 0o644),
             "b.txt": DesiredWorkspaceFile(b"b-after", 0o644),
         },
         request_id="resume",
+        blobs=store,
     )
-    store, leases, runtime = _runtime(tmp_path)
     try:
         record = store.save(prepared)
         lease = leases.acquire(record.plan.source.workspace_id, "test", ttl_seconds=60)
@@ -178,15 +182,16 @@ def test_reconcile_rejects_unowned_or_out_of_order_effects(
     second = workspace / "b.txt"
     first.write_bytes(b"a-before")
     second.write_bytes(b"b-before")
-    prepared = prepare_workspace_transaction(
+    store, leases, runtime = _runtime(tmp_path)
+    prepared = prepare_transaction(
         workspace,
         {
             "a.txt": DesiredWorkspaceFile(b"a-after", 0o644),
             "b.txt": DesiredWorkspaceFile(b"b-after", 0o644),
         },
         request_id=f"diverged-{divergence}",
+        blobs=store,
     )
-    store, leases, runtime = _runtime(tmp_path)
     try:
         record = store.save(prepared)
         lease = leases.acquire(record.plan.source.workspace_id, "test", ttl_seconds=60)
@@ -225,16 +230,17 @@ def test_expired_lease_stops_before_next_member_effect(
     second = workspace / "b.txt"
     first.write_bytes(b"a-before")
     second.write_bytes(b"b-before")
-    prepared = prepare_workspace_transaction(
+    now = [100.0]
+    store = SQLiteWorkspaceTransactionStore(tmp_path / "state/transactions")
+    prepared = prepare_transaction(
         workspace,
         {
             "a.txt": DesiredWorkspaceFile(b"a-after", 0o644),
             "b.txt": DesiredWorkspaceFile(b"b-after", 0o644),
         },
         request_id="lease-expires",
+        blobs=store,
     )
-    now = [100.0]
-    store = SQLiteWorkspaceTransactionStore(tmp_path / "state/transactions")
     leases = WorkspaceLeaseStore(tmp_path / "state/leases.db", clock=lambda: now[0])
     runtime = WorkspaceTransactionRuntime(store, leases)
     try:
@@ -276,59 +282,18 @@ def test_expired_lease_stops_before_next_member_effect(
     assert second.read_bytes() == b"b-after"
 
 
-def test_rollback_is_a_new_approved_transaction_and_preserves_original(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    (workspace / "modify.txt").write_bytes(b"before")
-    (workspace / "delete.txt").write_bytes(b"restore")
-    prepared = prepare_workspace_transaction(
-        workspace,
-        {
-            "modify.txt": DesiredWorkspaceFile(b"after", 0o644),
-            "delete.txt": DesiredWorkspaceFile(None),
-            "created.txt": DesiredWorkspaceFile(b"created", 0o644),
-        },
-        request_id="original",
-    )
-    store, leases, runtime = _runtime(tmp_path)
-    try:
-        original = store.save(prepared)
-        lease = leases.acquire(original.plan.source.workspace_id, "test", ttl_seconds=60)
-        runtime.publish(
-            original.transaction_id,
-            workspace,
-            approval_fingerprint=original.plan.fingerprint,
-            lease=lease,
-        )
-        rollback = runtime.build_rollback(original.transaction_id, workspace, request_id="rollback")
-        restored = runtime.publish(
-            rollback.transaction_id,
-            workspace,
-            approval_fingerprint=rollback.plan.fingerprint,
-            lease=lease,
-        )
-        original_after = store.load(original.transaction_id)
-    finally:
-        leases.close()
-        store.close()
-    assert restored.state == "published"
-    assert original_after.state == "published"
-    assert (workspace / "modify.txt").read_bytes() == b"before"
-    assert (workspace / "delete.txt").read_bytes() == b"restore"
-    assert not (workspace / "created.txt").exists()
-
-
 def test_approval_and_fencing_mismatch_fail_before_effect(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     target = workspace / "target.txt"
     target.write_bytes(b"before")
-    prepared = prepare_workspace_transaction(
+    store, leases, runtime = _runtime(tmp_path)
+    prepared = prepare_transaction(
         workspace,
         {"target.txt": DesiredWorkspaceFile(b"after", 0o644)},
         request_id="fence",
+        blobs=store,
     )
-    store, leases, runtime = _runtime(tmp_path)
     try:
         record = store.save(prepared)
         lease = leases.acquire(record.plan.source.workspace_id, "owner", ttl_seconds=60)
@@ -362,17 +327,18 @@ def test_real_process_exit_after_replace_reconciles_without_repeating_effect(
     workspace.mkdir()
     (workspace / "a.txt").write_bytes(b"a-before")
     (workspace / "b.txt").write_bytes(b"b-before")
-    prepared = prepare_workspace_transaction(
-        workspace,
-        {
-            "a.txt": DesiredWorkspaceFile(b"a-after", 0o644),
-            "b.txt": DesiredWorkspaceFile(b"b-after", 0o644),
-        },
-        request_id="hard-exit",
-    )
     transaction_root = tmp_path / "state/transactions"
     lease_path = tmp_path / "state/leases.db"
     with SQLiteWorkspaceTransactionStore(transaction_root) as store:
+        prepared = prepare_transaction(
+            workspace,
+            {
+                "a.txt": DesiredWorkspaceFile(b"a-after", 0o644),
+                "b.txt": DesiredWorkspaceFile(b"b-after", 0o644),
+            },
+            request_id="hard-exit",
+            blobs=store,
+        )
         record = store.save(prepared)
     completed = subprocess.run(
         [

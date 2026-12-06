@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 27
+version: 28
 code_revision: d387a5cddf49c25e84eb9ab75cde2abeb4465dab
 owners:
   - core
 modules:
   - workspace
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
   - docs/adr/0065-platform-capability-ports-and-execution-plan.md
@@ -50,6 +51,23 @@ supersedes: []
 ---
 
 # Workspace模块设计
+
+## 当前增量：Workspace事务只按Snapshot v2规划（ADR 0200）
+
+- Delivery删除了按第1代快照（`WorkspaceSnapshot`，把每级父目录列为快照资源）规划事务的第1版规划器；补丁与
+  回滚的事务只经`capture_workspace_snapshot_v2`/`verify_workspace_snapshot_v2`捕获与复核带父目录历史的快照。
+  本包的两代快照合同与捕获函数都不变：第1代快照仍是其他Action Route的来源快照。
+- 规划结束前的二次复核由`delivery/planner_v2.py`调用`verify_workspace_snapshot_v2`，对应测试见第31节映射表。
+  变更设计见[beta阶段不兼容旧数据](../changes/beta-drops-old-data-compatibility.md)第14节。
+
+## 当前增量：删除与重构前冻结源码对照的测试（Beta删除兼容代码）
+
+- `tests/workspace/fixtures/`下逐字节冻结的旧实现（`workspace_paths_before.py`、`snapshot_v2_capture_before.py`）
+  按已移走的模块名`harnessix.agent.errors`导入，靠测试进程里的旧模块名别名才能运行；负责人2026-11-30决定删除这些
+  别名与旧版本对照测试。随之删除：路径算法差分（`test_path_validation_cost.py`里依赖原件的四项）、快照请求重构对照
+  （`test_snapshot_request_refactor.py`执行`git show 0f1948c3`的两项）、父闭包默认路径对照（执行`git show b5244e28^`）。
+- 不依赖旧版本的当前断言保留：快照准入错误码与捕获输入帧改为只断言当前实现；捕获进度端口的两项测试改为
+  “带端口与不带端口的同一实现逐字节相同”。产品代码不变。
 
 ## 当前增量：补丁与回滚的快照用写目标策略（ADR 0172）
 
@@ -373,9 +391,9 @@ POSIX比较键保持规范路径原值，大小写不同是不同资源。`norma
 
 这是纯字符串算法调整：不缓存输入、路径、文件身份或认证结果，不减少任何取消、
 Owner、SQL、CAS或原生观察检查，也不把逻辑路径校验当作文件系统安全证明。
-[差分用例](../../tests/workspace/test_path_validation_cost.py)以修改前冻结源码核对两平台
-返回值和错误分类，覆盖控制字符、组合Unicode、深目录、边界及错误输入；原生支持与
-完整Git响应性仍须独立验收，不能以该纯算法通过宣布R4完成。
+[纯计算用例](../../tests/workspace/test_path_validation_cost.py)只核对已规范路径原样返回、每次调用都重新校验；
+与修改前冻结源码的差分已于2026-11-30随旧模块名别名删除，路径规则本身由
+[`test_paths.py`](../../tests/workspace/test_paths.py)覆盖。原生支持与完整Git响应性仍须独立验收。
 
 ## 9. Workspace合同总览
 
@@ -1087,7 +1105,7 @@ release(lease):
 | Windows保留/ADS/折叠 | 同上 | `_WINDOWS_RESERVED` | 同上 | `test_windows_rejects_reserved_ads_and_collapsed_names` |
 | 长逻辑路径和比较键 | 同上 | `path_comparison_key` | 同上 | `test_windows_supports_long_logical_paths_without_legacy_260_limit`、`test_platform_comparison_key_only_folds_windows` |
 | Snapshot合同与文件漂移 | [`contracts.py`](../../src/harnessix/workspace/contracts.py)、[`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `WorkspaceSnapshot`、`capture_workspace_snapshot`、`verify_workspace_snapshot` | [`test_snapshot.py`](../../tests/workspace/test_snapshot.py) | `test_snapshot_binds_file_content_cwd_and_missing_parent` |
-| 完整资源请求准入与顺序 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `_snapshot_resource_requests`、`capture_workspace_snapshot` | [`test_snapshot_request_refactor.py`](../../tests/workspace/test_snapshot_request_refactor.py)、[`test_snapshot_capacity.py`](../../tests/workspace/test_snapshot_capacity.py) | 测试现为12项：既有8项原`0f`源码动态加载差分及4项直接helper请求序列断言；最终关联回归58节点=54通过／4个Windows-only跳过／零失败或错误，见`snapshot-related-sequence.xml` |
+| 完整资源请求准入与顺序 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `_snapshot_resource_requests`、`capture_workspace_snapshot` | [`test_snapshot_request_refactor.py`](../../tests/workspace/test_snapshot_request_refactor.py)、[`test_snapshot_capacity.py`](../../tests/workspace/test_snapshot_capacity.py) | 准入错误码与捕获输入帧、helper请求序列；与`0f`源码动态加载的差分已删除 |
 | 平台重复资源 | 同上 | `unique_resources`、`seen` | 同上 | `test_snapshot_rejects_duplicate_resources_by_platform_semantics` |
 | External Root授权 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `capture_workspace_snapshot` | 同上 | `test_external_root_access_is_explicit_and_revision_bound` |
 | 缺失父目录 | 同上 | `_PosixRoot.observe`、`WindowsWorkspaceRoot.observe` | 同上 | `test_missing_resource_requires_an_existing_bound_parent` |
@@ -1102,7 +1120,7 @@ release(lease):
 | Lease参数限制 | 同上 | `_validate` | 同上 | `test_lease_rejects_invalid_ttl` |
 | Execution绑定 | [`execution/planner.py`](../../src/harnessix/execution/planner.py) | `build_execution_plan_v2` | [`test_plans.py`](../../tests/execution/test_plans.py) | `test_plan_binds_every_execution_fact_without_secret_plaintext`、`test_plan_rejects_argument_environment_workspace_policy_and_capability_drift` |
 | Trusted Action执行前复核 | [`trusted_actions/router.py`](../../src/harnessix/trusted_actions/router.py) | `_prepare_execution` | [`test_router.py`](../../tests/trusted_actions/test_router.py) | `test_write_requires_exact_approval_and_workspace_freshness` |
-| Delivery规划二次复核 | [`delivery/planner.py`](../../src/harnessix/delivery/planner.py) | `prepare_workspace_transaction` | [`test_planner.py`](../../tests/delivery/test_planner.py) | `test_planner_detects_source_change_during_final_recheck` |
+| Delivery规划二次复核 | [`delivery/planner_v2.py`](../../src/harnessix/delivery/planner_v2.py) | `prepare_workspace_transaction_v2` | [`test_planner.py`](../../tests/delivery/test_planner.py) | `test_planner_detects_source_change_during_final_recheck` |
 | Delivery Lease提交 | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py) | `WorkspaceTransactionRuntime._assert_lease`、`WorkspaceTransactionRuntime.publish` | [`test_filesystem.py`](../../tests/delivery/test_filesystem.py) | `test_expired_lease_stops_before_next_member_effect`、`test_real_process_exit_after_replace_reconciles_without_repeating_effect` |
 | Skill安全发现 | [`skills/runtime.py`](../../src/harnessix/skills/runtime.py) | `_discover_source/_manifest_paths` | [`test_runtime.py`](../../tests/skills/test_runtime.py) | `test_hard_link_resource_is_listed_but_cannot_be_read`、`test_source_root_symlink_is_rejected_before_discovery` |
 
@@ -1293,6 +1311,7 @@ Windows没有满足当前写证明的原生端口，Catalog不广告Patch。POSI
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 28 | Beta删除兼容代码（第一批）与ADR 0200增量 | 2026-11-30 | 第一批删除与重构前冻结源码对照的测试（路径算法差分、快照请求重构对照、父闭包默认路径对照）及其依赖的旧模块名别名，当前断言保留，产品代码不变；Delivery删除第1版事务规划器后，事务只按Snapshot v2捕获与复核，规划二次复核的映射改为`prepare_workspace_transaction_v2` |
 | 25 | `da4c70d7` 增量 | 2026-11-13 | Windows一次读取操作内每个目录只打开并核对一次（`windows_directory_cache.DirectoryHandles`），文件只打开自身这一段（ADR 0160第2版，Beta Issue #21） |
 | 24 | `824c7f20` 增量 | 2026-11-13 | Windows句柄链在根绑定后从根开始（`_ancestors`只用于绑定时），根的身份与最终路径照旧核对（ADR 0160，Beta Issue #21） |
 | 23 | `093f3e09` 增量 | 2026-11-13 | Windows路径中间的段是普通文件时报`workspace_wrong_file_type`（原为`workspace_path_denied`），与POSIX一致（ADR 0137第2版，Windows真机复测） |

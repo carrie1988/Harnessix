@@ -13,86 +13,55 @@ from harnessix.artifacts.publication import ArtifactPublicationGuard
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.publication import protect_binary_jsonl, protect_jsonl
-from harnessix.processes.contracts import ProcessResult, ProcessStream
-from harnessix.processes.output_artifact import process_output_document
 from harnessix.processes.trusted_output import build_trusted_process_output
 from tests.agent.test_publication import CANARY, protected
 from tests.processes.test_trusted_output import lease
 
 
-def binary_document(purpose: str, stdout: bytes, stderr: bytes = b"") -> bytes:
-    if purpose == "action_output":
-        return build_trusted_process_output(
-            "unit-tests", lease(stdout, stderr), stdout, stderr
-        ).to_jsonl()
-
-    def stream(data):
-        return ProcessStream(
-            data_base64=base64.b64encode(data).decode(),
-            captured_bytes=len(data),
-            observed_bytes=len(data),
-            observed_sha256=hashlib.sha256(data).hexdigest(),
-            truncated=False,
-            eof=True,
-        )
-
-    document = process_output_document(
-        ProcessResult(
-            pid=1234,
-            returncode=0,
-            stop_reason="exited",
-            termination="none",
-            stdout=stream(stdout),
-            stderr=stream(stderr),
-            elapsed_seconds=0.1,
-        )
-    )
-    assert document is not None
-    return document.to_jsonl()
+def binary_document(stdout: bytes, stderr: bytes = b"") -> bytes:
+    """可信Process输出（`action_output`）的归档正文。"""
+    return build_trusted_process_output(
+        "unit-tests", lease(stdout, stderr), stdout, stderr
+    ).to_jsonl()
 
 
-@pytest.mark.parametrize("purpose", ["action_output", "process_output"])
 @pytest.mark.parametrize("prefix", [0, 1, 2, 12280])
 @pytest.mark.parametrize("stream", ["stdout", "stderr"])
-async def test_formal_output_rejects_alignment_and_same_stream_chunk_split(purpose, prefix, stream):
+async def test_formal_output_rejects_alignment_and_same_stream_chunk_split(prefix, stream):
     payload = b"\xff" * prefix + CANARY.encode() + b"\0\n"
     body = binary_document(
-        purpose, payload if stream == "stdout" else b"", payload if stream == "stderr" else b""
+        payload if stream == "stdout" else b"", payload if stream == "stderr" else b""
     )
     with protected() as scope:
         with pytest.raises(KernelError) as caught:
-            await ArtifactPublicationGuard(scope).check_body(body, purpose=purpose)
+            await ArtifactPublicationGuard(scope).check_body(body, purpose="action_output")
         assert caught.value.code == "public_output_secret_leak"
         assert CANARY not in str(caught.value)
 
 
-@pytest.mark.parametrize("purpose", ["action_output", "process_output"])
-async def test_binary_streams_are_not_text_or_concatenated_to_each_other(purpose):
+async def test_binary_streams_are_not_text_or_concatenated_to_each_other():
     split = len(CANARY) // 2
     stdout, stderr = CANARY[:split].encode() + b"\xff", CANARY[split:].encode() + b"\0"
-    body = binary_document(purpose, stdout, stderr)
+    body = binary_document(stdout, stderr)
     with protected() as scope:
-        await ArtifactPublicationGuard(scope).check_body(body, purpose=purpose)
-    assert decode_process_artifact(body, purpose, lambda: None) == (stdout, stderr)
+        await ArtifactPublicationGuard(scope).check_body(body, purpose="action_output")
+    assert decode_process_artifact(body, lambda: None) == (stdout, stderr)
 
 
-@pytest.mark.parametrize("purpose", ["action_output", "process_output"])
-@pytest.mark.parametrize("mode", ["offset", "hash", "base64", "duplicate", "wrong-purpose"])
-async def test_contract_tampering_is_denied_before_publication(purpose, mode):
-    body = binary_document(purpose, b"benign\xff")
+@pytest.mark.parametrize("mode", ["offset", "hash", "base64", "duplicate"])
+async def test_contract_tampering_is_denied_before_publication(mode):
+    body = binary_document(b"benign\xff")
     if mode == "offset":
         body = body.replace(b'"offset":0', b'"offset":1')
     elif mode == "hash":
         body = body.replace(hashlib.sha256(b"benign\xff").hexdigest().encode(), b"0" * 64)
     elif mode == "base64":
         body = body.replace(base64.b64encode(b"benign\xff"), b"not=base64")
-    elif mode == "duplicate":
-        body = body.replace(b'"kind":"chunk"', b'"kind":"summary","kind":"chunk"')
     else:
-        purpose = "process_output" if purpose == "action_output" else "action_output"
+        body = body.replace(b'"kind":"chunk"', b'"kind":"summary","kind":"chunk"')
     with protected() as scope:
         with pytest.raises(KernelError) as caught:
-            await ArtifactPublicationGuard(scope).check_body(body, purpose=purpose)
+            await ArtifactPublicationGuard(scope).check_body(body, purpose="action_output")
         assert caught.value.code == "public_output_protection_failed"
 
 
@@ -114,8 +83,8 @@ async def test_generic_json_does_not_guess_encoding_and_missing_capability_does_
         await ArtifactPublicationGuard(GenericOnly()).check_body(b"{}\n", purpose="action_output")
     assert caught.value.code == "public_output_binary_capability_missing"
     await ArtifactPublicationGuard(None).check_body(b"old opaque body", purpose="action_output")
-    with pytest.raises(ValueError, match="用途"):
-        decode_process_artifact(b"{}\n", "unknown", lambda: None)
+    with pytest.raises(ValueError):
+        decode_process_artifact(b"{}\n", lambda: None)
 
 
 @pytest.mark.parametrize(

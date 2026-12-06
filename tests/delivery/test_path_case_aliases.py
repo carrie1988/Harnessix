@@ -13,9 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
-from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
-from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchFile, WorkspacePatchInput
 from harnessix.domain.errors import KernelError
 from harnessix.patches.contracts import ExactEdit
@@ -23,6 +21,7 @@ from harnessix.thread.models import TurnStatus
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step
 from tests.product_config.test_product_patch_rollback import product, result
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX文件系统语义")
 CONFLICT = "delivery_path_case_conflict"
@@ -44,18 +43,8 @@ def _workspace(tmp_path: Path) -> Path:
     return root
 
 
-def _plan(root: Path, desired: dict[str, DesiredWorkspaceFile], generation: int, state: Path):
-    if generation == 1:
-        return prepare_workspace_transaction(root, desired, request_id="case").plan
-    with SQLiteWorkspaceTransactionStore(state) as store:
-        return prepare_workspace_transaction_v2(
-            root,
-            desired,
-            request_id="case",
-            checkpoint=lambda: None,
-            write_blob=store.put_blob,
-            read_blob=store.blob,
-        ).plan
+def _plan(root: Path, desired: dict[str, DesiredWorkspaceFile]):
+    return prepare_transaction(root, desired, request_id="case").plan
 
 
 def _snapshot(root: Path) -> dict[str, bytes]:
@@ -69,7 +58,6 @@ def _snapshot(root: Path) -> dict[str, bytes]:
 NEW = DesiredWorkspaceFile(b"new\n", 0o644)
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize(
     ("desired", "real"),
     [
@@ -79,22 +67,21 @@ NEW = DesiredWorkspaceFile(b"new\n", 0o644)
     ],
     ids=["leaf", "parent", "delete"],
 )
-def test_existing_file_written_with_other_case_is_rejected(tmp_path, generation, desired, real):
+def test_existing_file_written_with_other_case_is_rejected(tmp_path, desired, real):
     """现象一：已有src/a.txt时补丁写A.txt；规划必须拒绝并给出磁盘上的真实路径。"""
     root = _workspace(tmp_path)
     if not _case_insensitive(root):
         pytest.skip("文件系统区分大小写")
     before = _snapshot(root)
     with pytest.raises(KernelError) as rejected:
-        _plan(root, desired, generation, tmp_path / "state")
+        _plan(root, desired)
     assert rejected.value.code == CONFLICT
     assert real in rejected.value.message and next(iter(desired)) in rejected.value.message
     assert _snapshot(root) == before
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize("existing", [True, False], ids=["existing", "both-new"])
-def test_one_batch_cannot_name_the_same_file_twice(tmp_path, generation, existing):
+def test_one_batch_cannot_name_the_same_file_twice(tmp_path, existing):
     """现象二：同一批同时写a.txt与A.txt；无论文件是否已存在，都整批拒绝。"""
     root = _workspace(tmp_path)
     if not _case_insensitive(root):
@@ -104,67 +91,59 @@ def test_one_batch_cannot_name_the_same_file_twice(tmp_path, generation, existin
     desired = {"src/a.txt": NEW, "src/A.txt": DesiredWorkspaceFile(b"other\n", 0o644)}
     before = _snapshot(root)
     with pytest.raises(KernelError) as rejected:
-        _plan(root, desired, generation, tmp_path / "state")
+        _plan(root, desired)
     assert rejected.value.code == CONFLICT
     assert "src/a.txt" in rejected.value.message and "src/A.txt" in rejected.value.message
     assert _snapshot(root) == before
 
 
-@pytest.mark.parametrize("generation", [1, 2])
-def test_case_sensitive_file_systems_keep_distinct_names(tmp_path, generation):
+def test_case_sensitive_file_systems_keep_distinct_names(tmp_path):
     """区分大小写的文件系统（一般的Linux）行为不变：a.txt与A.txt是两个文件。"""
     root = _workspace(tmp_path)
     if _case_insensitive(root):
         pytest.skip("文件系统不区分大小写")
     desired = {"src/a.txt": NEW, "src/A.txt": DesiredWorkspaceFile(b"other\n", 0o644)}
-    plan = _plan(root, desired, generation, tmp_path / "state")
+    plan = _plan(root, desired)
     assert [(m.path, m.before.presence) for m in plan.mutations] == [
         ("src/A.txt", "absent"),
         ("src/a.txt", "file"),
     ]
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize(
     "paths",
     [("pkg/a.txt", "pkg/A.txt"), ("pkg/a.txt", "PKG/a.txt"), ("Pkg", "pkg/a.txt")],
     ids=["leaf", "new-directory", "file-and-directory"],
 )
-def test_aliases_below_a_directory_that_does_not_exist_yet_are_rejected(
-    tmp_path, generation, paths
-):
+def test_aliases_below_a_directory_that_does_not_exist_yet_are_rejected(tmp_path, paths):
     """父目录由事务补建后（ADR 0137）同样的缺陷会出现在新目录里：规划前按已有目录的语义整批拒绝。"""
     root = _workspace(tmp_path)
     if not _case_insensitive(root):
         pytest.skip("文件系统区分大小写")
     before = _snapshot(root)
     with pytest.raises(KernelError) as rejected:
-        _plan(root, dict.fromkeys(paths, NEW), generation, tmp_path / "state")
+        _plan(root, dict.fromkeys(paths, NEW))
     assert rejected.value.code == CONFLICT
     assert all(path in rejected.value.message for path in paths)
     assert _snapshot(root) == before and not (root / "pkg").exists()
 
 
-@pytest.mark.parametrize("generation", [1, 2])
-def test_case_sensitive_file_systems_keep_distinct_new_directories(tmp_path, generation):
+def test_case_sensitive_file_systems_keep_distinct_new_directories(tmp_path):
     root = _workspace(tmp_path)
     if _case_insensitive(root):
         pytest.skip("文件系统不区分大小写")
-    plan = _plan(root, {"pkg/a.txt": NEW, "PKG/a.txt": NEW}, generation, tmp_path / "state")
+    plan = _plan(root, {"pkg/a.txt": NEW, "PKG/a.txt": NEW})
     assert [m.path for m in plan.mutations] == ["PKG/a.txt", "pkg/a.txt"]
 
 
-@pytest.mark.parametrize("generation", [1, 2])
 @pytest.mark.parametrize("parent", ["pkg", "src/pkg"], ids=["root", "existing-directory"])
-def test_one_batch_cannot_use_a_path_as_both_a_file_and_a_new_directory(
-    tmp_path, generation, parent
-):
+def test_one_batch_cannot_use_a_path_as_both_a_file_and_a_new_directory(tmp_path, parent):
     """任何文件系统上都成立：同一批里一项新建文件pkg，另一项又要在pkg/下新建文件。"""
     root = _workspace(tmp_path)
     desired = {parent: NEW, f"{parent}/a.txt": NEW}
     before = _snapshot(root)
     with pytest.raises(KernelError) as rejected:
-        _plan(root, desired, generation, tmp_path / "state")
+        _plan(root, desired)
     assert rejected.value.code == CONFLICT
     assert all(path in rejected.value.message for path in desired)
     assert _snapshot(root) == before and not (root / parent).exists()
@@ -172,7 +151,7 @@ def test_one_batch_cannot_use_a_path_as_both_a_file_and_a_new_directory(
 
 def test_sibling_whose_name_extends_a_file_name_is_not_a_conflict(tmp_path):
     root = _workspace(tmp_path)
-    plan = prepare_workspace_transaction(
+    plan = prepare_transaction(
         root, {"pkg": NEW, "pkgs/a.txt": NEW, "pkg.d/a.txt": NEW}, request_id="siblings"
     ).plan
     assert [m.path for m in plan.mutations] == ["pkg", "pkg.d/a.txt", "pkgs/a.txt"]
@@ -181,7 +160,7 @@ def test_sibling_whose_name_extends_a_file_name_is_not_a_conflict(tmp_path):
 def test_exact_disk_names_plan_normally(tmp_path):
     root = _workspace(tmp_path)
     (root / "src/README.md").write_bytes(b"readme\n")
-    plan = prepare_workspace_transaction(
+    plan = prepare_transaction(
         root,
         {"src/a.txt": NEW, "src/README.md": DesiredWorkspaceFile(b"x\n", 0o644)},
         request_id="exact",

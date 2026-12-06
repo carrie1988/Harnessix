@@ -23,6 +23,14 @@ def test_failed_turn_shows_its_own_help() -> None:
     assert unknown is not None and unknown.title == "操作结果无法确认"
 
 
+def test_rollback_of_an_old_version_patch_says_why_and_how_to_undo_by_hand() -> None:
+    """ADR 0200：0.10.0b40及更早版本记录的修改无法复核时，F1说明不能回滚以及手动还原的办法。"""
+    item = current_error_help(None, "failed", "workspace_patch_recorded_by_old_version")
+    assert item is not None and item.title == "这次修改由旧版本记录，不能回滚"
+    assert "0.10.0b40" in item.cause and "没有被改动" in item.impact
+    assert "git diff" in item.action
+
+
 def test_context_exhaustion_says_how_to_go_on() -> None:
     """Beta Issue #3：上下文耗尽后只有一行原始报错，没有说该新建会话、窗口太小该怎么改。"""
     item = current_error_help(None, "failed", "context_budget_exceeded")

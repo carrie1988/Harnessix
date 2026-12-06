@@ -32,13 +32,13 @@ def validate_tool_result(
     """按契约重新解析工具结果，核对它属于这次调用且公开部分不超过输出上限。
 
     结果先序列化再解析一遍：工具入口返回的对象可能绕过了模型校验，持久化之前必须重新校验。
-    类型化效果（补丁、进程、Trusted Action）是固定有界的Session私有元数据，不计入上限。
+    类型化效果`trusted_action`是固定有界的Session私有元数据，不计入上限。
 
     Args:
         result: 工具入口返回的结果。
         call: 结果应当对应的、已持久化的调用。
         max_chars: 本 Turn 的单个工具结果上限（`turn.budget.max_output_chars`），按结果去掉
-            类型化效果字段后的 JSON 序列化文本长度计算，单位是 Unicode 字符数。
+            `trusted_action`效果字段后的 JSON 序列化文本长度计算，单位是 Unicode 字符数。
 
     Returns:
         重新解析后的结果副本，与入参不是同一对象。
@@ -50,11 +50,8 @@ def validate_tool_result(
     content = ToolResultContent.model_validate_json(result.model_dump_json())
     if content.call_id != call.call_id:
         raise KernelError("tool_result_mismatch", "工具结果与调用 ID 不匹配")
-    # 类型化效果是固定有界的 Session 私有元数据，不挤占模型公开结果预算。
-    if (
-        len(content.model_dump_json(exclude={"patch", "patch_batch", "process", "trusted_action"}))
-        > max_chars
-    ):
+    # 类型化效果`trusted_action`是固定有界的 Session 私有元数据，不挤占模型公开结果预算。
+    if len(content.model_dump_json(exclude={"trusted_action"})) > max_chars:
         raise KernelError("tool_output_too_large", "工具输出超过当前 Kernel 上限")
     return content
 
@@ -107,12 +104,11 @@ def _without_effects(call: ToolCallContent, result: ToolResultContent) -> bool:
         result: 工具结果。
 
     Returns:
-        调用的效果类别是`READ_ONLY`、结果没有差异 Artifact、也没有补丁、补丁批次、进程或
-        Trusted Action 效果时返回 True；任一条件不满足返回 False。
+        调用的效果类别是`READ_ONLY`、结果没有差异 Artifact、也没有 Trusted Action 效果时返回 True；
+        任一条件不满足返回 False。
     """
-    effects = (result.patch, result.patch_batch, result.process, result.trusted_action)
     return (
         call.effect_class is EffectClass.READ_ONLY
         and result.diff_artifact is None
-        and all(effect is None for effect in effects)
+        and result.trusted_action is None
     )

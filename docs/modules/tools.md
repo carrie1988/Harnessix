@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 38
+version: 39
 code_revision: a69806a85ee6b3028415830f1e3aee2ab1868bc4
 owners:
   - core
@@ -38,9 +38,8 @@ related_tests:
   - tests/tools/test_search_boundaries.py
   - tests/tools/test_git.py
   - tests/tools/test_git_platform_contracts.py
-  - tests/tools/test_git_delivery_reader.py
+  - tests/tools/test_git_read_port_offline.py
   - tests/tools/test_workspace_changes.py
-  - tests/processes/test_git_raw_observation.py
   - tests/processes/test_raw_receipt_supervision.py
   - tests/tools/test_runtime.py
   - tests/tools/test_argument_feedback.py
@@ -56,6 +55,18 @@ related_tests:
   - tests/product_config/test_server_and_cli.py
 supersedes: []
 ---
+
+## 当前增量：删除Git交付基准的读取用途（Beta删除兼容代码）
+
+- Git交付功能早已删除，[`GitReadRuntime`](../../src/harnessix/tools/git.py)的`for_delivery=True`用途只剩测试在构造。
+  2026-11-30删除该用途及其全部专用路径：`_run_baseline`、`_run_git_baseline`、`_git_arguments`的附加参数、
+  [`git_observation`](../../src/harnessix/processes/git_observation.py)里的`GitBaselineReadResult`与`git_reader_binding`、
+  [`git_read_windows`](../../src/harnessix/processes/git_read_windows.py)的`run_baseline`与交付用途绑定、
+  `HostProcessRuntime`环境白名单里只为它保留的三个`GIT_*`键名。
+- 普通读取端口的参数、环境、绑定指纹、8 MiB停流阈值与`contract()`输出逐项不变（离线契约测试独立重建并比对）；
+  Owner回执v2的原始字节观察照常写入，只是不再有产品消费者。
+- 离线契约测试更名为[`test_git_read_port_offline.py`](../../tests/tools/test_git_read_port_offline.py)，只覆盖普通端口；
+  删除`tests/processes/test_git_raw_observation.py`。
 
 ## 当前增量：Glob与Grep同一组整仓库上限（ADR 0165，Beta Issue #35）
 
@@ -671,7 +682,7 @@ Git工具只有宿主传入受信`git_executable`时才注册。Runtime不从`PA
 进程环境固定关闭全局/系统配置、可选锁、Pager、终端提示并限制`PATH`与locale；全局参数关闭颜色、
 fsmonitor和Hook路径。状态与差异另按用户实际生效的`core.autocrlf`/`core.eol`比较工作区：每个读取端口首次读取前
 以[`git_line_endings`](../../src/harnessix/tools/git_line_endings.py)执行一次只读`git config`探测，只取这两个键，
-以`-c`传给查询，其余配置照旧隔离（ADR 0043第2版）；交付基准读取按原始字节，不探测。Diff另外关闭external diff和textconv，并以`--`终止选项。底层仍是宿主Git
+以`-c`传给查询，其余配置照旧隔离（ADR 0043第2版）。Diff另外关闭external diff和textconv，并以`--`终止选项。底层仍是宿主Git
 进程，不是Sandbox；安全声明只覆盖当前固定命令和绑定环境。
 
 Git进程取消、超时和输出证据复用[0.5 Coding Tool设计](../m05-coding-tools.md)中的Process Runtime对应底层能力；当前源码入口
@@ -1160,6 +1171,7 @@ Agent构造单个`ModelRequest.tools`时合并只读Descriptor和由Trusted Acti
 
 | 版本 | 代码基线 | 变更 |
 |---:|---|---|
+| 39 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除已删除的Git交付功能残留的`GitReadRuntime(for_delivery=True)`用途：`_run_baseline`、`_run_git_baseline`、`_git_arguments`的附加参数与交付用途绑定；普通读取的参数、环境、绑定指纹、8 MiB停流阈值与`contract()`不变；离线契约测试更名为`test_git_read_port_offline.py`，只覆盖普通端口 |
 | 36 | `3e2f83d8` 增量 | 2026-11-15 | 快照与正则搜索模式下Glob用整仓库上限并只进入可能有命中的目录（`WholeRepositoryGlob*`、`PathPattern.may_contain`、`search.glob_walk`，执行合同v11）；Glob超限说明不再建议先用glob，失败说明表移到`read_error_messages`（ADR 0165，Beta Issue #35） |
 | 35 | `a69806a8` 增量 | 2026-11-14 | Git状态与差异按用户实际生效的换行设置比较：首次读取前探测`core.autocrlf`/`core.eol`（可看到系统级与用户级配置，不展开include），以`-c`传给查询并在端口生命周期内复用；Git for Windows用户不再看到整文件差异或误报的修改（ADR 0043第2版） |
 | 34 | `5149cfe3` 增量 | 2026-11-14 | 提案修复的权限位观察在Windows上也成立：读取后端新增`file_mode`，POSIX取真实权限位，Windows对已有普通文件返回0644（与Windows工作区事务的约定相同，不模拟可执行位），不存在或不是普通文件时仍为空；此前Windows上replace漏写mode会被拒（`tool_invalid_arguments`），三个平台行为不一致 |
@@ -1194,22 +1206,9 @@ Windows复用原Process Owner，独立SDK需显式传入外部私有`git_state_d
 [Windows Git详设](../changes/m09-r4-windows-native-git-read.md)。
 该实现候选不等于原生平台验收或R4完成。
 
-## Git交付基准的固定读取用途
+## Git交付基准的固定读取用途（已删除）
 
-[`GitReadRuntime`](../../src/harnessix/tools/git.py)增加宿主内部`for_delivery=True`用途，
-由[`_git_arguments`](../../src/harnessix/tools/git.py)集中生成原生平台参数。
-默认false保留普通Status/Diff的参数、环境、绑定和8MiB停流阈值；不增加模型可控argv、pathspec或配置。
-新用途固定关闭replace object、lazy fetch及Git协议，并以新的宿主绑定区分。
-新用途以空值关闭fsmonitor，避免旧Git将false作为外部helper；普通用途原参数不变。
-前缀限额1MiB、单命令5秒不变，完整流护栏9MiB使原8MiB合法blob可达到EOF；镜像接受上限仍8MiB。
-
-`产品基准Reader`只使用原认证来源路径和固定Tree/OID，
-原始blob使用`cat-file blob`而非filter/textconv。选中Index及flags与HEAD不符时拒绝，
-无关Index不加入修改集合；基准对象不是执行凭证，也不放宽原干净来源Git宿主合同。
-[`离线契约测试`](../../tests/tools/test_git_delivery_reader.py)独立重建默认绑定载荷和专用用途限额；
-`真实Git测试`验证完整摘要及Index保护。
-完整设计及边界见[`基准详设`](../changes/m09-r4-product-git-baseline.md)，Windows模拟不构成原生验证。
-带输出保护源的Windows用途拒绝原始摘要证明，不能用脱敏后的观察或关闭保护替代原始对象统计。
+`for_delivery=True`的交付基准读取用途已于2026-11-30删除，见本文开头的当前增量。
 
 ### Git平台输入模拟与Python3.13兼容验证
 
@@ -1218,37 +1217,21 @@ Python3.13在Windows路径语义下将只有一个前导斜杠或反斜杠的路
 旧离线夹具把POSIX临时路径直接作为模拟Windows根，因而触发既有仓库根拒绝规则；
 该失败不证明原生Windows运行时存在缺陷。
 
-[`离线契约测试`](../../tests/tools/test_git_delivery_reader.py)在模拟NT分支使用带盘符的
+[`离线契约测试`](../../tests/tools/test_git_read_port_offline.py)在模拟NT分支使用带盘符的
 `PureWindowsPath("C:/workspace/工程")`，并以Git正斜杠与CRLF构造根观察；POSIX分支仍使用真实临时目录。
 夹具只替换进程创建端口、平台标识和根输入，不替换`repository_root_matches`或跳过根校验。
-无盘符、不同盘符、子目录、盘符相对路径、父目录和多余行六种非法观察分别覆盖普通读取与交付读取，
-共12个负例，均要求`path_denied`且不继续配置或状态查询。
+无盘符、不同盘符、子目录、盘符相对路径、父目录和多余行六种非法观察，均要求`path_denied`且不继续配置或状态查询。
 
-验证范围为macOS上的Python3.12/3.13离线平台合同，以及临时仓库中的真实Git读取和产品交付基准回归。
+验证范围为macOS上的Python3.12/3.13离线平台合同，以及临时仓库中的真实Git读取。
 这些证据不构成原生Windows进程、NTFS、SDK或消费者环境验收，也不关闭R4或商业发布门禁。
 本项仅修正测试夹具，不变更生产代码、预算、Schema或锁文件；
 原失败、后继结果、精确受测字节和审阅范围见
 [Git平台输入验证记录](../validation/git-query-platform-input-2026-09-30-v1/README.md)。
 
-## Windows Git 基准的原始认证与安全正文
+## Windows Git 基准的原始认证与安全正文（已删除）
 
-普通模型工具继续返回安全 `ProcessResult`。正式交付基准经
-[`GitReadRuntime._run_baseline`](../../src/harnessix/tools/git.py) 使用私有
-[`GitBaselineReadResult`](../../src/harnessix/processes/git_observation.py)，不向模型公开 raw 元数据。
-Windows pipe 的 raw 数量、SHA 和 EOF 来自同次原 Owner v2 回执；
-[`终态句柄`](../../src/harnessix/processes/supervisor.py) 重验原 MAC、身份与 Lease 事实，
-旧 v1 回执不能用脱敏统计补齐。POSIX 使用原直接 capture 的完整原始统计。
-
-`正式基准消费者` 对 blob 使用完整 raw 长度及 SHA，
-全量 Index/Status 使用 raw 摘要作前后漂移观察；需要解析的根、配置键、对象和选中条目必须是
-完整且与 raw 等长同摘要的安全正文。被脱敏改写的可解析元数据失败关闭，不尝试还原秘密。
-原固定 Git 参数、环境、Workspace/可执行文件守卫、取消排空和限额不放宽；
-交付 Reader 指纹区分新 `git-raw/v2` 用途，原公开 Schema 和 Agent Protocol 不变。
-
-完整合同、类与字段、数据流、时序、失败恢复及验证边界见
-[详细设计](../changes/m09-r4-authenticated-raw-git-observation.md)。
-本机模拟通过只证明相应合同；Windows 原生 CRT/Job/Git、完整备份恢复和消费者安装须分别取得证据。
-EOF、安全文件完整性或 macOS 通过均不能单独证明 Windows 原始 Git 基准成功。
+`GitReadRuntime._run_baseline`、`GitBaselineReadResult`与`WindowsGitReadProcess.run_baseline`已随交付基准用途删除。
+Owner回执v2的`raw_stdout`/`raw_stderr`仍由Owner写入并受MAC保护（见[Processes模块设计](processes.md)），当前没有产品消费者。
 
 ### 唯一锚点源码页（输入v3）
 

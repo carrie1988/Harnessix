@@ -1,8 +1,8 @@
 ---
 doc_type: governance-index
 status: current
-version: 39
-code_revision: d5ca38ce742d5574094f9ebbf2cd8ec236e23937
+version: 40
+code_revision: 58f38c132e96b51f84346c5c7593b6e7ee83df81
 owners:
   - core
 modules:
@@ -42,6 +42,7 @@ DOC-1是0.9.1开始前的横向阻断工作流，不改变0.9.0已完成的代�
 ## 4. 入口
 
 - [文档工程规范](documentation-standard.md)：文档职责、结构、状态、链接和评审规则；
+- [编码规范](coding-standard.md)：命名、结构与大小阈值、分层、注释写法、行为保持的重构、持久格式兼容，以及代码质量合入门禁、基线与例外流程；
 - [现状全量盘点](documentation-inventory.md)：固定提交上的数量基线、结构缺口和完整目录；
 - [文档—源码—测试追踪矩阵](documentation-traceability.md)：目标追踪模型及30个源码包的覆盖状态；
 - [整改待办](documentation-remediation-backlog.md)：DOC-1.1至DOC-1.6的执行顺序和验收边界；

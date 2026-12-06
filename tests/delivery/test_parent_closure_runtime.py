@@ -9,7 +9,7 @@ import pytest
 
 from harnessix.delivery import filesystem, planner
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.workspace_v2_contracts import (
@@ -83,8 +83,16 @@ def test_real_capacity_publish_independent_rollback_and_readonly_reopen(tmp_path
         assert all((root / path).read_bytes() == b"after\n" for path in desired)
         # 发布与独立批准的回滚各持有原300秒租约，不复用已消耗的旧窗口。
         leases.release(lease)
-        inverse = runtime.build_rollback(
-            record.transaction_id, root, request_id="independent-inverse"
+        # 逆向事务按原前像独立规划（产品回滚`rollback_action`也是这样做的），需要自己的批准。
+        inverse = store.save(
+            prepare_workspace_transaction_v2(
+                root,
+                {path: DesiredWorkspaceFile(b"before\n", 0o644) for path in desired},
+                request_id="independent-inverse",
+                checkpoint=_checkpoint,
+                write_blob=store.put_blob,
+                read_blob=store.blob,
+            )
         )
         lease = leases.acquire(inverse.plan.source.workspace_id, "inverse-test", ttl_seconds=300)
         assert type(inverse) is WorkspaceTransactionRecordV2 and inverse.state == "prepared"
@@ -109,14 +117,6 @@ def test_real_capacity_publish_independent_rollback_and_readonly_reopen(tmp_path
             decoded = reader.decode_payload(payload)
             assert type(decoded.record) is WorkspaceTransactionRecordV2
             assert len(decoded.references) >= 3
-
-
-def test_original_v1_capacity_failure_is_not_redefined(tmp_path):
-    root = tmp_path / "workspace"
-    desired = _files(root, 128)
-    with pytest.raises(KernelError) as failed:
-        prepare_workspace_transaction(root, desired, request_id="legacy-negative")
-    assert failed.value.code == "workspace_snapshot_limit"
 
 
 def test_unrelated_parent_member_does_not_block_publication(tmp_path):

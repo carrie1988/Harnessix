@@ -28,7 +28,6 @@ related_tests:
   - tests/product_config/test_product_state_restore.py
   - tests/governance/test_product_runtime_convergence.py
   - tests/agent/test_crash_recovery.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/patches
   - tests/delivery
   - tests/product_config/test_action_config_runtime.py
@@ -128,8 +127,7 @@ flowchart TD
 | `WAITING_INPUT`且Deadline有效 | 继续等待持久Answer |
 | `WAITING_INPUT`且Deadline耗尽 | 失败为`time_budget_exceeded` |
 | 安全的Question Tool等待 | 保留等待 |
-| 历史Process Action待创建/审批 | 仅按旧Session兼容合同读取；不创建或批准已删除的Action服务请求 |
-| 历史`WAITING_ACTION` | 保留历史事实；继续执行稳定拒绝`legacy_process_state_archived` |
+| 较早版本写下的会话（含历史Process审批与`WAITING_ACTION`） | 启动前的旧数据检查以`product_state_version_unsupported`拒绝，说明导出与清理办法，数据不动（ADR 0200） |
 | `WAITING_APPROVAL`且有效 | 继续等待原审批 |
 | 其他开放执行 | 收敛为`INTERRUPTED/process_interrupted` |
 
@@ -169,7 +167,7 @@ Process Supervisor以Owner、Lease、平台进程树和签名回执判断结果�
 - Owner丢失但有可验证完成回执时可提交终态；
 - 进程不存在不证明命令未产生效果；
 - 不能验证Owner或效果时保持`UNKNOWN`；
-- 历史`WAITING_ACTION`只读兼容；当前固定Process通过Trusted Action Route恢复，不由旧Process Saga再次启动命令。
+- 当前固定Process通过Trusted Action Route恢复，不由旧Process Saga再次启动命令；历史`WAITING_ACTION`不再读取（ADR 0200）。
 
 当前默认`agent-server`只装配外部Action Config中通过强Container能力证明的固定Process Profile；任意Host Process与旧兼容Saga仍不进入产品目录。
 
@@ -301,7 +299,6 @@ Artifact事实，不是数据合并；相关Action/Delivery/Process等其他数�
 
 | 恢复域 | 源码 | 测试 |
 |---|---|---|
-| 旧Action归档核对 | [`archive_legacy_action_state.py`](../../scripts/archive_legacy_action_state.py)、[归档手册](legacy-action-archive.md) | [`test_legacy_action_archive.py`](../../tests/governance/test_legacy_action_archive.py)；不作为产品恢复入口 |
 | Agent启动恢复 | [`agent/runtime.py`](../../src/harnessix/agent/runtime.py)的`_recover` | [`test_crash_recovery.py`](../../tests/agent/test_crash_recovery.py)、[`test_interactions.py`](../../tests/agent/test_interactions.py) |
 | Patch | `patches/managed.py`、`patches/batch_execution.py` | [`tests/patches`](../../tests/patches/) |
 | Process | [`processes/supervisor.py`](../../src/harnessix/processes/supervisor.py) | [`tests/processes`](../../tests/processes/) |

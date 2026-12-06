@@ -33,7 +33,6 @@ from harnessix.processes.public_output import (
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.trusted_output import (
-    LEGACY_PREVIEW_VERSIONS,
     TRUSTED_PROCESS_OUTPUT_CHUNK_BYTES,
     build_trusted_process_output,
     parse_trusted_process_output,
@@ -45,7 +44,6 @@ from harnessix.product_config.action_composition import (
     build_product_action_composition,
 )
 from harnessix.product_config.action_contracts import build_product_action_config
-from harnessix.product_config.process_action import ProductProcessActionExecutor
 from harnessix.product_config.process_profile import (
     ProductProcessProfileProbeResult,
     probe_product_process_profile,
@@ -312,12 +310,7 @@ async def _read_archive(case: _ApprovedProduct, result: ToolResultContent) -> An
             b"".join(chunk.data() for chunk in document.chunks if chunk.stream == stream)
             == expected
         )
-    version = public["version"]
-    assert public == trusted_process_public_output(
-        document,
-        include_preview=version == "trusted-process-output/v4",
-        legacy_preview=version if version in LEGACY_PREVIEW_VERSIONS else None,
-    )
+    assert public == trusted_process_public_output(document)
     event = case.router.events(case.plan_id)[-1]
     assert event.output_sha256 == canonical_digest(public)
     assert event.artifact_sha256 == reference["sha256"]
@@ -419,66 +412,8 @@ async def test_v4_preview_is_byte_bounded_without_rewriting_archived_streams(
         await _assert_no_replay(case, completed)
 
 
-@pytest.mark.parametrize(
-    ("returncode", "stop_reason", "error_code"),
-    [
-        (0, "exited", None),
-        (2, "exited", "process_nonzero_exit"),
-        (-15, "timeout", "process_timeout"),
-    ],
-    ids=["success", "nonzero", "timeout"],
-)
-@pytest.mark.parametrize("history", ["v1", "v2", "v3"])
-async def test_historical_terminal_hash_recovers_without_upgrade_or_execution(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    returncode: int,
-    stop_reason: str,
-    error_code: str | None,
-    history: str,
-) -> None:
-    async with _approved_product(tmp_path, returncode=returncode, stop_reason=stop_reason) as case:
-        execute = ProductProcessActionExecutor.execute
-
-        async def historical_execute(self: Any, route: Any, arguments: Any) -> Any:
-            outcome = await execute(self, route, arguments)
-            document = await self.output_document(route.execution.plan_id)
-            public = trusted_process_public_output(
-                document,
-                legacy_preview=None if history == "v1" else f"trusted-process-output/{history}",
-            )
-            return outcome.model_copy(update={"output": public})
-
-        # 只在真实批准执行的结果生成阶段模拟旧版本；不改审计链或认证。
-        with monkeypatch.context() as historical:
-            historical.setattr(ProductProcessActionExecutor, "execute", historical_execute)
-            original = await case.router.execute(case.plan_id)
-        assert isinstance(original.output, dict)
-        assert original.output["version"] == f"trusted-process-output/{history}"
-        events = case.router.events(case.plan_id)
-        original_hash = canonical_digest(original.output)
-        assert events[-1].output_sha256 == original_hash
-
-        completed = await case.resume()
-        assert completed.status is TurnStatus.COMPLETED
-        result = _result(completed)
-        assert isinstance(result.output, dict)
-        assert result.output["version"] == f"trusted-process-output/{history}"
-        assert ("diagnostic_preview" in result.output) == (history != "v1")
-        assert (result.error.code if result.error is not None else None) == error_code
-        assert result.trusted_action is not None and result.trusted_action.origin == "execution"
-        document = await _read_archive(case, result)
-        assert (
-            canonical_digest(trusted_process_public_output(document, include_preview=True))
-            != original_hash
-        )
-        assert case.router.events(case.plan_id) == events
-        assert case.runtime.reconcile_calls == 0 and case.artifact_count() == 1
-        await _assert_no_replay(case, completed)
-
-
 @pytest.mark.parametrize("tamper", ["text", "size", "truncated", "extra"])
-async def test_changed_public_preview_cannot_match_v4_audit_or_fall_back_to_history(
+async def test_changed_public_preview_cannot_match_v4_audit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tamper: str
 ) -> None:
     async with _approved_product(tmp_path) as case:
@@ -487,18 +422,17 @@ async def test_changed_public_preview_cannot_match_v4_audit_or_fall_back_to_hist
         events = case.router.events(case.plan_id)
         original = process_action.trusted_process_public_output
 
-        def changed_preview(document: Any, **kwargs: Any) -> Any:
-            public = original(document, **kwargs)
-            if kwargs.get("include_preview"):
-                preview = public["diagnostic_preview"]["stdout"]
-                if tamper == "text":
-                    preview["text"] = "X" + preview["text"][1:]
-                elif tamper == "size":
-                    preview["size_bytes"] += 1
-                elif tamper == "truncated":
-                    preview["truncated"] = not preview["truncated"]
-                else:
-                    preview["untrusted"] = "extra"
+        def changed_preview(document: Any) -> Any:
+            public = original(document)
+            preview = public["diagnostic_preview"]["stdout"]
+            if tamper == "text":
+                preview["text"] = "X" + preview["text"][1:]
+            elif tamper == "size":
+                preview["size_bytes"] += 1
+            elif tamper == "truncated":
+                preview["truncated"] = not preview["truncated"]
+            else:
+                preview["untrusted"] = "extra"
             return public
 
         monkeypatch.setattr(process_action, "trusted_process_public_output", changed_preview)
@@ -539,7 +473,7 @@ async def test_full_body_secret_protection_rejects_canary_beyond_preview(
         document = build_trusted_process_output(
             "unit-tests", case.runtime.lease, streams["stdout"], streams["stderr"]
         )
-        preview = trusted_process_public_output(document, include_preview=True)
+        preview = trusted_process_public_output(document)
         assert CANARY not in json.dumps(preview)
         if location == "across-chunks":
             chunks = [chunk.data() for chunk in document.chunks if chunk.stream == stream]

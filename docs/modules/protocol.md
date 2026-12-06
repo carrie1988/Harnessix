@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 17
+version: 19
 code_revision: 5e26f952ead508dcf003c73fc54e717c6a4169d7
 owners:
   - core
 modules:
   - protocol
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0009-app-server-protocol.md
   - docs/adr/0070-agent-protocol-v1-boundaries.md
   - docs/adr/0072-durable-interaction-and-pull-live-stream.md
@@ -26,6 +27,26 @@ supersedes: []
 ---
 
 # Protocol模块设计
+
+## 当前增量：删除只存在于较早会话里的公开Item（ADR 0200）
+
+- `PublicItemContent`删除`process_action_state`（`PublicProcessStateContent`）与`context_compaction`
+  （`PublicCompactionContent`），`approval_type`删除`patch`；`patch_batch`、`process`仍由Trusted Action的
+  `presentation`产生。`agent-protocol-*-v2`只删除这些定义，其余逐字不变；协议版本不变。
+- 这些形状只出现在较早版本的会话里，那些会话由启动前的旧数据检查拒绝（[变更设计](../changes/beta-drops-old-data-compatibility.md)）。
+
+## 当前增量：删除旧通知解码与协议1.0冻结Schema（Beta删除兼容代码）
+
+- 负责人2026-11-30决定Beta阶段删除只为兼容而存在的代码：删除`compatibility.py`（`SERVER_NOTIFICATION_METHODS`、
+  `decode_known_notification`及包级导出）。服务端从不推送通知（事件经`events/next`拉取），SDK与界面都不调用它。
+- 删除生成器早已不再输出、只靠字节冻结测试保留的6份协议1.0 Schema：`agent-protocol-{event,initialize-params,
+  initialize-result,item,next-result,replay-result}-v1`；删除单独的字节冻结测试`tests/protocol/test_v1_frozen_schemas.py`。
+  仍在生成的8份v1合同（Command参数、四类JSON-RPC Envelope、Thread、Turn、Query参数）由`generate_specs.py --check`与
+  [`test_schemas.py`](../../tests/protocol/test_schemas.py)逐字比对，不再另设“发布后字节不变”的冻结。
+- 该冻结测试里另有三项历史事件Schema（`agent-event-v20`、`agent-thread-v20`、`provider-event-v3`），移入
+  `tests/agent/test_schemas.py`的历史冻结表；其中两份v20随后与其他历史事件Schema一起删除（见上一节），
+  `provider-event-v3`（当前为v4）随生成器改为严格模式时删除（ADR 0200）。
+- 变更设计见[Beta删除兼容代码（第一批）](../changes/beta-compat-removal-batch-q.md)。
 
 ## 当前增量：用户消息注明是否由Harnessix发出（ADR 0173，Beta Issue #46）
 
@@ -53,7 +74,7 @@ supersedes: []
 
 ## 当前增量：类型化工具拒绝与配套协议升级
 
-当前连接版本为Agent Protocol 2.0。公共拒绝只含 kind/callId/modelStep/reason，公共Event规格v2。reason取`unregistered_tool`或`invalid_arguments_json`（开启参数修复后仍不是JSON对象的调用，见[ADR-0109](../adr/0109-recoverable-truncation-and-read-guidance.md)），与内部拒绝原因一一对应。六份受影响Schema新增v2，原14份公共v1保留原字节，不代表双栈。旧客户端在握手返回 unsupported_protocol_version，不隐式降级。
+当前连接版本为Agent Protocol 2.0。公共拒绝只含 kind/callId/modelStep/reason，公共Event规格v2。reason取`unregistered_tool`或`invalid_arguments_json`（开启参数修复后仍不是JSON对象的调用，见[ADR-0109](../adr/0109-recoverable-truncation-and-read-guidance.md)），与内部拒绝原因一一对应。六份受影响Schema新增v2；其余8份公共v1仍在生成，被v2取代的6份v1已删除（见本文开头），不代表双栈。旧客户端在握手返回 unsupported_protocol_version，不隐式降级。
 
 完整契约、流程/时序/数据流、异常、迁移与回退见[专项详细设计](../changes/m09-r3-unknown-tool-recovery.md)。
 对应回归见[验证用例](../../tests/protocol/test_rejection_protocol_v2.py)。此增量不构成R3真实编码质量或R4完整Git交付通过。
@@ -75,7 +96,6 @@ supersedes: []
 | 当前完成度 | 2.0合同、投影及六份v2 Schema与命令账本已实现；内部Trusted Action审批已兼容映射；终态请求已纳入Plan-first离线保留，accepted仍保守全局保护业务状态；accepted恢复、远程安全和协议多版本协商尚未实现 |
 
 本文是[`codec.py`](../../src/harnessix/protocol/codec.py)、
-[`compatibility.py`](../../src/harnessix/protocol/compatibility.py)、
 [`contracts.py`](../../src/harnessix/protocol/contracts.py)、
 [`projection.py`](../../src/harnessix/protocol/projection.py)、
 [`requests.py`](../../src/harnessix/protocol/requests.py)和
@@ -180,13 +200,12 @@ flowchart LR
     Projection -->|"公共模型"| Server
     Server -->|"JSON-RPC Response"| Transport
     Contract --> Schema["spec/*.schema.json"]
-    SDK["SDK / 外部客户端"] -->|"兼容读取"| Compat["protocol.compatibility / validate_server_output"]
+    SDK["SDK / 外部客户端"] -->|"兼容读取"| Compat["validate_server_output"]
 ```
 
 **图示说明：** 客户端字节先由App Server传输层读取，再由Protocol解码和合同校验。业务方法由App
 Server应用服务调用既有Agent Runtime；Protocol不拥有Agent状态机。写命令先进入独立幂等账本，内部
-结果经投影后才返回。当前SDK使用相同公共模型验证结果，并通过`validate_server_output`允许服务端增加未知可选字段；
-`decode_known_notification`是已导出的外部客户端辅助函数，当前Pull-only SDK路径没有调用它。
+结果经投影后才返回。当前SDK使用相同公共模型验证结果，并通过`validate_server_output`允许服务端增加未知可选字段。
 
 **源码映射：** 入站解码见[`decode_client_frame`](../../src/harnessix/protocol/codec.py)，公共合同见
 [`ProtocolModel`](../../src/harnessix/protocol/contracts.py)，投影见
@@ -225,11 +244,10 @@ Server应用服务调用既有Agent Runtime；Protocol不拥有Agent状态机。
 | 2 | [`codec.py`](../../src/harnessix/protocol/codec.py) | `ProtocolDecodeError`、`decode_client_frame` | 理解不可信字节如何进入合同层 |
 | 3 | [`projection.py`](../../src/harnessix/protocol/projection.py) | `project_item`、`project_turn`、`project_thread`、`project_event`、`project_replay` | 理解内部事实如何变成公共事实 |
 | 4 | [`requests.py`](../../src/harnessix/protocol/requests.py) | `ProtocolRequestStore`、`request_fingerprint`、`SQLiteProtocolRequestStore` | 理解跨重启命令幂等和终态不变性 |
-| 5 | [`compatibility.py`](../../src/harnessix/protocol/compatibility.py) | `SERVER_NOTIFICATION_METHODS`、`decode_known_notification` | 理解旧客户端对新增通知的容忍边界 |
-| 6 | [`__init__.py`](../../src/harnessix/protocol/__init__.py) | `__all__` | 查看包级稳定导出面；未导出的合同仍可供内部实现直接使用 |
-| 7 | [`app_server/server.py`](../../src/harnessix/app_server/server.py) | `SERVER_METHODS`、`ConnectionState`、`AgentProtocolServer` | 跟踪连接状态、方法注册和错误映射 |
-| 8 | [`app_server/service.py`](../../src/harnessix/app_server/service.py) | `AgentApplicationService._command` | 跟踪账本、领域调用、投影和后台驱动顺序 |
-| 9 | [`sdk/agent_client.py`](../../src/harnessix/sdk/agent_client.py) | `AgentClient`、`validate_server_output`调用点 | 验证客户端如何消费兼容输出和推进Replay游标 |
+| 5 | [`__init__.py`](../../src/harnessix/protocol/__init__.py) | `__all__` | 查看包级稳定导出面；未导出的合同仍可供内部实现直接使用 |
+| 6 | [`app_server/server.py`](../../src/harnessix/app_server/server.py) | `SERVER_METHODS`、`ConnectionState`、`AgentProtocolServer` | 跟踪连接状态、方法注册和错误映射 |
+| 7 | [`app_server/service.py`](../../src/harnessix/app_server/service.py) | `AgentApplicationService._command` | 跟踪账本、领域调用、投影和后台驱动顺序 |
+| 8 | [`sdk/agent_client.py`](../../src/harnessix/sdk/agent_client.py) | `AgentClient`、`validate_server_output`调用点 | 验证客户端如何消费兼容输出和推进Replay游标 |
 | 10 | [`tests/protocol`](../../tests/protocol/) | 五组合同测试 | 从拒绝用例、投影和Schema反向确认设计 |
 
 ## 7. 内部组件架构
@@ -241,23 +259,20 @@ flowchart TB
         Decoder["有界严格解码\ncodec.py"]
         Projector["公共白名单投影\nprojection.py"]
         RequestPort["请求账本端口与SQLite实现\nrequests.py"]
-        Compatibility["旧客户端兼容读取\ncompatibility.py"]
         Export["包级导出\n__init__.py"]
     end
     Decoder --> Envelope
     Projector --> Envelope
     RequestPort --> Envelope
-    Compatibility --> Envelope
     Export --> Decoder
     Export --> Projector
     Export --> RequestPort
-    Export --> Compatibility
     Export --> Envelope
 ```
 
 `contracts.py`是线上数据形状的唯一生成源；`codec.py`只负责帧与Envelope，不知道具体业务方法；
 `projection.py`是内部到公共的防腐层；`requests.py`只记录协议命令身份与公开结果，不执行命令；
-`compatibility.py`只帮助旧客户端识别通知，不拥有连接版本状态；`__init__.py`提供经过选择的包级API。
+`__init__.py`提供经过选择的包级API。
 
 ## 8. JSON-RPC Envelope合同
 
@@ -533,7 +548,7 @@ Provider尝试和内部请求指纹。完整用户可见过程通过Public Event
 
 ### 12.2 公共Item内容
 
-`PublicItemContent`以`kind`作为判别字段，共10个模型、12种`kind`值：
+`PublicItemContent`以`kind`作为判别字段，共8个模型、10种`kind`值：
 
 | `kind` | 公共内容 | 明确省略/说明 |
 |---|---|---|
@@ -542,15 +557,13 @@ Provider尝试和内部请求指纹。完整用户可见过程通过Public Event
 | `reasoning_summary` | 允许公开的推理摘要文本 | 不代表公开Provider原始推理流 |
 | `tool_call` | Call ID、Tool名/版本、效果类别、参数、审批要求 | 省略Provider Call ID与Tool Fingerprint；参数仍可能敏感 |
 | `tool_result` | Call ID、Outcome、Output、PublicFailure、Action ID、Diff Artifact | Output是公共JSON值，不做通用脱敏 |
-| `approval_request` | 类型、Approval/Call ID、请求指纹、Policy版本、决定、可选Diff | 省略内部执行Plan；Actor/Reason会在决定后公开 |
+| `approval_request` | 类型（`tool`、`patch_batch`、`process`）、Approval/Call ID、请求指纹、Policy版本、决定、可选Diff | 省略内部执行Plan；Actor/Reason会在决定后公开 |
 | `question_request` | Question/Call ID、问题、最多8个唯一选项 | 只投影UI所需字段 |
 | `question_answer` | Question/Call ID与答案 | 答案属于用户内容 |
-| `process_action_state` | Call/Action ID、状态、execution/recovery来源 | 不公开完整Process计划与收据 |
 | `plan` | 最多32步的ID、描述、状态与可选被取代Item ID | 只接受pending/in_progress/completed |
-| `context_compaction` | 来源Item数量、压缩前后Token、Tokenizer | 不公开摘要正文和来源Item ID |
 | `error` | `PublicFailure` | 只使用公开失败结构 |
 
-前三类文本共享`PublicTextContent`，因此判别联合实际由十个模型承载十二个可能的`kind`值。
+前三类文本共享`PublicTextContent`，因此判别联合实际由八个模型承载十个可能的`kind`值。只存在于较早版本Session里的公开形状（`process_action_state`、`context_compaction`与`approval_type=patch`）已随ADR 0200删除，较早版本的会话由启动前的旧数据检查拒绝。
 
 ### 12.3 失败、预算、用量和Artifact
 
@@ -1098,15 +1111,12 @@ v1产品传输是由同一用户启动的本地stdio子进程，信任父进程�
 | 方法存在Schema但未被Server广告 | 客户端必须以`capabilities.methods`为准 | 不可调用 |
 
 `validate_server_output`通过JSON序列化后按目标模型读取，并只对顶层及嵌套模型的额外字段采用忽略策略；
-已知字段的类型、枚举和跨字段不变量仍然严格。`decode_known_notification`先按严格Notification Envelope
-验证，再按9个已知方法名决定返回对象或`None`。
+已知字段的类型、枚举和跨字段不变量仍然严格。
 
-### 22.2 已知识别的历史通知
+### 22.2 服务端通知（不推送）
 
-兼容集合当前包含：`item/cancelled`、`item/completed`、`item/failed`、`item/started`、
-`thread/updated`、`turn/completed`、`turn/started`、`turn/stateChanged`和`usage/updated`。这只是
-客户端解码允许列表。当前`AgentProtocolServer`以Pull Replay/Next返回进展，初始化结果中的
-`notifications`默认为空，不能据此宣称服务端正在推送上述通知。
+当前`AgentProtocolServer`以Pull Replay/Next返回进展，初始化结果中的`notifications`为空，服务端不推送任何通知。
+原先供客户端识别9个旧通知方法名的`decode_known_notification`已于2026-11-30删除。
 
 ### 22.3 Schema生成链
 
@@ -1114,7 +1124,7 @@ v1产品传输是由同一用户启动的本地stdio子进程，信任父进程�
 flowchart LR
     P["Pydantic ProtocolModels"] --> G["scripts/generate_specs.py"]
     U["AgentCommandParams / AgentQueryParams"] --> G
-    G --> S["6份受影响v2及8份未变v1 Schema，旧14份v1原字节保留"]
+    G --> S["6份受影响v2及8份未变v1 Schema"]
     P --> T["tests/protocol/test_schemas.py"]
     U --> T
     S --> T
@@ -1134,7 +1144,7 @@ Command联合和Query联合共14份Schema。`make spec`应在合同变化后重�
 3. 新增判别联合成员需要评估旧客户端解析失败，不能仅依赖“未知字段忽略”；
 4. 修改方法语义、错误码、Cursor或幂等域属于协议兼容变更，必须更新ADR、Schema、SDK和Golden测试；
 5. 公共Thread/Turn/Event规格版本与连接协议版本是不同层次，不能只改其中一处；
-6. 当前没有`minVersion/maxVersion`或多版本路由；新拒绝采用2.0及受影响v2 Schema，原v1文件冻结，不放宽旧严格联合；
+6. 当前没有`minVersion/maxVersion`或多版本路由；新拒绝采用2.0及受影响v2 Schema，被取代的v1 Schema不再保留；
 7. 内部Session Migration不能自动证明公共协议兼容，必须通过投影与Schema回归独立验证。
 
 ## 23. 重点类、函数与接口设计
@@ -1156,7 +1166,6 @@ Command联合和Query联合共14份Schema。`make spec`应在合同变化后重�
 | `request_fingerprint` | 计算命令载荷身份 | 方法+JSON参数 → SHA-256 | 排序、紧凑、拒绝NaN、≤1 MiB | 无外部副作用；稳定请求错误 |
 | `ProtocolRequestStore` | 抽象幂等账本端口 | claim/complete/fail/get | 主键、终态不变 | 实现可持久化 |
 | `SQLiteProtocolRequestStore` | Session共库实现 | `Path`和端口方法 | BEGIN IMMEDIATE、摘要校验 | SQLite I/O；无自初始化/关闭 |
-| `decode_known_notification` | 旧客户端通知兼容 | Mapping → Notification或None | Envelope严格、未知方法忽略 | 无副作用 |
 
 ### 23.2 Request Store端口合同
 
@@ -1293,12 +1302,6 @@ project_replay(thread_id, internal_page, scanned_through, has_more):
 decode_server_result(model, value):
     encoded := strict JSON serialize(value, reject non-finite)
     return model.validate_json(encoded, ignore_unknown_fields=true)
-
-decode_notification(value):
-    notification := strict JsonRpcNotification(value)
-    if method not in known_notification_methods:
-        return none
-    return notification
 ```
 
 ## 26. 可观测性与运维
@@ -1354,7 +1357,6 @@ Protocol包当前不直接记录日志、不创建Trace/Metric，也不注入Obs
 | SQLite账本 | [`requests.py`](../../src/harnessix/protocol/requests.py) | `SQLiteProtocolRequestStore` | [`test_requests.py`](../../tests/protocol/test_requests.py)全部 | Claim、终态、重开、损坏检测 |
 | Request表Migration | [`0020_protocol_requests.sql`](../../src/harnessix/session/migrations/0020_protocol_requests.sql) | `protocol_requests` | [`test_requests.py`](../../tests/protocol/test_requests.py) `_ledger` | Session初始化拥有Schema |
 | 旧客户端结果兼容 | [`contracts.py`](../../src/harnessix/protocol/contracts.py) | `validate_server_output` | [`test_contracts.py`](../../tests/protocol/test_contracts.py) `test_old_client_ignores_unknown_outputs_but_known_fields_remain_strict` | 只忽略新增输出字段 |
-| 未知通知兼容 | [`compatibility.py`](../../src/harnessix/protocol/compatibility.py) | `decode_known_notification` | [`test_contracts.py`](../../tests/protocol/test_contracts.py) `test_unknown_notification_is_ignored_after_envelope_validation` | Envelope仍严格 |
 | Schema生成 | [`generate_specs.py`](../../scripts/generate_specs.py) | Protocol模型列表、`TypeAdapter`联合 | [`test_schemas.py`](../../tests/protocol/test_schemas.py) | 14份生成物防漂移 |
 
 ### 27.2 跨模块行为映射
@@ -1554,6 +1556,8 @@ Params摘要、State、Outcome摘要和两个时间。执行时重新读取并�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 19 | ADR 0200删除兼容 | 2026-11-30 | 删除公开Item `process_action_state`、`context_compaction`与`approval_type=patch`及其投影 |
+| 18 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除`compatibility.py`（旧通知解码）与6份协议1.0冻结Schema及其字节冻结测试；仍在生成的8份v1由生成器检查与`tests/protocol/test_schemas.py`比对 |
 | 17 | ADR 0183增量 | 2026-11-29 | 协议命令账本连接的等锁上限从5秒改为与Session连接相同的60秒，两个常量的一致由测试核对；合同、Schema与账本语义不变 |
 | 16 | ADR 0168增量 | 2026-11-16 | `events/next`第14.2节：审批、提问和Turn结束由App Server立即唤醒，其余不产生Delta的事件仍以50毫秒轮询观察；合同与Schema不变 |
 | 15 | `3a97841b` 增量 | 2026-11-18 | `PublicTextContent.origin`（user/harnessix，只在user_message时出现），按派生身份判定（ADR 0173，Beta Issue #46） |

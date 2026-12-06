@@ -15,7 +15,8 @@ from harnessix.delivery.contracts import (
 )
 from harnessix.tools.contracts import Revision
 
-# 账本行里一条物理记录（壳，或早期内联的整条记录）的UTF-8字节上限。
+# 账本行里一条物理记录（壳）的UTF-8字节上限；超过时编码报`delivery_record_invalid`，
+# 解码报`delivery_store_corrupt`。
 MAX_STORED_RECORD_BYTES = 512 * 1024
 
 
@@ -30,14 +31,15 @@ class WorkspacePlanReference(DeliveryContract):
     fingerprint: Revision
 
 
+# 账本行里的物理壳：领域记录的全部状态字段，加计划Blob的引用（代替内联的完整计划）；解引用后
+# 必须再验证领域记录。本类是第2版壳（装领域v1记录），只作为当前v3、v4壳的基类：v2壳不再写入或
+# 读取（ADR 0200），字段由子类继承。
 class WorkspaceStoredRecord(DeliveryContract):
-    """物理v2壳保存全部状态字段；解引用后必须再验证原领域Record。"""
-
     # 物理壳的版本；解码按它选择壳类型（见`workspace_record_codec._ENVELOPE_TYPES`）。
     spec_version: Literal["harnessix.workspace-stored-record/v2"] = (
         "harnessix.workspace-stored-record/v2"
     )
-    # 壳里装的领域记录版本；v2壳只装领域v1记录。
+    # 壳里装的领域记录版本；子类各自限定为它承载的那一代。
     domain_spec_version: Literal["harnessix.workspace-transaction-record/v1"] = (
         "harnessix.workspace-transaction-record/v1"
     )

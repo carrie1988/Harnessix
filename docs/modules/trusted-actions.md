@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 61
-code_revision: f55a206d5609867665323e554cfe89f929495556
+version: 66
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
@@ -59,6 +59,28 @@ supersedes: []
 ---
 
 # Trusted Actions模块设计
+
+## 当前增量：只读写当前格式的审计库与计划（ADR 0200）
+
+beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-beta-drops-old-data-compatibility.md)）：
+
+- [`store._decode_plan`](../../src/harnessix/trusted_actions/store.py)只按`spec_version`选择Route计划的版本，
+  缺少该键的计划行以`action_audit_store_corrupt`报告，不再按第1版读取；任何版本都没有写过这样的行。
+- 审计库只接受存储版本"2"与"3"；"1"（没有Owner代次与Operation表的库）不再升级，读写与只读打开都以
+  `action_audit_store_version`拒绝，库保持原样。产品启动前的旧数据预检已把它报告为
+  `product_state_version_unsupported`。
+- 删除`legacy_projection.py`：[`agent_gateway_support.recover_action`](../../src/harnessix/trusted_actions/agent_gateway_support.py)
+  在调用的Tool合同已变化时原样抛出`trusted_tool_contract_changed`，不再为旧custom来源的已终结Route补出无正文结论。
+- [`builtin_success._validate_patch_summary`](../../src/harnessix/trusted_actions/builtin_success.py)只接受
+  `spec_version`为v2或v3的Patch输出，没有标签的五字段v1输出（2026-11-08停写）按合同不符拒绝。
+- [`public_outcomes._process_summary`](../../src/harnessix/trusted_actions/public_outcomes.py)只用
+  `PublicProcessOutputSummaryV4`校验Process输出，不再按`version`选v1～v3；
+  [`agent_gateway_output._nonzero_exit_feedback`](../../src/harnessix/trusted_actions/agent_gateway_output.py)只认v4的
+  诊断预览（`_PREVIEW_VERSION`）。见[Process模块设计](processes.md)。
+
+## 当前增量：旧版本记录的修改的公开错误码（ADR 0200）
+
+- [`public_outcomes._PATCH_EXECUTE`](../../src/harnessix/trusted_actions/public_outcomes.py)（对账阶段沿用）登记`workspace_patch_recorded_by_old_version`，补丁执行与对账的结论保留这个码，不再被换成通用码；[`public_errors._GATEWAY_ERRORS`](../../src/harnessix/trusted_actions/public_errors.py)的`context`阶段登记同一码，固定消息“这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核，不能回滚”。回滚的规划上下文以此结束这一轮，此前是笼统的`trusted_action_context_failed`。
 
 ## 当前增量：升级或宿主变化后过期的计划在Claim之前结束（ADR 0142第2版）
 
@@ -845,7 +867,8 @@ erDiagram
     }
 ```
 
-另有`action_audit_metadata(key,value)`保存`schema_version="1"`。初始化使用SQLite `STRICT`表、
+另有`action_audit_metadata(key,value)`保存`schema_version`：新库为"2"，保存过第2版计划后为"3"；其余版本
+（包括0.10.0b1之前的"1"）打开时以`action_audit_store_version`拒绝（ADR 0200）。初始化使用SQLite `STRICT`表、
 `foreign_keys=ON`、WAL、`synchronous=FULL`和5秒busy timeout；POSIX父目录设为`0700`、数据库文件
 设为`0600`。Windows依赖ACL/安装目录权限，没有在该Store内设置等价DACL。
 
@@ -1664,7 +1687,7 @@ Plan可由Route内嵌不可变Plan修复，Plan冲突和Session悬空引用失�
 [0.9.3c详细设计](../changes/m09-3c-action-runtime-fencing-and-recovery.md)及
 [ADR 0091](../adr/0091-action-runtime-fencing-and-bounded-reconciliation.md)。
 
-专项测试覆盖v1→v2迁移、产品Owner门禁、两个进程竞争、旧Generation、写超时、有界Reconcile、效果返回后Audit故障、取消恢复、
+专项测试覆盖v1→v2迁移（ADR 0200起改为拒绝"1"）、产品Owner门禁、两个进程竞争、旧Generation、写超时、有界Reconcile、效果返回后Audit故障、取消恢复、
 Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8aeb22747a06515732936d1a312cd02`本地`make check`为
 首版3595 passed、32 skipped；修复版3597 passed、32 skipped，并由[CI 35691402329](https://github.com/carrie1988/Harnessix/actions/runs/35691402329)六实例验收关闭。
 
@@ -1672,6 +1695,11 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 66 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除从f7566bf归档旧程序建库、再重开验证旧custom终态的旧二进制测试`test_custom_success_legacy_binary.py`（随旧版本对照测试删除）；“自定义成功正文公开权限”一节不再链接它，产品代码不变 |
+| 65 | ADR 0200增量 | 2026-11-30 | Process输出只按v4校验与生成说明，删除v1～v3的分派 |
+| 64 | ADR 0200增量 | 2026-11-30 | Patch成功输出只接受v2、v3，删除没有`spec_version`时按v1解码的回退 |
+| 63 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：Route计划不再接受缺少`spec_version`的行，审计库不再接受与升级存储版本"1"；删除旧custom终态投影`legacy_projection` |
+| 62 | ADR 0200增量 | 2026-11-30 | 公开码表登记`workspace_patch_recorded_by_old_version`：补丁执行与对账、回滚的规划上下文 |
 | 61 | ADR 0179增量 | 2026-11-28 | `workspace_patch_planning_rejection`对`delivery_path_denied`与`workspace_path_denied`按模型所发参数点名出错的`files[i]`及固定保护名称，定位不到时沿用码表里的通用说明；`builtin_success._validate_patch_summary`接受v3并要求`notes`逐字等于由计划参数算出的说明，有说明的计划不接受v1/v2 |
 | 60 | ADR 0177增量 | 2026-11-20 | 输出投影（`terminal_result`里的`_project_output`与`_inline_success`）本层10秒期限到了时按宿主卡顿稍等重做，最多三次；投影按审计终态重建同一份输出、存档发布返回已有收据，不重执行、不重对账 |
 | 59 | `6af5a4b1` 增量 | 2026-11-18 | 本机沙箱里非零退出且输出有明确拦截措辞时，模型反馈追加改用沙箱外命令的提示（`sandbox_denial`，ADR 0176，Beta Issue #44后续） |
@@ -1760,8 +1788,8 @@ INTERRUPTED，不允许因此重新Execute。Runtime故障终结查询优先补�
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)为内联正文补齐预算、当前Audit Hash、正式摘要、
@@ -1773,16 +1801,15 @@ Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Pat
 custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完整发布门禁仍开放，不据此关闭0.9.4a。
 
 
-## 自定义成功正文公开权限与旧终态观察
+## 自定义成功正文公开权限
 
 [成功合同入口](../../src/harnessix/trusted_actions/public_outcomes.py)按冻结Binding选择来源；
 正式来源保留内核DTO，custom必须有精确Tool描述指纹和闭合公开Schema，不能从输出自报权限。
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)正常内联、Owner发布前和重建后
 共用此合同，仍绑定Audit/Artifact及原预算；错误不改写已确认效果，不重复执行。
-[旧终态观察](../../src/harnessix/trusted_actions/legacy_projection.py)只处理同来源、原调用/审批
-请求身份一致的custom succeeded/failed，无正文、无Artifact授权；非终态及跨来源不走兼容执行。
-[旧二进制测试](../../tests/trusted_actions/test_custom_success_legacy_binary.py)从f7566bf独立归档
-创建真实SQLite记录并重开，未声明旧描述维持原字节和全部摘要。
+Tool描述变化（指纹不同）后，收尾核对对原调用一律以`trusted_tool_contract_changed`拒绝，不读取或改写Route；
+此前为旧custom终态补出无正文结论的兼容投影（`legacy_projection.py`）与从f7566bf旧版本建库的测试已按
+ADR 0200删除：产品没有custom来源的Tool，唯一用过custom来源的评测动作也已删除。
 [完整详设](../changes/m09-4a-custom-success-contract.md)区分字段权限与Secret安全；旧Session
 公开视图、Secret版本/值、Owner内部预算/所有权、其他公开错误和完整0.9.4a仍开放。
 

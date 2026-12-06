@@ -1,4 +1,4 @@
-"""Fork v2只继承闭合只读拒绝历史；旧v1事件与请求身份保持原样。"""
+"""Fork快照（v2）只继承闭合的只读拒绝历史；第一版快照已不再读取（ADR 0200）。"""
 
 from __future__ import annotations
 
@@ -15,8 +15,6 @@ from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.lifecycle import prepare_fork_snapshot, validate_fork_snapshot
 from harnessix.thread.models import (
     EventDraft,
-    ThreadForked,
-    ThreadForkSnapshot,
     ThreadForkSnapshotV2,
     ToolCallContent,
     ToolCallRejectionContent,
@@ -67,37 +65,17 @@ async def test_fork_preserves_rejection_and_original_owners_without_execution(tm
     assert nested.fork_snapshot.artifact_owners == snapshot.artifact_owners
 
 
-@pytest.mark.parametrize("version", range(1, 21))
-@pytest.mark.parametrize("empty", [False, True])
-async def test_v2_even_empty_snapshot_cannot_be_disguised_as_old_event(tmp_path, version, empty):
-    store, source = await source_with_rejection(tmp_path)
-    if empty:
-        async with AgentRuntime(store, FakeProvider()) as runtime:
-            source = await runtime.create_thread(str(tmp_path))
-    snapshot = prepare_fork_snapshot(
-        source, request_id="f", through_turn_id=None, policy=ToolResultViewPolicy()
-    ).snapshot
-    assert isinstance(snapshot, ThreadForkSnapshotV2)
-    with pytest.raises(ValidationError, match="v21"):
-        EventDraft(
-            schema_version=version,
-            payload=ThreadForked(workspace=source.workspace, snapshot=snapshot),
-        )
-
-
-async def test_v1_rejects_new_nested_history_even_when_outer_event_is_new(tmp_path):
+async def test_first_version_fork_snapshot_is_refused(tmp_path):
+    """第一版Fork快照只由较早版本写入（ADR 0200），声明v1的快照解析失败。"""
     _, source = await source_with_rejection(tmp_path)
     snapshot = prepare_fork_snapshot(
         source, request_id="f", through_turn_id=None, policy=ToolResultViewPolicy()
     ).snapshot
     raw = snapshot.model_dump(mode="json")
     raw["spec_version"] = "harnessix.thread-fork/v1"
-    with pytest.raises(ValidationError, match="Fork只能"):
-        ThreadForkSnapshot.model_validate(raw)
     with pytest.raises(ValidationError):
-        EventDraft(
-            schema_version=21,
-            payload={"type": "thread_forked", "workspace": source.workspace, "snapshot": raw},
+        EventDraft.model_validate(
+            {"payload": {"type": "thread_forked", "workspace": source.workspace, "snapshot": raw}}
         )
 
 
@@ -142,36 +120,3 @@ async def test_fork_v2_requires_fixed_non_effectful_results(tmp_path, tamper):
         }
     with pytest.raises(ValidationError):
         ThreadForkSnapshotV2.model_validate(raw)
-
-
-async def test_old_v1_creation_retry_preserves_stored_event_and_same_child(tmp_path):
-    store = SQLiteSessionStore(tmp_path / "old.db")
-    async with AgentRuntime(store, FakeProvider()) as runtime:
-        source = await runtime.create_thread(str(tmp_path))
-        await runtime.run_turn(source.thread_id, "旧版完成任务", request_id="old-turn")
-        source = await store.get_thread(source.thread_id)
-        prepared = prepare_fork_snapshot(
-            source,
-            request_id="same",
-            through_turn_id=None,
-            policy=ToolResultViewPolicy(),
-            spec_version="harnessix.thread-fork/v1",
-        )
-        snapshot = prepared.snapshot
-        assert isinstance(snapshot, ThreadForkSnapshot)
-        child_id = uuid5(source.thread_id, "harnessix.thread-fork/v1:same")
-        old_draft = EventDraft(
-            schema_version=20,
-            event_id=uuid5(child_id, "harnessix.thread-fork-event/v1"),
-            occurred_at=source.updated_at,
-            payload=ThreadForked(workspace=source.workspace, snapshot=snapshot),
-        )
-        child = await store.fork(
-            source.thread_id, child_id, old_draft, expected_source_sequence=source.sequence
-        )
-        before = await store.events(child_id)
-        assert validate_fork_snapshot(source, snapshot) is not None
-        assert await runtime.fork_thread(source.thread_id, request_id="same") == child
-        assert await store.events(child_id) == before
-        assert before[0].schema_version == 20
-        assert isinstance((await store.get_thread(child_id)).fork_snapshot, ThreadForkSnapshot)

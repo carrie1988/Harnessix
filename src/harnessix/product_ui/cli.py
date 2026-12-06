@@ -22,7 +22,6 @@ from uuid import UUID
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.endpoint_probe import EndpointProbe, probe_provider_endpoint
 from harnessix.product_config.errors import ProductConfigError
 from harnessix.product_config.mcp_status import mcp_doctor_lines
@@ -42,7 +41,7 @@ from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.git_detection import detected_git_executable
 from harnessix.product_ui.preflight_text import remediation_text, sandbox_status_line
 from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.product_ui.startup_failure import startup_failure_text
+from harnessix.product_ui.startup_failure import data_delete_command, startup_failure_text
 from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.product_ui.workspace_trust import confirm_workspace_trust
 from harnessix.sdk import AgentSDKError, SubprocessAgentTransport
@@ -175,8 +174,6 @@ def _chain_pricing(config: Path, profile: str | None) -> Literal["free", "unknow
         snapshot = load_product_config(config)
     except (OSError, ValueError, KernelError):
         return "unknown"
-    if not isinstance(snapshot, ProductConfigSnapshot):
-        return "unknown"
     try:
         return snapshot.config.chain_pricing(profile)
     except (KeyError, ValueError):
@@ -211,8 +208,6 @@ def _probe_model(arguments: argparse.Namespace) -> list[EndpointProbe]:
     config_path = Path(arguments.config).absolute() if arguments.config else _default_config()
     try:
         snapshot = load_product_config(config_path)
-        if not isinstance(snapshot, ProductConfigSnapshot):
-            raise ValueError
         config = snapshot.config
         profile = config.profile_chain(arguments.profile)[0]
         provider = next(
@@ -333,7 +328,8 @@ def _product_app_type() -> type[ProductApp]:
         if error.name == "textual" or (error.name or "").startswith("textual."):
             raise ProductUIError(
                 "tui_dependency_missing",
-                "缺少终端依赖，请安装 harnessix[tui]",
+                "缺少终端依赖 Textual，请重新安装 harnessix"
+                "（例如 uv tool install --reinstall harnessix）",
             ) from None
         raise
     return ProductApp
@@ -410,6 +406,7 @@ def _preflight_request(
 
     Returns:
         预检请求；工作区解析不了时用它的绝对路径计算默认状态目录，由预检报告工作区不可用。
+        请求同时要求检查状态目录下`runtime`里已有数据的格式（ADR 0200）。
     """
     workspace = Path(arguments.workspace).absolute()
     try:
@@ -434,6 +431,26 @@ def _preflight_request(
             Path(arguments.git_executable).absolute() if arguments.git_executable else None
         ),
         require_tui=require_tui,
+        store_directory=state_root / "runtime",
+    )
+
+
+def _cleanup_command(arguments: argparse.Namespace, request: ProductPreflightRequest) -> str | None:
+    """给出清理本工作区状态目录的`harnessix data delete`完整命令，供旧数据的启动说明使用。
+
+    Args:
+        arguments: 解析后的参数；只看用户是否显式给了`--state-directory`。
+        request: `_preflight_request`构造的请求，提供工作区与Store目录（状态目录下的`runtime`）。
+
+    Returns:
+        命令文本；请求没有Store目录时为None。
+    """
+    if request.store_directory is None:
+        return None
+    return data_delete_command(
+        request.workspace,
+        request.store_directory.parent,
+        explicit_state_directory=bool(arguments.state_directory),
     )
 
 
@@ -551,15 +568,11 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
         AgentSDKError: 连接失败且没有被界面处理。
     """
     # 1. 启动预检；未通过时给出可照做的说明。
-    preflight = run_product_preflight(
-        _preflight_request(
-            arguments,
-            mode="startup",
-            require_tui=True,
-        )
-    )
+    request = _preflight_request(arguments, mode="startup", require_tui=True)
+    preflight = run_product_preflight(request)
     if not preflight.ready:
-        print(startup_failure_text(preflight, config), file=sys.stderr)
+        cleanup = _cleanup_command(arguments, request)
+        print(startup_failure_text(preflight, config, cleanup_command=cleanup), file=sys.stderr)
         raise SystemExit(2)
     # 2. 工作区、状态目录与Agent Server的启动命令。
     app_type = _product_app_type()

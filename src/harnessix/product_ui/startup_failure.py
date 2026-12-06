@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import os
+import shlex
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot
 from harnessix.product_config.product_contracts import ProductPreflightCheck, ProductPreflightReport
 from harnessix.product_ui.preflight_text import remediation_text
 
@@ -22,6 +23,7 @@ _TITLES: Final = {
     "run_configure": "还没有配置模型",
     "retry_config_read": "这次没能读取配置文件",
     "migrate_or_configure": "配置文件无效或版本过旧",
+    "regenerate_config": "配置文件来自其他版本的 Harnessix",
     "select_profile": "找不到指定的模型配置（Profile）",
     "install_provider_extra": "缺少模型服务的依赖组件",
     "set_environment_secret": "缺少模型的 API Key",
@@ -29,13 +31,18 @@ _TITLES: Final = {
     "install_tui_extra": "缺少终端界面组件",
     "inspect_workspace": "工作区目录不可用",
     "choose_state_directory": "状态目录不可写",
+    "export_and_delete_old_state": "状态目录里有旧版本写入的数据",
     "run_outside_sandboxed_parent": "Harnessix 运行在另一个沙箱里",
 }
+# 旧数据说明里清理命令前面的标签：提醒用户这条命令删除整个工作区的会话数据。
+CLEANUP_COMMAND_LABEL: Final = "清理命令（会删除这个工作区的全部会话数据）："
 # 每份启动失败说明的最后一行：完整检查清单留给doctor。
 _DOCTOR_HINT: Final = "需要排查时运行 harnessix code doctor 查看完整检查结果。"
 
 
-def startup_failure_text(report: ProductPreflightReport, config: Path | None) -> str:
+def startup_failure_text(
+    report: ProductPreflightReport, config: Path | None, *, cleanup_command: str | None = None
+) -> str:
     """生成不可启动时的说明；只列阻止启动的项，每项给出标题与可照做的步骤。
 
     选项规则：先取状态为失败且要求为必需的检查；没有时取全部失败的检查；仍然没有时只给通用
@@ -44,6 +51,8 @@ def startup_failure_text(report: ProductPreflightReport, config: Path | None) ->
     Args:
         report: 未通过的启动预检报告。
         config: 产品配置文件；缺少API Key时从中读出环境变量名。None表示不读配置。
+        cleanup_command: 清理本工作区状态目录的完整命令（见`data_delete_command`）；状态目录里有
+            旧版本数据时附在说明后面。None表示不附。
 
     Returns:
         多行中文说明，最后一行是`_DOCTOR_HINT`。
@@ -55,7 +64,7 @@ def startup_failure_text(report: ProductPreflightReport, config: Path | None) ->
         return "Harnessix 无法启动。\n\n" + _DOCTOR_HINT
     if len(failed) == 1:
         check = failed[0]
-        first, *rest = _steps(check, config).splitlines()
+        first, *rest = _steps(check, config, cleanup_command).splitlines()
         return "\n".join(
             [
                 f"Harnessix 无法启动：{_title(check)}。",
@@ -71,7 +80,7 @@ def startup_failure_text(report: ProductPreflightReport, config: Path | None) ->
     lines = [f"Harnessix 无法启动，有 {len(failed)} 个问题需要处理：", ""]
     for index, check in enumerate(failed, start=1):
         lines.append(f"{index}. {_title(check)}")
-        lines.append(_indent(_steps(check, config), "   "))
+        lines.append(_indent(_steps(check, config, cleanup_command), "   "))
     lines += ["", "处理后重新运行刚才的命令。", "", _DOCTOR_HINT]
     return "\n".join(lines)
 
@@ -89,20 +98,50 @@ def _title(check: ProductPreflightCheck) -> str:
     return title if title is not None else f"启动检查未通过（{check.code}）"
 
 
-def _steps(check: ProductPreflightCheck, config: Path | None) -> str:
+def _steps(check: ProductPreflightCheck, config: Path | None, cleanup_command: str | None) -> str:
     """给出一个失败检查可照做的步骤。
 
     Args:
         check: 失败的预检项。
         config: 产品配置文件；None表示不读配置。
+        cleanup_command: 清理本工作区状态目录的完整命令；只在旧数据检查失败时附在说明之后。
 
     Returns:
-        缺少API Key时为按平台的设置命令；修复标识有说明时为该说明；否则建议运行doctor。可能多行。
+        缺少API Key时为按平台的设置命令；修复标识有说明时为该说明，旧数据检查失败且给了清理命令时
+        再加一行`CLEANUP_COMMAND_LABEL`开头的清理命令；否则建议运行doctor。可能多行。
     """
     if check.remediation_id == "set_environment_secret":
         return api_key_setup_text(_secret_variables(config))
     text = remediation_text(check.remediation_id) if check.remediation_id else None
-    return text or "运行 harnessix code doctor 查看具体原因"
+    if text is None:
+        return "运行 harnessix code doctor 查看具体原因"
+    if check.remediation_id == "export_and_delete_old_state" and cleanup_command is not None:
+        return f"{text}\n{CLEANUP_COMMAND_LABEL}{cleanup_command}"
+    return text
+
+
+def data_delete_command(
+    workspace: Path, state_directory: Path, *, explicit_state_directory: bool
+) -> str:
+    """拼出清理一个工作区状态目录的`harnessix data delete`命令，可直接复制到当前平台的终端里运行。
+
+    `data delete`按与`harnessix code`相同的规则找到状态目录（`--state-directory`优先，其次环境变量
+    `HARNESSIX_PRODUCT_STATE_DIRECTORY`，否则按工作区指纹），确认口令是状态目录的名字。
+
+    Args:
+        workspace: 工作区目录，原样写进`--workspace`。
+        state_directory: 要清理的状态目录（含`runtime`的那一层）。
+        explicit_state_directory: 用户启动时是否显式给了`--state-directory`；为真时命令也带上它。
+
+    Returns:
+        一行命令文本：Windows上按`subprocess.list2cmdline`的规则加引号，其他平台按POSIX Shell的
+        规则加引号（`shlex.join`）。
+    """
+    arguments = ["harnessix", "data", "delete", "--workspace", str(workspace)]
+    if explicit_state_directory:
+        arguments += ["--state-directory", str(state_directory)]
+    arguments += ["--confirm", state_directory.name]
+    return subprocess.list2cmdline(arguments) if os.name == "nt" else shlex.join(arguments)
 
 
 def api_key_setup_text(names: Sequence[str]) -> str:
@@ -154,8 +193,6 @@ def _secret_variables(config: Path | None) -> tuple[str, ...]:
     try:
         snapshot = load_product_config(config)
     except Exception:
-        return ()
-    if not isinstance(snapshot, ProductConfigSnapshot):
         return ()
     names = (
         getattr(source, "environment_variable", None) for source in snapshot.config.secret_sources

@@ -21,9 +21,15 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
         "稍等片刻重新运行即可，不需要重新配置。仍然失败时运行 harnessix code doctor 查看原因码"
     ),
     "migrate_or_configure": "配置文件内容无效或版本过旧；重新运行 harnessix code configure",
+    "regenerate_config": (
+        "这个配置文件由其他版本的 Harnessix 写入，当前版本只读取 harnessix.product-config/v2 格式；"
+        "运行 harnessix code configure 重新生成"
+        "（会先询问是否替换；API Key 保存在环境变量里，不受影响）"
+    ),
     "select_profile": "用 --profile 选择配置文件里存在的Profile",
     "install_provider_extra": (
-        "安装所选模型服务的依赖，例如 pip install 'harnessix[openai]' 或 'harnessix[anthropic]'"
+        "模型服务的依赖随 Harnessix 一起安装，缺少时重新安装即可，"
+        "例如 uv tool install --reinstall harnessix"
     ),
     "set_environment_secret": "在环境变量里设置配置文件声明的密钥后重新启动",
     "use_long_self_hosted_key": (
@@ -32,9 +38,18 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     ),
     # 运行环境
     "use_supported_platform": "该能力只支持macOS与Linux",
-    "install_tui_extra": "安装终端界面依赖：pip install 'harnessix[tui]'",
+    "install_tui_extra": (
+        "终端界面依赖（Textual）随 Harnessix 一起安装，缺少时重新安装即可，"
+        "例如 uv tool install --reinstall harnessix"
+    ),
     "inspect_workspace": "确认工作区目录存在且可读写，或在命令后指定其他工作区目录",
     "choose_state_directory": "用 --state-directory 指定一个可写的状态目录",
+    "export_and_delete_old_state": (
+        "这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出，原数据没有被改动。"
+        "需要保留时，先用写入它们的旧版本运行 harnessix data export 导出；"
+        "然后运行 harnessix data delete 清理这个工作区的数据，"
+        "或者用 --state-directory 改用另一个状态目录"
+    ),
     "omit_or_install_git": (
         "安装Git，或用 --git-executable 指定git程序的绝对路径"
         "（Windows 上用 Git 安装目录下的 bin\\git.exe）"

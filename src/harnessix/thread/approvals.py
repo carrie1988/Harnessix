@@ -14,9 +14,6 @@ import json
 from datetime import timedelta
 from uuid import UUID, uuid5
 
-from pydantic import ValidationError
-
-from harnessix.domain.digests import digest
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
@@ -25,20 +22,9 @@ from harnessix.domain.models import (
     ToolDescriptor,
     utc_now,
 )
-from harnessix.patches.batch_bridge_contracts import ManagedPatchBatchCallPlan
-from harnessix.patches.batch_contracts import PatchBatchProposal
-from harnessix.patches.bridge_contracts import ManagedPatchCallPlan
-from harnessix.patches.contracts import PatchProposal
-from harnessix.processes.bridge_contracts import PROCESS_AGENT_FRONTENDS, AgentProcessCallPlan
-from harnessix.processes.contracts import ProcessRequest
-from harnessix.processes.test_contracts import RunTestsInput
 from harnessix.thread.models import (
     ApprovalContent,
-    ApprovalRequestContent,
     Item,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
     Thread,
     ToolCallContent,
     ToolResultContent,
@@ -258,8 +244,7 @@ def approval_action_id(turn: Turn, call: ToolCallContent) -> UUID | None:
         call: 工具调用。
 
     Returns:
-        Trusted Action审批为计划的`plan_id`；旧Process审批为计划的`action_id`；没有审批或审批是
-        其他类型时为None。
+        Trusted Action审批为计划的`plan_id`；没有审批或审批是只读审批时为None。
     """
 
     item = approval_for(turn, call)
@@ -267,8 +252,6 @@ def approval_action_id(turn: Turn, call: ToolCallContent) -> UUID | None:
         return None
     if isinstance(item.content, TrustedActionApprovalRequestContent):
         return item.content.plan_id
-    if isinstance(item.content, ProcessApprovalRequestContent):
-        return item.content.plan.action_id
     return None
 
 
@@ -320,9 +303,6 @@ def approval_type_matches(call: ToolCallContent, content: ApprovalContent) -> bo
     1. 调用不要求审批（`requires_approval`为False）时，任何审批类型都不适用。
     2. Trusted Action审批适用于所有要求审批的调用。
     3. 只读审批只适用于`read_only`调用。
-    4. 其余三种历史审批只适用于`non_idempotent_write`调用：Process审批要求工具在
-       `PROCESS_AGENT_FRONTENDS`里，整组Patch审批要求工具为`apply_patch_batch`，单文件Patch审批
-       要求工具为`apply_patch`。
 
     Args:
         call: 要审批的工具调用。
@@ -336,159 +316,7 @@ def approval_type_matches(call: ToolCallContent, content: ApprovalContent) -> bo
         return False
     if isinstance(content, TrustedActionApprovalRequestContent):
         return True
-    if isinstance(content, ApprovalRequestContent):
-        return call.effect_class is EffectClass.READ_ONLY
-    if call.effect_class is not EffectClass.NON_IDEMPOTENT_WRITE:
-        return False
-    if isinstance(content, ProcessApprovalRequestContent):
-        return call.tool in PROCESS_AGENT_FRONTENDS
-    expected_tool = (
-        "apply_patch_batch"
-        if isinstance(content, PatchBatchApprovalRequestContent)
-        else "apply_patch"
-    )
-    return call.tool == expected_tool
-
-
-def validate_patch_plan(
-    thread: Thread, turn: Turn, call: ToolCallContent, plan: ManagedPatchCallPlan
-) -> bool:
-    """核对历史受管Patch计划属于该apply_patch调用，且提案摘要与调用参数一致。
-
-    只校验事件归属和提案一致性；磁盘事实由受管桥接核对。计划先按合同重新校验，调用参数按
-    `PatchProposal`解析；任一步解析失败都返回False。
-
-    Args:
-        thread: 调用所属的Thread。
-        turn: 调用所属的Turn。
-        call: 要求审批、带工具契约指纹的非幂等写`apply_patch`调用。
-        plan: 审批请求里携带的受管Patch计划。
-
-    Returns:
-        计划绑定同一Thread、Turn与调用，调用指纹与重算值相同，且提案摘要与参数一致时为True；
-        否则为False。
-    """
-    try:
-        checked = ManagedPatchCallPlan.model_validate_json(plan.model_dump_json())
-        proposal = PatchProposal.model_validate_json(json.dumps(call.arguments, allow_nan=False))
-    except (ValidationError, ValueError, TypeError):
-        return False
-    return (
-        call.tool == "apply_patch"
-        and call.effect_class == EffectClass.NON_IDEMPOTENT_WRITE
-        and call.requires_approval
-        and call.tool_fingerprint is not None
-        and (checked.thread_id, checked.turn_id, checked.call_id)
-        == (thread.thread_id, turn.turn_id, call.call_id)
-        and checked.call_fingerprint == request_fingerprint(thread, turn, call)
-        and checked.manifest.proposal_sha256 == _fingerprint(proposal.model_dump(mode="json"))
-    )
-
-
-def validate_batch_plan(
-    thread: Thread, turn: Turn, call: ToolCallContent, plan: ManagedPatchBatchCallPlan
-) -> bool:
-    """`validate_patch_plan`的整组版本：计划属于该apply_patch_batch调用，提案摘要与参数一致。
-
-    调用参数按`PatchBatchProposal`解析，提案摘要与计划后端清单的`proposal_sha256`比较；任一步解析
-    失败都返回False。
-
-    Args:
-        thread: 调用所属的Thread。
-        turn: 调用所属的Turn。
-        call: 要求审批、带工具契约指纹的非幂等写`apply_patch_batch`调用。
-        plan: 审批请求里携带的整组Patch计划。
-
-    Returns:
-        计划可以绑定到这次调用时为True，否则为False。
-    """
-    try:
-        checked = ManagedPatchBatchCallPlan.model_validate_json(plan.model_dump_json())
-        proposal = PatchBatchProposal.model_validate_json(
-            json.dumps(call.arguments, allow_nan=False)
-        )
-    except (ValidationError, ValueError, TypeError):
-        return False
-    return (
-        call.tool == "apply_patch_batch"
-        and call.effect_class == EffectClass.NON_IDEMPOTENT_WRITE
-        and call.requires_approval
-        and call.tool_fingerprint is not None
-        and (checked.thread_id, checked.turn_id, checked.call_id)
-        == (thread.thread_id, turn.turn_id, call.call_id)
-        and checked.call_fingerprint == request_fingerprint(thread, turn, call)
-        and checked.backend.manifest.proposal_sha256
-        == _fingerprint(proposal.model_dump(mode="json"))
-    )
-
-
-def validate_process_plan(
-    thread: Thread, turn: Turn, call: ToolCallContent, plan: AgentProcessCallPlan
-) -> bool:
-    """校验Session调用归属和公开命令摘要；Action事实由宿主桥接另行核对。
-
-    计划按合同重新校验后，必须属于这次需要审批的Process前端调用（`_is_owned_process_call`）。
-    `run_tests`调用只要求参数符合`RunTestsInput`；其他调用的参数按`ProcessRequest`解析后，计划的
-    工具版本、程序、参数摘要与超时必须与之相同。任一项不满足时返回False。
-
-    Args:
-        thread: 归约到上一条事件的Thread。
-        turn: 当前活跃Turn，事件已通过Thread级校验。
-        call: 需要审批的Process前端调用。
-        plan: 审批请求里携带的调用计划。
-
-    Returns:
-        计划可以绑定到这次调用时为True；任一项不满足时为False。
-    """
-    try:
-        checked = AgentProcessCallPlan.model_validate_json(plan.model_dump_json())
-    except (ValidationError, ValueError, TypeError):
-        return False
-    if not _is_owned_process_call(thread, turn, call, checked):
-        return False
-    if call.tool == "run_tests":
-        try:
-            RunTestsInput.model_validate_json(json.dumps(call.arguments, allow_nan=False))
-        except (ValidationError, ValueError, TypeError):
-            return False
-        return True
-    try:
-        process = ProcessRequest.model_validate_json(json.dumps(call.arguments, allow_nan=False))
-    except (ValidationError, ValueError, TypeError):
-        return False
-    return (
-        checked.action_tool_version == call.tool_version
-        and checked.program == process.program
-        and checked.arguments_sha256 == digest(process.arguments)
-        and checked.timeout_seconds == process.timeout_seconds
-    )
-
-
-def _is_owned_process_call(
-    thread: Thread, turn: Turn, call: ToolCallContent, checked: AgentProcessCallPlan
-) -> bool:
-    """计划是否属于这次调用：调用是需要审批、带工具契约指纹的非幂等写Process前端调用，计划绑定同一
-    Thread、Turn、调用与Workspace，调用指纹与请求重算的指纹相同。
-
-    Args:
-        thread: 归约到上一条事件的Thread。
-        turn: 当前活跃Turn，事件已通过Thread级校验。
-        call: 需要审批的Process前端调用。
-        checked: 已按合同重新校验的调用计划。
-
-    Returns:
-        计划属于这次调用时为True。
-    """
-    return (
-        call.tool in PROCESS_AGENT_FRONTENDS
-        and call.effect_class == EffectClass.NON_IDEMPOTENT_WRITE
-        and call.requires_approval
-        and call.tool_fingerprint is not None
-        and (checked.thread_id, checked.turn_id, checked.call_id)
-        == (thread.thread_id, turn.turn_id, call.call_id)
-        and checked.workspace == thread.workspace
-        and checked.call_fingerprint == request_fingerprint(thread, turn, call)
-    )
+    return call.effect_class is EffectClass.READ_ONLY
 
 
 def approval_matches(
@@ -504,9 +332,7 @@ def approval_matches(
     按审批类型分别核对：
     1. Trusted Action：调用要求审批，`plan_id`等于`trusted_action_invocation_id`导出的ID（调用没有
        工具契约指纹时直接返回False），且请求指纹等于`trusted_action_request_fingerprint`的重算值。
-    2. 旧Process、整组Patch、单文件Patch：计划通过对应的`validate_*_plan`，且请求指纹等于计划的
-       审批指纹。
-    3. 只读审批：请求指纹等于按请求的`policy_version`重算的`request_fingerprint`。
+    2. 只读审批：请求指纹等于按请求的`policy_version`重算的`request_fingerprint`。
 
     Args:
         thread: 调用所属的Thread。
@@ -540,21 +366,6 @@ def approval_matches(
                     content.diff_artifact.sha256 if content.diff_artifact is not None else None
                 ),
             )
-        )
-    if isinstance(content, ProcessApprovalRequestContent):
-        return (
-            validate_process_plan(thread, turn, call, content.plan)
-            and content.request_fingerprint == content.plan.approval_fingerprint
-        )
-    if isinstance(content, PatchBatchApprovalRequestContent):
-        return (
-            validate_batch_plan(thread, turn, call, content.plan)
-            and content.request_fingerprint == content.plan.approval_fingerprint
-        )
-    if isinstance(content, PatchApprovalRequestContent):
-        return (
-            validate_patch_plan(thread, turn, call, content.plan)
-            and content.request_fingerprint == content.plan.approval_fingerprint
         )
     return content.request_fingerprint == request_fingerprint(
         thread, turn, call, policy_version=content.policy_version

@@ -40,10 +40,7 @@
       "type": "string"
     },
     "domain_spec_version": {
-      "enum": [
-        "harnessix.workspace-transaction-record/v3",
-        "harnessix.workspace-transaction-record/v4"
-      ],
+      "const": "harnessix.workspace-transaction-record/v4",
       "title": "Domain Spec Version",
       "type": "string"
     },

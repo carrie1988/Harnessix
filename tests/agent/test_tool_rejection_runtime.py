@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from uuid import uuid4
-
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
@@ -20,13 +18,10 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (
     Budget,
-    EventDraft,
-    ItemStarted,
     Thread,
     ToolCallContent,
     ToolCallRejectionContent,
     ToolResultContent,
-    TurnStateChanged,
     TurnStatus,
 )
 from harnessix.thread.reducer import replay
@@ -155,23 +150,6 @@ async def test_invalid_step_commits_no_partial_proposal_group(tmp_path, tail):
     assert not any(
         isinstance(i.content, ToolCallContent | ToolCallRejectionContent) for i in turn.items
     )
-
-
-@pytest.mark.parametrize("version", range(1, 21))
-@pytest.mark.parametrize("reason_only", [False, True])
-def test_new_semantics_cannot_be_serialized_as_old_event(version, reason_only):
-    payload = (
-        TurnStateChanged(status=TurnStatus.PREPARING_CONTEXT, reason="tool_rejection")
-        if reason_only
-        else ItemStarted(
-            item_id=uuid4(),
-            content=ToolCallRejectionContent(
-                call_id=uuid4(), provider_call_id="call", model_step=1
-            ),
-        )
-    )
-    with pytest.raises(ValidationError):
-        EventDraft(schema_version=version, payload=payload)
 
 
 @pytest.mark.parametrize("chars", [True, "1", -1, 1_000_001, None])

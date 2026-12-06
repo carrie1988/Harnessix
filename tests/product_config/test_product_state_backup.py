@@ -12,7 +12,7 @@ from contextlib import closing, contextmanager
 
 import pytest
 
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
@@ -25,6 +25,7 @@ from tests.agent.helpers import answer
 from tests.artifacts.helpers import step
 from tests.helpers import wait_for_turn_status
 from tests.product_config.conftest import write_config
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(
     os.name not in {"posix", "nt"}, reason="完整产品备份只验证POSIX和Windows原生端口"
@@ -33,6 +34,11 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 async def complete_state(tmp_path, config, monkeypatch):
+    """正式产品装配写下的完整当前格式状态，另有一笔由当前规划器写入的Workspace事务。"""
+    return await _complete_state(tmp_path, config, monkeypatch)
+
+
+async def _complete_state(tmp_path, config, monkeypatch):
     monkeypatch.setenv("PRIMARY_API_KEY", "backup-primary-fixture")
     monkeypatch.setenv("BACKUP_API_KEY", "backup-secondary-fixture")
     workspace, root = tmp_path / "workspace", tmp_path / "state"
@@ -69,13 +75,14 @@ async def complete_state(tmp_path, config, monkeypatch):
         input_stream=io.BytesIO(),
         output_stream=io.BytesIO(),
     )
-    prepared = prepare_workspace_transaction(
-        workspace,
-        {"x.txt": DesiredWorkspaceFile(b"changed\n", 0o644)},
-        request_id="backup-transaction",
-        now=utc_now(),
-    )
     with SQLiteWorkspaceTransactionStore(root / "workspace-transactions") as transactions:
+        prepared = prepare_transaction(
+            workspace,
+            {"x.txt": DesiredWorkspaceFile(b"changed\n", 0o644)},
+            request_id="backup-transaction",
+            blobs=transactions,
+            now=utc_now(),
+        )
         transactions.save(prepared)
     with closing(sqlite3.connect(root / "sessions.db")) as db:
         assert db.execute("SELECT COUNT(*) FROM agent_artifacts").fetchone()[0] > 0

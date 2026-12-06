@@ -87,8 +87,15 @@ async def test_invalid_inline_success_never_reaches_public_runtime_surfaces(
                 "truncated": False,
                 "eof": True,
             }
+            preview = {
+                "text": "",
+                "offset": 0,
+                "size_bytes": 0,
+                "removed_escape_bytes": 0,
+                "truncated": False,
+            }
             body = {
-                "version": "trusted-process-output/v1",
+                "version": "trusted-process-output/v4",
                 "profile": "verify",
                 "process_id": str(self.plan_id),
                 "state": "exited",
@@ -97,6 +104,7 @@ async def test_invalid_inline_success_never_reaches_public_runtime_surfaces(
                 "stdout": stream,
                 "stderr": dict(stream),
                 "complete": True,
+                "diagnostic_preview": {"stdout": preview, "stderr": dict(preview)},
             }
             if case == "extra":
                 body["diagnostic"] = _payload()

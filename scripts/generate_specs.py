@@ -67,6 +67,7 @@ from harnessix.context.contracts import (
     ContextConsistencySnapshot,
     ContextFragment,
     ContextInspection,
+    ContextInspectionV2,
     ContextInspectionV3,
     ContextLimits,
     ContextSourceDocument,
@@ -84,27 +85,21 @@ from harnessix.delivery.contracts import (
     WorkspaceDiffEntry,
     WorkspaceFileVersion,
     WorkspaceMutation,
-    WorkspaceTransactionPlan,
-    WorkspaceTransactionRecord,
 )
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceDiffDocumentV2,
     WorkspaceFileVersionV2,
     WorkspaceMutationV2,
     WorkspaceStoredRecordV4,
-    WorkspaceTransactionPlanV3,
     WorkspaceTransactionPlanV4,
-    WorkspaceTransactionRecordV3,
     WorkspaceTransactionRecordV4,
 )
 from harnessix.delivery.rollback_action import WorkspaceRollbackInput
 from harnessix.delivery.trusted_action_contracts import (
-    PublicWorkspacePatchOutput,
     WorkspaceActionReviewRecord,
     WorkspaceActionReviewRecordV2,
     WorkspacePatchInput,
 )
-from harnessix.delivery.workspace_record_contracts import WorkspaceStoredRecord
 from harnessix.delivery.workspace_record_v3_contracts import WorkspaceStoredRecordV3
 from harnessix.delivery.workspace_v2_contracts import (
     WorkspaceTransactionPlanV2,
@@ -112,10 +107,8 @@ from harnessix.delivery.workspace_v2_contracts import (
 )
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
-    ExecutionCapabilityEvidence,
     ExecutionCapabilityEvidenceV2,
     ExecutionIntent,
-    ExecutionPlan,
     ExecutionPlanV2,
 )
 from harnessix.execution.public_tool_contracts import (
@@ -133,27 +126,12 @@ from harnessix.mcp.contracts import (
 )
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ProviderEvent
-from harnessix.patches.batch_approval_contracts import (
-    ManagedPatchBatchApproval,
-    ManagedPatchBatchPlan,
-)
-from harnessix.patches.batch_bridge_contracts import (
-    ManagedPatchBatchCallPlan,
-    ManagedPatchBatchOutput,
-)
-from harnessix.patches.batch_contracts import PatchBatchManifest, PatchBatchProposal
-from harnessix.patches.batch_run_contracts import BatchExecutionResult, BatchRunRecord
-from harnessix.patches.bridge_contracts import ManagedPatchCallPlan, ManagedPatchOutput
-from harnessix.patches.contracts import PatchManifest, PatchProposal
-from harnessix.patches.managed_contracts import CopyManifest, PatchRecord
-from harnessix.processes.bridge_contracts import AgentProcessCallPlan
 from harnessix.processes.contracts import (
     ProcessLimits,
     ProcessRequest,
     ProcessResult,
     ProcessStream,
 )
-from harnessix.processes.output_artifact import ProcessOutputDocument, ProcessOutputRecord
 from harnessix.processes.owner_protocol import (
     ProcessOwnerCommand,
     ProcessOwnerStart,
@@ -161,9 +139,6 @@ from harnessix.processes.owner_protocol import (
 )
 from harnessix.processes.owner_receipt import ProcessOwnerReceipt, ProcessOwnerReceiptV2
 from harnessix.processes.public_output import (
-    PublicProcessOutputSummary,
-    PublicProcessOutputSummaryV2,
-    PublicProcessOutputSummaryV3,
     PublicProcessOutputSummaryV4,
     PublicProcessStreamSummary,
 )
@@ -185,10 +160,8 @@ from harnessix.product_config.action_contracts import (
 )
 from harnessix.product_config.contracts import (
     ConfigAuditEvent,
-    ConfigMigrationReceipt,
     ConfigurationDiagnosticReport,
     ProductConfigSnapshot,
-    ProductConfigV1,
     ProductConfigV2,
     ProfileSelection,
     ProviderFallbackDecision,
@@ -215,7 +188,7 @@ from harnessix.protocol.contracts import (
     ThreadView,
     TurnView,
 )
-from harnessix.sandbox.capabilities import ContainerEngineProbe, HostSandboxProbe
+from harnessix.sandbox.capabilities import ContainerEngineProbe
 from harnessix.sandbox.contracts import (
     ContainerCommandSpec,
     ContainerExecutionSpec,
@@ -316,6 +289,9 @@ def generate_specs(output: Path) -> None:
     write_json(output / "agent-thread-v22.schema.json", Thread.model_json_schema())
     write_json(output / "thread-fork-v2.schema.json", ThreadForkSnapshotV2.model_json_schema())
     write_json(
+        output / "context-inspection-v2.schema.json", ContextInspectionV2.model_json_schema()
+    )
+    write_json(
         output / "context-inspection-v3.schema.json", ContextInspectionV3.model_json_schema()
     )
     write_json(output / "provider-event-v4.schema.json", TypeAdapter(ProviderEvent).json_schema())
@@ -325,7 +301,6 @@ def generate_specs(output: Path) -> None:
         output / "product-git-delivery-source-v1.schema.json",
         ProductGitDeliverySource.model_json_schema(),
     )
-    write_json(output / "product-config-v1.schema.json", ProductConfigV1.model_json_schema())
     write_json(output / "product-config-v2.schema.json", ProductConfigV2.model_json_schema())
     write_json(
         output / "product-action-config-v1.schema.json",
@@ -362,20 +337,12 @@ def generate_specs(output: Path) -> None:
     write_json(output / "model-smoke-config-v1.schema.json", SmokeConfig.model_json_schema())
     write_json(output / "model-smoke-report-v1.schema.json", SmokeReport.model_json_schema())
     write_json(
-        output / "process-output-record-v1.schema.json",
-        TypeAdapter(ProcessOutputRecord).json_schema(),
-    )
-    write_json(
         output / "workspace-patch-rollback-input-v1.schema.json",
         WorkspaceRollbackInput.model_json_schema(),
     )
     write_json(
         output / "workspace-patch-input-v2.schema.json",
         WorkspacePatchInput.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-patch-output-v1.schema.json",
-        PublicWorkspacePatchOutput.model_json_schema(),
     )
     write_json(
         output / "workspace-patch-output-v2.schema.json",
@@ -411,12 +378,10 @@ def generate_specs(output: Path) -> None:
         ("context-source-document", ContextSourceDocument),
         ("context-source-observation", ContextSourceObservation),
         ("context-source-snapshot", ContextSourceSnapshot),
-        ("agent-process-call-plan", AgentProcessCallPlan),
         ("process-request", ProcessRequest),
         ("process-limits", ProcessLimits),
         ("process-stream", ProcessStream),
         ("process-result", ProcessResult),
-        ("process-output-document", ProcessOutputDocument),
         ("process-spec", ProcessSpec),
         ("process-capability", ProcessCapabilityProbe),
         ("process-launch-binding", ProcessLaunchBinding),
@@ -424,7 +389,6 @@ def generate_specs(output: Path) -> None:
         ("process-output-observation", ProcessOutputObservation),
         ("action-output-budget", ActionOutputBudget),
         ("public-process-stream-summary", PublicProcessStreamSummary),
-        ("public-process-output-summary", PublicProcessOutputSummary),
         ("process-owner-start", ProcessOwnerStart),
         ("process-owner-command", ProcessOwnerCommand),
         ("process-owner-receipt", ProcessOwnerReceipt),
@@ -449,20 +413,6 @@ def generate_specs(output: Path) -> None:
         ("whole-repository-glob-input", WholeRepositoryGlobInput),
         ("whole-repository-glob-output", WholeRepositoryGlobOutput),
         ("archived-whole-repository-glob-output", ArchivedWholeRepositoryGlobOutput),
-        ("patch-proposal", PatchProposal),
-        ("patch-manifest", PatchManifest),
-        ("managed-copy-manifest", CopyManifest),
-        ("managed-patch-record", PatchRecord),
-        ("managed-patch-call-plan", ManagedPatchCallPlan),
-        ("managed-patch-output", ManagedPatchOutput),
-        ("patch-batch-proposal", PatchBatchProposal),
-        ("patch-batch-manifest", PatchBatchManifest),
-        ("managed-patch-batch-plan", ManagedPatchBatchPlan),
-        ("managed-patch-batch-approval", ManagedPatchBatchApproval),
-        ("managed-patch-batch-call-plan", ManagedPatchBatchCallPlan),
-        ("managed-patch-batch-output", ManagedPatchBatchOutput),
-        ("managed-patch-batch-run", BatchRunRecord),
-        ("managed-patch-batch-result", BatchExecutionResult),
         ("coding-eval-task", CodingEvalTask),
         ("coding-eval-final-answer", EvalFinalAnswer),
         ("coding-eval-report", CodingEvalReport),
@@ -485,13 +435,9 @@ def generate_specs(output: Path) -> None:
         ("workspace-snapshot", WorkspaceSnapshot),
         ("workspace-lease", WorkspaceLease),
         ("execution-intent", ExecutionIntent),
-        ("execution-capability-evidence", ExecutionCapabilityEvidence),
-        ("execution-plan", ExecutionPlan),
         ("execution-approval", ExecutionApprovalCheckpoint),
         ("workspace-file-version", WorkspaceFileVersion),
         ("workspace-mutation", WorkspaceMutation),
-        ("workspace-transaction-plan", WorkspaceTransactionPlan),
-        ("workspace-transaction-record", WorkspaceTransactionRecord),
         ("workspace-diff-entry", WorkspaceDiffEntry),
         ("workspace-diff", WorkspaceDiffDocument),
         ("action-resource", CanonicalActionResource),
@@ -512,7 +458,6 @@ def generate_specs(output: Path) -> None:
         ("container-execution", ContainerExecutionSpec),
         ("managed-egress-binding", ManagedEgressBinding),
         ("container-engine-probe", ContainerEngineProbe),
-        ("host-sandbox-probe", HostSandboxProbe),
         ("mcp-server-identity", McpServerIdentity),
         ("mcp-tool-snapshot", McpToolSnapshot),
         ("mcp-catalog-snapshot", McpCatalogSnapshot),
@@ -535,7 +480,6 @@ def generate_specs(output: Path) -> None:
         ("configuration-diagnostic", ConfigurationDiagnosticReport),
         ("configuration-write-receipt", ConfigurationWriteReceipt),
         ("product-preflight", ProductPreflightReport),
-        ("config-migration-receipt", ConfigMigrationReceipt),
         ("config-audit-event", ConfigAuditEvent),
         ("provider-fallback-decision", ProviderFallbackDecision),
     ):
@@ -574,9 +518,6 @@ def generate_specs(output: Path) -> None:
         output / "native-sandbox-policy-v1.schema.json", NativeSandboxPolicy.model_json_schema()
     )
     write_json(
-        output / "workspace-stored-record-v2.schema.json", WorkspaceStoredRecord.model_json_schema()
-    )
-    write_json(
         output / "workspace-snapshot-v2.schema.json", WorkspaceSnapshotV2.model_json_schema()
     )
     write_json(
@@ -593,17 +534,13 @@ def generate_specs(output: Path) -> None:
         ("workspace-stored-record-v3", WorkspaceStoredRecordV3),
         ("workspace-file-version-v2", WorkspaceFileVersionV2),
         ("workspace-mutation-v2", WorkspaceMutationV2),
-        ("workspace-transaction-plan-v3", WorkspaceTransactionPlanV3),
         ("workspace-transaction-plan-v4", WorkspaceTransactionPlanV4),
-        ("workspace-transaction-record-v3", WorkspaceTransactionRecordV3),
         ("workspace-transaction-record-v4", WorkspaceTransactionRecordV4),
         ("workspace-stored-record-v4", WorkspaceStoredRecordV4),
         ("workspace-diff-v2", WorkspaceDiffDocumentV2),
         ("execution-plan-v3", ExecutionPlanV3),
         ("action-route-plan-v2", ActionRoutePlanV2),
         ("action-route-snapshot-v2", ActionRouteSnapshotV2),
-        ("public-process-output-summary-v2", PublicProcessOutputSummaryV2),
-        ("public-process-output-summary-v3", PublicProcessOutputSummaryV3),
         ("public-process-output-summary-v4", PublicProcessOutputSummaryV4),
     ):
         write_json(output / f"{name}.schema.json", model.model_json_schema())
@@ -646,7 +583,18 @@ def generate_specs(output: Path) -> None:
 
 
 def check_specs(expected: Path) -> list[str]:
-    """校验当前生成集合；额外文件是仍受支持的历史合同，不按陈旧文件删除。"""
+    """把`expected`目录与按当前合同重新生成的集合逐文件比较，返回全部不一致；一致时返回空列表。
+
+    三类不一致：生成器产出而目录里没有的文件（缺少）、两边都有但字节不同的文件（漂移）、目录里有而
+    生成器不产出的文件（多出）。`spec/`只放当前代码写出或读取的格式（ADR 0200）：不再生成的合同
+    连同Schema一起删除，不作为“历史合同”留在目录里。
+
+    Args:
+        expected: 已提交的合同目录，通常是仓库的`spec/`。
+
+    Returns:
+        每条不一致一行的中文说明，按类别、再按相对路径排序；目录不存在或含符号链接时只有一条说明。
+    """
 
     if not expected.is_dir():
         return [f"合同目录不存在：{expected.as_posix()}"]
@@ -674,6 +622,10 @@ def check_specs(expected: Path) -> list[str]:
             f"已提交合同内容漂移：{path}"
             for path in sorted(expected_files.keys() & generated_files.keys())
             if expected_files[path].read_bytes() != generated_files[path].read_bytes()
+        )
+        findings.extend(
+            f"已提交合同多出未生成文件：{path}"
+            for path in sorted(expected_files.keys() - generated_files.keys())
         )
         return findings
 

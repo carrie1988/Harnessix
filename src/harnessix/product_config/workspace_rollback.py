@@ -37,6 +37,8 @@ def authorize_workspace_rollback(
         KernelError: `workspace_rollback_arguments_invalid`，调用参数不符合契约；
             `workspace_rollback_not_owned`，目标不是本会话的成功修改；
             `workspace_rollback_source_invalid`，原修改事务没有完成发布；
+            `workspace_patch_recorded_by_old_version`，原修改由0.10.0b40或更早的版本记录、当前版本
+            无法复核（ADR 0200；网关以固定消息“不能回滚”公开）；
             核对原Route或事务时的其他错误原样抛出。
     """
 

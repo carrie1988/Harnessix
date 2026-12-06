@@ -32318,12 +32318,12 @@
       "version": "0.52.4"
     }
   ],
-  "evidence_index_sha256": "618a23aa4c0ea41cbaac15f522193ce6f0e422c99ae3fb602c6ce7bbf8f09970",
+  "evidence_index_sha256": "4f4d7c1904d35b3eba33c1b22ed9bf3228dc96ce9d6f96bbd7d32f6bfdbe42fa",
   "legal_rights_or_notice_completeness_claimed": false,
-  "lock_sha256": "306369277708fcb7201a3e4fa98cccfacc97e0eeb549a79fdb83f844d13b4526",
+  "lock_sha256": "cd954c2ef6e6105e0e914aa766acb54ef7739111211e652cf66de0b5dd878aee",
   "package_count": 79,
   "policy_sha256": "b57e8551689b01fec2580b2ba390cdab6a667fff808eac4218094a464e10212f",
-  "project_sha256": "a4e59c70c4fbde1c6e8901f1ab8969e4b574f1692289c2d8c729d8e158cbb9d3",
+  "project_sha256": "3f5877b851d8158889ec88680a472fba007ecf92ea816e987dab8a917bf4b80f",
   "root": {
     "license": "AGPL-3.0-only",
     "license_file_sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee",

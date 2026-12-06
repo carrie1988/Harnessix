@@ -371,9 +371,8 @@ class AgentApplicationService:
     async def resume_thread(self, params: ThreadResumeParams) -> ThreadResult:
         """执行`thread/resume`：返回Thread快照，并在后台继续它尚未结束的活动Turn。
 
-        只有快照通过公开数据保护之后才调度后台任务。活动Turn处于`accepted`、`executing_tools`、
-        `waiting_approval`或`waiting_action`时才继续；其他状态（例如`waiting_input`等用户回答）不调
-        度。
+        只有快照通过公开数据保护之后才调度后台任务。活动Turn处于`accepted`、`executing_tools`或
+        `waiting_approval`时才继续；其他状态（例如`waiting_input`等用户回答）不调度。
 
         Args:
             params: 查询参数。
@@ -400,7 +399,6 @@ class AgentApplicationService:
                     TurnStatus.ACCEPTED,
                     TurnStatus.EXECUTING_TOOLS,
                     TurnStatus.WAITING_APPROVAL,
-                    TurnStatus.WAITING_ACTION,
                 }:
                     if self._closed:
                         raise AgentServiceError("server_closing", "服务端正在关闭")

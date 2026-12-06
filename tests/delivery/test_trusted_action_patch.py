@@ -5,24 +5,30 @@ import hashlib
 import json
 import os
 import sqlite3
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.contracts import WorkspaceTransactionRecord
 from harnessix.delivery.planner import _target_kind
+from harnessix.delivery.rollback_action import (
+    WorkspaceRollbackInput,
+    build_workspace_rollback_definition,
+)
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import (
     PRODUCT_ACTION_SOURCE,
     WORKSPACE_PATCH_TOOL,
     WorkspacePatchActionExecutor,
     WorkspacePatchTransactionPlanner,
+    WorkspaceRootResolver,
     build_workspace_patch_definition,
     workspace_patch_descriptor,
 )
@@ -47,7 +53,7 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.patches.contracts import ExactEdit
 from harnessix.product_config.action_composition import (
     build_fixed_product_action_environment,
-    build_workspace_patch_composition,
+    build_product_action_composition,
 )
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -65,11 +71,12 @@ from harnessix.trusted_actions.contracts import (
     CodingActionInvocation,
     build_trusted_tool_binding,
 )
-from harnessix.trusted_actions.router import TrustedActionRouter
+from harnessix.trusted_actions.router import TrustedActionDefinition, TrustedActionRouter
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.contracts import WorkspaceLease
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from tests.agent.helpers import answer
+from tests.support.workspace_transactions import history_reader, patch_context, snapshot_ports
 
 
 def _sha(value: str) -> str:
@@ -138,14 +145,15 @@ def _planned_action(
     ActionRouteSnapshot,
 ]:
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(parent / "plans.db")
-    audit = SQLiteActionAuditStore(parent / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(parent / "delivery")
+    plans = SQLiteExecutionPlanStore(parent / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(parent / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(parent / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     definition = build_workspace_patch_definition(
         transactions,
@@ -188,7 +196,7 @@ def _planned_action(
             arguments=proposal.model_dump(mode="json"),
             idempotency_key=_sha("planned-action" + str(parent)),
         ),
-        environment.context(str(root)),
+        patch_context(environment.context(str(root)), transactions),
     )
     planner = WorkspacePatchTransactionPlanner(transactions, environment.workspace_root)
     planner.prepare(route.plan, proposal)
@@ -289,14 +297,6 @@ def _crlf_edit(root: Path, old_text: str, new_text: str) -> WorkspacePatchInput:
     )
 
 
-def _edit_before_newline_handling(
-    before: bytes, edits: tuple[ExactEdit, ...], *_: object, **__: object
-) -> bytes:
-    """ADR 0141之前的edit语义（只逐字节匹配、new_text原样写入），用来造出升级前保存的事务。"""
-    [edit] = edits
-    return before.replace(edit.old_text.encode(), edit.new_text.encode())
-
-
 async def test_exact_edit_on_a_crlf_file_matches_lf_text_and_keeps_crlf(tmp_path: Path) -> None:
     # 回归（Beta RT-06）：模型发回的多行old_text是LF换行；事务的前后像摘要仍绑定真实字节。
     root = tmp_path / "workspace"
@@ -312,36 +312,6 @@ async def test_exact_edit_on_a_crlf_file_matches_lf_text_and_keeps_crlf(tmp_path
 
     assert outcome.kind == "succeeded"
     assert (root / "app.py").read_bytes() == after.encode()
-    transactions.close()
-    leases.close()
-    plans.close()
-    audit.close()
-
-
-async def test_transaction_recorded_before_newline_handling_still_loads_and_executes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # 升级前保存的事务（如Beta事件726）：单行锚点命中CRLF区，LF的new_text被原样写入后像。
-    # 升级后执行、对账与回滚都会重新核对该事务，必须按当时的语义认得它。
-    root = tmp_path / "workspace"
-    proposal = _crlf_edit(root, "    a = 1", "    a = 1\n    z = 0")
-    recorded_after = CRLF_SOURCE.replace("    a = 1", "    a = 1\n    z = 0")
-
-    with monkeypatch.context() as earlier_release:
-        earlier_release.setattr(
-            "harnessix.delivery.trusted_action.apply_exact_edits", _edit_before_newline_handling
-        )
-        router, _, planner, plans, audit, transactions, leases, route = _planned_action(
-            root, tmp_path, proposal
-        )
-    [mutation] = transactions.load(route.plan.execution.plan_id).plan.mutations
-    assert mutation.after.sha256 == _sha(recorded_after)
-
-    assert planner.load(route.plan, proposal).plan.mutations == (mutation,)
-    outcome = await router.execute(route.plan.execution.plan_id)
-
-    assert outcome.kind == "succeeded"
-    assert (root / "app.py").read_bytes() == recorded_after.encode()
     transactions.close()
     leases.close()
     plans.close()
@@ -460,23 +430,23 @@ def test_workspace_patch_public_schemas_match_runtime_contracts() -> None:
     )
 
 
-async def test_workspace_patch_legacy_approval_is_not_rebound_or_executed(
+async def test_workspace_patch_approval_under_another_contract_is_not_rebound_or_executed(
     tmp_path: Path,
 ) -> None:
-    """旧公开合同的真实持久批准不能被新Descriptor重绑定或执行。"""
+    """另一个工具合同版本下真实持久的批准，不能被当前Descriptor重绑定或执行。"""
 
     root = tmp_path / "workspace"
     (root / "src").mkdir(parents=True)
     (root / "tests").mkdir()
     (root / "src/modified.py").write_bytes(b"old\n")
     (root / "tests/deleted.txt").write_bytes(b"remove\n")
-    legacy = ToolDescriptor.model_validate_json(
-        (
-            Path(__file__).parent / "fixtures/workspace-patch-descriptor-pre-discovery-v1.json"
-        ).read_bytes()
+    # 只换版本号的同名Descriptor：工具指纹随之不同，代表批准之后工具合同发生了变化。
+    other_contract = workspace_patch_descriptor().model_copy(
+        update={"version": "harnessix.workspace-patch/other-contract"}
     )
+    assert tool_fingerprint(other_contract) != tool_fingerprint(workspace_patch_descriptor())
     old, _, _, plans, audit, transactions, leases, route = _planned_action(
-        root, tmp_path, _proposal(), descriptor=legacy
+        root, tmp_path, _proposal(), descriptor=other_contract
     )
     plan_id = route.plan.execution.plan_id
     approval = old.approval(plan_id)
@@ -485,7 +455,10 @@ async def test_workspace_patch_legacy_approval_is_not_rebound_or_executed(
     original_transaction = transactions.load(plan_id)
     environment = build_fixed_product_action_environment(root)
     current = TrustedActionRouter(
-        plans=plans, audit=audit, workspace_root=environment.workspace_root
+        plans=plans,
+        audit=audit,
+        workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     current.register(
         build_workspace_patch_definition(transactions, leases, environment.workspace_root)
@@ -494,7 +467,9 @@ async def test_workspace_patch_legacy_approval_is_not_rebound_or_executed(
         await current.execute(plan_id)
     assert changed.value.code == "trusted_tool_contract_changed"
     with pytest.raises(KernelError) as old_invocation:
-        current.plan(route.plan.invocation, environment.context(str(root)))
+        current.plan(
+            route.plan.invocation, patch_context(environment.context(str(root)), transactions)
+        )
     assert old_invocation.value.code == "trusted_tool_contract_changed"
     # 保持原Invocation ID但换成新指纹，仍不能覆盖已持久的旧批准与计划。
     with pytest.raises(KernelError) as rebound:
@@ -505,7 +480,7 @@ async def test_workspace_patch_legacy_approval_is_not_rebound_or_executed(
                     "tool_fingerprint": tool_fingerprint(workspace_patch_descriptor()),
                 }
             ),
-            environment.context(str(root)),
+            patch_context(environment.context(str(root)), transactions),
         )
     assert rebound.value.code == "action_invocation_conflict"
     assert current.status(plan_id) == original_route
@@ -537,19 +512,20 @@ async def test_agent_patch_review_approval_delivery_and_artifact_are_one_bound_c
 
     artifacts = SQLiteArtifactStore(sessions, fault=lose_first_review_confirmation)
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(tmp_path / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     provider = ScriptedProvider([_action_step(proposal), answer("修改完成")])
 
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        composition = build_workspace_patch_composition(
+        composition = build_product_action_composition(
             build_product_action_config(),
             environment,
             router,
@@ -674,14 +650,15 @@ async def test_review_committed_before_session_approval_is_not_readable(
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     artifacts = SQLiteArtifactStore(sessions)
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(tmp_path / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     injected = False
 
@@ -692,7 +669,7 @@ async def test_review_committed_before_session_approval_is_not_readable(
             raise RuntimeError("模拟Review提交后Session提交前退出")
 
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        composition = build_workspace_patch_composition(
+        composition = build_product_action_composition(
             build_product_action_config(),
             environment,
             router,
@@ -744,17 +721,18 @@ def test_disabled_patch_is_omitted_without_router_binding(tmp_path: Path) -> Non
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     artifacts = SQLiteArtifactStore(sessions)
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
     leases = WorkspaceLeaseStore(tmp_path / "leases.db")
     router = TrustedActionRouter(
         plans=plans,
         audit=audit,
         workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
 
-    composition = build_workspace_patch_composition(
+    composition = build_product_action_composition(
         build_product_action_config(workspace_patch_enabled=False),
         environment,
         router,
@@ -768,6 +746,77 @@ def test_disabled_patch_is_omitted_without_router_binding(tmp_path: Path) -> Non
     assert composition.report.capabilities[0].status == "omitted"
     assert composition.report.capabilities[0].reason_code == "disabled"
     assert router.bindings() == ()
+    transactions.close()
+    leases.close()
+    plans.close()
+    audit.close()
+
+
+@pytest.mark.parametrize(
+    ("build_definition", "arguments"),
+    [
+        (build_workspace_patch_definition, _proposal()),
+        (build_workspace_rollback_definition, WorkspaceRollbackInput(transaction_id=uuid4())),
+    ],
+    ids=["patch", "rollback"],
+)
+def test_resolution_without_parent_history_port_is_refused(
+    tmp_path: Path,
+    build_definition: Callable[
+        [SQLiteWorkspaceTransactionStore, WorkspaceLeaseStore, WorkspaceRootResolver],
+        TrustedActionDefinition,
+    ],
+    arguments: BaseModel,
+) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    environment = build_fixed_product_action_environment(root)
+    transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    leases = WorkspaceLeaseStore(tmp_path / "leases.db")
+    definition = build_definition(transactions, leases, environment.workspace_root)
+
+    with pytest.raises(KernelError) as refused:
+        definition.resolve(arguments, environment.context(str(root)))
+
+    assert refused.value.code == "workspace_closure_unavailable"
+    transactions.close()
+    leases.close()
+
+
+def test_router_without_parent_history_port_saves_no_patch_route(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    environment = build_fixed_product_action_environment(root)
+    transactions = SQLiteWorkspaceTransactionStore(tmp_path / "delivery")
+    plans = SQLiteExecutionPlanStore(tmp_path / "plans.db", read_blob=history_reader(transactions))
+    audit = SQLiteActionAuditStore(tmp_path / "audit.db", read_blob=history_reader(transactions))
+    leases = WorkspaceLeaseStore(tmp_path / "leases.db")
+    router = TrustedActionRouter(
+        plans=plans, audit=audit, workspace_root=environment.workspace_root
+    )
+    router.register(
+        build_workspace_patch_definition(transactions, leases, environment.workspace_root)
+    )
+    descriptor = workspace_patch_descriptor()
+    invocation = CodingActionInvocation(
+        invocation_id=uuid4(),
+        source="builtin",
+        source_id=PRODUCT_ACTION_SOURCE,
+        tool=descriptor.name,
+        tool_version=descriptor.version,
+        tool_fingerprint=tool_fingerprint(descriptor),
+        arguments=_proposal().model_dump(mode="json"),
+        idempotency_key=_sha("no-parent-history"),
+    )
+
+    with pytest.raises(KernelError) as refused:
+        router.plan(invocation, environment.context(str(root)))
+
+    # Resolver的内部码不在公开码表里，Router按固定合同公开为action_plan_failed。
+    assert refused.value.code == "action_plan_failed"
+    with pytest.raises(KernelError) as missing:
+        audit.load(invocation.invocation_id)
+    assert missing.value.code == "action_route_not_found"
     transactions.close()
     leases.close()
     plans.close()

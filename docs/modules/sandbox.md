@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 17
+version: 18
 code_revision: 7b35b73536861a2991e39984268b2a83dca10b41
 owners:
   - core
@@ -36,6 +36,13 @@ supersedes: []
 ---
 
 # Sandbox模块设计
+
+## 当前增量：删除第一版宿主沙箱探测`HostSandboxProbe`（Beta删除兼容代码）
+
+- `capabilities.HostSandboxProbe`、`probe_host_sandbox`及其Seatbelt/bubblewrap预检（`_BackendPreflight`等）已于2026-11-30删除，
+  同时删除`spec/host-sandbox-probe-v1.schema.json`与对应测试。它被`native_contracts.HostSandboxProbeV2`
+  （[`native_probe.py`](../../src/harnessix/sandbox/native_probe.py)）取代后，产品不再读写它，只剩生成器与测试引用。
+- 变更设计见[Beta删除兼容代码（第一批）](../changes/beta-compat-removal-batch-q.md)。
 
 ## 当前增量：bubblewrap在仓库子目录工作区里遮盖`.env*`（0.10.0b64）
 
@@ -261,7 +268,7 @@ Egress Gateway拥有选择性网络授权。任何一个依赖证据不匹配都
 |---:|---|---|---|
 | 1 | [`contracts.py`](../../src/harnessix/sandbox/contracts.py) | `SandboxContract`、Network/Profile/Command/Execution模型 | 理解严格字段、版本、自摘要和跨字段不变量 |
 | 2 | [`planner.py`](../../src/harnessix/sandbox/planner.py) | `build_container_*` | 理解如何从受信输入构建自摘要对象并归一错误 |
-| 3 | [`capabilities.py`](../../src/harnessix/sandbox/capabilities.py) | `ContainerEngineProbe`、`HostSandboxProbe`、Probe函数 | 理解Requested与Effective Evidence |
+| 3 | [`capabilities.py`](../../src/harnessix/sandbox/capabilities.py) | `ContainerEngineProbe`、Probe函数 | 理解Requested与Effective Evidence |
 | 4 | [`network.py`](../../src/harnessix/sandbox/network.py) | `resolve_network_policy`、`authorized_addresses` | 理解域名/CIDR、DNS固定、TTL和私网规则 |
 | 5 | [`egress.py`](../../src/harnessix/sandbox/egress.py) | `ManagedEgressGateway`、TLS解析 | 理解CONNECT、SNI、连接和流量预算 |
 | 6 | [`network_isolation.py`](../../src/harnessix/sandbox/network_isolation.py) | `attest_internal_network` | 理解Internal Network与唯一Gateway证明 |
@@ -327,7 +334,6 @@ Network生命周期也不由Builder创建。
 | `ContainerCommandSpec` | `harnessix.container-command/v1` | argv和Profile Digest | 是 |
 | `ContainerExecutionSpec` | `harnessix.container-execution/v1` | Command、Process Spec、Owner Capability | 是 |
 | `ContainerEngineProbe` | `harnessix.container-engine-probe/v1` | 平台、Engine、版本、二进制身份、Rootless | 是 |
-| `HostSandboxProbe` | `harnessix.host-sandbox-probe/v1` | 平台、Backend、可用性、身份、原因 | 是 |
 | `ManagedEgressBinding` | 由Schema命名为v1，无显式`spec_version`字段 | Network、Proxy、Policy/Gateway/Attestation Digest | 自身无总Digest |
 
 所有上述Schema由[`scripts/generate_specs.py`](../../scripts/generate_specs.py)生成到
@@ -348,7 +354,7 @@ Validator的对象。Builder会复核关键Plan/Profile/Command字段，却不�
 | 等级 | 合同含义 | 当前实现 | 当前不能宣称 |
 |---|---|---|---|
 | `host_guarded` | Host执行加Permission/Approval/Process Owner | Execution/Process模块可表达；Sandbox包不物化Host命令 | 文件、网络或同UID强隔离 |
-| `host_sandboxed` | Seatbelt/Bubblewrap等Host OS机制 | `probe_host_sandbox`只提供预检与证据 | 已有可执行Adapter、完整策略或Windows Native Strong |
+| `host_sandboxed` | Seatbelt/Bubblewrap等Host OS机制 | `native_probe`产出`HostSandboxProbeV2`，原生沙箱后端见ADR 0111 | 已有可执行Adapter、完整策略或Windows Native Strong |
 | `container_strong` | 固定Container配置和网络策略 | Docker/Podman兼容CLI Builder与Process Runtime已实现 | 抵御Daemon/内核、三平台发布完成或所有Tool默认接线 |
 
 ### 9.2 失败关闭
@@ -1149,7 +1155,6 @@ Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计�
 | 符号 | 生命周期/状态 | 直接依赖 | 并发/取消 | 不变量 | 禁止职责 |
 |---|---|---|---|---|---|
 | `ContainerEngineProbe` | 不可变一次探测证据 | Platform、Engine CLI | 同步；每命令15秒 | Digest匹配，Available恒True | 不代表持续健康 |
-| `HostSandboxProbe` | 不可变一次预检证据 | Seatbelt/Bwrap | 同步；5秒 | Backend/Available/Identity成对 | 不执行真实工作负载 |
 | `NetworkPolicySnapshot` | TTL内不可变授权快照 | DNS Resolver | 同步 | Domain Resolution完整唯一、Digest匹配 | 不自动刷新DNS |
 | `ManagedEgressGateway` | 长生命周期asyncio连接处理器 | Snapshot、Connector | 每连接异步；内部双流Task | 只接收Selective Policy | 不创建Network或Gateway Container |
 | `ContainerSandboxProfile` | 不可变内容配置 | Network Snapshot、Limits | 无I/O | 固定镜像、Selective Gateway配对、Digest | 不保存Secret值或宿主Path |
@@ -1299,8 +1304,7 @@ handle_connect(request):
 | 设计元素 | 源码 | 关键符号 | 测试 | 测试符号/证明 |
 |---|---|---|---|---|
 | 严格合同与Digest | [`contracts.py`](../../src/harnessix/sandbox/contracts.py) | `SandboxContract`及四个Digest函数 | [`test_network.py`](../../tests/sandbox/test_network.py)、[`test_container.py`](../../tests/sandbox/test_container.py) | 构造和漂移负例 |
-| Host Probe | [`capabilities.py`](../../src/harnessix/sandbox/capabilities.py) | `probe_host_sandbox` | [`test_capabilities.py`](../../tests/sandbox/test_capabilities.py) | `test_host_sandbox_probe_only_advertises_backend_after_preflight` |
-| Container Probe | 同上 | `probe_container_engine` | [`test_capabilities.py`](../../tests/sandbox/test_capabilities.py) | Security Evidence、非法响应、Timeout不重试 |
+| Container Probe | [`capabilities.py`](../../src/harnessix/sandbox/capabilities.py) | `probe_container_engine` | [`test_capabilities.py`](../../tests/sandbox/test_capabilities.py) | Security Evidence、非法响应、Timeout不重试 |
 | Domain规范 | [`contracts.py`](../../src/harnessix/sandbox/contracts.py) | `canonical_domain`、`NetworkDestination` | [`test_network.py`](../../tests/sandbox/test_network.py) | `test_domain_rules_require_canonical_exact_hostname` |
 | DNS固定/TTL | [`network.py`](../../src/harnessix/sandbox/network.py) | `resolve_network_policy`、`authorized_addresses` | [`test_network.py`](../../tests/sandbox/test_network.py) | `test_resolution_is_pinned_sorted_and_expires` |
 | 私网拒绝 | 同上 | `_allowed_address` | 同上 | `test_private_dns_answer_requires_explicit_restricted_policy` |
@@ -1468,6 +1472,7 @@ Sandbox构造逻辑，但只接收平台Owner能力证明，不创建Process Lea
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 18 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除被`HostSandboxProbeV2`取代、产品不再读写的第一版宿主沙箱探测`HostSandboxProbe`、`probe_host_sandbox`及其预检，连同`spec/host-sandbox-probe-v1.schema.json`与对应测试 |
 | 17 | `e2d758ef` 增量 | 2026-11-18 | `native_policy.darwin_user_temp_dir`：Seatbelt另放行macOS用户临时目录的写入（ADR 0111第2版，Beta Issue #44） |
 | 16 | `0fe07db5` 增量 | 2026-11-14 | macOS Seatbelt下沙箱内命令的`JAVA_TOOL_OPTIONS`追加`-Djava.io.tmpdir=<私有TMPDIR>`（`native_policy.sandbox_environment`的`jvm_temporary_directory`）：macOS上的JVM不读TMPDIR，默认临时目录在写入范围之外；不扩大写入范围（Beta Issue #25） |
 | 15 | `31428e52` 增量 | 2026-11-13 | 沙箱外命令另继承常见开发工具的非机密设置（`native_policy._HOST_TOOL_SETTINGS`，只认完整名字），沙箱内不继承（Beta Issue #20） |

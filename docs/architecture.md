@@ -1,7 +1,7 @@
 ---
 doc_type: system-architecture
 status: current
-version: 88
+version: 89
 code_revision: d5c572aff2fedae11d25fd1b0e8a4ca41062a8d2
 owners:
   - core
@@ -89,8 +89,6 @@ related_tests:
   - tests/delivery/test_trusted_action_patch.py
   - tests/delivery/test_filesystem.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/governance/test_legacy_action_archive.py
-  - tests/agent/test_legacy_process_compatibility.py
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
 supersedes: []
@@ -401,8 +399,8 @@ exact lease和稳定远端Ref，响应丢失后只`ls-remote`对账。
 | Session结果提交丢确认 | 读取原Plan/Audit/效果后补投影 | 创建第二个Action或Process |
 | Workspace漂移 | 执行前失败关闭 | 使用已失效审批继续写入 |
 | Process清理失败 | 显式cleanup_failed/unknown | 把非零退出与清理失败混为一谈 |
-| 旧Process Session恢复 | `legacy_process_state_archived`且不写库 | 启动已删除Worker或伪造失败终态 |
-| 旧Effect Journal | 离线只读检查/归档 | 当前产品自动导入或消费READY记录 |
+| 较早版本的Session（含旧Process等待） | 启动前以`product_state_version_unsupported`拒绝且不写库（ADR 0200） | 启动已删除Worker或伪造失败终态 |
+| 旧Effect Journal | 不读取；需要时用删除前的Git Revision只读归档（[历史手册](operations/legacy-action-archive.md)） | 当前产品自动导入或消费READY记录 |
 
 ## 13. 安全与信任边界
 
@@ -463,7 +461,7 @@ flowchart LR
 |---|---|---|
 | `agent` | Turn状态机、调度、审批、取消与恢复 | session/models/context/tools/trusted_actions |
 | `app_server` | Agent应用服务与stdio生命周期 | protocol/agent |
-| `artifacts` | 有界正文、归属、分页、TTL | session/tools/patches |
+| `artifacts` | 有界正文、归属、分页、TTL | session/thread/processes |
 | `context` | Source、预算、视图和Compaction | agent/models |
 | `delivery` | Workspace事务和Git交付 | workspace/execution |
 | `domain` | 最小共享值类型与错误信号 | 无基础设施下游 |
@@ -472,7 +470,7 @@ flowchart LR
 | `mcp` | 受管连接、目录和Tool Action | trusted_actions |
 | `models` | Provider合同、适配器与用量 | 外部SDK |
 | `observability` | Trace/Metric/日志抽象与OTel | 可选OTel SDK |
-| `patches` | Patch提案、Review、桥接和Diff | agent/artifacts/delivery |
+| `patches` | 精确编辑算法`apply_exact_edits`与`ExactEdit`合同（ADR 0200删除受管副本Patch的历史合同） | domain/tools |
 | `processes` | 固定Host Runtime与跨平台Supervisor/Owner | execution/workspace/secrets |
 | `product_config` | 配置、Preflight、产品组合和Action Catalog | 全部产品能力 |
 | `product_ui` | TUI状态、Controller和子进程Client | sdk |
@@ -547,9 +545,7 @@ recover_route(route):
 4. [Trusted Action Router](../src/harnessix/trusted_actions/router.py)、[Execution Plan](../src/harnessix/execution/contracts.py)；
 5. [Process Supervisor](../src/harnessix/processes/supervisor.py)、[Workspace](../src/harnessix/workspace/)与
    [Delivery](../src/harnessix/delivery/)；
-6. [产品收敛门禁](../tests/governance/test_product_runtime_convergence.py)、
-   [历史Session兼容](../tests/agent/test_legacy_process_compatibility.py)和
-   [旧库归档测试](../tests/governance/test_legacy_action_archive.py)；
+6. [产品收敛门禁](../tests/governance/test_product_runtime_convergence.py)；
 7. [工程Eval v1数据定义](../benchmarks/taskpacks/harnessix-engineering-v1/definition.json)、
    [当前v2数据定义](../benchmarks/taskpacks/harnessix-engineering-v2/definition.json)、
    [确定性生成器](../scripts/generate_engineering_task_pack.py)和
@@ -578,6 +574,7 @@ recover_route(route):
 
 | 版本 | Revision | 日期 | 变更 |
 |---:|---|---|---|
+| 89 | ADR 0200增量 | 2026-11-30 | 源码包边界表：`patches`只剩精确编辑算法与`ExactEdit`，`artifacts`不再依赖`patches` |
 | 77 | `33fcf02a5dc7b9a4fc6ca6afaa0956b47180b2d6` | 2026-09-22 | 修复Action恢复扫描的Session初始化顺序；0.9.3c由CI 35691402329六实例验收关闭 |
 | 76 | `0bc942bce8aeb22747a06515732936d1a312cd02` | 2026-09-20 | 0.9.3c在唯一Coding Agent组合根增加双层Action Owner、持久Operation Deadline、只对账恢复与跨Store完整性扫描；独立HTTP/Worker保持删除 |
 | 75 | `cb3f3ea834624d5a8f84396952eba212650065d1` | 2026-09-20 | 0.9.3b在单一Coding Agent内部增加Session共库低敏容量、不可变Plan、保守禁删、批次崩溃恢复和Plan绑定备份/Restore；不新增服务或自动Vacuum |

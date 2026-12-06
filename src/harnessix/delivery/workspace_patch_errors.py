@@ -297,6 +297,25 @@ def unsafe_full_replace_error(new_bytes: int, current_bytes: int) -> WorkspacePa
     )
 
 
+# 0.10.0b40及更早版本记录的edit事务无法按当前语义复核时的错误码（ADR 0200）。回滚的规划上下文、
+# 补丁执行与对账都公开这个码，用户与模型看到的是“旧版本创建、无法回滚”，而不是笼统的内部失败。
+EDIT_RECORDED_BY_OLD_VERSION = "workspace_patch_recorded_by_old_version"
+
+
+def edit_recorded_by_old_version_error() -> KernelError:
+    """构造“这次修改由旧版本记录、当前版本无法复核”的错误。
+
+    Returns:
+        错误码为`workspace_patch_recorded_by_old_version`的`KernelError`，由调用方抛出。它不是
+        `_LocatedPatchRejection`：不是模型能改正的规划拒绝，网关不会把它当作可重发的失败结果。
+    """
+    return KernelError(
+        EDIT_RECORDED_BY_OLD_VERSION,
+        "这次修改由 0.10.0b40 或更早的版本记录，当前版本无法复核它，不能回滚或继续处理；"
+        "工作区文件没有被改动",
+    )
+
+
 @contextmanager
 def locating_patch_file(index: int) -> Iterator[None]:
     """块内抛出的Patch拒绝记下所属files下标（已定位的不覆盖），模型据此只改出错的一项。

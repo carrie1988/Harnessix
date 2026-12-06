@@ -24,10 +24,10 @@ from harnessix.thread.models import (
     Budget,
     Item,
     ItemStatus,
-    PatchEffect,
     TextContent,
     ToolCallContent,
     ToolResultContent,
+    TrustedActionEffect,
     Turn,
     TurnStatus,
     Usage,
@@ -83,7 +83,7 @@ def tool_pair(
     *,
     output: object = None,
     effect: EffectClass = EffectClass.READ_ONLY,
-    patch: PatchEffect | None = None,
+    effect_evidence: TrustedActionEffect | None = None,
 ) -> tuple[Item, Item]:
     tool_call = call(tool, effect)
     return (
@@ -93,7 +93,8 @@ def tool_pair(
                 call_id=tool_call.call_id,
                 outcome="succeeded",
                 output=output,
-                patch=patch,
+                action_id=None if effect_evidence is None else effect_evidence.plan_id,
+                trusted_action=effect_evidence,
             )
         ),
     )
@@ -108,13 +109,8 @@ def completed_turn(*, changed_path: str = CHANGED_PATH, ordered: bool = True) ->
     patch = tool_pair(
         "apply_patch",
         effect=EffectClass.NON_IDEMPOTENT_WRITE,
-        patch=PatchEffect(
-            workspace_id=uuid4(),
-            plan_id=uuid4(),
-            request_id=SHA,
-            approval_fingerprint=SHA,
-            state="applied",
-            origin="execution",
+        effect_evidence=TrustedActionEffect(
+            plan_id=uuid4(), plan_fingerprint=SHA, state="succeeded", origin="execution"
         ),
     )
     passed = tool_pair(

@@ -26,6 +26,7 @@ from harnessix.product_config.preflight.runner import run_product_preflight
 from harnessix.product_ui.cli import (
     _action_config,
     _chain_pricing,
+    _cleanup_command,
     _default_config,
     _default_state_directory,
     _preflight_request,
@@ -92,7 +93,7 @@ def approval_policy(mode: ApprovalMode) -> ApprovalPolicy:
         """按审批模式、审批种类与工具名决定一个请求；`tool`为`None`时不视为沙箱内进程。"""
         if mode == "manual":
             return None
-        if content.approval_type in ("patch", "patch_batch"):
+        if content.approval_type == "patch_batch":
             return "approved"
         sandboxed = tool is not None and tool.startswith(_SANDBOXED_PROCESS_TOOL_PREFIXES)
         if mode == "auto" and content.approval_type == "process" and sandboxed:
@@ -517,12 +518,12 @@ def _prepare(arguments: argparse.Namespace) -> _Launch | None:
         启动参数；未就绪时为`None`，调用方以`EXIT_NOT_READY`退出。
     """
 
-    preflight = run_product_preflight(
-        _preflight_request(arguments, mode="startup", require_tui=False)
-    )
+    request = _preflight_request(arguments, mode="startup", require_tui=False)
+    preflight = run_product_preflight(request)
     config = Path(arguments.config).absolute() if arguments.config else _default_config()
     if not preflight.ready:
-        print(startup_failure_text(preflight, config), file=sys.stderr)
+        cleanup = _cleanup_command(arguments, request)
+        print(startup_failure_text(preflight, config, cleanup_command=cleanup), file=sys.stderr)
         return None
     workspace = _workspace(arguments.workspace)
     state_root = (

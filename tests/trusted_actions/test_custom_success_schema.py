@@ -116,9 +116,11 @@ async def test_declared_contract_and_original_hash_are_both_required(tmp_path, d
 
 @pytest.mark.parametrize("read_only", [True, False])
 @pytest.mark.parametrize("terminal", [True, False])
-async def test_contract_change_can_only_observe_original_confirmed_effect(
+async def test_contract_change_rejects_recovery_without_touching_the_route(
     tmp_path, read_only, terminal
 ):
+    # Tool合同变化后，原调用（无论Route是否已有终态）都以trusted_tool_contract_changed拒绝，
+    # 不读取、不改写Route，也不执行或对账（ADR 0200删除了旧custom终态的兼容投影）。
     root = tmp_path / "workspace"
     root.mkdir()
     (root / "file.txt").write_text("unchanged")
@@ -157,7 +159,7 @@ async def test_contract_change_can_only_observe_original_confirmed_effect(
             turn,
             call,
             request,
-            ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="migration-test"),
+            ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="reviewer"),
         )
     if terminal:
         await actions.execute(route.plan.execution.plan_id)
@@ -169,14 +171,9 @@ async def test_contract_change_can_only_observe_original_confirmed_effect(
     second = FakeExecutor(ActionExecutionOutcome(kind="succeeded"))
     replacement, reopened, plans, audit = build_gateway(root, second, tool=new)
     try:
-        if terminal:
-            result = await replacement.recover(thread, turn, call, approved, CancelToken())
-            assert result.output is None and result.trusted_action.state == "succeeded"
-            assert result.trusted_action.plan_fingerprint == route.plan.fingerprint
-        else:
-            with pytest.raises(KernelError) as caught:
-                await replacement.recover(thread, turn, call, approved, CancelToken())
-            assert caught.value.code == "trusted_tool_contract_changed"
+        with pytest.raises(KernelError) as caught:
+            await replacement.recover(thread, turn, call, approved, CancelToken())
+        assert caught.value.code == "trusted_tool_contract_changed"
         assert reopened.events(route.plan.execution.plan_id) == before
         assert second.calls == second.reconciliations == 0
         assert first.calls == int(terminal)

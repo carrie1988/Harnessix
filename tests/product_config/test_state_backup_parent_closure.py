@@ -87,7 +87,6 @@ def _schema(root: Path, path: str, version: str) -> None:
         ("action-audit.db", "3"),
         ("execution-plans.db", "1"),
         ("execution-plans.db", "2"),
-        ("workspace-transactions/transactions.db", "1"),
         ("workspace-transactions/transactions.db", "2"),
         ("workspace-transactions/transactions.db", "3"),
         # Schema4：保留文件权限代际的账本（ADR 0068第2版）。
@@ -109,6 +108,9 @@ def test_exact_schema_admission_is_readonly(schema_root: Path, path: str, versio
         ("execution-plans.db", "0"),
         ("execution-plans.db", "3"),
         ("workspace-transactions/transactions.db", "0"),
+        # ADR 0200：存储版本"1"只由旧版本写入；完整核验在Schema核对之前已按旧数据拒绝它
+        # （`product_backup_state_version_unsupported`），走到Schema核对时按不一致处理。
+        ("workspace-transactions/transactions.db", "1"),
         ("workspace-transactions/transactions.db", "5"),
         ("product-config.db", "2"),
         (PROCESS_DATABASE, "1"),

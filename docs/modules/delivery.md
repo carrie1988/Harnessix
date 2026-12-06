@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 66
-code_revision: f55a206d5609867665323e554cfe89f929495556
+version: 72
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
   - delivery
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
   - docs/adr/0065-platform-capability-ports-and-execution-plan.md
@@ -19,6 +20,7 @@ related_adrs:
   - docs/adr/0137-create-with-missing-parent-directories.md
   - docs/adr/0141-newline-aware-exact-edits.md
 related_tests:
+  - tests/delivery/test_trusted_action_patch.py
   - tests/product_config/test_patch_key_certificate_files.py
   - tests/delivery/test_key_certificate_patch_policy.py
   - tests/delivery/test_windows_short_names.py
@@ -36,7 +38,6 @@ related_tests:
   - tests/delivery/test_store.py
   - tests/delivery/test_diff.py
   - tests/delivery/test_filesystem.py
-  - tests/delivery/test_rollback_binding.py
   - tests/product_config/test_preflight.py
   - tests/trusted_actions/test_schemas.py
   - tests/governance/test_product_runtime_convergence.py
@@ -44,6 +45,75 @@ supersedes: []
 ---
 
 # Delivery模块设计
+
+## 当前增量：补丁与回滚只按父目录历史规划（ADR 0200）
+
+- [`trusted_action.resolve_workspace_patch`](../../src/harnessix/delivery/trusted_action.py)与
+  [`rollback_action.resolve_workspace_rollback`](../../src/harnessix/delivery/rollback_action.py)删除`parent_closure`参数：
+  每个目标一项写资源，另有根目录`.`的读资源，父目录由快照的父目录历史覆盖；不再有逐级声明父目录读资源、
+  捕获第1代快照的分支。产品装配（`action_composition._product_call_context`）总是把Router的父目录历史端口
+  接到这两个工具的规划上下文上，b1–b63的产品从未走到这个分支。
+- 两个工具的Resolver先调用`trusted_action.require_parent_history`：规划上下文没有父目录历史端口（宿主装配不完整）
+  时以`workspace_closure_unavailable`拒绝，不声明资源、不读工作区、不保存Route。这个码不在Resolver的公开码表里，
+  经Router规划时公开为`action_plan_failed`，公开合同不变。
+- [`action_transaction_planning`](../../src/harnessix/delivery/action_transaction_planning.py)对冻结第1代快照的Route
+  报`delivery_plan_invalid`的检查保留为防御性复核。
+- 测试：`tests/delivery/test_trusted_action_patch.py`验证没有父目录历史端口的规划上下文在解析时被拒绝、Router不保存
+  Route，补丁与回滚的Resolver各有一例。
+
+## 当前增量：事务领域只保留当前代际（ADR 0200）
+
+- 当前写入的只有两代：补丁与回滚经[`planner_v2.prepare_workspace_transaction_v2`](../../src/harnessix/delivery/planner_v2.py)
+  规划Plan v2（带父目录历史的Snapshot v2），涉及0644/0755以外的权限时是保留权限的Plan v4；账本行是装领域v2的
+  `stored-record/v3`壳或装领域v4的`stored-record/v4`壳。产品Router自0.10.0b1之前（`d7e8668a`，2026-10-06）起总是
+  提供父目录历史端口，b1–b63写下的事务都是这两代。存储版本"2"（新库）、"3"（第一条v2记录）、"4"（第一条v4
+  记录）都由当前版本写入，照常接受。
+- 删除第1版规划器`planner.prepare_workspace_transaction`（第1代快照，把每级父目录列为快照资源）及其
+  `_snapshot_requests`、`_build_plan`；`planner.py`只保留两代共用的输入输出类型、路径检查与前后像计算。
+  [`action_transaction_planning`](../../src/harnessix/delivery/action_transaction_planning.py)遇到冻结第1代快照的
+  Route在读取工作区之前以`delivery_plan_invalid`拒绝；没有父目录历史端口的规划此后已在解析阶段拒绝，见本文开头的增量。
+- 删除只由第1版规划器产生的保留权限代际Plan v3、Record v3；`stored-record/v4`壳的`domain_spec_version`只能是v4。
+  [`workspace_record_codec`](../../src/harnessix/delivery/workspace_record_codec.py)只登记壳v3、v4与领域v2、v4：
+  装领域v1的`stored-record/v2`壳、装领域v3的v4壳与整条内联的记录一样按`delivery_store_corrupt`报告。
+  第1版的`WorkspaceTransactionPlan`/`Record`与`WorkspaceStoredRecord`只作为当前代际的基类保留，字段不变。
+- `new_transaction_record`只接受v2/v4计划，`transition_transaction_record`对第1版记录抛出`ValueError`；
+  [`filesystem._prepare_publication`](../../src/harnessix/delivery/filesystem.py)只按父目录历史复核来源快照，
+  [`parent_directories.planned_new_directories`](../../src/harnessix/delivery/parent_directories.py)只从父目录历史推导
+  补建的目录。
+- 删除5个Schema：`workspace-transaction-plan-v1`、`-v3`，`workspace-transaction-record-v1`、`-v3`，
+  `workspace-stored-record-v2`；`workspace-stored-record-v4`的`domain_spec_version`由两个枚举值收窄为v4。
+  当前写入的字节不变。
+- 启动前预检与停机备份都按记录形状把这些旧记录报告为旧数据（`product_state_version_unsupported`、
+  `product_backup_state_version_unsupported`），见[Product Config模块设计](product-config.md)。
+- 测试夹具改用当前规划器（[`tests/support/workspace_transactions.py`](../../tests/support/workspace_transactions.py)），
+  测试里的Router、执行计划库与审计库按产品装配接上父目录历史端口；只验证第1代的用例删除，两代参数化的用例
+  只保留当前一代。
+
+## 当前增量：事务库只读取当前格式（ADR 0200）
+
+- [`workspace_store_schema`](../../src/harnessix/delivery/workspace_store_schema.py)只接受存储版本"2"～"4"：
+  0.10.0b1之前的"1"不再在可写打开时升级为"2"，读写与只读打开都以`delivery_store_version`拒绝，库保持原样；
+  `admit_*`的版本前移条件同步去掉"1"。
+- [`workspace_record_codec._parse_stored_payload`](../../src/harnessix/delivery/workspace_record_codec.py)只按
+  `spec_version`解析物理壳：0.10.0b1之前整条内联在行里、没有壳的第1版记录（无`spec_version`或为
+  `harnessix.workspace-transaction-record/v1`）按`delivery_store_corrupt`报告，`DecodedWorkspaceRecord.references`
+  至少含计划引用。产品启动前的旧数据预检已把这两种情形报告为`product_state_version_unsupported`；停机备份也按
+  记录形状识别，以`product_backup_state_version_unsupported`拒绝（见本文开头的增量）。
+- 删除不再生成的历史Schema `spec/workspace-patch-input-v1.schema.json`：代码里没有它的读取方。
+
+## 当前增量：删除不被产品调用的宿主回滚API`build_rollback`
+
+- `WorkspaceTransactionRuntime.build_rollback`及其`_build_rollback`、`_rollback_targets`、`_plan_rollback`只有测试调用；
+  产品回滚一直经[`rollback_action`](../../src/harnessix/delivery/rollback_action.py)（`rollback_workspace_patch`）。
+  2026-11-30按负责人“没有调用方的死代码删除”的决定删除，连同只测它的`tests/delivery/test_rollback_binding.py`。
+- 原先借它构造逆向事务的发布测试（父闭包容量、Windows原生创建/替换/删除）改为直接按原前像规划逆向事务，
+  覆盖的发布路径不变。变更设计见[Beta删除兼容代码（第一批）](../changes/beta-compat-removal-batch-q.md)。
+
+## 当前增量：旧版本记录的edit事务给出明确结论（ADR 0200）
+
+- [`trusted_action._validate_transaction`](../../src/harnessix/delivery/trusted_action.py)按事务计划的`created_at`判断它是否由0.10.0b40或更早的版本记录：早于`EDIT_NEWLINE_SEMANTICS_RELEASED_AT`（0.10.0b41的标签时间，2026-11-14T15:58:11Z）。这类事务里的edit成员重新应用编辑失败、或后像与记录不等时，`_is_reapplied_edit`报`workspace_patch_recorded_by_old_version`（[`workspace_patch_errors.edit_recorded_by_old_version_error`](../../src/harnessix/delivery/workspace_patch_errors.py)），不再报`workspace_patch_precondition_failed`或编辑错误。缺少前像读取端口仍原样报`delivery_action_mismatch`；发布时间之后创建的事务不受影响。
+- [`transaction_action_executor`](../../src/harnessix/delivery/transaction_action_executor.py)：`execute`加载到这类事务时返回`failed`（此时没有取得租约，也没有写入文件）；`reconcile`返回`manual_intervention`，启动恢复因此能结算这条Route，不会以`product_action_recovery_incomplete`阻止启动。
+- ADR 0141之前语义的复核已删除（见本文“CRLF与混合换行文件上的edit”一节）：复核只按当前语义重新应用编辑，0.10.0b1–b40里CRLF文件上的单行锚点edit现在得到上面的结论，不能再回滚；工作区文件不受影响。
 
 ## 当前增量：补丁可以写密钥与证书文件，其内容从不显示（ADR 0172）
 
@@ -70,9 +140,9 @@ supersedes: []
 - `apply_patch_batch`的edit此前只做逐字节匹配：模型从`read_file`读到带`\r\n`的正文，发回的多行`old_text`却是`\n`，在CRLF区永远匹配不上；单行锚点命中后又把`\n`写进CRLF区（Beta测试`state-ocr`事件594–726）。
 - 现在锚点先逐字节匹配，一处也没有时忽略CRLF/LF差异再匹配并映射回原始字节区间；`new_text`里的换行按被替换处的风格写入，CRLF处保持CRLF，LF处保持LF。规则在[`patches/planner.py`](../../src/harnessix/patches/planner.py)，见[Patch模块设计](patches.md)的当前增量与[ADR 0141](../adr/0141-newline-aware-exact-edits.md)。
 - `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。批次原子性、审批绑定、回滚与各项上限不变；拒绝说明的语言与结构不变。
-- [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时把记录的后像摘要交给`apply_exact_edits(recorded_sha256=...)`：按此前语义（只逐字节匹配、`new_text`原样写入）算出该摘要的事务照旧通过，升级前保存或发布的修改仍可执行、对账与回滚；两种语义都算不出的后像仍被拒绝。
+- [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时只按当前语义重新应用编辑（ADR 0200删除了按记录的后像摘要改用此前语义的`recorded_sha256`复核）：0.10.0b40及更早按此前语义（只逐字节匹配、`new_text`原样写入）记录、当前语义复核不通过的事务报`workspace_patch_recorded_by_old_version`，见本文开头的增量；之后创建的事务复核不通过仍按原错误拒绝。
 - 提案阶段补SHA的唯一性判定（`agent/call_repair.py`）与规划器同一顺序：先逐字计数，一处也没有时忽略CRLF/LF差异再计数，都要求恰好一处；见[Agent模块设计](agent.md)。
-- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[升级前发布的修改仍可回滚](../../tests/product_config/test_product_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
+- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[旧版本记录的修改不能回滚](../../tests/product_config/test_old_version_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
 
 ## 当前增量：目标是目录也是可修正的拒绝（0.10.0b16）
 
@@ -230,12 +300,12 @@ Delivery把交付拆成四个可独立证明的层次：
 
 | 能力 | 状态 | 当前入口 | 证据边界 |
 |---|---|---|---|
-| Workspace Transaction规划 | 已实现 | `prepare_workspace_transaction` | POSIX规划测试；Windows观察代码与CI路径 |
+| Workspace Transaction规划 | 已实现 | `prepare_workspace_transaction_v2` | POSIX规划测试；Windows观察代码与CI路径 |
 | 私有Blob和事务账本 | 已实现 | `SQLiteWorkspaceTransactionStore` | 重开、幂等、篡改和版本测试 |
 | 完整Diff | 已实现 | `build_workspace_diff` | 文本、二进制、模式和重命名测试 |
 | POSIX普通目录发布 | 已实现/显式装配 | `WorkspaceTransactionRuntime.publish` | 创建、修改、删除、崩溃和Lease测试 |
 | Windows本地NTFS普通文件发布 | 原生端口实现候选 | 同一`WorkspaceTransactionRuntime`选择`windows_filesystem` | 原生创建/替换/删除、硬退出、权限和Root身份验证；不以macOS跳过证明支持 |
-| Rollback新事务 | 默认产品实现候选；宿主API独立保留 | `rollback_workspace_patch` / `build_rollback` | 产品要求同Thread来源、新批准及原after精确匹配；宿主API第三内容语义不同；原生结果单独验收 |
+| Rollback新事务 | 默认产品实现候选 | `rollback_workspace_patch` | 产品要求同Thread来源、新批准及原after精确匹配；原生结果单独验收 |
 | Git Repository Binding | 已实现 | `bind_repository` | 干净状态与危险配置测试 |
 | 确定性Commit | 已实现 | `plan_commit/commit/reconcile_commit` | 对象写入/Ref更新硬退出测试 |
 | 公网Git认证 | 未实现 | Runner不继承完整宿主凭据环境 | 无真实GitHub/GitLab证据 |
@@ -305,7 +375,7 @@ Router持久化批准与运行状态，Commit完成不构成网络授权。
 |---:|---|---|---|
 | 1 | [`contracts.py`](../../src/harnessix/delivery/contracts.py) | `WorkspaceFileVersion`、`WorkspaceMutation` | 理解文件状态和变化最小单元 |
 | 2 | 同上 | `WorkspaceTransactionPlan/Record` | 理解Plan、Fingerprint、状态和Cursor |
-| 3 | [`planner.py`](../../src/harnessix/delivery/planner.py) | `DesiredWorkspaceFile`、`prepare_workspace_transaction` | 追踪意图如何冻结为Plan与Blob |
+| 3 | [`planner.py`](../../src/harnessix/delivery/planner.py)、[`planner_v2.py`](../../src/harnessix/delivery/planner_v2.py) | `DesiredWorkspaceFile`、`prepare_workspace_transaction_v2` | 追踪意图如何冻结为Plan与Blob |
 | 4 | [`store.py`](../../src/harnessix/delivery/store.py) | `SQLiteWorkspaceTransactionStore` | 理解Blob耐久写和事务事件CAS |
 | 5 | [`filesystem.py`](../../src/harnessix/delivery/filesystem.py) | `WorkspaceTransactionRuntime` | 理解逐成员发布、崩溃和对账 |
 | 6 | [`diff.py`](../../src/harnessix/delivery/diff.py) | `build_workspace_diff` | 理解文本/二进制/重命名投影 |
@@ -439,7 +509,7 @@ Transaction Fingerprint同时绑定Snapshot、Request ID、Mutation、时间和I
 
 ### 11.1 输入规范化
 
-`prepare_workspace_transaction`要求非空Desired Mapping、1～128字符Request ID和含时区时间。每个
+`prepare_workspace_transaction_v2`要求非空Desired Mapping、1～128字符Request ID和含时区时间。每个
 `DesiredWorkspaceFile`只允许：
 
 - `content=None, mode=None`表示删除；
@@ -452,14 +522,14 @@ Transaction Fingerprint同时绑定Snapshot、Request ID、Mutation、时间和I
 
 ### 11.2 Snapshot资源集合
 
-对每个目标，Planner加入：
+快照资源只有两类：
 
-1. 目标路径的`write` Observation；
-2. 根`.`和每一级父目录的`read` Observation；
-3. Workspace Snapshot自动要求的cwd `read` Observation。
+1. 每个目标路径的`write` Observation；
+2. Workspace Snapshot自动要求的cwd `read` Observation。
 
-父目录选择可以发现规划到执行之间父目录被替换或权限变化（目录里无关成员的增减不算，ADR 0143），
-但也意味着深路径会快速消耗Snapshot 256资源上限。Mutation上限为256，不代表任意256个深路径都能成功规划。
+各级父目录的观察编码为父目录历史写入私有CAS（Snapshot v2），不占快照资源。父目录历史可以发现规划到执行
+之间父目录被替换或权限变化（目录里无关成员的增减不算，ADR 0143）。快照资源上限256，因此一笔事务最多
+255个目标，与目录深浅无关。按第1代快照把每级父目录列为资源的规划器已删除（ADR 0200）。
 
 ### 11.3 Before/After与最终复核
 
@@ -475,7 +545,7 @@ sequenceDiagram
     participant F as Safe File Reader
     H->>P: desired mapping and request id
     P->>P: normalize sort and reject protected paths
-    P->>S: capture targets and every parent
+    P->>S: capture targets and write parent history to CAS
     loop each target
         P->>F: read existing before image when present
         P->>P: compare observation and build before after versions
@@ -533,7 +603,8 @@ erDiagram
     WORKSPACE_TRANSACTIONS ||--o{ WORKSPACE_TRANSACTION_EVENTS : appends
 ```
 
-Schema版本固定为`1`；数据库启用Foreign Key、WAL、`synchronous=FULL`和5秒busy timeout。POSIX私有目录、
+存储版本：新库为"2"，保存第一条带父目录历史的记录后为"3"，保存第一条保留权限代际的记录后为"4"；0.10.0b1之前的
+"1"打开时以`delivery_store_version`拒绝（ADR 0200）。数据库启用Foreign Key、WAL、`synchronous=FULL`和5秒busy timeout。POSIX私有目录、
 Blob目录和数据库分别校验0700/0700/0600。Windows没有模块内DACL配置。
 
 ### 12.3 Save与CAS Transition
@@ -685,105 +756,11 @@ flowchart TD
 
 ## 16. Rollback语义
 
-### 16.1 需求背景与设计目标
+### 16.1～16.4 宿主回滚API（已删除）
 
-`build_rollback`是宿主组件API，尚未进入默认stdio/SDK工具目录。旧实现仅要求原Transaction为`published`，
-随后把任意传入目录捕获为新来源；另一个目录、重定位的原目录或原路径下的新目录均能生成回滚计划。
-这使原事务正文可能与不属于它的Workspace关联，违背Workspace身份、原批准作用域和保留用户数据的边界。
-
-修正复用原Snapshot、Planner及Store，不新增数据库或授权机制。只有**原Workspace身份**成立才可读取原Blob；
-Planner完成后仍须绑定相同身份，之后生成独立Request ID、Transaction ID、Snapshot和Fingerprint。
-原Record保持published且不可变，执行依旧需要新批准和当前Lease，不因回滚意图继承原批准。
-
-### 16.2 总体结构、接口与重点字段
-
-入口是[`WorkspaceTransactionRuntime.build_rollback`](../../src/harnessix/delivery/filesystem.py)，
-输入为原`transaction_id`、宿主`root`、新`request_id`及可选新ID/时间，输出原
-`WorkspaceTransactionRecord`，不是已执行或已批准的恢复结果。
-
-| 事实/字段 | 来源 | 作用与边界 |
-|---|---|---|
-| `original.state` | 原Store读取 | 必须published；未知或中断效果不能先生成逆操作 |
-| `original.plan.source.platform` | 原不可变计划 | 选择原生POSIX/Windows观察端口，不从当前调用猜测平台 |
-| `source.workspace_id` | [Snapshot](../../src/harnessix/workspace/snapshot.py) | 绑定平台、规范根路径摘要及原生根对象身份；目录内容变化不改变此ID |
-| `source.revision` | 完整当前资源快照 | 回滚须生成新Revision，不以发布前资源快照检查已合法发布的after |
-| `before` Blob | 原私有事务Store | 只在根身份通过后读取；不导出正文到日志或验证报告 |
-| `prepared.plan.source.workspace_id` | 原Planner的独立捕获 | 再核对前后根身份，规划期间替换目录不得入库 |
-| 新Plan Fingerprint | 原规范Planner | 原批准不能授权新回滚；执行前仍复核Snapshot及Lease |
-
-```text
-原已发布Record → 原根身份 → 当前原生根身份核对
-    → 原before Blob → 原Planner完整当前来源 → 第二次根身份核对
-    → 新prepared Record/新Fingerprint → 新Approval + Lease → 原发布状态机
-```
-
-这里的两次观察不是OS级跨调用原子锁。第二次捕获之后仍可能发生外部变更；
-新Plan的执行前Snapshot、逐成员CAS和Lease继续承担发布阶段校验。
-不声称防止同UID攻击者的一切目录替换，也不把目录身份校验扩成任意文件DLP。
-
-### 16.3 时序、核心伪代码与持久化
-
-```mermaid
-sequenceDiagram
-    participant H as 可信宿主
-    participant R as Runtime
-    participant S as Store
-    participant P as Planner
-    participant W as 当前Workspace
-    H->>R: 规划原已发布事务的Rollback
-    R->>S: 读取原published Record
-    R->>W: 捕获原生根身份
-    R->>R: 核对原workspace_id
-    alt 原根身份不匹配
-        R-->>H: delivery_source_changed，不读取原Blob
-    else 原根身份一致
-        R->>S: 读取原before Blob
-        R->>P: 目标设为原before
-        P->>W: 捕获当前完整新来源
-        P-->>R: 返回新Plan与Fingerprint
-        R->>R: 核对Planner仍属于原根
-        alt Planner来源根已变化
-            R-->>H: delivery_source_changed，不保存新事务
-        else 根身份仍一致
-            R->>S: 保存独立prepared事务
-            S-->>H: 返回新Rollback Record
-        end
-    end
-```
-
-```text
-load original; require published
-capture current root with original native platform
-require current.workspace_id == original.source.workspace_id
-read original before blobs; derive inverse desired files
-prepared = original Planner(current root, desired, new request/id/time)
-require prepared.source.workspace_id == current.workspace_id
-save new prepared transaction; leave original record unchanged
-```
-
-身份不匹配统一返回既有`delivery_source_changed`及固定消息，不附加路径或正文。
-在两个比较通过前不会调用`Store.save`，不生成新批准依据，不写新回滚Blob或用户文件。
-Planner仍可能在内存中捕获正文；来源身份竞态拒绝后这些内容不写入新事务。
-原Schema、序列/CAS、来源Blob、原Record和发布状态机不变，无数据库迁移。
-
-### 16.4 测试、恢复与产品接线边界
-
-[跨平台回归](../../tests/delivery/test_rollback_binding.py)通过原实际Planner、Store、Lease及发布端口验证：
-异目录、原目录重定位、原路径对象置换、Blob读取前拒绝，以及第一轮检查后/Planner捕获前的目录置换。
-正例证明原根可回滚，且目录内无关用户修改保持；使用根ID而非发布前完整Revision，避免拒绝合法回滚。
-拒绝必须同时证明无新request Record、原Record不变、相关文件原字节保持。
-
-六项原用例加入原Windows NTFS焦点步骤，原三分钟保护及原测试均保留；
-非Windows执行结果不代替原生结果，当前CI状态按对应候选实际证据判断。
-专项原件、源码绑定及Go/No-Go见[验证报告](../validation/rollback-workspace-binding-2026-09-30-v1/README.md)。
-
-宿主`build_rollback`实现不会要求Workspace仍等于原Transaction的after。若用户已经写入第三内容，Rollback规划会把该
-第三内容捕获为新before，并生成“第三内容→原before”的新变更，等待新批准；它不会在`build_rollback`
-阶段自动冲突。这与[ADR 0068](../adr/0068-transactional-workspace-and-git-delivery.md)中“第三内容使Rollback
-冲突”的文字并不完全一致。根身份修正没有改变该宿主组件语义。默认模型Tool另行采用第三内容冲突拒绝，
-见16.5；不能把直接组件调用当作产品授权。
-Commit、Checkpoint仍须接通正式产品控制/审批、持久来源和恢复；
-底层Git API或本专项绿灯不能替代R4的三平台完整产品闭环。
+宿主组件API`WorkspaceTransactionRuntime.build_rollback`从未进入默认stdio/SDK工具目录，只有测试调用，已于2026-11-30删除。
+它的根身份绑定修正、验证报告与“第三内容成为新before”的语义只是历史记录，见
+[验证报告](../validation/rollback-workspace-binding-2026-09-30-v1/README.md)。产品回滚只有16.5的`rollback_workspace_patch`。
 
 ### 16.5 正式产品回滚总体与详细接线
 
@@ -1044,13 +1021,12 @@ Trace可在受限属性中记录Transaction/Plan/Route ID，但Metric Label保�
 
 | 接口 | 前置/后置 | 幂等与顺序 | Timeout/取消 | 权限边界 |
 |---|---|---|---|---|
-| `prepare_workspace_transaction` | 安全Root、目标、Request；返回Plan+Blob | 稳定输入可确定内容，但默认ID/时间随机 | 无统一取消 | 受信Planner |
+| `prepare_workspace_transaction_v2` | 安全Root、目标、Request、CAS端口；返回Plan+Blob | 稳定输入可确定内容，但默认ID/时间随机 | 经`checkpoint`取消与限时 | 受信Planner |
 | `TransactionStore.save` | Blob完整；返回prepared或现有当前Record | Request ID幂等 | SQLite 5秒 | 私有状态根 |
 | `TransactionStore.transition` | 相邻合法Record | 完整Payload CAS | 同步 | Runtime专用 |
 | `build_workspace_diff` | Plan Blob均存在 | 纯读取确定性输出 | 无Deadline | 完整源码读取 |
 | `WorkspaceTransactionRuntime.publish` | 指纹、Lease、POSIX Root | Published重复返回；中断先对账 | 无整体取消 | 必须由已批准宿主调用 |
 | `reconcile` | Transaction ID和Root | 事实收敛，不回退Cursor | 无 | 当前可推进Record |
-| `build_rollback` | 原Record published | 总是新Plan/新批准 | 无 | 不应自动执行 |
 | `bind_repository` | 绝对精确干净Git Root | 同事实确定Binding | 每命令20秒 | 固定Git能力 |
 | `plan_commit` | Checkpoint、新Branch和作者信息 | Commit正文确定 | 多命令 | 只读计算OID |
 | `commit/reconcile_commit` | Spec指纹、Binding、Lease | 对象内容寻址+Ref CAS | 多命令 | 创建本地Branch |
@@ -1107,7 +1083,7 @@ publish(transaction, root, approval, lease):
 
 | 设计元素 | 源码 | 关键符号 | 测试 | 测试符号/证明 |
 |---|---|---|---|---|
-| 多文件Plan和Blob | [`planner.py`](../../src/harnessix/delivery/planner.py) | `prepare_workspace_transaction` | [`test_planner.py`](../../tests/delivery/test_planner.py) | `test_prepares_complete_multi_file_plan_and_private_blob_set` |
+| 多文件Plan和Blob | [`planner_v2.py`](../../src/harnessix/delivery/planner_v2.py) | `prepare_workspace_transaction_v2` | [`test_planner.py`](../../tests/delivery/test_planner.py) | `test_prepares_complete_multi_file_plan_and_private_blob_set` |
 | 控制路径拒绝 | 同上 | `_protected` | 同上 | `test_planner_rejects_control_plane_and_secret_paths` |
 | 规划最终复核 | 同上 | `verify_workspace_snapshot` | 同上 | `test_planner_detects_source_change_during_final_recheck` |
 | Blob/Event/CAS | [`store.py`](../../src/harnessix/delivery/store.py) | `SQLiteWorkspaceTransactionStore.save`、`SQLiteWorkspaceTransactionStore.transition`、`SQLiteWorkspaceTransactionStore.blob` | [`test_store.py`](../../tests/delivery/test_store.py) | `test_store_persists_blobs_events_and_progressed_idempotency` |
@@ -1118,7 +1094,6 @@ publish(transaction, root, approval, lease):
 | 效果后崩溃恢复 | 同上 | `reconcile`、`_fault` | 同上 | `test_reconcile_effect_after_crash_and_resume_remaining_members`、`test_real_process_exit_after_replace_reconciles_without_repeating_effect` |
 | 顺序/第三事实 | 同上 | `reconcile` | 同上 | `test_reconcile_rejects_unowned_or_out_of_order_effects` |
 | Lease中途过期 | 同上 | `_assert_lease` | 同上 | `test_expired_lease_stops_before_next_member_effect` |
-| Rollback新事务 | 同上 | `build_rollback` | 同上 | `test_rollback_is_a_new_approved_transaction_and_preserves_original` |
 | Approval/Fencing | 同上 | `WorkspaceTransactionRuntime.publish`、`WorkspaceTransactionRuntime._assert_lease` | 同上 | `test_approval_and_fencing_mismatch_fail_before_effect` |
 | 危险Git配置 | 同上 | `_reject_unsafe_configuration` | 同上 | `test_dirty_repository_and_configured_filter_fail_closed`、`test_git_repository_control_planes_fail_closed` |
 | 未批准旁路 | 同上 | `TrustedActionRouter.execute` | 同上 | `test_git_push_cannot_execute_before_router_approval` |
@@ -1170,8 +1145,9 @@ Delivery的公共合同在`spec/`下各有一份生成的JSON Schema，同一合
 |---|---|
 | Workspace文件版本 | [`v1`](../../spec/workspace-file-version-v1.schema.json)、[`v2`](../../spec/workspace-file-version-v2.schema.json) |
 | Workspace Mutation | [`v1`](../../spec/workspace-mutation-v1.schema.json)、[`v2`](../../spec/workspace-mutation-v2.schema.json) |
-| Workspace事务Plan | [`v1`](../../spec/workspace-transaction-plan-v1.schema.json)、[`v2`](../../spec/workspace-transaction-plan-v2.schema.json)、[`v3`](../../spec/workspace-transaction-plan-v3.schema.json)、[`v4`](../../spec/workspace-transaction-plan-v4.schema.json) |
-| Workspace事务Record | [`v1`](../../spec/workspace-transaction-record-v1.schema.json)、[`v2`](../../spec/workspace-transaction-record-v2.schema.json)、[`v3`](../../spec/workspace-transaction-record-v3.schema.json)、[`v4`](../../spec/workspace-transaction-record-v4.schema.json) |
+| Workspace事务Plan | [`v2`](../../spec/workspace-transaction-plan-v2.schema.json)、[`v4`](../../spec/workspace-transaction-plan-v4.schema.json) |
+| Workspace事务Record | [`v2`](../../spec/workspace-transaction-record-v2.schema.json)、[`v4`](../../spec/workspace-transaction-record-v4.schema.json) |
+| Workspace事务账本行（物理壳） | [`v3`](../../spec/workspace-stored-record-v3.schema.json)、[`v4`](../../spec/workspace-stored-record-v4.schema.json) |
 | Workspace Diff条目 | [`v1`](../../spec/workspace-diff-entry-v1.schema.json) |
 | Workspace Diff文档 | [`v1`](../../spec/workspace-diff-v1.schema.json)、[`v2`](../../spec/workspace-diff-v2.schema.json) |
 
@@ -1275,12 +1251,12 @@ OID长度识别SHA-1/SHA-256。Git二进制身份和版本进入Binding，但没
 
 1. 从`WorkspaceFileVersion`和`WorkspaceMutation`手工推演新增、修改、删除；
 2. 阅读`WorkspaceTransactionPlan.complete_plan`，列出排序、Protected Path和32 MiB不变量；
-3. 跟踪`prepare_workspace_transaction`的Target+Parent资源集合和最终Snapshot复核；
+3. 跟踪`prepare_workspace_transaction_v2`的Target资源集合、父目录历史和最终Snapshot复核；
 4. 阅读`SQLiteWorkspaceTransactionStore._put_blob/save/transition/_decode`，区分Blob原子性与跨Store边界；
 5. 阅读`WorkspaceTransactionRuntime.publish`，逐行标记效果前、效果后和记账后切点；
 6. 阅读`_parent/_observe_at/_apply`，定位最后一次检查到replace/unlink的竞态窗口；
 7. 用`test_reconcile_effect_after_crash_and_resume_remaining_members`验证Cursor前缀模型；
-8. 阅读`build_rollback`，确认第三内容成为新before而不是自动冲突；
+8. 阅读`rollback_action.resolve_workspace_rollback`，确认原after之后被改过的文件使整笔回滚以`workspace_rollback_conflict`拒绝；
 9. 阅读`build_workspace_diff`，区分Rename展示推断与实际两个Mutation；
 10. 阅读`_GitRunner`的固定参数、环境、协议、超时和输出上限；
 11. 阅读`bind_repository/_reject_unsafe_configuration`，理解来源仓库能力收缩；
@@ -1316,7 +1292,7 @@ OID长度识别SHA-1/SHA-256。Git二进制身份和版本进入Binding，但没
 
 ### 46.1 输入与事务身份
 
-[`trusted_action_contracts.py`](../../src/harnessix/delivery/trusted_action_contracts.py)定义严格`WorkspacePatchInput`和Review JSONL。提案最多16个文件、512 KiB UTF-8正文，操作必须为带前置条件的`create/replace/delete`。每个规范文件生成写资源和父目录读资源；操作、before/after SHA及模式进入Action资源属性。
+[`trusted_action_contracts.py`](../../src/harnessix/delivery/trusted_action_contracts.py)定义严格`WorkspacePatchInput`和Review JSONL。提案最多16个文件、512 KiB UTF-8正文，操作必须为带前置条件的`create/replace/delete`。每个规范文件生成写资源，另有根目录读资源，父目录由快照的父目录历史覆盖；操作、before/after SHA及模式进入Action资源属性。
 
 模型可见Schema通过三个`oneOf`分支发布既有操作组合：create需要非null完整content和mode，
 expected_sha256省略或null；replace需要非null完整expected_sha256、content和mode；
@@ -1346,9 +1322,8 @@ replace与delete缺`expected_sha256`时，宿主补上本线程历史中模型�
 **2026-11-12修订（[ADR 0141](../adr/0141-newline-aware-exact-edits.md)；第二轮分支上记为ADR 0129第2版，整批未应用的说明仍见ADR 0129）。** edit的锚点先逐字节匹配，一处也没有时忽略CRLF/LF差异再匹配并映射回原始字节区间；
 `new_text`里的换行按被替换处的风格写入，CRLF处保持CRLF，LF处保持LF（规则见[Patch模块设计](patches.md)的当前增量）。
 `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变
-（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。`_validate_mutation`复核已保存的事务时把记录的后像摘要交给
-`apply_exact_edits(recorded_sha256=...)`：按此前语义（只逐字节匹配、`new_text`原样写入）算出该摘要的事务照旧通过，
-升级前保存或发布的修改仍可执行、对账与回滚；两种语义都算不出的后像仍被拒绝。
+（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。`_validate_mutation`复核已保存的事务时只按当前语义重新
+应用编辑；按此前语义记录的旧事务的处理见本文开头的ADR 0200增量。
 已定位的拒绝由`located_patch_message`在正文后追加`unapplied_batch_notice`：批次是原子的，没有任何文件写入，
 同批的其余文件项也没有；未定位的拒绝（准备超时、权限位无法保留、路径只差大小写）正文已写明未执行，不变。
 回归见[Delivery路径测试](../../tests/delivery/test_trusted_action_patch.py)、
@@ -1392,9 +1367,10 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 | `diff_preview.text` | `diff_sha256`所指完整Diff的前缀，含截断标记最多4096 UTF-8字节（`MAX_WORKSPACE_PATCH_DIFF_PREVIEW_BYTES`），优先在行尾截断，无换行时只在完整字符处截断；截断时以固定标记`…[Diff预览已截断]`结尾 |
 | `diff_preview.total_bytes`、`truncated` | 完整Diff字节数；未截断时DTO要求正文字节数等于`total_bytes`且SHA-256等于`diff_sha256` |
 
-公开校验（[`builtin_success.py`](../../src/harnessix/trusted_actions/builtin_success.py)）按`spec_version`选择闭合v1或v2 DTO；
-v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
-文件数和事务ID检查不变；历史v1结果仍按原五字段合同验证，v1 Schema不变。预览是审批前已经过`protect_review_jsonl`
+公开校验（[`builtin_success.py`](../../src/harnessix/trusted_actions/builtin_success.py)）按`spec_version`选择闭合v2或v3 DTO，
+没有`spec_version`的五字段v1输出不再接受（ADR 0200，v1自2026-11-08停写，v1 Schema已删除）；
+另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
+文件数和事务ID检查不变。预览是审批前已经过`protect_review_jsonl`
 扫描的同一Review正文的前缀，提交Tool Result时又经Session公开输出保护扫描；Diff本身仍可经`diff_artifact`完整读取。
 回归见[执行器结果](../../tests/delivery/test_patch_result_output.py)、[产品链](../../tests/product_config/test_patch_result_feedback.py)
 与[公开合同](../../tests/execution/test_public_tool_contracts.py)。
@@ -1420,6 +1396,12 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 72 | ADR 0200增量 | 2026-11-30 | 补丁与回滚的Resolver删除`parent_closure`参数与逐级声明父目录读资源的第1代分支，只按父目录历史规划；规划上下文没有父目录历史端口时以`workspace_closure_unavailable`在解析阶段拒绝（经Router公开为`action_plan_failed`），不保存Route |
+| 71 | ADR 0200增量 | 2026-11-30 | 事务领域只保留当前代际：删除第1版规划器、Plan/Record v3、装领域v1的`stored-record/v2`壳与v4壳里的领域v3及5个Schema，`stored-record/v4`只装领域v4；第1代快照的Route规划报`delivery_plan_invalid`；发布复核与补建目录只读父目录历史；停机备份按记录形状拒绝旧数据；测试夹具改用当前规划器 |
+| 70 | ADR 0200增量 | 2026-11-30 | 删除ADR 0141之前编辑语义的复核：`_apply_workspace_exact_edits`与`_reapply_edits`不再传记录的后像摘要，0.10.0b40及更早按旧语义记录的edit事务得到`workspace_patch_recorded_by_old_version` |
+| 69 | ADR 0200增量 | 2026-11-30 | 删除旧数据兼容：事务库不再接受与升级存储版本"1"，不再读取整条内联、没有壳的第1版记录；删除不再生成的`workspace-patch-input-v1` Schema |
+| 68 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除只有测试调用的宿主回滚API`WorkspaceTransactionRuntime.build_rollback`及其辅助函数与`test_rollback_binding.py`；借它构造逆向事务的发布测试改为直接按原前像规划，产品回滚仍经`rollback_workspace_patch` |
+| 67 | ADR 0200增量 | 2026-11-30 | 0.10.0b40及更早记录、当前语义复核不通过的edit事务报`workspace_patch_recorded_by_old_version`；执行为`failed`、对账为`manual_intervention`，不阻塞启动 |
 | 66 | ADR 0179增量 | 2026-11-28 | 补丁规划的路径类拒绝按模型所发参数定位到`files[i]`（[`patch_path_denial.py`](../../src/harnessix/delivery/patch_path_denial.py)，规则与`trusted_action._normalized_files`、`planner._protected`一致，只引用下标与固定保护名称）；成功结果在有说明时为`harnessix.workspace-patch-output/v3`（`transaction_action_executor._published_output`，说明来自`workspace_patch_notes`），没有说明时仍是v2、字节不变；事务、租约、游标与恢复不变 |
 | 63 | 第二轮合入 | 2026-11-14 | replace与delete缺`expected_sha256`时补本线程历史里最近读到的摘要；未执行拒绝的说明改为写给模型的英文并带`files[i]`、`edits[j]`下标与整批未应用的事实，目标是目录或缺失时各有改法（ADR 0129）；规划前的路径冲突与目标种类判断沿用主线的Windows实现 |
 | 62 | `33f91ad7` 增量 | 2026-11-13 | Windows事务端口新建文件时补建缺失的父目录，失败与回滚时按句柄清理本次补建的空目录；Windows批次的文件与父目录冲突在规划期拒绝（ADR 0137第2版，Beta Issue #16） |
@@ -1445,8 +1427,8 @@ v2另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"
 [完整详细设计](../changes/m09-4a-builtin-success-contracts.md)给出架构、流程、时序、数据流、五字段Patch摘要、
 Git批准意图、MCP封套、Skill目录/清单/路径绑定及Process/Eval语义。
 [共享DTO](../../src/harnessix/execution/public_tool_contracts.py)只定义字段与值约束，
-Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；[Patch新Schema](../../spec/workspace-patch-output-v1.schema.json)
-记录新增正式五字段摘要，不改变生产输出JSON形状。Producer仍负责实际效果、Secret与工件所属域。
+Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当时新增的五字段Patch摘要Schema
+（`workspace-patch-output-v1`）已按ADR 0200删除，现行结果是v2与v3。Producer仍负责实际效果、Secret与工件所属域。
 
 [来源校验](../../src/harnessix/trusted_actions/builtin_success.py)使用冻结Plan/Binding，而非正文自报version选择权限；
 [Gateway](../../src/harnessix/trusted_actions/agent_gateway_output.py)为内联正文补齐预算、当前Audit Hash、正式摘要、
@@ -1530,10 +1512,11 @@ Owner Receipt和私有备份目录发布共享同一个类；原事务效果状�
 
 ## Workspace完整Plan的版本化物理记录（当前）
 
-原领域Plan和Record v1的字段、摘要及公开Schema保持不变。
-[`workspace_record_contracts.py`](../../src/harnessix/delivery/workspace_record_contracts.py)定义
-物理`WorkspaceStoredRecord` v2与`WorkspacePlanReference`，将完整Plan从每条SQL事件移入原私有CAS。
-`plan_ref`同时绑定原字节SHA、完整大小和领域fingerprint，全部Record状态字段及原record_digest仍保留。
+[`workspace_record_contracts.py`](../../src/harnessix/delivery/workspace_record_contracts.py)定义物理壳的基类
+`WorkspaceStoredRecord`与`WorkspacePlanReference`，将完整Plan从每条SQL事件移入原私有CAS；当前写入的壳是
+装领域v2的`stored-record/v3`（[`workspace_record_v3_contracts.py`](../../src/harnessix/delivery/workspace_record_v3_contracts.py)）
+与装领域v4的`stored-record/v4`。`plan_ref`同时绑定原字节SHA、完整大小和领域fingerprint，全部Record状态字段
+及原record_digest仍保留。
 
 [`workspace_record_codec.py`](../../src/harnessix/delivery/workspace_record_codec.py)统一新旧读取。
 写入先完整领域校验、构造物理壳并检查原512 KiB UTF-8边界，原Blob耐久回读之后再提交当前行／事件；
@@ -1541,14 +1524,15 @@ Owner Receipt和私有备份目录发布共享同一个类；原事务效果状�
 [`Store.decode_payload`](../../src/harnessix/delivery/store.py)供当前行与备份历史共同使用。
 缺Blob、篡改、跨事务Plan替换和未知版本固定拒绝；引用验证不等于MAC来源认证或执行授权。
 
-Workspace数据库Schema2可读取原合法内嵌v1；只读打开1／2不迁移，可写打开1只升级元数据，
-原JSON和全部历史事件不重写。推进使用原实际SQL字符串进行CAS，不用v2重编码覆盖旧字符串比较。
+0.10.0b1之前的格式不再读取（ADR 0200）：整条内嵌的v1记录、装领域v1的`stored-record/v2`壳与装领域v3的v4壳
+按`delivery_store_corrupt`报告，"1"库以`delivery_store_version`拒绝打开，读取不重写任何行。推进使用原实际SQL字符串进行CAS，不用重编码的结果
+覆盖原字符串比较。
 同一不可变Plan只存一次，状态事件使用同一引用；旧非法超限行不会被自动修复。
 总体架构、字段、伪代码、数据流、失败及兼容设计见
 [完整闭包与引用记录详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)。
 
 该层关闭长路径SQL重复内嵌造成的可读性缺陷，但不删除任何父目录观察。
-Snapshot v1的128分散叶容量仍待完整闭包整改，完整T／Bridge／D、独立Commit和Git业务Backup v2继续独立验收。
+事务规划只用带父目录历史的Snapshot v2，不再受第1代快照128个分散叶的容量限制。
 
 
 ## 完整父历史新代际消费者
@@ -1618,9 +1602,8 @@ Transaction Store／Record Codec 的[可选归属读进度](../changes/m09-r4-gi
   （`mkdir`带`dir_fd`、权限0755并受umask收窄、`fsync`父目录）；成员在换入文件前失败时由深到浅`rmdir`本次
   补建的目录，原有目录与非空目录不受影响。恢复仍只观察。
 - 清单：目录不是事务成员。[`parent_directories.planned_new_directories`](../../src/harnessix/delivery/parent_directories.py)
-  从计划来源快照推导（第1代读显式`read`资源，第2代读父目录历史），供审批Diff的`new directory`行与回滚清理共用。
-- 回滚：`rollback_workspace_patch`发布后清理原Patch补建且为空的目录（`remove_empty_directories`）；
-  底层`build_rollback`生成的逆向事务不清理。
+  从计划的父目录历史推导，供审批Diff的`new directory`行与回滚清理共用。
+- 回滚：`rollback_workspace_patch`发布后清理原Patch补建且为空的目录（`remove_empty_directories`）。
 - 残留：进程在补建目录后、换入文件前硬退出时留下空目录和事务自己的临时文件，恢复不写入、不清理。
 - Windows事务端口不补建父目录，行为不变。合同、Schema、账本与指纹算法均未修改。
 
@@ -1628,8 +1611,9 @@ Transaction Store／Record Codec 的[可选归属读进度](../changes/m09-r4-gi
 
 - 缺陷：原合同只用0644/0755记录文件版本，修改0664（umask 002检出）、0777等已有文件一律被拒。
 - 规划逐项经`file_modes.observed_permission_mode`按真实权限记录成员，原逐项fail-fast顺序与读取次数不变；
-  只有涉及0644/0755以外的权限时，整笔事务才使用`preserved_mode_contracts`中的保留权限代际（Plan v3/v4、
-  Record v3/v4、stored-record v4、Diff v2、Review v2），否则无损转换为原v1/v2成员，字节与指纹不变。
+  只有涉及0644/0755以外的权限时，整笔事务才使用`preserved_mode_contracts`中的保留权限代际（Plan v4、
+  Record v4、stored-record v4、Diff v2、Review v2），否则是v2计划、成员无损转换为原代际，字节与指纹不变。
+  承接第1代快照的Plan v3/Record v3随第1版规划器删除（ADR 0200）。
   原Mutation/Plan拒绝夹带新代际成员。公开保护把Review v2按已知格式重建全文后扫描（`domain/review_text.py`）。
 - `edit`保留原权限，`replace`/`create`沿用模型给出的0644/0755，回滚恢复原权限；发布、复核与崩溃对账
   按字段比较观察到的真实权限与记录（`filesystem.same_file_version`）。

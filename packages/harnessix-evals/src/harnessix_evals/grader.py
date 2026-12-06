@@ -14,9 +14,6 @@ from pydantic import ValidationError
 
 from harnessix.thread.models import (
     ItemStatus,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
     TextContent,
     ToolCallContent,
     ToolResultContent,
@@ -77,8 +74,7 @@ class _Transcript:
         final_answer: 最后一条助手消息按严格 JSON 对象解析出的最终回答；没有助手消息或解析失败时
             为`None`。
         tool_calls: 已完成的工具调用 Item 数（按`call_id`去重）。
-        approvals: 已完成且决定为批准的审批请求 Item 数，含补丁、补丁批次、Process 与 Trusted Action
-            四类审批。
+        approvals: 已完成且决定为批准的 Trusted Action 审批请求 Item 数（只读审批不计入）。
     """
 
     tests: tuple[_TestResult, ...]
@@ -120,18 +116,13 @@ def _is_applied_patch(result: ToolResultContent) -> bool:
         result: `apply_patch`或`apply_patch_batch`调用的工具结果。
 
     Returns:
-        工具结果为`succeeded`且生效证据表明已写入时返回真：经 Trusted Action 执行的看其状态是否
-        `succeeded`；单个补丁看`patch.state`是否`applied`；补丁批次看执行结果的`effect`是否
-        `applied`。工具结果不是`succeeded`或没有任何生效证据时返回假。
+        工具结果为`succeeded`且 Trusted Action 效果证据的状态也是`succeeded`时返回真；工具结果不是
+        `succeeded`或没有效果证据时返回假。
     """
     if result.outcome != "succeeded":
         return False
     if result.trusted_action is not None:
         return result.trusted_action.state == "succeeded"
-    if result.patch is not None:
-        return result.patch.state == "applied"
-    if result.patch_batch is not None and result.patch_batch.execution is not None:
-        return result.patch_batch.execution.effect == "applied"
     return False
 
 
@@ -261,15 +252,7 @@ def _transcript(turn: Turn) -> _Transcript:
         if isinstance(content, ToolCallContent):
             calls[content.call_id] = content
             continue
-        if isinstance(
-            content,
-            (
-                PatchApprovalRequestContent,
-                PatchBatchApprovalRequestContent,
-                ProcessApprovalRequestContent,
-                TrustedActionApprovalRequestContent,
-            ),
-        ):
+        if isinstance(content, TrustedActionApprovalRequestContent):
             if content.decision is not None and content.decision.outcome == "approved":
                 approvals += 1
             continue

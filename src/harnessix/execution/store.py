@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -20,7 +19,6 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import PolicyDecisionKind
 from harnessix.execution.contracts import (
     ExecutionApprovalCheckpoint,
-    ExecutionPlan,
     ExecutionPlanV2,
 )
 from harnessix.execution.versioned_contracts import ExecutionPlanV3
@@ -39,13 +37,9 @@ _SCHEMA_VERSION = "1"
 # 库里保存过v3计划（引用完整父目录历史）之后的存储版本；版本为"2"的库表结构与"1"相同，只表示
 # 其中可能有v3计划。只接受版本"1"的程序按`ensure_schema_version`的规则会拒绝打开它。
 _PARENT_CLOSURE_SCHEMA_VERSION = "2"
-# 本库能保存与读出的全部计划代际。
-ExecutionPlanAny = ExecutionPlan | ExecutionPlanV2 | ExecutionPlanV3
-# 解析没有`spec_version`键的旧记录：只在v1与v2之间按字段形状选择，不会解析成v3。
-_LEGACY_PLAN_ADAPTER: TypeAdapter[ExecutionPlan | ExecutionPlanV2] = TypeAdapter(
-    ExecutionPlan | ExecutionPlanV2
-)
-# 解析带`spec_version`的记录：按该字段的值精确选择代际。
+# 本库能保存与读出的全部计划代际。v1计划只在0.10.0b1之前写过，不再接受（ADR 0200）。
+ExecutionPlanAny = ExecutionPlanV2 | ExecutionPlanV3
+# 按记录里`spec_version`的值精确选择代际；缺少该键或值未登记的记录不符合合同（ADR 0200）。
 _PLAN_ADAPTER: TypeAdapter[ExecutionPlanAny] = TypeAdapter(
     Annotated[ExecutionPlanAny, Field(discriminator="spec_version")]
 )
@@ -148,9 +142,9 @@ class _ExecutionPlanValidation:
     def _decode_plan(self, payload: str, *, error_code: str) -> ExecutionPlanAny:
         """把一条计划的JSON按`spec_version`严格解析成对应代际，并核对v3计划引用的父目录历史。
 
-        没有`spec_version`键的旧记录只按v1/v2解析，不会被当成v3。v3计划必须能通过`read_blob`读回并验
-        真完整父目录历史：没有读取端口或历史损坏时以`error_code`失败；读取端口和`checkpoint`抛出的其
-        他错误（取消、超时等）原样传播，不改写成损坏。
+        没有`spec_version`键或值未登记的记录不符合合同，以`error_code`失败，不按字段形状猜测代际。
+        v3计划必须能通过`read_blob`读回并验真完整父目录历史：没有读取端口或历史损坏时以`error_code`
+        失败；读取端口和`checkpoint`抛出的其他错误（取消、超时等）原样传播，不改写成损坏。
 
         Args:
             payload: 一条计划的JSON正文。
@@ -158,19 +152,15 @@ class _ExecutionPlanValidation:
                 `execution_store_corrupt`。
 
         Returns:
-            按严格模式解析出的计划（v1、v2或v3）。
+            按严格模式解析出的计划（v2或v3）。
 
         Raises:
-            KernelError: `error_code`，JSON无效、不符合任一代际合同、v3没有读取端口或父目录历史
-                损坏（`workspace_closure_corrupt`）；读取父目录历史时的其他`KernelError`原样传出。
+            KernelError: `error_code`，JSON无效、缺少`spec_version`或不符合该代际合同、v3没有读取
+                端口或父目录历史损坏（`workspace_closure_corrupt`）；读取父目录历史时的其他
+                `KernelError`原样传出。
         """
         try:
-            value = json.loads(payload)
-            if isinstance(value, dict) and "spec_version" not in value:
-                # 缺省标签仅沿原旧代际Reader解析，不补签或降级新历史。
-                plan: ExecutionPlanAny = _LEGACY_PLAN_ADAPTER.validate_json(payload, strict=True)
-            else:
-                plan = _PLAN_ADAPTER.validate_json(payload, strict=True)
+            plan = _PLAN_ADAPTER.validate_json(payload, strict=True)
         except (ValidationError, ValueError, TypeError, RecursionError):
             raise KernelError(error_code, "Execution Plan不符合持久化契约") from None
         if isinstance(plan, ExecutionPlanV3):
@@ -279,7 +269,7 @@ class SQLiteExecutionPlanStore(_ExecutionStoreSchema, _ExecutionPlanValidation):
         5. 提交。第2～5步任一失败（含`BaseException`）都回滚事务后原样抛出，库不变。
 
         Args:
-            plan: 要保存的计划（v1、v2或v3）。
+            plan: 要保存的计划（v2或v3）。
 
         Raises:
             KernelError: `execution_plan_invalid`，计划不符合持久化合同，或v3计划的父目录历史缺失、
@@ -329,7 +319,7 @@ class SQLiteExecutionPlanStore(_ExecutionStoreSchema, _ExecutionPlanValidation):
             plan_id: 计划标识。
 
         Returns:
-            按记录里的`spec_version`解析出的计划（v1、v2或v3）。
+            按记录里的`spec_version`解析出的计划（v2或v3）。
 
         Raises:
             KernelError: `execution_plan_not_found`，没有这个标识；`execution_store_corrupt`，

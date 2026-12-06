@@ -15,10 +15,8 @@ from harnessix.product_config.action_contracts import (
 from harnessix.product_config.codec import decode_product_config_bytes
 from harnessix.product_config.contracts import (
     ConfigAuditEvent,
-    ConfigMigrationReceipt,
     ConfigurationDiagnosticReport,
     ProductConfigSnapshot,
-    ProductConfigV1,
     ProductConfigV2,
     ProfileSelection,
     ProviderFallbackDecision,
@@ -35,7 +33,6 @@ def test_committed_product_config_schemas_match_runtime_contracts() -> None:
     root = Path(__file__).parents[2] / "spec"
     expected = {
         "product-git-delivery-source-v1.schema.json": ProductGitDeliverySource.model_json_schema(),
-        "product-config-v1.schema.json": ProductConfigV1.model_json_schema(),
         "product-config-v2.schema.json": ProductConfigV2.model_json_schema(),
         "product-action-config-v1.schema.json": ProductActionConfigV1.model_json_schema(),
         "product-action-capability-v1.schema.json": (
@@ -64,7 +61,6 @@ def test_committed_product_config_schemas_match_runtime_contracts() -> None:
             ConfigurationWriteReceipt.model_json_schema()
         ),
         "product-preflight-v1.schema.json": ProductPreflightReport.model_json_schema(),
-        "config-migration-receipt-v1.schema.json": ConfigMigrationReceipt.model_json_schema(),
         "config-audit-event-v1.schema.json": ConfigAuditEvent.model_json_schema(),
         "provider-fallback-decision-v1.schema.json": (ProviderFallbackDecision.model_json_schema()),
     }

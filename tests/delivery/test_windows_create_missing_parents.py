@@ -21,25 +21,24 @@ from harnessix.delivery.parent_directories import (
     planned_new_directories,
     remove_empty_directories,
 )
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
-from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.windows_io import windows_transaction_supported
 from harnessix.domain.errors import KernelError
 from harnessix.workspace.contracts import WorkspaceLease
 from harnessix.workspace.leases import WorkspaceLeaseStore
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(
     not windows_transaction_supported(), reason="Windows 11原生事务端口才补建父目录"
 )
 
 NEW = DesiredWorkspaceFile(b"created\n", 0o644)
-GENERATIONS = pytest.mark.parametrize("generation", [1, 2])
 
 
 @contextmanager
 def _transaction(
-    tmp_path: Path, root: Path, desired: dict[str, DesiredWorkspaceFile], generation: int
+    tmp_path: Path, root: Path, desired: dict[str, DesiredWorkspaceFile]
 ) -> Iterator[
     tuple[
         SQLiteWorkspaceTransactionStore,
@@ -50,17 +49,7 @@ def _transaction(
 ]:
     with SQLiteWorkspaceTransactionStore(tmp_path / "state/transactions") as store:
         with WorkspaceLeaseStore(tmp_path / "state/leases.db") as leases:
-            if generation == 1:
-                prepared = prepare_workspace_transaction(root, desired, request_id="parents")
-            else:
-                prepared = prepare_workspace_transaction_v2(
-                    root,
-                    desired,
-                    request_id="parents",
-                    checkpoint=lambda: None,
-                    write_blob=store.put_blob,
-                    read_blob=store.blob,
-                )
+            prepared = prepare_transaction(root, desired, request_id="parents", blobs=store)
             record = store.save(prepared)
             lease = leases.acquire(record.plan.source.workspace_id, "test", ttl_seconds=60)
             yield store, WorkspaceTransactionRuntime(store, leases), record, lease
@@ -88,11 +77,10 @@ def _workspace(tmp_path: Path) -> Path:
     return root
 
 
-@GENERATIONS
-def test_create_builds_every_missing_parent_directory(tmp_path: Path, generation: int) -> None:
+def test_create_builds_every_missing_parent_directory(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     desired = {"pkg/sub/new.py": NEW, "pkg/other.py": NEW, "src/a.py": NEW}
-    with _transaction(tmp_path, root, desired, generation) as (store, runtime, record, lease):
+    with _transaction(tmp_path, root, desired) as (store, runtime, record, lease):
         assert _tree(root) == ["src", "src/a.py"]
         assert planned_new_directories(record.plan, store.blob) == ("pkg", "pkg/sub")
         published = _publish(runtime, record, root, lease)
@@ -103,9 +91,8 @@ def test_create_builds_every_missing_parent_directory(tmp_path: Path, generation
     assert (root / "pkg/sub/new.py").read_bytes() == b"created\n"
 
 
-@GENERATIONS
 def test_failed_create_removes_only_the_directories_it_made(
-    tmp_path: Path, generation: int, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """成员在换入文件前失败：本次补建的目录删净，原有目录（即使是空的）保留，工作区与之前相同。"""
     from harnessix.workspace.windows_file_io import WindowsFileOperations
@@ -117,7 +104,7 @@ def test_failed_create_removes_only_the_directories_it_made(
     def fail(*_: object, **__: object) -> None:
         raise OSError("磁盘已满")
 
-    with _transaction(tmp_path, root, {"keep/new/deep/x.py": NEW}, generation) as (
+    with _transaction(tmp_path, root, {"keep/new/deep/x.py": NEW}) as (
         store,
         runtime,
         record,
@@ -134,13 +121,10 @@ def test_failed_create_removes_only_the_directories_it_made(
     assert (settled.state, settled.cursor) == ("interrupted", 0)
 
 
-@GENERATIONS
-def test_member_below_a_missing_directory_is_observed_as_absent(
-    tmp_path: Path, generation: int
-) -> None:
+def test_member_below_a_missing_directory_is_observed_as_absent(tmp_path: Path) -> None:
     """恢复只观察：父目录还没补建的新建成员就是“不存在”，不是观察失败。"""
     root = _workspace(tmp_path)
-    with _transaction(tmp_path, root, {"pkg/sub/new.py": NEW}, generation) as (
+    with _transaction(tmp_path, root, {"pkg/sub/new.py": NEW}) as (
         _,
         runtime,
         record,
@@ -157,7 +141,7 @@ def test_existing_parent_that_is_a_regular_file_is_refused_at_planning(
     root = _workspace(tmp_path)
     (root / "plain.txt").write_bytes(b"plain\n")
     with pytest.raises(KernelError) as refused:
-        prepare_workspace_transaction(root, {path: NEW}, request_id="parents")
+        prepare_transaction(root, {path: NEW}, request_id="parents")
     assert refused.value.code == "workspace_wrong_file_type"
     assert _tree(root) == ["plain.txt", "src", "src/a.py"]
 
@@ -165,7 +149,7 @@ def test_existing_parent_that_is_a_regular_file_is_refused_at_planning(
 def test_one_path_used_as_file_and_as_new_directory_is_refused_at_planning(tmp_path: Path) -> None:
     root = _workspace(tmp_path)
     with pytest.raises(KernelError) as refused:
-        prepare_workspace_transaction(root, {"Pkg": NEW, "pkg/a.py": NEW}, request_id="parents")
+        prepare_transaction(root, {"Pkg": NEW, "pkg/a.py": NEW}, request_id="parents")
     assert refused.value.code == "delivery_path_case_conflict"
     assert _tree(root) == ["src", "src/a.py"]
 

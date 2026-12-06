@@ -101,7 +101,7 @@ def _view(
 
 def _approval_view(
     *,
-    approval_type: str = "patch",
+    approval_type: str = "tool",
     reference: PublicArtifactRef | None = None,
 ) -> ProductViewState:
     call_id = uuid4()
@@ -189,7 +189,7 @@ def test_interaction_projection_binds_approval_question_control_and_unknown_cost
         '{\n  "path": "src/app.py",\n  "replacement": "print(\'ok\')"\n}'
     )
     review = approval_review(approval_view, None)
-    assert review.evidence.status is ApprovalEvidenceStatus.INLINE
+    assert review.evidence.status is ApprovalEvidenceStatus.NOT_REQUIRED
     assert review.approve_allowed
 
     question_id, call_id = uuid4(), uuid4()

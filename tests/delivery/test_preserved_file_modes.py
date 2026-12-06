@@ -1,7 +1,7 @@
 """Workspace事务保留现有文件的真实权限（ADR 0068第2版）。
 
 缺陷：原合同只用Git能表示的0644/0755记录文件版本，umask 002检出的0664文件、0777文件都无法修改。
-修复：只在事务涉及其他普通权限时启用保留权限代际（Plan v3/v4），其余事务仍是原代际、字节不变。
+修复：只在事务涉及其他普通权限时启用保留权限代际（Plan v4），其余事务仍是v2、字节不变。
 """
 
 from __future__ import annotations
@@ -18,21 +18,15 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.delivery import filesystem, workspace_record_codec, workspace_store_schema
-from harnessix.delivery.contracts import (
-    WorkspaceFileVersion,
-    WorkspaceMutation,
-    WorkspaceTransactionPlan,
-)
+from harnessix.delivery.contracts import WorkspaceFileVersion, WorkspaceMutation
 from harnessix.delivery.diff import build_workspace_diff
 from harnessix.delivery.file_modes import observed_permission_mode
 from harnessix.delivery.filesystem import WorkspaceTransactionRuntime
-from harnessix.delivery.planner import DesiredWorkspaceFile, prepare_workspace_transaction
-from harnessix.delivery.planner_v2 import prepare_workspace_transaction_v2
+from harnessix.delivery.planner import DesiredWorkspaceFile
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceDiffDocumentV2,
     WorkspaceFileVersionV2,
     WorkspaceMutationV2,
-    WorkspaceTransactionPlanV3,
     WorkspaceTransactionPlanV4,
     preserves_file_modes,
 )
@@ -58,6 +52,7 @@ from tests.product_config.test_product_patch_rollback import (
     result,
     rollback_step,
 )
+from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX文件权限")
 SOURCE = b"value = 1\nother = 2\n"
@@ -171,20 +166,20 @@ async def test_rollback_restores_the_original_content_and_mode(tmp_path, operati
 
 
 async def test_git_representable_files_keep_the_original_generation(tmp_path):
-    """全部是0644/0755的事务仍生成原代际：成员类型、Plan版本与账本Schema都不变。"""
+    """全部是0644/0755的事务仍生成v2：成员类型、Plan版本与账本Schema都不变。"""
     async with product(tmp_path) as (root, runtime, provider, _, transactions, _, _):
         target = root / "src/target.py"
         target.write_bytes(SOURCE)
         target.chmod(0o644)
         _, plan_id = await _patch(runtime, provider, root, "edit")
         plan = transactions.load(plan_id).plan
-        assert type(plan) in (WorkspaceTransactionPlan, WorkspaceTransactionPlanV2)
+        assert type(plan) is WorkspaceTransactionPlanV2
         assert all(type(item) is WorkspaceMutation for item in plan.mutations)
         assert plan.model_dump(mode="json")["mutations"][0]["after"]["mode"] == 0o644
-        assert _schema_version(tmp_path / "state/delivery") in {"2", "3"}
+        assert _schema_version(tmp_path / "state/delivery") == "3"
 
 
-# ------------------------------------------------ 规划：两条Snapshot路线各自按需选择代际
+# ------------------------------------------------ 规划：按需选择保留权限代际
 
 
 @pytest.mark.parametrize(
@@ -195,29 +190,14 @@ async def test_git_representable_files_keep_the_original_generation(tmp_path):
         ({"a.txt": 0o644, "b.txt": 0o777}, True),
     ],
 )
-def test_snapshot_v1_route_uses_plan_v3_only_when_needed(tmp_path, modes, preserved):
+def test_plan_uses_v4_only_when_needed(tmp_path, modes, preserved):
     root = _workspace(tmp_path, modes)
     desired = {name: DesiredWorkspaceFile(EDITED, mode) for name, mode in modes.items()}
-    plan = prepare_workspace_transaction(root, desired, request_id="v1-route").plan
-    assert type(plan) is (WorkspaceTransactionPlanV3 if preserved else WorkspaceTransactionPlan)
+    plan = prepare_transaction(root, desired, request_id="route").plan
+    assert type(plan) is (WorkspaceTransactionPlanV4 if preserved else WorkspaceTransactionPlanV2)
     version_type = WorkspaceFileVersionV2 if preserved else WorkspaceFileVersion
     assert all(type(item.before) is version_type for item in plan.mutations)
     assert [item.after.mode for item in plan.mutations] == list(modes.values())
-
-
-@pytest.mark.parametrize(("mode", "preserved"), [(0o755, False), (0o664, True)])
-def test_snapshot_v2_route_uses_plan_v4_only_when_needed(tmp_path, mode, preserved):
-    root = _workspace(tmp_path, {"a.txt": mode})
-    with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
-        plan = prepare_workspace_transaction_v2(
-            root,
-            {"a.txt": DesiredWorkspaceFile(EDITED, mode)},
-            request_id="v2-route",
-            checkpoint=lambda: None,
-            write_blob=store.put_blob,
-            read_blob=store.blob,
-        ).plan
-    assert type(plan) is (WorkspaceTransactionPlanV4 if preserved else WorkspaceTransactionPlanV2)
 
 
 def test_special_permission_bits_are_still_rejected(tmp_path):
@@ -231,7 +211,7 @@ def test_special_permission_bits_are_still_rejected(tmp_path):
     if not _mode(root / "a.txt") & stat.S_ISUID:
         pytest.skip("文件系统不保留setuid位")
     with pytest.raises(KernelError) as planned:
-        prepare_workspace_transaction(
+        prepare_transaction(
             root, {"a.txt": DesiredWorkspaceFile(EDITED, 0o755)}, request_id="setuid"
         )
     assert planned.value.code == "delivery_metadata_unsupported"
@@ -245,22 +225,22 @@ def test_generations_cannot_be_mixed_inside_one_contract(tmp_path):
     with pytest.raises(ValidationError):
         WorkspaceFileVersionV2(presence="file", sha256=SHA, size=1, mode=0o1000)
     root = _workspace(tmp_path, {"a.txt": 0o664})
-    plan = prepare_workspace_transaction(
+    plan = prepare_transaction(
         root, {"a.txt": DesiredWorkspaceFile(EDITED, 0o664)}, request_id="mixed"
     ).plan
-    # 子类实例能通过原字段的类型检查，代际守卫保证原Plan不夹带新代际成员。
-    fields = {name: getattr(plan, name) for name in WorkspaceTransactionPlan.model_fields}
-    fields["spec_version"] = "harnessix.workspace-transaction-plan/v1"
+    # 子类实例能通过原字段的类型检查，代际守卫保证v2 Plan不夹带保留权限代际的成员。
+    fields = {name: getattr(plan, name) for name in WorkspaceTransactionPlanV2.model_fields}
+    fields["spec_version"] = "harnessix.workspace-transaction-plan/v2"
     with pytest.raises(ValidationError, match="成员代际不一致"):
-        WorkspaceTransactionPlan.model_validate(fields)
+        WorkspaceTransactionPlanV2.model_validate(fields)
 
 
 # ---------------------------------------------------------------- 发布、崩溃恢复与账本
 
 
 def _published_runtime(tmp_path: Path, root: Path, desired, *, request_id: str):
-    prepared = prepare_workspace_transaction(root, desired, request_id=request_id)
     store = SQLiteWorkspaceTransactionStore(tmp_path / "state/transactions")
+    prepared = prepare_transaction(root, desired, request_id=request_id, blobs=store)
     leases = WorkspaceLeaseStore(tmp_path / "state/leases.db")
     return prepared, store, leases, WorkspaceTransactionRuntime(store, leases)
 
@@ -329,7 +309,7 @@ def test_real_process_exit_reconciles_preserved_modes_without_repeating_effects(
     desired = {name: DesiredWorkspaceFile(EDITED, 0o664) for name in ("a.txt", "b.txt")}
     store_root, lease_path = tmp_path / "state/transactions", tmp_path / "state/leases.db"
     with SQLiteWorkspaceTransactionStore(store_root) as store:
-        record = store.save(prepare_workspace_transaction(root, desired, request_id="hard"))
+        record = store.save(prepare_transaction(root, desired, request_id="hard", blobs=store))
     completed = subprocess.run(
         [sys.executable, "-c", _HARD_EXIT, str(store_root), str(lease_path), str(root)]
         + [str(record.transaction_id)],
@@ -357,17 +337,20 @@ def test_real_process_exit_reconciles_preserved_modes_without_repeating_effects(
 
 def test_store_admits_schema_4_and_old_readers_fail_closed(tmp_path, monkeypatch):
     root = _workspace(tmp_path, {"a.txt": 0o664})
-    prepared = prepare_workspace_transaction(
-        root, {"a.txt": DesiredWorkspaceFile(EDITED, 0o664)}, request_id="schema"
-    )
     store_root = tmp_path / "state/transactions"
     with SQLiteWorkspaceTransactionStore(store_root) as store:
+        prepared = prepare_transaction(
+            root,
+            {"a.txt": DesiredWorkspaceFile(EDITED, 0o664)},
+            request_id="schema",
+            blobs=store,
+        )
         saved = store.save(prepared)
     assert _schema_version(store_root) == "4"
     with SQLiteWorkspaceTransactionStore(store_root, read_only=True) as store:
         loaded = store.load(saved.transaction_id)
         payload = store._db.execute("SELECT payload FROM workspace_transactions").fetchone()[0]
-    assert loaded == saved and type(loaded.plan) is WorkspaceTransactionPlanV3
+    assert loaded == saved and type(loaded.plan) is WorkspaceTransactionPlanV4
     assert '"harnessix.workspace-stored-record/v4"' in payload
     # 旧程序：不认识Schema4，整个账本拒绝打开；也不认识stored-record/v4，单条记录判为损坏。
     monkeypatch.setattr(
@@ -391,13 +374,16 @@ def test_store_admits_schema_4_and_old_readers_fail_closed(tmp_path, monkeypatch
 
 def test_original_generation_store_stays_below_schema_4(tmp_path):
     root = _workspace(tmp_path, {"a.txt": 0o644})
-    prepared = prepare_workspace_transaction(
-        root, {"a.txt": DesiredWorkspaceFile(EDITED, 0o644)}, request_id="old"
-    )
     store_root = tmp_path / "state/transactions"
     with SQLiteWorkspaceTransactionStore(store_root) as store:
+        prepared = prepare_transaction(
+            root,
+            {"a.txt": DesiredWorkspaceFile(EDITED, 0o644)},
+            request_id="old",
+            blobs=store,
+        )
         store.save(prepared)
-    assert _schema_version(store_root) == "2"
+    assert _schema_version(store_root) == "3"
 
 
 # ---------------------------------------------------------------- 审阅与Git交付边界
@@ -407,8 +393,11 @@ def test_review_document_v2_round_trips_and_shows_preserved_mode(tmp_path):
     root = _workspace(tmp_path, {"a.txt": 0o664})
     with SQLiteWorkspaceTransactionStore(tmp_path / "state") as store:
         record = store.save(
-            prepare_workspace_transaction(
-                root, {"a.txt": DesiredWorkspaceFile(EDITED, 0o664)}, request_id="review"
+            prepare_transaction(
+                root,
+                {"a.txt": DesiredWorkspaceFile(EDITED, 0o664)},
+                request_id="review",
+                blobs=store,
             )
         )
         diff = build_workspace_diff(record.plan, store)

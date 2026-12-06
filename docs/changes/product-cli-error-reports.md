@@ -52,7 +52,9 @@ v1配置报不出“需要迁移”、读不了的`mcp.json`被报成不是合�
 ## 5. 接口设计与数据结构
 
 - B7：两步探测的异常捕获加上`AttributeError`、`TypeError`，结果仍是该步`failed`、详情为异常类型名。
-- B8：`config diagnose`与stdio Agent Server读取配置时`allow_legacy=True`，与启动预检相同。
+- B8：`config diagnose`与stdio Agent Server读取配置时`allow_legacy=True`，与启动预检相同。（2026-11-30起已被取代：配置v1与
+  `allow_legacy`随[Beta删除兼容代码（第一批）](beta-compat-removal-batch-q.md)删除，三处对v1都报
+  `product_config_version_unsupported`，见ADR 0200。）
 - B9：读取与解析分开；读取的`OSError`报新的显示码`mcp_config_unreadable`（只在`mcp_status`内部映射为中文
   说明，`mcp list`、`code doctor`、会话启动显示文本，不进入任何JSON输出）。
 - B10：`_entries`读出文件全部条目；`save_rules`只替换当前Shell的条目，其他条目原样保留，总数上限仍为200。

@@ -54,6 +54,43 @@ def readonly_database(path: Path) -> sqlite3.Connection:
         raise
 
 
+def inspection_database(path: Path) -> sqlite3.Connection:
+    """以只读方式打开一个已有的状态库供预检读取，尽量不在状态目录里留下任何新文件。
+
+    `readonly_database`打开WAL模式的库时，SQLite会在库旁创建`-wal`与`-shm`两个辅助文件，关闭后也
+    不删除。预检要保证用户的状态目录原样不动，所以按库旁是否已有辅助文件选择打开方式：
+
+    1. 库旁没有`-wal`也没有`-shm`：没有进程正以WAL模式打开这个库，库文件本身就是全部已提交的内容；
+       加`immutable=1`打开，SQLite不加锁、不创建任何辅助文件。
+    2. 库旁已有其中之一：可能有进程正在使用这个库，或上次退出时留下了未合并的WAL；用`mode=ro`
+       打开，读取能看到WAL里已提交的内容，SQLite可能更新已有的`-shm`共享内存索引，库文件与`-wal`
+       的内容不变。
+
+    两种方式下`query_only`都开启，任何写入都被拒绝。等锁只等 0.1 秒。
+
+    Args:
+        path: 数据库文件路径，必须已经存在。
+
+    Returns:
+        已设置好的只读连接，由调用方关闭。
+
+    Raises:
+        sqlite3.Error: 文件不存在或无法打开；失败时连接已关闭。
+    """
+    absolute = path.absolute()
+    has_side_files = any(
+        absolute.with_name(absolute.name + suffix).exists() for suffix in ("-wal", "-shm")
+    )
+    options = "?mode=ro" if has_side_files else "?mode=ro&immutable=1"
+    database = sqlite3.connect(absolute.as_uri() + options, uri=True, timeout=0.1)
+    try:
+        database.execute("PRAGMA query_only = ON")
+        return database
+    except BaseException:
+        database.close()
+        raise
+
+
 def open_private_database(path: Path, *, foreign_keys: bool = True) -> sqlite3.Connection:
     """以读写方式打开（必要时创建）一个私有状态库，并应用全部Store共用的连接设置。
 

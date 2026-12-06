@@ -1,13 +1,14 @@
-"""Workspace事务规划：把“这些路径应当变成这些内容”冻结为可审阅、可重放的事务计划。
+"""Workspace事务规划的共用部分：规划的输入与产出，以及路径检查与前后像计算。
 
-规划只读工作区：规范化并检查目标路径，捕获目标与父目录的快照，读出每个现有文件的前像并与快照
-核对，再算出后像。产出是不可变的计划加一组按摘要索引的Blob（前像与后像的正文）；保存、审批与
-发布都在别处。
+规划只读工作区：规范化并检查目标路径，读出每个现有文件的前像并与快照核对，再算出后像。产出是
+不可变的计划加一组按摘要索引的Blob（前像与后像的正文）；保存、审批与发布都在别处。
 
 规划时拒绝：保护路径与凭据文件名，同批内互相冲突的路径，目录目标，超过大小上限的文件，
 不产生任何变化的修改，以及带setuid、setgid或sticky位的现有文件。
 
-带完整父目录历史的规划在`planner_v2.py`，它复用这里的路径检查与前后像计算。
+规划入口是`planner_v2.prepare_workspace_transaction_v2`（带完整父目录历史的快照），它调用这里的
+路径检查与前后像计算。按第1代快照规划的第1版入口已删除（产品自0.10.0b1之前就不再调用它），那一代的
+计划不再生成（ADR 0200）。
 """
 
 from __future__ import annotations
@@ -16,29 +17,23 @@ import hashlib
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
-from types import MappingProxyType
 from typing import Literal, NoReturn
-from uuid import UUID, uuid4
 
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
     PROTECTED_COMPONENTS,
     WorkspaceFileVersion,
     WorkspaceMutation,
-    WorkspaceTransactionPlan,
-    workspace_transaction_plan_fingerprint,
 )
 from harnessix.delivery.file_modes import observed_permission_mode
-from harnessix.delivery.path_case import reject_path_conflicts
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceFileVersionV2,
     WorkspaceMutationV2,
-    WorkspaceTransactionPlanV3,
     needs_preserved_modes,
 )
 from harnessix.delivery.workspace_patch_errors import _no_change_error
+from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
 from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
 from harnessix.tools.workspace import _DENIED_NAMES, ReadOperation, Workspace
@@ -46,8 +41,6 @@ from harnessix.workspace.contracts import (
     PlatformKind,
     ResourceAccess,
     WorkspaceResourceObservation,
-    WorkspaceResourceRequest,
-    WorkspaceSnapshot,
 )
 from harnessix.workspace.native_observation_io import NativeReadOperation, UpstreamCheckpointError
 from harnessix.workspace.paths import (
@@ -55,7 +48,6 @@ from harnessix.workspace.paths import (
     normalize_workspace_path,
     path_comparison_key,
 )
-from harnessix.workspace.snapshot import capture_workspace_snapshot, verify_workspace_snapshot
 
 # 打开Workspace路径时允许的最大UTF-8字节数；与计划合同`path`字段的长度上限（4096）相同。
 _PATH_MAX_BYTES = 4096
@@ -95,164 +87,14 @@ class PreparedWorkspaceTransaction:
     """规划的产出：不可变的事务计划，加上计划引用的全部Blob。
 
     Attributes:
-        plan: 事务计划。
+        plan: 事务计划：Plan v2，或涉及0644/0755以外权限时的Plan v4（`WorkspaceTransactionPlanV2`
+            的子类）。
         blobs: 前像与后像的正文，按SHA-256索引，只读。交给Store保存之后，计划里的摘要才能
             解引用。
     """
 
-    plan: WorkspaceTransactionPlan
+    plan: WorkspaceTransactionPlanV2
     blobs: Mapping[str, bytes] = field(repr=False)
-
-
-def prepare_workspace_transaction(
-    root: str | Path,
-    desired: Mapping[str, DesiredWorkspaceFile],
-    *,
-    request_id: str,
-    transaction_id: UUID | None = None,
-    now: datetime | None = None,
-    platform: PlatformKind | None = None,
-) -> PreparedWorkspaceTransaction:
-    """规划一笔事务（原Snapshot代际）：只读工作区，返回计划与其Blob，不保存，不写任何文件。
-
-    捕获全部目标（写）及其各级父目录（读）的快照，读出现有文件的前像并与快照核对，结束前再核对
-    一次快照未变。涉及0644/0755以外的权限时生成保留权限代际的计划，否则是原代际。
-
-    流程：
-    1. 校验参数：时间带时区、`request_id`为1～128个字符、目标非空。
-    2. 规范化路径并拒绝根、重复与保护路径（`_normalized_targets`）。
-    3. 整批拒绝互相冲突的路径（`reject_path_conflicts`）。
-    4. 捕获目标（写）与各级父目录（读）的快照。
-    5. 逐个目标读出前像、算出后像（`_prepare_mutations`），第一个失败即停止。
-    6. 再核对一次快照未变，防止规划期间来源漂移。
-    7. 组装计划并计算指纹（`_build_plan`）。
-    任何一步失败都只抛错：没有写入任何文件，也没有保存任何东西。
-
-    Args:
-        root: Workspace根目录。
-        desired: 目标状态，键是相对根的路径；内容为None表示删除该文件。
-        request_id: 调用方的幂等键（1～128个字符），Store以它识别重复请求。
-        transaction_id: 事务ID，缺省随机生成。
-        now: 计划的创建时间，须带时区；缺省取当前UTC时间。
-        platform: 路径语义所属的平台，缺省为本机平台。
-
-    Returns:
-        计划与它引用的全部Blob（只读映射）；都只在内存里，交给Store保存之后才可恢复。
-
-    Raises:
-        KernelError: `delivery_plan_invalid`参数无效；
-            `delivery_path_denied`路径是根、重复或受保护，或目标是目录；
-            `delivery_path_case_conflict`同批路径互相冲突，或与磁盘上的名称只差大小写；
-            `delivery_metadata_unsupported`现有文件带特殊权限位，或在Windows上要求可执行权限；
-            `delivery_source_changed`规划期间文件发生变化；
-            `delivery_plan_limit`文件超过大小上限；`delivery_no_change`某一项不产生变化；
-            `workspace_platform_unsupported`平台与宿主不符。
-            快照捕获与核对自身的错误原样抛出。
-        ReadToolError: 读取现有文件时路径被拒绝或类型不符（`path_denied`、`wrong_file_type`）。
-    """
-    # 第1步：参数。
-    selected_platform = platform or _native_platform()
-    checked_now = now or datetime.now(UTC)
-    if checked_now.tzinfo is None or not 1 <= len(request_id) <= 128 or not desired:
-        raise KernelError("delivery_plan_invalid", "Workspace事务规划参数无效")
-    # 第2–3步：路径。
-    normalized = _normalized_targets(desired, selected_platform)
-    reject_path_conflicts(root, normalized, selected_platform)
-    # 第4步：快照。
-    snapshot = capture_workspace_snapshot(
-        root,
-        resources=_snapshot_requests(normalized),
-        platform=selected_platform,
-        patch_targets=True,
-    )
-    observations = {
-        (item.path, item.access): item
-        for item in snapshot.resources
-        if item.location == "workspace"
-    }
-    # 第5步：前像与后像。
-    mutations, blobs = _prepare_mutations(Path(root), normalized, observations, selected_platform)
-    # 第6步：规划结束前快照必须仍然成立。
-    verify_workspace_snapshot(snapshot, root, patch_targets=True)
-    # 第7步：计划与指纹。
-    plan = _build_plan(
-        transaction_id or uuid4(), request_id, snapshot, mutations, created_at=checked_now
-    )
-    return PreparedWorkspaceTransaction(plan=plan, blobs=MappingProxyType(blobs))
-
-
-def _snapshot_requests(
-    normalized: Mapping[str, DesiredWorkspaceFile],
-) -> tuple[WorkspaceResourceRequest, ...]:
-    """列出规划要捕获的快照资源：每个目标路径（写），以及它的每一级父目录直到根（读）。
-
-    同一路径与访问方式只列一次；结果按(路径, 访问方式)排序，快照因此与目标的给出顺序无关。
-    例如目标`a/b/c.txt`产生`a/b/c.txt`（写）与`.`、`a`、`a/b`（读）。
-
-    Args:
-        normalized: 以规范路径为键的目标。
-
-    Returns:
-        去重并排序后的快照资源请求。
-    """
-    resources: dict[tuple[str, str], WorkspaceResourceRequest] = {}
-    for path in normalized:
-        resources[(path, "write")] = WorkspaceResourceRequest(path=path, access="write")
-        parts = path.split("/")[:-1]
-        for index in range(len(parts) + 1):
-            parent = "/".join(parts[:index]) or "."
-            resources[(parent, "read")] = WorkspaceResourceRequest(path=parent, access="read")
-    return tuple(resources[key] for key in sorted(resources))
-
-
-def _build_plan(
-    transaction_id: UUID,
-    request_id: str,
-    snapshot: WorkspaceSnapshot,
-    mutations: tuple[WorkspaceMutation, ...],
-    *,
-    created_at: datetime,
-) -> WorkspaceTransactionPlan:
-    """组装事务计划并写入指纹；成员是保留权限代际时生成保留权限代际的计划。
-
-    指纹覆盖除`fingerprint`外的全部字段：先用占位指纹构造一份不经校验的候选计划算出指纹，
-    再构造经过完整校验的正式计划。
-
-    Args:
-        transaction_id: 事务ID。
-        request_id: 幂等请求ID。
-        snapshot: 规划时捕获的来源快照。
-        mutations: 按比较键排序的成员，至少一个；全部是同一代际。
-        created_at: 计划创建时间，带时区。
-
-    Returns:
-        完整校验过的计划；成员是`WorkspaceMutationV2`时是`WorkspaceTransactionPlanV3`。
-
-    Raises:
-        pydantic.ValidationError: 计划不合合同（路径、顺序、容量或指纹）。
-    """
-    plan_type: type[WorkspaceTransactionPlan] = (
-        WorkspaceTransactionPlanV3
-        if type(mutations[0]) is WorkspaceMutationV2
-        else WorkspaceTransactionPlan
-    )
-    candidate = plan_type.model_construct(
-        _fields_set=None,
-        transaction_id=transaction_id,
-        request_id=request_id,
-        source=snapshot,
-        mutations=tuple(mutations),
-        created_at=created_at,
-        fingerprint="0" * 64,
-    )
-    return plan_type(
-        transaction_id=candidate.transaction_id,
-        request_id=request_id,
-        source=snapshot,
-        mutations=tuple(mutations),
-        created_at=created_at,
-        fingerprint=workspace_transaction_plan_fingerprint(candidate),
-    )
 
 
 def _prepare_mutations(

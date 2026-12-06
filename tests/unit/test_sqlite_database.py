@@ -14,6 +14,7 @@ from harnessix.sqlite_database import (
     SESSION_LOCK_WAIT_MILLISECONDS,
     STORE_LOCK_WAIT_SECONDS,
     ensure_schema_version,
+    inspection_database,
     open_private_database,
     prepare_private_parent,
     readonly_database,
@@ -75,6 +76,46 @@ def test_readonly_connection_sees_committed_rows_and_rejects_writes(tmp_path: Pa
         writer.close()
     with pytest.raises(sqlite3.Error):
         readonly_database(tmp_path / "missing.db")
+
+
+def test_inspection_of_a_closed_wal_database_creates_no_files(tmp_path: Path) -> None:
+    path = tmp_path / "store.db"
+    writer = open_private_database(path)
+    writer.execute("CREATE TABLE facts (value TEXT NOT NULL) STRICT")
+    writer.execute("INSERT INTO facts VALUES ('committed')")
+    writer.close()
+    before = {item.name: item.read_bytes() for item in tmp_path.iterdir()}
+    assert set(before) == {"store.db"}
+
+    reader = inspection_database(path)
+    try:
+        assert reader.execute("SELECT value FROM facts").fetchall() == [("committed",)]
+        with pytest.raises(sqlite3.OperationalError):
+            reader.execute("INSERT INTO facts VALUES ('denied')")
+    finally:
+        reader.close()
+
+    # 关闭的WAL库以immutable方式打开：不创建-wal/-shm，库文件逐字节不变。
+    assert {item.name: item.read_bytes() for item in tmp_path.iterdir()} == before
+
+
+def test_inspection_of_a_database_in_use_sees_its_committed_wal_rows(tmp_path: Path) -> None:
+    path = tmp_path / "store.db"
+    writer = open_private_database(path)
+    try:
+        writer.execute("CREATE TABLE facts (value TEXT NOT NULL) STRICT")
+        writer.execute("INSERT INTO facts VALUES ('in-wal')")
+        database_bytes = path.read_bytes()
+        reader = inspection_database(path)
+        try:
+            assert reader.execute("SELECT value FROM facts").fetchall() == [("in-wal",)]
+        finally:
+            reader.close()
+        assert path.read_bytes() == database_bytes
+    finally:
+        writer.close()
+    with pytest.raises(sqlite3.Error):
+        inspection_database(tmp_path / "missing.db")
 
 
 def test_schema_version_is_written_once_and_checked_on_every_open(tmp_path: Path) -> None:

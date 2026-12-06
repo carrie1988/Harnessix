@@ -1,4 +1,4 @@
-"""v2/v3/v4诊断正文必须同时满足闭合DTO、原计划身份及原审计Hash。"""
+"""v4诊断正文必须同时满足闭合DTO、原计划身份及原审计Hash；其他版本一律拒绝（ADR 0200）。"""
 
 from __future__ import annotations
 
@@ -13,26 +13,25 @@ from tests.trusted_actions.test_agent_gateway import FixedOutput, agent_state
 from tests.trusted_actions.test_process_failure_projection import ProcessExecutor, process_route
 from tests.trusted_actions.test_success_projection_boundaries import output_reference
 
-# v3每流多一个offset，上限从1 KiB升为8 KiB；v4再多一个removed_escape_bytes。
-TAIL_FIELDS = {"v2": {}, "v3": {"offset": 0}, "v4": {"offset": 0, "removed_escape_bytes": 0}}
-LIMITS = {"v2": 1024, "v3": 8192, "v4": 8192}
+# v4每流的偏移与被去除的转义字节数；预览正文上限 8 KiB。
+TAIL_FIELDS = {"offset": 0, "removed_escape_bytes": 0}
+LIMIT = 8192
 
 
-def preview_output(output: dict, version: str) -> dict:
-    """按版本构造合法预览。"""
+def preview_output(output: dict) -> dict:
+    """构造合法的v4预览。"""
     public = dict(output)
-    public["version"] = f"trusted-process-output/{version}"
+    public["version"] = "trusted-process-output/v4"
     streams = {
         "stdout": {"text": "test diagnostic\n", "size_bytes": 16, "truncated": False},
         "stderr": {"text": "", "size_bytes": 0, "truncated": False},
     }
     for stream in streams.values():
-        stream.update(TAIL_FIELDS[version])
+        stream.update(TAIL_FIELDS)
     public["diagnostic_preview"] = streams
     return public
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
 @pytest.mark.parametrize("delivery", ["owner", "inline"])
 @pytest.mark.parametrize("recovery", [False, True])
 @pytest.mark.parametrize(
@@ -40,14 +39,14 @@ def preview_output(output: dict, version: str) -> dict:
     ["valid", "missing", "size", "limit", "control", "extra", "truncated", "v1", "other-version"],
 )
 async def test_preview_requires_formal_contract_even_with_matching_audit(
-    tmp_path, case, recovery, delivery, version
+    tmp_path, case, recovery, delivery
 ):
     class Returning(ProcessExecutor):
         async def execute(self, plan, arguments):
             raw = await super().execute(plan, arguments)
-            public = preview_output(raw.output, version)
+            public = preview_output(raw.output)
             preview = public["diagnostic_preview"]["stdout"]
-            limit = LIMITS[version] + 1
+            limit = LIMIT + 1
             if case == "missing":
                 del public["diagnostic_preview"]
             elif case == "size":
@@ -63,7 +62,7 @@ async def test_preview_requires_formal_contract_even_with_matching_audit(
             elif case == "v1":
                 public["version"] = "trusted-process-output/v1"
             elif case == "other-version":
-                public["version"] = "trusted-process-output/" + ("v3" if version == "v2" else "v2")
+                public["version"] = "trusted-process-output/v3"
             return raw.model_copy(update={"output": public})
 
     executor = Returning("exited", "exited", 0)
@@ -118,22 +117,19 @@ async def test_preview_requires_formal_contract_even_with_matching_audit(
         audit.close()
 
 
-@pytest.mark.parametrize("version", ["v2", "v3", "v4"])
 @pytest.mark.parametrize("recovery", [False, True])
 @pytest.mark.parametrize("delivery", ["owner", "inline"])
 @pytest.mark.parametrize(
-    "case", ["complete", "truncated", "null", "incomplete", "v1", "timeout", "unknown"]
+    "case", ["complete", "truncated", "null", "incomplete", "timeout", "unknown"]
 )
 async def test_nonzero_feedback_only_consumes_verified_visible_preview(
-    tmp_path, recovery, delivery, case, version
+    tmp_path, recovery, delivery, case
 ):
     class Returning(ProcessExecutor):
         async def execute(self, plan, arguments):
             raw = await super().execute(plan, arguments)
-            if case == "v1":
-                return raw
-            public = preview_output(raw.output, version)
-            offset = TAIL_FIELDS[version]
+            public = preview_output(raw.output)
+            offset = TAIL_FIELDS
             if case == "truncated":
                 public["diagnostic_preview"]["stdout"] = {
                     "text": "test",
@@ -201,7 +197,7 @@ async def test_nonzero_feedback_only_consumes_verified_visible_preview(
             assert message.isascii()
             assert "did not finish" in message and "never ran" in message
             assert "non-zero status" not in message and "test diagnostic" not in message
-        elif delivery == "owner" and case not in {"v1", "unknown"}:
+        elif delivery == "owner" and case != "unknown":
             assert message.isascii()
             assert "exited with a non-zero status; this is not a launch failure" in message
             assert "test diagnostic" not in message

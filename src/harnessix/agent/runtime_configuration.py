@@ -30,9 +30,6 @@ from harnessix.session.ports import SessionStore
 from harnessix.thread.models import (
     AskUserInput,
     ItemContent,
-    PatchApprovalRequestContent,
-    PatchBatchApprovalRequestContent,
-    ProcessApprovalRequestContent,
     TrustedActionApprovalRequestContent,
 )
 
@@ -86,31 +83,20 @@ def ensure_approval_runtime(
     *,
     trusted_action_enabled: bool,
 ) -> None:
-    """持久审批存在时要求能执行它的能力仍在；已删除的专用端口对应的审批只供读取。
+    """持久审批存在时要求能执行它的能力仍在：Trusted Action审批只有在配置了Gateway时才能处理。
 
     `ToolCallExecutor._apply_approval_gate`在调用已有审批Item时先调用本函数，再决定等待、消费
-    决定还是放行。整组与单文件Patch的专用端口、0.5时期的Process Action审批都已删除，这类审批
-    一律拒绝；Trusted Action审批只有在配置了Gateway时才能处理。其他审批种类直接通过。
+    决定还是放行。只读审批直接通过。
 
     Args:
         content: 调用已有的审批Item的内容。
         trusted_action_enabled: 当前Runtime是否配置了Trusted Action协调器。
 
     Raises:
-        KernelError: `patch_batch_not_enabled`，整组Patch审批；`patch_not_enabled`，单文件
-            Patch审批；`legacy_process_state_archived`，Process Action审批；
-            `trusted_action_not_enabled`，Trusted Action审批而`trusted_action_enabled`为False。
+        KernelError: `trusted_action_not_enabled`，Trusted Action审批而`trusted_action_enabled`
+            为False。
     """
 
-    if isinstance(content, PatchBatchApprovalRequestContent):
-        raise KernelError("patch_batch_not_enabled", "持久整组审批缺少原专用端口")
-    if isinstance(content, PatchApprovalRequestContent):
-        raise KernelError("patch_not_enabled", "持久单文件审批缺少原专用端口")
-    if isinstance(content, ProcessApprovalRequestContent):
-        raise KernelError(
-            "legacy_process_state_archived",
-            "历史Process Action审批仅供读取，不能在当前版本恢复执行",
-        )
     if isinstance(content, TrustedActionApprovalRequestContent) and not trusted_action_enabled:
         raise KernelError("trusted_action_not_enabled", "持久Trusted Action审批缺少原Gateway")
 

@@ -27,6 +27,7 @@ from harnessix.delivery.transaction_action_executor import WorkspaceTransactionA
 from harnessix.delivery.trusted_action import (
     PRODUCT_ACTION_SOURCE,
     WorkspaceRootResolver,
+    require_parent_history,
 )
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
@@ -175,19 +176,16 @@ def _before_body(transactions: SQLiteWorkspaceTransactionStore, digest: str | No
     return transactions.blob(digest)
 
 
-def resolve_workspace_rollback(
-    original: WorkspaceTransactionPlan, *, parent_closure: bool = False
-) -> ResolvedAction:
+def resolve_workspace_rollback(original: WorkspaceTransactionPlan) -> ResolvedAction:
     """仅从已校验镜像版本构造逆向资源，不读取或限制原Blob正文的文本编码。
 
     每个原成员反过来：原先不存在的文件要删除（`delete`），原先存在、补丁删掉的要重建
     （`create`），其余整文件恢复（`replace`）。资源属性的`expected_sha256`是原后像摘要，
-    `after_sha256`与`mode`是原前像的摘要与权限。父目录读资源的声明规则与
-    `resolve_workspace_patch`相同。
+    `after_sha256`与`mode`是原前像的摘要与权限。Workspace资源与`resolve_workspace_patch`相同：
+    每个成员一项写资源，另有根目录`.`的读资源，父目录由快照的父目录历史覆盖。
 
     Args:
         original: 原补丁的事务计划。
-        parent_closure: 为真时只声明根目录读资源，父目录由快照的父目录历史覆盖。
 
     Returns:
         Action写资源（按原成员顺序）与去重排序后的Workspace资源。
@@ -220,10 +218,7 @@ def resolve_workspace_rollback(
         workspace[(mutation.path, "write")] = WorkspaceResourceRequest(
             path=mutation.path, access="write"
         )
-        parents = [] if parent_closure else mutation.path.split("/")[:-1]
-        for index in range(len(parents) + 1):
-            parent = "/".join(parents[:index]) or "."
-            workspace[(parent, "read")] = WorkspaceResourceRequest(path=parent, access="read")
+        workspace[(".", "read")] = WorkspaceResourceRequest(path=".", access="read")
     return ResolvedAction(
         resources=tuple(resources),
         workspace_resources=tuple(workspace[key] for key in sorted(workspace)),
@@ -286,7 +281,7 @@ class WorkspaceRollbackTransactionPlanner:
             KernelError: `workspace_rollback_source_invalid`原事务未发布或属于别的Workspace；
                 `workspace_rollback_conflict`某个文件已不是原补丁写入后的版本；
                 `delivery_action_mismatch`Route、参数与原事务不是同一件事；
-                其余见`prepare_workspace_transaction`与Store的`save`。
+                其余见`prepare_action_workspace_transaction`与Store的`save`。
         """
 
         # 第1步：Route与原事务。
@@ -496,9 +491,11 @@ def build_workspace_rollback_definition(
             逆向资源，见`resolve_workspace_rollback`。
 
         Raises:
-            KernelError: `workspace_rollback_arguments_invalid`、`workspace_patch_cwd_unsupported`；
+            KernelError: 规划上下文没有父目录历史端口时见`require_parent_history`；
+                `workspace_rollback_arguments_invalid`、`workspace_patch_cwd_unsupported`；
                 原事务的错误见`_original`；快照捕获的错误见`capture_workspace_snapshot`。
         """
+        require_parent_history(context)
         proposal = decode_workspace_rollback_input(arguments.model_dump(mode="json"))
         if context.cwd != ".":
             raise KernelError("workspace_patch_cwd_unsupported", "Patch回滚只支持根级cwd")
@@ -506,9 +503,7 @@ def build_workspace_rollback_definition(
             context.workspace_root, platform=context.capabilities.platform
         )
         original = _original(transactions, proposal.transaction_id, snapshot.workspace_id)
-        return resolve_workspace_rollback(
-            original.plan, parent_closure=context.snapshot_ports is not None
-        )
+        return resolve_workspace_rollback(original.plan)
 
     return TrustedActionDefinition(
         binding=workspace_rollback_binding(),

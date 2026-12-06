@@ -731,6 +731,7 @@ async def test_restored_product_reopens_original_thread_and_artifact(
     from harnessix.product_config.state_restore.operations import restore_product_state
     from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 
+    # 产品要重新打开恢复后的目录，状态必须全是当前格式（ADR 0200）。
     root, _ = complete_state
     with closing(sqlite3.connect(root / "sessions.db")) as database:
         thread_id, artifact_id = database.execute(

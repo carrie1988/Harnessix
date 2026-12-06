@@ -23,7 +23,6 @@ from harnessix.thread.models import TurnStatus
 from harnessix.tools.contracts import ReadToolError
 from harnessix.trusted_actions.preparation_rejection import workspace_patch_planning_rejection
 from tests.product_config.test_patch_missing_parents import (
-    GENERATIONS,
     create,
     product,
     run_patch,
@@ -36,7 +35,6 @@ PEM = "PRIVATE" + " KEY"
 KEY = f"-----BEGIN {PEM}-----\nAAAA\n-----END {PEM}-----\n"
 
 
-@GENERATIONS
 @pytest.mark.parametrize(
     ("files", "named"),
     [
@@ -76,8 +74,8 @@ KEY = f"-----BEGIN {PEM}-----\nAAAA\n-----END {PEM}-----\n"
     ],
     ids=["ssh-dir", "mixed-env", "env-variant", "id-rsa", "aws-dir", "mixed-gnupg", "git-control"],
 )
-async def test_a_protected_path_rejects_only_this_call(tmp_path, closure, files, named):
-    async with product(tmp_path, closure=closure) as (root, runtime, provider, _):
+async def test_a_protected_path_rejects_only_this_call(tmp_path, files, named):
+    async with product(tmp_path) as (root, runtime, provider, _):
         before = tree(root)
         _, turn = await run_patch(runtime, provider, root, files)
 

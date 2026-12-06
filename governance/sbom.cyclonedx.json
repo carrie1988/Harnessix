@@ -10370,11 +10370,11 @@
       },
       {
         "name": "harnessix:lock_sha256",
-        "value": "306369277708fcb7201a3e4fa98cccfacc97e0eeb549a79fdb83f844d13b4526"
+        "value": "cd954c2ef6e6105e0e914aa766acb54ef7739111211e652cf66de0b5dd878aee"
       },
       {
         "name": "harnessix:project_sha256",
-        "value": "a4e59c70c4fbde1c6e8901f1ab8969e4b574f1692289c2d8c729d8e158cbb9d3"
+        "value": "3f5877b851d8158889ec88680a472fba007ecf92ea816e987dab8a917bf4b80f"
       }
     ]
   },

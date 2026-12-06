@@ -420,10 +420,8 @@ _PROCESS_TIMEOUT_FEEDBACK = (
     "a compound command that had not started yet (for example after ';' or '&&') never ran. "
     "Check the state the command left behind before you continue."
 )
-# 带diagnostic_preview的Process输出版本。
-_PREVIEW_VERSIONS = frozenset(
-    {"trusted-process-output/v2", "trusted-process-output/v3", "trusted-process-output/v4"}
-)
+# 带diagnostic_preview的Process输出版本；产品只写这一版（ADR 0200删除了v1～v3）。
+_PREVIEW_VERSION = "trusted-process-output/v4"
 
 
 def _process_failure_feedback(
@@ -463,7 +461,7 @@ def _process_failure_feedback(
 
 
 def _nonzero_exit_feedback(output: JsonValue) -> str | None:
-    """说明命令确实运行过，以及预览是否已是全部输出；没有诊断预览的旧版本输出不给说明。
+    """说明命令确实运行过，以及预览是否已是全部输出；输出不是v4（例如没有输出）时不给说明。
 
     三种说明：输出完整且两路预览都可显示、未截断时，告诉模型不必再读Artifact；完整输出因存储
     已满或保护检查做不完而没有保存时，说明原因并建议缩小输出重跑；其余情况建议按引用分页读取。
@@ -472,9 +470,9 @@ def _nonzero_exit_feedback(output: JsonValue) -> str | None:
         output: 已通过公开合同校验的Process输出投影。
 
     Returns:
-        英文说明；输出不是带`diagnostic_preview`的版本时为None。
+        英文说明；输出不是带`diagnostic_preview`的v4时为None。
     """
-    if not isinstance(output, dict) or output.get("version") not in _PREVIEW_VERSIONS:
+    if not isinstance(output, dict) or output.get("version") != _PREVIEW_VERSION:
         return None
     preview = output["diagnostic_preview"]
     assert isinstance(preview, dict)

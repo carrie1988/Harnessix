@@ -29,7 +29,7 @@ from harnessix.session.publication_seal import (
     PublicationScope,
     original_artifact_scope_digest,
 )
-from harnessix.thread.models import AgentEvent, Thread, ToolCallRejectionContent
+from harnessix.thread.models import AgentEvent, Thread
 from harnessix.thread.tool_rejections import require_closed_rejections
 
 # 空事件链的前缀摘要（64个"0"，形同一个全零SHA-256十六进制值）；第一条事件的链前缀由它延伸而来。
@@ -86,66 +86,6 @@ def original_bytes(value: object, maximum: int) -> bytes:
     if len(body) > maximum:
         raise unproven()
     return body
-
-
-# 投影内容版本说明：投影JSON里没有内嵌版本号，
-# 版本记在`agent_threads.projection_version`列和检查点Seal里。当前程序写入的版本总是22；
-# 读取时接受1到22。
-# `_REJECTION_FACTS_VERSION`：从v21起投影可以含工具调用拒绝事实（`ToolCallRejectionContent`）与非v1
-# 格式的Fork快照。
-_REJECTION_FACTS_VERSION = 21
-# 本程序认识的最高投影内容版本；更高的版本由`require_projection_content_version`拒绝。
-_LATEST_PROJECTION_CONTENT_VERSION = 22
-
-
-def require_projection_content_version(thread: Thread, version: int) -> None:
-    """核对投影内容没有超出它声明的投影版本所允许的范围。
-
-    投影JSON里没有内嵌版本，版本由投影行与检查点声明；旧版本的声明不得容纳v21的拒绝事实（包括Fork
-    继承来的历史），否则可能是把新内容伪装成旧版本。
-
-    流程：
-    1. `version`必须是1到22的整数；
-    2. 版本低于21时，投影与继承来的Fork历史里都不得有工具调用拒绝，Fork快照也必须是v1格式。
-
-    Args:
-        thread: 已解析出的投影。
-        version: 投影行或检查点声明的投影版本。
-
-    Raises:
-        KernelError: 任一条件不成立时抛出`publication_history_unproven`。
-    """
-    if type(version) is not int or not 1 <= version <= _LATEST_PROJECTION_CONTENT_VERSION:
-        raise unproven()
-    if version < _REJECTION_FACTS_VERSION and _uses_rejection_facts(thread):
-        raise unproven()
-
-
-def _uses_rejection_facts(thread: Thread) -> bool:
-    """判断投影是否用到了v21引入的内容。
-
-    Args:
-        thread: 已解析出的投影。
-
-    Returns:
-        Fork快照不是`harnessix.thread-fork/v1`格式、本Thread任一Turn含工具调用拒绝、
-        或Fork快照继承的Item里含工具调用拒绝时返回真；否则返回假。
-    """
-    if (
-        thread.fork_snapshot is not None
-        and thread.fork_snapshot.spec_version != "harnessix.thread-fork/v1"
-    ):
-        return True
-    groups = (turn.items for turn in thread.turns)
-    return any(
-        isinstance(item.content, ToolCallRejectionContent) for items in groups for item in items
-    ) or (
-        thread.fork_snapshot is not None
-        and any(
-            isinstance(item.content, ToolCallRejectionContent)
-            for item in thread.fork_snapshot.items
-        )
-    )
 
 
 def extend_prefix(previous: str, encoded_event_seal: bytes) -> str:
@@ -208,9 +148,9 @@ class ProjectionPublicationSeal(_Identity):
     sequence: Annotated[int, Field(ge=1, le=MAX_HISTORY_EVENTS)]
     # 到`sequence`为止事件原字节与Seal的累计字节数；1到`MAX_HISTORY_BYTES`。
     history_bytes: Annotated[int, Field(ge=1, le=MAX_HISTORY_BYTES)]
-    # 检查点声明的投影内容版本，20到22。缺省值保持20，使早期不带这个字段的检查点仍按v20读取；
-    # 新检查点签发时显式写22。
-    projection_version: Annotated[int, Field(ge=20, le=22)] = 20
+    # 检查点声明的投影版本，只有当前版本22（ADR 0200）；没有这个字段或取其他值的检查点解析失败，
+    # 按来源无法证明拒绝。字段参与MAC，名字与取值都不能变。
+    projection_version: Literal[22]
     # 到`sequence`为止的事件链前缀（见`extend_prefix`）。
     prefix_sha256: Digest
     # 投影原文UTF-8字节的SHA-256。
@@ -232,17 +172,11 @@ class ArtifactPublicationSeal(_Identity):
     call_id: UUID
     # Artifact所属Workspace范围的摘要，64位小写十六进制；读取时据此确认Artifact属于当前Workspace。
     workspace_scope: Digest
-    # Artifact的用途：tool_result工具结果，batch_plan整组修改计划，batch_effect整组修改效果，
-    # process_output进程输出，action_review Trusted Action审阅材料，
-    # action_output Trusted Action输出。
-    artifact_purpose: Literal[
-        "tool_result",
-        "batch_plan",
-        "batch_effect",
-        "process_output",
-        "action_review",
-        "action_output",
-    ]
+    # Artifact的用途：tool_result工具结果，action_review Trusted Action审阅材料，action_output
+    # Trusted Action输出。字段参与MAC，取值原样进入MAC输入；已删除功能的`batch_plan`、
+    # `batch_effect`、`process_output`不再接受（ADR 0200），带它们的Seal解析失败，按来源无法
+    # 证明拒绝。
+    artifact_purpose: Literal["tool_result", "action_review", "action_output"]
     # 写入该Artifact的发布者实例的Epoch（每个发布者实例启动时随机生成的UUID）。
     publication_epoch: UUID
     # 发布时使用的公开输出保护策略，目前只有"harnessix.public-output-protection/v1"。

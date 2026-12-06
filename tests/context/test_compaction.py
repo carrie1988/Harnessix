@@ -293,7 +293,6 @@ async def test_anchor_identity_and_source_are_checked(mode):
     [
         TurnStatus.CALLING_MODEL,
         TurnStatus.WAITING_APPROVAL,
-        TurnStatus.WAITING_ACTION,
         TurnStatus.CANCELLING,
         TurnStatus.COMPLETED,
     ],
@@ -620,8 +619,6 @@ async def test_summary_source_does_not_expose_private_action_or_call_approval_fi
                 "requires_approval",
                 "tool_fingerprint",
                 "patch",
-                "patch_batch",
-                "process",
             }
             & entry["content"].keys()
         )

@@ -490,7 +490,7 @@ Registry本身只假设在同一事件循环访问，不提供跨线程同步。
 | `retry_turn` | Result状态为`accepted` |
 | `respond_approval` | Result状态为`executing_tools`或仍为`waiting_approval` |
 | `respond_question` | Result状态为`executing_tools` |
-| `resume_thread` | 活动Turn为`accepted`、`executing_tools`、`waiting_approval`或`waiting_action` |
+| `resume_thread` | 活动Turn为`accepted`、`executing_tools`或`waiting_approval` |
 | `turn/resume` | 不使用后台Task；Request内直接等待`runtime.resume_turn`返回 |
 | `cancel/steer/archive` | 当前无`after_result`后台驱动 |
 

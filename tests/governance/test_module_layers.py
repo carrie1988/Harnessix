@@ -23,7 +23,6 @@ APPROVED_EXCEPTIONS: dict[tuple[str, str], str] = {
         "harnessix.delivery.trusted_action_contracts",
         "harnessix.delivery.review_jsonl",
     ): "Review文档的JSONL编码",
-    ("harnessix.patches.contracts", "harnessix.tools.workspace"): "受限相对路径解析`_parts`",
     (
         "harnessix.product_config.action_contracts",
         "harnessix.product_config.native_shells",

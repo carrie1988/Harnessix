@@ -54,11 +54,11 @@ uv run harnessix model-smoke --config .harnessix/smoke.json
 - 不接受自定义 Prompt、工具、重试次数、Header、代理、计费上下文或模型参数透传；配置额外字段、重复 JSON key、非有限值、非普通文件、超过 16 KiB 的文件均拒绝。
 - `OPENAI_CUSTOM_HEADERS` / `ANTHROPIC_CUSTOM_HEADERS` 非空时配置失败，避免环境认证污染。
 
-选择对应 extra，然后显式启用：
+两个 Provider 的 SDK 都是基础依赖，不需要另选 Extra；显式启用：
 
 ~~~bash
-uv run --extra openai harnessix model-smoke --config .harnessix/smoke.json --allow-network
-# Anthropic 配置使用 --extra anthropic；不要以修改 provider 一项代替核对整个配置。
+uv run harnessix model-smoke --config .harnessix/smoke.json --allow-network
+# Anthropic 配置同样运行；不要以修改 provider 一项代替核对整个配置。
 ~~~
 
 | 场景 | 验证内容 | 模型步骤上限 |

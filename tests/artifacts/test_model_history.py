@@ -161,7 +161,7 @@ async def test_artifact_verifier_checks_every_binding_and_body(tmp_path, monkeyp
     elif kind == "scope":
         kwargs["workspace_scope"] = "0" * 64
     elif kind == "purpose":
-        kwargs["purpose"] = "batch_effect"
+        kwargs["purpose"] = "action_output"
     elif kind == "manifest":
         args[2] = ref.model_copy(update={"sha256": "0" * 64})
     elif kind == "body":
@@ -183,6 +183,19 @@ async def test_artifact_verifier_checks_every_binding_and_body(tmp_path, monkeyp
         if kind == "expired"
         else "artifact_not_found"
     )
+
+
+@pytest.mark.parametrize("purpose", ["batch_effect", "process_output", "batch_plan"])
+async def test_purposes_of_removed_features_are_not_history_purposes(tmp_path, purpose):
+    """已删除功能的用途只由首个公开版本之前的版本写入（ADR 0200），引用核对按不合契约拒绝。"""
+    _, artifacts, scope, thread, turn = await exercise(tmp_path, count=2)
+    result = results(turn)[0]
+    ref = ArtifactRef.model_validate_json(json.dumps(result.output["artifact"]))
+    with pytest.raises(KernelError) as error:
+        await artifacts.verify_reference(
+            thread.thread_id, result.call_id, ref, workspace_scope=scope, purpose=purpose
+        )
+    assert error.value.code == "artifact_invalid"
 
 
 @pytest.mark.parametrize(

@@ -1,14 +1,15 @@
 ---
 doc_type: module-design
 status: current
-version: 25
-code_revision: b071356d5f014679a9b3bdf6ef0671bb4e2560db
+version: 28
+code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
 owners:
   - core
 modules:
   - session
   - agent
 related_adrs:
+  - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0010-session-store-and-recovery.md
   - docs/adr/0021-session-wal-initialization.md
   - docs/adr/0060-thread-lifecycle-and-authority-free-forks.md
@@ -41,6 +42,16 @@ supersedes: []
 
 # Session模块设计
 
+## 当前增量：迁移清单单一入口与冻结的当前格式（ADR 0200）
+
+- 新模块[`migration_catalog.py`](../../src/harnessix/session/migration_catalog.py)：`session_migrations()`按文件名顺序读出随程序发布的迁移（版本号、SQL文本、SHA-256），`current_migration_checksums()`给出当前完整集合；`CURRENT_EVENT_SCHEMA_VERSION`与`CURRENT_PROJECTION_VERSION`都是22。[`_apply_migrations`](../../src/harnessix/session/sqlite.py)改用这份清单，版本号、摘要算法与执行顺序都不变。
+- beta阶段当前格式冻结（32个迁移、事件v22、投影与Seal 22），不压缩迁移、不重新编号。产品打开`sessions.db`之前由[`product_config/state_format/session_store.py`](../../src/harnessix/product_config/state_format/session_store.py)只读判断，命中下列任一条即以`product_state_version_unsupported`拒绝、库不改动：已应用的迁移不是完整的32个（真子集或摘要不同；含更高版本时仍由本模块报`schema_too_new`）；签名检查点的投影版本低于22或缺少该字段；某个Thread序号1的事件低于v22；含`process_output`、`batch_plan`、`batch_effect`用途的Artifact。
+- 本模块的兼容读取已删除（[变更设计](../changes/beta-drops-old-data-compatibility.md)第14节）：只登记了前若干个迁移的库由Store以`schema_too_old`拒绝、库不改动（见12.1）；投影行版本不是22时，高于22报`projection_too_new`、低于22报`projection_too_old`；事件Seal的`event_schema_version`与检查点的`projection_version`只能是22（字段仍参与MAC，名字与取值不变），缺少字段或取其他值的Seal按`publication_history_unproven`拒绝；解析缓存不再按投影版本区分。
+- Artifact的来源认证（[`ArtifactPublicationSeal`](../../src/harnessix/session/store_publication.py)）的`artifact_purpose`只剩
+  `tool_result`、`action_review`、`action_output`：已删除功能的`batch_plan`、`batch_effect`、`process_output`不再接受，
+  带它们的Seal解析失败、按来源无法证明拒绝。MAC输入只含字段取值，当前三种用途的Seal字节与MAC不变；迁移里
+  `purpose`的CHECK约束不变。
+
 ## 当前增量：投影读取少算一次摘要、写入方预填解析结果（ADR 0168第3版D1、D2、D4）
 
 - D2：一次认证读取只算一次投影SHA-256，同一摘要与签名检查点、行内摘要分别比对（[`projection_identity`](../../src/harnessix/session/projection_identity.py)）。
@@ -63,7 +74,7 @@ Thread交给订阅者。`SessionStore`端口声明该属性。
 
 ## 当前增量：类型化工具拒绝与配套协议升级
 
-新写事件及派生投影显式21，migration31推进最低Reader。原Seal缺省20可验证，版本声明与原正文准确相符。追加批次/Replay尾/Snapshot/Fork验证拒绝闭合；旧20不得隐藏新拒绝或空Fork v2。不更改MAC域、不补签历史。
+当时新写事件及派生投影显式21，migration31推进最低Reader。追加批次/Replay尾/Snapshot/Fork验证拒绝闭合；不更改MAC域、不补签历史。v20、v21的读取已随ADR 0200删除，现在只读写v22。
 
 完整契约、流程/时序/数据流、异常、迁移与回退见[专项详细设计](../changes/m09-r3-unknown-tool-recovery.md)。
 对应回归见[验证用例](../../tests/session/test_rejection_publication_versions.py)。此增量不构成R3真实编码质量或R4完整Git交付通过。
@@ -77,7 +88,7 @@ Thread交给订阅者。`SessionStore`端口声明该属性。
 | 本文状态 | 当前实现；`session`包现行实现的事实源 |
 | 代码版本 | 当前研究基线`554618ccc47bcf537c034672631db7a11cef655e`；R1维护及Git记录认证增量分别见对应详设与验证包 |
 | 当前实现 | `SQLiteSessionStore`；`SessionStore`端口允许后续实现，但当前没有生产级远端Session Store |
-| 兼容边界 | 新投影版本22；Agent Event可读1～22；数据库迁移1～32连续且校验和不可变；认证状态不可降级为无Key旧式维护 |
+| 兼容边界 | 只读写当前格式（ADR 0200）：Agent Event与投影都是22；数据库恰好是完整的32个迁移且校验和不可变；认证状态不可降级为无Key旧式维护 |
 | 上游 | `AgentRuntime`、App Server恢复与Protocol事件查询 |
 | 核心保证 | 同一事件批次的Event与Snapshot同事务提交；在线与重放使用同一Reducer |
 
@@ -226,7 +237,7 @@ Thread、SHA-256和Projection Version；`agent_migrations`在初始化时建立�
 | `agent_events.thread_id` | append参数 | 与Event JSON中的Thread一致 | 低 | UUID文本格式 |
 | `sequence` | Store分配 | 从1连续；无缺口且与Snapshot一致 | 低 | 永不重排 |
 | `event_id` | EventDraft | 全数据库唯一；相同ID必须同载荷同Thread | 低 | 幂等身份不可复用 |
-| `event_json` | AgentEvent | 版本化完整事实，可含用户/模型/工具内容 | 高 | Event 1～22由模型和Upcast读取 |
+| `event_json` | AgentEvent | 版本化完整事实，可含用户/模型/工具内容 | 高 | 只认`schema_version=22`，其他版本解析失败（ADR 0200） |
 | `snapshot_json` | Reducer投影 | 可重建，不可独立修改 | 高 | Thread当前模型格式 |
 | `snapshot_sha256` | Store | 检测篡改、截断和非原子修改 | 低 | 对精确JSON字节计算 |
 | `projection_version` | Store常量 | 当前22，未知版本失败关闭 | 低 | 不猜测未来Schema |
@@ -313,8 +324,12 @@ sequenceDiagram
     R->>S: initialize
     S->>D: 创建0600文件并BEGIN IMMEDIATE
     S->>D: 校验application_id和Migration历史
-    loop 未应用Migration
-        S->>D: 逐语句执行并写version/checksum
+    alt 新库
+        loop 全部Migration
+            S->>D: 逐语句执行并写version/checksum
+        end
+    else 已有库
+        S->>D: 核对恰好是完整集合且摘要相同
     end
     S->>D: PRAGMA quick_check并COMMIT
     S->>D: 新连接切换journal_mode=WAL
@@ -325,7 +340,8 @@ sequenceDiagram
 ```
 
 数据库`application_id`固定为Harnessix Session标识；空文件可初始化，其他应用的非空库和Action
-数据库均拒绝。已登记的Migration必须从1连续，已应用摘要必须匹配当前资源，数据库含本程序不认识的版本或缺口
+数据库均拒绝。新库依次执行全部Migration；已有库必须恰好登记了全部Migration且摘要匹配当前资源，不再原地升级
+较早版本只登记了一部分Migration的库（ADR 0200）。数据库含本程序不认识的版本、缺口或只有一个前缀
 均失败关闭（规则与逐文件清单见12.1）。SQL按分号拆为普通DDL执行，不使用会隐式提交的`executescript`。只有迁移事务提交后才用
 新连接启用WAL；锁竞争仅重试WAL模式切换，绝不重放Migration。
 
@@ -333,9 +349,9 @@ sequenceDiagram
 
 迁移文件位于[`session/migrations`](../../src/harnessix/session/migrations/)，文件名是`<四位版本号>_<说明>.sql`。规则：
 
-- `_apply_migrations`按文件名排序依次处理：已登记在`agent_migrations`的版本只核对SQL文本的SHA-256，未登记的版本在初始化写事务内逐条执行后登记版本与摘要；
-- 库中登记了本程序没有的版本时以`schema_too_new`拒绝，已登记版本不是从1开始的连续整数时以`invalid_migration`拒绝，已登记版本的摘要与当前文件不同时以`migration_changed`拒绝；
-- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_config/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了30、31或32个迁移的库，并分别要求事件与投影版本不超过20、21、22。
+- `_apply_migrations`按文件名排序：`agent_migrations`为空的新库在初始化写事务内逐条执行全部迁移并登记版本与摘要；已有库只核对每个版本的SQL文本SHA-256，不补做任何迁移；
+- 库中登记了本程序没有的版本时以`schema_too_new`拒绝，已登记版本不是从1开始的连续整数时以`invalid_migration`拒绝，只登记了前若干个迁移（较早版本写入的库）时以`schema_too_old`拒绝，已登记版本的摘要与当前文件不同时以`migration_changed`拒绝；拒绝时初始化事务回滚，库不改动。产品在打开`sessions.db`之前已由旧数据预检给出`product_state_version_unsupported`与导出、清理的说明，`schema_too_old`是Store自身的兜底；
+- 因此发布后的迁移文件不得修改任何字节（包括只加注释），新变更只能追加新版本；[备份核验](../../src/harnessix/product_config/state_backup/validation.py)另外固定了全部32个文件的摘要，只接受登记了完整32个迁移、全部事件与投影都是版本22的库。
 
 很多迁移只有一条`SELECT 1;`：它们不改表，作用是登记一个新版本号，使不认识这个版本的旧程序以`schema_too_new`拒绝打开已经写入新版本Agent Event的库，而不是误读新事件或接管新状态（“推进最低Reader版本”）。这类迁移都不改写已有事件、投影或Artifact。
 
@@ -414,7 +430,9 @@ sequenceDiagram
 | Snapshot摘要/结构损坏 | Event仍完整 | `projection_corrupt` | 不在读取中自动修 | 显式`rebuild` | 重放同一Reducer |
 | Event JSON/索引/跳号损坏 | 权威历史不可信 | `event_corrupt` | 否 | 从备份恢复，不能仅重建 | 不猜测缺失事实 |
 | Projection未来版本 | Reader不理解 | `projection_too_new` | 否 | 使用匹配/更新程序 | 不降级解释 |
+| Projection较早版本 | 投影行由较早版本写入（ADR 0200） | `projection_too_old` | 否 | 用写入它的版本导出后清理 | 只读，不改写 |
 | Migration未来/缺口/摘要变化 | Schema历史不可信 | `schema_too_new`、`invalid_migration`、`migration_changed` | 否 | 使用正确发行物/备份 | 不修改已发布历史 |
+| Migration只有前缀 | 库由较早版本写入，当前版本不再原地升级（ADR 0200） | `schema_too_old` | 否 | 用写入它的版本导出后清理 | 事务回滚，库不改动 |
 | Runtime Owner已占用 | 另一个宿主持锁 | `runtime_busy` | 不在内部重试 | 连接现有宿主或等待退出 | 防止双驱动活动Turn |
 
 Session恢复只重建领域投影，不自动重放Provider、Tool、Patch或Process；副作用恢复由`AgentRuntime._recover`
@@ -539,7 +557,7 @@ rebuild(thread):
 | 重放重建 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `rebuild`、`_validated_replay` | [`test_store.py`](../../tests/agent/test_store.py) | `test_replay_and_projection_rebuild` | Event权威与投影确定性 |
 | Fork CAS | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `fork` | [`session.py`](../../tests/contracts/session.py) | `test_fork_requires_source_cas_and_is_idempotent` | 来源更新和重复Fork |
 | Fork权限 | [`lifecycle.py`](../../src/harnessix/thread/lifecycle.py) | `prepare_fork_snapshot`、`validate_fork_snapshot` | [`test_thread_lifecycle.py`](../../tests/context/test_thread_lifecycle.py) | `test_fork_inherits_history_without_replaying_completed_tool_effects`、`test_nested_fork_keeps_original_artifact_owner_and_inherited_history` | 历史继承无执行权 |
-| 版本读取 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_parse_event`、`_snapshot` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | `test_old_transcript_migrates_without_rewriting_history`、`test_unknown_projection_version_fails_closed` | Event/投影兼容 |
+| 版本读取 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_parse_event`、`_validated_snapshot`、`_apply_migrations` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py)、[`test_rejection_publication_versions.py`](../../tests/session/test_rejection_publication_versions.py) | `test_partial_migration_set_is_refused_without_upgrading`、`test_unknown_projection_version_fails_closed`、`test_only_current_v22_event_bodies_and_claims_are_authenticated` | 只认当前格式，较早与更新的版本都拒绝 |
 | 错误归一化 | [`errors.py`](../../src/harnessix/session/errors.py) | `storage_errors` | [`test_storage_failures.py`](../../tests/agent/test_storage_failures.py) | `test_actual_sqlite_readonly_and_full_errors_are_normalized`、`test_driver_error_mapping_never_exposes_raw_message` | 错误稳定与脱敏 |
 | 物理损坏 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `_snapshot`、`_parse_event` | [`test_storage_failures.py`](../../tests/agent/test_storage_failures.py) | `test_physical_corruption_fails_closed`、`test_invalid_database_file_is_structured_error` | 不猜测损坏历史 |
 | 共库容量 | [`capacity.py`](../../src/harnessix/session/capacity.py) | `capacity_report`、`load_thread_facts` | `test_store_maintenance.py` | `test_capacity_report_is_complete_and_low_sensitive` | 三类Store完整、低敏、读取损坏失败关闭 |
@@ -561,7 +579,7 @@ rebuild(thread):
 |---|---|---|
 | 合同 | 身份幂等、Cursor、CAS、批次、Thread隔离和Fork | `SessionStoreContract`由SQLite实现复用 |
 | 事务故障 | Event后/Projection后/Commit后Fault、非法批次 | `tests/agent/test_store.py` |
-| 迁移兼容 | 1～26历史、Event 1～20、未来版本和摘要变化 | `test_session_upgrade.py`、`test_store.py`、真进程升级测试 |
+| 迁移与版本 | 只接受完整的32个迁移（前缀以`schema_too_old`拒绝）、只认v22事件与投影、未来版本和摘要变化 | `test_session_upgrade.py`、`test_store.py`、`test_rejection_publication_versions.py` |
 | WAL竞争 | 首次并发、Busy Deadline、取消、真实Writer竞争 | `test_wal_initialization.py` |
 | 损坏与I/O | Event/Snapshot/索引损坏、只读、磁盘满、错误脱敏 | `test_storage_failures.py` |
 | 生命周期 | Resume、Archive、Fork截止点、嵌套Fork和Artifact Owner | `test_thread_lifecycle.py` |
@@ -588,7 +606,7 @@ rebuild(thread):
 
 ## 21. Trusted Action投影升级（0.9.1e2）
 
-migration23不新增业务表或列，只声明当前Reader能够验证Agent Event/Thread v20并阻止旧Reader接管新语义。该阶段SQLite写入在`_save`中把Event批次和Projection v20放入同一事务；migration31新写v21，当前migration32新写v22；旧v1～v21 Event JSON保持原字节。
+migration23不新增业务表或列，只声明当时的Reader能够验证Agent Event/Thread v20并阻止更早的Reader接管新语义。该阶段SQLite写入在`_save`中把Event批次和Projection v20放入同一事务；migration31新写v21，当前migration32新写v22。v1～v21的读取已随ADR 0200删除。
 
 ```mermaid
 sequenceDiagram
@@ -607,11 +625,10 @@ sequenceDiagram
 
 升级和读取不变量：
 
-1. migration资源序号必须连续到26，旧25数据库只追加新的Migration记录；
-2. `_snapshot`接受Projection 1～20，未知21及以上失败关闭；
-3. `_parse_event`接受Event 1～20，v19及更早若出现统一Action字段由模型版本守卫拒绝；
-4. migration23阶段新写v20；migration31新写v21；当前migration32新写v22，旧事件序列和摘要不重写；
-5. Snapshot重建继续复用同一Reducer，因此在线追加与离线重放对统一Action具有相同校验。
+1. migration23阶段新写v20；migration31新写v21；当前migration32新写v22，旧事件序列和摘要不重写；
+2. Snapshot重建继续复用同一Reducer，因此在线追加与离线重放对统一Action具有相同校验。
+
+当时的Reader还接受较早的Projection与Event版本；这些读取已随ADR 0200删除，现在只读写v22。
 
 专项证据位于[`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py)、[`test_schemas.py`](../../tests/agent/test_schemas.py)和[`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py)。
 
@@ -621,7 +638,7 @@ sequenceDiagram
 
 Review Artifact可先于Session审批引用提交。只有当前pending Call经CAS追加审批事件后，公共Reader和模型历史才能通过Session反向引用取得正文；提交前崩溃留下的孤儿对外不可见。Router批准已提交而Session事件未提交时，e2的双账本恢复继续用原Checkpoint时间戳补投影，不生成第二个批准事实。
 
-升级、旧库重开和Artifact用途回归位于[`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py)及[`tests/artifacts`](../../tests/artifacts/)，完整Patch崩溃窗口位于[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)。
+Artifact用途回归位于[`tests/artifacts`](../../tests/artifacts/)，完整Patch崩溃窗口位于[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)。
 
 ## 23. Trusted Action输出用途与migration25（0.9.1e4）
 
@@ -631,8 +648,8 @@ Review Artifact可先于Session审批引用提交。只有当前pending Call经C
 Session中唯一终态Tool Result反向引用同一Artifact和Route效果摘要时，公共Reader与模型历史才可读取正文。
 
 确认丢失时发布器只查询并精确匹配原Artifact ID、Call、Workspace Scope、正文摘要、记录数和原始TTL，不创建第二份输出。
-旧库升级、WAL并发升级和输出用途回归由[`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py)、
-[`test_wal_initialization.py`](../../tests/agent/test_wal_initialization.py)与[`tests/artifacts`](../../tests/artifacts/)覆盖。
+WAL并发初始化和输出用途回归由[`test_wal_initialization.py`](../../tests/agent/test_wal_initialization.py)与
+[`tests/artifacts`](../../tests/artifacts/)覆盖。
 
 ## 24. 共库容量扫描
 
@@ -657,6 +674,9 @@ Turn热路径上运行。带来源认证的Store先校验Store身份和投影Sea
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 28 | ADR 0200删除兼容读取 | 2026-11-30 | Artifact Seal的`artifact_purpose`去掉已删除功能的`batch_plan`、`batch_effect`、`process_output`，当前用途的Seal字节与MAC不变 |
+| 27 | ADR 0200删除兼容读取 | 2026-11-30 | 删除部分迁移集合的原地升级（`schema_too_old`）、投影1～21与事件v1～v21的读取（`projection_too_old`）、Seal版本字段的20～21范围与缺省值20；解析缓存去掉投影版本维度 |
+| 26 | ADR 0200增量 | 2026-11-30 | 迁移清单收进`migration_catalog`（`_apply_migrations`行为不变）；记录当前格式冻结与产品打开`sessions.db`之前的旧数据预检规则 |
 | 21 | ADR 0133增量 | 2026-11-11 | 投影解析结果按原字节摘要复用：每次读取的摘要、MAC与SQL校验不变，原字节未变时不再解析；启动恢复扫描不经过缓存；Reducer改为结构共享见Agent模块设计 |
 | 24 | ADR 0183增量 | 2026-11-29 | 同库连接的等锁上限从5秒提高到60秒（`SESSION_LOCK_WAIT_MILLISECONDS`），协议命令账本的连接用相同的值；超过上限仍是`storage_busy`，不自动重试 |
 | 23 | ADR 0168第3版增量 | 2026-11-18 | 认证读取只算一次投影摘要；写入方预填解析结果（抽样严格核对）；追加的期望序号取自投影行（D1、D2、D4） |
@@ -674,7 +694,7 @@ Turn热路径上运行。带来源认证的Store先校验Store身份和投影Sea
 
 ## Artifact公开证明迁移
 
-Migration 0028在原事务增加两个可空内部证明列，原Artifact/Manifest、Session Snapshot/事件不改写。旧行证明NULL，28版检查半份和未知policy，不能追认旧正文安全。独立27版程序生成Artifact并验证28版提交前/后退出与原字节保持；仅新增公开证明，不升级历史事件合同。
+Migration 0028在原事务增加两个可空内部证明列，原Artifact/Manifest、Session Snapshot/事件不改写。旧行证明NULL，28版检查半份和未知policy，不能追认旧正文安全。仅新增公开证明，不升级历史事件合同；从27版原地升级的验收已随ADR 0200删除。
 
 完整架构、接口、数据与失败语义见[产品公开边界详细设计](../changes/m09-4a-product-publication-boundary.md)，对应[ADR-0096](../adr/0096-product-credential-and-artifact-publication-boundary.md)。
 

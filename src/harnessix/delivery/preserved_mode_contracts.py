@@ -2,8 +2,9 @@
 
 原合同用Git能表示的两种权限（0644/0755）记录文件版本，但磁盘上的真实权限还包括0664、0777等，
 因此修改这类已有文件时只能拒绝。本代际记录任意普通权限位（0～0777，特殊位仍拒绝），
-只在一笔事务涉及0644/0755以外的权限时使用；其余事务仍生成原代际，字节与摘要不变。
-两条Snapshot路线各有一个新Plan版本：v3承接原Snapshot（v1），v4承接Snapshot v2（v2）。
+只在一笔事务涉及0644/0755以外的权限时使用；其余事务仍生成v2，字节与摘要不变。
+保留权限的计划是v4（承接Snapshot v2来源的v2计划）。承接第1代快照的v3只由第1版规划器产生，
+产品从未写过，随第1版规划器一起删除（ADR 0200）。
 """
 
 from __future__ import annotations
@@ -21,7 +22,6 @@ from harnessix.delivery.contracts import (
     WorkspaceFileVersion,
     WorkspaceMutation,
     WorkspaceTransactionPlan,
-    WorkspaceTransactionRecord,
 )
 from harnessix.delivery.workspace_record_contracts import WorkspaceStoredRecord
 from harnessix.delivery.workspace_v2_contracts import (
@@ -54,21 +54,6 @@ class WorkspaceMutationV2(WorkspaceMutation):
     after: WorkspaceFileVersionV2
 
 
-class WorkspaceTransactionPlanV3(WorkspaceTransactionPlan):
-    """原Snapshot来源的保留权限计划；路径、容量与指纹规则沿用v1。"""
-
-    # 本代际允许的成员类型。
-    mutation_type: ClassVar[type[WorkspaceMutation]] = WorkspaceMutationV2
-    # 计划代际v3。
-    spec_version: Literal["harnessix.workspace-transaction-plan/v3"] = (
-        "harnessix.workspace-transaction-plan/v3"  # type: ignore[assignment]
-    )
-    # 保留权限代际的成员，1～256个，排序与唯一性规则同v1。
-    mutations: tuple[WorkspaceMutationV2, ...] = Field(
-        min_length=1, max_length=MAX_TRANSACTION_FILES
-    )
-
-
 class WorkspaceTransactionPlanV4(WorkspaceTransactionPlanV2):
     """Snapshot v2来源的保留权限计划；父引用与完整父历史规则沿用v2。"""
 
@@ -82,16 +67,6 @@ class WorkspaceTransactionPlanV4(WorkspaceTransactionPlanV2):
     mutations: tuple[WorkspaceMutationV2, ...] = Field(
         min_length=1, max_length=MAX_TRANSACTION_FILES
     )
-
-
-# 计划为WorkspaceTransactionPlanV3的事务记录；状态字段与校验沿用原记录。
-class WorkspaceTransactionRecordV3(WorkspaceTransactionRecord):
-    # 记录代际v3。
-    spec_version: Literal["harnessix.workspace-transaction-record/v3"] = (
-        "harnessix.workspace-transaction-record/v3"  # type: ignore[assignment]
-    )
-    # 只能是v3计划。
-    plan: WorkspaceTransactionPlanV3
 
 
 # 计划为WorkspaceTransactionPlanV4的事务记录；状态字段与校验沿用v2记录。
@@ -111,9 +86,9 @@ class WorkspaceStoredRecordV4(WorkspaceStoredRecord):
     spec_version: Literal["harnessix.workspace-stored-record/v4"] = (
         "harnessix.workspace-stored-record/v4"  # type: ignore[assignment]
     )
-    # 壳里装的领域记录版本：v3或v4，必填（没有默认值），编码时取自领域记录。
+    # 壳里装的领域记录版本：只能是v4，必填（没有默认值），编码时取自领域记录。第1版规划器
+    # 产生的领域v3不再读取（ADR 0200），解析壳时即按不合合同拒绝。
     domain_spec_version: Literal[  # type: ignore[assignment]
-        "harnessix.workspace-transaction-record/v3",
         "harnessix.workspace-transaction-record/v4",
     ]
 
@@ -136,22 +111,16 @@ class WorkspaceDiffDocumentV2(WorkspaceDiffDocument):
     )
 
 
-# 保留权限代际的计划：v3（原Snapshot来源）或v4（Snapshot v2来源）。
-PreservedModePlan = WorkspaceTransactionPlanV3 | WorkspaceTransactionPlanV4
-# 保留权限代际的记录：v3或v4，与计划代际一一对应。
-PreservedModeRecord = WorkspaceTransactionRecordV3 | WorkspaceTransactionRecordV4
-
-
 def preserves_file_modes(plan: WorkspaceTransactionPlan) -> bool:
     """该计划是否属于保留权限代际（可能含0644/0755以外的权限）。
 
     Args:
-        plan: 任一代际的事务计划。
+        plan: 事务计划。
 
     Returns:
-        是v3或v4计划（含子类）时为`True`。
+        是v4计划（含子类）时为`True`。
     """
-    return isinstance(plan, WorkspaceTransactionPlanV3 | WorkspaceTransactionPlanV4)
+    return isinstance(plan, WorkspaceTransactionPlanV4)
 
 
 def needs_preserved_modes(modes: list[int | None]) -> bool:
@@ -166,58 +135,38 @@ def needs_preserved_modes(modes: list[int | None]) -> bool:
     return any(mode is not None and mode not in GIT_REPRESENTABLE_MODES for mode in modes)
 
 
-def _record_type(plan: WorkspaceTransactionPlan) -> type[PreservedModeRecord]:
-    """按计划的精确类型选择记录类型；不是保留权限代际的计划时抛出ValueError。
+def _validated_record(payload: dict[str, object]) -> WorkspaceTransactionRecordV4:
+    """补上版本与`record_digest`后完整校验为保留权限代际（v4）的记录。
 
     Args:
-        plan: 事务计划。
-
-    Returns:
-        v3计划对应`WorkspaceTransactionRecordV3`，v4计划对应`WorkspaceTransactionRecordV4`。
-
-    Raises:
-        ValueError: 计划的类型既不恰好是v3也不恰好是v4。
-    """
-    if type(plan) is WorkspaceTransactionPlanV3:
-        return WorkspaceTransactionRecordV3
-    if type(plan) is WorkspaceTransactionPlanV4:
-        return WorkspaceTransactionRecordV4
-    raise ValueError("不是保留权限代际的Workspace计划")
-
-
-def _validated_record(
-    record_type: type[PreservedModeRecord], payload: dict[str, object]
-) -> PreservedModeRecord:
-    """补上版本与`record_digest`后完整校验为保留权限代际的记录。
-
-    Args:
-        record_type: 目标记录类型（v3或v4）。
         payload: 除版本与摘要外的全部记录字段；本函数会把这两项写进这个字典。
 
     Returns:
-        严格校验后的记录。
+        严格校验后的v4记录。
 
     Raises:
-        pydantic.ValidationError: 字段组合不合记录合同。
+        pydantic.ValidationError: 字段组合不合记录合同，或计划不是v4计划。
     """
     # 与v2相同：字典先计算真实JSON摘要，再执行完整模型校验；不构造未校验中间记录。
-    payload["spec_version"] = record_type.model_fields["spec_version"].default
+    payload["spec_version"] = WorkspaceTransactionRecordV4.model_fields["spec_version"].default
     wire = TypeAdapter(dict[str, object]).dump_python(payload, mode="json", warnings="error")
     payload["record_digest"] = canonical_digest(wire)
-    return record_type.model_validate(payload, strict=True)
+    return WorkspaceTransactionRecordV4.model_validate(payload, strict=True)
 
 
-def new_preserved_mode_record(plan: PreservedModePlan) -> PreservedModeRecord:
-    """为保留权限代际的计划构造初始的`prepared`记录；记录类型随计划类型（V3或V4）。
+def new_preserved_mode_record(plan: WorkspaceTransactionPlanV4) -> WorkspaceTransactionRecordV4:
+    """为保留权限代际的计划构造初始的`prepared`记录。
 
     Args:
-        plan: v3或v4计划。
+        plan: v4计划。
 
     Returns:
         序号0、游标0、没有开始与结束时间的`prepared`记录。
+
+    Raises:
+        pydantic.ValidationError: 计划不是v4计划，记录校验不通过。
     """
     return _validated_record(
-        _record_type(plan),
         dict(
             transaction_id=plan.transaction_id,
             plan=plan,
@@ -232,30 +181,29 @@ def new_preserved_mode_record(plan: PreservedModePlan) -> PreservedModeRecord:
 
 
 def transition_preserved_mode_record(
-    record: PreservedModeRecord,
+    record: WorkspaceTransactionRecordV4,
     *,
     state: TransactionState,
     cursor: int,
     now: datetime,
     error_code: str | None = None,
-) -> PreservedModeRecord:
+) -> WorkspaceTransactionRecordV4:
     """状态字段的计算与原记录相同；原Store状态机仍负责迁移与并发准入。
 
     Args:
-        record: 当前记录（v3或v4）。
+        record: 当前v4记录。
         state: 新状态。
         cursor: 新的已确认成员数。
         now: 本次迁移的时间，带时区。
         error_code: 进入`diverged`或`unknown`的原因码；其他迁移为`None`。
 
     Returns:
-        同代际的新记录：序号加一，首次离开`prepared`时记下开始时间，进入终态时记下结束时间。
+        新的v4记录：序号加一，首次离开`prepared`时记下开始时间，进入终态时记下结束时间。
 
     Raises:
         pydantic.ValidationError: 新记录的状态字段组合不合法。
     """
     return _validated_record(
-        _record_type(record.plan),
         dict(
             transaction_id=record.transaction_id,
             plan=record.plan,

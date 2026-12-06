@@ -31,7 +31,6 @@ ACTIVE_TURN_STATES: Final = frozenset(
         "calling_model",
         "executing_tools",
         "waiting_approval",
-        "waiting_action",
         "waiting_input",
         "finalizing",
         "cancelling",
@@ -47,7 +46,6 @@ _STEERABLE_TURN_STATES: Final = frozenset(
         "calling_model",
         "executing_tools",
         "waiting_approval",
-        "waiting_action",
         "waiting_input",
     }
 )
@@ -111,19 +109,18 @@ class PendingApproval:
 
     Attributes:
         binding: 审批的完整身份。
-        approval_type: 审批类别：`patch`为单文件修改，`patch_batch`为一组修改，`process`为
-            进程（命令）执行，`tool`为其他工具调用。
+        approval_type: 审批类别：`patch_batch`为一组修改，`process`为进程（命令）执行，`tool`为
+            其他工具调用。
         policy_version: 做出“需要审批”判断的策略版本，审批窗口底部弱化显示。
         tool: 工具名，例如`apply_patch_batch`。
         tool_version: 工具版本。
         effect_class: 工具调用声明的效果类别：只读、幂等写、非幂等写或破坏性操作。
-        arguments_json: 工具调用参数的JSON文本（键排序、缩进2格、保留非ASCII字符）；单文件
-            修改时它本身就是审批证据。
+        arguments_json: 工具调用参数的JSON文本（键排序、缩进2格、保留非ASCII字符）。
         diff_artifact: 服务端为这次审批存档的差异Artifact引用；没有存档时为None。
     """
 
     binding: ApprovalBinding
-    approval_type: Literal["tool", "patch", "patch_batch", "process"]
+    approval_type: Literal["tool", "patch_batch", "process"]
     policy_version: str
     tool: str
     tool_version: str
@@ -196,14 +193,12 @@ class UsageCostView:
     cost_reason: Literal["price_not_exposed"] = "price_not_exposed"
 
 
-# 审批证据的状态。NOT_REQUIRED：这类审批不需要差异证据；INLINE：单文件修改，调用参数本身就是
-# 证据；REQUIRED：有差异存档但还没有读取；READY：已经读取并核对；UNAVAILABLE：读取或核对失败，
-# 或整组修改没有差异存档。只有NOT_REQUIRED、INLINE与READY允许批准。
+# 审批证据的状态。NOT_REQUIRED：这类审批不需要差异证据；REQUIRED：有差异存档但还没有读取；
+# READY：已经读取并核对；UNAVAILABLE：读取或核对失败，或整组修改没有差异存档。只有NOT_REQUIRED与
+# READY允许批准。
 class ApprovalEvidenceStatus(StrEnum):
     # 这类审批（非修改类）不需要差异证据，可以直接批准。
     NOT_REQUIRED = "not_required"
-    # 单文件修改：调用参数本身就是证据，可以直接批准。
-    INLINE = "inline"
     # 有差异存档但还没有读取；此时不允许批准，`load_approval_evidence`读取后变为READY或UNAVAILABLE。
     REQUIRED = "required"
     # 差异存档已完整读出，记录数、UTF-8字节数与SHA-256都与引用一致；允许批准。
@@ -223,9 +218,8 @@ class ApprovalEvidence:
     Attributes:
         binding: 证据所属审批的完整身份。
         status: 证据状态，见`ApprovalEvidenceStatus`。
-        artifact_id: 差异存档的ID；没有存档（INLINE、NOT_REQUIRED、整组修改无存档）时为None。
-        text: READY时为差异存档的完整正文（逐行JSON），INLINE时为调用参数的JSON文本，
-            其余状态为空字符串。
+        artifact_id: 差异存档的ID；没有存档（NOT_REQUIRED、整组修改无存档）时为None。
+        text: READY时为差异存档的完整正文（逐行JSON），其余状态为空字符串。
         sha256: READY时为已核对的正文SHA-256（小写十六进制）；其余状态为None。
         records: READY时为正文的记录（行）数；其余状态为0。
         error_code: UNAVAILABLE时的稳定原因码，例如`diff_unavailable`、`artifact_read_timeout`、
@@ -248,7 +242,7 @@ class ApprovalReview:
     Attributes:
         pending: 当前待决审批。
         evidence: 采用的证据：身份一致的已有证据，否则是按审批类型得出的默认证据。
-        approve_allowed: 证据状态为NOT_REQUIRED、INLINE或READY时为真；为假时窗口禁用“批准”，
+        approve_allowed: 证据状态为NOT_REQUIRED或READY时为真；为假时窗口禁用“批准”，
             `interaction_service`也以`approval_evidence_required`拒绝批准。
     """
 
@@ -531,8 +525,7 @@ def default_approval_evidence(pending: PendingApproval) -> ApprovalEvidence:
         pending: 当前待决审批。
 
     Returns:
-        有差异存档时为REQUIRED（等待读取）；单文件修改（`patch`）为INLINE，正文是调用参数；
-        整组修改（`patch_batch`）没有存档时为UNAVAILABLE（`diff_unavailable`），不允许盲批；
+        有差异存档时为REQUIRED（等待读取）；整组修改（`patch_batch`）没有存档时为UNAVAILABLE（`diff_unavailable`），不允许盲批；
         其余审批为NOT_REQUIRED。
     """
 
@@ -542,12 +535,6 @@ def default_approval_evidence(pending: PendingApproval) -> ApprovalEvidence:
             pending.binding,
             ApprovalEvidenceStatus.REQUIRED,
             artifact_id=reference.artifact_id,
-        )
-    if pending.approval_type == "patch":
-        return ApprovalEvidence(
-            pending.binding,
-            ApprovalEvidenceStatus.INLINE,
-            text=pending.arguments_json,
         )
     if pending.approval_type == "patch_batch":
         return ApprovalEvidence(
@@ -638,9 +625,5 @@ def approval_review(
         pending=pending,
         evidence=selected,
         approve_allowed=selected.status
-        in {
-            ApprovalEvidenceStatus.NOT_REQUIRED,
-            ApprovalEvidenceStatus.INLINE,
-            ApprovalEvidenceStatus.READY,
-        },
+        in {ApprovalEvidenceStatus.NOT_REQUIRED, ApprovalEvidenceStatus.READY},
     )

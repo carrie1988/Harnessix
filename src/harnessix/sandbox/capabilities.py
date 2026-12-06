@@ -1,10 +1,10 @@
-"""Sandbox与网络隔离：探测并摘要宿主与Container执行能力。
+"""Sandbox与网络隔离：探测并摘要Container执行能力与可执行文件身份。
 
 探测都真实运行受信的可执行文件，再把结论冻结为带摘要的合同：容器引擎（版本、是否Rootless、
-资源限制能否生效）、可执行文件身份，以及第一版宿主沙箱探测`HostSandboxProbe`。探测子进程只带
-最小的PATH环境、有超时、不重试；无法证明的能力一律按不可用处理。
+资源限制能否生效）与可执行文件身份。探测子进程只带最小的PATH环境、有超时、不重试；无法证明的
+能力一律按不可用处理。
 
-本模块不负责：原生沙箱的现行探测（`native_probe.py`，产出`HostSandboxProbeV2`）、核对镜像、
+本模块不负责：原生沙箱的探测（`native_probe.py`，产出`HostSandboxProbeV2`）、核对镜像、
 启动或清理容器。
 """
 
@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import platform as host_platform
 import stat
 import subprocess
 from collections.abc import Callable, Sequence
@@ -44,23 +43,6 @@ _VERSION_TEMPLATE = "{{.Client.Version}}|{{.Server.Version}}"
 _DOCKER_SECURITY_TEMPLATE = "{{json .SecurityOptions}}"
 # Podman的安全能力查询模板，输出`true`或`false`。
 _PODMAN_SECURITY_TEMPLATE = "{{.Host.Security.Rootless}}"
-# 原生后端预检命令的超时；超时按预检失败处理。
-_PREFLIGHT_TIMEOUT_SECONDS = 5.0
-# Seatbelt预检的最小Profile：拒绝一切，只允许进程操作，足以运行`/usr/bin/true`。
-_SEATBELT_PREFLIGHT_PROFILE = "(version 1)(deny default)(allow process*)"
-# bubblewrap预检参数：只读绑定根目录，挂载`/dev`与`/proc`，断开网络，运行`/bin/true`。
-_BUBBLEWRAP_PREFLIGHT_ARGUMENTS = (
-    "--ro-bind",
-    "/",
-    "/",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-    "--unshare-net",
-    "--",
-    "/bin/true",
-)
 
 
 # 一次容器引擎探测的结论：引擎种类、客户端与服务端版本、CLI文件身份、是否Rootless。
@@ -479,160 +461,3 @@ def _build_container_engine_probe(
         rootless=rootless,
         digest=canonical_digest(payload),
     )
-
-
-# 第一版宿主沙箱探测结论：本机是否有通过预检的原生隔离后端（Seatbelt或bubblewrap）及其身份。
-# 由`probe_host_sandbox`产生。原生沙箱现行的探测合同是`native_contracts.HostSandboxProbeV2`。
-# 不变量：声明后端可用时必须同时给出后端名与后端身份，不可用时两者都为None；摘要与内容一致。
-class HostSandboxProbe(SandboxContract):
-    # 合同版本，固定为`harnessix.host-sandbox-probe/v1`。
-    spec_version: Literal["harnessix.host-sandbox-probe/v1"] = "harnessix.host-sandbox-probe/v1"
-    # 探测所在的宿主平台，`posix`或`windows`。
-    platform: PlatformKind
-    # 恒为`True`：依靠审批、最小环境与Process Owner的`host_guarded`执行总是可用，它不是OS强隔离。
-    guarded_available: Literal[True] = True
-    # 通过预检的原生后端；没有可用后端时为`None`。
-    sandboxed_backend: Literal["seatbelt", "bubblewrap"] | None
-    # 是否有通过预检的原生后端；必须与`sandboxed_backend`、`backend_identity`是否为`None`一致。
-    sandboxed_available: bool
-    # 后端可执行文件的身份摘要，见`executable_identity_digest`。
-    backend_identity: Revision | None
-    # 探测结论的稳定原因码，例如seatbelt_preflight_passed、native_strong_unavailable。
-    reason_code: str = Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
-    # 除本字段以外全部内容的规范摘要。
-    digest: Revision
-
-    @model_validator(mode="after")
-    def self_digest(self) -> Self:
-        """校验可用性声明与后端名、后端身份一致，且摘要与内容一致。"""
-        if self.sandboxed_available != (self.sandboxed_backend is not None):
-            raise ValueError("Host Sandbox能力声明矛盾")
-        if self.sandboxed_available != (self.backend_identity is not None):
-            raise ValueError("Host Sandbox身份声明矛盾")
-        expected = canonical_digest(
-            self.model_dump(mode="json", exclude={"digest"}, warnings="error")
-        )
-        if self.digest != expected:
-            raise ValueError("Host Sandbox能力摘要不一致")
-        return self
-
-
-def probe_host_sandbox(*, runner: ProbeRunner = _run_probe) -> HostSandboxProbe:
-    """探测本机是否有可用的原生隔离后端，返回第一版探测结论。
-
-    macOS查`/usr/bin/sandbox-exec`，其余POSIX平台取`PATH`中第一个`bwrap`；
-    找到后真实运行一次最小沙箱（5秒超时），退出码为0才声明后端可用。找不到、预检失败或超时不抛错，
-    而是返回一份“不可用”的结论和相应原因码。Windows没有原生后端，
-    原因码是`native_strong_unavailable`。
-
-    Args:
-        runner: 执行预检命令的函数；测试用它注入结果。
-
-    Returns:
-        第一版探测结论；`guarded_available`恒为真。
-
-    Raises:
-        KernelError: `sandbox_platform_unsupported`，当前平台既不是POSIX也不是Windows。
-        ValidationError: 预检命令成功、但随后读取后端身份失败时，预检结论带后端名却没有身份，
-            合同校验拒绝它（见`_preflight_seatbelt`中的注释）。
-    """
-    # 按平台选择预检：macOS是Seatbelt，其他POSIX是bubblewrap，Windows没有原生后端。
-    platform_kind = native_platform()
-    if platform_kind == "posix" and host_platform.system() == "Darwin":
-        preflight = _preflight_seatbelt(runner)
-    elif platform_kind == "posix":
-        preflight = _preflight_bubblewrap(runner)
-    else:
-        preflight = (None, None, "native_strong_unavailable")
-    backend, backend_identity, reason = preflight
-    # 摘要载荷与合同字段一一对应（不含`digest`）。
-    payload = {
-        "spec_version": "harnessix.host-sandbox-probe/v1",
-        "platform": platform_kind,
-        "guarded_available": True,
-        "sandboxed_backend": backend,
-        "sandboxed_available": backend is not None,
-        "backend_identity": backend_identity,
-        "reason_code": reason,
-    }
-    return HostSandboxProbe(
-        platform=platform_kind,
-        guarded_available=True,
-        sandboxed_backend=backend,
-        sandboxed_available=backend is not None,
-        backend_identity=backend_identity,
-        reason_code=reason,
-        digest=canonical_digest(payload),
-    )
-
-
-# 一次原生后端预检的结论：(后端名, 后端可执行文件的身份摘要, 原因码)；后端不可用时前两项为None。
-_BackendPreflight = tuple[Literal["seatbelt", "bubblewrap"] | None, str | None, str]
-
-
-def _preflight_seatbelt(runner: ProbeRunner) -> _BackendPreflight:
-    """在macOS上用`/usr/bin/sandbox-exec`运行一次最小沙箱，退出码为 0 才声明Seatbelt可用。
-
-    最小沙箱的Profile拒绝一切、只允许进程操作，在其中运行`/usr/bin/true`。`sandbox-exec`
-    不存在或不可执行时返回`native_strong_unavailable`；预检命令失败、超时或无法运行时返回
-    `seatbelt_preflight_failed`。
-
-    Args:
-        runner: 执行预检命令的函数。
-
-    Returns:
-        （后端名，后端身份摘要，原因码）：通过时为（`seatbelt`，
-        身份，`seatbelt_preflight_passed`）；其他情况前两项为`None`，
-        唯一例外是预检通过后取身份失败，此时为（`seatbelt`，`None`，`seatbelt_preflight_failed`）。
-    """
-    candidate = Path("/usr/bin/sandbox-exec")
-    if not (candidate.is_file() and os.access(candidate, os.X_OK)):
-        return None, None, "native_strong_unavailable"
-    backend: Literal["seatbelt"] | None = None
-    try:
-        completed = runner(
-            (str(candidate), "-p", _SEATBELT_PREFLIGHT_PROFILE, "/usr/bin/true"),
-            _PREFLIGHT_TIMEOUT_SECONDS,
-        )
-        if completed.returncode != 0:
-            return None, None, "seatbelt_preflight_failed"
-        # 先记后端名再取身份，保持原有顺序：取身份失败时返回的结论带有后端名却没有身份，
-        # `HostSandboxProbe`的校验会拒绝这样的结论并抛出`ValidationError`。
-        backend = "seatbelt"
-        return backend, executable_identity_digest(candidate), "seatbelt_preflight_passed"
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return backend, None, "seatbelt_preflight_failed"
-
-
-def _preflight_bubblewrap(runner: ProbeRunner) -> _BackendPreflight:
-    """用`PATH`中第一个可执行的`bwrap`运行一次最小沙箱，退出码为 0 才声明bubblewrap可用。
-
-    最小沙箱只读绑定根目录、挂载`/dev`与`/proc`、断开网络，在其中运行`/bin/true`。
-    只预检找到的第一个`bwrap`，不再尝试后面的候选。`PATH`里没有可执行的`bwrap`
-    时返回`native_strong_unavailable`；预检命令失败、超时或无法运行时返回
-    `bubblewrap_preflight_failed`。后端身份取解析符号链接后的文件。
-
-    Args:
-        runner: 执行预检命令的函数。
-
-    Returns:
-        （后端名，后端身份摘要，原因码），各情况与`_preflight_seatbelt`相同，后端名为`bubblewrap`。
-    """
-    for directory in os.environ.get("PATH", os.defpath).split(os.pathsep):
-        candidate = Path(directory) / "bwrap"
-        if not (candidate.is_file() and os.access(candidate, os.X_OK)):
-            continue
-        backend: Literal["bubblewrap"] | None = None
-        try:
-            completed = runner(
-                (str(candidate), *_BUBBLEWRAP_PREFLIGHT_ARGUMENTS), _PREFLIGHT_TIMEOUT_SECONDS
-            )
-            if completed.returncode != 0:
-                return None, None, "bubblewrap_preflight_failed"
-            # 与Seatbelt预检相同：先记后端名再取身份。
-            backend = "bubblewrap"
-            identity = executable_identity_digest(candidate.resolve())
-            return backend, identity, "bubblewrap_preflight_passed"
-        except (OSError, ValueError, subprocess.SubprocessError):
-            return backend, None, "bubblewrap_preflight_failed"
-    return None, None, "native_strong_unavailable"

@@ -2,22 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
-
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.patches import planner
-from harnessix.patches.contracts import ExactEdit, PreparedPatch
-from harnessix.patches.planner import (
-    _edit_ranges,
-    _located_ranges,
-    apply_exact_edits,
-    prepare_patch,
-    validate_prepared,
-)
-from harnessix.tools.workspace import ReadOperation, Workspace
-from tests.patches.test_planner import proposal
+from harnessix.patches.contracts import ExactEdit
+from harnessix.patches.planner import _edit_ranges, apply_exact_edits
+from harnessix.tools.workspace import ReadOperation
 
 LIMIT = 1024 * 1024
 CRLF_FILE = b"def f():\r\n    a = 1\r\n    b = 2\r\n    return a\r\n"
@@ -38,9 +28,13 @@ def ranges(before, *pairs):
     return _edit_ranges(before, edits(*pairs), ReadOperation(), LIMIT)
 
 
-def before_newline_handling(before, *pairs):
-    """ADR 0141之前的语义：只逐字节匹配，new_text原样写入。"""
-    return _located_ranges(before, edits(*pairs), ReadOperation(), LIMIT, newline_aware=False)
+def byte_exact_ranges(before, *pairs):
+    """只逐字节匹配、new_text原样写入时各编辑的区间；只用作对照，不是产品语义。"""
+    found = []
+    for old, new in pairs:
+        start = before.find(old.encode())
+        found.append((start, start + len(old.encode()), new.encode()))
+    return sorted(found)
 
 
 @pytest.mark.parametrize(
@@ -56,7 +50,7 @@ def before_newline_handling(before, *pairs):
     ],
 )
 def test_edits_that_matched_byte_for_byte_before_keep_their_ranges_and_bytes(before, pairs):
-    assert ranges(before, *pairs) == before_newline_handling(before, *pairs)
+    assert ranges(before, *pairs) == byte_exact_ranges(before, *pairs)
 
 
 def test_a_byte_exact_match_is_taken_before_any_newline_tolerant_one():
@@ -271,55 +265,14 @@ def test_a_missing_anchor_is_never_blamed_on_line_endings(before, old, new, hint
     assert hint in error.value.message and error.value.message.isascii()
 
 
-def test_the_prepared_plan_binds_the_real_bytes_of_a_crlf_file(tmp_path):
-    (tmp_path / "main.py").write_bytes(CRLF_FILE)
-    multi_line = edits(("    a = 1\n    b = 2\n", "    a = 10\n    b = 20\n"))
-    with Workspace(tmp_path) as workspace:
-        prepared = prepare_patch(workspace, proposal(workspace, edits=multi_line), ReadOperation())
-        validate_prepared(workspace, prepared, ReadOperation())
-    assert prepared.before == CRLF_FILE
-    assert prepared.after == b"def f():\r\n    a = 10\r\n    b = 20\r\n    return a\r\n"
-    assert prepared.manifest.before_sha256 == hashlib.sha256(CRLF_FILE).hexdigest()
-    assert prepared.manifest.after_sha256 == hashlib.sha256(prepared.after).hexdigest()
-    assert (tmp_path / "main.py").read_bytes() == CRLF_FILE
-
-
-def test_plans_recorded_before_newline_handling_still_validate(tmp_path):
-    # 升级前保存的计划：单行锚点命中CRLF区，LF的new_text被原样写入。升级后回滚与恢复仍要读它。
-    (tmp_path / "main.py").write_bytes(CRLF_FILE)
+def test_a_single_line_anchor_in_a_crlf_file_is_written_with_crlf():
+    # ADR 0141之前（0.10.0b40及更早）的语义把LF的new_text原样写进CRLF区；复核已保存的补丁时
+    # 不再按那种语义重算（ADR 0200），当前语义写出的后像总是保持该处的CRLF。
     single_line = edits(("    a = 1", "    a = 1\n    z = 0"))
-    recorded_after = CRLF_FILE.replace(b"    a = 1", b"    a = 1\n    z = 0")
-    with Workspace(tmp_path) as workspace:
-        current = prepare_patch(workspace, proposal(workspace, edits=single_line), ReadOperation())
-        assert current.after != recorded_after
-        recorded = PreparedPatch(
-            planner._manifest(
-                workspace, current.proposal, CRLF_FILE, recorded_after, current.manifest.source_mode
-            ),
-            current.proposal,
-            CRLF_FILE,
-            recorded_after,
-        )
-        validate_prepared(workspace, recorded, ReadOperation())
-        validate_prepared(workspace, current, ReadOperation())
-        # 两种语义都算不出的后像仍按损坏拒绝。
-        tampered_after = recorded_after + b"# tampered\r\n"
-        tampered = PreparedPatch(
-            planner._manifest(
-                workspace, current.proposal, CRLF_FILE, tampered_after, current.manifest.source_mode
-            ),
-            current.proposal,
-            CRLF_FILE,
-            tampered_after,
-        )
-        with pytest.raises(KernelError) as error:
-            validate_prepared(workspace, tampered, ReadOperation())
-    assert error.value.code == "patch_plan_corrupt"
-    # 复核与Diff用的是算出该后像的那一组区间。
-    digest = hashlib.sha256(recorded_after).hexdigest()
-    assert _edit_ranges(CRLF_FILE, single_line, ReadOperation(), LIMIT, digest) == [
-        (10, 19, b"    a = 1\n    z = 0")
-    ]
+    recorded_by_old_semantics = CRLF_FILE.replace(b"    a = 1", b"    a = 1\n    z = 0")
+    after = apply_exact_edits(CRLF_FILE, single_line, ReadOperation())
+    assert after == CRLF_FILE.replace(b"    a = 1", b"    a = 1\r\n    z = 0")
+    assert after != recorded_by_old_semantics
     assert _edit_ranges(CRLF_FILE, single_line, ReadOperation(), LIMIT) == [
         (10, 19, b"    a = 1\r\n    z = 0")
     ]

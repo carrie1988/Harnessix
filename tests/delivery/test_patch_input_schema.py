@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import itertools
 import json
-from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -12,12 +11,10 @@ from pydantic import ValidationError
 
 from harnessix.delivery.trusted_action import workspace_patch_descriptor
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
-from harnessix.domain.models import ToolDescriptor
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models._tool_schema import provider_tool_schema
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
-from harnessix.thread.approvals import tool_fingerprint
 from tests.contracts.provider import model_request
 
 _OMITTED = object()
@@ -104,21 +101,9 @@ def test_actual_provider_payload_preserves_operation_schema(adapter: str) -> Non
     assert "oneOf" in published["$defs"]["WorkspacePatchFile"]
 
 
-def test_v2_tool_keeps_legacy_operation_shapes_but_not_legacy_identity() -> None:
-    legacy = ToolDescriptor.model_validate_json(
-        (
-            Path(__file__).parent / "fixtures/workspace-patch-descriptor-pre-discovery-v1.json"
-        ).read_bytes()
-    )
+def test_v2_tool_declares_its_identity_and_canonical_operation_shapes() -> None:
     current = workspace_patch_descriptor()
-    assert (
-        tool_fingerprint(legacy)
-        == "e8b12d190a387e5e35d891d4ea47f8a51fe858e0e6331e0740062ee94b76aeca"
-    )
-    assert current.name == legacy.name and current.version == "harnessix.workspace-patch/v2"
-    assert current.version != legacy.version
-    assert tool_fingerprint(current) != tool_fingerprint(legacy)
-    assert current.effect_class == legacy.effect_class
+    assert current.version == "harnessix.workspace-patch/v2"
     assert current.requires_approval and current.requires_idempotency
     assert current.supports_reconciliation and not current.supports_parallel_calls
     for operation in ("create", "replace", "delete"):
@@ -128,7 +113,6 @@ def test_v2_tool_keeps_legacy_operation_shapes_but_not_legacy_identity() -> None
         if operation != "delete":
             file.update(content="", mode=420)
         proposal = {"files": [file]}
-        assert Draft202012Validator(legacy.input_schema).is_valid(proposal)
         decoded = WorkspacePatchInput.model_validate_json(json.dumps(proposal))
         canonical = decoded.model_dump(mode="json")
         assert decoded == WorkspacePatchInput.model_validate_json(json.dumps(canonical))

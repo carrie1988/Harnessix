@@ -378,8 +378,8 @@ Agent Runtime                │
 **当前控制**
 
 - 当前源码、CLI、SDK、依赖和生成规格中不存在旧HTTP/Worker入口；治理测试要求旧生产Import集合严格为空；
-- 历史Session Process等待状态只读，继续批准或恢复固定返回`legacy_process_state_archived`；
-- 旧SQLite归档工具只执行只读检查和一致备份，不Claim、不修改、不对账；PostgreSQL仅允许停写后原生归档；
+- 历史Session Process等待状态不再读取：较早版本的会话由启动前的旧数据检查拒绝，数据不动（ADR 0200）；
+- 当前产品不读取旧Action Journal；仓库里的旧SQLite归档脚本已删除（Beta阶段没有用户持有这类数据库），需要时用删除前的Git Revision只读归档；
 - 当前高风险调用必须经`TrustedActionGateway → TrustedActionRouter`，并绑定Execution Plan、Approval和专用效果Owner。
 
 **剩余风险**：具有仓库和部署权限的主体仍可从旧Git Revision构建历史服务；归档可能包含Action参数、结果或外部

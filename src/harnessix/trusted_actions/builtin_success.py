@@ -14,7 +14,6 @@ from pydantic import JsonValue
 from harnessix.execution.contracts import canonical_digest
 from harnessix.execution.public_tool_contracts import (
     McpToolCallOutput,
-    PublicWorkspacePatchOutput,
     PublicWorkspacePatchOutputV2,
     PublicWorkspacePatchOutputV3,
     SkillContent,
@@ -127,9 +126,9 @@ def _skill_content_is_planned(
 
 
 def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: str) -> None:
-    """按spec_version选择闭合v1/v2/v3合同；v2起每个文件路径须正好对应计划的一个Workspace写资源。
+    """按spec_version选择闭合v2/v3合同；每个文件路径须正好对应计划的一个Workspace写资源。
 
-    说明（v3的notes）必须等于由本计划参数算出的说明：有说明的计划只接受v3，没有说明的只接受v1/v2。
+    说明（v3的notes）必须等于由本计划参数算出的说明：有说明的计划只接受v3，没有说明的只接受v2。
     此外事务ID必须等于计划ID，文件数必须等于`_count_planned_files`的结果。
 
     Args:
@@ -138,7 +137,7 @@ def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: s
         encoded: `output`的紧凑JSON文本。
 
     Raises:
-        ValueError: 说明、事务ID、文件数或文件路径不属于本次计划。
+        ValueError: 输出没有v2或v3的`spec_version`；说明、事务ID、文件数或文件路径不属于本次计划。
         pydantic.ValidationError: 输出不符合所选版本的公开合同。
     """
 
@@ -156,23 +155,27 @@ def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: s
         plan, written
     ):
         raise ValueError("公开Patch摘要不属于当前计划")
-    if isinstance(patch, PublicWorkspacePatchOutputV2) and written != sorted(
+    if written != sorted(
         canonical_digest({"location": "workspace", "path": change.path}) for change in patch.changes
     ):
         raise ValueError("公开Patch文件不属于当前计划")
 
 
-def _decode_patch_output(output: JsonValue, encoded: str) -> PublicWorkspacePatchOutput:
-    """按输出声明的`spec_version`选用闭合的v3或v2合同解码；其余（含未声明）按v1解码。
+def _decode_patch_output(output: JsonValue, encoded: str) -> PublicWorkspacePatchOutputV2:
+    """按输出声明的`spec_version`选用闭合的v3或v2合同解码。
+
+    执行器只写v2（没有说明）或v3（有说明）。没有`spec_version`的五字段v1输出自2026-11-08停写，
+    不再接受（ADR 0200）；未声明或声明其他版本的输出一律拒绝，不按字段形状猜测版本。
 
     Args:
         output: 执行器的成功输出，用于读取`spec_version`。
         encoded: `output`的紧凑JSON文本，用于严格解码。
 
     Returns:
-        解码出的v1、v2或v3公开Patch输出。
+        解码出的v2或v3公开Patch输出（v3是v2的子类）。
 
     Raises:
+        ValueError: 输出不是对象，或`spec_version`不是v2或v3。
         pydantic.ValidationError: 不符合所选版本的合同。
     """
     version = output.get("spec_version") if isinstance(output, dict) else None
@@ -180,7 +183,7 @@ def _decode_patch_output(output: JsonValue, encoded: str) -> PublicWorkspacePatc
         return PublicWorkspacePatchOutputV3.model_validate_json(encoded)
     if version == "harnessix.workspace-patch-output/v2":
         return PublicWorkspacePatchOutputV2.model_validate_json(encoded)
-    return PublicWorkspacePatchOutput.model_validate_json(encoded)
+    raise ValueError("公开Patch输出没有已登记的spec_version")
 
 
 def _count_planned_files(plan: ActionRoutePlan, written: list[str]) -> int | None:

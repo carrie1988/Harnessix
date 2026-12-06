@@ -29,14 +29,13 @@ from harnessix.thread.models import (
 )
 
 
-def validate_fork_call_results(items: tuple[Item, ...], allow_rejections: bool) -> set[UUID]:
+def validate_fork_call_results(items: tuple[Item, ...]) -> set[UUID]:
     """校验继承历史只含已完成的模型历史Item，且每个调用恰好有一个后续结果；返回结果Item的ID。
 
-    `allow_rejections`为真（v2快照）时另允许目录拒绝Item，它与Tool Call一样需要后续结果。
+    目录拒绝Item与Tool Call一样需要后续结果。
 
     Args:
         items: Fork快照继承的历史Item。
-        allow_rejections: 是否允许目录拒绝Item（v2快照为True）。
 
     Returns:
         结果Item的ID集合，用于核对视图决定。
@@ -44,12 +43,8 @@ def validate_fork_call_results(items: tuple[Item, ...], allow_rejections: bool) 
     Raises:
         ValueError: Item未完成或类型不允许、调用ID重复、结果没有唯一的前置调用，或有调用没有结果。
     """
-    # 允许出现在继承历史里的Item内容类型：模型历史里的文本、调用与结果，v2快照另加目录拒绝。
-    history_types: tuple[type, ...] = (
-        (TextContent, ToolCallContent, ToolResultContent, ToolCallRejectionContent)
-        if allow_rejections
-        else (TextContent, ToolCallContent, ToolResultContent)
-    )
+    # 允许出现在继承历史里的Item内容类型：模型历史里的文本、调用、目录拒绝与结果。
+    history_types = (TextContent, ToolCallContent, ToolResultContent, ToolCallRejectionContent)
     # 已出现的调用与目录拒绝的`call_id`。
     calls: set[UUID] = set()
     # 已出现结果的`call_id`；结果必须排在它的调用之后，且每个调用只有一个结果。

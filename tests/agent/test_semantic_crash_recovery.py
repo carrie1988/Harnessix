@@ -14,7 +14,7 @@ from harnessix.thread.reducer import replay
 from tests.agent.test_semantic_items import prepared
 
 
-@pytest.mark.parametrize("kind", ["plan", "context_compaction", "error"])
+@pytest.mark.parametrize("kind", ["plan", "error"])
 @pytest.mark.parametrize(
     "point", ["session.after_events", "session.after_projection", "session.after_commit"]
 )

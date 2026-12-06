@@ -351,7 +351,7 @@ E0及之后的SWE-bench运行都按“固定任务 → 冻结计划 → 运行 �
      产品记录并保护会话开始前工作区已有的未提交改动（ADR 0131）；元数据记录`git_read_tools`。
      此前的评测运行不带git，两者都没有；是否开启由运行规格显式决定。
    - 安装包：`build_bundle.py --python-dir`在派生任务镜像容器内复制uv托管的Python（uv按其内置摘要核对），
-     按带哈希的依赖清单（`uv export --frozen --no-dev --no-emit-project --extra openai`，含所选Provider的可选依赖，
+     按带哈希的依赖清单（`uv export --frozen --no-dev --no-emit-project`，Provider SDK都是基础依赖，
      缺失时App Server启动预检报`product_dependency_missing`）与产品wheel安装，收据记录摘要。
    - 协议驱动在App Server未能启动时仍写出完整摘要（`server_unavailable`），解析器判为无效试次，不计入智能体失败；
      适配器遇到缺失或无效的摘要不抛错，避免Harbor中断整个Job。

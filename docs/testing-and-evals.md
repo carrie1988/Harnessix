@@ -846,17 +846,10 @@ Plan/指针/回执篡改、陌生目录、粘性回退、四阶段中断、实�
 各146通过、2原生Windows跳过。不能求和，不能把17组本地锚点通过或TM-02A部分结果登记为完整安全验收。
 最终同候选三平台、实际后端与其他发布门禁保持原标准；不新增重复安全平台。
 
-## 不同版本升级与回退的固定验收范围
+## 不同版本升级与回退的固定验收范围（已删除）
 
-[R4升级详设](changes/m09-r4-different-version-upgrade.md)区分同Wheel重装与真实不同版本。
-新[验收控制器](../scripts/installed_product_upgrade_acceptance.py)仅接受原归档`0.1.0`和预览版`0.10.0b64`，
-拒绝错误摘要、重复元数据、同版本、脚本Revision漂移及不完整Thread集合；阶段超时不自动重试。
-每阶段实际安装隔离解释器验证正式SDK/CLI、原六库/Key备份恢复、稳定恢复ID和回退后读写。
-两份Wheel按精确哈希离线安装，源码外实际运行和三平台结果独立记载；没有模型Turn，
-不能据此宣布真实编码质量、消费者Windows11、Beta或商用支持通过。
-
-[固定不同版本正式证据](validation/different-version-upgrade-2026-09-29-v1/README.md)
-记录`ec356aa`实际Run的唯一规范Wheel、三平台源码外生命周期和四阶段升级/恢复/回退。
-本机受影响回归Python3.12/3.13各422通过，locale修复焦点各36通过；两组范围重叠，不累加为全仓成绩。
-Windows首轮默认cp1252读档失败、Apple Git负对照失败、修复及原生复验分别保留，
-三平台成功不替代消费者OS、真实模型任务或独立Beta验收。
+以原归档`0.1.0`Wheel为原发行物的不同版本升级、恢复与回退验收（`scripts/installed_product_upgrade_acceptance.py`、
+两项治理测试与手动工作流里的对应步骤）已于2026-11-30删除：Beta阶段不承诺新版本读取旧版本数据
+（见[Beta删除兼容代码（第一批）](changes/beta-compat-removal-batch-q.md)）。同一Wheel的安装、卸载重装与完整恢复
+仍由[`installed_product_acceptance.py`](../scripts/installed_product_acceptance.py)验收。
+[固定不同版本正式证据](validation/different-version-upgrade-2026-09-29-v1/README.md)作为历史记录保留。

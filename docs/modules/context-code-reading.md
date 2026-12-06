@@ -1392,7 +1392,6 @@ assert prepared.inspection.estimated_input_tokens <= prepared.inspection.availab
 - [src/harnessix/agent/model_history_runtime.py](../../src/harnessix/agent/model_history_runtime.py#L1)
 - [src/harnessix/thread/compaction_reducer.py](../../src/harnessix/thread/compaction_reducer.py#L1)
 - [src/harnessix/agent/runtime_recovery.py](../../src/harnessix/agent/runtime_recovery.py#L1)
-- [src/harnessix/thread/event_compatibility.py](../../src/harnessix/thread/event_compatibility.py#L1)
 - [src/harnessix/thread/models.py](../../src/harnessix/thread/models.py#L1)
 - [src/harnessix/domain/usage.py](../../src/harnessix/domain/usage.py#L1)
 - [src/harnessix/session/ports.py](../../src/harnessix/session/ports.py#L1)

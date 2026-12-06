@@ -6,14 +6,15 @@
 “前cursor个已写、其余未写”；`published`全部写完。`diverged`表示磁盘与计划的前后版本对不上，
 `unknown`表示某个成员的效果无法证明，两者都不再自动推进。
 
-合同都是冻结的严格模型，指纹与摘要在校验器里复核。保留真实文件权限的代际见
-`preserved_mode_contracts.py`，带完整父目录历史的代际见`workspace_v2_contracts.py`。
+合同都是冻结的严格模型，指纹与摘要在校验器里复核。这里的计划与记录（第1版）本身不再生成或
+读取（ADR 0200），只作为当前代际的基类：带完整父目录历史的v2见`workspace_v2_contracts.py`，
+保留真实文件权限的v4见`preserved_mode_contracts.py`。
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import ClassVar, Literal, Self
+from typing import TYPE_CHECKING, ClassVar, Literal, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field, model_validator
@@ -23,6 +24,12 @@ from harnessix.execution.contracts import canonical_digest
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import WorkspaceSnapshot
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
+
+if TYPE_CHECKING:
+    from harnessix.delivery.workspace_v2_contracts import (
+        WorkspaceTransactionPlanV2,
+        WorkspaceTransactionRecordV2,
+    )
 
 # 一笔事务最多修改的文件数。
 MAX_TRANSACTION_FILES = 256
@@ -108,6 +115,8 @@ class WorkspaceMutation(DeliveryContract):
 
 # 一笔事务的不可变计划：来源Workspace快照加一组按路径排序的文件修改。由planner在规划时构造；
 # 审批看到的Diff由它生成，Store保存它，发布与核对只按它执行。
+# 本类是第1版（第1代快照来源），只作为`WorkspaceTransactionPlanV2`（以及它的子类v4）的基类：
+# 规划器不再生成它，Store也不再保存或读取它（ADR 0200）。字段、校验与指纹算法由子类继承。
 # 校验器保证：成员属于本代际；路径已规范化、不是根、按比较键排序且互不相同；不触及保护路径；
 # 前后像总字节不超过上限；fingerprint与内容一致。
 class WorkspaceTransactionPlan(DeliveryContract):
@@ -226,6 +235,8 @@ def workspace_transaction_plan_fingerprint(plan: WorkspaceTransactionPlan) -> st
 # 一笔事务的当前进度，也是事务账本里的一条事件：每次状态变化生成sequence加一的新记录，由Store
 # 以CAS保存。由new_transaction_record与transition_transaction_record构造；
 # WorkspaceTransactionRuntime据state与cursor决定下一步。
+# 本类是第1版，只作为`WorkspaceTransactionRecordV2`（以及它的子类v4）的基类，不再保存或读取
+# （ADR 0200）；状态字段、校验与摘要算法由子类继承。
 # 校验器保证：prepared时序号与游标为0且未开始；publishing与interrupted已开始、未结束；
 # published时游标等于成员数且有起止时间；diverged与unknown有起止时间；record_digest与内容一致。
 class WorkspaceTransactionRecord(DeliveryContract):
@@ -321,55 +332,30 @@ def workspace_transaction_record_digest(record: WorkspaceTransactionRecord) -> s
     )
 
 
-def new_transaction_record(plan: WorkspaceTransactionPlan) -> WorkspaceTransactionRecord:
+def new_transaction_record(plan: WorkspaceTransactionPlanV2) -> WorkspaceTransactionRecordV2:
     """为一份计划构造初始的`prepared`记录（序号0、游标0）；记录的代际随计划的代际。
 
-    保留权限代际的计划得到v3或v4记录，带父目录历史的v2计划得到v2记录，其余得到v1记录。
-    摘要的算法与`transition_transaction_record`相同：先用占位摘要构造未校验的候选，算出摘要后
-    再构造经过完整校验的记录。
+    保留权限代际的v4计划得到v4记录，带父目录历史的v2计划得到v2记录。两者都先为除摘要外的全部
+    字段算出`record_digest`，再完整校验为记录。
 
     Args:
-        plan: 已校验的事务计划。
+        plan: 已校验的v2或v4事务计划。
 
     Returns:
         初始记录，没有开始与结束时间。
+
+    Raises:
+        pydantic.ValidationError: 计划不是当前代际（例如第1版计划），记录校验不通过。
     """
     from harnessix.delivery.preserved_mode_contracts import (
+        WorkspaceTransactionPlanV4,
         new_preserved_mode_record,
-        preserves_file_modes,
     )
-    from harnessix.delivery.workspace_v2_contracts import (
-        WorkspaceTransactionPlanV2,
-        new_transaction_record_v2,
-    )
+    from harnessix.delivery.workspace_v2_contracts import new_transaction_record_v2
 
-    if preserves_file_modes(plan):
-        return new_preserved_mode_record(plan)  # type: ignore[arg-type]
-    if isinstance(plan, WorkspaceTransactionPlanV2):
-        return new_transaction_record_v2(plan)
-    candidate = WorkspaceTransactionRecord.model_construct(
-        _fields_set=None,
-        transaction_id=plan.transaction_id,
-        plan=plan,
-        state="prepared",
-        sequence=0,
-        cursor=0,
-        started_at=None,
-        finished_at=None,
-        error_code=None,
-        record_digest="0" * 64,
-    )
-    return WorkspaceTransactionRecord(
-        transaction_id=plan.transaction_id,
-        plan=plan,
-        state="prepared",
-        sequence=0,
-        cursor=0,
-        started_at=None,
-        finished_at=None,
-        error_code=None,
-        record_digest=workspace_transaction_record_digest(candidate),
-    )
+    if isinstance(plan, WorkspaceTransactionPlanV4):
+        return new_preserved_mode_record(plan)
+    return new_transaction_record_v2(plan)
 
 
 def transition_transaction_record(
@@ -379,14 +365,14 @@ def transition_transaction_record(
     cursor: int,
     now: datetime,
     error_code: str | None = None,
-) -> WorkspaceTransactionRecord:
+) -> WorkspaceTransactionRecordV2:
     """由当前记录构造下一条记录：序号加一，状态与游标取给定值；记录的代际不变。
 
     只构造，不写库，也不判断迁移是否合法（由Store的`transition`裁决）。首次离开`prepared`时记下
     开始时间；进入`published`、`diverged`或`unknown`时记下结束时间。
 
     Args:
-        record: 当前记录。
+        record: 当前记录，v2或v4（Store只保存与读取这两代）。
         state: 新状态。
         cursor: 新的已确认成员数。
         now: 本次迁移的时间。
@@ -396,10 +382,11 @@ def transition_transaction_record(
         与`record`同代际的新记录（尚未保存）。
 
     Raises:
+        ValueError: `record`不是当前代际（第1版记录不再迁移，ADR 0200）。
         pydantic.ValidationError: 新记录的状态字段组合不合法（例如`published`时游标不等于成员数）。
     """
     from harnessix.delivery.preserved_mode_contracts import (
-        preserves_file_modes,
+        WorkspaceTransactionRecordV4,
         transition_preserved_mode_record,
     )
     from harnessix.delivery.workspace_v2_contracts import (
@@ -407,43 +394,15 @@ def transition_transaction_record(
         transition_transaction_record_v2,
     )
 
-    if preserves_file_modes(record.plan):
+    if isinstance(record, WorkspaceTransactionRecordV4):
         return transition_preserved_mode_record(
-            record,  # type: ignore[arg-type]
-            state=state,
-            cursor=cursor,
-            now=now,
-            error_code=error_code,
+            record, state=state, cursor=cursor, now=now, error_code=error_code
         )
     if isinstance(record, WorkspaceTransactionRecordV2):
         return transition_transaction_record_v2(
             record, state=state, cursor=cursor, now=now, error_code=error_code
         )
-    started = record.started_at or now
-    finished = now if state in {"published", "diverged", "unknown"} else None
-    candidate = WorkspaceTransactionRecord.model_construct(
-        _fields_set=None,
-        transaction_id=record.transaction_id,
-        plan=record.plan,
-        state=state,
-        sequence=record.sequence + 1,
-        cursor=cursor,
-        started_at=started,
-        finished_at=finished,
-        error_code=error_code,
-        record_digest="0" * 64,
-    )
-    return WorkspaceTransactionRecord(
-        transaction_id=record.transaction_id,
-        plan=record.plan,
-        state=state,
-        sequence=record.sequence + 1,
-        cursor=cursor,
-        started_at=started,
-        finished_at=finished,
-        error_code=error_code,
-        record_digest=workspace_transaction_record_digest(candidate),
-    )
+    raise ValueError("只有当前代际的Workspace事务记录可以迁移")
 
 
 # 审阅Diff里一个文件的结构化条目：变化种类、路径、前后版本，以及是否按二进制处理。

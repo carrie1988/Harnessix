@@ -43,6 +43,7 @@ from harnessix.trusted_actions.store import SQLiteActionAuditStore
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step, _approval
+from tests.support.workspace_transactions import history_reader, snapshot_ports
 
 
 def sha(text: str) -> str:
@@ -135,14 +136,21 @@ async def compact_product(tmp_path):
     (root / "src").mkdir(parents=True)
     (root / "src/modified.py").write_bytes(OLD.encode())
     environment = build_fixed_product_action_environment(root)
-    plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "state/audit.db")
     transactions = SQLiteWorkspaceTransactionStore(tmp_path / "state/delivery")
+    plans = SQLiteExecutionPlanStore(
+        tmp_path / "state/plans.db", read_blob=history_reader(transactions)
+    )
+    audit = SQLiteActionAuditStore(
+        tmp_path / "state/audit.db", read_blob=history_reader(transactions)
+    )
     leases = WorkspaceLeaseStore(tmp_path / "state/leases.db")
     sessions = SQLiteSessionStore(tmp_path / "state/sessions.db")
     artifacts = SQLiteArtifactStore(sessions)
     router = TrustedActionRouter(
-        plans=plans, audit=audit, workspace_root=environment.workspace_root
+        plans=plans,
+        audit=audit,
+        workspace_root=environment.workspace_root,
+        snapshot_ports=snapshot_ports(transactions),
     )
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         composition = build_product_action_composition(

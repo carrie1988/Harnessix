@@ -205,13 +205,14 @@ def test_route_schema_promotion_is_atomic(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("version", ["1", "2", "3", "99"])
-def test_readonly_accepts_actual_historical_generations_without_migration(
+def test_readonly_accepts_only_current_generations_without_migration(
     tmp_path: Path, version: str
 ) -> None:
     path = tmp_path / "private/audit.db"
     with SQLiteActionAuditStore(path) as store:
         store._db.execute("UPDATE action_audit_metadata SET value = ?", (version,))  # noqa: SLF001
-    if version == "99":
+    # "1"只出现在0.10.0b1之前（ADR 0200），"99"来自更新的程序：两者都拒绝打开。
+    if version in {"1", "99"}:
         with pytest.raises(KernelError) as error:
             SQLiteActionAuditStore(path, read_only=True)
         assert error.value.code == "action_audit_store_version"

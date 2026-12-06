@@ -1,8 +1,9 @@
-"""Process公开输出合同：历史纯摘要与经审计的有界诊断预览分版验证。
+"""Process公开输出合同：带有界诊断预览的`trusted-process-output/v4`。
 
 这些合同只用于校验。公开摘要的JSON由`trusted_output.trusted_process_public_output`从归档文档派生，
-`trusted_actions.public_outcomes`再按`version`选出对应的合同验证；审计摘要按原JSON计算，不经这里重新
-编码。v1到v4并存，是为了让已经审计过的旧结果仍能按原形状通过验证。
+`trusted_actions.public_outcomes`再用`PublicProcessOutputSummaryV4`验证；审计摘要按原JSON计算，不经这里
+重新编码。0.10.0b1之前写过的v1～v3公开输出不再接受（ADR 0200）；`_PublicProcessOutputFields`与
+`PublicProcessStreamTail`只作为v4的基类保留，提供共用字段与校验。
 """
 
 from __future__ import annotations
@@ -15,9 +16,7 @@ from pydantic import Field, model_validator
 from harnessix.processes.supervision_contracts import MAX_PROCESS_OUTPUT_BYTES, ProcessStopReason
 from harnessix.tools.contracts import ReadContract, Revision
 
-# v2历史前缀预览上限，单位是UTF-8字节（每流 1 KiB）；只用于验证和重建已审计的v2结果。
-MAX_PROCESS_PREVIEW_STREAM_BYTES = 1024
-# v3与v4每流尾部预览上限（v4按去除转义序列后的正文计）：容纳常见Python Traceback或
+# v4每流尾部预览上限，按去除终端转义序列后的正文计，单位是UTF-8字节：容纳常见Python Traceback或
 # pytest失败摘要。两流正文最多16 KiB，JSON转义后最坏约32 KiB，仍低于默认64 KiB单结果视图
 # 与1 MiB公开扫描预算。
 MAX_PROCESS_TAIL_PREVIEW_STREAM_BYTES = 8 * 1024
@@ -49,9 +48,9 @@ class PublicProcessStreamSummary(ReadContract):
 
 
 class _PublicProcessOutputFields(ReadContract):
-    """两版共用终态事实约束，不给历史摘要追加默认字段。"""
+    """v4公开摘要的终态事实字段与约束；只作为`PublicProcessOutputSummaryV4`的基类。"""
 
-    # 公开格式版本；各子类收窄为`trusted-process-output/v1`～`v4`之一。
+    # 公开格式版本；`PublicProcessOutputSummaryV4`收窄为`trusted-process-output/v4`。
     version: str
     # Process Profile标识：1～64 个字符，小写字母开头，其余是小写字母、数字、`_`、`-`。
     profile: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
@@ -90,64 +89,6 @@ class _PublicProcessOutputFields(ReadContract):
         return self
 
 
-class PublicProcessOutputSummary(_PublicProcessOutputFields):
-    """与既有public_output形状相同；验证使用原JSON，不重编码审计摘要。"""
-
-    version: Literal["trusted-process-output/v1"]  # v1：纯摘要，没有诊断预览。
-
-
-class PublicProcessStreamPreview(ReadContract):
-    """UTF-8前缀；二进制或控制字符流返回null，不替换原字节或伪造诊断。"""
-
-    # 归档流开头至多 1024 字节的文本，末尾不完整的多字节字符被去掉；整个归档流不是可显示
-    # UTF-8时为`None`。`max_length`按Unicode字符数限制，字节数由`size_bytes`限制。
-    text: str | None = Field(max_length=MAX_PROCESS_PREVIEW_STREAM_BYTES)
-    # `text`的UTF-8字节数，0 到 1024；`text`为`None`时为 0。
-    size_bytes: int = Field(ge=0, le=MAX_PROCESS_PREVIEW_STREAM_BYTES)
-    truncated: bool  # 预览字节数少于该路观察字节数时为真。
-
-    @model_validator(mode="after")
-    def truthful_text(self) -> Self:
-        """校验正文的字节数与可显示性。
-
-        `size_bytes`是正文的UTF-8字节数；正文只含可显示字符与制表、回车、换行；
-        正文为null时长度必须为零。
-        """
-        if self.text is None:
-            if self.size_bytes != 0:
-                raise ValueError("不可见预览不能携带正文长度")
-        elif len(self.text.encode("utf-8")) != self.size_bytes or any(
-            not char.isprintable() and char not in "\t\r\n" for char in self.text
-        ):
-            raise ValueError("诊断预览不是有界可显示UTF-8")
-        return self
-
-
-# v2诊断预览：stdout与stderr各一段前缀。
-class PublicProcessDiagnosticPreview(ReadContract):
-    stdout: PublicProcessStreamPreview  # stdout的前缀预览。
-    stderr: PublicProcessStreamPreview  # stderr的前缀预览。
-
-
-class PublicProcessOutputSummaryV2(_PublicProcessOutputFields):
-    """预览进入Router输出摘要；归档文档仍保留原v1字节和完整二进制流。"""
-
-    version: Literal["trusted-process-output/v2"]  # v2：每流前至多 1 KiB 的前缀预览。
-    diagnostic_preview: PublicProcessDiagnosticPreview  # 两路的前缀预览。
-
-    @model_validator(mode="after")
-    def consistent_preview(self) -> Self:
-        """校验各流预览不超过落盘字节数，并且`truncated`当且仅当预览字节少于观察字节。"""
-        for name in ("stdout", "stderr"):
-            stream = getattr(self, name)
-            preview = getattr(self.diagnostic_preview, name)
-            if preview.size_bytes > stream.persisted_bytes or preview.truncated != (
-                preview.size_bytes < stream.observed_bytes
-            ):
-                raise ValueError("诊断预览与观察摘要不一致")
-        return self
-
-
 class PublicProcessStreamTail(ReadContract):
     """归档流的UTF-8尾部：Traceback与失败摘要在末尾；offset是首字节在该流中的字节偏移。"""
 
@@ -159,8 +100,8 @@ class PublicProcessStreamTail(ReadContract):
     offset: int = Field(ge=0, le=MAX_PROCESS_OUTPUT_BYTES)
     # `text`的UTF-8字节数，0 到 8192；`text`为`None`时为 0。
     size_bytes: int = Field(ge=0, le=MAX_PROCESS_TAIL_PREVIEW_STREAM_BYTES)
-    # v3：预览字节数少于观察字节数时为真；v4：预览字节数加被去除的转义字节数少于观察字节数时为真。
-    # `text`为`None`时总是真。
+    # 预览字节数加被去除的转义字节数（`PublicProcessStreamTailV4.removed_escape_bytes`）少于观察
+    # 字节数时为真；`text`为`None`时总是真。
     truncated: bool
 
     @model_validator(mode="after")
@@ -173,31 +114,6 @@ class PublicProcessStreamTail(ReadContract):
             not char.isprintable() and char not in "\t\r\n" for char in self.text
         ):
             raise ValueError("诊断预览不是有界可显示UTF-8")
-        return self
-
-
-# v3诊断预览：stdout与stderr各一段尾部。
-class PublicProcessDiagnosticTail(ReadContract):
-    stdout: PublicProcessStreamTail  # stdout的尾部预览。
-    stderr: PublicProcessStreamTail  # stderr的尾部预览。
-
-
-class PublicProcessOutputSummaryV3(_PublicProcessOutputFields):
-    """v2的1 KiB前缀常截去Traceback末尾；v3改为每流最多8 KiB尾部，其余事实与v2相同。"""
-
-    version: Literal["trusted-process-output/v3"]  # v3：每流最后至多 8 KiB 的尾部预览。
-    diagnostic_preview: PublicProcessDiagnosticTail  # 两路的尾部预览。
-
-    @model_validator(mode="after")
-    def consistent_preview(self) -> Self:
-        """校验各流预览区间落在落盘字节之内，并且`truncated`当且仅当预览字节少于观察字节。"""
-        for name in ("stdout", "stderr"):
-            stream = getattr(self, name)
-            preview = getattr(self.diagnostic_preview, name)
-            if preview.offset + preview.size_bytes > stream.persisted_bytes or (
-                preview.truncated != (preview.size_bytes < stream.observed_bytes)
-            ):
-                raise ValueError("诊断预览与观察摘要不一致")
         return self
 
 

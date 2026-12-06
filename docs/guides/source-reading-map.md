@@ -277,7 +277,7 @@ flowchart LR
 
 - [test_session_contract.py](../../tests/agent/test_session_contract.py)：内存/SQLite实现应遵守的共同合同；
 - [test_store.py](../../tests/agent/test_store.py)：append、CAS、回放和并发；
-- [test_session_upgrade.py](../../tests/agent/test_session_upgrade.py)：旧Schema升级；
+- [test_session_upgrade.py](../../tests/agent/test_session_upgrade.py)：只应用了部分迁移的旧库以`schema_too_old`拒绝、不原地升级；
 - [test_wal_initialization.py](../../tests/agent/test_wal_initialization.py)：SQLite WAL初始化；
 - [test_crash_recovery.py](../../tests/agent/test_crash_recovery.py)：活动Turn重开语义。
 
@@ -322,9 +322,8 @@ flowchart LR
 
 1. [artifacts/contracts.py](../../src/harnessix/artifacts/contracts.py)与[ports.py](../../src/harnessix/artifacts/ports.py)：Artifact身份和读写端口；
 2. [artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)：持久化与恢复；
-3. `artifacts/batch_diff.py`和[action_output_store.py](../../src/harnessix/artifacts/action_output_store.py)：Patch与Trusted Process专用证据；
-4. [processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)：仅用于读取历史`process_output`正文，不存在当前发布器；
-5. [app_server/artifacts.py](../../src/harnessix/app_server/artifacts.py)：Thread授权下的协议分页读取。
+3. [action_review_store.py](../../src/harnessix/artifacts/action_review_store.py)和[action_output_store.py](../../src/harnessix/artifacts/action_output_store.py)：Trusted Action的审阅材料与Process输出证据；
+4. [app_server/artifacts.py](../../src/harnessix/app_server/artifacts.py)：Thread授权下的协议分页读取。
 
 测试从[Artifact合同](../../tests/artifacts/test_contracts.py)、[Store](../../tests/artifacts/test_store.py)、[恢复](../../tests/artifacts/test_recovery.py)到[SDK读取](../../tests/artifacts/test_sdk.py)依次阅读。
 
@@ -360,11 +359,13 @@ flowchart TD
 
 阅读顺序：
 
-1. [patches/contracts.py](../../src/harnessix/patches/contracts.py)定义Patch输入、计划和结果；
-2. [patches/planner.py](../../src/harnessix/patches/planner.py)生成稳定计划与指纹；
-5. Batch从[batch_contracts.py](../../src/harnessix/patches/batch_contracts.py)、`batches.py`到`batch_execution.py`；
+1. [patches/contracts.py](../../src/harnessix/patches/contracts.py)定义一条精确编辑`ExactEdit`；
+2. [patches/planner.py](../../src/harnessix/patches/planner.py)的`apply_exact_edits`在完整前镜像上定位锚点、
+   拒绝重叠并按原处换行风格拼出后像；
+3. [delivery/trusted_action.py](../../src/harnessix/delivery/trusted_action.py)读取文件、复核并以Workspace事务写入。
 
-关键测试：[边界](../../tests/patches/test_boundaries.py)、`审批取消`、`崩溃`、`Kernel Patch`和`Batch崩溃`。
+关键测试：[编辑算法](../../tests/patches/test_planner.py)、[换行](../../tests/patches/test_planner_newlines.py)与
+[Workspace Patch](../../tests/delivery/test_trusted_action_patch.py)。
 
 ### 8.3 Process与Sandbox
 
@@ -427,26 +428,19 @@ Sandbox顺序：
 [`3f37fe8`](https://github.com/carrie1988/Harnessix/tree/3f37fe8ae0646d3327254ce9677110b94f7c5e80)及
 [Action Plane历史设计](../subsystems/action-plane.md)，不要从当前`domain`或`processes`包推断旧服务仍可运行。
 
-当前只保留两类兼容能力：
-
-1. [agent/runtime.py](../../src/harnessix/agent/runtime.py)和
-   [runtime_configuration.py](../../src/harnessix/agent/runtime_configuration.py)可读取历史Process等待状态；启动不改写，
-   批准或恢复固定返回`legacy_process_state_archived`；
-2. [artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)与
-   [processes/output_artifact.py](../../src/harnessix/processes/output_artifact.py)可验证历史`process_output`正文；
-   当前运行只发布`action_output`。
-
-对应测试是[历史Process Session兼容](../../tests/agent/test_legacy_process_compatibility.py)、
-[Session升级](../../tests/agent/test_process_session_upgrade.py)和[旧库归档](../../tests/governance/test_legacy_action_archive.py)。
-旧SQLite/PostgreSQL Journal只按[归档手册](../operations/legacy-action-archive.md)离线保存，不进入产品Runtime。
+历史Process等待状态与审批已不再读取（ADR 0200）：较早版本写下的这类会话由启动前的旧数据检查拒绝，并说明如何
+导出与清理，对应测试是[旧数据格式检查](../../tests/product_config/test_old_state_format.py)。
+历史`process_output`、`batch_plan`与`batch_effect`正文的读取分支也已删除（ADR 0200）：含它们的会话同样由启动前
+检查拒绝，[artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)只读写`tool_result`、`action_review`与
+`action_output`。
+旧SQLite/PostgreSQL Journal不进入产品Runtime；归档脚本已删除，见[归档手册（历史）](../operations/legacy-action-archive.md)。
 
 ```mermaid
 flowchart LR
     Git[固定Git Revision] --> History[旧服务源码与历史设计]
-    Session[(历史Session)] --> Reader[当前只读Reducer/Reader]
-    Reader --> Reject[legacy_process_state_archived]
-    Database[(旧Action数据库)] --> Archive[离线检查与归档]
-    Archive --> Offline[(不可执行归档)]
+    Session[(较早版本的Session)] --> Preflight[启动前旧数据检查]
+    Preflight --> Reject[product_state_version_unsupported]
+    Database[(旧Action数据库)] --> NotLoaded[不读取、不迁移、不执行]
     Current[当前新执行] --> Router[TrustedActionRouter]
 ```
 
@@ -588,7 +582,7 @@ flowchart LR
 2. **Reducer重放**：手工构造ThreadCreated、TurnStarted、ItemStarted/Finished和TurnStateChanged，调用`replay`验证投影；
 3. **多Tool顺序**：阅读`test_tool_scheduling.py`，解释并行执行与持久顺序为何可以同时成立；
 4. **审批冲突**：定位重复相同决定和重复不同决定走向的不同分支；
-5. **崩溃分类**：把`ACCEPTED/WAITING_APPROVAL/WAITING_ACTION/CALLING_MODEL`分别代入恢复协调器，并区分Session投影与Router副作用权威；
+5. **崩溃分类**：把`ACCEPTED/WAITING_APPROVAL/CALLING_MODEL`分别代入恢复协调器，并区分Session投影与Router副作用权威；
 6. **Action恢复**：从Router的`running → unknown → reconcile`追踪到专用效果Owner，标记所有禁止重放点；
 7. **产品能力核验**：只看`run_product_stdio`构造参数，列出默认开放和未开放工具，避免依据“仓库里有源码”做结论；
 8. **跨平台核验**：对比`_require_coding_tool_platform`、Workspace Windows规则和Process Windows测试，解释底层支持与产品支持的差别。

@@ -29,7 +29,7 @@ from harnessix.workspace.snapshot import capture_workspace_snapshot
 from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 from harnessix.workspace.snapshot_v2 import capture_workspace_snapshot_v2
 from tests.execution.test_plans import fixtures
-from tests.execution.test_store import _approval, _plan
+from tests.execution.test_store import _approval
 
 
 def parent_plan(root: Path, *, leaves: int = 1) -> tuple[ExecutionPlanV3, dict[str, bytes]]:
@@ -246,25 +246,22 @@ def test_explicit_schema_dispatch_without_readonly_migration(
             assert schema(store) == version
 
 
-@pytest.mark.parametrize("generation", [1, 2])
-def test_legacy_bytes_and_schema_are_unchanged(tmp_path: Path, generation: int) -> None:
+def test_v2_bytes_and_schema_are_unchanged(tmp_path: Path) -> None:
     new, _ = parent_plan(tmp_path / "workspace")
-    plan = _plan(tmp_path / "workspace")
-    if generation == 2:
-        plan = build_execution_plan_v2(
-            new.intent,
-            capture_workspace_snapshot(tmp_path / "workspace"),
-            environment={"PATH": "/usr/bin"},
-            secrets=new.secrets,
-            sandbox=new.sandbox,
-            policy=new.policy,
-            capabilities=new.capabilities,
-            plan_id=new.plan_id,
-        )
+    plan = build_execution_plan_v2(
+        new.intent,
+        capture_workspace_snapshot(tmp_path / "workspace"),
+        environment={"PATH": "/usr/bin"},
+        secrets=new.secrets,
+        sandbox=new.sandbox,
+        policy=new.policy,
+        capabilities=new.capabilities,
+        plan_id=new.plan_id,
+    )
     approval = _approval(plan)
 
     def forbidden(*_: object) -> bytes:
-        pytest.fail("旧代际不得调用父闭包端口")
+        pytest.fail("v2计划不得调用父闭包端口")
 
     path = tmp_path / "private/plans.db"
     with SQLiteExecutionPlanStore(path, read_blob=forbidden, checkpoint=forbidden) as store:

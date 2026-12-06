@@ -44,9 +44,15 @@ def test_spec_check_detects_missing_and_changed_current_contracts(tmp_path: Path
     assert missing == ["已提交合同缺少生成文件：agent-event-v22.schema.json"]
 
 
-def test_spec_check_preserves_versioned_historical_contracts(tmp_path: Path) -> None:
+def test_spec_check_reports_files_the_generator_does_not_produce(tmp_path: Path) -> None:
+    """spec/只放当前合同（ADR 0200）：不再生成的历史Schema不能留在目录里。"""
     generator = _generator_module()
     generator.generate_specs(tmp_path)
     (tmp_path / "agent-event-v1.schema.json").write_text("{}\n", encoding="utf-8")
+    (tmp_path / "nested").mkdir()
+    (tmp_path / "nested" / "orphan.schema.json").write_text("{}\n", encoding="utf-8")
 
-    assert generator.check_specs(tmp_path) == []
+    assert generator.check_specs(tmp_path) == [
+        "已提交合同多出未生成文件：agent-event-v1.schema.json",
+        "已提交合同多出未生成文件：nested/orphan.schema.json",
+    ]
