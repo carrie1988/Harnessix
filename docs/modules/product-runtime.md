@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 2
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -38,6 +38,13 @@ related_tests:
   - tests/product_runtime/test_wrap_up_stops_work.py
   - tests/product_runtime/test_session_baseline_wiring.py
   - tests/product_runtime/test_planning_workflow.py
+  - tests/product_runtime/test_literal_thinking_config.py
+  - tests/product_runtime/test_parent_closure_product_sdk.py
+  - tests/product_runtime/test_patch_review_budget.py
+  - tests/product_runtime/test_product_rollback_sdk.py
+  - tests/product_runtime/test_profile_argument_feedback_sdk.py
+  - tests/product_runtime/test_protocol_publication_cli.py
+  - tests/product_runtime/test_query_publication_root.py
   - tests/governance/test_vocabulary_layer.py
   - tests/governance/test_provider_kind_registry.py
 supersedes: []
@@ -231,6 +238,9 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 ## 9. 测试与验证
 
+本包的测试在[`tests/product_runtime/`](../../tests/product_runtime/)，包括经SDK、stdio服务或命令行子进程跑完整
+产品的场景；产品配置夹具`config`只在`tests/product_config/conftest.py`定义，本目录的`conftest.py`引入后使用。
+
 | 范围 | 测试 |
 |---|---|
 | 启动、失败回滚与命令行 | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)、[`test_session_baseline_wiring.py`](../../tests/product_runtime/test_session_baseline_wiring.py)、[`test_publication_scope.py`](../../tests/product_runtime/test_publication_scope.py) |
@@ -262,6 +272,7 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_runtime/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：`server`、`cli`、`preflight`、`agent_context`、`context_budget`、`model_identity`、`working_habits`、`coding_tool_view`、`command_ledger`、`wrap_up`原名移入，`runtime`改名`provider_bundle`；`ProductPreflightRequest`与`run_product_preflight`改由本包导出；专题设计与增量记录由Product Config模块设计移入 |
 
 ## 13. 专题设计

@@ -922,7 +922,7 @@ estimate_cost(attempt, price, verified_context):
 | Pricing | 严格十进制、时间/阶梯/TTL、固定点、摘要、防错绑 | `test_pricing.py` |
 | Cost | 重试、未知、跨币种、报告重算、Compaction和交互状态 | `test_costs.py`、`test_compaction_costs.py` |
 | 集成 | 两个真实SDK路径到Session、成本报告和Replay | `test_cost_integration.py` |
-| 产品 | Profile/Secret/Fallback图、审计、关闭和配置切换 | `tests/product_config` |
+| 产品 | Profile/Secret/Fallback图、审计、关闭和配置切换 | `tests/product_runtime`、`tests/product_config` |
 
 当前`tests/models`包含483项测试。Models变更还必须运行Provider合同、Agent Attempt/Session、Context模型
 历史、Product Config Fallback及全量`make check`。Wire测试使用真实SDK和受控HTTP Transport，不以直接

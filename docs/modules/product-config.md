@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 182
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 183
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -26,63 +26,33 @@ related_adrs:
   - docs/adr/0168-host-overhead-per-model-step.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
-  - tests/product_runtime/test_provider_kind_extension.py
-  - tests/product_runtime/test_provider_proxy.py
   - tests/governance/test_provider_kind_registry.py
-  - tests/product_actions/test_grep_snapshot_patch.py
-  - tests/product_runtime/test_planning_workflow.py
   - tests/product_config/test_git_decision_link_sources.py
   - tests/product_config/test_git_fresh_owner_reader.py
   - tests/trusted_actions/test_runtime_owner_observer.py
   - tests/product_config/test_git_delivery_core_store.py
-  - tests/product_state/test_workspace_reference_backup.py
-  - tests/product_state/test_session_key_acl_binding.py
-  - tests/product_actions/test_profile_argument_feedback.py
-  - tests/product_runtime/test_profile_argument_feedback_sdk.py
-  - tests/product_runtime/test_coding_workflow_instructions.py
-  - tests/product_actions/test_product_patch_rollback.py
-  - tests/product_runtime/test_product_rollback_sdk.py
-  - tests/product_state/test_product_state_restore.py
-  - tests/product_runtime/test_publication_scope.py
   - tests/product_config/test_action_contracts.py
-  - tests/product_actions/test_action_catalog.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_actions/test_action_runtime.py
   - tests/product_config/test_contracts_and_codec.py
   - tests/product_config/test_config_store.py
   - tests/product_config/test_product_contracts.py
-  - tests/product_runtime/test_preflight.py
-  - tests/product_actions/test_process_action.py
   - tests/product_config/test_wizard.py
   - tests/product_config/test_provider_credentials.py
-  - tests/product_runtime/test_runtime.py
-  - tests/product_runtime/test_server_and_cli.py
-  - tests/product_runtime/test_session_baseline_wiring.py
-  - tests/product_runtime/test_agent_context.py
   - tests/integration/test_product_process_profile.py
   - tests/evals/test_task_pack_execution.py
   - tests/integration/test_task_pack_execution.py
   - tests/product_config/test_schemas.py
   - tests/product_ui/test_cli.py
-  - tests/product_actions/test_action_recovery.py
-  - tests/product_actions/test_native_process_profile.py
-  - tests/product_actions/test_native_process_action.py
-  - tests/product_actions/test_native_sandbox_profile.py
-  - tests/product_actions/test_native_sandbox_action.py
-  - tests/product_actions/test_native_host_command.py
   - tests/product_config/test_zero_config.py
   - tests/product_config/test_reasoning_transport_limits.py
   - tests/product_config/test_activation_precondition.py
   - tests/product_ui/test_configure_vendors.py
-  - tests/product_actions/test_command_rules.py
   - tests/product_config/test_private_directory.py
-  - tests/product_runtime/test_retry_limit.py
   - tests/product_config/test_bailian_workspace_endpoint.py
-  - tests/product_runtime/test_literal_thinking_config.py
-  - tests/product_runtime/test_generic_execution_context.py
-  - tests/product_runtime/test_working_habits.py
-  - tests/product_runtime/test_command_ledger.py
-  - tests/product_actions/test_upgraded_owner_stale_plan.py
+  - tests/product_config/test_endpoint_probe.py
+  - tests/product_config/test_private_json_concurrency.py
+  - tests/product_config/test_read_time_limit.py
+  - tests/product_config/test_thinking_config.py
 supersedes: []
 ---
 
@@ -1092,6 +1062,11 @@ Store连接默认SQLite线程约束，未设计为跨线程共享。Product Serv
 
 ## 29. 测试策略与证据映射
 
+本包的测试在[`tests/product_config/`](../../tests/product_config/)；另外三个产品包的测试按“测哪个包就放哪个目录”
+分别在`tests/product_state/`、`tests/product_actions/`、`tests/product_runtime/`，测试目录之间只向下层目录借用
+辅助函数。原目录里还留着8个与四个产品包无关的测试文件（`test_git_*.py`及其夹具、`test_provider_credentials.py`、
+`test_startup_failure.py`），它们测的是delivery、artifacts、models、product_ui等包，尚未挪到对应的测试目录。
+
 ### 29.1 合同与Codec
 
 | 测试 | 覆盖事实 |
@@ -1455,6 +1430,7 @@ Product Config模块现行设计满足以下条件时可判定DOC-1.4中的本�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 183 | 测试分目录 | 2026-12-06 | `tests/product_config/`按四个产品包分成四个测试目录（ADR 0203的后续，只移动文件并改写引用，用例不变）；`related_tests`只保留留在本目录的测试与目录之外的条目 |
 | 182 | ADR 0203 | 2026-12-05 | 原包按职责拆成四个包：状态目录运维移到`product_state`，Action装配与执行移到`product_actions`，预检、Provider装配、Agent上下文与stdio服务移到`product_runtime`（`runtime.py`改名`provider_bundle.py`）；`ProductPreflightRequest`、`run_product_preflight`改由`harnessix.product_runtime`导出；本文只保留配置合同、编解码、存储与向导，第1、6、7节按新包边界重写，移走的章节原样进入三份新模块设计，其余章节重新连续编号；行为、配置格式与Schema不变 |
 | 181 | ADR 0202增量 | 2026-12-05 | 产品Server用具名函数`server._runtime_options`组出内核的`RuntimeOptions`，`_agent_runtime`以`options=`传入；各开关的取值与此前相同，产品行为不变 |
 | 180 | `bd8eee59` 增量 | 2026-12-05 | 协议种类改由`models.config`的特征表与`models.provider_registry.create_provider`统一登记（ADR 0201）：`ProviderKind`不再在本包定义；`default_provider_factory`由“共用连接字段＋Chat专属字段”组装、删除`_openai_chat_provider`与Anthropic分支；选项校验、自定义Header检查、SDK诊断与向导默认值改查特征；新增数据常量`vendors.VENDOR_PROVIDER_KIND`；第45.1节改写。字段取值、Schema、错误码与文案不变 |

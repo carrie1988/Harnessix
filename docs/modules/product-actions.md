@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 2
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -33,6 +33,25 @@ related_tests:
   - tests/product_actions/test_secret_scope_composition.py
   - tests/product_actions/test_task_dependencies.py
   - tests/product_actions/test_upgraded_owner_stale_plan.py
+  - tests/product_actions/test_artifact_storage_full.py
+  - tests/product_actions/test_call_admission.py
+  - tests/product_actions/test_compact_workspace_patch.py
+  - tests/product_actions/test_grep_snapshot_patch.py
+  - tests/product_actions/test_mcp_product.py
+  - tests/product_actions/test_old_version_patch_rollback.py
+  - tests/product_actions/test_patch_call_repair.py
+  - tests/product_actions/test_patch_key_certificate_files.py
+  - tests/product_actions/test_patch_missing_parents.py
+  - tests/product_actions/test_patch_newlines.py
+  - tests/product_actions/test_patch_precondition_rejection.py
+  - tests/product_actions/test_patch_protected_paths.py
+  - tests/product_actions/test_patch_result_feedback.py
+  - tests/product_actions/test_process_diagnostic_preview.py
+  - tests/product_actions/test_profile_argument_feedback.py
+  - tests/product_actions/test_protection_limit_per_call.py
+  - tests/product_actions/test_stale_approved_plan.py
+  - tests/product_actions/test_unstarted_calls_not_executed.py
+  - tests/product_actions/test_windows_host_command.py
   - tests/integration/test_product_process_profile.py
   - tests/governance/test_vocabulary_layer.py
 supersedes: []
@@ -219,6 +238,10 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 ## 9. 测试与验证
 
+本包的测试在[`tests/product_actions/`](../../tests/product_actions/)；补丁与命令两组测试共用的产品组合夹具在
+`test_product_patch_rollback.py`与`test_process_action.py`里，经SDK或stdio服务跑完整产品的同名场景放在
+`tests/product_runtime/`。
+
 | 范围 | 测试 |
 |---|---|
 | 目录与组合同源 | [`test_action_catalog.py`](../../tests/product_actions/test_action_catalog.py)、[`test_secret_scope_composition.py`](../../tests/product_actions/test_secret_scope_composition.py) |
@@ -254,6 +277,7 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_actions/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：26个模块原名移入，行为不变；专题设计与增量记录由Product Config模块设计移入 |
 
 ## 13. 专题设计

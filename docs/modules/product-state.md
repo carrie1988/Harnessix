@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 2
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -25,6 +25,15 @@ related_tests:
   - tests/product_state/test_rejection_backup_versions.py
   - tests/product_state/test_workspace_reference_backup.py
   - tests/product_state/test_state_backup_parent_closure.py
+  - tests/product_state/test_product_backup_files_windows.py
+  - tests/product_state/test_state_database_flush_contracts.py
+  - tests/product_state/test_state_fixture_readiness.py
+  - tests/product_state/test_state_metadata_listing_contracts.py
+  - tests/product_state/test_state_windows_file_contracts.py
+  - tests/product_state/test_state_windows_parent_contracts.py
+  - tests/product_state/test_state_windows_publication_contracts.py
+  - tests/product_state/test_windows_backup_diagnostics.py
+  - tests/product_state/test_windows_metadata_contracts.py
   - tests/governance/test_vocabulary_layer.py
 supersedes: []
 ---
@@ -208,6 +217,9 @@ Session密钥文件的二进制格式在[`session_key/codec.py`](../../src/harne
 
 ## 9. 测试与验证
 
+本包的测试在[`tests/product_state/`](../../tests/product_state/)，一个文件测本包的一个主题；产品配置夹具
+`config`只在`tests/product_config/conftest.py`定义，本目录的`conftest.py`引入后使用。
+
 | 范围 | 测试 |
 |---|---|
 | 状态目录独占锁 | [`test_product_state_owner.py`](../../tests/product_state/test_product_state_owner.py)、[`test_product_state_owner_windows.py`](../../tests/product_state/test_product_state_owner_windows.py) |
@@ -241,6 +253,7 @@ Windows原生文件、DACL与DPAPI的行为另有一组合同测试（`test_stat
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_state/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：`state_owner`、`session_key`、`state_format`、`state_backup`、`state_restore`五个子包原名移入，行为不变；专题设计与增量记录由Product Config模块设计移入 |
 
 ## 13. 专题设计
