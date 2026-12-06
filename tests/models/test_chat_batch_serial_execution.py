@@ -68,11 +68,18 @@ async def test_batch_capability_does_not_choose_execution_concurrency(tmp_path, 
                 tools.release.set()
             turn = await running
     assert turn.status == "completed" and tools.peak == concurrency and tools.active == 0
-    assert [c.arguments["value"] for c in tools.calls] == [1, 2]
+    # 上限1时按调用顺序开始；上限2时直接层每个调用开始前先读一次Thread建立执行范围，开始的先后
+    # 不固定（ADR 0207）。结果与发回模型的工具消息都按调用顺序，与开始的先后无关。
+    started = [c.arguments["value"] for c in tools.calls]
+    if concurrency == 1:
+        assert started == [1, 2]
+    else:
+        assert sorted(started) == [1, 2]
     results = [i.content for i in turn.items if isinstance(i.content, ToolResultContent)]
     assert [r.output for r in results] == [{"value": 1}, {"value": 2}]
     assert len(requests) == 2 and all(r["parallel_tool_calls"] is True for r in requests)
-    expected_ids = ["call_" + call.call_id.hex for call in tools.calls]
+    calls_in_order = sorted(tools.calls, key=lambda call: call.arguments["value"])
+    expected_ids = ["call_" + call.call_id.hex for call in calls_in_order]
     assert [
         m["tool_call_id"] for m in requests[1]["messages"] if m["role"] == "tool"
     ] == expected_ids
