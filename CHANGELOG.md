@@ -16,7 +16,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 在 Linux 上，仓库的 `.harnessix` 目录里只要有 `.env`、`.env.*` 文件（例如仓库 Skill 自带的 `.env.example`），沙箱内的每条命令都会启动失败，报 `bwrap: Can't mkdir parents for …/.env: Read-only file system`，Agent 只能改用需要逐条审批、没有沙箱保护的命令。现在这类文件不再单独遮盖：整个 `.harnessix` 在沙箱内本来就不可读，文件内容仍然读不到，命令照常在沙箱内运行。只影响 Linux：macOS 的沙箱按规则拒读，不受影响；Windows 没有沙箱
 - 文件开头带 UTF-8 BOM 的 `SKILL.md` 现在可以正常使用。此前这样的文件以 `skill_frontmatter_missing` 被拒，而它在编辑器里看起来完全正常；Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` 和记事本写出的文件都带 BOM。三个平台相同
 - Skill 的文件名写成 `skill.md` 这类只有大小写不同的形式时，`harnessix skills list` 现在提示“文件名必须是大写的 SKILL.md，请把这个文件改名”。此前在 macOS 和 Linux 上这样的文件被无声忽略，在 Windows 上报的是 `skill_manifest_invalid`，看不出是文件名的问题。三个平台相同
-- `harnessix skills list` 对每个没有被采用的文件写出原因和改法，末尾仍附错误码，例如“未采用：user/review/SKILL.md：文件不是 UTF-8 编码，请另存为 UTF-8（skill_invalid_utf8）”；此前只有错误码。Skill 目录里的 `.env`、密钥文件和 `.git` 目录改写为“已跳过：……不提供给 Agent”，不再和没生效的 Skill 混在一起。Skill 目录本身是符号链接或 Junction 时，清单最后列出这个目录和原因，不再只在终端多出一行英文日志。三个平台相同
+- `harnessix skills list` 对每个没有被采用的文件写出原因和改法，末尾仍附错误码，例如“未采用：user/review/SKILL.md：文件不是 UTF-8 编码，请另存为 UTF-8（skill_invalid_utf8）”；此前只有错误码。Skill 目录里的 `.env`、密钥文件和 `.git` 目录改写为“已跳过：……不提供给 Agent”，不再和没生效的 Skill 混在一起。用符号链接或 Junction 放进 Skill 目录的 Skill 不会被采用，清单写明原因并提示把内容复制进来。Skill 目录本身是符号链接或 Junction 时，清单最后列出这个目录和原因，不再只在终端多出一行英文日志。三个平台相同
 - Agent 读取 Skill 失败时，对话区显示具体原因，例如“失败：没有这个名称的 Skill”“失败：Skill 文件在本次启动后被修改，重新启动 Harnessix 后才能读取新内容”。此前显示的是“Trusted Action未成功；详细事实请查询审计记录”加一个错误码。三个平台相同
 - 用户手册第 9.8 节的 `SKILL.md` 示例补上开头和结尾的两行 `---`；照此前的示例写出的文件会被拒绝
 
