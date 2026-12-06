@@ -39,7 +39,7 @@ MCP Server 是给 Agent 提供额外工具的小程序，例如操作 GitHub、�
 
 - `command` 写命令名或绝对路径，不支持相对路径。
 - `env` 里的 `${NAME}` 在会话启动时从你的环境变量读取，不会写进任何文件。Key 请这样传入，不要把明文写在配置里。
-- Server 进程只拿到少数环境变量：`PATH`、`HOME`、`USER` 等基本变量（Windows 上还有 `TEMP`、`APPDATA` 等），语言与临时目录变量（`LANG`、`LANGUAGE`、`LC_ALL`、`LC_CTYPE`、`TMPDIR`），以及你在 `env` 里写的变量。模型的 API Key 和其他变量都不会传过去；Server 需要的其他变量（包括代理 `HTTPS_PROXY`）请写在 `env` 里。
+- Server 进程只拿到少数环境变量：`PATH`、`HOME`、`USER` 等基本变量（Windows 上还有 `TEMP`、`APPDATA` 等），语言与临时目录变量（`LANG`、`LANGUAGE`、`LC_ALL`、`LC_CTYPE`、`TMPDIR`），代理变量（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，大小写两种写法），以及你在 `env` 里写的变量。终端里能用的代理，Server 里也能用；代理地址里的用户名和密码会从工具结果里抹去。模型的 API Key 和其他变量都不会传过去，Server 需要的其他变量请写在 `env` 里。
 - `npx`、`uvx` 会在启动时下载包。请像上例一样在参数里固定版本，否则包更新后运行的就是另一份代码。所需的变量名以各 Server 的说明为准。
 
 请先运行一次 `harnessix code configure`，再创建这个文件。
@@ -78,4 +78,5 @@ harnessix mcp untrust my-server  # 撤销
 | `mcp list` 显示“找不到命令” | 确认命令在 `PATH` 里，或改用绝对路径 |
 | 显示“环境变量 X 未设置” | 在启动 Harnessix 的终端里设置该变量 |
 | 显示“定义已变化，需重新信任” | 核对改动后运行 `harnessix mcp trust <名称>` |
+| 第一次打开时某个 Server 没起来，再开一次正常 | `npx`、`uvx` 第一次运行要先下载包。每个 Server 最多等 120 秒；网络很慢时可以先在终端里单独运行一次那条命令，让它下载好 |
 | 会话里没有出现 MCP 工具 | 运行 `harnessix code doctor` 查看配置、命令和信任状态；都正常时，在终端里手动运行该命令，确认 Server 能启动 |

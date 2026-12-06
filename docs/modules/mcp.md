@@ -1019,6 +1019,9 @@ sequenceDiagram
 | SDK Stack关闭 | 固定10秒 | 不可由Target配置 |
 | Target cleanup | 固定10秒 | 与Stack关闭分开 |
 
+产品装配（`product_actions.mcp_composition`）把本机Server的Startup Timeout设为120秒（ADR 0127第2版：
+`npx`、`uvx`首次运行要下载包，实测超过30秒）；30秒的默认值留给容器路径。
+
 因此一次成功Tool调用的墙钟上限可能接近两倍Call Timeout；`aclose`获取Lock没有单独总上限，若前方有最长3600秒
 的调用，关闭需先等待调用释放Lock，再执行两个10秒清理阶段。
 

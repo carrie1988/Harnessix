@@ -71,6 +71,16 @@ supersedes: []
 > 启动事务、命令行的条目，实现位于`product_runtime`，细节以Product Runtime模块设计为准。文中的“Product Runtime”
 > “Runtime”指`product_runtime/provider_bundle.py`（拆包前是本包里名为`runtime`的模块）。
 
+## 当前增量：MCP Server继承语言、临时目录与代理变量（ADR 0127第2版）
+
+- [`mcp_config.resolve_mcp_server`](../../src/harnessix/product_config/mcp_config.py)给Server的环境取用户环境里的
+  `_INHERITED_VARIABLES`（`LANG`、`LANGUAGE`、`LC_ALL`、`LC_CTYPE`、`TMPDIR`与`_PROXY_VARIABLES`里大小写两种写法的
+  `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`），再叠上配置声明的变量，同名时以声明的为准。按环境里实际的
+  键名匹配：Windows的`os.environ`只给出大写的键，不会同时传大小写两份。
+- 继承的变量不进信任指纹，换终端语言或代理不需要重新信任；含`@`的代理地址（带用户名或密码）并入`secret_values`，
+  从工具结果里抹去。此前ADR 0127第3条写了继承语言与临时目录变量，实现里没有传；代理变量是2026-12-06用户
+  决定（拍板4）新增的。
+
 ## 当前增量：配置按字面生效，运行时不再升级旧向导的默认值（Beta不兼容旧数据）
 
 - 负责人2026-11-30决定：删除`default_thinking.with_default_thinking_effort`（ADR 0146第2版的运行时补齐）与

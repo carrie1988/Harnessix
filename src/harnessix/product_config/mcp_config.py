@@ -31,10 +31,27 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}")
 # 一个Server定义里允许出现的键；出现其他键时该Server报`mcp_server_field_unsupported`。
 _SERVER_KEYS = frozenset({"command", "args", "env", "type"})
-# 启动时从用户环境继承给Server的语言与临时目录变量（ADR 0127）。MCP SDK自己只继承PATH、HOME等
-# 几个变量：没有它们时Server按C语言环境处理非ASCII文字，临时文件也写不到用户的临时目录。
-# 配置里声明了同名变量时以声明的为准；用户环境里没有的变量不传。
-_INHERITED_VARIABLES = ("LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TMPDIR")
+# 代理变量（ADR 0127第2版）。不同程序读大写或小写的写法，两种都继承；Windows的环境变量不分大小写，
+# 那里只出现大写的一份。
+_PROXY_VARIABLES = frozenset(
+    {
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+    }
+)
+# 启动时从用户环境继承给Server的变量：语言、临时目录（ADR 0127）与代理（第2版）。MCP SDK自己只继承
+# PATH、HOME等几个变量：没有语言变量时Server按C语言环境处理非ASCII文字，临时文件也写不到用户的临时
+# 目录；没有代理变量时，靠环境变量走代理的用户`npx`、`uvx`下载不了包，联网的Server也连不出去。
+# 配置里声明了同名变量时以声明的为准；用户环境里没有的变量不传。模型Key等其他变量都不传。
+_INHERITED_VARIABLES = (
+    frozenset({"LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TMPDIR"}) | _PROXY_VARIABLES
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,8 +100,8 @@ class ResolvedMcpServer:
         definition: 原样定义。
         command: 命令的绝对路径（不解析符号链接，启动时用它）。
         arguments: 展开`${NAME}`之后的参数。
-        environment: 交给Server进程的环境变量：从用户环境继承的语言与临时目录变量，加上
-            配置声明、展开`${NAME}`之后的变量（同名时以声明的为准）。MCP SDK另外还会补上
+        environment: 交给Server进程的环境变量：从用户环境继承的语言、临时目录与代理变量，
+            加上配置声明、展开`${NAME}`之后的变量（同名时以声明的为准）。MCP SDK另外还会补上
             PATH、HOME等几个变量。
         secret_values: `env`里引用到的环境变量的非空值，去重排序，用于输出脱敏。
         fingerprint: 信任指纹（见`mcp_definition_fingerprint`）。
@@ -172,11 +189,12 @@ def resolve_mcp_server(
     2. 解析命令的绝对路径，找不到时为`mcp_command_not_found`；
     3. 计算解析符号链接后的可执行文件的SHA-256，读不了或超过 512 MiB时为`mcp_command_unreadable`；
     4. 收集`env`里引用到的非空值作为脱敏值，计算信任指纹；
-    5. 环境取继承的语言与临时目录变量，再叠上配置声明的变量。继承的变量不进指纹，也不当作秘密。
+    5. 环境取继承的语言、临时目录与代理变量，再叠上配置声明的变量。继承的变量不进指纹；其中带
+       用户名或密码的代理地址（含`@`）也作为脱敏值，从工具结果里抹去。
 
     Args:
         definition: 原样定义。
-        environ: 用户环境，提供`${NAME}`的值、`PATH`与要继承的语言、临时目录变量。
+        environ: 用户环境，提供`${NAME}`的值、`PATH`与要继承的语言、临时目录、代理变量。
 
     Returns:
         成功时为（Server，`None`）；失败时为（`None`，问题码）。
@@ -198,8 +216,9 @@ def resolve_mcp_server(
     executable = _file_digest(command.resolve())
     if executable is None:
         return None, "mcp_command_unreadable"
-    secrets = tuple(sorted({environ[name] for name in references if environ[name]}))
-    inherited = {name: environ[name] for name in _INHERITED_VARIABLES if name in environ}
+    inherited, proxy_credentials = _inherited_environment(environ)
+    referenced = {environ[name] for name in references if environ[name]}
+    secrets = tuple(sorted(referenced | proxy_credentials))
     return (
         ResolvedMcpServer(
             definition=definition,
@@ -211,6 +230,24 @@ def resolve_mcp_server(
         ),
         None,
     )
+
+
+def _inherited_environment(environ: Mapping[str, str]) -> tuple[dict[str, str], set[str]]:
+    """取出要继承给Server的变量，以及其中需要从工具结果里抹去的代理地址。
+
+    按环境里实际的键名匹配：Windows的`os.environ`只给出大写的键，不会同时出现大小写两份。
+
+    Args:
+        environ: 用户环境。
+
+    Returns:
+        （继承的变量，带用户名或密码、即含`@`的代理地址）。
+    """
+    inherited = {name: value for name, value in environ.items() if name in _INHERITED_VARIABLES}
+    credentials = {
+        value for name, value in inherited.items() if name in _PROXY_VARIABLES and "@" in value
+    }
+    return inherited, credentials
 
 
 def mcp_definition_fingerprint(

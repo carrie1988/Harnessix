@@ -30,6 +30,8 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 模型配置按配置文件里写的生效，运行时不再替旧版本向导写下的配置补默认值：没有思考强度的配置不再自动按“中档”（`medium`）发送；没有思考协议的配置（包括 `harnessix code configure --thinking-protocol none` 写出的）不发送任何思考参数，此前会被改成打开思考并按中档发送；百炼 qwen3.8 系列上旧向导写下的等待时间（空闲读取 30 秒、单次请求 120 秒）不再自动放宽到 180 秒、900 秒，你自己写 30 秒、120 秒时也按写的生效。用当前版本向导生成的配置不受影响。**如果你的配置是 0.10.0b22 及更早版本的向导写的，请重新运行 `harnessix code configure`**。三个平台相同
 - Windows 上，0.10.0b13 及更早版本写下的 PowerShell 参数（没有 `ProgramFiles(x86)` 那一段前缀）不再被接受：手写的 Action 配置文件里还是旧参数时报“Action 配置无效”，请去掉 `--action-config` 改用零配置，或按配置说明第 4.8 节更新参数
 - 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
+- MCP Server 现在默认拿到你终端里的代理设置（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，大小写两种写法）：终端里能联网的 Server，在会话里也能联网，不用再在每个 Server 的 `env` 里手工声明。此前靠环境变量走代理时，`npx`、`uvx` 下载不了包，联网的 Server 也连不出去，而在终端里手动运行同一条命令却是通的。代理地址里的用户名和密码会从工具结果里抹去；模型的 API Key 等其他变量仍然不传给 Server。三个平台相同
+- 每个 MCP Server 启动和读取工具列表的期限从 30 秒放宽到 120 秒。`npx`、`uvx` 第一次运行要先下载包，实测要 30～45 秒，此前第一次打开必然失败、第二次才正常。真的卡住的 Server 每次打开最多多等 120 秒，界面会显示在等哪些 Server，可以用 `harnessix mcp untrust <名称>` 撤销。三个平台相同
 - `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
 
 ### 修复

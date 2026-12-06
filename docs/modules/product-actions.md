@@ -235,6 +235,7 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 - 容器Profile的凭据只在已验证时读入作用域；命令输出落盘与公开之前经过同一作用域的遮蔽检查。
 - 回滚与补丁归属核对要求修改来自同一会话的成功调用；工作区根相同不构成读取其他会话事务的权限。
 - 本机MCP Server只有用户确认过当前定义指纹才启动，工具以“每次审批”接入；Skill工具只读。
+- `mcp_composition.mcp_host_target`给每个本机MCP Server的建立连接与首次读取工具列表各120秒（`_STARTUP_TIMEOUT_SECONDS`，ADR 0127第2版），首次运行要下载包的Server不再必然超时。
 
 ## 9. 测试与验证
 

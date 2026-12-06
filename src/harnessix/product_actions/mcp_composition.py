@@ -33,6 +33,10 @@ from harnessix.trusted_actions.router import TrustedActionRouter, canonical_acti
 
 # 展示给模型的工具说明上限（含`[MCP <server>]`前缀）；Server自报的说明超出部分截断。
 _MAX_DESCRIPTION_CHARS = 2048
+# 产品里每个Server建立连接与首次读取工具列表各自的时限（秒，ADR 0127第2版）。`npx`、`uvx`第一次
+# 运行要先下载包，实测Windows 33.5秒、Linux 44.5秒，内核默认的30秒会让它们第一次必然失败；
+# 内核默认值仍是30秒，供容器路径使用（镜像里已经装好，不需要下载）。
+_STARTUP_TIMEOUT_SECONDS = 120.0
 # 本模块的日志记录器；Server连接失败时记一条警告（只含Server标识与错误码）。
 _logger = logging.getLogger(__name__)
 
@@ -53,7 +57,8 @@ class ProductMcp:
 
 
 def mcp_host_target(server: ResolvedMcpServer, workspace_root: Path) -> McpHostStdioTarget:
-    """把已解析的Server转成本机stdio启动目标：工作目录固定为工作区根，定义摘要取信任指纹。
+    """把已解析的Server转成本机stdio启动目标：工作目录固定为工作区根，定义摘要取信任指纹，
+    启动与首次读取工具列表各有`_STARTUP_TIMEOUT_SECONDS`秒。
 
     Args:
         server: 已解析、可以启动的Server。
@@ -73,6 +78,7 @@ def mcp_host_target(server: ResolvedMcpServer, workspace_root: Path) -> McpHostS
         definition_sha256=server.fingerprint,
         environment=server.environment,
         secret_values=server.secret_values,
+        startup_timeout_seconds=_STARTUP_TIMEOUT_SECONDS,
     )
 
 

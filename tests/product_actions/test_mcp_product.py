@@ -17,7 +17,7 @@ from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_actions.action_composition import build_fixed_product_action_environment
-from harnessix.product_actions.mcp_composition import open_product_mcp
+from harnessix.product_actions.mcp_composition import mcp_host_target, open_product_mcp
 from harnessix.product_config.mcp_config import load_mcp_config, resolve_mcp_server
 from harnessix.product_config.mcp_status import mcp_server_statuses, trusted_mcp_servers
 from harnessix.product_config.mcp_trust import mcp_trust_path, trust_mcp_server
@@ -98,6 +98,7 @@ def test_env_references_are_expanded_at_launch_and_kept_out_of_the_fingerprint(
 
 def test_server_inherits_language_and_temp_variables_unless_declared(tmp_path: Path) -> None:
     # ADR 0127：语言与临时目录变量随用户环境传给Server；其他变量（如模型Key）不传。
+    # 这里的环境没有代理变量，代理见下一个测试。
     _write_config(
         tmp_path,
         {"s": {"command": sys.executable, "env": {"TMPDIR": "/declared", "TOKEN": "${SECRET}"}}},
@@ -125,6 +126,46 @@ def test_server_inherits_language_and_temp_variables_unless_declared(tmp_path: P
     # 继承的变量不进指纹：换一个终端语言不会让信任失效。
     assert resolved.fingerprint == unset.fingerprint
     assert unset.environment == {"TMPDIR": "/declared", "TOKEN": "value"}
+
+
+def test_server_inherits_proxy_variables_and_hides_proxy_credentials(tmp_path: Path) -> None:
+    # ADR 0127第2版：终端里能用的代理，Server里也能用；大小写两种写法都传。
+    _write_config(tmp_path, {"s": {"command": sys.executable, "env": {"NO_PROXY": "declared"}}})
+    definition = load_mcp_config(tmp_path / ".harnessix/mcp.json").servers[0]
+    environ = {
+        "HTTPS_PROXY": "http://user:pass@proxy.example:7890",
+        "http_proxy": "http://127.0.0.1:7890",
+        "ALL_PROXY": "socks5://127.0.0.1:7891",
+        "NO_PROXY": "localhost",
+        "OPENAI_API_KEY": "model-key",
+    }
+
+    resolved, problem = resolve_mcp_server(definition, environ)
+    without_proxy, _ = resolve_mcp_server(definition, {})
+
+    assert problem is None and resolved is not None and without_proxy is not None
+    assert resolved.environment == {
+        "HTTPS_PROXY": "http://user:pass@proxy.example:7890",
+        "http_proxy": "http://127.0.0.1:7890",
+        "ALL_PROXY": "socks5://127.0.0.1:7891",
+        "NO_PROXY": "declared",
+    }
+    # 带用户名和密码的代理地址从工具结果里抹去；不带的不算秘密。
+    assert resolved.secret_values == ("http://user:pass@proxy.example:7890",)
+    # 代理变了不需要重新信任。
+    assert resolved.fingerprint == without_proxy.fingerprint
+
+
+def test_product_servers_get_two_minutes_to_start(tmp_path: Path) -> None:
+    # 拍板5：npx、uvx第一次运行要下载包，实测超过30秒；产品给每个Server 120秒。
+    _write_config(tmp_path, {"s": {"command": sys.executable}})
+    definition = load_mcp_config(tmp_path / ".harnessix/mcp.json").servers[0]
+    resolved, _ = resolve_mcp_server(definition, {})
+    assert resolved is not None
+
+    target = mcp_host_target(resolved, tmp_path)
+
+    assert target.startup_timeout_seconds == 120.0
 
 
 @pytest.mark.parametrize(
