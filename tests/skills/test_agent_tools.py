@@ -379,6 +379,38 @@ def test_listing_carries_metadata_only(tmp_path: Path) -> None:
     assert "BODY_NOT_LISTED" not in listing
 
 
+def test_listing_without_same_names_carries_no_note_about_prefixes(tmp_path: Path) -> None:
+    """没有同名Skill时清单只有导言和条目，与加入同名说明之前逐字相同。"""
+    root = tmp_path / "skills"
+    write_skill(root, "review", name="review", body="body", description="Review code")
+    listing = render_skill_listing(catalog_for(tmp_path, root))
+    assert listing is not None
+    assert listing.splitlines()[1:] == ["- review: Review code"]
+    assert "priority order" not in listing
+
+
+def test_listing_says_the_prefix_of_same_named_skills_is_not_a_priority(tmp_path: Path) -> None:
+    """有同名Skill时，导言之后说明前缀只表示存放位置；用户没有指定时先问用户。
+
+    2026-12-06 实测：用户要求按仓库里的Skill，模型以“user优先于project”为由采用了个人目录里的。
+    """
+    user, project = tmp_path / "user", tmp_path / "project"
+    write_skill(user, "review", name="review", body="body", description="Mine")
+    write_skill(project, "review", name="review", body="body", description="Team")
+    sources = (SkillSource("user", "user", user), SkillSource("workspace", "workspace", project))
+    with SQLiteSkillStore(tmp_path / "listing/skills.db") as store:
+        catalog = SkillRegistry(catalog_id="default", sources=sources, store=store).discover()
+
+    listing = render_skill_listing(catalog)
+
+    assert listing is not None
+    note, *entries = listing.splitlines()[1:]
+    assert "only says where the skill is stored" in note
+    assert "not a priority order" in note
+    assert "Load the one the user asked for" in note and "ask the user" in note
+    assert entries == ["- user/review: Mine", "- workspace/review: Team"]
+
+
 def test_listing_is_bounded_and_reports_what_it_omits(tmp_path: Path) -> None:
     root = tmp_path / "skills"
     for index in range(MAX_LISTED_SKILLS + 5):
