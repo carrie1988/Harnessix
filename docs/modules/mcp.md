@@ -573,13 +573,25 @@ Hash链和摘要可以检测非一致修改，但数据库写权限攻击者可�
 1. 规范JSON编码/解码，拒绝非JSON对象、NaN、Infinity、递归和非法Unicode；
 2. 限制128 KiB、32层和2048节点；
 3. 要求根`type`严格为`object`；
-4. `$schema`缺省或只允许Draft 2020-12两个规范URI；
-5. 拒绝`pattern`、`patternProperties`、`$id`和外部`$ref`；
+4. `$schema`缺省或只允许Draft 2020-12两个规范URI，根和任何子Schema都如此：校验器按每个子Schema
+   自己声明的方言解释它，旧方言有另一套关键字（`dependencies`、`id`、`extends`），不在第5条的检查之内；
+5. 拒绝关键字`pattern`、`patternProperties`、`$id`，以及不以`#`开头的`$ref`、`$dynamicRef`；
+   `properties`、`$defs`、`definitions`、`dependentSchemas`、`dependencies`的键是参数名或定义名，
+   不算关键字（名叫`pattern`的参数是合法的），但引用不得指向这些名字表本身；
 6. 对每个对象键限制16 KiB、每个字符串限制64 KiB；
-7. 调用`Draft202012Validator.check_schema`确认元Schema合法。
+7. 调用`Draft202012Validator.check_schema`确认元Schema合法；不做格式检查（`regex`格式检查会编译
+   Schema里的正则），校验器自身的异常同样按Schema不合规处理。
+
+第5条里“名字”与“关键字”的划分必须与校验器、元Schema和引用解析三者的理解一致，否则一个位置被这里
+当作名字放行、却被它们当作Schema执行。2026-12-06的对抗复查据此发现并堵上两类绕过：子Schema声明旧方言
+（第4条），以及`dependencies`（元Schema仍把它的值当Schema检查）；修复后用差分模糊测试核对
+（约59万份生成的Schema、140万次校验，没有发现正则被执行、外部资源被读取或名字表被当作Schema）。
+参数与结果校验使用的校验器另有一道防线：它的资源表是空的（`_schema_validator`），遇到解析不到的引用
+只报错，不联网也不读文件。
 
 本地`$ref`允许进入捕获Schema；如果解析失败，参数验证阶段统一返回`tool_invalid_arguments`。正则关键字被整体
-关闭是为避免不可控正则成本，不代表JSON Schema其他关键字已经具备独立性能证明。
+关闭是为避免不可控正则成本，不代表JSON Schema其他关键字已经具备独立性能证明：例如层层互相引用的
+`$ref`可以让校验时间随层数成倍增长（16层约0.7秒，在节点上限之内），目前没有限制。
 
 ### 18.2 参数验证
 
