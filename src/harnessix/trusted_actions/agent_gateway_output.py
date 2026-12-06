@@ -742,6 +742,9 @@ def _check_secret_output(
 # 下一步怎么做”（ADR 0129的写法，与Skill清单的英文导言一致）。没有这些说明时模型只能看到通用
 # 说明，被问到失败原因时会把它原样写进给用户的回答。用户界面不显示这些英文，按错误码另有中文
 # 原因（`product_ui/tool_summary._ERRORS`）。
+# 说明会留在对话历史里，重新启动后继续这段对话的模型也会读到，而它看不出Harnessix已经重启过。
+# 所以说明只讲“重启之前”的情况，不写“不要重试”这类无条件的禁止：2026-12-06的Windows复测里，
+# 用户重启后明确要求重新读取，模型仍按旧说明拒绝调用。
 _FAILURE_MESSAGES = {
     STALE_PLAN_CODE: (
         "批准后、执行前工作区发生了变化，本次操作没有执行，没有产生任何改动；"
@@ -749,7 +752,7 @@ _FAILURE_MESSAGES = {
     ),
     "skill_not_found": (
         "No installed skill has this name. Use a name exactly as it appears in the installed "
-        "skills list. A skill added after this session started is not available until "
+        "skills list. A skill added after Harnessix started appears in that list only after "
         "Harnessix is restarted."
     ),
     "skill_name_conflict": (
@@ -757,8 +760,10 @@ _FAILURE_MESSAGES = {
         "in the installed skills list (for example user/<name> or workspace/<name>)."
     ),
     "skill_content_changed": (
-        "The skill file was modified on disk after this session started, so it cannot be loaded "
-        "now. Do not retry: tell the user to restart Harnessix to load the new content."
+        "The skill file was modified on disk after Harnessix started, so its new content cannot "
+        "be loaded until Harnessix is restarted; calling again before a restart gives the same "
+        "result. Tell the user to restart Harnessix. After a restart, skill.load returns the new "
+        "content."
     ),
     "skill_resource_not_found": (
         "This skill has no such resource file, or the file is not offered to the agent. Use a "

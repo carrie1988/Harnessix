@@ -84,9 +84,13 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   错误码：`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、`skill_resource_not_found`、
   `skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`。每条按ADR 0129的约定用英文，
   先说发生了什么，再说最小的改法，例如`skill_name_conflict`要求按清单里的限定名（`user/<名字>`或
-  `workspace/<名字>`）重新调用，`skill_content_changed`要求不要重试、请用户重新启动Harnessix。
+  `workspace/<名字>`）重新调用，`skill_content_changed`说明重启之前再调用结果相同、请用户重新启动Harnessix、重启后再读取
+  就能得到新内容。
 - 0.10.0b65及以前这七个码给模型的只有通用说明“Trusted Action未成功；详细事实请查询审计记录”，模型在回答里
   原样转述，也不知道该怎么改。2026-12-06的Skill端到端测试在三个平台上都看到了。
+- 说明会留在对话历史里，重启后继续这段对话时模型仍会读到，而它看不出Harnessix已经重启过，所以说明不写“不要重试”
+  这类无条件的禁止。第一版写了“Do not retry”，2026-12-06 Windows复测中用户重启后明确要求重新读取，DeepSeek仍按这句
+  拒绝调用（macOS、Linux各1次没有出现）。
 - 说明是固定文本，不含Skill名称、路径或文件内容。对话区仍由`product_ui/tool_summary._ERRORS`按错误码显示中文原因。
 - 回归：`tests/skills/test_agent_tools.py`、`tests/product_ui/test_tool_summary.py`（每个有英文说明的Skill错误码在对话区都有
   中文原因）。

@@ -221,7 +221,7 @@ async def test_skill_failures_tell_the_model_what_went_wrong_and_what_to_do_next
             "skill_name_conflict": (conflict, "user/<name> or workspace/<name>"),
             "skill_resource_path_denied": (denied, "resources list returned by skill.load"),
             "skill_resource_not_found": (absent, "resources list returned by skill.load"),
-            "skill_content_changed": (changed, "tell the user to restart Harnessix"),
+            "skill_content_changed": (changed, "After a restart, skill.load returns the new"),
         }
         for code, (result, phrase) in expected.items():
             assert error_of(result) == code
@@ -229,6 +229,8 @@ async def test_skill_failures_tell_the_model_what_went_wrong_and_what_to_do_next
             message = result.error.message
             assert phrase in message, (code, message)
             assert message.isascii() and "Trusted Action" not in message
+            # 说明留在对话历史里，重启后仍会被读到，不能无条件禁止再次调用。
+            assert "not retry" not in message.lower(), (code, message)
 
 
 @pytest.mark.asyncio
