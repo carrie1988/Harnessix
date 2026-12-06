@@ -640,7 +640,7 @@ MCP Server 是为 Agent 提供额外工具的程序，例如操作 GitHub、查�
 
 **添加 MCP Server 等于以你本人的权限在本机运行一个第三方程序，只添加来源可信的 Server。**
 
-1. 在 `~/.harnessix/mcp.json` 中声明（格式与其他常见工具相同，可直接复制）：
+1. 在 `~/.harnessix/mcp.json` 中声明（Claude Desktop、Claude Code、Cursor 的配置可原样复制；Cline、VS Code 的写法要先改，见[使用 MCP](mcp.md)）：
 
    ```json
    {
@@ -664,7 +664,7 @@ MCP Server 是为 Agent 提供额外工具的程序，例如操作 GitHub、查�
    harnessix mcp untrust my-server  # 撤销信任
    ```
 
-3. 已信任的 Server 在会话开始时逐个启动、结束时退出。启动期间界面显示“正在启动 N 个 MCP Server（名称）· 已等待 X 秒”，全部启动完才能输入；每个 Server 的启动和读取工具列表各有 120 秒期限。`npx`、`uvx` 第一次运行要先下载包，通常要多等几十秒；网络很慢时仍可能超时，可以先在终端里单独运行一次那条命令。Server 会拿到你终端里的代理设置（`HTTPS_PROXY` 等），终端里能联网的，会话里也能联网。等待期间可以按 `Ctrl+Q` 退出（Server 还没启动完时，退出可能要等十来秒）。有 Server 没有启动时，界面底部会提示（例如“MCP github 没有启动（F1）”），按 `F1` 看原因和处理办法。每次调用其工具都需要批准；`harnessix exec` 不会自动批准 MCP 调用。命令、参数或命令文件变化后需要重新信任。
+3. 已信任的 Server 在会话开始时逐个启动、结束时退出。启动期间界面显示“正在启动 N 个 MCP Server（名称）· 已等待 X 秒”，全部启动完才能输入；每个 Server 的启动和读取工具列表各有 120 秒期限。`npx`、`uvx` 第一次运行要先下载包，通常要多等几十秒；网络很慢时仍可能超时，可以先在终端里单独运行一次那条命令。Server 会拿到你终端里的代理设置（`HTTPS_PROXY` 等），终端里能联网的，会话里也能联网。等待期间可以按 `Ctrl+Q` 退出（Server 还没启动完时，退出可能要等十来秒）。有 Server 没有启动时，界面底部会提示（例如“MCP github 没有启动（F1）”），按 `F1` 看原因和处理办法。每次调用其工具都需要批准；`harnessix exec` 不会自动批准 MCP 调用（在终端里运行时在命令行等你批准，在脚本里以退出码 2 结束）。命令、参数或命令文件变化后需要重新信任；`python server.py` 这类写法里脚本文件的内容不在信任范围内。MCP 工具的说明每轮都会发给模型，工具很多时会占用大量上下文，只信任需要的 Server。
 
 暂不支持仓库内的 MCP 配置和远端（HTTP）MCP。完整说明见[使用 MCP](mcp.md)。
 

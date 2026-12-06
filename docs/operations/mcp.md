@@ -23,7 +23,7 @@ MCP Server 是给 Agent 提供额外工具的小程序，例如操作 GitHub、�
 
 ## 配置
 
-在 `~/.harnessix/mcp.json` 里声明，格式与其他常见工具相同，可以直接复制：
+在 `~/.harnessix/mcp.json` 里声明。Claude Desktop、Claude Code、Cursor 的 MCP 配置可以原样复制过来；Cline 的写法要先删掉 `disabled`、`autoApprove`、`timeout` 等多出的字段，VS Code 的写法要把最外层的 `servers` 改成 `mcpServers`。每个 Server 只认 `command`、`args`、`env`、`type` 四个字段，多出别的字段时 `mcp list` 显示它不可用：
 
 ```json
 {
@@ -59,12 +59,15 @@ harnessix mcp untrust my-server  # 撤销
 
 信任绑定当时的定义：命令、参数、环境变量名和值的摘要，以及命令文件本身。其中任何一项变化，`mcp list` 会显示“定义已变化”，需要重新信任。
 
+命令是解释器时（例如 `python server.py`、`node index.js`），信任绑定的是解释器和参数的文字，不包括 `server.py` 这类脚本文件的内容：脚本改了，`mcp list` 仍显示“已信任”，下次会话照常运行改过的脚本。这种写法只用于你自己能控制改动的脚本。`npx`、`uvx` 下载的包也不在信任范围内，所以要固定版本。
+
 ## 使用
 
 - 已信任的 Server 在每次会话开始时启动，会话结束时退出。某个 Server 启动失败不影响会话，只是没有它的工具；界面底部会提示哪个 Server 没有启动（例如“MCP github 没有启动（F1）”），按 F1 看原因和处理办法。
-- 每次调用 MCP 工具都要你批准，Server 自称“只读”也一样。终端界面里选择“本会话允许”后，只有工具和参数都完全相同的调用会自动通过。
-- `harnessix exec` 不会自动批准 MCP 调用。
-- Harnessix 把每个 MCP 工具都当作可能有副作用（Server 自称“只读”也一样）。调用发出后如果被取消、超时、连接断开、工具返回错误，或者结果超过 1 MB、不符合工具声明的格式，结果按“未知”处理：对话里显示“这次操作可能已经执行”，Harnessix 不会自动重做。它的效果在工作区之外，`git status` 看不到，请到对应的服务里核对，再告诉 Agent 当前情况。
+- 每次调用 MCP 工具都要你批准，Server 自称“只读”也一样。审批时选“批准并在本会话允许相同操作”后，本会话里只有工具和参数都完全相同的调用会自动通过。
+- `harnessix exec` 不会自动批准 MCP 调用，任何 `--approval-mode` 都一样。在终端里直接运行时，它在命令行列出要调用的工具和参数，等你输入 `y` 批准；在脚本或 CI 里运行（标准输入不是终端）时，遇到 MCP 调用会取消本轮，以退出码 2 结束。
+- Harnessix 把每个 MCP 工具都当作可能有副作用（Server 自称“只读”也一样）。调用发出后如果被取消、超时、连接断开、工具返回错误，或者结果超过 1 MB（其中任何一段文字超过 64 KB 也算）、不符合工具声明的格式，结果按“未知”处理：对话里显示“这次操作可能已经执行”，Harnessix 不会自动重做。它的效果在工作区之外，`git status` 看不到，请到对应的服务里核对，再告诉 Agent 当前情况。
+- 每个 MCP 工具的名称、说明和参数定义每轮都会发给模型，工具越多，每轮固定占用的上下文越多：实测接一个提供 150 个工具的 Server，一句最简单的话一轮就用掉约 3.6 万个 Token。窗口较小的模型可能刚开始就提示“会话内容已经放不进配置的上下文窗口”。只信任需要的 Server，不再用的运行 `harnessix mcp untrust <名称>`。
 - 会话中途某个 Server 的工具定义变了，这个 Server 本次会话停用，对它的调用显示“没有执行”；核对变化后重新打开 Harnessix 即可再用。
 
 ## 不支持
@@ -80,4 +83,5 @@ harnessix mcp untrust my-server  # 撤销
 | 显示“定义已变化，需重新信任” | 核对改动后运行 `harnessix mcp trust <名称>` |
 | 第一次打开时某个 Server 没起来，再开一次正常 | `npx`、`uvx` 第一次运行要先下载包。每个 Server 最多等 120 秒；网络很慢时可以先在终端里单独运行一次那条命令，让它下载好 |
 | 界面底部提示“MCP X 没有启动” | 按 F1 看原因。常见的是第一次运行 `npx`、`uvx` 要下载包、需要代理、命令报错退出；在终端里单独运行那条命令可以看到具体报错 |
-| 会话里没有出现 MCP 工具 | 运行 `harnessix code doctor` 查看配置、命令和信任状态（doctor 不会试运行 Server）；都正常时，在终端里手动运行该命令，确认 Server 能启动 |
+| 会话里没有出现 MCP 工具 | 先看界面底部有没有“MCP X 没有启动”的提示，有就按 F1 看原因：Server 手动运行正常，也可能因为工具定义没有通过安全检查、需要代理或启动超时而没有启用。没有提示时，运行 `harnessix code doctor` 查看配置、命令和信任状态（doctor 不会试运行 Server） |
+| 刚开会话就提示“会话内容已经放不进配置的上下文窗口” | 多半是已信任的 MCP Server 工具太多，光工具说明就占满了窗口。撤销用不到的 Server 的信任（`harnessix mcp untrust <名称>`），或在模型支持时调大窗口（`harnessix code configure` 的 `--context-window-tokens`） |
