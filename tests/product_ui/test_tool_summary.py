@@ -7,7 +7,12 @@ from uuid import uuid4
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_ui.tool_summary import approval_text, tool_call_text, tool_result_text
+from harnessix.product_ui.tool_summary import (
+    _ERRORS,
+    approval_text,
+    tool_call_text,
+    tool_result_text,
+)
 from harnessix.protocol.contracts import (
     PublicApprovalDecision,
     PublicApprovalRequestContent,
@@ -17,6 +22,7 @@ from harnessix.protocol.contracts import (
 )
 from harnessix.skills.runtime import MAX_RESOURCES, MAX_SKILL_RESOURCE_BYTES
 from harnessix.thread.tool_rejections import rejection_result
+from harnessix.trusted_actions.agent_gateway_output import _FAILURE_MESSAGES
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
 
 
@@ -130,21 +136,25 @@ def test_results_hide_model_facing_hints(code: str, hint: str, shown: str) -> No
 def test_skill_read_failures_say_why_instead_of_pointing_to_the_audit_log(
     code: str, shown: str
 ) -> None:
-    """读取Skill失败时工具结果只带错误码和通用说明；用户看到的是原因，不是内部用语。
+    """读取Skill失败时，用户看到的是按错误码写的中文原因，不是内部用语，也不是写给模型的英文。
 
     0.10.0b64及以前显示“失败：Trusted Action未成功；详细事实请查询审计记录（skill_not_found）”。
     """
-    failed = PublicToolResultContent(
-        call_id=uuid4(),
-        outcome="failed",
-        error=PublicFailure(
-            code=code,
-            message="Trusted Action未成功；详细事实请查询审计记录",
-            retryable=False,
-            category="tool",
-        ),
-    )
-    assert tool_result_text(failed) == shown
+    for message in ("Trusted Action未成功；详细事实请查询审计记录", _FAILURE_MESSAGES[code]):
+        failed = PublicToolResultContent(
+            call_id=uuid4(),
+            outcome="failed",
+            error=PublicFailure(code=code, message=message, retryable=False, category="tool"),
+        )
+        assert tool_result_text(failed) == shown
+
+
+def test_every_skill_failure_explained_to_the_model_is_also_explained_to_the_user() -> None:
+    """写给模型的固定说明与界面上的中文原因覆盖同一组Skill错误码，说明是英文。"""
+    for_model = {code for code in _FAILURE_MESSAGES if code.startswith("skill_")}
+    for_user = {code for code in _ERRORS if code.startswith("skill_")}
+    assert for_model == for_user and len(for_model) == 7
+    assert all(_FAILURE_MESSAGES[code].isascii() for code in for_model)
 
 
 def test_skill_resource_limits_shown_to_the_user_match_the_runtime() -> None:

@@ -82,4 +82,5 @@ Skill 只是文本，权限不会因此变化：
 - Skill 里提到的脚本不会自动运行。Agent 要运行时仍走普通的命令工具和审批。
 - `SKILL.md` 里声明的工具、权限或 Hook 都不生效。
 - Agent 的文件修改和沙箱命令不能写入 `.harnessix` 目录，不能自己改写 Skill。经你批准的沙箱外命令不受此限，审批时请留意。
+- 在 macOS 和 Linux 的沙箱里，命令能读取和运行仓库 Skill（`.harnessix/skills`）里的文件，例如 Skill 自带的脚本，但不能修改；其中的 `.env`、`.env.*` 文件仍然读不到，`.harnessix` 里的其他内容也读不到。你自己的 Skill（`~/.harnessix/skills`）在沙箱里读不到，Skill 要运行其中的脚本时，Agent 会改用沙箱外命令，需要你审批。Windows 没有沙箱，命令都经你审批后运行
 - 仓库里的 Skill 和 `AGENTS.md` 一样来自仓库内容。打开不信任的仓库前，先看看 `.harnessix/skills` 里写了什么。

@@ -79,6 +79,11 @@ _DENIED_HOME_PATHS_BY_BACKEND: dict[NativeSandboxBackend, tuple[str, ...]] = {
 # 工作区内与读工具一致的拒读目录：`.harnessix`。`.env`、`.env.*`
 # 文件由策略字段`deny_workspace_env_files`单独处理（可被`allow_workspace_env_files`放行）。
 _DENIED_WORKSPACE_PATHS = (".harnessix",)
+# 工作区拒读目录之内仍然只读可见的目录（ADR 0205）：仓库Skill目录`.harnessix/skills`。
+# 仓库Skill通常提交进Git并自带脚本；整个`.harnessix`都读不到时，沙箱内的Git把这些文件显示为
+# 已删除，脚本也只能改到沙箱外运行。Skill正文本来就能经`skill.load`读到，所以放开为只读可见；
+# 写入仍被拒绝，其中的`.env`、`.env.*`照常由`deny_workspace_env_files`处理。
+_VISIBLE_WORKSPACE_PATHS = (".harnessix/skills",)
 
 # 命令可从启动环境继承的变量（ADR 0111第2.2节）；其余一律不传。
 _INHERITED_NAMES = frozenset(
@@ -295,13 +300,15 @@ def build_native_sandbox_policy(facts: NativeSandboxFacts) -> NativeSandboxPolic
     2. 检查HOME、工作区、可写目录、Git目录与拒读路径都是规范的绝对路径；
     3. 检查工作区与每个可写目录都不在受保护范围上（见`_is_in_protected_area`）；
     4. 列出只读路径：位于可写目录之内的Git目录，以及只读模式下的工作区；
-    5. 组装策略：拦截端口只保留给Seatbelt；先以占位摘要构造，再按内容计算正式摘要。
+    5. 组装策略：只读可见目录是工作区的`.harnessix/skills`（`_VISIBLE_WORKSPACE_PATHS`，目录
+       存在与否由后端翻译时处理）；拦截端口只保留给Seatbelt；先以占位摘要构造，再按内容计算正式摘要。
 
     Args:
         facts: 已解析符号链接的本机事实。
 
     Returns:
-        带摘要的沙箱策略；集合字段（可写、只读、拒读、端口）都已排序，相同事实总是得到相同摘要。
+        带摘要的沙箱策略；集合字段（可写、只读、拒读、只读可见、端口）都已排序，相同事实总是得到
+        相同摘要。
 
     Raises:
         KernelError: `sandbox_path_invalid`（有路径不是规范的绝对路径）；
@@ -340,6 +347,7 @@ def build_native_sandbox_policy(facts: NativeSandboxFacts) -> NativeSandboxPolic
         writable_roots=tuple(sorted(writable)),
         read_only_roots=tuple(sorted(read_only)),
         denied_paths=denied,
+        read_only_visible_paths=_visible_workspace_paths(workspace, denied),
         deny_workspace_env_files=not facts.allow_workspace_env_files,
         blocked_loopback_ports=ports if facts.backend == "seatbelt" else (),
         digest="0" * 64,
@@ -347,6 +355,25 @@ def build_native_sandbox_policy(facts: NativeSandboxFacts) -> NativeSandboxPolic
     return NativeSandboxPolicy(
         **candidate.model_dump(exclude={"digest"}),
         digest=native_sandbox_policy_digest(candidate),
+    )
+
+
+def _visible_workspace_paths(workspace: str, denied: tuple[str, ...]) -> tuple[str, ...]:
+    """列出工作区里要保持只读可见的目录（`_VISIBLE_WORKSPACE_PATHS`）。
+
+    某个目录里面还有别的拒读路径时不列出它，它继续随所在的拒读目录一起不可见。例如用户把
+    状态目录指到`<工作区>/.harnessix/skills/state`：放开`skills`会连状态目录一起放开。
+
+    Args:
+        workspace: 工作区的规范绝对路径。
+        denied: 本次策略的全部拒读路径。
+
+    Returns:
+        只读可见目录的绝对路径，升序。
+    """
+    candidates = (os.path.join(workspace, item) for item in _VISIBLE_WORKSPACE_PATHS)
+    return tuple(
+        sorted(path for path in candidates if not any(path_within(item, path) for item in denied))
     )
 
 

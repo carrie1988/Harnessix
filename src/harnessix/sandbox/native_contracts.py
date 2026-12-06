@@ -234,13 +234,16 @@ def host_sandbox_probe_v2_digest(probe: HostSandboxProbeV2) -> str:
 
 # 由`native_policy.build_native_sandbox_policy`从本机事实推导；`seatbelt.py`与`bubblewrap.py`
 # 各自把它翻译成后端参数。
-# 不变量：全部路径是规范绝对路径，三个路径集合各自去重并升序；可写目录包含两个私有目录，
+# 不变量：全部路径是规范绝对路径，四个路径集合各自去重并升序；可写目录包含两个私有目录，
 # 读写模式下还包含工作区，只读模式下不含；可写目录不能是根目录、HOME或HOME的上级，
-# 也不能落在拒读路径之内；拦截端口只用于Seatbelt；摘要与内容一致。
+# 也不能落在拒读路径之内；只读可见目录都严格位于某条拒读路径之内、里面没有别的拒读路径；
+# 拦截端口只用于Seatbelt；
+# 摘要与内容一致。
 class NativeSandboxPolicy(SandboxContract):
     """一个工作区、一个后端的完整文件与网络边界；后端只把它翻译成各自的参数。
 
-    读：整机可读，denied_paths优先；写：只限writable_roots，read_only_roots优先于写。
+    读：整机可读，denied_paths优先，其中read_only_visible_paths列出的目录例外、保持可读；
+    写：只限writable_roots，read_only_roots优先于写，denied_paths之内（含例外目录）一律不可写。
     """
 
     # 合同版本，固定为`harnessix.native-sandbox-policy/v1`。
@@ -265,6 +268,10 @@ class NativeSandboxPolicy(SandboxContract):
     read_only_roots: tuple[str, ...] = Field(default=(), max_length=8)
     # 读写都拒绝的路径：凭据、命令历史、Harnessix自身的状态等。
     denied_paths: tuple[str, ...] = Field(max_length=128)
+    # 拒读路径之内仍然只读可见的目录（ADR 0205），至多 4 项、去重升序；目前只有工作区的
+    # `.harnessix/skills`：仓库Skill自带的脚本要能在沙箱内运行，已提交的Skill在沙箱内的Git里也
+    # 不能显示为已删除。这些目录在沙箱内可读、不可写，所在拒读路径的其余内容仍然读不到。
+    read_only_visible_paths: tuple[str, ...] = Field(default=(), max_length=4)
     # 是否拒绝访问工作区内的`.env`与`.env.*`文件。
     deny_workspace_env_files: bool
     # 仅Seatbelt：放行宿主回环时单独拒绝的已配置代理端口（ADR 0111第2.4节）。
@@ -278,10 +285,12 @@ class NativeSandboxPolicy(SandboxContract):
 
         检查按固定顺序进行，第一项不满足的检查决定错误消息：路径规范且集合有序
         （`_require_canonical_policy_paths`）；可写目录的范围（`_require_bounded_writable_roots`）；
+        只读可见目录位于拒读路径之内（`_require_visible_paths_inside_denied`）；
         拦截端口（`_require_valid_blocked_ports`）；摘要。
         """
         _require_canonical_policy_paths(self)
         _require_bounded_writable_roots(self)
+        _require_visible_paths_inside_denied(self)
         _require_valid_blocked_ports(self.backend, self.blocked_loopback_ports)
         if self.digest != native_sandbox_policy_digest(self):
             raise ValueError("沙箱策略摘要不一致")
@@ -289,7 +298,7 @@ class NativeSandboxPolicy(SandboxContract):
 
 
 def _require_canonical_policy_paths(policy: NativeSandboxPolicy) -> None:
-    """要求策略里的每条路径都是规范绝对路径，三个路径集合各自去重并升序。
+    """要求策略里的每条路径都是规范绝对路径，四个路径集合各自去重并升序。
 
     规范写法让后端翻译出的规则只有一种形式，也让下面基于字符串前缀的包含判断（`path_within`）成立。
 
@@ -307,10 +316,16 @@ def _require_canonical_policy_paths(policy: NativeSandboxPolicy) -> None:
         *policy.writable_roots,
         *policy.read_only_roots,
         *policy.denied_paths,
+        *policy.read_only_visible_paths,
     )
     if any(canonical_absolute_path_problem(path) for path in paths):
         raise ValueError("沙箱策略路径必须是规范的绝对路径")
-    for values in (policy.writable_roots, policy.read_only_roots, policy.denied_paths):
+    for values in (
+        policy.writable_roots,
+        policy.read_only_roots,
+        policy.denied_paths,
+        policy.read_only_visible_paths,
+    ):
         if values != tuple(sorted(set(values))):
             raise ValueError("沙箱策略路径集合必须唯一且有序")
 
@@ -340,6 +355,28 @@ def _require_bounded_writable_roots(policy: NativeSandboxPolicy) -> None:
             raise ValueError("可写目录不能是根目录、HOME或HOME的上级")
         if any(path_within(root, denied) for denied in policy.denied_paths):
             raise ValueError("可写目录不能位于拒读路径之内")
+
+
+def _require_visible_paths_inside_denied(policy: NativeSandboxPolicy) -> None:
+    """要求每个只读可见目录都严格位于某条拒读路径之内，并且它里面没有别的拒读路径。
+
+    只读可见目录是拒读路径的例外，只能放开拒读路径的一部分：
+    - 它不在任何拒读路径之内时没有意义；
+    - 它等于某条拒读路径，或者里面还有别的拒读路径时，例外会把那条拒读路径整个放开；要放开
+      一条拒读路径必须改拒读清单本身，不能借例外放开。
+
+    Args:
+        policy: 待校验的策略。
+
+    Raises:
+        ValueError: 某个只读可见目录不在任何拒读路径之内；或者它等于某条拒读路径、里面还有
+            别的拒读路径。
+    """
+    for visible in policy.read_only_visible_paths:
+        if any(path_within(denied, visible) for denied in policy.denied_paths):
+            raise ValueError("只读可见目录不能等于或包含拒读路径")
+        if not any(path_within(visible, denied) for denied in policy.denied_paths):
+            raise ValueError("只读可见目录必须位于某条拒读路径之内")
 
 
 def _require_valid_blocked_ports(

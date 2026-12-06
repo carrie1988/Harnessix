@@ -11,6 +11,7 @@ related_adrs:
   - docs/adr/0112-native-workspace-modes.md
   - docs/adr/0113-sandboxed-command-approval-and-host-escalation.md
   - docs/adr/0121-external-boundary-native-process-profile.md
+  - docs/adr/0205-workspace-skills-stay-readable-inside-the-native-sandbox.md
 related_tests:
   - tests/sandbox
   - tests/product_config/test_native_process_profile.py
@@ -143,6 +144,8 @@ supersedes: []
 | 命令历史 | `~/.zsh_history`、`~/.bash_history`、`~/.python_history`、`~/.node_repl_history`、`~/.psql_history`、`~/.mysql_history` |
 | Harnessix 自身 | `~/.harnessix`，以及实际生效的状态目录、产品配置文件和 Action 配置文件 |
 | 工作区内 | `.env`、`.env.*`（判定规则与读工具 `tools/workspace.py` 一致，大小写不敏感；`allow_workspace_env_files` 可放行）、`.harnessix` |
+
+工作区 `.harnessix` 之下的 `skills`（仓库 Skill 目录）是例外：只读可见，其余内容仍不可读，整个 `.harnessix` 仍不可写（[ADR 0205](0205-workspace-skills-stay-readable-inside-the-native-sandbox.md)，2026-12-06）。
 
 `write_roots` 与拒读清单的重叠检查分两次：加载配置时做字面检查，探测时解析符号链接后再查一次。
 

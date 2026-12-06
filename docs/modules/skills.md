@@ -1762,6 +1762,18 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
   不是工具调用的错误码。
 - 两项在三个平台上行为相同；回归见`tests/skills/test_runtime.py`。
 
+## 当前增量：同名Skill的清单说明来源不是优先级，失败结果告诉模型怎么改
+
+- **同名说明：** 用户目录与仓库里有同名Skill时，[`skills/prompt.py`](../../src/harnessix/skills/prompt.py)在给模型的清单开头、
+  说明段落之后加一段`_SAME_NAME_NOTE`：`user/`、`workspace/`前缀只说明Skill存放在哪里，不是优先级；按用户指定的
+  加载，用户没有指定时先问用户。没有同名Skill时清单逐字节不变。起因：2026-12-06在0.10.0b64上做端到端测试，
+  提示词写明用仓库里的那份，DeepSeek仍把两份都加载，自行认定“用户指令优先于项目指令”而选了`user/`那份
+  （Linux，6次中1次）。产品按限定名返回的内容是对的，清单没有说明来源与优先级无关。
+- **失败结果：** 七个Skill工具错误码（`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、
+  `skill_resource_not_found`、`skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`）
+  给模型的工具结果改为固定的英文说明，写明发生了什么和下一步怎么做，见[Trusted Actions模块设计](trusted-actions.md)。
+- 三个平台行为相同；回归见`tests/skills/test_agent_tools.py`。
+
 ## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
 
 - 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，

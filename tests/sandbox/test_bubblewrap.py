@@ -147,24 +147,30 @@ def test_nested_denied_paths_keep_only_the_outermost_mask(tmp_path: Path) -> Non
     assert masks.files == ()
 
 
+def _null_masked(argv: tuple[str, ...]) -> list[str]:
+    return [target for source, target in _pairs(argv, "--ro-bind") if source == "/dev/null"]
+
+
 @posix_only
-def test_env_files_inside_a_masked_directory_get_no_mount_of_their_own(tmp_path: Path) -> None:
+def test_env_files_in_the_hidden_part_of_a_masked_directory_get_no_mount(tmp_path: Path) -> None:
     """被整体遮盖的目录里的`.env`已经读不到；再给它挂`/dev/null`，挂载点在只读空目录里建不出来。
 
-    0.10.0b64及以前，工作区`.harnessix`下有`.env*`（例如仓库Skill自带的`.env.example`）时bwrap
-    报`Can't mkdir parents`，沙箱内的每条命令都无法启动。
+    0.10.0b64及以前，工作区`.harnessix`下有`.env*`时bwrap报`Can't mkdir parents`，沙箱内的每条
+    命令都无法启动。只读可见的Skill目录里的`.env*`是例外：它们重新可读，照常遮盖。
     """
     policy = _policy(tmp_path)
     workspace = Path(policy.workspace)
     skill = workspace / ".harnessix/skills/style"
     skill.mkdir(parents=True)
     (skill / ".env.example").write_text("KEY=\n")
+    (workspace / ".harnessix/notes").mkdir()
+    (workspace / ".harnessix/notes/.env").write_text("SECRET=1\n")
     (workspace / ".harnessix/.env").write_text("SECRET=1\n")
     (workspace / ".env").write_text("SECRET=1\n")
     masks = denied_path_masks(policy)
     assert str(workspace / ".harnessix") in masks.directories
     env_files = workspace_env_files(workspace, git=None)
-    assert str(skill / ".env.example") in env_files
+    assert len(env_files) == 4
 
     argv = bubblewrap_argv(
         policy,
@@ -174,10 +180,67 @@ def test_env_files_inside_a_masked_directory_get_no_mount_of_their_own(tmp_path:
         env_files=env_files,
     )
 
-    masked_by_null = [
-        target for source, target in _pairs(argv, "--ro-bind") if source == "/dev/null"
-    ]
-    assert masked_by_null == [str(workspace / ".env")]
+    assert _null_masked(argv) == [str(workspace / ".env"), str(skill / ".env.example")]
+
+
+@posix_only
+def test_workspace_skills_are_bound_back_read_only_over_the_masked_directory(
+    tmp_path: Path,
+) -> None:
+    """仓库Skill目录在沙箱内只读可见（ADR 0205）；`.harnessix`的其余内容仍然读不到。
+
+    0.10.0b64及以前整个`.harnessix`被换成空目录：已提交的Skill在沙箱内的Git里显示为已删除，
+    Skill自带的脚本在沙箱内运行不了。
+    """
+    policy = _policy(tmp_path)
+    state = Path(policy.workspace) / ".harnessix"
+    (state / "skills/style/scripts").mkdir(parents=True)
+    (state / "other").mkdir()
+    masks = denied_path_masks(policy)
+    assert masks.visible == (str(state / "skills"),)
+
+    argv = bubblewrap_argv(policy, executable="/usr/bin/bwrap", command=("/bin/true",), masks=masks)
+
+    start = argv.index("--tmpfs", argv.index("--bind"))
+    assert argv[start : start + 7] == (
+        "--tmpfs",
+        str(state),
+        "--ro-bind",
+        str(state / "skills"),
+        str(state / "skills"),
+        "--remount-ro",
+        str(state),
+    )
+    assert (policy.private_cache + "/.empty", str(state)) not in _pairs(argv, "--ro-bind")
+    assert str(state / "other") not in argv
+
+
+@posix_only
+@pytest.mark.parametrize("shape", ["missing", "skills_symlink", "state_symlink", "skills_file"])
+def test_skills_that_are_missing_or_reached_through_a_symlink_stay_masked(
+    tmp_path: Path, shape: str
+) -> None:
+    """只有真实存在、路径上没有符号链接的Skill目录才露出；其余情况整个目录照旧遮盖。"""
+    policy = _policy(tmp_path)
+    state = Path(policy.workspace) / ".harnessix"
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "skills").mkdir(parents=True)
+    if shape == "state_symlink":
+        state.symlink_to(elsewhere, target_is_directory=True)
+    else:
+        state.mkdir()
+    if shape == "skills_symlink":
+        (state / "skills").symlink_to(elsewhere / "skills", target_is_directory=True)
+    if shape == "skills_file":
+        (state / "skills").write_text("not a directory")
+
+    masks = denied_path_masks(policy)
+
+    assert masks.visible == ()
+    masked = str(elsewhere.resolve()) if shape == "state_symlink" else str(state)
+    argv = bubblewrap_argv(policy, executable="/usr/bin/bwrap", command=("/bin/true",), masks=masks)
+    assert (policy.private_cache + "/.empty", masked) in _pairs(argv, "--ro-bind")
+    assert "--remount-ro" not in argv
 
 
 @posix_only
