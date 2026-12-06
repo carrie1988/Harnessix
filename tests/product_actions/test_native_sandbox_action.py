@@ -224,7 +224,8 @@ async def test_workspace_skills_are_readable_and_runnable_but_nothing_else_in_th
             _attempt(f"echo x > {inside}/added.txt", "skill-add-denied"),
             _attempt(f"rm -f {inside}/scripts/check.sh", "skill-remove-denied"),
             _attempt("echo x > .harnessix/new.txt", "state-write-denied"),
-            "ls .harnessix > listing.txt 2>&1",
+            # Seatbelt下`.harnessix`不能列出，ls以非零退出；`|| true`让整条命令的退出码不受它影响。
+            "ls .harnessix > listing.txt 2>&1 || true",
         )
     )
     async with _case(tmp_path, cmd) as case:
@@ -252,8 +253,11 @@ async def test_workspace_skills_are_readable_and_runnable_but_nothing_else_in_th
         listing = _report(case, "listing.txt")
         assert "notes.txt" not in listing, listing
         if BACKEND == "bubblewrap":
-            # bubblewrap下`.harnessix`是只挂回了skills的空目录；Seatbelt下该目录不能列出。
+            # bubblewrap下`.harnessix`是只挂回了skills的空目录。
             assert listing == "skills\n"
+        else:
+            # Seatbelt只放开`.harnessix`自身的属性查询，不放开列出内容（ADR 0205）。
+            assert "Operation not permitted" in listing, listing
 
 
 async def test_committed_workspace_skills_are_not_reported_as_changed_by_git(
