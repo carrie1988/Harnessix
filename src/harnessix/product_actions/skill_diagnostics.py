@@ -38,15 +38,18 @@ _REASONS = {
         "这个 Skill 目录里有多个 name 相同的 Skill，它们都不采用；请改成不同的 name"
     ),
     "skill_discovery_depth": "目录超过 6 层，没有继续查找其中的 Skill",
+    "skill_path_denied": (
+        "是符号链接或特殊文件；Skill 目录里只接受普通文件和目录，请把内容复制进来"
+    ),
     "skill_source_invalid": "这个目录是符号链接、Junction，或不是目录；请改成普通目录",
     "skill_source_unavailable": "这个目录无法读取，请检查权限",
     "skill_catalog_limit": "目录、文件或 Skill 的数量超过上限",
 }
-# Skill目录里不提供给Agent的成员对应的问题码与说明。这类成员不是“没有被采用的Skill”：同一目录
-# 里的Skill照常可用，因此清单写作“已跳过”。
+# Skill目录里不提供给Agent的成员对应的问题码与说明。凭据类文件或目录不是“没有被采用的Skill”：
+# 同一目录里的Skill照常可用，因此清单写作“已跳过”。符号链接不在这里：用符号链接放进来的整个
+# Skill目录确实没有被采用，按`_REASONS`写作“未采用”。
 _SKIPPED_ENTRY_REASONS = {
     "skill_sensitive_path_denied": "凭据类文件或目录，不提供给 Agent",
-    "skill_path_denied": "符号链接或特殊文件，不提供给 Agent",
 }
 
 

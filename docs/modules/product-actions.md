@@ -816,7 +816,7 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
 
 `skill_composition.py`在启动时发现`~/.harnessix/skills`和`<工作区>/.harnessix/skills`，把两个只读工具注册到Router，并由`CompositeAgentActionGateway`与内置Action合并。没有可用Skill时不注册工具，也不写提示词。目录快照放在进程私有临时目录，因为状态备份只接受固定文件清单。`skill_diagnostics.py`为`harnessix skills list`生成清单，并反查未被采用的文件。
 
-清单对每个问题写出位置、原因与改法，末尾附问题码（`skill_diagnostics._REASONS`）：没有被采用的文件写作“未采用：<来源>/<路径>：<原因>（<问题码>）”；Skill目录里的凭据类文件或目录、符号链接与特殊文件只是不提供给Agent，写作“已跳过：…”（`_SKIPPED_ENTRY_REASONS`），同目录的Skill不受影响。Skill目录本身是符号链接、Junction或不是目录时，`skill_composition.partition_product_skill_roots`把它连同错误码一起返回，清单最后列出这个目录与原因；Agent启动时仍只记一条警告日志并跳过。0.10.0b64及以前清单只有问题码，被拒绝的Skill目录只在终端留下一行英文日志。回归见`tests/skills/test_agent_tools.py`。
+清单对每个问题写出位置、原因与改法，末尾附问题码（`skill_diagnostics._REASONS`）：没有被采用的文件写作“未采用：<来源>/<路径>：<原因>（<问题码>）”；Skill目录里的凭据类文件或目录只是不提供给Agent，写作“已跳过：…”（`_SKIPPED_ENTRY_REASONS`），同目录的Skill不受影响；符号链接与特殊文件仍写作“未采用”并说明只接受普通文件和目录，因为用符号链接放进来的整个Skill目录确实没有被采用。Skill目录本身是符号链接、Junction或不是目录时，`skill_composition.partition_product_skill_roots`把它连同错误码一起返回，清单最后列出这个目录与原因；Agent启动时仍只记一条警告日志并跳过。0.10.0b64及以前清单只有问题码，被拒绝的Skill目录只在终端留下一行英文日志。回归见`tests/skills/test_agent_tools.py`。
 
 ### 当前增量：外部边界原生命令Profile（ADR 0121）
 

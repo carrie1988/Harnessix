@@ -423,6 +423,27 @@ def test_cli_reports_credential_files_as_skipped_not_as_rejected_skills(
     assert not any(line.startswith("未采用") for line in lines)
 
 
+def test_cli_says_a_skill_added_through_a_symlink_is_not_adopted(
+    tmp_path: Path, workspace: Path
+) -> None:
+    """把别处的Skill目录用符号链接放进来（常见于用dotfiles管理）不会被采用，清单写明原因与改法。"""
+    home = tmp_path / "home"
+    root = home / ".harnessix/skills"
+    write_skill(root, "review", name="review", body="body", description="Review code")
+    elsewhere = tmp_path / "dotfiles"
+    write_skill(elsewhere, "shared", name="shared", body="body")
+    (root / "shared").symlink_to(elsewhere / "shared", target_is_directory=True)
+
+    lines = list_product_skills(workspace, home=home)
+
+    assert "review  [user]  Review code" in lines
+    assert not any(line.startswith("shared") for line in lines)
+    assert (
+        "未采用：user/shared：是符号链接或特殊文件；Skill 目录里只接受普通文件和目录，"
+        "请把内容复制进来（skill_path_denied）"
+    ) in lines
+
+
 def test_cli_lists_a_symlinked_skill_directory_with_the_reason(
     tmp_path: Path, workspace: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
