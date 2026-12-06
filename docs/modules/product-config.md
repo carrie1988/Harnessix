@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 180
+version: 181
 code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - core
@@ -9,6 +9,7 @@ modules:
   - product_config
 related_adrs:
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
+  - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
@@ -101,6 +102,18 @@ supersedes: []
 - 回归：`tests/product_config/test_provider_kind_extension.py`（临时登记第三种协议，装配、校验消息与冒烟配置
   按登记工作）；`tests/product_config/test_provider_proxy.py`等改为在`harnessix.models.proxy`上替换传输构造函数。
   设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
+## 当前增量：产品Server用具名函数组出内核的行为选项（ADR 0202）
+
+- 内核的十个行为开关收进冻结的[`RuntimeOptions`](../../src/harnessix/agent/runtime_options.py)（ADR 0202）。产品Server在
+  [`server._runtime_options`](../../src/harnessix/product_config/server.py)一处从启动选项与Agent Context组出它，
+  `_agent_runtime`以`AgentRuntime(options=...)`传入；端口（工具入口、Trusted Action、Artifact、Context、压缩、
+  宿主应答器、步骤说明、会话基线等）仍是`_agent_runtime`里各自的构造参数。
+- 取值与此前逐项相同：计划能力开启；任一活动Provider声明`normalize_tool_arguments`时开启参数还原；完成守卫在
+  无人值守时为`full`、否则为`interactive`；用量未知策略取`continue_after_unknown_usage`与
+  `service_failure_retries`；回复截断恢复开启；`history_notes`随`stable_prompt_prefix`；`limits_notice`随无人值守；
+  `compaction_window`取自Agent Context。产品行为不变。
+- 回归：[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)核对交给内核的
+  `RuntimeOptions`字段（`limits_notice`、`history_notes`、`compaction_window`）。
 
 ## 当前增量：配置按字面生效，运行时不再升级旧向导的默认值（Beta不兼容旧数据）
 
@@ -148,7 +161,7 @@ supersedes: []
 
 ## 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
 
-- [`server.run_product_stdio`](../../src/harnessix/product_config/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`AgentRuntime(limits_notice=True)`：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
+- [`server.run_product_stdio`](../../src/harnessix/product_config/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`RuntimeOptions(limits_notice=True)`（`server._runtime_options`）：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
 - 交互启动的Server（终端界面）不开启；是否有稳定前缀（`history_notes`）不影响这一项。配置与Schema不变。
 - 回归：`tests/product_config/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
 
@@ -500,7 +513,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 固定的每Token 3字节只在还没有真实用量时使用（ADR 0132）。工具结果以紧凑文本发送时，估算字节与真实输入Token之比实测为4.3～6.7（Multilingual正式评测，中位5.35），按3换算的“窗口一半”实际在真实窗口的30%左右触发。声明窗口时`product_context_budget`另给出真实Token口径的窗口（`ProductAgentContext.compaction_window`），产品Server把它交给`AgentRuntime(compaction_window=...)`：Runtime用上一请求的Context检查与Provider报告的输入Token校准触发点、目标与输入上限，使触发时整个请求的真实输入约为窗口的一半。校准只放宽上述数值；输入上限仍不超过786432字节，触发点另在其下留出一次退避的余量（约为输入上限扣除工具定义与指令后的五分之四），观测比例按每Token 8字节封顶。262144 Token窗口按固定比例换算已等于该容量，所以比例高于约4.8时触发点落在窗口一半之前（中位比例下约11.8万Token，45%）。未声明窗口时不校准。
 
-产品Server在当前Profile链含`stable_prompt_prefix`的Provider时另开启`AgentRuntime(history_notes=True)`：预算与目录说明落为历史Item，请求只在末尾追加，服务端前缀缓存可以复用到上一请求末尾（见Agent模块“请求只追加与压缩点校准”）。
+产品Server在当前Profile链含`stable_prompt_prefix`的Provider时另开启`RuntimeOptions(history_notes=True)`：预算与目录说明落为历史Item，请求只在末尾追加，服务端前缀缓存可以复用到上一请求末尾（见Agent模块“请求只追加与压缩点校准”）。
 Runtime同时接收`async_context`、`compaction`及`summary_provider=bundle`，不创建第二HTTP Client。
 
 正式Task Pack复用同一Factory而非专用解题Prompt；持久Context Inspection、压缩账本、活动窗口、取消、
@@ -2351,6 +2364,7 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 181 | ADR 0202增量 | 2026-12-05 | 产品Server用具名函数`server._runtime_options`组出内核的`RuntimeOptions`，`_agent_runtime`以`options=`传入；各开关的取值与此前相同，产品行为不变 |
 | 180 | `bd8eee59` 增量 | 2026-12-05 | 协议种类改由`models.config`的特征表与`models.provider_registry.create_provider`统一登记（ADR 0201）：`ProviderKind`不再在本包定义；`default_provider_factory`由“共用连接字段＋Chat专属字段”组装、删除`_openai_chat_provider`与Anthropic分支；选项校验、自定义Header检查、SDK诊断与向导默认值改查特征；新增数据常量`vendors.VENDOR_PROVIDER_KIND`；第45.1节改写。字段取值、Schema、错误码与文案不变 |
 | 179 | ADR 0200增量（第6批B3、第2批P5） | 2026-11-30 | 停机备份、验真与恢复按记录形状拒绝旧的Workspace事务记录（`find_old_state_format`去掉`transaction_records`参数），报`product_backup_state_version_unsupported`；删除文档里仍说备份接受30、31个迁移集合与事务库"1"的段落；`complete_state`夹具改用当前规划器并合并`current_complete_state` |
 | 178 | ADR 0200会话侧增量 | 2026-11-30 | 备份与恢复在读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前先做旧数据检查：Session删除旧版本事件与投影的读取后，旧版本的投影读不出来，先检查才能报`product_backup_state_version_unsupported` |

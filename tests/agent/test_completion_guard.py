@@ -31,6 +31,7 @@ from harnessix.agent.completion_guard import (
 )
 from harnessix.agent.reply_shape import reply_shape
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.domain.errors import KernelError
@@ -451,7 +452,9 @@ def test_a_record_that_ends_the_history_or_is_a_user_message_stays() -> None:
 async def test_runtime_sends_a_notice_and_completes_on_the_answer(tmp_path: Path) -> None:
     provider = ScriptedProvider([answer("The bug is confirmed."), answer("Nothing to change.")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, completion_guard=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(completion_guard=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="guard")
 
@@ -479,7 +482,9 @@ async def test_runtime_stops_asking_at_the_hard_cap(tmp_path: Path) -> None:
     # 脚本远长于硬上限：若守卫不终止，Provider会被请求到第20步。
     provider = ScriptedProvider([answer(CUT_OFF_RECORD)] * 20)
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, completion_guard=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(completion_guard=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(
             thread.thread_id, "fix the bug", request_id="cap", budget=Budget(max_steps=100)
@@ -517,7 +522,9 @@ async def test_runtime_keeps_a_degenerating_model_working(tmp_path: Path) -> Non
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, RecordingTools(), completion_guard=True) as runtime:
+    async with AgentRuntime(
+        store, provider, RecordingTools(), options=RuntimeOptions(completion_guard=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(
             thread.thread_id, "fix the bug", request_id="degenerate", budget=Budget(max_steps=100)
@@ -563,7 +570,9 @@ async def test_runtime_without_the_guard_completes_on_any_reply(tmp_path: Path) 
 async def test_runtime_does_not_notice_on_the_last_budgeted_step(tmp_path: Path) -> None:
     provider = ScriptedProvider([answer(SUMMARY_COPY)] * 3)
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, completion_guard=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(completion_guard=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(
             thread.thread_id, "fix the bug", request_id="last", budget=Budget(max_steps=3)
@@ -585,7 +594,7 @@ async def test_runtime_rejects_a_non_boolean_switch(tmp_path: Path) -> None:
         AgentRuntime(
             SQLiteSessionStore(tmp_path / "session.db"),
             ScriptedProvider([]),
-            completion_guard=1,  # type: ignore[arg-type]
+            options=RuntimeOptions(completion_guard=1),  # type: ignore[arg-type]
         )
     assert error.value.code == "invalid_runtime_configuration"
 
@@ -658,7 +667,9 @@ def test_guard_mode_rejects_anything_else(value) -> None:
 async def test_interactive_runtime_prompts_once_and_the_model_goes_on(tmp_path: Path) -> None:
     provider = ScriptedProvider([answer(ANNOUNCED_ONLY), answer("已写入 blackhole.html。")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, completion_guard="interactive") as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(completion_guard="interactive")
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "创建网页", request_id="interactive")
 
@@ -683,7 +694,9 @@ async def test_interactive_runtime_leaves_answers_and_questions_alone(tmp_path: 
     ):
         provider = ScriptedProvider([answer(reply)])
         store = SQLiteSessionStore(tmp_path / f"{name}.db")
-        async with AgentRuntime(store, provider, completion_guard="interactive") as runtime:
+        async with AgentRuntime(
+            store, provider, options=RuntimeOptions(completion_guard="interactive")
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             completed = await runtime.run_turn(thread.thread_id, "看一下这个缺陷", request_id=name)
         assert completed.status == TurnStatus.COMPLETED and len(provider.requests) == 1
@@ -692,7 +705,9 @@ async def test_interactive_runtime_leaves_answers_and_questions_alone(tmp_path: 
 async def test_interactive_runtime_does_not_prompt_twice_in_a_row(tmp_path: Path) -> None:
     provider = ScriptedProvider([answer(ANNOUNCED_ONLY), answer("接下来我将写入文件。")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, completion_guard="interactive") as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(completion_guard="interactive")
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "创建网页", request_id="twice")
 

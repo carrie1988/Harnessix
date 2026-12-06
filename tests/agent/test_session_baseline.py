@@ -11,6 +11,7 @@ import pytest
 
 from harnessix.agent.completion_guard import NO_CHANGE_NOTICE
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.session_baseline import (
     MAX_BASELINE_ENTRIES,
     MAX_BASELINE_RECORD_BYTES,
@@ -634,7 +635,11 @@ async def test_the_loss_notice_precedes_the_completion_guard_and_neither_repeats
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, tools, completion_guard=True, session_baseline=workspace
+        store,
+        provider,
+        tools,
+        options=RuntimeOptions(completion_guard=True),
+        session_baseline=workspace,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="one")

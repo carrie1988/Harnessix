@@ -7,8 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from harnessix.agent import runtime as runtime_module
+from harnessix.agent import turn_bounded_run as bounded_run_module
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.turn_budget_compaction import (
     UnknownUsagePolicy,
     require_reserved_unknown_usage,
@@ -231,7 +232,7 @@ async def test_unknown_usage_continues_only_when_allowed(tmp_path: Path) -> None
         tmp_path,
         [*_service_failure(first), *_tool_answer(second)],
         budget=Budget(max_tokens=6_000_000, max_output_chars=1_024),
-        unknown_usage=UnknownUsagePolicy(always=True),
+        options=RuntimeOptions(unknown_usage=UnknownUsagePolicy(always=True)),
         later_steps=(answer("完成"),),
     )
     assert tools.calls and turn.status == "completed"
@@ -263,7 +264,7 @@ async def test_network_interruption_is_retried_and_the_turn_goes_on(tmp_path: Pa
         tmp_path,
         [*_interrupted(first, code), *_tool_answer(second)],
         budget=Budget(max_tokens=6_000_000, max_output_chars=1_024),
-        unknown_usage=RETRY_FIVE,
+        options=RuntimeOptions(unknown_usage=RETRY_FIVE),
         compaction=compaction_config(),
         summary_provider=ScriptedProvider([]),
         later_steps=(answer("完成"),),
@@ -280,7 +281,7 @@ async def test_five_interruptions_in_a_row_are_retried_and_the_sixth_stops(tmp_p
         tmp_path,
         [*failures, *_tool_answer(starts[5])],
         budget=Budget(max_tokens=6_000_000, max_output_chars=1_024, max_steps=40),
-        unknown_usage=RETRY_FIVE,
+        options=RuntimeOptions(unknown_usage=RETRY_FIVE),
         compaction=compaction_config(),
         summary_provider=ScriptedProvider([]),
         later_steps=(answer("完成"),),
@@ -295,7 +296,7 @@ async def test_five_interruptions_in_a_row_are_retried_and_the_sixth_stops(tmp_p
         store,
         provider,
         RecordingTools(),
-        unknown_usage=RETRY_FIVE,
+        options=RuntimeOptions(unknown_usage=RETRY_FIVE),
         compaction=compaction_config(),
         summary_provider=ScriptedProvider([]),
     ) as runtime:
@@ -319,7 +320,7 @@ async def test_unknown_usage_from_other_causes_still_stops(tmp_path: Path) -> No
         tmp_path,
         [*_interrupted(first, "provider_invalid_provider_output"), *_tool_answer(second)],
         budget=Budget(max_tokens=6_000_000, max_output_chars=1_024),
-        unknown_usage=RETRY_FIVE,
+        options=RuntimeOptions(unknown_usage=RETRY_FIVE),
         compaction=compaction_config(),
         summary_provider=ScriptedProvider([]),
     )
@@ -399,7 +400,7 @@ async def test_a_recovered_transport_failure_is_not_blamed_when_the_budget_runs_
         tmp_path,
         [*_interrupted(first), *recovered],
         budget=Budget(max_tokens=150_000, max_output_chars=1_024),
-        unknown_usage=RETRY_FIVE,
+        options=RuntimeOptions(unknown_usage=RETRY_FIVE),
     )
     assert tools.calls and [a.status for a in turn.model_attempts] == ["failed", "completed"]
     assert turn.status == "failed" and turn.error.code == "budget_exceeded"
@@ -430,7 +431,7 @@ async def test_failed_stream_keeps_usage_and_settles_open_attempt(
 async def test_interrupted_stream_is_settled_by_kernel_not_generator_cleanup(
     tmp_path: Path, cause, monkeypatch
 ) -> None:
-    deadlines = capture_deadlines(monkeypatch, runtime_module)
+    deadlines = capture_deadlines(monkeypatch, bounded_run_module)
     store = SQLiteSessionStore(tmp_path / "s.db")
     entered, closed = asyncio.Event(), asyncio.Event()
     start = attempt_start()

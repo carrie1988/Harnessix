@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.step_notices import (
     MAX_STEP_NOTICE_CHARS,
     MAX_STEP_NOTICES_PER_TURN,
@@ -204,7 +205,11 @@ async def test_runtime_notices_a_step_that_ends_with_a_plan_update(tmp_path: Pat
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, RecordingTools(), enable_planning=True, step_notices=FixedSource()
+        store,
+        provider,
+        RecordingTools(),
+        options=RuntimeOptions(planning_enabled=True),
+        step_notices=FixedSource(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="plan")

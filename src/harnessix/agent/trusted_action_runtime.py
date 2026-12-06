@@ -38,7 +38,7 @@ from harnessix.thread.models import (
     Turn,
 )
 
-# 按（Thread ID，Turn ID，取消令牌）继续驱动一个 Turn（`AgentRuntime._continue`），
+# 按（Thread ID，Turn ID，取消令牌）继续驱动一个 Turn（`BoundedTurnRun.run`），
 # 返回驱动后的 Turn。
 type TurnContinuation = Callable[[UUID, UUID, CancelToken], Awaitable[Turn | None]]
 
@@ -66,7 +66,7 @@ class TrustedActionSessionRuntime:
         Args:
             gateway: 产品组合提供的 Trusted Action Gateway。
             store: Session 端口。
-            lock: Thread 锁工厂（`AgentRuntime._lock`）。
+            lock: Thread 锁工厂（`RuntimeState.lock`）。
             validate_tool_contract: 工具契约核对函数，绑定`AgentRuntime`的注册表。
             fault: 故障注入函数；生产环境是空函数。
         """
@@ -178,7 +178,7 @@ class TrustedActionSessionRuntime:
     ) -> Turn:
         """让 Router 先持久化决定，再以原决定时间 CAS 追加到 Session。
 
-        调用方（`AgentRuntime._reply_approval`）必须已持有该 Thread 的锁。流程与故障注入点见
+        调用方（`ApprovalReplies._reply_approval`）必须已持有该 Thread 的锁。流程与故障注入点见
         `trusted_action_session.record_action_decision`。
 
         Args:
@@ -405,7 +405,7 @@ async def resume_after_approval(
         thread_id: 要续跑的 Thread。
         turn_id: 要续跑的 Turn。
         token: 本次续跑的取消令牌。
-        continue_turn: 继续驱动 Turn 的函数（`AgentRuntime._continue`）；本函数断言它返回的
+        continue_turn: 继续驱动 Turn 的函数（`BoundedTurnRun.run`）；本函数断言它返回的
             不是 None。
 
     Returns:
@@ -479,7 +479,7 @@ async def record_trusted_action_decision(
 ) -> Turn | None:
     """审批是 Trusted Action 审批时交给协调器记录决定；其他审批返回 None 由调用方处理。
 
-    调用方（`AgentRuntime._reply_approval`）必须已持有该 Thread 的锁。
+    调用方（`ApprovalReplies._reply_approval`）必须已持有该 Thread 的锁。
 
     Args:
         runtime: Trusted Action 协调器；None 表示没有配置。

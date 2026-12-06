@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -100,7 +101,7 @@ async def test_parallel_read_batch_obeys_kernel_limit(tmp_path) -> None:
         SQLiteSessionStore(tmp_path / "session.db"),
         provider,
         tools,
-        max_parallel_tools=2,
+        options=RuntimeOptions(max_parallel_tools=2),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         running = asyncio.create_task(
@@ -182,7 +183,7 @@ def test_kernel_parallel_limit_is_bounded(tmp_path, limit) -> None:
         AgentRuntime(
             SQLiteSessionStore(tmp_path / "session.db"),
             ScriptedProvider([]),
-            max_parallel_tools=limit,
+            options=RuntimeOptions(max_parallel_tools=limit),
         )
     assert error.value.code == "tool_concurrency_invalid"
 

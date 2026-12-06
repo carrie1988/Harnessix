@@ -1,8 +1,8 @@
 """用户答复的前置核对：提问的回答与审批的决定落账之前，找到对应的请求Item并核对它仍可答复。
 
-`AgentRuntime.reply_question`与`AgentRuntime._reply_approval`在Thread锁内调用本模块的纯函数：它们只读
-调用方给出的Thread或Turn投影，条件不满足时抛出`KernelError`，不读写Session。核对通过后，调用方再
-核对工具契约并提交答复。
+`TurnInputs.reply_question`与`ApprovalReplies._reply_approval`在Thread锁内调用本模块的纯函数：这些
+函数只读调用方给出的Thread或Turn投影，条件不满足时抛出`KernelError`，不读写Session。核对通过后，
+调用方再核对工具契约并提交答复。
 
 本模块不负责：取Thread锁、提交回答或决定、把决定交给Trusted Action协调器、续跑Turn。
 """

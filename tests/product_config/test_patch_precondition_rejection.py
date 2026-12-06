@@ -994,9 +994,11 @@ async def test_denied_route_recovers_before_failed_result_is_persisted(
 
         monkeypatch.setattr(WorkspacePatchActionExecutor, "execute", forbidden_execute)
         monkeypatch.setattr(
-            runtime._services.trusted_actions,
+            runtime._collaborators.services.trusted_actions,
             "_state",
-            replace(runtime._services.trusted_actions._state, fault=stop_before_result),
+            replace(
+                runtime._collaborators.services.trusted_actions._state, fault=stop_before_result
+            ),
         )
         provider.steps = (_action_step(no_change_proposal() if no_change else bad_proposal()),)
         thread = await runtime.create_thread(str(root))
@@ -1016,7 +1018,7 @@ async def test_denied_route_recovers_before_failed_result_is_persisted(
             pytest.fail("拒绝恢复不得重新审批")
 
         monkeypatch.setattr(router, "decide", forbidden_decide)
-        await runtime._recover(gap)
+        await runtime._collaborators.recovery.recover(gap)
         recovered = (await runtime.store.get_thread(thread.thread_id)).turns[-1]
         assert result(recovered).outcome == "failed"
         assert not any(

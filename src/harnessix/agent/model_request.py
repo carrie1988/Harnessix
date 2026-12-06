@@ -1,6 +1,6 @@
 """模型请求的组装：为一个模型步骤准备Context，核对费用与预算，组装正式请求并提交`calling_model`。
 
-`ModelRequestBuilder`承担`AgentRuntime._drive`原先内联的这部分流程：调用Context Planner并提交检查
+`ModelRequestBuilder`承担`TurnDriver.drive`原先内联的这部分流程：调用Context Planner并提交检查
 记录；核对已有模型尝试的费用；计算输入 Token 上界；计算本次请求允许的输出上限；提交`calling_model`后
 组装正式请求。
 

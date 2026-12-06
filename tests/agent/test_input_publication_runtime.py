@@ -9,6 +9,7 @@ import pytest
 
 from harnessix.agent.input_publication import protect_input
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, TraceContext
@@ -44,7 +45,7 @@ async def test_acceptance_rejects_before_any_turn_or_provider(tmp_path, entry, f
             assert caught.value.code == "public_input_secret_leak"
             assert CANARY not in str(caught.value)
             assert await store.get_thread(thread.thread_id) == thread
-            assert not provider.requests and not runtime._active
+            assert not provider.requests and not runtime._collaborators.state.active
     assert not any(CANARY.encode() in p.read_bytes() for p in tmp_path.glob("s.db*"))
 
 
@@ -98,7 +99,7 @@ async def test_retry_input_is_checked_before_new_turn(tmp_path, entry, field):
                 await operation(thread.thread_id, accepted.turn_id, **args)
             assert caught.value.code == "public_input_secret_leak"
             assert await runtime.store.get_thread(thread.thread_id) == before
-            assert not runtime._active
+            assert not runtime._collaborators.state.active
 
 
 @pytest.mark.parametrize("entry", ["workspace", "archive", "fork"])
@@ -186,7 +187,7 @@ async def test_question_rejection_preserves_wait_and_atomic_safe_answer(tmp_path
             SQLiteSessionStore(tmp_path / "s.db"),
             ScriptedProvider([question_step(), answer()]),
             public_output_protection=scope,
-            enable_questions=True,
+            options=RuntimeOptions(questions_enabled=True),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             waiting = await runtime.run_turn(thread.thread_id, "safe", request_id="q")

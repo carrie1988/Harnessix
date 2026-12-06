@@ -1,11 +1,11 @@
 """记录 Runtime Thread 锁的实际持锁 Task，不改变标准库的等待与取消语义。
 
-`AgentRuntime`为每个 Thread 登记一把`RuntimeThreadLock`（`AgentRuntime._lock`），所有改写该
+每个`AgentRuntime`为每个 Thread 登记一把`RuntimeThreadLock`（`RuntimeState.lock`），所有改写该
 Thread 的命令在这把锁内串行执行。锁只在本进程、本`AgentRuntime`实例内有效：两个 Runtime 里
 同一个 Thread 的锁互不相干；防止两个进程同时驱动同一个 Session 的是 Session 的`runtime_owner`。
 
 与`asyncio.Lock`相比，本类额外记录成功获取锁的 Task，用来回答“当前 Task 是否正持有这把锁”：
-`AgentRuntime._require_thread_lock`与 Trusted Action 在借用锁同步审批决定时
+`RuntimeState.require_thread_lock`与 Trusted Action 在借用锁同步审批决定时
 （`trusted_action_session._sync_action_decision_in_owned_thread`）都依赖这一核对。
 """
 
@@ -21,9 +21,9 @@ from harnessix.domain.errors import KernelError
 class RuntimeThreadLock(asyncio.Lock):
     """只允许成功获取锁的原 Task 释放；锁保持非重入。
 
-    创建者：`AgentRuntime._lock`按 Thread 惰性创建并登记在`AgentRuntime._locks`里，随 Runtime 存续。
-    使用者：`AgentRuntime`的各个命令、`KernelServices.thread_lock`的全部调用方，以及 Trusted Action
-    协调器（借用锁时只核对、不获取也不释放）。
+    创建者：`RuntimeState.lock`按 Thread 惰性创建并登记在`RuntimeState.locks`里，随 Runtime 存续。
+    使用者：`AgentRuntime`各个命令的协作者、`KernelServices.thread_lock`的全部调用方，以及
+    Trusted Action 协调器（借用锁时只核对、不获取也不释放）。
 
     并发约束：
     - 等待、唤醒与取消沿用`asyncio.Lock`：在等待中被取消的 Task 不会成为持锁者，也不会吞掉
