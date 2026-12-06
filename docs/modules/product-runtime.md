@@ -918,6 +918,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 ### 当前增量：产品运行时启用会话基线（ADR 0131）
 
+- [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造协议Server时传入`unavailable_mcp_servers=_unavailable_mcp_servers(action_owner)`：产品Action运行时持有的MCP连接结果里没连上的Server（`ProductMcp.failures`，名称与错误码，最多64项）写进握手结果，终端界面据此提示（ADR 0127第2版）。Windows上收敛遗留Git只读读取Lease的一步提成`_reconcile_windows_git_reads`，其他平台什么也不做，行为不变。
 - [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造`AgentRuntime`时传入`session_baseline=tools`：会话基线的观察端口就是本进程的`CodingToolRuntime`，与模型所用`git_status`、`git_review`共用同一个Git只读运行时。会话开始前工作区已有的未提交改动由此被记录、告知模型并在完成前复核（见[Agent模块设计](agent.md)“会话基线”）。
 - 产品配置与Action配置的Schema不变，没有新增开关。入口没有git可执行文件（`--git-executable`未给出，或`harnessix code`、`harnessix exec`探测不到）时端口返回`None`，行为与此前相同。
 - 测试：[`tests/product_runtime/test_session_baseline_wiring.py`](../../tests/product_runtime/test_session_baseline_wiring.py)以真实Git仓库核对接线，以及没有git时不生效。

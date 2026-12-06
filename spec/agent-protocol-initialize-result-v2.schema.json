@@ -116,6 +116,29 @@
       ],
       "title": "ServerInfo",
       "type": "object"
+    },
+    "UnavailableMcpServer": {
+      "additionalProperties": false,
+      "properties": {
+        "serverId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Serverid",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "serverId",
+        "reason"
+      ],
+      "title": "UnavailableMcpServer",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -134,6 +157,14 @@
     },
     "limits": {
       "$ref": "#/$defs/ProtocolLimits"
+    },
+    "unavailableMcpServers": {
+      "items": {
+        "$ref": "#/$defs/UnavailableMcpServer"
+      },
+      "maxItems": 64,
+      "title": "Unavailablemcpservers",
+      "type": "array"
     }
   },
   "required": [

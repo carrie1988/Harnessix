@@ -27,7 +27,12 @@ from harnessix.product_ui.projection import (
     refresh_thread_snapshot,
 )
 from harnessix.product_ui.state_store import ClientStateStore
-from harnessix.protocol.contracts import EventsReplayResult, ThreadListResult, ThreadView
+from harnessix.protocol.contracts import (
+    EventsReplayResult,
+    InitializeResult,
+    ThreadListResult,
+    ThreadView,
+)
 from harnessix.sdk import AgentClient, AgentSDKError
 from harnessix.sdk.agent_client import AgentTransport
 from harnessix.sdk.event_pages import read_event_page
@@ -65,11 +70,13 @@ class ProductConnection:
         generation: 连接代际，从0开始，每次`connect`加一；只用于诊断，不是认证身份。
         phase: 连接的生命周期阶段，见`ConnectionPhase`。
         last_error_code: 使连接进入BROKEN的稳定错误码；没有出错时为None。
+        initialized: 这一代连接的握手结果；READY之前为None。
     """
 
     generation: int = 0
     phase: ConnectionPhase = ConnectionPhase.DISCONNECTED
     last_error_code: str | None = None
+    initialized: InitializeResult | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,7 +234,7 @@ class RecoverableAgentSession:
         3. 把本地状态的`clean_shutdown`写为False（连接期间进程中断即视为非正常关闭）；
         4. 代际加一，创建Transport与声明支持生成进度的SDK客户端，执行`initialize`握手；
            任何失败都把这一代记为BROKEN；
-        5. 握手成功后记为READY并返回。
+        5. 握手成功后记为READY并返回，连接带上握手结果。
 
         Returns:
             就绪的新连接。
@@ -278,16 +285,16 @@ class RecoverableAgentSession:
                 raise
             except Exception:
                 self.connection = ProductConnection(
-                    generation,
-                    ConnectionPhase.BROKEN,
-                    "connection_start_failed",
+                    generation, ConnectionPhase.BROKEN, "connection_start_failed"
                 )
                 raise ProductUIError(
                     "connection_start_failed", "Agent连接无法建立", retryable=True
                 ) from None
-            # 5. 握手完成。
+            # 5. 握手完成，连接带上握手结果（其中有服务端启动时没连上的MCP Server）。
             self._client = client
-            self.connection = ProductConnection(generation, ConnectionPhase.READY)
+            self.connection = ProductConnection(
+                generation, ConnectionPhase.READY, initialized=client.initialized
+            )
             return self.connection
 
     def prepare_command(self) -> PreparedClientCommand:

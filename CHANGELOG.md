@@ -37,6 +37,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 ### 修复
 
 - 打开 Harnessix 后界面立即出现，并显示正在等什么、等了多久，例如“正在启动 4 个 MCP Server（git、memory、s8 等）· 已等待 9 秒”；等待期间可以按 `Ctrl+Q` 退出。此前在已信任的 MCP Server 全部启动完之前终端一片空白，一个 25 秒才就绪的 Server 会让终端空白近 30 秒，看起来像卡死。三个平台相同
+- 已信任的 MCP Server 没有启动时，界面底部提示是哪一个（例如“MCP github 没有启动（F1）”，多个时写个数），按 `F1` 看每个 Server 没起来的原因（例如“120 秒内没有完成启动”“启动或握手失败”）和处理办法。此前失败只写进后台日志，会话里只是少了它的工具，没有任何提示。`harnessix code doctor` 对已信任的 Server 改为写明“这里没有试运行”，不再像是在说它一定能启动。Agent 协议的握手结果为此新增可选字段 `unavailableMcpServers`，旧客户端忽略它。三个平台相同
 - 接入官方 filesystem MCP Server 后，会话里现在能看到它的工具。此前只要某个工具有一个参数恰好名叫 `pattern`（或 `$id`、`patternProperties`），整个 Server 的工具都不出现，而且没有任何提示；这些名字只在作为 JSON Schema 关键字时才需要拒绝。三个平台相同
 - MCP 工具定义的安全检查补上三处遗漏：指向外部地址的 `$dynamicRef` 现在和 `$ref` 一样被拒绝；子定义里声明旧版 JSON Schema 方言（`$schema`）的工具定义被拒绝，此前旧方言的 `id` 可以让校验参数时去读取外部地址；校验参数和结果时不再读取任何外部地址或文件。三个平台相同
 - macOS 和 Linux 上，MCP Server 现在能拿到你终端里的语言和临时目录设置（`LANG`、`LC_ALL`、`LC_CTYPE`、`LANGUAGE`、`TMPDIR`），与文档一致。此前这些变量没有传过去，Server 按 C 语言环境处理中文等非 ASCII 文字，临时文件也写不到你的临时目录。模型的 API Key 等其他变量仍然不会传给 Server。Windows 不受影响

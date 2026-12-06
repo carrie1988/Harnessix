@@ -57,6 +57,7 @@ from harnessix.protocol.contracts import (
     TurnRetryParams,
     TurnStartParams,
     TurnSteerParams,
+    UnavailableMcpServer,
     validate_protocol_input,
 )
 
@@ -144,6 +145,19 @@ def _product_version() -> str:
         return "0.0.0+source"
 
 
+def _connection_methods(service: AgentApplicationService) -> tuple[str, ...]:
+    """一个连接可以调用的全部方法名，按字典序排列。
+
+    Args:
+        service: 应用服务；装配了Artifact读取端口时多提供`artifact/read`。
+
+    Returns:
+        协议的固定方法，加上可选的`artifact/read`。
+    """
+    optional = ("artifact/read",) if service.artifact_reader is not None else ()
+    return tuple(sorted((*SERVER_METHODS, *optional)))
+
+
 class AgentProtocolServer:
     """一个客户端连接的协议会话：维护连接状态，把每一帧变成零或一条Response。
 
@@ -154,6 +168,7 @@ class AgentProtocolServer:
         service: 执行领域操作的应用服务。
         methods: 本连接可以调用的全部方法名，按字典序排列。
         limits: 资源上限；握手前是服务端自己的上限，握手成功后是与客户端协商的生效值。
+        unavailable_mcp_servers: 服务进程启动时没有连上的MCP Server，写进握手结果。
         state: 连接状态。
         client_instance_id: 握手时客户端给出的身份；握手前为`None`。
         item_deltas_enabled: 客户端是否接收实时增量。
@@ -165,23 +180,19 @@ class AgentProtocolServer:
         service: AgentApplicationService,
         *,
         limits: ProtocolLimits | None = None,
+        unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = (),
     ) -> None:
         """创建处于NEW状态的会话。
 
         Args:
             service: 应用服务；装配了Artifact读取端口时会多提供`artifact/read`方法。
             limits: 服务端愿意接受的资源上限，省略时用协议默认值。
+            unavailable_mcp_servers: 服务进程启动时没有连上的MCP Server，写进握手结果。
         """
         self.service = service
-        self.methods = tuple(
-            sorted(
-                (
-                    *SERVER_METHODS,
-                    *(("artifact/read",) if service.artifact_reader is not None else ()),
-                )
-            )
-        )
+        self.methods = _connection_methods(service)
         self.limits = limits or ProtocolLimits()
+        self.unavailable_mcp_servers = unavailable_mcp_servers
         self.state = ConnectionState.NEW
         self.client_instance_id: UUID | None = None
         self.item_deltas_enabled = False
@@ -290,6 +301,7 @@ class AgentProtocolServer:
                 methods=self.methods,
                 artifact_pages=self.service.artifact_reader is not None,
                 version=_product_version(),
+                unavailable_mcp_servers=self.unavailable_mcp_servers,
             )
         if self.state is not ConnectionState.READY:
             return self._error(message.id, -32012, "not_initialized", "连接尚未完成初始化")

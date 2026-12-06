@@ -16,6 +16,7 @@ from harnessix.protocol.contracts import (
     JsonRpcErrorResponse,
     JsonRpcRequest,
     ProtocolLimits,
+    UnavailableMcpServer,
     validate_protocol_input,
 )
 from harnessix.sdk.agent_client import AgentClient
@@ -82,6 +83,35 @@ def test_initialize_v2_preserves_identity_capabilities_and_limit_negotiation() -
     assert response.limits.max_pending_requests == 1
     assert response.limits.max_outbound_messages == 8
     assert response.limits.max_replay_events == 1
+
+
+def test_initialize_reports_mcp_servers_that_did_not_start() -> None:
+    # ADR 0127第2版：握手结果带上服务端启动时没连上的MCP Server，客户端据此提示用户。
+    unavailable = (UnavailableMcpServer(server_id="github", reason="mcp_startup_timeout"),)
+    response = prepare_initialization(
+        initialize_request(),
+        is_new=True,
+        limits=ProtocolLimits(),
+        methods=("thread/get",),
+        artifact_pages=True,
+        version="test-server",
+        unavailable_mcp_servers=unavailable,
+    )
+    default = prepare(initialize_request())
+
+    assert isinstance(response, PreparedInitialization)
+    assert isinstance(default, PreparedInitialization)
+    wire = json.loads(response.frame)["result"]
+    assert wire["unavailableMcpServers"] == [
+        {"serverId": "github", "reason": "mcp_startup_timeout"}
+    ]
+    assert InitializeResult.model_validate_json(json.dumps(wire)).unavailable_mcp_servers == (
+        unavailable
+    )
+    assert json.loads(default.frame)["result"]["unavailableMcpServers"] == []
+    # 旧服务端的握手结果没有这个字段：新客户端按“全部连上”读取。
+    older = {key: value for key, value in wire.items() if key != "unavailableMcpServers"}
+    assert InitializeResult.model_validate_json(json.dumps(older)).unavailable_mcp_servers == ()
 
 
 @pytest.mark.parametrize("version", ["1.0", "3.0", "invalid", "2", "2.0 ", "x" * 32])

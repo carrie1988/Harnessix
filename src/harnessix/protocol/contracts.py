@@ -257,6 +257,14 @@ class ServerCapabilities(ProtocolModel):
         return self
 
 
+# 握手结果里一个启动时没有连上的MCP Server（ADR 0127第2版）：本次连接里没有它的工具。
+class UnavailableMcpServer(ProtocolModel):
+    # 用户配置里的Server名称，1到64字符。
+    server_id: str = Field(min_length=1, max_length=64)
+    # 没有连上的原因，是稳定的错误码（例如`mcp_startup_timeout`），1到128字符。
+    reason: str = Field(min_length=1, max_length=128)
+
+
 # initialize的结果：协议版本、服务端信息、能力，以及取双方较小值后的生效上限。
 # 客户端此后的请求大小、并发数与分页条数都以这里的limits为准。
 class InitializeResult(ProtocolModel):
@@ -268,6 +276,11 @@ class InitializeResult(ProtocolModel):
     capabilities: ServerCapabilities
     # 逐字段取客户端期望值与服务端配置值中较小者后的生效上限。
     limits: ProtocolLimits
+    # 服务端启动时没有连上的MCP Server，按启动顺序，最多64个；全部连上或没有配置时为空。
+    # 新增的可选输出字段，旧客户端忽略它。
+    unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = Field(
+        default_factory=tuple, max_length=64
+    )
 
 
 # `notifications/initialized`的参数：必须是空对象。

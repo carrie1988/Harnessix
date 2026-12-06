@@ -50,7 +50,7 @@ class ProductExtensions:
 
     Attributes:
         skills: 已打开的Skill入口；没有Skill来源时为None。
-        mcp: 已连接的MCP Server集合；没有来源或全部连接失败时为None。
+        mcp: MCP Server的连接结果（连上的工具入口与没连上的Server及原因）；没有来源时为None。
     """
 
     skills: ProductSkills | None = None

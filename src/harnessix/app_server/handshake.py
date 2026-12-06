@@ -19,6 +19,7 @@ from harnessix.protocol.contracts import (
     ProtocolLimits,
     ServerCapabilities,
     ServerInfo,
+    UnavailableMcpServer,
     validate_protocol_input,
 )
 
@@ -66,6 +67,7 @@ def prepare_initialization(
     methods: tuple[str, ...],
     artifact_pages: bool,
     version: str,
+    unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = (),
 ) -> bytes | PreparedInitialization:
     """校验`initialize`请求并算出握手结果；纯计算，不修改连接状态。
 
@@ -76,6 +78,7 @@ def prepare_initialization(
         methods: 本连接可以调用的全部方法名。
         artifact_pages: 是否提供`artifact/read`。
         version: 产品版本，写入握手结果。
+        unavailable_mcp_servers: 启动时没有连上的MCP Server，原样写入握手结果。
 
     Returns:
         握手候选；或一条已编码的错误Response：`already_initialized`、`invalid_params`、
@@ -121,6 +124,7 @@ def prepare_initialization(
             generation_progress=previews.progress,
         ),
         limits=effective,
+        unavailable_mcp_servers=unavailable_mcp_servers,
     )
     return PreparedInitialization(
         frame=encode(

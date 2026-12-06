@@ -31,6 +31,7 @@ from harnessix.product_ui.interactions import (
     pending_question,
     usage_cost_view,
 )
+from harnessix.product_ui.mcp_notice import mcp_status_segment
 from harnessix.product_ui.paste_input import PasteAwareInput
 from harnessix.product_ui.rendering import thread_label, transcript_lines, turn_status_label
 from harnessix.product_ui.transcript_pane import TranscriptPane
@@ -174,6 +175,7 @@ def _status_text(state: ProductControllerState) -> str:
         else f" · {state.last_notice.message}（{state.last_notice.code}）"
     )
     interaction = _interaction_label(state, None if turn is None else turn.status)
+    sandbox += mcp_status_segment(state.unavailable_mcp_servers)
     return f"{_activity_text(state)}{sandbox}{usage_text}{interaction}{notice}"
 
 

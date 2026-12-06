@@ -41,6 +41,7 @@ from harnessix.product_ui.interactions import (
     pending_approval,
     pending_question,
 )
+from harnessix.product_ui.mcp_notice import mcp_startup_help
 from harnessix.product_ui.projection import ProductViewState
 from harnessix.product_ui.turn_pacing import wrap_up
 
@@ -310,7 +311,8 @@ class InteractionPresenter:
         """有错误时显示原因和处理办法（含本会话最近一轮的任务失败），否则显示使用说明。
 
         选条目的顺序：显式给出的错误码（状态栏上正显示的操作错误），否则Controller的最近通知；
-        都没有时看当前Turn是否以失败或中断结束（见`current_error_help`）。
+        都没有时看当前Turn是否以失败或中断结束（见`current_error_help`）；再没有时说明启动时
+        没连上的MCP Server（`mcp_startup_help`）。
 
         Args:
             code: 状态栏上正显示的错误码（`ProductMainView.error_code`）；None表示没有。
@@ -324,5 +326,5 @@ class InteractionPresenter:
             code if code is not None else notice,
             None if turn is None else turn.status,
             None if turn is None or turn.error is None else turn.error.code,
-        )
+        ) or mcp_startup_help(state.unavailable_mcp_servers)
         await self._app.push_screen_wait(HelpScreen(item))

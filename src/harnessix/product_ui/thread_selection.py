@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Final, TypedDict
 from uuid import UUID
 
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.projection import ProductViewState
 from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.protocol.contracts import ThreadView
+from harnessix.protocol.contracts import ThreadView, UnavailableMcpServer
 
 # 界面一次最多载入的会话数；工作区里更多时拒绝载入。
 MAX_PRODUCT_THREADS: Final = 1000
@@ -120,10 +120,28 @@ async def _select_optional_thread(
     return None if thread_id is None else await _select_thread(session, available, thread_id)
 
 
+class OpenedConnection(TypedDict):
+    """`_open_threads`的结果：建立连接后要发布到Controller快照的字段，键名就是快照字段名。
+
+    Attributes:
+        connection_generation: 新连接代际。
+        threads: 排好序的会话列表。
+        selected_thread_id: 选中的Thread ID；None表示没有选中。
+        thread_view: 选中Thread的视图；没有选中时为None。
+        unavailable_mcp_servers: 握手结果里服务端启动时没连上的MCP Server。
+    """
+
+    connection_generation: int
+    threads: tuple[ThreadView, ...]
+    selected_thread_id: UUID | None
+    thread_view: ProductViewState | None
+    unavailable_mcp_servers: tuple[UnavailableMcpServer, ...]
+
+
 async def _open_threads(
     session: RecoverableAgentSession, resume_thread_id: UUID | None
-) -> tuple[int, tuple[ThreadView, ...], UUID | None, ProductViewState | None]:
-    """建立新连接、列举Thread并恢复显式或上次选中的Thread；返回连接代际、列表、选择与投影。
+) -> OpenedConnection:
+    """建立新连接、列举Thread并恢复显式或上次选中的Thread；返回要发布到Controller快照的字段。
 
     启动（`ProductController.start`）与重连（`ReconnectIntent`）共用这一步。
 
@@ -140,8 +158,7 @@ async def _open_threads(
         resume_thread_id: 显式要恢复的Thread；None表示沿用上次的选择。
 
     Returns:
-        四元组：新连接代际、排好序的会话列表、选中的Thread ID（None表示没有选中）、选中
-        Thread的视图（没有选中时为None）。
+        新连接代际、会话列表、选中的Thread与它的视图，以及握手结果里没连上的MCP Server。
 
     Raises:
         ProductUIError: `controller_thread_missing`——显式要恢复的Thread不在当前工作区；以及
@@ -161,4 +178,11 @@ async def _open_threads(
         selected = None
     # 5. 恢复并读全选中的会话。
     view = await _select_optional_thread(session, threads, selected)
-    return connection.generation, threads, selected, view
+    initialized = connection.initialized
+    return OpenedConnection(
+        connection_generation=connection.generation,
+        threads=threads,
+        selected_thread_id=selected,
+        thread_view=view,
+        unavailable_mcp_servers=() if initialized is None else initialized.unavailable_mcp_servers,
+    )

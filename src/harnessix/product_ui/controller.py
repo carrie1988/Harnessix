@@ -44,7 +44,11 @@ from harnessix.product_ui.thread_selection import (
     _select_thread,
 )
 from harnessix.product_ui.turn_budget import interactive_turn_budget
-from harnessix.protocol.contracts import MAX_PROTOCOL_TEXT_CHARS, ThreadView
+from harnessix.protocol.contracts import (
+    MAX_PROTOCOL_TEXT_CHARS,
+    ThreadView,
+    UnavailableMcpServer,
+)
 from harnessix.sdk import AgentClient, AgentSDKError
 
 # 排队等待执行的Intent上限；队列满时`dispatch`以controller_busy拒绝。
@@ -128,6 +132,8 @@ class ProductControllerState:
     auto_accept_edits: bool = False
     # 活动Profile的首选模型名，状态栏显示。
     model: str | None = None
+    # 当前连接的服务端启动时没连上的MCP Server；状态栏提示，F1看原因。每次（重新）连接时更新。
+    unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -509,16 +515,9 @@ class ProductController:
                 以及`_open_threads`传出的连接、分页与投影错误。
             AgentSDKError: 握手或读取失败。
         """
-        generation, threads, selected, view = await _open_threads(self._session, resume_thread_id)
+        opened = await _open_threads(self._session, resume_thread_id)
         self._unstarted = None
-        self._publish(
-            phase=ControllerPhase.READY,
-            connection_generation=generation,
-            threads=threads,
-            selected_thread_id=selected,
-            thread_view=view,
-            last_notice=None,
-        )
+        self._publish(phase=ControllerPhase.READY, last_notice=None, **opened)
 
     async def dispatch(self, intent: ProductIntent) -> None:
         """排队一个Intent并等它执行完；取消调用者只停止等待，不取消已接纳的领域操作。

@@ -19,7 +19,11 @@ from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_actions.action_composition import build_fixed_product_action_environment
 from harnessix.product_actions.mcp_composition import mcp_host_target, open_product_mcp
 from harnessix.product_config.mcp_config import load_mcp_config, resolve_mcp_server
-from harnessix.product_config.mcp_status import mcp_server_statuses, trusted_mcp_servers
+from harnessix.product_config.mcp_status import (
+    mcp_problem_text,
+    mcp_server_statuses,
+    trusted_mcp_servers,
+)
 from harnessix.product_config.mcp_trust import mcp_trust_path, trust_mcp_server
 from harnessix.product_ui.mcp_cli import mcp_main
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -335,6 +339,9 @@ async def test_unreachable_server_does_not_block_the_session(tmp_path: Path) -> 
     async with open_product_mcp(router, environment, workspace, (resolved,)) as mcp:
         assert mcp is not None and mcp.gateways == ()
         assert [server for server, _ in mcp.failures] == ["broken"]
+        # 失败原因会经握手结果显示在界面上：必须有中文说明，不能原样显示错误码。
+        reason = mcp.failures[0][1]
+        assert mcp_problem_text(reason) != reason
     assert router.bindings(source="mcp") == ()
     audit.close()
     plans.close()
@@ -356,3 +363,12 @@ def test_doctor_explains_each_server_and_stays_silent_without_config(tmp_path: P
         "- MCP fixture：未信任，不会启动；运行 harnessix mcp trust fixture",
         "- MCP remote：不可用（暂不支持远端 MCP（url 或非 stdio 类型））",
     ]
+    # 已信任的Server：doctor没有试运行它，不说成“正常”，并告诉用户启动失败时在哪里看。
+    environ = {"PATH": os.environ.get("PATH", "")}
+    fixture = mcp_server_statuses(environ, home=tmp_path).servers[0].resolved
+    assert fixture is not None
+    trust_mcp_server(mcp_trust_path(tmp_path), "fixture", fixture.fingerprint)
+    assert mcp_doctor_lines(environ, home=tmp_path)[0] == (
+        "- MCP fixture：已信任，会话开始时启动"
+        "（这里没有试运行；启动失败时界面底部会提示，按 F1 看原因）"
+    )

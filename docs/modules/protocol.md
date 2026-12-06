@@ -28,6 +28,15 @@ supersedes: []
 
 # Protocol模块设计
 
+## 当前增量：握手结果列出启动时没连上的MCP Server（ADR 0127第2版）
+
+- `InitializeResult.unavailable_mcp_servers`（线上为`unavailableMcpServers`，`initialize-result-v2`增补）：服务端启动时
+  没有连上的MCP Server，按启动顺序，最多64项；每项是`UnavailableMcpServer`，含`server_id`（1～64字符）与`reason`
+  （稳定错误码，例如`mcp_startup_timeout`，1～128字符）。全部连上或没有配置时为空列表。
+- 按§22.4第1条是新增的可选输出字段：旧客户端经`validate_server_output`忽略未知字段；新客户端读到没有这个字段的旧
+  服务端结果时取空元组。输入合同（`InitializeParams`）不变。
+- 用途：产品终端界面据此在状态栏提示哪个Server没有启动，F1说明原因与处理办法（见[Product UI模块设计](product-ui.md)）。
+
 ## 当前增量：删除只存在于较早会话里的公开Item（ADR 0200）
 
 - `PublicItemContent`删除`process_action_state`（`PublicProcessStateContent`）与`context_compaction`

@@ -77,6 +77,7 @@ from harnessix.product_runtime.wrap_up import WrapUpToolView
 from harnessix.product_state.session_key.binding import open_product_session_binding
 from harnessix.product_state.state_format.inspection import require_current_state_format
 from harnessix.product_state.state_owner.owner import ProductStateOwner, product_state_owner
+from harnessix.protocol.contracts import UnavailableMcpServer
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sandbox.contracts import DEFAULT_CONTAINER_WORKSPACE
 from harnessix.secrets.provider import SecretProvider
@@ -537,7 +538,8 @@ async def _serve_product_stdio(
     4. 进入编码工具运行时与默认产品Action运行时，保存Action恢复扫描与恢复报告；
        Windows上再收敛上次遗留的Git只读读取Lease（`reconcile_windows_git_reads`）；
     5. 进入Agent Runtime，然后按调用方期望值比较并交换产品与Action两个活动配置指针；
-    6. 构造固定Workspace的应用服务与协议Server，在给定流上运行stdio，直到EOF、关闭或失败。
+    6. 构造固定Workspace的应用服务与协议Server（握手结果带上启动时没连上的MCP Server），在给定
+       流上运行stdio，直到EOF、关闭或失败。
     第1到第5步任一步失败都不会开放stdio；第1步保存的快照（`loaded`事件）可能已经持久化，
     但活动指针保持不变。
 
@@ -594,12 +596,7 @@ async def _serve_product_stdio(
                     ) as action_owner:
                         config_store.save_action_recovery_scan(action_owner.recovery_scan)
                         config_store.save_action_recovery_report(action_owner.recovery)
-                        if os.name == "nt":
-                            from harnessix.processes.git_read_windows import (
-                                reconcile_windows_git_reads,
-                            )
-
-                            await reconcile_windows_git_reads(startup.state_root)
+                        await _reconcile_windows_git_reads(startup.state_root)
                         # 第5步：Agent Runtime就绪后切换活动指针。
                         resources = _ServingResources(
                             sessions, bundle, artifacts, public_scope, tools, action_owner
@@ -622,9 +619,42 @@ async def _serve_product_stdio(
                                 ScopedProtocolArtifactReader(sessions, artifacts, tools),
                                 workspace=startup.workspace_root,
                             )
-                            await run_stdio(
-                                AgentProtocolServer(service), input_stream, output_stream
+                            server = AgentProtocolServer(
+                                service,
+                                unavailable_mcp_servers=_unavailable_mcp_servers(action_owner),
                             )
+                            await run_stdio(server, input_stream, output_stream)
+
+
+async def _reconcile_windows_git_reads(state_root: Path) -> None:
+    """Windows上收敛上次遗留的Git只读读取Lease；其他平台什么也不做。
+
+    Args:
+        state_root: 产品状态目录。
+    """
+    if os.name == "nt":
+        from harnessix.processes.git_read_windows import reconcile_windows_git_reads
+
+        await reconcile_windows_git_reads(state_root)
+
+
+def _unavailable_mcp_servers(
+    action_owner: ProductActionRuntimeOwner,
+) -> tuple[UnavailableMcpServer, ...]:
+    """启动时没有连上的MCP Server，按启动顺序，交给握手结果（ADR 0127第2版）。
+
+    Args:
+        action_owner: 本次启动的产品Action运行时，持有MCP连接结果。
+
+    Returns:
+        每个没连上的Server一项（名称与错误码），最多64项；没有配置或全部连上时为空。
+    """
+    mcp = action_owner.extensions.mcp
+    failures = () if mcp is None else mcp.failures
+    return tuple(
+        UnavailableMcpServer(server_id=server_id, reason=reason)
+        for server_id, reason in failures[:64]
+    )
 
 
 def _recovery_action_config(

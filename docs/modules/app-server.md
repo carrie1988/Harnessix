@@ -28,6 +28,14 @@ supersedes: []
 
 # App Server模块设计
 
+## 当前增量：握手结果带上启动时没连上的MCP Server（ADR 0127第2版）
+
+- `AgentProtocolServer`新增仅限关键字的构造参数`unavailable_mcp_servers`（默认空元组），握手时经
+  [`prepare_initialization`](../../src/harnessix/app_server/handshake.py)原样写入`InitializeResult.unavailable_mcp_servers`。
+  App Server不解释其中的错误码，也不因此改变方法表或能力。
+- 方法表的计算提成模块函数`_connection_methods(service)`：协议固定方法，装配了Artifact读取端口时加上`artifact/read`，
+  按字典序排列；行为不变。
+
 ## 当前增量：压缩进度同样按能力过滤（ADR 0167）
 
 - [`preview_streams.PreviewStreams`](../../src/harnessix/app_server/preview_streams.py)把压缩进度（`compaction_progress_item_id`）与生成进度归为同一能力`progress`：声明`generation_progress`的客户端（终端界面）才收到，`harnessix exec`与默认SDK客户端收不到，否则会把进度行当成助手正文显示。回归见`tests/agent/test_compaction_progress.py`。
@@ -1034,7 +1042,7 @@ App Server会向本地客户端返回Protocol允许的Workspace、用户内容�
 
 | 构造 | 当前验证 | 未验证 |
 |---|---|---|
-| `AgentProtocolServer(service, limits)` | ProtocolLimits模型保证范围；按Reader决定方法表 | Service是否已关闭；构造后宿主动态改写引用不属支持配置 |
+| `AgentProtocolServer(service, limits, unavailable_mcp_servers)` | ProtocolLimits模型保证范围；按Reader决定方法表；没连上的MCP Server由协议模型限定长度与条数 | Service是否已关闭；构造后宿主动态改写引用不属支持配置 |
 | `AgentApplicationService(runtime, store, requests, reader, workspace)` | Runtime.store与store、Reader.session与store必须为同一对象；拒绝先于fixed Workspace规范化与Delta订阅 | 自定义Request Store物理身份、Runtime Tool根与fixed Workspace一致、Tenant身份 |
 | `ScopedProtocolArtifactReader(session, artifacts, access)` | `artifacts.session is session` | Access是否与Runtime相同能力源 |
 | `run_stdio(server, streams, timeout)` | Timeout必须大于零；Server Limit已由Protocol模型校验 | BinaryIO短写行为、Streams是否真正独占或可被系统调用中断 |
