@@ -107,6 +107,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0198 | [Thread模型与归约规则独立成包](0198-thread-model-and-reducers-become-their-own-package.md) | 评审中 |
 | 0199 | [词汇模块只依赖词汇模块](0199-vocabulary-modules-import-only-vocabulary-modules.md) | 评审中 |
 | 0200 | [beta阶段不兼容旧数据：当前格式冻结，旧数据只读拒绝并给出处理办法](0200-beta-drops-old-data-compatibility.md) | 评审中 |
+| 0204 | [选择性网络出口移出主干，合同形状保留](0204-selective-network-egress-leaves-main.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复

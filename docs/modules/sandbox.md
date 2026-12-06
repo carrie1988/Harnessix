@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 18
-code_revision: 7b35b73536861a2991e39984268b2a83dca10b41
+version: 19
+code_revision: 775f3b256b7ff7a21532f553a2c546b8adb09511
 owners:
   - core
 modules:
@@ -15,14 +15,12 @@ related_adrs:
   - docs/adr/0073-mcp-catalog-binding-and-sandbox.md
   - docs/adr/0111-native-process-sandbox-backends.md
   - docs/adr/0113-sandboxed-command-approval-and-host-escalation.md
+  - docs/adr/0204-selective-network-egress-leaves-main.md
 related_tests:
   - tests/sandbox/test_capabilities.py
   - tests/sandbox/test_container.py
-  - tests/sandbox/test_egress.py
   - tests/sandbox/test_network.py
-  - tests/sandbox/test_network_isolation.py
   - tests/sandbox/test_process_runtime.py
-  - tests/sandbox/test_profile_store.py
   - tests/sandbox/test_resource_admission.py
   - tests/mcp/test_container_resource_admission.py
   - tests/integration/test_container_sandbox.py
@@ -36,6 +34,28 @@ supersedes: []
 ---
 
 # Sandbox模块设计
+
+## 当前增量：选择性网络出口整条链移出主干（ADR 0204）
+
+- **删除：** 出口网关（`egress.py`）、Docker内部网络证明（`network_isolation.py`）、Profile的SQLite存储（`store.py`）、
+  `network.authorized_addresses`与`resolve_network_policy`里的DNS解析、`ContainerCommandBuilder.prepare`与
+  `ContainerProcessRuntime.prepare/start/run`的`egress`参数和启动前的内部网络复核、
+  `build_container_sandbox_profile`的`egress_gateway_digest`参数、`ManagedEgressBinding`合同及
+  `spec/managed-egress-binding-v1.schema.json`，连同专属测试。产品从未接入这条链：容器只使用
+  `NetworkPolicy(mode="none")`，原生沙箱只声明`none`或`full`，用户配置里`none`以外的网络模式被校验拒绝。
+- **保留：** `NetworkMode`的四个取值，`NetworkPolicy`、`NetworkDestination`、`NetworkResolution`、
+  `NetworkPolicySnapshot`的字段与校验器，`ContainerSandboxProfile.egress_gateway_digest`（恒为None），以及环境预设
+  不得使用代理变量名的规则。这些字段的值计入现有`none`与`full`快照和Profile的摘要，或者属于现行配置校验；
+  删改它们会改变摘要或校验结果，留给单独的决定。
+- **`limited`与`restricted`现在的行为：** 三处都失败关闭。`resolve_network_policy`不冻结它们
+  （`network_policy_unenforceable`）；`build_container_sandbox_profile`构造不出它们的Profile
+  （`sandbox_profile_invalid`）；手工构造的Profile到`ContainerCommandBuilder.prepare`被拒绝
+  （`network_policy_unenforceable`）。
+- **不变：** `none`与`full`的快照摘要、Profile摘要、容器argv和错误码逐字节不变，由
+  [`test_network.py`](../../tests/sandbox/test_network.py)与[`test_container.py`](../../tests/sandbox/test_container.py)
+  里写死摘要的用例守住。
+- 被删代码保留在标签`archive/parked-features-b62`与提交`5cf9c459`里。决策、保留项与恢复方式见
+  [ADR 0204](../adr/0204-selective-network-egress-leaves-main.md)，变更设计见[选择性网络出口移出主干](../changes/refactor-remove-selective-network-egress.md)。
 
 ## 当前增量：删除第一版宿主沙箱探测`HostSandboxProbe`（Beta删除兼容代码）
 
@@ -94,20 +114,20 @@ supersedes: []
 | 项目 | 内容 |
 |---|---|
 | 源码包 | [`src/harnessix/sandbox`](../../src/harnessix/sandbox/) |
-| 当前职责 | 定义强Container、网络策略、能力探测和执行绑定合同；将已批准Execution Plan物化为固定Docker/Podman兼容argv；提供受管出口授权、Container Process监督适配和不可变Profile存储 |
+| 当前职责 | 定义强Container、网络策略、能力探测和执行绑定合同；将已批准Execution Plan物化为固定Docker/Podman兼容argv；提供Container Process监督适配 |
 | 非职责 | 不负责Agent决策、Tool Policy、审批签发、Workspace锁、Secret来源、通用Process底层实现、镜像构建/签名、Container Daemon运维或云端远程执行；产品装配由`product_config`拥有 |
 | 上游调用者 | 默认产品固定Process Profile、Execution Plan构建方、显式可信Action、MCP Container Target和测试/宿主集成 |
-| 下游依赖 | `execution`合同、`workspace`快照、`secrets`短生命周期环境、`processes` Supervisor、Docker/Podman兼容CLI、DNS和TCP |
-| 持久化 | `SQLiteSandboxProfileStore`按Profile Digest保存不可变JSON；Execution Plan和Process Lease由其他模块保存 |
+| 下游依赖 | `execution`合同、`workspace`快照、`secrets`短生命周期环境、`processes` Supervisor、Docker/Podman兼容CLI |
+| 持久化 | 本包不保存任何数据；Profile由调用方在内存中构造，Execution Plan只以摘要引用它，Plan和Process Lease由其他模块保存 |
 | 平台 | 合同与确定性测试覆盖POSIX/Windows；真实Container隔离只在Linux Docker CI验证；Windows/macOS真实强隔离尚未形成发布证据 |
 | 代码版本 | 已验收基线`e5b7a8a4072dcb0ed4992ea94e2e0a8420f24a58` |
-| 当前完成度 | 固定Profile、无网络、只读Workspace的`container_strong`路径已接入默认产品；e5允许CLI外部配置并以无状态Doctor/启动Owner重复证明能力，已通过七任务CI验收；Host Sandbox Adapter、Selective Egress和其他调用方仍是显式组合能力 |
+| 当前完成度 | 固定Profile、无网络、只读Workspace的`container_strong`路径已接入默认产品；e5允许CLI外部配置并以无状态Doctor/启动Owner重复证明能力，已通过七任务CI验收；Host Sandbox Adapter和其他调用方仍是显式组合能力；选择性网络出口已移出主干（ADR 0204） |
 
 本文描述Sandbox包当前实现。不可变执行计划和批准指纹以
 [Execution Plan模块设计](execution.md)为事实源；底层Process Owner、Lease、输出和终止语义以
 [Process Runtime模块设计](processes.md)为事实源；跨模块高风险路由以
 [0.7可信执行设计](../m07-trusted-execution-and-delivery.md)为聚合入口。本文只展开Sandbox自身合同、
-物化、网络、Container身份与持久化边界。
+物化、网络与Container身份边界。
 
 ## 2. 需求背景
 
@@ -118,12 +138,12 @@ supersedes: []
 
 1. 哪个Sandbox后端和版本已经通过能力探测；
 2. 固定镜像、Workspace挂载模式、身份和资源上限；
-3. 网络完全禁用、完全开放或选择性出口的精确语义；
-4. DNS解析与批准目标之间的时间和地址绑定；
-5. Secret只在Spawn边界注入且不进入argv、计划或对象表示；
-6. Container CLI进程与Daemon中工作负载之间的生命周期差异；
-7. 取消、超时、宿主崩溃后如何证明Container不存在；
-8. 后端不可用或证据漂移时必须失败关闭，不能静默回退Host执行。
+3. 网络完全禁用或完全开放的精确语义；选择性出口及其DNS固定的实现已移出主干（ADR 0204），请求选择性网络时
+   失败关闭；
+4. Secret只在Spawn边界注入且不进入argv、计划或对象表示；
+5. Container CLI进程与Daemon中工作负载之间的生命周期差异；
+6. 取消、超时、宿主崩溃后如何证明Container不存在；
+7. 后端不可用或证据漂移时必须失败关闭，不能静默回退Host执行。
 
 Sandbox模块通过“严格合同 → 能力证据 → Execution Plan绑定 → 启动前复核 → 固定argv → 监督与清理”
 缩小执行面。它不宣称抵御受信宿主、Container Daemon或内核失陷，也不把当前库能力外推为默认产品已
@@ -137,14 +157,12 @@ Sandbox模块通过“严格合同 → 能力证据 → Execution Plan绑定 →
 2. 强Container只使用固定SHA-256镜像、数字非Root身份、只读根、最小Capability和明确资源上限；
 3. Container启动前复核Plan Approval、能力、Profile、Command、Workspace、环境、Secret和网络绑定；
 4. Secret值不进入固定argv、Execution Plan、Profile或Dataclass `repr`；
-5. `none`网络模式落实为`--network none`；选择性网络只能使用已证明的Internal Network和受管网关；
-6. 域名授权绑定规范Host、HTTPS、端口、固定DNS地址与TTL，拒绝通配符和隐式私网；
-7. 受管网关在转发TLS应用字节前核对CONNECT目标和精确SNI；
-8. Container执行绑定Process ID、Execution Digest、Container Name和双标签；
-9. 正常、取消和启动失败路径均尝试按身份清理并再次证明Container不存在；
-10. 后端二进制、Daemon、网络证明、Owner能力或计划事实变化时失败关闭；
-11. Profile可按内容Digest持久化并在损坏或未知Store版本时拒绝使用；
-12. Linux CI以真实固定摘要镜像验证关键隔离参数，而不仅检查argv文本。
+5. `none`网络模式落实为`--network none`，`full`落实为`--network bridge`；`limited`与`restricted`没有可执行后端，
+   一律失败关闭，不退化成`full`或`none`；
+6. Container执行绑定Process ID、Execution Digest、Container Name和双标签；
+7. 正常、取消和启动失败路径均尝试按身份清理并再次证明Container不存在；
+8. 后端二进制、Daemon、Owner能力或计划事实变化时失败关闭；
+9. Linux CI以真实固定摘要镜像验证关键隔离参数，而不仅检查argv文本。
 
 `none`的真实验收检查回环接口已启用、所有非回环接口均未设置`IFF_UP`，且IPv4路由、
 IPv6地址及路由不指向非回环接口；仍同时检查非Root、零有效Capability、只读边界和实际资源限额。
@@ -161,7 +179,7 @@ Profile或审批合同，也不将显式Engine宿主验证外推为Docker Deskto
 - 不通过命令文本推断文件/网络副作用；
 - 不把`host_guarded`称为OS强隔离；
 - 不提供可执行的Seatbelt/Bubblewrap Host Adapter，当前只有能力探测；
-- 不创建或监督受管Egress Network/Gateway的完整生命周期；
+- 不提供选择性网络出口（`limited`、`restricted`）：出口网关、内部网络证明与DNS固定已移出主干（ADR 0204）；
 - 不提供默认产品配置、自动后端选择或全局Sandbox Service；
 - 不拥有Workspace Snapshot、Execution Approval、Secret Store或Process Lease的数据表；
 - 不保证当前Windows/macOS已通过真实Container强隔离与发行验收。
@@ -175,11 +193,9 @@ Profile或审批合同，也不将显式Engine宿主验证外推为Docker Deskto
 | `container_strong` | 由固定镜像、Namespace/挂载、身份、Capability、资源与网络策略共同落实的Container边界 |
 | Requested Capability | Execution Plan要求的Sandbox等级、网络模式和进程能力 |
 | Effective Evidence | 运行前探测并摘要的实际后端、版本、可执行文件身份和安全事实 |
-| Profile | 镜像、Workspace模式、资源、网络快照和Egress Digest组成的不可变Sandbox配置 |
+| Profile | 镜像、Workspace模式、资源和网络快照组成的不可变Sandbox配置；保留字段`egress_gateway_digest`恒为None |
 | Command | 内层工作负载argv与Profile Digest组成的不可变命令 |
 | Container Execution | Command、Process Spec与Owner Capability Digest的不可变组合 |
-| Managed Egress | Internal Container Network中唯一Gateway对批准目标执行CONNECT授权 |
-| Attestation | 对Docker Network Inspect中名称、Internal、Driver、Label和连接Container集合的摘要证明 |
 
 ## 4. 当前能力边界
 
@@ -191,16 +207,14 @@ Profile或审批合同，也不将显式Engine宿主验证外推为Docker Deskto
 | Container固定argv | 已实现，返回前实时复核资源 | 验真固定Process Profile使用 | 单元测试和Linux真实Container |
 | Container Process Runtime | 已实现 | 固定Process Profile的统一Action使用 | POSIX确定性监督测试；无Windows真实Container运行 |
 | MCP Container Stdio | 可显式构造 | 默认Server没有自动配置入口 | Linux真实MCP Container集成测试 |
-| DNS快照/选择性授权 | 已实现 | 未装配 | 确定性测试 |
-| Managed Egress Gateway | 转发逻辑已实现 | 没有内建Service生命周期 | 本机asyncio回环测试，不是Docker端到端出口测试 |
-| Internal Network证明 | 已实现 | Network/Gateway创建由外部生命周期提供 | 合成Docker Inspect测试 |
-| Profile Store | 已实现 | 没有生产调用点强制使用 | SQLite确定性测试 |
+| 网络策略快照 | 只冻结`none`与`full` | 固定Process Profile使用`none` | 确定性测试，摘要写死 |
+| 选择性网络出口（`limited`/`restricted`） | 已移出主干（ADR 0204），请求时失败关闭 | 不提供 | 三处拒绝路径的确定性测试 |
 | 三平台强隔离发行 | 未完成 | 不可宣称支持 | 0.9.5发布门禁 |
 
 生产调用方包含[`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py)的显式Container Target与
 [`product_config/process_profile.py`](../../src/harnessix/product_config/process_profile.py)的固定Process Profile。
 后者在Doctor及正式启动装配中探测引擎、镜像和资源，只广告可验证的Tool；没有配置Profile时不自动创建
-通用Shell或容器能力。Profile Store与Egress Gateway仍为显式宿主组合能力。
+通用Shell或容器能力。
 `sandbox/__init__.py`不导出公共类型，调用方通过具体子模块导入。
 
 ## 5. 模块上下文与信任边界
@@ -212,34 +226,29 @@ flowchart LR
     Workspace[Workspace Snapshot] --> Plan
     Probe[Capability Probe] --> Plan
     Plan --> Sandbox[Sandbox模块]
-    ProfileStore[(Profile Store)] --> Sandbox
     Secret[Resolved Secret Scope] --> Sandbox
     Sandbox --> CLI[固定Container CLI argv]
     CLI --> Supervisor[Process Supervisor]
     Supervisor --> Engine[Docker或Podman Daemon]
     Engine --> Workload[固定镜像工作负载]
     Workload --> WorkspaceMount[(Workspace Mount)]
-    Workload --> Gateway[Managed Egress Gateway]
-    Gateway --> Network[(批准网络目标)]
 ```
 
 **图示说明：** Sandbox消费已经冻结的Plan、Profile和短生命周期Secret Scope，只生成或启动受控
-Container命令。Process Supervisor拥有宿主进程树与Lease，Container Engine拥有Namespace和资源强制，
-Egress Gateway拥有选择性网络授权。任何一个依赖证据不匹配都阻止启动。
+Container命令。Process Supervisor拥有宿主进程树与Lease，Container Engine拥有Namespace、资源与
+网络模式的强制。任何一个依赖证据不匹配都阻止启动。
 
 **源码映射：** Execution Plan位于[`execution`](../../src/harnessix/execution/)；Sandbox主物化位于
 [`container.py`](../../src/harnessix/sandbox/container.py)；Process接线位于
-[`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py)；网络授权位于
-[`network.py`](../../src/harnessix/sandbox/network.py)、[`egress.py`](../../src/harnessix/sandbox/egress.py)
-和[`network_isolation.py`](../../src/harnessix/sandbox/network_isolation.py)。
+[`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py)；网络策略快照位于
+[`network.py`](../../src/harnessix/sandbox/network.py)。
 
 ### 5.1 受信组件
 
 - Harnessix宿主进程与其内存中的Plan、Profile、Secret Provider和Policy结果；
 - 固定绝对路径的Container CLI及被探测的Daemon；
 - Process Supervisor与Workspace Snapshot实现；
-- Managed Egress生命周期管理者和Internal Network配置；
-- 数据库目录、Profile Store和操作系统权限；
+- 数据库目录和操作系统权限；
 - 镜像摘要指向内容的供应链真实性，目前仍需外部审查。
 
 ### 5.2 不可信输入和工作负载
@@ -247,7 +256,6 @@ Egress Gateway拥有选择性网络授权。任何一个依赖证据不匹配都
 - 模型或扩展提交的Command argv与Tool参数；
 - 用户仓库内容和其中启动的子进程；
 - MCP Server代码及其Tool实现；
-- DNS响应、CONNECT请求、TLS ClientHello和远端服务；
 - Container Inspect输出在严格解析和证明前不可信；
 - stdout/stderr及任何可能包含Secret的输出。
 
@@ -256,7 +264,7 @@ Egress Gateway拥有选择性网络授权。任何一个依赖证据不匹配都
 1. 未批准Plan不能直接调用Builder生成启动命令；
 2. Builder不可在Container不可用时返回Host命令；
 3. Workload不得获得Docker Socket、Session DB、Action DB或Secret Store；
-4. 选择性网络不得使用普通Bridge或只靠HTTP客户端Allowlist；
+4. 选择性网络（`limited`、`restricted`）不得退化成`full`的普通Bridge或`none`，只能拒绝；
 5. Container CLI退出不等于Daemon中Container一定消失；
 6. Capability Probe成功不等于默认产品已经采用该后端；
 7. Profile Digest不是签名，也不证明镜像供应链可信；
@@ -269,15 +277,12 @@ Egress Gateway拥有选择性网络授权。任何一个依赖证据不匹配都
 | 1 | [`contracts.py`](../../src/harnessix/sandbox/contracts.py) | `SandboxContract`、Network/Profile/Command/Execution模型 | 理解严格字段、版本、自摘要和跨字段不变量 |
 | 2 | [`planner.py`](../../src/harnessix/sandbox/planner.py) | `build_container_*` | 理解如何从受信输入构建自摘要对象并归一错误 |
 | 3 | [`capabilities.py`](../../src/harnessix/sandbox/capabilities.py) | `ContainerEngineProbe`、Probe函数 | 理解Requested与Effective Evidence |
-| 4 | [`network.py`](../../src/harnessix/sandbox/network.py) | `resolve_network_policy`、`authorized_addresses` | 理解域名/CIDR、DNS固定、TTL和私网规则 |
-| 5 | [`egress.py`](../../src/harnessix/sandbox/egress.py) | `ManagedEgressGateway`、TLS解析 | 理解CONNECT、SNI、连接和流量预算 |
-| 6 | [`network_isolation.py`](../../src/harnessix/sandbox/network_isolation.py) | `attest_internal_network` | 理解Internal Network与唯一Gateway证明 |
-| 7 | [`container.py`](../../src/harnessix/sandbox/container.py) | `ContainerCommandBuilder`、`PreparedContainerLaunch` | 理解执行前复核、固定argv和Container身份清理 |
-| 8 | [`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime`、`SupervisedContainerProcess` | 理解Process Owner、取消、等待和清理组合 |
-| 9 | [`store.py`](../../src/harnessix/sandbox/store.py) | `SQLiteSandboxProfileStore` | 理解Profile持久化、幂等与损坏处理 |
-| 10 | [`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py) | `McpContainerStdioTarget` | 理解当前唯一包外生产消费点及其不同生命周期 |
-| 11 | [`tests/sandbox`](../../tests/sandbox/) | 七组确定性测试 | 对照所有拒绝和恢复路径 |
-| 12 | [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) | 两个真实Container测试 | 明确Linux Docker真实证据和平台限制 |
+| 4 | [`network.py`](../../src/harnessix/sandbox/network.py) | `resolve_network_policy` | 理解哪些网络策略可以冻结成快照，哪些被拒绝 |
+| 5 | [`container.py`](../../src/harnessix/sandbox/container.py) | `ContainerCommandBuilder`、`PreparedContainerLaunch` | 理解执行前复核、固定argv和Container身份清理 |
+| 6 | [`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime`、`SupervisedContainerProcess` | 理解Process Owner、取消、等待和清理组合 |
+| 7 | [`mcp/runtime.py`](../../src/harnessix/mcp/runtime.py) | `McpContainerStdioTarget` | 理解当前唯一包外生产消费点及其不同生命周期 |
+| 8 | [`tests/sandbox`](../../tests/sandbox/) | 确定性测试 | 对照所有拒绝和恢复路径 |
+| 9 | [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) | 两个真实Container测试 | 明确Linux Docker真实证据和平台限制 |
 
 ## 7. 组件结构与数据流
 
@@ -286,26 +291,19 @@ flowchart TD
     Contracts[contracts.py<br/>严格版本化合同]
     Planner[planner.py<br/>摘要构建]
     Probe[capabilities.py<br/>后端证据]
-    Network[network.py<br/>策略与DNS快照]
-    Egress[egress.py<br/>CONNECT与SNI]
-    Attest[network_isolation.py<br/>Internal Network证明]
+    Network[network.py<br/>策略快照]
     Builder[container.py<br/>启动物化与清理]
     Runtime[process_runtime.py<br/>Process监督适配]
-    Store[store.py<br/>Profile持久化]
 
     Probe --> Planner
     Network --> Planner
     Contracts --> Planner
-    Planner --> Store
-    Store --> Builder
-    Attest --> Builder
-    Egress --> Attest
+    Planner --> Builder
     Builder --> Runtime
 ```
 
-**图示说明：** 合同与Planner不执行I/O；Probe、DNS、Gateway、Inspect、Container CLI、Process Supervisor和
-SQLite Store是I/O边界。Store不是Builder强制依赖，当前宿主可直接传入内存Profile；Egress Gateway和
-Network生命周期也不由Builder创建。
+**图示说明：** 合同、Planner与网络策略快照不执行I/O；Probe、Container CLI和Process Supervisor是I/O边界。
+Profile由宿主在内存中构造后直接传给Builder。
 
 **源码映射：** 箭头表示数据/调用依赖，不表示所有组件由一个Service自动装配。当前没有
 `SandboxService`或统一Factory。
@@ -330,11 +328,10 @@ Network生命周期也不由Builder创建。
 |---|---|---|---|
 | `NetworkPolicy` | `harnessix.network-policy/v1` | Mode、目标、私网开关、TTL | 由Snapshot间接绑定 |
 | `NetworkPolicySnapshot` | `harnessix.network-policy-snapshot/v1` | Policy和完整DNS Resolution | 是 |
-| `ContainerSandboxProfile` | `harnessix.container-sandbox-profile/v1` | 镜像、挂载、用户、Limits、Network、Gateway | 是 |
+| `ContainerSandboxProfile` | `harnessix.container-sandbox-profile/v1` | 镜像、挂载、用户、Limits、Network、保留的Gateway Digest字段 | 是 |
 | `ContainerCommandSpec` | `harnessix.container-command/v1` | argv和Profile Digest | 是 |
 | `ContainerExecutionSpec` | `harnessix.container-execution/v1` | Command、Process Spec、Owner Capability | 是 |
 | `ContainerEngineProbe` | `harnessix.container-engine-probe/v1` | 平台、Engine、版本、二进制身份、Rootless | 是 |
-| `ManagedEgressBinding` | 由Schema命名为v1，无显式`spec_version`字段 | Network、Proxy、Policy/Gateway/Attestation Digest | 自身无总Digest |
 
 所有上述Schema由[`scripts/generate_specs.py`](../../scripts/generate_specs.py)生成到
 [`spec`](../../spec/)目录。当前`make check`不运行Schema重生成差异检查，Sandbox Schema也没有专用Golden
@@ -423,14 +420,14 @@ Stat与Process Supervisor实际Spawn之间仍存在TOCTOU窗口；Windows文件�
 仍可在15秒内产生大输出并占用内存。当前也没有全局Probe并发限制、缓存TTL或自动重新探测策略。Product
 Config未装配Probe，宿主必须自行决定启动时机和证据生命周期。
 
-## 11. Network Policy与DNS固定
+## 11. Network Policy与快照
 
 ### 11.1 目标合同
 
 | 字段 | 约束 | 安全意义 |
 |---|---|---|
 | `kind=domain` | 必须为规范小写IDNA ASCII、至少两段、无尾点、非IP、无通配符 | 避免大小写、尾点、Wildcard和IP伪装 |
-| Domain Protocol | 只能`https` | 使网关能够通过TLS SNI绑定域名身份 |
+| Domain Protocol | 只能`https` | 域名规则不接受明文协议 |
 | `kind=cidr` | `ip_network(strict=True)`规范网络 | IP/TCP场景显式授权网段，不冒充域名 |
 | `ports` | 1～65535、唯一、升序、最多32项 | 精确限制目标端口 |
 | `destinations` | 唯一、规范排序、最多64项 | Digest与比较稳定 |
@@ -439,151 +436,37 @@ Config未装配Probe，宿主必须自行决定启动时机和证据生命周期
 | `allow_private_addresses` | 仅`restricted`可为True | Limited默认拒绝Loopback/私网/保留地址 |
 | `resolution_ttl_seconds` | 1～300，默认60 | 限制批准DNS快照生命周期 |
 
-### 11.2 DNS规划时序
+`limited`、`restricted`以及只在这两种模式下取值的`destinations`、`allow_private_addresses`、
+`resolution_ttl_seconds`和`NetworkResolution`是保留的合同形状：合同仍按上表校验它们的写法，但没有任何后端
+执行它们（ADR 0204）。保留的原因是这些字段的值（`none`与`full`下是空或默认值）计入快照摘要，
+快照摘要又计入Profile摘要和已批准的Execution Plan。
 
-```mermaid
-sequenceDiagram
-    participant P as Planner
-    participant N as resolve_network_policy
-    participant DNS as System Resolver
-    P->>N: NetworkPolicy和带时区now
-    loop 每个domain目标
-        N->>DNS: getaddrinfo(host)
-        DNS-->>N: IPv4/IPv6集合
-        N->>N: 规范化、去重、排序、最多16个
-        N->>N: 默认拒绝非Global地址
-    end
-    N->>N: 生成resolved_at/expires_at和Snapshot Digest
-    N-->>P: NetworkPolicySnapshot
-```
+### 11.2 冻结快照
 
-**图示说明：** Snapshot必须为每个Domain恰好包含一个Resolution，并按Host排序。出口时不重新解析
-DNS，只连接冻结IP；在`now >= expires_at`时拒绝。CIDR不创建Resolution。
+`resolve_network_policy(policy)`把`none`或`full`策略冻结成`NetworkPolicySnapshot`。这两种策略没有目标，
+快照的`resolutions`为空，摘要只由策略内容决定：同一份策略每次得到同一份快照，不读时钟，也不访问DNS。
+策略是`limited`或`restricted`时抛出`network_policy_unenforceable`，不产生快照。
 
-**源码映射：** [`network.py`](../../src/harnessix/sandbox/network.py)的`system_resolver`、
-`resolve_network_policy`、`authorized_addresses`；合同位于
+**源码映射：** [`network.py`](../../src/harnessix/sandbox/network.py)的`resolve_network_policy`；合同位于
 [`contracts.py`](../../src/harnessix/sandbox/contracts.py)的`NetworkDestination`、`NetworkPolicy`、
-`NetworkResolution`和`NetworkPolicySnapshot`。
+`NetworkResolution`和`NetworkPolicySnapshot`；测试见[`test_network.py`](../../tests/sandbox/test_network.py)。
 
-### 11.3 授权规则
+### 11.3～11.4 授权规则与时间边界（ADR 0204删除）
 
-`authorized_addresses(snapshot, host, port, protocol, now)`先重算Snapshot Digest：
+`authorized_addresses`（按快照为一次连接授权并返回冻结地址）、系统DNS解析`system_resolver`以及
+`resolve_network_policy`的`resolver`、`now`参数随选择性网络出口一起删除。
 
-- `none`永远拒绝；
-- `full`不由选择性Gateway授权，调用该方法会返回`network_gateway_not_required`；
-- Domain必须精确匹配Policy Host、HTTPS、Port和未过期Resolution，返回冻结地址；
-- IP必须属于批准CIDR，匹配Protocol/Port，并满足Private Address开关；
-- 默认私网判定使用`ipaddress.is_global`，因此Loopback、Link-Local、Private、Multicast和Reserved等均拒绝。
+## 12. Managed Egress Gateway（ADR 0204删除）
 
-### 11.4 当前时间边界
+`ManagedEgressGateway`（HTTP CONNECT代理：按快照授权目标、连接冻结地址、在转发前核对TLS SNI、按空闲时间与
+字节数限额中继）没有接入产品，已随`egress.py`删除。当时的设计见[ADR 0204](../adr/0204-selective-network-egress-leaves-main.md)
+列出的归档位置。
 
-`resolve_network_policy`明确拒绝Naive `now`；`NetworkResolution`要求两个时间都有Timezone且Expiry晚于
-Resolved Time。`authorized_addresses`却没有对显式`now`重复Timezone校验：传入Naive时间与Aware Expiry
-比较会泄漏原生`TypeError`，而不是稳定`network_policy_invalid`。当前测试未覆盖该后端入口差异。
+## 13. Internal Network证明（ADR 0204删除）
 
-## 12. Managed Egress Gateway
-
-### 12.1 CONNECT与TLS时序
-
-```mermaid
-sequenceDiagram
-    participant C as Container工作负载
-    participant G as ManagedEgressGateway
-    participant P as Policy Snapshot
-    participant U as 批准上游IP
-    C->>G: HTTP CONNECT host:port
-    G->>G: 有界解析Request Line
-    G->>P: 校验host/protocol/port/TTL
-    P-->>G: 冻结IP列表
-    G->>U: 依次连接冻结IP
-    U-->>G: TCP连接成功
-    G-->>C: 200 Connection Established
-    alt Domain HTTPS
-        C->>G: 有界TLS ClientHello
-        G->>G: SNI必须精确等于批准Host
-        G->>U: 仅匹配后转发ClientHello
-    else CIDR IP HTTPS或TCP
-        C->>G: 原始双向流
-    end
-    G->>G: 双向Idle与Byte Budget中继
-```
-
-**图示说明：** 网关只接受HTTP/1.1 CONNECT，不实现普通HTTP Forward Proxy。Domain只允许HTTPS，并在
-转发首个TLS字节前校验规范SNI；无SNI、SNI不匹配、ECH导致身份不可见或ClientHello超限均关闭。直接
-CIDR IP可按Policy声明HTTPS或TCP，不做Domain SNI检查。
-
-**源码映射：** [`egress.py`](../../src/harnessix/sandbox/egress.py)的`ManagedEgressGateway.handle`、
-`parse_tls_server_name`、`read_tls_client_hello`、`_open`和`_relay`；测试见
-[`test_egress.py`](../../tests/sandbox/test_egress.py)。
-
-### 12.2 网关限制
-
-| 限制 | 默认值 | 校验/行为 |
-|---|---:|---|
-| Proxy Header | 16 KiB | 超限或不完整拒绝 |
-| TLS ClientHello | 64 KiB | 可跨TLS Record读取；边界不完整拒绝 |
-| Header/SNI Timeout | 10秒 | `asyncio.wait_for` |
-| 单地址Connect Timeout | 10秒 | 按冻结地址顺序尝试 |
-| Idle Timeout | 300秒 | 每次Read等待上限 |
-| 每方向Bytes | 1 GiB | 超限关闭；可配置1字节～16 GiB |
-
-Connect Timeout按**每个地址**计算，最多16个冻结地址时没有统一总Deadline，最坏连接时间可累加。网关
-也没有连接数、并发、每租户速率或目标请求频率限制；内部工作负载可对已批准目标建立大量连接。
-
-### 12.3 身份与转发边界
-
-- 网关在SNI校验前已对批准IP建立TCP连接并向客户端返回200，但不会把ClientHello发送给上游；
-- 它不终止TLS、不验证服务端证书，证书验证仍由Container内客户端完成；
-- Header中的其他字段不用于授权，Proxy身份依靠隔离Network而不是应用Token；
-- Relay以任一方向结束为关闭信号，取消另一方向并吞掉内部异常后关闭两端；
-- 拒绝路径通常返回403，若200后SNI失败，客户端只会看到隧道关闭或非TLS拒绝字节；
-- 当前没有为连接允许/拒绝、流量、超时或目标建立审计Event、Metric和Trace。
-
-## 13. Internal Network证明
-
-### 13.1 Attestation合同
-
-`attest_internal_network`严格解析单个Docker Network Inspect JSON：
-
-1. 输入必须是1～64 KiB的Bytes，Proxy Port有效；
-2. JSON拒绝Duplicate Key和非有限常量；
-3. 顶层必须是仅含一个Network对象的列表；
-4. `Name`精确等于计划Network Name；
-5. `Internal is True`且`Driver == "bridge"`；
-6. Network Labels绑定Policy Digest和Gateway Digest；
-7. 已连接Container名称列表必须恰好为`["harnessix-egress"]`；
-8. 对完整Network对象计算Attestation Digest并构造`ManagedEgressBinding`。
-
-```mermaid
-flowchart TD
-    Inspect[Docker network inspect bytes] --> Parse[严格JSON解析]
-    Parse --> Shape{单个对象且无重复键}
-    Shape -->|否| Deny[network_policy_unenforceable]
-    Shape -->|是| Network{Internal bridge与Name匹配}
-    Network -->|否| Deny
-    Network -->|是| Labels{Policy/Gateway Label匹配}
-    Labels -->|否| Deny
-    Labels -->|是| Members{唯一成员是harnessix-egress}
-    Members -->|否| Deny
-    Members -->|是| Bind[ManagedEgressBinding]
-```
-
-**图示说明：** Builder在`ContainerProcessRuntime.prepare`路径以`reattest_network=True`即时重新Inspect并
-要求新Binding与规划Binding完全相等。网络任何已观察字段、成员或摘要变化都会阻止Spawn。
-
-**源码映射：** [`network_isolation.py`](../../src/harnessix/sandbox/network_isolation.py)的
-`attest_internal_network`和[`container.py`](../../src/harnessix/sandbox/container.py)的`_reattest_network`。
-
-### 13.2 当前生命周期缺口
-
-Sandbox包没有创建/删除Internal Network、启动/监督`harnessix-egress` Container或把
-`ManagedEgressGateway.handle`发布为受管服务的Lifecycle Manager。Attestation只验证调用方提供的Inspect
-结果。Gateway实际Container身份也只通过Network成员名称和Network Label间接绑定，没有单独Inspect其
-镜像、Execution Digest或进程Lease。
-
-要求“证明时唯一成员是Gateway”还意味着共享同一Internal Network的并发工作负载会使下一次Reattest
-失败；当前没有每Execution Network分配、并发策略或清理Soak测试。选择性网络现状应视为可组合原语，
-不是已完成的默认产品Egress子系统。
+`attest_internal_network`（核对`docker network inspect`结果：Internal Bridge、策略与网关标签、唯一成员是出口
+网关）与`ContainerCommandBuilder`启动前的即时复核没有接入产品，已随`network_isolation.py`和
+`ManagedEgressBinding`合同删除。
 
 ## 14. Profile、Command与Execution规划
 
@@ -596,7 +479,8 @@ Sandbox包没有创建/删除Internal Network、启动/监督`harnessix-egress` 
 - 默认UID:GID为`65532:65532`且必须是非零数字；
 - CPU、Memory、PID、Tmpfs使用严格上下限；
 - Network必须是完整自摘要Snapshot；
-- `limited/restricted`必须携带Egress Gateway Digest，`none/full`必须不携带；
+- `limited/restricted`必须携带Egress Gateway Digest，`none/full`必须不携带；`build_container_sandbox_profile`恒写None，
+  所以只能构造`none/full`的Profile，None仍计入Profile Digest；
 - Profile Digest覆盖全部字段。
 
 固定Digest防止运行时拉取同Tag新内容，但当前不验证镜像签名、来源Registry、Manifest Platform、SBOM、
@@ -654,9 +538,8 @@ sequenceDiagram
     participant C as 调用方
     participant B as ContainerCommandBuilder
     participant W as Workspace
-    participant N as Network Inspect
     participant E as Engine资源查询
-    C->>B: Plan/Approval/Profile/Command/Intent/Env/Secret/Egress
+    C->>B: Plan/Approval/Profile/Command/Intent/Env/Secret
     B->>B: 复核Engine文件身份
     B->>B: execution_is_approved
     B->>B: 匹配Backend/Version/Capability/Profile/Network/Intent
@@ -665,11 +548,7 @@ sequenceDiagram
     B->>W: verify_workspace_snapshot
     W-->>B: 当前Workspace与计划一致
     B->>B: 根Permission与挂载模式一致
-    B->>B: 物化网络参数和受管Proxy环境
-    opt ContainerProcessRuntime路径的选择性网络
-        B->>N: 即时docker network inspect
-        N-->>B: 当前证明必须等于Binding
-    end
+    B->>B: 物化network参数，选择性模式在此拒绝
     B->>E: 固定资源字段并复核CLI身份
     E-->>B: 必需资源能力全部可用
     B-->>C: PreparedContainerLaunch
@@ -681,7 +560,7 @@ sequenceDiagram
 `external_roots`即使能由Workspace Snapshot表达，Container后端当前也明确拒绝，因为尚无外部根挂载合同。
 
 **源码映射：** [`container.py`](../../src/harnessix/sandbox/container.py)的
-`ContainerCommandBuilder.prepare`、`_verify_launch_capabilities`、`_network`与`_reattest_network`；
+`ContainerCommandBuilder.prepare`与`_build_network_arguments`；
 `_ContainerEngineAccess`集中拥有CLI身份、`verify_resource_limits`及原有有界控制IO。
 
 ### 15.2 Environment与Secret
@@ -690,8 +569,9 @@ sequenceDiagram
 `bind_environment`后必须与Plan中Value Digest完全相等。Secret只比较`target/name/version`，值来自
 `ResolvedSecretEnvironment`短生命周期对象；Windows Target按Casefold比较。
 
-选择性网络由Builder独占写入`HTTP_PROXY`、`HTTPS_PROXY`、空`ALL_PROXY`和空`NO_PROXY`，调用方环境或
-Secret不得覆盖这些Key。Prepared对象：
+Builder不写入任何代理变量。Profile的环境预设仍不得使用`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`、`ALL_PROXY`、
+`FTP_PROXY`这五个名字：这条合同校验规则原先为出口代理保留，出口代理移除后规则不变，已有配置的校验结果
+因此不变。Prepared对象：
 
 - `argv`只含`--env NAME`，不含Value；
 - `base_environment`通过`MappingProxyType`冻结且Dataclass `repr=False`；
@@ -731,7 +611,7 @@ Builder按固定顺序生成：
 | Tmpfs | `/tmp:rw,noexec,nosuid,nodev,size=...` | 唯一显式可写临时区与容量 |
 | File Limit | `nofile=1024:1024` | 限制打开文件数 |
 | Stop Timeout | 5秒 | Daemon停止宽限 |
-| Network | none/bridge/Internal Network | 按Profile落实 |
+| Network | `--network none`或`--network bridge` | 按Profile的网络模式落实 |
 | Environment | 重复`--env NAME` | 值只经Container CLI进程环境传递 |
 | Entrypoint/Image | Command argv[0]、固定Digest Image | 不依赖镜像默认Entrypoint |
 
@@ -768,7 +648,7 @@ sequenceDiagram
     R->>B: ensure_container_absent
     B->>D: container ls按Process Label查询
     D-->>B: 必须为空
-    R->>B: prepare并即时复核网络
+    R->>B: prepare
     B-->>R: PreparedContainerLaunch
     R->>R: 构造外层ProcessSpec和LaunchBinding
     R->>S: start_prepared
@@ -852,8 +732,8 @@ flowchart TD
 
 ### 18.3 恢复边界
 
-调用方必须持有原`ContainerExecutionSpec`和可重建Builder，才能按双标签对账。Profile Store只保存Profile，
-Execution Plan Store和Process Lease Store分别保存其他事实；当前没有Sandbox聚合恢复Service自动扫描所有
+调用方必须持有原`ContainerExecutionSpec`和可重建Builder，才能按双标签对账。Execution Plan Store和
+Process Lease Store分别保存计划与进程事实，Profile不单独持久化；当前没有Sandbox聚合恢复Service自动扫描所有
 Container。若Daemon不可达、身份冲突或Supervisor无法证明Owner，系统应保持Cleanup Failed/Unknown，
 不得用历史PID或Name盲删。
 
@@ -875,63 +755,11 @@ Digest/Name全部一致，并把Sandbox Profile/Network投影到MCP持久状态�
 在1.0前应统一确认MCP Container是否必须使用Process Supervisor，或为SDK stdio路径建立等价Owner/恢复合同，
 避免出现两套Container生命周期保证。
 
-## 20. Profile持久化
+## 20. Profile持久化（ADR 0204删除）
 
-### 20.1 关系模型
-
-```mermaid
-erDiagram
-    SANDBOX_STORE_METADATA {
-        text key PK
-        text value
-    }
-    SANDBOX_PROFILES {
-        text digest PK
-        text payload
-    }
-```
-
-**图示说明：** Store Schema Version固定为字符串`1`，Profile以Digest为Key、完整严格JSON为Payload。两个表
-没有外键、时间、状态、来源或审计列。
-
-**源码映射：** [`store.py`](../../src/harnessix/sandbox/store.py)的`SQLiteSandboxProfileStore._initialize`。
-
-### 20.2 生命周期和安全设置
-
-- 构造时创建父目录；POSIX把父目录Chmod为`0700`；
-- SQLite连接使用5秒Timeout、WAL、`synchronous=FULL`；
-- POSIX把数据库文件Chmod为`0600`；
-- Schema使用SQLite `STRICT`表；
-- 未知Schema Version立即`sandbox_store_version`；
-- 初始化任意异常关闭连接；
-- Context Manager和幂等`close`可释放连接。
-
-修改现有父目录Mode可能影响与其他组件共享该目录的权限；Store也没有拒绝Symlink、Hardlink、非本用户
-文件或不安全父目录替换。安全路径应由产品状态目录Owner统一创建，而不是依赖单个Store事后Chmod。
-
-### 20.3 Save/Load
-
-`save`先通过JSON往返重新验证Profile，在`BEGIN IMMEDIATE`中按Digest查找：
-
-- 无记录则插入；
-- 同Digest同Payload幂等；
-- 同Digest不同Payload为`sandbox_profile_conflict`；
-- 任意异常在仍处于事务时Rollback。
-
-`load`按Key读取并严格验证Payload，缺失为`sandbox_profile_not_found`，无效JSON或合同为
-`sandbox_store_corrupt`。当前没有验证**查询Key等于Payload内部Digest**：若数据库行Key被篡改而Payload
-仍是另一份自洽Profile，`load(new_key)`会返回内部Digest不同的Profile。该完整性缺口已由源码级探针确认，
-但尚无回归测试。
-
-### 20.4 Store限制
-
-- Schema只有Exact Version拒绝，无Migration、Checksum或Schema Shape核验；
-- 建表使用`IF NOT EXISTS`，同名错误Schema可能在后续操作泄漏原生SQLite错误；
-- 无List、Delete、GC、来源、创建时间或引用计数；
-- 同步SQLite API若在Event Loop线程直接调用会阻塞；
-- 默认SQLite `check_same_thread=True`，Store实例不能跨线程任意复用；
-- 关闭后调用Save/Load泄漏驱动`ProgrammingError`而非稳定Kernel Error；
-- Profile Store未被默认产品或Builder强制使用，持久恢复完整性取决于宿主装配。
+`SQLiteSandboxProfileStore`（`sandbox_profiles`表，按Profile Digest保存不可变JSON）没有产品调用方，已随
+`store.py`删除。Profile不单独持久化：调用方在内存中构造Profile并传给Builder，Execution Plan的Sandbox绑定和
+容器命令只以Digest引用它。
 
 ## 21. 失败、取消、超时与Unknown
 
@@ -948,14 +776,9 @@ erDiagram
 | `approval_required` | Policy不是无审批Allow且Checkpoint无效 | 获取绑定当前Plan的Approval |
 | `execution_plan_stale` | Environment或Workspace变化 | 重抓Snapshot并重新规划 |
 | `secret_binding_mismatch` | Secret名称/版本/Target与Plan不同 | 重新解析正确版本或重新审批 |
-| `network_policy_unenforceable` | Internal Network/Gateway/Binding无法证明 | 不启动；修复Egress生命周期 |
-| `network_destination_denied` | Host/IP/Protocol/Port/TTL/Private不批准 | 拒绝连接；需要新Policy Snapshot |
-| `network_tls_identity_denied` | ClientHello/SNI无效或不匹配 | 关闭连接，不转发TLS应用字节 |
-| `network_connect_failed` | 冻结地址均不可连接 | 可由上层按明确预算重试；不刷新DNS |
-| `network_transfer_limit` | 单方向字节超限 | 关闭隧道；工作负载结果按Process语义处理 |
+| `network_policy_unenforceable` | 网络模式是`limited`或`restricted` | 不冻结快照、不启动；当前版本没有可执行后端（ADR 0204） |
 | `process_already_exists` | 启动前发现同Execution Container | 对账/清理，不能重复启动 |
 | `process_cleanup_failed` | 查询、身份、删除或再次证明失败 | 保持非成功/需人工，禁止把CLI退出当产品终态 |
-| `sandbox_store_*` | Profile缺失、版本、损坏、冲突 | 阻止执行并保留数据库诊断 |
 
 ### 21.2 取消时序
 
@@ -992,12 +815,8 @@ sequenceDiagram
 | Engine version/security/resources | 各15秒 | 三次顺序执行，没有统一15秒总期限 |
 | 启动前资源info | 15秒 | 每次Prepare及MCP连接重新执行，无自动重试 |
 | Host Sandbox预检 | 5秒 | 单次 |
-| Network Inspect | 5秒 | 调用前后还有其他同步检查 |
 | Container List | 5秒 | Cleanup可能查询两次 |
 | Container Remove | 10秒 | 加两次List后总清理可约20秒以上 |
-| Proxy Header/ClientHello | 各Header Timeout，默认10秒 | CONNECT后SNI再使用一次预算 |
-| Upstream Connect | 每地址10秒 | 最多16地址，无统一总Connect Deadline |
-| Relay Idle | 每次Read 300秒 | 双方向独立 |
 | Process | Process Spec字段 | 终止宽限、输出排水和Container Cleanup会增加总耗时 |
 
 Probe和Container控制是同步`subprocess.run`；Builder在Async路径通过`asyncio.to_thread`调用，但直接同步
@@ -1011,8 +830,7 @@ Sandbox合同自身没有独立状态机。Unknown由Process Lease或Trusted Act
 - CLI退出或连接断开不能证明工作负载未执行；
 - Cleanup无法查询或身份不匹配时保持Cleanup Failed/Unknown；
 - 不得自动重发同一非幂等Command；
-- 恢复必须使用Execution Spec、Process Owner和Container双标签查询；
-- Managed Egress拒绝只说明网络请求被阻断，不证明工作负载其他副作用未发生。
+- 恢复必须使用Execution Spec、Process Owner和Container双标签查询。
 
 ## 22. 安全与隐私边界
 
@@ -1022,9 +840,8 @@ Sandbox合同自身没有独立状态机。Unknown由Process Lease或Trusted Act
 - 数字非Root UID:GID、只读Root FS、Capability Drop和No New Privileges；
 - 显式Workspace Mount、Permission匹配和Snapshot重检；
 - PID/Memory/CPU/Tmpfs/Nofile预算；
-- None网络或Internal Network + Managed Proxy；
-- 精确Domain/CIDR/Protocol/Port、DNS固定、TTL和Private Address规则；
-- Domain HTTPS的CONNECT + SNI双重身份；
+- `none`网络落实为`--network none`；`full`使用引擎默认Bridge，必须由上层Policy明确批准；`limited`与`restricted`
+  一律拒绝；
 - Secret只经Environment传值、不进argv/repr，输出交给统一Redactor；
 - Engine文件身份、Plan/Profile/Execution Digest和Container双标签绑定；
 - 后端或证明变化失败关闭，无Host Fallback。
@@ -1042,27 +859,24 @@ flowchart LR
     end
     subgraph DaemonBoundary[高权限Daemon边界]
         Daemon[Container Daemon]
-        Gateway[受管Gateway]
     end
     subgraph Untrusted[不可信Container]
         Code[仓库代码或MCP]
     end
     Files[(Workspace)]
-    Remote[(远端目标)]
 
     Planner --> Builder
     Secret --> Builder
     Builder --> EngineCLI --> Daemon --> Code
     Supervisor --> EngineCLI
     Code --> Files
-    Code --> Gateway --> Remote
 ```
 
 **图示说明：** Container隔离不把Daemon降为不可信组件。获得Daemon Socket通常等价于宿主高权限，本实现
 不挂载该Socket，但宿主的CLI和Daemon仍必须受保护。Workspace按Profile可能可写，不能把Container Strong
 误解为“不会修改仓库”。
 
-**源码映射：** 固定argv见`ContainerCommandBuilder.prepare`；Egress见`ManagedEgressGateway`；Secret值
+**源码映射：** 固定argv见`ContainerCommandBuilder.prepare`；Secret值
 边界见`PreparedContainerLaunch`并由Secrets模块继续保证输出脱敏。
 
 ### 22.3 当前剩余风险
@@ -1071,32 +885,28 @@ flowchart LR
 2. Rootless只记录不强制，Seccomp/AppArmor/SELinux依赖Daemon默认且未进入Digest；
 3. Engine路径身份存在Stat-to-Exec竞态；
 4. Host Sandbox只有Probe，没有实际策略执行器；
-5. Egress Service/Network/Gateway生命周期不完整，实际Gateway Container身份未独立证明；
-6. Egress无客户端认证、并发/速率上限和审计；
-7. `full`模式使用普通Bridge，必须由上层Policy明确批准；
-8. Read-Write Workspace无磁盘Quota，Process可写批准根内任何可访问路径；
-9. Secret Environment和Python字符串无法物理保证擦除，Redactor不能检测哈希/压缩/语义外传；
-10. Profile Store路径Symlink/Hardlink/Owner、Key/Payload Digest一致性未验证；
-11. MCP stdio与ContainerProcessRuntime形成不同Process Owner/恢复证据；
-12. 默认Agent Server未装配Sandbox，高风险Tool是否隔离取决于具体显式宿主。
+5. 没有选择性网络出口：需要联网的容器命令只能用`full`（普通Bridge，必须由上层Policy明确批准），
+   不能把出口限制到指定目标；
+6. Read-Write Workspace无磁盘Quota，Process可写批准根内任何可访问路径；
+7. Secret Environment和Python字符串无法物理保证擦除，Redactor不能检测哈希/压缩/语义外传；
+8. MCP stdio与ContainerProcessRuntime形成不同Process Owner/恢复证据；
+9. 默认Agent Server未装配Sandbox，高风险Tool是否隔离取决于具体显式宿主。
 
 ## 23. 可观测性与审计
 
 Sandbox包当前没有直接依赖Observability端口，也不创建Span、Metric或结构化Log。它通过稳定Kernel Error
-Code、Digest和Process Lease向上层提供可观察事实。Profile Store没有审计表；Egress Gateway拒绝原因在
-`handle`中被消费并对客户端返回403，但不发布内部原因事件。
+Code、Digest和Process Lease向上层提供可观察事实。
 
 ### 23.1 可安全记录的字段
 
 | 字段 | 建议 | 原因 |
 |---|---|---|
 | Sandbox Level/Backend | 低基数Metric/Span | 诊断后端选择 |
-| Network Mode | 低基数Metric/Span | 诊断None/Selective/Full |
+| Network Mode | 低基数Metric/Span | 诊断None/Full |
 | Error Code | 低基数Metric/Log | 稳定失败分类 |
 | Profile/Execution Digest | 受控Trace/审计，可截断显示 | 关联不可变事实；不作Metric Label |
 | Engine Version/Rootless | 启动诊断 | 支撑能力漂移分析 |
 | Container Name/Process ID | 受控运维日志 | 高基数，不进入Metric |
-| Domain/IP/Port | 受限安全审计 | 可能泄露业务目标，不进入普通日志/Metric |
 | argv/Environment/Secret | 禁止普通日志 | 可能含源码、路径和凭据 |
 
 ### 23.2 1.0前所需信号
@@ -1104,9 +914,7 @@ Code、Digest和Process Lease向上层提供可观察事实。Profile Store没�
 - Probe成功/失败、耗时和Evidence变化；
 - Prepare各Fail-Closed阶段与Plan/Profile关联；
 - Container Start、CLI Exit、Cleanup Attempt/Result和残留Gauge；
-- Egress Allow/Deny原因、Connect/Idle/Byte Limit和有界目标审计；
 - Active Container、Cleanup Failed和Unknown恢复积压；
-- Profile Store版本、损坏、Busy和容量；
 - Telemetry Export失败不得改变Sandbox执行和清理结果。
 
 ## 24. 平台与部署
@@ -1133,9 +941,8 @@ Windows的强隔离目标可以采用Docker Desktop或受管WSL2，但“合同�
 - 宿主显式选择并固定Container Engine绝对路径；
 - Daemon可达且版本/安全响应可解析；
 - 固定摘要镜像已预拉取，运行时不自动拉取；
-- Product状态目录受保护，Profile/Execution/Process Store可恢复；
+- Product状态目录受保护，Execution/Process Store可恢复；
 - Workspace Snapshot与批准资源完整；
-- 选择性网络必须先建立Internal Network、Gateway和Attestation；
 - Process Supervisor必须适合当前平台；
 - Secret Provider和Streaming Redactor必须在Spawn/Output边界装配；
 - 启动时探测失败应阻止对应能力广告，不阻止纯只读不需要该能力的产品功能；
@@ -1143,8 +950,8 @@ Windows的强隔离目标可以采用Docker Desktop或受管WSL2，但“合同�
 
 ### 24.3 当前缺少的产品装配
 
-`bootstrap.py`、`product_config`和默认`AgentApplicationService`没有Container Engine、Profile Store、
-Egress Lifecycle或`ContainerProcessRuntime`构造。当前默认CLI/TUI也没有让用户选择、诊断和审批Sandbox
+`bootstrap.py`、`product_config`和默认`AgentApplicationService`没有Container Engine或
+`ContainerProcessRuntime`构造。当前默认CLI/TUI也没有让用户选择、诊断和审批Sandbox
 Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计，不能由调用者在业务代码中临时实例化后
 宣称默认安全。
 
@@ -1155,24 +962,19 @@ Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计�
 | 符号 | 生命周期/状态 | 直接依赖 | 并发/取消 | 不变量 | 禁止职责 |
 |---|---|---|---|---|---|
 | `ContainerEngineProbe` | 不可变一次探测证据 | Platform、Engine CLI | 同步；每命令15秒 | Digest匹配，Available恒True | 不代表持续健康 |
-| `NetworkPolicySnapshot` | TTL内不可变授权快照 | DNS Resolver | 同步 | Domain Resolution完整唯一、Digest匹配 | 不自动刷新DNS |
-| `ManagedEgressGateway` | 长生命周期asyncio连接处理器 | Snapshot、Connector | 每连接异步；内部双流Task | 只接收Selective Policy | 不创建Network或Gateway Container |
+| `NetworkPolicySnapshot` | 不可变网络策略快照 | 无I/O | 同步 | Domain Resolution完整唯一、Digest匹配 | 只由`none`/`full`策略冻结而来 |
 | `ContainerSandboxProfile` | 不可变内容配置 | Network Snapshot、Limits | 无I/O | 固定镜像、Selective Gateway配对、Digest | 不保存Secret值或宿主Path |
 | `ContainerCommandBuilder` | 长生命周期绑定一个Engine文件身份 | Plan/Workspace/Secret/Inspect | 同步；Async宿主应`to_thread` | 无Fallback、全事实匹配后才返回argv | 不Spawn通用Process |
 | `PreparedContainerLaunch` | 从Prepare到Spawn的短生命周期对象 | Base Env、Secret Scope | 冻结Dataclass；Secret Scope可关闭 | argv无Secret值 | 不持久化明文Secret |
-| `ContainerProcessRuntime` | 长生命周期Builder + Supervisor组合 | Process Supervisor | Async Start/Run/Reconcile | Owner Capability和Plan绑定 | 不拥有Policy或Profile Store |
+| `ContainerProcessRuntime` | 长生命周期Builder + Supervisor组合 | Process Supervisor | Async Start/Run/Reconcile | Owner Capability和Plan绑定 | 不拥有Policy |
 | `SupervisedContainerProcess` | 单个活动Container Handle | SupervisedProcess、Builder | Cleanup Lock；取消Shield | Cleanup成功后幂等 | 不把CLI退出直接当最终清理证明 |
-| `SQLiteSandboxProfileStore` | 单线程同步Connection | SQLite文件 | `BEGIN IMMEDIATE`写；无Async取消 | 同Digest同Payload幂等 | 不保存Execution/Lease/Secret |
 
 ### 25.2 关键函数
 
 | 函数 | 输入/输出 | 核心约束 | 当前错误边界 |
 |---|---|---|---|
 | `canonical_domain` | String →规范Domain | 输入本身必须已规范，拒绝IP/通配符/单Label | `ValueError` |
-| `resolve_network_policy` | Policy → Snapshot | DNS去重、排序、Global、TTL、自摘要 | `network_*` Kernel Error |
-| `authorized_addresses` | Snapshot/目标 →冻结IP | Mode、Digest、Host、Protocol、Port、TTL、CIDR | Naive now可泄漏`TypeError` |
-| `parse_tls_server_name` | ClientHello →SNI | 单一HostName、ASCII、精确规范 | `network_tls_identity_denied` |
-| `attest_internal_network` | Inspect Bytes →Egress Binding | Internal Bridge、Labels、唯一Gateway、严格JSON | `network_policy_unenforceable` |
+| `resolve_network_policy` | Policy → Snapshot | 只冻结`none`/`full`，自摘要 | `network_policy_unenforceable`、`network_policy_invalid` |
 | `build_container_sandbox_profile` | 配置 →Profile | 统一Validation Error为稳定Code | `sandbox_profile_invalid` |
 | `build_container_command` | argv/Profile →Command | 统一Validation Error | `sandbox_command_invalid` |
 | `build_container_execution` | Command/Process/Owner →Execution | Process必须与Command一致 | `sandbox_execution_invalid` |
@@ -1180,6 +982,10 @@ Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计�
 ## 26. 重点字段设计
 
 ### 26.1 Network字段
+
+`destinations`、`allow_private_addresses`、`resolution_ttl_seconds`与`NetworkResolution`的各字段只在选择性模式下
+取非默认值。选择性模式没有可执行后端（ADR 0204），所以在产品构造的`none`/`full`快照里它们恒为空或默认值；
+下表描述的是保留的合同形状。
 
 | 结构/字段 | 类型/必填 | 来源 | 语义/约束 | 持久化 | 敏感级别 | 兼容性 |
 |---|---|---|---|---|---|---|
@@ -1190,24 +996,22 @@ Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计�
 | `NetworkResolution.addresses` | 1～16 IP | DNS | 规范去重排序 | Profile JSON | 中 | 不动态刷新 |
 | `resolved_at/expires_at` | Aware Datetime | Planner墙钟 | Expiry必须更晚 | Profile JSON | 低 | Offset进入Digest |
 | `NetworkPolicySnapshot.digest` | Revision | Planner | 覆盖Policy/Resolution | Profile/Plan | 低 | 变化使批准失效 |
-| `ManagedEgressBinding.proxy_url` | 固定Host:Port | Gateway生命周期 | 只允许`harnessix-egress` | 调用方事实 | 中 | 无显式Spec字段 |
-| `internal_network_attestation` | Revision | Inspect | 完整Network对象摘要 | Binding | 低 | 动态变化失败关闭 |
 
 ### 26.2 Profile与Execution字段
 
 | 结构/字段 | 类型/必填 | 来源 | 语义/约束 | 持久化 | 敏感级别 | 兼容性 |
 |---|---|---|---|---|---|---|
-| `image` | String/是 | 受信配置 | 必须固定SHA-256 | Profile Store | 中供应链 | Digest变化需新Plan |
-| `workspace_mode` | Read Only/Write | Permission | 必须与根资源Access一致 | Profile Store | 低 | 变化需新Approval |
-| `run_as` | UID:GID | 配置 | 两者均非零数字 | Profile Store | 低 | 变化进入Digest |
-| `workspace_mode` | `read_only`、`read_write`或`snapshot` | Permission/配置 | `snapshot`挂载执行身份对应的一次性写时复制副本，真实工作区只读取；任务依赖挂载要求非`read_write` | Profile Store | 低 | 新增枚举值，旧值不变 |
-| `environment` | 有序`(名, 值)`对，默认空 | 受信配置 | 最多32项、名称合法、单行≤1KB，不得为代理或`HARNESSIX_*`，不得与计划环境或Secret重名 | Profile Store | 低（非Secret） | 默认空不序列化 |
-| `workspace_path` | 绝对路径，默认`/workspace` | 受信配置 | 规范路径，不在`/tmp`、`/harnessix`、`/proc`、`/sys`、`/dev`下；挂载目标与起始目录 | Profile Store | 低 | 默认值不序列化，旧Digest不变 |
-| `limits.cpus` | Float | 配置 | >0且≤32 | Profile Store | 低 | 变化进入Digest |
-| `limits.memory_bytes` | Int | 配置 | 64 MiB～64 GiB | Profile Store | 低 | 同左 |
-| `limits.pids` | Int | 配置 | 16～4096 | Profile Store | 低 | 同左 |
-| `limits.tmpfs_bytes` | Int | 配置 | 16 MiB～4 GiB | Profile Store | 低 | 同左 |
-| `egress_gateway_digest` | Optional Revision | Gateway实现 | 仅Selective必须存在 | Profile Store | 低 | 变化需新Plan |
+| `image` | String/是 | 受信配置 | 必须固定SHA-256 | Profile摘要进入Plan | 中供应链 | Digest变化需新Plan |
+| `workspace_mode` | Read Only/Write | Permission | 必须与根资源Access一致 | Profile摘要进入Plan | 低 | 变化需新Approval |
+| `run_as` | UID:GID | 配置 | 两者均非零数字 | Profile摘要进入Plan | 低 | 变化进入Digest |
+| `workspace_mode` | `read_only`、`read_write`或`snapshot` | Permission/配置 | `snapshot`挂载执行身份对应的一次性写时复制副本，真实工作区只读取；任务依赖挂载要求非`read_write` | Profile摘要进入Plan | 低 | 新增枚举值，旧值不变 |
+| `environment` | 有序`(名, 值)`对，默认空 | 受信配置 | 最多32项、名称合法、单行≤1KB，不得为代理或`HARNESSIX_*`，不得与计划环境或Secret重名 | Profile摘要进入Plan | 低（非Secret） | 默认空不序列化 |
+| `workspace_path` | 绝对路径，默认`/workspace` | 受信配置 | 规范路径，不在`/tmp`、`/harnessix`、`/proc`、`/sys`、`/dev`下；挂载目标与起始目录 | Profile摘要进入Plan | 低 | 默认值不序列化，旧Digest不变 |
+| `limits.cpus` | Float | 配置 | >0且≤32 | Profile摘要进入Plan | 低 | 变化进入Digest |
+| `limits.memory_bytes` | Int | 配置 | 64 MiB～64 GiB | Profile摘要进入Plan | 低 | 同左 |
+| `limits.pids` | Int | 配置 | 16～4096 | Profile摘要进入Plan | 低 | 同左 |
+| `limits.tmpfs_bytes` | Int | 配置 | 16 MiB～4 GiB | Profile摘要进入Plan | 低 | 同左 |
+| `egress_gateway_digest` | Optional Revision | 保留字段，规划函数恒写None | 合同仍要求只有Selective携带；None计入Profile Digest | Profile摘要进入Plan | 低 | 删除字段会改变全部Profile Digest |
 | `ContainerCommandSpec.argv` | 1～128 String | Intent | 无空/NUL，总≤64 KiB | Execution Plan | 高内容 | 全量参与Digest |
 | `profile_digest` | Revision | Profile | 命令与Profile绑定 | Command/Plan | 低 | 必须精确相等 |
 | `ContainerExecutionSpec.process` | `ProcessSpec` | Process Planner | argv相同、Pipe Terminal | Execution Plan | 中 | Process Digest间接绑定 |
@@ -1219,10 +1023,10 @@ Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计�
 | 字段 | 是否持久化 | 语义 | 安全要求 |
 |---|---|---|---|
 | `argv` | 可由Execution重建，不单独存储 | 外层Engine CLI固定参数 | 不含Secret值 |
-| `base_environment` | 不由Sandbox Store保存 | 普通环境与Proxy值 | `repr=False`，调用方不得日志展开 |
+| `base_environment` | 不持久化 | 普通环境 | `repr=False`，调用方不得日志展开 |
 | `secrets` | 不持久化 | 短生命周期可清零Bytes对象 | Scope关闭后读取失败 |
 | `plan_fingerprint` | Plan Store保存 | 当前批准绑定 | 必须等于Plan |
-| `profile_digest` | Profile/Plan保存 | Sandbox配置身份 | 必须一致 |
+| `profile_digest` | Plan保存 | Sandbox配置身份 | 必须一致 |
 | `execution_digest` | Plan保存 | Container工作负载身份 | 普通Command路径可空 |
 | `container_name` | 可重建 | Process恢复查询 | 只在Execution路径存在 |
 
@@ -1231,22 +1035,16 @@ Profile的完整交互。实际产品启用必须进入0.9.1/0.9.5正式设计�
 ### 27.1 构建网络快照
 
 ```text
-resolve_policy(policy, now):
-    require now has timezone
-    for each domain destination in canonical order:
-        resolve system DNS once
-        canonicalize, deduplicate, and sort IPv4/IPv6
-        reject empty, over-limit, invalid, or disallowed non-global addresses
-        freeze resolved_at and expires_at
-    require exactly one resolution for every domain rule
-    compute snapshot digest over policy and resolutions
+resolve_policy(policy):
+    refuse limited and restricted policies: no backend enforces them
+    compute snapshot digest over policy and an empty resolution list
     return immutable snapshot
 ```
 
 ### 27.2 Prepare Container
 
 ```text
-prepare(plan, checkpoint, profile, command, workspace, environment, secrets, egress):
+prepare(plan, checkpoint, profile, command, workspace, environment, secrets):
     verify bound engine file identity
     require plan is approved
     require container_strong and exact backend/version/capability
@@ -1255,10 +1053,8 @@ prepare(plan, checkpoint, profile, command, workspace, environment, secrets, egr
     compare secret name/version/target bindings without persisting values
     recapture and verify workspace snapshot
     require absolute workspace, no external roots, and matching root access
-    materialize none/full/selective network arguments
-    reject caller override of managed proxy environment
+    materialize none/full network arguments; refuse limited and restricted
     build fixed engine argv with immutable image and resource controls
-    when supervised selective execution, re-inspect network immediately
     reverify bound engine identity and current memory / CPU CFS / pids support
     return prepared launch with secret values outside argv and repr
 ```
@@ -1282,22 +1078,9 @@ wait(handle, cancellation):
     never report product success when cleanup proof fails
 ```
 
-### 27.4 Egress授权
+### 27.4 Egress授权（ADR 0204删除）
 
-```text
-handle_connect(request):
-    read bounded CONNECT header before deadline
-    parse exact authority without credentials, path, query, or fragment
-    select protocol and authorize host, port, ttl, and frozen addresses
-    connect only to a frozen approved address
-    acknowledge tunnel
-    if target is an HTTPS domain:
-        read bounded complete TLS ClientHello
-        require exact canonical SNI before forwarding first TLS bytes
-    relay both directions with idle and byte budgets
-    on any parse, authorization, timeout, connect, or transfer failure:
-        close both sides and do not expand the approved destination
-```
+出口网关的CONNECT授权流程随`egress.py`删除。
 
 ## 28. 源码与测试映射
 
@@ -1306,22 +1089,15 @@ handle_connect(request):
 | 严格合同与Digest | [`contracts.py`](../../src/harnessix/sandbox/contracts.py) | `SandboxContract`及四个Digest函数 | [`test_network.py`](../../tests/sandbox/test_network.py)、[`test_container.py`](../../tests/sandbox/test_container.py) | 构造和漂移负例 |
 | Container Probe | [`capabilities.py`](../../src/harnessix/sandbox/capabilities.py) | `probe_container_engine` | [`test_capabilities.py`](../../tests/sandbox/test_capabilities.py) | Security Evidence、非法响应、Timeout不重试 |
 | Domain规范 | [`contracts.py`](../../src/harnessix/sandbox/contracts.py) | `canonical_domain`、`NetworkDestination` | [`test_network.py`](../../tests/sandbox/test_network.py) | `test_domain_rules_require_canonical_exact_hostname` |
-| DNS固定/TTL | [`network.py`](../../src/harnessix/sandbox/network.py) | `resolve_network_policy`、`authorized_addresses` | [`test_network.py`](../../tests/sandbox/test_network.py) | `test_resolution_is_pinned_sorted_and_expires` |
-| 私网拒绝 | 同上 | `_allowed_address` | 同上 | `test_private_dns_answer_requires_explicit_restricted_policy` |
-| CIDR授权 | 同上 | `authorized_addresses` | 同上 | `test_cidr_authorizes_only_matching_ip_protocol_and_port` |
-| TLS SNI解析 | [`egress.py`](../../src/harnessix/sandbox/egress.py) | `parse_tls_server_name`、`read_tls_client_hello` | [`test_egress.py`](../../tests/sandbox/test_egress.py) | `test_tls_client_hello_requires_exact_canonical_sni` |
-| Egress中继 | 同上 | `ManagedEgressGateway.handle` | 同上 | `test_gateway_relays_only_after_connect_target_and_tls_sni_match` |
-| SNI不匹配不转发 | 同上 | `ManagedEgressGateway.handle` | 同上 | `test_gateway_does_not_forward_mismatched_sni` |
-| Internal Network证明 | [`network_isolation.py`](../../src/harnessix/sandbox/network_isolation.py) | `attest_internal_network` | [`test_network_isolation.py`](../../tests/sandbox/test_network_isolation.py) | Label/Driver/唯一Gateway和四类漂移负例 |
-| Profile Store | [`store.py`](../../src/harnessix/sandbox/store.py) | `SQLiteSandboxProfileStore` | [`test_profile_store.py`](../../tests/sandbox/test_profile_store.py) | 幂等重开、未知版本和损坏JSON |
+| 网络策略快照 | [`network.py`](../../src/harnessix/sandbox/network.py) | `resolve_network_policy` | [`test_network.py`](../../tests/sandbox/test_network.py) | `test_none_and_full_policies_freeze_to_the_same_snapshot_every_time`、`test_selective_policies_are_refused_instead_of_frozen` |
 | 固定argv与Secret | [`container.py`](../../src/harnessix/sandbox/container.py) | `ContainerCommandBuilder.prepare`、`PreparedContainerLaunch` | [`test_container.py`](../../tests/sandbox/test_container.py) | `test_container_argv_is_fixed_and_never_contains_secret_value` |
 | 计划/Workspace漂移 | 同上 | `prepare` | 同上 | `test_container_rechecks_workspace_environment_profile_and_approval` |
-| Selective Binding | 同上 | `_network` | 同上 | `test_selective_network_fails_without_matching_internal_gateway` |
+| 选择性网络拒绝 | 同上 | `_build_network_arguments` | 同上 | `test_selective_network_profile_is_refused_before_launch` |
+| Profile摘要稳定 | [`planner.py`](../../src/harnessix/sandbox/planner.py) | `build_container_sandbox_profile` | 同上 | `test_profile_digest_still_covers_the_empty_gateway_field`、`test_profile_planner_refuses_a_selective_network_snapshot` |
 | Execution Plan持久重开 | [`execution/store.py`](../../src/harnessix/execution/store.py) | `SQLiteExecutionPlanStore` | 同上 | `test_execution_plan_v2_round_trips_through_durable_store` |
 | Process物化 | [`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime.prepare` | [`test_process_runtime.py`](../../tests/sandbox/test_process_runtime.py) | `test_container_execution_materializes_exact_supervised_process` |
 | Owner/Plan漂移 | 同上 | `prepare` | 同上 | `test_container_execution_rejects_owner_or_plan_drift` |
-| Spawn前网络复核 | [`container.py`](../../src/harnessix/sandbox/container.py) | `_reattest_network` | 同上 | `test_container_selective_network_is_reattested_immediately` |
-| Container清理 | 同上 | `cleanup_container` | 同上 | `test_container_cleanup_uses_bound_labels_and_verifies_absence` |
+| Container清理 | [`container.py`](../../src/harnessix/sandbox/container.py) | `cleanup_container` | 同上 | `test_container_cleanup_uses_bound_labels_and_verifies_absence` |
 | 防错删 | 同上 | `_container_rows` | 同上 | `test_container_cleanup_rejects_spoofed_identity` |
 | 启动失败清理 | [`process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime.start` | 同上 | `test_container_start_failure_still_verifies_cleanup` |
 | 真实Linux隔离 | Container/Process/Secret组合 | `ContainerProcessRuntime.start` | [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) | `test_real_container_enforces_read_only_no_network_limits_and_secret_boundary` |
@@ -1339,7 +1115,7 @@ uv run pytest -o addopts='' -q \
   tests/integration/test_container_sandbox.py
 ```
 
-在当前macOS工作树未配置固定Container测试镜像时，结果为`36 passed, 2 skipped`。两个Skip是需要
+在当前macOS工作树未配置固定Container测试镜像时，结果为`150 passed, 3 skipped`（2026-12-05）。Skip的是需要
 `HARNESSIX_TEST_CONTAINER_IMAGE`和Docker的真实Container用例。Linux CI的`container-sandbox` Job固定
 BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运行`tests/sandbox`确定性合同。
 
@@ -1347,13 +1123,10 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
 
 - Engine版本和Security Evidence探测、15秒Timeout、不自动重试；
 - Host Backend只有预检通过才广告；
-- Domain/CIDR规范、DNS固定、TTL、Private Address和Port/Protocol；
-- TLS ClientHello/SNI精确匹配和不匹配不转发；
-- Internal Network的Internal/Driver/Label/唯一Gateway及Duplicate Key拒绝；
-- Profile Store幂等重开、未知版本和损坏Payload失败关闭；
+- Domain规范写法的合同校验；`none`与`full`的快照摘要和Profile摘要固定不变；
 - 固定Container argv、Secret不进入argv/repr、Scope关闭拒绝；
 - Environment、Workspace、Profile、Command、Owner和Plan漂移拒绝；
-- Selective Network缺证明拒绝并在Spawn前即时Reattest；
+- `limited`/`restricted`在快照冻结、Profile规划和启动前三处被拒绝；
 - Container双标签清理、防错删和启动失败清理；
 - Linux真实非Root、零Capability、None网络、只读根/Workspace、Tmpfs和Secret输出脱敏；
 - Linux真实MCP Container启动、调用和正常关闭。
@@ -1366,34 +1139,26 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
 4. 镜像签名、错误架构、缺失镜像、Daemon升级/重启和Rootless强制；
 5. Seccomp/AppArmor/SELinux、Device、Proc/Sysfs、Unix Socket和Docker Socket逃逸测试；
 6. Read-Write Workspace磁盘耗尽、CPU Throttle、OOM、PID超限和并发压力；
-7. 真实Docker Internal Network + Gateway + DNS/SNI的端到端Selective Egress；
-8. Gateway 16地址总Connect Deadline、连接洪泛、速率限制、Half-Close和异常审计；
-9. DNS CNAME、IPv6、Clock Skew、Naive `authorized_addresses(now)`和TTL边界组合；
-10. Profile Store Key/Payload Digest错绑、Symlink/Hardlink、Busy、Full、Readonly和Crash Cut Point；
-11. Engine Stat-to-Exec替换竞态与Container Name抢占；
-12. `wait/aclose/reconcile`每个Cleanup失败优先级和非Cancelled异常；
-13. 宿主硬退出后Process Lease + Container残留的跨进程恢复；
-14. MCP stdio启动中断、硬崩溃和Process Owner等价性；
-15. 默认产品冷启动、能力广告、用户审批和关闭已接线；外部配置加载、Doctor报告和启动全局恢复已由e5关闭；
-16. Schema生成与`spec/*.schema.json`漂移门禁；
-17. Sandbox/Egress低基数Telemetry及导出故障隔离。
+7. Engine Stat-to-Exec替换竞态与Container Name抢占；
+8. `wait/aclose/reconcile`每个Cleanup失败优先级和非Cancelled异常；
+9. 宿主硬退出后Process Lease + Container残留的跨进程恢复；
+10. MCP stdio启动中断、硬崩溃和Process Owner等价性；
+11. 默认产品冷启动、能力广告、用户审批和关闭已接线；外部配置加载、Doctor报告和启动全局恢复已由e5关闭；
+12. Schema生成与`spec/*.schema.json`漂移门禁；
+13. Sandbox低基数Telemetry及导出故障隔离。
 
 ## 30. 已知限制、风险与后续工作
 
 | 优先级 | 当前限制/风险 | 影响 | 后续归属 |
 |---|---|---|---|
 | P0 | Host Sandboxed只有Probe无执行Adapter | Seatbelt/Bwrap可用也不能执行正式Host Sandbox计划 | 0.9.1/0.9.4 |
-| P0 | Selective Egress无Network/Gateway生命周期管理和真实Docker端到端验收 | Limited/Restricted仍是组合原语，不是可发布默认能力 | 0.9.3/0.9.4 |
+| P2 | `limited`/`restricted`只剩合同形状，没有可执行后端 | 请求选择性网络一律失败关闭；彻底删除这两个取值和相关字段需要一次摘要与配置校验变更 | ADR 0204的待决项 |
 | P0 | Windows/macOS无真实Container矩阵 | 三平台1.0强隔离声明无证据 | 0.9.5 |
 | P0 | 镜像只有Digest，无签名/SBOM/来源/漏洞门禁 | 固定恶意镜像仍然是恶意镜像 | 0.9.4供应链 |
 | P1 | MCP Stdio绕过`ContainerProcessRuntime`的Process Lease路径 | 两套Container Owner/崩溃恢复保证 | 0.9.3可靠性 |
 | P1 | Cleanup非Cancelled异常与AClose失败无统一Finally | Container可能残留且错误优先级不稳定 | 0.9.3故障注入 |
 | P1 | Rootless/Seccomp/MAC策略未强制进入Profile | `container_strong`的后端安全证据仍受Daemon默认影响 | 0.9.4安全审查 |
 | P1 | Engine身份是Stat摘要而非原子执行句柄 | 存在路径替换TOCTOU | 0.9.4 |
-| P1 | Gateway无总Connect Deadline、并发/速率限制和审计 | 延迟、资源滥用和事件调查能力不足 | 0.9.3/0.9.4 |
-| P1 | Profile Store不核对Row Key与Payload Digest | 数据库错绑可返回错误身份Profile | 0.9.3持久化完整性 |
-| P1 | Profile Store未被Runtime强制采用 | 重启恢复可能缺Profile事实 | 0.9.1/0.9.5 |
-| P1 | `authorized_addresses`显式Naive时间泄漏TypeError | 错误合同不稳定 | 0.9.0维护性后续 |
 | P1 | Read-Write Workspace无Quota | 恶意任务可耗尽宿主磁盘 | 0.9.3/0.9.4 |
 | P1 | Sandbox无直接Telemetry | 无法量化拒绝、清理失败和残留 | 0.9.2/0.9.3 |
 | P2 | `sandbox/__init__.py`无公开导出 | 调用方耦合具体文件，公共API边界不明确 | 0.9.0结构治理后续 |
@@ -1406,10 +1171,9 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
 
 - [x] 区分已实现库能力、默认产品接线和1.0目标；
 - [x] 说明三个Sandbox等级并明确Host Adapter缺失；
-- [x] 覆盖能力探测、网络/DNS、Egress、Attestation、Profile、Command和Execution合同；
+- [x] 覆盖能力探测、网络策略、Profile、Command和Execution合同；
 - [x] 给出Prepare、Start、Cancel、Cleanup和恢复流程及源码映射；
 - [x] 说明Secret、Workspace、Engine、Daemon、镜像和网络信任边界；
-- [x] 说明Profile Store Schema、事务、权限和完整性缺口；
 - [x] 映射全部Sandbox生产文件、关键符号和现有测试；
 - [x] 用真实本地回归和CI范围区分确定性证据与Linux Container证据；
 - [x] 把未实现平台、生命周期、Telemetry和供应链能力列入风险，不标记生产完成。
@@ -1418,13 +1182,14 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
 
 - [ ] 默认Agent/MCP高风险执行统一经过可诊断Sandbox装配，无旁路；
 - [ ] Host Sandboxed实现或从产品能力中明确移除，不保留“探测即支持”的歧义；
-- [ ] Selective Egress具备完整生命周期、隔离身份、并发、审计和真实端到端测试；
+- [ ] 选择性网络出口重新立项并具备完整生命周期、隔离身份、并发、审计和真实端到端测试，或把`limited`/`restricted`
+      从合同中彻底移除（ADR 0204）；
 - [ ] macOS/Linux/Windows各自通过真实Container启动、取消、超时、崩溃、恢复和清理矩阵；
 - [ ] Docker与所有声明支持的Podman/WSL2组合具备固定兼容矩阵；
 - [ ] 镜像来源、签名、SBOM、漏洞与可复现发布门禁闭环；
 - [ ] Rootless、Seccomp/MAC、Mount、Device、Socket和Daemon最小权限经过安全审查；
-- [ ] Profile/Execution/Lease持久事实可在重启后完整恢复并验证引用一致性；
-- [ ] Egress/Container/Store的Timeout、取消、资源耗尽、Cleanup失败和Unknown均有稳定错误与故障测试；
+- [ ] Execution/Lease持久事实可在重启后完整恢复并验证引用一致性；
+- [ ] Container的Timeout、取消、资源耗尽、Cleanup失败和Unknown均有稳定错误与故障测试；
 - [ ] Sandbox关键行为有低基数Metric、Trace、审计和诊断包，Telemetry失败不影响清理；
 - [ ] Schema、文档、部署、威胁模型和测试证据与最终实现同步。
 
@@ -1434,15 +1199,12 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
    Execution摘要链；
 2. 对照[Execution Plan模块设计](execution.md)理解Plan v2与Approval为什么包住Sandbox对象；
 3. 阅读[`capabilities.py`](../../src/harnessix/sandbox/capabilities.py)，区分一次Probe与持续能力；
-4. 按`canonical_domain → resolve_network_policy → authorized_addresses`阅读Network；
-5. 按`parse_tls_server_name → handle → _open → _relay`阅读Egress；
-6. 阅读`attest_internal_network`，明确它验证Inspect但不创建Network；
-7. 逐段阅读`ContainerCommandBuilder.prepare`，对每个Fail-Closed条件定位对应Plan字段；
-8. 阅读固定argv后，再读Container Name/Label查询与Cleanup，避免把`--rm`当充分保证；
-9. 阅读`ContainerProcessRuntime`和[Process Runtime模块设计](processes.md)，区分CLI Owner与Daemon Workload；
-10. 阅读`McpContainerStdioTarget`，比较它与Process Runtime的生命周期差异；
-11. 阅读Profile Store并复现Key/Payload错绑风险；
-12. 最后从`tests/sandbox`到Linux真实Container测试逐项核对，并以第29.3节识别未覆盖门槛。
+4. 按`canonical_domain → NetworkPolicy → resolve_network_policy`阅读Network，注意选择性模式只剩合同形状；
+5. 逐段阅读`ContainerCommandBuilder.prepare`，对每个Fail-Closed条件定位对应Plan字段；
+6. 阅读固定argv后，再读Container Name/Label查询与Cleanup，避免把`--rm`当充分保证；
+7. 阅读`ContainerProcessRuntime`和[Process Runtime模块设计](processes.md)，区分CLI Owner与Daemon Workload；
+8. 阅读`McpContainerStdioTarget`，比较它与Process Runtime的生命周期差异；
+9. 最后从`tests/sandbox`到Linux真实Container测试逐项核对，并以第29.3节识别未覆盖门槛。
 
 ## 33. 维护规则
 
@@ -1451,10 +1213,8 @@ BusyBox SHA-256、预拉镜像并执行这两个用例；跨平台普通CI还运
 - Sandbox Level、Network Mode、公共Schema或Digest字段变化；
 - Probe命令、Timeout、Evidence或Backend支持矩阵变化；
 - Container固定argv、Mount、User、Capability、Resource或Network参数变化；
-- Egress CONNECT、DNS、SNI、TTL、Private Address或Attestation语义变化；
 - Secret Environment、Redaction或Workspace Permission边界变化；
 - Container Process Owner、Name/Label、Cleanup、Cancel、Timeout或Recovery变化；
-- Profile Store Schema、Migration、权限、完整性或生命周期变化；
 - 默认产品、MCP、Trusted Action或扩展的Sandbox装配变化；
 - 新增真实平台、Engine、镜像供应链或安全验证证据。
 
@@ -1472,6 +1232,7 @@ Sandbox构造逻辑，但只接收平台Owner能力证明，不创建Process Lea
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 19 | `775f3b25` | 2026-12-05 | 选择性网络出口整条链移出主干（ADR 0204）：删除出口网关、内部网络证明、Profile Store、DNS固定与`ManagedEgressBinding`；保留`NetworkMode`四个取值、网络策略各合同的形状和`egress_gateway_digest`字段；`limited`/`restricted`三处失败关闭 |
 | 18 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除被`HostSandboxProbeV2`取代、产品不再读写的第一版宿主沙箱探测`HostSandboxProbe`、`probe_host_sandbox`及其预检，连同`spec/host-sandbox-probe-v1.schema.json`与对应测试 |
 | 17 | `e2d758ef` 增量 | 2026-11-18 | `native_policy.darwin_user_temp_dir`：Seatbelt另放行macOS用户临时目录的写入（ADR 0111第2版，Beta Issue #44） |
 | 16 | `0fe07db5` 增量 | 2026-11-14 | macOS Seatbelt下沙箱内命令的`JAVA_TOOL_OPTIONS`追加`-Djava.io.tmpdir=<私有TMPDIR>`（`native_policy.sandbox_environment`的`jvm_temporary_directory`）：macOS上的JVM不读TMPDIR，默认临时目录在写入范围之外；不扩大写入范围（Beta Issue #25） |
