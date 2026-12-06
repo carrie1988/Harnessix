@@ -38,16 +38,16 @@ from harnessix.processes.trusted_output import (
     parse_trusted_process_output,
     trusted_process_public_output,
 )
-from harnessix.product_config import process_action
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions import process_action
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
 )
-from harnessix.product_config.action_contracts import build_product_action_config
-from harnessix.product_config.process_profile import (
+from harnessix.product_actions.process_profile import (
     ProductProcessProfileProbeResult,
     probe_product_process_profile,
 )
+from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (
     ToolCallContent,

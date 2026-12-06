@@ -220,6 +220,7 @@ DOC-1.1和DOC-1.2已经完成。0.9.1及后续重大产品实现必须在同一�
 | 产品协议 | `app_server` | [App Server模块设计](../modules/app-server.md) | 已完成：连接状态、应用命令、后台Turn、Replay/Delta、stdio背压关闭、Scoped Artifact与默认装配边界 |
 | 产品协议 | `sdk` | [SDK模块设计](../modules/sdk.md) | 已完成：双客户端、进程内/子进程、并发取消、身份/游标恢复、HTTP资源及真实加固差距 |
 | 产品装配 | `product_config` | [Product Config模块设计](../modules/product-config.md) | 已完成：严格配置、迁移、Profile CAS、Secret引用、安全Fallback和启动事务 |
+| 产品装配 | `product_state`、`product_actions`、`product_runtime` | [Product State](../modules/product-state.md)、[Product Actions](../modules/product-actions.md)、[Product Runtime](../modules/product-runtime.md) | 已完成：2026-12-05由`product_config`按职责拆出（ADR 0203），各有现行模块设计 |
 | 产品装配 | `api` | [API模块设计](../modules/api.md) | 已完成：Action资源、Lifespan、状态码、错误、Trace、身份、资源预算和部署边界 |
 | 产品装配 | `adapters` | [Adapter模块设计](../modules/adapters.md) | 已完成：LangChain Tool映射、固定Context、状态投影、Tool Call身份、幂等恢复与真实LangGraph证据边界 |
 | 扩展协议 | `mcp` | [MCP模块设计](../modules/mcp.md) | 已完成：受管Target、目录/Schema/结果合同、SQLite状态、调用前漂移、Trusted Action、UNKNOWN/Reconcile、只读stdio Server和生产差距 |

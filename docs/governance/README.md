@@ -82,7 +82,8 @@ DOC-1是0.9.1开始前的横向阻断工作流，不改变0.9.0已完成的代�
 - [Protocol模块设计](../modules/protocol.md)：公共JSON-RPC合同、严格帧、投影、Replay/Delta、请求账本、兼容及Schema边界的当前事实；
 - [App Server模块设计](../modules/app-server.md)：单连接握手、应用服务、后台Turn、stdio并发关闭、Scoped Artifact与默认装配边界的当前事实；
 - [SDK模块设计](../modules/sdk.md)：Agent双Transport、并发取消、身份与游标恢复，以及Action HTTP同步/异步客户端的当前事实；
-- [Product Config模块设计](../modules/product-config.md)：严格配置、双摘要、Profile/Secret、诊断、迁移、安全Fallback、CAS和启动事务的当前事实；
+- [Product Config模块设计](../modules/product-config.md)：严格配置、双摘要、Secret引用、配置库CAS与配置向导的当前事实；
+- [Product State模块设计](../modules/product-state.md)、[Product Actions模块设计](../modules/product-actions.md)、[Product Runtime模块设计](../modules/product-runtime.md)：由`product_config`拆出的状态目录运维、Action装配与执行、产品组合根（预检、Profile/Secret、诊断、安全Fallback和启动事务）的当前事实；
 - [API模块设计](../modules/api.md)：Action HTTP资源、Lifespan、状态码、错误、Trace、身份、资源预算和部署边界的当前事实；
 - [Adapter模块设计](../modules/adapters.md)：LangChain StructuredTool映射、固定Context、状态投影、Tool Call身份、幂等恢复及真实LangGraph证据边界的当前事实；
 - [MCP模块设计](../modules/mcp.md)：受管Target、不可变目录、Schema/结果预算、SQLite状态、调用前漂移、Trusted Action、UNKNOWN/Reconcile和只读stdio Server的当前事实；

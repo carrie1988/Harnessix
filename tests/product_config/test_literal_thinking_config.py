@@ -14,9 +14,9 @@ import httpx
 import pytest
 
 from harnessix.domain.cancellation import CancelToken
-from harnessix.product_config import runtime as product_runtime
+from harnessix.models import proxy as model_proxy
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.runtime import (
+from harnessix.product_runtime.provider_bundle import (
     build_provider_bundle,
     environment_secret_provider,
     select_profile,
@@ -57,7 +57,7 @@ async def _first_request_body(path: Path, monkeypatch: pytest.MonkeyPatch) -> di
         return httpx.Response(400, json={"error": {"message": "stop here", "type": "invalid"}})
 
     monkeypatch.setattr(
-        product_runtime, "openai_proxy_transport", lambda _proxy: httpx.MockTransport(capture)
+        model_proxy, "openai_proxy_transport", lambda _proxy: httpx.MockTransport(capture)
     )
     monkeypatch.setenv("DASHSCOPE_API_KEY", "fixture-key-0123456789")
     snapshot = load_product_config(path)

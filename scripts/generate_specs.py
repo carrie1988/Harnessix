@@ -149,6 +149,7 @@ from harnessix.processes.supervision_contracts import (
     ProcessOutputObservation,
     ProcessSpec,
 )
+from harnessix.product_actions.workspace_patch_source_contracts import ProductGitDeliverySource
 from harnessix.product_config.action_contracts import (
     ProductActionCapabilityEvidence,
     ProductActionCapabilityReport,
@@ -171,7 +172,6 @@ from harnessix.product_config.product_contracts import (
     ConfigurationWriteReceipt,
     ProductPreflightReport,
 )
-from harnessix.product_config.workspace_patch_source_contracts import ProductGitDeliverySource
 from harnessix.protocol.contracts import (
     AgentCommandParams,
     AgentQueryParams,
@@ -193,7 +193,6 @@ from harnessix.sandbox.contracts import (
     ContainerCommandSpec,
     ContainerExecutionSpec,
     ContainerSandboxProfile,
-    ManagedEgressBinding,
     NetworkDestination,
     NetworkPolicy,
     NetworkPolicySnapshot,
@@ -456,7 +455,6 @@ def generate_specs(output: Path) -> None:
         ("container-sandbox-profile", ContainerSandboxProfile),
         ("container-command", ContainerCommandSpec),
         ("container-execution", ContainerExecutionSpec),
-        ("managed-egress-binding", ManagedEgressBinding),
         ("container-engine-probe", ContainerEngineProbe),
         ("mcp-server-identity", McpServerIdentity),
         ("mcp-tool-snapshot", McpToolSnapshot),

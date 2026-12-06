@@ -8,7 +8,7 @@ import pytest
 
 from harnessix.context.sources import ContextSourceError
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
-from harnessix.product_config.agent_context import build_product_agent_context
+from harnessix.product_runtime.agent_context import build_product_agent_context
 from harnessix.tools.windows_read import WindowsReadRuntime
 from tests.context.test_sources import request, sourced
 from tests.tools.test_windows_read_adapter import _FakeWindowsRoot

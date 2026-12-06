@@ -27,8 +27,8 @@ from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
-from harnessix.product_config.session_key.codec import OwnedSessionKey
-from harnessix.product_config.state_owner.owner import product_state_owner
+from harnessix.product_state.session_key.codec import OwnedSessionKey
+from harnessix.product_state.state_owner.owner import product_state_owner
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.session.sqlite import SQLiteSessionStore

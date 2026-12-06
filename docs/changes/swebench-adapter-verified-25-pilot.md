@@ -360,7 +360,7 @@ Chat每轮实际发送累计剩余额度和步骤，提示成本由原mapper/估
 停止整轮，不自动重试或删除失败Case。
 
 字段、源码、重放和字节负控见[Models预算反馈](../modules/models.md#累计预算反馈)；
-工具边界、完整Runtime闭环与负控见[共享产品工作流](../modules/product-config.md#当前编码工作流非零测试退出后的诊断)。
+工具边界、完整Runtime闭环与负控见[共享产品工作流](../modules/product-runtime.md#当前编码工作流非零测试退出后的诊断)。
 离线完整闭环是接线证据，不是实际模型修复能力或官方Resolved。
 直连及显式本机代理各20次认证模型目录GET成功；没有推理请求，不能据此认定之前连接故障已修复、
 费用为零或代理优于直连，因此不临时改路由、放宽停止规则或增加重试。
@@ -1557,7 +1557,7 @@ v38[真实执行与独立认证](../../benchmarks/swebench/verified-25-focused-c
 - [`working_set_config`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/working_set_config.py)显式v13（保留组数入指纹），
   保留故障隔离、原压力压缩及认证回收，禁止混入定义视图、正则、收尾、可选预测试、规划或思考。
 
-- **紧凑模型表面**（P3，[product-config](../modules/product-config.md#紧凑模型表面候选默认关闭)）：紧凑编码指令v26与
+- **紧凑模型表面**（P3，[product-runtime](../modules/product-runtime.md#紧凑模型表面候选默认关闭)）：紧凑编码指令v26与
   独立版本紧凑Patch合同（同一严格解码），首请求固定输入离线测得3466→2524 Token；
   [`compact_surface_config`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/compact_surface_config.py)显式v14只与工作集组合冻结。
 - P4（收尾调度）暂不叠加：v37/v38收尾目录在约第3次请求即触发并导致已下架工具被调用，先以v14真实配对测量请求数与行为再决定。

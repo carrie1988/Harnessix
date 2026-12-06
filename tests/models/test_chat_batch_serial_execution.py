@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.models.config import ChatCapabilities
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -49,7 +50,9 @@ async def test_batch_capability_does_not_choose_execution_concurrency(tmp_path, 
         config(max_attempts=1, capabilities=ChatCapabilities(parallel_tool_calls=True)),
         transport=httpx.MockTransport(handle),
     ) as provider:
-        async with AgentRuntime(store, provider, tools, max_parallel_tools=concurrency) as runtime:
+        async with AgentRuntime(
+            store, provider, tools, options=RuntimeOptions(max_parallel_tools=concurrency)
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             running = asyncio.create_task(
                 runtime.run_turn(thread.thread_id, "读取两项", request_id="batch-read")
@@ -98,7 +101,10 @@ async def test_batch_with_one_malformed_member_runs_the_valid_call_only(tmp_path
         transport=httpx.MockTransport(handle),
     ) as provider:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "session.sqlite"), provider, tools, max_parallel_tools=1
+            SQLiteSessionStore(tmp_path / "session.sqlite"),
+            provider,
+            tools,
+            options=RuntimeOptions(max_parallel_tools=1),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
@@ -131,7 +137,10 @@ async def test_batch_configuration_preserves_atomic_validation(tmp_path, failure
         transport=httpx.MockTransport(handle),
     ) as provider:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "session.sqlite"), provider, tools, max_parallel_tools=1
+            SQLiteSessionStore(tmp_path / "session.sqlite"),
+            provider,
+            tools,
+            options=RuntimeOptions(max_parallel_tools=1),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
@@ -163,7 +172,10 @@ async def test_serial_batch_cancellation_never_starts_second_call(tmp_path):
         config(max_attempts=1), transport=httpx.MockTransport(handle)
     ) as provider:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "session.sqlite"), provider, tools, max_parallel_tools=1
+            SQLiteSessionStore(tmp_path / "session.sqlite"),
+            provider,
+            tools,
+            options=RuntimeOptions(max_parallel_tools=1),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             running = asyncio.create_task(

@@ -31,8 +31,8 @@ from evalkit.steps import Step, StepTrace, step_text
 
 from harnessix.context.compaction_ledger_contracts import CompactionRecord
 from harnessix.domain.usage import ModelAttempt
-from harnessix.product_config.state_backup.files import PrivateStateTree
-from harnessix.product_config.state_backup.validation import verification_publication_binding
+from harnessix.product_state.state_backup.files import PrivateStateTree
+from harnessix.product_state.state_backup.validation import verification_publication_binding
 from harnessix.protocol.contracts import (
     ItemPublicEvent,
     PublicEvent,

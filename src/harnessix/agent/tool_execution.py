@@ -313,7 +313,7 @@ class ToolCallExecutor:
               （停在`waiting_approval`）。
            d. 执行调用（或以关口给出的结果、用户拒绝的失败结果代替执行），附上拒绝原因，记录结果。
            e. 核对结果允许继续（`_require_continuable_result`）。
-        3. 所有调用都有结果时返回None，由`AgentRuntime._drive`进入下一模型步骤。
+        3. 所有调用都有结果时返回None，由`TurnDriver.drive`进入下一模型步骤。
 
         每个调用开始、执行前和记录前都检查取消令牌。任一步抛错时，已经提交的结果保留，剩余
         调用由Turn终结时按终态补结果（`TurnFinisher.finish`）。

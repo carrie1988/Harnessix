@@ -14,20 +14,20 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.processes.supervisor import PosixProcessSupervisor
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
+)
+from harnessix.product_actions.action_runtime import _close_composition
+from harnessix.product_actions.process_profile import (
+    ProductProcessProfileProbeResult,
+    probe_product_process_profile,
 )
 from harnessix.product_config.action_contracts import (
     build_product_action_config,
     build_product_process_profile,
 )
-from harnessix.product_config.action_runtime import _close_composition
 from harnessix.product_config.contracts import SecretReference
-from harnessix.product_config.process_profile import (
-    ProductProcessProfileProbeResult,
-    probe_product_process_profile,
-)
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.tools.runtime import CodingToolRuntime
@@ -152,7 +152,7 @@ async def test_product_executor_uses_same_frozen_secret_after_host_rotation(tmp_
 async def test_product_owner_scope_cleanup_even_without_agent_runtime(tmp_path, monkeypatch, mode):
     from types import SimpleNamespace
 
-    from harnessix.product_config import action_runtime
+    from harnessix.product_actions import action_runtime
     from harnessix.secrets.publication import SecretPublicationScope
     from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
     from harnessix.trusted_actions.contracts import ActionExecutionOutcome

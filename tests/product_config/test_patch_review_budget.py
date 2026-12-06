@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 
 from harnessix.delivery import action_transaction_planning
-from harnessix.product_config.server import run_product_stdio
+from harnessix.product_runtime.server import run_product_stdio
 from harnessix.protocol.contracts import PublicApprovalRequestContent, PublicToolResultContent
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS
@@ -53,8 +53,8 @@ async def _patch_in_default_product(tmp_path, config, monkeypatch, until):
         finally:
             await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=write_config(tmp_path / "config.json", config),
         profile_id=None,

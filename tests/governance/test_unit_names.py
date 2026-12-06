@@ -55,19 +55,19 @@ KEPT_CONTRACT_FIELDS: dict[tuple[str, str], str] = {
         "trigger_history_tokens",
     ): "CompactionRuntimeConfig 字段，spec compaction-runtime-v1 与公开 API，D1",
     (
-        "src/harnessix/product_config/context_budget.py",
+        "src/harnessix/product_runtime/context_budget.py",
         "target_history_tokens",
     ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
     (
-        "src/harnessix/product_config/context_budget.py",
+        "src/harnessix/product_runtime/context_budget.py",
         "summary_reserve_tokens",
     ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
     (
-        "src/harnessix/product_config/context_budget.py",
+        "src/harnessix/product_runtime/context_budget.py",
         "max_summary_input_tokens",
     ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
     (
-        "src/harnessix/product_config/context_budget.py",
+        "src/harnessix/product_runtime/context_budget.py",
         "trigger_history_tokens",
     ): "CompactionRuntimeConfig 字段，spec compaction-runtime-v1 与公开 API，D1",
     (

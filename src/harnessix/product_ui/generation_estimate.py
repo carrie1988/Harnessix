@@ -13,7 +13,7 @@ from typing import Final, Literal
 from harnessix.agent.generation_progress import GenerationCounts, latest_counts
 from harnessix.product_ui.projection import ProductViewState
 
-# 与上下文预算换算模型窗口时相同的口径（`product_config.context_budget`）：约3个UTF-8字节折合
+# 与上下文预算换算模型窗口时相同的口径（`product_runtime.context_budget`）：约3个UTF-8字节折合
 # 1个Provider Token（中文一字约1个，英文与代码约4个字符1个）。
 UTF8_BYTES_PER_TOKEN: Final = 3
 # 修改文件的工具：模型正在生成它的参数时，阶段显示为“正在生成修改内容”。

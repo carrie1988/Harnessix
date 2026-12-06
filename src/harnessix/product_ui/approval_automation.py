@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from typing import Final, Literal
 from uuid import UUID
 
-from harnessix.product_config.command_rules import rule_label
-from harnessix.product_config.wrap_up import WRAP_UP_TEXTS
+from harnessix.product_actions.command_rules import rule_label
+from harnessix.product_runtime.wrap_up import WRAP_UP_TEXTS
 from harnessix.product_ui.approval_rules import CommandRules, host_command
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.interaction_service import InteractionService

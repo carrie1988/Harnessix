@@ -10,7 +10,7 @@ import pytest
 
 from harnessix.context.contracts import ContextBuildInput
 from harnessix.domain.cancellation import CancelToken
-from harnessix.product_config.agent_context import (
+from harnessix.product_runtime.agent_context import (
     _COMPLETION_AND_DELIVERY,
     _EXTERNAL_BOUNDARY_INSTRUCTIONS,
     _GENERIC_EXECUTION_INSTRUCTIONS,

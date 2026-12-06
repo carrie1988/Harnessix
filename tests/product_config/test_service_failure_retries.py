@@ -12,7 +12,7 @@ import pytest
 
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.usage import ModelAttemptFinished
-from harnessix.product_config.server import SERVICE_FAILURE_RETRIES, run_product_stdio
+from harnessix.product_runtime.server import SERVICE_FAILURE_RETRIES, run_product_stdio
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from tests.agent.attempt_helpers import accounted_answer, attempt_start
 from tests.product_config.conftest import write_config
@@ -58,8 +58,8 @@ async def _run(tmp_path, config, monkeypatch, steps=None) -> tuple[str, str | No
         finally:
             await client.close()
 
-    monkeypatch.setattr("harnessix.product_config.server.build_provider_bundle", build)
-    monkeypatch.setattr("harnessix.product_config.server.run_stdio", drive)
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
     await run_product_stdio(
         config_path=path,
         profile_id=None,

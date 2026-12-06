@@ -16,7 +16,7 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.wrap_up import WrapUpToolView
+from harnessix.product_runtime.wrap_up import WrapUpToolView
 from harnessix.product_ui.app import ProductApp, action_enabled
 from harnessix.product_ui.approval_automation import WRAP_UP_REJECTION_REASON, wrap_up_requested
 from harnessix.product_ui.controller import (

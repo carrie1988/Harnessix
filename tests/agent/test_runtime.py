@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from harnessix.agent import runtime as runtime_module
+from harnessix.agent import turn_bounded_run as bounded_run_module
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
 from harnessix.domain.cancellation import CancelToken
@@ -397,7 +397,7 @@ async def test_task_cancel_persists_terminal_and_cleans_stream(tmp_path: Path) -
 
 
 async def test_time_budget_closes_stream(tmp_path: Path, monkeypatch) -> None:
-    deadlines = capture_deadlines(monkeypatch, runtime_module)
+    deadlines = capture_deadlines(monkeypatch, bounded_run_module)
     provider = WaitingProvider()
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(store, provider) as runtime:
@@ -414,7 +414,7 @@ async def test_time_budget_closes_stream(tmp_path: Path, monkeypatch) -> None:
 async def test_expired_before_provider_does_not_open_a_stream(tmp_path: Path, monkeypatch) -> None:
     provider = WaitingProvider()
     store = SQLiteSessionStore(tmp_path / "session.db")
-    monkeypatch.setattr(runtime_module, "remaining_seconds", lambda turn: 0)
+    monkeypatch.setattr(bounded_run_module, "remaining_seconds", lambda turn: 0)
     async with AgentRuntime(store, provider) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")

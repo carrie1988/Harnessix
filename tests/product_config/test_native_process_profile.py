@@ -11,20 +11,20 @@ from pydantic import ValidationError
 
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.supervisor_capabilities import probe_posix_process_capability
+from harnessix.product_actions.action_diagnostics import diagnose_product_actions
+from harnessix.product_actions.native_process import (
+    EXTERNAL_BOUNDARY_ENVIRONMENT,
+    attest_native_process_profile,
+    native_process_binding,
+    native_process_descriptor,
+    probe_native_process_profile,
+)
 from harnessix.product_config.action_contracts import (
     ProductActionConfigV1,
     ProductNativeProcessProfile,
     build_product_action_config,
     build_product_native_process_profile,
     build_product_process_profile,
-)
-from harnessix.product_config.action_diagnostics import diagnose_product_actions
-from harnessix.product_config.native_process import (
-    EXTERNAL_BOUNDARY_ENVIRONMENT,
-    attest_native_process_profile,
-    native_process_binding,
-    native_process_descriptor,
-    probe_native_process_profile,
 )
 from tests.product_config.test_process_action import _NoSecrets
 

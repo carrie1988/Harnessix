@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -57,7 +58,9 @@ async def test_real_runtime_receipt_and_intervention_cancellation(
     )
     provider = ScriptedProvider(scripts)
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         service = AgentApplicationService(runtime, store, SQLiteProtocolRequestStore(store.path))
         client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
         async with client:

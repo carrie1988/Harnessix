@@ -17,13 +17,16 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config import server as product
 from harnessix.product_config.codec import decode_product_config_bytes
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
-from harnessix.product_config.runtime import build_provider_bundle
-from harnessix.product_config.state_backup.operations import backup_product_state
-from harnessix.product_config.state_format.inspection import (
+from harnessix.product_runtime import server as product
+from harnessix.product_runtime.preflight.runner import (
+    ProductPreflightRequest,
+    run_product_preflight,
+)
+from harnessix.product_runtime.provider_bundle import build_provider_bundle
+from harnessix.product_state.state_backup.operations import backup_product_state
+from harnessix.product_state.state_format.inspection import (
     find_old_state_format,
     require_current_state_format,
 )

@@ -15,10 +15,11 @@ from harnessix.agent.request_notes import (
     without_request_notes,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.tool_catalog import ToolCatalog
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.wrap_up import WRAP_UP_STEER, WrapUpToolView
+from harnessix.product_runtime.wrap_up import WRAP_UP_STEER, WrapUpToolView
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import Item, Turn
 from tests.agent.helpers import RecordingTools, answer, tool_step
@@ -119,7 +120,7 @@ async def test_every_selection_of_a_product_turn_equals_the_deep_copy_path(
         provider,
         RecordingTools(),
         model_tool_view=WrapUpToolView(),
-        history_notes=True,
+        options=RuntimeOptions(history_notes=True),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         finished = await runtime.run_turn(thread.thread_id, "read twice", request_id="r")

@@ -25,22 +25,22 @@ from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolC
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.processes.supervisor import PosixProcessSupervisor, WindowsProcessSupervisor
 from harnessix.processes.trusted_output import parse_trusted_process_output
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
 )
-from harnessix.product_config.action_contracts import (
-    ProductNativeProcessProfile,
-    build_product_action_config,
-)
-from harnessix.product_config.native_process import (
+from harnessix.product_actions.native_process import (
     EXTERNAL_BOUNDARY_ENVIRONMENT,
     VerifiedNativeProcessProfile,
     build_native_process_definition,
     native_tool_name,
     probe_native_process_profile,
 )
-from harnessix.product_config.process_command import RunCommandInput
+from harnessix.product_actions.process_command import RunCommandInput
+from harnessix.product_config.action_contracts import (
+    ProductNativeProcessProfile,
+    build_product_action_config,
+)
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (
     ToolResultContent,

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 28
+version: 29
 code_revision: d387a5cddf49c25e84eb9ab75cde2abeb4465dab
 owners:
   - core
@@ -1311,6 +1311,7 @@ Windows没有满足当前写证明的原生端口，Catalog不广告Patch。POSI
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 29 | ADR 0203 | 2026-12-05 | `SecureWorkspaceReader`与`WindowsFileOperations`的类说明里点名的使用方随`product_config`拆包改为`product_runtime.preflight.environment`与`product_state.state_backup.windows`；只改说明文字，行为不变 |
 | 28 | Beta删除兼容代码（第一批）与ADR 0200增量 | 2026-11-30 | 第一批删除与重构前冻结源码对照的测试（路径算法差分、快照请求重构对照、父闭包默认路径对照）及其依赖的旧模块名别名，当前断言保留，产品代码不变；Delivery删除第1版事务规划器后，事务只按Snapshot v2捕获与复核，规划二次复核的映射改为`prepare_workspace_transaction_v2` |
 | 25 | `da4c70d7` 增量 | 2026-11-13 | Windows一次读取操作内每个目录只打开并核对一次（`windows_directory_cache.DirectoryHandles`），文件只打开自身这一段（ADR 0160第2版，Beta Issue #21） |
 | 24 | `824c7f20` 增量 | 2026-11-13 | Windows句柄链在根绑定后从根开始（`_ancestors`只用于绑定时），根的身份与最终路径照旧核对（ADR 0160，Beta Issue #21） |

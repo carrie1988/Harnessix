@@ -3,7 +3,7 @@
 子命令`configure`、`doctor`、`approvals`在这里分派，默认行为是打开全屏终端界面。其他入口
 （`exec`、`data`）也使用这里的约定：默认配置文件、默认状态目录、Agent Server的启动命令。
 
-本模块不负责：预检项本身（`product_config.preflight`）、界面与交互（`app`、`controller`）、
+本模块不负责：预检项本身（`product_runtime.preflight`）、界面与交互（`app`、`controller`）、
 Agent Server的实现。
 """
 
@@ -20,17 +20,21 @@ from typing import TYPE_CHECKING, Literal
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
+from harnessix.models.config import provider_kind_traits
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.endpoint_probe import EndpointProbe, probe_provider_endpoint
 from harnessix.product_config.errors import ProductConfigError
 from harnessix.product_config.mcp_status import mcp_doctor_lines
-from harnessix.product_config.preflight.runner import ProductPreflightRequest, run_product_preflight
 from harnessix.product_config.product_contracts import (
     PreflightMode,
     ProductPreflightReport,
 )
 from harnessix.product_config.zero_config import zero_config_wanted
+from harnessix.product_runtime.preflight.runner import (
+    ProductPreflightRequest,
+    run_product_preflight,
+)
 from harnessix.product_ui.activation import activation_arguments
 from harnessix.product_ui.approval_automation import ApprovalAutomation
 from harnessix.product_ui.approval_rules import CommandRules, rules_path
@@ -194,7 +198,8 @@ def _probe_model(arguments: argparse.Namespace) -> list[EndpointProbe]:
     流程：
     1. 读配置，取活动Profile链的第一个Profile、它的Provider与API Key环境变量名；任何一步失败
        都返回一条`config`失败；
-    2. Provider不是`openai_chat`时返回一条`endpoint`警告，不探测；
+    2. Provider的协议不是Chat Completions（协议种类的`chat_completions`特征为假）时返回一条
+       `endpoint`警告，不探测；
     3. 环境变量没有设置时返回一条`credential`失败；
     4. 关闭思考（按Provider的思考协议选请求体字段）后在线探测端点。
 
@@ -220,7 +225,7 @@ def _probe_model(arguments: argparse.Namespace) -> list[EndpointProbe]:
         )
     except (OSError, ValueError, KernelError, StopIteration, KeyError):
         return [EndpointProbe("config", "failed", "产品配置不可读或缺少活动Profile", 0.0)]
-    if provider.kind != "openai_chat":
+    if not provider_kind_traits(provider.kind).chat_completions:
         return [EndpointProbe("endpoint", "warning", "仅支持探测OpenAI兼容端点", 0.0)]
     api_key = os.environ.get(variable)
     if not api_key:

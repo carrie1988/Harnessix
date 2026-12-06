@@ -207,7 +207,7 @@ flowchart LR
 [`AgentProtocolServer`](../../src/harnessix/app_server/server.py)，编排见
 [`AgentApplicationService`](../../src/harnessix/app_server/service.py)，Artifact边界见
 [`ScopedProtocolArtifactReader`](../../src/harnessix/app_server/artifacts.py)，默认组合根见
-[`run_product_stdio`](../../src/harnessix/product_config/server.py)。
+[`run_product_stdio`](../../src/harnessix/product_runtime/server.py)。
 
 ### 5.1 允许依赖
 
@@ -241,7 +241,7 @@ flowchart LR
 | 4 | [`artifacts.py`](../../src/harnessix/app_server/artifacts.py) | `ArtifactPageStore`、`ScopedProtocolArtifactReader` | 理解Artifact重新授权 |
 | 5 | [`__init__.py`](../../src/harnessix/app_server/__init__.py) | `__all__` | 查看包级公开构造面 |
 | 6 | [`protocol`](../../src/harnessix/protocol/) | Codec、Contracts、Projection、Request Store | 理解Service调用的外部合同 |
-| 7 | [`product_config/server.py`](../../src/harnessix/product_config/server.py) | `run_product_stdio` | 理解默认产品实际装配和所有权 |
+| 7 | [`product_runtime/server.py`](../../src/harnessix/product_runtime/server.py) | `run_product_stdio` | 理解默认产品实际装配和所有权 |
 | 8 | [`tests/app_server/test_server_sdk.py`](../../tests/app_server/test_server_sdk.py) | 35个纵向用例 | 反向验证握手、崩溃、并发和交互 |
 | 9 | [`tests/app_server/test_agent_cli.py`](../../tests/app_server/test_agent_cli.py) | 5个薄CLI用例 | 验证最终客户端只依赖SDK和公共协议 |
 
@@ -1215,7 +1215,7 @@ App Server当前没有注入[`Observability`](observability.md)端口，也没�
 | READY并发 | [`stdio.py`](../../src/harnessix/app_server/stdio.py) | `slots`、`dispatch` | 同上 | `test_stdio_long_poll_does_not_block_concurrent_request`、`test_stdio_honors_negotiated_pending_request_limit` |
 | 慢输出收敛 | [`stdio.py`](../../src/harnessix/app_server/stdio.py) | `_StdioWriter.enqueue/close`、`run_stdio` | 同上 | `test_stdio_closes_slow_client_without_session_damage`、`test_stdio_writer_failure_wakes_open_input_and_closes_server` |
 | Artifact重新授权 | [`artifacts.py`](../../src/harnessix/app_server/artifacts.py) | `ScopedProtocolArtifactReader.read` | 同上 | `test_artifact_read_is_advertised_only_with_scoped_reader` |
-| 默认产品装配 | [`product_config/server.py`](../../src/harnessix/product_config/server.py) | `run_product_stdio` | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | `test_product_server_starts_and_closes_on_eof_without_model_request`、`test_fixed_workspace_rejects_other_thread_roots` |
+| 默认产品装配 | [`product_runtime/server.py`](../../src/harnessix/product_runtime/server.py) | `run_product_stdio` | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | `test_product_server_starts_and_closes_on_eof_without_model_request`、`test_fixed_workspace_rejects_other_thread_roots` |
 
 ### 29.2 客户端纵向映射
 

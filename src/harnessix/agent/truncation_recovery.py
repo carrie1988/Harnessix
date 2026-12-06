@@ -295,7 +295,7 @@ def recovery_switch(value: object) -> bool:
     """校验截断恢复的运行时开关：只接受字面布尔值；默认关闭时不可用的回复仍按原错误失败。
 
     Args:
-        value: `AgentRuntime`构造参数`recover_truncated_replies`的原值。
+        value: `RuntimeOptions.recover_truncated_replies`的原值。
 
     Returns:
         原样返回的布尔值。

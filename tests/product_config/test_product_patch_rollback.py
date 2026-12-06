@@ -9,13 +9,14 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
 )
@@ -88,7 +89,7 @@ async def product(
                 artifacts=artifacts,
                 scoped_tools=tools,
                 model_tool_view=model_tool_view,
-                normalize_stringified_arguments=normalize_arguments,
+                options=RuntimeOptions(normalize_stringified_arguments=normalize_arguments),
                 public_output_protection=protection,
             ) as runtime:
                 yield root, runtime, provider, router, transactions, composition, artifacts
@@ -111,7 +112,7 @@ async def test_product_advertises_rollback_with_same_patch_capability_gate(tmp_p
 
 async def test_doctor_and_runtime_capture_identical_rollback_capabilities(tmp_path, monkeypatch):
     from harnessix.domain.models import utc_now
-    from harnessix.product_config.action_diagnostics import diagnose_product_actions
+    from harnessix.product_actions.action_diagnostics import diagnose_product_actions
     from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
 
     # 报告摘要包含探测时间；固定同一次探测时刻后比较全部字段，不省略身份或有效期。

@@ -1,8 +1,8 @@
 ---
 doc_type: governance
 status: current
-version: 1
-code_revision: 58f38c132e96b51f84346c5c7593b6e7ee83df81
+version: 2
+code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - core
 modules:
@@ -13,12 +13,14 @@ related_adrs:
   - docs/adr/0193-shared-vocabulary-lives-in-the-domain-package.md
   - docs/adr/0194-one-entry-point-for-sqlite-connections.md
   - docs/adr/0199-vocabulary-modules-import-only-vocabulary-modules.md
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
 related_tests:
   - tests/governance/test_quality_ratchet.py
   - tests/governance/test_readability_policy.py
   - tests/governance/test_code_comments.py
   - tests/governance/test_unit_names.py
   - tests/governance/test_module_layers.py
+  - tests/governance/test_provider_kind_registry.py
 supersedes: []
 ---
 
@@ -135,6 +137,11 @@ Provider 报告的真实 Token 数；上下文估算器（`utf8-bytes/v1`）算�
 4. **SQLite 连接只有一个入口**（[ADR 0194](../adr/0194-one-entry-point-for-sqlite-connections.md)）：
    Store 通过 `harnessix.sqlite_database` 打开连接，不重复连接设置。
 5. **评测代码不进入产品包**：产品源码不导入 `packages/` 下的评测包。
+6. **模型协议种类只在 `harnessix.models` 登记**（[ADR 0201](../adr/0201-provider-kinds-are-registered-only-in-the-models-package.md)）：
+   `harnessix.models` 之外的代码不写协议种类的字面量（`"openai_chat"`、`"anthropic"`），不导入具体的连接
+   配置类与适配器；需要按协议区别对待时查 `models.config.PROVIDER_KIND_TRAITS` 里的特征，构造 Provider 用
+   `models.provider_registry.create_provider`。属于数据而不是分支的常量登记在
+   `tests/governance/test_provider_kind_registry.py` 的 `ALLOWED_KIND_DATA`，只减不增。
 
 ## 6. 注释
 
@@ -209,7 +216,7 @@ Enum）只写类上方与字段旁的 `#` 注释、不写文档字符串，常�
 | mypy 严格模式 | `src` 与 `packages/` 下两个评测包的源码 | `make typecheck` |
 | 可读性策略 | 第 4.1 节的阈值、一级包依赖边与依赖环、公共导出快照、模块与公共行为说明 | `make readability` |
 | 源码注释 | [文档工程规范](documentation-standard.md)第 15 节 | `make comments` |
-| 结构门禁测试 | 单位命名、词汇层依赖、SQLite 单一入口、模块旧名，以及门禁自身的测试 | `make structure` |
+| 结构门禁测试 | 单位命名、词汇层依赖、SQLite 单一入口、模型协议种类单一登记、模块旧名，以及门禁自身的测试 | `make structure` |
 | 质量棘轮 | 规则只能收紧（第 10.2 节） | `make ratchet`，可加 `BASE=<提交>` |
 
 `make quality` 依次运行以上全部门禁；CI 的 `lint` 任务运行同一组命令（`tests/governance/test_quality_ratchet.py`

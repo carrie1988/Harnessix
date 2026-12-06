@@ -51,6 +51,33 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - `scripts/generate_specs.py --check` 遇到 `spec/` 里生成器不产出的文件即失败，不再把它们当作“历史合同”放过。
   随之删除 7 个只描述旧数据的 Schema（`provider-event-v1`–`v3`、`grep-input-v1`、`grep-output-v1`、
   `archived-grep-output-v1`、`artifact-policy-v1`），并让生成器产出此前漏掉的当前格式 `context-inspection-v2`。
+- 删除从未接入产品的“选择性网络出口”实现（容器只放行指定目的地的网络，ADR 0204）：`harnessix.sandbox.egress`、
+  `harnessix.sandbox.store`、`harnessix.sandbox.network_isolation` 三个模块与 `managed-egress-binding-v1` Schema 文件。
+  容器命令的网络仍只有“无网络”和“完整网络”两种，行为、摘要与错误码逐字节不变；`limited`、`restricted` 两种模式
+  和此前一样被拒绝（`network_policy_unenforceable`），不会退化成完整网络。被删代码保存在标签
+  `archive/parked-features-b62`。
+
+#### 面向直接导入内部模块的代码
+
+以下内部模块换了位置或改了构造方式，没有保留旧写法：
+- `harnessix.product_config` 按职责拆成四个包（ADR 0203），依赖只有一个方向：
+  `product_runtime` → `product_actions` → `product_state` → `product_config`。
+  - `harnessix.product_config` 只留配置：合同、读写与校验、服务商预设、向导、端点探测、MCP 配置与信任记录；
+  - `harnessix.product_state`：状态目录锁（`state_owner`）、Session 密钥（`session_key`）、停机备份与整体恢复
+    （`state_backup`、`state_restore`）、旧数据检查（`state_format`）；
+  - `harnessix.product_actions`：Action 的目录、装配、执行与恢复，命令 Profile 与免询问规则，本机沙箱，补丁复核与
+    回滚，MCP 与 Skill 的装配；
+  - `harnessix.product_runtime`：启动前检查（`preflight`）、Provider 装配（原 `product_config.runtime`，改名
+    `provider_bundle`）、Agent 上下文、stdio 服务（`server`）与 `cli`。`run_product_preflight`、
+    `ProductPreflightRequest` 改由 `harnessix.product_runtime` 导出。
+
+  日志记录器的名称随模块路径变化（例如 `harnessix.product_config.mcp_composition` →
+  `harnessix.product_actions.mcp_composition`）。
+- `AgentRuntime` 的十个行为开关不再是构造参数，收进一个冻结的 `harnessix.agent.runtime_options.RuntimeOptions`，
+  以 `AgentRuntime(options=RuntimeOptions(...))` 传入（ADR 0202）。`enable_questions`、`enable_planning` 改名为
+  `questions_enabled`、`planning_enabled`，其余八个名称不变；默认值都不变，各端口参数不变。
+- 模型协议种类只在 `harnessix.models` 登记（ADR 0201）：`ProviderKind` 的定义只有 `harnessix.models.config` 里的一份，
+  各种协议的 Provider 统一由 `harnessix.models.provider_registry.create_provider` 构造。
 
 ## 0.10.0b64（2026-12-06）
 

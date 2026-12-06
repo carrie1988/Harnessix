@@ -15,7 +15,7 @@ import pytest
 
 from harnessix.product_config import private_directory
 from harnessix.product_config.private_directory import make_private_directories
-from harnessix.product_config.state_owner.owner import product_state_owner
+from harnessix.product_state.state_owner.owner import product_state_owner
 from harnessix.product_ui import ClientStateStore
 from harnessix.product_ui import cli as product_cli
 

@@ -16,13 +16,13 @@ import pytest
 
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config import server as product
-from harnessix.product_config.runtime import build_provider_bundle
-from harnessix.product_config.state_backup.files import PrivateStateTree
-from harnessix.product_config.state_backup.operations import (
+from harnessix.product_runtime import server as product
+from harnessix.product_runtime.provider_bundle import build_provider_bundle
+from harnessix.product_state.state_backup.files import PrivateStateTree
+from harnessix.product_state.state_backup.operations import (
     backup_product_state,
 )
-from harnessix.product_config.state_backup.validation import (
+from harnessix.product_state.state_backup.validation import (
     _SESSION_MIGRATION_CHECKSUMS,
     _session_schema,
     original_key,

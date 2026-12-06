@@ -92,8 +92,8 @@ async def run(tmp_path: Path, summary, main, *, tools=None, budget: Budget | Non
         turn = await runtime.run_turn(
             thread.thread_id, "继续修复", request_id="continue", budget=budget
         )
-        concise = set(runtime._compaction_coordinator._concise_summary_turns)
-        backoff = dict(runtime._compaction_coordinator._compaction_backoff)
+        concise = set(runtime._collaborators.steps.compaction._concise_summary_turns)
+        backoff = dict(runtime._collaborators.steps.compaction._compaction_backoff)
     restored = await store.get_thread(thread.thread_id)
     assert replay(await store.events(thread.thread_id)) == restored
     return turn, concise, backoff

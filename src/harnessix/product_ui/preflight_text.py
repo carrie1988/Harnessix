@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Final
 
-from harnessix.product_config.preflight.actions import NATIVE_SANDBOX_CHECK_ID
 from harnessix.product_config.product_contracts import ProductPreflightReport
+from harnessix.product_runtime.preflight.actions import NATIVE_SANDBOX_CHECK_ID
 
 # 预检修复标识到可照做的中文说明，按配置、运行环境、Action配置、本机沙箱分组；没有登记的标识
 # 只显示标识本身。

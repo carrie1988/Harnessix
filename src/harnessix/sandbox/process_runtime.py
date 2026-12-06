@@ -38,11 +38,7 @@ from harnessix.processes.supervisor import (
     WindowsProcessSupervisor,
 )
 from harnessix.sandbox.container import ContainerCommandBuilder, PreparedContainerLaunch
-from harnessix.sandbox.contracts import (
-    ContainerExecutionSpec,
-    ContainerSandboxProfile,
-    ManagedEgressBinding,
-)
+from harnessix.sandbox.contracts import ContainerExecutionSpec, ContainerSandboxProfile
 from harnessix.secrets.provider import ResolvedSecretEnvironment
 from harnessix.workspace.contracts import ResourceAccess
 
@@ -287,16 +283,15 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         intent_arguments: Mapping[str, JsonValue] | None = None,
         secrets: ResolvedSecretEnvironment | None = None,
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
-        egress: ManagedEgressBinding | None = None,
     ) -> PreparedSupervisedContainer:
         """核对并物化一次容器执行，得到引擎argv、交给Owner的进程规格与启动绑定；不启动任何东西。
 
         在`ContainerCommandBuilder.prepare`的全部核对之外，还要求执行合同绑定的就是当前Supervisor
-        的Owner能力，并且总是在返回前重新取证选择性网络。同步阻塞（会运行引擎CLI）。
+        的Owner能力。同步阻塞（会运行引擎CLI）。
 
         流程：
         1. 执行合同的Owner能力摘要必须等于当前Supervisor的能力摘要；
-        2. 调用`ContainerCommandBuilder.prepare`完成全部核对（`reattest_network=True`）；
+        2. 调用`ContainerCommandBuilder.prepare`完成全部核对；
         3. 复核启动对象的计划指纹、Profile摘要、执行摘要与容器名都与输入一致；
         4. 用引擎argv替换执行合同里的argv，沿用其余进程限额，生成交给Owner的进程规格；
         5. 生成把计划、进程规格与Owner能力绑在一起的启动绑定。
@@ -311,7 +306,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             intent_arguments: 批准时冻结的公开调用参数；`None`时以执行合同的JSON作为意图参数。
             secrets: 已解析的Secret，由调用方负责关闭；`None`表示没有Secret。
             external_roots: 工作区之外的宿主目录及其访问授权；只用于任务依赖挂载。
-            egress: 选择性网络模式下已取证的出口绑定；其余模式必须为`None`。
 
         Returns:
             启动对象、进程规格与启动绑定。
@@ -325,7 +319,7 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         capability = self._supervisor.capability
         if execution.owner_capability_digest != capability.digest:
             raise KernelError("process_capability_mismatch", "Container未绑定当前Process owner能力")
-        # 第2步：全部计划核对，并在返回前重新取证选择性网络。
+        # 第2步：全部计划核对。
         launch = self._builder.prepare(
             plan,
             checkpoint,
@@ -336,8 +330,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             intent_arguments=intent_arguments,
             secrets=secrets,
             external_roots=external_roots,
-            egress=egress,
-            reattest_network=True,
         )
         # 第3步：启动对象必须对应本次计划、Profile与执行合同。
         if (
@@ -384,7 +376,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         intent_arguments: Mapping[str, JsonValue] | None = None,
         secrets: ResolvedSecretEnvironment | None = None,
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
-        egress: ManagedEgressBinding | None = None,
     ) -> SupervisedContainerProcess:
         """启动一次容器执行并返回它的句柄。
 
@@ -406,7 +397,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             intent_arguments: 批准时冻结的公开调用参数；`None`时以执行合同的JSON作为意图参数。
             secrets: 已解析的Secret；`None`表示没有Secret。
             external_roots: 工作区之外的宿主目录及其访问授权。
-            egress: 选择性网络模式下已取证的出口绑定。
 
         Returns:
             运行中容器的句柄。调用方必须对它`wait`或`aclose`，容器与工作区副本才会被清理。
@@ -429,7 +419,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             intent_arguments=intent_arguments,
             secrets=secrets,
             external_roots=external_roots,
-            egress=egress,
         )
         try:
             if profile.workspace_mode == "snapshot":
@@ -468,7 +457,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
         intent_arguments: Mapping[str, JsonValue] | None = None,
         secrets: ResolvedSecretEnvironment | None = None,
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
-        egress: ManagedEgressBinding | None = None,
         cancel: CancelToken | None = None,
     ) -> ProcessLease:
         """启动一次容器执行并等到终态，返回终态Lease；返回时容器与工作区副本已清理。
@@ -483,7 +471,6 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             intent_arguments: 批准时冻结的公开调用参数；`None`时以执行合同的JSON作为意图参数。
             secrets: 已解析的Secret；`None`表示没有Secret。
             external_roots: 工作区之外的宿主目录及其访问授权。
-            egress: 选择性网络模式下已取证的出口绑定。
             cancel: 被触发后请求停止进程，仍等到终态才返回；`None`表示不提供取消。
 
         Returns:
@@ -502,6 +489,5 @@ class ContainerProcessRuntime(_ContainerProcessObservation):
             intent_arguments=intent_arguments,
             secrets=secrets,
             external_roots=external_roots,
-            egress=egress,
         )
         return await handle.wait(cancel)

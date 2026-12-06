@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 2
-code_revision: aba924677dd7bdac5f2087058b483e3474bffc05
+version: 3
+code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - core
 modules:
@@ -16,12 +16,16 @@ related_adrs:
   - docs/adr/0019-controlled-model-smoke.md
   - docs/adr/0022-bailian-price-validation.md
   - docs/adr/0081-single-coding-agent-product-boundary.md
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
 related_tests:
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
   - tests/smoke/test_interrupt.py
   - tests/agent/test_schemas.py
   - tests/governance/test_product_runtime_convergence.py
+  - tests/governance/test_provider_kind_registry.py
+  - tests/models/test_provider_registry.py
+  - tests/product_config/test_provider_kind_extension.py
 supersedes: []
 ---
 
@@ -210,7 +214,8 @@ flowchart TD
     SmokeCLI --> Runner[smoke/runner.py]
     Runner --> Contracts
     Runner --> ModelContracts[models/contracts.py]
-    Runner --> ModelAdapters[models/openai_chat.py 与 anthropic.py]
+    Runner --> Registry[models/provider_registry.py]
+    Registry --> ModelAdapters[models/openai_chat.py 与 anthropic.py]
     Runner --> Agent[agent/runtime.py]
     Runner --> Session[session/sqlite.py]
     Runner --> Reducer[agent/reducer.py]
@@ -253,7 +258,8 @@ async def run_smoke(
 ```
 
 默认`allow_network=False`。`ProviderFactory`是接收已校验`SmokeConfig`、返回异步上下文管理器的Callable；上下文
-产出满足`ModelProvider`端口的对象。内置工厂只根据`provider`选择OpenAI或Anthropic Adapter，不开放模块名或类名配置。
+产出满足`ModelProvider`端口的对象。内置工厂把`provider`与派生出的连接配置交给
+`models.provider_registry.create_provider`，由注册表选择已登记的Adapter（ADR 0201）；不开放模块名或类名配置。
 
 ### 9.3 执行身份字段
 
@@ -310,8 +316,10 @@ flowchart TD
 
 ## 11. Config到Provider配置的派生
 
-`SmokeConfig.provider_config()`先构造通用`ModelHTTPConfig`，再转换为具体Adapter配置。调用者不能覆盖派生的重试、
-传输或能力字段。
+`SmokeConfig.provider_config()`先组装各协议共用的受限连接字段，再用这种协议登记的配置类
+（`models.config.ProviderKindTraits.config_model`）构造Adapter配置；协议种类的`chat_completions`特征为真时
+多带一个`output_token_parameter`。本包不按协议种类写分支，也不导入具体配置类（ADR 0201）。调用者不能覆盖
+派生的重试、传输或能力字段。
 
 | 派生字段 | 文本 | 工具 | 审批 |
 |---|---:|---:|---:|
@@ -330,7 +338,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     Smoke[SmokeConfig] --> Common[ModelHTTPConfig通用受限值]
-    Common --> Kind{provider}
+    Common --> Kind{provider的特征与注册表}
     Kind -- openai_chat --> OpenAI[OpenAIChatConfig]
     Kind -- anthropic --> Anthropic[AnthropicConfig]
     OpenAI --> ChatSDK[OpenAIChatProvider]
@@ -1410,7 +1418,7 @@ flowchart TB
 |---|---|---|
 | Config与Provider派生 | [`contracts.py`](../../src/harnessix/smoke/contracts.py) | `SmokeConfig`、`provider_config`、`budget` |
 | Report与通过不变量 | [`contracts.py`](../../src/harnessix/smoke/contracts.py) | `SmokeReport`、`validate_pass` |
-| SDK选择 | [`runner.py`](../../src/harnessix/smoke/runner.py) | `_sdk_provider` |
+| SDK选择 | [`runner.py`](../../src/harnessix/smoke/runner.py)、[`models/provider_registry.py`](../../src/harnessix/models/provider_registry.py) | `_create_sdk_provider`、`create_provider` |
 | 固定内存工具 | [`runner.py`](../../src/harnessix/smoke/runner.py) | `_MarkerTool.definitions`、`execute` |
 | 报告计算 | [`runner.py`](../../src/harnessix/smoke/runner.py) | `_report` |
 | 三场景执行与重开 | [`runner.py`](../../src/harnessix/smoke/runner.py) | `_exercise` |
@@ -1418,7 +1426,7 @@ flowchart TB
 | 参数错误隔离 | [`cli.py`](../../src/harnessix/smoke/cli.py) | `_SafeParser.error` |
 | 配置文件读取 | [`cli.py`](../../src/harnessix/smoke/cli.py) | `_read_config` |
 | CLI日志与退出码 | [`cli.py`](../../src/harnessix/smoke/cli.py) | `main` |
-| URL与Provider配置 | [`models/config.py`](../../src/harnessix/models/config.py) | `ModelHTTPConfig`、`OpenAIChatConfig`、`AnthropicConfig` |
+| URL与Provider配置 | [`models/config.py`](../../src/harnessix/models/config.py) | `ModelHTTPConfig`、`OpenAIChatConfig`、`AnthropicConfig`、`ProviderKind`、`PROVIDER_KIND_TRAITS` |
 | Key读取与检查 | [`models/_provider_io.py`](../../src/harnessix/models/_provider_io.py) | `read_key`、`validate_key` |
 | OpenAI协议路径 | [`models/openai_chat.py`](../../src/harnessix/models/openai_chat.py) | `OpenAIChatProvider` |
 | Anthropic协议路径 | [`models/anthropic.py`](../../src/harnessix/models/anthropic.py) | `AnthropicProvider` |
@@ -1676,3 +1684,19 @@ Smoke模块当前实现只有同时满足以下条件，才可维持“当前受
 - 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
   现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
   见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。
+
+## 当前增量：按协议种类的登记派生配置与构造Provider（ADR 0201）
+
+- `ProviderKind`不再在[`contracts.py`](../../src/harnessix/smoke/contracts.py)里定义，改为引用
+  [`models.config`](../../src/harnessix/models/config.py)里唯一的一份；`SmokeConfig.provider`与`SmokeReport.provider`
+  的取值、两份Schema都不变。
+- `SmokeConfig.validate_provider_option`与`provider_config()`查协议种类的静态特征：`chat_completions`为假的协议
+  不得携带`output_token_parameter`，拒绝消息里的称呼取自`display_name`（对`anthropic`仍是“Anthropic 不接受 Chat
+  专属参数”）；配置类取自`config_model`。`provider_config()`的返回类型标注由两个具体类的联合改为
+  `ModelHTTPConfig`，返回的对象不变。
+- [`runner._create_sdk_provider`](../../src/harnessix/smoke/runner.py)改为调用
+  `models.provider_registry.create_provider(config.provider, config.provider_config())`：API Key仍从配置指定的环境
+  变量读取，仍然直连，SDK仍在这一步才导入，未安装时仍抛出`ImportError`并报为`dependency_missing`。
+- 本包不再出现协议种类字面量与具体Adapter，由`tests/governance/test_provider_kind_registry.py`保证；
+  `tests/product_config/test_provider_kind_extension.py::test_smoke_builds_the_config_class_of_the_new_kind`证明新增
+  协议时本包不需要修改。设计见[变更设计](../changes/refactor-provider-kind-registry.md)。

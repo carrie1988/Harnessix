@@ -93,7 +93,6 @@ def build_container_sandbox_profile(
     network: NetworkPolicySnapshot,
     limits: SandboxResourceLimits | None = None,
     run_as: str = "65532:65532",
-    egress_gateway_digest: str | None = None,
     task_dependencies: bool = False,
     workspace_path: str = DEFAULT_CONTAINER_WORKSPACE,
     environment: tuple[tuple[str, str], ...] = (),
@@ -101,15 +100,15 @@ def build_container_sandbox_profile(
     """构造容器Sandbox Profile并算出摘要。
 
     `task_dependencies`、`workspace_path`与`environment`取默认值时不进入摘要，与Profile
-    合同序列化时省略它们的规则一致。
+    合同序列化时省略它们的规则一致。Profile的`egress_gateway_digest`恒为None，None也计入摘要。
 
     Args:
         image: 以`@sha256:`摘要固定的镜像引用。
         workspace_mode: 工作区的挂载方式。
-        network: 网络策略快照。
+        network: 网络策略快照；只接受`none`与`full`模式，`limited`与`restricted`模式的快照
+            不符合Profile合同（合同要求这两种模式带出口网关摘要）。
         limits: 资源上限；为None时用`SandboxResourceLimits`的默认值。
         run_as: 容器内进程的`uid:gid`，两者都不能是 0；缺省`65532:65532`。
-        egress_gateway_digest: 出口网关摘要；选择性网络必须提供，其余模式必须为None。
         task_dependencies: 是否挂载任务依赖目录。
         workspace_path: 工作区在容器内的挂载点。
         environment: 固定的非Secret环境预设，须按名称排序。
@@ -129,7 +128,7 @@ def build_container_sandbox_profile(
         "run_as": run_as,
         "limits": selected_limits.model_dump(mode="json", warnings="error"),
         "network": network.model_dump(mode="json", warnings="error"),
-        "egress_gateway_digest": egress_gateway_digest,
+        "egress_gateway_digest": None,
     }
     if task_dependencies:
         payload["task_dependencies"] = task_dependencies
@@ -144,7 +143,6 @@ def build_container_sandbox_profile(
             run_as=run_as,
             limits=selected_limits,
             network=network,
-            egress_gateway_digest=egress_gateway_digest,
             task_dependencies=task_dependencies,
             workspace_path=workspace_path,
             environment=environment,

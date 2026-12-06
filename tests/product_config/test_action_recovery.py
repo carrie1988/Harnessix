@@ -8,10 +8,10 @@ from uuid import uuid4
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.ids import new_id
 from harnessix.execution.store import SQLiteExecutionPlanStore
+from harnessix.product_actions.action_owner import product_action_runtime_lock
+from harnessix.product_actions.action_recovery import scan_product_action_recovery
+from harnessix.product_actions.action_runtime import open_default_product_action_runtime
 from harnessix.product_config.action_contracts import build_product_action_config
-from harnessix.product_config.action_owner import product_action_runtime_lock
-from harnessix.product_config.action_recovery import scan_product_action_recovery
-from harnessix.product_config.action_runtime import open_default_product_action_runtime
 from harnessix.secrets.provider import SecretMaterial
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import EventDraft, ThreadCreated
@@ -35,7 +35,7 @@ class _NoSecrets:
 def test_product_action_runtime_lock_rejects_competing_process(tmp_path: Path) -> None:
     script = (
         "from pathlib import Path; from harnessix.domain.errors import KernelError; "
-        "from harnessix.product_config.action_owner import product_action_runtime_lock; "
+        "from harnessix.product_actions.action_owner import product_action_runtime_lock; "
         "import sys; "
         "\ntry:\n  with product_action_runtime_lock(Path(sys.argv[1])): pass\n"
         "except KernelError as error:\n  print(error.code)\n  raise SystemExit(0)\n"

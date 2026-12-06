@@ -1,5 +1,6 @@
 """移动过的模块只有一个位置：公共词汇在`harnessix.domain`，Thread模型与归约规则在`harnessix.thread`，
-product_config的功能簇在各自的子包。旧模块名不保留别名，导入旧名直接失败。"""
+原product_config的模块按职责分在`product_config`、`product_state`、`product_actions`、`product_runtime`
+四个包里。旧模块名不保留别名，导入旧名直接失败。"""
 
 from __future__ import annotations
 
@@ -51,10 +52,82 @@ _PRODUCT_CONFIG_SUBPACKAGES = {
         "prepare": "prepare",
     },
 }
+# 这些子包后来随product_config的拆分换了父包（ADR 0203）：
+# `preflight`在`product_runtime`，其余在`product_state`。
+_SUBPACKAGE_PARENTS = {
+    "preflight": "product_runtime",
+    "session_key": "product_state",
+    "state_backup": "product_state",
+    "state_owner": "product_state",
+    "state_restore": "product_state",
+}
 MOVED_PRODUCT_CONFIG_MODULES = {
-    f"harnessix.product_config.{package}_{old}": f"harnessix.product_config.{package}.{member}"
+    f"harnessix.product_config.{package}_{old}": (
+        f"harnessix.{_SUBPACKAGE_PARENTS[package]}.{package}.{member}"
+    )
     for package, members in _PRODUCT_CONFIG_SUBPACKAGES.items()
     for old, member in members.items()
+}
+# product_config按职责拆成四个包（ADR 0203）：下列模块与子包离开`harnessix.product_config`，
+# 只换父包；键是新的父包，值是搬过去的模块名与子包名。没有列出的模块仍在`harnessix.product_config`。
+_SPLIT_PRODUCT_CONFIG_MEMBERS = {
+    "product_state": (
+        "session_key",
+        "state_backup",
+        "state_format",
+        "state_owner",
+        "state_restore",
+    ),
+    "product_actions": (
+        "action_catalog",
+        "action_composition",
+        "action_diagnostics",
+        "action_owner",
+        "action_recovery",
+        "action_runtime",
+        "action_runtime_types",
+        "command_rules",
+        "extension_composition",
+        "host_process_action",
+        "mcp_composition",
+        "native_process",
+        "native_process_text",
+        "native_sandbox",
+        "process_action",
+        "process_command",
+        "process_profile",
+        "process_tool",
+        "sandbox_approval",
+        "skill_composition",
+        "skill_diagnostics",
+        "task_dependencies",
+        "workspace_patch_review",
+        "workspace_patch_source",
+        "workspace_patch_source_contracts",
+        "workspace_rollback",
+    ),
+    "product_runtime": (
+        "agent_context",
+        "cli",
+        "coding_tool_view",
+        "command_ledger",
+        "context_budget",
+        "model_identity",
+        "preflight",
+        "runtime",
+        "server",
+        "working_habits",
+        "wrap_up",
+    ),
+}
+# 搬家时同时改名的模块：旧模块名 → 新模块名。
+_SPLIT_RENAMED_MODULES = {"runtime": "provider_bundle"}
+SPLIT_PRODUCT_CONFIG_MODULES = {
+    f"harnessix.product_config.{member}": (
+        f"harnessix.{package}.{_SPLIT_RENAMED_MODULES.get(member, member)}"
+    )
+    for package, members in _SPLIT_PRODUCT_CONFIG_MEMBERS.items()
+    for member in members
 }
 # Thread的状态模型与归约规则由内核包移入`harnessix.thread`（ADR 0198）；两个模块同时改了名。
 MOVED_THREAD_MODULES = {
@@ -78,8 +151,17 @@ def _module_file(name: str) -> Path:
     return SOURCE / (name.replace(".", "/") + ".py")
 
 
+def _package_init(name: str) -> Path:
+    return SOURCE / name.replace(".", "/") / "__init__.py"
+
+
 def test_current_code_uses_only_the_new_module_names() -> None:
-    old_names = (*MOVED_VOCABULARY_MODULES, *MOVED_PRODUCT_CONFIG_MODULES, *MOVED_THREAD_MODULES)
+    old_names = (
+        *MOVED_VOCABULARY_MODULES,
+        *MOVED_PRODUCT_CONFIG_MODULES,
+        *MOVED_THREAD_MODULES,
+        *SPLIT_PRODUCT_CONFIG_MODULES,
+    )
     old_name = re.compile(
         "|".join(re.escape(name) + r"\b" for name in sorted(old_names, key=len, reverse=True))
     )
@@ -102,3 +184,12 @@ def test_every_moved_module_exists_only_at_its_new_location() -> None:
         for old, current in moved.items():
             assert not _module_file(old).exists(), old
             assert _module_file(current).is_file(), current
+
+
+def test_every_split_product_config_member_exists_only_in_its_new_package() -> None:
+    assert len(SPLIT_PRODUCT_CONFIG_MODULES) == 42
+    for old, current in SPLIT_PRODUCT_CONFIG_MODULES.items():
+        assert not _module_file(old).exists(), old
+        assert not _package_init(old).exists(), old
+        # 搬走的成员要么是单个模块，要么是带`__init__.py`的子包。
+        assert _module_file(current).is_file() or _package_init(current).is_file(), current

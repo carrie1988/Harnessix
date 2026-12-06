@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from harnessix import exec_cli
-from harnessix.product_config.state_owner.owner import product_state_owner
+from harnessix.product_state.state_owner.owner import product_state_owner
 from harnessix.product_ui import cli as product_cli
 from harnessix.product_ui import data_cli
 from harnessix.product_ui.startup_failure import CLEANUP_COMMAND_LABEL

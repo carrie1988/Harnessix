@@ -26,6 +26,7 @@ from harnessix.agent.request_notes import (
     without_request_notes,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.models import ToolDescriptor, utc_now
 from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.models._chat_mapping import build_request
@@ -365,7 +366,9 @@ async def test_requests_only_append_to_the_previous_request(tmp_path: Path):
 
     末尾逐请求说明使服务端缓存停在上一条说明之前；说明进入历史后，每个请求都是上一请求的延伸。
     """
-    provider, store, thread, completed = await run_tool_turn(tmp_path, 8, history_notes=True)
+    provider, store, thread, completed = await run_tool_turn(
+        tmp_path, 8, options=RuntimeOptions(history_notes=True)
+    )
 
     assert all(request.notes_in_history for request in provider.requests)
     for previous, following in zip(provider.requests, provider.requests[1:], strict=False):
@@ -381,7 +384,9 @@ async def test_requests_only_append_to_the_previous_request(tmp_path: Path):
 
 
 async def test_budget_notes_become_history_at_the_checkpoints(tmp_path: Path):
-    provider, _, _, completed = await run_tool_turn(tmp_path, 8, history_notes=True)
+    provider, _, _, completed = await run_tool_turn(
+        tmp_path, 8, options=RuntimeOptions(history_notes=True)
+    )
 
     def notes(request: ModelRequest) -> list[str]:
         return [
@@ -433,7 +438,9 @@ async def test_unattended_turns_are_told_their_limits_before_the_first_request(t
     修改前这类运行的模型收不到任何预算或时间信息：逐请求预算说明只在Provider能估算输入时生成，
     产品的Provider封装不属于这一类（ADR 0132第1.1节）。
     """
-    provider, store, thread, completed = await run_tool_turn(tmp_path, 8, limits_notice=True)
+    provider, store, thread, completed = await run_tool_turn(
+        tmp_path, 8, options=RuntimeOptions(limits_notice=True)
+    )
 
     first = provider.requests[0].history
     assert [item.content.text for item in first] == ["fix the bug", limits_note(completed)]
@@ -461,7 +468,7 @@ async def test_unattended_turns_are_told_their_limits_before_the_first_request(t
 async def test_the_limits_note_keeps_append_only_requests_append_only(tmp_path: Path):
     """稳定前缀的Provider（自托管）：上限说明是Turn开头的一条历史Item，之后的请求仍只追加。"""
     provider, _, _, completed = await run_tool_turn(
-        tmp_path, 8, history_notes=True, limits_notice=True
+        tmp_path, 8, options=RuntimeOptions(history_notes=True, limits_notice=True)
     )
     assert all(request.notes_in_history for request in provider.requests)
     assert [host_notes(request)[0] for request in provider.requests] == [
@@ -476,7 +483,9 @@ async def test_the_limits_note_keeps_append_only_requests_append_only(tmp_path: 
 
 async def test_turns_without_the_switch_get_no_limits_note(tmp_path: Path):
     """交互使用（终端界面）不开启：时限由运行时间检查点负责，用户在场。"""
-    provider, _, _, completed = await run_tool_turn(tmp_path, 8, history_notes=True)
+    provider, _, _, completed = await run_tool_turn(
+        tmp_path, 8, options=RuntimeOptions(history_notes=True)
+    )
     assert not any("fixed limits" in note for r in provider.requests for note in host_notes(r))
     assert limits_note_item_id(completed.turn_id) not in {item.item_id for item in completed.items}
 
@@ -503,7 +512,7 @@ class PhasedView:
 async def test_catalog_notes_are_sent_when_a_tool_view_changes_the_callable_set(tmp_path: Path):
     view = PhasedView()
     provider, store, thread, completed = await run_tool_turn(
-        tmp_path, 3, history_notes=True, model_tool_view=view
+        tmp_path, 3, options=RuntimeOptions(history_notes=True), model_tool_view=view
     )
 
     def catalog_notes(request: ModelRequest) -> list[str]:
@@ -544,7 +553,7 @@ class ReopeningView:
 async def test_reopening_the_full_catalog_after_a_restriction_is_announced(tmp_path: Path):
     """收窄过之后，恢复为全部工具也要说明：上一条说明写的是“直到新的说明替换这份清单”。"""
     provider, _, _, completed = await run_tool_turn(
-        tmp_path, 3, history_notes=True, model_tool_view=ReopeningView()
+        tmp_path, 3, options=RuntimeOptions(history_notes=True), model_tool_view=ReopeningView()
     )
     notes = [
         item.content.text
@@ -575,15 +584,19 @@ async def test_a_view_that_restricts_nothing_sends_the_same_requests_as_no_view(
     for name in ("view", "plain"):
         (tmp_path / name).mkdir()
     with_view, *_ = await run_tool_turn(
-        tmp_path / "view", 3, history_notes=True, model_tool_view=OpenView()
+        tmp_path / "view", 3, options=RuntimeOptions(history_notes=True), model_tool_view=OpenView()
     )
-    without_view, *_ = await run_tool_turn(tmp_path / "plain", 3, history_notes=True)
+    without_view, *_ = await run_tool_turn(
+        tmp_path / "plain", 3, options=RuntimeOptions(history_notes=True)
+    )
     assert texts(with_view) == texts(without_view)
     assert not any("Callable tools" in text for request in texts(with_view) for text in request)
 
 
 async def test_a_turn_without_a_tool_view_gets_no_catalog_note(tmp_path: Path):
-    provider, _, _, completed = await run_tool_turn(tmp_path, 3, history_notes=True)
+    provider, _, _, completed = await run_tool_turn(
+        tmp_path, 3, options=RuntimeOptions(history_notes=True)
+    )
     texts = [
         item.content.text
         for item in provider.requests[-1].history

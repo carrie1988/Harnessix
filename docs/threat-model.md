@@ -703,7 +703,7 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 ## 0.8.4 MCP补充（2026-09-09）
 
 - **新增不受信主体**：第三方MCP Server二进制、协议实现、显示身份、Capability、Tool名称、Description、Annotation、输入/输出Schema、分页Cursor和调用结果；这些数据都不能成为本地Permission或风险事实。
-- **隔离边界**：生产本地Server只能由固定镜像摘要、`ContainerExecutionSpec`和`ContainerSandboxProfile`构造stdio进程；默认禁网，选择性网络必须走受管出口。MCP进程不获得Session、Action Audit、Execution Plan、Secret Store或宿主Docker Socket。
+- **隔离边界**：生产本地Server只能由固定镜像摘要、`ContainerExecutionSpec`和`ContainerSandboxProfile`构造stdio进程；默认禁网，选择性网络（`limited`、`restricted`）没有可执行后端，请求时失败关闭（ADR 0204）。MCP进程不获得Session、Action Audit、Execution Plan、Secret Store或宿主Docker Socket。
 - **目录投毒与TOCTOU**：完整Tool定义和目录形成内容摘要；调用锁内绕过缓存重新获取所有分页，重复Cursor、重复名称、超限、非法Schema或任一摘要变化均在`tools/call`前失败并持久化`schema_changed`。
 - **Schema资源消耗**：JSON Schema仅接受2020-12 object根；外部引用、基址重定义和无界正则关键字失败关闭，Schema、参数和结果分别限制字节、深度、节点及字符串长度。无法解析的本地引用转换为稳定参数错误，不向上泄漏解析器异常。
 - **权限提升**：Description和Annotation只作低信任显示；Effect、Risk、资源、Recovery和Sandbox只能来自宿主`McpTrustedToolPolicy`。模型只看到当前目录中同时存在且已注册到对应`ExtensionActionPort`的Tool。
@@ -792,7 +792,7 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 
 对应源码、流程和测试见[ADR 0079](adr/0079-preflight-and-native-read-port.md)、
 [0.9.1d详细设计](changes/m09-1d-configuration-preflight-windows-read.md)、
-[Product Config模块](modules/product-config.md)、[Tools模块](modules/tools.md)与[Workspace模块](modules/workspace.md)。
+[Product Config模块](modules/product-config.md)、[Product Runtime模块](modules/product-runtime.md)、[Tools模块](modules/tools.md)与[Workspace模块](modules/workspace.md)。
 
 ## 0.9.1e2 Agent Gateway与双账本恢复补充（2026-09-13）
 
@@ -836,9 +836,9 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 - **剩余边界**：e3交付时尚未提供产品启动前全局在途Route扫描、固定Container Process、远端租户身份或自动支持包。前两项已由e4/e5关闭；审批后来源漂移会保守保留Route为`ready`且不产生文件效果，必须创建新提案；统一可靠性统计仍由0.9.3关闭。
 
 实现入口见[`delivery/trusted_action.py`](../src/harnessix/delivery/trusted_action.py)、
-[`product_config/workspace_patch_review.py`](../src/harnessix/product_config/workspace_patch_review.py)、
+[`product_actions/workspace_patch_review.py`](../src/harnessix/product_actions/workspace_patch_review.py)、
 [`artifacts/action_review_store.py`](../src/harnessix/artifacts/action_review_store.py)和
-[`product_config/server.py`](../src/harnessix/product_config/server.py)。攻击与恢复回归见
+[`product_runtime/server.py`](../src/harnessix/product_runtime/server.py)。攻击与恢复回归见
 [`test_trusted_action_patch.py`](../tests/delivery/test_trusted_action_patch.py)及
 [`test_server_and_cli.py`](../tests/product_config/test_server_and_cli.py)。完整合同与时序以
 [0.9.1e详细设计](changes/m09-1e-default-trusted-action-composition.md)为准。
@@ -866,8 +866,8 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 
 源码入口见[`action_codec.py`](../src/harnessix/product_config/action_codec.py)、
 [`action_store.py`](../src/harnessix/product_config/action_store.py)、
-[`action_runtime.py`](../src/harnessix/product_config/action_runtime.py)和
-[`server.py`](../src/harnessix/product_config/server.py)。攻击与恢复回归见
+[`action_runtime.py`](../src/harnessix/product_actions/action_runtime.py)和
+[`server.py`](../src/harnessix/product_runtime/server.py)。攻击与恢复回归见
 [`test_action_config_runtime.py`](../tests/product_config/test_action_config_runtime.py)、
 [`test_action_runtime.py`](../tests/product_config/test_action_runtime.py)、
 [`test_preflight.py`](../tests/product_config/test_preflight.py)与

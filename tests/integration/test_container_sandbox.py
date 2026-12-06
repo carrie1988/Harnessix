@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -65,7 +64,7 @@ async def test_real_container_enforces_read_only_no_network_limits_and_secret_bo
     target.write_text("workspace-content\n", encoding="utf-8")
     target.chmod(0o644)
     probe = probe_container_engine(Path(docker), engine="docker")
-    network = resolve_network_policy(NetworkPolicy(mode="none"), now=datetime.now(UTC))
+    network = resolve_network_policy(NetworkPolicy(mode="none"))
     profile = build_container_sandbox_profile(
         image=image,
         workspace_mode="read_only",
@@ -269,7 +268,7 @@ async def test_real_container_runs_mcp_stdio_with_frozen_sandbox_binding(
     server.chmod(0o644)
 
     probe = probe_container_engine(Path(docker), engine="docker")
-    network = resolve_network_policy(NetworkPolicy(mode="none"), now=datetime.now(UTC))
+    network = resolve_network_policy(NetworkPolicy(mode="none"))
     profile = build_container_sandbox_profile(
         image=image,
         workspace_mode="read_only",

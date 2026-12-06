@@ -17,6 +17,7 @@ from harnessix.agent.compaction_calibration import (
 )
 from harnessix.agent.model_history_runtime import compaction_backed_off
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.context.compaction_runtime_contracts import CompactionTokenWindow
 from harnessix.context.contracts import ContextInspection, ContextLimits
 from harnessix.context.tool_result_view import history_document
@@ -30,8 +31,8 @@ from harnessix.models.contracts import (
     TextDelta,
     TextStarted,
 )
-from harnessix.product_config.agent_context import build_product_agent_context
-from harnessix.product_config.context_budget import product_context_budget
+from harnessix.product_runtime.agent_context import build_product_agent_context
+from harnessix.product_runtime.context_budget import product_context_budget
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import (
     Budget,
@@ -369,7 +370,7 @@ async def test_a_session_compacts_by_real_tokens_not_by_the_byte_estimate(
         final_provider,
         async_context=windowed.context,
         compaction=windowed.compaction,
-        compaction_window=windowed.compaction_window if calibrate else None,
+        options=RuntimeOptions(compaction_window=windowed.compaction_window if calibrate else None),
         summary_provider=summary,
     ) as runtime:
         final = await runtime.run_turn(created.thread_id, "继续修复", request_id="continue")

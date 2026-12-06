@@ -43,7 +43,7 @@ class CompactionTokenWindow:
     估算器按UTF-8字节计，字节与Token之比随内容与线上格式变化；固定比例只在没有观测时使用。
     校准只放宽固定比例换算出的数值，换算后的输入上限不超过max_input_bytes。
 
-    由`product_config.context_budget`在声明窗口时创建；未声明窗口时不存在，Runtime不校准。
+    由`product_runtime.context_budget`在声明窗口时创建；未声明窗口时不存在，Runtime不校准。
 
     Attributes:
         window_tokens: 声明的模型Context窗口，单位是Provider的Token。

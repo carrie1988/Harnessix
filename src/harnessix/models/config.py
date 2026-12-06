@@ -4,14 +4,19 @@ Provider构造时深拷贝并重新校验配置；导出的Schema冻结在`spec/
 `spec/anthropic-config-v1.schema.json`。多数扩展字段取默认值时不进入序列化，已有配置的序列化与恢复
 指纹因此不变。配置只记录API Key所在的环境变量名，不保存凭据。
 
-不负责：按环境选择代理（`models.proxy`）。
+文件末尾是协议种类的唯一定义（`ProviderKind`）与每种协议的静态特征表（`PROVIDER_KIND_TRAITS`）：配置合同、
+配置诊断、配置向导与命令行按特征判断，不比较协议种类的字面量。
+
+不负责：按环境选择代理（`models.proxy`）；按协议种类构造Provider（`models.provider_registry`）。
 """
 
 from __future__ import annotations
 
 import ipaddress
 from collections.abc import Mapping
-from typing import Annotated, Literal, Self
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Annotated, Final, Literal, Self
 from urllib.parse import SplitResult, urlsplit
 
 from pydantic import Field, model_validator
@@ -338,3 +343,74 @@ class AnthropicConfig(ModelHTTPConfig):
     api_key_env: str = Field(default="ANTHROPIC_API_KEY", pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
     # 显式本机HTTP代理；没有注入传输时交给`httpx2.AsyncHTTPTransport(proxy=…)`。None表示直连。
     proxy_url: LoopbackProxyUrl = None
+
+
+# 模型服务端点的协议种类：`openai_chat`是OpenAI Chat Completions及兼容端点（DashScope、DeepSeek、
+# vLLM等），`anthropic`是Anthropic Messages端点。产品配置（`product_config.contracts`）、冒烟验收
+# 配置（`smoke.contracts`）与命令行共用这一份定义。新增一种协议的登记点全部在`harnessix.models`
+# 包内，步骤见`models.provider_registry`的模块说明。
+ProviderKind = Literal["openai_chat", "anthropic"]
+
+
+@dataclass(frozen=True, slots=True)
+class ProviderKindTraits:
+    """一种Provider协议的静态特征。
+
+    配置合同、配置诊断、配置向导与命令行按这里的特征判断，不比较协议种类的字面量，因此新增一种协议时
+    这些调用方不需要改动。本类只保存数据，不导入任何SDK。
+
+    Attributes:
+        display_name: 这种协议在校验错误消息里的称呼，例如`Anthropic`。
+        config_model: 这种协议的连接配置类，是`ModelHTTPConfig`的子类，并且必须像两个内置配置类一样
+            声明`proxy_url`字段：产品装配把显式配置的本机代理写进这个字段。
+        sdk_module: 这种协议依赖的SDK的顶层模块名；配置诊断用它判断SDK是否已经安装。
+        custom_headers_env: 这种协议的SDK读取自定义HTTP Header的环境变量名；进程环境里设置了这个
+            变量时，凭据检查拒绝把API Key交给这个端点。
+        chat_completions: 这种协议是否就是OpenAI Chat Completions线上协议。为真时，端点接受Chat专属
+            选项（输出Token参数名、思考协议、省略`tool_choice`、紧凑工具结果），并适用服务商预设、
+            已知上下文窗口表与`doctor`的端点探测；为假时，这些选项在配置校验中被拒绝，这些功能被跳过。
+    """
+
+    display_name: str
+    config_model: type[ModelHTTPConfig]
+    sdk_module: str
+    custom_headers_env: str
+    chat_completions: bool
+
+
+# 每种协议的静态特征。只读；键的顺序与`ProviderKind`的取值顺序相同。
+PROVIDER_KIND_TRAITS: Final[Mapping[ProviderKind, ProviderKindTraits]] = MappingProxyType(
+    {
+        "openai_chat": ProviderKindTraits(
+            display_name="OpenAI Chat",
+            config_model=OpenAIChatConfig,
+            sdk_module="openai",
+            custom_headers_env="OPENAI_CUSTOM_HEADERS",
+            chat_completions=True,
+        ),
+        "anthropic": ProviderKindTraits(
+            display_name="Anthropic",
+            config_model=AnthropicConfig,
+            sdk_module="anthropic",
+            custom_headers_env="ANTHROPIC_CUSTOM_HEADERS",
+            chat_completions=False,
+        ),
+    }
+)
+# 全部协议种类；顺序就是命令行`--provider-kind`的可选值顺序，也是交互提示里列出的顺序。
+PROVIDER_KINDS: Final[tuple[ProviderKind, ...]] = tuple(PROVIDER_KIND_TRAITS)
+
+
+def provider_kind_traits(kind: ProviderKind) -> ProviderKindTraits:
+    """查出一种协议的静态特征。
+
+    Args:
+        kind: 已通过合同校验的协议种类。
+
+    Returns:
+        `PROVIDER_KIND_TRAITS`中登记的那一条特征。
+
+    Raises:
+        KeyError: `kind`没有登记在`PROVIDER_KIND_TRAITS`中（调用方传入了未经合同校验的值）。
+    """
+    return PROVIDER_KIND_TRAITS[kind]

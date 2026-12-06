@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -258,7 +259,9 @@ async def test_controller_question_rejects_invalid_answer_before_command(
             answer("回答后完成"),
         ]
     )
-    async with AgentRuntime(sessions, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        sessions, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             return InProcessAgentTransport(

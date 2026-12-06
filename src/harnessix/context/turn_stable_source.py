@@ -28,7 +28,7 @@ _MAX_THREADS = 32
 class TurnStableContextSource:
     """把一个来源的观察固定在当前Turn的首个模型步骤上。
 
-    实现`ContextSource`协议；产品装配（`product_config.agent_context`）用它包装Workspace概览来源。
+    实现`ContextSource`协议；产品装配（`product_runtime.agent_context`）用它包装Workspace概览来源。
     记录只在进程内存里，按Thread保存。
     """
 

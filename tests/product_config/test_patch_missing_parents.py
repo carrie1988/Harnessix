@@ -25,7 +25,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalOutcome
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config.action_composition import (
+from harnessix.product_actions.action_composition import (
     build_fixed_product_action_environment,
     build_product_action_composition,
 )

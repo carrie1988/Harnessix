@@ -7,8 +7,8 @@ import json
 from contextlib import contextmanager
 
 from harnessix.delivery.windows_io import WindowsFileOperations
-from harnessix.product_config.session_key.windows_files import WindowsKeyFiles
-from harnessix.product_config.state_backup import operations as backup
+from harnessix.product_state.session_key.windows_files import WindowsKeyFiles
+from harnessix.product_state.state_backup import operations as backup
 
 
 def install_backup_diagnostics(monkeypatch):

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -22,9 +21,15 @@ from harnessix.execution.planner import (
 )
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.sandbox.capabilities import probe_container_engine
-from harnessix.sandbox.container import ContainerCommandBuilder, ManagedEgressBinding
-from harnessix.sandbox.contracts import NetworkDestination, NetworkPolicy
-from harnessix.sandbox.egress import EgressGatewayLimits, egress_gateway_digest
+from harnessix.sandbox.container import ContainerCommandBuilder
+from harnessix.sandbox.contracts import (
+    ContainerSandboxProfile,
+    NetworkDestination,
+    NetworkPolicy,
+    NetworkPolicySnapshot,
+    container_sandbox_profile_digest,
+    network_policy_snapshot_digest,
+)
 from harnessix.sandbox.network import resolve_network_policy
 from harnessix.sandbox.planner import build_container_command, build_container_sandbox_profile
 from harnessix.secrets.provider import (
@@ -35,7 +40,7 @@ from harnessix.secrets.provider import (
 from harnessix.workspace.contracts import WorkspaceResourceRequest
 from harnessix.workspace.snapshot import capture_workspace_snapshot
 
-NOW = datetime(2026, 9, 8, tzinfo=UTC)
+IMAGE = "sha256:" + "a" * 64
 
 
 def _runner(argv, timeout):
@@ -55,35 +60,44 @@ def _inspect(argv, timeout):
     return subprocess.CompletedProcess(argv, completed.returncode, completed.stdout.encode(), b"")
 
 
-def _fixtures(root: Path, mode="none"):
-    engine = Path(sys.executable)
-    probe = probe_container_engine(engine, engine="docker", runner=_runner)
-    if mode in {"limited", "restricted"}:
-        policy = NetworkPolicy(
-            mode=mode,
-            destinations=(
-                NetworkDestination(
-                    kind="domain",
-                    value="packages.example.com",
-                    protocol="https",
-                    ports=(443,),
-                ),
-            ),
-        )
-        network = resolve_network_policy(policy, resolver=lambda _: ("93.184.216.34",), now=NOW)
-    else:
-        network = resolve_network_policy(NetworkPolicy(mode=mode), now=NOW)
-    gateway_digest = (
-        egress_gateway_digest(network, EgressGatewayLimits())
-        if mode in {"limited", "restricted"}
-        else None
+def _limited_network_profile() -> ContainerSandboxProfile:
+    """手工构造一份`limited`模式的Profile。
+
+    规划函数不再生成选择性模式的快照与Profile，但两份合同仍接受这种写法，
+    所以运行时必须自己拒绝它。合同要求选择性Profile带出口网关摘要，这里给一个固定值。
+    """
+    policy = NetworkPolicy(
+        mode="limited",
+        destinations=(
+            NetworkDestination(kind="cidr", value="8.8.8.0/24", protocol="https", ports=(443,)),
+        ),
     )
-    profile = build_container_sandbox_profile(
-        image="sha256:" + "a" * 64,
+    network = NetworkPolicySnapshot(
+        policy=policy,
+        digest=network_policy_snapshot_digest(NetworkPolicySnapshot.model_construct(policy=policy)),
+    )
+    candidate = ContainerSandboxProfile.model_construct(
+        image=IMAGE, workspace_mode="read_write", network=network, egress_gateway_digest="e" * 64
+    )
+    return ContainerSandboxProfile(
+        image=IMAGE,
         workspace_mode="read_write",
         network=network,
-        egress_gateway_digest=gateway_digest,
+        egress_gateway_digest="e" * 64,
+        digest=container_sandbox_profile_digest(candidate),
     )
+
+
+def _fixtures(root: Path, profile: ContainerSandboxProfile | None = None):
+    engine = Path(sys.executable)
+    probe = probe_container_engine(engine, engine="docker", runner=_runner)
+    if profile is None:
+        profile = build_container_sandbox_profile(
+            image=IMAGE,
+            workspace_mode="read_write",
+            network=resolve_network_policy(NetworkPolicy(mode="none")),
+        )
+    mode = profile.network.policy.mode
     snapshot = capture_workspace_snapshot(
         root,
         resources=(
@@ -235,9 +249,9 @@ def test_container_rechecks_workspace_environment_profile_and_approval(tmp_path:
         assert workspace.value.code == "execution_plan_stale"
 
 
-def test_selective_network_fails_without_matching_internal_gateway(tmp_path: Path) -> None:
+def test_selective_network_profile_is_refused_before_launch(tmp_path: Path) -> None:
     (tmp_path / "main.py").write_text("before", encoding="utf-8")
-    engine, probe, profile, command, plan = _fixtures(tmp_path, mode="limited")
+    engine, probe, profile, command, plan = _fixtures(tmp_path, _limited_network_profile())
     provider = EnvironmentSecretProvider(
         (EnvironmentSecretSource("registry", "7", "HOST_TOKEN"),),
         environment={"HOST_TOKEN": "secret-canary-value"},
@@ -245,7 +259,7 @@ def test_selective_network_fails_without_matching_internal_gateway(tmp_path: Pat
     with resolve_secret_environment(
         plan.secrets, provider, platform=plan.workspace.platform
     ) as secret:
-        with pytest.raises(KernelError) as missing:
+        with pytest.raises(KernelError) as refused:
             ContainerCommandBuilder(engine, probe, inspect_runner=_inspect).prepare(
                 plan,
                 None,
@@ -255,28 +269,39 @@ def test_selective_network_fails_without_matching_internal_gateway(tmp_path: Pat
                 environment={"LANG": "C"},
                 secrets=secret,
             )
-        assert missing.value.code == "network_policy_unenforceable"
+    assert refused.value.code == "network_policy_unenforceable"
 
-        binding = ManagedEgressBinding(
-            network_name="harnessix-internal-123456789abc",
-            proxy_url="http://harnessix-egress:8080",
-            policy_digest=profile.network.digest,
-            gateway_digest=profile.egress_gateway_digest,
-            internal_network_attestation="d" * 64,
+
+def test_profile_planner_refuses_a_selective_network_snapshot() -> None:
+    with pytest.raises(KernelError) as refused:
+        build_container_sandbox_profile(
+            image=IMAGE,
+            workspace_mode="read_write",
+            network=_limited_network_profile().network,
         )
-        launch = ContainerCommandBuilder(engine, probe, inspect_runner=_inspect).prepare(
-            plan,
-            None,
-            profile,
-            workspace=tmp_path,
-            command=command,
-            environment={"LANG": "C"},
-            secrets=secret,
-            egress=binding,
-        )
-        assert launch.materialize_environment()["HTTPS_PROXY"] == binding.proxy_url
-        assert launch.materialize_environment()["NO_PROXY"] == ""
-    assert binding.network_name in launch.argv
+    assert refused.value.code == "sandbox_profile_invalid"
+
+
+def test_profile_digest_still_covers_the_empty_gateway_field() -> None:
+    # Profile摘要进入已批准的计划；摘要载荷里的`egress_gateway_digest: null`不能丢。
+    network = resolve_network_policy(NetworkPolicy(mode="none"))
+    image = "registry.example/harnessix/tests@sha256:" + "a" * 64
+
+    plain = build_container_sandbox_profile(
+        image=image, workspace_mode="read_write", network=network
+    )
+    extended = build_container_sandbox_profile(
+        image=image,
+        workspace_mode="snapshot",
+        network=network,
+        task_dependencies=True,
+        workspace_path="/testbed",
+        environment=(("LANG", "C.UTF-8"),),
+    )
+
+    assert plain.egress_gateway_digest is None
+    assert plain.digest == "284fb223b03cd33b8cd24a2ad2888fbf8654e25750ff478a79ea29854ee3bf09"
+    assert extended.digest == "3bf5bac8f86175c178e480042aeb57fd809befae0c500ce243fb55001aba5f07"
 
 
 def test_execution_plan_v2_round_trips_through_durable_store(tmp_path: Path) -> None:

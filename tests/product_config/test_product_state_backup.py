@@ -17,9 +17,9 @@ from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_config import server as product
-from harnessix.product_config.runtime import build_provider_bundle
-from harnessix.product_config.state_owner.owner import product_state_owner, state_owner_anchor
+from harnessix.product_runtime import server as product
+from harnessix.product_runtime.provider_bundle import build_provider_bundle
+from harnessix.product_state.state_owner.owner import product_state_owner, state_owner_anchor
 from harnessix.sdk.agent_client import AgentClient, InProcessAgentTransport
 from tests.agent.helpers import answer
 from tests.artifacts.helpers import step
@@ -93,7 +93,7 @@ async def test_complete_authenticated_backup_preserves_all_stores_artifact_and_b
     complete_state,
     tmp_path,
 ):
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -134,7 +134,7 @@ async def test_complete_authenticated_backup_preserves_all_stores_artifact_and_b
 
 @pytest.mark.parametrize("damage", ["blob", "event", "artifact", "schema", "unknown-file"])
 async def test_damaged_source_never_publishes_backup(complete_state, tmp_path, damage):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, prepared = complete_state
     if damage == "blob":
@@ -159,7 +159,7 @@ async def test_untrusted_modified_bundle_is_rejected_without_changing_current_st
     complete_state,
     tmp_path,
 ):
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -175,7 +175,7 @@ async def test_untrusted_modified_bundle_is_rejected_without_changing_current_st
 
 
 async def test_missing_source_root_keeps_independent_backup_trust(complete_state, tmp_path):
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -189,7 +189,7 @@ async def test_missing_source_root_keeps_independent_backup_trust(complete_state
 
 
 async def test_backup_does_not_overwrite_destination_or_bypass_live_owner(complete_state, tmp_path):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, _ = complete_state
     destination = tmp_path / "backup"
@@ -206,7 +206,7 @@ async def test_backup_does_not_overwrite_destination_or_bypass_live_owner(comple
 async def test_backup_rejects_busy_database_without_model_or_recovery_effects(
     complete_state, tmp_path
 ):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, _ = complete_state
     with sqlite3.connect(root / "execution-plans.db") as writer:
@@ -218,7 +218,7 @@ async def test_backup_rejects_busy_database_without_model_or_recovery_effects(
 
 
 async def test_source_blob_change_after_copy_is_not_published(complete_state, tmp_path):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, prepared = complete_state
     digest = sorted(prepared.blobs)[0]
@@ -237,7 +237,7 @@ async def test_repeated_cancel_settles_original_writer_before_owner_release(
     complete_state,
     tmp_path,
 ):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, _ = complete_state
     reached, release = threading.Event(), threading.Event()
@@ -276,7 +276,7 @@ async def test_repeated_cancel_settles_original_writer_before_owner_release(
     "phase", ["backup.after_quiet", "backup.after_receipt", "backup.after_publish"]
 )
 async def test_backup_failure_windows_have_unambiguous_publication(complete_state, tmp_path, phase):
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -297,7 +297,7 @@ async def test_backup_failure_windows_have_unambiguous_publication(complete_stat
 
 
 async def test_valid_backup_requires_original_external_receipt(complete_state, tmp_path):
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -311,9 +311,9 @@ async def test_valid_backup_requires_original_external_receipt(complete_state, t
 
 
 async def test_wrong_current_key_is_rejected_without_resigning_backup(complete_state, tmp_path):
-    from harnessix.product_config.session_key.binding import open_product_session_binding
-    from harnessix.product_config.state_backup.files import create_private_tree
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.session_key.binding import open_product_session_binding
+    from harnessix.product_state.state_backup.files import create_private_tree
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -340,8 +340,8 @@ async def test_sqlite_backup_includes_committed_wal_without_copying_sidecars(
 ):
     from uuid import UUID
 
-    from harnessix.product_config.session_key.binding import open_product_session_binding
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.session_key.binding import open_product_session_binding
+    from harnessix.product_state.state_backup.operations import backup_product_state
     from harnessix.session.sqlite import SQLiteSessionStore
     from harnessix.thread.models import EventDraft, ThreadArchived
     from tests.agent.test_publication import protected
@@ -375,8 +375,8 @@ async def test_readonly_connection_closing_during_sidecar_inventory_is_safe(
     tmp_path,
     monkeypatch,
 ):
-    from harnessix.product_config.state_backup.files import PrivateStateTree
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.files import PrivateStateTree
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     if os.name == "nt":
         from tests.product_config.windows_backup_diagnostics import install_backup_diagnostics
@@ -413,7 +413,7 @@ async def test_optional_actual_process_receipt_and_output_are_backed_up(complete
     from harnessix.execution.store import SQLiteExecutionPlanStore
     from harnessix.processes.supervision_planner import build_process_spec
     from harnessix.processes.supervisor import PosixProcessSupervisor, WindowsProcessSupervisor
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
@@ -471,11 +471,11 @@ async def test_raw_receipt_backup_and_restore_keep_signed_bytes(
     )
     from harnessix.processes.supervision_planner import build_process_spec
     from harnessix.processes.supervisor import PosixProcessSupervisor, WindowsProcessSupervisor
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     if os.name == "nt":
         from tests.processes.test_windows_supervisor import _plan
@@ -563,7 +563,7 @@ async def test_raw_receipt_backup_and_restore_keep_signed_bytes(
 
 @pytest.mark.parametrize("budget", [0.0, -1.0, float("inf"), float("nan"), 301.0])
 async def test_invalid_budget_is_rejected_before_any_state_creation(tmp_path, budget):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     with pytest.raises(KernelError) as error:
         await backup_product_state(tmp_path / "state", tmp_path / "backup", budget_seconds=budget)
@@ -593,7 +593,7 @@ async def test_cli_backup_and_verify_use_real_root_without_secret_output(
 
 
 async def test_backup_never_writes_original_key_into_managed_workspace(complete_state, tmp_path):
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, _ = complete_state
     with pytest.raises(KernelError) as error:
@@ -628,7 +628,7 @@ async def test_receipt_collision_preserves_original_trust_record(
 ):
     from uuid import UUID
 
-    from harnessix.product_config.state_backup import operations as state_backup
+    from harnessix.product_state.state_backup import operations as state_backup
 
     root, _ = complete_state
     monkeypatch.setattr(state_backup, "uuid4", lambda: UUID(int=19))
@@ -644,7 +644,7 @@ async def test_receipt_collision_preserves_original_trust_record(
 async def test_timeout_cleans_own_candidate_and_releases_original_owner(complete_state, tmp_path):
     import time
 
-    from harnessix.product_config.state_backup.operations import backup_product_state
+    from harnessix.product_state.state_backup.operations import backup_product_state
 
     root, _ = complete_state
 
@@ -664,7 +664,7 @@ async def test_timeout_cleans_own_candidate_and_releases_original_owner(complete
 async def test_publication_confirmation_loss_preserves_published_backup_and_receipt(
     complete_state, tmp_path, monkeypatch
 ):
-    from harnessix.product_config.state_backup import operations as state_backup
+    from harnessix.product_state.state_backup import operations as state_backup
 
     root, _ = complete_state
     publish = state_backup.publish_tree

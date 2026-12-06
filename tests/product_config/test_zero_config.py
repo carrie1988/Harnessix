@@ -15,12 +15,12 @@ from harnessix.context.contracts import ContextBuildInput
 from harnessix.domain.cancellation import CancelToken
 from harnessix.product_config.action_codec import load_product_action_config
 from harnessix.product_config.action_contracts import build_product_action_config
-from harnessix.product_config.agent_context import build_product_agent_context
 from harnessix.product_config.zero_config import (
     ZERO_CONFIG_ENVIRONMENT,
     zero_config_action_config,
     zero_config_shell,
 )
+from harnessix.product_runtime.agent_context import build_product_agent_context
 from harnessix.sandbox.native_contracts import HostSandboxProbeV2
 from harnessix.sandbox.native_probe import probe_native_sandbox
 

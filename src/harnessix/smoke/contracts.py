@@ -9,17 +9,14 @@ from pydantic import ConfigDict, Field, field_validator, model_validator
 from harnessix.domain.errors import FailureCategory
 from harnessix.domain.models import ContractModel
 from harnessix.models.config import (
-    AnthropicConfig,
     ChatCapabilities,
     ModelHTTPConfig,
-    OpenAIChatConfig,
+    ProviderKind,
+    provider_kind_traits,
 )
 from harnessix.models.contracts import ResponseFailed
 from harnessix.thread.models import Budget, TurnStatusV18
 
-# 受验的 Provider 协议族：`openai_chat`（OpenAI 兼容的 Chat Completions）或 `anthropic`
-# （Anthropic Messages）。配置与报告共用。
-ProviderKind = Literal["openai_chat", "anthropic"]
 # 验收场景：text只要求模型原样输出固定标记；tool要求调用一次内存工具并输出它返回的标记；
 # approval在tool之上要求先审批，并验证重新打开Session库后能提交审批并继续。
 Scenario = Literal["text", "tool", "approval"]
@@ -42,13 +39,14 @@ SmokeReason = Literal[
 # `harnessix model-smoke --config`读取的验收配置，由用户编写，交给run_smoke使用。
 # 采用strict模式：字段不做类型转换。凭据只以环境变量名出现（api_key_env），值不进入配置。
 # 各上限固定收紧：单次输出最多512 Token、Turn最多8192 Token、期限最多60秒。
-# 校验器保证：base_url通过端点URL校验；Anthropic不带Chat专属参数。
+# 校验器保证：base_url通过端点URL校验；不是Chat Completions协议的配置（例如Anthropic）不带Chat
+# 专属参数。
 class SmokeConfig(ContractModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     # 配置合同版本，固定为 `harnessix.model-smoke-config/v1`。
     spec_version: Literal["harnessix.model-smoke-config/v1"] = "harnessix.model-smoke-config/v1"
-    # 受验的 Provider 协议族。
+    # 受验的 Provider 协议种类，取值见 `models.config.ProviderKind`。
     provider: ProviderKind
     # Provider 的基础端点 URL，至多 2048 个字符，规则见 `validate_url`。
     base_url: str = Field(max_length=2048)
@@ -65,7 +63,8 @@ class SmokeConfig(ContractModel):
     max_tokens: int = Field(default=8192, ge=1, le=8192)
     # Provider 请求总期限与 Turn 时限，单位秒，大于 0 且不超过 60，默认 30。
     timeout_seconds: float = Field(default=30, gt=0, le=60, allow_inf_nan=False)
-    # OpenAI 兼容平台使用的输出上限参数名；None 时用 `max_completion_tokens`。Anthropic 不得设置。
+    # OpenAI 兼容平台使用的输出上限参数名；None 时用 `max_completion_tokens`。不是 Chat Completions
+    # 协议的配置（例如 Anthropic）不得设置。
     output_token_parameter: Literal["max_completion_tokens", "max_tokens"] | None = None
 
     @field_validator("base_url")
@@ -76,23 +75,25 @@ class SmokeConfig(ContractModel):
 
     @model_validator(mode="after")
     def validate_provider_option(self) -> Self:
-        """`output_token_parameter`是Chat Completions专属参数，Anthropic配置不得携带。"""
-        if self.provider == "anthropic" and self.output_token_parameter is not None:
-            raise ValueError("Anthropic 不接受 Chat 专属参数")
+        """`output_token_parameter`是Chat Completions专属参数，其他协议的配置不得携带。"""
+        traits = provider_kind_traits(self.provider)
+        if not traits.chat_completions and self.output_token_parameter is not None:
+            raise ValueError(f"{traits.display_name} 不接受 Chat 专属参数")
         return self
 
-    def provider_config(self) -> OpenAIChatConfig | AnthropicConfig:
+    def provider_config(self) -> ModelHTTPConfig:
         """转成对应Provider的运行配置。
 
         验收只发一次尝试、不重试；只有非text场景声明工具调用能力，且不并行；请求、响应、
-        帧与分块数的上限按验收场景固定。OpenAI Chat未指定输出Token参数时用
-        `max_completion_tokens`。
+        帧与分块数的上限按验收场景固定。Chat Completions协议未指定输出Token参数时用
+        `max_completion_tokens`；其他协议只有共用的连接字段。
 
         固定值：单次读写期限取 `timeout_seconds` 与 10 秒中较小者；请求体至多 64 KiB，响应至多
         512 KiB，单帧至多 64 KiB，流分块至多 2048 个。
 
         Returns:
-            `provider` 为 `openai_chat` 时为 `OpenAIChatConfig`，否则为 `AnthropicConfig`。
+            `provider` 这种协议自己的配置类的实例（`ProviderKindTraits.config_model`）：
+            `openai_chat` 为 `OpenAIChatConfig`，`anthropic` 为 `AnthropicConfig`。
         """
         common = ModelHTTPConfig(
             base_url=self.base_url,
@@ -111,12 +112,12 @@ class SmokeConfig(ContractModel):
             max_frame_bytes=65536,
             max_chunks=2048,
         ).model_dump()
-        if self.provider == "openai_chat":
-            return OpenAIChatConfig(
-                **common,
-                output_token_parameter=self.output_token_parameter or "max_completion_tokens",
+        traits = provider_kind_traits(self.provider)
+        if traits.chat_completions:
+            common["output_token_parameter"] = (
+                self.output_token_parameter or "max_completion_tokens"
             )
-        return AnthropicConfig(**common)
+        return traits.config_model(**common)
 
     def budget(self) -> Budget:
         """本场景的Turn预算：text一步，tool与approval两步，每步至多一次工具调用。

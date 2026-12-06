@@ -243,7 +243,7 @@ def sandbox_reserved_environment_problem(name: str) -> str | None:
 class NativeSandboxFacts:
     """推导一份沙箱策略所需的全部本机事实；路径必须已解析符号链接。
 
-    由`product_config.native_sandbox`在每次探测或启动命令前收集，交给
+    由`product_actions.native_sandbox`在每次探测或启动命令前收集，交给
     `build_native_sandbox_policy`；单独成类是为了让推导保持确定性、测试可以直接构造事实。
     创建后不可变。
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from harnessix.product_config.command_rules import (
+from harnessix.product_actions.command_rules import (
     read_only_paths,
     rule_label,
     rule_matches,

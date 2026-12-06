@@ -19,11 +19,11 @@ from harnessix.models._anthropic_mapping import build_request as build_anthropic
 from harnessix.models._chat_mapping import build_request as build_chat_request
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.contracts import ModelRequest
-from harnessix.product_config.agent_context import (
+from harnessix.product_runtime.agent_context import (
     CODING_INSTRUCTIONS_VERSION,
     build_product_agent_context,
 )
-from harnessix.product_config.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
+from harnessix.product_runtime.context_budget import PRODUCT_CONTEXT_INPUT_LIMIT_UTF8_BYTES
 from harnessix.product_ui.turn_budget import PRODUCT_TURN_BUDGET
 from harnessix.secrets.publication import MAX_SCAN_BYTES
 from harnessix.session.sqlite import SQLiteSessionStore

@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent_cli import ThinAgentCLI
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -137,7 +138,9 @@ async def test_thin_cli_drives_question_and_preserves_model_transcript(tmp_path:
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         service = AgentApplicationService(
             runtime,
             store,

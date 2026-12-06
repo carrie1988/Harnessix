@@ -46,7 +46,7 @@ def cancelled_turn_notice_payloads(
 ) -> list[EventPayload]:
     """Thread最近一轮由用户取消、且新Turn不是重试它时返回说明事件；否则为空。
 
-    调用方（`AgentRuntime._accept`）在追加新Turn之前调用，并把这些事件与`TurnStarted`、用户消息
+    调用方（`TurnAdmission.accept`）在追加新Turn之前调用，并把这些事件与`TurnStarted`、用户消息
     Item放在同一事务中追加，所以说明紧跟用户输入。
 
     Args:

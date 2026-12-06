@@ -1,14 +1,13 @@
-"""内核协作者共用的显式依赖：行为选项（`RuntimeOptions`），以及端口与提交方法（`KernelServices`）。
+"""内核协作者共用的显式依赖：端口、行为选项与提交方法（`KernelServices`）。
 
-`AgentRuntime`把职责分给多个协作者：压缩（`CompactionCoordinator`）、请求组装
-（`ModelRequestBuilder`）、模型采样（`ModelSampler`、`ModelStepCloser`）、工具执行
-（`ToolCallExecutor`）、Turn终结（`TurnFinisher`）与宿主说明（`HostNoticePublisher`）。它们需要
-同一批端口（Session、Provider、工具入口、Trusted Action协调器、Artifact发布与核对、公开输出保护、
-Context Planner），以及同一套提交事实的方法。这些依赖集中在本模块、按公开名字提供，协作者之间
-因此不必互相读取对方或`AgentRuntime`的私有成员。
+`AgentRuntime`把职责分给多个协作者（清单见`runtime_assembly`模块）。它们需要同一批端口（Session、
+Provider、工具入口、Trusted Action协调器、Artifact发布与核对、公开输出保护、Context Planner）、
+同一份行为选项（`RuntimeOptions`），以及同一套提交事实的方法。这些依赖集中在本模块、按公开名字
+提供，协作者之间因此不必互相读取对方或`AgentRuntime`的私有成员。
 
-本模块不负责：校验构造参数（`AgentRuntime.__init__`与`runtime_configuration`模块）、Turn的调度与
-状态机，也不保存任何随Turn变化的调度状态；那些状态各自归唯一使用它的协作者所有。
+本模块不负责：校验构造参数（`runtime_assembly`、`runtime_configuration`与`runtime_options`模块）、
+Turn的调度与状态机，也不保存任何随Turn变化的调度状态：Thread锁表、正在执行的Turn表与增量订阅者
+归`RuntimeState`所有，其余状态各自归唯一使用它的协作者所有。
 """
 
 from __future__ import annotations
@@ -19,22 +18,18 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.completion_guard import CompletionGuardMode
 from harnessix.agent.ports import ScopedToolRuntime, ToolRuntime, ToolStepNoticeSource
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.session_baseline import WorkspaceChangeObserver
 from harnessix.agent.telemetry import KernelTelemetry
 from harnessix.agent.tool_catalog import ToolCatalog
 from harnessix.agent.trusted_action_runtime import TrustedActionSessionRuntime
-from harnessix.agent.turn_budget_compaction import STOP_ON_UNKNOWN_USAGE, UnknownUsagePolicy
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
     ArtifactReferenceVerifier,
 )
-from harnessix.context.compaction_runtime_contracts import (
-    CompactionRuntimeConfig,
-    CompactionTokenWindow,
-)
+from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.context.ports import AsyncContextPlanner, ContextPlanner
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.domain.cancellation import CancelToken
@@ -50,47 +45,18 @@ from harnessix.thread.models import (
     TurnStatus,
 )
 
-# 取得某个Thread的Runtime锁；同一Thread总是返回同一把锁，由`AgentRuntime`登记和持有。
+# 取得某个Thread的Runtime锁；同一Thread总是返回同一把锁，由`RuntimeState`登记和持有。
 type ThreadLockFactory = Callable[[UUID], asyncio.Lock]
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RuntimeOptions:
-    """`AgentRuntime`构造时确定、此后不变的行为选项；每个字段对应构造函数的一个同义参数。
-
-    值已经过`AgentRuntime.__init__`校验，这里不再校验。默认值与构造函数的默认值相同：
-    不传任何选项时内核保持最保守的行为。
-    """
-
-    # 是否注册内置的`ask_user`工具并接受提问回答；默认关闭，关闭时`reply_question`一律拒绝。
-    questions_enabled: bool = False
-    # 是否注册内置的`update_plan`工具并由内核原子发布计划；默认关闭。
-    planning_enabled: bool = False
-    # 一步内并行执行的只读工具调用上限（1到16）；默认4。
-    max_parallel_tools: int = 4
-    # 是否按工具Schema还原被字符串化的数组/对象参数；默认保持Provider给出的原样参数。
-    normalize_stringified_arguments: bool = False
-    # 完成守卫模式：不像完成的纯文本回复改为补发继续提示；默认"off"，照常完成。
-    completion_guard: CompletionGuardMode = "off"
-    # 已有尝试未完整报回用量时是否按预留额继续发起请求；默认停止，避免在费用不明时继续花钱。
-    unknown_usage: UnknownUsagePolicy = STOP_ON_UNKNOWN_USAGE
-    # 是否在回复被输出上限截断等可恢复情况下补发提示继续；默认关闭，按原错误失败。
-    recover_truncated_replies: bool = False
-    # 预算与目录的宿主说明是否落为历史Item（请求只追加，ADR 0132）；默认关闭，逐请求附加。
-    history_notes: bool = False
-    # 是否在Turn开头向模型说明时限与调用上限（ADR 0180，无人值守运行开启）；默认关闭。
-    limits_notice: bool = False
-    # 模型窗口的Token声明；提供时压缩触发点与Context输入上限按真实输入Token校准，默认None不校准。
-    compaction_window: CompactionTokenWindow | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class KernelServices:
     """一个`AgentRuntime`实例里所有协作者共用的端口、长期助手和提交方法。
 
-    生命周期：`AgentRuntime.__init__`完成全部校验后创建一次，随Runtime存续；字段此后不再替换。
+    生命周期：`assemble_runtime`（由`AgentRuntime.__init__`调用）完成全部校验后创建一次，随Runtime
+    存续；字段此后不再替换。
     所有权：端口对象由宿主注入并由宿主关闭；本对象只引用它们。Thread锁表、活跃Turn表和增量
-    订阅者归`AgentRuntime`所有，这里只持有访问它们的三个回调（`thread_lock`、`active_token`、
+    订阅者归`RuntimeState`所有，这里只持有访问它们的三个回调（`thread_lock`、`active_token`、
     `emit_delta`）。本对象不保存任何随Turn变化的调度状态。
     并发：字段只读，可在任意Task中使用。提交方法在内部取对应Thread的锁，调用方不得已持有
     该锁（锁不可重入）。
@@ -142,7 +108,7 @@ class KernelServices:
     session_baseline: WorkspaceChangeObserver | None
     # 自动压缩配置（构造时的深拷贝）；None表示不压缩。
     compaction: CompactionRuntimeConfig | None
-    # 构造时确定的行为选项（见`RuntimeOptions`）。
+    # 构造时确定、已经校验并归一的行为选项（见`RuntimeOptions`与`validated_runtime_options`）。
     options: RuntimeOptions
 
     async def commit(

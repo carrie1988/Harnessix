@@ -35,13 +35,13 @@ from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.execution.versioned_contracts import ExecutionPlanV3
 from harnessix.processes.supervision_contracts import ProcessLease
 from harnessix.processes.supervision_store import SQLiteProcessLeaseStore
-from harnessix.product_config.state_backup import records, validation
-from harnessix.product_config.state_backup.contracts import (
+from harnessix.product_state.state_backup import records, validation
+from harnessix.product_state.state_backup.contracts import (
     PROCESS_DATABASE,
     ephemeral_state_file,
     state_directory_allowed,
 )
-from harnessix.product_config.state_backup.files import PrivateStateTree
+from harnessix.product_state.state_backup.files import PrivateStateTree
 from harnessix.session.maintenance_io import MaintenanceIOControl
 from harnessix.trusted_actions.contracts import build_trusted_tool_binding
 from harnessix.trusted_actions.store import SQLiteActionAuditStore
@@ -852,11 +852,11 @@ def test_new_readers_preserve_control_exception_during_last_chunk(
 async def test_new_and_old_history_backup_verify_restore_preserves_original_bytes(
     complete_state, tmp_path: Path
 ) -> None:
-    from harnessix.product_config.state_backup.operations import (
+    from harnessix.product_state.state_backup.operations import (
         backup_product_state,
         verify_product_backup,
     )
-    from harnessix.product_config.state_restore.operations import restore_product_state
+    from harnessix.product_state.state_restore.operations import restore_product_state
 
     root, old_prepared = complete_state
     snapshot, blobs = _snapshot()

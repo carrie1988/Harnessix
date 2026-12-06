@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import subprocess
 import sys
 from collections.abc import Sequence
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
 
 import pytest
 from pydantic import JsonValue
@@ -28,17 +25,9 @@ from harnessix.sandbox.container import ContainerCommandBuilder
 from harnessix.sandbox.contracts import (
     ContainerExecutionSpec,
     ContainerSandboxProfile,
-    ManagedEgressBinding,
-    NetworkDestination,
     NetworkPolicy,
 )
-from harnessix.sandbox.egress import EgressGatewayLimits, egress_gateway_digest
 from harnessix.sandbox.network import resolve_network_policy
-from harnessix.sandbox.network_isolation import (
-    GATEWAY_LABEL,
-    POLICY_LABEL,
-    attest_internal_network,
-)
 from harnessix.sandbox.planner import (
     build_container_command,
     build_container_execution,
@@ -69,7 +58,6 @@ def _execution_plan(
     root: Path,
     supervisor: PosixProcessSupervisor,
     *,
-    mode: Literal["none", "limited"] = "none",
     intent_arguments: dict[str, JsonValue] | None = None,
 ) -> tuple[
     tuple[ContainerEngineProbe, ContainerSandboxProfile],
@@ -77,34 +65,10 @@ def _execution_plan(
     ExecutionPlanV2,
 ]:
     probe = probe_container_engine(Path(sys.executable), engine="docker", runner=_probe_runner)
-    if mode == "limited":
-        policy = NetworkPolicy(
-            mode="limited",
-            destinations=(
-                NetworkDestination(
-                    kind="domain",
-                    value="packages.example.com",
-                    protocol="https",
-                    ports=(443,),
-                ),
-            ),
-        )
-        network = resolve_network_policy(
-            policy,
-            resolver=lambda _: ("93.184.216.34",),
-            now=datetime(2026, 9, 8, tzinfo=UTC),
-        )
-        gateway_digest = egress_gateway_digest(network, EgressGatewayLimits())
-    else:
-        network = resolve_network_policy(
-            NetworkPolicy(mode="none"), now=datetime(2026, 9, 8, tzinfo=UTC)
-        )
-        gateway_digest = None
     profile = build_container_sandbox_profile(
         image="sha256:" + "a" * 64,
         workspace_mode="read_write",
-        network=network,
-        egress_gateway_digest=gateway_digest,
+        network=resolve_network_policy(NetworkPolicy(mode="none")),
     )
     command = build_container_command(("/bin/sh", "-c", "cat"), profile_digest=profile.digest)
     process = build_process_spec(
@@ -129,7 +93,7 @@ def _execution_plan(
         provider="docker",
         provider_version=probe.server_version,
         sandbox_levels=("container_strong",),
-        network_modes=(mode,),
+        network_modes=("none",),
         supports_pty=False,
         supports_background=True,
         supports_process_tree=True,
@@ -158,7 +122,7 @@ def _execution_plan(
             level="container_strong",
             backend="docker",
             backend_version=probe.server_version,
-            network=mode,
+            network="none",
             capability_digest=capabilities.evidence_digest,
             profile_digest=profile.digest,
         ),
@@ -286,91 +250,6 @@ async def test_container_execution_accepts_only_exact_public_intent_arguments(
                 intent_arguments={"profile": "unit-tests", "selectors": []},
             )
         assert mismatch.value.code == "sandbox_capability_mismatch"
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="该确定性用例使用POSIX owner能力")
-async def test_container_selective_network_is_reattested_immediately(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    async with PosixProcessSupervisor(tmp_path / "state") as supervisor:
-        (probe, profile), execution, plan = _execution_plan(workspace, supervisor, mode="limited")
-        name = "harnessix-internal-123456789abc"
-        document: list[dict[str, Any]] = [
-            {
-                "Name": name,
-                "Internal": True,
-                "Driver": "bridge",
-                "Labels": {
-                    POLICY_LABEL: profile.network.digest,
-                    GATEWAY_LABEL: profile.egress_gateway_digest,
-                },
-                "Containers": {"gateway": {"Name": "harnessix-egress"}},
-            }
-        ]
-        body = json.dumps(document).encode()
-        assert profile.egress_gateway_digest is not None
-        attested = attest_internal_network(
-            body,
-            network_name=name,
-            proxy_port=8080,
-            policy=profile.network,
-            gateway_digest=profile.egress_gateway_digest,
-        )
-        binding = ManagedEgressBinding(
-            network_name=name,
-            proxy_url="http://harnessix-egress:8080",
-            policy_digest=profile.network.digest,
-            gateway_digest=profile.egress_gateway_digest,
-            internal_network_attestation=attested.internal_network_attestation,
-        )
-        calls: list[tuple[str, ...]] = []
-
-        def inspect(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[bytes]:
-            calls.append(tuple(argv))
-            if argv[1] == "info":
-                return _resource_inspect(argv, timeout)
-            assert timeout == 5.0
-            return subprocess.CompletedProcess(argv, 0, body, b"")
-
-        runtime = ContainerProcessRuntime(
-            ContainerCommandBuilder(Path(sys.executable), probe, inspect_runner=inspect),
-            supervisor,
-        )
-        prepared = runtime.prepare(
-            plan,
-            None,
-            profile,
-            execution,
-            workspace=workspace,
-            environment={"LANG": "C"},
-            egress=binding,
-        )
-        document[0]["Containers"]["untrusted"] = {"Name": "untrusted"}
-        changed_body = json.dumps(document).encode()
-
-        def changed_inspect(
-            argv: Sequence[str], timeout: float
-        ) -> subprocess.CompletedProcess[bytes]:
-            return subprocess.CompletedProcess(argv, 0, changed_body, b"")
-
-        changed_runtime = ContainerProcessRuntime(
-            ContainerCommandBuilder(Path(sys.executable), probe, inspect_runner=changed_inspect),
-            supervisor,
-        )
-        with pytest.raises(KernelError) as changed:
-            changed_runtime.prepare(
-                plan,
-                None,
-                profile,
-                execution,
-                workspace=workspace,
-                environment={"LANG": "C"},
-                egress=binding,
-            )
-    assert len(calls) == 2 and calls[0][1:] == ("network", "inspect", name)
-    assert calls[1][1] == "info"
-    assert binding.network_name in prepared.process.argv
-    assert changed.value.code == "network_policy_unenforceable"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="该确定性用例使用POSIX owner能力")

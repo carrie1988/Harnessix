@@ -297,7 +297,7 @@ class ModelProvider(Protocol):
     """模型Provider端口：把一个模型请求变成Provider事件流。
 
     Runtime（`agent.model_sampling`）每个模型步骤调用一次`stream`并消费到结束；实现方是
-    `OpenAIChatProvider`、`AnthropicProvider`、产品的回退包装（`product_config.runtime`）与测试用的
+    `OpenAIChatProvider`、`AnthropicProvider`、产品的回退包装（`product_runtime.provider_bundle`）与测试用的
     `ScriptedProvider`。
     """
 

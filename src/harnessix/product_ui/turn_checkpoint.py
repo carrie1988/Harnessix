@@ -12,7 +12,7 @@ from typing import Final, Literal
 from uuid import UUID
 
 # 收尾说明与宿主的判定共用一份文本（Beta Issue #4）。
-from harnessix.product_config.wrap_up import WRAP_UP_PROMPT as WRAP_UP_PROMPT
+from harnessix.product_runtime.wrap_up import WRAP_UP_PROMPT as WRAP_UP_PROMPT
 
 # 任务实际运行每满这么久（单位秒，60 分钟），询问一次是否继续。
 CHECKPOINT_SECONDS: Final = 3600.0

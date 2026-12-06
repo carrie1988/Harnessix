@@ -37,7 +37,7 @@ class SQLiteSkillStore:
     """保存无正文Skill目录与Hash链访问事实。
 
     本对象持有一个SQLite连接，只在创建它的线程上使用；用完须`close`，或用作上下文管理器。
-    由产品组装（`product_config.skill_composition`、`skill_diagnostics`）在临时目录里创建，
+    由产品组装（`product_actions.skill_composition`、`skill_diagnostics`）在临时目录里创建，
     交给`SkillRegistry`读写；目录快照只插入不修改，访问事件只追加。
     """
 

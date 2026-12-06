@@ -4,19 +4,26 @@
 没有显式配置代理时，本机回环与已声明的内网自托管端点直连。SOCKS等其他协议的代理暂不支持，按直连
 处理并由诊断提示。代理地址可能含账号密码，只在内存里使用，不写入配置、事件或日志。
 
-调用方：`product_config.runtime`构造真实Provider时选代理并注入传输；`product_config.endpoint_probe`
-探测端点时用同一规则选代理，并显示`unsupported_proxy_notice`的提示。
+调用方：`product_runtime.provider_bundle`构造真实Provider时选代理，`models.provider_registry`按协议种类把代理地址
+换成传输并注入Provider；`product_config.endpoint_probe`探测端点时用同一规则选代理，并显示
+`unsupported_proxy_notice`的提示。
+
+`httpx2`只属于Anthropic SDK的HTTP栈，在`anthropic_proxy_transport`内部才导入：只使用OpenAI兼容端点的
+进程（例如`harnessix model-smoke`验收一个OpenAI兼容端点）导入本模块时不加载它。
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import httpx
-import httpx2
 
 from harnessix.models.config import LOOPBACK_HOSTS
+
+if TYPE_CHECKING:
+    import httpx2
 
 # 支持的代理URL协议；其他协议（如`socks5`）的代理按直连处理。
 _SUPPORTED_SCHEMES = frozenset({"http", "https"})
@@ -83,7 +90,11 @@ def anthropic_proxy_transport(proxy: str | None) -> httpx2.AsyncHTTPTransport | 
     Returns:
         经代理的`httpx2`传输，交给`AnthropicProvider`；直连时为None。
     """
-    return None if proxy is None else httpx2.AsyncHTTPTransport(trust_env=False, proxy=proxy)
+    if proxy is None:
+        return None
+    import httpx2
+
+    return httpx2.AsyncHTTPTransport(trust_env=False, proxy=proxy)
 
 
 def unsupported_proxy_notice(environ: Mapping[str, str]) -> str | None:

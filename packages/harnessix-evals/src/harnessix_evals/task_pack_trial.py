@@ -15,14 +15,14 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, utc_now
 from harnessix.models.contracts import ModelProvider
 from harnessix.observability import NoOpObservability, Observability
+from harnessix.product_actions.action_runtime import open_default_product_action_runtime
+from harnessix.product_actions.process_action import decode_run_profile
+from harnessix.product_actions.workspace_patch_review import decode_workspace_patch_input
 from harnessix.product_config.action_contracts import build_product_action_config
-from harnessix.product_config.action_runtime import open_default_product_action_runtime
-from harnessix.product_config.agent_context import build_product_agent_context
-from harnessix.product_config.coding_tool_view import CodingWorkflowToolView
-from harnessix.product_config.process_action import decode_run_profile
-from harnessix.product_config.state_backup.files import PrivateStateTree
-from harnessix.product_config.state_owner.owner import product_state_owner
-from harnessix.product_config.workspace_patch_review import decode_workspace_patch_input
+from harnessix.product_runtime.agent_context import build_product_agent_context
+from harnessix.product_runtime.coding_tool_view import CodingWorkflowToolView
+from harnessix.product_state.state_backup.files import PrivateStateTree
+from harnessix.product_state.state_owner.owner import product_state_owner
 from harnessix.secrets.publication import SecretPublicationScope
 from harnessix.thread.approvals import remaining_seconds
 from harnessix.thread.models import (
