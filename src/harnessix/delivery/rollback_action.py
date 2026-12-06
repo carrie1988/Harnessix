@@ -137,7 +137,7 @@ def _original(
     """加载要回滚的原事务；它必须已发布，且属于同一个Workspace。
 
     Workspace一致的检查防止用别的工作区的事务ID读取那个工作区的原正文。会话归属另由
-    `product_config/workspace_rollback.authorize_workspace_rollback`检查。
+    `product_actions/workspace_rollback.authorize_workspace_rollback`检查。
 
     Args:
         transactions: 事务账本。
@@ -228,7 +228,7 @@ def resolve_workspace_rollback(original: WorkspaceTransactionPlan) -> ResolvedAc
 class WorkspaceRollbackTransactionPlanner:
     """查询优先地保存同身份逆向计划，严格保留第三内容与原事务。
 
-    审批前由回滚授权流程（`product_config/workspace_rollback`）调用`prepare`，执行器与对账经
+    审批前由回滚授权流程（`product_actions/workspace_rollback`）调用`prepare`，执行器与对账经
     `load`加载。逆向事务与Route同ID；原事务记录始终不变。
 
     Attributes:
