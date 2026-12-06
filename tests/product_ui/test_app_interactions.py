@@ -17,10 +17,11 @@ from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_ui.app import PRODUCT_QUIT_DEADLINE_SECONDS, ProductApp
+from harnessix.product_ui.app import PRODUCT_QUIT_DEADLINE_SECONDS, ProductApp, action_enabled
 from harnessix.product_ui.controller import (
     CreateThreadIntent,
     ProductController,
+    ProductControllerState,
     StartRequest,
     SubmitPromptIntent,
 )
@@ -150,6 +151,65 @@ async def test_product_app_completes_approval_modal_flow(tmp_path: Path) -> None
 
                 assert len(tools.calls) == 1
                 assert store.state().next_command_sequence == 4
+
+
+async def test_product_app_quits_with_ctrl_q_while_approval_modal_is_open(tmp_path: Path) -> None:
+    # 弹窗打开时 Textual 只把按键交给弹窗；退出键必须声明为优先，否则按了没有反应。
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
+    requests = SQLiteProtocolRequestStore(sessions.path)
+    tools = RecordingTools(approval=True)
+    provider = ScriptedProvider([tool_step("test.read"), answer("审批后完成")])
+    async with AgentRuntime(sessions, provider, tools) as runtime:
+
+        def transport() -> InProcessAgentTransport:
+            return InProcessAgentTransport(
+                AgentProtocolServer(
+                    AgentApplicationService(
+                        runtime,
+                        sessions,
+                        requests,
+                        workspace=workspace.resolve(),
+                    )
+                )
+            )
+
+        with ClientStateStore(
+            tmp_path / "client",
+            workspace_identity=str(workspace.resolve()),
+        ) as store:
+            controller = ProductController(RecoverableAgentSession(store, transport))
+            app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+            async with app.run_test(size=(100, 30)) as pilot:
+                await pilot.press("ctrl+n")
+                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                composer = app.query_one("#composer", Input)
+                await _wait_until(lambda: not composer.disabled)
+                composer.focus()
+                await pilot.press("r", "e", "a", "d", "enter")
+                await _wait_until(lambda: _turn_status(controller) == "waiting_approval")
+                await pilot.press("ctrl+a")
+                await _wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+
+                await pilot.press("ctrl+q")
+                await _wait_until(lambda: app.return_value is not None)
+
+            assert app.return_value.clean
+            # 退出不等于批准：等待审批的操作没有执行。
+            assert tools.calls == []
+
+
+def test_only_quit_stays_available_while_a_modal_is_open() -> None:
+    # 弹窗打开期间同一时刻只允许这一个交互；快捷键栏只留下仍然有效的退出键。
+    state = ProductControllerState()
+
+    assert action_enabled("quit_product", state, modal_open=True)
+    for action in ("new_thread", "error_help"):
+        assert action_enabled(action, state, modal_open=False)
+        assert not action_enabled(action, state, modal_open=True)
+    quit_binding = next(binding for binding in ProductApp.BINDINGS if binding.key == "ctrl+q")
+    assert quit_binding.priority
 
 
 async def test_product_app_answers_question_from_dedicated_modal(tmp_path: Path) -> None:

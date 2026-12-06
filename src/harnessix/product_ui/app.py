@@ -65,6 +65,7 @@ class ControllerUpdated(Message):
 
 # 主界面的快捷键：键、动作名（对应`action_<名字>`）、快捷键栏文字。
 # 输入框自带Ctrl+A/E/U/X（行首、行尾、删除、剪切）；设为优先，输入框有焦点时界面快捷键照样生效。
+# 弹窗打开时Textual只把按键交给弹窗，应用级快捷键里只有优先的还能响应：退出必须是优先的。
 _BINDINGS: list[Binding | tuple[str, str] | tuple[str, str, str]] = [
     Binding("ctrl+a", "approval", "审批", priority=True),
     Binding("ctrl+u", "question", "回答", priority=True),
@@ -75,11 +76,21 @@ _BINDINGS: list[Binding | tuple[str, str] | tuple[str, str, str]] = [
     Binding("ctrl+n", "new_thread", "新建会话"),
     Binding("ctrl+e", "toggle_auto_accept", "自动接受修改", priority=True),
     Binding("f1", "error_help", "帮助"),
-    Binding("ctrl+q", "quit_product", "退出"),
+    Binding("ctrl+q", "quit_product", "退出", priority=True),
 ]
-# 只属于主界面的操作：有弹窗打开时停用。
+# 只属于主界面的操作：有弹窗打开时停用，快捷键栏也不再显示。弹窗期间只有退出仍然可用。
 _MAIN_SCREEN_ACTIONS = frozenset(
-    {"approval", "toggle_auto_accept", "question", "cancel_turn", "steer_turn", "wrap_up_turn"}
+    {
+        "approval",
+        "toggle_auto_accept",
+        "question",
+        "cancel_turn",
+        "steer_turn",
+        "wrap_up_turn",
+        "reconnect",
+        "new_thread",
+        "error_help",
+    }
 )
 # 只在可用时显示和响应的操作，底部快捷键栏随状态变化。
 _CONTEXTUAL_ACTIONS = frozenset(
@@ -130,7 +141,7 @@ def action_enabled(action: str, state: ProductControllerState, *, modal_open: bo
         modal_open: 屏幕栈上是否有弹窗。
 
     Returns:
-        可用时为True；不属于情境操作、也不只属于主界面的动作（如退出、帮助）总是可用。
+        可用时为True；不属于情境操作、也不只属于主界面的动作（退出）总是可用。
     """
 
     if action in _MAIN_SCREEN_ACTIONS and modal_open:

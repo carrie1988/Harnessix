@@ -32,6 +32,10 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
 - `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
 
+### 修复
+
+- 审批、提问等弹出窗口打开时，按 `Ctrl+Q` 现在可以直接退出，等待批准的操作不会执行。此前按下没有反应，底部却显示着“^q 退出”，要先按 `Esc` 关掉窗口才能退出。弹出窗口打开期间，底部不再显示此时用不了的“新建会话”“帮助”。三个平台相同
+
 ### 代码结构整理
 
 终端产品、`harnessix exec`、`agent-server` 和 SDK 的使用方式不变；本节只涉及读取旧版本数据的代码、`spec/` 下的接口描述文件
