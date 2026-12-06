@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 86
-code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
+version: 87
+code_revision: 354327944082bff612ce36542fc4f466ae98c517
 owners:
   - core
 modules:
@@ -12,6 +12,7 @@ modules:
   - models
   - tools
 related_adrs:
+  - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0006-thread-turn-item-event-model.md
@@ -60,6 +61,42 @@ related_tests:
 supersedes: []
 ---
 
+## 当前增量：内核按生命周期拆成协作者，行为开关收进`RuntimeOptions`（ADR 0202）
+
+- [`AgentRuntime`](../../src/harnessix/agent/runtime.py)只保留公共方法的签名与合同说明：构造时由
+  [`assemble_runtime`](../../src/harnessix/agent/runtime_assembly.py)校验参数并建立全部协作者，此后每个公共方法委托给其中一个。
+  协作者清单、各自的职责与状态见文末“[内核协作者划分](#内核协作者划分2026-11-29)”。
+- 共用的可变调度状态——打开标志、Thread锁表、正在执行的Turn表（取消令牌与所在Task）、增量订阅者——归
+  [`RuntimeState`](../../src/harnessix/agent/runtime_state.py)；端口、归一后的行为选项与提交方法归`KernelServices`。协作者只经这两个
+  对象和构造时给出的其他协作者工作，不读取`AgentRuntime`的成员。
+- 十个行为开关由构造关键字改为一个冻结的[`RuntimeOptions`](../../src/harnessix/agent/runtime_options.py)，以
+  `AgentRuntime(options=RuntimeOptions(...))`传入；Session、Provider、工具入口等端口仍是各自的构造参数。
+  `enable_questions`改名`questions_enabled`，`enable_planning`改名`planning_enabled`，其余八个名称不变
+  （`max_parallel_tools`、`normalize_stringified_arguments`、`completion_guard`、`unknown_usage`、
+  `recover_truncated_replies`、`history_notes`、`limits_notice`、`compaction_window`）。默认值、校验顺序、
+  错误码与错误说明都不变；旧关键字不再接受。
+- 事件顺序与内容、锁范围、asyncio任务与取消结构、故障注入点与遥测调用都不变；公共方法的签名除构造函数的
+  开关关键字外不变。设计见[变更设计](../changes/refactor-kernel-lifecycle-split.md)。
+
+本文较早的增量与章节里出现的`AgentRuntime`私有方法，现在的位置：
+
+| 原名 | 现在的位置 |
+|---|---|
+| `_accept` | [`TurnAdmission.accept`](../../src/harnessix/agent/turn_admission.py) |
+| `_continue` | [`BoundedTurnRun.run`](../../src/harnessix/agent/turn_bounded_run.py) |
+| `_drive`、`_close_tool_less_step` | [`TurnDriver.drive`](../../src/harnessix/agent/turn_drive.py)、`TurnDriver._close_tool_less_step` |
+| `_begin_model_step`、`_prepare_model_history`、`_reenter_after_overflow` | [`ModelStepOpener`](../../src/harnessix/agent/turn_drive.py)的`begin`、`prepare_history`、`reenter_after_overflow` |
+| `_recover`、`_recover_open_turn`、`_recover_waiting_approval` | [`TurnRecovery`](../../src/harnessix/agent/turn_recovery.py)的`recover`及同名私有方法 |
+| `_resume_turn` | [`TurnResumer._resume_turn`](../../src/harnessix/agent/turn_running.py) |
+| `_cancel`、`_record_cancel`、`_cancel_task`、`_settle_cancel_task` | [`TurnCanceller`](../../src/harnessix/agent/turn_cancellation.py)的`_cancel`、`record_cancel`、`cancel_task`、`_settle_cancel_task` |
+| `_reply_approval` | [`ApprovalReplies._reply_approval`](../../src/harnessix/agent/approval_replies.py) |
+| `_settle_automatic_approvals`、`_auto_approve` | [`AutomaticApprovals`](../../src/harnessix/agent/automatic_approvals.py)的`settle`、`approve` |
+| `_fail_for_time_budget` | [`TurnFinisher.fail_for_time_budget`](../../src/harnessix/agent/turn_finish.py) |
+| `_close_runtime` | [`RuntimeLifetime._close_runtime`](../../src/harnessix/agent/runtime_lifetime.py) |
+| `_load_existing_fork` | [`ThreadForker._load_existing_fork`](../../src/harnessix/agent/thread_lifecycle.py) |
+| `_lock`、`_require_thread_lock`、`_ensure_open`、`_active_token`、`_emit_delta` | [`RuntimeState`](../../src/harnessix/agent/runtime_state.py)的`lock`、`require_thread_lock`、`ensure_open`、`active_token`、`emit_delta` |
+| 属性`_locks`、`_active`、`_open` | `RuntimeState`的`locks`、`active`、`open` |
+
 ## 当前增量：删除旧数据兼容（ADR 0200）
 
 - 删除只为较早版本会话存在的内核分支：`require_no_legacy_process_approval`、
@@ -86,7 +123,7 @@ supersedes: []
 
 ## 当前增量：无人值守运行在开头告知上限（ADR 0180）
 
-- `AgentRuntime(limits_notice=True)`（默认关闭，产品Server只在无人值守时开启）：本Turn还没有发起过模型请求时，[`request_notes`](../../src/harnessix/agent/request_notes.py)在首个请求之前写一条上限说明（`limits_note`）：时限、模型调用上限，到上限立即中止、按失败结束、没有最终答复。身份`limits_note_item_id`（`harnessix.request-notes/v1:limits`），每个Turn至多一条；恢复重入不重复，中途才开启的Turn不补发。
+- `RuntimeOptions(limits_notice=True)`（默认关闭，产品Server只在无人值守时开启）：本Turn还没有发起过模型请求时，[`request_notes`](../../src/harnessix/agent/request_notes.py)在首个请求之前写一条上限说明（`limits_note`）：时限、模型调用上限，到上限立即中止、按失败结束、没有最终答复。身份`limits_note_item_id`（`harnessix.request-notes/v1:limits`），每个Turn至多一条；恢复重入不重复，中途才开启的Turn不补发。
 - 开启`limits_notice`而没有开启`history_notes`时，预算关口说明照ADR 0132的判定与正文落为历史Item（此前这类运行的模型收不到任何预算或时间信息）；目录说明仍由Provider映射逐请求附加，`ModelRequest.notes_in_history`保持为假。`append_request_notes`由`_build_due_notes`按两个开关判断。
 - 最后一个关口的建议写明后果：预算用完即中止、按失败结束、没有最终答复。一半与四分之一两条不变。
 - 上限说明登记进`request_note_ids`与`host_notice_identity`：工具视图、终端界面与公开投影都按宿主说明对待。
@@ -150,7 +187,7 @@ supersedes: []
 
 ## 当前增量：续跑等待审批且时限已过的Turn时按时限收尾（Beta Issue #39）
 
-- `AgentRuntime._resume_turn`：Turn停在`waiting_approval`且时限已过时（客户端在`approval_expired`之后续跑），与重启恢复相同，以`time_budget_exceeded`失败收尾（`approvals.overdue_wait`）。此前宿主命令审批走`resume_after_approval`里的`sync_trusted_action`，原样返回等待中的Turn，`harnessix exec`一直跟随等待。
+- `TurnResumer._resume_turn`：Turn停在`waiting_approval`且时限已过时（客户端在`approval_expired`之后续跑），与重启恢复相同，以`time_budget_exceeded`失败收尾（`approvals.overdue_wait`）。此前宿主命令审批走`resume_after_approval`里的`sync_trusted_action`，原样返回等待中的Turn，`harnessix exec`一直跟随等待。
 - 收尾时尚未获批的可信动作由`trusted_actions.preparation_rejection.cancel_pending_approval`以系统拒绝结束，调用记为未执行（`cancelled`、`time_budget_exceeded`），整轮不再因“未知效果”记为`interrupted`。回归见`tests/product_config/test_native_host_command.py::test_an_overdue_host_command_approval_ends_the_turn_on_resume`。
 
 ## 当前增量：同一步骤作废半截正文后接受新的尝试（ADR 0144第5版）
@@ -222,9 +259,9 @@ supersedes: []
 
 - **缺陷**：会话开始时工作区已有的未提交改动（用户的在途修改、任务环境预置的文件），模型在`git status`里看到后无从判断来历，曾在收尾清理时还原（`projectlombok__lombok-3009__jGA3Cpp`第38步，源码修复正确却整题失败）。此前只有评测适配器的补丁导出知道开始前的工作区。
 - **启用**：`AgentRuntime(session_baseline=<WorkspaceChangeObserver>)`，默认`None`时行为不变。端口只有一个方法`workspace_changes(cancel, paths=())`，返回与`git_status`相同的`GitStatusOutput`；产品传入`CodingToolRuntime`。逻辑全部在[`session_baseline`](../../src/harnessix/agent/session_baseline.py)，Runtime只有三处接线。
-- **记录与告知**（`_continue`，Turn为`accepted`时）：Thread还没有运行过模型步骤、不是Fork、也没有记录时观察一次；有改动则追加一条已完成的`user_message`宿主说明，身份`uuid5(turn_id, "harnessix.session-baseline/v1")`。正文是英文说明加末行JSON记录（`changes`逐条为`git status --short`写法，至多64条、4 KiB，`truncated`标明是否完整）。宿主此后只读这一行（`recorded_baseline`），不新增事件类型或存储。改动多到状态读取超限时，说明改为“多到无法列出”。
+- **记录与告知**（`BoundedTurnRun.run`，Turn为`accepted`时）：Thread还没有运行过模型步骤、不是Fork、也没有记录时观察一次；有改动则追加一条已完成的`user_message`宿主说明，身份`uuid5(turn_id, "harnessix.session-baseline/v1")`。正文是英文说明加末行JSON记录（`changes`逐条为`git status --short`写法，至多64条、4 KiB，`truncated`标明是否完整）。宿主此后只读这一行（`recorded_baseline`），不新增事件类型或存储。改动多到状态读取超限时，说明改为“多到无法列出”。
 - **标记**（`_execute`）：`git_status`、`git_review`的成功结果里，属于基线的条目加`pre_existing: true`，状态对象加`pre_existing_note`；标记后超出结果上限时返回原结果。
-- **完成前复核**（`_drive`，本步无工具调用且不需要回复恢复——既未截断也不是空回复，先于`_close_model_step`）：只对基线路径观察一次。路径不再出现在状态里，或开始前不是删除状态而现在是，记为丢失；HEAD已移动时不判断。有未提示过的丢失路径时追加一条`user_message`（身份`uuid5(turn_id, "harnessix.session-baseline-loss/v1")`，末行JSON列出路径），`_close_model_step`随即按既有Steering语义重入，本函数未改动。每个Turn至多一条，提示过的路径在整个Thread里不再提示，预算用尽时不补发。
+- **完成前复核**（`TurnDriver.drive`，本步无工具调用且不需要回复恢复——既未截断也不是空回复，先于`_close_model_step`）：只对基线路径观察一次。路径不再出现在状态里，或开始前不是删除状态而现在是，记为丢失；HEAD已移动时不判断。有未提示过的丢失路径时追加一条`user_message`（身份`uuid5(turn_id, "harnessix.session-baseline-loss/v1")`，末行JSON列出路径），`_close_model_step`随即按既有Steering语义重入，本函数未改动。每个Turn至多一条，提示过的路径在整个Thread里不再提示，预算用尽时不补发。
 - **与完成守卫的先后**：复核说明先落账，该步完成守卫不再判定；模型回应后的下一次无工具调用回复照常经过完成守卫。
 - **失败与恢复**：观察失败（不是仓库、Git不可用、超时）按没有观察处理，不影响Turn；取消照常传播。说明落账后崩溃，恢复时按Item身份识别，不重复记录。
 - **界面**：Product UI按`is_session_baseline_notice`不显示这两条说明。
@@ -247,7 +284,7 @@ supersedes: []
 ## 当前增量：取消后的宿主说明（0.10.0b8）
 
 - **缺陷**：模型历史收录每一轮已完成的Item，但不含轮次终态。用户取消的请求在模型看来仍是“做到一半”，接着问别的事时，模型会把两者混成“同一条消息”，或反问是否继续（2026-11-10 macOS实测）。
-- **行为**：[`cancelled_turn_notice`](../../src/harnessix/agent/cancelled_turn_notice.py)在`_accept`里检查：Thread最近一轮为`cancelled`、且新Turn不是`retry_turn`重试它时，在用户输入之后追加一条已完成的`user_message`宿主说明（“[Harnessix host notice] The user cancelled the previous task…”）。身份为`uuid5(turn_id, "harnessix.cancelled-turn-notice/v1")`，与完成守卫的宿主提示同一机制，走既有Steering通道（Event v19）。只说明紧接着的那一轮。
+- **行为**：[`cancelled_turn_notice`](../../src/harnessix/agent/cancelled_turn_notice.py)在`TurnAdmission.accept`里检查：Thread最近一轮为`cancelled`、且新Turn不是`retry_turn`重试它时，在用户输入之后追加一条已完成的`user_message`宿主说明（“[Harnessix host notice] The user cancelled the previous task…”）。身份为`uuid5(turn_id, "harnessix.cancelled-turn-notice/v1")`，与完成守卫的宿主提示同一机制，走既有Steering通道（Event v19）。只说明紧接着的那一轮。
 - **不变**：不改写任何既有Item、历史视图或检查记录；旧会话无需迁移，不影响逐字节复现。失败、中断的轮次不加说明，用户通常会直接重试或说“继续”。
 - **界面**：Product UI按该身份不显示这条说明，对话里上一轮已有“任务已取消”。
 
@@ -287,7 +324,7 @@ ModelRequest、Provider Wire或Session公共合同。Kernel验证规则只能引
 只减少不必要的日志往返，不改变调用发布前Token门控、恢复、审批或完整评测要求。
 
 原 Runtime 的 Thread 锁现采用实际 Task 归属检查，沿原 acquire／release 记录持有者，
-不以 `locked()`布尔值代替当前 Task 来源。原 `_lock`上下文接口保持；私有检查不创建锁，
+不以 `locked()`布尔值代替当前 Task 来源。锁的上下文接口（现为 `RuntimeState.lock`）保持；`RuntimeState.require_thread_lock`只核对、不创建锁，
 不产生批准或执行权。详见[锁归属总体及详细设计](../changes/m09-r4-runtime-thread-lock-ownership.md)。
 `observe_owner()`仅由当前持锁 Task 签发，冻结原 Task 和每次 acquire 的独立对象代际。
 受管子 Task 可检查父 Task 原持锁生命周期，不因此获得当前持有者或释放权限；
@@ -348,7 +385,7 @@ Session、不缓存未知效果、不变更协议、迁移、期限或 Token 上
 ## 当前增量：字符串化容器参数还原（默认关闭）
 
 部分模型把数组/对象参数序列化为JSON字符串（实测qwen3.8-max常把`apply_patch_batch.files`发成`"[...]"`，
-被严格合同拒绝后原样重发直至预算耗尽）。`AgentRuntime(normalize_stringified_arguments=True)`时，
+被严格合同拒绝后原样重发直至预算耗尽）。`RuntimeOptions(normalize_stringified_arguments=True)`时，
 [参数还原](../../src/harnessix/agent/argument_normalization.py)仅在工具`input_schema`于该位置声明array/object
 （含本地`$defs`引用与嵌套items/properties）且字符串可严格解析为同类型容器时还原（文本以已闭合内层容器结尾而仅缺外层闭合符时，补齐后再严格解析）；其余值原样交给工具原有严格校验。
 还原按提案逐个进行（`normalize_proposal`，未注册工具与目录拒绝提案原样返回），位于结构修复`repair_proposal`和补丁前置条件补全之前，二者看到的是真实数组与对象；调用组发布时参数已是规范值，审批、审计与执行看到的都是规范参数。回归见[参数还原测试](../../tests/agent/test_argument_normalization.py)。
@@ -834,7 +871,7 @@ Fork继承的历史同样生效；由多条助手消息拼成的回复不替换�
 
 模型改坏了原本通过的检查时，常把失败归咎于环境；“哪条命令在哪次补丁之前通过、之后失败”宿主早已落账。
 `AgentRuntime(step_notices=...)`注入[`ToolStepNoticeSource`](../../src/harnessix/agent/ports.py)后，
-`_drive`在一步的全部工具结果落账（`_execute_calls`返回）之后调用
+`TurnDriver.drive`在一步的全部工具结果落账（`ToolCallExecutor.execute_calls`返回）之后调用
 [`append_step_notice`](../../src/harnessix/agent/step_notices.py)一次：
 
 | 项 | 规则 |
@@ -905,10 +942,11 @@ sequenceDiagram
     end
 ```
 
-[`AgentRuntime.__aenter__`](../../src/harnessix/agent/runtime.py)先取得Session Owner并初始化数据库，再调用
+[`AgentRuntime.__aenter__`](../../src/harnessix/agent/runtime.py)（由[`RuntimeLifetime.open`](../../src/harnessix/agent/runtime_lifetime.py)实现）先取得
+Session Owner并初始化数据库，再调用
 [`SessionStore.recovery_threads`](../../src/harnessix/session/ports.py)。SQLite实现通过同一读事务核对全部Thread的
 Event最大序号/数量、投影SHA、版本、身份和Sequence；即使损坏Thread没有活跃Turn，启动仍失败关闭并释放
-Owner。只有校验通过且`active_turn_id`非空的Thread进入既有`_recover`分支，避免每个非活跃Thread都新建
+Owner。只有校验通过且`active_turn_id`非空的Thread进入既有的`TurnRecovery.recover`分支，避免每个非活跃Thread都新建
 连接和重复读取。批量扫描只优化数据访问形态，**不改变**审批、未知效果与取消的恢复决定。
 详细失败边界及500 Thread验证见[Thread读路径专项详设](../changes/m09-3d-thread-list-and-recovery-read-path.md)。
 
@@ -945,7 +983,7 @@ Snapshot。读取时按当前合同解析；`rebuild`从完整Event Log重新投
 ### 17.2 并发和一致性
 
 - Runtime内每个Thread一把锁，所有状态命令串行；不同Thread可并行；
-- `_active`记录活动Turn的Token和Task，关闭和取消必须完整回收；
+- `RuntimeState.active`记录活动Turn的Token和Task，关闭和取消必须完整回收；
 - Session `expected_sequence`提供跨调用CAS，冲突不会静默覆盖；
 - 模型历史Artifact验证后必须在Thread锁内重建并比较最新模型视图；并发Steering导致差异时重新准备，不能把
   过期`ModelHistoryPrepared`提交给Reducer；
@@ -1060,19 +1098,19 @@ recover(thread):
 
 | 设计元素 | 源码文件 | 关键符号 | 测试文件 | 测试函数/合同 | 证明内容 |
 |---|---|---|---|---|---|
-| Runtime生命周期 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `AgentRuntime.__aenter__`、`__aexit__` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_only_one_runtime_host_and_lock_released`、`test_shutdown_cancels_managed_turn` | 单Owner和有界关闭 |
-| Turn接受与驱动 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `accept_turn`、`run_turn`、`_drive` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_cancellation_at_admission_commit_does_not_leave_active_turn` | 接受提交边界 |
+| Runtime生命周期 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`runtime_lifetime.py`](../../src/harnessix/agent/runtime_lifetime.py) | `AgentRuntime.__aenter__`、`__aexit__`；`RuntimeLifetime.open`、`close` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_only_one_runtime_host_and_lock_released`、`test_shutdown_cancels_managed_turn` | 单Owner和有界关闭 |
+| Turn接受与驱动 | [`turn_admission.py`](../../src/harnessix/agent/turn_admission.py)、[`turn_running.py`](../../src/harnessix/agent/turn_running.py)、[`turn_drive.py`](../../src/harnessix/agent/turn_drive.py) | `TurnAdmission.accept_turn`、`TurnRunner.run_turn`、`TurnDriver.drive` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_cancellation_at_admission_commit_does_not_leave_active_turn` | 接受提交边界 |
 | Thread投影 | [`reducer.py`](../../src/harnessix/thread/reducer.py) | `apply_event`、`replay` | [`test_store.py`](../../tests/agent/test_store.py) | `test_replay_and_projection_rebuild`、`test_terminal_cannot_reopen` | 在线/重放同一规则 |
 | Turn状态 | [`turn_reducer.py`](../../src/harnessix/thread/turn_reducer.py) | `_change_state`、`_model_attempt` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_step_budget`、`test_token_budget_prevents_tool_dispatch` | 状态和预算守卫 |
 | Item状态 | [`item_reducer.py`](../../src/harnessix/thread/item_reducer.py) | `_start_item`、`_finish_item` | [`test_store.py`](../../tests/agent/test_store.py) | `test_tool_result_pairing_and_order_in_reducer` | Item不可错配/重开 |
 | Provider流 | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | `ModelSampler.sample` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_invalid_provider_stream_never_dispatches_tools`、`test_text_deltas_idempotency_and_trace_context` | 协议校验和Delta |
 | Tool调度 | [`tool_execution.py`](../../src/harnessix/agent/tool_execution.py) | `ToolCallExecutor.execute_calls`、`_execute_tool` | [`test_tool_scheduling.py`](../../tests/agent/test_tool_scheduling.py) | `test_parallel_read_results_commit_in_provider_order`、`test_non_opt_in_reads_remain_serial_barrier` | 有界并行和稳定顺序 |
 | 取消 | [`cancellation.py`](../../src/harnessix/domain/cancellation.py) | `CancelToken`、`TurnCancelled` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_user_cancel_during_provider_and_active_turn_conflict`、`test_cancel_during_tool_stops_follow_up_model` | 取消和子Task回收 |
-| Retry | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `retry_turn` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_terminal_turn_retry_creates_new_turn_and_is_idempotent`、`test_retry_rejects_completed_and_non_latest_turns` | 新Turn与安全限制 |
-| 审批 | [`runtime.py`](../../src/harnessix/agent/runtime.py) | `reply_approval` | [`test_approval_crash_recovery.py`](../../tests/agent/test_approval_crash_recovery.py) | `test_approval_crash_boundaries` | 各提交边界恢复 |
-| 交互与历史并发 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`model_history_runtime.py`](../../src/harnessix/agent/model_history_runtime.py) | `steer_turn`、`prepare_and_commit_model_history` | [`test_interactions.py`](../../tests/agent/test_interactions.py) | `test_steering_during_history_verification_restarts_preparation`及Steering、Question、错配与恢复用例 | Steering在历史验证竞态中不会提交过期检查或误失败 |
+| Retry | [`turn_running.py`](../../src/harnessix/agent/turn_running.py) | `TurnRetrier.retry_turn` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_terminal_turn_retry_creates_new_turn_and_is_idempotent`、`test_retry_rejects_completed_and_non_latest_turns` | 新Turn与安全限制 |
+| 审批 | [`approval_replies.py`](../../src/harnessix/agent/approval_replies.py) | `ApprovalReplies.reply_approval` | [`test_approval_crash_recovery.py`](../../tests/agent/test_approval_crash_recovery.py) | `test_approval_crash_boundaries` | 各提交边界恢复 |
+| 交互与历史并发 | [`turn_inputs.py`](../../src/harnessix/agent/turn_inputs.py)、[`model_history_runtime.py`](../../src/harnessix/agent/model_history_runtime.py) | `TurnInputs.steer_turn`、`prepare_and_commit_model_history` | [`test_interactions.py`](../../tests/agent/test_interactions.py) | `test_steering_during_history_verification_restarts_preparation`及Steering、Question、错配与恢复用例 | Steering在历史验证竞态中不会提交过期检查或误失败 |
 | 工具步骤说明 | [`step_notices.py`](../../src/harnessix/agent/step_notices.py) | `step_notice_text`、`append_step_notice` | [`test_step_notices.py`](../../tests/agent/test_step_notices.py) | `test_runtime_appends_the_notice_after_the_tool_results`、`test_a_step_is_noticed_at_most_once`、`test_notices_stop_at_the_per_turn_cap` | 说明落在结果组之后、每步一次、有界 |
-| Trusted Action恢复 | [`runtime.py`](../../src/harnessix/agent/runtime.py)、[`trusted_action_runtime.py`](../../src/harnessix/agent/trusted_action_runtime.py) | `_recover`、`resume_recovery` | [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py) | 终态响应丢失、决定同步与UNKNOWN核对用例 | 不重复当前Patch或Process效果 |
+| Trusted Action恢复 | [`turn_recovery.py`](../../src/harnessix/agent/turn_recovery.py)、[`trusted_action_runtime.py`](../../src/harnessix/agent/trusted_action_runtime.py) | `TurnRecovery.recover`、`resume_recovery` | [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py) | 终态响应丢失、决定同步与UNKNOWN核对用例 | 不重复当前Patch或Process效果 |
 | Session CAS/重放 | [`sqlite.py`](../../src/harnessix/session/sqlite.py) | `SQLiteSessionStore.append`、`rebuild` | [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | 迁移集合、未来版本与较早库的拒绝 | 迁移、CAS、投影一致 |
 | 公开错误 | [`errors.py`](../../src/harnessix/domain/errors.py) | `failure_category`、`KernelError` | [`test_runtime.py`](../../tests/agent/test_runtime.py) | `test_raw_exception_not_persisted`、`test_provider_failure_is_classified_without_retry` | 错误脱敏和分类 |
 
@@ -1085,14 +1123,19 @@ recover(thread):
    [`item_reducer.py`](../../src/harnessix/thread/item_reducer.py)，掌握不变量；
 3. 阅读[`ports.py`](../../src/harnessix/agent/ports.py)和
    [`session/ports.py`](../../src/harnessix/session/ports.py)，确认依赖倒置边界；
-4. 按`run_turn` → `accept_turn` → `_drive`阅读[`runtime.py`](../../src/harnessix/agent/runtime.py)，
+4. 从[`runtime.py`](../../src/harnessix/agent/runtime.py)的公共方法进入，按`TurnRunner.run_turn`
+   （[`turn_running.py`](../../src/harnessix/agent/turn_running.py)）→ `TurnAdmission.accept`
+   （[`turn_admission.py`](../../src/harnessix/agent/turn_admission.py)）→ `BoundedTurnRun.run`
+   （[`turn_bounded_run.py`](../../src/harnessix/agent/turn_bounded_run.py)）→ `TurnDriver.drive`
+   （[`turn_drive.py`](../../src/harnessix/agent/turn_drive.py)）阅读，
    再按`ModelSampler.sample`（[`model_sampling.py`](../../src/harnessix/agent/model_sampling.py)）→
    `ToolCallExecutor.execute_calls` → `_execute_tool`（[`tool_execution.py`](../../src/harnessix/agent/tool_execution.py)）
    → `TurnFinisher.finish`（[`turn_finish.py`](../../src/harnessix/agent/turn_finish.py)）阅读协作者；
-5. 在`_drive`的历史准备调用处转读
+5. 在`ModelStepOpener.prepare_history`的历史准备调用处转读
    [`model_history_runtime.py`](../../src/harnessix/agent/model_history_runtime.py)，理解Artifact验证与
    `ModelHistoryPrepared`提交之间的乐观重备边界；
-6. 最后阅读`_recover`、[`runtime_recovery.py`](../../src/harnessix/agent/runtime_recovery.py)及对应崩溃测试；
+6. 最后阅读`TurnRecovery.recover`（[`turn_recovery.py`](../../src/harnessix/agent/turn_recovery.py)）、
+   [`runtime_recovery.py`](../../src/harnessix/agent/runtime_recovery.py)及对应崩溃测试；
 7. 用本节表中的测试函数正向验证每个设计结论，而不是只阅读Happy Path。
 
 ## 22. 测试设计与验收标准
@@ -1235,6 +1278,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 87 | ADR 0202门面与协作者 | 2026-12-05 | `AgentRuntime`按生命周期拆成协作者并成为只做委托的门面；调度状态归`RuntimeState`；十个行为开关收进冻结的`RuntimeOptions`（`enable_questions`、`enable_planning`改名为`questions_enabled`、`planning_enabled`），旧关键字不再接受；行为不变 |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除历史Process审批、`WAITING_ACTION`、受管副本Patch与第一版Fork快照的内核分支；文档的版本与迁移说明改为只认当前格式 |
 | 85 | ADR 0182第2版增量 | 2026-11-30 | 摘要超过字节预留与被截断同样处理：摘要流读完再拒绝、用量照常记账，主动压缩跳过并在下一步写短重试（`SUMMARY_TOO_LONG`） |
 | 84 | 输出上限取值修复 | 2026-11-30 | 有Context Planner时主请求的输出上限只取`reserved_output_tokens`，`max_output_chars`（字符数）不再压低它；未配置Planner的内核用法不变 |
@@ -1422,12 +1466,15 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 ## 内核协作者划分（2026-11-29）
 
 `AgentRuntime`原先独自承担全部内核职责，拆出去的辅助模块又通过列出其私有成员的`...Host`协议访问它。
-现在共用的依赖集中在[`kernel_services.py`](../../src/harnessix/agent/kernel_services.py)，协作者只依赖它，
-不再读取`AgentRuntime`的私有成员；内核里的`...Host`协议已全部删除。
+现在共用的依赖集中在[`kernel_services.py`](../../src/harnessix/agent/kernel_services.py)，共用的可变调度状态集中在
+[`runtime_state.py`](../../src/harnessix/agent/runtime_state.py)，协作者只依赖这两者和构造时给出的其他协作者，
+不读取`AgentRuntime`的成员；内核里的`...Host`协议已全部删除。2026-11-29拆出的是执行一个步骤用到的协作者
+（下表前半）；ADR 0202（2026-12-05）再按生命周期拆出其余协作者（下表后半），`AgentRuntime`成为只做委托的门面。
 
 | 协作者 | 模块 | 职责 | 独占的状态 |
 |---|---|---|---|
-| `RuntimeOptions`、`KernelServices` | [`kernel_services.py`](../../src/harnessix/agent/kernel_services.py) | 行为选项；Session、Provider、工具入口、公开保护等端口，以及提交事实、切换状态的共用方法 | 无（构造后不变） |
+| `RuntimeOptions` | [`runtime_options.py`](../../src/harnessix/agent/runtime_options.py) | 构造时确定的行为选项（开关与调节值）及其校验与归一（`validated_runtime_options`） | 无（冻结） |
+| `KernelServices` | [`kernel_services.py`](../../src/harnessix/agent/kernel_services.py) | Session、Provider、工具入口、公开保护等端口，归一后的行为选项，以及提交事实、切换状态的共用方法 | 无（构造后不变） |
 | `ToolCatalog` | [`tool_catalog.py`](../../src/harnessix/agent/tool_catalog.py) | 已注册工具的契约校验；按当前Turn选出本步向模型广告的工具 | 无 |
 | `HostNoticePublisher` | [`host_notices.py`](../../src/harnessix/agent/host_notices.py) | 请求说明、工具步骤说明、Session基线说明的落账 | 无 |
 | `CompactionCoordinator` | [`compaction_runner.py`](../../src/harnessix/agent/compaction_runner.py) | 为每个模型步骤准备并提交模型历史；判断、规划、请求摘要、校验并激活压缩窗口；核对历史引用的Artifact | 主动压缩的退避点、改用独立或写短摘要请求的Turn |
@@ -1437,11 +1484,26 @@ Native完整组、用户锚点、未知费用、Context及目录漂移守卫不�
 | `ModelStepCloser` | [`model_sampling.py`](../../src/harnessix/agent/model_sampling.py) | 本步没有工具调用时在Thread锁内关闭这一步：进入`finalizing`，或补发宿主说明、因Steering、调用拒绝回到`preparing_context` | 无 |
 | `ToolCallExecutor` | [`tool_execution.py`](../../src/harnessix/agent/tool_execution.py) | 按持久调用顺序执行待执行调用：只读前缀并行、计划更新、`ask_user`提问、审批关口、分派执行、结果校验与公开检查后落账 | 无 |
 | `TurnFinisher` | [`turn_finish.py`](../../src/harnessix/agent/turn_finish.py) | 在锁内按事实修正终态，补齐未结算的压缩、模型尝试、Item与调用结果，连同状态迁移同一事务提交 | 无 |
-| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API、生命周期与恢复入口、Turn循环（`_drive`：步骤预算、历史准备、采样后的分派与Overflow重入）、审批与提问的答复、取消记录 | Thread锁表、活跃Turn与取消令牌、增量订阅 |
+| `StepCollaborators` | [`step_collaborators.py`](../../src/harnessix/agent/step_collaborators.py) | 执行Turn各步骤的七个协作者（宿主说明、压缩、请求组装、采样、步骤关闭、工具执行、终结）各建一个实例，列在一起交给生命周期协作者 | 无（冻结） |
+| `RuntimeState` | [`runtime_state.py`](../../src/harnessix/agent/runtime_state.py) | 调度状态的唯一持有者；`KernelServices`的Thread锁、取消令牌与增量三个回调绑定到它的方法 | 打开标志、Thread锁表、正在执行的Turn表（取消令牌与所在Task）、增量订阅者 |
+| `RuntimePorts`、`RuntimeCollaborators`、`assemble_runtime` | [`runtime_assembly.py`](../../src/harnessix/agent/runtime_assembly.py) | 装配：校验端口组合与行为选项，登记全部工具，建立`RuntimeState`、`KernelServices`与全部协作者并互相接好；不读写Session | 无 |
+| `RuntimeLifetime` | [`runtime_lifetime.py`](../../src/harnessix/agent/runtime_lifetime.py) | `async with`的进入（取得宿主身份、初始化Session、恢复活跃Turn）与退出（拒绝新调用，在独立Task里取消并回收执行中的Turn，释放宿主身份） | 已进入的宿主身份上下文、Artifact回收器 |
+| `TurnRecovery` | [`turn_recovery.py`](../../src/harnessix/agent/turn_recovery.py) | 打开阶段按持久边界恢复上次进程留下的活跃Turn | 无 |
+| `PublicBoundary` | [`public_boundary.py`](../../src/harnessix/agent/public_boundary.py) | 公共边界的入站、出站与协议帧保护检查 | 无 |
+| `ThreadLifecycle`、`ThreadForker` | [`thread_lifecycle.py`](../../src/harnessix/agent/thread_lifecycle.py) | 创建、重新附着与归档Thread；在终结Turn边界Fork出子Thread | 无 |
+| `TurnAdmission` | [`turn_admission.py`](../../src/harnessix/agent/turn_admission.py) | 以请求指纹幂等地接纳Turn与Retry Turn（`TurnStarted`与用户消息同一事务） | 无 |
+| `TurnRunner`、`TurnRetrier`、`TurnResumer` | [`turn_running.py`](../../src/harnessix/agent/turn_running.py) | 三个执行入口：接受并执行新Turn、创建并执行Retry Turn、显式续跑停在持久边界的Turn；登记与移除执行中的Turn | 无（登记写入`RuntimeState.active`） |
+| `BoundedTurnRun` | [`turn_bounded_run.py`](../../src/harnessix/agent/turn_bounded_run.py) | 执行外壳：在时间预算内驱动Turn循环，把循环中的错误、用户取消与超时落为终态 | 无 |
+| `TurnDriver`、`ModelStepOpener` | [`turn_drive.py`](../../src/harnessix/agent/turn_drive.py) | Turn循环：步骤预算、历史准备、采样后的分派与Overflow重入 | 无 |
+| `TurnCanceller` | [`turn_cancellation.py`](../../src/harnessix/agent/turn_cancellation.py) | 提交取消意图并通知执行方；调用方Task被收回时把Turn落为`cancelled` | 无 |
+| `TurnInputs` | [`turn_inputs.py`](../../src/harnessix/agent/turn_inputs.py) | Steering与提问的回答：在Thread锁内原子写入Session | 无 |
+| `ApprovalReplies` | [`approval_replies.py`](../../src/harnessix/agent/approval_replies.py) | 持久化审批请求的唯一决定 | 无 |
+| `AutomaticApprovals` | [`automatic_approvals.py`](../../src/harnessix/agent/automatic_approvals.py) | 执行停在宿主可以当场决定的审批时，用宿主应答器批准并续跑（ADR 0113） | 宿主应答器 |
+| `AgentRuntime` | [`runtime.py`](../../src/harnessix/agent/runtime.py) | 公共API门面：构造时装配，此后每个公共方法委托给上面的一个协作者；只有`inspect_context`（只读查询）在门面内完成 | 协作者清单（构造后不变） |
 
 ```mermaid
 flowchart LR
-    Drive[AgentRuntime._drive] --> Notes[HostNoticePublisher.append_request_notes]
+    Drive[TurnDriver.drive] --> Notes[HostNoticePublisher.append_request_notes]
     Notes --> History[CompactionCoordinator.prepare_model_history]
     History --> Tools[ToolCatalog.model_tools_for_turn]
     Tools --> Request[ModelRequestBuilder.build_step_request]
