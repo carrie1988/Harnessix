@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 179
-code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
+version: 180
+code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - core
 modules:
   - product_config
 related_adrs:
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
@@ -23,6 +24,9 @@ related_adrs:
   - docs/adr/0168-host-overhead-per-model-step.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
+  - tests/product_config/test_provider_kind_extension.py
+  - tests/product_config/test_provider_proxy.py
+  - tests/governance/test_provider_kind_registry.py
   - tests/product_config/test_grep_snapshot_patch.py
   - tests/product_config/test_planning_workflow.py
   - tests/product_config/test_git_decision_link_sources.py
@@ -80,10 +84,29 @@ related_tests:
 supersedes: []
 ---
 
+## 当前增量：按协议种类的特征装配，不再按种类分支（ADR 0201）
+
+- 协议种类的类型`ProviderKind`改为引用[`models.config`](../../src/harnessix/models/config.py)里唯一的一份定义
+  （原先`contracts.py`自己定义一份）；本包不再出现`openai_chat`、`anthropic`字面量，也不导入具体配置类与
+  适配器。字段取值、`spec/`下的Schema、错误码与文案不变。
+- [`runtime.default_provider_factory`](../../src/harnessix/product_config/runtime.py)：`_connection_fields`给出各协议
+  共用的15个连接字段，协议种类的`chat_completions`特征为真时`_chat_completions_fields`再给出10个Chat专属
+  字段；用特征里的`config_model`校验后交给`models.provider_registry.create_provider`。原`_openai_chat_provider`
+  与Anthropic分支删除。代理地址仍由`models.proxy.model_request_proxy`按原规则选出。
+- 其余按种类的判断都改查特征：`ProviderDefinition.provider_options`与`ConfigurationDraft.valid_provider_options`
+  的Chat专属选项校验（消息里的协议称呼取自`display_name`）、`_provider_api_key`检查的自定义Header变量
+  （`custom_headers_env`）、配置诊断查找的SDK模块（`sdk_module`）、向导的`compact_tool_results`默认值。
+- [`vendors.VENDOR_PROVIDER_KIND`](../../src/harnessix/product_config/vendors.py)是“服务商预设一律使用哪种协议”的
+  数据常量，也是`harnessix.models`之外唯一登记过的协议种类字面量。
+- 回归：`tests/product_config/test_provider_kind_extension.py`（临时登记第三种协议，装配、校验消息与冒烟配置
+  按登记工作）；`tests/product_config/test_provider_proxy.py`等改为在`harnessix.models.proxy`上替换传输构造函数。
+  设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
+
 ## 当前增量：配置按字面生效，运行时不再升级旧向导的默认值（Beta不兼容旧数据）
 
 - 负责人2026-11-30决定：删除`default_thinking.with_default_thinking_effort`（ADR 0146第2版的运行时补齐）与
-  `reasoning_models.effective_timeouts`（0.10.0b9的等待时间放宽）。`runtime._openai_chat_provider`原样使用Profile的
+  `reasoning_models.effective_timeouts`（0.10.0b9的等待时间放宽）。`runtime._connection_fields`与
+  `runtime._chat_completions_fields`（ADR 0201之前是`runtime._openai_chat_provider`）原样使用Profile的
   思考协议、思考强度、`io_timeout_seconds`与`timeout_seconds`。
 - 后果：旧向导写下、没有思考强度的配置不再自动按`medium`发送；没有思考协议的配置（包括
   `harnessix code configure --thinking-protocol none`写出的配置）不发送任何思考参数，此前会被改成`dashscope_enable_thinking`
@@ -1142,6 +1165,11 @@ Provider Event、诊断、SQLite和CLI错误，不声称完成进程内存取证
 占位`api_key_env`仅满足Model Config既有合同；Adapter收到显式`api_key`后不会读取该占位环境变量。
 Factory不根据Provider ID推断类型，也不修改Profile模型名。
 
+Factory本身不按协议种类分支（ADR 0201）：上表两列共同的行由`_connection_fields`给出，对每种协议都一样；
+只属于Chat Completions协议的行由`_chat_completions_fields`给出，仅当协议种类的`chat_completions`特征为真时
+加入。连接配置用特征里的`config_model`校验，Provider由`models.provider_registry.create_provider`构造。新增
+协议时这张表多一列，Factory的代码不变。
+
 ## 20. Provider Bundle构造事务
 
 ```mermaid
@@ -1957,18 +1985,20 @@ Config摘要、Profile ID和不可逆Workspace指纹；不包含绝对路径、�
 
 ### 45.1 新Provider Kind
 
-必须同时更新：
+协议种类只在`harnessix.models`登记（ADR 0201）。代码上的步骤见[Models模块设计](models.md)文首的
+“新增一种模型协议的步骤”：一个取值、一个连接配置类、一条静态特征、一个适配器模块、一条构造函数登记；
+其中SDK模块名（配置诊断的Dependency Finder据此查找）与自定义Header变量名都是特征表里的字段。本包的
+Factory、选项校验与诊断不需要为新协议修改，也不允许在本包增加按协议种类的`if`分支——结构门禁
+`tests/governance/test_provider_kind_registry.py`会拒绝包外出现的协议种类字面量。
 
-1. `ProviderKind`和Provider专属选项不变量；
-2. 配置合同的版本：改变v2合同字段时新增版本并在解码器里只接受新版本（Beta不兼容旧配置）；
-3. Dependency Finder映射；
-4. API Key或新认证类型的Secret生命周期；
-5. Factory字段映射；
-6. 暴露事件和Fallback错误码合同；
-7. Schema、示例、Mock Wire与真实受控Smoke；
-8. License、网络、安全和价格证据。
+登记之外仍必须逐项确认：
 
-不能只在Factory增加一个`if`分支。
+1. 这种协议若有产品配置里的专有选项：`ProviderDefinition`的字段与不变量，以及配置合同的版本——改变v2合同
+   字段时新增版本并在解码器里只接受新版本（Beta不兼容旧配置）；
+2. API Key或新认证类型的Secret生命周期；
+3. 暴露事件和Fallback错误码合同；
+4. Schema、示例、Mock Wire与真实受控Smoke；
+5. License、网络、安全和价格证据。
 
 ### 45.2 新Secret Source
 
@@ -2321,6 +2351,7 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 180 | `bd8eee59` 增量 | 2026-12-05 | 协议种类改由`models.config`的特征表与`models.provider_registry.create_provider`统一登记（ADR 0201）：`ProviderKind`不再在本包定义；`default_provider_factory`由“共用连接字段＋Chat专属字段”组装、删除`_openai_chat_provider`与Anthropic分支；选项校验、自定义Header检查、SDK诊断与向导默认值改查特征；新增数据常量`vendors.VENDOR_PROVIDER_KIND`；第45.1节改写。字段取值、Schema、错误码与文案不变 |
 | 179 | ADR 0200增量（第6批B3、第2批P5） | 2026-11-30 | 停机备份、验真与恢复按记录形状拒绝旧的Workspace事务记录（`find_old_state_format`去掉`transaction_records`参数），报`product_backup_state_version_unsupported`；删除文档里仍说备份接受30、31个迁移集合与事务库"1"的段落；`complete_state`夹具改用当前规划器并合并`current_complete_state` |
 | 178 | ADR 0200会话侧增量 | 2026-11-30 | 备份与恢复在读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前先做旧数据检查：Session删除旧版本事件与投影的读取后，旧版本的投影读不出来，先检查才能报`product_backup_state_version_unsupported` |
 | 177 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除配置v1、`allow_legacy`解码与`harnessix config migrate`（合入后v1报`product_config_version_unsupported`）；配置按字面生效，删除旧向导默认值的运行时升级（思考强度与等待时间）；删除0.10.0b13及更早的PowerShell参数与`build_workspace_patch_composition`别名 |
