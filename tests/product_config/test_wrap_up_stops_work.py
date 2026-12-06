@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ModelRequest, ProviderEvent
 from harnessix.models.scripted import ScriptedProvider
@@ -145,7 +146,7 @@ async def test_with_notes_in_history_only_a_wrap_up_adds_a_catalog_note(
         provider,
         RecordingTools(),
         model_tool_view=WrapUpToolView(),
-        history_notes=True,
+        options=RuntimeOptions(history_notes=True),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         prompt = WRAP_UP_PROMPT if wrap_up else "检查并汇报"

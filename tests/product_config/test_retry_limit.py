@@ -13,6 +13,7 @@ import httpx
 import pytest
 
 from harnessix.domain.cancellation import CancelToken
+from harnessix.models import proxy as model_proxy
 from harnessix.models.contracts import ResponseFailed
 from harnessix.product_config.codec import ProductConfigSnapshot, load_product_config
 from harnessix.product_config.contracts import ProductConfigV2
@@ -94,7 +95,7 @@ async def test_a_service_that_keeps_returning_503_gets_n_plus_one_requests(
         )
 
     monkeypatch.setattr(
-        product_runtime, "openai_proxy_transport", lambda _proxy: httpx.MockTransport(unavailable)
+        model_proxy, "openai_proxy_transport", lambda _proxy: httpx.MockTransport(unavailable)
     )
     single = _configured(config, retries, 6)
     primary = next(profile for profile in single.profiles if profile.profile_id == "primary")

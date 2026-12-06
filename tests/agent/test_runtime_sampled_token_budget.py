@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from harnessix.agent import model_request as model_request_module
-from harnessix.agent import runtime as runtime_module
+from harnessix.agent import turn_bounded_run as bounded_run_module
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure
@@ -647,7 +647,7 @@ async def test_stop_before_stream_close_preserves_known_usage_and_no_dispatch(
 ) -> None:
     harness = action_harness
     provider = PausedAfterUsageProvider()
-    deadlines = capture_deadlines(monkeypatch, runtime_module)
+    deadlines = capture_deadlines(monkeypatch, bounded_run_module)
     async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         task = asyncio.create_task(

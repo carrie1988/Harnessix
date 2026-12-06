@@ -43,10 +43,8 @@ from harnessix.sandbox.contracts import (
     ContainerCommandSpec,
     ContainerExecutionSpec,
     ContainerSandboxProfile,
-    ManagedEgressBinding,
     NetworkPolicySnapshot,
 )
-from harnessix.sandbox.network_isolation import attest_internal_network
 from harnessix.sandbox.workspace_snapshot import copy_tree, grant_sandbox_write
 from harnessix.secrets.provider import ResolvedSecretEnvironment
 from harnessix.tools.contracts import Revision
@@ -97,7 +95,7 @@ class PreparedContainerLaunch:
 
     Attributes:
         argv: 完整的引擎命令行，第一项是引擎CLI的绝对路径。
-        base_environment: 引擎CLI进程的非Secret环境（只读映射），含受管的代理变量。
+        base_environment: 引擎CLI进程的非Secret环境（只读映射）。
         secrets: 已解析的Secret；没有Secret时为None。
         plan_fingerprint: 所依据的Execution Plan指纹。
         profile_digest: 所依据的Sandbox Profile摘要。
@@ -324,7 +322,7 @@ def _build_environment_arguments(
     的值不会出现在argv里；Profile的环境预设不是Secret，按原有顺序写成`--env NAME=value`。
 
     Args:
-        managed_names: 受管变量名（计划环境、Secret注入目标与代理变量）。
+        managed_names: 受管变量名（计划环境与Secret注入目标）。
         presets: Profile的环境预设，已按名称排序并通过校验。
 
     Returns:
@@ -575,8 +573,6 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         intent_arguments: Mapping[str, JsonValue] | None = None,
         secrets: ResolvedSecretEnvironment | None = None,
         external_roots: Mapping[str, tuple[str | Path, tuple[ResourceAccess, ...]]] | None = None,
-        egress: ManagedEgressBinding | None = None,
-        reattest_network: bool = False,
     ) -> PreparedContainerLaunch:
         """把计划、批准、Profile同现场逐项核对，全部一致才生成这次执行的引擎argv与环境。
 
@@ -589,9 +585,9 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
            意图参数就是被批准的那一份；
         4. 非Secret环境与Secret注入目标同计划一致；
         5. 工作区内容同计划里的Workspace Snapshot一致，且计划持有工作区根目录的相应权限；
-        6. 把网络模式翻译成参数与代理环境，合并出引擎CLI进程的环境，生成工作区挂载；
+        6. 把网络模式翻译成`--network`参数，合并出引擎CLI进程的环境，生成工作区挂载；
         7. 按固定顺序拼出argv；
-        8. 返回前按需复核内部网络，并再向引擎证明一次资源限制可用。
+        8. 返回前再向引擎证明一次资源限制可用。
 
         生成的argv固定带有：`--rm --init`、只读根文件系统、去除全部capability、
         `no-new-privileges`、不共享IPC、进程数/内存/CPU上限、指定的非root用户、不拉取镜像、
@@ -609,8 +605,6 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             intent_arguments: 批准时冻结的公开调用参数；为None时以`command`的JSON作为意图参数。
             secrets: 已解析的Secret，注入目标必须与计划的Secret绑定一致；由调用方负责关闭。
             external_roots: 工作区之外的宿主目录及其访问授权；只用于任务依赖挂载。
-            egress: 选择性网络模式下已取证的出口绑定；其余模式必须为None。
-            reattest_network: 为True时在返回前重新查询内部网络，并要求与`egress`完全相同。
 
         Returns:
             启动对象；它的argv不含任何Secret的值。
@@ -619,8 +613,9 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             KernelError: `approval_required`；`sandbox_capability_mismatch`（计划、Profile、
                 命令或权限与本引擎不相符）；`execution_plan_stale`（环境或工作区已变化）；
                 `secret_binding_mismatch`；`sandbox_environment_invalid`；
-                `sandbox_workspace_invalid`；`network_policy_unenforceable`；
-                `sandbox_resources_unavailable`；`sandbox_binding_changed`（引擎CLI文件已变化）。
+                `sandbox_workspace_invalid`；`network_policy_unenforceable`（Profile的网络模式是
+                `limited`或`restricted`）；`sandbox_resources_unavailable`；
+                `sandbox_binding_changed`（引擎CLI文件已变化）。
                 重新观察工作区时出现的`workspace_*`错误原样传出。
         """
         # 第1、2步：引擎CLI未变，计划已获批准。
@@ -640,11 +635,9 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             plan, profile, workspace, external_roots
         )
         # 第6步：网络参数、启动环境与工作区挂载。
-        network_arguments, proxy_environment = self._network(
-            profile.network, profile.egress_gateway_digest, egress
-        )
+        network_arguments = self._build_network_arguments(profile.network)
         base_environment, managed_names = plan_checks.build_launch_environment(
-            checked_environment, secret_environment, proxy_environment, profile.environment
+            checked_environment, secret_environment, profile.environment
         )
         workspace_mount = self._build_workspace_mount(profile, root, execution)
 
@@ -665,8 +658,8 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             *_build_environment_arguments(managed_names, profile.environment),
             *_build_entrypoint_arguments(profile.image, target_command.argv),
         )
-        # 第8步：返回前复核网络与资源能力。
-        self._verify_launch_capabilities(profile, egress, reattest_network)
+        # 第8步：返回前再证明一次资源限制可用。
+        self.verify_resource_limits()
         return PreparedContainerLaunch(
             argv=tuple(arguments),
             base_environment=MappingProxyType(base_environment),
@@ -751,28 +744,6 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
         return _format_csv_fields(
             "type=bind", f"src={mount_source}", f"dst={profile.workspace_path}", *readonly
         )
-
-    def _verify_launch_capabilities(
-        self,
-        profile: ContainerSandboxProfile,
-        egress: ManagedEgressBinding | None,
-        reattest_network: bool,
-    ) -> None:
-        """在返回启动对象前重新证明选择性网络及所有必需资源机制。
-
-        Args:
-            profile: 本次执行的Sandbox Profile。
-            egress: 已取证的出口绑定；非选择性网络时为`None`。
-            reattest_network: 为真时先复核内部网络。
-
-        Raises:
-            KernelError: `network_policy_unenforceable`、`sandbox_resources_unavailable`、
-                `sandbox_binding_changed`。
-        """
-
-        if reattest_network:
-            self._reattest_network(profile, egress)
-        self.verify_resource_limits()
 
     def ensure_container_absent(self, execution: ContainerExecutionSpec) -> None:
         """启动前确认引擎里没有同一执行身份的容器，并删掉同身份遗留的工作区副本。
@@ -905,107 +876,25 @@ class ContainerCommandBuilder(_ContainerEngineAccess):
             f"com.harnessix.execution-spec={execution.digest}",
         )
 
-    def _reattest_network(
-        self,
-        profile: ContainerSandboxProfile,
-        egress: ManagedEgressBinding | None,
-    ) -> None:
-        """重新查询Docker内部网络，确认它与此前取证得到的出口绑定完全相同。
-
-        none与full模式无需复核。选择性模式只支持Docker；查询失败，或网络自取证以来有任何变化
-        （标签、驱动、接入的容器），都报`network_policy_unenforceable`。
-
-        Args:
-            profile: 本次执行的Sandbox Profile。
-            egress: 此前取证的出口绑定。
-
-        Raises:
-            KernelError: `network_policy_unenforceable`，见上；`sandbox_binding_changed`，CLI
-                文件已变化。
-        """
-        # 非选择性网络无需复核；选择性网络只支持Docker。
-        if profile.network.policy.mode not in {"limited", "restricted"}:
-            return
-        if self._engine != "docker" or egress is None or profile.egress_gateway_digest is None:
-            raise KernelError("network_policy_unenforceable", "当前容器后端不能即时复核受管网络")
-        # 重新查询网络，输出必须是有界字节串。
-        try:
-            completed = self._inspect_runner(
-                (str(self._path), "network", "inspect", egress.network_name), 5.0
-            )
-        except (OSError, ValueError, subprocess.SubprocessError):
-            raise KernelError(
-                "network_policy_unenforceable", "Docker内部网络即时复核失败"
-            ) from None
-        if (
-            completed.returncode != 0
-            or type(completed.stdout) is not bytes
-            or type(completed.stderr) is not bytes
-            or len(completed.stdout) > 64 * 1024
-            or len(completed.stderr) > 64 * 1024
-        ):
-            raise KernelError("network_policy_unenforceable", "Docker内部网络即时复核失败")
-        # 重新取证并与此前的绑定逐字段比较；网络有任何变化摘要都会不同。
-        current = attest_internal_network(
-            completed.stdout,
-            network_name=egress.network_name,
-            proxy_port=int(egress.proxy_url.rsplit(":", 1)[1]),
-            policy=profile.network,
-            gateway_digest=profile.egress_gateway_digest,
-        )
-        self._verify_binding()
-        if current != egress:
-            raise KernelError("network_policy_unenforceable", "Docker内部网络证明已经变化")
-
     @staticmethod
-    def _network(
-        snapshot: NetworkPolicySnapshot,
-        expected_gateway_digest: Revision | None,
-        egress: ManagedEgressBinding | None,
-    ) -> tuple[tuple[str, ...], dict[str, str]]:
-        """把网络模式翻译成`--network`参数与受管的代理环境变量。
+    def _build_network_arguments(snapshot: NetworkPolicySnapshot) -> tuple[str, ...]:
+        """把网络模式翻译成`--network`参数。
 
-        none不接任何网络，full接默认bridge，两者都不能带出口绑定。选择性模式接入已取证的内部网络，
-        把HTTP_PROXY与HTTPS_PROXY指向出口代理，并把ALL_PROXY与NO_PROXY置空；出口绑定缺失，
-        或其策略摘要、网关摘要与快照和Profile不符时报`network_policy_unenforceable`。
-        内部网络没有通往外部的路由，容器只能经出口代理访问外部，由出口网关按策略放行。
+        `none`不接任何网络，`full`接引擎的默认bridge。`limited`与`restricted`（选择性模式）
+        没有可执行的后端（ADR 0204），一律拒绝，不退化成`full`或`none`。
 
         Args:
             snapshot: Profile的网络策略快照。
-            expected_gateway_digest: Profile记录的出口网关摘要；非选择性模式为`None`。
-            egress: 已取证的出口绑定；非选择性模式必须为`None`。
 
         Returns:
-            （`--network`参数，受管代理环境变量）；none与full模式的环境为空字典。
+            `none`模式为`("--network", "none")`，`full`模式为`("--network", "bridge")`。
 
         Raises:
-            KernelError: `network_policy_unenforceable`，见上。
+            KernelError: `network_policy_unenforceable`，网络模式是`limited`或`restricted`。
         """
         mode = snapshot.policy.mode
         if mode == "none":
-            if egress is not None:
-                raise KernelError("network_policy_unenforceable", "none模式不能绑定出口网关")
-            return ("--network", "none"), {}
+            return ("--network", "none")
         if mode == "full":
-            if egress is not None:
-                raise KernelError("network_policy_unenforceable", "full模式不能伪装选择性出口")
-            return ("--network", "bridge"), {}
-        if (
-            egress is None
-            or egress.policy_digest != snapshot.digest
-            or egress.gateway_digest != expected_gateway_digest
-            or not egress.network_name.startswith("harnessix-internal-")
-            or not egress.proxy_url.startswith("http://harnessix-egress:")
-        ):
-            raise KernelError("network_policy_unenforceable", "选择性网络缺少匹配的内部网关证明")
-        # internal_network_attestation和gateway_digest由生命周期管理器通过Docker inspect
-        # 绑定到Plan审计；这里要求非空Revision，避免未证明的普通bridge被静默使用。
-        return (
-            ("--network", egress.network_name),
-            {
-                "HTTP_PROXY": egress.proxy_url,
-                "HTTPS_PROXY": egress.proxy_url,
-                "ALL_PROXY": "",
-                "NO_PROXY": "",
-            },
-        )
+            return ("--network", "bridge")
+        raise KernelError("network_policy_unenforceable", "容器运行时不支持选择性网络模式")

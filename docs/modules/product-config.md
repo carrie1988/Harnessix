@@ -1,14 +1,16 @@
 ---
 doc_type: module-design
 status: current
-version: 180
-code_revision: 198ad051de8e98bc0a3aaffc04d03bb765ccde55
+version: 182
+code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
 owners:
   - core
 modules:
   - product_config
 related_adrs:
   - docs/adr/0203-product-config-splits-into-four-packages.md
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
+  - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
@@ -24,6 +26,9 @@ related_adrs:
   - docs/adr/0168-host-overhead-per-model-step.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
+  - tests/product_config/test_provider_kind_extension.py
+  - tests/product_config/test_provider_proxy.py
+  - tests/governance/test_provider_kind_registry.py
   - tests/product_config/test_grep_snapshot_patch.py
   - tests/product_config/test_planning_workflow.py
   - tests/product_config/test_git_decision_link_sources.py
@@ -99,7 +104,8 @@ supersedes: []
 ## 当前增量：配置按字面生效，运行时不再升级旧向导的默认值（Beta不兼容旧数据）
 
 - 负责人2026-11-30决定：删除`default_thinking.with_default_thinking_effort`（ADR 0146第2版的运行时补齐）与
-  `reasoning_models.effective_timeouts`（0.10.0b9的等待时间放宽）。`runtime._openai_chat_provider`原样使用Profile的
+  `reasoning_models.effective_timeouts`（0.10.0b9的等待时间放宽）。`provider_bundle._connection_fields`与
+  `provider_bundle._chat_completions_fields`（ADR 0201之前是`runtime._openai_chat_provider`）原样使用Profile的
   思考协议、思考强度、`io_timeout_seconds`与`timeout_seconds`。
 - 后果：旧向导写下、没有思考强度的配置不再自动按`medium`发送；没有思考协议的配置（包括
   `harnessix code configure --thinking-protocol none`写出的配置）不发送任何思考参数，此前会被改成`dashscope_enable_thinking`
@@ -1348,18 +1354,20 @@ Config摘要、Profile ID和不可逆Workspace指纹；不包含绝对路径、�
 
 ### 35.1 新Provider Kind
 
-必须同时更新：
+协议种类只在`harnessix.models`登记（ADR 0201）。代码上的步骤见[Models模块设计](models.md)文首的
+“新增一种模型协议的步骤”：一个取值、一个连接配置类、一条静态特征、一个适配器模块、一条构造函数登记；
+其中SDK模块名（配置诊断的Dependency Finder据此查找）与自定义Header变量名都是特征表里的字段。本包的
+Factory、选项校验与诊断不需要为新协议修改，也不允许在本包增加按协议种类的`if`分支——结构门禁
+`tests/governance/test_provider_kind_registry.py`会拒绝包外出现的协议种类字面量。
 
-1. `ProviderKind`和Provider专属选项不变量；
-2. 配置合同的版本：改变v2合同字段时新增版本并在解码器里只接受新版本（Beta不兼容旧配置）；
-3. Dependency Finder映射；
-4. API Key或新认证类型的Secret生命周期；
-5. Factory字段映射；
-6. 暴露事件和Fallback错误码合同；
-7. Schema、示例、Mock Wire与真实受控Smoke；
-8. License、网络、安全和价格证据。
+登记之外仍必须逐项确认：
 
-不能只在Factory增加一个`if`分支。
+1. 这种协议若有产品配置里的专有选项：`ProviderDefinition`的字段与不变量，以及配置合同的版本——改变v2合同
+   字段时新增版本并在解码器里只接受新版本（Beta不兼容旧配置）；
+2. API Key或新认证类型的Secret生命周期；
+3. 暴露事件和Fallback错误码合同；
+4. Schema、示例、Mock Wire与真实受控Smoke；
+5. License、网络、安全和价格证据。
 
 ### 35.2 新Secret Source
 
@@ -1447,7 +1455,9 @@ Product Config模块现行设计满足以下条件时可判定DOC-1.4中的本�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
-| 180 | ADR 0203 | 2026-12-05 | 原包按职责拆成四个包：状态目录运维移到`product_state`，Action装配与执行移到`product_actions`，预检、Provider装配、Agent上下文与stdio服务移到`product_runtime`（`runtime.py`改名`provider_bundle.py`）；`ProductPreflightRequest`、`run_product_preflight`改由`harnessix.product_runtime`导出；本文只保留配置合同、编解码、存储与向导，第1、6、7节按新包边界重写，移走的章节原样进入三份新模块设计，其余章节重新连续编号；行为、配置格式与Schema不变 |
+| 182 | ADR 0203 | 2026-12-05 | 原包按职责拆成四个包：状态目录运维移到`product_state`，Action装配与执行移到`product_actions`，预检、Provider装配、Agent上下文与stdio服务移到`product_runtime`（`runtime.py`改名`provider_bundle.py`）；`ProductPreflightRequest`、`run_product_preflight`改由`harnessix.product_runtime`导出；本文只保留配置合同、编解码、存储与向导，第1、6、7节按新包边界重写，移走的章节原样进入三份新模块设计，其余章节重新连续编号；行为、配置格式与Schema不变 |
+| 181 | ADR 0202增量 | 2026-12-05 | 产品Server用具名函数`server._runtime_options`组出内核的`RuntimeOptions`，`_agent_runtime`以`options=`传入；各开关的取值与此前相同，产品行为不变 |
+| 180 | `bd8eee59` 增量 | 2026-12-05 | 协议种类改由`models.config`的特征表与`models.provider_registry.create_provider`统一登记（ADR 0201）：`ProviderKind`不再在本包定义；`default_provider_factory`由“共用连接字段＋Chat专属字段”组装、删除`_openai_chat_provider`与Anthropic分支；选项校验、自定义Header检查、SDK诊断与向导默认值改查特征；新增数据常量`vendors.VENDOR_PROVIDER_KIND`；第45.1节改写。字段取值、Schema、错误码与文案不变 |
 | 179 | ADR 0200增量（第6批B3、第2批P5） | 2026-11-30 | 停机备份、验真与恢复按记录形状拒绝旧的Workspace事务记录（`find_old_state_format`去掉`transaction_records`参数），报`product_backup_state_version_unsupported`；删除文档里仍说备份接受30、31个迁移集合与事务库"1"的段落；`complete_state`夹具改用当前规划器并合并`current_complete_state` |
 | 178 | ADR 0200会话侧增量 | 2026-11-30 | 备份与恢复在读取原认证投影核对目标不在Workspace内（`require_backup_outside_workspaces`）之前先做旧数据检查：Session删除旧版本事件与投影的读取后，旧版本的投影读不出来，先检查才能报`product_backup_state_version_unsupported` |
 | 177 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除配置v1、`allow_legacy`解码与`harnessix config migrate`（合入后v1报`product_config_version_unsupported`）；配置按字面生效，删除旧向导默认值的运行时升级（思考强度与等待时间）；删除0.10.0b13及更早的PowerShell参数与`build_workspace_patch_composition`别名 |

@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.context.contracts import ContextBuildInput
@@ -1103,8 +1104,8 @@ async def _served_runtime_options(
     monkeypatch: pytest.MonkeyPatch,
     *,
     unattended: bool = False,
-) -> dict[str, object]:
-    """启动产品Server并截获AgentRuntime的装配参数；协议循环不运行。"""
+) -> RuntimeOptions:
+    """启动产品Server并截获交给AgentRuntime的行为选项；协议循环不运行。"""
     from harnessix.product_runtime import server
 
     _credentials(monkeypatch)
@@ -1133,7 +1134,9 @@ async def _served_runtime_options(
         output_stream=io.BytesIO(),
         unattended=unattended,
     )
-    return captured
+    options = captured["options"]
+    assert isinstance(options, RuntimeOptions)
+    return options
 
 
 @pytest.mark.parametrize("unattended", [False, True])
@@ -1148,8 +1151,8 @@ async def test_only_unattended_product_servers_tell_the_model_its_limits(
     终端界面的时限由运行时间检查点负责、用户在场，不告知；是否有稳定前缀不影响这一项。
     """
     options = await _served_runtime_options(tmp_path, config, monkeypatch, unattended=unattended)
-    assert options["limits_notice"] is unattended
-    assert options["history_notes"] is False
+    assert options.limits_notice is unattended
+    assert options.history_notes is False
 
 
 @pytest.mark.parametrize("unattended", [False, True])
@@ -1263,7 +1266,7 @@ async def test_product_server_keeps_requests_append_only_for_stable_prefix_provi
         ),
         monkeypatch,
     )
-    assert options["history_notes"] is stable_prefix
+    assert options.history_notes is stable_prefix
 
 
 @pytest.mark.parametrize("window", [None, 262_144])
@@ -1284,7 +1287,7 @@ async def test_product_server_calibrates_compaction_only_for_declared_windows(
         ),
         monkeypatch,
     )
-    calibration = options["compaction_window"]
+    calibration = options.compaction_window
     if window is None:
         assert calibration is None
     else:

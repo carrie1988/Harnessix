@@ -140,7 +140,7 @@ def completion_guard_mode(value: object) -> CompletionGuardMode:
     运行时开关是布尔值（True为完整守卫）或模式名；其他取值按配置错误拒绝。
 
     Args:
-        value: `AgentRuntime(completion_guard=...)`收到的原值。允许True、False，以及字符串
+        value: `RuntimeOptions.completion_guard`的原值。允许True、False，以及字符串
             `"off"`、`"interactive"`、`"full"`。
 
     Returns:

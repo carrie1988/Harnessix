@@ -8,6 +8,7 @@ import pytest
 
 from harnessix.agent.argument_normalization import normalize_stringified_containers
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.delivery.trusted_action_contracts import WorkspacePatchInput
 from harnessix.delivery.workspace_patch_compact import compact_workspace_patch_schema
 from harnessix.domain.errors import KernelError
@@ -95,7 +96,7 @@ async def test_runtime_persists_and_executes_the_normalized_arguments(tmp_path, 
         SQLiteSessionStore(tmp_path / "s.db"),
         ScriptedProvider([stringified_step(), answer()]),
         tools,
-        normalize_stringified_arguments=enabled,
+        options=RuntimeOptions(normalize_stringified_arguments=enabled),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="n")
@@ -112,7 +113,7 @@ def test_switch_requires_literal_boolean(tmp_path, value):
             SQLiteSessionStore(tmp_path / "s.db"),
             ScriptedProvider([]),
             RecordingTools(),
-            normalize_stringified_arguments=value,
+            options=RuntimeOptions(normalize_stringified_arguments=value),
         )
 
 

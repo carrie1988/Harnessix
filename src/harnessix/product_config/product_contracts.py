@@ -8,12 +8,17 @@ from urllib.parse import urlsplit
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
 from harnessix.execution.contracts import canonical_digest
-from harnessix.models.config import LOOPBACK_HOSTS, LoopbackProxyUrl, with_validated_base_url
+from harnessix.models.config import (
+    LOOPBACK_HOSTS,
+    LoopbackProxyUrl,
+    ProviderKind,
+    provider_kind_traits,
+    with_validated_base_url,
+)
 from harnessix.product_config.action_contracts import ProductActionCapabilityReport
 from harnessix.product_config.contracts import (
     ConfigurationDiagnosticReport,
     ProductConfigContract,
-    ProviderKind,
     ThinkingMode,
     ThinkingProtocol,
 )
@@ -87,7 +92,8 @@ class ConfigurationDraft(ProductConfigContract):
     secret_version: str = Field(default="environment-v1", min_length=1, max_length=128)
     # 运行时读取API Key的环境变量名，默认`MODEL_API_KEY`；配置文件只保存变量名，不保存值。
     environment_variable: str = Field(default="MODEL_API_KEY", pattern=r"^[A-Z_][A-Z0-9_]{0,127}$")
-    # OpenAI Chat请求里承载输出上限的参数名；None表示不指定。Anthropic草案必须为None。
+    # OpenAI Chat请求里承载输出上限的参数名；None表示不指定。不是Chat Completions协议的草案
+    # （例如Anthropic）必须为None。
     output_token_parameter: Literal["max_completion_tokens", "max_tokens"] | None = None
     # 思考协议与工具选择由向导按已求证端点预设或显式传入；未声明协议时不思考。
     thinking_protocol: ThinkingProtocol | None = Field(
@@ -125,13 +131,16 @@ class ConfigurationDraft(ProductConfigContract):
 
     @model_validator(mode="after")
     def valid_provider_options(self) -> Self:
-        """Anthropic草案不带OpenAI专属选项；思考模式须有思考协议；本机与自托管端点不设代理。"""
-        if self.provider_kind == "anthropic" and (
+        """校验三条：非Chat协议不带OpenAI专属选项；思考模式须有思考协议；本机与自托管端点不设代理。"""
+        traits = provider_kind_traits(self.provider_kind)
+        if not traits.chat_completions and (
             self.output_token_parameter is not None
             or self.thinking_protocol is not None
             or self.omit_tool_choice
         ):
-            raise ValueError("Anthropic配置草案不能包含OpenAI输出Token、思考协议或工具选择参数")
+            raise ValueError(
+                f"{traits.display_name}配置草案不能包含OpenAI输出Token、思考协议或工具选择参数"
+            )
         if self.thinking not in (None, "off") and self.thinking_protocol is None:
             raise ValueError("配置草案的思考模式要求声明思考协议")
         local = self.self_hosted or urlsplit(self.base_url).hostname in LOOPBACK_HOSTS

@@ -6,8 +6,8 @@
 这一步：Turn进入`finalizing`，或者因补发宿主说明、运行中Steering、调用被拒绝而回到
 `preparing_context`。
 
-本模块不负责：组装模型请求（模型历史、Context、工具选择与预算预付由`AgentRuntime._drive`完成）、
-执行工具、终结Turn，也不决定Context Overflow之后如何重入；`AgentRuntime._drive`按本模块抛出的错误码
+本模块不负责：组装模型请求（模型历史、Context、工具选择与预算预付由`TurnDriver.drive`完成）、
+执行工具、终结Turn，也不决定Context Overflow之后如何重入；`TurnDriver.drive`按本模块抛出的错误码
 处理这些情况。正文的公开投影在`model_text`模块，模型尝试事实的提交时机在`attempt_fact_commits`模块。
 
 一个模型步骤内Provider事件必须满足以下顺序；违反任一条时，本步以`KernelError`结束，错误码见各条：
@@ -462,7 +462,7 @@ class ModelSampler:
            `KernelError`，任何提案都不会成为待执行调用。
         4. 原子提交调用组与拒绝反馈（`_commit_call_group`）；提交失败时没有任何调用落账。
 
-        任一步抛出的错误都交给`AgentRuntime._drive`：错误码为`provider_context_overflow`且启用了
+        任一步抛出的错误都交给`TurnDriver.drive`：错误码为`provider_context_overflow`且启用了
         自动压缩时Turn重入并先做被动压缩，其余情况由调用方终结Turn。
 
         Args:

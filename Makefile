@@ -39,10 +39,11 @@ readability:
 comments:
 	uv run python scripts/code_comment_check.py
 
-# 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块搬家后的旧名，以及可读性、
-# 注释检查器和质量棘轮自身的测试。这些测试也在 CI 的 governance 任务中随 `tests/governance` 运行。
+# 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块搬家后的旧名、模型协议种类只在
+# `harnessix.models` 登记，以及可读性、注释检查器和质量棘轮自身的测试。这些测试也在 CI 的 governance
+# 任务中随 `tests/governance` 运行。
 structure:
-	uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py
+	uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py tests/governance/test_provider_kind_registry.py
 
 # 质量棘轮（ADR 0190 第3版）：与基线提交比较，可读性阈值与批准清单、例外清单、检查器豁免集合和
 # ruff/mypy 设置只能收紧；有放宽且没有本次新增的例外登记时失败。基线见上面的 `BASE`。

@@ -11,6 +11,7 @@ import pytest
 from harnessix_evals.costs import CostReportV3, build_cost_report
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
@@ -60,7 +61,7 @@ async def test_question_wait_restart_answer_and_model_projection(tmp_path: Path)
     path = tmp_path / "session.db"
     first_provider = ScriptedProvider([question_step(), answer("已按选择继续")])
     async with AgentRuntime(
-        SQLiteSessionStore(path), first_provider, enable_questions=True
+        SQLiteSessionStore(path), first_provider, options=RuntimeOptions(questions_enabled=True)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(thread.thread_id, "准备发布", request_id="question")
@@ -75,7 +76,9 @@ async def test_question_wait_restart_answer_and_model_projection(tmp_path: Path)
 
     parked_provider = ScriptedProvider([question_step(), answer("已按选择继续")])
     store = SQLiteSessionStore(path)
-    async with AgentRuntime(store, parked_provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, parked_provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         still_waiting = await runtime.resume_turn(thread.thread_id, waiting.turn_id)
         assert still_waiting == waiting
         await runtime.steer_turn(
@@ -115,7 +118,7 @@ async def test_question_wait_restart_answer_and_model_projection(tmp_path: Path)
     assert parked_provider.requests == []
     resumed_provider = ScriptedProvider([question_step(), answer("已按选择继续")])
     async with AgentRuntime(
-        SQLiteSessionStore(path), resumed_provider, enable_questions=True
+        SQLiteSessionStore(path), resumed_provider, options=RuntimeOptions(questions_enabled=True)
     ) as runtime:
         completed = await runtime.resume_turn(thread.thread_id, waiting.turn_id)
         assert completed.status == TurnStatus.COMPLETED
@@ -139,7 +142,7 @@ async def test_question_wait_restart_answer_and_model_projection(tmp_path: Path)
 async def test_question_can_be_cancelled_and_late_answer_is_rejected(tmp_path: Path) -> None:
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, ScriptedProvider([question_step()]), enable_questions=True
+        store, ScriptedProvider([question_step()]), options=RuntimeOptions(questions_enabled=True)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(thread.thread_id, "准备发布", request_id="cancel")
@@ -160,7 +163,7 @@ async def test_question_can_be_cancelled_and_late_answer_is_rejected(tmp_path: P
 async def test_question_wait_consumes_wall_clock_budget(tmp_path: Path, monkeypatch) -> None:
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, ScriptedProvider([question_step()]), enable_questions=True
+        store, ScriptedProvider([question_step()]), options=RuntimeOptions(questions_enabled=True)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(thread.thread_id, "准备发布", request_id="expired")
@@ -188,7 +191,9 @@ async def test_invalid_question_arguments_become_failed_tool_result(tmp_path: Pa
         [question_step(arguments={"question": ""}), answer("参数错误已处理")]
     )
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, enable_questions=True
+        SQLiteSessionStore(tmp_path / "session.db"),
+        provider,
+        options=RuntimeOptions(questions_enabled=True),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "提问", request_id="invalid")
@@ -302,7 +307,7 @@ async def test_steering_during_history_verification_restarts_preparation(tmp_pat
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(store, provider) as runtime:
         # 历史引用核对由压缩协调者执行；第一次核对时停下，等补充消息提交后再放行。
-        coordinator = runtime._compaction_coordinator
+        coordinator = runtime._collaborators.steps.compaction
         verify = coordinator.verify_history_artifacts
 
         async def gated_verify(thread, prepared, token) -> None:
@@ -394,6 +399,7 @@ async def test_hard_exit_after_question_commit_recovers_waiting_boundary(
 import asyncio, os, sys
 from uuid import UUID
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -413,7 +419,10 @@ async def main():
         ResponseCompleted(finish_reason="tool_calls"),
     ]])
     async with AgentRuntime(
-        SQLiteSessionStore(sys.argv[1]), provider, enable_questions=True, fault=crash
+        SQLiteSessionStore(sys.argv[1]),
+        provider,
+        options=RuntimeOptions(questions_enabled=True),
+        fault=crash,
     ) as runtime:
         await runtime.run_turn(UUID(sys.argv[2]), "准备发布", request_id="hard-exit")
 
@@ -430,7 +439,9 @@ raise AssertionError("未到达提问提交后的硬退出点")
     assert child.returncode == 88, child.stderr
     store = SQLiteSessionStore(path)
     provider = ScriptedProvider([question_step(), answer("恢复完成")])
-    async with AgentRuntime(store, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         current = await store.get_thread(thread.thread_id)
         waiting = current.turns[-1]
         assert waiting.status == TurnStatus.WAITING_INPUT

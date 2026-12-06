@@ -34,9 +34,9 @@ from harnessix.workspace.contracts import PlatformKind, WorkspaceSnapshot
 # 原生沙箱（Seatbelt或bubblewrap）；container_strong在容器内运行。级别与后端的对应关系由
 # SandboxBinding校验。
 SandboxLevel = Literal["host_guarded", "host_sandboxed", "container_strong"]
-# 执行期间的网络模式：none不允许任何网络；limited只允许声明的公网目标；restricted只允许声明的
-# 目标，并可显式放行私网地址；full不限制网络。limited与restricted的目标清单在沙箱Profile的网络策略
-# 里（`sandbox.contracts`），计划只记录模式。
+# 执行期间的网络模式：none不允许任何网络；full不限制网络。limited（只允许声明的公网目标）与
+# restricted（只允许声明的目标，并可显式放行私网地址）是保留取值：没有后端能执行这两种模式，
+# 容器运行时遇到即拒绝（ADR 0204），产品的能力证据只声明none或full。计划只记录模式。
 NetworkMode = Literal["none", "limited", "restricted", "full"]
 # 工具的来源类别：builtin是产品内置，mcp是MCP服务器，skill是Skill，hook是Hook，custom是宿主自定义。
 # Trusted Action Router按它和来源标识区分工具命名空间。

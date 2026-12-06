@@ -66,7 +66,7 @@ class PreparedHistoryStep:
     """一次历史准备的结果。
 
     由`CompactionCoordinator.prepare_model_history`在提交`ModelHistoryPrepared`之后创建并返回给
-    `AgentRuntime._drive`；不可变。
+    `TurnDriver.drive`；不可变。
     """
 
     # 已提交`ModelHistoryPrepared`之后的Thread投影。

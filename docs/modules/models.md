@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 44
-code_revision: f55a206d5609867665323e554cfe89f929495556
+version: 45
+code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - core
 modules:
@@ -22,7 +22,11 @@ related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0136-readable-tool-aliases-and-model-facing-feedback.md
   - docs/adr/0166-silence-after-a-tool-call-starts-is-bounded-by-the-request-deadline.md
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
 related_tests:
+  - tests/models/test_provider_registry.py
+  - tests/governance/test_provider_kind_registry.py
+  - tests/product_config/test_provider_kind_extension.py
   - tests/models/test_current_tool_catalog.py
   - tests/contracts/provider.py
   - tests/models/test_openai_chat.py
@@ -51,6 +55,53 @@ supersedes: []
 ---
 
 # Model Runtime模块设计
+
+## 当前增量：模型协议种类的单一注册表（ADR 0201）
+
+- **登记处只有本包。** [`config.py`](../../src/harnessix/models/config.py)定义协议种类的字面量类型`ProviderKind`
+  （仓库内只有这一份）与只读特征表`PROVIDER_KIND_TRAITS`：每种协议一条`ProviderKindTraits`，字段为
+  `display_name`（错误消息里的称呼）、`config_model`（连接配置类）、`sdk_module`（SDK模块名）、
+  `custom_headers_env`（SDK的自定义Header环境变量名）、`chat_completions`（是否为Chat Completions协议）。
+  [`provider_registry.py`](../../src/harnessix/models/provider_registry.py)的`PROVIDER_CONSTRUCTORS`为每种协议登记
+  一个构造函数，`create_provider(kind, config, api_key=…, proxy=…)`是构造Provider的唯一入口，返回
+  `ManagedModelProvider`（实现`ModelProvider`并支持`async with`）。
+- **包外不按协议种类分支。** 产品配置、配置向导、命令行与冒烟验收查特征、经`create_provider`构造；原先散在
+  8个文件的21处协议种类字面量与24处具体配置类或适配器引用全部移除，只剩`product_config.vendors`里登记过的
+  数据常量`VENDOR_PROVIDER_KIND`。
+- **SDK仍按需加载。** 适配器模块与代理传输在构造函数内部导入；[`proxy.py`](../../src/harnessix/models/proxy.py)
+  的`httpx2`改为第一次构造Anthropic代理传输时才导入。导入注册表模块不加载任何SDK。
+- **行为不变。** 配置格式、`spec/`下的Schema、错误码与文案逐字节不变；不做插件发现与运行时注册。
+- 门禁与回归：`tests/governance/test_provider_kind_registry.py`（三处登记一致、包外无字面量、包外无具体类）、
+  `tests/models/test_provider_registry.py`、`tests/product_config/test_provider_kind_extension.py`（临时登记第三种
+  协议，包外代码不经修改即按登记工作）。设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
+
+### 新增一种模型协议的步骤
+
+改动全部在`src/harnessix/models`，按下面的顺序做；`harnessix.models`之外的代码不需要改。
+
+1. **协议种类。** 在[`config.py`](../../src/harnessix/models/config.py)的`ProviderKind`里加一个取值。
+2. **连接配置类。** 在`config.py`新增`ModelHTTPConfig`的子类：给出默认`base_url`与`api_key_env`，声明
+   `proxy_url: LoopbackProxyUrl = None`（产品装配把显式配置的本机代理写进这个字段），再加这种协议自己的请求
+   选项。
+3. **静态特征。** 在`PROVIDER_KIND_TRAITS`加一条`ProviderKindTraits`。`chat_completions`只有在这种协议就是
+   OpenAI Chat Completions线协议时才为真：它为真时，产品会接受并发送Chat专属选项，`configure`会套用服务商与
+   思考预设，`doctor`会按Chat Completions请求探测端点。
+4. **适配器模块。** 新增`models/<协议>.py`：实现`ModelProvider.stream`，构造函数接收连接配置、`api_key`与
+   可注入的传输，支持`async with`并在退出时关闭自己的HTTP客户端。请求映射、流状态机与错误分类按第8～11节
+   的边界各自实现，必须通过Provider合同测试[`tests/contracts/provider.py`](../../tests/contracts/provider.py)。
+5. **构造函数。** 在[`provider_registry.py`](../../src/harnessix/models/provider_registry.py)新增一个构造函数
+   （在函数内部导入适配器模块与代理传输的构造函数），在`PROVIDER_CONSTRUCTORS`加一条。代理传输的构造函数
+   放在[`proxy.py`](../../src/harnessix/models/proxy.py)，HTTP库在函数内部导入。
+6. **依赖。** 这种协议的SDK在`pyproject.toml`的运行时依赖里声明（现有两个SDK都随产品一起安装）。配置诊断
+   按`sdk_module`检查SDK是否已安装，冒烟验收把构造时的`ImportError`报为`dependency_missing`，都不需要逐协议
+   编写。
+7. **测试。** 适配器自己的映射、流状态机与合同测试；`tests/models/test_provider_registry.py`的参数表加一行。
+   `tests/governance/test_provider_kind_registry.py`会核对第1、3、5步的登记完全一致、顺序相同。
+
+不在上述步骤内、仍需单独设计的两件事：这种协议若需要产品配置里的专有选项，要按配置合同的版本规则扩展
+`ProviderDefinition`与配置向导（见[Product Config](product-config.md)第45.1节）；`ProviderKind`取值的增加会改变
+`spec/`下五份Schema里的枚举（产品配置、配置快照、配置草案、冒烟配置与冒烟报告），用`scripts/generate_specs.py`
+重新生成并提交，`make contracts`核对。
 
 ## 当前增量：删除未被引用的`TOOL_RESULT_TEXT_VERSION`
 
@@ -306,6 +357,8 @@ Context准备后的同一历史同时用于预算和Provider请求。具体Adapt
 | `ModelProvider` | 提供统一异步事件流 | 操作Session、执行Tool、决定Turn恢复 |
 | `OpenAIChatProvider` | Chat Completions请求、流解析和错误映射 | 假装支持Responses、SDK重试或工具执行 |
 | `AnthropicProvider` | Messages请求、Block状态机和累计Usage | 接收Thinking签名、服务器工具或Assistant Prefill |
+| `PROVIDER_KIND_TRAITS`（`config.py`） | 每种协议的静态特征：称呼、连接配置类、SDK模块名、自定义Header变量名、是否Chat Completions | 导入适配器或SDK；在运行期增删条目 |
+| `provider_registry.create_provider` | 按协议种类调用登记的构造函数，适配器与代理传输在调用时才导入 | 把产品配置换算成连接配置、选择代理地址、插件发现 |
 | `BoundedTransport/Stream` | 字节、Chunk、Frame、编码和资源关闭边界 | 解释业务Stop Reason或记录原始Body |
 | `_history/messages_for` | Provider中立历史配对与规范化 | 修复未完成Item、缺失Tool Result或权限状态 |
 | Chat/Anthropic Mapping | 工具别名、系统指令、消息和请求大小映射 | 改写Agent持久历史 |
@@ -460,6 +513,10 @@ classDiagram
 
 两个生产Adapter共享合同、历史工具别名、严格JSON、截止时间等待和有界传输概念，但保留独立SDK与流
 状态机。Anthropic当前依赖HTTPX2类型，不能与OpenAI Adapter的HTTPX Client不安全混用。
+
+包外代码不直接导入这两个Adapter：产品装配与冒烟验收调用`provider_registry.create_provider(kind, config, …)`，
+由`PROVIDER_CONSTRUCTORS`里登记的构造函数在调用时导入对应的Adapter模块（ADR 0201）。包外需要按协议区别
+对待的地方只查`config.PROVIDER_KIND_TRAITS`里的特征。新增协议的步骤见文首“新增一种模型协议的步骤”。
 
 ## 10. HTTP、端点与Secret边界
 
@@ -823,6 +880,7 @@ estimate_cost(attempt, price, verified_context):
 | OpenAI请求映射 | [`_chat_mapping.py`](../../src/harnessix/models/_chat_mapping.py) | `build_request` | [`test_chat_mapping.py`](../../tests/models/test_chat_mapping.py) | `test_instructions_are_a_separate_leading_system_message`、`test_explicit_thinking_mode_is_forwarded_as_provider_extra_body`、`test_invalid_request_is_rejected_before_network` | System、Tool、显式思考开关和请求预算 |
 | Anthropic请求映射 | [`_anthropic_mapping.py`](../../src/harnessix/models/_anthropic_mapping.py) | `build_request` | [`test_anthropic_mapping.py`](../../tests/models/test_anthropic_mapping.py) | `test_parallel_results_form_one_user_message`、`test_instructions_use_anthropic_system_field` | Block结构和消息角色 |
 | HTTP配置 | [`config.py`](../../src/harnessix/models/config.py) | `ModelHTTPConfig`、`ChatCapabilities` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py)、[`test_anthropic_mapping.py`](../../tests/models/test_anthropic_mapping.py) | `test_endpoint_constraints`、`test_https_endpoint_constraints` | HTTPS、能力和数值边界 |
+| 协议种类注册表 | [`config.py`](../../src/harnessix/models/config.py)、[`provider_registry.py`](../../src/harnessix/models/provider_registry.py) | `ProviderKind`、`PROVIDER_KIND_TRAITS`、`PROVIDER_CONSTRUCTORS`、`create_provider` | [`test_provider_registry.py`](../../tests/models/test_provider_registry.py)、[`test_provider_kind_registry.py`](../../tests/governance/test_provider_kind_registry.py)、[`test_provider_kind_extension.py`](../../tests/product_config/test_provider_kind_extension.py) | `test_each_kind_builds_its_own_adapter_with_the_given_config`、`test_importing_the_registry_loads_no_adapter_and_no_sdk`、`test_no_kind_literal_outside_the_models_package`、`test_product_runtime_builds_the_new_kind_from_the_shared_connection_fields` | 登记一致、SDK按需加载、包外无协议分支、第三种协议只需登记（ADR 0201） |
 | Secret读取 | [`_provider_io.py`](../../src/harnessix/models/_provider_io.py) | `read_key`、`validate_key` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py) | `test_configuration_fails_without_exposing_credentials` | Key格式和Header污染隔离 |
 | 有界传输 | [`_bounded_http.py`](../../src/harnessix/models/_bounded_http.py) | `BoundedStream`、`BoundedTransport` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py) | `test_wire_budgets`、`test_compressed_response_rejected`、`test_error_response_body_is_bounded_and_closed` | 字节/Frame/Chunk和关闭 |
 | OpenAI流状态 | [`_chat_stream.py`](../../src/harnessix/models/_chat_stream.py) | `ChatStream.feed`、`finish` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py) | `test_invalid_arguments_reject_only_that_call`、`test_malformed_wire`、`test_kernel_tool_loop_pairing_usage_and_replay` | 工具、终态和Replay |
@@ -894,6 +952,7 @@ Provider协议、Usage和Cost事实属于本文；Agent Loop消费规则见[Agen
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 45 | `bd8eee59` 增量 | 2026-12-05 | 协议种类的类型、静态特征表（`config.PROVIDER_KIND_TRAITS`）与构造函数注册表（`provider_registry.create_provider`）集中在本包；包外不再按协议种类分支，结构门禁`test_provider_kind_registry.py`保证；`proxy.py`的`httpx2`改为按需导入；行为、Schema与文案不变（ADR 0201） |
 | 44 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除没有任何代码引用的`tool_result_text.TOOL_RESULT_TEXT_VERSION`；渲染规则与发给模型的文本不变 |
 | 42 | ADR 0179增量 | 2026-11-28 | 补丁成功结果的文本渲染认得v3：`notes`逐条以`note: `开头，排在文件摘要之后、Diff之前；形状不符时照旧退回JSON |
 | 41 | `d82e71cc` 增量 | 2026-11-18 | 文本渲染按`artifact_omitted`的原因说明完整正文未保存，新增`protection_limit`（ADR 0174） |

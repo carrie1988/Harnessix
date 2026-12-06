@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import BinaryIO, Literal
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer
@@ -710,7 +711,7 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
     1. 收集能力报告里状态为`verified`的能力标识；有`exec_command.*`或`host_command.*`时开启
        通用执行（只有实际探测通过的能力才切换指令与工具视图，配置本身不授予权限）；
     2. 按验证通过的原生命令后端选用执行指令，装配Context与压缩策略（`_product_agent_context`）；
-    3. 构造Agent Runtime：工具视图、完成守卫、用量未知策略与命令台账都由启动事实决定。
+    3. 构造Agent Runtime：工具视图与命令台账由启动事实决定，行为选项见`_runtime_options`。
 
     Args:
         startup: 本次启动事实。
@@ -739,10 +740,31 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
         approval_responder=action_owner.approval_responder,
         async_context=context.context,
         compaction=context.compaction,
-        compaction_window=context.compaction_window,
+        options=_runtime_options(startup, context),
         summary_provider=resources.bundle,
         model_tool_view=_model_tool_view(generic_execution),
-        enable_planning=True,
+        step_notices=command_ledger_notices(verified),
+        session_baseline=resources.tools,
+    )
+
+
+def _runtime_options(
+    startup: _ProductRuntimeStartup, context: ProductAgentContext
+) -> RuntimeOptions:
+    """按本次启动事实确定Agent Runtime的行为选项。
+
+    计划能力与截断恢复固定开启；参数还原、完成守卫、用量未知策略、宿主说明落历史与上限说明由启动
+    事实决定；压缩点按Context装配给出的模型窗口校准。
+
+    Args:
+        startup: 本次启动事实。
+        context: 产品Agent的Context装配结果，提供模型窗口的Token声明。
+
+    Returns:
+        交给`AgentRuntime`的行为选项。
+    """
+    return RuntimeOptions(
+        planning_enabled=True,
         normalize_stringified_arguments=any(
             provider.normalize_tool_arguments for provider in _active_providers(startup)
         ),
@@ -753,10 +775,9 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
             service_failure_retries=startup.service_failure_retries,
         ),
         recover_truncated_replies=True,
-        step_notices=command_ledger_notices(verified),
-        session_baseline=resources.tools,
         history_notes=_append_only_requests(startup),
         limits_notice=startup.limits_notice,
+        compaction_window=context.compaction_window,
     )
 
 

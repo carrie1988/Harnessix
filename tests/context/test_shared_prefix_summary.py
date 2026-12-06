@@ -64,14 +64,14 @@ async def _run(
         summary_provider=summary,
     ) as runtime:
         if patch_context is not None:
-            coordinator = runtime._compaction_coordinator
+            coordinator = runtime._collaborators.steps.compaction
             coordinator._prepare_budget_context = patch_context  # type: ignore[method-assign]
         thread = await runtime.create_thread(str(tmp_path))
         await runtime.run_turn(thread.thread_id, "调查解析器", request_id="seed")
         turn = await runtime.run_turn(
             thread.thread_id, "继续修复并保持public接口", request_id="continue"
         )
-        isolated = set(runtime._compaction_coordinator._isolated_summary_turns)
+        isolated = set(runtime._collaborators.steps.compaction._isolated_summary_turns)
     restored = await store.get_thread(thread.thread_id)
     assert replay(await store.events(thread.thread_id)) == restored
     return normal, turn, isolated

@@ -2,13 +2,15 @@
 doc_type: module-design
 status: current
 version: 1
-code_revision: 198ad051de8e98bc0a3aaffc04d03bb765ccde55
+code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
 owners:
   - core
 modules:
   - product_runtime
 related_adrs:
   - docs/adr/0203-product-config-splits-into-four-packages.md
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
+  - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0079-preflight-and-native-read-port.md
   - docs/adr/0134-default-working-habits-and-thin-eval-template.md
@@ -21,6 +23,8 @@ related_tests:
   - tests/product_config/test_preflight_sandbox.py
   - tests/product_config/test_runtime.py
   - tests/product_config/test_provider_credentials.py
+  - tests/product_config/test_provider_kind_extension.py
+  - tests/product_config/test_provider_proxy.py
   - tests/product_config/test_retry_limit.py
   - tests/product_config/test_service_failure_retries.py
   - tests/product_config/test_publication_scope.py
@@ -35,6 +39,7 @@ related_tests:
   - tests/product_config/test_session_baseline_wiring.py
   - tests/product_config/test_planning_workflow.py
   - tests/governance/test_vocabulary_layer.py
+  - tests/governance/test_provider_kind_registry.py
 supersedes: []
 ---
 
@@ -524,6 +529,11 @@ Provider Event、诊断、SQLite和CLI错误，不声称完成进程内存取证
 占位`api_key_env`仅满足Model Config既有合同；Adapter收到显式`api_key`后不会读取该占位环境变量。
 Factory不根据Provider ID推断类型，也不修改Profile模型名。
 
+Factory本身不按协议种类分支（ADR 0201）：上表两列共同的行由`_connection_fields`给出，对每种协议都一样；
+只属于Chat Completions协议的行由`_chat_completions_fields`给出，仅当协议种类的`chat_completions`特征为真时
+加入。连接配置用特征里的`config_model`校验，Provider由`models.provider_registry.create_provider`构造。新增
+协议时这张表多一列，Factory的代码不变。
+
 ### Provider Bundle构造事务
 
 ```mermaid
@@ -666,7 +676,7 @@ Fallback是下一Provider的新请求。它不重用旧响应ID、私有签名�
 
 固定的每Token 3字节只在还没有真实用量时使用（ADR 0132）。工具结果以紧凑文本发送时，估算字节与真实输入Token之比实测为4.3～6.7（Multilingual正式评测，中位5.35），按3换算的“窗口一半”实际在真实窗口的30%左右触发。声明窗口时`product_context_budget`另给出真实Token口径的窗口（`ProductAgentContext.compaction_window`），产品Server把它交给`AgentRuntime(compaction_window=...)`：Runtime用上一请求的Context检查与Provider报告的输入Token校准触发点、目标与输入上限，使触发时整个请求的真实输入约为窗口的一半。校准只放宽上述数值；输入上限仍不超过786432字节，触发点另在其下留出一次退避的余量（约为输入上限扣除工具定义与指令后的五分之四），观测比例按每Token 8字节封顶。262144 Token窗口按固定比例换算已等于该容量，所以比例高于约4.8时触发点落在窗口一半之前（中位比例下约11.8万Token，45%）。未声明窗口时不校准。
 
-产品Server在当前Profile链含`stable_prompt_prefix`的Provider时另开启`AgentRuntime(history_notes=True)`：预算与目录说明落为历史Item，请求只在末尾追加，服务端前缀缓存可以复用到上一请求末尾（见Agent模块“请求只追加与压缩点校准”）。
+产品Server在当前Profile链含`stable_prompt_prefix`的Provider时另开启`RuntimeOptions(history_notes=True)`：预算与目录说明落为历史Item，请求只在末尾追加，服务端前缀缓存可以复用到上一请求末尾（见Agent模块“请求只追加与压缩点校准”）。
 Runtime同时接收`async_context`、`compaction`及`summary_provider=bundle`，不创建第二HTTP Client。
 
 正式Task Pack复用同一Factory而非专用解题Prompt；持久Context Inspection、压缩账本、活动窗口、取消、
@@ -789,9 +799,40 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 以下各小节原样移自Product Config模块设计开头的增量小节，按原文顺序排列。
 
+### 当前增量：按协议种类的特征装配，不再按种类分支（ADR 0201）
+
+- 协议种类的类型`ProviderKind`改为引用[`models.config`](../../src/harnessix/models/config.py)里唯一的一份定义
+  （原先`contracts.py`自己定义一份）；本包不再出现`openai_chat`、`anthropic`字面量，也不导入具体配置类与
+  适配器。字段取值、`spec/`下的Schema、错误码与文案不变。
+- [`provider_bundle.default_provider_factory`](../../src/harnessix/product_runtime/provider_bundle.py)：`_connection_fields`给出各协议
+  共用的15个连接字段，协议种类的`chat_completions`特征为真时`_chat_completions_fields`再给出10个Chat专属
+  字段；用特征里的`config_model`校验后交给`models.provider_registry.create_provider`。原`_openai_chat_provider`
+  与Anthropic分支删除。代理地址仍由`models.proxy.model_request_proxy`按原规则选出。
+- 其余按种类的判断都改查特征：`ProviderDefinition.provider_options`与`ConfigurationDraft.valid_provider_options`
+  的Chat专属选项校验（消息里的协议称呼取自`display_name`）、`_provider_api_key`检查的自定义Header变量
+  （`custom_headers_env`）、配置诊断查找的SDK模块（`sdk_module`）、向导的`compact_tool_results`默认值。
+- [`vendors.VENDOR_PROVIDER_KIND`](../../src/harnessix/product_config/vendors.py)是“服务商预设一律使用哪种协议”的
+  数据常量，也是`harnessix.models`之外唯一登记过的协议种类字面量。
+- 回归：`tests/product_config/test_provider_kind_extension.py`（临时登记第三种协议，装配、校验消息与冒烟配置
+  按登记工作）；`tests/product_config/test_provider_proxy.py`等改为在`harnessix.models.proxy`上替换传输构造函数。
+  设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
+
+### 当前增量：产品Server用具名函数组出内核的行为选项（ADR 0202）
+
+- 内核的十个行为开关收进冻结的[`RuntimeOptions`](../../src/harnessix/agent/runtime_options.py)（ADR 0202）。产品Server在
+  [`server._runtime_options`](../../src/harnessix/product_runtime/server.py)一处从启动选项与Agent Context组出它，
+  `_agent_runtime`以`AgentRuntime(options=...)`传入；端口（工具入口、Trusted Action、Artifact、Context、压缩、
+  宿主应答器、步骤说明、会话基线等）仍是`_agent_runtime`里各自的构造参数。
+- 取值与此前逐项相同：计划能力开启；任一活动Provider声明`normalize_tool_arguments`时开启参数还原；完成守卫在
+  无人值守时为`full`、否则为`interactive`；用量未知策略取`continue_after_unknown_usage`与
+  `service_failure_retries`；回复截断恢复开启；`history_notes`随`stable_prompt_prefix`；`limits_notice`随无人值守；
+  `compaction_window`取自Agent Context。产品行为不变。
+- 回归：[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)核对交给内核的
+  `RuntimeOptions`字段（`limits_notice`、`history_notes`、`compaction_window`）。
+
 ### 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
 
-- [`server.run_product_stdio`](../../src/harnessix/product_runtime/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`AgentRuntime(limits_notice=True)`：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
+- [`server.run_product_stdio`](../../src/harnessix/product_runtime/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`RuntimeOptions(limits_notice=True)`（`server._runtime_options`）：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
 - 交互启动的Server（终端界面）不开启；是否有稳定前缀（`history_notes`）不影响这一项。配置与Schema不变。
 - 回归：`tests/product_config/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
 

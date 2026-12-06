@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.tool_call_groups import (
     require_exclusive_tool_calls,
     validate_exclusive_tool_groups,
@@ -185,7 +186,11 @@ async def test_conflict_has_no_execution_approval_or_recoverable_calls(
     provider = ScriptedProvider([response_with_usage(*names, accounted=accounted)])
     store = SQLiteSessionStore(tmp_path / "conflict.sqlite")
     async with AgentRuntime(
-        store, provider, tools, max_parallel_tools=4 if parallel else 1, model_tool_view=GroupView()
+        store,
+        provider,
+        tools,
+        options=RuntimeOptions(max_parallel_tools=4 if parallel else 1),
+        model_tool_view=GroupView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "互斥门禁", request_id="conflict")
@@ -225,7 +230,9 @@ async def test_allowed_calls_and_host_rules_are_not_advertised(tmp_path, names):
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "正常调用", request_id="allowed")
-        selected = runtime._services.catalog.select_model_tools(turn, tools.definitions())
+        selected = runtime._collaborators.services.catalog.select_model_tools(
+            turn, tools.definitions()
+        )
     assert turn.status == TurnStatus.COMPLETED
     assert sorted(call.tool for call in tools.calls) == sorted(names)
     assert selected.exclusive_tool_groups == GROUPS
@@ -271,7 +278,9 @@ async def test_selection_keeps_groups_choice_and_forced_tool_when_reordering(tmp
         turn = await runtime.run_turn(
             thread.thread_id, "强制选择", request_id="forced", budget=Budget(max_steps=1)
         )
-        selected = runtime._services.catalog.select_model_tools(turn, tools.definitions())
+        selected = runtime._collaborators.services.catalog.select_model_tools(
+            turn, tools.definitions()
+        )
     assert selected == ModelToolSelection(tools.definitions(), "required", "Test", GROUPS)
     assert provider.requests[0].tool_choice == "required"
     assert provider.requests[0].forced_tool == "Test" and len(tools.calls) == 1

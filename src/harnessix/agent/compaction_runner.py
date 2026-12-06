@@ -883,7 +883,7 @@ class CompactionCoordinator:
                     )
                 raise
             except Exception:
-                # 原始异常不持久化，只记录固定的失败码与消息（与`AgentRuntime._continue`一致）。
+                # 原始异常不持久化，只记录固定的失败码与消息（与`BoundedTurnRun.run`一致）。
                 failure = AgentFailure(
                     code="provider_summary_runtime",
                     message="摘要Provider执行失败；原始异常未持久化",

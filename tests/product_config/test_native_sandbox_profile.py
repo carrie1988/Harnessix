@@ -389,7 +389,7 @@ async def test_pending_sandbox_approval_is_filled_in_on_resume(
             sandbox_probe=probe,
         ) as case:
             assert case.approval.decision is None
-            case.agent._approval_responder = case.agent._held_responder  # type: ignore[attr-defined]
+            case.agent._collaborators.automatic_approvals.responder = case.agent._held_responder  # type: ignore[attr-defined]
             resumed = await case.agent.resume_turn(case.thread_id, case.turn_id)
             assert _result(resumed).outcome == "succeeded"
             assert (case.workspace / "resumed.txt").read_text(encoding="utf-8") == "resumed\n"

@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 86
-code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
+version: 87
+code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - product
 modules:
@@ -10,6 +10,7 @@ modules:
   - sdk
   - protocol
 related_adrs:
+  - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0070-agent-protocol-v1-boundaries.md
   - docs/adr/0071-headless-app-server-and-sdk-lifecycle.md
@@ -44,6 +45,20 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：命令行按协议种类的特征判断（ADR 0201）
+
+- [`configure_cli.py`](../../src/harnessix/product_ui/configure_cli.py)：`--provider-kind`的可选值与交互提示
+  “Provider类型(openai_chat/anthropic)”由`models.config.PROVIDER_KINDS`生成，取值、顺序与文字不变；服务商预设与
+  菜单最后的“其他兼容 OpenAI 接口的服务”一项使用数据常量`product_config.vendors.VENDOR_PROVIDER_KIND`；
+  `--vendor`与另一种协议同用时的拒绝消息里，协议称呼取自特征表（对`anthropic`仍是“--vendor 使用 OpenAI 兼容
+  接口，不能与 Anthropic 接口同用”）。是否查思考预设与已知上下文窗口由`_uses_chat_completions`判断：交互输入
+  的协议种类此时尚未经过合同校验，未登记的值按“不是Chat Completions”处理，随后由配置草案的校验拒绝，与原先
+  的行为相同。
+- [`cli.py`](../../src/harnessix/product_ui/cli.py)的`doctor`端点探测：协议种类的`chat_completions`特征为假时
+  返回“仅支持探测OpenAI兼容端点”的警告，文字与判定结果不变。
+- 本包不再出现协议种类字面量，由`tests/governance/test_provider_kind_registry.py`保证；新增协议时本包不需要
+  修改。设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
 
 ## 当前增量：配置只按v2读取（Beta删除兼容代码）
 
@@ -1351,6 +1366,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 87 | `bd8eee59` 增量 | 2026-12-05 | `configure`与`doctor`按协议种类的特征判断（`chat_completions`、`display_name`），`--provider-kind`可选值与交互提示取自`PROVIDER_KINDS`，服务商预设用`VENDOR_PROVIDER_KIND`；本包不再出现协议种类字面量；命令行取值、提示与消息文字不变（ADR 0201） |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除`waiting_action`、进程状态与上下文压缩对话行、单文件修改审批与`INLINE`证据 |
 | 85 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 配置只按v2读取，去掉未包装v1结果的类型分支；v1配置提示“配置文件来自其他版本的 Harnessix”；`install_provider_extra`、`install_tui_extra`与`tui_dependency_missing`的说明改为重新安装harnessix；顶层`harnessix config`帮助改为“诊断产品配置” |
 | 84 | ADR 0200增量 | 2026-11-30 | `code`与`exec`遇到旧版本数据时显示说明与完整清理命令；`data export/diagnostics`启动服务端前以JSON报告`product_state_version_unsupported`；F1新增旧版本修改不能回滚的帮助 |

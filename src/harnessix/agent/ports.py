@@ -1,6 +1,6 @@
 """定义Agent内核向宿主要求的工具相关端口，以及宿主工具视图交给内核的选择结果。
 
-端口分四类，全部由宿主（产品组合或测试）实现并注入`AgentRuntime`：
+端口分五类，全部由宿主（产品组合或测试）实现并注入`AgentRuntime`：
 
 - 工具执行入口：`ToolRuntime`（旧入口，不带执行范围）与`ScopedToolRuntime`（带执行范围，可返回
   Artifact载荷），二者互斥；都不注入时内核使用`NoTools`。
@@ -8,6 +8,7 @@
   可选能力`InPlaceTurnToolView`（只读传入的Turn）与`ModelToolCallAdmission`（拒绝已提出的调用）。
 - 工具步骤说明来源：`ToolStepNoticeSource`在一步的工具结果落账后给出要告诉模型的已观察事实。
 - Trusted Action网关：`TrustedActionGateway`是高风险Action的统一入口，批准与执行权在其背后的Router。
+- 宿主审批应答器：`ApprovalResponder`对Trusted Action审批请求当场给出系统决定，或交给人工。
 
 视图、准入与说明都只是给模型的提示或可纠正的拒绝，不授予任何执行权限；执行权限只来自已注册的
 工具契约、审批与Trusted Action Router。端口合同汇总见`docs/modules/agent.md`第 10 节。
@@ -15,6 +16,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
@@ -30,6 +32,9 @@ from harnessix.thread.models import (
     TrustedActionApprovalRequestContent,
     Turn,
 )
+
+# 宿主以系统身份当场决定的审批（ADR 0113：本机沙箱内的命令）；返回None表示交给人工。
+ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
 
 
 class ToolRuntime(Protocol):

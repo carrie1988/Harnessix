@@ -1,30 +1,16 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
 import pytest
 
 from harnessix.domain.errors import KernelError
+from harnessix.execution.contracts import NetworkMode
 from harnessix.sandbox.contracts import NetworkDestination, NetworkPolicy
-from harnessix.sandbox.network import authorized_addresses, resolve_network_policy
+from harnessix.sandbox.network import resolve_network_policy
 
-NOW = datetime(2026, 9, 8, tzinfo=UTC)
-
-
-def _domain_policy(*, allow_private: bool = False) -> NetworkPolicy:
-    return NetworkPolicy(
-        mode="restricted" if allow_private else "limited",
-        destinations=(
-            NetworkDestination(
-                kind="domain",
-                value="packages.example.com",
-                protocol="https",
-                ports=(443,),
-            ),
-        ),
-        allow_private_addresses=allow_private,
-        resolution_ttl_seconds=60,
-    )
+_DOMAIN = NetworkDestination(
+    kind="domain", value="packages.example.com", protocol="https", ports=(443,)
+)
+_CIDR = NetworkDestination(kind="cidr", value="8.8.8.0/24", protocol="tcp", ports=(22,))
 
 
 @pytest.mark.parametrize(
@@ -36,56 +22,32 @@ def test_domain_rules_require_canonical_exact_hostname(value: str) -> None:
         NetworkDestination(kind="domain", value=value, protocol="https", ports=(443,))
 
 
-def test_resolution_is_pinned_sorted_and_expires() -> None:
-    snapshot = resolve_network_policy(
-        _domain_policy(),
-        resolver=lambda _: ("2606:2800:220:1:248:1893:25c8:1946", "93.184.216.34"),
-        now=NOW,
-    )
-    addresses = authorized_addresses(snapshot, "packages.example.com", 443, "https", now=NOW)
-    assert addresses == ("2606:2800:220:1:248:1893:25c8:1946", "93.184.216.34")
-    with pytest.raises(KernelError) as port:
-        authorized_addresses(snapshot, "packages.example.com", 80, "https", now=NOW)
-    assert port.value.code == "network_destination_denied"
-    with pytest.raises(KernelError) as expired:
-        authorized_addresses(
-            snapshot,
-            "packages.example.com",
-            443,
-            "https",
-            now=NOW + timedelta(seconds=60),
-        )
-    assert expired.value.code == "network_destination_denied"
+@pytest.mark.parametrize(
+    ("mode", "digest"),
+    [
+        ("none", "a3d376c16c778e4007d73de2c19e4abc87c86d0207bcd2236955a9932c9740e3"),
+        ("full", "5ec4195a0e12a7eb002ac128449b5582d3a6e73cff7bd9bbe889b614ebae0dab"),
+    ],
+)
+def test_none_and_full_policies_freeze_to_the_same_snapshot_every_time(
+    mode: NetworkMode, digest: str
+) -> None:
+    # 快照摘要计入Sandbox Profile摘要与已批准的计划；摘要变了，升级前批准的计划就会过期。
+    snapshot = resolve_network_policy(NetworkPolicy(mode=mode))
+
+    assert snapshot.resolutions == ()
+    assert snapshot.digest == digest
+    assert resolve_network_policy(NetworkPolicy(mode=mode)) == snapshot
 
 
-def test_private_dns_answer_requires_explicit_restricted_policy() -> None:
-    with pytest.raises(KernelError) as denied:
-        resolve_network_policy(_domain_policy(), resolver=lambda _: ("127.0.0.1",), now=NOW)
-    assert denied.value.code == "network_destination_denied"
-
-    snapshot = resolve_network_policy(
-        _domain_policy(allow_private=True), resolver=lambda _: ("127.0.0.1",), now=NOW
-    )
-    assert authorized_addresses(snapshot, "packages.example.com", 443, "https", now=NOW) == (
-        "127.0.0.1",
-    )
-
-
-def test_cidr_authorizes_only_matching_ip_protocol_and_port() -> None:
-    policy = NetworkPolicy(
-        mode="restricted",
-        destinations=(
-            NetworkDestination(kind="cidr", value="8.8.8.0/24", protocol="tcp", ports=(22,)),
-        ),
-    )
-    snapshot = resolve_network_policy(policy, now=NOW)
-    assert authorized_addresses(snapshot, "8.8.8.8", 22, "tcp", now=NOW) == ("8.8.8.8",)
-    with pytest.raises(KernelError):
-        authorized_addresses(snapshot, "8.8.4.4", 22, "tcp", now=NOW)
-
-
-def test_none_policy_denies_gateway_authorization() -> None:
-    snapshot = resolve_network_policy(NetworkPolicy(mode="none"), now=NOW)
-    with pytest.raises(KernelError) as denied:
-        authorized_addresses(snapshot, "8.8.8.8", 443, "https", now=NOW)
-    assert denied.value.code == "network_destination_denied"
+@pytest.mark.parametrize(
+    "policy",
+    [
+        NetworkPolicy(mode="limited", destinations=(_DOMAIN,)),
+        NetworkPolicy(mode="restricted", destinations=(_CIDR,), allow_private_addresses=True),
+    ],
+)
+def test_selective_policies_are_refused_instead_of_frozen(policy: NetworkPolicy) -> None:
+    with pytest.raises(KernelError) as refused:
+        resolve_network_policy(policy)
+    assert refused.value.code == "network_policy_unenforceable"

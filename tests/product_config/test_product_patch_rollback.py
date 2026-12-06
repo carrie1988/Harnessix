@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -88,7 +89,7 @@ async def product(
                 artifacts=artifacts,
                 scoped_tools=tools,
                 model_tool_view=model_tool_view,
-                normalize_stringified_arguments=normalize_arguments,
+                options=RuntimeOptions(normalize_stringified_arguments=normalize_arguments),
                 public_output_protection=protection,
             ) as runtime:
                 yield root, runtime, provider, router, transactions, composition, artifacts

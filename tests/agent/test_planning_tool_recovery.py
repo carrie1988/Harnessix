@@ -14,6 +14,7 @@ import pytest
 
 from harnessix.agent.planning import execute_plan_update
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
@@ -47,16 +48,18 @@ async def test_stop_at_before_commit_fault_is_rechecked_inside_thread_lock(
             return
         faults.append(point)
         request = provider.requests[0]
-        runtime._require_thread_lock(request.thread_id)
+        runtime._collaborators.state.require_thread_lock(request.thread_id)
         if stop == "cancel":
             # public cancel也需取锁；这里只改变真实活跃令牌，检验提交前的第二次检查。
-            runtime._active[request.turn_id][1].cancel()
+            runtime._collaborators.state.active[request.turn_id][1].cancel()
         else:
             # 仅推进持久期限计算器的墙钟，不依赖外层asyncio timeout抢先取消任务。
             expired = utc_now() + timedelta(days=2)
             monkeypatch.setattr(approvals, "utc_now", lambda: expired)
 
-    async with AgentRuntime(store, provider, enable_planning=True, fault=fault) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(planning_enabled=True), fault=fault
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "锁内停止", request_id="r")
     assert faults == ["runtime.before_plan_update_commit"]
@@ -76,7 +79,9 @@ async def test_stop_at_before_commit_fault_is_rechecked_inside_thread_lock(
 async def test_reexecuting_a_settled_call_never_publishes_another_plan(tmp_path, cancelled):
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([proposal_step(plan_call()), answer()])
-    async with AgentRuntime(store, provider, enable_planning=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(planning_enabled=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "幂等检查", request_id="r")
         assert turn.status is TurnStatus.COMPLETED
@@ -90,7 +95,7 @@ async def test_reexecuting_a_settled_call_never_publishes_another_plan(tmp_path,
             token.cancel()
         with pytest.raises(TurnCancelled if cancelled else KernelError) as caught:
             await execute_plan_update(
-                runtime._services, thread.thread_id, turn.turn_id, call, token
+                runtime._collaborators.services, thread.thread_id, turn.turn_id, call, token
             )
         if not cancelled:
             assert caught.value.code == "tool_call_not_pending"
@@ -156,7 +161,9 @@ async def test_plan_and_result_crash_atomically_and_restart_does_not_replay(
     for _ in range(2):
         reopened = SQLiteSessionStore(database)
         provider = ScriptedProvider([])
-        async with AgentRuntime(reopened, provider, enable_planning=True) as runtime:
+        async with AgentRuntime(
+            reopened, provider, options=RuntimeOptions(planning_enabled=True)
+        ) as runtime:
             restored = await reopened.get_thread(thread.thread_id)
             turn = restored.turns[-1]
             assert turn.status is TurnStatus.INTERRUPTED
@@ -206,7 +213,10 @@ async def _crash_worker(database: str, thread_id: UUID, point: str) -> None:
 
     provider = ScriptedProvider([proposal_step(plan_call()), answer()])
     async with AgentRuntime(
-        PlanCrashStore(database, fault=crash), provider, enable_planning=True, fault=crash
+        PlanCrashStore(database, fault=crash),
+        provider,
+        options=RuntimeOptions(planning_enabled=True),
+        fault=crash,
     ) as runtime:
         await runtime.run_turn(thread_id, "离线计划崩溃", request_id="crash")
     raise AssertionError(f"故障点未触发: {point}")

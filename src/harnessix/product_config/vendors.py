@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from typing import Final
 from urllib.parse import urlsplit
 
+from harnessix.models.config import ProviderKind
+
 
 @dataclass(frozen=True, slots=True)
 class VendorModel:
@@ -96,6 +98,9 @@ VENDORS: Final[tuple[Vendor, ...]] = (
 )
 # 全部服务商标识，顺序与`VENDORS`相同；命令行`--vendor`只接受这些值。
 VENDOR_IDS: Final = tuple(item.vendor_id for item in VENDORS)
+# 菜单里每一家服务商、以及菜单最后的“其他兼容 OpenAI 接口的服务”一项所用的协议种类：这些接口全部是
+# OpenAI兼容的Chat Completions接口。这是服务商预设的数据，不是按协议种类的分支。
+VENDOR_PROVIDER_KIND: Final[ProviderKind] = "openai_chat"
 
 
 def vendor_by_id(vendor_id: str) -> Vendor:

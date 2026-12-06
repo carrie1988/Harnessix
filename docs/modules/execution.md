@@ -31,6 +31,14 @@ supersedes: []
 
 # Harnessix Code Execution Plan模块设计
 
+## 当前增量：`limited`与`restricted`成为保留的网络模式（ADR 0204）
+
+- `NetworkMode`仍有`none`、`limited`、`restricted`、`full`四个取值，合同、摘要与接口描述不变。
+- 选择性网络出口的执行链已从`sandbox`包删除，所以没有后端能执行`limited`与`restricted`：容器运行时遇到即以
+  `network_policy_unenforceable`拒绝，产品的能力证据只声明`none`或`full`。本包只改了`NetworkMode`上方的注释。
+- 保留这两个取值的原因与彻底删除的待决项见
+  [ADR 0204](../adr/0204-selective-network-egress-leaves-main.md)。
+
 ## 当前增量：只读取当前格式的计划（ADR 0200）
 
 beta阶段不再读取0.10.0b1之前写下的计划格式（[ADR 0200](../adr/0200-beta-drops-old-data-compatibility.md)）。

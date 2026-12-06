@@ -435,7 +435,7 @@ sequenceDiagram
 | Migration只有前缀 | 库由较早版本写入，当前版本不再原地升级（ADR 0200） | `schema_too_old` | 否 | 用写入它的版本导出后清理 | 事务回滚，库不改动 |
 | Runtime Owner已占用 | 另一个宿主持锁 | `runtime_busy` | 不在内部重试 | 连接现有宿主或等待退出 | 防止双驱动活动Turn |
 
-Session恢复只重建领域投影，不自动重放Provider、Tool、Patch或Process；副作用恢复由`AgentRuntime._recover`
+Session恢复只重建领域投影，不自动重放Provider、Tool、Patch或Process；副作用恢复由`TurnRecovery.recover`
 根据重建后的持久事实决定。
 
 ## 14. 并发、一致性、取消与超时

@@ -384,10 +384,9 @@ Sandbox顺序：
 1. [sandbox/contracts.py](../../src/harnessix/sandbox/contracts.py)；
 2. [sandbox/capabilities.py](../../src/harnessix/sandbox/capabilities.py)探测宿主能力；
 3. [sandbox/planner.py](../../src/harnessix/sandbox/planner.py)形成执行计划；
-4. [sandbox/container.py](../../src/harnessix/sandbox/container.py)、[network_isolation.py](../../src/harnessix/sandbox/network_isolation.py)和[egress.py](../../src/harnessix/sandbox/egress.py)执行隔离策略；
-5. [sandbox/store.py](../../src/harnessix/sandbox/store.py)保存Profile事实。
+4. [sandbox/container.py](../../src/harnessix/sandbox/container.py)把已批准的计划物化成固定的容器命令，[process_runtime.py](../../src/harnessix/sandbox/process_runtime.py)把它交给Process Supervisor运行。选择性网络出口（出口网关、内部网络证明、Profile Store）已移出主干，见[ADR 0204](../adr/0204-selective-network-egress-leaves-main.md)。
 
-关键测试：[Process生命周期](../../tests/processes/test_lifecycle.py)、[Process崩溃边界](../../tests/processes/test_crash_boundary.py)、[Windows Supervisor](../../tests/processes/test_windows_supervisor.py)、[Sandbox能力](../../tests/sandbox/test_capabilities.py)和[网络隔离](../../tests/sandbox/test_network_isolation.py)。能力探测结果只是“可用能力”，不等于隔离已经强制生效。
+关键测试：[Process生命周期](../../tests/processes/test_lifecycle.py)、[Process崩溃边界](../../tests/processes/test_crash_boundary.py)、[Windows Supervisor](../../tests/processes/test_windows_supervisor.py)、[Sandbox能力](../../tests/sandbox/test_capabilities.py)和[容器命令物化](../../tests/sandbox/test_container.py)。能力探测结果只是“可用能力”，不等于隔离已经强制生效。
 
 ### 8.4 Workspace与Delivery
 
@@ -557,11 +556,11 @@ flowchart LR
 
 ### 14.2 “Server在返回ACCEPTED后立即崩溃会怎样”
 
-`start_turn`持久结果 → `_spawn`尚未执行/执行中 → Runtime重新进入 → `SQLiteSessionStore`重放 → `AgentRuntime._recover`保留deferred `ACCEPTED` → 显式resume。测试落点是[Agent恢复](../../tests/agent/test_crash_recovery.py)和App Server恢复场景。
+`start_turn`持久结果 → `_spawn`尚未执行/执行中 → Runtime重新进入 → `SQLiteSessionStore`重放 → `TurnRecovery.recover`保留deferred `ACCEPTED` → 显式resume。测试落点是[Agent恢复](../../tests/agent/test_crash_recovery.py)和App Server恢复场景。
 
 ### 14.3 “审批对象被替换能否继续执行”
 
-`ApprovalContent.request_fingerprint` → `approval/respond` → `AgentRuntime._reply_approval`同时校验ID与指纹 → 唯一决定写入同一Session事务。测试落点是[approvals](../../tests/agent/test_approvals.py)与[approval crash recovery](../../tests/agent/test_approval_crash_recovery.py)。
+`ApprovalContent.request_fingerprint` → `approval/respond` → `ApprovalReplies._reply_approval`同时校验ID与指纹 → 唯一决定写入同一Session事务。测试落点是[approvals](../../tests/agent/test_approvals.py)与[approval crash recovery](../../tests/agent/test_approval_crash_recovery.py)。
 
 ### 14.4 “Trusted Action执行完成但响应丢失会怎样”
 

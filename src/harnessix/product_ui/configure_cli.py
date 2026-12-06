@@ -22,11 +22,22 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
-from harnessix.models.config import is_private_network_host
-from harnessix.product_config.contracts import ProviderKind
+from harnessix.models.config import (
+    PROVIDER_KIND_TRAITS,
+    PROVIDER_KINDS,
+    ProviderKind,
+    is_private_network_host,
+)
 from harnessix.product_config.errors import ProductConfigError
 from harnessix.product_config.product_contracts import ConfigurationDraft
-from harnessix.product_config.vendors import VENDOR_IDS, VENDORS, Vendor, VendorModel, vendor_by_id
+from harnessix.product_config.vendors import (
+    VENDOR_IDS,
+    VENDOR_PROVIDER_KIND,
+    VENDORS,
+    Vendor,
+    VendorModel,
+    vendor_by_id,
+)
 from harnessix.product_config.wizard import (
     ConfigurationWriteRequest,
     auto_tool_choice_only,
@@ -76,7 +87,8 @@ class _Endpoint:
 
     Attributes:
         vendor: 选定的服务商预设；手动填写时为None。
-        provider_kind: 接口协议：`openai_chat`或`anthropic`；服务商预设一律是`openai_chat`。
+        provider_kind: 接口协议，取值见`models.config.ProviderKind`；服务商预设一律是
+            `VENDOR_PROVIDER_KIND`（OpenAI兼容接口）。交互输入的值未经校验，可能不是已登记的协议。
         base_url: 接口地址（Base URL）。
         model: 模型名。
         api_key_env: 存放API Key的环境变量名；配置里只写这个名字，不写Key的值。
@@ -138,7 +150,7 @@ def _add_endpoint_arguments(parser: argparse.ArgumentParser) -> None:
         choices=VENDOR_IDS,
         help="模型服务商：deepseek（DeepSeek 官方）、bailian（阿里云百炼）、zhipu（智谱）",
     )
-    parser.add_argument("--provider-kind", choices=("openai_chat", "anthropic"))
+    parser.add_argument("--provider-kind", choices=PROVIDER_KINDS)
     parser.add_argument("--provider-id", default="primary")
     parser.add_argument("--profile-id", default="primary")
     parser.add_argument("--base-url")
@@ -392,7 +404,7 @@ def _endpoint(arguments: argparse.Namespace) -> _Endpoint:
         )
     vendor = _choose_vendor()
     if vendor is None:
-        return _manual_endpoint(arguments, "openai_chat")
+        return _manual_endpoint(arguments, VENDOR_PROVIDER_KIND)
     return _vendor_endpoint(arguments, vendor)
 
 
@@ -404,21 +416,25 @@ def _vendor_endpoint(arguments: argparse.Namespace, vendor: Vendor) -> _Endpoint
         vendor: 选定的服务商。
 
     Returns:
-        `openai_chat`接口；没有`--model`时非交互模式取该家默认模型，交互模式经菜单选择。
+        OpenAI兼容接口（协议种类为`VENDOR_PROVIDER_KIND`）；没有`--model`时非交互模式取该家默认模型，
+        交互模式经菜单选择。
 
     Raises:
-        ProductUIError: `product_configure_invalid`——同时给了`--provider-kind anthropic`。
+        ProductUIError: `product_configure_invalid`——同时给了另一种协议的`--provider-kind`
+            （例如`--provider-kind anthropic`）。
     """
-    if arguments.provider_kind not in (None, "openai_chat"):
+    if arguments.provider_kind not in (None, VENDOR_PROVIDER_KIND):
+        other_protocol = PROVIDER_KIND_TRAITS[arguments.provider_kind].display_name
         raise ProductUIError(
-            "product_configure_invalid", "--vendor 使用 OpenAI 兼容接口，不能与 Anthropic 接口同用"
+            "product_configure_invalid",
+            f"--vendor 使用 OpenAI 兼容接口，不能与 {other_protocol} 接口同用",
         )
     base_url = arguments.base_url or vendor.base_url
     model = arguments.model or (
         vendor.default_model.model if arguments.non_interactive else _choose_model(vendor, base_url)
     )
     api_key_env = arguments.api_key_env or vendor.api_key_env
-    return _Endpoint(vendor, "openai_chat", base_url, model, api_key_env)
+    return _Endpoint(vendor, VENDOR_PROVIDER_KIND, base_url, model, api_key_env)
 
 
 def _manual_endpoint(arguments: argparse.Namespace, provider_kind: str | None) -> _Endpoint:
@@ -436,7 +452,7 @@ def _manual_endpoint(arguments: argparse.Namespace, provider_kind: str | None) -
         ProductUIError: `product_configure_arguments_required`——缺少必填字段。
     """
     quiet = arguments.non_interactive
-    kind = provider_kind or _prompt(None, "Provider类型(openai_chat/anthropic)", quiet)
+    kind = provider_kind or _prompt(None, f"Provider类型({'/'.join(PROVIDER_KINDS)})", quiet)
     base_url = _prompt(arguments.base_url, "接口地址（Base URL）", quiet)
     model = _prompt(arguments.model, "模型名", quiet)
     api_key_env = arguments.api_key_env or _MANUAL_API_KEY_ENV
@@ -615,7 +631,7 @@ def _draft(arguments: argparse.Namespace, endpoint: _Endpoint) -> ConfigurationD
             `product_configure_invalid`。
     """
     self_hosted = _self_hosted_choice(arguments, endpoint.base_url)
-    openai_chat = endpoint.provider_kind == "openai_chat"
+    chat_completions = _uses_chat_completions(endpoint.provider_kind)
     return ConfigurationDraft.model_validate(
         {
             "provider_kind": endpoint.provider_kind,
@@ -631,10 +647,31 @@ def _draft(arguments: argparse.Namespace, endpoint: _Endpoint) -> ConfigurationD
             "proxy_url": arguments.proxy_url,
             "service_failure_retries": arguments.service_failure_retries,
             "context_window_tokens": arguments.context_window_tokens
-            or (known_context_window(endpoint.base_url, endpoint.model) if openai_chat else None),
+            or (
+                known_context_window(endpoint.base_url, endpoint.model)
+                if chat_completions
+                else None
+            ),
             **_thinking_options(arguments, endpoint, self_hosted=self_hosted),
         }
     )
+
+
+def _uses_chat_completions(provider_kind: ProviderKind) -> bool:
+    """判断接口协议是否为Chat Completions；没有登记的协议一律为否。
+
+    交互模式下协议种类是用户输入的原文（`_manual_endpoint`只做了类型转换），此时还没有经过配置草案的
+    合同校验，所以这里不能假定它已登记；未登记的值按“不是Chat Completions”处理，随后由配置草案的
+    合同校验拒绝。
+
+    Args:
+        provider_kind: 接口协议；可能是未经校验的用户输入。
+
+    Returns:
+        协议已登记且`chat_completions`特征为真时为真，否则为假。
+    """
+    traits = PROVIDER_KIND_TRAITS.get(provider_kind)
+    return traits is not None and traits.chat_completions
 
 
 def _thinking_options(
@@ -645,7 +682,7 @@ def _thinking_options(
     用户写了--thinking而没有任何协议能把它送达模型时拒绝配置，不生成一份设置不生效的文件。
 
     规则：
-    1. 只有`openai_chat`接口查思考预设；预设是（思考协议，是否省略`tool_choice`）；
+    1. 只有Chat Completions协议的接口查思考预设；预设是（思考协议，是否省略`tool_choice`）；
     2. `--thinking-protocol auto`取预设的协议，没有预设而又写了`--thinking`时拒绝；`none`表示
        不发送任何思考参数；其余值原样使用；
     3. `--tool-choice omit`，或`auto`且预设或端点要求省略时，草案省略`tool_choice`；
@@ -664,10 +701,9 @@ def _thinking_options(
         ProductUIError: `product_configure_invalid`——思考设置到不了模型。
     """
 
-    openai_chat = endpoint.provider_kind == "openai_chat"
     preset = (
         thinking_preset(endpoint.base_url, endpoint.model, self_hosted=self_hosted)
-        if openai_chat
+        if _uses_chat_completions(endpoint.provider_kind)
         else None
     )
     protocol = arguments.thinking_protocol

@@ -336,31 +336,25 @@ def _verify_workspace_permission(plan: ExecutionPlanV2, profile: ContainerSandbo
 def build_launch_environment(
     environment: dict[str, str],
     secret_environment: Mapping[str, str],
-    proxy_environment: Mapping[str, str],
     presets: tuple[tuple[str, str], ...],
 ) -> tuple[dict[str, str], set[str]]:
-    """把受管代理变量并入非Secret环境，并确认三方变量互不覆盖。
+    """复制非Secret环境，并确认Profile的环境预设不与受管变量重名。
 
-    受管变量指由Harnessix给值的变量：调用方的非Secret环境、Secret与受管代理变量。规则有两条：
-    调用方环境与Secret都不能使用代理变量名，否则容器内的代理设置会被调用方改写；Profile
-    的环境预设不能与任何受管变量重名，否则预设会在argv里覆盖受管的值。
+    受管变量指由Harnessix给值的变量：调用方的非Secret环境与Secret。Profile的环境预设不能与任何
+    受管变量重名，否则预设会在argv里覆盖受管的值。
 
     Args:
         environment: 已校验的非Secret环境。
         secret_environment: Secret注入目标到明文的映射；只取变量名，不读值以外的信息。
-        proxy_environment: 受管代理变量；非选择性网络时为空。
         presets: Profile的环境预设。
 
     Returns:
-        `(引擎CLI进程的非Secret环境（新字典，调用方变量在前、代理变量在后）, 全部受管变量名)`。
+        `(引擎CLI进程的非Secret环境（`environment`的副本）, 全部受管变量名)`。
 
     Raises:
-        KernelError: `sandbox_environment_invalid`，违反上述任一条规则。
+        KernelError: `sandbox_environment_invalid`，环境预设与受管变量重名。
     """
-    caller_names = set(environment) | set(secret_environment)
-    if caller_names & set(proxy_environment):
-        raise KernelError("sandbox_environment_invalid", "容器环境覆盖了受管网络配置")
-    base_environment = {**environment, **proxy_environment}
+    base_environment = dict(environment)
     managed_names = set(base_environment) | set(secret_environment)
     if any(name in managed_names for name, _ in presets):
         raise KernelError("sandbox_environment_invalid", "容器环境预设覆盖了受管变量")

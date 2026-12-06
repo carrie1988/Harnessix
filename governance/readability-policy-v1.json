@@ -11,7 +11,6 @@
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
   "approved_oversized_files": {
-    "src/harnessix/agent/runtime.py": 1228,
     "src/harnessix/context/sources.py": 765,
     "src/harnessix/processes/supervisor.py": 651
   },
@@ -56,12 +55,7 @@
     },
     "harnessix.agent.runtime:AgentRuntime": {
       "kind": "class",
-      "max_lines": 1074
-    },
-    "harnessix.agent.runtime:AgentRuntime.__init__": {
-      "kind": "function",
-      "max_lines": 123,
-      "max_decision_complexity": 9
+      "max_lines": 194
     },
     "harnessix.agent.session_baseline:baseline_loss_notice": {
       "kind": "function",
@@ -297,15 +291,11 @@
     },
     "harnessix.sandbox.container:ContainerCommandBuilder": {
       "kind": "class",
-      "max_lines": 282
-    },
-    "harnessix.sandbox.egress:ManagedEgressGateway": {
-      "kind": "class",
-      "max_lines": 124
+      "max_lines": 210
     },
     "harnessix.sandbox.process_runtime:ContainerProcessRuntime": {
       "kind": "class",
-      "max_lines": 139
+      "max_lines": 132
     },
     "harnessix.sdk.agent_client:AgentClient": {
       "kind": "class",
@@ -503,7 +493,6 @@
     "sandbox->execution",
     "sandbox->processes",
     "sandbox->secrets",
-    "sandbox->sqlite_database",
     "sandbox->tools",
     "sandbox->workspace",
     "sdk->app_server",

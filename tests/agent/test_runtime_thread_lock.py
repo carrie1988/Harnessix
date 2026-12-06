@@ -35,7 +35,7 @@ def runtime(tmp_path: Path) -> AgentRuntime:
 
 def assert_not_owned(runtime: AgentRuntime, thread_id: UUID = THREAD_ID) -> None:
     with pytest.raises(KernelError) as error:
-        runtime._require_thread_lock(thread_id)
+        runtime._collaborators.state.require_thread_lock(thread_id)
     assert error.value.code == "runtime_thread_lock_unowned"
     assert error.value.message == "当前 Task 未持有 Runtime Thread 锁"
 
@@ -49,30 +49,30 @@ def assert_release_denied(lock: asyncio.Lock) -> None:
 
 def test_missing_lock_check_does_not_register_lock(runtime: AgentRuntime) -> None:
     assert_not_owned(runtime)
-    assert runtime._locks == {}
+    assert runtime._collaborators.state.locks == {}
 
 
 def test_registered_unlocked_lock_without_event_loop_is_rejected(runtime: AgentRuntime) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     assert_not_owned(runtime)
     assert_release_denied(lock)
     assert not lock.locked()
 
 
 async def test_same_task_acquire_release_and_context_manager(runtime: AgentRuntime) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     assert type(lock) is RuntimeThreadLock
     assert isinstance(lock, asyncio.Lock)
-    assert runtime._locks[THREAD_ID] is lock
-    assert runtime._lock(THREAD_ID) is lock
+    assert runtime._collaborators.state.locks[THREAD_ID] is lock
+    assert runtime._collaborators.state.lock(THREAD_ID) is lock
     assert_not_owned(runtime)
 
     assert await lock.acquire() is True
     assert lock._owner is asyncio.current_task()
     lock.require_current_owner()
-    runtime._require_thread_lock(THREAD_ID)
+    runtime._collaborators.state.require_thread_lock(THREAD_ID)
     await asyncio.sleep(0)
-    runtime._require_thread_lock(THREAD_ID)
+    runtime._collaborators.state.require_thread_lock(THREAD_ID)
     lock.release()
     assert lock._owner is None
     assert not lock.locked()
@@ -81,13 +81,13 @@ async def test_same_task_acquire_release_and_context_manager(runtime: AgentRunti
 
     async with lock as value:
         assert value is None
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
     assert not lock.locked()
     assert_not_owned(runtime)
 
 
 async def test_another_task_cannot_check_or_release_owned_lock(runtime: AgentRuntime) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
 
     async def intruder() -> None:
         assert lock.locked()
@@ -97,22 +97,22 @@ async def test_another_task_cannot_check_or_release_owned_lock(runtime: AgentRun
 
     async with lock:
         await asyncio.create_task(intruder())
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
     assert_not_owned(runtime)
 
 
 async def test_owner_is_acquiring_task_not_coroutine_creator(runtime: AgentRuntime) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     acquisition = lock.acquire()
     entered, finish = asyncio.Event(), asyncio.Event()
 
     async def owner() -> None:
         assert await acquisition is True
         try:
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
             entered.set()
             await finish.wait()
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
         finally:
             lock.release()
 
@@ -135,26 +135,26 @@ async def test_external_lock_is_not_runtime_ownership(
     runtime: AgentRuntime, registered: bool, lock_type: type[asyncio.Lock]
 ) -> None:
     if registered:
-        runtime._lock(THREAD_ID)
-    before = dict(runtime._locks)
+        runtime._collaborators.state.lock(THREAD_ID)
+    before = dict(runtime._collaborators.state.locks)
     async with lock_type():
         assert_not_owned(runtime)
-        assert runtime._locks == before
+        assert runtime._collaborators.state.locks == before
 
 
 async def test_same_thread_id_in_other_runtime_is_independent(
     runtime: AgentRuntime, tmp_path: Path
 ) -> None:
     other = AgentRuntime(SQLiteSessionStore(tmp_path / "other.db"), FakeProvider())
-    lock = runtime._lock(THREAD_ID)
-    other_lock = other._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
+    other_lock = other._collaborators.state.lock(THREAD_ID)
     assert other_lock is not lock
     async with lock:
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
         assert_not_owned(other)
         async with other_lock:
-            runtime._require_thread_lock(THREAD_ID)
-            other._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
+            other._collaborators.state.require_thread_lock(THREAD_ID)
         assert_not_owned(other)
 
 
@@ -166,21 +166,21 @@ async def test_replaced_registered_lock_cannot_downgrade_owner_check(
         def require_current_owner(self) -> None:
             pass
 
-    runtime._lock(THREAD_ID)
+    runtime._collaborators.state.lock(THREAD_ID)
     replacement = UncheckedLock() if subclass else asyncio.Lock()
     # 模拟私有字典被替换；不能因外来锁的 locked=True 或宽松子类而放行。
-    runtime._locks[THREAD_ID] = cast(RuntimeThreadLock, replacement)
+    runtime._collaborators.state.locks[THREAD_ID] = cast(RuntimeThreadLock, replacement)
     async with replacement:
         assert replacement.locked()
         assert_not_owned(runtime)
-        assert runtime._locks[THREAD_ID] is replacement
+        assert runtime._collaborators.state.locks[THREAD_ID] is replacement
 
 
 @pytest.mark.parametrize("when", ["waiting", "woken"])
 async def test_waiter_cancellation_preserves_owner_and_wakes_successor(
     runtime: AgentRuntime, when: str
 ) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     started, next_started = asyncio.Event(), asyncio.Event()
     acquired: list[str] = []
 
@@ -188,7 +188,7 @@ async def test_waiter_cancellation_preserves_owner_and_wakes_successor(
         ready.set()
         try:
             async with lock:
-                runtime._require_thread_lock(THREAD_ID)
+                runtime._collaborators.state.require_thread_lock(THREAD_ID)
                 acquired.append(name)
         except asyncio.CancelledError:
             assert_not_owned(runtime)
@@ -201,7 +201,7 @@ async def test_waiter_cancellation_preserves_owner_and_wakes_successor(
         await asyncio.wait_for(started.wait(), 2)
         second = asyncio.create_task(waiter("successor", next_started))
         await asyncio.wait_for(next_started.wait(), 2)
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
         if when == "woken":
             # 唤醒后、等待者恢复执行前取消，验证竞争窗口不登记错误 owner。
             lock.release()
@@ -211,7 +211,7 @@ async def test_waiter_cancellation_preserves_owner_and_wakes_successor(
             await first
         if when == "waiting":
             assert lock.locked()
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
             lock.release()
         await asyncio.wait_for(second, 2)
     finally:
@@ -225,14 +225,14 @@ async def test_waiter_cancellation_preserves_owner_and_wakes_successor(
     assert not lock.locked()
     assert_not_owned(runtime)
     async with lock:
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
 
 
 @pytest.mark.parametrize("holding", [False, True])
 async def test_timeout_does_not_leave_or_replace_owner(
     runtime: AgentRuntime, holding: bool
 ) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     entered = asyncio.Event()
     deadlines: list[asyncio.Timeout] = []
     if not holding:
@@ -245,7 +245,7 @@ async def test_timeout_does_not_leave_or_replace_owner(
                 if not holding:
                     entered.set()
                 async with lock:
-                    runtime._require_thread_lock(THREAD_ID)
+                    runtime._collaborators.state.require_thread_lock(THREAD_ID)
                     entered.set()
                     await asyncio.Event().wait()
         assert_not_owned(runtime)
@@ -257,11 +257,11 @@ async def test_timeout_does_not_leave_or_replace_owner(
         if holding:
             assert_not_owned(runtime)
         else:
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
         deadlines[0].reschedule(asyncio.get_running_loop().time())
         await asyncio.wait_for(task, 2)
         if not holding:
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -269,32 +269,32 @@ async def test_timeout_does_not_leave_or_replace_owner(
             lock.release()
     assert not lock.locked()
     async with lock:
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
 
 
 async def test_lock_is_non_reentrant_and_original_owner_can_still_release(
     runtime: AgentRuntime,
 ) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     async with lock:
         with pytest.raises(TimeoutError):
             async with asyncio.timeout(0):
                 await lock.acquire()
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
     assert not lock.locked()
     assert_release_denied(lock)
     async with lock:
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
 
 
 async def test_cancellation_inside_context_releases_in_owner_task(runtime: AgentRuntime) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     entered = asyncio.Event()
 
     async def owner() -> None:
         try:
             async with lock:
-                runtime._require_thread_lock(THREAD_ID)
+                runtime._collaborators.state.require_thread_lock(THREAD_ID)
                 entered.set()
                 await asyncio.Event().wait()
         except asyncio.CancelledError:
@@ -310,7 +310,7 @@ async def test_cancellation_inside_context_releases_in_owner_task(runtime: Agent
             await task
     assert not lock.locked()
     async with lock:
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
 
 
 @pytest.mark.parametrize(
@@ -324,14 +324,14 @@ async def test_cancellation_inside_context_releases_in_owner_task(runtime: Agent
 async def test_lock_exit_preserves_original_exception_instance(
     runtime: AgentRuntime, original: BaseException
 ) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     with pytest.raises(type(original)) as caught:
         async with lock:
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
             raise original
     assert caught.value is original
     assert not lock.locked()
-    assert runtime._locks[THREAD_ID]._owner is None
+    assert runtime._collaborators.state.locks[THREAD_ID]._owner is None
     assert_not_owned(runtime)
 
 
@@ -350,14 +350,14 @@ async def test_runtime_exit_preserves_original_exception_instance(
         async with runtime:
             thread = await runtime.create_thread(str(tmp_path))
             assert await runtime.resume_thread(thread.thread_id) == thread
-            async with runtime._lock(thread.thread_id):
-                runtime._require_thread_lock(thread.thread_id)
+            async with runtime._collaborators.state.lock(thread.thread_id):
+                runtime._collaborators.state.require_thread_lock(thread.thread_id)
                 raise original
     assert caught.value is original
-    assert runtime._owner is None
-    assert not runtime._open
-    assert not runtime._lock(thread.thread_id).locked()
-    assert runtime._locks[thread.thread_id]._owner is None
+    assert runtime._collaborators.lifetime.owner is None
+    assert not runtime._collaborators.state.open
+    assert not runtime._collaborators.state.lock(thread.thread_id).locked()
+    assert runtime._collaborators.state.locks[thread.thread_id]._owner is None
     assert_not_owned(runtime, thread.thread_id)
     async with AgentRuntime(runtime.store, FakeProvider()) as reopened:
         assert await reopened.resume_thread(thread.thread_id) == thread
@@ -366,7 +366,7 @@ async def test_runtime_exit_preserves_original_exception_instance(
 async def test_callback_without_task_cannot_check_release_or_acquire(
     runtime: AgentRuntime,
 ) -> None:
-    lock = runtime._lock(THREAD_ID)
+    lock = runtime._collaborators.state.lock(THREAD_ID)
     loop = asyncio.get_running_loop()
     checked: asyncio.Future[None] = loop.create_future()
 
@@ -375,14 +375,14 @@ async def test_callback_without_task_cannot_check_release_or_acquire(
             assert asyncio.current_task() is None
             assert_not_owned(runtime)
             assert_release_denied(lock)
-            acquisition = runtime._lock(OTHER_THREAD_ID).acquire()
+            acquisition = runtime._collaborators.state.lock(OTHER_THREAD_ID).acquire()
             try:
                 with pytest.raises(KernelError) as error:
                     acquisition.send(None)
                 assert error.value.code == "runtime_thread_lock_unowned"
             finally:
                 acquisition.close()
-            assert not runtime._lock(OTHER_THREAD_ID).locked()
+            assert not runtime._collaborators.state.lock(OTHER_THREAD_ID).locked()
         except BaseException as error:
             checked.set_exception(error)
         else:
@@ -391,16 +391,19 @@ async def test_callback_without_task_cannot_check_release_or_acquire(
     async with lock:
         loop.call_soon(callback)
         await asyncio.wait_for(checked, 2)
-        runtime._require_thread_lock(THREAD_ID)
+        runtime._collaborators.state.require_thread_lock(THREAD_ID)
 
 
 async def test_multiple_threads_have_independent_task_owners(runtime: AgentRuntime) -> None:
-    first, second = runtime._lock(THREAD_ID), runtime._lock(OTHER_THREAD_ID)
+    first, second = (
+        runtime._collaborators.state.lock(THREAD_ID),
+        runtime._collaborators.state.lock(OTHER_THREAD_ID),
+    )
     entered, finish = asyncio.Event(), asyncio.Event()
 
     async def other_owner() -> None:
         async with second:
-            runtime._require_thread_lock(OTHER_THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(OTHER_THREAD_ID)
             assert_not_owned(runtime, THREAD_ID)
             entered.set()
             await finish.wait()
@@ -409,15 +412,15 @@ async def test_multiple_threads_have_independent_task_owners(runtime: AgentRunti
         task = asyncio.create_task(other_owner())
         try:
             await asyncio.wait_for(entered.wait(), 2)
-            runtime._require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
             assert second.locked()
             assert_not_owned(runtime, OTHER_THREAD_ID)
         finally:
             finish.set()
             await asyncio.wait_for(task, 2)
         async with second:
-            runtime._require_thread_lock(THREAD_ID)
-            runtime._require_thread_lock(OTHER_THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(THREAD_ID)
+            runtime._collaborators.state.require_thread_lock(OTHER_THREAD_ID)
     assert_not_owned(runtime, THREAD_ID)
     assert_not_owned(runtime, OTHER_THREAD_ID)
 
@@ -439,10 +442,10 @@ async def test_runtime_close_waits_for_original_approval_owner(
                 and draft.payload.content.decision is not None
                 for draft in drafts
             ):
-                runtime._require_thread_lock(thread_id)
+                runtime._collaborators.state.require_thread_lock(thread_id)
                 entered.set()
                 await finish.wait()
-                runtime._require_thread_lock(thread_id)
+                runtime._collaborators.state.require_thread_lock(thread_id)
             return await super().append(thread_id, drafts, expected_sequence=expected_sequence)
 
     store = CheckingStore(tmp_path / "session.db")
@@ -470,14 +473,14 @@ async def test_runtime_close_waits_for_original_approval_owner(
             )
         )
         await asyncio.wait_for(entered.wait(), 2)
-        assert runtime._lock(thread.thread_id).locked()
+        assert runtime._collaborators.state.lock(thread.thread_id).locked()
         assert_not_owned(runtime, thread.thread_id)
-        assert_release_denied(runtime._lock(thread.thread_id))
+        assert_release_denied(runtime._collaborators.state.lock(thread.thread_id))
         closing = asyncio.create_task(runtime.__aexit__(None, None, None))
         await asyncio.sleep(0)
         assert not closing.done()
         with pytest.raises(KernelError) as error:
-            runtime._ensure_open()
+            runtime._collaborators.state.ensure_open()
         assert error.value.code == "runtime_closed"
         if cancel_close:
             closing.cancel()
@@ -493,11 +496,11 @@ async def test_runtime_close_waits_for_original_approval_owner(
     finally:
         finish.set()
         await asyncio.gather(*(task for task in (reply, closing) if task), return_exceptions=True)
-        if runtime._owner is not None:
+        if runtime._collaborators.lifetime.owner is not None:
             await runtime.__aexit__(None, None, None)
 
-    assert runtime._owner is None
-    assert not runtime._lock(thread.thread_id).locked()
+    assert runtime._collaborators.lifetime.owner is None
+    assert not runtime._collaborators.state.lock(thread.thread_id).locked()
     assert_not_owned(runtime, thread.thread_id)
     assert tools.calls == []
     persisted = await store.get_thread(thread.thread_id)

@@ -34,7 +34,7 @@ from harnessix.thread.models import (
 )
 from harnessix.thread.reducer_support import get_turn, pending_calls
 
-# 按 Thread ID 取得该 Thread 的 Runtime 锁；同一 Thread 总是返回同一把锁（`AgentRuntime._lock`）。
+# 按 Thread ID 取得该 Thread 的 Runtime 锁；同一 Thread 总是返回同一把锁（`RuntimeState.lock`）。
 type LockFactory = Callable[[UUID], asyncio.Lock]
 # 核对持久调用登记时的工具契约仍与当前注册一致，不一致时抛出`tool_contract_changed`。
 type ToolContractValidator = Callable[[ToolCallContent], None]
@@ -320,7 +320,7 @@ async def resume_action_execution(
 ) -> Turn | None:
     """重开时只续跑属于Gateway的执行边界，并返回最新Turn。
 
-    进程重启恢复（`AgentRuntime._recover_open_turn`）在 Turn 停在`executing_tools`、第一个待执行
+    进程重启恢复（`TurnRecovery._recover_open_turn`）在 Turn 停在`executing_tools`、第一个待执行
     调用归 Gateway 所有时调用本函数：从该调用开始按`execute_calls`续跑本步全部待执行调用。
     Router 按稳定 Plan 身份保证已完成的效果不会被执行第二次（见`docs/modules/agent.md`第 24.5 节）。
     续跑使用新建的`CancelToken`，因为恢复时没有正在驱动该 Turn 的取消令牌。
@@ -373,7 +373,7 @@ async def record_action_decision(
        Session 没有，由`sync_action_decision`补写；
     4. 以`thread.sequence`做 CAS 追加审批 Item 的完成事件，再经过`runtime.after_approval_decision`。
 
-    调用方（`AgentRuntime._reply_approval`）已持有该 Thread 的锁，因此这里直接调用 Store 追加。
+    调用方（`ApprovalReplies._reply_approval`）已持有该 Thread 的锁，因此这里直接调用 Store 追加。
 
     Args:
         state: 会话状态。

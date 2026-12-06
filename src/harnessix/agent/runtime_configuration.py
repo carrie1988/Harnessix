@@ -1,10 +1,11 @@
-"""`AgentRuntime`构造参数的校验与换算，以及持久审批能力的失败关闭规则。
+"""`AgentRuntime`构造时端口组合的校验与工具登记规则，以及持久审批能力的失败关闭规则。
 
-本模块集中`AgentRuntime.__init__`用到的构造规则：开关与端口组合的校验、`RuntimeOptions`的换算、
-Artifact发布器与Session的一致性、内置工具契约的登记与名称唯一；另有恢复与审批入口用来判断当前
-Runtime能否处理某种持久审批的规则。所有校验失败时都抛出`KernelError`，不做部分配置。
+本模块集中`runtime_assembly.assemble_runtime`用到的构造规则：互斥与成对端口的校验、Artifact发布器
+与Session的一致性、内置工具契约的登记与名称唯一；另有恢复与审批入口用来判断当前Runtime能否处理
+某种持久审批的规则。所有校验失败时都抛出`KernelError`，不做部分配置。
 
-本模块不负责：读写Session、建立协作者、调度Turn。
+本模块不负责：行为选项的校验与归一（`runtime_options.validated_runtime_options`）、读写Session、
+建立协作者、调度Turn。
 """
 
 from __future__ import annotations
@@ -12,18 +13,13 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import cast
 
-from harnessix.agent.completion_guard import CompletionGuardMode, completion_guard_mode
-from harnessix.agent.kernel_services import RuntimeOptions
 from harnessix.agent.planning import planning_tool_descriptor
 from harnessix.agent.ports import ScopedToolRuntime
-from harnessix.agent.truncation_recovery import recovery_switch
-from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
     ArtifactReferenceVerifier,
 )
-from harnessix.context.compaction_runtime_contracts import CompactionTokenWindow
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.session.ports import SessionStore
@@ -36,7 +32,7 @@ from harnessix.thread.models import (
 
 def validate_runtime_switches(
     max_parallel_tools: int,
-    enable_questions: bool,
+    questions_enabled: bool,
     tool_runtimes: tuple[object | None, object | None],
     context_runtimes: tuple[object | None, object | None],
     compaction_runtimes: tuple[object | None, object | None],
@@ -45,14 +41,15 @@ def validate_runtime_switches(
 
     按以下顺序核对，遇到第一条不满足即抛错，不做部分配置：
     1. `max_parallel_tools`必须是`int`本类（`bool`也拒绝），且在 1 到 16 之间（含两端）；
-    2. `enable_questions`必须是`bool`本类；
+    2. `questions_enabled`必须是`bool`本类；
     3. 旧工具入口与带执行范围的工具入口不能同时配置；
     4. 同步与异步Context Planner不能同时配置；
     5. 自动压缩配置与摘要Provider必须同时提供或同时不提供。
 
     Args:
-        max_parallel_tools: 一步内并行执行的只读工具调用上限，单位是调用个数。
-        enable_questions: 是否注册内置`ask_user`工具。
+        max_parallel_tools: 一步内并行执行的只读工具调用上限，单位是调用个数
+            （`RuntimeOptions.max_parallel_tools`）。
+        questions_enabled: 是否注册内置`ask_user`工具（`RuntimeOptions.questions_enabled`）。
         tool_runtimes: `(tools, scoped_tools)`，即旧工具入口与带执行范围的工具入口；未配置的为None。
         context_runtimes: `(context, async_context)`，即同步与异步Context Planner；未配置的为None。
         compaction_runtimes: `(compaction, summary_provider)`，即自动压缩配置与摘要Provider；
@@ -65,7 +62,7 @@ def validate_runtime_switches(
 
     if type(max_parallel_tools) is not int or not 1 <= max_parallel_tools <= 16:
         raise KernelError("tool_concurrency_invalid", "并行工具上限必须在1到16之间")
-    if type(enable_questions) is not bool:
+    if type(questions_enabled) is not bool:
         raise KernelError("question_runtime_invalid", "提问能力开关必须是布尔值")
     if all(item is not None for item in tool_runtimes):
         raise KernelError("tool_runtime_conflict", "旧工具入口与 Scoped 入口不能同时配置")
@@ -126,86 +123,6 @@ def select_artifact_verifier(
             "artifact_store_mismatch", "模型历史Artifact验证器必须绑定同一Session和发布存储"
         )
     return verifiers[0] if verifiers else None
-
-
-def _require_bool_switch(value: object, name: str) -> bool:
-    """核对Runtime的显式开关是布尔值并原样返回；其余类型按配置错误拒绝。
-
-    Args:
-        value: 构造参数的原值；只接受`bool`本类，整数`0`、`1`也拒绝。
-        name: 开关的中文名称，拼进错误信息。
-
-    Returns:
-        原样返回的布尔值。
-
-    Raises:
-        KernelError: `invalid_runtime_configuration`，`value`不是`bool`。
-    """
-    if type(value) is not bool:
-        raise KernelError("invalid_runtime_configuration", f"{name}开关必须是布尔值")
-    return value
-
-
-def build_runtime_options(
-    *,
-    enable_questions: bool,
-    enable_planning: bool,
-    max_parallel_tools: int,
-    normalize_stringified_arguments: bool,
-    completion_guard: bool | CompletionGuardMode,
-    unknown_usage: UnknownUsagePolicy,
-    recover_truncated_replies: bool,
-    history_notes: bool,
-    limits_notice: bool,
-    compaction_window: CompactionTokenWindow | None,
-) -> RuntimeOptions:
-    """把`AgentRuntime`的构造参数换算为`RuntimeOptions`，并校验只接受布尔值的开关。
-
-    参数与`AgentRuntime.__init__`的同名参数含义相同。`history_notes`与`limits_notice`只有严格为True
-    时才开启；其余开关的校验见各自的换算函数。`enable_questions`与`max_parallel_tools`已由
-    `validate_runtime_switches`校验，`unknown_usage`与`compaction_window`原样传入，这里都不再校验。
-
-    Args:
-        enable_questions: 是否注册内置`ask_user`工具，对应`RuntimeOptions.questions_enabled`。
-        enable_planning: 是否注册内置`update_plan`工具；必须是`bool`本类。
-        max_parallel_tools: 一步内并行执行的只读工具调用上限，单位是调用个数（1 到 16）。
-        normalize_stringified_arguments: 是否按工具Schema还原被字符串化的数组、对象参数；必须是
-            `bool`本类。
-        completion_guard: 完成守卫开关：True等同`"full"`，False等同`"off"`，或直接给出模式名
-            `"off"`、`"interactive"`、`"full"`（`completion_guard_mode`）。
-        unknown_usage: 已有尝试用量未知时是否继续发起付费请求的策略。
-        recover_truncated_replies: 是否在回复被输出上限截断等可恢复情况下补发提示继续；必须是
-            `bool`本类（`recovery_switch`）。
-        history_notes: 预算与目录的宿主说明是否落为历史Item（ADR 0132）；只有`True`才开启，其他
-            取值按关闭处理、不报错。
-        limits_notice: 是否在Turn开头告知时限与调用上限（ADR 0180）；只有`True`才开启，其他取值
-            按关闭处理、不报错。
-        compaction_window: 模型窗口的Token声明；None表示不按真实输入Token校准。
-
-    Returns:
-        换算后的行为选项。
-
-    Raises:
-        KernelError: `invalid_runtime_configuration`，计划能力、参数字符串化还原、完成守卫或回复
-            恢复的开关取值不合法。
-    """
-    if type(enable_planning) is not bool:
-        raise KernelError("invalid_runtime_configuration", "计划能力开关必须是布尔值")
-    return RuntimeOptions(
-        questions_enabled=enable_questions,
-        planning_enabled=enable_planning,
-        max_parallel_tools=max_parallel_tools,
-        normalize_stringified_arguments=_require_bool_switch(
-            normalize_stringified_arguments, "参数字符串化还原"
-        ),
-        completion_guard=completion_guard_mode(completion_guard),
-        unknown_usage=unknown_usage,
-        recover_truncated_replies=recovery_switch(recover_truncated_replies),
-        # ADR 0132：宿主说明落为历史Item；ADR 0180：Turn开头告知上限。
-        history_notes=history_notes is True,
-        limits_notice=limits_notice is True,
-        compaction_window=compaction_window,
-    )
 
 
 def require_matching_artifact_publisher(

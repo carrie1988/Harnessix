@@ -167,7 +167,7 @@ sequenceDiagram
 6. 保存 inspection 后才开始模型调用。`instructions` 正文留在本次请求，`ContextPrepared` 只保存检查记录。
 7. Provider 输出工具调用则进入工具调度；无调用则结算或接收后续 Steering。每个新模型步骤重新走上下文准备，不把动态源永久缓存为首轮内容。
 
-源码：[`AgentRuntime._drive`](../../src/harnessix/agent/runtime.py#L2133)、[`prepare_and_commit_model_history`](../../src/harnessix/agent/model_history_runtime.py#L107)、[`_commit_if_current`](../../src/harnessix/agent/model_history_runtime.py#L75)。
+源码：[`TurnDriver.drive`](../../src/harnessix/agent/turn_drive.py#L200)、[`prepare_and_commit_model_history`](../../src/harnessix/agent/model_history_runtime.py#L107)、[`_commit_if_current`](../../src/harnessix/agent/model_history_runtime.py#L75)。
 
 ## 6. 静态 Context：从输入到预算决定
 
@@ -586,7 +586,7 @@ flowchart TD
 
 这不是无成本重试：原请求 Attempt/usage 已按流结算，下一步受原 Turn 限制。若摘要后仍无可压缩空间，no_progress 会阻止再次无意义付费。发生语义输出后的 overflow 也不能作为任意回滚历史的理由，相关协议路径有专门测试。
 
-源码：[`AgentRuntime._drive`](../../src/harnessix/agent/runtime.py#L2133)、[`_requires_compaction`](../../src/harnessix/agent/model_history_runtime.py#L60)；测试：[`test_second_context_overflow_stops_at_no_progress_without_another_paid_summary`](../../tests/context/test_compaction_runtime.py#L434)、[`test_context_overflow_after_semantic_output_cannot_rewrite_history`](../../tests/context/test_compaction_runtime.py#L463)。
+源码：[`TurnDriver.drive`](../../src/harnessix/agent/turn_drive.py#L200)、[`_requires_compaction`](../../src/harnessix/agent/model_history_runtime.py#L60)；测试：[`test_second_context_overflow_stops_at_no_progress_without_another_paid_summary`](../../tests/context/test_compaction_runtime.py#L434)、[`test_context_overflow_after_semantic_output_cannot_rewrite_history`](../../tests/context/test_compaction_runtime.py#L463)。
 
 ### 12.3 Fork 与原始归属
 

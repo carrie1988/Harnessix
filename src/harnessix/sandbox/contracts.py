@@ -4,7 +4,7 @@
 带`digest`字段的合同在校验时重算自身摘要（除`digest`外全部字段的规范JSON的SHA-256），不一致即拒绝；
 因此下游只比较摘要就能确认内容没有变化。
 
-本模块不负责：探测容器引擎（`capabilities.py`）、DNS解析与目标授权（`network.py`）、生成引擎argv
+本模块不负责：探测容器引擎（`capabilities.py`）、把网络策略冻结为快照（`network.py`）、生成引擎argv
 （`container.py`）；原生沙箱（Seatbelt、bubblewrap）的合同在`native_contracts.py`。
 """
 
@@ -22,10 +22,9 @@ from harnessix.execution.contracts import NetworkMode, canonical_digest
 from harnessix.processes.supervision_contracts import ProcessSpec
 from harnessix.tools.contracts import Revision
 
-# 出口放行规则的目标种类：`domain`按规范域名放行（经DNS快照冻结地址并核对TLS SNI），`cidr`按IP
-# 网段放行。
+# 出口放行规则的目标种类：`domain`是一个规范域名，`cidr`是一个IP网段。
 DestinationKind = Literal["domain", "cidr"]
-# 域名规则只能用https，出口网关会核对其TLS SNI；CIDR规则可用https或tcp，都只按地址与端口放行。
+# 出口放行规则的协议：域名规则只能用`https`，CIDR规则可用`https`或`tcp`。
 DestinationProtocol = Literal["https", "tcp"]
 # 工作区在容器内的挂载方式：`read_only`只读绑定真实工作区；`read_write`
 # 可写绑定真实工作区；`snapshot`每次执行把工作区写时复制为一次性可写副本挂入容器，结束即丢弃，
@@ -74,8 +73,9 @@ def container_workspace_path_problem(path: str) -> str | None:
 
 # 容器环境预设变量名的格式：字母或`_`开头，后接字母、数字或`_`，总长 1 到 128 个字符。
 _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
-# 代理变量由Harnessix按受管出口网关设置（选择性网络时指向`harnessix-egress`），环境预设不能覆盖，
-# 否则命令的流量可能不经出口网关；比较时不区分大小写。`HARNESSIX_`前缀另行保留。
+# 环境预设不能设置的代理变量名；比较时不区分大小写。`HARNESSIX_`前缀另行保留。
+# 这条规则原先防止环境预设绕过选择性网络的出口代理。出口代理已移除（ADR 0204），规则保留，
+# 已有配置的校验结果因此不变。
 _RESERVED_ENVIRONMENT = frozenset(
     {"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "FTP_PROXY"}
 )
@@ -120,7 +120,7 @@ class SandboxContract(ContractModel):
 
 
 def canonical_domain(value: str) -> str:
-    """返回域名的规范形式；合同校验与出口网关用“输入等于返回值”判断一个主机名是否规范。
+    """返回域名的规范形式；合同校验用“输入等于返回值”判断一个主机名是否规范。
 
     规范形式是IDNA编码后的小写ASCII：不带结尾的点，至少两段，每段符合`_DOMAIN_LABEL`，
     总长不超过253。IP地址字面量不是域名，必须改用CIDR规则。
@@ -160,8 +160,9 @@ def canonical_domain(value: str) -> str:
     return normalized
 
 
-# 一条出口放行规则：一个域名或一个CIDR网段，加协议与端口集合。写网络策略的一方构造它，
-# `network.authorized_addresses`按它匹配连接目标。
+# 一条出口放行规则：一个域名或一个CIDR网段，加协议与端口集合，只出现在选择性模式的网络策略里。
+# 选择性模式没有可执行的后端（见`NetworkPolicy`），所以没有产品代码构造它；保留它是因为
+# `NetworkPolicy.destinations`计入快照摘要。
 # 不变量：端口唯一、升序、在1–65535内；域名规则的值必须已是规范域名且协议只能是https；
 # CIDR必须写成带前缀长度的网络地址（主机位为0）。
 class NetworkDestination(SandboxContract):
@@ -195,7 +196,10 @@ class NetworkDestination(SandboxContract):
 
 
 # 一类执行允许的网络出口：`none`断网，`full`不设目标限制，`limited`与`restricted`只放行列出的
-# 目标（合称选择性模式）。它还没有解析DNS，经`network.resolve_network_policy`冻结为快照后才能使用。
+# 目标（合称选择性模式）。策略经`network.resolve_network_policy`冻结为快照后才能使用。
+# 选择性模式没有可执行的后端（ADR 0204）：`network.resolve_network_policy`不冻结它，容器运行时
+# 拒绝启动它。合同仍接受这两种模式的写法，因为本类的全部字段都计入快照摘要与Profile摘要，
+# 删改字段会改变现有`none`与`full`快照的摘要。
 # 不变量：目标唯一并按(kind, value, protocol, ports)升序；none/full不能带目标，选择性模式必须带；
 # 只有restricted可以显式允许非公网地址。
 class NetworkPolicy(SandboxContract):
@@ -225,8 +229,9 @@ class NetworkPolicy(SandboxContract):
         return self
 
 
-# 一个域名在冻结快照时的DNS解析结果及有效期，由`network.resolve_network_policy`产生。
-# 出口授权只认这里列出的地址，执行期间不再重新解析。
+# 一个域名在冻结快照时的DNS解析结果及有效期，只出现在选择性模式的快照里。
+# 选择性模式没有可执行的后端（见`NetworkPolicy`），所以没有产品代码构造它；保留它是因为
+# `NetworkPolicySnapshot.resolutions`计入快照摘要。
 # 不变量：主机名是规范域名；地址去重、取压缩写法并升序；两个时间都带时区，过期晚于解析。
 class NetworkResolution(SandboxContract):
     # 规范域名，与策略中的一个域名目标相同。
@@ -259,7 +264,8 @@ class NetworkResolution(SandboxContract):
 
 
 # 网络策略连同其全部域名目标的DNS解析，冻结为一个带摘要的整体。它嵌入Sandbox Profile，
-# 审批与执行绑定的是这份快照，而不是会随DNS变化的策略本身。
+# 审批与执行绑定的是这份快照。`network.resolve_network_policy`只冻结`none`与`full`策略，
+# 这两种策略没有域名目标，`resolutions`为空。
 # 不变量：解析记录的主机名恰好等于策略中域名目标的升序列表，且互不重复；摘要与内容一致。
 class NetworkPolicySnapshot(SandboxContract):
     # 合同版本，固定为`harnessix.network-policy-snapshot/v1`。
@@ -297,30 +303,6 @@ class SandboxResourceLimits(SandboxContract):
     tmpfs_bytes: int = Field(default=256 * 1024 * 1024, ge=16 * 1024 * 1024, le=4 * 1024**3)
 
 
-# 选择性网络模式下容器实际接入的出口：一个Docker内部网络，加上面唯一的出口代理。
-# 由`network_isolation.attest_internal_network`核对`docker network inspect`结果后产生，
-# `ContainerCommandBuilder`据它设置`--network`与代理环境变量。
-# 不变量：网络名与代理地址符合受管命名，代理端口不超过65535。
-class ManagedEgressBinding(SandboxContract):
-    # 受管内部网络的名字：`harnessix-internal-`加 12 到 64 位小写字母或数字。
-    network_name: str = Field(pattern=r"^harnessix-internal-[a-z0-9]{12,64}$")
-    # 容器内访问出口代理的地址：`http://harnessix-egress:<端口>`，端口由校验器限制在 65535 以内。
-    proxy_url: str = Field(pattern=r"^http://harnessix-egress:[1-9][0-9]{0,4}$")
-    # 该内部网络标签上声明的网络策略快照摘要。
-    policy_digest: Revision
-    # 该内部网络标签上声明的出口网关摘要（网关实现版本、策略与限额）。
-    gateway_digest: Revision
-    # 整份`network inspect`结果的摘要；网络有任何变化它都会不同，启动前的复核据此发现。
-    internal_network_attestation: Revision
-
-    @model_validator(mode="after")
-    def valid_proxy_port(self) -> Self:
-        """校验代理端口不超过65535；字段的正则只限制了位数。"""
-        if int(self.proxy_url.rsplit(":", 1)[1]) > 65535:
-            raise ValueError("受管出口代理端口超出有效范围")
-        return self
-
-
 # 一类容器执行的固定边界：镜像、工作区挂载方式、运行身份、资源上限、网络快照与环境预设。
 # 由`planner.build_container_sandbox_profile`构造；Execution Plan的Sandbox绑定与容器命令都以
 # `digest`引用它，`ContainerCommandBuilder.prepare`把它翻译成引擎argv。不含宿主路径与Secret。
@@ -353,7 +335,8 @@ class ContainerSandboxProfile(SandboxContract):
     limits: SandboxResourceLimits = Field(default_factory=SandboxResourceLimits)
     # 冻结的网络策略快照。
     network: NetworkPolicySnapshot
-    # 选择性网络所用出口网关的摘要；none与full模式下必须为None。
+    # 选择性网络所用出口网关的摘要；none与full模式下必须为None。出口网关已移除（ADR 0204），
+    # `planner.build_container_sandbox_profile`恒写None；None也计入Profile摘要，所以字段保留。
     egress_gateway_digest: Revision | None = None
     # 除本字段以外全部内容的规范摘要（`container_sandbox_profile_digest`）。
     digest: Revision
