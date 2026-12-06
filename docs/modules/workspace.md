@@ -18,7 +18,7 @@ related_adrs:
   - docs/adr/0079-preflight-and-native-read-port.md
   - docs/adr/0137-create-with-missing-parent-directories.md
 related_tests:
-  - tests/product_config/test_patch_key_certificate_files.py
+  - tests/product_actions/test_patch_key_certificate_files.py
   - tests/delivery/test_windows_short_names.py
   - tests/workspace/test_snapshot_missing_parents.py
   - tests/workspace/test_snapshot_v2_capture_progress.py

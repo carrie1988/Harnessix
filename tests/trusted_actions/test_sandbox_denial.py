@@ -1,7 +1,7 @@
 """沙箱拦截的提示只在本机沙箱、有明确拦截迹象时出现（ADR 0176，Beta Issue #44后续）。
 
 0.10.0b55：Maven Wrapper首次运行在创建~/.m2时被Seatbelt拦下，模型只得到普通的非零退出说明。
-判断是纯函数，三个平台都运行；真实沙箱里的端到端验证见tests/product_config/test_native_sandbox_action.py。
+判断是纯函数，三个平台都运行；真实沙箱里的端到端验证见tests/product_actions/test_native_sandbox_action.py。
 """
 
 from __future__ import annotations

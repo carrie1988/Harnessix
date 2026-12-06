@@ -285,12 +285,12 @@ def test_windows_state_focus_preserves_all_files_and_the_approved_step_deadlines
     ]
     groups = {
         "验证原生完整业务状态备份与观察者边界": [
-            "tests/product_config/test_product_state_backup.py",
-            "tests/product_config/test_state_fixture_readiness.py",
+            "tests/product_state/test_product_state_backup.py",
+            "tests/product_state/test_state_fixture_readiness.py",
         ],
         "验证原生完整业务状态恢复与元数据边界": [
-            "tests/product_config/test_product_state_restore.py",
-            "tests/product_config/test_windows_metadata_contracts.py",
+            "tests/product_state/test_product_state_restore.py",
+            "tests/product_state/test_windows_metadata_contracts.py",
         ],
     }
     selected = [step for step in steps if step.get("name") in groups]
@@ -346,9 +346,9 @@ def test_native_file_transaction_focus_keeps_its_selectors_and_deadline() -> Non
         "tests/delivery/test_windows_filesystem.py",
         "tests/delivery/test_windows_io_contracts.py",
         "tests/delivery/test_trusted_action_patch.py",
-        "tests/product_config/test_product_patch_rollback.py",
-        "tests/product_config/test_product_rollback_sdk.py",
-        "tests/product_config/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch",
+        "tests/product_actions/test_product_patch_rollback.py",
+        "tests/product_runtime/test_product_rollback_sdk.py",
+        "tests/product_runtime/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch",
     ]
 
 

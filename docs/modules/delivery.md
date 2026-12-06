@@ -21,24 +21,24 @@ related_adrs:
   - docs/adr/0141-newline-aware-exact-edits.md
 related_tests:
   - tests/delivery/test_trusted_action_patch.py
-  - tests/product_config/test_patch_key_certificate_files.py
+  - tests/product_actions/test_patch_key_certificate_files.py
   - tests/delivery/test_key_certificate_patch_policy.py
   - tests/delivery/test_windows_short_names.py
   - tests/delivery/test_create_missing_parents.py
-  - tests/product_config/test_patch_missing_parents.py
+  - tests/product_actions/test_patch_missing_parents.py
   - tests/delivery/test_preserved_file_modes.py
   - tests/delivery/test_path_case_aliases.py
   - tests/product_config/test_git_delivery_core_store.py
   - tests/delivery/test_workspace_record_reference.py
   - tests/delivery/test_cas_write_authority.py
-  - tests/product_config/test_product_patch_rollback.py
-  - tests/product_config/test_product_rollback_sdk.py
+  - tests/product_actions/test_product_patch_rollback.py
+  - tests/product_runtime/test_product_rollback_sdk.py
   - tests/delivery/test_windows_io_contracts.py
   - tests/delivery/test_planner.py
   - tests/delivery/test_store.py
   - tests/delivery/test_diff.py
   - tests/delivery/test_filesystem.py
-  - tests/product_config/test_preflight.py
+  - tests/product_runtime/test_preflight.py
   - tests/trusted_actions/test_schemas.py
   - tests/governance/test_product_runtime_convergence.py
 supersedes: []
@@ -121,7 +121,7 @@ supersedes: []
 - [`planner._protected`](../../src/harnessix/delivery/planner.py)在`PROTECTED_COMPONENTS`与`.env*`之外拒绝读取工具的全部敏感名称（`.ssh`、`.aws`、`.gnupg`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`等），POSIX与Windows相同；`trusted_action`复用这一个函数。`PROTECTED_COMPONENTS`不改，已保存的计划照常加载。
 - [`diff.build_workspace_diff`](../../src/harnessix/delivery/diff.py)传`hide_key_files=True`：[`diff_content`](../../src/harnessix/delivery/diff_content.py)对末段以这四个后缀结尾的文件只写`Content hidden (key or certificate file): before=<sha> after=<sha>`。审批Review、`diff_preview`与回滚的Review和结果都来自这份Diff；Git树Diff不变。事务Blob里的明文前后镜像保留。
 - 补丁与回滚定义设`patch_targets=True`（见[Trusted Actions模块设计](trusted-actions.md)）。编辑锚点对这类文件不报位置，见[Patch模块设计](patches.md)。
-- 回归：`tests/product_config/test_patch_key_certificate_files.py`、`tests/delivery/test_key_certificate_patch_policy.py`、`tests/product_config/test_patch_protected_paths.py`。
+- 回归：`tests/product_actions/test_patch_key_certificate_files.py`、`tests/delivery/test_key_certificate_patch_policy.py`、`tests/product_actions/test_patch_protected_paths.py`。
 
 ## 当前增量：Windows上8.3短名称按保护路径拒绝（ADR 0170）
 
@@ -142,20 +142,20 @@ supersedes: []
 - `expected_sha256`、事务前后像与结果里的`content_sha256`仍按文件的真实字节计算；create与replace写入的字节不变（用LF正文整文件替换CRLF文件，结果是整个文件变为LF）。批次原子性、审批绑定、回滚与各项上限不变；拒绝说明的语言与结构不变。
 - [`_validate_mutation`](../../src/harnessix/delivery/trusted_action.py)复核已保存的事务时只按当前语义重新应用编辑（ADR 0200删除了按记录的后像摘要改用此前语义的`recorded_sha256`复核）：0.10.0b40及更早按此前语义（只逐字节匹配、`new_text`原样写入）记录、当前语义复核不通过的事务报`workspace_patch_recorded_by_old_version`，见本文开头的增量；之后创建的事务复核不通过仍按原错误拒绝。
 - 提案阶段补SHA的唯一性判定（`agent/call_repair.py`）与规划器同一顺序：先逐字计数，一处也没有时忽略CRLF/LF差异再计数，都要求恰好一处；见[Agent模块设计](agent.md)。
-- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_config/test_patch_newlines.py)、[旧版本记录的修改不能回滚](../../tests/product_config/test_old_version_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
+- 测试：[Delivery路径](../../tests/delivery/test_trusted_action_patch.py)、[产品路径换行回归](../../tests/product_actions/test_patch_newlines.py)、[旧版本记录的修改不能回滚](../../tests/product_actions/test_old_version_patch_rollback.py)。改动只处理字节串，没有平台分支；Windows上的结果见ADR 0141的验证一节。
 
 ## 当前增量：目标是目录也是可修正的拒绝（0.10.0b16）
 
 - 模型把目录当文件操作时（在已有目录的路径上`create`，或对目录`edit`、`replace`、`delete`），规划前的存在性确认此前认不出目录，交给严格规划器后失败被记为未知效果，整轮任务中断。这在所有平台上都存在（2026-11-11逐项探测模型常见的补丁错误时发现）。
 - [`planner._target_kind`](../../src/harnessix/delivery/planner.py)现在返回目标是普通文件、目录还是不存在：`create`遇到目录报`workspace_patch_target_exists`（提示改为目录内的文件路径），其余操作遇到目录报`workspace_patch_target_missing`（提示Patch只处理文件）。设备、FIFO等其他类型与被拒路径仍交严格规划器，结论不变。
-- 测试：[同一组断言在各平台宿主上运行](../../tests/delivery/test_trusted_action_patch.py)；[真实产品路径](../../tests/product_config/test_patch_precondition_rejection.py)新增四个目录用例，在macOS与Windows实机通过。
+- 测试：[同一组断言在各平台宿主上运行](../../tests/delivery/test_trusted_action_patch.py)；[真实产品路径](../../tests/product_actions/test_patch_precondition_rejection.py)新增四个目录用例，在macOS与Windows实机通过。
 
 ## 当前增量：Windows上目标存在性不符也是可修正的拒绝（0.10.0b15）
 
 - 补丁规划前先确认目标与操作相符：`create`的目标已是普通文件报`workspace_patch_target_exists`，`edit`、`replace`、`delete`的目标不存在报`workspace_patch_target_missing`。两者都是尚未执行的确定性拒绝，模型收到后可以改正再提交。
 - 这一步此前只在POSIX上做。Windows上同样的提案落到严格规划器，失败不属于可修正的拒绝，被审批预览记为未知效果（`uncertain_effect`，原因`trusted_action_review_failed`），整轮任务中断（2026-11-11在Windows实机跑完整测试集时发现）。
 - 现在由`planner._target_file_exists`（0.10.0b16起为[`_target_kind`](../../src/harnessix/delivery/planner.py)）按宿主平台观察：POSIX沿用原读根；Windows用`WindowsWorkspaceRoot.observe`只看类型不读内容，父目录不存在与文件不存在同样算缺失。目录、被拒路径和观察失败仍交严格规划器分类，结论不变。
-- 测试：[同一组断言在各平台宿主上运行](../../tests/delivery/test_trusted_action_patch.py)；[真实产品路径](../../tests/product_config/test_patch_precondition_rejection.py)的六个存在性用例在Windows实机通过。
+- 测试：[同一组断言在各平台宿主上运行](../../tests/delivery/test_trusted_action_patch.py)；[真实产品路径](../../tests/product_actions/test_patch_precondition_rejection.py)的六个存在性用例在Windows实机通过。
 
 ## 完整Core CAS与单次控制边界
 
@@ -783,8 +783,8 @@ Thread/Turn/Call确定性ID、配对成功效果、Router成功终态以及原Pa
 逆向事务发布后、仍持有租约时，Executor的`after_publish`收尾删除原Patch补建且此刻为空的父目录（ADR 0137）。
 
 完整接口、字段、时序、伪代码、失败与兼容见[专项详细设计](../changes/m09-r4-product-patch-rollback.md)，
-[产品与默认SDK测试](../../tests/product_config/test_product_patch_rollback.py)、
-[硬退出及完整备份恢复](../../tests/product_config/test_product_rollback_sdk.py)使用正式Key、Store和文件端口。
+[产品与默认SDK测试](../../tests/product_actions/test_product_patch_rollback.py)、
+[硬退出及完整备份恢复](../../tests/product_runtime/test_product_rollback_sdk.py)使用正式Key、Store和文件端口。
 [验证包](../validation/product-patch-rollback-2026-09-30-v1/README.md)区分本地结果与新候选原生待验。
 无新DB或迁移，原事务与Blob仍由原六库完整产品备份覆盖；不关闭R1/R4或Git交付缺口。
 
@@ -1327,8 +1327,8 @@ replace与delete缺`expected_sha256`时，宿主补上本线程历史中模型�
 已定位的拒绝由`located_patch_message`在正文后追加`unapplied_batch_notice`：批次是原子的，没有任何文件写入，
 同批的其余文件项也没有；未定位的拒绝（准备超时、权限位无法保留、路径只差大小写）正文已写明未执行，不变。
 回归见[Delivery路径测试](../../tests/delivery/test_trusted_action_patch.py)、
-[产品路径换行测试](../../tests/product_config/test_patch_newlines.py)与
-[回滚测试](../../tests/product_config/test_product_patch_rollback.py)。
+[产品路径换行测试](../../tests/product_actions/test_patch_newlines.py)与
+[回滚测试](../../tests/product_actions/test_product_patch_rollback.py)。
 
 [操作Schema详设](../changes/m09-r3-workspace-patch-operation-schema.md)说明原真实失败、
 字段矩阵和身份兼容。Schema/描述改变Tool Fingerprint及Binding，但不改变字段导出、Tool版本或数据表。
@@ -1349,7 +1349,7 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 若仍超时，`WorkspacePatchTransactionPlanner.prepare`在保存事务前把读取超时转成
 `workspace_patch_preparation_timeout`准备错误，按原确定性拒绝路径关闭Route，并返回“本次Patch未执行，工作区没有变化”的
 失败结果，交模型重试或拆小。执行期的Snapshot复核仍是原5秒，因为它属于可信动作执行语义，本次未改。回归测试见
-[`test_patch_review_budget.py`](../../tests/product_config/test_patch_review_budget.py)。
+[`test_patch_review_budget.py`](../../tests/product_runtime/test_patch_review_budget.py)。
 
 取消只在成员之间检查。Router进入`unknown`后，Reconciler只比较before/after镜像：全after证明published，全before且游标为0证明未应用，严格after前缀与before后缀标记interrupted并映射人工处理，第三状态或无法观察保持diverged/unknown。恢复不调用`publish_next`，因此不会自动补写剩余成员。
 
@@ -1372,7 +1372,7 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 另要求`changes`路径与冻结计划的Workspace写资源逐一对应（`{"location":"workspace","path"}`的规范摘要），
 文件数和事务ID检查不变。预览是审批前已经过`protect_review_jsonl`
 扫描的同一Review正文的前缀，提交Tool Result时又经Session公开输出保护扫描；Diff本身仍可经`diff_artifact`完整读取。
-回归见[执行器结果](../../tests/delivery/test_patch_result_output.py)、[产品链](../../tests/product_config/test_patch_result_feedback.py)
+回归见[执行器结果](../../tests/delivery/test_patch_result_output.py)、[产品链](../../tests/product_actions/test_patch_result_feedback.py)
 与[公开合同](../../tests/execution/test_public_tool_contracts.py)。
 
 ### 46.3 平台与验证
@@ -1389,7 +1389,7 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 避免在诊断层重复手写Source、Tool、Risk、Policy、Recovery和Executor身份。Doctor只取Binding
 摘要和平台能力证据，不创建Transaction Store、Workspace Lease或文件效果。
 
-[`test_preflight.py`](../../tests/product_config/test_preflight.py)验证当前POSIX/Windows能力证据及不满足准入时的
+[`test_preflight.py`](../../tests/product_runtime/test_preflight.py)验证当前POSIX/Windows能力证据及不满足准入时的
 `verified/omitted`语义；无状态诊断不修改Delivery事务、发布、取消或恢复算法。
 
 ## 47. 变更记录

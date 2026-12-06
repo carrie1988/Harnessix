@@ -25,7 +25,7 @@ related_tests:
   - tests/governance/test_product_runtime_convergence.py
   - tests/governance/test_provider_kind_registry.py
   - tests/models/test_provider_registry.py
-  - tests/product_config/test_provider_kind_extension.py
+  - tests/product_runtime/test_provider_kind_extension.py
 supersedes: []
 ---
 
@@ -1698,5 +1698,5 @@ Smoke模块当前实现只有同时满足以下条件，才可维持“当前受
   `models.provider_registry.create_provider(config.provider, config.provider_config())`：API Key仍从配置指定的环境
   变量读取，仍然直连，SDK仍在这一步才导入，未安装时仍抛出`ImportError`并报为`dependency_missing`。
 - 本包不再出现协议种类字面量与具体Adapter，由`tests/governance/test_provider_kind_registry.py`保证；
-  `tests/product_config/test_provider_kind_extension.py::test_smoke_builds_the_config_class_of_the_new_kind`证明新增
+  `tests/product_runtime/test_provider_kind_extension.py::test_smoke_builds_the_config_class_of_the_new_kind`证明新增
   协议时本包不需要修改。设计见[变更设计](../changes/refactor-provider-kind-registry.md)。

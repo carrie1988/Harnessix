@@ -12,19 +12,19 @@ related_adrs:
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0195-product-config-clusters-become-sub-packages.md
 related_tests:
-  - tests/product_config/test_product_state_owner.py
-  - tests/product_config/test_product_state_owner_windows.py
-  - tests/product_config/test_session_key.py
-  - tests/product_config/test_session_key_acl_binding.py
-  - tests/product_config/test_session_key_dpapi.py
-  - tests/product_config/test_session_key_windows.py
-  - tests/product_config/test_managed_session_root.py
-  - tests/product_config/test_old_state_format.py
-  - tests/product_config/test_product_state_backup.py
-  - tests/product_config/test_product_state_restore.py
-  - tests/product_config/test_rejection_backup_versions.py
-  - tests/product_config/test_workspace_reference_backup.py
-  - tests/product_config/test_state_backup_parent_closure.py
+  - tests/product_state/test_product_state_owner.py
+  - tests/product_state/test_product_state_owner_windows.py
+  - tests/product_state/test_session_key.py
+  - tests/product_state/test_session_key_acl_binding.py
+  - tests/product_state/test_session_key_dpapi.py
+  - tests/product_state/test_session_key_windows.py
+  - tests/product_state/test_managed_session_root.py
+  - tests/product_state/test_old_state_format.py
+  - tests/product_state/test_product_state_backup.py
+  - tests/product_state/test_product_state_restore.py
+  - tests/product_state/test_rejection_backup_versions.py
+  - tests/product_state/test_workspace_reference_backup.py
+  - tests/product_state/test_state_backup_parent_closure.py
   - tests/governance/test_vocabulary_layer.py
 supersedes: []
 ---
@@ -210,11 +210,11 @@ Session密钥文件的二进制格式在[`session_key/codec.py`](../../src/harne
 
 | 范围 | 测试 |
 |---|---|
-| 状态目录独占锁 | [`test_product_state_owner.py`](../../tests/product_config/test_product_state_owner.py)、[`test_product_state_owner_windows.py`](../../tests/product_config/test_product_state_owner_windows.py) |
-| Session密钥 | [`test_session_key.py`](../../tests/product_config/test_session_key.py)、[`test_session_key_acl_binding.py`](../../tests/product_config/test_session_key_acl_binding.py)、[`test_session_key_dpapi.py`](../../tests/product_config/test_session_key_dpapi.py)、[`test_session_key_windows.py`](../../tests/product_config/test_session_key_windows.py)、[`test_managed_session_root.py`](../../tests/product_config/test_managed_session_root.py) |
-| 旧数据预检 | [`test_old_state_format.py`](../../tests/product_config/test_old_state_format.py)、[`test_rejection_backup_versions.py`](../../tests/product_config/test_rejection_backup_versions.py) |
-| 备份与验真 | [`test_product_state_backup.py`](../../tests/product_config/test_product_state_backup.py)、[`test_workspace_reference_backup.py`](../../tests/product_config/test_workspace_reference_backup.py)、[`test_state_backup_parent_closure.py`](../../tests/product_config/test_state_backup_parent_closure.py) |
-| 整体恢复 | [`test_product_state_restore.py`](../../tests/product_config/test_product_state_restore.py) |
+| 状态目录独占锁 | [`test_product_state_owner.py`](../../tests/product_state/test_product_state_owner.py)、[`test_product_state_owner_windows.py`](../../tests/product_state/test_product_state_owner_windows.py) |
+| Session密钥 | [`test_session_key.py`](../../tests/product_state/test_session_key.py)、[`test_session_key_acl_binding.py`](../../tests/product_state/test_session_key_acl_binding.py)、[`test_session_key_dpapi.py`](../../tests/product_state/test_session_key_dpapi.py)、[`test_session_key_windows.py`](../../tests/product_state/test_session_key_windows.py)、[`test_managed_session_root.py`](../../tests/product_state/test_managed_session_root.py) |
+| 旧数据预检 | [`test_old_state_format.py`](../../tests/product_state/test_old_state_format.py)、[`test_rejection_backup_versions.py`](../../tests/product_state/test_rejection_backup_versions.py) |
+| 备份与验真 | [`test_product_state_backup.py`](../../tests/product_state/test_product_state_backup.py)、[`test_workspace_reference_backup.py`](../../tests/product_state/test_workspace_reference_backup.py)、[`test_state_backup_parent_closure.py`](../../tests/product_state/test_state_backup_parent_closure.py) |
+| 整体恢复 | [`test_product_state_restore.py`](../../tests/product_state/test_product_state_restore.py) |
 | 模块只在新位置、包间依赖单向 | [`test_vocabulary_layer.py`](../../tests/governance/test_vocabulary_layer.py)、[`test_readability_policy.py`](../../tests/governance/test_readability_policy.py) |
 
 Windows原生文件、DACL与DPAPI的行为另有一组合同测试（`test_state_windows_*_contracts.py`、
@@ -362,7 +362,7 @@ Process捕获及读取已改为显式二进制模式；旧摘要不符仍拒绝�
 为Workspace数据库只接受当前写入的存储版本"2"～"4"；其他Store版本、Key、Owner、原64 MiB列累计、
 256 MiB单文件及2 GiB总量保护不变。备份只读验真不迁移原数据库、不补签旧MAC、不获得新根执行权。
 物理记录合同与联合兼容矩阵见[完整闭包详设第10节](../changes/m09-r4-workspace-parent-closure.md#10-架构决策与正式实施合同)，
-新旧及损坏回归见[`test_workspace_reference_backup.py`](../../tests/product_config/test_workspace_reference_backup.py)。
+新旧及损坏回归见[`test_workspace_reference_backup.py`](../../tests/product_state/test_workspace_reference_backup.py)。
 完整Git业务Backup v2与Windows消费者恢复不能由该兼容层替代。
 
 ## 14. 增量记录
@@ -386,7 +386,7 @@ Process捕获及读取已改为显式二进制模式；旧摘要不符仍拒绝�
   事务库"2"/"3"/"4"，产品配置库"1"，Process租约库"2"。冻结的30、31个迁移集合与事务库"1"已在第一批旧数据提示时
   删除，本次清理只删掉文档里仍说接受它们的段落。
 - `complete_state`测试夹具改用当前规划器（原先用第1版规划器造“备份仍接受、产品启动拒绝”的事务），
-  `current_complete_state`随之合并；`tests/product_config/test_old_state_format.py`对13种旧格式各验证一次备份的
+  `current_complete_state`随之合并；`tests/product_state/test_old_state_format.py`对13种旧格式各验证一次备份的
   专门错误码，`test_workspace_reference_backup.py`在真实状态的历史行里植入三种旧记录形状。
 
 ### 当前增量：旧数据预检与“旧版本数据”的提示（ADR 0200）
@@ -404,5 +404,5 @@ Process捕获及读取已改为显式二进制模式；旧摘要不符仍拒绝�
 历史；配套Protocol 2.0不改变原Provider预算或价格。
 
 完整契约、流程/时序/数据流、异常、迁移与回退见[专项详细设计](../changes/m09-r3-unknown-tool-recovery.md)。
-对应回归见[验证用例](../../tests/product_config/test_rejection_backup_versions.py)。此增量不构成R3真实编码质量或R4完整Git交付通过。
+对应回归见[验证用例](../../tests/product_state/test_rejection_backup_versions.py)。此增量不构成R3真实编码质量或R4完整Git交付通过。
 以下历史版本小节用于解释演进；新写版本与新连接行为以此节及现行摘要为准。

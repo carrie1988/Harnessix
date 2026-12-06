@@ -31,7 +31,7 @@ related_tests:
   - tests/tools/test_grep_snapshots.py
   - tests/tools/test_windows_grep_snapshots.py
   - tests/tools/test_grep_snapshot_runtime.py
-  - tests/product_config/test_grep_snapshot_patch.py
+  - tests/product_actions/test_grep_snapshot_patch.py
   - tests/tools/test_files.py
   - tests/tools/test_workspace.py
   - tests/tools/test_search.py
@@ -52,7 +52,7 @@ related_tests:
   - tests/tools/test_windows_directory_cache.py
   - tests/tools/test_grep_time_limit.py
   - tests/tools/test_glob_prefix.py
-  - tests/product_config/test_server_and_cli.py
+  - tests/product_runtime/test_server_and_cli.py
 supersedes: []
 ---
 
@@ -126,7 +126,7 @@ Glob及其Schema、描述符摘要与执行合同逐字节不变。
 - [`workspace.PatchTargetPolicy`](../../src/harnessix/tools/workspace.py)继承`WorkspaceReadPolicy`，只把`denied_suffixes`置空：`.key`、`.pem`、`.p12`、`.pfx`可以出现在路径段里，敏感名称（`.git`、`.ssh`、`.aws`、`.gnupg`、`.env`、私钥文件名等）与`.env.*`照旧拒绝。`Workspace`新增`patch_targets`参数（默认False，即`WorkspaceReadPolicy`）；只有补丁与回滚的规划、发布和复核显式选用写目标策略。
 - `read_file`、`list_files`、`glob`、`grep`、默认`WorkspaceReadPolicy`与默认`Workspace(...)`逐字节不变，照旧拒绝这四个后缀；Windows读取端口不变。
 - [`is_key_or_certificate_file`](../../src/harnessix/tools/workspace.py)按末段判断是否为密钥或证书文件，Workspace事务Diff与编辑锚点说明据此隐藏内容。
-- 回归：`tests/delivery/test_key_certificate_patch_policy.py`、`tests/product_config/test_patch_key_certificate_files.py`。
+- 回归：`tests/delivery/test_key_certificate_patch_policy.py`、`tests/product_actions/test_patch_key_certificate_files.py`。
 
 ## 当前增量：Windows读取工具拒绝8.3短名称（ADR 0170）
 
@@ -152,7 +152,7 @@ Glob及其Schema、描述符摘要与执行合同逐字节不变。
 
 - 提案修复（[`fill_patch_preconditions`](../../src/harnessix/agent/call_repair.py)）要读整个目标文件，确认锚点唯一后补上当前SHA-256。`CodingToolRuntime.read_workspace_file`此前只实现了POSIX读根，Windows上恒返回None，修复从不生效：模型带着过期或缺失的`expected_sha256`提交edit时，macOS与Linux进入审批，Windows直接报`workspace_patch_precondition_failed`，模型要重读文件再提交一次（2026-11-11在Windows实机跑完整测试集时发现）。
 - 现在由读后端[`_ReadBackend.read_complete_bytes`](../../src/harnessix/tools/read_backend.py)按平台选择实现：POSIX沿用同一FD观察；Windows用[`windows_file_read.read_complete_bytes`](../../src/harnessix/tools/windows_file_read.py)，取同一次原生稳定观察里的完整字节，路径策略、链接拒绝与2 MiB扫描上限和`read_file`相同。读不到时仍返回None并保持原提案，规划与执行前照旧按SHA核对。
-- 测试：[Windows适配器](../../tests/tools/test_windows_read_adapter.py)覆盖完整字节、超限、目录、缺失与拒读路径，以及运行时经Windows后端读取（修复前失败）；[真实产品路径](../../tests/product_config/test_patch_call_repair.py)在Windows实机通过。
+- 测试：[Windows适配器](../../tests/tools/test_windows_read_adapter.py)覆盖完整字节、超限、目录、缺失与拒读路径，以及运行时经Windows后端读取（修复前失败）；[真实产品路径](../../tests/product_actions/test_patch_call_repair.py)在Windows实机通过。
 
 ## 当前增量：会话期间不再锁住工作区根目录内的改名（0.10.0b12）
 
@@ -1158,14 +1158,14 @@ flowchart LR
 分页读取，客户端不能在Tool参数中伪造Thread或Workspace Scope。
 
 本变更没有新增Tool Descriptor，也没有改变四项Windows只读工具的Schema；Artifact是结果承载能力，不是文件写权限。
-[`test_product_server_advertises_default_scoped_artifact_reader`](../../tests/product_config/test_server_and_cli.py)通过真实stdio握手和
+[`test_product_server_advertises_default_scoped_artifact_reader`](../../tests/product_runtime/test_server_and_cli.py)通过真实stdio握手和
 `artifact/read`请求验证产品链，既有Tool/Artifact测试继续验证扫描预算、归属、摘要和取消语义。
 
 ## 27. 只读工具与默认Patch的边界（0.9.1e3）
 
 `apply_patch_batch`不属于`CodingToolRuntime`，而由Trusted Action目录单独广告和执行。只读Tool继续只拥有读取Scope、Artifact大结果和可选Git读取；它们不能持有Patch Planner、Workspace Lease或Delivery Store，也不能把读取批准升级为写批准。
 
-Agent构造单个`ModelRequest.tools`时合并只读Descriptor和由Trusted Action Session Runtime明确持有的Action Descriptor。POSIX能力成立时可同时出现四项只读工具与Patch；Windows只出现原生四项读取。该分层由[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)的真实SDK目录检查和[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)的平台省略测试证明。
+Agent构造单个`ModelRequest.tools`时合并只读Descriptor和由Trusted Action Session Runtime明确持有的Action Descriptor。POSIX能力成立时可同时出现四项只读工具与Patch；Windows只出现原生四项读取。该分层由[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)的真实SDK目录检查和[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)的平台省略测试证明。
 
 ## 28. 变更记录
 

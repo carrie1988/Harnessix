@@ -11,7 +11,7 @@ modules:
 related_adrs:
   - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
 related_tests:
-  - tests/product_config/test_mcp_product.py
+  - tests/product_actions/test_mcp_product.py
 supersedes: []
 ---
 

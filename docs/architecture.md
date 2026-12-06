@@ -56,15 +56,15 @@ related_adrs:
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
 related_tests:
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_restore.py
   - tests/product_config/test_action_contracts.py
-  - tests/product_config/test_action_catalog.py
-  - tests/product_config/test_server_and_cli.py
+  - tests/product_actions/test_action_catalog.py
+  - tests/product_runtime/test_server_and_cli.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
+  - tests/product_actions/test_action_runtime.py
   - tests/trusted_actions/test_router.py
   - tests/trusted_actions/test_agent_gateway.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
   - tests/agent/test_trusted_action_runtime.py
   - tests/agent/test_schemas.py
   - tests/evals/test_task_pack.py

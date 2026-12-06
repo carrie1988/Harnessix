@@ -29,13 +29,13 @@ related_adrs:
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
 related_tests:
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_restore.py
   - tests/governance
   - tests/agent
   - tests/evals
   - tests/evals/test_suite.py
   - tests/evals/test_task_pack.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
   - tests/evals/test_engineering_task_pack.py
   - tests/evals/test_suite_execution.py
   - tests/integration/test_task_pack_profiles.py
@@ -47,8 +47,8 @@ related_tests:
   - tests/integration
   - tests/trusted_actions/test_agent_gateway.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_preflight.py
+  - tests/product_actions/test_action_runtime.py
+  - tests/product_runtime/test_preflight.py
   - tests/agent/test_trusted_action_runtime.py
   - tests/agent/test_session_upgrade.py
   - tests/protocol/test_projection.py
@@ -640,8 +640,8 @@ flowchart TD
 
 - Linux Python 3.12/3.13全仓测试均为3551 passed、20 skipped；
 - `make lint`、`make readability`、`make typecheck`、`make contracts`和`make documentation`全部通过；
-- [`test_process_action.py`](../tests/product_config/test_process_action.py)覆盖固定Profile、能力省略、非零/超时/输出上限、取消UNKNOWN、Lease只对账和输出Artifact；
-- [`test_server_and_cli.py`](../tests/product_config/test_server_and_cli.py)通过真实产品组合证明Patch与Verified Process来自同一Catalog/Gateway；
+- [`test_process_action.py`](../tests/product_actions/test_process_action.py)覆盖固定Profile、能力省略、非零/超时/输出上限、取消UNKNOWN、Lease只对账和输出Artifact；
+- [`test_server_and_cli.py`](../tests/product_runtime/test_server_and_cli.py)通过真实产品组合证明Patch与Verified Process来自同一Catalog/Gateway；
 - [`test_product_process_profile.py`](../tests/integration/test_product_process_profile.py)在固定Digest镜像中完成批准后运行、只读Workspace和输出分页，Container Job共3 passed；
 - migration25、`action_output`用途与公共Session反向授权由Artifact、Session、Context和协议回归共同验证；
 - 验证不调用模型API、SSH、远程服务器或新增中间件。
@@ -813,12 +813,12 @@ Action恢复不能以“重启后最终成功”作为唯一通过条件，必�
 
 ## 完整产品备份与原来源验真验证
 
-[`test_product_state_backup.py`](../tests/product_config/test_product_state_backup.py)通过默认stdio产品、Agent Client和
+[`test_product_state_backup.py`](../tests/product_state/test_product_state_backup.py)通过默认stdio产品、Agent Client和
 真实SQLite持久化生成六库、原认证Session/Event/Artifact、事务及CAS Blob；另有真实POSIX Process Lease与回执场景。
 覆盖已提交WAL、原Root丢失、源文件漂移、错Key、损坏证明、清单与回执错配、重复取消、超时、
 SQLite写入者、不可覆盖发布和发布前后故障窗口。Schema/证明拒绝必须保持当前状态不变，不能以补签使候选通过。
 
-[`test_product_backup_files_windows.py`](../tests/product_config/test_product_backup_files_windows.py)仅验证Windows原生私有文件、
+[`test_product_backup_files_windows.py`](../tests/product_state/test_product_backup_files_windows.py)仅验证Windows原生私有文件、
 大文件、不可覆盖目录发布、Hardlink和Junction端口；macOS上的skip不能记为Windows通过。
 源码与测试冻结到同一Revision后，分别执行本机Python 3.13和独立检出的Python 3.12专项及受影响回归。
 两组结果的范围和重叠独立记录，不相加计为全仓或三平台商用验收。
@@ -829,7 +829,7 @@ SQLite写入者、不可覆盖发布和发布前后故障窗口。Schema/证明�
 
 ## 完整产品恢复的故障与独立验证策略
 
-[`test_product_state_restore.py`](../tests/product_config/test_product_state_restore.py)复用真实默认产品六库、
+[`test_product_state_restore.py`](../tests/product_state/test_product_state_restore.py)复用真实默认产品六库、
 认证Session/Artifact和事务CAS，覆盖整体切换、缺失Root、原Key保留、损坏/空库原字节、
 Plan/指针/回执篡改、陌生目录、粘性回退、四阶段中断、实际子进程硬退出、
 真实线程重复取消、合作期限、Native确认丢失、终态再验真和历史结果不覆盖新状态。

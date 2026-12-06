@@ -21,7 +21,7 @@ related_tests:
   - tests/app_server/test_server_sdk.py
   - tests/app_server/test_agent_cli.py
   - tests/app_server/test_agent_cli_thinking.py
-  - tests/product_config/test_server_and_cli.py
+  - tests/product_runtime/test_server_and_cli.py
   - tests/protocol/test_requests.py
 supersedes: []
 ---
@@ -1215,7 +1215,7 @@ App Server当前没有注入[`Observability`](observability.md)端口，也没�
 | READY并发 | [`stdio.py`](../../src/harnessix/app_server/stdio.py) | `slots`、`dispatch` | 同上 | `test_stdio_long_poll_does_not_block_concurrent_request`、`test_stdio_honors_negotiated_pending_request_limit` |
 | 慢输出收敛 | [`stdio.py`](../../src/harnessix/app_server/stdio.py) | `_StdioWriter.enqueue/close`、`run_stdio` | 同上 | `test_stdio_closes_slow_client_without_session_damage`、`test_stdio_writer_failure_wakes_open_input_and_closes_server` |
 | Artifact重新授权 | [`artifacts.py`](../../src/harnessix/app_server/artifacts.py) | `ScopedProtocolArtifactReader.read` | 同上 | `test_artifact_read_is_advertised_only_with_scoped_reader` |
-| 默认产品装配 | [`product_runtime/server.py`](../../src/harnessix/product_runtime/server.py) | `run_product_stdio` | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | `test_product_server_starts_and_closes_on_eof_without_model_request`、`test_fixed_workspace_rejects_other_thread_roots` |
+| 默认产品装配 | [`product_runtime/server.py`](../../src/harnessix/product_runtime/server.py) | `run_product_stdio` | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) | `test_product_server_starts_and_closes_on_eof_without_model_request`、`test_fixed_workspace_rejects_other_thread_roots` |
 
 ### 29.2 客户端纵向映射
 
@@ -1359,7 +1359,7 @@ sequenceDiagram
 
 默认装配不改变Protocol v1请求/响应形状。未知Artifact、其他Thread/Scope、过期、损坏或缺少Session反向引用继续统一失败；
 客户端不能提交Workspace Scope。Reader仍使用内部`CancelToken`且没有连接级读Timeout，这是0.9.3a后仍保留的可靠性缺口。
-产品级测试[`test_product_server_advertises_default_scoped_artifact_reader`](../../tests/product_config/test_server_and_cli.py)在不发送
+产品级测试[`test_product_server_advertises_default_scoped_artifact_reader`](../../tests/product_runtime/test_server_and_cli.py)在不发送
 模型请求的真实stdio生命周期内验证握手与读取路由。
 
 ## 35. 默认Patch协议组合（0.9.1e3）
@@ -1368,7 +1368,7 @@ App Server仍只负责协议连接、请求幂等、事件读取和生命周期�
 
 Review Artifact与只读Tool Artifact共用Scoped Reader，但用途、反向引用和摘要分别校验。客户端断开或重复`approval/respond`不会创建新Action；协议请求账本重放原结果，Router审批Checkpoint仍是执行授权。Windows文件事务与审批编码专项见[原生NTFS设计](../changes/m09-r4-windows-native-file-transactions.md)，不据此声明Windows 11完整编码已认证。
 
-默认纵向链由[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)覆盖，App Server通用重放与关闭仍由[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)覆盖。
+默认纵向链由[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)覆盖，App Server通用重放与关闭仍由[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)覆盖。
 
 ### 35.1 Thread列表的有界页读取（0.9.3d）
 

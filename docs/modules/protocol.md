@@ -1400,7 +1400,7 @@ Protocol包当前不直接记录日志、不创建Trace/Metric，也不注入Obs
 | 持久化集成 | Claim重开、参数不落盘、冲突、终态不可变、摘要损坏 | [`test_requests.py`](../../tests/protocol/test_requests.py) |
 | Schema合同 | 14份JSON Schema与运行时模型逐字一致 | [`test_schemas.py`](../../tests/protocol/test_schemas.py) |
 | App Server/SDK纵向 | 握手、幂等、重启、JSONL、并发、背压、交互、Replay/Delta和Artifact | [`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py) |
-| 产品启动 | 固定Workspace、Session初始化、Provider构造失败、EOF关闭 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
+| 产品启动 | 固定Workspace、Session初始化、Provider构造失败、EOF关闭 | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) |
 
 ### 28.2 已证明范围
 
@@ -1514,7 +1514,7 @@ flowchart LR
 
 e3没有升级Agent Protocol版本或增加方法。内部`apply_patch_batch`继续映射为已有`approval_type=patch_batch`，`diff_artifact`指向完整`action_review`；客户端通过既有`artifact/read`分页读取、校验后通过`approval/respond`提交绑定原请求指纹的决定。终态`PublicToolResultContent`复用同一Artifact引用和Action ID。
 
-公共投影不暴露Execution Fingerprint、Policy、规范资源、Lease、Delivery游标或内部异常。Windows目录没有Patch Descriptor，因此协议初始化的工具能力不会暗示写支持。真实协议/SDK链由[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)覆盖，投影兼容由[`test_projection.py`](../../tests/protocol/test_projection.py)覆盖。
+公共投影不暴露Execution Fingerprint、Policy、规范资源、Lease、Delivery游标或内部异常。Windows目录没有Patch Descriptor，因此协议初始化的工具能力不会暗示写支持。真实协议/SDK链由[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)覆盖，投影兼容由[`test_projection.py`](../../tests/protocol/test_projection.py)覆盖。
 
 ## 34. Protocol Request离线保留（0.9.3b）
 

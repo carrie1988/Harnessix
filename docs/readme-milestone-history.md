@@ -396,7 +396,7 @@ b2c3 补齐完整恢复与取消：Runtime可从“ToolCall已提交但Session�
 - 离线闭环已覆盖失败测试→读取Process Artifact→受管Patch审批→测试通过→Git状态/差异→最终回答；OpenAI与Anthropic官方SDK路径均不向模型wire泄漏固定argv和私有Action证据。
 
 ```bash
-uv run pytest tests/tools/test_git.py tests/product_config/test_process_action.py
+uv run pytest tests/tools/test_git.py tests/product_actions/test_process_action.py
 ```
 
 这是受控测试Profile，不是任意Shell。测试代码仍在宿主权限下运行；当前没有容器/网络隔离、CPU/内存强配额或Git提交/推送。真实Provider多次Coding Eval与显式单文件工作树合入已由0.5.5交付。配置、数据、错误、恢复和取舍见 [ADR 0043](adr/0043-git-and-controlled-test-feedback.md)。

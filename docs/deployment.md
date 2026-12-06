@@ -28,15 +28,15 @@ related_adrs:
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
 related_tests:
   - tests/governance/test_product_runtime_convergence.py
-  - tests/product_config/test_server_and_cli.py
+  - tests/product_runtime/test_server_and_cli.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_preflight.py
+  - tests/product_actions/test_action_runtime.py
+  - tests/product_runtime/test_preflight.py
   - tests/product_ui/test_cli.py
   - tests/product_ui/test_stdio_product.py
   - tests/tools/test_windows_native_runtime.py
   - tests/evals/test_suite_evidence.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
 supersedes: []
 ---
 
@@ -318,11 +318,11 @@ resume normal product traffic
 |---|---|---|---|
 | 顶层产品命令 | [`cli.py`](../src/harnessix/cli.py) | `_parser`、`main` | [`test_cli.py`](../tests/smoke/test_cli.py) |
 | TUI与子进程启动 | [`product_ui/cli.py`](../src/harnessix/product_ui/cli.py) | `code_main`、`_server_command` | [`product_ui测试`](../tests/product_ui/) |
-| 产品组合根 | [`product_runtime/server.py`](../src/harnessix/product_runtime/server.py) | `run_product_stdio`、`_serve_product_stdio` | [`test_server_and_cli.py`](../tests/product_config/test_server_and_cli.py) |
+| 产品组合根 | [`product_runtime/server.py`](../src/harnessix/product_runtime/server.py) | `run_product_stdio`、`_serve_product_stdio` | [`test_server_and_cli.py`](../tests/product_runtime/test_server_and_cli.py) |
 | Action配置与双CAS | [`product_config/action_codec.py`](../src/harnessix/product_config/action_codec.py)、[`product_config/action_store.py`](../src/harnessix/product_config/action_store.py) | `load_product_action_config`、`SQLiteProductRuntimeConfigStore` | [`test_action_config_runtime.py`](../tests/product_config/test_action_config_runtime.py) |
 | Agent协议服务 | [`app_server/stdio.py`](../src/harnessix/app_server/stdio.py) | `_StdioReader`、`_StdioWriter`、`run_stdio` | [`test_server_sdk.py`](../tests/app_server/test_server_sdk.py) |
 | Agent SDK Transport | [`sdk/subprocess.py`](../src/harnessix/sdk/subprocess.py) | `_RequestCapacity`、`_ResponseRouter`、`_ChildProcess`、`SubprocessAgentTransport` | [`test_server_sdk.py`](../tests/app_server/test_server_sdk.py) |
-| Trusted Action产品组合与恢复 | [`product_actions/action_owner.py`](../src/harnessix/product_actions/action_owner.py)、[`product_actions/action_runtime.py`](../src/harnessix/product_actions/action_runtime.py)、[`product_actions/action_recovery.py`](../src/harnessix/product_actions/action_recovery.py) | `product_action_runtime_lock`、`ProductActionRuntimeOwner`、`scan_product_action_recovery` | [`test_action_runtime.py`](../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../tests/product_config/test_action_recovery.py)、[真实Profile测试](../tests/integration/test_product_process_profile.py) |
+| Trusted Action产品组合与恢复 | [`product_actions/action_owner.py`](../src/harnessix/product_actions/action_owner.py)、[`product_actions/action_runtime.py`](../src/harnessix/product_actions/action_runtime.py)、[`product_actions/action_recovery.py`](../src/harnessix/product_actions/action_recovery.py) | `product_action_runtime_lock`、`ProductActionRuntimeOwner`、`scan_product_action_recovery` | [`test_action_runtime.py`](../tests/product_actions/test_action_runtime.py)、[`test_action_recovery.py`](../tests/product_actions/test_action_recovery.py)、[真实Profile测试](../tests/integration/test_product_process_profile.py) |
 | 单一产品面门禁 | 生产源码树 | 旧内核Import精确集合 | [`test_product_runtime_convergence.py`](../tests/governance/test_product_runtime_convergence.py) |
 
 ## 13. 当前限制与后续工作

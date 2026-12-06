@@ -48,7 +48,7 @@ from tests.contracts.provider import model_request
 from tests.models import anthropic_wire
 from tests.models.wire import WireStream, call, chunk, frame, response, text_frames
 from tests.product_config.conftest import config as config  # noqa: F401  （夹具）
-from tests.product_config.test_service_failure_retries import _run
+from tests.product_runtime.test_service_failure_retries import _run
 
 # 付费端点的交互模式：服务方故障且用量未知时最多连续重试5次（ADR 0144），与产品装配相同。
 PAID_INTERACTIVE = UnknownUsagePolicy(service_failure_retries=5)

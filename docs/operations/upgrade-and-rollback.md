@@ -14,9 +14,9 @@ related_adrs:
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
 related_tests:
-  - tests/product_config/test_old_state_format.py
+  - tests/product_state/test_old_state_format.py
   - tests/product_ui/test_old_state_messages.py
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_restore.py
 supersedes: []
 ---
 

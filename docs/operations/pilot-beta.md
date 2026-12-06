@@ -19,8 +19,8 @@ related_adrs:
 related_tests:
   - tests/product_ui/test_cli.py
   - tests/product_ui/test_controller_interactions.py
-  - tests/product_config/test_product_state_backup.py
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_backup.py
+  - tests/product_state/test_product_state_restore.py
 supersedes: []
 ---
 

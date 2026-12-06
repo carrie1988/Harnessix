@@ -15,7 +15,7 @@ related_tests:
   - tests/context/test_compaction_runtime.py
   - tests/context/test_compaction_runtime_recovery.py
   - tests/context/test_windows_sources.py
-  - tests/product_config/test_agent_context.py
+  - tests/product_runtime/test_agent_context.py
 supersedes: []
 owners: [core]
 modules: [context, agent, artifacts, session]

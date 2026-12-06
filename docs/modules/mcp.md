@@ -1681,7 +1681,7 @@ Target可能长期保存Prepared对象，旧Probe与transport文字字段都不�
   产品Action运行时；单个Server连接失败只记录原因，不阻塞会话。
 - 1.0不读仓库内配置，不支持远端MCP、resources、prompts、sampling。会话中断时在途的MCP调用不在启动恢复范围内，不会重放。
 
-验证见[`test_mcp_product.py`](../../tests/product_config/test_mcp_product.py)：真实stdio夹具上，自称只读的工具仍需审批，
+验证见[`test_mcp_product.py`](../../tests/product_actions/test_mcp_product.py)：真实stdio夹具上，自称只读的工具仍需审批，
 批准前无副作用，批准后执行，环境变量值不进入结果，会话结束后进程退出；定义变化后信任失效；连接失败不阻塞会话。
 
 ## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）

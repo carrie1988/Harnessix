@@ -56,7 +56,7 @@ related_tests:
   - tests/context/test_compaction_runtime.py
   - tests/context/test_shared_prefix_summary.py
   - tests/agent/test_concise_summary_retry.py
-  - tests/product_config/test_native_sandbox_profile.py
+  - tests/product_actions/test_native_sandbox_profile.py
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
@@ -119,7 +119,7 @@ supersedes: []
 - [`model_request.ModelRequestBuilder.build_step_request`](../../src/harnessix/agent/model_request.py)：配置了Context Planner时，本步的输出上限直接取`ContextLimits.reserved_output_tokens`（Provider的Token，产品里等于Profile链的`max_output_tokens`），不再与`Budget.max_output_chars`（Unicode字符数）取较小者。之后照旧与Token预算剩余量取较小者写入`ModelRequest.remaining_tokens`，同一个值也是每次尝试的保守预留（`model_sampling`）。
 - `max_output_chars`仍只限制流里的正文与工具参数（`model_output_too_large`）和单个工具结果（`tool_output_too_large`）。
 - 未配置Context Planner的内核用法维持原值（`max_output_chars`的数值）：内核没有以Token计的输出上限来源，改为剩余的全部Token预算会让每次尝试的预留占满预算，同一步里的重试全部被拒绝。
-- 用户可见：单步输出字符上限设得比Profile的输出Token小时，思考模型不再被提前截断；Profile输出上限超过65536时按配置生效。产品默认配置的请求不变。回归见`tests/product_config/test_agent_context.py`（`test_main_request_output_limit_comes_from_profile_tokens_not_output_chars`）。
+- 用户可见：单步输出字符上限设得比Profile的输出Token小时，思考模型不再被提前截断；Profile输出上限超过65536时按配置生效。产品默认配置的请求不变。回归见`tests/product_runtime/test_agent_context.py`（`test_main_request_output_limit_comes_from_profile_tokens_not_output_chars`）。
 
 ## 当前增量：无人值守运行在开头告知上限（ADR 0180）
 
@@ -188,7 +188,7 @@ supersedes: []
 ## 当前增量：续跑等待审批且时限已过的Turn时按时限收尾（Beta Issue #39）
 
 - `TurnResumer._resume_turn`：Turn停在`waiting_approval`且时限已过时（客户端在`approval_expired`之后续跑），与重启恢复相同，以`time_budget_exceeded`失败收尾（`approvals.overdue_wait`）。此前宿主命令审批走`resume_after_approval`里的`sync_trusted_action`，原样返回等待中的Turn，`harnessix exec`一直跟随等待。
-- 收尾时尚未获批的可信动作由`trusted_actions.preparation_rejection.cancel_pending_approval`以系统拒绝结束，调用记为未执行（`cancelled`、`time_budget_exceeded`），整轮不再因“未知效果”记为`interrupted`。回归见`tests/product_config/test_native_host_command.py::test_an_overdue_host_command_approval_ends_the_turn_on_resume`。
+- 收尾时尚未获批的可信动作由`trusted_actions.preparation_rejection.cancel_pending_approval`以系统拒绝结束，调用记为未执行（`cancelled`、`time_budget_exceeded`），整轮不再因“未知效果”记为`interrupted`。回归见`tests/product_actions/test_native_host_command.py::test_an_overdue_host_command_approval_ends_the_turn_on_resume`。
 
 ## 当前增量：同一步骤作废半截正文后接受新的尝试（ADR 0144第5版）
 
@@ -403,7 +403,7 @@ Session、不缓存未知效果、不变更协议、迁移、期限或 Token 上
 可执行权限等意图不明的写法原样保留。edit的SHA缺失或过期、而每段`old_text`都在当前文件中唯一出现时，经
 `CodingToolRuntime.read_workspace_file`读取当前文件（同一工作区边界与扫描上限）补上SHA-256。
 2026-11-08 holdout的65次补丁失败中，结构修复可解8次，另有6次缺SHA与15次SHA过期可由锚定补齐。回归见
-[调用修复测试](../../tests/agent/test_call_repair.py)与[产品路径补丁修复测试](../../tests/product_config/test_patch_call_repair.py)。
+[调用修复测试](../../tests/agent/test_call_repair.py)与[产品路径补丁修复测试](../../tests/product_actions/test_patch_call_repair.py)。
 
 **2026-11-11修订（[ADR 0129](../adr/0129-file-tool-leniency-and-correctable-rejections.md)）。** Multilingual评测的57次
 Patch参数拒绝中，离线重放有32次在下列修复后通过参数校验：
@@ -1272,7 +1272,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 模型调用Patch后的Agent状态仍沿用e2统一流程：Prepare持久化Route，Review Provider物化Delivery并发布`action_review`，Reducer写入`WAITING_APPROVAL`；批准后Router执行，最终效果以同一Artifact引用投影到Tool Result。取消发生在运行中的文件效果边界后时，Session不得把恢复来源效果伪装成正常成功或已取消；`unknown/manual_intervention`保持可见终态。
 
-真实纵向测试[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)覆盖Agent→Router→Delivery→文件系统，[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)覆盖真实SDK广告、Artifact读取、审批和最终回答。
+真实纵向测试[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)覆盖Agent→Router→Delivery→文件系统，[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)覆盖真实SDK广告、Artifact读取、审批和最终回答。
 
 ## 26. 变更记录
 

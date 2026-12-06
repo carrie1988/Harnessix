@@ -31,7 +31,7 @@ related_tests:
   - tests/sandbox
   - tests/secrets
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
+  - tests/product_actions/test_action_runtime.py
   - tests/trusted_actions
   - tests/agent/test_trusted_action_runtime.py
   - tests/agent/test_schemas.py
@@ -39,14 +39,14 @@ related_tests:
   - tests/protocol/test_projection.py
   - tests/workspace
   - tests/delivery
-  - tests/product_config/test_preflight.py
+  - tests/product_runtime/test_preflight.py
   - tests/product_config/test_wizard.py
   - tests/tools/test_windows_native_runtime.py
   - tests/mcp
   - tests/skills
   - tests/product_ui/test_workspace_trust.py
   - tests/product_ui/test_controller_interactions.py
-  - tests/product_config/test_native_host_command.py
+  - tests/product_actions/test_native_host_command.py
   - tests/agent/test_model_attempts.py
   - tests/models/test_openai_chat.py
 supersedes: []
@@ -470,7 +470,7 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 | 恶意仓库的指令文件在用户不知情时被加载，并驱动自动执行 | 首次运行须确认信任；非交互运行须显式`--trust-workspace`；信任记录位于沙箱拒读目录 | `tests/product_ui/test_workspace_trust.py` | 确认后，仓库内容仍可能包含提示注入 |
 | 沙箱内命令越权写入或篡改Git历史 | 可写范围限于工作区和私有临时目录，`.git`只读 | `tests/sandbox/test_native_policy.py`、`tests/sandbox/test_seatbelt.py` | 工作区内被Git忽略的可执行内容（如`.venv/bin`）可被改写，之后在沙箱外运行时不受保护 |
 | 读取工作区外的数据并外传 | 凭据和浏览器目录拒读；Linux沙箱断网；macOS只放行回环并拦截已识别的代理端口 | `tests/sandbox/test_native_policy.py` | 拒读清单外的文件可读，并可能随工具结果发给模型服务商；未识别的本机代理端口仍是外传途径 |
-| 沙箱外命令造成不可逆影响 | 每条单独批准，`auto`模式也不自动批准 | `tests/product_config/test_native_host_command.py` | 批准后没有隔离，取决于用户判断 |
+| 沙箱外命令造成不可逆影响 | 每条单独批准，`auto`模式也不自动批准 | `tests/product_actions/test_native_host_command.py` | 批准后没有隔离，取决于用户判断 |
 | 本会话自动批准被滥用 | 规则只在内存；修改与命令分开；命令必须完全相同；仍走证据校验 | `tests/product_ui/test_controller_interactions.py` | 用户开启后，修改不再逐个确认 |
 | 内网明文端点泄露API Key和代码 | 必须显式声明自托管；公网地址被拒绝 | `tests/models/test_openai_chat.py`、`tests/product_config/test_wizard.py` | 内网中可被窃听，只应在可信网络使用 |
 | 恶意仓库的Skill诱导Agent越权（ADR 0125） | Skill文本按项目指令优先级进入Context，不能提升权限；两个工具只读；文件修改和沙箱命令不能写`.harnessix`，Agent不能改写Skill；读取时重核内容摘要 | `tests/skills/test_agent_tools.py`、`tests/sandbox/test_native_policy.py` | 信任仓库后，Skill内容仍可能包含提示注入；经用户批准的沙箱外命令可以写入 |
@@ -840,7 +840,7 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 [`artifacts/action_review_store.py`](../src/harnessix/artifacts/action_review_store.py)和
 [`product_runtime/server.py`](../src/harnessix/product_runtime/server.py)。攻击与恢复回归见
 [`test_trusted_action_patch.py`](../tests/delivery/test_trusted_action_patch.py)及
-[`test_server_and_cli.py`](../tests/product_config/test_server_and_cli.py)。完整合同与时序以
+[`test_server_and_cli.py`](../tests/product_runtime/test_server_and_cli.py)。完整合同与时序以
 [0.9.1e详细设计](changes/m09-1e-default-trusted-action-composition.md)为准。
 
 ## 0.9.1e5 Action配置与冷启动恢复补充（2026-09-19）
@@ -869,9 +869,9 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 [`action_runtime.py`](../src/harnessix/product_actions/action_runtime.py)和
 [`server.py`](../src/harnessix/product_runtime/server.py)。攻击与恢复回归见
 [`test_action_config_runtime.py`](../tests/product_config/test_action_config_runtime.py)、
-[`test_action_runtime.py`](../tests/product_config/test_action_runtime.py)、
-[`test_preflight.py`](../tests/product_config/test_preflight.py)与
-[`test_server_and_cli.py`](../tests/product_config/test_server_and_cli.py)。实现Revision `e5b7a8a4072dcb0ed4992ea94e2e0a8420f24a58`
+[`test_action_runtime.py`](../tests/product_actions/test_action_runtime.py)、
+[`test_preflight.py`](../tests/product_runtime/test_preflight.py)与
+[`test_server_and_cli.py`](../tests/product_runtime/test_server_and_cli.py)。实现Revision `e5b7a8a4072dcb0ed4992ea94e2e0a8420f24a58`
 已由[CI 35439332019](https://github.com/carrie1988/Harnessix/actions/runs/35439332019)完成七任务全矩阵验收并关闭。
 
 ## 0.9.1f2b Git Push直接Trusted Action补充（2026-09-19）

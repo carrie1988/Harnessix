@@ -19,9 +19,9 @@ related_adrs:
   - docs/adr/0081-single-coding-agent-product-boundary.md
 related_tests:
   - tests/agent/test_telemetry.py
-  - tests/product_config/test_server_and_cli.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_preflight.py
+  - tests/product_runtime/test_server_and_cli.py
+  - tests/product_actions/test_action_runtime.py
+  - tests/product_runtime/test_preflight.py
   - tests/product_ui/test_cli.py
   - tests/product_ui/test_interaction_screens.py
   - tests/product_ui/test_app_interactions.py
@@ -215,9 +215,9 @@ Workspace绝对路径、文件内容、Tool参数/输出、私有Session和供�
 
 | 诊断能力 | 源码 | 测试 |
 |---|---|---|
-| 配置诊断 | [`product_runtime/provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py)的`diagnose_configuration` | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
-| 产品Doctor/Preflight | [`product_runtime/preflight/runner.py`](../../src/harnessix/product_runtime/preflight/runner.py)、[`product_runtime/preflight/actions.py`](../../src/harnessix/product_runtime/preflight/actions.py)、[`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | [`test_preflight.py`](../../tests/product_config/test_preflight.py)、[`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
-| Action启动恢复报告 | [`product_actions/action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)、[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
+| 配置诊断 | [`product_runtime/provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py)的`diagnose_configuration` | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) |
+| 产品Doctor/Preflight | [`product_runtime/preflight/runner.py`](../../src/harnessix/product_runtime/preflight/runner.py)、[`product_runtime/preflight/actions.py`](../../src/harnessix/product_runtime/preflight/actions.py)、[`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | [`test_preflight.py`](../../tests/product_runtime/test_preflight.py)、[`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
+| Action启动恢复报告 | [`product_actions/action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py)、[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) |
 | Agent Telemetry | [`agent/telemetry.py`](../../src/harnessix/agent/telemetry.py) | [`test_telemetry.py`](../../tests/agent/test_telemetry.py) |
 | Product UI错误自助 | [`product_ui/error_help.py`](../../src/harnessix/product_ui/error_help.py)、[`product_ui/main_view.py`](../../src/harnessix/product_ui/main_view.py) | [`test_interaction_screens.py`](../../tests/product_ui/test_interaction_screens.py)、[`test_app_interactions.py`](../../tests/product_ui/test_app_interactions.py) |
 

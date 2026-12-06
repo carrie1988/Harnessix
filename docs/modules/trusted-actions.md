@@ -25,11 +25,11 @@ related_adrs:
   - docs/adr/0142-stale-approved-plan-fails-without-effect.md
 related_tests:
   - tests/trusted_actions/test_plan_currency_check.py
-  - tests/product_config/test_upgraded_owner_stale_plan.py
-  - tests/product_config/test_patch_key_certificate_files.py
+  - tests/product_actions/test_upgraded_owner_stale_plan.py
+  - tests/product_actions/test_patch_key_certificate_files.py
   - tests/delivery/test_windows_short_names.py
-  - tests/product_config/test_patch_protected_paths.py
-  - tests/product_config/test_stale_approved_plan.py
+  - tests/product_actions/test_patch_protected_paths.py
+  - tests/product_actions/test_stale_approved_plan.py
   - tests/trusted_actions/test_process_preview_projection.py
   - tests/product_config/test_git_fresh_owner_reader.py
   - tests/trusted_actions/test_runtime_owner_observer.py
@@ -37,23 +37,23 @@ related_tests:
   - tests/delivery/test_terminal_read_control.py
   - tests/trusted_actions/test_agent_preplanning.py
   - tests/trusted_actions/test_argument_feedback.py
-  - tests/product_config/test_profile_argument_feedback_sdk.py
-  - tests/product_config/test_product_patch_rollback.py
-  - tests/product_config/test_product_rollback_sdk.py
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_runtime/test_profile_argument_feedback_sdk.py
+  - tests/product_actions/test_product_patch_rollback.py
+  - tests/product_runtime/test_product_rollback_sdk.py
+  - tests/product_state/test_product_state_restore.py
   - tests/trusted_actions/test_publication_recovery.py
   - tests/trusted_actions/test_router.py
   - tests/trusted_actions/test_agent_gateway.py
-  - tests/product_config/test_action_catalog.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_process_action.py
+  - tests/product_actions/test_action_catalog.py
+  - tests/product_actions/test_action_runtime.py
+  - tests/product_actions/test_process_action.py
   - tests/integration/test_product_process_profile.py
   - tests/trusted_actions/test_schemas.py
   - tests/mcp/test_runtime_actions.py
   - tests/mcp/test_server.py
   - tests/skills/test_runtime.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
   - tests/trusted_actions/test_sandboxed_command_policy.py
 supersedes: []
 ---
@@ -99,7 +99,7 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   注册时不再逐字段重建，新增字段不会被悄悄丢掉。
 - 给模型的说明仍是`execution_plan_stale`原有的固定文本（“批准后、执行前工作区发生了变化……”），对升级这一原因
   不够准确，没有在本次修改。
-- 回归：`tests/trusted_actions/test_plan_currency_check.py`、`tests/product_config/test_upgraded_owner_stale_plan.py`。
+- 回归：`tests/trusted_actions/test_plan_currency_check.py`、`tests/product_actions/test_upgraded_owner_stale_plan.py`。
 
 ## 当前增量：沙箱拦截时提示模型改用沙箱外命令（ADR 0176，Beta Issue #44后续）
 
@@ -107,8 +107,8 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   诊断预览stdout或stderr含`DENIAL_SIGNATURES`之一（写入被拒、只读文件系统、域名解析失败、网络不可达等，不含`Permission denied`
   与`Connection refused`）时返回`SANDBOX_DENIAL_HINT`；`agent_gateway_output._process_failure_feedback`只对`process_nonzero_exit`
   把它追加到非零退出说明之后。不写具体工具名，不授予权限。
-- 回归：`tests/trusted_actions/test_sandbox_denial.py`、`tests/product_config/test_native_sandbox_action.py`（真实沙箱）、
-  `tests/product_config/test_native_host_command.py`。
+- 回归：`tests/trusted_actions/test_sandbox_denial.py`、`tests/product_actions/test_native_sandbox_action.py`（真实沙箱）、
+  `tests/product_actions/test_native_host_command.py`。
 
 ## 当前增量：本轮结束时尚未开始的调用记为未执行（ADR 0175，Beta Issue #37遗留）
 
@@ -118,13 +118,13 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   原因按本轮结束方式为`turn_cancelled`、`turn_time_budget_exceeded`或新增的`turn_ended`；`ready`由
   [`operation_router.end_unstarted_plan`](../../src/harnessix/trusted_actions/operation_router.py)以`ready→failed`、`action_not_started`结束（Claim在调用Executor前原子提交`running`，`ready`即证明没有效果）。
   结果均为`cancelled`，Turn不再因它们以`uncertain_effect`中断。`ALLOWED_ROUTE_TRANSITIONS`的`ready→failed`说明同步扩展。
-- 回归：`tests/product_config/test_unstarted_calls_not_executed.py`、`tests/trusted_actions/test_gateway_error_runtime.py`。
+- 回归：`tests/product_actions/test_unstarted_calls_not_executed.py`、`tests/trusted_actions/test_gateway_error_runtime.py`。
 
 ## 当前增量：补丁与回滚的快照选用写目标策略，说明不再列出密钥与证书（ADR 0172）
 
 - [`TrustedActionDefinition.patch_targets`](../../src/harnessix/trusted_actions/router.py)（默认False）：内置补丁与回滚为True。[`planning._plan_normalized_action`](../../src/harnessix/trusted_actions/planning.py)按它捕获两代快照，Router执行前按它复核（`verify_host_workspace_snapshot`），`_validated_definition`原样带上。
 - [`preparation_rejection.py`](../../src/harnessix/trusted_actions/preparation_rejection.py)里`delivery_path_denied`的说明改为“protected (for example .git, .env, .ssh or id_rsa)”，删去密钥与证书文件和“运行时生成示例密钥”的建议，保留Windows 8.3短名称一句。下文“规划时写受保护路径只拒绝这次调用”的转换不变，密钥与证书文件已不会走到这里。
-- 回归：`tests/product_config/test_patch_protected_paths.py`、`tests/product_config/test_patch_key_certificate_files.py`。
+- 回归：`tests/product_actions/test_patch_protected_paths.py`、`tests/product_actions/test_patch_key_certificate_files.py`。
 
 ## 当前增量：时限已过仍未获批的Action以系统拒绝结束（Beta Issue #39）
 
@@ -138,7 +138,7 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
 
 - POSIX规划观察Workspace时附带执行工作区读取策略（Windows规划只规范路径语法，Windows上补丁照旧写入这类文件，本次不改变），保护名称与后缀（`.ssh`、`.env`、`.key`、`.pem`、`.p12`、`.pfx`等）以`ReadToolError("path_denied")`失败。此前这个异常没有转换，`apply_patch_batch`新建`sample_bogo_server.key`时整轮以`runtime_error`→`uncertain_effect`中断（0.10.0b48同样复现）。现在[`agent_gateway_support.prepare_action`](../../src/harnessix/trusted_actions/agent_gateway_support.py)经[`workspace_patch_planning_rejection`](../../src/harnessix/trusted_actions/preparation_rejection.py)把它报告为`delivery_path_denied`的可修正失败结果：整批不写入，Turn继续。只用于内置Patch；规划代码不变，其他可信操作（命令、Git检查点、回滚只声明根目录或已观察过的路径）沿原错误处理，不会出现“Patch”措辞的拒绝。
 - 写给模型的说明补上密钥与证书文件，并建议示例密钥在运行时生成（[`preparation_rejection.py`](../../src/harnessix/trusted_actions/preparation_rejection.py)）。其他读取错误的处理不变。
-- 回归：`tests/product_config/test_patch_protected_paths.py`（两代快照 × 密钥、同批混合、.p12、.ssh目录；只有内置Patch转换，其他读取错误不转换）。
+- 回归：`tests/product_actions/test_patch_protected_paths.py`（两代快照 × 密钥、同批混合、.p12、.ssh目录；只有内置Patch转换，其他读取错误不转换）。
 
 ## 当前增量：Patch父路径拒绝的可改正说明（ADR 0137）
 
@@ -157,7 +157,7 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
 
 - 内置Patch把一组规划期拒绝投影为可修正的失败结果（[`workspace_patch_planning_rejection`](../../src/harnessix/trusted_actions/preparation_rejection.py)），其中包括`delivery_metadata_unsupported`。但解析阶段的公开错误码表（[`public_errors._RESOLVER_ERRORS`](../../src/harnessix/trusted_actions/public_errors.py)）没有登记它，原码在到达投影前就被换成`action_plan_failed`，投影从不生效。
 - 实际触发点只有Windows：Patch带可执行权限位（`mode`为493）时解析器拒绝，整轮按未知效果中断（2026-11-11在Windows实机发现）。现在登记该码并给出固定消息“本平台不支持请求的文件权限；Windows上请省略mode或用420”，模型改正后可以继续。
-- 测试：[规划期可修正拒绝的码必须全部登记在解析阶段码表](../../tests/trusted_actions/test_plan_error_boundaries.py)（两张表的一致性，任何宿主都运行）；[真实产品路径](../../tests/product_config/test_patch_precondition_rejection.py)在Windows实机通过。
+- 测试：[规划期可修正拒绝的码必须全部登记在解析阶段码表](../../tests/trusted_actions/test_plan_error_boundaries.py)（两张表的一致性，任何宿主都运行）；[真实产品路径](../../tests/product_actions/test_patch_precondition_rejection.py)在Windows实机通过。
 
 ## 当前增量：命令非零退出与超时的英文说明（ADR 0136）
 
@@ -1497,7 +1497,7 @@ Tool合同或Binding时稳定失败，不能借幂等入口替换已持久操作
 ### 42.3 证据与剩余边界
 
 [`test_router.py`](../../tests/trusted_actions/test_router.py)覆盖不重抓Workspace、跨Store故障修复和Invocation冲突；
-[`test_action_catalog.py`](../../tests/product_config/test_action_catalog.py)覆盖批量安装原子性、命名空间、过期与漂移。0.9.1e2已经建立
+[`test_action_catalog.py`](../../tests/product_actions/test_action_catalog.py)覆盖批量安装原子性、命名空间、过期与漂移。0.9.1e2已经建立
 唯一Agent Gateway和审批投影，但尚未把Router及高风险定义注入默认产品；e3已使Patch通过同源Catalog广告；e4的固定Process Profile也由同一Verified集合和批量安装约束生成。
 
 ## 43. Agent Gateway与审批权威（0.9.1e2）
@@ -1579,7 +1579,7 @@ stateDiagram-v2
     reconciling --> unknown: 仍不可证明
 ```
 
-专项测试[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)覆盖Route、审批、执行与恢复；默认模型目录和SDK链由[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)覆盖。e3不改变MCP/Skill/Hook/Git Push的显式装配状态。
+专项测试[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py)覆盖Route、审批、执行与恢复；默认模型目录和SDK链由[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)覆盖。e3不改变MCP/Skill/Hook/Git Push的显式装配状态。
 
 ## 45. 固定Container Process Route（0.9.1e4）
 
@@ -1607,8 +1607,8 @@ Router的`execute`仍不接收模型命令；Executor根据宿主Profile和批�
 UNKNOWN并重抛取消，Process Owner负责停止和持久化Lease；`recover`只进入Router Reconcile。输出Provider同时核对Audit中的公共输出
 摘要和Artifact SHA，再由Session作用域Store发布JSONL正文。
 
-验证见[`test_process_action.py`](../../tests/product_config/test_process_action.py)、
-[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)和
+验证见[`test_process_action.py`](../../tests/product_actions/test_process_action.py)、
+[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)和
 [`test_product_process_profile.py`](../../tests/integration/test_product_process_profile.py)。外部Action Config加载与启动时全局Route扫描不在e4。
 
 ## 46. 产品启动全局恢复（0.9.1e5）
@@ -1638,8 +1638,8 @@ flowchart TD
 
 恢复成功后才创建候选Router。旧`pending_approval/ready`计划没有发生效果但已经绑定审批证据，因此候选配置必须提供完全相同Binding；
 否则返回`product_action_recovery_binding_unavailable`，不能把旧批准移植到新Tool版本。恢复汇总持久到Product Config数据库，逐Plan
-事件继续由Action Audit Hash链保存。专项测试见[`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)；Server顺序见
-[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)。
+事件继续由Action Audit Hash链保存。专项测试见[`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py)；Server顺序见
+[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)。
 
 ## 47. Owner Fence、Operation Deadline与跨Store恢复（0.9.3c）
 

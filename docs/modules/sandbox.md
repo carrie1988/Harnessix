@@ -25,7 +25,7 @@ related_tests:
   - tests/mcp/test_container_resource_admission.py
   - tests/integration/test_container_sandbox.py
   - tests/integration/test_product_process_profile.py
-  - tests/product_config/test_process_action.py
+  - tests/product_actions/test_process_action.py
   - tests/sandbox/test_native_policy.py
   - tests/sandbox/test_native_probe.py
   - tests/sandbox/test_bubblewrap.py

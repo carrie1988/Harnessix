@@ -20,7 +20,7 @@ from harnessix.patches.contracts import ExactEdit
 from harnessix.thread.models import TurnStatus
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step
-from tests.product_config.test_product_patch_rollback import product, result
+from tests.product_actions.test_product_patch_rollback import product, result
 from tests.support.workspace_transactions import prepare_transaction
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX文件系统语义")
