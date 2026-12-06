@@ -1,4 +1,5 @@
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
@@ -33,7 +34,7 @@ async def exercise(parent, *, policy=None, fault=None, tool="grep", args=None, c
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         provider = ScriptedProvider([step(tool, **(args or {})), answer()])
         async with AgentRuntime(
-            store, provider, scoped_tools=tools, artifacts=artifacts
+            store, provider, ToolGateway(direct=tools), artifacts=artifacts
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "归档搜索", request_id="archive")

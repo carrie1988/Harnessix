@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 32
-code_revision: 52c843b1d781e05aab717d89cfb368fc6177cca4
+version: 33
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
@@ -14,6 +14,7 @@ modules:
   - processes
   - product_config
 related_adrs:
+  - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
   - docs/adr/0026-transactional-artifacts.md
   - docs/adr/0037-batch-diff-transaction-publication.md
@@ -345,7 +346,7 @@ erDiagram
 sequenceDiagram
     participant M as Model
     participant A as AgentRuntime
-    participant T as ScopedToolRuntime
+    participant T as 直接层DirectToolSource
     participant S as SQLiteArtifactStore
     participant D as SessionSQLite
     M->>A: glob or grep call
@@ -729,7 +730,7 @@ sequenceDiagram
     P->>S: initialize
     P->>A: construct(session store)
     P->>T: construct(artifacts=A)
-    P->>R: construct(artifacts=A, scoped_tools=T)
+    P->>R: construct(ToolGateway(direct=T, governed=Action网关), artifacts=A)
     P->>G: construct(sessions=S, artifacts=A, access=T)
     P->>P: activate config, then open stdio
 ```

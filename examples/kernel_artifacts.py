@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.models.contracts import (
     ResponseCompleted,
@@ -60,7 +61,7 @@ async def exercise(directory: Path) -> None:
     artifacts = SQLiteArtifactStore(session)
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         async with AgentRuntime(
-            session, ArtifactFixtureProvider(), scoped_tools=tools, artifacts=artifacts
+            session, ArtifactFixtureProvider(), ToolGateway(direct=tools), artifacts=artifacts
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(

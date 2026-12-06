@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import ArtifactPolicy
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -47,7 +48,7 @@ async def test_default_definitions_unchanged_and_artifact_policy_is_versioned(tm
         first.policy = second.policy
 
 
-@pytest.mark.parametrize("kind", ["legacy", "other_session", "other_publisher", "missing"])
+@pytest.mark.parametrize("kind", ["without_direct", "other_session", "other_publisher", "missing"])
 async def test_misconfigured_publisher_is_not_silently_used(tmp_path, kind):
     session = SQLiteSessionStore(tmp_path / "s.db")
     artifacts = SQLiteArtifactStore(session)
@@ -55,15 +56,15 @@ async def test_misconfigured_publisher_is_not_silently_used(tmp_path, kind):
     root.mkdir()
     (root / "x").write_text("needle")
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
-        if kind in {"legacy", "other_session"}:
+        if kind in {"without_direct", "other_session"}:
             with pytest.raises(KernelError) as error:
                 AgentRuntime(
                     session,
                     FakeProvider(),
+                    ToolGateway() if kind == "without_direct" else ToolGateway(direct=tools),
                     artifacts=artifacts
-                    if kind == "legacy"
+                    if kind == "without_direct"
                     else SQLiteArtifactStore(SQLiteSessionStore(session.path)),
-                    **({"tools": tools} if kind == "legacy" else {"scoped_tools": tools}),
                 )
             assert error.value.code == "artifact_store_mismatch"
         else:
@@ -71,7 +72,7 @@ async def test_misconfigured_publisher_is_not_silently_used(tmp_path, kind):
             async with AgentRuntime(
                 session,
                 ScriptedProvider([step(), answer()]),
-                scoped_tools=tools,
+                ToolGateway(direct=tools),
                 artifacts=configured,
             ) as runtime:
                 thread = await runtime.create_thread(str(tools.workspace_root))
@@ -103,7 +104,7 @@ async def test_glob_archive_and_incomplete_grep_are_truthful(tmp_path):
         async with AgentRuntime(
             store,
             ScriptedProvider([step("glob", pattern="*.py", max_results=1), step(), answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
@@ -127,7 +128,10 @@ async def test_gc_protects_active_thread_and_cursor_does_not_starve_others(tmp_p
     root = tmp_path / "repo"
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         async with AgentRuntime(
-            store, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=artifacts
+            store,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
         ) as runtime:
             second_thread = await runtime.create_thread(str(tools.workspace_root))
             await runtime.run_turn(second_thread.thread_id, "第二会话", request_id="other")
@@ -141,7 +145,10 @@ async def test_gc_protects_active_thread_and_cursor_does_not_starve_others(tmp_p
     future = artifact_sqlite.utc_now() + timedelta(days=2)
     async with CodingToolRuntime(root, artifacts=artifacts, require_approval=True) as tools:
         async with AgentRuntime(
-            store, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=artifacts
+            store,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
         ) as runtime:
             waiting = await runtime.run_turn(protected_owner, "保持活跃", request_id="waiting")
             assert waiting.status == TurnStatus.WAITING_APPROVAL
@@ -164,7 +171,7 @@ async def test_approval_reopen_captures_only_after_matching_decision(tmp_path):
         root, artifacts=SQLiteArtifactStore(store), require_approval=True
     ) as tools:
         async with AgentRuntime(
-            store, ScriptedProvider([step(), answer()]), scoped_tools=tools
+            store, ScriptedProvider([step(), answer()]), ToolGateway(direct=tools)
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             waiting = await runtime.run_turn(thread.thread_id, "审批归档", request_id="approval")
@@ -173,7 +180,10 @@ async def test_approval_reopen_captures_only_after_matching_decision(tmp_path):
     artifacts = SQLiteArtifactStore(reopened)
     async with CodingToolRuntime(root, artifacts=artifacts, require_approval=True) as tools:
         async with AgentRuntime(
-            reopened, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=artifacts
+            reopened,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
         ) as runtime:
             await reply(runtime, thread.thread_id, waiting)
             completed = await runtime.resume_turn(thread.thread_id, waiting.turn_id)
@@ -204,7 +214,10 @@ async def test_cancel_during_capture_leaves_no_artifact(tmp_path, monkeypatch, k
     artifacts = SQLiteArtifactStore(store)
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         async with AgentRuntime(
-            store, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=artifacts
+            store,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             task = asyncio.create_task(
@@ -247,7 +260,7 @@ async def test_read_tool_uses_actual_thread_and_rebound_workspace(tmp_path, kind
         async with AgentRuntime(
             store,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             if kind == "other_thread":
@@ -285,7 +298,7 @@ async def test_read_cancellation_drains_before_tool_close(tmp_path, monkeypatch,
         async with AgentRuntime(
             store,
             ScriptedProvider([step("read_artifact", artifact_id=ref), answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             task = asyncio.create_task(
@@ -321,7 +334,10 @@ async def test_changed_artifact_contract_invalidates_pending_search_approval(tmp
     original = None if change == "enable" else SQLiteArtifactStore(store)
     async with CodingToolRuntime(root, artifacts=original, require_approval=True) as tools:
         async with AgentRuntime(
-            store, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=original
+            store,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=original,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             waiting = await runtime.run_turn(thread.thread_id, "等待审批", request_id="waiting")
@@ -334,7 +350,9 @@ async def test_changed_artifact_contract_invalidates_pending_search_approval(tmp
     )
     provider = FakeProvider()
     async with CodingToolRuntime(root, artifacts=updated, require_approval=True) as tools:
-        async with AgentRuntime(store, provider, scoped_tools=tools, artifacts=updated) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=tools), artifacts=updated
+        ) as runtime:
             with pytest.raises(KernelError) as error:
                 await reply(runtime, thread.thread_id, waiting)
             assert error.value.code == "tool_contract_changed" and not provider.requests
@@ -360,7 +378,7 @@ async def test_read_artifact_obeys_approval_before_storage_io(tmp_path, monkeypa
         async with AgentRuntime(
             store,
             ScriptedProvider([step("read_artifact", artifact_id=ref), answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             waiting = await runtime.run_turn(thread.thread_id, "审批归档读取", request_id="read")
@@ -388,7 +406,7 @@ async def test_read_artifact_takes_numeric_text_and_explains_a_missing_artifact(
             ]
         )
         async with AgentRuntime(
-            store, provider, scoped_tools=tools, artifacts=artifacts
+            store, provider, ToolGateway(direct=tools), artifacts=artifacts
         ) as runtime:
             final = await runtime.run_turn(thread.thread_id, "读取归档", request_id="read")
     paged, absent = results(final)

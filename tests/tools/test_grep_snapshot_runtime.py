@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import prepare_model_history
@@ -33,7 +34,11 @@ async def test_snapshot_archive_ownership_omission_and_replay_preserve_full_obse
     async with CodingToolRuntime(root, artifacts=artifacts, enable_regex_search=True) as tools:
         provider = ScriptedProvider([step(query="needle", max_results=10), answer()])
         async with AgentRuntime(
-            store, provider, scoped_tools=tools, artifacts=artifacts, tool_result_view_policy=policy
+            store,
+            provider,
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
+            tool_result_view_policy=policy,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "归档搜索快照", request_id="snapshot")

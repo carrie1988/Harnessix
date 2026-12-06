@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.contracts import MAX_ARTIFACT_BYTES
 from harnessix.artifacts.persistence import ARTIFACT_READ_SELECT
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -40,7 +41,7 @@ async def _published(tmp_path):
                 async with AgentRuntime(
                     store,
                     ScriptedProvider([step(), answer()]),
-                    scoped_tools=tools,
+                    ToolGateway(direct=tools),
                     artifacts=artifacts,
                     public_output_protection=scope,
                 ) as runtime:

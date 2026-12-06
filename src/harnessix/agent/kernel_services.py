@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
 
-from harnessix.agent.ports import ScopedToolRuntime, ToolRuntime, ToolStepNoticeSource
+from harnessix.agent.ports import DirectToolSource, ToolStepNoticeSource
 from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.session_baseline import WorkspaceChangeObserver
 from harnessix.agent.telemetry import KernelTelemetry
@@ -78,13 +78,11 @@ class KernelServices:
     active_token: Callable[[UUID], CancelToken | None]
     # 把live-only的文本增量交给宿主回调与订阅者；不持久化。
     emit_delta: Callable[[ItemDelta], None]
-    # 旧工具入口（不带执行范围）；宿主没有传入旧工具入口时是`NoTools`（没有任何工具）。
-    legacy_tools: ToolRuntime
-    # 带执行范围的工具入口；与旧入口互斥，未配置时为None。
-    scoped_tools: ScopedToolRuntime | None
+    # 工具网关直接层的工具来源（宿主可信的只读工具）；未配置时为None。
+    direct_tools: DirectToolSource | None
     # 已注册工具契约目录与模型可见工具的选择。
     catalog: ToolCatalog
-    # Trusted Action的跨账本协调器；产品组合未提供Gateway时为None。
+    # 工具网关受管层（Trusted Action）的跨账本协调器；宿主未配置受管层时为None。
     trusted_actions: TrustedActionSessionRuntime | None
     # Artifact发布器；未配置时工具不得返回Artifact载荷。
     artifacts: ArtifactPublisher | None

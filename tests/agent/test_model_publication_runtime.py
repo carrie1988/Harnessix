@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.domain.usage import ModelAttemptFinished, ModelUsageObserved, UsageObservation
@@ -219,7 +220,9 @@ async def test_tool_call_publication_rejects_before_persistence_or_execution(tmp
     )
     store = SQLiteSessionStore(tmp_path / "s.db")
     with protected() as scope:
-        async with AgentRuntime(store, provider, tools, public_output_protection=scope) as agent:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=tools), public_output_protection=scope
+        ) as agent:
             thread = await agent.create_thread(str(tmp_path))
             result = await agent.run_turn(thread.thread_id, "参数保护", request_id="call")
             if field == "tool":
@@ -449,7 +452,7 @@ async def test_request_history_grows_past_ten_thousand_nodes_within_the_byte_bud
     store = SQLiteSessionStore(tmp_path / "s.db")
     with protected() as scope:
         async with AgentRuntime(
-            store, provider, StructuredTools(), public_output_protection=scope
+            store, provider, ToolGateway(direct=StructuredTools()), public_output_protection=scope
         ) as agent:
             thread = await agent.create_thread(str(tmp_path))
             result = await agent.run_turn(thread.thread_id, "长历史", request_id="long")
@@ -463,7 +466,7 @@ async def test_secret_deep_in_a_large_request_history_is_rejected_before_the_pro
     async with AgentRuntime(
         store,
         ScriptedProvider([*[tool_step("test.read")] * TOOL_STEPS, answer()]),
-        StructuredTools(secret_in_call=TOOL_STEPS),
+        ToolGateway(direct=StructuredTools(secret_in_call=TOOL_STEPS)),
     ) as seed:
         thread = await seed.create_thread(str(tmp_path))
         await seed.run_turn(thread.thread_id, "写入长历史", request_id="seed")

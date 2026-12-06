@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -51,7 +52,7 @@ async def test_read_only_result_and_complete_artifact_before_publication(tmp_pat
                 async with AgentRuntime(
                     store,
                     provider,
-                    scoped_tools=tools,
+                    ToolGateway(direct=tools),
                     artifacts=artifacts,
                     public_output_protection=scope,
                     observability=observer,
@@ -132,7 +133,10 @@ async def test_sdk_and_tool_cannot_authorize_historical_artifact_with_current_ke
         )
         async with CodingToolRuntime(root, artifacts=producer) as tools:
             async with AgentRuntime(
-                store, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=producer
+                store,
+                ScriptedProvider([step(), answer()]),
+                ToolGateway(direct=tools),
+                artifacts=producer,
             ) as agent:
                 thread = await agent.create_thread(str(tools.workspace_root))
                 turn = await agent.run_turn(thread.thread_id, "发布归档", request_id="original")
@@ -154,7 +158,7 @@ async def test_sdk_and_tool_cannot_authorize_historical_artifact_with_current_ke
             async with AgentRuntime(
                 store,
                 provider,
-                scoped_tools=tools,
+                ToolGateway(direct=tools),
                 artifacts=consumer,
                 public_output_protection=scope,
             ) as agent:
@@ -217,7 +221,7 @@ async def test_confirmed_write_keeps_audit_and_never_reexecutes_after_global_rej
     try:
         with protected() as scope:
             async with AgentRuntime(
-                store, provider, trusted_actions=gateway, public_output_protection=scope
+                store, provider, ToolGateway(governed=gateway), public_output_protection=scope
             ) as agent:
                 thread = await agent.create_thread(str(root))
                 waiting = await agent.run_turn(thread.thread_id, "验证效果", request_id="write")

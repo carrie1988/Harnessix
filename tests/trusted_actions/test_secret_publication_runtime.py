@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -32,7 +33,7 @@ async def test_formal_bound_secret_at_actual_runtime_surfaces(tmp_path, case):
     observer, exporter, reader = instrumented()
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gate, observability=observer
+            store, provider, ToolGateway(governed=gate), observability=observer
         ) as agent:
             thread = await agent.create_thread(str(tmp_path / "workspace"))
             turn = await agent.run_turn(thread.thread_id, "验证公开值", request_id=case)

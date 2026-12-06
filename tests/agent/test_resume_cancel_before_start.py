@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import TurnStatus
@@ -90,7 +91,9 @@ async def test_an_early_cancelled_resume_leaves_a_turn_waiting_for_approval_alon
 ) -> None:
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, RecordingTools(approval=True)) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=RecordingTools(approval=True))
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="approval")
         assert turn.status is TurnStatus.WAITING_APPROVAL

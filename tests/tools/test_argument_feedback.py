@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from pydantic_core import PydanticCustomError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models._history import tool_alias
@@ -294,7 +295,7 @@ async def test_sdk_artifact_feedback_new_call_actual_read_and_replay(
             )
         tools = await stack.enter_async_context(CodingToolRuntime(root, artifacts=artifacts))
         runtime = await stack.enter_async_context(
-            AgentRuntime(session, provider, scoped_tools=tools, artifacts=artifacts)
+            AgentRuntime(session, provider, ToolGateway(direct=tools), artifacts=artifacts)
         )
         thread = await runtime.create_thread(str(tools.workspace_root))
         turn = await runtime.run_turn(thread.thread_id, "读取完整检查Artifact", request_id="read")
@@ -379,7 +380,7 @@ async def test_constraint_feedback_reaches_real_sdk_and_corrected_call_replays(
     ) as provider:
         async with CodingToolRuntime(root, artifacts=artifacts) as tools:
             async with AgentRuntime(
-                session, provider, scoped_tools=tools, artifacts=artifacts
+                session, provider, ToolGateway(direct=tools), artifacts=artifacts
             ) as runtime:
                 thread = await runtime.create_thread(str(tools.workspace_root))
                 turn = await runtime.run_turn(

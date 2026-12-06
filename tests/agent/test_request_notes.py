@@ -27,6 +27,7 @@ from harnessix.agent.request_notes import (
 )
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ToolDescriptor, utc_now
 from harnessix.domain.usage import ModelAttempt, UsageObservation
 from harnessix.models._chat_mapping import build_request
@@ -352,7 +353,9 @@ def wire_messages(request: ModelRequest) -> list[dict]:
 async def run_tool_turn(tmp_path: Path, steps: int, **runtime_options) -> tuple:
     provider = ScriptedProvider([*([tool_step("test.read")] * (steps - 1)), answer("done")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, RecordingTools(), **runtime_options) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=RecordingTools()), **runtime_options
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(
             thread.thread_id, "fix the bug", request_id="notes", budget=Budget(max_steps=steps)

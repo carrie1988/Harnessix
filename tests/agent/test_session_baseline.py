@@ -26,6 +26,7 @@ from harnessix.agent.session_baseline import (
     recorded_baseline,
     session_baseline_item_id,
 )
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
@@ -539,7 +540,9 @@ async def test_runtime_asks_once_to_restore_a_change_reverted_during_cleanup(
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools, session_baseline=workspace) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=tools), session_baseline=workspace
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="one")
 
@@ -577,11 +580,15 @@ async def test_runtime_does_not_repeat_a_requested_revert_in_the_next_turn(
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools, session_baseline=workspace) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=tools), session_baseline=workspace
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         first = await runtime.run_turn(thread.thread_id, "discard my change", request_id="one")
     follow_up = ScriptedProvider([answer("You're welcome.")])
-    async with AgentRuntime(store, follow_up, tools, session_baseline=workspace) as runtime:
+    async with AgentRuntime(
+        store, follow_up, ToolGateway(direct=tools), session_baseline=workspace
+    ) as runtime:
         second = await runtime.run_turn(thread.thread_id, "thanks", request_id="two")
 
     assert first.status == second.status == TurnStatus.COMPLETED
@@ -594,7 +601,7 @@ async def test_runtime_stays_silent_when_the_change_is_still_there(tmp_path: Pat
     provider = ScriptedProvider([tool_step("test.read"), answer("Fixed.")])
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, RecordingTools(), session_baseline=workspace
+        store, provider, ToolGateway(direct=RecordingTools()), session_baseline=workspace
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="one")
@@ -611,7 +618,9 @@ async def test_runtime_completes_on_the_last_budgeted_step_instead_of_failing(
     tools = RevertingTools(workspace, CONFIG)
     provider = ScriptedProvider([tool_step("test.read"), answer("Fixed.")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools, session_baseline=workspace) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=tools), session_baseline=workspace
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(
             thread.thread_id, "fix the bug", request_id="one", budget=Budget(max_steps=2)
@@ -637,7 +646,7 @@ async def test_the_loss_notice_precedes_the_completion_guard_and_neither_repeats
     async with AgentRuntime(
         store,
         provider,
-        tools,
+        ToolGateway(direct=tools),
         options=RuntimeOptions(completion_guard=True),
         session_baseline=workspace,
     ) as runtime:

@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models._anthropic_mapping import build_request as anthropic_request
 from harnessix.models._chat_mapping import build_request as chat_request
 from harnessix.models._history import tool_alias
@@ -134,7 +135,7 @@ async def test_unregistered_call_is_answered_in_english_next_to_the_callable_nam
     provider = ScriptedProvider([rejected_step, tool_step("exec_command.testbed"), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
     tools = ShellTools()
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "run the tests", request_id="r")
     assert turn.status is TurnStatus.COMPLETED and len(tools.calls) == 1

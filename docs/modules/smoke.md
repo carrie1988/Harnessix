@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 3
-code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
+version: 4
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
@@ -11,6 +11,7 @@ modules:
   - agent
   - session
 related_adrs:
+  - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0008-provider-event-model.md
   - docs/adr/0016-model-attempt-ledger.md
   - docs/adr/0019-controlled-model-smoke.md
@@ -449,7 +450,7 @@ flowchart TD
 
 | 场景 | 固定Prompt目标 | Tool | 最大模型步骤 | 期望尝试数 | 期望工具执行数 | 额外通过条件 |
 |---|---|---|---:|---:|---:|---|
-| `text` | 只输出`HARNESSIX_SMOKE_OK` | `NoTools` | 1 | 1 | 0 | 最终文本精确相等 |
+| `text` | 只输出`HARNESSIX_SMOKE_OK` | 无工具（空的`ToolGateway`） | 1 | 1 | 0 | 最终文本精确相等 |
 | `tool` | 调一次唯一内存工具，再只输出Marker | `_MarkerTool` | 2 | 2 | 1 | ToolResult成功且最终文本精确相等 |
 | `approval` | 与工具场景相同 | 需要审批的`_MarkerTool` | 2 | 2 | 1 | 重开前未执行、按原指纹批准、Replay一致 |
 
@@ -1348,7 +1349,7 @@ except Exception:
 
 ```text
 tool = MarkerTool(approval = scenario is approval)
-tools = NoTools for text else tool
+tools = empty ToolGateway for text else ToolGateway(direct = tool)
 prompt = source-controlled fixed prompt
 
 open Runtime one with temporary SQLite:

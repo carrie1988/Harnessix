@@ -14,6 +14,7 @@ from pydantic import JsonValue
 from harnessix.agent.planning import _decode_plan, planning_history_anchors
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel
 from harnessix.domain.usage import ModelAttemptFinished
@@ -105,7 +106,7 @@ async def run_script(
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider(steps)
     async with AgentRuntime(
-        store, provider, tools, options=RuntimeOptions(planning_enabled=True)
+        store, provider, ToolGateway(direct=tools), options=RuntimeOptions(planning_enabled=True)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
@@ -123,7 +124,7 @@ async def test_disabled_preserves_catalog_and_creates_no_plan(tmp_path, explicit
     provider = ScriptedProvider([proposal_step(plan_call()), tool_step("test.read"), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
     options = {"options": RuntimeOptions(planning_enabled=False)} if explicit_false else {}
-    async with AgentRuntime(store, provider, tools, **options) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools), **options) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "保持旧目录", request_id="r")
     assert turn.status is TurnStatus.COMPLETED
@@ -295,7 +296,10 @@ async def test_plan_is_recorded_at_any_position_and_only_the_last_plan_of_a_resp
         if isinstance(item.content, ToolCallContent)
     ]
     assert persisted == [call.call_id for call in (*reads, *plans)]
-    assert [call.provider_call_id for call in tools.calls] == [call.call_id for call in reads]
+    # 只有读取被执行；并行读取各自先按持久调用建立执行范围，开始执行的先后不固定，所以不比较顺序。
+    assert sorted(call.provider_call_id for call in tools.calls) == sorted(
+        call.call_id for call in reads
+    )
     assert all(result_for(turn, call.call_id).outcome == "succeeded" for call in reads)
     (plan,) = plan_items(turn)
     recorded = result_for(turn, plans[-1].call_id)
@@ -341,7 +345,7 @@ async def test_plan_before_a_call_that_waits_for_approval_is_recorded_after_it(t
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, tools, options=RuntimeOptions(planning_enabled=True)
+        store, provider, ToolGateway(direct=tools), options=RuntimeOptions(planning_enabled=True)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(thread.thread_id, "先计划再运行", request_id="r")
@@ -374,7 +378,7 @@ async def test_custom_tool_named_update_plan_keeps_its_position_when_planning_is
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "自定义同名工具", request_id="r")
     assert turn.status is TurnStatus.COMPLETED and not plan_items(turn)

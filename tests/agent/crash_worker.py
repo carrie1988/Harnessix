@@ -7,10 +7,12 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import ToolCallContent, ToolResultContent
 from tests.agent.helpers import answer, tool_step
 
@@ -34,7 +36,9 @@ class CountingTool:
             ),
         )
 
-    async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
+    async def execute_scoped(
+        self, call: ToolCallContent, scope: ToolExecutionScope, cancel: CancelToken
+    ) -> ToolResultContent:
         count = int(self.path.read_text(encoding="utf-8")) if self.path.exists() else 0
         self.path.write_text(str(count + 1))
         return ToolResultContent(call_id=call.call_id, outcome="succeeded", output=count + 1)
@@ -46,7 +50,7 @@ async def main() -> None:
     runtime_fault = crash if point.startswith("runtime.") else None
     provider = ScriptedProvider([tool_step("test.read"), answer()])
     async with AgentRuntime(
-        store, provider, CountingTool(Path(counter)), fault=runtime_fault
+        store, provider, ToolGateway(direct=CountingTool(Path(counter))), fault=runtime_fault
     ) as runtime:
         await runtime.run_turn(UUID(thread), "进程故障测试", request_id="crash")
 

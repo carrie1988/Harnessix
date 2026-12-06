@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_thread_lock import RuntimeThreadLock
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
@@ -450,7 +451,9 @@ async def test_runtime_close_waits_for_original_approval_owner(
 
     store = CheckingStore(tmp_path / "session.db")
     tools = RecordingTools(approval=True)
-    runtime = AgentRuntime(store, ScriptedProvider([tool_step("test.read")]), tools)
+    runtime = AgentRuntime(
+        store, ScriptedProvider([tool_step("test.read")]), ToolGateway(direct=tools)
+    )
     await runtime.__aenter__()
     reply: asyncio.Task[object] | None = None
     closing: asyncio.Task[None] | None = None
@@ -507,7 +510,7 @@ async def test_runtime_close_waits_for_original_approval_owner(
     assert replay(await store.events(thread.thread_id)) == persisted
     # Provider 按持久 model step 索引脚本；重开后续跑的是第二步而非第一步。
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, tools) as reopened:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as reopened:
         completed = await reopened.resume_turn(thread.thread_id, waiting.turn_id)
         assert completed.status is TurnStatus.COMPLETED, completed.error
     assert len(tools.calls) == 1

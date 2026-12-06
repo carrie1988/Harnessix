@@ -15,6 +15,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer, ConnectionState
 from harnessix.app_server.service import AgentApplicationService
@@ -1204,7 +1205,7 @@ async def test_sdk_approval_response_drives_decided_turn(tmp_path: Path) -> None
     store = SQLiteSessionStore(tmp_path / "session.db")
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("审批后完成")])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         service = await _service(runtime, store)
         client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
         await client.initialize()
@@ -1246,7 +1247,7 @@ async def test_sdk_approval_rejects_reserved_system_actor(tmp_path: Path) -> Non
     store = SQLiteSessionStore(tmp_path / "session.db")
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("不会执行")])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         service = await _service(runtime, store)
         client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
         await client.initialize()
@@ -1303,7 +1304,7 @@ async def test_artifact_read_is_advertised_only_with_scoped_reader(tmp_path: Pat
         async with AgentRuntime(
             store,
             FakeProvider(),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             service = AgentApplicationService(

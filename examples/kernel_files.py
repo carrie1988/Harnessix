@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.contracts import (
     ResponseCompleted,
     ResponseStarted,
@@ -54,7 +55,7 @@ async def exercise(directory: Path) -> None:
     )
     store = SQLiteSessionStore(directory / "session.db")
     async with CodingToolRuntime(root) as tools:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "只读验收", request_id="read-files")
     assert turn.status == TurnStatus.COMPLETED

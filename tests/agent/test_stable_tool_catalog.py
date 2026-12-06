@@ -6,6 +6,7 @@ import pytest
 
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models._chat_mapping import build_request
 from harnessix.models.config import OpenAIChatConfig
@@ -62,7 +63,7 @@ async def test_out_of_phase_calls_are_rejected_and_the_wire_lists_callable_tools
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=OnlyFirst(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -137,7 +138,7 @@ async def test_forced_choice_violation_fails_the_turn_without_execution(tmp_path
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=ForcedFirst(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -158,7 +159,9 @@ async def test_malformed_argument_rejection_lets_the_model_resend(tmp_path):
     ]
     tools = RecordingTools()
     provider = RecordingProvider([malformed, call("test.read"), answer()])
-    async with AgentRuntime(SQLiteSessionStore(tmp_path / "s.db"), provider, tools) as runtime:
+    async with AgentRuntime(
+        SQLiteSessionStore(tmp_path / "s.db"), provider, ToolGateway(direct=tools)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="m")
     assert turn.status is TurnStatus.COMPLETED

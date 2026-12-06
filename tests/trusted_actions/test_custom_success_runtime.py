@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,
@@ -56,7 +57,7 @@ async def test_custom_authorization_at_actual_public_surfaces(tmp_path, read_onl
     observer, exporter, reader = instrumented()
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gateway, observability=observer
+            store, provider, ToolGateway(governed=gateway), observability=observer
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(

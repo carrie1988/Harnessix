@@ -13,6 +13,7 @@ from textual.pilot import Pilot
 from textual.widgets import Input
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.scripted import ScriptedProvider
@@ -106,7 +107,9 @@ async def test_wrap_up_rejects_an_approval_still_waiting_for_its_dialog(tmp_path
     requests = SQLiteProtocolRequestStore(sessions.path)
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("已完成：总结如下。")])
-    async with AgentRuntime(sessions, provider, tools, model_tool_view=WrapUpToolView()) as runtime:
+    async with AgentRuntime(
+        sessions, provider, ToolGateway(direct=tools), model_tool_view=WrapUpToolView()
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             service = AgentApplicationService(
@@ -160,7 +163,9 @@ async def test_wrap_up_from_inside_the_approval_dialog(tmp_path: Path) -> None:
     requests = SQLiteProtocolRequestStore(sessions.path)
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("已完成：总结如下。")])
-    async with AgentRuntime(sessions, provider, tools, model_tool_view=WrapUpToolView()) as runtime:
+    async with AgentRuntime(
+        sessions, provider, ToolGateway(direct=tools), model_tool_view=WrapUpToolView()
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             service = AgentApplicationService(
@@ -222,7 +227,9 @@ async def _waiting_for_approval(
     requests = SQLiteProtocolRequestStore(sessions.path)
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("已完成：总结如下。")])
-    async with AgentRuntime(sessions, provider, tools, model_tool_view=WrapUpToolView()) as runtime:
+    async with AgentRuntime(
+        sessions, provider, ToolGateway(direct=tools), model_tool_view=WrapUpToolView()
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             service = AgentApplicationService(

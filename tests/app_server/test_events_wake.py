@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server import query_runtime
 from harnessix.app_server.query_runtime import ThreadSignals
 from harnessix.app_server.service import AgentApplicationService
@@ -60,7 +61,7 @@ async def test_long_poll_delivers_the_approval_request_without_waiting_for_the_t
     store = SQLiteSessionStore(tmp_path / "s.db")
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         service = _service(runtime)
         thread = await runtime.create_thread(str(tmp_path))
         waiter = await _parked_long_poll(
@@ -98,7 +99,7 @@ async def test_only_commits_that_leave_the_turn_waiting_on_the_client_or_ended_w
             return await super().execute(call, cancel)
 
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, Inspect(approval=True)) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=Inspect(approval=True))) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
         waiting = await store.get_thread(thread.thread_id)

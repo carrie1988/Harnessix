@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.context.tool_result_view import prepare_model_history
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
@@ -39,7 +40,7 @@ async def test_fork_preserves_rejection_and_original_owners_without_execution(tm
     store, source = await source_with_rejection(tmp_path)
     tools = RecordingTools()
     provider = ScriptedProvider([answer()])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         child = await runtime.fork_thread(source.thread_id, request_id="fork")
         assert child.thread_id == uuid5(source.thread_id, "harnessix.thread-fork/v1:fork")
         assert isinstance(child.fork_snapshot, ThreadForkSnapshotV2)

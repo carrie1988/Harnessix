@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models._history import tool_alias
@@ -39,9 +40,8 @@ def tool_step(tool):
     ]
 
 
-@pytest.mark.parametrize("scoped", [False, True])
 @pytest.mark.parametrize("context_lines", [0, 3])
-async def test_sdk_glob_grep_revision_read_and_replay(tmp_path, monkeypatch, scoped, context_lines):
+async def test_sdk_glob_grep_revision_read_and_replay(tmp_path, monkeypatch, context_lines):
     monkeypatch.setenv("HARNESSIX_SEARCH_FIXTURE_KEY", "not-a-real-credential")
     monkeypatch.delenv("OPENAI_CUSTOM_HEADERS", raising=False)
     root = tmp_path / "repo"
@@ -126,8 +126,7 @@ async def test_sdk_glob_grep_revision_read_and_replay(tmp_path, monkeypatch, sco
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with CodingToolRuntime(root) as tools:
         async with OpenAIChatProvider(config, transport=httpx.MockTransport(handle)) as provider:
-            options = {"scoped_tools": tools} if scoped else {"tools": tools}
-            async with AgentRuntime(store, provider, **options) as runtime:
+            async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
                 thread = await runtime.create_thread(str(tools.workspace_root))
                 turn = await runtime.run_turn(
                     thread.thread_id, "定位并读取函数", request_id="search"
@@ -155,7 +154,7 @@ async def test_reopened_search_approval_and_old_contract_compatibility(
     async with CodingToolRuntime(root, require_approval=True) as tools:
         versions = {d.name: d.version for d in tools.definitions()}
         async with AgentRuntime(
-            store, ScriptedProvider([tool_step(tool), answer()]), tools
+            store, ScriptedProvider([tool_step(tool), answer()]), ToolGateway(direct=tools)
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "搜索审批", request_id="approval")
@@ -172,7 +171,7 @@ async def test_reopened_search_approval_and_old_contract_compatibility(
                 change and definition.name in {"glob", "grep"}
             )
         reopened = SQLiteSessionStore(store.path)
-        async with AgentRuntime(reopened, provider, tools) as runtime:
+        async with AgentRuntime(reopened, provider, ToolGateway(direct=tools)) as runtime:
             approval = next(
                 i.content for i in turn.items if isinstance(i.content, ApprovalRequestContent)
             )

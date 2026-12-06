@@ -17,6 +17,7 @@ from harnessix.agent.session_baseline import (
     baseline_loss_item_id,
     session_baseline_item_id,
 )
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import (
     ModelRequest,
@@ -116,7 +117,9 @@ async def test_reverted_environment_change_is_announced_marked_and_restored(
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with CodingToolRuntime(root, git_executable=_git()) as tools:
-        async with AgentRuntime(store, provider, tools, session_baseline=tools) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=tools), session_baseline=tools
+        ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="fix")
 
@@ -162,7 +165,9 @@ async def test_untouched_environment_changes_cost_no_extra_step(tmp_path: Path) 
     provider = SessionProvider([(edit_source, answer("Fixed src/app.py."))])
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with CodingToolRuntime(root, git_executable=_git()) as tools:
-        async with AgentRuntime(store, provider, tools, session_baseline=tools) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=tools), session_baseline=tools
+        ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="fix")
 
@@ -183,7 +188,9 @@ async def test_a_requested_commit_is_not_mistaken_for_a_revert(tmp_path: Path) -
     provider = SessionProvider([(commit_everything, answer("Committed."))])
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with CodingToolRuntime(root, git_executable=_git()) as tools:
-        async with AgentRuntime(store, provider, tools, session_baseline=tools) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=tools), session_baseline=tools
+        ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "commit my work", request_id="c")
 
@@ -199,7 +206,9 @@ async def test_a_workspace_that_is_not_a_repository_is_left_alone(tmp_path: Path
     provider = SessionProvider([(None, answer("Done."))])
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with CodingToolRuntime(root, git_executable=_git()) as tools:
-        async with AgentRuntime(store, provider, tools, session_baseline=tools) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=tools), session_baseline=tools
+        ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "tidy up", request_id="tidy")
 

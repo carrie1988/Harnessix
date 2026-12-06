@@ -19,6 +19,7 @@ from typing import BinaryIO, Literal
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer
@@ -733,10 +734,9 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
     return AgentRuntime(
         resources.sessions,
         resources.bundle,
-        scoped_tools=resources.tools,
+        ToolGateway(direct=resources.tools, governed=action_owner.agent_gateway),
         artifacts=resources.artifacts,
         public_output_protection=resources.public_scope,
-        trusted_actions=action_owner.agent_gateway,
         approval_responder=action_owner.approval_responder,
         async_context=context.context,
         compaction=context.compaction,

@@ -23,6 +23,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -140,9 +141,8 @@ async def _lifetime(
                 async with AgentRuntime(
                     sessions,
                     ScriptedProvider(steps),
-                    scoped_tools=tools,
+                    ToolGateway(direct=tools, governed=composition.gateway),
                     artifacts=artifacts,
-                    trusted_actions=composition.gateway,
                     approval_responder=composition.approval_responder if responder else None,
                 ) as agent:
                     yield _Lifetime(agent, router, supervisor.capability.digest)

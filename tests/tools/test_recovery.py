@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import TurnStatus
@@ -19,8 +20,7 @@ from harnessix.tools.runtime import CodingToolRuntime
     [("runtime.before_tool", 0), ("runtime.after_tool", 1), ("runtime.before_terminal", 1)],
 )
 @pytest.mark.parametrize("tool", ["read_file", "glob", "grep"])
-@pytest.mark.parametrize("scoped", [False, True])
-async def test_real_read_process_crash_does_not_repeat(tmp_path, point, count, tool, scoped):
+async def test_real_read_process_crash_does_not_repeat(tmp_path, point, count, tool):
     root = tmp_path / "repo"
     root.mkdir()
     (root / "main.py").write_text("读取夹具")
@@ -38,7 +38,6 @@ async def test_real_read_process_crash_does_not_repeat(tmp_path, point, count, t
         point,
         str(counter),
         tool,
-        "scoped" if scoped else "legacy",
         cwd=Path(__file__).parents[2],
     )
     try:
@@ -57,8 +56,7 @@ async def test_real_read_process_crash_does_not_repeat(tmp_path, point, count, t
             return await super().execute(call, cancel)
 
     async with RecoveredTools(root) as tools:
-        options = {"scoped_tools": tools} if scoped else {"tools": tools}
-        async with AgentRuntime(store, provider, **options) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             turn = (await store.get_thread(thread.thread_id)).turns[-1]
             assert turn.status == TurnStatus.INTERRUPTED
             assert await runtime.resume_turn(thread.thread_id, turn.turn_id) == turn

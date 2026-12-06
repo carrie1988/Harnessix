@@ -9,10 +9,11 @@ import pytest
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_execution import ToolCallExecutor
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
-from harnessix.models.scripted import FakeProvider, ScriptedProvider
+from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.approvals import request_fingerprint
 from harnessix.thread.execution_scope import ToolExecutionScope
@@ -36,39 +37,6 @@ class ScopedTools(RecordingTools):
         return await super().execute(call, cancel)
 
 
-def test_ports_are_exclusive_before_reading_definitions(tmp_path):
-    class NoDefinitions(ScopedTools):
-        def definitions(self):
-            pytest.fail("冲突配置不能选择或合并定义")
-
-    with pytest.raises(KernelError) as error:
-        AgentRuntime(
-            SQLiteSessionStore(tmp_path / "s.db"),
-            FakeProvider(),
-            NoDefinitions(),
-            scoped_tools=NoDefinitions(),
-        )
-    assert error.value.code == "tool_runtime_conflict"
-
-
-async def test_legacy_selection_does_not_autodetect_scoped_method(tmp_path):
-    class Legacy(RecordingTools):
-        async def execute_scoped(self, *args):
-            pytest.fail("旧入口不能自动升级")
-
-    tools = Legacy()
-    async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "s.db"),
-        ScriptedProvider([tool_step("test.read"), answer()]),
-        tools,
-    ) as runtime:
-        thread = await runtime.create_thread(str(tmp_path))
-        assert (
-            await runtime.run_turn(thread.thread_id, "旧接口", request_id="legacy")
-        ).status == TurnStatus.COMPLETED
-    assert len(tools.calls) == 1
-
-
 async def test_model_tool_view_is_the_execution_boundary_for_one_request(tmp_path):
     class EmptyView:
         def select(self, turn, definitions):
@@ -79,7 +47,7 @@ async def test_model_tool_view_is_the_execution_boundary_for_one_request(tmp_pat
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=EmptyView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -102,7 +70,7 @@ async def test_required_model_tool_view_rejects_plain_text_completion(tmp_path):
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=RequiredView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -148,7 +116,7 @@ async def test_scope_comes_from_durable_state_not_model_arguments(tmp_path):
     ]
     tools = Inspect()
     provider = ScriptedProvider(steps)
-    async with AgentRuntime(store, provider, scoped_tools=tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "不要信任参数归属", request_id="scope")
     assert turn.status == TurnStatus.COMPLETED
@@ -176,7 +144,7 @@ async def test_scope_fingerprint_detects_accidental_cross_call_binding(tmp_path,
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         ScriptedProvider([tool_step("test.read"), answer()]),
-        scoped_tools=tools,
+        ToolGateway(direct=tools),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         await runtime.run_turn(thread.thread_id, "作用域", request_id="scope")
@@ -206,7 +174,7 @@ async def test_scope_detects_call_changes(tmp_path, field, value):
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         ScriptedProvider([tool_step("test.read"), answer()]),
-        scoped_tools=tools,
+        ToolGateway(direct=tools),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         await runtime.run_turn(thread.thread_id, "作用域", request_id="scope")
@@ -224,7 +192,7 @@ async def test_scoped_type_error_is_not_retried_or_downgraded(tmp_path):
     tools = Broken()
     store = SQLiteSessionStore(tmp_path / "s.db")
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, scoped_tools=tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "异常", request_id="failure")
     assert turn.status == TurnStatus.FAILED and turn.error.code == "runtime_error"
@@ -238,13 +206,13 @@ async def test_scoped_approval_reopen_and_reject(tmp_path, decision):
     store = SQLiteSessionStore(tmp_path / "s.db")
     initial = ScopedTools(approval=True)
     steps = [tool_step("test.read"), answer()]
-    async with AgentRuntime(store, ScriptedProvider(steps), scoped_tools=initial) as runtime:
+    async with AgentRuntime(store, ScriptedProvider(steps), ToolGateway(direct=initial)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "审批", request_id="approval")
         assert turn.status == TurnStatus.WAITING_APPROVAL and initial.scopes == []
     tools = ScopedTools(approval=True)
     async with AgentRuntime(
-        SQLiteSessionStore(store.path), ScriptedProvider(steps), scoped_tools=tools
+        SQLiteSessionStore(store.path), ScriptedProvider(steps), ToolGateway(direct=tools)
     ) as runtime:
         if decision is None:
             await reply(runtime, thread.thread_id, turn)
@@ -278,7 +246,7 @@ async def test_scoped_dispatch_does_not_bypass_kernel_guards(tmp_path, kind, mon
     provider = ScriptedProvider(
         [tool_step("unknown" if kind == "unknown" else "test.read"), answer()]
     )
-    async with AgentRuntime(store, provider, scoped_tools=tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "门禁", request_id="guard")
     assert tools.scopes == []
@@ -306,7 +274,7 @@ async def test_parallel_threads_multiple_calls_and_later_turns_do_not_share_scop
     store = SQLiteSessionStore(tmp_path / "s.db")
     tools = Rendezvous()
     provider = ScriptedProvider([tool_step("test.read", "test.read"), answer()])
-    async with AgentRuntime(store, provider, scoped_tools=tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         threads = [await runtime.create_thread(str(tmp_path / name)) for name in ("one", "two")]
         turns = await asyncio.gather(
             *(runtime.run_turn(t.thread_id, "并发", request_id="first") for t in threads)
@@ -334,7 +302,7 @@ async def test_scope_factory_requires_live_unsettled_matching_call(tmp_path, kin
 
     tools = Capture()
     async with AgentRuntime(
-        store, ScriptedProvider([tool_step("test.read"), answer()]), scoped_tools=tools
+        store, ScriptedProvider([tool_step("test.read"), answer()]), ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "工厂校验", request_id="factory")

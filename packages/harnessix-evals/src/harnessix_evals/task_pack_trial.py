@@ -10,6 +10,7 @@ from typing import Never
 from uuid import UUID, uuid5
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, utc_now
@@ -721,8 +722,7 @@ async def _run_agent(
                 async with AgentRuntime(
                     sessions,
                     provider,
-                    scoped_tools=tools,
-                    trusted_actions=actions.gateway,
+                    ToolGateway(direct=tools, governed=actions.gateway),
                     artifacts=artifacts,
                     public_output_protection=owner.scope,
                     observability=observer,

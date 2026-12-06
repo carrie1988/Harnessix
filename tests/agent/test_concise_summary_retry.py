@@ -22,6 +22,7 @@ from harnessix.agent.compaction_summary_request import (
     concise_summary_text,
 )
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
@@ -82,7 +83,7 @@ async def run(tmp_path: Path, summary, main, *, tools=None, budget: Budget | Non
     async with AgentRuntime(
         store,
         main,
-        tools or RecordingTools(),
+        ToolGateway(direct=tools or RecordingTools()),
         compaction=config(**fields),
         summary_provider=summary,
     ) as runtime:

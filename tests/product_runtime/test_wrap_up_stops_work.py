@@ -16,6 +16,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models.contracts import ModelRequest, ProviderEvent
 from harnessix.models.scripted import ScriptedProvider
@@ -58,7 +59,10 @@ async def _run(
     # 经审批边界的调用代表命令与修改（产品里的检查命令都是这一类）。
     tools, provider = RecordingTools(approval=approval), _HeldFirstStep()
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "s.db"), provider, tools, model_tool_view=WrapUpToolView()
+        SQLiteSessionStore(tmp_path / "s.db"),
+        provider,
+        ToolGateway(direct=tools),
+        model_tool_view=WrapUpToolView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         running = asyncio.create_task(
@@ -122,7 +126,7 @@ async def test_a_turn_started_with_the_checkpoint_wrap_up_offers_no_tools(tmp_pa
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         model_tool_view=WrapUpToolView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -144,7 +148,7 @@ async def test_with_notes_in_history_only_a_wrap_up_adds_a_catalog_note(
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         model_tool_view=WrapUpToolView(),
         options=RuntimeOptions(history_notes=True),
     ) as runtime:

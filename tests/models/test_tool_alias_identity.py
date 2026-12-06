@@ -13,6 +13,7 @@ import httpx2
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.models import _anthropic_mapping, _chat_mapping
 from harnessix.models._history import (
@@ -298,7 +299,7 @@ async def test_persisted_original_tool_name_survives_both_wire_projections(tmp_p
     store = SQLiteSessionStore(tmp_path / "legacy-original-tool.db")
     tools = RecordingTools()
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "读取", request_id="persist-original-name")
     assert turn.status == TurnStatus.COMPLETED
@@ -421,7 +422,7 @@ async def test_actual_sdk_stream_accepts_only_current_exact_directory_alias(
     tools = RegisteredTools()
     scripted = ScriptedProvider([events, answer()])
     store = SQLiteSessionStore(tmp_path / "alias-runtime.db")
-    async with AgentRuntime(store, scripted, tools) as runtime:
+    async with AgentRuntime(store, scripted, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "精确别名边界", request_id="alias-boundary")
     assert turn.status is TurnStatus.COMPLETED and turn.error is None and turn.model_steps == 2

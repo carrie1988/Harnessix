@@ -46,7 +46,7 @@ async def review_text(runtime, artifacts, thread, waiting) -> tuple[str, str]:
     """审批Artifact的原文（read_artifact可分页读到的就是它）与其中的Diff正文。"""
     request = _approval(waiting)
     page = await artifacts.read(
-        thread.thread_id, runtime.tools.workspace_scope, request.diff_artifact.artifact_id
+        thread.thread_id, runtime.tools.direct.workspace_scope, request.diff_artifact.artifact_id
     )
     review = parse_workspace_action_review(page.text.encode())
     return page.text, "".join(chunk.text for chunk in review.chunks)
@@ -147,7 +147,7 @@ async def test_key_and_certificate_files_are_written_with_hidden_content(tmp_pat
 async def test_read_tools_still_deny_key_and_certificate_files(tmp_path):
     async with product(tmp_path) as (root, runtime, provider, artifacts):
         await approved(runtime, provider, root, artifacts, [create("certs/server.key", KEY)])
-        read = await execute(runtime.tools, path="certs/server.key")
+        read = await execute(runtime.tools.direct, path="certs/server.key")
     assert read.outcome == "failed" and read.error.code == "tool_path_denied"
     # 搜索与列举照旧看不到这个文件（默认读取策略不变）。
     async with CodingToolRuntime(root) as tools:

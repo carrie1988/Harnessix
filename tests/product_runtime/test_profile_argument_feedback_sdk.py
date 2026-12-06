@@ -10,6 +10,7 @@ from typing import Any, cast
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -125,9 +126,8 @@ async def test_sdk_eight_invalid_calls_then_correct_profile_require_new_approval
                 async with AgentRuntime(
                     sessions,
                     provider,
-                    scoped_tools=tools,
+                    ToolGateway(direct=tools, governed=composition.gateway),
                     artifacts=artifacts,
-                    trusted_actions=composition.gateway,
                     public_output_protection=protection,
                 ) as runtime:
                     service = AgentApplicationService(

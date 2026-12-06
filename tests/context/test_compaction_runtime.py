@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.compaction_summary_request import SHARED_PREFIX_SUMMARY_NOTE
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
@@ -114,7 +115,7 @@ async def run_seeded(
     async with AgentRuntime(
         store,
         normal,
-        tools,
+        ToolGateway(direct=tools),
         compaction=compaction_config or config(),
         summary_provider=summary_provider,
         observability=observability,
@@ -391,7 +392,11 @@ async def test_truncated_proactive_summary_backs_off_after_the_concise_retry(tmp
     )
     store = SQLiteSessionStore(tmp_path / "session.sqlite")
     async with AgentRuntime(
-        store, normal, RecordingTools(), compaction=config(), summary_provider=summary
+        store,
+        normal,
+        ToolGateway(direct=RecordingTools()),
+        compaction=config(),
+        summary_provider=summary,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         seeded = await runtime.run_turn(thread.thread_id, "调查解析器", request_id="seed")
@@ -458,7 +463,7 @@ async def test_a_successful_compaction_clears_the_backoff_of_an_earlier_skip(tmp
     async with AgentRuntime(
         store,
         normal,
-        SizedTools(),
+        ToolGateway(direct=SizedTools()),
         compaction=config(trigger_history_tokens=6000),
         summary_provider=summary,
     ) as runtime:
@@ -721,7 +726,7 @@ async def test_covered_artifact_is_verified_before_summary_request(tmp_path: Pat
         async with AgentRuntime(
             store,
             normal,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
             tool_result_view_policy=ToolResultViewPolicy(max_inline_utf8_bytes=2048),
             compaction=compact,

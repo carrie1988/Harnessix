@@ -8,6 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import ScriptedProvider
@@ -102,7 +103,7 @@ async def test_operation_exceptions_preserve_effects_without_leaking_diagnostics
 
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gateway, observability=observer, fault=fault
+            store, provider, ToolGateway(governed=gateway), observability=observer, fault=fault
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(

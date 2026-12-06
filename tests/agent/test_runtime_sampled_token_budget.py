@@ -13,6 +13,7 @@ import pytest
 from harnessix.agent import model_request as model_request_module
 from harnessix.agent import turn_bounded_run as bounded_run_module
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -178,7 +179,7 @@ async def test_incremental_preflight_uses_persisted_usage_after_restart(tmp_path
     async with AgentRuntime(
         first_store,
         first_provider,
-        RecordingTools(approval=True),
+        ToolGateway(direct=RecordingTools(approval=True)),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(
@@ -209,7 +210,7 @@ async def test_incremental_preflight_uses_persisted_usage_after_restart(tmp_path
     async with AgentRuntime(
         second_store,
         second_provider,
-        RecordingTools(approval=True),
+        ToolGateway(direct=RecordingTools(approval=True)),
     ) as runtime:
         completed = await runtime.resume_turn(thread.thread_id, waiting.turn_id)
 
@@ -237,7 +238,7 @@ async def test_incremental_preflight_rejects_large_new_tool_result(tmp_path: Pat
         [accounted_read_step(input_tokens=12_000, output_tokens=10), answer()]
     )
     store = SQLiteSessionStore(tmp_path / "large-result.db")
-    async with AgentRuntime(store, provider, LargeResultTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=LargeResultTools())) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -300,7 +301,9 @@ async def test_registered_write_proposal_at_token_boundary(
     if include_rejection:
         events.insert(1, ToolCallRejected(call_id="rejected-peer", argument_chars=0))
     provider = ScriptedProvider([events])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -354,7 +357,9 @@ async def test_cumulative_retry_usage_blocks_registered_write(
         step[-1],
     ]
     provider = ScriptedProvider([events])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -381,7 +386,9 @@ async def test_below_boundary_keeps_original_action_approval(
 ) -> None:
     harness = action_harness
     provider = ScriptedProvider([write_step(Usage(input_tokens=99)), answer()])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         waiting = await runtime.run_turn(
             thread.thread_id,
@@ -417,7 +424,9 @@ async def test_exact_budget_text_only_response_still_completes(
     events = answer()
     events[-1] = ResponseCompleted(usage=Usage(input_tokens=TURN_TOKEN_LIMIT))
     provider = ScriptedProvider([events])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -453,7 +462,9 @@ async def test_rejection_only_exact_budget_preserves_audit(
             ]
         ]
     )
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -486,7 +497,9 @@ async def test_actually_dispatched_unknown_remains_conservative(
     harness = action_harness
     harness.executor.outcome = ActionExecutionOutcome(kind="unknown", error_code="executor_unknown")
     provider = ScriptedProvider([write_step(Usage(input_tokens=1))])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         waiting = await runtime.run_turn(
             thread.thread_id,
@@ -532,7 +545,9 @@ async def test_prepare_crash_before_session_approval_records_the_write_as_not_ru
 
     monkeypatch.setattr(harness.gateway, "prepare", crash_after_prepare)
     provider = ScriptedProvider([write_step(Usage(input_tokens=1))])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -584,7 +599,9 @@ async def test_incomplete_stream_keeps_provider_failure_and_known_usage(
 ) -> None:
     harness = action_harness
     provider = ScriptedProvider([unfinished_attempt_write()])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -608,7 +625,9 @@ async def test_malformed_tail_takes_priority_over_sampled_token_budget(
     events = write_step(Usage(input_tokens=TURN_TOKEN_LIMIT + 1))
     events.append(ResponseStarted(response_id="invalid-after-terminal"))
     provider = ScriptedProvider([events])
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -648,7 +667,9 @@ async def test_stop_before_stream_close_preserves_known_usage_and_no_dispatch(
     harness = action_harness
     provider = PausedAfterUsageProvider()
     deadlines = capture_deadlines(monkeypatch, bounded_run_module)
-    async with AgentRuntime(harness.store, provider, trusted_actions=harness.gateway) as runtime:
+    async with AgentRuntime(
+        harness.store, provider, ToolGateway(governed=harness.gateway)
+    ) as runtime:
         thread = await runtime.create_thread(str(harness.root))
         task = asyncio.create_task(
             runtime.run_turn(

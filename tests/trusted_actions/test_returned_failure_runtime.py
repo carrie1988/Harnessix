@@ -8,6 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -81,7 +82,7 @@ async def test_returned_failure_is_safe_on_every_actual_runtime_surface(
 
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gateway, observability=observer, fault=fault
+            store, provider, ToolGateway(governed=gateway), observability=observer, fault=fault
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(

@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models._history import tool_alias
@@ -71,7 +72,7 @@ async def test_kernel_accepts_independent_random_range_and_replays_it(tmp_path):
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = RandomRangeProvider()
     async with CodingToolRuntime(root) as tools:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "分页读取", request_id="paging")
     results = [item.content for item in turn.items if isinstance(item.content, ToolResultContent)]
@@ -138,7 +139,7 @@ async def test_sdk_kernel_real_files_reopen_and_replay(tmp_path, monkeypatch):
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with CodingToolRuntime(root) as tools:
         async with OpenAIChatProvider(config, transport=httpx.MockTransport(handle)) as provider:
-            async with AgentRuntime(store, provider, tools) as runtime:
+            async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
                 thread = await runtime.create_thread(str(root))
                 turn = await runtime.run_turn(thread.thread_id, "读取 main.py", request_id="read")
     assert turn.status == TurnStatus.COMPLETED
@@ -160,7 +161,7 @@ async def test_approval_reopen_binds_workspace_and_policy(tmp_path, change):
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([read_step(), answer()])
     async with CodingToolRuntime(root, require_approval=True) as tools:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "审批读取", request_id="approval")
             assert turn.status == TurnStatus.WAITING_APPROVAL
@@ -175,7 +176,7 @@ async def test_approval_reopen_binds_workspace_and_policy(tmp_path, change):
     next_provider = ScriptedProvider([read_step(), answer()])
     async with CodingToolRuntime(root, require_approval=True, **options) as tools:
         reopened = SQLiteSessionStore(store.path)
-        async with AgentRuntime(reopened, next_provider, tools) as runtime:
+        async with AgentRuntime(reopened, next_provider, ToolGateway(direct=tools)) as runtime:
             approval = next(
                 i.content for i in turn.items if isinstance(i.content, ApprovalRequestContent)
             )
@@ -252,8 +253,7 @@ def test_read_file_v2_schema_keeps_v1_defaults_and_adds_bounded_optional_page_si
 
 
 @pytest.mark.parametrize("kind", ["user", "task"])
-@pytest.mark.parametrize("scoped", [False, True])
-async def test_kernel_cancel_during_file_read_is_durable(tmp_path, monkeypatch, kind, scoped):
+async def test_kernel_cancel_during_file_read_is_durable(tmp_path, monkeypatch, kind):
     root = tmp_path / "repo"
     root.mkdir()
     (root / "main.py").write_text("未完成的读取\n")
@@ -271,8 +271,7 @@ async def test_kernel_cancel_during_file_read_is_durable(tmp_path, monkeypatch, 
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([read_step(), answer()])
     async with CodingToolRuntime(root) as tools:
-        options = {"scoped_tools": tools} if scoped else {"tools": tools}
-        async with AgentRuntime(store, provider, **options) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             task = asyncio.create_task(
                 runtime.run_turn(thread.thread_id, "读取中取消", request_id="cancel")

@@ -1,13 +1,15 @@
 """定义Agent内核向宿主要求的工具相关端口，以及宿主工具视图交给内核的选择结果。
 
-端口分五类，全部由宿主（产品组合或测试）实现并注入`AgentRuntime`：
+端口分五类，全部由宿主（产品组合或测试）实现，工具执行经`agent.tool_gateway.ToolGateway`这一个
+入口注入`AgentRuntime`（ADR 0207）：
 
-- 工具执行入口：`ToolRuntime`（旧入口，不带执行范围）与`ScopedToolRuntime`（带执行范围，可返回
-  Artifact载荷），二者互斥；都不注入时内核使用`NoTools`。
+- 工具网关的两层：直接层的`DirectToolSource`（宿主可信的只读工具，带执行范围，可返回Artifact载荷）
+  与受管层的`TrustedActionGateway`（见下）；两层都可以缺省。
 - 模型工具视图：`ModelToolView`为每个模型步骤选出向模型广告的工具（`ModelToolSelection`），
   可选能力`InPlaceTurnToolView`（只读传入的Turn）与`ModelToolCallAdmission`（拒绝已提出的调用）。
 - 工具步骤说明来源：`ToolStepNoticeSource`在一步的工具结果落账后给出要告诉模型的已观察事实。
-- Trusted Action网关：`TrustedActionGateway`是高风险Action的统一入口，批准与执行权在其背后的Router。
+- Trusted Action网关：`TrustedActionGateway`是工具网关的受管层，有副作用的Action都经它进入，
+  批准与执行权在其背后的Router。
 - 宿主审批应答器：`ApprovalResponder`对Trusted Action审批请求当场给出系统决定，或交给人工。
 
 视图、准入与说明都只是给模型的提示或可纠正的拒绝，不授予任何执行权限；执行权限只来自已注册的
@@ -37,58 +39,22 @@ from harnessix.thread.models import (
 ApprovalResponder = Callable[[TrustedActionApprovalRequestContent], ApprovalDecision | None]
 
 
-class ToolRuntime(Protocol):
-    """旧工具执行入口：登记宿主工具，并在没有执行范围的情况下执行只读调用。
+class DirectToolSource(Protocol):
+    """工具网关直接层的工具来源：宿主可信的只读工具，内核在执行范围内直接执行（ADR 0207）。
 
-    实现者：测试替身与`NoTools`；产品实现`tools.runtime.CodingToolRuntime`同时满足本协议与
-    `ScopedToolRuntime`。使用者：`AgentRuntime.__init__`在构造时读取一次工具目录；
-    `ToolCallExecutor`只把已注册、效果为`READ_ONLY`、不属于Trusted Action且不是内置工具的调用
-    交给`execute`。注入了`ScopedToolRuntime`时内核不使用本入口执行。
+    实现者：产品的`tools.runtime.CodingToolRuntime`。使用者：`AgentRuntime.__init__`经
+    `ToolGateway.direct`在构造时读取一次工具目录；`ToolCallExecutor`只把已注册、效果为`READ_ONLY`、
+    不归受管层且不是内置工具的调用交给`execute_scoped`。直接层不建计划、不写Action审计；登记为
+    只读、不要求审批且声明支持并行的调用可以并行执行。执行范围（`ToolExecutionScope`）由内核在
+    执行前按持久化的调用建立，绑定Thread、Turn、调用身份、Workspace与请求指纹，但本身不授予
+    文件系统能力。
     """
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
         """返回宿主登记的全部工具契约。
 
-        `AgentRuntime.__init__`只调用一次，与Trusted Action工具、内置工具合并为注册目录；工具名
-        在合并后的目录中必须唯一，否则构造失败。此后注册目录不随本方法的返回值变化。
-
-        Returns:
-            工具契约元组；没有工具时为空元组。
-        """
-        ...
-
-    async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
-        """执行一个已持久化、契约已核对的只读调用，返回它的结果。
-
-        内核经`cancel.run`等待本协程：Turn被取消时本协程所在的Task被取消，内核等它结束后再抛出
-        `TurnCancelled`。返回的结果由内核按契约重新解析，并核对`call_id`与输出上限后才落账。
-
-        Args:
-            call: 要执行的调用的深拷贝；实现修改它不影响已持久化的调用。
-            cancel: 本Turn的取消令牌；实现在长操作之间调用`cancel.checkpoint()`响应取消。
-
-        Returns:
-            这次调用的结果，`call_id`必须等于`call.call_id`。返回`ArtifactToolResult`时内核以
-            `artifact_scope_required`拒绝，因为只有带执行范围的入口才能交出Artifact载荷。
-
-        Raises:
-            KernelError: 实现自身的失败；内核不把它转成工具结果，而由`AgentRuntime`的Turn循环
-                以该错误码结束Turn。其他异常同样结束Turn，错误码记为`runtime_error`。
-            TurnCancelled: 实现在检查点观察到取消。
-        """
-        ...
-
-
-class ScopedToolRuntime(Protocol):
-    """带执行范围的工具执行入口：执行只读调用，并可返回需要发布为Artifact的完整结果。
-
-    实现者：产品的`tools.runtime.CodingToolRuntime`。使用者与`ToolRuntime`相同；与旧入口互斥，
-    注入本入口时内核只经它执行。执行范围（`ToolExecutionScope`）由内核在执行前按持久化的调用
-    建立，绑定Thread、Turn、调用身份、Workspace与请求指纹，但本身不授予文件系统能力。
-    """
-
-    def definitions(self) -> tuple[ToolDescriptor, ...]:
-        """返回宿主登记的全部工具契约；调用时机与唯一性要求同`ToolRuntime.definitions`。
+        `AgentRuntime.__init__`只调用一次，与受管层工具、内置工具合并为注册目录；工具名在合并后的
+        目录中必须唯一，否则构造失败。此后注册目录不随本方法的返回值变化。
 
         Returns:
             工具契约元组；没有工具时为空元组。
@@ -100,20 +66,23 @@ class ScopedToolRuntime(Protocol):
     ) -> ToolResultContent | ArtifactToolResult:
         """在内核建立的执行范围内执行一个已持久化、契约已核对的只读调用。
 
-        取消、结果校验与异常的处理同`ToolRuntime.execute`。
+        内核经`cancel.run`等待本协程：Turn被取消时本协程所在的Task被取消，内核等它结束后再抛出
+        `TurnCancelled`。返回的结果由内核按契约重新解析，并核对`call_id`与输出上限后才落账。
 
         Args:
-            call: 要执行的调用的深拷贝。
+            call: 要执行的调用的深拷贝；实现修改它不影响已持久化的调用。
             scope: 内核按持久调用建立的执行范围（`ToolExecutionScope.for_pending_call`）；
                 产品实现先核对它与`call`一致，再核对它的Workspace与自己绑定的Workspace相同。
             cancel: 本Turn的取消令牌。
 
         Returns:
-            普通结果；或`ArtifactToolResult`，其中的完整正文由内核经Artifact发布器发布，
-            `publisher`必须是本Runtime的发布器，否则内核以`artifact_store_mismatch`拒绝。
+            这次调用的结果，`call_id`必须等于`call.call_id`；或`ArtifactToolResult`，其中的完整
+            正文由内核经Artifact发布器发布，`publisher`必须是本Runtime的发布器，否则内核以
+            `artifact_store_mismatch`拒绝。
 
         Raises:
-            KernelError: 实现自身的失败，内核以该错误码结束Turn。
+            KernelError: 实现自身的失败；内核不把它转成工具结果，而由`AgentRuntime`的Turn循环
+                以该错误码结束Turn。其他异常同样结束Turn，错误码记为`runtime_error`。
             TurnCancelled: 实现在检查点观察到取消。
         """
         ...
@@ -244,45 +213,10 @@ class ToolStepNoticeSource(Protocol):
         ...
 
 
-class NoTools:
-    """不登记任何工具的`ToolRuntime`：宿主既没有注入`tools`也没有注入`scoped_tools`时的默认入口。
-
-    `AgentRuntime.__init__`在两个入口都缺省时创建；冒烟运行器的纯文本场景也直接使用它。实例无
-    状态，可在任意Task中使用。
-    """
-
-    def definitions(self) -> tuple[ToolDescriptor, ...]:
-        """返回空的工具目录。
-
-        Returns:
-            空元组。
-        """
-        return ()
-
-    async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
-        """返回没有错误详情的`failed`结果，不执行任何操作。
-
-        `NoTools`不登记工具，未注册的调用在分派前就被内核拒绝，所以内核的正常路径不会调用本方法；
-        实现它只为满足`ToolRuntime`协议。
-
-        Args:
-            call: 要执行的调用；只使用它的`call_id`。
-            cancel: 本Turn的取消令牌；返回前检查一次取消。
-
-        Returns:
-            `outcome`为`failed`、`call_id`等于`call.call_id`的结果。
-
-        Raises:
-            TurnCancelled: `cancel`已被置位。
-        """
-        cancel.checkpoint()
-        return ToolResultContent(call_id=call.call_id, outcome="failed")
-
-
 class TrustedActionGateway(Protocol):
-    """Agent统一高风险Action端口；批准与执行权由实现背后的Router持有。
+    """工具网关的受管层：有副作用的Action的统一端口；批准与执行权由实现背后的Router持有。
 
-    实现者：`trusted_actions.agent_gateway.RouterBackedAgentActionGateway`（单一来源）、
+    经`agent.tool_gateway.ToolGateway.governed`注入。实现者：`trusted_actions.agent_gateway.RouterBackedAgentActionGateway`（单一来源）、
     `trusted_actions.composite_gateway.CompositeAgentActionGateway`（按工具名分派到多个来源），以及
     MCP、Skill来源的网关。使用者：只有`trusted_action_session`模块（经
     `TrustedActionSessionRuntime`包装）调用本端口，其他内核模块不直接接触网关。

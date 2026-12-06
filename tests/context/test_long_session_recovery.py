@@ -6,6 +6,7 @@ from pathlib import Path
 from harnessix_evals.costs import COST_REPORT_ADAPTER, build_cost_report
 
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
 from harnessix.context.tool_result_contracts import ModelHistoryInspectionV2
@@ -138,7 +139,7 @@ async def test_long_session_compaction_recovery_retry_switch_fork_archive(
     async with AgentRuntime(
         store,
         generation,
-        tools,
+        ToolGateway(direct=tools),
         compaction=_compaction_config(),
         summary_provider=summary,
     ) as runtime:
@@ -161,7 +162,7 @@ async def test_long_session_compaction_recovery_retry_switch_fork_archive(
         async with AgentRuntime(
             store,
             SequenceProvider([_accounted(step=1, provider="unused", text="不得请求")]),
-            tools,
+            ToolGateway(direct=tools),
             fault=interrupt_after_acceptance,
         ) as runtime:
             await runtime.run_turn(thread.thread_id, "需要恢复的工作", request_id="interrupted")
@@ -173,7 +174,7 @@ async def test_long_session_compaction_recovery_retry_switch_fork_archive(
     retry_provider = SequenceProvider(
         [_accounted(step=1, provider="anthropic", text="恢复并核对完成。")]
     )
-    async with AgentRuntime(store, retry_provider, tools) as runtime:
+    async with AgentRuntime(store, retry_provider, ToolGateway(direct=tools)) as runtime:
         recovered = await store.get_thread(thread.thread_id)
         interrupted = recovered.turns[-1]
         assert interrupted.status is TurnStatus.INTERRUPTED

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.domain.models import (
@@ -64,7 +65,7 @@ async def test_approval_is_durable_before_execution_and_excluded_from_model(tmp_
 
     tools = InspectTool(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         thread_id = thread.thread_id
         turn = await runtime.run_turn(thread_id, "任务", request_id="approval")
@@ -98,7 +99,9 @@ async def test_approval_is_durable_before_execution_and_excluded_from_model(tmp_
 async def test_rejection_and_serial_approvals_preserve_call_pairing(tmp_path: Path) -> None:
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read", "test.read"), answer()])
-    async with AgentRuntime(SQLiteSessionStore(tmp_path / "s.db"), provider, tools) as runtime:
+    async with AgentRuntime(
+        SQLiteSessionStore(tmp_path / "s.db"), provider, ToolGateway(direct=tools)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
         first = approval(turn)
@@ -130,7 +133,7 @@ async def test_mismatch_conflict_and_concurrent_replies(tmp_path: Path) -> None:
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         ScriptedProvider([tool_step("test.read"), answer()]),
-        RecordingTools(approval=True),
+        ToolGateway(direct=RecordingTools(approval=True)),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -162,7 +165,7 @@ async def test_cancel_parked_turn_and_reject_late_reply(tmp_path: Path, decided:
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         ScriptedProvider([tool_step("test.read"), answer()]),
-        tools,
+        ToolGateway(direct=tools),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -188,7 +191,7 @@ async def test_restart_preserves_wait_and_only_resumes_pending_call(
     store = SQLiteSessionStore(tmp_path / "s.db")
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read", "test.read"), answer()])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         first = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
         await reply(runtime, thread.thread_id, first)
@@ -199,7 +202,9 @@ async def test_restart_preserves_wait_and_only_resumes_pending_call(
         before = await store.get_thread(thread.thread_id)
     provider = ScriptedProvider([tool_step("test.read", "test.read"), answer()])
     fresh_tools = RecordingTools(approval=True)
-    async with AgentRuntime(SQLiteSessionStore(store.path), provider, fresh_tools) as runtime:
+    async with AgentRuntime(
+        SQLiteSessionStore(store.path), provider, ToolGateway(direct=fresh_tools)
+    ) as runtime:
         assert await store.get_thread(thread.thread_id) == before
         assert provider.requests == [] and fresh_tools.calls == []
         if not decided:
@@ -218,7 +223,9 @@ async def test_changed_contract_cannot_reuse_approval(
 ) -> None:
     store = SQLiteSessionStore(tmp_path / "s.db")
     async with AgentRuntime(
-        store, ScriptedProvider([tool_step("test.read"), answer()]), RecordingTools(approval=True)
+        store,
+        ScriptedProvider([tool_step("test.read"), answer()]),
+        ToolGateway(direct=RecordingTools(approval=True)),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -238,7 +245,7 @@ async def test_changed_contract_cannot_reuse_approval(
 
     tools = ChangedTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         if not decided:
             with pytest.raises(KernelError) as error:
                 await reply(runtime, thread.thread_id, turn)
@@ -255,7 +262,9 @@ async def test_wall_clock_budget_includes_approval_wait(
 ) -> None:
     store = SQLiteSessionStore(tmp_path / "s.db")
     tools = RecordingTools(approval=True)
-    async with AgentRuntime(store, ScriptedProvider([tool_step("test.read")]), tools) as runtime:
+    async with AgentRuntime(
+        store, ScriptedProvider([tool_step("test.read")]), ToolGateway(direct=tools)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id, "任务", request_id="r", budget=Budget(timeout_seconds=60)
@@ -269,7 +278,7 @@ async def test_wall_clock_budget_includes_approval_wait(
         if not restart:
             finished = await runtime.resume_turn(thread.thread_id, turn.turn_id)
             assert finished.error.code == "time_budget_exceeded"
-    async with AgentRuntime(store, ScriptedProvider([answer()]), tools):
+    async with AgentRuntime(store, ScriptedProvider([answer()]), ToolGateway(direct=tools)):
         finished = (await store.get_thread(thread.thread_id)).turns[-1]
         assert finished.status == TurnStatus.FAILED
         assert finished.error.code == "time_budget_exceeded"
@@ -279,7 +288,9 @@ async def test_wall_clock_budget_includes_approval_wait(
 async def test_reducer_refuses_bypassing_decision_and_mutating_request(tmp_path: Path) -> None:
     store = SQLiteSessionStore(tmp_path / "s.db")
     async with AgentRuntime(
-        store, ScriptedProvider([tool_step("test.read")]), RecordingTools(approval=True)
+        store,
+        ScriptedProvider([tool_step("test.read")]),
+        ToolGateway(direct=RecordingTools(approval=True)),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -348,7 +359,9 @@ async def test_reducer_refuses_bypassing_decision_and_mutating_request(tmp_path:
 async def test_fingerprint_binds_context_parameters_and_full_tool_contract(tmp_path: Path) -> None:
     tools = RecordingTools(approval=True)
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "s.db"), ScriptedProvider([tool_step("test.read")]), tools
+        SQLiteSessionStore(tmp_path / "s.db"),
+        ScriptedProvider([tool_step("test.read")]),
+        ToolGateway(direct=tools),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -387,7 +400,7 @@ async def test_concurrent_resume_cannot_dispatch_twice(tmp_path: Path) -> None:
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         ScriptedProvider([tool_step("test.read"), answer()]),
-        tools,
+        ToolGateway(direct=tools),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -418,7 +431,7 @@ async def test_cancel_resumed_tool_cleans_up_children(tmp_path: Path, mode: str)
     async with AgentRuntime(
         store,
         ScriptedProvider([tool_step("test.read"), answer()]),
-        BlockingTool(approval=True),
+        ToolGateway(direct=BlockingTool(approval=True)),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -457,7 +470,9 @@ async def test_cancel_racing_with_parking_does_not_leave_cancelling_orphan(tmp_p
 
     store = DelayedStore(tmp_path / "s.db")
     async with AgentRuntime(
-        store, ScriptedProvider([tool_step("test.read")]), RecordingTools(approval=True)
+        store,
+        ScriptedProvider([tool_step("test.read")]),
+        ToolGateway(direct=RecordingTools(approval=True)),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         task = asyncio.create_task(runtime.run_turn(thread.thread_id, "任务", request_id="r"))
@@ -481,7 +496,7 @@ async def test_reply_commit_failure_rolls_back_and_can_be_retried(tmp_path: Path
     store = SQLiteSessionStore(tmp_path / "s.db", fault=inject)
     tools = RecordingTools(approval=True)
     async with AgentRuntime(
-        store, ScriptedProvider([tool_step("test.read"), answer()]), tools
+        store, ScriptedProvider([tool_step("test.read"), answer()]), ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
@@ -520,7 +535,7 @@ async def test_reply_task_cancel_after_commit_keeps_decision_retryable(tmp_path:
     async with AgentRuntime(
         store,
         ScriptedProvider([tool_step("test.read"), answer()]),
-        tools,
+        ToolGateway(direct=tools),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")

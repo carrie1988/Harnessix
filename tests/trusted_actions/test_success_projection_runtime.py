@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -68,7 +69,7 @@ async def test_invalid_success_projection_is_not_published_or_sent_to_next_model
     )
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gateway, observability=observer
+            store, provider, ToolGateway(governed=gateway), observability=observer
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(

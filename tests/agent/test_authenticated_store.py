@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.product_config.contracts import SecretReference
 from harnessix.secrets.provider import EnvironmentSecretProvider, EnvironmentSecretSource
@@ -544,7 +545,7 @@ async def test_actual_runtime_artifact_transaction_shares_session_proofs(tmp_pat
             async with AgentRuntime(
                 store,
                 ScriptedProvider([step(), answer()]),
-                scoped_tools=tools,
+                ToolGateway(direct=tools),
                 artifacts=artifacts,
                 public_output_protection=scope,
             ) as runtime:

@@ -13,6 +13,7 @@ from harnessix.agent.model_input_budget import (
     request_input_token_upper_bound,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.tool_result_view import history_document
 from harnessix.domain.usage import ModelAttemptStarted, ModelUsageObserved
 from harnessix.models._history import budget_instruction
@@ -100,7 +101,7 @@ class WireProvider(ScriptedProvider):
 
 async def run(tmp_path, provider, *, text="test", budget=None, tools=None):
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         return await runtime.run_turn(thread.thread_id, text, request_id="budget", budget=budget)

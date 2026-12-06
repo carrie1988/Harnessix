@@ -6,6 +6,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -79,7 +80,7 @@ async def test_parallel_read_results_commit_in_provider_order(tmp_path) -> None:
     tools = ParallelReads(expected=2)
     provider = ScriptedProvider([_parallel_step(1, 2), answer()])
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         running = asyncio.create_task(
@@ -100,7 +101,7 @@ async def test_parallel_read_batch_obeys_kernel_limit(tmp_path) -> None:
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "session.db"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         options=RuntimeOptions(max_parallel_tools=2),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -124,7 +125,7 @@ async def test_turn_cancel_drains_all_parallel_reads(tmp_path) -> None:
     tools = ParallelReads(expected=2)
     provider = ScriptedProvider([_parallel_step(1, 2)])
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         running = asyncio.create_task(
@@ -145,7 +146,7 @@ async def test_non_opt_in_reads_remain_serial_barrier(tmp_path) -> None:
     tools.parallel = False
     provider = ScriptedProvider([_parallel_step(1, 2), answer()])
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         running = asyncio.create_task(
@@ -164,7 +165,7 @@ async def test_parallel_failure_cancels_and_drains_siblings(tmp_path) -> None:
     tools = FailingParallelReads()
     provider = ScriptedProvider([_parallel_step(1, 2)])
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await asyncio.wait_for(

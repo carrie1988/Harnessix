@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.config import OpenAIChatConfig
@@ -61,7 +62,9 @@ async def test_authenticated_adapter_rejection_correction_replay_and_ui(tmp_path
                     api_key="fixture-key",
                     transport=httpx.MockTransport(handle),
                 ) as provider,
-                AgentRuntime(store, provider, tools, public_output_protection=scope) as runtime,
+                AgentRuntime(
+                    store, provider, ToolGateway(direct=tools), public_output_protection=scope
+                ) as runtime,
             ):
                 service = AgentApplicationService(
                     runtime, store, SQLiteProtocolRequestStore(store.path)
@@ -118,7 +121,7 @@ async def test_authenticated_adapter_rejection_correction_replay_and_ui(tmp_path
             async with AgentRuntime(
                 SQLiteSessionStore(store.path, publication=proof),
                 reopened_provider,
-                tools,
+                ToolGateway(direct=tools),
                 public_output_protection=scope,
             ) as reopened:
                 assert await reopened.store.get_thread(thread.thread_id) == frame_history.thread
@@ -146,7 +149,9 @@ async def test_truncated_tool_call_rejection_crosses_protocol_sdk_and_ui(tmp_pat
                     api_key="fixture-key",
                     transport=httpx.MockTransport(lambda _: response(streams.pop(0))),
                 ) as provider,
-                AgentRuntime(store, provider, tools, public_output_protection=scope) as runtime,
+                AgentRuntime(
+                    store, provider, ToolGateway(direct=tools), public_output_protection=scope
+                ) as runtime,
             ):
                 service = AgentApplicationService(
                     runtime, store, SQLiteProtocolRequestStore(store.path)

@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models.config import ChatCapabilities
@@ -202,7 +203,7 @@ async def test_stream_diagnostic_persists_and_replays_without_model_retry(
         config(max_attempts=3, capabilities=ChatCapabilities(parallel_tool_calls=False)),
         transport=httpx.MockTransport(lambda request: response(wire)),
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "调查登录链", request_id="stream-check")
     assert turn.status == "failed" and turn.model_steps == 1

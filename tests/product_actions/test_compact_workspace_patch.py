@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import (
@@ -168,9 +169,8 @@ async def compact_product(tmp_path):
             async with AgentRuntime(
                 sessions,
                 provider,
-                trusted_actions=composition.gateway,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                scoped_tools=tools,
             ) as runtime:
                 yield root, runtime, provider, composition
         finally:

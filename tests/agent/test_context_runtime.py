@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context import ContextEngine, ContextFragment, ContextFragmentKind, ContextLimits
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
@@ -70,7 +71,7 @@ async def test_each_model_step_has_one_context_record(tmp_path: Path) -> None:
     async with AgentRuntime(
         store,
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         context=engine(
             ContextFragment(
                 kind=ContextFragmentKind.USER_INSTRUCTION,

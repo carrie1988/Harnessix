@@ -11,6 +11,7 @@ import pytest
 from openai import APIConnectionError, APIStatusError, APITimeoutError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models import _provider_io
@@ -358,7 +359,7 @@ async def test_native_session_reopen_and_replay_keep_diagnostic_and_usage(tmp_pa
     async with OpenAIChatProvider(
         config(max_attempts=1), api_key=CANARY, transport=httpx.MockTransport(handle)
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "离线诊断", request_id="r")
     assert turn.status == "failed" and turn.error.code == "provider_transport"

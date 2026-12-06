@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.contracts import ArtifactToolResult
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.models.scripted import ScriptedProvider
@@ -43,7 +44,7 @@ async def main():
         async with AgentRuntime(
             session,
             ScriptedProvider([step(tool, **args), answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
             fault=crash,
         ) as runtime:

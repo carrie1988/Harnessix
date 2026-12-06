@@ -9,6 +9,7 @@ import httpx2
 import pytest
 
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
@@ -75,7 +76,7 @@ async def test_terminal_retry_switches_real_adapter_without_replaying_tool(
 
     source_provider = _provider(source_kind, source_handler)
     async with source_provider:
-        async with AgentRuntime(store, source_provider, tools) as runtime:
+        async with AgentRuntime(store, source_provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             source = await runtime.run_turn(thread.thread_id, "读取后继续任务", request_id="source")
 
@@ -97,7 +98,7 @@ async def test_terminal_retry_switches_real_adapter_without_replaying_tool(
 
     retry_provider = _provider(retry_kind, retry_handler)
     async with retry_provider:
-        async with AgentRuntime(store, retry_provider, tools) as runtime:
+        async with AgentRuntime(store, retry_provider, ToolGateway(direct=tools)) as runtime:
             retried = await runtime.retry_turn(
                 thread.thread_id,
                 source.turn_id,

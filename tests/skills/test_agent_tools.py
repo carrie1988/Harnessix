@@ -12,6 +12,7 @@ import pytest
 from pydantic import JsonValue
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ToolDescriptor, utc_now
@@ -284,7 +285,9 @@ async def test_agent_runtime_runs_concurrent_skill_calls_through_prepare(
     for item in harness(tmp_path, workspace, ("user", root)):
         provider = ScriptedProvider([step, answer("done")])
         store = SQLiteSessionStore(tmp_path / "session.db")
-        async with AgentRuntime(store, provider, trusted_actions=item.skills.gateway) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(governed=item.skills.gateway)
+        ) as runtime:
             thread = await runtime.create_thread(str(workspace))
             turn = await runtime.run_turn(thread.thread_id, "go", request_id="skill")
 

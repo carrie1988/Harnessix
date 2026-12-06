@@ -10,6 +10,7 @@ import pytest
 from openai import APIConnectionError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models._chat_errors import ChatProtocolError, ChatProtocolReason, diagnostic_failure
@@ -241,7 +242,7 @@ async def test_sdk_failed_attempt_diagnostic_persists_and_replays_without_execut
         async with OpenAIChatProvider(
             config(max_attempts=3), transport=httpx.MockTransport(handle)
         ) as provider:
-            async with AgentRuntime(store, provider, tools) as runtime:
+            async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
                 thread = await runtime.create_thread(str(tmp_path))
                 turn = await runtime.run_turn(thread.thread_id, "协议失败诊断", request_id="r")
     if scenario in {"unknown_tool", "second_tool_invalid", "bad_json", *NAMELESS}:

@@ -17,6 +17,7 @@ from evalkit.harbor import import_harbor_job
 from evalkit.steps import Step, StepTrace
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
@@ -92,7 +93,7 @@ async def test_turn_becomes_generation_and_tool_steps(tmp_path: Path) -> None:
     store = SQLiteSessionStore(database)
     tools = RecordingTools()
     provider = ScriptedProvider([attempt(1, tool_step("test.read")), attempt(2, answer("done"))])
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         service = AgentApplicationService(runtime, store, SQLiteProtocolRequestStore(store.path))
         async with AgentClient(InProcessAgentTransport(AgentProtocolServer(service))) as client:
             receipt = await drive_protocol_trial(
@@ -133,7 +134,7 @@ async def _protocol_turn(tmp_path: Path) -> tuple[dict, list[PublicEvent], Path]
     store = SQLiteSessionStore(database)
     provider = ScriptedProvider([attempt(1, tool_step("test.read")), attempt(2, answer("done"))])
     events: list[PublicEvent] = []
-    async with AgentRuntime(store, provider, RecordingTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=RecordingTools())) as runtime:
         service = AgentApplicationService(runtime, store, SQLiteProtocolRequestStore(store.path))
         async with AgentClient(InProcessAgentTransport(AgentProtocolServer(service))) as client:
             receipt = await drive_protocol_trial(

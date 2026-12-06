@@ -32,6 +32,7 @@ from harnessix.agent.completion_guard import (
 from harnessix.agent.reply_shape import reply_shape
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.domain.errors import KernelError
@@ -523,7 +524,10 @@ async def test_runtime_keeps_a_degenerating_model_working(tmp_path: Path) -> Non
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, RecordingTools(), options=RuntimeOptions(completion_guard=True)
+        store,
+        provider,
+        ToolGateway(direct=RecordingTools()),
+        options=RuntimeOptions(completion_guard=True),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(

@@ -12,6 +12,7 @@ import httpx2
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.domain.usage import ModelUsageObserved
@@ -487,7 +488,9 @@ async def test_failed_finish_preserves_totals_without_tool_dispatch(
     async with AnthropicProvider(
         config(), transport=httpx2.MockTransport(lambda _: response(WireStream(parts)))
     ) as provider:
-        async with AgentRuntime(SQLiteSessionStore(tmp_path / "s.db"), provider, tools) as runtime:
+        async with AgentRuntime(
+            SQLiteSessionStore(tmp_path / "s.db"), provider, ToolGateway(direct=tools)
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     assert turn.status == TurnStatus.FAILED and tools.calls == []
@@ -507,7 +510,7 @@ async def test_kernel_cross_provider_resume_pairing_and_replay(
         return response(WireStream(tool_frames() if len(requests) == 1 else text_frames()))
 
     async with AnthropicProvider(config(), transport=httpx2.MockTransport(handle)) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
                 thread.thread_id,
@@ -521,7 +524,7 @@ async def test_kernel_cross_provider_resume_pairing_and_replay(
             i.content for i in turn.items if isinstance(i.content, ApprovalRequestContent)
         )
         async with AnthropicProvider(config(), transport=httpx2.MockTransport(handle)) as provider:
-            async with AgentRuntime(store, provider, tools) as runtime:
+            async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
                 await runtime.reply_approval(
                     thread.thread_id,
                     turn.turn_id,
@@ -545,7 +548,7 @@ async def test_kernel_cross_provider_resume_pairing_and_replay(
         OpenAIChatConfig(model="test", api_key_env="HARNESSIX_TEST_ANTHROPIC_KEY"),
         transport=httpx.MockTransport(openai_handle),
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             next_turn = await runtime.run_turn(thread.thread_id, "总结", request_id="next")
             assert next_turn.status == TurnStatus.COMPLETED
     assert len(tools.calls) == 1 and len(seen_openai) == 1
@@ -605,7 +608,7 @@ async def test_switch_provider_at_durable_approval_boundary(tmp_path: Path) -> N
     async with AnthropicProvider(
         config(), transport=httpx2.MockTransport(lambda _: response(WireStream(tool_frames())))
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "读取", request_id="r")
     checkpoint = next(
@@ -617,7 +620,7 @@ async def test_switch_provider_at_durable_approval_boundary(tmp_path: Path) -> N
             lambda _: openai_wire.response(openai_wire.WireStream(openai_wire.text_frames()))
         ),
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             await runtime.reply_approval(
                 thread.thread_id,
                 turn.turn_id,

@@ -13,6 +13,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.domain.usage import ModelUsageObserved, UsageObservation
@@ -406,7 +407,7 @@ async def test_bounded_thinking_accounts_full_usage_without_publishing_reasoning
         config(enable_thinking=True, thinking_budget=1024, max_output_tokens=4096, max_attempts=1),
         transport=httpx.MockTransport(handle),
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "任务", request_id="bounded-thinking")
 
@@ -449,7 +450,7 @@ async def test_thinking_tool_proposal_keeps_full_usage_before_hard_budget_dispat
         config(enable_thinking=True, thinking_budget=1024, max_output_tokens=4096, max_attempts=1),
         transport=httpx.MockTransport(handle),
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
                 thread.thread_id,
@@ -612,7 +613,7 @@ async def test_kernel_tool_loop_pairing_usage_and_replay(tmp_path: Path) -> None
     store = SQLiteSessionStore(tmp_path / "session.db")
     tools = RecordingTools()
     async with OpenAIChatProvider(config(), transport=httpx.MockTransport(handle)) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
                 thread.thread_id,
@@ -650,7 +651,9 @@ async def test_failed_finish_records_known_usage_without_executing_tools(tmp_pat
     async with OpenAIChatProvider(
         config(), transport=httpx.MockTransport(lambda _: response(wire))
     ) as provider:
-        async with AgentRuntime(SQLiteSessionStore(tmp_path / "s.db"), provider, tools) as runtime:
+        async with AgentRuntime(
+            SQLiteSessionStore(tmp_path / "s.db"), provider, ToolGateway(direct=tools)
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     assert turn.status == TurnStatus.FAILED
@@ -671,7 +674,9 @@ async def test_truncated_tool_call_is_rejected_and_turn_continues(
         config(repair_tool_arguments=repair),
         transport=httpx.MockTransport(lambda _: response(wires.pop(0))),
     ) as provider:
-        async with AgentRuntime(SQLiteSessionStore(tmp_path / "s.db"), provider, tools) as runtime:
+        async with AgentRuntime(
+            SQLiteSessionStore(tmp_path / "s.db"), provider, ToolGateway(direct=tools)
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
             events = await runtime.store.events(thread.thread_id)
@@ -864,7 +869,7 @@ async def test_approval_restart_with_real_adapter(tmp_path: Path) -> None:
 
     for restart in (False, True):
         async with OpenAIChatProvider(config(), transport=httpx.MockTransport(handle)) as provider:
-            async with AgentRuntime(store, provider, tools) as runtime:
+            async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
                 if not restart:
                     thread = await runtime.create_thread(str(tmp_path))
                     turn = await runtime.run_turn(thread.thread_id, "读取", request_id="r")

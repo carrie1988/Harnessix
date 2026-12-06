@@ -14,6 +14,7 @@ from textual.app import App
 from textual.widgets import Input, RichLog, Static
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.scripted import ScriptedProvider
@@ -57,7 +58,7 @@ async def test_a_new_approval_opens_by_itself_once(
     requests = SQLiteProtocolRequestStore(sessions.path)
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("审批后完成")])
-    async with AgentRuntime(sessions, provider, tools) as runtime:
+    async with AgentRuntime(sessions, provider, ToolGateway(direct=tools)) as runtime:
 
         def transport() -> InProcessAgentTransport:
             return InProcessAgentTransport(
@@ -257,7 +258,7 @@ async def test_ctrl_q_really_exits(tmp_path: Path) -> None:
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     requests = SQLiteProtocolRequestStore(sessions.path)
     async with AgentRuntime(
-        sessions, ScriptedProvider([answer("好")]), RecordingTools()
+        sessions, ScriptedProvider([answer("好")]), ToolGateway(direct=RecordingTools())
     ) as runtime:
 
         def transport() -> InProcessAgentTransport:

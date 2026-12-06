@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
@@ -72,14 +73,14 @@ async def test_fork_inherits_history_without_replaying_completed_tool_effects(
     store = SQLiteSessionStore(tmp_path / "session.sqlite")
     source_tools = RecordingTools()
     source_provider = ScriptedProvider([tool_step("test.read"), answer("源任务完成")])
-    async with AgentRuntime(store, source_provider, source_tools) as runtime:
+    async with AgentRuntime(store, source_provider, ToolGateway(direct=source_tools)) as runtime:
         source = await runtime.create_thread(str(tmp_path))
         source_turn = await runtime.run_turn(source.thread_id, "读取并分析", request_id="source")
     assert len(source_tools.calls) == 1
 
     child_provider = FakeProvider("分支继续完成")
     child_tools = RecordingTools()
-    async with AgentRuntime(store, child_provider, child_tools) as runtime:
+    async with AgentRuntime(store, child_provider, ToolGateway(direct=child_tools)) as runtime:
         child = await runtime.fork_thread(source.thread_id, request_id="fork-safe")
         repeated = await runtime.fork_thread(source.thread_id, request_id="fork-safe")
         assert repeated == child
@@ -134,7 +135,7 @@ async def test_nested_fork_keeps_original_artifact_owner_and_inherited_history(
         async with AgentRuntime(
             store,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             child = await runtime.fork_thread(source.thread_id, request_id="artifact-fork")

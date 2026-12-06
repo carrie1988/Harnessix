@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.compaction import plan_compaction, validate_compaction
 from harnessix.context.compaction_contracts import CompactionPlan, CompactionSummary
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
@@ -46,7 +47,7 @@ async def test_real_file_session_plan_reopen_replay_and_both_provider_mappings(t
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([step("read_file", path="main.py"), answer("已读取源文件。")])
     async with CodingToolRuntime(root) as tools:
-        async with AgentRuntime(store, provider, scoped_tools=tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "读取解析器", request_id="inspect")
             assert turn.status == TurnStatus.COMPLETED, turn.error

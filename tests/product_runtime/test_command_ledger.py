@@ -11,6 +11,7 @@ from pydantic import JsonValue
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.step_notices import step_notice_item_id
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor, utc_now
 from harnessix.models.contracts import (
@@ -27,6 +28,7 @@ from harnessix.product_runtime.command_ledger import (
     CommandLedgerNotices,
 )
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import (
     Budget,
     CompactionWindow,
@@ -450,7 +452,9 @@ class ScriptedTools:
             for name in (SHELL, "apply_patch_batch")
         )
 
-    async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
+    async def execute_scoped(
+        self, call: ToolCallContent, scope: ToolExecutionScope, cancel: CancelToken
+    ) -> ToolResultContent:
         cancel.checkpoint()
         return ToolResultContent(call_id=call.call_id, **self.results.pop(0))
 
@@ -486,7 +490,10 @@ async def test_runtime_tells_the_model_which_patch_came_before_the_failure(
     tools = ScriptedTools(exit_result(), patch_result(transaction), exit_result(1))
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, tools, step_notices=CommandLedgerNotices(rollback_available=True)
+        store,
+        provider,
+        ToolGateway(direct=tools),
+        step_notices=CommandLedgerNotices(rollback_available=True),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="regress")
@@ -510,7 +517,7 @@ async def test_runtime_keeps_the_ledger_across_a_restart(tmp_path: Path) -> None
     async with AgentRuntime(
         SQLiteSessionStore(store_path),
         first,
-        ScriptedTools(exit_result()),
+        ToolGateway(direct=ScriptedTools(exit_result())),
         step_notices=CommandLedgerNotices(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -526,7 +533,7 @@ async def test_runtime_keeps_the_ledger_across_a_restart(tmp_path: Path) -> None
     async with AgentRuntime(
         SQLiteSessionStore(store_path),
         second,
-        ScriptedTools(patch_result(uuid4()), exit_result(1)),
+        ToolGateway(direct=ScriptedTools(patch_result(uuid4()), exit_result(1))),
         step_notices=CommandLedgerNotices(),
     ) as runtime:
         await runtime.run_turn(thread.thread_id, "now change it", request_id="two")

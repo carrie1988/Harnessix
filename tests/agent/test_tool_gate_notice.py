@@ -8,6 +8,7 @@ import pytest
 
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models._chat_mapping import build_request
 from harnessix.models.config import OpenAIChatConfig
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -38,7 +39,7 @@ async def test_runtime_passes_the_view_notice_to_the_request(tmp_path):
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         model_tool_view=NoticeView(NOTICE),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -53,7 +54,7 @@ async def test_invalid_view_notice_is_rejected(tmp_path, notice):
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         model_tool_view=NoticeView(notice),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -59,7 +60,9 @@ async def test_approval_crash_boundaries(
             process.kill()
             await process.wait()
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, ApprovalCountingTool(counter)) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=ApprovalCountingTool(counter))
+    ) as runtime:
         turn = (await store.get_thread(thread.thread_id)).turns[-1]
         assert (int(counter.read_text(encoding="utf-8")) if counter.exists() else 0) == count
         assert provider.requests == []

@@ -9,6 +9,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -62,7 +63,7 @@ async def test_controller_approval_uses_evidence_and_one_prepared_command(
     requests = SQLiteProtocolRequestStore(sessions.path)
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("审批后完成")])
-    async with AgentRuntime(sessions, provider, tools) as runtime:
+    async with AgentRuntime(sessions, provider, ToolGateway(direct=tools)) as runtime:
 
         def transport() -> InProcessAgentTransport:
             return InProcessAgentTransport(
@@ -150,7 +151,7 @@ async def test_session_rule_auto_approves_only_identical_calls(tmp_path: Path) -
             answer("完成"),
         ]
     )
-    async with AgentRuntime(sessions, provider, tools) as runtime:
+    async with AgentRuntime(sessions, provider, ToolGateway(direct=tools)) as runtime:
 
         def transport() -> InProcessAgentTransport:
             return InProcessAgentTransport(

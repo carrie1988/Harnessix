@@ -12,6 +12,7 @@ import pytest
 from pydantic import BaseModel
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.delivery.trusted_action import resolve_workspace_patch
@@ -148,7 +149,7 @@ async def test_plan_callback_errors_never_leak_across_public_surfaces(
     }
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gateway, observability=observer
+            store, provider, ToolGateway(governed=gateway), observability=observer
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(thread.thread_id, "验证计划拒绝", request_id="plan-error")

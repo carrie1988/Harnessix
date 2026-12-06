@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.execution.store import SQLiteExecutionPlanStore
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -192,7 +193,7 @@ async def test_host_server_tools_wait_for_approval_and_run_after_it(tmp_path: Pa
 
         provider = ScriptedProvider([step, answer("done")])
         store = SQLiteSessionStore(tmp_path / "session.db")
-        async with AgentRuntime(store, provider, trusted_actions=gateway) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(governed=gateway)) as runtime:
             thread = await runtime.create_thread(str(workspace))
             turn = await runtime.run_turn(thread.thread_id, "go", request_id="mcp")
             assert turn.status is TurnStatus.WAITING_APPROVAL

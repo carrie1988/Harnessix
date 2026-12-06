@@ -15,6 +15,7 @@ from harnessix.agent.step_notices import (
     step_notice_item_id,
     step_notice_text,
 )
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import utc_now
 from harnessix.models._history import messages_for
 from harnessix.models.contracts import (
@@ -144,7 +145,9 @@ async def test_runtime_appends_the_notice_after_the_tool_results(tmp_path: Path)
     provider = ScriptedProvider([tool_step("test.read"), answer("done")])
     store = SQLiteSessionStore(tmp_path / "session.db")
     source = FixedSource()
-    async with AgentRuntime(store, provider, RecordingTools(), step_notices=source) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=RecordingTools()), step_notices=source
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id="notice")
 
@@ -173,7 +176,9 @@ async def test_runtime_places_one_notice_after_all_results_of_the_step(tmp_path:
     provider = ScriptedProvider([tool_step("test.read", "test.read"), answer("done")])
     store = SQLiteSessionStore(tmp_path / "session.db")
     source = FixedSource()
-    async with AgentRuntime(store, provider, RecordingTools(), step_notices=source) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=RecordingTools()), step_notices=source
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         await runtime.run_turn(thread.thread_id, "fix the bug", request_id="group")
 
@@ -207,7 +212,7 @@ async def test_runtime_notices_a_step_that_ends_with_a_plan_update(tmp_path: Pat
     async with AgentRuntime(
         store,
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         options=RuntimeOptions(planning_enabled=True),
         step_notices=FixedSource(),
     ) as runtime:
@@ -227,7 +232,9 @@ async def test_runtime_without_a_fact_or_a_source_adds_nothing(tmp_path: Path) -
     for name, source in (("silent", FixedSource(None)), ("absent", None)):
         provider = ScriptedProvider([tool_step("test.read"), answer("done")])
         store = SQLiteSessionStore(tmp_path / f"{name}.db")
-        async with AgentRuntime(store, provider, RecordingTools(), step_notices=source) as runtime:
+        async with AgentRuntime(
+            store, provider, ToolGateway(direct=RecordingTools()), step_notices=source
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             completed = await runtime.run_turn(thread.thread_id, "fix the bug", request_id=name)
 
@@ -243,7 +250,9 @@ async def test_runtime_does_not_notice_a_reply_without_tool_calls(tmp_path: Path
     provider = ScriptedProvider([answer("nothing to do")])
     store = SQLiteSessionStore(tmp_path / "session.db")
     source = FixedSource()
-    async with AgentRuntime(store, provider, RecordingTools(), step_notices=source) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=RecordingTools()), step_notices=source
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         completed = await runtime.run_turn(thread.thread_id, "hello", request_id="text")
 

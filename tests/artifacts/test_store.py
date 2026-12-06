@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import ArtifactPolicy, ArtifactToolResult
 from harnessix.artifacts.sqlite import SQLiteArtifactStore, records
@@ -95,7 +96,7 @@ async def test_count_quotas_archive_the_first_result_and_omit_the_next(tmp_path,
         async with AgentRuntime(
             store,
             ScriptedProvider([step(), step(), answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
@@ -120,7 +121,7 @@ async def _archive_every_step(tmp_path, *, steps: int, matches: int):
         async with AgentRuntime(
             store,
             ScriptedProvider([step() for _ in range(steps)] + [answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
@@ -154,7 +155,10 @@ async def test_concurrent_publish_cannot_overdraw_global_quota(tmp_path):
     artifacts = SQLiteArtifactStore(store, policy=ArtifactPolicy(max_manifests=1))
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         async with AgentRuntime(
-            store, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=artifacts
+            store,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
         ) as runtime:
             threads = [await runtime.create_thread(str(tools.workspace_root)) for _ in range(2)]
             turns = await asyncio.gather(

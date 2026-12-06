@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from typing import cast
 
 from harnessix.agent.planning import planning_tool_descriptor
-from harnessix.agent.ports import ScopedToolRuntime
+from harnessix.agent.ports import DirectToolSource
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
@@ -33,7 +33,6 @@ from harnessix.thread.models import (
 def validate_runtime_switches(
     max_parallel_tools: int,
     questions_enabled: bool,
-    tool_runtimes: tuple[object | None, object | None],
     context_runtimes: tuple[object | None, object | None],
     compaction_runtimes: tuple[object | None, object | None],
 ) -> None:
@@ -42,30 +41,26 @@ def validate_runtime_switches(
     按以下顺序核对，遇到第一条不满足即抛错，不做部分配置：
     1. `max_parallel_tools`必须是`int`本类（`bool`也拒绝），且在 1 到 16 之间（含两端）；
     2. `questions_enabled`必须是`bool`本类；
-    3. 旧工具入口与带执行范围的工具入口不能同时配置；
-    4. 同步与异步Context Planner不能同时配置；
-    5. 自动压缩配置与摘要Provider必须同时提供或同时不提供。
+    3. 同步与异步Context Planner不能同时配置；
+    4. 自动压缩配置与摘要Provider必须同时提供或同时不提供。
 
     Args:
         max_parallel_tools: 一步内并行执行的只读工具调用上限，单位是调用个数
             （`RuntimeOptions.max_parallel_tools`）。
         questions_enabled: 是否注册内置`ask_user`工具（`RuntimeOptions.questions_enabled`）。
-        tool_runtimes: `(tools, scoped_tools)`，即旧工具入口与带执行范围的工具入口；未配置的为None。
         context_runtimes: `(context, async_context)`，即同步与异步Context Planner；未配置的为None。
         compaction_runtimes: `(compaction, summary_provider)`，即自动压缩配置与摘要Provider；
             未配置的为None。
 
     Raises:
         KernelError: 依次为`tool_concurrency_invalid`、`question_runtime_invalid`、
-            `tool_runtime_conflict`、`context_runtime_conflict`、`compaction_runtime_incomplete`。
+            `context_runtime_conflict`、`compaction_runtime_incomplete`。
     """
 
     if type(max_parallel_tools) is not int or not 1 <= max_parallel_tools <= 16:
         raise KernelError("tool_concurrency_invalid", "并行工具上限必须在1到16之间")
     if type(questions_enabled) is not bool:
         raise KernelError("question_runtime_invalid", "提问能力开关必须是布尔值")
-    if all(item is not None for item in tool_runtimes):
-        raise KernelError("tool_runtime_conflict", "旧工具入口与 Scoped 入口不能同时配置")
     if all(item is not None for item in context_runtimes):
         raise KernelError("context_runtime_conflict", "同步与异步 Context 入口不能同时配置")
     if (compaction_runtimes[0] is None) != (compaction_runtimes[1] is None):
@@ -128,23 +123,23 @@ def select_artifact_verifier(
 def require_matching_artifact_publisher(
     artifacts: ArtifactPublisher | None,
     store: SessionStore,
-    scoped_tools: ScopedToolRuntime | None,
+    direct_tools: DirectToolSource | None,
 ) -> None:
-    """核对Artifact发布器绑定的是同一个Session，且配置了带执行范围的工具入口。
+    """核对Artifact发布器绑定的是同一个Session，且配置了工具网关的直接层。
 
-    只有带执行范围的入口才能返回Artifact载荷；发布器绑定别的Session时，正文与结果会落在两个账本里。
+    只有直接层能返回Artifact载荷；发布器绑定别的Session时，正文与结果会落在两个账本里。
 
     Args:
         artifacts: Artifact发布器；None表示未配置，直接通过。
         store: `AgentRuntime`使用的Session Store。
-        scoped_tools: 带执行范围的工具入口；None表示未配置。
+        direct_tools: 工具网关直接层的工具来源；None表示未配置。
 
     Raises:
         KernelError: `artifact_store_mismatch`，配置了发布器而以上任一条不满足。
     """
-    if artifacts is not None and (artifacts.session is not store or scoped_tools is None):
+    if artifacts is not None and (artifacts.session is not store or direct_tools is None):
         raise KernelError(
-            "artifact_store_mismatch", "Artifact 发布器必须绑定同一 Session 和 Scoped 入口"
+            "artifact_store_mismatch", "Artifact 发布器必须绑定同一 Session，并配置工具网关的直接层"
         )
 
 
@@ -190,23 +185,23 @@ def builtin_tool_definitions(
 
 
 def resolve_artifact_access(
-    artifact_access: ArtifactAccessScope | None, scoped_tools: ScopedToolRuntime | None
+    artifact_access: ArtifactAccessScope | None, direct_tools: DirectToolSource | None
 ) -> ArtifactAccessScope | None:
-    """返回当前Workspace的Artifact访问能力：显式传入的优先，否则取实现了该能力的Scoped入口。
+    """返回当前Workspace的Artifact访问能力：显式传入的优先，否则取实现了该能力的直接层来源。
 
     Args:
         artifact_access: 宿主显式传入的访问能力；None表示未传入。
-        scoped_tools: 带执行范围的工具入口；它实现了`ArtifactAccessScope`（运行时`isinstance`
-            判断）时才会被采用。
+        direct_tools: 工具网关直接层的工具来源；它实现了`ArtifactAccessScope`（运行时
+            `isinstance`判断）时才会被采用。
 
     Returns:
-        显式传入的`artifact_access`；没有时为实现了该能力的`scoped_tools`；两者都没有时为None，
+        显式传入的`artifact_access`；没有时为实现了该能力的`direct_tools`；两者都没有时为None，
         此时模型历史出现Artifact引用会以`context_artifact_scope_required`失败。
     """
     return artifact_access or next(
         (
             cast(ArtifactAccessScope, access)
-            for access in (scoped_tools,)
+            for access in (direct_tools,)
             if isinstance(access, ArtifactAccessScope)
         ),
         None,

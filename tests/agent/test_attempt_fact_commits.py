@@ -16,6 +16,7 @@ import pytest
 
 from harnessix.agent import attempt_fact_commits
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.usage import (
     ModelAttemptFinished,
@@ -74,7 +75,7 @@ async def _run(tmp_path: Path, script, *, merged: bool, monkeypatch) -> _Run:  #
             patch.setattr(attempt_fact_commits, "holds", lambda event: False)
         store = RecordingStore(tmp_path / ("merged.db" if merged else "separate.db"))
         provider = ScriptedProvider(script)
-        async with AgentRuntime(store, provider, RecordingTools()) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=RecordingTools())) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             try:
                 turn = await runtime.run_turn(thread.thread_id, "任务", request_id="d3")

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.contracts import (
     ProviderEvent,
@@ -65,7 +66,7 @@ async def test_agent_runtime_uses_gateway_for_approval_execution_and_result(
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([action_step(), answer("完成")])
 
-    async with AgentRuntime(store, provider, trusted_actions=gateway) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(governed=gateway)) as runtime:
         thread = await runtime.create_thread(str(root))
         waiting = await runtime.run_turn(thread.thread_id, "修改文件", request_id="action")
         request = approval(waiting)
@@ -122,7 +123,7 @@ async def test_runtime_recovers_router_first_approval_crash_without_second_promp
     async with AgentRuntime(
         store,
         provider,
-        trusted_actions=first_gateway,
+        ToolGateway(governed=first_gateway),
         fault=fault,
     ) as runtime:
         thread = await runtime.create_thread(str(root))
@@ -148,7 +149,7 @@ async def test_runtime_recovers_router_first_approval_crash_without_second_promp
     async with AgentRuntime(
         store,
         resumed_provider,
-        trusted_actions=second_gateway,
+        ToolGateway(governed=second_gateway),
     ) as runtime:
         recovered = (await store.get_thread(thread.thread_id)).turns[-1]
         recovered_approval = approval(recovered)

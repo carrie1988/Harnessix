@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import TurnCancelled
 from harnessix.domain.errors import AgentFailure
 from harnessix.domain.models import EffectClass
@@ -110,7 +111,7 @@ async def test_unknown_group_preserves_registered_write_approval_without_executi
             config(max_attempts=3, capabilities=ChatCapabilities(parallel_tool_calls=True)),
             transport=httpx.MockTransport(handle),
         ) as provider:
-            async with AgentRuntime(store, provider, trusted_actions=gateway) as runtime:
+            async with AgentRuntime(store, provider, ToolGateway(governed=gateway)) as runtime:
                 thread = await runtime.create_thread(str(root))
                 turn = await runtime.run_turn(thread.thread_id, "未知工具边界", request_id="r")
     assert turn.status is TurnStatus.WAITING_APPROVAL and turn.error is None, turn.error
@@ -163,7 +164,7 @@ async def test_normalized_unknown_error_can_be_corrected_only_by_a_new_registere
     tools = RecordingTools()
     provider = ScriptedProvider([rejected_step(), tool_step("test.read"), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "纠正未登记调用", request_id="r")
     results = [item.content for item in turn.items if isinstance(item.content, ToolResultContent)]
@@ -203,7 +204,7 @@ async def test_normalized_unknown_calls_consume_original_step_budget(tmp_path, m
     provider = ScriptedProvider([rejected_step()] * 3)
     tools = RecordingTools()
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
@@ -236,7 +237,9 @@ async def test_cancel_after_normalized_rejection_does_not_request_correction_or_
     provider = ScriptedProvider([rejected_step(), tool_step("test.read"), answer()])
     tools = RecordingTools()
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools, fault=cancel_after_result) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=tools), fault=cancel_after_result
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "拒绝后取消", request_id="r")
     assert turn.status is TurnStatus.CANCELLED

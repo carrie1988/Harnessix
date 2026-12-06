@@ -17,6 +17,7 @@ from harnessix.agent.request_notes import (
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.tool_catalog import ToolCatalog
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ToolDescriptor
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_runtime.wrap_up import WRAP_UP_STEER, WrapUpToolView
@@ -118,7 +119,7 @@ async def test_every_selection_of_a_product_turn_equals_the_deep_copy_path(
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "s.db"),
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         model_tool_view=WrapUpToolView(),
         options=RuntimeOptions(history_notes=True),
     ) as runtime:

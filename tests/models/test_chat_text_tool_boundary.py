@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models._history import tool_alias
@@ -146,7 +147,7 @@ async def test_completed_text_turn_reopens_without_creating_tool_effects(
     async with OpenAIChatProvider(
         config(max_attempts=3), transport=httpx.MockTransport(handle)
     ) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "验证正文边界", request_id="text-only")
     assert turn.status == "completed" and turn.error is None

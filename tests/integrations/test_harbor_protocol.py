@@ -15,6 +15,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -83,7 +84,7 @@ async def test_approval_policy_answers_only_what_it_allows(tmp_path: Path, appro
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("done")])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         service = AgentApplicationService(runtime, store, SQLiteProtocolRequestStore(store.path))
         client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
         async with client:

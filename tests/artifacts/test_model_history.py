@@ -11,6 +11,7 @@ import pytest
 
 from harnessix.agent import compaction_runner
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts import batch_verify
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import ArtifactRef, ArtifactToolResult
@@ -80,7 +81,7 @@ async def test_real_search_reduction_page_replay_context_and_both_provider_mappi
         async with AgentRuntime(
             store,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
             context=context,
             observability=observer,
@@ -346,7 +347,7 @@ async def test_reduction_requires_actual_coverage_not_just_complete_manifest(tmp
         async with AgentRuntime(
             store,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
             tool_result_view_policy=ToolResultViewPolicy(max_inline_utf8_bytes=2048),
         ) as runtime:
@@ -430,7 +431,7 @@ async def test_glob_omits_only_archived_paths_and_preserves_search_statistics(
         async with AgentRuntime(
             store,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
             tool_result_view_policy=ToolResultViewPolicy(max_inline_utf8_bytes=2048),
         ) as runtime:

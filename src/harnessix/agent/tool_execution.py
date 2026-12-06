@@ -858,11 +858,11 @@ class ToolCallExecutor:
     ) -> ToolResultContent | ArtifactToolResult:
         """把一个调用分派到对应的执行入口，返回执行入口给出的原始结果。
 
-        分派规则：工具未注册时返回无执行权的拒绝结果（`unknown_tool`）；调用属于Trusted Action时
-        核对契约后交给其协调器；工具登记的效果不是`READ_ONLY`时返回`tool_not_enabled`失败结果
-        （当前内核切片不开放通用写工具）；只读工具核对契约后，经带执行范围的入口
-        （`ScopedToolRuntime.execute_scoped`）或旧入口（`ToolRuntime.execute`）执行。执行入口收到的
-        是调用的深拷贝。只读工具执行前后各经过`runtime.before_tool`与`runtime.after_tool`故障注入点。
+        分派规则：工具未注册时返回无执行权的拒绝结果（`unknown_tool`）；调用属于工具网关的受管层
+        （Trusted Action）时核对契约后交给其协调器；工具登记的效果不是`READ_ONLY`时返回
+        `tool_not_enabled`失败结果（有副作用的操作只能经受管层进入）；其余是直接层的只读工具，核对
+        契约、按持久调用建立执行范围后交给`DirectToolSource.execute_scoped`。执行入口收到的是调用的
+        深拷贝。只读工具执行前后各经过`runtime.before_tool`与`runtime.after_tool`故障注入点。
 
         Args:
             thread_id: 调用所在的 Thread。
@@ -875,8 +875,7 @@ class ToolCallExecutor:
             执行入口给出的原始结果，或未注册、未开放写工具时的拒绝或失败结果。
 
         Raises:
-            KernelError: `tool_contract_changed`；`artifact_scope_required`，旧入口返回了Artifact
-                载荷；执行入口抛出的错误原样抛出。
+            KernelError: `tool_contract_changed`；执行入口抛出的错误原样抛出。
             TurnCancelled: 执行期间Turn被取消。
         """
         definition = self._services.catalog.definitions.get(call.tool)
@@ -893,27 +892,17 @@ class ToolCallExecutor:
                 outcome="failed",
                 error=AgentFailure(code="tool_not_enabled", message="当前 Kernel 切片未开放写工具"),
             )
-        # 只读工具：核对契约，带执行范围的入口先按持久调用建立执行范围。
+        direct = self._services.direct_tools
+        if direct is None:
+            # 注册目录里的只读工具只来自直接层；没有直接层时这里不可达，仍按未注册拒绝。
+            return rejection_result(call.call_id)
+        # 直接层：核对契约，按持久调用建立执行范围。
         self._services.catalog.validate_contract(call)
-        scope = (
-            ToolExecutionScope.for_pending_call(
-                await self._services.store.get_thread(thread_id), turn_id, call
-            )
-            if self._services.scoped_tools is not None
-            else None
+        scope = ToolExecutionScope.for_pending_call(
+            await self._services.store.get_thread(thread_id), turn_id, call
         )
         token.checkpoint()
         self._services.fault("runtime.before_tool")
-        if self._services.scoped_tools is not None:
-            assert scope is not None
-            result = await token.run(
-                self._services.scoped_tools.execute_scoped(call.model_copy(deep=True), scope, token)
-            )
-        else:
-            result = await token.run(
-                self._services.legacy_tools.execute(call.model_copy(deep=True), token)
-            )
-            if isinstance(result, ArtifactToolResult):
-                raise KernelError("artifact_scope_required", "Artifact 只能由 Scoped 入口返回")
+        result = await token.run(direct.execute_scoped(call.model_copy(deep=True), scope, token))
         self._services.fault("runtime.after_tool")
         return result

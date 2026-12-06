@@ -9,6 +9,7 @@ import pytest
 
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import (
     ResponseCompleted,
@@ -55,7 +56,10 @@ async def run_required(tmp_path, provider, forced_tool, *, budget=None, tools=No
     tools = tools or RecordingTools()
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, tools, model_tool_view=RequiredUntilAccepted(forced_tool)
+        store,
+        provider,
+        ToolGateway(direct=tools),
+        model_tool_view=RequiredUntilAccepted(forced_tool),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
@@ -251,7 +255,10 @@ async def test_cancellation_preserves_only_closed_rejections(tmp_path, forced_to
     tools = RecordingTools()
     store = SQLiteSessionStore(tmp_path / "session.db")
     async with AgentRuntime(
-        store, provider, tools, model_tool_view=RequiredUntilAccepted(forced_tool)
+        store,
+        provider,
+        ToolGateway(direct=tools),
+        model_tool_view=RequiredUntilAccepted(forced_tool),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         task = asyncio.create_task(runtime.run_turn(thread.thread_id, "取消纠正", request_id="r"))

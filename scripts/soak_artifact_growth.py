@@ -19,6 +19,7 @@ from uuid import UUID, uuid4
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.contracts import (
     MAX_ARTIFACT_BYTES,
     ArtifactPolicy,
@@ -231,7 +232,7 @@ async def run_artifact_growth(
             )
             async with CodingToolRuntime(workspace, artifacts=artifacts) as tools:
                 async with AgentRuntime(
-                    session, provider, scoped_tools=tools, artifacts=artifacts
+                    session, provider, ToolGateway(direct=tools), artifacts=artifacts
                 ) as runtime:
                     before_db, before_wal = file_bytes(database), file_bytes(wal)
                     thread = await runtime.create_thread(str(tools.workspace_root))

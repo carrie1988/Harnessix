@@ -5,6 +5,7 @@ from pathlib import Path
 
 from harnessix.agent.compaction_summary_request import SHARED_PREFIX_SUMMARY_NOTE
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.compaction_contracts import CompactionPolicy
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
@@ -65,7 +66,11 @@ async def test_trigger_summaries_are_stamped_with_the_covered_main_step(tmp_path
         max_summary_output_tokens=256,
     )
     async with AgentRuntime(
-        store, main, RecordingTools(), compaction=config, summary_provider=summary
+        store,
+        main,
+        ToolGateway(direct=RecordingTools()),
+        compaction=config,
+        summary_provider=summary,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(

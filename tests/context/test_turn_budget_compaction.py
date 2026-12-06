@@ -8,6 +8,7 @@ import pytest
 import harnessix.context.compaction_projection as compaction_projection
 from harnessix.agent.model_input_budget import model_input_token_upper_bound
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent.turn_budget_compaction import (
     closing_reserve,
     pressure_policy,
@@ -124,7 +125,7 @@ def preflight_host(tmp_path: Path, *, config=None, tools=None, context=None, too
     host = AgentRuntime(
         SQLiteSessionStore(tmp_path / "unused-preflight.sqlite"),
         main,
-        tools or RecordingTools(),
+        ToolGateway(direct=tools or RecordingTools()),
         context=engine,
         compaction=config or budget_config(),
         summary_provider=summary,

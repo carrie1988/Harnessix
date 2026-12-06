@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 87
-code_revision: 354327944082bff612ce36542fc4f466ae98c517
+version: 88
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
@@ -12,6 +12,7 @@ modules:
   - models
   - tools
 related_adrs:
+  - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0097-typed-binary-publication-and-owner-protection.md
@@ -30,6 +31,7 @@ related_adrs:
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
+  - tests/agent/test_tool_gateway.py
   - tests/agent/test_tool_call_groups.py
   - tests/agent/test_planning_tool.py
   - tests/agent/test_planning_tool_recovery.py
@@ -60,6 +62,26 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：工具只经一个网关进入内核（ADR 0207）
+
+- `AgentRuntime`只有一个工具参数：第三个位置参数`tools`，类型是[`ToolGateway`](../../src/harnessix/agent/tool_gateway.py)。
+  网关分两层，层按来源决定，不按工具自报的风险：
+  - **直接层**（`ToolGateway.direct`，协议[`DirectToolSource`](../../src/harnessix/agent/ports.py)）：宿主可信的只读工具，
+    产品里是`CodingToolRuntime`的文件、搜索、Git与存档读取。内核按持久调用建立执行范围后直接执行，不建计划、
+    不写Action审计；登记为只读、不要求审批且声明支持并行的调用可以并行。直接层登记的非只读工具不向模型广告，
+    调用时以`tool_not_enabled`失败。
+  - **受管层**（`ToolGateway.governed`，协议`TrustedActionGateway`）：补丁、命令执行、Skill、MCP。Router先规划并
+    持久化计划，按策略审批或放行后执行并写审计链；结果未知时只能对账。内核把这些调用当作串行屏障。
+  - 两层的工具名不得重复（`duplicate_tool`）；两层都可以缺省，受管层缺省时直接层照常工作。内置工具
+    （`update_plan`、`ask_user`）不经网关。
+- 删除：旧入口`ToolRuntime`与`NoTools`、构造参数`scoped_tools`与`trusted_actions`、互斥检查
+  `tool_runtime_conflict`、内核里旧入口的分支（含`artifact_scope_required`）。`ScopedToolRuntime`改名
+  `DirectToolSource`，方法不变；`KernelServices`的`legacy_tools`与`scoped_tools`合并为`direct_tools`。
+- 不改变产品行为：产品的读取一直走带执行范围的入口，现在仍是同一条路径。每个直接层调用执行前都读一次
+  Thread来建立执行范围，所以一批并行读取开始执行的先后不固定，结果仍按调用顺序落账。
+- 本文较早章节里的`ToolRuntime`、`ScopedToolRuntime`、`tools=`/`scoped_tools=`/`trusted_actions=`，
+  现在分别对应直接层来源`DirectToolSource`与`ToolGateway(direct=..., governed=...)`。
 
 ## 当前增量：内核按生命周期拆成协作者，行为开关收进`RuntimeOptions`（ADR 0202）
 
@@ -545,7 +567,7 @@ flowchart LR
 - Client只能通过Runtime命令改变会话，不能直接修改`Thread`投影；
 - Provider只接收归一化`ModelRequest`，返回归一化`ProviderEvent`，没有Workspace权限；
 - Context负责预算内上下文选择和检查事实，Runtime决定何时准备及提交；
-- 普通Tool通过`ToolRuntime`或`ScopedToolRuntime`二选一注入；当前高风险Patch和Process经统一Trusted Action Gateway进入，保留的原Patch端口只服务兼容恢复；
+- 工具经一个`ToolGateway`注入（ADR 0207）：只读工具在直接层（`DirectToolSource`）由内核在执行范围内直接执行；补丁、命令执行、Skill与MCP在受管层（Trusted Action Gateway），经Router规划、审批、审计；
 - Session先保存`EventDraft`，再由Reducer生成权威投影；
 - Observability失败不能改变领域结果，敏感正文不进入低基数标签。
 
@@ -686,7 +708,7 @@ Item本身，不再深拷贝；逐Item的核对与序列化按内容指纹复用
 | `reply_question` | Client → Runtime | Question ID、Call ID、答案 | 精确匹配当前等待问题 | 过期/错配拒绝 | 相同事实幂等，不同答案冲突 | 只解除绑定问题 |
 | `reply_approval` | Client → Runtime | Approval ID、请求指纹、决定 | ID与原请求指纹匹配 | 过期、关闭、错配拒绝 | 相同决定幂等；不同决定冲突 | 授权仅限绑定Call |
 | `ModelProvider.stream` | Runtime → Adapter | `ModelRequest` → 事件流 | 历史已归一化 | 关闭流响应取消/超时；Provider错误分类 | Attempt身份稳定 | Provider无Workspace权限 |
-| `ScopedToolRuntime.execute_scoped` | Runtime → Tool | Call、Scope、Token → Result | Call已持久且状态为执行中 | 输出有界；异常转稳定Tool失败 | Scope绑定请求指纹；结果按Call关联 | Scope不是FS能力或Secret |
+| `DirectToolSource.execute_scoped` | Runtime → Tool | Call、Scope、Token → Result | Call已持久且状态为执行中 | 输出有界；异常转稳定Tool失败 | Scope绑定请求指纹；结果按Call关联 | Scope不是FS能力或Secret |
 | `ToolStepNoticeSource.step_notice` | Runtime → 产品来源 | Thread、当前Turn → 说明正文或`None` | 该步工具结果已全部落账 | 来源异常按Runtime错误结束Turn；不涉及IO | 只读持久事实，重放结论相同；每步至多调用一次 | 只是模型提示，不授予执行权限、不改写工具结果 |
 | `SessionStore.append` | Runtime → Store | EventDraft批次、期望序号 → Thread | Thread存在且序号一致 | 存储/投影错误关闭 | 单事务、严格顺序 | Store不替Runtime授权 |
 
@@ -699,7 +721,7 @@ sequenceDiagram
     participant S as SessionStore
     participant X as 可选ContextEngine
     participant M as ModelProvider
-    participant T as ToolRuntime
+    participant T as 直接层DirectToolSource
     C->>R: run_turn(request_id, user_input, budget)
     R->>S: append TurnStarted和用户Item
     R->>S: append PREPARING_CONTEXT

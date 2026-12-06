@@ -9,6 +9,7 @@ from harnessix.models.contracts import (
     TextStarted,
     ToolCallCompleted,
 )
+from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import ToolCallContent, ToolResultContent
 
 
@@ -62,7 +63,14 @@ class RecordingTools:
             ),
         )
 
+    async def execute_scoped(
+        self, call: ToolCallContent, scope: ToolExecutionScope, cancel: CancelToken
+    ) -> ToolResultContent:
+        """网关直接层的执行入口；不读取工作区，所以不使用执行范围，交给`execute`。"""
+        return await self.execute(call, cancel)
+
     async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
+        """记录调用并返回固定结果；子类覆盖它来模拟不同的工具行为。"""
         cancel.checkpoint()
         self.calls.append(call)
         return ToolResultContent(call_id=call.call_id, outcome="succeeded", output={"value": 1})

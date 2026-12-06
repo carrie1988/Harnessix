@@ -17,6 +17,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.cancellation import CancelToken
@@ -218,9 +219,8 @@ async def _approved_product(
             async with AgentRuntime(
                 sessions,
                 provider,
-                scoped_tools=tools,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                trusted_actions=composition.gateway,
                 public_output_protection=scope,
             ) as agent:
                 thread = await agent.create_thread(str(workspace))

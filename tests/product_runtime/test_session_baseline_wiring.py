@@ -32,7 +32,7 @@ async def test_product_runtime_observes_pre_existing_changes_through_its_git_rea
     real_runtime = server.AgentRuntime
 
     def runtime(*args: object, **kwargs: object) -> object:
-        options.update(kwargs)
+        options.update(kwargs, tools=args[2])
         return real_runtime(*args, **kwargs)  # type: ignore[arg-type]
 
     async def serve(*_args: object) -> None:
@@ -52,7 +52,7 @@ async def test_product_runtime_observes_pre_existing_changes_through_its_git_rea
         git_executable=_git() if with_git else None,
     )
 
-    assert options["session_baseline"] is options["scoped_tools"]
+    assert options["session_baseline"] is options["tools"].direct  # type: ignore[attr-defined]
     (status,) = observed
     if with_git:
         assert status is not None

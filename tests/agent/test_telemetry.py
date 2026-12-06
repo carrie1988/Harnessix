@@ -10,6 +10,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from opentelemetry.trace import StatusCode
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context import (
     ContextEngine,
     ContextFragment,
@@ -102,7 +103,7 @@ async def test_durable_trace_segments_and_low_cardinality_metrics(tmp_path: Path
         async with AgentRuntime(
             store,
             ScriptedProvider([tool_step("test.read"), answer(CANARY)]),
-            tools,
+            ToolGateway(direct=tools),
             observability=observer,
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path / CANARY))
@@ -119,7 +120,7 @@ async def test_durable_trace_segments_and_low_cardinality_metrics(tmp_path: Path
         async with AgentRuntime(
             store,
             ScriptedProvider([tool_step("test.read"), answer(CANARY)]),
-            tools,
+            ToolGateway(direct=tools),
             observability=observer,
         ) as runtime:
             await reply(runtime, thread.thread_id, turn)
@@ -213,7 +214,7 @@ async def test_parallel_reads_keep_individual_tool_spans_and_metrics(tmp_path: P
         async with AgentRuntime(
             SQLiteSessionStore(tmp_path / "s.db"),
             ScriptedProvider([_parallel_step(1, 2), answer()]),
-            tools,
+            ToolGateway(direct=tools),
             observability=observer,
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
@@ -395,7 +396,7 @@ async def test_exception_text_and_stack_never_enter_spans(tmp_path: Path) -> Non
         async with AgentRuntime(
             SQLiteSessionStore(tmp_path / "s.db"),
             ScriptedProvider([tool_step("test.read")]),
-            FailingTools(),
+            ToolGateway(direct=FailingTools()),
             observability=observer,
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))

@@ -10,6 +10,7 @@ from uuid import UUID
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -143,9 +144,8 @@ async def test_real_product_command_runs_dynamic_commands_and_preserves_read_onl
             async with AgentRuntime(
                 sessions,
                 provider,
-                scoped_tools=tools,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                trusted_actions=composition.gateway,
             ) as agent:
                 thread = await agent.create_thread(str(workspace))
                 provider.providers[thread.thread_id] = ScriptedProvider(scripts)

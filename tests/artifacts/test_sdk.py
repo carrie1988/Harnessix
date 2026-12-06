@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.context.tool_result_contracts import ToolResultViewPolicy
 from harnessix.models._history import tool_alias
@@ -105,7 +106,7 @@ async def test_real_sdk_reads_beyond_preview_without_exposing_host_scope(
             async with AgentRuntime(
                 session,
                 provider,
-                scoped_tools=tools,
+                ToolGateway(direct=tools),
                 artifacts=artifacts,
                 tool_result_view_policy=ToolResultViewPolicy(
                     max_inline_utf8_bytes=2048 if reduce else 65536

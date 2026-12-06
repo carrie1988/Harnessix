@@ -8,6 +8,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.contracts import ArtifactPolicy
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
@@ -33,7 +34,7 @@ async def _archive_turn(root, store, artifacts, *, steps=1):
         async with AgentRuntime(
             store,
             ScriptedProvider([step() for _ in range(steps)] + [answer()]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))

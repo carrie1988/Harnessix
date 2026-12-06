@@ -366,7 +366,7 @@ async def test_agent_tool_action_wiring_borrows_identical_scope_and_owner(
             yield SimpleNamespace(gateway=gateway)
 
         @asynccontextmanager
-        async def agent(sessions, provider, **kwargs):
+        async def agent(sessions, provider, tools, **kwargs):
             assert available == "required", "缺失固定Profile不得创建AgentRuntime"
             calls.append("agent")
             assert sessions is owner.sessions

@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context import (
     ContextBuildInput,
     ContextConsistencySnapshot,
@@ -306,7 +307,7 @@ async def test_runtime_refreshes_and_persists_source_freshness_each_model_step(
     async with AgentRuntime(
         store,
         provider,
-        UpdatingTools(instruction),
+        ToolGateway(direct=UpdatingTools(instruction)),
         async_context=sourced(tmp_path),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -782,7 +783,7 @@ async def test_multi_source_refreshes_allowlisted_environment_each_model_step(
     async with AgentRuntime(
         store,
         provider,
-        UpdatingEnvironmentTools(values),
+        ToolGateway(direct=UpdatingEnvironmentTools(values)),
         async_context=async_context,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))

@@ -16,6 +16,7 @@ from harnessix.agent.compaction_summary_request import (
     SUMMARY_TOOL_CALL,
 )
 from harnessix.agent.runtime import SUMMARY_INSTRUCTIONS, AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.context.compaction_projection import SUMMARY_PROJECTION_HEADER
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptFinished
@@ -59,7 +60,7 @@ async def _run(
     async with AgentRuntime(
         store,
         normal,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         compaction=config(),
         summary_provider=summary,
     ) as runtime:
@@ -171,7 +172,7 @@ async def test_reactive_compaction_keeps_the_isolated_request(tmp_path: Path):
     async with AgentRuntime(
         store,
         normal,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         compaction=config(trigger_history_tokens=50_000),
         summary_provider=summary,
     ) as runtime:

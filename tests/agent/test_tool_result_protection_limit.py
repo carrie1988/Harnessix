@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent.tool_result_protection import PROTECTION_LIMIT_FEEDBACK
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.errors import KernelError
@@ -83,7 +84,7 @@ async def _run(
         async with AgentRuntime(
             store,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools),
             artifacts=artifacts,
             public_output_protection=scope,
         ) as runtime:

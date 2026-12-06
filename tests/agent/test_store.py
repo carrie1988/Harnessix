@@ -9,6 +9,7 @@ import aiosqlite
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.ids import new_id
 from harnessix.models.scripted import FakeProvider
@@ -326,7 +327,7 @@ async def test_tool_result_pairing_and_order_in_reducer(tmp_path: Path) -> None:
 
     store = SQLiteSessionStore(tmp_path / "sessions.db")
     provider = ScriptedProvider([tool_step("test.read", "test.read"), answer()])
-    async with AgentRuntime(store, provider, RecordingTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=RecordingTools())) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     events = await store.events(thread.thread_id)

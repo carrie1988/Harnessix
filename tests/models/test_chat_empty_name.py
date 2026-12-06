@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted
 from harnessix.models.contracts import (
     ResponseCompleted,
@@ -117,7 +118,7 @@ async def test_empty_name_keeps_actual_runtime_execution_and_replay(tmp_path):
         return response(wires[len(requests) - 1])
 
     async with OpenAIChatProvider(config(), transport=httpx.MockTransport(handle)) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "合成空名称增量", request_id="r")
     assert turn.status == "completed" and turn.model_steps == 2

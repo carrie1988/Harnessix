@@ -14,6 +14,7 @@ from datetime import timedelta
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts import sqlite as artifact_sqlite
 from harnessix.artifacts.batch_verify import verify_references
 from harnessix.artifacts.contracts import ArtifactRef, HistoryReferenceCheck
@@ -143,7 +144,7 @@ async def test_remembered_results_are_not_used_after_the_protection_scope_closes
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         provider = ScriptedProvider([step(), answer()])
         async with AgentRuntime(
-            store, provider, scoped_tools=tools, artifacts=artifacts
+            store, provider, ToolGateway(direct=tools), artifacts=artifacts
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "归档搜索", request_id="r")

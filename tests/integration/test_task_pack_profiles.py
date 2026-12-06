@@ -15,6 +15,7 @@ from harnessix_evals.task_pack import (
 from harnessix_evals.task_pack_materializer import materialize_task_pack_case
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -172,9 +173,8 @@ async def test_builtin_task_pack_profile_fails_then_passes_through_product_runti
             async with AgentRuntime(
                 sessions,
                 provider,
-                scoped_tools=tools,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                trusted_actions=composition.gateway,
             ) as agent:
                 thread = await agent.create_thread(str(materialized.workspace))
                 baseline = await _approved_profile_turn(
@@ -300,9 +300,8 @@ async def test_engineering_task_pack_profiles_fail_then_pass_through_product_run
             async with AgentRuntime(
                 sessions,
                 provider,
-                scoped_tools=tools,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                trusted_actions=composition.gateway,
             ) as agent:
                 thread = await agent.create_thread(str(materialized.workspace))
                 baseline = await _approved_profile_turn(

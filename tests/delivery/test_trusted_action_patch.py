@@ -14,6 +14,7 @@ import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.contracts import ArtifactRef
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.contracts import WorkspaceTransactionRecord
@@ -542,9 +543,8 @@ async def test_agent_patch_review_approval_delivery_and_artifact_are_one_bound_c
         async with AgentRuntime(
             sessions,
             provider,
-            scoped_tools=tools,
+            ToolGateway(direct=tools, governed=composition.gateway),
             artifacts=artifacts,
-            trusted_actions=composition.gateway,
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             waiting = await runtime.run_turn(
@@ -682,9 +682,8 @@ async def test_review_committed_before_session_approval_is_not_readable(
         async with AgentRuntime(
             sessions,
             ScriptedProvider([_action_step(proposal)]),
-            scoped_tools=tools,
+            ToolGateway(direct=tools, governed=composition.gateway),
             artifacts=artifacts,
-            trusted_actions=composition.gateway,
             fault=stop_after_review,
         ) as runtime:
             thread = await runtime.create_thread(str(root))

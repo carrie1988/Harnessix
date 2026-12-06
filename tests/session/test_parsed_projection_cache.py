@@ -12,6 +12,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session import sqlite as sqlite_module
@@ -250,7 +251,7 @@ async def test_tool_turn_parses_no_more_projections_than_it_commits(tmp_path, pa
         store.append = counted_append  # type: ignore[method-assign]
         steps = 5
         provider = ScriptedProvider([*(tool_step("test.read") for _ in range(steps)), answer()])
-        async with AgentRuntime(store, provider, RecordingTools()) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=RecordingTools())) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "read", request_id="read-turn")
 

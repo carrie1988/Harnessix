@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.digests import digest
@@ -187,7 +188,7 @@ async def test_regex_artifact_preview_full_sha_and_owner_bounds(tmp_path):
     async with CodingToolRuntime(root, artifacts=artifacts, enable_regex_search=True) as tools:
         provider = ScriptedProvider([step(query=r"^class\s+\w+\s*\("), answer()])
         async with AgentRuntime(
-            store, provider, scoped_tools=tools, artifacts=artifacts
+            store, provider, ToolGateway(direct=tools), artifacts=artifacts
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "合成源码搜索", request_id="regex")

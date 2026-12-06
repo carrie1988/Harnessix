@@ -10,6 +10,7 @@ import pytest
 from harnessix.agent.input_publication import protect_input
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken, TurnCancelled
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, TraceContext
@@ -224,7 +225,7 @@ async def test_approval_rejection_precedes_decision_and_execution(tmp_path, fiel
         async with AgentRuntime(
             SQLiteSessionStore(tmp_path / "s.db"),
             ScriptedProvider([tool_step("test.read"), answer()]),
-            tools,
+            ToolGateway(direct=tools),
             public_output_protection=scope,
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
@@ -367,7 +368,7 @@ async def test_trusted_approval_rejection_precedes_owner_and_action_audit(tmp_pa
             async with AgentRuntime(
                 SQLiteSessionStore(tmp_path / "s.db"),
                 ScriptedProvider([action_step(), answer()]),
-                trusted_actions=gateway,
+                ToolGateway(governed=gateway),
                 public_output_protection=scope,
             ) as runtime:
                 thread = await runtime.create_thread(str(root))

@@ -774,8 +774,8 @@ class ModelSampler:
             # 先还原字符串化的容器，结构修复与前置条件补全才能看到真实的数组与对象。
             proposals = [normalize_proposal(p, call_definitions) for p in proposals]
         proposals = [repair_proposal(p, call_definitions, reroute=may_reroute) for p in proposals]
-        if isinstance(self._services.scoped_tools, CodingToolRuntime):
-            files, seen = self._services.scoped_tools, request.history
+        if isinstance(self._services.direct_tools, CodingToolRuntime):
+            files, seen = self._services.direct_tools, request.history
             proposals = [
                 await fill_patch_preconditions(p, call_definitions, files, seen) for p in proposals
             ]

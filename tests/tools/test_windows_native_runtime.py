@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.domain.cancellation import CancelToken
@@ -83,7 +84,7 @@ async def test_windows_product_server_sdk_reads_unicode_space_and_long_path(
     )
     sessions = SQLiteSessionStore(tmp_path / "state" / "sessions.db")
     async with CodingToolRuntime(workspace) as tools:
-        async with AgentRuntime(sessions, provider, scoped_tools=tools) as runtime:
+        async with AgentRuntime(sessions, provider, ToolGateway(direct=tools)) as runtime:
             service = AgentApplicationService(
                 runtime,
                 sessions,

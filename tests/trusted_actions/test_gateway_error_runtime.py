@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.domain.errors import KernelError
@@ -65,7 +66,7 @@ async def test_gateway_errors_never_publish_internal_diagnostics_across_runtime(
     observer, exporter, reader = instrumented()
     try:
         async with AgentRuntime(
-            store, provider, trusted_actions=gateway, observability=observer
+            store, provider, ToolGateway(governed=gateway), observability=observer
         ) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(

@@ -6,6 +6,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import (
     ProviderEvent,
@@ -41,7 +42,7 @@ async def test_rejection_then_new_registered_call_is_persistent_and_non_executab
     tools = RecordingTools()
     provider = ScriptedProvider([rejected_step(), tool_step("test.read"), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "完成编码任务", request_id="r")
     rejects = [i.content for i in turn.items if isinstance(i.content, ToolCallRejectionContent)]
@@ -85,7 +86,7 @@ async def test_mixed_group_has_all_calls_before_rejection_results_and_executes_o
     )
     tools = RecordingTools()
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "混合提案", request_id="r")
@@ -105,7 +106,7 @@ async def test_rejections_use_original_step_budget(tmp_path, limit):
     provider = ScriptedProvider([rejected_step()] * 3)
     tools = RecordingTools()
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
@@ -119,7 +120,7 @@ async def test_erasing_arguments_does_not_erase_output_budget(tmp_path):
     provider = ScriptedProvider([rejected_step(chars=1000), answer()])
     tools = RecordingTools()
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
@@ -142,7 +143,7 @@ async def test_invalid_step_commits_no_partial_proposal_group(tmp_path, tail):
     provider = ScriptedProvider([events])
     tools = RecordingTools()
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "session.db"), provider, tools
+        SQLiteSessionStore(tmp_path / "session.db"), provider, ToolGateway(direct=tools)
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "不完整提案", request_id="r")

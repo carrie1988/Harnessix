@@ -9,8 +9,8 @@ from secrets import token_hex
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from harnessix.agent.ports import NoTools
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.domain.models import (
@@ -31,6 +31,7 @@ from harnessix.smoke.contracts import (
     count_expected_attempts,
     count_expected_tool_calls,
 )
+from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import (
     ApprovalRequestContent,
     TextContent,
@@ -102,13 +103,17 @@ class _MarkerTool:
             ),
         )
 
-    async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
-        """实现工具运行时的`execute`：第一次且参数为空的调用返回标记，其余返回失败。
+    async def execute_scoped(
+        self, call: ToolCallContent, scope: ToolExecutionScope, cancel: CancelToken
+    ) -> ToolResultContent:
+        """实现直接层来源的`execute_scoped`：第一次且参数为空的调用返回标记，其余返回失败。
 
-        每次调用（含失败的）都计入 `calls`，报告据此核对工具恰好执行了一次。
+        每次调用（含失败的）都计入 `calls`，报告据此核对工具恰好执行了一次。标记只在内存里，
+        不读取工作区，所以不使用执行范围。
 
         Args:
             call: Agent 交来的工具调用。
+            scope: 内核为这次调用建立的执行范围；不使用。
             cancel: 本次调用的取消令牌，执行前检查一次。
 
         Returns:
@@ -306,7 +311,7 @@ async def _exercise(
         验收报告。
     """
     tool = _MarkerTool(approval=config.scenario == "approval")
-    runtime_tools = NoTools() if config.scenario == "text" else tool
+    runtime_tools = ToolGateway() if config.scenario == "text" else ToolGateway(direct=tool)
     prompt = _build_prompt(config)
     store = SQLiteSessionStore(root / "session.db")
     async with AgentRuntime(store, provider, runtime_tools) as runtime:

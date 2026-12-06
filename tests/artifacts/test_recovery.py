@@ -9,6 +9,7 @@ from uuid import UUID
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.models.scripted import FakeProvider, ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -70,7 +71,7 @@ async def test_process_crash_keeps_blob_result_atomic_without_reexecution(
 
     async with NoReexecution(root, artifacts=artifacts) as tools:
         async with AgentRuntime(
-            session, provider, scoped_tools=tools, artifacts=artifacts
+            session, provider, ToolGateway(direct=tools), artifacts=artifacts
         ) as runtime:
             turn = (await session.get_thread(thread.thread_id)).turns[-1]
             assert turn.status == TurnStatus.INTERRUPTED
@@ -129,7 +130,10 @@ async def test_cancel_linearizes_with_artifact_transaction(tmp_path, monkeypatch
     monkeypatch.setattr(artifacts, "publish", publish)
     async with CodingToolRuntime(root, artifacts=artifacts) as tools:
         async with AgentRuntime(
-            session, ScriptedProvider([step(), answer()]), scoped_tools=tools, artifacts=artifacts
+            session,
+            ScriptedProvider([step(), answer()]),
+            ToolGateway(direct=tools),
+            artifacts=artifacts,
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             task = asyncio.create_task(

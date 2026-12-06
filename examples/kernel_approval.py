@@ -7,6 +7,7 @@ import tempfile
 from pathlib import Path
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import (
     ApprovalDecision,
@@ -24,6 +25,7 @@ from harnessix.models.contracts import (
 )
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import (
     ApprovalRequestContent,
     ToolCallContent,
@@ -52,7 +54,9 @@ class FixtureReader:
             ),
         )
 
-    async def execute(self, call: ToolCallContent, cancel: CancelToken) -> ToolResultContent:
+    async def execute_scoped(
+        self, call: ToolCallContent, scope: ToolExecutionScope, cancel: CancelToken
+    ) -> ToolResultContent:
         cancel.checkpoint()
         self.calls += 1
         return ToolResultContent(
@@ -83,14 +87,14 @@ async def main() -> None:
         root = Path(directory)
         store = SQLiteSessionStore(root / "session.db")
         tools = FixtureReader()
-        async with AgentRuntime(store, provider(), tools) as runtime:
+        async with AgentRuntime(store, provider(), ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(root))
             turn = await runtime.run_turn(
                 thread.thread_id, "读取审批测试数据", request_id="approval"
             )
             assert turn.status == TurnStatus.WAITING_APPROVAL and tools.calls == 0
             print("审批请求已持久化；工具执行次数：0")
-        async with AgentRuntime(store, provider(), tools) as runtime:
+        async with AgentRuntime(store, provider(), ToolGateway(direct=tools)) as runtime:
             approval = next(
                 i.content for i in turn.items if isinstance(i.content, ApprovalRequestContent)
             )

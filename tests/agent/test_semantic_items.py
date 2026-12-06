@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import AgentFailure, FailureCategory, KernelError
 from harnessix.domain.ids import new_id
 from harnessix.models.contracts import ResponseFailed
@@ -33,7 +34,7 @@ async def prepared(store: SQLiteSessionStore, workspace: Path):
     async with AgentRuntime(
         store,
         ScriptedProvider([tool_step("test.read"), answer()]),
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
     ) as runtime:
         thread = await runtime.create_thread(str(workspace))
         await runtime.run_turn(thread.thread_id, "旧消息", request_id="old")

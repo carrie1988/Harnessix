@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -42,7 +43,7 @@ async def main() -> None:
     async with AgentRuntime(
         store,
         ScriptedProvider([tool_step("test.read"), answer()]),
-        ApprovalCountingTool(Path(counter)),
+        ToolGateway(direct=ApprovalCountingTool(Path(counter))),
         fault=crash,
     ) as runtime:
         turn = await runtime.run_turn(UUID(thread), "审批进程故障测试", request_id="approval-crash")

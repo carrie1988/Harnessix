@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
@@ -85,9 +86,8 @@ async def product(
             async with AgentRuntime(
                 sessions,
                 provider,
-                trusted_actions=composition.gateway,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                scoped_tools=tools,
                 model_tool_view=model_tool_view,
                 options=RuntimeOptions(normalize_stringified_arguments=normalize_arguments),
                 public_output_protection=protection,
@@ -217,7 +217,10 @@ async def test_rollback_three_operations_has_new_diff_approval_and_original_unch
         assert request.presentation == "patch_batch"
         assert (root / "src/modified.py").read_bytes() == b"new\n"
         page = await artifacts.read(
-            thread_id, runtime.tools.workspace_scope, request.diff_artifact.artifact_id, limit=200
+            thread_id,
+            runtime.tools.direct.workspace_scope,
+            request.diff_artifact.artifact_id,
+            limit=200,
         )
         assert page.next_offset is None
         assert "modified.py" in page.model_dump_json()

@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent_cli import ThinAgentCLI
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
@@ -267,7 +268,9 @@ async def test_an_approval_answered_after_the_deadline_ends_the_turn_on_its_time
 
     store = SQLiteSessionStore(tmp_path / "session.db")
     tools = RecordingTools(approval=True)
-    async with AgentRuntime(store, ScriptedProvider([tool_step("test.read")]), tools) as runtime:
+    async with AgentRuntime(
+        store, ScriptedProvider([tool_step("test.read")]), ToolGateway(direct=tools)
+    ) as runtime:
         service = AgentApplicationService(
             runtime, store, SQLiteProtocolRequestStore(store.path), None
         )

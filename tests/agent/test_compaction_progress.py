@@ -15,6 +15,7 @@ from harnessix.agent.generation_progress import (
     latest_counts,
 )
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.app_server.preview_streams import PreviewStreams
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_ui.activity_indicator import activity_text
@@ -37,7 +38,11 @@ async def test_the_runtime_publishes_compaction_progress_under_its_own_identity(
     deltas: list[ItemDelta] = []
     store = SQLiteSessionStore(tmp_path / "session.sqlite")
     async with AgentRuntime(
-        store, normal, RecordingTools(), compaction=config(), summary_provider=summary
+        store,
+        normal,
+        ToolGateway(direct=RecordingTools()),
+        compaction=config(),
+        summary_provider=summary,
     ) as runtime:
         runtime.subscribe_deltas(deltas.append)
         thread = await runtime.create_thread(str(tmp_path))

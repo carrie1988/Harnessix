@@ -26,16 +26,11 @@ from pydantic import JsonValue
 
 from harnessix.agent.compaction_runner import SUMMARY_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from harnessix.agent.ports import ApprovalResponder as ApprovalResponder
-from harnessix.agent.ports import (
-    ModelToolView,
-    ScopedToolRuntime,
-    ToolRuntime,
-    ToolStepNoticeSource,
-    TrustedActionGateway,
-)
+from harnessix.agent.ports import ModelToolView, ToolStepNoticeSource
 from harnessix.agent.runtime_assembly import RuntimePorts, assemble_runtime
 from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.session_baseline import WorkspaceChangeObserver
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent.turn_admission import RETRY_INSTRUCTIONS as RETRY_INSTRUCTIONS
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
@@ -76,19 +71,16 @@ class AgentRuntime:
     Attributes:
         store: Session端口；全部持久事实只经它读写。
         provider: 主模型Provider。
-        tools: 实际使用的工具入口：配置了`scoped_tools`时是它，否则是`tools`参数；两者都没有
-            配置时是`NoTools`。
+        tools: 工具网关（`ToolGateway`）：宿主给出的那个；没有给出时是两层都为空的网关。
     """
 
     def __init__(
         self,
         store: SessionStore,
         provider: ModelProvider,
-        tools: ToolRuntime | None = None,
+        tools: ToolGateway | None = None,
         *,
         options: RuntimeOptions | None = None,
-        scoped_tools: ScopedToolRuntime | None = None,
-        trusted_actions: TrustedActionGateway | None = None,
         artifacts: ArtifactPublisher | None = None,
         public_output_protection: PublicOutputProtection | None = None,
         artifact_verifier: ArtifactReferenceVerifier | None = None,
@@ -114,21 +106,19 @@ class AgentRuntime:
         Args:
             store: Session端口；`__aenter__`时取得其Runtime宿主身份并初始化。
             provider: 主模型Provider。
-            tools: 旧工具入口（不带执行范围）；None表示不使用旧入口。与`scoped_tools`互斥；两者都
-                为None时使用`NoTools`（没有宿主工具）。
+            tools: 工具网关，内核唯一的工具入口（ADR 0207）：直接层是宿主可信的只读工具，受管层是
+                Trusted Action网关，两层都可以缺省；None表示没有任何宿主工具。受管层缺省时，持久的
+                Trusted Action审批在答复时以`trusted_action_not_enabled`拒绝。
             options: 行为选项：开关与调节值（提问、计划、并行上限、参数还原、完成守卫、未知用量
                 策略、截断恢复、宿主说明落历史、上限说明、压缩窗口），字段含义与取值要求见
                 `RuntimeOptions`；None表示全部取默认值。
-            scoped_tools: 带执行范围的工具入口；None表示不使用。配置了`artifacts`时必须提供。
-            trusted_actions: Trusted Action Gateway；None表示不接入Trusted Action，此时持久的
-                Trusted Action审批在答复时以`trusted_action_not_enabled`拒绝。
             artifacts: Artifact发布器；None表示工具不得返回Artifact载荷。必须绑定同一`store`，
-                且必须同时提供`scoped_tools`。
+                且网关必须有直接层。
             public_output_protection: 公开输出保护（Secret扫描）；None表示不做入站与出站检查。
             artifact_verifier: 模型历史中Artifact引用的验证器；None时改用`artifacts`，两者都为
                 None时不提供验证器。两者中不为None的都必须绑定同一`store`。
             artifact_access: 当前Workspace对Artifact的访问能力；None时取实现了
-                `ArtifactAccessScope`的`scoped_tools`，仍没有则为None。
+                `ArtifactAccessScope`的网关直接层来源，仍没有则为None。
             on_delta: 宿主的live-only增量回调，在所有订阅者之前调用；None表示不回调。它抛出的
                 异常不被拦截，原样传给发出增量的调用方。
             observability: Trace与指标出口；None时使用`NoOpObservability`（不导出）。
@@ -151,7 +141,7 @@ class AgentRuntime:
         Raises:
             KernelError: `tool_concurrency_invalid`（并行上限不是 1 到 16 的整数）、
                 `question_runtime_invalid`（`options.questions_enabled`不是`bool`）、
-                `tool_runtime_conflict`、`context_runtime_conflict`、
+                `context_runtime_conflict`、
                 `compaction_runtime_incomplete`、`invalid_runtime_configuration`（布尔开关或完成
                 守卫取值不合法）、`artifact_store_mismatch`、`duplicate_tool`，以及工具契约或
                 Trusted Action配置不合法时由对应模块抛出的错误。
@@ -160,8 +150,6 @@ class AgentRuntime:
             store=store,
             provider=provider,
             tools=tools,
-            scoped_tools=scoped_tools,
-            trusted_actions=trusted_actions,
             artifacts=artifacts,
             public_output_protection=public_output_protection,
             artifact_verifier=artifact_verifier,

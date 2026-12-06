@@ -15,6 +15,7 @@ from harnessix.agent.tool_call_groups import (
     require_exclusive_tool_calls,
     validate_exclusive_tool_groups,
 )
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.domain.usage import ModelAttemptFinished
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -139,7 +140,7 @@ async def test_invalid_selection_fails_before_provider(tmp_path, groups, visible
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "invalid.sqlite"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=GroupView(groups, visible=visible),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -188,7 +189,7 @@ async def test_conflict_has_no_execution_approval_or_recoverable_calls(
     async with AgentRuntime(
         store,
         provider,
-        tools,
+        ToolGateway(direct=tools),
         options=RuntimeOptions(max_parallel_tools=4 if parallel else 1),
         model_tool_view=GroupView(),
     ) as runtime:
@@ -225,7 +226,7 @@ async def test_allowed_calls_and_host_rules_are_not_advertised(tmp_path, names):
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "allowed.sqlite"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=GroupView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -253,7 +254,10 @@ async def test_empty_rules_keep_legacy_conflicting_calls_executable(tmp_path, vi
     tools = GroupTools()
     provider = ScriptedProvider([tool_step("Patch", "Test"), answer()])
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "legacy.sqlite"), provider, tools, model_tool_view=view
+        SQLiteSessionStore(tmp_path / "legacy.sqlite"),
+        provider,
+        ToolGateway(direct=tools),
+        model_tool_view=view,
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "旧行为", request_id="legacy")
@@ -271,7 +275,7 @@ async def test_selection_keeps_groups_choice_and_forced_tool_when_reordering(tmp
     async with AgentRuntime(
         SQLiteSessionStore(tmp_path / "selection.sqlite"),
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=ForcedView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -300,7 +304,7 @@ async def test_unknown_and_rejected_proposals_keep_non_authoritative_feedback(
     async with AgentRuntime(
         store,
         provider,
-        tools,
+        ToolGateway(direct=tools),
         model_tool_view=GroupView(visible=("Read", "Patch", "Test")),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
@@ -342,7 +346,10 @@ async def test_stream_integrity_and_accounted_budget_precede_group_gate(tmp_path
     tools = GroupTools()
     provider = ScriptedProvider([events])
     async with AgentRuntime(
-        SQLiteSessionStore(tmp_path / "tail.sqlite"), provider, tools, model_tool_view=GroupView()
+        SQLiteSessionStore(tmp_path / "tail.sqlite"),
+        provider,
+        ToolGateway(direct=tools),
+        model_tool_view=GroupView(),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
@@ -382,7 +389,9 @@ async def test_interleaved_requests_and_later_turns_do_not_share_group_rules(tmp
     tools = GroupTools()
     provider = PausingProvider()
     store = SQLiteSessionStore(tmp_path / "interleaved.sqlite")
-    async with AgentRuntime(store, provider, tools, model_tool_view=RequestView()) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=tools), model_tool_view=RequestView()
+    ) as runtime:
         gated_thread = await runtime.create_thread(str(tmp_path / "gated"))
         open_thread = await runtime.create_thread(str(tmp_path / "open"))
         gated_turn = await runtime.accept_turn(gated_thread.thread_id, "gated", request_id="gated")

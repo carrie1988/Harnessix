@@ -7,6 +7,7 @@ import httpx2
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models._history import tool_alias
 from harnessix.models.anthropic import AnthropicProvider
 from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
@@ -174,7 +175,9 @@ async def test_sdk_kernel_accepts_independent_random_range_and_replays(
                 )
             )
         tools = await stack.enter_async_context(CodingToolRuntime(root))
-        runtime = await stack.enter_async_context(AgentRuntime(store, provider, tools))
+        runtime = await stack.enter_async_context(
+            AgentRuntime(store, provider, ToolGateway(direct=tools))
+        )
         thread = await runtime.create_thread(str(root))
         turn = await runtime.run_turn(thread.thread_id, "分页读取", request_id=provider_name)
 

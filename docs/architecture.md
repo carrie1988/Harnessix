@@ -1,8 +1,8 @@
 ---
 doc_type: system-architecture
 status: current
-version: 90
-code_revision: d5c572aff2fedae11d25fd1b0e8a4ca41062a8d2
+version: 91
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
@@ -35,6 +35,7 @@ modules:
   - skills
   - observability
 related_adrs:
+  - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0005-evolve-to-harnessix-code.md
   - docs/adr/0006-thread-turn-item-event-model.md
   - docs/adr/0062-local-first-v1-commercial-boundary.md
@@ -507,8 +508,9 @@ flowchart LR
 | `SQLiteStoreMaintenance` | session | 静默维护窗口内的容量、Plan、Backup、批次与Restore；非公共控制面 |
 | `ModelProvider` | models | 流式Provider中立事件 |
 | `ContextPlanner` | context | 构建带检查记录的有界模型输入 |
-| `ScopedToolRuntime` | agent/tools | 注入Thread/Turn/Call Workspace作用域 |
-| `TrustedActionGateway` | agent/trusted_actions | Agent侧唯一高风险Action端口 |
+| `ToolGateway` | agent | 内核唯一的工具入口，分直接层与受管层（ADR 0207） |
+| `DirectToolSource` | agent/tools | 网关直接层：宿主可信的只读工具，在Thread/Turn/Call Workspace作用域内直接执行 |
+| `TrustedActionGateway` | agent/trusted_actions | 网关受管层：有副作用的Action的统一端口 |
 | `TrustedActionRouter` | trusted_actions | Plan、Policy、Approval、Audit、Execute/Reconcile |
 | `ExecutionPlanV2` | execution | 冻结执行参数和全部能力摘要 |
 | `ProcessSpec/ProcessLease` | processes | 受监督进程意图与持久生命周期 |

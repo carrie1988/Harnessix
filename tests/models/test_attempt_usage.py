@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.usage import ModelUsageObserved
 from harnessix.models import _provider_io
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -39,7 +40,7 @@ async def execute(adapter, tmp_path, parts, *, fail=False, block=False, wire=Non
         return adapter.wire.response(wire)
 
     async with adapter.provider(wire, handler=handle, max_attempts=1, **options) as provider:
-        async with AgentRuntime(store, provider, tools) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             thread_id = thread.thread_id
             turn = await runtime.run_turn(thread_id, "模型用量测试", request_id="r")

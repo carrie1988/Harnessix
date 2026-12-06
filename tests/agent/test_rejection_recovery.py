@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallRejected
 from harnessix.models.scripted import FakeProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -42,7 +43,7 @@ async def test_original_cancel_and_timeout_never_reexecute_rejected_call(tmp_pat
 
     store = SQLiteSessionStore(tmp_path / "stop.db")
     tools = RecordingTools()
-    async with AgentRuntime(store, Provider(), tools) as runtime:
+    async with AgentRuntime(store, Provider(), ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         task = asyncio.create_task(
             runtime.run_turn(
@@ -115,7 +116,7 @@ async def test_hard_exit_commits_whole_rejection_pair_or_nothing(tmp_path, point
             await child.wait()
     provider, tools = FakeProvider(), RecordingTools()
     store = SQLiteSessionStore(path)
-    async with AgentRuntime(store, provider, tools):
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)):
         recovered = await store.get_thread(source.thread_id)
     turn = recovered.turns[-1]
     assert turn.status == TurnStatus.INTERRUPTED and not pending_calls(turn)

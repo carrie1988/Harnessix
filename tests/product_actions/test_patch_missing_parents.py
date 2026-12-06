@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.artifacts.sqlite import SQLiteArtifactStore
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
 from harnessix.delivery.trusted_action import workspace_patch_binding
@@ -111,9 +112,8 @@ async def product(tmp_path: Path):
             async with AgentRuntime(
                 sessions,
                 provider,
-                trusted_actions=composition.gateway,
+                ToolGateway(direct=tools, governed=composition.gateway),
                 artifacts=artifacts,
-                scoped_tools=tools,
             ) as runtime:
                 yield root, runtime, provider, artifacts
         finally:
@@ -172,7 +172,9 @@ async def test_batch_creating_files_in_a_new_directory_is_reviewed_and_applied(t
         assert tree(root) == {"src": None, "src/app.py": OLD.encode()}
         request = _approval(waiting)
         page = await artifacts.read(
-            thread.thread_id, runtime.tools.workspace_scope, request.diff_artifact.artifact_id
+            thread.thread_id,
+            runtime.tools.direct.workspace_scope,
+            request.diff_artifact.artifact_id,
         )
         review = parse_workspace_action_review(page.text.encode())
         diff = "".join(chunk.text for chunk in review.chunks)

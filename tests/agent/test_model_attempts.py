@@ -10,6 +10,7 @@ import pytest
 from harnessix.agent import turn_bounded_run as bounded_run_module
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent.turn_budget_compaction import (
     UnknownUsagePolicy,
     require_reserved_unknown_usage,
@@ -49,7 +50,9 @@ async def execute(tmp_path, events, *, budget=None, later_steps=(), **runtime_op
     store = SQLiteSessionStore(tmp_path / "s.db")
     tools = RecordingTools()
     provider = ScriptedProvider([events, *later_steps])
-    async with AgentRuntime(store, provider, tools, **runtime_options) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=tools), **runtime_options
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "核对尝试", request_id="r", budget=budget)
     snapshot = await store.get_thread(thread.thread_id)
@@ -150,7 +153,9 @@ async def test_refused_retry_after_service_failure_keeps_provider_code(
         if compaction
         else {}
     )
-    async with AgentRuntime(store, provider, RecordingTools(), **options) as runtime:
+    async with AgentRuntime(
+        store, provider, ToolGateway(direct=RecordingTools()), **options
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "服务失败", request_id="r")
     assert [a.status for a in turn.model_attempts] == ["failed"]
@@ -295,7 +300,7 @@ async def test_five_interruptions_in_a_row_are_retried_and_the_sixth_stops(tmp_p
     async with AgentRuntime(
         store,
         provider,
-        RecordingTools(),
+        ToolGateway(direct=RecordingTools()),
         options=RuntimeOptions(unknown_usage=RETRY_FIVE),
         compaction=compaction_config(),
         summary_provider=ScriptedProvider([]),
@@ -552,7 +557,7 @@ async def test_mixed_steps_use_one_budget_without_injecting_receipts_into_histor
     provider = ScriptedProvider([first, accounted_answer(start=attempt_start(step=2))])
     store = SQLiteSessionStore(tmp_path / "s.db")
     tools = RecordingTools()
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -637,7 +642,7 @@ async def test_accounted_tool_loop_checks_known_budget_on_next_step(tmp_path: Pa
     ]
     provider = ScriptedProvider([first_step, accounted_answer(start=second)])
     tools = RecordingTools()
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id,

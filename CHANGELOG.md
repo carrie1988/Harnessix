@@ -87,6 +87,11 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   `questions_enabled`、`planning_enabled`，其余八个名称不变；默认值都不变，各端口参数不变。
 - 模型协议种类只在 `harnessix.models` 登记（ADR 0201）：`ProviderKind` 的定义只有 `harnessix.models.config` 里的一份，
   各种协议的 Provider 统一由 `harnessix.models.provider_registry.create_provider` 构造。
+- `AgentRuntime` 只有一个工具参数（ADR 0207）：第三个位置参数改为 `harnessix.agent.tool_gateway.ToolGateway`，
+  写作 `AgentRuntime(store, provider, ToolGateway(direct=只读工具, governed=Trusted Action 网关))`，两层都可以缺省。
+  构造参数 `scoped_tools`、`trusted_actions`，旧入口 `harnessix.agent.ports.ToolRuntime` 与 `NoTools`，以及错误码
+  `tool_runtime_conflict` 删除；`ScopedToolRuntime` 改名 `DirectToolSource`，方法不变。只实现 `execute(call, cancel)`
+  的工具改为实现 `execute_scoped(call, scope, cancel)`。产品的读取、补丁、命令、Skill 与 MCP 的执行路径不变。
 
 ## 0.10.0b64（2026-12-06）
 

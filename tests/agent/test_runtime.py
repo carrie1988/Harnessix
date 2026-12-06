@@ -10,6 +10,7 @@ import pytest
 from harnessix.agent import turn_bounded_run as bounded_run_module
 from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.runtime import RETRY_INSTRUCTIONS, AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, TraceContext
@@ -180,7 +181,7 @@ async def test_multiple_steps_and_calls_are_persisted_before_execution(tmp_path:
             answer("验证完成"),
         ]
     )
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         thread_id = thread.thread_id
         turn = await runtime.run_turn(thread_id, "任务", request_id="r")
@@ -207,7 +208,7 @@ async def test_unregistered_and_write_tools_never_execute(
     tools = RecordingTools(effect=effect, approval=approval)
     provider = ScriptedProvider([tool_step(tool_name), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     assert tools.calls == []
@@ -221,7 +222,7 @@ async def test_unregistered_and_write_tools_never_execute(
 async def test_step_budget(tmp_path: Path, max_steps: int) -> None:
     provider = ScriptedProvider([tool_step("test.read")] * 3)
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, RecordingTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=RecordingTools())) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id, "任务", request_id="r", budget=Budget(max_steps=max_steps)
@@ -237,7 +238,7 @@ async def test_token_budget_prevents_tool_dispatch(tmp_path: Path) -> None:
     provider = ScriptedProvider([steps])
     tools = RecordingTools()
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id,
@@ -315,7 +316,7 @@ async def test_invalid_provider_stream_never_dispatches_tools(
     provider = ScriptedProvider([events])
     tools = RecordingTools()
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     assert turn.status == TurnStatus.FAILED
@@ -438,7 +439,7 @@ async def test_cancel_during_tool_stops_follow_up_model(tmp_path: Path) -> None:
 
     provider = ScriptedProvider([tool_step("test.read"), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, WaitingTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=WaitingTools())) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         task = asyncio.create_task(runtime.run_turn(thread.thread_id, "任务", request_id="r"))
         await asyncio.wait_for(entered.wait(), 3)
@@ -484,7 +485,7 @@ async def test_raw_exception_not_persisted(tmp_path: Path) -> None:
 
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([tool_step("test.read")])
-    async with AgentRuntime(store, provider, BrokenTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=BrokenTools())) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     assert turn.error is not None and turn.error.code == "runtime_error"
@@ -534,7 +535,7 @@ async def test_untrusted_tool_result_stops_loop(tmp_path: Path, outcome: str) ->
 
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider([tool_step("test.read"), answer()])
-    async with AgentRuntime(store, provider, BadResultTools()) as runtime:
+    async with AgentRuntime(store, provider, ToolGateway(direct=BadResultTools())) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "任务", request_id="r")
     assert len(provider.requests) == 1

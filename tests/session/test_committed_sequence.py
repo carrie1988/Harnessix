@@ -11,6 +11,7 @@ import pytest
 
 from harnessix.agent.kernel_services import KernelServices
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -123,7 +124,7 @@ async def test_runtime_commits_with_the_light_sequence_and_it_always_equals_a_fu
         monkeypatch.setattr(store, "get_thread", get_thread)
         steps = 3
         provider = ScriptedProvider([*(tool_step("test.read") for _ in range(steps)), answer()])
-        async with AgentRuntime(store, provider, RecordingTools()) as runtime:
+        async with AgentRuntime(store, provider, ToolGateway(direct=RecordingTools())) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "read", request_id="light-sequence")
 

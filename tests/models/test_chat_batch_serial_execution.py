@@ -10,6 +10,7 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.config import ChatCapabilities
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -51,7 +52,10 @@ async def test_batch_capability_does_not_choose_execution_concurrency(tmp_path, 
         transport=httpx.MockTransport(handle),
     ) as provider:
         async with AgentRuntime(
-            store, provider, tools, options=RuntimeOptions(max_parallel_tools=concurrency)
+            store,
+            provider,
+            ToolGateway(direct=tools),
+            options=RuntimeOptions(max_parallel_tools=concurrency),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             running = asyncio.create_task(
@@ -103,7 +107,7 @@ async def test_batch_with_one_malformed_member_runs_the_valid_call_only(tmp_path
         async with AgentRuntime(
             SQLiteSessionStore(tmp_path / "session.sqlite"),
             provider,
-            tools,
+            ToolGateway(direct=tools),
             options=RuntimeOptions(max_parallel_tools=1),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
@@ -139,7 +143,7 @@ async def test_batch_configuration_preserves_atomic_validation(tmp_path, failure
         async with AgentRuntime(
             SQLiteSessionStore(tmp_path / "session.sqlite"),
             provider,
-            tools,
+            ToolGateway(direct=tools),
             options=RuntimeOptions(max_parallel_tools=1),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
@@ -174,7 +178,7 @@ async def test_serial_batch_cancellation_never_starts_second_call(tmp_path):
         async with AgentRuntime(
             SQLiteSessionStore(tmp_path / "session.sqlite"),
             provider,
-            tools,
+            ToolGateway(direct=tools),
             options=RuntimeOptions(max_parallel_tools=1),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))

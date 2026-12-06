@@ -12,6 +12,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 
 from examples.kernel_approval import FixtureReader, provider
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome
 from harnessix.observability.opentelemetry import OpenTelemetryObservability
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -30,13 +31,17 @@ async def main() -> None:
         with tempfile.TemporaryDirectory(prefix="harnessix-telemetry-") as directory:
             store = SQLiteSessionStore(Path(directory) / "session.db")
             tools = FixtureReader()
-            async with AgentRuntime(store, provider(), tools, observability=observer) as runtime:
+            async with AgentRuntime(
+                store, provider(), ToolGateway(direct=tools), observability=observer
+            ) as runtime:
                 thread = await runtime.create_thread(directory)
                 turn = await runtime.run_turn(
                     thread.thread_id, "审批并读取固定数据", request_id="r"
                 )
                 assert turn.status == TurnStatus.WAITING_APPROVAL
-            async with AgentRuntime(store, provider(), tools, observability=observer) as runtime:
+            async with AgentRuntime(
+                store, provider(), ToolGateway(direct=tools), observability=observer
+            ) as runtime:
                 approval = next(
                     i.content for i in turn.items if isinstance(i.content, ApprovalRequestContent)
                 )

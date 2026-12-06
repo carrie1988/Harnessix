@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -30,14 +31,16 @@ async def test_old_approval_can_resume_through_explicit_scoped_coding_runtime(tm
     steps = [tool_step(tool), answer()]
     async with CodingToolRuntime(root, require_approval=True) as tools:
         definitions = tools.definitions()
-        async with AgentRuntime(store, ScriptedProvider(steps), tools) as runtime:
+        async with AgentRuntime(
+            store, ScriptedProvider(steps), ToolGateway(direct=tools)
+        ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "旧接口审批", request_id="old")
             assert turn.status == TurnStatus.WAITING_APPROVAL
     async with CodingToolRuntime(root, require_approval=True) as tools:
         assert tools.definitions() == definitions
         async with AgentRuntime(
-            SQLiteSessionStore(store.path), ScriptedProvider(steps), scoped_tools=tools
+            SQLiteSessionStore(store.path), ScriptedProvider(steps), ToolGateway(direct=tools)
         ) as runtime:
             await reply(runtime, thread.thread_id, turn)
             completed = await runtime.resume_turn(thread.thread_id, turn.turn_id)
@@ -106,7 +109,7 @@ async def test_model_cannot_inject_scope_through_coding_arguments(
     )
     async with CodingToolRuntime(root) as tools:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "s.db"), provider, scoped_tools=tools
+            SQLiteSessionStore(tmp_path / "s.db"), provider, ToolGateway(direct=tools)
         ) as runtime:
             thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "拒绝归属参数", request_id="forged")

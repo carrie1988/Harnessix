@@ -55,7 +55,7 @@
     },
     "harnessix.agent.runtime:AgentRuntime": {
       "kind": "class",
-      "max_lines": 194
+      "max_lines": 190
     },
     "harnessix.agent.session_baseline:baseline_loss_notice": {
       "kind": "function",
@@ -78,7 +78,7 @@
     },
     "harnessix.agent.tool_execution:ToolCallExecutor": {
       "kind": "class",
-      "max_lines": 357
+      "max_lines": 346
     },
     "harnessix.agent_cli:ThinAgentCLI": {
       "kind": "class",

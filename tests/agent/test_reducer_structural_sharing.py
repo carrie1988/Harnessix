@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -139,7 +140,9 @@ async def test_stored_thread_does_not_alias_arguments_held_by_the_caller(tmp_pat
         ],
         answer(),
     ]
-    async with AgentRuntime(store, ScriptedProvider(script), RecordingTools()) as runtime:
+    async with AgentRuntime(
+        store, ScriptedProvider(script), ToolGateway(direct=RecordingTools())
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "read", request_id="read-turn")
     assert turn.status == "completed"

@@ -40,11 +40,7 @@ from harnessix.agent.kernel_services import KernelServices
 from harnessix.agent.ports import (
     ApprovalResponder,
     ModelToolView,
-    NoTools,
-    ScopedToolRuntime,
-    ToolRuntime,
     ToolStepNoticeSource,
-    TrustedActionGateway,
 )
 from harnessix.agent.public_boundary import PublicBoundary
 from harnessix.agent.runtime_configuration import (
@@ -63,6 +59,7 @@ from harnessix.agent.step_collaborators import StepCollaborators, build_step_col
 from harnessix.agent.telemetry import KernelTelemetry
 from harnessix.agent.thread_lifecycle import ThreadForker, ThreadLifecycle
 from harnessix.agent.tool_catalog import ToolCatalog, validate_tool_contract
+from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent.trusted_action_runtime import (
     action_definitions,
     build_trusted_action_runtime,
@@ -106,19 +103,15 @@ class RuntimePorts:
     store: SessionStore
     # 主模型Provider。
     provider: ModelProvider
-    # 旧工具入口（不带执行范围）；None表示不使用。
-    tools: ToolRuntime | None
-    # 带执行范围的工具入口；None表示不使用。
-    scoped_tools: ScopedToolRuntime | None
-    # Trusted Action Gateway；None表示不接入Trusted Action。
-    trusted_actions: TrustedActionGateway | None
+    # 工具网关：直接层（宿主可信的只读工具）与受管层（Trusted Action）；None表示没有任何宿主工具。
+    tools: ToolGateway | None
     # Artifact发布器；None表示工具不得返回Artifact载荷。
     artifacts: ArtifactPublisher | None
     # 公开输出保护（Secret扫描）；None表示不做入站与出站检查。
     public_output_protection: PublicOutputProtection | None
     # 模型历史中Artifact引用的验证器；None时改用`artifacts`。
     artifact_verifier: ArtifactReferenceVerifier | None
-    # 当前Workspace对Artifact的访问能力；None时取实现了该能力的`scoped_tools`。
+    # 当前Workspace对Artifact的访问能力；None时取实现了该能力的直接层来源。
     artifact_access: ArtifactAccessScope | None
     # 宿主的live-only增量回调；None表示不回调。
     on_delta: Callable[[ItemDelta], None] | None
@@ -182,15 +175,15 @@ class RuntimeCollaborators:
     replies: ApprovalReplies
     # 宿主应答器的系统审批。
     automatic_approvals: AutomaticApprovals
-    # 实际使用的工具入口：配置了带执行范围的入口时是它，否则是旧入口；两者都没有配置时是`NoTools`。
-    tools: ToolRuntime | ScopedToolRuntime
+    # 宿主给出的工具网关；宿主没有给出时是两层都为空的网关。
+    tools: ToolGateway
 
 
 def _checked_options(ports: RuntimePorts, options: RuntimeOptions) -> RuntimeOptions:
     """校验端口组合与行为选项，返回归一后的选项；任何不合法都在建立状态之前抛出。
 
     依次核对：互斥与成对的端口及两个数值开关（`validate_runtime_switches`）、其余行为选项
-    （`validated_runtime_options`）、Artifact发布器与Session及Scoped入口一致
+    （`validated_runtime_options`）、Artifact发布器与Session及网关直接层一致
     （`require_matching_artifact_publisher`）。
 
     Args:
@@ -206,23 +199,23 @@ def _checked_options(ports: RuntimePorts, options: RuntimeOptions) -> RuntimeOpt
     validate_runtime_switches(
         options.max_parallel_tools,
         options.questions_enabled,
-        (ports.tools, ports.scoped_tools),
         (ports.context, ports.async_context),
         (ports.compaction, ports.summary_provider),
     )
     checked = validated_runtime_options(options)
-    require_matching_artifact_publisher(ports.artifacts, ports.store, ports.scoped_tools)
+    direct = ports.tools.direct if ports.tools is not None else None
+    require_matching_artifact_publisher(ports.artifacts, ports.store, direct)
     return checked
 
 
 def _kernel_services(
     ports: RuntimePorts, options: RuntimeOptions, state: RuntimeState
-) -> tuple[KernelServices, ToolRuntime | ScopedToolRuntime]:
-    """登记全部工具并建立协作者共用的依赖；返回共用依赖与实际使用的工具入口。
+) -> tuple[KernelServices, ToolGateway]:
+    """登记全部工具并建立协作者共用的依赖；返回共用依赖与工具网关。
 
-    登记顺序：宿主工具入口的契约、Trusted Action的工具、按选项启用的内置工具；名称必须互不相同
-    （`require_unique_tool_names`）。Trusted Action协调器在构造时就要拿到契约核对函数，因此先把
-    一个空字典交给核对函数，全部工具登记进去之后再用同一个字典建目录。
+    登记顺序：网关直接层的契约、受管层（Trusted Action）的工具、按选项启用的内置工具；名称必须
+    互不相同（`require_unique_tool_names`）。Trusted Action协调器在构造时就要拿到契约核对函数，
+    因此先把一个空字典交给核对函数，全部工具登记进去之后再用同一个字典建目录。
 
     Args:
         ports: 宿主注入的端口，已通过`_checked_options`的校验。
@@ -230,22 +223,21 @@ def _kernel_services(
         state: Runtime的调度状态；共用依赖的Thread锁、取消令牌与增量三个回调绑定到它的方法。
 
     Returns:
-        共用依赖，以及实际使用的工具入口（见`RuntimeCollaborators.tools`）。
+        共用依赖，以及工具网关（见`RuntimeCollaborators.tools`）。
 
     Raises:
         KernelError: `artifact_store_mismatch`、`duplicate_tool`，以及工具契约或Trusted Action
             配置不合法时由对应模块抛出的错误。
     """
     telemetry = KernelTelemetry(ports.observability or NoOpObservability())
-    legacy_tools = ports.tools if ports.tools is not None else NoTools()
-    tools = ports.scoped_tools if ports.scoped_tools is not None else legacy_tools
+    gateway = ports.tools if ports.tools is not None else ToolGateway()
     # `registered`先以空字典交给Trusted Action协调器的契约核对函数，下面`registered.update`之后
     # 核对函数看到的就是完整目录。
-    host_definitions = tools.definitions()
+    host_definitions = gateway.direct.definitions() if gateway.direct is not None else ()
     fault_hook = ports.fault or (lambda _: None)
     registered: dict[str, ToolDescriptor] = {}
     trusted = build_trusted_action_runtime(
-        ports.trusted_actions,
+        gateway.governed,
         ports.store,
         state.lock,
         partial(validate_tool_contract, registered),
@@ -259,7 +251,7 @@ def _kernel_services(
         ),
     )
     verifier = select_artifact_verifier(ports.store, (ports.artifact_verifier, ports.artifacts))
-    access = resolve_artifact_access(ports.artifact_access, ports.scoped_tools)
+    access = resolve_artifact_access(ports.artifact_access, gateway.direct)
     require_unique_tool_names(definitions)
     registered.update({d.name: d.model_copy(deep=True) for d in definitions})
     services = KernelServices(
@@ -271,8 +263,7 @@ def _kernel_services(
         thread_lock=state.lock,
         active_token=state.active_token,
         emit_delta=state.emit_delta,
-        legacy_tools=legacy_tools,
-        scoped_tools=ports.scoped_tools,
+        direct_tools=gateway.direct,
         catalog=ToolCatalog(registered, trusted, ports.model_tool_view),
         trusted_actions=trusted,
         artifacts=ports.artifacts,
@@ -291,13 +282,13 @@ def _kernel_services(
         ),
         options=options,
     )
-    return services, tools
+    return services, gateway
 
 
 def _collaborators(
     services: KernelServices,
     state: RuntimeState,
-    tools: ToolRuntime | ScopedToolRuntime,
+    tools: ToolGateway,
     responder: ApprovalResponder | None,
 ) -> RuntimeCollaborators:
     """用同一份共用依赖与调度状态建立全部协作者，并把它们互相接好。
@@ -307,7 +298,7 @@ def _collaborators(
     Args:
         services: 协作者共用的依赖。
         state: 协作者共用的调度状态。
-        tools: 实际使用的工具入口，原样放进返回值。
+        tools: 工具网关，原样放进返回值。
         responder: 宿主应答器；None表示全部审批交给人工。
 
     Returns:
@@ -350,8 +341,8 @@ def assemble_runtime(ports: RuntimePorts, options: RuntimeOptions | None) -> Run
     """校验构造参数，登记全部工具，建立共用依赖、调度状态与各协作者；不读写Session。
 
     步骤：
-    1. 校验工具入口、Context Planner与压缩配置的组合，校验并归一行为选项，核对Artifact发布器与
-       Session、Scoped入口一致（`_checked_options`）。
+    1. 校验Context Planner与压缩配置的组合，校验并归一行为选项，核对Artifact发布器与Session一致、
+       且配置了网关的直接层（`_checked_options`）。
     2. 建立调度状态（`RuntimeState`）。
     3. 登记工具并建立`KernelServices`（`_kernel_services`）。
     4. 建立各协作者并互相接好（`_collaborators`）。
@@ -367,7 +358,7 @@ def assemble_runtime(ports: RuntimePorts, options: RuntimeOptions | None) -> Run
 
     Raises:
         KernelError: `tool_concurrency_invalid`（并行上限不是 1 到 16 的整数）、
-            `question_runtime_invalid`（`questions_enabled`不是`bool`）、`tool_runtime_conflict`、
+            `question_runtime_invalid`（`questions_enabled`不是`bool`）、
             `context_runtime_conflict`、`compaction_runtime_incomplete`、
             `invalid_runtime_configuration`（布尔开关或完成守卫取值不合法）、
             `artifact_store_mismatch`、`duplicate_tool`，以及工具契约或Trusted Action配置不合法时
