@@ -210,7 +210,7 @@ Session密钥文件的二进制格式在[`session_key/codec.py`](../../src/harne
 
 - 状态目录、锚点目录、密钥与备份都要求只有当前用户可访问：POSIX检查属主与0700/0600，macOS另查ACL，Windows检查
   Owner与受保护的DACL，并用原生句柄逐段打开，不按路径回退。
-- 密钥不进入Workspace、数据库、配置文件与备份清单的明文字段；Windows用当前用户的DPAPI保护，认证失败不降级。
+- 密钥不进入Workspace、数据库、配置文件与备份清单的明文字段；Windows用DPAPI本机作用域保护，密钥文件只允许当前用户与SYSTEM访问（[ADR 0104](../adr/0104-managed-session-key-and-default-root.md) v2），认证失败不降级。
 - 备份与恢复只读核验各Store，不注册、不迁移、不重签、不执行任何Action效果；备份目标不得位于任何受管Workspace内。
 - 旧数据预检用只读方式打开数据库，库旁没有WAL辅助文件时以`immutable=1`打开，不创建文件。
 - 本包不信任备份目录的内容：清单原字节必须与锚点里的回执相符，目录内容与清单逐项一致。

@@ -337,7 +337,7 @@ resume normal product traffic
 ## 默认产品Session密钥准入边界
 
 本机新状态先持久化独立Key，再建立认证库。macOS/Linux规范目录700、文件600、Owner/no-follow及单硬链接；
-Darwin额外检查扩展ACL。Windows采用当前用户DPAPI与受保护DACL，实际平台测试与安装验收仍开放。
+Darwin额外检查扩展ACL。Windows采用DPAPI本机作用域与只允许当前用户和SYSTEM的受保护DACL（ADR 0104 v2），实际平台测试与安装验收仍开放。
 `code doctor`的配置/能力预检通过不证明已有Session或Key可恢复，正式启动仍执行原库认证。
 [完整设计](changes/m09-4a-managed-session-key-and-root.md)和[固定证据](validation/managed-session-key-2026-09-28-v1/README.md)
 记录缺Key、旧历史、损坏、取消、原候选恢复及三平台发布边界。

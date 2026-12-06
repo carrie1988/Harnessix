@@ -317,7 +317,7 @@ DMG、多包管理器、自动更新、额外架构和正式Agent镜像延期1.1
 
 `agent-server`及TUI托管Server在独立私有状态中创建`session-auth/key.v1`；稳定Store ID/Key ID与32字节认证Key
 独立随机生成，不从Provider API Key派生。模型配置不增加原Key正文，安装配置与诊断包不得包含密钥文件。
-macOS/Linux检查Owner、规范权限和对象身份，Darwin额外拒绝扩展ACL；Windows实现用户DPAPI/私有DACL，
+macOS/Linux检查Owner、规范权限和对象身份，Darwin额外拒绝扩展ACL；Windows实现DPAPI本机作用域/私有DACL（只允许当前用户与SYSTEM），
 原生测试与三平台正式安装仍须独立验收。POSIX私有Key文件不声称密文或不可导出Keyring。
 仅全新无库状态可以生成新Key。存在原DB/WAL/SHM而无Key、未证明历史、Key格式或权限失效均拒绝启动；
 不得通过清空原状态、改权限追认旧事实、生成替代Key或手工补签解除门禁。
