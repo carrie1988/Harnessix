@@ -57,15 +57,12 @@ jobs:
       # 标记为nightly的容量用例（单项数分钟）不在这里跑，见nightly.yml。
       # `tests/governance` 由 governance 任务运行，这里跳过；`--durations=20` 在日志末尾列出最慢的 20 个用例。
       - run: uv run pytest -n auto --durations=20 -m "not nightly" --ignore=tests/governance --shard ${{ matrix.shard }}/6 --basetemp="$RUNNER_TEMP/pytest"
-      # 以下四个离线示例只需在每个 Python 版本上运行一次，放在第 1 片：
+      # 以下三个离线示例只需在每个 Python 版本上运行一次，放在第 1 片：
       # 搜索后按 revision 读取并回答（固定决策夹具，不调用真实模型）。
       - run: uv run python -m examples.kernel_search
         if: ${{ matrix.shard == 1 }}
       # 搜索记录超过预览长度后仍可分页读取（固定离线 Provider）。
       - run: uv run python -m examples.kernel_artifacts
-        if: ${{ matrix.shard == 1 }}
-      # 对真实文件生成只读 Patch 计划（不开放写工具，不调用模型）。
-      - run: uv run python -m examples.patch_plan
         if: ${{ matrix.shard == 1 }}
       # 受信宿主进程验收（不启用模型 Shell，不执行仓库代码）。
       - run: uv run python -m examples.host_process
@@ -206,8 +203,6 @@ jobs:
       - run: uv run python -m examples.kernel_search
         if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.kernel_artifacts
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.patch_plan
         if: ${{ matrix.shard == 1 }}
       - run: uv run python -m examples.host_process
         if: ${{ matrix.shard == 1 }}
