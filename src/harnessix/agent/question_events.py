@@ -19,7 +19,7 @@ def question_answer_events(
 ) -> list[EventDraft]:
     """生成结算一次`ask_user`提问所需的事件草稿，调用方以同一Session事务追加。
 
-    本函数只构造事件，不读写Store、不判定状态。调用方（`AgentRuntime.reply_question`）必须
+    本函数只构造事件，不读写Store、不判定状态。调用方（`TurnInputs.reply_question`）必须
     先完成三项核对：问题存在且仍可回答、问题绑定的`ask_user`调用与`call_id`一致、`answer`已
     通过输入公开保护。
 

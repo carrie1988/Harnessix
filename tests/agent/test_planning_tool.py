@@ -13,6 +13,7 @@ from pydantic import JsonValue
 
 from harnessix.agent.planning import _decode_plan, planning_history_anchors
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.domain.errors import AgentFailure, KernelError
 from harnessix.domain.models import EffectClass, RiskLevel
 from harnessix.domain.usage import ModelAttemptFinished
@@ -103,7 +104,9 @@ async def run_script(
 ) -> tuple[SQLiteSessionStore, ScriptedProvider, Turn]:
     store = SQLiteSessionStore(tmp_path / "session.db")
     provider = ScriptedProvider(steps)
-    async with AgentRuntime(store, provider, tools, enable_planning=True) as runtime:
+    async with AgentRuntime(
+        store, provider, tools, options=RuntimeOptions(planning_enabled=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(
             thread.thread_id, "离线计划契约", request_id="r", budget=budget
@@ -119,7 +122,7 @@ async def test_disabled_preserves_catalog_and_creates_no_plan(tmp_path, explicit
     tools = RecordingTools()
     provider = ScriptedProvider([proposal_step(plan_call()), tool_step("test.read"), answer()])
     store = SQLiteSessionStore(tmp_path / "session.db")
-    options = {"enable_planning": False} if explicit_false else {}
+    options = {"options": RuntimeOptions(planning_enabled=False)} if explicit_false else {}
     async with AgentRuntime(store, provider, tools, **options) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "保持旧目录", request_id="r")
@@ -177,7 +180,9 @@ async def test_result_preparing_state_and_plan_are_one_session_append(tmp_path, 
     append = AsyncMock(wraps=store.append)
     monkeypatch.setattr(store, "append", append)
     provider = ScriptedProvider([proposal_step(plan_call()), answer()])
-    async with AgentRuntime(store, provider, enable_planning=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(planning_enabled=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         turn = await runtime.run_turn(thread.thread_id, "原子提交", request_id="r")
     assert turn.status is TurnStatus.COMPLETED
@@ -252,7 +257,7 @@ async def test_revision_after_reopen_uses_host_latest_plan_id(tmp_path):
     )
     provider = ScriptedProvider([proposal_step(plan_call()), answer()])
     async with AgentRuntime(
-        SQLiteSessionStore(store.path), provider, enable_planning=True
+        SQLiteSessionStore(store.path), provider, options=RuntimeOptions(planning_enabled=True)
     ) as runtime:
         turn = await runtime.run_turn(
             first_provider.requests[0].thread_id, "继续计划", request_id="r2"
@@ -335,7 +340,9 @@ async def test_plan_before_a_call_that_waits_for_approval_is_recorded_after_it(t
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, tools, enable_planning=True) as runtime:
+    async with AgentRuntime(
+        store, provider, tools, options=RuntimeOptions(planning_enabled=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(thread.thread_id, "先计划再运行", request_id="r")
         assert waiting.status is TurnStatus.WAITING_APPROVAL
@@ -662,7 +669,10 @@ async def test_secret_in_valid_plan_is_rejected_before_publication(tmp_path):
     store = SQLiteSessionStore(tmp_path / "session.db")
     with protected() as scope:
         async with AgentRuntime(
-            store, provider, enable_planning=True, public_output_protection=scope
+            store,
+            provider,
+            options=RuntimeOptions(planning_enabled=True),
+            public_output_protection=scope,
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "检查计划公开保护", request_id="r")
@@ -714,7 +724,10 @@ async def test_final_planning_batch_must_pass_protection_before_append(
         protection.assert_public_json(arguments, checkpoint=lambda: None)
         assert rejected_values == []
         async with AgentRuntime(
-            store, provider, enable_planning=True, public_output_protection=protection
+            store,
+            provider,
+            options=RuntimeOptions(planning_enabled=True),
+            public_output_protection=protection,
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(thread.thread_id, "审计最终批次保护", request_id="r")

@@ -15,7 +15,7 @@
    `compaction_incomplete`。
 
 本模块不负责：决定何时终结（Turn循环、取消、恢复与过期路径各自决定）、提交`cancelling`（见
-`AgentRuntime._record_cancel`），也不执行或重放任何工具：写调用的结果只来自专用核对，核对不出结果的
+`TurnCanceller.record_cancel`），也不执行或重放任何工具：写调用的结果只来自专用核对，核对不出结果的
 写调用记为`unknown`。
 """
 
@@ -396,3 +396,23 @@ class TurnFinisher:
             completed = get_turn(thread, turn_id)
             self._services.telemetry.finished(completed)
             return completed
+
+    async def fail_for_time_budget(self, thread_id: UUID, turn_id: UUID) -> Turn:
+        """以`failed`（`time_budget_exceeded`，“Turn 时间预算耗尽”）终结Turn，返回终结后的Turn。
+
+        Args:
+            thread_id: Turn所在的Thread。
+            turn_id: 时间预算（`Budget.timeout_seconds`，从Turn创建起算的墙钟秒数）已经用完的Turn。
+
+        Returns:
+            终结后的Turn；Turn已经是终态时原样返回（见`TurnFinisher.finish`）。
+
+        Raises:
+            KernelError: 终结时核对待结算效果失败，或提交失败。
+        """
+        return await self.finish(
+            thread_id,
+            turn_id,
+            TurnStatus.FAILED,
+            AgentFailure(code="time_budget_exceeded", message="Turn 时间预算耗尽"),
+        )

@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer, ConnectionState
 from harnessix.app_server.service import AgentApplicationService
@@ -899,7 +900,9 @@ async def test_sdk_question_response_resumes_background_turn(tmp_path: Path) -> 
         ]
     )
     store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         service = await _service(runtime, store)
         client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
         await client.initialize()
@@ -962,7 +965,9 @@ async def test_completed_question_command_recovers_before_background_spawn(
             answer("恢复完成"),
         ]
     )
-    async with AgentRuntime(store, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         waiting = await runtime.run_turn(thread.thread_id, "准备发布", request_id="turn")
         question = next(
@@ -1009,7 +1014,9 @@ async def test_completed_question_command_recovers_before_background_spawn(
             answer("恢复完成"),
         ]
     )
-    async with AgentRuntime(store, resumed_provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        store, resumed_provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
         service = AgentApplicationService(runtime, store, requests)
         client = AgentClient(
             InProcessAgentTransport(AgentProtocolServer(service)),

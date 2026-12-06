@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.truncation_recovery import (
     EMPTY_REPLY_NOTICE,
     TOOL_CALL_TEXT_NOTICE,
@@ -56,7 +57,7 @@ async def run(tmp_path, provider, *, recover=True, tools=None, budget=None):
         SQLiteSessionStore(tmp_path / "session.db"),
         provider,
         tools,
-        recover_truncated_replies=recover,
+        options=RuntimeOptions(recover_truncated_replies=recover),
     ) as runtime:
         thread = await runtime.create_thread(str(tmp_path))
         return await runtime.run_turn(thread.thread_id, "任务", request_id="cut", budget=budget)
@@ -184,7 +185,7 @@ def test_switch_requires_literal_boolean(tmp_path, value):
         AgentRuntime(
             SQLiteSessionStore(tmp_path / "session.db"),
             ScriptedProvider([]),
-            recover_truncated_replies=value,
+            options=RuntimeOptions(recover_truncated_replies=value),
         )
 
 

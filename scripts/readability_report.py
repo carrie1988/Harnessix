@@ -45,16 +45,28 @@ HIGH_RISK_SYMBOL_GROUPS = (
         "harnessix.thread.reducer:_change_state",
     ),
     ("harnessix.agent.runtime:AgentRuntime",),
-    ("harnessix.agent.runtime:AgentRuntime._accept",),
+    (
+        "harnessix.agent.runtime:AgentRuntime._accept",
+        "harnessix.agent.turn_admission:TurnAdmission.accept",
+    ),
     (
         "harnessix.agent.runtime:AgentRuntime._commit",
         "harnessix.agent.kernel_services:KernelServices.commit",
     ),
-    ("harnessix.agent.runtime:AgentRuntime._drive",),
+    (
+        "harnessix.agent.runtime:AgentRuntime._drive",
+        "harnessix.agent.turn_drive:TurnDriver.drive",
+    ),
     ("harnessix.agent.tool_execution:ToolCallExecutor.execute_calls",),
     ("harnessix.agent.turn_finish:TurnFinisher.finish",),
-    ("harnessix.agent.runtime:AgentRuntime._recover",),
-    ("harnessix.agent.runtime:AgentRuntime._reply_approval",),
+    (
+        "harnessix.agent.runtime:AgentRuntime._recover",
+        "harnessix.agent.turn_recovery:TurnRecovery.recover",
+    ),
+    (
+        "harnessix.agent.runtime:AgentRuntime._reply_approval",
+        "harnessix.agent.approval_replies:ApprovalReplies._reply_approval",
+    ),
     (
         "harnessix.agent.runtime:AgentRuntime._run_compaction",
         "harnessix.agent.compaction_runner:CompactionCoordinator._run_compaction",

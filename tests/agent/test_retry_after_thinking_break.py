@@ -21,6 +21,7 @@ from harnessix.agent.generation_progress import generation_progress_item_id
 from harnessix.agent.model_text import ModelTextPublication, restart_attempt
 from harnessix.agent.reasoning_preview import ReasoningPreview, reasoning_item_id
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import AgentFailure, KernelError
@@ -189,7 +190,9 @@ async def test_the_runtime_accepts_the_retry_and_the_turn_completes(tmp_path: Pa
     deltas: list[ItemDelta] = []
     async with _provider(streams, requests) as provider:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "s.db"), provider, unknown_usage=PAID_INTERACTIVE
+            SQLiteSessionStore(tmp_path / "s.db"),
+            provider,
+            options=RuntimeOptions(unknown_usage=PAID_INTERACTIVE),
         ) as runtime:
             runtime.subscribe_deltas(deltas.append)
             thread = await runtime.create_thread(str(tmp_path))
@@ -220,7 +223,9 @@ async def test_the_new_attempt_thinks_in_a_new_paragraph_of_the_preview(tmp_path
     deltas: list[ItemDelta] = []
     async with _provider(streams, requests) as provider:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "s.db"), provider, unknown_usage=PAID_INTERACTIVE
+            SQLiteSessionStore(tmp_path / "s.db"),
+            provider,
+            options=RuntimeOptions(unknown_usage=PAID_INTERACTIVE),
         ) as runtime:
             runtime.subscribe_deltas(deltas.append)
             thread = await runtime.create_thread(str(tmp_path))
@@ -256,7 +261,9 @@ async def test_the_runtime_discards_the_partial_reply_and_the_turn_completes(
     deltas: list[ItemDelta] = []
     store = SQLiteSessionStore(tmp_path / "s.db")
     async with _provider(streams, requests) as provider:
-        async with AgentRuntime(store, provider, unknown_usage=PAID_INTERACTIVE) as runtime:
+        async with AgentRuntime(
+            store, provider, options=RuntimeOptions(unknown_usage=PAID_INTERACTIVE)
+        ) as runtime:
             runtime.subscribe_deltas(deltas.append)
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
@@ -291,7 +298,9 @@ async def test_a_partial_reply_is_left_out_of_the_next_model_request(tmp_path: P
     streams = [_reply_then_break(), WireStream(text_frames()), WireStream(text_frames())]
     async with _provider(streams, requests) as provider:
         async with AgentRuntime(
-            SQLiteSessionStore(tmp_path / "s.db"), provider, unknown_usage=PAID_INTERACTIVE
+            SQLiteSessionStore(tmp_path / "s.db"),
+            provider,
+            options=RuntimeOptions(unknown_usage=PAID_INTERACTIVE),
         ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             for request_id in ("first", "second"):

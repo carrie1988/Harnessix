@@ -37,7 +37,7 @@ async def protect_input(
     Args:
         protection: 宿主注入的公开保护对象；为None表示宿主未配置保护，输入不做检查。
         value: 要检查的用户输入，已解析为JSON值（例如`{"answer": ...}`或整条协议消息）。
-        cancel: 检查期间观察的取消令牌；`AgentRuntime.validate_public_input`每次传入新建的
+        cancel: 检查期间观察的取消令牌；`PublicBoundary.validate_input`每次传入新建的
             令牌，使入站检查不受其他活跃Turn取消的影响。
 
     Raises:

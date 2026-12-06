@@ -5,6 +5,7 @@ import json
 import httpx
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.models.config import ChatCapabilities, OpenAIChatConfig
 from harnessix.models.openai_chat import OpenAIChatProvider
 from harnessix.session.sqlite import SQLiteSessionStore
@@ -42,7 +43,9 @@ async def test_sdk_tool_group_plan_sqlite_and_history_keep_original_budget(tmp_p
         capabilities=ChatCapabilities(tool_calls=True, parallel_tool_calls=True),
     )
     async with OpenAIChatProvider(config, transport=httpx.MockTransport(handler)) as provider:
-        async with AgentRuntime(store, provider, tools, enable_planning=True) as runtime:
+        async with AgentRuntime(
+            store, provider, tools, options=RuntimeOptions(planning_enabled=True)
+        ) as runtime:
             thread = await runtime.create_thread(str(tmp_path))
             turn = await runtime.run_turn(
                 thread.thread_id,

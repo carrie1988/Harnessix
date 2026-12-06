@@ -11,6 +11,7 @@ from textual.pilot import Pilot
 from textual.widgets import Button, Input, Static
 
 from harnessix.agent.runtime import AgentRuntime
+from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.app_server.server import AgentProtocolServer
 from harnessix.app_server.service import AgentApplicationService
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
@@ -169,7 +170,9 @@ async def test_product_app_answers_question_from_dedicated_modal(tmp_path: Path)
             answer("问题已处理"),
         ]
     )
-    async with AgentRuntime(sessions, provider, enable_questions=True) as runtime:
+    async with AgentRuntime(
+        sessions, provider, options=RuntimeOptions(questions_enabled=True)
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             return InProcessAgentTransport(
