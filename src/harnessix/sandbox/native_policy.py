@@ -198,23 +198,6 @@ _DEFAULT_PROXY_PORTS = {
 }
 
 
-def is_workspace_env_file(name: str) -> bool:
-    """判断一个文件名是否是工作区的环境变量文件，判定规则与读工具相同。
-
-    只用于文件：`.env`虚拟环境目录不受影响，调用方另行确认对象是普通文件。
-
-    Args:
-        name: 单个路径段（文件名），不含目录部分。
-
-    Returns:
-        名称按`str.casefold`折叠后等于`.env`或以`.env.`开头时返回真（例如`.ENV`、`.env.local`），
-        否则返回假（例如`.envrc`、`env`）。
-    """
-
-    folded = name.casefold()
-    return folded == ".env" or folded.startswith(".env.")
-
-
 def sandbox_reserved_environment_problem(name: str) -> str | None:
     """检查Profile的环境预设是否试图覆盖由Harnessix管理的变量。
 

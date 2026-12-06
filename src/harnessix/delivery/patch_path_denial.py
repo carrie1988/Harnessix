@@ -9,14 +9,16 @@
 
 from __future__ import annotations
 
-from harnessix.delivery.contracts import PROTECTED_COMPONENTS
 from harnessix.domain.errors import KernelError
-from harnessix.tools.workspace import _DENIED_NAMES
 from harnessix.workspace.contracts import PlatformKind
 from harnessix.workspace.paths import (
     has_windows_short_name,
     normalize_workspace_path,
     path_comparison_key,
+)
+from harnessix.workspace.protected_name_contracts import (
+    PATCH_DENIED_NAME_PREFIX,
+    PATCH_DENIED_NAMES,
 )
 
 # 一条拒绝说明里最多列出的文件项数。
@@ -29,7 +31,11 @@ _NOT_A_WORKSPACE_PATH = (
 
 
 def protected_path_reason(path: str, platform: PlatformKind) -> str | None:
-    """规范路径为什么不能由补丁写入；与`planner._protected`判定一致，可以写时为None。
+    """规范路径为什么不能由补丁写入；可以写时为None。规划器（`planner._protected`）按它判定。
+
+    任一段`casefold`后是`PATCH_DENIED_NAMES`之一或以`.env`开头时拒绝；Windows上8.3短名称
+    （GIT~1会落到.git，ADR 0170）也拒绝。名称的来源见`workspace.protected_name_contracts`
+    （ADR 0206）。
 
     Args:
         path: 规范路径。
@@ -40,9 +46,9 @@ def protected_path_reason(path: str, platform: PlatformKind) -> str | None:
     """
     for component in path.split("/"):
         folded = component.casefold()
-        if folded in PROTECTED_COMPONENTS or folded in _DENIED_NAMES:
+        if folded in PATCH_DENIED_NAMES:
             return f'its path contains the protected name "{folded}", which a patch cannot write'
-        if folded.startswith(".env"):
+        if folded.startswith(PATCH_DENIED_NAME_PREFIX):
             return "its path contains a protected name (.env*), which a patch cannot write"
     if platform == "windows" and has_windows_short_name(path):
         return "its path contains an 8.3 short name such as GIT~1; use the full name"

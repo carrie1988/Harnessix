@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 19
-code_revision: 775f3b256b7ff7a21532f553a2c546b8adb09511
+version: 20
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - sandbox
 related_adrs:
+  - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0063-windows-v1-platform-support.md
   - docs/adr/0066-sandbox-network-and-secret-boundaries.md
   - docs/adr/0067-process-ownership-and-terminal-lifecycle.md
@@ -42,6 +43,10 @@ supersedes: []
 - **修改：** `bubblewrap_argv`跳过位于`masks.directories`之内的`.env*`，不生成遮盖，也不计入参数项数。这些文件所在的目录已整体不可读，文件内容仍然读不到。
 - **平台：** 只影响Linux的bubblewrap。macOS的Seatbelt用规则拒读，不建挂载点；Windows没有原生沙箱。
 - **测试：** `tests/sandbox/test_bubblewrap.py`（参数翻译）与`tests/product_actions/test_native_sandbox_action.py`（在真实沙箱里运行命令）。
+
+## 当前增量：工作区`.env*`的判定来自共用定义（ADR 0206）
+
+- [`bubblewrap`](../../src/harnessix/sandbox/bubblewrap.py)找工作区`.env`、`.env.*`文件时改用`workspace.protected_name_contracts.is_env_file_name`，`native_policy.is_workspace_env_file`删除。判定不变（`.envrc`、`env`不遮盖），与读取工具同一份名称。HOME下的拒读清单`_DENIED_HOME_PATHS`是另一类规则，不并入。
 
 ## 当前增量：选择性网络出口整条链移出主干（ADR 0204）
 

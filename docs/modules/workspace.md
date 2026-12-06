@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 29
-code_revision: d387a5cddf49c25e84eb9ab75cde2abeb4465dab
+version: 30
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - workspace
 related_adrs:
+  - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
@@ -51,6 +52,12 @@ supersedes: []
 ---
 
 # Workspace模块设计
+
+## 当前增量：保护名称只有一份定义（ADR 0206）
+
+- [`protected_name_contracts`](../../src/harnessix/workspace/protected_name_contracts.py)集中定义模型不能读或不能写的工作区路径名称：版本库与Agent状态目录、凭据名称、只拒绝写的仓库配置（`.agents`、`.gitattributes`、`.gitmodules`、`.lfsconfig`）、`.env`与`.env.*`、补丁拒绝的`.env`前缀、密钥与证书后缀；并给出读取、补丁规划、补丁合同与Skill来源各自的组合，以及沙箱用的`is_env_file_name`。
+- 模块只有名称与一个纯函数，不访问文件系统、不依赖其他模块。读取工具、补丁、沙箱与Skill各自保留判定写法，只引用这里的名称；各通道的差异（例如`.envrc`补丁拒绝、读取放行）是现行范围，见ADR 0206第3点。
+- 取值与集中前相同：读取工具的版本、工作区`scope`摘要和补丁合同校验已保存计划所用的名称都不变。[`test_protected_names.py`](../../tests/workspace/test_protected_names.py)逐通道固定34个名称的判定。
 
 ## 当前增量：Workspace事务只按Snapshot v2规划（ADR 0200）
 

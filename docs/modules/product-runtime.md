@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 2
-code_revision: be6656ab699143fef4acae6e21e502d8730be506
+version: 3
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - product_runtime
 related_adrs:
+  - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0203-product-config-splits-into-four-packages.md
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
   - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
@@ -832,8 +833,9 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 - 内核的十个行为开关收进冻结的[`RuntimeOptions`](../../src/harnessix/agent/runtime_options.py)（ADR 0202）。产品Server在
   [`server._runtime_options`](../../src/harnessix/product_runtime/server.py)一处从启动选项与Agent Context组出它，
-  `_agent_runtime`以`AgentRuntime(options=...)`传入；端口（工具入口、Trusted Action、Artifact、Context、压缩、
-  宿主应答器、步骤说明、会话基线等）仍是`_agent_runtime`里各自的构造参数。
+  `_agent_runtime`以`AgentRuntime(options=...)`传入；工具经一个`ToolGateway`传入（直接层是`CodingToolRuntime`，
+  受管层是Trusted Action网关，ADR 0207），其余端口（Artifact、Context、压缩、宿主应答器、步骤说明、会话基线等）
+  仍是`_agent_runtime`里各自的构造参数。
 - 取值与此前逐项相同：计划能力开启；任一活动Provider声明`normalize_tool_arguments`时开启参数还原；完成守卫在
   无人值守时为`full`、否则为`interactive`；用量未知策略取`continue_after_unknown_usage`与
   `service_failure_retries`；回复截断恢复开启；`history_notes`随`stable_prompt_prefix`；`limits_notice`随无人值守；

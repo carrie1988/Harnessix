@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 72
-code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
+version: 73
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - delivery
 related_adrs:
+  - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
@@ -45,6 +46,11 @@ supersedes: []
 ---
 
 # Delivery模块设计
+
+## 当前增量：补丁的保护名称来自共用定义（ADR 0206）
+
+- [`contracts._touches_protected_component`](../../src/harnessix/delivery/contracts.py)改用`workspace.protected_name_contracts.PATCH_CONTRACT_PROTECTED_NAMES`，取值与此前的`PROTECTED_COMPONENTS`相同（该名字删除），已保存的计划照常加载。
+- [`patch_path_denial.protected_path_reason`](../../src/harnessix/delivery/patch_path_denial.py)改用`PATCH_DENIED_NAMES`（合同名称加读取工具的全部名称）与`.env`前缀，不再导入`tools.workspace`的私有常量；[`planner._protected`](../../src/harnessix/delivery/planner.py)直接用它的结论，规划拒绝与给模型的说明只有一份规则。判定与说明文字都不变。
 
 ## 当前增量：补丁与回滚只按父目录历史规划（ADR 0200）
 
@@ -118,7 +124,7 @@ supersedes: []
 ## 当前增量：补丁可以写密钥与证书文件，其内容从不显示（ADR 0172）
 
 - Workspace事务只服务内置补丁与回滚：[`path_case.reject_case_aliases`](../../src/harnessix/delivery/path_case.py)、[`filesystem`](../../src/harnessix/delivery/filesystem.py)的成员观察与发布、[`parent_directories.remove_empty_directories`](../../src/harnessix/delivery/parent_directories.py)、`planner._target_kind`一律用写目标策略（`PatchTargetPolicy`）；两代规划器与发布前复核以`patch_targets=True`捕获和复核快照。`planner._read_existing_file`新增`patch_targets`，补丁与事务规划传True，Git交付与Git检查点经`_read_existing`照旧用读取策略。
-- [`planner._protected`](../../src/harnessix/delivery/planner.py)在`PROTECTED_COMPONENTS`与`.env*`之外拒绝读取工具的全部敏感名称（`.ssh`、`.aws`、`.gnupg`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`等），POSIX与Windows相同；`trusted_action`复用这一个函数。`PROTECTED_COMPONENTS`不改，已保存的计划照常加载。
+- [`planner._protected`](../../src/harnessix/delivery/planner.py)在补丁合同的保护名称与`.env*`之外拒绝读取工具的全部敏感名称（`.ssh`、`.aws`、`.gnupg`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`等），POSIX与Windows相同；`trusted_action`复用这一个函数。合同的保护名称不改，已保存的计划照常加载（名称的定义见ADR 0206）。
 - [`diff.build_workspace_diff`](../../src/harnessix/delivery/diff.py)传`hide_key_files=True`：[`diff_content`](../../src/harnessix/delivery/diff_content.py)对末段以这四个后缀结尾的文件只写`Content hidden (key or certificate file): before=<sha> after=<sha>`。审批Review、`diff_preview`与回滚的Review和结果都来自这份Diff；Git树Diff不变。事务Blob里的明文前后镜像保留。
 - 补丁与回滚定义设`patch_targets=True`（见[Trusted Actions模块设计](trusted-actions.md)）。编辑锚点对这类文件不报位置，见[Patch模块设计](patches.md)。
 - 回归：`tests/product_actions/test_patch_key_certificate_files.py`、`tests/delivery/test_key_certificate_patch_policy.py`、`tests/product_actions/test_patch_protected_paths.py`。

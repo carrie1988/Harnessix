@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 4
-code_revision: 1a7a6f05ecbdf1ec7d0182e2ed4951fb2c100f1c
+version: 5
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
@@ -11,6 +11,7 @@ modules:
   - trusted_actions
   - secrets
 related_adrs:
+  - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0065-platform-capability-ports-and-execution-plan.md
   - docs/adr/0066-sandbox-network-and-secret-boundaries.md
   - docs/adr/0069-unified-coding-action-risk-route.md
@@ -654,7 +655,9 @@ sequenceDiagram
 ### 17.4 敏感路径集合
 
 路径按段、大小写不敏感地检查。当前精确名称包括`.env`、`.git`、`.ssh`、`.aws`、`.gnupg`、
-`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`；还拒绝`.env.*`及`.pem/.key/.p12/.pfx`后缀。
+`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`；还拒绝`.env.*`及`.pem/.key/.p12/.pfx`后缀。名称与后缀定义在
+[`workspace.protected_name_contracts`](../../src/harnessix/workspace/protected_name_contracts.py)（`SKILL_SENSITIVE_NAMES`等，ADR 0206），
+与读取工具共用；Skill来源不拒绝`.harnessix`与`.codex`，这是现行范围。
 
 这是启发式最小拒绝集，不是通用Secret分类器。`credentials.json`、自定义Token文件、编码后的Secret或正文中
 出现的Secret仍需由上层Secret Guard和产品策略处理。

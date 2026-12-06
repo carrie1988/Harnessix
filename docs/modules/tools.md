@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 39
-code_revision: a69806a85ee6b3028415830f1e3aee2ab1868bc4
+version: 40
+code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
@@ -11,6 +11,8 @@ modules:
   - artifacts
   - processes
 related_adrs:
+  - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
+  - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
   - docs/adr/0023-workspace-read-tools.md
@@ -55,6 +57,11 @@ related_tests:
   - tests/product_runtime/test_server_and_cli.py
 supersedes: []
 ---
+
+## 当前增量：读取工具经网关直接层进入内核，敏感名称来自共用定义（ADR 0207、0206）
+
+- `CodingToolRuntime`由产品作为`ToolGateway`的直接层（`direct`）交给`AgentRuntime`：内核按持久调用建立执行范围后调用`execute_scoped`，不建计划、不写Action审计，只读且声明并行的调用可以并行。调用路径、事件与故障注入点与此前的`scoped_tools`入口相同；`execute`仍供工具层的单元测试直接调用。
+- [`workspace.WorkspaceReadPolicy`](../../src/harnessix/tools/workspace.py)的敏感名称、`.env.`前缀与密钥证书后缀改为引用`workspace.protected_name_contracts`（`READ_DENIED_NAMES`等）；逐段检查仍写在`parts`里，不多一层函数调用。`_DENIED_NAMES`、`_DENIED_SUFFIXES`删除，取值不变，读取工具的版本与`scope`摘要不变。
 
 ## 当前增量：删除Git交付基准的读取用途（Beta删除兼容代码）
 
@@ -1059,7 +1066,7 @@ close_runtime():
 ### 23.1 当前产品装配
 
 `product_runtime.server`在启动默认App Server时先执行平台能力检查，再创建
-`CodingToolRuntime(workspace_root, git_executable=git_path)`，并以`scoped_tools`传入Agent Runtime。
+`CodingToolRuntime(workspace_root, git_executable=git_path)`，并作为`ToolGateway`的直接层传入Agent Runtime（ADR 0207）。
 默认产品现传入Session绑定Artifact Store，因此四个文件/搜索工具可归档有界完整搜索结果，并开放受Scope保护的Artifact读取；Git仍只有用户显式配置受信绝对路径时出现。
 产品状态目录与Workspace必须互不包含。
 

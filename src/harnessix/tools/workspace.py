@@ -32,29 +32,15 @@ from typing import TYPE_CHECKING, Self
 from harnessix.domain.cancellation import TurnCancelled
 from harnessix.domain.digests import digest
 from harnessix.tools.contracts import READ_TIMEOUT_SECONDS, ReadToolError
+from harnessix.workspace.protected_name_contracts import (
+    ENV_FILE_VARIANT_PREFIX,
+    KEY_AND_CERTIFICATE_SUFFIXES,
+    READ_DENIED_NAMES,
+)
 
 if TYPE_CHECKING:
     from harnessix.workspace.windows_directory_cache import DirectoryHandles
 
-# 任一路径段（不区分大小写）等于这些名称即拒绝：版本库与本程序状态目录、凭据目录和私钥文件。
-# 另有“.env.”前缀的段在`WorkspaceReadPolicy.parts`里一并拒绝。
-_DENIED_NAMES = frozenset(
-    {
-        ".git",
-        ".harnessix",
-        ".codex",
-        ".ssh",
-        ".aws",
-        ".gnupg",
-        ".env",
-        "id_rsa",
-        "id_dsa",
-        "id_ecdsa",
-        "id_ed25519",
-    }
-)
-# 密钥与证书文件的后缀：读取策略拒绝，补丁目标策略放开（见`PatchTargetPolicy`）。
-_DENIED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 # 路径里的控制字符（码位 0～31 与 127）。整仓搜索每个条目都要检查，所以用预编译正则；
 # 逐字符的生成器在Dify检出上约占0.3秒。
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
@@ -224,7 +210,7 @@ def is_key_or_certificate_file(path: str) -> bool:
     Returns:
         末段是密钥或证书文件时为 True，否则为 False。
     """
-    return path.rsplit("/", 1)[-1].casefold().endswith(_DENIED_SUFFIXES)
+    return path.rsplit("/", 1)[-1].casefold().endswith(KEY_AND_CERTIFICATE_SUFFIXES)
 
 
 class WorkspaceReadPolicy:
@@ -235,7 +221,7 @@ class WorkspaceReadPolicy:
     """
 
     # 任一路径段（不区分大小写）以这些后缀结尾即拒绝；读取策略为密钥与证书后缀，子类可放开。
-    denied_suffixes: tuple[str, ...] = _DENIED_SUFFIXES
+    denied_suffixes: tuple[str, ...] = KEY_AND_CERTIFICATE_SUFFIXES
 
     def __init__(
         self,
@@ -281,7 +267,9 @@ class WorkspaceReadPolicy:
         )
         folded = tuple(part.casefold() for part in parts)
         if any(
-            part in _DENIED_NAMES or part.startswith(".env.") or part.endswith(self.denied_suffixes)
+            part in READ_DENIED_NAMES
+            or part.startswith(ENV_FILE_VARIANT_PREFIX)
+            or part.endswith(self.denied_suffixes)
             for part in folded
         ) or any(folded[: len(prefix)] == prefix for prefix in self.denied_paths):
             raise ReadToolError("path_denied")
@@ -295,7 +283,7 @@ class WorkspaceReadPolicy:
         """
         return {
             "denied_paths": self.denied_paths,
-            "denied_names": sorted(_DENIED_NAMES),
+            "denied_names": sorted(READ_DENIED_NAMES),
             "denied_suffixes": self.denied_suffixes,
         }
 

@@ -22,11 +22,11 @@ from typing import Literal, NoReturn
 
 from harnessix.delivery.contracts import (
     MAX_TRANSACTION_FILE_BYTES,
-    PROTECTED_COMPONENTS,
     WorkspaceFileVersion,
     WorkspaceMutation,
 )
 from harnessix.delivery.file_modes import observed_permission_mode
+from harnessix.delivery.patch_path_denial import protected_path_reason
 from harnessix.delivery.preserved_mode_contracts import (
     WorkspaceFileVersionV2,
     WorkspaceMutationV2,
@@ -36,7 +36,7 @@ from harnessix.delivery.workspace_patch_errors import _no_change_error
 from harnessix.delivery.workspace_v2_contracts import WorkspaceTransactionPlanV2
 from harnessix.domain.errors import KernelError
 from harnessix.tools.contracts import ReadToolError
-from harnessix.tools.workspace import _DENIED_NAMES, ReadOperation, Workspace
+from harnessix.tools.workspace import ReadOperation, Workspace
 from harnessix.workspace.contracts import (
     PlatformKind,
     ResourceAccess,
@@ -44,7 +44,6 @@ from harnessix.workspace.contracts import (
 )
 from harnessix.workspace.native_observation_io import NativeReadOperation, UpstreamCheckpointError
 from harnessix.workspace.paths import (
-    has_windows_short_name,
     normalize_workspace_path,
     path_comparison_key,
 )
@@ -578,15 +577,12 @@ def _read_all(descriptor: int, *, checkpoint: Callable[[], None] | None = None) 
 
 
 def _protected(path: str, platform: PlatformKind) -> bool:
-    """补丁在两个平台上都不能写的路径：保护组件、凭据名称（.ssh、.aws、.gnupg、id_rsa等，与读取工具的
-    敏感名称相同）与.env*；Windows上8.3短名称（GIT~1会落到.git，ADR 0170）也拒绝。
+    """补丁在两个平台上都不能写的路径，规则与给模型的拒绝说明是同一份（`protected_path_reason`）。
 
-    POSIX的写目标策略同样拒绝凭据名称；Windows根不按文件名过滤，只靠这里（ADR 0172）。
-    PROTECTED_COMPONENTS本身不改：计划合同的校验器在用，已保存的计划必须仍能加载。
-
-    这一检查防止补丁改写版本库元数据（`.git`）、Agent自身的状态与规则（`.harnessix`、
-    `.codex`、`.agents`）、Git的属性与子模块配置以及凭据文件。比较前对每一段做`casefold`，
-    所以`.GIT`同样被拒绝。
+    拒绝版本库元数据（`.git`）、Agent自身的状态与规则（`.harnessix`、`.codex`、`.agents`）、Git的属性、
+    子模块与LFS配置、读取工具的全部凭据名称、以`.env`开头的段，以及Windows的8.3短名称；名称见
+    `workspace.protected_name_contracts.PATCH_DENIED_NAMES`（ADR 0206）。POSIX的写目标策略同样拒绝
+    凭据名称；Windows根不按文件名过滤，只靠这里（ADR 0172）。
 
     Args:
         path: 规范路径（正斜杠分隔）。
@@ -595,10 +591,7 @@ def _protected(path: str, platform: PlatformKind) -> bool:
     Returns:
         路径命中任一保护规则时为`True`。
     """
-    return any(
-        folded in PROTECTED_COMPONENTS or folded in _DENIED_NAMES or folded.startswith(".env")
-        for folded in (component.casefold() for component in path.split("/"))
-    ) or (platform == "windows" and has_windows_short_name(path))
+    return protected_path_reason(path, platform) is not None
 
 
 def _native_platform() -> PlatformKind:

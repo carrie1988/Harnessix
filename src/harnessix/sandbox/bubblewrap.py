@@ -15,7 +15,7 @@ from pathlib import Path
 
 from harnessix.domain.errors import KernelError
 from harnessix.sandbox.native_contracts import NativeSandboxPolicy, path_within
-from harnessix.sandbox.native_policy import is_workspace_env_file
+from harnessix.workspace.protected_name_contracts import is_env_file_name
 
 # 与ProcessSpec.argv的项数上限一致（测试守护两者不漂移）。
 PROCESS_ARGV_LIMIT = 128
@@ -301,7 +301,7 @@ def _git_env_files(workspace: Path, git: Path) -> tuple[str, ...] | None:
     listed = (*tracked.split(b"\0"), *_status_paths(others, prefix.removesuffix(b"\n")))
     paths = {workspace / os.fsdecode(raw) for raw in listed if raw and not raw.endswith(b"/")}
     return tuple(
-        sorted(str(path) for path in paths if is_workspace_env_file(path.name) and path.is_file())
+        sorted(str(path) for path in paths if is_env_file_name(path.name) and path.is_file())
     )
 
 
@@ -439,6 +439,6 @@ def _walk_env_files(workspace: Path) -> tuple[str, ...]:
             subdirectories[:] = []
         for name in files:
             path = current / name
-            if is_workspace_env_file(name) and path.is_file():
+            if is_env_file_name(name) and path.is_file():
                 paths.add(str(path))
     return tuple(sorted(paths))

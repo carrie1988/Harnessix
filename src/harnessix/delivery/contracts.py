@@ -24,6 +24,10 @@ from harnessix.execution.contracts import canonical_digest
 from harnessix.tools.contracts import Revision
 from harnessix.workspace.contracts import WorkspaceSnapshot
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
+from harnessix.workspace.protected_name_contracts import (
+    PATCH_CONTRACT_PROTECTED_NAMES,
+    PATCH_DENIED_NAME_PREFIX,
+)
 
 if TYPE_CHECKING:
     from harnessix.delivery.workspace_v2_contracts import (
@@ -39,11 +43,6 @@ MAX_TRANSACTION_FILE_BYTES = 8 * 1024 * 1024
 MAX_TRANSACTION_IMAGE_BYTES = 32 * 1024 * 1024
 # 审阅Diff正文的UTF-8字节上限。
 MAX_WORKSPACE_DIFF_BYTES = 64 * 1024 * 1024
-# 事务不能写入的路径组件，按casefold比较；此外任何以.env开头的组件也拒绝。
-PROTECTED_COMPONENTS = frozenset(
-    {".agents", ".codex", ".git", ".gitattributes", ".gitmodules", ".harnessix", ".lfsconfig"}
-)
-
 # 文件在某一时刻的存在性：不存在，或是普通文件。
 FilePresence = Literal["absent", "file"]
 # 原代际合同能表示的两种权限：0644（十进制420）与0755（十进制493）。
@@ -188,9 +187,11 @@ def _are_keys_sorted_and_unique(keys: list[str]) -> bool:
 
 
 def _touches_protected_component(paths: list[str]) -> bool:
-    """判断是否有路径的某一段（不区分大小写）是保护组件，或以`.env`开头。
+    """判断是否有路径的某一段（不区分大小写）是补丁合同的保护名称，或以`.env`开头。
 
     这是合同层的最后一道检查：即使规划器的检查被绕过，触及`.git`等路径的计划也无法构造或加载。
+    名称见`workspace.protected_name_contracts.PATCH_CONTRACT_PROTECTED_NAMES`；已保存的计划按它校验，
+    所以它不随规划器的凭据名称扩大（ADR 0206）。
 
     Args:
         paths: 规范路径。
@@ -199,9 +200,9 @@ def _touches_protected_component(paths: list[str]) -> bool:
         任一路径触及保护组件时为`True`。
     """
     return any(
-        component.casefold() in PROTECTED_COMPONENTS or component.casefold().startswith(".env")
+        folded in PATCH_CONTRACT_PROTECTED_NAMES or folded.startswith(PATCH_DENIED_NAME_PREFIX)
         for path in paths
-        for component in path.split("/")
+        for folded in (component.casefold() for component in path.split("/"))
     )
 
 

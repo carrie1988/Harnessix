@@ -44,6 +44,11 @@ from harnessix.skills.contracts import (
 )
 from harnessix.skills.frontmatter_yaml import FrontmatterYamlError, load_frontmatter
 from harnessix.skills.store import SQLiteSkillStore
+from harnessix.workspace.protected_name_contracts import (
+    ENV_FILE_VARIANT_PREFIX,
+    KEY_AND_CERTIFICATE_SUFFIXES,
+    SKILL_SENSITIVE_NAMES,
+)
 from harnessix.workspace.snapshot import SecureDirectoryEntry, SecureWorkspaceReader
 
 # 单个`SKILL.md`的字节上限：256 KiB（262144 字节），与合同字段`content_utf8_bytes`的上限相同；
@@ -83,24 +88,6 @@ MAX_SKILLS = 2048
 MAX_RESOURCES = 64
 # Skill清单文件的文件名；三个平台都要求逐字相同（合同`SkillManifestSnapshot.relative_path`的要求）。
 _MANIFEST_FILE_NAME = "SKILL.md"
-# 凭据类的文件名与目录名（比较前先`casefold`）：路径的任何一段与其中之一相同时，该路径既不发现
-# 也不读取，防止Skill目录里的密钥、凭据或Git对象被当作Skill内容或资源返回给模型。
-_SENSITIVE_NAMES = frozenset(
-    {
-        ".env",
-        ".git",
-        ".ssh",
-        ".aws",
-        ".gnupg",
-        "id_rsa",
-        "id_dsa",
-        "id_ecdsa",
-        "id_ed25519",
-    }
-)
-# 私钥与证书容器的文件后缀：路径的任何一段（`casefold`之后）以其中之一结尾时同样拒绝。
-# 以`.env.`开头的路径段（如`.env.local`）也被拒绝，判断写在`SkillRegistry._sensitive_path`里。
-_SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
 
 @dataclass(frozen=True, slots=True)
@@ -875,18 +862,21 @@ class SkillRegistry:
     def _sensitive_path(path: str) -> bool:
         """路径的任何一段是否命中凭据类名称、`.env.`前缀或私钥类后缀（不分大小写）。
 
+        命中的路径既不发现也不读取，防止Skill目录里的密钥、凭据或Git对象被当作Skill内容或资源
+        返回给模型；名称与后缀见`workspace.protected_name_contracts`（ADR 0206）。
+
         Args:
             path: 以`/`分隔的相对路径。
 
         Returns:
-            任何一段`casefold`后在`_SENSITIVE_NAMES`中、以`.env.`开头或以`_SENSITIVE_SUFFIXES`
-            之一结尾时返回True，否则返回False。
+            任何一段`casefold`后在`SKILL_SENSITIVE_NAMES`中、以`.env.`开头或以
+            `KEY_AND_CERTIFICATE_SUFFIXES`之一结尾时返回True，否则返回False。
         """
         return any(
-            part.casefold() in _SENSITIVE_NAMES
-            or part.casefold().startswith(".env.")
-            or part.casefold().endswith(_SENSITIVE_SUFFIXES)
-            for part in path.split("/")
+            folded in SKILL_SENSITIVE_NAMES
+            or folded.startswith(ENV_FILE_VARIANT_PREFIX)
+            or folded.endswith(KEY_AND_CERTIFICATE_SUFFIXES)
+            for folded in (part.casefold() for part in path.split("/"))
         )
 
     @staticmethod

@@ -570,9 +570,9 @@ def _normalized_files(
     拒绝根路径、同批重复的路径、保护路径，以及Windows上的可执行权限。只看参数，不读工作区。
 
     重复按平台比较键判断（Windows不区分大小写），所以`A.txt`与`a.txt`在Windows上算同一路径。
-    保护路径是`PROTECTED_COMPONENTS`、读取工具的凭据名称（`.ssh`、`.aws`、`.gnupg`、`id_rsa`、
-    `id_dsa`、`id_ecdsa`、`id_ed25519`，见`tools.workspace._DENIED_NAMES`）、以`.env`开头的段，
-    以及Windows的8.3短名称，规则见`planner._protected`。
+    保护路径是`workspace.protected_name_contracts.PATCH_DENIED_NAMES`里的名称（版本库与Agent状态目录、
+    Git属性与子模块配置、读取工具的全部凭据名称）、以`.env`开头的段，以及Windows的8.3短名称，
+    规则见`planner._protected`。
 
     Args:
         proposal: 补丁输入。

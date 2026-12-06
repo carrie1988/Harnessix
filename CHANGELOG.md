@@ -92,6 +92,10 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   构造参数 `scoped_tools`、`trusted_actions`，旧入口 `harnessix.agent.ports.ToolRuntime` 与 `NoTools`，以及错误码
   `tool_runtime_conflict` 删除；`ScopedToolRuntime` 改名 `DirectToolSource`，方法不变。只实现 `execute(call, cancel)`
   的工具改为实现 `execute_scoped(call, scope, cancel)`。产品的读取、补丁、命令、Skill 与 MCP 的执行路径不变。
+- 工作区保护名称只有一份定义（ADR 0206）：模型不能读或不能写的路径名称集中在 `harnessix.workspace.protected_name_contracts`。
+  `harnessix.delivery.contracts.PROTECTED_COMPONENTS` 改为 `PATCH_CONTRACT_PROTECTED_NAMES`，
+  `harnessix.sandbox.native_policy.is_workspace_env_file` 改为 `is_env_file_name`，都在新模块里，取值与判定不变。
+  读取、补丁、沙箱与 Skill 对每个名称的判定都与此前相同。
 
 ## 0.10.0b64（2026-12-06）
 
