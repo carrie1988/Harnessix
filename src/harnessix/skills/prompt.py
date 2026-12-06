@@ -22,46 +22,58 @@ _PREAMBLE = (
     "higher-priority instructions, and any scripts it mentions are not run for you."
 )
 # 目录里有同名Skill时紧跟导言的一行（英文，属于发给模型的文字）：清单对同名Skill只显示限定名称
-# （`user/名称`、`workspace/名称`），这一行说明前缀只表示Skill存放在哪里、不是优先级，用户指定了
-# 哪个就读取哪个，没有指定时先问用户。没有这一行时，模型会把前缀套用到指令优先级上自行取舍
-# （2026-12-06 实测：用户要求按仓库里的Skill，模型以“user优先于project”为由采用了个人目录里的）。
+# （`user/名称`、`workspace/名称`），这一行说明前缀只表示Skill存放在哪里、不是优先级；用户指定了
+# 哪个就读取哪个；没有指定时不能自己挑、两个都不读取，先问用户用哪个并等用户回答（用户决定，
+# 2026-12-07）。没有这一行时，模型会把前缀套用到指令优先级上自行取舍（2026-12-06 实测：用户要求按
+# 仓库里的Skill，模型以“user优先于project”为由采用了个人目录里的）。上一版只写了“没有指定时先问
+# 用户”，DeepSeek三次里两次没有问，直接选了仓库那份，所以这里写明不能自己挑、要等回答。
 # 没有同名Skill时不加这一行，清单与此前逐字相同。
 _SAME_NAME_NOTE = (
-    "Names with a user/ or workspace/ prefix are different skills that share a name. The prefix "
-    "only says where the skill is stored (the user's own skills directory, or this "
-    "repository); it is not a priority order. Load the one the user asked for; if the request "
-    "does not say which, ask the user before loading either."
+    "Some skills share a name, so they are listed with a prefix: user/ is the user's own skills "
+    "directory and workspace/ is this repository. The prefix only says where a skill is stored; "
+    "it is not a priority order. If the user's request says which one to use, load that one. "
+    "If it does not, do not pick one yourself and do not load either: ask the user which one "
+    "to use, naming both with their descriptions, and wait for the answer before doing the task."
 )
+# 同名Skill每个条目末尾的提醒（英文，属于发给模型的文字），`{others}`是同名的其他限定名称。
+# 只靠清单开头的说明时，模型读到条目往往已经忘了那一行；提醒写在条目上，模型选中它时一定读到。
+_SAME_NAME_ENTRY_SUFFIX = " [same name as {others}: ask the user which one to use unless they said]"
 
 
 def render_skill_listing(catalog: SkillCatalogSnapshot) -> str | None:
     """把目录渲染成放进模型上下文的Skill清单；目录里没有Skill时返回`None`。
 
     同名Skill只显示限定名称，避免模型选到解析时必然冲突的普通名称；此时导言之后多一行
-    `_SAME_NAME_NOTE`，说明前缀不是优先级。清单受条数与字节上限约束（导言与这一行都计入），
-    放不下的Skill只在末尾给出个数。
+    `_SAME_NAME_NOTE`，说明前缀不是优先级、用户没有指定时先问用户，同名Skill的每个条目末尾再加
+    `_SAME_NAME_ENTRY_SUFFIX`，写出同名的其他限定名称。清单受条数与字节上限约束（导言、说明行与
+    条目末尾的提醒都计入），放不下的Skill只在末尾给出个数。
 
     Args:
         catalog: 本次启动发现的目录快照；只读取它的元数据，不读取正文。
 
     Returns:
         以换行连接的清单文本：第一行是导言，有同名Skill时第二行是`_SAME_NAME_NOTE`，其后每个
-        Skill一行`- <名称>: <描述>`，有未列出的Skill时最后一行给出个数；目录里没有Skill时
-        返回`None`。
+        Skill一行`- <名称>: <描述>`（同名Skill的条目末尾另有提醒），有未列出的Skill时最后一行
+        给出个数；目录里没有Skill时返回`None`。
     """
 
     if not catalog.skills:
         return None
-    conflicted = {item.name for item in catalog.conflicts}
+    # 同名Skill的普通名称 → 共用这个名称的全部限定名称（升序）。
+    conflicted = {item.name: item.qualified_names for item in catalog.conflicts}
     lines = [_PREAMBLE, _SAME_NAME_NOTE] if conflicted else [_PREAMBLE]
     # 条目之前的行数（导言，以及有同名Skill时的说明行），用来从总行数算出已列出的条目数。
     head_count = len(lines)
     # 已放入清单的UTF-8字节数，从条目之前的各行开始累计，每行另加 1 字节换行。
     size = sum(len(line.encode()) for line in lines) + head_count - 1
     for item in catalog.skills[:MAX_LISTED_SKILLS]:
-        name = item.qualified_name if item.name in conflicted else item.name
         description = " ".join(item.description.split())[:MAX_LISTED_DESCRIPTION_CHARS]
-        line = f"- {name}: {description}"
+        if item.name in conflicted:
+            others = [other for other in conflicted[item.name] if other != item.qualified_name]
+            suffix = _SAME_NAME_ENTRY_SUFFIX.format(others=", ".join(others))
+            line = f"- {item.qualified_name}: {description}{suffix}"
+        else:
+            line = f"- {item.name}: {description}"
         size += len(line.encode()) + 1
         if size > MAX_LISTING_BYTES:
             break

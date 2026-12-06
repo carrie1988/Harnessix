@@ -756,8 +756,10 @@ _FAILURE_MESSAGES = {
         "Harnessix is restarted."
     ),
     "skill_name_conflict": (
-        "More than one installed skill has this name. Call again with a qualified name as shown "
-        "in the installed skills list (for example user/<name> or workspace/<name>)."
+        "More than one installed skill has this name; they are listed with a user/ or workspace/ "
+        "prefix. If the user has not said which one to use, ask the user to choose and wait for "
+        "the answer, then call again with the chosen name (for example user/<name> or "
+        "workspace/<name>)."
     ),
     "skill_content_changed": (
         "The skill file was modified on disk after Harnessix started, so its new content cannot "

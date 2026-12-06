@@ -83,8 +83,8 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
 - [`agent_gateway_output._FAILURE_MESSAGES`](../../src/harnessix/trusted_actions/agent_gateway_output.py)登记七个Skill
   错误码：`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、`skill_resource_not_found`、
   `skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`。每条按ADR 0129的约定用英文，
-  先说发生了什么，再说最小的改法，例如`skill_name_conflict`要求按清单里的限定名（`user/<名字>`或
-  `workspace/<名字>`）重新调用，`skill_content_changed`说明重启之前再调用结果相同、请用户重新启动Harnessix、重启后再读取
+  先说发生了什么，再说最小的改法，例如`skill_name_conflict`说明有多份同名Skill、清单里带`user/`或`workspace/`
+  前缀，用户没有说用哪一份时先问用户、等用户选择，再按选中的限定名（`user/<名字>`或`workspace/<名字>`）重新调用，`skill_content_changed`说明重启之前再调用结果相同、请用户重新启动Harnessix、重启后再读取
   就能得到新内容。
 - 0.10.0b65及以前这七个码给模型的只有通用说明“Trusted Action未成功；详细事实请查询审计记录”，模型在回答里
   原样转述，也不知道该怎么改。2026-12-06的Skill端到端测试在三个平台上都看到了。
