@@ -21,6 +21,12 @@ from harnessix.execution.contracts import (
 )
 from harnessix.execution.planner import build_capability_evidence_v2
 from harnessix.processes.supervision_contracts import ProcessCapabilityProbe
+from harnessix.product_config.action_contracts import (
+    ProductProcessImageReferenceType,
+    ProductProcessProfile,
+    SelectorPolicy,
+    product_process_image_reference_type,
+)
 from harnessix.sandbox.capabilities import (
     ContainerEngineKind,
     ContainerEngineProbe,
@@ -37,13 +43,6 @@ from harnessix.sandbox.network import resolve_network_policy
 from harnessix.sandbox.planner import build_container_sandbox_profile
 from harnessix.sandbox.process_runtime import ContainerProcessRuntime, ProcessSupervisor
 from harnessix.secrets.provider import SecretProvider
-
-from .action_contracts import (
-    ProductProcessImageReferenceType,
-    ProductProcessProfile,
-    SelectorPolicy,
-    product_process_image_reference_type,
-)
 
 # 运行探测命令的函数：（argv，超时秒数）到已完成的进程；测试用它换掉真实的容器引擎。
 ProfileProbeRunner = Callable[[Sequence[str], float], subprocess.CompletedProcess[str]]

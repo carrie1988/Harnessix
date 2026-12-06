@@ -21,6 +21,7 @@ from harnessix.execution.contracts import (
 )
 from harnessix.execution.planner import build_capability_evidence_v2
 from harnessix.processes.supervision_contracts import ProcessCapabilityProbe
+from harnessix.product_config.action_contracts import ProductNativeProcessProfile
 from harnessix.sandbox.bubblewrap import (
     bubblewrap_argv,
     denied_path_masks,
@@ -47,8 +48,6 @@ from harnessix.sandbox.native_policy import (
 )
 from harnessix.sandbox.native_probe import native_sandbox_platform, probe_native_sandbox
 from harnessix.sandbox.seatbelt import seatbelt_argv
-
-from .action_contracts import ProductNativeProcessProfile
 
 # 实际生效位置可经环境变量改到默认目录之外，必须一并拒读（ADR 0111第2.3节）。
 _CONFIGURED_STATE_VARIABLES = ("HARNESSIX_PRODUCT_CONFIG", "HARNESSIX_PRODUCT_STATE_DIRECTORY")

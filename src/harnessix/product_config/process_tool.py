@@ -14,12 +14,15 @@ from pydantic import ConfigDict, Field, JsonValue, ValidationError, field_valida
 
 from harnessix.domain.models import ContractModel, EffectClass, RiskLevel, ToolDescriptor
 from harnessix.execution.contracts import canonical_digest
+from harnessix.product_config.action_contracts import ProductProcessProfile, SelectorPolicy
+from harnessix.product_config.process_command import (
+    PRODUCT_COMMAND_VERSION,
+    OptionalProfileId,
+    run_command_schema,
+)
+from harnessix.product_config.process_profile import process_executor_id, process_tool_name
 from harnessix.thread.approvals import tool_fingerprint
 from harnessix.trusted_actions.contracts import TrustedToolBinding, build_trusted_tool_binding
-
-from .action_contracts import ProductProcessProfile, SelectorPolicy
-from .process_command import PRODUCT_COMMAND_VERSION, OptionalProfileId, run_command_schema
-from .process_profile import process_executor_id, process_tool_name
 
 # 固定检查工具（run_profile）的合同版本，写入工具描述的version；参数形态变化时升版本。
 PRODUCT_PROCESS_VERSION = "harnessix.product-process/v2"

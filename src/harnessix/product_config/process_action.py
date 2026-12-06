@@ -24,6 +24,24 @@ from harnessix.processes.trusted_output import (
     build_trusted_process_output,
     trusted_process_public_output,
 )
+from harnessix.product_config.action_contracts import ProductProcessProfile
+from harnessix.product_config.process_command import (
+    RunCommandInput,
+    decode_run_command,
+)
+from harnessix.product_config.process_profile import (
+    VerifiedProductProcessProfile,
+    process_executor_id,
+)
+
+# 工具合同在`process_tool`；`decode_run_profile`仍从本模块显式导出，评测包按原路径导入它。
+from harnessix.product_config.process_tool import (
+    RunProfileInput,
+    process_profile_descriptor,
+    product_process_binding,
+)
+from harnessix.product_config.process_tool import decode_run_profile as decode_run_profile
+from harnessix.product_config.task_dependencies import TaskDependencyEnvironments
 from harnessix.sandbox.contracts import ContainerExecutionSpec
 from harnessix.sandbox.planner import build_container_command, build_container_execution
 from harnessix.secrets.provider import SecretProvider, resolve_secret_environment
@@ -42,25 +60,6 @@ from harnessix.trusted_actions.router import (
     canonical_action_resource,
 )
 from harnessix.workspace.contracts import ResourceAccess, WorkspaceResourceRequest
-
-from .action_contracts import ProductProcessProfile
-from .process_command import (
-    RunCommandInput,
-    decode_run_command,
-)
-from .process_profile import (
-    VerifiedProductProcessProfile,
-    process_executor_id,
-)
-
-# 工具合同在`process_tool`；`decode_run_profile`仍从本模块显式导出，评测包按原路径导入它。
-from .process_tool import (
-    RunProfileInput,
-    process_profile_descriptor,
-    product_process_binding,
-)
-from .process_tool import decode_run_profile as decode_run_profile
-from .task_dependencies import TaskDependencyEnvironments
 
 # 命令输出Artifact标识的UUIDv5命名空间：同一计划重复发布得到同一个Artifact标识。
 _ACTION_OUTPUT_NAMESPACE = UUID("ee9ec0c4-2584-41d2-a82d-7679d687b20c")

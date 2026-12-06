@@ -18,10 +18,9 @@ from uuid import UUID
 
 from harnessix.domain.errors import KernelError
 from harnessix.execution.contracts import canonical_digest
+from harnessix.product_config.action_contracts import ProductProcessProfile
 from harnessix.trusted_actions.contracts import ActionRoutePlan
 from harnessix.workspace.contracts import ResourceAccess
-
-from .action_contracts import ProductProcessProfile
 
 # 外部根位置名到（宿主路径，访问权限）；依赖目录的位置名是deps_<会话标识的32位十六进制>。
 DependencyRoots = dict[str, tuple[Path, tuple[ResourceAccess, ...]]]

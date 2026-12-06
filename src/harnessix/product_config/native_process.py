@@ -33,6 +33,32 @@ from harnessix.processes.supervision_contracts import ProcessCapabilityProbe, Pr
 from harnessix.processes.supervision_planner import build_process_spec
 from harnessix.processes.supervisor import PosixProcessSupervisor
 from harnessix.processes.trusted_output import trusted_process_public_output
+from harnessix.product_config.action_contracts import ProductNativeProcessProfile
+from harnessix.product_config.host_process_action import (
+    HostProcessActionExecutor,
+    HostProcessBinding,
+)
+from harnessix.product_config.native_process_text import (
+    CHECK_COMMAND_GUIDANCE,
+    boundary_description,
+)
+from harnessix.product_config.native_sandbox import (
+    NativeSandboxBinding,
+    NativeSandboxSite,
+    SandboxProbe,
+    attest_native_sandbox,
+    prepare_sandboxed_argv,
+)
+from harnessix.product_config.native_shells import native_owner_problem, shell_command_text
+from harnessix.product_config.process_command import (
+    HostCommandInput,
+    RunCommandInput,
+    decode_host_command,
+    decode_run_command,
+    host_command_schema,
+    run_command_schema,
+)
+from harnessix.product_config.process_profile import process_tool_name
 from harnessix.sandbox.native_policy import host_environment
 from harnessix.sandbox.native_probe import probe_native_sandbox
 from harnessix.thread.approvals import tool_fingerprint
@@ -50,27 +76,6 @@ from harnessix.trusted_actions.router import (
     canonical_action_resource,
 )
 from harnessix.workspace.contracts import WorkspaceResourceRequest
-
-from .action_contracts import ProductNativeProcessProfile
-from .host_process_action import HostProcessActionExecutor, HostProcessBinding
-from .native_process_text import CHECK_COMMAND_GUIDANCE, boundary_description
-from .native_sandbox import (
-    NativeSandboxBinding,
-    NativeSandboxSite,
-    SandboxProbe,
-    attest_native_sandbox,
-    prepare_sandboxed_argv,
-)
-from .native_shells import native_owner_problem, shell_command_text
-from .process_command import (
-    HostCommandInput,
-    RunCommandInput,
-    decode_host_command,
-    decode_run_command,
-    host_command_schema,
-    run_command_schema,
-)
-from .process_profile import process_tool_name
 
 # App Server环境里这个变量为"1"，才承认“隔离由外部环境提供”的声明。
 EXTERNAL_BOUNDARY_ENVIRONMENT = "HARNESSIX_EXTERNAL_BOUNDARY"

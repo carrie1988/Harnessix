@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from .action_contracts import ProductNativeProcessProfile
+    from harnessix.product_config.action_contracts import ProductNativeProcessProfile
 
 # Shell以最后一条语句的结果作为整条命令的退出码：`pytest; echo done`、PowerShell里测试之后再
 # Write-Host，失败的检查都会记成成功，完成证据随之写成“修改后检查通过”（Beta Issue #27）。
