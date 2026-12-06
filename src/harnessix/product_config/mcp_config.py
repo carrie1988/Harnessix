@@ -31,6 +31,10 @@ _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,127}")
 _REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]{0,127})\}")
 # 一个Server定义里允许出现的键；出现其他键时该Server报`mcp_server_field_unsupported`。
 _SERVER_KEYS = frozenset({"command", "args", "env", "type"})
+# 启动时从用户环境继承给Server的语言与临时目录变量（ADR 0127）。MCP SDK自己只继承PATH、HOME等
+# 几个变量：没有它们时Server按C语言环境处理非ASCII文字，临时文件也写不到用户的临时目录。
+# 配置里声明了同名变量时以声明的为准；用户环境里没有的变量不传。
+_INHERITED_VARIABLES = ("LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TMPDIR")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +83,9 @@ class ResolvedMcpServer:
         definition: 原样定义。
         command: 命令的绝对路径（不解析符号链接，启动时用它）。
         arguments: 展开`${NAME}`之后的参数。
-        environment: 展开`${NAME}`之后的环境变量。
+        environment: 交给Server进程的环境变量：从用户环境继承的语言与临时目录变量，加上
+            配置声明、展开`${NAME}`之后的变量（同名时以声明的为准）。MCP SDK另外还会补上
+            PATH、HOME等几个变量。
         secret_values: `env`里引用到的环境变量的非空值，去重排序，用于输出脱敏。
         fingerprint: 信任指纹（见`mcp_definition_fingerprint`）。
     """
@@ -165,11 +171,12 @@ def resolve_mcp_server(
     1. 展开命令、参数与环境里的`${NAME}`；引用的变量不存在时问题码为`mcp_env_missing:<NAME>`；
     2. 解析命令的绝对路径，找不到时为`mcp_command_not_found`；
     3. 计算解析符号链接后的可执行文件的SHA-256，读不了或超过 512 MiB时为`mcp_command_unreadable`；
-    4. 收集`env`里引用到的非空值作为脱敏值，计算信任指纹。
+    4. 收集`env`里引用到的非空值作为脱敏值，计算信任指纹；
+    5. 环境取继承的语言与临时目录变量，再叠上配置声明的变量。继承的变量不进指纹，也不当作秘密。
 
     Args:
         definition: 原样定义。
-        environ: 用户环境，提供`${NAME}`的值与`PATH`。
+        environ: 用户环境，提供`${NAME}`的值、`PATH`与要继承的语言、临时目录变量。
 
     Returns:
         成功时为（Server，`None`）；失败时为（`None`，问题码）。
@@ -192,12 +199,13 @@ def resolve_mcp_server(
     if executable is None:
         return None, "mcp_command_unreadable"
     secrets = tuple(sorted({environ[name] for name in references if environ[name]}))
+    inherited = {name: environ[name] for name in _INHERITED_VARIABLES if name in environ}
     return (
         ResolvedMcpServer(
             definition=definition,
             command=command,
             arguments=arguments,
-            environment=environment,
+            environment=inherited | environment,
             secret_values=secrets,
             fingerprint=mcp_definition_fingerprint(definition, command, executable),
         ),

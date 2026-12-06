@@ -713,6 +713,8 @@ Doctor、原子CAS和启动恢复绑定实现Revision `e5b7a8a4072dcb0ed4992ea94
 
 `command`、`args` 与 `env` 的值中的 `${NAME}` 在会话启动（以及 `mcp list`、`mcp trust`）时从启动 Harnessix 的进程环境读取并替换，
 替换结果不写入任何文件；`env` 中引用到的值还会从工具结果中抹去。Server 以 Workspace 根目录为工作目录、经标准输入输出启动。
+Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PATH`、`SHELL`、`TERM`、`USER`（Windows 上是 `APPDATA`、`HOMEDRIVE`、`HOMEPATH`、`LOCALAPPDATA`、`PATH`、`PATHEXT`、`PROCESSOR_ARCHITECTURE`、`SYSTEMDRIVE`、`SYSTEMROOT`、`TEMP`、`USERNAME`、`USERPROFILE`），
+启动进程环境里存在的 `LANG`、`LANGUAGE`、`LC_ALL`、`LC_CTYPE`、`TMPDIR`，以及 `env` 声明的变量；同名时以 `env` 为准。继承的变量不计入信任指纹。
 
 **缺失或无效时**：文件不存在时没有 MCP Server，产品行为不变。整个文件不可用时所有 Server 都不启动，单个 Server 的问题只影响它自己。
 `harnessix mcp list` 与 `doctor` 用下列问题码对应的说明报告原因：

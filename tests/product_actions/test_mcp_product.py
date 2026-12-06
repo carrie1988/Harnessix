@@ -96,6 +96,37 @@ def test_env_references_are_expanded_at_launch_and_kept_out_of_the_fingerprint(
     assert missing is None and code == "mcp_env_missing:SECRET"
 
 
+def test_server_inherits_language_and_temp_variables_unless_declared(tmp_path: Path) -> None:
+    # ADR 0127：语言与临时目录变量随用户环境传给Server；其他变量（如模型Key）不传。
+    _write_config(
+        tmp_path,
+        {"s": {"command": sys.executable, "env": {"TMPDIR": "/declared", "TOKEN": "${SECRET}"}}},
+    )
+    definition = load_mcp_config(tmp_path / ".harnessix/mcp.json").servers[0]
+    environ = {
+        "LANG": "zh_CN.UTF-8",
+        "LC_ALL": "zh_CN.UTF-8",
+        "TMPDIR": "/user-tmp",
+        "SECRET": "value",
+        "DEEPSEEK_API_KEY": "model-key",
+    }
+
+    resolved, problem = resolve_mcp_server(definition, environ)
+    unset, _ = resolve_mcp_server(definition, {"SECRET": "value"})
+
+    assert problem is None and resolved is not None and unset is not None
+    assert resolved.environment == {
+        "LANG": "zh_CN.UTF-8",
+        "LC_ALL": "zh_CN.UTF-8",
+        "TMPDIR": "/declared",
+        "TOKEN": "value",
+    }
+    assert resolved.secret_values == ("value",)
+    # 继承的变量不进指纹：换一个终端语言不会让信任失效。
+    assert resolved.fingerprint == unset.fingerprint
+    assert unset.environment == {"TMPDIR": "/declared", "TOKEN": "value"}
+
+
 @pytest.mark.parametrize(
     ("command", "problem"),
     [("./server", "mcp_command_not_found"), ("no-such-command-xyz", "mcp_command_not_found")],
