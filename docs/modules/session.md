@@ -720,7 +720,7 @@ Key不入Workspace、DB或公共配置；自有副本退出清零。Windows实�
 
 独立`events`读取与`get/list/recovery`一样使用显式读事务；原Checkpoint、Event和Seal固定于
 同一SQLite版本。另一连接的完整新CAS只在后续新读中可见，防止合法并发审批被误报为历史篡改。
-确定性双连接与游标测试位于[产品托管回归](../../tests/product_config/test_managed_session_root.py)。
+确定性双连接与游标测试位于[产品托管回归](../../tests/product_state/test_managed_session_root.py)。
 
 ## 同事务认证Thread与完整事件读取
 

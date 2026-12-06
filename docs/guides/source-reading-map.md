@@ -33,7 +33,7 @@ related_adrs:
   - docs/adr/0081-single-coding-agent-product-boundary.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
 related_tests:
-  - tests/product_config/test_server_and_cli.py
+  - tests/product_runtime/test_server_and_cli.py
   - tests/app_server/test_server_sdk.py
   - tests/product_ui/test_state_store.py
   - tests/product_ui/test_projection.py
@@ -48,7 +48,7 @@ related_tests:
   - tests/smoke/test_runner.py
   - tests/smoke/test_cli.py
   - tests/governance/test_product_runtime_convergence.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
 supersedes: []
 ---
 
@@ -118,7 +118,7 @@ packages/                                  # 不随产品wheel发布
 10. [src/harnessix/product_actions/workspace_patch_review.py](../../src/harnessix/product_actions/workspace_patch_review.py)：理解Delivery计划、完整Diff和Review Artifact；
 11. [Product Config模块设计](../modules/product-config.md)与[Product Runtime模块设计](../modules/product-runtime.md)：理解双摘要、严格合同、审计和零暴露Fallback；状态目录的锁与备份见[Product State模块设计](../modules/product-state.md)，Action装配见[Product Actions模块设计](../modules/product-actions.md)；
 12. [tests/product_ui/test_stdio_product.py](../../tests/product_ui/test_stdio_product.py)：从真实JSONL子进程关闭、重开和完整Replay反证产品链；
-13. [tests/product_config/test_server_and_cli.py](../../tests/product_config/test_server_and_cli.py)：从启动成功、失败关闭、路径隔离和生命周期测试反证组合根。
+13. [tests/product_runtime/test_server_and_cli.py](../../tests/product_runtime/test_server_and_cli.py)：从启动成功、失败关闭、路径隔离和生命周期测试反证组合根。
 
 ### 4.2 调用链
 
@@ -428,7 +428,7 @@ Sandbox顺序：
 [Action Plane历史设计](../subsystems/action-plane.md)，不要从当前`domain`或`processes`包推断旧服务仍可运行。
 
 历史Process等待状态与审批已不再读取（ADR 0200）：较早版本写下的这类会话由启动前的旧数据检查拒绝，并说明如何
-导出与清理，对应测试是[旧数据格式检查](../../tests/product_config/test_old_state_format.py)。
+导出与清理，对应测试是[旧数据格式检查](../../tests/product_state/test_old_state_format.py)。
 历史`process_output`、`batch_plan`与`batch_effect`正文的读取分支也已删除（ADR 0200）：含它们的会话同样由启动前
 检查拒绝，[artifacts/sqlite.py](../../src/harnessix/artifacts/sqlite.py)只读写`tool_result`、`action_review`与
 `action_output`。
@@ -567,8 +567,8 @@ flowchart LR
 `TrustedActionRouter.execute`先原子提交`running`与带Owner Generation、Attempt和Deadline的Operation，Executor效果完成但最终Audit
 提交失败时保留Active Operation。新Owner把它标记Interrupted并把Route转为`unknown`，之后只能按稳定资源身份调用
 `reconcile`，不得再次`execute`。测试落点是[Router Operation与Audit故障](../../tests/trusted_actions/test_router.py)、
-`Git Push硬崩溃`、[产品恢复](../../tests/product_config/test_action_runtime.py)和
-[跨Store扫描](../../tests/product_config/test_action_recovery.py)。
+`Git Push硬崩溃`、[产品恢复](../../tests/product_actions/test_action_runtime.py)和
+[跨Store扫描](../../tests/product_actions/test_action_recovery.py)。
 
 ### 14.5 “写文件后宿主崩溃能否自动重试”
 

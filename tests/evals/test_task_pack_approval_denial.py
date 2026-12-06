@@ -26,7 +26,12 @@ from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _approval
 from tests.evals.test_grader import completed_turn, item
 from tests.evals.test_task_pack_execution import _profile_approval
-from tests.product_config.test_product_patch_rollback import product, publish, result, rollback_step
+from tests.product_actions.test_product_patch_rollback import (
+    product,
+    publish,
+    result,
+    rollback_step,
+)
 
 
 def _patch_approval(*prior_items):

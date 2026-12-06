@@ -1149,7 +1149,7 @@ return value
 | Question选择与Transcript保持 | 同文件`test_thin_cli_drives_question_and_preserves_model_transcript` |
 | 快速完成后仍Replay最终文本 | 同文件`test_thin_cli_replays_final_text_when_turn_completed_before_follow` |
 | 审批前分页读取Diff Artifact | 同文件`test_thin_cli_reads_diff_before_batch_approval` |
-| 固定Workspace产品装配 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) `test_fixed_workspace_rejects_other_thread_roots` |
+| 固定Workspace产品装配 | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) `test_fixed_workspace_rejects_other_thread_roots` |
 
 ### 39.3 已删除HTTP SDK与对端（历史证据）
 
@@ -1260,7 +1260,7 @@ return value
 
 Python `AgentClient`不增加Patch专用传输API。客户端从事件流观察`patch_batch`审批，使用既有`read_artifact`按连续offset读取完整Review JSONL，核对记录数、UTF-8字节与SHA后，再使用`respond_approval`提交精确`request_fingerprint`。断线后通过Replay恢复同一审批，不重新发送模型工具调用。
 
-SDK不能根据预览、工具名称或平台自行推断写权限；初始化和模型目录中没有Patch即表示该能力未安装。真实子进程/SDK回归[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)证明读取、批准、文件效果和最终回答链，协议基础回归仍由[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)覆盖。
+SDK不能根据预览、工具名称或平台自行推断写权限；初始化和模型目录中没有Patch即表示该能力未安装。真实子进程/SDK回归[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)证明读取、批准、文件效果和最终回答链，协议基础回归仍由[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)覆盖。
 
 ## 45. 变更记录
 

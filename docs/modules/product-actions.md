@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 2
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -17,22 +17,41 @@ related_adrs:
   - docs/adr/0121-external-boundary-native-process-profile.md
   - docs/adr/0168-host-overhead-per-model-step.md
 related_tests:
-  - tests/product_config/test_action_catalog.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_action_recovery.py
-  - tests/product_config/test_action_user_interruptions.py
-  - tests/product_config/test_process_action.py
-  - tests/product_config/test_command_profile.py
-  - tests/product_config/test_native_process_profile.py
-  - tests/product_config/test_native_process_action.py
-  - tests/product_config/test_native_sandbox_profile.py
-  - tests/product_config/test_native_sandbox_action.py
-  - tests/product_config/test_native_host_command.py
-  - tests/product_config/test_command_rules.py
-  - tests/product_config/test_product_patch_rollback.py
-  - tests/product_config/test_secret_scope_composition.py
-  - tests/product_config/test_task_dependencies.py
-  - tests/product_config/test_upgraded_owner_stale_plan.py
+  - tests/product_actions/test_action_catalog.py
+  - tests/product_actions/test_action_runtime.py
+  - tests/product_actions/test_action_recovery.py
+  - tests/product_actions/test_action_user_interruptions.py
+  - tests/product_actions/test_process_action.py
+  - tests/product_actions/test_command_profile.py
+  - tests/product_actions/test_native_process_profile.py
+  - tests/product_actions/test_native_process_action.py
+  - tests/product_actions/test_native_sandbox_profile.py
+  - tests/product_actions/test_native_sandbox_action.py
+  - tests/product_actions/test_native_host_command.py
+  - tests/product_actions/test_command_rules.py
+  - tests/product_actions/test_product_patch_rollback.py
+  - tests/product_actions/test_secret_scope_composition.py
+  - tests/product_actions/test_task_dependencies.py
+  - tests/product_actions/test_upgraded_owner_stale_plan.py
+  - tests/product_actions/test_artifact_storage_full.py
+  - tests/product_actions/test_call_admission.py
+  - tests/product_actions/test_compact_workspace_patch.py
+  - tests/product_actions/test_grep_snapshot_patch.py
+  - tests/product_actions/test_mcp_product.py
+  - tests/product_actions/test_old_version_patch_rollback.py
+  - tests/product_actions/test_patch_call_repair.py
+  - tests/product_actions/test_patch_key_certificate_files.py
+  - tests/product_actions/test_patch_missing_parents.py
+  - tests/product_actions/test_patch_newlines.py
+  - tests/product_actions/test_patch_precondition_rejection.py
+  - tests/product_actions/test_patch_protected_paths.py
+  - tests/product_actions/test_patch_result_feedback.py
+  - tests/product_actions/test_process_diagnostic_preview.py
+  - tests/product_actions/test_profile_argument_feedback.py
+  - tests/product_actions/test_protection_limit_per_call.py
+  - tests/product_actions/test_stale_approved_plan.py
+  - tests/product_actions/test_unstarted_calls_not_executed.py
+  - tests/product_actions/test_windows_host_command.py
   - tests/integration/test_product_process_profile.py
   - tests/governance/test_vocabulary_layer.py
 supersedes: []
@@ -219,14 +238,18 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 ## 9. 测试与验证
 
+本包的测试在[`tests/product_actions/`](../../tests/product_actions/)；补丁与命令两组测试共用的产品组合夹具在
+`test_product_patch_rollback.py`与`test_process_action.py`里，经SDK或stdio服务跑完整产品的同名场景放在
+`tests/product_runtime/`。
+
 | 范围 | 测试 |
 |---|---|
-| 目录与组合同源 | [`test_action_catalog.py`](../../tests/product_config/test_action_catalog.py)、[`test_secret_scope_composition.py`](../../tests/product_config/test_secret_scope_composition.py) |
-| 生命周期与恢复 | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、[`test_upgraded_owner_stale_plan.py`](../../tests/product_config/test_upgraded_owner_stale_plan.py)、[`test_action_user_interruptions.py`](../../tests/product_config/test_action_user_interruptions.py) |
-| 容器命令 | [`test_process_action.py`](../../tests/product_config/test_process_action.py)、[`test_command_profile.py`](../../tests/product_config/test_command_profile.py)、[`test_task_dependencies.py`](../../tests/product_config/test_task_dependencies.py)、[`tests/integration/test_product_process_profile.py`](../../tests/integration/test_product_process_profile.py) |
-| 本机沙箱与沙箱外命令 | [`test_native_process_profile.py`](../../tests/product_config/test_native_process_profile.py)、[`test_native_process_action.py`](../../tests/product_config/test_native_process_action.py)、[`test_native_sandbox_profile.py`](../../tests/product_config/test_native_sandbox_profile.py)、[`test_native_sandbox_action.py`](../../tests/product_config/test_native_sandbox_action.py)、[`test_native_host_command.py`](../../tests/product_config/test_native_host_command.py) |
-| 免询问规则 | [`test_command_rules.py`](../../tests/product_config/test_command_rules.py) |
-| 补丁与回滚 | [`test_product_patch_rollback.py`](../../tests/product_config/test_product_patch_rollback.py) |
+| 目录与组合同源 | [`test_action_catalog.py`](../../tests/product_actions/test_action_catalog.py)、[`test_secret_scope_composition.py`](../../tests/product_actions/test_secret_scope_composition.py) |
+| 生命周期与恢复 | [`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_actions/test_action_recovery.py)、[`test_upgraded_owner_stale_plan.py`](../../tests/product_actions/test_upgraded_owner_stale_plan.py)、[`test_action_user_interruptions.py`](../../tests/product_actions/test_action_user_interruptions.py) |
+| 容器命令 | [`test_process_action.py`](../../tests/product_actions/test_process_action.py)、[`test_command_profile.py`](../../tests/product_actions/test_command_profile.py)、[`test_task_dependencies.py`](../../tests/product_actions/test_task_dependencies.py)、[`tests/integration/test_product_process_profile.py`](../../tests/integration/test_product_process_profile.py) |
+| 本机沙箱与沙箱外命令 | [`test_native_process_profile.py`](../../tests/product_actions/test_native_process_profile.py)、[`test_native_process_action.py`](../../tests/product_actions/test_native_process_action.py)、[`test_native_sandbox_profile.py`](../../tests/product_actions/test_native_sandbox_profile.py)、[`test_native_sandbox_action.py`](../../tests/product_actions/test_native_sandbox_action.py)、[`test_native_host_command.py`](../../tests/product_actions/test_native_host_command.py) |
+| 免询问规则 | [`test_command_rules.py`](../../tests/product_actions/test_command_rules.py) |
+| 补丁与回滚 | [`test_product_patch_rollback.py`](../../tests/product_actions/test_product_patch_rollback.py) |
 | 模块只在新位置、包间依赖单向 | [`test_vocabulary_layer.py`](../../tests/governance/test_vocabulary_layer.py)、[`test_readability_policy.py`](../../tests/governance/test_readability_policy.py) |
 
 容器与本机沙箱的真实执行依赖宿主环境（容器引擎、Seatbelt或bubblewrap），本机不具备时相应测试跳过或失败于环境，
@@ -254,6 +277,7 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_actions/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：26个模块原名移入，行为不变；专题设计与增量记录由Product Config模块设计移入 |
 
 ## 13. 专题设计
@@ -280,7 +304,7 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 四份合同由[`generate_specs.py`](../../scripts/generate_specs.py)生成并提交到[`spec`](../../spec/)；严格往返、摘要防篡改、
 非法Profile、诚实省略和目录漂移分别由[`test_action_contracts.py`](../../tests/product_config/test_action_contracts.py)与
-[`test_action_catalog.py`](../../tests/product_config/test_action_catalog.py)覆盖。
+[`test_action_catalog.py`](../../tests/product_actions/test_action_catalog.py)覆盖。
 
 #### 目录构造与安装时序
 
@@ -467,9 +491,9 @@ Executor或向新Binding迁移旧批准。
 | 关注点 | 测试 |
 |---|---|
 | 安全读取、双CAS、Hash链 | [`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
-| 冷启动恢复且不执行 | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py) |
-| Doctor只读、能力省略、目录隔离 | [`test_preflight.py`](../../tests/product_config/test_preflight.py) |
-| 真实Server顺序、Action切换、预检漂移 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
+| 冷启动恢复且不执行 | [`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py) |
+| Doctor只读、能力省略、目录隔离 | [`test_preflight.py`](../../tests/product_runtime/test_preflight.py) |
+| 真实Server顺序、Action切换、预检漂移 | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) |
 | CLI与环境变量透传 | [`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
 | JSON Schema确定生成 | [`test_schemas.py`](../../tests/product_config/test_schemas.py) |
 
@@ -522,8 +546,8 @@ Route Execute期限由固定Process Profile最大`timeout_seconds + 30`秒决定
 [0.9.3c详细设计](../changes/m09-3c-action-runtime-fencing-and-recovery.md)及
 [ADR 0091](../adr/0091-action-runtime-fencing-and-bounded-reconciliation.md)。
 
-专项测试位于[`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、
-[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)和
+专项测试位于[`test_action_recovery.py`](../../tests/product_actions/test_action_recovery.py)、
+[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)和
 [`test_router.py`](../../tests/trusted_actions/test_router.py)。实现Revision `0bc942bce8aeb22747a06515732936d1a312cd02`本地
 `make check`为3595 passed、32 skipped。CI 35499848035首次发现未初始化Session的Container/Eval组合缺陷；
 `test_product_action_runtime_initializes_session_before_recovery_scan`已把该启动顺序转为无Docker回归门禁，修复版本地
@@ -730,7 +754,7 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
   `_verify_process_route_current`由`build_product_process_definition`注册。
 - 执行器里的`_validate_route`与`_validate_process_route`行为不变，仍是Claim之后的最后一道核对（`native_process_plan_mismatch`、
   `process_profile_plan_mismatch`）。用户看到的是一条“未执行”的失败结果，本轮继续，模型按当前证明重新发起、再次审批。
-- 回归：`tests/product_config/test_upgraded_owner_stale_plan.py`（两段进程生命模拟升级：`host_command`、透传的bubblewrap、
+- 回归：`tests/product_actions/test_upgraded_owner_stale_plan.py`（两段进程生命模拟升级：`host_command`、透传的bubblewrap、
   容器命令）；Router层见`tests/trusted_actions/test_plan_currency_check.py`。
 
 ### 当前增量：产品运行时的Supervisor保有待命Owner（ADR 0168第2版D6）
@@ -804,5 +828,5 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
   系统指令使用如实描述这些语义的外部边界版本（见上文“系统指令”）；
   非零退出码报`process_nonzero_exit`，超时、输出上限、账本对账与Eval测试Profile共用
   [`host_process_action.py`](../../src/harnessix/product_actions/host_process_action.py)宿主执行器。
-- 回归：[合同与证明](../../tests/product_config/test_native_process_profile.py)、
-  [端到端执行](../../tests/product_config/test_native_process_action.py)。
+- 回归：[合同与证明](../../tests/product_actions/test_native_process_profile.py)、
+  [端到端执行](../../tests/product_actions/test_native_process_action.py)。

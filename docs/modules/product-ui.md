@@ -21,7 +21,7 @@ related_adrs:
   - docs/adr/0088-controlled-real-provider-suite-baseline.md
   - docs/adr/0111-native-process-sandbox-backends.md
 related_tests:
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_restore.py
   - tests/product_ui/test_state_store.py
   - tests/product_ui/test_projection.py
   - tests/product_ui/test_recoverable_session.py

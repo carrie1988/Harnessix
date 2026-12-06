@@ -20,7 +20,7 @@ related_tests:
   - tests/tools/test_search_boundaries.py
   - tests/agent/test_approvals.py
   - tests/agent/test_usage_observations.py
-  - tests/product_config/test_product_patch_rollback.py
+  - tests/product_actions/test_product_patch_rollback.py
 supersedes: []
 ---
 
@@ -213,7 +213,7 @@ E04 若错过取消窗口，标记 `NOT_OBSERVED`，不得记取消通过；需�
 | 请求幂等 | [requests.py](../../../src/harnessix/protocol/requests.py)，`SQLiteProtocolRequestStore.claim`、`request_fingerprint` | [test_requests.py](../../../tests/protocol/test_requests.py)，`test_same_request_id_with_different_command_is_rejected` | 响应丢失先查询，不凭新 ID 盲重试 |
 | 完整 Patch 审批 | [workspace_patch_review.py](../../../src/harnessix/product_actions/workspace_patch_review.py)，`WorkspacePatchReviewProvider`；`agent_bridge.py`，`ManagedPatchBridge` | [test_approvals.py](../../../tests/agent/test_approvals.py)，`test_approval_is_durable_before_execution_and_excluded_from_model` | 人工阅读完整 Artifact，审批不能复用于变化的前像/请求 |
 | 取消/重开 | [agent_client.py](../../../src/harnessix/sdk/agent_client.py)，`AgentClient.cancel_turn`、`resume_turn`、`retry_turn`、`replay_events` | [test_approvals.py](../../../tests/agent/test_approvals.py)，`test_cancel_parked_turn_and_reject_late_reply`、`test_restart_preserves_wait_and_only_resumes_pending_call` | 取消不撤销已经发生的效果；Retry 与 Resume 不同 |
-| 漂移拒绝/效果核对 | [workspace_patch_source.py](../../../src/harnessix/product_actions/workspace_patch_source.py)，`load_owned_workspace_patch` | [test_product_patch_rollback.py](../../../tests/product_config/test_product_patch_rollback.py)，`test_waiting_rollback_and_approved_drift_do_not_overwrite` | 引用现有拒绝语义，不授权自动回滚，更不授权改原目录 |
+| 漂移拒绝/效果核对 | [workspace_patch_source.py](../../../src/harnessix/product_actions/workspace_patch_source.py)，`load_owned_workspace_patch` | [test_product_patch_rollback.py](../../../tests/product_actions/test_product_patch_rollback.py)，`test_waiting_rollback_and_approved_drift_do_not_overwrite` | 引用现有拒绝语义，不授权自动回滚，更不授权改原目录 |
 | 用量/未知费用 | [usage.py](../../../src/harnessix/domain/usage.py)，`ModelAttempt`、`ModelUsageObserved`；[interactions.py](../../../src/harnessix/product_ui/interactions.py)，`UsageCostView`；[contracts.py](../../../src/harnessix/protocol/contracts.py)，`PublicBudget` | [test_usage_observations.py](../../../tests/agent/test_usage_observations.py)，`test_unknown_zero_and_missing_details_are_distinct` | Token、UI unknown 费用、Provider 实际账单分别记录 |
 
 AIPracticalPlatform 的实际入口、认证接口和测试文件尚未从全新副本核对；登记阶段不读取原目录、不伪造源码链接。E02 必须在本机证据中填入副本内相对文件、完整符号、源码摘要和测试 nodeid，核实可打开且对应冻结初始版本后方可批准写入。登记文档中的 Harnessix 链接不冒充目标项目证据。

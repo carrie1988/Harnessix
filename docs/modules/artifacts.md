@@ -33,17 +33,17 @@ related_tests:
   - tests/artifacts/test_store.py
   - tests/artifacts/test_store_capacity.py
   - tests/artifacts/test_reclaim.py
-  - tests/product_config/test_artifact_storage_full.py
+  - tests/product_actions/test_artifact_storage_full.py
   - tests/artifacts/test_runtime.py
   - tests/artifacts/test_recovery.py
   - tests/artifacts/test_batch_diff.py
   - tests/artifacts/test_model_history.py
   - tests/artifacts/test_verified_history_bodies.py
   - tests/artifacts/test_sdk.py
-  - tests/product_config/test_server_and_cli.py
+  - tests/product_runtime/test_server_and_cli.py
   - tests/processes/test_trusted_output.py
-  - tests/product_config/test_action_recovery.py
-  - tests/product_config/test_action_user_interruptions.py
+  - tests/product_actions/test_action_recovery.py
+  - tests/product_actions/test_action_user_interruptions.py
 supersedes: []
 ---
 
@@ -923,7 +923,7 @@ action_review分支调用原[`protect_review_jsonl`](../../src/harnessix/domain/
 
 调用归属（`ToolExecutionScope.for_pending_call`）、审批匹配和配额仍在返回的当前Thread上逐项核对，授权条件没有放宽；通用[`publish`](../../src/harnessix/artifacts/sqlite.py)与Batch Diff的`append`由Runtime在Thread锁内以最新Sequence调用，不受影响，仍要求逐一相等。
 
-回归测试：[`test_action_user_interruptions.py`](../../tests/product_config/test_action_user_interruptions.py)覆盖命令执行期间与补丁规划期间的Steering、非Steering事件仍被拒绝的负控，以及取消运行中命令后的确定终态。
+回归测试：[`test_action_user_interruptions.py`](../../tests/product_actions/test_action_user_interruptions.py)覆盖命令执行期间与补丁规划期间的Steering、非Steering事件仍被拒绝的负控，以及取消运行中命令后的确定终态。
 
 ### 取消收尾时的输出结算
 

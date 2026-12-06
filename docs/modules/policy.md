@@ -17,7 +17,7 @@ related_adrs:
   - docs/adr/0069-unified-coding-action-risk-route.md
 related_tests:
   - tests/governance/test_product_runtime_convergence.py
-  - tests/product_config/test_process_action.py
+  - tests/product_actions/test_process_action.py
   - tests/trusted_actions/test_router.py
 supersedes: []
 ---

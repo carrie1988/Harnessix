@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 182
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 183
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -26,63 +26,33 @@ related_adrs:
   - docs/adr/0168-host-overhead-per-model-step.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
-  - tests/product_config/test_provider_kind_extension.py
-  - tests/product_config/test_provider_proxy.py
   - tests/governance/test_provider_kind_registry.py
-  - tests/product_config/test_grep_snapshot_patch.py
-  - tests/product_config/test_planning_workflow.py
   - tests/product_config/test_git_decision_link_sources.py
   - tests/product_config/test_git_fresh_owner_reader.py
   - tests/trusted_actions/test_runtime_owner_observer.py
   - tests/product_config/test_git_delivery_core_store.py
-  - tests/product_config/test_workspace_reference_backup.py
-  - tests/product_config/test_session_key_acl_binding.py
-  - tests/product_config/test_profile_argument_feedback.py
-  - tests/product_config/test_profile_argument_feedback_sdk.py
-  - tests/product_config/test_coding_workflow_instructions.py
-  - tests/product_config/test_product_patch_rollback.py
-  - tests/product_config/test_product_rollback_sdk.py
-  - tests/product_config/test_product_state_restore.py
-  - tests/product_config/test_publication_scope.py
   - tests/product_config/test_action_contracts.py
-  - tests/product_config/test_action_catalog.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
   - tests/product_config/test_contracts_and_codec.py
   - tests/product_config/test_config_store.py
   - tests/product_config/test_product_contracts.py
-  - tests/product_config/test_preflight.py
-  - tests/product_config/test_process_action.py
   - tests/product_config/test_wizard.py
   - tests/product_config/test_provider_credentials.py
-  - tests/product_config/test_runtime.py
-  - tests/product_config/test_server_and_cli.py
-  - tests/product_config/test_session_baseline_wiring.py
-  - tests/product_config/test_agent_context.py
   - tests/integration/test_product_process_profile.py
   - tests/evals/test_task_pack_execution.py
   - tests/integration/test_task_pack_execution.py
   - tests/product_config/test_schemas.py
   - tests/product_ui/test_cli.py
-  - tests/product_config/test_action_recovery.py
-  - tests/product_config/test_native_process_profile.py
-  - tests/product_config/test_native_process_action.py
-  - tests/product_config/test_native_sandbox_profile.py
-  - tests/product_config/test_native_sandbox_action.py
-  - tests/product_config/test_native_host_command.py
   - tests/product_config/test_zero_config.py
   - tests/product_config/test_reasoning_transport_limits.py
   - tests/product_config/test_activation_precondition.py
   - tests/product_ui/test_configure_vendors.py
-  - tests/product_config/test_command_rules.py
   - tests/product_config/test_private_directory.py
-  - tests/product_config/test_retry_limit.py
   - tests/product_config/test_bailian_workspace_endpoint.py
-  - tests/product_config/test_literal_thinking_config.py
-  - tests/product_config/test_generic_execution_context.py
-  - tests/product_config/test_working_habits.py
-  - tests/product_config/test_command_ledger.py
-  - tests/product_config/test_upgraded_owner_stale_plan.py
+  - tests/product_config/test_endpoint_probe.py
+  - tests/product_config/test_private_json_concurrency.py
+  - tests/product_config/test_read_time_limit.py
+  - tests/product_config/test_thinking_config.py
 supersedes: []
 ---
 
@@ -112,7 +82,7 @@ supersedes: []
   加`medium`；默认思考模型上恰为30秒/120秒的等待时间不再被放宽到180秒/900秒。当前向导写出的配置不受影响。
   旧配置的用户重新运行`harnessix code configure`即可。
 - `reasoning_models.reasons_by_default`保留，只供向导决定是否写入思考型传输限额。回归见
-  `tests/product_config/test_literal_thinking_config.py`与`test_reasoning_transport_limits.py`。
+  `tests/product_runtime/test_literal_thinking_config.py`与`test_reasoning_transport_limits.py`。
 
 ## 当前增量：删除配置v1与`harnessix config migrate`（Beta不兼容旧数据）
 
@@ -148,7 +118,7 @@ supersedes: []
 - PowerShell以`-Command`运行时，退出码只看最后一条语句成功与否，原生程序退出2、42都报成1（Beta Issue #12，PowerShell 7.6.9与5.1实测）。[`native_shells.shell_command_text`](../../src/harnessix/product_config/native_shells.py)在命令之后另起一行补上`POWERSHELL_EXIT_TRAILER`：`if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } exit 1 }`；`native_process._process_spec`拼参数时调用它（只改这一行，文件行数不变），其他Shell原样。
 - 审批显示与执行计划绑定的仍是用户命令本身；补上的一段只出现在交给PowerShell的参数里。
 - 边界：先有原生程序非零退出、最后一条cmdlet又出错时，报那个原生退出码而不是1；用户命令自己`exit`时这一段不执行。
-- 回归见`tests/product_config/test_windows_host_command.py`：真实PowerShell上的退出码矩阵（Windows上用系统PowerShell，其他平台有`pwsh`或设置`HARNESSIX_TEST_PWSH`时运行）。
+- 回归见`tests/product_actions/test_windows_host_command.py`：真实PowerShell上的退出码矩阵（Windows上用系统PowerShell，其他平台有`pwsh`或设置`HARNESSIX_TEST_PWSH`时运行）。
 
 ## 当前增量：百炼北京的业务空间专属域名按共享域名核对
 
@@ -1092,6 +1062,11 @@ Store连接默认SQLite线程约束，未设计为跨线程共享。Product Serv
 
 ## 29. 测试策略与证据映射
 
+本包的测试在[`tests/product_config/`](../../tests/product_config/)；另外三个产品包的测试按“测哪个包就放哪个目录”
+分别在`tests/product_state/`、`tests/product_actions/`、`tests/product_runtime/`，测试目录之间只向下层目录借用
+辅助函数。原目录里还留着8个与四个产品包无关的测试文件（`test_git_*.py`及其夹具、`test_provider_credentials.py`、
+`test_startup_failure.py`），它们测的是delivery、artifacts、models、product_ui等包，尚未挪到对应的测试目录。
+
 ### 29.1 合同与Codec
 
 | 测试 | 覆盖事实 |
@@ -1117,14 +1092,14 @@ Store连接默认SQLite线程约束，未设计为跨线程共享。Product Serv
 
 | 测试 | 覆盖事实 |
 |---|---|
-| [`test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`](../../tests/product_config/test_runtime.py) | 安全切换、全局序号、用量与持久决策 |
-| [`test_never_falls_back_after_response_or_tool_exposure`](../../tests/product_config/test_runtime.py) | Response/Text/Tool三类暴露门禁 |
-| [`test_non_retryable_or_unaudited_failure_never_falls_back`](../../tests/product_config/test_runtime.py) | 不可重试失败与无Audit降级 |
-| [`test_audit_failure_prevents_switch`](../../tests/product_config/test_runtime.py) | Store失败时原失败透传 |
-| [`test_selection_snapshot_mismatch_fails_before_secret_resolution`](../../tests/product_config/test_runtime.py) | 伪造Selection在Secret前被拒绝 |
-| [`test_provider_construction_failure_closes_every_created_candidate`](../../tests/product_config/test_runtime.py) | 部分构造逆序回收并保留原错误 |
-| [`test_bundle_close_attempts_every_provider_even_if_one_close_fails`](../../tests/product_config/test_runtime.py) | 关闭不短路 |
-| [`test_diagnostics_are_offline_bounded_and_do_not_expose_secret`](../../tests/product_config/test_runtime.py) | 有界离线报告和canary不泄漏 |
+| [`test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`](../../tests/product_runtime/test_runtime.py) | 安全切换、全局序号、用量与持久决策 |
+| [`test_never_falls_back_after_response_or_tool_exposure`](../../tests/product_runtime/test_runtime.py) | Response/Text/Tool三类暴露门禁 |
+| [`test_non_retryable_or_unaudited_failure_never_falls_back`](../../tests/product_runtime/test_runtime.py) | 不可重试失败与无Audit降级 |
+| [`test_audit_failure_prevents_switch`](../../tests/product_runtime/test_runtime.py) | Store失败时原失败透传 |
+| [`test_selection_snapshot_mismatch_fails_before_secret_resolution`](../../tests/product_runtime/test_runtime.py) | 伪造Selection在Secret前被拒绝 |
+| [`test_provider_construction_failure_closes_every_created_candidate`](../../tests/product_runtime/test_runtime.py) | 部分构造逆序回收并保留原错误 |
+| [`test_bundle_close_attempts_every_provider_even_if_one_close_fails`](../../tests/product_runtime/test_runtime.py) | 关闭不短路 |
+| [`test_diagnostics_are_offline_bounded_and_do_not_expose_secret`](../../tests/product_runtime/test_runtime.py) | 有界离线报告和canary不泄漏 |
 | [`test_openai_adapter_uses_explicit_secret_without_environment_lookup`](../../tests/product_config/test_provider_credentials.py) | OpenAI显式Key和Event脱敏 |
 | [`test_anthropic_adapter_uses_explicit_secret_without_environment_lookup`](../../tests/product_config/test_provider_credentials.py) | Anthropic显式Key和Event脱敏 |
 | [`test_explicit_secret_validation_is_bounded_and_redacted`](../../tests/product_config/test_provider_credentials.py) | 自定义Header污染和异常脱敏 |
@@ -1133,14 +1108,14 @@ Store连接默认SQLite线程约束，未设计为跨线程共享。Product Serv
 
 | 测试 | 覆盖事实 |
 |---|---|
-| [`test_product_server_starts_and_closes_on_eof_without_model_request`](../../tests/product_config/test_server_and_cli.py) | 启动、EOF关闭、active事实、DB canary和Windows门禁 |
-| [`test_provider_construction_failure_does_not_activate_config`](../../tests/product_config/test_server_and_cli.py) | 构造失败仅保存loaded、不激活 |
-| [`test_session_initialization_failure_closes_provider_bundle`](../../tests/product_config/test_server_and_cli.py) | 下游初始化失败关闭Bundle |
-| [`test_runtime_owner_conflict_does_not_activate_or_open_protocol`](../../tests/product_config/test_server_and_cli.py) | Owner冲突不激活、不输出协议 |
-| [`test_product_server_rejects_configuration_inside_workspace`](../../tests/product_config/test_server_and_cli.py) | 配置和State隔离 |
-| [`test_fixed_workspace_rejects_other_thread_roots`](../../tests/product_config/test_server_and_cli.py) | Protocol不能切换Workspace |
-| [`test_config_diagnose_command_emits_bounded_json`](../../tests/product_config/test_server_and_cli.py) | CLI成功输出和canary |
-| [`test_config_cli_redacts_unexpected_exception`](../../tests/product_config/test_server_and_cli.py) | 未知异常统一脱敏 |
+| [`test_product_server_starts_and_closes_on_eof_without_model_request`](../../tests/product_runtime/test_server_and_cli.py) | 启动、EOF关闭、active事实、DB canary和Windows门禁 |
+| [`test_provider_construction_failure_does_not_activate_config`](../../tests/product_runtime/test_server_and_cli.py) | 构造失败仅保存loaded、不激活 |
+| [`test_session_initialization_failure_closes_provider_bundle`](../../tests/product_runtime/test_server_and_cli.py) | 下游初始化失败关闭Bundle |
+| [`test_runtime_owner_conflict_does_not_activate_or_open_protocol`](../../tests/product_runtime/test_server_and_cli.py) | Owner冲突不激活、不输出协议 |
+| [`test_product_server_rejects_configuration_inside_workspace`](../../tests/product_runtime/test_server_and_cli.py) | 配置和State隔离 |
+| [`test_fixed_workspace_rejects_other_thread_roots`](../../tests/product_runtime/test_server_and_cli.py) | Protocol不能切换Workspace |
+| [`test_config_diagnose_command_emits_bounded_json`](../../tests/product_runtime/test_server_and_cli.py) | CLI成功输出和canary |
+| [`test_config_cli_redacts_unexpected_exception`](../../tests/product_runtime/test_server_and_cli.py) | 未知异常统一脱敏 |
 | [`test_product_command_builds_current_python_stdio_server_argv`](../../tests/product_ui/test_cli.py) | TUI使用当前解释器、固定Workspace和`runtime/`状态子目录调用`agent-server` |
 
 ### 29.5 Schema
@@ -1315,8 +1290,8 @@ Config摘要、Profile ID和不可逆Workspace指纹；不包含绝对路径、�
 
 - [`test_product_contracts.py`](../../tests/product_config/test_product_contracts.py)：Draft/Receipt/Report不变量和摘要防篡改；
 - [`test_wizard.py`](../../tests/product_config/test_wizard.py)：新建、显式替换、CAS冲突、锁竞争、双Writer、fsync/replace/重开故障与Canary脱敏；
-- [`test_preflight.py`](../../tests/product_config/test_preflight.py)：缺失/损坏/v1、Profile/依赖/Secret、Workspace/State、TUI/Git、异常隔离和报告round-trip；
-- [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)：Server在创建持久状态前预检，进入组件生命周期后再次校验；
+- [`test_preflight.py`](../../tests/product_runtime/test_preflight.py)：缺失/损坏/v1、Profile/依赖/Secret、Workspace/State、TUI/Git、异常隔离和报告round-trip；
+- [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)：Server在创建持久状态前预检，进入组件生命周期后再次校验；
 - [`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py)：Configure不读取Secret值、Doctor只读、显式替换及Start在TUI加载前失败。
 
 主体实现绑定提交`532e59b346f50657518d11225102bc6999c301e6`，最终验证Revision为
@@ -1455,6 +1430,7 @@ Product Config模块现行设计满足以下条件时可判定DOC-1.4中的本�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 183 | 测试分目录 | 2026-12-06 | `tests/product_config/`按四个产品包分成四个测试目录（ADR 0203的后续，只移动文件并改写引用，用例不变）；`related_tests`只保留留在本目录的测试与目录之外的条目 |
 | 182 | ADR 0203 | 2026-12-05 | 原包按职责拆成四个包：状态目录运维移到`product_state`，Action装配与执行移到`product_actions`，预检、Provider装配、Agent上下文与stdio服务移到`product_runtime`（`runtime.py`改名`provider_bundle.py`）；`ProductPreflightRequest`、`run_product_preflight`改由`harnessix.product_runtime`导出；本文只保留配置合同、编解码、存储与向导，第1、6、7节按新包边界重写，移走的章节原样进入三份新模块设计，其余章节重新连续编号；行为、配置格式与Schema不变 |
 | 181 | ADR 0202增量 | 2026-12-05 | 产品Server用具名函数`server._runtime_options`组出内核的`RuntimeOptions`，`_agent_runtime`以`options=`传入；各开关的取值与此前相同，产品行为不变 |
 | 180 | `bd8eee59` 增量 | 2026-12-05 | 协议种类改由`models.config`的特征表与`models.provider_registry.create_provider`统一登记（ADR 0201）：`ProviderKind`不再在本包定义；`default_provider_factory`由“共用连接字段＋Chat专属字段”组装、删除`_openai_chat_provider`与Anthropic分支；选项校验、自定义Header检查、SDK诊断与向导默认值改查特征；新增数据常量`vendors.VENDOR_PROVIDER_KIND`；第45.1节改写。字段取值、Schema、错误码与文案不变 |

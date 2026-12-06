@@ -27,12 +27,12 @@ related_adrs:
 related_tests:
   - tests/processes/test_owner_standby.py
   - tests/processes/test_diagnostic_preview.py
-  - tests/product_config/test_process_diagnostic_preview.py
+  - tests/product_actions/test_process_diagnostic_preview.py
   - tests/trusted_actions/test_process_preview_projection.py
   - tests/processes/test_posix_raw_receipt.py
   - tests/processes/test_raw_output_receipt.py
   - tests/processes/test_raw_receipt_supervision.py
-  - tests/product_config/test_product_state_backup.py
+  - tests/product_state/test_product_state_backup.py
   - tests/processes/test_receipt_snapshot_transition.py
   - tests/processes/test_output_binary_contracts.py
   - tests/processes/test_windows_receipt_contracts.py
@@ -41,7 +41,7 @@ related_tests:
   - tests/processes/test_runtime.py
   - tests/processes/test_lifecycle.py
   - tests/processes/test_crash_boundary.py
-  - tests/product_config/test_process_action.py
+  - tests/product_actions/test_process_action.py
   - tests/processes/test_supervision_contracts.py
   - tests/processes/test_supervision_store.py
   - tests/processes/test_supervisor.py
@@ -49,7 +49,7 @@ related_tests:
   - tests/processes/test_windows_input.py
   - tests/processes/test_windows_supervisor.py
   - tests/integration/test_product_process_profile.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
 supersedes: []
 ---
 
@@ -133,7 +133,7 @@ POSIX（macOS与Linux各一遍）：
 
 Windows（实机）：
 
-1. `pytest tests/processes/test_windows_supervisor.py tests/processes/test_windows_owner_lifecycle.py tests/processes/test_windows_raw_receipt.py tests/tools/test_windows_git.py tests/product_config/test_windows_host_command.py`全部通过，
+1. `pytest tests/processes/test_windows_supervisor.py tests/processes/test_windows_owner_lifecycle.py tests/processes/test_windows_raw_receipt.py tests/tools/test_windows_git.py tests/product_actions/test_windows_host_command.py`全部通过，
    其中`test_windows_supervisor_starts_every_owner_on_the_spot`证明三条命令各自现场启动Owner、没有待命Owner。
 2. 终端界面跑至少3个真实任务（PowerShell命令、沙箱外命令、中途取消一条`Start-Sleep 60`）：全部正常结束；
    `Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Select-Object ProcessId,ParentProcessId,CommandLine`
@@ -162,7 +162,7 @@ Windows（实机）：
 
 - 2026-11-11 Windows 11实机：沙箱外PowerShell命令在批准后一律以效果未知中止。继承的系统变量`PROGRAMFILES(X86)`带括号，执行计划的`EnvironmentBinding`与`ProcessOwnerStart`的变量名规则都不允许括号，分别报`execution_environment_denied`与`process_spec_invalid`。变量名规则属于已冻结的合同（Git交付计划v1 Schema按摘要冻结，0.10.0b13第一次尝试放宽规则被冻结测试拦下），因此不改合同：[`native_policy`](../../src/harnessix/sandbox/native_policy.py)的继承白名单去掉`PROGRAMFILES(X86)`。0.10.0b13中Windows命令读不到该变量；0.10.0b14按用户决定由PowerShell固定前缀在命令运行前补上（见[产品配置模块设计](product-config.md)），合同不变。
 - 这两个错误都发生在建立Lease、创建进程之前；Lease确认不存在时，宿主与原生进程执行器现在把它们归为确定未执行（`process_preflight_failed`），不再报效果未知并中止整轮。
-- `tests/product_config/test_windows_host_command.py`的两个真实PowerShell用例此前因Windows CI步骤超时从未运行，现于Windows实机通过；`tests/execution/test_plans.py`在所有平台覆盖Windows继承变量的绑定。
+- `tests/product_actions/test_windows_host_command.py`的两个真实PowerShell用例此前因Windows CI步骤超时从未运行，现于Windows实机通过；`tests/execution/test_plans.py`在所有平台覆盖Windows继承变量的绑定。
 
 ## 当前增量：macOS僵尸进程组不再误报清理失败（0.10.0b11）
 
@@ -197,7 +197,7 @@ C1控制符、Bidi控制符和非法UTF-8仍使该流`text=null`；转义序列�
 精确比较，不一致即拒绝；公开校验只用v4闭合DTO。v1～v3的重建与合同已按ADR 0200删除。无转义序列的流上，v4
 预览与此前的v3尾部相同，只多`removed_escape_bytes=0`。Secret扫描仍覆盖整个原始归档双流。
 回归见[预览合同](../../tests/processes/test_diagnostic_preview.py)、
-[产品批准链](../../tests/product_config/test_process_diagnostic_preview.py)与
+[产品批准链](../../tests/product_actions/test_process_diagnostic_preview.py)与
 [投影边界](../../tests/trusted_actions/test_process_preview_projection.py)。
 
 ## 当前增量：v3尾部诊断预览（每流8 KiB）
@@ -221,7 +221,7 @@ C1控制符、Bidi控制符和非法UTF-8仍使该流`text=null`；转义序列�
 若宿主把单结果视图配置得比约34 KiB更小，大输出的命令结果可能超限，需要相应放宽。
 
 当时的兼容方式（按原审计Hash依次匹配更早版本）已按ADR 0200删除。回归见[预览合同](../../tests/processes/test_diagnostic_preview.py)、
-[产品批准链](../../tests/product_config/test_process_diagnostic_preview.py)与
+[产品批准链](../../tests/product_actions/test_process_diagnostic_preview.py)与
 [投影边界](../../tests/trusted_actions/test_process_preview_projection.py)。
 
 ## 当前增量：经审计的有界诊断预览
@@ -1783,8 +1783,8 @@ e5把固定Profile探测拆为[`AttestedProductProcessProfile`](../../src/harnes
 
 启动恢复旧Process Route时，Owner按上一活动Action配置重新证明旧Profile并重建精确Binding。旧`running/reconciling`先转
 `unknown`，Reconciler只读取Process Lease和输出摘要，不再次Spawn；旧Engine、镜像、Owner或Secret版本无法证明时，产品启动
-失败关闭而不是退回Host Process。该边界由[`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)与
-[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)覆盖，真实固定镜像继续由Container集成测试约束。
+失败关闭而不是退回Host Process。该边界由[`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py)与
+[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)覆盖，真实固定镜像继续由Container集成测试约束。
 
 ### 41.2 0.9.3c跨Store孤儿Process扫描
 

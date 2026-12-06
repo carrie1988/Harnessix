@@ -26,12 +26,12 @@ related_adrs:
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
   - docs/adr/0092-reproducible-local-soak-and-release-thresholds.md
 related_tests:
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_restore.py
   - tests/governance/test_documentation_policy.py
   - tests/product_config/test_action_contracts.py
-  - tests/product_config/test_action_catalog.py
+  - tests/product_actions/test_action_catalog.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
+  - tests/product_actions/test_action_runtime.py
   - tests/trusted_actions/test_router.py
   - tests/trusted_actions/test_agent_gateway.py
   - tests/agent/test_trusted_action_runtime.py
@@ -55,7 +55,7 @@ related_tests:
   - tests/product_ui/test_interactions.py
   - tests/product_ui/test_app_interactions.py
   - tests/product_ui/test_stdio_product.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
 supersedes: []
 ---
 

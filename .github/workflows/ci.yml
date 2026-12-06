@@ -196,7 +196,7 @@ jobs:
       - run: uv run pytest tests/benchmarks
         if: ${{ matrix.shard == 1 }}
       # 列出的测试目录按文件分成 5 片并行；不运行 nightly 用例。
-      - run: uv run pytest -n auto --durations=20 -m "not nightly" --shard ${{ matrix.shard }}/5 tests/tools tests/artifacts tests/patches tests/processes tests/evals tests/context tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_ui
+      - run: uv run pytest -n auto --durations=20 -m "not nightly" --shard ${{ matrix.shard }}/5 tests/tools tests/artifacts tests/patches tests/processes tests/evals tests/context tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_state tests/product_actions tests/product_runtime tests/product_ui
       # 以下离线示例只在第 1 片运行；`examples.kernel_files`（对真实临时文件的只读 Kernel 验收）只在 macOS 上运行。
       - run: uv run python -m examples.kernel_files
         if: ${{ matrix.shard == 1 }}
@@ -262,9 +262,9 @@ jobs:
           uv run pytest tests/delivery/test_windows_filesystem.py
           tests/delivery/test_windows_io_contracts.py
           tests/delivery/test_trusted_action_patch.py
-          tests/product_config/test_product_patch_rollback.py
-          tests/product_config/test_product_rollback_sdk.py
-          tests/product_config/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch
+          tests/product_actions/test_product_patch_rollback.py
+          tests/product_runtime/test_product_rollback_sdk.py
+          tests/product_runtime/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch
         timeout-minutes: 10
       # 原生Git只读工具的读取、取消回收与Owner回执，以及参数反馈与Windows回执合同。
       - name: 验证原生Git读取与取消回收
@@ -277,11 +277,11 @@ jobs:
           tests/processes/test_windows_receipt_contracts.py
           tests/processes/test_receipt_snapshot_transition.py
           tests/processes/test_windows_supervisor.py::test_windows_fast_exit_keeps_verified_job_and_original_status
-          tests/product_config/test_preflight.py::test_windows_doctor_accepts_native_git_without_creating_process_state
-          tests/product_config/test_product_backup_files_windows.py
-          tests/product_config/test_session_key_windows.py
+          tests/product_runtime/test_preflight.py::test_windows_doctor_accepts_native_git_without_creating_process_state
+          tests/product_state/test_product_backup_files_windows.py
+          tests/product_state/test_session_key_windows.py
           tests/workspace/test_windows_private_security_contracts.py
-          tests/product_config/test_server_and_cli.py::test_windows_product_sdk_git_diff_uses_private_redacted_owner
+          tests/product_runtime/test_server_and_cli.py::test_windows_product_sdk_git_diff_uses_private_redacted_owner
           -vv -o faulthandler_timeout=60
         timeout-minutes: 10
       - name: 验证原生产品重启与State创建边界
@@ -291,15 +291,15 @@ jobs:
         timeout-minutes: 10
       - name: 验证原生完整业务状态备份与观察者边界
         run: >-
-          uv run pytest tests/product_config/test_product_state_backup.py
-          tests/product_config/test_state_fixture_readiness.py
+          uv run pytest tests/product_state/test_product_state_backup.py
+          tests/product_state/test_state_fixture_readiness.py
           -vv -o faulthandler_timeout=60
         timeout-minutes: 10
       - name: 验证原生完整业务状态恢复与元数据边界
         run: >-
           uv run pytest
-          tests/product_config/test_product_state_restore.py
-          tests/product_config/test_windows_metadata_contracts.py
+          tests/product_state/test_product_state_restore.py
+          tests/product_state/test_windows_metadata_contracts.py
           -vv -o faulthandler_timeout=60
         timeout-minutes: 10
       # 在 Windows 上运行可读性与文档门禁。
@@ -315,7 +315,7 @@ jobs:
       - run: uv run pytest tests/session tests/agent/test_authenticated_store.py
       - run: uv run pytest tests/benchmarks
       # Windows 完整测试集：存量失败在 1.0 前清零；单个用例超过 120 秒时打印线程调用栈，整步限时 30 分钟。
-      - run: uv run pytest tests/governance tests/unit tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_ui tests/tools/test_windows_native_runtime.py tests/processes/test_supervision_contracts.py tests/processes/test_supervision_store.py tests/processes/test_windows_input.py tests/processes/test_windows_supervisor.py -o faulthandler_timeout=120
+      - run: uv run pytest tests/governance tests/unit tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_state tests/product_actions tests/product_runtime tests/product_ui tests/tools/test_windows_native_runtime.py tests/processes/test_supervision_contracts.py tests/processes/test_supervision_store.py tests/processes/test_windows_input.py tests/processes/test_windows_supervisor.py -o faulthandler_timeout=120
         timeout-minutes: 30
 
   # 真实 Docker 容器测试：容器沙箱、产品 Process Profile、Task Pack Profile 与执行，以及工程 Task Pack 完整离线 Suite。

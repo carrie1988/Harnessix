@@ -36,7 +36,7 @@ from harnessix.thread.models import (
 )
 from harnessix.tools.runtime import CodingToolRuntime
 from tests.agent.helpers import answer
-from tests.product_config.test_process_action import _NoSecrets
+from tests.product_actions.test_process_action import _NoSecrets
 
 
 class _ThreadScriptedProvider:

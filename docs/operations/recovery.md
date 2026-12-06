@@ -25,15 +25,15 @@ related_adrs:
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
 related_tests:
-  - tests/product_config/test_product_state_restore.py
+  - tests/product_state/test_product_state_restore.py
   - tests/governance/test_product_runtime_convergence.py
   - tests/agent/test_crash_recovery.py
   - tests/patches
   - tests/delivery
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
+  - tests/product_actions/test_action_runtime.py
   - tests/agent/test_store_maintenance_boundary.py
-  - tests/product_config/test_action_recovery.py
+  - tests/product_actions/test_action_recovery.py
 supersedes: []
 ---
 
@@ -303,7 +303,7 @@ Artifact事实，不是数据合并；相关Action/Delivery/Process等其他数�
 | Patch | `patches/managed.py`、`patches/batch_execution.py` | [`tests/patches`](../../tests/patches/) |
 | Process | [`processes/supervisor.py`](../../src/harnessix/processes/supervisor.py) | [`tests/processes`](../../tests/processes/) |
 | 文件交付与默认Patch | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py)、[`delivery/trusted_action.py`](../../src/harnessix/delivery/trusted_action.py) | [`tests/delivery`](../../tests/delivery/)、[`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) |
-| 产品Action冷启动恢复 | [`product_actions/action_owner.py`](../../src/harnessix/product_actions/action_owner.py)、[`product_actions/action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`product_actions/action_recovery.py`](../../src/harnessix/product_actions/action_recovery.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_config/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、[`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
+| 产品Action冷启动恢复 | [`product_actions/action_owner.py`](../../src/harnessix/product_actions/action_owner.py)、[`product_actions/action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`product_actions/action_recovery.py`](../../src/harnessix/product_actions/action_recovery.py)、[`product_config/action_store.py`](../../src/harnessix/product_config/action_store.py) | [`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py)、[`test_action_recovery.py`](../../tests/product_actions/test_action_recovery.py)、[`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
 
 ## 13. 已知限制
 
@@ -353,5 +353,5 @@ harnessix state recover --state-directory "$STATE_DIRECTORY" \
 Previous、候选及Journal都是私有数据；不自动清理、不提交Git，不在公开诊断包含Key或正文。
 恢复不执行Agent、Reconcile或旧PID；状态恢复不恢复Workspace源码。
 [完整状态机、字段与源码导航](../changes/m09-r1-product-state-restore.md)及
-[`test_product_state_restore.py`](../../tests/product_config/test_product_state_restore.py)说明故障、取消和来源边界。
+[`test_product_state_restore.py`](../../tests/product_state/test_product_state_restore.py)说明故障、取消和来源边界。
 POSIX产品验证不代替Windows完整产品验收，R1/R4仍开放。

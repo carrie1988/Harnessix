@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: 1321dbe119205cdbe618fad7411de9e9ac73114b
+version: 2
+code_revision: be6656ab699143fef4acae6e21e502d8730be506
 owners:
   - core
 modules:
@@ -18,26 +18,33 @@ related_adrs:
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
 related_tests:
-  - tests/product_config/test_server_and_cli.py
-  - tests/product_config/test_preflight.py
-  - tests/product_config/test_preflight_sandbox.py
-  - tests/product_config/test_runtime.py
+  - tests/product_runtime/test_server_and_cli.py
+  - tests/product_runtime/test_preflight.py
+  - tests/product_runtime/test_preflight_sandbox.py
+  - tests/product_runtime/test_runtime.py
   - tests/product_config/test_provider_credentials.py
-  - tests/product_config/test_provider_kind_extension.py
-  - tests/product_config/test_provider_proxy.py
-  - tests/product_config/test_retry_limit.py
-  - tests/product_config/test_service_failure_retries.py
-  - tests/product_config/test_publication_scope.py
-  - tests/product_config/test_agent_context.py
-  - tests/product_config/test_coding_workflow_instructions.py
-  - tests/product_config/test_coding_tool_view.py
-  - tests/product_config/test_generic_execution_context.py
-  - tests/product_config/test_working_habits.py
-  - tests/product_config/test_command_ledger.py
-  - tests/product_config/test_model_identity.py
-  - tests/product_config/test_wrap_up_stops_work.py
-  - tests/product_config/test_session_baseline_wiring.py
-  - tests/product_config/test_planning_workflow.py
+  - tests/product_runtime/test_provider_kind_extension.py
+  - tests/product_runtime/test_provider_proxy.py
+  - tests/product_runtime/test_retry_limit.py
+  - tests/product_runtime/test_service_failure_retries.py
+  - tests/product_runtime/test_publication_scope.py
+  - tests/product_runtime/test_agent_context.py
+  - tests/product_runtime/test_coding_workflow_instructions.py
+  - tests/product_runtime/test_coding_tool_view.py
+  - tests/product_runtime/test_generic_execution_context.py
+  - tests/product_runtime/test_working_habits.py
+  - tests/product_runtime/test_command_ledger.py
+  - tests/product_runtime/test_model_identity.py
+  - tests/product_runtime/test_wrap_up_stops_work.py
+  - tests/product_runtime/test_session_baseline_wiring.py
+  - tests/product_runtime/test_planning_workflow.py
+  - tests/product_runtime/test_literal_thinking_config.py
+  - tests/product_runtime/test_parent_closure_product_sdk.py
+  - tests/product_runtime/test_patch_review_budget.py
+  - tests/product_runtime/test_product_rollback_sdk.py
+  - tests/product_runtime/test_profile_argument_feedback_sdk.py
+  - tests/product_runtime/test_protocol_publication_cli.py
+  - tests/product_runtime/test_query_publication_root.py
   - tests/governance/test_vocabulary_layer.py
   - tests/governance/test_provider_kind_registry.py
 supersedes: []
@@ -231,13 +238,16 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 ## 9. 测试与验证
 
+本包的测试在[`tests/product_runtime/`](../../tests/product_runtime/)，包括经SDK、stdio服务或命令行子进程跑完整
+产品的场景；产品配置夹具`config`只在`tests/product_config/conftest.py`定义，本目录的`conftest.py`引入后使用。
+
 | 范围 | 测试 |
 |---|---|
-| 启动、失败回滚与命令行 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)、[`test_session_baseline_wiring.py`](../../tests/product_config/test_session_baseline_wiring.py)、[`test_publication_scope.py`](../../tests/product_config/test_publication_scope.py) |
-| 预检 | [`test_preflight.py`](../../tests/product_config/test_preflight.py)、[`test_preflight_sandbox.py`](../../tests/product_config/test_preflight_sandbox.py) |
-| Provider装配与Fallback | [`test_runtime.py`](../../tests/product_config/test_runtime.py)、[`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py)、[`test_retry_limit.py`](../../tests/product_config/test_retry_limit.py)、[`test_service_failure_retries.py`](../../tests/product_config/test_service_failure_retries.py) |
-| Context装配 | [`test_agent_context.py`](../../tests/product_config/test_agent_context.py)、[`test_coding_workflow_instructions.py`](../../tests/product_config/test_coding_workflow_instructions.py)、[`test_generic_execution_context.py`](../../tests/product_config/test_generic_execution_context.py)、[`test_working_habits.py`](../../tests/product_config/test_working_habits.py)、[`test_model_identity.py`](../../tests/product_config/test_model_identity.py) |
-| 工具视图、命令账本与收尾 | [`test_coding_tool_view.py`](../../tests/product_config/test_coding_tool_view.py)、[`test_planning_workflow.py`](../../tests/product_config/test_planning_workflow.py)、[`test_command_ledger.py`](../../tests/product_config/test_command_ledger.py)、[`test_wrap_up_stops_work.py`](../../tests/product_config/test_wrap_up_stops_work.py) |
+| 启动、失败回滚与命令行 | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)、[`test_session_baseline_wiring.py`](../../tests/product_runtime/test_session_baseline_wiring.py)、[`test_publication_scope.py`](../../tests/product_runtime/test_publication_scope.py) |
+| 预检 | [`test_preflight.py`](../../tests/product_runtime/test_preflight.py)、[`test_preflight_sandbox.py`](../../tests/product_runtime/test_preflight_sandbox.py) |
+| Provider装配与Fallback | [`test_runtime.py`](../../tests/product_runtime/test_runtime.py)、[`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py)、[`test_retry_limit.py`](../../tests/product_runtime/test_retry_limit.py)、[`test_service_failure_retries.py`](../../tests/product_runtime/test_service_failure_retries.py) |
+| Context装配 | [`test_agent_context.py`](../../tests/product_runtime/test_agent_context.py)、[`test_coding_workflow_instructions.py`](../../tests/product_runtime/test_coding_workflow_instructions.py)、[`test_generic_execution_context.py`](../../tests/product_runtime/test_generic_execution_context.py)、[`test_working_habits.py`](../../tests/product_runtime/test_working_habits.py)、[`test_model_identity.py`](../../tests/product_runtime/test_model_identity.py) |
+| 工具视图、命令账本与收尾 | [`test_coding_tool_view.py`](../../tests/product_runtime/test_coding_tool_view.py)、[`test_planning_workflow.py`](../../tests/product_runtime/test_planning_workflow.py)、[`test_command_ledger.py`](../../tests/product_runtime/test_command_ledger.py)、[`test_wrap_up_stops_work.py`](../../tests/product_runtime/test_wrap_up_stops_work.py) |
 | 模块只在新位置、包间依赖单向 | [`test_vocabulary_layer.py`](../../tests/governance/test_vocabulary_layer.py)、[`test_readability_policy.py`](../../tests/governance/test_readability_policy.py) |
 
 离线测试证明装配与失败语义，不证明模型遵循指令的程度；后者以评测与真实使用为准。
@@ -262,6 +272,7 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_runtime/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：`server`、`cli`、`preflight`、`agent_context`、`context_budget`、`model_identity`、`working_habits`、`coding_tool_view`、`command_ledger`、`wrap_up`原名移入，`runtime`改名`provider_bundle`；`ProductPreflightRequest`与`run_product_preflight`改由本包导出；专题设计与增量记录由Product Config模块设计移入 |
 
 ## 13. 专题设计
@@ -721,7 +732,7 @@ v5补充通用文件定位策略：文件名/路径模式优先已有有界`glob
 `allow_optional_pre_edit_profile`（可选修改前测试）与`grep` 3.x搜索快照绑定（`enable_grep_snapshots`）从未被产品入口
 开启，已于2026-11-29删除。产品的正则`grep`（4.x）沿用同一搜索快照输出合同`harnessix.grep-snapshot/v1`：
 同次原始文件观察的完整SHA可作Patch前置条件，回归见
-[搜索快照SHA接入产品Patch](../../tests/product_config/test_grep_snapshot_patch.py)。
+[搜索快照SHA接入产品Patch](../../tests/product_actions/test_grep_snapshot_patch.py)。
 历史设计见[SWE-bench历史变更设计](../changes/swebench-adapter-verified-25-pilot.md)。
 
 ### 可选规划装配（不改变默认产品入口）
@@ -730,7 +741,7 @@ v5补充通用文件定位策略：文件名/路径模式优先已有有界`glob
 规划片段；[`coding_tool_view.py`](../../src/harnessix/product_runtime/coding_tool_view.py)对规划工具不作专门处理
 （视图自己的`enable_planning`开关从未被产品开启，已删除），baseline及强制测试／Review顺序不变。
 契约、恢复与真实质量边界见[统一设计](../changes/swebench-adapter-verified-25-pilot.md#原生规划控制候选默认关闭真实质量未验收)，
-默认字节兼容和阶段负控见[测试](../../tests/product_config/test_planning_workflow.py)。
+默认字节兼容和阶段负控见[测试](../../tests/product_runtime/test_planning_workflow.py)。
 
 ### 当前编码工作流：非零测试退出后的诊断
 
@@ -744,7 +755,7 @@ v5补充通用文件定位策略：文件名/路径模式优先已有有界`glob
 Artifact只在诊断被截断时广告。超时、启动失败、取消、未知效果、输出不可得和未识别错误仍关闭工具视图，
 不开放Shell、网络、安装、Rollback或第二个Profile。
 该选择完全从原持久调用/结果重建，没有新增状态、迁移或隐式恢复执行。
-正负控见[选择规则](../../tests/product_config/test_coding_tool_view.py)。测试通过不等于SWE-bench质量验收。
+正负控见[选择规则](../../tests/product_runtime/test_coding_tool_view.py)。测试通过不等于SWE-bench质量验收。
 
 原准备／审批证明的 Route 回读共用[父闭包进度接线](../changes/m09-r4-git-checkpoint-preparation.md#110-业务证明的原-route-父闭包进度接线)。只补显式计算工厂，真实 CAS、原 Store 观察、终端内部 Full、原首末复核及未知／foreign 调用身份保持；不启用默认 Writer 或据此关闭 R4。
 
@@ -758,7 +769,7 @@ Source 末轮 Snapshot 捕获显式接入[原生读取与纯编码进度](../cha
 Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`WorkspacePatchInput`严格解码，非法组合照旧以
 `tool_invalid_arguments`失败且无审批或效果。离线测量首请求固定输入由3466降至2524 Token（含工作集指引）。
 原只由本地SWE-bench显式v14与工作集组合启用，该评测路径已于2026-11-10删除，产品默认不开启；回归见
-[紧凑Patch](../../tests/product_config/test_compact_workspace_patch.py)。离线通过不代表质量改善。
+[紧凑Patch](../../tests/product_actions/test_compact_workspace_patch.py)。离线通过不代表质量改善。
 
 ### Windows Git默认产品装配候选
 
@@ -785,7 +796,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
   保留`enable_planning`与`enable_regex_search`：产品入口两者都开启。
 
 默认的修改前基线流程见上文“当前编码工作流”，选择规则回归见
-[`test_coding_tool_view.py`](../../tests/product_config/test_coding_tool_view.py)。
+[`test_coding_tool_view.py`](../../tests/product_runtime/test_coding_tool_view.py)。
 历史设计见[SWE-bench历史变更设计](../changes/swebench-adapter-verified-25-pilot.md)。
 
 ### 已删除：复现提示与复现门禁
@@ -813,8 +824,8 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
   （`custom_headers_env`）、配置诊断查找的SDK模块（`sdk_module`）、向导的`compact_tool_results`默认值。
 - [`vendors.VENDOR_PROVIDER_KIND`](../../src/harnessix/product_config/vendors.py)是“服务商预设一律使用哪种协议”的
   数据常量，也是`harnessix.models`之外唯一登记过的协议种类字面量。
-- 回归：`tests/product_config/test_provider_kind_extension.py`（临时登记第三种协议，装配、校验消息与冒烟配置
-  按登记工作）；`tests/product_config/test_provider_proxy.py`等改为在`harnessix.models.proxy`上替换传输构造函数。
+- 回归：`tests/product_runtime/test_provider_kind_extension.py`（临时登记第三种协议，装配、校验消息与冒烟配置
+  按登记工作）；`tests/product_runtime/test_provider_proxy.py`等改为在`harnessix.models.proxy`上替换传输构造函数。
   设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
 
 ### 当前增量：产品Server用具名函数组出内核的行为选项（ADR 0202）
@@ -827,19 +838,19 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
   无人值守时为`full`、否则为`interactive`；用量未知策略取`continue_after_unknown_usage`与
   `service_failure_retries`；回复截断恢复开启；`history_notes`随`stable_prompt_prefix`；`limits_notice`随无人值守；
   `compaction_window`取自Agent Context。产品行为不变。
-- 回归：[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py)核对交给内核的
+- 回归：[`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py)核对交给内核的
   `RuntimeOptions`字段（`limits_notice`、`history_notes`、`compaction_window`）。
 
 ### 当前增量：无人值守的Server让Runtime在Turn开头告知上限（ADR 0180）
 
 - [`server.run_product_stdio`](../../src/harnessix/product_runtime/server.py)的`unattended`（`harnessix exec`以`--unattended`启动）除完成守卫与用量未知后继续之外，另经`_ProductRuntimeStartup.limits_notice`传给`RuntimeOptions(limits_notice=True)`（`server._runtime_options`）：每个Turn的首个模型请求之前写一条上限说明，预算关口说明对所有Provider落为历史（见Agent模块“无人值守运行在开头告知上限”）。
 - 交互启动的Server（终端界面）不开启；是否有稳定前缀（`history_notes`）不影响这一项。配置与Schema不变。
-- 回归：`tests/product_config/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
+- 回归：`tests/product_runtime/test_server_and_cli.py`（只有无人值守的Server开启；真实Server上客户端传入的预算出现在首个模型请求里，公开事件标为`harnessix`）。
 
 ### 当前增量：收尾由宿主保证（ADR 0148第2版，Beta Issue #4）
 
 - [`wrap_up.WrapUpToolView`](../../src/harnessix/product_runtime/wrap_up.py)：本轮记入固定收尾说明之后，`select`返回空的工具集，`admit_call`以`tool_wrap_up_requested`拒绝尚未开始、经审批边界的调用；之前照原视图（通用执行时为全部工具）。
-- `server._model_tool_view`始终安装它；`WRAP_UP_STEER`、`WRAP_UP_PROMPT`由界面直接引用。回归见`tests/product_config/test_wrap_up_stops_work.py`。
+- `server._model_tool_view`始终安装它；`WRAP_UP_STEER`、`WRAP_UP_PROMPT`由界面直接引用。回归见`tests/product_runtime/test_wrap_up_stops_work.py`。
 - 没有内层视图（通用执行）时`select`只读本轮用户消息的正文，`reads_turn_in_place`为`True`：Runtime把Session中的Turn直接交给它，
   不先深拷贝（ADR 0168）；有内层编码阶段视图时为`False`，内层视图照旧拿到独立的深拷贝。回归见`tests/agent/test_tool_view_turn.py`。
 - 第4版：收尾之后的空目录带上`WRAP_UP_NOTICE`（`ModelToolSelection.notice`），进入请求末尾的目录说明；百炼qwen3.8-flash此前约五分之一的情况下在收尾后仍连续4～6次调用工具。
@@ -848,7 +859,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 - [`model_identity.model_identity_fragment`](../../src/harnessix/product_runtime/model_identity.py)按当前Profile链生成一段运行时指令（`harnessix.model-identity/v1`）：主模型名与服务商（已知厂商写名称加主机名，百炼北京专属域名按`vendors.endpoint_host`归到百炼，自托管与未知端点只写主机名），回退模型依次列出；说明运行在Harnessix Code中，被问到身份时按配置回答，不自称配置以外的模型或厂商。
 - `server.py`经`build_product_agent_context(extra_fragments=...)`放在Skill片段之前，主指令正文与版本不变。终端界面与`exec`都走这条装配，三个平台相同。
-- 此前运行时指令没有任何身份说明：0.10.0b32上百炼qwen3.8-flash被问到时自称Claude（Issue截图）或Kimi（本机真实请求）；补上后真实请求2/2答“qwen3.8-flash，由阿里云百炼提供”。回归见`tests/product_config/test_model_identity.py`与`test_server_and_cli.py::test_product_server_model_catalog_reflects_verified_workspace_patch`。
+- 此前运行时指令没有任何身份说明：0.10.0b32上百炼qwen3.8-flash被问到时自称Claude（Issue截图）或Kimi（本机真实请求）；补上后真实请求2/2答“qwen3.8-flash，由阿里云百炼提供”。回归见`tests/product_runtime/test_model_identity.py`与`test_server_and_cli.py::test_product_server_model_catalog_reflects_verified_workspace_patch`。
 
 ### 当前增量：配置的重试次数决定一次请求的尝试次数（ADR 0144第2版）
 
@@ -856,7 +867,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 - **原因。** 两层机制：适配器在一次请求内按Profile的`max_attempts`重试（向导写6）；`service_failure_retries`只限制“用量未知”的失败连续多少次后停止。503、429这类明确拒绝和没建立的连接确定没有计费，记为完整的零用量，不属于“用量未知”，所以这个设置对它们不起作用。
 - **修改。** [`runtime_options.request_attempts`](../../src/harnessix/product_config/runtime_options.py)：配置了`service_failure_retries`时，一次请求最多尝试N+1次（上限`MAX_REQUEST_ATTEMPTS = 6`）；没有配置时沿用Profile的`max_attempts`。[`build_provider_bundle`](../../src/harnessix/product_runtime/provider_bundle.py)把这个次数交给每个候选（含回退Profile）的适配器；候选记录的Profile仍是配置里的原样。
 - **边界。** 交互与无人值守模式相同；评测与冒烟直接使用模型配置的`max_attempts=1`，不经过这里。配置的回退模型是另一个Profile，主模型用完次数后仍会按同样的次数尝试回退模型。
-- 回归见`tests/product_config/test_retry_limit.py`（含真实OpenAI Chat适配器面对一直503的服务）。
+- 回归见`tests/product_runtime/test_retry_limit.py`（含真实OpenAI Chat适配器面对一直503的服务）。
 
 ### 当前增量：默认工作习惯指令（ADR 0134）
 
@@ -875,8 +886,8 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
   （它禁止在仓库内用项目自己的测试方式复现）；通用指令v6不变，本机指令在主线另升为v5（ADR 0149的完成规则），与工作习惯并存。
 - **评测与产品**：这些习惯此前只写在评测任务模板里，用户得不到。现在模型的做法只由产品默认指令决定，
   评测任务模板`swebench-task-v4.j2`只含题目与评测自身的事实，不再是评测与产品的差异来源；评测对产品配置的覆盖见[Product Config模块设计](product-config.md)第10节。
-- **回归**：[片段装配与文字](../../tests/product_config/test_working_habits.py)、
-  [外部边界指令](../../tests/product_config/test_generic_execution_context.py)、
+- **回归**：[片段装配与文字](../../tests/product_runtime/test_working_habits.py)、
+  [外部边界指令](../../tests/product_runtime/test_generic_execution_context.py)、
   [评测模板](../../tests/integrations/test_swebench_task_template.py)。离线测试只证明指令按设计送达，不证明模型遵循；
   效果由评测对照确认。
 
@@ -900,7 +911,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 - [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造`AgentRuntime`时传入`session_baseline=tools`：会话基线的观察端口就是本进程的`CodingToolRuntime`，与模型所用`git_status`、`git_review`共用同一个Git只读运行时。会话开始前工作区已有的未提交改动由此被记录、告知模型并在完成前复核（见[Agent模块设计](agent.md)“会话基线”）。
 - 产品配置与Action配置的Schema不变，没有新增开关。入口没有git可执行文件（`--git-executable`未给出，或`harnessix code`、`harnessix exec`探测不到）时端口返回`None`，行为与此前相同。
-- 测试：[`tests/product_config/test_session_baseline_wiring.py`](../../tests/product_config/test_session_baseline_wiring.py)以真实Git仓库核对接线，以及没有git时不生效。
+- 测试：[`tests/product_runtime/test_session_baseline_wiring.py`](../../tests/product_runtime/test_session_baseline_wiring.py)以真实Git仓库核对接线，以及没有git时不生效。
 
 ### 当前增量：v9通用顺序与确定准备拒绝
 

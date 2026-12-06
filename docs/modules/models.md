@@ -26,7 +26,7 @@ related_adrs:
 related_tests:
   - tests/models/test_provider_registry.py
   - tests/governance/test_provider_kind_registry.py
-  - tests/product_config/test_provider_kind_extension.py
+  - tests/product_runtime/test_provider_kind_extension.py
   - tests/models/test_current_tool_catalog.py
   - tests/contracts/provider.py
   - tests/models/test_openai_chat.py
@@ -72,7 +72,7 @@ supersedes: []
   的`httpx2`改为第一次构造Anthropic代理传输时才导入。导入注册表模块不加载任何SDK。
 - **行为不变。** 配置格式、`spec/`下的Schema、错误码与文案逐字节不变；不做插件发现与运行时注册。
 - 门禁与回归：`tests/governance/test_provider_kind_registry.py`（三处登记一致、包外无字面量、包外无具体类）、
-  `tests/models/test_provider_registry.py`、`tests/product_config/test_provider_kind_extension.py`（临时登记第三种
+  `tests/models/test_provider_registry.py`、`tests/product_runtime/test_provider_kind_extension.py`（临时登记第三种
   协议，包外代码不经修改即按登记工作）。设计见[变更设计](../changes/refactor-provider-kind-registry.md)。
 
 ### 新增一种模型协议的步骤
@@ -880,7 +880,7 @@ estimate_cost(attempt, price, verified_context):
 | OpenAI请求映射 | [`_chat_mapping.py`](../../src/harnessix/models/_chat_mapping.py) | `build_request` | [`test_chat_mapping.py`](../../tests/models/test_chat_mapping.py) | `test_instructions_are_a_separate_leading_system_message`、`test_explicit_thinking_mode_is_forwarded_as_provider_extra_body`、`test_invalid_request_is_rejected_before_network` | System、Tool、显式思考开关和请求预算 |
 | Anthropic请求映射 | [`_anthropic_mapping.py`](../../src/harnessix/models/_anthropic_mapping.py) | `build_request` | [`test_anthropic_mapping.py`](../../tests/models/test_anthropic_mapping.py) | `test_parallel_results_form_one_user_message`、`test_instructions_use_anthropic_system_field` | Block结构和消息角色 |
 | HTTP配置 | [`config.py`](../../src/harnessix/models/config.py) | `ModelHTTPConfig`、`ChatCapabilities` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py)、[`test_anthropic_mapping.py`](../../tests/models/test_anthropic_mapping.py) | `test_endpoint_constraints`、`test_https_endpoint_constraints` | HTTPS、能力和数值边界 |
-| 协议种类注册表 | [`config.py`](../../src/harnessix/models/config.py)、[`provider_registry.py`](../../src/harnessix/models/provider_registry.py) | `ProviderKind`、`PROVIDER_KIND_TRAITS`、`PROVIDER_CONSTRUCTORS`、`create_provider` | [`test_provider_registry.py`](../../tests/models/test_provider_registry.py)、[`test_provider_kind_registry.py`](../../tests/governance/test_provider_kind_registry.py)、[`test_provider_kind_extension.py`](../../tests/product_config/test_provider_kind_extension.py) | `test_each_kind_builds_its_own_adapter_with_the_given_config`、`test_importing_the_registry_loads_no_adapter_and_no_sdk`、`test_no_kind_literal_outside_the_models_package`、`test_product_runtime_builds_the_new_kind_from_the_shared_connection_fields` | 登记一致、SDK按需加载、包外无协议分支、第三种协议只需登记（ADR 0201） |
+| 协议种类注册表 | [`config.py`](../../src/harnessix/models/config.py)、[`provider_registry.py`](../../src/harnessix/models/provider_registry.py) | `ProviderKind`、`PROVIDER_KIND_TRAITS`、`PROVIDER_CONSTRUCTORS`、`create_provider` | [`test_provider_registry.py`](../../tests/models/test_provider_registry.py)、[`test_provider_kind_registry.py`](../../tests/governance/test_provider_kind_registry.py)、[`test_provider_kind_extension.py`](../../tests/product_runtime/test_provider_kind_extension.py) | `test_each_kind_builds_its_own_adapter_with_the_given_config`、`test_importing_the_registry_loads_no_adapter_and_no_sdk`、`test_no_kind_literal_outside_the_models_package`、`test_product_runtime_builds_the_new_kind_from_the_shared_connection_fields` | 登记一致、SDK按需加载、包外无协议分支、第三种协议只需登记（ADR 0201） |
 | Secret读取 | [`_provider_io.py`](../../src/harnessix/models/_provider_io.py) | `read_key`、`validate_key` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py) | `test_configuration_fails_without_exposing_credentials` | Key格式和Header污染隔离 |
 | 有界传输 | [`_bounded_http.py`](../../src/harnessix/models/_bounded_http.py) | `BoundedStream`、`BoundedTransport` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py) | `test_wire_budgets`、`test_compressed_response_rejected`、`test_error_response_body_is_bounded_and_closed` | 字节/Frame/Chunk和关闭 |
 | OpenAI流状态 | [`_chat_stream.py`](../../src/harnessix/models/_chat_stream.py) | `ChatStream.feed`、`finish` | [`test_openai_chat.py`](../../tests/models/test_openai_chat.py) | `test_invalid_arguments_reject_only_that_call`、`test_malformed_wire`、`test_kernel_tool_loop_pairing_usage_and_replay` | 工具、终态和Replay |
@@ -895,7 +895,7 @@ estimate_cost(attempt, price, verified_context):
 | Attempt计价 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `bind_price`、`estimate_attempt` | [`test_pricing.py`](../../tests/models/test_pricing.py) | `test_complete_usage_is_priced_even_when_attempt_failed`、`test_unknown_attempts_never_become_zero` | 失败计价和未知非零 |
 | Turn成本报告 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `build_cost_report`、`CostReportV3` | [`test_costs.py`](../../tests/models/test_costs.py)、[`test_compaction_costs.py`](../../tests/models/test_compaction_costs.py) | `test_retries_count_attempts_not_usage_observations`、`test_possible_unaccounted_request_prevents_complete_cost_claim` | 重试、Compaction和完整性 |
 | 端到端成本 | [`costs.py`](../../packages/harnessix-evals/src/harnessix_evals/costs.py) | `COST_REPORT_ADAPTER` | [`test_cost_integration.py`](../../tests/models/test_cost_integration.py) | `test_real_sdk_to_durable_cost_report_replay` | SDK到Session再到重算报告 |
-| 安全Fallback | [`runtime.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `SafeFallbackProvider.stream` | [`test_runtime.py`](../../tests/product_config/test_runtime.py) | `test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`、`test_never_falls_back_after_response_or_tool_exposure` | 审计先行和暴露边界 |
+| 安全Fallback | [`runtime.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `SafeFallbackProvider.stream` | [`test_runtime.py`](../../tests/product_runtime/test_runtime.py) | `test_zero_exposure_failure_falls_back_with_global_attempts_and_audit`、`test_never_falls_back_after_response_or_tool_exposure` | 审计先行和暴露边界 |
 | Scripted测试端口 | [`scripted.py`](../../src/harnessix/models/scripted.py) | `ScriptedProvider`、`FakeProvider` | [`test_runtime.py`](../../tests/agent/test_runtime.py)、[`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)、[`test_controller_interactions.py`](../../tests/product_ui/test_controller_interactions.py) | Agent Runtime与产品交互测试套件 | 无网络确定性事件脚本；人为延时由`CancelToken.run`托管，取消立即回收Sleep而非等待延时结束 |
 
 ### 21.1 推荐源码阅读路线
@@ -922,7 +922,7 @@ estimate_cost(attempt, price, verified_context):
 | Pricing | 严格十进制、时间/阶梯/TTL、固定点、摘要、防错绑 | `test_pricing.py` |
 | Cost | 重试、未知、跨币种、报告重算、Compaction和交互状态 | `test_costs.py`、`test_compaction_costs.py` |
 | 集成 | 两个真实SDK路径到Session、成本报告和Replay | `test_cost_integration.py` |
-| 产品 | Profile/Secret/Fallback图、审计、关闭和配置切换 | `tests/product_config` |
+| 产品 | Profile/Secret/Fallback图、审计、关闭和配置切换 | `tests/product_runtime`、`tests/product_config` |
 
 当前`tests/models`包含483项测试。Models变更还必须运行Provider合同、Agent Attempt/Session、Context模型
 历史、Product Config Fallback及全量`make check`。Wire测试使用真实SDK和受控HTTP Transport，不以直接

@@ -46,7 +46,7 @@ from harnessix.thread.models import TurnStatus
 from harnessix.workspace.leases import WorkspaceLeaseStore
 from tests.agent.helpers import answer
 from tests.delivery.test_trusted_action_patch import _action_step, _approval
-from tests.product_config.test_product_patch_rollback import (
+from tests.product_actions.test_product_patch_rollback import (
     approve,
     product,
     result,
