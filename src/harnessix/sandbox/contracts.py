@@ -74,7 +74,7 @@ def container_workspace_path_problem(path: str) -> str | None:
 # 容器环境预设变量名的格式：字母或`_`开头，后接字母、数字或`_`，总长 1 到 128 个字符。
 _ENVIRONMENT_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 # 环境预设不能设置的代理变量名；比较时不区分大小写。`HARNESSIX_`前缀另行保留。
-# 这五个名字原先由选择性网络的出口代理占用。出口代理已移除（ADR 0204），规则保留，
+# 这条规则原先防止环境预设绕过选择性网络的出口代理。出口代理已移除（ADR 0204），规则保留，
 # 已有配置的校验结果因此不变。
 _RESERVED_ENVIRONMENT = frozenset(
     {"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "FTP_PROXY"}
