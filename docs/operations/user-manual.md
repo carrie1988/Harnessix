@@ -623,9 +623,11 @@ Skill 是写给 Agent 的任务说明，可以附带参考文件。Agent 启动�
 | `<仓库>/.harnessix/skills/<目录名>/SKILL.md` | 随仓库共享给团队 |
 
 ```markdown
+---
 name: python-style
 description: 这个仓库的 Python 约定。修改 Python 代码时使用。
 version: 1.0.0
+---
 
 具体要求写在这里。需要时可以让 Agent 读取 references/banner.md。
 ```
