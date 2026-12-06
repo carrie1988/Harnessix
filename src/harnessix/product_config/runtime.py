@@ -14,18 +14,15 @@ from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.domain.usage import ModelAttemptFinished, ModelAttemptStarted, ModelUsageObserved
 from harnessix.models._provider_io import validate_key
-from harnessix.models.config import AnthropicConfig, ChatCapabilities, OpenAIChatConfig
+from harnessix.models.config import ChatCapabilities, provider_kind_traits
 from harnessix.models.contracts import (
     ModelProvider,
     ModelRequest,
     ProviderEvent,
     ResponseFailed,
 )
-from harnessix.models.proxy import (
-    anthropic_proxy_transport,
-    model_request_proxy,
-    openai_proxy_transport,
-)
+from harnessix.models.provider_registry import create_provider
+from harnessix.models.proxy import model_request_proxy
 from harnessix.product_config.contracts import (
     ConfigurationDiagnostic,
     ConfigurationDiagnosticReport,
@@ -140,11 +137,12 @@ def _provider_api_key(definition: ProviderDefinition, value: bytearray) -> str:
     """把凭据字节转成可用的API Key，不合格时报`secret_unavailable`。
 
     Key必须是不超长的ASCII可见字符（码位 33 到 126）；进程环境里设置了对应SDK的自定义Header
-    变量（`OPENAI_CUSTOM_HEADERS`或`ANTHROPIC_CUSTOM_HEADERS`）时也拒绝，避免那些Header被带到
+    变量（例如`OPENAI_CUSTOM_HEADERS`、`ANTHROPIC_CUSTOM_HEADERS`）时也拒绝，避免那些Header被带到
     这个端点。
 
     Args:
-        definition: 端点定义，按`kind`决定检查哪个自定义Header变量。
+        definition: 端点定义；检查哪个自定义Header变量取自它的协议种类的静态特征
+            （`ProviderKindTraits.custom_headers_env`）。
         value: 凭据字节；本函数不清零它，由调用方清零。
 
     Returns:
@@ -157,12 +155,7 @@ def _provider_api_key(definition: ProviderDefinition, value: bytearray) -> str:
     try:
         key = bytes(value).decode("ascii", errors="strict")
         return validate_key(
-            key,
-            headers_env=(
-                "OPENAI_CUSTOM_HEADERS"
-                if definition.kind == "openai_chat"
-                else "ANTHROPIC_CUSTOM_HEADERS"
-            ),
+            key, headers_env=provider_kind_traits(definition.kind).custom_headers_env
         )
     except (UnicodeError, ValueError):
         raise KernelError("secret_unavailable", "Provider Secret格式无效") from None
@@ -238,16 +231,17 @@ def diagnose_configuration(
 
 
 def _is_sdk_installed(provider: ProviderDefinition, dependency_finder: DependencyFinder) -> bool:
-    """判断Provider协议对应的SDK（`openai`或`anthropic`）是否已安装；查找本身出错时视为未安装。
+    """判断Provider协议对应的SDK（例如`openai`、`anthropic`）是否已安装；查找本身出错时视为未安装。
 
     Args:
-        provider: 端点定义，按`kind`决定查找哪个模块。
+        provider: 端点定义；查找哪个模块取自它的协议种类的静态特征
+            （`ProviderKindTraits.sdk_module`）。
         dependency_finder: 查找模块的函数，签名同`importlib.util.find_spec`。
 
     Returns:
         找到模块时为真；找不到或查找抛出`ImportError`、`AttributeError`、`ValueError`时为假。
     """
-    dependency = "openai" if provider.kind == "openai_chat" else "anthropic"
+    dependency = provider_kind_traits(provider.kind).sdk_module
     try:
         return dependency_finder(dependency) is not None
     except (ImportError, AttributeError, ValueError):
@@ -331,7 +325,12 @@ def default_provider_factory(
     profile: ModelProfile,
     api_key: str,
 ) -> ModelProvider:
-    """按端点定义与Profile构造真正的模型Provider（OpenAI Chat或Anthropic）。
+    """按端点定义与Profile构造真正的模型Provider。
+
+    连接配置由两部分合成：各种协议共用的连接字段（`_connection_fields`），以及Chat Completions协议
+    专有的请求选项（`_chat_completions_fields`，只在协议的`chat_completions`特征为真时加入）。配置类
+    取自协议种类的静态特征，Provider由`models.provider_registry.create_provider`构造；这里不按协议
+    种类分支。
 
     代理的选择顺序：配置里的显式代理，否则按进程环境的代理变量；本机回环与自托管端点直连。
     配置按字面生效：思考协议、思考强度与两项等待时间都取配置里写的值，运行时不补齐、不放宽。
@@ -342,9 +341,13 @@ def default_provider_factory(
         api_key: API Key明文，只交给Provider实例。
 
     Returns:
-        `openai_chat`端点为`OpenAIChatProvider`，`anthropic`端点为`AnthropicProvider`。
+        `definition.kind`这种协议的Provider：`openai_chat`端点为`OpenAIChatProvider`，`anthropic`端点为
+        `AnthropicProvider`。
     """
-    capabilities = ChatCapabilities(**profile.capabilities.model_dump())
+    traits = provider_kind_traits(definition.kind)
+    fields = _connection_fields(definition, profile)
+    if traits.chat_completions:
+        fields.update(_chat_completions_fields(definition, profile))
     # 代理：显式配置优先，否则看进程环境；本机回环与自托管端点直连。
     proxy = model_request_proxy(
         definition.base_url,
@@ -352,100 +355,81 @@ def default_provider_factory(
         configured=definition.proxy_url,
         direct=definition.self_hosted,
     )
-    # OpenAI Chat端点另需把思考设置换算成请求字段，见`_openai_chat_provider`。
-    if definition.kind == "openai_chat":
-        return _openai_chat_provider(definition, profile, api_key, capabilities, proxy)
-    from harnessix.models.anthropic import AnthropicProvider
-
-    return AnthropicProvider(
-        AnthropicConfig(
-            base_url=definition.base_url,
-            model=profile.model,
-            api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
-            capabilities=capabilities,
-            max_output_tokens=profile.max_output_tokens,
-            timeout_seconds=profile.timeout_seconds,
-            io_timeout_seconds=profile.io_timeout_seconds,
-            max_attempts=profile.max_attempts,
-            retry_delay_seconds=profile.retry_delay_seconds,
-            max_request_bytes=profile.max_request_bytes,
-            max_response_bytes=profile.max_response_bytes,
-            max_frame_bytes=profile.max_frame_bytes,
-            max_chunks=profile.max_chunks,
-            private_network_endpoint=definition.self_hosted,
-            proxy_url=definition.proxy_url,
-        ),
+    return create_provider(
+        definition.kind,
+        traits.config_model.model_validate(fields),
         api_key=api_key,
-        transport=anthropic_proxy_transport(proxy),
+        proxy=proxy,
     )
 
 
-def _openai_chat_provider(
-    definition: ProviderDefinition,
-    profile: ModelProfile,
-    api_key: str,
-    capabilities: ChatCapabilities,
-    proxy: str | None,
-) -> ModelProvider:
-    """构造OpenAI Chat Provider：配置按字面生效，只把思考设置换算成请求字段。
-
-    思考字段的换算：声明了思考协议时显式发送开关（实际思考模式不是`off`即开启）；思考时若设置了
-    思考Token上限则发上限、不发强度档位，否则发强度档位在该协议下的取值。没有声明思考协议的端点
-    （例如`harnessix code configure --thinking-protocol none`写出的配置）不发送任何思考参数。
-    两项等待时间原样取Profile的`io_timeout_seconds`与`timeout_seconds`。
+def _connection_fields(definition: ProviderDefinition, profile: ModelProfile) -> dict[str, object]:
+    """把端点定义与Profile换算成各种协议共用的连接配置字段。
 
     Args:
-        definition: `openai_chat`端点定义。
+        definition: 端点定义，提供端点地址、自托管声明与显式代理。
         profile: 模型与各项上限。
-        api_key: API Key明文。
-        capabilities: 由Profile能力声明转换来的Provider能力。
-        proxy: 选定的代理地址；None表示直连。
 
     Returns:
-        OpenAI Chat Provider实例。
+        `ModelHTTPConfig`的各字段加`proxy_url`，键名与配置类的字段名相同。
     """
-    from harnessix.models.openai_chat import OpenAIChatProvider
+    return {
+        "base_url": definition.base_url,
+        "model": profile.model,
+        # Key经api_key显式传入；这个变量名只为满足配置合同，不会被读取。
+        "api_key_env": "HARNESSIX_MANAGED_PROVIDER_SECRET",
+        "capabilities": ChatCapabilities(**profile.capabilities.model_dump()),
+        "max_output_tokens": profile.max_output_tokens,
+        "timeout_seconds": profile.timeout_seconds,
+        "io_timeout_seconds": profile.io_timeout_seconds,
+        "max_attempts": profile.max_attempts,
+        "retry_delay_seconds": profile.retry_delay_seconds,
+        "max_request_bytes": profile.max_request_bytes,
+        "max_response_bytes": profile.max_response_bytes,
+        "max_frame_bytes": profile.max_frame_bytes,
+        "max_chunks": profile.max_chunks,
+        "private_network_endpoint": definition.self_hosted,
+        "proxy_url": definition.proxy_url,
+    }
 
+
+def _chat_completions_fields(
+    definition: ProviderDefinition, profile: ModelProfile
+) -> dict[str, object]:
+    """把端点定义与Profile换算成Chat Completions协议专有的配置字段。
+
+    配置按字面生效，只把思考设置换算成请求字段：声明了思考协议时显式发送开关（实际思考模式不是`off`
+    即开启）；思考时若设置了思考Token上限则发上限、不发强度档位，否则发强度档位在该协议下的取值。
+    没有声明思考协议的端点（例如`harnessix code configure --thinking-protocol none`写出的配置）
+    不发送任何思考参数。
+
+    Args:
+        definition: Chat Completions协议的端点定义。
+        profile: 模型与各项上限。
+
+    Returns:
+        `OpenAIChatConfig`在`ModelHTTPConfig`之外的请求选项字段，键名与配置类的字段名相同。
+    """
     protocol = definition.thinking_protocol
     thinking = effective_thinking(profile, definition)
-    return OpenAIChatProvider(
-        OpenAIChatConfig(
-            base_url=definition.base_url,
-            model=profile.model,
-            # Key经api_key显式传入；这个变量名只为满足配置合同，不会被读取。
-            api_key_env="HARNESSIX_MANAGED_PROVIDER_SECRET",
-            capabilities=capabilities,
-            max_output_tokens=profile.max_output_tokens,
-            timeout_seconds=profile.timeout_seconds,
-            io_timeout_seconds=profile.io_timeout_seconds,
-            max_attempts=profile.max_attempts,
-            retry_delay_seconds=profile.retry_delay_seconds,
-            max_request_bytes=profile.max_request_bytes,
-            max_response_bytes=profile.max_response_bytes,
-            max_frame_bytes=profile.max_frame_bytes,
-            max_chunks=profile.max_chunks,
-            private_network_endpoint=definition.self_hosted,
-            output_token_parameter=(definition.output_token_parameter or "max_completion_tokens"),
-            # 声明思考协议的端点显式发送开关（如百炼DeepSeek默认开启思考，关闭须显式false）。
-            enable_thinking=None if protocol is None else thinking != "off",
-            # 显式给出思考Token上限时发上限，否则发强度档位（协议不支持或该档不发送时为None）。
-            thinking_budget=profile.thinking_budget_tokens if thinking != "off" else None,
-            reasoning_effort=(
-                effort_wire_value(protocol, profile.thinking_effort)
-                if thinking != "off" and profile.thinking_budget_tokens is None
-                else None
-            ),
-            thinking_format=_WIRE_THINKING_FORMAT.get(protocol) if protocol else None,
-            thinking_tool_steps_only=thinking == "tool_steps",
-            omit_tool_choice=definition.omit_tool_choice,
-            repair_tool_arguments=definition.repair_tool_arguments,
-            prompt_cache="stable_tail" if definition.stable_prompt_prefix else None,
-            tool_result_format="text" if definition.compact_tool_results else "json",
-            proxy_url=definition.proxy_url,
+    return {
+        "output_token_parameter": definition.output_token_parameter or "max_completion_tokens",
+        # 声明思考协议的端点显式发送开关（如百炼DeepSeek默认开启思考，关闭须显式false）。
+        "enable_thinking": None if protocol is None else thinking != "off",
+        # 显式给出思考Token上限时发上限，否则发强度档位（协议不支持或该档不发送时为None）。
+        "thinking_budget": profile.thinking_budget_tokens if thinking != "off" else None,
+        "reasoning_effort": (
+            effort_wire_value(protocol, profile.thinking_effort)
+            if thinking != "off" and profile.thinking_budget_tokens is None
+            else None
         ),
-        api_key=api_key,
-        transport=openai_proxy_transport(proxy),
-    )
+        "thinking_format": _WIRE_THINKING_FORMAT.get(protocol) if protocol else None,
+        "thinking_tool_steps_only": thinking == "tool_steps",
+        "omit_tool_choice": definition.omit_tool_choice,
+        "repair_tool_arguments": definition.repair_tool_arguments,
+        "prompt_cache": "stable_tail" if definition.stable_prompt_prefix else None,
+        "tool_result_format": "text" if definition.compact_tool_results else "json",
+    }
 
 
 def _resolve_provider(

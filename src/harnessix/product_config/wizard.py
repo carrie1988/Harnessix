@@ -15,7 +15,7 @@ from uuid import uuid4
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import utc_now
 from harnessix.file_lock import acquire_exclusive_file_lock
-from harnessix.models.config import LOOPBACK_HOSTS
+from harnessix.models.config import LOOPBACK_HOSTS, provider_kind_traits
 from harnessix.product_config.codec import (
     canonical_product_config_bytes,
     load_product_config,
@@ -440,7 +440,8 @@ def _provider_definition(
         normalize_tool_arguments=True,
         repair_tool_arguments=self_hosted,
         stable_prompt_prefix=self_hosted,
-        compact_tool_results=checked.provider_kind == "openai_chat",
+        # 紧凑工具结果是Chat Completions协议的专属选项，只对这种协议的端点开启。
+        compact_tool_results=provider_kind_traits(checked.provider_kind).chat_completions,
         pricing="free" if self_hosted else "unknown",
         self_hosted=checked.self_hosted,
         proxy_url=checked.proxy_url,

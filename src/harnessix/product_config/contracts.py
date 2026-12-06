@@ -13,16 +13,15 @@ from harnessix.execution.contracts import canonical_digest
 from harnessix.models.config import (
     LOOPBACK_HOSTS,
     LoopbackProxyUrl,
+    ProviderKind,
     is_private_network_host,
+    provider_kind_traits,
     with_validated_base_url,
 )
 from harnessix.product_config import profile_options as options
 from harnessix.product_config.runtime_options import ServiceFailureRetries, WorkspaceReadTimeout
 from harnessix.tools.contracts import Revision
 
-# 模型服务端点的协议种类：`openai_chat`是OpenAI Chat Completions及兼容端点（DashScope、
-# DeepSeek、vLLM等），`anthropic`是Anthropic Messages端点。
-ProviderKind = Literal["openai_chat", "anthropic"]
 # 端点已求证的思考开关格式：DashScope发送enable_thinking，DeepSeek发送thinking.type，
 # vLLM发送chat_template_kwargs.enable_thinking（交给Qwen3系对话模板）。
 ThinkingProtocol = Literal[
@@ -116,19 +115,20 @@ class EnvironmentSecretSourceConfig(ProductConfigContract):
 # 由配置向导（wizard.build_product_config）生成，也可以由用户手写；运行时由
 # runtime.default_provider_factory按它和ModelProfile构造模型Provider。
 # 校验保证：base_url是HTTPS或本机回环HTTP，声明self_hosted时才接受内网明文地址；
-# Anthropic端点不带OpenAI专属选项；声明思考协议时输出Token参数必须是max_tokens；
+# 不是Chat Completions协议的端点（例如Anthropic）不带OpenAI专属选项；声明思考协议时输出Token参数
+# 必须是max_tokens；
 # 只有本机回环或已声明的内网端点可以标为自托管或免费。
 class ProviderDefinition(ProductConfigContract):
     # Provider标识，格式见`_IDENTIFIER`；`ModelProfile.provider_id`用它引用本端点。
     provider_id: str = Field(pattern=_IDENTIFIER)
-    # 端点的协议种类，决定运行时构造OpenAI Chat还是Anthropic的Provider。
+    # 端点的协议种类（取值见`models.config.ProviderKind`），决定运行时构造哪一种协议的Provider。
     kind: ProviderKind
     # 端点地址，最长 2048 个字符；校验与规范化见`valid_base_url`。
     base_url: str = Field(max_length=2048)
     # 本端点使用的API Key凭据；必须与`ProductConfigV2.secret_sources`里同名来源的版本相同。
     credential: SecretReference
     # OpenAI Chat请求里承载输出上限的参数名；None时运行时使用`max_completion_tokens`。
-    # 只能用于`openai_chat`端点。
+    # 只能用于Chat Completions协议的端点。
     output_token_parameter: Literal["max_completion_tokens", "max_tokens"] | None = None
     # 未声明时不发送任何思考参数（沿用端点默认）；声明后Profile默认只在工具步骤思考。
     thinking_protocol: ThinkingProtocol | None = Field(
@@ -164,9 +164,10 @@ class ProviderDefinition(ProductConfigContract):
     @model_validator(mode="after")
     def provider_options(self) -> Self:
         """各选项与协议种类、端点位置相容：OpenAI专属选项、思考协议的输出参数、自托管与免费声明。"""
-        if self.kind == "anthropic" and _has_openai_only_options(self):
+        traits = provider_kind_traits(self.kind)
+        if not traits.chat_completions and _has_openai_only_options(self):
             raise ValueError(
-                "Anthropic不能配置OpenAI输出Token、思考协议、工具选择或紧凑工具结果参数"
+                f"{traits.display_name}不能配置OpenAI输出Token、思考协议、工具选择或紧凑工具结果参数"
             )
         if self.thinking_protocol is not None and self.output_token_parameter != "max_tokens":
             # 已求证端点的推理与回答共用max_tokens。
@@ -188,7 +189,8 @@ def _has_openai_only_options(provider: ProviderDefinition) -> bool:
     """判断Provider是否设置了只对OpenAI Chat协议有意义的四个选项中的任意一个。
 
     四个选项是`output_token_parameter`、`thinking_protocol`、`omit_tool_choice`与
-    `compact_tool_results`；Anthropic端点设置其中任意一个都会被拒绝。
+    `compact_tool_results`；不是Chat Completions协议的端点（例如Anthropic）设置其中任意一个都会
+    被拒绝。
 
     Args:
         provider: 待检查的端点定义。

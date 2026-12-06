@@ -15,8 +15,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from harnessix.models import proxy as model_proxy
 from harnessix.product_config import endpoint_probe
-from harnessix.product_config import runtime as product_runtime
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.contracts import ProductConfigV2, ProviderDefinition
 from harnessix.product_config.endpoint_probe import probe_chat_endpoint, probe_provider_endpoint
@@ -151,13 +151,14 @@ def test_model_requests_follow_environment_proxies_unless_configured(
     monkeypatch: pytest.MonkeyPatch, kind: str, builder: str
 ) -> None:
     chosen: list[str | None] = []
-    original = getattr(product_runtime, builder)
+    original = getattr(model_proxy, builder)
 
     def capture(proxy: str | None) -> object:
         chosen.append(proxy)
         return original(proxy)
 
-    monkeypatch.setattr(product_runtime, builder, capture)
+    # 注册表的构造函数在调用时才从`models.proxy`取传输构造函数，所以在那里替换。
+    monkeypatch.setattr(model_proxy, builder, capture)
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.corp.example:8080")
     for config in (_config(kind), _config(kind, proxy_url=PROXY)):
         provider = default_provider_factory(config.providers[0], config.profiles[0], "sk-test-key")

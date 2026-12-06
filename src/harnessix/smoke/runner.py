@@ -20,8 +20,8 @@ from harnessix.domain.models import (
     RiskLevel,
     ToolDescriptor,
 )
-from harnessix.models.config import OpenAIChatConfig
 from harnessix.models.contracts import ModelProvider, ResponseFailed
+from harnessix.models.provider_registry import create_provider
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.smoke.contracts import (
     Execution,
@@ -55,19 +55,13 @@ def _create_sdk_provider(config: SmokeConfig) -> AbstractAsyncContextManager[Mod
         config: 已重新校验的验收配置。
 
     Returns:
-        尚未进入的 Provider 上下文：OpenAI 兼容 Chat 或 Anthropic 的实现。
+        尚未进入的 Provider 上下文：`config.provider` 这种协议的内置实现，由
+        `models.provider_registry.create_provider` 构造；API Key 从配置指定的环境变量读取，直连。
 
     Raises:
-        ImportError: 对应 Provider 的可选 SDK 未安装。
+        ImportError: 对应 Provider 的 SDK 未安装。
     """
-    sdk_config = config.provider_config()
-    if isinstance(sdk_config, OpenAIChatConfig):
-        from harnessix.models.openai_chat import OpenAIChatProvider
-
-        return OpenAIChatProvider(sdk_config)
-    from harnessix.models.anthropic import AnthropicProvider
-
-    return AnthropicProvider(sdk_config)
+    return create_provider(config.provider, config.provider_config())
 
 
 class _MarkerTool:
