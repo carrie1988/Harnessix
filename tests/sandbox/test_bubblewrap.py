@@ -148,6 +148,39 @@ def test_nested_denied_paths_keep_only_the_outermost_mask(tmp_path: Path) -> Non
 
 
 @posix_only
+def test_env_files_inside_a_masked_directory_get_no_mount_of_their_own(tmp_path: Path) -> None:
+    """被整体遮盖的目录里的`.env`已经读不到；再给它挂`/dev/null`，挂载点在只读空目录里建不出来。
+
+    0.10.0b64及以前，工作区`.harnessix`下有`.env*`（例如仓库Skill自带的`.env.example`）时bwrap
+    报`Can't mkdir parents`，沙箱内的每条命令都无法启动。
+    """
+    policy = _policy(tmp_path)
+    workspace = Path(policy.workspace)
+    skill = workspace / ".harnessix/skills/style"
+    skill.mkdir(parents=True)
+    (skill / ".env.example").write_text("KEY=\n")
+    (workspace / ".harnessix/.env").write_text("SECRET=1\n")
+    (workspace / ".env").write_text("SECRET=1\n")
+    masks = denied_path_masks(policy)
+    assert str(workspace / ".harnessix") in masks.directories
+    env_files = workspace_env_files(workspace, git=None)
+    assert str(skill / ".env.example") in env_files
+
+    argv = bubblewrap_argv(
+        policy,
+        executable="/usr/bin/bwrap",
+        command=("/bin/true",),
+        masks=masks,
+        env_files=env_files,
+    )
+
+    masked_by_null = [
+        target for source, target in _pairs(argv, "--ro-bind") if source == "/dev/null"
+    ]
+    assert masked_by_null == [str(workspace / ".env")]
+
+
+@posix_only
 def test_private_tmp_is_emptied_before_each_command(tmp_path: Path) -> None:
     policy = _policy(tmp_path)
     prepare_private_directories(policy)

@@ -35,6 +35,14 @@ supersedes: []
 
 # Sandbox模块设计
 
+## 当前增量：已遮盖目录之内的`.env*`不再单独遮盖
+
+- **现象：** 工作区的`.harnessix`之下有`.env*`文件时（例如仓库Skill自带的`.env.example`，或`.harnessix/.env`），Linux沙箱内的每条命令都启动失败：`bwrap: Can't mkdir parents for …/.harnessix/…/.env: Read-only file system`。Agent只能改用沙箱外命令，每条都要审批，也没有沙箱保护。2026-12-06在0.10.0b64上做Skill端到端测试时发现，并以五组最小目录复现：`.env*`在`.harnessix`之下的三组全部失败，没有`.env`与`.env`在仓库根的两组正常。
+- **根因：** [`bubblewrap_argv`](../../src/harnessix/sandbox/bubblewrap.py)先把拒读目录（工作区的`.harnessix`在其中）换成只读空目录，再为[`workspace_env_files`](../../src/harnessix/sandbox/bubblewrap.py)找到的每个`.env*`挂`/dev/null`。位于`.harnessix`之内的`.env*`的挂载点在只读空目录里不存在，bwrap建不出来。`denied_path_masks`对拒读路径早已按“外层遮盖已隐藏内层，内层不再单独遮盖”处理，`.env*`清单没有按同一规则处理。
+- **修改：** `bubblewrap_argv`跳过位于`masks.directories`之内的`.env*`，不生成遮盖，也不计入参数项数。这些文件所在的目录已整体不可读，文件内容仍然读不到。
+- **平台：** 只影响Linux的bubblewrap。macOS的Seatbelt用规则拒读，不建挂载点；Windows没有原生沙箱。
+- **测试：** `tests/sandbox/test_bubblewrap.py`（参数翻译）与`tests/product_actions/test_native_sandbox_action.py`（在真实沙箱里运行命令）。
+
 ## 当前增量：选择性网络出口整条链移出主干（ADR 0204）
 
 - **删除：** 出口网关（`egress.py`）、Docker内部网络证明（`network_isolation.py`）、Profile的SQLite存储（`store.py`）、

@@ -148,6 +148,36 @@ async def test_default_state_directory_inside_home_still_starts_and_stays_hidden
         assert "state-denied" in report and "STATE-SECRET" not in report, report
 
 
+async def test_env_files_under_the_hidden_workspace_state_directory_do_not_stop_the_sandbox(
+    tmp_path: Path,
+) -> None:
+    """工作区`.harnessix`整体不可读，其中的`.env*`不再单独遮盖，命令照常启动。
+
+    0.10.0b64及以前，仓库Skill自带`.env.example`或`.harnessix`下有`.env`时，bubblewrap要在已换成
+    只读空目录的`.harnessix`里建挂载点而启动失败，沙箱内的每条命令都报`Can't mkdir parents`。
+    """
+    skill = tmp_path / "workspace/.harnessix/skills/style"
+    skill.mkdir(parents=True)
+    (skill / ".env.example").write_text("KEY=skill-env-secret\n")
+    (tmp_path / "workspace/.harnessix/.env").write_text("KEY=state-env-secret\n")
+    skill_env = ".harnessix/skills/style/.env.example"
+    cmd = "; ".join(
+        (
+            f"{{ cat {skill_env} || echo skill-env-denied; }} > report.txt 2>&1",
+            "{ cat .harnessix/.env || echo state-env-denied; } >> report.txt 2>&1",
+            "{ cat .env || echo env-denied; } >> report.txt 2>&1",
+        )
+    )
+    async with _case(tmp_path, cmd) as case:
+        completed = await case.approve_and_resume()
+        report = _report(case, "report.txt")
+        assert completed.status is TurnStatus.COMPLETED, report
+        assert _result(completed).outcome == "succeeded", report
+        for marker in ("skill-env-denied", "state-env-denied", "env-denied"):
+            assert marker in report, report
+        assert "secret" not in report, report
+
+
 async def test_network_boundary_matches_backend(tmp_path: Path) -> None:
     script = (
         "import socket, sys\n"

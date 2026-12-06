@@ -128,7 +128,9 @@ def bubblewrap_argv(
     4. 可写目录以读写方式绑定；
     5. 只读路径（可写目录内的`.git`等）再以只读方式绑定，覆盖第4步；
     6. 拒读目录用空目录、拒读文件用`/dev/null`只读覆盖，覆盖前面所有步骤；
-    7. 工作区内的`.env`文件用`/dev/null`覆盖；
+    7. 工作区内的`.env`文件用`/dev/null`覆盖；位于第6步已遮盖目录之内的`.env`文件不再覆盖：
+       整个目录已换成空目录，文件读不到，而挂载点在只读空目录里不存在，bwrap建不出挂载点就会
+       启动失败，沙箱内的每条命令都无法运行；
     8. 工作目录设为工作区，然后是命令。
     项数检查分两次：不算第7步已超限时报`sandbox_policy_too_large`；加上第7步才超限时报
     `workspace_secret_files_unmaskable`，两种情况都不启动命令，不会因截断而漏遮盖。
@@ -138,7 +140,8 @@ def bubblewrap_argv(
         executable: bwrap的路径。
         command: 沙箱内要执行的命令行；工作目录是策略里的工作区。
         masks: 启动前确定的拒读路径遮盖。
-        env_files: 要用`/dev/null`遮盖的工作区`.env`文件。
+        env_files: 要用`/dev/null`遮盖的工作区`.env`文件（规范绝对路径）；其中位于
+            `masks.directories`之内的文件不生成遮盖，也不计入项数。
         hidden_roots: 换成私有tmpfs的宿主运行时目录。
 
     Returns:
@@ -171,6 +174,8 @@ def bubblewrap_argv(
         raise KernelError("sandbox_policy_too_large", "沙箱绑定与遮盖超出进程参数上限")
     env_masks: list[str] = []
     for file in env_files:
+        if _inside_any(file, masks.directories):
+            continue
         env_masks += ["--ro-bind", "/dev/null", file]
     if len(base) + len(env_masks) + len(tail) > PROCESS_ARGV_LIMIT:
         raise KernelError("workspace_secret_files_unmaskable", "工作区.env文件过多，超出遮盖容量")
