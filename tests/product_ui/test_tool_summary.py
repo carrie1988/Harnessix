@@ -24,6 +24,7 @@ from harnessix.skills.runtime import MAX_RESOURCES, MAX_SKILL_RESOURCE_BYTES
 from harnessix.thread.tool_rejections import rejection_result
 from harnessix.trusted_actions.agent_gateway_output import _FAILURE_MESSAGES
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
+from harnessix.trusted_actions.public_outcomes import _MCP_EXECUTE
 
 
 def _call(tool: str, **arguments: object) -> PublicToolCallContent:
@@ -194,6 +195,61 @@ def test_a_command_the_user_cancelled_reads_as_cancelled_not_as_a_failure() -> N
         ),
     )
     assert tool_result_text(cancelled) == "已取消"
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        # MCP调用超时、返回错误或断开：结果未知，说明要用户做什么，不让用户去查审计记录。
+        ("uncertain_external_effect", "可能已经在 Server 那边执行；Harnessix 不会自动重做"),
+        ("action_manual_intervention", "请自己核对它的效果"),
+        # 用户取消、执行超时时分别说明，不笼统地说“结果无法确认”。
+        ("cancelled_write_effect_unknown", "执行途中被取消，这次操作可能已经执行了一部分"),
+        ("write_effect_timeout_unknown", "执行超时，这次操作可能已经执行"),
+        # 没有专门说明的结果未知：统一说明，不显示错误码。
+        ("write_output_limit_unknown", "结果无法确认，这次操作可能已经执行"),
+        ("host_interrupted", "结果无法确认，这次操作可能已经执行"),
+        # Server的工具定义中途变了：说明这个Server本次会话停用、怎样恢复。
+        ("mcp_tool_schema_changed", "这个 Server 本次会话不再使用，重新打开 Harnessix 即可再用"),
+        ("mcp_connection_unavailable", "这个 MCP Server 本次会话已停用"),
+    ],
+)
+def test_unsettled_or_stopped_mcp_calls_explain_what_happened(code: str, expected: str) -> None:
+    result = PublicToolResultContent(
+        call_id=uuid4(),
+        outcome="unknown",
+        error=PublicFailure(
+            code=code,
+            message="Trusted Action未成功；详细事实请查询审计记录",
+            retryable=False,
+            category="tool",
+        ),
+    )
+
+    text = tool_result_text(result)
+
+    assert text.startswith("失败：") and expected in text
+    assert "审计记录" not in text and "Trusted Action" not in text and code not in text
+
+
+@pytest.mark.parametrize("code", sorted(_MCP_EXECUTE))
+def test_every_public_mcp_failure_is_explained(code: str) -> None:
+    # MCP失败的公开消息都是同一句通用说明，每个公开码都必须有自己的中文原因。
+    result = PublicToolResultContent(
+        call_id=uuid4(),
+        outcome="failed",
+        error=PublicFailure(
+            code=code,
+            message="Trusted Action未成功；详细事实请查询审计记录",
+            retryable=False,
+            category="tool",
+        ),
+    )
+
+    text = tool_result_text(result)
+
+    assert text.startswith("失败：") and "MCP" in text
+    assert "审计记录" not in text and code not in text
 
 
 def _approval(actor: str | None, outcome: str = "approved", reason: str | None = None):

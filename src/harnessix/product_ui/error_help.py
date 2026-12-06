@@ -256,9 +256,11 @@ _TURN_HELP: Final = {
         ProductErrorHelp(
             "uncertain_effect",
             "操作结果无法确认",
-            "某个修改或命令执行时被中断，或者结果没能确认。",
-            "Harnessix 不会自动重做这一步，以免重复修改。",
-            "先用 git status、git diff 查看工作区的实际改动，再告诉 Agent 当前情况并继续。",
+            "某个修改、命令或 MCP 工具调用执行时被取消、超时或中断，或者结果没能确认。",
+            "Harnessix 不会自动重做这一步，以免重复执行。",
+            "修改文件或运行命令的，先用 git status、git diff 查看工作区的实际改动；"
+            "调用 MCP 工具的，它的效果在工作区之外，到对应的服务里确认。"
+            "然后告诉 Agent 当前情况并继续。",
             _DIAGNOSTICS,
         ),
     )

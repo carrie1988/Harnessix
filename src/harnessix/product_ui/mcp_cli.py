@@ -7,8 +7,10 @@ import os
 import sys
 from collections.abc import Sequence
 
+from harnessix.product_config.mcp_config import ResolvedMcpServer
 from harnessix.product_config.mcp_status import (
     McpServerStatus,
+    McpStatusReport,
     mcp_problem_text,
     mcp_server_statuses,
 )
@@ -95,13 +97,10 @@ def _trust(server_id: str) -> int:
     Raises:
         OSError: 写信任记录失败（没有被捕获，以Traceback结束）。
     """
-    report = mcp_server_statuses(os.environ)
-    status = next((item for item in report.servers if item.server_id == server_id), None)
-    if status is None or status.resolved is None:
-        reason = report.file_problem or (status.problem if status else "mcp_server_not_configured")
-        print(f"无法信任 {server_id}：{mcp_problem_text(reason or '')}", file=sys.stderr)
+    resolved = _trust_target(server_id)
+    if isinstance(resolved, str):
+        print(resolved, file=sys.stderr)
         return 2
-    resolved = status.resolved
     names = ", ".join(name for name, _ in resolved.definition.environment) or "无"
     print(
         f"将信任 {server_id}：\n"
@@ -114,6 +113,40 @@ def _trust(server_id: str) -> int:
     trust_mcp_server(mcp_trust_path(), server_id, resolved.fingerprint)
     print("已信任。")
     return 0
+
+
+def _trust_target(server_id: str) -> ResolvedMcpServer | str:
+    """找出要信任的Server的解析结果；配置文件有问题、没有这个名字或定义不可用时给出说明。
+
+    Args:
+        server_id: 用户给的名字。
+
+    Returns:
+        可以信任时为解析后的Server；否则为写到stderr的一句说明。
+    """
+    report = mcp_server_statuses(os.environ)
+    status = next((item for item in report.servers if item.server_id == server_id), None)
+    if status is None and report.file_problem is None:
+        return _not_configured_text(server_id, report)
+    if status is not None and status.resolved is not None:
+        return status.resolved
+    reason = report.file_problem or (status.problem if status else None)
+    return f"无法信任 {server_id}：{mcp_problem_text(reason or '')}"
+
+
+def _not_configured_text(server_id: str, report: McpStatusReport) -> str:
+    """`mcp trust`给的名字不在配置里时的说明：列出配置里现有的名字，或说明还没有配置。
+
+    Args:
+        server_id: 用户给的名字。
+        report: 配置的状态汇总（配置文件本身可用）。
+
+    Returns:
+        例如“无法信任 nosuch：~/.harnessix/mcp.json 里没有叫这个名字的 Server。现有的：git、time”。
+    """
+    names = "、".join(item.server_id for item in report.servers)
+    known = f"现有的：{names}" if names else "这个文件里还没有任何 Server"
+    return f"无法信任 {server_id}：~/.harnessix/mcp.json 里没有叫这个名字的 Server。{known}"
 
 
 def mcp_main(argv: Sequence[str] | None = None) -> None:

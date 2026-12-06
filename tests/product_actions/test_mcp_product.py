@@ -198,7 +198,17 @@ def test_cli_lists_trusts_and_untrusts(
     assert "已撤销信任" in capsys.readouterr().out
     with pytest.raises(SystemExit) as unknown:
         mcp_main(["trust", "nope"])
+    # 说清楚是名字不对，并列出现有的名字；不显示内部错误码。
+    err = capsys.readouterr().err
     assert unknown.value.code == 2
+    assert err.strip() == (
+        "无法信任 nope：~/.harnessix/mcp.json 里没有叫这个名字的 Server。现有的：fixture"
+    )
+
+    _write_config(tmp_path, {})
+    with pytest.raises(SystemExit):
+        mcp_main(["trust", "nope"])
+    assert "这个文件里还没有任何 Server" in capsys.readouterr().err
 
 
 def _process_gone(pid: int, timeout: float = 10.0) -> bool:

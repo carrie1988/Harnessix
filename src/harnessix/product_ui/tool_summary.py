@@ -25,12 +25,85 @@ _FIXED = {
     "git_review": "查看 Git 状态和差异",
     "rollback_workspace_patch": "撤销之前的一次修改",
 }
+# 结论为`unknown`（可能已经产生效果）、错误码又没有专门说明时的统一说明。
+_UNKNOWN_EFFECT = "结果无法确认，这次操作可能已经执行；Harnessix 不会自动重做，请自己核对它的效果"
 # 常见失败错误码到简短中文原因；显示为“失败：<原因>”，不附错误码。
 _ERRORS = {
     "process_nonzero_exit": "命令以非零状态退出",
     "process_timeout": "命令超时",
     "approval_rejected": "已拒绝",
     "tool_invalid_arguments": "参数无效，Agent 会调整后重试",
+    # Trusted Action没有登记专门文案的失败，公开消息都是同一句“Trusted Action未成功；详细事实请
+    # 查询审计记录”，而用户没有查看审计记录的命令；下面逐个说明发生了什么、要用户做什么。
+    # 结果没有确定下来、可能已经产生效果的操作。结论为`unknown`但不在表里的码按`_UNKNOWN_EFFECT`
+    # 说明（见`tool_result_text`）。
+    "cancelled_write_effect_unknown": (
+        "执行途中被取消，这次操作可能已经执行了一部分；Harnessix 不会自动重做，请自己核对它的效果"
+    ),
+    "write_effect_timeout_unknown": (
+        "执行超时，这次操作可能已经执行；Harnessix 不会自动重做，请自己核对它的效果"
+    ),
+    "unexpected_write_error": (
+        "执行时出错，这次操作可能已经执行；Harnessix 不会自动重做，请自己核对它的效果"
+    ),
+    # 只有MCP执行器报告这个码：调用已发给Server，之后超时、连接中断、有副作用的工具返回错误，或
+    # 结果太大、不合格式。产品把MCP工具都按有副作用处理，这些情况在产品里都是这个码。
+    "uncertain_external_effect": (
+        "MCP 工具没有给出可用的结果（超时、返回错误、连接中断，或结果太大、格式不对），这次操作"
+        "可能已经在 Server 那边执行；Harnessix 不会自动重做，请到对应的服务里核对它的效果"
+    ),
+    "action_manual_intervention": (
+        "结果无法确认，这次操作可能已经执行了一部分；Harnessix 不会自动重做，请自己核对它的效果"
+    ),
+    # 只读或确定没有效果的失败。
+    "executor_cancelled": "执行途中被取消",
+    "executor_timeout": "执行超时",
+    "executor_error": "执行时出错",
+    "executor_output_invalid": "工具返回的结果无效，没有交给 Agent",
+    "executor_output_limit": "工具返回的结果超过上限，没有交给 Agent",
+    "executor_output_timeout": "检查工具返回的结果超时，没有交给 Agent",
+    "action_failed": "执行没有成功",
+    # MCP执行阶段可公开的失败码（`trusted_actions.public_outcomes`的MCP一组）。这些失败的公开消息
+    # 都是同一句通用说明，必须在这里逐个给出原因。
+    # 调用在发出之前就被拒绝：Server没有收到这次调用。工具定义变化、调用前连接失败或核对工具列表
+    # 失败时，连接被记为不可用，这个Server本次会话不再使用。
+    "mcp_tool_schema_changed": (
+        "这个 MCP 工具的定义在会话中途变了，没有执行；为安全起见这个 Server 本次会话不再使用，"
+        "重新打开 Harnessix 即可再用"
+    ),
+    "mcp_tool_contract_changed": (
+        "这个 MCP 工具与批准时的定义不一致，没有执行；重新打开 Harnessix 即可再用"
+    ),
+    "mcp_connection_unavailable": (
+        "这个 MCP Server 本次会话已停用（它的工具定义中途变了，或连接出了问题），没有执行；"
+        "重新打开 Harnessix 即可再用"
+    ),
+    "mcp_connection_closed": "这个 MCP Server 的连接已关闭，没有执行；重新打开 Harnessix 即可再用",
+    "mcp_connection_failed": (
+        "调用前连接 MCP Server 失败，没有执行；这个 Server 本次会话已停用，"
+        "重新打开 Harnessix 即可再用"
+    ),
+    "mcp_catalog_timeout": (
+        "调用前核对 MCP Server 的工具列表超时，没有执行；这个 Server 本次会话已停用，"
+        "重新打开 Harnessix 即可再用"
+    ),
+    "mcp_catalog_invalid": (
+        "MCP Server 返回的工具列表无效（例如名字重复或工具太多），没有执行；"
+        "这个 Server 本次会话已停用"
+    ),
+    "mcp_tool_not_found": "这个 MCP 工具已不在 Server 的工具列表里，没有执行",
+    "mcp_sandbox_binding_changed": "这个 MCP Server 的沙箱设置与它启动时不一致，没有执行",
+    # 只读工具已经执行，但结果没有交给Agent（有副作用的工具出现同样情况时按结果未知处理）。
+    # 产品把MCP工具都按有副作用处理，这几个码只在声明了只读工具的其他宿主里出现。
+    "mcp_tool_timeout": "MCP 工具超时没有返回结果",
+    "mcp_tool_connection_lost": (
+        "调用途中与 MCP Server 的连接断了；这个 Server 本次会话已停用，重新打开 Harnessix 即可再用"
+    ),
+    "mcp_tool_error": "MCP 工具返回了错误",
+    "mcp_result_too_large": "MCP 工具返回的结果超过 1 MB 上限，没有交给 Agent",
+    "mcp_result_schema_invalid": "MCP 工具返回的结果不符合它自己声明的格式，没有交给 Agent",
+    "mcp_result_invalid": "MCP 工具返回的结果无效，没有交给 Agent",
+    "mcp_input_required_unsupported": "MCP 工具要求补充输入，Harnessix 暂不支持这种交互",
     # 批准后、执行前，这次批准所依据的条件变了：工作区文件被改动，或升级了 Harnessix、沙箱与容器
     # 环境。命令确定没有执行；模型侧说明只提工作区，这里给用户列全原因（ADR 0142 第 2 版）。
     "execution_plan_stale": (
@@ -177,7 +250,8 @@ def tool_result_text(content: PublicToolResultContent) -> str:
     3. `process_cancelled`：“已取消”；
     4. `process_nonzero_exit`且有整数退出码：“失败（退出码 N）”；
     5. 错误码在`_ERRORS`里：“失败：<原因>”；
-    6. 其余：错误说明是英文（全ASCII）且`_USER_REASONS`有该码时用其中文原因，否则取说明的
+    6. 结论为`unknown`：“失败：<_UNKNOWN_EFFECT>”，不附错误码；
+    7. 其余：错误说明是英文（全ASCII）且`_USER_REASONS`有该码时用其中文原因，否则取说明的
        首句；截短后显示为“失败：<原因>（<错误码>）”。
 
     Args:
@@ -201,6 +275,8 @@ def tool_result_text(content: PublicToolResultContent) -> str:
         return f"失败（退出码 {returncode}）"
     if code in _ERRORS:
         return f"失败：{_ERRORS[code]}"
+    if content.outcome == "unknown":
+        return f"失败：{_UNKNOWN_EFFECT}"
     reason = _USER_REASONS.get(code)
     if reason is None or not content.error.message.isascii():
         reason = content.error.message.split("。", 1)[0]
