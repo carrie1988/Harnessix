@@ -52,7 +52,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   随之删除 7 个只描述旧数据的 Schema（`provider-event-v1`–`v3`、`grep-input-v1`、`grep-output-v1`、
   `archived-grep-output-v1`、`artifact-policy-v1`），并让生成器产出此前漏掉的当前格式 `context-inspection-v2`。
 
-## 0.10.0b64（2026-11-30）
+## 0.10.0b64（2026-12-06）
 
 ### 修复
 
