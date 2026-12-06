@@ -151,10 +151,11 @@ async def test_default_state_directory_inside_home_still_starts_and_stays_hidden
 async def test_env_files_under_the_hidden_workspace_state_directory_do_not_stop_the_sandbox(
     tmp_path: Path,
 ) -> None:
-    """工作区`.harnessix`整体不可读，其中的`.env*`不再单独遮盖，命令照常启动。
+    """工作区`.harnessix`下有`.env*`时命令照常启动，这些文件仍读不到。
 
-    0.10.0b64及以前，仓库Skill自带`.env.example`或`.harnessix`下有`.env`时，bubblewrap要在已换成
-    只读空目录的`.harnessix`里建挂载点而启动失败，沙箱内的每条命令都报`Can't mkdir parents`。
+    仓库Skill目录只读可见（ADR 0205），其中的`.env.example`单独遮盖；`.harnessix`其余部分整体
+    不可见，其中的`.env`不再单独遮盖。0.10.0b64及以前，这两种文件都让bubblewrap在已换成只读
+    空目录的`.harnessix`里建挂载点而启动失败，沙箱内的每条命令都报`Can't mkdir parents`。
     """
     skill = tmp_path / "workspace/.harnessix/skills/style"
     skill.mkdir(parents=True)
@@ -176,6 +177,105 @@ async def test_env_files_under_the_hidden_workspace_state_directory_do_not_stop_
         for marker in ("skill-env-denied", "state-env-denied", "env-denied"):
             assert marker in report, report
         assert "secret" not in report, report
+
+
+def _write_workspace_skill(workspace: Path) -> Path:
+    """在工作区写一个带脚本的仓库Skill，返回它的目录。"""
+    skill = workspace / ".harnessix/skills/style"
+    (skill / "scripts").mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: style\ndescription: d\n---\nSKILL-BODY\n")
+    (skill / "scripts/check.sh").write_text("echo script-ran\n")
+    return skill
+
+
+def _commit_workspace(workspace: Path) -> None:
+    """把工作区初始化为Git仓库并提交其中现有的全部文件；提交身份只对这几条命令生效。"""
+    git = ("git", "-c", "user.name=tester", "-c", "user.email=tester@example.invalid")
+    for arguments in (("init", "--quiet"), ("add", "--all"), ("commit", "--quiet", "-m", "skill")):
+        subprocess.run([*git, *arguments], cwd=workspace, check=True, capture_output=True)
+
+
+def _attempt(action: str, marker: str) -> str:
+    """生成一条shell片段：执行`action`，输出追加到report.txt；失败时再追加一行`marker`。"""
+    return f"{{ {action} || echo {marker}; }} >> report.txt 2>&1"
+
+
+async def test_workspace_skills_are_readable_and_runnable_but_nothing_else_in_the_state_directory(
+    tmp_path: Path,
+) -> None:
+    """仓库Skill目录在沙箱里只读可见：能读、能运行自带脚本；不能改，`.harnessix`其余内容读不到。
+
+    0.10.0b65及以前整个`.harnessix`都不可见，Skill自带的脚本只能改到沙箱外运行（ADR 0205）。
+    """
+    workspace = tmp_path / "workspace"
+    skill = _write_workspace_skill(workspace)
+    (skill / ".env.example").write_text("KEY=skill-env-secret\n")
+    (workspace / ".harnessix/notes.txt").write_text("STATE-SECRET\n")
+    inside = ".harnessix/skills/style"
+    cmd = "; ".join(
+        (
+            _attempt(f"cat {inside}/SKILL.md", "skill-unreadable"),
+            _attempt(f"sh {inside}/scripts/check.sh", "script-failed"),
+            # 逐级解析路径的程序要先查询上级目录的属性。
+            "{ ls -d .harnessix > /dev/null && echo parent-stat-ok; } >> report.txt 2>&1",
+            _attempt(f"cat {inside}/.env.example", "skill-env-denied"),
+            _attempt("cat .harnessix/notes.txt", "state-denied"),
+            _attempt(f"echo x > {inside}/SKILL.md", "skill-write-denied"),
+            _attempt(f"echo x > {inside}/added.txt", "skill-add-denied"),
+            _attempt(f"rm -f {inside}/scripts/check.sh", "skill-remove-denied"),
+            _attempt("echo x > .harnessix/new.txt", "state-write-denied"),
+            "ls .harnessix > listing.txt 2>&1",
+        )
+    )
+    async with _case(tmp_path, cmd) as case:
+        completed = await case.approve_and_resume()
+        report = _report(case, "report.txt")
+        assert completed.status is TurnStatus.COMPLETED, report
+        assert _result(completed).outcome == "succeeded", report
+        for marker in (
+            "SKILL-BODY",
+            "script-ran",
+            "parent-stat-ok",
+            "skill-env-denied",
+            "state-denied",
+            "skill-write-denied",
+            "skill-add-denied",
+            "skill-remove-denied",
+            "state-write-denied",
+        ):
+            assert marker in report, report
+        assert "secret" not in report and "STATE-SECRET" not in report, report
+        assert (skill / "SKILL.md").read_text().endswith("SKILL-BODY\n")
+        assert (skill / "scripts/check.sh").exists()
+        assert not (skill / "added.txt").exists()
+        assert not (workspace / ".harnessix/new.txt").exists()
+        listing = _report(case, "listing.txt")
+        assert "notes.txt" not in listing, listing
+        if BACKEND == "bubblewrap":
+            # bubblewrap下`.harnessix`是只挂回了skills的空目录；Seatbelt下该目录不能列出。
+            assert listing == "skills\n"
+
+
+async def test_committed_workspace_skills_are_not_reported_as_changed_by_git(
+    tmp_path: Path,
+) -> None:
+    """已提交的仓库Skill在沙箱内的`git status`里不出现。
+
+    0.10.0b65及以前这些文件在沙箱里不可见，`git status`把它们显示为已删除，模型据此告诉用户
+    Skill文件被删掉了（ADR 0205）。
+    """
+    if shutil.which("git") is None:
+        pytest.skip("需要git")
+    workspace = tmp_path / "workspace"
+    _write_workspace_skill(workspace)
+    _commit_workspace(workspace)
+    async with _case(tmp_path, "git status --short > status.txt 2>&1") as case:
+        completed = await case.approve_and_resume()
+        status = _report(case, "status.txt")
+        assert completed.status is TurnStatus.COMPLETED, status
+        # 提交之后才写入的`source.txt`应当列为未跟踪文件：说明沙箱内的git确实跑了。
+        assert "?? source.txt" in status, f"沙箱内的git没有正常运行：{status}"
+        assert not any("skills/style" in line for line in status.splitlines()), status
 
 
 async def test_network_boundary_matches_backend(tmp_path: Path) -> None:

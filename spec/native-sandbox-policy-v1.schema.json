@@ -1,6 +1,6 @@
 {
   "additionalProperties": false,
-  "description": "一个工作区、一个后端的完整文件与网络边界；后端只把它翻译成各自的参数。\n\n读：整机可读，denied_paths优先；写：只限writable_roots，read_only_roots优先于写。",
+  "description": "一个工作区、一个后端的完整文件与网络边界；后端只把它翻译成各自的参数。\n\n读：整机可读，denied_paths优先，其中read_only_visible_paths列出的目录例外、保持可读；\n写：只限writable_roots，read_only_roots优先于写，denied_paths之内（含例外目录）一律不可写。",
   "properties": {
     "spec_version": {
       "const": "harnessix.native-sandbox-policy/v1",
@@ -64,6 +64,15 @@
       },
       "maxItems": 128,
       "title": "Denied Paths",
+      "type": "array"
+    },
+    "read_only_visible_paths": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 4,
+      "title": "Read Only Visible Paths",
       "type": "array"
     },
     "deny_workspace_env_files": {

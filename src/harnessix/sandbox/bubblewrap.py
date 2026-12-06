@@ -1,7 +1,8 @@
 """原生进程沙箱（ADR 0111）：把沙箱策略翻译成bubblewrap参数，并准备每条命令的启动现场。
 
 翻译顺序决定覆盖关系：只读根 → 新/dev、/proc → 私有/tmp、/run → 可写目录 → `.git`只读 →
-拒读遮盖。后挂载的覆盖先挂载的，因此可写目录内的`.git`与拒读路径始终生效。
+拒读遮盖。后挂载的覆盖先挂载的，因此可写目录内的`.git`与拒读路径始终生效。拒读目录里仍要
+只读可见的子目录（工作区的`.harnessix/skills`，ADR 0205）在遮盖之上单独以只读方式挂回。
 """
 
 from __future__ import annotations
@@ -51,10 +52,13 @@ class BubblewrapMasks:
     Attributes:
         directories: 要用空目录只读覆盖的目录（真实路径），只保留最外层，升序。
         files: 要用`/dev/null`只读覆盖的文件（真实路径），不含已被目录遮盖覆盖的，升序。
+        visible: 被遮盖目录里仍以只读方式露出的子目录（真实路径），升序；每一项都是
+            `directories`中某个目录的直接子目录，并且是真实存在的目录、路径上没有符号链接。
     """
 
     directories: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
+    visible: tuple[str, ...] = ()
 
 
 def hidden_runtime_roots() -> tuple[str, ...]:
@@ -75,11 +79,14 @@ def denied_path_masks(policy: NativeSandboxPolicy) -> BubblewrapMasks:
     外层目录的遮盖已隐藏其下全部内容，内层路径不再单独遮盖：否则挂载点在空目录里已不存在，bwrap
     要在只读视图中创建它而启动失败（默认状态目录与其runtime子目录即属此例）。
 
+    策略里的只读可见目录只在满足`_is_revealable`时露出：它是某个被遮盖目录的直接子目录、真实
+    存在、路径上没有符号链接。不满足时保持遮盖（例如`.harnessix`或`skills`是符号链接）。
+
     Args:
         policy: bubblewrap后端的沙箱策略。
 
     Returns:
-        遮盖对象；没有存在的拒读路径时两项都为空。
+        遮盖对象；没有存在的拒读路径时三项都为空。
     """
 
     directories: set[str] = set()
@@ -94,7 +101,57 @@ def denied_path_masks(policy: NativeSandboxPolicy) -> BubblewrapMasks:
             files.add(target)
     outermost = {item for item in directories if not _inside_any(item, directories - {item})}
     uncovered_files = {item for item in files if not _inside_any(item, outermost)}
-    return BubblewrapMasks(tuple(sorted(outermost)), tuple(sorted(uncovered_files)))
+    visible = {item for item in policy.read_only_visible_paths if _is_revealable(item, outermost)}
+    return BubblewrapMasks(
+        tuple(sorted(outermost)), tuple(sorted(uncovered_files)), tuple(sorted(visible))
+    )
+
+
+def _is_revealable(path: str, masked: Iterable[str]) -> bool:
+    """判断一个只读可见目录现在能否在遮盖之上露出。
+
+    三个条件都满足才露出：父目录正是某个被遮盖的目录（挂载点建在遮盖用的tmpfs的第一层，不必
+    处理多层）；路径解析符号链接后不变（`.harnessix`或`skills`是符号链接时，露出的会是链接目标，
+    产品也不采用符号链接的Skill目录）；它是真实存在的目录。
+
+    Args:
+        path: 策略里的只读可见目录（规范绝对路径）。
+        masked: 被遮盖的目录（真实路径）。
+
+    Returns:
+        可以露出时返回真；不存在、是符号链接、或不是被遮盖目录的直接子目录时返回假。
+    """
+    return (
+        os.path.dirname(path) in set(masked)
+        and os.path.realpath(path) == path
+        and os.path.isdir(path)
+    )
+
+
+def _directory_mask(directory: str, visible: Sequence[str], empty: str) -> list[str]:
+    """生成遮盖一个拒读目录的参数；其中有只读可见子目录时把它们挂回。
+
+    没有只读可见子目录时用空目录只读覆盖（`--ro-bind <空目录> <目录>`）。有的时候改用三步：
+    `--tmpfs <目录>`换成一个空的内存目录；每个子目录`--ro-bind <子目录> <子目录>`以只读方式挂回
+    （源路径取自宿主，不受前一步遮盖影响；挂载点由bwrap在内存目录里创建）；
+    `--remount-ro <目录>`把内存目录改为只读，命令不能在里面新建任何东西。结果是目录里只看得到
+    这些子目录，其余内容仍然读不到，整个目录不可写。
+
+    Args:
+        directory: 要遮盖的拒读目录（真实路径）。
+        visible: 全部只读可见目录；只用到父目录是`directory`的那些。
+        empty: 遮盖用的空目录。
+
+    Returns:
+        按挂载顺序排列的bwrap参数。
+    """
+    children = [item for item in visible if os.path.dirname(item) == directory]
+    if not children:
+        return ["--ro-bind", empty, directory]
+    arguments = ["--tmpfs", directory]
+    for child in children:
+        arguments += ["--ro-bind", child, child]
+    return [*arguments, "--remount-ro", directory]
 
 
 def _inside_any(path: str, roots: Iterable[str]) -> bool:
@@ -127,10 +184,12 @@ def bubblewrap_argv(
     3. 宿主运行时目录换成私有tmpfs（挡住Docker、D-Bus、ssh-agent等宿主Unix套接字）；
     4. 可写目录以读写方式绑定；
     5. 只读路径（可写目录内的`.git`等）再以只读方式绑定，覆盖第4步；
-    6. 拒读目录用空目录、拒读文件用`/dev/null`只读覆盖，覆盖前面所有步骤；
+    6. 拒读目录用空目录、拒读文件用`/dev/null`只读覆盖，覆盖前面所有步骤；拒读目录里有只读
+       可见子目录时，把这些子目录以只读方式挂回（见`_directory_mask`）；
     7. 工作区内的`.env`文件用`/dev/null`覆盖；位于第6步已遮盖目录之内的`.env`文件不再覆盖：
        整个目录已换成空目录，文件读不到，而挂载点在只读空目录里不存在，bwrap建不出挂载点就会
-       启动失败，沙箱内的每条命令都无法运行；
+       启动失败，沙箱内的每条命令都无法运行。位于只读可见子目录之内的`.env`文件是例外：它们
+       重新变得可读，照常用`/dev/null`覆盖；
     8. 工作目录设为工作区，然后是命令。
     项数检查分两次：不算第7步已超限时报`sandbox_policy_too_large`；加上第7步才超限时报
     `workspace_secret_files_unmaskable`，两种情况都不启动命令，不会因截断而漏遮盖。
@@ -141,7 +200,7 @@ def bubblewrap_argv(
         command: 沙箱内要执行的命令行；工作目录是策略里的工作区。
         masks: 启动前确定的拒读路径遮盖。
         env_files: 要用`/dev/null`遮盖的工作区`.env`文件（规范绝对路径）；其中位于
-            `masks.directories`之内的文件不生成遮盖，也不计入项数。
+            `masks.directories`之内、又不在`masks.visible`之内的文件不生成遮盖，也不计入项数。
         hidden_roots: 换成私有tmpfs的宿主运行时目录。
 
     Returns:
@@ -166,7 +225,7 @@ def bubblewrap_argv(
     for root in policy.read_only_roots:
         base += ["--ro-bind", root, root]
     for directory in masks.directories:
-        base += ["--ro-bind", empty, directory]
+        base += _directory_mask(directory, masks.visible, empty)
     for file in masks.files:
         base += ["--ro-bind", "/dev/null", file]
     tail = ["--chdir", policy.workspace, "--", *command]
@@ -174,7 +233,7 @@ def bubblewrap_argv(
         raise KernelError("sandbox_policy_too_large", "沙箱绑定与遮盖超出进程参数上限")
     env_masks: list[str] = []
     for file in env_files:
-        if _inside_any(file, masks.directories):
+        if _inside_any(file, masks.directories) and not _inside_any(file, masks.visible):
             continue
         env_masks += ["--ro-bind", "/dev/null", file]
     if len(base) + len(env_masks) + len(tail) > PROCESS_ARGV_LIMIT:

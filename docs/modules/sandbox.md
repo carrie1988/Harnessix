@@ -16,6 +16,7 @@ related_adrs:
   - docs/adr/0111-native-process-sandbox-backends.md
   - docs/adr/0113-sandboxed-command-approval-and-host-escalation.md
   - docs/adr/0204-selective-network-egress-leaves-main.md
+  - docs/adr/0205-workspace-skills-stay-readable-inside-the-native-sandbox.md
 related_tests:
   - tests/sandbox/test_capabilities.py
   - tests/sandbox/test_container.py
@@ -30,10 +31,19 @@ related_tests:
   - tests/sandbox/test_native_probe.py
   - tests/sandbox/test_bubblewrap.py
   - tests/sandbox/test_seatbelt.py
+  - tests/product_actions/test_native_sandbox_action.py
 supersedes: []
 ---
 
 # Sandbox模块设计
+
+## 当前增量：仓库Skill目录在沙箱内只读可见（ADR 0205）
+
+- **现象：** 0.10.0b65及以前，工作区的`.harnessix`在沙箱内整体不可见。已提交的仓库Skill在沙箱内的`git status`里显示为已删除，模型据此告诉用户“Skill文件被删掉了”；Skill自带的脚本在沙箱内找不到，模型只能用`git show`取出内容或改用沙箱外命令。2026-12-06在0.10.0b64上做Skill三平台端到端测试时在Linux上发现。
+- **修改：** [`NativeSandboxPolicy`](../../src/harnessix/sandbox/native_contracts.py)增加`read_only_visible_paths`，合同要求每一项位于某条拒读路径之内、里面没有别的拒读路径。[`build_native_sandbox_policy`](../../src/harnessix/sandbox/native_policy.py)填入`<工作区>/.harnessix/skills`（其中有受保护路径时不填）。bubblewrap对含有只读可见子目录的拒读目录改用`--tmpfs`、`--ro-bind`挂回子目录、`--remount-ro`三步（[`_directory_mask`](../../src/harnessix/sandbox/bubblewrap.py)），子目录不存在、是符号链接或不是目录时照旧整体遮盖；挂回子目录里的`.env*`照常用`/dev/null`遮盖。Seatbelt把拒读规则拆成写入、读内容、读属性三条（[`_visible_path_rules`](../../src/harnessix/sandbox/seatbelt.py)），例外写在拒绝规则的`require-not`条件里，没有追加放行规则。
+- **结果：** 沙箱内能读取、运行仓库Skill的文件，不能修改；Skill目录里的`.env*`、`.harnessix`里的其他内容仍然读不到；整个`.harnessix`仍不可写。用户目录下的Skill不在范围内。
+- **平台：** Linux与macOS；Windows没有原生沙箱。
+- **测试：** `tests/sandbox/test_native_policy.py`、`test_bubblewrap.py`、`test_seatbelt.py`（macOS上用`sandbox-exec`编译生成的策略文本），`tests/product_actions/test_native_sandbox_action.py`（真实沙箱）。
 
 ## 当前增量：已遮盖目录之内的`.env*`不再单独遮盖
 

@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from harnessix.domain.errors import KernelError
-from harnessix.sandbox.native_contracts import NativeSandboxPolicy
+from harnessix.sandbox.native_contracts import NativeSandboxPolicy, native_sandbox_policy_digest
 from harnessix.sandbox.native_policy import (
     NativeSandboxFacts,
     build_native_sandbox_policy,
@@ -55,6 +55,7 @@ def test_read_write_policy_confines_writes_and_protects_git() -> None:
     for denied in (".ssh", ".aws", ".npmrc", ".zsh_history", ".harnessix", "Library/Keychains"):
         assert str(HOME / denied) in policy.denied_paths
     assert str(WORKSPACE / ".harnessix") in policy.denied_paths
+    assert policy.read_only_visible_paths == (str(WORKSPACE / ".harnessix/skills"),)
     assert NativeSandboxPolicy.model_validate_json(policy.model_dump_json()) == policy
 
 
@@ -129,6 +130,37 @@ def test_policy_contract_rejects_tampering() -> None:
         )
     with pytest.raises(ValidationError):
         NativeSandboxPolicy.model_validate(payload | {"deny_workspace_env_files": False})
+
+
+@posix_only
+@pytest.mark.parametrize(
+    ("visible", "problem"),
+    [
+        (str(WORKSPACE / "src"), "只读可见目录必须位于某条拒读路径之内"),
+        # 等于一条拒读路径，或者里面还有拒读路径：例外会把那条拒读路径整个放开。
+        (str(WORKSPACE / ".harnessix"), "只读可见目录不能等于或包含拒读路径"),
+        (str(HOME / ".ssh"), "只读可见目录不能等于或包含拒读路径"),
+        (str(HOME), "只读可见目录不能等于或包含拒读路径"),
+    ],
+)
+def test_visible_paths_only_open_a_part_of_a_denied_path(visible: str, problem: str) -> None:
+    """只读可见目录只能是拒读路径之内的一部分，不能借它放开整条拒读路径或无关位置。"""
+    policy = build_native_sandbox_policy(facts())
+    candidate = policy.model_copy(update={"read_only_visible_paths": (visible,)})
+    with pytest.raises(ValidationError, match=problem):
+        NativeSandboxPolicy(
+            **candidate.model_dump(exclude={"digest"}),
+            digest=native_sandbox_policy_digest(candidate),
+        )
+
+
+@posix_only
+def test_skills_directory_holding_a_protected_path_is_not_made_visible() -> None:
+    """状态目录被指到仓库Skill目录里时，Skill目录不放开：放开它会连状态目录一起放开。"""
+    state = WORKSPACE / ".harnessix/skills/state"
+    policy = build_native_sandbox_policy(facts(protected_paths=(state,)))
+    assert str(state) in policy.denied_paths
+    assert policy.read_only_visible_paths == ()
 
 
 def test_worktree_git_directories_include_gitdir_and_common_dir(tmp_path: Path) -> None:
