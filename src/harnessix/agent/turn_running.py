@@ -191,9 +191,9 @@ class TurnRetrier(_TurnStarter):
     ) -> Turn:
         """从最新可重试终态创建新Turn；不重开来源，也不自动越过未知效果。
 
-        流程与`run_turn`相同，区别是：用户消息是`RETRY_INSTRUCTIONS`，`TurnStarted`记录来源
-        Turn，接纳时核对来源可以重试（`require_retryable_source`），遥测区间名为`retry`。来源
-        Turn保持原样，它的错误、用量与Item仍可审计。
+        流程与`TurnRunner.run_turn`相同，区别是：用户消息是`RETRY_INSTRUCTIONS`，`TurnStarted`
+        记录来源Turn，接纳时核对来源可以重试（`require_retryable_source`），遥测区间名为`retry`。
+        来源Turn保持原样，它的错误、用量与Item仍可审计。
 
         Args:
             thread_id: 见`AgentRuntime.retry_turn`的同名参数。
@@ -213,7 +213,7 @@ class TurnRetrier(_TurnStarter):
         if trace_context is not None:
             await self._boundary.validate_input(trace_context.model_dump(mode="json"))
         limits = budget or Budget()
-        # 与`run_turn`相同：先登记取消令牌与当前Task，再接纳。
+        # 与`TurnRunner.run_turn`相同：先登记取消令牌与当前Task，再接纳。
         turn_id = new_id()
         token = CancelToken()
         task = asyncio.current_task()

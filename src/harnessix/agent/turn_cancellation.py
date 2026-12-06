@@ -98,7 +98,7 @@ class TurnCanceller:
             turn_id: 要取消的Turn。
 
         Returns:
-            见`cancel`。
+            见`AgentRuntime.cancel`。
 
         Raises:
             KernelError: `runtime_closed`、`turn_not_found`，或提交、终结失败。
