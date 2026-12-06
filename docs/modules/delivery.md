@@ -84,7 +84,7 @@ supersedes: []
   `workspace-stored-record-v2`；`workspace-stored-record-v4`的`domain_spec_version`由两个枚举值收窄为v4。
   当前写入的字节不变。
 - 启动前预检与停机备份都按记录形状把这些旧记录报告为旧数据（`product_state_version_unsupported`、
-  `product_backup_state_version_unsupported`），见[Product Config模块设计](product-config.md)。
+  `product_backup_state_version_unsupported`），见[Product State模块设计](product-state.md)。
 - 测试夹具改用当前规划器（[`tests/support/workspace_transactions.py`](../../tests/support/workspace_transactions.py)），
   测试里的Router、执行计划库与审计库按产品装配接上父目录历史端口；只验证第1代的用例删除，两代参数化的用例
   只保留当前一代。

@@ -108,7 +108,7 @@ supersedes: []
   测得的能力摘要与冻结的不同、写Start帧时管道断开，都回收它并现场启动，这个Supervisor此后不再准备待命Owner。
   Supervisor关闭时终止并回收它；宿主崩溃时它读到控制EOF自行退出。交接的其他异常与现场启动同一规则
   （`failed/launch_failed`，不重放）。
-- 只有产品运行时的Supervisor开启（见[产品配置模块设计](product-config.md)）；直接构造的Supervisor默认关闭。
+- 只有产品运行时的Supervisor开启（见[Product Actions模块设计](product-actions.md)）；直接构造的Supervisor默认关闭。
   Windows不变：`WindowsProcessSupervisor`没有这个选项，`windows_owner.py`不变，共用的交接函数`deliver_owner_start`
   在Windows上只走现场启动一支。`owner_standby.py`加入POSIX Owner能力摘要的模块清单。
 - 测得（`scripts/command_path_bench.py`，40条简单命令，交替各三轮）：进程启动macOS 144→8毫秒、Linux 208→7毫秒，

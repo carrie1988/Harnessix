@@ -887,8 +887,8 @@ estimate_cost(attempt, price, verified_context):
 | 默认Provider配置不支持热重载 | 活动Turn使用旧Bundle直到重启 | 当前有意保持可复现；后续需独立迁移语义 |
 
 Provider协议、Usage和Cost事实属于本文；Agent Loop消费规则见[Agent Runtime模块设计](agent.md)，Context
-输入构造见[Context模块设计](context.md)，Profile/Secret/Fallback持久审计由
-[Product Config模块设计](product-config.md)维护。里程碑文档只索引当前结论，不复制维护这些状态机。
+输入构造见[Context模块设计](context.md)，Profile/Secret/Fallback的选择与状态机由
+[Product Runtime模块设计](product-runtime.md)维护，持久审计的合同与存储由[Product Config模块设计](product-config.md)维护。里程碑文档只索引当前结论，不复制维护这些状态机。
 
 ## 24. 变更记录
 

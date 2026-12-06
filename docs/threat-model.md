@@ -792,7 +792,7 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 
 对应源码、流程和测试见[ADR 0079](adr/0079-preflight-and-native-read-port.md)、
 [0.9.1d详细设计](changes/m09-1d-configuration-preflight-windows-read.md)、
-[Product Config模块](modules/product-config.md)、[Tools模块](modules/tools.md)与[Workspace模块](modules/workspace.md)。
+[Product Config模块](modules/product-config.md)、[Product Runtime模块](modules/product-runtime.md)、[Tools模块](modules/tools.md)与[Workspace模块](modules/workspace.md)。
 
 ## 0.9.1e2 Agent Gateway与双账本恢复补充（2026-09-13）
 

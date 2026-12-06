@@ -166,7 +166,7 @@ R3已补[正式产品Context、编码指令与自动压缩统一装配](changes/
 | App Server连接与应用编排 | [App Server模块设计](modules/app-server.md) | `stdio → server → service → runtime/session`；重点区分连接、命令账本、领域事实、Live Delta与关闭生命周期 |
 | Python SDK边界 | [SDK模块设计](modules/sdk.md) | 以Agent Protocol为唯一公共客户端；再读Transport并发、取消和错误边界 |
 | 可恢复终端产品 | [Product UI终端产品模块设计](modules/product-ui.md) | `contracts → state_store → projection → session → controller → rendering → app/cli`；重点区分持久事实、类型化Intent、Textual View和stdio组合根 |
-| Product Config与安全Fallback | [Product Config模块设计](modules/product-config.md) | `contracts → codec → runtime/store/migration → server/cli`；重点区分源/语义摘要、零暴露切换、CAS与启动事务 |
+| Product Config与安全Fallback | [Product Config模块设计](modules/product-config.md)、[Product Runtime模块设计](modules/product-runtime.md) | `product_config`的`contracts → codec → store`，再读`product_runtime`的`provider_bundle → server → cli`；重点区分源/语义摘要、零暴露切换、CAS与启动事务 |
 
 26个生产源码包、6个根级生产模块、当前相关资料和测试入口见[文档—源码—测试追踪矩阵](governance/documentation-traceability.md)。
 
@@ -219,7 +219,10 @@ Git 产品接线已有原成功 Patch 来源、[只读 HEAD 基准](changes/m09-
 | App Server | [App Server模块设计](modules/app-server.md) | 单连接握手、方法分派、应用服务、后台Turn、持久Replay、Live Delta、Scoped Artifact与stdio并发关闭 |
 | SDK | [SDK模块设计](modules/sdk.md) | Agent双Transport、严格Response/Result、协商方法及消息/Replay上限；不存在Action HTTP客户端 |
 | Product UI终端产品 | [Product UI终端产品模块设计](modules/product-ui.md) | Client State、发送前Command分配、纯投影、连接代际、单Actor Controller、Plan/Tool、Approval/Question、Diff证据、Usage/Cost未知、Cancel/Steer、错误自助和stdio冷恢复；0.9.1c三平台CI通过并关闭 |
-| Product Config | [Product Config模块设计](modules/product-config.md) | 严格配置、Profile选择、Secret引用、离线诊断、安全Fallback、迁移、CAS和产品启动事务 |
+| Product Config | [Product Config模块设计](modules/product-config.md) | 配置合同、严格编解码、Secret引用、配置库的快照与CAS、配置向导 |
+| Product State | [Product State模块设计](modules/product-state.md) | 状态目录的独占锁、Session签名密钥、停机备份与验真、整体恢复、旧数据预检 |
+| Product Actions | [Product Actions模块设计](modules/product-actions.md) | 能力证明、同源的目录与Router注册、命令与补丁的执行器、Action运行时的生命周期与启动恢复 |
+| Product Runtime | [Product Runtime模块设计](modules/product-runtime.md) | 启动前检查、Profile选择、离线诊断、安全Fallback、Agent上下文与工具视图、产品启动事务与命令行 |
 | 旧Action HTTP API | [API模块历史设计](modules/api.md) | 源码已删除；本文只用于Git历史审计，不是当前模块设计 |
 | 旧Framework Adapter | [Adapter模块历史设计](modules/adapters.md) | 源码已删除；本文只用于Git历史审计，不得作为新增依赖 |
 | 旧Action Policy/Executor/Storage | [Policy](modules/policy.md)、[Executors](modules/executors.md)、[Storage](modules/storage.md)历史设计 | 源码已删除；旧数据库处置统一使用归档手册 |

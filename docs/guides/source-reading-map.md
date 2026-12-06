@@ -116,7 +116,7 @@ packages/                                  # 不随产品wheel发布
 8. [src/harnessix/product_runtime/server.py](../../src/harnessix/product_runtime/server.py)：逐行跟踪`run_product_stdio`及默认Patch状态Owner；
 9. [src/harnessix/product_actions/action_owner.py](../../src/harnessix/product_actions/action_owner.py)、[action_runtime.py](../../src/harnessix/product_actions/action_runtime.py)与[action_recovery.py](../../src/harnessix/product_actions/action_recovery.py)：理解产品最外层Owner、Store/Process生命周期、跨Store扫描与恢复顺序；
 10. [src/harnessix/product_actions/workspace_patch_review.py](../../src/harnessix/product_actions/workspace_patch_review.py)：理解Delivery计划、完整Diff和Review Artifact；
-11. [Product Config模块设计](../modules/product-config.md)：理解双摘要、严格合同、迁移、审计和零暴露Fallback；
+11. [Product Config模块设计](../modules/product-config.md)与[Product Runtime模块设计](../modules/product-runtime.md)：理解双摘要、严格合同、审计和零暴露Fallback；状态目录的锁与备份见[Product State模块设计](../modules/product-state.md)，Action装配见[Product Actions模块设计](../modules/product-actions.md)；
 12. [tests/product_ui/test_stdio_product.py](../../tests/product_ui/test_stdio_product.py)：从真实JSONL子进程关闭、重开和完整Replay反证产品链；
 13. [tests/product_config/test_server_and_cli.py](../../tests/product_config/test_server_and_cli.py)：从启动成功、失败关闭、路径隔离和生命周期测试反证组合根。
 
@@ -517,7 +517,10 @@ flowchart LR
 | [observability](../../src/harnessix/observability/) | `core.py` | 业务身份如何进入观测 | [integration](../../tests/integration/) |
 | [patches](../../src/harnessix/patches/) | `contracts.py`、`planner.py` | Patch如何指纹、审批和恢复 | [patches](../../tests/patches/) |
 | [processes](../../src/harnessix/processes/) | `contracts.py`、`runtime.py` | 进程如何拥有、监督和恢复 | [processes](../../tests/processes/) |
-| [product_config](../../src/harnessix/product_config/) | [`contracts.py`](../../src/harnessix/product_config/contracts.py)、[`server.py`](../../src/harnessix/product_runtime/server.py)；[模块设计](../modules/product-config.md) | 产品如何诊断、迁移、审计并安全装配 | [product_config](../../tests/product_config/) |
+| [product_actions](../../src/harnessix/product_actions/) | [`action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py)、[`action_composition.py`](../../src/harnessix/product_actions/action_composition.py)；[模块设计](../modules/product-actions.md) | 能力如何证明、装配成Trusted Action并在启动时恢复 | [product_config](../../tests/product_config/) |
+| [product_config](../../src/harnessix/product_config/) | [`contracts.py`](../../src/harnessix/product_config/contracts.py)、[`store.py`](../../src/harnessix/product_config/store.py)；[模块设计](../modules/product-config.md) | 配置如何校验、读写、审计 | [product_config](../../tests/product_config/) |
+| [product_runtime](../../src/harnessix/product_runtime/) | [`server.py`](../../src/harnessix/product_runtime/server.py)、[`provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py)；[模块设计](../modules/product-runtime.md) | 产品如何预检、诊断并安全装配 | [product_config](../../tests/product_config/) |
+| [product_state](../../src/harnessix/product_state/) | [`state_owner/owner.py`](../../src/harnessix/product_state/state_owner/owner.py)、[`state_backup/operations.py`](../../src/harnessix/product_state/state_backup/operations.py)；[模块设计](../modules/product-state.md) | 状态目录如何独占、备份和恢复 | [product_config](../../tests/product_config/) |
 | [product_ui](../../src/harnessix/product_ui/) | `contracts.py`、`controller.py` | TUI状态如何持久、投影和冷恢复 | [product_ui](../../tests/product_ui/) |
 | [protocol](../../src/harnessix/protocol/) | `contracts.py`、`requests.py` | 版本、投影和命令幂等如何工作 | [protocol](../../tests/protocol/) |
 | [sandbox](../../src/harnessix/sandbox/) | `contracts.py`、`planner.py` | 能力和强制隔离如何区分 | [sandbox](../../tests/sandbox/) |
@@ -533,7 +536,7 @@ flowchart LR
 产品包之外的评测包[harnessix_evals](../../packages/harnessix-evals/src/harnessix_evals/)从`contracts.py`、`task_pack_trial.py`读起，回答“固定任务的结果如何判定和汇总”，
 测试入口是[evals](../../tests/evals/)，设计见[Evals模块设计](../modules/evals.md)。
 
-包的所有权、依赖方向和禁止旁路规则见[总体架构第16节](../architecture.md#16-源码包边界25个)，文档覆盖状态见[追踪矩阵](../governance/documentation-traceability.md)。
+包的所有权、依赖方向和禁止旁路规则见[总体架构第16节](../architecture.md#16-源码包边界28个)，文档覆盖状态见[追踪矩阵](../governance/documentation-traceability.md)。
 
 ## 13. 根级模块快速索引
 

@@ -94,7 +94,7 @@ beta阶段不再读取0.10.0b1之前写下的数据（[ADR 0200](../adr/0200-bet
   而此前只有执行器的`_validate_route`在Claim之后才发现，`native_process_plan_mismatch`被归为`unexpected_write_error`，
   Route由`running`进入`unknown`，界面显示“操作结果无法确认”，命令其实没有运行。
 - 产品的原生命令（`host_command`、Seatbelt、bubblewrap、外部边界）与容器命令都注册了这一复核，见
-  [产品配置模块设计](product-config.md)；补丁、回滚、MCP与Skill不绑定Owner证明，不注册。
+  [Product Actions模块设计](product-actions.md)；补丁、回滚、MCP与Skill不绑定Owner证明，不注册。
 - [`_validated_definition`](../../src/harnessix/trusted_actions/router.py)改用`dataclasses.replace`复制定义，
   注册时不再逐字段重建，新增字段不会被悄悄丢掉。
 - 给模型的说明仍是`execution_plan_stale`原有的固定文本（“批准后、执行前工作区发生了变化……”），对升级这一原因

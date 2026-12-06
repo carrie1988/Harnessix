@@ -1,17 +1,21 @@
 ---
 doc_type: system-architecture
 status: current
-version: 89
+version: 90
 code_revision: d5c572aff2fedae11d25fd1b0e8a4ca41062a8d2
 owners:
   - core
 modules:
   - product_config
+  - product_state
+  - product_actions
+  - product_runtime
   - product_ui
   - app_server
   - protocol
   - sdk
   - agent
+  - thread
   - session
   - models
   - smoke
@@ -22,14 +26,13 @@ modules:
   - processes
   - workspace
   - delivery
+  - patches
   - domain
   - sandbox
   - secrets
   - trusted_actions
   - mcp
   - skills
-  - hooks
-  - evals
   - observability
 related_adrs:
   - docs/adr/0005-evolve-to-harnessix-code.md
@@ -186,7 +189,7 @@ flowchart TB
     subgraph ProtocolLayer[协议与应用层]
         Protocol[protocol]
         App[app_server]
-        Config[product_config]
+        Config[product_runtime / product_actions / product_state / product_config]
     end
     subgraph Kernel[Agent内核层]
         Agent[agent]
@@ -199,7 +202,7 @@ flowchart TB
         Trusted[trusted_actions / execution]
         Process[processes / sandbox / secrets]
         Delivery[workspace / patches / delivery]
-        Extensions[mcp / skills / hooks]
+        Extensions[mcp / skills]
     end
     subgraph Quality[质量与诊断层]
         Evals[smoke / 包外的harnessix_evals]
@@ -455,7 +458,7 @@ flowchart LR
 - 旧PostgreSQL Journal不是1.0依赖，只有外部归档流程；
 - stdio Writer故障会唤醒仍在等待stdin的主协程；同步I/O守护线程允许有界退出，但不声明底层系统调用已被强制中断。
 
-## 16. 源码包边界（25个）
+## 16. 源码包边界（28个）
 
 | 包 | 单一职责 | 主要下游 |
 |---|---|---|
@@ -466,13 +469,15 @@ flowchart LR
 | `delivery` | Workspace事务和Git交付 | workspace/execution |
 | `domain` | 最小共享值类型与错误信号 | 无基础设施下游 |
 | `execution` | 不可变Plan和批准检查点 | workspace/sandbox/secrets |
-| `hooks` | 生命周期匹配与受限Action | trusted_actions |
 | `mcp` | 受管连接、目录和Tool Action | trusted_actions |
 | `models` | Provider合同、适配器与用量 | 外部SDK |
 | `observability` | Trace/Metric/日志抽象与OTel | 可选OTel SDK |
 | `patches` | 精确编辑算法`apply_exact_edits`与`ExactEdit`合同（ADR 0200删除受管副本Patch的历史合同） | domain/tools |
 | `processes` | 固定Host Runtime与跨平台Supervisor/Owner | execution/workspace/secrets |
-| `product_config` | 配置、Preflight、产品组合和Action Catalog | 全部产品能力 |
+| `product_actions` | 把命令、进程、补丁与扩展装配成Trusted Action并执行；Action运行时的生命周期与启动恢复 | product_state/product_config/trusted_actions/processes |
+| `product_config` | 配置合同、编解码、存储与向导 | domain/models/workspace |
+| `product_runtime` | 产品组合根：启动前检查、Provider装配、Agent上下文与工具视图、stdio服务 | product_actions/product_state/product_config/agent/app_server |
+| `product_state` | 状态目录的独占锁、Session密钥、停机备份与恢复、旧数据预检 | product_config/session/artifacts |
 | `product_ui` | TUI状态、Controller和子进程Client | sdk |
 | `protocol` | Agent Protocol合同、Projection和Server | agent/app_server |
 | `sandbox` | 容器、网络、资源与能力证明 | execution/processes |
@@ -480,7 +485,8 @@ flowchart LR
 | `secrets` | Secret引用解析、最小注入与脱敏 | models/processes |
 | `session` | Event Log、Snapshot、迁移、运行时Owner，以及共库容量/Plan/Backup/Restore | SQLite |
 | `skills` | 内容包目录、加载与访问账本 | trusted_actions |
-| `smoke` | Provider/产品Smoke合同与CLI | product_config/models |
+| `smoke` | Provider/产品Smoke合同与CLI | models/agent/session |
+| `thread` | Thread持久模型、事件归约、审批指纹与执行作用域 | domain与各包的合同模块 |
 | `tools` | Workspace只读与Git读工具 | agent/workspace/processes |
 | `trusted_actions` | 统一Route、Policy、Approval、Audit、Reconcile | execution/专用Executor |
 | `workspace` | 路径、Snapshot、Lease和平台文件端口 | OS |
@@ -537,7 +543,7 @@ recover_route(route):
 
 ## 19. 源码与测试阅读路径
 
-1. [产品组合根](../src/harnessix/product_runtime/server.py)与[产品配置模块](modules/product-config.md)；
+1. [产品组合根](../src/harnessix/product_runtime/server.py)与[Product Runtime模块](modules/product-runtime.md)、[产品配置模块](modules/product-config.md)；
 2. [协议合同](../src/harnessix/protocol/contracts.py)、[App Server](../src/harnessix/app_server/server.py)和
    [Agent SDK](../src/harnessix/sdk/agent_client.py)；
 3. [Agent Runtime](../src/harnessix/agent/runtime.py)、[Reducer](../src/harnessix/thread/reducer.py)和
@@ -574,6 +580,7 @@ recover_route(route):
 
 | 版本 | Revision | 日期 | 变更 |
 |---:|---|---|---|
+| 90 | ADR 0203 | 2026-12-05 | `product_config`按职责拆成四个包（`product_config`、`product_state`、`product_actions`、`product_runtime`，依赖单向）；源码包边界表与元数据的`modules`同步为实际的28个包：加入三个新包与此前漏列的`thread`，删除已不存在的`hooks`，元数据里删除已移出产品包的`evals`、补上`patches`；分层图里的产品组合根与扩展节点同步 |
 | 89 | ADR 0200增量 | 2026-11-30 | 源码包边界表：`patches`只剩精确编辑算法与`ExactEdit`，`artifacts`不再依赖`patches` |
 | 77 | `33fcf02a5dc7b9a4fc6ca6afaa0956b47180b2d6` | 2026-09-22 | 修复Action恢复扫描的Session初始化顺序；0.9.3c由CI 35691402329六实例验收关闭 |
 | 76 | `0bc942bce8aeb22747a06515732936d1a312cd02` | 2026-09-20 | 0.9.3c在唯一Coding Agent组合根增加双层Action Owner、持久Operation Deadline、只对账恢复与跨Store完整性扫描；独立HTTP/Worker保持删除 |
