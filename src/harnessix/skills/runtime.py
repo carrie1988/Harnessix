@@ -81,6 +81,8 @@ MAX_DISCOVERY_ENTRIES = 8192
 MAX_SKILLS = 2048
 # 一个Skill可列出的资源文件个数上限：64 个；第 65 个出现时按`skill_resource_limit`失败。
 MAX_RESOURCES = 64
+# Skill清单文件的文件名；三个平台都要求逐字相同（合同`SkillManifestSnapshot.relative_path`的要求）。
+_MANIFEST_FILE_NAME = "SKILL.md"
 # 凭据类的文件名与目录名（比较前先`casefold`）：路径的任何一段与其中之一相同时，该路径既不发现
 # 也不读取，防止Skill目录里的密钥、凭据或Git对象被当作Skill内容或资源返回给模型。
 _SENSITIVE_NAMES = frozenset(
@@ -545,7 +547,8 @@ class SkillRegistry:
         """广度优先遍历来源根，返回全部SKILL.md的相对路径（已排序）与遍历中记下的问题。
 
         凭据类路径、符号链接与特殊文件不进入，只记问题；达到深度上限的目录不再下探。目录数、
-        条目数或Skill数超过上限时失败。文件名在POSIX上须恰为`SKILL.md`，在Windows上不分大小写。
+        条目数或Skill数超过上限时失败。文件名在三个平台上都须恰为`SKILL.md`；只有大小写不同的
+        文件（如`skill.md`）不采用，记一个`skill_manifest_name_case`问题。
 
         Args:
             source: 正在发现的来源，只用它的来源标识记问题。
@@ -591,7 +594,7 @@ class SkillRegistry:
                     else:
                         queue.append((path, depth + 1))
                     continue
-                if _is_manifest_name(entry.name, reader.platform):
+                if entry.name == _MANIFEST_FILE_NAME:
                     paths.append(path)
                     if len(paths) > MAX_SKILLS:
                         raise KernelError("skill_catalog_limit", "Skill发现数量超过上限")
@@ -891,20 +894,21 @@ class SkillRegistry:
         """找出发现阶段拒绝的目录成员对应的问题码。
 
         凭据类路径返回`skill_sensitive_path_denied`，符号链接与特殊文件返回`skill_path_denied`，
-        其余成员返回None。
+        文件名与`SKILL.md`只有大小写不同的普通文件返回`skill_manifest_name_case`，其余成员返回None。
 
         Args:
             path: 成员相对来源根的路径。
             entry: 安全读取器列出的目录成员，提供成员种类。
 
         Returns:
-            应记录的问题码；成员是普通文件或目录且路径不敏感时返回`None`，表示可以继续处理。
+            应记录的问题码；成员是普通文件或目录、路径不敏感、文件名也不是大小写写错的`SKILL.md`
+            时返回`None`，表示可以继续处理。
         """
         if SkillRegistry._sensitive_path(path):
             return "skill_sensitive_path_denied"
         if entry.kind in {"symlink", "special"}:
             return "skill_path_denied"
-        return None
+        return _find_manifest_name_issue_code(entry)
 
     @staticmethod
     def _is_excluded_resource(name: str, relative_path: str) -> bool:
@@ -1054,17 +1058,22 @@ def _join_resource_child_path(relative: str, name: str) -> str:
     return name if not relative else f"{relative}/{name}"
 
 
-def _is_manifest_name(name: str, platform: str) -> bool:
-    """判断文件名是否是`SKILL.md`：POSIX上必须逐字相同，Windows上不分大小写。
+def _find_manifest_name_issue_code(entry: SecureDirectoryEntry) -> str | None:
+    """找出文件名与`SKILL.md`只有大小写不同的普通文件对应的问题码。
+
+    清单合同要求文件名逐字是`SKILL.md`（`SkillManifestSnapshot.relative_path`）。macOS与Windows的
+    文件系统默认不区分大小写，用户容易把文件名写成`skill.md`；这样的文件不采用，但要记下问题，
+    `harnessix skills list`才能告诉用户改名，而不是让Skill无声地消失。
 
     Args:
-        name: 目录成员的文件名。
-        platform: 安全读取器的平台，取`posix`或`windows`。
+        entry: 安全读取器列出的目录成员。
 
     Returns:
-        是`SKILL.md`时返回True，否则返回False。
+        成员是普通文件、文件名不是`SKILL.md`但`casefold`后等于`skill.md`时返回
+        `skill_manifest_name_case`；其余返回`None`。
     """
-    return name == "SKILL.md" if platform == "posix" else name.casefold() == "skill.md"
+    is_miscased = entry.name != _MANIFEST_FILE_NAME and entry.name.casefold() == "skill.md"
+    return "skill_manifest_name_case" if entry.kind == "file" and is_miscased else None
 
 
 def _has_manifest_file(entries: Sequence[SecureDirectoryEntry]) -> bool:
@@ -1082,11 +1091,15 @@ def _has_manifest_file(entries: Sequence[SecureDirectoryEntry]) -> bool:
 def _decode_skill_document(raw: bytes) -> str:
     """把`SKILL.md`的原字节解码为文本：原字节必须是有效UTF-8，解码后的文本不得含NUL字符。
 
+    文件开头的UTF-8 BOM（字节`EF BB BF`）不属于正文，解码后去掉：PowerShell 5.1的
+    `Set-Content -Encoding UTF8`与Windows记事本都会写入BOM，保留它会让第一行不等于`---`。
+    清单里的内容摘要与字节数仍按含BOM的原字节计算。
+
     Args:
         raw: `SKILL.md`的原字节。
 
     Returns:
-        解码后的完整文本。
+        解码后的完整文本，不含开头的BOM。
 
     Raises:
         KernelError: 不是有效UTF-8时为`skill_invalid_utf8`；含NUL时为`skill_manifest_invalid`。
@@ -1097,7 +1110,7 @@ def _decode_skill_document(raw: bytes) -> str:
         raise KernelError("skill_invalid_utf8", "Skill文档必须是有效UTF-8") from None
     if "\x00" in text:
         raise KernelError("skill_manifest_invalid", "Skill文档不能包含NUL")
-    return text
+    return text.removeprefix("\ufeff")
 
 
 def _find_frontmatter_closing_line(lines: list[str]) -> int:

@@ -349,10 +349,10 @@ Pydantic `ValidationError`，而不是规范化`KernelError`。这属于P1错误
 
 ### 11.4 平台文件名规则
 
-- POSIX仅精确匹配`SKILL.md`；
-- Windows用`casefold()`匹配`skill.md`；
-- 最终相对路径合同仍要求最后一个段精确为`SKILL.md`；Windows大小写候选是否能稳定通过合同依赖Reader
-  返回的实际名称，因此需要专门平台回归；
+- 三个平台都只采用文件名精确为`SKILL.md`的普通文件，与相对路径合同（最后一段精确为`SKILL.md`）一致；
+- 文件名`casefold()`后等于`skill.md`、但不是`SKILL.md`的普通文件不采用，记一个`skill_manifest_name_case`
+  问题，`harnessix skills list`据此提示改名。0.10.0b64及以前，POSIX上这类文件被无声忽略，Windows上被当作
+  候选后由合同拒绝，记成`skill_manifest_invalid`；
 - 目录排序在POSIX按原字符串，在Windows按`casefold()`；
 - `root_sha256`中的路径在Windows同样使用`casefold()`。
 
@@ -380,7 +380,7 @@ flowchart TD
 | 项目 | 规则 | 错误码 |
 |---|---|---|
 | 原始文件 | Reader最多读取256 KiB | `skill_content_limit` |
-| 编码 | 有效UTF-8、不得包含NUL | `skill_invalid_utf8`或`skill_manifest_invalid` |
+| 编码 | 有效UTF-8、不得包含NUL；文件开头的UTF-8 BOM解码后去掉，不属于正文（摘要与字节数仍按含BOM的原字节计算） | `skill_invalid_utf8`或`skill_manifest_invalid` |
 | 起始分隔符 | 第一行去空白后必须为`---` | `skill_frontmatter_missing` |
 | 结束分隔符 | 起始后256行内出现，内容不超过16 KiB | `skill_frontmatter_invalid/limit` |
 | YAML加载器 | [`frontmatter_yaml`](../../src/harnessix/skills/frontmatter_yaml.py)：3.14及以下为`yaml.SafeLoader`派生，3.15起为ruamel.yaml的纯Python安全加载（YAML 1.1）；重复Key和不可哈希Key失败 | `skill_frontmatter_invalid` |
@@ -1748,6 +1748,16 @@ Git/MCP/Skill原路径显式重导出同一类，四个既有Schema不变；当�
 专项167项包含原48项Owner矩阵及119项新增；独立旧版35个未拒绝负例已复现。
 六种入口分别在新Python进程导入，复用DTO不引入反向包依赖或新增依赖环，不放宽可读性门禁。
 custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完整发布门禁仍开放，不据此关闭0.9.4a。
+
+## 当前增量：接受带BOM的`SKILL.md`，文件名大小写不对时记问题
+
+- **BOM：** [`runtime._decode_skill_document`](../../src/harnessix/skills/runtime.py)解码后去掉文件开头的UTF-8 BOM。0.10.0b64及以前
+  保留BOM，第一行不等于`---`，整份Skill以`skill_frontmatter_missing`被拒；PowerShell 5.1的
+  `Set-Content -Encoding UTF8`与Windows记事本写出的文件都带BOM。`content_sha256`与`content_utf8_bytes`仍按
+  原字节计算，带BOM与不带BOM的两份文件是两个不同的清单。
+- **文件名：** 见第11.4节。新问题码`skill_manifest_name_case`只出现在发现问题（`SkillDiscoveryIssue`）里，
+  不是工具调用的错误码。
+- 两项在三个平台上行为相同；回归见`tests/skills/test_runtime.py`。
 
 ## 当前增量：公共词汇改从`harnessix.domain`导入（ADR 0193）
 

@@ -465,3 +465,53 @@ def test_skill_store_detects_catalog_and_event_corruption(tmp_path: Path) -> Non
     with pytest.raises(KernelError) as caught:
         corrupt.events("default")
     assert caught.value.code == "skill_store_corrupt"
+
+
+def test_utf8_byte_order_mark_before_the_frontmatter_is_accepted(tmp_path: Path) -> None:
+    """PowerShell 5.1的`Set-Content -Encoding UTF8`、记事本等会在文件开头写入UTF-8 BOM。
+
+    0.10.0b64及以前第一行因带BOM不等于`---`，整份Skill以`skill_frontmatter_missing`被拒。
+    """
+    root = tmp_path / "skills"
+    path = write_skill(root, "review", name="review", body="# 审查\n只报告可验证的问题。")
+    raw = b"\xef\xbb\xbf" + path.read_bytes()
+    path.write_bytes(raw)
+    skills, store = registry(tmp_path, SkillSource("user", "user", root))
+    try:
+        catalog = skills.discover()
+        assert [item.name for item in catalog.skills] == ["review"]
+        assert catalog.issues == ()
+        manifest = catalog.skills[0]
+        # 摘要与字节数仍按文件原字节计算，BOM计入。
+        assert manifest.content_utf8_bytes == len(raw)
+        content = skills.load(
+            SkillLoadInput(
+                catalog_sha256=catalog.catalog_sha256,
+                name="review",
+                expected_manifest_sha256=manifest.manifest_sha256,
+            )
+        )
+        assert content.content == "# 审查\n只报告可验证的问题。"
+    finally:
+        store.close()
+
+
+def test_manifest_file_name_in_another_case_is_reported_on_every_platform(tmp_path: Path) -> None:
+    """文件名大小写不对的`skill.md`不采用，并记一条专门的问题，三个平台相同。
+
+    0.10.0b64及以前：POSIX上静默忽略，既不列出也没有问题记录；Windows上记成
+    `skill_manifest_invalid`，看不出是文件名的问题。
+    """
+    root = tmp_path / "skills"
+    write_skill(root, "good", name="good")
+    lower = write_skill(root, "lower", name="lower")
+    lower.rename(lower.with_name("skill.md"))
+    skills, store = registry(tmp_path, SkillSource("user", "user", root))
+    try:
+        catalog = skills.discover()
+        assert [item.name for item in catalog.skills] == ["good"]
+        assert [(issue.code, issue.path_sha256) for issue in catalog.issues] == [
+            ("skill_manifest_name_case", canonical_digest("lower/skill.md"))
+        ]
+    finally:
+        store.close()
