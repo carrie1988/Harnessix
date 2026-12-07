@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from uuid import uuid4
 
 import pytest
@@ -81,6 +82,47 @@ async def test_coding_scope_mismatch_fails_before_target_io(tmp_path, monkeypatc
         assert error.value.code == (
             "tool_workspace_mismatch" if kind in {"other_root", "alias"} else "tool_scope_mismatch"
         )
+
+
+@pytest.mark.parametrize("thread_root", ["resolved", "link"])
+async def test_direct_tier_thread_must_use_the_resolved_workspace_root(
+    tmp_path, monkeypatch, thread_root
+):
+    """宿主用 tools.workspace_root 建 Thread 才能读取（ADR 0025）。
+
+    用未解析的链接路径建 Thread，会在触碰文件前失败。macOS 临时目录的 /var 实为
+    /private/var，就是这种情况；直接层与原作用域入口一样严格比较。
+    """
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "main.py").write_text("读取夹具\n", encoding="utf-8")
+    link = tmp_path / "link"
+    try:
+        os.symlink(real, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("此平台或权限下无法创建目录符号链接")
+    if thread_root == "link":
+
+        def forbidden(*args):
+            pytest.fail("工作区不匹配时不得触碰目标文件")
+
+        monkeypatch.setattr(files, "read_file", forbidden)
+    async with CodingToolRuntime(link) as tools:
+        workspace = str(tools.workspace_root) if thread_root == "resolved" else str(link)
+        async with AgentRuntime(
+            SQLiteSessionStore(tmp_path / "s.db"),
+            ScriptedProvider([tool_step("read_file"), answer()]),
+            ToolGateway(direct=tools),
+        ) as runtime:
+            thread = await runtime.create_thread(workspace)
+            turn = await runtime.run_turn(thread.thread_id, "读取", request_id=thread_root)
+    results = [i.content for i in turn.items if isinstance(i.content, ToolResultContent)]
+    if thread_root == "resolved":
+        assert turn.status == TurnStatus.COMPLETED
+        assert [r.outcome for r in results] == ["succeeded"]
+    else:
+        assert turn.status == TurnStatus.FAILED
+        assert [r.error.code for r in results] == ["tool_workspace_mismatch"]
 
 
 @pytest.mark.parametrize(

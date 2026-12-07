@@ -28,6 +28,7 @@ related_tests:
   - tests/workspace/test_protected_names.py
   - tests/agent/test_execution_scope.py
   - tests/tools/test_recovery.py
+  - tests/tools/test_scoped_runtime.py
   - tests/product_actions/test_patch_protected_paths.py
   - tests/product_runtime/test_session_baseline_wiring.py
 supersedes: []
@@ -114,6 +115,8 @@ workspace.protected_name_contracts（名称与组合）
 - 直接层调用的取消、超时、故障注入点（`runtime.before_tool`、`runtime.after_tool`）与恢复路径与此前带范围入口
   相同；受管层的计划持久化、审批与对账不变。
 - 保护名称的拒绝码不变：读取`path_denied`，补丁规划`delivery_path_denied`，合同校验失败照旧。
+- 直接层与原带范围入口一样按ADR 0025逐字比较Thread工作区与工具绑定的工作区，旧入口不比较。Thread按未解析
+  路径（符号链接、macOS临时目录的`/var/...`）建立时，读取以`tool_workspace_mismatch`失败，不触碰文件。
 
 ## 9. 持久化与事务
 
@@ -136,6 +139,8 @@ workspace.protected_name_contracts（名称与组合）
 | 检查 | 内容 |
 |---|---|
 | `tests/agent/test_tool_gateway.py` | 没有网关时目录为空；两层同名拒绝构造；只有直接层时读取可用；直接层从不执行有副作用的工具 |
+| `tests/tools/test_scoped_runtime.py` | 工作区是符号链接时，以`tools.workspace_root`建的Thread经直接层读取成功；以链接路径建的Thread以`tool_workspace_mismatch`失败且不触碰文件 |
+| 示例 | CI运行的`examples.kernel_files`、`kernel_search`、`kernel_artifacts`、`host_process`在本机逐个运行通过 |
 | `tests/workspace/test_protected_names.py` | 34个名称在读取、补丁写目标、补丁规划、补丁合同、沙箱、Skill六个通道上的判定固定为集中前`main`的结果；进入持久数据与摘要的名称和沙箱路径取值固定 |
 | 集中前后对照脚本 | 七处判定（另含逐字的补丁拒绝说明）、读取工具四个定义与`scope`摘要在`main`与本分支逐字节相同；原生沙箱策略（8组固定事实）逐字段相同、摘要相同 |
 | 整Turn计时 | 每Turn 6个模型步骤、每步4个并行读取，`main`与本分支交替各4轮，中位数差异在噪声范围内 |
@@ -154,7 +159,9 @@ workspace.protected_name_contracts（名称与组合）
 ## 14. 部署、兼容与回退
 
 没有数据迁移，没有配置变化。直接导入内部模块构造`AgentRuntime`的代码要改为传`ToolGateway`；导入已删除名字的
-代码改为导入新位置（见`CHANGELOG.md`“未发布”）。回退即撤销两次提交。
+代码改为导入新位置（见`CHANGELOG.md`“未发布”）。原用旧入口、用`CodingToolRuntime`的宿主要以
+`str(tools.workspace_root)`建Thread；产品的App Server建Thread前已把工作区解析成规范路径，不受影响。回退即
+撤销两次提交。
 
 ## 15. 风险与取舍
 

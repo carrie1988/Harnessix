@@ -17,6 +17,7 @@ related_tests:
   - tests/artifacts/test_runtime.py
   - tests/tools/test_kernel.py
   - tests/tools/test_recovery.py
+  - tests/tools/test_scoped_runtime.py
   - tests/product_runtime/test_session_baseline_wiring.py
 supersedes: []
 ---
@@ -77,6 +78,11 @@ supersedes: []
 - 直接构造`AgentRuntime`的代码要改为`AgentRuntime(store, provider, ToolGateway(direct=..., governed=...))`；
   只实现`execute(call, cancel)`的工具要改为实现`execute_scoped(call, scope, cancel)`（不读工作区的实现可以
   忽略`scope`）。仓库内的调用点由一次性脚本机械改写。
+- 旧入口不比较Thread的工作区与工具绑定的工作区；直接层与原带范围入口一样按ADR 0025逐字比较，不认符号链接
+  或不同写法的同一目录。宿主用`CodingToolRuntime`时要以`str(tools.workspace_root)`建Thread，按未解析路径
+  （例如macOS临时目录的`/var/...`，实为`/private/var/...`）建的Thread读取时以`tool_workspace_mismatch`
+  失败，不触碰文件。产品的App Server建Thread前先把工作区解析成规范路径，不受影响；`examples/kernel_files.py`
+  原按未解析路径建Thread，已改正。
 - 测试：只实现旧入口的测试替身经共用的`RecordingTools.execute_scoped`转到各自的`execute`；按“旧入口/带范围
   入口”参数化的测试去掉旧入口一组；只验证两入口互斥和“旧入口不自动升级”的两条测试删除。
 - 每个直接层调用执行前都会读一次Thread来建立执行范围，所以一批并行读取开始执行的先后不固定，结果仍按调用

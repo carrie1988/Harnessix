@@ -56,7 +56,9 @@ async def exercise(directory: Path) -> None:
     store = SQLiteSessionStore(directory / "session.db")
     async with CodingToolRuntime(root) as tools:
         async with AgentRuntime(store, provider, ToolGateway(direct=tools)) as runtime:
-            thread = await runtime.create_thread(str(root))
+            # Thread 的工作区用运行时解析过的根（ADR 0025）：
+            # macOS 临时目录的 /var 实为 /private/var。
+            thread = await runtime.create_thread(str(tools.workspace_root))
             turn = await runtime.run_turn(thread.thread_id, "只读验收", request_id="read-files")
     assert turn.status == TurnStatus.COMPLETED
     results = [item.content for item in turn.items if isinstance(item.content, ToolResultContent)]
