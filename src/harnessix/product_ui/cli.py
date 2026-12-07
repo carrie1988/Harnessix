@@ -16,7 +16,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NoReturn
 from uuid import UUID
 
 from harnessix.domain.errors import KernelError
@@ -49,7 +49,12 @@ from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.git_detection import detected_git_executable
 from harnessix.product_ui.preflight_text import remediation_text, sandbox_status_line
 from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.product_ui.startup_failure import data_delete_command, startup_failure_text
+from harnessix.product_ui.startup_failure import (
+    data_delete_command,
+    startup_failure_text,
+    workspace_in_use_text,
+)
+from harnessix.product_ui.state_in_use import state_in_use
 from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.product_ui.workspace_trust import confirm_workspace_trust
 from harnessix.sdk import AgentSDKError, SubprocessAgentTransport
@@ -560,9 +565,10 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
     步骤：
 
     1. 运行启动预检；未通过时把给用户的说明写到stderr，抛出`SystemExit(2)`。
-    2. 确定工作区与状态目录，组装Agent Server子进程的启动命令。
-    3. 打开`ClientStateStore`（界面运行期间持有状态目录的排他锁），创建可恢复的Session与
-       Controller，运行界面；Agent Server子进程随界面关闭而回收。
+    2. 确定工作区与状态目录，组装Agent Server子进程的启动命令；会话正被另一个Harnessix使用
+       （服务端的状态宿主锁被占）时把说明写到stderr，抛出`SystemExit(2)`。
+    3. 打开`ClientStateStore`（界面运行期间持有状态目录的排他锁；锁被另一个界面占着时同样说明并
+       以2退出），创建可恢复的Session与Controller，运行界面；Agent Server子进程随界面关闭而回收。
     4. 界面报告没有安全关闭时抛出`SystemExit(2)`。
 
     其余异常原样上抛，由`code_main`转成单行JSON错误。
@@ -572,7 +578,7 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
         config: 产品配置文件的绝对路径。
 
     Raises:
-        SystemExit: 退出码2——预检未通过，或界面没有安全关闭。
+        SystemExit: 退出码2——预检未通过、工作区正被另一个Harnessix使用，或界面没有安全关闭。
         ProductUIError: `tui_dependency_missing`、`product_workspace_invalid`、客户端状态错误等。
         AgentSDKError: 连接失败且没有被界面处理。
     """
@@ -583,7 +589,8 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
         cleanup = _cleanup_command(arguments, request)
         print(startup_failure_text(preflight, config, cleanup_command=cleanup), file=sys.stderr)
         raise SystemExit(2)
-    # 2. 工作区、状态目录与Agent Server的启动命令。
+    # 2. 工作区、状态目录与Agent Server的启动命令；会话正被另一个Harnessix使用时先说明，
+    #    否则服务端启动即退出，界面只显示“连接中断”。
     app_type = _product_app_type()
     workspace = _workspace(arguments.workspace)
     state_root = (
@@ -591,6 +598,8 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
         if arguments.state_directory
         else _default_state_directory(workspace)
     )
+    if state_in_use(state_root / "runtime"):
+        _refuse_workspace_in_use()
     command = _server_command(
         config=config,
         action_config=_action_config(arguments.action_config),
@@ -602,8 +611,14 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
         expected_active_profile=arguments.expected_active_profile,
         expected_active_action_sha256=arguments.expected_active_action_sha256,
     )
-    # 3. 持有状态目录的排他锁运行界面。
-    with ClientStateStore(state_root, workspace_identity=str(workspace)) as store:
+    # 3. 持有状态目录的排他锁运行界面；锁被占说明另一个界面还开着（它的服务端可能已经退出）。
+    try:
+        opened = ClientStateStore(state_root, workspace_identity=str(workspace))
+    except ProductUIError as error:
+        if error.code != "client_state_busy":
+            raise
+        _refuse_workspace_in_use()
+    with opened as store:
         session = RecoverableAgentSession(store, lambda: SubprocessAgentTransport(command))
         controller = ProductController(
             session,
@@ -627,6 +642,16 @@ def _open_interface(arguments: argparse.Namespace, config: Path) -> None:
     # 4. 界面没有安全关闭时以退出码2结束。
     if report is not None and not report.clean:
         raise SystemExit(2)
+
+
+def _refuse_workspace_in_use() -> NoReturn:
+    """把“工作区正被另一个Harnessix使用”的说明写到stderr，以退出码2结束。
+
+    Raises:
+        SystemExit: 总是抛出，退出码2（与预检未通过相同）。
+    """
+    print(workspace_in_use_text(), file=sys.stderr)
+    raise SystemExit(2)
 
 
 def _remediation_suffix(remediation_id: str | None) -> str:
@@ -654,8 +679,9 @@ def code_main(argv: Sequence[str] | None = None) -> None:
         argv: 命令行参数；省略时取`sys.argv[1:]`。
 
     Raises:
-        SystemExit: 退出码2——用户没有信任工作区、启动预检未通过、界面没有安全关闭，或发生错误。
-            预检未通过时stderr是给用户的说明文字，其余错误是单行JSON。
+        SystemExit: 退出码2——用户没有信任工作区、启动预检未通过、工作区正被另一个Harnessix使用、
+            界面没有安全关闭，或发生错误。前两种不能启动的情况stderr是给用户的说明文字，其余错误是
+            单行JSON。
     """
     # 子命令优先。
     values = list(sys.argv[1:] if argv is None else argv)

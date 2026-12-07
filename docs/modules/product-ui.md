@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 87
+version: 88
 code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - product
@@ -76,6 +76,11 @@ supersedes: []
 - 安装包删去与基础依赖完全相同的`openai`、`anthropic`、`tui`三个Extra（Beta删除兼容配置）：
   [`preflight_text`](../../src/harnessix/product_ui/preflight_text.py)的`install_provider_extra`、`install_tui_extra`说明与
   `cli.py`的`tui_dependency_missing`消息改为“重新安装harnessix”，修复标识与错误码不变。
+
+## 当前增量：服务端启动失败的原因与工作区被占用时的启动说明
+
+- [`exec_cli.exec_main`](../../src/harnessix/exec_cli.py)遇到SDK错误时，摘要的`error`写出`code`、`message`、`retryable`，与Turn失败时同形。此前只有错误码，App Server启动即退出时只剩`server_closed`；SDK转来的“App Server已退出：<说明>（<错误码>）”被丢掉。终端界面一直在状态栏显示说明。
+- [`state_in_use`](../../src/harnessix/product_ui/state_in_use.py)试取一次状态宿主独占锁并立即释放；`code`（[`cli._open_interface`](../../src/harnessix/product_ui/cli.py)）与`exec`（`exec_cli._prepare`）在启动服务端之前调用，被占用时把[`workspace_in_use_text`](../../src/harnessix/product_ui/startup_failure.py)写到stderr（“这个工作区正被另一个 Harnessix 使用”，在那个`code`里按Ctrl+Q退出或等`exec`结束），`code`以2、`exec`以3退出。`code`打开`ClientStateStore`遇到`client_state_busy`（另一个界面开着，它的服务端可能已退出）时给同一段说明。`data_cli._ensure_not_in_use`改用同一个检查。此前`exec`只报`server_closed`，`code`显示“连接中断，按 Ctrl+R 重新连接”而重连仍失败，第二个`code`窗口打印一行`client_state_busy`的JSON（[变更设计](../changes/server-startup-error-reasons.md)）。
 
 ## 当前增量：状态目录不是私有目录时的启动说明
 
@@ -1380,6 +1385,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 88 | `48af4ac4` 增量 | 2026-12-07 | `exec`摘要在SDK错误时写出`message`与`retryable`；`code`与`exec`在工作区正被另一个Harnessix使用时启动前说明（`state_in_use`、`workspace_in_use_text`），`code`的`client_state_busy`给同一说明；`data`改用同一检查；新增状态目录不是私有目录时的启动说明 |
 | 87 | `bd8eee59` 增量 | 2026-12-05 | `configure`与`doctor`按协议种类的特征判断（`chat_completions`、`display_name`），`--provider-kind`可选值与交互提示取自`PROVIDER_KINDS`，服务商预设用`VENDOR_PROVIDER_KIND`；本包不再出现协议种类字面量；命令行取值、提示与消息文字不变（ADR 0201） |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除`waiting_action`、进程状态与上下文压缩对话行、单文件修改审批与`INLINE`证据 |
 | 85 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 配置只按v2读取，去掉未包装v1结果的类型分支；v1配置提示“配置文件来自其他版本的 Harnessix”；`install_provider_extra`、`install_tui_extra`与`tui_dependency_missing`的说明改为重新安装harnessix；顶层`harnessix config`帮助改为“诊断产品配置” |

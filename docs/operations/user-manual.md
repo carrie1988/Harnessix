@@ -758,8 +758,8 @@ harnessix exec --workspace /path/to/repo --trust-workspace \
 | 0 | 任务完成 |
 | 1 | 任务失败或被中断 |
 | 2 | 需要人工处理（审批或回答）。在终端里运行、提示审批时读不到输入（例如按了 `Ctrl+D`），同样以 2 结束并写出摘要 |
-| 3 | 未就绪：启动检查未通过，或工作区未被信任 |
-| 4 | 内部错误 |
+| 3 | 未就绪：启动检查未通过、工作区未被信任，或这个工作区正被另一个 Harnessix 使用（还开着的 `harnessix code` 或正在运行的 `harnessix exec`） |
+| 4 | 内部错误；摘要的 `error` 写出 `code`、`message`（原因）和 `retryable` |
 
 ### 11.5 摘要内容
 

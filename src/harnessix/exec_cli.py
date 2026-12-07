@@ -41,7 +41,8 @@ from harnessix.product_ui.cost_estimate import (
 )
 from harnessix.product_ui.git_detection import detected_git_executable
 from harnessix.product_ui.preflight_text import sandbox_status_line
-from harnessix.product_ui.startup_failure import startup_failure_text
+from harnessix.product_ui.startup_failure import startup_failure_text, workspace_in_use_text
+from harnessix.product_ui.state_in_use import state_in_use
 from harnessix.product_ui.turn_budget import turn_budget_for
 from harnessix.product_ui.verification import verification_summary
 from harnessix.product_ui.workspace_trust import confirm_workspace_trust
@@ -507,7 +508,8 @@ def _prepare(arguments: argparse.Namespace) -> _Launch | None:
 
     流程：
     1. 运行启动预检；不通过时把失败说明写到stderr并返回`None`；
-    2. 解析工作区与状态目录（缺省按工作区推出），构造无人值守的App Server命令行；
+    2. 解析工作区与状态目录（缺省按工作区推出）；会话正被另一个Harnessix使用时写出说明并返回
+       `None`（否则服务端启动即退出，只剩`server_closed`）；构造无人值守的App Server命令行；
     3. 按活动Profile链确定计价方式、默认预算与牌价，组成本Turn预算；`--max-cost`无法换算时
        返回`None`。
 
@@ -531,6 +533,9 @@ def _prepare(arguments: argparse.Namespace) -> _Launch | None:
         if arguments.state_directory
         else _default_state_directory(workspace)
     )
+    if state_in_use(state_root / "runtime"):
+        print(workspace_in_use_text(), file=sys.stderr)
+        return None
     command = _server_command(
         unattended=True,
         config=config,
@@ -751,7 +756,10 @@ def exec_main(argv: Sequence[str] | None = None) -> None:
         )
         code = _exit_code(thread, needs_input=needs_input)
     except AgentSDKError as error:
-        code, summary = EXIT_INTERNAL, {"status": "error", "error": {"code": error.code}}
+        # 与Turn失败时的`error`同形。只给错误码时，App Server启动失败只剩一个server_closed，
+        # 看不出原因。
+        reason = {"code": error.code, "message": error.message, "retryable": error.retryable}
+        code, summary = EXIT_INTERNAL, {"status": "error", "error": reason}
     if summary is not None:
         _write_summary(summary, arguments.summary_file)
     raise SystemExit(code)

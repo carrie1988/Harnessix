@@ -8,15 +8,19 @@ from uuid import uuid4
 import pytest
 
 from harnessix.exec_cli import (
+    EXIT_INTERNAL,
     HeadlessConsole,
     NeedsHumanInput,
     _commands,
     _parser,
     _write_summary,
     approval_policy,
+    exec_main,
 )
+from harnessix.product_state.state_owner.owner import product_state_owner
 from harnessix.product_ui.verification import verification_summary as _verification
 from harnessix.protocol.contracts import PublicApprovalRequestContent, PublicItem
+from tests.product_config.conftest import product_config, write_config
 
 
 def _status(summary: dict) -> dict:
@@ -426,3 +430,33 @@ def test_the_summary_file_keeps_utf8_text(tmp_path, monkeypatch):
     _write_summary(_CHINESE_SUMMARY, str(target))
     text = target.read_text(encoding="utf-8")
     assert "已修复“解析器”" in text and json.loads(text) == _CHINESE_SUMMARY
+
+
+def test_a_server_that_cannot_start_names_its_reason_in_the_summary(tmp_path, monkeypatch, capsys):
+    """App Server启动即退出时，摘要写出它在stderr报告的原因；此前只有`server_closed`，看不出原因。
+
+    这里用真实的App Server子进程：状态目录正被本进程占着，服务端取不到锁就退出。`runtime`目录
+    还不存在，所以`exec`启动前的占用检查（`state_in_use`）放行，失败发生在服务端里。
+    """
+    monkeypatch.setenv("PRIMARY_API_KEY", "busy-state-primary")
+    monkeypatch.setenv("BACKUP_API_KEY", "busy-state-backup")
+    monkeypatch.delenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", raising=False)
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    config = write_config(tmp_path / "config.json", product_config())
+    state = tmp_path / "state"
+    arguments = ["--prompt", "任务", "--workspace", str(workspace), "--trust-workspace"]
+    arguments += ["--config", str(config), "--state-directory", str(state)]
+
+    with product_state_owner(state / "runtime"), pytest.raises(SystemExit) as exited:
+        exec_main(arguments)
+
+    assert exited.value.code == EXIT_INTERNAL
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "error",
+        "error": {
+            "code": "server_closed",
+            "message": "App Server已退出：产品状态已有活跃宿主（product_state_busy）",
+            "retryable": False,
+        },
+    }

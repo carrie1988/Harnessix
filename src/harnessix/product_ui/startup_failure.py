@@ -86,6 +86,26 @@ def startup_failure_text(
     return "\n".join(lines)
 
 
+def workspace_in_use_text() -> str:
+    """生成工作区的会话正被另一个Harnessix使用、因而不能启动时的说明。
+
+    这一项不在预检里：doctor常在另一个窗口开着时运行，不应因此报失败。所以说明里没有doctor提示。
+
+    Returns:
+        多行中文说明：标题与两步可照做的步骤。
+    """
+    return "\n".join(
+        [
+            "Harnessix 无法启动：这个工作区正被另一个 Harnessix 使用"
+            "（例如还开着的 harnessix code，或正在运行的 harnessix exec）。",
+            "",
+            "请这样做：",
+            "  1. 在那个 harnessix code 里按 Ctrl+Q 退出，或者等那个 harnessix exec 运行结束。",
+            "  2. 重新运行刚才的命令。",
+        ]
+    )
+
+
 def _title(check: ProductPreflightCheck) -> str:
     """给出一个失败检查的一句话标题。
 

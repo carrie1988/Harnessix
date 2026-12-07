@@ -33,6 +33,7 @@ from harnessix.product_ui.cli import (
 from harnessix.product_ui.contracts import workspace_identity_fingerprint
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.git_detection import detected_git_executable
+from harnessix.product_ui.state_in_use import state_in_use
 from harnessix.protocol.contracts import EventsReplayResult, ThreadView
 from harnessix.sdk import AgentClient, AgentSDKError, SubprocessAgentTransport
 from harnessix.sdk.event_pages import read_event_page
@@ -417,24 +418,15 @@ def _ensure_not_in_use(runtime: Path) -> None:
 
     此前导出只报server_closed并建议运行doctor，doctor却全部通过（Beta Issue #41）。
 
-    做法是试取一次状态宿主独占锁并立即释放。
-
     Args:
         runtime: 状态目录下的`runtime`子目录；不存在时直接返回。
 
     Raises:
         ProductUIError: `data_workspace_busy`——锁被另一个进程持有。
-        KernelError: 取锁的其他失败，原样抛出。
+        KernelError: 取锁的其他失败，原样抛出（见`state_in_use`）。
     """
-    if not runtime.is_dir():
-        return
-    try:
-        with product_state_owner(runtime):
-            pass
-    except KernelError as error:
-        if error.code == "product_state_busy":
-            raise ProductUIError("data_workspace_busy", WORKSPACE_BUSY) from None
-        raise
+    if state_in_use(runtime):
+        raise ProductUIError("data_workspace_busy", WORKSPACE_BUSY)
 
 
 def _require_current_state(runtime: Path) -> None:
