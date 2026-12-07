@@ -177,6 +177,49 @@ async def test_unknown_names_and_no_matches_are_explained(tmp_path):
     assert offered(provider.requests[2]) == ["read_file", TOOL_SEARCH_TOOL]
 
 
+async def test_a_name_without_its_prefix_loads_the_one_tool_it_names(tmp_path):
+    provider, turn, tools = await run(
+        tmp_path,
+        [
+            search("select:list_issues,github__create_issue,create_issue"),
+            call("github__list_issues", {"q": "bug"}),
+            answer(),
+        ],
+    )
+
+    output = results(turn)[0].output
+    assert output["loaded"] == ["github__list_issues", "github__create_issue"]
+    assert output["resolved"] == {
+        "list_issues": "github__list_issues",
+        "create_issue": "github__create_issue",
+    }
+    assert output["unknown"] == [] and output["suggested"] == []
+    assert "full tool name" in output["note"]
+    assert offered(provider.requests[1]) == [
+        "read_file",
+        "github__list_issues",
+        "github__create_issue",
+        TOOL_SEARCH_TOOL,
+    ]
+    assert [call.tool for call in tools.calls] == ["github__list_issues"]
+
+
+async def test_misspelled_or_ambiguous_names_get_suggestions_but_load_nothing(tmp_path):
+    entries = (_ALWAYS, ("a__echo", "Echo from A"), ("b__echo", "Echo from B"), *_DEFERRED)
+    names = frozenset({"a__echo", "b__echo"}) | _DEFERRED_NAMES
+    provider = ScriptedProvider([search("select:echo,github__list_issue,zzz"), answer()])
+    async with runtime(tmp_path, provider, CatalogTools(entries), names=names) as agent:
+        thread = await agent.create_thread(str(tmp_path))
+        turn = await agent.run_turn(thread.thread_id, "用工具", request_id="r1")
+
+    output = results(turn)[0].output
+    assert output["loaded"] == [] and output["resolved"] == {}
+    assert output["unknown"] == ["echo", "github__list_issue", "zzz"]
+    assert output["suggested"][:3] == ["a__echo", "b__echo", "github__list_issues"]
+    assert "similar names" in output["note"]
+    assert offered(provider.requests[1]) == ["read_file", TOOL_SEARCH_TOOL]
+
+
 async def test_invalid_arguments_fail_the_call_not_the_turn(tmp_path):
     _, turn, _ = await run(tmp_path, [call(TOOL_SEARCH_TOOL, {"query": "  "}), answer()])
 

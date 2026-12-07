@@ -67,7 +67,8 @@ flowchart LR
 - `model_input_budget.tool_document`（原私有`_tool_document`），`context.contracts.MAX_TOOL_DOCUMENTS = 256`。
 - 产品：`product_runtime.mcp_deferral`（`plan_mcp_deferral`、`render_mcp_listing`、`McpDeferral`）；
   `product_ui.tool_summary.call_result_text`。
-- `tool_search`结果`output`：`loaded`、`tools`（`name`、`description`）、`unknown`、`over_limit`、`unloaded`、`note`。
+- `tool_search`结果`output`：`loaded`、`tools`（`name`、`description`）、`unknown`、`resolved`（所写名称 → 完整名称）、
+  `suggested`、`over_limit`、`unloaded`、`note`。
 
 ## 6. 流程与数据流
 
@@ -109,11 +110,12 @@ flowchart LR
 
 - 用到未加载的工具要多一步，加载时Provider前缀缓存失效一次。
 - 关键词匹配不懂近义词；清单里有名称，模型可以点名加载。
+- 点名只写了名称后几段时，只在恰好对应一个按需工具时才自动加载，不会加载错；对应多个或写错的只给建议。
 - 清单片段是可选片段，预算很紧时可能被Context Engine省去；此时模型仍可从`tool_search`的说明得知用法。
 
 ## 13. 验证
 
-- 内核：`tests/agent/test_tool_search.py`（20项，含两处变异检查：不按请求核对调用、目录说明基准）。
+- 内核：`tests/agent/test_tool_search.py`（22项，含两处变异检查：不按请求核对调用、目录说明基准）。
 - 产品：`tests/product_runtime/test_mcp_deferral.py`、`tests/product_ui/test_tool_summary.py`。
 - 真实端到端：UX-04（150个工具）在macOS上，16K窗口由“会话开不起来”变为完成任务（20,160 Token），常规窗口
   35,625 → 29,338 Token；三平台复测与MCP任务评测（开/关对比完成率、耗时、Token）见测试报告。

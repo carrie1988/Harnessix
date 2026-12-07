@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -43,6 +44,13 @@ _SELECT_PREFIX = "select:"
 _KEYWORD_SEPARATORS = re.compile(r"[\s,;:/|()\[\]{}\"'`]+")
 # 关键词个数上限：多出的关键词不参与打分。
 _MAX_KEYWORDS = 16
+# 限定名各段之间的分隔：宿主常把来源写成名称前缀（如`mcp__server__tool`），点名时只写了后面几段，
+# 只要恰好对应一个按需工具，也按那个工具加载。
+_QUALIFIER_SEPARATOR = "__"
+# 每个没认出的名称至多附上几个名称相近的按需工具。
+_MAX_SUGGESTIONS_PER_NAME = 3
+# 名称相近的下限：`difflib`的相似度比值（0到1）。
+_SUGGESTION_CUTOFF = 0.6
 
 # 发给模型的工具说明（英文，属于发给模型的文字）。宿主列出按需加载的工具名称，这里不重复列出。
 _DESCRIPTION = (
@@ -64,6 +72,14 @@ _NOTHING_LOADED_NOTE = (
 _UNKNOWN_NOTE = (
     " Names in unknown are not tools available on demand; tools already offered in the "
     "request can be called directly."
+)
+# 有名称相近的按需工具可以建议。
+_SUGGESTED_NOTE = (
+    " Tools in suggested have similar names; load one by its exact name if it is the tool you need."
+)
+# 有点名只写了名称后段，已按唯一对应的完整名称加载。
+_RESOLVED_NOTE = (
+    " Names in resolved were completed to the full tool name; call the tools by their full names."
 )
 # 有工具因字节上限没有加载。
 _OVER_LIMIT_NOTE = (
@@ -146,13 +162,107 @@ class _Selection:
 
     Attributes:
         matched: 要加载的按需工具名，按选择顺序，互不相同。
-        unknown: 点名但不是按需加载工具的名称。
+        unknown: 点名但认不出是哪个按需工具的名称。
+        resolved: 点名只写了名称后段的，从所写名称到唯一对应的完整名称。
+        suggested: 与`unknown`里的名称相近、这次没有加载的按需工具名。
         truncated: 点名超过`MAX_SELECTED_NAMES`个，多出的没有处理。
     """
 
     matched: list[str]
     unknown: list[str] = field(default_factory=list)
+    resolved: dict[str, str] = field(default_factory=dict)
+    suggested: list[str] = field(default_factory=list)
     truncated: bool = False
+
+
+class _DeferredNames:
+    """按需工具的名称：认出点名对应哪个工具，认不出时找名称相近的。
+
+    生命周期：随`DeferredToolSet`创建，构造后只读。
+
+    Attributes:
+        无公开属性。
+    """
+
+    def __init__(self, names: Sequence[str]) -> None:
+        """记下按需工具名（按登记顺序）与各名称的后几段。
+
+        Args:
+            names: 按需工具名，按登记顺序，互不相同。
+        """
+        self._ordered = tuple(names)
+        self._owned = frozenset(names)
+        self._suffix_owners = _suffix_owners(names)
+
+    def select(self, names: Sequence[str]) -> _Selection:
+        """按点名选出要加载的按需工具。
+
+        只处理前`MAX_SELECTED_NAMES`个名称。名称是按需工具时直接选中；不是时，若它是恰好一个按需工具
+        名称的后几段（以`_QUALIFIER_SEPARATOR`分段），按那个工具选中并记入`resolved`；仍认不出的记入
+        `unknown`，并为它附上名称相近的按需工具。
+
+        Args:
+            names: 点名的名称，去掉首尾空白，不为空，互不相同。
+
+        Returns:
+            选中的工具保持点名顺序、互不相同；`suggested`不含这次选中的工具。
+        """
+        matched: list[str] = []
+        unknown: list[str] = []
+        resolved: dict[str, str] = {}
+        for name in names[:MAX_SELECTED_NAMES]:
+            full = self._full_name(name)
+            if full is None:
+                unknown.append(name)
+                continue
+            if full != name:
+                resolved[name] = full
+            if full not in matched:
+                matched.append(full)
+        suggested = [name for name in self._suggestions(unknown) if name not in matched]
+        return _Selection(
+            matched=matched,
+            unknown=unknown,
+            resolved=resolved,
+            suggested=suggested,
+            truncated=len(names) > MAX_SELECTED_NAMES,
+        )
+
+    def _full_name(self, name: str) -> str | None:
+        """点名对应的按需工具：名称本身，或以它为后几段的唯一一个按需工具。
+
+        Args:
+            name: 点名的名称。
+
+        Returns:
+            按需工具的完整名称；认不出或对应不止一个时为None。
+        """
+        if name in self._owned:
+            return name
+        owners = self._suffix_owners.get(name, ())
+        return owners[0] if len(owners) == 1 else None
+
+    def _suggestions(self, unknown: Sequence[str]) -> list[str]:
+        """为认不出的名称找名称相近的按需工具。
+
+        每个名称：以它为后几段的按需工具（对应不止一个时），加上`difflib`相似度不低于
+        `_SUGGESTION_CUTOFF`的至多`_MAX_SUGGESTIONS_PER_NAME`个按需工具。
+
+        Args:
+            unknown: 认不出的名称，按点名顺序。
+
+        Returns:
+            建议的按需工具名，按名称与相似度排列，互不相同。
+        """
+        suggested: list[str] = []
+        for name in unknown:
+            suggested.extend(self._suffix_owners.get(name, ()))
+            suggested.extend(
+                difflib.get_close_matches(
+                    name, self._ordered, n=_MAX_SUGGESTIONS_PER_NAME, cutoff=_SUGGESTION_CUTOFF
+                )
+            )
+        return _unique(suggested)
 
 
 class DeferredToolSet:
@@ -174,6 +284,7 @@ class DeferredToolSet:
         self._definitions = tuple(definitions)
         self._by_name: Mapping[str, ToolDescriptor] = {d.name: d for d in self._definitions}
         self._sizes = {d.name: estimate_tokens(tool_document(d)) for d in self._definitions}
+        self._name_index = _DeferredNames(tuple(self._by_name))
         self._max_loaded_bytes = max_loaded_bytes
         self.names = frozenset(self._by_name)
 
@@ -194,8 +305,8 @@ class DeferredToolSet:
 
         步骤：
         1. 解析参数；`query`去掉首尾空白后为空或不符合契约时返回失败结果。
-        2. `select:`开头时按名称取（至多`MAX_SELECTED_NAMES`个，不是按需工具的名称记入`unknown`），
-           否则按关键词取得分最高的至多`MAX_KEYWORD_MATCHES`个。
+        2. `select:`开头时按名称取（至多`MAX_SELECTED_NAMES`个，见`_select_names`），否则按关键词取
+           得分最高的至多`MAX_KEYWORD_MATCHES`个。
         3. 按顺序放入本次加载，放不进字节上限的记入`over_limit`（第一个总能放入）。
         4. 与加载前的集合比较，得出因上限卸下的工具。
 
@@ -205,8 +316,9 @@ class DeferredToolSet:
             turn: 调用所在的Turn。
 
         Returns:
-            成功结果，`output`含`loaded`、`tools`（每个的名称与一行说明）、`unknown`、`over_limit`、
-            `unloaded`与`note`（下一步怎么做）；参数无效时是失败结果，错误码`tool_invalid_arguments`。
+            成功结果，`output`含`loaded`、`tools`（每个的名称与一行说明）、`unknown`、`resolved`、
+            `suggested`、`over_limit`、`unloaded`与`note`（下一步怎么做）；参数无效时是失败结果，错误码
+            `tool_invalid_arguments`。
         """
         query = _query(call)
         if not query:
@@ -225,6 +337,8 @@ class DeferredToolSet:
                 for name in loaded
             ],
             "unknown": list(selection.unknown),
+            "resolved": {name: full for name, full in selection.resolved.items()},
+            "suggested": list(selection.suggested),
             "over_limit": list(over_limit),
             "unloaded": list(unloaded),
             "note": _note(selection, loaded=loaded, over_limit=over_limit, unloaded=unloaded),
@@ -238,18 +352,12 @@ class DeferredToolSet:
             query: 去掉首尾空白后的非空查询；`select:`开头（不区分大小写）时按名称，否则按关键词。
 
         Returns:
-            按名称时：前`MAX_SELECTED_NAMES`个不重复名称里是按需工具的（保持点名顺序）与不是的；
-            按关键词时：`_keyword_matches`的结果。
+            按名称时：`_select_names`的结果；按关键词时：`_keyword_matches`的结果。
         """
         if not query.lower().startswith(_SELECT_PREFIX):
             return _Selection(matched=_keyword_matches(query, self._definitions))
         names = _unique(n.strip() for n in query[len(_SELECT_PREFIX) :].split(",") if n.strip())
-        used = names[:MAX_SELECTED_NAMES]
-        return _Selection(
-            matched=[name for name in used if name in self._by_name],
-            unknown=[name for name in used if name not in self._by_name],
-            truncated=len(names) > MAX_SELECTED_NAMES,
-        )
+        return self._name_index.select(names)
 
     def _unloaded_by(self, loaded: Sequence[str], thread: Thread, turn: Turn) -> list[str]:
         """这次加载`loaded`后因上限卸下的工具。
@@ -387,7 +495,9 @@ def _note(
         发给模型的英文说明。
     """
     note = _LOADED_NOTE if loaded else _NOTHING_LOADED_NOTE
+    note += _RESOLVED_NOTE if selection.resolved else ""
     note += _UNKNOWN_NOTE if selection.unknown else ""
+    note += _SUGGESTED_NOTE if selection.suggested else ""
     note += _OVER_LIMIT_NOTE if over_limit else ""
     note += _UNLOADED_NOTE if unloaded else ""
     return note + (_TRUNCATED_NOTE if selection.truncated else "")
@@ -425,6 +535,25 @@ def _loaded_names(output: JsonValue) -> tuple[str, ...]:
     if not isinstance(loaded, list):
         return ()
     return tuple(name for name in loaded if isinstance(name, str))
+
+
+def _suffix_owners(names: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """按需工具名称的后几段到拥有它的工具：`a__b__c`有后段`b__c`与`c`。
+
+    Args:
+        names: 按需工具名，按登记顺序。
+
+    Returns:
+        每个后段对应的工具名，按登记顺序；不含名称本身。
+    """
+    owners: dict[str, list[str]] = {}
+    for name in names:
+        parts = name.split(_QUALIFIER_SEPARATOR)
+        for start in range(1, len(parts)):
+            suffix = _QUALIFIER_SEPARATOR.join(parts[start:])
+            if suffix:
+                owners.setdefault(suffix, []).append(name)
+    return {suffix: tuple(owned) for suffix, owned in owners.items()}
 
 
 def _keyword_matches(query: str, definitions: Sequence[ToolDescriptor]) -> list[str]:

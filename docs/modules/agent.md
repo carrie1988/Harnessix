@@ -73,8 +73,10 @@ supersedes: []
   （含内置工具）或上限小于1时构造以`tool_deferral_invalid`失败。为None时一切与此前相同，不登记`tool_search`。
 - 给出`deferred`时登记内置工具`tool_search`（[`tool_search.py`](../../src/harnessix/agent/tool_search.py)，只读、低风险、
   不需要审批、不并行）。`ToolCallExecutor`像处理`ask_user`一样以内核算出的结果代替执行：`query`为
-  `select:名称1,名称2`时按名称加载（至多20个），否则按关键词给名称与说明打分、加载最高的至多5个。结果的`output`
-  是`loaded`、`tools`（名称与一行说明）、`unknown`、`over_limit`、`unloaded`与`note`。
+  `select:名称1,名称2`时按名称加载（至多20个；只写了名称以`__`分段的后几段、且恰好对应一个按需工具的，按那个
+  工具加载并记入`resolved`，认不出的记入`unknown`并在`suggested`里附上名称相近的工具），否则按关键词给名称与
+  说明打分、加载最高的至多5个。结果的`output`是`loaded`、`tools`（名称与一行说明）、`unknown`、`resolved`、
+  `suggested`、`over_limit`、`unloaded`与`note`。
 - 已加载集合不另存：`DeferredToolSet.loaded`每次从Thread（Fork快照与各Turn）里成功的`tool_search`结果推出，
   同名以最后一次为准，从最近加载的往前取，至多64个、定义合计不超过`max_loaded_bytes`（最近的一个总是保留）。
   恢复、重试、Fork因此得到相同的集合。
