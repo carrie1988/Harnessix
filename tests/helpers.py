@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from uuid import UUID
 
@@ -10,6 +10,17 @@ from harnessix.observability import ObservabilitySpan, SpanKind
 from harnessix.observability.core import AttributeValue, MetricAttributes
 from harnessix.protocol.contracts import ThreadView
 from harnessix.sdk.agent_client import AgentClient
+
+
+async def wait_until(predicate: Callable[[], bool], *, timeout_seconds: float = 10) -> None:
+    """轮询等待界面状态满足条件；超时抛`TimeoutError`。
+
+    Textual的布局、RichLog的延迟写入和后台Controller都没有可订阅的完成事件，只等一次
+    `pilot.pause()`在慢机器（Windows CI）上不够：控件尺寸未定时RichLog推迟写入，读到的是空的。
+    """
+    async with asyncio.timeout(timeout_seconds):
+        while not predicate():  # noqa: ASYNC110 - 没有可订阅的完成事件
+            await asyncio.sleep(0.02)
 
 
 async def wait_for_turn_status(

@@ -15,6 +15,7 @@ from textual.strip import Strip
 from harnessix.product_ui.rendering import TranscriptLine
 from harnessix.product_ui.selectable_log import SelectableLog, highlight_characters
 from harnessix.product_ui.transcript_pane import line_renderable
+from tests.helpers import wait_until
 
 
 class _Host(App[None]):
@@ -27,6 +28,11 @@ LINES = (
     "Harnessix：第一行是 # demo",
     "操作：运行 pytest -q → 完成（退出码 0）",
 )
+
+
+async def _shown(log: SelectableLog, count: int) -> None:
+    # 控件尺寸确定前RichLog推迟写入；慢机器上只等一次pause，行可能还没写进去。
+    await wait_until(lambda: len(log.lines) >= count)
 
 
 async def _drag(pilot, log: SelectableLog, start: tuple[int, int], end: tuple[int, int]) -> None:  # type: ignore[no-untyped-def]
@@ -42,7 +48,7 @@ async def test_dragging_across_the_history_selects_its_plain_text_and_ctrl_c_cop
         log = app.query_one(SelectableLog)
         for line in LINES:
             log.write(Text(line, style="bold cyan"))
-        await pilot.pause()
+        await _shown(log, len(LINES))
 
         # 从第一行开头拖到第二行第10格（“：”）：松开处的字也算选中。
         await _drag(pilot, log, (0, 0), (9, 1))
@@ -59,7 +65,7 @@ async def test_selecting_inside_one_line_and_the_whole_history() -> None:
         log = app.query_one(SelectableLog)
         for line in LINES:
             log.write(line)
-        await pilot.pause()
+        await _shown(log, len(LINES))
 
         # 第三行：“操作：运行”五个字各占两格，“pytest”从第11格开始。
         await _drag(pilot, log, (11, 2), (16, 2))
@@ -80,7 +86,7 @@ async def test_copied_lines_do_not_carry_the_padding_of_the_rendered_line() -> N
         log = app.query_one(SelectableLog)
         log.write(Text("• 第一行 alpha" + " " * 40))
         log.write(Text(" • 第二行 beta" + " " * 40))
-        await pilot.pause()
+        await _shown(log, 2)
 
         await _drag(pilot, log, (0, 0), (60, 1))
         assert app.screen.get_selected_text() == "• 第一行 alpha\n • 第二行 beta"
@@ -118,7 +124,7 @@ async def test_selected_text_stays_readable() -> None:
         log = app.query_one(SelectableLog)
         for line in shown:
             log.write(line_renderable(line))
-        await pilot.pause()
+        await _shown(log, 6)
         before = [log.render_line(y) for y in range(6)]
         await _drag(pilot, log, (0, 0), (40, 5))
         after = [log.render_line(y) for y in range(6)]

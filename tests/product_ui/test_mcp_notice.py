@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 from harnessix.agent.runtime import AgentRuntime
@@ -19,15 +18,10 @@ from harnessix.protocol.contracts import UnavailableMcpServer
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from tests.helpers import wait_until
 
 _GITHUB = UnavailableMcpServer(server_id="github", reason="mcp_startup_timeout")
 _MEMORY = UnavailableMcpServer(server_id="memory", reason="mcp_connection_failed")
-
-
-async def _wait_until(predicate, *, timeout_seconds: float = 10) -> None:
-    async with asyncio.timeout(timeout_seconds):
-        while not predicate():  # noqa: ASYNC110 - Textual视图没有可订阅完成事件
-            await asyncio.sleep(0.02)
 
 
 def test_status_bar_names_one_server_and_counts_several() -> None:
@@ -76,13 +70,13 @@ async def test_handshake_failures_reach_the_status_bar_and_f1(tmp_path: Path) ->
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 assert controller.state.unavailable_mcp_servers == (_GITHUB,)
                 status = app.query_one("#status")
-                await _wait_until(lambda: "MCP github 没有启动（F1）" in str(status.render()))
+                await wait_until(lambda: "MCP github 没有启动（F1）" in str(status.render()))
 
                 await pilot.press("f1")
-                await _wait_until(lambda: isinstance(app.screen, HelpScreen))
+                await wait_until(lambda: isinstance(app.screen, HelpScreen))
                 help_item = app.screen.help_item
                 assert help_item is not None and help_item.code == "mcp_server_unavailable"
                 assert "github：120 秒内没有完成启动" in help_item.cause

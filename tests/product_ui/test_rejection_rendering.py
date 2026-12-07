@@ -42,6 +42,7 @@ from harnessix.protocol.contracts import (
     PublicToolResultContent,
     ThreadView,
 )
+from tests.helpers import wait_until
 
 
 def view_for(*contents: PublicItemContent) -> ProductViewState:
@@ -188,12 +189,13 @@ async def test_headless_main_view_displays_rejection_without_buttons_or_approval
     )
     app = App()
     widget = ProductMainView()
-    async with app.run_test(size=(100, 24)) as pilot:
+    async with app.run_test(size=(100, 24)):
         await app.mount(widget)
         assert await widget.render_state(state)
-        await pilot.pause()
-        rendered = "\n".join(line.text for line in app.query_one("#transcript", RichLog).lines)
-        assert "工具调用拒绝：第 3 步：工具未注册，调用已拒绝" in rendered
+        transcript = app.query_one("#transcript", RichLog)
+        expected = "工具调用拒绝：第 3 步：工具未注册，调用已拒绝"
+        # 控件尺寸确定前RichLog推迟写入；慢机器上只等一次pause读到的是空的。
+        await wait_until(lambda: expected in "\n".join(line.text for line in transcript.lines))
         assert len(app.query(Button)) == 0
         status = str(app.query_one("#status", Static).render())
         assert "待审批" not in status

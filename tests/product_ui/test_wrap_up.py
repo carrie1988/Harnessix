@@ -41,7 +41,8 @@ from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import ApprovalRequestContent, TextContent
 from tests.agent.helpers import RecordingTools, answer, tool_step
-from tests.product_ui.test_app_interactions import _turn_status, _wait_until
+from tests.helpers import wait_until
+from tests.product_ui.test_app_interactions import _turn_status
 
 
 async def test_wrap_up_key_sends_the_fixed_note_without_a_dialog(tmp_path: Path) -> None:
@@ -67,18 +68,18 @@ async def test_wrap_up_key_sends_the_fixed_note_without_a_dialog(tmp_path: Path)
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 # 没有任务在运行时这个键不可用，也不显示在底部快捷键栏。
                 assert not app.check_action("wrap_up_turn", ())
                 await pilot.press("g", "o", "enter")
-                await _wait_until(
+                await wait_until(
                     lambda: _turn_status(controller) in {"preparing_context", "calling_model"}
                 )
                 assert app.check_action("wrap_up_turn", ())
                 await pilot.press("ctrl+f")
-                await _wait_until(lambda: not app._intent_in_flight)
+                await wait_until(lambda: not app._intent_in_flight)
                 assert not isinstance(app.screen, SteerScreen)
-                await _wait_until(
+                await wait_until(
                     lambda: _turn_status(controller) == "completed", timeout_seconds=30
                 )
                 thread_id = controller.state.selected_thread_id
@@ -124,13 +125,13 @@ async def test_wrap_up_rejects_an_approval_still_waiting_for_its_dialog(tmp_path
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 await pilot.press("g", "o", "enter")
-                await _wait_until(lambda: _turn_status(controller) == "waiting_approval")
+                await wait_until(lambda: _turn_status(controller) == "waiting_approval")
                 # 审批窗口要等AUTO_PROMPT_DELAY_SECONDS才弹出，这之前按下Ctrl+F。
                 assert not isinstance(app.screen, ApprovalScreen)
                 await pilot.press("ctrl+f")
-                await _wait_until(
+                await wait_until(
                     lambda: _turn_status(controller) == "completed", timeout_seconds=30
                 )
                 assert not isinstance(app.screen, ApprovalScreen)
@@ -180,10 +181,10 @@ async def test_wrap_up_from_inside_the_approval_dialog(tmp_path: Path) -> None:
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 await pilot.press("g", "o", "enter")
                 # 等窗口控件挂载完：屏幕先切换、控件随后挂载（0.10.0b50 CI曾在这之间查询）。
-                await _wait_until(
+                await wait_until(
                     lambda: (
                         isinstance(app.screen, ApprovalScreen)
                         and bool(app.screen.query("#approval-reason"))
@@ -194,7 +195,7 @@ async def test_wrap_up_from_inside_the_approval_dialog(tmp_path: Path) -> None:
                 app.screen.query_one("#approval-reason", Input).focus()
                 await pilot.pause()
                 await pilot.press("ctrl+f")
-                await _wait_until(
+                await wait_until(
                     lambda: _turn_status(controller) == "completed", timeout_seconds=30
                 )
                 assert not isinstance(app.screen, ApprovalScreen)
@@ -244,9 +245,9 @@ async def _waiting_for_approval(
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 await pilot.press("g", "o", "enter")
-                await _wait_until(lambda: _turn_status(controller) == "waiting_approval")
+                await wait_until(lambda: _turn_status(controller) == "waiting_approval")
                 yield app, pilot, tools, sessions
 
 
@@ -283,7 +284,7 @@ async def test_an_open_approval_dialog_closes_once_wrap_up_rejects_its_approval(
     """
     async with _waiting_for_approval(tmp_path) as (app, _pilot, tools, sessions):
         controller = app.controller
-        await _wait_until(
+        await wait_until(
             lambda: (
                 isinstance(app.screen, ApprovalScreen)
                 and bool(app.screen.query("#approval-reason"))
@@ -294,8 +295,8 @@ async def test_an_open_approval_dialog_closes_once_wrap_up_rejects_its_approval(
         assert control is not None
         # 与Ctrl+F发出的是同一条说明；绕过窗口直接发送，相当于它在窗口弹出之后才到达界面。
         await controller.dispatch(SteerTurnIntent(control.binding, WRAP_UP_MESSAGE))
-        await _wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
-        await _wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
+        await wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
+        await wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
         thread_id = controller.state.selected_thread_id
     await _assert_rejected_by_wrap_up(sessions, thread_id, tools)
 
@@ -325,9 +326,9 @@ async def test_wrap_up_pressed_while_the_dialog_is_being_prepared_is_not_lost(
         assert app._intent_in_flight
         assert not isinstance(app.screen, ApprovalScreen)
         await pilot.press("ctrl+f")
-        await _wait_until(lambda: wrap_up_requested(controller.state.thread_view))
+        await wait_until(lambda: wrap_up_requested(controller.state.thread_view))
         release.set()
-        await _wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
+        await wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
         assert not isinstance(app.screen, ApprovalScreen)
         thread_id = controller.state.selected_thread_id
     await _assert_rejected_by_wrap_up(sessions, thread_id, tools)

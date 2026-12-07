@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,12 +16,7 @@ from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
-
-
-async def _wait_until(predicate, *, timeout_seconds: float = 10) -> None:
-    async with asyncio.timeout(timeout_seconds):
-        while not predicate():  # noqa: ASYNC110 - Textual视图没有可订阅完成事件
-            await asyncio.sleep(0.02)
+from tests.helpers import wait_until
 
 
 async def test_composer_takes_focus_whenever_it_becomes_usable(tmp_path: Path) -> None:
@@ -50,23 +44,23 @@ async def test_composer_takes_focus_whenever_it_becomes_usable(tmp_path: Path) -
             async with app.run_test(size=(100, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
                 # 首次进入没有会话：直接输入即开启新会话，不必先按Ctrl+N。
-                await _wait_until(lambda: not composer.disabled and composer.has_focus)
+                await wait_until(lambda: not composer.disabled and composer.has_focus)
                 await pilot.press("h", "i", "enter")
-                await _wait_until(lambda: len(controller.state.threads) == 1)
+                await wait_until(lambda: len(controller.state.threads) == 1)
 
                 def completed() -> bool:
                     view = controller.state.thread_view
                     turn = None if view is None else view.current_turn
                     return turn is not None and turn.status == "completed"
 
-                await _wait_until(completed)
-                await _wait_until(lambda: not composer.disabled and composer.has_focus)
+                await wait_until(completed)
+                await wait_until(lambda: not composer.disabled and composer.has_focus)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: len(controller.state.threads) == 2)
-                await _wait_until(lambda: not composer.disabled and composer.has_focus)
+                await wait_until(lambda: len(controller.state.threads) == 2)
+                await wait_until(lambda: not composer.disabled and composer.has_focus)
                 # 输入框自带Ctrl+E（行尾）；界面快捷键优先，输入框有焦点时也能切换自动接受。
                 await pilot.press("ctrl+e")
-                await _wait_until(lambda: controller.state.auto_accept_edits)
+                await wait_until(lambda: controller.state.auto_accept_edits)
 
 
 async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: Path) -> None:
@@ -96,10 +90,10 @@ async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: P
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
                 # 界面先于连接画出，启动完成前Ctrl+N不可用（按下会被忽略）；慢机器上不等就会丢键。
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: len(controller.state.threads) == 1)
-                await _wait_until(lambda: not app.query_one("#composer", Input).disabled)
+                await wait_until(lambda: len(controller.state.threads) == 1)
+                await wait_until(lambda: not app.query_one("#composer", Input).disabled)
 
                 stale = replace(
                     controller.state,
@@ -111,12 +105,12 @@ async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: P
 
                 first_thread = controller.state.selected_thread_id
                 app.action_new_thread()
-                await _wait_until(lambda: len(controller.state.threads) == 2)
+                await wait_until(lambda: len(controller.state.threads) == 2)
                 assert controller.state.selected_thread_id != first_thread
 
                 thread_list = app.query_one("#threads", ListView)
-                await _wait_until(lambda: len(thread_list.children) == 2)
-                await _wait_until(lambda: not app.query_one("#composer", Input).disabled)
+                await wait_until(lambda: len(thread_list.children) == 2)
+                await wait_until(lambda: not app.query_one("#composer", Input).disabled)
                 await pilot.pause()
                 assert thread_list.children[1].id == f"thread-{first_thread.hex}"
                 thread_list.index = 1
@@ -124,8 +118,8 @@ async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: P
                 await pilot.pause()
                 assert thread_list.has_focus and thread_list.index == 1
                 await pilot.press("enter")
-                await _wait_until(lambda: controller.state.selected_thread_id == first_thread)
-                await _wait_until(lambda: not app.query_one("#composer", Input).disabled)
+                await wait_until(lambda: controller.state.selected_thread_id == first_thread)
+                await wait_until(lambda: not app.query_one("#composer", Input).disabled)
 
                 composer = app.query_one("#composer", Input)
                 composer.focus()
@@ -133,7 +127,7 @@ async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: P
                 assert composer.has_focus
                 await pilot.press("h", "e", "l", "l", "o", "enter", "enter")
                 try:
-                    await _wait_until(
+                    await wait_until(
                         lambda: (
                             controller.state.thread_view is not None
                             and controller.state.thread_view.current_turn is not None

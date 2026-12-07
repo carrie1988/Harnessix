@@ -29,7 +29,8 @@ from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
-from tests.product_ui.test_app_interactions import _turn_status, _wait_until
+from tests.helpers import wait_until
+from tests.product_ui.test_app_interactions import _turn_status
 
 
 class ThinkingProvider:
@@ -80,13 +81,13 @@ async def test_reasoning_shows_while_thinking_and_disappears_after(tmp_path: Pat
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 await pilot.press("h", "i", "enter")
                 await asyncio.wait_for(provider.thinking.wait(), 10)
-                await _wait_until(lambda: any(role == "思考" for role, _ in _roles(controller)))
+                await wait_until(lambda: any(role == "思考" for role, _ in _roles(controller)))
                 expected = ("思考", "先看看用户要什么。 拓扑排序可以用 Kahn 算法。")
                 assert expected in _roles(controller)
                 provider.release.set()
-                await _wait_until(lambda: _turn_status(controller) == "completed")
-                await _wait_until(lambda: all(role != "思考" for role, _ in _roles(controller)))
+                await wait_until(lambda: _turn_status(controller) == "completed")
+                await wait_until(lambda: all(role != "思考" for role, _ in _roles(controller)))
                 assert ("Harnessix", "好的") in _roles(controller)

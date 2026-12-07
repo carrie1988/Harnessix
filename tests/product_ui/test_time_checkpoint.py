@@ -39,11 +39,8 @@ from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import TextContent
 from tests.agent.helpers import answer
-from tests.product_ui.test_app_interactions import (
-    _click_when_ready,
-    _turn_status,
-    _wait_until,
-)
+from tests.helpers import wait_until
+from tests.product_ui.test_app_interactions import _click_when_ready, _turn_status
 
 
 def test_only_running_time_counts_towards_the_checkpoint() -> None:
@@ -106,7 +103,7 @@ async def _session(tmp_path: Path, provider: ScriptedProvider, drive) -> list[tu
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 await drive(app, pilot, controller)
                 thread_id = controller.state.selected_thread_id
                 assert thread_id is not None
@@ -133,10 +130,10 @@ async def test_answering_continue_in_time_leaves_the_task_untouched(
 
     async def drive(app: ProductApp, pilot, controller: ProductController) -> None:
         await pilot.press("g", "o", "enter")
-        await _wait_until(lambda: isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: isinstance(app.screen, CheckpointScreen))
         await _click_when_ready(pilot, "#checkpoint-continue")
-        await _wait_until(lambda: not isinstance(app.screen, CheckpointScreen))
-        await _wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
+        await wait_until(lambda: not isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
 
     texts = await _session(tmp_path, provider, drive)
     # 同一轮正常完成：没有取消、没有新的一轮、没有额外的用户消息。
@@ -151,9 +148,9 @@ async def test_the_question_closes_by_itself_when_the_task_finishes_first(
 
     async def drive(app: ProductApp, pilot, controller: ProductController) -> None:
         await pilot.press("g", "o", "enter")
-        await _wait_until(lambda: isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: isinstance(app.screen, CheckpointScreen))
         # 用户没有选择，任务自己做完了：询问不再占着屏幕，也不把已完成的任务当成暂停。
-        await _wait_until(lambda: not isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: not isinstance(app.screen, CheckpointScreen))
         assert _turn_status(controller) == "completed"
 
     texts = await _session(tmp_path, provider, drive)
@@ -170,9 +167,9 @@ async def test_wrap_up_choice_sends_the_wrap_up_note_into_the_running_turn(
 
     async def drive(app: ProductApp, pilot, controller: ProductController) -> None:
         await pilot.press("g", "o", "enter")
-        await _wait_until(lambda: isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: isinstance(app.screen, CheckpointScreen))
         await _click_when_ready(pilot, "#checkpoint-wrap-up")
-        await _wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
+        await wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
 
     texts = await _session(tmp_path, provider, drive)
     assert ("user_message", WRAP_UP_MESSAGE) in texts
@@ -191,16 +188,16 @@ async def test_an_unanswered_checkpoint_pauses_and_the_choice_starts_a_new_turn(
 
     async def drive(app: ProductApp, pilot, controller: ProductController) -> None:
         await pilot.press("g", "o", "enter")
-        await _wait_until(lambda: isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: isinstance(app.screen, CheckpointScreen))
         screen = app.screen
         assert isinstance(screen, CheckpointScreen)
         # 没有人回应：本轮被暂停，询问仍然开着。
-        await _wait_until(lambda: screen.paused and _turn_status(controller) == "cancelled")
+        await wait_until(lambda: screen.paused and _turn_status(controller) == "cancelled")
         assert isinstance(app.screen, CheckpointScreen)
         provider.steps = (answer("接着做完了。"),)
         provider.delay_seconds = 0
         await _click_when_ready(pilot, button)
-        await _wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
+        await wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
 
     texts = await _session(tmp_path, provider, drive)
     assert ("user_message", prompt) in texts
@@ -215,13 +212,13 @@ async def test_stop_after_a_pause_leaves_the_task_stopped(
 
     async def drive(app: ProductApp, pilot, controller: ProductController) -> None:
         await pilot.press("g", "o", "enter")
-        await _wait_until(lambda: isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: isinstance(app.screen, CheckpointScreen))
         screen = app.screen
         assert isinstance(screen, CheckpointScreen)
-        await _wait_until(lambda: screen.paused and _turn_status(controller) == "cancelled")
+        await wait_until(lambda: screen.paused and _turn_status(controller) == "cancelled")
         assert screen.query_one("#checkpoint-stop", Button) is not None
         await pilot.press("escape")
-        await _wait_until(lambda: not isinstance(app.screen, CheckpointScreen))
+        await wait_until(lambda: not isinstance(app.screen, CheckpointScreen))
         await pilot.pause(0.5)
         assert _turn_status(controller) == "cancelled"
 
@@ -236,7 +233,7 @@ async def test_a_checkpoint_tick_while_the_app_shuts_down_is_ignored(tmp_path: P
 
     async def drive(app: ProductApp, pilot, controller: ProductController) -> None:
         await pilot.press("g", "o", "enter")
-        await _wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
+        await wait_until(lambda: _turn_status(controller) == "completed", timeout_seconds=30)
         closed.append(app)
 
     await _session(tmp_path, ScriptedProvider([answer("做完了。")]), drive)

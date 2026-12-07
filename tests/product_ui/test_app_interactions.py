@@ -35,6 +35,7 @@ from harnessix.sdk import InProcessAgentTransport
 from harnessix.sdk.subprocess import SubprocessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools, answer, tool_step
+from tests.helpers import wait_until
 
 
 class _RecordingTransport(InProcessAgentTransport):
@@ -73,12 +74,6 @@ def test_product_quit_budget_covers_transport_shutdown() -> None:
     )
 
 
-async def _wait_until(predicate, *, timeout_seconds: float = 10) -> None:
-    async with asyncio.timeout(timeout_seconds):
-        while not predicate():  # noqa: ASYNC110 - Textual状态由后台Controller更新
-            await asyncio.sleep(0.02)
-
-
 async def _click_when_ready(pilot: Pilot, selector: str) -> None:
     """等弹窗按钮完成布局且可用后再点，并确认点击落在按钮上。
 
@@ -93,7 +88,7 @@ async def _click_when_ready(pilot: Pilot, selector: str) -> None:
             return False
         return not button.disabled and button.region.area > 0
 
-    await _wait_until(ready)
+    await wait_until(ready)
     assert await pilot.click(selector), f"点击未落在{selector}上"
 
 
@@ -130,15 +125,15 @@ async def test_product_app_completes_approval_modal_flow(tmp_path: Path) -> None
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                await wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 composer.focus()
                 await pilot.press("r", "e", "a", "d", "enter")
                 try:
-                    await _wait_until(lambda: _turn_status(controller) == "waiting_approval")
+                    await wait_until(lambda: _turn_status(controller) == "waiting_approval")
                 except TimeoutError:
                     notice = controller.state.last_notice
                     raise AssertionError(
@@ -154,20 +149,20 @@ async def test_product_app_completes_approval_modal_flow(tmp_path: Path) -> None
                 assert composer.disabled
 
                 await pilot.press("ctrl+a")
-                await _wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
                 screen = app.screen
                 assert isinstance(screen, ApprovalScreen)
                 assert not screen.query_one("#approval-approve", Button).disabled
                 await pilot.press("escape")
-                await _wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
-                await _wait_until(lambda: not app._intent_in_flight)
+                await wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: not app._intent_in_flight)
                 assert store.state().next_command_sequence == 3
                 assert _turn_status(controller) == "waiting_approval"
 
                 await pilot.press("ctrl+a")
-                await _wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
                 await _click_when_ready(pilot, "#approval-approve")
-                await _wait_until(lambda: _turn_status(controller) == "completed")
+                await wait_until(lambda: _turn_status(controller) == "completed")
 
                 assert len(tools.calls) == 1
                 assert store.state().next_command_sequence == 4
@@ -202,19 +197,19 @@ async def test_product_app_quits_with_ctrl_q_while_approval_modal_is_open(tmp_pa
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                await wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 composer.focus()
                 await pilot.press("r", "e", "a", "d", "enter")
-                await _wait_until(lambda: _turn_status(controller) == "waiting_approval")
+                await wait_until(lambda: _turn_status(controller) == "waiting_approval")
                 await pilot.press("ctrl+a")
-                await _wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
 
                 await pilot.press("ctrl+q")
-                await _wait_until(lambda: app.return_value is not None)
+                await wait_until(lambda: app.return_value is not None)
 
             assert app.return_value.clean
             # 退出不等于批准：等待审批的操作没有执行。
@@ -250,7 +245,7 @@ async def test_product_app_shows_the_wait_while_connecting_and_can_quit(tmp_path
             app = ProductApp(controller, request)
             # 握手还没有放行，界面已经可以操作：此前`run_test`要等连接完成才返回。
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.STARTING)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.STARTING)
                 await pilot.pause()
                 assert "正在连接" in str(app.query_one("#status", Static).render())
                 assert note in str(app.query_one("#activity", Static).render())
@@ -260,7 +255,7 @@ async def test_product_app_shows_the_wait_while_connecting_and_can_quit(tmp_path
                 assert app.check_action("quit_product", ())
 
                 await pilot.press("ctrl+q")
-                await _wait_until(lambda: app.return_value is not None)
+                await wait_until(lambda: app.return_value is not None)
 
     assert app.return_value.clean
     assert controller.state.phase is ControllerPhase.CLOSED
@@ -292,18 +287,18 @@ async def test_product_app_becomes_usable_once_a_slow_connection_completes(
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.STARTING)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.STARTING)
                 gate.set()
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.pause()
                 assert not app.query_one("#activity", Static).display
                 assert "就绪" in str(app.query_one("#status", Static).render())
                 assert app.check_action("new_thread", ())
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: controller.state.selected_thread_id is not None)
-                await _wait_until(lambda: not app.query_one("#composer", Input).disabled)
+                await wait_until(lambda: controller.state.selected_thread_id is not None)
+                await wait_until(lambda: not app.query_one("#composer", Input).disabled)
                 await pilot.press("ctrl+q")
-                await _wait_until(lambda: app.return_value is not None)
+                await wait_until(lambda: app.return_value is not None)
 
     assert app.return_value.clean
 
@@ -362,15 +357,15 @@ async def test_product_app_answers_question_from_dedicated_modal(tmp_path: Path)
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                await wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 composer.focus()
                 await pilot.press("q", "enter")
-                await _wait_until(lambda: _turn_status(controller) == "waiting_input")
-                await _wait_until(
+                await wait_until(lambda: _turn_status(controller) == "waiting_input")
+                await wait_until(
                     lambda: "等待你回答（Ctrl+U）" in str(app.query_one("#status", Static).content)
                 )
 
@@ -381,20 +376,20 @@ async def test_product_app_answers_question_from_dedicated_modal(tmp_path: Path)
                 assert "费用未知" in status and "price_not_exposed" not in status
 
                 await pilot.press("ctrl+u")
-                await _wait_until(lambda: isinstance(app.screen, QuestionScreen))
+                await wait_until(lambda: isinstance(app.screen, QuestionScreen))
                 await pilot.press("escape")
-                await _wait_until(lambda: not isinstance(app.screen, QuestionScreen))
-                await _wait_until(lambda: not app._intent_in_flight)
+                await wait_until(lambda: not isinstance(app.screen, QuestionScreen))
+                await wait_until(lambda: not app._intent_in_flight)
                 assert store.state().next_command_sequence == 3
                 assert _turn_status(controller) == "waiting_input"
 
                 await pilot.press("ctrl+u")
-                await _wait_until(lambda: isinstance(app.screen, QuestionScreen))
+                await wait_until(lambda: isinstance(app.screen, QuestionScreen))
                 question = app.screen
                 assert isinstance(question, QuestionScreen)
                 question.query_one("#question-answer", Input).value = "2"
                 await pilot.press("enter")
-                await _wait_until(lambda: _turn_status(controller) == "completed")
+                await wait_until(lambda: _turn_status(controller) == "completed")
                 assert store.state().next_command_sequence == 4
 
 
@@ -428,36 +423,36 @@ async def test_product_app_steers_then_explicitly_cancels_active_turn(tmp_path: 
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                await wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 composer.focus()
                 await pilot.press("s", "l", "o", "w", "enter")
-                await _wait_until(
+                await wait_until(
                     lambda: (
                         _turn_status(controller)
                         in {"accepted", "preparing_context", "calling_model"}
                     )
                 )
                 await pilot.press("ctrl+s")
-                await _wait_until(lambda: isinstance(app.screen, SteerScreen))
+                await wait_until(lambda: isinstance(app.screen, SteerScreen))
                 await pilot.press("escape")
-                await _wait_until(lambda: not isinstance(app.screen, SteerScreen))
-                await _wait_until(lambda: not app._intent_in_flight)
+                await wait_until(lambda: not isinstance(app.screen, SteerScreen))
+                await wait_until(lambda: not app._intent_in_flight)
                 assert store.state().next_command_sequence == 3
 
                 await pilot.press("ctrl+s")
-                await _wait_until(lambda: isinstance(app.screen, SteerScreen))
+                await wait_until(lambda: isinstance(app.screen, SteerScreen))
                 steer = app.screen
                 assert isinstance(steer, SteerScreen)
                 steer.query_one("#steer-text", Input).value = "先运行测试"
                 await pilot.press("enter")
-                await _wait_until(lambda: store.state().next_command_sequence == 4)
-                await _wait_until(lambda: not app._intent_in_flight)
+                await wait_until(lambda: store.state().next_command_sequence == 4)
+                await wait_until(lambda: not app._intent_in_flight)
                 await pilot.press("ctrl+x")
-                await _wait_until(lambda: _turn_status(controller) == "cancelled")
+                await wait_until(lambda: _turn_status(controller) == "cancelled")
                 assert store.state().next_command_sequence == 5
 
 
@@ -491,29 +486,29 @@ async def test_product_app_rejects_steer_from_stale_modal_without_command(tmp_pa
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+                await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
-                await _wait_until(lambda: controller.state.selected_thread_id is not None)
+                await wait_until(lambda: controller.state.selected_thread_id is not None)
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 composer.focus()
                 await pilot.press("s", "l", "o", "w", "enter")
-                await _wait_until(
+                await wait_until(
                     lambda: active_turn_control(controller.state.thread_view) is not None
                 )
                 control = active_turn_control(controller.state.thread_view)
                 assert control is not None
 
                 await pilot.press("ctrl+s")
-                await _wait_until(lambda: isinstance(app.screen, SteerScreen))
+                await wait_until(lambda: isinstance(app.screen, SteerScreen))
                 await runtime.cancel(control.binding.thread_id, control.binding.turn_id)
-                await _wait_until(lambda: _turn_status(controller) == "cancelled")
+                await wait_until(lambda: _turn_status(controller) == "cancelled")
                 screen = app.screen
                 assert isinstance(screen, SteerScreen)
                 screen.query_one("#steer-text", Input).value = "已经过期的补充输入"
                 await pilot.press("enter")
-                await _wait_until(lambda: not isinstance(app.screen, SteerScreen))
-                await _wait_until(lambda: not app._intent_in_flight)
+                await wait_until(lambda: not isinstance(app.screen, SteerScreen))
+                await wait_until(lambda: not app._intent_in_flight)
 
                 assert store.state().next_command_sequence == 3
                 assert "turn_control_stale" in str(app.query_one("#status", Static).content)

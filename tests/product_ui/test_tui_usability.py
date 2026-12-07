@@ -43,7 +43,8 @@ from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from tests.agent.helpers import RecordingTools, answer, tool_step
-from tests.product_ui.test_app_interactions import _click_when_ready, _turn_status, _wait_until
+from tests.helpers import wait_until
+from tests.product_ui.test_app_interactions import _click_when_ready, _turn_status
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -76,24 +77,24 @@ async def test_a_new_approval_opens_by_itself_once(
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 assert not app.check_action("approval", ())
                 assert not app.check_action("cancel_turn", ())
                 await pilot.press("r", "e", "a", "d", "enter")
-                await _wait_until(lambda: _turn_status(controller) == "waiting_approval")
+                await wait_until(lambda: _turn_status(controller) == "waiting_approval")
                 # 不按任何键，审批窗口自己弹出。
-                await _wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
                 await pilot.press("escape")
-                await _wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
                 await pilot.pause(0.6)
                 # 选了暂不处理后不再反复弹出；Ctrl+A仍可打开。
                 assert not isinstance(app.screen, ApprovalScreen)
                 assert app.check_action("approval", ())
                 await pilot.press("ctrl+a")
-                await _wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
                 await _click_when_ready(pilot, "#approval-approve")
-                await _wait_until(lambda: _turn_status(controller) == "completed")
-                await _wait_until(lambda: not app.check_action("approval", ()))
+                await wait_until(lambda: _turn_status(controller) == "completed")
+                await wait_until(lambda: not app.check_action("approval", ()))
                 assert len(tools.calls) == 1
 
 
@@ -106,6 +107,11 @@ def _thread() -> ThreadView:
         created_at=NOW,
         updated_at=NOW,
     )
+
+
+def _text_of(log: RichLog) -> str:
+    """对话区已写入的全部文字。"""
+    return "\n".join(line.text for line in log.lines)
 
 
 def _text(kind: str, text: str, *, final: bool = True) -> ProjectedItem:
@@ -141,7 +147,7 @@ async def test_settled_lines_are_appended_without_redrawing_history() -> None:
     )
     app: App[None] = App()
     widget = ProductMainView()
-    async with app.run_test(size=(120, 30)) as pilot:
+    async with app.run_test(size=(120, 30)):
         await app.mount(widget)
         log = app.query_one("#transcript", RichLog)
         pane = widget.query_one(TranscriptPane)
@@ -166,16 +172,14 @@ async def test_settled_lines_are_appended_without_redrawing_history() -> None:
         log.clear = counting_clear  # type: ignore[method-assign]
         pane.show = tracking_show  # type: ignore[method-assign]
         assert await widget.render_state(_state(first, 1))
-        await pilot.pause()
-        rendered = "\n".join(line.text for line in log.lines)
+        await wait_until(lambda: "完成" in _text_of(log))
         # Agent回复按Markdown排版，不显示星号。
-        assert "完成" in rendered and "**" not in rendered
+        assert "**" not in _text_of(log)
         second = replace(first, items=(*first.items, _text("user_message", "再跑一次测试")))
         assert await widget.render_state(_state(second, 2))
-        await pilot.pause()
+        await wait_until(lambda: "再跑一次测试" in _text_of(log))
         # 只有首次显示该会话时整体绘制；追加一行不重绘历史。
         assert redraws == [2]
-        assert "再跑一次测试" in "\n".join(line.text for line in log.lines)
 
 
 async def test_unsettled_lines_stay_in_the_live_area() -> None:
@@ -190,12 +194,12 @@ async def test_unsettled_lines_stay_in_the_live_area() -> None:
     )
     app: App[None] = App()
     widget = ProductMainView()
-    async with app.run_test(size=(120, 30)) as pilot:
+    async with app.run_test(size=(120, 30)):
         await app.mount(widget)
         assert await widget.render_state(_state(view, 1))
-        await pilot.pause()
-        history = "\n".join(line.text for line in app.query_one("#transcript", RichLog).lines)
-        assert "检查项目" in history and "处理中" not in history
+        transcript = app.query_one("#transcript", RichLog)
+        await wait_until(lambda: "检查项目" in _text_of(transcript))
+        assert "处理中" not in _text_of(transcript)
         console = Console(width=120, record=True)
         console.print(app.query_one("#live", Static).content)
         assert "处理中" in console.export_text()
@@ -277,11 +281,11 @@ async def test_ctrl_q_really_exits(tmp_path: Path) -> None:
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
                 composer = app.query_one("#composer", Input)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 try:
                     async with asyncio.timeout(5):
                         await pilot.press("ctrl+q")
-                        await _wait_until(lambda: not app.is_running)
+                        await wait_until(lambda: not app.is_running)
                     stuck = False
                 except TimeoutError:
                     # 让测试自身能结束再报告失败，避免回归时整个CI卡住。

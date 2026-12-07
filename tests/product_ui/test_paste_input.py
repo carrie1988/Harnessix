@@ -29,7 +29,7 @@ from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
 from harnessix.thread.models import TextContent
 from tests.agent.helpers import answer
-from tests.product_ui.test_app_interactions import _wait_until
+from tests.helpers import wait_until
 
 ISSUE = "HARNESSIX-FIRST-LINE\r\nHARNESSIX-SECOND-LINE\r\nHARNESSIX-THIRD-LINE"
 EXPECTED = "HARNESSIX-FIRST-LINE\nHARNESSIX-SECOND-LINE\nHARNESSIX-THIRD-LINE"
@@ -97,13 +97,13 @@ async def test_the_task_box_sends_the_whole_paste_to_the_agent(tmp_path: Path) -
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(120, 30)) as pilot:
                 composer = app.query_one("#composer", PasteAwareInput)
-                await _wait_until(lambda: not composer.disabled)
+                await wait_until(lambda: not composer.disabled)
                 composer.focus()
                 await _paste(pilot, composer, ISSUE)
                 assert composer.value == "[粘贴的文本 #1：3 行]"
                 await pilot.press("enter")
-                await _wait_until(lambda: bool(provider.requests))
-                await _wait_until(lambda: composer.value == "")
+                await wait_until(lambda: bool(provider.requests))
+                await wait_until(lambda: composer.value == "")
     sent = [
         part.content.text
         for part in provider.requests[0].history

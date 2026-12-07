@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -32,6 +31,7 @@ from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sdk import InProcessAgentTransport
 from harnessix.session.sqlite import SQLiteSessionStore
+from tests.helpers import wait_until
 
 
 @dataclass(slots=True)
@@ -182,21 +182,15 @@ async def test_only_reconnect_is_accepted_before_the_first_successful_start(
         await controller.close(deadline_seconds=5)
 
 
-async def _wait_until(predicate: Callable[[], bool], *, timeout_seconds: float = 10) -> None:
-    async with asyncio.timeout(timeout_seconds):
-        while not predicate():  # noqa: ASYNC110 - Textual视图没有可订阅完成事件
-            await asyncio.sleep(0.02)
-
-
 async def test_ctrl_r_in_the_real_app_recovers_from_a_failed_start(tmp_path: Path) -> None:
     faults = _Faults(failed_starts=1)
     async with _product(tmp_path, faults) as (workspace, make):
         controller = make()
         app = ProductApp(controller, StartRequest(workspace=str(workspace)))
         async with app.run_test(size=(100, 30)) as pilot:
-            await _wait_until(lambda: controller.state.phase is ControllerPhase.BROKEN)
+            await wait_until(lambda: controller.state.phase is ControllerPhase.BROKEN)
             await pilot.press("ctrl+r")
-            await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+            await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
             assert app._main_view.error_code is None
 
 
@@ -207,7 +201,7 @@ async def test_f1_explains_the_error_on_screen_not_an_old_one(tmp_path: Path) ->
         controller = make()
         app = ProductApp(controller, StartRequest(workspace=str(workspace)))
         async with app.run_test(size=(100, 30)) as pilot:
-            await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
+            await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
             await app._dispatch(CreateThreadIntent())
             first = controller.state.selected_thread_id
             await app._dispatch(CreateThreadIntent())
@@ -217,17 +211,17 @@ async def test_f1_explains_the_error_on_screen_not_an_old_one(tmp_path: Path) ->
             faults.unreadable_thread = first
             await app._dispatch(SelectThreadIntent(first))
             await pilot.press("f1")
-            await _wait_until(lambda: isinstance(app.screen, HelpScreen))
+            await wait_until(lambda: isinstance(app.screen, HelpScreen))
             shown = app.screen
             assert isinstance(shown, HelpScreen) and shown.help_item is not None
             await pilot.press("escape")
-            await _wait_until(lambda: not isinstance(app.screen, HelpScreen))
+            await wait_until(lambda: not isinstance(app.screen, HelpScreen))
 
             # 换到能打开的会话后，屏幕上已没有错误：F1显示使用说明。
             await app._dispatch(SelectThreadIntent(second))
             assert controller.state.last_notice is None
             await pilot.press("f1")
-            await _wait_until(lambda: isinstance(app.screen, HelpScreen))
+            await wait_until(lambda: isinstance(app.screen, HelpScreen))
             shown = app.screen
             assert isinstance(shown, HelpScreen) and shown.help_item is None
             await pilot.press("escape")

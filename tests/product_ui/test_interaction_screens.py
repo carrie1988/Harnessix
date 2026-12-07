@@ -24,6 +24,7 @@ from harnessix.product_ui.interactions import (
     QuestionBinding,
     TurnBinding,
 )
+from tests.helpers import wait_until
 
 
 def _approval_review(status: ApprovalEvidenceStatus, text: str = "") -> ApprovalReview:
@@ -79,8 +80,13 @@ async def test_approval_screen_shows_a_readable_diff_and_enter_approves() -> Non
         await app.push_screen(screen, callback=results.append)
         await pilot.pause()
         log = screen.query_one("#approval-evidence", RichLog)
-        shown = "\n".join(line.text for line in log.lines)
-        assert "+    return len(text.split())" in shown and "record_type" not in shown
+
+        def shown() -> str:
+            return "\n".join(line.text for line in log.lines)
+
+        # 控件尺寸确定前RichLog推迟写入；慢机器上只等一次pause读到的是空的。
+        await wait_until(lambda: "+    return len(text.split())" in shown())
+        assert "record_type" not in shown()
         assert screen.query_one("#approval-approve", Button).has_focus
         await pilot.press("enter")
         await pilot.pause()
@@ -188,7 +194,7 @@ async def test_a_long_diff_opens_at_its_start_and_pages_without_leaving_the_butt
         await pilot.pause()
         log = screen.query_one("#approval-evidence", RichLog)
         approve = screen.query_one("#approval-approve", Button)
-        assert log.virtual_size.height > log.size.height
+        await wait_until(lambda: log.virtual_size.height > log.size.height > 0)
         # 打开时停在开头：用户先看到文件清单和第一个文件，而不是最后一个文件的末尾。
         assert log.scroll_y == 0
         first_page = [line.text for line in log.lines[: log.size.height]]
