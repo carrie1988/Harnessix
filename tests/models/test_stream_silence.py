@@ -26,6 +26,9 @@ from tests.models import anthropic_wire, wire
 
 IDLE = 0.1
 LONG_PAUSE = 0.4
+# 心跳用例的读取期限：仍短于整段静默（LONG_PAUSE），但比心跳间隔（LONG_PAUSE / 8）宽出150毫秒，
+# CI并行跑测试时事件循环被推迟几十毫秒也不会误判为静默。
+HEARTBEAT_IDLE = 0.2
 KEY = "fixture-SILENCE-KEY"
 
 Paced = list[tuple[float, bytes]]
@@ -167,7 +170,7 @@ async def test_silence_before_any_tool_call_is_still_a_read_timeout(kind: str) -
 @ADAPTERS
 async def test_any_bytes_count_as_activity_before_a_tool_call(kind: str) -> None:
     """心跳与SSE注释也是到达的字节：间隔短于读取期限就不算静默（与HTTP读取期限相同）。"""
-    events, requests = await _run(kind, _parts(kind, beats=8), io_timeout_seconds=IDLE)
+    events, requests = await _run(kind, _parts(kind, beats=8), io_timeout_seconds=HEARTBEAT_IDLE)
     assert requests == 1
     assert [e for e in events if isinstance(e, ToolCallCompleted)]
 

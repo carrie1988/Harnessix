@@ -130,7 +130,7 @@ async def test_an_append_that_rolls_back_is_never_prefilled(tmp_path):
     await store.initialize()
     tid = uuid4()
     created = await store.append(
-        tid, [EventDraft(payload=ThreadCreated(workspace="/w"))], expected_sequence=0
+        tid, [EventDraft(payload=ThreadCreated(workspace=tmp_path.as_posix()))], expected_sequence=0
     )
     start = TurnStarted(request_id="fixture", request_fingerprint="1" * 64, budget=Budget())
     drafts = [EventDraft(turn_id=uuid4(), payload=start)]
