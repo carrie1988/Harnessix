@@ -55,6 +55,9 @@ from harnessix.product_state.state_owner.owner import (
 )
 from harnessix.session.maintenance_io import MaintenanceIOControl, run_maintenance_io
 
+# 未归类的备份失败（IO、SQLite、校验异常）给用户看的说明，错误码是`product_backup_invalid`。
+_BACKUP_FAILED_MESSAGE = "产品备份操作失败，未获得完整可信备份"
+
 
 @contextmanager
 def _backup_errors() -> Iterator[None]:
@@ -72,9 +75,7 @@ def _backup_errors() -> Iterator[None]:
     except KernelError:
         raise
     except (OSError, sqlite3.Error, ValidationError, ValueError, RuntimeError):
-        raise KernelError(
-            "product_backup_invalid", "产品备份操作失败，未获得完整可信备份"
-        ) from None
+        raise KernelError("product_backup_invalid", _BACKUP_FAILED_MESSAGE) from None
 
 
 def _paths(source: PrivateStateTree, control: MaintenanceIOControl) -> tuple[str, ...]:
@@ -329,7 +330,8 @@ def _backup(
     5. 把回执写入状态Owner锚点目录，触发`backup.after_receipt`；
     6. 把临时目录不可覆盖地改名为目标，触发`backup.after_publish`。
     第 6 步完成之前失败时，只要临时目录仍在原位置（目录身份不变），就删除它和已写的回执；临时目录
-    已不在原位置时（改名可能已经提交）什么都不删，回执留作只读验真。
+    已不在原位置时（改名可能已经提交）什么都不删，回执留作只读验真。临时目录删不掉时仍报原来的
+    失败原因，并写明要手动删除的目录（`_cleanup_after_failure`）。
 
     Args:
         owner: 已取得的状态目录Owner。
@@ -381,9 +383,10 @@ def _backup(
         published = True
         fault("backup.after_publish")
         return manifest
-    finally:
+    except BaseException as error:
         if not published:
-            _cleanup_unpublished_candidate(owner, temporary, temporary_identity, receipt_name)
+            _cleanup_after_failure(owner, temporary, temporary_identity, receipt_name, error)
+        raise
 
 
 def _copy_state_files(
@@ -459,6 +462,44 @@ def _backup_receipt(manifest: ProductStateBackupManifest, body: bytes) -> Produc
         store_id=manifest.store_id,
         key_id=manifest.key_id,
     )
+
+
+def _cleanup_after_failure(
+    owner: ProductStateOwner,
+    temporary: Path,
+    identity: tuple[int, int],
+    receipt_name: str | None,
+    error: BaseException,
+) -> None:
+    """备份失败后清理临时目录与回执；清理本身失败时不让它盖掉原来的失败原因。
+
+    临时目录里是一份完整的产品状态（包括会话认证数据）。删不掉时（例如Windows上文件正被其他程序
+    占用）必须让用户知道它在哪里，而不是悄悄留下。
+
+    Args:
+        owner: 状态目录Owner，提供锚点目录。
+        temporary: 临时目录的路径。
+        identity: 创建临时目录时记下的（设备号，inode）。
+        receipt_name: 已写入锚点的回执文件名；None表示还没写回执。
+        error: 导致备份失败的原错误。
+
+    Raises:
+        KernelError: 清理失败时抛出。错误码与是否可重试沿用原错误（原错误不是`KernelError`时
+            为`product_backup_invalid`），消息在原来的说明之后写明临时目录的路径，请用户手动删除。
+    """
+    try:
+        _cleanup_unpublished_candidate(owner, temporary, identity, receipt_name)
+    except OSError:
+        if isinstance(error, KernelError):
+            code, message, retryable = error.code, error.message, error.retryable
+        else:
+            code, message, retryable = "product_backup_invalid", _BACKUP_FAILED_MESSAGE, False
+        raise KernelError(
+            code,
+            f"{message}；临时目录 {temporary} 没能删除，里面是一份完整的产品状态"
+            "（包括会话认证数据），请手动删除",
+            retryable=retryable,
+        ) from None
 
 
 def _cleanup_unpublished_candidate(

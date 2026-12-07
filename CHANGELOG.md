@@ -13,7 +13,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 
 ### 修复
 
-- Windows 上，`harnessix state backup` 发现状态不完整而放弃备份时（例如某条修改记录引用的文件已丢失），会在备份目标旁边留下一个名为 `.<备份目录名>.backup-<随机编号>` 的隐藏目录，里面是一份完整的状态副本，包括会话认证数据；报出的错误也只是笼统的“产品备份操作失败，未获得完整可信备份”（`product_backup_invalid`），看不出真正的原因。现在这份临时副本会被删除，错误写明核验失败的原因。如果你以前在 Windows 上遇到过备份失败，请到备份目标所在的目录里删除这类隐藏目录。macOS 和 Linux 上临时副本本来就会被删除，不受影响
+- Windows 上，`harnessix state backup` 发现状态不完整而放弃备份时（例如某条修改记录引用的文件已丢失），会在备份目标旁边留下一个名为 `.<备份目录名>.backup-<随机编号>` 的隐藏目录，里面是一份完整的状态副本，包括会话认证数据；报出的错误也只是笼统的“产品备份操作失败，未获得完整可信备份”（`product_backup_invalid`），看不出真正的原因。现在这份临时副本会被删除，错误写明核验失败的原因；万一临时副本仍然删不掉（例如文件正被杀毒软件占用），错误在原因之后写出它的路径，请手动删除。三个平台都是这样。如果你以前在 Windows 上遇到过备份失败，请到备份目标所在的目录里删除这类隐藏目录。macOS 和 Linux 上临时副本本来就会被删除，不受影响
 - 在 Linux 上，仓库的 `.harnessix` 目录里只要有 `.env`、`.env.*` 文件（例如仓库 Skill 自带的 `.env.example`），沙箱内的每条命令都会启动失败，报 `bwrap: Can't mkdir parents for …/.env: Read-only file system`，Agent 只能改用需要逐条审批、没有沙箱保护的命令。现在这类文件不再单独遮盖：整个 `.harnessix` 在沙箱内本来就不可读，文件内容仍然读不到，命令照常在沙箱内运行。只影响 Linux：macOS 的沙箱按规则拒读，不受影响；Windows 没有沙箱
 - 文件开头带 UTF-8 BOM 的 `SKILL.md` 现在可以正常使用。此前这样的文件以 `skill_frontmatter_missing` 被拒，而它在编辑器里看起来完全正常；Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` 和记事本写出的文件都带 BOM。三个平台相同
 - Skill 的文件名写成 `skill.md` 这类只有大小写不同的形式时，`harnessix skills list` 现在提示“文件名必须是大写的 SKILL.md，请把这个文件改名”。此前在 macOS 和 Linux 上这样的文件被无声忽略，在 Windows 上报的是 `skill_manifest_invalid`，看不出是文件名的问题。三个平台相同

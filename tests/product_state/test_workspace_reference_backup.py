@@ -294,6 +294,40 @@ async def test_plan_blob_damage_never_publishes_backup(reference_state, tmp_path
         assert not blob.exists()
 
 
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [("validation", "delivery_store_corrupt"), ("io", "product_backup_invalid")],
+)
+async def test_cleanup_failure_keeps_the_reason_and_names_the_leftover(
+    reference_state, tmp_path, monkeypatch, failure, code
+):
+    """临时目录删不掉时（如Windows上文件被其他程序占用）照报原来的失败原因，并写明要手动删除的目录。"""
+    root, records = reference_state
+    fault = None
+    if failure == "validation":
+        (root / _historical_plan_path(root, records[0])).unlink()
+    else:
+
+        def fault(point):
+            if point == "backup.after_quiet":
+                raise OSError("磁盘已满")
+
+    def locked(path, *args, **kwargs):
+        raise PermissionError(32, "另一个程序正在使用此文件", str(path))
+
+    destination = tmp_path / "out" / "backup"
+    destination.parent.mkdir()
+    monkeypatch.setattr("shutil.rmtree", locked)
+    with pytest.raises(KernelError) as error:
+        await backup_product_state(root, destination, fault=fault)
+    monkeypatch.undo()
+    (leftover,) = destination.parent.glob(".backup.backup-*")
+    assert error.value.code == code
+    assert leftover.name in error.value.message
+    assert "请手动删除" in error.value.message
+    assert not destination.exists()
+
+
 def _reference_path(root, records, location):
     """返回第一笔事务在`location`处引用的Blob（树内相对路径）。"""
     if location == "history-only":
