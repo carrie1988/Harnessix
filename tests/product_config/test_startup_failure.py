@@ -143,3 +143,14 @@ def test_the_cleanup_command_is_quoted_for_the_platform_shell(
         workspace, Path("/state/abc"), explicit_state_directory=False
     )
     assert "--state-directory" not in default and default.endswith("--confirm abc")
+
+
+def test_non_private_state_directory_says_it_was_probably_copied_and_how_to_continue() -> None:
+    """状态目录不是私有目录（常见于复制过来的目录）时，说明原因和两种改法，不再只说“不可写”。"""
+    text = startup_failure_text(
+        _report(_check("state_not_private", "use_private_state_directory", category="state")),
+        None,
+    )
+    assert text.startswith("Harnessix 无法启动：状态目录不是 Harnessix 的私有目录。")
+    assert "复制" in text and "原来的状态目录" in text and "--state-directory" in text
+    assert "state_not_private" not in text

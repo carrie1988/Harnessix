@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import shutil
 import sqlite3
 from collections.abc import Callable
@@ -399,11 +400,18 @@ def test_preflight_advises_configure_for_another_config_version(
 
 
 async def test_copied_old_state_directory_is_refused_identically(product_state, tmp_path) -> None:
+    """复制过来的旧数据同样被拒绝。
+
+    Windows上复制得到的目录沿用新位置上级目录的权限，服务端先以权限不符拒绝（`product_state_invalid`）；
+    用户入口的启动预检在此之前就说明它不是私有目录（`product_state_private`，见
+    tests/product_runtime/test_preflight.py）。
+    """
     root, serve = product_state
     copy = tmp_path / "copied" / "runtime"
     shutil.copytree(root, copy)
     action_audit_v1(copy)
     with pytest.raises(KernelError) as refused:
         await serve(copy)
-    assert refused.value.code == "product_state_version_unsupported"
+    expected = "product_state_invalid" if os.name == "nt" else "product_state_version_unsupported"
+    assert refused.value.code == expected
     assert find_old_state_format(root) is None

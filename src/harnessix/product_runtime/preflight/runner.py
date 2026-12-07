@@ -27,6 +27,7 @@ from harnessix.product_runtime.preflight.environment import (
     inspect_environment,
 )
 from harnessix.product_runtime.preflight.state_format import check_state_format
+from harnessix.product_runtime.preflight.state_privacy import check_state_privacy
 from harnessix.product_runtime.preflight.support import (
     MonotonicClock,
     PreflightRecorder,
@@ -138,6 +139,7 @@ def run_product_preflight(
         dependency_finder=dependency_finder,
         recorder=recorder,
     )
+    check_state_privacy(request.state_directory, request.store_directory, recorder)
     check_state_format(request.store_directory, recorder)
     return _build_preflight_report(request, platform, configuration, actions, recorder.ordered())
 

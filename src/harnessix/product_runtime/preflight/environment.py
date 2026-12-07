@@ -65,8 +65,8 @@ def _state_layout(path: Path, workspace: Path) -> None:
     """核对状态目录的位置可用；只读检查，不创建目录。
 
     状态目录与Workspace不能互相包含（按字面路径和解析后的真实路径各比一次）；从它向上
-    第一个已存在的祖先必须是真实目录，不是链接或Junction；状态目录自身已存在时，POSIX上
-    还必须属于当前用户且权限为0700。
+    第一个已存在的祖先必须是真实目录，不是链接或Junction。目录的所有者与权限由
+    `preflight.state_privacy.check_state_privacy`另行检查。
 
     Args:
         path: 产品状态目录，可以尚不存在。
@@ -88,8 +88,6 @@ def _state_layout(path: Path, workspace: Path) -> None:
         resolved = existing.resolve(strict=True).joinpath(*reversed(missing))
         if _overlaps(resolved, workspace):
             raise KernelError("product_state_overlap", "产品状态目录不能与Workspace互相包含")
-        if not missing and not _is_owner_private_directory(existing_stat):
-            raise OSError
     except KernelError:
         raise
     except (OSError, RuntimeError):
@@ -117,20 +115,6 @@ def _nearest_existing_ancestor(candidate: Path) -> tuple[Path, list[str]]:
         missing.append(current.name)
         current = current.parent
     return current, missing
-
-
-def _is_owner_private_directory(directory_stat: os.stat_result) -> bool:
-    """判断已存在的状态目录是否私有：POSIX上须属于当前用户且权限恰为`0700`；其他平台不检查。
-
-    Args:
-        directory_stat: 状态目录的`lstat`结果。
-
-    Returns:
-        POSIX上属主是当前用户且权限位恰为`0700`时为真；非POSIX平台总为真。
-    """
-    if os.name != "posix":
-        return True
-    return directory_stat.st_uid == os.getuid() and stat.S_IMODE(directory_stat.st_mode) == 0o700
 
 
 def validate_windows_git(path: Path) -> None:

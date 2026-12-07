@@ -131,7 +131,7 @@ flowchart TB
 |---|---|
 | [`cli.py`](../../src/harnessix/product_runtime/cli.py) | `config_main`与`agent_server_main`：解析参数、调用应用服务、统一输出与错误脱敏，不承载领域规则 |
 | [`server.py`](../../src/harnessix/product_runtime/server.py) | `run_product_stdio`：预检、路径隔离、持锁、装配全部组件、切换活动指针并运行stdio |
-| [`preflight/`](../../src/harnessix/product_runtime/preflight/__init__.py) | 启动前检查与`doctor`：[`runner.py`](../../src/harnessix/product_runtime/preflight/runner.py)编排，[`configuration.py`](../../src/harnessix/product_runtime/preflight/configuration.py)、[`actions.py`](../../src/harnessix/product_runtime/preflight/actions.py)、[`environment.py`](../../src/harnessix/product_runtime/preflight/environment.py)、[`state_format.py`](../../src/harnessix/product_runtime/preflight/state_format.py)各查一类事实，[`support.py`](../../src/harnessix/product_runtime/preflight/support.py)提供耗时记录与路径脱敏 |
+| [`preflight/`](../../src/harnessix/product_runtime/preflight/__init__.py) | 启动前检查与`doctor`：[`runner.py`](../../src/harnessix/product_runtime/preflight/runner.py)编排，[`configuration.py`](../../src/harnessix/product_runtime/preflight/configuration.py)、[`actions.py`](../../src/harnessix/product_runtime/preflight/actions.py)、[`environment.py`](../../src/harnessix/product_runtime/preflight/environment.py)、[`state_format.py`](../../src/harnessix/product_runtime/preflight/state_format.py)、[`state_privacy.py`](../../src/harnessix/product_runtime/preflight/state_privacy.py)各查一类事实，[`support.py`](../../src/harnessix/product_runtime/preflight/support.py)提供耗时记录与路径脱敏 |
 | [`provider_bundle.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `select_profile`、`diagnose_configuration`、`environment_secret_provider`、`build_provider_bundle`与`SafeFallbackProvider` |
 | [`agent_context.py`](../../src/harnessix/product_runtime/agent_context.py)、[`context_budget.py`](../../src/harnessix/product_runtime/context_budget.py) | 共享指令、动态Context来源与持久压缩策略；Context输入上限与压缩阈值换算 |
 | [`model_identity.py`](../../src/harnessix/product_runtime/model_identity.py)、[`working_habits.py`](../../src/harnessix/product_runtime/working_habits.py) | 按配置告诉模型它是谁；默认工作习惯片段 |
@@ -273,6 +273,7 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 3 | 2026-12-07 | 启动预检新增必需项`product_state_private`，状态目录与Store目录的所有者和权限从`product_state_layout`移入，Windows上也核对Store目录的私有ACL（[变更设计](../changes/state-directory-privacy-preflight.md)） |
 | 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_runtime/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：`server`、`cli`、`preflight`、`agent_context`、`context_budget`、`model_identity`、`working_habits`、`coding_tool_view`、`command_ledger`、`wrap_up`原名移入，`runtime`改名`provider_bundle`；`ProductPreflightRequest`与`run_product_preflight`改由本包导出；专题设计与增量记录由Product Config模块设计移入 |
 
@@ -361,6 +362,12 @@ Workspace必须已存在且是目录，并解析为真实路径。Application Se
 
 已有State必须是非链接目录；POSIX要求当前UID且无组/其他权限。创建路径使用0700并在最终Root检查。配置文件可以位于
 State目录内，当前代码只禁止其位于Workspace。
+
+启动预检用同一规则提前只读核对（[`preflight/state_privacy.py`](../../src/harnessix/product_runtime/preflight/state_privacy.py)，
+必需项`product_state_private`）：已存在的状态目录（POSIX上0700）与其下的Store目录（POSIX上无组/其他权限，Windows上
+由`verify_private_state_directory`核对受保护、向下继承的私有ACL）不符合时记为`product_state_not_private`，修复标识
+`use_private_state_directory`。此前Windows上复制过来的状态目录预检通过，到这里才被拒绝，`exec`只报`server_closed`
+（[变更设计](../changes/state-directory-privacy-preflight.md)）。`product_state_layout`只管位置、重叠与链接。
 
 #### Git可执行文件
 

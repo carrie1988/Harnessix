@@ -339,8 +339,74 @@ def test_existing_state_directory_must_remain_private(
         environment=_ENVIRONMENT,
     )
 
-    state = _checks(report)["product_state_layout"]
-    assert state.status == "failed" and state.code == "product_state_invalid"
+    checks = _checks(report)
+    assert checks["product_state_layout"].status == "passed"
+    privacy = checks["product_state_private"]
+    assert (privacy.status, privacy.code, privacy.remediation_id) == (
+        "failed",
+        "product_state_not_private",
+        "use_private_state_directory",
+    )
+
+
+def test_existing_store_directory_must_remain_private(
+    tmp_path: Path,
+    config: ProductConfigV2,
+) -> None:
+    """状态目录下的Store目录（runtime）按Agent Server打开时的规则检查，不等到服务端启动才失败。"""
+    if os.name != "posix":
+        pytest.skip("POSIX私有目录权限语义")
+    path = write_config(tmp_path / "config.json", config)
+    request = _request(tmp_path, path)
+    request = replace(request, store_directory=request.state_directory / "runtime")
+    request.state_directory.mkdir(mode=0o700)
+    request.store_directory.mkdir(mode=0o700)
+    request.store_directory.chmod(0o750)
+
+    report = run_product_preflight(
+        request, dependency_finder=_dependencies, environment=_ENVIRONMENT
+    )
+
+    privacy = _checks(report)["product_state_private"]
+    assert (privacy.status, privacy.code) == ("failed", "product_state_not_private")
+    request.store_directory.chmod(0o700)
+    report = run_product_preflight(
+        request, dependency_finder=_dependencies, environment=_ENVIRONMENT
+    )
+    assert _checks(report)["product_state_private"].status == "passed"
+
+
+def test_copied_state_directory_is_explained_before_start_on_windows(
+    tmp_path: Path,
+    config: ProductConfigV2,
+) -> None:
+    """Windows上复制过来的状态目录继承上级目录的权限：预检就报告，而不是到Agent Server里才失败。"""
+    if os.name != "nt":
+        pytest.skip("Windows私有ACL语义")
+    from harnessix.product_runtime.server import _private_root
+
+    path = write_config(tmp_path / "config.json", config)
+    original = replace(_request(tmp_path, path), store_directory=tmp_path / "state" / "runtime")
+    _private_root(original.store_directory)
+    report = run_product_preflight(
+        original, dependency_finder=_dependencies, environment=_ENVIRONMENT
+    )
+    assert _checks(report)["product_state_private"].status == "passed"
+
+    copied_root = tmp_path / "copied-state"
+    shutil.copytree(original.state_directory, copied_root)
+    copied = replace(original, state_directory=copied_root, store_directory=copied_root / "runtime")
+    report = run_product_preflight(
+        copied, dependency_finder=_dependencies, environment=_ENVIRONMENT
+    )
+
+    privacy = _checks(report)["product_state_private"]
+    assert (privacy.status, privacy.code, privacy.remediation_id) == (
+        "failed",
+        "product_state_not_private",
+        "use_private_state_directory",
+    )
+    assert not report.ready
 
 
 def test_tui_and_git_requirement_semantics(

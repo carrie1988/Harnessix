@@ -1351,6 +1351,9 @@ WindowsWorkspaceRoot父链及叶句柄，不引入第二套Win32 API。
 可继承双ACE；非Key子文件采用有限TokenOwner和精确私有继承形态。
 原Key目录/Key仍要求用户Owner、protected、双ACE flags=0，不能使用状态例外。
 既有旧式或公开权限目录只拒绝，不自动修改ACL。原Root锁、SQLite锁、备份清单、来源验真及恢复状态机不变。
+[`verify_private_state_directory`](../../src/harnessix/workspace/windows_private_directory.py)只读核对已有目录，
+与创建后的核对共用`_verify_directory`，供启动预检提前发现复制过来、沿用上级ACL的状态目录
+（[变更设计](../changes/state-directory-privacy-preflight.md)）。
 原生默认SDK验收扩展至完整备份、同机Root恢复及重开读取旧事实；部分断言或本地skip不构成通过。
 
 ## Windows共享原生文件IO归属

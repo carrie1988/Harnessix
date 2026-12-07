@@ -44,6 +44,11 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     ),
     "inspect_workspace": "确认工作区目录存在且可读写，或在命令后指定其他工作区目录",
     "choose_state_directory": "用 --state-directory 指定一个可写的状态目录",
+    "use_private_state_directory": (
+        "这个状态目录的所有者或访问权限不是 Harnessix 设定的，常见原因是目录从别处复制过来"
+        "（复制得到的目录沿用新位置上级目录的权限）。请改用原来的状态目录，"
+        "或者用 --state-directory 指定一个还不存在的新目录，Harnessix 会自动创建"
+    ),
     "export_and_delete_old_state": (
         "这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出，原数据没有被改动。"
         "需要保留时，先用写入它们的旧版本运行 harnessix data export 导出；"

@@ -31,6 +31,7 @@ _TITLES: Final = {
     "install_tui_extra": "缺少终端界面组件",
     "inspect_workspace": "工作区目录不可用",
     "choose_state_directory": "状态目录不可写",
+    "use_private_state_directory": "状态目录不是 Harnessix 的私有目录",
     "export_and_delete_old_state": "状态目录里有旧版本写入的数据",
     "run_outside_sandboxed_parent": "Harnessix 运行在另一个沙箱里",
 }

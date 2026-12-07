@@ -77,6 +77,10 @@ supersedes: []
   [`preflight_text`](../../src/harnessix/product_ui/preflight_text.py)的`install_provider_extra`、`install_tui_extra`说明与
   `cli.py`的`tui_dependency_missing`消息改为“重新安装harnessix”，修复标识与错误码不变。
 
+## 当前增量：状态目录不是私有目录时的启动说明
+
+- 启动预检的`product_state_private`未通过（修复标识`use_private_state_directory`）时，[`startup_failure_text`](../../src/harnessix/product_ui/startup_failure.py)显示标题“状态目录不是 Harnessix 的私有目录”，[`preflight_text`](../../src/harnessix/product_ui/preflight_text.py)的说明写明常见原因（目录从别处复制过来，沿用了新位置上级目录的权限）和改法（改用原来的状态目录，或用`--state-directory`指定一个还不存在的新目录）。此前Windows上没有这条说明，`exec`只报`server_closed`；POSIX上的标题是“状态目录不可写”（[变更设计](../changes/state-directory-privacy-preflight.md)）。
+
 ## 当前增量：旧版本数据的启动说明与清理命令（ADR 0200）
 
 - [`cli._preflight_request`](../../src/harnessix/product_ui/cli.py)让启动预检同时检查状态目录下`runtime`里已有数据的格式。`harnessix code`与`harnessix exec`未通过时，[`startup_failure_text`](../../src/harnessix/product_ui/startup_failure.py)显示标题“状态目录里有旧版本写入的数据”与说明（较早版本写入，当前版本不能读取也不能导出，原数据没有被改动；用旧版本`harnessix data export`导出，再清理或用`--state-directory`换目录），并附一行“清理命令（会删除这个工作区的全部会话数据）：”加上`data_delete_command`拼出的完整命令：Windows按`subprocess.list2cmdline`、其他平台按`shlex.join`加引号，启动时显式给过`--state-directory`就带上它。界面不打开，服务端不启动。配置由其他版本写入时标题为“配置文件来自其他版本的 Harnessix”（修复动作`regenerate_config`）。
