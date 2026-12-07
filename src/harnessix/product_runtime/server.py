@@ -15,7 +15,7 @@ import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Literal
+from typing import BinaryIO, Literal, TypedDict
 
 from harnessix.agent.ports import DirectToolSource
 from harnessix.agent.runtime import AgentRuntime
@@ -81,7 +81,7 @@ from harnessix.product_runtime.wrap_up import WrapUpToolView
 from harnessix.product_state.session_key.binding import open_product_session_binding
 from harnessix.product_state.state_format.inspection import require_current_state_format
 from harnessix.product_state.state_owner.owner import ProductStateOwner, product_state_owner
-from harnessix.protocol.contracts import UnavailableMcpServer
+from harnessix.protocol.contracts import SkippedMcpTool, UnavailableMcpServer
 from harnessix.protocol.requests import SQLiteProtocolRequestStore
 from harnessix.sandbox.contracts import DEFAULT_CONTAINER_WORKSPACE
 from harnessix.secrets.provider import SecretProvider
@@ -625,8 +625,7 @@ async def _serve_product_stdio(
                                 workspace=startup.workspace_root,
                             )
                             server = AgentProtocolServer(
-                                service,
-                                unavailable_mcp_servers=_unavailable_mcp_servers(action_owner),
+                                service, **_mcp_startup_notices(action_owner)
                             )
                             # 启动结束：SIGTERM恢复为直接结束进程，服务期间的行为不变。
                             restore_default_terminate()
@@ -645,22 +644,40 @@ async def _reconcile_windows_git_reads(state_root: Path) -> None:
         await reconcile_windows_git_reads(state_root)
 
 
-def _unavailable_mcp_servers(
-    action_owner: ProductActionRuntimeOwner,
-) -> tuple[UnavailableMcpServer, ...]:
-    """启动时没有连上的MCP Server，按启动顺序，交给握手结果（ADR 0127第2版）。
+class _McpStartupNotices(TypedDict):
+    """握手结果里关于MCP启动的两项说明，键名就是`AgentProtocolServer`的参数名。
+
+    Attributes:
+        unavailable_mcp_servers: 没连上的Server（ADR 0127第2版）。
+        skipped_mcp_tools: 连上的Server因定义不合规而跳过的工具（ADR 0127第3版）。
+    """
+
+    unavailable_mcp_servers: tuple[UnavailableMcpServer, ...]
+    skipped_mcp_tools: tuple[SkippedMcpTool, ...]
+
+
+def _mcp_startup_notices(action_owner: ProductActionRuntimeOwner) -> _McpStartupNotices:
+    """启动时没连上的MCP Server与连上的Server跳过的工具，按启动顺序交给握手结果。
 
     Args:
         action_owner: 本次启动的产品Action运行时，持有MCP连接结果。
 
     Returns:
-        每个没连上的Server一项（名称与错误码），最多64项；没有配置或全部连上时为空。
+        没连上的Server每个一项（名称与错误码），最多64项；跳过的工具每个一项（Server名称、工具
+        名称与错误码），最多256项。没有配置MCP时两项都为空。
     """
     mcp = action_owner.extensions.mcp
     failures = () if mcp is None else mcp.failures
-    return tuple(
-        UnavailableMcpServer(server_id=server_id, reason=reason)
-        for server_id, reason in failures[:64]
+    skipped = () if mcp is None else mcp.skipped
+    return _McpStartupNotices(
+        unavailable_mcp_servers=tuple(
+            UnavailableMcpServer(server_id=server_id, reason=reason)
+            for server_id, reason in failures[:64]
+        ),
+        skipped_mcp_tools=tuple(
+            SkippedMcpTool(server_id=item.server_id, tool=item.name, reason=item.reason)
+            for item in skipped[:256]
+        ),
     )
 
 

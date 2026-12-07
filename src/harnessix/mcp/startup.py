@@ -74,14 +74,15 @@ async def _verify_container_resources(builder: ContainerCommandBuilder) -> None:
     task.result()
 
 
-async def _close_failed_start(stack: AsyncExitStack, target: McpClientTarget) -> bool:
-    """启动失败后的收尾：关闭已进入的上下文并清理目标，返回是否有任何一步失败或超时。
+async def _close_client_and_target(stack: AsyncExitStack, target: McpClientTarget) -> bool:
+    """关闭已进入的Client上下文（结束服务端进程）并清理目标，返回是否有任何一步失败或超时。
 
-    两步各自最多等`DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS`秒；第一步失败不影响第二步执行。
+    启动失败后的收尾与连接的正常关闭共用。两步各自最多等`DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS`秒；
+    第一步失败不影响第二步执行。
 
     Args:
-        stack: 启动时使用的退出栈。
-        target: 启动失败的目标。
+        stack: 连接使用的退出栈，可能还没进入Client上下文。
+        target: 连接的目标。
 
     Returns:
         任何一步抛出异常或超时时返回True，表示无法确认服务端进程已经清理；否则返回False。

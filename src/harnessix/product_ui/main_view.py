@@ -175,7 +175,7 @@ def _status_text(state: ProductControllerState) -> str:
         else f" · {state.last_notice.message}（{state.last_notice.code}）"
     )
     interaction = _interaction_label(state, None if turn is None else turn.status)
-    sandbox += mcp_status_segment(state.unavailable_mcp_servers)
+    sandbox += mcp_status_segment(state.unavailable_mcp_servers, state.skipped_mcp_tools)
     return f"{_activity_text(state)}{sandbox}{usage_text}{interaction}{notice}"
 
 

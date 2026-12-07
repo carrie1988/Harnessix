@@ -312,7 +312,7 @@ class InteractionPresenter:
 
         选条目的顺序：显式给出的错误码（状态栏上正显示的操作错误），否则Controller的最近通知；
         都没有时看当前Turn是否以失败或中断结束（见`current_error_help`）；再没有时说明启动时
-        没连上的MCP Server（`mcp_startup_help`）。
+        没连上的MCP Server与被跳过的MCP工具（`mcp_startup_help`）。
 
         Args:
             code: 状态栏上正显示的错误码（`ProductMainView.error_code`）；None表示没有。
@@ -326,5 +326,5 @@ class InteractionPresenter:
             code if code is not None else notice,
             None if turn is None else turn.status,
             None if turn is None or turn.error is None else turn.error.code,
-        ) or mcp_startup_help(state.unavailable_mcp_servers)
+        ) or mcp_startup_help(state.unavailable_mcp_servers, state.skipped_mcp_tools)
         await self._app.push_screen_wait(HelpScreen(item))

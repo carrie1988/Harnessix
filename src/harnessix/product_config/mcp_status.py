@@ -38,10 +38,15 @@ _PROBLEM_TEXT = {
     "mcp_startup_timeout": "120 秒内没有完成启动（第一次运行 npx、uvx 要先下载包时常见）",
     "mcp_connection_failed": "启动或握手失败（命令报错退出，或输出了不是 MCP 协议的内容）",
     "mcp_catalog_invalid": "返回的工具列表无效（例如名字重复或工具太多）",
-    "mcp_tool_schema_invalid": "有工具的定义没有通过安全检查，整个 Server 没有启用",
+    # 单个工具被跳过的原因（握手结果里的`skipped_mcp_tools`，ADR 0127第3版）；Server的其他工具照常。
+    "mcp_tool_schema_invalid": "参数格式的定义没有通过安全检查",
+    "mcp_tool_definition_invalid": "工具定义不合规（太大，或说明、标注等字段不合规）",
     "mcp_startup_cancelled": "启动被取消",
     "mcp_process_cleanup_failed": "启动失败，进程也没能正常结束",
 }
+# 已信任的Server在会话开始时才启动，doctor与`mcp list`都不试运行；这句话告诉用户结果在哪里看
+# （没连上的Server见ADR 0127第2版，跳过的工具见第3版）。
+MCP_SESSION_NOTICE_HINT = "启动失败或有工具被跳过时，界面底部会提示，按 F1 看原因"
 # 启动提示里最多列出几个Server的名字；更多时以“等”带过，一行放得下。
 _MAX_LISTED_SERVERS = 3
 
@@ -166,10 +171,10 @@ def mcp_doctor_lines(environ: Mapping[str, str], *, home: Path | None = None) ->
     lines = []
     for status in report.servers:
         if status.state == "trusted":
-            # 这里没有试运行它：能不能连上要到会话启动时才知道，失败时界面底部会提示。
+            # 这里没有试运行它：能不能连上、有没有工具被跳过，要到会话启动时才知道。
             lines.append(
                 f"- MCP {status.server_id}：已信任，会话开始时启动"
-                "（这里没有试运行；启动失败时界面底部会提示，按 F1 看原因）"
+                f"（这里没有试运行；{MCP_SESSION_NOTICE_HINT}）"
             )
         elif status.state == "unavailable":
             lines.append(

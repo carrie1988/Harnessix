@@ -46,6 +46,7 @@ from harnessix.protocol.contracts import (
     ProtocolLimits,
     ProtocolModel,
     QuestionRespondParams,
+    SkippedMcpTool,
     ThreadArchiveParams,
     ThreadCreateParams,
     ThreadForkParams,
@@ -169,6 +170,7 @@ class AgentProtocolServer:
         methods: 本连接可以调用的全部方法名，按字典序排列。
         limits: 资源上限；握手前是服务端自己的上限，握手成功后是与客户端协商的生效值。
         unavailable_mcp_servers: 服务进程启动时没有连上的MCP Server，写进握手结果。
+        skipped_mcp_tools: 服务进程启动时连上的MCP Server跳过的工具，写进握手结果。
         state: 连接状态。
         client_instance_id: 握手时客户端给出的身份；握手前为`None`。
         item_deltas_enabled: 客户端是否接收实时增量。
@@ -181,6 +183,7 @@ class AgentProtocolServer:
         *,
         limits: ProtocolLimits | None = None,
         unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = (),
+        skipped_mcp_tools: tuple[SkippedMcpTool, ...] = (),
     ) -> None:
         """创建处于NEW状态的会话。
 
@@ -188,11 +191,13 @@ class AgentProtocolServer:
             service: 应用服务；装配了Artifact读取端口时会多提供`artifact/read`方法。
             limits: 服务端愿意接受的资源上限，省略时用协议默认值。
             unavailable_mcp_servers: 服务进程启动时没有连上的MCP Server，写进握手结果。
+            skipped_mcp_tools: 服务进程启动时连上的MCP Server跳过的工具，写进握手结果。
         """
         self.service = service
         self.methods = _connection_methods(service)
         self.limits = limits or ProtocolLimits()
         self.unavailable_mcp_servers = unavailable_mcp_servers
+        self.skipped_mcp_tools = skipped_mcp_tools
         self.state = ConnectionState.NEW
         self.client_instance_id: UUID | None = None
         self.item_deltas_enabled = False
@@ -302,6 +307,7 @@ class AgentProtocolServer:
                 artifact_pages=self.service.artifact_reader is not None,
                 version=_product_version(),
                 unavailable_mcp_servers=self.unavailable_mcp_servers,
+                skipped_mcp_tools=self.skipped_mcp_tools,
             )
         if self.state is not ConnectionState.READY:
             return self._error(message.id, -32012, "not_initialized", "连接尚未完成初始化")

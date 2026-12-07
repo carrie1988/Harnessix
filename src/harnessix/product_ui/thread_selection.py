@@ -8,7 +8,7 @@ from uuid import UUID
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.projection import ProductViewState
 from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.protocol.contracts import ThreadView, UnavailableMcpServer
+from harnessix.protocol.contracts import SkippedMcpTool, ThreadView, UnavailableMcpServer
 
 # 界面一次最多载入的会话数；工作区里更多时拒绝载入。
 MAX_PRODUCT_THREADS: Final = 1000
@@ -129,6 +129,7 @@ class OpenedConnection(TypedDict):
         selected_thread_id: 选中的Thread ID；None表示没有选中。
         thread_view: 选中Thread的视图；没有选中时为None。
         unavailable_mcp_servers: 握手结果里服务端启动时没连上的MCP Server。
+        skipped_mcp_tools: 握手结果里连上的MCP Server跳过的工具。
     """
 
     connection_generation: int
@@ -136,6 +137,7 @@ class OpenedConnection(TypedDict):
     selected_thread_id: UUID | None
     thread_view: ProductViewState | None
     unavailable_mcp_servers: tuple[UnavailableMcpServer, ...]
+    skipped_mcp_tools: tuple[SkippedMcpTool, ...]
 
 
 async def _open_threads(
@@ -158,7 +160,8 @@ async def _open_threads(
         resume_thread_id: 显式要恢复的Thread；None表示沿用上次的选择。
 
     Returns:
-        新连接代际、会话列表、选中的Thread与它的视图，以及握手结果里没连上的MCP Server。
+        新连接代际、会话列表、选中的Thread与它的视图，以及握手结果里没连上的MCP Server与跳过的
+        MCP工具。
 
     Raises:
         ProductUIError: `controller_thread_missing`——显式要恢复的Thread不在当前工作区；以及
@@ -185,4 +188,5 @@ async def _open_threads(
         selected_thread_id=selected,
         thread_view=view,
         unavailable_mcp_servers=() if initialized is None else initialized.unavailable_mcp_servers,
+        skipped_mcp_tools=() if initialized is None else initialized.skipped_mcp_tools,
     )

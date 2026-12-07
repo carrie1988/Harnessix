@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 from harnessix.product_config.mcp_config import ResolvedMcpServer
 from harnessix.product_config.mcp_status import (
+    MCP_SESSION_NOTICE_HINT,
     McpServerStatus,
     McpStatusReport,
     mcp_problem_text,
@@ -69,6 +70,8 @@ def _describe(status: McpServerStatus) -> str:
 def _list() -> int:
     """打印各MCP Server及其信任状态；配置文件有问题时返回2。
 
+    有已信任的Server时末尾加一句：这里不启动它们，启动结果在会话界面里看（ADR 0127第3版）。
+
     Returns:
         退出码：0为成功（含没有配置任何Server），2为配置文件本身不可读或无效（说明写到stderr）。
     """
@@ -80,6 +83,8 @@ def _list() -> int:
         print("没有配置 MCP Server（~/.harnessix/mcp.json）。")
         return 0
     print("\n".join(_describe(status) for status in report.servers))
+    if any(status.state == "trusted" for status in report.servers):
+        print(f"已信任的 Server 在会话开始时启动；{MCP_SESSION_NOTICE_HINT}。")
     return 0
 
 

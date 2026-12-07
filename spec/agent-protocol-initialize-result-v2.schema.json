@@ -117,6 +117,35 @@
       "title": "ServerInfo",
       "type": "object"
     },
+    "SkippedMcpTool": {
+      "additionalProperties": false,
+      "properties": {
+        "serverId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Serverid",
+          "type": "string"
+        },
+        "tool": {
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
+          "title": "Tool",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "serverId",
+        "tool",
+        "reason"
+      ],
+      "title": "SkippedMcpTool",
+      "type": "object"
+    },
     "UnavailableMcpServer": {
       "additionalProperties": false,
       "properties": {
@@ -164,6 +193,14 @@
       },
       "maxItems": 64,
       "title": "Unavailablemcpservers",
+      "type": "array"
+    },
+    "skippedMcpTools": {
+      "items": {
+        "$ref": "#/$defs/SkippedMcpTool"
+      },
+      "maxItems": 256,
+      "title": "Skippedmcptools",
       "type": "array"
     }
   },

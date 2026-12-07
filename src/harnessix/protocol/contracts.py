@@ -265,6 +265,17 @@ class UnavailableMcpServer(ProtocolModel):
     reason: str = Field(min_length=1, max_length=128)
 
 
+# 握手结果里一个连上了的MCP Server跳过的工具（ADR 0127第3版）：它的定义不合规，本次连接里没有它；
+# 同一Server的其他工具照常可用。
+class SkippedMcpTool(ProtocolModel):
+    # 用户配置里的Server名称，1到64字符。
+    server_id: str = Field(min_length=1, max_length=64)
+    # 工具名称：原名里ASCII字母、数字、`_`、`.`、`-`以外的字符已换成`_`，字母开头，1到128字符。
+    tool: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
+    # 跳过的原因，是稳定的错误码（例如`mcp_tool_schema_invalid`），1到128字符。
+    reason: str = Field(min_length=1, max_length=128)
+
+
 # initialize的结果：协议版本、服务端信息、能力，以及取双方较小值后的生效上限。
 # 客户端此后的请求大小、并发数与分页条数都以这里的limits为准。
 class InitializeResult(ProtocolModel):
@@ -281,6 +292,9 @@ class InitializeResult(ProtocolModel):
     unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = Field(
         default_factory=tuple, max_length=64
     )
+    # 连上了的MCP Server因定义不合规而跳过的工具，按启动顺序、同一Server内按原名，最多256个；
+    # 没有时为空。新增的可选输出字段，旧客户端忽略它。
+    skipped_mcp_tools: tuple[SkippedMcpTool, ...] = Field(default_factory=tuple, max_length=256)
 
 
 # `notifications/initialized`的参数：必须是空对象。

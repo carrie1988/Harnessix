@@ -14,6 +14,7 @@ from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.domain.models import ApprovalDecision, ApprovalOutcome, EffectClass, RiskLevel
 from harnessix.execution.store import SQLiteExecutionPlanStore
+from harnessix.mcp.runtime import McpSkippedTool
 from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_actions.action_composition import build_fixed_product_action_environment
@@ -238,7 +239,10 @@ def test_cli_lists_trusts_and_untrusts(
     assert trusted.value.code == 0 and "以你的权限在本机运行" in out and "已信任" in out
     with pytest.raises(SystemExit):
         mcp_main(["list"])
-    assert "fixture  [已信任]" in capsys.readouterr().out
+    listing = capsys.readouterr().out
+    assert "fixture  [已信任]" in listing
+    # list不启动Server：告诉用户启动失败、跳过的工具在会话界面里看（ADR 0127第3版）。
+    assert "有工具被跳过时，界面底部会提示，按 F1 看原因" in listing
     mcp_main(["untrust", "fixture"])
     assert "已撤销信任" in capsys.readouterr().out
     with pytest.raises(SystemExit) as unknown:
@@ -347,6 +351,35 @@ async def test_unreachable_server_does_not_block_the_session(tmp_path: Path) -> 
     plans.close()
 
 
+async def test_a_bad_tool_is_skipped_and_the_rest_of_the_server_is_registered(
+    tmp_path: Path,
+) -> None:
+    # ADR 0127第3版：一个工具不合规只跳过它，Server照常连上，其他工具照常注册。
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    _write_config(tmp_path, {"fixture": _fixture_server(tmp_path / "pid", FIXTURE_BAD_TOOL="1")})
+    resolved = (
+        mcp_server_statuses({"PATH": os.environ.get("PATH", "")}, home=tmp_path).servers[0].resolved
+    )
+    assert resolved is not None
+    plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db")
+    audit = SQLiteActionAuditStore(tmp_path / "state/audit.db")
+    router = TrustedActionRouter(plans=plans, audit=audit, workspace_root=lambda _: workspace)
+    environment = build_fixed_product_action_environment(workspace)
+    async with open_product_mcp(router, environment, workspace, (resolved,)) as mcp:
+        assert mcp is not None and mcp.failures == () and len(mcp.gateways) == 1
+        assert mcp.skipped == (
+            McpSkippedTool(
+                server_id="fixture", name="regex_search", reason="mcp_tool_schema_invalid"
+            ),
+        )
+        names = {item.name for item in mcp.gateways[0].definitions()}
+        assert names == {"mcp__fixture__echo", "mcp__fixture__write_marker"}
+        assert mcp_problem_text(mcp.skipped[0].reason) != mcp.skipped[0].reason
+    audit.close()
+    plans.close()
+
+
 def test_doctor_explains_each_server_and_stays_silent_without_config(tmp_path: Path) -> None:
     from harnessix.product_config.mcp_status import mcp_doctor_lines
 
@@ -370,5 +403,5 @@ def test_doctor_explains_each_server_and_stays_silent_without_config(tmp_path: P
     trust_mcp_server(mcp_trust_path(tmp_path), "fixture", fixture.fingerprint)
     assert mcp_doctor_lines(environ, home=tmp_path)[0] == (
         "- MCP fixture：已信任，会话开始时启动"
-        "（这里没有试运行；启动失败时界面底部会提示，按 F1 看原因）"
+        "（这里没有试运行；启动失败或有工具被跳过时，界面底部会提示，按 F1 看原因）"
     )

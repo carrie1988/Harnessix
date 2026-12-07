@@ -1,7 +1,8 @@
 """产品MCP装配（ADR 0127）：会话启动时连接已信任的本机Server，工具以“每次审批”接入统一Action入口。
 
 Server自报的只读标注和描述不可信，所有工具都按外部写入、高风险处理；调用发出后的失败为结果未知，
-不自动重放，Reconcile只能交给人工。单个Server启动失败不阻塞会话。
+不自动重放，Reconcile只能交给人工。单个Server启动失败不阻塞会话；Server里定义不合规的工具只跳过
+它自己（ADR 0127第3版）。
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from harnessix.mcp.actions import (
 )
 from harnessix.mcp.contracts import McpCatalogSnapshot, McpToolSnapshot
 from harnessix.mcp.host_target import McpHostStdioTarget
-from harnessix.mcp.runtime import McpClientConnection
+from harnessix.mcp.runtime import McpClientConnection, McpSkippedTool
 from harnessix.mcp.store import SQLiteMcpStore
 from harnessix.product_actions.action_composition import FixedProductActionEnvironment
 from harnessix.product_config.mcp_config import ResolvedMcpServer
@@ -43,17 +44,19 @@ _logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ProductMcp:
-    """一次启动连上的Server的工具入口，以及没连上的Server和原因。
+    """一次启动连上的Server的工具入口，没连上的Server和原因，以及连上的Server跳过的工具。
 
     由`open_product_mcp`创建，只在它的上下文内有效。
 
     Attributes:
         gateways: 每个连上且至少有一个工具的Server一个Gateway，按`servers`的顺序。
         failures: 没连上的（Server标识，错误码）对，按`servers`的顺序。
+        skipped: 连上的Server因定义不合规而跳过的工具，按`servers`的顺序、同一Server内按原名。
     """
 
     gateways: tuple[RouterBackedAgentActionGateway, ...]
     failures: tuple[tuple[str, str], ...]
+    skipped: tuple[McpSkippedTool, ...] = ()
 
 
 def mcp_host_target(server: ResolvedMcpServer, workspace_root: Path) -> McpHostStdioTarget:
@@ -96,8 +99,8 @@ async def open_product_mcp(
     流程：
     1. 没有Server时交出`None`；
     2. 在临时目录里建一个只供本次使用的MCP目录库；
-    3. 按顺序逐个连接：失败的记入失败清单并继续；连上的登记关闭回调，有工具时注册并生成
-       Gateway；
+    3. 按顺序逐个连接：失败的记入失败清单并继续；连上的记下跳过的工具、登记关闭回调，有工具时
+       注册并生成Gateway；
     4. 交出结果；退出上下文时按相反顺序关闭Gateway、连接与临时目录。
 
     Args:
@@ -118,22 +121,26 @@ async def open_product_mcp(
         store = stack.enter_context(SQLiteMcpStore(Path(directory) / "mcp.db"))
         gateways: list[RouterBackedAgentActionGateway] = []
         failures: list[tuple[str, str]] = []
+        skipped: list[McpSkippedTool] = []
         for target in (mcp_host_target(server, workspace_root) for server in servers):
             # 依次连接：SDK的stdio上下文必须在进入它的同一任务里退出，并发连接会让关闭失败。
             result = await _connect(target, store)
             if isinstance(result, str):
                 failures.append((target.server_id, result))
                 continue
+            skipped.extend(result.skipped_tools)
             stack.push_async_callback(result.aclose)
             gateway = _server_gateway(router, environment, result)
             if gateway is not None:
                 stack.callback(gateway.close)
                 gateways.append(gateway)
-        yield ProductMcp(tuple(gateways), tuple(failures))
+        yield ProductMcp(tuple(gateways), tuple(failures), tuple(skipped))
 
 
 async def _connect(target: McpHostStdioTarget, store: SQLiteMcpStore) -> McpClientConnection | str:
     """连接一个Server；失败时不抛出，记一条警告并返回错误码，由调用方记入失败清单。
+
+    连上但跳过了工具时也记一条警告（只含Server标识与个数）。
 
     Args:
         target: Server的启动目标。
@@ -143,10 +150,15 @@ async def _connect(target: McpHostStdioTarget, store: SQLiteMcpStore) -> McpClie
         连接成功时返回连接；连接抛出`KernelError`时返回它的错误码。其他异常不捕获。
     """
     try:
-        return await McpClientConnection.connect(target, store)
+        connection = await McpClientConnection.connect(target, store)
     except KernelError as error:
         _logger.warning("mcp server unavailable: server=%s code=%s", target.server_id, error.code)
         return error.code
+    if connection.skipped_tools:
+        _logger.warning(
+            "mcp tools skipped: server=%s count=%d", target.server_id, len(connection.skipped_tools)
+        )
+    return connection
 
 
 def _server_gateway(

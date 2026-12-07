@@ -67,7 +67,8 @@ class McpToolSnapshot(ExecutionContract):
     description: str | None = Field(default=None, max_length=16384)
     # 经`validate_mcp_input_schema`校验并规范化的输入JSON Schema。
     input_schema: dict[str, JsonValue]
-    # 经同样校验的输出JSON Schema；服务端没有声明时为`None`，此时不校验结构化输出。
+    # 经同样校验的输出JSON Schema；服务端没有声明或声明的不合规时为`None`，此时不校验结构化输出
+    # （ADR 0127第3版）。
     output_schema: dict[str, JsonValue] | None = None
     # 服务端自报的Annotation（规范化JSON对象），最多 64 个键；不作为宿主风险判断的依据。
     annotations: dict[str, JsonValue] = Field(default_factory=dict, max_length=64)

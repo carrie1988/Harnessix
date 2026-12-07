@@ -40,6 +40,7 @@ from harnessix.mcp import (
     SQLiteMcpStore,
     build_mcp_action_definition,
 )
+from harnessix.mcp.runtime import McpSkippedTool
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.router import (
     ActionPlanningContext,
@@ -549,30 +550,115 @@ async def test_catalog_paginates_and_rejects_stalled_cursor(tmp_path: Path) -> N
     assert broken_store.load("stalled").state == "failed"
 
 
-async def test_malicious_schema_fails_entire_connection_closed(tmp_path: Path) -> None:
-    remote = MutableMcpServer(
-        tools=[
-            tool(
-                schema={
-                    "type": "object",
-                    "properties": {
-                        "value": {"type": "string", "pattern": "(a+)+$"},
-                    },
-                }
+_MALICIOUS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {"value": {"type": "string", "pattern": "(a+)+$"}},
+}
+# 根类型写成“object或null”的输出Schema：常见的不合规写法（GitHub官方Server即如此）。
+_NULLABLE_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": ["object", "null"],
+    "properties": {"ok": {"type": "boolean"}},
+}
+
+
+def _isolation_tools() -> list[Tool]:
+    return [
+        tool(),
+        tool("evil", schema=_MALICIOUS_SCHEMA),
+        tool("huge", description="x" * 20_000),
+        tool("bad\x1bname", schema=_MALICIOUS_SCHEMA),
+        tool("nullable_out", output_schema=_NULLABLE_OUTPUT_SCHEMA),
+    ]
+
+
+async def test_bad_tools_are_skipped_and_the_rest_of_the_server_stays_usable(
+    tmp_path: Path,
+) -> None:
+    # 一个Tool不合规只跳过它自己，不让整个Server失败（ADR 0127第3版）。
+    def answer(params: CallToolRequestParams) -> CallToolResult:
+        if params.name == "nullable_out":
+            return CallToolResult(
+                content=[TextContent(type="text", text="ok")], structured_content={"ok": True}
             )
-        ]
+        return CallToolResult(content=[TextContent(type="text", text="ok")])
+
+    remote = MutableMcpServer(tools=_isolation_tools(), call=answer)
+    conn, store = await connection(tmp_path, remote)
+
+    assert [item.raw_name for item in conn.catalog.tools] == ["nullable_out", "search"]
+    assert conn.skipped_tools == (
+        McpSkippedTool(server_id="test-server", name="bad_name", reason="mcp_tool_schema_invalid"),
+        McpSkippedTool(server_id="test-server", name="evil", reason="mcp_tool_schema_invalid"),
+        McpSkippedTool(server_id="test-server", name="huge", reason="mcp_tool_definition_invalid"),
     )
-    store = SQLiteMcpStore(tmp_path / "mcp.db")
-    target = McpInProcessTarget(
-        server_id="malicious",
-        server=remote.server,
-        implementation_digest=canonical_digest("malicious-v1"),
+    assert store.load("test-server").state == "connected"
+    # 输出Schema不合规的Tool照常可用，只是不校验结构化输出。
+    assert conn.tool("nullable_out").output_schema is None
+    for name in ("search", "nullable_out"):
+        output = await conn.call(
+            expected_catalog_sha256=conn.catalog.catalog_sha256,
+            expected_tool_sha256=conn.tool(name).tool_sha256,
+            raw_name=name,
+            arguments={"query": name},
+        )
+        assert output.is_error is False
+    assert remote.calls == ["search", "nullable_out"]
+    await conn.aclose()
+
+
+async def test_sdk_check_against_an_unused_output_schema_is_a_result_error(
+    tmp_path: Path,
+) -> None:
+    # Harnessix不用不合规的输出Schema，MCP SDK仍按它检查结果：不符合时是结果不合格式，
+    # 不是连接中断，Server不能因此被停用。
+    def missing(_: CallToolRequestParams) -> CallToolResult:
+        return CallToolResult(content=[TextContent(type="text", text="no structured content")])
+
+    remote = MutableMcpServer(
+        tools=[tool(), tool("nullable_out", output_schema=_NULLABLE_OUTPUT_SCHEMA)], call=missing
     )
+    conn, store = await connection(tmp_path, remote)
+
+    with pytest.raises(McpCallAfterSendError) as caught:
+        await conn.call(
+            expected_catalog_sha256=conn.catalog.catalog_sha256,
+            expected_tool_sha256=conn.tool("nullable_out").tool_sha256,
+            raw_name="nullable_out",
+            arguments={"query": "x"},
+        )
+
+    assert caught.value.code == "mcp_result_schema_invalid"
+    assert store.load("test-server").state == "connected"
+    output = await conn.call(
+        expected_catalog_sha256=conn.catalog.catalog_sha256,
+        expected_tool_sha256=conn.tool("search").tool_sha256,
+        raw_name="search",
+        arguments={"query": "still usable"},
+    )
+    assert output.is_error is False
+    await conn.aclose()
+
+
+async def test_a_skipped_tool_that_becomes_valid_changes_the_catalog(tmp_path: Path) -> None:
+    # 跳过的Tool不进目录摘要；它中途变得合规时目录变化，按既有规则停用这个Server。
+    remote = MutableMcpServer(tools=[tool(), tool("evil", schema=_MALICIOUS_SCHEMA)])
+    conn, store = await connection(tmp_path, remote)
+    bound_catalog = conn.catalog.catalog_sha256
+    bound_tool = conn.tool("search").tool_sha256
+    remote.tools = [tool(), tool("evil")]
 
     with pytest.raises(KernelError) as caught:
-        await McpClientConnection.connect(target, store)
-    assert caught.value.code == "mcp_tool_schema_invalid"
-    assert store.load("malicious").state == "failed"
+        await conn.call(
+            expected_catalog_sha256=bound_catalog,
+            expected_tool_sha256=bound_tool,
+            raw_name="search",
+            arguments={"query": "after"},
+        )
+
+    assert caught.value.code == "mcp_tool_schema_changed"
+    assert store.load("test-server").state == "schema_changed"
+    assert remote.calls == []
+    await conn.aclose()
 
 
 async def test_tool_result_is_redacted_before_crossing_action_boundary(tmp_path: Path) -> None:

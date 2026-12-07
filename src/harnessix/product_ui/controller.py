@@ -46,6 +46,7 @@ from harnessix.product_ui.thread_selection import (
 from harnessix.product_ui.turn_budget import interactive_turn_budget
 from harnessix.protocol.contracts import (
     MAX_PROTOCOL_TEXT_CHARS,
+    SkippedMcpTool,
     ThreadView,
     UnavailableMcpServer,
 )
@@ -134,6 +135,8 @@ class ProductControllerState:
     model: str | None = None
     # 当前连接的服务端启动时没连上的MCP Server；状态栏提示，F1看原因。每次（重新）连接时更新。
     unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = ()
+    # 当前连接的服务端启动时，连上的MCP Server跳过的工具（ADR 0127第3版）；与上一项同样提示、更新。
+    skipped_mcp_tools: tuple[SkippedMcpTool, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

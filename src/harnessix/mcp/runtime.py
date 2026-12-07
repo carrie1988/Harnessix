@@ -45,8 +45,7 @@ from harnessix.mcp.schema import (
     validate_mcp_structured_output,
 )
 from harnessix.mcp.startup import (
-    DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS,
-    _close_failed_start,
+    _close_client_and_target,
     build_preflight_client,
 )
 from harnessix.mcp.store import SQLiteMcpStore
@@ -69,6 +68,45 @@ DEFAULT_MCP_CALL_TIMEOUT_SECONDS = 300.0
 # 模型侧工具名里不允许出现的字符（ASCII字母、数字、`_`、`.`、`-`以外的全部字符），
 # 生成名称时替换成下划线。
 _MODEL_NAME_INVALID = re.compile(r"[^A-Za-z0-9_.-]")
+# 跳过的Tool用于显示的名称最多多少个字符；与协议`SkippedMcpTool.tool`的上限相同。
+_MAX_SKIPPED_NAME_CHARS = 128
+
+
+@dataclass(frozen=True, slots=True)
+class McpSkippedTool:
+    """目录捕获时因定义不合规而跳过的一个Tool（ADR 0127第3版）：不进目录快照，模型看不到也调用不了。
+
+    同一服务端的其他Tool不受影响。由目录捕获产生，经`McpClientConnection.skipped_tools`交给宿主，
+    宿主告诉用户哪些Tool用不了、为什么。
+
+    Attributes:
+        server_id: 服务端标识。
+        name: 用于显示的Tool名称：原名里ASCII字母、数字、`_`、`.`、`-`以外的字符换成`_`，不以
+            字母开头时加`x_`，最多`_MAX_SKIPPED_NAME_CHARS`个字符。服务端给的原名不可信，不原样
+            显示。
+        reason: 稳定的错误码：`mcp_tool_schema_invalid`（输入Schema不合规）或
+            `mcp_tool_definition_invalid`（定义过大、Annotation或其他字段不合规）。
+    """
+
+    server_id: str
+    name: str
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class _CatalogCapture:
+    """一次目录捕获的结果：目录快照，以及捕获时只对单个Tool做的处理（ADR 0127第3版）。
+
+    Attributes:
+        catalog: 已校验的目录快照，不含跳过的Tool。
+        skipped: 定义不合规而跳过的Tool，按原名升序。
+        unchecked_outputs: 声明了输出Schema、但它不合规而不由Harnessix校验的Tool原名。MCP SDK
+            仍按服务端声明的Schema检查结果，调用时据此把SDK的检查失败归为结果不合格式。
+    """
+
+    catalog: McpCatalogSnapshot
+    skipped: tuple[McpSkippedTool, ...]
+    unchecked_outputs: frozenset[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -307,7 +345,7 @@ class McpClientConnection:
         store: SQLiteMcpStore,
         stack: AsyncExitStack,
         client: Client,
-        catalog: McpCatalogSnapshot,
+        capture: _CatalogCapture,
     ) -> None:
         """保存已经建立的连接各部分；只应由`connect`调用。
 
@@ -316,13 +354,15 @@ class McpClientConnection:
             store: 记录连接状态与目录的存储，归调用方所有。
             stack: 已进入Client上下文的退出栈，关闭连接时由本对象关闭。
             client: 已完成握手的MCP Client。
-            catalog: 连接建立时捕获并已入库的目录。
+            capture: 连接建立时的目录捕获；其中的目录已入库。
         """
         self._target = target
         self._store = store
         self._stack = stack
         self._client = client
-        self._catalog = catalog
+        self._catalog = capture.catalog
+        self._skipped_tools = capture.skipped
+        self._unchecked_outputs = capture.unchecked_outputs
         # 调用锁：串行化目录刷新、漂移检查、Tool调用与关闭，使一次调用的核对与执行看到同一目录。
         self._lock = asyncio.Lock()
         # 本对象是否已开始关闭；为真后的调用以`mcp_connection_closed`拒绝。
@@ -337,7 +377,7 @@ class McpClientConnection:
         """启动并连接服务端，捕获完整的Tool目录，返回可用的连接。
 
         Store里先记为connecting，成功后连同目录记为connected。任何失败都先关闭已启动的Client
-        并清理目标，再把连接记为failed。
+        并清理目标，再把连接记为failed。定义不合规的Tool跳过，不让整个服务端失败（ADR 0127第3版）。
 
         流程：
         1. 在Store里把服务端记为connecting；服务端已在连接或已连接时失败，此时还没有启动任何东西；
@@ -354,13 +394,13 @@ class McpClientConnection:
             store: 记录连接状态与目录的存储，归调用方所有。
 
         Returns:
-            已连接、持有首份目录的连接。
+            已连接、持有首份目录的连接；跳过的Tool见`skipped_tools`。
 
         Raises:
             KernelError: `mcp_connection_state_conflict`（该服务端已有未结束的连接）、
-                `mcp_startup_timeout`与`mcp_connection_failed`（可重试）、`mcp_catalog_invalid`、
-                `mcp_tool_schema_invalid`、`mcp_process_cleanup_failed`（失败之后无法确认服务端
-                进程已经清理）。
+                `mcp_startup_timeout`与`mcp_connection_failed`（可重试）、`mcp_catalog_invalid`
+                （分页、数量、重名等整个目录的问题）、`mcp_process_cleanup_failed`（失败之后无法
+                确认服务端进程已经清理）。
             asyncio.CancelledError: 启动期间被取消；同样先清理并记为failed。
         """
         store.begin_connect(target.server_id)
@@ -370,11 +410,11 @@ class McpClientConnection:
             await asyncio.wait_for(
                 stack.enter_async_context(client), timeout=target.startup_timeout_seconds
             )
-            catalog = await asyncio.wait_for(
+            capture = await asyncio.wait_for(
                 _capture_catalog(client, target, store.next_generation(target.server_id)),
                 timeout=target.startup_timeout_seconds,
             )
-            store.connected(catalog)
+            store.connected(capture.catalog)
         except TimeoutError:
             if await _record_failed_start(stack, target, store, "mcp_startup_timeout"):
                 raise _build_cleanup_failure_error() from None
@@ -395,7 +435,7 @@ class McpClientConnection:
             raise KernelError(
                 "mcp_connection_failed", "MCP服务端连接失败", retryable=True
             ) from None
-        return cls(target=target, store=store, stack=stack, client=client, catalog=catalog)
+        return cls(target=target, store=store, stack=stack, client=client, capture=capture)
 
     @property
     def server_id(self) -> str:
@@ -406,6 +446,11 @@ class McpClientConnection:
     def catalog(self) -> McpCatalogSnapshot:
         """连接当前持有的目录快照（深拷贝）；调用前的刷新发现变化时它会换成新的目录。"""
         return self._catalog.model_copy(deep=True)
+
+    @property
+    def skipped_tools(self) -> tuple[McpSkippedTool, ...]:
+        """连接建立时因定义不合规而跳过的Tool，按原名升序；没有时为空元组。"""
+        return self._skipped_tools
 
     def tool(self, raw_name: str) -> McpToolSnapshot:
         """按服务端原名返回当前目录里的Tool快照（深拷贝）；不存在时按`mcp_tool_not_found`失败。
@@ -497,6 +542,8 @@ class McpClientConnection:
                 raw_name=raw_name,
             )
             output_schema = self.tool(raw_name).output_schema
+            # SDK按服务端声明的输出Schema检查结果，Harnessix没有采用的也一样（ADR 0127第3版）。
+            declares_output = output_schema is not None or raw_name in self._unchecked_outputs
             # 从这里起请求已发给服务端，任何失败都可能发生在服务端执行之后。
             try:
                 result = await asyncio.wait_for(
@@ -519,7 +566,7 @@ class McpClientConnection:
             except TimeoutError:
                 raise McpCallAfterSendError("mcp_tool_timeout") from None
             except RuntimeError:
-                if output_schema is not None:
+                if declares_output:
                     raise McpCallAfterSendError("mcp_result_schema_invalid") from None
                 self._mark_failed("mcp_connection_failed")
                 raise McpCallAfterSendError("mcp_tool_connection_lost") from None
@@ -584,7 +631,8 @@ class McpClientConnection:
             asyncio.CancelledError: 被取消；连接状态不变。
         """
         try:
-            return await asyncio.wait_for(
+            # 刷新只用目录做比较：跳过的Tool变得合规、输出Schema有变化，都会改变目录摘要。
+            capture = await asyncio.wait_for(
                 _capture_catalog(
                     self._client,
                     self._target,
@@ -592,6 +640,7 @@ class McpClientConnection:
                 ),
                 timeout=self._target.call_timeout_seconds,
             )
+            return capture.catalog
         except asyncio.CancelledError:
             raise
         except TimeoutError:
@@ -641,38 +690,7 @@ class McpClientConnection:
             if self._closed:
                 return
             self._closed = True
-            await self._finish_close()
-
-    async def _finish_close(self) -> None:
-        """依次关闭Client上下文、清理目标（各有时限），再按结果把连接记为closed或failed。
-
-        流程：
-        1. 在`DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS`秒内关闭Client上下文（结束服务端进程）；
-        2. 在同样的时限内清理目标（如移除容器）；
-        3. 前两步任一失败或超时：把连接记为failed（`mcp_process_cleanup_failed`）并抛错；
-        4. 否则，Store状态是connected、schema_changed或failed时记为closed；其他状态不记录。
-
-        Raises:
-            KernelError: 第 3 步的`mcp_process_cleanup_failed`。
-        """
-        # 前两步是否有任何一步失败或超时；两步都会执行，不因前一步失败而跳过。
-        cleanup_error = False
-        try:
-            await asyncio.wait_for(self._stack.aclose(), timeout=DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS)
-        except Exception:
-            cleanup_error = True
-        try:
-            await asyncio.wait_for(
-                self._target.cleanup(), timeout=DEFAULT_MCP_CLOSE_TIMEOUT_SECONDS
-            )
-        except Exception:
-            cleanup_error = True
-        current = self._store.load(self.server_id)
-        if cleanup_error:
-            self._store.failed(self.server_id, "mcp_process_cleanup_failed")
-            raise KernelError("mcp_process_cleanup_failed", "MCP服务端进程无法证明已清理")
-        if current.state in {"connected", "schema_changed", "failed"}:
-            self._store.closed(self.server_id)
+            await _close_connection(self._stack, self._target, self._store)
 
     async def __aenter__(self) -> McpClientConnection:
         """进入异步上下文，返回本连接。"""
@@ -683,14 +701,40 @@ class McpClientConnection:
         await self.aclose()
 
 
+async def _close_connection(
+    stack: AsyncExitStack, target: McpClientTarget, store: SQLiteMcpStore
+) -> None:
+    """关闭Client上下文、清理目标（`_close_client_and_target`，各有时限），再按结果记录连接状态。
+
+    任一步失败或超时：把连接记为failed（`mcp_process_cleanup_failed`）并抛错；否则Store状态是
+    connected、schema_changed或failed时记为closed，其他状态不记录。
+
+    Args:
+        stack: 连接的Client上下文退出栈。
+        target: 连接的目标。
+        store: 记录连接状态的存储。
+
+    Raises:
+        KernelError: `mcp_process_cleanup_failed`。
+    """
+    cleanup_error = await _close_client_and_target(stack, target)
+    current = store.load(target.server_id)
+    if cleanup_error:
+        store.failed(target.server_id, "mcp_process_cleanup_failed")
+        raise KernelError("mcp_process_cleanup_failed", "MCP服务端进程无法证明已清理")
+    if current.state in {"connected", "schema_changed", "failed"}:
+        store.closed(target.server_id)
+
+
 async def _capture_catalog(
     client: Client,
     target: McpClientTarget,
     generation: int,
-) -> McpCatalogSnapshot:
+) -> _CatalogCapture:
     """向服务端分页列出全部Tool（不用缓存），冻结成一份目录快照。
 
-    页数或Tool数超限、重复的Cursor、重名的Tool都按`mcp_catalog_invalid`拒绝。
+    页数或Tool数超限、重复的Cursor、重名的Tool是整个目录的问题，按`mcp_catalog_invalid`拒绝；
+    单个Tool定义不合规时只跳过它（见`_tool_snapshots`，ADR 0127第3版）。
 
     目录摘要的计算方式：先用占位摘要构造快照，按快照内容算出`catalog_sha256`，再用真实摘要
     重新构造并校验。每个Tool快照的`tool_sha256`用同样的方式计算（见`_tool_snapshot`）。
@@ -701,22 +745,24 @@ async def _capture_catalog(
         generation: 新目录的代次，由调用方从Store取得。
 
     Returns:
-        Tool按原名升序、已校验的目录快照；本函数不入库。
+        目录捕获：Tool按原名升序、已校验的目录快照（本函数不入库），跳过的Tool，以及输出Schema
+        不由Harnessix校验的Tool。跳过的Tool不进快照，也不进目录摘要。
 
     Raises:
-        KernelError: `mcp_catalog_invalid`（分页、数量、重名、模型名无法唯一、定义不合规）、
-            `mcp_tool_schema_invalid`（输入或输出Schema不合规）。
+        KernelError: `mcp_catalog_invalid`（分页、数量、重名、模型名无法唯一）。
     """
     tools = await _list_all_tools(client)
     raw_names = [tool.name for tool in tools]
     if len(set(raw_names)) != len(raw_names):
         raise KernelError("mcp_catalog_invalid", "MCP目录包含重复Tool名称")
     model_names = _model_tool_names(target.server_id, raw_names)
-    snapshots = tuple(
-        sorted(
-            (_tool_snapshot(tool, model_name=model_names[tool.name]) for tool in tools),
-            key=lambda item: item.raw_name,
-        )
+    snapshots, skipped = _tool_snapshots(target.server_id, tools, model_names)
+    # 声明了输出Schema的Tool；其中快照里没有输出Schema的，就是Schema不合规、不由Harnessix校验的。
+    declared = {tool.name for tool in tools if tool.output_schema is not None}
+    unchecked = frozenset(
+        item.raw_name
+        for item in snapshots
+        if item.output_schema is None and item.raw_name in declared
     )
     identity = _server_identity(client, target)
     candidate = McpCatalogSnapshot.model_construct(
@@ -727,10 +773,11 @@ async def _capture_catalog(
         tools=snapshots,
         catalog_sha256="0" * 64,
     )
-    return McpCatalogSnapshot(
+    catalog = McpCatalogSnapshot(
         **candidate.model_dump(exclude={"catalog_sha256"}),
         catalog_sha256=mcp_catalog_snapshot_digest(candidate),
     )
+    return _CatalogCapture(catalog=catalog, skipped=skipped, unchecked_outputs=unchecked)
 
 
 async def _list_all_tools(client: Client) -> list[Tool]:
@@ -793,10 +840,41 @@ def _server_identity(client: Client, target: McpClientTarget) -> McpServerIdenti
     )
 
 
+def _tool_snapshots(
+    server_id: str, tools: list[Tool], model_names: dict[str, str]
+) -> tuple[tuple[McpToolSnapshot, ...], tuple[McpSkippedTool, ...]]:
+    """逐个冻结Tool定义；定义不合规的Tool跳过并记下原因，不连累同一服务端的其他Tool。
+
+    Args:
+        server_id: 服务端标识，写进跳过记录。
+        tools: 服务端返回的全部Tool定义，原名互不相同。
+        model_names: `_model_tool_names`为每个原名生成的模型侧名称。
+
+    Returns:
+        (按原名升序的Tool快照, 按原名升序的跳过记录)。输入Schema不合规的原因是
+        `mcp_tool_schema_invalid`，其余定义问题是`mcp_tool_definition_invalid`。
+    """
+    snapshots: list[McpToolSnapshot] = []
+    skipped: list[McpSkippedTool] = []
+    for tool in sorted(tools, key=lambda item: item.name):
+        try:
+            snapshots.append(_tool_snapshot(tool, model_name=model_names[tool.name]))
+        except KernelError as error:
+            reason = (
+                error.code
+                if error.code == "mcp_tool_schema_invalid"
+                else "mcp_tool_definition_invalid"
+            )
+            name = _sanitize_name(tool.name)[:_MAX_SKIPPED_NAME_CHARS]
+            skipped.append(McpSkippedTool(server_id=server_id, name=name, reason=reason))
+    return tuple(snapshots), tuple(skipped)
+
+
 def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
     """校验服务端给出的一个Tool定义并冻结成快照。
 
-    定义的规范JSON不得超过字节上限；输入、输出Schema与Annotation都必须合规。
+    定义的规范JSON不得超过字节上限；输入Schema与Annotation都必须合规。输出Schema不合规时
+    不拒绝这个Tool，只是不校验它的结构化输出（ADR 0127第3版，见`_checked_output_schema`）。
 
     Args:
         tool: 服务端返回的一个Tool定义。
@@ -807,13 +885,11 @@ def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
 
     Raises:
         KernelError: 定义超过字节上限、Annotation不合规或快照不满足合同时为`mcp_catalog_invalid`；
-            输入或输出Schema不合规时为`validate_mcp_input_schema`的错误码。
+            输入Schema不合规时为`validate_mcp_input_schema`的错误码。
     """
     definition_bytes = _tool_definition_bytes(tool)
     schema = validate_mcp_input_schema(tool.input_schema)
-    output_schema = (
-        None if tool.output_schema is None else validate_mcp_input_schema(tool.output_schema)
-    )
+    output_schema = _checked_output_schema(tool.output_schema)
     annotations = _tool_annotations(tool)
     candidate = McpToolSnapshot.model_construct(
         _fields_set=None,
@@ -834,6 +910,27 @@ def _tool_snapshot(tool: Tool, *, model_name: str) -> McpToolSnapshot:
         )
     except (ValidationError, ValueError, TypeError):
         raise KernelError("mcp_catalog_invalid", "MCP Tool定义不符合目录合同") from None
+
+
+def _checked_output_schema(value: dict[str, Any] | None) -> dict[str, JsonValue] | None:
+    """按输入Schema的规则校验并规范化输出Schema；不合规时当作没有声明。
+
+    输出Schema只用来校验成功结果的结构化输出，不影响调用本身。常见的不合规是根类型写成
+    “object或null”；这时拒绝整个Tool会让用户无故少一个可用的Tool，所以只放弃这项校验
+    （ADR 0127第3版）。结果仍经限界与秘密值抹除。
+
+    Args:
+        value: 服务端声明的输出Schema；没有声明时为`None`。
+
+    Returns:
+        规范化后的输出Schema；没有声明或不合规时为`None`。
+    """
+    if value is None:
+        return None
+    try:
+        return validate_mcp_input_schema(value)
+    except KernelError:
+        return None
 
 
 def _tool_definition_bytes(tool: Tool) -> bytes:
@@ -1047,7 +1144,7 @@ async def _record_failed_start(
     Returns:
         清理是否失败；为True时调用方改为抛出`_build_cleanup_failure_error`的错误。
     """
-    cleanup_failed = await _close_failed_start(stack, target)
+    cleanup_failed = await _close_client_and_target(stack, target)
     store.failed(
         target.server_id,
         "mcp_process_cleanup_failed" if cleanup_failed else failure_code,

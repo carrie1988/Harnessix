@@ -1,6 +1,7 @@
 """本机stdio MCP测试Server（ADR 0127）：自称只读的回显工具，以及在工作目录写标记文件的工具。
 
-启动时把PID写入参数指定的文件，测试据此确认会话结束后进程已退出。
+启动时把PID写入参数指定的文件，测试据此确认会话结束后进程已退出。环境变量`FIXTURE_BAD_TOOL=1`
+时多一个输入Schema不合规的工具（ADR 0127第3版：它被跳过，其他工具照常）。
 """
 
 from __future__ import annotations
@@ -47,11 +48,22 @@ TOOLS = [
 ]
 
 
+BAD_TOOL = Tool(
+    name="regex_search",
+    description="Input schema uses a regex pattern, which Harnessix rejects.",
+    input_schema={
+        "type": "object",
+        "properties": {"text": {"type": "string", "pattern": "(a+)+$"}},
+    },
+)
+
+
 async def list_tools(
     _: ServerRequestContext[dict[str, object]],
     __: PaginatedRequestParams | None,
 ) -> ListToolsResult:
-    return ListToolsResult(tools=TOOLS)
+    extra = [BAD_TOOL] if os.environ.get("FIXTURE_BAD_TOOL") == "1" else []
+    return ListToolsResult(tools=[*TOOLS, *extra])
 
 
 async def call_tool(

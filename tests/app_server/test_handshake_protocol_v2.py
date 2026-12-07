@@ -16,6 +16,7 @@ from harnessix.protocol.contracts import (
     JsonRpcErrorResponse,
     JsonRpcRequest,
     ProtocolLimits,
+    SkippedMcpTool,
     UnavailableMcpServer,
     validate_protocol_input,
 )
@@ -112,6 +113,38 @@ def test_initialize_reports_mcp_servers_that_did_not_start() -> None:
     # 旧服务端的握手结果没有这个字段：新客户端按“全部连上”读取。
     older = {key: value for key, value in wire.items() if key != "unavailableMcpServers"}
     assert InitializeResult.model_validate_json(json.dumps(older)).unavailable_mcp_servers == ()
+
+
+def test_initialize_reports_mcp_tools_that_were_skipped() -> None:
+    # ADR 0127第3版：连上的Server里定义不合规的工具被跳过，握手结果带上它们，客户端据此提示用户。
+    skipped = (
+        SkippedMcpTool(server_id="github", tool="create_issue", reason="mcp_tool_schema_invalid"),
+    )
+    response = prepare_initialization(
+        initialize_request(),
+        is_new=True,
+        limits=ProtocolLimits(),
+        methods=("thread/get",),
+        artifact_pages=True,
+        version="test-server",
+        skipped_mcp_tools=skipped,
+    )
+
+    assert isinstance(response, PreparedInitialization)
+    wire = json.loads(response.frame)["result"]
+    assert wire["skippedMcpTools"] == [
+        {"serverId": "github", "tool": "create_issue", "reason": "mcp_tool_schema_invalid"}
+    ]
+    assert InitializeResult.model_validate_json(json.dumps(wire)).skipped_mcp_tools == skipped
+    # 旧服务端的握手结果没有这个字段：新客户端按“没有跳过”读取。
+    older = {key: value for key, value in wire.items() if key != "skippedMcpTools"}
+    assert InitializeResult.model_validate_json(json.dumps(older)).skipped_mcp_tools == ()
+
+
+@pytest.mark.parametrize("tool", ["", "1abc", "bad name", "x" * 129, "名字"])
+def test_skipped_tool_names_must_be_the_sanitized_form(tool: str) -> None:
+    with pytest.raises(ValidationError):
+        SkippedMcpTool(server_id="github", tool=tool, reason="mcp_tool_schema_invalid")
 
 
 @pytest.mark.parametrize("version", ["1.0", "3.0", "invalid", "2", "2.0 ", "x" * 32])
