@@ -95,7 +95,8 @@ async def test_product_app_drives_session_picker_composer_and_resize(tmp_path: P
             controller = ProductController(RecoverableAgentSession(store, transport))
             app = ProductApp(controller, StartRequest(workspace=str(workspace)))
             async with app.run_test(size=(100, 30)) as pilot:
-                await pilot.pause()
+                # 界面先于连接画出，启动完成前Ctrl+N不可用（按下会被忽略）；慢机器上不等就会丢键。
+                await _wait_until(lambda: controller.state.phase is ControllerPhase.READY)
                 await pilot.press("ctrl+n")
                 await _wait_until(lambda: len(controller.state.threads) == 1)
                 await _wait_until(lambda: not app.query_one("#composer", Input).disabled)
