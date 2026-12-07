@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 90
+version: 91
 code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - product
@@ -10,6 +10,7 @@ modules:
   - sdk
   - protocol
 related_adrs:
+  - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
   - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
@@ -47,6 +48,27 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：MCP Server报错的显示与重试审批、跳过的工具（ADR 0127第3版）
+
+- MCP Server明确报告的错误（`isError`）以`mcp_tool_error`交给Agent，本轮继续。[`tool_summary.py`](../../src/harnessix/product_ui/tool_summary.py)
+  的`tool_result_text`对它写“失败：MCP 工具返回了错误：<文字>”：文字取结果里第一段非空的`text`内容块，来自第三方
+  Server、不可信，不可打印字符（换行、终端转义）换成空格并折叠空白，再按`_short`截短；没有文字时只写原因。
+  `uncertain_external_effect`的说明去掉“返回错误”，只剩超时、连接中断、结果太大或格式不对。
+- 报错后的原样重试要再经用户批准：[`ApprovalAutomation.forget_failed_calls`](../../src/harnessix/product_ui/approval_automation.py)
+  在每次判断审批前扫描当前Thread，对每条`mcp_tool_error`结果撤掉该调用（工具名+参数文本）的“本会话允许”规则，每条
+  结果只撤一次（`_handled_errors`），用户之后再选“本会话允许”照常生效。Server可能做了一部分才报错，模型原样重试时
+  不能在用户不知情时再执行一次。参数文本由[`interactions.approval_arguments_json`](../../src/harnessix/product_ui/interactions.py)
+  生成，审批展示与规则比对共用同一种写法。
+- 跳过的MCP工具：握手结果新增`skipped_mcp_tools`（连上的Server里因定义不合规没有注册的工具，见
+  [Protocol模块设计](protocol.md)），经`OpenedConnection`、`ProductControllerState.skipped_mcp_tools`传到界面，与
+  `unavailable_mcp_servers`同一路径。[`mcp_notice.py`](../../src/harnessix/product_ui/mcp_notice.py)在状态栏写
+  “MCP github 跳过 3 个工具（F1）”（不止一个Server时只写个数），F1帮助条目`mcp_tools_skipped`逐个列出工具与原因
+  （最多20个，更多时写“另有N个工具”），说明同一Server的其他工具照常可用、这是Server自己的定义问题；没启动的Server
+  与跳过的工具同时存在时合成一条帮助，先说没启动的Server。
+- `harnessix mcp list`在有已信任的Server时加一行“已信任的 Server 在会话开始时启动；启动失败或有工具被跳过时，界面底部
+  会提示，按 F1 看原因。”（[`mcp_cli.py`](../../src/harnessix/product_ui/mcp_cli.py)），与`doctor`共用
+  `product_config.mcp_status.MCP_SESSION_NOTICE_HINT`；两个命令都不启动Server。
 
 ## 当前增量：对话记录显示按需加载的工具（ADR 0209）
 
@@ -410,9 +432,9 @@ supersedes: []
 - **审批与提问自动弹窗**：[`InteractionPresenter.prompt_later`](../../src/harnessix/product_ui/interaction_presenter.py)在新的待审批或待回答项出现约2秒后弹窗，届时仍在等待且没有其他弹窗、Intent才打开。延迟避免沙箱策略或“自动接受修改”即将决定的审批一闪而过。每项只自动弹出一次（自动或用户手动打开都记为已弹出），选“暂不处理”后不再打扰，`Ctrl+A`/`Ctrl+U`仍可打开。审批窗口在读取证据之后、显示之前再确认一次这条审批仍等用户决定；窗口打开后，它所对应的审批不再等用户决定（已被拒绝或批准、本轮结束、本轮已要求收尾）时，每次界面更新由`InteractionPresenter.close_resolved_approval`关闭窗口，不产生审批结果，结果照常显示在对话记录里（ADR 0148第6版）。
 - **情境快捷键**：`ProductApp.check_action`经`action_enabled`判断，审批、回答、取消、补充说明、重连只在可用时显示和响应，底部快捷键栏随状态刷新（`refresh_bindings`）；去掉Textual命令面板；“取消Turn”“补充Turn”改为“取消任务”“补充说明”。
 - **启动时先画界面再连接**：`ProductApp.on_mount`不再原地等待`controller.start`，改为由[`ControllerStartup`](../../src/harnessix/product_ui/controller_startup.py)在后台Worker里启动。Textual处理完挂载才画第一帧，此前Agent Server启动慢时（它要先逐个启动已信任的MCP Server，每个的启动握手与读取工具目录各有30秒期限）终端一直空白，实测一个25秒才就绪的Server让用户对着空白终端等了近30秒。现在界面立即画出，[`ActivityIndicator`](../../src/harnessix/product_ui/activity_indicator.py)在`STARTING`阶段显示转动符号、在等什么和已等待的时间（`connecting_text`）：没有MCP Server时是“正在连接”，有时是启动入口算好的一句话（`StartRequest.connecting_note`，由`mcp_startup_line`生成，最多列3个名字，经主视图交给运行指示），例如“⠹ 正在启动 4 个 MCP Server（git、memory、s8 等） · 已等待 9 秒”。启动完成前Controller不接收操作，新建会话与自动接受修改列入情境操作，此时不显示也不响应；`Ctrl+Q`可以直接退出：先取消启动Worker并等它收尾（`ControllerStartup.cancel`）（握手途中被取消时SDK客户端自己关闭Transport、回收Agent Server子进程），再关闭Controller。
-- **启动时没连上的MCP Server**：此前Server启动失败只写进Agent Server的后台日志，会话里只是少了它的工具，界面没有任何提示（ADR 0127第5条“留待后续”）。现在握手结果带上`unavailable_mcp_servers`：[`RecoverableAgentSession.connect`](../../src/harnessix/product_ui/session.py)把握手结果存进`ProductConnection.initialized`；[`thread_selection._open_threads`](../../src/harnessix/product_ui/thread_selection.py)返回`OpenedConnection`（键名就是Controller快照字段名，`ProductController._open`整体发布），其中带上`ProductControllerState.unavailable_mcp_servers`，每次（重新）连接时更新。[`mcp_notice.py`](../../src/harnessix/product_ui/mcp_notice.py)给出状态栏的一段（一个时写名字，例如“MCP github 没有启动（F1）”，多个时写个数）与F1帮助条目（`mcp_server_unavailable`：每个Server一行原因，原因取`product_config.mcp_status.mcp_problem_text`的固定说明；处理办法是单独运行命令、预先下载、代理、doctor与撤销信任）。F1先说明错误与本轮失败，都没有时才说明MCP，再没有时显示使用说明。`harnessix code doctor`对已信任的Server改为“已信任，会话开始时启动（这里没有试运行；启动失败时界面底部会提示，按 F1 看原因）”，不再暗示它一定能启动。
+- **启动时没连上的MCP Server**：此前Server启动失败只写进Agent Server的后台日志，会话里只是少了它的工具，界面没有任何提示（ADR 0127第5条“留待后续”）。现在握手结果带上`unavailable_mcp_servers`：[`RecoverableAgentSession.connect`](../../src/harnessix/product_ui/session.py)把握手结果存进`ProductConnection.initialized`；[`thread_selection._open_threads`](../../src/harnessix/product_ui/thread_selection.py)返回`OpenedConnection`（键名就是Controller快照字段名，`ProductController._open`整体发布），其中带上`ProductControllerState.unavailable_mcp_servers`，每次（重新）连接时更新。[`mcp_notice.py`](../../src/harnessix/product_ui/mcp_notice.py)给出状态栏的一段（一个时写名字，例如“MCP github 没有启动（F1）”，多个时写个数）与F1帮助条目（`mcp_server_unavailable`：每个Server一行原因，原因取`product_config.mcp_status.mcp_problem_text`的固定说明；处理办法是单独运行命令、预先下载、代理、doctor与撤销信任）。F1先说明错误与本轮失败，都没有时才说明MCP，再没有时显示使用说明。`harnessix code doctor`对已信任的Server改为“已信任，会话开始时启动（这里没有试运行；启动失败时界面底部会提示，按 F1 看原因）”，不再暗示它一定能启动。（ADR 0127第3版起括号里改为“启动失败或有工具被跳过时……”，并加上跳过的工具，见本文开头的增量。）
 - **弹窗期间的快捷键**：弹窗打开时Textual只把按键交给弹窗，应用级快捷键里只有声明为优先（`priority=True`）的还能响应。`Ctrl+Q`是优先绑定，任何弹窗打开时都能退出，待审批的操作不会因此执行；新建会话、重连、F1帮助在弹窗期间不可用（同一时刻只允许一个交互），列入`_MAIN_SCREEN_ACTIONS`，快捷键栏此时只显示退出。此前`Ctrl+Q`不是优先绑定，弹窗打开时按下没有反应，快捷键栏却仍显示“退出”“新建会话”“帮助”。
-- **结果未知与MCP调用失败的说明**：Trusted Action没有登记专门文案的失败，工具结果里的公开消息都是同一句“Trusted Action未成功；详细事实请查询审计记录”，用户没有查看审计记录的命令。[`tool_summary.py`](../../src/harnessix/product_ui/tool_summary.py)的`_ERRORS`为Router自身产生的通用码给出说明：有副作用的操作被取消、执行超时或出错（`cancelled_write_effect_unknown`、`write_effect_timeout_unknown`、`unexpected_write_error`）分别说明“这次操作可能已经执行、不会自动重做、请自己核对效果”；`uncertain_external_effect`只由MCP执行器报告（调用发出后超时、断开、有副作用的工具返回错误，或结果太大、不合格式，见[MCP模块设计](mcp.md)），说明到对应的服务里核对；产品把MCP工具都按有副作用处理（`product_actions.mcp_composition`），这些情况在产品里都是这个码。公开码合并了这几种原因，界面无法再区分超时与报错。结论为`unknown`、错误码又不在表里时（如`host_interrupted`、`write_output_limit_unknown`）统一显示`_UNKNOWN_EFFECT`，不附错误码。MCP执行阶段可公开的失败码（`trusted_actions.public_outcomes`的MCP一组）公开消息都是这同一句，`_ERRORS`逐个给出原因：调用发出前被拒绝的说明“没有执行”，连接因此被记为不可用的还说明这个Server本次会话停用、重新打开Harnessix即可再用；只读工具已执行但结果没有交给Agent的（超时、返回错误、结果超过1 MB或不符合声明的格式等）说明原因，这几个码只在声明了只读MCP工具的其他宿主里出现。测试按公开码集合逐个检查，新增公开码时必须补上说明。一轮以`uncertain_effect`停止时，[`rendering.py`](../../src/harnessix/product_ui/rendering.py)的`_FAILURE_TEXT`与F1帮助（[`error_help.py`](../../src/harnessix/product_ui/error_help.py)）分开说明修改文件、运行命令（看工作区改动）和MCP工具（效果在工作区之外，到对应的服务里确认）两种情形。[`mcp_cli.py`](../../src/harnessix/product_ui/mcp_cli.py)的`_trust_target`在名字不在配置里时列出现有名字，此前显示内部代码`mcp_server_not_configured`。
+- **结果未知与MCP调用失败的说明**：Trusted Action没有登记专门文案的失败，工具结果里的公开消息都是同一句“Trusted Action未成功；详细事实请查询审计记录”，用户没有查看审计记录的命令。[`tool_summary.py`](../../src/harnessix/product_ui/tool_summary.py)的`_ERRORS`为Router自身产生的通用码给出说明：有副作用的操作被取消、执行超时或出错（`cancelled_write_effect_unknown`、`write_effect_timeout_unknown`、`unexpected_write_error`）分别说明“这次操作可能已经执行、不会自动重做、请自己核对效果”；`uncertain_external_effect`只由MCP执行器报告（调用发出后超时、断开、有副作用的工具返回错误，或结果太大、不合格式，见[MCP模块设计](mcp.md)）（ADR 0127第3版起Server明确报告的错误不再算在这里，改为`mcp_tool_error`交给Agent），说明到对应的服务里核对；产品把MCP工具都按有副作用处理（`product_actions.mcp_composition`），这些情况在产品里都是这个码。公开码合并了这几种原因，界面无法再区分超时与报错。结论为`unknown`、错误码又不在表里时（如`host_interrupted`、`write_output_limit_unknown`）统一显示`_UNKNOWN_EFFECT`，不附错误码。MCP执行阶段可公开的失败码（`trusted_actions.public_outcomes`的MCP一组）公开消息都是这同一句，`_ERRORS`逐个给出原因：调用发出前被拒绝的说明“没有执行”，连接因此被记为不可用的还说明这个Server本次会话停用、重新打开Harnessix即可再用；只读工具已执行但结果没有交给Agent的（超时、返回错误、结果超过1 MB或不符合声明的格式等）说明原因，这几个码只在声明了只读MCP工具的其他宿主里出现。测试按公开码集合逐个检查，新增公开码时必须补上说明。一轮以`uncertain_effect`停止时，[`rendering.py`](../../src/harnessix/product_ui/rendering.py)的`_FAILURE_TEXT`与F1帮助（[`error_help.py`](../../src/harnessix/product_ui/error_help.py)）分开说明修改文件、运行命令（看工作区改动）和MCP工具（效果在工作区之外，到对应的服务里确认）两种情形。[`mcp_cli.py`](../../src/harnessix/product_ui/mcp_cli.py)的`_trust_target`在名字不在配置里时列出现有名字，此前显示内部代码`mcp_server_not_configured`。
 - **白话状态栏**：去掉`ready · 连接代际N`与`Turn <内部状态>`，改为“就绪/思考中/执行中/等待你审批（Ctrl+A）/已完成”等（`rendering.turn_status_label`）；连接异常时显示“连接中断，按 Ctrl+R 重新连接”。Token显示千分位，费用文案缩短为“费用≤¥x”。
 - **累计用量**：[`projection.py`](../../src/harnessix/product_ui/projection.py)此前用逐步用量事件覆盖Turn用量，快照刷新时又恢复累计值，状态栏数字忽大忽小、结束时偏低。现在逐步累加，`TurnProjection.usage_cursor`记录用量已计入到哪个事件游标，快照已含的步骤重放时不再计入。
 - **对话记录**：操作与结果合成一行（“读取 a.py → 完成”），并行调用不再错位；计划状态用✓/▸/○；Agent回复按Markdown排版，角色着色，操作过程弱化显示。会话列表显示创建时间、状态和轮数，选中会话用当前Turn的实时状态。
@@ -1395,7 +1417,9 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 91 | ADR 0127第3版增量 | 2026-12-07 | MCP Server报错显示错误文字、报错后原样重试要再经批准（`forget_failed_calls`）；握手的`skipped_mcp_tools`显示在状态栏与F1（`mcp_tools_skipped`）；`mcp list`加会话提示 |
 | 90 | ADR 0210 | 2026-12-07 | Skill错误码的英文说明移到`skills.agent_tools`，`tool_summary`注释与测试改指新位置，显示不变 |
+| 89 | ADR 0209增量 | 2026-12-07 | 对话记录把`tool_search`写成“加载工具”“查找可加载的工具”，结果写已加载的工具（补记：当时只改了版本号） |
 | 88 | `48af4ac4` 增量 | 2026-12-07 | `exec`摘要在SDK错误时写出`message`与`retryable`；`code`与`exec`在工作区正被另一个Harnessix使用时启动前说明（`state_in_use`、`workspace_in_use_text`），`code`的`client_state_busy`给同一说明；`data`改用同一检查；新增状态目录不是私有目录时的启动说明 |
 | 87 | `bd8eee59` 增量 | 2026-12-05 | `configure`与`doctor`按协议种类的特征判断（`chat_completions`、`display_name`），`--provider-kind`可选值与交互提示取自`PROVIDER_KINDS`，服务商预设用`VENDOR_PROVIDER_KIND`；本包不再出现协议种类字面量；命令行取值、提示与消息文字不变（ADR 0201） |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除`waiting_action`、进程状态与上下文压缩对话行、单文件修改审批与`INLINE`证据 |

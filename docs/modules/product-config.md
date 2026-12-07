@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 183
-code_revision: be6656ab699143fef4acae6e21e502d8730be506
+version: 184
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
@@ -70,6 +70,15 @@ supersedes: []
 > 演进）是拆包之前按整个产品控制面编写的，仍保留在本文；其中涉及Profile选择、离线诊断、Provider与Fallback、
 > 启动事务、命令行的条目，实现位于`product_runtime`，细节以Product Runtime模块设计为准。文中的“Product Runtime”
 > “Runtime”指`product_runtime/provider_bundle.py`（拆包前是本包里名为`runtime`的模块）。
+
+## 当前增量：跳过单个MCP工具的原因与会话提示（ADR 0127第3版）
+
+- [`mcp_status.py`](../../src/harnessix/product_config/mcp_status.py)的`mcp_problem_text`：`mcp_tool_schema_invalid`
+  改为说明单个工具“参数格式的定义没有通过安全检查”（此前是整个Server没有启用），新增
+  `mcp_tool_definition_invalid`“工具定义不合规（太大，或说明、标注等字段不合规）”。这两个码现在只出现在握手结果的
+  `skipped_mcp_tools`里，由终端界面的F1帮助逐个显示。
+- 新增`MCP_SESSION_NOTICE_HINT`“启动失败或有工具被跳过时，界面底部会提示，按 F1 看原因”：`doctor`的已信任行与
+  `harnessix mcp list`共用。两个命令仍不启动Server，能不能连上、有没有工具被跳过要到会话开始时才知道。
 
 ## 当前增量：MCP Server继承语言、临时目录与代理变量（ADR 0127第2版）
 
@@ -1440,6 +1449,7 @@ Product Config模块现行设计满足以下条件时可判定DOC-1.4中的本�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 184 | ADR 0127第3版增量 | 2026-12-07 | `mcp_problem_text`按单个工具说明`mcp_tool_schema_invalid`，新增`mcp_tool_definition_invalid`；`MCP_SESSION_NOTICE_HINT`由`doctor`与`mcp list`共用 |
 | 183 | 测试分目录 | 2026-12-06 | `tests/product_config/`按四个产品包分成四个测试目录（ADR 0203的后续，只移动文件并改写引用，用例不变）；`related_tests`只保留留在本目录的测试与目录之外的条目 |
 | 182 | ADR 0203 | 2026-12-05 | 原包按职责拆成四个包：状态目录运维移到`product_state`，Action装配与执行移到`product_actions`，预检、Provider装配、Agent上下文与stdio服务移到`product_runtime`（`runtime.py`改名`provider_bundle.py`）；`ProductPreflightRequest`、`run_product_preflight`改由`harnessix.product_runtime`导出；本文只保留配置合同、编解码、存储与向导，第1、6、7节按新包边界重写，移走的章节原样进入三份新模块设计，其余章节重新连续编号；行为、配置格式与Schema不变 |
 | 181 | ADR 0202增量 | 2026-12-05 | 产品Server用具名函数`server._runtime_options`组出内核的`RuntimeOptions`，`_agent_runtime`以`options=`传入；各开关的取值与此前相同，产品行为不变 |

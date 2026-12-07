@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 6
+version: 7
 code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
@@ -276,7 +276,9 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 7 | 2026-12-07 | 握手结果的MCP启动说明由`_mcp_startup_notices`给出，新增跳过的工具（ADR 0127第3版） |
 | 6 | 2026-12-07 | `_direct_tools`在有Skill时把编码工具与Skill工具合成直接层，`artifact_access`显式传编码工具，MCP按需加载的计数取直接层目录（ADR 0210） |
+| 5 | 2026-12-07 | `_agent_runtime`按`_mcp_deferral`决定MCP工具是否按需加载（ADR 0209；补记：当时只改了版本号） |
 | 4 | 2026-12-07 | [`server.py`](../../src/harnessix/product_runtime/server.py)的`run_product_stdio`各启动步骤补充中文注释，只改注释，语法树与此前相同，行为不变 |
 | 3 | 2026-12-07 | 启动预检新增必需项`product_state_private`，状态目录与Store目录的所有者和权限从`product_state_layout`移入，Windows上也核对Store目录的私有ACL（[变更设计](../changes/state-directory-privacy-preflight.md)） |
 | 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_runtime/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
@@ -922,6 +924,15 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 - **边界**：不读取输出正文。检查的退出码被`| tail`、`; echo exit=$?`掩盖时没有“通过变失败”的事实可说；Shell命令自己对工作区的修改不被观察。
 - **装配**：[`server.py`](../../src/harnessix/product_runtime/server.py)以`step_notices=command_ledger_notices(verified)`注入，没有新增配置字段。
 
+### 当前增量：握手结果同时带上跳过的MCP工具（ADR 0127第3版）
+
+- [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造协议Server时改为
+  `AgentProtocolServer(service, **_mcp_startup_notices(action_owner))`。`_mcp_startup_notices`取代
+  `_unavailable_mcp_servers`，返回`_McpStartupNotices`（`TypedDict`，键名就是协议Server的参数名）：没连上的Server
+  （`ProductMcp.failures`，最多64项）与连上的Server跳过的工具（`ProductMcp.skipped`转成`SkippedMcpTool`，最多256项）；
+  没有配置MCP时两项都为空。上限与协议模型的`max_length`一致，超出部分不进握手结果，Agent Server的日志里仍有每个
+  Server跳过的个数。
+
 ### 当前增量：MCP工具多时按需加载（ADR 0209）
 
 - [`_agent_runtime`](../../src/harnessix/product_runtime/server.py)先调用`_mcp_deferral`决定是否按需加载MCP工具，启动时算
@@ -944,7 +955,7 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 ### 当前增量：MCP启动结果交给握手，启动途中的SIGTERM先收尾（ADR 0127第2版）
 
-- [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造协议Server时传入`unavailable_mcp_servers=_unavailable_mcp_servers(action_owner)`：产品Action运行时持有的MCP连接结果里没连上的Server（`ProductMcp.failures`，名称与错误码，最多64项）写进握手结果，终端界面据此提示（ADR 0127第2版）。Windows上收敛遗留Git只读读取Lease的一步提成`_reconcile_windows_git_reads`，其他平台什么也不做，行为不变。
+- [`_serve_product_stdio`](../../src/harnessix/product_runtime/server.py)构造协议Server时传入`unavailable_mcp_servers=_unavailable_mcp_servers(action_owner)`（第3版起改为`_mcp_startup_notices`，见上一条增量）：产品Action运行时持有的MCP连接结果里没连上的Server（`ProductMcp.failures`，名称与错误码，最多64项）写进握手结果，终端界面据此提示（ADR 0127第2版）。Windows上收敛遗留Git只读读取Lease的一步提成`_reconcile_windows_git_reads`，其他平台什么也不做，行为不变。
 - 启动途中收到SIGTERM时先收尾再退出（[`startup_termination.py`](../../src/harnessix/product_runtime/startup_termination.py)）：MCP SDK在POSIX上把每个Server放进独立的进程会话启动，只有SDK正常收尾时才结束它。客户端在启动途中退出时关闭stdin，等10秒再发SIGTERM；此前SIGTERM按默认处理直接结束Agent Server，不读输入的Server（例如卡在启动里的）一直留着（MCP端到端测试LIF-09H）。现在[`agent_server_main`](../../src/harnessix/product_runtime/cli.py)在主任务里登记`cancel_startup_on_terminate`：启动期间收到SIGTERM时取消主任务，各组件按相反顺序收尾，SDK结束已启动的Server；`asyncio.run`抛出取消后`exit_as_terminated`恢复默认处理并向自身再发SIGTERM，退出状态与以前相同。`_serve_product_stdio`在开始运行stdio之前调用`restore_default_terminate`，服务期间SIGTERM仍直接结束进程，运行中Turn的中断与恢复语义不变；同一进程里运行服务的测试没有登记，撤销时什么也不做。Windows上SDK把Server放进Job Object，Agent Server结束时它们随之结束，三个函数什么也不做。测试见[`test_startup_termination.py`](../../tests/product_runtime/test_startup_termination.py)。
 
 ### 当前增量：产品运行时启用会话基线（ADR 0131）

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 3
+version: 4
 code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
@@ -279,6 +279,7 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 4 | 2026-12-07 | `ProductMcp.skipped`记下连上的Server跳过的工具，`_connect`记个数警告（ADR 0127第3版） |
 | 3 | 2026-12-07 | Skill工具不再注册到Router，`open_product_skills`交出直接层来源`SkillAgentTools`，受管网关只剩MCP（ADR 0210） |
 | 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_actions/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：26个模块原名移入，行为不变；专题设计与增量记录由Product Config模块设计移入 |
@@ -742,6 +743,14 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
 ## 14. 增量记录
 
 以下各小节原样移自Product Config模块设计开头的增量小节，按原文顺序排列。
+
+### 当前增量：连上的MCP Server只跳过定义不合规的工具（ADR 0127第3版）
+
+- [`mcp_composition.py`](../../src/harnessix/product_actions/mcp_composition.py)的`ProductMcp`新增`skipped`：连上的
+  Server因定义不合规而跳过的工具（`mcp.runtime.McpSkippedTool`），按Server的启动顺序、同一Server内按原名。此前一个
+  工具不合规整个Server都不启用（`mcp_tool_schema_invalid`进`failures`）；现在只有这个工具不注册，同一Server的其他
+  工具照常注册与审批。`_connect`在有跳过的工具时记一条警告，只含Server标识与个数，不记工具名与原因（它们经握手
+  结果到界面）。
 
 ### 当前增量：命令在Claim之前复核Owner与沙箱证明，升级前的批准以“计划已过期”结束（ADR 0142第2版）
 

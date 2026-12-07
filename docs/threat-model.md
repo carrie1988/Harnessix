@@ -1,8 +1,8 @@
 ---
 doc_type: threat-model
 status: current
-version: 16
-code_revision: b32605f8096d1d3b169c1fc1cde82542e8d7782d
+version: 17
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
@@ -707,13 +707,28 @@ Receipt等敏感正文。组织必须限制旧Revision制品发布、归档访�
 - **目录投毒与TOCTOU**：完整Tool定义和目录形成内容摘要；调用锁内绕过缓存重新获取所有分页，重复Cursor、重复名称、超限、非法Schema或任一摘要变化均在`tools/call`前失败并持久化`schema_changed`。
 - **Schema资源消耗**：JSON Schema仅接受2020-12 object根；外部引用、基址重定义和无界正则关键字失败关闭，Schema、参数和结果分别限制字节、深度、节点及字符串长度。无法解析的本地引用转换为稳定参数错误，不向上泄漏解析器异常。
 - **权限提升**：Description和Annotation只作低信任显示；Effect、Risk、资源、Recovery和Sandbox只能来自宿主`McpTrustedToolPolicy`。模型只看到当前目录中同时存在且已注册到对应`ExtensionActionPort`的Tool。
-- **不确定副作用**：调用发送后的超时、断连、异常结果、`input_required`和写Tool `isError`均不能证明未产生效果；写Action进入UNKNOWN，只允许宿主显式外部对账，不自动重放。
+- **不确定副作用**：调用发送后的超时、断连、异常结果、`input_required`和写Tool `isError`均不能证明未产生效果；写Action进入UNKNOWN，只允许宿主显式外部对账，不自动重放。（2026-12-07 ADR 0127第3版修订：`isError`改为`failed`并把错误结果交给模型，见下文“MCP Server报错与不合规Tool”。）
 - **Secret泄漏**：目标环境只由Execution Plan绑定的Secret短期解析，值不进入argv、目录、连接事件或配置；Tool结果在进入Action输出、日志或模型Context前执行同一Secret Guard脱敏。
 - **生命周期**：连接状态和目录代次持久化；宿主重开不接管历史连接。SDK关闭后通过容器名、进程ID和执行摘要标签证明无残留，无法证明时以`mcp_process_cleanup_failed`失败。当前关闭先置内存关闭标志，清理期间取消不被普通异常分支捕获，可能导致后续关闭无法重试，是0.9.3必须关闭的高优先级风险。
 - **Server反向暴露**：可选MCP Server只通过本地stdio导出显式低风险只读Action；列表和调用都重核绑定，远端客户端无权批准写操作。0.8.4不监听网络，不实现OAuth或任意Header。
 - **剩余风险**：默认产品尚未装配MCP；同UID主体仍可替换宿主配置、重算无密钥Hash链或调试本地进程；Container Runtime本身属于高权限TCB。Catalog没有总字节预算，MCP/Execution Plan/Action Audit三库没有跨库事务和统一关联；In-process信任及Reconciler只观察约束依赖宿主装配。模型Provider的0.8.6 Secret引用不适用于MCP；Streamable HTTP、受管OAuth和远端目标身份由0.9.4补齐，发行签名与SBOM由0.9关闭。
 
 对应现行设计、源码依据和回归见[MCP模块设计](modules/mcp.md)、[ADR 0073](adr/0073-mcp-catalog-binding-and-sandbox.md)、[MCP运行时与安全源码研究](research/mcp-runtime-and-security.md)及[0.8详细设计](m08-product-runtime-and-extensions-milestone-history.md#7-084-mcp详细设计)。
+
+## MCP Server报错与不合规Tool（ADR 0127第3版，2026-12-07）
+
+- **Server报错后的部分副作用**：Server在结果里明确报告错误（`isError`）时结论为`failed`（`mcp_tool_error`），错误结果交给模型，
+  本轮继续；只读与有副作用的Tool相同。Server可能做了一部分才报错，`failed`会少报这部分效果。缓解：错误正文交给模型与用户；
+  终端界面撤掉这次调用的“本会话允许”，模型原样重试要用户再批准；不自动重放。调用发出后的超时、断连、取消与结果超限仍为UNKNOWN。
+- **错误正文是不可信输入**：错误结果与成功结果走同一条内联检查（限界投影、审计摘要、`McpToolCallOutput`合同、Secret Guard），
+  不合规时只给`action_failure_output_invalid`、不给正文；进入模型Context的是不可信工具结果。终端界面只显示第一段文字，
+  不可打印字符（换行、终端转义）换成空格并截短，不改变用户终端的显示。
+- **按Tool跳过**：单个Tool的定义不合规（输入Schema、大小、Annotation）时只跳过它，同一Server的其他Tool照常发布。跳过的Tool
+  不进目录、不注册、对模型不可见；它之后变得合规会改变目录摘要，按调用前的目录比较失败关闭。重名、分页与数量问题仍整个目录拒绝。
+- **不采用的输出Schema**：输出Schema不合规时不采用，Harnessix不按它检查结果；MCP SDK仍按Server声明的检查结构化结果，失败归为
+  `mcp_result_schema_invalid`，不误判为连接断开。结构化结果仍受字节、深度、节点与Secret限制。
+- **提示的数据面**：握手结果的`skipped_mcp_tools`只带Server名、清理后的Tool名（ASCII白名单、字母开头、最长128字符）与固定错误码，
+  不带Server给的说明文字；后台日志只记个数。
 
 ## 0.8.5 Skills与Hooks补充（2026-09-09）
 

@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 8
-code_revision: 753d6a82ec3fbd1f30f065703684a8e9869fe8f0
+version: 9
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
@@ -501,7 +501,7 @@ flowchart TD
     D -- 是 --> F{Raw Name重复?}
     F -- 是 --> X
     F -- 否 --> G[生成命名空间化Model Name]
-    G --> H[逐Tool限制定义与Schema]
+    G --> H[逐Tool检查定义与Schema，不合规的Tool跳过并记下原因]
     H --> I[按Raw Name排序]
     I --> J[冻结Server身份与能力摘要]
     J --> K[计算Catalog摘要]
@@ -513,12 +513,18 @@ flowchart TD
 |---|---:|---|
 | 列表页数 | 最多1000页 | `mcp_catalog_invalid` |
 | Tool总数 | 最多2048 | `mcp_catalog_invalid` |
-| 单Tool完整定义JSON | 最多256 KiB | `mcp_catalog_invalid` |
-| Raw Name | 1～256字符 | 目录合同拒绝 |
-| 模型名称 | 1～256字符且符合`[A-Za-z][A-Za-z0-9_.-]*` | 目录合同拒绝 |
-| 描述 | 最多16,384字符 | 目录合同拒绝 |
-| Annotation条目 | 最多64项 | 目录合同拒绝 |
-| 输入/输出Schema | 每份最多128 KiB、32层、2048节点 | `mcp_tool_schema_invalid` |
+| 单Tool完整定义JSON | 最多256 KiB | 跳过该Tool（`mcp_tool_definition_invalid`） |
+| Raw Name | 1～256字符 | 跳过该Tool（`mcp_tool_definition_invalid`） |
+| 模型名称 | 1～256字符且符合`[A-Za-z][A-Za-z0-9_.-]*` | 由算法保证；无法唯一时拒绝整个目录 |
+| 描述 | 最多16,384字符 | 跳过该Tool（`mcp_tool_definition_invalid`） |
+| Annotation条目 | 最多64项 | 跳过该Tool（`mcp_tool_definition_invalid`） |
+| 输入Schema | 最多128 KiB、32层、2048节点，根为object | 跳过该Tool（`mcp_tool_schema_invalid`） |
+| 输出Schema | 同输入Schema | 不由Harnessix校验（快照里为空），Tool照常可用 |
+
+单个Tool的问题只影响它自己（ADR 0127第3版）：`_tool_snapshots`逐个冻结定义，不合规的Tool不进目录快照、
+不进目录摘要，记为`McpSkippedTool`（服务端标识、清洗后的名称、原因码），经`McpClientConnection.skipped_tools`
+交给宿主。分页、数量、重名、模型名无法唯一仍是整个目录的问题，拒绝整个目录。跳过的Tool中途变得合规时，
+调用前的刷新发现目录摘要变化，按漂移规则把连接转为schema_changed。
 
 当前没有“整个Catalog编码后总字节数”上限。2048个各自接近定义上限的Tool可造成较大的内存、SQLite写入和
 每次调用前刷新成本；这是现行容量缺口，不能用单项限制替代总预算。
@@ -635,7 +641,7 @@ Router当前重开执行时使用Root Model合同还原，不再次调用自定�
 | `title` | Server | 可空、最多1024字符 | 显示 | 不可信 |
 | `description` | Server | 可空、最多16384字符 | 模型提示/显示 | 不可信，不决定Policy |
 | `input_schema` | Server→规范化 | 对象根与资源限制 | 参数合同 | 不可信输入，捕获后冻结 |
-| `output_schema` | Server→规范化 | 可空；同输入Schema限制 | 成功结构化结果验证 | 不可信输入，捕获后冻结 |
+| `output_schema` | Server→规范化 | 可空；同输入Schema限制，不合规时为空 | 成功结构化结果验证 | 不可信输入，捕获后冻结 |
 | `annotations` | Server→规范化 | 最多64项 | 目录信息 | 不可信，不决定Effect/Risk |
 | `definition_sha256` | 完整Tool JSON | 64hex | 原始定义变化检测 | 派生 |
 | `tool_sha256` | 快照 | 64hex且模型自校验 | Action Binding/调用新鲜度 | 派生 |
@@ -794,7 +800,8 @@ flowchart LR
 
 如果Tool声明`output_schema`且结果不是`is_error`，Connection在规范化前要求`structured_content`为JSON对象并按
 捕获Schema验证。MCP SDK 2.2.0与2.3.0的`CallToolResult.structured_content`类型本身都是`Any`，Harnessix的对象根约束来自
-自己的Schema函数，而不是SDK自动保证。
+自己的Schema函数，而不是SDK自动保证。声明了但不合规的输出Schema（例如根类型写成“object或null”）不由
+Harnessix校验；MCP SDK仍按服务端声明的Schema检查结果，检查失败同样归为`mcp_result_schema_invalid`。
 
 结果先完成总大小和结构限制，再替换Target提供的精确Secret值，最后重新验证`McpToolCallOutput`。替换覆盖值，
 不扫描对象键；未知Secret、编码/分片/派生值以及In-process Target的任意敏感信息不会自动命中。
@@ -830,8 +837,10 @@ flowchart LR
 | SDK连接丢失 | 是 | `failed(mcp_connection_failed)` | `mcp_tool_connection_lost` |
 | 协程取消 | 可能 | Connection投影当前不变 | 原`CancelledError` |
 
-`call`中的`RuntimeError`在存在`output_schema`时统一分类为`mcp_result_schema_invalid`，不会把Connection标为failed；
-这可能把SDK其他Runtime错误误归为结果Schema问题，是当前错误分类风险。
+`call`中的`RuntimeError`在Tool声明了输出Schema时（无论Harnessix是否采用，见`_CatalogCapture.unchecked_outputs`）
+统一分类为`mcp_result_schema_invalid`，不会把Connection标为failed：MCP SDK按服务端声明的Schema检查结果，失败时抛
+`RuntimeError`。此前只看快照里的`output_schema`，Harnessix不采用的Schema会让SDK的检查失败被当成连接中断、停用
+整个Server（2026-12-07修复）。这仍可能把SDK其他Runtime错误误归为结果Schema问题，是当前错误分类风险。
 
 ### 24.2 Trusted Action层
 
@@ -842,12 +851,9 @@ flowchart TD
     B -- After-send错误 --> E{Effect是READ_ONLY?}
     E -- 是 --> F
     E -- 否 --> U[抛UncertainEffectError]
-    B -- CallToolResult is_error --> I{Effect是READ_ONLY?}
-    I -- 是 --> F2[failed mcp_tool_error]
-    I -- 否 --> U2[unknown mcp_write_tool_error]
+    B -- CallToolResult is_error --> F2[failed mcp_tool_error，带错误结果]
     B -- 成功 --> S[succeeded]
     U --> R[Router持久unknown]
-    U2 --> R
 ```
 
 只读Tool可在After-send失败后确定本次Action没有需要恢复的写效果，因此收敛到`failed`。非只读Tool无法凭本地
@@ -955,7 +961,8 @@ sequenceDiagram
 ```
 
 读取Action无需Reconcile。若模型参数无效、资源解析失败、Policy拒绝或目录漂移，副作用前失败。Tool返回
-`is_error`、Timeout、取消或结果非法时，Router将只读Action收敛到`failed`。
+`is_error`、Timeout、取消或结果非法时，Router将只读Action收敛到`failed`。`is_error`对写Tool同样是`failed`
+（ADR 0127第3版）。
 
 ## 29. 写调用、审批与UNKNOWN
 
@@ -1000,7 +1007,7 @@ sequenceDiagram
 | Tool调用取消 | Connection重抛，不改连接状态 | 只读=`failed(executor_cancelled)`；写=`unknown(cancelled_write_effect_unknown)` | Server调用是否继续由SDK/Transport决定 |
 | 等待Connection Lock时取消 | `asyncio.Lock`等待取消 | Router按执行取消收敛 | 未取得锁，无MCP调用 |
 | `aclose`等待Lock时取消 | 关闭未开始 | 无新增连接事件 | Connection仍可调用 |
-| `_finish_close`中取消 | `CancelledError`不被`except Exception`捕获 | 可能停留connected且`_closed=True` | 后续`aclose`立即返回，清理无法重试 |
+| `_close_connection`中取消 | `CancelledError`不被`except Exception`捕获 | 可能停留connected且`_closed=True` | 后续`aclose`立即返回，清理无法重试 |
 
 最后一项是当前高优先级生命周期缺口：`aclose`在执行实际清理前先设置`_closed=True`，且关闭分支不捕获
 `CancelledError`。若Task在SDK Stack或Target cleanup中被取消，资源可能未完成清理，Store也可能未进入closed；再次
@@ -1124,7 +1131,9 @@ Server只提供`serve_stdio()`，stdout由协议独占。当前没有认证、OA
 | Target输入 | `mcp_server_id_invalid`、`mcp_target_invalid`、`mcp_sandbox_binding_invalid` | 否 | 修复受信配置 |
 | 启动 | `mcp_startup_timeout`、`mcp_connection_failed` | 有条件 | 先确认清理和目标身份，再新建Connection |
 | 清理 | `mcp_process_cleanup_failed` | 否 | 外部身份扫描和人工诊断 |
-| 目录 | `mcp_catalog_invalid`、`mcp_tool_schema_invalid` | 否 | 拒绝该Server版本 |
+| 目录 | `mcp_catalog_invalid` | 否 | 拒绝该Server版本 |
+| 单个Tool定义 | `mcp_tool_schema_invalid`、`mcp_tool_definition_invalid` | 否 | 只跳过该Tool；升级Server或反馈给作者 |
+| Server报错 | `mcp_tool_error` | 由模型判断 | 错误结果交给模型，本轮继续；改数据的调用先核对再重试 |
 | 漂移 | `mcp_tool_schema_changed`、`mcp_tool_contract_changed` | 否 | 重建Policy、Definition和Router装配 |
 | 参数 | `tool_invalid_arguments`、`mcp_arguments_invalid` | 由模型修正 | 不发送Tool调用 |
 | 调用 | `mcp_tool_timeout`、`mcp_tool_connection_lost` | 只读可新计划；写禁止重放 | 写入进入UNKNOWN并Reconcile |
@@ -1153,7 +1162,8 @@ Agent通用`failure_category`把`mcp_`前缀归为Tool错误。SQLite原生异�
 1. 参数、Policy、Sandbox和Schema漂移失败发生在Pre-send，可修正后创建新计划；
 2. 只读After-send失败可以按宿主重试策略创建新调用，但Connection为failed时必须重连；
 3. 写After-send失败禁止自动重放，必须进入UNKNOWN并调用Reconciler；
-4. Server返回`is_error=true`也不能证明写效果不存在；
+4. Server返回`is_error=true`也不能证明写效果不存在：结论是`failed`并把错误结果交给模型（ADR 0127第3版），
+   给模型的说明提醒改数据的调用先核对再重试；产品里同样的调用原样重试要再经用户批准；
 5. Reconciler只能观察，不应再次调用原写Tool；
 6. `input_required`不是可重试错误的持久交互，当前一律按After-send失败；
 7. 目录变化后不能把旧Approval或Plan摘要复制到新Definition。
@@ -1379,8 +1389,7 @@ EXECUTE_MCP(plan):
     read => failed
     write => raise uncertain effect and persist unknown
   if is_error:
-    read => failed
-    write => unknown
+    any effect class => failed with the bounded, redacted error result (ADR 0127 v3)
   bound result, validate optional output schema, redact known secrets
   persist succeeded outcome
 ```
@@ -1428,7 +1437,9 @@ CURRENT GAP:
 | 写Timeout | 同上 | `test_write_timeout_becomes_unknown_and_only_reconcile_continues` | UNKNOWN且不重放 |
 | 取消 | 同上 | `test_cancelled_read_call_is_persisted_failed` | 只读取消收敛 |
 | 名称与分页 | 同上 | `test_name_collisions_receive_stable_hash_suffixes`、`test_catalog_paginates_and_rejects_stalled_cursor` | 稳定名称、重复Cursor |
-| 恶意Schema | 同上 | `test_malicious_schema_fails_entire_connection_closed` | 连接建立失败、Store记failed并清理SDK上下文 |
+| 单个Tool不合规 | 同上 | `test_bad_tools_are_skipped_and_the_rest_of_the_server_stays_usable`、`test_a_skipped_tool_that_becomes_valid_changes_the_catalog` | 只跳过该Tool；输出Schema不合规时照常可用；跳过的Tool变合规按漂移处理 |
+| SDK输出检查 | 同上 | `test_sdk_check_against_an_unused_output_schema_is_a_result_error` | SDK检查失败是结果不合格式，连接不停用 |
+| Server报错 | 同上 | `test_write_tool_error_result_is_failed_with_error_body` | 写Tool的`is_error`为failed并带错误结果，不进对账 |
 | Secret与Output Schema | 同上 | `test_tool_result_is_redacted_before_crossing_action_boundary`、`test_structured_result_must_match_captured_output_schema` | 结果边界 |
 | 清理失败 | 同上 | `test_cleanup_failure_is_persisted_and_surfaced` | 安全清理错误 |
 | Schema边界 | [`test_schema.py`](../../tests/mcp/test_schema.py) | `test_schema_and_arguments_use_bounded_json_schema_2020_12`等 | 字节、深度、外部引用、正则 |
@@ -1451,7 +1462,7 @@ Daemon，本地可能Skip，正式发布证据必须来自配置完整的CI任�
 ### 44.3 尚缺直接测试
 
 1. 启动阶段每个Timeout/取消切点与Store写失败组合；
-2. `_finish_close`被取消、等待Lock超时和清理失败后的再次关闭；
+2. `_close_connection`被取消、等待Lock超时和清理失败后的再次关闭；
 3. 1000页、2048 Tool、重复Raw Name、256 KiB定义和整个Catalog总预算边界；
 4. 256 Content块、深度/节点、编码Secret和In-process无脱敏路径；
 5. Store关闭后调用、Symlink/Reparse Point、WAL/SHM权限、备份与版本迁移；
@@ -1625,6 +1636,7 @@ Container限制第三方Server启动即越权的范围，代价是依赖Containe
 
 | 文档版本 | 代码版本 | 日期 | 变更 |
 |---|---|---|---|
+| 9 | `829fb0dcbd03f87f0349fd76227b4f5e0912c442` | 2026-12-07 | Server报错交给模型、单个Tool不合规只跳过它（ADR 0127第3版），见文末“当前增量：Server报错交给模型、按Tool跳过” |
 | 8 | `44d044fe12a04cb33482143bd5a03b1183685394` | 2026-11-10 | 增加本机stdio目标与产品接入（ADR 0127），见文末“本机stdio目标与产品接入” |
 | 2 | `991b6f267671f5a86870672e9c97a5fbb3991a39` | 2026-09-13 | 启用DOC-1.6严格文档门禁；MCP产品能力边界不变 |
 | 1 | `3a81225fe8014d28ba559001f7a1fdf3da5d36a0` | 2026-09-12 | 建立MCP现行模块设计，覆盖Target、目录、Schema、SQLite、调用新鲜度、Trusted Action、UNKNOWN、反向Server、取消、部署、安全、测试和已知风险 |
@@ -1704,3 +1716,19 @@ Target可能长期保存Prepared对象，旧Probe与transport文字字段都不�
 - 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
   现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
   见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。
+
+## 当前增量：Server报错交给模型、按Tool跳过（ADR 0127第3版）
+
+2026-12-07，MCP端到端真实测试之后的第二批修复，见[变更设计](../changes/mcp-e2e-findings-batch2.md)。
+
+- **Server明确报错**：[`McpTrustedActionExecutor.execute`](../../src/harnessix/mcp/actions.py)对`is_error`为真的结果，
+  不论效果类别，都返回`failed`、`mcp_tool_error`，`output`是限界并脱敏后的错误结果。此前写Tool抛
+  `UncertainEffectError`（`mcp_write_tool_error`），本轮停下，模型看不到错误原因。超时、断连、结果不合合同等
+  没有拿到回答的情况不变：写Tool仍是UNKNOWN。错误结果能否公开由`trusted_actions.public_outcomes`决定，见
+  [Trusted Actions模块设计](trusted-actions.md)。
+- **按Tool跳过**：见16.2节。`_capture_catalog`返回`_CatalogCapture`（目录、跳过的Tool、输出Schema不由Harnessix
+  校验的Tool），`McpClientConnection`由它构造。持久化的目录快照格式不变。
+- **SDK输出检查的归类**：见24.1节。
+- **关闭**：`McpClientConnection`的关闭步骤提成模块函数`_close_connection`，复用启动失败收尾的
+  `startup._close_client_and_target`（原名`_close_failed_start`），行为不变。
+

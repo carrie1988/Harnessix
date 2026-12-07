@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 67
+version: 68
 code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
@@ -1118,8 +1118,10 @@ Gateway的规划Context Factory、审批Review和终态Output回调异常由`san
 ### 29.1 正常返回失败的正式公开合同
 
 [`public_outcomes.py`](../../src/harnessix/trusted_actions/public_outcomes.py)在Router完成Operation前收敛失败码，
-来源与阶段有限表不接受动态注册或码前缀；失败JSON与Artifact默认不公开。只有内置Process的
-正式有界DTO、计划Profile/Process ID及失败状态匹配时保留原JSON与摘要。UNKNOWN/MANUAL和外部ID不改。
+来源与阶段有限表不接受动态注册或码前缀；失败JSON与Artifact默认不公开。只有两种失败保留正文：内置Process的
+正式有界DTO、计划Profile/Process ID及失败状态匹配时保留原JSON与摘要；MCP来源的`mcp_tool_error`（`failed`、
+不带存档摘要，正文是`McpToolCallOutput`且`is_error`为真）保留Server的错误结果（ADR 0127第3版，策略v3）。
+UNKNOWN/MANUAL和外部ID不改。
 Gateway恢复旧Audit时再次归一公开分类、不重写原链，正常返回失败投影再核对DTO、输出SHA与ArtifactRef SHA。
 成功业务输出仍沿用原合同。
 
@@ -1723,6 +1725,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 68 | ADR 0127第3版增量 | 2026-12-07 | 公开失败策略v3：MCP的`mcp_tool_error`可带Server的错误结果（`validate_mcp_error_output`、`_mcp_failure_output`、`validate_failure_summary`）；没有存档但带正文的失败经内联检查（`_skips_provider`、`_inline_output`）后交给模型，见文末“当前增量：MCP Server报错的错误结果交给模型” |
 | 67 | ADR 0210 | 2026-12-07 | 产品的Skill调用移出受管层；抽出`decode_model_arguments`、`public_execution_failure_code`、`GENERIC_FAILURE_MESSAGE`供直接层共用；`prepare_action`把停在`running`/`reconciling`的计划先收敛为`unknown`再对账，不再抛`trusted_action_not_terminal` |
 | 66 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除从f7566bf归档旧程序建库、再重开验证旧custom终态的旧二进制测试`test_custom_success_legacy_binary.py`（随旧版本对照测试删除）；“自定义成功正文公开权限”一节不再链接它，产品代码不变 |
 | 65 | ADR 0200增量 | 2026-11-30 | Process输出只按v4校验与生成说明，删除v1～v3的分派 |
@@ -1995,3 +1998,24 @@ Audit 的完整父历史沿[成对 Blob 读端口](../changes/m09-r4-git-checkpo
 
 Route不是`ready`时复核失败照旧抛出；进入Executor之后发现的变化仍按原规则保守处理。此前这种情况没有结果，
 Turn终结时被当作未知效果而中断整轮（Beta B20-02，补丁审批与命令审批都会遇到）。
+
+## 当前增量：MCP Server报错的错误结果交给模型（ADR 0127第3版）
+
+2026-12-07，见[变更设计](../changes/mcp-e2e-findings-batch2.md)。
+
+- **策略**：[`public_outcomes`](../../src/harnessix/trusted_actions/public_outcomes.py)的`PUBLIC_FAILURE_POLICY_VERSION`
+  升为`harnessix.public-action-failure/v3`。`normalize_failure_outcome`对MCP来源交给`_mcp_failure_output`：错误码是
+  `mcp_tool_error`、结论`failed`、带正文、不带存档摘要，且正文通过
+  [`builtin_success.validate_mcp_error_output`](../../src/harnessix/trusted_actions/builtin_success.py)（`McpToolCallOutput`、
+  `is_error`为真）时保留正文；带了内容却不满足这些条件时内容全部丢弃，错误码换成`action_failure_output_invalid`；
+  什么都没带时原样返回。其他MCP失败码仍只带码。
+- **公开检查**：[`agent_gateway_output.terminal_result`](../../src/harnessix/trusted_actions/agent_gateway_output.py)把“没有
+  存档的失败”与“没有输出Provider”“计划已被拒绝”一起交给内联投影（`_skips_provider`）。`_inline_success`改名
+  `_inline_output`：有界预检、审计摘要核对与Secret检查不变，公开合同按结论选择，成功用`validate_success_summary`，
+  失败用新的`validate_failure_summary`（Process按失败分类核对，MCP按错误结果核对，其他来源拒绝）。没有正文的失败
+  原样返回，与此前直接只带错误码的结果相同。
+- **给模型的说明**：`_FAILURE_MESSAGES["mcp_tool_error"]`告诉模型错误结果在`output`里，并提醒改数据的调用可能已经
+  做了一部分，重试前先核对。
+- 验证：`tests/trusted_actions/test_failure_policy_sources.py`（MCP各行）、
+  `tests/trusted_actions/test_mcp_error_result_runtime.py`（真实Runtime：错误结果到达模型，本轮继续；不合规的正文不公开）。
+

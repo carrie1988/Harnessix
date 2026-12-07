@@ -1,15 +1,16 @@
 ---
 doc_type: adr
 status: current
-version: 2
-code_revision: 901244b45925cbf9e9ed9793209665b4e3a3391d
+version: 3
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
   - mcp
   - trusted_actions
   - sandbox
-related_adrs: []
+related_adrs:
+  - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
 related_tests:
   - tests/mcp
   - tests/trusted_actions
@@ -19,6 +20,8 @@ supersedes: []
 # ADR 0073：MCP目录绑定与Sandbox执行边界
 
 > 2026-11-10：第2条由[ADR 0127](0127-host-stdio-mcp-with-per-server-trust.md)修订，产品默认在本机以stdio启动用户逐个信任的Server；容器路径保留。
+>
+> 2026-12-07：第10条与失败语义表中`isError`、`mcp_tool_schema_invalid`两行由ADR 0127第3版修订：Server明确报告的错误（只读与写Tool相同）是`failed`，错误码`mcp_tool_error`，错误结果交给模型；定义不合规的Tool单独跳过，同一Server的其他Tool照常发布，不合规的输出Schema不采用。
 
 - 状态：已接受
 - 日期：2026-09-09
@@ -49,11 +52,11 @@ MCP把外部Tool目录和调用协议标准化，但不提供Harnessix所需的�
 |---|---|
 | 连接或首次目录读取失败 | 持久状态`failed`，无Tool注册 |
 | 分页Cursor重复、页数或Tool数超限 | `mcp_catalog_invalid`，失败关闭 |
-| Tool名称重复、Schema过大/过深或外部`$ref` | `mcp_tool_schema_invalid`，整个目录不发布 |
+| Tool名称重复、Schema过大/过深或外部`$ref` | `mcp_tool_schema_invalid`，整个目录不发布（ADR 0127第3版起Schema过大、过深或外部`$ref`只跳过这个Tool；Tool名称重复是`mcp_catalog_invalid`，仍整个目录不发布） |
 | 调用前目录与计划快照不同 | 保存新快照，旧计划`failed`且未发送Tool调用 |
 | 调用前服务端崩溃或目录超时 | `failed`且未发送Tool调用 |
 | 只读Tool调用超时、取消或断链 | `failed`，允许上层显式重新计划 |
-| 写Tool调用超时、取消、断链或`isError` | `unknown`，只允许显式Reconcile |
+| 写Tool调用超时、取消、断链或`isError` | `unknown`，只允许显式Reconcile（ADR 0127第3版起`isError`为`failed`、`mcp_tool_error`） |
 | MCP进程退出或宿主关闭 | SDK有界关闭，随后按Container执行身份核对并清理残留 |
 | 重启后读取到旧`connected`状态 | 原子恢复为`failed`，必须重新连接和捕获目录 |
 | MCP Server收到未导出或非只读Tool | `isError=true`，不创建Action计划 |

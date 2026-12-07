@@ -1,22 +1,31 @@
 ---
 doc_type: adr
 status: reviewing
-version: 2
+version: 3
 code_revision: pending
 owners: [core]
-modules: [mcp, trusted_actions, product_config, product_ui]
+modules: [mcp, trusted_actions, protocol, app_server, product_runtime, product_actions, product_config, product_ui]
 related_adrs:
   - docs/adr/0073-mcp-catalog-binding-and-sandbox.md
   - docs/adr/0113-sandboxed-command-approval-and-host-escalation.md
   - docs/adr/0125-skill-product-wiring.md
+  - docs/adr/0093-kernel-owned-public-failure-contract.md
 related_tests:
-  - tests/product_config/test_mcp_product.py
+  - tests/product_actions/test_mcp_product.py
+  - tests/mcp/test_runtime_actions.py
+  - tests/trusted_actions/test_mcp_error_result_runtime.py
+  - tests/trusted_actions/test_failure_policy_sources.py
+  - tests/product_ui/test_controller_interactions.py
+  - tests/product_ui/test_mcp_notice.py
+  - tests/product_ui/test_tool_summary.py
+  - tests/app_server/test_handshake_protocol_v2.py
+  - tests/product_runtime/test_mcp_startup_handshake.py
 supersedes: []
 ---
 
 # ADR 0127 本机stdio MCP与逐个信任
 
-- 状态：评审中。第2版（2026-12-06）：Server继承代理变量，产品给每个Server的启动期限是120秒，启动失败在终端界面提示，见“修订（第2版）”
+- 状态：评审中。第2版（2026-12-06）：Server继承代理变量，产品给每个Server的启动期限是120秒，启动失败在终端界面提示，见“修订（第2版）”。第3版（2026-12-07）：Server明确报告的错误交给模型、本轮继续，报错后原样重试要再批准；定义不合规的工具单独跳过，会话开头提示，见“修订（第3版）”
 - 日期：2026-11-10
 - 修订：[ADR 0073](0073-mcp-catalog-binding-and-sandbox.md)第2条（生产MCP只能在容器内运行）
 
@@ -42,7 +51,7 @@ SECURITY.md中写明。
    临时目录等少数变量，加上配置中声明的变量。`${NAME}`形式的值启动时从用户环境读取，不写入任何持久文件。
 4. **工具与审批**：Server自报的只读标注不可信，所有MCP工具都按“可能有外部副作用”处理：每次调用都要审批，
    终端界面可选“本会话允许”，只放行工具和参数完全相同的调用。`harnessix exec`不自动批准MCP调用。调用发出后的超时、断链或
-   `isError`对模型报告为结果未知，不自动重放。模型可见名称带Server前缀，沿用ADR 0073的消歧规则。
+   `isError`对模型报告为结果未知，不自动重放（第3版起`isError`改为把错误结果交给模型，见“修订（第3版）”）。模型可见名称带Server前缀，沿用ADR 0073的消歧规则。
 5. **生命周期**：会话启动时依次连接已信任的Server（SDK的stdio上下文必须在同一任务里进入和退出），单个30秒期限；失败不阻塞会话。`harnessix code doctor`
    报告配置、命令和信任方面的原因；运行时启动失败目前只写入后台日志，终端界面提示留待后续。调用前刷新目录并比较摘要的规则（ADR 0073第8条）保留。
 6. **不在1.0范围**：仓库级配置、远端HTTP MCP与OAuth、resources/prompts/sampling、Server向客户端发起的请求。
@@ -102,9 +111,69 @@ SECURITY.md中写明。
   用户的文件，增量很小；SECURITY.md写明。
 - 真的挂住的Server每次启动最多多等120秒，直到用户撤销对它的信任；界面显示在等哪些Server。
 
+## 修订（第3版，2026-12-07）：Server报错交给模型，按工具跳过不合规的定义
+
+### 背景
+
+2026-12-06的MCP端到端真实测试（macOS、Linux、Windows结果相同）：
+
+- 第4条把`isError`与超时、断链一样报告为结果未知。产品把MCP工具都按有副作用处理，所以Server明确说
+  “参数不对”“文件不存在”这类普通错误时，本轮也以“结果无法确认”停下，模型没有机会改参数重试（问题P2，
+  用例CAL-10）。Server返回了错误结果，说明这次调用已经结束、Server报告了结局，这与超时、断链不同。
+- 读取工具目录时一个工具的定义不合规，整个Server都不启用（`mcp_tool_schema_invalid`）。GitHub官方Server
+  有工具把输出Schema的根写成“object或null”，按参数Schema的规则检查不过，46个工具一个都用不了（问题P1的
+  后一半）。输出Schema只用来检查结果，Harnessix并不依赖它。
+
+用户2026-12-07决定：拍板1选A（Server明确报告的错误交给模型，本轮继续；超时、断开、取消仍是结果未知），
+并定下“报错后原样重试要重新审批”；拍板3选A（只跳过不合规的工具，输出Schema不合规的工具照常可用、
+Harnessix不做输出校验），并定下“跳过的工具只在会话里说明”。
+
+### 决策
+
+1. 第4条的`isError`：Server在结果里明确报告错误时，这次调用的结论是`failed`，错误码`mcp_tool_error`，
+   Server给的错误结果（限界、抹去秘密值后的`McpToolCallOutput`，`is_error`为真）作为工具结果交给模型，
+   本轮继续；只读与有副作用的工具相同。错误结果同成功结果一样经过网关的限界投影、审计摘要、合同与秘密
+   检查，不合规时只给`action_failure_output_invalid`、不给正文。公开失败策略版本升为
+   `harnessix.public-action-failure/v3`（ADR 0093）。调用发出后的超时、断链、取消，以及结果太大、不合格式，
+   仍是结果未知，不自动重放。
+2. 报错后的重试：Server可能做了一部分才报错。终端界面对每条`mcp_tool_error`结果撤掉这次调用（工具与参数
+   完全相同）的“本会话允许”，模型原样重试时要用户再批准一次；用户再选“本会话允许”后照常生效。参数不同的
+   调用本来就要审批。
+3. 按工具跳过：读取工具目录时逐个检查定义，不合规的工具不进目录、不注册，原因记为`mcp_tool_schema_invalid`
+   （参数Schema没有通过安全检查）或`mcp_tool_definition_invalid`（定义太大，或说明、标注等字段不合规）；
+   同一Server的其他工具照常可用。持久化的目录快照格式不变，只含采用的工具；跳过的工具之后变得合规会改变
+   目录摘要，按ADR 0073第8条处理会话中途的目录变化。
+4. 输出Schema：不合规时Harnessix不采用它，工具照常可用，Harnessix也不按它检查结果。MCP SDK仍按Server声明的
+   输出Schema检查结构化结果、不合规时报错，且没有开关可关；这种报错归为`mcp_result_schema_invalid`（结果
+   不合格式，按第1条是结果未知），不算连接断开，不停用Server。
+5. 提示：服务端把跳过的工具（Server名、清理后的工具名、错误码，最多256个）写进Agent协议握手结果的可选字段
+   `skipped_mcp_tools`（协议§22.4第1条，旧客户端忽略）；终端界面在状态栏提示“MCP <名称> 跳过 N 个工具（F1）”，
+   F1逐个说明原因。`doctor`与`mcp list`不启动Server，只说明启动失败或跳过的工具会在会话开头提示、按F1查看。
+   后台日志只记每个Server跳过的个数。
+
+### 被拒绝方案
+
+- `isError`按成功结果交给模型（结论`succeeded`、正文带错误标记）：审计、遥测与界面都会把失败记成成功。
+- 只读工具交给模型、有副作用的仍停下：产品把MCP工具都按有副作用处理，等于没改。
+- 报错后的重试沿用“本会话允许”：Server做了一半才报错时，模型的原样重试会在用户不知情时再执行一次。
+- 一个工具不合规仍停用整个Server：GitHub这类常用Server整体不可用，用户也看不出是哪个工具的问题。
+- 跳过的工具也写进`mcp list`、`doctor`：要启动Server才知道，违背“查看配置不运行程序”。
+- 把输出Schema的根放宽为“object或null”后照常校验：只解决这一种写法；Harnessix不依赖输出Schema。
+
+### 结果
+
+- Server的普通报错不再中断本轮，模型可以按错误改参数；与超时、断链的区分以Server是否给出错误结果为准。
+- 错误正文来自第三方Server，与成功结果一样是不可信内容；界面只显示去掉控制字符、截短的第一段文字。
+- 有副作用的工具报错前若已做了一部分，结论`failed`会少报这部分效果。缓解：错误正文交给模型与用户，
+  原样重试要再批准；威胁模型写明。
+- 一个Server里不合规的工具对模型不可见，用户在会话开头看到是哪些、为什么；结构化结果不合Server自己声明的
+  格式时这次调用失败，Server照常可用。
+
 ## 验证要求
 
 - 定义变化、可执行文件变化后信任失效；未信任Server不启动。
 - 真实stdio Server夹具：目录读取、调用审批、拒绝、超时与断链、会话结束时进程回收。
 - 环境变量最小化，`${NAME}`值不进入持久数据、审计或事件。
 - `doctor`报告未信任、定义变化、命令或环境变量缺失、配置错误等原因。
+- 第3版：`isError`的错误结果交给模型、本轮继续，正文不合规时只给错误码；报错后原样重试要再批准；
+  一个工具定义不合规时同一Server的其他工具可用，握手结果与界面列出跳过的工具；SDK的输出检查报错不停用Server。

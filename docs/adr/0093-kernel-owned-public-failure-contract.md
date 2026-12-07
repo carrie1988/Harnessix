@@ -1,8 +1,8 @@
 ---
 doc_type: adr
 status: current
-version: 1
-code_revision: 4492a66bd41314d35dd20999f1cf0f7d9a2cf1ac
+version: 2
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
@@ -12,14 +12,19 @@ modules:
 related_adrs:
   - docs/adr/0069-unified-coding-action-risk-route.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
+  - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
 related_tests:
   - tests/trusted_actions/test_returned_failure_boundaries.py
+  - tests/trusted_actions/test_failure_policy_sources.py
+  - tests/trusted_actions/test_mcp_error_result_runtime.py
   - tests/trusted_actions/test_process_failure_projection.py
   - tests/trusted_actions/test_returned_failure_runtime.py
 supersedes: []
 ---
 
 # ADR-0093：内核持有有限公开失败合同，Owner保留合法诊断归档
+
+> 2026-12-07（ADR 0127第3版）：可公开的失败正文在Process/Eval之外增加MCP一种：来源为`mcp`、执行阶段、结论`failed`、错误码`mcp_tool_error`、没有Artifact，且正文是`is_error`为真的`McpToolCallOutput`。它没有Owner归档，Gateway对它与成功结果做同样的内联检查（限界投影、审计摘要、合同与秘密）。公开失败策略版本升为`harnessix.public-action-failure/v3`。
 
 ## 状态
 

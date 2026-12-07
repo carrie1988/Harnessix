@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 19
-code_revision: 5e26f952ead508dcf003c73fc54e717c6a4169d7
+version: 20
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
@@ -27,6 +27,16 @@ supersedes: []
 ---
 
 # Protocol模块设计
+
+## 当前增量：握手结果列出连上的MCP Server跳过的工具（ADR 0127第3版）
+
+- `InitializeResult.skipped_mcp_tools`（线上为`skippedMcpTools`，`initialize-result-v2`增补）：连上了的MCP Server
+  因定义不合规而没有注册的工具，按启动顺序、同一Server内按原名，最多256项；每项是`SkippedMcpTool`，含`server_id`
+  （1～64字符）、`tool`（清理后的名称：ASCII字母、数字、`_`、`.`、`-`，字母开头，1～128字符，与模型看到的工具
+  名同一种写法，不带Server前缀）与`reason`（稳定错误码`mcp_tool_schema_invalid`或`mcp_tool_definition_invalid`，
+  1～128字符）。没有跳过的工具时为空列表。
+- 与`unavailable_mcp_servers`相同，按§22.4第1条是新增的可选输出字段：旧客户端忽略，新客户端读旧服务端结果时取空
+  元组；输入合同不变。工具名只给清理后的写法，原名里的控制字符、终端转义不会经协议到达界面。
 
 ## 当前增量：握手结果列出启动时没连上的MCP Server（ADR 0127第2版）
 
@@ -1565,6 +1575,7 @@ Params摘要、State、Outcome摘要和两个时间。执行时重新读取并�
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 20 | ADR 0127第3版增量 | 2026-12-07 | `InitializeResult`新增`skipped_mcp_tools`（`SkippedMcpTool`：Server名、清理后的工具名、错误码，最多256项）；补记第2版的`unavailable_mcp_servers`增量当时没有改版本号 |
 | 19 | ADR 0200删除兼容 | 2026-11-30 | 删除公开Item `process_action_state`、`context_compaction`与`approval_type=patch`及其投影 |
 | 18 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除`compatibility.py`（旧通知解码）与6份协议1.0冻结Schema及其字节冻结测试；仍在生成的8份v1由生成器检查与`tests/protocol/test_schemas.py`比对 |
 | 17 | ADR 0183增量 | 2026-11-29 | 协议命令账本连接的等锁上限从5秒改为与Session连接相同的60秒，两个常量的一致由测试核对；合同、Schema与账本语义不变 |

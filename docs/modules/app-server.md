@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 21
-code_revision: 44d044fe12a04cb33482143bd5a03b1183685394
+version: 22
+code_revision: 829fb0dcbd03f87f0349fd76227b4f5e0912c442
 owners:
   - core
 modules:
@@ -27,6 +27,12 @@ supersedes: []
 ---
 
 # App Server模块设计
+
+## 当前增量：握手结果带上连上的MCP Server跳过的工具（ADR 0127第3版）
+
+- `AgentProtocolServer`新增仅限关键字的构造参数`skipped_mcp_tools`（默认空元组），与`unavailable_mcp_servers`
+  一样经[`prepare_initialization`](../../src/harnessix/app_server/handshake.py)原样写入
+  `InitializeResult.skipped_mcp_tools`。App Server不解释其中的错误码，也不因此改变方法表或能力。
 
 ## 当前增量：握手结果带上启动时没连上的MCP Server（ADR 0127第2版）
 
@@ -1042,7 +1048,7 @@ App Server会向本地客户端返回Protocol允许的Workspace、用户内容�
 
 | 构造 | 当前验证 | 未验证 |
 |---|---|---|
-| `AgentProtocolServer(service, limits, unavailable_mcp_servers)` | ProtocolLimits模型保证范围；按Reader决定方法表；没连上的MCP Server由协议模型限定长度与条数 | Service是否已关闭；构造后宿主动态改写引用不属支持配置 |
+| `AgentProtocolServer(service, limits, unavailable_mcp_servers, skipped_mcp_tools)` | ProtocolLimits模型保证范围；按Reader决定方法表；没连上的MCP Server与跳过的MCP工具由协议模型限定长度、格式与条数 | Service是否已关闭；构造后宿主动态改写引用不属支持配置 |
 | `AgentApplicationService(runtime, store, requests, reader, workspace)` | Runtime.store与store、Reader.session与store必须为同一对象；拒绝先于fixed Workspace规范化与Delta订阅 | 自定义Request Store物理身份、Runtime Tool根与fixed Workspace一致、Tenant身份 |
 | `ScopedProtocolArtifactReader(session, artifacts, access)` | `artifacts.session is session` | Access是否与Runtime相同能力源 |
 | `run_stdio(server, streams, timeout)` | Timeout必须大于零；Server Limit已由Protocol模型校验 | BinaryIO短写行为、Streams是否真正独占或可被系统调用中断 |
@@ -1414,6 +1420,7 @@ Thread再截断，会在500 Thread/50每页完整遍历时触发约2,750次单Th
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 22 | ADR 0127第3版增量 | 2026-12-07 | `AgentProtocolServer`与`prepare_initialization`新增`skipped_mcp_tools`，原样写进握手结果；补记第2版的`unavailable_mcp_servers`增量当时没有改版本号 |
 | 21 | `9fbf16d3` 增量 | 2026-11-20 | `harnessix exec`摘要的`commands`同时列沙箱外命令（`host_command.*`）：沙箱不可用时每条命令都是沙箱外命令，此前`commands`为空，而`verification`早已把它们算作检查；`run_profile`没有命令文本，仍不列 |
 | 20 | ADR 0167增量 | 2026-11-17 | 压缩进度项（`compaction_progress_item_id`）同正文流一样按客户端声明的`PreviewStreams`能力过滤 |
 | 19 | ADR 0168增量 | 2026-11-16 | Turn停下来等客户端（审批、提问）或已经结束时，Session追加通知立即唤醒`events/next`的长轮询（`query_runtime.ThreadSignals`）；其余事件仍由50毫秒重读取走（自`feat/r2-cmdpath`移植） |
