@@ -24,6 +24,9 @@ from harnessix.protocol.contracts import (
 from harnessix.skills.agent_tools import _FAILURE_MESSAGES
 from harnessix.skills.runtime import MAX_RESOURCES, MAX_SKILL_RESOURCE_BYTES
 from harnessix.thread.tool_rejections import rejection_result
+from harnessix.trusted_actions.agent_gateway_output import (
+    _FAILURE_MESSAGES as _GATEWAY_FAILURE_MESSAGES,
+)
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
 from harnessix.trusted_actions.public_outcomes import _MCP_EXECUTE
 
@@ -201,7 +204,7 @@ def test_a_command_the_user_cancelled_reads_as_cancelled_not_as_a_failure() -> N
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
-        # MCP调用超时、返回错误或断开：结果未知，说明要用户做什么，不让用户去查审计记录。
+        # MCP调用超时或断开：结果未知，说明要用户做什么，不让用户去查审计记录。
         ("uncertain_external_effect", "可能已经在 Server 那边执行；Harnessix 不会自动重做"),
         ("action_manual_intervention", "请自己核对它的效果"),
         # 用户取消、执行超时时分别说明，不笼统地说“结果无法确认”。
@@ -251,6 +254,66 @@ def test_every_public_mcp_failure_is_explained(code: str) -> None:
 
     assert text.startswith("失败：") and "MCP" in text
     assert "审计记录" not in text and code not in text
+
+
+def _mcp_error(output: object) -> PublicToolResultContent:
+    return PublicToolResultContent(
+        call_id=uuid4(),
+        outcome="failed",
+        output=output,  # type: ignore[arg-type]
+        error=PublicFailure(
+            code="mcp_tool_error",
+            message=_GATEWAY_FAILURE_MESSAGES["mcp_tool_error"],
+            retryable=False,
+            category="tool",
+        ),
+    )
+
+
+def _mcp_text(*texts: str) -> dict[str, object]:
+    return {
+        "spec_version": "harnessix.mcp-tool-call-output/v1",
+        "content": [{"type": "text", "text": text} for text in texts],
+        "structured_content": None,
+        "is_error": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("output", "shown"),
+    [
+        # Server报错时把它的错误文字附在后面，用户不用猜为什么失败。
+        (_mcp_text("branch main is protected"), "：branch main is protected"),
+        # 多行文字折叠成一行；跳过只有空白的内容块。
+        (_mcp_text("  ", "Validation failed:\n  title is required"), "：Validation failed: title"),
+        # 终端转义等控制字符不原样显示。
+        (_mcp_text("\x1b[2Jdenied\x07"), "：[2Jdenied"),
+    ],
+)
+def test_mcp_server_errors_show_the_servers_own_words(output, shown) -> None:
+    text = tool_result_text(_mcp_error(output))
+
+    assert text.startswith("失败：MCP 工具返回了错误" + shown)
+    assert "\x1b" not in text and "\n" not in text and "\x07" not in text
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        None,
+        {"content": [{"type": "image", "data": "AAAA", "mime_type": "image/png"}]},
+        {"content": [{"type": "text", "text": 42}]},
+        {"content": "not a list"},
+    ],
+)
+def test_mcp_server_errors_without_text_keep_the_plain_reason(output) -> None:
+    assert tool_result_text(_mcp_error(output)) == "失败：MCP 工具返回了错误"
+
+
+def test_long_mcp_server_errors_are_shortened() -> None:
+    text = tool_result_text(_mcp_error(_mcp_text("x" * 500)))
+
+    assert text.endswith("…") and len(text) < 200
 
 
 def _approval(actor: str | None, outcome: str = "approved", reason: str | None = None):

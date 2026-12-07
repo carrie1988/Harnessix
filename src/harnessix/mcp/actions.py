@@ -30,6 +30,7 @@ from harnessix.trusted_actions.contracts import (
     TrustedToolBinding,
     build_trusted_tool_binding,
 )
+from harnessix.trusted_actions.public_outcomes import MCP_ERROR_RESULT_CODE
 from harnessix.trusted_actions.router import (
     ActionPlanningContext,
     ExtensionActionPort,
@@ -87,8 +88,10 @@ class McpTrustedToolPolicy:
 class McpTrustedActionExecutor:
     """一个MCP Tool的Trusted Action执行器：按计划绑定的目录与Tool摘要调用服务端，并归类结果。
 
-    请求发出之前的失败是确定的failed。请求发出之后的失败，以及服务端返回错误结果：只读Tool仍记为
-    failed；写入类Tool抛出`UncertainEffectError`，由路由按副作用未知处理，再走对账。
+    请求发出之前的失败是确定的failed。服务端明确返回错误结果（`is_error`为真）是确定的回答：
+    任何Tool都记为failed并带上这份错误结果，交给模型（ADR 0127第3版）。请求发出之后没有拿到
+    回答（超时、断连、结果不合合同）：只读Tool仍记为failed；写入类Tool抛出
+    `UncertainEffectError`，由路由按副作用未知处理，再走对账。
     """
 
     def __init__(
@@ -118,7 +121,7 @@ class McpTrustedActionExecutor:
         1. 确认入参是`McpToolArguments`；
         2. 核对计划声明的Sandbox与服务端所在的一致；
         3. 按绑定的目录摘要与Tool摘要调用Tool（调用前刷新并比对目录）；
-        4. 按失败发生在请求发出之前或之后、以及Tool是否只读归类结果。
+        4. 按失败发生在请求发出之前或之后、服务端是否明确报错、以及Tool是否只读归类结果。
 
         Args:
             plan: Router交来的路由计划，提供Sandbox声明与外部动作标识。
@@ -126,13 +129,14 @@ class McpTrustedActionExecutor:
 
         Returns:
             请求发出前的`KernelError`：`kind="failed"`，错误码取自该错误；只读Tool请求发出后的
-            失败：`kind="failed"`，错误码取自`McpCallAfterSendError.code`；只读Tool服务端返回
-            错误结果：`kind="failed"`、`mcp_tool_error`；其余：`kind="succeeded"`，`output`为限界
-            并脱敏后的结果JSON。
+            失败：`kind="failed"`，错误码取自`McpCallAfterSendError.code`；服务端返回错误结果：
+            `kind="failed"`、`mcp_tool_error`，`output`为限界并脱敏后的错误结果JSON；其余：
+            `kind="succeeded"`，`output`为限界并脱敏后的结果JSON。
 
         Raises:
             KernelError: 入参类型不对时为`mcp_arguments_invalid`（发生在调用之前）。
-            UncertainEffectError: 写入类Tool的请求已经发出而结果不确定，或服务端返回了错误结果。
+            UncertainEffectError: 写入类Tool的请求已经发出而没有拿到回答（超时、断连、结果不合
+                合同）。
         """
         parsed = _mcp_arguments(arguments)
         try:
@@ -161,17 +165,18 @@ class McpTrustedActionExecutor:
                 external_action_id=plan.external_action_id,
                 error_code=error.code,
             )
+        output = cast(JsonValue, result.model_dump(mode="json", warnings="error"))
         if result.is_error:
-            if self._policy.effect_class is not EffectClass.READ_ONLY:
-                raise UncertainEffectError("mcp_write_tool_error")
+            # Server明确回答“失败了，原因是……”：确定的回答，原文交给模型，本轮继续。
             return ActionExecutionOutcome(
                 kind="failed",
+                output=output,
                 external_action_id=plan.external_action_id,
-                error_code="mcp_tool_error",
+                error_code=MCP_ERROR_RESULT_CODE,
             )
         return ActionExecutionOutcome(
             kind="succeeded",
-            output=cast(JsonValue, result.model_dump(mode="json", warnings="error")),
+            output=output,
             external_action_id=plan.external_action_id,
         )
 

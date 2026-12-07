@@ -1,6 +1,7 @@
 """校验内置Patch、MCP与Skill执行器的成功输出：必须符合闭合的公开合同，且属于本次计划。
 
-由`public_outcomes`在公开成功结果之前调用。校验失败抛出`ValueError`或`ValidationError`，
+由`public_outcomes`在公开成功结果之前调用；MCP Server明确报告的错误结果另由
+`validate_mcp_error_output`校验。校验失败抛出`ValueError`或`ValidationError`，
 调用方据此拒绝公开该输出；本模块不修改输出，也不给任意JSON授予公开权限。
 """
 
@@ -73,6 +74,24 @@ def validate_builtin_success(
             or (qualified != name if "/" in name else qualified.rsplit("/", 1)[-1] != name)
         ):
             raise ValueError("公开Skill正文不属于当前目录及清单")
+
+
+def validate_mcp_error_output(output: JsonValue) -> None:
+    """校验MCP Server明确报告的错误结果：符合`McpToolCallOutput`且`is_error`为真。
+
+    这是MCP来源唯一可以带正文的失败（ADR 0127第3版）：Server回答了“这次调用失败了，原因是……”，
+    原文交给模型。正文已经由MCP运行时限界并脱敏；这里只确认它确实是一份错误结果。
+
+    Args:
+        output: 失败结论的正文。
+
+    Raises:
+        ValueError: 正文不是错误结果（`is_error`为假）。
+        pydantic.ValidationError: 正文不符合`McpToolCallOutput`合同（它也是`ValueError`的子类）。
+    """
+    encoded = json.dumps(output, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    if not McpToolCallOutput.model_validate_json(encoded).is_error:
+        raise ValueError("MCP失败结论只能携带错误结果")
 
 
 def _skill_content_is_planned(

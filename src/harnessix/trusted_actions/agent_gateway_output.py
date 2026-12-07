@@ -59,6 +59,7 @@ from harnessix.trusted_actions.public_outcomes import (
     failure_family,
     normalize_failure_outcome,
     public_success_schema,
+    validate_failure_summary,
     validate_public_projection,
     validate_success_summary,
 )
@@ -251,9 +252,8 @@ async def terminal_result(
 ) -> ToolResultContent:
     """把一次执行、对账或重投影的结论变成Tool Result；正文只有通过全部公开检查才带上。
 
-    - 失败且没有输出存档：只带固定错误码。
-    - 该Tool没有输出Provider，或计划已被拒绝：成功的内联正文经有界预检、审计摘要、公开合同与
-      Secret检查后带上。
+    - 该Tool没有输出Provider，或结论不经Provider公开（见`_skips_provider`）：没有正文时只带
+      固定错误码；有正文时经有界预检、审计摘要、公开合同与Secret检查后带上。
     - 有输出Provider：先要求结论与最后一条审计事件的状态、输出摘要、存档摘要一致，再由Provider
       重建正文并发布Artifact，返回带引用的投影。
 
@@ -272,8 +272,8 @@ async def terminal_result(
             结果。用于收尾恢复：效果已经验真，拒绝公开正文不等于效果未知。
 
     Returns:
-        Tool Result。各出口依次是：没有存档的失败只带错误码；无Provider或已拒绝时带检查过的
-        内联正文；审计事件没有任何摘要时不带正文；计划绑定了Secret而结论只剩摘要时只带效果
+        Tool Result。各出口依次是：正文不经Provider公开时带检查过的内联正文（没有正文的失败只带
+        错误码）；审计事件没有任何摘要时不带正文；计划绑定了Secret而结论只剩摘要时只带效果
         元数据；Provider投影成功时带公开投影，命令失败的说明换成给模型的英文说明。
 
     Raises:
@@ -288,10 +288,7 @@ async def terminal_result(
     provider = state.outputs.get(call.tool)
     # 本函数的每个出口都用同一Route、Tool Call、`origin`与`approval`生成Tool Result，只有结论不同。
     build_result_for = partial(build_result, route, call, origin=origin, approval=approval)
-    is_failure_without_archive = outcome.kind != "succeeded" and outcome.artifact_sha256 is None
-    if is_failure_without_archive:
-        return build_result_for(outcome)
-    if provider is None or route.state == "denied":
+    if provider is None or _skips_provider(route, outcome):
         return build_result_for(
             await _project_inline_outcome(state, route, outcome, cancel, descriptor)
         )
@@ -335,6 +332,23 @@ async def terminal_result(
     return _process_failure_feedback(route, result)
 
 
+def _skips_provider(route: ActionRouteSnapshot, outcome: ActionExecutionOutcome) -> bool:
+    """判断该Tool即使有输出Provider，这个结论也按内联正文公开。
+
+    两种情况：没有输出存档的失败（通常没有正文；MCP Server明确报告的错误带着它的错误结果），
+    以及计划已被拒绝。
+
+    Args:
+        route: 当前Route投影。
+        outcome: 已按公开失败策略归一的结论。
+
+    Returns:
+        属于任一情况时为True。
+    """
+    failed_without_archive = outcome.kind != "succeeded" and outcome.artifact_sha256 is None
+    return failed_without_archive or route.state == "denied"
+
+
 async def _project_inline_outcome(
     state: GatewayOutputState,
     route: ActionRouteSnapshot,
@@ -342,11 +356,12 @@ async def _project_inline_outcome(
     cancel: CancelToken,
     descriptor: ToolDescriptor | None,
 ) -> ActionExecutionOutcome:
-    """在该Tool没有输出Provider、或计划已被拒绝时，给出要投影的结论。
+    """在正文不经输出Provider公开时（没有Provider、计划已被拒绝，或失败没有存档），给出要投影的结论。
 
-    只有带正文的成功结论需要检查：正文经`_inline_success`的有界预检、审计摘要核对、正式摘要
-    校验与Secret检查后保留；失败结论与没有正文的成功结论原样返回。检查因宿主卡顿抛出
-    `trusted_action_output_timeout`时，由`retry_after_host_stall`重做（ADR 0177）。
+    带正文的结论都要检查：正文经`_inline_output`的有界预检、审计摘要核对、公开合同校验（成功按
+    成功合同，失败按`validate_failure_summary`）与Secret检查后保留；没有正文的结论原样返回。
+    检查因宿主卡顿抛出`trusted_action_output_timeout`时，由`retry_after_host_stall`重做
+    （ADR 0177）。
 
     Args:
         state: 提供Router与Secret保护能力。
@@ -359,13 +374,13 @@ async def _project_inline_outcome(
         通过检查、正文换成有界副本的结论；无需检查时为原结论。
 
     Raises:
-        KernelError: 见`_inline_success`；重做仍超时时为`trusted_action_output_timeout`。
+        KernelError: 见`_inline_output`；重做仍超时时为`trusted_action_output_timeout`。
         TurnCancelled: 本轮被取消。
     """
-    if outcome.kind != "succeeded" or outcome.output is None:
+    if outcome.output is None:
         return outcome
     return await retry_after_host_stall(
-        partial(_inline_success, state, route, outcome, cancel, descriptor),
+        partial(_inline_output, state, route, outcome, cancel, descriptor),
         stalled=_is_projection_timeout,
         token=cancel,
     )
@@ -502,25 +517,25 @@ _NOT_SAVED_BECAUSE = {
 }
 
 
-async def _inline_success(
+async def _inline_output(
     state: GatewayOutputState,
     route: ActionRouteSnapshot,
     outcome: ActionExecutionOutcome,
     cancel: CancelToken,
     descriptor: ToolDescriptor | None,
 ) -> ActionExecutionOutcome:
-    """检查没有输出Provider的成功正文能否公开；不改写已确认的效果。
+    """检查不经输出Provider公开的正文能否公开；不改写已确认的效果。
 
     流程（共用`DEFAULT_OUTPUT_BUDGET.timeout_seconds`秒的时限）：
     1. 有界预检并复制正文；
     2. 要求最后一条审计事件的目标状态等于Route状态，且正文摘要等于事件记录的输出摘要；
-    3. 按来源族的公开合同校验成功摘要；
+    3. 按来源族的公开合同校验：成功按成功摘要，非成功按`validate_failure_summary`；
     4. Secret检查（计划绑定了Secret而没有保护能力时拒绝）。
 
     Args:
         state: 提供Router与Secret保护能力。
         route: 当前Route投影。
-        outcome: 带正文的成功结论。
+        outcome: 带正文的结论。
         cancel: 本轮的取消令牌。
         descriptor: 当前Tool描述。
 
@@ -547,12 +562,17 @@ async def _inline_success(
             event = state.router.events(route.plan.execution.plan_id)[-1]
             if event.to_state != route.state or canonical_digest(projected) != event.output_sha256:
                 raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配")
-            validate_success_summary(
-                route.plan,
-                projected,
-                descriptor=descriptor,
-                checkpoint=checkpoint,
-            )
+            if outcome.kind == "succeeded":
+                validate_success_summary(
+                    route.plan,
+                    projected,
+                    descriptor=descriptor,
+                    checkpoint=checkpoint,
+                )
+            else:
+                validate_failure_summary(
+                    route.plan, outcome.model_copy(update={"output": projected})
+                )
             _check_secret_output(
                 getattr(state, "secret_scope", None),
                 route,
@@ -740,12 +760,19 @@ def _check_secret_output(
 # 挪层前后模型看到的说明逐字相同。
 GENERIC_FAILURE_MESSAGE = "Trusted Action未成功；详细事实请查询审计记录"
 # 只登记含义固定的失败码，说明是固定文字；其余失败用`GENERIC_FAILURE_MESSAGE`。
-# 这一项由内核自身产生。
+# 第一项由内核自身产生。
 # Skill的失败说明随Skill工具挪到直接层（`skills.agent_tools`，ADR 0210）。
 _FAILURE_MESSAGES = {
     STALE_PLAN_CODE: (
         "批准后、执行前工作区发生了变化，本次操作没有执行，没有产生任何改动；"
         "请按当前内容重新发起这次操作（需要再次审批）"
+    ),
+    # MCP Server明确报告了错误；它的错误结果就在`output`里（ADR 0127第3版）。个别Server可能做了
+    # 一部分才报错，所以不说“没有执行”。
+    "mcp_tool_error": (
+        "The MCP server reported that this call failed; its error result is in output. Read the "
+        "error and decide the next step. The call may still have done part of its work, so check "
+        "before repeating a call that changes data."
     ),
 }
 

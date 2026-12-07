@@ -191,3 +191,110 @@ def test_source_and_stage_contract_selects_finite_code_but_never_generic_body(
     finally:
         plans.close()
         audit.close()
+
+
+def _mcp_error_body(*, is_error: bool = True) -> dict[str, object]:
+    return {
+        "spec_version": "harnessix.mcp-tool-call-output/v1",
+        "content": [{"type": "text", "text": "branch main is protected"}],
+        "structured_content": None,
+        "is_error": is_error,
+    }
+
+
+@pytest.mark.parametrize(
+    "kind,code,output,artifact,stage,expected_code,keeps_output",
+    [
+        # Server明确报错：错误结果随失败公开给模型（ADR 0127第3版）。
+        ("failed", "mcp_tool_error", _mcp_error_body(), None, "execute", "mcp_tool_error", True),
+        ("failed", "mcp_tool_error", _mcp_error_body(), None, None, "mcp_tool_error", True),
+        # 恢复路径只有错误码：原样保留，不当作内容错误。
+        ("failed", "mcp_tool_error", None, None, "execute", "mcp_tool_error", False),
+        # 正文不是错误结果、带了存档摘要或不是failed：都不公开，换成内容错误码。
+        (
+            "failed",
+            "mcp_tool_error",
+            _mcp_error_body(is_error=False),
+            None,
+            "execute",
+            "action_failure_output_invalid",
+            False,
+        ),
+        (
+            "failed",
+            "mcp_tool_error",
+            {"diagnostic": _payload()},
+            None,
+            "execute",
+            "action_failure_output_invalid",
+            False,
+        ),
+        (
+            "failed",
+            "mcp_tool_error",
+            _mcp_error_body(),
+            "b" * 64,
+            "execute",
+            "action_failure_output_invalid",
+            False,
+        ),
+        (
+            "unknown",
+            "mcp_tool_error",
+            _mcp_error_body(),
+            None,
+            "execute",
+            "action_failure_output_invalid",
+            False,
+        ),
+        # 其他MCP失败码仍然只带码，正文丢弃。
+        (
+            "failed",
+            "mcp_tool_timeout",
+            _mcp_error_body(),
+            None,
+            "execute",
+            "mcp_tool_timeout",
+            False,
+        ),
+        # 对账阶段没有登记`mcp_tool_error`：换成通用码，正文丢弃。
+        ("failed", "mcp_tool_error", _mcp_error_body(), None, "reconcile", "action_failed", False),
+    ],
+)
+def test_mcp_tool_error_keeps_only_a_valid_server_error_result(
+    tmp_path: Path, kind, code, output, artifact, stage, expected_code, keeps_output
+):
+    root = tmp_path / "workspace"
+    root.mkdir()
+    binding = build_trusted_tool_binding(
+        source="mcp",
+        source_id="bounded-server",
+        tool="mcp.test",
+        tool_version="1",
+        tool_fingerprint=canonical_digest("mcp.test"),
+        input_schema_sha256=canonical_digest(FileInput.model_json_schema()),
+        effect_class=EffectClass.READ_ONLY,
+        risk_level=RiskLevel.LOW,
+        recovery_mode="none",
+        executor_id="mcp." + "a" * 32,
+    )
+    actions, plans, audit = router(
+        root, definition(binding, FakeExecutor(ActionExecutionOutcome(kind="succeeded")))
+    )
+    try:
+        route = actions.plan(invocation(binding), context(root))
+        raw = ActionExecutionOutcome(
+            kind=kind,
+            error_code=code,
+            output=output,
+            artifact_sha256=artifact,
+            external_action_id=uuid4(),
+        )
+        safe = normalize_failure_outcome(route.plan, raw, stage=stage)
+        assert safe.error_code == expected_code
+        assert safe.kind == kind and safe.external_action_id == raw.external_action_id
+        assert safe.output == (output if keeps_output else None)
+        assert safe.artifact_sha256 is None
+    finally:
+        plans.close()
+        audit.close()

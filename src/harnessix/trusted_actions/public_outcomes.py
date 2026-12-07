@@ -2,7 +2,8 @@
 
 执行身份可信不等于返回正文可公开。公开权限只由宿主冻结的Tool绑定决定（`failure_family`）：
 产品内置的Patch与Process、MCP、Skill各有固定的失败码表与输出合同；其余一律是`custom`，
-失败只能用内核通用码，成功正文必须符合宿主描述里显式声明的公开输出Schema。
+失败只能用内核通用码，成功正文必须符合宿主描述里显式声明的公开输出Schema。失败正文只有
+Process的失败摘要与MCP Server明确报告的错误结果可以公开。
 
 未登记的失败码被换成通用码，不合合同的正文被丢弃或拒绝；但结论的`kind`与外部身份不变——
 内容不合规不改变“效果是否发生”这一事实。
@@ -31,15 +32,21 @@ from harnessix.domain.public_output_schema import (
 )
 from harnessix.execution.contracts import canonical_digest
 from harnessix.processes.public_output import PublicProcessOutputSummaryV4
-from harnessix.trusted_actions.builtin_success import validate_builtin_success
+from harnessix.trusted_actions.builtin_success import (
+    validate_builtin_success,
+    validate_mcp_error_output,
+)
 from harnessix.trusted_actions.contracts import ActionExecutionOutcome, ActionRoutePlan
 from harnessix.trusted_actions.public_errors import PublicActionStage
 
 # 决定公开合同的Tool来源族；由`failure_family`从冻结的绑定判定。
 FailureFamily = Literal["custom", "patch", "process", "mcp", "skill"]
 # 本模块公开失败策略的版本标识；产品代码不读取它，安全治理证据（`tests/governance/
-# test_security_governance_evidence.py`核对的证据包）记录的就是这个值。
-PUBLIC_FAILURE_POLICY_VERSION = "harnessix.public-action-failure/v2"
+# test_security_governance_evidence.py`核对的证据包）记录的就是这个值。v3起MCP Server明确报告的
+# 错误结果可以随`mcp_tool_error`失败公开（ADR 0127第3版）。
+PUBLIC_FAILURE_POLICY_VERSION = "harnessix.public-action-failure/v3"
+# 可以携带正文的MCP失败码：Server明确报告了错误（`is_error`为真），正文是它的错误结果。
+MCP_ERROR_RESULT_CODE = "mcp_tool_error"
 
 # 任何来源都可以公开的失败码：由Router自身产生，不来自执行器的自由文本。
 # 内核生成的分类同样需要在恢复投影时保留；不接受任意error_code前缀。
@@ -344,8 +351,9 @@ def normalize_failure_outcome(
 ) -> ActionExecutionOutcome:
     """把非成功结论的错误码与附带内容收敛到公开策略允许的范围；成功结论原样返回。
 
-    公开失败码默认拒绝：未登记的码换成该`kind`的通用码。只有Process的失败可以保留输出与存档摘要，
-    且输出须与失败分类相符；其余来源的失败一律不带输出。内容错误不改变已发生效果的`kind`或
+    公开失败码默认拒绝：未登记的码换成该`kind`的通用码。只有两种失败可以带内容：Process的失败
+    保留输出与存档摘要，且输出须与失败分类相符；MCP的`mcp_tool_error`失败保留Server的错误结果
+    （见`_mcp_failure_output`）。其余来源的失败一律不带输出。内容错误不改变已发生效果的`kind`或
     外部身份。
 
     Args:
@@ -358,7 +366,8 @@ def normalize_failure_outcome(
     Returns:
         成功结论原样返回；否则返回副本：错误码为登记过的原码或通用码（`action_failed`、
         `action_effect_unknown`、`action_manual_intervention`），Process失败的附带内容见
-        `_process_failure_attachments`，其余来源的输出与存档摘要置为None。
+        `_process_failure_attachments`，MCP失败的见`_mcp_failure_output`，其余来源的输出与
+        存档摘要置为None。
     """
 
     if outcome.kind == "succeeded":
@@ -368,10 +377,13 @@ def normalize_failure_outcome(
     code = outcome.error_code if is_registered else fallback_code
     keep_output = False
     keep_artifact = False
-    if is_registered and failure_family(plan) == "process":
+    family = failure_family(plan)
+    if is_registered and family == "process":
         code, keep_output, keep_artifact = _process_failure_attachments(
             plan, outcome, code, allow_pending_output
         )
+    elif is_registered and family == "mcp":
+        code, keep_output = _mcp_failure_output(outcome, code)
     return outcome.model_copy(
         update={
             "error_code": code,
@@ -418,6 +430,69 @@ def _process_failure_attachments(
     if outcome.output is not None or outcome.artifact_sha256 is not None:
         return "action_failure_output_invalid", False, False
     return code, False, False
+
+
+def _mcp_failure_output(
+    outcome: ActionExecutionOutcome, code: str | None
+) -> tuple[str | None, bool]:
+    """决定一个错误码已登记的MCP失败能否带上正文；存档摘要一律不保留。
+
+    按`mcp_tool_error`与其他码分两种情况：
+    1. `mcp_tool_error`：`failed`、带正文、不带存档摘要，且正文是Server的错误结果
+       （`validate_mcp_error_output`）时保留正文；带了正文或存档摘要却不满足这些条件时两者都
+       丢弃，错误码换成`action_failure_output_invalid`（给模型的说明写着错误结果在正文里，不能
+       只剩这个码）；什么都没带时原样返回（恢复路径只有错误码）。
+    2. 其他码：与其余来源相同，保留错误码，丢弃正文。
+
+    Args:
+        outcome: MCP来源的非成功结论。
+        code: 已确认登记的错误码。
+
+    Returns:
+        (错误码, 是否保留正文)。
+    """
+    has_content = outcome.output is not None or outcome.artifact_sha256 is not None
+    if code != MCP_ERROR_RESULT_CODE or not has_content:
+        return code, False
+    if outcome.kind != "failed" or outcome.output is None or outcome.artifact_sha256 is not None:
+        return "action_failure_output_invalid", False
+    try:
+        validate_mcp_error_output(outcome.output)
+    except (ValueError, TypeError):
+        return "action_failure_output_invalid", False
+    return code, True
+
+
+def validate_failure_summary(plan: ActionRoutePlan, outcome: ActionExecutionOutcome) -> None:
+    """校验将要公开的失败正文仍符合它的来源族与失败分类；用于没有输出Provider的内联投影。
+
+    能带正文的失败只有Process（正文须与失败分类相符）与MCP的`mcp_tool_error`（正文须是Server的
+    错误结果）；其他来源或分类带正文一律拒绝。
+
+    Args:
+        plan: Route计划。
+        outcome: 带正文的非成功结论（正文已换成有界副本）。
+
+    Raises:
+        KernelError: `trusted_action_output_mismatch`，正文不属于可公开的失败。
+        TurnCancelled: 本轮被取消。
+    """
+    family = failure_family(plan)
+    try:
+        if family == "process":
+            _validate_process_failure(plan, outcome, outcome.output)
+        elif (
+            family == "mcp"
+            and outcome.kind == "failed"
+            and outcome.error_code == MCP_ERROR_RESULT_CODE
+        ):
+            validate_mcp_error_output(outcome.output)
+        else:
+            raise ValueError("该来源与分类的失败不公开正文")
+    except TurnCancelled:
+        raise
+    except Exception:
+        raise KernelError("trusted_action_output_mismatch", "Action输出与审计终态不匹配") from None
 
 
 def validate_public_projection(

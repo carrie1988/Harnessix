@@ -18,11 +18,16 @@ from harnessix.product_ui.interaction_service import InteractionService
 from harnessix.product_ui.interactions import (
     PendingApproval,
     RespondApprovalIntent,
+    approval_arguments_json,
     approval_review,
     pending_approval,
 )
 from harnessix.product_ui.projection import ProductViewState
-from harnessix.protocol.contracts import PublicTextContent
+from harnessix.protocol.contracts import (
+    PublicTextContent,
+    PublicToolCallContent,
+    PublicToolResultContent,
+)
 
 # 修改文件类的审批：可以整体“自动接受修改”，不按具体调用逐条记忆。
 EDIT_APPROVAL_TYPES: Final = frozenset({"patch_batch"})
@@ -30,6 +35,8 @@ EDIT_APPROVAL_TYPES: Final = frozenset({"patch_batch"})
 AUTO_APPROVAL_REASON: Final = "用户已选择在本会话自动批准此类操作"
 # 本轮已要求收尾后，界面自动拒绝仍在等待的审批时写入审批记录的原因（ADR 0148第3版）。
 WRAP_UP_REJECTION_REASON: Final = "你已要求收尾，这次操作不再执行"
+# MCP Server明确报告错误时工具结果的公开错误码（与`trusted_actions.public_outcomes`一致）。
+MCP_ERROR_RESULT_CODE: Final = "mcp_tool_error"
 
 
 @dataclass(slots=True)
@@ -44,12 +51,40 @@ class ApprovalAutomation:
         command_rules: 工作区的命令免询问规则；为`None`时沙箱外命令一律不按规则放行。
         _allowed_exact: 本会话允许的完全相同调用：（工具名，参数JSON文本）。
         _attempted: 已经自动尝试过的审批ID；同一审批只自动尝试一次。
+        _handled_errors: 已经处理过的MCP报错结果所属的调用ID；每条只撤一次放行规则。
     """
 
     auto_accept_edits: bool = False
     command_rules: CommandRules | None = None
     _allowed_exact: set[tuple[str, str]] = field(default_factory=set)
     _attempted: set[UUID] = field(default_factory=set)
+    _handled_errors: set[UUID] = field(default_factory=set)
+
+    def forget_failed_calls(self, view: ProductViewState | None) -> None:
+        """MCP Server报错后，撤掉对这次调用的“本会话允许”：完全相同的重试要再经用户批准。
+
+        个别Server可能做了一部分才报错，模型原样重试时不能在用户不知情的情况下再执行一次
+        （ADR 0127第3版）。每条报错结果只处理一次：用户之后再次选择“本会话允许”，规则照常生效。
+
+        Args:
+            view: 当前Thread视图；None表示没有选中会话。
+        """
+        if view is None:
+            return
+        contents = [entry.item.content for entry in view.items]
+        calls = {item.call_id: item for item in contents if isinstance(item, PublicToolCallContent)}
+        for item in contents:
+            if (
+                not isinstance(item, PublicToolResultContent)
+                or item.error is None
+                or item.error.code != MCP_ERROR_RESULT_CODE
+                or item.call_id in self._handled_errors
+            ):
+                continue
+            self._handled_errors.add(item.call_id)
+            call = calls.get(item.call_id)
+            if call is not None:
+                self._allowed_exact.discard((call.tool, approval_arguments_json(call.arguments)))
 
     def rule_offer(self, pending: PendingApproval) -> str | None:
         """给出批准时可以保存的“以后不再询问”规则文案；没有可保存的规则时返回None。
@@ -157,6 +192,7 @@ async def auto_approve_pending(
     """规则命中且证据完整时批准当前审批并返回新视图；否则返回None，留给人工处理。
 
     流程：
+    0. 先撤掉MCP报错调用的“本会话允许”（`forget_failed_calls`），报错后的原样重试交给用户；
     1. 推导当前待决审批；交互状态暂时无法唯一确定时返回None，下一轮轮询再判断；
     2. 本轮已要求收尾时，原因换成`WRAP_UP_REJECTION_REASON`，决定是拒绝；否则按规则取原因；
     3. 没有待决审批、没有原因或这条审批已经自动尝试过时返回None；
@@ -176,6 +212,8 @@ async def auto_approve_pending(
         AgentSDKError: 连接中断。
     """
 
+    # 0. 报错调用的放行规则在判断本次审批之前撤掉。
+    automation.forget_failed_calls(view)
     # 1. 推导待决审批。
     try:
         pending = pending_approval(view)

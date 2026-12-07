@@ -8,10 +8,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Literal
 from uuid import UUID
+
+from pydantic import JsonValue
 
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.projection import ProductViewState
@@ -415,15 +418,21 @@ def pending_approval(view: ProductViewState | None) -> PendingApproval | None:
         tool=call.tool,
         tool_version=call.tool_version,
         effect_class=call.effect_class,
-        arguments_json=json.dumps(
-            call.arguments,
-            ensure_ascii=False,
-            sort_keys=True,
-            indent=2,
-            allow_nan=False,
-        ),
+        arguments_json=approval_arguments_json(call.arguments),
         diff_artifact=approval.diff_artifact,
     )
+
+
+def approval_arguments_json(arguments: Mapping[str, JsonValue]) -> str:
+    """生成审批展示与“本会话允许”比对共用的参数文本。
+
+    Args:
+        arguments: 工具调用参数。
+
+    Returns:
+        键排序、缩进2格、保留非ASCII字符的JSON文本。
+    """
+    return json.dumps(arguments, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
 
 
 def pending_question(view: ProductViewState | None) -> PendingQuestion | None:

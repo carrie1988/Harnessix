@@ -46,10 +46,11 @@ _ERRORS = {
     "unexpected_write_error": (
         "执行时出错，这次操作可能已经执行；Harnessix 不会自动重做，请自己核对它的效果"
     ),
-    # 只有MCP执行器报告这个码：调用已发给Server，之后超时、连接中断、有副作用的工具返回错误，或
-    # 结果太大、不合格式。产品把MCP工具都按有副作用处理，这些情况在产品里都是这个码。
+    # 只有MCP执行器报告这个码：调用已发给Server，之后超时、连接中断，或结果太大、不合格式。产品把
+    # MCP工具都按有副作用处理，这些情况在产品里都是这个码。Server明确报告的错误不在其中，是
+    # `mcp_tool_error`（ADR 0127第3版）。
     "uncertain_external_effect": (
-        "MCP 工具没有给出可用的结果（超时、返回错误、连接中断，或结果太大、格式不对），这次操作"
+        "MCP 工具没有给出可用的结果（超时、连接中断，或结果太大、格式不对），这次操作"
         "可能已经在 Server 那边执行；Harnessix 不会自动重做，请到对应的服务里核对它的效果"
     ),
     "action_manual_intervention": (
@@ -99,6 +100,7 @@ _ERRORS = {
     "mcp_tool_connection_lost": (
         "调用途中与 MCP Server 的连接断了；这个 Server 本次会话已停用，重新打开 Harnessix 即可再用"
     ),
+    # Server明确报告了错误，错误结果已交给Agent，本轮继续；有错误文字时`tool_result_text`附上它。
     "mcp_tool_error": "MCP 工具返回了错误",
     "mcp_result_too_large": "MCP 工具返回的结果超过 1 MB 上限，没有交给 Agent",
     "mcp_result_schema_invalid": "MCP 工具返回的结果不符合它自己声明的格式，没有交给 Agent",
@@ -253,7 +255,8 @@ def tool_result_text(content: PublicToolResultContent) -> str:
     2. 未成功且没有错误：“未完成（<outcome>）”；
     3. `process_cancelled`：“已取消”；
     4. `process_nonzero_exit`且有整数退出码：“失败（退出码 N）”；
-    5. 错误码在`_ERRORS`里：“失败：<原因>”；
+    5. 错误码在`_ERRORS`里：“失败：<原因>”；`mcp_tool_error`的结果里有错误文字时附上
+       “：<文字>”（截短）；
     6. 结论为`unknown`：“失败：<_UNKNOWN_EFFECT>”，不附错误码；
     7. 其余：错误说明是英文（全ASCII）且`_USER_REASONS`有该码时用其中文原因，否则取说明的
        首句；截短后显示为“失败：<原因>（<错误码>）”。
@@ -277,14 +280,52 @@ def tool_result_text(content: PublicToolResultContent) -> str:
     if code == "process_nonzero_exit" and type(returncode) is int:
         # 退出1（测试失败、发现差异）与退出2（参数或输入无效）要不同处理（Beta Issue #13）。
         return f"失败（退出码 {returncode}）"
-    if code in _ERRORS:
-        return f"失败：{_ERRORS[code]}"
+    if (known := _known_reason(code, content.output)) is not None:
+        return f"失败：{known}"
     if content.outcome == "unknown":
         return f"失败：{_UNKNOWN_EFFECT}"
     reason = _USER_REASONS.get(code)
     if reason is None or not content.error.message.isascii():
         reason = content.error.message.split("。", 1)[0]
     return f"失败：{_short(reason)}（{code}）"
+
+
+def _known_reason(code: str, output: JsonValue) -> str | None:
+    """给出`_ERRORS`里登记的中文原因；MCP Server报错且有错误文字时附上“：<文字>”（截短）。
+
+    Args:
+        code: 结果的错误码。
+        output: 结果正文，只在`mcp_tool_error`时读取其中的错误文字。
+
+    Returns:
+        原因文字；错误码没有登记时为None。
+    """
+    reason = _ERRORS.get(code)
+    detail = _mcp_error_text(output) if code == "mcp_tool_error" else ""
+    return f"{reason}：{_short(detail)}" if reason is not None and detail else reason
+
+
+def _mcp_error_text(output: JsonValue) -> str:
+    """取出MCP错误结果里的第一段文字，放进一行说明。
+
+    文字来自第三方Server，不可信：换行、终端转义等不可打印字符都换成空格，再把空白折叠成单个
+    空格，避免改动用户的终端显示。
+
+    Args:
+        output: 工具结果正文；MCP错误结果是`content`为内容块列表的对象。
+
+    Returns:
+        第一个清理后非空的`text`内容块文字；正文不是这种结构或没有文字时为空字符串。
+    """
+    blocks = output.get("content") if isinstance(output, dict) else None
+    for block in blocks if isinstance(blocks, list) else ():
+        text = block.get("text") if isinstance(block, dict) else None
+        if not isinstance(text, str):
+            continue
+        printable = "".join(ch if ch.isprintable() else " " for ch in text)
+        if shown := " ".join(printable.split()):
+            return shown
+    return ""
 
 
 def call_result_text(tool: str, content: PublicToolResultContent) -> str:

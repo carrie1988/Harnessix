@@ -392,6 +392,69 @@ async def test_write_timeout_becomes_unknown_and_only_reconcile_continues(
     await conn.aclose()
 
 
+async def test_write_tool_error_result_is_failed_with_error_body(tmp_path: Path) -> None:
+    """Server明确报错是确定的回答：写入类Tool也记为failed、带错误结果，不进对账。
+
+    见ADR 0127第3版。
+    """
+
+    def refuse(_: CallToolRequestParams) -> CallToolResult:
+        return CallToolResult(
+            content=[TextContent(type="text", text="branch main is protected")],
+            is_error=True,
+        )
+
+    remote = MutableMcpServer(tools=[tool()], call=refuse)
+    conn, _ = await connection(tmp_path, remote)
+    reconcile_calls: list[str] = []
+
+    async def reconcile(_: McpClientConnection, plan: Any, __: Any) -> ActionExecutionOutcome:
+        reconcile_calls.append(str(plan.external_action_id))
+        return ActionExecutionOutcome(kind="succeeded", external_action_id=plan.external_action_id)
+
+    policy = McpTrustedToolPolicy(
+        raw_name="search",
+        effect_class=EffectClass.IDEMPOTENT_WRITE,
+        risk_level=RiskLevel.HIGH,
+        recovery_mode="external_reconcile",
+        resolve=lambda *_: ResolvedAction(
+            resources=(
+                canonical_action_resource(
+                    kind="external",
+                    access="write",
+                    identifier={"service": "test"},
+                ),
+            )
+        ),
+        reconcile=reconcile,
+    )
+    router, gateway = action_router(tmp_path, conn, policy)
+    route = gateway.plan(
+        invocation_id=uuid4(),
+        model_name="mcp__test-server__search",
+        arguments={"query": "push"},
+    )
+    router.decide(
+        route.plan.execution.plan_id,
+        ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="tester"),
+    )
+
+    result = await gateway.execute(route.plan.execution.plan_id)
+
+    assert result.kind == "failed"
+    assert result.error_code == "mcp_tool_error"
+    assert isinstance(result.output, dict)
+    assert result.output["is_error"] is True
+    assert result.output["content"] == [{"type": "text", "text": "branch main is protected"}]
+    assert remote.calls == ["search"]
+    assert reconcile_calls == []
+    assert router.status(route.plan.execution.plan_id).state == "failed"
+    assert router.events(route.plan.execution.plan_id)[-1].output_sha256 == canonical_digest(
+        result.output
+    )
+    await conn.aclose()
+
+
 async def test_cancelled_read_call_is_persisted_failed(tmp_path: Path) -> None:
     started = asyncio.Event()
 
