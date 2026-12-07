@@ -24,18 +24,6 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 在 macOS 和 Linux 的沙箱里，命令现在能读取和运行仓库 Skill（`.harnessix/skills`）里的文件。此前整个 `.harnessix` 在沙箱里都看不到：已提交的 Skill 在沙箱内的 `git status` 里显示为已删除，Agent 会据此说 Skill 文件被删掉了；Skill 自带的脚本只能改用需要逐条审批的沙箱外命令运行。这些文件在沙箱里仍然不能修改，其中的 `.env`、`.env.*` 文件和 `.harnessix` 里的其他内容仍然读不到。你自己的 Skill（`~/.harnessix/skills`）在沙箱里仍然读不到。Windows 没有沙箱，不受影响
 - 你的 Skill 目录和仓库里有同名 Skill 时，Agent 拿到的 Skill 清单现在写明：`user/`、`workspace/` 前缀只说明存放位置，不代表优先级，按你指定的那个加载；没有指定时 Agent 不自行挑选，先问你用哪一份，等你回答后再做。此前 Agent 偶尔会自行认定“用户的优先”，在你说了用仓库那份时仍然用了你目录里的那份；没有指定时也常常不问就自己挑一份。三个平台相同
 - Agent 读取 Skill 失败时（名称不存在、同名、Skill 文件在本次启动后被修改、资源文件不存在或超限等），Agent 收到的说明现在写明原因和下一步怎么做，例如同名时改用 `workspace/<名字>` 这样的完整名称，文件被修改时请你重新启动 Harnessix。此前 Agent 只收到“Trusted Action未成功；详细事实请查询审计记录”，常把这句话原样转述给你。三个平台相同
-
-### 改变
-
-- 模型配置按配置文件里写的生效，运行时不再替旧版本向导写下的配置补默认值：没有思考强度的配置不再自动按“中档”（`medium`）发送；没有思考协议的配置（包括 `harnessix code configure --thinking-protocol none` 写出的）不发送任何思考参数，此前会被改成打开思考并按中档发送；百炼 qwen3.8 系列上旧向导写下的等待时间（空闲读取 30 秒、单次请求 120 秒）不再自动放宽到 180 秒、900 秒，你自己写 30 秒、120 秒时也按写的生效。用当前版本向导生成的配置不受影响。**如果你的配置是 0.10.0b22 及更早版本的向导写的，请重新运行 `harnessix code configure`**。三个平台相同
-- Windows 上，0.10.0b13 及更早版本写下的 PowerShell 参数（没有 `ProgramFiles(x86)` 那一段前缀）不再被接受：手写的 Action 配置文件里还是旧参数时报“Action 配置无效”，请去掉 `--action-config` 改用零配置，或按配置说明第 4.8 节更新参数
-- 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
-- MCP Server 现在默认拿到你终端里的代理设置（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，大小写两种写法）：终端里能联网的 Server，在会话里也能联网，不用再在每个 Server 的 `env` 里手工声明。此前靠环境变量走代理时，`npx`、`uvx` 下载不了包，联网的 Server 也连不出去，而在终端里手动运行同一条命令却是通的。代理地址里的用户名和密码会从工具结果里抹去；模型的 API Key 等其他变量仍然不传给 Server。三个平台相同
-- 每个 MCP Server 启动和读取工具列表的期限从 30 秒放宽到 120 秒。`npx`、`uvx` 第一次运行要先下载包，实测要 30～45 秒，此前第一次打开必然失败、第二次才正常。真的卡住的 Server 每次打开最多多等 120 秒，界面会显示在等哪些 Server，可以用 `harnessix mcp untrust <名称>` 撤销。三个平台相同
-- `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
-
-### 修复
-
 - 打开 Harnessix 后界面立即出现，并显示正在等什么、等了多久，例如“正在启动 4 个 MCP Server（git、memory、s8 等）· 已等待 9 秒”；等待期间可以按 `Ctrl+Q` 退出。此前在已信任的 MCP Server 全部启动完之前终端一片空白，一个 25 秒才就绪的 Server 会让终端空白近 30 秒，看起来像卡死。三个平台相同
 - MCP 使用说明按实测更正：哪些工具的配置可以原样复制、Cline 与 VS Code 的写法要怎么改；`python server.py` 这类写法里脚本内容不在信任范围内；`harnessix exec` 在终端里会在命令行等你批准 MCP 调用，在脚本里以退出码 2 结束；结果里一段文字超过 64 KB 也按结果未知处理；工具很多时每轮占用的上下文，以及刚开会话就放不进窗口时的处理。审批按钮的名称与界面一致
 - 启动途中按 `Ctrl+Q` 退出后，卡在启动里的 MCP Server 不再残留（macOS、Linux）：Agent Server 在启动期间收到终止信号时先结束已启动的 Server 再退出。Windows 上本来就随之结束
@@ -46,6 +34,15 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - 审批、提问等弹出窗口打开时，按 `Ctrl+Q` 现在可以直接退出，等待批准的操作不会执行。此前按下没有反应，底部却显示着“^q 退出”，要先按 `Esc` 关掉窗口才能退出。弹出窗口打开期间，底部不再显示此时用不了的“新建会话”“帮助”。三个平台相同
 - MCP 工具调用和其他操作失败时，对话里说明原因和接下来怎么办。此前一律只显示“Trusted Action未成功；详细事实请查询审计记录”，而用户没有查看审计记录的命令。有副作用的操作没有得到确定结果时，分别说明是被取消、超时还是出错，以及“这次操作可能已经执行；Harnessix 不会自动重做，请自己核对它的效果”（MCP 工具超时、返回错误、连接中断或结果太大时说明到对应的服务里核对）；调用没有发出时（工具定义在会话中途变了、连接失败或已关闭等）说明没有执行，以及这个 Server 是否本次会话停用、重新打开 Harnessix 即可再用。一轮因结果无法确认而停止时的说明和 F1 帮助补上了 MCP 工具的情形：它的效果在工作区之外，`git status` 看不到，要到对应的服务里确认。三个平台相同
 - `harnessix mcp trust` 给的名字不在 `~/.harnessix/mcp.json` 里时，说明“没有叫这个名字的 Server”并列出现有的名字；此前只显示内部代码 `mcp_server_not_configured`。三个平台相同
+
+### 改变
+
+- 模型配置按配置文件里写的生效，运行时不再替旧版本向导写下的配置补默认值：没有思考强度的配置不再自动按“中档”（`medium`）发送；没有思考协议的配置（包括 `harnessix code configure --thinking-protocol none` 写出的）不发送任何思考参数，此前会被改成打开思考并按中档发送；百炼 qwen3.8 系列上旧向导写下的等待时间（空闲读取 30 秒、单次请求 120 秒）不再自动放宽到 180 秒、900 秒，你自己写 30 秒、120 秒时也按写的生效。用当前版本向导生成的配置不受影响。**如果你的配置是 0.10.0b22 及更早版本的向导写的，请重新运行 `harnessix code configure`**。三个平台相同
+- Windows 上，0.10.0b13 及更早版本写下的 PowerShell 参数（没有 `ProgramFiles(x86)` 那一段前缀）不再被接受：手写的 Action 配置文件里还是旧参数时报“Action 配置无效”，请去掉 `--action-config` 改用零配置，或按配置说明第 4.8 节更新参数
+- 安装包不再提供 `openai`、`anthropic`、`tui` 三个 Extra：它们的内容与基础依赖完全相同，`uv tool install harnessix` 一条命令已经装好终端界面和两个模型服务的 SDK。`pip install 'harnessix[tui]'` 这类旧写法只会多一条“没有这个 Extra”的警告，照常安装；源码开发时 `uv sync --extra tui` 会报错，去掉 `--extra` 即可。缺少这些依赖时的提示改为“重新安装 harnessix”。三个平台相同
+- MCP Server 现在默认拿到你终端里的代理设置（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，大小写两种写法）：终端里能联网的 Server，在会话里也能联网，不用再在每个 Server 的 `env` 里手工声明。此前靠环境变量走代理时，`npx`、`uvx` 下载不了包，联网的 Server 也连不出去，而在终端里手动运行同一条命令却是通的。代理地址里的用户名和密码会从工具结果里抹去；模型的 API Key 等其他变量仍然不传给 Server。三个平台相同
+- 每个 MCP Server 启动和读取工具列表的期限从 30 秒放宽到 120 秒。`npx`、`uvx` 第一次运行要先下载包，实测要 30～45 秒，此前第一次打开必然失败、第二次才正常。真的卡住的 Server 每次打开最多多等 120 秒，界面会显示在等哪些 Server，可以用 `harnessix mcp untrust <名称>` 撤销。三个平台相同
+- `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
 
 ### 依赖
 
