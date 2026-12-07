@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 3
+version: 4
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
@@ -273,6 +273,7 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 4 | 2026-12-07 | [`server.py`](../../src/harnessix/product_runtime/server.py)的`run_product_stdio`各启动步骤补充中文注释，只改注释，语法树与此前相同，行为不变 |
 | 3 | 2026-12-07 | 启动预检新增必需项`product_state_private`，状态目录与Store目录的所有者和权限从`product_state_layout`移入，Windows上也核对Store目录的私有ACL（[变更设计](../changes/state-directory-privacy-preflight.md)） |
 | 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_runtime/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：`server`、`cli`、`preflight`、`agent_context`、`context_budget`、`model_identity`、`working_habits`、`coding_tool_view`、`command_ledger`、`wrap_up`原名移入，`runtime`改名`provider_bundle`；`ProductPreflightRequest`与`run_product_preflight`改由本包导出；专题设计与增量记录由Product Config模块设计移入 |
