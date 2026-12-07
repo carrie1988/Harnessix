@@ -1,7 +1,7 @@
 ---
 doc_type: change-design
 status: reviewing
-version: 1
+version: 2
 code_revision: 839c1d87b17f72f6ae925789e0202d0189cbe5f2
 owners:
   - core
@@ -35,7 +35,8 @@ supersedes: []
 1. **（一）沙箱内只读可见仓库Skill目录**：工作区的`.harnessix/skills`在原生沙箱（bubblewrap、Seatbelt）内由
    不可见改为只读可见，`.harnessix`其余内容仍不可见，整个`.harnessix`仍不可写。决策见ADR 0205。
 2. **（二）同名Skill的清单说明**：有同名Skill时，给模型的清单写明`user/`、`workspace/`前缀只说明存放位置，
-   不是优先级；按用户要求的加载，用户没有指定时先问用户。
+   不是优先级；按用户要求的加载。用户没有指定用哪一份时，Agent不自行挑选、两份都不加载，先问用户、等用户
+   选择后再做（第2版，2026-12-07用户决定；第1版只写了“未指定时先问”，测试中模型多数时候没有问）。
 3. **（三）给模型的Skill失败说明**：七个`skill_*`错误码给模型固定的英文说明，写明原因和下一步。
 
 这一组改动跨`sandbox`、`skills`、`trusted_actions`、`product_ui`四个包，改了沙箱策略合同
@@ -68,7 +69,8 @@ supersedes: []
 - 用户目录下的Skill（`~/.harnessix/skills`）不放开：它在HOME的`.harnessix`里，与产品状态目录同处一处。
 - 读文件与搜索工具（`tools/workspace.py`）不改，仍拒绝`.harnessix`；Skill内容照旧经Skill工具读取。
 - 不改Skill的加载、审计与资源读取流程，也不改对话区的中文原因（第一批修复已加）。
-- 不在产品层面强制模型在同名时先问用户；清单只给出说明。
+- 不在产品层面弹出同名选择（方案C）：同名且未指定时由清单说明、条目后缀与`skill_name_conflict`的说明要求模型
+  先问用户。三平台复测中模型仍常不问时再与用户商量方案C。
 
 ## 4. 总体架构
 
@@ -99,8 +101,9 @@ build_native_sandbox_policy(facts)
 ```text
 skills/prompt.render_skill_listing
   导言 _PREAMBLE
-  有同名Skill时：_SAME_NAME_NOTE（前缀不是优先级；未指定时先问用户）   ← 新
+  有同名Skill时：_SAME_NAME_NOTE（前缀不是优先级；未指定时不挑选、不加载，先问用户）   ← 新
   条目 user/<名字>、workspace/<名字> …
+  同名条目末尾：_SAME_NAME_ENTRY_SUFFIX（与哪一份同名；未指定时先问用户）              ← 新
 
 trusted_actions/agent_gateway_output._FAILURE_MESSAGES
   STALE_PLAN_CODE（原有）
@@ -119,7 +122,7 @@ trusted_actions/agent_gateway_output._FAILURE_MESSAGES
 | `denied_path_masks` | 计算`visible`：只保留被遮盖目录的直接子目录、真实存在、路径上没有符号链接的项 |
 | `bubblewrap_argv` | 用`_directory_mask`生成遮盖参数；挂回子目录里的`.env*`照常遮盖 |
 | `seatbelt_policy` | 策略带只读可见目录时用`_visible_path_rules`生成三条拒绝规则，新增`VISIBLE_<序号>`、`VISIBLE_PARENT_<序号>`两类`-D`参数 |
-| `render_skill_listing` | 有同名Skill时在导言后加`_SAME_NAME_NOTE` |
+| `render_skill_listing` | 有同名Skill时在导言后加`_SAME_NAME_NOTE`，同名条目末尾加`_SAME_NAME_ENTRY_SUFFIX` |
 | `_FAILURE_MESSAGES` | 新增七个`skill_*`键 |
 
 调用方不需要改：策略由产品在探测时推导，Skill清单与失败结果由已有路径生成。
@@ -193,8 +196,11 @@ trusted_actions/agent_gateway_output._FAILURE_MESSAGES
 - 门禁：`make quality`、文档检查、接口规格检查通过；全量测试与基线相同的70个本机环境失败，没有新增。
 - 三平台端到端复测（真实终端界面、DeepSeek）：B2（指定用仓库那份）8次全部选对；B3、B4、B5模型收到新说明，
   回答里不再出现内部用语；Linux沙箱内Skill脚本直接运行，`git status`不再显示Skill被删除；B5在改正说明后
-  7次全部通过。没有指定用哪一份同名Skill时，DeepSeek三次里只有一次先问用户，记为观察结果。详见
-  `deliverables/2026-12-06-skill-e2e/index.html`第10节。
+  7次全部通过。没有指定用哪一份同名Skill时，第1版说明下DeepSeek三次里只有一次先问用户。
+- 第2版同名说明（34e64648，测试包0.10.0b65.dev5）三平台复测：B2（指定用仓库那份）每个平台2次，共6次全部
+  只读取`workspace/api-guide`，没有多问；B2n（不指定）每个平台3次，共9次全部在第一轮先问用户：两份都没有读取、
+  没有改动文件、回答里列出两份，第二轮回答“用仓库里的那份”后只读取`workspace/api-guide`并通过隐藏验收。
+  所有会话“已完成”、退出码0。详见`deliverables/2026-12-06-skill-e2e/index.html`第10、11节。
 
 ## 13. 源码与测试映射
 
@@ -204,7 +210,7 @@ trusted_actions/agent_gateway_output._FAILURE_MESSAGES
 | `src/harnessix/sandbox/native_policy.py`（推导） | `tests/sandbox/test_native_policy.py` |
 | `src/harnessix/sandbox/bubblewrap.py`（`_is_revealable`、`_directory_mask`） | `tests/sandbox/test_bubblewrap.py`、`tests/product_actions/test_native_sandbox_action.py` |
 | `src/harnessix/sandbox/seatbelt.py`（`_visible_path_rules`、`_denied_parents_of_visible_paths`） | `tests/sandbox/test_seatbelt.py`、`tests/product_actions/test_native_sandbox_action.py` |
-| `src/harnessix/skills/prompt.py`（`_SAME_NAME_NOTE`） | `tests/skills/test_agent_tools.py` |
+| `src/harnessix/skills/prompt.py`（`_SAME_NAME_NOTE`、`_SAME_NAME_ENTRY_SUFFIX`） | `tests/skills/test_agent_tools.py` |
 | `src/harnessix/trusted_actions/agent_gateway_output.py`（`_FAILURE_MESSAGES`） | `tests/skills/test_agent_tools.py`、`tests/product_ui/test_tool_summary.py` |
 | `spec/native-sandbox-policy-v1.schema.json` | `scripts/generate_specs.py --check` |
 
@@ -222,5 +228,6 @@ trusted_actions/agent_gateway_output._FAILURE_MESSAGES
 - **两个后端行为有一处差异。**bubblewrap下`.harnessix`能列出（只看到`skills`），Seatbelt下不能列出，只能查询
   属性；因此macOS沙箱内的`git status`会多一行“不能打开`.harnessix/`”的警告，Skill目录里新建、尚未跟踪的文件
   在macOS沙箱内的`git status`里不会列出。已跟踪的Skill文件两边都正常。
-- **模型不一定照说明做。**同名说明能纠正“自行认定优先级”，但“未指定时先问”DeepSeek只是有时照做；
-  失败说明的措辞会影响模型是否重试，已用复测验证当前措辞。
+- **模型不一定照说明做。**同名说明能纠正“自行认定优先级”；第1版“未指定时先问”DeepSeek三次里只照做一次，
+  第2版改为明确要求不挑选、不加载、等用户回答，并在同名条目上重复这一点，三平台9次全部先问（第12节）。说明只能
+  要求、不能强制，换用其他模型时仍可能不问；产品弹出选择（方案C）留作后备。失败说明的措辞会影响模型是否重试，已用复测验证当前措辞。

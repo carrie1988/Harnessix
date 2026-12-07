@@ -219,7 +219,7 @@ async def test_skill_failures_tell_the_model_what_went_wrong_and_what_to_do_next
 
         expected = {
             "skill_not_found": (missing, "exactly as it appears in the installed skills list"),
-            "skill_name_conflict": (conflict, "user/<name> or workspace/<name>"),
+            "skill_name_conflict": (conflict, "ask the user to choose and wait for the answer"),
             "skill_resource_path_denied": (denied, "resources list returned by skill.load"),
             "skill_resource_not_found": (absent, "resources list returned by skill.load"),
             "skill_content_changed": (changed, "After a restart, skill.load returns the new"),
@@ -395,9 +395,11 @@ def test_listing_without_same_names_carries_no_note_about_prefixes(tmp_path: Pat
 
 
 def test_listing_says_the_prefix_of_same_named_skills_is_not_a_priority(tmp_path: Path) -> None:
-    """有同名Skill时，导言之后说明前缀只表示存放位置；用户没有指定时先问用户。
+    """有同名Skill时，导言之后说明前缀只表示存放位置；用户没有指定时不能自己挑，要先问用户。
 
     2026-12-06 实测：用户要求按仓库里的Skill，模型以“user优先于project”为由采用了个人目录里的。
+    只写“先问用户”时DeepSeek三次里两次没有问，所以说明写明不能自己挑、要等回答，每个同名条目
+    末尾也写出同名的另一个（用户决定，2026-12-07）。
     """
     user, project = tmp_path / "user", tmp_path / "project"
     write_skill(user, "review", name="review", body="body", description="Mine")
@@ -410,10 +412,17 @@ def test_listing_says_the_prefix_of_same_named_skills_is_not_a_priority(tmp_path
 
     assert listing is not None
     note, *entries = listing.splitlines()[1:]
-    assert "only says where the skill is stored" in note
+    assert "only says where a skill is stored" in note
     assert "not a priority order" in note
-    assert "Load the one the user asked for" in note and "ask the user" in note
-    assert entries == ["- user/review: Mine", "- workspace/review: Team"]
+    assert "If the user's request says which one to use, load that one" in note
+    assert "do not pick one yourself and do not load either" in note
+    assert "ask the user which one to use" in note and "wait for the answer" in note
+    assert entries == [
+        "- user/review: Mine [same name as workspace/review:"
+        " ask the user which one to use unless they said]",
+        "- workspace/review: Team [same name as user/review:"
+        " ask the user which one to use unless they said]",
+    ]
 
 
 def test_listing_is_bounded_and_reports_what_it_omits(tmp_path: Path) -> None:

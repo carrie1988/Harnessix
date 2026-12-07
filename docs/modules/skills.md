@@ -1765,10 +1765,14 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
 ## 当前增量：同名Skill的清单说明来源不是优先级，失败结果告诉模型怎么改
 
 - **同名说明：** 用户目录与仓库里有同名Skill时，[`skills/prompt.py`](../../src/harnessix/skills/prompt.py)在给模型的清单开头、
-  说明段落之后加一段`_SAME_NAME_NOTE`：`user/`、`workspace/`前缀只说明Skill存放在哪里，不是优先级；按用户指定的
-  加载，用户没有指定时先问用户。没有同名Skill时清单逐字节不变。起因：2026-12-06在0.10.0b64上做端到端测试，
+  说明段落之后加一段`_SAME_NAME_NOTE`：`user/`、`workspace/`前缀只说明Skill存放在哪里，不是优先级；用户指定了
+  用哪一份就加载那一份；没有指定时不自行挑选、两份都不加载，先问用户用哪一份（说出两份各自的描述），等用户回答后
+  再做任务。每个同名条目末尾再写明与哪一份同名、未指定时先问用户（`_SAME_NAME_ENTRY_SUFFIX`），模型逐条看清单时
+  也能看到。没有同名Skill时清单逐字节不变。起因：2026-12-06在0.10.0b64上做端到端测试，
   提示词写明用仓库里的那份，DeepSeek仍把两份都加载，自行认定“用户指令优先于项目指令”而选了`user/`那份
-  （Linux，6次中1次）。产品按限定名返回的内容是对的，清单没有说明来源与优先级无关。
+  （Linux，6次中1次）。产品按限定名返回的内容是对的，清单没有说明来源与优先级无关。第一版说明只写了“未指定时
+  先问”，没有指定用哪一份的三次测试里DeepSeek只问了一次，其余两次自己挑了一份；2026-12-07用户决定同名且未指定时
+  由Agent先问用户、让用户选择，于是说明改为明确“不自行挑选、两份都不加载、等用户回答”，并加上条目后缀。
 - **失败结果：** 七个Skill工具错误码（`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、
   `skill_resource_not_found`、`skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`）
   给模型的工具结果改为固定的英文说明，写明发生了什么和下一步怎么做，见[Trusted Actions模块设计](trusted-actions.md)。
