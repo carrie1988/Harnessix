@@ -10,6 +10,7 @@ from harnessix.domain.errors import KernelError
 from harnessix.product_ui.tool_summary import (
     _ERRORS,
     approval_text,
+    call_result_text,
     tool_call_text,
     tool_result_text,
 )
@@ -384,3 +385,32 @@ def test_every_english_read_failure_has_a_user_reason() -> None:
     for code, message in messages.items():
         assert message.isascii(), code
         assert message[:24] not in tool_result_text(_failed(code, message))
+
+
+def test_tool_search_calls_say_what_is_loaded_or_searched():
+    """按需加载（ADR 0209）：点名加载写工具名，关键词写“查找”。"""
+    select = _call("tool_search", query="select:mcp__github__list_issues, mcp__github__get_file")
+    keywords = _call("tool_search", query="create issue")
+
+    assert tool_call_text(select) == "加载工具 mcp__github__list_issues、mcp__github__get_file"
+    assert tool_call_text(keywords) == "查找可加载的工具 “create issue”"
+
+
+@pytest.mark.parametrize(
+    ("output", "shown"),
+    [
+        ({"loaded": ["a", "b"], "over_limit": [], "unloaded": []}, "已加载 2 个：a、b"),
+        ({"loaded": [], "over_limit": [], "unloaded": []}, "没有找到可加载的工具"),
+        (
+            {"loaded": ["a"], "over_limit": ["b"], "unloaded": ["c", "d"]},
+            "已加载 1 个：a；超出上限未加载 1 个；卸下较早加载的 2 个",
+        ),
+        # 结构不符的结果不出错：不是列表的字段与列表里的非字符串都不计。
+        ({"loaded": 1.5, "over_limit": "ab", "unloaded": [1, None]}, "没有找到可加载的工具"),
+    ],
+)
+def test_tool_search_results_list_the_loaded_tools(output, shown):
+    result = PublicToolResultContent(call_id=uuid4(), outcome="succeeded", output=output)
+
+    assert call_result_text("tool_search", result) == shown
+    assert call_result_text("read_file", result) == tool_result_text(result) == "完成"

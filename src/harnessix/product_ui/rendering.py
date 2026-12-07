@@ -21,7 +21,12 @@ from harnessix.agent.truncation_recovery import (
     truncated_call_notice_item_id,
 )
 from harnessix.product_ui.projection import ProductViewState, ProjectedItem, TransientItemStream
-from harnessix.product_ui.tool_summary import approval_text, tool_call_text, tool_result_text
+from harnessix.product_ui.tool_summary import (
+    approval_text,
+    call_result_text,
+    tool_call_text,
+    tool_result_text,
+)
 from harnessix.product_ui.verification import unverified_notice
 from harnessix.protocol.contracts import (
     PublicApprovalRequestContent,
@@ -181,7 +186,7 @@ def _tool_call_line(
         TranscriptLine(
             entry.item.item_id,
             "操作",
-            f"{text} → {tool_result_text(result.item.content)}",
+            f"{text} → {call_result_text(content.tool, result.item.content)}",
             final=entry.final and result.final,
         ),
     )

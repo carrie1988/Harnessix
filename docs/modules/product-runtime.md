@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 4
+version: 5
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - product_runtime
 related_adrs:
+  - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0203-product-config-splits-into-four-packages.md
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
@@ -19,6 +20,7 @@ related_adrs:
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
 related_tests:
+  - tests/product_runtime/test_mcp_deferral.py
   - tests/product_runtime/test_server_and_cli.py
   - tests/product_runtime/test_preflight.py
   - tests/product_runtime/test_preflight_sandbox.py
@@ -916,6 +918,19 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 - **范围**：只含`exec_command.*`与`host_command.*`；`command_ledger_notices(verified)`在没有通过验证的命令工具时返回`None`，固定Profile流程不启用。超时或被终止的运行不算退出；失败或结果未知的补丁不算工作区变化；Fork继承的历史不进账本。
 - **边界**：不读取输出正文。检查的退出码被`| tail`、`; echo exit=$?`掩盖时没有“通过变失败”的事实可说；Shell命令自己对工作区的修改不被观察。
 - **装配**：[`server.py`](../../src/harnessix/product_runtime/server.py)以`step_notices=command_ledger_notices(verified)`注入，没有新增配置字段。
+
+### 当前增量：MCP工具多时按需加载（ADR 0209）
+
+- [`_agent_runtime`](../../src/harnessix/product_runtime/server.py)先调用`_mcp_deferral`决定是否按需加载MCP工具，启动时算
+  一次，会话期间不变。只在已验证通用执行（工具对模型可见）且有连上的MCP工具时考虑；策略在
+  [`mcp_deferral.plan_mcp_deferral`](../../src/harnessix/product_runtime/mcp_deferral.py)：MCP工具定义合计达到输入上限
+  （`product_context_budget(...).input_limit_utf8_bytes`）的十分之一，或不按需加载时每步的工具数（直接层 + 受管层 +
+  `update_plan`）超过128个时，全部MCP工具按需加载，已加载定义的上限也取输入上限的十分之一。
+- 按需加载时，`ToolGateway(deferred=...)`带上声明，`_product_agent_context`把MCP工具清单片段（项目指令优先级，
+  `source`为`harnessix.mcp-tool-catalog/v1`）排在Skill清单之后：一句导言，然后每个工具一行“名称: 说明”（说明折叠
+  空白后截到100个字符），整份不超过8192字节，放不下的只给出个数。
+- 效果（MCP端到端测试UX-04，150个工具的测试Server）：16K窗口下此前会话开不起来，现在模型先加载再调用并完成；
+  常规窗口下每步的固定开销从全部定义降到清单。没有达到门限时请求与此前逐字节相同。
 
 ### 当前增量：MCP启动结果交给握手，启动途中的SIGTERM先收尾（ADR 0127第2版）
 

@@ -60,6 +60,7 @@ from harnessix.agent.telemetry import KernelTelemetry
 from harnessix.agent.thread_lifecycle import ThreadForker, ThreadLifecycle
 from harnessix.agent.tool_catalog import ToolCatalog, validate_tool_contract
 from harnessix.agent.tool_gateway import ToolGateway
+from harnessix.agent.tool_search import deferred_tool_set
 from harnessix.agent.trusted_action_runtime import (
     action_definitions,
     build_trusted_action_runtime,
@@ -243,16 +244,19 @@ def _kernel_services(
         partial(validate_tool_contract, registered),
         fault_hook,
     )
+    host_and_governed = (*host_definitions, *action_definitions(trusted))
     definitions = (
-        *host_definitions,
-        *action_definitions(trusted),
+        *host_and_governed,
         *builtin_tool_definitions(
-            planning_enabled=options.planning_enabled, questions_enabled=options.questions_enabled
+            planning_enabled=options.planning_enabled,
+            questions_enabled=options.questions_enabled,
+            tool_search_enabled=gateway.deferred is not None,
         ),
     )
     verifier = select_artifact_verifier(ports.store, (ports.artifact_verifier, ports.artifacts))
     access = resolve_artifact_access(ports.artifact_access, gateway.direct)
     require_unique_tool_names(definitions)
+    deferred = deferred_tool_set(gateway.deferred, host_and_governed)
     registered.update({d.name: d.model_copy(deep=True) for d in definitions})
     services = KernelServices(
         store=ports.store,
@@ -264,7 +268,7 @@ def _kernel_services(
         active_token=state.active_token,
         emit_delta=state.emit_delta,
         direct_tools=gateway.direct,
-        catalog=ToolCatalog(registered, trusted, ports.model_tool_view),
+        catalog=ToolCatalog(registered, trusted, ports.model_tool_view, deferred),
         trusted_actions=trusted,
         artifacts=ports.artifacts,
         artifact_verifier=verifier,

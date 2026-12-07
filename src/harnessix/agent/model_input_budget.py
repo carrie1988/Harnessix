@@ -90,7 +90,7 @@ def model_input_token_upper_bound(
     """
 
     history_documents = tuple(history_document(item) for item in history)
-    tool_documents = tuple(_tool_document(tool) for tool in tools)
+    tool_documents = tuple(tool_document(tool) for tool in tools)
     full_input_utf8_bytes = sum(estimate_tokens(document) for document in history_documents)
     full_input_utf8_bytes += sum(estimate_tokens(document) for document in tool_documents)
     full_input_utf8_bytes += estimate_tokens(instructions or "")
@@ -305,8 +305,10 @@ def _view_matches(
     )
 
 
-def _tool_document(tool: ToolDescriptor) -> str:
+def tool_document(tool: ToolDescriptor) -> str:
     """把一个工具契约写成紧凑、键有序的JSON文本，用于估算它在请求里占的大小。
+
+    Context规划、输入上界与按需加载的字节上限（ADR 0209）都按这一种写法计量。
 
     Args:
         tool: 工具契约。

@@ -26,6 +26,7 @@ from harnessix.agent.runtime_recovery import consume_decided_approval
 from harnessix.agent.session_baseline import MARKED_GIT_TOOLS, mark_pre_existing, recorded_baseline
 from harnessix.agent.tool_catalog import ToolCatalog
 from harnessix.agent.tool_result_protection import protect_tool_result, validate_tool_result
+from harnessix.agent.tool_search import TOOL_SEARCH_TOOL
 from harnessix.agent.trusted_action_runtime import (
     TrustedActionSessionRuntime,
     action_owned,
@@ -116,6 +117,30 @@ def _require_continuable_result(result: ToolResultContent) -> None:
     """
     if result.outcome == "unknown":
         raise KernelError("uncertain_effect", "工具结果未知，禁止继续模型循环")
+
+
+def _tool_search_result(
+    services: KernelServices, thread: Thread, turn: Turn, call: ToolCallContent
+) -> ToolResultContent | None:
+    """声明了按需加载工具且调用的是`tool_search`时，给出代替执行的加载结果（ADR 0209）。
+
+    Args:
+        services: 本 Runtime 的共用端口；从中取工具目录。
+        thread: 当前Thread投影。
+        turn: 调用所在的Turn。
+        call: 待执行的调用。
+
+    Returns:
+        `tool_search`的加载结果；没有按需加载或不是`tool_search`时为None，照常执行。
+
+    Raises:
+        KernelError: `tool_contract_changed`，调用登记时的契约与当前不同。
+    """
+    deferred = services.catalog.deferred
+    if deferred is None or call.tool != TOOL_SEARCH_TOOL:
+        return None
+    services.catalog.validate_contract(call)
+    return deferred.search(call, thread, turn)
 
 
 def _has_published_question(turn: Turn, call: ToolCallContent) -> bool:
@@ -309,6 +334,7 @@ class ToolCallExecutor:
            a. 开启计划能力且调用`update_plan`时，由内核原子发布计划，继续下一个调用。
            b. 开启提问能力且调用`ask_user`时，落为持久提问（`_publish_question`）；提问已存在或
               刚提交时返回该Turn（停在`waiting_input`），参数无效时以失败结果代替执行。
+              声明了按需加载工具且调用`tool_search`时，以加载结果代替执行（ADR 0209）。
            c. 过审批关口（`_apply_approval_gate`）；需要等待审批时返回该Turn
               （停在`waiting_approval`）。
            d. 执行调用（或以关口给出的结果、用户拒绝的失败结果代替执行），附上拒绝原因，记录结果。
@@ -355,8 +381,9 @@ class ToolCallExecutor:
                 thread = await self._services.store.get_thread(thread_id)
                 turn = get_turn(thread, turn_id)
                 continue
-            # 代替执行的结果：目前只有`ask_user`参数无效时在这里给出；None 表示照常执行。
-            result_without_execution: ToolResultContent | None = None
+            # 代替执行的结果：`tool_search`的加载结果，或`ask_user`参数无效时的失败结果；
+            # None 表示照常执行。
+            result_without_execution = _tool_search_result(self._services, thread, turn, call)
             if self._services.options.questions_enabled and call.tool == "ask_user":
                 question_outcome = await self._publish_question(thread_id, turn_id, turn, call)
                 if isinstance(question_outcome, Turn):

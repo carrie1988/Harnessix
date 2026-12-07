@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
@@ -20,6 +19,7 @@ from harnessix.agent.kernel_services import KernelServices
 from harnessix.agent.model_input_budget import (
     model_input_token_upper_bound,
     request_input_token_upper_bound,
+    tool_document,
 )
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.provider_stop import unknown_usage_stop
@@ -243,13 +243,7 @@ async def _prepare_context(
                 input_limit_tokens=calibrated_limit(services.options.compaction_window, thread),
                 history_documents=tuple(history_document(item) for item in step_inputs.history),
                 tool_documents=tuple(
-                    json.dumps(
-                        definition.model_dump(mode="json"),
-                        ensure_ascii=False,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    )
-                    for definition in step_inputs.tool_selection.tools
+                    tool_document(definition) for definition in step_inputs.tool_selection.tools
                 ),
             )
             if services.async_context is not None:
