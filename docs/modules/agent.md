@@ -74,8 +74,9 @@ supersedes: []
 - 给出`deferred`时登记内置工具`tool_search`（[`tool_search.py`](../../src/harnessix/agent/tool_search.py)，只读、低风险、
   不需要审批、不并行）。`ToolCallExecutor`像处理`ask_user`一样以内核算出的结果代替执行：`query`为
   `select:名称1,名称2`时按名称加载（至多20个；只写了名称以`__`分段的后几段、且恰好对应一个按需工具的，按那个
-  工具加载并记入`resolved`，认不出的记入`unknown`并在`suggested`里附上名称相近的工具），否则按关键词给名称与
-  说明打分、加载最高的至多5个。结果的`output`是`loaded`、`tools`（名称与一行说明）、`unknown`、`resolved`、
+  工具加载并记入`resolved`，认不出的记入`unknown`并在`suggested`里附上名称相近的工具），否则按关键词匹配名称与
+  说明（英文关键词按词而不是字母子串匹配），先比命中的关键词个数、再比命中名称还是说明，只加载命中个数不少于
+  最多者一半的，至多5个。结果的`output`是`loaded`、`tools`（名称与一行说明）、`unknown`、`resolved`、
   `suggested`、`over_limit`、`unloaded`与`note`。
 - 已加载集合不另存：`DeferredToolSet.loaded`每次从Thread（Fork快照与各Turn）里成功的`tool_search`结果推出，
   同名以最后一次为准，从最近加载的往前取，至多64个、定义合计不超过`max_loaded_bytes`（最近的一个总是保留）。

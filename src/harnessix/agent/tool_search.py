@@ -34,7 +34,7 @@ TOOL_SEARCH_VERSION = "harnessix.tool-search/v1"
 MAX_LOADED_TOOLS = 64
 # 一次按名称加载的上限，多出的名称不处理。
 MAX_SELECTED_NAMES = 20
-# 一次按关键词加载的上限：只加载得分最高的5个。
+# 一次按关键词加载的上限：至多加载得分最高的5个。
 MAX_KEYWORD_MATCHES = 5
 # 结果里每个工具的说明：折叠空白后最多200个Unicode字符。
 _MAX_RESULT_DESCRIPTION_CHARS = 200
@@ -44,6 +44,20 @@ _SELECT_PREFIX = "select:"
 _KEYWORD_SEPARATORS = re.compile(r"[\s,;:/|()\[\]{}\"'`]+")
 # 关键词个数上限：多出的关键词不参与打分。
 _MAX_KEYWORDS = 16
+# 关键词里有这些字符时，模型写的是名称的一部分（如`git_log`、`mcp__git__`），按整个名称的子串匹配。
+_NAME_PUNCTUATION = re.compile(r"[_.\-]")
+# 名称与说明按这些字符切成词，ASCII关键词按词匹配，避免`log`命中`catalog`这类词中间的字母。
+_WORD_SPLIT = re.compile(r"[^0-9a-z]+")
+# 关键词至少这么多个字符时，词以它开头也算命中（`log`命中`logs`）。
+_MIN_PREFIX_CHARS = 3
+# 关键词以词开头、只多出至多这么多个字符时也算命中（`commits`命中`commit`）。
+_MAX_INFLECTION_CHARS = 2
+# 关键词等于工具全名时的权重。
+_FULL_NAME_POINTS = 10
+# 关键词命中名称（名称的一个词，或含`_NAME_PUNCTUATION`时名称的子串）时的权重。
+_NAME_POINTS = 3
+# 关键词没命中名称、只命中说明时的权重。
+_DESCRIPTION_POINTS = 1
 # 限定名各段之间的分隔：宿主常把来源写成名称前缀（如`mcp__server__tool`），点名时只写了后面几段，
 # 只要恰好对应一个按需工具，也按那个工具加载。
 _QUALIFIER_SEPARATOR = "__"
@@ -556,32 +570,120 @@ def _suffix_owners(names: Iterable[str]) -> dict[str, tuple[str, ...]]:
     return {suffix: tuple(owned) for suffix, owned in owners.items()}
 
 
-def _keyword_matches(query: str, definitions: Sequence[ToolDescriptor]) -> list[str]:
-    """按关键词给按需工具打分，返回得分最高的至多`MAX_KEYWORD_MATCHES`个名称，得分相同按登记顺序。
+@dataclass(frozen=True, slots=True)
+class _Searchable:
+    """一个按需工具参与关键词匹配的文字，都已转成小写。
 
-    每个关键词（不区分大小写）：等于工具名得10分，是工具名的子串得3分，是说明的子串另得1分。
-    没有任何关键词命中的工具不返回。
+    Attributes:
+        name: 工具全名。
+        name_words: 全名按`_WORD_SPLIT`切出的词。
+        description: 工具说明。
+        description_words: 说明按`_WORD_SPLIT`切出的词。
+    """
+
+    name: str
+    name_words: frozenset[str]
+    description: str
+    description_words: frozenset[str]
+
+    @classmethod
+    def of(cls, definition: ToolDescriptor) -> _Searchable:
+        """取工具契约里参与匹配的文字。
+
+        Args:
+            definition: 按需加载的工具契约。
+
+        Returns:
+            小写的全名、说明与切出的词。
+        """
+        name, description = definition.name.lower(), definition.description.lower()
+        return cls(
+            name=name,
+            name_words=frozenset(w for w in _WORD_SPLIT.split(name) if w),
+            description=description,
+            description_words=frozenset(w for w in _WORD_SPLIT.split(description) if w),
+        )
+
+
+def _keyword_matches(query: str, definitions: Sequence[ToolDescriptor]) -> list[str]:
+    """按关键词选出要加载的按需工具。
+
+    先比命中了几个关键词，再比权重（见`_keyword_points`），都相同按登记顺序；只取命中个数不少于最多者
+    一半的，至多`MAX_KEYWORD_MATCHES`个。没有任何关键词命中的工具不返回。
 
     Args:
         query: 关键词文字。
         definitions: 按需加载的工具，按登记顺序。
 
     Returns:
-        命中的工具名，按得分从高到低。
+        选中的工具名，按排序先后。
     """
     keywords = _unique(word for word in _KEYWORD_SEPARATORS.split(query.lower()) if word)
     keywords = keywords[:_MAX_KEYWORDS]
-    scored: list[tuple[int, int, str]] = []
+    scored: list[tuple[int, int, int, str]] = []
     for index, definition in enumerate(definitions):
-        name, description = definition.name.lower(), definition.description.lower()
-        score = sum(
-            (10 if word == name else 3 if word in name else 0) + (1 if word in description else 0)
-            for word in keywords
-        )
-        if score:
-            scored.append((-score, index, definition.name))
+        searchable = _Searchable.of(definition)
+        points = [_keyword_points(word, searchable) for word in keywords]
+        hits = sum(1 for point in points if point)
+        if hits:
+            scored.append((-hits, -sum(points), index, definition.name))
     scored.sort()
-    return [name for _, _, name in scored[:MAX_KEYWORD_MATCHES]]
+    most = -scored[0][0] if scored else 0
+    return [name for hits, _, _, name in scored if -hits * 2 >= most][:MAX_KEYWORD_MATCHES]
+
+
+def _keyword_points(word: str, tool: _Searchable) -> int:
+    """一个关键词对一个工具的权重。
+
+    等于全名得`_FULL_NAME_POINTS`。否则先看名称：含`_NAME_PUNCTUATION`或非ASCII的关键词按全名的子串，
+    其余按名称的词（`_word_matches`），命中得`_NAME_POINTS`；名称没命中再看说明（非ASCII按子串，
+    其余按词），命中得`_DESCRIPTION_POINTS`。
+
+    Args:
+        word: 小写关键词。
+        tool: 工具参与匹配的文字。
+
+    Returns:
+        权重；都没命中时为0。
+    """
+    if word == tool.name:
+        return _FULL_NAME_POINTS
+    by_substring = not word.isascii() or _NAME_PUNCTUATION.search(word) is not None
+    if by_substring:
+        in_name = word in tool.name
+    else:
+        in_name = any(_word_matches(word, part) for part in tool.name_words)
+    if in_name:
+        return _NAME_POINTS
+    if not word.isascii():
+        return _DESCRIPTION_POINTS if word in tool.description else 0
+    in_description = any(_word_matches(word, part) for part in tool.description_words)
+    return _DESCRIPTION_POINTS if in_description else 0
+
+
+def _word_matches(word: str, token: str) -> bool:
+    """ASCII关键词是否命中名称或说明里的一个词。
+
+    相同；或关键词至少`_MIN_PREFIX_CHARS`个字符、词以它开头（`log`命中`logs`）；或词至少
+    `_MIN_PREFIX_CHARS`个字符、关键词以词开头且只多出至多`_MAX_INFLECTION_CHARS`个字符
+    （`commits`命中`commit`）。
+
+    Args:
+        word: 小写关键词。
+        token: 名称或说明里的小写词。
+
+    Returns:
+        命中时为True。
+    """
+    if word == token:
+        return True
+    if len(word) >= _MIN_PREFIX_CHARS and token.startswith(word):
+        return True
+    return (
+        len(token) >= _MIN_PREFIX_CHARS
+        and word.startswith(token)
+        and len(word) - len(token) <= _MAX_INFLECTION_CHARS
+    )
 
 
 def _unique(values: Iterable[str]) -> list[str]:

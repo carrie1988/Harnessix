@@ -177,6 +177,32 @@ async def test_unknown_names_and_no_matches_are_explained(tmp_path):
     assert offered(provider.requests[2]) == ["read_file", TOOL_SEARCH_TOOL]
 
 
+async def test_keywords_match_whole_words_and_load_only_the_strongest_matches(tmp_path):
+    entries = (
+        _ALWAYS,
+        ("catalog__archive_artifact", "Archive an artifact in the demo workspace."),
+        ("git__git_log", "Shows the commit logs"),
+        ("git__git_commit", "Records changes to the repository"),
+        ("ledger__sync", "Reconcile booked invoices against bank statement lines"),
+        ("bank__list_accounts", "List bank accounts"),
+    )
+    names = frozenset(name for name, _ in entries[1:])
+    provider = ScriptedProvider(
+        [search("log"), search("reconcile bank statement"), search("commits"), answer()]
+    )
+    async with runtime(tmp_path, provider, CatalogTools(entries), names=names) as agent:
+        thread = await agent.create_thread(str(tmp_path))
+        turn = await agent.run_turn(thread.thread_id, "用工具", request_id="r1")
+
+    by_log, by_reconcile, by_commits = (result.output["loaded"] for result in results(turn))
+    # log不命中catalog里的字母。
+    assert by_log == ["git__git_log"]
+    # ledger命中3个关键词；bank__list_accounts只命中1个，不到一半，不加载。
+    assert by_reconcile == ["ledger__sync"]
+    # commits命中名称里的commit（权重高）与说明里的commit。
+    assert by_commits == ["git__git_commit", "git__git_log"]
+
+
 async def test_a_name_without_its_prefix_loads_the_one_tool_it_names(tmp_path):
     provider, turn, tools = await run(
         tmp_path,
