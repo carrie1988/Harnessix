@@ -181,7 +181,7 @@ async def test_product_app_quits_with_ctrl_q_while_approval_modal_is_open(tmp_pa
     requests = SQLiteProtocolRequestStore(sessions.path)
     tools = RecordingTools(approval=True)
     provider = ScriptedProvider([tool_step("test.read"), answer("审批后完成")])
-    async with AgentRuntime(sessions, provider, tools) as runtime:
+    async with AgentRuntime(sessions, provider, ToolGateway(direct=tools)) as runtime:
 
         def transport() -> InProcessAgentTransport:
             return InProcessAgentTransport(
@@ -231,7 +231,9 @@ async def test_product_app_shows_the_wait_while_connecting_and_can_quit(tmp_path
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     requests = SQLiteProtocolRequestStore(sessions.path)
     gate, closed = asyncio.Event(), []
-    async with AgentRuntime(sessions, ScriptedProvider([]), RecordingTools()) as runtime:
+    async with AgentRuntime(
+        sessions, ScriptedProvider([]), ToolGateway(direct=RecordingTools())
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             service = AgentApplicationService(
@@ -274,7 +276,9 @@ async def test_product_app_becomes_usable_once_a_slow_connection_completes(
     sessions = SQLiteSessionStore(tmp_path / "sessions.db")
     requests = SQLiteProtocolRequestStore(sessions.path)
     gate, closed = asyncio.Event(), []
-    async with AgentRuntime(sessions, ScriptedProvider([]), RecordingTools()) as runtime:
+    async with AgentRuntime(
+        sessions, ScriptedProvider([]), ToolGateway(direct=RecordingTools())
+    ) as runtime:
 
         def transport() -> InProcessAgentTransport:
             service = AgentApplicationService(
