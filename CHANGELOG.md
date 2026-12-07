@@ -97,7 +97,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
   的工具改为实现 `execute_scoped(call, scope, cancel)`。产品的读取、补丁、命令、Skill 与 MCP 的执行路径不变。
   直接层与原带范围入口一样严格比较工作区（ADR 0025），旧入口不做这项比较：宿主用 `CodingToolRuntime` 时要以
   `str(tools.workspace_root)` 建 Thread，按未解析路径（例如 macOS 临时目录的 `/var/...`）建的 Thread 读取时得到
-  `tool_workspace_mismatch`。
+  `tool_workspace_mismatch`；两条路径是同一目录时，错误说明会写出两条路径并提示用 `workspace_root` 建 Thread。
 - 工作区保护名称只有一份定义（ADR 0206）：模型不能读或不能写的路径名称集中在 `harnessix.workspace.protected_name_contracts`。
   `harnessix.delivery.contracts.PROTECTED_COMPONENTS` 改为 `PATCH_CONTRACT_PROTECTED_NAMES`，
   `harnessix.sandbox.native_policy.is_workspace_env_file` 改为 `is_env_file_name`，都在新模块里，取值与判定不变。

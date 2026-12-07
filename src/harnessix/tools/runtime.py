@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
@@ -304,7 +305,7 @@ def _argument_failure(
 async def _observe_for_repair[T](
     tools: CodingToolRuntime, observe: Callable[[ReadOperation], T]
 ) -> T | None:
-    """提案修复的观察与模型读取同边界、同并发上限；任何失败只表示“无法补全”，不成为结果。
+    """提案修复与错误说明的观察与模型读取同边界、同并发上限；任何失败只表示“无法补全”，不成为结果。
 
     Args:
         tools: 提供读取名额、关闭标志与读取时限的运行时。
@@ -324,6 +325,34 @@ async def _observe_for_repair[T](
             return await run_read_operation(observe, timeout_seconds=tools._read_timeout_seconds)
         except (ReadToolError, OSError, ValueError):
             return None
+
+
+async def _workspace_mismatch(
+    tools: CodingToolRuntime, subject: str, workspace: str
+) -> KernelError:
+    """Thread 的工作区与已绑定工作区逐字不等时的错误；错误码固定为 `tool_workspace_mismatch`。
+
+    逐字比较是 ADR 0025 的安全边界，同一目录的另一种写法也拒绝。旧入口不做这项比较，原按
+    未解析路径（符号链接、macOS 临时目录的 `/var/...`）建 Thread 的宿主改走直接层后会在这里
+    失败（ADR 0207），所以失败时再用一次受读取时限约束的观察判断两者是否同一目录，是则把改法
+    写进说明。
+
+    Args:
+        tools: 提供已绑定工作区、读取名额与读取时限的运行时。
+        subject: 说明的主语，如“执行作用域”。
+        workspace: Thread 记录的工作区路径。
+
+    Returns:
+        要抛出的错误；不是同一目录，或观察失败、超时、运行时已关闭时，说明与此前相同。
+    """
+    root = tools.workspace_root
+    message = f"{subject}与已绑定工作区不匹配"
+    if await _observe_for_repair(tools, lambda _: os.path.samefile(workspace, root)):
+        message += (
+            f"：Thread 工作区 {workspace} 与已绑定工作区 {root} 是同一目录的不同写法"
+            "（如符号链接），请用工具运行时的 workspace_root 建 Thread"
+        )
+    return KernelError("tool_workspace_mismatch", message)
 
 
 def _read_semaphore(limit: int) -> asyncio.BoundedSemaphore:
@@ -513,7 +542,7 @@ class CodingToolRuntime:
             TurnCancelled: 调用方经 `cancel` 取消。
         """
         if workspace != str(self.workspace_root):
-            raise KernelError("tool_workspace_mismatch", "Artifact访问与已绑定工作区不匹配")
+            raise await _workspace_mismatch(self, "Artifact访问", workspace)
 
         def inspect(operation: ReadOperation) -> str:
             """在工作线程中打开一次工作区根，确认它仍可访问且未被替换。
@@ -582,7 +611,7 @@ class CodingToolRuntime:
         cancel.checkpoint()
         scope.validate_call(call)
         if scope.workspace != str(self.workspace_root):
-            raise KernelError("tool_workspace_mismatch", "执行作用域与已绑定工作区不匹配")
+            raise await _workspace_mismatch(self, "执行作用域", scope.workspace)
         if self._closed:
             raise KernelError("tool_runtime_closed", "工具运行时已关闭")
         if self._artifacts is None:

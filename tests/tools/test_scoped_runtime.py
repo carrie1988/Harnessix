@@ -82,8 +82,13 @@ async def test_coding_scope_mismatch_fails_before_target_io(tmp_path, monkeypatc
         assert error.value.code == (
             "tool_workspace_mismatch" if kind in {"other_root", "alias"} else "tool_scope_mismatch"
         )
+        # 同一目录的另一种写法照样拒绝，只在说明里写出改法；不同目录的说明不变。
+        assert ("workspace_root 建 Thread" in error.value.message) is (kind == "alias")
 
 
+@pytest.mark.skipif(
+    os.name == "nt", reason="只在POSIX验证目录符号链接作工作区根；Windows读取端口未覆盖此场景"
+)
 @pytest.mark.parametrize("thread_root", ["resolved", "link"])
 async def test_direct_tier_thread_must_use_the_resolved_workspace_root(
     tmp_path, monkeypatch, thread_root
@@ -123,6 +128,8 @@ async def test_direct_tier_thread_must_use_the_resolved_workspace_root(
     else:
         assert turn.status == TurnStatus.FAILED
         assert [r.error.code for r in results] == ["tool_workspace_mismatch"]
+        message = results[0].error.message
+        assert str(link) in message and "请用工具运行时的 workspace_root 建 Thread" in message
 
 
 @pytest.mark.parametrize(

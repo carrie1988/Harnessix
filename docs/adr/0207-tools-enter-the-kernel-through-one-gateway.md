@@ -82,7 +82,9 @@ supersedes: []
   或不同写法的同一目录。宿主用`CodingToolRuntime`时要以`str(tools.workspace_root)`建Thread，按未解析路径
   （例如macOS临时目录的`/var/...`，实为`/private/var/...`）建的Thread读取时以`tool_workspace_mismatch`
   失败，不触碰文件。产品的App Server建Thread前先把工作区解析成规范路径，不受影响；`examples/kernel_files.py`
-  原按未解析路径建Thread，已改正。
+  原按未解析路径建Thread，已改正。为让SDK用户看得出改法，失败时再用一次受读取时限约束的观察判断两条路径
+  是否同一目录，是则说明写出两条路径并提示用`workspace_root`建Thread；拒绝与错误码不变，成功路径不多一次
+  文件系统访问。
 - 测试：只实现旧入口的测试替身经共用的`RecordingTools.execute_scoped`转到各自的`execute`；按“旧入口/带范围
   入口”参数化的测试去掉旧入口一组；只验证两入口互斥和“旧入口不自动升级”的两条测试删除。
 - 每个直接层调用执行前都会读一次Thread来建立执行范围，所以一批并行读取开始执行的先后不固定，结果仍按调用

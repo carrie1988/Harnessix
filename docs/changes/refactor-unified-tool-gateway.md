@@ -117,6 +117,8 @@ workspace.protected_name_contracts（名称与组合）
 - 保护名称的拒绝码不变：读取`path_denied`，补丁规划`delivery_path_denied`，合同校验失败照旧。
 - 直接层与原带范围入口一样按ADR 0025逐字比较Thread工作区与工具绑定的工作区，旧入口不比较。Thread按未解析
   路径（符号链接、macOS临时目录的`/var/...`）建立时，读取以`tool_workspace_mismatch`失败，不触碰文件。
+  失败时`tools.runtime._workspace_mismatch`再用一次受读取名额与读取时限约束的观察判断两条路径是否同一目录，
+  是则说明写出两条路径并提示用`workspace_root`建Thread；观察失败、超时或运行时已关闭时说明与此前相同。
 
 ## 9. 持久化与事务
 
@@ -132,14 +134,15 @@ workspace.protected_name_contracts（名称与组合）
 ## 11. 可观测与错误分类
 
 事件、日志字段、错误码与给模型的拒绝说明（含补丁的逐项说明文字）不变。删除的`tool_runtime_conflict`只在
-同时传入两个互斥入口时出现，产品从未触发。
+同时传入两个互斥入口时出现，产品从未触发。唯一改动的文字是`tool_workspace_mismatch`在Thread工作区与已绑定
+工作区是同一目录的不同写法时的说明（见第8节）；产品的App Server按规范路径建Thread，不会出现这种情况。
 
 ## 12. 测试与验证
 
 | 检查 | 内容 |
 |---|---|
 | `tests/agent/test_tool_gateway.py` | 没有网关时目录为空；两层同名拒绝构造；只有直接层时读取可用；直接层从不执行有副作用的工具 |
-| `tests/tools/test_scoped_runtime.py` | 工作区是符号链接时，以`tools.workspace_root`建的Thread经直接层读取成功；以链接路径建的Thread以`tool_workspace_mismatch`失败且不触碰文件 |
+| `tests/tools/test_scoped_runtime.py` | 工作区是符号链接时，以`tools.workspace_root`建的Thread经直接层读取成功；以链接路径建的Thread以`tool_workspace_mismatch`失败且不触碰文件，说明写出链接路径与改法；`<root>/.`照样拒绝并给出改法，不同目录的说明不变 |
 | 示例 | CI运行的`examples.kernel_files`、`kernel_search`、`kernel_artifacts`、`host_process`在本机逐个运行通过 |
 | `tests/workspace/test_protected_names.py` | 34个名称在读取、补丁写目标、补丁规划、补丁合同、沙箱、Skill六个通道上的判定固定为集中前`main`的结果；进入持久数据与摘要的名称和沙箱路径取值固定 |
 | 集中前后对照脚本 | 七处判定（另含逐字的补丁拒绝说明）、读取工具四个定义与`scope`摘要在`main`与本分支逐字节相同；原生沙箱策略（8组固定事实）逐字段相同、摘要相同 |
@@ -152,6 +155,7 @@ workspace.protected_name_contracts（名称与组合）
 | 变更 | 位置 |
 |---|---|
 | 工具网关 | `src/harnessix/agent/tool_gateway.py`（新增）、`agent/ports.py`、`agent/runtime.py`、`agent/runtime_assembly.py`、`agent/runtime_configuration.py`、`agent/kernel_services.py`、`agent/tool_execution.py`、`agent/model_sampling.py` |
+| 工作区不匹配的说明 | `src/harnessix/tools/runtime.py`（`_workspace_mismatch`）、`tests/tools/test_scoped_runtime.py` |
 | 装配点 | `product_runtime/server.py`、`smoke/runner.py`、示例、`scripts/soak_artifact_growth.py`、评测包的`task_pack_trial.py` |
 | 保护名称 | `src/harnessix/workspace/protected_name_contracts.py`（新增）、`tools/workspace.py`、`delivery/contracts.py`、`delivery/patch_path_denial.py`、`delivery/planner.py`、`sandbox/bubblewrap.py`、`sandbox/native_policy.py`、`skills/runtime.py` |
 | 测试替身与参数化 | `tests/agent/helpers.py`（`RecordingTools.execute_scoped`）、去掉旧入口一组的参数化测试 |

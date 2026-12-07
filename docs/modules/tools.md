@@ -61,6 +61,7 @@ supersedes: []
 ## 当前增量：读取工具经网关直接层进入内核，敏感名称来自共用定义（ADR 0207、0206）
 
 - `CodingToolRuntime`由产品作为`ToolGateway`的直接层（`direct`）交给`AgentRuntime`：内核按持久调用建立执行范围后调用`execute_scoped`，不建计划、不写Action审计，只读且声明并行的调用可以并行。调用路径、事件与故障注入点与此前的`scoped_tools`入口相同；`execute`仍供工具层的单元测试直接调用。
+- Thread工作区与`workspace_root`逐字比较（ADR 0025）不变，旧入口不做这项比较。原按未解析路径（符号链接、macOS临时目录的`/var/...`）建Thread的宿主改走直接层后以`tool_workspace_mismatch`失败，所以[`_workspace_mismatch`](../../src/harnessix/tools/runtime.py)在失败时用一次受读取名额与读取时限约束的观察（`os.path.samefile`）判断两者是否同一目录：是则说明写出两条路径并提示用`workspace_root`建Thread；不是、观察失败、超时或运行时已关闭时说明与此前相同。错误码不变，判断只在已经失败时进行，成功路径不多一次文件系统访问。`execute_scoped`与`artifact_workspace_scope`共用它。
 - [`workspace.WorkspaceReadPolicy`](../../src/harnessix/tools/workspace.py)的敏感名称、`.env.`前缀与密钥证书后缀改为引用`workspace.protected_name_contracts`（`READ_DENIED_NAMES`等）；逐段检查仍写在`parts`里，不多一层函数调用。`_DENIED_NAMES`、`_DENIED_SUFFIXES`删除，取值不变，读取工具的版本与`scope`摘要不变。
 
 ## 当前增量：删除Git交付基准的读取用途（Beta删除兼容代码）
@@ -821,7 +822,7 @@ Git读取没有Effect Journal或Reconcile能力，未提交结果同样不自动
 | 分页缺revision且其余合法 | `tool_expected_revision_required` | failed Tool Result | 否 | 显式复制上一页revision |
 | 调用版本/指纹/Effect/审批位漂移 | `tool_contract_changed` | KernelError | 否 | 使用新定义重新规划 |
 | Scoped Call身份漂移 | `tool_scope_mismatch` | KernelError | 否 | 重新从当前投影构造 |
-| Thread Workspace标签不匹配 | `tool_workspace_mismatch` | KernelError | 否 | 修复宿主装配 |
+| Thread Workspace标签不匹配 | `tool_workspace_mismatch` | KernelError | 否 | 修复宿主装配：用`workspace_root`建Thread（同一目录的另一种写法时说明里写明） |
 | 旧入口调用Artifact工具 | `artifact_scope_required` | KernelError | 否 | 改用Scoped入口 |
 | Runtime已关闭 | `tool_runtime_closed` | KernelError | 否 | 创建新Runtime |
 | 路径/链接/硬链接被拒绝 | `tool_path_denied` | failed Tool Result | 最小路径核对 | 不放宽策略重试 |
