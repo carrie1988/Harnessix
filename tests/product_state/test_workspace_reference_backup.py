@@ -118,7 +118,8 @@ def _wire(root, record, sequence=0):
 
 
 def _replace_event(root, record, sequence, wire):
-    with sqlite3.connect(root / WORKSPACE_DATABASE) as database:
+    # 连接自身的with只提交事务、不关闭连接，所以外面再套closing。
+    with closing(sqlite3.connect(root / WORKSPACE_DATABASE)) as database, database:
         database.execute(
             "UPDATE workspace_transaction_events SET payload=? "
             "WHERE transaction_id=? AND sequence=?",
@@ -293,17 +294,41 @@ async def test_plan_blob_damage_never_publishes_backup(reference_state, tmp_path
         assert not blob.exists()
 
 
+def _reference_path(root, records, location):
+    """返回第一笔事务在`location`处引用的Blob（树内相对路径）。"""
+    if location == "history-only":
+        return _historical_plan_path(root, records[0])
+    if location == "current":
+        return "workspace-transactions/blobs/" + _wire(root, records[0])["plan_ref"]["sha256"]
+    return "workspace-transactions/blobs/" + records[0].plan.mutations[0].after.sha256
+
+
 @pytest.mark.parametrize("location", ["current", "history-only", "mutation"])
 async def test_every_reference_must_belong_to_original_inventory(reference_state, location):
     root, records = reference_state
-    if location == "history-only":
-        omitted = _historical_plan_path(root, records[0])
-    elif location == "current":
-        omitted = "workspace-transactions/blobs/" + _wire(root, records[0])["plan_ref"]["sha256"]
-    else:
-        omitted = "workspace-transactions/blobs/" + records[0].plan.mutations[0].after.sha256
+    omitted = _reference_path(root, records, location)
     with pytest.raises(KernelError) as error:
         await asyncio.to_thread(_validate_without_path, root, omitted)
+    assert error.value.code == "product_backup_state_invalid"
+
+
+@pytest.mark.parametrize("location", ["current", "history-only", "mutation"])
+async def test_failed_validation_releases_the_ledger(reference_state, location):
+    """核验中途失败后不再占着事务库；否则Windows上删不掉备份失败留下的临时副本。
+
+    备份副本里的库不是WAL模式，这里把事务库也改成非WAL：没关的读游标会让排他事务等不到锁。
+    """
+    root, records = reference_state
+    omitted = _reference_path(root, records, location)
+    ledger = root / "workspace-transactions" / "transactions.db"
+    with closing(sqlite3.connect(ledger)) as database:
+        database.execute("PRAGMA journal_mode=DELETE")
+    with pytest.raises(KernelError) as error:
+        await asyncio.to_thread(_validate_without_path, root, omitted)
+    # error仍持有失败时的调用栈，栈上没关的游标此刻仍然存活。
+    with closing(sqlite3.connect(ledger, timeout=0)) as database:
+        database.execute("BEGIN EXCLUSIVE")
+        database.execute("ROLLBACK")
     assert error.value.code == "product_backup_state_invalid"
 
 

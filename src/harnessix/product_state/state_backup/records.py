@@ -289,26 +289,30 @@ def _validate_transaction_events(
         paths: 状态树的受管文件清单（树内相对路径）；被引用的Blob与进程文件必须在其中。
         control: 期限与取消的检查点。
     """
-    rows = store._db.execute(
+    query = (
         "SELECT sequence,state,payload FROM workspace_transaction_events "
-        "WHERE transaction_id=? ORDER BY sequence",
-        (identity,),
+        "WHERE transaction_id=? ORDER BY sequence"
     )
-    for index, (sequence, state, payload) in enumerate(rows):
-        control.checkpoint()
-        decoded = store.decode_payload(payload)
-        event = decoded.record
-        is_consistent_event = (
-            sequence == index
-            and event.sequence == index
-            and event.state == state
-            and event.plan == record.plan
-            and event.transaction_id == record.transaction_id
-        )
-        if not is_consistent_event:
-            raise _invalid_state_error()
-        for reference in decoded.references:
-            _require_listed_blob(tree, paths, control, size=reference.size, sha256=reference.sha256)
+    # 循环体抛错时，没关的游标会随异常的调用栈存活并占着数据库文件；Windows上备份失败后的
+    # 临时副本因此删不掉。所以游标随with关闭。
+    with closing(store._db.execute(query, (identity,))) as rows:
+        for index, (sequence, state, payload) in enumerate(rows):
+            control.checkpoint()
+            decoded = store.decode_payload(payload)
+            event = decoded.record
+            is_consistent_event = (
+                sequence == index
+                and event.sequence == index
+                and event.state == state
+                and event.plan == record.plan
+                and event.transaction_id == record.transaction_id
+            )
+            if not is_consistent_event:
+                raise _invalid_state_error()
+            for reference in decoded.references:
+                _require_listed_blob(
+                    tree, paths, control, size=reference.size, sha256=reference.sha256
+                )
 
 
 def _validate_mutation_blobs(
@@ -543,22 +547,23 @@ def _validate_lease_events(
         identity: 进程ID的文本形式（索引列的原值）。
         control: 期限与取消的检查点。
     """
-    rows = store._db.execute(
+    query = (
         "SELECT sequence,state,payload FROM process_lease_events "
-        "WHERE process_id=? ORDER BY sequence",
-        (identity,),
+        "WHERE process_id=? ORDER BY sequence"
     )
-    for index, (sequence, state, payload) in enumerate(rows):
-        control.checkpoint()
-        event = ProcessLease.model_validate_json(payload)
-        is_consistent_event = (
-            sequence == index
-            and event.sequence == index
-            and event.state == state
-            and str(event.process_id) == identity
-        )
-        if not is_consistent_event:
-            raise _invalid_state_error()
+    # 游标随with关闭，原因见`_validate_transaction_events`。
+    with closing(store._db.execute(query, (identity,))) as rows:
+        for index, (sequence, state, payload) in enumerate(rows):
+            control.checkpoint()
+            event = ProcessLease.model_validate_json(payload)
+            is_consistent_event = (
+                sequence == index
+                and event.sequence == index
+                and event.state == state
+                and str(event.process_id) == identity
+            )
+            if not is_consistent_event:
+                raise _invalid_state_error()
 
 
 def _require_owner_run_files(leases: dict[str, ProcessLease], paths: tuple[str, ...]) -> None:

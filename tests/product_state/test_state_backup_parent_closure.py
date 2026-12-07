@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
+from contextlib import closing
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -728,6 +729,30 @@ def test_process_cross_store_readonly_reader_uses_same_inventory(
                     tree, tuple(path for path in paths if path != omitted), control
                 )
             assert error.value.code == "product_backup_state_invalid"
+
+
+def test_failed_lease_event_check_releases_the_process_database(tmp_path: Path) -> None:
+    """Lease事件核对中途失败后不再占着进程库；否则Windows上删不掉备份失败留下的临时副本。
+
+    备份副本里的库不是WAL模式，这里把进程库也改成非WAL：没关的读游标会让排他事务等不到锁。
+    """
+    root = tmp_path / "state"
+    plan, _digests = _consumer_state(root, route=False)
+    _failed_process(root, plan)
+    database_path = root / PROCESS_DATABASE
+    with closing(sqlite3.connect(database_path)) as database:
+        with database:
+            database.execute("UPDATE process_lease_events SET state='failed' WHERE sequence=0")
+        database.execute("PRAGMA journal_mode=DELETE")
+    control = MaintenanceIOControl()
+    for tree, paths in _tree_paths(root, control):
+        with pytest.raises(KernelError) as error:
+            records._validate_process_store(tree, paths, control)
+        # error仍持有失败时的调用栈，栈上没关的游标此刻仍然存活。
+        with closing(sqlite3.connect(database_path, timeout=0)) as database:
+            database.execute("BEGIN EXCLUSIVE")
+            database.execute("ROLLBACK")
+        assert error.value.code == "product_backup_state_invalid"
 
 
 def test_original_approval_binding_is_not_relaxed(tmp_path: Path) -> None:
