@@ -63,7 +63,11 @@ def verify_private_state_directory(path: Path) -> None:
         raise private_state_error()
     with ExitStack() as resources:
         root, security = _pin_parent(path, resources)
-        _verify_directory(root, security, path, resources)
+        try:
+            _verify_directory(root, security, path, resources)
+        except OSError:
+            # 目录不存在或打不开：与权限不符一样，都不是可用的私有目录。
+            raise private_state_error() from None
 
 
 def _create_directory(path: Path, *, exist_ok: bool) -> None:
