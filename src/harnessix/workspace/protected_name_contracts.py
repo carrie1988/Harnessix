@@ -1,20 +1,22 @@
-"""模型与沙箱命令不能读或不能写的工作区路径名称：各通道共用的一份定义（ADR 0206）。
+"""模型与沙箱命令不能读或不能写的工作区路径名称：各通道共用的一份定义（ADR 0206、0211）。
 
 只定义名称、后缀与一个判定函数，不访问文件系统，也不依赖其他模块，所以是词汇模块（ADR 0199）：
 补丁合同（`delivery.contracts`）这样的词汇模块也可以导入它。名称都是`casefold`之后的形式，
 调用方先对路径段做`casefold`再比较，所以`.GIT`、`ID_RSA`同样命中。
 
-各通道按自己的职责组合这些名称（本模块只集中定义，不改变任何通道的判定）：
+环境变量文件在每个通道都只指`.env`与`.env.*`（`is_env_file_name`，ADR 0211）：`.envrc`、
+`.environment`、`.envs/`不是环境变量文件，各通道都不因名称拒绝它们。
+
+各通道按自己的职责组合这些名称：
 
 - 读取工具：`READ_DENIED_NAMES`、`.env.*`与密钥证书后缀（`tools.workspace.WorkspaceReadPolicy`）；
   补丁的写目标沿用读取的名称，但放开后缀（`PatchTargetPolicy`，ADR 0172）。
-- 补丁规划与给模型的拒绝说明：`PATCH_DENIED_NAMES`与任何以`PATCH_DENIED_NAME_PREFIX`开头的段
-  （`delivery.patch_path_denial`）。
-- 补丁合同：`PATCH_CONTRACT_PROTECTED_NAMES`与同一前缀（`delivery.contracts`）；
-  已保存的计划按它校验，取值不能变。
+- 补丁规划与给模型的拒绝说明：`PATCH_DENIED_NAMES`与环境变量文件（`delivery.patch_path_denial`）。
+- 补丁合同：`PATCH_CONTRACT_PROTECTED_NAMES`与环境变量文件（`delivery.contracts`）；
+  已保存的计划按它校验，名称取值不能变。
 - 原生沙箱：拒读`SANDBOX_DENIED_WORKSPACE_PATHS`，其中`SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS`
-  只读可见（ADR 0205），并遮盖环境变量文件（`is_env_file_name`）；两组路径进入沙箱策略摘要。
-- Skill来源：`SKILL_SENSITIVE_NAMES`、`.env.*`与密钥证书后缀（`skills.runtime`）。
+  只读可见（ADR 0205），并遮盖环境变量文件；两组路径进入沙箱策略摘要。
+- Skill来源：与读取工具相同，`READ_DENIED_NAMES`、`.env.*`与密钥证书后缀（`skills.runtime`）。
 """
 
 from __future__ import annotations
@@ -33,21 +35,17 @@ WRITE_PROTECTED_REPOSITORY_NAMES = frozenset(
 )
 # 环境变量文件名。
 ENV_FILE_NAME = ".env"
-# 环境变量文件变体的前缀（如`.env.local`）；读取、沙箱与Skill按它拒绝，`.envrc`不在内。
+# 环境变量文件变体的前缀（如`.env.local`）；`.envrc`不在内。
 ENV_FILE_VARIANT_PREFIX = ".env."
-# 补丁拒绝任何以它开头的路径段，范围比读取宽：`.envrc`、`.environment`也不能写。
-PATCH_DENIED_NAME_PREFIX = ENV_FILE_NAME
 # 私钥与证书容器的后缀：读取与Skill拒绝；补丁可以写，但不显示内容（ADR 0172）。
 KEY_AND_CERTIFICATE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
-# 读取工具拒绝的精确名称；它的排序结果参与工作区`scope`摘要与读取工具的版本。
+# 读取工具与Skill来源拒绝的精确名称；它的排序结果参与工作区`scope`摘要与读取工具的版本。
 READ_DENIED_NAMES = REPOSITORY_AND_AGENT_STATE_NAMES | CREDENTIAL_NAMES | {ENV_FILE_NAME}
 # 补丁合同（计划的最后一道检查）拒绝的精确名称。
 PATCH_CONTRACT_PROTECTED_NAMES = REPOSITORY_AND_AGENT_STATE_NAMES | WRITE_PROTECTED_REPOSITORY_NAMES
 # 补丁规划拒绝的精确名称：合同的名称加上读取工具的全部名称。
 PATCH_DENIED_NAMES = PATCH_CONTRACT_PROTECTED_NAMES | READ_DENIED_NAMES
-# Skill来源拒绝的精确名称：凭据、`.git`与`.env`；不含`.harnessix`、`.codex`（现行范围，ADR 0206）。
-SKILL_SENSITIVE_NAMES = CREDENTIAL_NAMES | {".git", ENV_FILE_NAME}
 
 # 原生沙箱在工作区里拒读的目录（相对工作区根，读写都拒绝）：本程序的状态目录，与读取工具一致。
 # `.git`要留给命令读写，不在内；`.env`、`.env.*`文件由沙箱策略字段`deny_workspace_env_files`
@@ -61,17 +59,17 @@ SANDBOX_READ_ONLY_VISIBLE_WORKSPACE_PATHS = (f"{AGENT_STATE_DIRECTORY_NAME}/skil
 
 
 def is_env_file_name(name: str) -> bool:
-    """判断一个文件名是否是环境变量文件，判定与读取工具相同。
+    """判断一个路径段是否是环境变量文件名：读取、补丁、沙箱与Skill共用这一个判定（ADR 0211）。
 
-    原生沙箱用它决定隐藏工作区里的哪些文件；`.env`虚拟环境目录不受影响，调用方另行确认对象是
-    普通文件。
+    原生沙箱用它决定隐藏工作区里的哪些文件，并另行确认对象是普通文件，`.env`虚拟环境目录不受
+    影响；补丁按它拒绝写入。
 
     Args:
-        name: 单个路径段（文件名），不含目录部分，大小写任意。
+        name: 单个路径段（文件名或目录名），不含`/`，大小写任意。
 
     Returns:
         `casefold`后等于`.env`或以`.env.`开头时为真（例如`.ENV`、`.env.local`），否则为假
-        （例如`.envrc`、`env`）。
+        （例如`.envrc`、`.environment`、`env`）。
     """
     folded = name.casefold()
     return folded == ENV_FILE_NAME or folded.startswith(ENV_FILE_VARIANT_PREFIX)

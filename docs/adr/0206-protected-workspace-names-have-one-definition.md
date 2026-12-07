@@ -1,7 +1,7 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners: [core]
 modules: [workspace, tools, delivery, sandbox, skills]
@@ -13,6 +13,7 @@ related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
   - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0199-vocabulary-modules-import-only-vocabulary-modules.md
+  - docs/adr/0211-environment-files-are-env-and-env-dot-in-every-channel.md
 related_tests:
   - tests/workspace/test_protected_names.py
   - tests/product_actions/test_patch_protected_paths.py
@@ -69,7 +70,7 @@ supersedes: []
    - 补丁合同只拒绝版本库、Agent状态与仓库配置名称，不含凭据名称；凭据名称由补丁规划拒绝。合同名称用于
      校验已保存的计划，不随规划扩大。
    - 补丁可以写密钥与证书后缀的文件（ADR 0172）；读取与Skill拒绝。
-   改变其中任何一项都会改变用户可见行为，要另立决定。
+   改变其中任何一项都会改变用户可见行为，要另立决定。前两项已由ADR 0211改变（见第2版一节）。
 4. 名称取值不变：`READ_DENIED_NAMES`的排序结果与此前的`_DENIED_NAMES`相同，读取工具的版本与工作区`scope`
    摘要不变；`PATCH_CONTRACT_PROTECTED_NAMES`与此前的`PROTECTED_COMPONENTS`相同，已保存的计划照常加载；
    沙箱的两组工作区路径取值与顺序不变，沙箱策略摘要不变。
@@ -92,3 +93,11 @@ supersedes: []
   集中前后逐字段相同，摘要相同。
 - `make quality`、`make documentation`、`make contracts`、`tests/governance`与全量功能测试，见变更设计
   `docs/changes/refactor-unified-tool-gateway.md`。
+
+## 第2版：环境变量文件与Skill名称由ADR 0211统一（2026-12-07）
+
+- 决策第3点的前两项差异已由ADR 0211改变：环境变量文件在每个通道都只指`.env`与`.env.*`，补丁不再拒绝
+  `.envrc`、`.environment`等只是以`.env`开头的名称，`PATCH_DENIED_NAME_PREFIX`删除；Skill来源拒绝与读取
+  工具相同的名称`READ_DENIED_NAMES`（补上`.harnessix`、`.codex`），`SKILL_SENSITIVE_NAMES`删除。
+- 另外两项差异（密钥与证书后缀可写不可读、仓库配置可读不可写）是有意的，不变。决策第4点所列进入持久数据
+  的名称取值与沙箱路径都不变。

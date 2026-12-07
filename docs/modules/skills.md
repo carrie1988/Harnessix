@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 5
+version: 6
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
@@ -11,6 +11,7 @@ modules:
   - trusted_actions
   - secrets
 related_adrs:
+  - docs/adr/0211-environment-files-are-env-and-env-dot-in-every-channel.md
   - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0065-platform-capability-ports-and-execution-plan.md
   - docs/adr/0066-sandbox-network-and-secret-boundaries.md
@@ -654,10 +655,11 @@ sequenceDiagram
 
 ### 17.4 敏感路径集合
 
-路径按段、大小写不敏感地检查。当前精确名称包括`.env`、`.git`、`.ssh`、`.aws`、`.gnupg`、
-`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`；还拒绝`.env.*`及`.pem/.key/.p12/.pfx`后缀。名称与后缀定义在
-[`workspace.protected_name_contracts`](../../src/harnessix/workspace/protected_name_contracts.py)（`SKILL_SENSITIVE_NAMES`等，ADR 0206），
-与读取工具共用；Skill来源不拒绝`.harnessix`与`.codex`，这是现行范围。
+路径按段、大小写不敏感地检查。当前精确名称与读取工具相同：`.env`、`.git`、`.harnessix`、`.codex`、`.ssh`、
+`.aws`、`.gnupg`、`id_rsa`、`id_dsa`、`id_ecdsa`、`id_ed25519`；还拒绝`.env.*`及`.pem/.key/.p12/.pfx`后缀。
+名称与后缀定义在[`workspace.protected_name_contracts`](../../src/harnessix/workspace/protected_name_contracts.py)
+（`READ_DENIED_NAMES`等，ADR 0206、0211）。检查针对来源根之内的相对路径，来源根本身位于`.harnessix/skills`
+时不受影响；`.envrc`等只是以`.env`开头的名称不拒绝。
 
 这是启发式最小拒绝集，不是通用Secret分类器。`credentials.json`、自定义Token文件、编码后的Secret或正文中
 出现的Secret仍需由上层Secret Guard和产品策略处理。
@@ -1732,6 +1734,7 @@ flowchart TD
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 6 | ADR 0211 | 2026-12-07 | Skill来源拒绝与读取工具相同的名称（补上`.harnessix`、`.codex`），`SKILL_SENSITIVE_NAMES`删除；含这类子目录的Skill，子目录里的文件不再被发现或读取 |
 | 4 | `6bc1757c` 增量 | 2026-11-13 | Frontmatter的YAML加载移入`frontmatter_yaml`；Python 3.15起改用纯Python的ruamel.yaml（PyYAML没有3.15的预编译包，Windows上装不上），3.14及以下不变（ADR 0161，Beta Issue #10） |
 | 1 | `e1aa95764da726d2c1e8f286e4400579ce3efae7` | 2026-09-12 | 建立Skill现行模块设计，覆盖本地来源、发现预算、Frontmatter、目录摘要、渐进加载、安全Reader、SQLite事件、Action Gateway、Secret边界、失败恢复、平台和生产差距 |
 

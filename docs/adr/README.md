@@ -114,6 +114,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0205 | [仓库Skill目录在原生沙箱内只读可见](0205-workspace-skills-stay-readable-inside-the-native-sandbox.md) | 评审中 |
 | 0206 | [工作区保护名称只有一份定义](0206-protected-workspace-names-have-one-definition.md) | 评审中 |
 | 0207 | [工具只经一个网关进入内核：直接层与受管层](0207-tools-enter-the-kernel-through-one-gateway.md) | 评审中 |
+| 0211 | [环境变量文件在每个通道都只指`.env`与`.env.*`](0211-environment-files-are-env-and-env-dot-in-every-channel.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复

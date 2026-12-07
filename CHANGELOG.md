@@ -45,6 +45,7 @@ beta 阶段只读写当前格式的数据（0.10.0b1 起写入的格式），不
 - MCP Server 现在默认拿到你终端里的代理设置（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`，大小写两种写法）：终端里能联网的 Server，在会话里也能联网，不用再在每个 Server 的 `env` 里手工声明。此前靠环境变量走代理时，`npx`、`uvx` 下载不了包，联网的 Server 也连不出去，而在终端里手动运行同一条命令却是通的。代理地址里的用户名和密码会从工具结果里抹去；模型的 API Key 等其他变量仍然不传给 Server。三个平台相同
 - 每个 MCP Server 启动和读取工具列表的期限从 30 秒放宽到 120 秒。`npx`、`uvx` 第一次运行要先下载包，实测要 30～45 秒，此前第一次打开必然失败、第二次才正常。真的卡住的 Server 每次打开最多多等 120 秒，界面会显示在等哪些 Server，可以用 `harnessix mcp untrust <名称>` 撤销。三个平台相同
 - `harnessix config` 只剩 `diagnose` 一个子命令：把 v1 配置转换为 v2 的子命令已删除。v1 配置的提示见上面“旧版本数据”一节，重新运行 `harnessix code configure` 生成新配置即可。三个平台相同
+- 模型现在可以经补丁（照常逐次审批）新建和修改 `.envrc`、`.environment` 以及 `.envs/` 目录下的文件：只有 `.env` 和 `.env.local` 这类 `.env.*` 文件算环境变量文件，补丁仍然不能写。此前补丁拒绝任何以 `.env` 开头的名称，而读取工具、命令沙箱和 Skill 只拒绝 `.env` 与 `.env.*`，模型能读 `.envrc` 却不能用补丁改它。另外，Skill 目录里名为 `.harnessix`、`.codex` 的子目录不再被当作 Skill 内容或资源读取，与读取工具一致。读取工具和命令沙箱的规则不变（ADR 0211）。三个平台相同
 
 ### 依赖
 

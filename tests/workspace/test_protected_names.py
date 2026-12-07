@@ -1,8 +1,10 @@
 """各通道的保护名称来自同一份定义（ADR 0206）：逐通道固定现行判定，任何一处漂移都会失败。
 
-期望值取自集中定义之前的`main`（b3f5ccc5）：读取工具、补丁写目标、补丁规划、补丁合同、原生沙箱与
-Skill来源对同一批名称的判定。通道之间的差异（例如`.envrc`读取放行、补丁拒绝）是现行范围，
-改变它要另立决定，并同时改这里的期望。
+期望值是读取工具、补丁写目标、补丁规划、补丁合同、原生沙箱与Skill来源对同一批名称的判定。最初取自
+集中定义之前的`main`（b3f5ccc5）；ADR 0211把环境变量文件在各通道统一为`.env`与`.env.*`（补丁不再
+拒绝`.envrc`、`.environment`、`.envs`），并让Skill来源与读取工具拒绝同样的名称（补上`.harnessix`、
+`.codex`）。其余差异（密钥证书后缀可写不可读、仓库配置可读不可写）是有意的；改变它们要另立决定，
+并同时改这里的期望。
 """
 
 from __future__ import annotations
@@ -34,21 +36,23 @@ SKILL = "skill"
 EXPECTED_DENIALS: dict[str, set[str] | frozenset[str]] = {
     ".agents": {PATCH_PLAN, PATCH_CONTRACT},
     ".aws": {READ, PATCH_TARGET, PATCH_PLAN, SKILL},
-    ".codex": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT},
+    ".codex": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SKILL},
     ".ENV": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SANDBOX, SKILL},
     ".env": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SANDBOX, SKILL},
     ".env.local": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SANDBOX, SKILL},
     ".Env.Production": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SANDBOX, SKILL},
-    ".env_backup": {PATCH_PLAN, PATCH_CONTRACT},
-    ".environment": {PATCH_PLAN, PATCH_CONTRACT},
-    ".envrc": {PATCH_PLAN, PATCH_CONTRACT},
+    # ADR 0211：不是环境变量文件，各通道都不因名称拒绝（此前补丁规划与合同拒绝）。
+    ".env_backup": frozenset(),
+    ".environment": frozenset(),
+    ".envrc": frozenset(),
+    ".envs": frozenset(),
     ".GIT": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SKILL},
     ".git": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SKILL},
     ".gitattributes": {PATCH_PLAN, PATCH_CONTRACT},
     ".gitignore": frozenset(),
     ".gitmodules": {PATCH_PLAN, PATCH_CONTRACT},
     ".gnupg": {READ, PATCH_TARGET, PATCH_PLAN, SKILL},
-    ".harnessix": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT},
+    ".harnessix": {READ, PATCH_TARGET, PATCH_PLAN, PATCH_CONTRACT, SKILL},
     ".lfsconfig": {PATCH_PLAN, PATCH_CONTRACT},
     ".ssh": {READ, PATCH_TARGET, PATCH_PLAN, SKILL},
     "a.p12": {READ, SKILL},

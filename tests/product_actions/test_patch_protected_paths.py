@@ -5,7 +5,8 @@
 报告delivery_path_denied，整批不写入，模型据说明改用其他做法，Turn继续。
 
 自ADR 0172起密钥与证书文件（.key、.pem、.p12、.pfx）在所有平台都可以写（见
-test_patch_key_certificate_files.py）；.git、.ssh、.aws、.gnupg、.env*与id_rsa等在两个平台上都不能写。
+test_patch_key_certificate_files.py）；.git、.ssh、.aws、.gnupg、.env、.env.*与id_rsa等在两个平台上都不能写。
+自ADR 0211起只有.env与.env.*算环境变量文件：.envrc、.environment与.envs/下的文件经审批照常写入。
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from tests.product_actions.test_patch_missing_parents import (
     run_patch,
     tree,
 )
-from tests.product_actions.test_product_patch_rollback import result
+from tests.product_actions.test_product_patch_rollback import approve, result
 
 # 示例密钥块按段拼接，避免仓库的Secret扫描把测试数据当成真实私钥。
 PEM = "PRIVATE" + " KEY"
@@ -48,7 +49,7 @@ KEY = f"-----BEGIN {PEM}-----\nAAAA\n-----END {PEM}-----\n"
         ),
         (
             [create(".env.local", "TOKEN=x\n")],
-            "files[0]: its path contains a protected name (.env*)",
+            "files[0]: its path contains an environment file name (.env.*)",
         ),
         ([create("id_rsa", KEY)], 'files[0]: its path contains the protected name "id_rsa"'),
         (
@@ -92,6 +93,24 @@ async def test_a_protected_path_rejects_only_this_call(tmp_path, files, named):
     assert "Nothing was written" in failed.error.message
     # 整批原子：同批的其他文件（包括可写的证书文件）也没有写入。
     assert tree(root) == before
+
+
+async def test_names_that_only_start_with_env_are_written_after_approval(tmp_path):
+    """ADR 0211：.envrc、.environment与.envs/下的文件不是环境变量文件，经审批照常写入。"""
+    files = [
+        create(".envrc", "export APP_MODE=dev\n"),
+        create(".environment", "dev\n"),
+        create(".envs/.local/.django", "DEBUG=1\n"),
+    ]
+    async with product(tmp_path) as (root, runtime, provider, _):
+        thread, waiting = await run_patch(runtime, provider, root, files)
+        assert waiting.status is TurnStatus.WAITING_APPROVAL, result(waiting).error
+        completed = await approve(runtime, thread.thread_id, waiting)
+        assert result(completed).outcome == "succeeded", result(completed).error
+        written = tree(root)
+    assert written[".envrc"] == b"export APP_MODE=dev\n"
+    assert written[".environment"] == b"dev\n"
+    assert written[".envs/.local/.django"] == b"DEBUG=1\n"
 
 
 def test_only_the_built_in_patch_turns_a_protected_path_into_a_rejection():
@@ -185,9 +204,9 @@ def test_located_denials_agree_with_the_planning_rules(platform):
     assert denied[0] == "files[0]: its path is the workspace root, not a file"
     assert denied[1] == "files[2]: its path names the same file as files[1]"
     assert (len(denied) == 3) == (platform == "windows")
+    env_denial = "its path contains an environment file name (.env.*), which a patch cannot write"
     assert denied_patch_entries([{"path": f".env.{i}"} for i in range(9)], platform) == tuple(
-        f"files[{i}]: its path contains a protected name (.env*), which a patch cannot write"
-        for i in range(4)
+        f"files[{i}]: {env_denial}" for i in range(4)
     )
     for malformed in (None, "files", [None, 3, {"path": 7}, {}]):
         assert denied_patch_entries(malformed, platform) == ()

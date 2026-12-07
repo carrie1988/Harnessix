@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 30
+version: 31
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - workspace
 related_adrs:
+  - docs/adr/0211-environment-files-are-env-and-env-dot-in-every-channel.md
   - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
@@ -53,10 +54,16 @@ supersedes: []
 
 # Workspace模块设计
 
+## 当前增量：环境变量文件在每个通道都只指`.env`与`.env.*`（ADR 0211）
+
+- [`protected_name_contracts.is_env_file_name`](../../src/harnessix/workspace/protected_name_contracts.py)是环境变量文件的唯一判定，读取、补丁规划、补丁合同、原生沙箱与Skill都用这一条：`.envrc`、`.environment`、`.envs/`不是环境变量文件。补丁拒绝的`.env`前缀`PATCH_DENIED_NAME_PREFIX`删除。
+- Skill来源改用读取工具的名称`READ_DENIED_NAMES`，补上`.harnessix`与`.codex`；`SKILL_SENSITIVE_NAMES`删除。
+- 读取名称、补丁合同名称与沙箱路径的取值都不变，读取工具版本、工作区`scope`摘要与沙箱策略摘要不变；[`test_protected_names.py`](../../tests/workspace/test_protected_names.py)的期望改为ADR 0211的结果，并新增`.envs`。
+
 ## 当前增量：保护名称只有一份定义（ADR 0206）
 
-- [`protected_name_contracts`](../../src/harnessix/workspace/protected_name_contracts.py)集中定义模型不能读或不能写的工作区路径名称：版本库与Agent状态目录、凭据名称、只拒绝写的仓库配置（`.agents`、`.gitattributes`、`.gitmodules`、`.lfsconfig`）、`.env`与`.env.*`、补丁拒绝的`.env`前缀、密钥与证书后缀；并给出读取、补丁规划、补丁合同与Skill来源各自的组合，以及沙箱用的`is_env_file_name`。
-- 模块只有名称与一个纯函数，不访问文件系统、不依赖其他模块。读取工具、补丁、沙箱与Skill各自保留判定写法，只引用这里的名称；各通道的差异（例如`.envrc`补丁拒绝、读取放行）是现行范围，见ADR 0206第3点。
+- [`protected_name_contracts`](../../src/harnessix/workspace/protected_name_contracts.py)集中定义模型不能读或不能写的工作区路径名称：版本库与Agent状态目录、凭据名称、只拒绝写的仓库配置（`.agents`、`.gitattributes`、`.gitmodules`、`.lfsconfig`）、`.env`与`.env.*`、密钥与证书后缀；并给出读取、补丁规划、补丁合同与Skill来源各自的组合，以及沙箱用的`is_env_file_name`。
+- 模块只有名称与一个纯函数，不访问文件系统、不依赖其他模块。读取工具、补丁、沙箱与Skill各自保留判定写法，只引用这里的名称；各通道的差异见ADR 0206第3点；其中环境变量文件与Skill名称两项已由ADR 0211统一。
 - 取值与集中前相同：读取工具的版本、工作区`scope`摘要和补丁合同校验已保存计划所用的名称都不变。[`test_protected_names.py`](../../tests/workspace/test_protected_names.py)逐通道固定34个名称的判定。
 
 ## 当前增量：Workspace事务只按Snapshot v2规划（ADR 0200）
@@ -1318,6 +1325,7 @@ Windows没有满足当前写证明的原生端口，Catalog不广告Patch。POSI
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 31 | ADR 0211 | 2026-12-07 | 环境变量文件在每个通道都只指`.env`与`.env.*`，删除`PATCH_DENIED_NAME_PREFIX`；Skill来源改用`READ_DENIED_NAMES`（补上`.harnessix`、`.codex`），删除`SKILL_SENSITIVE_NAMES` |
 | 29 | ADR 0203 | 2026-12-05 | `SecureWorkspaceReader`与`WindowsFileOperations`的类说明里点名的使用方随`product_config`拆包改为`product_runtime.preflight.environment`与`product_state.state_backup.windows`；只改说明文字，行为不变 |
 | 28 | Beta删除兼容代码（第一批）与ADR 0200增量 | 2026-11-30 | 第一批删除与重构前冻结源码对照的测试（路径算法差分、快照请求重构对照、父闭包默认路径对照）及其依赖的旧模块名别名，当前断言保留，产品代码不变；Delivery删除第1版事务规划器后，事务只按Snapshot v2捕获与复核，规划二次复核的映射改为`prepare_workspace_transaction_v2` |
 | 25 | `da4c70d7` 增量 | 2026-11-13 | Windows一次读取操作内每个目录只打开并核对一次（`windows_directory_cache.DirectoryHandles`），文件只打开自身这一段（ADR 0160第2版，Beta Issue #21） |

@@ -47,7 +47,7 @@ from harnessix.skills.store import SQLiteSkillStore
 from harnessix.workspace.protected_name_contracts import (
     ENV_FILE_VARIANT_PREFIX,
     KEY_AND_CERTIFICATE_SUFFIXES,
-    SKILL_SENSITIVE_NAMES,
+    READ_DENIED_NAMES,
 )
 from harnessix.workspace.snapshot import SecureDirectoryEntry, SecureWorkspaceReader
 
@@ -860,20 +860,21 @@ class SkillRegistry:
 
     @staticmethod
     def _sensitive_path(path: str) -> bool:
-        """路径的任何一段是否命中凭据类名称、`.env.`前缀或私钥类后缀（不分大小写）。
+        """路径的任何一段是否命中读取工具拒绝的名称、`.env.`前缀或私钥类后缀（不分大小写）。
 
-        命中的路径既不发现也不读取，防止Skill目录里的密钥、凭据或Git对象被当作Skill内容或资源
-        返回给模型；名称与后缀见`workspace.protected_name_contracts`（ADR 0206）。
+        命中的路径既不发现也不读取，防止Skill目录里的密钥、凭据、Git对象或Agent状态被当作Skill内容
+        或资源返回给模型；名称与后缀与读取工具相同，见`workspace.protected_name_contracts`
+        （ADR 0206、0211）。
 
         Args:
             path: 以`/`分隔的相对路径。
 
         Returns:
-            任何一段`casefold`后在`SKILL_SENSITIVE_NAMES`中、以`.env.`开头或以
+            任何一段`casefold`后在`READ_DENIED_NAMES`中、以`.env.`开头或以
             `KEY_AND_CERTIFICATE_SUFFIXES`之一结尾时返回True，否则返回False。
         """
         return any(
-            folded in SKILL_SENSITIVE_NAMES
+            folded in READ_DENIED_NAMES
             or folded.startswith(ENV_FILE_VARIANT_PREFIX)
             or folded.endswith(KEY_AND_CERTIFICATE_SUFFIXES)
             for folded in (part.casefold() for part in path.split("/"))

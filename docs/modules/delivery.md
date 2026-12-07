@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 73
+version: 74
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
 modules:
   - delivery
 related_adrs:
+  - docs/adr/0211-environment-files-are-env-and-env-dot-in-every-channel.md
   - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
@@ -47,10 +48,16 @@ supersedes: []
 
 # Delivery模块设计
 
+## 当前增量：补丁只拒绝`.env`与`.env.*`这两种环境变量文件（ADR 0211）
+
+- [`patch_path_denial.protected_path_reason`](../../src/harnessix/delivery/patch_path_denial.py)与[`contracts._touches_protected_component`](../../src/harnessix/delivery/contracts.py)改用`workspace.protected_name_contracts.is_env_file_name`，不再拒绝只是以`.env`开头的名称：`.envrc`、`.environment`、`.envs/`下的文件经审批可以写，`.env`与`.env.*`照旧拒绝。规划拒绝与合同用同一个判定。
+- 给模型的拒绝说明：`.env.*`变体改为`its path contains an environment file name (.env.*), which a patch cannot write`；`.env`本身仍按保护名称说明。
+- 合同只放宽，已保存的计划照常构造与加载；合同的名称集合不变。本文较早的增量里写的`.env*`指此前的前缀规则。
+
 ## 当前增量：补丁的保护名称来自共用定义（ADR 0206）
 
 - [`contracts._touches_protected_component`](../../src/harnessix/delivery/contracts.py)改用`workspace.protected_name_contracts.PATCH_CONTRACT_PROTECTED_NAMES`，取值与此前的`PROTECTED_COMPONENTS`相同（该名字删除），已保存的计划照常加载。
-- [`patch_path_denial.protected_path_reason`](../../src/harnessix/delivery/patch_path_denial.py)改用`PATCH_DENIED_NAMES`（合同名称加读取工具的全部名称）与`.env`前缀，不再导入`tools.workspace`的私有常量；[`planner._protected`](../../src/harnessix/delivery/planner.py)直接用它的结论，规划拒绝与给模型的说明只有一份规则。判定与说明文字都不变。
+- [`patch_path_denial.protected_path_reason`](../../src/harnessix/delivery/patch_path_denial.py)改用`PATCH_DENIED_NAMES`（合同名称加读取工具的全部名称）与`.env`前缀（ADR 0211改为`.env`与`.env.*`），不再导入`tools.workspace`的私有常量；[`planner._protected`](../../src/harnessix/delivery/planner.py)直接用它的结论，规划拒绝与给模型的说明只有一份规则。判定与说明文字都不变。
 
 ## 当前增量：补丁与回滚只按父目录历史规划（ADR 0200）
 
@@ -1402,6 +1409,7 @@ Review Provider先物化事务，再调用既有Diff构造并发布确定性`act
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 74 | ADR 0211 | 2026-12-07 | 补丁规划与补丁合同只拒绝`.env`与`.env.*`两种环境变量文件，`.envrc`、`.environment`、`.envs/`经审批可写；`.env.*`的拒绝说明改为“environment file name” |
 | 72 | ADR 0200增量 | 2026-11-30 | 补丁与回滚的Resolver删除`parent_closure`参数与逐级声明父目录读资源的第1代分支，只按父目录历史规划；规划上下文没有父目录历史端口时以`workspace_closure_unavailable`在解析阶段拒绝（经Router公开为`action_plan_failed`），不保存Route |
 | 71 | ADR 0200增量 | 2026-11-30 | 事务领域只保留当前代际：删除第1版规划器、Plan/Record v3、装领域v1的`stored-record/v2`壳与v4壳里的领域v3及5个Schema，`stored-record/v4`只装领域v4；第1代快照的Route规划报`delivery_plan_invalid`；发布复核与补建目录只读父目录历史；停机备份按记录形状拒绝旧数据；测试夹具改用当前规划器 |
 | 70 | ADR 0200增量 | 2026-11-30 | 删除ADR 0141之前编辑语义的复核：`_apply_workspace_exact_edits`与`_reapply_edits`不再传记录的后像摘要，0.10.0b40及更早按旧语义记录的edit事务得到`workspace_patch_recorded_by_old_version` |

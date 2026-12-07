@@ -26,7 +26,7 @@ from harnessix.workspace.contracts import WorkspaceSnapshot
 from harnessix.workspace.paths import normalize_workspace_path, path_comparison_key
 from harnessix.workspace.protected_name_contracts import (
     PATCH_CONTRACT_PROTECTED_NAMES,
-    PATCH_DENIED_NAME_PREFIX,
+    is_env_file_name,
 )
 
 if TYPE_CHECKING:
@@ -187,11 +187,12 @@ def _are_keys_sorted_and_unique(keys: list[str]) -> bool:
 
 
 def _touches_protected_component(paths: list[str]) -> bool:
-    """判断是否有路径的某一段（不区分大小写）是补丁合同的保护名称，或以`.env`开头。
+    """判断是否有路径的某一段（不区分大小写）是补丁合同的保护名称，或是环境变量文件名。
 
     这是合同层的最后一道检查：即使规划器的检查被绕过，触及`.git`等路径的计划也无法构造或加载。
     名称见`workspace.protected_name_contracts.PATCH_CONTRACT_PROTECTED_NAMES`；已保存的计划按它校验，
-    所以它不随规划器的凭据名称扩大（ADR 0206）。
+    所以它不随规划器的凭据名称扩大（ADR 0206）。环境变量文件只指`.env`与`.env.*`（ADR 0211）：
+    此前按“以`.env`开头”拒绝，放宽后以前能构造的计划照样能构造与加载。
 
     Args:
         paths: 规范路径。
@@ -200,7 +201,7 @@ def _touches_protected_component(paths: list[str]) -> bool:
         任一路径触及保护组件时为`True`。
     """
     return any(
-        folded in PATCH_CONTRACT_PROTECTED_NAMES or folded.startswith(PATCH_DENIED_NAME_PREFIX)
+        folded in PATCH_CONTRACT_PROTECTED_NAMES or is_env_file_name(folded)
         for path in paths
         for folded in (component.casefold() for component in path.split("/"))
     )
