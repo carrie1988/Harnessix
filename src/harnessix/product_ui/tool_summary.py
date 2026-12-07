@@ -197,13 +197,17 @@ _USER_REASONS = {
 def tool_call_text(content: PublicToolCallContent) -> str | None:
     """返回调用说明；计划更新另有计划行展示，返回None。
 
+    `tool_search`不需要审批，只出现在对话记录里，所以在这里说明，不经`describe_tool`。
+
     Args:
         content: 工具调用正文。
 
     Returns:
-        `describe_tool`的说明；`update_plan`为None。
+        `tool_search`写要加载的工具名或查找的关键词；其余是`describe_tool`的说明，`update_plan`为None。
     """
 
+    if content.tool == "tool_search":
+        return _describe_tool_search(content.arguments)
     return describe_tool(content.tool, content.arguments)
 
 
@@ -281,6 +285,62 @@ def tool_result_text(content: PublicToolResultContent) -> str:
     if reason is None or not content.error.message.isascii():
         reason = content.error.message.split("。", 1)[0]
     return f"失败：{_short(reason)}（{code}）"
+
+
+def call_result_text(tool: str, content: PublicToolResultContent) -> str:
+    """与调用合成一行时的结果说明：`tool_search`成功时写加载了哪些工具，其余同`tool_result_text`。
+
+    Args:
+        tool: 结果所属调用的工具名。
+        content: 工具结果正文。
+
+    Returns:
+        一行结果说明。
+    """
+    output = content.output
+    if tool != "tool_search" or content.outcome != "succeeded" or not isinstance(output, dict):
+        return tool_result_text(content)
+    loaded = _string_list(output, "loaded")
+    parts = [
+        f"已加载 {len(loaded)} 个：{_short('、'.join(loaded))}"
+        if loaded
+        else "没有找到可加载的工具"
+    ]
+    for key, label in (("over_limit", "超出上限未加载"), ("unloaded", "卸下较早加载的")):
+        count = len(_string_list(output, key))
+        if count:
+            parts.append(f"{label} {count} 个")
+    return "；".join(parts)
+
+
+def _describe_tool_search(arguments: Mapping[str, JsonValue]) -> str:
+    """说明一次`tool_search`调用：点名加载时列出名称，否则给出查找的关键词。
+
+    Args:
+        arguments: `tool_search`的调用参数。
+
+    Returns:
+        “加载工具 a、b”或“查找可加载的工具 “关键词””。
+    """
+    query = _text(arguments, "query").strip()
+    if not query.lower().startswith("select:"):
+        return f"查找可加载的工具 “{_short(query)}”"
+    names = (name.strip() for name in query[len("select:") :].split(","))
+    return f"加载工具 {_short('、'.join(name for name in names if name))}"
+
+
+def _string_list(output: Mapping[str, JsonValue], key: str) -> list[str]:
+    """取结果里某个字段列出的字符串。
+
+    Args:
+        output: 工具结果的`output`对象。
+        key: 字段名。
+
+    Returns:
+        字段是列表时其中的字符串；字段不存在或不是列表时为空。
+    """
+    value = output.get(key)
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
 def approval_text(content: PublicApprovalRequestContent) -> str | None:

@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 88
+version: 89
 code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
 owners:
   - product
@@ -10,6 +10,7 @@ modules:
   - sdk
   - protocol
 related_adrs:
+  - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
   - docs/adr/0070-agent-protocol-v1-boundaries.md
@@ -45,6 +46,13 @@ supersedes: []
 ---
 
 # Product UI终端产品模块设计
+
+## 当前增量：对话记录显示按需加载的工具（ADR 0209）
+
+- [`tool_call_text`](../../src/harnessix/product_ui/tool_summary.py)把`tool_search`写成“加载工具 a、b”（`select:`点名）或
+  “查找可加载的工具 “关键词””；它不需要审批，不进审批窗口，`describe_tool`不变。调用与结果合成一行时改用
+  `call_result_text`：`tool_search`成功时写“已加载 N 个：a、b”，没有匹配时写“没有找到可加载的工具”，有超出
+  上限未加载或卸下较早加载的时各附一段个数（结果结构不符时不计）；其他工具与此前相同（`tool_result_text`）。
 
 ## 当前增量：读取Skill失败时说明原因
 

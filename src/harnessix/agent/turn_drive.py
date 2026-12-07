@@ -248,7 +248,7 @@ class TurnDriver:
                 turn = await self._step.begin(thread_id, turn)
                 # 本轮的模型步骤号，从 1 开始：已完成的模型步骤数加 1。
                 model_step = turn.model_steps + 1
-                await self._notices.append_request_notes(thread_id, turn)
+                await self._notices.append_request_notes(thread, turn)
                 # 第 3 步：冻结本步的模型历史；之后Session再变化（例如Steering）也不影响本步请求。
                 thread, history, reactive_compaction_required = await self._step.prepare_history(
                     thread_id, turn_id, model_step, token, reactive_compaction_required
@@ -259,7 +259,7 @@ class TurnDriver:
                 step_inputs = ModelStepInputs(
                     model_step=model_step,
                     history=history,
-                    tool_selection=self._services.catalog.model_tools_for_turn(turn),
+                    tool_selection=self._services.catalog.model_tools_for_turn(thread, turn),
                 )
                 # `input_token_upper_bound`是正式请求的输入 Token 上界，口径见
                 # `agent.model_input_budget`：Provider实现了估算端口时是Provider给出的上界，

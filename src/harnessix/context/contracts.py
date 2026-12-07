@@ -306,6 +306,10 @@ class ContextLimits(ContractModel):
         )
 
 
+# 一步至多发给模型的工具个数（`ContextBuildInput.tool_documents`的上限）。
+MAX_TOOL_DOCUMENTS = 256
+
+
 # 一次Context规划的输入：本步要发给模型的历史文档与工具定义文档（已序列化的文本），以及Thread、
 # Turn、步骤与Workspace。规划只估算这些文档的大小，不改写它们。
 class ContextBuildInput(ContractModel):
@@ -319,8 +323,8 @@ class ContextBuildInput(ContractModel):
     workspace: str = Field(min_length=1, max_length=4096)
     # 本步发给模型的历史，每个Item一份已序列化的文本，至多8192份。
     history_documents: tuple[str, ...] = Field(default_factory=tuple, max_length=8192)
-    # 本步可见工具的定义，每个工具一份已序列化的文本，至多256份。
-    tool_documents: tuple[str, ...] = Field(default_factory=tuple, max_length=256)
+    # 本步可见工具的定义，每个工具一份已序列化的文本，至多`MAX_TOOL_DOCUMENTS`份。
+    tool_documents: tuple[str, ...] = Field(default_factory=tuple, max_length=MAX_TOOL_DOCUMENTS)
     # 调用方按真实输入用量校准的本步输入上限（估算器口径）；只会放宽Planner的固定上限。
     # None表示不校准，沿用`ContextLimits.available_input_tokens`；1到8,388,608。
     input_limit_tokens: int | None = Field(default=None, ge=1, le=8_388_608, strict=True)

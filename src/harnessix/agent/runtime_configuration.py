@@ -15,6 +15,7 @@ from typing import cast
 
 from harnessix.agent.planning import planning_tool_descriptor
 from harnessix.agent.ports import DirectToolSource
+from harnessix.agent.tool_search import tool_search_descriptor
 from harnessix.artifacts.ports import (
     ArtifactAccessScope,
     ArtifactPublisher,
@@ -165,22 +166,25 @@ def _ask_user_tool_descriptor() -> ToolDescriptor:
 
 
 def builtin_tool_definitions(
-    *, planning_enabled: bool, questions_enabled: bool
+    *, planning_enabled: bool, questions_enabled: bool, tool_search_enabled: bool
 ) -> tuple[ToolDescriptor, ...]:
-    """返回按开关启用的内置工具契约：先`update_plan`，后`ask_user`；两个开关都关闭时为空。
+    """返回按开关启用的内置工具契约：依次是`update_plan`、`ask_user`、`tool_search`；开关都关闭时为空。
 
     Args:
         planning_enabled: 是否包含`update_plan`。
         questions_enabled: 是否包含`ask_user`。
+        tool_search_enabled: 是否包含`tool_search`；宿主声明了按需加载的工具时为真（ADR 0209）。
 
     Returns:
-        按上述顺序排列的工具契约元组；两个开关都关闭时为空元组。
+        按上述顺序排列的工具契约元组；开关都关闭时为空元组。
     """
     definitions: tuple[ToolDescriptor, ...] = ()
     if planning_enabled:
         definitions = (*definitions, planning_tool_descriptor())
     if questions_enabled:
         definitions = (*definitions, _ask_user_tool_descriptor())
+    if tool_search_enabled:
+        definitions = (*definitions, tool_search_descriptor())
     return definitions
 
 

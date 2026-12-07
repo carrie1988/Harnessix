@@ -9,7 +9,10 @@
 - 受管层：Trusted Action网关（补丁、命令执行、Skill、MCP）。每个调用先由Router规划并持久化计划，
   按策略审批或放行后执行并写审计链；结果未知时只能对账，不能重放。内核把这些调用当作串行屏障。
 
-内核内置工具（`update_plan`、`ask_user`）只改变会话自身的状态，由内核直接处理，不经网关。
+内核内置工具（`update_plan`、`ask_user`、`tool_search`）只改变会话自身的状态，由内核直接处理，不经网关。
+
+两层的工具都可以声明为按需加载（`DeferredTools`，ADR 0209）：登记、执行都不变，只是模型用
+`tool_search`加载之前不进请求。
 """
 
 from __future__ import annotations
@@ -17,6 +20,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from harnessix.agent.ports import DirectToolSource, TrustedActionGateway
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeferredTools:
+    """按需加载的工具：模型用内置`tool_search`加载之前不进请求（ADR 0209）。
+
+    Attributes:
+        names: 按需加载的工具名，不能为空；只能是网关两层登记的工具，不能是内置工具。
+        max_loaded_bytes: 已加载工具的定义合计的上限，单位与请求里工具文档相同（紧凑JSON的UTF-8
+            字节数），至少为1。超出时最早加载的先卸下，最近加载的一个总是保留。
+    """
+
+    names: frozenset[str]
+    max_loaded_bytes: int
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -34,7 +51,10 @@ class ToolGateway:
             因为只有直接层能返回Artifact载荷。
         governed: 受管层的Trusted Action网关；None表示不接入Trusted Action，此时持久的
             Trusted Action审批在答复时以`trusted_action_not_enabled`拒绝。
+        deferred: 两层里按需加载的工具；None表示所有可广告的工具每步都发给模型，也不登记
+            `tool_search`。
     """
 
     direct: DirectToolSource | None = None
     governed: TrustedActionGateway | None = None
+    deferred: DeferredTools | None = None

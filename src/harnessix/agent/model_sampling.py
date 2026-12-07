@@ -284,8 +284,8 @@ def _select_call_definitions(
 ) -> Mapping[str, ToolDescriptor]:
     """选出本步修复与解析提案所用的工具契约，按工具名索引。
 
-    有宿主工具视图时，只认本步向模型广告的工具（`request.tools`）；没有工具视图时，认全部
-    已注册工具（`ToolCatalog.definitions`）。
+    有宿主工具视图或按需加载的工具时，只认本步向模型广告的工具（`request.tools`）：未加载的按需工具
+    也要先用`tool_search`加载（ADR 0209）；否则认全部已注册工具（`ToolCatalog.definitions`）。
 
     Args:
         catalog: Runtime的工具目录。
@@ -294,7 +294,7 @@ def _select_call_definitions(
     Returns:
         工具名到工具契约的映射；提案的工具名不在其中时，提案会被记为`unregistered_tool`拒绝。
     """
-    if catalog.view is not None:
+    if catalog.view is not None or catalog.deferred is not None:
         return {definition.name: definition for definition in request.tools}
     return catalog.definitions
 

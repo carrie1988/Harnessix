@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from copy import deepcopy
 from uuid import UUID
 
@@ -37,6 +36,7 @@ from harnessix.agent.model_history_runtime import (
     plan_history_compaction,
     requires_compaction,
 )
+from harnessix.agent.model_input_budget import tool_document
 from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.summary_stream import SummaryReader
 from harnessix.agent.turn_budget_compaction import (
@@ -402,7 +402,7 @@ class CompactionCoordinator:
         Returns:
             请求；Context准备失败或剩余预算放不下时为None，调用方退回独立请求。
         """
-        selection = deepcopy(self._services.catalog.model_tools_for_turn(turn))
+        selection = deepcopy(self._services.catalog.model_tools_for_turn(thread, turn))
         try:
             # 与下一次主请求相同的Context准备：同样的历史与工具得到同样的系统指令。
             context = await self._prepare_budget_context(
@@ -574,15 +574,7 @@ class CompactionCoordinator:
             workspace=thread.workspace,
             input_limit_tokens=calibrated_limit(self._services.options.compaction_window, thread),
             history_documents=tuple(history_document(item) for item in prepared.history),
-            tool_documents=tuple(
-                json.dumps(
-                    definition.model_dump(mode="json"),
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                for definition in selection.tools
-            ),
+            tool_documents=tuple(tool_document(definition) for definition in selection.tools),
         )
         try:
             if self._services.async_context is not None:

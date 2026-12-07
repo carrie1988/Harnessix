@@ -25,7 +25,7 @@ from harnessix.agent.session_baseline import BaselineNotice
 from harnessix.agent.step_notices import step_notice_events
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.models import utc_now
-from harnessix.thread.models import EventDraft, Turn, TurnStatus
+from harnessix.thread.models import EventDraft, Thread, Turn, TurnStatus
 from harnessix.thread.reducer import get_turn
 
 
@@ -47,7 +47,7 @@ class HostNoticePublisher:
         """
         self._services = services
 
-    async def append_request_notes(self, thread_id: UUID, turn: Turn) -> None:
+    async def append_request_notes(self, thread: Thread, turn: Turn) -> None:
         """为下一次模型请求补记到期的请求说明；`history_notes`与`limits_notice`两个开关都关闭时不做任何事。
 
         步骤：
@@ -57,7 +57,7 @@ class HostNoticePublisher:
            不写入；否则按重读的Turn重新判断，再以CAS追加。
 
         Args:
-            thread_id: 目标Thread。
+            thread: 调用方刚读到的Thread快照；`turn`可能比其中的同一Turn更新。
             turn: 调用方刚读到的Turn快照，处于`preparing_context`。
 
         Raises:
@@ -66,21 +66,22 @@ class HostNoticePublisher:
         # 两次判断用同一时刻，锁外判断与锁内判断对时间预算的结论一致。
         now = utc_now()
         # 第1步：锁外用快照预判，没有到期说明的步骤不取锁。
-        if not self._build_due_notes(turn, now):
+        if not self._build_due_notes(thread, turn, now):
             return
+        thread_id = thread.thread_id
         # 第2步：锁内重读并重新判断，避免与并发的取消或Steering写入交错；CAS保证按重读的序号追加。
         async with self._services.thread_lock(thread_id):
             thread = await self._services.store.get_thread(thread_id)
             current = get_turn(thread, turn.turn_id)
             if current.status != TurnStatus.PREPARING_CONTEXT:
                 return
-            events = self._build_due_notes(current, now)
+            events = self._build_due_notes(thread, current, now)
             if events:
                 await self._services.store.append(
                     thread_id, events, expected_sequence=thread.sequence
                 )
 
-    def _build_due_notes(self, turn: Turn, now: datetime) -> list[EventDraft]:
+    def _build_due_notes(self, thread: Thread, turn: Turn, now: datetime) -> list[EventDraft]:
         """按宿主开关生成本步到期的请求说明事件；没有到期的说明时返回空列表。
 
         开启`history_notes`时，预算关口、上限（另需开启`limits_notice`）与目录说明都落为历史Item；
@@ -88,6 +89,7 @@ class HostNoticePublisher:
         两个开关都关闭时不写任何说明。
 
         Args:
+            thread: `turn`所在Thread的投影；已加载的按需工具从它推出。
             turn: 用于判断的Turn（锁外快照或锁内重读的Turn）。
             now: 判断时间预算所用的当前时刻。
 
@@ -100,18 +102,19 @@ class HostNoticePublisher:
         """
         options = self._services.options
         if options.history_notes:
-            catalog = self._build_catalog_note(turn)
+            catalog = self._build_catalog_note(thread, turn)
             return request_note_events(turn, catalog, now, limits=options.limits_notice)
         if options.limits_notice:
             return request_note_events(turn, None, now, limits=True)
         return []
 
-    def _build_catalog_note(self, turn: Turn) -> str | None:
+    def _build_catalog_note(self, thread: Thread, turn: Turn) -> str | None:
         """生成本步的工具目录说明正文；没有宿主工具视图时返回None。
 
         没有工具视图时，整轮可执行的工具集合不变，不需要目录说明。
 
         Args:
+            thread: 当前Thread投影；已加载的按需工具从它推出。
             turn: 当前Turn；工具视图据它选出本步的工具。
 
         Returns:
@@ -125,8 +128,8 @@ class HostNoticePublisher:
         catalog = self._services.catalog
         if catalog.view is None:
             return None
-        selection = catalog.model_tools_for_turn(turn)
-        return catalog_note(turn, selection, catalog.model_facing_definitions())
+        selection = catalog.model_tools_for_turn(thread, turn)
+        return catalog_note(turn, selection, catalog.advertised_without_view(thread, turn))
 
     async def append_step_notice(self, thread_id: UUID, turn_id: UUID) -> None:
         """在一步的全部工具结果落账之后调用；说明来源给出事实时追加一条宿主说明，否则不产生事件。

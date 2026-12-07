@@ -2,7 +2,8 @@
 
 目录在`AgentRuntime`构造时一次建成，之后只读。它回答三个问题：某个持久调用登记时的契约是否还在
 （`validate_contract`）；哪些已注册工具可以向模型广告（`model_facing_definitions`）；宿主的工具视图
-为本步选了哪些工具、选择约束是否合法（`model_tools_for_turn`、`select_model_tools`）。
+为本步选了哪些工具、选择约束是否合法（`model_tools_for_turn`、`select_model_tools`）。按需加载的工具
+（ADR 0209）在视图选择之后去掉还没有加载的。
 
 本模块不负责：执行工具、请求审批、判定调用准入（见`tool_execution`），也不写入Session。
 """
@@ -15,11 +16,13 @@ from dataclasses import replace
 from harnessix.agent.ports import ModelToolSelection, ModelToolView
 from harnessix.agent.request_notes import tool_view_turn
 from harnessix.agent.tool_call_groups import validate_exclusive_tool_groups
+from harnessix.agent.tool_search import DeferredToolSet
 from harnessix.agent.trusted_action_runtime import TrustedActionSessionRuntime, action_name_owned
+from harnessix.context.contracts import MAX_TOOL_DOCUMENTS
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, ToolDescriptor
 from harnessix.thread.approvals import tool_fingerprint
-from harnessix.thread.models import ToolCallContent, Turn
+from harnessix.thread.models import Thread, ToolCallContent, Turn
 
 
 def validate_tool_contract(
@@ -153,6 +156,55 @@ def _require_valid_notice(selection: ModelToolSelection) -> None:
         raise KernelError("model_tool_view_invalid", "模型工具视图说明必须是1到1024字符")
 
 
+def _hide_unloaded(selection: ModelToolSelection, hidden: frozenset[str]) -> ModelToolSelection:
+    """从视图的选择里去掉还没有加载的按需工具；视图强制调用的工具保留。
+
+    互斥组去掉被去掉的成员，剩下不足2个的组不再约束，成员相同的组只留第一个。选择模式是`"required"`
+    而去掉之后一个工具都不剩时原样返回：此时视图要求的正是这些工具，宁可提前展示也不让本步无工具可调。
+
+    Args:
+        selection: 已核对合法的视图选择。
+        hidden: 按需加载且还没有加载的工具名。
+
+    Returns:
+        去掉之后的选择；`hidden`为空时原样返回。
+    """
+    if not hidden:
+        return selection
+    kept = {
+        definition.name
+        for definition in selection.tools
+        if definition.name not in hidden or definition.name == selection.forced_tool
+    }
+    if selection.choice == "required" and not kept:
+        return selection
+    return replace(
+        selection,
+        tools=tuple(definition for definition in selection.tools if definition.name in kept),
+        exclusive_tool_groups=_groups_within(selection.exclusive_tool_groups, kept),
+    )
+
+
+def _groups_within(
+    groups: tuple[tuple[str, ...], ...], kept: set[str]
+) -> tuple[tuple[str, ...], ...]:
+    """把互斥组限制在保留的工具里。
+
+    Args:
+        groups: 视图给出的互斥组。
+        kept: 保留的工具名。
+
+    Returns:
+        每组只留保留的成员；剩下不足2个的组去掉，成员相同的组只留第一个。
+    """
+    pruned: list[tuple[str, ...]] = []
+    for group in groups:
+        members = tuple(name for name in group if name in kept)
+        if len(members) >= 2 and all(set(members) != set(other) for other in pruned):
+            pruned.append(members)
+    return tuple(pruned)
+
+
 class ToolCatalog:
     """本Runtime注册的全部工具契约，以及宿主工具视图对每个模型步骤的选择。
 
@@ -166,6 +218,7 @@ class ToolCatalog:
         definitions: 本 Runtime 注册的全部工具契约（宿主工具、Trusted Action 工具与内置工具），
             键是工具名，名字唯一。
         view: 宿主注入的模型工具视图；None 表示不做按步选择，每步广告全部可广告工具。
+        deferred: 按需加载的工具；None表示没有，每步广告的工具与此前相同。
     """
 
     def __init__(
@@ -173,6 +226,7 @@ class ToolCatalog:
         definitions: Mapping[str, ToolDescriptor],
         trusted_actions: TrustedActionSessionRuntime | None,
         view: ModelToolView | None,
+        deferred: DeferredToolSet | None = None,
     ) -> None:
         """记下注册契约、Trusted Action协调器和宿主工具视图；不做校验，名称唯一由调用方保证。
 
@@ -182,9 +236,11 @@ class ToolCatalog:
             trusted_actions: Trusted Action 协调器，用于判断哪些写入类工具归它所有、可以向模型
                 广告；None 表示没有配置 Trusted Action，此时只广告只读工具。
             view: 宿主的模型工具视图；None 表示每步广告全部可广告工具。
+            deferred: 按需加载的工具（名称都在`definitions`里）；None表示没有。
         """
         self.definitions = definitions
         self.view = view
+        self.deferred = deferred
         self._trusted_actions = trusted_actions
 
     def validate_contract(self, call: ToolCallContent) -> None:
@@ -198,22 +254,65 @@ class ToolCatalog:
         """
         validate_tool_contract(self.definitions, call)
 
-    def model_tools_for_turn(self, turn: Turn) -> ModelToolSelection:
+    def model_tools_for_turn(self, thread: Thread, turn: Turn) -> ModelToolSelection:
         """返回本步向模型展示的工具及选择约束。
 
-        预付规划和实际请求共用执行端口过滤及当前阶段目录，不为摘要另选工具。
+        预付规划和实际请求共用执行端口过滤及当前阶段目录，不为摘要另选工具。视图看到全部可广告
+        工具，选择之后再去掉还没有加载的按需工具（`_hide_unloaded`）。
 
         Args:
+            thread: 当前Thread投影；已加载的按需工具从它的持久结果推出。
             turn: 正在准备模型步骤的当前 Turn。
 
         Returns:
-            从`model_facing_definitions`中经宿主视图选出的工具及选择约束；没有视图时是全部
-            可广告工具、选择模式`"auto"`。
+            从`model_facing_definitions`中经宿主视图选出、去掉未加载按需工具的工具及选择约束；
+            没有视图时是全部可广告工具（同样去掉未加载的）、选择模式`"auto"`。
 
         Raises:
-            KernelError: `model_tool_view_invalid`，宿主视图返回了不合法的选择。
+            KernelError: `model_tool_view_invalid`，宿主视图返回了不合法的选择；
+                `tool_catalog_too_large`，本步要发给模型的工具超过`MAX_TOOL_DOCUMENTS`个。
         """
-        return self.select_model_tools(turn, self.model_facing_definitions())
+        selection = self.select_model_tools(turn, self.model_facing_definitions())
+        selection = _hide_unloaded(selection, self._unloaded(thread, turn))
+        if len(selection.tools) > MAX_TOOL_DOCUMENTS:
+            raise KernelError(
+                "tool_catalog_too_large",
+                f"本步要发给模型的工具超过{MAX_TOOL_DOCUMENTS}个，请把部分工具改为按需加载",
+            )
+        return selection
+
+    def advertised_without_view(self, thread: Thread, turn: Turn) -> tuple[ToolDescriptor, ...]:
+        """没有视图时本步会广告的工具：全部可广告工具，去掉还没有加载的按需工具。
+
+        目录说明以它为基准判断视图是否收窄了工具，加载按需工具因此不会额外产生说明。
+
+        Args:
+            thread: 当前Thread投影。
+            turn: 正在准备模型步骤的当前 Turn。
+
+        Returns:
+            按注册顺序排列的工具契约。
+        """
+        hidden = self._unloaded(thread, turn)
+        return tuple(
+            definition
+            for definition in self.model_facing_definitions()
+            if definition.name not in hidden
+        )
+
+    def _unloaded(self, thread: Thread, turn: Turn) -> frozenset[str]:
+        """取按需加载且还没有加载的工具名。
+
+        Args:
+            thread: 当前Thread投影。
+            turn: 正在准备模型步骤的当前 Turn。
+
+        Returns:
+            还没有加载的按需工具名；没有按需加载时为空集。
+        """
+        if self.deferred is None:
+            return frozenset()
+        return self.deferred.names - self.deferred.loaded(thread, turn)
 
     def model_facing_definitions(self) -> tuple[ToolDescriptor, ...]:
         """返回可向模型广告的全部已注册工具：只读工具，以及Trusted Action名下的工具。

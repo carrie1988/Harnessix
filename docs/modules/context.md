@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 27
+version: 28
 code_revision: 882b96ea1e266610f9622b5956f3507fc70d1a5b
 owners:
   - core
@@ -10,6 +10,7 @@ modules:
   - agent
   - artifacts
 related_adrs:
+  - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0054-context-planning-and-inspection.md
   - docs/adr/0058-compaction-windows-and-accounted-summary-attempts.md
   - docs/adr/0059-compaction-attempt-ledger-and-purpose-costs.md
@@ -35,6 +36,12 @@ related_tests:
   - tests/product_runtime/test_agent_context.py
 supersedes: []
 ---
+
+## 当前增量：一步的工具个数上限有了名字（ADR 0209）
+
+- `ContextBuildInput.tool_documents`的上限256改为模块常量[`MAX_TOOL_DOCUMENTS`](../../src/harnessix/context/contracts.py)，
+  值不变。内核的`ToolCatalog`在选择本步工具时先按它判断，超过时以`tool_catalog_too_large`失败，不再走到这里的输入
+  校验（此前Turn以看不出原因的`runtime_error`结束）。
 
 ## 当前增量：删除模型历史视图里的旧数据兼容（ADR 0200）
 

@@ -60,6 +60,8 @@ from harnessix.product_config.read_time_limit import workspace_read_timeout
 from harnessix.product_runtime.agent_context import ProductAgentContext, build_product_agent_context
 from harnessix.product_runtime.coding_tool_view import CodingWorkflowToolView
 from harnessix.product_runtime.command_ledger import command_ledger_notices
+from harnessix.product_runtime.context_budget import product_context_budget
+from harnessix.product_runtime.mcp_deferral import McpDeferral, plan_mcp_deferral
 from harnessix.product_runtime.model_identity import model_identity_fragment
 from harnessix.product_runtime.preflight.runner import (
     ProductPreflightRequest,
@@ -745,8 +747,10 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
     步骤：
     1. 收集能力报告里状态为`verified`的能力标识；有`exec_command.*`或`host_command.*`时开启
        通用执行（只有实际探测通过的能力才切换指令与工具视图，配置本身不授予权限）；
-    2. 按验证通过的原生命令后端选用执行指令，装配Context与压缩策略（`_product_agent_context`）；
-    3. 构造Agent Runtime：工具视图与命令台账由启动事实决定，行为选项见`_runtime_options`。
+    2. MCP工具多时改为按需加载（`_mcp_deferral`，ADR 0209）；
+    3. 按验证通过的原生命令后端选用执行指令，装配Context与压缩策略（`_product_agent_context`），
+       按需加载时Context里多一份MCP工具清单；
+    4. 构造Agent Runtime：工具视图与命令台账由启动事实决定，行为选项见`_runtime_options`。
 
     Args:
         startup: 本次启动事实。
@@ -764,11 +768,22 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
     generic_execution = any(
         tool.startswith(("exec_command.", "host_command.")) for tool in verified
     )
-    context = _product_agent_context(startup, resources, verified, generic_execution)
+    deferral = _mcp_deferral(startup, resources, generic_execution)
+    context = _product_agent_context(
+        startup,
+        resources,
+        verified,
+        generic_execution,
+        mcp_listing=deferral.listing if deferral is not None else None,
+    )
     return AgentRuntime(
         resources.sessions,
         resources.bundle,
-        ToolGateway(direct=resources.tools, governed=action_owner.agent_gateway),
+        ToolGateway(
+            direct=resources.tools,
+            governed=action_owner.agent_gateway,
+            deferred=deferral.tools if deferral is not None else None,
+        ),
         artifacts=resources.artifacts,
         public_output_protection=resources.public_scope,
         approval_responder=action_owner.approval_responder,
@@ -815,11 +830,48 @@ def _runtime_options(
     )
 
 
+def _mcp_deferral(
+    startup: _ProductRuntimeStartup, resources: _ServingResources, generic_execution: bool
+) -> McpDeferral | None:
+    """决定本次启动是否按需加载MCP工具（ADR 0209），启动时算一次，会话期间不变。
+
+    只在工具对模型可见（已验证通用执行）时考虑：固定阶段编码视图按阶段收窄工具，不需要按需加载。
+    不按需加载时每步发给模型的工具 = 直接层的工具 + 受管层的工具 + `update_plan`。
+
+    Args:
+        startup: 本次启动事实，提供Profile链与压缩设置（换算输入上限）。
+        resources: 已打开的服务期组件，提供两层工具与MCP连接结果。
+        generic_execution: 是否已验证通用执行能力。
+
+    Returns:
+        按需加载的声明与清单；没有连上的MCP工具、工具不可见或没有达到门限时为None。
+    """
+    mcp = resources.action_owner.extensions.mcp
+    if not generic_execution or mcp is None:
+        return None
+    mcp_tools = tuple(tool for gateway in mcp.gateways for tool in gateway.definitions())
+    governed = resources.action_owner.agent_gateway
+    offered = (
+        len(resources.tools.definitions())
+        + (len(governed.definitions()) if governed is not None else 0)
+        + 1
+    )
+    chain = _active_profiles(startup)
+    budget = product_context_budget(
+        _chain_context_window(chain),
+        max(profile.max_output_tokens for profile in chain),
+        startup.config.config.compaction,
+    )
+    return plan_mcp_deferral(mcp_tools, offered, budget.input_limit_utf8_bytes)
+
+
 def _product_agent_context(
     startup: _ProductRuntimeStartup,
     resources: _ServingResources,
     verified: set[str],
     generic_execution: bool,
+    *,
+    mcp_listing: ContextFragment | None,
 ) -> ProductAgentContext:
     """装配产品Agent的Context与压缩策略。
 
@@ -833,6 +885,7 @@ def _product_agent_context(
         generic_execution: 是否已验证`exec_command.*`或`host_command.*`通用执行能力；
             为真时指令按通用执行写，且Skill清单进入Context；为假时（编码阶段视图隐藏
             工具）不宣告Skill。
+        mcp_listing: 按需加载时的MCP工具清单片段，排在Skill清单之后；None表示没有。
 
     Returns:
         产品Agent的Context装配结果（Context、压缩策略与压缩窗口）。
@@ -851,8 +904,11 @@ def _product_agent_context(
         external_boundary_execution=native_instructions == "external_boundary",
         enable_planning=True,
         enable_regex_search=True,
-        extra_fragments=_extra_fragments(
-            startup, chain, resources.action_owner.skills, tools_visible=generic_execution
+        extra_fragments=(
+            *_extra_fragments(
+                startup, chain, resources.action_owner.skills, tools_visible=generic_execution
+            ),
+            *((mcp_listing,) if mcp_listing is not None else ()),
         ),
     )
 

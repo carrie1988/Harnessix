@@ -1,7 +1,7 @@
 ---
 doc_type: module-design
 status: current
-version: 88
+version: 89
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners:
   - core
@@ -12,6 +12,7 @@ modules:
   - models
   - tools
 related_adrs:
+  - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
@@ -31,6 +32,7 @@ related_adrs:
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
+  - tests/agent/test_tool_search.py
   - tests/agent/test_tool_gateway.py
   - tests/agent/test_tool_call_groups.py
   - tests/agent/test_planning_tool.py
@@ -62,6 +64,30 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：按需加载的工具与内置`tool_search`（ADR 0209）
+
+- [`ToolGateway`](../../src/harnessix/agent/tool_gateway.py)新增`deferred: DeferredTools | None`：宿主把两层里的一部分
+  工具声明为按需加载（`names`），并给出已加载定义合计的上限（`max_loaded_bytes`，按
+  [`tool_document`](../../src/harnessix/agent/model_input_budget.py)的紧凑JSON计UTF-8字节）。名称为空、不是两层登记的工具
+  （含内置工具）或上限小于1时构造以`tool_deferral_invalid`失败。为None时一切与此前相同，不登记`tool_search`。
+- 给出`deferred`时登记内置工具`tool_search`（[`tool_search.py`](../../src/harnessix/agent/tool_search.py)，只读、低风险、
+  不需要审批、不并行）。`ToolCallExecutor`像处理`ask_user`一样以内核算出的结果代替执行：`query`为
+  `select:名称1,名称2`时按名称加载（至多20个），否则按关键词给名称与说明打分、加载最高的至多5个。结果的`output`
+  是`loaded`、`tools`（名称与一行说明）、`unknown`、`over_limit`、`unloaded`与`note`。
+- 已加载集合不另存：`DeferredToolSet.loaded`每次从Thread（Fork快照与各Turn）里成功的`tool_search`结果推出，
+  同名以最后一次为准，从最近加载的往前取，至多64个、定义合计不超过`max_loaded_bytes`（最近的一个总是保留）。
+  恢复、重试、Fork因此得到相同的集合。
+- [`ToolCatalog.model_tools_for_turn`](../../src/harnessix/agent/tool_catalog.py)改为接收`(thread, turn)`：视图仍看到全部
+  可广告工具，选择之后去掉未加载的按需工具（视图强制调用的保留，互斥组去掉被去掉的成员）。目录说明以
+  `advertised_without_view`（同样去掉未加载的）为基准，加载不会额外产生说明。`HostNoticePublisher.append_request_notes`
+  相应改为接收Thread。
+- 按需加载时，`model_sampling._select_call_definitions`即使没有视图也只认本步请求里的工具：调用未加载的工具记为
+  `unregistered_tool`拒绝，不执行。拒绝反馈的文字不变（只由拒绝原因决定，历史前缀稳定）。
+- 一步要发给模型的工具超过[`MAX_TOOL_DOCUMENTS`](../../src/harnessix/context/contracts.py)（256）个时，选择阶段以
+  `tool_catalog_too_large`失败；此前是Context规划的输入校验失败，Turn以`runtime_error`结束。
+- 工具定义的紧凑JSON写法合并为`model_input_budget.tool_document`一处，Context规划、压缩前缀请求、输入上界与
+  按需加载的上限共用。
 
 ## 当前增量：工具只经一个网关进入内核（ADR 0207）
 
