@@ -23,9 +23,8 @@ jobs:
       # 一个任务失败时不取消其他任务。
       fail-fast: false
       matrix:
-        # Linux 与 macOS 各 3 片，共 6 个任务；分片规则与 CI 相同（`tests/conftest.py` 的 `--shard`）。
+        # Linux 与 macOS 各 1 个任务，不分片：nightly 用例只有几项，分片后有的分片收集不到用例，pytest 以退出码 5 结束。
         os: [ubuntu-latest, macos-latest]
-        shard: [1, 2, 3]
     steps:
       # 取完整 Git 历史，与 CI 的测试环境一致。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
@@ -36,4 +35,4 @@ jobs:
           python-version: "3.12"
       - run: uv sync --locked --all-extras --dev
       # 只运行 `nightly` 标记的用例（`-m nightly`），跳过治理测试；临时目录放在 Runner 临时目录下（理由见 `ci.yml` 的 python 任务）。
-      - run: uv run pytest -n auto --durations=20 -m nightly --ignore=tests/governance --shard ${{ matrix.shard }}/3 --basetemp="$RUNNER_TEMP/pytest"
+      - run: uv run pytest -n auto --durations=20 -m nightly --ignore=tests/governance --basetemp="$RUNNER_TEMP/pytest"
