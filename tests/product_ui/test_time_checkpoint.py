@@ -191,6 +191,9 @@ async def test_an_unanswered_checkpoint_pauses_and_the_choice_starts_a_new_turn(
         await wait_until(lambda: isinstance(app.screen, CheckpointScreen))
         screen = app.screen
         assert isinstance(screen, CheckpointScreen)
+        # 只测这一次询问：间隔恢复为产品的60分钟。否则满载的CI机器上新一轮累计运行超过半秒，
+        # 会再弹一次询问，0.4秒无人回应又把新一轮暂停，等不到完成（2026-12-08 Windows CI）。
+        app.pacing_meter.limit = CHECKPOINT_SECONDS
         # 没有人回应：本轮被暂停，询问仍然开着。
         await wait_until(lambda: screen.paused and _turn_status(controller) == "cancelled")
         assert isinstance(app.screen, CheckpointScreen)
