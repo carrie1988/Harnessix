@@ -214,16 +214,34 @@ class ToolStepNoticeSource(Protocol):
 
 
 class TrustedActionGateway(Protocol):
-    """工具网关的受管层：有副作用的Action的统一端口；批准与执行权由实现背后的Router持有。
+    """工具网关的受管层：经Trusted Action Router执行工具的统一端口。
 
-    经`agent.tool_gateway.ToolGateway.governed`注入。实现者：`trusted_actions.agent_gateway.RouterBackedAgentActionGateway`（单一来源）、
-    `trusted_actions.composite_gateway.CompositeAgentActionGateway`（按工具名分派到多个来源），以及
-    MCP、Skill来源的网关。使用者：只有`trusted_action_session`模块（经
-    `TrustedActionSessionRuntime`包装）调用本端口，其他内核模块不直接接触网关。
+    批准与执行权始终由实现背后的Router持有。
 
-    两本账：Router是批准与执行的权威，先提交；Session随后以CAS追加同一投影。同一调用的Plan身份由
-    Thread、Turn与调用身份确定性导出，重复进入得到同一份计划，不会产生第二个效果。详细时序与
-    失败矩阵见`docs/modules/agent.md`第 24 节。
+    直接层与受管层按工具来源划分，不按工具自报的风险划分（ADR 0207第2条）。
+    有副作用的操作一律走受管层；MCP工具目前即使只读也走受管层（ADR 0207第4条）。
+    Skill的只读工具`skill.load`与`skill.read_resource`不在这里，按ADR 0210在直接层执行。
+
+    经`agent.tool_gateway.ToolGateway.governed`注入；为None时不接入Trusted Action。
+
+    实现者：
+    - `trusted_actions.agent_gateway.RouterBackedAgentActionGateway`：
+      一个来源的一组工具经它进入Router。产品里每个已连接的MCP Server一个实例
+      （来源为`mcp`），内置产品动作另有一个实例。
+    - `trusted_actions.composite_gateway.CompositeAgentActionGateway`：
+      把多个来源的网关合成一个端口，按工具名分派，每个工具只属于一个来源。
+    - `skills.actions.SkillActionGateway`：类已存在，但产品没有把它接入受管层，
+      只在测试与自行组装Skill的宿主里使用。
+
+    使用者：调用本端口方法（`definitions`、`prepare`、`execute`、`recover`、
+    `decide`、`sync_decision`）的只有`trusted_action_session`模块，经
+    `TrustedActionSessionRuntime`包装；`close`由该包装类转发。
+    其他内核模块不直接接触网关。
+
+    两本账：Router是批准与执行的权威，先提交；Session随后以CAS追加同一投影。
+    同一调用的计划身份由Thread、Turn与调用身份（含工具契约指纹）经
+    `trusted_action_invocation_id`确定性导出，重复进入得到同一份计划，不会产生第二个效果。
+    时序见`docs/modules/agent.md`第24.3节，失败与恢复见第24.4节。
     """
 
     def definitions(self) -> tuple[ToolDescriptor, ...]:
