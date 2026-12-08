@@ -15,7 +15,7 @@ name = "harnessix"
 # 产品版本号，使用 PEP 440 规范形式（预览期为 `0.10.0bN`）。发布时版本标签必须等于 `v` 加这个值，
 # `CHANGELOG.md` 必须有同名小节（见 `docs/operations/release.md`）。改动后要运行 `uv lock`，
 # 并重新生成 SBOM 与许可证报告。
-version = "0.10.0b65"
+version = "0.10.0b66"
 description = "在本机终端运行、模型自选、每一步受控的 Coding Agent"
 readme = "README.md"
 # 最低支持的 Python 版本；`[tool.ruff]` 的 `target-version` 与 `[tool.mypy]` 的 `python_version` 取同一个下限。
