@@ -1188,6 +1188,57 @@ def _git_paths(root: Path, args: list[str], timeout: int) -> tuple[set[str], Fin
     return {value for value in values if value}, None
 
 
+def _git_output(root: Path, args: list[str], timeout: int) -> str | None:
+    """运行一条Git命令，成功时返回去掉首尾空白的标准输出，失败或超时返回None。"""
+    try:
+        result = subprocess.run(
+            ["git", *args],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def resolve_changed_from(
+    root: Path,
+    requested: str,
+    fallback_ref: str | None,
+    timeout: int,
+) -> tuple[str, str | None]:
+    """确定差异检查的基线提交。
+
+    全零（新分支第一次推送）和能解析为本地提交的基线原样返回。解析不了且给了`fallback_ref`时，
+    改用`git merge-base HEAD <fallback_ref>`：强制推送后`github.event.before`已不在历史中，
+    与质量棘轮`scripts/quality_ratchet.py`的`resolve_base_revision`做法相同。其余情况原样返回，
+    由`collect_changed_paths`报`git_base_invalid`（本地手动运行时写错基线仍然失败）。
+
+    Args:
+        root: 仓库根目录。
+        requested: `--changed-from`给出的基线。
+        fallback_ref: 计算分叉点用的引用，通常是`origin/main`；None表示不改用分叉点。
+        timeout: 每条Git命令的超时，单位秒。
+
+    Returns:
+        `(要比较的基线, 改用分叉点时写给用户的说明；没有改用时为None)`。
+    """
+    if fallback_ref is None or ZERO_REVISION.fullmatch(requested):
+        return requested, None
+    if _git_output(root, ["rev-parse", "--verify", "--quiet", f"{requested}^{{commit}}"], timeout):
+        return requested, None
+    merge_base = _git_output(root, ["merge-base", "HEAD", fallback_ref], timeout)
+    if not merge_base:
+        return requested, None
+    return merge_base, (
+        f"基线{requested}不是本地提交（例如强制推送前的分支头），"
+        f"改与HEAD和{fallback_ref}的分叉点{merge_base}比较"
+    )
+
+
 def collect_changed_paths(
     root: Path,
     revision: str,
@@ -1417,6 +1468,10 @@ def _argument_parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", type=Path, default=Path(__file__).parents[1])
     parser.add_argument("--policy", default=DEFAULT_POLICY)
     parser.add_argument("--changed-from")
+    parser.add_argument(
+        "--fallback-ref",
+        help="--changed-from不是本地提交时改与这个引用的分叉点比较；不给时报git_base_invalid",
+    )
     parser.add_argument("--render-mermaid", action="store_true")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     return parser
@@ -1445,7 +1500,12 @@ def main(argv: list[str] | None = None) -> int:
     changed_paths: set[str] | None = None
     git_findings: list[Finding] = []
     if args.changed_from:
-        changed_paths, git_findings = collect_changed_paths(root, args.changed_from, policy)
+        base, notice = resolve_changed_from(
+            root, args.changed_from, args.fallback_ref, policy.limits["git_timeout_seconds"]
+        )
+        if notice:
+            print(notice, file=sys.stderr)
+        changed_paths, git_findings = collect_changed_paths(root, base, policy)
     try:
         report = check_repository(
             root,
