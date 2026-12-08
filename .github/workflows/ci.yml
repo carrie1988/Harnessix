@@ -388,6 +388,8 @@ jobs:
           test -x "$chrome_path"
           echo "PUPPETEER_EXECUTABLE_PATH=$chrome_path" >> "$GITHUB_ENV"
       # 比较基线：Pull Request 用目标分支的基线提交，推送用推送前的分支头（`github.event.before`）。
-      - run: uv run python scripts/documentation_check.py --changed-from "$DOCS_BASE_REF" --render-mermaid
+      # 新分支第一次推送时它是 40 个 0，检查全部文档；强制推送后它可能已不在历史中，这时改与
+      # `git merge-base HEAD origin/main` 比较（同质量棘轮；`fetch-depth: 0` 已取回 `origin/main`）。
+      - run: uv run python scripts/documentation_check.py --changed-from "$DOCS_BASE_REF" --fallback-ref origin/main --render-mermaid
         env:
           DOCS_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}

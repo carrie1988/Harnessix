@@ -637,6 +637,53 @@ def test_changed_path_collection_fails_closed_for_invalid_base(
     assert _finding_codes(findings) == {"git_base_invalid"}
 
 
+def _repository_with_branch(tmp_path: Path) -> tuple[Path, str]:
+    """建一个有`main`与`feature`两个分支的仓库；返回仓库目录和`main`的提交号。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+        result = subprocess.run(
+            ["git", *identity, *args], cwd=repo, capture_output=True, text=True, check=True
+        )
+        return result.stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    git("add", "a.txt")
+    git("commit", "-q", "-m", "main")
+    main_head = git("rev-parse", "HEAD")
+    git("switch", "-q", "-c", "feature")
+    (repo / "b.txt").write_text("b\n", encoding="utf-8")
+    git("add", "b.txt")
+    git("commit", "-q", "-m", "feature")
+    return repo, main_head
+
+
+def test_unknown_base_falls_back_to_the_fork_point_when_asked(tmp_path: Path) -> None:
+    """强制推送后`github.event.before`已不在历史中：CI给了`--fallback-ref`时改用分叉点。"""
+    module = _documentation_module()
+    repo, main_head = _repository_with_branch(tmp_path)
+
+    base, notice = module.resolve_changed_from(repo, "c" * 40, "main", 30)
+
+    assert base == main_head
+    assert notice is not None and "c" * 40 in notice and main_head in notice
+
+
+def test_base_is_kept_when_it_resolves_is_all_zero_or_no_fallback_is_given(
+    tmp_path: Path,
+) -> None:
+    """能解析的基线、新分支第一次推送的全零基线原样使用；没给`--fallback-ref`时写错的基线仍然失败。"""
+    module = _documentation_module()
+    repo, main_head = _repository_with_branch(tmp_path)
+
+    assert module.resolve_changed_from(repo, main_head, "main", 30) == (main_head, None)
+    assert module.resolve_changed_from(repo, "0" * 40, "main", 30) == ("0" * 40, None)
+    assert module.resolve_changed_from(repo, "c" * 40, None, 30) == ("c" * 40, None)
+
+
 def test_mermaid_structure_and_renderer_failure_are_reported(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
