@@ -24,11 +24,16 @@ from harnessix.models.openai_chat import OpenAIChatProvider
 from tests.contracts.provider import model_request
 from tests.models import anthropic_wire, wire
 
+# 要触发读取超时的用例：工具调用开始之前静默LONG_PAUSE，远长于读取期限IDLE，必然按超时重试。
 IDLE = 0.1
 LONG_PAUSE = 0.4
-# 心跳用例的读取期限：仍短于整段静默（LONG_PAUSE），但比心跳间隔（LONG_PAUSE / 8）宽出150毫秒，
-# CI并行跑测试时事件循环被推迟几十毫秒也不会误判为静默。
-HEARTBEAT_IDLE = 0.2
+# 不该超时的用例的读取期限。这些用例在工具调用开始之前只有心跳间隔、没有安排静默，那段时间
+# 只有事件循环的调度；满载的CI机器上调度被推迟超过0.1秒，就会误判为静默并重试（2026-12-06
+# 心跳用例、2026-12-08参数晚到用例，都是 assert 2 == 1）。期限比工具调用开始前的空隙宽出至少0.3秒。
+CALM_IDLE = 0.4
+# 不该超时的用例里的整段静默（心跳之间的总时长、参数晚到的时长）：两倍于CALM_IDLE，不算心跳、
+# 不豁免工具调用之后的静默就必然超时，用例要证明的事不变。
+CALM_PAUSE = 2 * CALM_IDLE
 KEY = "fixture-SILENCE-KEY"
 
 Paced = list[tuple[float, bytes]]
@@ -73,7 +78,7 @@ def _openai_parts(*, before_tool: float = 0, after_tool: float = 0, beats: int =
         "type": "function",
         "function": {"name": tool_alias("test.read"), "arguments": ""},
     }
-    keepalive = [(LONG_PAUSE / beats, b": keepalive\n\n") for _ in range(beats)]
+    keepalive = [(CALM_PAUSE / beats, b": keepalive\n\n") for _ in range(beats)]
     return [
         (0, wire.frame(wire.chunk({"role": "assistant", "content": "写文件"}))),
         *keepalive,
@@ -90,7 +95,7 @@ def _openai_parts(*, before_tool: float = 0, after_tool: float = 0, beats: int =
 
 def _anthropic_parts(*, before_tool: float = 0, after_tool: float = 0, beats: int = 0) -> Paced:
     start, delta, stop = anthropic_wire.tool_block()
-    keepalive = [(LONG_PAUSE / beats, anthropic_wire.frame("ping")) for _ in range(beats)]
+    keepalive = [(CALM_PAUSE / beats, anthropic_wire.frame("ping")) for _ in range(beats)]
     return [
         (0, anthropic_wire.start()),
         *keepalive,
@@ -142,7 +147,7 @@ ADAPTERS = pytest.mark.parametrize("kind", ["openai", "anthropic"])
 async def test_silence_after_a_tool_call_starts_waits_for_the_arguments(kind: str) -> None:
     """参数整段晚到（静默长于读取期限）：同一次尝试照常完成，不作废重来。"""
     events, requests = await _run(
-        kind, _parts(kind, after_tool=LONG_PAUSE), io_timeout_seconds=IDLE, max_attempts=2
+        kind, _parts(kind, after_tool=CALM_PAUSE), io_timeout_seconds=CALM_IDLE, max_attempts=2
     )
     assert requests == 1
     assert [e for e in events if isinstance(e, ToolCallCompleted)]
@@ -170,7 +175,7 @@ async def test_silence_before_any_tool_call_is_still_a_read_timeout(kind: str) -
 @ADAPTERS
 async def test_any_bytes_count_as_activity_before_a_tool_call(kind: str) -> None:
     """心跳与SSE注释也是到达的字节：间隔短于读取期限就不算静默（与HTTP读取期限相同）。"""
-    events, requests = await _run(kind, _parts(kind, beats=8), io_timeout_seconds=HEARTBEAT_IDLE)
+    events, requests = await _run(kind, _parts(kind, beats=8), io_timeout_seconds=CALM_IDLE)
     assert requests == 1
     assert [e for e in events if isinstance(e, ToolCallCompleted)]
 
@@ -183,11 +188,11 @@ async def test_the_request_deadline_still_bounds_a_started_tool_call(kind: str) 
     events, requests = await _run(
         kind,
         _parts(kind, after_tool=5.0),
-        io_timeout_seconds=IDLE,
-        timeout_seconds=0.3,
+        io_timeout_seconds=CALM_IDLE,
+        timeout_seconds=CALM_PAUSE,
         max_attempts=3,
     )
-    assert loop.time() - began < 2.0
+    assert loop.time() - began < 3.0
     assert requests == 1
     assert events[-1] == ResponseFailed(code="transport", retryable=True)
     assert sum(isinstance(e, ModelAttemptStarted) for e in events) == 1
