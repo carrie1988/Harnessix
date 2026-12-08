@@ -1,8 +1,11 @@
 """MCP工具按需加载的产品策略（ADR 0209）：工具多时会话开始只列名称，模型用`tool_search`加载要用的。
 
 启动时算一次，会话期间不变：已连上的MCP工具定义合计达到输入上限的10%，或模型可见的工具超过128个时，
-全部MCP工具按需加载，已加载定义的上限也取输入上限的10%。MCP工具占用的上下文因此不超过输入上限的10%
-加上清单，接了工具很多的Server也不会让会话一开始就放不进窗口。没有达到门限时什么也不变。
+全部MCP工具按需加载，已加载定义的上限也取输入上限的10%。清单同样不超过输入上限的10%（至多8 KiB）：
+固定的8 KiB在16K窗口的模型里占输入上限的四分之一，排在系统说明和内置工具之后放不下，整段被省略，
+模型却从`tool_search`的说明得知有清单，于是先去工作区找（2026-12-08 诊断，ADR 0209第2版）。
+MCP工具占用的上下文因此不超过输入上限的20%，接了工具很多的Server也不会让会话一开始就放不进窗口。
+没有达到门限时什么也不变。
 
 清单作为项目指令优先级的Context片段（与Skill清单相同）：名称与说明来自第三方Server，不能当作系统指令。
 """
@@ -25,7 +28,8 @@ _INPUT_LIMIT_DIVISOR = 10
 MAX_OFFERED_TOOLS = 128
 # 清单每条说明折叠空白后保留的Unicode字符数。
 MAX_LISTED_DESCRIPTION_CHARS = 100
-# 整份清单（导言、各条目与换行）的UTF-8字节上限；放不下的只在末尾给出个数，末尾这一行不计入上限。
+# 整份清单（导言、各条目与换行）的UTF-8字节上限，窗口小时再降到输入上限的十分之一；放不下的条目
+# 只在末尾给出个数，末尾这一行不计入上限。
 MAX_LISTING_BYTES = 8192
 # 清单片段的`source`（版本号）；清单正文的写法变化时升版本。
 _LISTING_SOURCE = "harnessix.mcp-tool-catalog/v1"
@@ -69,7 +73,8 @@ def plan_mcp_deferral(
 
     Returns:
         MCP工具定义合计达到输入上限的十分之一，或`offered_tools`超过`MAX_OFFERED_TOOLS`时返回按需加载
-        的声明与清单；没有MCP工具或两条都不满足时返回None。
+        的声明与清单（清单不超过输入上限的十分之一，至多`MAX_LISTING_BYTES`）；没有MCP工具或两条都
+        不满足时返回None。
     """
     if not mcp_tools:
         return None
@@ -84,19 +89,22 @@ def plan_mcp_deferral(
         listing=ContextFragment(
             kind=ContextFragmentKind.PROJECT_INSTRUCTION,
             source=_LISTING_SOURCE,
-            content=render_mcp_listing(mcp_tools),
+            content=render_mcp_listing(mcp_tools, min(MAX_LISTING_BYTES, share)),
         ),
     )
 
 
-def render_mcp_listing(mcp_tools: Sequence[ToolDescriptor]) -> str:
+def render_mcp_listing(
+    mcp_tools: Sequence[ToolDescriptor], max_bytes: int = MAX_LISTING_BYTES
+) -> str:
     """把MCP工具渲染成清单：导言，然后每个工具一行`- 名称: 说明`。
 
-    说明折叠空白后截到`MAX_LISTED_DESCRIPTION_CHARS`个字符；加入某条会使清单超过`MAX_LISTING_BYTES`
-    时，该条及其后都不列出，末尾给出未列出的个数。
+    说明折叠空白后截到`MAX_LISTED_DESCRIPTION_CHARS`个字符；加入某条会使清单超过`max_bytes`时，
+    该条及其后都不列出，末尾给出未列出的个数。导言总会写出，即使它本身已超过`max_bytes`。
 
     Args:
         mcp_tools: 按需加载的MCP工具，按登记顺序；不为空。
+        max_bytes: 清单（导言、各条目与换行，不含末尾的个数行）的UTF-8字节上限。
 
     Returns:
         以换行连接的清单文本。
@@ -107,7 +115,7 @@ def render_mcp_listing(mcp_tools: Sequence[ToolDescriptor]) -> str:
         description = " ".join(tool.description.split())[:MAX_LISTED_DESCRIPTION_CHARS]
         line = f"- {tool.name}: {description}"
         size += len(line.encode()) + 1
-        if size > MAX_LISTING_BYTES:
+        if size > max_bytes:
             break
         lines.append(line)
     omitted = len(mcp_tools) - (len(lines) - 1)

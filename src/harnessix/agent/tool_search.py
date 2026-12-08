@@ -67,9 +67,13 @@ _MAX_SUGGESTIONS_PER_NAME = 3
 _SUGGESTION_CUTOFF = 0.6
 
 # 发给模型的工具说明（英文，属于发给模型的文字）。宿主列出按需加载的工具名称，这里不重复列出。
+# 宿主的清单可能只列出一部分，也可能因窗口太小没有放进本步：只写“可能列出了一些”，并指明其余的用
+# 关键词找。此前写成“这些工具在指令里按名字列出”，清单没放进来时模型会先去工作区找说明
+# （2026-12-08 诊断，ADR 0209第2版）。
 _DESCRIPTION = (
-    "Load tools that are available on demand. Such tools are listed by name in the "
-    "instructions but are not offered in the request, so they cannot be called until loaded. "
+    "Load tools that are available on demand. They are not offered in the request, so they "
+    "cannot be called until loaded. The instructions may list some of them by name; find "
+    "the others with keywords. "
     'Use query "select:name1,name2" to load tools by exact name (at most 20), or give '
     "keywords to load the best matches (at most 5). Loaded tools are offered from the next "
     "step and stay available for the rest of the session, unless too many are loaded: then "

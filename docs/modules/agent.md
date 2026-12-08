@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 90
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 91
+code_revision: 8cfb478719fdf2cd4af472aa62620796eaa12d0e
 owners:
   - core
 modules:
@@ -98,6 +98,9 @@ supersedes: []
   `tool_catalog_too_large`失败；此前是Context规划的输入校验失败，Turn以`runtime_error`结束。
 - 工具定义的紧凑JSON写法合并为`model_input_budget.tool_document`一处，Context规划、压缩前缀请求、输入上界与
   按需加载的上限共用。
+- 第2版（ADR 0209第2版，2026-12-08）：`tool_search`的说明不再声称按需工具“在指令里按名字列出”，改为“指令里可能
+  列出了其中一些，其余的用关键词找”。宿主的清单可能只列一部分，预算紧时也可能被省略；此前16K窗口里清单被省略，
+  模型按说明找不到清单，常先去工作区找。只改说明文字，加载规则不变。
 
 ## 当前增量：工具只经一个网关进入内核（ADR 0207）
 
@@ -1337,6 +1340,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 91 | ADR 0209第2版 | 2026-12-08 | `tool_search`的说明改为“指令里可能列出了其中一些，其余的用关键词找”，不再声称全部列出；加载规则不变 |
 | 90 | ADR 0210 | 2026-12-07 | 新增`tool_gateway.CompositeDirectToolSource`，把多个直接层来源合成一个（重名`duplicate_tool`，不转发Artifact访问）；产品的Skill读取移到直接层；内核行为不变 |
 | 87 | ADR 0202门面与协作者 | 2026-12-05 | `AgentRuntime`按生命周期拆成协作者并成为只做委托的门面；调度状态归`RuntimeState`；十个行为开关收进冻结的`RuntimeOptions`（`enable_questions`、`enable_planning`改名为`questions_enabled`、`planning_enabled`），旧关键字不再接受；行为不变 |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除历史Process审批、`WAITING_ACTION`、受管副本Patch与第一版Fork快照的内核分支；文档的版本与迁移说明改为只认当前格式 |

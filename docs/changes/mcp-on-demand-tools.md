@@ -1,8 +1,8 @@
 ---
 doc_type: change-design
 status: current
-version: 1
-code_revision: b56f708b78bef78142cb22576115783aafb1bbc4
+version: 2
+code_revision: 8cfb478719fdf2cd4af472aa62620796eaa12d0e
 owners:
   - core
 modules:
@@ -28,6 +28,10 @@ supersedes: []
 接了工具很多的MCP Server时，会话开始只给模型一份工具清单（名称和一行说明），模型用内置工具`tool_search`
 加载要用的工具，加载后从下一步起完整定义才进请求。内核提供通用机制（宿主声明哪些工具按需加载），产品决定
 什么时候对MCP工具这样做。决策与取舍见[ADR 0209](../adr/0209-mcp-tools-load-on-demand.md)。
+
+第2版（2026-12-08，ADR 0209第2版）：清单整份不超过输入预算的十分之一（至多8192字节），`tool_search`的说明
+改为“指令里可能列出了其中一些，其余的用关键词找”。此前16K窗口里固定8192字节的清单放不进第一步，被整段
+省略，模型却从说明得知有清单，于是先去工作区找。
 
 ## 2. 需求背景
 
@@ -65,7 +69,8 @@ flowchart LR
 - `HostNoticePublisher.append_request_notes(thread, turn)`（原为`(thread_id, turn)`）。
 - `runtime_configuration.builtin_tool_definitions`新增关键字`tool_search_enabled`。
 - `model_input_budget.tool_document`（原私有`_tool_document`），`context.contracts.MAX_TOOL_DOCUMENTS = 256`。
-- 产品：`product_runtime.mcp_deferral`（`plan_mcp_deferral`、`render_mcp_listing`、`McpDeferral`）；
+- 产品：`product_runtime.mcp_deferral`（`plan_mcp_deferral`、`render_mcp_listing(mcp_tools, max_bytes)`、`McpDeferral`；
+  第2版起`plan_mcp_deferral`按`min(MAX_LISTING_BYTES, 输入上限 // 10)`渲染清单）；
   `product_ui.tool_summary.call_result_text`。
 - `tool_search`结果`output`：`loaded`、`tools`（`name`、`description`）、`unknown`、`resolved`（所写名称 → 完整名称）、
   `suggested`、`over_limit`、`unloaded`、`note`。
@@ -113,6 +118,8 @@ flowchart LR
   代价是写得很偏的关键词可能一个也搜不到，模型需要换词或点名。
 - 点名只写了名称后几段时，只在恰好对应一个按需工具时才自动加载，不会加载错；对应多个或写错的只给建议。
 - 清单片段是可选片段，预算很紧时可能被Context Engine省去；此时模型仍可从`tool_search`的说明得知用法。
+  第1版的清单固定8192字节，在16K窗口里第一步就放不进，说明却写着“在指令里按名字列出”，模型会先去工作区找
+  （2026-12-08诊断）。第2版清单随输入预算缩小，说明只说“可能列出了一些，其余的用关键词找”。
 
 ## 13. 验证
 
@@ -120,6 +127,9 @@ flowchart LR
 - 产品：`tests/product_runtime/test_mcp_deferral.py`、`tests/product_ui/test_tool_summary.py`。
 - 真实端到端：UX-04（150个工具）在macOS上，16K窗口由“会话开不起来”变为完成任务（20,160 Token），常规窗口
   35,625 → 29,338 Token；三平台复测与MCP任务评测（开/关对比完成率、耗时、Token）见测试报告。
+- 第2版：`test_mcp_deferral.py`里清单不超过输入预算十分之一、16K窗口里清单片段放得进来（按真实请求的内置工具
+  大小；恢复固定8192字节时失败）；`test_tool_search.py`里说明不再声称全部列出。三平台用假模型服务抓第一步请求
+  确认有清单，并回归UX-04、UX-05、UX-06与EV用例。
 
 ## 14. 源码与测试映射
 

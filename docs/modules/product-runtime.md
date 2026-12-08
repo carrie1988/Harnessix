@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 7
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 8
+code_revision: 8cfb478719fdf2cd4af472aa62620796eaa12d0e
 owners:
   - core
 modules:
@@ -276,6 +276,7 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 8 | 2026-12-08 | MCP工具清单整份不超过输入上限的十分之一（至多8192字节），16K窗口里不再被整段省略（ADR 0209第2版） |
 | 7 | 2026-12-07 | 握手结果的MCP启动说明由`_mcp_startup_notices`给出，新增跳过的工具（ADR 0127第3版） |
 | 6 | 2026-12-07 | `_direct_tools`在有Skill时把编码工具与Skill工具合成直接层，`artifact_access`显式传编码工具，MCP按需加载的计数取直接层目录（ADR 0210） |
 | 5 | 2026-12-07 | `_agent_runtime`按`_mcp_deferral`决定MCP工具是否按需加载（ADR 0209；补记：当时只改了版本号） |
@@ -942,7 +943,8 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
   `update_plan`）超过128个时，全部MCP工具按需加载，已加载定义的上限也取输入上限的十分之一。
 - 按需加载时，`ToolGateway(deferred=...)`带上声明，`_product_agent_context`把MCP工具清单片段（项目指令优先级，
   `source`为`harnessix.mcp-tool-catalog/v1`）排在Skill清单之后：一句导言，然后每个工具一行“名称: 说明”（说明折叠
-  空白后截到100个字符），整份不超过8192字节，放不下的只给出个数。
+  空白后截到100个字符），整份不超过输入上限的十分之一、至多8192字节（第2版，2026-12-08；此前固定8192字节，
+  16K窗口的第一步放不进，清单被整段省略），放不下的只给出个数。
 - 效果（MCP端到端测试UX-04，150个工具的测试Server）：16K窗口下此前会话开不起来，现在模型先加载再调用并完成；
   常规窗口下每步的固定开销从全部定义降到清单。没有达到门限时请求与此前逐字节相同。
 

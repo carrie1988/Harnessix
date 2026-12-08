@@ -12,7 +12,7 @@ from harnessix.agent.ports import ModelToolSelection
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
 from harnessix.agent.tool_gateway import DeferredTools, ToolGateway
-from harnessix.agent.tool_search import MAX_LOADED_TOOLS, TOOL_SEARCH_TOOL
+from harnessix.agent.tool_search import MAX_LOADED_TOOLS, TOOL_SEARCH_TOOL, tool_search_descriptor
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
 from harnessix.models.contracts import (
@@ -426,3 +426,16 @@ async def test_deferring_most_of_300_tools_keeps_the_request_small(tmp_path):
 
     assert turn.status is TurnStatus.COMPLETED
     assert len(offered(provider.requests[0])) == 11
+
+
+def test_the_description_does_not_promise_that_every_tool_is_listed():
+    """宿主的清单可能只列出一部分或没有放进本步：说明只说“可能列出了一些”，其余的用关键词找。
+
+    此前写成“这些工具在指令里按名字列出”，16K窗口里清单被省略时，模型会先去工作区找说明
+    （2026-12-08 诊断，ADR 0209第2版）。
+    """
+    description = tool_search_descriptor().description
+
+    assert "may list some of them" in description
+    assert "find the others with keywords" in description
+    assert "are listed by name in the instructions" not in description
