@@ -331,15 +331,87 @@ def decode_action_arguments(
         ValidationError: 参数不符合`input_model`。
     """
 
+    if definition.decode_arguments is None:
+        return decode_model_input(definition.input_model, arguments)
+    decoded = definition.decode_arguments(canonical_json_object(arguments))
+    if not isinstance(decoded, BaseModel):
+        raise TypeError("Trusted Tool参数解码器必须返回BaseModel")
+    return decoded
+
+
+def decode_model_input(
+    input_model: type[BaseModel], arguments: Mapping[str, JsonValue]
+) -> BaseModel:
+    """按Pydantic输入模型解析参数：先复制为规范JSON对象，再以JSON模式校验。
+
+    Args:
+        input_model: 输入模型。
+        arguments: JSON参数对象。
+
+    Returns:
+        解码出的参数对象。
+
+    Raises:
+        KernelError: `trusted_tool_schema_invalid`参数不是规范JSON对象。
+        ValidationError: 参数不符合`input_model`。
+    """
     copied = canonical_json_object(arguments)
-    if definition.decode_arguments is not None:
-        decoded = definition.decode_arguments(copied)
-        if not isinstance(decoded, BaseModel):
-            raise TypeError("Trusted Tool参数解码器必须返回BaseModel")
-        return decoded
-    return definition.input_model.model_validate_json(
-        json.dumps(copied, ensure_ascii=False, allow_nan=False)
-    )
+    return input_model.model_validate_json(json.dumps(copied, ensure_ascii=False, allow_nan=False))
+
+
+def decode_model_arguments(
+    arguments: Mapping[str, JsonValue],
+    decode: Callable[[Mapping[str, JsonValue]], BaseModel],
+    schema: Callable[[], Mapping[str, JsonValue]],
+) -> tuple[BaseModel, dict[str, JsonValue]]:
+    """按规划的同一规则检查并解码模型给出的参数，导出规范JSON形式。
+
+    Trusted Action规划（`_normalize_invocation`）与不经Router的Skill直接层工具（ADR 0210）共用，
+    两处给模型的拒绝码与说明因此逐字相同。
+
+    流程：
+    1. 参数字段名疑似明文凭据时以`raw_secret_rejected`拒绝（只看字段名，不看值）；
+    2. 解码并导出规范JSON；`ValidationError`、`ValueError`、`TypeError`以`tool_invalid_arguments`
+       拒绝，消息只列出Schema的字段要求，不含参数值；其余异常按`decode`阶段码表归一。
+
+    Args:
+        arguments: 模型给出的JSON参数对象。
+        decode: 解码函数，返回解码出的参数对象。
+        schema: 返回输入JSON Schema的函数；只在参数不合合同时调用，用来写说明。
+
+    Returns:
+        (解码出的参数对象, 规范JSON形式的参数)。
+
+    Raises:
+        KernelError: 上述流程中列出的错误码，或`decode`阶段码表允许公开的解码器错误码，
+            未登记的为`action_plan_failed`。
+    """
+    if _find_sensitive_path(arguments) is not None:
+        raise KernelError("raw_secret_rejected", "Action参数包含疑似明文凭据字段")
+    try:
+        decoded = decode(arguments)
+        dumped = decoded.model_dump(mode="json")
+        if type(dumped) is not dict:
+            raise ValueError
+        normalized = cast(dict[str, JsonValue], dumped)
+    except (ValidationError, ValueError, TypeError) as error:
+        raise KernelError(
+            "tool_invalid_arguments",
+            invalid_argument_message(
+                schema(),
+                arguments,
+                trusted_action=True,
+                validation_errors=(
+                    error.errors(include_url=False, include_input=False, include_context=False)
+                    if isinstance(error, ValidationError)
+                    else ()
+                ),
+            ),
+        ) from None
+    except Exception as error:
+        # 显式Decoder同样是回调边界，不能凭KernelError类型公开内部正文。
+        raise sanitize_plan_exception(error, stage="decode") from None
+    return decoded, normalized
 
 
 def decode_persisted_action_arguments(
@@ -376,10 +448,8 @@ def _normalize_invocation(
 
     流程：
     1. 调用携带的版本或指纹与注册绑定不同时以`trusted_tool_contract_changed`拒绝；
-    2. 参数字段名疑似明文凭据时以`raw_secret_rejected`拒绝（只看字段名，不看值）；
-    3. 解码并导出规范JSON；`ValidationError`、`ValueError`、`TypeError`以
-       `tool_invalid_arguments`拒绝，消息只列出Schema的字段要求，不含参数值；
-       其余异常按`decode`阶段码表归一。
+    2. 按`decode_model_arguments`拒绝疑似明文凭据字段、解码并导出规范JSON；Schema取注册定义的
+       `input_schema`，没有时取`input_model`生成的Schema。
 
     Args:
         invocation: 已通过合同校验的调用。
@@ -389,8 +459,7 @@ def _normalize_invocation(
         (参数已换成规范形式的调用副本, 解码出的参数对象)。
 
     Raises:
-        KernelError: 上述流程中列出的错误码，或`decode`阶段码表允许公开的解码器错误码，
-            未登记的为`action_plan_failed`。
+        KernelError: `trusted_tool_contract_changed`，以及`decode_model_arguments`的错误码。
     """
     binding = definition.binding
     if (
@@ -398,36 +467,15 @@ def _normalize_invocation(
         or invocation.tool_fingerprint != binding.tool_fingerprint
     ):
         raise KernelError("trusted_tool_contract_changed", "调用的Trusted Tool契约已经变化")
-    if _find_sensitive_path(invocation.arguments) is not None:
-        raise KernelError("raw_secret_rejected", "Action参数包含疑似明文凭据字段")
-    try:
-        arguments = decode_action_arguments(definition, invocation.arguments)
-        dumped = arguments.model_dump(mode="json")
-        if type(dumped) is not dict:
-            raise ValueError
-        normalized = cast(dict[str, JsonValue], dumped)
-    except (ValidationError, ValueError, TypeError) as error:
-        schema = (
+    arguments, normalized = decode_model_arguments(
+        invocation.arguments,
+        lambda raw: decode_action_arguments(definition, raw),
+        lambda: (
             definition.input_schema
             if definition.input_schema is not None
             else definition.input_model.model_json_schema()
-        )
-        raise KernelError(
-            "tool_invalid_arguments",
-            invalid_argument_message(
-                schema,
-                invocation.arguments,
-                trusted_action=True,
-                validation_errors=(
-                    error.errors(include_url=False, include_input=False, include_context=False)
-                    if isinstance(error, ValidationError)
-                    else ()
-                ),
-            ),
-        ) from None
-    except Exception as error:
-        # 显式Decoder同样是回调边界，不能凭KernelError类型公开内部正文。
-        raise sanitize_plan_exception(error, stage="decode") from None
+        ),
+    )
     return invocation.model_copy(update={"arguments": normalized}), arguments
 
 

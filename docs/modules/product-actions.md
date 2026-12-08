@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 2
-code_revision: be6656ab699143fef4acae6e21e502d8730be506
+version: 3
+code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
 modules:
   - product_actions
 related_adrs:
+  - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0203-product-config-splits-into-four-packages.md
   - docs/adr/0080-capability-proven-product-action-composition.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
@@ -138,7 +139,7 @@ Process Supervisor或宿主直接执行。`product_runtime`导入本包，本包
 | [`native_process.py`](../../src/harnessix/product_actions/native_process.py)、[`native_process_text.py`](../../src/harnessix/product_actions/native_process_text.py)、[`native_sandbox.py`](../../src/harnessix/product_actions/native_sandbox.py)、[`host_process_action.py`](../../src/harnessix/product_actions/host_process_action.py) | 原生命令Profile、工具说明文字、本机沙箱的证明与启动准备、宿主直接执行的执行器 |
 | [`sandbox_approval.py`](../../src/harnessix/product_actions/sandbox_approval.py)、[`command_rules.py`](../../src/harnessix/product_actions/command_rules.py) | 沙箱内命令的系统自动批准；沙箱外命令的只读识别与命令前缀规则 |
 | [`workspace_patch_review.py`](../../src/harnessix/product_actions/workspace_patch_review.py)、[`workspace_patch_source.py`](../../src/harnessix/product_actions/workspace_patch_source.py)、[`workspace_patch_source_contracts.py`](../../src/harnessix/product_actions/workspace_patch_source_contracts.py)、[`workspace_rollback.py`](../../src/harnessix/product_actions/workspace_rollback.py) | 补丁的审批Review与分页Diff、成功补丁的归属核对、回滚的会话归属与审批Diff |
-| [`extension_composition.py`](../../src/harnessix/product_actions/extension_composition.py)、[`skill_composition.py`](../../src/harnessix/product_actions/skill_composition.py)、[`skill_diagnostics.py`](../../src/harnessix/product_actions/skill_diagnostics.py)、[`mcp_composition.py`](../../src/harnessix/product_actions/mcp_composition.py) | Skill与本机MCP接入统一的Action入口；Skill诊断清单 |
+| [`extension_composition.py`](../../src/harnessix/product_actions/extension_composition.py)、[`skill_composition.py`](../../src/harnessix/product_actions/skill_composition.py)、[`skill_diagnostics.py`](../../src/harnessix/product_actions/skill_diagnostics.py)、[`mcp_composition.py`](../../src/harnessix/product_actions/mcp_composition.py) | 本机MCP接入统一的Action入口；Skill目录与直接层工具（ADR 0210）；Skill诊断清单 |
 
 ## 5. 核心流程与时序
 
@@ -278,6 +279,7 @@ Action配置与能力报告的合同（`ProductActionConfigV1`、Process Profile
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 3 | 2026-12-07 | Skill工具不再注册到Router，`open_product_skills`交出直接层来源`SkillAgentTools`，受管网关只剩MCP（ADR 0210） |
 | 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_actions/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
 | 1 | 2026-12-05 | 由`harnessix.product_config`拆出本包（ADR 0203）：26个模块原名移入，行为不变；专题设计与增量记录由Product Config模块设计移入 |
 
@@ -815,9 +817,15 @@ mode=ro 与 query_only 禁止业务写入，但保留 SQLite WAL/SHM 锁协调�
 
 ### 当前增量：Skill产品装配（ADR 0125）
 
-`skill_composition.py`在启动时发现`~/.harnessix/skills`和`<工作区>/.harnessix/skills`，把两个只读工具注册到Router，并由`CompositeAgentActionGateway`与内置Action合并。没有可用Skill时不注册工具，也不写提示词。目录快照放在进程私有临时目录，因为状态备份只接受固定文件清单。`skill_diagnostics.py`为`harnessix skills list`生成清单，并反查未被采用的文件。
+`skill_composition.py`在启动时发现`~/.harnessix/skills`和`<工作区>/.harnessix/skills`，把两个只读工具注册到Router，并由`CompositeAgentActionGateway`与内置Action合并（ADR 0210之后不再注册，见下一节）。没有可用Skill时不注册工具，也不写提示词。目录快照放在进程私有临时目录，因为状态备份只接受固定文件清单。`skill_diagnostics.py`为`harnessix skills list`生成清单，并反查未被采用的文件。
 
 清单对每个问题写出位置、原因与改法，末尾附问题码（`skill_diagnostics._REASONS`）：没有被采用的文件写作“未采用：<来源>/<路径>：<原因>（<问题码>）”；Skill目录里的凭据类文件或目录只是不提供给Agent，写作“已跳过：…”（`_SKIPPED_ENTRY_REASONS`），同目录的Skill不受影响；符号链接与特殊文件仍写作“未采用”并说明只接受普通文件和目录，因为用符号链接放进来的整个Skill目录确实没有被采用。Skill目录本身是符号链接、Junction或不是目录时，`skill_composition.partition_product_skill_roots`把它连同错误码一起返回，清单最后列出这个目录与原因；Agent启动时仍只记一条警告日志并跳过。0.10.0b64及以前清单只有问题码，被拒绝的Skill目录只在终端留下一行英文日志。回归见`tests/skills/test_agent_tools.py`。
+
+### 当前增量：Skill工具交给工具网关的直接层（ADR 0210）
+
+- [`skill_composition.open_product_skills`](../../src/harnessix/product_actions/skill_composition.py)不再接收Router与规划环境，发现Skill后交出`ProductSkills(catalog, tools)`，其中`tools`是`skills.agent_tools.SkillAgentTools`（直接层来源）；退出时照旧删除临时目录里的快照库。
+- [`extension_composition`](../../src/harnessix/product_actions/extension_composition.py)的受管网关只剩MCP，Skill定义不再注册到Router；产品Server把Skill工具与编码工具合成直接层（见[产品运行时模块设计](product-runtime.md)）。
+- Skill调用因此不写执行计划库与审计库；审计库里升级前留下的Skill计划不被会话引用，启动扫描只对内置Route计算“没有会话引用”，不受影响。回归见`tests/product_runtime/test_product_skill_tools.py`。
 
 ### 当前增量：外部边界原生命令Profile（ADR 0121）
 

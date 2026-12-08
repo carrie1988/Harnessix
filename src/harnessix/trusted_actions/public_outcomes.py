@@ -253,9 +253,43 @@ def _registered_code(
     Returns:
         已登记时为True。
     """
-    policy = _FAILURE_CODES[failure_family(plan)]
+    return _is_registered(failure_family(plan), code, stage)
+
+
+def _is_registered(
+    family: FailureFamily, code: str | None, stage: PublicActionStage | None
+) -> bool:
+    """判断失败码是否在通用码表或该来源族此阶段的码表里；阶段未知时两个阶段的码都接受。
+
+    Args:
+        family: 来源族。
+        code: 错误码；None不在任何码表里。
+        stage: `execute`、`reconcile`，或None（两个阶段都接受）。
+
+    Returns:
+        已登记时为True。
+    """
+    policy = _FAILURE_CODES[family]
     allowed = policy[stage] if stage is not None else policy["execute"] | policy["reconcile"]
     return code in _COMMON_CODES or code in allowed
+
+
+def public_execution_failure_code(family: FailureFamily, code: str | None) -> str:
+    """执行阶段一个确定失败对外公开的错误码：已登记的原码，否则为通用码`action_failed`。
+
+    与`normalize_failure_outcome`给`failed`结论取码的规则相同；供不经Router的Skill直接层工具
+    （ADR 0210）使用，两层给模型的失败码因此一致。
+
+    Args:
+        family: 来源族。
+        code: 执行给出的错误码；None表示没有。
+
+    Returns:
+        公开错误码。
+    """
+    if code is not None and _is_registered(family, code, "execute"):
+        return code
+    return _FALLBACK_CODES["failed"]
 
 
 def _validate_process_failure(

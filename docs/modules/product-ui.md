@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 89
-code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
+version: 90
+code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - product
 modules:
@@ -10,6 +10,7 @@ modules:
   - sdk
   - protocol
 related_adrs:
+  - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
   - docs/adr/0200-beta-drops-old-data-compatibility.md
@@ -58,6 +59,7 @@ supersedes: []
 
 - [`tool_summary._ERRORS`](../../src/harnessix/product_ui/tool_summary.py)新增七个Skill错误码：`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、`skill_resource_not_found`、`skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`。对话区显示“失败：没有这个名称的 Skill”这类原因。0.10.0b64及以前，Skill工具的失败结果只带错误码与通用说明，对话区显示“失败：Trusted Action未成功；详细事实请查询审计记录（skill_not_found）”。
 - 其余Skill错误码仍按既有规则显示说明的首句加错误码。回归见`tests/product_ui/test_tool_summary.py`。
+- ADR 0210之后给模型的英文说明在`skills.agent_tools._FAILURE_MESSAGES`（原在`trusted_actions.agent_gateway_output`），`tool_summary`的注释与测试随之更新，对话区显示不变。
 - 给模型的工具结果随后改为每个码一条固定的英文说明（见[Trusted Actions模块设计](trusted-actions.md)）；对话区仍按错误码显示上面的中文原因，不显示英文说明。
 
 ## 当前增量：命令行按协议种类的特征判断（ADR 0201）
@@ -1393,6 +1395,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 90 | ADR 0210 | 2026-12-07 | Skill错误码的英文说明移到`skills.agent_tools`，`tool_summary`注释与测试改指新位置，显示不变 |
 | 88 | `48af4ac4` 增量 | 2026-12-07 | `exec`摘要在SDK错误时写出`message`与`retryable`；`code`与`exec`在工作区正被另一个Harnessix使用时启动前说明（`state_in_use`、`workspace_in_use_text`），`code`的`client_state_busy`给同一说明；`data`改用同一检查；新增状态目录不是私有目录时的启动说明 |
 | 87 | `bd8eee59` 增量 | 2026-12-05 | `configure`与`doctor`按协议种类的特征判断（`chat_completions`、`display_name`），`--provider-kind`可选值与交互提示取自`PROVIDER_KINDS`，服务商预设用`VENDOR_PROVIDER_KIND`；本包不再出现协议种类字面量；命令行取值、提示与消息文字不变（ADR 0201） |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除`waiting_action`、进程状态与上下文压缩对话行、单文件修改审批与`INLINE`证据 |

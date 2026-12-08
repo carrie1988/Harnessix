@@ -1,4 +1,4 @@
-"""产品Skill装配：发现已存在的本机与工作区Root，把两个只读工具接入统一Action入口。"""
+"""产品Skill装配：发现已存在的本机与工作区Root，把两个只读工具交给工具网关的直接层（ADR 0210）。"""
 
 from __future__ import annotations
 
@@ -13,14 +13,11 @@ from typing import Literal
 
 from harnessix.context.contracts import ContextFragment, ContextFragmentKind
 from harnessix.domain.errors import KernelError
-from harnessix.product_actions.action_composition import FixedProductActionEnvironment
 from harnessix.skills import SkillCatalogSnapshot, SkillRegistry, SkillSource, SQLiteSkillStore
-from harnessix.skills.actions import build_skill_agent_tools
+from harnessix.skills.agent_tools import SkillAgentTools, build_skill_agent_tools
 from harnessix.skills.prompt import render_skill_listing
-from harnessix.trusted_actions.agent_gateway import RouterBackedAgentActionGateway
-from harnessix.trusted_actions.router import TrustedActionRouter
 
-# 产品Skill目录的标识，也是Skill工具在Router里的来源标识。
+# 产品Skill目录的标识。
 PRODUCT_SKILL_CATALOG_ID = "harnessix.product"
 # Skill清单Context片段的`source`（版本号）；清单正文变化时升版本。
 _SKILL_LISTING_SOURCE = "harnessix.skill-catalog/v1"
@@ -33,17 +30,17 @@ _logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ProductSkills:
-    """一次启动冻结的Skill目录与其模型工具入口。
+    """一次启动冻结的Skill目录与其模型工具。
 
-    由`open_product_skills`创建，只在它的上下文内有效；退出上下文时Gateway被关闭。
+    由`open_product_skills`创建，只在它的上下文内有效：退出上下文时快照库随临时目录删除。
 
     Attributes:
         catalog: 启动时发现的Skill目录快照，至少含一个Skill。
-        gateway: 两个只读Skill工具的Agent Gateway，来源为`skill`。
+        tools: 两个只读Skill工具的直接层来源，与编码工具一起交给工具网关的直接层。
     """
 
     catalog: SkillCatalogSnapshot
-    gateway: RouterBackedAgentActionGateway
+    tools: SkillAgentTools
 
 
 def product_skill_roots(
@@ -133,26 +130,17 @@ def product_skill_sources(
 
 
 @contextmanager
-def open_product_skills(
-    router: TrustedActionRouter,
-    environment: FixedProductActionEnvironment,
-    sources: tuple[SkillSource, ...],
-) -> Iterator[ProductSkills | None]:
-    """目录快照只活在本进程：备份只接受固定清单，调用审计已由Action Audit持久化。
+def open_product_skills(sources: tuple[SkillSource, ...]) -> Iterator[ProductSkills | None]:
+    """目录快照只活在本进程：备份只接受固定清单，Skill调用的持久记录是会话里的调用与结果。
 
-    发现全部来源里的Skill，把两个只读工具注册进Router并交出Gateway；退出时关闭Gateway并删除
-    临时目录里的快照库。没有来源、发现失败或一个可用Skill都没有时交出None，不注册任何工具。
+    发现全部来源里的Skill，交出目录与两个只读工具；退出时删除临时目录里的快照库（含Skill
+    运行时自己的访问记录）。没有来源、发现失败或一个可用Skill都没有时交出None。
 
     Args:
-        router: 接收Skill工具注册的Action Router。
-        environment: 为Skill调用提供规划Context的固定产品环境。
         sources: `product_skill_sources`给出的来源。
 
     Yields:
-        Skill目录与Gateway；没有来源、发现失败或没有可用Skill时为`None`。
-
-    Raises:
-        KernelError: Router注册Skill工具失败时抛出（发现阶段的错误不抛出）。
+        Skill目录与工具；没有来源、发现失败或没有可用Skill时为`None`。
     """
 
     if not sources:
@@ -173,19 +161,7 @@ def open_product_skills(
         if not catalog.skills:
             yield None
             return
-        tools = build_skill_agent_tools(registry, catalog)
-        router.register_many(tools.definitions)
-        gateway = RouterBackedAgentActionGateway(
-            router,
-            tools.descriptors,
-            lambda thread, _turn, _call: environment.context(thread.workspace),
-            source="skill",
-            source_id=PRODUCT_SKILL_CATALOG_ID,
-        )
-        try:
-            yield ProductSkills(catalog, gateway)
-        finally:
-            gateway.close()
+        yield ProductSkills(catalog, build_skill_agent_tools(registry, catalog))
 
 
 def skill_context_fragments(

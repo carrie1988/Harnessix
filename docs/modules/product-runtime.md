@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 5
-code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
+version: 6
+code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
 modules:
   - product_runtime
 related_adrs:
+  - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0203-product-config-splits-into-four-packages.md
@@ -275,6 +276,7 @@ Fallback决策的合同都在`harnessix.product_config`，Schema由`scripts/gene
 
 | 文档版本 | 日期 | 变更摘要 |
 |---:|---|---|
+| 6 | 2026-12-07 | `_direct_tools`在有Skill时把编码工具与Skill工具合成直接层，`artifact_access`显式传编码工具，MCP按需加载的计数取直接层目录（ADR 0210） |
 | 4 | 2026-12-07 | [`server.py`](../../src/harnessix/product_runtime/server.py)的`run_product_stdio`各启动步骤补充中文注释，只改注释，语法树与此前相同，行为不变 |
 | 3 | 2026-12-07 | 启动预检新增必需项`product_state_private`，状态目录与Store目录的所有者和权限从`product_state_layout`移入，Windows上也核对Store目录的私有ACL（[变更设计](../changes/state-directory-privacy-preflight.md)） |
 | 2 | 2026-12-06 | 本包的测试由`tests/product_config/`移到`tests/product_runtime/`（只移动文件并改写引用，用例不变）；`related_tests`列出本目录的全部测试文件 |
@@ -843,7 +845,8 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
 
 - 内核的十个行为开关收进冻结的[`RuntimeOptions`](../../src/harnessix/agent/runtime_options.py)（ADR 0202）。产品Server在
   [`server._runtime_options`](../../src/harnessix/product_runtime/server.py)一处从启动选项与Agent Context组出它，
-  `_agent_runtime`以`AgentRuntime(options=...)`传入；工具经一个`ToolGateway`传入（直接层是`CodingToolRuntime`，
+  `_agent_runtime`以`AgentRuntime(options=...)`传入；工具经一个`ToolGateway`传入（直接层是`CodingToolRuntime`，有Skill时
+  与Skill工具合成，ADR 0210；
   受管层是Trusted Action网关，ADR 0207），其余端口（Artifact、Context、压缩、宿主应答器、步骤说明、会话基线等）
   仍是`_agent_runtime`里各自的构造参数。
 - 取值与此前逐项相同：计划能力开启；任一活动Provider声明`normalize_tool_arguments`时开启参数还原；完成守卫在
@@ -931,6 +934,13 @@ Binding、指纹、目录、审批与恢复一致派生，参数仍由同一`Wor
   空白后截到100个字符），整份不超过8192字节，放不下的只给出个数。
 - 效果（MCP端到端测试UX-04，150个工具的测试Server）：16K窗口下此前会话开不起来，现在模型先加载再调用并完成；
   常规窗口下每步的固定开销从全部定义降到清单。没有达到门限时请求与此前逐字节相同。
+
+### 当前增量：直接层合成编码工具与Skill工具（ADR 0210）
+
+- [`server._direct_tools`](../../src/harnessix/product_runtime/server.py)给出直接层的来源：没有Skill时是`CodingToolRuntime`本身；有Skill时是`CompositeDirectToolSource(编码工具, Skill工具)`，每步发给模型的工具里两项Skill工具排在`read_artifact`之后、受管层工具之前。
+- 合成之后直接层不再是编码工具本身，`_agent_runtime`显式传`artifact_access=resources.tools`，`read_artifact`与Artifact访问不变。
+- `_mcp_deferral`按`_direct_tools`的目录计数：Skill工具从受管层计数移到直接层计数，每步工具总数与按需加载的门限不变。
+- 回归：`tests/product_runtime/test_product_skill_tools.py`（真实产品启动，工具顺序、结果、审计库里没有Skill计划）。
 
 ### 当前增量：MCP启动结果交给握手，启动途中的SIGTERM先收尾（ADR 0127第2版）
 

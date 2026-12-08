@@ -1,26 +1,25 @@
-"""可信Skill扩展：把扩展声明转换为统一Trusted Action定义。
+"""可信Skill扩展的宿主接法：把两项只读读取声明为Trusted Action定义。
 
-Skill的正文与资源只能经两项只读的Trusted Action读取：`skill.load`与`skill.read_resource`。
-这里有两种接法：
+Skill的正文与资源经两项只读操作读取：`skill.load`与`skill.read_resource`。本模块面向自己持有完整
+请求（含目录摘要与清单摘要）的宿主调用方：`build_skill_action_definitions`按一份目录注册两项Action，
+`SkillActionGateway`经Router签发的Skill来源端口规划与执行；Binding绑定目录摘要，目录变化之后必须
+重新注册。
 
-- `build_skill_agent_tools`面向模型：入参只有名称（与路径），目录摘要与清单摘要由宿主按冻结的
-  目录补齐，工具合同不随目录内容变化。
-- `build_skill_action_definitions`与`SkillActionGateway`面向自己持有完整请求（含摘要）的宿主
-  调用方：Binding绑定目录摘要，目录变化之后必须重新注册。
+面向模型的两项工具（入参只有名称与路径）不经Router，在工具网关的直接层执行，见
+`skills.agent_tools`（ADR 0210）。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import cast
 from uuid import UUID
 
-from pydantic import BaseModel, Field, JsonValue, ValidationError
+from pydantic import BaseModel, JsonValue
 
 from harnessix.domain.errors import KernelError
-from harnessix.domain.models import EffectClass, RiskLevel, ToolDescriptor
-from harnessix.execution.contracts import ExecutionContract, canonical_digest
+from harnessix.domain.models import EffectClass, RiskLevel
+from harnessix.execution.contracts import canonical_digest
 from harnessix.secrets.guard import SecretLeakGuard
 from harnessix.skills.contracts import (
     SkillCatalogSnapshot,
@@ -29,8 +28,6 @@ from harnessix.skills.contracts import (
     SkillResourceReadInput,
 )
 from harnessix.skills.runtime import SkillRegistry
-from harnessix.thread.approvals import tool_fingerprint
-from harnessix.trusted_actions.builtin_success import skill_name_resource_identifier
 from harnessix.trusted_actions.contracts import (
     ActionExecutionOutcome,
     ActionRoutePlan,
@@ -51,16 +48,14 @@ from harnessix.trusted_actions.router import (
 SKILL_LOAD_TOOL = "skill.load"
 # 读取Skill资源文件的工具名。
 SKILL_RESOURCE_TOOL = "skill.read_resource"
-# 模型工具的版本，固定为`1`：模型工具合同与目录内容无关，编辑Skill后，未完成的Turn仍能恢复。
-SKILL_AGENT_TOOL_VERSION = "1"
 
 
 @dataclass(frozen=True, slots=True)
 class _SkillExecutor:
     """两项Skill Action共用的执行器：经`SkillRegistry`读取，输出在返回前检查不含受保护的秘密值。
 
-    读取没有副作用，任何失败都是确定的failed结局。由`build_skill_action_definitions`与
-    `_agent_tool`创建，作为Trusted Action定义的执行器交给Router调用。
+    读取没有副作用，任何失败都是确定的failed结局。由`build_skill_action_definitions`创建，
+    作为Trusted Action定义的执行器交给Router调用。
     """
 
     # 读取Skill的运行时。
@@ -69,22 +64,18 @@ class _SkillExecutor:
     operation: str
     # 输出返回前的Secret泄露检查；保护集合为空时不做任何匹配。
     guard: SecretLeakGuard
-    # 模型入口只给名称，这里按冻结目录补齐摘要；None表示入参已是完整请求。
-    complete_request: Callable[[BaseModel], BaseModel] | None = None
 
     async def execute(self, plan: ActionRoutePlan, arguments: BaseModel) -> ActionExecutionOutcome:
         """实现执行器端口：按`operation`加载正文或读取资源；`KernelError`一律转成failed结局。
 
         流程：
-        1. 有`complete_request`时先把模型入参补齐为完整请求（名称不存在、冲突或路径不合规时
-           抛出`KernelError`）；
-        2. 按`operation`调用`SkillRegistry.load`或`read_resource`（访问审计由运行时记录）；
-        3. 把结果序列化为JSON数据，并检查不含受保护的Secret值；
-        4. 返回成功结局。第 1 到 3 步抛出的`KernelError`都转成带同一错误码的失败结局。
+        1. 按`operation`调用`SkillRegistry.load`或`read_resource`（访问审计由运行时记录）；
+        2. 把结果序列化为JSON数据，并检查不含受保护的Secret值；
+        3. 返回成功结局。第 1、2 步抛出的`KernelError`都转成带同一错误码的失败结局。
 
         Args:
             plan: Router交来的路由计划；本执行器不使用。
-            arguments: 已通过输入模型校验的入参：完整请求，或只含名称（与路径）的模型入参。
+            arguments: 已通过输入模型校验的完整请求（含目录摘要与清单摘要）。
 
         Returns:
             成功时`kind="succeeded"`、`output`为结果JSON（含正文）；失败时`kind="failed"`、
@@ -92,14 +83,12 @@ class _SkillExecutor:
         """
         del plan
         try:
-            request = (
-                arguments if self.complete_request is None else self.complete_request(arguments)
-            )
             value: BaseModel
             if self.operation == "load":
-                value = self.registry.load(SkillLoadInput.model_validate(request))
+                value = self.registry.load(SkillLoadInput.model_validate(arguments))
             else:
-                value = self.registry.read_resource(SkillResourceReadInput.model_validate(request))
+                request = SkillResourceReadInput.model_validate(arguments)
+                value = self.registry.read_resource(request)
             output = cast(JsonValue, value.model_dump(mode="json", warnings="error"))
             self.guard.assert_safe(output)
             return ActionExecutionOutcome(kind="succeeded", output=output)
@@ -250,234 +239,6 @@ def _resolve_skill_resource(arguments: BaseModel, _: ActionPlanningContext) -> R
                 },
             ),
         )
-    )
-
-
-class SkillLoadToolInput(ExecutionContract):
-    """模型调用skill.load的入参；目录与清单摘要由宿主补齐。"""
-
-    # Skill的普通名称或限定名称（`<source_id>/<name>`），1 到 128 个字符；清单里显示的写法。
-    name: str = Field(
-        min_length=1,
-        max_length=128,
-        description="Skill name exactly as listed, in source/name form when the list shows one.",
-    )
-
-
-class SkillResourceToolInput(SkillLoadToolInput):
-    """模型调用skill.read_resource的入参。"""
-
-    # 资源相对`SKILL.md`所在目录的路径，1 到 4096 个字符；应取自`skill.load`返回的资源列表。
-    path: str = Field(
-        min_length=1,
-        max_length=4096,
-        description="Relative path from the resources list returned by skill.load.",
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class SkillAgentTools:
-    """同一事实生成的模型工具描述与可注册Definition。
-
-    由`build_skill_agent_tools`创建；产品组装把`definitions`注册进Router，把`descriptors`交给
-    模型网关。两组按同一顺序一一对应：先`skill.load`，后`skill.read_resource`。
-
-    Attributes:
-        descriptors: 展示给模型的两项工具描述。
-        definitions: 与描述对应的两项Trusted Action定义，Binding的版本与指纹取自描述。
-    """
-
-    descriptors: tuple[ToolDescriptor, ...]
-    definitions: tuple[TrustedActionDefinition, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class _NamedSkillRequests:
-    """按冻结目录把模型只给名称的入参补齐为完整请求；名称错误是普通工具失败。
-
-    Attributes:
-        registry: 用来按名称解析清单的运行时。
-        catalog: 本次会话冻结的目录快照；全部名称都按它解析，目录在会话中途重新发现也不影响。
-    """
-
-    registry: SkillRegistry
-    catalog: SkillCatalogSnapshot
-
-    def resolve(self, arguments: BaseModel, _: ActionPlanningContext) -> ResolvedAction:
-        """规划用的资源解析：由目录摘要、名称（与路径）给出本次读取的规范资源，不访问文件系统。
-
-        Args:
-            arguments: 已校验的`SkillLoadToolInput`或`SkillResourceToolInput`入参。
-            _: 规划上下文；不使用。
-
-        Returns:
-            只含一项外部读取资源的解析结果，资源标识由目录摘要、名称与（有时）路径组成。
-        """
-        identifier = skill_name_resource_identifier(
-            self.catalog.catalog_sha256,
-            cast(SkillLoadToolInput, arguments).name,
-            getattr(arguments, "path", None),
-        )
-        resource = canonical_action_resource(kind="external", access="read", identifier=identifier)
-        return ResolvedAction(resources=(resource,))
-
-    def load(self, arguments: BaseModel) -> BaseModel:
-        """把只含名称的入参补齐成`SkillLoadInput`；名称不存在或有冲突时抛出解析的错误码。
-
-        Args:
-            arguments: 已校验的`SkillLoadToolInput`入参。
-
-        Returns:
-            绑定冻结目录摘要与解析出的清单摘要的完整加载请求。
-
-        Raises:
-            KernelError: `SkillRegistry.resolve`的错误码，如`skill_not_found`、
-                `skill_name_conflict`。
-        """
-        name = cast(SkillLoadToolInput, arguments).name
-        return SkillLoadInput(
-            catalog_sha256=self.catalog.catalog_sha256,
-            name=name,
-            expected_manifest_sha256=self.registry.resolve(self.catalog, name).manifest_sha256,
-        )
-
-    def resource(self, arguments: BaseModel) -> BaseModel:
-        """把名称与路径补齐成`SkillResourceReadInput`；路径不合规时按`skill_resource_path_denied`失败。
-
-        Args:
-            arguments: 已校验的`SkillResourceToolInput`入参。
-
-        Returns:
-            绑定冻结目录摘要、清单摘要与资源路径的完整读取请求。
-
-        Raises:
-            KernelError: 名称解析失败时为`SkillRegistry.resolve`的错误码；路径不是规范相对路径时
-                为`skill_resource_path_denied`。
-        """
-        parsed = cast(SkillResourceToolInput, arguments)
-        manifest = self.registry.resolve(self.catalog, parsed.name)
-        try:
-            return SkillResourceReadInput(
-                catalog_sha256=self.catalog.catalog_sha256,
-                name=parsed.name,
-                expected_manifest_sha256=manifest.manifest_sha256,
-                path=parsed.path,
-            )
-        except ValidationError:
-            raise KernelError("skill_resource_path_denied", "Skill资源路径无效") from None
-
-
-def _agent_tool(
-    requests: _NamedSkillRequests,
-    guard: SecretLeakGuard,
-    descriptor: ToolDescriptor,
-    model: type[BaseModel],
-    operation: str,
-    complete_request: Callable[[BaseModel], BaseModel],
-) -> TrustedActionDefinition:
-    """为一项模型工具构造Trusted Action定义；Binding取模型工具描述的版本与指纹。
-
-    Args:
-        requests: 按冻结目录补齐请求、并给出规划资源的对象。
-        guard: 输出返回前的Secret泄露检查。
-        descriptor: 展示给模型的工具描述；Binding的版本、指纹与入参Schema摘要都取自它。
-        model: 模型入参的模型类，`SkillLoadToolInput`或`SkillResourceToolInput`。
-        operation: 执行器的操作，`load`或`read_resource`。
-        complete_request: 把模型入参补齐为完整请求的函数。
-
-    Returns:
-        只读、低风险、不可恢复的Action定义，来源是`skill`、来源标识是目录标识。
-    """
-    binding = build_trusted_tool_binding(
-        source="skill",
-        source_id=requests.catalog.catalog_id,
-        tool=descriptor.name,
-        tool_version=descriptor.version,
-        tool_fingerprint=tool_fingerprint(descriptor),
-        input_schema_sha256=canonical_digest(descriptor.input_schema),
-        effect_class=EffectClass.READ_ONLY,
-        risk_level=RiskLevel.LOW,
-        recovery_mode="none",
-        executor_id=f"skill.{operation}",
-    )
-    executor = _SkillExecutor(requests.registry, operation, guard, complete_request)
-    return TrustedActionDefinition(binding, model, requests.resolve, executor)
-
-
-def _agent_descriptor(name: str, description: str, model: type[BaseModel]) -> ToolDescriptor:
-    """构造一项只读、低风险、无需审批、可并行调用的模型工具描述。
-
-    Args:
-        name: 工具名。
-        description: 发给模型的英文工具描述。
-        model: 入参模型类，描述的`input_schema`由它生成。
-
-    Returns:
-        版本为`SKILL_AGENT_TOOL_VERSION`、不要求幂等键、不支持对账的工具描述。
-    """
-    return ToolDescriptor(
-        name=name,
-        version=SKILL_AGENT_TOOL_VERSION,
-        description=description,
-        input_schema=model.model_json_schema(),
-        effect_class=EffectClass.READ_ONLY,
-        risk_level=RiskLevel.LOW,
-        requires_idempotency=False,
-        requires_approval=False,
-        supports_reconciliation=False,
-        supports_parallel_calls=True,
-    )
-
-
-def build_skill_agent_tools(
-    registry: SkillRegistry,
-    catalog: SkillCatalogSnapshot,
-    *,
-    protected_secret_values: tuple[bytes, ...] = (),
-) -> SkillAgentTools:
-    """为冻结目录构造模型工具，工具合同不随目录内容变化。
-
-    Args:
-        registry: 读取Skill的运行时。
-        catalog: 已由`registry`保存的目录快照；本次会话内的名称都按它解析。
-        protected_secret_values: 不得出现在输出里的秘密值，每项是Secret明文的精确字节；
-            为空元组（默认）时不做泄露检查。
-
-    Returns:
-        两项模型工具描述与对应的两项Action定义。
-
-    Raises:
-        KernelError: `skill_catalog_mismatch`——`catalog`与存储里同摘要的快照不同。
-    """
-
-    checked = SkillCatalogSnapshot.model_validate_json(catalog.model_dump_json())
-    if registry.catalog(digest=checked.catalog_sha256) != checked:
-        raise KernelError("skill_catalog_mismatch", "Skill Action目录与运行时不一致")
-    guard = SecretLeakGuard(tuple(bytes(value) for value in protected_secret_values))
-    requests = _NamedSkillRequests(registry, checked)
-    load = _agent_descriptor(
-        SKILL_LOAD_TOOL,
-        "Load the full instructions of an installed skill by name.",
-        SkillLoadToolInput,
-    )
-    resource = _agent_descriptor(
-        SKILL_RESOURCE_TOOL,
-        "Read one text file listed in the resources of a loaded skill.",
-        SkillResourceToolInput,
-    )
-    return SkillAgentTools(
-        descriptors=(load, resource),
-        definitions=(
-            _agent_tool(requests, guard, load, SkillLoadToolInput, "load", requests.load),
-            _agent_tool(
-                requests,
-                guard,
-                resource,
-                SkillResourceToolInput,
-                "read_resource",
-                requests.resource,
-            ),
-        ),
     )
 
 

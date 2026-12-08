@@ -110,7 +110,7 @@ _ERRORS = {
         "批准已过期，没有执行：批准后工作区文件、Harnessix 版本或沙箱与容器环境发生了变化，"
         "Agent 会重新发起，需要你再批准一次"
     ),
-    # 读取Skill失败：工具结果里的说明是写给模型的英文（`agent_gateway_output._FAILURE_MESSAGES`；
+    # 读取Skill失败：工具结果里的说明是写给模型的英文（`skills.agent_tools._FAILURE_MESSAGES`；
     # 0.10.0b64及以前是一句通用说明“Trusted Action未成功；详细事实请查询审计记录”），这里按错误码
     # 给用户写出中文原因。
     "skill_not_found": "没有这个名称的 Skill",

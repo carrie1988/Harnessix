@@ -102,7 +102,7 @@ class ProductActionRuntimeOwner:
 
     @property
     def agent_gateway(self) -> TrustedActionGateway | None:
-        """产品Agent入口：把Skill只读工具与MCP工具并入内置Action目录。"""
+        """产品Agent的受管层入口：把MCP工具并入内置Action目录（Skill工具在直接层，ADR 0210）。"""
         builtin = () if self.composition.gateway is None else (self.composition.gateway,)
         gateways = (*builtin, *self.extensions.gateways())
         if len(gateways) <= 1:

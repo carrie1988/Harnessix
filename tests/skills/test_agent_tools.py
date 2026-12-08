@@ -1,4 +1,4 @@
-"""模型入口的Skill工具：模型只给名称，失败是普通工具结果，不中断Turn。"""
+"""模型入口的Skill工具：模型只给名称，失败是普通工具结果，不中断Turn；在直接层执行（ADR 0210）。"""
 
 from __future__ import annotations
 
@@ -6,17 +6,16 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import pytest
 from pydantic import JsonValue
 
 from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_gateway import ToolGateway
+from harnessix.agent.tool_gateway import CompositeDirectToolSource, ToolGateway
 from harnessix.domain.cancellation import CancelToken
 from harnessix.domain.errors import KernelError
-from harnessix.domain.models import ToolDescriptor, utc_now
-from harnessix.execution.store import SQLiteExecutionPlanStore
+from harnessix.domain.models import ToolDescriptor
 from harnessix.models.contracts import (
     ProviderEvent,
     ResponseCompleted,
@@ -24,7 +23,6 @@ from harnessix.models.contracts import (
     ToolCallCompleted,
 )
 from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_actions.action_composition import build_fixed_product_action_environment
 from harnessix.product_actions.skill_composition import (
     ProductSkills,
     open_product_skills,
@@ -37,6 +35,8 @@ from harnessix.skills import (
     SKILL_LOAD_TOOL,
     SKILL_RESOURCE_TOOL,
     SkillCatalogSnapshot,
+    SkillContent,
+    SkillLoadInput,
     SkillRegistry,
     SkillSource,
     SQLiteSkillStore,
@@ -48,18 +48,11 @@ from harnessix.skills.runtime import (
     MAX_FRONTMATTER_LINES,
     MAX_SKILL_DOCUMENT_BYTES,
 )
-from harnessix.thread.approvals import tool_fingerprint, trusted_action_invocation_id
-from harnessix.thread.models import (
-    Budget,
-    Thread,
-    ToolCallContent,
-    ToolResultContent,
-    Turn,
-    TurnStatus,
-)
-from harnessix.trusted_actions.composite_gateway import CompositeAgentActionGateway
-from harnessix.trusted_actions.router import TrustedActionRouter
-from harnessix.trusted_actions.store import SQLiteActionAuditStore
+from harnessix.thread.approvals import tool_fingerprint
+from harnessix.thread.execution_scope import ToolExecutionScope
+from harnessix.thread.models import ToolCallContent, ToolResultContent, TurnStatus
+from harnessix.tools.argument_feedback import invalid_argument_message
+from harnessix.trusted_actions.agent_gateway_output import GENERIC_FAILURE_MESSAGE
 from tests.agent.helpers import answer
 
 
@@ -75,52 +68,35 @@ def write_skill(root: Path, directory: str, *, name: str, body: str, description
 
 @dataclass
 class Harness:
-    workspace: Path
-    skills: ProductSkills
-    audit: SQLiteActionAuditStore
+    """经真实`AgentRuntime`执行Skill调用：工具网关的直接层只有两项Skill工具。"""
 
-    def thread(self) -> tuple[Thread, Turn]:
-        now = utc_now()
-        turn = Turn(
-            turn_id=uuid4(),
-            request_id="request",
-            request_fingerprint="1" * 64,
-            status=TurnStatus.EXECUTING_TOOLS,
-            budget=Budget(),
-            created_at=now,
-        )
-        thread = Thread(
-            thread_id=uuid4(),
-            workspace=str(self.workspace),
-            active_turn_id=turn.turn_id,
-            turns=(turn,),
-            created_at=now,
-            updated_at=now,
-        )
-        return thread, turn
+    workspace: Path
+    state: Path
+    skills: ProductSkills
 
     def descriptor(self, tool: str) -> ToolDescriptor:
-        return next(item for item in self.skills.gateway.definitions() if item.name == tool)
+        return next(item for item in self.skills.tools.definitions() if item.name == tool)
 
-    def call(self, tool: str, **arguments: JsonValue) -> ToolCallContent:
-        descriptor = self.descriptor(tool)
-        return ToolCallContent(
-            call_id=uuid4(),
-            provider_call_id="provider-call",
-            tool=tool,
-            tool_version=descriptor.version,
-            effect_class=descriptor.effect_class,
-            arguments=arguments,
-            requires_approval=False,
-            tool_fingerprint=tool_fingerprint(descriptor),
-        )
+    async def run_step(self, *calls: tuple[str, dict[str, JsonValue]]) -> list[ToolResultContent]:
+        """让模型在一个步骤里发出`calls`，返回内核记录的结果（按调用顺序）。"""
+        step: list[ProviderEvent] = [ResponseStarted(response_id="skill-response")]
+        step += [
+            ToolCallCompleted(call_id=f"call-{index}", tool=tool, arguments=arguments)
+            for index, (tool, arguments) in enumerate(calls)
+        ]
+        step.append(ResponseCompleted(finish_reason="tool_calls"))
+        provider = ScriptedProvider([step, answer("done")])
+        store = SQLiteSessionStore(self.state / f"session-{uuid4()}.db")
+        async with AgentRuntime(store, provider, ToolGateway(direct=self.skills.tools)) as runtime:
+            thread = await runtime.create_thread(str(self.workspace))
+            turn = await runtime.run_turn(thread.thread_id, "go", request_id="skill")
+        assert turn.status is TurnStatus.COMPLETED, turn.error
+        return [
+            entry.content for entry in turn.items if isinstance(entry.content, ToolResultContent)
+        ]
 
     async def run(self, tool: str, **arguments: JsonValue) -> ToolResultContent:
-        thread, turn = self.thread()
-        result = await self.skills.gateway.prepare(
-            thread, turn, self.call(tool, **arguments), CancelToken()
-        )
-        assert isinstance(result, ToolResultContent)
+        (result,) = await self.run_step((tool, arguments))
         return result
 
 
@@ -132,16 +108,12 @@ def workspace(tmp_path: Path) -> Path:
 
 
 def harness(tmp_path: Path, workspace: Path, *roots: tuple[str, Path]) -> Iterator[Harness]:
-    plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "state/audit.db")
-    router = TrustedActionRouter(plans=plans, audit=audit, workspace_root=lambda _: workspace)
-    environment = build_fixed_product_action_environment(workspace)
     sources = tuple(SkillSource(kind, kind, root) for kind, root in roots)  # type: ignore[arg-type]
-    with open_product_skills(router, environment, sources) as skills:
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    with open_product_skills(sources) as skills:
         assert skills is not None
-        yield Harness(workspace, skills, audit)
-    audit.close()
-    plans.close()
+        yield Harness(workspace, state, skills)
 
 
 def output_of(result: ToolResultContent) -> dict[str, object]:
@@ -263,76 +235,128 @@ async def test_skill_edited_after_discovery_is_refused(tmp_path: Path, workspace
 
 
 @pytest.mark.asyncio
-async def test_invocation_is_audited_through_the_skill_source(
+async def test_skill_calls_run_in_the_direct_tier_without_action_records(
     tmp_path: Path, workspace: Path
 ) -> None:
+    """Skill调用不建计划、不写Action审计（ADR 0210）：结果不带Action标识与Trusted Action证据。"""
     root = tmp_path / "skills"
     write_skill(root, "review", name="review", body="body")
     for item in harness(tmp_path, workspace, ("user", root)):
-        thread, turn = item.thread()
-        call = item.call(SKILL_LOAD_TOOL, name="review")
-        await item.skills.gateway.prepare(thread, turn, call, CancelToken())
-        replayed = await item.skills.gateway.recover(thread, turn, call, None, CancelToken())
-        assert replayed is not None
-        assert replayed.outcome == "succeeded"
+        for result in await item.run_step(
+            (SKILL_LOAD_TOOL, {"name": "review"}), (SKILL_LOAD_TOOL, {"name": "missing"})
+        ):
+            assert result.action_id is None
+            assert result.trusted_action is None
+        assert not (item.state / "plans.db").exists() and not (item.state / "audit.db").exists()
 
 
 @pytest.mark.asyncio
-async def test_interrupted_load_settles_without_blocking_the_turn(
-    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+async def test_argument_errors_read_like_trusted_action_planning_rejections(
+    tmp_path: Path, workspace: Path
 ) -> None:
+    """参数错误与挪层之前的受管层规划拒绝逐字相同：同一错误码与同一说明（ADR 0210）。"""
     root = tmp_path / "skills"
     write_skill(root, "review", name="review", body="body")
     for item in harness(tmp_path, workspace, ("user", root)):
-        thread, turn = item.thread()
-        call = item.call(SKILL_LOAD_TOOL, name="review")
+        extra = await item.run(SKILL_LOAD_TOOL, name="review", extra=1)
+        secret = await item.run(SKILL_LOAD_TOOL, name="review", api_key="abc")
 
-        async def crash(_router: TrustedActionRouter, _plan_id: UUID) -> None:
-            raise ConnectionError("process lost before execution")
-
-        monkeypatch.setattr(TrustedActionRouter, "execute", crash)
-        with pytest.raises(ConnectionError):
-            await item.skills.gateway.prepare(thread, turn, call, CancelToken())
-        monkeypatch.undo()
-        plan_id = trusted_action_invocation_id(thread.thread_id, turn.turn_id, call)
-        item.audit.transition(
-            plan_id, expected={"ready"}, target="running", executor_id="skill.load"
+        assert extra.outcome == "failed" and extra.error is not None
+        assert extra.error.code == "tool_invalid_arguments"
+        assert extra.error.message == invalid_argument_message(
+            item.descriptor(SKILL_LOAD_TOOL).input_schema,
+            {"name": "review", "extra": 1},
+            trusted_action=True,
+            validation_errors=(
+                {
+                    "type": "extra_forbidden",
+                    "loc": ("extra",),
+                    "msg": "Extra inputs are not permitted",
+                },
+            ),
+        )
+        assert extra.error.message.startswith(
+            "Action arguments do not match the trusted tool contract."
+        )
+        assert secret.error is not None
+        assert (secret.outcome, secret.error.code, secret.error.message) == (
+            "failed",
+            "raw_secret_rejected",
+            "Action参数包含疑似明文凭据字段",
         )
 
-        recovered = await item.skills.gateway.recover(thread, turn, call, None, CancelToken())
 
-        assert recovered is not None
-        assert recovered.outcome != "succeeded"
-        assert item.audit.load(plan_id).state == "manual_intervention"
+@pytest.mark.asyncio
+async def test_unexpected_read_failures_use_the_public_code_table(
+    tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """读取中的意外异常与未登记的错误码按Skill来源族的公开码表收敛，不公开内部说明。"""
+    root = tmp_path / "skills"
+    write_skill(root, "boom", name="boom", body="body")
+    write_skill(root, "odd", name="odd", body="body")
+    original = SkillRegistry.load
+
+    def failing(self: SkillRegistry, request: SkillLoadInput) -> SkillContent:
+        if request.name == "boom":
+            raise RuntimeError("disk detail")
+        if request.name == "odd":
+            raise KernelError("skill_internal_detail", "internal detail")
+        return original(self, request)
+
+    monkeypatch.setattr(SkillRegistry, "load", failing)
+    for item in harness(tmp_path, workspace, ("user", root)):
+        boom = await item.run(SKILL_LOAD_TOOL, name="boom")
+        odd = await item.run(SKILL_LOAD_TOOL, name="odd")
+
+        assert error_of(boom) == "executor_error"
+        assert error_of(odd) == "action_failed"
+        for result in (boom, odd):
+            assert result.error is not None
+            assert result.error.message == GENERIC_FAILURE_MESSAGE
+            assert "detail" not in result.model_dump_json()
 
 
 @pytest.mark.asyncio
-async def test_agent_runtime_runs_concurrent_skill_calls_through_prepare(
+async def test_skill_tools_check_the_execution_scope(tmp_path: Path, workspace: Path) -> None:
+    """执行范围不是这次调用时拒绝，在读取之前失败。"""
+    root = tmp_path / "skills"
+    write_skill(root, "review", name="review", body="body")
+    for item in harness(tmp_path, workspace, ("user", root)):
+        descriptor = item.descriptor(SKILL_LOAD_TOOL)
+        call = ToolCallContent(
+            call_id=uuid4(),
+            provider_call_id="provider-call",
+            tool=SKILL_LOAD_TOOL,
+            tool_version=descriptor.version,
+            effect_class=descriptor.effect_class,
+            arguments={"name": "review"},
+            requires_approval=False,
+            tool_fingerprint=tool_fingerprint(descriptor),
+        )
+        scope = ToolExecutionScope(
+            thread_id=uuid4(),
+            turn_id=uuid4(),
+            call_id=uuid4(),
+            workspace=str(workspace),
+            request_fingerprint="0" * 64,
+        )
+        with pytest.raises(KernelError) as mismatch:
+            await item.skills.tools.execute_scoped(call, scope, CancelToken())
+        assert mismatch.value.code == "tool_scope_mismatch"
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_runs_skill_calls_of_one_step_as_parallel_reads(
     tmp_path: Path, workspace: Path
 ) -> None:
-    """只读Trusted Action不能走并行读路径，否则会跳过prepare并报approval_mismatch。"""
+    """同一步骤的多个Skill调用作为只读调用并行执行，结果按模型给出的顺序记录。"""
     root = tmp_path / "skills"
     write_skill(root, "review", name="review", body="RUNTIME_BODY_A")
     write_skill(root, "style", name="style", body="RUNTIME_BODY_B")
-    step: list[ProviderEvent] = [
-        ResponseStarted(response_id="skill-response"),
-        ToolCallCompleted(call_id="call-a", tool=SKILL_LOAD_TOOL, arguments={"name": "review"}),
-        ToolCallCompleted(call_id="call-b", tool=SKILL_LOAD_TOOL, arguments={"name": "style"}),
-        ResponseCompleted(finish_reason="tool_calls"),
-    ]
     for item in harness(tmp_path, workspace, ("user", root)):
-        provider = ScriptedProvider([step, answer("done")])
-        store = SQLiteSessionStore(tmp_path / "session.db")
-        async with AgentRuntime(
-            store, provider, ToolGateway(governed=item.skills.gateway)
-        ) as runtime:
-            thread = await runtime.create_thread(str(workspace))
-            turn = await runtime.run_turn(thread.thread_id, "go", request_id="skill")
-
-        assert turn.status is TurnStatus.COMPLETED
-        results = [
-            entry.content for entry in turn.items if isinstance(entry.content, ToolResultContent)
-        ]
+        results = await item.run_step(
+            (SKILL_LOAD_TOOL, {"name": "review"}), (SKILL_LOAD_TOOL, {"name": "style"})
+        )
         assert [output_of(result)["content"] for result in results] == [
             "RUNTIME_BODY_A",
             "RUNTIME_BODY_B",
@@ -340,32 +364,42 @@ async def test_agent_runtime_runs_concurrent_skill_calls_through_prepare(
 
 
 @pytest.mark.asyncio
-async def test_composite_routes_by_tool_and_rejects_overlap(
+async def test_skill_tools_share_the_direct_tier_with_other_read_tools(
     tmp_path: Path, workspace: Path
 ) -> None:
+    """Skill工具与宿主的其他只读工具合成一个直接层来源，按工具名分派。"""
     root = tmp_path / "skills"
     write_skill(root, "review", name="review", body="COMPOSITE_BODY")
     for item in harness(tmp_path, workspace, ("user", root)):
         with pytest.raises(KernelError) as duplicate:
-            CompositeAgentActionGateway(item.skills.gateway, item.skills.gateway)
-        assert duplicate.value.code == "trusted_action_gateway_invalid"
+            CompositeDirectToolSource(item.skills.tools, item.skills.tools)
+        assert duplicate.value.code == "duplicate_tool"
 
-        composite = CompositeAgentActionGateway(item.skills.gateway)
-        assert {tool.name for tool in composite.definitions()} == {
+        composite = CompositeDirectToolSource(item.skills.tools)
+        assert [tool.name for tool in composite.definitions()] == [
             SKILL_LOAD_TOOL,
             SKILL_RESOURCE_TOOL,
-        }
-        thread, turn = item.thread()
-        result = await composite.prepare(
-            thread, turn, item.call(SKILL_LOAD_TOOL, name="review"), CancelToken()
+        ]
+        provider = ScriptedProvider(
+            [
+                [
+                    ResponseStarted(response_id="composite"),
+                    ToolCallCompleted(
+                        call_id="call-a", tool=SKILL_LOAD_TOOL, arguments={"name": "review"}
+                    ),
+                    ResponseCompleted(finish_reason="tool_calls"),
+                ],
+                answer("done"),
+            ]
         )
-        assert isinstance(result, ToolResultContent)
+        store = SQLiteSessionStore(tmp_path / "composite.db")
+        async with AgentRuntime(store, provider, ToolGateway(direct=composite)) as runtime:
+            thread = await runtime.create_thread(str(workspace))
+            turn = await runtime.run_turn(thread.thread_id, "go", request_id="composite")
+        (result,) = (
+            entry.content for entry in turn.items if isinstance(entry.content, ToolResultContent)
+        )
         assert output_of(result)["content"] == "COMPOSITE_BODY"
-
-        foreign = item.call(SKILL_LOAD_TOOL, name="review").model_copy(update={"tool": "other"})
-        with pytest.raises(KernelError) as unknown:
-            await composite.prepare(thread, turn, foreign, CancelToken())
-        assert unknown.value.code == "trusted_action_not_registered"
 
 
 def catalog_for(tmp_path: Path, root: Path) -> SkillCatalogSnapshot:
@@ -595,16 +629,9 @@ def test_existing_roots_become_sources_and_symlinked_root_is_ignored(
 def test_empty_root_adds_no_tools_and_no_context(tmp_path: Path, workspace: Path) -> None:
     empty = tmp_path / "skills"
     empty.mkdir()
-    plans = SQLiteExecutionPlanStore(tmp_path / "state/plans.db")
-    audit = SQLiteActionAuditStore(tmp_path / "state/audit.db")
-    router = TrustedActionRouter(plans=plans, audit=audit, workspace_root=lambda _: workspace)
-    environment = build_fixed_product_action_environment(workspace)
-    with open_product_skills(router, environment, (SkillSource("user", "user", empty),)) as skills:
+    with open_product_skills((SkillSource("user", "user", empty),)) as skills:
         assert skills is None
         assert skill_context_fragments(skills) == ()
-    assert router.bindings(source="skill") == ()
-    audit.close()
-    plans.close()
 
 
 def test_listing_enters_context_below_runtime_instructions(tmp_path: Path, workspace: Path) -> None:

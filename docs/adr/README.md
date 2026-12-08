@@ -115,6 +115,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0206 | [工作区保护名称只有一份定义](0206-protected-workspace-names-have-one-definition.md) | 评审中 |
 | 0207 | [工具只经一个网关进入内核：直接层与受管层](0207-tools-enter-the-kernel-through-one-gateway.md) | 评审中 |
 | 0209 | [MCP工具按需加载：会话开始只列名称，模型用tool_search加载要用的工具](0209-mcp-tools-load-on-demand.md) | 评审中 |
+| 0210 | [Skill的两项读取工具走工具网关的直接层](0210-skill-tools-run-in-the-direct-tier.md) | 评审中 |
 | 0211 | [环境变量文件在每个通道都只指`.env`与`.env.*`](0211-environment-files-are-env-and-env-dot-in-every-channel.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 

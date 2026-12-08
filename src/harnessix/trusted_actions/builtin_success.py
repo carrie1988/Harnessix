@@ -23,28 +23,6 @@ from harnessix.execution.public_tool_contracts import (
 from harnessix.trusted_actions.contracts import ActionRoutePlan
 
 
-def skill_name_resource_identifier(
-    catalog_sha256: str, name: object, path: object = None
-) -> dict[str, object]:
-    """构造Skill资源的标识：模型入口只给名称时，规划阶段用它冻结目录身份。
-
-    `skills/actions.py`规划时用它算资源的`identifier_sha256`，`_skill_content_is_planned`校验
-    输出时用同一函数重算，两处必须一致。
-
-    Args:
-        catalog_sha256: Skill目录的摘要。
-        name: 模型给出的Skill名称。
-        path: Skill资源路径；None表示加载Skill正文本身，不写入标识。
-
-    Returns:
-        标识对象：`catalog`与`name`，有路径时另含`path`。
-    """
-    identifier: dict[str, object] = {"catalog": catalog_sha256, "name": name}
-    if path is not None:
-        identifier["path"] = path
-    return identifier
-
-
 def validate_builtin_success(
     plan: ActionRoutePlan,
     family: Literal["patch", "mcp", "skill"],
@@ -100,10 +78,10 @@ def validate_builtin_success(
 def _skill_content_is_planned(
     plan: ActionRoutePlan, content: SkillContent | SkillResourceContent
 ) -> bool:
-    """判断Skill内容是否属于规划时绑定的目录与清单。
+    """判断Skill内容是否属于规划时绑定的目录与清单：两个摘要都等于参数里的值。
 
-    显式调用（参数带`catalog_sha256`）时，内容的目录摘要与清单摘要必须等于参数里的值；模型入口
-    只给名称时，按内容的目录摘要重算资源标识，必须等于计划里某个资源的标识摘要。
+    受管层的Skill计划只来自持有完整请求的宿主调用方（`skills.actions`），参数总带目录摘要与清单
+    摘要；模型调用的Skill工具在直接层执行，不建计划（ADR 0210）。
 
     Args:
         plan: 本次Route计划。
@@ -113,16 +91,9 @@ def _skill_content_is_planned(
         属于规划时的目录与清单时为True。
     """
     arguments = plan.invocation.arguments
-    if "catalog_sha256" in arguments:
-        return content.catalog_sha256 == arguments.get(
-            "catalog_sha256"
-        ) and content.manifest_sha256 == arguments.get("expected_manifest_sha256")
-    planned = canonical_digest(
-        skill_name_resource_identifier(
-            content.catalog_sha256, arguments.get("name"), arguments.get("path")
-        )
-    )
-    return any(item.identifier_sha256 == planned for item in plan.resources)
+    return content.catalog_sha256 == arguments.get(
+        "catalog_sha256"
+    ) and content.manifest_sha256 == arguments.get("expected_manifest_sha256")
 
 
 def _validate_patch_summary(plan: ActionRoutePlan, output: JsonValue, encoded: str) -> None:

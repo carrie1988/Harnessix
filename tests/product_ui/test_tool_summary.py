@@ -21,9 +21,9 @@ from harnessix.protocol.contracts import (
     PublicToolCallContent,
     PublicToolResultContent,
 )
+from harnessix.skills.agent_tools import _FAILURE_MESSAGES
 from harnessix.skills.runtime import MAX_RESOURCES, MAX_SKILL_RESOURCE_BYTES
 from harnessix.thread.tool_rejections import rejection_result
-from harnessix.trusted_actions.agent_gateway_output import _FAILURE_MESSAGES
 from harnessix.trusted_actions.public_errors import sanitize_plan_exception
 from harnessix.trusted_actions.public_outcomes import _MCP_EXECUTE
 

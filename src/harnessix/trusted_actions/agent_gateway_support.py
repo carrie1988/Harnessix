@@ -269,6 +269,8 @@ async def prepare_action(
     - 策略要求审批：生成Review（若配置），返回审批请求，不执行。
     - 策略放行：立即执行，返回终态Tool Result。
     - 策略拒绝，或Route已有终态：返回该状态的投影。
+    - Route停在`running`或`reconciling`（放行的调用执行中进程退出，重开后续跑）：先收敛为
+      `unknown`再对账，结果来源为`recovery`，不重新执行。
     - 规划或Review阶段出现登记过的确定性拒绝：返回失败的Tool Result；已建立的待审批计划先以
       系统身份拒绝，不留下可再批准的计划。
 
@@ -283,7 +285,7 @@ async def prepare_action(
     3. 规划（`plan_agent_action`）；内置Patch规划期的可修正拒绝变为失败的Tool Result（不建Route），
        其余异常原样抛出；
     4. 核对Route就是这次调用的计划，再按状态分支：`pending_approval`请求审批，`ready`立即执行，
-       其余状态投影为Tool Result。
+       `running`与`reconciling`收敛为`unknown`后对账，其余状态投影为Tool Result。
 
     Args:
         state: 网关状态。
@@ -296,8 +298,7 @@ async def prepare_action(
         需要审批时为审批请求内容；其余情况为终态Tool Result。
 
     Raises:
-        KernelError: 未被转成Tool Result的规划、Review或输出错误；Route正在执行或对账中时是
-            `trusted_action_not_terminal`。
+        KernelError: 未被转成Tool Result的规划、Review、对账或输出错误。
         TurnCancelled: 本轮被取消。
     """
 
@@ -350,6 +351,14 @@ async def prepare_action(
         return await _request_approval(state, route, thread, turn, call, binding, cancel)
     if route.state == "ready":
         return await _execute_ready(state, route, thread, turn, call, cancel, origin="execution")
+    # 不需审批的调用执行到一半进程退出，重开续跑时同一调用会再次走到这里：与审批后的执行、收尾
+    # 恢复相同，先把遗留的执行态收敛为unknown，之后只对账，不重新执行。
+    if route.state in {"running", "reconciling"}:
+        route = state.router.recover_interrupted_plan(route.plan.execution.plan_id)
+        if route.state == "unknown":
+            return await _reconcile_unknown_route(
+                state, route.plan.execution.plan_id, thread, turn, call, cancel, approval=None
+            )
     return await _project_status(state, route, thread, turn, call, cancel, origin="execution")
 
 

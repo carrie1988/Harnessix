@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 89
-code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
+version: 90
+code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
 modules:
@@ -12,6 +12,7 @@ modules:
   - models
   - tools
 related_adrs:
+  - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
   - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
@@ -65,6 +66,12 @@ related_tests:
 supersedes: []
 ---
 
+## 当前增量：直接层可以有多个来源，Skill读取进入直接层（ADR 0210）
+
+- [`tool_gateway.CompositeDirectToolSource`](../../src/harnessix/agent/tool_gateway.py)把多个`DirectToolSource`合成一个：构造时读取并固定各来源的目录（与`AgentRuntime`只读一次目录的约定一致），按来源顺序拼接；两个来源登记同名工具时以`duplicate_tool`失败，没有来源时以`invalid_runtime_configuration`失败；调用按工具名交给登记它的来源，结果与错误原样传出。
+- 合成来源只分派调用，不转发来源实现的其他能力。`resolve_artifact_access`按`isinstance(direct, ArtifactAccessScope)`判断，合成之后判断不到编码工具的Artifact访问，宿主要显式传`AgentRuntime(artifact_access=...)`；产品的`product_runtime.server._agent_runtime`就是这样做的。
+- 产品的`skill.load`与`skill.read_resource`由`skills.agent_tools.SkillAgentTools`提供，排在编码工具之后。内核对它们的处理与其他直接层只读工具相同：执行范围、结果大小校验、公开输出保护（做不完时只让该次调用失败，ADR 0174）、并行规则与进程中断后的恢复（没有可续跑边界，该轮以`interrupted`结束）。内核代码不变。
+
 ## 当前增量：按需加载的工具与内置`tool_search`（ADR 0209）
 
 - [`ToolGateway`](../../src/harnessix/agent/tool_gateway.py)新增`deferred: DeferredTools | None`：宿主把两层里的一部分
@@ -97,10 +104,11 @@ supersedes: []
 - `AgentRuntime`只有一个工具参数：第三个位置参数`tools`，类型是[`ToolGateway`](../../src/harnessix/agent/tool_gateway.py)。
   网关分两层，层按来源决定，不按工具自报的风险：
   - **直接层**（`ToolGateway.direct`，协议[`DirectToolSource`](../../src/harnessix/agent/ports.py)）：宿主可信的只读工具，
-    产品里是`CodingToolRuntime`的文件、搜索、Git与存档读取。内核按持久调用建立执行范围后直接执行，不建计划、
+    产品里是`CodingToolRuntime`的文件、搜索、Git与存档读取，以及两项Skill读取（ADR 0210，多个来源由
+    `CompositeDirectToolSource`合成）。内核按持久调用建立执行范围后直接执行，不建计划、
     不写Action审计；登记为只读、不要求审批且声明支持并行的调用可以并行。直接层登记的非只读工具不向模型广告，
     调用时以`tool_not_enabled`失败。
-  - **受管层**（`ToolGateway.governed`，协议`TrustedActionGateway`）：补丁、命令执行、Skill、MCP。Router先规划并
+  - **受管层**（`ToolGateway.governed`，协议`TrustedActionGateway`）：补丁、命令执行、MCP（Skill自ADR 0210起在直接层）。Router先规划并
     持久化计划，按策略审批或放行后执行并写审计链；结果未知时只能对账。内核把这些调用当作串行屏障。
   - 两层的工具名不得重复（`duplicate_tool`）；两层都可以缺省，受管层缺省时直接层照常工作。内置工具
     （`update_plan`、`ask_user`）不经网关。
@@ -596,7 +604,7 @@ flowchart LR
 - Client只能通过Runtime命令改变会话，不能直接修改`Thread`投影；
 - Provider只接收归一化`ModelRequest`，返回归一化`ProviderEvent`，没有Workspace权限；
 - Context负责预算内上下文选择和检查事实，Runtime决定何时准备及提交；
-- 工具经一个`ToolGateway`注入（ADR 0207）：只读工具在直接层（`DirectToolSource`）由内核在执行范围内直接执行；补丁、命令执行、Skill与MCP在受管层（Trusted Action Gateway），经Router规划、审批、审计；
+- 工具经一个`ToolGateway`注入（ADR 0207）：只读工具在直接层（`DirectToolSource`）由内核在执行范围内直接执行；补丁、命令执行与MCP在受管层（Trusted Action Gateway），经Router规划、审批、审计；Skill读取自ADR 0210起在直接层；
 - Session先保存`EventDraft`，再由Reducer生成权威投影；
 - Observability失败不能改变领域结果，敏感正文不进入低基数标签。
 
@@ -1329,6 +1337,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 90 | ADR 0210 | 2026-12-07 | 新增`tool_gateway.CompositeDirectToolSource`，把多个直接层来源合成一个（重名`duplicate_tool`，不转发Artifact访问）；产品的Skill读取移到直接层；内核行为不变 |
 | 87 | ADR 0202门面与协作者 | 2026-12-05 | `AgentRuntime`按生命周期拆成协作者并成为只做委托的门面；调度状态归`RuntimeState`；十个行为开关收进冻结的`RuntimeOptions`（`enable_questions`、`enable_planning`改名为`questions_enabled`、`planning_enabled`），旧关键字不再接受；行为不变 |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除历史Process审批、`WAITING_ACTION`、受管副本Patch与第一版Fork快照的内核分支；文档的版本与迁移说明改为只认当前格式 |
 | 85 | ADR 0182第2版增量 | 2026-11-30 | 摘要超过字节预留与被截断同样处理：摘要流读完再拒绝、用量照常记账，主动压缩跳过并在下一步写短重试（`SUMMARY_TOO_LONG`） |
@@ -1573,4 +1582,3 @@ flowchart LR
 （`_select_call_definitions`、`_repair_proposals`）、提案核对（`_validate_proposals`）与调用组提交
 （`_commit_call_group`）几步；`ToolCallExecutor.execute_calls`的审批关口在`_apply_approval_gate`；
 `TurnFinisher.finish`的收尾内容由同模块的纯函数按原顺序生成。
-

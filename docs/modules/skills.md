@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 6
-code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
+version: 7
+code_revision: ef091fc009605d89098764040fd24395604097c8
 owners:
   - core
 modules:
@@ -11,6 +11,7 @@ modules:
   - trusted_actions
   - secrets
 related_adrs:
+  - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0211-environment-files-are-env-and-env-dot-in-every-channel.md
   - docs/adr/0206-protected-workspace-names-have-one-definition.md
   - docs/adr/0065-platform-capability-ports-and-execution-plan.md
@@ -77,7 +78,7 @@ Coding Agent需要把领域规范、工作流说明、检查清单和项目约�
 | 当前内容 | UTF-8 `SKILL.md`、安全YAML Frontmatter、按需正文、最多64个文本资源 | 已实现 |
 | 当前文件边界 | POSIX目录描述符链或Windows句柄/Reparse检查，Root身份、普通文件、目录稳定性和链接约束 | 通过`SecureWorkspaceReader`复用 |
 | 当前持久化 | 不可变目录代次、相同语义摘要复用、访问事件Hash链和损坏检测 | 已实现 |
-| 当前Action | 两个低风险只读Definition和来源隔离Gateway，以及模型入口`build_skill_agent_tools` | 已实现，产品默认装配模型入口 |
+| 当前Action | 两个低风险只读Definition和来源隔离Gateway（显式宿主）；模型入口`skills.agent_tools.build_skill_agent_tools`是工具网关的直接层来源（ADR 0210） | 已实现，产品默认装配模型入口 |
 | 当前Secret边界 | 调用方提供精确字节值时，Action输出越界前执行`SecretLeakGuard` | 已实现但默认保护集合为空 |
 | 当前模型集成 | 把目录元数据按项目指令优先级加入Context，模型按需调用Tool（[ADR 0125](../adr/0125-skill-product-wiring.md)） | 已实现 |
 | 当前产品装配 | 启动时发现`~/.harnessix/skills`和`<工作区>/.harnessix/skills`，`harnessix skills list`诊断 | 已实现；热更新、Profile配置和UI未实现 |
@@ -150,13 +151,16 @@ Coding Agent需要把领域规范、工作流说明、检查清单和项目约�
 | Discovery Issue | 发现期间单个路径的安全或格式问题；只持久路径摘要和安全错误码 |
 | Access Event | 正文或资源访问结果的Hash链事件；不保存实际内容 |
 | Root Binding | 规范绝对Root路径和文件系统对象身份共同形成的摘要绑定 |
-| Action Boundary | `ExtensionActionPort -> TrustedActionRouter -> _SkillExecutor`形成的唯一内容出口 |
+| Action Boundary | 显式宿主经`ExtensionActionPort -> TrustedActionRouter -> _SkillExecutor`读取；产品的模型调用经工具网关直接层的`SkillAgentTools`（ADR 0210） |
 
 ## 7. 系统上下文与信任边界
 
 ```mermaid
 flowchart LR
-    Model[模型/Agent宿主] --> Gateway[SkillActionGateway]
+    Model[模型] --> AgentTools[SkillAgentTools 直接层]
+    AgentTools --> Registry
+    AgentTools --> Guard
+    Host --> Gateway[SkillActionGateway 显式宿主]
     Host[受信宿主配置] --> Source[SkillSource]
     Host --> Definitions[Action Definitions]
     Source --> Registry[SkillRegistry]
@@ -222,7 +226,7 @@ flowchart TD
 | 2 | [`skills/runtime.py`](../../src/harnessix/skills/runtime.py) | `SkillSource`、`SkillRegistry` | 理解发现、解析、消歧、重读和资源边界 |
 | 3 | [`workspace/snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `SecureWorkspaceReader` | 理解路径、句柄链和目录双观察保证 |
 | 4 | [`skills/store.py`](../../src/harnessix/skills/store.py) | `SQLiteSkillStore` | 理解代次、事务、Hash链和损坏检测 |
-| 5 | [`skills/actions.py`](../../src/harnessix/skills/actions.py) | `build_skill_action_definitions`、`SkillActionGateway` | 理解统一Action出口和Secret Guard |
+| 5 | [`skills/actions.py`](../../src/harnessix/skills/actions.py)、[`skills/agent_tools.py`](../../src/harnessix/skills/agent_tools.py) | `build_skill_action_definitions`、`SkillActionGateway`；`build_skill_agent_tools`、`SkillAgentTools` | 理解显式宿主的Action出口、产品模型工具的直接层出口和Secret Guard |
 | 6 | [`skills/__init__.py`](../../src/harnessix/skills/__init__.py) | `__all__` | 确认受支持的公共入口 |
 | 7 | [`tests/skills/test_runtime.py`](../../tests/skills/test_runtime.py) | 13个行为测试 | 从正常、冲突、漂移、路径和Action场景反证设计 |
 | 8 | [`tests/skills/test_schemas.py`](../../tests/skills/test_schemas.py) | `test_committed_skill_schemas_match_runtime_contracts` | 确认10份提交Schema与运行时合同一致 |
@@ -246,7 +250,7 @@ flowchart TD
 | `SQLiteSkillStore(...)` | 保存目录和访问事件 | 同步SQLite，无显式迁移框架 |
 | `build_skill_action_definitions(...)` | 为一个冻结Catalog生成两个可信Definition | Catalog变化必须重新构建并注册 |
 | `SkillActionGateway(...)` | 从来源隔离Port计划和执行读取 | 构造时要求两项匹配Binding恰好各一条 |
-| `skills.actions.build_skill_agent_tools(...)` | 生成模型工具：入参只有名称和资源路径，摘要由宿主按冻结目录补齐 | 工具合同不随目录内容变化，未加入`__all__` |
+| `skills.agent_tools.build_skill_agent_tools(...)` | 生成模型工具`SkillAgentTools`（工具网关的直接层来源）：入参只有名称和资源路径，摘要由宿主按冻结目录补齐 | 工具合同不随目录内容变化，未加入`__all__`；参数检查与失败码与受管层共用一份规则（ADR 0210） |
 | `skills.prompt.render_skill_listing(...)` | 渲染模型可见的元数据清单 | 不含正文；最多48项、8 KiB，超出时说明省略数量 |
 
 ### 9.2 产品默认装配
@@ -254,7 +258,7 @@ flowchart TD
 产品启动时由`product_actions/skill_composition.py`完成装配，设计见[ADR 0125](../adr/0125-skill-product-wiring.md)：
 
 - 只读取已存在的`~/.harnessix/skills`和`<工作区>/.harnessix/skills`，不创建目录；没有可用Skill时，工具列表和提示词都不变；
-- 目录快照写入进程私有临时目录，每次启动重新发现，不进入状态备份；调用审计由Action Audit持久化；
+- 目录快照写入进程私有临时目录，每次启动重新发现，不进入状态备份；Skill调用走工具网关的直接层，不写Action审计，持久记录是会话里的调用与结果（ADR 0210）；
 - 发现失败时记录日志并按无Skill运行，不阻塞启动；
 - 工作流视图不暴露Skill工具，此时不写入清单；
 - 一次启动内目录固定，运行中修改Skill要重启才生效。
@@ -901,6 +905,9 @@ Catalog摘要绑定整个目录，Manifest摘要绑定单个Skill。调用输入
 
 ### 23.1 为什么仍经过Trusted Action Runtime
 
+本节说的是显式宿主经`SkillActionGateway`使用的路径。产品的模型调用自ADR 0210起走工具网关的直接层，
+不建计划、不写Action审计；参数检查、失败码与Secret核对与本路径共用同一份规则，取舍见ADR 0210。
+
 只读不等于无风险。正文和资源可能包含提示注入、Secret、超大内容或被替换对象；访问行为也需要和
 Invocation、Workspace、Sandbox及审计绑定。统一Trusted Action路径提供：
 
@@ -1528,7 +1535,8 @@ sequenceDiagram
 | 硬链接读取拒绝 | [`workspace/snapshot.py`](../../src/harnessix/workspace/snapshot.py) | `SecureWorkspaceReader.read_file` | 同上 | `test_hard_link_resource_is_listed_but_cannot_be_read` |
 | Root Symlink拒绝 | [`runtime.py`](../../src/harnessix/skills/runtime.py) | `SkillSource.__post_init__` | 同上 | `test_source_root_symlink_is_rejected_before_discovery` |
 | 相同摘要不同代次/目录损坏 | [`store.py`](../../src/harnessix/skills/store.py) | `save_catalog/load_catalog` | 同上 | `test_store_preserves_equal_catalog_generations_and_detects_catalog_corruption` |
-| 仅经Action Port加载 | [`actions.py`](../../src/harnessix/skills/actions.py) | `build_skill_action_definitions`、`SkillActionGateway` | 同上 | `test_skill_body_and_resource_execute_only_through_action_port` |
+| 显式宿主经Action Port加载 | [`actions.py`](../../src/harnessix/skills/actions.py) | `build_skill_action_definitions`、`SkillActionGateway` | 同上 | `test_skill_body_and_resource_execute_only_through_action_port` |
+| 模型调用走直接层、无Action记录 | [`agent_tools.py`](../../src/harnessix/skills/agent_tools.py) | `SkillAgentTools.execute_scoped` | [`test_agent_tools.py`](../../tests/skills/test_agent_tools.py) | `test_skill_calls_run_in_the_direct_tier_without_action_records` |
 | Secret Canary阻断 | 同上 | `_SkillExecutor.execute` | 同上 | `test_secret_canary_in_skill_output_is_blocked_by_action_boundary` |
 | Access Hash链损坏 | [`store.py`](../../src/harnessix/skills/store.py) | `events` | 同上 | `test_skill_store_detects_catalog_and_event_corruption` |
 | 十份JSON Schema | [`contracts.py`](../../src/harnessix/skills/contracts.py) | 十类Pydantic合同 | [`test_schemas.py`](../../tests/skills/test_schemas.py) | `test_committed_skill_schemas_match_runtime_contracts` |
@@ -1734,6 +1742,7 @@ flowchart TD
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 7 | ADR 0210 | 2026-12-07 | 模型工具移到`skills.agent_tools`，作为工具网关的直接层来源，不再经Trusted Action；`skills.actions`只留显式宿主的受管接口；结果逐字节不变 |
 | 6 | ADR 0211 | 2026-12-07 | Skill来源拒绝与读取工具相同的名称（补上`.harnessix`、`.codex`），`SKILL_SENSITIVE_NAMES`删除；含这类子目录的Skill，子目录里的文件不再被发现或读取 |
 | 4 | `6bc1757c` 增量 | 2026-11-13 | Frontmatter的YAML加载移入`frontmatter_yaml`；Python 3.15起改用纯Python的ruamel.yaml（PyYAML没有3.15的预编译包，Windows上装不上），3.14及以下不变（ADR 0161，Beta Issue #10） |
 | 1 | `e1aa95764da726d2c1e8f286e4400579ce3efae7` | 2026-09-12 | 建立Skill现行模块设计，覆盖本地来源、发现预算、Frontmatter、目录摘要、渐进加载、安全Reader、SQLite事件、Action Gateway、Secret边界、失败恢复、平台和生产差距 |
@@ -1786,3 +1795,10 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
 - 错误（`KernelError`、`AgentFailure`）、取消令牌、身份生成、用量与计费观测、公开结果保护端口原先定义在`harnessix.agent`下，
   现在定义在[`harnessix.domain`](../../src/harnessix/domain)；本包只改了导入位置，行为不变。
   见[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)。
+
+## 当前增量：Skill读取工具走工具网关的直接层（ADR 0210）
+
+- [`agent_tools`](../../src/harnessix/skills/agent_tools.py)的`build_skill_agent_tools(registry, catalog)`返回`SkillAgentTools`，它是`DirectToolSource`：内核在执行范围内直接执行，不建计划、不写Action审计，同一步的Skill调用可以并行。工具名、版本、描述、输入Schema、只读、低风险、不需审批都不变。
+- 参数检查用`trusted_actions.planning.decode_model_arguments`（凭据字段`raw_secret_rejected`、合同错误`tool_invalid_arguments`，说明同受管层规划拒绝）；读取失败按`trusted_actions.public_outcomes.public_execution_failure_code`归一，未登记的为`action_failed`；七个`skill_*`错误码的英文说明移到本模块的`_FAILURE_MESSAGES`，其余用通用说明。成功内容照旧经`SecretLeakGuard`。
+- [`actions`](../../src/harnessix/skills/actions.py)只留显式宿主的受管接口（`build_skill_action_definitions`、`SkillActionGateway`），`_SkillExecutor`直接执行完整请求，不再补齐模型参数。`SkillLoadToolInput`、`SkillResourceToolInput`移到`agent_tools`。
+- 与受管层的差异只在边界情况（ADR 0210“后果”）：工具列表里的位置、结果不带`action_id`、公开输出保护做不完时只让该次调用失败、进程中断后该轮以`interrupted`结束。回归见`tests/skills/test_agent_tools.py`与`tests/product_runtime/test_product_skill_tools.py`。

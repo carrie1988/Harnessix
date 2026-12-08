@@ -309,7 +309,7 @@ Agent Runtime                │
 - 来源、版本、内容/定义摘要与Trust Grant状态；
 - 非Bundled Hook没有精确定义授权时失败关闭；
 - Tool Schema/版本变化使授权失效；
-- Skill只作为不受信内容经渐进读取Action加载，不解释其中的权限或可执行声明；产品装配见TM-14与ADR 0125；
+- Skill只作为不受信内容渐进读取，不解释其中的权限或可执行声明；产品装配见TM-14与ADR 0125。产品的模型调用自ADR 0210起经工具网关的直接层读取启动时冻结的目录，不写Action审计，凭据字段检查、Secret核对与公开输出保护照旧；
 - Hook输入只获得Thread/Turn/Action身份及参数/结果摘要；
 - 扩展只通过受限 Context 和 Tool API；
 - 所有效果经过统一 Permission/Sandbox；

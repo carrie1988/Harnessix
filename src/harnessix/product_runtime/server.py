@@ -17,9 +17,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal
 
+from harnessix.agent.ports import DirectToolSource
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.runtime_options import RuntimeOptions
-from harnessix.agent.tool_gateway import ToolGateway
+from harnessix.agent.tool_gateway import CompositeDirectToolSource, ToolGateway
 from harnessix.agent.turn_budget_compaction import UnknownUsagePolicy
 from harnessix.app_server.artifacts import ScopedProtocolArtifactReader
 from harnessix.app_server.server import AgentProtocolServer
@@ -747,10 +748,11 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
     步骤：
     1. 收集能力报告里状态为`verified`的能力标识；有`exec_command.*`或`host_command.*`时开启
        通用执行（只有实际探测通过的能力才切换指令与工具视图，配置本身不授予权限）；
-    2. MCP工具多时改为按需加载（`_mcp_deferral`，ADR 0209）；
+    2. 确定直接层的来源（`_direct_tools`）；MCP工具多时改为按需加载（`_mcp_deferral`，ADR 0209）；
     3. 按验证通过的原生命令后端选用执行指令，装配Context与压缩策略（`_product_agent_context`），
        按需加载时Context里多一份MCP工具清单；
-    4. 构造Agent Runtime：工具视图与命令台账由启动事实决定，行为选项见`_runtime_options`。
+    4. 构造Agent Runtime：工具视图与命令台账由启动事实决定，行为选项见`_runtime_options`；
+       Artifact访问能力显式取编码工具（直接层合成多个来源时不再是编码工具本身）。
 
     Args:
         startup: 本次启动事实。
@@ -768,7 +770,8 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
     generic_execution = any(
         tool.startswith(("exec_command.", "host_command.")) for tool in verified
     )
-    deferral = _mcp_deferral(startup, resources, generic_execution)
+    direct = _direct_tools(resources)
+    deferral = _mcp_deferral(startup, resources, generic_execution, direct)
     context = _product_agent_context(
         startup,
         resources,
@@ -780,11 +783,12 @@ def _agent_runtime(startup: _ProductRuntimeStartup, resources: _ServingResources
         resources.sessions,
         resources.bundle,
         ToolGateway(
-            direct=resources.tools,
+            direct=direct,
             governed=action_owner.agent_gateway,
             deferred=deferral.tools if deferral is not None else None,
         ),
         artifacts=resources.artifacts,
+        artifact_access=resources.tools,
         public_output_protection=resources.public_scope,
         approval_responder=action_owner.approval_responder,
         async_context=context.context,
@@ -830,8 +834,26 @@ def _runtime_options(
     )
 
 
+def _direct_tools(resources: _ServingResources) -> DirectToolSource:
+    """工具网关直接层的来源：编码工具；有可用Skill时再合入两项Skill工具（ADR 0210）。
+
+    Args:
+        resources: 已打开的服务期组件，提供编码工具与Skill。
+
+    Returns:
+        没有Skill时是编码工具本身；有Skill时是编码工具在前、Skill工具在后的合成来源。
+    """
+    skills = resources.action_owner.skills
+    if skills is None:
+        return resources.tools
+    return CompositeDirectToolSource(resources.tools, skills.tools)
+
+
 def _mcp_deferral(
-    startup: _ProductRuntimeStartup, resources: _ServingResources, generic_execution: bool
+    startup: _ProductRuntimeStartup,
+    resources: _ServingResources,
+    generic_execution: bool,
+    direct: DirectToolSource,
 ) -> McpDeferral | None:
     """决定本次启动是否按需加载MCP工具（ADR 0209），启动时算一次，会话期间不变。
 
@@ -840,8 +862,9 @@ def _mcp_deferral(
 
     Args:
         startup: 本次启动事实，提供Profile链与压缩设置（换算输入上限）。
-        resources: 已打开的服务期组件，提供两层工具与MCP连接结果。
+        resources: 已打开的服务期组件，提供受管层工具与MCP连接结果。
         generic_execution: 是否已验证通用执行能力。
+        direct: 直接层的来源（`_direct_tools`），计入每步发给模型的工具数。
 
     Returns:
         按需加载的声明与清单；没有连上的MCP工具、工具不可见或没有达到门限时为None。
@@ -852,9 +875,7 @@ def _mcp_deferral(
     mcp_tools = tuple(tool for gateway in mcp.gateways for tool in gateway.definitions())
     governed = resources.action_owner.agent_gateway
     offered = (
-        len(resources.tools.definitions())
-        + (len(governed.definitions()) if governed is not None else 0)
-        + 1
+        len(direct.definitions()) + (len(governed.definitions()) if governed is not None else 0) + 1
     )
     chain = _active_profiles(startup)
     budget = product_context_budget(

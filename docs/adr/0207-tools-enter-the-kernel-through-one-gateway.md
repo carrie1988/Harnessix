@@ -1,11 +1,12 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
+version: 2
 code_revision: b3f5ccc5124c6e6f6268964bc40c4d6f59dd4ca2
 owners: [core]
 modules: [agent, tools, trusted_actions, product_runtime, smoke]
 related_adrs:
+  - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0202-kernel-facade-delegates-to-lifecycle-collaborators.md
   - docs/adr/0069-unified-coding-action-risk-route.md
   - docs/adr/0025-trusted-tool-execution-scope.md
@@ -66,7 +67,8 @@ supersedes: []
    `tool_runtime_conflict`，以及内核里旧入口的分支（含`artifact_scope_required`）。`ScopedToolRuntime`改名
    为`DirectToolSource`，方法不变。没有直接层时，内核对只读工具调用按未注册拒绝（正常情况下不可达）。
 4. Skill与MCP的只读工具仍在受管层，调用流程与Action审计不变。让宿主判定可信的扩展只读工具进入直接层
-   （不再留Action审计、可以并行）会改变审计范围，是一项产品决定，另行评审。
+   （不再留Action审计、可以并行）会改变审计范围，是一项产品决定，另行评审。Skill的两项工具已由ADR 0210
+   移到直接层（见第2版一节）；MCP工具仍在受管层。
 5. 内核内置工具（`update_plan`、`ask_user`）只改变会话自身的状态，由内核直接处理，不经网关。
 6. 本决策不改变产品行为：产品的读取一直走带执行范围的入口，现在仍是同一条路径，同样的事件、同样的故障
    注入点。`CodingToolRuntime`不变，它的`execute`仍供工具层的单元测试直接调用。
@@ -101,3 +103,11 @@ supersedes: []
 - 真实读取运行时的整Turn计时（每Turn 6个模型步骤、每步4个并行读取）在`main`与本分支交替各跑4轮，中位数
   差异在噪声范围内，见变更说明。
 - 调用点改写后逐一检查了把已经是网关的变量再包一层的情况（冒烟运行器与网关测试各一处），`mypy`对源码做同样的类型核对。
+
+## 第2版：Skill的两项读取工具移到直接层（2026-12-07）
+
+- 用户2026-12-07决定扩展只读工具也走直接层，本轮只挪Skill。ADR 0210把`skill.load`与`skill.read_resource`
+  移到直接层：产品的直接层由`agent.tool_gateway.CompositeDirectToolSource`合成编码工具与Skill工具，受管层
+  只剩补丁、命令执行与MCP。
+- 决策第2点的分层规则不变：直接层仍只接宿主可信的只读来源。多个直接层来源时工具名同样不得重复
+  （`duplicate_tool`）；合成来源不转发Artifact访问，宿主要显式传`artifact_access`。

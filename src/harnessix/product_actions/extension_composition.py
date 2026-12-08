@@ -1,6 +1,7 @@
-"""产品扩展装配：Skill（ADR 0125）与本机MCP（ADR 0127）一起接入统一Action入口。
+"""产品扩展装配：Skill（ADR 0125）与本机MCP（ADR 0127）一起打开、一起关闭。
 
-组合根只持有这一个扩展资源；没有Skill目录、也没有已信任的MCP Server时产品行为不变。
+组合根只持有这一个扩展资源；没有Skill目录、也没有已信任的MCP Server时产品行为不变。两类扩展进入
+工具网关的层不同：Skill的两项只读工具在直接层（ADR 0210），MCP工具在受管层逐次审批。
 """
 
 from __future__ import annotations
@@ -57,13 +58,12 @@ class ProductExtensions:
     mcp: ProductMcp | None = None
 
     def gateways(self) -> tuple[TrustedActionGateway, ...]:
-        """列出扩展提供给Agent的工具入口：Skill在前，随后是每个已连接MCP Server各一个。
+        """列出扩展提供给受管层的工具入口：每个已连接MCP Server各一个。
 
         Returns:
-            工具入口元组；没有任何扩展时为空元组。
+            工具入口元组；没有已连接的MCP Server时为空元组。
         """
-        skill = () if self.skills is None else (self.skills.gateway,)
-        return (*skill, *(() if self.mcp is None else self.mcp.gateways))
+        return () if self.mcp is None else self.mcp.gateways
 
 
 def product_extension_sources(
@@ -94,21 +94,22 @@ async def open_product_extensions(
     workspace_root: Path,
     sources: ProductExtensionSources,
 ) -> AsyncIterator[ProductExtensions]:
-    """打开Skill与MCP扩展，把它们的工具注册到Router，并在退出时全部关闭。
+    """打开Skill与MCP扩展，把MCP工具注册到Router，并在退出时全部关闭。
 
-    Skill发现失败或单个MCP Server连不上都不会抛出：对应扩展缺席，会话照常启动。
-    退出时先断开MCP连接（Server进程随之结束），再关闭Skill入口。
+    Skill发现失败或单个MCP Server连不上都不会抛出：对应扩展缺席，会话照常启动。Skill工具不注册到
+    Router，由调用方交给工具网关的直接层（ADR 0210）。退出时先断开MCP连接（Server进程随之结束），
+    再删除Skill快照。
 
     Args:
-        router: 接收扩展工具注册的Action Router。
-        environment: 为扩展调用提供规划Context的固定产品环境。
+        router: 接收MCP工具注册的Action Router。
+        environment: 为MCP调用提供规划Context的固定产品环境。
         workspace_root: MCP Server进程的工作目录。
         sources: `product_extension_sources`在启动前确定的来源。
 
     Yields:
         已打开的扩展，只在上下文内有效。
     """
-    with open_product_skills(router, environment, sources.skills) as skills:
+    with open_product_skills(sources.skills) as skills:
         async with open_product_mcp(
             router, environment, workspace_root, sources.mcp_servers
         ) as mcp:
