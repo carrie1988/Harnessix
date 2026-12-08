@@ -205,7 +205,7 @@ async def test_workspace_skills_are_readable_and_runnable_but_nothing_else_in_th
 ) -> None:
     """仓库Skill目录在沙箱里只读可见：能读、能运行自带脚本；不能改，`.harnessix`其余内容读不到。
 
-    0.10.0b65及以前整个`.harnessix`都不可见，Skill自带的脚本只能改到沙箱外运行（ADR 0205）。
+    0.10.0b64及以前整个`.harnessix`都不可见，Skill自带的脚本只能改到沙箱外运行（ADR 0205）。
     """
     workspace = tmp_path / "workspace"
     skill = _write_workspace_skill(workspace)
@@ -265,7 +265,7 @@ async def test_committed_workspace_skills_are_not_reported_as_changed_by_git(
 ) -> None:
     """已提交的仓库Skill在沙箱内的`git status`里不出现。
 
-    0.10.0b65及以前这些文件在沙箱里不可见，`git status`把它们显示为已删除，模型据此告诉用户
+    0.10.0b64及以前这些文件在沙箱里不可见，`git status`把它们显示为已删除，模型据此告诉用户
     Skill文件被删掉了（ADR 0205）。
     """
     if shutil.which("git") is None:
