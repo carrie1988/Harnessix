@@ -293,7 +293,28 @@ class TrustedActionGateway(Protocol):
         call: ToolCallContent,
         approval: TrustedActionApprovalRequestContent,
     ) -> TrustedActionApprovalRequestContent | None:
-        """补齐“Router已有决定、Session尚未记录”的窗口：返回带Router原决定的审批内容。
+        """读取Router是否已对这次审批作出决定；有决定时返回带原决定的审批内容，用于补齐Session。
+
+        问题背景：一次审批要写两本账。Router（Execution Plan库里的批准检查点，加上Action Audit
+        库里的Route状态）决定这个Action能不能执行；Session（Thread事件）记录审批Item，给UI与
+        Replay用。两个SQLite库不是同一个事务（ADR 0040不引入分布式事务），两次写入之间因此存在
+        崩溃窗口。正常顺序是先由`decide`写Router，再由内核以CAS把决定追加到Session。若Router已写、
+        Session未写时进程崩溃，重启后Session仍是`waiting_approval`且没有决定，而Router已经允许执行。
+
+        为什么必须补齐：若不补，用户可能再次批准，产生第二份同样能授权执行的决定；若重建审批请求，
+        则可能重复创建Action、重复执行命令。Agent侧的执行路径也要求Session里有决定，没有就以
+        `approval_missing`拒绝，所以恢复时必须先同步，之后才能继续执行。
+
+        为什么以Router为准：执行许可只存在于Router（ADR 0040：进程Action的审批记录是唯一执行许可；
+        Session里的审批Item只是受限投影，不能直接交给执行器）。执行前Router会复核计划、Workspace快照
+        与批准检查点是否仍然一致，Session里的记录无法证明这些事实。
+
+        语义：本方法只读，不产生新决定，也不改写Router。Router没有该计划的决定时返回None，调用方
+        保持等待；有决定时返回附上原决定与原决定时间的审批内容，由调用方追加到Session。决定与时间
+        都取自Router已记录的事实，因此重复调用得到同一结果。
+
+        调用时机：只有Turn处于`waiting_approval`、第一个待执行调用的审批Item尚无决定时才会调用，
+        位于恢复路径（`resume_turn`）中，正常的批准路径不走这里。调用方必须已持有该Thread的锁。
 
         Args:
             thread: 调用方在Thread锁内读取的Thread投影。
