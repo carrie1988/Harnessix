@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -200,7 +201,8 @@ async def test_unsettled_lines_stay_in_the_live_area() -> None:
         transcript = app.query_one("#transcript", RichLog)
         await wait_until(lambda: "检查项目" in _text_of(transcript))
         assert "处理中" not in _text_of(transcript)
-        console = Console(width=120, record=True)
+        # 写进内存而不是真实stdout：Windows CI的stdout是cp1252，写不了中文。
+        console = Console(file=io.StringIO(), width=120, record=True)
         console.print(app.query_one("#live", Static).content)
         assert "处理中" in console.export_text()
 
