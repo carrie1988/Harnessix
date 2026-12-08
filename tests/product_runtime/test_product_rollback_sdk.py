@@ -12,7 +12,6 @@ from uuid import UUID, uuid4
 import pytest
 
 from harnessix.delivery.store import SQLiteWorkspaceTransactionStore
-from harnessix.domain.errors import KernelError
 from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_runtime.server import run_product_stdio
 from harnessix.product_state.state_backup.operations import (
@@ -217,6 +216,7 @@ async def test_default_product_hard_exit_reconciles_without_replaying_members(
         if leaf.exists()
     }
     bundle = ProductBundle([])
+    reopened = {}
 
     async def build(*_args, **_kwargs):
         return bundle
@@ -224,32 +224,25 @@ async def test_default_product_hard_exit_reconciles_without_replaying_members(
     async def drive(server, *_streams):
         client = AgentClient(InProcessAgentTransport(server))
         await client.initialize()
-        await client.get_thread(ids["thread"])
+        reopened["turn"] = (await client.get_thread(ids["thread"])).latest_turn
         assert not bundle.requests
         await client.close()
 
     monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
     monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
+    # 逆向事务停在中途、结果说不清时，重开照常完成，那一轮以uncertain_effect中断（ADR 0212）；
+    # 0.10.0b65及以前这次启动以uncertain_effect失败，再启动一次才能打开。
+    await run_product_stdio(
+        config_path=path,
+        profile_id=None,
+        workspace=root,
+        state_directory=state,
+        input_stream=io.BytesIO(),
+        output_stream=io.BytesIO(),
+    )
     if point == "member_recorded:0":
-        with pytest.raises(KernelError) as refused:
-            await run_product_stdio(
-                config_path=path,
-                profile_id=None,
-                workspace=root,
-                state_directory=state,
-                input_stream=io.BytesIO(),
-                output_stream=io.BytesIO(),
-            )
-        assert refused.value.code == "uncertain_effect"
-    else:
-        await run_product_stdio(
-            config_path=path,
-            profile_id=None,
-            workspace=root,
-            state_directory=state,
-            input_stream=io.BytesIO(),
-            output_stream=io.BytesIO(),
-        )
+        assert reopened["turn"].status == "interrupted"
+        assert reopened["turn"].error.code == "uncertain_effect"
     with SQLiteWorkspaceTransactionStore(state / "workspace-transactions") as transactions:
         assert transactions.load(ids["original"]).state == "published"
         inverse = transactions.load(ids["inverse"])

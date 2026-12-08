@@ -63,6 +63,9 @@ _ERRORS = {
     "executor_output_invalid": "工具返回的结果无效，没有交给 Agent",
     "executor_output_limit": "工具返回的结果超过上限，没有交给 Agent",
     "executor_output_timeout": "检查工具返回的结果超时，没有交给 Agent",
+    # 只读结果超过单个工具结果的上限：只这次调用失败，Agent会缩小范围重试或说明无法读取
+    # （ADR 0213）。
+    "tool_output_too_large": "结果超过单次结果的上限，没有交给 Agent",
     "action_failed": "执行没有成功",
     # MCP执行阶段可公开的失败码（`trusted_actions.public_outcomes`的MCP一组）。这些失败的公开消息
     # 都是同一句通用说明，必须在这里逐个给出原因。
@@ -123,6 +126,9 @@ _ERRORS = {
     "skill_resource_limit": "资源文件超过 64 KiB，或这个 Skill 的资源文件超过 64 个",
     "skill_resource_invalid_utf8": "资源文件不是 UTF-8 文本",
 }
+# 其余读取Skill的失败（来源不可用、文件过大等少见情况）：写给模型的是一句英文通用说明
+# （ADR 0210第2版），界面统一显示这句中文原因并附错误码。
+_SKILL_FALLBACK = "读取 Skill 没有成功"
 # 读取、搜索与修改文件的失败说明已改为写给模型的英文（ADR 0129）；这里保留用户此前看到的原因，
 # 界面只在收到英文说明时改用它，仍是中文的说明照原样截取首句。
 _USER_REASONS = {
@@ -258,8 +264,8 @@ def tool_result_text(content: PublicToolResultContent) -> str:
     5. 错误码在`_ERRORS`里：“失败：<原因>”；`mcp_tool_error`的结果里有错误文字时附上
        “：<文字>”（截短）；
     6. 结论为`unknown`：“失败：<_UNKNOWN_EFFECT>”，不附错误码；
-    7. 其余：错误说明是英文（全ASCII）且`_USER_REASONS`有该码时用其中文原因，否则取说明的
-       首句；截短后显示为“失败：<原因>（<错误码>）”。
+    7. 其余：错误说明是英文（全ASCII）时，`_USER_REASONS`有该码用其中文原因，`skill_`开头的码用
+       `_SKILL_FALLBACK`；否则取说明的首句；截短后显示为“失败：<原因>（<错误码>）”。
 
     Args:
         content: 工具结果正文。
@@ -284,10 +290,24 @@ def tool_result_text(content: PublicToolResultContent) -> str:
         return f"失败：{known}"
     if content.outcome == "unknown":
         return f"失败：{_UNKNOWN_EFFECT}"
-    reason = _USER_REASONS.get(code)
-    if reason is None or not content.error.message.isascii():
-        reason = content.error.message.split("。", 1)[0]
-    return f"失败：{_short(reason)}（{code}）"
+    return f"失败：{_short(_fallback_reason(code, content.error.message))}（{code}）"
+
+
+def _fallback_reason(code: str, message: str) -> str:
+    """给出`tool_result_text`规则 7 的原因：英文说明换成中文原因，其余取说明的首句。
+
+    Args:
+        code: 结果的错误码，不在`_ERRORS`里。
+        message: 结果的错误说明。
+
+    Returns:
+        说明是英文（全ASCII）时：`_USER_REASONS`有该码用其中文原因，`skill_`开头的码用
+        `_SKILL_FALLBACK`；否则为说明按“。”切开的首句（未截短）。
+    """
+    reason = _USER_REASONS.get(code) or (_SKILL_FALLBACK if code.startswith("skill_") else None)
+    if reason is None or not message.isascii():
+        return message.split("。", 1)[0]
+    return reason
 
 
 def _known_reason(code: str, output: JsonValue) -> str | None:

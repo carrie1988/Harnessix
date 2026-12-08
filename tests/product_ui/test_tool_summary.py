@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from harnessix.agent.tool_result_protection import OVERSIZED_RESULT_FEEDBACK
 from harnessix.domain.errors import KernelError
 from harnessix.product_ui.tool_summary import (
     _ERRORS,
@@ -22,6 +23,7 @@ from harnessix.protocol.contracts import (
     PublicToolResultContent,
 )
 from harnessix.skills.agent_tools import _FAILURE_MESSAGES
+from harnessix.skills.agent_tools import _GENERIC_FAILURE_MESSAGE as _SKILL_GENERIC_MESSAGE
 from harnessix.skills.runtime import MAX_RESOURCES, MAX_SKILL_RESOURCE_BYTES
 from harnessix.thread.tool_rejections import rejection_result
 from harnessix.trusted_actions.agent_gateway_output import (
@@ -160,6 +162,36 @@ def test_every_skill_failure_explained_to_the_model_is_also_explained_to_the_use
     for_user = {code for code in _ERRORS if code.startswith("skill_")}
     assert for_model == for_user and len(for_model) == 7
     assert all(_FAILURE_MESSAGES[code].isascii() for code in for_model)
+
+
+@pytest.mark.parametrize("code", ["skill_source_unavailable", "skill_content_limit"])
+def test_other_skill_failures_read_as_a_chinese_reason_not_the_english_model_text(
+    code: str,
+) -> None:
+    """没有专门原因的Skill失败，模型看到英文通用说明（ADR 0210第2版），用户看到中文原因与错误码。"""
+    failed = PublicToolResultContent(
+        call_id=uuid4(),
+        outcome="failed",
+        error=PublicFailure(
+            code=code, message=_SKILL_GENERIC_MESSAGE, retryable=False, category="tool"
+        ),
+    )
+    assert tool_result_text(failed) == f"失败：读取 Skill 没有成功（{code}）"
+
+
+def test_an_oversized_read_result_says_it_was_not_given_to_the_agent() -> None:
+    """只读结果超过单次上限时只这次调用失败（ADR 0213），界面说明结果没有交给Agent。"""
+    failed = PublicToolResultContent(
+        call_id=uuid4(),
+        outcome="failed",
+        error=PublicFailure(
+            code="tool_output_too_large",
+            message=OVERSIZED_RESULT_FEEDBACK.format(limit=65536),
+            retryable=False,
+            category="tool",
+        ),
+    )
+    assert tool_result_text(failed) == "失败：结果超过单次结果的上限，没有交给 Agent"
 
 
 def test_skill_resource_limits_shown_to_the_user_match_the_runtime() -> None:

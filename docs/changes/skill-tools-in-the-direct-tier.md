@@ -124,6 +124,8 @@ flowchart LR
   执行（`agent.md`第24.4节）。对账得不出结论时结果记为`unknown`，按现行规则以`uncertain_effect`使这次启动失败；
   结果已经记入会话，再次启动即可打开，该轮停在可显式续跑的边界。“恢复结果未定时启动失败一次”是补丁与命令
   早已有的行为，本轮不改。
+  （ADR 0212起启动不再失败：恢复按运行中的同一规则以`interrupted`结束该轮，见
+  `docs/changes/startup-recovery-and-oversized-results.md`。）
 
 ## 9. 持久化与事务
 

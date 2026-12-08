@@ -1,8 +1,8 @@
 ---
 doc_type: adr
 status: reviewing
-version: 1
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 2
+code_revision: ade635f5815029878e75e614c2d6a457515de47e
 owners: [core]
 modules: [skills, agent, trusted_actions, product_actions, product_runtime]
 related_adrs:
@@ -10,10 +10,13 @@ related_adrs:
   - docs/adr/0125-skill-product-wiring.md
   - docs/adr/0074-skill-snapshot-and-hook-action-boundary.md
   - docs/adr/0174-a-protection-check-that-cannot-finish-fails-only-that-call.md
+  - docs/adr/0212-startup-recovery-ends-a-turn-with-an-unknown-result.md
+  - docs/adr/0213-an-oversized-read-result-fails-only-that-call.md
 related_tests:
   - tests/skills/test_agent_tools.py
   - tests/product_runtime/test_product_skill_tools.py
   - tests/agent/test_trusted_action_runtime.py
+  - tests/product_ui/test_tool_summary.py
 supersedes: []
 ---
 
@@ -21,6 +24,7 @@ supersedes: []
 
 - 状态：评审中
 - 日期：2026-12-07
+- 修订：第2版（2026-12-08）给Skill直接层自己的通用失败说明；后果第3、6点与验证第5点的遗留事项分别由本版、ADR 0213与ADR 0212处理，见文末
 
 ## 背景
 
@@ -72,14 +76,14 @@ supersedes: []
    自己的访问记录照旧写在进程私有的临时目录，退出时删除。会话里的调用与结果仍是持久记录。
 3. **通用失败说明。** 没有专门说明的读取失败（例如意外异常记为`executor_error`）给模型的说明仍是“Trusted
    Action未成功；详细事实请查询审计记录”，以保持逐字节相同；Skill调用已没有审计记录，这句话是否改写留待
-   另行决定。
+   另行决定。（第2版已改写，见文末。）
 4. **大小上限。** 结果大小校验不计`trusted_action`、但计`action_id`；`action_id`变为`null`后，同一份Skill
    内容离上限多出约34个字符。
 5. **公开输出保护做不完。** 受管层时整轮失败；直接层按ADR 0174只让这一次调用失败，同批调用与本轮继续。
 6. **正文超过结果上限（已有缺陷，未在本轮修复）。** Skill正文上限`MAX_SKILL_DOCUMENT_BYTES`（256 KiB）大于
    结果上限`max_output_chars`（65,536），这样的Skill在两层都使本轮以`tool_output_too_large`失败，轮次状态与
    错误码相同；只有历史里补记的那条结果不同：受管层记为成功、输出为空，直接层记为`failed`、错误码
-   `tool_output_too_large`。
+   `tool_output_too_large`。（ADR 0213起只让这一次加载失败，本轮继续。）
 7. **进程中断后的恢复。** Skill调用执行中进程退出、或Skill结果之后下一次模型请求之前进程退出时，重开后本轮
    以`interrupted`（`process_interrupted`）结束，与`read_file`相同；用户发下一条消息继续。受管层时这两种情况
    分别由网关续跑、按可续跑边界保留；但前一种在b65上有缺陷：重开时网关把停在`running`的计划交给只接受
@@ -109,4 +113,24 @@ supersedes: []
 5. **受管层恢复缺陷的修复。** 不需审批的受管调用执行中进程退出，重开续跑时`prepare_action`现在与审批后执行、
    收尾恢复相同：先把`running`或`reconciling`收敛为`unknown`，之后只对账、不重新执行（`agent.md`第24.4节的规则）。
    结果未定时照旧以`uncertain_effect`使本次启动失败，结果已记入会话，再次启动即可打开；修复前每次启动都失败。
+   （ADR 0212起这次启动不再失败，该轮以`interrupted`结束。）
    回归测试`test_runtime_reopens_after_crash_inside_a_governed_read_that_needs_no_approval`在`main`上失败。
+
+## 第2版：Skill直接层的通用失败说明（2026-12-08）
+
+- **背景。** 第1版为了让模型看到的结果逐字节不变，没有专门说明的Skill读取失败（意外异常`executor_error`、未登记的
+  错误码`action_failed`，以及来源不可用、清单变化、正文超过256 KiB等少见情况）仍给模型受管层那句“Trusted
+  Action未成功；详细事实请查询审计记录”。Skill调用已经不写审计记录，模型也没有查询审计的工具；这句话会被模型
+  原样转述给用户（0.10.0b64及以前用户就是这样看到的）。2026-12-08用户决定改写（“都按推荐”）。
+- **决策。**
+  1. [`skills.agent_tools`](../../src/harnessix/skills/agent_tools.py)新增私有的`_GENERIC_FAILURE_MESSAGE`：“The skill could
+     not be read, and nothing else was affected. Continue without it; if the task needs this skill, tell the user
+     that it could not be loaded.”，与七条专门说明同样是写给模型的英文，结构是“发生了什么；下一步怎么做”。
+  2. `trusted_actions.agent_gateway_output`的通用说明改回私有的`_GENERIC_FAILURE_MESSAGE`，只给受管层用，文字不变。
+  3. 对话区：这类失败显示“失败：读取 Skill 没有成功（<错误码>）”（`tool_summary._SKILL_FALLBACK`，`skill_`开头、没有
+     专门原因的码）；`executor_error`、`action_failed`照旧是“执行时出错”“执行没有成功”。此前显示的是写给模型那句
+     话的首句。
+- **后果。** 只有这类少见失败时模型看到的说明变了；七条专门说明、参数错误、成功结果都不变。第1版“验证”第1点的
+  逐字节对照不再适用于这一种情况。
+- **验证。** `tests/skills/test_agent_tools.py::test_unexpected_read_failures_use_the_public_code_table`（说明是新句子、
+  不含“Trusted Action”）；`tests/product_ui/test_tool_summary.py::test_other_skill_failures_read_as_a_chinese_reason_not_the_english_model_text`。

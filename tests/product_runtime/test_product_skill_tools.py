@@ -113,3 +113,70 @@ async def test_product_skill_calls_run_in_the_direct_tier_without_action_plans(
     with closing(sqlite3.connect(state / "action-audit.db")) as audit:
         plans = [payload for (payload,) in audit.execute("SELECT payload FROM action_route_plans")]
     assert not [payload for payload in plans if "skill." in payload]
+
+
+async def test_a_skill_larger_than_one_tool_result_fails_only_that_load(
+    tmp_path: Path, config: ProductConfigV2, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """正文超过单个工具结果上限的Skill：只这次加载失败，本轮照常完成（ADR 0213）。
+
+    0.10.0b65：整轮以tool_output_too_large失败，同一步里读文件的结果也没有交给模型。
+    """
+    _credentials(monkeypatch)
+    home, root, state = tmp_path / "home", tmp_path / "workspace", tmp_path / "state"
+    home.mkdir()
+    root.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    (root / "notes.txt").write_text("hello\n", "utf-8")
+    # 约10万个字符：小于Skill正文的256 KiB上限，大于单个工具结果的默认上限65536个字符。
+    _skill(root, "huge", "".join(f"rule {n:05d}: keep it simple\n" for n in range(3500)))
+    bundle = ProductBundle([])
+    step = (
+        ResponseStarted(response_id="huge"),
+        ToolCallCompleted(call_id="load", tool="skill.load", arguments={"name": "huge"}),
+        ToolCallCompleted(call_id="read", tool="read_file", arguments={"path": "notes.txt"}),
+        ResponseCompleted(finish_reason="tool_calls"),
+    )
+
+    async def build(*_args: object, **_kwargs: object) -> ProductBundle:
+        return bundle
+
+    async def drive(server: object, *_streams: object) -> None:
+        client = AgentClient(InProcessAgentTransport(server))
+        await client.initialize()
+        try:
+            thread = await client.create_thread(str(root), request_id="huge-thread")
+            bundle.steps = (step, tuple(answer("the skill is too large")))
+            await client.start_turn(thread.thread_id, "go", request_id="huge-turn")
+            await wait_turn(client, thread.thread_id, "completed")
+        finally:
+            await client.close()
+
+    monkeypatch.setattr("harnessix.product_runtime.server.build_provider_bundle", build)
+    monkeypatch.setattr("harnessix.product_runtime.server.run_stdio", drive)
+    await run_product_stdio(
+        config_path=write_config(tmp_path / "config.json", config),
+        profile_id=None,
+        workspace=root,
+        state_directory=state,
+        input_stream=io.BytesIO(),
+        output_stream=io.BytesIO(),
+    )
+
+    last = bundle.requests[-1]
+    call_ids = [
+        item.content.call_id for item in last.history if isinstance(item.content, ToolCallContent)
+    ]
+    results = {
+        item.content.call_id: item.content
+        for item in last.history
+        if isinstance(item.content, ToolResultContent)
+    }
+    load, read = (results[call_id] for call_id in call_ids)
+    assert load.outcome == "failed" and load.output is None
+    assert load.error is not None and load.error.code == "tool_output_too_large"
+    assert "tell the user that it was too large to show" in load.error.message
+    assert "rule 00001" not in last.model_dump_json()
+    assert read.outcome == "succeeded"
+    assert len(bundle.requests) == 2

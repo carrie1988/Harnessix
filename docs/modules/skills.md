@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 7
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 8
+code_revision: ade635f5815029878e75e614c2d6a457515de47e
 owners:
   - core
 modules:
@@ -11,6 +11,7 @@ modules:
   - trusted_actions
   - secrets
 related_adrs:
+  - docs/adr/0213-an-oversized-read-result-fails-only-that-call.md
   - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0211-environment-files-are-env-and-env-dot-in-every-channel.md
   - docs/adr/0206-protected-workspace-names-have-one-definition.md
@@ -1742,6 +1743,7 @@ flowchart TD
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---:|---|---|---|
+| 8 | ADR 0210第2版、ADR 0213 | 2026-12-08 | 直接层有自己的通用失败说明；正文大于结果上限的Skill只让那次加载失败，本轮继续 |
 | 7 | ADR 0210 | 2026-12-07 | 模型工具移到`skills.agent_tools`，作为工具网关的直接层来源，不再经Trusted Action；`skills.actions`只留显式宿主的受管接口；结果逐字节不变 |
 | 6 | ADR 0211 | 2026-12-07 | Skill来源拒绝与读取工具相同的名称（补上`.harnessix`、`.codex`），`SKILL_SENSITIVE_NAMES`删除；含这类子目录的Skill，子目录里的文件不再被发现或读取 |
 | 4 | `6bc1757c` 增量 | 2026-11-13 | Frontmatter的YAML加载移入`frontmatter_yaml`；Python 3.15起改用纯Python的ruamel.yaml（PyYAML没有3.15的预编译包，Windows上装不上），3.14及以下不变（ADR 0161，Beta Issue #10） |
@@ -1802,3 +1804,8 @@ custom成功正文、Secret端到端公开权限、Owner/Store内部资源及完
 - 参数检查用`trusted_actions.planning.decode_model_arguments`（凭据字段`raw_secret_rejected`、合同错误`tool_invalid_arguments`，说明同受管层规划拒绝）；读取失败按`trusted_actions.public_outcomes.public_execution_failure_code`归一，未登记的为`action_failed`；七个`skill_*`错误码的英文说明移到本模块的`_FAILURE_MESSAGES`，其余用通用说明。成功内容照旧经`SecretLeakGuard`。
 - [`actions`](../../src/harnessix/skills/actions.py)只留显式宿主的受管接口（`build_skill_action_definitions`、`SkillActionGateway`），`_SkillExecutor`直接执行完整请求，不再补齐模型参数。`SkillLoadToolInput`、`SkillResourceToolInput`移到`agent_tools`。
 - 与受管层的差异只在边界情况（ADR 0210“后果”）：工具列表里的位置、结果不带`action_id`、公开输出保护做不完时只让该次调用失败、进程中断后该轮以`interrupted`结束。回归见`tests/skills/test_agent_tools.py`与`tests/product_runtime/test_product_skill_tools.py`。
+
+## 当前增量：通用失败说明与过大的正文（ADR 0210第2版、ADR 0213）
+
+- 没有专门说明的读取失败（意外异常、未登记的错误码、来源不可用、正文超过256 KiB等）给模型的说明改为本模块私有的`_GENERIC_FAILURE_MESSAGE`（“The skill could not be read, and nothing else was affected. ...”）；此前沿用受管层那句“Trusted Action未成功；详细事实请查询审计记录”，而Skill读取不写审计记录。对话区显示“失败：读取 Skill 没有成功（<错误码>）”。
+- 正文大于单个工具结果上限（默认65,536个字符）、小于`MAX_SKILL_DOCUMENT_BYTES`的Skill：`skill.load`那一次以`tool_output_too_large`失败，说明告诉模型不用它继续并告诉用户，本轮与同一步其他调用照常继续（内核规则，ADR 0213）；此前整轮失败。

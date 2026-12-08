@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 90
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 91
+code_revision: ade635f5815029878e75e614c2d6a457515de47e
 owners:
   - core
 modules:
@@ -12,6 +12,8 @@ modules:
   - models
   - tools
 related_adrs:
+  - docs/adr/0213-an-oversized-read-result-fails-only-that-call.md
+  - docs/adr/0212-startup-recovery-ends-a-turn-with-an-unknown-result.md
   - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0209-mcp-tools-load-on-demand.md
   - docs/adr/0207-tools-enter-the-kernel-through-one-gateway.md
@@ -33,6 +35,7 @@ related_adrs:
   - docs/adr/0182-a-summary-cut-off-at-the-output-limit-is-retried-once-in-a-shorter-form.md
   - docs/adr/0180-unattended-runs-tell-the-model-their-limits-at-the-start.md
 related_tests:
+  - tests/agent/test_oversized_read_result.py
   - tests/agent/test_tool_search.py
   - tests/agent/test_tool_gateway.py
   - tests/agent/test_tool_call_groups.py
@@ -65,6 +68,17 @@ related_tests:
   - tests/agent/test_step_notices.py
 supersedes: []
 ---
+
+## 当前增量：启动恢复遇到未知结果时结束那一轮（ADR 0212）
+
+- [`TurnRecovery._recover_open_turn`](../../src/harnessix/agent/turn_recovery.py)新增规则5：Turn停在`executing_tools`、里面已有结果为`unknown`的Tool Result时（进程在记下它之后、终结之前退出），经终结器以`interrupted`（`uncertain_effect`）结束，不再执行同一步剩下的调用，也不再调用模型。规则6（原规则5）续跑Trusted Action时抛出`uncertain_effect`的同样处理，启动照常继续；其他恢复错误照旧使启动失败。此前这两种情况分别是“启动失败一次，再次打开后模型拿着未知结果续跑一步才中断”和“重开去执行同一步剩下的调用”。
+- [`runtime_recovery.result_resume_safe`](../../src/harnessix/agent/runtime_recovery.py)先查`has_unknown_result`：有未知结果的Turn不是安全的续跑边界，显式续跑以`turn_not_resumable`拒绝。`turn_finish`的修正规则2改用同一个`has_unknown_result`。
+- 用户在第一次打开时就看到会话与“已中断（操作结果无法确认）”，同一工作区的其他会话照常打开。回归见`tests/agent/test_trusted_action_runtime.py`的三个重开测试与`tests/product_runtime/test_product_rollback_sdk.py::test_default_product_hard_exit_reconciles_without_replaying_members`。
+
+## 当前增量：只读结果超过单个工具结果上限时只让那一次调用失败（ADR 0213）
+
+- [`tool_result_protection.fit_tool_result`](../../src/harnessix/agent/tool_result_protection.py)：结果超过`max_output_chars`、且调用与结果都不带效果（与ADR 0174的`_without_effects`相同）时，换成`failed`、`tool_output_too_large`、说明为`OVERSIZED_RESULT_FEEDBACK`（含本Turn上限）的结果；`ToolCallExecutor._execute_and_validate`对普通结果改用它。带效果的结果、带Artifact正文的结果的预览、以及上限小到放不下说明的情况照旧失败关闭。
+- 起因是正文大于结果上限的Skill：此前每次`skill.load`都让整轮失败（ADR 0210“后果”第6点）。回归见`tests/agent/test_oversized_read_result.py`与`tests/product_runtime/test_product_skill_tools.py`。
 
 ## 当前增量：直接层可以有多个来源，Skill读取进入直接层（ADR 0210）
 
@@ -1015,6 +1029,7 @@ Owner。只有校验通过且`active_turn_id`非空的Thread进入既有的`Turn
 | `WAITING_APPROVAL` | 预算内保持等待；过期则失败 | 高风险效果尚未获得批准 |
 | `WAITING_INPUT` | 未回答保持等待；已回答安全边界继续 | Answer与Call均已持久化 |
 | 当前Trusted Action批准/终态提交边界 | 按稳定Plan、Call与Router Checkpoint同步或核对 | 不创建第二个Action，不重放已完成效果 |
+| 已有`unknown`结果，或Trusted Action续跑记下`unknown` | 以`INTERRUPTED`（`uncertain_effect`）终结，启动继续（ADR 0212） | 不续跑剩下的调用，也不续跑模型 |
 | 普通活动调用且安全性不明 | 转`INTERRUPTED` | 宁可中断，不猜测执行结果 |
 
 ## 16. Provider中立历史、Context与Compaction
@@ -1060,7 +1075,7 @@ Snapshot。读取时按当前合同解析；`rebuild`从完整Event Log重新投
 
 ### 18.2 未知结果
 
-普通Tool结果若是`unknown`或携带不可信恢复结果，Agent Loop停止而不是继续让模型决策。当前高风险
+普通Tool结果若是`unknown`或携带不可信恢复结果，Agent Loop停止而不是继续让模型决策；重启恢复遇到带`unknown`结果的Turn同样直接终结，不续跑（ADR 0212）。当前高风险
 Patch和Process必须通过Trusted Action Gateway使用稳定Plan/Action身份恢复；原Patch/Batch端口仅保留
 兼容核对。Retry也拒绝跨越未知效果，防止用户重试造成第二次
 副作用。
@@ -1337,6 +1352,7 @@ Session已经存在完整Trusted Action Tool Result且无Pending Call时，`EXEC
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 91 | ADR 0212、ADR 0213 | 2026-12-08 | 启动恢复遇到未知结果时以`interrupted`（`uncertain_effect`）结束那一轮、不让启动失败，有未知结果的Turn不再续跑（`has_unknown_result`）；不带效果的只读结果超过单个结果上限时只让那次调用失败（`fit_tool_result`） |
 | 90 | ADR 0210 | 2026-12-07 | 新增`tool_gateway.CompositeDirectToolSource`，把多个直接层来源合成一个（重名`duplicate_tool`，不转发Artifact访问）；产品的Skill读取移到直接层；内核行为不变 |
 | 87 | ADR 0202门面与协作者 | 2026-12-05 | `AgentRuntime`按生命周期拆成协作者并成为只做委托的门面；调度状态归`RuntimeState`；十个行为开关收进冻结的`RuntimeOptions`（`enable_questions`、`enable_planning`改名为`questions_enabled`、`planning_enabled`），旧关键字不再接受；行为不变 |
 | 86 | ADR 0200删除兼容 | 2026-11-30 | 删除历史Process审批、`WAITING_ACTION`、受管副本Patch与第一版Fork快照的内核分支；文档的版本与迁移说明改为只认当前格式 |

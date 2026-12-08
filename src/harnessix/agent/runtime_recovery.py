@@ -2,7 +2,8 @@
 
 本模块回答恢复与终结路径上的几个只读判断，并提供一次审批消费的状态迁移：
 - 停在`executing_tools`的Turn能否安全续跑（`result_resume_safe`），供`AgentRuntime`的启动恢复与
-  `turn_admission.require_resumable_turn`使用；
+  `turn_admission.require_resumable_turn`使用；Turn里有没有未知结果（`has_unknown_result`），
+  续跑核对与`TurnFinisher`共用；
 - 已落盘的审批决定被消费时，Turn从`waiting_approval`迁回`executing_tools`
   （`consume_decided_approval`），供`ToolCallExecutor`的审批关口使用；
 - 进程重启时，有没有恰好在当前序号完成摘要、尚待激活的压缩记录（`recoverable_compaction`）；
@@ -41,21 +42,43 @@ type TurnStateTransition = Callable[[UUID, UUID, TurnStatus], Awaitable[Thread]]
 
 
 def result_resume_safe(turn: Turn) -> bool:
-    """仅允许已持久回答或Trusted Action终态结果继续模型循环。
+    """仅允许已持久回答或Trusted Action终态结果继续模型循环；有未知结果的Turn不再继续。
 
-    停在`executing_tools`的Turn只有在以下任一条件成立时才能安全续跑：最近一条已完成的回答对应的
-    `ask_user`调用有一条成功的Tool Result（`_has_answered_question`）；或者没有待执行调用，且已有
-    Trusted Action的终态结果（`_has_settled_trusted_action`）。两条都不成立时，Turn可能停在一个
-    写调用已开始、结果未落盘的位置，续跑会重复副作用，因此调用方不续跑：启动恢复把它以
-    `interrupted`终结，显式续跑以`turn_not_resumable`拒绝。
+    停在`executing_tools`的Turn要同时满足两点才能安全续跑：
+    1. 没有结果为`unknown`的Tool Result。运行中记下未知结果时模型循环立即停止
+       （`tool_execution._require_continuable_result`），续跑也不能让模型接着这个结果往下做；
+       进程恰好在记下未知结果之后、终结之前退出时，Turn会带着它停在这里（ADR 0212）。
+    2. 最近一条已完成的回答对应的`ask_user`调用有一条成功的Tool Result（`_has_answered_question`）；
+       或者没有待执行调用，且已有Trusted Action的终态结果（`_has_settled_trusted_action`）。
+       都不成立时，Turn可能停在一个写调用已开始、结果未落盘的位置，续跑会重复副作用。
+
+    不满足时调用方不续跑：启动恢复把它以`interrupted`终结（有未知结果时失败码为
+    `uncertain_effect`，见`turn_finish`），显式续跑以`turn_not_resumable`拒绝。
 
     Args:
         turn: 要判断的Turn投影；本函数不检查它的状态，调用方只在`executing_tools`时调用。
 
     Returns:
-        任一条件成立时为True；否则为False。
+        两点都满足时为True；否则为False。
     """
+    if has_unknown_result(turn):
+        return False
     return _has_answered_question(turn) or _has_settled_trusted_action(turn)
+
+
+def has_unknown_result(turn: Turn) -> bool:
+    """判断Turn里有没有结果为`unknown`的Tool Result；续跑核对与终结规则（`turn_finish`）共用。
+
+    Args:
+        turn: 要判断的Turn投影。
+
+    Returns:
+        至少一条Tool Result的`outcome`为`unknown`时为True；否则为False。
+    """
+    return any(
+        isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
+        for item in turn.items
+    )
 
 
 def _has_answered_question(turn: Turn) -> bool:

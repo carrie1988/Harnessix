@@ -1,13 +1,14 @@
 ---
 doc_type: module-design
 status: current
-version: 68
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 69
+code_revision: ade635f5815029878e75e614c2d6a457515de47e
 owners:
   - core
 modules:
   - trusted_actions
 related_adrs:
+  - docs/adr/0212-startup-recovery-ends-a-turn-with-an-unknown-result.md
   - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0172-key-and-certificate-files-are-writable-with-hidden-diffs.md
   - docs/adr/0170-windows-short-names-are-denied-for-model-paths.md
@@ -66,9 +67,9 @@ supersedes: []
 - 产品的`skill.load`与`skill.read_resource`走工具网关的直接层（ADR 0210），本包不再为它们建计划、写审计。为了让模型看到的结果与受管层逐字节相同，直接层与受管层共用三处规则，不各写一份：
   - [`planning.decode_model_arguments`](../../src/harnessix/trusted_actions/planning.py)：先查疑似明文凭据字段（`raw_secret_rejected`），再按输入合同解码；合同错误的说明同规划拒绝（`tool_invalid_arguments`，`invalid_argument_message(..., trusted_action=True)`）。`_normalize_invocation`与`decode_action_arguments`改为调用它与`decode_model_input`，行为不变。
   - [`public_outcomes.public_execution_failure_code`](../../src/harnessix/trusted_actions/public_outcomes.py)：按执行阶段的公开码表归一错误码，未登记的为`action_failed`；`_registered_code`与它共用`_is_registered`。
-  - [`agent_gateway_output.GENERIC_FAILURE_MESSAGE`](../../src/harnessix/trusted_actions/agent_gateway_output.py)：没有专门说明的失败给模型的通用说明，`_FAILURE_MESSAGES`只留过期计划一条。
+  - [`agent_gateway_output`](../../src/harnessix/trusted_actions/agent_gateway_output.py)的通用说明：没有专门说明的失败给模型的那一句，`_FAILURE_MESSAGES`只留过期计划一条。ADR 0210第2版起Skill直接层用自己的通用说明，这里改回私有的`_GENERIC_FAILURE_MESSAGE`，只给受管层用，文字不变。
 - [`builtin_success._skill_content_is_planned`](../../src/harnessix/trusted_actions/builtin_success.py)只比较计划参数里的目录摘要与清单摘要，`skill_name_resource_identifier`删除：模型调用不再建计划，显式宿主的计划参数本来就带完整摘要。
-- 不需审批调用的中断恢复：策略放行的调用执行中进程退出，重开续跑时[`prepare_action`](../../src/harnessix/trusted_actions/agent_gateway_support.py)拿到同一份停在`running`的计划。此前它把这份计划交给只接受终态的`_project_status`，抛出`trusted_action_not_terminal`；启动恢复的异常使启动失败，而重开时什么都没写，于是每次启动都失败（b65上Skill读取中退出即如此，实测三次重开都失败）。现在与审批后执行、`recover_action`相同：`running`与`reconciling`先经`recover_interrupted_plan`收敛为`unknown`，之后只对账、不重新执行，结果来源为`recovery`。对账得不出结论时结果记为`unknown`，按现行规则以`uncertain_effect`使这次启动失败；结果已记入会话，再次启动即可打开。回归：`tests/agent/test_trusted_action_runtime.py::test_runtime_reopens_after_crash_inside_a_governed_read_that_needs_no_approval`。
+- 不需审批调用的中断恢复：策略放行的调用执行中进程退出，重开续跑时[`prepare_action`](../../src/harnessix/trusted_actions/agent_gateway_support.py)拿到同一份停在`running`的计划。此前它把这份计划交给只接受终态的`_project_status`，抛出`trusted_action_not_terminal`；启动恢复的异常使启动失败，而重开时什么都没写，于是每次启动都失败（b65上Skill读取中退出即如此，实测三次重开都失败）。现在与审批后执行、`recover_action`相同：`running`与`reconciling`先经`recover_interrupted_plan`收敛为`unknown`，之后只对账、不重新执行，结果来源为`recovery`。对账得不出结论时结果记为`unknown`；ADR 0212起启动恢复按运行中的同一规则以`interrupted`（`uncertain_effect`）结束那一轮，启动不再失败（此前这次启动失败、再次启动才能打开）。回归：`tests/agent/test_trusted_action_runtime.py::test_runtime_reopens_after_crash_inside_a_governed_read_that_needs_no_approval`。
 
 ## 当前增量：只读写当前格式的审计库与计划（ADR 0200）
 
@@ -1725,6 +1726,7 @@ Plan修复、Artifact孤儿和Server报告持久化。实现Revision `0bc942bce8
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 69 | ADR 0210第2版、ADR 0212 | 2026-12-08 | 通用失败说明改回私有`_GENERIC_FAILURE_MESSAGE`（Skill直接层有自己的说明）；不需审批调用中断恢复的说明改为ADR 0212之后启动不再失败 |
 | 68 | ADR 0127第3版增量 | 2026-12-07 | 公开失败策略v3：MCP的`mcp_tool_error`可带Server的错误结果（`validate_mcp_error_output`、`_mcp_failure_output`、`validate_failure_summary`）；没有存档但带正文的失败经内联检查（`_skips_provider`、`_inline_output`）后交给模型，见文末“当前增量：MCP Server报错的错误结果交给模型” |
 | 67 | ADR 0210 | 2026-12-07 | 产品的Skill调用移出受管层；抽出`decode_model_arguments`、`public_execution_failure_code`、`GENERIC_FAILURE_MESSAGE`供直接层共用；`prepare_action`把停在`running`/`reconciling`的计划先收敛为`unknown`再对账，不再抛`trusted_action_not_terminal` |
 | 66 | Beta删除兼容代码（第一批）增量 | 2026-11-30 | 删除从f7566bf归档旧程序建库、再重开验证旧custom终态的旧二进制测试`test_custom_success_legacy_binary.py`（随旧版本对照测试删除）；“自定义成功正文公开权限”一节不再链接它，产品代码不变 |

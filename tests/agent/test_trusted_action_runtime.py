@@ -6,7 +6,6 @@ import pytest
 
 from harnessix.agent.runtime import AgentRuntime
 from harnessix.agent.tool_gateway import ToolGateway
-from harnessix.domain.errors import KernelError
 from harnessix.domain.models import (
     ApprovalDecision,
     ApprovalOutcome,
@@ -246,33 +245,136 @@ async def test_runtime_reopens_after_crash_inside_a_governed_read_that_needs_no_
     (route,) = audit.routes()
     assert route.state == "running"
 
+    provider = ScriptedProvider([answer("完成")])
+
     def reopen() -> AgentRuntime:
         gateway = RouterBackedAgentActionGateway(
             router, (read_descriptor(),), lambda *_: runtime_context(root)
         )
-        return AgentRuntime(
-            store, ScriptedProvider([answer("完成")]), ToolGateway(governed=gateway)
-        )
+        return AgentRuntime(store, provider, ToolGateway(governed=gateway))
 
-    # 第一次重开：续跑同一调用，Route先收敛为unknown再对账；不支持对账的只读工具交人工处理，
-    # 结果记为unknown（来源recovery），与审批后执行中断的写调用相同，启动以uncertain_effect失败。
-    with pytest.raises(KernelError) as uncertain:
-        async with reopen():
-            pass
-    assert uncertain.value.code == "uncertain_effect"
-    assert router.status(route.plan.execution.plan_id).state == "manual_intervention"
-    assert executor.calls == 1 and executor.reconciliations == 0
-    # 第二次重开：调用已有结果，Turn停在可显式续跑的边界，启动成功。
+    # 重开：续跑同一调用，Route先收敛为unknown再对账；不支持对账的只读工具交人工处理，结果记为
+    # unknown（来源recovery）。与运行中遇到未知结果相同，本轮以中断结束，启动照常完成（ADR 0212）。
     async with reopen() as runtime:
         recovered = (await runtime.store.get_thread(thread.thread_id)).turns[-1]
+        assert not provider.requests
+        follow_up = await runtime.run_turn(thread.thread_id, "继续", request_id="after")
 
     (result,) = [
         item.content for item in recovered.items if isinstance(item.content, ToolResultContent)
     ]
     assert result.call_id == call.call_id and result.outcome == "unknown"
     assert result.trusted_action is not None and result.trusted_action.origin == "recovery"
-    assert recovered.status is TurnStatus.EXECUTING_TOOLS
-    assert not pending_calls(recovered)
+    assert recovered.status is TurnStatus.INTERRUPTED
+    assert recovered.error is not None and recovered.error.code == "uncertain_effect"
+    assert router.status(route.plan.execution.plan_id).state == "manual_intervention"
+    assert executor.calls == 1 and executor.reconciliations == 0
+    assert follow_up.status is TurnStatus.COMPLETED
+    plans.close()
+    audit.close()
+
+
+async def test_runtime_opens_after_crash_inside_an_approved_write_whose_effect_stays_unknown(
+    tmp_path: Path,
+) -> None:
+    """审批后执行中进程退出、对账也说不清时：重开不失败，本轮以中断结束，不再调用模型。"""
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "file.txt").write_text("before", encoding="utf-8")
+
+    class DyingExecutor(FakeExecutor):
+        async def execute(self, _plan: object, _arguments: object) -> ActionExecutionOutcome:
+            self.calls += 1
+            raise _ProcessDied
+
+    executor = DyingExecutor(
+        ActionExecutionOutcome(kind="succeeded"),
+        reconciled=ActionExecutionOutcome(kind="unknown", error_code="host_lost"),
+    )
+    gateway, router, plans, audit = build_gateway(root, executor)
+    store = SQLiteSessionStore(tmp_path / "session.db")
+    with pytest.raises(_ProcessDied):
+        async with AgentRuntime(
+            store, ScriptedProvider([action_step()]), ToolGateway(governed=gateway)
+        ) as runtime:
+            thread = await runtime.create_thread(str(root))
+            waiting = await runtime.run_turn(thread.thread_id, "修改文件", request_id="write")
+            request = approval(waiting)
+            await runtime.reply_approval(
+                thread.thread_id,
+                waiting.turn_id,
+                request.approval_id,
+                fingerprint=request.request_fingerprint,
+                decision=ApprovalDecision(outcome=ApprovalOutcome.APPROVED, actor="reviewer"),
+            )
+            await runtime.resume_turn(thread.thread_id, waiting.turn_id)
+    assert router.status(request.plan_id).state == "running"
+
+    provider = ScriptedProvider([answer("不该被调用")])
+    async with AgentRuntime(
+        store, provider, ToolGateway(governed=build_gateway_from_existing(root, router))
+    ) as runtime:
+        recovered = (await runtime.store.get_thread(thread.thread_id)).turns[-1]
+
+    (result,) = [
+        item.content for item in recovered.items if isinstance(item.content, ToolResultContent)
+    ]
+    assert result.outcome == "unknown"
+    assert recovered.status is TurnStatus.INTERRUPTED
+    assert recovered.error is not None and recovered.error.code == "uncertain_effect"
+    assert executor.calls == 1 and executor.reconciliations == 1
+    assert not provider.requests
+    plans.close()
+    audit.close()
+
+
+async def test_runtime_does_not_continue_a_turn_that_crashed_right_after_an_unknown_result(
+    tmp_path: Path,
+) -> None:
+    """记下未知结果之后、终结之前进程退出：重开既不执行同一步剩下的调用，也不再调用模型。"""
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "file.txt").write_text("before", encoding="utf-8")
+    executor = FakeExecutor(ActionExecutionOutcome(kind="unknown", error_code="host_lost"))
+    gateway, router, plans, audit = build_gateway(root, executor, tool=read_descriptor())
+    store = SQLiteSessionStore(tmp_path / "session.db")
+    two_reads = [
+        ResponseStarted(response_id="reads"),
+        ToolCallCompleted(call_id="first", tool="workspace.read", arguments={"path": "file.txt"}),
+        ToolCallCompleted(call_id="second", tool="workspace.read", arguments={"path": "file.txt"}),
+        ResponseCompleted(finish_reason="tool_calls"),
+    ]
+
+    def die_after_result(point: str) -> None:
+        if point == "runtime.after_tool_result":
+            raise _ProcessDied
+
+    with pytest.raises(_ProcessDied):
+        async with AgentRuntime(
+            store,
+            ScriptedProvider([two_reads]),
+            ToolGateway(governed=gateway),
+            fault=die_after_result,
+        ) as runtime:
+            thread = await runtime.create_thread(str(root))
+            await runtime.run_turn(thread.thread_id, "读两次", request_id="reads")
+    crashed = (await store.get_thread(thread.thread_id)).turns[-1]
+    assert crashed.status is TurnStatus.EXECUTING_TOOLS
+    assert len(pending_calls(crashed)) == 1
     assert executor.calls == 1
+
+    provider = ScriptedProvider([answer("不该被调用")])
+    reopened_gateway = RouterBackedAgentActionGateway(
+        router, (read_descriptor(),), lambda *_: runtime_context(root)
+    )
+    async with AgentRuntime(store, provider, ToolGateway(governed=reopened_gateway)) as runtime:
+        recovered = (await runtime.store.get_thread(thread.thread_id)).turns[-1]
+
+    assert recovered.status is TurnStatus.INTERRUPTED
+    assert recovered.error is not None and recovered.error.code == "uncertain_effect"
+    assert executor.calls == 1
+    assert not provider.requests
     plans.close()
     audit.close()

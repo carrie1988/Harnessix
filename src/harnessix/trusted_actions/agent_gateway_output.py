@@ -756,10 +756,10 @@ def _check_secret_output(
     checkpoint()
 
 
-# 失败码没有专门说明时给模型的通用说明；不拼接任何执行正文。Skill直接层工具（ADR 0210）沿用同一句，
-# 挪层前后模型看到的说明逐字相同。
-GENERIC_FAILURE_MESSAGE = "Trusted Action未成功；详细事实请查询审计记录"
-# 只登记含义固定的失败码，说明是固定文字；其余失败用`GENERIC_FAILURE_MESSAGE`。
+# 失败码没有专门说明时给模型的通用说明；不拼接任何执行正文。Skill直接层工具不写审计记录，有自己的
+# 通用说明（`skills.agent_tools`，ADR 0210第2版）。
+_GENERIC_FAILURE_MESSAGE = "Trusted Action未成功；详细事实请查询审计记录"
+# 只登记含义固定的失败码，说明是固定文字；其余失败用`_GENERIC_FAILURE_MESSAGE`。
 # 第一项由内核自身产生。
 # Skill的失败说明随Skill工具挪到直接层（`skills.agent_tools`，ADR 0210）。
 _FAILURE_MESSAGES = {
@@ -809,7 +809,7 @@ def build_result(
         code = outcome.error_code or "trusted_action_failed"
         error = AgentFailure(
             code=code,
-            message=_FAILURE_MESSAGES.get(code, GENERIC_FAILURE_MESSAGE),
+            message=_FAILURE_MESSAGES.get(code, _GENERIC_FAILURE_MESSAGE),
         )
     effect = TrustedActionEffect(
         plan_id=route.plan.execution.plan_id,

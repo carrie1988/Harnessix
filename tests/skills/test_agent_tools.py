@@ -52,7 +52,6 @@ from harnessix.thread.approvals import tool_fingerprint
 from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import ToolCallContent, ToolResultContent, TurnStatus
 from harnessix.tools.argument_feedback import invalid_argument_message
-from harnessix.trusted_actions.agent_gateway_output import GENERIC_FAILURE_MESSAGE
 from tests.agent.helpers import answer
 
 
@@ -290,7 +289,11 @@ async def test_argument_errors_read_like_trusted_action_planning_rejections(
 async def test_unexpected_read_failures_use_the_public_code_table(
     tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """读取中的意外异常与未登记的错误码按Skill来源族的公开码表收敛，不公开内部说明。"""
+    """读取中的意外异常与未登记的错误码按Skill来源族的公开码表收敛，不公开内部说明。
+
+    说明是Skill自己的通用说明（ADR 0210第2版）；0.10.0b65及以前是受管层那句“Trusted Action未成功；
+    详细事实请查询审计记录”，而Skill读取不写审计记录。
+    """
     root = tmp_path / "skills"
     write_skill(root, "boom", name="boom", body="body")
     write_skill(root, "odd", name="odd", body="body")
@@ -312,7 +315,9 @@ async def test_unexpected_read_failures_use_the_public_code_table(
         assert error_of(odd) == "action_failed"
         for result in (boom, odd):
             assert result.error is not None
-            assert result.error.message == GENERIC_FAILURE_MESSAGE
+            assert result.error.message.startswith("The skill could not be read")
+            assert "Continue without it" in result.error.message
+            assert "Trusted Action" not in result.error.message
             assert "detail" not in result.model_dump_json()
 
 

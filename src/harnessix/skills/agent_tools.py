@@ -27,7 +27,6 @@ from harnessix.skills.contracts import SkillCatalogSnapshot, SkillLoadInput, Ski
 from harnessix.skills.runtime import SkillRegistry
 from harnessix.thread.execution_scope import ToolExecutionScope
 from harnessix.thread.models import ToolCallContent, ToolResultContent
-from harnessix.trusted_actions.agent_gateway_output import GENERIC_FAILURE_MESSAGE
 from harnessix.trusted_actions.planning import decode_model_arguments, decode_model_input
 from harnessix.trusted_actions.public_errors import execute_exception_outcome
 from harnessix.trusted_actions.public_outcomes import public_execution_failure_code
@@ -40,7 +39,7 @@ SKILL_AGENT_TOOL_VERSION = "1"
 _ARGUMENT_FAILURES = frozenset({"raw_secret_rejected", "tool_invalid_arguments"})
 
 # 读取失败时写给模型的说明，结构为“发现了什么；下一步怎么做”（ADR 0129的写法，与Skill清单的英文
-# 导言一致）。没有登记的失败码用受管层的通用说明`GENERIC_FAILURE_MESSAGE`。用户界面不显示这些英文，
+# 导言一致）。没有登记的失败码用`_GENERIC_FAILURE_MESSAGE`。用户界面不显示这些英文，
 # 按错误码另有中文原因（`product_ui/tool_summary._ERRORS`）。
 # 说明会留在对话历史里，重新启动后继续这段对话的模型也会读到，而它看不出Harnessix已经重启过。
 # 所以说明只讲“重启之前”的情况，不写“不要重试”这类无条件的禁止：2026-12-06的Windows复测里，
@@ -80,6 +79,13 @@ _FAILURE_MESSAGES = {
         "The resource file is not UTF-8 text, so it cannot be read with skill.read_resource."
     ),
 }
+# 没有专门说明的失败（意外异常、未登记的错误码，以及来源不可用、文件过大等少见情况）给模型的通用说明
+# （ADR 0210第2版）。0.10.0b65及以前沿用受管层那句“Trusted Action未成功；详细事实请查询审计记录”，
+# 而Skill读取不写审计记录，模型也没有查询审计的工具。
+_GENERIC_FAILURE_MESSAGE = (
+    "The skill could not be read, and nothing else was affected. Continue without it; if the "
+    "task needs this skill, tell the user that it could not be loaded."
+)
 
 
 class SkillLoadToolInput(ExecutionContract):
@@ -280,7 +286,7 @@ class SkillAgentTools:
 
         失败码：`KernelError`取它的错误码，其他异常按只读执行异常归类（如`executor_error`）；再按
         Skill来源族的公开码表收敛，未登记的为`action_failed`。说明取`_FAILURE_MESSAGES`，没有登记的
-        用`GENERIC_FAILURE_MESSAGE`。
+        用`_GENERIC_FAILURE_MESSAGE`。
 
         Args:
             call: 这次调用。
@@ -305,7 +311,7 @@ class SkillAgentTools:
                 call_id=call.call_id,
                 outcome="failed",
                 error=AgentFailure(
-                    code=code, message=_FAILURE_MESSAGES.get(code, GENERIC_FAILURE_MESSAGE)
+                    code=code, message=_FAILURE_MESSAGES.get(code, _GENERIC_FAILURE_MESSAGE)
                 ),
             )
         return ToolResultContent(call_id=call.call_id, outcome="succeeded", output=output)

@@ -26,7 +26,7 @@ from typing import Literal
 from uuid import UUID
 
 from harnessix.agent.kernel_services import KernelServices
-from harnessix.agent.runtime_recovery import recover_pending_effects
+from harnessix.agent.runtime_recovery import has_unknown_result, recover_pending_effects
 from harnessix.context.compaction_ledger_contracts import (
     COMPACTION_OPEN,
     CompactionAttemptFinished,
@@ -99,11 +99,7 @@ def _resolve_terminal_state(
         status = TurnStatus.CANCELLED
         error = AgentFailure(code="cancelled", message="取消已生效")
     # 规则2：已有未知结果，或有写调用的结果核对不出来，则不能证明效果已安全停止，按中断结束。
-    has_unknown_result = any(
-        isinstance(item.content, ToolResultContent) and item.content.outcome == "unknown"
-        for item in turn.items
-    )
-    if has_unknown_result or any(
+    if has_unknown_result(turn) or any(
         call.effect_class != EffectClass.READ_ONLY
         and (
             call.call_id not in recovered_results

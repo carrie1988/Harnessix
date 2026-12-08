@@ -25,7 +25,11 @@ from harnessix.agent.runtime_configuration import ensure_approval_runtime
 from harnessix.agent.runtime_recovery import consume_decided_approval
 from harnessix.agent.session_baseline import MARKED_GIT_TOOLS, mark_pre_existing, recorded_baseline
 from harnessix.agent.tool_catalog import ToolCatalog
-from harnessix.agent.tool_result_protection import protect_tool_result, validate_tool_result
+from harnessix.agent.tool_result_protection import (
+    fit_tool_result,
+    protect_tool_result,
+    validate_tool_result,
+)
 from harnessix.agent.tool_search import TOOL_SEARCH_TOOL
 from harnessix.agent.trusted_action_runtime import (
     TrustedActionSessionRuntime,
@@ -848,12 +852,13 @@ class ToolCallExecutor:
             max_output_chars: 单个工具结果的上限，单位是 Unicode 字符数。
 
         Returns:
-            已校验的结果；带 Artifact 正文时是替换了内部结果的`ArtifactToolResult`副本。
+            已校验的结果；带 Artifact 正文时是替换了内部结果的`ArtifactToolResult`副本。不带效果的
+            只读普通结果超过`max_output_chars`时是替代的失败结果（`fit_tool_result`，ADR 0213）。
 
         Raises:
             KernelError: `artifact_not_enabled`；`artifact_store_mismatch`，Artifact载荷的发布器
-                不是本Runtime的发布器；结果不符合契约或超过`max_output_chars`；执行失败
-                （见`_execute_tool`）。
+                不是本Runtime的发布器；结果不符合契约，或带效果的结果、Artifact结果的预览超过
+                `max_output_chars`；执行失败（见`_execute_tool`）。
             TurnCancelled: 执行期间Turn被取消。
         """
         with self._services.telemetry.operation(
@@ -876,7 +881,8 @@ class ToolCallExecutor:
             if self._services.session_baseline is not None and call.tool in MARKED_GIT_TOOLS:
                 baseline = recorded_baseline(await self._services.store.get_thread(thread_id))
                 result = mark_pre_existing(call.tool, result, baseline, max_chars=max_output_chars)
-            result = validate_tool_result(result, call, max_output_chars)
+            # 不带效果的只读结果超过上限时只让这次调用失败（ADR 0213）。
+            result = fit_tool_result(result, call, max_output_chars)
             operation.finish(result.outcome, result.error)
             return result
 

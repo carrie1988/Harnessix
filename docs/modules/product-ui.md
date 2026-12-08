@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 91
-code_revision: ef091fc009605d89098764040fd24395604097c8
+version: 92
+code_revision: ade635f5815029878e75e614c2d6a457515de47e
 owners:
   - product
 modules:
@@ -10,6 +10,7 @@ modules:
   - sdk
   - protocol
 related_adrs:
+  - docs/adr/0213-an-oversized-read-result-fails-only-that-call.md
   - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
   - docs/adr/0210-skill-tools-run-in-the-direct-tier.md
   - docs/adr/0209-mcp-tools-load-on-demand.md
@@ -80,7 +81,8 @@ supersedes: []
 ## 当前增量：读取Skill失败时说明原因
 
 - [`tool_summary._ERRORS`](../../src/harnessix/product_ui/tool_summary.py)新增七个Skill错误码：`skill_not_found`、`skill_name_conflict`、`skill_content_changed`、`skill_resource_not_found`、`skill_resource_path_denied`、`skill_resource_limit`、`skill_resource_invalid_utf8`。对话区显示“失败：没有这个名称的 Skill”这类原因。0.10.0b64及以前，Skill工具的失败结果只带错误码与通用说明，对话区显示“失败：Trusted Action未成功；详细事实请查询审计记录（skill_not_found）”。
-- 其余Skill错误码仍按既有规则显示说明的首句加错误码。回归见`tests/product_ui/test_tool_summary.py`。
+- 其余Skill错误码（`skill_`开头、不在`_ERRORS`里）在说明是英文时显示“失败：读取 Skill 没有成功（<错误码>）”（`_SKILL_FALLBACK`，ADR 0210第2版）；此前显示写给模型那句话的首句。回归见`tests/product_ui/test_tool_summary.py`。
+- `tool_output_too_large`：不带效果的只读结果超过单个结果上限，只这次调用失败（ADR 0213），显示“失败：结果超过单次结果的上限，没有交给 Agent”。
 - ADR 0210之后给模型的英文说明在`skills.agent_tools._FAILURE_MESSAGES`（原在`trusted_actions.agent_gateway_output`），`tool_summary`的注释与测试随之更新，对话区显示不变。
 - 给模型的工具结果随后改为每个码一条固定的英文说明（见[Trusted Actions模块设计](trusted-actions.md)）；对话区仍按错误码显示上面的中文原因，不显示英文说明。
 
@@ -1417,6 +1419,7 @@ CLI只传递CAS前提，不读取或覆盖活动数据库；最终原子性由Se
 
 | 文档版本 | 代码版本 | 日期 | 变更摘要 |
 |---|---|---|---|
+| 92 | ADR 0210第2版、ADR 0213 | 2026-12-08 | `tool_summary`：没有专门原因的Skill失败显示“读取 Skill 没有成功”，新增`tool_output_too_large`的中文原因 |
 | 91 | ADR 0127第3版增量 | 2026-12-07 | MCP Server报错显示错误文字、报错后原样重试要再经批准（`forget_failed_calls`）；握手的`skipped_mcp_tools`显示在状态栏与F1（`mcp_tools_skipped`）；`mcp list`加会话提示 |
 | 90 | ADR 0210 | 2026-12-07 | Skill错误码的英文说明移到`skills.agent_tools`，`tool_summary`注释与测试改指新位置，显示不变 |
 | 89 | ADR 0209增量 | 2026-12-07 | 对话记录把`tool_search`写成“加载工具”“查找可加载的工具”，结果写已加载的工具（补记：当时只改了版本号） |
