@@ -167,7 +167,9 @@ jobs:
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
+      # 前面的检查失败时也要得到功能测试的结果：macOS 机器经常要排队很久。
       - run: uv run pytest -n auto --durations=20 --ignore=tests/governance
+        if: ${{ !cancelled() }}
 
   windows-trusted-execution:
     # Windows 上的全部功能测试。Windows 没有本机沙箱，与沙箱有关的用例自动跳过。
