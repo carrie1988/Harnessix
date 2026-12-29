@@ -17,6 +17,7 @@ from harnessix.exec_cli import (
     approval_policy,
     exec_main,
 )
+from harnessix.product_config.native_shells import NATIVE_EXIT_NOTE
 from harnessix.product_state.owner import product_state_owner
 from harnessix.product_ui.verification import verification_summary as _verification
 from harnessix.protocol.contracts import PublicApprovalRequestContent, PublicItem
@@ -248,8 +249,9 @@ def _call(call_id, tool, arguments=None):
     )
 
 
-def _result(call_id, outcome):
-    return _item({"kind": "tool_result", "call_id": call_id, "outcome": outcome})
+def _result(call_id, outcome, output=None):
+    result = {"kind": "tool_result", "call_id": call_id, "outcome": outcome}
+    return _item(result if output is None else {**result, "output": output})
 
 
 def test_verification_counts_only_checks_after_the_last_successful_edit():
@@ -286,6 +288,34 @@ def test_verification_counts_only_checks_after_the_last_successful_edit():
         _result(check, "failed"),
     ]
     assert _verification(failing)["status"] == "failed_after_last_edit"
+
+
+def test_a_check_whose_last_native_program_failed_is_not_a_pass():
+    """PowerShell 中测试失败后再输出一行，整条命令的退出码是 0，仍然算作没有通过。"""
+    patch, check, again = uuid4(), uuid4(), uuid4()
+    command = "python -m pytest; Write-Host done"
+    failing = [
+        _call(patch, "edit_file"),
+        _result(patch, "succeeded"),
+        _call(check, "execute", {"command": command}),
+        _result(check, "succeeded", {"returncode": 0, "output": f"1 failed\n{NATIVE_EXIT_NOTE}1"}),
+    ]
+    summary = _verification(failing)
+    assert _status(summary) == {
+        "status": "failed_after_last_edit",
+        "last_check": command,
+        "failed_check": command,
+        "last_native_returncode": 1,
+    }
+    assert summary["commands_after_last_edit"] == [
+        {"command": command, "passed": False, "counted_as_check": True, "native_returncode": 1}
+    ]
+    passed = [
+        *failing,
+        _call(again, "execute", {"command": command}),
+        _result(again, "succeeded", {"returncode": 0, "output": "1 passed"}),
+    ]
+    assert _verification(passed)["status"] == "passed_after_last_edit"
 
 
 def _items(*items: PublicItem) -> dict[object, PublicItem]:

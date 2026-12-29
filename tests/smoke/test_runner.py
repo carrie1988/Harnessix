@@ -11,6 +11,7 @@ from harnessix.host.engine import BoundModel
 from harnessix.smoke.contracts import Scenario, SmokeConfig, SmokeReport
 from harnessix.smoke.runner import TEXT_MARKER, run_smoke
 
+pytestmark = pytest.mark.embedded_database
 SECRET = "fixture-SECRET-CANARY"
 _MARKER = r"HARNESSIX_[0-9a-f]{32}"
 

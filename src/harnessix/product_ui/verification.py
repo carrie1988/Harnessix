@@ -10,16 +10,20 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from harnessix.product_config.native_shells import NATIVE_EXIT_NOTE
 from harnessix.product_ui.read_only_commands import is_read_only_command
 from harnessix.protocol.contracts import PublicItem, PublicToolCallContent, PublicToolResultContent
 from harnessix.protocol.tool_names import COMMANDS, EDITS
 
 # 摘要列出的命令条数上限：只保留最近的这些条，其余计入commands_omitted。
 MAX_LISTED_COMMANDS = 50
+# PowerShell 命令本身成功、其中最后一个原生程序失败时，输出末尾的说明。
+_NATIVE_EXIT = re.compile(re.escape(NATIVE_EXIT_NOTE) + r"(-?\d+)")
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,23 +34,26 @@ class _Check:
         command: 命令；内容相同的视为同一条检查。
         passed: 是否成功，没有结果时为 False。
         counted: 是否算作检查；只读取或搜索内容的命令不算。
+        native: 命令本身成功，但其中最后一个原生程序失败时它的退出码；没有时为 None。
     """
 
     command: str
     passed: bool
     counted: bool
+    native: int | None = None
 
     def listed(self) -> dict[str, Any]:
         """生成摘要中的一项。
 
         Returns:
-            命令、是否通过，以及是否算作检查。
+            命令、是否通过、是否算作检查，以及原生程序的退出码（有时才有）。
         """
-        return {
+        listed = {
             "command": self.command,
             "passed": self.passed,
             "counted_as_check": self.counted,
         }
+        return listed if self.native is None else {**listed, "native_returncode": self.native}
 
 
 def verification_summary(items: Sequence[PublicItem]) -> dict[str, Any]:
@@ -164,7 +171,8 @@ def _check_conclusion(checks: dict[str, _Check]) -> dict[str, Any]:
         checks: 每条算数检查命令最近一次的结果，按最近运行排序，不为空。
 
     Returns:
-        要合并进摘要的键：`status`、`last_check`，失败时另有`failed_check`。
+        要合并进摘要的键：`status`、`last_check`，失败时另有`failed_check`，以及原生程序失败时的
+        `last_native_returncode`。
     """
     conclusion: dict[str, Any] = {
         "status": "passed_after_last_edit",
@@ -173,6 +181,8 @@ def _check_conclusion(checks: dict[str, _Check]) -> dict[str, Any]:
     failed = [check for check in checks.values() if not check.passed]
     if failed:
         conclusion.update(status="failed_after_last_edit", failed_check=failed[-1].command)
+        if failed[-1].native is not None:
+            conclusion["last_native_returncode"] = failed[-1].native
     return conclusion
 
 
@@ -189,8 +199,24 @@ def _check(call: PublicToolCallContent, result: PublicToolResultContent | None) 
     # 固定的检查没有命令，用配置的名称代替。
     given = call.arguments.get("command") or call.arguments.get("profile")
     command = str(given or call.tool)
-    passed = result is not None and result.outcome == "succeeded"
-    return _Check(command, passed, counted=not is_read_only_command(command))
+    native = _native_exit_code(result)
+    passed = result is not None and result.outcome == "succeeded" and native is None
+    return _Check(command, passed, not is_read_only_command(command), native)
+
+
+def _native_exit_code(result: PublicToolResultContent | None) -> int | None:
+    """取出输出中注明的原生程序退出码。
+
+    Args:
+        result: 命令的结果；None 表示还没有。
+
+    Returns:
+        退出码；没有注明时为 None。
+    """
+    output = result.output if result else None
+    text = output.get("output") if isinstance(output, dict) else None
+    found = _NATIVE_EXIT.findall(text) if isinstance(text, str) else []
+    return int(found[-1]) if found else None
 
 
 def unverified_notice(items: Sequence[PublicItem]) -> str | None:

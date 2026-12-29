@@ -42,6 +42,7 @@ from harnessix.sdk import AgentClient, InProcessAgentTransport
 from tests.helpers import wait_for_turn_status
 from tests.product_config.conftest import write_config
 
+pytestmark = pytest.mark.embedded_database
 # 告诉 dcode 的长度乘以它的压缩比例，就是实际压缩的位置。
 _DCODE_COMPACTS_AT = 0.85
 # 一个真实的 MCP 服务，把收到的凭据写进结果。

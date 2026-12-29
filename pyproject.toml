@@ -31,6 +31,8 @@ dependencies = [
     "agentweft[runtime,agents,coding]",
     # 本机数据库：随包自带 PostgreSQL 可执行文件，用户不需要另外安装。
     "pixeltable-pgserver==0.7.2",
+    # Windows 上结束超时命令启动的全部进程；数据库包也依赖它。
+    "psutil>=7,<8",
     # 配置、协议与持久化合同的校验，以及 `spec/` 下 JSON Schema 的生成。
     "pydantic>=2.14,<3",
     # `harnessix code` 的终端界面。
@@ -48,7 +50,7 @@ dev = [
     "pytest>=8.4,<9",
     # 运行 `async def` 测试（见 `[tool.pytest.ini_options]` 的 `asyncio_mode`）。
     "pytest-asyncio>=1.1,<2",
-    # `pytest -n` 多进程并行；CI 把它与 `tests/conftest.py` 提供的 `--shard` 分片一起使用。
+    # `pytest -n` 多进程并行。
     "pytest-xdist>=3.8,<4",
     # 文档门禁与治理测试解析 YAML。
     "pyyaml>=6,<7",
@@ -56,6 +58,7 @@ dev = [
     # mypy 严格模式检查时使用的第三方类型存根。
     "types-PyYAML>=6,<7",
     "types-jsonschema>=4.26,<5",
+    "types-psutil>=7,<8",
 ]
 
 # 安装后生成的命令行入口：`harnessix` 命令调用 `harnessix.cli:main`。

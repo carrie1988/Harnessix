@@ -1,15 +1,22 @@
 """用真实的数据库、引擎与 dcode 执行对话，只有模型是写好的。"""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
-from agentweft.testing.fixtures import dsn, postgres
+from agentweft.testing.fixtures import dsn
 from agentweft.testing.models import ScriptedModel
 
 from tests.host.sessions import Session, open_session
+
+if os.name == "nt":
+    # 框架的测试数据库使用套接字，不能在 Windows 上运行。
+    from tests.host.windows import postgres
+else:
+    from agentweft.testing.fixtures import postgres
 
 __all__ = ["dsn", "postgres"]
 

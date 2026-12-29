@@ -15,7 +15,7 @@ from pydantic import AwareDatetime
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel, utc_now
-from harnessix.host.postgres import EmbeddedPostgres
+from harnessix.host.postgres import workspace_postgres
 from harnessix.product_config.private_json import write_private_json
 from harnessix.product_state.backup import STATE, Deadline, copy_state, verify_backup
 from harnessix.product_state.owner import owner_lock_path, pending_restore_path, state_lock
@@ -121,7 +121,7 @@ def restore_state(
         shutil.rmtree(places.candidate, ignore_errors=True)
         copy_state(backup / STATE, places.candidate, deadline)
         had_state = root.exists()
-        EmbeddedPostgres(root).stop()
+        workspace_postgres(root).stop()
         plan = RestorePlan(restore_id=restore_id, backup_id=manifest.backup_id, had_state=had_state)
         write_private_json(pending_restore_path(root), plan.model_dump(mode="json"))
         return _settle(places, plan)

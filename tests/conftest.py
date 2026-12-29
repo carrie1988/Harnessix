@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import functools
-import json
+import asyncio
 import os
 import re
-import subprocess
 import tempfile
-import zlib
 from pathlib import Path
 
 # 测试不能读写真实的用户目录。dcode 在导入时确定数据的位置，因此必须最先设置。目录名要短：
@@ -28,69 +25,18 @@ _UUID_TEXT = re.compile(
 
 _MAX_ID_CHARS = 200
 
+if os.name == "nt":
+    # 评测在 Linux 容器中运行，这些工具只用于 Linux 与 macOS。
+    collect_ignore = ["evalkit", "integrations"]
 
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--shard",
-        default=None,
-        metavar="I/N",
-        help="只运行第I片（共N片）；按测试文件稳定划分，CI用它把全量测试拆成并行任务",
-    )
-
-
-_SHARD_WEIGHTS = Path(__file__).with_name("shard_weights.json")
+    def pytest_asyncio_loop_factories(item: pytest.Item) -> dict[str, object]:
+        """与产品一致：使用数据库的一方用 Selector 循环，启动服务进程的一方用默认循环。"""
+        hosting = "postgres" in item.fixturenames or item.get_closest_marker("embedded_database")
+        return {"loop": asyncio.SelectorEventLoop if hosting else asyncio.new_event_loop}
 
 
-@functools.cache
-def _heavy_file_shards(total: int) -> dict[str, int]:
-    """耗时已知的文件按“从重到轻、放进当前最轻的一片”分配，各片总耗时接近。"""
-
-    weights: dict[str, float] = json.loads(_SHARD_WEIGHTS.read_text(encoding="utf-8"))["files"]
-    load = [0.0] * total
-    assigned: dict[str, int] = {}
-    for name, seconds in sorted(weights.items(), key=lambda item: (-item[1], item[0])):
-        lightest = load.index(min(load))
-        load[lightest] += seconds
-        assigned[name] = lightest + 1
-    return assigned
-
-
-def shard_of(test_file: str, total: int) -> int:
-    """测试文件所属的分片（从1起）。只依赖文件路径与仓库内的耗时表，各进程、各平台结果相同。
-
-    耗时表（shard_weights.json，由scripts/shard_weights.py从CI日志生成）只列慢文件；
-    其余文件很轻，按路径的CRC32均匀分散。表里没有的新文件不需要登记。
-    """
-
-    name = test_file.replace("\\", "/")
-    heavy = _heavy_file_shards(total).get(name)
-    return heavy if heavy is not None else zlib.crc32(name.encode("utf-8")) % total + 1
-
-
-def _requested_shard(config: pytest.Config) -> tuple[int, int] | None:
-    value = config.getoption("--shard")
-    if value is None:
-        return None
-    match = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", value)
-    if match is None or int(match[1]) > int(match[2]):
-        raise pytest.UsageError("--shard 的写法是 I/N，且 1 <= I <= N，例如 2/3")
-    return int(match[1]), int(match[2])
-
-
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """按文件分片：同一文件的用例留在同一片，模块级夹具与文件内顺序不受影响。"""
-
-    shard = _requested_shard(config)
-    if shard is None:
-        return
-    index, total = shard
-    kept: list[pytest.Item] = []
-    dropped: list[pytest.Item] = []
-    for item in items:
-        mine = shard_of(item.nodeid.split("::", 1)[0], total) == index
-        (kept if mine else dropped).append(item)
-    config.hook.pytest_deselected(items=dropped)
-    items[:] = kept
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "embedded_database: 测试进程自己启动产品的数据库")
 
 
 def pytest_make_parametrize_id(config: pytest.Config, val: object, argname: str) -> str | None:
@@ -107,35 +53,3 @@ def pytest_make_parametrize_id(config: pytest.Config, val: object, argname: str)
     if isinstance(val, str | bytes) and len(val) > _MAX_ID_CHARS:
         return f"{argname}-{len(val)}-{'bytes' if isinstance(val, bytes) else 'chars'}"
     return None
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _private_windows_tmp(tmp_path_factory: pytest.TempPathFactory) -> None:
-    """Windows上把测试临时目录收紧为仅当前用户与SYSTEM可访问，并向下继承。
-
-    POSIX上pytest的临时目录本来就是0700；Windows上它继承父目录的权限（含Administrators等），
-    而产品只接受“当前用户+SYSTEM”的状态目录，且从不改写已有目录的权限，
-    用例里普通mkdir出来的状态目录会被全部拒绝。
-    """
-
-    if os.name == "nt":
-        _restrict_to_user_and_system(tmp_path_factory.getbasetemp())
-
-
-def _restrict_to_user_and_system(directory: Path) -> None:
-    listing = subprocess.run(
-        ["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True
-    )
-    user_sid = listing.stdout.strip().rsplit(",", 1)[-1].strip('"')
-    subprocess.run(
-        [
-            "icacls",
-            str(directory),
-            "/inheritance:r",
-            "/grant:r",
-            f"*{user_sid}:(OI)(CI)F",
-            "*S-1-5-18:(OI)(CI)F",
-        ],
-        capture_output=True,
-        check=True,
-    )

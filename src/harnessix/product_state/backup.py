@@ -17,7 +17,7 @@ from pydantic import AwareDatetime, Field, ValidationError
 
 from harnessix.domain.errors import KernelError
 from harnessix.domain.models import ContractModel, utc_now
-from harnessix.host.postgres import EmbeddedPostgres
+from harnessix.host.postgres import workspace_postgres
 from harnessix.product_config.private_json import write_private_json
 from harnessix.product_state.owner import owner_lock_path, product_state_owner
 from harnessix.product_state.version import require_current_state
@@ -107,7 +107,7 @@ def backup_state(state: Path, destination: Path, deadline: Deadline) -> BackupMa
     with product_state_owner(state) as root:
         require_current_state(root)
         _require_separate(target, root)
-        EmbeddedPostgres(root).stop()
+        workspace_postgres(root).stop()
         with tempfile.TemporaryDirectory(prefix=".harnessix-backup-", dir=target.parent) as name:
             draft = Path(name) / "backup"
             draft.mkdir(mode=0o700)

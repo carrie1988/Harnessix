@@ -1,5 +1,6 @@
 """本机执行环境：文件与命令都使用 deepagents 的实现，这里只限定能读写什么、命令在哪里执行。"""
 
+import os
 import shlex
 from collections.abc import Sequence
 from pathlib import Path
@@ -16,6 +17,7 @@ from deepagents.backends.protocol import (
     WriteResult,
 )
 
+from harnessix.coding.powershell import Script
 from harnessix.sandbox.confinement import (
     SANDBOX_RETRIES,
     Boundary,
@@ -26,6 +28,8 @@ from harnessix.sandbox.confinement import (
 
 # 命令由 bash 解释；管道中任何一段失败，整条命令都算失败。
 SHELL = ("/bin/bash", "-o", "pipefail", "-c")
+# deepagents 表示超时的退出码。
+_TIMED_OUT = 124
 
 
 class Machine(LocalShellBackend):
@@ -101,6 +105,8 @@ class Machine(LocalShellBackend):
         Returns:
             输出与退出码。
         """
+        if os.name == "nt":
+            return self._powershell(command, **options)
         confined = shlex.join(self.wrap([*self._shell, command]))
         done = super()._execute(confined, **options)
         for _ in range(SANDBOX_RETRIES):
@@ -108,6 +114,26 @@ class Machine(LocalShellBackend):
                 break
             done = super()._execute(confined, **options)
         return done
+
+    def _powershell(self, command: str, **options: Any) -> ExecuteResponse:
+        """用 PowerShell 执行命令，超时或取消时结束它启动的全部进程。
+
+        Args:
+            command: 命令。
+            options: 见上游。
+
+        Returns:
+            输出与退出码。
+        """
+        script = Script(self._shell, command, self.boundary.private / "tmp")
+        done: ExecuteResponse | None = None
+        try:
+            done = super()._execute(script.line, **options)
+            return done
+        finally:
+            if done is None or done.exit_code == _TIMED_OUT:
+                script.stop()
+            script.discard()
 
     def _resolve_path(self, key: str) -> Path:
         """解析并检查一个路径。全部文件操作都先经过这里，上游把 OSError 作为错误文字返回给模型。

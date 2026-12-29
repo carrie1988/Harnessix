@@ -9170,6 +9170,35 @@
       "version": "4.26.0.20260518"
     },
     {
+      "bom-ref": "pkg:pypi/types-psutil@7.2.2.20261223",
+      "externalReferences": [
+        {
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "99eff2e9c019e7ccf82d2b16bbc23f756ce5401f1c9f7dec8bed0041fe498cef"
+            }
+          ],
+          "type": "distribution",
+          "url": "https://files.pythonhosted.org/packages/20/38/848a2e6bbaf6fc7be7c8569cee015ad974eb8de4cf2f4e8fce798631df25/types_psutil-7.2.2.20261223-py3-none-any.whl"
+        },
+        {
+          "hashes": [
+            {
+              "alg": "SHA-256",
+              "content": "c6b3dedeaf7ec401db8cf2a2965f5dd2e295dd205fd931f3448263af453cac8b"
+            }
+          ],
+          "type": "distribution",
+          "url": "https://files.pythonhosted.org/packages/e8/47/8f1b25d79e52fdc9d0113bef7017f1ad4cfba2bb17d1e07ef660ba08ebdd/types_psutil-7.2.2.20261223.tar.gz"
+        }
+      ],
+      "name": "types-psutil",
+      "purl": "pkg:pypi/types-psutil@7.2.2.20261223",
+      "type": "library",
+      "version": "7.2.2.20261223"
+    },
+    {
       "bom-ref": "pkg:pypi/types-pyyaml@6.0.12.20260906",
       "externalReferences": [
         {
@@ -11795,6 +11824,7 @@
         "pkg:pypi/mypy@1.20.2",
         "pkg:pypi/packaging@26.3",
         "pkg:pypi/pixeltable-pgserver@0.7.2",
+        "pkg:pypi/psutil@7.2.2",
         "pkg:pypi/pydantic@2.14.4",
         "pkg:pypi/pytest-asyncio@1.4.0",
         "pkg:pypi/pytest-xdist@3.8.0",
@@ -11803,6 +11833,7 @@
         "pkg:pypi/ruff@0.16.5",
         "pkg:pypi/textual@8.2.8",
         "pkg:pypi/types-jsonschema@4.26.0.20260518",
+        "pkg:pypi/types-psutil@7.2.2.20261223",
         "pkg:pypi/types-pyyaml@6.0.12.20260906"
       ],
       "ref": "pkg:pypi/harnessix@0.10.0b65"
@@ -12520,6 +12551,10 @@
     },
     {
       "dependsOn": [],
+      "ref": "pkg:pypi/types-psutil@7.2.2.20261223"
+    },
+    {
+      "dependsOn": [],
       "ref": "pkg:pypi/types-pyyaml@6.0.12.20260906"
     },
     {
@@ -12617,11 +12652,11 @@
       },
       {
         "name": "harnessix:lock_sha256",
-        "value": "37c3720c08c74f2015019220d79481f24738618a9335c5e8e7991caa582ccf12"
+        "value": "488b33a6536cb2e94ec1d612bb784c9409f3104681b5a0132b58566fe8bae590"
       },
       {
         "name": "harnessix:project_sha256",
-        "value": "79bb6ef95f36fe7d311bdca7f469367256e1e84e7648aca61e6e273f703f688b"
+        "value": "ee90be886249ec088de3f906842e4b60ac9dac162d5f1da083448521b61dc76b"
       }
     ]
   },

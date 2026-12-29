@@ -171,7 +171,7 @@ async def test_an_unavailable_model_is_not_blamed_on_the_agent(tmp_path, monkeyp
         return {"status": "failed", "error": {"code": "provider_transport"}}
 
     monkeypatch.setattr(engineering_task, "container_problem", lambda *_: None)
-    monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/docker")
+    monkeypatch.setattr(shutil, "which", lambda name: os.path.abspath(os.sep + name))
     monkeypatch.setattr(Harnessix, "_work", interrupted)
     with pytest.raises(Unreachable, match="provider_transport"):
         await Harnessix(tmp_path / "config.json", IMAGES).ask(_CASE, "1")

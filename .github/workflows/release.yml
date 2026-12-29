@@ -54,7 +54,7 @@ jobs:
             echo "::error::标签指向的提交不在main上；只发布已合入main的提交"
             exit 1
           fi
-      # 在该提交最近 20 次 `ci.yml` 运行中查找一次合格的运行：排除 `windows-trusted-execution` 后任务数不少于 9，
+      # 在该提交最近 20 次 `ci.yml` 运行中查找一次合格的运行：排除 `windows-trusted-execution` 后任务数不少于 7，
       # 且这些任务的结论全部是 `success`（仍在运行的任务没有结论，按未通过计）。找不到时失败，CI 通过后重新运行本工作流。
       - name: 该提交的CI已通过（Windows完整测试集除外）
         # Windows是1.0门槛、Beta先开放macOS与Linux（2026-11-10用户决定W1）；Windows完整测试集的失败
@@ -67,7 +67,7 @@ jobs:
           for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&per_page=20" --jq '.workflow_runs[].id'); do
             read -r required failed < <(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" \
               --jq '[.jobs[] | select(.name != "windows-trusted-execution")] | "\(length) \([.[] | select(.conclusion != "success")] | length)"')
-            if [ "$required" -ge 9 ] && [ "$failed" -eq 0 ]; then passed=1; break; fi
+            if [ "$required" -ge 7 ] && [ "$failed" -eq 0 ]; then passed=1; break; fi
           done
           if [ "$passed" -ne 1 ]; then
             echo "::error::提交$GITHUB_SHA还没有通过的CI运行（Windows完整测试集除外）；等CI通过后，重新运行本工作流"

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
 import logging
 import os
 import stat
 from collections.abc import Sequence
 from typing import NoReturn
 
+from harnessix.host.postgres import run_host
 from harnessix.product_config.codec import decode_bounded_config_json
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
 from harnessix.smoke.runner import run_smoke
@@ -104,7 +104,7 @@ def main(argv: Sequence[str]) -> None:
             report = SmokeReport(reason="configuration_invalid")
             exit_code = 2
         else:
-            report = asyncio.run(run_smoke(config, allow_network=True))
+            report = run_host(run_smoke(config, allow_network=True))
             exit_code = 0 if report.reason == "passed" else 1
     except KeyboardInterrupt:
         report = SmokeReport(reason="cancelled")

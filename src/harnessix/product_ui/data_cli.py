@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from harnessix.domain.errors import KernelError
-from harnessix.host.postgres import EmbeddedPostgres
+from harnessix.host.postgres import workspace_postgres
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_runtime.preflight import run_product_preflight
 from harnessix.product_state.owner import owner_lock_path, state_lock
@@ -234,7 +234,7 @@ def delete_workspace_state(root: Path, fingerprint: str, *, confirm: str) -> Non
         # 释放锁后再删除锁目录与工作区目录本身（2026-11-11 Windows实机：此前一律删除失败）。
         anchor = owner_lock_path(runtime).parent.name
         with state_lock(runtime) as state_root:
-            EmbeddedPostgres(state_root).discard()
+            workspace_postgres(state_root).discard()
             for entry in target.iterdir():
                 if entry.name != anchor:
                     _remove(entry)

@@ -1,11 +1,11 @@
 # 持续集成工作流：每次推送分支和每个 Pull Request 都运行。
 # 任务按职责拆开并行，互不阻挡，各自单独报告结果：
-# - python：Linux 全量功能测试（2 片）；
+# - python：Linux 上的全部功能测试；
 # - lint：代码质量合入门禁（main 的必需检查）：ruff 格式与静态检查、mypy、可读性策略、源码注释、结构门禁测试、
 #   质量棘轮；
 # - governance：文档、接口描述、Secret 扫描门禁与全部治理测试；
 # - supply-chain：许可证与 SBOM 门禁；
-# - coding-tools-macos：macOS 上的全部功能测试（2 片），包含 Seatbelt 沙箱；
+# - coding-tools-macos：macOS 上的全部功能测试，包含 Seatbelt 沙箱；
 # - windows-trusted-execution：Windows 上的全部功能测试；
 # - container-sandbox：需要真实 Docker 的测试，包括 10 道工程题的完整离线评测；
 # - documentation：按改动路径检查文档同步规则并渲染改动文档中 Mermaid 图的差异文档门禁。
@@ -32,23 +32,16 @@ jobs:
   python:
     # 只跑功能测试；lint、governance、supply-chain各自独立报告，互不阻挡。
     runs-on: ubuntu-latest
-    strategy:
-      # 一片失败时不取消其他片，一次运行就能看到全部失败。
-      fail-fast: false
-      matrix:
-        python-version: ["3.14"]
-        # 按文件拆片并行（tests/conftest.py的--shard，慢文件按实测耗时均摊），每片各自用满4核。
-        shard: [1, 2]
     steps:
       # 取完整 Git 历史（`fetch-depth: 0`）：测试与门禁会读取历史提交，例如按 `git show <提交>:<路径>` 核对冻结证据。
       # 本文件其他任务的 checkout 使用同样的设置。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
-      # 安装 uv 与矩阵指定的 Python。
+      # 安装 uv 与 Python。
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.14"
       # 按 `uv.lock` 安装全部依赖；锁文件与 `pyproject.toml` 不一致时失败（与 `make install` 相同）。
       - run: uv sync --locked --all-extras --dev
       # 命令沙箱使用 bubblewrap。Ubuntu 24.04 默认禁止普通用户创建用户命名空间，沙箱需要它。
@@ -57,8 +50,8 @@ jobs:
           sudo apt-get install --yes bubblewrap
           sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       # 临时目录不放在/tmp：bubblewrap用私有挂载覆盖/tmp，真实沙箱测试的HOME会被遮住。
-      # `tests/governance` 由 governance 任务运行，这里跳过；`--durations` 列出每项用例的耗时，用来生成分片表。
-      - run: uv run pytest -n auto --durations=0 --durations-min=1 --ignore=tests/governance --shard ${{ matrix.shard }}/2 --basetemp="$RUNNER_TEMP/pytest"
+      # `tests/governance` 由 governance 任务运行，这里跳过。
+      - run: uv run pytest -n auto --durations=20 --ignore=tests/governance --basetemp="$RUNNER_TEMP/pytest"
 
   # 代码质量合入门禁（ADR 0190 第3版）：main 的分支保护把本任务列为必需状态检查，任何一步失败的变更都不能合入。
   # 结构与可读性相关的门禁都在这一个任务里，与本地 `make quality` 运行同一组命令
@@ -159,11 +152,6 @@ jobs:
   # macOS 上的全部功能测试，包含 Seatbelt 沙箱与 macOS 系统代理。
   coding-tools-macos:
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # 与Linux相同按文件分片。只需跑一遍的步骤放在第1片。
-        shard: [1, 2]
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
@@ -174,13 +162,12 @@ jobs:
       - run: uv sync --locked --all-extras --dev
       # Secret 扫描器与治理命令行中文输出在 macOS 上的测试。
       - run: uv run pytest tests/governance/test_secret_scan.py tests/governance/test_cli_console.py
-        if: ${{ matrix.shard == 1 }}
-      # 在 macOS 上离线构建 Wheel 并扫描实际发行物；这两步没有限定分片，每片都会执行。
+      # 在 macOS 上离线构建 Wheel 并扫描实际发行物。
       - run: uv build --offline --wheel --out-dir dist/secret-gate
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
-      - run: uv run pytest -n auto --durations=20 --ignore=tests/governance --shard ${{ matrix.shard }}/2
+      - run: uv run pytest -n auto --durations=20 --ignore=tests/governance
 
   windows-trusted-execution:
     # Windows 上的全部功能测试。Windows 没有本机沙箱，与沙箱有关的用例自动跳过。

@@ -1,7 +1,7 @@
 """内嵌数据库随宿主启动与停止，数据可以备份、恢复和删除。"""
 
 import asyncio
-import signal
+import os
 import subprocess
 import sys
 import time
@@ -12,7 +12,7 @@ import psycopg
 import pytest
 
 from harnessix.domain.errors import KernelError
-from harnessix.host.postgres import EmbeddedPostgres, embedded_postgres
+from harnessix.host.postgres import embedded_postgres, workspace_postgres
 from harnessix.product_state.backup import Deadline, backup_state
 from harnessix.product_state.owner import product_state_owner
 from harnessix.product_state.restore import restore_state
@@ -45,7 +45,7 @@ async def _notes(state: Path) -> list[str]:
 
 async def test_data_survives_a_backup_and_a_restore(state: Path, tmp_path: Path) -> None:
     await _note(state, "一")
-    assert not EmbeddedPostgres(state).running()
+    assert not workspace_postgres(state).running()
     manifest = backup_state(state, tmp_path / "backup", Deadline(30))
     await _note(state, "二")
     assert await _notes(state) == ["一", "二"]
@@ -61,7 +61,7 @@ async def test_data_survives_a_backup_and_a_restore(state: Path, tmp_path: Path)
 
 async def test_discarding_removes_what_is_kept_outside_the_state(state: Path) -> None:
     await _note(state, "一")
-    server = EmbeddedPostgres(state)
+    server = workspace_postgres(state)
     assert server.root.exists()
     server.discard()
     assert not server.root.exists()
@@ -70,20 +70,20 @@ async def test_discarding_removes_what_is_kept_outside_the_state(state: Path) ->
 def test_the_database_stops_when_its_host_is_killed(state: Path) -> None:
     program = (
         "import asyncio, pathlib, sys\n"
-        "from harnessix.host.postgres import embedded_postgres\n"
+        "from harnessix.host.postgres import embedded_postgres, run_host\n"
         "async def main():\n"
         "    async with embedded_postgres(pathlib.Path(sys.argv[1])):\n"
         "        print('ready', flush=True)\n"
         "        await asyncio.sleep(60)\n"
-        "asyncio.run(main())\n"
+        "run_host(main())\n"
     )
-    server = EmbeddedPostgres(state)
+    server = workspace_postgres(state)
     command = [sys.executable, "-c", program, str(state)]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as host:
         assert host.stdout is not None
         assert host.stdout.readline() == "ready\n"
         assert server.running()
-        host.send_signal(signal.SIGKILL)
+        host.kill()
     limit = time.monotonic() + _PATIENCE_S
     while server.running() and time.monotonic() < limit:
         time.sleep(0.05)
@@ -96,10 +96,13 @@ async def test_a_cancelled_start_leaves_no_database_running(state: Path) -> None
     starting.cancel()
     with pytest.raises(asyncio.CancelledError):
         await starting
-    assert not EmbeddedPostgres(state).running()
+    assert not workspace_postgres(state).running()
 
 
-@pytest.mark.parametrize("problem", ["user", "data"])
+_USER = pytest.param("user", marks=pytest.mark.skipif(os.name == "nt", reason="没有用户编号"))
+
+
+@pytest.mark.parametrize("problem", [_USER, "data"])
 async def test_a_failed_start_says_why(state: Path, monkeypatch, problem: str) -> None:
     if problem == "user":
         monkeypatch.setattr("os.getuid", lambda: 987_654)

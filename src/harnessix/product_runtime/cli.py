@@ -15,6 +15,7 @@ from agentweft.adapters.observability import configure_export
 
 from harnessix.app_server.server import product_version
 from harnessix.domain.errors import KernelError
+from harnessix.host.postgres import run_host
 from harnessix.host.store import Activation
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
@@ -79,7 +80,7 @@ def agent_server_main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--unattended", action="store_true")
     args = parser.parse_args(argv)
     try:
-        asyncio.run(_serve(args))
+        run_host(_serve(args))
     except asyncio.CancelledError:
         # 收到终止信号后已经停止各项服务，再按信号的默认方式退出，退出状态才正确。
         signal.signal(signal.SIGTERM, signal.SIG_DFL)

@@ -12,7 +12,7 @@ from uuid import UUID
 from harnessix.domain.errors import FailureCategory, KernelError
 from harnessix.domain.models import utc_now
 from harnessix.host.engine import BoundModel
-from harnessix.host.postgres import EmbeddedPostgres
+from harnessix.host.postgres import workspace_postgres
 from harnessix.product_config.action_codec import product_action_config_snapshot
 from harnessix.product_config.action_contracts import build_product_action_config
 from harnessix.product_config.contracts import (
@@ -173,7 +173,7 @@ async def _exercise(trial: _Trial, models: Sequence[BoundModel]) -> SmokeReport:
             events = await _until(client, thread.thread_id, _FINISHED if approved else _STOPPED)
             turn = (await client.get_thread(thread.thread_id)).latest_turn
     finally:
-        EmbeddedPostgres(state).discard()
+        workspace_postgres(state).discard()
     assert turn is not None
     return _report(
         trial,

@@ -1,6 +1,7 @@
 """启动前的检查：每一项都指出原因与处理办法，只读取信息，不泄露密钥与路径。"""
 
 import ast
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -166,6 +167,7 @@ def test_files_the_model_could_change_are_kept_apart(
     assert _failures(inspect(action_config_path=actions)) == {"product_action_config_overlap"}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows 用访问控制列表，不用权限位")
 @pytest.mark.parametrize("opened", ["state", "state/runtime"])
 def test_state_directories_must_be_private(inspect: Inspect, tmp_path: Path, opened: str) -> None:
     store = tmp_path / "state" / "runtime"

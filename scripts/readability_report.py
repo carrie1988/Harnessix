@@ -47,7 +47,7 @@ HIGH_RISK_SYMBOLS = (
     "harnessix.host.engine:Engine.stop_turns",
     "harnessix.host.engine:Engine.submit",
     "harnessix.host.engine:running_engine",
-    "harnessix.host.postgres:EmbeddedPostgres.prepare",
+    "harnessix.host.posix_postgres:PosixPostgres.prepare",
     "harnessix.host.records:SavedRecords.begin",
     "harnessix.product_state.owner:product_state_owner",
     "harnessix.product_state.restore:recover_restore",

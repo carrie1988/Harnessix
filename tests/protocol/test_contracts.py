@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -30,12 +31,15 @@ from harnessix.protocol.contracts import (
     validate_server_output,
 )
 
+# 一个绝对路径，按当前系统的写法。
+_WORKSPACE = os.path.abspath(os.sep + "workspace")
+
 
 def _thread_view() -> ThreadView:
     now = datetime.now(UTC)
     return ThreadView(
         thread_id=uuid4(),
-        workspace="/tmp/workspace",
+        workspace=_WORKSPACE,
         cursor=0,
         active_turn_id=None,
         turn_count=0,
@@ -88,7 +92,7 @@ def test_initialize_and_command_params_use_camel_case_and_reject_unknown_fields(
     assert wire["clientInfo"]["name"] == "harnessix-cli"
     assert "client_instance_id" not in wire
 
-    command = ThreadCreateParams(request_id="create-1", workspace="/tmp/workspace")
+    command = ThreadCreateParams(request_id="create-1", workspace=_WORKSPACE)
     assert command.model_dump(mode="json", by_alias=True)["requestId"] == "create-1"
     with pytest.raises(ValidationError):
         TurnStartParams.model_validate(
@@ -137,7 +141,7 @@ def test_replay_accepts_cursor_gaps_but_rejects_reordering() -> None:
             thread_id=thread_id,
             cursor=cursor,
             occurred_at=now,
-            data=ThreadPublicEvent(type="thread_created", workspace="/tmp/workspace"),
+            data=ThreadPublicEvent(type="thread_created", workspace=_WORKSPACE),
         )
 
     replay = EventsReplayResult(

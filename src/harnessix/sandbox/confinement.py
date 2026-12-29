@@ -40,6 +40,11 @@ _HOST_ONLY = frozenset(
         *("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"),
         *("http_proxy", "https_proxy", "all_proxy", "no_proxy"),
         *("CI", "NODE_EXTRA_CA_CERTS", "COREPACK_HOME", "PLAYWRIGHT_BROWSERS_PATH", "TMPDIR"),
+        # PowerShell 与 Windows 程序运行所需的系统与用户目录，其他系统没有这些变量。
+        *("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "OS", "PSMODULEPATH"),
+        *("USERPROFILE", "USERNAME", "USERDOMAIN", "COMPUTERNAME", "HOMEDRIVE", "HOMEPATH"),
+        *("APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMW6432"),
+        *("COMMONPROGRAMFILES", "TEMP", "TMP", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS"),
     }
 )
 # 指向私有目录的缓存变量：命令不能写用户目录中的缓存。
