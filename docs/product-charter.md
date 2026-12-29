@@ -1,8 +1,8 @@
 ---
 doc_type: product-charter
 status: current
-version: 6
-code_revision: ffdc6415dbc4d648b730556e06ad3ebc4d5bcedd
+version: 7
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -14,6 +14,7 @@ related_adrs:
   - docs/adr/0063-windows-v1-platform-support.md
   - docs/adr/0064-agpl-and-commercial-dual-licensing.md
   - docs/adr/0081-single-coding-agent-product-boundary.md
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
 related_tests:
   - tests/governance/test_repository_policy.py
 supersedes: []
@@ -51,7 +52,7 @@ supersedes: []
 - 支持持久会话、恢复、取消、审批和上下文压缩；
 - 支持本机stdio MCP（用户逐个信任，工具调用走审批）、项目指令和Skills；Hooks不在1.0范围（2026-11-10用户决定）；远端HTTP MCP及OAuth进入1.1+；
 - 支持Host安全级别与至少一种Container隔离执行后端；
-- 高风险文件、进程、Git和外部副作用由内部Trusted Action Runtime统一治理；首发Git交付止于本地审查/Commit，公网Push由用户在Agent外执行。
+- 高风险文件、进程、Git和外部副作用由统一的审批规则与副作用登记治理；首发Git交付止于本地审查/Commit，公网Push由用户在Agent外执行。
 - 首发采用统一Wheel通道、有限的macOS、Linux、Windows版本/架构、手动停机升级和同机同用户数据库/Key备份；多安装器、自动更新和跨机Key迁移不作为发布前置条件。
 
 当前范围、逐项处置和六个发布工作包以[首发范围收敛计划](changes/m09-to-v1-release-scope-convergence.md)为准；[ADR 0106](adr/0106-v1-release-scope-and-risk-based-gates.md)保留原范围决策。延期能力不能以实验性名义继续开放已知危险入口。
@@ -73,7 +74,7 @@ Harnessix Code 必须能够独立完成：
 → 修改代码 → 运行验证 → 根据结果继续迭代 → 交付变更摘要
 ```
 
-核心 Agent Loop 不依赖 LangGraph 等通用编排框架，避免把关键运行语义交给第三方框架。
+Agent 循环使用 dcode，任务的持久化与恢复使用 AgentWeft（[ADR 0214](adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)）；审批规则、沙箱范围与公开协议由 Harnessix 自己决定，不受上游变化影响。
 
 ### 4.2 生产级执行安全
 
@@ -82,7 +83,7 @@ Harnessix Code 必须能够独立完成：
 - 只读操作走低开销执行路径，但仍保留结构化事件；
 - Workspace 内写操作必须可生成 Diff、可审批、可取消；
 - Shell 具备超时、输出限制、进程树终止和资源清理；
-- 外部不可逆操作进入Trusted Action Runtime，使用策略、审批、稳定效果身份和持久审计；
+- 外部不可逆操作须经用户审批，执行前先登记，记录持久保存；
 - 不确定副作用不得盲目重试，必须进入显式对账流程。
 
 ### 4.3 可恢复、可解释、可评测

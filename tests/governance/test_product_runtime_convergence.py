@@ -40,8 +40,8 @@ _RETIRED_PATHS = (
 
 _CURRENT_DOCUMENTATION_EXPECTATIONS = {
     "docs/build-vs-buy.md": (
-        ("Adapter 使用 Harnessix Action Plane", "| Action Plane | 自研 |"),
-        ("Trusted Action Runtime", "Agent Protocol驱动Harnessix Code"),
+        ("| Trusted Action Runtime | 自研 |", "不再依赖 LangGraph 作为核心"),
+        ("复用 dcode", "复用 AgentWeft"),
     ),
     "docs/modules/protocol.md": (
         ("Trusted Actions和Action Plane负责",),

@@ -1,8 +1,8 @@
 ---
 doc_type: deployment-design
 status: current
-version: 1
-code_revision: 7dce242e66d478d7161ba33051bb1a66d192c904
+version: 2
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -83,19 +83,16 @@ flowchart LR
 
 | 项目 | 要求 |
 |---|---|
-| 操作系统 | macOS 或 Linux。Windows 为预览支持，见 [2.1](#21-windows-说明) |
+| 操作系统 | macOS 或 Linux。Windows 正在适配，完成前不可用，见 [2.1](#21-windows-说明) |
 | 包管理器 | [uv](https://docs.astral.sh/uv/)。安装命令里的 `--python 3.14` 会让它自动准备 Python 3.14，不需要单独安装 Python |
 | 沙箱 | macOS 自带 Seatbelt，无需安装；Linux 需要 bubblewrap，见 [3.4](#34-linux准备沙箱) |
-| Git | 推荐安装。工作区在 Git 仓库内时自动启用 Git 工具 |
+| Git | 推荐安装。Agent 用它查看状态与差异 |
 | 模型 | 一个模型服务的 API Key（DeepSeek、百炼或其他 OpenAI 兼容接口），或你自己部署的模型端点 |
 | 终端 | 支持全屏界面的现代终端。macOS 上请使用系统“终端”或 iTerm2 等，不要在其他工具提供的沙箱终端里运行 |
 
 ### 2.1 Windows 说明
 
-Windows 目前处于预览验证阶段，暂不建议用于日常工作：
-
-- Windows 没有本机沙箱。命令只在沙箱外的 PowerShell 中运行（优先 PowerShell 7 的 `pwsh.exe`，否则使用系统自带的 Windows PowerShell），**每条都需要你批准**。
-- 希望命令在沙箱中自动执行时，请在 WSL2 里按 Linux 方式安装和使用。
+Windows 正在适配，完成前不可用。请在 WSL2 中按 Linux 的方式安装和使用。
 
 ---
 
@@ -111,12 +108,6 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 
 # 或使用 Homebrew
 brew install uv
-```
-
-Windows（PowerShell）：
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
 安装后重新打开终端，运行 `uv --version` 确认可用。
@@ -493,7 +484,7 @@ harnessix code            # 不写目录时使用当前目录
 | 读取文件、搜索、查看 Git 状态和差异 | 自动执行 |
 | 修改文件 | 需要批准，审批窗口显示完整差异 |
 | 沙箱内命令（如运行测试） | 自动执行 |
-| 沙箱外命令（需要联网、写 `.git` 等；Windows 上的所有命令） | 需要批准；只读命令和你保存过规则的命令除外，见 [8.3](#83-减少询问) |
+| 沙箱外命令（需要联网、写 `.git` 等） | 需要批准；只读命令和你保存过规则的命令除外，见 [8.3](#83-减少询问) |
 | 撤销 Agent 之前的修改 | 需要批准，显示逆向差异 |
 | 调用 MCP Server 的工具 | 每次都需要批准 |
 | 提交 Git | 通过沙箱外命令执行，需要批准；Agent 不会推送 |
@@ -511,7 +502,7 @@ harnessix code            # 不写目录时使用当前目录
 | 拒绝 | 不执行；Agent 会收到拒绝结果并调整方案 |
 | 暂不处理 | 关闭窗口，审批保持待处理，任务继续等待 |
 
-终端界面里等待审批的时间不计入运行时间（见 7.4“运行满 60 分钟时的询问”）；`harnessix exec` 的任务时限（默认 1 小时）包含等待时间。
+等待审批的时间不计入运行时间，`harnessix exec` 的任务时限（默认 1 小时）也一样；终端界面的时限见 7.4“运行满 60 分钟时的询问”。
 
 ### 8.3 减少询问
 
@@ -520,7 +511,7 @@ harnessix code            # 不写目录时使用当前目录
 - `Ctrl+E` 随时开关“自动接受修改”，状态栏会显示“自动接受修改”。它只覆盖文件修改，退出或重启后恢复为逐次审批。
 - MCP 调用和不能保存规则的命令，只有在你选择“允许相同操作”后，完全相同的调用才会在本会话自动通过。
 
-**沙箱外命令（Windows 上是所有命令）：**
+**沙箱外命令：**
 
 - **只读命令不询问。** 例如列目录（`ls`、`dir`、`Get-ChildItem`）、查看工作区内的文件（`cat`、`Get-Content`）、`git status`、`git diff`、`git log`。条件是单条简单命令、路径在工作区内、不涉及 `.env` 和密钥等敏感文件；不满足时照常询问。
 - **保存规则后不再询问。** 在审批窗口选择“批准并以后不再询问：`python -m unittest *`”，以后这个工作区里以这段开头的简单命令自动通过。规则保存在本机，不进入代码仓库。
@@ -878,7 +869,7 @@ uv tool uninstall harnessix
 
 | 现象 | 处理 |
 |---|---|
-| Windows 上第一次在刚克隆的大仓库里搜索代码很慢，或结果标着“没搜完”（`time_limit`） | 见 [17.4 读取时限与 Windows 上的第一次搜索](#174-读取时限与-windows-上的第一次搜索) |
+| 对话里显示读取或搜索超时（`tool_timeout`） | 见 [17.4 读取时限](#174-读取时限) |
 | 提示找不到 `harnessix` 命令 | 运行 `uv tool update-shell` 后重新打开终端 |
 | 刚发布新版本时 `uv tool upgrade harnessix` 提示没有可升级的版本 | PyPI 索引同步需要几分钟，稍后重试即可 |
 | 启动时提示“Harnessix 无法启动：缺少模型的 API Key” | 按提示在当前终端执行 `export 变量名=你的Key`（变量名见提示，如 `DASHSCOPE_API_KEY`）后重新运行；新打开的终端标签页不会继承之前手动设置的变量，想长期生效见 [4.1](#42-api-key) |
@@ -931,15 +922,13 @@ uv tool uninstall harnessix
 
 需要使用固定的容器命令环境、自定义命令 Profile 时，可以通过 `--action-config` 提供 Action 配置文件。格式见[配置参考](configuration.md)。普通用户不需要。
 
-### 17.4 读取时限与 Windows 上的第一次搜索
+### 17.4 读取时限
 
-Agent 读文件、列目录、查找文件和搜索代码，每次都有读取时限：未配置时 Windows 为 30 秒，macOS 和 Linux 为 5 秒；自己部署的模型由 `configure --self-hosted` 设为 20 秒。到了时限还没搜完、但已经找到结果时，搜索会先返回这些结果，并标为“没搜完”（`truncation_reason` 为 `time_limit`），Agent 需要时会缩小范围再搜；一条都没找到时报超时。搜索按路径顺序读文件，命中都在排在后面的目录里时（例如 `web/` 排在 `api/` 之后），第一次搜索可能还没读到它们就到了时限。
+读文件、列目录、查找文件和搜索代码默认没有单独的时限；自己部署的模型由 `configure --self-hosted` 设为 20 秒。超过时限时只有这一次
+调用失败（`tool_timeout`），Agent 会缩小范围再试。
 
-Windows 上第一次读到一个文件，Windows Defender 会先扫描它，约 18 毫秒一个；读过之后约 0.15 毫秒。所以刚克隆或很久没打开的大仓库，第一次整仓搜索可能很慢，之后就快了（Dify 这样约 16,000 个文件的仓库约 2 秒）。想让第一次也快：
-
-- 把开发目录放到 [Dev Drive](https://learn.microsoft.com/windows/dev-drive/)（Windows 11），Defender 在其中使用性能模式；
-- 或在“Windows 安全中心 → 病毒和威胁防护 → 排除项”里排除开发目录（会降低这个目录的防护，请自行评估）；
-- 或调整时限：在配置文件（默认 `~/.harnessix/config.json`）顶层加 `"workspace_read_timeout_seconds": 30`（1～60 的整数），重新启动 Harnessix 生效。
+需要调整时，在配置文件（默认 `~/.harnessix/config.json`）顶层修改 `"workspace_read_timeout_seconds": 30`（1～60 的整数），重新启动
+Harnessix 生效。
 
 ### 17.5 程序集成
 
@@ -952,7 +941,7 @@ Windows 上第一次读到一个文件，Windows Defender 会先扫描它，约 
 
 协议与 SDK 的设计见[App Server 模块](../modules/app-server.md)和[SDK 模块](../modules/sdk.md)。
 
-### 17.5 其他命令
+### 17.6 其他命令
 
 | 命令 | 作用 |
 |---|---|
@@ -970,7 +959,7 @@ Windows 上第一次读到一个文件，Windows Defender 会先扫描它，约 
 - 沙箱外命令与你本人的权限相同，不提供隔离。
 - MCP Server 以你本人的权限运行，审批只管模型能否调用它的工具，管不住 Server 程序自身的行为。
 - 云模型显示的是费用上限，不是账单。
-- Windows 为预览支持，没有沙箱；暂不支持 Hooks、IDE 集成、图片输入和自动更新。
+- Windows 正在适配，完成前不可用；暂不支持 Hooks、IDE 集成、图片输入和自动更新。
 
 完整的安全边界见[安全说明](../../SECURITY.md)和[威胁模型](../threat-model.md)。
 

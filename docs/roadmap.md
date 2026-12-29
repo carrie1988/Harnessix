@@ -1,7 +1,7 @@
 ---
 doc_type: roadmap
 status: current
-version: 265
+version: 266
 code_revision: c6c58b690095bb5be493144a8f9c89f13b4b74f3
 owners:
   - core
@@ -16,6 +16,7 @@ related_adrs:
   - docs/adr/0077-versioned-documentation-contract-and-gates.md
   - docs/adr/0078-product-shell-and-recoverable-client-state.md
   - docs/adr/0080-capability-proven-product-action-composition.md
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
   - docs/adr/0081-single-coding-agent-product-boundary.md
   - docs/adr/0082-multi-repository-eval-suite-and-transcript-evidence.md
   - docs/adr/0085-versioned-third-party-eval-dataset-and-golden-boundary.md
@@ -62,6 +63,9 @@ Harnessix Code 1.0不是POC、功能演示或仅供二次开发的Runtime库，�
 **当前活动优先级（2026-10-12）**：R3完整真实20 Trial已经20/20通过，当前转入R4 macOS发行收口。BETA-001已由用户明确接受，真实Beta完成数为1；正式R5的独立开发者与任务总量要求不变。
 R4/R5的Linux/Windows交付、实际使用及其R6依赖已从当前未完成任务和必需矩阵删除，不标记完成；已实现跨平台代码、历史测试和历史决策保留，旧三平台条款不再构成当前任务。
 Mac资格按具体OS/CPU架构的原生证据逐项核定，不默认覆盖Intel与Apple Silicon。当前Mac原生组件是正式内部候选、非默认Writer，R4未完成；R3已在原Task Pack、评分与预算限制下通过，Mac安全/恢复与Beta正式门槛仍不放松，商业发布仍为**NO-GO**。
+
+**核心更换（2026-12）**：Agent 核心换成 dcode，运行底座换成 AgentWeft，见[ADR 0214](adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)与[总体架构](architecture.md)。旧核心保存在 `maintenance/0.10` 分支。
+下文各里程碑描述的是旧核心的交付过程，只作历史记录；其中的模块、数据库与测试不再对应当前代码。
 
 ## 2. 历史基线：0.1 Action Plane
 

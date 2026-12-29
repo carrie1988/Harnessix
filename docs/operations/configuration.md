@@ -1,38 +1,36 @@
 ---
 doc_type: deployment-design
 status: current
-version: 15
-code_revision: 7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e
+version: 16
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
   - deployment
-  - settings
   - product_config
-  - secrets
+  - product_runtime
   - product_ui
-  - mcp
+  - host
 related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
-  - docs/adr/0079-preflight-and-native-read-port.md
-  - docs/adr/0080-capability-proven-product-action-composition.md
   - docs/adr/0081-single-coding-agent-product-boundary.md
   - docs/adr/0111-native-process-sandbox-backends.md
   - docs/adr/0113-sandboxed-command-approval-and-host-escalation.md
   - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
   - docs/adr/0128-host-command-approval-rules.md
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
 related_tests:
-  - tests/governance/test_product_runtime_convergence.py
   - tests/product_config/test_contracts_and_codec.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_actions/test_action_runtime.py
-  - tests/product_config/test_provider_credentials.py
-  - tests/product_runtime/test_preflight.py
+  - tests/product_config/test_action_contracts.py
   - tests/product_config/test_wizard.py
-  - tests/product_runtime/test_server_and_cli.py
-  - tests/product_ui/test_cli.py
-  - tests/product_actions/test_mcp_product.py
   - tests/product_config/test_zero_config.py
+  - tests/product_runtime/test_config_cli.py
+  - tests/product_runtime/test_preflight.py
+  - tests/product_runtime/test_server.py
+  - tests/host/test_models.py
+  - tests/host/test_workplace.py
+  - tests/product_ui/test_cli.py
   - tests/product_ui/test_approval_rules.py
   - tests/product_ui/test_state_store.py
   - tests/product_ui/test_workspace_trust.py
@@ -41,67 +39,53 @@ supersedes: []
 
 # Harnessix Code配置参考
 
-## 1. 配置域
+## 1. 两份配置
 
-Harnessix Code当前有两个职责分离、在激活时原子绑定的产品配置合同：
-
-1. `ProductConfigV2`从严格JSON文件加载Provider、模型Profile、Secret引用和请求预算；
-2. `ProductActionConfigV1`从独立严格JSON文件加载Workspace Patch功能门、固定Container Process Profile与原生Process Profile；省略时使用内建Patch配置；
-3. `harnessix code`解析Workspace、两个配置路径、客户端状态根、Profile、活动CAS前提和Git可执行文件；
-4. `agent-server`接收显式参数并在Preflight、启动恢复和双配置原子激活后建立Agent Runtime与进程内Trusted Action Runtime。
+| 配置 | 决定什么 | 没有时 |
+|---|---|---|
+| 产品配置（`ProductConfigV2`） | 模型服务、模型参数、密钥来自哪个环境变量 | 不能启动，先运行 `harnessix code configure` |
+| 执行配置（`ProductActionConfigV1`） | Agent 能否修改文件，命令在哪里执行、有什么上限 | 用户入口按本机沙箱情况自动决定 |
 
 ```mermaid
 flowchart LR
-    File[Product Config v2] --> Snapshot[Product Snapshot]
-    ActionFile[Product Action Config v1] --> ActionSnapshot[Action Snapshot]
-    SecretEnv[Secret环境变量] --> SecretProvider[EnvironmentSecretProvider]
-    Snapshot --> Selection[ProfileSelection]
-    SecretProvider --> Diagnose[离线诊断]
-    Selection --> Diagnose
-    Diagnose --> Preflight[共享Preflight与Doctor]
-    ActionSnapshot --> Preflight
+    File[产品配置] --> Preflight[启动前检查与 doctor]
+    ActionFile[执行配置] --> Preflight
+    Env[密钥环境变量] --> Preflight
+    CLI[命令行：工作区、状态目录、模型配置] --> Preflight
     Preflight --> Server[agent-server]
-    CLI[workspace/state/profile参数] --> Server
-    Server --> Runtime[Agent Runtime]
-    Runtime --> Trusted[Trusted Action Runtime]
+    Server --> Models[模型]
+    Server --> Workplace[读写范围、沙箱、容器]
 ```
 
-早期`Settings`中的HTTP、Worker、Journal和OpenTelemetry环境变量只服务已删除Action服务，不再出现在
-`.env.example`或正式产品运维合同中。`HARNESSIX_DATABASE_PATH`、`HARNESSIX_EXECUTION_MODE`、
-`HARNESSIX_HOST`和`HARNESSIX_PORT`不得用于配置Agent Session或当前产品入口。如需读取旧数据，
-必须在隔离维护环境直接调用对应模块，并以[ADR 0081](../adr/0081-single-coding-agent-product-boundary.md)的
-白名单和归档规则为准。
+配置只在启动时读取，修改后需要重新启动。
 
-## 2. 已退役Action服务配置
+## 2. 已经取消的配置
 
-`harnessix serve`和`harnessix worker`已从顶层CLI删除，Docker镜像也不再监听8787端口。旧Action环境变量、
-queued拓扑和API/Worker双进程配置不属于1.0支持范围；新增部署不得继续使用。旧库只读检查、导出和保留要求见
-[归档手册](legacy-action-archive.md)，当前版本不会自动消费或删除旧SQLite/PostgreSQL Action数据。
+`harnessix serve` 与 `harnessix worker` 已经删除，`HARNESSIX_DATABASE_PATH`、`HARNESSIX_EXECUTION_MODE`、
+`HARNESSIX_HOST`、`HARNESSIX_PORT` 等环境变量不再有作用。旧数据的处理见[归档手册](legacy-action-archive.md)。
 
 ## 3. 用户配置与状态文件总览
 
 ### 3.1 文件一览
 
-下表中的 `~` 是用户主目录：macOS 与 Linux 上是 `$HOME`，Windows 上是 `%USERPROFILE%`（产品用 Python 的
-`Path.home()` 求得），因此 Windows 上 `~/.harnessix/config.json` 即 `%USERPROFILE%\.harnessix\config.json`。
+下表中的 `~` 是用户主目录：macOS 与 Linux 上是 `$HOME`。
 `<状态根>` 是客户端状态根：命令行 `--state-directory` 优先，其次环境变量 `HARNESSIX_PRODUCT_STATE_DIRECTORY`，两者都没有时是
-`~/.harnessix/workspaces/<Workspace指纹>`（指纹的算法见第18节）。三个平台使用相同的文件名和相对位置。
+`~/.harnessix/workspaces/<Workspace指纹>`（指纹的算法见第17节）。
 
 | 文件 | 位置 | 写入方 | 用户能否手工编辑 | 读取时机 | `spec_version` | 字段说明 |
 |---|---|---|---|---|---|---|
 | Product Config | `~/.harnessix/config.json`；`--config` 或 `HARNESSIX_PRODUCT_CONFIG` 可指定其他路径 | `harnessix code configure`（向导）或用户 | 可以；改后先运行 `harnessix code doctor` | `harnessix code`、`harnessix exec`、`doctor`、`agent-server` 每次启动 | `harnessix.product-config/v2` | 第4.2～4.7节 |
 | Product Action Config | 没有默认文件；只有 `--action-config` 或 `HARNESSIX_PRODUCT_ACTION_CONFIG` 给出路径时才读取 | 用户 | 可以；但改动任一字段后必须重新计算其中的摘要字段 | 每次启动 | `harnessix.product-action-config/v1` | 第4.8节 |
-| MCP 配置 | `~/.harnessix/mcp.json` | 用户 | 可以 | `harnessix mcp list`、`harnessix mcp trust`、`doctor`、每次会话启动 | 无 | 第14节 |
-| MCP 信任记录 | `~/.harnessix/mcp-trust.json` | `harnessix mcp trust`、`harnessix mcp untrust` | 不应手工编辑：指纹由产品计算 | `harnessix mcp list`、`doctor`、每次会话启动 | `harnessix.mcp-trust/v1` | 第15节 |
-| Workspace 信任记录 | `~/.harnessix/trusted-workspaces.json` | 用户在首次运行的信任询问中回答 `y` 后由产品写入 | 可以删除条目以撤销信任 | `harnessix code`、`harnessix exec` 启动前 | `harnessix.trusted-workspaces/v1` | 第16节 |
-| 命令免询问规则 | `<状态根>/approval-rules.json` | 终端界面审批沙箱外命令时选择“以后不再询问”；`harnessix code approvals --remove <序号>` | 可以删除条目；新增规则应通过终端界面 | 终端界面每次审批沙箱外命令时 | `harnessix.approval-rules/v1` | 第17节 |
-| 客户端恢复状态 | `<状态根>/client-state.json` | 终端界面 | 不可以：文件带完整性摘要，改动后终端界面拒绝打开 | `harnessix code` 启动与运行期间 | `harnessix.client-state/v1` | 第18节 |
+| MCP 配置 | `~/.harnessix/mcp.json` | 用户 | 可以 | `harnessix mcp list`、`harnessix mcp trust`、`doctor`、每次会话启动 | 无 | 第13节 |
+| MCP 信任记录 | `~/.harnessix/mcp-trust.json` | `harnessix mcp trust`、`harnessix mcp untrust` | 不应手工编辑：指纹由产品计算 | `harnessix mcp list`、`doctor`、每次会话启动 | `harnessix.mcp-trust/v1` | 第14节 |
+| Workspace 信任记录 | `~/.harnessix/trusted-workspaces.json` | 用户在首次运行的信任询问中回答 `y` 后由产品写入 | 可以删除条目以撤销信任 | `harnessix code`、`harnessix exec` 启动前 | `harnessix.trusted-workspaces/v1` | 第15节 |
+| 命令免询问规则 | `<状态根>/approval-rules.json` | 终端界面审批沙箱外命令时选择“以后不再询问”；`harnessix code approvals --remove <序号>` | 可以删除条目；新增规则应通过终端界面 | 终端界面每次审批沙箱外命令时 | `harnessix.approval-rules/v1` | 第16节 |
+| 客户端恢复状态 | `<状态根>/client-state.json` | 终端界面 | 不可以：文件带完整性摘要，改动后终端界面拒绝打开 | `harnessix code` 启动与运行期间 | `harnessix.client-state/v1` | 第17节 |
 
 产品写出的 `mcp-trust.json`、`trusted-workspaces.json`、`approval-rules.json` 与 `client-state.json` 都以“先写同目录临时文件、再原子替换”的方式写入，
 文件权限 0600，父目录不存在时按 0700 创建；`trusted-workspaces.json`、`mcp-trust.json`、`approval-rules.json` 的“读出、修改、写回”
 持有同目录下 `<文件名>.lock` 的排他锁，最多等待 10 秒，超时时本次写入失败（`PrivateJsonBusy`），原文件不变。
-`<状态根>/runtime` 下是服务端运行状态（`sessions.db`、`execution-plans.db`、`process-owner/` 等），不属于用户配置，
-其中的 JSON 文件见第19节。
+`<状态根>/runtime` 是服务端的状态目录，其中的 `postgres/` 是内嵌数据库，保存会话、审批与检查点，不属于用户配置。
 
 ### 3.2 环境变量
 
@@ -111,8 +95,11 @@ queued拓扑和API/Worker双进程配置不属于1.0支持范围；新增部署�
 | `HARNESSIX_PRODUCT_ACTION_CONFIG` | Product Action Config 文件路径 | 命令行 `--action-config` 优先；未设置或为空字符串时使用内建配置（第12.1节）；相对路径按当前目录转为绝对路径 |
 | `HARNESSIX_PRODUCT_STATE_DIRECTORY` | 客户端状态根 | 命令行 `--state-directory` 优先；未设置或为空字符串时使用 `~/.harnessix/workspaces/<Workspace指纹>`；设置后所有 Workspace 共用这一个目录 |
 | `HARNESSIX_TRUST_WORKSPACE` | 本次运行把 Workspace 视为已信任 | 只有值为 `1` 时生效：不询问，也不写入 `trusted-workspaces.json`；`harnessix exec --trust-workspace` 效果相同 |
-| `HARNESSIX_ZERO_CONFIG_ACTIONS` | 关闭零配置命令工具 | 只有值为 `0` 时生效：没有 Action 配置文件时不按本机沙箱能力生成 `exec_command.shell` 与 `host_command.host-shell` |
-| `secret_sources[].environment_variable` 指定的变量（向导默认 `MODEL_API_KEY`） | Provider 的 API Key | 值必须非空，只含 ASCII 可见字符（码位 33～126，即不含空格与换行），长度不超过 8192 个字符；进程环境中同时设置了 `OPENAI_CUSTOM_HEADERS`（`openai_chat`）或 `ANTHROPIC_CUSTOM_HEADERS`（`anthropic`）时也拒绝。不满足时 `doctor` 与启动预检的 `product_provider_secrets` 检查失败，错误码 `secret_unavailable` |
+| `HARNESSIX_ZERO_CONFIG_ACTIONS` | 是否自动提供命令工具 | 只有值为 `0` 时关闭：没有执行配置时 Agent 不能执行命令，仍然可以修改文件 |
+| `secret_sources[].environment_variable` 指定的变量（向导默认 `MODEL_API_KEY`） | 模型服务的 API Key | 只含 ASCII 可见字符（码位 33～126，即不含空格与换行），长度 4 个字符到 16 KiB；声明 `pricing: "free"` 的自托管端点至少 16 个字符，否则报 `self_hosted_key_too_short`。同时设置了 `OPENAI_CUSTOM_HEADERS`（`openai_chat`）或 `ANTHROPIC_CUSTOM_HEADERS`（`anthropic`）时拒绝。不满足时 `product_provider_secrets` 检查失败，错误码 `secret_unavailable` |
+| `HARNESSIX_EXTERNAL_BOUNDARY` | 启动方声明整个进程已经在隔离的容器中 | 只有值为 `1` 时生效；执行配置使用 `external_boundary` 时必须设置，否则报 `external_boundary_unasserted` |
+| `TAVILY_API_KEY` | 网页搜索 | 设置后 Agent 多一个 `web_search` 工具，每次使用都需要批准 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`、`OTEL_EXPORTER_OTLP_HEADERS` | 把链路与指标发送到你的 Collector | 不设置时不发送；见[观测](../modules/observability.md) |
 
 产品不读取 `.env` 文件；[`.env.example`](../../.env.example) 只列出变量名。
 
@@ -184,13 +171,12 @@ chmod 600 ./private/product-config.json
 export MODEL_API_KEY='<由Secret系统注入>'
 ```
 
-配置只保存`SecretReference.name/version`与环境变量名。诊断和Provider构造会短暂解析值并清理`bytearray`，但Python、
-供应商SDK和操作系统仍可能复制内存；“未持久化”不等于内存零暴露。
+配置只保存密钥的名称、版本与环境变量名。密钥的值只在进程内存中，不写入配置、数据库与日志。
 
 ### 4.2 位置、写入方与读取规则
 
 - **位置**：`harnessix code`、`harnessix code doctor` 与 `harnessix exec` 按“命令行 `--config` > 环境变量
-  `HARNESSIX_PRODUCT_CONFIG` > `~/.harnessix/config.json`”确定路径（Windows 上是 `%USERPROFILE%\.harnessix\config.json`）；
+  `HARNESSIX_PRODUCT_CONFIG` > `~/.harnessix/config.json`”确定路径；
   `agent-server` 只接受显式 `--config`。
 - **写入方**：`harnessix code configure` 按第11节的参数生成单 Provider、单 Profile 的文件，并写成规范 JSON（键按字母排序、
   两格缩进、UTF-8、以换行结尾，取默认值的可选字段不写出）。用户也可以手工编写，手工文件不要求规范格式，但必须满足本节全部约束。
@@ -219,10 +205,10 @@ export MODEL_API_KEY='<由Secret系统注入>'
 | `secret_sources` | 数组 | 必填 | 1～32 项，按 `secret.name` 升序且名称不重复；同一个环境变量只能出现一次 | 凭据从哪个环境变量读取，见第4.4节 |
 | `providers` | 数组 | 必填 | 1～16 项，按 `provider_id` 升序且不重复 | 模型服务端点，见第4.5节 |
 | `profiles` | 数组 | 必填 | 1～32 项，按 `profile_id` 升序且不重复 | 模型使用方式，见第4.6节 |
-| `workspace_read_timeout_seconds` | 整数，单位秒 | 默认不设置 | 1～60 | 读文件、列目录、glob 与搜索工具单次调用的时限。不设置时 Windows 为 30 秒，其他平台为 5 秒；向导对自托管端点写入 20 |
-| `completion_guard` | 布尔 | 默认 `false` | | 为 `true` 时交互会话也启用完成守卫：模型给出不像完成的纯文本回复时不结束 Turn，由宿主补发继续提示（次数有上限）。`harnessix exec` 无论此项如何都启用 |
-| `compaction` | 字符串 | 默认 `half_window` | `half_window`、`third_window` | 声明了 `context_window_tokens` 时的压缩点，含义见第4.6节表后说明；链上任一 Profile 未声明窗口时不生效 |
-| `service_failure_retries` | 整数，单位次 | 默认不设置 | 0～20 | 模型请求因网络中断、限流或服务端错误失败后最多自动重试的次数。设置后一次请求最多尝试 `min(N+1, 6)` 次，取代 Profile 的 `max_attempts`；`0` 表示不自动重试。不设置时尝试次数取 `max_attempts`（ADR 0144） |
+| `workspace_read_timeout_seconds` | 整数，单位秒 | 默认不设置 | 1～60 | 一次读取或搜索（`ls`、`read_file`、`glob`、`grep`）最多多久，超过时只有这一次调用失败（`tool_timeout`）。不设置时不另外限制；向导对自托管端点写入 20 |
+| `completion_guard` | 布尔 | 默认 `false` | | 模型没有调用工具就停下时，总会检查它是否被截断、为空、把工具调用写成正文或只宣布了下一步，并提示它继续。为 `true` 时交互会话也从严检查：还没有修改过文件、结尾句仍有打算时也确认一次，提示次数由 2 次增加到 6 次。`harnessix exec` 总是从严 |
+| `compaction` | 字符串 | 默认 `half_window` | `half_window`、`third_window` | 上下文用到窗口的一半或三分之一时压缩。只有主模型与全部备用模型都声明了 `context_window_tokens` 时才生效，按其中最短的窗口计算；否则由 dcode 按模型名称决定 |
+| `service_failure_retries` | 整数，单位次 | 默认不设置 | 0～20 | 模型请求因网络中断、限流或服务端错误失败后最多自动重试的次数。设置后一次请求最多尝试 N+1 次，取代 Profile 的 `max_attempts`；`0` 表示不自动重试 |
 
 ### 4.4 `secret_sources[]`
 
@@ -248,8 +234,8 @@ export MODEL_API_KEY='<由Secret系统注入>'
 | `omit_tool_choice` | 布尔 | 默认 `false` | | 为 `true` 时请求不发送 `tool_choice`，用于强制工具选择不可靠的端点；只用于 `openai_chat` |
 | `normalize_tool_arguments` | 布尔 | 默认 `false` | | 为 `true` 时，模型把数组或对象参数写成 JSON 字符串的情况按工具 Schema 还原后再校验（向导总是写入 `true`） |
 | `repair_tool_arguments` | 布尔 | 默认 `false` | | 为 `true` 时，工具参数 JSON 畸形先修复转义与控制字符；仍不合法时只拒绝这一次调用，Turn 继续（向导对自托管端点写入 `true`） |
-| `stable_prompt_prefix` | 布尔 | 默认 `false` | | 为 `true` 时请求开头只放固定指令，逐请求变化的说明放到最后一条用户消息，使前缀缓存跨请求命中（向导对自托管端点写入 `true`） |
-| `compact_tool_results` | 布尔 | 默认 `false` | | 为 `true` 时搜索、读取与命令结果以紧凑文本发给模型，其余结果与持久历史不变；只用于 `openai_chat`（向导对 `openai_chat` 写入 `true`） |
+| `stable_prompt_prefix` | 布尔 | 默认 `false` | | 不再生效，只为读取已有配置保留：现在请求的开头总是固定不变 |
+| `compact_tool_results` | 布尔 | 默认 `false` | | 不再生效，只为读取已有配置保留：工具结果现在就是文本 |
 | `pricing` | 字符串 | 默认 `unknown` | `unknown`、`free` | 费用声明：`free` 按 0 元计。只有本机回环端点或 `self_hosted` 为 `true` 的内网端点可以声明 `free` |
 | `self_hosted` | 布尔 | 默认 `false` | | 声明这是用户自己的内网自托管端点（局域网推理服务器）；只有内网或本机回环主机可以声明。本机回环端点不需要声明 |
 | `proxy_url` | 字符串 | 默认不设置 | `^http://(127\.0\.0\.1\|localhost\|\[::1\]):端口$`（只允许本机 HTTP 代理，不带账号） | 模型请求使用的代理。不设置时依次使用 `HTTPS_PROXY`/`HTTP_PROXY`（遵守 `NO_PROXY`），都没有则直连；本机回环与已声明的内网端点总是直连 |
@@ -265,15 +251,15 @@ export MODEL_API_KEY='<由Secret系统注入>'
 | `required_capabilities` | 对象 | 默认 `tool_calls=false`、`parallel_tool_calls=false`、`streaming_usage=true` | 同上 | 本 Profile 要求的能力；本 Profile 及其回退链上的每个候选的 `capabilities` 都必须满足它 |
 | `fallback_profiles` | 字符串数组 | 默认 `[]` | 最多 5 项，不重复，不包含自身，每项必须是已有的 `profile_id` | 本 Profile 失败时依次改用的 Profile；切换条件见本节末尾 |
 | `max_output_tokens` | 整数，单位 Provider 报告的 Token | 默认 4096 | 1～1,000,000 | 单次响应的输出上限，按 `output_token_parameter` 发送 |
-| `context_window_tokens` | 整数，单位 Provider 报告的 Token | 默认不设置 | 8192～2,097,152，且大于 `2 × (max_output_tokens + 1536)` | 模型的上下文窗口。声明后输入上限与压缩阈值按窗口换算，换算结果不超过出站请求扫描容量的四分之三（约 262144 Token）；不声明时沿用固定上限 |
+| `context_window_tokens` | 整数，单位 Provider 报告的 Token | 默认不设置 | 8192～2,097,152，且大于 `2 × (max_output_tokens + 1536)` | 模型的上下文窗口，决定何时压缩（见第4.3节 `compaction`） |
 | `timeout_seconds` | 数，单位秒 | 默认 120 | 大于 0，不超过 3600 | 一次模型请求的总时限 |
 | `io_timeout_seconds` | 数，单位秒 | 默认 30 | 大于 0，不超过 300 | 连接与写入的时限，以及流式响应的静默上限：工具调用开始之前连续这么久没有收到任何字节按读取超时处理；工具调用开始之后只受 `timeout_seconds` 约束（ADR 0166） |
-| `max_attempts` | 整数，单位次 | 默认 2 | 1～6 | 一次请求在本 Profile 上最多尝试几次（含首次）；设置了顶层 `service_failure_retries` 时以后者为准。回退链上各 Profile 的 `max_attempts` 合计不超过 32 |
-| `retry_delay_seconds` | 数，单位秒 | 默认 0.5 | 0～10 | 两次尝试之间的等待 |
-| `max_request_bytes` | 整数，单位字节 | 默认 2,097,152（2 MiB） | 1024～16,777,216（16 MiB） | 出站请求体上限 |
-| `max_response_bytes` | 整数，单位字节 | 默认 2,097,152（2 MiB） | 1024～16,777,216（16 MiB） | 完整响应上限 |
-| `max_frame_bytes` | 整数，单位字节 | 默认 262,144（256 KiB） | 128～1,048,576（1 MiB） | 单个 SSE 帧的上限 |
-| `max_chunks` | 整数，单位个 | 默认 10,000 | 1～100,000 | SSE 帧（及网络分块）个数上限 |
+| `max_attempts` | 整数，单位次 | 默认 2 | 1～6 | 没有设置顶层 `service_failure_retries` 时使用，但至少尝试 6 次。回退链上各 Profile 的 `max_attempts` 合计不超过 32 |
+| `retry_delay_seconds` | 数，单位秒 | 默认 0.5 | 0～10 | 首次重试前的等待，之后逐次加倍，最长 60 秒；服务给出 `Retry-After` 时遵守它 |
+| `max_request_bytes` | 整数，单位字节 | 默认 2,097,152（2 MiB） | 1024～16,777,216（16 MiB） | 不再生效，只为读取已有配置保留 |
+| `max_response_bytes` | 整数，单位字节 | 默认 2,097,152（2 MiB） | 1024～16,777,216（16 MiB） | 不再生效，只为读取已有配置保留 |
+| `max_frame_bytes` | 整数，单位字节 | 默认 262,144（256 KiB） | 128～1,048,576（1 MiB） | 不再生效，只为读取已有配置保留 |
+| `max_chunks` | 整数，单位个 | 默认 10,000 | 1～100,000 | 不再生效，只为读取已有配置保留 |
 | `thinking` | 字符串 | 默认不设置 | `tool_steps`、`every_step`、`off` | 思考模式：`tool_steps` 只在提供工具的请求思考（摘要与收尾回复不思考），`every_step` 每个请求都思考，`off` 不思考。不设置时：所用 Provider 声明了 `thinking_protocol` 则为 `tool_steps`，否则为 `off`。Provider 没有 `thinking_protocol` 时只能不设置或设为 `off` |
 | `thinking_effort` | 字符串 | 默认不设置 | `low`、`medium`、`high` | 思考强度档位；只有 Provider 的 `thinking_protocol` 是 `dashscope_enable_thinking` 且 `thinking` 不是 `off` 时才允许；与 `thinking_budget_tokens` 只能设置一个。DashScope 上 `high` 不发送参数（即服务端默认的最强档） |
 | `thinking_budget_tokens` | 整数，单位 Provider 报告的 Token | 默认不设置 | 256～262,144，且小于 `max_output_tokens` | 思考 Token 上限；协议条件与 `thinking_effort` 相同 |
@@ -289,14 +275,12 @@ export MODEL_API_KEY='<由Secret系统注入>'
 实际会思考（按上面的规则 `thinking` 不是 `off`）的 Profile 另有三项下限：`max_output_tokens` 不小于 16384，`max_chunks` 不小于
 `max_output_tokens`，`max_response_bytes` 不小于 `128 × max_output_tokens`。
 
-顶层`compaction`选择声明窗口时的压缩点：默认`half_window`（一半时压缩、压到四分之一，不序列化）；
-`third_window`在三分之一时压缩、压到六分之一，单次请求与累计输入更小，但有损压缩更频繁，每次都要等待摘要，
-只建议用于有累计Token预算的无人值守任务。链上任一Profile未声明`context_window_tokens`时该设置不生效。
-声明窗口后，压缩点在观测到真实输入用量时按上一请求的真实Token数校准（ADR 0132）：“一半”指整个请求的真实输入达到窗口的一半，
-不再是按每Token 3字节估算的一半；请求大小仍受出站请求保护扫描容量限制，262144 Token窗口通常在11万～13万Token之间触发。
+三项下限仍会检查，即使其中的帧数与字节上限已经不再限制传输。
 
-Safe Fallback只在首选候选没有暴露文本、Tool Call或未来未知事件，失败属于可重试的`transport`、`rate_limit`
-或`provider_internal`，并且Fallback审计成功时发生。配置Fallback不等于任何错误都会自动切换。
+选择 `third_window` 时每次请求更小，但压缩更频繁，每次都要等待一次摘要，只建议用于有累计 Token 预算的无人值守任务。
+
+**备用模型**：主模型重试之后仍然失败，并且还没有输出任何内容时，依次改用 `fallback_profiles`。适用的失败是请求被拒绝、
+限流、服务不可用与超时。已经输出过内容时不切换，否则你会看到两份不同的回复。
 
 ### 4.7 跨字段约束
 
@@ -326,11 +310,11 @@ Safe Fallback只在首选候选没有暴露文本、Tool Call或未来未知事�
 
 ### 4.8 Product Action Config v1
 
-Product Action Config 决定 Workspace Patch 功能门和模型可用的命令 Profile。它没有默认文件：只有命令行 `--action-config`
-或环境变量 `HARNESSIX_PRODUCT_ACTION_CONFIG` 给出路径时才读取（命令行优先）；两者都没有时使用内建配置（第12.1节），
-用户入口在 `HARNESSIX_ZERO_CONFIG_ACTIONS` 不为 `0` 时还按本机沙箱能力生成零配置命令工具。
+执行配置决定 Agent 能否修改文件，以及命令在哪里执行。它没有默认文件：只有命令行 `--action-config`
+或环境变量 `HARNESSIX_PRODUCT_ACTION_CONFIG` 给出路径时才读取（命令行优先）；两者都没有时按第12.1节自动决定。
+文件与它的上级目录不能位于工作区内。
 
-最小文件可显式关闭Patch且不提供Process：
+下面的文件不允许修改文件，也不提供命令：
 
 ```json
 {
@@ -398,20 +382,20 @@ Path("actions.json").write_bytes(canonical_product_action_config_bytes(config))
 **读取规则**与 Product Config 相同（第4.2节：256 KiB、严格 UTF-8、深度 32、节点 20,000、拒绝重复键、POSIX 私有文件、读取前后无变化），
 错误码换成 Action 前缀：`product_action_config_unavailable`（含文件不存在）、`product_action_config_permissions`、
 `product_action_config_size`、`product_action_config_changed`、`product_action_config_invalid`（JSON、版本或合同无效，消息固定为
-“Product Action配置JSON或领域契约无效”）。显式给出的文件读取失败时启动失败，不会降级为内建配置。
+“Product Action配置JSON或领域契约无效”）。指定的文件不能读取时启动失败，不会改用自动决定的配置。
 
 **顶层字段**
 
 | 键 | 类型 | 必填/默认 | 允许值 | 含义 |
 |---|---|---|---|---|
 | `spec_version` | 字符串 | 必填 | `harnessix.product-action-config/v1` | 格式版本；其他值一律无效 |
-| `workspace_patch_enabled` | 布尔 | 默认 `true` | | 是否提供审批后写入 Workspace 的 `apply_patch_batch` 工具；平台不满足条件时即使为 `true` 也省略（第12.1节） |
+| `workspace_patch_enabled` | 布尔 | 默认 `true` | | 是否允许修改文件（`write_file`、`edit_file`、`delete`、`undo_edit`），每次显示差异后由你批准 |
 | `process_profiles` | 数组 | 默认 `[]` | 最多 32 项，按 `profile_id` 升序且不重复 | 容器命令 Profile |
 | `native_process_profiles` | 数组 | 默认 `[]` | 最多 32 项，按 `profile_id` 升序且不重复；`profile_id` 不得与 `process_profiles` 中的重复 | 不经容器、直接在本机执行的命令 Profile |
 | `config_sha256` | 字符串 | 必填 | 64 位小写十六进制 | 除本字段外全部内容的摘要 |
 
-**`process_profiles[]`（容器 Profile）**：模型只能选择 Profile 并按 `selector_policy` 给出有限输入，不能改写下列执行边界。
-`selector_policy` 为 `shell_command` 时工具名是 `exec_command.<profile_id>`，否则是 `run_profile.<profile_id>`。
+**`process_profiles[]`（容器 Profile）**：全部容器共用一个工具 `run_in_container`，模型用 `profile` 参数选择其中一项，并按
+`selector_policy` 给出有限输入，不能改写下列执行边界。每次执行都需要批准，使用新的容器，结束后删除；不会自动下载镜像。
 
 | 键 | 类型 | 必填/默认 | 允许值 | 含义 |
 |---|---|---|---|---|
@@ -423,8 +407,8 @@ Path("actions.json").write_bytes(canonical_product_action_config_bytes(config))
 | `image` | 字符串 | 必填 | `sha256:<64位十六进制>`（本机镜像 ID）或 `名称@sha256:<64位十六进制>`（仓库摘要） | 不可变的镜像引用；按标签引用一律拒绝；启动时须能在本机证明 |
 | `program` | 字符串 | 必填 | 容器内绝对路径 | 容器内执行的程序 |
 | `arguments` | 字符串数组 | 默认 `[]` | 最多 128 项；每项非空单行、不含 NUL、UTF-8 不超过 4096 字节 | 固定参数 |
-| `selector_policy` | 字符串 | 默认 `none` | `none`、`bounded_test_selector`、`shell_command` | 模型能给固定命令追加什么：`none` 不能追加；`bounded_test_selector` 只能追加最多 32 个相对测试选择器（单个不超过 512 字节、合计不超过 8192 字节，不以 `-`、`/`、`\` 或盘符开头，不含 Shell 元字符，路径部分不含 `..`）；`shell_command` 由模型给出整条 Shell 命令，此时 `program` 必须是 `sh`/`bash`/`dash`/`zsh` 且 `arguments` 恰为 `["-c"]` 或 `["-lc"]` |
-| `persistent_dependencies` | 布尔 | 默认 `false` | 只能用于 `shell_command`，且不能与 `secret_refs` 同时使用 | 为 `true` 时命令可使用宿主登记的持久依赖目录（容器内 `/harnessix/deps`，环境变量 `HARNESSIX_DEPENDENCIES`）；宿主没有依赖目录登记时调用以 `task_dependencies_unavailable` 失败 |
+| `selector_policy` | 字符串 | 默认 `none` | `none`、`bounded_test_selector`、`shell_command` | 模型能给固定命令追加什么：`none` 不能追加；`bounded_test_selector` 只能追加用空格分隔的测试目标（不能以 `-`、`/`、`\` 或盘符开头，不能含 Shell 元字符或 `..`）；`shell_command` 由模型给出整条 Shell 命令，此时 `program` 必须是 `sh`/`bash`/`dash`/`zsh` 且 `arguments` 恰为 `["-c"]` 或 `["-lc"]` |
+| `persistent_dependencies` | 布尔 | 默认 `false` | 只能用于 `shell_command`，且不能与 `secret_refs` 同时使用 | 为 `true` 时提供一个跨命令保留的目录（容器内 `/harnessix/deps`，环境变量 `HARNESSIX_DEPENDENCIES`），用来安装依赖；每个工作区的每项 Profile 各有一份 |
 | `timeout_seconds` | 整数，单位秒 | 默认 300 | 1～3600 | 单次运行的总时限 |
 | `max_output_bytes` | 整数，单位字节 | 默认 1,048,576（1 MiB） | 1024～8,388,608（8 MiB） | 输出预算 |
 | `network_mode` | 字符串 | 默认 `none` | v1 只允许 `none` | 容器网络 |
@@ -432,14 +416,14 @@ Path("actions.json").write_bytes(canonical_product_action_config_bytes(config))
 | `memory_bytes` | 整数，单位字节 | 默认 536,870,912（512 MiB） | 16 MiB～64 GiB | 内存上限 |
 | `process_limit` | 整数，单位个 | 默认 128 | 1～4096 | 容器内进程数上限 |
 | `secret_refs` | 对象数组 `{name, version}` | 默认 `[]` | 最多 16 项，按（名称，版本）升序且不重复 | 注入容器的凭据：必须是 Product Config `secret_sources` 中名称与版本都相同的凭据，以同名环境变量注入，因此名称必须能作为环境变量名 |
-| `tmpfs_bytes` | 整数，单位字节 | 默认不设置（容器 `/tmp` 为 64 MiB） | 64 MiB～8 GiB，且小于 `memory_bytes` | 更大的 `/tmp` 临时文件系统（仍不可执行，计入内存上限） |
+| `tmpfs_bytes` | 整数，单位字节 | 默认不设置（容器 `/tmp` 为 64 MiB） | 64 MiB～8 GiB，且小于 `memory_bytes` | 更大的 `/tmp` 临时文件系统，计入内存上限；`workspace_mode` 为 `read_only` 时其中的程序不可执行 |
 | `workspace_path` | 字符串 | 默认不设置（Workspace 挂载到 `/workspace`） | 规范的容器内绝对路径，不超过 256 个字符，不能位于 `/tmp`、`/harnessix`、`/proc`、`/sys`、`/dev` 之下 | Workspace 在容器内的挂载路径 |
-| `workspace_mode` | 字符串 | 默认 `read_only` | `read_only`、`snapshot` | `snapshot` 时每次命令在 Workspace 的一次性可写副本中运行，结束即丢弃；源码仍只能经 Patch 修改 |
+| `workspace_mode` | 字符串 | 默认 `read_only` | `read_only`、`snapshot` | `snapshot` 时每次命令在 Workspace 的一次性可写副本中运行，结束即丢弃；要修改源码仍须使用文件工具 |
 | `environment` | `[名称, 值]` 二元数组的数组 | 默认 `[]` | 最多 32 项，按名称升序且不重复；名称符合 `^[A-Za-z_][A-Za-z0-9_]{0,127}$`，不能是代理变量（`HTTP_PROXY` 等）或以 `HARNESSIX_` 开头；值是不超过 1024 字节的单行文本 | 宿主固定的非 Secret 环境变量 |
 | `profile_sha256` | 字符串 | 必填 | 64 位小写十六进制 | 除本字段外全部内容的摘要 |
 
-**`native_process_profiles[]`（原生 Profile）**：沙箱后端（`seatbelt`、`bubblewrap`）与 `external_boundary` 的工具名是
-`exec_command.<profile_id>`，`host` 的工具名是 `host_command.<profile_id>`。
+**`native_process_profiles[]`（原生 Profile）**：产品使用其中两项——第一项非 `host` 后端决定 `execute` 工具，第一项 `host`
+后端决定是否提供 `run_on_host` 工具。只有 `host` 时，`execute` 的每条命令都在沙箱外执行，并逐条由你批准。
 
 | 键 | 类型 | 必填/默认 | 允许值 | 含义 |
 |---|---|---|---|---|
@@ -451,150 +435,104 @@ Path("actions.json").write_bytes(canonical_product_action_config_bytes(config))
 | `workspace_mode` | 字符串 | 默认 `read_write` | `read_write`、`read_only` | `read_write` 时命令直接读写 Workspace 并保留改动；`read_only` 只有沙箱后端能强制，只能用于沙箱后端（ADR 0112） |
 | `write_roots` | 字符串数组 | 默认 `[]` | 最多 8 项，规范绝对路径，升序且不重复，不能是 `/`；只能用于沙箱后端 | 额外可写目录；不能是 HOME，不能与凭据拒读路径重叠（ADR 0111） |
 | `allow_workspace_env_files` | 布尔 | 默认 `false` | 只能用于沙箱后端 | 为 `true` 时沙箱放行读取 Workspace 中的 `.env`、`.env.*` 文件 |
-| `timeout_seconds` | 整数，单位秒 | 默认 300 | 1～3600 | 单条命令的总时限 |
+| `timeout_seconds` | 整数，单位秒 | 默认 300 | 1～3600 | 模型没有另外指定时，单条命令最多执行多久 |
 | `max_output_bytes` | 整数，单位字节 | 默认 1,048,576 | 1024～8,388,608 | 输出预算 |
-| `environment` | `[名称, 值]` 二元数组的数组 | 默认 `[]` | 规则同容器 Profile；非 `external_boundary` 后端另外不能覆盖 `HOME`、`TMPDIR`/`TMP`/`TEMP`、`XDG_*` 与包管理器缓存变量（`PIP_CACHE_DIR`、`UV_CACHE_DIR`、`npm_config_cache`、`YARN_CACHE_FOLDER`、`GOCACHE`） | 命令只得到这些变量，不继承 `agent-server` 的环境 |
+| `environment` | `[名称, 值]` 二元数组的数组 | 默认 `[]` | 规则同容器 Profile；非 `external_boundary` 后端另外不能覆盖 `HOME`、`TMPDIR`/`TMP`/`TEMP`、`XDG_*` 与包管理器缓存变量（`PIP_CACHE_DIR`、`UV_CACHE_DIR`、`npm_config_cache`、`YARN_CACHE_FOLDER`、`GOCACHE`） | 额外交给命令的变量。除此之外命令只得到允许列表中的变量，例如 `PATH`、`HOME`、`LANG`，不含模型密钥 |
 | `profile_sha256` | 字符串 | 必填 | 64 位小写十六进制 | 除本字段外全部内容的摘要 |
 
-启动时产品逐个探测 Profile（容器引擎与镜像、沙箱后端、凭据版本）；探测不通过的 Profile 只省略对应工具，并在能力报告中给出原因，
-不会把同一命令降级到宿主 Shell（第12.2节）。
+启动前检查这些 Profile：沙箱不能使用时拒绝启动；容器引擎或镜像不能使用时仍然启动，由 `doctor` 提示，执行时把错误告诉模型。
+任何情况下都不会改为在沙箱外直接执行。
 
-## 5. 严格读取与诊断
-
-Product Config限制为256 KiB、最大深度32、最大节点20,000，拒绝重复Key、非有限数、NUL、非UTF-8、
-未知字段和未知版本。POSIX上还要求目标为当前用户拥有的普通文件、硬链接数为1且Group/Other无任何权限；读取前后
-对象身份和元数据发生变化时拒绝。
-
-离线诊断命令：
+## 5. 离线诊断
 
 ```bash
-uv run harnessix config diagnose \
-  --config ./private/product-config.json \
-  --profile primary \
-  --state-database ./private/config-audit.db
+harnessix config diagnose --config ./private/product-config.json --profile primary
 ```
 
-诊断检查配置合同、Profile能力、SDK依赖、Secret版本和值格式，不发起网络请求。`ready=true`时退出0，否则退出2。
-指定`--state-database`会持久化配置Snapshot，但不会保存Secret值。
+检查配置合同、模型能力、SDK 依赖与密钥格式，不发起网络请求。输出一份 JSON 报告；可以使用时退出码为 0，否则为 2。
+加上 `--state-database <文件>` 时，把这份配置追加保存到指定的 SQLite 文件，供日后核对，其中没有密钥的值。
 
-## 6. Agent Server参数
+## 6. 命令行参数
 
-| 参数 | 必填 | 语义 |
+### 6.1 `harnessix agent-server`
+
+由界面、`harnessix exec` 与 SDK 启动，也可以直接使用，见[SDK 说明](../modules/sdk.md)。
+
+| 参数 | 必填 | 含义 |
 |---|---|---|
-| `--config` | 是 | Product Config v2路径 |
-| `--action-config` | 否 | Product Action Config v1路径；省略时使用内建Patch配置 |
-| `--profile` | 否 | 覆盖`active_profile`选择，不修改源文件 |
-| `--workspace` | 是 | 已存在目录；不得包含配置和状态目录 |
-| `--state-directory` | 是 | 私有状态根；不得包含Workspace或被其包含 |
-| `--expected-active-sha256` | 否 | 活动配置CAS的预期旧配置摘要 |
-| `--expected-active-profile` | 否 | 活动配置CAS的预期旧Profile |
-| `--expected-active-action-sha256` | 否 | 活动Action配置CAS的预期旧摘要 |
-| `--git-executable` | 否 | 显式Git普通文件路径；不从任意配置字符串执行Shell |
+| `--config` | 是 | 产品配置 |
+| `--workspace` | 是 | 已存在的目录；不能包含配置与状态目录 |
+| `--state-directory` | 是 | 状态目录；与工作区不能互相包含 |
+| `--action-config` | 否 | 执行配置 |
+| `--zero-config-actions` | 否 | 没有执行配置时，按本机沙箱情况自动提供命令工具；不写时没有命令工具 |
+| `--profile` | 否 | 使用哪个模型配置，默认 `active_profile` |
+| `--git-executable` | 否 | 命令使用的 Git，默认按 `PATH` 查找 |
+| `--unattended` | 否 | 没有用户可以审批：不提供 `run_on_host` 与联网工具，从严检查任务是否做完 |
+| `--expected-active-sha256`、`--expected-active-profile`、`--expected-active-action-sha256` | 否 | 你认为上次启动使用的配置；与记录不同时拒绝启动 |
 
-Product配置变化时核对Product摘要/Profile，Action配置变化时核对Action摘要；两个指针在同一SQLite事务中切换。任一CAS冲突都
-回滚双方、关闭已打开组件且不开放stdio。相同组合重复启动幂等，不要求把现值作为期望值再次提交。
+### 6.2 `harnessix code`
 
-### 6.1 `harnessix code`参数与优先级
-
-```text
-harnessix code [WORKSPACE] [--config PATH] [--action-config PATH] [--profile ID]
-    [--state-directory PATH] [--resume THREAD_ID] [--git-executable PATH]
-    [--expected-active-sha256 SHA] [--expected-active-profile ID]
-    [--expected-active-action-sha256 SHA]
-```
-
-| 配置项 | 显式CLI | 环境变量 | 默认值/结果 |
+| 配置项 | 命令行 | 环境变量 | 默认值 |
 |---|---|---|---|
-| Workspace | 位置参数 | 无 | 当前目录；必须严格解析为已存在目录 |
-| Product Config | `--config` | `HARNESSIX_PRODUCT_CONFIG` | 用户级`.harnessix/config.json` |
-| Product Action Config | `--action-config` | `HARNESSIX_PRODUCT_ACTION_CONFIG` | 省略后使用版本化内建配置 |
-| 客户端状态根 | `--state-directory` | `HARNESSIX_PRODUCT_STATE_DIRECTORY` | 用户级`.harnessix/workspaces/<workspace-fingerprint>` |
-| Profile | `--profile` | 无 | 省略后由Product Config的`active_profile`选择 |
-| 恢复Thread | `--resume UUID` | 无 | 省略后使用Client State中已保存且仍属于当前Workspace的选择 |
-| Git | `--git-executable` | 无 | 省略后由`agent-server`现行组合根处理 |
+| 工作区 | 位置参数 | 无 | 当前目录 |
+| 产品配置 | `--config` | `HARNESSIX_PRODUCT_CONFIG` | `~/.harnessix/config.json` |
+| 执行配置 | `--action-config` | `HARNESSIX_PRODUCT_ACTION_CONFIG` | 自动决定，见第12.1节 |
+| 状态目录 | `--state-directory` | `HARNESSIX_PRODUCT_STATE_DIRECTORY` | `~/.harnessix/workspaces/<工作区指纹>` |
+| 模型配置 | `--profile` | 无 | `active_profile` |
+| 恢复会话 | `--resume <会话编号>` | 无 | 上次选择的会话 |
+| Git | `--git-executable` | 无 | 按 `PATH` 查找 |
 
-优先级为“显式CLI > 对应环境变量 > 固定默认值”。客户端状态根直接保存`client-state.json`和锁文件；服务端运行状态
-固定传给`<state-root>/runtime`，避免两个Schema共享同一文件命名空间。子进程命令固定使用当前`sys.executable`：
+优先级是命令行、环境变量、默认值。`--expected-active-*` 三个参数与 `agent-server` 相同。界面自己的状态保存在状态目录，
+服务端的数据保存在其中的 `runtime/`。
 
-```text
-python -m harnessix agent-server --config CONFIG --workspace WORKSPACE
-    --state-directory STATE_ROOT/runtime [--action-config ACTIONS] [--profile ID]
-    [--expected-active-sha256 SHA] [--expected-active-profile ID]
-    [--expected-active-action-sha256 SHA] [--git-executable PATH]
-```
+## 7. 密钥
 
-CLI不接受任意Server argv，不通过Shell拼接，也不会把环境变量或Secret复制到命令行。Workspace不可用、TUI依赖缺失和
-启动前产品错误均输出稳定单行JSON并退出2。
+1. 一个环境变量只能对应一个密钥；`providers[].credential` 必须与来源的名称、版本完全一致。
+2. 密钥只从环境变量读取，不接受命令行参数，也不从 `.env` 读取。
+3. 命令、文件工具与 MCP 服务都得不到模型密钥，除非你在容器的 `secret_refs` 或 MCP 的 `env` 中明确引用。
+4. 工具结果中出现的密钥，在交给模型与写入记录之前遮盖。
+5. 轮换密钥后重新启动；正在运行的服务不会读取新值。
 
-## 7. Secret与环境隔离
+## 8. 修改配置
 
-1. 每个Secret环境变量只能映射一个`SecretReference`；
-2. Provider引用必须和Source的名称、版本完全一致；
-3. 不复用Action数据库密码、Git凭据和Provider API Key；
-4. 禁止设置`OPENAI_CUSTOM_HEADERS`或`ANTHROPIC_CUSTOM_HEADERS`注入额外认证，Provider Key校验会拒绝相关环境；
-5. 子进程、Hook、MCP和Tool环境必须使用各自Execution Plan白名单，不继承整个宿主环境；
-6. Secret轮换时先更新Secret系统，再提高配置中的版本，诊断通过后用活动CAS切换；
-7. 旧进程持有的Provider Bundle不会因环境变量变化自动热更新，必须受控重启。
+1. 用 `harnessix code configure --replace` 修改，或直接编辑文件。
+2. 运行 `harnessix code doctor`，确认全部必需项通过。
+3. 重新启动。启动时会再次检查；检查之后文件又有变化时，以 `product_config_changed` 拒绝启动。
 
-## 8. 配置变更流程
+每次启动使用的配置摘要都记录在数据库的 `activations` 表中。
 
-```mermaid
-sequenceDiagram
-    participant O as Operator
-    participant F as Product与Action配置文件
-    participant D as Diagnose CLI
-    participant S as agent-server
-    participant A as Config Audit Store
-    O->>F: code configure创建或CAS替换v2
-    O->>D: code doctor(product, actions, profile, workspace)
-    D->>F: 安全读取并计算两个配置摘要
-    D-->>O: 脱敏检查与ready
-    O->>S: 启动并携带expected active摘要
-    S->>A: 保存两个Snapshot并结算旧Action Route
-    S->>A: 原子CAS activate Product + Action
-    A-->>S: 成功或冲突
-    S-->>O: 成功开放stdio或失败关闭
-```
+## 9. 源码与测试
 
-配置变化必须产生新的源摘要和语义摘要。优先使用`code configure`执行受锁保护的创建/替换；不要直接编辑运行中进程
-已加载的文件并假设自动生效。Doctor只证明一次只读观察，Server启动时会重新校验。
-
-## 9. 源码与测试映射
-
-| 配置职责 | 源码 | 关键符号 | 测试 |
-|---|---|---|---|
-| 旧服务环境变量 | [历史Settings源码](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/settings.py) | 已删除，不进入当前配置合同 | [0.9.1f收敛测试](../../tests/governance/test_product_runtime_convergence.py) |
-| JSON合同 | [`contracts.py`](../../src/harnessix/product_config/contracts.py) | `ProductConfigV2`、`ModelProfile`、`SecretReference` | [`test_contracts_and_codec.py`](../../tests/product_config/test_contracts_and_codec.py) |
-| 安全读取 | [`codec.py`](../../src/harnessix/product_config/codec.py) | `read_product_config_bytes`、`decode_product_config_bytes` | [`test_contracts_and_codec.py`](../../tests/product_config/test_contracts_and_codec.py) |
-| Action读取与合同 | [`action_codec.py`](../../src/harnessix/product_config/action_codec.py)、[`action_contracts.py`](../../src/harnessix/product_config/action_contracts.py) | `load_product_action_config`、`ProductActionConfigSnapshot` | [`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
-| 双配置Store与恢复 | [`action_store.py`](../../src/harnessix/product_config/action_store.py)、[`action_runtime.py`](../../src/harnessix/product_actions/action_runtime.py) | `SQLiteProductRuntimeConfigStore`、`ProductActionRuntimeOwner` | [`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py)、[`test_action_runtime.py`](../../tests/product_actions/test_action_runtime.py) |
-| Secret与诊断 | [`runtime.py`](../../src/harnessix/product_runtime/provider_bundle.py) | `environment_secret_provider`、`diagnose_configuration` | [`test_provider_credentials.py`](../../tests/product_config/test_provider_credentials.py) |
-| 启动装配 | [`server.py`](../../src/harnessix/product_runtime/server.py) | `run_product_stdio` | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) |
-| TUI产品组合根 | [`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | `code_main`、`_default_config`、`_default_state_directory`、`_server_command` | [`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
-| 读取时限默认值 | [`read_time_limit.py`](../../src/harnessix/product_config/read_time_limit.py) | `workspace_read_timeout` | [`test_read_time_limit.py`](../../tests/product_config/test_read_time_limit.py) |
-| MCP 配置与信任记录 | [`mcp_config.py`](../../src/harnessix/product_config/mcp_config.py)、[`mcp_trust.py`](../../src/harnessix/product_config/mcp_trust.py)、[`mcp_status.py`](../../src/harnessix/product_config/mcp_status.py) | `load_mcp_config`、`resolve_mcp_server`、`load_mcp_trust`、`trust_mcp_server` | [`test_mcp_product.py`](../../tests/product_actions/test_mcp_product.py) |
-| Workspace 信任 | [`workspace_trust.py`](../../src/harnessix/product_ui/workspace_trust.py) | `confirm_workspace_trust`、`remember_trust` | [`test_workspace_trust.py`](../../tests/product_ui/test_workspace_trust.py) |
-| 命令免询问规则 | [`approval_rules.py`](../../src/harnessix/product_ui/approval_rules.py) | `load_rules`、`save_rules`、`CommandRules` | [`test_approval_rules.py`](../../tests/product_ui/test_approval_rules.py) |
-| 客户端恢复状态 | [`product_ui/contracts.py`](../../src/harnessix/product_ui/contracts.py)、[`state_store.py`](../../src/harnessix/product_ui/state_store.py) | `ClientStateV1`、`ClientStateStore` | [`test_state_store.py`](../../tests/product_ui/test_state_store.py) |
-| 私有 JSON 写入 | [`private_json.py`](../../src/harnessix/product_config/private_json.py) | `serialized_update`、`write_private_json` | [`test_private_json_concurrency.py`](../../tests/product_config/test_private_json_concurrency.py) |
+| 内容 | 源码 | 测试 |
+|---|---|---|
+| 产品配置的合同与读取 | [`contracts.py`](../../src/harnessix/product_config/contracts.py)、[`codec.py`](../../src/harnessix/product_config/codec.py) | [`test_contracts_and_codec.py`](../../tests/product_config/test_contracts_and_codec.py) |
+| 执行配置的合同与读取 | [`action_contracts.py`](../../src/harnessix/product_config/action_contracts.py)、[`action_codec.py`](../../src/harnessix/product_config/action_codec.py) | [`test_action_contracts.py`](../../tests/product_config/test_action_contracts.py)、[`test_action_config_runtime.py`](../../tests/product_config/test_action_config_runtime.py) |
+| 向导 | [`wizard.py`](../../src/harnessix/product_config/wizard.py) | [`test_wizard.py`](../../tests/product_config/test_wizard.py) |
+| 自动决定命令工具 | [`zero_config.py`](../../src/harnessix/product_config/zero_config.py) | [`test_zero_config.py`](../../tests/product_config/test_zero_config.py) |
+| 配置怎样变成模型 | [`host/models.py`](../../src/harnessix/host/models.py) | [`test_models.py`](../../tests/host/test_models.py) |
+| 配置怎样变成读写范围与沙箱 | [`host/workplace.py`](../../src/harnessix/host/workplace.py) | [`test_workplace.py`](../../tests/host/test_workplace.py) |
+| 诊断与启动前检查 | [`diagnosis.py`](../../src/harnessix/product_runtime/diagnosis.py)、[`preflight.py`](../../src/harnessix/product_runtime/preflight.py) | [`test_config_cli.py`](../../tests/product_runtime/test_config_cli.py)、[`test_preflight.py`](../../tests/product_runtime/test_preflight.py) |
+| 启动 | [`server.py`](../../src/harnessix/product_runtime/server.py) | [`test_server.py`](../../tests/product_runtime/test_server.py) |
+| `harnessix code` 的参数 | [`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | [`test_cli.py`](../../tests/product_ui/test_cli.py) |
+| MCP 配置与信任记录 | [`mcp_config.py`](../../src/harnessix/product_config/mcp_config.py)、[`mcp_trust.py`](../../src/harnessix/product_config/mcp_trust.py)、[`mcp_status.py`](../../src/harnessix/product_config/mcp_status.py) | [`test_mcp.py`](../../tests/coding/test_mcp.py) |
+| 工作区信任 | [`workspace_trust.py`](../../src/harnessix/product_ui/workspace_trust.py) | [`test_workspace_trust.py`](../../tests/product_ui/test_workspace_trust.py) |
+| 命令免询问规则 | [`approval_rules.py`](../../src/harnessix/product_ui/approval_rules.py) | [`test_approval_rules.py`](../../tests/product_ui/test_approval_rules.py) |
+| 界面状态 | [`product_ui/contracts.py`](../../src/harnessix/product_ui/contracts.py)、[`state_store.py`](../../src/harnessix/product_ui/state_store.py) | [`test_state_store.py`](../../tests/product_ui/test_state_store.py) |
+| 私有 JSON 写入 | [`private_json.py`](../../src/harnessix/product_config/private_json.py) | [`test_private_json_concurrency.py`](../../tests/product_config/test_private_json_concurrency.py) |
 
 ## 10. 已知限制
 
-- Product Config只有JSON v2，没有分层Include、热加载或集中配置服务；
-- Secret Source当前只有进程环境，尚无系统Keychain、Vault/KMS或云Secret Manager Provider；
-- `base_url`与Credential、地域、组织和Egress策略未形成统一绑定合同；
-- CLI参数、环境变量和配置没有统一优先级框架；
-- `harnessix code`只为Product/Action配置路径和客户端状态根定义环境覆盖，Profile、Resume、CAS前提和Git仍要求显式参数；
-- Action配置没有向导、迁移命令、热加载、集中式签名分发或保留策略；
-- 当前配置没有任务级费用上限和账户账单对账字段；
-- 配置审计是本地SQLite，不是远程不可抵赖审计服务。
+- 产品配置只有一个 JSON 文件，没有分层合并与热加载。
+- 密钥只能来自环境变量，不支持钥匙串或密钥管理服务。
+- 执行配置没有向导，需要自己生成（第4.8节）。
+- 原生 Profile 只使用第一项沙箱后端与第一项 `host`，写多项不会得到多个命令工具。
 
 ## 11. `harnessix code configure`
 
 最小非交互示例：
 
 ```bash
-uv run harnessix code configure \
+harnessix code configure \
   --config "$HOME/.harnessix/config.json" \
   --provider-kind openai_chat \
   --base-url https://dashscope.aliyuncs.com/compatible-mode/v1 \
@@ -603,90 +541,66 @@ uv run harnessix code configure \
   --non-interactive
 ```
 
-思考设置：`--thinking-protocol`默认`auto`，只对已求证的端点与模型族预设并默认只在工具步骤思考——百炼`dashscope.aliyuncs.com`上的`deepseek-v4*`（DashScope `enable_thinking`，并不发送`tool_choice`）、`qwen3.8-max*`与`qwen3.8-flash*`（DashScope `enable_thinking`，0.10.0b19起），以及`api.deepseek.com`上的`deepseek-v4*`/`deepseek-flash*`（`thinking.type`）；其余端点不发送思考参数。预设Profile的输出上限为32768、SSE帧80000、响应12 MiB、请求超时900秒、I/O超时180秒。`--thinking off|every_step|tool_steps`覆盖思考模式，`--thinking-protocol none`不发送思考参数。没有已核对开关的端点写`--thinking`会被拒绝，并提示改用`--thinking-protocol`显式指定或去掉该参数。声明了`--context-window-tokens`时，默认输出上限不超过窗口的四分之一；思考需要至少16384的输出上限，四分之一窗口放不下时（窗口小于65536）默认关闭思考，显式要求思考时输出上限放到窗口允许的最大值。`--tool-choice send|omit`覆盖工具选择预设。
+思考设置：`--thinking-protocol`默认`auto`，只对已求证的端点与模型族预设并默认只在工具步骤思考——百炼`dashscope.aliyuncs.com`上的`deepseek-v4*`（DashScope `enable_thinking`，并不发送`tool_choice`）、`qwen3.8-max*`与`qwen3.8-flash*`（DashScope `enable_thinking`，0.10.0b19起），以及`api.deepseek.com`上的`deepseek-v4*`/`deepseek-flash*`（`thinking.type`）；其余端点不发送思考参数。预设Profile的输出上限为32768、请求超时900秒、静默时限180秒。`--thinking off|every_step|tool_steps`覆盖思考模式，`--thinking-protocol none`不发送思考参数。没有已核对开关的端点写`--thinking`会被拒绝，并提示改用`--thinking-protocol`显式指定或去掉该参数。声明了`--context-window-tokens`时，默认输出上限不超过窗口的四分之一；思考需要至少16384的输出上限，四分之一窗口放不下时（窗口小于65536）默认关闭思考，显式要求思考时输出上限放到窗口允许的最大值。`--tool-choice send|omit`覆盖工具选择预设。
 
-命令只接收环境变量**名称**，不会提示或读取Key值。成功输出`ConfigurationWriteReceipt` JSON，其中只有操作、旧/新Source
-摘要、Config摘要、时间和Receipt摘要。默认新建；替换必须同时携带：
+命令只接收环境变量的**名称**，不会询问或读取密钥的值。完成后显示保存位置与下一步；加上 `--json` 时改为输出 JSON 回执，
+供脚本使用。目标已经存在时不会覆盖；要替换它，需要说明你看到的是哪一份：
 
 ```bash
-uv run harnessix code configure [同一组配置参数] \
-  --replace \
-  --expected-source-sha256 <doctor或既有收据确认的64位小写摘要> \
-  --non-interactive
+harnessix code configure [同一组配置参数] \
+  --replace --expected-source-sha256 <提示中给出的摘要> --non-interactive
 ```
 
-只有摘要而没有`--replace`返回`product_config_write_invalid`；只有`--replace`而没有摘要返回
-`product_config_expected_digest_required`；摘要变化返回`product_config_conflict`。`product_config_commit_unknown`表示原子发布可能
-已经发生，必须读取当前文件并运行Doctor，不得直接自动重试。配置父目录在POSIX必须为当前用户0700，目标与锁为0600；链接、
-Junction、硬链接锁或不安全身份失败关闭。
+不带摘要时报 `product_config_expected_digest_required`，说明中有当前的摘要；摘要已经变化时报 `product_config_conflict`。
+`product_config_commit_unknown` 表示文件可能已经替换，先运行 `doctor` 确认，不要直接重试。目录只能由你本人访问（0700），
+文件权限为 0600。
 
-## 12. `harnessix code doctor`与启动Preflight
+## 12. `harnessix code doctor` 与启动前检查
 
 ```bash
 export DASHSCOPE_API_KEY='由外部Secret机制注入'
-uv run harnessix code doctor /absolute/workspace \
+harnessix code doctor /absolute/workspace \
   --config "$HOME/.harnessix/config.json" \
   --action-config "$HOME/.harnessix/actions.json" \
   --state-directory "$HOME/.harnessix/workspaces/<fingerprint>" \
   --json
 ```
 
-`doctor`离线检查两个配置文件、v2/v1合同、Profile、Provider SDK、Secret引用、平台只读端口、Action能力、Workspace、State、TUI及可选Git，
-以及状态目录`runtime`里已有数据的格式（`product_state_format`：较早版本写入的数据报`product_state_version_unsupported`，
-修复动作`export_and_delete_old_state`，见[升级说明](upgrade-and-rollback.md)第3节）。
-`--no-tui`把TUI改为Advisory，适合仅启动`agent-server`的环境。所有Required通过时退出0，否则打印完整报告并退出2。报告中
-没有绝对路径、环境值、API Key或原始异常；`workspace_fingerprint`是不可逆摘要。命令不创建配置、State、数据库、Session、
-Thread，不启动Transport，也不进行Provider网络请求。
+`doctor` 逐项检查并给出处理建议，不修改文件，也不访问网络：
 
-直接运行`harnessix code WORKSPACE`时，同一Preflight在加载Textual、打开Client State和启动子进程前执行。子进程中的
-`run_product_stdio`再次执行Preflight，并继续执行两个配置重读及摘要核对、Workspace/State隔离、取得状态目录独占锁后只读拒绝旧版本数据（`product_state_version_unsupported`）、Provider/Action Owner构造、旧Route恢复和原子激活CAS；不要把Doctor旧报告
-作为跳过Server校验的授权材料。Windows原生提供文件/搜索及可信快照读取，满足本地固定NTFS条件时另外装配审批Patch；
-显式Git由[原生读取候选](../changes/m09-r4-windows-native-git-read.md)核对绝对EXE及实际Owner能力。
+| 类别 | 检查 |
+|---|---|
+| 配置 | 两份配置能否读取，模型配置是否存在 |
+| 模型 | SDK 是否安装，密钥是否设置、格式是否正确、自托管密钥是否够长 |
+| 执行 | 本机沙箱、执行配置要求的沙箱、容器引擎与镜像 |
+| 位置 | 工作区能否读取且不含配置；状态目录与工作区互不包含、只有本人能访问、由当前版本写入 |
+| 程序 | 终端界面的依赖（`--no-tui` 时只作提示）、`--git-executable` 指定的 Git |
 
-## 12.1 默认Patch配置边界
+必需的检查全部通过时退出码为 0，否则为 2。`--probe-model` 另外联网确认模型存在、工具参数能够解析。报告中没有绝对路径与密钥。
 
-省略外部Action文件时使用内建`workspace_patch_enabled=true/process_profiles=[]`。POSIX安全端口成立，或Windows原生构建及真实Root的本地固定NTFS探测通过时，广告
-`apply_patch_batch`；不支持的宿主/卷或POSIX缺少no-follow原语时生成`omitted/platform_not_supported`，产品仍可只读启动。显式Action文件可将
-`workspace_patch_enabled`设为`false`，但切换已激活配置必须提交上一Action摘要。模型配置v2、Provider选择和Secret引用不会隐式
-获得写权限字段。
-Windows仅支持普通文件逻辑0644、默认数据流与权限一致替换；支持广告不是免审批权限，也不是完整Windows商业支持。
-具体流程、错误、取消及恢复见[原生NTFS详设](../changes/m09-r4-windows-native-file-transactions.md)。
+启动时执行同样的检查，任何一项必需的没有通过就不启动，错误码就是这项检查的原因。状态目录由其他版本写入时报
+`product_state_version_unsupported`，处理办法见[升级说明](upgrade-and-rollback.md)。
 
-Doctor中的单项省略是Advisory，不等于Runtime一定会使用旧报告。正式启动重新探测能力并构造同源Catalog；报告最多有效600秒，
-Catalog安装前再次检查过期、Schema、Binding与Executor Evidence。
+### 12.1 没有执行配置时
 
-## 12.2 固定Process Profile配置边界
+| 本机情况 | Agent 可以使用的命令 |
+|---|---|
+| 沙箱可用 | `execute` 在沙箱中自动执行；`run_on_host` 在沙箱外执行，每次由你批准 |
+| 沙箱不可用 | `execute` 在沙箱外执行，每次由你批准；`doctor` 说明沙箱为什么不能使用 |
+| `HARNESSIX_ZERO_CONFIG_ACTIONS=0` | 没有命令工具 |
 
-`harnessix code --action-config`与`HARNESSIX_PRODUCT_ACTION_CONFIG`均可启用固定Profile；显式CLI优先。内部
-`run_product_stdio(action_config=...)`只保留给嵌入式宿主与测试，不能与`action_config_path`同时传入。
+使用你的登录 Shell（zsh 或 bash），其他 Shell 改用 `/bin/sh`。以上情况都可以修改文件，每次显示差异后由你批准。
 
-每个Profile必须固定绝对Container Engine路径、不可变镜像Digest、容器内Program、固定argv、Selector策略、无网络模式、CPU/
-内存/PID/输出/超时预算及版本化Secret引用。启动探测失败时只省略对应`run_profile.<id>`；不会把同一命令降级到宿主Shell。
+### 12.2 指定执行配置时
 
-切换或删除旧Profile前应先确保其Route已经终态。启动恢复用上一活动Action快照重建旧Binding；旧Process仍要求原Engine、镜像、
-Owner、Sandbox和Secret版本可证明。若旧`pending_approval/ready`的Binding不能由候选精确承接，或旧UNKNOWN无法完成对账，启动
-失败并保持旧活动指针，不自动迁移批准或重放命令。
+只提供配置中写明的工具。镜像、程序、参数、资源上限与网络都由配置固定，模型不能更改。沙箱后端与当前系统不符、或沙箱不能
+使用时拒绝启动，不会改为直接执行。
 
-## 13. 0.9.1d/e5源码与测试映射
-
-| 职责 | 源码 | 测试 |
-|---|---|---|
-| 草案、写入收据、预检报告 | [`product_contracts.py`](../../src/harnessix/product_config/product_contracts.py) | [`test_product_contracts.py`](../../tests/product_config/test_product_contracts.py)、[`test_schemas.py`](../../tests/product_config/test_schemas.py) |
-| 原子创建与CAS替换 | [`wizard.py`](../../src/harnessix/product_config/wizard.py) | [`test_wizard.py`](../../tests/product_config/test_wizard.py) |
-| 配置与环境预检 | [`preflight.py`](../../src/harnessix/product_runtime/preflight/runner.py)、[`preflight_configuration.py`](../../src/harnessix/product_runtime/preflight/configuration.py)、[`preflight_environment.py`](../../src/harnessix/product_runtime/preflight/environment.py) | [`test_preflight.py`](../../tests/product_runtime/test_preflight.py) |
-| CLI分派与无副作用边界 | [`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | [`tests/product_ui/test_cli.py`](../../tests/product_ui/test_cli.py) |
-| Server重校验 | [`server.py`](../../src/harnessix/product_runtime/server.py) | [`test_server_and_cli.py`](../../tests/product_runtime/test_server_and_cli.py) |
-
-0.9.1d最终验证Revision `93723773676349fbfbe0ef42c26d9000cce379c8`已由
-[CI 34735529084](https://github.com/carrie1988/Harnessix/actions/runs/34735529084)完成三平台及完整矩阵验收。e5配置、
-Doctor、原子CAS和启动恢复绑定实现Revision `e5b7a8a4072dcb0ed4992ea94e2e0a8420f24a58`，并由
-[CI 35439332019](https://github.com/carrie1988/Harnessix/actions/runs/35439332019)完成七任务全矩阵验收后关闭。
-
-## 14. MCP 配置 `mcp.json`
+## 13. MCP 配置 `mcp.json`
 
 用户级 MCP Server 声明（ADR 0127），使用方式与信任流程见[使用 MCP](mcp.md)。
 
-- **位置**：`~/.harnessix/mcp.json`（Windows 上是 `%USERPROFILE%\.harnessix\mcp.json`），没有命令行或环境变量可以改位置；不读取仓库内的 MCP 配置。
+- **位置**：`~/.harnessix/mcp.json`，没有命令行或环境变量可以改位置；不读取仓库内的 MCP 配置。
 - **写入方**：用户。产品只读取，不创建、不改写这个文件。
 - **读取时机**：`harnessix mcp list`、`harnessix mcp trust`、`harnessix code doctor` 的 MCP 小节，以及每次会话启动。
 
@@ -714,7 +628,7 @@ Doctor、原子CAS和启动恢复绑定实现Revision `e5b7a8a4072dcb0ed4992ea94
 `command`、`args` 与 `env` 的值中的 `${NAME}` 在会话启动（以及 `mcp list`、`mcp trust`）时从启动 Harnessix 的进程环境读取并替换，
 替换结果不写入任何文件；`env` 中引用到的值还会从工具结果中抹去。Server 以 Workspace 根目录为工作目录、经标准输入输出启动。
 Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PATH`、`SHELL`、`TERM`、`USER`（Windows 上是 `APPDATA`、`HOMEDRIVE`、`HOMEPATH`、`LOCALAPPDATA`、`PATH`、`PATHEXT`、`PROCESSOR_ARCHITECTURE`、`SYSTEMDRIVE`、`SYSTEMROOT`、`TEMP`、`USERNAME`、`USERPROFILE`），
-启动进程环境里存在的 `LANG`、`LANGUAGE`、`LC_ALL`、`LC_CTYPE`、`TMPDIR` 与代理变量 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（大小写两种写法），以及 `env` 声明的变量；同名时以 `env` 为准。继承的变量不计入信任指纹；带用户名或密码（含 `@`）的代理地址也从工具结果中抹去。每个 Server 建立连接与首次读取工具列表各有 120 秒期限。
+启动进程环境里存在的 `LANG`、`LANGUAGE`、`LC_ALL`、`LC_CTYPE`、`TMPDIR` 与代理变量 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY`（大小写两种写法），以及 `env` 声明的变量；同名时以 `env` 为准。继承的变量不计入信任指纹；带用户名或密码（含 `@`）的代理地址也从工具结果中抹去。全部 Server 同时启动，每个最多等待 120 秒。
 
 **缺失或无效时**：文件不存在时没有 MCP Server，产品行为不变。整个文件不可用时所有 Server 都不启动，单个 Server 的问题只影响它自己。
 `harnessix mcp list` 与 `doctor` 用下列问题码对应的说明报告原因：
@@ -734,7 +648,7 @@ Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PAT
 | 单个 Server | `mcp_command_not_found` | 命令是相对路径，或在 `PATH` 中找不到，或绝对路径不是可执行文件 |
 | 单个 Server | `mcp_command_unreadable` | 命令文件无法读取或超过 512 MiB，无法计算信任指纹 |
 
-## 15. MCP 信任记录 `mcp-trust.json`
+## 14. MCP 信任记录 `mcp-trust.json`
 
 - **位置**：`~/.harnessix/mcp-trust.json`。
 - **写入方**：`harnessix mcp trust <名称>` 写入或覆盖该 Server 的记录，`harnessix mcp untrust <名称>` 删除；两者都在
@@ -758,7 +672,7 @@ Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PAT
 **缺失或无效时**：文件不存在、不是合法 JSON、版本不符或 `servers` 不是对象时按“没有任何信任记录”处理，所有 Server 都不启动；
 指纹不是 64 位小写十六进制的单条记录被忽略。
 
-## 16. Workspace 信任记录 `trusted-workspaces.json`
+## 15. Workspace 信任记录 `trusted-workspaces.json`
 
 首次在一个目录运行 `harnessix code` 或 `harnessix exec` 之前，产品要求用户确认信任该目录，因为目录中的 `AGENTS.md` 等指令文件会被
 读取并发给模型，沙箱内命令会自动执行。
@@ -787,9 +701,9 @@ Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PAT
 **缺失或无效时**：文件不存在、不是合法 JSON、版本不符或 `workspaces` 不是数组时按“没有信任记录”处理，重新询问；不是字符串或不是
 绝对路径的条目被忽略。
 
-## 17. 命令免询问规则 `approval-rules.json`
+## 16. 命令免询问规则 `approval-rules.json`
 
-在终端界面审批沙箱外命令（工具名以 `host_command.` 开头）时，用户可以选择“以后不再询问”，产品把命令前缀保存为本 Workspace 的规则
+在终端界面审批沙箱外命令（`run_on_host`）时，用户可以选择“以后不再询问”，产品把命令前缀保存为本 Workspace 的规则
 （ADR 0128）。规则只对沙箱外命令生效，`harnessix exec` 不使用这些规则。
 
 - **位置**：`<状态根>/approval-rules.json`，每个 Workspace 一份，不进入代码仓库。
@@ -821,7 +735,7 @@ Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PAT
 **缺失或无效时**：文件不存在、不是合法 JSON、版本不符或没有 `rules` 数组时按“没有规则”处理，每条沙箱外命令都询问；单条不合规的规则被跳过，
 同一前缀重复出现时只保留第一条。
 
-## 18. 客户端恢复状态 `client-state.json`
+## 17. 客户端恢复状态 `client-state.json`
 
 终端界面用它在重启后恢复选中的 Thread 和事件读取位置。文件只有身份、序号与游标，没有会话正文。
 
@@ -849,26 +763,15 @@ Server 进程的环境只有：MCP SDK 默认继承的 `HOME`、`LOGNAME`、`PAT
 `client_state_version`（版本不受支持）、`client_state_workspace_mismatch`、`client_state_limit`（超过 1 MiB）、
 `client_state_write_failed`、`client_state_busy`。
 
-## 19. 内部 JSON 文件（不得手工编辑）
+## 18. 内部 JSON 文件（不得手工编辑）
 
-以下文件由产品写入并在读取时按合同与摘要校验，手工修改会使对应的进程记录、备份或恢复被拒绝。
+以下文件由产品写入，读取时核对。
 
-| 文件 | 位置 | 用途 | 写入方 | 用户可否编辑 |
-|---|---|---|---|---|
-| `receipt.json` | `<状态根>/runtime/process-owner/runs/<process_id>/` | 一次命令运行的回执（`harnessix.process-owner-receipt/v1` 或 `v2`）：退出状态与输出观察，与同目录的 `stdout.bin`、`stderr.bin` 一起供启动恢复和输出读取使用 | Process Owner | 否 |
-| `manifest.json` | `harnessix state backup --backup-directory` 指定的备份目录 | 备份清单（`harnessix.product-state-backup/v1`）：备份中每个文件的路径与摘要，`state verify`、`state restore` 按它核对 | `harnessix state backup` | 否 |
-| `backup-<backup_id>.json` | 状态根旁的锚点目录 `.harnessix-state-owner-<摘要>/` | 备份回执（`harnessix.product-state-backup-receipt/v1`）；恢复只信任这里的回执，不信任备份目录自身 | `harnessix state backup` | 否 |
-| `restore-active.json` | 锚点目录 | 未结算恢复的活动指针；存在时产品拒绝初始化该状态根（`product_state_restore_pending`），须先用 `harnessix state recover` 完成或回退 | `harnessix state restore` | 否 |
-| `restore-<restore_id>/plan.json`、`result.json`、`rollback.json` | 锚点目录 | 恢复 Journal：恢复计划、完成结果与回退结果 | `harnessix state restore`、`harnessix state recover` | 否 |
+| 文件 | 位置 | 用途 |
+|---|---|---|
+| `manifest.json` | 备份目录 | 备份清单（`harnessix.product-state-backup/v2`）：每个文件的路径、大小与摘要 |
+| `backup-<备份编号>.json` | 状态目录旁的 `.harnessix-state-owner-<摘要>/` | 清单的摘要。恢复时据此确认备份由本机创建，因此备份不能在其他电脑上恢复 |
+| `restore-active.json` | 同上 | 没有完成的恢复；存在时产品拒绝启动，须先运行 `harnessix state recover` |
+| `restore-<恢复编号>.json` | 同上 | 恢复的结果；同一编号重复执行时直接返回它 |
 
-锚点目录与状态根同级，名称中的摘要由状态根目录名（NFC 规范化并折叠大小写后）的 SHA-256 得到，因此整体替换状态根不会带走锁、回执与 Journal。
-
-## Windows Git宿主状态与安全配置
-
-Windows `--git-executable`必须是绝对普通EXE，默认stdio复用现有产品私有状态Root。
-独立CodingToolRuntime/GitContextSource宿主需显式传入外部私有`git_state_directory`。
-该Root内沿用`execution-plans.db`及`process-owner/`，需满足私有权限和所有权要求，
-不得与Workspace互相包含或经Junction改指。
-Provider保护材料由默认产品传入原Owner，先保护输出后计量和落盘；不把凭据作为Git环境注入。
-仓库可执行Filter和外部Include被拒绝，而不是静默接受后运行。完整合同见
-[Windows Git读取详设](../changes/m09-r4-windows-native-git-read.md)。
+这个目录与状态目录同级，因此替换或删除状态目录不会影响锁与记录。目录名中的摘要由状态目录的名称（NFC 规范化并忽略大小写）得出。

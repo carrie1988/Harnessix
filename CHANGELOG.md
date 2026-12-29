@@ -2,18 +2,56 @@
 
 ## 未发布
 
-### 修复
+Agent 的核心换成开源的 dcode（`deepagents-code`），任务、检查点、审批与观测由 AgentWeft 提供（ADR 0214）。界面、命令行、协议、SDK、
+配置、审批规则与沙箱策略继续由 Harnessix 提供。0.10 的旧核心保存在 `maintenance/0.10` 分支。
 
-- Agent 正在执行一条已批准的命令或修改时 Harnessix 进程被强制结束、事后又确认不了那次操作是否生效时，再打开 Harnessix，第一次会显示“连接中断，按 Ctrl+R 重新连接”、看不到任何会话（同一工作区的其他会话也打不开），按 `Ctrl+R` 之后 Agent 还会拿着这个说不清的结果再被调用一次。现在第一次打开就能看到会话：那一轮显示“已中断”，那次操作显示“结果无法确认……请自己核对它的效果”，Agent 不会再被调用；核对之后发下一条消息即可继续（ADR 0212）。三个平台相同
-- 工作区或用户目录里的 Skill 正文超过单次工具结果的上限（约 6.4 万个字符）时，Agent 每次加载它都让整轮任务失败，界面只显示“上一轮任务未完成”。现在只这一次加载失败，对话里显示“失败：结果超过单次结果的上限，没有交给 Agent”，Agent 会说明这个 Skill 太大、不用它继续完成任务（ADR 0213）。其他只读工具的结果超过上限时同样只让那一次调用失败。三个平台相同
-- Skill 因少见原因读取失败（例如来源目录不可用、正文超过 256 KiB）时，Agent 收到的说明不再是“Trusted Action未成功；详细事实请查询审计记录”（Skill 读取没有审计记录），而是“读取没有成功，不用它继续、需要时告诉用户”；对话里显示“失败：读取 Skill 没有成功（错误码）”（ADR 0210 第 2 版）。三个平台相同
-- Agent 正在读取 Skill 的那一刻 Harnessix 进程被强制结束（例如被任务管理器或 `kill -9` 结束、机器断电）后，在同一个工作区再打开 Harnessix 每次都启动失败（`trusted_action_not_terminal`，“Trusted Action尚未形成可投影终态”），要换一个状态目录才能继续。现在可以照常打开：中断的那一轮记为“已中断”，发下一条消息即可继续。0.10.0b65 及以前遇到过这种情况的状态目录，升级后也能打开。三个平台相同
-- MCP Server 里个别工具的定义不合规时，现在只跳过这几个工具，同一 Server 的其他工具照常可用；界面底部提示“MCP github 跳过 2 个工具（F1）”，按 `F1` 看是哪些工具、为什么（例如“参数格式的定义没有通过安全检查”）。此前只要有一个工具不合规，整个 Server 的工具都不出现，界面只说这个 Server 没有启动。工具的结果格式定义写得不合规时（例如官方 GitHub Server 把结果写成“对象或空”），这个工具照常可用，Harnessix 不按它检查结果；此前这样的写法让整个 GitHub Server 都用不了。`harnessix mcp list` 和 `harnessix code doctor` 不启动 Server，只说明这类情况会在会话开头提示。Agent 协议的握手结果为此新增可选字段 `skippedMcpTools`，旧客户端忽略它。三个平台相同
+### 升级之前
+
+- **旧会话不会导入。** 升级前用旧版本运行 `harnessix data export <工作区> --output <文件>` 导出需要保留的会话。升级后遇到旧数据时会
+  报告 `product_state_version_unsupported` 并给出清理命令，不读取也不改动旧数据。步骤见[升级说明](docs/operations/upgrade-and-rollback.md)
+- **需要 Python 3.14。** 使用 `uv tool install --python 3.14 harnessix`；3.12、3.13 与 3.15 都不能安装
+- **Linux 需要 glibc 2.34 以上**，例如 Ubuntu 22.04、Debian 12
+- **Windows 正在适配，完成前不可用。** 可以在 WSL2 中按 Linux 使用
+- 安装后约占 350 MB；每个打开的工作区有一个内嵌的 PostgreSQL，约占 130 MB 内存。它只监听本机套接字，不需要另外安装或管理
+- 产品配置与执行配置继续有效，不需要重新填写；API Key 仍然从环境变量读取
+
+### 不兼容的变化
+
+- **工具名称。** 改用 dcode 的名称：`list_files` → `ls`；`apply_patch_batch` → `edit_file`、`write_file`、`delete`；`rollback_workspace_patch` →
+  `undo_edit`；`exec_command.*` → `execute`；`host_command.*` → `run_on_host`；`run_profile.*` → `run_in_container`；`update_plan` →
+  `write_todos`。解析 `harnessix exec` 摘要、公开事件或 SDK 工具名称的脚本需要相应修改
+- **修改文件。** 每个文件单独审批，没有跨多个文件的原子修改。撤销每次针对一个文件的一次修改，保留 7 天
+- **Git。** 不再提供 `git_status`、`git_diff`、`git_review`，Agent 在沙箱中直接使用 `git` 命令
+- **分叉。** 7 天前的一轮不能再分叉（`turn_context_expired`），会话随时可以继续
+- **备份。** 格式改为 `harnessix.product-state-backup/v2`，旧备份不能恢复到新版本；备份不再包含本机密钥，仍然只能在创建它的电脑上恢复
+- **读取时限。** `workspace_read_timeout_seconds` 不设置时不再有默认时限；超时的错误码是 `tool_timeout`
+- **不再生效的配置。** `stable_prompt_prefix`、`compact_tool_results`、`max_request_bytes`、`max_response_bytes`、`max_frame_bytes` 与
+  `max_chunks` 可以继续写在配置中，但没有作用
+- **安装选项。** 删除 `observability` Extra，所需依赖已随产品安装
+- **Python 接口。** 集成请使用 `harnessix.sdk`。`harnessix.agent`、`session`、`tools`、`patches`、`trusted_actions`、`context`、`mcp`、
+  `skills` 等内部包已经删除，`spec/` 中相应的 Schema 也已删除；Agent Protocol 仍为 v2
+
+### 新增
+
+- Agent 可以把独立的子任务交给子代理，子代理受同样的审批约束，用量计入本轮
+- 联网工具 `fetch_url` 与 `web_search`（需要 `TAVILY_API_KEY`），每次使用都要批准，不能访问内网地址，无人值守时不提供
+- 同样读取 `~/.agents/skills`、`~/.claude/skills` 与仓库中 `.agents/skills`、`.claude/skills` 的 Skill；同名时按固定顺序只用一份，
+  `harnessix skills list` 标出被取代的那份
+- 服务被强行结束或断电后重新打开时，没有结束的一轮从中断的位置继续。已经开始、可能有副作用的操作不会重做，Agent 先检查现状再决定
+- 设置 `OTEL_EXPORTER_OTLP_ENDPOINT` 后发送模型调用与工具调用的耗时、令牌数与是否成功，不含对话、代码与密钥；默认不发送
 
 ### 改变
 
-- Agent 读取 Skill（`skill.load`、`skill.read_resource`）不再经 Trusted Action：不再逐次写入执行计划和 Action 审计记录，同一步里的多个 Skill 读取可以同时进行。会话记录照常保存每次读取和结果，Agent 收到的工具说明和读取结果不变，只是 Skill 的两项工具在发给模型的工具列表里排到了文件读取工具之后（ADR 0210）。三个平台相同
-- MCP 工具返回错误（例如参数不对、文件不存在）时，错误内容交给 Agent，本轮继续，Agent 可以改参数再试；对话里显示“失败：MCP 工具返回了错误：<错误文字>”。此前产品把所有 MCP 工具都当作有副作用，工具一返回错误，本轮就以“结果无法确认”停下。Server 可能做了一部分才报错，所以 Agent 原样重试同一个调用时，即使你之前选了“本会话允许”，也要再批准一次。调用超时、连接中断、取消或结果太大时仍按结果无法确认处理、本轮停下。三个平台相同
+- MCP 工具返回错误时，错误内容交给 Agent，本轮继续；原样重试同一个调用时需要再次批准。取消或中断时仍按结果无法确认处理
+- MCP 工具不再一次全部发给模型：模型先查找，再调用。所有已信任的 Server 同时启动
+- Skill 正文在每次使用时读取，修改后立即生效；单个文件最大 10 MiB
+- 沙箱中的命令也不能读取用户目录中的 `.claude` 与 `.codex`（用户安装的 Skill 除外）
+
+### 评测与开发
+
+- 工程任务与 SWE-bench Multilingual 对比改用 AgentWeft 的评测工具：先冻结计划，再执行、判分与给出结论，见[测试与评测规范](docs/testing-and-evals.md)
+- `python -m scripts.host_benchmark` 测量多步、多轮、多会话与强行结束后重启，取代原来的长时间稳定性测试；每晚在 Linux 与 macOS 上运行
+- 源码（不计空行与注释）由约 8.2 万行降到约 1.8 万行，跨包依赖由 198 条降到 63 条，不再有依赖环
 
 ## 0.10.0b65（2026-12-08）
 

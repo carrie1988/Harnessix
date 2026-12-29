@@ -659,7 +659,7 @@ reconcile(unknown_action):
 
 | 层级 | 必测内容 | 当前证据 |
 |---|---|---|
-| 合同单元 | 指纹字段、Tool唯一和并行只读约束；其余模型组合约束尚不完备 | 历史`tests/unit/test_models.py`、`test_registry.py`及[当前Domain模块测试](../modules/domain.md#11-测试验证与验收) |
+| 合同单元 | 指纹字段、Tool唯一和并行只读约束；其余模型组合约束尚不完备 | 历史`tests/unit/test_models.py`、`test_registry.py`及[当前Domain模块测试](../modules/domain.md#测试) |
 | Service集成 | 正常、审批、拒绝、幂等、Secret、Effect Hint、UNKNOWN、非法转换 | `tests/integration/test_action_service.py` |
 | Worker故障 | 单Claim、Heartbeat、失租、执行提交竞态、指标故障隔离 | `tests/integration/test_worker.py` |
 | 存储合同 | SQLite覆盖大部分Action/Worker主链；PostgreSQL覆盖并发Claim和过期Running恢复；尚无双后端参数化等价套件 | `test_action_service.py`、`test_worker.py`、`test_postgres_journal.py`及[Storage模块测试盘点](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md#27-测试设计与验证证据) |

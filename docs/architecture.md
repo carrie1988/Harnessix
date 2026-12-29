@@ -190,7 +190,7 @@ sequenceDiagram
 |---|---|
 | macOS | 支持，使用 Seatbelt |
 | Linux，glibc 2.34 以上 | 支持，使用 bubblewrap；也可以在已经隔离的容器中运行 |
-| Windows | 暂不支持 |
+| Windows | 正在适配，完成前不可用 |
 
 需要 Python 3.14。
 

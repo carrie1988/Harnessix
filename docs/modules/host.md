@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 1
-code_revision: e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1
+version: 2
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -138,6 +138,6 @@ sequenceDiagram
 
 ## 限制
 
-- 不支持 Windows：数据库的启动与账户检查依赖 POSIX 接口。
+- Windows 正在适配，完成前不可用。
 - 全部会话在一个进程中执行，多个会话同时执行时受单个处理器核心限制。
 - 旧版的 SQLite 会话不会导入。

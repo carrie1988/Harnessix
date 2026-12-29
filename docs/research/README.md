@@ -1,8 +1,8 @@
 ---
 doc_type: governance-index
 status: current
-version: 17
-code_revision: b3760f560d2e83f85bc9d880cd9f8b0b0893ad4c
+version: 18
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -24,17 +24,17 @@ supersedes: []
 
 # Harnessix Code 源码研究索引
 
-[Artifact正文持久来源认证研究](authenticated-artifact-body.md)固定Codex/OpenCode参考提交与Harnessix原Epoch缺口，
-区分主流会话持久化事实和本项目独立MAC安全取舍。
-
 ## 1. 文档定位
 
 本目录保存Codex、OpenCode、Claude Code逆向样本及相关协议/SDK的冻结源码研究。研究资料只提供可核验的
 参考事实、行为证据、推断和工程取舍，不直接定义Harnessix公共契约。Harnessix采用或拒绝某种机制的决定必须进入
 [ADR索引](../adr/README.md)，当前实现必须进入[模块设计](../README.md#3-当前事实源)。
 
-截至标注代码版本，本目录包含35份冻结或评审中研究资料和本索引。每份资料均绑定创建时的Harnessix代码提交，并在正文顶部
+本目录共 41 份研究资料。每份资料均绑定创建时的Harnessix代码提交，并在正文顶部
 登记访问日期；参考仓库提交、产品版本、证据路径和适用范围由正文或[统一研究基线](baselines.md)固定。
+
+这些研究多数服务于自研核心。[ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md) 之后，执行内核、工具、补丁、
+压缩、MCP、Skill 与评测改由 dcode 和 AgentWeft 提供，下表“采用结果”中的对应 ADR 只作历史依据，当前实现见所列模块文档。
 
 ## 2. 证据边界
 
@@ -71,18 +71,18 @@ flowchart LR
 
 | 主题 | 冻结访问日期 | 参考版本 | 采用结果/当前入口 |
 |---|---|---|---|
-| [Agent Loop与状态机](agent-loop.md) | 2026-09-02 | 统一0.2基线 | [ADR 0007](../adr/0007-agent-loop-and-cancellation.md)、[Agent模块](../modules/agent.md) |
-| [Session、Thread、Turn与事件模型](session-model.md) | 2026-09-02 | 统一0.2基线 | [ADR 0006](../adr/0006-thread-turn-item-event-model.md)、[Session模块](../modules/session.md) |
+| [Agent Loop与状态机](agent-loop.md) | 2026-09-02 | 统一0.2基线 | [ADR 0007](../adr/0007-agent-loop-and-cancellation.md)、[编程能力](../modules/coding.md) |
+| [Session、Thread、Turn与事件模型](session-model.md) | 2026-09-02 | 统一0.2基线 | [ADR 0006](../adr/0006-thread-turn-item-event-model.md)、[宿主](../modules/host.md) |
 | [Provider Event与App Server Protocol](protocol.md) | 2026-09-02 | 统一0.2基线 | [ADR 0008](../adr/0008-provider-event-model.md)、[ADR 0009](../adr/0009-app-server-protocol.md) |
-| [Context预算模型](context-engine.md) | 2026-09-02 | 统一0.2基线 | [ADR 0054](../adr/0054-context-planning-and-inspection.md)、[Context模块](../modules/context.md) |
-| [Tool Runtime与执行契约](tool-runtime.md) | 2026-09-03 | 统一0.2基线 | [Tools模块](../modules/tools.md)、[ADR 0053](../adr/0053-tool-concurrency-and-error-taxonomy.md) |
-| [Permission、Approval与Sandbox](security.md) | 2026-09-08 | 统一0.2基线 | [Sandbox模块](../modules/sandbox.md)、[Policy模块](../modules/policy.md) |
+| [Context预算模型](context-engine.md) | 2026-09-02 | 统一0.2基线 | [ADR 0054](../adr/0054-context-planning-and-inspection.md) |
+| [Tool Runtime与执行契约](tool-runtime.md) | 2026-09-03 | 统一0.2基线 | [编程能力](../modules/coding.md)、[ADR 0053](../adr/0053-tool-concurrency-and-error-taxonomy.md) |
+| [Permission、Approval与Sandbox](security.md) | 2026-09-08 | 统一0.2基线 | [沙箱](../modules/sandbox.md)、[编程能力](../modules/coding.md) |
 
 ### 4.3 Coding Tool与Eval
 
 | 主题 | 冻结访问日期 | 参考版本 | 采用结果/当前入口 |
 |---|---|---|---|
-| [Patch计划、效果与恢复](patch-runtime.md) | 2026-09-03 | 正文专项基线 | [ADR 0027](../adr/0027-prepared-patch-and-write-admission.md)、[Patches模块](../modules/patches.md) |
+| [Patch计划、效果与恢复](patch-runtime.md) | 2026-09-03 | 正文专项基线 | [ADR 0027](../adr/0027-prepared-patch-and-write-admission.md) |
 | [Tool调度与错误分类](tool-scheduling-and-errors.md) | 2026-09-07 | 正文专项基线 | [ADR 0053](../adr/0053-tool-concurrency-and-error-taxonomy.md) |
 | [工具参数校验反馈适用性](tool-validation-feedback-applicability.md) | 2026-09-06 | 正文专项基线 | [ADR 0050](../adr/0050-model-correctable-tool-validation.md) |
 | [多试验质量与成本证据](eval-campaign.md) | 2026-09-06 | 正文专项基线 | [ADR 0047](../adr/0047-coding-eval-campaign-evidence.md) |
@@ -92,7 +92,7 @@ flowchart LR
 | [受控真实Provider完整Suite](controlled-real-provider-suite.md) | 2026-09-20 | Harnessix现有主链、百炼北京官方接入/价格事实、三轮诊断与最终0/20严格质量基线 | [ADR 0088](../adr/0088-controlled-real-provider-suite-baseline.md)、[0.9.2e详细设计](../changes/m09-2e-controlled-real-provider-baseline.md)、[冻结证据](../validation/provider-engineering-2026-09-20-v1/README.md) |
 | [Eval Token预算适用性](eval-token-budget-applicability.md) | 2026-09-06 | 正文专项基线 | [ADR 0049](../adr/0049-versioned-eval-token-budget.md) |
 | [Eval最终回答契约可见性](eval-final-answer-contract-applicability.md) | 2026-09-06 | 正文专项基线 | [ADR 0051](../adr/0051-versioned-eval-final-answer-contract.md) |
-| [Eval变更交付适用性](eval-change-delivery.md) | 2026-09-07 | 正文专项基线 | [ADR 0052](../adr/0052-controlled-eval-change-delivery.md)、[Delivery模块](../modules/delivery.md) |
+| [Eval变更交付适用性](eval-change-delivery.md) | 2026-09-07 | 正文专项基线 | [ADR 0052](../adr/0052-controlled-eval-change-delivery.md) |
 
 ### 4.4 Context与持久会话
 
@@ -100,7 +100,7 @@ flowchart LR
 |---|---|---|---|
 | [Context规划、指令与预算](context-planning-and-instructions.md) | 2026-09-07 | 正文专项基线 | [ADR 0054](../adr/0054-context-planning-and-inspection.md) |
 | [Context Source与Tool Result视图](context-sources-and-tool-results.md) | 2026-09-08 | 正文专项基线 | [ADR 0055～0057](../adr/0055-project-instruction-source-and-freshness.md) |
-| [Compaction与长会话窗口](compaction-and-context-windows.md) | 2026-09-08 | 正文专项基线 | [ADR 0058](../adr/0058-compaction-windows-and-accounted-summary-attempts.md)、[Context模块](../modules/context.md) |
+| [Compaction与长会话窗口](compaction-and-context-windows.md) | 2026-09-08 | 正文专项基线 | [ADR 0058](../adr/0058-compaction-windows-and-accounted-summary-attempts.md) |
 | [Thread Resume、Fork与Archive](thread-lifecycle-and-fork.md) | 2026-09-08 | 正文专项基线 | [ADR 0060](../adr/0060-thread-lifecycle-and-authority-free-forks.md) |
 | [Turn Retry与Provider切换](turn-retry-and-provider-switch.md) | 2026-09-08 | 正文专项基线 | [ADR 0061](../adr/0061-terminal-turn-retry-and-provider-neutral-history.md) |
 
@@ -109,14 +109,14 @@ flowchart LR
 | 主题 | 冻结访问日期 | 参考版本 | 采用结果/当前入口 |
 |---|---|---|---|
 | [0.7可信执行与工程交付](trusted-execution-and-delivery.md) | 2026-09-09 | 正文专项基线 | [ADR 0065～0069](../adr/0065-platform-capability-ports-and-execution-plan.md) |
-| [统一Action Plane与扩展边界](unified-action-plane-and-extension-boundaries.md) | 2026-09-09 | 正文专项基线 | [ADR 0069](../adr/0069-unified-coding-action-risk-route.md)、[Trusted Actions模块](../modules/trusted-actions.md) |
+| [统一Action Plane与扩展边界](unified-action-plane-and-extension-boundaries.md) | 2026-09-09 | 正文专项基线 | [ADR 0069](../adr/0069-unified-coding-action-risk-route.md) |
 
 ### 4.6 产品协议与扩展
 
 | 主题 | 冻结访问日期 | 参考版本 | 采用结果/当前入口 |
 |---|---|---|---|
 | [Agent Protocol与产品运行时](agent-protocol-product-runtime.md) | 2026-09-09 | 正文专项基线 | [ADR 0070～0072](../adr/0070-agent-protocol-v1-boundaries.md) |
-| [MCP运行时与安全边界](mcp-runtime-and-security.md) | 2026-09-09 | 正文专项基线 | [ADR 0073](../adr/0073-mcp-catalog-binding-and-sandbox.md)、[MCP模块](../modules/mcp.md) |
+| [MCP运行时与安全边界](mcp-runtime-and-security.md) | 2026-09-09 | 正文专项基线 | [ADR 0127](../adr/0127-host-stdio-mcp-with-per-server-trust.md)、[MCP 使用说明](../operations/mcp.md) |
 | [Skills、Hooks与供应链边界](skills-hooks-and-supply-chain.md) | 2026-09-09 | 正文专项基线 | [ADR 0074](../adr/0074-skill-snapshot-and-hook-action-boundary.md) |
 | [Provider配置与安全Fallback](provider-profile-config-and-safe-fallback.md) | 2026-09-09 | 正文专项基线 | [ADR 0075](../adr/0075-provider-profile-secret-and-safe-fallback.md) |
 
@@ -140,6 +140,20 @@ flowchart LR
 |---|---|---|---|
 | [可靠性、背压与长期运行](reliability-and-performance.md) | 2026-09-22 | Codex、OpenCode、Claude Code逆向样本及Harnessix 0.9.3a/b/c源码事实；0.9.3d长会话与性能证据专项源码核查（Soak与阈值实测未完成） | [ADR 0089](../adr/0089-bounded-local-transport-lifecycle.md)、[ADR 0090](../adr/0090-plan-first-store-maintenance-and-backup.md)、[ADR 0091](../adr/0091-action-runtime-fencing-and-bounded-reconciliation.md)、[0.9.3详细设计](../changes/m09-3-reliability-and-performance.md)、[0.9.3c详细设计](../changes/m09-3c-action-runtime-fencing-and-recovery.md)、[ADR 0092评审稿](../adr/0092-reproducible-local-soak-and-release-thresholds.md)、[0.9.3d详细设计评审稿](../changes/m09-3d-soak-and-performance-evidence.md) |
 
+### 4.10 会话认证与 Git 检查点
+
+只涉及已经删除的旧会话存储与 Git 交付实现。
+
+| 主题 | 冻结访问日期 | 状态 | 对应 ADR |
+|---|---|---|---|
+| [历史授权与跨重启证明](authenticated-history-and-seal.md) | 2026-09-28 | 草案 | [ADR 0102](../adr/0102-authenticated-history-and-event-seal-core.md) |
+| [认证 SQLite 提交与派生恢复](authenticated-sqlite-session.md) | 2026-09-28 | 草案 | [ADR 0103](../adr/0103-authenticated-sqlite-session-commit.md) |
+| [默认产品持久密钥](managed-session-key-and-root.md) | 2026-09-28 | 草案 | [ADR 0104](../adr/0104-managed-session-key-and-default-root.md) |
+| [Artifact 正文持久来源认证](authenticated-artifact-body.md) | 2026-09-28 | 草案 | [ADR 0105](../adr/0105-authenticated-artifact-body.md) |
+| [Git 同步检查点协作调度](git-checkpoint-cooperation.md) | 2026-10-07 | 评审中 | [ADR 0068](../adr/0068-transactional-workspace-and-git-delivery.md) |
+| [Git 待审批完整回读的成本归因](git-prepared-cost-attribution.md) | 2026-10-07 | 评审中 | [ADR 0068](../adr/0068-transactional-workspace-and-git-delivery.md) |
+| [SQLite 连接来源检查的原生接口](git-sqlite-native-source.md) | 2026-10-08 | 评审中 | [ADR 0068](../adr/0068-transactional-workspace-and-git-delivery.md) |
+
 ## 5. 推荐阅读顺序
 
 1. 先读[统一研究基线](baselines.md)，理解三个参考项目的固定提交、证据等级和clean-room限制；
@@ -157,26 +171,7 @@ flowchart LR
 5. 研究结论进入实现后，必须链接ADR、变更设计、现行模块和证明该边界的测试；
 6. 参考实现的许可证、来源性质或可复查性变化时，必须同步[自研与复用边界](../build-vs-buy.md)。
 
-## 7. 当前限制
+## 7. 限制
 
-冻结资料覆盖了0.2～0.9.0已经使用的主要参考机制、0.9.1产品交互证据、0.9.2多仓库Eval与真实Provider
-完整Suite基线，以及0.9.3本地传输背压、共库容量、Plan-first保留、Action Owner/Operation恢复和长期运行问题，但不代表持续跟踪上游最新版本。0.9.3d仍须
-以现有专项研究中的未决项继续求证扫描规模、物理容量、UNKNOWN积压和真实Soak；三平台发行、远程MCP认证或供应链发布也必须先建立
-对应的新版本研究证据，不能继续外推现有冻结结论。
-
-- [认证历史与跨重启保护](authenticated-history-and-seal.md)：实际持久入口、默认Root开放观察和独立认证边界。
-
-- [认证SQLite提交与派生恢复研究](authenticated-sqlite-session.md)：真实CAS、同事务证明与原前缀恢复；默认Key托管和产品启用未完成。
-
-- [默认产品持久Session密钥](managed-session-key-and-root.md)。
-
-## 8. 当前响应性研究
-
-[Git 同步检查点协作调度](git-checkpoint-cooperation.md)固定2026-10-07的源代码及隔离实验，明确SQL/Terminal不可让出边界与两处CAS入口不足以关闭P1的实测结果，不代表生产采用greenlet。
-
-[待审批完整回读成本归因](git-prepared-cost-attribution.md)基于原已安装产品固定 SDK 负控，给出高频 Owner 观察和连续阶段的实测；连接复用不采用，分层检查点仅为未决提案。
-
-## 5. 当前 Git 来源检查专题
-
-[原 SQLite 公开原生 API 研究](git-sqlite-native-source.md)绑定固定官方 VFS 源文件和原标准库连接实验。
-普通置换、指定 ABA 与 UDF 覆盖风险已经复现；不表示完整 FD、B7、P1 或正式三平台 Wheel 已通过。
+- 冻结资料只说明当时的参考版本，不代表持续跟踪上游；引用上游的当前行为前必须重新核对。
+- dcode 与 AgentWeft 没有单独的研究文档：取舍记录在 ADR 0214 与[自研与复用边界](../build-vs-buy.md)，用到的行为记录在模块文档。

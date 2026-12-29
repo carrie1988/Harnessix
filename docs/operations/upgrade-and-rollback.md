@@ -46,7 +46,7 @@ harnessix data export <工作区> --output <导出文件>
 | 分叉 | 7 天前的一轮不能再分叉；会话随时可以继续 |
 | Skill | 除原来的位置外，还会读取 `~/.agents` 与 `~/.claude` 中的 Skill；同名时工作区中的优先 |
 | 备份 | 格式改变，旧备份不能恢复到本版本 |
-| 平台 | Linux 需要 glibc 2.34 以上；暂不支持 Windows |
+| 平台 | Linux 需要 glibc 2.34 以上；Windows 正在适配，完成前不可用 |
 
 ## 3. 平时的升级
 

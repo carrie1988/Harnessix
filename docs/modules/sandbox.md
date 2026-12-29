@@ -1,8 +1,8 @@
 ---
 doc_type: module-design
 status: current
-version: 21
-code_revision: e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1
+version: 22
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -33,7 +33,7 @@ supersedes: []
 
 1. 命令只能写入工作区、私有目录与用户另外允许的目录。
 2. 看不到凭据、其他工作区和其他程序的数据。
-3. 默认不能使用网络与本机端口。
+3. 不能使用网络。macOS 上可以访问本机端口，但不能访问本机的网络代理。
 4. 文件工具与命令使用同一个范围，没有第二套规则。
 5. 沙箱不能使用时停止，不改为直接执行。
 
@@ -86,12 +86,12 @@ flowchart LR
 | 共用临时目录 | 不可见；使用私有目录。macOS 只放行 `mktemp` 的随机文件名 |
 | 环境变量 | 只传递允许列表中的，模型密钥与数据库口令不会进入命令 |
 | 网络 | 禁止；需要网络的命令使用 `run_on_host`，每次由用户批准 |
-| 本机端口 | 默认禁止；放行时仍然禁止网络代理的端口 |
+| 本机端口 | macOS 可以监听与访问，供测试使用；环境变量与系统设置中的网络代理端口除外。其他本机服务没有自己的登录验证时，命令可以使用它。Linux 的沙箱有独立的本机网络，访问不到沙箱外的端口 |
 
 ## 测试与验证
 
 - [`tests/coding/test_confinement.py`](../../tests/coding/test_confinement.py)：在真实沙箱中尝试越界读写、读取凭据、访问网络与逃逸，两个系统都执行。
-- [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py)：真实容器中的网络、资源上限与路径。
+- [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py)：传给容器引擎的隔离参数、工作区副本与清理，引擎用脚本代替。
 
 ## 源码阅读顺序
 
@@ -101,6 +101,7 @@ flowchart LR
 
 ## 限制
 
-- Windows 没有对应的沙箱。
+- Windows 正在适配，完成前不可用；系统没有对应的沙箱。
+- macOS 上没有识别出的本机代理端口可能成为外传途径。
 - macOS 上文件名含点号的 `mktemp -t` 前缀不可用。
 - 命令可以写入工作区中的任何文件，这类改动没有逐个审批，也不能用 `undo_edit` 撤销。

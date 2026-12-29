@@ -1,8 +1,8 @@
 ---
 doc_type: governance
 status: current
-version: 2
-code_revision: aba924677dd7bdac5f2087058b483e3474bffc05
+version: 3
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -11,6 +11,7 @@ modules:
 related_adrs:
   - docs/adr/0064-agpl-and-commercial-dual-licensing.md
   - docs/adr/0081-single-coding-agent-product-boundary.md
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
 related_tests:
   - tests/governance/test_repository_policy.py
   - tests/governance/test_product_runtime_convergence.py
@@ -19,59 +20,43 @@ supersedes: []
 
 # 自研与复用边界
 
-Harnessix Code 自研决定 Coding Agent 行为、可靠性和差异化的核心运行语义；成熟标准、协议、系统工具和供应商 SDK 优先复用。
+通用能力使用成熟的上游实现，自己只写产品特有的部分。2026 年 12 月之前 Agent 循环、工具、会话存储与执行治理都是自研的，
+改变的原因见 [ADR 0214](adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)。
 
 ## 1. 决策表
 
-| 能力 | 决策 | 原因 |
+| 能力 | 决策 | 说明 |
 |---|---|---|
-| Agent Loop 与 Turn 状态机 | 自研 | 核心学习目标，决定取消、恢复、工具循环和终止语义 |
-| Thread/Turn/Item 领域模型 | 自研 | 公共协议、持久化和客户端体验的共同基础 |
-| Agent Event Protocol | 自研契约，复用 JSON/JSON-RPC 等标准 | 需要客户端无关和版本兼容，但不应发明传输基础设施 |
-| Provider 统一端口 | 自研 | 隔离供应商差异，稳定 Agent Runtime |
-| 模型 HTTP/SDK 调用 | 复用官方 SDK 或可靠 HTTP 客户端 | 避免维护认证、传输和供应商细节 |
-| Context Engine 与 Compaction 策略 | 自研 | Coding Agent 质量和可解释性的核心 |
-| Coding Tool Contract/Registry | 自研 | 决定参数、结果、错误、权限和并发语义 |
-| `grep`、Git、Shell 等底层程序 | 复用系统工具或成熟库 | 不重新实现搜索、版本控制和 Shell |
-| Patch 事务与 Diff 语义 | 自研边界，复用成熟解析库需评估 | 必须保护用户工作区和支持失败恢复 |
-| Process Runtime | Python-first 自研适配；必要时 Rust Sidecar | 需要统一超时、取消、进程树和输出语义 |
-| 容器与系统 Sandbox | 复用 Docker、gVisor、bubblewrap 等 | 不自行实现内核隔离 |
-| Permission/Approval | 自研 | 与Tool、Workspace、Agent Turn和Trusted Action Runtime深度关联 |
-| Trusted Action Runtime | 自研 | Harnessix的差异化：不可变计划、Action Audit、`UNKNOWN`、对账与专用效果Owner |
-| MCP | 复用官方协议 SDK，自研接入边界 | 协议无需重写，但扩展不能绕过安全策略 |
-| Skills/项目指令/Hooks | 自研发现和生命周期语义 | 需要与 Context、Tool 和 Permission 集成 |
-| Session 数据库 | 自研 Repository，复用 SQLite/PostgreSQL | 领域 Schema 自有，存储引擎复用 |
-| 通用 Durable Workflow | 暂不引入；出现分布式需求后评估 Temporal | 第一版本地 Agent 不需要额外工作流复杂度 |
-| 遥测 | 复用 OpenTelemetry，自研 Agent 语义约定 | 标准传输与自有领域指标结合 |
-| 身份认证 | 本地模式复用 OS；服务模式复用 OAuth/OIDC | 不自创身份协议 |
-| CLI 参数解析 | 复用标准库或成熟库 | 不构成差异化 |
-| TUI 渲染 | 评估成熟框架 | 聚焦 Agent 交互模型而非终端绘制底层 |
-| Evals Runner 与任务数据模型 | 自研核心，复用测试/容器工具 | 需要与 Harnessix 事件、成本和任务结果关联 |
+| Agent 循环、文件工具、命令工具、上下文压缩、子 Agent、Skill | 复用 dcode | [`coding`](modules/coding.md) 只补它没有的行为，例如审批前的差异、撤销、没做完就停下时的提示 |
+| MCP 的连接与调用 | 复用 dcode 与官方协议 SDK | 配置、信任与审批规则自研 |
+| 可恢复任务、检查点、审批等待、事件 | 复用 AgentWeft | [`host`](modules/host.md) 把一轮对话作为一个任务 |
+| 数据库 | 复用 PostgreSQL，程序随安装包提供 | 会话的表结构自研 |
+| 模型调用 | 复用 LangChain 与供应商 SDK | 连接、代理、重试、参数修复与错误说明自研 |
+| 系统沙箱、容器 | 复用 Seatbelt、bubblewrap、Docker | 读写范围与参数自研，见 [`sandbox`](modules/sandbox.md) |
+| 审批规则 | 自研 | 哪些操作要批准，决定产品的安全性 |
+| 协议与 Python SDK | 自研合同，使用 JSON-RPC | 对外公开并保持兼容，不受上游升级影响 |
+| 终端界面 | 自研，使用 Textual 渲染 | 交互方式是产品的一部分 |
+| 观测 | 复用 AgentWeft 与 OpenTelemetry | 只决定发送什么内容 |
+| 评测 | 复用 `agentweft_eval`、Harbor 与 SWE-bench 官方判分 | 题目与判据自研 |
+| 搜索、Git、Shell | 使用系统程序 | 不重新实现 |
 
-## 2. 不再依赖 LangGraph 作为核心
+## 2. 怎样扩展上游
 
-LangGraph、OpenAI Agents SDK等外部框架可以通过Agent Protocol驱动Harnessix Code，但1.0不再提供Action级
-HTTP API或LangGraph Adapter。未来若出现远程执行需求，只能在Trusted Action Executor之后增加经过身份验证的
-Remote Executor Adapter，不能恢复脱离Thread/Turn生命周期的公共Action入口。Harnessix Code的核心Agent Loop、
-Session和Tool Runtime不建立在第三方Agent框架之上。
+1. 先查上游是否已经支持，再查能否用它的中间件或配置实现，最后才自己写。
+2. 只使用上游的公开接口。必须依赖内部接口时，用测试固定所依赖的行为，升级时能立即发现变化。
+3. 通用的改进提交给上游或 AgentWeft，不在本仓库长期保留副本。
+4. 上游的名称与类型不出现在公开协议中，替换上游时客户端不受影响。
+5. 不关闭或削弱上游已有的能力；因安全原因限制时写明理由。
 
-原因：
+## 3. 引入新依赖
 
-- 核心目标是理解和拥有 Coding Agent 运行语义；
-- 第三方框架升级不能决定 Harnessix 的持久化和恢复兼容性；
-- Coding Agent 的流式 Item、Shell、Patch、Context 和审批行为需要更精确的领域模型；
-- Adapter 应位于边界，不应成为核心依赖方向。
+新增依赖之前回答：
 
-## 3. 引入新依赖的门槛
+1. 标准库、已有的依赖或上游能否解决？
+2. 它是否处理持久化、权限或密钥？失败、取消与释放资源的行为是否满足要求？
+3. 是否支持 Python 3.14，以及 macOS 与 Linux？
+4. 许可证能否与 `AGPL-3.0-only` 一起发布？是否有人维护？
+5. 引入之后减少的代码是否多于增加的复杂度？
 
-新增依赖前必须回答：
-
-1. 该问题是否已有当前依赖或标准库能够解决；
-2. 该依赖是否位于核心持久化或安全路径；
-3. 失败、取消和资源释放语义是否满足要求；
-4. 是否支持 macOS、Linux、Windows 和 Python 3.12+；若依赖只用于平台端口，是否有可验证的能力探测与失败关闭；
-5. 维护活跃度、许可证、供应链和版本锁定风险如何；
-6. 能否通过端口隔离，未来替换而不破坏领域模型；
-7. 引入后减少的代码和新增的复杂度是否值得。
-
-只有经过 ADR 或依赖评审后，新的框架级、持久化、安全和协议依赖才能进入核心。
+运行时依赖要经过 ADR 或评审；每次变化都要更新许可证报告与 SBOM，见[发布流程](operations/release.md)。直接复制的代码要保留来源与
+许可证说明。

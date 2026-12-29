@@ -1,8 +1,8 @@
 ---
 doc_type: governance
 status: current
-version: 2
-code_revision: bd8eee59f37a527c51637563ce0bf5ed0f50ce56
+version: 3
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -14,13 +14,15 @@ related_adrs:
   - docs/adr/0194-one-entry-point-for-sqlite-connections.md
   - docs/adr/0199-vocabulary-modules-import-only-vocabulary-modules.md
   - docs/adr/0201-provider-kinds-are-registered-only-in-the-models-package.md
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
 related_tests:
   - tests/governance/test_quality_ratchet.py
   - tests/governance/test_readability_policy.py
   - tests/governance/test_code_comments.py
   - tests/governance/test_unit_names.py
   - tests/governance/test_module_layers.py
-  - tests/governance/test_provider_kind_registry.py
+  - tests/governance/test_sqlite_entry_point.py
+  - tests/governance/test_vocabulary_layer.py
 supersedes: []
 ---
 
@@ -33,8 +35,9 @@ supersedes: []
 
 - **读者**：所有贡献者，以及在本仓库中编写或修改代码的 AI 编码会话。AI 会话在修改代码前先读完本文件，
   提交前运行第 10 节列出的门禁。
-- **范围**：`src/harnessix` 的产品代码受第 10 节全部门禁约束；`packages/` 下的两个评测包受 ruff、mypy 与
-  源码注释门禁约束；`scripts/` 与 `tests/` 受 ruff 约束，命名、结构与注释规则同样适用，由评审检查。
+- **范围**：`src/harnessix` 的产品代码受第 10 节全部门禁约束；`benchmarks/`、`integrations/` 与 `packages/evalkit` 受 ruff
+  约束，mypy 与源码注释门禁覆盖其中的一部分（见第 10.1 节）；`scripts/` 与 `tests/` 受 ruff 约束。命名、结构与注释规则
+  对全部代码适用，门禁没有覆盖的由评审检查。
 - **与其他文档的关系**：注释的必写内容与格式以[文档工程规范](documentation-standard.md)第 15 节为准，
   本文件不重复；文档本身的写法见该规范第 1～14 节。
 
@@ -43,7 +46,9 @@ supersedes: []
 1. **行为优先不变**：改善可读性的改动不改变对外行为；行为变更与重构不放在同一次提交中。
 2. **代码自解释**：好名字和清楚的结构优先于注释；注释说明“为什么”、约束与边界，而不是复述代码。
 3. **一个单元一个职责**：模块、类、函数、字段都能用一句话说清它负责什么；说不清就拆开。
-4. **先复用，后新增**：新抽象至少有两个真实使用点，或者保护一个明确、稳定的架构边界。
+4. **先复用，后新增**：编程 Agent 的通用能力由 dcode 提供，任务、审批、观测与评测由 AgentWeft 提供
+   （[ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)），先确认它们没有，再自己写。新抽象至少有两个
+   真实使用点，或者保护一个明确、稳定的架构边界。
 5. **只收紧，不放宽**：阈值、批准清单、例外清单和静态检查配置只能收紧（第 10 节）。
 6. **拿不准就不改**：无法确认等价的改写不做；无法确认的理由不写进注释；疑问在评审中提出。
 
@@ -75,15 +80,13 @@ supersedes: []
 ### 3.3 单位
 
 单位后缀必须是真实单位，规则与检查见[文档工程规范](documentation-standard.md)第 15.4 节：`_tokens` 只表示
-Provider 报告的真实 Token 数；上下文估算器（`utf8-bytes/v1`）算出的是 UTF-8 字节数，写作 `_utf8_bytes`；
-预算准入用的输入上界写作 `_token_upper_bound`。
+Provider 报告的真实 Token 数；按 UTF-8 字节数估算的值写作 `_utf8_bytes`。
 
 ### 3.4 名实相符、缩写与统一
 
 - 名字与实际含义不一致的必须改。例如一个名为 `output_token_limit`、值却是字符数的变量，改为说明真实单位的名字。
 - 不用缩写；公认的 `id`、`url`、`json`、`sha256`、`utf8`、`io` 除外。
-- 同一概念在一个包里只用一个名字；Thread、Turn、Item、Session、Artifact、Workspace、Trusted Action、Route、
-  Lease、Profile、Provider 等术语全仓库统一。
+- 同一概念在一个包里只用一个名字；Thread、Turn、Item、Artifact、Workspace、Profile、Provider 等术语全仓库统一。
 
 ### 3.5 可以改名与不能改名的范围
 
@@ -128,20 +131,19 @@ Provider 报告的真实 Token 数；上下文估算器（`utf8-bytes/v1`）算�
 ## 5. 分层与共享词汇
 
 1. **词汇模块只依赖词汇模块**（[ADR 0199](../adr/0199-vocabulary-modules-import-only-vocabulary-modules.md)）：
-   `harnessix.domain`、`harnessix.thread` 的全部模块以及名为 `contracts` 或以 `_contracts` 结尾的模块，在运行期
+   `harnessix.domain` 的全部模块以及名为 `contracts` 或以 `_contracts` 结尾的模块，在运行期
    只能导入词汇模块和包的 `__init__`。已知例外登记在 `tests/governance/test_module_layers.py` 的
    `APPROVED_EXCEPTIONS`，只减不增。
 2. **公共词汇在 `harnessix.domain`**（[ADR 0193](../adr/0193-shared-vocabulary-lives-in-the-domain-package.md)）：
    多个包共用的标识、错误、用量与取消等类型定义在这里，不在某个运行时包里各自定义。
 3. **一级包依赖**：新增一级包依赖边要在可读性策略中显式登记，由评审判断方向是否正确；依赖环只减不增。
-4. **SQLite 连接只有一个入口**（[ADR 0194](../adr/0194-one-entry-point-for-sqlite-connections.md)）：
-   Store 通过 `harnessix.sqlite_database` 打开连接，不重复连接设置。
-5. **评测代码不进入产品包**：产品源码不导入 `packages/` 下的评测包。
+4. **会话数据只存 PostgreSQL**：由 `harnessix.host` 读写。可以使用 `sqlite3` 的文件登记在
+   `tests/governance/test_sqlite_entry_point.py`，目前只有 `product_runtime/cli.py`（保存启动配置）；新增需要按第 10.3 节批准。
+5. **评测代码不进入产品包**：产品源码不导入 `benchmarks/`、`integrations/` 与 `packages/`。
 6. **模型协议种类只在 `harnessix.models` 登记**（[ADR 0201](../adr/0201-provider-kinds-are-registered-only-in-the-models-package.md)）：
-   `harnessix.models` 之外的代码不写协议种类的字面量（`"openai_chat"`、`"anthropic"`），不导入具体的连接
-   配置类与适配器；需要按协议区别对待时查 `models.config.PROVIDER_KIND_TRAITS` 里的特征，构造 Provider 用
-   `models.provider_registry.create_provider`。属于数据而不是分支的常量登记在
-   `tests/governance/test_provider_kind_registry.py` 的 `ALLOWED_KIND_DATA`，只减不增。
+   需要按协议区别对待时查 `models.config.PROVIDER_KIND_TRAITS` 里的特征，不在各处比较协议种类的字面量。例外只有
+   `host.models.chat_model`：它是创建模型的唯一入口，按协议选择对应的类。这一条由评审检查。
+7. **删除的旧包不再出现**：`tests/governance/test_vocabulary_layer.py` 列出自研核心的旧包名，重新出现同名的包或引用即失败。
 
 ## 6. 注释
 
@@ -152,11 +154,11 @@ Enum）只写类上方与字段旁的 `#` 注释、不写文档字符串，常�
 
 下列关键逻辑除了齐全，还要完整到读者不看调用方、不读测试也能理解：
 
-- **算法**（匹配、预算与配额、摘要与压缩规划、指纹、分页、重试与退避等）：写清输入、输出、核心思路（几步完成、
+- **算法**（匹配、预算与配额、指纹、分页、重试与退避等）：写清输入、输出、核心思路（几步完成、
   每步做什么）、不变量与边界条件；公式写出含义，例如“触发点 = 窗口 × 1/2 − 固定开销”。
-- **流程**（Turn 循环、审批、工具执行、恢复、事务提交、进程启动与回收、握手与重连）：入口的文档字符串按顺序列出
+- **流程**（一轮任务的执行、审批、工具调用、恢复、进程启动与回收、握手与重连）：入口的文档字符串按顺序列出
   步骤，并写明每一步失败时的去向：抛什么错、状态停在哪里、能否重试。
-- **状态机**（Turn、Item、Route、Lease、Compaction 记录、事务记录）：列出状态、允许的迁移与触发条件；拒绝非法
+- **状态机**（Turn、Item、工具调用登记、备份与恢复记录）：列出状态、允许的迁移与触发条件；拒绝非法
   迁移的检查旁注明它防止什么。
 - **并发、锁与取消**：持有哪个锁、为什么在这里持有、取消发生在每个位置时的结果、哪些操作必须在
   `asyncio.shield` 中完成及原因。
@@ -179,7 +181,7 @@ Enum）只写类上方与字段旁的 `#` 注释、不写文档字符串，常�
 示例：
 
 - 不合格：`# 处理一下超时的情况`
-- 合格：`# 读取超过 30 秒仍未返回时放弃本次读取，抛出 KernelError("workspace_read_timeout")；文件不会被部分写入。`
+- 合格：`# 读取超过设置的时限仍未返回时放弃本次读取，工具结果为 tool_timeout；不影响同一轮的其他调用。`
 
 ## 8. 行为保持的重构
 
@@ -201,8 +203,6 @@ Enum）只写类上方与字段旁的 `#` 注释、不写文档字符串，常�
   字段，字段注释写明真实单位，登记在 `tests/governance/test_unit_names.py` 的 `KEPT_CONTRACT_FIELDS` 中，只减不增。
 - pydantic 合同类的文档字符串与 `Field(description=...)` 会进入 JSON Schema，不为补注释而新增或修改；
   需要改善 Schema 描述时作为公共 Schema 变更单独评审。
-- `src/harnessix/session/migrations/*.sql` 不得修改，包括只加注释：Session Store 会比对迁移文件的校验和
-  （[文档工程规范](documentation-standard.md)第 15.2 节）。
 - 治理文件的格式变化同样带版本号：例如可读性策略的格式版本写在文件内的 `spec_version` 中，读取方按版本处理。
 
 ## 10. 门禁、基线与例外
@@ -213,21 +213,21 @@ Enum）只写类上方与字段旁的 `#` 注释、不写文档字符串，常�
 |---|---|---|
 | ruff 格式 | 全部 Python 文件符合 `ruff format` | `make lint` |
 | ruff 静态检查 | `pyproject.toml` 中 `[tool.ruff]` 的规则集与行宽 | `make lint` |
-| mypy 严格模式 | `src` 与 `packages/` 下两个评测包的源码 | `make typecheck` |
+| mypy 严格模式 | `src/harnessix`、多语言与工程评测、Harbor 配置和宿主基准，范围见 `pyproject.toml` 的 `[tool.mypy]` | `make typecheck` |
 | 可读性策略 | 第 4.1 节的阈值、一级包依赖边与依赖环、公共导出快照、模块与公共行为说明 | `make readability` |
 | 源码注释 | [文档工程规范](documentation-standard.md)第 15 节 | `make comments` |
-| 结构门禁测试 | 单位命名、词汇层依赖、SQLite 单一入口、模型协议种类单一登记、模块旧名，以及门禁自身的测试 | `make structure` |
+| 结构门禁测试 | 单位命名、词汇层依赖、SQLite 使用范围、已删除的旧包，以及门禁自身的测试 | `make structure` |
 | 质量棘轮 | 规则只能收紧（第 10.2 节） | `make ratchet`，可加 `BASE=<提交>` |
 
 `make quality` 依次运行以上全部门禁；CI 的 `lint` 任务运行同一组命令（`tests/governance/test_quality_ratchet.py`
 检查两边一致），它是 main 分支的必需检查，任何一项失败的变更都不能合入。`make check` 先运行 `make quality`，
-再运行文档、接口描述、任务包、供应链门禁与全部测试。推送前至少运行 `make quality`。
+再运行文档、接口描述、供应链门禁与全部测试。推送前至少运行 `make quality`。
 
 ### 10.2 基线与质量棘轮
 
 基线是 b64 发布的代码内容，提交 `7a9386e0d58a238d1bfbae6bcc8ff62ea7d57e1e`：可读性整改完成并合入发布前修复后的状态。策略在整改完成时
 （提交 `c92d07ce`）按第 4.1 节的阈值重新生成，所有超过阈值的文件与符号按当时的大小批准：4 个文件、77 个符号
-（50 个类、27 个函数）。批准值就是当时的大小，此后只能变小。
+（50 个类、27 个函数）。批准值就是当时的大小，此后只能变小。核心换成 dcode 之后，还剩 0 个文件、8 个符号。
 
 门禁分两层：
 
@@ -275,9 +275,10 @@ Enum）只写类上方与字段旁的 `#` 注释、不写文档字符串，常�
 
 分支保护是 GitHub 仓库设置，按下列取值配置：
 
-- **必需状态检查**：`lint`（本规范的全部门禁），以及核心测试任务 `governance` 和 `python (3.12, 1)`～
-  `python (3.12, 6)`、`python (3.13, 1)`～`python (3.13, 6)` 共 12 个分片；要求分支在合入前与 main 同步。
-- Windows 任务不列为必需检查：按项目规则，Windows CI 不作为门禁，Windows 的验收在真实 Windows 环境中进行。
+- **必需状态检查**：`lint`（本规范的全部门禁）、`governance` 与 `python`；要求分支在合入前与 main 同步。
+- `supply-chain`、`coding-tools-macos`、`container-sandbox` 与 `documentation` 不拦合入，但发布前必须全部通过
+  （见[发布流程](../operations/release.md)）。
+- `windows-trusted-execution` 不列为必需检查：Windows 正在适配，验收在真实 Windows 环境中进行。
 - **对管理员同样生效**；**禁止强制推送**；**禁止删除** main。
 
 必需检查按提交号核对。直接推送到 main 时，被推送的提交必须已经在其他分支上通过全部必需检查：先推送功能分支并

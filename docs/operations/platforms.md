@@ -14,7 +14,7 @@ related_adrs:
 related_tests:
   - tests/coding/test_confinement.py
   - tests/host/test_embedded_postgres.py
-  - tests/product_runtime/test_preflight_sandbox.py
+  - tests/product_runtime/test_preflight.py
 supersedes: []
 ---
 
@@ -27,7 +27,7 @@ supersedes: []
 | macOS，Apple Silicon | 支持 | 系统自带的 Seatbelt |
 | Linux，glibc 2.34 以上 | 支持 | 需要安装 `bubblewrap` |
 | 已经隔离的 Linux 容器 | 支持 | 由外层容器隔离，需要在执行配置中声明 |
-| Windows | 暂不支持；可以在 WSL2 中按 Linux 使用 | 无 |
+| Windows | 正在适配，完成前不可用；可以在 WSL2 中按 Linux 使用 | 无 |
 
 需要 Python 3.14。安装后约占 350 MB，运行时内嵌的数据库约占 130 MB 内存。
 

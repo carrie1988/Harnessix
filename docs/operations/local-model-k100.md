@@ -14,7 +14,7 @@ related_adrs:
   - docs/adr/0081-single-coding-agent-product-boundary.md
 related_tests:
   - tests/product_config/test_thinking_config.py
-  - tests/sandbox/test_container_workspace_path.py
+  - tests/coding/test_containers.py
   - tests/test_exec_cli.py
 supersedes: []
 ---
@@ -58,7 +58,6 @@ MTP_DRAFT_TOKENS=0 bash deploy/local-model/run-flash-replicas.sh b   # 关闭MTP
 |---|---|---|
 | `thinking_protocol` | `vllm_chat_template` | 经`chat_template_kwargs.enable_thinking`开关思考 |
 | `normalize_tool_arguments` | `true` | 还原Qwen把数组/对象参数编码成的JSON字符串 |
-| `stable_prompt_prefix` | `true` | 逐请求说明放到末尾，前缀可被缓存，也满足“system只能在开头”的模板 |
 | `pricing` | `free` | 状态栏显示“本地 0 元”，默认累计token上限600万 |
 | Profile时限 | 首包300 s、单请求1800 s | 本地prefill慢且多会话共享副本 |
 
@@ -94,7 +93,7 @@ prefill剖析：73%的GPU时间在模型的QSA稀疏注意力（`_qsa_sparse_pag
 | 并发≥4时引擎`EngineDeadError`，执行超时300 s | Triton `_topk_topp_kernel`在logits行≥8（MTP翻倍）时在DCU上挂起 | 采样补丁 + `VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS=1800` |
 | 启动后warmup卡死 | 镜像warmup在本卡集合通信上自旋 | `VLLM_SKIP_WARMUP=1`等环境变量（见启动脚本） |
 | 一个worker挂起约11分钟后退出 | 发生在开启profiler的副本上，根因未定 | 去掉`PROFILER_CONFIG`重启；评测执行器启动任务前做健康检查 |
-| Qwen模板报“System message must be at the beginning” | 逐请求说明作为system插在开头 | `stable_prompt_prefix`（第4节） |
+| Qwen模板报“System message must be at the beginning” | 0.10.0b65及更早版本在对话中间插入system消息 | 升级；现在只有开头一条system消息 |
 | 首字超过30 s被判传输失败 | 默认时限面向云端 | 本地预设时限（第4节） |
 
 ## 8. 源码与脚本映射
@@ -105,6 +104,6 @@ prefill剖析：73%的GPU时间在模型的QSA稀疏注意力（`_qsa_sparse_pag
   [`local_model_tool_call_probe.py`](../../scripts/local_model_tool_call_probe.py)；
 - 本地预设：[`wizard.py`](../../src/harnessix/product_config/wizard.py)；
 - 评测：当前评测走[Harbor集成](../../integrations/harbor/)（[ADR 0120](../adr/0120-system-neutral-evaluation-platform.md)）；
-  [`swebench_local_report.py`](../../scripts/swebench_local_report.py)、[`security_acceptance.py`](../../scripts/security_acceptance.py)。
+  [`swebench_local_report.py`](../../scripts/swebench_local_report.py)。
   旧本地运行器`scripts/swebench_local_run.py`已于2026-11-10删除，最后版本见
   [Git历史](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/scripts/swebench_local_run.py)。

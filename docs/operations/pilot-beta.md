@@ -1,8 +1,8 @@
 ---
 doc_type: deployment-design
-status: current
-version: 22
-code_revision: 5ac65db3da9a2ecdd572e8c1247d5a40ebabc860
+status: historical
+version: 23
+code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
 modules:
@@ -16,11 +16,10 @@ related_adrs:
   - docs/adr/0078-product-shell-and-recoverable-client-state.md
   - docs/adr/0079-preflight-and-native-read-port.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
 related_tests:
   - tests/product_ui/test_cli.py
-  - tests/product_ui/test_controller_interactions.py
-  - tests/product_state/test_product_state_backup.py
-  - tests/product_state/test_product_state_restore.py
+  - tests/product_state/test_backup_and_restore.py
 supersedes: []
 ---
 
@@ -28,14 +27,19 @@ supersedes: []
 
 ## 1. 适用范围与候选状态
 
-本手册记录的是维护者单人先导时的严格流程，绑定的候选和“不启用Shell”等限制已过期。外部试用者请看[Beta快速上手](beta-quickstart.md)。
+**本文已冻结，只作历史记录。** 它记录 2026 年 10 月维护者单人先导时的流程与结果，其中的候选、配置、命令、限制与源码链接都属于
+已被 [ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md) 替换的旧核心。现在请看：
+
+- 试用与日常使用：[Beta 快速上手](beta-quickstart.md)、[用户手册](user-manual.md)；
+- 备份与恢复：[故障恢复](recovery.md)；诊断与反馈：[诊断](diagnostics.md)；
+- 正式 Beta 与发布门槛：[路线图](../roadmap.md)。
 
 单人先导由项目使用者本人完成，适用于尚无独立 Beta 开发者时的低风险试用准备、真实小任务和问题记录。本手册给出执行方法，不记录已完成的试用、测试通过或商业发布结果。
 
 | 项目 | 当前边界 |
 |---|---|
 | 源码核对基线 | `main`，`e088b09b20de3b2898bd2d4b8479f39b84553018`；后继修改须另行冻结并交付 |
-| 包版本 | 内部 `1.0.0rc1`；[包元数据](../../pyproject.toml#L1-L32)不是正式发行证明 |
+| 包版本 | 内部 `1.0.0rc1`；[包元数据](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/pyproject.toml#L1-L32)不是正式发行证明 |
 | 已交付先导候选 | macOS arm64 / CPython 3.12.7 限定先导安装候选；源码/Wheel/两个独立安装的 548 件包成员一致；实际提交与安装输入由交付记录提供，不代表商用封板 |
 | Git 业务能力 | 默认完整 Git、独立 Commit、业务 Backup2 尚未落地；不能以组件设计或专项结果替代默认产品能力 |
 | 首轮参与 | 单人先导，当前真实任务完成数为 0；尚无独立开发者试用成绩 |
@@ -53,7 +57,7 @@ Git 边界见当前产品装配说明（该节已随内置Git交付移出主干�
 3. 配置、状态、备份、反馈放在 Workspace 外；使用本地文件系统，不使用网络盘、共享状态或并行 Runtime。
 4. 先导不启用额外 Action 配置、Container Process Profile、MCP、Hook、Skill、公网 Push 或自动提交。
 5. 只接受当前候选实际广告且预检通过的能力。未广告的 Git 写入、Commit、任意 Shell 和测试执行均不作为默认能力使用。
-6. 记录目标 OS、架构、Python 补丁版本和终端；单台试用结果不外推到其他平台。[平台范围](platforms.md#2-首发目标与当前判定)仍独立验收。
+6. 记录目标 OS、架构、Python 补丁版本和终端；单台试用结果不外推到其他平台。[平台范围](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/operations/platforms.md#2-首发目标与当前判定)仍独立验收。
 
 ```mermaid
 flowchart TD
@@ -113,7 +117,7 @@ cd "$INSTALL"
 "$PY" -I -c 'import harnessix; from importlib.metadata import version; print(version("harnessix")); print(harnessix.__file__)'
 ```
 
-版本须匹配交付记录，导入路径须位于独立 venv，而非源码目录。Help 成功不证明模型、任务或恢复成功；CLI 入口由[顶层分派](../../src/harnessix/cli.py#L12-L74)定义。
+版本须匹配交付记录，导入路径须位于独立 venv，而非源码目录。Help 成功不证明模型、任务或恢复成功；CLI 入口由[顶层分派](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/cli.py#L12-L74)定义。
 Linux/Windows不属于本次首发交付及Beta平台任务；已有开发步骤不构成支持承诺。
 
 ## 4. Provider 配置与离线预检
@@ -140,12 +144,12 @@ mkdir -p "$PRIVATE"
 ```
 
 `openai_chat` 对应 `openai` Extra；Anthropic 使用 `--provider-kind anthropic` 及 `anthropic` Extra，不传 OpenAI 输出 Token 参数。
-OpenAI 兼容端点若需指定参数，仅使用已实现的 `--output-token-parameter max_tokens` 或 `max_completion_tokens`；端点必须是无用户信息、Query、Fragment 的 HTTPS URL，见[URL 校验](../../src/harnessix/models/config.py#L40-L56)。
+OpenAI 兼容端点若需指定参数，仅使用已实现的 `--output-token-parameter max_tokens` 或 `max_completion_tokens`；端点必须是无用户信息、Query、Fragment 的 HTTPS URL，见[URL 校验](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/config.py#L40-L56)。
 新建配置遇到已有文件时停止；确需替换，先停机并保留旧配置，使用 `--replace --expected-source-sha256` 提交已核对的原文件摘要。
 
 Configure 只保存 Secret 引用。Doctor 为离线预检：退出 `0` 表示必需项通过，`2` 表示失败；不证明账户权限、网络、模型质量或余额。
 保存配置收据摘要、`report_sha256`、`ready`、检查代码和修复动作 ID；不要上传配置正文或环境变量值。
-参数及退出码见[Configure/Doctor 解析](../../src/harnessix/product_ui/cli.py#L54-L91)、[Doctor 实现](../../src/harnessix/product_ui/cli.py#L312-L331)。
+参数及退出码见[Configure/Doctor 解析](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/cli.py#L54-L91)、[Doctor 实现](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/cli.py#L312-L331)。
 
 ## 5. 启动、审批与预算
 
@@ -157,10 +161,10 @@ Configure 只保存 Secret 引用。Doctor 为离线预检：退出 `0` 表示�
 创建或选择会话后再提交需求；每项记录 Thread、Turn 及相关 Plan/Artifact 身份。
 `Ctrl+N` 新建会话；`Ctrl+A` 打开审批并阅读完整证据；`Ctrl+U` 回答问题；`Ctrl+S` 补充当前 Turn；`Ctrl+X` 直接提交当前 Turn 的取消；`Ctrl+R` 重连；`F1` 查看错误帮助；`Ctrl+Q` 关闭产品，**不等于取消 Turn**。
 审批核对文件范围、差异及效果，拒绝越界提案；`Escape` 关闭审批窗口不等于拒绝。
-快捷键见[TUI 绑定](../../src/harnessix/product_ui/app.py#L42-L55)，取消见[交互提交](../../src/harnessix/product_ui/interaction_presenter.py#L38-L67)。
+快捷键见[TUI 绑定](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/app.py#L42-L55)，取消见[交互提交](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/interaction_presenter.py#L38-L67)。
 
 每项开始前填写人工费用上限、最多新尝试次数和停止时限；先导建议每项最多两次新尝试，失败也必须登记。
-默认 Turn 是 16 步、100000 Token、120 秒，见[预算默认值](../../src/harnessix/thread/models.py#L67-L72)；Provider Profile 默认单响应输出 4096 Token、最多 2 次尝试，见[Profile 合同](../../src/harnessix/product_config/contracts.py#L88-L108)。
+默认 Turn 是 16 步、100000 Token、120 秒，见[预算默认值](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/thread/models.py#L67-L72)；Provider Profile 默认单响应输出 4096 Token、最多 2 次尝试，见[Profile 合同](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_config/contracts.py#L88-L108)。
 两类限制不是同一预算。CLI/TUI 没有每 Turn 预算开关；不能靠 Prompt 获得更低的硬限制。
 需要更小预算时，由已握手并保存 Thread、客户端及请求身份的异步 SDK 宿主传入完整 `PublicBudget`；以下是宿主内片段，提交会调用模型：
 
@@ -177,8 +181,8 @@ budget = PublicBudget(
 turn = await client.start_turn(thread_id, prompt, request_id=request_id, budget=budget)
 ```
 
-字段见[公共预算](../../src/harnessix/protocol/contracts.py#L205-L216)，方法见[SDK 提交](../../src/harnessix/sdk/agent_client.py#L227-L245)。
-UI 费用当前明确为 `unknown`，见[费用投影](../../src/harnessix/product_ui/interactions.py#L106-L115)；Token 统计不是人民币账单或绝对费用硬上限。首个真实请求前确认 Provider 账户侧费用控制；已知用量缺失或费用失控时停止，不把未知记为零。
+字段见[公共预算](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/protocol/contracts.py#L205-L216)，方法见[SDK 提交](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/sdk/agent_client.py#L227-L245)。
+UI 费用当前明确为 `unknown`，见[费用投影](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/interactions.py#L106-L115)；Token 统计不是人民币账单或绝对费用硬上限。首个真实请求前确认 Provider 账户侧费用控制；已知用量缺失或费用失控时停止，不把未知记为零。
 
 ## 6. 五项真实小任务清单
 
@@ -351,11 +355,11 @@ export THREAD_ID="已记录的原Thread UUID"
   --state-directory "$STATE_ROOT" --profile primary --resume "$THREAD_ID"
 ```
 
-`--resume` 选择并恢复 Thread 历史，不承诺重新生成模型响应或重放效果；参数见[启动解析](../../src/harnessix/product_ui/cli.py#L36-L51)。
-新尝试和恢复不同：`turn/retry` 新建 Turn；`turn/resume` 只适用于合同允许的原 Turn，见[恢复语义](recovery.md#5-agent-runtime恢复)。
+`--resume` 选择并恢复 Thread 历史，不承诺重新生成模型响应或重放效果；参数见[启动解析](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/cli.py#L36-L51)。
+新尝试和恢复不同：`turn/retry` 新建 Turn；`turn/resume` 只适用于合同允许的原 Turn，见[恢复语义](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/operations/recovery.md#5-agent-runtime恢复)。
 出现 `unknown`、部分写入或 `manual_intervention` 时，不 Retry、不覆盖外部修改、不执行 `git reset --hard`；停止并由维护者核对原事实。
 
-先退出所有同根 TUI/CLI/SDK 实例，确认无活动写入。TUI 的服务状态位于 `$STATE_ROOT/runtime`，不是外层客户端根，见[装配路径](../../src/harnessix/product_ui/cli.py#L362-L373)。
+先退出所有同根 TUI/CLI/SDK 实例，确认无活动写入。TUI 的服务状态位于 `$STATE_ROOT/runtime`，不是外层客户端根，见[装配路径](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_ui/cli.py#L362-L373)。
 备份父目录须已存在、私有且在 Workspace/状态根之外，目标目录必须尚不存在。
 
 ```bash
@@ -368,7 +372,7 @@ export BACKUP_DIRECTORY="$BACKUP_PARENT/pilot-before-restore-01"
 ```
 
 保存返回的 `backup_id`。同一停机窗口另行用受信本机备份方式保全 Workspace、配置、外层客户端身份/游标及原 Runtime 根外锚点。
-现有备份只接受[v1 闭合布局](../../src/harnessix/product_state/state_backup/contracts.py#L21-L49)，不是尚未落地的 Git 业务 Backup2；布局被拒绝时停止，不删除额外状态绕过校验。
+现有备份只接受[v1 闭合布局](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_state/state_backup/contracts.py#L21-L49)，不是尚未落地的 Git 业务 Backup2；布局被拒绝时停止，不删除额外状态绕过校验。
 备份包含原独立 Key，属于敏感制品，不上传反馈；同机原用户恢复，不能当作跨机 Key 迁移。
 
 仅在确认备份可验证、源代码另有备份且批准整体替换后，填写真实备份 ID，并生成、保存本次恢复 UUID；中断重试沿用同一 UUID。
@@ -380,8 +384,8 @@ export RESTORE_ID="本次已保存的恢复UUID"
   --restore-id "$RESTORE_ID" --confirm-backup "$BACKUP_ID" --timeout 120
 ```
 
-仅当原恢复未决且明确选择完成时，执行 `"$PY" -I -m harnessix state recover --state-directory "$RUNTIME_STATE" --confirm-restore "$RESTORE_ID" --mode complete --timeout 120`；明确选择撤销未决恢复时使用 `--mode rollback`，不得顺序执行两个方向。入口见[状态 CLI](../../src/harnessix/product_state/state_backup/cli.py#L21-L42)。
-保留 Previous、Journal、备份和根外锚点；不换 Key、不逐库覆盖、不补签历史。状态恢复不恢复 Workspace，见[恢复限制](recovery.md#完整产品停机恢复与明确结算)。
+仅当原恢复未决且明确选择完成时，执行 `"$PY" -I -m harnessix state recover --state-directory "$RUNTIME_STATE" --confirm-restore "$RESTORE_ID" --mode complete --timeout 120`；明确选择撤销未决恢复时使用 `--mode rollback`，不得顺序执行两个方向。入口见[状态 CLI](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_state/state_backup/cli.py#L21-L42)。
+保留 Previous、Journal、备份和根外锚点；不换 Key、不逐库覆盖、不补签历史。状态恢复不恢复 Workspace，见[恢复限制](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/operations/recovery.md#完整产品停机恢复与明确结算)。
 恢复后先 Doctor，再重开原 Thread 核对历史和审批引用；有不一致即停止，不追加模型任务掩盖问题。
 
 ## 8. SDK 协议查询核对
@@ -420,7 +424,7 @@ except AgentSDKError as error:
 PY
 ```
 
-查询见[SDK 生命周期与 Thread](../../src/harnessix/sdk/agent_client.py#L101-L168)、[Replay 方法](../../src/harnessix/sdk/agent_client.py#L330-L343)。Replay 以 `scanned_through` 前进，不以 Live Delta 代替耐久游标；原审批 Artifact 还须在 TUI 中打开完整阅读，不以游标相等证明文件效果或正文正确。
+查询见[SDK 生命周期与 Thread](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/sdk/agent_client.py#L101-L168)、[Replay 方法](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/sdk/agent_client.py#L330-L343)。Replay 以 `scanned_through` 前进，不以 Live Delta 代替耐久游标；原审批 Artifact 还须在 TUI 中打开完整阅读，不以游标相等证明文件效果或正文正确。
 
 ## 9. 可填写反馈记录
 
@@ -443,7 +447,7 @@ PY
 | 缺陷等级 / 复现条件 / 处置负责人 / 复核结果 | __________ |
 
 不分享 Key、环境全量、数据库、备份包、原始 stderr、绝对个人路径、完整 Prompt、客户代码或未审阅 Artifact。
-不用自动支持包、自动上传或遥测替代人工脱敏，见[证据采集范围](diagnostics.md#10-证据采集与脱敏)。
+不用自动支持包、自动上传或遥测替代人工脱敏，见[证据采集范围](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/operations/diagnostics.md#10-证据采集与脱敏)。
 
 ## 10. 停止条件与正式 Beta 的区别
 

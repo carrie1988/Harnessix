@@ -12,7 +12,7 @@ modules:
 related_adrs:
   - docs/adr/0066-sandbox-network-and-secret-boundaries.md
 related_tests:
-  - tests/models/test_openai_chat.py
+  - tests/coding/test_chat.py
   - tests/product_config/test_wizard.py
   - tests/product_config/test_endpoint_probe.py
   - tests/product_ui/test_cli.py
