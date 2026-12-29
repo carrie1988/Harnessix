@@ -1,9 +1,13 @@
-"""在容器中执行命令：隔离参数、模型能给出什么、工作区副本与清理。容器引擎用脚本代替。"""
+"""在容器中执行命令：隔离参数、模型能给出什么、工作区副本与清理。
+
+除最后一项之外，容器引擎用脚本代替。
+"""
 
 import asyncio
 import json
 import os
 import shlex
+import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -244,3 +248,35 @@ def test_the_engine_and_image_can_be_checked(engine, failing, problem) -> None:
 def test_a_missing_engine_is_reported(engine) -> None:
     os.remove(engine.path)
     assert _problem(engine) == "container_unavailable"
+
+
+# 在容器中尝试越界，列出成功的操作。写 `/tmp` 是允许的，用来说明脚本本身能执行。
+_ATTEMPTS = """
+import os, socket
+def allowed(attempt):
+    try:
+        attempt()
+    except OSError:
+        return False
+    return True
+attempts = {
+    "tmp": lambda: open("/tmp/x", "w"),
+    "network": lambda: socket.create_connection(("1.1.1.1", 443), 3),
+    "name": lambda: socket.getaddrinfo("example.com", 443),
+    "workspace": lambda: open("a.txt", "w"),
+    "system": lambda: open("/etc/x", "w"),
+    "root": lambda: os.setuid(0),
+}
+print(" ".join(name for name, attempt in attempts.items() if allowed(attempt)))
+"""
+
+
+@pytest.mark.skipif(
+    "HARNESSIX_TEST_CONTAINER_IMAGE" not in os.environ, reason="需要 Docker 与检查镜像"
+)
+async def test_a_real_container_allows_nothing_outside(container, workspace: Path) -> None:
+    image = os.environ["HARNESSIX_TEST_CONTAINER_IMAGE"]
+    made = container(container_engine=shutil.which("docker"), image=image, **_SHELL)
+    done = await made.run(shlex.join(["python", "-c", _ATTEMPTS]))
+    assert (done.output.strip(), done.exit_code) == ("tmp", 0)
+    assert (workspace / "a.txt").read_text(encoding="utf-8") == "原样\n"

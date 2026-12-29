@@ -22,13 +22,16 @@ class SlowModel:
     Attributes:
         model: 写好回复的模型。
         delay_s: 等待的秒数。
+        called: 是否已经收到请求。
     """
 
     def __init__(self, model: ScriptedModel, delay_s: float) -> None:
         self.model = model
         self.delay_s = delay_s
+        self.called = False
 
     async def complete(self, request: ModelRequest) -> ModelReply:
+        self.called = True
         await asyncio.sleep(self.delay_s)
         return await self.model.complete(request)
 

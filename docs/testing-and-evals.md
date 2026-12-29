@@ -127,7 +127,7 @@ CI 的任务与环境：
 |---|---|---|
 | `python` | Ubuntu，已安装 bubblewrap | 除治理测试外的全部测试 |
 | `coding-tools-macos` | macOS | 同一批测试，使用 Seatbelt |
-| `windows-trusted-execution` | Windows | 同一批测试；正在适配，不是发布条件 |
+| `windows-trusted-execution` | Windows | 同一批测试，与沙箱有关的跳过；再测量启动耗时 |
 | `container-sandbox` | Ubuntu 与 Docker | 10 道工程题在真实容器中的完整流程 |
 | `lint` | Ubuntu | 与 `make quality` 相同 |
 | `governance` | Ubuntu | 文档、合同、密钥扫描与治理测试 |
@@ -170,11 +170,12 @@ python -m agentweft_eval report benchmarks.engineering.suite:SUITE <证据目录
 测量产品自身的耗时与长时间运行的稳定性，模型立即回复，因此不受模型速度影响：
 
 ```bash
-uv run python -m scripts.host_benchmark steps=100 turns=200 sessions=200 restarts=5
+uv run python -m scripts.host_benchmark starts=5 steps=100 turns=200 sessions=200 restarts=5
 ```
 
-包括一轮中的许多步、一个会话中的许多轮、许多会话，以及反复强行结束。超过
-[`host_benchmark.py`](../scripts/host_benchmark.py) 中的 `LIMITS` 时退出码为 1。上限约为实测值的三倍，用来发现明显的退步。不能以 root 运行。
+包括反复启动、一轮中的许多步、一个会话中的许多轮、许多会话，以及反复强行结束。超过
+[`host_benchmark.py`](../scripts/host_benchmark.py) 中的 `LIMITS` 时退出码为 1。上限约为实测值的三倍，用来发现明显的退步。不能以 root 运行，
+Windows 上只能运行 `starts`。
 
 ### 6.4 模型冒烟
 
@@ -208,7 +209,6 @@ uv run python -m scripts.host_benchmark steps=100 turns=200 sessions=200 restart
 
 ## 9. 限制
 
-- Windows 正在适配，完成前不可用，相应的测试不能说明产品可以在 Windows 上使用。
+- Windows 没有沙箱，与沙箱有关的用例跳过；测试以管理员运行，没有用真实模型在 Windows 上评测。
 - 没有断电与磁盘损坏的测试，只有强行结束进程的测试。
 - 没有经过独立的第三方安全测试。
-- 部分安全限制还没有自动测试，见[威胁模型](threat-model.md#7-验证)。

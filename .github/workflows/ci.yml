@@ -195,10 +195,14 @@ jobs:
         timeout-minutes: 30
         env:
           PYTHONUTF8: "1"
+      # 启动耗时，超过 `scripts/host_benchmark.py` 中的上限时失败。测试有失败时也要得到结果。
+      - run: uv run python -m scripts.host_benchmark starts=5
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
 
   container-sandbox:
     runs-on: ubuntu-latest
-    # 需要真实 Docker 的测试。工程题的检查镜像在 `benchmarks/engineering/task.py` 中按摘要固定，这里的两个摘要与它相同；
+    # 需要真实 Docker 或 root 的测试。工程题的检查镜像在 `benchmarks/engineering/task.py` 中按摘要固定，这里的两个摘要与它相同；
     # `HARNESSIX_TEST_CONTAINER_IMAGE` 同时是运行这些测试的开关。
     env:
       HARNESSIX_TEST_CONTAINER_IMAGE: python@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
@@ -217,6 +221,10 @@ jobs:
           docker pull "$HARNESSIX_TEST_NODE_IMAGE"
       # 10 道工程题各两次：脚本化的模型给出参考解，产品在真实容器中检查，框架判分。
       - run: uv run pytest tests/coding/test_containers.py tests/evaluation
+      # 以 root 运行时，数据库由 `nobody` 启动，它要能进入用户目录才能读取程序文件。
+      - run: |
+          chmod o+x "$HOME"
+          sudo .venv/bin/python -m pytest -p no:cacheprovider tests/host/test_embedded_postgres.py
 
   # 差异文档门禁：在全部文档的静态检查之外，按本次推送或 Pull Request 改动的路径检查文档同步规则
   # （生产源码变化必须同步现行模块设计，重大变化必须有变更设计），并用 mermaid-cli 实际渲染改动文档中的 Mermaid 图。

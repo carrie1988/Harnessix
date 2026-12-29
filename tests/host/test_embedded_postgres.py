@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+import psutil
 import psycopg
 import pytest
 
@@ -19,6 +20,7 @@ from harnessix.product_state.restore import restore_state
 
 # 停止数据库最多等待多久。
 _PATIENCE_S = 15.0
+_AS_ROOT = os.name != "nt" and os.getuid() == 0
 
 
 @pytest.fixture
@@ -68,6 +70,21 @@ async def test_discarding_removes_what_is_kept_outside_the_state(state: Path) ->
     assert not server.root.exists()
 
 
+@pytest.mark.skipif(not _AS_ROOT, reason="需要以 root 运行")
+async def test_root_gives_the_database_to_an_unprivileged_user(state: Path) -> None:
+    import pwd
+
+    owner = pwd.getpwnam("nobody").pw_uid
+    async with embedded_postgres(state):
+        server = workspace_postgres(state)
+        pid = int((server.data / "postmaster.pid").read_text(encoding="utf-8").splitlines()[0])
+        assert set(psutil.Process(pid).uids()) == {owner}
+        for path in (server.root, server.data):
+            found = path.stat()
+            assert (found.st_uid, found.st_mode & 0o077) == (owner, 0)
+    server.discard()
+
+
 def test_the_database_stops_when_its_host_is_killed(state: Path) -> None:
     program = (
         "import asyncio, pathlib, sys\n"
@@ -78,11 +95,11 @@ def test_the_database_stops_when_its_host_is_killed(state: Path) -> None:
         "        await asyncio.sleep(60)\n"
         "run_host(main())\n"
     )
-    server = workspace_postgres(state)
     command = [sys.executable, "-c", program, str(state)]
     with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as host:
         assert host.stdout is not None
         assert host.stdout.readline() == "ready\n"
+        server = workspace_postgres(state)
         assert server.running()
         host.kill()
     limit = time.monotonic() + _PATIENCE_S

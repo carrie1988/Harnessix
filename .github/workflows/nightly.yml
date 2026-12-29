@@ -38,4 +38,4 @@ jobs:
           sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
         if: ${{ runner.os == 'Linux' }}
       # 结果超过 `scripts/host_benchmark.py` 中的上限时失败。
-      - run: uv run python -m scripts.host_benchmark steps=300 turns=300 sessions=300 restarts=10
+      - run: uv run python -m scripts.host_benchmark starts=20 steps=300 turns=300 sessions=300 restarts=10

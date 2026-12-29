@@ -123,6 +123,8 @@ async def test_the_question_closes_by_itself_when_the_task_finishes_first(asked,
 async def test_wrap_up_choice_sends_the_wrap_up_note_into_the_running_turn(asked, model) -> None:
     app, pilot, slow = asked
     model.steps = ["我再检查一遍。", "总结：已完成。"]
+    # 在模型开始回复之后才发出说明，它要到下一次请求才能读到。
+    await wait_until(lambda: slow.called)
     await click_when_ready(pilot, "#checkpoint-wrap-up")
     slow.delay_s = 0
     await until_turn(app.controller, "completed")

@@ -43,14 +43,14 @@ supersedes: []
 
 # Harnessix Code 威胁模型
 
-本文说明 Harnessix 防什么、怎样防、还剩下什么风险，适用于 macOS 与 Linux。Windows 正在适配，完成前不可用；
-它没有对应的系统沙箱，适配完成时要在本文补充。给用户看的简短说明见[安全说明](../SECURITY.md)。
+本文说明 Harnessix 防什么、怎样防、还剩下什么风险，适用于 macOS、Linux 与 Windows。Windows 没有对应的系统沙箱，
+凡是写着“沙箱”的控制都不适用，由逐条批准代替。给用户看的简短说明见[安全说明](../SECURITY.md)。
 
 ## 1. 安全目标
 
 1. 仓库内容、模型输出与扩展不能自己取得更多权限。
 2. 用户批准的内容就是实际执行的内容。
-3. 命令默认只能影响工作区，看不到凭据，不能联网。
+3. 命令默认只能影响工作区，看不到凭据，不能联网；没有沙箱时由用户逐条批准。
 4. 可能产生副作用的操作不会被自动重复执行。
 5. 密钥不进入对话、记录、日志与观测数据。
 6. 沙箱不能使用时停止或逐条审批，不会悄悄降低要求。
@@ -143,7 +143,7 @@ flowchart LR
 
 - 沙箱中的命令可以改写工作区里的任何文件，包括 `.venv/bin`、`node_modules/.bin`、`.husky` 等以后会在沙箱外执行的内容。
   被 Git 忽略的部分不会出现在差异中。
-- 批准之后，沙箱外的命令拥有用户的全部权限。
+- 批准之后，沙箱外的命令拥有用户的全部权限。Windows 上的命令都是这样，只能依靠审批。
 
 ### TM-04：数据外传
 
@@ -255,15 +255,17 @@ flowchart LR
 
 **控制**
 
-- 每个工作区一个数据库，只监听本机套接字，不监听网络端口；目录只允许本人访问。沙箱中的命令看不到这个目录。
+- 每个工作区一个数据库。macOS 与 Linux 上只监听本机套接字，不监听网络端口；目录只允许本人访问，沙箱中的命令看不到它。
+- Windows 上监听 `127.0.0.1` 的随机端口，用随机密码登录；存放密码与数据的目录只允许本人与系统账号访问。
 - 状态目录是符号链接，或对其他用户开放时拒绝使用；同一时间只有一个进程使用。
 - 备份带有清单，本机另外保存清单的摘要；备份被改动，或不是由本机的这个状态目录创建时，不能恢复。恢复前要确认编号，原数据保留。
 
 **剩余风险**
 
 - 数据没有加密。当前用户的其他程序可以读取与修改，备份同样含有完整对话。
-- 数据库套接字不要求密码，靠目录权限保护。以 root 运行时数据库属于 `nobody`，同一台机器上以 `nobody` 运行的其他程序可以访问，
+- macOS 与 Linux 上数据库套接字不要求密码，靠目录权限保护。以 root 运行时数据库属于 `nobody`，同一台机器上以 `nobody` 运行的其他程序可以访问，
   应避免这样部署。
+- Windows 上用户批准的命令以用户的权限运行，可以读到数据库的密码。
 
 ### TM-11：重复执行有副作用的操作
 
@@ -331,26 +333,21 @@ flowchart LR
 | 威胁 | 测试 |
 |---|---|
 | TM-01 | [`test_workspace_trust.py`](../tests/product_ui/test_workspace_trust.py) |
-| TM-02～04 | [`test_confinement.py`](../tests/coding/test_confinement.py) 在真实沙箱中尝试越界；[`test_containers.py`](../tests/coding/test_containers.py) 核对容器的隔离参数；[`test_command_rules.py`](../tests/product_ui/test_command_rules.py) |
+| TM-02～04 | [`test_confinement.py`](../tests/coding/test_confinement.py) 在真实沙箱中尝试越界；[`test_containers.py`](../tests/coding/test_containers.py) 核对容器的隔离参数，并在真实容器中尝试越界；[`test_web.py`](../tests/coding/test_web.py) 访问内网地址；[`test_command_rules.py`](../tests/product_ui/test_command_rules.py) |
 | TM-05 | [`test_turns.py`](../tests/host/test_turns.py)、[`test_server.py`](../tests/app_server/test_server.py) 中的密钥用例 |
 | TM-06、TM-11 | [`test_turns.py`](../tests/host/test_turns.py) 的审批、撤销与重新启动用例；[`test_approval_rules.py`](../tests/product_ui/test_approval_rules.py) |
-| TM-07 | [`test_turns.py`](../tests/host/test_turns.py) 的 MCP 用例、[`test_mcp.py`](../tests/coding/test_mcp.py) |
+| TM-07 | [`test_turns.py`](../tests/host/test_turns.py) 的 MCP 用例、[`test_mcp.py`](../tests/coding/test_mcp.py)、[`test_mcp_trust.py`](../tests/product_config/test_mcp_trust.py) |
 | TM-07A | [`test_skills.py`](../tests/coding/test_skills.py) |
 | TM-08、TM-08A | [`test_turns.py`](../tests/host/test_turns.py)、[`test_contracts_and_codec.py`](../tests/product_config/test_contracts_and_codec.py) |
 | TM-09 | [`test_codec.py`](../tests/protocol/test_codec.py)、[`test_stdio.py`](../tests/app_server/test_stdio.py) |
-| TM-10 | [`test_state_ownership.py`](../tests/product_state/test_state_ownership.py)、[`test_backup_and_restore.py`](../tests/product_state/test_backup_and_restore.py)、[`test_embedded_postgres.py`](../tests/host/test_embedded_postgres.py) |
+| TM-10 | [`test_state_ownership.py`](../tests/product_state/test_state_ownership.py)、[`test_backup_and_restore.py`](../tests/product_state/test_backup_and_restore.py)、[`test_embedded_postgres.py`](../tests/host/test_embedded_postgres.py)、[`test_windows_postgres.py`](../tests/host/test_windows_postgres.py) |
 | TM-12 | [`test_confinement.py`](../tests/coding/test_confinement.py)、[`test_preflight.py`](../tests/product_runtime/test_preflight.py) |
 | TM-13 | [`tests/governance`](../tests/governance/) |
 | TM-14 | [`test_telemetry.py`](../tests/host/test_telemetry.py) |
 
 沙箱测试要在没有外层沙箱的终端中执行：在 CI 中沙箱不能使用算失败，在本机则跳过。
 
-以下内容还没有自动测试，修改时要人工检查：
-
-- 在真实容器中尝试联网与越界；
-- MCP 信任指纹在命令文件变化后失效；
-- `fetch_url` 拒绝内网地址，由 dcode 实现；
-- 以 root 运行时数据库的权限。
+真实容器与以 root 运行数据库的用例需要相应的环境，由 CI 的 `container-sandbox` 任务执行，在本机跳过。
 
 旧核心的威胁分析与控制映射见
 [旧版威胁模型](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/threat-model.md)

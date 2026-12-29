@@ -1,5 +1,6 @@
 """状态目录同一时间只能由一个进程使用，并且只有当前用户能访问。"""
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from harnessix.product_state.owner import (
     product_state_owner,
     state_lock,
 )
+from tests.helpers import wait_until
 
 
 def _refusal(state: Path) -> str:
@@ -47,8 +49,16 @@ def test_the_lock_is_released_when_the_process_is_killed(tmp_path: Path) -> None
         assert holder.stdout.readline() == "ready\n"
         assert _refusal(state) == "product_state_busy"
         holder.kill()
-    with product_state_owner(state):
-        pass
+
+    def released() -> bool:
+        try:
+            with product_state_owner(state):
+                return True
+        except KernelError:
+            return False
+
+    # Windows 在进程结束之后才释放它的锁，稍有延迟。
+    asyncio.run(wait_until(released))
 
 
 @pytest.mark.parametrize("alias", ["STATE", "stAte"])

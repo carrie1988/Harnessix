@@ -1,14 +1,17 @@
 """宿主基准：真实的服务进程配上立即回复的模型，测量产品自身的开销与长时间运行的稳定性。
 
-模型立即回复，所以相邻两次模型请求的间隔就是产品和工具所用的时间。共四个场景，参数是规模：
+模型立即回复，所以相邻两次模型请求的间隔就是产品和工具所用的时间。共五个场景，参数是规模：
 
+- `starts`：反复正常启动与关闭，第一次还要创建数据库；
 - `steps`：一轮对话中交替读文件和在沙箱中执行命令，历史不断变长；
 - `turns`：同一个会话中的许多轮，期间会压缩历史；
 - `sessions`：许多会话各一轮，同时进行 8 个，然后重新启动；
 - `restarts`：命令执行到一半时强行结束服务进程，再启动并继续原来的会话。
 
 用法（在仓库根目录，不能以 root 运行）：
-    python -m scripts.host_benchmark steps=100 turns=200 sessions=200 restarts=5
+    python -m scripts.host_benchmark starts=5 steps=100 turns=200 sessions=200 restarts=5
+
+Windows 上只能运行 `starts`：那里没有本机沙箱，其他场景中的命令要等待审批。
 
 标准输出是 JSON，耗时单位是毫秒。超出 `LIMITS` 时退出码为 1。
 """
@@ -19,9 +22,7 @@ import asyncio
 import json
 import math
 import os
-import signal
 import statistics
-import subprocess
 import sys
 import tempfile
 import threading
@@ -31,6 +32,8 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
+
+import psutil
 
 from harnessix.protocol.contracts import PublicBudget, TurnView
 from harnessix.sdk import AgentClient, AgentSDKError, SubprocessAgentTransport
@@ -43,6 +46,8 @@ from scripts.scripted_openai_server import (
 
 # 各项结果的上限。取值约为实测的三倍，用来发现明显的退步，不用于比较细小的差别。
 LIMITS = {
+    "starts.first_ms": 30_000,
+    "starts.start_ms.p95": 6_000,
     "steps.step_ms.p95": 300,
     "steps.slowdown": 3,
     "turns.turn_ms.p95": 1_500,
@@ -117,6 +122,8 @@ class Bench:
         self.model = Model(self.workspace)
         self._service, url = start_scripted_model(self.model)
         self.state = folder / "state"
+        # 每次启动到可以使用的毫秒数。
+        self.starts: list[float] = []
         config = folder / "config.json"
         content = scripted_config(url, context_window_tokens=_WINDOW_TOKENS)
         config.write_text(content.model_dump_json(), encoding="utf-8")
@@ -131,7 +138,8 @@ class Bench:
         """启动服务进程并连接，结束时正常关闭。"""
         client = AgentClient(SubprocessAgentTransport(self._command))
         try:
-            await client.initialize()
+            _, elapsed = await _timed(client.initialize())
+            self.starts.append(elapsed)
             yield client
         finally:
             with suppress(AgentSDKError):
@@ -160,26 +168,13 @@ class Bench:
     def usage(self) -> dict[str, float]:
         """服务进程及其子进程占用的内存，与状态目录的大小。"""
         size = sum(path.stat().st_size for path in self.state.rglob("*") if path.is_file())
-        memory = sum(memory for memory, _ in _processes().values())
-        return {"memory_mb": round(memory / 1024, 1), "state_mb": round(size / 1024**2, 1)}
+        processes = psutil.Process().children(recursive=True)
+        memory = sum(process.memory_info().rss for process in processes)
+        return {"memory_mb": round(memory / 1024**2, 1), "state_mb": round(size / 1024**2, 1)}
 
     def close(self) -> None:
         """停止模型服务。"""
         self._service.shutdown()
-
-
-def _processes() -> dict[int, tuple[int, str]]:
-    """本进程启动的全部进程：进程号对应内存（KiB）与命令行。"""
-    listing = subprocess.run(
-        ["ps", "-A", "-o", "pid=,ppid=,rss=,args="], capture_output=True, text=True, check=True
-    )
-    rows = [line.split(None, 3) for line in listing.stdout.splitlines()]
-    family = {os.getpid()}
-    # 子进程的编号可能小于父进程，反复查找直到不再增加。
-    while added := {int(row[0]) for row in rows if int(row[1]) in family} - family:
-        family |= added
-    family.discard(os.getpid())
-    return {int(row[0]): (int(row[2]), row[3]) for row in rows if int(row[0]) in family}
 
 
 def _spread(values: list[float]) -> dict[str, float]:
@@ -213,6 +208,14 @@ def _finished(turn: TurnView) -> None:
     """正常结束才算数。"""
     if turn.status != "completed":
         raise RuntimeError(f"一轮对话没有正常完成：{turn.status} {turn.error}")
+
+
+async def starts(bench: Bench, size: int) -> dict[str, Any]:
+    """反复启动与关闭，第一次单独列出。"""
+    for _ in range(size + 1):
+        async with bench.server():
+            pass
+    return {"first_ms": round(bench.starts[0], 1), "start_ms": _spread(bench.starts[1:])}
 
 
 async def steps(bench: Bench, size: int) -> dict[str, Any]:
@@ -250,17 +253,15 @@ async def sessions(bench: Bench, size: int) -> dict[str, Any]:
     async with bench.server() as client:
         spent, total = await _timed(asyncio.gather(*(one(client) for _ in range(size))))
         used = bench.usage()
-    began = time.perf_counter()
     async with bench.server() as client:
-        started = (time.perf_counter() - began) * 1000
         listed = [(await _timed(client.list_threads(limit=50)))[1] for _ in range(20)]
     report = {"turn_ms": _spread(spent), "turns_per_second": round(size / total * 1000, 1)}
-    return {**report, "start_ms": round(started, 1), "list_ms": _spread(listed), **used}
+    return {**report, "start_ms": round(bench.starts[-1], 1), "list_ms": _spread(listed), **used}
 
 
 async def restarts(bench: Bench, size: int) -> dict[str, Any]:
     """命令执行到一半时强行结束，再启动并继续同一个会话。"""
-    log, spent, ends = bench.workspace / "runs.log", [], []
+    log, ends = bench.workspace / "runs.log", []
     session: UUID | None = None
     for number in range(size):
         async with bench.server() as client:
@@ -268,20 +269,24 @@ async def restarts(bench: Bench, size: int) -> dict[str, Any]:
             bench.model.command = f"echo start >> {log}; sleep 60"
             await client.start_turn(session, "执行", request_id=uuid4().hex, budget=_BUDGET)
             await asyncio.to_thread(_wait_for_lines, log, number + 1)
-            for pid, (_, command) in _processes().items():
-                if "agent-server" in command:
-                    os.kill(pid, signal.SIGKILL)
+            family = psutil.Process().children(recursive=True)
+            for process in [one for one in family if "agent-server" in one.cmdline()]:
+                process.kill()
         bench.model.command = None
-        began = time.perf_counter()
         async with bench.server() as client:
-            spent.append((time.perf_counter() - began) * 1000)
             ends.append((await bench.settled(client, session)).status)
             _finished(await bench.ask(client, session))
     replayed = len(log.read_text().split()) - size
-    return {"start_ms": _spread(spent), "interrupted": sorted(set(ends)), "replayed": replayed}
+    # 单数次是被强行结束的那一次启动。
+    return {
+        "start_ms": _spread(bench.starts[1::2]),
+        "interrupted": sorted(set(ends)),
+        "replayed": replayed,
+    }
 
 
 SCENARIOS: dict[str, Callable[[Bench, int], Awaitable[dict[str, Any]]]] = {
+    "starts": starts,
     "steps": steps,
     "turns": turns,
     "sessions": sessions,

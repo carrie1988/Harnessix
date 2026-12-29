@@ -121,8 +121,9 @@ async def test_relative_paths_start_from_the_workspace(session, model, workspace
     assert (await session.finished(turn)).status == "completed"
     results = [item.content for item in session.items("tool_result")]
     assert [result.error for result in results] == [None] * 4
-    assert str(workspace / "src/a.txt") in str(results[0].output)
-    assert str(workspace / "src/a.txt") in str(results[3].output)
+    for listed in (results[0], results[3]):
+        # `ls` 的结果是列表的文字形式，其中的反斜杠写成两个。
+        assert str(workspace / "src/a.txt") in str(listed.output).replace("\\\\", "\\")
     assert (workspace / "src/a.txt").read_text(encoding="utf-8") == "乙\n"
 
 
@@ -329,7 +330,7 @@ async def test_nothing_new_starts_after_the_user_asks_to_wrap_up(
     refused = "tool_wrap_up_requested"
     assert errors == {"read_file": None, "execute": refused, "write_file": refused}
     assert session.items("approval_request") == []
-    assert [item.name for item in workspace.iterdir()] == ["a.txt"]
+    assert not (workspace / "ran").exists() and not (workspace / "b.txt").exists()
     offered = [bool(request.tools) for request in model.requests]
     assert offered == [asked_at == "途中", False]
 
