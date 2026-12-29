@@ -101,6 +101,9 @@ sequenceDiagram
 
 上下文已经清理的一轮不能再分叉，返回 `turn_context_expired`。
 
+新的一轮接着最近一次保存了上下文的一轮继续（`Store.resumable`）。那一轮被用户取消、而新的一轮不是重试它时，`Engine.submit` 在任务中
+标明（`Task.after_cancellation`），由 `coding` 告诉模型不要接着做。
+
 ## 失败与恢复
 
 | 情况 | 处理 |
