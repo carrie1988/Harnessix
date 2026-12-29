@@ -37,12 +37,6 @@ def test_harbor_product_config_declares_the_local_model_window() -> None:
     assert "context_window_tokens" not in other
 
 
-def test_the_harbor_arm_sends_compact_tool_results():
-    """评测组别沿用产品向导的默认值：紧凑工具结果开启。"""
-    provider = json.loads(product_config(18001))["providers"][0]
-    assert provider["kind"] == "openai_chat" and provider["compact_tool_results"] is True
-
-
 def test_the_harbor_arm_turns_on_the_completion_guard():
     """评测组别是无人值守任务：纯文本提前收工改为补发继续提示。"""
     config = json.loads(product_config(18001))

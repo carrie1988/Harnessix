@@ -83,7 +83,7 @@ flowchart LR
 
 | 项目 | 要求 |
 |---|---|
-| 操作系统 | macOS 或 Linux。Windows 正在适配，完成前不可用，见 [2.1](#21-windows-说明) |
+| 操作系统 | macOS、Linux 或 Windows。Windows 是预览支持，见 [2.1](#21-windows-说明) |
 | 包管理器 | [uv](https://docs.astral.sh/uv/)。安装命令里的 `--python 3.14` 会让它自动准备 Python 3.14，不需要单独安装 Python |
 | 沙箱 | macOS 自带 Seatbelt，无需安装；Linux 需要 bubblewrap，见 [3.4](#34-linux准备沙箱) |
 | Git | 推荐安装。Agent 用它查看状态与差异 |
@@ -92,7 +92,9 @@ flowchart LR
 
 ### 2.1 Windows 说明
 
-Windows 正在适配，完成前不可用。请在 WSL2 中按 Linux 的方式安装和使用。
+Windows 上没有命令沙箱：命令在 PowerShell 中执行，除只读命令和已保存规则的命令外，每条都要你批准，批准后拥有你的全部权限。
+建议安装 [Git for Windows](https://git-scm.com/download/win)，详细说明见[平台说明](platforms.md#6-windows)。需要沙箱时，在 WSL2 中按
+Linux 的方式安装和使用。
 
 ---
 
@@ -959,7 +961,7 @@ Harnessix 生效。
 - 沙箱外命令与你本人的权限相同，不提供隔离。
 - MCP Server 以你本人的权限运行，审批只管模型能否调用它的工具，管不住 Server 程序自身的行为。
 - 云模型显示的是费用上限，不是账单。
-- Windows 正在适配，完成前不可用；暂不支持 Hooks、IDE 集成、图片输入和自动更新。
+- Windows 没有命令沙箱，命令需要逐条批准；暂不支持 Hooks、IDE 集成、图片输入和自动更新。
 
 完整的安全边界见[安全说明](../../SECURITY.md)和[威胁模型](../threat-model.md)。
 

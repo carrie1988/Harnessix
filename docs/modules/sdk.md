@@ -94,6 +94,10 @@ sequenceDiagram
 - 密钥通过子进程的环境变量传递，不出现在命令行与协议中。
 - `SubprocessTransportSnapshot` 供诊断使用，不含命令行与消息内容。
 
+## 编码
+
+服务进程总是以 UTF-8 模式运行（`PYTHONUTF8=1`）。Windows 默认使用系统代码页，dcode 按它读取命令输出，中文会变成乱码。
+
 ## 测试
 
 - [`tests/app_server/test_sdk_client.py`](../../tests/app_server/test_sdk_client.py)：参数、结果与错误。

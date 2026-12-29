@@ -3,8 +3,8 @@
 # 发布流程只上传 Wheel 到 PyPI，不构建也不推送这个镜像（见 `docs/operations/release.md`）。
 # 构建上下文的排除规则见 `.dockerignore`。
 
-# 基础镜像：官方 Python 3.12 精简版，与 `pyproject.toml` 的 `requires-python` 下限一致。标签未固定摘要。
-FROM python:3.12-slim
+# 基础镜像：官方 Python 3.14 精简版，与 `pyproject.toml` 的 `requires-python` 下限一致。标签未固定摘要。
+FROM python:3.14-slim
 
 # PYTHONDONTWRITEBYTECODE=1：运行时不写 `.pyc` 文件；PYTHONUNBUFFERED=1：标准输出与标准错误不缓冲，
 # 日志立即出现在 `docker logs` 中。
@@ -17,9 +17,9 @@ WORKDIR /app
 # 复制构建 Wheel 需要的元数据文件：`README.md` 是 `pyproject.toml` 的 `readme`，`LICENSE` 是 `license-files`。
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
-# 用 pip 从源码安装产品及 `observability` Extra（OpenTelemetry 导出依赖）；`--no-cache-dir` 不把下载缓存留在镜像层里。
+# 用 pip 从源码安装产品；`--no-cache-dir` 不把下载缓存留在镜像层里。
 # pip 按 `pyproject.toml` 的版本范围解析依赖，不读取上一步复制的 `uv.lock`。
-RUN pip install --no-cache-dir '.[observability]'
+RUN pip install --no-cache-dir .
 
 # 此后的指令和容器内启动的进程都以普通用户 `harnessix` 运行，不使用 root。
 USER harnessix

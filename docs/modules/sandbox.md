@@ -91,7 +91,7 @@ flowchart LR
 ## 测试与验证
 
 - [`tests/coding/test_confinement.py`](../../tests/coding/test_confinement.py)：在真实沙箱中尝试越界读写、读取凭据、访问网络与逃逸，两个系统都执行。
-- [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py)：传给容器引擎的隔离参数、工作区副本与清理，引擎用脚本代替。
+- [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py)：传给容器引擎的隔离参数、工作区副本与清理，引擎用脚本代替；CI 中另外在真实容器中尝试联网、写入与取得 root 权限。
 
 ## 源码阅读顺序
 
@@ -101,7 +101,7 @@ flowchart LR
 
 ## 限制
 
-- Windows 正在适配，完成前不可用；系统没有对应的沙箱。
+- Windows 没有对应的沙箱：命令直接执行，由用户批准。文件工具仍然只能写入 `Boundary` 允许的范围，凭据位置同样不能读取。
 - macOS 上没有识别出的本机代理端口可能成为外传途径。
 - macOS 上文件名含点号的 `mktemp -t` 前缀不可用。
 - 命令可以写入工作区中的任何文件，这类改动没有逐个审批，也不能用 `undo_edit` 撤销。

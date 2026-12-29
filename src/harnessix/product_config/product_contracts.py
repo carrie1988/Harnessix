@@ -29,7 +29,7 @@ PreflightMode = Literal["startup", "doctor"]
 # 预检运行的宿主平台：`posix`是macOS与Linux，`windows`是Windows。
 PreflightPlatform = Literal["posix", "windows"]
 # 一项预检检查所属的类别，按检查对象划分：配置文件与配置诊断、Profile、可选依赖、凭据、Workspace、
-# 产品状态目录、平台读取端口、终端界面、Git、Trusted Action。
+# 产品状态目录、本机沙箱、终端界面、Git、Action配置。
 PreflightCategory = Literal[
     "config",
     "profile",

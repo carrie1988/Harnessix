@@ -4,7 +4,7 @@
 # `${名字:?required}` 的变量都来自该文件，缺失时 Compose 报错退出。全部镜像按摘要固定，摘要与
 # `images.lock.json` 一致；`--image-source local` 时另加一个禁止拉取镜像的覆盖文件。
 # 只有 Web 绑定 127.0.0.1 的宿主机端口，其余服务不发布端口。各服务 `restart: unless-stopped`：Docker 重启后
-# 自动恢复，数据卷保留。各服务的 `mem_limit` 是该容器的内存上限。用法见 `docs/operations/evaluation-integrations.md` 第 5 节。
+# 自动恢复，数据卷保留。各服务的 `mem_limit` 是该容器的内存上限。用法见 `docs/operations/evaluation-integrations.md`。
 # 数据库、Redis 与对象存储的健康检查每 3 秒执行一次（超时 3 秒，最多重试 30 次，ClickHouse 为 40 次）；
 # Langfuse 的 Web 与 Worker 等这四个服务全部健康后才启动。
 

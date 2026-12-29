@@ -1,6 +1,6 @@
 # Harbor 集成冒烟任务 `file-artifact` 的任务定义（Harbor 的 TaskConfig 格式）。任务要求在 `/app/result.txt` 写入固定文本，
 # 由独立 Verifier 检查转移出来的产物：Oracle 解法应得 1 分，什么都不做（Nop）应得 0 分。它只验证环境、产物转移与
-# 评分的正负路径，不衡量编码能力。用法见 `docs/operations/evaluation-integrations.md` 第 6 节。
+# 评分的正负路径，不衡量编码能力。用法见 `docs/operations/evaluation-integrations.md`。
 # 任务配置格式的版本号。
 schema_version = "1.4"
 # 智能体结束后从任务环境转移出来、交给 Verifier 检查的路径。

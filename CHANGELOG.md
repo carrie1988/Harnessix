@@ -11,8 +11,8 @@ Agent 的核心换成开源的 dcode（`deepagents-code`），任务、检查点
   报告 `product_state_version_unsupported` 并给出清理命令，不读取也不改动旧数据。步骤见[升级说明](docs/operations/upgrade-and-rollback.md)
 - **需要 Python 3.14。** 使用 `uv tool install --python 3.14 harnessix`；3.12、3.13 与 3.15 都不能安装
 - **Linux 需要 glibc 2.34 以上**，例如 Ubuntu 22.04、Debian 12
-- **Windows 正在适配，完成前不可用。** 可以在 WSL2 中按 Linux 使用
-- 安装后约占 350 MB；每个打开的工作区有一个内嵌的 PostgreSQL，约占 130 MB 内存。它只监听本机套接字，不需要另外安装或管理
+- **Windows 仍是预览支持。** 没有命令沙箱，除只读命令和已保存规则的命令外逐条批准；需要沙箱时在 WSL2 中按 Linux 使用
+- 安装后约占 350 MB；每个打开的工作区有一个内嵌的 PostgreSQL，约占 130 MB 内存。它只能从本机访问，不需要另外安装或管理
 - 产品配置与执行配置继续有效，不需要重新填写；API Key 仍然从环境变量读取
 
 ### 不兼容的变化
@@ -50,7 +50,7 @@ Agent 的核心换成开源的 dcode（`deepagents-code`），任务、检查点
 ### 评测与开发
 
 - 工程任务与 SWE-bench Multilingual 对比改用 AgentWeft 的评测工具：先冻结计划，再执行、判分与给出结论，见[测试与评测规范](docs/testing-and-evals.md)
-- `python -m scripts.host_benchmark` 测量多步、多轮、多会话与强行结束后重启，取代原来的长时间稳定性测试；每晚在 Linux 与 macOS 上运行
+- `python -m scripts.host_benchmark` 测量启动、多步、多轮、多会话与强行结束后重启，取代原来的长时间稳定性测试；每晚在 Linux 与 macOS 上运行
 - 源码（不计空行与注释）由约 8.2 万行降到约 1.8 万行，跨包依赖由 198 条降到 63 条，不再有依赖环
 
 ## 0.10.0b65（2026-12-08）

@@ -218,7 +218,7 @@ def _add_network_arguments(parser: argparse.ArgumentParser) -> None:
         type=int,
         help=(
             "模型请求因网络中断、限流、服务端错误失败后最多自动重试的次数，一次请求最多尝试N+1次"
-            "（最多6次）；不设置时沿用配置里的尝试次数，0为不重试"
+            "；取值0到20，0为不重试；不设置时沿用配置里的尝试次数"
         ),
     )
 

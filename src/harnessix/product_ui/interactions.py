@@ -115,7 +115,7 @@ class PendingApproval:
         approval_type: 审批类别：`patch_batch`为一组修改，`process`为进程（命令）执行，`tool`为
             其他工具调用。
         policy_version: 做出“需要审批”判断的策略版本，审批窗口底部弱化显示。
-        tool: 工具名，例如`apply_patch_batch`。
+        tool: 工具名，例如`edit_file`。
         tool_version: 工具版本。
         effect_class: 工具调用声明的效果类别：只读、幂等写、非幂等写或破坏性操作。
         arguments_json: 工具调用参数的JSON文本（键排序、缩进2格、保留非ASCII字符）。

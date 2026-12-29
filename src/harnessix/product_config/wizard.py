@@ -15,7 +15,7 @@ from uuid import uuid4
 from harnessix.domain.errors import KernelError
 from harnessix.domain.file_lock import acquire_exclusive_file_lock
 from harnessix.domain.models import utc_now
-from harnessix.models.config import LOOPBACK_HOSTS, provider_kind_traits
+from harnessix.models.config import LOOPBACK_HOSTS
 from harnessix.product_config.codec import (
     canonical_product_config_bytes,
     load_product_config,
@@ -439,9 +439,6 @@ def _provider_definition(
         # 该位置为容器、且字符串能严格解析成同类容器时发生，对写对了的调用没有影响。
         normalize_tool_arguments=True,
         repair_tool_arguments=self_hosted,
-        stable_prompt_prefix=self_hosted,
-        # 紧凑工具结果是Chat Completions协议的专属选项，只对这种协议的端点开启。
-        compact_tool_results=provider_kind_traits(checked.provider_kind).chat_completions,
         pricing="free" if self_hosted else "unknown",
         self_hosted=checked.self_hosted,
         proxy_url=checked.proxy_url,

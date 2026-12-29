@@ -120,9 +120,8 @@ def _bounded_arguments(value: tuple[str, ...]) -> tuple[str, ...]:
 
 
 # 容器命令Profile：Action配置（`ProductActionConfigV1.process_profiles`）里的一项，随Action
-# 配置文件读入、随配置快照存入状态库。启动时由`process_profile`探测，通过后成为模型可用的
-# `run_profile.<id>`或`exec_command.<id>`工具。`profile_sha256`覆盖其余全部字段，取默认值
-# 而不序列化的字段不影响已有Profile的摘要。类文档字符串已存在，按规则不改动。
+# 配置文件读入、随配置快照存入状态库。启动时检查容器引擎与镜像，模型用`run_in_container`工具
+# 选择其中一项。`profile_sha256`覆盖其余全部字段，取默认值而不序列化的字段不影响已有Profile的摘要。
 class ProductProcessProfile(ProductConfigContract):
     """宿主持有的固定容器进程Profile；模型只能选择，不能改写执行边界。"""
 

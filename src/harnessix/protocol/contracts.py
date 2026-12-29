@@ -671,7 +671,7 @@ class PublicToolResultContent(ProtocolModel):
     output: JsonValue = None
     # 失败原因；成功时为`None`。
     error: PublicFailure | None = None
-    # 执行这次调用的受管动作（例如Trusted Action）的身份；没有受管动作的调用为`None`。
+    # 旧核心的受管动作的身份，现在总为`None`；字段为协议兼容保留。
     action_id: UUID | None = None
     # 本次修改的差异存档引用；没有差异存档时为`None`。
     diff_artifact: PublicArtifactRef | None = None
@@ -695,7 +695,7 @@ class PublicApprovalRequestContent(ProtocolModel):
     policy_version: str = Field(min_length=1, max_length=128)
     # 已记录的审批决定；为`None`表示尚未决定。
     decision: PublicApprovalDecision | None = None
-    # 整组修改或Trusted Action的完整差异存档；其他审批对象为`None`。
+    # 整组修改的完整差异存档；其他审批对象为`None`。
     diff_artifact: PublicArtifactRef | None = None
 
 

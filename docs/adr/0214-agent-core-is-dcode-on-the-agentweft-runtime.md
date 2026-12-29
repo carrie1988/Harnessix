@@ -75,7 +75,8 @@ supersedes: []
 4. **行为差异。** 撤销按文件逐次进行且只保留 7 天；7 天前的轮次不能再分叉；没有跨多个文件的原子修改；工具名改为
    dcode 的名称；旧备份不能恢复到新版本。
 5. **发布顺序。** AgentWeft 采用 Apache-2.0 并先发布到 PyPI，Harnessix 才能发布新版本，因为 PyPI 不接受 Git 依赖。
-6. **Windows 需要适配。** 数据库启动与账户检查依赖 POSIX 接口；适配完成之前 Windows 不可用。
+6. **Windows 使用同一套核心与运行底座。** 差别只在数据库的启动方式、命令的解释程序与路径写法，见 `docs/modules/host.md` 与
+   `docs/modules/coding.md`。Windows 没有命令沙箱，仍是预览支持。
 7. **旧版本单独维护。** 旧核心的代码与测试保存在分支 `maintenance/0.10`，主干只有新实现。
 
 ## 验证

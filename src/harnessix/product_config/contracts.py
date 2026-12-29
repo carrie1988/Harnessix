@@ -340,7 +340,7 @@ class ProductConfigV2(ProductConfigContract):
     # 读工具单次时限，单位是秒，1 到 60；None时沿用 5 秒（`runtime_options.WorkspaceReadTimeout`）。
     workspace_read_timeout_seconds: WorkspaceReadTimeout = None
     # 无人值守任务：不像完成的纯文本回复（不是答复、宣布了下一步，或尚未改过代码）不结束Turn，
-    # 由宿主补发继续提示，次数有硬上限（agent/completion_guard.py）。交互使用保持关闭。
+    # 由宿主补发继续提示，次数有上限（coding/continuing.py）。交互使用保持关闭。
     completion_guard: bool = Field(
         default=False, strict=True, exclude_if=lambda value: value is False
     )

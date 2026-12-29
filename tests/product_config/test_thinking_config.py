@@ -189,7 +189,6 @@ def test_self_hosted_loopback_endpoint_gets_the_local_preset():
     provider = config.providers[0]
     assert provider.thinking_protocol == "vllm_chat_template"
     assert provider.normalize_tool_arguments and provider.pricing == "free"
-    assert provider.stable_prompt_prefix
     # 畸形参数只拒绝该次调用，回合继续（本地模型偶发非法JSON）。
     assert provider.repair_tool_arguments
     # 同机自托管与推理、构建共用CPU：读工具时限放宽到20秒。
@@ -207,7 +206,7 @@ def test_only_loopback_endpoints_may_declare_free_pricing():
     assert "pricing" not in remote
     # 被字符串化的数组、对象参数在云端同样出现：还原对所有端点预设开启，其余自托管预设不变。
     assert remote["normalize_tool_arguments"] is True
-    assert "stable_prompt_prefix" not in remote and "repair_tool_arguments" not in remote
+    assert "repair_tool_arguments" not in remote
     assert "workspace_read_timeout_seconds" not in build_product_config(_draft()).model_dump()
     remote_profile = build_product_config(_draft()).profiles[0]
     assert (remote_profile.timeout_seconds, remote_profile.io_timeout_seconds) == (120, 30)
@@ -297,33 +296,11 @@ def test_compaction_point_defaults_to_half_window_and_rejects_unknown_policies()
             ProductConfigV2.model_validate_json(json.dumps({**dumped, "compaction": invalid}))
 
 
-def test_compact_tool_results_is_explicit():
-    """向导默认为OpenAI Chat开启紧凑工具结果。工具结果现在总是以文字发送，此项只为兼容已有配置。"""
-    protocol, omit = thinking_preset(LOCAL_VLLM, "qwen3.8-flash-next") or (None, False)
-    local = build_product_config(
-        _draft(
-            base_url=LOCAL_VLLM,
-            model="qwen3.8-flash-next",
-            thinking_protocol=protocol,
-            omit_tool_choice=omit,
-        )
-    )
-    assert local.providers[0].compact_tool_results is True
-    plain = local.model_copy(
-        update={
-            "providers": (local.providers[0].model_copy(update={"compact_tool_results": False}),)
-        }
-    )
-    assert "compact_tool_results" not in plain.providers[0].model_dump()
-    anthropic = {
-        "provider_id": "primary",
-        "kind": "anthropic",
-        "base_url": "https://api.anthropic.test",
-        "credential": local.providers[0].credential.model_dump(),
-        "compact_tool_results": True,
-    }
-    with pytest.raises(ValidationError):
-        ProviderDefinition.model_validate(anthropic)
+def test_settings_without_effect_are_read_but_not_written():
+    written = build_product_config(_draft()).providers[0].model_dump()
+    old = {"stable_prompt_prefix": True, "compact_tool_results": True}
+    assert not old.keys() & written.keys()
+    assert ProviderDefinition.model_validate({**written, **old}).provider_id == "primary"
 
 
 def _configure(path: Path, *arguments: str) -> ProductConfigV2:

@@ -118,7 +118,6 @@ def test_declared_lan_endpoint_gets_the_local_model_presets() -> None:
     provider, profile = config.providers[0], config.profiles[0]
     assert provider.self_hosted and provider.pricing == "free"
     assert provider.normalize_tool_arguments and provider.repair_tool_arguments
-    assert provider.stable_prompt_prefix
     assert profile.timeout_seconds == 1800.0 and profile.io_timeout_seconds == 300.0
     assert config.chain_pricing() == "free"
 

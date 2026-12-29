@@ -125,6 +125,7 @@ flowchart TB
 - [`tests/product_config/test_wizard.py`](../../tests/product_config/test_wizard.py)：生成与原子写入，包括中途失败。
 - [`tests/product_config/test_zero_config.py`](../../tests/product_config/test_zero_config.py)：默认配置。
 - [`tests/product_config/test_private_json_concurrency.py`](../../tests/product_config/test_private_json_concurrency.py)：多个进程同时修改。
+- [`tests/product_config/test_mcp_trust.py`](../../tests/product_config/test_mcp_trust.py)：命令文件或定义变化后信任失效。
 
 ## 源码阅读顺序
 
@@ -135,7 +136,7 @@ flowchart TB
 
 ## 限制
 
-- 单次请求与响应的字节上限、固定提示词前缀、紧凑工具结果等几项只为读取已有配置保留，不再生效；各项说明见
+- 单次请求与响应的字节上限、固定提示词前缀、紧凑工具结果等几项只为读取已有配置保留，不再生效，向导也不再写入；各项说明见
   [配置参考](../operations/configuration.md)。
 - 密钥只能来自环境变量，不支持系统钥匙串。
 - 不支持远端 MCP 服务。

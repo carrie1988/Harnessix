@@ -1,7 +1,7 @@
 # Harbor 完整产品验收用的离线夹具镜像：安装真实的产品 Wheel、写入指向本地 HTTPS SSE 假 Provider 的产品配置，
 # 容器启动时先在后台运行假 Provider，再执行 Harbor 给出的命令。不调用真实模型。
 # 由 `integrations/harbor/fixtures/prepare_image.py` 准备构建目录（锁定依赖的 `requirements.txt`、`wheels/` 下的产品 Wheel）
-# 并构建；用法见 `docs/operations/evaluation-integrations.md` 第 6 节。
+# 并构建；用法见 `docs/operations/evaluation-integrations.md`。
 # 默认锁定多架构索引；无法访问Docker Hub的主机以构建参数传入已核对ID的本地标签。
 ARG BASE_IMAGE=python@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
 FROM ${BASE_IMAGE}

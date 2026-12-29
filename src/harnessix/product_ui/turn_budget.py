@@ -5,9 +5,8 @@ from __future__ import annotations
 from harnessix.product_ui.turn_checkpoint import INTERACTIVE_TIMEOUT_SECONDS
 from harnessix.protocol.contracts import PublicBudget
 
-# 运行时内核的Budget默认值（16步/10万Token/120秒）面向单元与持久化夹具；真实编码任务
-# 平均需要数十步与数十万Token，产品客户端显式传入下列预算。墙钟包含等待人工审批的时间
-# （终端界面另有安排，见interactive_turn_budget）。
+# 协议的预算没有默认值，由产品客户端给出：真实编码任务平均需要数十步与数十万Token。墙钟包含等待
+# 人工审批的时间（终端界面另有安排，见interactive_turn_budget）。
 # 无人值守运行的上限；累计Token含缓存命中、不等于费用，此前的100万会截断约三分之一的真实长任务。
 PRODUCT_TURN_BUDGET = PublicBudget(
     max_steps=100,

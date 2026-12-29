@@ -48,7 +48,7 @@ flowchart TB
     E --> AW[AgentWeft<br/>任务、检查点、事件]
     AW --> CA[coding.CodingAgent]
     CA --> R[SavedRecords<br/>说明、调用、修改、差异]
-    S & R & AW --> PG[(EmbeddedPostgres<br/>每个工作区一个)]
+    S & R & AW --> PG[(内嵌 PostgreSQL<br/>每个工作区一个)]
     S --> T[timeline<br/>转换成公开协议]
 ```
 
@@ -113,7 +113,9 @@ sequenceDiagram
 
 ## 安全
 
-- 数据库只监听本机套接字，不监听网络端口；目录权限为仅本人可读写。
+- macOS 与 Linux：数据库只监听本机套接字，不监听网络端口；目录权限为仅本人可读写。
+- Windows：数据库只监听 `127.0.0.1` 上的随机端口，用随机密码登录。密码与数据所在的目录只允许当前用户与系统账号访问，
+  每次启动都重新设置，因为从备份恢复的目录会沿用上级目录的权限。
 - 以 root 运行时，数据库由 `nobody` 启动，数据放在 `/var/lib/harnessix`。
 - 模型密钥不写入数据库，任务执行时才从内存读取。
 
@@ -123,10 +125,10 @@ sequenceDiagram
 |---|---|
 | 执行、审批、取消、分叉、恢复 | [`tests/host/test_turns.py`](../../tests/host/test_turns.py) |
 | 保留期限 | [`tests/host/test_retention.py`](../../tests/host/test_retention.py) |
-| 数据库的启动、停止与守护 | [`tests/host/test_embedded_postgres.py`](../../tests/host/test_embedded_postgres.py) |
+| 数据库的启动、停止与守护 | [`tests/host/test_embedded_postgres.py`](../../tests/host/test_embedded_postgres.py)、[`tests/host/test_windows_postgres.py`](../../tests/host/test_windows_postgres.py) |
 | 执行配置到工作环境的转换 | [`tests/host/test_workplace.py`](../../tests/host/test_workplace.py) |
 | 观测与密钥遮盖 | [`tests/host/test_telemetry.py`](../../tests/host/test_telemetry.py) |
-| 多步、多轮、多会话与强行结束 | `python -m scripts.host_benchmark` |
+| 启动、多步、多轮、多会话与强行结束 | `python -m scripts.host_benchmark` |
 
 ## 源码阅读顺序
 
@@ -134,10 +136,11 @@ sequenceDiagram
 2. [`store.py`](../../src/harnessix/host/store.py) 与 [`schema.sql`](../../src/harnessix/host/schema.sql)。
 3. [`timeline.py`](../../src/harnessix/host/timeline.py)：任务事件怎样变成公开协议。
 4. [`workplace.py`](../../src/harnessix/host/workplace.py)：执行配置怎样决定 Agent 能做什么。
-5. [`postgres.py`](../../src/harnessix/host/postgres.py)、[`retention.py`](../../src/harnessix/host/retention.py)。
+5. [`postgres.py`](../../src/harnessix/host/postgres.py)：选择当前系统的实现，即 [`posix_postgres.py`](../../src/harnessix/host/posix_postgres.py)
+   或 [`windows_postgres.py`](../../src/harnessix/host/windows_postgres.py)。
+6. [`retention.py`](../../src/harnessix/host/retention.py)。
 
 ## 限制
 
-- Windows 正在适配，完成前不可用。
 - 全部会话在一个进程中执行，多个会话同时执行时受单个处理器核心限制。
 - 旧版的 SQLite 会话不会导入。

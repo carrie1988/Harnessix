@@ -29,7 +29,7 @@ supersedes: []
 
 - 主干代码的 Agent 核心已经换成 dcode，运行底座换成 AgentWeft（[ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)），
   **尚未发布到 PyPI**。已经发布的 `0.10.0b65` 及更早版本使用旧核心，在分支 `maintenance/0.10` 维护。
-- 支持 macOS 与 Linux。Windows 正在适配，完成前不可用；可以在 WSL2 中按 Linux 安装。
+- 支持 macOS 与 Linux，Windows 是预览支持，没有命令沙箱。
 - 没有平台安装器、自动更新器与代码签名。
 
 ## 2. 前置条件

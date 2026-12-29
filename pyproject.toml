@@ -85,8 +85,7 @@ Issues = "https://github.com/carrie1988/Harnessix/issues"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# Wheel 只打包产品源码 `src/harnessix`；`packages/` 下的 `evalkit` 与 `harnessix-evals` 不进入产品 Wheel
-# （ADR 0120、ADR 0196）。
+# Wheel 只打包产品源码 `src/harnessix`；`packages/` 下的 `evalkit` 不进入产品 Wheel（ADR 0120）。
 [tool.hatch.build.targets.wheel]
 packages = ["src/harnessix"]
 
@@ -102,9 +101,9 @@ addopts = "-q"
 asyncio_mode = "auto"
 # 异步 Fixture 默认使用测试函数级的事件循环，不在测试之间共享循环。
 asyncio_default_fixture_loop_scope = "function"
-# evalkit与harnessix-evals不进入产品锁文件与SBOM，测试直接从源码目录导入（ADR 0120、ADR 0196）。
+# evalkit不进入产品锁文件与SBOM，测试直接从源码目录导入（ADR 0120）。
 # 第一项 `.`（仓库根目录）使测试能以 `scripts.<模块名>` 导入 `scripts/` 下的脚本。
-pythonpath = [".", "packages/evalkit/src", "packages/harnessix-evals/src"]
+pythonpath = [".", "packages/evalkit/src"]
 testpaths = ["tests"]
 
 # ruff 格式化与静态检查的公共设置（`make format`、`make lint` 与 CI 的 lint 任务使用）。

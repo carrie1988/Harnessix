@@ -117,6 +117,15 @@ sequenceDiagram
 - 联网工具不能访问内网地址，每次都需要用户批准。
 - 容器中的命令没有网络，镜像、程序与资源上限由用户的配置固定，模型不能更改。
 
+## Windows 上的差别
+
+| 内容 | 处理 |
+|---|---|
+| 命令 | 用 PowerShell 执行，没有沙箱，由用户批准。命令先写入私有目录中的文件，避开 `cmd.exe` 对特殊字符的解释与长度限制；超时或取消时结束它启动的全部进程（`powershell.Script`） |
+| 路径 | dcode 的文件工具不接受以盘符开头的路径。交给 dcode 之前把 `C:\a` 写成 `/C:/a`，读写文件时换回（`tool_paths`） |
+| Skill | 普通用户不能创建符号链接，用目录联接让 dcode 读到用户的 Skill |
+| 提示词 | 说明命令使用 PowerShell 语法，代替 bash 的说明 |
+
 ## 测试与验证
 
 | 行为 | 测试 |
@@ -124,7 +133,9 @@ sequenceDiagram
 | 没做完就停下 | [`tests/coding/test_continuing.py`](../../tests/coding/test_continuing.py) |
 | 模型接口、重试、工具参数修复 | [`tests/coding/test_chat.py`](../../tests/coding/test_chat.py)、[`tests/coding/test_arguments.py`](../../tests/coding/test_arguments.py) |
 | 沙箱攻击用例 | [`tests/coding/test_confinement.py`](../../tests/coding/test_confinement.py) |
-| 容器命令 | [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py) |
+| 容器命令，包括在真实容器中尝试越界 | [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py) |
+| 联网工具拒绝内网地址 | [`tests/coding/test_web.py`](../../tests/coding/test_web.py) |
+| Windows 的命令与路径 | [`tests/coding/test_powershell.py`](../../tests/coding/test_powershell.py)、[`tests/coding/test_tool_paths.py`](../../tests/coding/test_tool_paths.py) |
 | 审批、撤销、插话、恢复的完整流程 | [`tests/host/test_turns.py`](../../tests/host/test_turns.py) |
 | 真实模型 | `benchmarks/engineering`、`benchmarks/multilingual` |
 

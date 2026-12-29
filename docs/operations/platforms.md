@@ -27,7 +27,7 @@ supersedes: []
 | macOS，Apple Silicon | 支持 | 系统自带的 Seatbelt |
 | Linux，glibc 2.34 以上 | 支持 | 需要安装 `bubblewrap` |
 | 已经隔离的 Linux 容器 | 支持 | 由外层容器隔离，需要在执行配置中声明 |
-| Windows | 正在适配，完成前不可用；可以在 WSL2 中按 Linux 使用 | 无 |
+| Windows | 预览，见[第 6 节](#6-windows) | 无，命令由你批准；需要沙箱时在 WSL2 中按 Linux 使用 |
 
 需要 Python 3.14。安装后约占 350 MB，运行时内嵌的数据库约占 130 MB 内存。
 
@@ -56,13 +56,22 @@ glibc 2.34 对应 Ubuntu 22.04、Debian 12、RHEL 9 以及更新的版本。
 执行配置可以指定固定摘要的镜像，让 Agent 在其中执行命令。容器没有网络，每次使用新的容器。镜像需要提前下载，产品不会
 自动下载。
 
-## 6. 源码与测试
+## 6. Windows
+
+- 命令在 PowerShell 中执行，没有沙箱：只读命令和已保存规则的命令自动执行，其余逐条由你批准。批准后的命令拥有你的全部权限。
+- 文件工具仍然只能修改工作区，不能读取凭据。
+- 建议安装 [Git for Windows](https://git-scm.com/download/win)。没有它时 Agent 不能自动得知分支、语言版本等环境信息，其他功能不受影响。
+- 数据库监听 `127.0.0.1` 上的随机端口，用随机密码登录。安全软件询问时，允许它在本机通信。
+- 状态目录必须在 NTFS 磁盘上，访问权限依赖它。
+- 自动测试在 Windows Server（x64）上以管理员运行，其他版本与普通用户没有单独验收。
+
+## 7. 源码与测试
 
 - 沙箱：[`src/harnessix/sandbox/confinement.py`](../../src/harnessix/sandbox/confinement.py)、[`tests/coding/test_confinement.py`](../../tests/coding/test_confinement.py)
-- 数据库：[`src/harnessix/host/postgres.py`](../../src/harnessix/host/postgres.py)、[`tests/host/test_embedded_postgres.py`](../../tests/host/test_embedded_postgres.py)
+- 数据库：[`src/harnessix/host/postgres.py`](../../src/harnessix/host/postgres.py)、[`tests/host/test_embedded_postgres.py`](../../tests/host/test_embedded_postgres.py)、[`tests/host/test_windows_postgres.py`](../../tests/host/test_windows_postgres.py)
 - 容器：[`src/harnessix/coding/containers.py`](../../src/harnessix/coding/containers.py)、[`tests/coding/test_containers.py`](../../tests/coding/test_containers.py)
 
-## 7. 历史
+## 8. 历史
 
 1.0 之前各平台的验收记录见 [验证证据](../validation/README.md) 与
 [范围收敛计划](../changes/m09-to-v1-release-scope-convergence.md)。

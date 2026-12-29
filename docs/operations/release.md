@@ -55,7 +55,7 @@ flowchart LR
 | `supply-chain` | 许可证与 SBOM |
 | `documentation` | 渲染全部 Mermaid 图 |
 
-`windows-trusted-execution` 不计入：Windows 正在适配，完成前不阻挡预览版发布，1.0 之前必须通过。发布工作流不等整轮 CI
+`windows-trusted-execution` 不计入：Windows 是预览支持，不阻挡预览版发布，1.0 之前必须通过。发布工作流不等整轮 CI
 结束，这 7 个任务都成功即可。推送标签本身不触发 CI。
 
 全部任务与冒烟都使用 Python 3.14。

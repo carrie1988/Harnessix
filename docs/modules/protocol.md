@@ -94,7 +94,7 @@ sequenceDiagram
 
 预览（`PublicItemDelta`）不保存，只在生成期间显示，丢失不影响结果。
 
-`skippedMcpTools` 字段为兼容已有客户端保留，现在总是为空。
+`skippedMcpTools` 与工具结果中的 `actionId` 为兼容已有客户端保留，现在总是为空。
 
 ## 失败处理
 
