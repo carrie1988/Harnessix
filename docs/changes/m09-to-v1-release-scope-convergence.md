@@ -193,9 +193,9 @@ R2必要处置仍在正式发行前完成。治理工作复用现有实现，不
 |---|---|---|
 | 产品装配 | [`product_config/server.py`](../../src/harnessix/product_config/server.py)、[配置设计](../modules/product-config.md) | 延期能力不装配；不是只隐藏菜单。 |
 | 平台与配置预检 | [`preflight.py`](../../src/harnessix/product_config/preflight.py)、[平台](../operations/platforms.md) | 能力缺失固定拒绝；错误不能泄漏凭据。 |
-| Session/Artifact与Key | [`session/sqlite.py`](../../src/harnessix/session/sqlite.py)、[`session_key.py`](../../src/harnessix/product_config/session_key.py)、[恢复](../operations/recovery.md) | 原身份、来源认证与当前保护保持；备份原子性单独验证。 |
-| Git与效果 | [Delivery](../modules/delivery.md)、[Trusted Action](../modules/trusted-actions.md) | 本地提交/回滚保留；Agent公网Push不能因延期继续以未验收方式开放。 |
-| 模型/评测 | [Models](../modules/models.md)、[Eval](../modules/evals.md)、[真实Suite手册](../operations/provider-suite-baseline.md) | 线上认证按有限配置；严格任务结果与基础设施完成分开。 |
+| Session/Artifact与Key | [`session/sqlite.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite.py)、[`session_key.py`](../../src/harnessix/product_config/session_key.py)、[恢复](../operations/recovery.md) | 原身份、来源认证与当前保护保持；备份原子性单独验证。 |
+| Git与效果 | [Delivery](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)、[Trusted Action](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) | 本地提交/回滚保留；Agent公网Push不能因延期继续以未验收方式开放。 |
+| 模型/评测 | [Models](../modules/models.md)、[Eval](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)、[真实Suite手册](../operations/provider-suite-baseline.md) | 线上认证按有限配置；严格任务结果与基础设施完成分开。 |
 | 发布输入 | [`pyproject.toml`](../../pyproject.toml)、[`uv.lock`](../../uv.lock)、[制品手册](../operations/installation.md) | 版本与实际依赖集合一致；不从浮动main安装正式产品。 |
 | 扫描与门禁 | [`license_scan.py`](../../scripts/license_scan.py)、[`secret_scan.py`](../../scripts/secret_scan.py)、[CI](../../.github/workflows/ci.yml) | 已有策略保留；边界修改必须评审，不通过关闭失败Job发布。 |
 

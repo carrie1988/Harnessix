@@ -15,10 +15,7 @@ related_adrs:
   - docs/adr/0048-controlled-real-eval-campaign-execution.md
   - docs/adr/0083-built-in-immutable-coding-eval-task-pack.md
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
-related_tests:
-  - tests/evals/test_suite.py
-  - tests/evals/test_task_pack.py
-  - tests/evals/test_suite_execution.py
+related_tests: []
 supersedes: []
 ---
 
@@ -35,7 +32,7 @@ Bug Fix任务，无法回答Feature、Refactor、Test和Review质量，也没有
 同时也可能包含Prompt、代码、路径、Tool参数和输出，不能直接复制进低敏感度发布报告。
 
 证据见[专项源码研究](../research/eval-suite-and-transcript-baseline.md)；当前实现见
-[Evals模块设计](../modules/evals.md)。
+[Evals模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)。
 
 ## 决策驱动因素
 
@@ -116,10 +113,10 @@ Provider正文不进入Suite Report。Windows私有ACL仍由运维目录策略�
 |---|---|---|
 | 源码研究 | [多仓库Eval与Transcript](../research/eval-suite-and-transcript-baseline.md) | 参考证据 |
 | 重大变更设计 | [0.9.2详细设计](../changes/m09-2-eval-suite-and-transcript-baseline.md) | 实施边界 |
-| 现行模块设计 | [Evals模块](../modules/evals.md) | 当前事实源 |
+| 现行模块设计 | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 当前事实源 |
 | Task Pack决策 | [ADR 0083](0083-built-in-immutable-coding-eval-task-pack.md) | 固定来源、物化和检查安全边界 |
 | Runner决策 | [ADR 0084](0084-recoverable-sequential-eval-suite-runner.md) | 顺序、单写者和证据前缀恢复 |
-| 测试 | [`test_suite.py`](../../tests/evals/test_suite.py)、[`test_task_pack.py`](../../tests/evals/test_task_pack.py)、[`test_suite_execution.py`](../../tests/evals/test_suite_execution.py) | Suite合同、Task Pack与Runner证明 |
+| 测试 | [`test_suite.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_suite.py)、[`test_task_pack.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_task_pack.py)、[`test_suite_execution.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_suite_execution.py) | Suite合同、Task Pack与Runner证明 |
 
 ## 被取代关系
 

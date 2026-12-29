@@ -84,7 +84,7 @@ flowchart LR
 | 项目 | 要求 |
 |---|---|
 | 操作系统 | macOS 或 Linux。Windows 为预览支持，见 [2.1](#21-windows-说明) |
-| 包管理器 | [uv](https://docs.astral.sh/uv/)。安装命令里的 `--python 3.12` 会让它自动准备 Python 3.12，不需要单独安装 Python |
+| 包管理器 | [uv](https://docs.astral.sh/uv/)。安装命令里的 `--python 3.14` 会让它自动准备 Python 3.14，不需要单独安装 Python |
 | 沙箱 | macOS 自带 Seatbelt，无需安装；Linux 需要 bubblewrap，见 [3.4](#34-linux准备沙箱) |
 | Git | 推荐安装。工作区在 Git 仓库内时自动启用 Git 工具 |
 | 模型 | 一个模型服务的 API Key（DeepSeek、百炼或其他 OpenAI 兼容接口），或你自己部署的模型端点 |
@@ -126,16 +126,16 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 从 PyPI 安装：
 
 ```bash
-uv tool install --python 3.12 harnessix
+uv tool install --python 3.14 harnessix
 ```
 
-`--python 3.12` 让 uv 为 Harnessix 准备验证最充分的 Python 3.12，而不是沿用你电脑上已有的其他版本。Python 3.15 现在也能直接安装，不需要 C 编译器（3.15 上正则搜索改用 `regex` 引擎，Skill 的 YAML 解析改用 `ruamel.yaml`）；更早的版本在 3.15 上会因依赖 `google-re2` 或 `pyyaml` 没有预编译包而现场编译，Windows 上没有 Microsoft Visual C++ 就安装失败。
+`--python 3.14` 让 uv 为 Harnessix 准备它需要的 Python 3.14，不影响你电脑上已有的其他版本。
 
 一条命令会装好终端界面和模型接口所需的全部依赖，并把 `harnessix` 命令放到 uv 的工具目录（通常是 `~/.local/bin`）。如果提示找不到命令，运行 `uv tool update-shell` 后重新打开终端。
 
-- **国内网络：** 使用镜像，`uv tool install --python 3.12 harnessix --index-url https://mirrors.huaweicloud.com/repository/pypi/simple`。镜像同步新版本可能有数小时延迟，刚发布时可能还装不到最新版。
-- **指定版本：** `uv tool install --python 3.12 harnessix==0.10.0b65`。预览期内所有版本都是预发布版本，不指定时安装最新的预览版。
-- **离线或内网：** 从 GitHub 仓库的 Releases 页面下载 wheel 文件（附有 `SHA256SUMS` 可核对），再运行 `uv tool install --python 3.12 ./harnessix-0.10.0b65-py3-none-any.whl`。依赖仍需从 PyPI 或镜像下载。
+- **国内网络：** 使用镜像，`uv tool install --python 3.14 harnessix --index-url https://mirrors.huaweicloud.com/repository/pypi/simple`。镜像同步新版本可能有数小时延迟，刚发布时可能还装不到最新版。
+- **指定版本：** `uv tool install --python 3.14 harnessix==0.10.0b65`。预览期内所有版本都是预发布版本，不指定时安装最新的预览版。
+- **离线或内网：** 从 GitHub 仓库的 Releases 页面下载 wheel 文件（附有 `SHA256SUMS` 可核对），再运行 `uv tool install --python 3.14 ./harnessix-0.10.0b65-py3-none-any.whl`。依赖仍需从 PyPI 或镜像下载。
 
 **从源码构建（开发者）：**
 
@@ -143,7 +143,7 @@ uv tool install --python 3.12 harnessix
 git clone https://github.com/carrie1988/Harnessix.git
 cd Harnessix
 uv build --wheel
-uv tool install --python 3.12 dist/harnessix-*.whl
+uv tool install --python 3.14 dist/harnessix-*.whl
 ```
 
 ### 3.3 确认安装成功
@@ -572,40 +572,49 @@ Harnessix 不会静默降级：所有命令都改为沙箱外执行，并逐条�
 
 | 工具 | 作用 |
 |---|---|
-| `read_file` | 按行或锚点读取文件片段 |
-| `grep` | 按文本或正则搜索 |
-| `glob`、`list_files` | 按模式查找、列出文件 |
-| `read_artifact` | 分页读取较大的工具输出 |
+| `read_file` | 按行读取文件片段 |
+| `grep` | 搜索文字 |
+| `glob`、`ls` | 按模式查找、列出文件 |
 
 读取限制在工作区内，不读取 `.env` 和 `.env.*` 文件。
 
 ### 9.2 改代码
 
-- **`apply_patch_batch`：** 一次修改一个或多个文件，作为一个事务整体生效。修改前校验文件没有被其他人改过，审批窗口显示完整差异。
-- **`rollback_workspace_patch`：** 撤销本会话中 Agent 自己做过的某次修改。需要重新批准；如果文件之后又被改动，会拒绝撤销，不覆盖后续改动。
+| 工具 | 作用 |
+|---|---|
+| `edit_file` | 替换文件中的一段内容 |
+| `write_file` | 写入整个文件 |
+| `delete` | 删除文件 |
+| `undo_edit` | 撤销 Agent 对一个文件最近的一次修改 |
+
+- 每个文件单独审批，审批窗口显示完整差异。审批期间文件被改过时不会写入，Agent 会重新读取。
+- 修改可以撤销的时间是 7 天。文件之后又被改动时会拒绝撤销，不覆盖后来的内容。
+- 沙箱中的命令也能修改工作区中的文件，这类改动不逐个审批，也不能用 `undo_edit` 撤销，用 `git diff` 检查。
 
 ### 9.3 运行命令
 
 | 工具 | 运行位置 | 审批 |
 |---|---|---|
-| `exec_command.shell` | 沙箱内，使用你的 shell（zsh 或 bash，其他 shell 时使用 `/bin/sh`） | 自动执行 |
-| `host_command.host-shell` | 沙箱外，与你本人权限相同 | 每条都需要批准 |
+| `execute` | 沙箱内，使用你的 shell（zsh 或 bash，其他 shell 时使用 `/bin/sh`） | 自动执行 |
+| `run_on_host` | 沙箱外，与你本人权限相同 | 需要批准，只读命令和已保存规则的命令除外 |
+| `run_in_container` | 执行配置中指定的容器镜像，没有网络 | 每条都需要批准 |
 
-沙箱不可用或在 Windows 上时，只有沙箱外命令。不想让 Harnessix 自动配置命令工具时，设置 `HARNESSIX_ZERO_CONFIG_ACTIONS=0`。
+沙箱不可用时，只有沙箱外命令。不想让 Harnessix 自动配置命令工具时，设置 `HARNESSIX_ZERO_CONFIG_ACTIONS=0`。
 
 ### 9.4 Git
 
-- 工作区在 Git 仓库内时，自动启用 `git_status`、`git_diff` 和 `git_review`（状态加差异），无需额外配置。git 不在 `PATH` 上时，用 `--git-executable` 指定。
+- Agent 在沙箱中用 `git status`、`git diff` 等命令查看状态和差异。git 不在 `PATH` 上时，用 `--git-executable` 指定。
 - **提交：** 只在你明确要求时（如“提交这些改动”）进行。Agent 先检查改动，再通过需要你批准的沙箱外命令执行 `git add` 和 `git commit`。
 - **推送：** Agent 不会推送，请自己执行 `git push`。
 
-### 9.5 任务计划
+### 9.5 任务计划与子代理
 
-较复杂的任务中，Agent 会用 `update_plan` 维护分步计划，并在对话记录中显示进展。
+- 较复杂的任务中，Agent 会用 `write_todos` 维护分步计划，并在对话记录中显示进展。
+- Agent 可以把独立的子任务交给子代理，例如在大仓库中查找资料。子代理受同样的审批约束，用量计入本轮。
 
 ### 9.6 项目指令：AGENTS.md
 
-在仓库中放置 `AGENTS.md`（或优先级更高的 `AGENTS.override.md`），写明项目约定，例如测试命令、代码风格、禁止修改的目录。Agent 每次任务开始时读取，合计最多 64 KiB。这些内容会发送给模型服务商。
+在仓库中放置 `AGENTS.md`（或优先级更高的 `AGENTS.override.md`），写明项目约定，例如测试命令、代码风格、禁止修改的目录。Agent 每次任务开始时读取。这些内容会发送给模型服务商。
 
 ### 9.7 上下文与长任务
 
@@ -632,7 +641,7 @@ version: 1.0.0
 具体要求写在这里。需要时可以让 Agent 读取 references/banner.md。
 ```
 
-用 `harnessix skills list [仓库]` 查看哪些 Skill 可用、哪些未被采用及原因。Skill 只是文本，不会自动运行其中提到的脚本，也不改变任何权限。修改后需重启会话才生效。完整说明见[使用 Skills](skills.md)。
+用 `harnessix skills list [仓库]` 查看哪些 Skill 可用、哪些未被采用及原因。Skill 只是文本，不会自动运行其中提到的脚本，也不改变任何权限。新增 Skill 或修改名称、说明后，新开会话才生效。同名时仓库里的优先；`.agents/skills` 和 `.claude/skills` 里的 Skill 也会读取。完整说明见[使用 Skills](skills.md)。
 
 ### 9.9 MCP
 
@@ -664,13 +673,20 @@ MCP Server 是为 Agent 提供额外工具的程序，例如操作 GitHub、查�
    harnessix mcp untrust my-server  # 撤销信任
    ```
 
-3. 已信任的 Server 在会话开始时逐个启动、结束时退出。启动期间界面显示“正在启动 N 个 MCP Server（名称）· 已等待 X 秒”，全部启动完才能输入；每个 Server 的启动和读取工具列表各有 120 秒期限。`npx`、`uvx` 第一次运行要先下载包，通常要多等几十秒；网络很慢时仍可能超时，可以先在终端里单独运行一次那条命令。Server 会拿到你终端里的代理设置（`HTTPS_PROXY` 等），终端里能联网的，会话里也能联网。等待期间可以按 `Ctrl+Q` 退出（Server 还没启动完时，退出可能要等十来秒）。有 Server 没有启动时，界面底部会提示（例如“MCP github 没有启动（F1）”），按 `F1` 看原因和处理办法。每次调用其工具都需要批准；`harnessix exec` 不会自动批准 MCP 调用（在终端里运行时在命令行等你批准，在脚本里以退出码 2 结束）。命令、参数或命令文件变化后需要重新信任；`python server.py` 这类写法里脚本文件的内容不在信任范围内。工具很多时，会话开始只给模型一份工具清单，模型要用哪个工具时先加载（对话记录里显示“加载工具 …”），不会让会话一开始就放不进窗口；只信任需要的 Server 仍然最省。
+3. 已信任的 Server 在会话开始时一起启动、结束时退出。启动期间界面显示“正在启动 N 个 MCP Server（名称）· 已等待 X 秒”，全部启动完才能输入；每个 Server 最多等 120 秒。`npx`、`uvx` 第一次运行要先下载包，通常要多等几十秒；网络很慢时仍可能超时，可以先在终端里单独运行一次那条命令。Server 会拿到你终端里的代理设置（`HTTPS_PROXY` 等），终端里能联网的，会话里也能联网。等待期间可以按 `Ctrl+Q` 退出（Server 还没启动完时，退出可能要等十来秒）。有 Server 没有启动时，界面底部会提示（例如“MCP github 没有启动（F1）”），按 `F1` 看原因和处理办法。每次调用其工具都需要批准；`harnessix exec` 不会自动批准 MCP 调用（在终端里运行时在命令行等你批准，在脚本里以退出码 2 结束）。命令、参数或命令文件变化后需要重新信任；`python server.py` 这类写法里脚本文件的内容不在信任范围内。模型要用 MCP 工具时先查找再调用（对话记录里显示“查找 MCP 工具：…”），所以接了工具很多的 Server 也不会占满上下文。
 
 暂不支持仓库内的 MCP 配置和远端（HTTP）MCP。完整说明见[使用 MCP](mcp.md)。
 
-### 9.10 尚未提供的能力
+### 9.10 联网
 
-Hooks、IDE 插件、Web 搜索、子代理、图片输入、自动更新。
+- `fetch_url` 读取网页，不能访问内网地址。
+- `web_search` 搜索网页，需要设置环境变量 `TAVILY_API_KEY`。
+
+每次使用都需要批准。查询的内容会发送给对应的网站或搜索服务。
+
+### 9.11 尚未提供的能力
+
+Hooks、IDE 插件、图片输入、自动更新。
 
 ---
 
@@ -794,19 +810,24 @@ harnessix state backup --state-directory "$STATE" --backup-directory ~/harnessix
 harnessix state verify --state-directory "$STATE" --backup-directory ~/harnessix-backups/2026-11-10
 ```
 
-- 备份目录的上级目录必须已存在，备份不会覆盖已有目录，也不能放在工作区里。
+- 备份目录的上级目录必须已存在，备份不会覆盖已有目录。放在工作区里时会自动加入 `.gitignore`，建议放在工作区之外。
 - 输出的 `backup_id` 请记下，恢复时需要。
-- 备份包含会话内容和本机密钥，属于私有数据，不要提交到 Git 或发给他人。
+- 备份包含会话内容，属于私有数据，不要提交到 Git 或发给他人。
 
 恢复（会把当前状态整体移到旁边保留，不会删除）：
 
 ```bash
 harnessix state restore --state-directory "$STATE" --backup-directory <备份目录> \
   --restore-id <自己生成并保存的 UUID> --confirm-backup <backup_id>
+```
+
+恢复中途断电时，Harnessix 会拒绝启动。这时选择继续（`complete`）或退回原来的状态（`rollback`）：
+
+```bash
 harnessix state recover --state-directory "$STATE" --confirm-restore <同一个 UUID> --mode complete
 ```
 
-想撤销一次未完成的恢复时，把第二条命令的 `--mode` 改为 `rollback`。恢复只涉及会话状态，不会改动工作区里的代码。详见[故障恢复](recovery.md)。
+恢复只涉及会话状态，不会改动工作区里的代码。详见[故障恢复](recovery.md)。
 
 ---
 
@@ -822,7 +843,7 @@ harnessix state recover --state-directory "$STATE" --confirm-restore <同一个 
    uv tool upgrade harnessix
    ```
 
-   升级沿用安装时选定的 Python。通过 wheel 文件安装的，先运行 `uv tool uninstall harnessix`，再 `uv tool install --python 3.12 <新版本 wheel>`。
+   升级沿用安装时选定的 Python。通过 wheel 文件安装的，先运行 `uv tool uninstall harnessix`，再 `uv tool install --python 3.14 <新版本 wheel>`。
 
 4. 运行 `harnessix code doctor /path/to/repo --probe-model` 确认。
 
@@ -860,7 +881,6 @@ uv tool uninstall harnessix
 | Windows 上第一次在刚克隆的大仓库里搜索代码很慢，或结果标着“没搜完”（`time_limit`） | 见 [17.4 读取时限与 Windows 上的第一次搜索](#174-读取时限与-windows-上的第一次搜索) |
 | 提示找不到 `harnessix` 命令 | 运行 `uv tool update-shell` 后重新打开终端 |
 | 刚发布新版本时 `uv tool upgrade harnessix` 提示没有可升级的版本 | PyPI 索引同步需要几分钟，稍后重试即可 |
-| 安装时报 `Failed to build google-re2`、构建 `pyyaml` 失败或要求安装 Microsoft Visual C++ | 安装的是较早的版本，uv 又选中了 Python 3.15。改用 `uv tool install --python 3.12 harnessix`，或安装最新版本（3.15 上改用 `regex` 与 `ruamel.yaml`，都不需要编译） |
 | 启动时提示“Harnessix 无法启动：缺少模型的 API Key” | 按提示在当前终端执行 `export 变量名=你的Key`（变量名见提示，如 `DASHSCOPE_API_KEY`）后重新运行；新打开的终端标签页不会继承之前手动设置的变量，想长期生效见 [4.1](#42-api-key) |
 | 配置时提示配置目录的权限不是 700，或目录不属于当前用户 | 按提示里给出的命令修正（如 `chmod 700 ~/.harnessix`），并确认目录属于当前用户。通常是先手动创建了目录导致的，应先运行一次 `configure` 再创建 Skills、MCP 等文件；0.10.0b24 及更早的版本里，先运行 `harnessix exec` 再运行 `configure` 也会遇到 |
 | `doctor --probe-model` 失败 | 检查 Key、`--base-url` 和模型名；需要代理时设置 `HTTPS_PROXY=http://…`，只设 SOCKS 代理不会生效 |
@@ -950,7 +970,7 @@ Windows 上第一次读到一个文件，Windows Defender 会先扫描它，约 
 - 沙箱外命令与你本人的权限相同，不提供隔离。
 - MCP Server 以你本人的权限运行，审批只管模型能否调用它的工具，管不住 Server 程序自身的行为。
 - 云模型显示的是费用上限，不是账单。
-- Windows 为预览支持，没有沙箱；暂不支持 Hooks、IDE 集成、Web 搜索、子代理、图片输入和自动更新。
+- Windows 为预览支持，没有沙箱；暂不支持 Hooks、IDE 集成、图片输入和自动更新。
 
 完整的安全边界见[安全说明](../../SECURITY.md)和[威胁模型](../threat-model.md)。
 
@@ -979,7 +999,7 @@ Windows 上第一次读到一个文件，Windows Defender 会先扫描它，约 
 
 ```bash
 # 安装与信息
-uv tool install --python 3.12 harnessix    # 安装
+uv tool install --python 3.14 harnessix    # 安装
 uv tool upgrade harnessix                  # 升级
 harnessix --version                         # 已安装版本（0.10.0b9 起）
 harnessix --help                            # 全部命令

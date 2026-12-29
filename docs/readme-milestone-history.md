@@ -105,10 +105,10 @@ Harnessix Code 自研 Coding Agent 的关键运行语义：
 - Agent Loop 与 Thread/Turn/Item 生命周期；
 - Provider 无关的流式模型事件；
 - Context 构建、Token Budget、裁剪和 Compaction；
-- Coding Tool Runtime、[Process Runtime](modules/processes.md)和 Workspace 边界；
+- Coding Tool Runtime、[Process Runtime](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)和 Workspace 边界；
 - Session 持久化、取消、恢复和双向客户端协议；
 - Session共库的低敏容量、Plan-first离线保留、强制备份和崩溃续跑；
-- Permission、Approval 与 [Trusted Action Runtime](modules/trusted-actions.md)；
+- Permission、Approval 与 [Trusted Action Runtime](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)；
 - Action Runtime双层Owner、持久Operation Deadline、UNKNOWN只对账恢复和跨Store完整性扫描；
 - MCP、项目指令、Skills 和 Hooks；
 - Coding Evals、故障注入和质量回归。
@@ -120,7 +120,7 @@ Harnessix Code复用模型供应商SDK、OpenTelemetry、SQLite、Git、系统�
 ## 当前已完成：0.7可信执行与工程交付
 
 - POSIX/Windows原生Workspace Snapshot、规范路径与跨进程fencing租约；
-- 不可变`ExecutionPlanV2`与精确Approval Checkpoint，绑定Tool、参数、cwd、环境、Workspace、Sandbox、网络和Secret版本；详见[Execution Plan模块设计](modules/execution.md)；
+- 不可变`ExecutionPlanV2`与精确Approval Checkpoint，绑定Tool、参数、cwd、环境、Workspace、Sandbox、网络和Secret版本；详见[Execution Plan模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/execution.md)；
 - Container强隔离、选择性网络、Secret最小注入/流式脱敏，以及POSIX Process Group、Windows suspended Job Object/ConPTY和持久后台监督；
 - 多文件Workspace Transaction、私有CAS、append-only账本、崩溃恢复、新事务Rollback和完整Diff；
 - 受管Git worktree/checkpoint/显式commit，固定Git环境且来源HEAD/index不移动；
@@ -149,7 +149,7 @@ Harnessix Code复用模型供应商SDK、OpenTelemetry、SQLite、Git、系统�
 - `SafeFallbackProvider`只在`transport/rate_limit/provider_internal`零响应暴露失败且审计成功后切换显式候选；任意响应、文本、Tool Call或未来未知事件均关闭Fallback窗口；
 - `harnessix agent-server`按配置装配Provider、固定Workspace跨平台只读Coding Tools、Session绑定Artifact和stdio App Server；Provider构造或配置CAS失败时不开放协议，Windows不广告Git或写入能力。
 
-0.8.4增加官方SDK驱动的MCP Client、不可变Tool目录、调用前Schema漂移检查、强Container stdio目标和可选低风险只读MCP Server；0.8.5增加不可执行Skill内容包、冲突消歧、跨平台安全渐进加载，以及精确授权的持久生命周期Hook；0.8.6完成模型Provider产品配置和内置stdio启动装配。所有准入Tool均由宿主Policy通过统一`ExtensionActionPort`进入Permission、Approval、Sandbox、审计和UNKNOWN恢复。远端MCP HTTP/OAuth、远端Skill安装、任意Shell Hook及公网Git认证仍未开放，分别进入0.9安全供应链和Dogfooding门禁。0.8仍不提供完整TUI、网络Agent Server或三平台安装器。MCP的当前目录、Schema、连接、UNKNOWN与可选Server边界见[MCP模块设计](modules/mcp.md)；Skill的来源、目录、渐进加载、文件安全、访问账本和提示注入边界见[Skill模块设计](modules/skills.md)；Hook的定义授权、匹配、状态、双账本、超时、取消和恢复边界见[Hook模块设计](modules/hooks.md)；其他0.8设计与运行边界见[0.8详细设计](m08-product-runtime-and-extensions.md)、[ADR 0075](adr/0075-provider-profile-secret-and-safe-fallback.md)和[配置参考](operations/configuration.md)。
+0.8.4增加官方SDK驱动的MCP Client、不可变Tool目录、调用前Schema漂移检查、强Container stdio目标和可选低风险只读MCP Server；0.8.5增加不可执行Skill内容包、冲突消歧、跨平台安全渐进加载，以及精确授权的持久生命周期Hook；0.8.6完成模型Provider产品配置和内置stdio启动装配。所有准入Tool均由宿主Policy通过统一`ExtensionActionPort`进入Permission、Approval、Sandbox、审计和UNKNOWN恢复。远端MCP HTTP/OAuth、远端Skill安装、任意Shell Hook及公网Git认证仍未开放，分别进入0.9安全供应链和Dogfooding门禁。0.8仍不提供完整TUI、网络Agent Server或三平台安装器。MCP的当前目录、Schema、连接、UNKNOWN与可选Server边界见[MCP模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md)；Skill的来源、目录、渐进加载、文件安全、访问账本和提示注入边界见[Skill模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md)；Hook的定义授权、匹配、状态、双账本、超时、取消和恢复边界见[Hook模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md)；其他0.8设计与运行边界见[0.8详细设计](m08-product-runtime-and-extensions.md)、[ADR 0075](adr/0075-provider-profile-secret-and-safe-fallback.md)和[配置参考](operations/configuration.md)。
 
 ## 当前已完成：代码可维护性与结构治理（0.9.0）
 
@@ -351,7 +351,7 @@ uv run python -m examples.batch_diff
 uv run pytest tests/artifacts/test_batch_diff*.py
 ```
 
-设计见 [ADR 0037](adr/0037-batch-diff-transaction-publication.md)，当时部署见[部署里程碑历史](deployment-milestone-history.md#当前-session-v8--migration9-升级053c3c2)。0.5.3c 范围已交付；Git/测试反馈、真实Coding Eval和受控单文件合入已由后续0.5.4c/0.5.5交付。当时排除了任意Shell字符串入口，非交互命令曾由旧`host.process`链承接；当前进程准入见[Trusted Actions模块设计](modules/trusted-actions.md)，Sandbox实现见[Sandbox模块设计](modules/sandbox.md)。
+设计见 [ADR 0037](adr/0037-batch-diff-transaction-publication.md)，当时部署见[部署里程碑历史](deployment-milestone-history.md#当前-session-v8--migration9-升级053c3c2)。0.5.3c 范围已交付；Git/测试反馈、真实Coding Eval和受控单文件合入已由后续0.5.4c/0.5.5交付。当时排除了任意Shell字符串入口，非交互命令曾由旧`host.process`链承接；当前进程准入见[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)，Sandbox实现见[Sandbox模块设计](modules/sandbox.md)。
 
 ## 当前已实现：受信宿主进程运行层（0.5.4a）
 
@@ -364,15 +364,15 @@ uv run python -m examples.host_process
 uv run pytest tests/processes
 ```
 
-**边界**：这是受信宿主基础API，不是模型Shell工具或OS Sandbox。脱组后代、宿主硬崩溃和不可中断内核等待属于当时记录的缺口，不代表当前进程监督的全部状态。后续0.5.4b1/b2曾接入旧Action Plane，现已退役；当前进程监督与恢复见[Process Runtime模块设计](modules/processes.md)。0.5.4c当时已接入固定Git读取和测试Profile。历史设计见[ADR 0038](adr/0038-host-process-lifecycle.md)。
+**边界**：这是受信宿主基础API，不是模型Shell工具或OS Sandbox。脱组后代、宿主硬崩溃和不可中断内核等待属于当时记录的缺口，不代表当前进程监督的全部状态。后续0.5.4b1/b2曾接入旧Action Plane，现已退役；当前进程监督与恢复见[Process Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)。0.5.4c当时已接入固定Git读取和测试Profile。历史设计见[ADR 0038](adr/0038-host-process-lifecycle.md)。
 
 ### 持久命令准入（0.5.4b1历史实现，已于0.9.1f3删除）
 
-> 以下b1～b2c3仅记录删除前的迁移与验证事实，不描述当前可调用入口；当前进程与审批链见[Trusted Actions模块设计](modules/trusted-actions.md)。
+> 以下b1～b2c3仅记录删除前的迁移与验证事实，不描述当前可调用入口；当前进程与审批链见[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)。
 
 删除前，宿主曾通过`process_action_tool(factory)`将固定进程绑定显式注册到旧Action Plane。命令先持久化，必须提供幂等键并通过Policy/Approval，再进入租约执行；工具版本绑定cwd、程序身份、环境和资源预算。确定结果保存ProcessResult和Effect Receipt，证据不足则UNKNOWN。Task/宿主退出后不自动重放，也不根据历史PID杀进程。该入口在当前版本中不可调用。
 
-删除前，该入口不在默认Bootstrap或模型工具清单中；命令argv会进入持久Journal，当时不支持SecretRef解析，不应承载凭据。Agent Session单一审批绑定和Process Artifact曾通过b2b/b2c2实现；旧Action Plane版`run_tests`桥接器已删除，同名受控工具现由Eval Trusted Action提供。历史设计见[ADR 0039](adr/0039-process-action-plane-admission.md)，当前进程执行见[Trusted Actions模块设计](modules/trusted-actions.md)和[Process Runtime模块设计](modules/processes.md)。
+删除前，该入口不在默认Bootstrap或模型工具清单中；命令argv会进入持久Journal，当时不支持SecretRef解析，不应承载凭据。Agent Session单一审批绑定和Process Artifact曾通过b2b/b2c2实现；旧Action Plane版`run_tests`桥接器已删除，同名受控工具现由Eval Trusted Action提供。历史设计见[ADR 0039](adr/0039-process-action-plane-admission.md)，当前进程执行见[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)和[Process Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)。
 
 Agent接入的单一审批权威、跨库恢复Saga、WAITING_ACTION和Process Artifact边界已在 [ADR 0040](adr/0040-agent-process-action-saga.md) 冻结。b2b1新增`AgentProcessCallPlan`并确定性绑定调用与Action身份；b2b2新增Agent Event/Thread v9、Session migration10、`ProcessApprovalRequestContent`、`ProcessActionStateContent`及`ToolResult.process`。Session决定只能从已核对的ActionSnapshot投影，Action Journal仍是唯一执行许可；READY/LEASED/RUNNING/RECONCILING保持持久WAITING_ACTION，只有终止观察可恢复工具循环。私有计划、批准与Action证据不会进入模型历史。
 
@@ -385,7 +385,7 @@ b2c3 补齐完整恢复与取消：Runtime可从“ToolCall已提交但Session�
 删除前实现、测试和Schema可从0.9.1f3前Git Revision读取。当前版本只保证旧Session事件和Process Artifact可读，
 `reply_approval`或`resume_turn`会以`legacy_process_state_archived`失败关闭且不修改历史事实。
 
-历史默认Agent未暴露旧`host.process`，当时的桥接器拒绝`auto_execute=True`，审批答复不会直接运行命令或无限轮询。当前版本不再提供该桥接器；现行进程准入、取消与恢复边界见[Trusted Actions模块设计](modules/trusted-actions.md)和[Process Runtime模块设计](modules/processes.md)。
+历史默认Agent未暴露旧`host.process`，当时的桥接器拒绝`auto_execute=True`，审批答复不会直接运行命令或无限轮询。当前版本不再提供该桥接器；现行进程准入、取消与恢复边界见[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)和[Process Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)。
 
 ## 当前已实现：Git与受控测试反馈（0.5.4c）
 
@@ -531,7 +531,7 @@ Campaign合计294662输入、4803输出Token，完整已知估算费用¥1.25549
 - 并发执行结果按Provider顺序持久化；任一异常立即取消并排空兄弟任务，Turn取消和Runtime关闭不遗留后台读取；
 - `CodingToolRuntime`再以有界信号量限制文件、搜索、Git和Artifact读取，避免外部调用形成无界线程/FD占用；
 - Patch、Process、Artifact、Test、Git和Workspace稳定错误统一归为`tool`类别，更具体的中断、审批、冲突和存储分类保持不变；
-- 0.5.6阶段的非交互命令曾由结构化`host.process`经持久审批与旧Worker执行；该旧入口已于0.9.1f3删除。当前受控进程能力须显式装配并通过能力证明，再经[Trusted Actions模块设计](modules/trusted-actions.md)描述的统一路由准入；不新增任意Shell字符串入口。
+- 0.5.6阶段的非交互命令曾由结构化`host.process`经持久审批与旧Worker执行；该旧入口已于0.9.1f3删除。当前受控进程能力须显式装配并通过能力证明，再经[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)描述的统一路由准入；不新增任意Shell字符串入口。
 
 完整源码依据、失败语义、兼容和边界见[专项研究](research/tool-scheduling-and-errors.md)与[ADR 0053](adr/0053-tool-concurrency-and-error-taxonomy.md)。本次并发是单Runtime进程边界，不是跨进程Workspace锁或OS Sandbox。
 

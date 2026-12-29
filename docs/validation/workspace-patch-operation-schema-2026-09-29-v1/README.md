@@ -8,11 +8,7 @@ modules: [delivery, models, trusted_actions, product_config]
 related_adrs:
   - docs/adr/0080-capability-proven-product-action-composition.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
-related_tests:
-  - tests/delivery/test_patch_input_schema.py
-  - tests/delivery/test_trusted_action_patch.py
-  - tests/trusted_actions/test_router.py
-  - tests/product_config/test_action_catalog.py
+related_tests: []
 supersedes: []
 ---
 
@@ -30,7 +26,7 @@ supersedes: []
 本专项模型请求0、费用0、真实质量Trial计数0，原0/20和缺mode线上失败均保持。
 
 [完整设计](../../changes/m09-r3-workspace-patch-operation-schema.md)及
-[现行Delivery模块](../../modules/delivery.md)给出领域接口、重点字段、持久化、伪代码和源码映射。
+[现行Delivery模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)给出领域接口、重点字段、持久化、伪代码和源码映射。
 [verification.json](verification.json)、[Review Packet](review-packet.json)及[manifest.json](manifest.json)
 分别记录可重算结果、判定边界和原字节集合。
 

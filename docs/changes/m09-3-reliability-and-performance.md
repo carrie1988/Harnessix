@@ -19,16 +19,7 @@ related_adrs:
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
   - docs/adr/0092-reproducible-local-soak-and-release-thresholds.md
-related_tests:
-  - tests/app_server/test_server_sdk.py
-  - tests/agent/test_session_contract.py
-  - tests/protocol/test_requests.py
-  - tests/artifacts/test_runtime.py
-  - tests/trusted_actions/test_router.py
-  - tests/processes/test_supervision_store.py
-  - tests/agent/test_store_maintenance.py
-  - tests/product_config/test_action_recovery.py
-  - tests/product_config/test_server_and_cli.py
+related_tests: []
 supersedes: []
 ---
 
@@ -491,13 +482,13 @@ Owner失效、Plan单边提交、Artifact引用窗口和有界Reconcile；本地
 
 | 主题 | 源码 | 测试 | 当前事实源 |
 |---|---|---|---|
-| stdio I/O泵 | [`app_server/stdio.py`](../../src/harnessix/app_server/stdio.py) | [`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py) | [App Server模块](../modules/app-server.md) |
+| stdio I/O泵 | [`app_server/stdio.py`](../../src/harnessix/app_server/stdio.py) | [`test_server_sdk.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/app_server/test_server_sdk.py) | [App Server模块](../modules/app-server.md) |
 | SDK子进程 | [`sdk/subprocess.py`](../../src/harnessix/sdk/subprocess.py) | 同上 | [SDK模块](../modules/sdk.md) |
 | Agent Client | [`sdk/agent_client.py`](../../src/harnessix/sdk/agent_client.py) | App Server/Product UI测试 | [SDK模块](../modules/sdk.md) |
-| 共库容量与维护 | [`session/maintenance.py`](../../src/harnessix/session/maintenance.py)、[`session/capacity.py`](../../src/harnessix/session/capacity.py) | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | [0.9.3b详细设计](m09-3b-persistent-capacity-and-retention.md)、[Session模块](../modules/session.md) |
-| Protocol历史 | [`protocol/requests.py`](../../src/harnessix/protocol/requests.py)、[`session/maintenance_planning.py`](../../src/harnessix/session/maintenance_planning.py) | [`test_requests.py`](../../tests/protocol/test_requests.py)、[`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | [Protocol模块](../modules/protocol.md) |
-| Artifact容量 | [`artifacts/sqlite.py`](../../src/harnessix/artifacts/sqlite.py)、[`artifacts/persistence.py`](../../src/harnessix/artifacts/persistence.py) | [`tests/artifacts`](../../tests/artifacts/)、[`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | [Artifacts模块](../modules/artifacts.md) |
-| Action Owner与Operation恢复 | [`trusted_actions/ownership_store.py`](../../src/harnessix/trusted_actions/ownership_store.py)、[`trusted_actions/operation_router.py`](../../src/harnessix/trusted_actions/operation_router.py)、[`trusted_actions/operation_store.py`](../../src/harnessix/trusted_actions/operation_store.py) | [`test_router.py`](../../tests/trusted_actions/test_router.py)、[`test_agent_gateway.py`](../../tests/trusted_actions/test_agent_gateway.py) | [0.9.3c详细设计](m09-3c-action-runtime-fencing-and-recovery.md)、[Trusted Actions模块](../modules/trusted-actions.md) |
+| 共库容量与维护 | [`session/maintenance.py`](../../src/harnessix/session/maintenance.py)、[`session/capacity.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/capacity.py) | [`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | [0.9.3b详细设计](m09-3b-persistent-capacity-and-retention.md)、[Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md) |
+| Protocol历史 | [`protocol/requests.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/protocol/requests.py)、[`session/maintenance_planning.py`](../../src/harnessix/session/maintenance_planning.py) | [`test_requests.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/protocol/test_requests.py)、[`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | [Protocol模块](../modules/protocol.md) |
+| Artifact容量 | [`artifacts/sqlite.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/sqlite.py)、[`artifacts/persistence.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/persistence.py) | [`tests/artifacts`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/artifacts)、[`test_store_maintenance.py`](../../tests/agent/test_store_maintenance.py) | [Artifacts模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md) |
+| Action Owner与Operation恢复 | [`trusted_actions/ownership_store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/ownership_store.py)、[`trusted_actions/operation_router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/operation_router.py)、[`trusted_actions/operation_store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/operation_store.py) | [`test_router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_router.py)、[`test_agent_gateway.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_agent_gateway.py) | [0.9.3c详细设计](m09-3c-action-runtime-fencing-and-recovery.md)、[Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) |
 | 产品跨Store扫描 | [`product_config/action_owner.py`](../../src/harnessix/product_config/action_owner.py)、[`product_config/action_recovery.py`](../../src/harnessix/product_config/action_recovery.py) | [`test_action_recovery.py`](../../tests/product_config/test_action_recovery.py)、[`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | [0.9.3c详细设计](m09-3c-action-runtime-fencing-and-recovery.md)、[Product Config模块](../modules/product-config.md) |
 
 ## 16. 当前完成清单

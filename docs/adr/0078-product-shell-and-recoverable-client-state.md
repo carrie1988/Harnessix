@@ -19,14 +19,12 @@ related_adrs:
   - docs/adr/0072-durable-interaction-and-pull-live-stream.md
 related_tests:
   - tests/app_server/test_agent_cli.py
-  - tests/app_server/test_server_sdk.py
   - tests/product_ui/test_controller.py
   - tests/product_ui/test_app.py
   - tests/product_ui/test_interactions.py
   - tests/product_ui/test_app_interactions.py
   - tests/product_ui/test_stdio_product.py
   - tests/product_ui/test_cli.py
-  - tests/product_config/test_server_and_cli.py
 supersedes: []
 ---
 
@@ -222,5 +220,5 @@ SDK严格边界已由CI关闭。0.9.1b已实现：
 
 0.9.1c实现提交`684a17e`与测试同步提交`84ffd59`已由[CI 34727612571](https://github.com/carrie1988/Harnessix/actions/runs/34727612571)完成全矩阵验收并正式关闭；0.9.1d/e的现行能力仍以
 [SDK模块](../modules/sdk.md)、[App Server模块](../modules/app-server.md)、
-[Product Config模块](../modules/product-config.md)、[Tools模块](../modules/tools.md)和
+[Product Config模块](../modules/product-config.md)、[Tools模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)和
 [总体架构](../architecture.md)为准。

@@ -346,7 +346,7 @@ stdio Client的启动、目录发现、调用和关闭阶段均设置了局部�
 ## 8. 0.8.5 Skills与Hooks详细设计
 
 本节记录0.8.5交付增量。Skill与Hook当前实现的完整合同、源码、失败语义、测试证据和生产差距分别以
-[Skill模块设计](modules/skills.md)和[Hook模块设计](modules/hooks.md)为现行事实源。
+[Skill模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md)和[Hook模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md)为现行事实源。
 
 ### 8.1 模块与执行边界
 
@@ -443,7 +443,7 @@ Action；Action Audit据此结算为`failed(executor_cancelled)`，Hook分别持
 Hook与底层Action使用不同SQLite账本且没有共同事务。Router先把处理器Action结算为`succeeded`，Hook随后才做
 Secret Guard和输出Schema；若输出被拒绝，Action仍为`succeeded`而Hook为`failed(hook_output_invalid)`。此外，
 Runtime当前没有核对Definition来源与Port实际来源一致，恢复也没有Owner Lease或Action状态对账。这些差距和完整
-崩溃窗口以[Hook模块设计](modules/hooks.md)为准。
+崩溃窗口以[Hook模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md)为准。
 
 ### 8.7 跨平台读取实现
 

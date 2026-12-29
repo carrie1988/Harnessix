@@ -7,11 +7,7 @@ owners: [core]
 modules: [agent, session, evals]
 related_adrs:
   - docs/adr/0107-authenticated-eval-host-and-history-read.md
-related_tests:
-  - tests/session/test_authenticated_history.py
-  - tests/evals/test_task_pack_publication.py
-  - tests/evals/test_task_pack_evidence_stop.py
-  - tests/artifacts/test_batch_diff.py
+related_tests: []
 supersedes: []
 ---
 
@@ -30,8 +26,8 @@ supersedes: []
 - [架构决策ADR0107](../../adr/0107-authenticated-eval-host-and-history-read.md)：原权威、依赖及取消兼容边界。
 - [Session总体与详细设计](../../changes/m09-r4-authenticated-thread-history.md)：同事务MAC、原完整前缀、字段、伪代码、资源结算及四图。
 - [Eval总体与详细设计](../../changes/m09-r3-eval-publication-wiring.md)：同源Scope、原Key、完整恢复、120秒只读阶段、类/接口及四图。
-- [当前Session模块](../../modules/session.md)、[Eval模块](../../modules/evals.md)和[Agent错误模块](../../modules/agent.md)。
-- [正式Reader](../../../src/harnessix/session/sqlite_history.py)、[原Session门面](../../../src/harnessix/session/sqlite.py)、
+- [当前Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)、[Eval模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)和[Agent错误模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)。
+- [正式Reader](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite_history.py)、[原Session门面](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite.py)、
   [认证宿主](../../../src/harnessix/evals/task_pack_publication.py)、[Trial编排](../../../src/harnessix/evals/task_pack_trial.py)和
   [Case前缀](../../../src/harnessix/evals/task_pack_execution.py)。
 

@@ -22,10 +22,6 @@ related_adrs:
 related_tests:
   - tests/protocol
   - tests/app_server
-  - tests/app_server/test_server_sdk.py
-  - tests/mcp
-  - tests/skills
-  - tests/hooks
   - tests/product_config
 supersedes: []
 ---
@@ -74,12 +70,12 @@ flowchart LR
 | App Server | [App Server模块](modules/app-server.md) | [`src/harnessix/app_server`](../src/harnessix/app_server/) | stdio连接、分派、应用服务、后台Turn和关闭 |
 | Python SDK | [SDK模块](modules/sdk.md) | [`src/harnessix/sdk`](../src/harnessix/sdk/) | 进程内/子进程传输、响应归并、取消与重连 |
 | 薄CLI | [App Server模块](modules/app-server.md)、[SDK模块](modules/sdk.md) | [`src/harnessix/agent_cli.py`](../src/harnessix/agent_cli.py) | 创建、运行、跟随、恢复、重试、交互和取消 |
-| MCP | [MCP模块](modules/mcp.md) | [`src/harnessix/mcp`](../src/harnessix/mcp/) | Target、连接、目录、Schema、调用、UNKNOWN和Server |
-| Skills | [Skills模块](modules/skills.md) | [`src/harnessix/skills`](../src/harnessix/skills/) | 来源、Catalog、渐进加载、资源安全和Action Gateway |
-| Hooks | [Hooks模块](modules/hooks.md) | [`src/harnessix/hooks`](../src/harnessix/hooks/) | Definition、Grant、Matcher、Run、Action和恢复 |
+| MCP | [MCP模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md) | [`src/harnessix/mcp`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/mcp) | Target、连接、目录、Schema、调用、UNKNOWN和Server |
+| Skills | [Skills模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md) | [`src/harnessix/skills`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/skills) | 来源、Catalog、渐进加载、资源安全和Action Gateway |
+| Hooks | [Hooks模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md) | [`src/harnessix/hooks`](../src/harnessix/hooks/) | Definition、Grant、Matcher、Run、Action和恢复 |
 | Provider配置 | [Product Config模块](modules/product-config.md)、[配置参考](operations/configuration.md) | [`src/harnessix/product_config`](../src/harnessix/product_config/) | 严格JSON、Secret、Profile、诊断、Fallback、Migration和启动 |
-| Agent生命周期 | [Agent模块](modules/agent.md) | [`src/harnessix/agent`](../src/harnessix/agent/) | 持久提问、审批、Steering、取消、Retry和恢复 |
-| 扩展执行权限 | [Trusted Actions模块](modules/trusted-actions.md) | [`src/harnessix/trusted_actions`](../src/harnessix/trusted_actions/) | 扩展统一Plan/Execute/Reconcile边界 |
+| Agent生命周期 | [Agent模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md) | [`src/harnessix/agent`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent) | 持久提问、审批、Steering、取消、Retry和恢复 |
+| 扩展执行权限 | [Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) | [`src/harnessix/trusted_actions`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions) | 扩展统一Plan/Execute/Reconcile边界 |
 
 ## 5. 协议与产品主链
 
@@ -163,11 +159,11 @@ sequenceDiagram
 |---|---|---|
 | 重复命令/重连 | `clientInstanceId + requestId`返回同一结果，冲突载荷拒绝 | [Protocol](modules/protocol.md) |
 | stdio断连 | 不等于取消；后台Turn继续，客户端恢复读取 | [App Server](modules/app-server.md)、[SDK](modules/sdk.md) |
-| 提问/审批重启 | 请求与答复持久化，原身份和Deadline继续生效 | [Agent](modules/agent.md) |
+| 提问/审批重启 | 请求与答复持久化，原身份和Deadline继续生效 | [Agent](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md) |
 | Live Delta丢失 | 报告`liveGap`并读取完整Item | [Protocol](modules/protocol.md) |
-| MCP响应丢失 | After-send进入`UNKNOWN`，由Target专用Reconcile处理 | [MCP](modules/mcp.md) |
-| Skill资源漂移 | 摘要或对象不符即拒绝，不发送变化后的正文 | [Skills](modules/skills.md) |
-| Hook中断 | Blocking/Advisory按事件类型收敛，外部效果不盲目重放 | [Hooks](modules/hooks.md) |
+| MCP响应丢失 | After-send进入`UNKNOWN`，由Target专用Reconcile处理 | [MCP](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md) |
+| Skill资源漂移 | 摘要或对象不符即拒绝，不发送变化后的正文 | [Skills](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md) |
+| Hook中断 | Blocking/Advisory按事件类型收敛，外部效果不盲目重放 | [Hooks](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md) |
 | 配置激活冲突 | 新组件逆序关闭，不开放stdio，不覆盖活动指针 | [Product Config](modules/product-config.md) |
 
 系统级恢复手册见[故障恢复](operations/recovery.md)。
@@ -176,7 +172,7 @@ sequenceDiagram
 
 - [测试里程碑历史第73～78节](testing-and-evals-milestone-history.md#73-081-agent-protocol-v1候选验收2026-09-09)；
 - [`tests/protocol`](../tests/protocol/)、[`tests/app_server`](../tests/app_server/)、[`tests/unit/test_sdk.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/unit/test_sdk.py)；
-- [`tests/mcp`](../tests/mcp/)、[`tests/skills`](../tests/skills/)、[`tests/hooks`](../tests/hooks/)；
+- [`tests/mcp`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/mcp)、[`tests/skills`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/skills)、[`tests/hooks`](../tests/hooks/)；
 - [`tests/product_config`](../tests/product_config/)；
 - 当前跨模块策略见[测试与Eval规范](testing-and-evals.md)。
 

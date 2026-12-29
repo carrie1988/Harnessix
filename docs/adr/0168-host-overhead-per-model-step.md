@@ -10,16 +10,7 @@ related_adrs:
   - docs/adr/0133-parsed-projection-reuse-and-reducer-sharing.md
   - docs/adr/0155-model-view-item-reuse.md
   - docs/adr/0072-durable-interaction-and-pull-live-stream.md
-related_tests:
-  - tests/benchmarks/test_long_history_overhead_bench.py
-  - tests/benchmarks/test_host_step_overhead_bench.py
-  - tests/benchmarks/test_command_path_bench.py
-  - tests/context/test_model_view_memo.py
-  - tests/agent/test_tool_view_turn.py
-  - tests/app_server/test_events_wake.py
-  - tests/session/test_append_signal.py
-  - tests/processes/test_receipt_polling.py
-  - tests/processes/test_owner_standby.py
+related_tests: []
 supersedes: []
 ---
 
@@ -210,10 +201,10 @@ Linux上第121–160步的各阶段与NL2Repo实测在同一量级（`preparing_
 
 | 项 | 做法 | 没有改变的 | 证明 |
 |---|---|---|---|
-| D2 | 一次认证读取只算一次投影SHA-256，同一摘要分别与签名检查点、行内摘要比对（[`projection_identity`](../../src/harnessix/session/projection_identity.py)） | 两处比对、MAC与SQL核对、错误码 | `tests/session/test_read_original_bytes.py`改为钉住“算一次、比两处”，任一处不符仍以原错误失败 |
+| D2 | 一次认证读取只算一次投影SHA-256，同一摘要分别与签名检查点、行内摘要比对（[`projection_identity`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/projection_identity.py)） | 两处比对、MAC与SQL核对、错误码 | `tests/session/test_read_original_bytes.py`改为钉住“算一次、比两处”，任一处不符仍以原错误失败 |
 | D4 | `AgentRuntime._commit`拆成公开输出检查（`_protect_payloads`）与追加（`_append_payloads`）；追加前的期望序号取自投影行记录的序号（`SessionStore.committed_sequence`），没有投影行时改走`get_thread` | 追加事务内仍完整认证、解析并比对投影；损坏的投影仍以原错误码失败、什么也不写 | `tests/session/test_committed_sequence.py`：产品Turn的每次提交都与完整读取的序号比对，并钉住错误一致 |
 | D1 | 追加提交后，存储把Reducer刚得到的Thread记作本次写入字节（按行摘要为键）的解析结果，提交后的第一次读取不再解析（推翻ADR 0133决策1第3条） | 每次读取仍重读行、重算摘要并做全部MAC、摘要与SQL核对，只省去解析 | 运行中抽样：每个缓存的第一次预填及其后每第16次（`PREFILL_CHECK_EVERY`）真的解析写入的字节，按类型、值、键序、浮点符号与时区对象严格比对（`projection_identity.identical`）；不符时不预填、丢弃该项、记录警告并停止预填，之后的读取重新解析。根`conftest`在整个测试集里核对每一次预填，任何不符都使测试失败；`tests/session/test_projection_prefill.py`核对评测形态产品运行的每次提交，并钉住不符时从不交出、回滚的追加从不预填 |
-| D3 | `calling_model`内，成功尝试的完整用量与“尝试完成”在收到时照原样做公开输出检查，但留到与响应终态（`UsageRecorded`）同一事务提交（[`attempt_fact_commits`](../../src/harnessix/agent/attempt_fact_commits.py)）。收到其他Provider事件（正文、思考、下一次尝试、失败）、事件流结束或步骤以错误或取消离开时，先按原顺序把留存的事实提交 | “尝试开始”仍单独、最先提交，在向Provider要下一个事件之前落盘；部分用量、失败或取消的尝试结束仍立即提交；Reducer拒绝合并批次时逐个重做，得到与此前相同的持久结果与错误码 | `tests/agent/test_attempt_fact_commits.py`：六种情形（正文先于用量、OpenAI顺序、失败后重试、用量被Reducer拒绝、留存期间出错、流没有终态结束）分别合并与逐个提交，要求持久事件及其顺序、模型请求与结果都相同 |
+| D3 | `calling_model`内，成功尝试的完整用量与“尝试完成”在收到时照原样做公开输出检查，但留到与响应终态（`UsageRecorded`）同一事务提交（[`attempt_fact_commits`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/attempt_fact_commits.py)）。收到其他Provider事件（正文、思考、下一次尝试、失败）、事件流结束或步骤以错误或取消离开时，先按原顺序把留存的事实提交 | “尝试开始”仍单独、最先提交，在向Provider要下一个事件之前落盘；部分用量、失败或取消的尝试结束仍立即提交；Reducer拒绝合并批次时逐个重做，得到与此前相同的持久结果与错误码 | `tests/agent/test_attempt_fact_commits.py`：六种情形（正文先于用量、OpenAI顺序、失败后重试、用量被Reducer拒绝、留存期间出错、流没有终态结束）分别合并与逐个提交，要求持久事件及其顺序、模型请求与结果都相同 |
 
 **新的崩溃恢复点（D3）。** 成功尝试的完整用量之后崩溃时，用量与“尝试完成”要么一起落盘、要么都没有：此前可能只落下
 用量。一起落盘时这次尝试按已完成恢复；都没有时与“只落下尝试开始”相同，按进行中的尝试结算（ADR 0144）。两处崩溃点
@@ -257,7 +248,7 @@ Linux上第121–160步的各阶段与NL2Repo实测在同一量级（`preparing_
 ### 设计
 
 1. **提前的只是Owner进程。** `PosixProcessSupervisor(standby_owner=True)`每次把Start帧交给Owner之后，在后台线程里
-   为下一条命令启动一个Owner（[`owner_standby.py`](../../src/harnessix/processes/owner_standby.py)的`OwnerStandby`）。
+   为下一条命令启动一个Owner（[`owner_standby.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes/owner_standby.py)的`OwnerStandby`）。
    它以`--runs-directory <状态根>/runs`启动，阻塞在控制管道上；读到以换行结尾的完整Start帧后，按其中的Process ID
    定位运行目录，做与现场启动相同的检查（绝对路径、是目录、不是符号链接、属主为当前用户、组与其他用户无权限），
    然后才创建目标进程。“Lease `prepared`、运行目录、Lease `starting`、Start帧、目标”的顺序不变。
@@ -303,7 +294,7 @@ umask与资源限制，产品不修改这两项。
 Windows保持每条命令现场启动Owner：`WindowsProcessSupervisor`没有这个选项，`windows_owner.py`不变，共用的交接
 函数在Windows上只走现场启动一支。Windows Owner的控制句柄经`handle_list`临时继承，Job Object与ConPTY在Owner内
 建立，控制台事件发给同一控制台上的所有进程；这些在没有Windows机器的条件下无法逐项验证，按“不能证明安全就
-保持原行为”不做。正式验证核对的是这一点没有变化（核对清单见[Process Runtime模块设计](../modules/processes.md)
+保持原行为”不做。正式验证核对的是这一点没有变化（核对清单见[Process Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)
 的D6增量小节）。
 
 ### 测得的效果

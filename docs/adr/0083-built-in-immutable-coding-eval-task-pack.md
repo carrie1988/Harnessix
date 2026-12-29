@@ -13,9 +13,7 @@ related_adrs:
   - docs/adr/0044-coding-eval-contract-and-grader.md
   - docs/adr/0082-multi-repository-eval-suite-and-transcript-evidence.md
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
-related_tests:
-  - tests/evals/test_task_pack.py
-  - tests/integration/test_task_pack_profiles.py
+related_tests: []
 supersedes: []
 ---
 
@@ -128,14 +126,14 @@ Task Pack目录属于发行供应链资源。运维不得手工修改安装目�
 | 类型 | 路径 | 关系 |
 |---|---|---|
 | 详细设计 | [0.9.2详细设计](../changes/m09-2-eval-suite-and-transcript-baseline.md) | 字段、流程和失败语义 |
-| 模块设计 | [Evals模块](../modules/evals.md) | 当前实现事实源 |
+| 模块设计 | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 当前实现事实源 |
 | Manifest | [`taskpacks/v1/manifest.json`](../../src/harnessix/evals/taskpacks/v1/manifest.json) | 内置Pack v1 |
 | 合同 | [`task_pack_contracts.py`](../../src/harnessix/evals/task_pack_contracts.py) | Task、Profile、Oracle与物化合同 |
 | 加载器 | [`task_pack.py`](../../src/harnessix/evals/task_pack.py) | Catalog、资源核验和Profile投影 |
 | 物化器 | [`task_pack_materializer.py`](../../src/harnessix/evals/task_pack_materializer.py) | 安全解包、Git重建和恢复 |
 | Runner决策 | [ADR 0084](0084-recoverable-sequential-eval-suite-runner.md) | Task Pack之上的顺序Suite恢复边界 |
-| 单元测试 | [`test_task_pack.py`](../../tests/evals/test_task_pack.py) | 正反合同与恢复 |
-| 真实验收 | [`test_task_pack_profiles.py`](../../tests/integration/test_task_pack_profiles.py) | 固定镜像产品运行链 |
+| 单元测试 | [`test_task_pack.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_task_pack.py) | 正反合同与恢复 |
+| 真实验收 | [`test_task_pack_profiles.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/integration/test_task_pack_profiles.py) | 固定镜像产品运行链 |
 
 ## 被取代关系
 

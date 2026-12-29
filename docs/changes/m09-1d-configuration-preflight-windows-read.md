@@ -18,18 +18,9 @@ related_adrs:
   - docs/adr/0078-product-shell-and-recoverable-client-state.md
   - docs/adr/0079-preflight-and-native-read-port.md
 related_tests:
-  - tests/product_config/test_runtime.py
   - tests/product_config/test_product_contracts.py
-  - tests/product_config/test_preflight.py
   - tests/product_config/test_wizard.py
-  - tests/product_config/test_server_and_cli.py
   - tests/product_ui/test_cli.py
-  - tests/tools/test_runtime.py
-  - tests/tools/test_files.py
-  - tests/tools/test_search.py
-  - tests/tools/test_windows_read_adapter.py
-  - tests/tools/test_windows_native_runtime.py
-  - tests/workspace/test_snapshot.py
 supersedes: []
 ---
 
@@ -133,9 +124,9 @@ flowchart LR
 | 严格配置与摘要 | [`contracts.py`](../../src/harnessix/product_config/contracts.py)、[`codec.py`](../../src/harnessix/product_config/codec.py) | 直接复用Product Config v2与Canonical bytes |
 | Provider离线诊断 | [`runtime.py`](../../src/harnessix/product_config/runtime.py) `diagnose_configuration` | 作为产品Preflight子报告 |
 | 配置迁移安全写 | [`migration.py`](../../src/harnessix/product_config/migration.py) | 复用锁、原子替换与目录同步思路，不把迁移函数用于新建 |
-| Windows对象安全 | [`windows.py`](../../src/harnessix/workspace/windows.py) `WindowsWorkspaceRoot` | 作为唯一Windows Workspace原生能力 |
-| 跨平台安全读取 | [`snapshot.py`](../../src/harnessix/workspace/snapshot.py) `SecureWorkspaceReader` | 复用Native Root选择与Handle生命周期 |
-| POSIX Tool合同 | [`runtime.py`](../../src/harnessix/tools/runtime.py)、[`files.py`](../../src/harnessix/tools/files.py)、[`search.py`](../../src/harnessix/tools/search.py) | 保持现有实现与公共合同 |
+| Windows对象安全 | [`windows.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/windows.py) `WindowsWorkspaceRoot` | 作为唯一Windows Workspace原生能力 |
+| 跨平台安全读取 | [`snapshot.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot.py) `SecureWorkspaceReader` | 复用Native Root选择与Handle生命周期 |
+| POSIX Tool合同 | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/runtime.py)、[`files.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/files.py)、[`search.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/search.py) | 保持现有实现与公共合同 |
 
 ### 4.3 根因
 
@@ -821,11 +812,11 @@ Write Receipt输出、Client State、Session和Config Store持有。
 
 | 设计元素 | 实际源码与关键符号 | 验证测试 |
 |---|---|---|
-| Handle安全观察 | [`workspace/windows.py`](../../src/harnessix/workspace/windows.py) `WindowsWorkspaceRoot`、`_observe_missing`、`_observe_file`、`_directory_body` | [`tests/workspace/test_snapshot.py`](../../tests/workspace/test_snapshot.py)原生平台专项 |
-| Tool观察端口 | [`tools/windows_read_port.py`](../../src/harnessix/tools/windows_read_port.py) `WindowsReadPort`、`same_observation`、`file_revision` | [`test_windows_read_adapter.py`](../../tests/tools/test_windows_read_adapter.py)Fake Port合同 |
-| List/Read | [`tools/windows_file_read.py`](../../src/harnessix/tools/windows_file_read.py) `list_files`、`read_file` | 分页、Revision、UTF-8、二进制、超时、取消 |
-| Glob/Grep | [`tools/windows_search.py`](../../src/harnessix/tools/windows_search.py) `_collect`、`glob_files`、`grep_files` | 搜索过滤、Capture、统计、双观察 |
-| Runtime门面与选择 | [`tools/windows_read.py`](../../src/harnessix/tools/windows_read.py) `WindowsReadRuntime`；[`tools/runtime.py`](../../src/harnessix/tools/runtime.py) `_build_read_backend` | [`test_windows_native_runtime.py`](../../tests/tools/test_windows_native_runtime.py)真实四工具、长路径、Junction、ADS、保留名、硬链接、Git拒绝和关闭 |
+| Handle安全观察 | [`workspace/windows.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/windows.py) `WindowsWorkspaceRoot`、`_observe_missing`、`_observe_file`、`_directory_body` | [`tests/workspace/test_snapshot.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/workspace/test_snapshot.py)原生平台专项 |
+| Tool观察端口 | [`tools/windows_read_port.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_read_port.py) `WindowsReadPort`、`same_observation`、`file_revision` | [`test_windows_read_adapter.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_windows_read_adapter.py)Fake Port合同 |
+| List/Read | [`tools/windows_file_read.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_file_read.py) `list_files`、`read_file` | 分页、Revision、UTF-8、二进制、超时、取消 |
+| Glob/Grep | [`tools/windows_search.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_search.py) `_collect`、`glob_files`、`grep_files` | 搜索过滤、Capture、统计、双观察 |
+| Runtime门面与选择 | [`tools/windows_read.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_read.py) `WindowsReadRuntime`；[`tools/runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/runtime.py) `_build_read_backend` | [`test_windows_native_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_windows_native_runtime.py)真实四工具、长路径、Junction、ADS、保留名、硬链接、Git拒绝和关闭 |
 
 实现采用四层文件拆分，而非设计初稿中的单一`windows_read.py`大类。该偏差只改变内部可维护性，不改变Tool输入输出、
 预算、错误或Scope合同；可读性门禁已证明没有新增超大文件、超大符号或高复杂度函数。
@@ -885,8 +876,8 @@ Write Receipt输出、Client State、Session和Config Store持有。
 
 - [Product Config模块设计](../modules/product-config.md)；
 - [Product UI模块设计](../modules/product-ui.md)；
-- [Tools模块设计](../modules/tools.md)；
-- [Workspace模块设计](../modules/workspace.md)；
+- [Tools模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)；
+- [Workspace模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md)；
 - [总体架构](../architecture.md)；
 - [路线图](../roadmap.md)；
 - [配置运维](../operations/configuration.md)；

@@ -19,9 +19,6 @@ related_adrs:
   - docs/adr/0064-agpl-and-commercial-dual-licensing.md
 related_tests:
   - tests/trusted_actions
-  - tests/mcp
-  - tests/secrets
-  - tests/sandbox
 supersedes: []
 ---
 
@@ -50,7 +47,7 @@ R1已有[首发控制追踪详设](m09-r1-existing-safety-coverage.md)及[18组�
 
 ## 2. 需求背景
 
-0.9.1～0.9.3证明功能与可靠性，但发布级安全证据仍是点状的：公开错误清洗分散在Gateway输出与通用异常兜底中，缺乏统一合同与逐边界泄漏回归；依赖、许可证、SBOM与Secret扫描没有版本化证据；威胁模型的控制多数只有单元级测试，没有按TM编号的攻击回归套件；远端MCP只留了合同枚举。供应链与安全边界见[威胁模型](../threat-model.md)与[MCP模块设计](../modules/mcp.md)第0.9.4目标行。
+0.9.1～0.9.3证明功能与可靠性，但发布级安全证据仍是点状的：公开错误清洗分散在Gateway输出与通用异常兜底中，缺乏统一合同与逐边界泄漏回归；依赖、许可证、SBOM与Secret扫描没有版本化证据；威胁模型的控制多数只有单元级测试，没有按TM编号的攻击回归套件；远端MCP只留了合同枚举。供应链与安全边界见[威胁模型](../threat-model.md)与[MCP模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md)第0.9.4目标行。
 
 ## 3. 设计目标与非目标
 

@@ -142,16 +142,18 @@ CLI可导入，不证明Provider、数据库、Workspace或Sandbox可用。
 ## 5. 本地Wheel与锁定安装输入
 
 当前预览版文件名为`harnessix-0.10.0b65-py3-none-any.whl`，不是正式商用Release。
-以已评审固定Revision为起点；以下独立验收目录必须尚不存在。`python`指前置条件中的Python 3.12解释器。
+以已评审固定Revision为起点；以下独立验收目录必须尚不存在。`python`指前置条件中的Python 3.14解释器。
 命令复用[规范Wheel工作流](../../.github/workflows/installed-product-acceptance.yml)的锁定依赖、
 精确Wheel哈希及`--no-deps`，不依赖pip重新解析浮动版本。源码外环境不借用开发venv。
+框架AgentWeft从GitHub按提交编号安装：uv不支持为Git来源写哈希，因此单独列在`framework.txt`，由提交编号确定内容。
 
 ```bash
 python -c "from pathlib import Path; Path('../harnessix-wheel-verify').mkdir(mode=0o700)"
-uv export --locked --no-dev --all-extras --no-emit-project --format requirements.txt --output-file ../harnessix-wheel-verify/requirements.txt
+uv export --locked --no-dev --no-emit-project --no-emit-package agentweft --format requirements.txt --output-file ../harnessix-wheel-verify/requirements.txt
+uv export --locked --no-dev --no-emit-project --no-header --no-annotate --format requirements.txt | grep '^agentweft @ git+https://' > ../harnessix-wheel-verify/framework.txt
 uv build --offline --wheel --out-dir ../harnessix-wheel-verify/wheel
 python -c "from pathlib import Path; import hashlib; r=Path('../harnessix-wheel-verify'); w=list((r/'wheel').glob('*.whl')); assert len(w)==1; p=w[0].resolve(); (r/'wheel-requirement.txt').write_text(p.as_uri()+' --hash=sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()+'\n', encoding='utf-8')"
-uv venv --python 3.12 ../harnessix-wheel-verify/venv
+uv venv --python 3.14 ../harnessix-wheel-verify/venv
 ```
 
 macOS/Linux：
@@ -159,6 +161,7 @@ macOS/Linux：
 ```bash
 cd ../harnessix-wheel-verify
 uv pip install --python ./venv/bin/python --require-hashes --no-deps -r requirements.txt
+uv pip install --python ./venv/bin/python --no-deps -r framework.txt
 uv pip install --python ./venv/bin/python --require-hashes --no-deps --offline -r wheel-requirement.txt
 ./venv/bin/python -I -m harnessix --help
 ./venv/bin/python -I -m harnessix code --help
@@ -171,6 +174,7 @@ Windows PowerShell在相同公共构建步骤后执行：
 ```powershell
 Set-Location ../harnessix-wheel-verify
 uv pip install --python ./venv/Scripts/python.exe --require-hashes --no-deps -r requirements.txt
+uv pip install --python ./venv/Scripts/python.exe --no-deps -r framework.txt
 uv pip install --python ./venv/Scripts/python.exe --require-hashes --no-deps --offline -r wheel-requirement.txt
 ./venv/Scripts/python.exe -I -m harnessix --help
 ./venv/Scripts/python.exe -I -m harnessix code --help

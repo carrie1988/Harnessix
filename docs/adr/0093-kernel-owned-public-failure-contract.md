@@ -13,12 +13,7 @@ related_adrs:
   - docs/adr/0069-unified-coding-action-risk-route.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
   - docs/adr/0127-host-stdio-mcp-with-per-server-trust.md
-related_tests:
-  - tests/trusted_actions/test_returned_failure_boundaries.py
-  - tests/trusted_actions/test_failure_policy_sources.py
-  - tests/trusted_actions/test_mcp_error_result_runtime.py
-  - tests/trusted_actions/test_process_failure_projection.py
-  - tests/trusted_actions/test_returned_failure_runtime.py
+related_tests: []
 supersedes: []
 ---
 
@@ -68,9 +63,9 @@ Framework-agnostic约束是不依赖LangGraph等规划框架，不意味着Codin
 数据合同。源码有限策略避免策略配置被模型或扩展修改，也避免未经设计的v1计划指纹漂移。
 
 明确批准两个**只读合同依赖**：trusted_actions→processes与trusted_actions→artifacts。
-[`public_outcomes`](../../src/harnessix/trusted_actions/public_outcomes.py)只导入
-[`PublicProcessOutputSummary / PublicEvalOutputSummary`](../../src/harnessix/processes/public_output.py)
-与[`ArtifactRef`](../../src/harnessix/artifacts/contracts.py)，不导入Supervisor、Owner运行时、SQLite
+[`public_outcomes`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/public_outcomes.py)只导入
+[`PublicProcessOutputSummary / PublicEvalOutputSummary`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes/public_output.py)
+与[`ArtifactRef`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/contracts.py)，不导入Supervisor、Owner运行时、SQLite
 Artifact Store、宿主组合根或产品配置。Process DTO只依赖ReadContract及ProcessStopReason等数据定义。
 这不是把Owner、持久化或副作用搬进Router，也不新增调用入口。结构治理策略仅增加这两个有理由的
 依赖边，不新增超大文件/函数豁免、不扩大复杂度阈值、不批准新的依赖环。
@@ -100,10 +95,10 @@ Wire v1字段及Shape不变，但失败公开内容语义收紧；自定义调�
 | 类型 | 路径 | 证明 |
 |---|---|---|
 | 完整设计与源码研究 | [详细设计](../changes/m09-4a-returned-failure-boundary.md) | 根因、合同、时序、计划身份与恢复语义 |
-| 现行模块 | [Trusted Actions](../modules/trusted-actions.md)、[Processes](../modules/processes.md) | 持久事实与DTO的职责 |
-| Audit与旧数据 | [边界回归](../../tests/trusted_actions/test_returned_failure_boundaries.py) | 新写归一、旧链不改、零重复执行 |
-| Process/Eval及Provider | [正式投影回归](../../tests/trusted_actions/test_process_failure_projection.py) | 有效诊断保留、任意正文拒绝、摘要核对 |
-| 实际五公开面 | [Runtime回归](../../tests/trusted_actions/test_returned_failure_runtime.py) | 实际后续模型历史与Session/Protocol/Audit/OTel |
+| 现行模块 | [Trusted Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)、[Processes](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md) | 持久事实与DTO的职责 |
+| Audit与旧数据 | [边界回归](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_returned_failure_boundaries.py) | 新写归一、旧链不改、零重复执行 |
+| Process/Eval及Provider | [正式投影回归](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_process_failure_projection.py) | 有效诊断保留、任意正文拒绝、摘要核对 |
+| 实际五公开面 | [Runtime回归](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_returned_failure_runtime.py) | 实际后续模型历史与Session/Protocol/Audit/OTel |
 
 ## 被取代关系
 

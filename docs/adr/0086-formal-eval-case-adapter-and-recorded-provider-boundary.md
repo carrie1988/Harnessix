@@ -16,10 +16,7 @@ related_adrs:
   - docs/adr/0083-built-in-immutable-coding-eval-task-pack.md
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
   - docs/adr/0085-versioned-third-party-eval-dataset-and-golden-boundary.md
-related_tests:
-  - tests/evals/test_task_pack_execution.py
-  - tests/evals/test_grader.py
-  - tests/integration/test_task_pack_execution.py
+related_tests: []
 supersedes: []
 ---
 
@@ -139,10 +136,10 @@ Process Owner、Workspace Transaction和Artifact；复用Campaign/Suite合同可
 | 类型 | 路径/链接 | 关系 |
 |---|---|---|
 | 重大变更设计 | [0.9.2d详细设计](../changes/m09-2d-multi-repository-offline-baseline.md) | d1～d3总体设计与实现映射 |
-| 现行模块设计 | [Evals模块](../modules/evals.md) | 当前行为事实源 |
+| 现行模块设计 | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 当前行为事实源 |
 | Trial实现 | [`task_pack_trial.py`](../../src/harnessix/evals/task_pack_trial.py) | Agent、Action、评分与Run恢复 |
 | Case实现 | [`task_pack_execution.py`](../../src/harnessix/evals/task_pack_execution.py) | Campaign前缀、成本和Suite端口 |
-| Container验收 | [`test_task_pack_execution.py`](../../tests/integration/test_task_pack_execution.py) | 两Trial正式纵向链与双崩溃窗口 |
+| Container验收 | [`test_task_pack_execution.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/integration/test_task_pack_execution.py) | 两Trial正式纵向链与双崩溃窗口 |
 
 ## 被取代关系
 

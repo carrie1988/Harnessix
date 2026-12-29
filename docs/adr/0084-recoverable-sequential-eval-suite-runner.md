@@ -11,9 +11,7 @@ related_adrs:
   - docs/adr/0048-controlled-real-eval-campaign-execution.md
   - docs/adr/0082-multi-repository-eval-suite-and-transcript-evidence.md
   - docs/adr/0083-built-in-immutable-coding-eval-task-pack.md
-related_tests:
-  - tests/evals/test_suite_execution.py
-  - tests/evals/test_campaign_execution.py
+related_tests: []
 supersedes: []
 ---
 
@@ -133,11 +131,11 @@ Suite Runner和共用Eval执行文件边界；Campaign只把原有私有目录�
 |---|---|---|
 | 详细设计 | [0.9.2c可恢复Suite Runner](../changes/m09-2c-recoverable-suite-runner.md) | 完整流程、字段、失败矩阵和伪代码 |
 | 总体设计 | [0.9.2 Eval Suite与Transcript](../changes/m09-2-eval-suite-and-transcript-baseline.md) | 上层里程碑边界 |
-| 模块设计 | [Evals模块](../modules/evals.md) | 当前实现事实源 |
+| 模块设计 | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 当前实现事实源 |
 | 执行合同 | [`suite_execution_contracts.py`](../../src/harnessix/evals/suite_execution_contracts.py) | Config、Case Result、State、Run Report |
 | Runner | [`suite_execution.py`](../../src/harnessix/evals/suite_execution.py) | 锁、前缀、停止、恢复和发布 |
 | 原子I/O | [`report.py`](../../src/harnessix/evals/report.py) | Plan、Case Report、State与Suite Report |
-| 测试 | [`test_suite_execution.py`](../../tests/evals/test_suite_execution.py) | 正常、失败、恢复与Schema |
+| 测试 | [`test_suite_execution.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_suite_execution.py) | 正常、失败、恢复与Schema |
 
 ## 被取代关系
 

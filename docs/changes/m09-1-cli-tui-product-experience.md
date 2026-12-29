@@ -27,7 +27,6 @@ related_adrs:
   - docs/adr/0079-preflight-and-native-read-port.md
 related_tests:
   - tests/app_server/test_agent_cli.py
-  - tests/app_server/test_server_sdk.py
   - tests/product_ui/test_state_store.py
   - tests/product_ui/test_projection.py
   - tests/product_ui/test_recoverable_session.py
@@ -40,11 +39,6 @@ related_tests:
   - tests/product_ui/test_app.py
   - tests/product_ui/test_stdio_product.py
   - tests/product_ui/test_cli.py
-  - tests/product_config/test_server_and_cli.py
-  - tests/processes/test_supervision_contracts.py
-  - tests/processes/test_windows_supervisor.py
-  - tests/agent/test_storage_failures.py
-  - tests/tools
 supersedes: []
 ---
 
@@ -80,7 +74,7 @@ Server argv、客户端UUID、Command ID和Thread ID；进程退出后不保存�
 - [`ThinAgentCLI`](../../src/harnessix/agent_cli.py)仅在内存保存Item与交互集合；
 - [`_parser`](../../src/harnessix/agent_cli.py)要求人工传递Server、Client和Request身份；
 - [`AgentClient`](../../src/harnessix/sdk/agent_client.py)没有持久状态Store或连接代际控制器；
-- [SDK模块限制](../modules/sdk.md#41-已知限制风险与后续工作)登记Response、Frame、Result和半握手缺口；
+- [SDK模块限制](../modules/sdk.md#限制)登记Response、Frame、Result和半握手缺口；
 - [App Server模块限制](../modules/app-server.md#31-已知限制风险与后续工作)登记版本错误、出站字节和协商Limit缺口；
 - 0.9.1d实施前的[`run_product_stdio`](../../src/harnessix/product_config/server.py)仅装配POSIX Tool并拒绝Windows；当前实现已由共享Preflight和平台Read Backend取代该门；
 - [总体架构限制](../architecture.md#20-当前限制风险与后续路线)登记完整TUI、统一装配和Windows缺口。
@@ -733,7 +727,7 @@ return memoized_sanitized_close_report()
 | 设计元素 | 当前源码/计划位置 | 关键符号 | 当前测试/计划验证 |
 |---|---|---|---|
 | 薄CLI兼容入口 | [`agent_cli.py`](../../src/harnessix/agent_cli.py) | `ThinAgentCLI`、`follow`、`_answer_pending`和模块级`_event_page_limit` | [`test_agent_cli.py`](../../tests/app_server/test_agent_cli.py)现有5类行为，包含协商事件页上限 |
-| SDK严格边界 | [`response.py`](../../src/harnessix/sdk/response.py)、[`request.py`](../../src/harnessix/sdk/request.py)、[`agent_client.py`](../../src/harnessix/sdk/agent_client.py) | `_decode_response`、`exchange_agent_request`、`SubprocessAgentTransport`、`AgentClient.initialize` | [`test_server_sdk.py`](../../tests/app_server/test_server_sdk.py)攻击/帧上限/半握手测试 |
+| SDK严格边界 | [`response.py`](../../src/harnessix/sdk/response.py)、[`request.py`](../../src/harnessix/sdk/request.py)、[`agent_client.py`](../../src/harnessix/sdk/agent_client.py) | `_decode_response`、`exchange_agent_request`、`SubprocessAgentTransport`、`AgentClient.initialize` | [`test_server_sdk.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/app_server/test_server_sdk.py)攻击/帧上限/半握手测试 |
 | Protocol Envelope/Limit | [`contracts.py`](../../src/harnessix/protocol/contracts.py)、[`server.py`](../../src/harnessix/app_server/server.py) | `validate_server_output`、`InitializeResult`、`AgentProtocolServer` | [`tests/protocol`](../../tests/protocol/)、App Server合同测试 |
 | 客户端状态 | [`contracts.py`](../../src/harnessix/product_ui/contracts.py)、[`state_file.py`](../../src/harnessix/product_ui/state_file.py)、[`state_store.py`](../../src/harnessix/product_ui/state_store.py) | `ClientStateV1`、`ClientStateStore` | [`test_state_store.py`](../../tests/product_ui/test_state_store.py) |
 | 投影Reducer | [`projection.py`](../../src/harnessix/product_ui/projection.py) | `ProductViewState`、`apply_replay_page`、`apply_item_delta` | [`test_projection.py`](../../tests/product_ui/test_projection.py) |
@@ -744,8 +738,8 @@ return memoized_sanitized_close_report()
 | 产品CLI组合根 | [`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py)、[`src/harnessix/cli.py`](../../src/harnessix/cli.py) | `code_main`、`_server_command`、`_delegate_special_command` | [`test_cli.py`](../../tests/product_ui/test_cli.py)分派、精确子进程argv和脱敏失败 |
 | 真实stdio恢复 | [`stdio_server.py`](../../tests/product_ui/stdio_server.py)测试Server、[`session.py`](../../src/harnessix/product_ui/session.py) | Client State + Controller + Subprocess Transport | [`test_stdio_product.py`](../../tests/product_ui/test_stdio_product.py)跨进程冷Replay和Command单调性 |
 | 产品配置/Server | [`product_config/server.py`](../../src/harnessix/product_config/server.py)、[`product_config/cli.py`](../../src/harnessix/product_config/cli.py) | `run_product_stdio`、`agent_server_main` | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
-| Windows Workspace | [`workspace/windows.py`](../../src/harnessix/workspace/windows.py)、[`tools/windows_read.py`](../../src/harnessix/tools/windows_read.py)及拆分实现 | `WindowsWorkspaceRoot`、`WindowsReadRuntime`、`WindowsReadPort`，保留统一Tool合同 | [`test_windows_read_adapter.py`](../../tests/tools/test_windows_read_adapter.py)跨平台合同；[`test_windows_native_runtime.py`](../../tests/tools/test_windows_native_runtime.py)原生对象安全与四工具纵向测试 |
-| 统一Action装配 | [`trusted_actions`](../../src/harnessix/trusted_actions/)、[`delivery`](../../src/harnessix/delivery/)、[`processes`](../../src/harnessix/processes/) | `TrustedActionRouter`及现有Executor/Store端口 | 现有模块测试 + 计划产品端到端场景 |
+| Windows Workspace | [`workspace/windows.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/windows.py)、[`tools/windows_read.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_read.py)及拆分实现 | `WindowsWorkspaceRoot`、`WindowsReadRuntime`、`WindowsReadPort`，保留统一Tool合同 | [`test_windows_read_adapter.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_windows_read_adapter.py)跨平台合同；[`test_windows_native_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_windows_native_runtime.py)原生对象安全与四工具纵向测试 |
+| 统一Action装配 | [`trusted_actions`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions)、[`delivery`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery)、[`processes`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes) | `TrustedActionRouter`及现有Executor/Store端口 | 现有模块测试 + 计划产品端到端场景 |
 
 Windows Workspace行已经由0.9.1d实现并经原生CI 34735529084验收；统一Action行仍是0.9.1e计划路径。Controller、Rendering、
 Textual View、产品CLI和stdio恢复行是0.9.1b以来的当前实现入口。
@@ -800,8 +794,8 @@ Renderer异常、Close软限和Windows对象替换。
    Deadline产生的`TimeoutError`会被错误归因为`storage_unavailable`，掩盖真正失败位置。
 
 第三项不改变Receipt Schema、HMAC或损坏失败语义，只收敛Windows明确可恢复的文件共享冲突。对应实现位于
-[`owner_receipt.py`](../../src/harnessix/processes/owner_receipt.py)，合同回归位于
-[`test_supervision_contracts.py`](../../tests/processes/test_supervision_contracts.py)。
+[`owner_receipt.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes/owner_receipt.py)，合同回归位于
+[`test_supervision_contracts.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/processes/test_supervision_contracts.py)。
 
 ### 16.4 真实场景
 

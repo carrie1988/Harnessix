@@ -27,30 +27,10 @@ related_adrs:
   - docs/adr/0089-bounded-local-transport-lifecycle.md
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
 related_tests:
-  - tests/product_runtime/test_coding_workflow_instructions.py
-  - tests/product_actions/test_product_patch_rollback.py
-  - tests/product_runtime/test_product_rollback_sdk.py
-  - tests/product_state/test_product_state_restore.py
   - tests/governance
   - tests/product_ui
   - tests/product_config/test_action_contracts.py
-  - tests/product_actions/test_action_catalog.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_actions/test_action_runtime.py
-  - tests/evals/test_suite_execution.py
-  - tests/trusted_actions/test_router.py
-  - tests/trusted_actions/test_agent_gateway.py
-  - tests/agent/test_trusted_action_runtime.py
-  - tests/evals/test_suite.py
-  - tests/evals/test_task_pack.py
-  - tests/integration/test_task_pack_profiles.py
-  - tests/evals/test_task_pack_execution.py
-  - tests/evals/test_task_pack_suite.py
-  - tests/evals/test_offline_suite_runner.py
-  - tests/evals/test_suite_evidence.py
-  - tests/integration/test_task_pack_execution.py
-  - tests/app_server/test_server_sdk.py
-  - tests/tools/test_argument_feedback.py
 supersedes: []
 ---
 
@@ -658,9 +638,9 @@ DOC-1是0.9阶段的横向阻断工作流，不重开0.9.0，也不替代0.9.1�
 
 - [x] **DOC-1.0 盘点与规范**：固定133份Markdown、30个顶层生产包和10个根级生产模块的起始基线；建立文档分类、状态、元数据、重大变更流程、图示、源码/测试链接规范、五类模板、追踪矩阵和分阶段待办。本切片不修改生产代码，也不宣称存量资料已经整改完成；
 - [x] **DOC-1.1 导航与系统架构**：建立[文档总入口](README.md)、[当前系统架构](architecture.md)、30个包与10个根级模块的边界，以及[源码阅读路线](guides/source-reading-map.md)；明确默认产品、显式装配库和规划能力，覆盖正常任务、审批、取消、崩溃恢复和事务性交付五条时序；
-- [x] **DOC-1.2 黄金样例**：完成[Agent Runtime模块设计](modules/agent.md)和[Action Plane子系统设计](subsystems/action-plane.md)，覆盖状态、接口、字段、正常/失败/恢复、事务、安全、观测、伪代码及源码测试双向映射；源码反向抽查均超过10个关键符号，测试正向定位均超过5类；
-- [x] **DOC-1.3 Coding Agent主链**：19/19已完成；Wave A～D已补齐Session、Context、Artifact、Model、Tool、Patch、Execution、Process、Action安全链、Workspace、Delivery、[Evals](modules/evals.md)与[Observability](modules/observability.md)现行设计，并登记实现与历史资料之间的真实差异；
-- [x] **DOC-1.4 产品运行时与扩展**：10/10已完成；[Protocol模块设计](modules/protocol.md)、[App Server模块设计](modules/app-server.md)、[SDK模块设计](modules/sdk.md)、[Product Config模块设计](modules/product-config.md)、[API模块设计](modules/api.md)、[Adapter模块设计](modules/adapters.md)、[MCP模块设计](modules/mcp.md)、[Skill模块设计](modules/skills.md)、[Hook模块设计](modules/hooks.md)与[Smoke模块设计](modules/smoke.md)均已建立；
+- [x] **DOC-1.2 黄金样例**：完成[Agent Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)和[Action Plane子系统设计](subsystems/action-plane.md)，覆盖状态、接口、字段、正常/失败/恢复、事务、安全、观测、伪代码及源码测试双向映射；源码反向抽查均超过10个关键符号，测试正向定位均超过5类；
+- [x] **DOC-1.3 Coding Agent主链**：19/19已完成；Wave A～D已补齐Session、Context、Artifact、Model、Tool、Patch、Execution、Process、Action安全链、Workspace、Delivery、[Evals](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)与[Observability](modules/observability.md)现行设计，并登记实现与历史资料之间的真实差异；
+- [x] **DOC-1.4 产品运行时与扩展**：10/10已完成；[Protocol模块设计](modules/protocol.md)、[App Server模块设计](modules/app-server.md)、[SDK模块设计](modules/sdk.md)、[Product Config模块设计](modules/product-config.md)、[API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md)、[Adapter模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/adapters.md)、[MCP模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md)、[Skill模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md)、[Hook模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md)与[Smoke模块设计](modules/smoke.md)均已建立；
 - [x] **DOC-1.5 聚合与历史治理**：已将当前[测试与Eval规范](testing-and-evals.md)、[里程碑测试历史](testing-and-evals-milestone-history.md)、[真实验证证据](validation/README.md)、[六类运维资料](deployment.md)和里程碑增量设计分层；0.5及0.8采用历史索引与冻结完整原文结构，其余里程碑及0.6专题设计统一标记为`historical`并链接现行模块；[ADR索引](adr/README.md)覆盖76份接受决策，[源码研究索引](research/README.md)覆盖27份冻结研究，仓库内189份Markdown均已完成标准状态迁移；
 - [x] **DOC-1.6 自动化门禁**：已交付[版本化策略](../governance/documentation-policy-v1.json)、全库静态检查、源码差异同步、公共合同逐字节漂移检查和25项新增正反例；Linux/macOS/Windows均执行离线文档门禁，Linux对变化Mermaid执行真实渲染，公共合同生成因Evals当前POSIX依赖而在Linux/macOS执行。实现提交`991b6f2`由[CI 34709603781](https://github.com/carrie1988/Harnessix/actions/runs/34709603781)完成全部Job验收，设计与边界见[ADR 0077](adr/0077-versioned-documentation-contract-and-gates.md)和[详细设计](changes/doc-1.6-automated-documentation-gates.md)。
 
@@ -1097,7 +1077,7 @@ Session重开回放链。原Suite/未知费用保持不变，0次真实模型请
 
 ### R1/R4：Rollback原Workspace身份与产品交付接线缺口
 
-[Rollback详设](modules/delivery.md#16-rollback语义)修复原组件API把其他目录、重定位原根或新根对象
+[Rollback详设](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md#16-rollback语义)修复原组件API把其他目录、重定位原根或新根对象
 捕获为回滚来源的缺陷。读取原Blob前及Planner捕获后均绑定原Workspace ID，拒绝前不保存新事务；
 原批准、Schema、Lease、发布状态机及原事务事实不变。文件第三内容的产品选择仍须明确，不混同根身份。
 
@@ -1678,7 +1658,7 @@ API ZIP及结果摘要，Windows CRLF回执不转换。旧三个FAIL不重跑、
 原v5已发布的九项stderr bool、Worker失败状态和七字段Trace2，经独立精确sibling
 进入原结果的未认证观察；原九字段案例、完整gate、16源、13 hook及期限不变。
 [完整详细设计](changes/m09-r4-windows-material-fault-projection.md)与
-[现行模块](modules/windows-git-native-observation.md)明确字段、归属、持久化及失败边界。
+[现行模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/windows-git-native-observation.md)明确字段、归属、持久化及失败边界。
 原观察器235、新专项289、补充266共790项离线通过；独立289专项加一个真实Completion
 在明确的支持SHA256 Git宿主通过，和原Apple Git2.24.3前置FAIL分列，不相加为全仓或Windows通过。
 精确兼容差分保持280次原结果/门零差异；历史Git128、Worker2、SDK false、Root UNKNOWN仍保留。
@@ -1932,7 +1912,7 @@ attempt 1中，三个完整Windows原生材料组均为`success`：
 旧[Run37134036729](https://github.com/carrie1988/Harnessix/actions/runs/37134036729)及308秒失败保留，不认定308秒为唯一超时根因。
 
 Snapshot候选仅把完整资源请求构建、必需`cwd/read`补齐和资源额度准入提取为私有
-[`_snapshot_resource_requests`](../src/harnessix/workspace/snapshot.py#L289-L302)，位置在原cwd验证之后、逐叶观察之前；Resource 256、External Root 16、单文件8MiB、总正文32MiB和单目录10000项等策略不变。
+[`_snapshot_resource_requests`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot.py#L289-L302)，位置在原cwd验证之后、逐叶观察之前；Resource 256、External Root 16、单文件8MiB、总正文32MiB和单目录10000项等策略不变。
 `capture_workspace_snapshot`由原136行／复杂度30降为124行／27，策略文件原字节不变；固定0f原生PASS不证明Snapshot候选的原生PASS。
 Snapshot候选的本机三组回归为1283通过／23个Windows-only跳过／零失败错误，分组耗时分别27.958秒、63.451秒和31.506秒；最终6个关联文件为58节点、54通过／4个Windows-only跳过／零失败或错误，顺序证据见私有验证目录中的`snapshot-related-sequence.xml`。此前54节点的50通过／4个Windows-only跳过仅作为首次历史结果保留。
 新增4项直接helper请求序列断言后，测试现为12项，覆盖POSIX/Windows显式／隐式cwd、混合Location、非字典序和尾补。
@@ -2743,7 +2723,7 @@ R3 固定 20 Trial 的真实复验仍待现行预算周期的明确有界授权�
 R4 启动前普通异常现在覆盖匿名管道创建及启动线程明确失败，关闭原FD并持久化不可重放的failed/sequence=2；
 不捕获任务取消，不改变Git宿主原shield/drain。新三参数负控在旧包保留2 FAIL/1 PASS，
 新非editable包相关82项及原决定恢复SDK一项分别通过，562成员与源码/Wheel/安装态一致。
-详见[进程启动失败语义](modules/processes.md#192-启动故障归因)。
+详见[进程启动失败语义](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md#192-启动故障归因)。
 同轮深路径诊断使用16文件、400目录、2个SDK Patch，原60秒期限在Checkpoint准备阶段拒绝，未进入决定恢复；
 P1须优先定位该前置热路径，诊断采样不替代生产SLO验收。
 真实R3未新增请求；当前60元周期只读观察为已知估算0.725956元、未决预留20.77824元，
@@ -2781,7 +2761,7 @@ R4 [业务证明的原 Route 父闭包进度接线](changes/m09-r4-git-checkpoin
 ### R4：同次原字节与纯路径计算收敛
 
 [Session同次原字节复用](changes/m09-r4-authenticated-thread-history.md#71-同次读取的原字节复用)与
-[逻辑路径等价计算](modules/workspace.md#84-高频纯校验的等价计算收敛)已落地：保留两次投影SHA／解析、
+[逻辑路径等价计算](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md#84-高频纯校验的等价计算收敛)已落地：保留两次投影SHA／解析、
 原MAC、SQL、Owner／取消／期限及全部物理复核，不缓存认证或路径。旧候选v22调用诊断保留原期限FAIL；
 其中规范化调用约163万次是部分链的仪器化计数，不是CPU占比或性能验收。新候选同一非editable包
 2412个唯一关联节点通过、4项原生平台跳过，564成员逐字节绑定；旧件负控16 FAIL中9项为行为断言，
@@ -2832,11 +2812,11 @@ R3的本期费用承接规则已由用户明确确认：原60元总额内保留2
 新增41请求全部completed，按Token／价格估算1.200704元，不是实际账单；新增未决及预留0，旧预留不减。
 这不是费用Guard拒绝，不重启或自动重跑。证据缺失已定位为：已知 Token 耗尽后仍发布未调度写入，
 终态保守落成 `uncertain_effect`；原采集器正确拒绝缺少进程终态。现已补齐
-[调用发布前预算门控](modules/agent.md#当前增量已知-token-用量的调用发布前门控)：保留用量和原未知恢复，
+[调用发布前预算门控](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md#当前增量已知-token-用量的调用发布前门控)：保留用量和原未知恢复，
 十五项新增边界及当前安装包391个唯一关联节点通过，564生产成员逐字节绑定；不放宽上限、证据或期限。
 四份已发布 Trial 的另一个阻塞也已数值定位：八步累计输入54,148～57,513 Token，输出仅907～919，
 输入约占98.4%；固定指令／工具目录和增长历史重复输入，原压缩阈值未触发。
-现已增加[经审计的有界诊断预览](modules/processes.md#当前增量经审计的有界诊断预览)，
+现已增加[经审计的有界诊断预览](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md#当前增量经审计的有界诊断预览)，
 原日志、历史v1、完整Secret保护与原预算不变；指令v6仍在2751字节内。
 当前同一安装包492 PASS／2存量FAIL，旧安装包复现这两项迁移失败；全量Schema四项存量漂移保留。
 R4一次有界无Owner微测证实重复路径打开，相关open约11毫秒、FD 4→4；

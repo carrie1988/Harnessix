@@ -8,10 +8,7 @@ modules: [delivery]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
-related_tests:
-  - tests/delivery/test_git_store_schema_v2.py
-  - tests/delivery/test_git_store_readonly.py
-  - tests/delivery/test_git.py
+related_tests: []
 supersedes: []
 ---
 
@@ -35,7 +32,7 @@ Windows消费者、R3真实质量、独立Beta与商用门禁继续开放。
   四图实际渲染/视觉验收、正式UTF-16回归及原v1无漂移事实。
 - [结构源码](../../../src/harnessix/delivery/git_store_schema_v2.py)与
   [正式测试](../../../tests/delivery/test_git_store_schema_v2.py)：精确SHA见[集成记录](INTEGRATION.json)。
-- [当前Delivery模块](../../modules/delivery.md)与[路线图](../../roadmap.md)：当前部署与剩余产品范围。
+- [当前Delivery模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)与[路线图](../../roadmap.md)：当前部署与剩余产品范围。
 
 原验证包以7bb为研究基线，新增两文件以固定SHA识别；本包以dfba为集成基线。
 不将基线提交冒称已含新增文件，不改写原输入、失败或验证包。

@@ -16,16 +16,7 @@ related_adrs:
   - docs/adr/0168-host-overhead-per-model-step.md
   - docs/adr/0155-model-view-item-reuse.md
   - docs/adr/0133-parsed-projection-reuse-and-reducer-sharing.md
-related_tests:
-  - tests/benchmarks/test_long_history_overhead_bench.py
-  - tests/benchmarks/test_host_step_overhead_bench.py
-  - tests/benchmarks/test_command_path_bench.py
-  - tests/context/test_model_view_memo.py
-  - tests/agent/test_tool_view_turn.py
-  - tests/app_server/test_events_wake.py
-  - tests/session/test_append_signal.py
-  - tests/processes/test_receipt_polling.py
-  - tests/processes/test_owner_standby.py
+related_tests: []
 supersedes: []
 ---
 
@@ -117,11 +108,11 @@ Session、Lease、审计与执行计划的持久化内容、顺序与事务边�
 
 | 源码 | 测试 |
 |---|---|
-| [`context/model_view_memo.py`](../../src/harnessix/context/model_view_memo.py)、[`context/tool_result_view.py`](../../src/harnessix/context/tool_result_view.py) | `tests/context/test_model_view_memo.py`、`tests/benchmarks/test_host_step_overhead_bench.py` |
-| [`agent/request_notes.py`](../../src/harnessix/agent/request_notes.py)、[`agent/ports.py`](../../src/harnessix/agent/ports.py)、[`product_config/wrap_up.py`](../../src/harnessix/product_config/wrap_up.py) | `tests/agent/test_tool_view_turn.py` |
-| [`session/append_signal.py`](../../src/harnessix/session/append_signal.py)、[`app_server/query_runtime.py`](../../src/harnessix/app_server/query_runtime.py) | `tests/session/test_append_signal.py`、`tests/app_server/test_events_wake.py` |
-| [`processes/receipt_polling.py`](../../src/harnessix/processes/receipt_polling.py) | `tests/processes/test_receipt_polling.py` |
-| [`scripts/long_history_overhead_bench.py`](../../scripts/long_history_overhead_bench.py) | `tests/benchmarks/test_long_history_overhead_bench.py` |
+| [`context/model_view_memo.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/context/model_view_memo.py)、[`context/tool_result_view.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/context/tool_result_view.py) | `tests/context/test_model_view_memo.py`、`tests/benchmarks/test_host_step_overhead_bench.py` |
+| [`agent/request_notes.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/request_notes.py)、[`agent/ports.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/ports.py)、[`product_config/wrap_up.py`](../../src/harnessix/product_config/wrap_up.py) | `tests/agent/test_tool_view_turn.py` |
+| [`session/append_signal.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/append_signal.py)、[`app_server/query_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/app_server/query_runtime.py) | `tests/session/test_append_signal.py`、`tests/app_server/test_events_wake.py` |
+| [`processes/receipt_polling.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes/receipt_polling.py) | `tests/processes/test_receipt_polling.py` |
+| [`scripts/long_history_overhead_bench.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/scripts/long_history_overhead_bench.py) | `tests/benchmarks/test_long_history_overhead_bench.py` |
 
 ## 14. 部署、兼容与回退
 
@@ -138,7 +129,7 @@ Session、Lease、审计与执行计划的持久化内容、顺序与事务边�
 
 - 决定：产品负责人2026-11-18批准D6，条件是在macOS、Linux、Windows三个平台正式验证；D5、D7未批准。决策、
   设计、安全论证与测得的数字见[ADR 0168](../adr/0168-host-overhead-per-model-step.md)“修订（第2版）”。
-- 变化：Processes新增[`processes/owner_standby.py`](../../src/harnessix/processes/owner_standby.py)（`OwnerStandby`、
+- 变化：Processes新增[`processes/owner_standby.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes/owner_standby.py)（`OwnerStandby`、
   `deliver_owner_start`），`posix_owner.py`接受`--runs-directory`并在读到Start帧后定位运行目录，`supervisor.py`经
   `deliver_owner_start`交出Start帧；Product Config的[`action_runtime._process_supervisor`](../../src/harnessix/product_config/action_runtime.py)
   在POSIX上开启。协议、事件、配置、Schema与持久化不变；Windows不变。
@@ -146,7 +137,7 @@ Session、Lease、审计与执行计划的持久化内容、顺序与事务边�
   现场启动，此后不再准备；其他交接异常与现场启动同一规则。宿主崩溃时它读到控制EOF自行退出。
 - 测试：`tests/processes/test_owner_standby.py`；`tests/benchmarks/test_command_path_bench.py`核对产品运行时三条命令只有
   第一条现场启动Owner；`tests/processes/test_windows_supervisor.py::test_windows_supervisor_starts_every_owner_on_the_spot`
-  在Windows实机核对没有待命Owner。三平台验证清单见[Process Runtime模块设计](../modules/processes.md)开头的增量小节。
+  在Windows实机核对没有待命Owner。三平台验证清单见[Process Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)开头的增量小节。
 - 全量：本机（Homebrew Git，`-n 8`）分支与0.10.0b52基线的失败集合相同，各102项，都来自本机环境（禁止执行`ps`、
   回环网络与代理等）；Owner经共享可编辑安装导入基线源码的一轮，与Owner导入分支源码、待命Owner真正生效的一轮
   结果一致。Linux开发服务器上（宿主直接运行）`tests/processes`与命令、原生进程、进程Action、Git共享进程等相关

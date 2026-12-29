@@ -8,15 +8,7 @@ modules: [tools, evals, documentation]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
-related_tests:
-  - tests/tools/test_git.py
-  - tests/tools/test_git_delivery_reader.py
-  - tests/tools/test_git_platform_contracts.py
-  - tests/tools/test_windows_git.py
-  - tests/evals/test_git_evidence.py
-  - tests/evals/test_delivery.py
-  - tests/governance/test_windows_git_first_failure_projection.py
-  - tests/governance/test_windows_git_trace2_input_binding.py
+related_tests: []
 supersedes: []
 ---
 
@@ -39,7 +31,7 @@ supersedes: []
 
 两个实际仓库的目标文件均9594字节、模式0644、完整SHA-256相同；原Diff分别708与710字节，
 index行对象缩写分别7位和8位，完整正文摘要因此不同。追加`--full-index`后，两份完整正文摘要一致。
-修复位于原[`_execute_git_read`](../../../src/harnessix/tools/git.py)，Eval继续复用原端口，
+修复位于原[`_execute_git_read`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/git.py)，Eval继续复用原端口，
 不忽略index行、不只比较Hunk、不替换预期摘要、不修改Grader。
 
 新增真实仓库对照覆盖SHA-1／SHA-256、worktree／staged及7／8位缩写；完整对象身份与实际
@@ -81,8 +73,8 @@ pytest使用Python3.12.7、Git2.53.0、独立临时根、原异步插件并关�
 
 - [Git Diff总体与详细设计](../../changes/m09-r4-git-diff-full-object-identity.md)：架构、流程／时序／数据图、接口、字段、伪代码和失败兼容边界。
 - [历史输入详设第15节](../../changes/m09-r4-windows-trace2-role-input-binding.md#15-历史精确差分与当前发行输入的独立验证)：固定候选、现行守卫及原拒绝合同。
-- [Tools现行模块设计](../../modules/tools.md)和[Eval现行模块设计](../../modules/evals.md)：实际装配与证据比较。
-- [真实Git对照](../../../tests/tools/test_git.py)、[完整参数与Contract守卫](../../../tests/tools/test_git_delivery_reader.py)。
+- [Tools现行模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)和[Eval现行模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)：实际装配与证据比较。
+- [真实Git对照](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_git.py)、[完整参数与Contract守卫](../../../tests/tools/test_git_delivery_reader.py)。
 - [首失败历史测试](../../../tests/governance/test_windows_git_first_failure_projection.py)、[两成员历史及当前输入测试](../../../tests/governance/test_windows_git_trace2_input_binding.py)。
 - [结构化结果](result.json)与[原件摘要](SHA256SUMS)：最终源文件SHA、各阶段计数、政策身份、独立新构建Wheel身份及未验证边界。
 

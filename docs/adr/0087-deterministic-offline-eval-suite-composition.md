@@ -15,11 +15,7 @@ related_adrs:
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
   - docs/adr/0085-versioned-third-party-eval-dataset-and-golden-boundary.md
   - docs/adr/0086-formal-eval-case-adapter-and-recorded-provider-boundary.md
-related_tests:
-  - tests/evals/test_suite_execution.py
-  - tests/evals/test_task_pack_suite.py
-  - tests/evals/test_offline_suite_runner.py
-  - tests/integration/test_task_pack_execution.py
+related_tests: []
 supersedes: []
 ---
 
@@ -147,8 +143,8 @@ ConPTY用例在产生正确输出后把租约观察为`UNKNOWN`，失败Job复�
 |---|---|---|
 | 源码研究 | [Eval Suite与Transcript基线研究](../research/eval-suite-and-transcript-baseline.md) | Suite证据和报告边界 |
 | 重大变更设计 | [0.9.2d多仓库离线基线](../changes/m09-2d-multi-repository-offline-baseline.md) | d1～d3实施与失败矩阵 |
-| 现行模块设计 | [Evals模块](../modules/evals.md) | 当前合同、Runner、Task Pack和Case Adapter事实源 |
-| 既有测试 | [`test_suite_execution.py`](../../tests/evals/test_suite_execution.py)、[`test_task_pack_execution.py`](../../tests/integration/test_task_pack_execution.py) | Suite恢复与正式产品纵向链 |
+| 现行模块设计 | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 当前合同、Runner、Task Pack和Case Adapter事实源 |
+| 既有测试 | [`test_suite_execution.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_suite_execution.py)、[`test_task_pack_execution.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/integration/test_task_pack_execution.py) | Suite恢复与正式产品纵向链 |
 | 冻结证据 | [工程Task Pack v2完整离线Suite](../validation/offline-engineering-2026-09-20-v2/README.md) | 10 Case、20 Trial、双崩溃恢复和低敏摘要 |
 
 ## 被取代关系

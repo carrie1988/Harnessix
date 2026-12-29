@@ -8,11 +8,7 @@ modules: [delivery, workspace, product_config]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
-related_tests:
-  - tests/delivery/test_rollback_binding.py
-  - tests/delivery/test_filesystem.py
-  - tests/delivery/test_windows_filesystem.py
-  - tests/product_config/test_product_state_restore.py
+related_tests: []
 supersedes: []
 ---
 
@@ -37,16 +33,16 @@ supersedes: []
 ## 2. 总体方案、接口与源码阅读入口
 
 完整需求、字段、调用链、时序、数据流、伪代码、持久化和失败语义见
-[Delivery第16节](../../modules/delivery.md#16-rollback语义)。
+[Delivery第16节](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md#16-rollback语义)。
 
 ![回滚根身份与新事务规划时序](diagrams/rollback-sequence.png)
 
 | 设计职责 | 当前源码 | 验证作用 |
 |---|---|---|
-| 公共Facade与双身份比较 | [`filesystem.py`](../../../src/harnessix/delivery/filesystem.py)的`build_rollback/_build_rollback` | 先验证原根，再读取Blob；规划后身份变化不得入库 |
-| 原生根ID | [`snapshot.py`](../../../src/harnessix/workspace/snapshot.py) | 平台、规范路径摘要与根对象身份；不是当前全部资源Revision |
-| 新事务与来源资源 | [`planner.py`](../../../src/harnessix/delivery/planner.py) | 当前完整Snapshot、before/after版本和新Fingerprint；原参数不变 |
-| 原Record与Blob | [`store.py`](../../../src/harnessix/delivery/store.py) | 拒绝前无`save`；原事务及正文保持，Schema不变 |
+| 公共Facade与双身份比较 | [`filesystem.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/filesystem.py)的`build_rollback/_build_rollback` | 先验证原根，再读取Blob；规划后身份变化不得入库 |
+| 原生根ID | [`snapshot.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot.py) | 平台、规范路径摘要与根对象身份；不是当前全部资源Revision |
+| 新事务与来源资源 | [`planner.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/planner.py) | 当前完整Snapshot、before/after版本和新Fingerprint；原参数不变 |
+| 原Record与Blob | [`store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/store.py) | 拒绝前无`save`；原事务及正文保持，Schema不变 |
 | 执行边界 | 原`_prepare_publication`及平台成员端口 | 仍须新批准、当前Lease、Snapshot与逐成员CAS |
 | 正反例 | [`test_rollback_binding.py`](../../../tests/delivery/test_rollback_binding.py) | 六项实际文件/Store回归，不使用伪造published Record |
 

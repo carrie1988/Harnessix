@@ -8,9 +8,7 @@ modules: [session, agent, artifacts]
 related_adrs:
   - docs/adr/0103-authenticated-sqlite-session-commit.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
-related_tests:
-  - tests/session/test_authenticated_history.py
-  - tests/artifacts/test_batch_diff.py
+related_tests: []
 supersedes: []
 ---
 
@@ -29,9 +27,9 @@ supersedes: []
 ## 2. 设计与源码导航
 
 - [总体与详细设计](../../changes/m09-r4-authenticated-thread-history.md)：背景、四图、类/字段、伪代码、原期限、失败结算与兼容边界。
-- [当前Session模块](../../modules/session.md)与[Agent模块](../../modules/agent.md)：部署和错误分类事实。
-- [Reader实现](../../../src/harnessix/session/sqlite_history.py)、[原Store门面](../../../src/harnessix/session/sqlite.py)及[原事件认证](../../../src/harnessix/session/sqlite_publication.py)。
-- [正式回归](../../../tests/session/test_authenticated_history.py)及[Artifact结构守卫](../../../tests/artifacts/test_batch_diff.py)。
+- [当前Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)与[Agent模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)：部署和错误分类事实。
+- [Reader实现](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite_history.py)、[原Store门面](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite.py)及[原事件认证](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite_publication.py)。
+- [正式回归](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/session/test_authenticated_history.py)及[Artifact结构守卫](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/artifacts/test_batch_diff.py)。
 - [精确源身份](source-sha256.json)、[实际结果与历史归档摘要](SUMMARY.json)、[评审包](review-packet.json)。
 
 ## 3. 验证矩阵与原失败

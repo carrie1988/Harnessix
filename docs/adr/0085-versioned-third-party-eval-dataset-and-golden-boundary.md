@@ -11,9 +11,7 @@ related_adrs:
   - docs/adr/0082-multi-repository-eval-suite-and-transcript-evidence.md
   - docs/adr/0083-built-in-immutable-coding-eval-task-pack.md
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
-related_tests:
-  - tests/evals/test_engineering_task_pack.py
-  - tests/integration/test_task_pack_profiles.py
+related_tests: []
 supersedes: []
 ---
 
@@ -102,8 +100,8 @@ SBOM/许可证门禁复核。
 |---|---|---|
 | 源码研究 | [多仓库离线数据集研究](../research/multi-repository-eval-dataset.md) | 来源、许可证和任务证据 |
 | 重大变更设计 | [0.9.2d详细设计](../changes/m09-2d-multi-repository-offline-baseline.md) | 实施增量 |
-| 现行模块设计 | [Evals模块](../modules/evals.md) | 当前事实源 |
-| 测试/验证 | [数据集测试](../../tests/evals/test_engineering_task_pack.py) | 数据、Oracle和黄金闭环 |
+| 现行模块设计 | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 当前事实源 |
+| 测试/验证 | [数据集测试](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_engineering_task_pack.py) | 数据、Oracle和黄金闭环 |
 
 ## 被取代关系
 

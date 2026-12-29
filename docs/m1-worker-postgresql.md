@@ -14,11 +14,10 @@ related_adrs:
   - docs/adr/0003-database-backed-worker-queue.md
 related_tests:
   - tests/governance/test_product_runtime_convergence.py
-  - tests/governance/test_legacy_action_archive.py
 supersedes: []
 ---
 
-> **历史里程碑**：本文保留独立Action HTTP/Worker阶段的增量设计和当时验收，不再作为当前模块或部署事实源。旧[Storage模块](modules/storage.md)与[API模块](modules/api.md)仅供历史阅读；当前执行治理见[Trusted Actions模块](modules/trusted-actions.md)，当前部署见[部署入口](deployment.md)。
+> **历史里程碑**：本文保留独立Action HTTP/Worker阶段的增量设计和当时验收，不再作为当前模块或部署事实源。旧[Storage模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md)与[API模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md)仅供历史阅读；当前执行治理见[Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)，当前部署见[部署入口](deployment.md)。
 
 # M1 独立 Worker 与 PostgreSQL 设计
 

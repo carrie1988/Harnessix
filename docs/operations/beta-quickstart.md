@@ -24,19 +24,19 @@ Harnessix Code 目前是预览版，不是正式商用版本，不提供任何�
 
 ## 1. 适用范围
 
-需要 macOS 或 Linux，以及 [uv](https://docs.astral.sh/uv/)（安装命令会让它自动准备 Python 3.12）。请在你有权发送给模型服务商的仓库里使用，并确保改动可以通过 Git 回退。
+需要 macOS 或 Linux，以及 [uv](https://docs.astral.sh/uv/)（安装命令会让它自动准备 Python 3.14）。请在你有权发送给模型服务商的仓库里使用，并确保改动可以通过 Git 回退。
 
 ## 2. 部署步骤
 
 **安装：**
 
 ```bash
-uv tool install --python 3.12 harnessix
+uv tool install --python 3.14 harnessix
 ```
 
-`--python 3.12` 让 uv 为 Harnessix 准备验证最充分的 Python 3.12，而不是沿用你电脑上已有的其他版本。Python 3.15 现在也能直接安装，不需要 C 编译器（3.15 上正则搜索改用 `regex` 引擎，Skill 的 YAML 解析改用 `ruamel.yaml`）；更早的版本在 3.15 上会因依赖 `google-re2` 或 `pyyaml` 没有预编译包而现场编译，Windows 上没有 Microsoft Visual C++ 就安装失败。
+`--python 3.14` 让 uv 为 Harnessix 准备它需要的 Python 3.14，不影响你电脑上已有的其他版本。
 
-国内下载慢时加镜像：`uv tool install --python 3.12 harnessix --index-url https://mirrors.huaweicloud.com/repository/pypi/simple`。镜像同步新版本可能有数小时延迟。
+国内下载慢时加镜像：`uv tool install --python 3.14 harnessix --index-url https://mirrors.huaweicloud.com/repository/pypi/simple`。镜像同步新版本可能有数小时延迟。
 
 **配置模型：**
 

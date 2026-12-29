@@ -15,12 +15,7 @@ related_adrs:
   - docs/adr/0084-recoverable-sequential-eval-suite-runner.md
   - docs/adr/0086-formal-eval-case-adapter-and-recorded-provider-boundary.md
   - docs/adr/0087-deterministic-offline-eval-suite-composition.md
-related_tests:
-  - tests/evals/test_provider_suite_contracts.py
-  - tests/evals/test_provider_suite_execution.py
-  - tests/evals/test_provider_suite_cli.py
-  - tests/evals/test_provider_suite_evidence.py
-  - tests/evals/test_task_pack_execution.py
+related_tests: []
 supersedes: []
 ---
 
@@ -172,7 +167,7 @@ Plan、Report与Manifest已由正式合同严格重读并重算摘要，公开�
 - [受控真实Provider完整Suite研究](../research/controlled-real-provider-suite.md)
 - [0.9.2e详细设计](../changes/m09-2e-controlled-real-provider-baseline.md)
 - [真实Provider Suite运维手册](../operations/provider-suite-baseline.md)
-- [Evals模块设计](../modules/evals.md)
+- [Evals模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)
 
 ## 被取代关系
 

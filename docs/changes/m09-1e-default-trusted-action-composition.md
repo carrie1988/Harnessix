@@ -25,23 +25,8 @@ related_adrs:
   - docs/adr/0080-capability-proven-product-action-composition.md
 related_tests:
   - tests/product_config/test_action_contracts.py
-  - tests/product_config/test_action_catalog.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_preflight.py
   - tests/product_config/test_schemas.py
-  - tests/trusted_actions/test_router.py
-  - tests/trusted_actions/test_agent_gateway.py
-  - tests/agent/test_runtime.py
-  - tests/agent/test_trusted_action_runtime.py
-  - tests/agent/test_schemas.py
-  - tests/agent/test_session_upgrade.py
-  - tests/protocol/test_projection.py
-  - tests/delivery/test_filesystem.py
-  - tests/delivery/test_trusted_action_patch.py
-  - tests/integration/test_container_sandbox.py
-  - tests/integration/test_product_process_profile.py
-  - tests/product_config/test_server_and_cli.py
 supersedes: []
 ---
 
@@ -83,10 +68,10 @@ supersedes: []
 - [默认Trusted Action产品组合源码研究](../research/default-trusted-action-product-composition.md)固定了Codex、OpenCode和非官方
   Claude重建代码的工具目录、审批和Sandbox证据；
 - [ADR 0080](../adr/0080-capability-proven-product-action-composition.md)已经选择能力证明驱动的单一组合根；
-- [`TrustedActionRouter`](../../src/harnessix/trusted_actions/router.py)已有Plan、Policy、Approval、Execute、UNKNOWN和Reconcile；
-- [`WorkspaceTransactionRuntime`](../../src/harnessix/delivery/filesystem.py)已有POSIX Fencing和部分效果恢复；
-- [`ContainerProcessRuntime`](../../src/harnessix/sandbox/process_runtime.py)已有固定容器执行合同；
-- [`SQLiteArtifactStore`](../../src/harnessix/artifacts/sqlite.py)已有事务发布、范围与分页读取；
+- [`TrustedActionRouter`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py)已有Plan、Policy、Approval、Execute、UNKNOWN和Reconcile；
+- [`WorkspaceTransactionRuntime`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/filesystem.py)已有POSIX Fencing和部分效果恢复；
+- [`ContainerProcessRuntime`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/sandbox/process_runtime.py)已有固定容器执行合同；
+- [`SQLiteArtifactStore`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/sqlite.py)已有事务发布、范围与分页读取；
 - e1实施前的[`run_product_stdio`](../../src/harnessix/product_config/server.py)基线证明默认组合当时尚未使用上述能力；e3、e4已在同一入口完成Patch与固定Container Process接线。
 
 ## 3. 设计目标、非目标与验收标准
@@ -811,16 +796,16 @@ e1/e2未关闭时直接向Server添加Patch或Process构造参数。
 
 | 设计点 | 当前源码 | 关键符号 | 当前测试 |
 |---|---|---|---|
-| 统一路由 | [`router.py`](../../src/harnessix/trusted_actions/router.py) | `TrustedActionRouter` | [`test_router.py`](../../tests/trusted_actions/test_router.py) |
-| 路由持久化 | [`store.py`](../../src/harnessix/trusted_actions/store.py) | `SQLiteActionAuditStore` | [`test_router.py`](../../tests/trusted_actions/test_router.py) |
-| Execution Plan | [`execution/store.py`](../../src/harnessix/execution/store.py) | `SQLiteExecutionPlanStore` | [`tests/execution`](../../tests/execution/) |
-| Agent审批 | [`agent/approvals.py`](../../src/harnessix/agent/approvals.py) | `approval_matches` | [`tests/agent`](../../tests/agent/) |
-| Artifact | [`artifacts/sqlite.py`](../../src/harnessix/artifacts/sqlite.py) | `SQLiteArtifactStore` | [`tests/artifacts`](../../tests/artifacts/) |
-| 事务规划 | [`delivery/planner.py`](../../src/harnessix/delivery/planner.py) | `prepare_workspace_transaction` | [`test_planner.py`](../../tests/delivery/test_planner.py) |
-| 事务执行/恢复 | [`delivery/filesystem.py`](../../src/harnessix/delivery/filesystem.py) | `WorkspaceTransactionRuntime` | [`test_filesystem.py`](../../tests/delivery/test_filesystem.py) |
-| Container执行 | [`sandbox/process_runtime.py`](../../src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime` | [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) |
+| 统一路由 | [`router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py) | `TrustedActionRouter` | [`test_router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_router.py) |
+| 路由持久化 | [`store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/store.py) | `SQLiteActionAuditStore` | [`test_router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_router.py) |
+| Execution Plan | [`execution/store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/execution/store.py) | `SQLiteExecutionPlanStore` | [`tests/execution`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/execution) |
+| Agent审批 | [`agent/approvals.py`](../../src/harnessix/agent/approvals.py) | `approval_matches` | [`tests/agent`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent) |
+| Artifact | [`artifacts/sqlite.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/sqlite.py) | `SQLiteArtifactStore` | [`tests/artifacts`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/artifacts) |
+| 事务规划 | [`delivery/planner.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/planner.py) | `prepare_workspace_transaction` | [`test_planner.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/delivery/test_planner.py) |
+| 事务执行/恢复 | [`delivery/filesystem.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/filesystem.py) | `WorkspaceTransactionRuntime` | [`test_filesystem.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/delivery/test_filesystem.py) |
+| Container执行 | [`sandbox/process_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/sandbox/process_runtime.py) | `ContainerProcessRuntime` | [`test_container_sandbox.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/integration/test_container_sandbox.py) |
 | 产品入口 | [`product_config/server.py`](../../src/harnessix/product_config/server.py) | `run_product_stdio` | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) |
-| 公共投影 | [`protocol/projection.py`](../../src/harnessix/protocol/projection.py) | `_approval`、`project_item` | [`test_projection.py`](../../tests/protocol/test_projection.py) |
+| 公共投影 | [`protocol/projection.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/protocol/projection.py) | `_approval`、`project_item` | [`test_projection.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/protocol/test_projection.py) |
 
 ### 17.2 计划新增/修改路径
 
@@ -830,8 +815,8 @@ e1/e2未关闭时直接向Server添加Patch或Process构造参数。
 | 能力组合 | `product_config/action_composition.py` | `ProductActionRuntimeOwner` | `tests/product_config/test_action_composition.py` |
 | 同源目录 | `product_config/action_catalog.py` | `ProductActionCatalog` | `tests/product_config/test_action_catalog.py` |
 | 路由规划 | `trusted_actions/planning.py`、`trusted_actions/router.py` | `plan_action`、`TrustedActionRouter.plan` | `tests/trusted_actions/test_router.py` |
-| Agent Gateway | [`agent_gateway.py`](../../src/harnessix/trusted_actions/agent_gateway.py)、[`agent_gateway_support.py`](../../src/harnessix/trusted_actions/agent_gateway_support.py)、[`agent_gateway_output.py`](../../src/harnessix/trusted_actions/agent_gateway_output.py) | `RouterBackedAgentActionGateway`、函数式规划/决策/执行/恢复、终态输出核对与投影 | [`test_agent_gateway.py`](../../tests/trusted_actions/test_agent_gateway.py) |
-| 内部事件 | [`trusted_action_contracts.py`](../../src/harnessix/agent/trusted_action_contracts.py)、[`models.py`](../../src/harnessix/agent/models.py)、Reducers、[`approvals.py`](../../src/harnessix/agent/approvals.py) | Trusted Action审批/效果与Agent Event v20 | [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py)、[`test_schemas.py`](../../tests/agent/test_schemas.py) |
+| Agent Gateway | [`agent_gateway.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway.py)、[`agent_gateway_support.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_support.py)、[`agent_gateway_output.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_output.py) | `RouterBackedAgentActionGateway`、函数式规划/决策/执行/恢复、终态输出核对与投影 | [`test_agent_gateway.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_agent_gateway.py) |
+| 内部事件 | [`trusted_action_contracts.py`](../../src/harnessix/agent/trusted_action_contracts.py)、[`models.py`](../../src/harnessix/agent/models.py)、Reducers、[`approvals.py`](../../src/harnessix/agent/approvals.py) | Trusted Action审批/效果与Agent Event v20 | [`test_trusted_action_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_trusted_action_runtime.py)、[`test_schemas.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_schemas.py) |
 | Patch执行 | `delivery/trusted_action.py` | `WorkspacePatchActionExecutor` | `tests/delivery/test_trusted_action_patch.py` |
 | Process执行候选 | [`process_profile.py`](../../src/harnessix/product_config/process_profile.py)、[`process_action.py`](../../src/harnessix/product_config/process_action.py) | `probe_product_process_profile`、`ProductProcessActionExecutor`、`ProductProcessOutputProvider` | [`test_process_action.py`](../../tests/product_config/test_process_action.py)已覆盖首批合同与前置失败；完整故障矩阵尚未补齐 |
 | 产品纵向 | Product Server、Protocol Service、Product UI | 组合与恢复 | `tests/product_config/test_product_actions.py`、`tests/product_ui/test_product_actions.py` |
@@ -953,8 +938,8 @@ e1/e2未关闭时直接向Server添加Patch或Process构造参数。
 实现关闭时必须更新：
 
 - [总体架构](../architecture.md)与[路线图](../roadmap.md)；
-- [Agent](../modules/agent.md)、[Trusted Actions](../modules/trusted-actions.md)、[Artifacts](../modules/artifacts.md)、
-  [Patches](../modules/patches.md)、[Processes](../modules/processes.md)、[Delivery](../modules/delivery.md)、
+- [Agent](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)、[Trusted Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)、[Artifacts](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)、
+  [Patches](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md)、[Processes](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)、[Delivery](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)、
   [Sandbox](../modules/sandbox.md)、[Product Config](../modules/product-config.md)、[Product UI](../modules/product-ui.md)、
   [Protocol](../modules/protocol.md)现行模块设计；
 - [部署](../deployment.md)、[配置](../operations/configuration.md)、[诊断](../operations/diagnostics.md)、
@@ -1000,8 +985,8 @@ Workspace Scope和Artifact摘要重新授权读取。第二条主链冻结后续
 | 同上 | `ProductActionCapabilityEvidence` | 表达一次`verified/omitted`能力探测及十分钟内时效 | `verified`缺证据、`omitted`携带绑定、非法TTL和证据摘要漂移拒绝 |
 | 同上 | `ProductActionCapabilityReport` | 绑定Action Config摘要并稳定排序能力事实 | 能力乱序、重复和报告摘要漂移拒绝 |
 | [`action_catalog.py`](../../src/harnessix/product_config/action_catalog.py) | `ProductActionCatalog` | 从同一个Binding、Schema、描述和Evidence生成Descriptor并批量安装Router | 报告/条目、Schema、Fingerprint、命名空间或过期证据不一致时安装前失败 |
-| [`planning.py`](../../src/harnessix/trusted_actions/planning.py) | `plan_action` | 参数规范化、敏感字段拒绝、资源/Policy/Snapshot冻结、Route双Store持久化 | Invocation复用冲突、合同漂移、非法参数和Store故障使用稳定错误 |
-| [`router.py`](../../src/harnessix/trusted_actions/router.py) | `register_many` | 全量验证定义与冲突后，以单次字典发布替换注册表 | 任一Schema或Key冲突不留下部分产品目录 |
+| [`planning.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/planning.py) | `plan_action` | 参数规范化、敏感字段拒绝、资源/Policy/Snapshot冻结、Route双Store持久化 | Invocation复用冲突、合同漂移、非法参数和Store故障使用稳定错误 |
+| [`router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py) | `register_many` | 全量验证定义与冲突后，以单次字典发布替换注册表 | 任一Schema或Key冲突不留下部分产品目录 |
 | [`server.py`](../../src/harnessix/product_config/server.py) | `run_product_stdio` | 创建一个Session绑定Artifact Store并注入Tool、Agent与Scoped Reader | 仍在全部Runtime进入生命周期后才激活配置和开放stdio |
 
 `ProductActionCatalog`位于`product_config`而不是原计划的`trusted_actions/catalog.py`。原因是目录同时依赖产品能力报告和
@@ -1029,8 +1014,8 @@ Workspace Scope和Artifact摘要重新授权读取。第二条主链冻结后续
 
 - [`product-action-config-v1.schema.json`](../../spec/product-action-config-v1.schema.json)；
 - [`product-process-profile-v1.schema.json`](../../spec/product-process-profile-v1.schema.json)；
-- [`product-action-capability-v1.schema.json`](../../spec/product-action-capability-v1.schema.json)；
-- [`product-action-capability-report-v1.schema.json`](../../spec/product-action-capability-report-v1.schema.json)。
+- [`product-action-capability-v1.schema.json`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/product-action-capability-v1.schema.json)；
+- [`product-action-capability-report-v1.schema.json`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/product-action-capability-report-v1.schema.json)。
 
 ### 22.4 Catalog构造与安装流程
 
@@ -1141,7 +1126,7 @@ flowchart TD
 |---|---|
 | [`test_action_contracts.py`](../../tests/product_config/test_action_contracts.py) | Profile/Config/Evidence/Report严格往返、排序唯一、TTL、Secret引用、固定网络、不可变镜像和摘要防篡改 |
 | [`test_action_catalog.py`](../../tests/product_config/test_action_catalog.py) | Report与Entry集合、Descriptor/Binding/Schema/Fingerprint、诚实省略、过期拒绝、命名空间和原子安装 |
-| [`test_router.py`](../../tests/trusted_actions/test_router.py) | 当前Route幂等返回、禁止重抓Workspace、跨Store故障修复和Invocation冲突 |
+| [`test_router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_router.py) | 当前Route幂等返回、禁止重抓Workspace、跨Store故障修复和Invocation冲突 |
 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | 默认产品真实stdio握手广告`artifact/read`且EOF不触发模型 |
 | [`test_schemas.py`](../../tests/product_config/test_schemas.py) | 四份提交Schema与运行时合同逐字节等价 |
 
@@ -1192,16 +1177,16 @@ flowchart LR
 | 源码 | 关键符号 | 职责 | 禁止边界 |
 |---|---|---|---|
 | [`trusted_action_contracts.py`](../../src/harnessix/agent/trusted_action_contracts.py) | `TrustedActionApprovalRequestContent`、`TrustedActionEffect`、`TrustedActionReview` | 保存Session最小审批、终态与Review引用 | 不保存Router资源正文、执行参数、输出正文或执行许可 |
-| [`ports.py`](../../src/harnessix/agent/ports.py) | `TrustedActionGateway` | 冻结Agent所需的目录、准备、决定同步、执行和恢复端口 | Agent不直接读取Router Store或调用Executor |
-| [`agent_gateway.py`](../../src/harnessix/trusted_actions/agent_gateway.py) | `RouterBackedAgentActionGateway` | 提供不足100行的稳定门面和关闭语义 | 不拥有Router及Store生命周期 |
-| [`agent_gateway_support.py`](../../src/harnessix/trusted_actions/agent_gateway_support.py) | `prepare_action`、`decide_action`、`execute_action`、`recover_action` | 校验目录、构造稳定Invocation、传播审批并映射终态 | 不绕过Router Policy、Approval Checkpoint和Audit状态机 |
-| [`agent_gateway_output.py`](../../src/harnessix/trusted_actions/agent_gateway_output.py) | `terminal_result`、`build_result` | 核对Router终态摘要、调用输出Provider并投影Agent结果 | 不持久正文、不改变Route状态、不把人工介入伪装为成功 |
-| [`trusted_action_runtime.py`](../../src/harnessix/agent/trusted_action_runtime.py) | `TrustedActionSessionRuntime` | Agent Runtime侧薄协调门面 | 不复制Gateway计划或Router状态机 |
-| [`trusted_action_session.py`](../../src/harnessix/agent/trusted_action_session.py) | `sync_action_decision`、`record_action_decision` | Router先行决定与Session CAS投影的双账本Saga | 不以Session审批替代Execution Approval Checkpoint |
-| [`runtime_recovery.py`](../../src/harnessix/agent/runtime_recovery.py) | `recover_pending_effects` | 聚合旧Patch与统一Action的只核对终结路径 | `pending_approval/ready`不得在终结路径启动副作用 |
+| [`ports.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/ports.py) | `TrustedActionGateway` | 冻结Agent所需的目录、准备、决定同步、执行和恢复端口 | Agent不直接读取Router Store或调用Executor |
+| [`agent_gateway.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway.py) | `RouterBackedAgentActionGateway` | 提供不足100行的稳定门面和关闭语义 | 不拥有Router及Store生命周期 |
+| [`agent_gateway_support.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_support.py) | `prepare_action`、`decide_action`、`execute_action`、`recover_action` | 校验目录、构造稳定Invocation、传播审批并映射终态 | 不绕过Router Policy、Approval Checkpoint和Audit状态机 |
+| [`agent_gateway_output.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_output.py) | `terminal_result`、`build_result` | 核对Router终态摘要、调用输出Provider并投影Agent结果 | 不持久正文、不改变Route状态、不把人工介入伪装为成功 |
+| [`trusted_action_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_runtime.py) | `TrustedActionSessionRuntime` | Agent Runtime侧薄协调门面 | 不复制Gateway计划或Router状态机 |
+| [`trusted_action_session.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_session.py) | `sync_action_decision`、`record_action_decision` | Router先行决定与Session CAS投影的双账本Saga | 不以Session审批替代Execution Approval Checkpoint |
+| [`runtime_recovery.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime_recovery.py) | `recover_pending_effects` | 聚合旧Patch与统一Action的只核对终结路径 | `pending_approval/ready`不得在终结路径启动副作用 |
 | [`event_compatibility.py`](../../src/harnessix/agent/event_compatibility.py) | `validate_event_boundary` | 集中维护v1～v20新增语义边界 | 新内容不得伪装成旧版本Event |
-| [`router.py`](../../src/harnessix/trusted_actions/router.py) | `decide`、`approval`、`recover_interrupted_plan` | Execution Approval先提交、同语义重放、单计划恢复 | 冲突决定、冲突时间戳和非法Route迁移失败关闭 |
-| [`projection.py`](../../src/harnessix/protocol/projection.py) | `_approval`、`project_item` | 把内部统一审批映射到既有公共类型 | 不公开Plan/Execution Fingerprint、Policy ID和内部Route状态 |
+| [`router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py) | `decide`、`approval`、`recover_interrupted_plan` | Execution Approval先提交、同语义重放、单计划恢复 | 冲突决定、冲突时间戳和非法Route迁移失败关闭 |
+| [`projection.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/protocol/projection.py) | `_approval`、`project_item` | 把内部统一审批映射到既有公共类型 | 不公开Plan/Execution Fingerprint、Policy ID和内部Route状态 |
 
 `AgentRuntime`仍是Agent Loop门面。为防止0.9.1e2扩大既有超大类，Gateway校验/执行、Session双账本操作、历史Event版本守卫和效果恢复分别下沉到内聚模块；可读性策略不接受新增超大符号或热点增长。
 
@@ -1318,12 +1303,12 @@ Gateway构造时对Descriptor与Router Binding执行精确集合和字段核对�
 
 | 测试 | 当前证明 |
 |---|---|
-| [`test_agent_gateway.py`](../../tests/trusted_actions/test_agent_gateway.py) | 确定性Prepare、目录漂移拒绝、Review Artifact绑定、Router权威审批、拒绝不执行、取消转UNKNOWN、Reconcile不重放和调用漂移失败关闭 |
-| [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py) | Agent审批→执行→结果纵向链，以及Router提交后Session提交前崩溃的重启补投影 |
-| [`test_router.py`](../../tests/trusted_actions/test_router.py) | Approval Checkpoint先行、同决定幂等、冲突决定及Checkpoint/Audit崩溃窗口 |
-| [`test_schemas.py`](../../tests/agent/test_schemas.py) | v19冻结摘要、v20运行时Schema一致及旧版本拒绝新语义 |
-| [`test_session_upgrade.py`](../../tests/agent/test_session_upgrade.py) | migration23连续性、旧数据库升级和v20追加 |
-| [`test_projection.py`](../../tests/protocol/test_projection.py) | 三种presentation复用Protocol v1且不泄漏内部字段 |
+| [`test_agent_gateway.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_agent_gateway.py) | 确定性Prepare、目录漂移拒绝、Review Artifact绑定、Router权威审批、拒绝不执行、取消转UNKNOWN、Reconcile不重放和调用漂移失败关闭 |
+| [`test_trusted_action_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_trusted_action_runtime.py) | Agent审批→执行→结果纵向链，以及Router提交后Session提交前崩溃的重启补投影 |
+| [`test_router.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_router.py) | Approval Checkpoint先行、同决定幂等、冲突决定及Checkpoint/Audit崩溃窗口 |
+| [`test_schemas.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_schemas.py) | v19冻结摘要、v20运行时Schema一致及旧版本拒绝新语义 |
+| [`test_session_upgrade.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_session_upgrade.py) | migration23连续性、旧数据库升级和v20追加 |
+| [`test_projection.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/protocol/test_projection.py) | 三种presentation复用Protocol v1且不泄漏内部字段 |
 
 Agent、Trusted Actions与Protocol三个测试目录的联合回归已经通过；`uv run pytest -q`收集3535项并以退出码0结束，其中19项按平台或外部服务条件跳过；Ruff、Readability、Mypy、合同生成和文档门禁全部通过。[CI 34744116155](https://github.com/carrie1988/Harnessix/actions/runs/34744116155)进一步完成Linux Python 3.12/3.13、macOS、Windows、PostgreSQL、固定镜像Container及Documentation全矩阵验收，两个Linux全仓任务均为3516 passed、19 skipped。当前仍未证明默认产品可修改文件或运行Container；这些能力分别由e3、e4实现，产品Owner、Preflight/Doctor和启动恢复由e5关闭。
 
@@ -1359,13 +1344,13 @@ flowchart LR
 ```
 
 `ProductActionCatalog`仍同时生成模型Descriptor和Router Definition。实现中补充了
-[`AgentRuntime`](../../src/harnessix/agent/runtime.py)的目录筛选：只有由`TrustedActionSessionRuntime`明确持有的名称才会进入
+[`AgentRuntime`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py)的目录筛选：只有由`TrustedActionSessionRuntime`明确持有的名称才会进入
 `ModelRequest.tools`，不能因为某个任意高风险Definition出现在内部字典中就被广告。
 
 ### 22.20 输入合同、预算与规范化
 
 公开输入Schema为[`workspace-patch-input-v1`](../../spec/workspace-patch-input-v1.schema.json)，实现位于
-[`trusted_action_contracts.py`](../../src/harnessix/delivery/trusted_action_contracts.py)。
+[`trusted_action_contracts.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/trusted_action_contracts.py)。
 
 | 合同/字段 | 类型与上限 | 语义 | 失败行为 |
 |---|---|---|---|
@@ -1378,9 +1363,9 @@ flowchart LR
 | 全部正文 | 最多512 KiB | 限制模型请求、计划和CAS放大 | 总预算在创建Plan前校验 |
 | `path` | 最多4096字符 | 按目标平台规范化的Workspace相对路径 | 根、别名重复、保护组件、`.env*`、逃逸和链接拒绝 |
 
-路径先由[`normalize_workspace_path`](../../src/harnessix/workspace/paths.py)按计划平台规范化，再按
+路径先由[`normalize_workspace_path`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/paths.py)按计划平台规范化，再按
 `path_comparison_key`检查别名重复。每个文件形成一个`workspace/write`规范资源，并增加根至目标父目录的`read`资源。
-因此Router捕获的[`WorkspaceSnapshot`](../../src/harnessix/workspace/contracts.py)与Delivery最终来源Snapshot覆盖相同资源集合。
+因此Router捕获的[`WorkspaceSnapshot`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/contracts.py)与Delivery最终来源Snapshot覆盖相同资源集合。
 Action资源属性还绑定`operation`、来源SHA、目标SHA和目标模式，审批后不能只替换正文而复用原Route。
 
 核心解析伪代码如下：
@@ -1398,7 +1383,7 @@ return ResolvedAction(resources, workspace_resources)
 
 ### 22.21 Action Route与Delivery事务的同一身份
 
-[`WorkspacePatchTransactionPlanner`](../../src/harnessix/delivery/trusted_action.py)不创建第二套业务身份：
+[`WorkspacePatchTransactionPlanner`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/trusted_action.py)不创建第二套业务身份：
 
 ```text
 Delivery.transaction_id = ActionRoute.execution.plan_id
@@ -1421,7 +1406,7 @@ Planner采用查询优先：同一`plan_id`已有事务时只做全量身份复�
 
 ### 22.22 审批Review Artifact数据结构与发布顺序
 
-Review的持久格式是[`workspace-action-review-record-v1`](../../spec/workspace-action-review-record-v1.schema.json)定义的规范
+Review的持久格式是[`workspace-action-review-record-v1`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/workspace-action-review-record-v1.schema.json)定义的规范
 JSONL。首记录为`summary`，随后是按文件序号连续的`entry`，最后是按序号连续的`text`：
 
 ```text
@@ -1431,7 +1416,7 @@ entry(index=0..N-1, WorkspaceDiffEntry)
 text(sequence=0..M-1, <=3000 chars)
 ```
 
-[`build_workspace_action_review`](../../src/harnessix/delivery/trusted_action_contracts.py)验证拼接后的完整Diff字节数和SHA；
+[`build_workspace_action_review`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/trusted_action_contracts.py)验证拼接后的完整Diff字节数和SHA；
 每条文本记录最多3000字符，以便包含JSON转义和四字节Unicode后仍不突破Artifact 24 KiB单页记录上限。完整JSONL不得超过
 1 MiB，且必须能由`parse_workspace_action_review`规范重编码为完全相同的字节。
 
@@ -1460,13 +1445,13 @@ Artifact ID为`UUIDv5(plan_id, "action_review:v1")`等价的固定命名空间�
 Call、Artifact ID、作用域、正文和manifest重放返回原`ArtifactRef`及原TTL；任何正文或身份冲突返回`artifact_conflict`。
 Artifact已提交而Session审批尚未提交时，`read`和`verify_reference`统一返回`artifact_not_found`，不泄漏“存在但未授权”的
 区别；超过TTL且不再受活动Turn保护后可由GC转为`expired`。migration
-[`0024_trusted_action_review_artifacts.sql`](../../src/harnessix/session/migrations/0024_trusted_action_review_artifacts.sql)
+[`0024_trusted_action_review_artifacts.sql`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/migrations/0024_trusted_action_review_artifacts.sql)
 仅重建Artifact用途约束以加入`action_review`，旧行逐列复制，Agent Event/Thread继续使用v20且历史事件正文不重写。
 
 ### 22.23 批准、执行、取消与成员提交
 
 批准仍由e2的Router先行Saga完成。只有Execution Approval Checkpoint和Action Audit都证明Route为`ready`后，
-[`WorkspacePatchActionExecutor`](../../src/harnessix/delivery/trusted_action.py)才能获取Workspace Lease。执行器按以下顺序工作：
+[`WorkspacePatchActionExecutor`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/trusted_action.py)才能获取Workspace Lease。执行器按以下顺序工作：
 
 ```text
 load exact Delivery record and verify Route/proposal binding
@@ -1478,7 +1463,7 @@ release lease in finally
 map durable Delivery state to ActionExecutionOutcome
 ```
 
-[`WorkspaceTransactionRuntime.publish_next`](../../src/harnessix/delivery/filesystem.py)最多提交一个成员。成员内部仍执行现有安全链：
+[`WorkspaceTransactionRuntime.publish_next`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/filesystem.py)最多提交一个成员。成员内部仍执行现有安全链：
 
 ```text
 verify plan source / recover existing publishing state
@@ -1556,7 +1541,7 @@ Agent Protocol保持1.0且没有增加方法或公共枚举。统一Action的`pr
 通过`approval/respond`提交指纹绑定决定。最终`PublicToolResultContent.diff_artifact`沿用同一引用。
 
 模型历史中，带`trusted_action`效果的`diff_artifact`绑定用途为`action_review`；旧专用Batch Patch仍绑定`batch_effect`。
-[`reference.py`](../../src/harnessix/artifacts/reference.py)按用途分别验证Tool Result、Batch、Process和Action Review，避免在
+[`reference.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/reference.py)按用途分别验证Tool Result、Batch、Process和Action Review，避免在
 `SQLiteArtifactStore`中继续扩张高复杂度分支。未经Session审批引用的Review不进入模型历史，也不能由公共Artifact Reader读取。
 
 ### 22.27 可读性、依赖与结构决策
@@ -1567,19 +1552,19 @@ Delivery Executor，Delivery不反向依赖Product Config，因此没有扩大�
 [`workspace_patch_review.py`](../../src/harnessix/product_config/workspace_patch_review.py)，Artifact包只负责通用存储、授权引用和GC。
 
 Artifact发布、引用验证和Workspace成员提交分别拆至
-[`action_review_store.py`](../../src/harnessix/artifacts/action_review_store.py)、
-[`reference.py`](../../src/harnessix/artifacts/reference.py)及[`filesystem.py`](../../src/harnessix/delivery/filesystem.py)模块级函数。
+[`action_review_store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_review_store.py)、
+[`reference.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/reference.py)及[`filesystem.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/filesystem.py)模块级函数。
 可读性策略只接受上述单向产品组合依赖，不批准新的超大文件、超长/高复杂度符号或依赖环；现有热点预算随本次拆分只减不增。
 
 ### 22.28 测试证据与e3剩余边界
 
 | 测试入口 | 已证明事实 |
 |---|---|
-| [`test_trusted_action_patch.py`](../../tests/delivery/test_trusted_action_patch.py) | 严格输入与Schema、创建/替换/删除、Unicode路径、完整Review、Artifact确认丢失与重放冲突、孤儿不可读、Lease竞争、成员间取消、部分效果、审批后漂移及Reconcile不重放 |
-| [`test_filesystem.py`](../../tests/delivery/test_filesystem.py) | POSIX no-follow成员写、fsync/replace、Fencing、逐故障点、硬退出和镜像恢复 |
+| [`test_trusted_action_patch.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/delivery/test_trusted_action_patch.py) | 严格输入与Schema、创建/替换/删除、Unicode路径、完整Review、Artifact确认丢失与重放冲突、孤儿不可读、Lease竞争、成员间取消、部分效果、审批后漂移及Reconcile不重放 |
+| [`test_filesystem.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/delivery/test_filesystem.py) | POSIX no-follow成员写、fsync/replace、Fencing、逐故障点、硬退出和镜像恢复 |
 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | 默认状态Store构造、模型目录真实包含Patch、SDK读取Review并批准后真实写入，以及EOF/Artifact旧链回归 |
-| [`tests/artifacts`](../../tests/artifacts/) | migration24兼容、Artifact分页/授权/过期/损坏与现有Batch/Process用途回归 |
-| [`test_trusted_action_runtime.py`](../../tests/agent/test_trusted_action_runtime.py)与[`test_agent_gateway.py`](../../tests/trusted_actions/test_agent_gateway.py) | Router审批权威、Agent恢复和公共调用边界保持成立 |
+| [`tests/artifacts`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/artifacts) | migration24兼容、Artifact分页/授权/过期/损坏与现有Batch/Process用途回归 |
+| [`test_trusted_action_runtime.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_trusted_action_runtime.py)与[`test_agent_gateway.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/trusted_actions/test_agent_gateway.py) | Router审批权威、Agent恢复和公共调用边界保持成立 |
 
 实现Revision `71a479439edcdd29b863ec3a9bad7a52586dd1bf`本地收集3545项测试并以退出码0完成全量回归；19项仅因平台或外部
 服务条件跳过。Ruff格式/规则、Mypy严格检查307个生产源码文件、Schema确定生成、文档链接和可读性治理门禁均通过。
@@ -1707,9 +1692,9 @@ SHA-256；Artifact Store在同一Session事务边界校验Thread、Turn、Call�
 |---|---|
 | [`test_process_action.py`](../../tests/product_config/test_process_action.py) | Selector攻击、能力证明、镜像省略、配置/Probe集合闭合、前置失败、非零退出、超时、输出上限、取消后Reconcile不重放、完整Agent审批、输出Artifact及提交确认丢失 |
 | [`test_server_and_cli.py`](../../tests/product_config/test_server_and_cli.py) | `run_product_stdio`真实持有Process Supervisor，模型目录同时出现Patch与Verified Profile，EOF和旧产品链保持兼容 |
-| [`test_product_process_profile.py`](../../tests/integration/test_product_process_profile.py) | CI固定Digest镜像中的真实产品Profile：批准前不执行、批准后只读无网络Container运行、输出分页、Workspace未修改 |
-| [`test_supervisor.py`](../../tests/processes/test_supervisor.py)、[`test_windows_supervisor.py`](../../tests/processes/test_windows_supervisor.py) | Owner硬退出、控制丢失、取消、超时、输出限制和重启只对账 |
-| [`test_container_sandbox.py`](../../tests/integration/test_container_sandbox.py) | 固定镜像、网络none、只读挂载、资源限制、Secret脱敏和Container清理 |
+| [`test_product_process_profile.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/integration/test_product_process_profile.py) | CI固定Digest镜像中的真实产品Profile：批准前不执行、批准后只读无网络Container运行、输出分页、Workspace未修改 |
+| [`test_supervisor.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/processes/test_supervisor.py)、[`test_windows_supervisor.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/processes/test_windows_supervisor.py) | Owner硬退出、控制丢失、取消、超时、输出限制和重启只对账 |
+| [`test_container_sandbox.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/integration/test_container_sandbox.py) | 固定镜像、网络none、只读挂载、资源限制、Secret脱敏和Container清理 |
 
 实现提交`f5a3936`完成后，本地Ruff、Mypy、Schema生成、文档/链接/Mermaid、可读性与全量Pytest均通过。首次并发CI中的一份
 重复运行暴露既有SDK后台Turn测试仅等待0.5秒的调度假设；`4b28fa4`把审批与问题状态等待统一为5秒单调时钟边界，并连续10轮
@@ -1849,7 +1834,7 @@ e5实现遵守22.30冻结合同，没有引入独立Action服务。实现Revisio
 | [`action_contracts.py`](../../src/harnessix/product_config/action_contracts.py) | `ProductActionConfigSnapshot`、`ProductActionConfigAuditEvent`、`ProductActionStartupRecoveryReport` | 定义来源、活动变更与恢复汇总的不可变摘要合同 |
 | [`action_diagnostics.py`](../../src/harnessix/product_config/action_diagnostics.py) | `diagnose_product_actions` | 无状态生成Patch/Process能力证明或诚实省略事实 |
 | [`preflight_actions.py`](../../src/harnessix/product_config/preflight_actions.py) | `inspect_product_actions` | 把Action文件与能力事实映射为Required/Advisory检查 |
-| [`action_store.py`](../../src/harnessix/product_config/action_store.py) | `SQLiteProductRuntimeConfigStore`、`_activate_runtime` | 在Product配置数据库中保存Action事实并原子切换双指针 |
+| [`action_store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/product_config/action_store.py) | `SQLiteProductRuntimeConfigStore`、`_activate_runtime` | 在Product配置数据库中保存Action事实并原子切换双指针 |
 | [`action_runtime.py`](../../src/harnessix/product_config/action_runtime.py) | `ProductActionRuntimeOwner`、`open_default_product_action_runtime`、`_recover_product_actions` | 拥有Store/Supervisor，先恢复旧Route，再发布候选Gateway |
 | [`server.py`](../../src/harnessix/product_config/server.py) | `_ProductRuntimeStartup`、`_serve_product_stdio`、`run_product_stdio` | 固定启动顺序并在最后一步开放stdio |
 | [`product_ui/cli.py`](../../src/harnessix/product_ui/cli.py) | `_action_config`、`_server_command` | 把显式文件、环境变量和三个活动CAS前提传入内部Server |

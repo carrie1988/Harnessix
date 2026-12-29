@@ -16,15 +16,8 @@ related_adrs:
   - docs/adr/0075-provider-profile-secret-and-safe-fallback.md
   - docs/adr/0078-product-shell-and-recoverable-client-state.md
 related_tests:
-  - tests/product_config/test_runtime.py
-  - tests/product_config/test_preflight.py
   - tests/product_config/test_wizard.py
-  - tests/product_config/test_server_and_cli.py
   - tests/product_ui/test_cli.py
-  - tests/tools/test_runtime.py
-  - tests/tools/test_windows_read_adapter.py
-  - tests/tools/test_windows_native_runtime.py
-  - tests/workspace/test_snapshot.py
 supersedes: []
 ---
 
@@ -163,9 +156,9 @@ Windows文件读取安全完成不代表Git进程执行安全完成。Agent只�
 | 源码研究 | [配置、Preflight、Doctor与Windows原生只读Runtime研究](../research/configuration-preflight-and-windows-read-runtime.md) | 固定参考事实与采用边界 |
 | 重大变更设计 | [0.9.1d详细设计](../changes/m09-1d-configuration-preflight-windows-read.md) | 接口、流程、测试和回退 |
 | 总体设计 | [0.9.1总体详细设计](../changes/m09-1-cli-tui-product-experience.md) | 子切片上下文 |
-| 现行模块 | [Product Config](../modules/product-config.md)、[Product UI](../modules/product-ui.md)、[Tools](../modules/tools.md)、[Workspace](../modules/workspace.md) | 实现后当前事实源 |
+| 现行模块 | [Product Config](../modules/product-config.md)、[Product UI](../modules/product-ui.md)、[Tools](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)、[Workspace](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md) | 实现后当前事实源 |
 | 平台 | [平台与运行环境](../operations/platforms.md) | 支持声明与剩余边界 |
-| 测试 | [`tests/product_config`](../../tests/product_config/)、[`tests/product_ui`](../../tests/product_ui/)、[`tests/tools`](../../tests/tools/)、[`tests/workspace`](../../tests/workspace/) | 合同与平台证据 |
+| 测试 | [`tests/product_config`](../../tests/product_config/)、[`tests/product_ui`](../../tests/product_ui/)、[`tests/tools`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools)、[`tests/workspace`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/workspace) | 合同与平台证据 |
 
 ## 被取代关系
 

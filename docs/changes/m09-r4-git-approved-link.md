@@ -7,35 +7,7 @@ owners: [core]
 modules: [product_config, agent, session, trusted_actions, execution, delivery, artifacts, workspace]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
-related_tests:
-  - tests/product_config/test_git_user_native_control.py
-  - tests/product_config/test_git_checkpoint_scope_control.py
-  - tests/delivery/test_git_tree_projection_layered.py
-  - tests/product_config/test_git_link_user_observation_consumption.py
-  - tests/product_config/test_git_user_observation_verification.py
-  - tests/product_config/test_git_observation_verification_recipe.py
-  - tests/product_config/test_git_prepared_link_contracts.py
-  - tests/product_config/test_git_decision_link_contracts.py
-  - tests/product_config/test_git_decision_recovery.py
-  - tests/product_config/test_git_decision_link_ledger_sdk.py
-  - tests/product_config/test_git_decision_commit_boundary.py
-  - tests/product_config/test_git_decision_recovery_observers.py
-  - tests/product_config/test_git_decision_link_sources.py
-  - tests/product_config/test_git_decision_source_sdk.py
-  - tests/product_config/test_git_decision_link_rows.py
-  - tests/product_config/test_git_linked_decision_reader.py
-  - tests/product_config/test_git_linked_decision_sdk.py
-  - tests/product_config/test_git_prepared_link_ledger.py
-  - tests/product_config/test_git_authentication_control.py
-  - tests/product_config/test_git_authentication_origin.py
-  - tests/product_config/test_git_layered_codec_control.py
-  - tests/product_config/test_git_layered_projection_control.py
-  - tests/product_config/test_git_prepared_link_connection.py
-  - tests/agent/test_trusted_action_runtime.py
-  - tests/agent/test_trusted_action_locked_sync.py
-  - tests/agent/test_approval_crash_recovery.py
-  - tests/delivery/test_git_prefix_ledger.py
-  - tests/delivery/test_git_store_schema_v2.py
+related_tests: []
 supersedes: []
 ---
 
@@ -88,24 +60,24 @@ B3 只读依赖的[专项证据发布入口](../validation/git-user-observation-
 | [prepared Rows](../../src/harnessix/product_config/git_prepared_link_rows.py#L46) | 全物理 MAC 先验真，再解释全部关联；每条 stream 必须只有首个认证事件 | 新 Reader 必须读完整事件链，不能仅将 `stream.count != 1` 删掉 |
 | [阶段无关 U verifier](../../src/harnessix/product_config/git_user_observation.py#L188) | 显式借原 Session、transactions、Router、Reader 与 snapshot_ports；本次重读完整认证历史，不要求准备阶段 pending Call | B3 必需只读依赖已落地；不是决定来源 Proof、终端锁或 Writer |
 | [共享末轮配方](../../src/harnessix/product_config/git_user_observation.py#L376) | 准备器与 verifier 共用目录、逻辑 Git、历史、Source、物理 Index 的原顺序；历史/Source 由各入口闭包提供 | 原准备器仍保留 pending Call；collector 不迁入此 helper，原前后观察窗口不变 |
-| [原 Session 决定](../../src/harnessix/agent/trusted_action_session.py#L147) | Router 先提交检查点和 Route，Session 再以原时间戳 CAS 追加 `ItemFinished(COMPLETED)` | 三库提交顺序有恢复窗口，不存在共同数据库事务 |
-| [原恢复](../../src/harnessix/agent/trusted_action_session.py#L96) | waiting_approval 下用原 Gateway `sync_decision` 补 Session 投影 | 先由原协调器修复，再进入 Git 事实事务；认证 Writer 自身不作决定 |
-| [原 Router.decide](../../src/harnessix/trusted_actions/router.py#L218) | REQUIRE_APPROVAL 才接受决定；既有决定精确重放；approved→ready，rejected→denied | `ready` 也可能来自策略 ALLOW，必须核对原检查点与完整 Session 决定 |
-| [原 execute/reconcile](../../src/harnessix/trusted_actions/operation_router.py#L40) | execute 走原批准检查和 operation claim；reconcile 从 unknown 领取原对账 operation | 新 Git 事实不是 claim，也不能替代该入口 |
+| [原 Session 决定](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_session.py#L147) | Router 先提交检查点和 Route，Session 再以原时间戳 CAS 追加 `ItemFinished(COMPLETED)` | 三库提交顺序有恢复窗口，不存在共同数据库事务 |
+| [原恢复](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_session.py#L96) | waiting_approval 下用原 Gateway `sync_decision` 补 Session 投影 | 先由原协调器修复，再进入 Git 事实事务；认证 Writer 自身不作决定 |
+| [原 Router.decide](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py#L218) | REQUIRE_APPROVAL 才接受决定；既有决定精确重放；approved→ready，rejected→denied | `ready` 也可能来自策略 ALLOW，必须核对原检查点与完整 Session 决定 |
+| [原 execute/reconcile](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/operation_router.py#L40) | execute 走原批准检查和 operation claim；reconcile 从 unknown 领取原对账 operation | 新 Git 事实不是 claim，也不能替代该入口 |
 | [GitDB v2 phase 枚举](../../src/harnessix/delivery/git_store_schema_v2.py#L11) | 有 approved、failed，没有 denied、cancelled | 在现有 schema 内只能使用明确的负向正文变体；不能凭 API 名声称 DDL 接受这些 phase |
 | [原 Prefix Writer](../../src/harnessix/product_config/git_prefix_writer.py#L166) | 旧事件/Seal 不可改写；允许追加及推进当前投影；NativeBridge 新行仍被拒绝 | 物理能力足够，但语义必须由新业务 Proof 判断；桥接拒绝保持 |
-| [原取消](../../src/harnessix/trusted_actions/preparation_rejection.py#L55) | 仅 cancelling 且 Route pending 时提交 `system.cancel / rejected / turn_cancelled`；不补一个已完成 Session 人工审批 | 取消与人工 denied 是不同事实，不能伪造取消的 ApprovalRecord |
+| [原取消](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/preparation_rejection.py#L55) | 仅 cancelling 且 Route pending 时提交 `system.cancel / rejected / turn_cancelled`；不补一个已完成 Session 人工审批 | 取消与人工 denied 是不同事实，不能伪造取消的 ApprovalRecord |
 
 ### 2.2 指纹与认证来源不是一回事
 
-Session 的请求指纹由原 [build_approval](../../src/harnessix/trusted_actions/agent_gateway_output.py#L90) 调用原
+Session 的请求指纹由原 [build_approval](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_output.py#L90) 调用原
 [trusted_action_request_fingerprint](../../src/harnessix/agent/approvals.py#L99) 生成，绑定完整 Thread/Turn/Call、Route、Execution、Policy、Review。
 Router 的 `ExecutionApprovalCheckpoint.decision.request_fingerprint` 则绑定 **Execution Plan fingerprint**。
-原 [_decision_projection](../../src/harnessix/trusted_actions/agent_gateway_support.py#L454) 保留 outcome/actor/reason/decided_at，将请求指纹投影为 Session 请求指纹。
+原 [_decision_projection](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_support.py#L454) 保留 outcome/actor/reason/decided_at，将请求指纹投影为 Session 请求指纹。
 两种指纹不能直接相等比较，也不能创建第三种批准算法。
 
-原 [authenticated_thread_history](../../src/harnessix/session/sqlite_history.py#L104) 在同一只读 Session 事务认证完整事件并重放 Reducer。
-原 [Router.events](../../src/harnessix/trusted_actions/router.py#L313) 经 Audit Store 核对完整 Hash 链、Plan/Resource/Policy 及末端投影。
+原 [authenticated_thread_history](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite_history.py#L104) 在同一只读 Session 事务认证完整事件并重放 Reducer。
+原 [Router.events](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py#L313) 经 Audit Store 核对完整 Hash 链、Plan/Resource/Policy 及末端投影。
 Route Hash 链不是新增 MAC 权威：人工批准必须同时由原认证 Session 决定、原 Execution 检查点及 Route 完整链交叉成立。
 
 ### 2.3 可复用详设
@@ -114,7 +86,7 @@ prepared 的连接登记、四库观察、终端读集合详见 [prepared 详细
 物理认证详见 [Prefix 账本](m09-r4-git-prefix-ledger.md)；完整 Plan/Core 及材料详见
 [交付意图](m09-r4-git-delivery-plan.md)、[Checkpoint 准备](m09-r4-git-checkpoint-preparation.md)、
 [用户 Git 观察](m09-r4-git-user-observation.md) 与 [父历史消费者](m09-r4-git-parent-consumers.md)。
-原权限、Owner、Review、恢复语义沿用 [Trusted Actions](../modules/trusted-actions.md)、[Session](../modules/session.md)、[Artifacts](../modules/artifacts.md)。
+原权限、Owner、Review、恢复语义沿用 [Trusted Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)、[Session](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)、[Artifacts](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)。
 本增量只补决定事实边界，不重新展开上述全系统设计。
 
 ## 3. 设计目标、非目标与验收标准
@@ -414,10 +386,10 @@ cancelled 变体另含 `cancel_event`、`approval_cancel_event`、`call_result_e
 
 **保留既有 128 / 512 KiB / 60 秒边界，不升配、不分批规避、不刷新。** 128 必须按原合同所属维度消费，不新增“128 个关联”或“128 并发”的解释：
 原路径最多 128 段、材料输入 argv 最多 128 项、原 operation 尝试上界 128、Artifact 每 Turn 默认 128 项均继续由原端口/策略控制。
-对应来源为 [原路径规划](../../src/harnessix/delivery/planner.py#L196)、
+对应来源为 [原路径规划](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/planner.py#L196)、
 [材料输入合同](../../src/harnessix/delivery/git_material_input_contracts.py#L231)、
-[operation claim](../../src/harnessix/trusted_actions/operation_store.py#L93)、
-[ArtifactPolicy](../../src/harnessix/artifacts/contracts.py#L48)；不将默认值误当不可配置的新全局容量。
+[operation claim](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/operation_store.py#L93)、
+[ArtifactPolicy](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/contracts.py#L48)；不将默认值误当不可配置的新全局容量。
 512 KiB 来自原 `MAX_PRODUCT_GIT_PLAN_BYTES`；60 秒来自原 `_BASELINE_TIMEOUT_SECONDS`，覆盖一整次认证操作。
 原物理捕获仍为每表 100000 行、每列 512 KiB、全集捕获 32 MiB；Review 仍按原最多 200 条分页、页面字节限额与最多 50 页完整覆盖，不采样。
 原 Session 历史、Scope/父闭包、8 MiB 文件、32 MiB 镜像、原 Artifact/Secret 及平台门禁均不放宽。
@@ -579,7 +551,7 @@ Audit events/Execution checkpoint 的同步读接口当前没有本操作 checkp
 这属于原宿主所有权生命周期，不是重新签发业务批准；操作内 token/fence 替换一律拒绝，历史正文不携带可重放 Owner token。
 
 **已实现的同锁同步原语，不等于完整屏障。**
-[`TrustedActionSessionRuntime._sync_decision_in_owned_thread`](../../src/harnessix/agent/trusted_action_runtime.py)
+[`TrustedActionSessionRuntime._sync_decision_in_owned_thread`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_runtime.py)
 委托唯一 Session 同步算法，借用实际 `RuntimeThreadLock`；逐边界核对原锁、原 Task 和 acquire 代际，
 不释放重取、不补新决定、不执行效果。原 `sync_decision` 兼容入口保留。
 同步异常原样向上抛出，不得开启 Git BEGIN；若 Session append 已提交，后续漂移拒绝不能反向撤销原事实。
@@ -726,21 +698,21 @@ B4原语可以独立于SQLite原生来源研究开发，但默认Writer准入仍
 
 | 变更点 | 已存在源码与符号 | 当前边界/拟议处理 |
 |---|---|---|
-| 原请求合同及重建 | [trusted_action_contracts.py:28](../../src/harnessix/agent/trusted_action_contracts.py#L28)、[build_approval:90](../../src/harnessix/trusted_actions/agent_gateway_output.py#L90) | 复用完整请求，不另造指纹 |
-| 认证完整 Session | [sqlite_history.py:104](../../src/harnessix/session/sqlite_history.py#L104)、[apply_event:50](../../src/harnessix/agent/reducer.py#L50) | 原完整认证后定位与重放前缀；不只读取当前 Thread |
-| 决定事件与原恢复 | [record_action_decision:147](../../src/harnessix/agent/trusted_action_session.py#L147)、[sync_action_decision:96](../../src/harnessix/agent/trusted_action_session.py#L96) | 原恢复完成后再接 Git 屏障 |
-| 原时间与 Item 不变量 | [_finish_item:343](../../src/harnessix/agent/item_reducer.py#L343)、[runtime approval:1191](../../src/harnessix/agent/runtime.py#L1206) | 事件时间与原 Turn 预算；不刷新批准期限 |
-| 原 Router 授权 | [decide:218](../../src/harnessix/trusted_actions/router.py#L218)、[_prepare_execution:327](../../src/harnessix/trusted_actions/router.py#L327) | 新事实不作决定、不替代 execute 检查 |
-| 原 Route 全事件与检查点 | [Audit.events:186](../../src/harnessix/trusted_actions/store.py#L186)、[load_approval:247](../../src/harnessix/execution/store.py#L247) | 完整链与原检查点交叉；不虚构 checkpoint 参数 |
-| 原 operation 与 Owner | [claim_operation:93](../../src/harnessix/trusted_actions/operation_store.py#L93)、[ownership_store.py:43](../../src/harnessix/trusted_actions/ownership_store.py#L43) | 原租约不变；拟议只读 fence 核验 |
-| 原取消与终结 | [cancel_pending_approval:55](../../src/harnessix/trusted_actions/preparation_rejection.py#L55)、[runtime._finish:2593](../../src/harnessix/agent/runtime.py#L2637) | 严格区分审批前取消、批准后取消与 unknown |
+| 原请求合同及重建 | [trusted_action_contracts.py:28](../../src/harnessix/agent/trusted_action_contracts.py#L28)、[build_approval:90](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/agent_gateway_output.py#L90) | 复用完整请求，不另造指纹 |
+| 认证完整 Session | [sqlite_history.py:104](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/session/sqlite_history.py#L104)、[apply_event:50](../../src/harnessix/agent/reducer.py#L50) | 原完整认证后定位与重放前缀；不只读取当前 Thread |
+| 决定事件与原恢复 | [record_action_decision:147](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_session.py#L147)、[sync_action_decision:96](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_session.py#L96) | 原恢复完成后再接 Git 屏障 |
+| 原时间与 Item 不变量 | [_finish_item:343](../../src/harnessix/agent/item_reducer.py#L343)、[runtime approval:1191](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py#L1206) | 事件时间与原 Turn 预算；不刷新批准期限 |
+| 原 Router 授权 | [decide:218](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py#L218)、[_prepare_execution:327](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/router.py#L327) | 新事实不作决定、不替代 execute 检查 |
+| 原 Route 全事件与检查点 | [Audit.events:186](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/store.py#L186)、[load_approval:247](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/execution/store.py#L247) | 完整链与原检查点交叉；不虚构 checkpoint 参数 |
+| 原 operation 与 Owner | [claim_operation:93](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/operation_store.py#L93)、[ownership_store.py:43](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/ownership_store.py#L43) | 原租约不变；拟议只读 fence 核验 |
+| 原取消与终结 | [cancel_pending_approval:55](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions/preparation_rejection.py#L55)、[runtime._finish:2593](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py#L2637) | 严格区分审批前取消、批准后取消与 unknown |
 | 原 Plan/Core 全绑定 | [PlanV2:113](../../src/harnessix/product_config/git_delivery_observed_contracts.py#L113)、[load_route_core_v2:41](../../src/harnessix/product_config/git_delivery_route_core.py#L41) | 原 Plan2 与完整材料不变，不重新生成 |
 | 原 U/Source 复核 | [verify_product_git_user_observation:184](../../src/harnessix/product_config/git_user_observation.py#L188)、[_verify_observed_git_state:368](../../src/harnessix/product_config/git_user_observation.py#L376)、[_verify_observation:469](../../src/harnessix/product_config/git_checkpoint_preparation.py#L469)、[verify_git_delivery_source:271](../../src/harnessix/product_config/git_delivery_source.py#L271) | 必需只读依赖和共享配方已落地；准备器保留 pending Call，collector 保持原窗口；决定接线及终端缺口未闭合 |
-| 原 Review 全文与 MAC | [Artifact.read:334](../../src/harnessix/artifacts/sqlite.py#L334)、[matching_action_review:141](../../src/harnessix/artifacts/action_review_store.py#L141) | 原只读验证、全页与终端全文；不 publish |
+| 原 Review 全文与 MAC | [Artifact.read:334](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/sqlite.py#L334)、[matching_action_review:141](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_review_store.py#L141) | 原只读验证、全页与终端全文；不 publish |
 | 当前 prepared 边界 | [contracts:17](../../src/harnessix/product_config/git_prepared_link_contracts.py#L17)、[proof:162](../../src/harnessix/product_config/git_prepared_link_proof.py#L162)、[rows:46](../../src/harnessix/product_config/git_prepared_link_rows.py#L46)、[ledger:50](../../src/harnessix/product_config/git_prepared_link_ledger.py#L51) | 旧接口不放宽；新增窄域历史适配 |
 | 原物理事件/claims 连续性 | [record_bodies:63](../../src/harnessix/product_config/git_prefix_records.py#L63)、[verify_record_streams:116](../../src/harnessix/product_config/git_prefix_records.py#L116) | 原 sequence+1 关系及唯一 epoch |
 | 原事务发布与连接 | [begin:138](../../src/harnessix/product_config/git_prefix_writer.py#L138)、[publish:256](../../src/harnessix/product_config/git_prefix_writer.py#L256)、[connection:85](../../src/harnessix/product_config/git_prepared_link_connection.py#L85) | 同原事务追加，NativeBridge 原拒绝保持 |
-| 全集观察与终端 | [observation:56](../../src/harnessix/product_config/git_prepared_link_observation.py#L56)、[terminal_read_control.py](../../src/harnessix/workspace/terminal_read_control.py) | 复用原局部控制；新增决定证据，不直接复用 pending-only terminal Proof |
+| 全集观察与终端 | [observation:56](../../src/harnessix/product_config/git_prepared_link_observation.py#L56)、[terminal_read_control.py](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/terminal_read_control.py) | 复用原局部控制；新增决定证据，不直接复用 pending-only terminal Proof |
 | 精确 DDL | [git_store_schema_v2.py:11](../../src/harnessix/delivery/git_store_schema_v2.py#L11) | schema 不变，负向 storage phase 为 failed |
 
 ### 12.2 已存在测试锚点与证据边界
@@ -749,8 +721,8 @@ B4原语可以独立于SQLite原生来源研究开发，但默认Writer准入仍
 |---|---|---|
 | [prepared contracts](../../tests/product_config/test_git_prepared_link_contracts.py) | `test_even_a_valid_original_decision_is_not_prepared` | 旧 prepared 边界必须保留；不能改期望以放宽合同 |
 | [prepared ledger](../../tests/product_config/test_git_prepared_link_ledger.py) | `test_valid_original_mac_does_not_prove_prepared_business_semantics` | 真 MAC 不等于业务正确，扩展为决定事实反例 |
-| [Agent Trusted Action](../../tests/agent/test_trusted_action_runtime.py) | `test_runtime_recovers_router_first_approval_crash_without_second_prompt` | 原 Router-first 恢复已有测试入口；不是 Git 决定联调结果 |
-| [审批崩溃恢复](../../tests/agent/test_approval_crash_recovery.py) | `test_approval_crash_boundaries` | 原审批提交边界回归基础 |
+| [Agent Trusted Action](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_trusted_action_runtime.py) | `test_runtime_recovers_router_first_approval_crash_without_second_prompt` | 原 Router-first 恢复已有测试入口；不是 Git 决定联调结果 |
+| [审批崩溃恢复](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_approval_crash_recovery.py) | `test_approval_crash_boundaries` | 原审批提交边界回归基础 |
 | [Prefix 账本](../../tests/delivery/test_git_prefix_ledger.py) | `test_caller_rollback_preserves_previous_genesis_without_partial_authentication` | 原事务回滚不留部分认证的既有验证意图 |
 | [精确 schema](../../tests/delivery/test_git_store_schema_v2.py) | 已存在测试文件 | DDL/checksum 不变的回归承载位置；本增量用例待定 |
 | [U 只读 verifier](../../tests/product_config/test_git_user_observation_verification.py) | `test_real_completed_patch_history_verifies_read_only_without_recapture_or_cas_write`、`test_caller_history_cannot_replace_original_authenticated_complete_history` | 实际 Session 完整历史与原 Git/Source2 的只读复核用例，不代表决定 Writer 或发布认证 |

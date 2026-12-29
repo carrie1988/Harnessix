@@ -12,13 +12,11 @@ modules:
   - models
 related_adrs:
   - docs/adr/0061-terminal-turn-retry-and-provider-neutral-history.md
-related_tests:
-  - tests/context/test_turn_retry_provider_switch.py
-  - tests/context/test_turn_retry_recovery.py
+related_tests: []
 supersedes: []
 ---
 
-> **历史专题设计**：本文保留0.6.5终态Turn Retry、Interrupted Recovery与Provider切换的增量设计，不再作为当前实现的唯一事实源。当前Retry入口、状态机和恢复语义见[Agent Runtime模块](modules/agent.md)，事务与迁移见[Session模块](modules/session.md)，Provider中立历史分别见[Context模块](modules/context.md)与[Model Runtime模块](modules/models.md)。
+> **历史专题设计**：本文保留0.6.5终态Turn Retry、Interrupted Recovery与Provider切换的增量设计，不再作为当前实现的唯一事实源。当前Retry入口、状态机和恢复语义见[Agent Runtime模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)，事务与迁移见[Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)，Provider中立历史分别见[Context模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md)与[Model Runtime模块](modules/models.md)。
 
 # Turn Retry、Interrupted Recovery 与 Provider 切换详细设计
 

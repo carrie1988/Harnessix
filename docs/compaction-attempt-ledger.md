@@ -13,15 +13,11 @@ modules:
   - session
 related_adrs:
   - docs/adr/0059-compaction-attempt-ledger-and-purpose-costs.md
-related_tests:
-  - tests/context/test_compaction_ledger.py
-  - tests/context/test_compaction_ledger_recovery.py
-  - tests/models/test_compaction_costs.py
-  - tests/evals/test_compaction_campaign.py
+related_tests: []
 supersedes: []
 ---
 
-> **历史专题设计**：本文保留0.6.3摘要尝试账本的增量设计，不再作为当前实现的唯一事实源。当前合同、运行主链和持久化边界见[Context模块](modules/context.md)、[Agent Runtime模块](modules/agent.md)、[Model Runtime模块](modules/models.md)、[Evals模块](modules/evals.md)与[Session模块](modules/session.md)。
+> **历史专题设计**：本文保留0.6.3摘要尝试账本的增量设计，不再作为当前实现的唯一事实源。当前合同、运行主链和持久化边界见[Context模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md)、[Agent Runtime模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)、[Model Runtime模块](modules/models.md)、[Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)与[Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)。
 
 # 0.6.3 摘要尝试账本详细设计
 

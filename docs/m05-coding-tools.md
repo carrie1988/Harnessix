@@ -18,12 +18,7 @@ related_adrs:
   - docs/adr/0044-coding-eval-contract-and-grader.md
   - docs/adr/0053-tool-concurrency-and-error-taxonomy.md
 related_tests:
-  - tests/tools
-  - tests/artifacts
-  - tests/patches
   - tests/processes
-  - tests/evals
-  - tests/delivery
 supersedes: []
 ---
 
@@ -76,15 +71,15 @@ flowchart LR
 
 | 0.5关注点 | 当前事实源 | 当前源码包 | 责任边界 |
 |---|---|---|---|
-| 文件、搜索和Git只读工具 | [Tools模块](modules/tools.md) | [`src/harnessix/tools`](../src/harnessix/tools/) | Workspace读取、Revision、范围、并发和错误 |
-| 大对象和模型历史引用 | [Artifacts模块](modules/artifacts.md) | [`src/harnessix/artifacts`](../src/harnessix/artifacts/) | 原子发布、分页、完整性、TTL和访问范围 |
-| Patch和批次 | [Patches模块](modules/patches.md) | [`src/harnessix/patches`](../src/harnessix/patches/) | 计划、受管副本、审批、效果、恢复和Diff |
-| Process与测试Profile | [Processes模块](modules/processes.md) | [`src/harnessix/processes`](../src/harnessix/processes/) | 命令合同、Owner、Lease、PTY、输出和恢复 |
-| Workspace安全 | [Workspace模块](modules/workspace.md) | [`src/harnessix/workspace`](../src/harnessix/workspace/) | 逻辑路径、对象Snapshot、Secure Reader和租约 |
-| 执行准入 | [Execution模块](modules/execution.md) | [`src/harnessix/execution`](../src/harnessix/execution/) | 不可变计划、环境/Secret/Sandbox和审批绑定 |
-| 统一Action路由 | [Trusted Actions模块](modules/trusted-actions.md) | [`src/harnessix/trusted_actions`](../src/harnessix/trusted_actions/) | Binding、资源、Policy、审计和Reconcile |
-| 文件与Git交付 | [Delivery模块](modules/delivery.md) | [`src/harnessix/delivery`](../src/harnessix/delivery/) | Workspace Transaction、Git Commit和Push |
-| Coding Eval | [Evals模块](modules/evals.md) | [`src/harnessix/evals`](../src/harnessix/evals/) | Task、物化、Agent Run、Grader、Campaign和成本 |
+| 文件、搜索和Git只读工具 | [Tools模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md) | [`src/harnessix/tools`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools) | Workspace读取、Revision、范围、并发和错误 |
+| 大对象和模型历史引用 | [Artifacts模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md) | [`src/harnessix/artifacts`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts) | 原子发布、分页、完整性、TTL和访问范围 |
+| Patch和批次 | [Patches模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md) | [`src/harnessix/patches`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/patches) | 计划、受管副本、审批、效果、恢复和Diff |
+| Process与测试Profile | [Processes模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md) | [`src/harnessix/processes`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/processes) | 命令合同、Owner、Lease、PTY、输出和恢复 |
+| Workspace安全 | [Workspace模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md) | [`src/harnessix/workspace`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace) | 逻辑路径、对象Snapshot、Secure Reader和租约 |
+| 执行准入 | [Execution模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/execution.md) | [`src/harnessix/execution`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/execution) | 不可变计划、环境/Secret/Sandbox和审批绑定 |
+| 统一Action路由 | [Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) | [`src/harnessix/trusted_actions`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/trusted_actions) | Binding、资源、Policy、审计和Reconcile |
+| 文件与Git交付 | [Delivery模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md) | [`src/harnessix/delivery`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery) | Workspace Transaction、Git Commit和Push |
+| Coding Eval | [Evals模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | [`src/harnessix/evals`](../src/harnessix/evals/) | Task、物化、Agent Run、Grader、Campaign和成本 |
 | 测试方法与证据 | [测试与Eval规范](testing-and-evals.md)、[验证证据索引](validation/README.md) | 跨模块 | 当前门禁、指标、证据生命周期与真实结果 |
 
 ## 5. 历史架构关系
@@ -126,13 +121,13 @@ flowchart TD
 
 | 边界 | 0.5建立的历史语义 | 当前阅读入口 |
 |---|---|---|
-| 读取期间文件变化 | Revision或对象漂移拒绝 | [Tools](modules/tools.md)、[Workspace](modules/workspace.md) |
-| Artifact发布中断 | 正文、Manifest和Session结果原子提交 | [Artifacts](modules/artifacts.md) |
-| 单文件Patch结果丢失 | 观察Pre/Post与账本，不盲目重放 | [Patches](modules/patches.md) |
-| 批次部分效果 | 保存成员游标与已知结果，恢复只核对 | [Patches](modules/patches.md) |
-| Process宿主退出 | Action Journal为执行事实，Agent显式观察 | [Processes](modules/processes.md)、[Agent](modules/agent.md) |
-| Eval中断 | Run/Campaign持久状态和预算决定是否继续 | [Evals](modules/evals.md) |
-| 交付来源漂移 | 精确Source Commit、Clean Tree和计划摘要不匹配即拒绝 | [Delivery](modules/delivery.md) |
+| 读取期间文件变化 | Revision或对象漂移拒绝 | [Tools](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)、[Workspace](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md) |
+| Artifact发布中断 | 正文、Manifest和Session结果原子提交 | [Artifacts](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md) |
+| 单文件Patch结果丢失 | 观察Pre/Post与账本，不盲目重放 | [Patches](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md) |
+| 批次部分效果 | 保存成员游标与已知结果，恢复只核对 | [Patches](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md) |
+| Process宿主退出 | Action Journal为执行事实，Agent显式观察 | [Processes](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)、[Agent](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md) |
+| Eval中断 | Run/Campaign持久状态和预算决定是否继续 | [Evals](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) |
+| 交付来源漂移 | 精确Source Commit、Clean Tree和计划摘要不匹配即拒绝 | [Delivery](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md) |
 
 ## 8. 当前与0.5结束状态的差异
 
@@ -148,8 +143,8 @@ flowchart TD
 
 - [测试里程碑历史第14～53节](testing-and-evals-milestone-history.md#14-051-只读编码工具验收2026-09-03)；
 - [真实Provider验证证据](validation/README.md)；
-- [`tests/tools`](../tests/tools/)、[`tests/artifacts`](../tests/artifacts/)、[`tests/patches`](../tests/patches/)；
-- [`tests/processes`](../tests/processes/)、[`tests/evals`](../tests/evals/)、[`tests/delivery`](../tests/delivery/)；
+- [`tests/tools`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools)、[`tests/artifacts`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/artifacts)、[`tests/patches`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/patches)；
+- [`tests/processes`](../tests/processes/)、[`tests/evals`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals)、[`tests/delivery`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/delivery)；
 - 当前全量策略见[测试与Eval规范](testing-and-evals.md)。
 
 历史测试数量只描述对应提交。当前版本必须重新执行`make spec`与`make check`。

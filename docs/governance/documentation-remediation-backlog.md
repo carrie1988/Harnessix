@@ -93,13 +93,13 @@ DOC-1.1和DOC-1.2已经完成。0.9.1及后续重大产品实现必须在同一�
 
 ## 6. DOC-1.2：两份黄金样例
 
-状态：**已完成**。交付[Agent Runtime模块设计](../modules/agent.md)和
+状态：**已完成**。交付[Agent Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)和
 [Action Plane子系统设计](../subsystems/action-plane.md)，并完成源码反向核对、测试正向定位、链接、
 元数据、敏感信息和Mermaid渲染验证。
 
 ### 6.1 Agent Runtime模块设计
 
-目标文件：[Agent Runtime模块设计](../modules/agent.md)。
+目标文件：[Agent Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)。
 
 必须覆盖：
 
@@ -108,7 +108,7 @@ DOC-1.1和DOC-1.2已经完成。0.9.1及后续重大产品实现必须在同一�
 - 正常、多Tool、审批、Steering、取消、重试和恢复时序；
 - 状态转换、不变量、持久事实顺序和Provider中立历史；
 - 重点类/函数、字段、错误、观测、伪代码及测试映射；
-- [agent源码包](../../src/harnessix/agent/)和[agent测试](../../tests/agent/)的推荐阅读路线。
+- [agent源码包](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent)和[agent测试](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent)的推荐阅读路线。
 
 ### 6.2 Action Plane子系统设计
 
@@ -149,57 +149,57 @@ DOC-1.1和DOC-1.2已经完成。0.9.1及后续重大产品实现必须在同一�
 
 ### 7.1 Wave A：模型、上下文和持久状态
 
-进度：**4/4，已完成**。已完成[Session](../modules/session.md)、[Context](../modules/context.md)、[Artifact](../modules/artifacts.md)和[Model](../modules/models.md)模块设计。
+进度：**4/4，已完成**。已完成[Session](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)、[Context](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md)、[Artifact](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)和[Model](../modules/models.md)模块设计。
 
 | 顺序 | 源码包 | 目标文档 | 重点 |
 |---:|---|---|---|
-| 1 | `session` | [docs/modules/session.md](../modules/session.md) | Event Log、投影、22次迁移、CAS、恢复；已完成 |
-| 2 | `context` | [docs/modules/context.md](../modules/context.md) | Source优先级、预算、检查、Compaction窗口；已完成 |
-| 3 | `artifacts` | [docs/modules/artifacts.md](../modules/artifacts.md) | 大对象、覆盖证明、Diff和模型历史；已完成 |
+| 1 | `session` | [docs/modules/session.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md) | Event Log、投影、22次迁移、CAS、恢复；已完成 |
+| 2 | `context` | [docs/modules/context.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md) | Source优先级、预算、检查、Compaction窗口；已完成 |
+| 3 | `artifacts` | [docs/modules/artifacts.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md) | 大对象、覆盖证明、Diff和模型历史；已完成 |
 | 4 | `models` | [docs/modules/models.md](../modules/models.md) | Provider端口、流式事件、尝试/用量/成本账本；已完成 |
 
 ### 7.2 Wave B：工具、补丁和进程执行
 
-进度：**4/4，已完成**。[Coding Tool Runtime](../modules/tools.md)、
-[Managed Patch Runtime](../modules/patches.md)、[Execution Plan](../modules/execution.md)和
-[Process Runtime](../modules/processes.md)已完成。
+进度：**4/4，已完成**。[Coding Tool Runtime](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)、
+[Managed Patch Runtime](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md)、[Execution Plan](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/execution.md)和
+[Process Runtime](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)已完成。
 
 | 顺序 | 源码包 | 目标文档 | 重点 |
 |---:|---|---|---|
-| 1 | `tools` | [docs/modules/tools.md](../modules/tools.md) | 只读/搜索/Git工具、分页、稳定模型视图；已完成 |
-| 2 | `patches` | [docs/modules/patches.md](../modules/patches.md) | Prepared Patch、批次、Diff、Agent桥接和恢复；已完成 |
-| 3 | `execution` | [docs/modules/execution.md](../modules/execution.md) | Execution Plan、持久存储和审批绑定；已完成 |
-| 4 | `processes` | [docs/modules/processes.md](../modules/processes.md) | 跨平台进程、PTY、Owner、租约和终态；已完成 |
+| 1 | `tools` | [docs/modules/tools.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md) | 只读/搜索/Git工具、分页、稳定模型视图；已完成 |
+| 2 | `patches` | [docs/modules/patches.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md) | Prepared Patch、批次、Diff、Agent桥接和恢复；已完成 |
+| 3 | `execution` | [docs/modules/execution.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/execution.md) | Execution Plan、持久存储和审批绑定；已完成 |
+| 4 | `processes` | [docs/modules/processes.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md) | 跨平台进程、PTY、Owner、租约和终态；已完成 |
 
 ### 7.3 Wave C：Action、安全与可信边界
 
-进度：**7/7，已完成**。[Domain](../modules/domain.md)、[Policy](../modules/policy.md)、
-[Executors](../modules/executors.md)、[Storage](../modules/storage.md)、
-[Sandbox](../modules/sandbox.md)、[Secrets](../modules/secrets.md)和
-[Trusted Actions](../modules/trusted-actions.md)已完成。Wave D当前进度为**4/4，已完成**，包括
-[Workspace](../modules/workspace.md)、[Delivery](../modules/delivery.md)、
-[Evals](../modules/evals.md)和[Observability](../modules/observability.md)。
+进度：**7/7，已完成**。[Domain](../modules/domain.md)、[Policy](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/policy.md)、
+[Executors](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/executors.md)、[Storage](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md)、
+[Sandbox](../modules/sandbox.md)、[Secrets](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/secrets.md)和
+[Trusted Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)已完成。Wave D当前进度为**4/4，已完成**，包括
+[Workspace](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md)、[Delivery](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)、
+[Evals](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)和[Observability](../modules/observability.md)。
 
 | 顺序 | 源码包 | 目标文档 | 重点 |
 |---:|---|---|---|
 | 1 | `domain` | [docs/modules/domain.md](../modules/domain.md) | Action领域对象、状态和错误；已完成 |
-| 2 | `policy` | [docs/modules/policy.md](../modules/policy.md) | 决策输入、风险、审批策略；已完成 |
-| 3 | `executors` | [docs/modules/executors.md](../modules/executors.md) | Executor合同、副作用和对账；已完成 |
-| 4 | `storage` | [docs/modules/storage.md](../modules/storage.md) | Action Journal、Schema/Migration、队列、租约、多Worker Claim和恢复；已完成 |
+| 2 | `policy` | [docs/modules/policy.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/policy.md) | 决策输入、风险、审批策略；已完成 |
+| 3 | `executors` | [docs/modules/executors.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/executors.md) | Executor合同、副作用和对账；已完成 |
+| 4 | `storage` | [docs/modules/storage.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md) | Action Journal、Schema/Migration、队列、租约、多Worker Claim和恢复；已完成 |
 | 5 | `sandbox` | [docs/modules/sandbox.md](../modules/sandbox.md) | Profile、Container、网络和能力探测；已完成 |
-| 6 | `secrets` | [docs/modules/secrets.md](../modules/secrets.md) | Secret引用、注入、守卫和脱敏；已完成 |
-| 7 | `trusted_actions` | [docs/modules/trusted-actions.md](../modules/trusted-actions.md) | 统一风险路由、审计链和扩展边界；已完成 |
+| 6 | `secrets` | [docs/modules/secrets.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/secrets.md) | Secret引用、注入、守卫和脱敏；已完成 |
+| 7 | `trusted_actions` | [docs/modules/trusted-actions.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) | 统一风险路由、审计链和扩展边界；已完成 |
 
 ### 7.4 Wave D：工作区、交付、评测与观测
 
-进度：**4/4，已完成**。[Workspace](../modules/workspace.md)、[Delivery](../modules/delivery.md)、
-[Evals](../modules/evals.md)和[Observability](../modules/observability.md)均已完成。
+进度：**4/4，已完成**。[Workspace](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md)、[Delivery](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)、
+[Evals](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md)和[Observability](../modules/observability.md)均已完成。
 
 | 顺序 | 源码包 | 目标文档 | 重点 |
 |---:|---|---|---|
-| 1 | `workspace` | [docs/modules/workspace.md](../modules/workspace.md) | 路径、选择资源Snapshot、Secure Reader、Fencing Lease和一致性；已完成 |
-| 2 | `delivery` | [docs/modules/delivery.md](../modules/delivery.md) | Workspace Transaction、私有Blob、Rollback、Git Worktree/Checkpoint/Commit和Push；已完成 |
-| 3 | `evals` | [docs/modules/evals.md](../modules/evals.md) | 任务合同、分级、Campaign、预算和交付证据；已完成 |
+| 1 | `workspace` | [docs/modules/workspace.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md) | 路径、选择资源Snapshot、Secure Reader、Fencing Lease和一致性；已完成 |
+| 2 | `delivery` | [docs/modules/delivery.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md) | Workspace Transaction、私有Blob、Rollback、Git Worktree/Checkpoint/Commit和Push；已完成 |
+| 3 | `evals` | [docs/modules/evals.md](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/evals.md) | 任务合同、分级、Campaign、预算和交付证据；已完成 |
 | 4 | `observability` | [docs/modules/observability.md](../modules/observability.md) | Trace/Metric/Log、持久传播、低基数、异常隐私和分链故障隔离；已完成 |
 
 ### 7.5 每个模块的完成条件
@@ -220,12 +220,12 @@ DOC-1.1和DOC-1.2已经完成。0.9.1及后续重大产品实现必须在同一�
 | 产品协议 | `app_server` | [App Server模块设计](../modules/app-server.md) | 已完成：连接状态、应用命令、后台Turn、Replay/Delta、stdio背压关闭、Scoped Artifact与默认装配边界 |
 | 产品协议 | `sdk` | [SDK模块设计](../modules/sdk.md) | 已完成：双客户端、进程内/子进程、并发取消、身份/游标恢复、HTTP资源及真实加固差距 |
 | 产品装配 | `product_config` | [Product Config模块设计](../modules/product-config.md) | 已完成：严格配置、迁移、Profile CAS、Secret引用、安全Fallback和启动事务 |
-| 产品装配 | `product_state`、`product_actions`、`product_runtime` | [Product State](../modules/product-state.md)、[Product Actions](../modules/product-actions.md)、[Product Runtime](../modules/product-runtime.md) | 已完成：2026-12-05由`product_config`按职责拆出（ADR 0203），各有现行模块设计 |
-| 产品装配 | `api` | [API模块设计](../modules/api.md) | 已完成：Action资源、Lifespan、状态码、错误、Trace、身份、资源预算和部署边界 |
-| 产品装配 | `adapters` | [Adapter模块设计](../modules/adapters.md) | 已完成：LangChain Tool映射、固定Context、状态投影、Tool Call身份、幂等恢复与真实LangGraph证据边界 |
-| 扩展协议 | `mcp` | [MCP模块设计](../modules/mcp.md) | 已完成：受管Target、目录/Schema/结果合同、SQLite状态、调用前漂移、Trusted Action、UNKNOWN/Reconcile、只读stdio Server和生产差距 |
-| 扩展 | `skills` | [Skill模块设计](../modules/skills.md) | 已完成：本地来源、Frontmatter、目录摘要、冲突消歧、渐进加载、安全Reader、访问账本、Action Gateway、Secret/提示注入和生产差距 |
-| 扩展 | `hooks` | [Hook模块设计](../modules/hooks.md) | 已完成：声明式Definition、捕获时摘要授权、精确Matcher、确定Run、双账本、Action执行Timeout、取消、Interrupted恢复和生产差距 |
+| 产品装配 | `product_state`、`product_actions`、`product_runtime` | [Product State](../modules/product-state.md)、[Product Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/product-actions.md)、[Product Runtime](../modules/product-runtime.md) | 已完成：2026-12-05由`product_config`按职责拆出（ADR 0203），各有现行模块设计 |
+| 产品装配 | `api` | [API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md) | 已完成：Action资源、Lifespan、状态码、错误、Trace、身份、资源预算和部署边界 |
+| 产品装配 | `adapters` | [Adapter模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/adapters.md) | 已完成：LangChain Tool映射、固定Context、状态投影、Tool Call身份、幂等恢复与真实LangGraph证据边界 |
+| 扩展协议 | `mcp` | [MCP模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md) | 已完成：受管Target、目录/Schema/结果合同、SQLite状态、调用前漂移、Trusted Action、UNKNOWN/Reconcile、只读stdio Server和生产差距 |
+| 扩展 | `skills` | [Skill模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md) | 已完成：本地来源、Frontmatter、目录摘要、冲突消歧、渐进加载、安全Reader、访问账本、Action Gateway、Secret/提示注入和生产差距 |
+| 扩展 | `hooks` | [Hook模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md) | 已完成：声明式Definition、捕获时摘要授权、精确Matcher、确定Run、双账本、Action执行Timeout、取消、Interrupted恢复和生产差距 |
 | 验证 | `smoke` | [Smoke模块设计](../modules/smoke.md) | 已完成：显式网络门禁、严格Config/Report、固定三场景、请求/Token边界、审批重开、Replay、白名单诊断、配置与端点安全缺口及Provider证据范围 |
 
 验收标准与DOC-1.3一致，并额外覆盖Protocol兼容、扩展供应链、客户端断连和Secret零暴露。

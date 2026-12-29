@@ -14,7 +14,6 @@ related_adrs:
   - docs/adr/0002-unknown-first-class.md
   - docs/adr/0003-database-backed-worker-queue.md
 related_tests:
-  - tests/contracts
   - tests/governance/test_product_runtime_convergence.py
 supersedes: []
 ---
@@ -22,7 +21,7 @@ supersedes: []
 # Action Contract v1
 
 > **历史合同：** 独立Action HTTP/Worker实现已在0.9.1f3物理删除，本合同不再生成、发布或接受新请求。
-> 历史Schema和实现由Git版本永久保留；当前高风险执行合同见[Trusted Actions模块](modules/trusted-actions.md)。
+> 历史Schema和实现由Git版本永久保留；当前高风险执行合同见[Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)。
 
 ## 1. 设计目标
 
@@ -66,7 +65,7 @@ supersedes: []
 | `spec_version` | 固定为 `harnessix.action/v1` |
 | `action_id` | 全局唯一 Action 身份；同一 ID 不得绑定不同载荷 |
 | `tool` | 运行时注册的工具名称 |
-| `arguments` | 删除前，Framework Adapter可先用自身Schema校验；运行时权威校验来自Tool Registry绑定的Pydantic模型。旧Action Service先创建Journal记录再执行该运行时校验，历史持久化边界见[Domain模块设计](modules/domain.md)与[API模块设计](modules/api.md) |
+| `arguments` | 删除前，Framework Adapter可先用自身Schema校验；运行时权威校验来自Tool Registry绑定的Pydantic模型。旧Action Service先创建Journal记录再执行该运行时校验，历史持久化边界见[Domain模块设计](modules/domain.md)与[API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md) |
 | `principal` | 租户、主体、框架和角色信息 |
 | `context` | 上游 Session、Run 和 Trace 关联信息 |
 | `effect_hint` | 调用方预期值；运行时事实来自 ToolDefinition |
@@ -102,7 +101,7 @@ Agent 提交的 `effect_hint` 不是授权事实。ToolDefinition 由 Harnessix 
 
 调用方提示与运行时定义不一致时，Action 在执行前失败。
 
-删除前的[LangChain Tool Adapter](modules/adapters.md)的`args_schema`没有与运行时Tool Descriptor版本或摘要绑定，
+删除前的[LangChain Tool Adapter](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/adapters.md)的`args_schema`没有与运行时Tool Descriptor版本或摘要绑定，
 且Tool Call ID没有持久绑定Action ID；Framework重试、审批等待和恢复不能仅依赖Tool包装层。
 
 ## 6. 运行时 Trace Context

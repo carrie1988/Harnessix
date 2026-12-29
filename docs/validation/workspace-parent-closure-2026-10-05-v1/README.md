@@ -8,16 +8,7 @@ modules: [workspace, delivery, execution, documentation]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
   - docs/adr/0106-v1-release-scope-and-risk-based-gates.md
-related_tests:
-  - tests/workspace/test_snapshot_parent_closure.py
-  - tests/workspace/test_parent_closure_contracts.py
-  - tests/workspace/test_parent_closure_reader.py
-  - tests/workspace/test_native_observation_control.py
-  - tests/workspace/test_snapshot.py
-  - tests/workspace/test_snapshot_capacity.py
-  - tests/delivery/test_git_projection_capacity.py
-  - tests/delivery/test_workspace_record_reference.py
-  - tests/product_config/test_workspace_reference_backup.py
+related_tests: []
 supersedes: []
 ---
 
@@ -28,7 +19,7 @@ supersedes: []
 本增量基于`9eff41b`实现显式Snapshot v2宿主端口，源码／测试／Schema身份由有限清单绑定；
 基线SHA不是新增实现的发布SHA。正式总体与详细设计见
 [父闭包详设第11节](../../changes/m09-r4-workspace-parent-closure.md#11-snapshot-v2完整父闭包的实施合同)，
-模块阅读与调用示例见[Workspace增量](../../modules/workspace.md#snapshot-v2-完整父历史增量)。
+模块阅读与调用示例见[Workspace增量](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md#snapshot-v2-完整父历史增量)。
 
 **独立端口已实现完整父历史，不代表默认产品消费者已经切换。**
 旧默认Planner的128分散叶失败保留；共同Route／Planner、Execution／Delivery批准新代际、
@@ -39,12 +30,12 @@ supersedes: []
 
 | 实现责任 | 正式源码及合同 |
 |---|---|
-| 新Snapshot与旧不变量 | [`snapshot_contracts.py`](../../../src/harnessix/workspace/snapshot_contracts.py)和[`snapshot_fields.py`](../../../src/harnessix/workspace/snapshot_fields.py)；原v1字段／摘要域不变，新v2另验精确父数量、目标及根身份。 |
-| 完整字典与版本合同 | [`parent_closure_paths.py`](../../../src/harnessix/workspace/parent_closure_paths.py)及[`parent_closure_contracts.py`](../../../src/harnessix/workspace/parent_closure_contracts.py)；派生全部严格祖先及使用根，根优先、共享组件、平台去重、连续完整块。 |
-| 原生事实与预算 | [`snapshot_capture.py`](../../../src/harnessix/workspace/snapshot_capture.py)及[`native_observation_io.py`](../../../src/harnessix/workspace/native_observation_io.py)；原POSIX／Windows端口，叶与目录共用原32 MiB，沿用父checkpoint。 |
-| 完整编码及Reader | [`parent_closure_codec.py`](../../../src/harnessix/workspace/parent_closure_codec.py)及[`parent_closure_wire.py`](../../../src/harnessix/workspace/parent_closure_wire.py)；原CAS、规范JSON、全量解引用和流式全集摘要。 |
-| 显式捕获与只读再验证 | [`snapshot_v2.py`](../../../src/harnessix/workspace/snapshot_v2.py)；耐久回读后才返回，验证没有写入、迁移或补签端口。 |
-| 独立导出 | [Snapshot v2](../../../spec/workspace-snapshot-v2.schema.json)、[Manifest v1](../../../spec/workspace-parent-closure-v1.schema.json)、[Chunk v1](../../../spec/workspace-parent-observations-v1.schema.json)；旧260件Schema逐件核对。 |
+| 新Snapshot与旧不变量 | [`snapshot_contracts.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot_contracts.py)和[`snapshot_fields.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot_fields.py)；原v1字段／摘要域不变，新v2另验精确父数量、目标及根身份。 |
+| 完整字典与版本合同 | [`parent_closure_paths.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/parent_closure_paths.py)及[`parent_closure_contracts.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/parent_closure_contracts.py)；派生全部严格祖先及使用根，根优先、共享组件、平台去重、连续完整块。 |
+| 原生事实与预算 | [`snapshot_capture.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot_capture.py)及[`native_observation_io.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/native_observation_io.py)；原POSIX／Windows端口，叶与目录共用原32 MiB，沿用父checkpoint。 |
+| 完整编码及Reader | [`parent_closure_codec.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/parent_closure_codec.py)及[`parent_closure_wire.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/parent_closure_wire.py)；原CAS、规范JSON、全量解引用和流式全集摘要。 |
+| 显式捕获与只读再验证 | [`snapshot_v2.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/workspace/snapshot_v2.py)；耐久回读后才返回，验证没有写入、迁移或补签端口。 |
+| 独立导出 | [Snapshot v2](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/workspace-snapshot-v2.schema.json)、[Manifest v1](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/workspace-parent-closure-v1.schema.json)、[Chunk v1](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/workspace-parent-observations-v1.schema.json)；旧260件Schema逐件核对。 |
 
 路径、根、外部授权及完整原生身份／权限／直接成员观察不删减；SHA引用不构成来源MAC或业务批准。
 外部write权限不能替代父read授权。workspace不新增delivery／session依赖、第二CAS或中间件。

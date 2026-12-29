@@ -19,16 +19,7 @@ related_adrs:
   - docs/adr/0089-bounded-local-transport-lifecycle.md
   - docs/adr/0090-plan-first-store-maintenance-and-backup.md
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
-related_tests:
-  - tests/agent/test_runtime.py
-  - tests/app_server/test_server_sdk.py
-  - tests/agent/test_store_maintenance.py
-  - tests/product_config/test_action_recovery.py
-  - tests/benchmarks/test_soak_long_session.py
-  - tests/benchmarks/test_soak_many_threads.py
-  - tests/benchmarks/test_soak_attempt.py
-  - tests/benchmarks/test_soak_context_proof.py
-  - tests/benchmarks/test_soak_threshold.py
+related_tests: []
 supersedes: []
 ---
 
@@ -123,8 +114,8 @@ Soak入口仅面向开发与发布，不加入CLI/SDK公共产品协议；不改
 |---|---|---|
 | 源码研究 | [可靠性专项研究](../research/reliability-and-performance.md) | 固定源码和待测风险 |
 | 总体设计 | [0.9.3详细设计](../changes/m09-3-reliability-and-performance.md) | 场景和完成边界 |
-| 模块设计 | [Agent](../modules/agent.md)、[Trusted Actions](../modules/trusted-actions.md) | 当前运行事实 |
-| 现有测试 | [Runtime测试](../../tests/agent/test_runtime.py)、[恢复测试](../../tests/product_config/test_action_recovery.py) | 真实入口和故障语义 |
+| 模块设计 | [Agent](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)、[Trusted Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) | 当前运行事实 |
+| 现有测试 | [Runtime测试](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_runtime.py)、[恢复测试](../../tests/product_config/test_action_recovery.py) | 真实入口和故障语义 |
 
 ## 被取代关系
 

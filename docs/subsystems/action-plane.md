@@ -23,8 +23,6 @@ related_adrs:
   - docs/adr/0081-single-coding-agent-product-boundary.md
 related_tests:
   - tests/governance/test_product_runtime_convergence.py
-  - tests/governance/test_legacy_action_archive.py
-  - tests/unit/test_observability_core.py
 supersedes: []
 ---
 
@@ -32,7 +30,7 @@ supersedes: []
 
 > **退役状态：** 独立Action HTTP API、SDK、LangGraph Adapter、Effect Journal与Worker Queue已在0.9.1f3
 > 物理删除。本文只保留删除前架构供审计和历史阅读；当前执行治理事实源是
-> [Trusted Actions模块](../modules/trusted-actions.md)，历史数据处置见
+> [Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)，历史数据处置见
 > [旧Action状态归档手册](../operations/legacy-action-archive.md)。
 
 ## 1. 文档摘要
@@ -102,7 +100,7 @@ Lease和Reconcile。上层框架只提交稳定请求并消费状态，不直接
 > **历史拓扑，不可部署。** 下图只说明删除前的独立Action服务。图中的`Action API`、
 > `ActionService`、`EffectJournal`和`ActionWorker`均不在当前产品运行链中；不得据此配置监听端口、
 > 启动Worker或开发新的Action级客户端。现行系统上下文见[Harnessix Code总体架构](../architecture.md#3-系统上下文)，
-> 代码替代链见[Trusted Actions模块设计](../modules/trusted-actions.md)。
+> 代码替代链见[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)。
 
 ```mermaid
 flowchart LR
@@ -135,7 +133,7 @@ flowchart LR
 Agent可通过Adapter或专用Process桥接提交Action，但两套状态分别持久化。生产集成必须保存稳定
 `action_id`和`idempotency_key`，并把Action状态投影回对应Tool Call；不能假设“Agent Tool Call Event
 提交”和“Action create”原子发生。恢复时应先根据稳定身份查询Action，而不是生成新Action。当前
-[LangChain Tool Adapter](../modules/adapters.md)尚未持久化Tool Call ID到Action ID的绑定，也没有Checkpoint/Interrupt恢复，
+[LangChain Tool Adapter](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/adapters.md)尚未持久化Tool Call ID到Action ID的绑定，也没有Checkpoint/Interrupt恢复，
 所以该要求不能视为已满足。
 
 ## 6. 组件职责、依赖和禁止边界
@@ -146,9 +144,9 @@ Agent可通过Adapter或专用Process桥接提交Action，但两套状态分别�
 | `ToolRegistry` | 注册唯一Tool定义并提供Descriptor/Input Model/Executor | Domain、Executor | 动态覆盖同名Tool | Bootstrap期构建后只读 |
 | `DefaultPolicyEngine` | 根据Effect、Risk和Tool要求作默认决策 | Domain | 执行工具或修改Journal | 无状态，可替换端口 |
 | `ActionService` | 校验、Policy、审批、Inline执行、Reconcile和观察编排 | Registry、Policy、Journal、Executor、Obs | 直接使用具体数据库事务或框架状态 | 服务生命周期；单请求无内存权威状态 |
-| `EffectJournal` | 快照、事件、状态守卫、Claim、Renew和Recover；内部结构详见[Storage模块设计](../modules/storage.md) | Domain、数据库 | 调用Executor或自行决策Policy | SQLite或PostgreSQL持久生命周期 |
+| `EffectJournal` | 快照、事件、状态守卫、Claim、Renew和Recover；内部结构详见[Storage模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md) | Domain、数据库 | 调用Executor或自行决策Policy | SQLite或PostgreSQL持久生命周期 |
 | `ActionWorker` | 领取Ready Action、续租、执行和恢复竞态 | Journal、Executor、Obs | 无Lease推进Action；重复执行未知Action | 每Worker唯一`worker_id` |
-| `ActionExecutor` | 执行和对账具体外部效果；内置实现详见[Executors模块设计](../modules/executors.md) | 输入模型、外部系统 | 修改Action状态或自行批准 | 每Tool定义绑定实现 |
+| `ActionExecutor` | 执行和对账具体外部效果；内置实现详见[Executors模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/executors.md) | 输入模型、外部系统 | 修改Action状态或自行批准 | 每Tool定义绑定实现 |
 | `api.app` | HTTP Schema、状态码、Trace头校验和错误投影 | Service | 复制领域状态机或信任未校验Header | FastAPI lifespan |
 | `observability` | Span、Metric、Log和队列Gauge | 稳定领域属性 | 让导出失败改变执行结果 | NoOp或OpenTelemetry实现 |
 
@@ -468,7 +466,7 @@ SQLite真实Schema见[`0001_initial.sql`](https://github.com/carrie1988/Harnessi
 上图只展示关键列，不替代迁移文件；两库的JSON逻辑字段当前均以`TEXT`而非JSONB保存。Action创建在
 单事务内同时写Snapshot和`action_received` Event；状态转换在单事务内校验期望状态、合法边、Lease
 Owner并更新Snapshot与下一序号Event。表结构、序列化和迁移限制详见
-[Storage模块设计](../modules/storage.md)。
+[Storage模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md)。
 
 ### 15.2 SQLite与PostgreSQL差异
 
@@ -493,7 +491,7 @@ Reconcile端点。Submit、Approval和Reconcile三个状态变更POST在返回`P
 `LEASED`、`RUNNING`、`UNKNOWN`或`RECONCILING`时使用HTTP 202；Action GET找到同一非终态资源仍返回
 200。领域冲突返回409，不存在返回404。`traceparent`和`tracestate`先进入只做长度限制的
 `TraceContext`；完整W3C语法由OpenTelemetry Propagator处理，自定义Observer仍可能收到长度合法但语法无效的值。
-HTTP接口、身份、预算、错误和Lifespan的完整边界见[API模块设计](../modules/api.md)。
+HTTP接口、身份、预算、错误和Lifespan的完整边界见[API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md)。
 
 公开错误由[`domain/errors.py`](../../src/harnessix/domain/errors.py)定义，至少包括
 `action_not_found`、`tool_not_found`、`action_conflict`、`idempotency_conflict`和
@@ -530,7 +528,7 @@ Action请求不得内嵌Secret值；可疑字段名在Policy和Executor前被拒
 `journal.create_action`，所以完整请求已经进入Journal和失败Snapshot。`raw_secret_rejected`不能证明明文未落盘。
 `SecretRef`只表达名称和版本，实际解析应由执行环境的Secret端口完成。Journal保存完整业务参数和资源身份，应
 按高敏业务数据保护。Telemetry不得记录Arguments、外部响应正文、Header或Secret Ref解析值。持久化前输入安全门
-属于[API模块设计](../modules/api.md)登记的P0缺口。
+属于[API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md)登记的P0缺口。
 
 Policy不是身份认证；`roles`只有在受信身份层注入后才可用于授权。Executor不能依据模型参数自行扩大
 网络、文件或Secret能力，能力应在Bootstrap和Sandbox边界显式授予。
@@ -629,19 +627,19 @@ reconcile(unknown_action):
 |---|---|---|---|---|---|
 | Action状态合同 | [`models.py`](../../src/harnessix/domain/models.py) | `ActionStatus`、`ALLOWED_ACTION_TRANSITIONS`、`ActionSnapshot` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_echo_runs_without_approval_and_records_lifecycle`、`test_journal_rejects_illegal_state_transition` | Journal合法边与事件顺序；模型组合不变量缺口见[Domain模块设计](../modules/domain.md) |
 | Tool注册 | [`registry.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/domain/registry.py) | `ToolDefinition`、`ToolRegistry` | [`test_registry.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/unit/test_registry.py) | 重复注册和未知Tool测试 | 名称唯一与描述固定 |
-| 默认Policy | [`default.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/policy/default.py) | `DefaultPolicyEngine.evaluate` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | ALLOW与显式审批；默认DENY无直接测试 | Effect/Risk决策；详见[Policy模块设计](../modules/policy.md) |
+| 默认Policy | [`default.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/policy/default.py) | `DefaultPolicyEngine.evaluate` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | ALLOW与显式审批；默认DENY无直接测试 | Effect/Risk决策；详见[Policy模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/policy.md) |
 | 指纹 | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/runtime.py) | `action_fingerprint` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_action_id_rejects_mutated_request`、`test_idempotency_key_rejects_different_payload` | 请求不可变和幂等冲突 |
 | 提交主链 | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/runtime.py) | `ActionService.submit` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_echo_runs_without_approval_and_records_lifecycle` | 正常顺序和Event |
 | Approval | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/runtime.py) | `ActionService.decide_approval` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_rejected_approval_never_executes_effect` | 拒绝不触发效果 |
 | Reconcile | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/runtime.py) | `ActionService.reconcile` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_uncertain_effect_is_reconciled_without_reexecution` | UNKNOWN不重执行 |
-| Executor异常边界 | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/runtime.py) | `ActionService._execute_leased` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | 显式不确定与Lease恢复；只读普通异常无直接测试 | 读写异常分类；详见[Executors模块设计](../modules/executors.md) |
-| SQLite事务 | [`sqlite_journal.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/storage/sqlite_journal.py) | `create_action`、`transition`、`claim_next_ready`、`recover_expired` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_expired_running_lease_becomes_unknown`、`test_journal_rejects_illegal_state_transition` | Snapshot/Event原子与恢复主链；迁移/Lease缺口详见[Storage模块设计](../modules/storage.md) |
+| Executor异常边界 | [`runtime.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/runtime.py) | `ActionService._execute_leased` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | 显式不确定与Lease恢复；只读普通异常无直接测试 | 读写异常分类；详见[Executors模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/executors.md) |
+| SQLite事务 | [`sqlite_journal.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/storage/sqlite_journal.py) | `create_action`、`transition`、`claim_next_ready`、`recover_expired` | [`test_action_service.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_action_service.py) | `test_expired_running_lease_becomes_unknown`、`test_journal_rejects_illegal_state_transition` | Snapshot/Event原子与恢复主链；迁移/Lease缺口详见[Storage模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md) |
 | PostgreSQL Claim | [`postgres_journal.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/storage/postgres_journal.py) | `claim_next_ready`、`renew_lease`、`recover_expired` | [`test_postgres_journal.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_postgres_journal.py) | `test_postgres_workers_claim_action_without_duplication`、`test_postgres_expired_running_lease_persists_unknown_result` | `SKIP LOCKED`多Worker语义；当前专用真实数据库证据限于两个用例 |
 | Worker循环 | [`worker.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/worker.py) | `ActionWorker.run_once`、`run_forever` | [`test_worker.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_worker.py) | `test_queued_action_is_executed_by_worker`、`test_ready_action_can_only_be_claimed_once` | 入队与单Claim |
 | Lease续租 | [`worker.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/worker.py) | `_execute_with_heartbeat` | [`test_worker.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_worker.py) | `test_heartbeat_renews_lease_during_action`、`test_failed_renewal_while_running_still_reports_lost_lease` | Heartbeat与真正失租 |
 | 续租提交竞态 | [`worker.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/worker.py) | `_execution_commit_exists`、`_resolve_failed_renewal` | [`test_worker.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_worker.py) | `test_execution_commit_wins_renewal_race` | 终态提交优先且不误报 |
-| HTTP边界 | [`app.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/api/app.py) | `create_app`及Action路由 | [`test_api.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_api.py) | Inline成功、幂等冲突、Queued 202、Readiness和Lifespan；Trace Header无直接测试 | 薄API与状态投影；详见[API模块设计](../modules/api.md) |
-| OTel关联 | [`observability`](../../src/harnessix/observability/) | `ActionObservability`实现 | [`test_observability_flow.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_observability_flow.py) | Action流程观测用例 | 状态与Trace关联 |
+| HTTP边界 | [`app.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/src/harnessix/api/app.py) | `create_app`及Action路由 | [`test_api.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_api.py) | Inline成功、幂等冲突、Queued 202、Readiness和Lifespan；Trace Header无直接测试 | 薄API与状态投影；详见[API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md) |
+| OTel关联 | [`observability`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/observability) | `ActionObservability`实现 | [`test_observability_flow.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/integration/test_observability_flow.py) | Action流程观测用例 | 状态与Trace关联 |
 
 ### 21.1 推荐源码阅读路线
 
@@ -664,10 +662,10 @@ reconcile(unknown_action):
 | 合同单元 | 指纹字段、Tool唯一和并行只读约束；其余模型组合约束尚不完备 | 历史`tests/unit/test_models.py`、`test_registry.py`及[当前Domain模块测试](../modules/domain.md#11-测试验证与验收) |
 | Service集成 | 正常、审批、拒绝、幂等、Secret、Effect Hint、UNKNOWN、非法转换 | `tests/integration/test_action_service.py` |
 | Worker故障 | 单Claim、Heartbeat、失租、执行提交竞态、指标故障隔离 | `tests/integration/test_worker.py` |
-| 存储合同 | SQLite覆盖大部分Action/Worker主链；PostgreSQL覆盖并发Claim和过期Running恢复；尚无双后端参数化等价套件 | `test_action_service.py`、`test_worker.py`、`test_postgres_journal.py`及[Storage模块测试盘点](../modules/storage.md#27-测试设计与验证证据) |
-| HTTP合同 | 当前直接覆盖Inline 200、Queued 202、幂等409、Readiness与Lifespan；404、422、Trace Header、未知500和完整状态映射仍缺 | `tests/integration/test_api.py`及[API测试盘点](../modules/api.md#36-直接测试证据) |
+| 存储合同 | SQLite覆盖大部分Action/Worker主链；PostgreSQL覆盖并发Claim和过期Running恢复；尚无双后端参数化等价套件 | `test_action_service.py`、`test_worker.py`、`test_postgres_journal.py`及[Storage模块测试盘点](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md#27-测试设计与验证证据) |
+| HTTP合同 | 当前直接覆盖Inline 200、Queued 202、幂等409、Readiness与Lifespan；404、422、Trace Header、未知500和完整状态映射仍缺 | `tests/integration/test_api.py`及[API测试盘点](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md#36-直接测试证据) |
 | 观测 | Span/Metric/Trace关联与导出故障隔离 | `test_observability_flow.py`、`test_otlp_export.py` |
-| 框架适配 | 当前只证明Async参数到Action Request及Pending Snapshot JSON的正常映射；相同Action身份、完整状态投影、异常恢复和真实LangGraph未验证 | [`test_langgraph_adapter.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/unit/test_langgraph_adapter.py)及[Adapter模块设计](../modules/adapters.md) |
+| 框架适配 | 当前只证明Async参数到Action Request及Pending Snapshot JSON的正常映射；相同Action身份、完整状态投影、异常恢复和真实LangGraph未验证 | [`test_langgraph_adapter.py`](https://github.com/carrie1988/Harnessix/blob/3f37fe8ae0646d3327254ce9677110b94f7c5e80/tests/unit/test_langgraph_adapter.py)及[Adapter模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/adapters.md) |
 
 DOC-1.2对本文执行的验收：反向核对`ActionStatus`、`ActionRequest`、`ToolRegistry`、
 `DefaultPolicyEngine.evaluate`、`action_fingerprint`、`ActionService.submit`、`decide_approval`、
@@ -683,12 +681,12 @@ UNKNOWN对账、Lease恢复、Worker竞态和PostgreSQL并发至少八类测试�
 | Framework Tool Call与Action无持久绑定，且固定Principal/Context可跨调用复用 | 图重试或崩溃可能新建Action，共享Tool可串Tenant/Run | Adapter v2持久身份、动态可信Context及真实Checkpoint故障测试 |
 | Adapter把完整Snapshot及所有领域状态作为正常Tool Content返回 | 非终态、失败或Unknown可能被框架误判成功，敏感业务字段进入模型历史 | 类型化状态投影、Interrupt/Wait/Reconcile和最小脱敏输出 |
 | 敏感键守卫发生在首次Journal持久化之后 | 可疑明文虽不进入Policy/Executor，仍进入Request、失败Snapshot和数据库 | 0.9.4版本化持久化前Admission安全门 |
-| API无Body/JSON/Response预算、分页、并发和Deadline | 大请求、长Event和Inline执行可耗尽服务 | 0.9.3容量与真实Socket故障测试；详见[API模块设计](../modules/api.md) |
+| API无Body/JSON/Response预算、分页、并发和Deadline | 大请求、长Event和Inline执行可耗尽服务 | 0.9.3容量与真实Socket故障测试；详见[API模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/api.md) |
 | 无领域取消和执行Deadline合同 | 长执行依赖Executor自身和Lease，用户不能显式撤销 | 需要重大变更设计，不在文档中虚构 |
 | 内置Tool仅为合同样例 | 不构成生产SaaS连接器生态 | 按真实需求逐个增加受控Executor |
 | Agent与Action无跨库事务 | 桥接崩溃需稳定Action身份恢复 | Adapter持久绑定并查询，不新建副作用 |
 | SQLite不适合多宿主高并发 | 多Worker竞争和HA能力受限 | 独立部署使用PostgreSQL |
-| SQLite迁移中断重入未闭环且双后端无Checksum/Gap门禁 | 升级中断或Migration漂移可能导致初始化失败或Schema误判 | 0.9.5安装升级；详见[Storage模块设计](../modules/storage.md#9-migration与初始化) |
+| SQLite迁移中断重入未闭环且双后端无Checksum/Gap门禁 | 升级中断或Migration漂移可能导致初始化失败或Schema误判 | 0.9.5安装升级；详见[Storage模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/storage.md#9-migration与初始化) |
 | Claim/Renew未在Journal边界验证Worker身份和新Deadline | 直接调用者可写入空Owner、立即过期或倒退Lease | 0.9.3恢复可靠性与双后端合同测试 |
 | `ping`只证明连接且SQLite可对空Schema返回成功 | Readiness可能误报，业务请求随后失败 | 0.9.3增加Schema与可写性检查 |
 | 数据保留、删除、备份和灾备未形成发布门禁证据 | 长期生产运维不完整 | 0.9.5/1.0 |

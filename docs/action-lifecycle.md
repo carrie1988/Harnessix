@@ -14,7 +14,6 @@ related_adrs:
   - docs/adr/0002-unknown-first-class.md
   - docs/adr/0003-database-backed-worker-queue.md
 related_tests:
-  - tests/contracts
   - tests/governance/test_product_runtime_convergence.py
 supersedes: []
 ---
@@ -22,7 +21,7 @@ supersedes: []
 # Action 生命周期
 
 > **历史状态机：** 本文描述已退役Effect Journal与Worker Queue。当前执行生命周期由
-> [Trusted Actions模块](modules/trusted-actions.md)的Route、Plan、Approval、Audit和Reconcile合同定义。
+> [Trusted Actions模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)的Route、Plan、Approval、Audit和Reconcile合同定义。
 
 ## 1. 状态机
 

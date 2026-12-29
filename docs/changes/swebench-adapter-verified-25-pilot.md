@@ -15,27 +15,7 @@ modules:
 related_adrs:
   - docs/adr/0082-multi-repository-eval-suite-and-transcript-evidence.md
   - docs/adr/0085-versioned-third-party-eval-dataset-and-golden-boundary.md
-related_tests:
-  - tests/context/test_pressure_window_candidates.py
-  - tests/models/test_current_tool_catalog.py
-  - tests/product_config/test_closing_phase_budget.py
-  - tests/product_config/test_optional_pre_edit_profile.py
-  - tests/product_config/test_optional_pre_edit_runtime.py
-  - tests/agent/test_tool_call_groups.py
-  - tests/tools/test_grep_snapshots.py
-  - tests/tools/test_windows_grep_snapshots.py
-  - tests/tools/test_grep_snapshot_runtime.py
-  - tests/product_config/test_grep_snapshot_patch.py
-  - tests/artifacts/test_model_history.py
-  - tests/agent/test_planning_tool.py
-  - tests/agent/test_planning_tool_recovery.py
-  - tests/context/test_planning_anchors.py
-  - tests/context/test_planning_compaction_runtime.py
-  - tests/models/test_planning_sdk.py
-  - tests/product_config/test_planning_workflow.py
-  - tests/context/test_turn_budget_compaction.py
-  - tests/context/test_compaction_runtime.py
-  - tests/agent/test_pressure_compaction_loop.py
+related_tests: []
 supersedes: []
 ---
 
@@ -203,8 +183,8 @@ Session或Agent Runtime合同；已冻结计划仍作为历史证据保留，不
   按持久化事实暴露调查、修改、测试、诊断和复核工具。`git_review`仅在最新修改经测试成功后开放；
   测试失败需诊断和重测。预注册显式声明`parallel_tool_calls=true`的轮次允许一次响应带多个
   独立读取调用，写入和测试继续遵循Runtime的权限及顺序边界。
-- [Git复核](../../src/harnessix/tools/git.py)：`git_review`复用既有`git_status`和工作区`git_diff`，
-  返回[严格聚合契约](../../src/harnessix/tools/git_contracts.py)。两次观察顺序执行、并非原子快照；
+- [Git复核](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/git.py)：`git_review`复用既有`git_status`和工作区`git_diff`，
+  返回[严格聚合契约](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/git_contracts.py)。两次观察顺序执行、并非原子快照；
   任一步失败、取消、输出无效或合并输出越界，都不返回部分成功。评测还独立核验类型与截断标志。
 - [Suite状态v2](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/execution_contracts.py)：
   已尝试Case与证据成功Case分别统计。预算耗尽、空补丁、代码测试失败、缺少复核等质量失败
@@ -250,16 +230,16 @@ Resolved 3/25、空Patch 15/25、8个完成评分、2个错误，未达标。
 
 v15在相同开发集、模型及任务硬预算下引入两项共性修复：
 
-- [预算感知压缩](../../src/harnessix/agent/turn_budget_compaction.py)在冻结下一模型历史前，
+- [预算感知压缩](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/turn_budget_compaction.py)在冻结下一模型历史前，
   按剩余Token与重复输入压力派生候选窗口，复用原压缩计划、摘要账本与活动窗口。
   保留原用户消息和至少两个近期闭合工具组；窗口目标必须能够容纳这些固定项，不能直接
   用未来三次请求的均摊额度强制缩小。先核算完整摘要请求、摘要输出、下一历史的完整摘要Item、
   工具目录、Context和收尾余量。无可压前缀、无缩减、固定项溢出或不可支付时不调用摘要模型。
   主请求、摘要与重试尝试共用原16次请求上限，摘要用量计入原50K预算，不额外增加额度。
-- [历史准备](../../src/harnessix/agent/model_history_runtime.py)及Runtime在摘要后正常重新观测Context，
+- [历史准备](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_history_runtime.py)及Runtime在摘要后正常重新观测Context，
   对比指令指纹、来源、权限片段与一致性事实；来源漂移失败关闭，不复用未经复核的指令缓存。
   取消、未知费用、历史损坏及恢复继续沿用原账本语义。
-- [目录拒绝反馈](../../src/harnessix/agent/runtime.py)不再把全部结构完整的目录外工具提案误判为
+- [目录拒绝反馈](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py)不再把全部结构完整的目录外工具提案误判为
   “没有工具调用”。拒绝仍只形成闭合反馈、零执行，模型只能在原预算内纠正；纯文本、空响应、
   畸形、重复及强制工具已接受违规调用仍失败。既有冻结失败不改判成功。
 
@@ -277,10 +257,10 @@ v15结束时，该100元周期累计保守计价上界 **22.290948元**，无未
 
 ### v16：出站输入预算与磁盘余量门禁
 
-- [可选预算端口](../../src/harnessix/models/contracts.py)不改变`ModelProvider.stream`。
-  [Chat实现](../../src/harnessix/models/openai_chat.py)复用正式请求mapper，计入UTF-8字节和512边界余量；
+- [可选预算端口](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/contracts.py)不改变`ModelProvider.stream`。
+  [Chat实现](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/openai_chat.py)复用正式请求mapper，计入UTF-8字节和512边界余量；
   不读取Key、不发送HTTP，不把未发送的输出Schema或执行元数据计入模型输入。
-- [Runtime预算](../../src/harnessix/agent/model_input_budget.py)仅在Provider、请求模型、实际模型
+- [Runtime预算](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_input_budget.py)仅在Provider、请求模型、实际模型
   与持久历史前缀全部匹配时复用上一完整实际输入，重新计入新增出站内容、全部当前工具与指令。
   历史改写、模型别名、来源不匹配回到完整输入上界；未声明能力的Provider保持旧算法。
   能力返回非法值或抛异常在请求前失败关闭。实际用量硬门、未知费用及原任务预算不变。
@@ -305,7 +285,7 @@ v15结束时，该100元周期累计保守计价上界 **22.290948元**，无未
 
 ### v17～v18：重复封装证明、协议失败隔离与预算告知
 
-- v17增加[进程内封装证明](../../src/harnessix/models/_chat_input_anchor.py)，避免在实际输入锚点
+- v17增加[进程内封装证明](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_chat_input_anchor.py)，避免在实际输入锚点
   已包含同一工具/指令时再次全额预留；仅保存摘要，重启和漂移保守回退。没有扩大50K/16步预算。
 - [执行器](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/execution.py)对两种已结算协议错误码统一映射为单项
   质量失败；必须有完整价格覆盖、响应身份和终态尝试。未知费用、传输失败及工具状态未知仍停止，
@@ -378,7 +358,7 @@ Chat每轮实际发送累计剩余额度和步骤，提示成本由原mapper/估
 ### 后续共性优化：有界搜索前后文与失败隔离
 
 共享grep新增可选0～3行前后文，减少符号搜索后额外宽窗口读取的往返；默认0，扫描和24 KiB输出
-硬门不变，不能替代Patch摘要或失败后重读。实现、字段及失败边界见[Tools](../modules/tools.md#当前搜索前后文减少调查往返不放宽写入前置条件)。
+硬门不变，不能替代Patch摘要或失败后重读。实现、字段及失败边界见[Tools](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md#当前搜索前后文减少调查往返不放宽写入前置条件)。
 新v2合同与旧v1分开冻结，Agent公共协议不变，没有Case专用逻辑、参考答案或评分输入。
 相关专项529项通过；扩大回归曾出现24项失败，其中23项在未改动v19源码上复现，
 新增一项是旧测例要求所有非read_file工具为1.x，现按grep正式2.x更新版本断言，仍验证旧授权拒绝。
@@ -479,10 +459,10 @@ WAL摘要，未改写证据、未调用云模型。v15有12次摘要，其中5�
 治理整条重复输入链，而非为单个Case更改提示、路径或答案。
 
 **设计目标与调用流程。** 仍使用既有Planner、尝试账本、窗口CAS和来源复核；不新增摘要执行通道。
-[压力策略](../../src/harnessix/agent/turn_budget_compaction.py)派生均摊目标与有界摘要容量，
-[模型历史准备](../../src/harnessix/agent/model_history_runtime.py)调用
-[同一Planner](../../src/harnessix/context/compaction.py)后先判断摊销与完整预付，满足才发摘要请求；
-[Runtime](../../src/harnessix/agent/runtime.py)完成用量核验、候选验证、发布和Context复核后才继续主循环。
+[压力策略](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/turn_budget_compaction.py)派生均摊目标与有界摘要容量，
+[模型历史准备](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_history_runtime.py)调用
+[同一Planner](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/context/compaction.py)后先判断摊销与完整预付，满足才发摘要请求；
+[Runtime](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py)完成用量核验、候选验证、发布和Context复核后才继续主循环。
 
 ```text
 allocation = remaining / min(3, remaining_request_slots) - fixed_input - closing_reserve
@@ -512,10 +492,10 @@ savings = original_history - retained_history - summary_reserve
 
 **兼容、回退及验收。** 默认`budget_pressure_compaction=False`不变；窗口阈值及溢出恢复仍用原策略。
 本增量没有默认开启SWE-bench或产品提前压缩，没有改动Case、模型、隐藏测试或历史评分。
-[纯规划负控](../../tests/context/test_turn_budget_compaction.py)覆盖原Plan字节兼容、完整组/Pin下限、
-非法目标拒绝、完整预付边界及容量指令；[Runtime/SDK链路](../../tests/agent/test_pressure_compaction_loop.py)
+[纯规划负控](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/context/test_turn_budget_compaction.py)覆盖原Plan字节兼容、完整组/Pin下限、
+非法目标拒绝、完整预付边界及容量指令；[Runtime/SDK链路](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_pressure_compaction_loop.py)
 覆盖无摊销价值时零摘要请求，以及原50K/16次内两次窗口发布、实际SDK出站容量和事件重放。
-[截断与恢复负控](../../tests/context/test_compaction_runtime.py)验证Usage不一致优先、已结算截断拒绝、
+[截断与恢复负控](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/context/test_compaction_runtime.py)验证Usage不一致优先、已结算截断拒绝、
 零窗口、关闭流、重新附着不补发摘要。SDK使用MockTransport，不是云模型质量验证。
 
 扩大回归1852项：**1847通过、1跳过、4失败**；4项重试失败在未改动的`54888848`源码上逐项复现，
@@ -538,8 +518,8 @@ savings = original_history - retained_history - summary_reserve
 
 | 源码接口 | 约束与失败语义 |
 |---|---|
-| [`AgentRuntime._model_tools_for_turn`](../../src/harnessix/agent/runtime.py) | 预付与主请求共用端口及阶段过滤；`choice`只接受严格字符串`auto`或`required`，非法视图在付费前拒绝 |
-| [`_budget_plan`](../../src/harnessix/agent/model_history_runtime.py) | 按选择后的Schema和同一规范JSON准备Context与计量；不计不可见工具。工具描述的嵌套Schema深拷贝，避免后续原地改动污染快照 |
+| [`AgentRuntime._model_tools_for_turn`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py) | 预付与主请求共用端口及阶段过滤；`choice`只接受严格字符串`auto`或`required`，非法视图在付费前拒绝 |
+| [`_budget_plan`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_history_runtime.py) | 按选择后的Schema和同一规范JSON准备Context与计量；不计不可见工具。工具描述的嵌套Schema深拷贝，避免后续原地改动污染快照 |
 | `PreparedHistoryStep.budget_tool_selection` | 仅保存已准入压力摘要对应的单步临时快照，不新增Session/Event字段。恢复沿原生事实重新规划，不是新的持久权限票据 |
 | 摘要后复核 | 先检查取消；工具集合、Schema、`choice`或`forced_tool`漂移以`context_compaction_source_changed`停止下一主请求。合法窗口及已知费用仍保留，不回滚或重试 |
 | [`SweBenchBudgetWindowAgentRunConfig`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_config.py) | 显式v4及`context_budget_policy=amortized_pressure_window`进入完整执行指纹；保留v3故障隔离、逐Case预付和未知费用规则 |
@@ -548,8 +528,8 @@ savings = original_history - retained_history - summary_reserve
 **验收及回退。** 纯规划负控证明隐藏大目录不误占本步骤额度，全部注册项仍存在；
 Runtime负控覆盖工具/选择/强制工具/嵌套Schema漂移、取消优先、零下一主请求、结算与重放；
 版本测试覆盖v2/v3/v4私有读写、非法激活、指纹及CLI恢复拒绝漂移。
-对应测试见[预算规划](../../tests/context/test_turn_budget_compaction.py)、
-[实际Runtime与SDK](../../tests/agent/test_pressure_compaction_loop.py)、
+对应测试见[预算规划](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/context/test_turn_budget_compaction.py)、
+[实际Runtime与SDK](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent/test_pressure_compaction_loop.py)、
 [执行配置](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_run_config.py)、
 [Case传递](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_failure_isolation.py)和
 [CLI恢复](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_cli.py)。默认产品不启用，回退使用新v3轮次；不得改写已冻结v4配置。
@@ -634,9 +614,9 @@ Requests的缺失测试依赖尚未整改，摘要零准入和编码质量差距
 按整段历史分配摘要容量会把必须保留的用户/近期组也计入容量基数，阻塞较小可压缩前缀。
 最多三个容量候选使8个前缀可准入，涉及6项Case；这是纯规划诊断，不是原请求复原、费用节约或质量评分。
 
-**领域与执行契约。** [`pressure_policies`](../../src/harnessix/agent/turn_budget_compaction.py)
+**领域与执行契约。** [`pressure_policies`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/turn_budget_compaction.py)
 先试原容量，再试不超过原上限的512/256输出Token容量；摘要Item完整封装仍计入reserve。
-[`_budget_plan`](../../src/harnessix/agent/model_history_runtime.py)只准备一次Context与可见目录快照，
+[`_budget_plan`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_history_runtime.py)只准备一次Context与可见目录快照，
 对每个容量执行原Planner及完整预付，首个有效Plan才进入摘要账本：
 
 ```text
@@ -695,7 +675,7 @@ v5/v6精确字节兼容，旧配置不重签，派生依赖镜像不覆盖官方
 → 原剩余输入+输出准入 → 填实际输入上界 → SDK → 原Usage/事件结算
 ```
 
-[Tools](../modules/tools.md#当前源码读取显式utf-8分页不截断证据)新增独立ReadFileInputV2；
+[Tools](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md#当前源码读取显式utf-8分页不截断证据)新增独立ReadFileInputV2；
 4096字节页保留完整行、续页和全文SHA-256，不省略原结果、修改旧事件或除以经验Token系数。
 共享Coding指令v21与SWE-bench提示v6建议40～60行/4096字节、字面量检索、窄路径和10项命中；
 缺证据可扩读，不按Case硬编码、不强迫补丁、不改变原测试/修复/审阅顺序。
@@ -734,7 +714,7 @@ v26同源终态诊断：65次grep中58成功、3参数错误、4扫描超限、1
 已知文件的定位与完整摘要原来需要grep→read_file两步。新增read_file输入v3的唯一字面
 锚点，完整有界扫描→定位整行页→保持原始全文件摘要与稳定观察；不存在／重名／
 不可见时显式失败。它不是AST解释器或Case专用定位器，原v1/v2合同逐字保留。
-详细字段、错误、源码与测试统一见[Tools合同](../modules/tools.md#唯一锚点源码页输入v3)。
+详细字段、错误、源码与测试统一见[Tools合同](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md#唯一锚点源码页输入v3)。
 
 只读宿主诊断将旧30次已知文件查询输入新合同：15成功、12歧义、3未找到，覆盖9个Case；
 这不是自主运行或质量分数。46项聚焦回归通过（含两个真实SDK适配器、审批、恢复、
@@ -887,7 +867,7 @@ v29真实调用仍反复调查及提交已知非法参数；不能据此直接�
 [六项同源请求封装核查](../../benchmarks/swebench/verified-25-thinking-sensitivity-v30/wrapper-input-diagnostic.json)
 认证12份原生文件未变化，重建38个请求位置，历史与Context指纹全部匹配。
 其中31个位置工具目录不变、32个位置指令不变；既有
-[`CompletedChatInput`](../../src/harnessix/models/_chat_input_anchor.py)已对成功连续请求证明并扣除
+[`CompletedChatInput`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_chat_input_anchor.py)已对成功连续请求证明并扣除
 不变封装的**新增准入估算**，实际Provider仍会计费重复输入。不能把这两者混淆，继续未经证明地
 减费用或降低准入上界。改写、失败、重启与目录变化仍须保守核验。
 
@@ -915,12 +895,12 @@ v29真实调用仍反复调查及提交已知非法参数；不能据此直接�
 
 | 源码／数据 | 职责及关键边界 |
 | --- | --- |
-| [`UpdatePlanInput`、`planning_tool_descriptor`](../../src/harnessix/agent/planning.py) | `update_plan` v1：1～8个唯一`step_id`，最多一个`in_progress`；沿用`PlanStep`三种状态。整个参数JSON最多4096 UTF-8字节，禁止额外身份字段、NUL、非有限数及错误编码 |
-| [`execute_plan_update`](../../src/harnessix/agent/planning.py) | 最后一个待结算调用才可发布Plan；无效参数／非末尾调用只产生安全配对失败。Plan与结果的UUID由原`call_id`确定，`supersedes`由宿主取最新已完成计划，不由模型指定 |
-| [`AgentRuntime._execute_calls`](../../src/harnessix/agent/runtime.py) | 原工具契约核验后执行控制工具。它不进入Workspace执行器、不授予文件权限、不并行；仍占原模型步骤和每步工具数量额度 |
+| [`UpdatePlanInput`、`planning_tool_descriptor`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/planning.py) | `update_plan` v1：1～8个唯一`step_id`，最多一个`in_progress`；沿用`PlanStep`三种状态。整个参数JSON最多4096 UTF-8字节，禁止额外身份字段、NUL、非有限数及错误编码 |
+| [`execute_plan_update`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/planning.py) | 最后一个待结算调用才可发布Plan；无效参数／非末尾调用只产生安全配对失败。Plan与结果的UUID由原`call_id`确定，`supersedes`由宿主取最新已完成计划，不由模型指定 |
+| [`AgentRuntime._execute_calls`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py) | 原工具契约核验后执行控制工具。它不进入Workspace执行器、不授予文件权限、不并行；仍占原模型步骤和每步工具数量额度 |
 | [`CodingWorkflowToolView`](../../src/harnessix/product_config/coding_tool_view.py) | 只在调查／确定测试失败后的修复窗口开放。pre-edit baseline首次调用仍最后；强制Patch／Profile／Review及失败空目录不开放计划。已有单Profile分支按阶段拆分，保持原默认选择结果 |
 | [`build_product_agent_context`](../../src/harnessix/product_config/agent_context.py) | 可选独立`harnessix.coding-planning/v1`片段；原指令v22正文不变。要求记录事实、简短、同响应末尾更新，不能仅为重述计划花请求 |
-| [`planning_history_anchors`](../../src/harnessix/agent/planning.py) | 最新Plan必须与原调用的版本、fingerprint、确定身份、步骤和完整确认输出一致。只固定原调用所属完整工具组，不向模型重复注入Plan正文；人工旧Plan不追补规则 |
+| [`planning_history_anchors`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/planning.py) | 最新Plan必须与原调用的版本、fingerprint、确定身份、步骤和完整确认输出一致。只固定原调用所属完整工具组，不向模型重复注入Plan正文；人工旧Plan不追补规则 |
 | [`SweBenchPlanningAgentRunConfig`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_config.py) | 独立v6配置含`planning_policy=native-model-plan`，固定非思考、故障隔离和压力压缩；旧v2～v5序列化及默认行为不变。10 Token容差只进入费用上界，不增加任务额度 |
 
 ```mermaid
@@ -1049,9 +1029,9 @@ GrepSnapshotOutput → Scoped Artifact/Session → SDK → 原Patch Gateway`。
 | `scan_complete/truncated/stats` | 搜索结果完整性；片段截断不使合法文件的完整SHA失效，缺口仍显式报告 |
 | `ArtifactRef.complete/sha256` | 完整命中记录流及其JSONL SHA，不能冒充完整源码或文件SHA |
 
-源码：[合同](../../src/harnessix/tools/search_contracts.py)、
-[POSIX搜索](../../src/harnessix/tools/search.py)、[原生端复用](../../src/harnessix/tools/windows_search.py)、
-[宿主绑定](../../src/harnessix/tools/runtime.py)、[纯合同目录](../../src/harnessix/tools/read_catalog.py)、[历史省略](../../src/harnessix/context/tool_result_view.py)、
+源码：[合同](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/search_contracts.py)、
+[POSIX搜索](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/search.py)、[原生端复用](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_search.py)、
+[宿主绑定](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/runtime.py)、[纯合同目录](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/read_catalog.py)、[历史省略](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/context/tool_result_view.py)、
 [独立Context片段](../../src/harnessix/product_config/agent_context.py)、
 [封闭SWE配置](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_config.py)及
 [正式装配](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/agent_execution.py)。
@@ -1072,9 +1052,9 @@ POSIX严格UTF-8重新编码不改变BOM、CRLF或Unicode；原生端直接使�
 新增快照Schema单独导出。v7只启用隔离／压力压缩与快照，拒绝叠加规划／思考；模型、50K/16次、
 900秒、费用算法、Profile和无重试均不变，默认产品入口不启用。
 
-[真实字节/负控](../../tests/tools/test_grep_snapshots.py)、
-[原生适配一致性](../../tests/tools/test_windows_grep_snapshots.py)、
-[归档归属/省略/重放](../../tests/tools/test_grep_snapshot_runtime.py)、
+[真实字节/负控](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_grep_snapshots.py)、
+[原生适配一致性](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_windows_grep_snapshots.py)、
+[归档归属/省略/重放](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/tools/test_grep_snapshot_runtime.py)、
 [原Gateway审批与漂移拒绝](../../tests/product_config/test_grep_snapshot_patch.py)、
 [配置兼容](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_search_snapshot_run_config.py)及
 [真实SDK/认证Owner装配](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_search_snapshot_agent_execution.py)
@@ -1118,7 +1098,7 @@ POSIX严格UTF-8重新编码不改变BOM、CRLF或Unicode；原生端直接使�
 
 | 职责 | 入口/合同与关键字段 | 源码 |
 | --- | --- | --- |
-| 工具组约束 | `ModelToolSelection.exclusive_tool_groups`：本次请求中不能共存的工具名组，默认空 | [ports](../../src/harnessix/agent/ports.py)、[校验](../../src/harnessix/agent/tool_call_groups.py)、[Kernel](../../src/harnessix/agent/runtime.py) |
+| 工具组约束 | `ModelToolSelection.exclusive_tool_groups`：本次请求中不能共存的工具名组，默认空 | [ports](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/ports.py)、[校验](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/tool_call_groups.py)、[Kernel](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/runtime.py) |
 | 可选预测试 | `CodingWorkflowToolView.allow_optional_pre_edit_profile`；单Profile/Patch/Review，不允许隐式回退完整写目录 | [Tool View](../../src/harnessix/product_config/coding_tool_view.py)、[Context](../../src/harnessix/product_config/agent_context.py) |
 | 策略冻结 | v8仅可选预测试；v9的`agent_strategy`为standard/search_snapshot/optional_pre_edit，`workspace_policy`固定sealed_terminal_retirement | [run_config](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_config.py)、[IO](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_config_io.py) |
 | 顺序编排 | 逐项物化、认证原Turn、按原结算事实复核、封存回收 | [execution](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/execution.py)、[费用解释](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/execution_costs.py)、[质量解释](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/execution_evidence.py) |
@@ -1286,11 +1266,11 @@ v35九次真实执行均在调查阶段预算准入失败，出现正则转义�
 
 | 合同/字段 | 含义与边界 |
 |---|---|
-| [`RegexGrepInput`](../../src/harnessix/tools/search_contracts.py) / [冻结Schema](../../spec/grep-regex-input-v1.schema.json) | 继承同观察快照输入；`match_mode=regex`默认，显式`literal`维持字面搜索 |
+| [`RegexGrepInput`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/search_contracts.py) / [冻结Schema](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/spec/grep-regex-input-v1.schema.json) | 继承同观察快照输入；`match_mode=regex`默认，显式`literal`维持字面搜索 |
 | `query` | 原样RE2表达式或字面量，256 UTF-8字节上限；逐行首个命中，不跨行/归一化 |
 | `path/include/max_results/context_lines` | 路径隔离和通配不变；默认10项及前后2行，最多3行上下文 |
-| [`grep_matcher`](../../src/harnessix/tools/grep_matcher.py) | 每次调用编译一次；1 MiB RE2预算、不记录模式错误正文；官方128项缓存上界另计 |
-| [`CodingToolRuntime`](../../src/harnessix/tools/runtime.py) / [`read_catalog`](../../src/harnessix/tools/read_catalog.py) | 宿主显式开关；只替换grep为major4，引擎/version/options加入新执行指纹；旧默认及snapshot字节不变 |
+| [`grep_matcher`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/grep_matcher.py) | 每次调用编译一次；1 MiB RE2预算、不记录模式错误正文；官方128项缓存上界另计 |
+| [`CodingToolRuntime`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/runtime.py) / [`read_catalog`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/read_catalog.py) | 宿主显式开关；只替换grep为major4，引擎/version/options加入新执行指纹；旧默认及snapshot字节不变 |
 | [`SweBenchRegexAgentRunConfig`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_config.py) | 独立v10，固定模型/费用/认证回收；拒绝与其他搜索、预测试、思考或规划候选混合 |
 | [`run_settings`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/run_settings.py) | 各版本共享设置独立成214行文件，配置工厂不扩成新热点；旧v9指纹与序列化不变 |
 | [`agent_context`](../../src/harnessix/product_config/agent_context.py) | 正则模式用v24指令，不与旧literal-only指导冲突；三种旧工作流指令SHA逐字不变 |
@@ -1306,7 +1286,7 @@ flowchart LR
   P --> N[下一模型请求或原失败闭锁]
 ```
 
-[`search.grep`](../../src/harnessix/tools/search.py)和[`windows_search`](../../src/harnessix/tools/windows_search.py)
+[`search.grep`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/search.py)和[`windows_search`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/tools/windows_search.py)
 复用同一matcher和滚动上下文；取消和5秒协作式期限、2 MiB单文件、16 MiB累计读取、4 KiB单行、
 路径/链接/Owner与归档上限不变。CRLF处理只作用于显示/匹配；完整SHA仍覆盖原始BOM/CRLF字节，
 不是返回页或匹配行摘要。Windows内存Observation回归不是Windows发行验收。
@@ -1359,9 +1339,9 @@ v35、v36真实执行仍在首次修改前耗尽累计额度；正则可用、�
 
 | 合同/模块 | 设计与失败边界 |
 |---|---|
-| [`CompactionSummaryProjection`](../../src/harnessix/models/contracts.py) | 内置Chat/Anthropic显式承诺Native摘要JSON string投影；未声明的第三方保持旧路径，不猜测mapper |
+| [`CompactionSummaryProjection`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/contracts.py) | 内置Chat/Anthropic显式承诺Native摘要JSON string投影；未声明的第三方保持旧路径，不猜测mapper |
 | [`CompactionInputBudget`](../../src/harnessix/agent/compaction_input_budget.py) | 完整摘要请求输入+原输出上限、占满Native摘要预留的完整后继wire输入+原收尾量；不折扣已付前缀，不调用模型 |
-| [`model_history_runtime`](../../src/harnessix/agent/model_history_runtime.py) | 原窗口/保留完整组仍用Native尺度；wire用于预付与摊销偏好，拒绝负值、能力漂移或无可用摘要容量 |
+| [`model_history_runtime`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_history_runtime.py) | 原窗口/保留完整组仍用Native尺度；wire用于预付与摊销偏好，拒绝负值、能力漂移或无可用摘要容量 |
 | [`coding_closure_budget`](../../src/harnessix/product_config/coding_closure_budget.py) | 最近完整、同模型主请求的输入用量×4加原收尾量形成调度偏好，或剩余槽≤4；不是未来费用上界或Token准入证明 |
 | [`CodingWorkflowToolView`](../../src/harnessix/product_config/coding_tool_view.py) | 仅首次修改前自由调查、最新User之后已有完整文件SHA时允许仅Patch AUTO；允许诚实结束，不强迫写入 |
 | [`agent_context`](../../src/harnessix/product_config/agent_context.py) | 独立固定指令明确偏好非授权、不保证足够预算；旧指令字节不变 |
@@ -1432,13 +1412,13 @@ read_file被下架，模型尚需相关实现却反复请求目录外工具。�
   read仍走原Owner/path/取消/期限控制，Patch仍要求准确旧SHA及唯一锚点；无证据可诚实结束。
 - [`agent_context`](../../src/harnessix/product_config/agent_context.py)：独立收尾fragment升级v2，明确完整SHA
   只证身份，定点anchor读补齐实现；旧常规/搜索指令不重写，候选仍默认关闭。
-- [`current_tool_catalog_instruction`](../../src/harnessix/models/_history.py)：已有工具历史时，根据本次
+- [`current_tool_catalog_instruction`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_history.py)：已有工具历史时，根据本次
   正式`request.tools`生成精确wire alias及auto/required/forced边界，不从历史恢复权限。
   历史原调用/参数/配对不改写，固定拒绝哨兵不可调用，未知名称及参数不进入新反馈。
-  [Chat](../../src/harnessix/models/_chat_mapping.py)/[Anthropic](../../src/harnessix/models/_anthropic_mapping.py)
+  [Chat](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_chat_mapping.py)/[Anthropic](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_anthropic_mapping.py)
   共用反馈；无工具历史的旧首请求wire不变。提示只降低误导，不保证模型遵守或质量改善。
-- [Chat输入估算](../../src/harnessix/models/openai_chat.py)与
-  [`CompletedChatInput`](../../src/harnessix/models/_chat_input_anchor.py)：真实出站及完整摘要预付计入新反馈；
+- [Chat输入估算](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/openai_chat.py)与
+  [`CompletedChatInput`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_chat_input_anchor.py)：真实出站及完整摘要预付计入新反馈；
   纯历史前缀投影显式不生成catalog说明，避免从完整请求多扣一个虚构的“空目录”提示。
   新反馈不享受已付封装折扣。Anthropic尚无同等输入估算端口，未在本轮虚构保证。
 
@@ -1485,7 +1465,7 @@ v38[真实执行与独立认证](../../benchmarks/swebench/verified-25-focused-c
 合成反例确认：缩小摘要容量时，Native贪心窗口可能回填一整组旧历史，令wire摊销不成立；
 相同容量的紧窗口仍保留用户锚点和近期两完整组，且可完整预付、满足原min3摊销。
 
-[`model_history_runtime`](../../src/harnessix/agent/model_history_runtime.py)先按原顺序试最多三容量，
+[`model_history_runtime`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/model_history_runtime.py)先按原顺序试最多三容量，
 仅全部拒绝后才试各容量的最紧合法窗口偏好；有效目标仍由原planner提高到固定组及摘要容量下界，
 不是删除锚点、拆组或强制512 Token。均摊偏好已≤512时不重复尝试。最多六次纯规划，不增加模型请求；
 原wire摘要输入/输出/后继/收尾预付、摊销、未知费用、取消、来源重放及目录漂移规则不变。
@@ -1508,7 +1488,7 @@ v38[真实执行与独立认证](../../benchmarks/swebench/verified-25-focused-c
 ## v40：显式定义读取的纵向验证
 
 本轮针对v39公共基线源码审计发现的实现读取效率问题，不扩展预算、不给Case专用提示或参考Patch。
-需求及工具详设收敛在[定义视图](../modules/tools.md#已删除显式定义视图)。
+需求及工具详设收敛在[定义视图](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md#已删除显式定义视图)。
 [`definition_config`](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/definition_config.py)显式v12保留故障隔离、原压力压缩及认证回收，
 独立开启定义视图，禁止混入正则、收尾限制、可选预测试、规划或思考；旧v2～v11读取与序列化保持。
 
@@ -1574,7 +1554,7 @@ v38[真实执行与独立认证](../../benchmarks/swebench/verified-25-focused-c
 字节计费且不抵扣遮蔽内容（换模型通用的保守代价）。结论：下一杠杆是收敛决策而非容量。
 
 P4据此新增两项通用、默认关闭的能力（不含Case信息）：预算说明按上一请求实际用量提示“约N次请求可负担”
-（[`turn_budget_hint`](../../src/harnessix/agent/turn_budget_hint.py)，只是提示，准入按最长文本预付）；
+（[`turn_budget_hint`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/turn_budget_hint.py)，只是提示，准入按最长文本预付）；
 `harnessix.coding-convergence/v1`指引“观察到原因即在下一响应提交补丁，由补丁后run_profile验证，独立读取同批发出”。
 二者由显式v15（v14之上）冻结，需同源配对验证。
 
@@ -1618,7 +1598,7 @@ astropy-8872、requests-1142。1项error：scikit-learn-25973评测镜像构建�
 
 根因：截断发生在最后一步，单次输出上限已被剩余预算压到几百Token（该Case全程仅824输出Token），模型正常作答即被
 截断，本质是预算耗尽；截断响应在调用组发布前失败，无工具效果。据此新增默认关闭的
-[预算截断归类](../modules/agent.md)，由显式v17（v16之上，`truncation_policy`入指纹）冻结；v44/v45配置与结果不变。
+[预算截断归类](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)，由显式v17（v16之上，`truncation_policy`入指纹）冻结；v44/v45配置与结果不变。
 
 ### 部分官方评测（v45前16项）与低价模型目录
 
@@ -1712,7 +1692,7 @@ v50中matplotlib-25960的补丁通过了137项既有公开测试，却未通过�
 [v51](../../benchmarks/swebench/verified-5-reproduction-v51/preregistration.json)首项即停止：模型按初版指引在不存在的`harnessix_scratch/`目录下创建文件，
 工作区快照在规划期抛出`workspace_parent_missing`，该码不在准备期可回传白名单，被保守记为`uncertain_effect`中断Turn并停止诊断
 （[结算](../../benchmarks/swebench/verified-5-reproduction-v51/settlement.json)0.5479725元，另保留3.897456元）。规划期对模型所请求路径的只读观察
-尚无路由计划与效果，故[准备期白名单](../../src/harnessix/agent/trusted_action_session.py)纳入`workspace_parent_missing`、`workspace_path_denied`、
+尚无路由计划与效果，故[准备期白名单](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/trusted_action_session.py)纳入`workspace_parent_missing`、`workspace_path_denied`、
 `workspace_snapshot_limit`，作为失败结果回传模型改正；宿主绑定、平台与观察故障仍失败关闭。草稿约定同时改为无需新建目录的文件形态。
 
 ### v52（v21修复后重跑）与草稿感知的工作流状态
@@ -1742,7 +1722,7 @@ v50中matplotlib-25960的补丁通过了137项既有公开测试，却未通过�
 3项未解决中两项为近失：pylint-8898仅2/20隐藏用例（正则边界）失败、pytest-6197仅1/148失败；评测器`missing_module`标记为误导，
 实为真实断言失败。二者均只运行了复现草稿或单个测试id，从未运行覆盖改动代码的完整既有测试文件。pylint-8898另有4次Patch因
 `files`被字符串化且缺少末尾`}]`而被拒（内容完整、调用正常结束）。据此：
-- [参数还原](../../src/harnessix/agent/argument_normalization.py)在严格解析失败、且文本以已闭合的内层容器结尾时，仅补齐末尾缺失的外层闭合符再严格解析；
+- [参数还原](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/agent/argument_normalization.py)在严格解析失败、且文本以已闭合的内层容器结尾时，仅补齐末尾缺失的外层闭合符再严格解析；
   值中途截断、未闭合字符串、多余闭合仍原样交给严格校验拒绝。
 - [复现指引](../../src/harnessix/product_config/agent_context.py)升级为`harnessix.coding-reproduction/v2`：覆盖问题隐含的边界，修复通过草稿后运行覆盖改动代码的
   完整既有测试文件（而非单个测试id）并修复失败。
@@ -1755,7 +1735,7 @@ v50中matplotlib-25960的补丁通过了137项既有公开测试，却未通过�
 [前17项官方评测](../../benchmarks/swebench/generalization-25-v54/partial17-official-summary.json)（只读、非预注册指标）：**Resolved 9/17**，空补丁1，error 0。
 正常完成的10项解决8项；`budget_exceeded`的6项仅解决1项。
 
-停止根因：pytest-10081对已存在的复现草稿发出`create`，[Patch校验](../../src/harnessix/delivery/trusted_action.py)以通用`KernelError`拒绝
+停止根因：pytest-10081对已存在的复现草稿发出`create`，[Patch校验](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/trusted_action.py)以通用`KernelError`拒绝
 “目标存在性与操作不符”，不在可回传的准备期拒绝集合内，被记为`uncertain_effect`中断Turn并停止整轮。同类还有`delete`/`edit`缺失目标
 （规划器分别抛出`delivery_no_change`、`delivery_source_changed`）。修复：规划前先确认目标存在性与操作相符，不符时给出确定的
 `workspace_patch_target_exists`/`workspace_patch_target_missing`准备期拒绝；后像不符仍属规划完整性故障、保持失败关闭。准备期拒绝
@@ -1785,7 +1765,7 @@ v23同时启用有界输出预留：单Case最坏已知费用原把全部Token�
 
 d1开发运行（[预注册](../../benchmarks/swebench/deepseek-dev-25-d1/preregistration.json)）前6项全部以`usage_shape_or_order_invalid`失败：
 DeepSeek把用量放在`finish_reason`分片内，旧解析只接受独立用量分片；v22协议失败隔离按设计跳过而不停整轮，操作者因此手动停止。
-6次尝试的用量未知，按每次完整未知请求预留0.532768元结算（共3.196608元，实际账单约每项0.01～0.02元）。修复[流解析](../../src/harnessix/models/_chat_stream.py)
+6次尝试的用量未知，按每次完整未知请求预留0.532768元结算（共3.196608元，实际账单约每项0.01～0.02元）。修复[流解析](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_chat_stream.py)
 后d1作废、开发集以新计划d2整体重跑（不与d1拼接；开发集不作泛化结论）。
 d2开发运行前2项因本机代理瞬时连接失败（`httpx_connect_failure`，与v47丢失9项同因）被隔离，操作者停止。由此冻结
 [v24](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/src/harnessix/evals/swebench/compact_surface_config.py)：v23之上仅把连接建立重试固定为3次（请求未发出，不违反无重试/无重采样）。
@@ -1826,7 +1806,7 @@ v55r（v28，100次请求／3M）前6项全部自主闭环（含v55中预算耗�
 `swebench_model_output_truncated`质量失败，独立Case继续；响应未知时仍失败关闭。
 
 v55r3（v29）前15项中14项闭环，第16项astropy-14096以与现有内容相同、但SHA过期的`replace`改写复现草稿：规划器先报“无变化”，
-Review只在SHA也一致时绑定无变化拒绝，未绑定即为`uncertain_effect`并停整轮。修复：[`_desired_files`](../../src/harnessix/delivery/trusted_action.py)
+Review只在SHA也一致时绑定无变化拒绝，未绑定即为`uncertain_effect`并停整轮。修复：[`_desired_files`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/delivery/trusted_action.py)
 对`replace`与`edit`一样在规划前核对SHA，SHA不符先于无变化判定成为可纠正拒绝。
 
 v55r3前15项官方评测7/15，与v55同组15项（7/15）持平：稳健性修复使预算耗尽题闭环，但补丁仍错，瓶颈转为修复质量。由此冻结
@@ -1834,7 +1814,7 @@ v55r3前15项官方评测7/15，与v55同组15项（7/15）持平：稳健性修
 （实测deepseek-flash在带工具多轮中不强制回传），输出上限放宽到8192以免推理挤占回答；计划参数须声明`thinking: enabled`。
 
 v55t首项第二次请求被DeepSeek以400拒绝：思考模式下带工具调用的历史助手消息必须携带`reasoning_content`（此前探测为假阴性）。
-实测该字段为空串即被接受，故[映射](../../src/harnessix/models/_chat_mapping.py)在`thinking_type`且开启思考时为每条历史助手消息补
+实测该字段为空串即被接受，故[映射](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/models/_chat_mapping.py)在`thinking_type`且开启思考时为每条历史助手消息补
 `reasoning_content`（不存储也不回传推理内容；每次请求补法一致，缓存前缀稳定）。v55t作废，以v55t2重跑。
 v55t2首项第9次请求再遇400：DeepSeek思考模式只支持`tool_choice: auto`（`required`与指定函数均拒绝）。修复：思考模式下不发送
 `tool_choice`，强制与required改由视图收窄的可执行集与目录说明约束，调用其他工具沿v25拒绝路径。v55t2作废，以v55t3重跑。
@@ -1966,7 +1946,7 @@ DeepSeek直连高峰只在工作日9:00～12:00、14:00～18:00。
 - 单Case最坏预留（2M Token、100步、Case外未知请求各一）随输出上限上升：v39按闲时单价25.09元，v37同端点17.61元。
 
 验证：新增[百炼与v39测试](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_bailian_full_thinking.py)、隐式缓存用量与思考保留强制选择的
-[映射/流测试](../../tests/models/test_prompt_cache.py)、计价窗口停于Case之间并可恢复的[执行测试](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_failure_isolation.py)；
+[映射/流测试](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/models/test_prompt_cache.py)、计价窗口停于Case之间并可恢复的[执行测试](https://github.com/carrie1988/Harnessix/blob/4992c2e7937ef7da35fad6468e0acee7940a9cbc/tests/evals/swebench/test_failure_isolation.py)；
 `tests/models`与`tests/evals/swebench`全部通过，仅4项重试相关用例失败，与改动前HEAD完全相同（既有问题）；`tests/product_config`中的git用例
 因本机`/usr/bin/git` 2.24不支持`--object-format`在HEAD上同样失败，与本改动无关。
 

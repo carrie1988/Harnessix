@@ -6,10 +6,7 @@ code_revision: b8123324908d1a27dee9a49dd52a0a23de49e6a3
 owners: [core]
 modules: [windows-git-native-observation]
 related_adrs: []
-related_tests:
-  - tests/governance/test_windows_git_native_failure_projection.py
-  - tests/governance/test_windows_git_native_execution_v3.py
-  - tests/governance/test_windows_git_native_branch_observation.py
+related_tests: []
 supersedes: []
 ---
 
@@ -207,5 +204,5 @@ Apple Git 2.24.3会在仓库初始化前置处失败，该失败保持原件；�
 - [原两例发布接缝](../../scripts/windows_git_native_branch_observation/run_cases.py)
 - [结果有限投影](../../scripts/windows_git_native_branch_observation/observe.py)
 - [专项接缝与差分测试](../../tests/governance/test_windows_git_native_failure_projection.py)
-- [当前模块说明](../modules/windows-git-native-observation.md)
+- [当前模块说明](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/windows-git-native-observation.md)
 - [既有正式 v3 架构](m09-r4-git-native-execution-envelope-v3.md)

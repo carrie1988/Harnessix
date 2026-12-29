@@ -8,11 +8,7 @@ modules: [delivery, product_config, processes, governance]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
   - docs/adr/0077-versioned-documentation-contract-and-gates.md
-related_tests:
-  - tests/governance/test_windows_git_native_branch_observation.py
-  - tests/governance/test_windows_git_native_branch_preflight_v2.py
-  - tests/governance/test_windows_git_native_selected_layout.py
-  - tests/governance/test_windows_git_native_execution_v3.py
+related_tests: []
 supersedes: []
 ---
 
@@ -186,5 +182,5 @@ v3 结果新增独立 `unverified_execution_observation.failure_observation`，�
 
 接口、固定字段、异常与安全限额见
 [有限失败投影详设](m09-r4-windows-material-fault-projection.md)；模块现态见
-[Windows 定点观察模块](../modules/windows-git-native-observation.md)。
+[Windows 定点观察模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/windows-git-native-observation.md)。
 该接缝不扩展 probe、不改变 PATH 或预算，也不实现 Git operation 生命周期。

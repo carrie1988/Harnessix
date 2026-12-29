@@ -10,13 +10,11 @@ modules:
   - agent
 related_adrs:
   - docs/adr/0058-compaction-windows-and-accounted-summary-attempts.md
-related_tests:
-  - tests/context/test_compaction.py
-  - tests/context/test_compaction_window.py
+related_tests: []
 supersedes: []
 ---
 
-> **历史专题设计**：本文保留0.6.3压缩窗口规划与候选校验的增量设计，不再作为当前实现的唯一事实源。当前Context边界、数据结构、预算规则和活动窗口流程见[Context模块](modules/context.md)，Agent侧调用与失败收敛见[Agent Runtime模块](modules/agent.md)。
+> **历史专题设计**：本文保留0.6.3压缩窗口规划与候选校验的增量设计，不再作为当前实现的唯一事实源。当前Context边界、数据结构、预算规则和活动窗口流程见[Context模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md)，Agent侧调用与失败收敛见[Agent Runtime模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)。
 
 # 0.6.3 压缩窗口规划与候选校验详细设计
 

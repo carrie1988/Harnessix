@@ -12,8 +12,6 @@ related_adrs:
   - docs/adr/0062-local-first-v1-commercial-boundary.md
   - docs/adr/0063-windows-v1-platform-support.md
 related_tests:
-  - tests/integration
-  - tests/agent
   - tests/product_config
 supersedes: []
 ---
@@ -1113,7 +1111,7 @@ harnessix agent \
 
 ## 0.8.4 MCP部署
 
-现行Target、目录、调用、UNKNOWN、关闭和测试边界见[MCP模块设计](modules/mcp.md)。MCP尚未进入默认`agent-server`产品工厂，以下步骤是受信宿主的显式装配规范，不是开箱即用能力。
+现行Target、目录、调用、UNKNOWN、关闭和测试边界见[MCP模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/mcp.md)。MCP尚未进入默认`agent-server`产品工厂，以下步骤是受信宿主的显式装配规范，不是开箱即用能力。
 
 MCP运行时新增独立私有SQLite数据库，用于不可变目录快照、连接事件链和当前连接投影。数据库、WAL/SHM、备份与0.7 Execution Plan/Action Audit应位于同一受信用户的数据根，不能置于Workspace或让MCP容器挂载。目录保存Tool描述与Schema，可能包含第三方敏感元数据；诊断导出只应包含服务端ID、状态、协议版本和摘要。
 
@@ -1136,8 +1134,8 @@ CI的`container-sandbox`任务使用固定摘要BusyBox镜像，同时验证基�
 
 ## 0.8.5 Skill与Hook部署
 
-Skill与Hook现行装配、安全、持久化与运维限制分别见[Skill模块设计](modules/skills.md)和
-[Hook模块设计](modules/hooks.md)。本节给出0.8部署约束，
+Skill与Hook现行装配、安全、持久化与运维限制分别见[Skill模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/skills.md)和
+[Hook模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/hooks.md)。本节给出0.8部署约束，
 不表示默认`agent-server`已经加载Skill或Hook。
 
 Skill和Hook各使用一个独立私有SQLite数据库。数据库、WAL/SHM和备份应与Execution Plan、Action Audit处于同一受信用户数据根，不能位于Workspace，也不能暴露给MCP容器或项目进程。Skill数据库不保存正文或绝对Root；Hook数据库不保存原始Action参数、结果或Secret，但两者的元数据和摘要仍可能暴露扩展结构，诊断导出必须最小化。

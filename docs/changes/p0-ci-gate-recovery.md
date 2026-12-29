@@ -11,18 +11,6 @@ related_adrs:
 related_tests:
   - tests/governance/test_readability_policy.py
   - tests/governance/test_secret_scan.py
-  - tests/evals/test_grader.py
-  - tests/integration/test_task_pack_execution.py
-  - tests/processes/test_posix_owner_zombie_group.py
-  - tests/tools/test_windows_read_adapter.py
-  - tests/delivery/test_trusted_action_patch.py
-  - tests/trusted_actions/test_plan_error_boundaries.py
-  - tests/processes/test_runtime_zombie_group.py
-  - tests/agent/test_resume_cancel_before_start.py
-  - tests/agent/test_truncation_recovery.py
-  - tests/patches/test_planner_newlines.py
-  - tests/delivery/test_create_missing_parents.py
-  - tests/product_config/test_git_user_source_files.py
 supersedes: []
 ---
 
@@ -91,24 +79,24 @@ CI的墙钟时间取决于最慢的单个任务。恢复后的首轮完整运行
 
 CI门禁恢复本身不改变运行时的失败、取消、超时或恢复语义。门禁恢复后暴露的两处误报在0.10.0b11修正，只改分类、不改停止与观察的流程：
 
-- **在不存在的目录里新建文件（0.10.0b21，ADR 0137）**：`apply_patch_batch`的create在父目录不存在时整批以`workspace_parent_missing`失败，父路径上已有的段是普通文件时整轮被中断；现在macOS与Linux上由同一笔事务补建目录（审批里列出将新建的目录，失败只清理自己建的空目录，回滚时清理原补丁补建的空目录），父级不是目录时作为可修正的失败回传。Windows仍不补建，报错给出先建目录再重发的下一步。来自Beta真实仓复测（0.10.0b20上3次），实现由round-2分支移植。见[Delivery模块设计](../modules/delivery.md)。
-- **CRLF与混合换行文件上的edit（0.10.0b21，ADR 0141）**：模型发回的多行`old_text`是LF换行，在CRLF区逐字节永远匹配不上（`patch_context_not_found`），单行锚点命中后又把LF写进CRLF区；现在逐字节匹配失败后忽略CRLF/LF差异再匹配，写入沿用被替换处的换行风格，提案阶段补SHA用同一判定。升级前保存或发布的补丁计划按当时的语义复核，仍可执行与回滚。来自Beta真实仓复测（0.10.0b20上OCR任务两轮共25次拒绝），实现由round-2分支移植。见[Patch模块设计](../modules/patches.md)。
-- **模型只思考、不作答（0.10.0b20，ADR 0109第6版，用户决定方案A）**：没有工具调用的步骤里，正常结束却没有正文的回复、以及思考用满输出上限而没有正文的回复，此前让整轮失败（`provider_invalid_provider_output`、`provider_max_output_tokens`）；现在由宿主补发提示继续，连续最多两次，之后仍按原错误失败。压缩摘要没有正文时跳过本次压缩。“没有语义内容”的判定由三处（两个适配器加运行时）收为运行时一处。0.10.0b18的Linux正式测试中出现一次，发布前用假模型端点从安装包端到端验证。见[Agent模块设计](../modules/agent.md)。
+- **在不存在的目录里新建文件（0.10.0b21，ADR 0137）**：`apply_patch_batch`的create在父目录不存在时整批以`workspace_parent_missing`失败，父路径上已有的段是普通文件时整轮被中断；现在macOS与Linux上由同一笔事务补建目录（审批里列出将新建的目录，失败只清理自己建的空目录，回滚时清理原补丁补建的空目录），父级不是目录时作为可修正的失败回传。Windows仍不补建，报错给出先建目录再重发的下一步。来自Beta真实仓复测（0.10.0b20上3次），实现由round-2分支移植。见[Delivery模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)。
+- **CRLF与混合换行文件上的edit（0.10.0b21，ADR 0141）**：模型发回的多行`old_text`是LF换行，在CRLF区逐字节永远匹配不上（`patch_context_not_found`），单行锚点命中后又把LF写进CRLF区；现在逐字节匹配失败后忽略CRLF/LF差异再匹配，写入沿用被替换处的换行风格，提案阶段补SHA用同一判定。升级前保存或发布的补丁计划按当时的语义复核，仍可执行与回滚。来自Beta真实仓复测（0.10.0b20上OCR任务两轮共25次拒绝），实现由round-2分支移植。见[Patch模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md)。
+- **模型只思考、不作答（0.10.0b20，ADR 0109第6版，用户决定方案A）**：没有工具调用的步骤里，正常结束却没有正文的回复、以及思考用满输出上限而没有正文的回复，此前让整轮失败（`provider_invalid_provider_output`、`provider_max_output_tokens`）；现在由宿主补发提示继续，连续最多两次，之后仍按原错误失败。压缩摘要没有正文时跳过本次压缩。“没有语义内容”的判定由三处（两个适配器加运行时）收为运行时一处。0.10.0b18的Linux正式测试中出现一次，发布前用假模型端点从安装包端到端验证。见[Agent模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)。
 - **云端模型给出格式不对的工具参数（0.10.0b18，ADR 0109第5版，用户决定方案B）**：参数不是合法JSON对象或在输出上限处被截断时，此前只有自托管端点只拒绝该次调用，云端端点整轮失败（`chat_protocol/v1:tool_arguments_invalid`）；现在所有端点都只拒绝该次调用，Turn继续。三次正式发布测试中出现两次。见[Models模块设计](../modules/models.md)。
-- **补丁目标是目录（0.10.0b16）**：在已有目录的路径上`create`，或对目录`edit`/`replace`/`delete`，此前在所有平台上被审批预览记为未知效果并中断整轮；现在规划前认出目录，判为可修正的拒绝，工作区没有变化，Turn继续。见[Delivery模块设计](../modules/delivery.md)。
-- **Windows上带可执行权限位的补丁（0.10.0b15）**：解析阶段拒绝的原码`delivery_metadata_unsupported`此前未登记在公开码表，被换成`action_plan_failed`，整轮按未知效果中断；现在保留原码，作为可修正的失败返回，工作区没有变化。见[Trusted Actions模块设计](../modules/trusted-actions.md)。
-- **Windows上补丁目标存在性不符（0.10.0b15）**：`create`遇到已有文件、`edit`/`replace`/`delete`遇到缺失文件，此前在Windows上被审批预览记为未知效果并中断整轮；现在与POSIX一样在规划前判为可修正的拒绝（`workspace_patch_target_exists`、`workspace_patch_target_missing`），工作区没有变化，Turn继续。见[Delivery模块设计](../modules/delivery.md)。
-- **Windows上的补丁前置条件补全（0.10.0b15）**：提案修复读取整个目标文件的函数此前在Windows后端恒返回空，精确锚定的edit不会被补上当前SHA；现在Windows后端用同一次原生稳定观察读取，行为与POSIX一致。读不到时仍保持原提案，后续核对不变，见[Coding Tool Runtime模块设计](../modules/tools.md)。
+- **补丁目标是目录（0.10.0b16）**：在已有目录的路径上`create`，或对目录`edit`/`replace`/`delete`，此前在所有平台上被审批预览记为未知效果并中断整轮；现在规划前认出目录，判为可修正的拒绝，工作区没有变化，Turn继续。见[Delivery模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)。
+- **Windows上带可执行权限位的补丁（0.10.0b15）**：解析阶段拒绝的原码`delivery_metadata_unsupported`此前未登记在公开码表，被换成`action_plan_failed`，整轮按未知效果中断；现在保留原码，作为可修正的失败返回，工作区没有变化。见[Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)。
+- **Windows上补丁目标存在性不符（0.10.0b15）**：`create`遇到已有文件、`edit`/`replace`/`delete`遇到缺失文件，此前在Windows上被审批预览记为未知效果并中断整轮；现在与POSIX一样在规划前判为可修正的拒绝（`workspace_patch_target_exists`、`workspace_patch_target_missing`），工作区没有变化，Turn继续。见[Delivery模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)。
+- **Windows上的补丁前置条件补全（0.10.0b15）**：提案修复读取整个目标文件的函数此前在Windows后端恒返回空，精确锚定的edit不会被补上当前SHA；现在Windows后端用同一次原生稳定观察读取，行为与POSIX一致。读不到时仍保持原提案，后续核对不变，见[Coding Tool Runtime模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md)。
 - **Git用户观察的读取超时**：本地读取时限到期此前被报成“来源发生变化”（复核时）或“路径无效”（初次捕获时），现报`git_user_observation_timeout`（可重试）。时限仍为5秒，与执行时快照复核共用，按用户决定不放宽。
 - **macOS僵尸进程组，宿主进程运行时一侧（0.10.0b14）**：`HostProcessRuntime._settle`发信号被拒绝时，等asyncio回收直接子进程（最多2秒）后再试一次；此前子进程自行退出、尚未回收时被记为`cleanup_failed`并关闭运行时准入。信号确实发不出去时结论不变。0.10.0b11修的是`posix_owner`里的同类判断，这一处当时没有修到。
-- **恢复任务在开始执行前被取消（0.10.0b14）**：取消在`resume_turn`取锁、读取Thread期间到达时，尚未开始的Turn（`accepted`）现在提交取消终态，不再停在`accepted`；等待审批或提问的Turn、其他任务正在执行的Turn不变，见[Agent模块设计](../modules/agent.md)。
+- **恢复任务在开始执行前被取消（0.10.0b14）**：取消在`resume_turn`取锁、读取Thread期间到达时，尚未开始的Turn（`accepted`）现在提交取消终态，不再停在`accepted`；等待审批或提问的Turn、其他任务正在执行的Turn不变，见[Agent模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)。
 - **服务端退出的原因（0.10.0b14）**：SDK子进程传输在输出流关闭时，把服务端写在stderr最后一行的公开错误（固定三字段）带进`server_closed`的消息；其他stderr内容仍不外传，见[SDK模块设计](../modules/sdk.md)。
 - **Git来源读取时限（0.10.0b14）**：单次读取的局部时限由5秒放宽到30秒，超时仍报可重试的`git_user_observation_timeout`；执行时快照复核的时限不变。
 - **沙箱外命令的审批（0.10.0b14，ADR 0128）**：服务端仍为每条沙箱外命令产生审批；交互客户端对内置只读命令和用户保存的命令前缀自动批准并写明原因。规则文件是工作区状态目录下新增的私有JSON，缺失或损坏时按没有规则处理。无人值守运行不变。
 - **Windows命令读取`ProgramFiles(x86)`（0.10.0b14）**：环境变量名合同不变；PowerShell固定前缀在命令运行前向系统查询并补上该变量（用户决定方案A）。命令的启动参数因此变化，旧显式配置的参数仍接受。
 - **Windows删除工作区数据（0.10.0b13）**：`harnessix data delete`持有状态宿主锁期间只删除锁目录以外的数据，释放锁后再删除锁目录与工作区目录；POSIX行为不变（删除结果相同），Windows不再因删除仍打开的锁文件而失败。
-- **Windows固定目录的共享方式（0.10.0b12）**：目录句柄由只共享读改为共享读写、不共享删除，目录内改名不再因Harnessix持有句柄而失败；目录本身仍不能被改名、删除或替换，见[Workspace模块设计](../modules/workspace.md)。
-- **macOS僵尸进程组**：停止命令时组长已退出、尚未回收，`killpg`返回EPERM，此前记为`cleanup_failed`（结局未知）；现先回收组长再发信号，组内无其他成员即按已停止处理。组内仍有存活成员时行为不变，见[进程模块设计](../modules/processes.md)。
+- **Windows固定目录的共享方式（0.10.0b12）**：目录句柄由只共享读改为共享读写、不共享删除，目录内改名不再因Harnessix持有句柄而失败；目录本身仍不能被改名、删除或替换，见[Workspace模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md)。
+- **macOS僵尸进程组**：停止命令时组长已退出、尚未回收，`killpg`返回EPERM，此前记为`cleanup_failed`（结局未知）；现先回收组长再发信号，组内无其他成员即按已停止处理。组内仍有存活成员时行为不变，见[进程模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)。
 
 ## 6. 持久化与事务
 
@@ -214,20 +202,20 @@ P1-3又为交互预算增加2行。
 0.10.0b16发布：升版本带来的SBOM、许可证证据与锁文件变化随本说明一并提交。
 0.10.0b15发布：升版本带来的SBOM、许可证证据与锁文件变化随本说明一并提交。
 0.10.0b14发布：升版本带来的SBOM、许可证证据与锁文件变化随本说明一并提交。
-0.10.0b14修正macOS上`HostProcessRuntime`把已退出、未回收的子进程误报为清理失败（见[进程模块设计](../modules/processes.md)）：`HostProcessRuntime`增加17行（261→278），即方法`_signal_group`（含说明共15行）与`_settle`里两处调用换行。等待回收必须拿到本次运行的`capture.exited`并经过可被测试替换的`_signal`，所以留在类内。
-0.10.0b14修正恢复任务在开始执行前被取消时Turn停在`accepted`（见[Agent模块设计](../modules/agent.md)）：`agent/runtime.py`（3480→3497）与`AgentRuntime`（3195→3212）各增加17行，即`resume_turn`外层的取消处理（原方法体改名`_resume_turn`，共11行）与`_cancel_task`、`_settle_cancel_task`的`only_accepted`参数及判断（6行）。取消终态的提交复用既有的`_cancel_task`，没有新增第二条路径。
+0.10.0b14修正macOS上`HostProcessRuntime`把已退出、未回收的子进程误报为清理失败（见[进程模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)）：`HostProcessRuntime`增加17行（261→278），即方法`_signal_group`（含说明共15行）与`_settle`里两处调用换行。等待回收必须拿到本次运行的`capture.exited`并经过可被测试替换的`_signal`，所以留在类内。
+0.10.0b14修正恢复任务在开始执行前被取消时Turn停在`accepted`（见[Agent模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)）：`agent/runtime.py`（3480→3497）与`AgentRuntime`（3195→3212）各增加17行，即`resume_turn`外层的取消处理（原方法体改名`_resume_turn`，共11行）与`_cancel_task`、`_settle_cancel_task`的`only_accepted`参数及判断（6行）。取消终态的提交复用既有的`_cancel_task`，没有新增第二条路径。
 0.10.0b14同时放宽两项测试自身的时间假设（只改测试）：`tests/product_config/test_git_user_observation.py`里“期限内已开始、随后到期”的两个用例给Git操作0.5秒总预算，却要求第一步真实读取或子进程启动先在预算内完成；CI macOS负载高时预算在子进程启动前耗尽，用例等不到启动（2026-11-11）。总预算改为3秒，随后的等待相应延长。
 0.10.0b14放宽Git来源读取时限（见[产品配置模块设计](../modules/product-config.md)）：`workspace/snapshot.py`的`_PosixRoot`增加1行（116→117），即`observe`的可选参数`read_timeout_seconds`；读取操作的构造放在模块函数`_read_operation`，默认时限下与原来完全一致。
 0.10.0b14按用户决定（2026-11-11）把`windows-trusted-execution`五个原生验证步骤的时限统一放宽到10分钟（原为3分钟，备份与恢复两步为5分钟）：第一步实际用时接近3分钟，经常超时，其后的Windows产品测试全部被跳过。治理测试中冻结的数值同步更新为批准后的10分钟，其余步骤内容仍与基线逐项一致；该任务仍不进入发布门禁。
 0.10.0b14沙箱外命令减少询问（[ADR 0128](../adr/0128-host-command-approval-rules.md)）：`ProductController`增加2行（378→380），即构造参数`automation`与对外暴露的`rule_offer`；判定、存储与界面文案分别放在新模块`product_config/command_rules.py`、`product_ui/approval_rules.py`和模块函数`_remember_label`。`InteractionPresenter`通过合并F1帮助的条目选择保持在100行。
 0.10.0b13发布：升版本带来的SBOM、许可证证据与锁文件变化随本说明一并提交（见上文b12的文档门禁说明）。
-0.10.0b13修正Windows沙箱外命令（见[进程模块设计](../modules/processes.md)）：`product_config/process_action.py`增加2行（766→768），即把`execution_environment_denied`与`process_spec_invalid`列为确定未执行；二者都发生在建立Lease、创建进程之前，此前被报成效果未知并中止整轮。变量名合同不变（冻结），改为不继承`PROGRAMFILES(X86)`。
+0.10.0b13修正Windows沙箱外命令（见[进程模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)）：`product_config/process_action.py`增加2行（766→768），即把`execution_environment_denied`与`process_spec_invalid`列为确定未执行；二者都发生在建立Lease、创建进程之前，此前被报成效果未知并中止整轮。变量名合同不变（冻结），改为不继承`PROGRAMFILES(X86)`。
 0.10.0b12发布提交单独推送时，CI以上一次推送为文档门禁基准，升版本带来的SBOM、许可证证据与锁文件变化要求本文同步记录；此后升版本提交与本说明一起提交。
-0.10.0b12修正Windows长期持有的根句柄阻止目录内改名（见[Workspace模块设计](../modules/workspace.md)）：`WindowsWorkspaceRoot`增加2行（230→232），即保存构造参数`allow_renames_inside`，以及`_open_chain`告诉`_open`本次打开的是否为放开改名的根；共享方式常量及原因说明放在模块级。
-0.10.0b11修正macOS停止命令被误报为清理失败（见[进程模块设计](../modules/processes.md)）：`posix_owner._Owner`增加2行（421→423），即`_request_stop`与`_escalate_if_needed`发信号前各回收一次已退出组长。原因说明放在模块函数`_signal_group`的文档里，类内只留调用。
-0.10.0b9实时显示模型思考内容（见[Agent模块设计](../modules/agent.md)“思考预览”）：思考增量从适配器经运行时、协议到界面逐层接入，判断与发布放在新模块`reasoning_preview.py`，各热点只留最小接线。`agent/runtime.py`增加5行（3475→3480）：导入1行，`_sample_events`交给预览2行（287行、复杂度88），`_summary_text`忽略思考增量2行（238行、复杂度53），`AgentRuntime`随之3191→3195。`protocol/contracts.py`增加2行（656→658），即客户端与服务端各一个能力字段。`AgentProtocolServer`增加3行（196→199）：按连接记录能力、握手赋值、透传查询。`AgentApplicationService`增加5行（425→430）：查询参数与过滤。`ChatStream`与`feed`各增加1行（162→163、74→75），提取逻辑在模块函数`_reasoning`。
-0.10.0b8让Agent在上一轮被用户取消后补一条宿主说明（见[Agent模块设计](../modules/agent.md)“取消后的宿主说明”）：`agent/runtime.py`增加2行（3473→3475），`AgentRuntime`增加1行（3190→3191），即`_accept`里追加说明事件的1行和导入1行。判断与事件构造放在新模块`cancelled_turn_notice.py`，与完成守卫的宿主提示复用同一机制。
-0.10.0b6修复审批预览读取期限（见[delivery模块设计](../modules/delivery.md)“Review规划读取期限”）：`delivery/trusted_action.py`增加8行（614→622），即准备超时转为可恢复失败的4行，以及导入新期限常量和超时错误的4行。超时错误的文案放在同类错误所在的`workspace_patch_errors.py`，期限常量放在共用规划入口`action_transaction_planning.py`。
+0.10.0b12修正Windows长期持有的根句柄阻止目录内改名（见[Workspace模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/workspace.md)）：`WindowsWorkspaceRoot`增加2行（230→232），即保存构造参数`allow_renames_inside`，以及`_open_chain`告诉`_open`本次打开的是否为放开改名的根；共享方式常量及原因说明放在模块级。
+0.10.0b11修正macOS停止命令被误报为清理失败（见[进程模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)）：`posix_owner._Owner`增加2行（421→423），即`_request_stop`与`_escalate_if_needed`发信号前各回收一次已退出组长。原因说明放在模块函数`_signal_group`的文档里，类内只留调用。
+0.10.0b9实时显示模型思考内容（见[Agent模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)“思考预览”）：思考增量从适配器经运行时、协议到界面逐层接入，判断与发布放在新模块`reasoning_preview.py`，各热点只留最小接线。`agent/runtime.py`增加5行（3475→3480）：导入1行，`_sample_events`交给预览2行（287行、复杂度88），`_summary_text`忽略思考增量2行（238行、复杂度53），`AgentRuntime`随之3191→3195。`protocol/contracts.py`增加2行（656→658），即客户端与服务端各一个能力字段。`AgentProtocolServer`增加3行（196→199）：按连接记录能力、握手赋值、透传查询。`AgentApplicationService`增加5行（425→430）：查询参数与过滤。`ChatStream`与`feed`各增加1行（162→163、74→75），提取逻辑在模块函数`_reasoning`。
+0.10.0b8让Agent在上一轮被用户取消后补一条宿主说明（见[Agent模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)“取消后的宿主说明”）：`agent/runtime.py`增加2行（3473→3475），`AgentRuntime`增加1行（3190→3191），即`_accept`里追加说明事件的1行和导入1行。判断与事件构造放在新模块`cancelled_turn_notice.py`，与完成守卫的宿主提示复用同一机制。
+0.10.0b6修复审批预览读取期限（见[delivery模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)“Review规划读取期限”）：`delivery/trusted_action.py`增加8行（614→622），即准备超时转为可恢复失败的4行，以及导入新期限常量和超时错误的4行。超时错误的文案放在同类错误所在的`workspace_patch_errors.py`，期限常量放在共用规划入口`action_transaction_planning.py`。
 P0-9（ADR 0123第6节）让两个模型适配器的`stream`各增加10行，`AgentRuntime`增加13行，用于区分确定未计费与计费未知；
 计算逻辑放在`_provider_io.py`和`turn_budget_compaction.py`，类内只保留分支和开关。
 P1-2（[ADR 0125](../adr/0125-skill-product-wiring.md)）接入Skill：`agent/runtime.py`和`AgentRuntime`各增加1行，修复只读Trusted Action绕过`prepare`的缺陷；`open_default_product_action_runtime`增加7行，`_serve_product_stdio`增加4行，`build_product_agent_context`增加2行，都是组合根必须持有的新资源，发现和渲染逻辑已放到`skill_composition.py`。新增依赖边`product_config->skills`，方向是组合根依赖能力包。原依赖环`delivery/product_config/trusted_actions`因`trusted_actions`不再导入`product_config`而缩小为`delivery/trusted_actions`。
@@ -321,7 +309,7 @@ Agent回复的Markdown原样显示；窄屏下会话列表占去三分之一宽�
 本地用完整进程内栈复现，并跟踪消息派发：Textual的`ExitApp`被`post_message`拒收，原因是`ProductApp`的退出标记`_closing`与消息泵内部属性同名。
 已改名并加真实按键回归。同时把用户取消显示为“任务已取消”、常见失败改为白话。运行中取消、退出后重开回到上次会话、错误API Key均不崩溃。
 
-0.10.0b5的macOS CI在xdist并行下有一个产品用例失败：16个文件、24层父目录的补丁在审批预览阶段超过5秒读取期限，整轮被收尾为`uncertain_effect`，而工作区并未改动。本机10进程并发时10次全部复现。b6给预览规划单独的30秒期限，超时转为“本次Patch未执行”的可恢复失败，同样负载下10次全部通过（详见[delivery模块设计](../modules/delivery.md)“Review规划读取期限”）。TUI同时把`uncertain_effect`改为白话说明。b5本身只重跑了失败的macOS任务后发布，因为失败路径与b5的TUI改动无关，b4已经存在。
+0.10.0b5的macOS CI在xdist并行下有一个产品用例失败：16个文件、24层父目录的补丁在审批预览阶段超过5秒读取期限，整轮被收尾为`uncertain_effect`，而工作区并未改动。本机10进程并发时10次全部复现。b6给预览规划单独的30秒期限，超时转为“本次Patch未执行”的可恢复失败，同样负载下10次全部通过（详见[delivery模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)“Review规划读取期限”）。TUI同时把`uncertain_effect`改为白话说明。b5本身只重跑了失败的macOS任务后发布，因为失败路径与b5的TUI改动无关，b4已经存在。
 
 b6发布前在247上用b5做对照：一次修改8个各在12层子目录下的文件，空闲机器上45秒完成、1次审批、实际改动正好8行，说明5秒期限只在负载高或补丁更大时不够用。截图中审批标题因8条长路径被截断，b7改为“修改 N 个文件：第一个路径 等”。
 
@@ -349,7 +337,7 @@ Windows完整测试集（2026-11-11）：CI的Windows任务只跑到一部分，
 | 发布门禁 | [`release.yml`](../../.github/workflows/release.yml) |
 | 稳定用例ID | [`tests/conftest.py`](../../tests/conftest.py) |
 | 评分器 | [`grader.py`](../../src/harnessix/evals/grader.py) |
-| 录制Provider | [`recorded_task_pack.py`](../../scripts/recorded_task_pack.py) |
+| 录制Provider | [`recorded_task_pack.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/scripts/recorded_task_pack.py) |
 | 可读性预算 | [`readability-policy-v1.json`](../../governance/readability-policy-v1.json) |
 
 ## 12. 部署、兼容与回退

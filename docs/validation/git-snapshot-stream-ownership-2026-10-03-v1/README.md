@@ -7,11 +7,7 @@ owners: [core]
 modules: [delivery, product_config, processes, governance]
 related_adrs:
   - docs/adr/0068-transactional-workspace-and-git-delivery.md
-related_tests:
-  - tests/product_config/test_git_material_stream_ownership.py
-  - tests/product_config/test_git_material_input.py
-  - tests/product_config/test_git_material_snapshot_lifecycle.py
-  - tests/governance/test_windows_git_native_failure_projection.py
+related_tests: []
 supersedes: []
 ---
 
@@ -45,7 +41,7 @@ supersedes: []
 - [总体与详细设计第13节](../../changes/m09-r4-git-object-material-input.md#13-快照流封装的fd归属与失败清理)：需求、架构、流程／时序／数据流、字段、伪代码、失败、安全与部署。
 - [实现](../../../src/harnessix/delivery/git_material_native.py)：只改变原`_snapshot`末端FD归属。
 - [真实审计回归](../../../tests/product_config/test_git_material_stream_ownership.py)：独立基础Python子进程，未mock fdopen、dup或snapshot，不启动Git。
-- [模块设计](../../modules/delivery.md)：原材料输入与资源关闭归属。
+- [模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)：原材料输入与资源关闭归属。
 - [验证数据](verification.json)：原／新实现、18输入单行差分、实际结果与未证明项。
 
 Windows名单仍为18件，仅native一行的LF／CRLF四叶身份变化；其余17行、两SDK选择器、

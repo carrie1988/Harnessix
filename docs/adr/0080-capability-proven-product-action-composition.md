@@ -21,19 +21,7 @@ related_adrs:
   - docs/adr/0070-agent-protocol-v1-boundaries.md
   - docs/adr/0079-preflight-and-native-read-port.md
 related_tests:
-  - tests/trusted_actions/test_router.py
-  - tests/trusted_actions/test_agent_gateway.py
-  - tests/agent/test_runtime.py
-  - tests/agent/test_trusted_action_runtime.py
-  - tests/agent/test_schemas.py
-  - tests/agent/test_session_upgrade.py
-  - tests/protocol/test_projection.py
-  - tests/delivery/test_filesystem.py
-  - tests/integration/test_container_sandbox.py
   - tests/product_config/test_action_config_runtime.py
-  - tests/product_config/test_action_runtime.py
-  - tests/product_config/test_preflight.py
-  - tests/product_config/test_server_and_cli.py
 supersedes: []
 ---
 
@@ -250,10 +238,10 @@ e3没有改变Agent Protocol v1。内部`patch_batch` presentation继续投影�
 |---|---|---|
 | 源码研究 | [默认Trusted Action产品组合源码研究](../research/default-trusted-action-product-composition.md) | 固定参考与现状证据 |
 | 重大变更设计 | [0.9.1e详细设计](../changes/m09-1e-default-trusted-action-composition.md) | 实施合同、流程与切片 |
-| 现行模块 | [Agent](../modules/agent.md)、[Trusted Actions](../modules/trusted-actions.md)、[Artifacts](../modules/artifacts.md)、[Patches](../modules/patches.md)、[Processes](../modules/processes.md)、[Delivery](../modules/delivery.md)、[Product Config](../modules/product-config.md) | 实现完成后的当前事实源 |
+| 现行模块 | [Agent](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)、[Trusted Actions](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md)、[Artifacts](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)、[Patches](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/patches.md)、[Processes](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/processes.md)、[Delivery](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/delivery.md)、[Product Config](../modules/product-config.md) | 实现完成后的当前事实源 |
 | 协议 | [Agent Protocol](../modules/protocol.md)、[App Server](../modules/app-server.md) | 公共兼容边界 |
 | 安全 | [威胁模型](../threat-model.md)、[Sandbox](../modules/sandbox.md) | 权限、平台和隔离边界 |
-| 测试 | [`tests/trusted_actions`](../../tests/trusted_actions/)、[`tests/agent`](../../tests/agent/)、[`tests/delivery`](../../tests/delivery/)、[`tests/processes`](../../tests/processes/)、[`tests/product_config`](../../tests/product_config/) | 合同、故障和产品纵向验证入口 |
+| 测试 | [`tests/trusted_actions`](../../tests/trusted_actions/)、[`tests/agent`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/agent)、[`tests/delivery`](https://github.com/carrie1988/Harnessix/tree/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/delivery)、[`tests/processes`](../../tests/processes/)、[`tests/product_config`](../../tests/product_config/) | 合同、故障和产品纵向验证入口 |
 
 ## 被取代关系
 

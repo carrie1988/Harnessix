@@ -27,7 +27,7 @@ Harnessix Code 根据任务描述自主完成读代码、改代码、运行测�
 
 | 功能 | 说明 |
 |---|---|
-| 代码读写 | 读取与搜索代码；多文件修改作为一个事务整体生效；可撤销 Agent 自己做过的修改 |
+| 代码读写 | 读取与搜索代码；修改前展示差异；可撤销 Agent 在 7 天内对一个文件最近的修改 |
 | 运行命令 | 沙箱内命令（如运行测试）自动执行；需要联网或写 `.git` 时申请在沙箱外执行，由用户批准 |
 | 审批 | 逐次批准；可在本会话自动接受文件修改；沙箱外的只读命令不询问，并可按命令前缀保存“以后不再询问”规则 |
 | 上下文 | 按模型上下文窗口自动压缩较早的内容；读取仓库中的 `AGENTS.md` 作为项目指令 |
@@ -35,18 +35,20 @@ Harnessix Code 根据任务描述自主完成读代码、改代码、运行测�
 | 费用 | 已内置牌价的模型显示费用上限；无头模式可用 `--max-cost` 限制单个任务的费用 |
 | Skills | 按需加载个人或仓库内的任务说明，见[使用 Skills](https://github.com/carrie1988/Harnessix/blob/main/docs/operations/skills.md) |
 | MCP | 在本机启动用户逐个信任的 MCP Server，每次工具调用都需批准，见[使用 MCP](https://github.com/carrie1988/Harnessix/blob/main/docs/operations/mcp.md) |
+| 联网 | 读取网页；设置 `TAVILY_API_KEY` 后可以搜索。每次由用户批准，不能访问内网地址 |
+| 子代理 | Agent 可以把独立的子任务交给子代理，同样受审批与限额约束 |
 | 集成 | 终端界面 `harnessix code`、无头模式 `harnessix exec`（输出 JSON 摘要）、stdio App Server、Python SDK |
 
-**尚未提供：** Hooks、IDE 插件、Web 搜索、子代理、图片输入、自动更新。
+**尚未提供：** Hooks、IDE 插件、图片输入、自动更新。
 
 ## 平台与兼容性
 
 | 项目 | 支持情况 |
 |---|---|
 | macOS | 支持；使用系统自带的 Seatbelt 沙箱，无需额外安装 |
-| Linux | 支持；沙箱依赖 bubblewrap，安装方法见[用户手册](https://github.com/carrie1988/Harnessix/blob/main/docs/operations/user-manual.md) |
+| Linux | 支持 glibc 2.34 及以上（例如 Ubuntu 22.04、Debian 12、RHEL 9）；沙箱依赖 bubblewrap，安装方法见[用户手册](https://github.com/carrie1988/Harnessix/blob/main/docs/operations/user-manual.md) |
 | Windows | 预览支持，暂不建议用于日常工作：没有本机沙箱，命令在 PowerShell 中执行，除只读命令和已保存规则的命令外逐条批准；需要沙箱时可在 WSL2 中按 Linux 方式使用 |
-| Python | 3.12 及以上；通过 [uv](https://docs.astral.sh/uv/) 安装时自动准备，无需单独安装 |
+| Python | 3.14；通过 [uv](https://docs.astral.sh/uv/) 安装时自动准备，无需单独安装 |
 | Git | 推荐安装；工作区位于 Git 仓库内时自动启用 Git 工具 |
 | 模型（向导预设） | DeepSeek 官方、阿里云百炼（通义千问、DeepSeek）、智谱 GLM |
 | 模型（其他云服务） | 兼容 OpenAI Chat Completions 接口的服务，以及 Anthropic 接口 |
@@ -60,8 +62,7 @@ Harnessix Code 根据任务描述自主完成读代码、改代码、运行测�
 
 ```bash
 # 1. 安装（国内网络可追加 --index-url https://mirrors.huaweicloud.com/repository/pypi/simple）
-#    --python 3.12：验证最充分的版本；较早的版本用 Python 3.15 安装需要现场编译依赖，可能失败
-uv tool install --python 3.12 harnessix
+uv tool install --python 3.14 harnessix
 
 # 2. 配置模型：按向导选择服务商和模型
 harnessix code configure
@@ -110,6 +111,8 @@ harnessix code /path/to/repo
 **已知限制：** 预览版尚未经过独立的第三方安全审计；沙箱内的命令可以读取拒读清单以外的文件，这些内容可能随工具结果发送给模型服务商。完整的安全边界和限制见[安全说明](https://github.com/carrie1988/Harnessix/blob/main/SECURITY.md)、[隐私说明](https://github.com/carrie1988/Harnessix/blob/main/PRIVACY.md)和[威胁模型](https://github.com/carrie1988/Harnessix/blob/main/docs/threat-model.md)。
 
 ## 评测结果
+
+> 以下是 0.10.0b65 的成绩。Agent 核心改用 dcode 之后的版本需要重新评测，结果出来后更新本节。
 
 2026 年 11 月，在 SWE-bench Multilingual 上与 [mini-swe-agent](https://github.com/SWE-agent/mini-swe-agent) 做了同条件对照。解决率与耗时同等重要，两项一并给出。
 

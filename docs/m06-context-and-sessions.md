@@ -13,14 +13,11 @@ modules:
 related_adrs:
   - docs/adr/0054-context-planning-and-inspection.md
   - docs/adr/0061-terminal-turn-retry-and-provider-neutral-history.md
-related_tests:
-  - tests/context
-  - tests/agent
-  - tests/artifacts
+related_tests: []
 supersedes: []
 ---
 
-> **历史里程碑**：本文保留对应阶段的增量设计和当时验收，不再作为当前模块事实源。当前实现见[Context模块](modules/context.md)、[Session模块](modules/session.md)与[Artifacts模块](modules/artifacts.md)。
+> **历史里程碑**：本文保留对应阶段的增量设计和当时验收，不再作为当前模块事实源。当前实现见[Context模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md)、[Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)与[Artifacts模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)。
 # 0.6 Context Engine 与持久会话详细实施设计
 
 - 更新日期：2026-09-08

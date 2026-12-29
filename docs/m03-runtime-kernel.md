@@ -13,12 +13,11 @@ related_adrs:
   - docs/adr/0007-agent-loop-and-cancellation.md
   - docs/adr/0012-durable-approval-checkpoint.md
   - docs/adr/0013-kernel-contracts-and-telemetry.md
-related_tests:
-  - tests/agent
+related_tests: []
 supersedes: []
 ---
 
-> **历史里程碑**：本文保留对应阶段的增量设计和当时验收，不再作为当前模块事实源。当前实现见[Agent模块](modules/agent.md)与[Session模块](modules/session.md)。
+> **历史里程碑**：本文保留对应阶段的增量设计和当时验收，不再作为当前模块事实源。当前实现见[Agent模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)与[Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)。
 # 0.3 Agent Runtime Kernel 实施设计
 
 - 更新日期：2026-09-03

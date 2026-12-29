@@ -8,12 +8,7 @@ modules: [tools, processes, product_config]
 related_adrs:
   - docs/adr/0043-git-and-controlled-test-feedback.md
   - docs/adr/0063-windows-v1-platform-support.md
-related_tests:
-  - tests/tools/test_git.py
-  - tests/tools/test_git_platform_contracts.py
-  - tests/tools/test_git_delivery_reader.py
-  - tests/product_config/test_git_baseline.py
-  - tests/product_config/test_product_patch_rollback.py
+related_tests: []
 supersedes: []
 ---
 
@@ -49,7 +44,7 @@ Python3.12.7与3.13.8指定Git关联回归各128项通过，Rollback整文件各
 普通读取与交付读取分别覆盖无盘符、不同盘符、子目录、盘符相对路径、父目录、多余行，
 共12个负例；要求`path_denied`并且只运行根查询，不继续配置或状态查询。
 中文负例以字符串`.encode()`表达，字节语义不变。
-现行平台边界见[Tools模块](../../modules/tools.md#git平台输入模拟与python313兼容验证)。
+现行平台边界见[Tools模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/tools.md#git平台输入模拟与python313兼容验证)。
 
 ### 2.2 Rollback大负载参数标识
 

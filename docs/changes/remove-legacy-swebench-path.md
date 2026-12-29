@@ -14,11 +14,6 @@ related_adrs:
   - docs/adr/0120-system-neutral-evaluation-platform.md
   - docs/adr/0076-code-readability-and-structural-governance.md
 related_tests:
-  - tests/evals/test_legacy_swebench_removed.py
-  - tests/candidates/test_selection.py
-  - tests/product_config/test_coding_tool_view.py
-  - tests/product_config/test_coding_tool_view_runtime.py
-  - tests/product_config/test_compact_workspace_patch.py
   - tests/governance/test_readability_policy.py
 supersedes: []
 ---
@@ -59,7 +54,7 @@ supersedes: []
 
 | 保留 | 原因 |
 |---|---|
-| `harnessix.candidates`选择层 | 通用的多候选验证择优，暂无调用方，见[模块设计](../modules/candidates.md) |
+| `harnessix.candidates`选择层 | 通用的多候选验证择优，暂无调用方，见[模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/candidates.md) |
 | `product_config/coding_scratch.is_scratch_path` | 候选交叉检查仍用它叠加另一候选的草稿文件 |
 | Agent Runtime的`ModelToolCallAdmission`端口 | 通用准入机制，另有独立测试 |
 | `scripts/swebench_local_report.py`等报告与镜像脚本、`benchmarks/swebench/` | 不进入wheel，属于历史证据或通用工具；`benchmarks/swebench/`下冻结的宿主脚本仍导入已删除的包，按冻结规则不改写，只能在`4992c2e7`及更早版本上运行 |
@@ -123,7 +118,7 @@ Harbor集成通过公共Agent Protocol启动`harnessix exec`，评分由[官方�
 
 ## 13. 验证
 
-- 新增[`test_legacy_swebench_removed.py`](../../tests/evals/test_legacy_swebench_removed.py)：CLI帮助不列出、调用被拒；
+- 新增[`test_legacy_swebench_removed.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_legacy_swebench_removed.py)：CLI帮助不列出、调用被拒；
   产品包内没有`swebench`模块、复现门禁和`runtests`/`bin/test`规则；视图与Context不再接受被删参数。
 - `tests/evals`、`tests/product_config`、`tests/candidates`、`tests/integrations`、`tests/context`、CLI冒烟测试及
   可读性策略测试：本分支的失败集合是基线`4992c2e7`失败集合的子集，没有新增失败。剩余失败均为本机环境问题
@@ -139,6 +134,6 @@ Harbor集成通过公共Agent Protocol启动`harnessix exec`，评分由[官方�
 | Coding Context | [`agent_context.py`](../../src/harnessix/product_config/agent_context.py) |
 | 草稿命名约定 | [`coding_scratch.py`](../../src/harnessix/product_config/coding_scratch.py) |
 | 候选择优 | [`selection.py`](../../src/harnessix/candidates/selection.py) |
-| 删除回归 | [`test_legacy_swebench_removed.py`](../../tests/evals/test_legacy_swebench_removed.py) |
+| 删除回归 | [`test_legacy_swebench_removed.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/tests/evals/test_legacy_swebench_removed.py) |
 | 可读性预算 | [`readability-policy-v1.json`](../../governance/readability-policy-v1.json) |
 | 删除前最后版本 | [`4992c2e7`](https://github.com/carrie1988/Harnessix/tree/4992c2e7937ef7da35fad6468e0acee7940a9cbc) |

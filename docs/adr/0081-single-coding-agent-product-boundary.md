@@ -21,7 +21,6 @@ related_adrs:
   - docs/adr/0080-capability-proven-product-action-composition.md
 related_tests:
   - tests/governance/test_product_runtime_convergence.py
-  - tests/delivery/test_git_push.py
   - tests/smoke/test_cli.py
 supersedes: []
 ---
@@ -145,7 +144,7 @@ Git Push已经改为由`TrustedActionRouter`直接调用专用Executor，Action 
 |---|---|---|
 | 重大变更设计 | [0.9.1f单一产品运行时收敛](../changes/m09-1f-single-product-runtime-convergence.md) | 分阶段代码、数据和文档迁移 |
 | 现行系统架构 | [总体架构](../architecture.md) | 单一产品主链事实源 |
-| 现行可信执行设计 | [Trusted Actions模块设计](../modules/trusted-actions.md) | 保留的统一执行边界 |
+| 现行可信执行设计 | [Trusted Actions模块设计](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/trusted-actions.md) | 保留的统一执行边界 |
 | 产品边界 | [ADR 0062](0062-local-first-v1-commercial-boundary.md) | 本地优先1.0范围 |
 | 产品组合 | [ADR 0080](0080-capability-proven-product-action-composition.md) | Router唯一权威与默认装配 |
 | 治理测试 | [产品运行时收敛测试](../../tests/governance/test_product_runtime_convergence.py) | 防止双入口和旧依赖扩散 |

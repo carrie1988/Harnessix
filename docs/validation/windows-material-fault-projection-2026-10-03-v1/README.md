@@ -6,9 +6,7 @@ code_revision: b8123324908d1a27dee9a49dd52a0a23de49e6a3
 owners: [core]
 modules: [windows-git-native-observation]
 related_adrs: []
-related_tests:
-  - tests/governance/test_windows_git_native_failure_projection.py
-  - tests/product_config/test_git_trace2_success_observation.py
+related_tests: []
 supersedes: []
 ---
 
@@ -17,7 +15,7 @@ supersedes: []
 ## 验证对象与身份
 
 [详细设计](../../changes/m09-r4-windows-material-fault-projection.md)和
-[模块说明](../../modules/windows-git-native-observation.md)说明独立三字段接缝。
+[模块说明](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/windows-git-native-observation.md)说明独立三字段接缝。
 code_revision为兼容基线；[逐文件摘要](source-sha256.json)绑定增量源码和文档。
 原v5 probe发布既有的stderr九bool、Worker状态和Trace2七字段；新增脚本只处理
 同一有界内存帧，不读新raw，不生成MAC或执行权。原九字段案例、完整gate和期限保持。

@@ -119,6 +119,7 @@ ADR中的版本号、阶段状态和测试数字只对应当时决策背景。�
 | 0211 | [环境变量文件在每个通道都只指`.env`与`.env.*`](0211-environment-files-are-env-and-env-dot-in-every-channel.md) | 评审中 |
 | 0212 | [启动恢复遇到未知结果时结束那一轮，不让启动失败](0212-startup-recovery-ends-a-turn-with-an-unknown-result.md) | 评审中 |
 | 0213 | [只读结果超过单个工具结果上限时只让那一次调用失败](0213-an-oversized-read-result-fails-only-that-call.md) | 评审中 |
+| 0214 | [Agent 核心换成 dcode，运行底座换成 AgentWeft](0214-agent-core-is-dcode-on-the-agentweft-runtime.md) | 评审中 |
 | 0022 | [百炼单次计价验收的证据边界](0022-bailian-price-validation.md) | 接受；真实计价证据仍待路线图0.9.6关闭 |
 
 ### 4.4 Coding Tool、Patch、Process与效果恢复

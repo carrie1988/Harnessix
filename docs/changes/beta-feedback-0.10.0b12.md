@@ -15,7 +15,6 @@ related_adrs:
   - docs/adr/0091-action-runtime-fencing-and-bounded-reconciliation.md
   - docs/adr/0026-transactional-artifacts.md
 related_tests:
-  - tests/product_config/test_action_user_interruptions.py
   - tests/product_config/test_thinking_config.py
   - tests/product_ui/test_interaction_screens.py
   - tests/product_ui/test_activity_indicator.py
@@ -77,8 +76,8 @@ supersedes: []
 
 | 修复 | 模块 | 变化 |
 |---|---|---|
-| HX-01 | `artifacts` | 新增[`action_publication_snapshot`](../../src/harnessix/artifacts/action_publication_snapshot.py)，由Action Review与Action Output两处发布共用 |
-| HX-10 | `artifacts` | [`publish_action_output`](../../src/harnessix/artifacts/action_output_store.py)的调用归属核对改用已有的宿主核对作用域[`inspection_scope`](../../src/harnessix/agent/patching.py) |
+| HX-01 | `artifacts` | 新增[`action_publication_snapshot`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_publication_snapshot.py)，由Action Review与Action Output两处发布共用 |
+| HX-10 | `artifacts` | [`publish_action_output`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_output_store.py)的调用归属核对改用已有的宿主核对作用域[`inspection_scope`](../../src/harnessix/agent/patching.py) |
 | 默认值 | `product_config`、`product_ui` | [`thinking_preset`](../../src/harnessix/product_config/wizard.py)新增百炼qwen3.8两个型号（取代HX-03的`explicit_thinking_switch`）；声明窗口时默认输出上限不超过窗口的四分之一，思考是否放得下按同一上限判断 |
 | 会话重开 | `sdk`、`product_ui` | 新增[`read_event_page`](../../src/harnessix/sdk/event_pages.py)，[`session.py`](../../src/harnessix/product_ui/session.py)的历史回放与实时轮询、`agent_cli`的分页共用它 |
 | RT-01、HX-08、HX-12、HX-07、HX-05 | `product_ui` | 审批窗口、运行指示、配置命令、数据命令与失败文案各自的局部修改，见[产品界面模块设计](../modules/product-ui.md) |
@@ -224,9 +223,9 @@ HX-03的配置流程：`--thinking-protocol auto`时先取默认预设；没有�
 
 | 内容 | 位置 |
 |---|---|
-| Action发布时的Session快照核对 | [`action_publication_snapshot.py`](../../src/harnessix/artifacts/action_publication_snapshot.py) |
-| 命令输出发布 | [`action_output_store.py`](../../src/harnessix/artifacts/action_output_store.py) |
-| 审批材料发布 | [`action_review_store.py`](../../src/harnessix/artifacts/action_review_store.py) |
+| Action发布时的Session快照核对 | [`action_publication_snapshot.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_publication_snapshot.py) |
+| 命令输出发布 | [`action_output_store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_output_store.py) |
+| 审批材料发布 | [`action_review_store.py`](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/src/harnessix/artifacts/action_review_store.py) |
 | 宿主核对作用域 | [`patching.py`](../../src/harnessix/agent/patching.py) |
 | 显式思考开关 | [`wizard.py`](../../src/harnessix/product_config/wizard.py) |
 | 配置命令 | [`configure_cli.py`](../../src/harnessix/product_ui/configure_cli.py) |
@@ -237,4 +236,4 @@ HX-03的配置流程：`--thinking-protocol auto`时先取默认预设；没有�
 | 工具结果文案 | [`tool_summary.py`](../../src/harnessix/product_ui/tool_summary.py) |
 | 用户介入回归 | [`test_action_user_interruptions.py`](../../tests/product_config/test_action_user_interruptions.py) |
 | 思考配置回归 | [`test_thinking_config.py`](../../tests/product_config/test_thinking_config.py) |
-| 模块设计 | [Artifact](../modules/artifacts.md)、[产品配置](../modules/product-config.md)、[产品界面](../modules/product-ui.md) |
+| 模块设计 | [Artifact](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)、[产品配置](../modules/product-config.md)、[产品界面](../modules/product-ui.md) |

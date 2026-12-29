@@ -12,13 +12,11 @@ modules:
   - artifacts
 related_adrs:
   - docs/adr/0060-thread-lifecycle-and-authority-free-forks.md
-related_tests:
-  - tests/context/test_thread_lifecycle.py
-  - tests/context/test_thread_lifecycle_recovery.py
+related_tests: []
 supersedes: []
 ---
 
-> **历史专题设计**：本文保留0.6.4 Thread Resume、Fork与Archive的增量设计，不再作为当前实现的唯一事实源。当前领域入口、生命周期状态和恢复语义见[Agent Runtime模块](modules/agent.md)，事务、迁移与重建边界见[Session模块](modules/session.md)，历史物化及Artifact继承见[Context模块](modules/context.md)与[Artifacts模块](modules/artifacts.md)。
+> **历史专题设计**：本文保留0.6.4 Thread Resume、Fork与Archive的增量设计，不再作为当前实现的唯一事实源。当前领域入口、生命周期状态和恢复语义见[Agent Runtime模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/agent.md)，事务、迁移与重建边界见[Session模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/session.md)，历史物化及Artifact继承见[Context模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/context.md)与[Artifacts模块](https://github.com/carrie1988/Harnessix/blob/e1ea8af7faa93e93c5ee4d1bc3626189ec4b5bd1/docs/modules/artifacts.md)。
 
 # Thread Resume、Fork 与 Archive 详细设计
 
