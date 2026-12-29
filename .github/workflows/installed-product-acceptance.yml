@@ -35,7 +35,7 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
       # 新建权限 0700 的输出目录（目录已存在时失败），离线构建 Wheel，再扫描仓库已跟踪文件与这个 Wheel。
       - name: 仅构建一次规范Wheel并扫描实际制品
@@ -95,22 +95,24 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       # 源码检出中的开发环境只用于运行辅助命令与边界测试；被验收的产品安装在下面新建的独立虚拟环境中。
       - run: uv sync --locked --all-extras --dev
       # 先运行验收脚本与工作流形状的治理测试；失败时不进行真实安装。
       - name: 安装证据边界正反例
         run: uv run pytest tests/governance/test_installed_product_acceptance.py
       # 新建权限 0700 的验收根目录；把 `uv.lock` 导出为带哈希的 `requirements.txt`（不含开发依赖、不含产品自身），
-      # 并新建一个 Python 3.12 虚拟环境。
+      # 并新建一个 Python 3.14 虚拟环境。框架从 GitHub 按提交编号安装，uv 不支持给 Git 来源写哈希，
+      # 因此单独写入 `framework.txt`，由提交编号确定内容。
       - name: 新建独立环境并导出原锁依赖
         shell: bash
         env:
           ACCEPTANCE_ROOT: ${{ runner.temp }}/harnessix-installed-product
         run: |
           uv run python -c 'import os; from pathlib import Path; Path(os.environ["ACCEPTANCE_ROOT"]).mkdir(mode=0o700)'
-          uv export --locked --no-dev --all-extras --no-emit-project --format requirements.txt --output-file "$ACCEPTANCE_ROOT/requirements.txt"
-          uv venv --python 3.12 "$ACCEPTANCE_ROOT/venv"
+          uv export --locked --no-dev --no-emit-project --no-emit-package agentweft --format requirements.txt --output-file "$ACCEPTANCE_ROOT/requirements.txt"
+          uv export --locked --no-dev --no-emit-project --no-header --no-annotate --format requirements.txt | grep '^agentweft @ git+https://' > "$ACCEPTANCE_ROOT/framework.txt"
+          uv venv --python 3.14 "$ACCEPTANCE_ROOT/venv"
       # 下载 canonical-wheel 任务上传的 Wheel。
       - name: 获取同一Run唯一规范Wheel
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -140,7 +142,7 @@ jobs:
               encoding="utf-8",
           )
           PY
-      # 依次：用 `--require-hashes --no-deps` 安装锁定依赖；离线安装 Wheel；在验收根目录中用独立环境的解释器
+      # 依次：用 `--require-hashes --no-deps` 安装锁定依赖；按提交编号安装框架；离线安装 Wheel；在验收根目录中用独立环境的解释器
       # （`-I` 隔离模式：脚本所在目录与用户 site-packages 不进入模块搜索路径，`PYTHON*` 环境变量被忽略）运行
       # `scripts/installed_product_acceptance.py`，
       # 验证产品状态恢复与卸载重装。安装与验收的输出都重定向到日志文件，由后面的上传步骤保留。
@@ -152,6 +154,7 @@ jobs:
           INSTALLED_PYTHON=$(uv run python -c 'import os; from pathlib import Path; print((Path(os.environ["ACCEPTANCE_ROOT"]) / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")).as_posix())')
           WHEEL=$(uv run python -c 'import os; from pathlib import Path; print(next((Path(os.environ["ACCEPTANCE_ROOT"]) / "wheel").glob("*.whl")).as_posix())')
           uv pip install --python "$INSTALLED_PYTHON" --require-hashes --no-deps -r "$ACCEPTANCE_ROOT/requirements.txt" > "$ACCEPTANCE_ROOT/dependencies.log" 2>&1
+          uv pip install --python "$INSTALLED_PYTHON" --no-deps -r "$ACCEPTANCE_ROOT/framework.txt" >> "$ACCEPTANCE_ROOT/dependencies.log" 2>&1
           uv pip install --python "$INSTALLED_PYTHON" --require-hashes --no-deps --offline -r "$ACCEPTANCE_ROOT/wheel-requirement.txt" > "$ACCEPTANCE_ROOT/wheel-install.log" 2>&1
           UV_EXECUTABLE=$(uv run python -c 'import shutil; from pathlib import Path; executable=shutil.which("uv"); assert executable; print(Path(executable).as_posix())')
           cd "$ACCEPTANCE_ROOT"
@@ -170,6 +173,7 @@ jobs:
           path: |
             ${{ runner.temp }}/harnessix-installed-product/result.json
             ${{ runner.temp }}/harnessix-installed-product/requirements.txt
+            ${{ runner.temp }}/harnessix-installed-product/framework.txt
             ${{ runner.temp }}/harnessix-installed-product/wheel-requirement.txt
             ${{ runner.temp }}/harnessix-installed-product/dependencies.log
             ${{ runner.temp }}/harnessix-installed-product/wheel-install.log

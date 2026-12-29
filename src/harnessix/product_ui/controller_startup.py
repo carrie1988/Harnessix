@@ -75,5 +75,5 @@ class ControllerStartup:
         worker.cancel()
         try:
             await worker.wait()
-        except (WorkerCancelled, WorkerFailed):
+        except WorkerCancelled, WorkerFailed:
             pass

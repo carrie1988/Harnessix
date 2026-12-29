@@ -1,93 +1,61 @@
-"""思考预览经真实运行时、协议服务端、SDK客户端到界面投影的端到端链路（0.10.0b9）。"""
-
-from __future__ import annotations
+"""模型思考时实时显示思考内容，回复后不再显示。"""
 
 import asyncio
-from collections.abc import AsyncGenerator
-from pathlib import Path
+import json
+from collections.abc import AsyncIterator
 
-from textual.widgets import Input
+import httpx2
+from agentweft.adapters.langchain_models import LangChainModel
 
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
-from harnessix.domain.cancellation import CancelToken
-from harnessix.models.contracts import (
-    ModelRequest,
-    ProviderEvent,
-    ReasoningDelta,
-    ResponseCompleted,
-    ResponseStarted,
-    TextCompleted,
-    TextStarted,
-)
-from harnessix.product_ui.app import ProductApp
-from harnessix.product_ui.controller import ProductController, StartRequest
+from harnessix.coding.compatible_chat import CompatibleChat
 from harnessix.product_ui.rendering import transcript_lines
-from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.product_ui.state_store import ClientStateStore
-from harnessix.protocol.requests import SQLiteProtocolRequestStore
-from harnessix.sdk import InProcessAgentTransport
-from harnessix.session.sqlite import SQLiteSessionStore
 from tests.helpers import wait_until
-from tests.product_ui.test_app_interactions import _turn_status
+from tests.product_ui.driving import submit, until_turn
 
 
-class ThinkingProvider:
+class _ThinkingService(httpx2.AsyncByteStream):
     """先推送思考内容，然后停住，直到测试放行才给出回复。"""
 
     def __init__(self) -> None:
-        self.thinking = asyncio.Event()
         self.release = asyncio.Event()
 
-    async def stream(
-        self, request: ModelRequest, cancel: CancelToken
-    ) -> AsyncGenerator[ProviderEvent, None]:
-        yield ResponseStarted(response_id="r")
-        yield ReasoningDelta(delta="先看看用户要什么。\n")
-        yield ReasoningDelta(delta="拓扑排序可以用 Kahn 算法。")
-        self.thinking.set()
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield _chunk({"reasoning_content": "先看看用户要什么。\n"})
+        yield _chunk({"reasoning_content": "拓扑排序可以用 Kahn 算法。"})
         await self.release.wait()
-        yield TextStarted(content_id="t")
-        yield TextCompleted(content_id="t", text="好的")
-        yield ResponseCompleted()
+        yield _chunk({"content": "好的"}, finish="stop") + b"data: [DONE]\n\n"
 
 
-def _roles(controller: ProductController) -> list[tuple[str, str]]:
-    return [(line.role, line.text) for line in transcript_lines(controller.state.thread_view)]
+def _chunk(delta: dict[str, str], finish: str | None = None) -> bytes:
+    choice = {"index": 0, "delta": delta, "finish_reason": finish}
+    body = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "m"}
+    return f"data: {json.dumps(body | {'choices': [choice]})}\n\n".encode()
 
 
-async def test_reasoning_shows_while_thinking_and_disappears_after(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
-    requests = SQLiteProtocolRequestStore(sessions.path)
-    provider = ThinkingProvider()
-    async with AgentRuntime(sessions, provider) as runtime:
+async def test_reasoning_shows_while_thinking_and_disappears_after(launch) -> None:
+    service = _ThinkingService()
+    headers = {"content-type": "text/event-stream"}
+    client = httpx2.AsyncClient(
+        transport=httpx2.MockTransport(
+            lambda _: httpx2.Response(200, stream=service, headers=headers)
+        )
+    )
+    chat = CompatibleChat(
+        model="m", api_key="k", base_url="http://model/v1", http_async_client=client
+    )
+    async with launch(model=LangChainModel(lambda _: chat)) as product:
+        with product.controller() as controller:
 
-        def transport() -> InProcessAgentTransport:
-            return InProcessAgentTransport(
-                AgentProtocolServer(
-                    AgentApplicationService(
-                        runtime, sessions, requests, workspace=workspace.resolve()
-                    )
-                )
-            )
+            def lines() -> list[tuple[str, str]]:
+                view = controller.state.thread_view
+                return [(line.role, line.text) for line in transcript_lines(view)] if view else []
 
-        with ClientStateStore(
-            tmp_path / "client", workspace_identity=str(workspace.resolve())
-        ) as store:
-            controller = ProductController(RecoverableAgentSession(store, transport))
-            app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+            app = product.app(controller)
             async with app.run_test(size=(100, 30)) as pilot:
-                composer = app.query_one("#composer", Input)
-                await wait_until(lambda: not composer.disabled)
-                await pilot.press("h", "i", "enter")
-                await asyncio.wait_for(provider.thinking.wait(), 10)
-                await wait_until(lambda: any(role == "思考" for role, _ in _roles(controller)))
+                await submit(pilot, "hi")
                 expected = ("思考", "先看看用户要什么。 拓扑排序可以用 Kahn 算法。")
-                assert expected in _roles(controller)
-                provider.release.set()
-                await wait_until(lambda: _turn_status(controller) == "completed")
-                await wait_until(lambda: all(role != "思考" for role, _ in _roles(controller)))
-                assert ("Harnessix", "好的") in _roles(controller)
+                await wait_until(lambda: expected in lines())
+                service.release.set()
+                await until_turn(controller, "completed")
+                await wait_until(lambda: all(role != "思考" for role, _ in lines()))
+                assert ("Harnessix", "好的") in lines()

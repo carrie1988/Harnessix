@@ -355,7 +355,7 @@ def symbol_defined(snapshot: Snapshot, symbol_id: str) -> bool:
 
     Args:
         snapshot: 要查找的文件组。
-        symbol_id: 形如 `harnessix.agent.runtime:AgentRuntime._drive` 的符号 ID。
+        symbol_id: 形如 `harnessix.host.engine:Engine.start` 的符号 ID。
 
     Returns:
         模块文件（`src/<模块路径>.py` 或 `src/<模块路径>/__init__.py`）存在且定义了该限定名时为真。

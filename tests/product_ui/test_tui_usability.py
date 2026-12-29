@@ -9,23 +9,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
-import pytest
+from agentweft.testing.models import call_tool
 from rich.console import Console
 from textual.app import App
 from textual.widgets import Input, RichLog, Static
 
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.tool_gateway import ToolGateway
-from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
-from harnessix.models.scripted import ScriptedProvider
 from harnessix.product_ui import interaction_presenter
-from harnessix.product_ui.app import ProductApp
 from harnessix.product_ui.controller import (
     ControllerPhase,
-    ProductController,
     ProductControllerState,
-    StartRequest,
 )
 from harnessix.product_ui.interaction_screens import ApprovalScreen, approval_summary
 from harnessix.product_ui.interactions import ApprovalBinding, PendingApproval
@@ -36,67 +28,38 @@ from harnessix.product_ui.projection import (
     TurnProjection,
 )
 from harnessix.product_ui.rendering import TranscriptLine
-from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.product_ui.state_store import ClientStateStore
 from harnessix.product_ui.transcript_pane import TranscriptPane
 from harnessix.protocol.contracts import PublicItem, PublicTextContent, ThreadView
-from harnessix.protocol.requests import SQLiteProtocolRequestStore
-from harnessix.sdk import InProcessAgentTransport
-from harnessix.session.sqlite import SQLiteSessionStore
-from tests.agent.helpers import RecordingTools, answer, tool_step
 from tests.helpers import wait_until
-from tests.product_ui.test_app_interactions import _click_when_ready, _turn_status
+from tests.product_ui.driving import click_when_ready, submit, until_turn
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
 
-async def test_a_new_approval_opens_by_itself_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_new_approval_opens_by_itself_once(product, model, workspace, monkeypatch) -> None:
     monkeypatch.setattr(interaction_presenter, "AUTO_PROMPT_DELAY_SECONDS", 0.2)
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
-    requests = SQLiteProtocolRequestStore(sessions.path)
-    tools = RecordingTools(approval=True)
-    provider = ScriptedProvider([tool_step("test.read"), answer("审批后完成")])
-    async with AgentRuntime(sessions, provider, ToolGateway(direct=tools)) as runtime:
-
-        def transport() -> InProcessAgentTransport:
-            return InProcessAgentTransport(
-                AgentProtocolServer(
-                    AgentApplicationService(
-                        runtime, sessions, requests, workspace=workspace.resolve()
-                    )
-                )
-            )
-
-        with ClientStateStore(
-            tmp_path / "client", workspace_identity=str(workspace.resolve())
-        ) as store:
-            controller = ProductController(RecoverableAgentSession(store, transport))
-            app = ProductApp(controller, StartRequest(workspace=str(workspace)))
-            async with app.run_test(size=(100, 30)) as pilot:
-                composer = app.query_one("#composer", Input)
-                await wait_until(lambda: not composer.disabled)
-                assert not app.check_action("approval", ())
-                assert not app.check_action("cancel_turn", ())
-                await pilot.press("r", "e", "a", "d", "enter")
-                await wait_until(lambda: _turn_status(controller) == "waiting_approval")
-                # 不按任何键，审批窗口自己弹出。
-                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
-                await pilot.press("escape")
-                await wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
-                await pilot.pause(0.6)
-                # 选了暂不处理后不再反复弹出；Ctrl+A仍可打开。
-                assert not isinstance(app.screen, ApprovalScreen)
-                assert app.check_action("approval", ())
-                await pilot.press("ctrl+a")
-                await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
-                await _click_when_ready(pilot, "#approval-approve")
-                await wait_until(lambda: _turn_status(controller) == "completed")
-                await wait_until(lambda: not app.check_action("approval", ()))
-                assert len(tools.calls) == 1
+    path = workspace / "a.txt"
+    model.steps = [call_tool("write_file", file_path=str(path), content="内容"), "审批后完成"]
+    with product.controller() as controller:
+        app = product.app(controller)
+        async with app.run_test(size=(100, 30)) as pilot:
+            assert not app.check_action("approval", ())
+            assert not app.check_action("cancel_turn", ())
+            await submit(pilot, "write")
+            # 不按任何键，审批窗口自己弹出。
+            await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+            await pilot.press("escape")
+            await wait_until(lambda: not isinstance(app.screen, ApprovalScreen))
+            await pilot.pause(0.6)
+            # 选了暂不处理后不再反复弹出；Ctrl+A仍可打开。
+            assert not isinstance(app.screen, ApprovalScreen)
+            assert app.check_action("approval", ())
+            await pilot.press("ctrl+a")
+            await wait_until(lambda: isinstance(app.screen, ApprovalScreen))
+            await click_when_ready(pilot, "#approval-approve")
+            await until_turn(controller, "completed")
+            await wait_until(lambda: not app.check_action("approval", ()))
+            assert path.read_text() == "内容"
 
 
 def _thread() -> ThreadView:
@@ -244,11 +207,9 @@ def _pending(tool: str, arguments: str, effect: str = "idempotent_write") -> Pen
 
 
 def test_approval_summary_says_what_the_agent_wants_to_do() -> None:
-    patch = _pending("apply_patch_batch", '{"files":[{"path":"a.py"},{"path":"b.py"}]}')
-    assert approval_summary(patch) == "Agent 请求：修改文件：a.py, b.py"
-    command = _pending(
-        "host_command.powershell", '{"command":"Remove-Item build -Recurse"}', "destructive"
-    )
+    patch = _pending("edit_file", '{"file_path":"a.py","old_string":"x","new_string":"y"}')
+    assert approval_summary(patch) == "Agent 请求：修改文件：a.py"
+    command = _pending("run_on_host", '{"command":"Remove-Item build -Recurse"}', "destructive")
     assert approval_summary(command) == (
         "Agent 请求：运行（沙箱外）：Remove-Item build -Recurse\n"
         "注意：此操作可能删除或覆盖数据，请仔细核对。"
@@ -256,47 +217,24 @@ def test_approval_summary_says_what_the_agent_wants_to_do() -> None:
     assert approval_summary(_pending("custom.tool", "not json")) == "Agent 请求：调用 custom.tool"
 
 
-async def test_ctrl_q_really_exits(tmp_path: Path) -> None:
+async def test_ctrl_q_really_exits(product) -> None:
     """此前ProductApp用_closing记录退出，与Textual消息泵的同名内部属性冲突：按Ctrl+Q后应用丢弃全部消息、无法退出。"""
-
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
-    requests = SQLiteProtocolRequestStore(sessions.path)
-    async with AgentRuntime(
-        sessions, ScriptedProvider([answer("好")]), ToolGateway(direct=RecordingTools())
-    ) as runtime:
-
-        def transport() -> InProcessAgentTransport:
-            return InProcessAgentTransport(
-                AgentProtocolServer(
-                    AgentApplicationService(
-                        runtime, sessions, requests, workspace=workspace.resolve()
-                    )
-                )
-            )
-
-        with ClientStateStore(
-            tmp_path / "client", workspace_identity=str(workspace.resolve())
-        ) as store:
-            controller = ProductController(RecoverableAgentSession(store, transport))
-            app = ProductApp(controller, StartRequest(workspace=str(workspace)))
-            async with app.run_test(size=(100, 30)) as pilot:
-                composer = app.query_one("#composer", Input)
-                await wait_until(lambda: not composer.disabled)
-                try:
-                    async with asyncio.timeout(5):
-                        await pilot.press("ctrl+q")
-                        await wait_until(lambda: not app.is_running)
-                    stuck = False
-                except TimeoutError:
-                    # 让测试自身能结束再报告失败，避免回归时整个CI卡住。
-                    stuck = True
-                    app._closing = False
-                    app.exit()
-            assert not stuck, "按Ctrl+Q后应用没有退出"
-            report = app.return_value
-            assert report is not None and report.clean
+    with product.controller() as controller:
+        app = product.app(controller)
+        async with app.run_test(size=(100, 30)) as pilot:
+            await wait_until(lambda: not app.query_one("#composer", Input).disabled)
+            try:
+                async with asyncio.timeout(5):
+                    await pilot.press("ctrl+q")
+                    await wait_until(lambda: not app.is_running)
+                stuck = False
+            except TimeoutError:
+                # 让测试自身能结束再报告失败，避免回归时整个CI卡住。
+                stuck = True
+                app._closing = False
+                app.exit()
+        assert not stuck, "按Ctrl+Q后应用没有退出"
+        assert app.return_value is not None and app.return_value.clean
 
 
 def test_status_bar_model_comes_from_the_active_profile(tmp_path: Path) -> None:

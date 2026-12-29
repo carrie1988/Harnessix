@@ -42,7 +42,7 @@ def readable_diff(artifact_text: str) -> list[Text] | None:
                 files.append(f"  {_KIND_TEXT.get(entry['kind'], entry['kind'])}  {entry['path']}")
             elif record["record_type"] == "text":
                 chunks.append((int(record["sequence"]), str(record["text"])))
-    except (ValueError, KeyError, TypeError):
+    except ValueError, KeyError, TypeError:
         return None
     if not files and not chunks:
         return None

@@ -7,6 +7,7 @@ import json
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ from jsonschema import ValidationError
 from scripts.sbom_generate import SCHEMA_ROOT, build_sbom, canonical_bytes, validate_sbom
 
 ROOT = Path(__file__).resolve().parents[2]
+# 从 GitHub 安装的框架，其余依赖都来自 PyPI。
+_FRAMEWORK = {"agentweft", "agentweft-eval"}
 
 
 def _inputs(tmp_path: Path) -> tuple[Path, Path]:
@@ -40,18 +43,54 @@ def test_sbom_graph_and_archive_identity_matches_all_locked_inputs() -> None:
     identities = {sbom["metadata"]["component"]["bom-ref"]} | {
         item["bom-ref"] for item in sbom["components"]
     }
-    # eecf8d1c加入google-re2（34个分发文件），锁定依赖由74项变为75项；
-    # 并行测试加入pytest-xdist与execnet（各2个分发文件），变为77项；
-    # Python 3.15起正则搜索改用regex（Beta Issue #10，97个分发文件），变为78项；
-    # 3.15起Frontmatter改用ruamel.yaml（同一Issue，2个分发文件），变为79项。
-    assert len(identities) == 79
+    locked = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    assert len(identities) == len(locked)
     assert identities == {item["ref"] for item in sbom["dependencies"]}
     assert all(set(item["dependsOn"]) <= identities for item in sbom["dependencies"])
     for item in sbom["components"]:
-        assert item["purl"] == item["bom-ref"] == f"pkg:pypi/{item['name']}@{item['version']}"
+        if item["name"] not in _FRAMEWORK:
+            assert item["purl"] == f"pkg:pypi/{item['name']}@{item['version']}"
+        assert item["purl"] == item["bom-ref"]
         assert "hashes" not in item and "scope" not in item
         assert item["externalReferences"]
-    assert sum(len(item["externalReferences"]) for item in sbom["components"]) == 914
+    archives = sum(len(item.get("wheels", [])) + ("sdist" in item) for item in locked)
+    references = sum(len(item["externalReferences"]) for item in sbom["components"])
+    assert references == archives + len(_FRAMEWORK)
+
+
+def test_a_package_from_github_is_identified_by_its_commit(tmp_path: Path) -> None:
+    lock, project = _inputs(tmp_path)
+    commit = "0123456789abcdef0123456789abcdef01234567"
+    url = f"https://github.com/owner/repo?subdirectory=packages%2Flib&rev={commit}#{commit}"
+    body = lock.read_text(encoding="utf-8")
+    lock.write_text(
+        body.replace('registry = "https://pypi.org/simple"', f'git = "{url}"'), encoding="utf-8"
+    )
+
+    sbom = build_sbom(lock, project)
+
+    validate_sbom(sbom)
+    assert sbom["components"][0]["purl"] == f"pkg:github/owner/repo@{commit}#packages/lib"
+    assert sbom["components"][0]["externalReferences"] == [
+        {"type": "vcs", "url": "https://github.com/owner/repo"}
+    ]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/owner/repo?subdirectory=lib&rev=main#" + "0" * 40,
+        "https://example.com/owner/repo?subdirectory=lib&rev=" + "0" * 40 + "#" + "0" * 40,
+    ],
+)
+def test_a_git_source_must_name_a_commit_on_github(tmp_path: Path, url: str) -> None:
+    lock, project = _inputs(tmp_path)
+    body = lock.read_text(encoding="utf-8")
+    lock.write_text(
+        body.replace('registry = "https://pypi.org/simple"', f'git = "{url}"'), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="来源"):
+        build_sbom(lock, project)
 
 
 @pytest.mark.parametrize(

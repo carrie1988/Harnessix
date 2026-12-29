@@ -86,7 +86,7 @@ def download_archive(archive: LockedArchive) -> bytes:
                 if time.monotonic() - started > 60 or body.tell() + len(chunk) > archive.size_bytes:
                     raise LicenseEvidenceError("license_download_limit")
                 body.write(chunk)
-    except (OSError, urllib.error.URLError):
+    except OSError, urllib.error.URLError:
         raise LicenseEvidenceError("license_download_failed") from None
     result = body.getvalue()
     if len(result) != archive.size_bytes or digest(result) != archive.sha256:
@@ -271,7 +271,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except LicenseEvidenceError as error:
         print(f"许可证据采集未完成：{error}", file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError):
+    except OSError, ValueError, TypeError:
         print("许可证据采集未完成：license_collection_failed", file=sys.stderr)
         return 2
     print(f"许可证据采集完成：{index['archive_count']}个锁定Archive")

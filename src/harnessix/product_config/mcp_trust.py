@@ -45,7 +45,7 @@ def load_mcp_trust(store: Path) -> dict[str, str]:
 
     try:
         document = json.loads(store.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     if not isinstance(document, dict) or document.get("spec_version") != _SPEC_VERSION:
         return {}

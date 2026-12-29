@@ -1,657 +1,137 @@
+"""由代码中的合同生成 `spec/` 下的 JSON Schema，或检查已提交的文件与代码是否一致。
+
+`spec/` 只放当前代码读取或写出的格式（ADR 0200）：合同删除后，对应的文件也要删除。
+"""
+
 from __future__ import annotations
 
 import argparse
 import json
 import sys
-import tempfile
 from pathlib import Path
+from typing import Any
 
 from pydantic import TypeAdapter
 
-# harnessix_evals不随产品wheel安装；先登记packages下的源码目录，再导入它。
-if __package__ or __spec__ is not None:
-    import scripts._source_packages  # noqa: F401
-else:
-    import _source_packages  # noqa: F401
-
-from harnessix_evals.campaign_contracts import (
-    CodingEvalCampaignPlan,
-    CodingEvalCampaignReport,
-)
-from harnessix_evals.campaign_execution_contracts import (
-    CodingEvalCampaignExecutionState,
-)
-from harnessix_evals.compaction_contracts import (
-    CompactionSemanticEvalCase,
-    CompactionSemanticEvalReport,
-)
-from harnessix_evals.contracts import (
-    CodingEvalReport,
-    CodingEvalRunState,
-    CodingEvalTask,
-    EvalFinalAnswer,
-)
-from harnessix_evals.costs import CostReport, CostReportV2, CostReportV3
-from harnessix_evals.pricing import PriceSnapshot
-from harnessix_evals.suite_contracts import (
-    CodingEvalSuitePlan,
-    CodingEvalSuiteReport,
-    CodingEvalTranscriptEvidence,
-)
-from harnessix_evals.suite_execution_contracts import (
-    CodingEvalSuiteCaseRunResult,
-    CodingEvalSuiteExecutionState,
-    CodingEvalSuiteRunConfig,
-    CodingEvalSuiteRunReport,
-)
-from harnessix_evals.task_pack_contracts import (
-    CodingEvalReviewOracle,
-    CodingEvalTaskPack,
-    CodingEvalTaskPackMaterialization,
-)
-
-from harnessix.artifacts.contracts import (
-    ArtifactPage,
-    ArtifactPolicy,
-    ArtifactRef,
-    ReadArtifactInput,
-)
-from harnessix.context.compaction_contracts import (
-    CompactionAnchor,
-    CompactionPlan,
-    CompactionPolicy,
-    CompactionSummary,
-)
-from harnessix.context.compaction_runtime_contracts import CompactionRuntimeConfig
-from harnessix.context.contracts import (
-    ContextConsistencySnapshot,
-    ContextFragment,
-    ContextInspection,
-    ContextInspectionV2,
-    ContextInspectionV3,
-    ContextLimits,
-    ContextSourceDocument,
-    ContextSourceObservation,
-    ContextSourceSnapshot,
-)
-from harnessix.context.tool_result_contracts import (
-    ModelHistoryInspection,
-    ModelHistoryInspectionV2,
-    ToolResultViewDecision,
-    ToolResultViewPolicy,
-)
-from harnessix.delivery.contracts import (
-    WorkspaceDiffDocument,
-    WorkspaceDiffEntry,
-    WorkspaceFileVersion,
-    WorkspaceMutation,
-)
-from harnessix.delivery.preserved_mode_contracts import (
-    WorkspaceDiffDocumentV2,
-    WorkspaceFileVersionV2,
-    WorkspaceMutationV2,
-    WorkspaceStoredRecordV4,
-    WorkspaceTransactionPlanV4,
-    WorkspaceTransactionRecordV4,
-)
-from harnessix.delivery.rollback_action import WorkspaceRollbackInput
-from harnessix.delivery.trusted_action_contracts import (
-    WorkspaceActionReviewRecord,
-    WorkspaceActionReviewRecordV2,
-    WorkspacePatchInput,
-)
-from harnessix.delivery.workspace_record_v3_contracts import WorkspaceStoredRecordV3
-from harnessix.delivery.workspace_v2_contracts import (
-    WorkspaceTransactionPlanV2,
-    WorkspaceTransactionRecordV2,
-)
-from harnessix.execution.contracts import (
-    ExecutionApprovalCheckpoint,
-    ExecutionCapabilityEvidenceV2,
-    ExecutionIntent,
-    ExecutionPlanV2,
-)
-from harnessix.execution.public_tool_contracts import (
-    PublicWorkspacePatchOutputV2,
-    PublicWorkspacePatchOutputV3,
-)
-from harnessix.execution.versioned_contracts import ExecutionPlanV3
-from harnessix.mcp.contracts import (
-    McpCatalogSnapshot,
-    McpConnectionEvent,
-    McpConnectionSnapshot,
-    McpServerIdentity,
-    McpToolCallOutput,
-    McpToolSnapshot,
-)
-from harnessix.models.config import AnthropicConfig, OpenAIChatConfig
-from harnessix.models.contracts import ProviderEvent
-from harnessix.processes.contracts import (
-    ProcessLimits,
-    ProcessRequest,
-    ProcessResult,
-    ProcessStream,
-)
-from harnessix.processes.owner_protocol import (
-    ProcessOwnerCommand,
-    ProcessOwnerStart,
-    ProcessOwnerStartV2,
-)
-from harnessix.processes.owner_receipt import ProcessOwnerReceipt, ProcessOwnerReceiptV2
-from harnessix.processes.public_output import (
-    PublicProcessOutputSummaryV4,
-    PublicProcessStreamSummary,
-)
-from harnessix.processes.supervision_contracts import (
-    ProcessCapabilityProbe,
-    ProcessLaunchBinding,
-    ProcessLease,
-    ProcessOutputObservation,
-    ProcessSpec,
-)
-from harnessix.product_actions.workspace_patch_source_contracts import ProductGitDeliverySource
 from harnessix.product_config.action_contracts import (
-    ProductActionCapabilityEvidence,
-    ProductActionCapabilityReport,
-    ProductActionConfigAuditEvent,
     ProductActionConfigSnapshot,
     ProductActionConfigV1,
-    ProductActionStartupRecoveryReport,
     ProductProcessProfile,
 )
 from harnessix.product_config.contracts import (
-    ConfigAuditEvent,
     ConfigurationDiagnosticReport,
     ProductConfigSnapshot,
     ProductConfigV2,
     ProfileSelection,
-    ProviderFallbackDecision,
 )
 from harnessix.product_config.product_contracts import (
     ConfigurationDraft,
     ConfigurationWriteReceipt,
     ProductPreflightReport,
 )
-from harnessix.protocol.contracts import (
-    AgentCommandParams,
-    AgentQueryParams,
-    EventsNextResult,
-    EventsReplayResult,
-    InitializeParams,
-    InitializeResult,
-    JsonRpcErrorResponse,
-    JsonRpcNotification,
-    JsonRpcRequest,
-    JsonRpcSuccessResponse,
-    PublicEvent,
-    PublicItem,
-    ThreadView,
-    TurnView,
-)
-from harnessix.sandbox.capabilities import ContainerEngineProbe
-from harnessix.sandbox.contracts import (
-    ContainerCommandSpec,
-    ContainerExecutionSpec,
-    ContainerSandboxProfile,
-    NetworkDestination,
-    NetworkPolicy,
-    NetworkPolicySnapshot,
-    SandboxResourceLimits,
-)
-from harnessix.sandbox.native_contracts import HostSandboxProbeV2, NativeSandboxPolicy
-from harnessix.skills.contracts import (
-    SkillAccessEvent,
-    SkillCatalogSnapshot,
-    SkillContent,
-    SkillDiscoveryIssue,
-    SkillLoadInput,
-    SkillManifestSnapshot,
-    SkillNameConflict,
-    SkillResourceContent,
-    SkillResourceReadInput,
-    SkillSourceSnapshot,
-)
+from harnessix.protocol import contracts as protocol
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
-from harnessix.thread.models import (
-    AgentEvent,
-    CompactionWindow,
-    Thread,
-    ThreadArchiveRecord,
-    ThreadForkSnapshotV2,
-)
-from harnessix.tools.contracts import (
-    ListFilesInput,
-    ListFilesOutput,
-    ReadFileInput,
-    ReadFileInputV2,
-    ReadFileInputV3,
-    ReadFileOutput,
-    ReadFileSnapshotOutput,
-)
-from harnessix.tools.search_contracts import (
-    ArchivedGlobOutput,
-    ArchivedGrepOutput,
-    ArchivedGrepSnapshotOutput,
-    ArchivedWholeRepositoryGlobOutput,
-    GlobInput,
-    GlobOutput,
-    GrepInput,
-    GrepOutput,
-    GrepSnapshotInput,
-    GrepSnapshotOutput,
-    RegexGrepInput,
-    WholeRepositoryGlobInput,
-    WholeRepositoryGlobOutput,
-)
-from harnessix.trusted_actions.contracts import (
-    ActionAuditEvent,
-    ActionExecutionOutcome,
-    ActionRoutePlan,
-    ActionRouteSnapshot,
-    CanonicalActionResource,
-    CodingActionInvocation,
-    TrustedToolBinding,
-)
-from harnessix.trusted_actions.output_budget import ActionOutputBudget
-from harnessix.trusted_actions.recovery_contracts import (
-    ActionRecoveryScanReport,
-    ActionRouteOperation,
-)
-from harnessix.trusted_actions.versioned_contracts import ActionRoutePlanV2, ActionRouteSnapshotV2
-from harnessix.workspace.contracts import WorkspaceLease, WorkspaceSnapshot
-from harnessix.workspace.parent_closure_contracts import (
-    WorkspaceParentClosureManifest,
-    WorkspaceParentObservationChunk,
-)
-from harnessix.workspace.snapshot_contracts import WorkspaceSnapshotV2
 
 if __package__ or __spec__ is not None:
     from scripts.cli_console import configure_utf8_console
 else:
     from cli_console import configure_utf8_console
 
-
-def write_json(path: Path, value: object) -> None:
-    # 合同文件在所有平台都是LF（见.gitattributes）；不随Windows的文本模式换成CRLF。
-    path.write_text(
-        json.dumps(value, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-
-
-def generate_specs(output: Path) -> None:
-    """把当前Python合同确定性导出到指定目录。"""
-
-    output.mkdir(parents=True, exist_ok=True)
-    write_json(output / "agent-event-v22.schema.json", AgentEvent.model_json_schema())
-    write_json(output / "agent-thread-v22.schema.json", Thread.model_json_schema())
-    write_json(output / "thread-fork-v2.schema.json", ThreadForkSnapshotV2.model_json_schema())
-    write_json(
-        output / "context-inspection-v2.schema.json", ContextInspectionV2.model_json_schema()
-    )
-    write_json(
-        output / "context-inspection-v3.schema.json", ContextInspectionV3.model_json_schema()
-    )
-    write_json(output / "provider-event-v4.schema.json", TypeAdapter(ProviderEvent).json_schema())
-    write_json(output / "openai-chat-config-v1.schema.json", OpenAIChatConfig.model_json_schema())
-    write_json(output / "anthropic-config-v1.schema.json", AnthropicConfig.model_json_schema())
-    write_json(
-        output / "product-git-delivery-source-v1.schema.json",
-        ProductGitDeliverySource.model_json_schema(),
-    )
-    write_json(output / "product-config-v2.schema.json", ProductConfigV2.model_json_schema())
-    write_json(
-        output / "product-action-config-v1.schema.json",
-        ProductActionConfigV1.model_json_schema(),
-    )
-    write_json(
-        output / "product-action-capability-v1.schema.json",
-        ProductActionCapabilityEvidence.model_json_schema(),
-    )
-    write_json(
-        output / "product-action-capability-report-v1.schema.json",
-        ProductActionCapabilityReport.model_json_schema(),
-    )
-    write_json(
-        output / "product-action-config-snapshot-v1.schema.json",
-        ProductActionConfigSnapshot.model_json_schema(),
-    )
-    write_json(
-        output / "product-action-config-audit-event-v1.schema.json",
-        ProductActionConfigAuditEvent.model_json_schema(),
-    )
-    write_json(
-        output / "product-action-startup-recovery-v1.schema.json",
-        ProductActionStartupRecoveryReport.model_json_schema(),
-    )
-    write_json(
-        output / "product-process-profile-v1.schema.json",
-        ProductProcessProfile.model_json_schema(),
-    )
-    write_json(output / "price-snapshot-v1.schema.json", PriceSnapshot.model_json_schema())
-    write_json(output / "cost-report-v1.schema.json", CostReport.model_json_schema())
-    write_json(output / "cost-report-v2.schema.json", CostReportV2.model_json_schema())
-    write_json(output / "cost-report-v3.schema.json", CostReportV3.model_json_schema())
-    write_json(output / "model-smoke-config-v1.schema.json", SmokeConfig.model_json_schema())
-    write_json(output / "model-smoke-report-v1.schema.json", SmokeReport.model_json_schema())
-    write_json(
-        output / "workspace-patch-rollback-input-v1.schema.json",
-        WorkspaceRollbackInput.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-patch-input-v2.schema.json",
-        WorkspacePatchInput.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-patch-output-v2.schema.json",
-        PublicWorkspacePatchOutputV2.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-patch-output-v3.schema.json",
-        PublicWorkspacePatchOutputV3.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-action-review-record-v1.schema.json",
-        TypeAdapter(WorkspaceActionReviewRecord).json_schema(),
-    )
-    write_json(
-        output / "workspace-action-review-record-v2.schema.json",
-        TypeAdapter(WorkspaceActionReviewRecordV2).json_schema(),
-    )
-    for name, model in (
-        ("compaction-anchor", CompactionAnchor),
-        ("compaction-plan", CompactionPlan),
-        ("compaction-policy", CompactionPolicy),
-        ("compaction-runtime", CompactionRuntimeConfig),
-        ("compaction-summary", CompactionSummary),
-        ("compaction-window", CompactionWindow),
-        ("thread-archive", ThreadArchiveRecord),
-        ("model-history-inspection", ModelHistoryInspection),
-        ("tool-result-view-policy", ToolResultViewPolicy),
-        ("tool-result-view-decision", ToolResultViewDecision),
-        ("context-fragment", ContextFragment),
-        ("context-limits", ContextLimits),
-        ("context-inspection", ContextInspection),
-        ("context-consistency", ContextConsistencySnapshot),
-        ("context-source-document", ContextSourceDocument),
-        ("context-source-observation", ContextSourceObservation),
-        ("context-source-snapshot", ContextSourceSnapshot),
-        ("process-request", ProcessRequest),
-        ("process-limits", ProcessLimits),
-        ("process-stream", ProcessStream),
-        ("process-result", ProcessResult),
-        ("process-spec", ProcessSpec),
-        ("process-capability", ProcessCapabilityProbe),
-        ("process-launch-binding", ProcessLaunchBinding),
-        ("process-lease", ProcessLease),
-        ("process-output-observation", ProcessOutputObservation),
-        ("action-output-budget", ActionOutputBudget),
-        ("public-process-stream-summary", PublicProcessStreamSummary),
-        ("process-owner-start", ProcessOwnerStart),
-        ("process-owner-command", ProcessOwnerCommand),
-        ("process-owner-receipt", ProcessOwnerReceipt),
-        ("list-files-input", ListFilesInput),
-        ("list-files-output", ListFilesOutput),
-        ("read-file-input", ReadFileInput),
-        ("read-file-output", ReadFileOutput),
-        ("read-file-snapshot-output", ReadFileSnapshotOutput),
-        ("glob-input", GlobInput),
-        ("glob-output", GlobOutput),
-        ("grep-input", GrepInput),
-        ("grep-output", GrepOutput),
-        ("artifact-ref", ArtifactRef),
-        ("artifact-policy", ArtifactPolicy),
-        ("read-artifact-input", ReadArtifactInput),
-        ("read-artifact-output", ArtifactPage),
-        ("archived-glob-output", ArchivedGlobOutput),
-        ("archived-grep-output", ArchivedGrepOutput),
-        ("grep-snapshot-input", GrepSnapshotInput),
-        ("grep-snapshot-output", GrepSnapshotOutput),
-        ("archived-grep-snapshot-output", ArchivedGrepSnapshotOutput),
-        ("whole-repository-glob-input", WholeRepositoryGlobInput),
-        ("whole-repository-glob-output", WholeRepositoryGlobOutput),
-        ("archived-whole-repository-glob-output", ArchivedWholeRepositoryGlobOutput),
-        ("coding-eval-task", CodingEvalTask),
-        ("coding-eval-final-answer", EvalFinalAnswer),
-        ("coding-eval-report", CodingEvalReport),
-        ("coding-eval-run-state", CodingEvalRunState),
-        ("coding-eval-campaign-plan", CodingEvalCampaignPlan),
-        ("coding-eval-campaign-report", CodingEvalCampaignReport),
-        ("coding-eval-campaign-execution-state", CodingEvalCampaignExecutionState),
-        ("coding-eval-suite-plan", CodingEvalSuitePlan),
-        ("coding-eval-suite-report", CodingEvalSuiteReport),
-        ("coding-eval-transcript-evidence", CodingEvalTranscriptEvidence),
-        ("coding-eval-suite-run-config", CodingEvalSuiteRunConfig),
-        ("coding-eval-suite-case-run-result", CodingEvalSuiteCaseRunResult),
-        ("coding-eval-suite-execution-state", CodingEvalSuiteExecutionState),
-        ("coding-eval-suite-run-report", CodingEvalSuiteRunReport),
-        ("coding-eval-task-pack", CodingEvalTaskPack),
-        ("coding-eval-task-pack-materialization", CodingEvalTaskPackMaterialization),
-        ("coding-eval-review-oracle", CodingEvalReviewOracle),
-        ("compaction-semantic-eval-case", CompactionSemanticEvalCase),
-        ("compaction-semantic-eval-report", CompactionSemanticEvalReport),
-        ("workspace-snapshot", WorkspaceSnapshot),
-        ("workspace-lease", WorkspaceLease),
-        ("execution-intent", ExecutionIntent),
-        ("execution-approval", ExecutionApprovalCheckpoint),
-        ("workspace-file-version", WorkspaceFileVersion),
-        ("workspace-mutation", WorkspaceMutation),
-        ("workspace-diff-entry", WorkspaceDiffEntry),
-        ("workspace-diff", WorkspaceDiffDocument),
-        ("action-resource", CanonicalActionResource),
-        ("trusted-tool-binding", TrustedToolBinding),
-        ("coding-action-invocation", CodingActionInvocation),
-        ("action-route-plan", ActionRoutePlan),
-        ("action-execution-outcome", ActionExecutionOutcome),
-        ("action-audit-event", ActionAuditEvent),
-        ("action-route-snapshot", ActionRouteSnapshot),
-        ("action-route-operation", ActionRouteOperation),
-        ("action-recovery-scan", ActionRecoveryScanReport),
-        ("network-destination", NetworkDestination),
-        ("network-policy", NetworkPolicy),
-        ("network-policy-snapshot", NetworkPolicySnapshot),
-        ("sandbox-resource-limits", SandboxResourceLimits),
-        ("container-sandbox-profile", ContainerSandboxProfile),
-        ("container-command", ContainerCommandSpec),
-        ("container-execution", ContainerExecutionSpec),
-        ("container-engine-probe", ContainerEngineProbe),
-        ("mcp-server-identity", McpServerIdentity),
-        ("mcp-tool-snapshot", McpToolSnapshot),
-        ("mcp-catalog-snapshot", McpCatalogSnapshot),
-        ("mcp-connection-event", McpConnectionEvent),
-        ("mcp-connection-snapshot", McpConnectionSnapshot),
-        ("mcp-tool-call-output", McpToolCallOutput),
-        ("skill-source-snapshot", SkillSourceSnapshot),
-        ("skill-manifest-snapshot", SkillManifestSnapshot),
-        ("skill-discovery-issue", SkillDiscoveryIssue),
-        ("skill-name-conflict", SkillNameConflict),
-        ("skill-catalog-snapshot", SkillCatalogSnapshot),
-        ("skill-load-input", SkillLoadInput),
-        ("skill-resource-read-input", SkillResourceReadInput),
-        ("skill-content", SkillContent),
-        ("skill-resource-content", SkillResourceContent),
-        ("skill-access-event", SkillAccessEvent),
-        ("product-config-snapshot", ProductConfigSnapshot),
-        ("profile-selection", ProfileSelection),
-        ("configuration-draft", ConfigurationDraft),
-        ("configuration-diagnostic", ConfigurationDiagnosticReport),
-        ("configuration-write-receipt", ConfigurationWriteReceipt),
-        ("product-preflight", ProductPreflightReport),
-        ("config-audit-event", ConfigAuditEvent),
-        ("provider-fallback-decision", ProviderFallbackDecision),
-    ):
-        version = (
-            2
-            if name
-            in {
-                "grep-input",
-                "grep-output",
-                "archived-grep-output",
-                "artifact-policy",
-            }
-            else 1
-        )
-        write_json(output / f"{name}-v{version}.schema.json", model.model_json_schema())
-    write_json(
-        output / "process-owner-start-v2.schema.json", ProcessOwnerStartV2.model_json_schema()
-    )
-    write_json(
-        output / "process-owner-receipt-v2.schema.json", ProcessOwnerReceiptV2.model_json_schema()
-    )
-    write_json(
-        output / "model-history-inspection-v2.schema.json",
-        ModelHistoryInspectionV2.model_json_schema(),
-    )
-    write_json(output / "read-file-input-v2.schema.json", ReadFileInputV2.model_json_schema())
-    write_json(output / "read-file-input-v3.schema.json", ReadFileInputV3.model_json_schema())
-    write_json(output / "grep-regex-input-v1.schema.json", RegexGrepInput.model_json_schema())
-    write_json(
-        output / "execution-capability-evidence-v2.schema.json",
-        ExecutionCapabilityEvidenceV2.model_json_schema(),
-    )
-    write_json(output / "execution-plan-v2.schema.json", ExecutionPlanV2.model_json_schema())
-    write_json(output / "host-sandbox-probe-v2.schema.json", HostSandboxProbeV2.model_json_schema())
-    write_json(
-        output / "native-sandbox-policy-v1.schema.json", NativeSandboxPolicy.model_json_schema()
-    )
-    write_json(
-        output / "workspace-snapshot-v2.schema.json", WorkspaceSnapshotV2.model_json_schema()
-    )
-    write_json(
-        output / "workspace-parent-closure-v1.schema.json",
-        WorkspaceParentClosureManifest.model_json_schema(),
-    )
-    write_json(
-        output / "workspace-parent-observations-v1.schema.json",
-        WorkspaceParentObservationChunk.model_json_schema(),
-    )
-    for name, model in (
-        ("workspace-transaction-plan-v2", WorkspaceTransactionPlanV2),
-        ("workspace-transaction-record-v2", WorkspaceTransactionRecordV2),
-        ("workspace-stored-record-v3", WorkspaceStoredRecordV3),
-        ("workspace-file-version-v2", WorkspaceFileVersionV2),
-        ("workspace-mutation-v2", WorkspaceMutationV2),
-        ("workspace-transaction-plan-v4", WorkspaceTransactionPlanV4),
-        ("workspace-transaction-record-v4", WorkspaceTransactionRecordV4),
-        ("workspace-stored-record-v4", WorkspaceStoredRecordV4),
-        ("workspace-diff-v2", WorkspaceDiffDocumentV2),
-        ("execution-plan-v3", ExecutionPlanV3),
-        ("action-route-plan-v2", ActionRoutePlanV2),
-        ("action-route-snapshot-v2", ActionRouteSnapshotV2),
-        ("public-process-output-summary-v4", PublicProcessOutputSummaryV4),
-    ):
-        write_json(output / f"{name}.schema.json", model.model_json_schema())
-    for name, model in (
-        ("agent-protocol-jsonrpc-request", JsonRpcRequest),
-        ("agent-protocol-jsonrpc-notification", JsonRpcNotification),
-        ("agent-protocol-jsonrpc-success", JsonRpcSuccessResponse),
-        ("agent-protocol-jsonrpc-error", JsonRpcErrorResponse),
-        ("agent-protocol-initialize-params", InitializeParams),
-        ("agent-protocol-initialize-result", InitializeResult),
-        ("agent-protocol-thread", ThreadView),
-        ("agent-protocol-turn", TurnView),
-        ("agent-protocol-item", PublicItem),
-        ("agent-protocol-event", PublicEvent),
-        ("agent-protocol-replay-result", EventsReplayResult),
-        ("agent-protocol-next-result", EventsNextResult),
-    ):
-        version = (
-            2
-            if name
-            in {
-                "agent-protocol-initialize-params",
-                "agent-protocol-initialize-result",
-                "agent-protocol-item",
-                "agent-protocol-event",
-                "agent-protocol-replay-result",
-                "agent-protocol-next-result",
-            }
-            else 1
-        )
-        write_json(output / f"{name}-v{version}.schema.json", model.model_json_schema())
-    write_json(
-        output / "agent-protocol-command-params-v1.schema.json",
-        TypeAdapter(AgentCommandParams).json_schema(),
-    )
-    write_json(
-        output / "agent-protocol-query-params-v1.schema.json",
-        TypeAdapter(AgentQueryParams).json_schema(),
-    )
+# 文件名（不含扩展名）与合同。文件名带有格式的版本号，不兼容的修改要使用新的版本号。
+CONTRACTS: dict[str, Any] = {
+    "agent-protocol-command-params-v1": protocol.AgentCommandParams,
+    "agent-protocol-event-v2": protocol.PublicEvent,
+    "agent-protocol-initialize-params-v2": protocol.InitializeParams,
+    "agent-protocol-initialize-result-v2": protocol.InitializeResult,
+    "agent-protocol-item-v2": protocol.PublicItem,
+    "agent-protocol-jsonrpc-error-v1": protocol.JsonRpcErrorResponse,
+    "agent-protocol-jsonrpc-notification-v1": protocol.JsonRpcNotification,
+    "agent-protocol-jsonrpc-request-v1": protocol.JsonRpcRequest,
+    "agent-protocol-jsonrpc-success-v1": protocol.JsonRpcSuccessResponse,
+    "agent-protocol-next-result-v2": protocol.EventsNextResult,
+    "agent-protocol-query-params-v1": protocol.AgentQueryParams,
+    "agent-protocol-replay-result-v2": protocol.EventsReplayResult,
+    "agent-protocol-thread-v1": protocol.ThreadView,
+    "agent-protocol-turn-v1": protocol.TurnView,
+    "configuration-diagnostic-v1": ConfigurationDiagnosticReport,
+    "configuration-draft-v1": ConfigurationDraft,
+    "configuration-write-receipt-v1": ConfigurationWriteReceipt,
+    "model-smoke-config-v1": SmokeConfig,
+    "model-smoke-report-v1": SmokeReport,
+    "product-action-config-snapshot-v1": ProductActionConfigSnapshot,
+    "product-action-config-v1": ProductActionConfigV1,
+    "product-config-snapshot-v1": ProductConfigSnapshot,
+    "product-config-v2": ProductConfigV2,
+    "product-preflight-v1": ProductPreflightReport,
+    "product-process-profile-v1": ProductProcessProfile,
+    "profile-selection-v1": ProfileSelection,
+}
 
 
-def check_specs(expected: Path) -> list[str]:
-    """把`expected`目录与按当前合同重新生成的集合逐文件比较，返回全部不一致；一致时返回空列表。
-
-    三类不一致：生成器产出而目录里没有的文件（缺少）、两边都有但字节不同的文件（漂移）、目录里有而
-    生成器不产出的文件（多出）。`spec/`只放当前代码写出或读取的格式（ADR 0200）：不再生成的合同
-    连同Schema一起删除，不作为“历史合同”留在目录里。
-
-    Args:
-        expected: 已提交的合同目录，通常是仓库的`spec/`。
+def rendered_specs() -> dict[str, str]:
+    """生成全部 Schema。
 
     Returns:
-        每条不一致一行的中文说明，按类别、再按相对路径排序；目录不存在或含符号链接时只有一条说明。
+        文件名与内容。
     """
-
-    if not expected.is_dir():
-        return [f"合同目录不存在：{expected.as_posix()}"]
-    if any(path.is_symlink() for path in expected.rglob("*")):
-        return ["合同目录不能包含符号链接"]
-
-    with tempfile.TemporaryDirectory(prefix="harnessix-spec-check-") as directory:
-        generated = Path(directory)
-        generate_specs(generated)
-        expected_files = {
-            path.relative_to(expected).as_posix(): path
-            for path in expected.rglob("*")
-            if path.is_file()
-        }
-        generated_files = {
-            path.relative_to(generated).as_posix(): path
-            for path in generated.rglob("*")
-            if path.is_file()
-        }
-        findings = [
-            f"已提交合同缺少生成文件：{path}"
-            for path in sorted(generated_files.keys() - expected_files.keys())
-        ]
-        findings.extend(
-            f"已提交合同内容漂移：{path}"
-            for path in sorted(expected_files.keys() & generated_files.keys())
-            if expected_files[path].read_bytes() != generated_files[path].read_bytes()
+    return {
+        f"{name}.schema.json": json.dumps(
+            TypeAdapter(contract).json_schema(), ensure_ascii=False, indent=2
         )
-        findings.extend(
-            f"已提交合同多出未生成文件：{path}"
-            for path in sorted(expected_files.keys() - generated_files.keys())
-        )
-        return findings
+        + "\n"
+        for name, contract in CONTRACTS.items()
+    }
 
 
-def _argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="生成或验证Harnessix公共Schema")
-    parser.add_argument("--output", type=Path, default=Path("spec"))
-    parser.add_argument("--check", action="store_true")
-    return parser
+def check_specs(folder: Path) -> list[str]:
+    """比较目录中的文件与当前合同。
+
+    Args:
+        folder: 已提交的目录，通常是仓库的 `spec/`。
+
+    Returns:
+        每处不一致的说明，按文件名排序；一致时为空。
+    """
+    expected = rendered_specs()
+    present = {
+        path.relative_to(folder).as_posix(): path.read_bytes().decode("utf-8")
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+    findings = []
+    for name in sorted({*expected, *present}):
+        if name not in present:
+            findings.append(f"已提交合同缺少生成文件：{name}")
+        elif name not in expected:
+            findings.append(f"已提交合同多出未生成文件：{name}")
+        elif present[name] != expected[name]:
+            findings.append(f"已提交合同内容漂移：{name}")
+    return findings
 
 
 def main(argv: list[str] | None = None) -> int:
-    configure_utf8_console()
-    args = _argument_parser().parse_args(argv)
-    if args.check:
-        findings = check_specs(args.output)
-        if findings:
-            print("\n".join(findings))
-            return 1
-        print("合同一致性检查通过")
-        return 0
+    """命令行入口。
 
-    generate_specs(args.output)
-    print(
-        "已更新 Action、Agent、Provider、成本、Smoke、工具、Artifact、Patch、"
-        "Process、Context、Coding Eval、可信执行、MCP、Skill、Hook、"
-        "Provider产品配置、Agent Protocol 与 OpenAPI Schema"
-    )
+    Args:
+        argv: 参数；None 表示使用进程的参数。
+
+    Returns:
+        退出码，不一致时为 1。
+    """
+    configure_utf8_console()
+    parser = argparse.ArgumentParser(description="生成或检查公开格式的 JSON Schema")
+    parser.add_argument("--output", type=Path, default=Path("spec"), help="保存的目录")
+    parser.add_argument("--check", action="store_true", help="只检查，不写文件")
+    arguments = parser.parse_args(argv)
+    if arguments.check:
+        findings = check_specs(arguments.output)
+        print("\n".join(findings) or "合同一致性检查通过")
+        return 1 if findings else 0
+    arguments.output.mkdir(parents=True, exist_ok=True)
+    for name, text in rendered_specs().items():
+        # 在所有平台都使用 LF，与 .gitattributes 一致。
+        (arguments.output / name).write_text(text, encoding="utf-8", newline="\n")
+    print(f"已更新 {len(CONTRACTS)} 个 Schema")
     return 0
 
 

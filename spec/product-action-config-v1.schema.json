@@ -205,13 +205,8 @@
           "type": "integer"
         },
         "network_mode": {
+          "const": "none",
           "default": "none",
-          "enum": [
-            "none",
-            "limited",
-            "restricted",
-            "full"
-          ],
           "title": "Network Mode",
           "type": "string"
         },

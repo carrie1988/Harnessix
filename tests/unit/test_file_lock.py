@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from harnessix.file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
+from harnessix.domain.file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
 
 
 def test_exclusive_file_lock_is_non_blocking_and_released_on_close(tmp_path: Path) -> None:

@@ -10,7 +10,7 @@ import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from jsonschema import Draft7Validator, FormatChecker
 from referencing import Registry, Resource
@@ -23,6 +23,12 @@ else:
 
 SBOM_VERSION = "harnessix.sbom/v2"
 OUTPUT_FILENAME = "governance/sbom.cyclonedx.json"
+PYPI = {"registry": "https://pypi.org/simple"}
+# 固定到提交的 GitHub 来源，写法由 uv 生成；问号后的参数已经按这个顺序排列。
+PINNED_GITHUB = re.compile(
+    r"https://github\.com/(?P<repository>[\w.-]+/[\w.-]+)"
+    r"\?subdirectory=(?P<directory>[\w.%-]+)&rev=(?P<commit>[0-9a-f]{40})#(?P=commit)"
+)
 SCHEMA_ROOT = Path(__file__).resolve().parents[1] / "governance/schemas/cyclonedx-1.5"
 
 
@@ -35,12 +41,23 @@ def _package_ref(package: dict) -> str:
     normalized = re.sub(r"[-_.]+", "-", name).lower()
     if normalized != name:
         raise ValueError("锁文件包名未规范化")
+    if found := _pinned_github(package):
+        directory = unquote(found["directory"])
+        return f"pkg:github/{found['repository']}@{found['commit']}#{directory}"
     return f"pkg:pypi/{quote(name, safe='')}@{quote(version, safe='')}"
+
+
+def _pinned_github(package: dict) -> re.Match[str] | None:
+    """识别固定到提交的GitHub来源；提交编号本身就能确定内容。"""
+
+    return PINNED_GITHUB.fullmatch(package.get("source", {}).get("git", ""))
 
 
 def _archive_references(package: dict) -> list[dict]:
     """哈希归属于具体发行Archive，不能误称为已安装组件的内容摘要。"""
 
+    if found := _pinned_github(package):
+        return [{"type": "vcs", "url": f"https://github.com/{found['repository']}"}]
     archives = ([package["sdist"]] if "sdist" in package else []) + package.get("wheels", [])
     if not archives:
         raise ValueError("第三方包缺少发行Archive")
@@ -104,7 +121,7 @@ def build_sbom(lock_path: Path, project_path: Path | None = None) -> dict:
     for package in packages:
         if package is own[0]:
             continue
-        if package.get("source") != {"registry": "https://pypi.org/simple"}:
+        if package.get("source") != PYPI and not _pinned_github(package):
             raise ValueError("第三方包来源未受审查")
         components.append(
             {

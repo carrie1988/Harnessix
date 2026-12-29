@@ -161,7 +161,7 @@ def build_report(
         )
     except LicenseEvidenceError:
         raise
-    except (OSError, ValueError, TypeError, KeyError):
+    except OSError, ValueError, TypeError, KeyError:
         raise LicenseEvidenceError("license_evidence_invalid") from None
 
 
@@ -198,7 +198,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except LicenseEvidenceError as error:
         print(f"许可证扫描未完成：{error}", file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError, KeyError):
+    except OSError, ValueError, TypeError, KeyError:
         print("许可证扫描未完成：license_evidence_invalid", file=sys.stderr)
         return 2
     print(f"许可证扫描通过：{report['package_count']}个包、{report['archive_count']}个锁定Archive")

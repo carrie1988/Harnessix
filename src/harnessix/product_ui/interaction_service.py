@@ -33,13 +33,9 @@ from harnessix.product_ui.session import (
     RecoverableAgentSession,
 )
 from harnessix.protocol.artifact_limits import (
-    ARTIFACT_PAGE_LIMIT as ARTIFACT_PAGE_LIMIT,
-)
-from harnessix.protocol.artifact_limits import (
-    ARTIFACT_READ_TIMEOUT_SECONDS as ARTIFACT_READ_TIMEOUT_SECONDS,
-)
-from harnessix.protocol.artifact_limits import (
-    MAX_ARTIFACT_PAGES as MAX_ARTIFACT_PAGES,
+    ARTIFACT_PAGE_LIMIT,
+    ARTIFACT_READ_TIMEOUT_SECONDS,
+    MAX_ARTIFACT_PAGES,
 )
 from harnessix.protocol.contracts import (
     MAX_PROTOCOL_TEXT_CHARS,
@@ -49,7 +45,6 @@ from harnessix.protocol.contracts import (
     QuestionRespondParams,
 )
 from harnessix.sdk import AgentClient, AgentSDKError
-from harnessix.sdk.approval_response import respond_approval_or_close_expired
 
 # 终端界面提交审批决定时使用的审批人标识，写入审批记录的`actor`；对话记录据此与
 # `harnessix:`开头的系统审批（沙箱策略自动放行）区分。
@@ -199,8 +194,6 @@ async def _respond_approval(
 ) -> ProductViewState:
     """复核身份与证据后提交一次审批决定，返回提交后的Thread视图。
 
-    审批已经过期时由`respond_approval_or_close_expired`续跑同一Turn，使它以时限失败结束。
-
     流程：
     1. 用当前视图与证据生成审批视图（`approval_review`），完整身份必须与Intent相同；
     2. 校验决定只能是批准或拒绝，原因不超过2000个字符；
@@ -222,7 +215,7 @@ async def _respond_approval(
         ProductUIError: `approval_stale`——审批身份已经变化；`approval_decision_invalid`——决定或
             原因不合法；`approval_evidence_required`——证据不完整时试图批准；
             `interaction_state_invalid`——待决审批无法唯一确定。
-        AgentSDKError: 提交或恢复失败（`approval_expired`已在内部转为续跑，不会抛出）。
+        AgentSDKError: 提交或恢复失败。
     """
     review = approval_review(view, evidence)
     if review.pending.binding != intent.binding:
@@ -236,8 +229,7 @@ async def _respond_approval(
     command = session.prepare_command()
 
     async def respond(client: AgentClient, prepared: PreparedClientCommand) -> None:
-        await respond_approval_or_close_expired(
-            client,
+        await client.respond_approval(
             ApprovalRespondParams(
                 request_id=prepared.request_id,
                 thread_id=intent.binding.thread_id,

@@ -61,3 +61,11 @@ check = "sqlite_entry_point._ALLOWED"
 entry = "product_state/state_backup/operations.py"
 adr = "docs/adr/0203-product-config-splits-into-four-packages.md"
 approved_by = "产品负责人"
+
+# ADR 0214：Agent 核心换成 dcode。会话不再使用 SQLite，原来登记的两处随之取消；只剩命令行按用户指定的路径
+# 保存启动配置（产品负责人 2026-12-29 批准）。
+[[exceptions]]
+check = "sqlite_entry_point._ALLOWED"
+entry = "product_runtime/cli.py"
+adr = "docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md"
+approved_by = "产品负责人"

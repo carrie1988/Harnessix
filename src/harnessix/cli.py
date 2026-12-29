@@ -115,7 +115,7 @@ def _delegate_special_command(args: list[str]) -> bool:
         config_main(args[1:])
         return True
     if args[0] == "state":
-        from harnessix.product_state.state_backup.cli import state_main
+        from harnessix.product_state.cli import state_main
 
         state_main(args[1:])
         return True
@@ -134,7 +134,7 @@ def _use_utf8_output() -> None:
         if callable(reconfigure):
             try:
                 reconfigure(encoding="utf-8", errors=getattr(stream, "errors", None))
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 # 已关闭或不可重配的宿主流保留原行为。
                 pass
 

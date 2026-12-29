@@ -12,8 +12,6 @@ from collections.abc import Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Protocol
 
-from harnessix.processes.supervision_contracts import ProcessCapabilityProbe
-
 # POSIX绝对路径，或带盘符的Windows绝对路径（可含空格，如Program Files）。
 NATIVE_PROGRAM_PATTERN = (
     r"^(?:/[A-Za-z0-9._/+:-]+(?:/[A-Za-z0-9._+:-]+)*"
@@ -99,27 +97,6 @@ def fixed_shell(program: str, arguments: tuple[str, ...], backend: str) -> bool:
         and arguments == POWERSHELL_ARGUMENTS
         and backend == "host"
     )
-
-
-def native_owner_problem(capability: ProcessCapabilityProbe | None, backend: str) -> str | None:
-    """判断Process Owner能否运行指定后端的原生命令，返回不能运行的原因码。
-
-    Windows只有沙箱外命令；其他平台须为POSIX Process Owner。
-
-    Args:
-        capability: Process Owner的能力探测结果；None表示Owner不可用。
-        backend: Profile声明的后端。
-
-    Returns:
-        可以运行时为None；否则为`process_owner_unavailable`（Owner不可用或平台不受支持）或
-        `native_backend_platform_mismatch`（Windows上请求非`host`后端）。
-    """
-
-    if capability is None:
-        return "process_owner_unavailable"
-    if capability.platform == "windows":
-        return None if backend == "host" else "native_backend_platform_mismatch"
-    return None if capability.platform == "posix" else "process_owner_unavailable"
 
 
 def windows_powershell(environ: Mapping[str, str]) -> str | None:

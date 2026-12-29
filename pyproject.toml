@@ -18,55 +18,30 @@ name = "harnessix"
 version = "0.10.0b65"
 description = "在本机终端运行、模型自选、每一步受控的 Coding Agent"
 readme = "README.md"
-# 最低支持的 Python 版本；`[tool.ruff]` 的 `target-version` 与 `[tool.mypy]` 的 `python_version` 取同一个下限。
-requires-python = ">=3.12"
+# 支持的 Python 版本，由 AgentWeft 决定；`[tool.ruff]` 的 `target-version` 与 `[tool.mypy]` 的 `python_version` 取同一个下限。
+requires-python = ">=3.14,<3.15"
 license = "AGPL-3.0-only"
 # 随 Wheel 分发的许可证文件。
 license-files = ["LICENSE"]
 authors = [{ name = "Zhang Jinhui" }]
-# 安装产品时一定安装的运行时依赖。终端界面（`textual`）和两个模型 SDK（`openai`、`anthropic`）都在这里，
-# 使 `uv tool install harnessix` 一条命令装好后即可运行 `harnessix code`，不需要再选 Extra。
+# 安装产品时一定安装的运行时依赖，使 `uv tool install harnessix` 一条命令装好后即可运行 `harnessix code`。
+# 模型、MCP、Skill 与 Agent 相关的库由 AgentWeft 与 dcode 带入，版本由它们决定，这里不重复声明。
 dependencies = [
-    # Session、Artifact 等 SQLite 存储的异步访问。
-    "aiosqlite>=0.21,<1",
-    # Anthropic Messages 协议的 Provider 适配器（`harnessix.models.anthropic`）。
-    "anthropic>=1.3,<2",
-    # google-re2没有Python 3.15的预编译包（Beta Issue #10）；3.15起正则搜索改用regex，见grep_matcher。
-    # 版本精确固定：`tools/grep_matcher.py` 运行时核对已安装版本等于 `RE2_VERSION`，不相等时搜索返回
-    # `tool_regex_unavailable`，不回退到其他正则引擎。
-    "google-re2==1.1.20251105; python_version < '3.15'",
-    # 模型请求的 HTTP 客户端（OpenAI 兼容协议适配器、有界响应读取与代理设置）。
-    "httpx>=0.28,<1",
-    # 用户级 MCP Server（`~/.harnessix/mcp.json`）的客户端。
-    "mcp>=2.2,<3",
-    # OpenAI Chat Completions 及兼容端点的 Provider 适配器（`harnessix.models.openai_chat`）。
-    "openai>=2.54,<3",
+    # 运行底座与 Agent 核心：可恢复任务、审批、观测，以及 dcode（`coding`）。
+    "agentweft[runtime,agents,coding]",
+    # 本机数据库：随包自带 PostgreSQL 可执行文件，用户不需要另外安装。
+    "pixeltable-pgserver==0.7.2",
     # 配置、协议与持久化合同的校验，以及 `spec/` 下 JSON Schema 的生成。
-    "pydantic>=2.11,<3",
-    # PyYAML只有3.14及以下的预编译包（Beta Issue #10）；3.15起Frontmatter改用纯Python的ruamel.yaml。
-    "pyyaml>=6,<7; python_version < '3.15'",
-    # Python 3.15 起的正则搜索引擎；版本精确固定，`grep_matcher.py` 运行时核对已安装版本等于 `REGEX_VERSION`。
-    "regex==2026.11.9; python_version >= '3.15'",
-    # Python 3.15 起解析 Skill 文件的 Frontmatter（`skills/frontmatter_yaml.py`）。
-    "ruamel.yaml==0.19.1; python_version >= '3.15'",
+    "pydantic>=2.14,<3",
     # `harnessix code` 的终端界面。
-    "textual>=8.2,<9",
-]
-
-# 可选依赖（Extra），用 `harnessix[名字]` 的写法安装。当前只有 `observability` 一个 Extra。
-[project.optional-dependencies]
-# `harnessix.observability.opentelemetry` 经 OTLP/HTTP 导出 Trace 与 Metric 时需要的依赖；
-# 没有安装时 `build_observability` 在给出导出地址的情况下抛出 `RuntimeError`。Docker 镜像安装了这个 Extra；
-# `deploy/otel-collector.debug.yaml` 是配套的本地调试 Collector 配置。
-observability = [
-    "opentelemetry-api>=1.30,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.30,<2",
-    "opentelemetry-sdk>=1.30,<2",
+    "textual>=8.2.8,<9",
 ]
 
 # 只在开发与 CI 中使用、不写入 Wheel 依赖的工具；`uv sync --dev` 安装（`make install` 与 CI 都带 `--dev`）。
 [dependency-groups]
 dev = [
+    # 评测 Harnessix：冻结计划、配对执行、判分与结论（`benchmarks/engineering`、`integrations/harbor`）。
+    "agentweft-eval",
     # 发布与许可证脚本（`release_check.py`、`license_contracts.py`、`license_decisions.py`）解析版本号。
     "packaging>=26.3,<27",
     "mypy>=1.17,<2",
@@ -75,10 +50,8 @@ dev = [
     "pytest-asyncio>=1.1,<2",
     # `pytest -n` 多进程并行；CI 把它与 `tests/conftest.py` 提供的 `--shard` 分片一起使用。
     "pytest-xdist>=3.8,<4",
-    # 在3.12～3.14上也能测试3.15用的regex与ruamel.yaml路径；文档门禁与治理测试仍用PyYAML。
+    # 文档门禁与治理测试解析 YAML。
     "pyyaml>=6,<7",
-    "regex==2026.11.9",
-    "ruamel.yaml==0.19.1",
     "ruff>=0.12,<1",
     # mypy 严格模式检查时使用的第三方类型存根。
     "types-PyYAML>=6,<7",
@@ -88,6 +61,15 @@ dev = [
 # 安装后生成的命令行入口：`harnessix` 命令调用 `harnessix.cli:main`。
 [project.scripts]
 harnessix = "harnessix.cli:main"
+
+# AgentWeft 尚未发布到 PyPI，按提交安装。发布 Harnessix 之前必须先发布 AgentWeft，因为 PyPI 不接受 Git 依赖。
+[tool.uv.sources]
+agentweft = { git = "https://github.com/carrie1988/wenyu-ai", rev = "d8cd48b1ffab82d26c2c232697eb8ced053b0dd6", subdirectory = "packages/agentweft" }
+agentweft-eval = { git = "https://github.com/carrie1988/wenyu-ai", rev = "d8cd48b1ffab82d26c2c232697eb8ced053b0dd6", subdirectory = "packages/evaluation" }
+
+[tool.uv]
+# 只有 dcode 自带的终端界面需要 langgraph-cli。剔除它，就不会带入 Elastic 许可的 langgraph-api。
+override-dependencies = ["langgraph-cli ; sys_platform == 'never'"]
 
 # PyPI 项目页上显示的链接。
 [project.urls]
@@ -108,7 +90,7 @@ packages = ["src/harnessix"]
 # 源码包（sdist）的内容范围；发布流程只上传 Wheel（见 `docs/operations/release.md`）。
 [tool.hatch.build.targets.sdist]
 # 验证制品保留在Git原件中，不递归打入源码制品；仓库Secret扫描仍覆盖它们。
-exclude = ["benchmarks/taskpacks/*/solutions", "docs/validation/**/artifacts"]
+exclude = ["benchmarks/engineering/solutions", "benchmarks/taskpacks/*/solutions", "docs/validation/**/artifacts"]
 
 # pytest 的默认设置；`make test` 与 CI 都在仓库根目录运行 pytest。
 [tool.pytest.ini_options]
@@ -126,8 +108,8 @@ testpaths = ["tests"]
 [tool.ruff]
 # 单行最多 100 个字符。
 line-length = 100
-# 按 Python 3.12 的语法检查与改写，与 `requires-python` 的下限一致。
-target-version = "py312"
+# 按 Python 3.14 的语法检查与改写，与 `requires-python` 的下限一致。
+target-version = "py314"
 # 已冻结的诊断脚本是原始证据，不自动改写；活动源码与Secret扫描仍完整覆盖。
 extend-exclude = [
     # 已跑完的SWE-bench单次实验脚本随预注册与结果冻结，不再改写。
@@ -140,20 +122,26 @@ extend-exclude = [
     "docs/validation/r3-authenticated-host-integration-2026-10-02-v1/validate_documents.py",
 ]
 
+# 评测适配与 evalkit 在评测机的 Python 3.12 环境中运行（见 `packages/evalkit/pyproject.toml`）。
+[tool.ruff.per-file-target-version]
+# 历史验证脚本保持当时的 Python 版本，不改写。
+"docs/validation/**" = "py312"
+"integrations/**" = "py312"
+"packages/evalkit/**" = "py312"
+
 # 启用的 ruff 规则集：`ASYNC`（异步代码中的阻塞调用）、`B`（bugbear 常见缺陷）、`E`（pycodestyle 错误）、
 # `F`（pyflakes：未定义名字、未使用的导入）、`I`（导入排序）、`UP`（改用目标 Python 版本的新语法）。
 [tool.ruff.lint]
 select = ["ASYNC", "B", "E", "F", "I", "UP"]
 
-# mypy 类型检查设置；`make typecheck` 与 CI 显式传入 `src`、`packages/evalkit/src`、`packages/harnessix-evals/src`。
+# mypy 类型检查设置；`make typecheck` 与 CI 运行不带参数的 `mypy`。
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 # 启用 mypy 的全部严格检查（例如禁止未注解的函数、禁止隐式 `Any`）。
 strict = true
-# 不带路径参数运行 `mypy` 时检查的包。
-packages = ["harnessix"]
-
-# 对 `aiosqlite` 的子模块：mypy 找不到类型信息时不报错。
-[[tool.mypy.overrides]]
-module = ["aiosqlite.*"]
-ignore_missing_imports = true
+# 不带路径参数运行 `mypy` 时检查的内容：产品源码与评测。工程任务包只列出声明评测的模块（它导入其余模块），
+# 不扫描整个目录：其中的 `repositories/` 是交给 Agent 修改的题目，不是本项目的代码。Harbor 适配只列出使用
+# 产品接口的模块，其余依赖未安装的 Harbor。
+packages = ["harnessix", "benchmarks.multilingual"]
+modules = ["benchmarks.engineering.suite", "integrations.harbor.harnessix_configs", "scripts.host_benchmark"]
+mypy_path = ["$MYPY_CONFIG_FILE_DIR/src", "$MYPY_CONFIG_FILE_DIR"]

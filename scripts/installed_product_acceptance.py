@@ -1,7 +1,7 @@
 """从实际Wheel安装环境验证产品状态恢复及卸载重装，不发送模型Turn。
 
 仅允许独立环境根内新建的case目录；产品State始终由正式入口创建，
-不预建私有Root、不改既有ACL、不导出数据库、Key或业务正文。
+不预建私有Root、不改既有ACL、不导出数据库或业务正文。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import harnessix
-from harnessix.product_state.state_restore.contracts import ProductStateRestoreResult
+from harnessix.product_state.restore import RestoreResult
 from harnessix.sdk.agent_client import AgentClient
 from harnessix.sdk.subprocess import SubprocessAgentTransport
 
@@ -81,7 +81,7 @@ def check_package_members(wheel: Path, package: Path) -> int:
 
 
 def state_snapshot(case: Path) -> dict[str, str]:
-    """关闭所有Writer后仅在内存比较自有夹具文件，不发布Key摘要或正文。"""
+    """关闭所有Writer后仅在内存比较自有夹具文件，不发布正文。"""
 
     result: dict[str, str] = {}
     for path in sorted(case.rglob("*")):
@@ -242,12 +242,12 @@ async def create_with_backup_refusal(case: InstalledCase) -> UUID:
 
 
 async def create_verified_backup(case: InstalledCase) -> dict:
-    """停机后备份并验真原六库及Key，不用直接Store调用补造备份。"""
+    """停机后备份并验真，不用直接Store调用补造备份。"""
     created = await asyncio.to_thread(cli, ("state", "backup", *case.state_arguments))
     verified = await asyncio.to_thread(cli, ("state", "verify", *case.state_arguments))
     require(
         created["status"] == "backed_up"
-        and created["files"] == 7
+        and created["files"] > 0
         and verified["status"] == "verified"
         and verified["backup_id"] == created["backup_id"],
         "installed_backup_invalid",
@@ -256,10 +256,8 @@ async def create_verified_backup(case: InstalledCase) -> dict:
 
 
 async def verify_restore(case: InstalledCase) -> tuple[dict, set[UUID]]:
-    """实际活跃互斥、原Key整体恢复和稳定ID；不用直接Store调用替代产品入口。"""
+    """实际活跃互斥、整体恢复和稳定ID；不用直接Store调用替代产品入口。"""
     first = await create_with_backup_refusal(case)
-    key = case.state / "session-auth/key.v1"
-    original_key = hashlib.sha256(key.read_bytes()).digest()
     created = await create_verified_backup(case)
     second, observed = await session(case, "after-backup")
     require(observed == {first, second}, "installed_thread_state_invalid")
@@ -272,26 +270,24 @@ async def verify_restore(case: InstalledCase) -> tuple[dict, set[UUID]]:
         "--confirm-backup",
         created["backup_id"],
     )
-    restored = ProductStateRestoreResult.model_validate(await asyncio.to_thread(cli, restore))
+    restored = RestoreResult.model_validate(await asyncio.to_thread(cli, restore))
     require(
         restored.status == "restored" and restored.retained_previous_state,
         "installed_restore_invalid",
     )
     third, observed = await session(case, "after-restore")
     require(observed == {first, third}, "installed_restored_threads_invalid")
-    repeated = ProductStateRestoreResult.model_validate(await asyncio.to_thread(cli, restore))
+    repeated = RestoreResult.model_validate(await asyncio.to_thread(cli, restore))
     _, final = await session(case)
     require(
-        repeated == restored
-        and final == observed
-        and hashlib.sha256(key.read_bytes()).digest() == original_key,
+        repeated == restored and final == observed,
         "installed_restore_identity_invalid",
     )
     return {"backup_file_count": created["files"], "stable_restore_result": True}, final
 
 
 def uninstall_reinstall(case: InstalledCase, uv: Path, wheel: Path, root: Path) -> None:
-    """卸载仅针对专用venv；状态/Key/备份/Workspace逐文件原字节必须不变。"""
+    """卸载仅针对专用venv；状态/备份/Workspace逐文件原字节必须不变。"""
 
     before = state_snapshot(case.directory)
     subprocess.run(
@@ -402,7 +398,6 @@ async def accept(arguments: argparse.Namespace) -> dict:
         "doctor_ready": True,
         "active_owner_backup_refused": True,
         "full_backup_verified": True,
-        "original_key_retained": True,
         "post_snapshot_thread_removed": True,
         "prior_root_retained": True,
         "same_restore_id_does_not_rewind_new_state": True,

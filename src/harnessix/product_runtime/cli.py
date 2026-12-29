@@ -1,176 +1,167 @@
-"""产品命令行：解析`config`与`agent-server`命令并调用对应应用服务，不承载领域规则。"""
-
-from __future__ import annotations
+"""`harnessix config` 与 `harnessix agent-server` 命令。"""
 
 import argparse
 import asyncio
+import os
+import signal
+import sqlite3
 import sys
 from collections.abc import Sequence
-from typing import TextIO
+from contextlib import closing
+from pathlib import Path
+from typing import NoReturn
 
+from agentweft.adapters.observability import configure_export
+
+from harnessix.app_server.server import product_version
 from harnessix.domain.errors import KernelError
+from harnessix.host.store import Activation
 from harnessix.product_config.cli_json import print_json
 from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.store import SQLiteProductConfigStore
-from harnessix.product_runtime.provider_bundle import (
-    diagnose_configuration,
-    environment_secret_provider,
-    select_profile,
-)
+from harnessix.product_config.contracts import ProductConfigSnapshot
+from harnessix.product_runtime.diagnosis import diagnose_configuration, select_profile
+from harnessix.product_runtime.preflight import ProductPreflightRequest
 from harnessix.product_runtime.server import run_product_stdio
-from harnessix.product_runtime.startup_termination import (
-    cancel_startup_on_terminate,
-    exit_as_terminated,
-)
+
+# `config diagnose --state-database` 用来保存配置快照的表。
+_SNAPSHOTS = """
+CREATE TABLE IF NOT EXISTS product_config_snapshots (
+    config_sha256 TEXT PRIMARY KEY, source_sha256 TEXT NOT NULL, payload TEXT NOT NULL
+) STRICT
+"""
 
 
-def _config_parser() -> argparse.ArgumentParser:
-    """构造`harnessix config`的参数解析器。
+def config_main(argv: Sequence[str] | None = None) -> None:
+    """离线检查产品配置，把结果写到标准输出；配置可以使用时退出码为 0，否则为 2。
 
-    唯一的子命令`diagnose`：`--config`配置文件（必填）、`--profile`要诊断的Profile（默认活动
-    Profile）、`--state-database`保存快照的状态库（可选）。
-
-    Returns:
-        参数解析器。
+    Args:
+        argv: 命令行参数；None 表示当前进程的。
     """
     parser = argparse.ArgumentParser(prog="harnessix config", description="产品配置管理")
     commands = parser.add_subparsers(dest="operation", required=True)
     diagnose = commands.add_parser("diagnose", help="离线诊断Provider/Profile/Secret")
     diagnose.add_argument("--config", required=True)
     diagnose.add_argument("--profile")
-    diagnose.add_argument("--state-database")
-    return parser
+    diagnose.add_argument("--state-database", type=Path)
+    args = parser.parse_args(argv)
+    try:
+        snapshot = load_product_config(args.config)
+        report = diagnose_configuration(snapshot, select_profile(snapshot, args.profile))
+        if args.state_database:
+            _save_snapshot(args.state_database, snapshot)
+    except KernelError as error:
+        _exit_with_error(error)
+    except Exception:  # noqa: BLE001 异常内容可能含有配置，不能输出
+        _exit_with_error(KernelError("product_internal_failure", "产品配置操作发生内部错误"))
+    print_json(report.model_dump(mode="json"), sort_keys=True, allow_nan=False)
+    raise SystemExit(0 if report.ready else 2)
 
 
-def _server_parser() -> argparse.ArgumentParser:
-    """构造`harnessix agent-server`的参数解析器。
+def agent_server_main(argv: Sequence[str] | None = None) -> None:
+    """通过标准输入输出提供服务，直到输入结束。
 
-    必填`--config`、`--workspace`、`--state-directory`；可选`--action-config`、`--profile`、
-    三个`--expected-active-*`（要求当前活动配置、Profile、Action配置与调用方看到的一致）、
-    `--git-executable`，以及两个开关（含义见下方注释）。各参数原样传给`run_product_stdio`。
-
-    Returns:
-        参数解析器。
+    Args:
+        argv: 命令行参数；None 表示当前进程的。
     """
     parser = argparse.ArgumentParser(
         prog="harnessix agent-server", description="运行已配置的stdio Agent Server"
     )
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--action-config")
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--action-config", type=Path)
     parser.add_argument("--profile")
-    parser.add_argument("--workspace", required=True)
-    parser.add_argument("--state-directory", required=True)
+    parser.add_argument("--workspace", required=True, type=Path)
+    parser.add_argument("--state-directory", required=True, type=Path)
     parser.add_argument("--expected-active-sha256")
     parser.add_argument("--expected-active-profile")
     parser.add_argument("--expected-active-action-sha256")
-    parser.add_argument("--git-executable")
-    # 仅由用户入口在未指定Action配置时传入（ADR 0111第2.2节）。
+    parser.add_argument("--git-executable", type=Path)
     parser.add_argument("--zero-config-actions", action="store_true")
-    # 仅由无人值守入口（harnessix exec与评测协议运行器）传入：开启完成守卫与Turn开头的上限说明，
-    # 费用未知时按预留额继续。
     parser.add_argument("--unattended", action="store_true")
-    return parser
-
-
-def _print(value: object, *, file: TextIO | None = None) -> None:
-    """把结果打印成一行JSON（键排序，不允许NaN）；pydantic对象先转成JSON形式。
-
-    Args:
-        value: 要打印的值；有`model_dump`方法时按`mode="json"`转换。
-        file: 输出流；None表示标准输出。
-    """
-    if hasattr(value, "model_dump"):
-        value = value.model_dump(mode="json")
-    print_json(value, file=file, sort_keys=True, allow_nan=False)
-
-
-def _exit_with_error(code: str, message: str, *, retryable: bool = False) -> None:
-    """把错误以一行JSON写到标准错误，并以退出码2结束进程。
-
-    Args:
-        code: 错误码。
-        message: 错误消息。
-        retryable: 调用方能否原样重试。
-
-    Raises:
-        SystemExit: 总是抛出，退出码为 2。
-    """
-    _print({"code": code, "message": message, "retryable": retryable}, file=sys.stderr)
-    raise SystemExit(2) from None
-
-
-def config_main(argv: Sequence[str] | None = None) -> None:
-    """`harnessix config`的入口：`diagnose`离线诊断配置。
-
-    诊断报告以一行JSON写到标准输出；报告就绪时以退出码0结束，未就绪时为2。给出`--state-database`
-    时把配置快照存入该状态库。失败时以`{"code", "message", "retryable"}`写到标准错误，退出码2；
-    配置文件不是v2（例如旧版本写下的v1）时报`product_config_invalid`；非`KernelError`的异常统一报为
-    `product_internal_failure`，不输出异常原文。
-
-    Args:
-        argv: 命令行参数（不含`harnessix config`本身）；None表示取进程参数。
-    """
-    args = _config_parser().parse_args(argv)
+    args = parser.parse_args(argv)
     try:
-        loaded = load_product_config(args.config)
-        selection = select_profile(loaded, args.profile)
-        report = diagnose_configuration(
-            loaded,
-            selection,
-            environment_secret_provider(loaded.config),
-        )
-        if args.state_database:
-            with SQLiteProductConfigStore(args.state_database) as store:
-                store.save_snapshot(loaded)
-        _print(report)
-        raise SystemExit(0 if report.ready else 2)
+        asyncio.run(_serve(args))
+    except asyncio.CancelledError:
+        # 收到终止信号后已经停止各项服务，再按信号的默认方式退出，退出状态才正确。
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        os.kill(os.getpid(), signal.SIGTERM)
     except KernelError as error:
-        _exit_with_error(error.code, error.message, retryable=error.retryable)
-    except Exception:
-        _exit_with_error("product_internal_failure", "产品配置操作发生内部错误")
+        _exit_with_error(error)
+    except Exception:  # noqa: BLE001 异常内容可能含有配置，不能输出
+        _exit_with_error(KernelError("product_internal_failure", "产品运行时发生内部错误"))
 
 
-async def _serve_agent_server(args: argparse.Namespace) -> None:
-    """登记启动期间的SIGTERM处理，然后按命令行参数运行产品Agent Server，直到服务结束。
+async def _serve(args: argparse.Namespace) -> None:
+    """运行服务，收到终止信号时先停止数据库与 MCP 服务再退出。
+
+    配置了 OpenTelemetry 的接收地址时发送链路与指标，其中没有对话与代码。
 
     Args:
-        args: `harnessix agent-server`解析后的命令行参数。
+        args: 命令行参数。
     """
-    cancel_startup_on_terminate()
-    await run_product_stdio(
-        config_path=args.config,
-        action_config_path=args.action_config,
+    task = asyncio.current_task()
+    if task and os.name != "nt":
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, task.cancel)
+    finish_export = configure_export("harnessix", product_version())
+    try:
+        await run_product_stdio(
+            _request(args),
+            sys.stdin.buffer,
+            sys.stdout.buffer,
+            expected=Activation(
+                args.expected_active_sha256,
+                args.expected_active_profile,
+                args.expected_active_action_sha256,
+            ),
+            unattended=args.unattended,
+        )
+    finally:
+        await asyncio.to_thread(finish_export)
+
+
+def _request(args: argparse.Namespace) -> ProductPreflightRequest:
+    """从命令行参数取得使用的配置、工作区与状态目录。
+
+    Args:
+        args: 命令行参数。
+
+    Returns:
+        预检参数。
+    """
+    actions = args.action_config
+    return ProductPreflightRequest(
+        mode="startup",
+        config_path=args.config.absolute(),
+        action_config_path=actions.absolute() if actions else None,
         profile_id=args.profile,
-        workspace=args.workspace,
-        state_directory=args.state_directory,
-        input_stream=sys.stdin.buffer,
-        output_stream=sys.stdout.buffer,
-        expected_active_sha256=args.expected_active_sha256,
-        expected_active_profile=args.expected_active_profile,
-        expected_active_action_sha256=args.expected_active_action_sha256,
+        workspace=args.workspace.absolute(),
+        state_directory=args.state_directory.absolute(),
         git_executable=args.git_executable,
-        zero_config_actions=args.zero_config_actions,
-        unattended=args.unattended,
+        require_tui=False,
+        zero_config_actions=args.zero_config_actions and actions is None,
     )
 
 
-def agent_server_main(argv: Sequence[str] | None = None) -> None:
-    """`harnessix agent-server`的入口：在标准输入输出上运行已配置的Agent Server，直到服务结束。
-
-    协议消息走标准输入输出的二进制流；启动或运行失败时把错误以一行JSON写到标准错误，
-    退出码2。启动期间收到SIGTERM时先取消启动、各组件收尾（结束已启动的MCP Server），再按
-    SIGTERM退出（见`startup_termination`）。
+def _save_snapshot(path: Path, snapshot: ProductConfigSnapshot) -> None:
+    """把配置保存到 SQLite 数据库，供日后核对。配置中只有密钥的名称，没有内容。
 
     Args:
-        argv: 命令行参数（不含`harnessix agent-server`本身）；None表示取进程参数。
+        path: 数据库文件，不存在时创建，只有当前用户能读写。
+        snapshot: 产品配置。
     """
-    args = _server_parser().parse_args(argv)
-    try:
-        asyncio.run(_serve_agent_server(args))
-    except asyncio.CancelledError:
-        # 只有启动期间的SIGTERM会取消主任务；此时各组件已经收尾。
-        exit_as_terminated()
-    except KernelError as error:
-        _exit_with_error(error.code, error.message, retryable=error.retryable)
-    except Exception:
-        _exit_with_error("product_internal_failure", "产品运行时发生内部错误")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.touch(mode=0o600)
+    row = (snapshot.config_sha256, snapshot.source_sha256, snapshot.model_dump_json())
+    with closing(sqlite3.connect(path)) as database, database:
+        database.execute(_SNAPSHOTS)
+        database.execute("INSERT OR IGNORE INTO product_config_snapshots VALUES (?, ?, ?)", row)
+
+
+def _exit_with_error(error: KernelError) -> NoReturn:
+    """把错误写到标准错误并退出，退出码为 2。
+
+    Args:
+        error: 错误。
+    """
+    content = {"code": error.code, "message": error.message, "retryable": error.retryable}
+    print_json(content, file=sys.stderr, sort_keys=True, allow_nan=False)
+    raise SystemExit(2)

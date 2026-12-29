@@ -47,7 +47,7 @@ def _tracked_files(root: Path) -> list[Path]:
         completed = subprocess.run(
             ("git", "ls-files", "-z"), cwd=root, capture_output=True, timeout=30, check=True
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         raise ScanIncompleteError("scan_discovery_failed") from None
     paths = [root / os.fsdecode(name) for name in completed.stdout.split(b"\x00") if name]
     if len(paths) > ScanLimits().entries:

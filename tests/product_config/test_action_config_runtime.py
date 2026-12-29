@@ -18,10 +18,6 @@ from harnessix.product_config.action_contracts import (
     ProductActionConfigSnapshot,
     build_product_action_config,
 )
-from harnessix.product_config.action_store import SQLiteProductRuntimeConfigStore
-from harnessix.product_config.codec import load_product_config
-from harnessix.product_config.contracts import ProductConfigSnapshot, ProductConfigV2
-from tests.product_config.conftest import write_config
 
 
 def _write_action(path: Path, *, enabled: bool = True) -> Path:
@@ -88,85 +84,3 @@ def test_action_snapshot_digest_rejects_tampering() -> None:
         ProductActionConfigSnapshot.model_validate(
             {**snapshot.model_dump(), "config_sha256": "0" * 64}
         )
-
-
-def test_product_and_action_activation_is_atomic_and_hash_chained(
-    tmp_path: Path,
-    config: ProductConfigV2,
-) -> None:
-    loaded = load_product_config(write_config(tmp_path / "config.json", config))
-    assert isinstance(loaded, ProductConfigSnapshot)
-    first = product_action_config_snapshot(build_product_action_config())
-    second = product_action_config_snapshot(
-        build_product_action_config(workspace_patch_enabled=False)
-    )
-    with SQLiteProductRuntimeConfigStore(tmp_path / "state" / "product-config.db") as store:
-        product_event, action_event = store.activate_runtime(
-            loaded,
-            "primary",
-            first,
-            expected_active_sha256=None,
-            expected_active_action_sha256=None,
-        )
-        assert product_event is not None and product_event.operation == "activated"
-        assert action_event is not None and action_event.operation == "activated"
-        assert store.active() == (loaded.config_sha256, "primary")
-        assert store.active_action() == first.config_sha256
-        assert [item.operation for item in store.action_config_events()] == [
-            "loaded",
-            "activated",
-        ]
-
-        assert store.activate_runtime(
-            loaded,
-            "primary",
-            first,
-            expected_active_sha256=None,
-            expected_active_action_sha256=None,
-        ) == (None, None)
-
-        with pytest.raises(KernelError) as action_conflict:
-            store.activate_runtime(
-                loaded,
-                "backup",
-                second,
-                expected_active_sha256=loaded.config_sha256,
-                expected_active_profile="primary",
-                expected_active_action_sha256="0" * 64,
-            )
-        assert action_conflict.value.code == "product_action_config_conflict"
-        assert store.active() == (loaded.config_sha256, "primary")
-        assert store.active_action() == first.config_sha256
-
-        with pytest.raises(KernelError) as conflict:
-            store.activate_runtime(
-                loaded,
-                "backup",
-                second,
-                expected_active_sha256="0" * 64,
-                expected_active_profile="primary",
-                expected_active_action_sha256=first.config_sha256,
-            )
-        assert conflict.value.code == "product_config_conflict"
-        assert store.active() == (loaded.config_sha256, "primary")
-        assert store.active_action() == first.config_sha256
-
-        changed_product, changed_action = store.activate_runtime(
-            loaded,
-            "backup",
-            second,
-            expected_active_sha256=loaded.config_sha256,
-            expected_active_profile="primary",
-            expected_active_action_sha256=first.config_sha256,
-        )
-        assert changed_product is not None and changed_action is not None
-        assert store.active() == (loaded.config_sha256, "backup")
-        assert store.active_action() == second.config_sha256
-
-        store._db.execute(  # noqa: SLF001 - 故障注入验证Hash链失败关闭
-            "UPDATE product_action_config_events SET digest = ? WHERE sequence = 1",
-            ("0" * 64,),
-        )
-        with pytest.raises(KernelError) as corrupt:
-            store.action_config_events()
-        assert corrupt.value.code == "product_action_config_store_corrupt"

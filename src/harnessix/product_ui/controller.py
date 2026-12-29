@@ -46,7 +46,6 @@ from harnessix.product_ui.thread_selection import (
 from harnessix.product_ui.turn_budget import interactive_turn_budget
 from harnessix.protocol.contracts import (
     MAX_PROTOCOL_TEXT_CHARS,
-    SkippedMcpTool,
     ThreadView,
     UnavailableMcpServer,
 )
@@ -136,7 +135,6 @@ class ProductControllerState:
     # 当前连接的服务端启动时没连上的MCP Server；状态栏提示，F1看原因。每次（重新）连接时更新。
     unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = ()
     # 当前连接的服务端启动时，连上的MCP Server跳过的工具（ADR 0127第3版）；与上一项同样提示、更新。
-    skipped_mcp_tools: tuple[SkippedMcpTool, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -336,7 +334,7 @@ def _resolved_workspace(value: str) -> str:
     """
     try:
         workspace = Path(value).resolve(strict=True)
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         raise ProductUIError("product_workspace_invalid", "产品Workspace不可用") from None
     if not workspace.is_dir() or "\0" in str(workspace):
         raise ProductUIError("product_workspace_invalid", "产品Workspace不可用")
@@ -905,7 +903,7 @@ class ProductController:
         try:
             async with asyncio.timeout(max(_MIN_CLOSE_STEP_SECONDS, deadline - loop.time())):
                 await self._session.close()
-        except (TimeoutError, AgentSDKError, ProductUIError):
+        except TimeoutError, AgentSDKError, ProductUIError:
             error_code = error_code or "controller_connection_close_failed"
         # 5. 发布CLOSED并记下报告。
         clean = error_code is None

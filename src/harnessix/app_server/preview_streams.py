@@ -8,12 +8,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
-from harnessix.agent.generation_progress import (
+from harnessix.protocol.contracts import EventsNextResult
+from harnessix.protocol.live_streams import (
     compaction_progress_item_id,
     generation_progress_item_id,
+    reasoning_item_id,
 )
-from harnessix.agent.reasoning_preview import reasoning_item_id
-from harnessix.protocol.contracts import EventsNextResult
 
 
 @dataclass(frozen=True, slots=True)

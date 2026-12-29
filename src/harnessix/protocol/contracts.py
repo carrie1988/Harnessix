@@ -292,8 +292,8 @@ class InitializeResult(ProtocolModel):
     unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = Field(
         default_factory=tuple, max_length=64
     )
-    # 连上了的MCP Server因定义不合规而跳过的工具，按启动顺序、同一Server内按原名，最多256个；
-    # 没有时为空。新增的可选输出字段，旧客户端忽略它。
+    # 连上了的MCP Server跳过的工具，最多256个。现在的Agent核心不逐个跳过工具，因此总是为空；
+    # 字段为兼容已有客户端保留。
     skipped_mcp_tools: tuple[SkippedMcpTool, ...] = Field(default_factory=tuple, max_length=256)
 
 
@@ -446,8 +446,8 @@ class PublicApprovalDecision(ProtocolModel):
 
 
 # approval/respond：对一条待决审批作出决定。approval_id与fingerprint必须和审批请求Item里的
-# approval_id、request_fingerprint一致，保证决定针对的正是用户看到的那次调用；
-# 决定晚于Turn时限时以approval_expired拒绝。
+# approval_id、request_fingerprint一致，保证决定针对的正是用户看到的那次调用。等待审批的时间
+# 不计入Turn时限。
 class ApprovalRespondParams(CommandParams):
     # 审批所在的Thread。
     thread_id: UUID
@@ -534,8 +534,8 @@ type AgentQueryParams = (
 )
 
 
-# 公开的失败记录：Turn、Item与工具结果的失败都用这一形状，由内部AgentFailure逐字段投影而来。
-# code是稳定标识，category是粗分类（取值与内核的FailureCategory相同），message可以直接展示。
+# 公开的失败记录：Turn、Item与工具结果的失败都用这一形状。
+# code是稳定标识，category是粗分类，message可以直接展示。
 class PublicFailure(ProtocolModel):
     # 稳定的失败标识，1到128字符。
     code: str = Field(min_length=1, max_length=128)
@@ -543,7 +543,8 @@ class PublicFailure(ProtocolModel):
     message: str = Field(max_length=2000)
     # 为真表示重试（例如`turn/retry`）可能成功；默认假。
     retryable: bool = False
-    # 失败的粗分类，取值与内核`FailureCategory`相同：input需调用方修正输入，provider来自模型服务，
+    # 失败的粗分类，取值与`domain.errors.FailureCategory`相同：
+    # input需调用方修正输入，provider来自模型服务，
     # tool来自工具执行，approval是审批结果，budget是预算或限额耗尽，cancelled是用户取消，
     # interrupted是进程中断或效果未知，storage是状态库失败，conflict是并发或顺序冲突，
     # internal是未归类的内部错误。
@@ -803,7 +804,7 @@ class TurnView(ProtocolModel):
     request_id: str = Field(min_length=1, max_length=256)
     # 被重试的来源Turn；不是重试Turn时为None。
     retry_of_turn_id: UUID | None = None
-    # Turn状态，取值与内核`TurnStatus`相同（例如accepted、calling_model、waiting_approval、
+    # Turn状态（例如accepted、calling_model、waiting_approval、
     # completed、failed）。
     status: str = Field(min_length=1, max_length=64)
     # Turn的资源上限，创建后不再改变。
@@ -907,7 +908,7 @@ class TurnStartedPublicEvent(ProtocolModel):
 class TurnStatePublicEvent(ProtocolModel):
     # 固定为"turn_state_changed"。
     type: Literal["turn_state_changed"] = "turn_state_changed"
-    # Turn进入的新状态，取值与内核`TurnStatus`相同。
+    # Turn进入的新状态，取值见`TurnView.status`。
     status: str = Field(min_length=1, max_length=64)
     # 失败原因；不是失败时为`None`。
     error: PublicFailure | None = None

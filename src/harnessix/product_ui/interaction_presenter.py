@@ -326,5 +326,5 @@ class InteractionPresenter:
             code if code is not None else notice,
             None if turn is None else turn.status,
             None if turn is None or turn.error is None else turn.error.code,
-        ) or mcp_startup_help(state.unavailable_mcp_servers, state.skipped_mcp_tools)
+        ) or mcp_startup_help(state.unavailable_mcp_servers)
         await self._app.push_screen_wait(HelpScreen(item))

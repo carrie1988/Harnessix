@@ -5,9 +5,7 @@ from __future__ import annotations
 import pytest
 
 from harnessix.models.proxy import (
-    anthropic_proxy_transport,
     model_request_proxy,
-    openai_proxy_transport,
     unsupported_proxy_notice,
 )
 
@@ -65,9 +63,3 @@ def test_socks_only_is_ignored_and_reported() -> None:
     assert unsupported_proxy_notice(environ) is not None
     assert unsupported_proxy_notice({**environ, "https_proxy": "http://127.0.0.1:7890"}) is None
     assert unsupported_proxy_notice({}) is None
-
-
-def test_transports_are_built_only_when_a_proxy_is_chosen() -> None:
-    assert openai_proxy_transport(None) is None and anthropic_proxy_transport(None) is None
-    assert openai_proxy_transport(CORPORATE) is not None
-    assert anthropic_proxy_transport(CORPORATE) is not None

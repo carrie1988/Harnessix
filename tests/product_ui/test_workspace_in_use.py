@@ -11,8 +11,7 @@ from pathlib import Path
 import pytest
 
 from harnessix import exec_cli
-from harnessix.product_runtime.server import _private_root
-from harnessix.product_state.state_owner.owner import product_state_owner
+from harnessix.product_state.owner import product_state_owner
 from harnessix.product_ui import cli as product_cli
 from harnessix.product_ui.startup_failure import workspace_in_use_text
 from harnessix.product_ui.state_file import prepare_private_directory
@@ -41,7 +40,8 @@ def _used_state(tmp_path: Path) -> Path:
     """按产品的顺序建状态目录：客户端先建私有的状态目录，服务端再建`runtime`。"""
     state = tmp_path / "state"
     prepare_private_directory(state)
-    _private_root(state / "runtime")
+    with product_state_owner(state / "runtime"):
+        pass
     return state
 
 

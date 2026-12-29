@@ -23,7 +23,7 @@ from harnessix.product_ui.interaction_screens import _remember_label
 from harnessix.product_ui.interactions import ApprovalBinding, PendingApproval
 
 
-def _pending(cmd: str, *, tool: str = "host_command.host-shell") -> PendingApproval:
+def _pending(cmd: str, *, tool: str = "run_on_host") -> PendingApproval:
     return PendingApproval(
         binding=ApprovalBinding(uuid4(), uuid4(), uuid4(), uuid4(), "a" * 64),
         approval_type="process",
@@ -31,7 +31,7 @@ def _pending(cmd: str, *, tool: str = "host_command.host-shell") -> PendingAppro
         tool=tool,
         tool_version="1",
         effect_class="non_idempotent_write",
-        arguments_json=json.dumps({"cmd": cmd, "reason": "需要在沙箱外运行"}),
+        arguments_json=json.dumps({"command": cmd, "reason": "需要在沙箱外运行"}),
         diff_artifact=None,
     )
 
@@ -120,7 +120,7 @@ def test_automation_applies_rules_only_to_commands_outside_the_sandbox(
     automation = ApprovalAutomation(command_rules=rules)
 
     assert automation.reason(_pending("ls")) == READ_ONLY_REASON
-    assert automation.reason(_pending("ls", tool="exec_command.sandbox")) is None
+    assert automation.reason(_pending("ls", tool="execute")) is None
     assert automation.reason(_pending("ls", tool="some_tool")) is None
     assert automation.reason(replace(_pending("ls"), approval_type="tool")) is None
     assert ApprovalAutomation().reason(_pending("ls")) is None

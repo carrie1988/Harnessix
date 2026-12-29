@@ -1,4 +1,4 @@
-"""初始化的纯候选构造；响应保护通过前不修改连接身份、能力或限额。"""
+"""握手：校验客户端的请求，协商上限与能力。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from harnessix.app_server.frame_publication import encode, error_frame
+from harnessix.app_server.frames import encode, error_frame
 from harnessix.app_server.preview_streams import NO_PREVIEWS, PreviewStreams
 from harnessix.protocol.contracts import (
     AGENT_PROTOCOL_VERSION,
@@ -19,7 +19,6 @@ from harnessix.protocol.contracts import (
     ProtocolLimits,
     ServerCapabilities,
     ServerInfo,
-    SkippedMcpTool,
     UnavailableMcpServer,
     validate_protocol_input,
 )
@@ -27,7 +26,7 @@ from harnessix.protocol.contracts import (
 
 @dataclass(frozen=True, slots=True)
 class PreparedInitialization:
-    """尚未生效的握手结果：响应帧通过出站检查之后，由Server一次性写入连接状态。
+    """握手结果。
 
     Attributes:
         frame: 已编码的`initialize`成功Response。
@@ -47,8 +46,7 @@ class PreparedInitialization:
 def validation_path(error: ValidationError) -> tuple[str | int, ...]:
     """从pydantic校验错误里取出第一个出错字段的位置，作为错误Response的`data.path`。
 
-    路径最多保留前64段，与`JsonRpcErrorData.path`的上限一致；路径本身仍须随整条Response经过出站保
-    护。
+    路径最多保留前64段，与`JsonRpcErrorData.path`的上限一致。
 
     Args:
         error: 参数合同校验失败时的错误。
@@ -66,10 +64,8 @@ def prepare_initialization(
     is_new: bool,
     limits: ProtocolLimits,
     methods: tuple[str, ...],
-    artifact_pages: bool,
     version: str,
     unavailable_mcp_servers: tuple[UnavailableMcpServer, ...] = (),
-    skipped_mcp_tools: tuple[SkippedMcpTool, ...] = (),
 ) -> bytes | PreparedInitialization:
     """校验`initialize`请求并算出握手结果；纯计算，不修改连接状态。
 
@@ -78,10 +74,8 @@ def prepare_initialization(
         is_new: 连接是否还没有握手过。
         limits: 服务端自己的上限；生效值取它与客户端所提值中较小的。
         methods: 本连接可以调用的全部方法名。
-        artifact_pages: 是否提供`artifact/read`。
         version: 产品版本，写入握手结果。
         unavailable_mcp_servers: 启动时没有连上的MCP Server，原样写入握手结果。
-        skipped_mcp_tools: 连上了的MCP Server跳过的工具，原样写入握手结果。
 
     Returns:
         握手候选；或一条已编码的错误Response：`already_initialized`、`invalid_params`、
@@ -93,7 +87,6 @@ def prepare_initialization(
        字段的位置。
     3. 协议版本不是`AGENT_PROTOCOL_VERSION`：返回`unsupported_protocol_version`（-32602）。
     4. 协商生效上限（`_negotiate_limits`）与生效的预览流（`_enabled_previews`），组成握手结果。
-       候选由调用方做出站检查，检查通过之后才写入连接状态。
     """
     if not is_new:
         return error_frame(request.id, -32600, "already_initialized", "连接已经执行初始化")
@@ -121,14 +114,13 @@ def prepare_initialization(
         server_info=ServerInfo(version=version),
         capabilities=ServerCapabilities(
             methods=methods,
-            artifact_pages=artifact_pages,
+            artifact_pages=True,
             item_deltas=params.capabilities.item_deltas,
             reasoning_deltas=previews.reasoning,
             generation_progress=previews.progress,
         ),
         limits=effective,
         unavailable_mcp_servers=unavailable_mcp_servers,
-        skipped_mcp_tools=skipped_mcp_tools,
     )
     return PreparedInitialization(
         frame=encode(

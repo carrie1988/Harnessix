@@ -17,11 +17,11 @@ def _config(value: str | None) -> pytest.Config:
     return SimpleNamespace(getoption=lambda name: value)  # type: ignore[return-value]
 
 
-@pytest.mark.parametrize("total", [1, 2, 3, 6])
+@pytest.mark.parametrize("total", [1, 2, 3])
 def test_every_test_file_belongs_to_exactly_one_shard(total: int) -> None:
     tests = (ROOT / "tests").rglob("test_*.py")
     files = sorted(path.relative_to(ROOT).as_posix() for path in tests)
-    assert len(files) > 500
+    assert len(files) > 100
     owners = [shard_of(name, total) for name in files]
     assert all(1 <= owner <= total for owner in owners)
     # 稳定：重复计算、Windows路径写法都落在同一片。
@@ -29,7 +29,7 @@ def test_every_test_file_belongs_to_exactly_one_shard(total: int) -> None:
     assert all(owners.count(index) > 0 for index in range(1, total + 1))
 
 
-@pytest.mark.parametrize("total", [3, 6])
+@pytest.mark.parametrize("total", [2, 3])
 def test_known_slow_files_are_spread_evenly(total: int) -> None:
     weights = json.loads((ROOT / "tests/shard_weights.json").read_text(encoding="utf-8"))["files"]
     assert weights, "耗时表为空：用scripts/shard_weights.py从CI日志重新生成"

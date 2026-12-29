@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
+from harnessix.host.models import chat_model
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.contracts import (
     ModelProfile,
@@ -19,12 +20,20 @@ from harnessix.product_config.contracts import (
 )
 from harnessix.product_config.product_contracts import ConfigurationDraft
 from harnessix.product_config.wizard import build_product_config, thinking_preset
-from harnessix.product_runtime.provider_bundle import default_provider_factory
 from harnessix.product_ui.configure_cli import configure_main
 
 BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 DEEPSEEK = "https://api.deepseek.com"
 LOCAL_VLLM = "http://127.0.0.1:18002/v1"
+# 请求中与思考有关的全部参数。
+_THINKING = {
+    "enable_thinking",
+    "reasoning_effort",
+    "thinking_budget",
+    "thinking",
+    "chat_template_kwargs",
+}
+_TOOL = {"type": "function", "function": {"name": "ls", "parameters": {"type": "object"}}}
 
 
 def _draft(**changes) -> ConfigurationDraft:
@@ -38,12 +47,17 @@ def _bailian(**changes) -> ProductConfigV2:
     )
 
 
-def _provider_config(config: ProductConfigV2):
-    provider = default_provider_factory(config.providers[0], config.profiles[0], "sk-test-key")
-    try:
-        return provider.config
-    finally:
-        asyncio.run(provider.aclose())
+def _sent(config: ProductConfigV2, *, tools: bool = True) -> dict[str, Any]:
+    """按配置创建模型，得出发给服务的参数。"""
+    model = chat_model(config.providers[0], config.profiles[0], "sk-test-key", retries=0)
+    given = {"tools": [_TOOL], "tool_choice": "auto"} if tools else {}
+    payload = model._get_request_payload("hi", **given)
+    return {**payload, **payload.pop("extra_body", {})}
+
+
+def _thinking(config: ProductConfigV2, *, tools: bool = True) -> dict[str, Any]:
+    """得出发给服务的思考参数。"""
+    return {name: value for name, value in _sent(config, tools=tools).items() if name in _THINKING}
 
 
 def test_existing_configs_keep_their_serialization_digest_and_wire_defaults():
@@ -56,9 +70,9 @@ def test_existing_configs_keep_their_serialization_digest_and_wire_defaults():
         product_config_digest(plain)
     )
     assert effective_thinking(plain.profiles[0], plain.providers[0]) == "off"
-    wire = _provider_config(plain)
-    assert wire.enable_thinking is None and not wire.thinking_tool_steps_only
-    assert not wire.omit_tool_choice and wire.max_output_tokens == 4096
+    assert _thinking(plain) == {}
+    sent = _sent(plain)
+    assert (sent["tool_choice"], sent["max_tokens"]) == ("auto", 4096)
 
 
 def test_declared_protocol_defaults_to_tool_step_thinking_with_v40_limits():
@@ -68,20 +82,22 @@ def test_declared_protocol_defaults_to_tool_step_thinking_with_v40_limits():
     assert provider.output_token_parameter == "max_tokens"
     assert profile.max_output_tokens == 32_768 and profile.max_chunks == 80_000
     assert profile.max_response_bytes == 12 * 1024 * 1024 and profile.timeout_seconds == 900
-    wire = _provider_config(config)
-    assert wire.enable_thinking is True and wire.thinking_format is None
-    assert wire.thinking_tool_steps_only and wire.omit_tool_choice
-    assert wire.output_token_parameter == "max_tokens" and wire.max_output_tokens == 32_768
+    assert _thinking(config) == {"enable_thinking": True}
+    assert _thinking(config, tools=False) == {"enable_thinking": False}
+    sent = _sent(config)
+    assert "tool_choice" not in sent and "max_completion_tokens" not in sent
+    assert sent["max_tokens"] == 32_768
 
 
 @pytest.mark.parametrize(
-    ("mode", "enabled", "tool_steps"),
-    [("tool_steps", True, True), ("every_step", True, False), ("off", False, False)],
+    ("mode", "with_tools", "without_tools"),
+    [("tool_steps", True, False), ("every_step", True, True), ("off", False, False)],
 )
-def test_thinking_modes_map_to_explicit_provider_switches(mode, enabled, tool_steps):
-    wire = _provider_config(_bailian(thinking=mode))
+def test_thinking_modes_map_to_explicit_provider_switches(mode, with_tools, without_tools):
+    config = _bailian(thinking=mode)
     # 百炼DeepSeek默认开启思考：关闭时也必须显式发送false。
-    assert wire.enable_thinking is enabled and wire.thinking_tool_steps_only is tool_steps
+    assert _thinking(config) == {"enable_thinking": with_tools}
+    assert _thinking(config, tools=False) == {"enable_thinking": without_tools}
 
 
 def test_deepseek_protocol_uses_the_thinking_type_switch():
@@ -90,9 +106,8 @@ def test_deepseek_protocol_uses_the_thinking_type_switch():
             base_url=DEEPSEEK, model="deepseek-v4-pro", thinking_protocol="deepseek_thinking_type"
         )
     )
-    wire = _provider_config(config)
-    assert wire.thinking_format == "thinking_type" and wire.enable_thinking is True
-    assert wire.thinking_tool_steps_only and not wire.omit_tool_choice
+    assert _thinking(config) == {"thinking": {"type": "enabled"}}
+    assert _thinking(config, tools=False) == {"thinking": {"type": "disabled"}}
 
 
 @pytest.mark.parametrize(
@@ -177,14 +192,9 @@ def test_self_hosted_loopback_endpoint_gets_the_local_preset():
     assert provider.stable_prompt_prefix
     # 畸形参数只拒绝该次调用，回合继续（本地模型偶发非法JSON）。
     assert provider.repair_tool_arguments
-    wire = _provider_config(config)
-    assert wire.repair_tool_arguments
     # 同机自托管与推理、构建共用CPU：读工具时限放宽到20秒。
     assert config.workspace_read_timeout_seconds == 20
-    assert wire.thinking_format == "chat_template_kwargs" and wire.enable_thinking is True
-    assert wire.base_url == LOCAL_VLLM
-    # 只有开头一条system消息：逐请求说明在末尾user消息，前缀跨请求不变。
-    assert wire.prompt_cache == "stable_tail"
+    assert _thinking(config) == {"chat_template_kwargs": {"enable_thinking": True}}
     # 本地prefill慢且多会话共享副本：首包与单请求时限放宽到Profile上限内。
     profile = config.profiles[0]
     assert (profile.timeout_seconds, profile.io_timeout_seconds) == (1800.0, 300.0)
@@ -199,8 +209,6 @@ def test_only_loopback_endpoints_may_declare_free_pricing():
     assert remote["normalize_tool_arguments"] is True
     assert "stable_prompt_prefix" not in remote and "repair_tool_arguments" not in remote
     assert "workspace_read_timeout_seconds" not in build_product_config(_draft()).model_dump()
-    assert _provider_config(build_product_config(_draft())).prompt_cache is None
-    assert not _provider_config(build_product_config(_draft())).repair_tool_arguments
     remote_profile = build_product_config(_draft()).profiles[0]
     assert (remote_profile.timeout_seconds, remote_profile.io_timeout_seconds) == (120, 30)
 
@@ -289,8 +297,8 @@ def test_compaction_point_defaults_to_half_window_and_rejects_unknown_policies()
             ProductConfigV2.model_validate_json(json.dumps({**dumped, "compaction": invalid}))
 
 
-def test_compact_tool_results_is_explicit_and_maps_to_text_tool_results():
-    """向导默认为OpenAI Chat开启紧凑工具结果；未开启时Provider发送JSON工具结果。"""
+def test_compact_tool_results_is_explicit():
+    """向导默认为OpenAI Chat开启紧凑工具结果。工具结果现在总是以文字发送，此项只为兼容已有配置。"""
     protocol, omit = thinking_preset(LOCAL_VLLM, "qwen3.8-flash-next") or (None, False)
     local = build_product_config(
         _draft(
@@ -301,14 +309,12 @@ def test_compact_tool_results_is_explicit_and_maps_to_text_tool_results():
         )
     )
     assert local.providers[0].compact_tool_results is True
-    assert _provider_config(local).tool_result_format == "text"
     plain = local.model_copy(
         update={
             "providers": (local.providers[0].model_copy(update={"compact_tool_results": False}),)
         }
     )
     assert "compact_tool_results" not in plain.providers[0].model_dump()
-    assert _provider_config(plain).tool_result_format == "json"
     anthropic = {
         "provider_id": "primary",
         "kind": "anthropic",
@@ -336,8 +342,14 @@ _UNKNOWN_ENDPOINT = (
 )
 
 
-@pytest.mark.parametrize(("mode", "enabled"), [("off", False), ("every_step", True)])
-def test_an_explicit_thinking_mode_reaches_bailian_qwen(tmp_path, capsys, mode, enabled):
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("off", {"enable_thinking": False}),
+        ("every_step", {"enable_thinking": True, "reasoning_effort": "medium"}),
+    ],
+)
+def test_an_explicit_thinking_mode_reaches_bailian_qwen(tmp_path, capsys, mode, expected):
     """Beta反馈HX-03：该模型在服务端默认思考，--thinking off曾被写进配置却从未发给模型。"""
     config = _configure(tmp_path / "config.json", *_BAILIAN_QWEN, "--thinking", mode)
     capsys.readouterr()
@@ -345,8 +357,7 @@ def test_an_explicit_thinking_mode_reaches_bailian_qwen(tmp_path, capsys, mode, 
     assert provider.thinking_protocol == "dashscope_enable_thinking"
     assert not provider.omit_tool_choice
     assert effective_thinking(profile, provider) == mode
-    wire = _provider_config(config)
-    assert wire.enable_thinking is enabled and wire.output_token_parameter == "max_tokens"
+    assert _thinking(config) == expected and "max_tokens" in _sent(config)
 
 
 def test_bailian_qwen_thinks_on_tool_steps_only_by_default(tmp_path, capsys):
@@ -362,9 +373,8 @@ def test_bailian_qwen_thinks_on_tool_steps_only_by_default(tmp_path, capsys):
     assert not provider.omit_tool_choice
     assert profile.thinking is None and effective_thinking(profile, provider) == "tool_steps"
     assert profile.context_window_tokens == 1_000_000 and profile.max_output_tokens == 32_768
-    wire = _provider_config(config)
-    assert wire.enable_thinking is True and wire.thinking_tool_steps_only
-    assert wire.output_token_parameter == "max_tokens"
+    assert _thinking(config) == {"enable_thinking": True, "reasoning_effort": "medium"}
+    assert _thinking(config, tools=False) == {"enable_thinking": False}
 
 
 @pytest.mark.parametrize(
@@ -429,7 +439,7 @@ def test_thinking_off_with_protocol_none_means_no_thinking_parameter(tmp_path, c
     )
     capsys.readouterr()
     assert config.providers[0].thinking_protocol is None
-    assert _provider_config(config).enable_thinking is None
+    assert _thinking(config) == {}
 
 
 def test_configurations_written_by_older_wizards_take_effect_literally(tmp_path, capsys):
@@ -439,8 +449,7 @@ def test_configurations_written_by_older_wizards_take_effect_literally(tmp_path,
         _draft(model="qwen3.8-flash", output_token_parameter="max_tokens")
     )
     assert old_qwen.providers[0].thinking_protocol is None
-    old_wire = _provider_config(old_qwen)
-    assert old_wire.enable_thinking is None and old_wire.reasoning_effort is None
+    assert _thinking(old_qwen) == {}
     # 旧向导在40K窗口下保留思考并给出窗口允许的最大输出上限：这样的配置照常加载、照常思考。
     new_40k = _configure(
         tmp_path / "config.json", *_BAILIAN_QWEN, "--context-window-tokens", "40000"
@@ -452,9 +461,9 @@ def test_configurations_written_by_older_wizards_take_effect_literally(tmp_path,
     data["profiles"][0]["max_output_tokens"] = 18_463
     old_40k = ProductConfigV2.model_validate_json(json.dumps(data))
     assert effective_thinking(old_40k.profiles[0], old_40k.providers[0]) == "tool_steps"
-    wire = _provider_config(old_40k)
-    assert wire.enable_thinking is True and wire.max_output_tokens == 18_463
-    assert old_40k.profiles[0].thinking_effort is None and wire.reasoning_effort is None
+    assert old_40k.profiles[0].thinking_effort is None
+    assert _thinking(old_40k) == {"enable_thinking": True}
+    assert _sent(old_40k)["max_tokens"] == 18_463
 
 
 def test_verified_models_default_to_medium_thinking_intensity(tmp_path, capsys):
@@ -466,9 +475,7 @@ def test_verified_models_default_to_medium_thinking_intensity(tmp_path, capsys):
         config = _configure(tmp_path / f"{model}.json", "--vendor", "bailian", "--model", model)
         profile = config.profiles[0]
         assert profile.thinking_effort == "medium" and profile.thinking_budget_tokens is None
-        wire = _provider_config(config)
-        assert wire.enable_thinking is True and wire.reasoning_effort == "medium"
-        assert wire.thinking_budget is None
+        assert _thinking(config) == {"enable_thinking": True, "reasoning_effort": "medium"}
     capsys.readouterr()
 
 
@@ -480,7 +487,7 @@ def test_each_intensity_tier_maps_to_its_wire_value(tmp_path, capsys, effort, wi
     config = _configure(tmp_path / "config.json", *_BAILIAN_QWEN, "--thinking-effort", effort)
     capsys.readouterr()
     assert config.profiles[0].thinking_effort == effort
-    assert _provider_config(config).reasoning_effort == wire_value
+    assert _thinking(config).get("reasoning_effort") == wire_value
 
 
 def test_an_explicit_thinking_token_cap_replaces_the_intensity_tier(tmp_path, capsys):
@@ -489,10 +496,9 @@ def test_an_explicit_thinking_token_cap_replaces_the_intensity_tier(tmp_path, ca
     capsys.readouterr()
     profile = config.profiles[0]
     assert profile.thinking_budget_tokens == 4000 and profile.thinking_effort is None
-    wire = _provider_config(config)
-    assert wire.thinking_budget == 4000 and wire.reasoning_effort is None
+    assert _thinking(config) == {"enable_thinking": True, "thinking_budget": 4000}
     # 百炼预设用max_tokens（只限制正文）：思考上限照样可以发送。
-    assert wire.output_token_parameter == "max_tokens"
+    assert "max_tokens" in _sent(config)
 
 
 @pytest.mark.parametrize(
@@ -520,7 +526,7 @@ def test_unverified_endpoints_and_no_thinking_get_no_intensity_setting(tmp_path,
     for config in (deepseek, off, small):
         dumped = config.profiles[0].model_dump(mode="json")
         assert "thinking_effort" not in dumped and "thinking_budget_tokens" not in dumped
-        assert _provider_config(config).reasoning_effort is None
+        assert "reasoning_effort" not in _thinking(config)
 
 
 def test_configurations_without_an_intensity_send_no_intensity():
@@ -530,8 +536,7 @@ def test_configurations_without_an_intensity_send_no_intensity():
     assert data["profiles"][0].pop("thinking_effort") == "medium"
     old = ProductConfigV2.model_validate_json(json.dumps(data))
     assert "thinking_effort" not in old.profiles[0].model_dump(mode="json")
-    wire = _provider_config(old)
-    assert wire.enable_thinking is True and wire.reasoning_effort is None
+    assert _thinking(old) == {"enable_thinking": True}
 
 
 @pytest.mark.parametrize(

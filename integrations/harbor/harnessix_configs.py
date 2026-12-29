@@ -16,14 +16,14 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+from harnessix.domain.profile_environment import environment_problem
 from harnessix.product_config.action_contracts import (
     build_product_action_config,
     build_product_native_process_profile,
 )
-from harnessix.product_config.contracts import ProductConfigV2
+from harnessix.product_config.contracts import ProductConfigV2, ThinkingMode
 from harnessix.product_config.product_contracts import ConfigurationDraft
 from harnessix.product_config.wizard import build_product_config, thinking_preset
-from harnessix.sandbox.contracts import container_environment_problem
 
 try:  # 宿主机上按仓库路径导入；适配器把两个文件并排上传到容器后按同目录导入
     from integrations.harbor.task_environment import (
@@ -34,7 +34,7 @@ try:  # 宿主机上按仓库路径导入；适配器把两个文件并排上传
         task_command_environment,
     )
 except ImportError:  # pragma: no cover - 容器内与task_environment.py同目录运行
-    from task_environment import (  # type: ignore[no-redef]
+    from task_environment import (  # type: ignore[import-not-found, no-redef]
         API_KEY_VARIABLE,
         MODEL,
         environment_presets,
@@ -89,7 +89,7 @@ def apply_eval_profile_overrides(
     return type(config).model_validate_json(updated)
 
 
-def product_config(relay_port: int, *, model: str = MODEL, thinking: str = "off") -> str:
+def product_config(relay_port: int, *, model: str = MODEL, thinking: ThinkingMode = "off") -> str:
     base_url = f"http://127.0.0.1:{relay_port}/v1"
     preset = thinking_preset(base_url, model)
     if preset is None:
@@ -140,7 +140,7 @@ def task_action_config(
     值不合规（超长、多行）不略去，由Profile校验报错，宁可本试次安装失败也不悄悄改环境。
     """
     environment = task_command_environment(container, language, home=home, excluded=excluded)
-    dropped = [name for name, _ in environment if container_environment_problem(((name, ""),))]
+    dropped = [name for name, _ in environment if environment_problem(((name, ""),))]
     kept = tuple(item for item in environment if item[0] not in dropped)
     return action_config(language, kept), dropped
 

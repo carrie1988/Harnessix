@@ -873,7 +873,7 @@ def _validate_revisions(
             timeout=policy.limits["git_timeout_seconds"],
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return [Finding("git_revision_check_failed", ".", "无法验证文档code_revision")]
     types = result.stdout.splitlines()
     findings: list[Finding] = []
@@ -934,7 +934,7 @@ def _resolve_link(
 def _anchors_from_file(path: Path, policy: DocumentationPolicy) -> set[str]:
     try:
         text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
-    except (OSError, UnicodeError):
+    except OSError, UnicodeError:
         return set()
     headings, _, _, _ = _parse_markdown(path.as_posix(), text, 1, policy)
     return {heading.anchor for heading in headings}
@@ -1177,7 +1177,7 @@ def _git_paths(root: Path, args: list[str], timeout: int) -> tuple[set[str], Fin
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return set(), Finding("git_diff_failed", ".", "无法读取Git变化路径")
     if result.returncode != 0:
         return set(), Finding("git_diff_failed", ".", "Git变化路径命令失败")
@@ -1199,7 +1199,7 @@ def _git_output(root: Path, args: list[str], timeout: int) -> str | None:
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     return result.stdout.strip() if result.returncode == 0 else None
 

@@ -33,19 +33,6 @@ from harnessix.protocol.contracts import (
     TurnView,
     validate_server_output,
 )
-from harnessix.protocol.projection import (
-    project_event,
-    project_replay,
-    project_thread,
-    project_turn,
-)
-from harnessix.protocol.requests import (
-    ProtocolRequestClaim,
-    ProtocolRequestError,
-    ProtocolRequestRecord,
-    SQLiteProtocolRequestStore,
-    request_fingerprint,
-)
 
 __all__ = [
     "AGENT_PROTOCOL_VERSION",
@@ -64,10 +51,6 @@ __all__ = [
     "PublicEvent",
     "PublicItemDelta",
     "ProtocolDecodeError",
-    "ProtocolRequestClaim",
-    "ProtocolRequestError",
-    "ProtocolRequestRecord",
-    "SQLiteProtocolRequestStore",
     "QuestionRespondParams",
     "ThreadArchiveParams",
     "ThreadCreateParams",
@@ -83,10 +66,5 @@ __all__ = [
     "TurnSteerParams",
     "TurnView",
     "decode_client_frame",
-    "project_event",
-    "project_replay",
-    "project_thread",
-    "project_turn",
-    "request_fingerprint",
     "validate_server_output",
 ]

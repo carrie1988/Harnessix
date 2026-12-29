@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import threading
 from collections.abc import Iterator
@@ -15,14 +14,12 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from harnessix.models import proxy as model_proxy
 from harnessix.product_config import endpoint_probe
 from harnessix.product_config.codec import load_product_config
 from harnessix.product_config.contracts import ProductConfigV2, ProviderDefinition
 from harnessix.product_config.endpoint_probe import probe_chat_endpoint, probe_provider_endpoint
 from harnessix.product_config.product_contracts import ConfigurationDraft
 from harnessix.product_config.wizard import build_product_config
-from harnessix.product_runtime.provider_bundle import default_provider_factory
 from harnessix.product_ui.configure_cli import configure_main
 
 BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
@@ -131,39 +128,6 @@ def test_configure_refuses_a_proxy_for_local_and_self_hosted_endpoints(
     fields = {"provider_kind": "openai_chat", "model": "qwen-local", "proxy_url": PROXY}
     with pytest.raises(ValidationError, match="不经代理"):
         ConfigurationDraft.model_validate(fields | changes)
-
-
-@pytest.mark.parametrize("kind", ["openai_chat", "anthropic"])
-def test_model_requests_use_the_configured_proxy(kind: str) -> None:
-    config = _config(kind, proxy_url=PROXY)
-    provider = default_provider_factory(config.providers[0], config.profiles[0], "sk-test-key")
-    try:
-        assert provider.config.proxy_url == PROXY
-    finally:
-        asyncio.run(provider.aclose())
-
-
-@pytest.mark.parametrize(
-    ("kind", "builder"),
-    [("openai_chat", "openai_proxy_transport"), ("anthropic", "anthropic_proxy_transport")],
-)
-def test_model_requests_follow_environment_proxies_unless_configured(
-    monkeypatch: pytest.MonkeyPatch, kind: str, builder: str
-) -> None:
-    chosen: list[str | None] = []
-    original = getattr(model_proxy, builder)
-
-    def capture(proxy: str | None) -> object:
-        chosen.append(proxy)
-        return original(proxy)
-
-    # 注册表的构造函数在调用时才从`models.proxy`取传输构造函数，所以在那里替换。
-    monkeypatch.setattr(model_proxy, builder, capture)
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.corp.example:8080")
-    for config in (_config(kind), _config(kind, proxy_url=PROXY)):
-        provider = default_provider_factory(config.providers[0], config.profiles[0], "sk-test-key")
-        asyncio.run(provider.aclose())
-    assert chosen == ["http://proxy.corp.example:8080", PROXY]
 
 
 def test_doctor_probe_uses_the_same_proxy_choice_and_warns_about_socks(

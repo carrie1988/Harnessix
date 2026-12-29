@@ -1,26 +1,15 @@
-from __future__ import annotations
+"""命令行客户端：分页、跟随一轮对话到结束，以及在终端里回答审批。"""
 
-import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from agentweft.testing.models import call_tool
 
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.agent.runtime_options import RuntimeOptions
-from harnessix.agent.tool_gateway import ToolGateway
 from harnessix.agent_cli import ThinAgentCLI
-from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
-from harnessix.models.contracts import ResponseCompleted, ResponseStarted, ToolCallCompleted
-from harnessix.models.scripted import ScriptedProvider
-from harnessix.protocol.requests import SQLiteProtocolRequestStore
-from harnessix.sdk.agent_client import AgentClient, AgentSDKError, InProcessAgentTransport
-from harnessix.session.sqlite import SQLiteSessionStore
-from harnessix.thread.models import TextContent, ToolResultContent
-from tests.agent.helpers import answer
+from harnessix.sdk.agent_client import AgentSDKError
+from tests.helpers import wait_for_turn_status
 
 
 class ScriptedConsole:
@@ -123,182 +112,43 @@ async def test_thin_cli_does_not_retry_other_errors_or_single_event_pages() -> N
     assert client.replay_events.await_count == 1
 
 
-async def test_thin_cli_drives_question_and_preserves_model_transcript(tmp_path: Path) -> None:
-    provider = ScriptedProvider(
-        [
-            [
-                ResponseStarted(response_id="question"),
-                ToolCallCompleted(
-                    call_id="ask",
-                    tool="ask_user",
-                    arguments={"question": "选择环境", "options": ["测试", "生产"]},
-                ),
-                ResponseCompleted(finish_reason="tool_calls"),
-            ],
-            answer("发布完成"),
-        ]
-    )
-    store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(
-        store, provider, options=RuntimeOptions(questions_enabled=True)
-    ) as runtime:
-        service = AgentApplicationService(
-            runtime,
-            store,
-            SQLiteProtocolRequestStore(store.path),
-        )
-        client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
-        await client.initialize()
-        thread = await client.create_thread(str(tmp_path), request_id="create")
-        console = ScriptedConsole(["2"])
-        result = await ThinAgentCLI(client, console=console).run_turn(
-            thread.thread_id,
-            "准备发布",
-            request_id="turn",
-        )
-        assert result.latest_turn is not None and result.latest_turn.status == "completed"
-        assert console.replies == []
-        assert any(text == "2. 生产" for text, _ in console.output)
-        assert any("选择环境" in text for text, _ in console.output)
-        assert any("发布完成" in text for text, _ in console.output)
-        history = provider.requests[1].history
-        texts = [item.content.text for item in history if isinstance(item.content, TextContent)]
-        assert texts == ["准备发布"]
-        tool_result = next(
-            item.content for item in history if isinstance(item.content, ToolResultContent)
-        )
-        assert tool_result.output == {"answer": "生产"}
-        await client.close()
-
-
-async def test_thin_cli_replays_final_text_when_turn_completed_before_follow(
-    tmp_path: Path,
-) -> None:
-    provider = ScriptedProvider([answer("快速完成")])
-    store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider) as runtime:
-        service = AgentApplicationService(
-            runtime,
-            store,
-            SQLiteProtocolRequestStore(store.path),
-        )
-        client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
-        await client.initialize()
-        thread = await client.create_thread(str(tmp_path), request_id="create-fast")
-        await client.start_turn(thread.thread_id, "快速任务", request_id="turn-fast")
-        for _ in range(100):
-            current = await client.get_thread(thread.thread_id)
-            if current.latest_turn is not None and current.latest_turn.status == "completed":
-                break
-            await asyncio.sleep(0.01)
-        else:
-            raise AssertionError("Turn未完成")
-
+async def test_the_reply_is_shown_when_the_turn_ended_before_following(product, model) -> None:
+    model.steps = ["很快完成"]
+    async with product.connected() as client:
+        thread = await client.create_thread(str(product.workspace), request_id="create")
+        await client.start_turn(thread.thread_id, "快速任务", request_id="turn")
+        await wait_for_turn_status(client, thread.thread_id, "completed")
         console = ScriptedConsole([])
         result = await ThinAgentCLI(client, console=console).follow(thread.thread_id)
-        assert result.latest_turn is not None and result.latest_turn.status == "completed"
-        assert [text for text, _ in console.output if text == "快速完成"] == ["快速完成"]
-        await client.close()
+    assert result.latest_turn.status == "completed"
+    assert [text for text, _ in console.output].count("很快完成") == 1
 
 
-async def test_thin_cli_hands_each_persisted_event_to_the_callback_once(tmp_path: Path) -> None:
-    provider = ScriptedProvider([answer("完成")])
-    store = SQLiteSessionStore(tmp_path / "session.db")
-    async with AgentRuntime(store, provider) as runtime:
-        service = AgentApplicationService(runtime, store, SQLiteProtocolRequestStore(store.path))
-        client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
-        await client.initialize()
-        thread = await client.create_thread(str(tmp_path), request_id="create-events")
-        seen: list[int] = []
+async def test_each_stored_event_is_handed_to_the_callback_once(product, model) -> None:
+    model.steps = ["完成"]
+    seen: list[int] = []
+    async with product.connected() as client:
+        thread = await client.create_thread(str(product.workspace), request_id="create")
         cli = ThinAgentCLI(
             client, console=ScriptedConsole([]), on_event=lambda event: seen.append(event.cursor)
         )
-        result = await cli.run_turn(thread.thread_id, "任务", request_id="turn-events")
-        replay = await client.replay_events(thread.thread_id, after_cursor=0, limit=256)
-        await client.close()
-    assert result.latest_turn is not None and result.latest_turn.status == "completed"
-    # follow在开始和终态各回放一次；回调仍按游标严格递增、每个事件一次。
-    assert seen == sorted(set(seen)) and seen == [event.cursor for event in replay.events]
+        result = await cli.run_turn(thread.thread_id, "任务", request_id="turn")
+        replay = await client.replay_events(thread.thread_id, limit=256)
+    assert result.latest_turn.status == "completed"
+    assert seen == [event.cursor for event in replay.events]
 
 
-async def test_thin_cli_waits_for_a_system_decision_before_asking_a_person(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """沙箱策略会在审批发布后随即自动批准；宽限期内不提示人工，超过仍未决定才提示。"""
-    from harnessix import agent_cli
-    from harnessix.protocol.contracts import PublicApprovalRequestContent, PublicItem
-
-    approval = PublicApprovalRequestContent(
-        approval_type="process",
-        approval_id=uuid4(),
-        call_id=uuid4(),
-        request_fingerprint="b" * 64,
-        policy_version="trusted-coding-action/v2",
-    )
-    client = SimpleNamespace(respond_approval=AsyncMock())
-    console = ScriptedConsole(["y"])
-    cli = ThinAgentCLI(client, console=console)  # type: ignore[arg-type]
-    item = PublicItem(item_id=uuid4(), status="started", content=approval)
-    cli._items[item.item_id] = item
-    thread = SimpleNamespace(
-        thread_id=uuid4(), latest_turn=SimpleNamespace(status="waiting_approval", turn_id=uuid4())
-    )
-    now = [100.0]
-    monkeypatch.setattr(agent_cli.time, "monotonic", lambda: now[0])
-
-    assert await cli._answer_pending(thread) is False  # type: ignore[arg-type]
-    now[0] += agent_cli.SYSTEM_DECISION_GRACE_SECONDS - 0.5
-    assert await cli._answer_pending(thread) is False  # type: ignore[arg-type]
-    assert console.output == [] and client.respond_approval.await_count == 0
-
-    now[0] += 1.0
-    assert await cli._answer_pending(thread) is True  # type: ignore[arg-type]
-    assert client.respond_approval.await_count == 1
-
-
-async def test_an_approval_answered_after_the_deadline_ends_the_turn_on_its_time_limit(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Beta Issue #39：审批跨过Turn时限后提交，服务端拒绝（approval_expired），这一轮停在等待审批，
-    事件没有终态，exec摘要只剩错误码。客户端续跑同一Turn，按时限失败收尾；修改前这里抛出approval_expired。"""
-    from datetime import timedelta
-
-    from harnessix.product_ui.turn_budget import PRODUCT_TURN_BUDGET
-    from tests.agent.helpers import RecordingTools, tool_step
-
-    store = SQLiteSessionStore(tmp_path / "session.db")
-    tools = RecordingTools(approval=True)
-    async with AgentRuntime(
-        store, ScriptedProvider([tool_step("test.read")]), ToolGateway(direct=tools)
-    ) as runtime:
-        service = AgentApplicationService(
-            runtime, store, SQLiteProtocolRequestStore(store.path), None
-        )
-        client = AgentClient(InProcessAgentTransport(AgentProtocolServer(service)))
-        await client.initialize()
-        thread = await client.create_thread(str(tmp_path), request_id="create-late")
-
-        class LateConsole(ScriptedConsole):
-            async def prompt(self, text: str) -> str:
-                turn = (await store.get_thread(thread.thread_id)).turns[-1]
-                monkeypatch.setattr(
-                    "harnessix.thread.approvals.utc_now",
-                    lambda: turn.created_at + timedelta(seconds=61),
-                )
-                return await super().prompt(text)
-
-        console = LateConsole(["y"])
-        result = await ThinAgentCLI(client, console=console).run_turn(
-            thread.thread_id,
-            "任务",
-            request_id="turn-late",
-            budget=PRODUCT_TURN_BUDGET.model_copy(update={"timeout_seconds": 60.0}),
-        )
-        assert result.latest_turn is not None
-        assert result.latest_turn.status == "failed"
-        assert result.latest_turn.error is not None
-        assert result.latest_turn.error.code == "time_budget_exceeded"
-        assert tools.calls == []
-        statuses = [line for line, _ in console.output if line.startswith("Turn状态")]
-        assert statuses[-1] == "Turn状态：failed"
-        await client.close()
+@pytest.mark.parametrize(("reply", "written"), [("y", True), ("", False)])
+async def test_a_person_decides_after_seeing_the_change(product, model, reply, written) -> None:
+    path = product.workspace / "a.txt"
+    model.steps = [call_tool("write_file", file_path=str(path), content="新的内容"), "知道了"]
+    console = ScriptedConsole([reply])
+    async with product.connected() as client:
+        thread = await client.create_thread(str(product.workspace), request_id="create")
+        cli = ThinAgentCLI(client, console=console)
+        result = await cli.run_turn(thread.thread_id, "写文件", request_id="turn")
+    assert result.latest_turn.status == "completed"
+    assert path.exists() is written
+    shown = "\n".join(text for text, _ in console.output)
+    assert shown.index("新的内容") < shown.index("批准该操作？[y/N]")
+    assert "write_file" in shown

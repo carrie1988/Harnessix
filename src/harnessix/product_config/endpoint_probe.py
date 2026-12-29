@@ -179,7 +179,7 @@ def probe_chat_endpoint(
         return results
     try:
         arguments = json.loads(calls[0]["function"]["arguments"])
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         results.append(EndpointProbe("tool_call", "failed", "工具参数不是合法JSON", seconds))
         return results
     items = arguments.get("items") if isinstance(arguments, dict) else None

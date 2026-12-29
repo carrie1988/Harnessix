@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
-from harnessix.file_lock import acquire_exclusive_file_lock
+from harnessix.domain.file_lock import acquire_exclusive_file_lock
 from harnessix.product_config.private_directory import make_private_directories
 from harnessix.product_ui.contracts import MAX_CLIENT_STATE_BYTES, ClientStateV1
 from harnessix.product_ui.errors import ProductUIError
@@ -359,7 +359,7 @@ def read_state_file(path: Path, workspace_fingerprint: str) -> ClientStateV1:
         raise ProductUIError("client_state_corrupt", "客户端状态文件缺失") from None
     except PermissionError:
         raise ProductUIError("client_state_permissions", "客户端状态文件权限或身份不安全") from None
-    except (OSError, UnicodeError, json.JSONDecodeError, ValidationError, ValueError):
+    except OSError, UnicodeError, json.JSONDecodeError, ValidationError, ValueError:
         raise ProductUIError("client_state_corrupt", "客户端状态文件损坏") from None
     finally:
         if descriptor is not None:

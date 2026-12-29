@@ -3,34 +3,24 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from uuid import UUID
 
 import pytest
 
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
-from harnessix.models.scripted import FakeProvider
-from harnessix.product_ui.app import ProductApp
 from harnessix.product_ui.controller import (
     ControllerPhase,
     CreateThreadIntent,
     ProductController,
     ReconnectIntent,
     SelectThreadIntent,
-    StartRequest,
 )
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.interaction_screens import HelpScreen
-from harnessix.product_ui.session import ConnectionPhase, RecoverableAgentSession
-from harnessix.product_ui.state_store import ClientStateStore
-from harnessix.protocol.requests import SQLiteProtocolRequestStore
+from harnessix.product_ui.session import ConnectionPhase
 from harnessix.sdk import InProcessAgentTransport
-from harnessix.session.sqlite import SQLiteSessionStore
 from tests.helpers import wait_until
 
 
@@ -40,7 +30,7 @@ class _Faults:
 
     unreadable_thread: UUID | None = None
     failed_starts: int = 0
-    starts: list[int] = field(default_factory=list)
+    starts: int = 0
 
 
 class _FaultyTransport:
@@ -73,42 +63,32 @@ class _FaultyTransport:
         await self._inner.close()
 
 
-@asynccontextmanager
-async def _product(
-    tmp_path: Path, faults: _Faults
-) -> AsyncIterator[tuple[Path, Callable[[], ProductController]]]:
-    workspace = tmp_path / "workspace"
-    workspace.mkdir(exist_ok=True)
-    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
-    requests = SQLiteProtocolRequestStore(sessions.path)
-    async with AgentRuntime(sessions, FakeProvider("完成")) as runtime:
-
-        def transport() -> _FaultyTransport:
-            faults.starts.append(len(faults.starts) + 1)
-            if len(faults.starts) <= faults.failed_starts:
-                raise OSError("Agent Server 启动失败（注入）")
-            service = AgentApplicationService(
-                runtime, sessions, requests, workspace=workspace.resolve()
-            )
-            return _FaultyTransport(InProcessAgentTransport(AgentProtocolServer(service)), faults)
-
-        with ClientStateStore(
-            tmp_path / "client", workspace_identity=str(workspace.resolve())
-        ) as store:
-
-            def controller() -> ProductController:
-                return ProductController(RecoverableAgentSession(store, transport))
-
-            yield workspace, controller
+@pytest.fixture
+def faults() -> _Faults:
+    """注入的故障，由各用例填写。"""
+    return _Faults()
 
 
-async def test_a_session_that_cannot_be_opened_leaves_the_ui_usable(tmp_path: Path) -> None:
+@pytest.fixture
+def unstable(product, faults: _Faults) -> Callable[[], AbstractContextManager[ProductController]]:
+    """打开控制器的函数，它的连接会按 `faults` 出错。"""
+
+    def connect() -> _FaultyTransport:
+        faults.starts += 1
+        if faults.starts <= faults.failed_starts:
+            raise OSError("Agent Server 启动失败（注入）")
+        return _FaultyTransport(product.transport(), faults)
+
+    return lambda: product.controller(connect)
+
+
+async def test_a_session_that_cannot_be_opened_leaves_the_ui_usable(
+    product, unstable, faults
+) -> None:
     """B1：打开会话时服务端拒绝了历史（非连接类错误），此前连接停在HYDRATING，之后每个操作都报
     connection_not_ready，状态又不是“连接中断”，Ctrl+R也不出现，只能退出。"""
-    faults = _Faults()
-    async with _product(tmp_path, faults) as (workspace, make):
-        controller = make()
-        await controller.start(StartRequest(workspace=str(workspace)))
+    with unstable() as controller:
+        await controller.start(product.request())
         await controller.dispatch(CreateThreadIntent())
         first = controller.state.selected_thread_id
         await controller.dispatch(CreateThreadIntent())
@@ -131,22 +111,22 @@ async def test_a_session_that_cannot_be_opened_leaves_the_ui_usable(tmp_path: Pa
         assert report.clean
 
 
-async def test_reconnect_after_a_failed_start_opens_the_saved_session(tmp_path: Path) -> None:
+async def test_reconnect_after_a_failed_start_opens_the_saved_session(
+    product, unstable, faults
+) -> None:
     """B2：启动时连接失败，界面提示“连接中断，按 Ctrl+R 重新连接”，
     此前按下后必然报controller_not_ready。"""
-    faults = _Faults()
-    async with _product(tmp_path, faults) as (workspace, make):
-        first = make()
-        await first.start(StartRequest(workspace=str(workspace)))
+    with unstable() as first:
+        await first.start(product.request())
         await first.dispatch(CreateThreadIntent())
         saved = first.state.selected_thread_id
         assert saved is not None
         await first.close(deadline_seconds=5)
 
-        faults.failed_starts = len(faults.starts) + 1
-        controller = make()
+    faults.failed_starts = faults.starts + 1
+    with unstable() as controller:
         with pytest.raises(ProductUIError) as failed:
-            await controller.start(StartRequest(workspace=str(workspace)))
+            await controller.start(product.request())
         assert failed.value.code == "connection_start_failed"
         assert controller.state.phase is ControllerPhase.BROKEN
 
@@ -162,13 +142,12 @@ async def test_reconnect_after_a_failed_start_opens_the_saved_session(tmp_path: 
 
 
 async def test_only_reconnect_is_accepted_before_the_first_successful_start(
-    tmp_path: Path,
+    product, unstable, faults
 ) -> None:
-    faults = _Faults(failed_starts=2)
-    async with _product(tmp_path, faults) as (workspace, make):
-        controller = make()
+    faults.failed_starts = 2
+    with unstable() as controller:
         with pytest.raises(ProductUIError):
-            await controller.start(StartRequest(workspace=str(workspace)))
+            await controller.start(product.request())
         with pytest.raises(ProductUIError) as refused:
             await controller.dispatch(CreateThreadIntent())
         assert refused.value.code == "controller_not_ready"
@@ -182,11 +161,12 @@ async def test_only_reconnect_is_accepted_before_the_first_successful_start(
         await controller.close(deadline_seconds=5)
 
 
-async def test_ctrl_r_in_the_real_app_recovers_from_a_failed_start(tmp_path: Path) -> None:
-    faults = _Faults(failed_starts=1)
-    async with _product(tmp_path, faults) as (workspace, make):
-        controller = make()
-        app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+async def test_ctrl_r_in_the_real_app_recovers_from_a_failed_start(
+    product, unstable, faults
+) -> None:
+    faults.failed_starts = 1
+    with unstable() as controller:
+        app = product.app(controller)
         async with app.run_test(size=(100, 30)) as pilot:
             await wait_until(lambda: controller.state.phase is ControllerPhase.BROKEN)
             await pilot.press("ctrl+r")
@@ -194,12 +174,10 @@ async def test_ctrl_r_in_the_real_app_recovers_from_a_failed_start(tmp_path: Pat
             assert app._main_view.error_code is None
 
 
-async def test_f1_explains_the_error_on_screen_not_an_old_one(tmp_path: Path) -> None:
+async def test_f1_explains_the_error_on_screen_not_an_old_one(product, unstable, faults) -> None:
     """B3：F1一直显示第一次操作出错时的帮助，即使那条错误早已不在屏幕上、之后一切正常。"""
-    faults = _Faults()
-    async with _product(tmp_path, faults) as (workspace, make):
-        controller = make()
-        app = ProductApp(controller, StartRequest(workspace=str(workspace)))
+    with unstable() as controller:
+        app = product.app(controller)
         async with app.run_test(size=(100, 30)) as pilot:
             await wait_until(lambda: controller.state.phase is ControllerPhase.READY)
             await app._dispatch(CreateThreadIntent())

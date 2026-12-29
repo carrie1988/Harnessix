@@ -19,9 +19,6 @@ from scripts.installed_product_acceptance import (
     state_snapshot,
 )
 
-# Windows原生验证步骤的时限：用户2026-11-11批准由3（备份与恢复为5）分钟放宽到10分钟。
-WINDOWS_NATIVE_STEP_MINUTES = 10
-
 
 def test_installed_environment_refuses_source_import_and_nonisolated_process(
     tmp_path: Path,
@@ -83,13 +80,13 @@ def test_state_snapshot_detects_missing_and_changed_bytes_without_exporting_body
 ) -> None:
     case = tmp_path / "case"
     case.mkdir()
-    key = case / "key-fixture"
-    key.write_bytes(b"synthetic-state-key-body")
+    saved = case / "saved-fixture"
+    saved.write_bytes(b"synthetic-state-body")
     before = state_snapshot(case)
-    assert b"synthetic-state-key-body" not in repr(before).encode()
-    key.write_bytes(b"changed-fixture")
+    assert b"synthetic-state-body" not in repr(before).encode()
+    saved.write_bytes(b"changed-fixture")
     assert state_snapshot(case) != before
-    key.unlink()
+    saved.unlink()
     assert state_snapshot(case) != before
 
 
@@ -116,7 +113,7 @@ def test_installed_acceptance_workflow_uploads_no_private_state() -> None:
     assert {step["id"] for step in uploads} == {"installed-evidence"}
     installed = next(step for step in uploads if step["id"] == "installed-evidence")
     paths = installed["with"]["path"].splitlines()
-    assert len(paths) == 7
+    assert len(paths) == 8
     assert all(line.endswith((".json", ".txt", ".log")) for line in paths)
     assert not any("/case" in line or "*" in line for line in paths)
 
@@ -276,38 +273,19 @@ def test_frozen_diagnostic_is_data_but_active_source_formatting_and_secret_scan_
     assert {finding["rule"] for finding in scan_paths([diagnostic])} == {"bearer_literal"}
 
 
-def test_windows_state_focus_preserves_all_files_and_the_approved_step_deadlines() -> None:
+def test_windows_runs_the_whole_suite_and_reports_hangs() -> None:
     import yaml
 
     path = Path(__file__).parents[2] / ".github/workflows/ci.yml"
     steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["windows-trusted-execution"][
         "steps"
     ]
-    groups = {
-        "验证原生完整业务状态备份与观察者边界": [
-            "tests/product_state/test_product_state_backup.py",
-            "tests/product_state/test_state_fixture_readiness.py",
-        ],
-        "验证原生完整业务状态恢复与元数据边界": [
-            "tests/product_state/test_product_state_restore.py",
-            "tests/product_state/test_windows_metadata_contracts.py",
-        ],
-    }
-    selected = [step for step in steps if step.get("name") in groups]
-    assert len(selected) == 2
-    for step in selected:
-        # 原文件各执行一次；诊断与断言不因编排分组而被删除。期限为用户2026-11-11批准的10分钟。
-        assert step["timeout-minutes"] == WINDOWS_NATIVE_STEP_MINUTES
-        assert step["run"].split() == [
-            "uv",
-            "run",
-            "pytest",
-            *groups[step["name"]],
-            "-vv",
-            "-o",
-            "faulthandler_timeout=60",
-        ]
-    assert {step["name"] for step in selected} == set(groups)
+    suite = next(step for step in steps if step.get("run", "").startswith("uv run pytest"))
+    # 不挑选文件，也不忽略失败：Windows 上能运行的用例全部运行。
+    assert "tests/" not in suite["run"].replace("--ignore=tests/governance", "")
+    assert "continue-on-error" not in suite
+    assert "faulthandler_timeout=120" in suite["run"]
+    assert suite["timeout-minutes"] == 30
 
 
 def test_current_installation_examples_match_package_version_and_locked_inputs() -> None:
@@ -326,40 +304,3 @@ def test_current_installation_examples_match_package_version_and_locked_inputs()
     assert "--require-hashes --no-deps" in current
     assert "--no-emit-project" in current
     assert "pip install 'harnessix[tui,openai]'" not in current
-
-
-def test_native_file_transaction_focus_keeps_its_selectors_and_deadline() -> None:
-    import yaml
-
-    path = Path(__file__).parents[2] / ".github/workflows/ci.yml"
-    steps = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["windows-trusted-execution"][
-        "steps"
-    ]
-    step = next(item for item in steps if item.get("name") == "验证原生NTFS文件事务与审批编码写链")
-    assert step["timeout-minutes"] == WINDOWS_NATIVE_STEP_MINUTES
-    # 诊断独立于原精确选择器合同，不允许借观测参数增加重试或放宽期限。
-    assert step["env"] == {"PYTEST_ADDOPTS": "-vv -o faulthandler_timeout=60 --durations=10"}
-    assert step["run"].split() == [
-        "uv",
-        "run",
-        "pytest",
-        "tests/delivery/test_windows_filesystem.py",
-        "tests/delivery/test_windows_io_contracts.py",
-        "tests/delivery/test_trusted_action_patch.py",
-        "tests/product_actions/test_product_patch_rollback.py",
-        "tests/product_runtime/test_product_rollback_sdk.py",
-        "tests/product_runtime/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch",
-    ]
-
-
-def test_windows_git_focus_keeps_turnover_negative_control_and_the_approved_deadline() -> None:
-    import yaml
-
-    path = Path(__file__).parents[2] / ".github/workflows/ci.yml"
-    job = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]["windows-trusted-execution"]
-    step = next(item for item in job["steps"] if item.get("name") == "验证原生Git读取与取消回收")
-    assert step["timeout-minutes"] == WINDOWS_NATIVE_STEP_MINUTES
-    assert "tests/processes/test_receipt_snapshot_transition.py" in step["run"]
-    assert "tests/processes/test_windows_receipt_contracts.py" in step["run"]
-    assert "test_windows_product_sdk_git_diff_uses_private_redacted_owner" in step["run"]
-    assert "faulthandler_timeout=60" in step["run"]

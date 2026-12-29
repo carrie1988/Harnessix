@@ -31,53 +31,27 @@ CLASS_LINE_THRESHOLD = 100
 FUNCTION_LINE_THRESHOLD = 60
 # 一个函数或方法的决策复杂度上限：12，口径见 `_DecisionComplexity`。
 FUNCTION_DECISION_COMPLEXITY_THRESHOLD = 12
-# 必须写明失败与恢复语义的高风险入口。每组列出同一入口的新旧位置，按顺序取第一个仍存在的符号；
-# 一组里的符号全部不存在时报告器失败，防止改名绕过检查。
-HIGH_RISK_SYMBOL_GROUPS = (
-    ("harnessix.thread.reducer:apply_event",),
-    ("harnessix.thread.reducer:replay",),
-    (
-        "harnessix.thread.item_reducer:_start_item",
-        "harnessix.thread.reducer:_start_item",
-    ),
-    (
-        "harnessix.thread.turn_reducer:_change_state",
-        "harnessix.thread.reducer:_change_state",
-    ),
-    ("harnessix.agent.runtime:AgentRuntime",),
-    (
-        "harnessix.agent.runtime:AgentRuntime._accept",
-        "harnessix.agent.turn_admission:TurnAdmission.accept",
-    ),
-    (
-        "harnessix.agent.runtime:AgentRuntime._commit",
-        "harnessix.agent.kernel_services:KernelServices.commit",
-    ),
-    (
-        "harnessix.agent.runtime:AgentRuntime._drive",
-        "harnessix.agent.turn_drive:TurnDriver.drive",
-    ),
-    ("harnessix.agent.tool_execution:ToolCallExecutor.execute_calls",),
-    ("harnessix.agent.turn_finish:TurnFinisher.finish",),
-    (
-        "harnessix.agent.runtime:AgentRuntime._recover",
-        "harnessix.agent.turn_recovery:TurnRecovery.recover",
-    ),
-    (
-        "harnessix.agent.runtime:AgentRuntime._reply_approval",
-        "harnessix.agent.approval_replies:ApprovalReplies._reply_approval",
-    ),
-    (
-        "harnessix.agent.runtime:AgentRuntime._run_compaction",
-        "harnessix.agent.compaction_runner:CompactionCoordinator._run_compaction",
-    ),
-    ("harnessix.agent.model_sampling:ModelSampler._sample_events",),
-    ("harnessix.delivery.filesystem:WorkspaceTransactionRuntime.publish",),
-    ("harnessix.delivery.filesystem:WorkspaceTransactionRuntime.reconcile",),
-    ("harnessix.processes.supervisor:SupervisedProcess.refresh",),
-    ("harnessix.processes.supervisor:PosixProcessSupervisor.start",),
-    ("harnessix.trusted_actions.router:TrustedActionRouter.execute",),
-    ("harnessix.trusted_actions.router:TrustedActionRouter.plan",),
+# 必须写明失败与恢复语义的高风险入口：
+# 执行与审批、沙箱、任务的启动与停止、数据库、状态目录的独占与还原。
+# 符号不存在时报告器失败，防止改名绕过检查。
+HIGH_RISK_SYMBOLS = (
+    "harnessix.app_server.service:AgentApplicationService.cancel_turn",
+    "harnessix.app_server.service:AgentApplicationService.respond_approval",
+    "harnessix.coding.agent:CodingAgent.code",
+    "harnessix.sandbox.confinement:bubblewrap",
+    "harnessix.sandbox.confinement:seatbelt",
+    "harnessix.coding.machine:Machine.writable_path",
+    "harnessix.coding.supervision:ToolSupervision._ask",
+    "harnessix.coding.supervision:ToolSupervision._edit",
+    "harnessix.coding.supervision:ToolSupervision._execute",
+    "harnessix.host.engine:Engine.stop_turns",
+    "harnessix.host.engine:Engine.submit",
+    "harnessix.host.engine:running_engine",
+    "harnessix.host.postgres:EmbeddedPostgres.prepare",
+    "harnessix.host.records:SavedRecords.begin",
+    "harnessix.product_state.owner:product_state_owner",
+    "harnessix.product_state.restore:recover_restore",
+    "harnessix.product_state.restore:restore_state",
 )
 
 _FUNCTION_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
@@ -291,7 +265,7 @@ def _literal_all(module: ModuleSource) -> tuple[str, ...] | None:
             continue
         try:
             names = ast.literal_eval(value)
-        except (ValueError, TypeError, SyntaxError):
+        except ValueError, TypeError, SyntaxError:
             raise ValueError(f"{module.path} 的 __all__ 必须是静态字符串序列") from None
         if not isinstance(names, (list, tuple)) or not all(isinstance(name, str) for name in names):
             raise ValueError(f"{module.path} 的 __all__ 必须是静态字符串序列")
@@ -464,26 +438,20 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
         报告对象：指标定义、阈值、汇总、缺失说明的清单、超限文件与符号、依赖边与依赖环、公共导出快照。
 
     Raises:
-        ValueError: `HIGH_RISK_SYMBOL_GROUPS` 中某一组的符号全部不存在，或某个 `__all__`
+        ValueError: `HIGH_RISK_SYMBOLS` 中的符号不存在，或某个 `__all__`
             不是静态字符串序列时抛出。
     """
     modules = _load_modules(source_root)
     symbols = [record for module in modules.values() for record in _symbol_records(module)]
     exports, undocumented_exports, public_contract_types = _public_api(modules, symbols)
     symbols_by_id = {record["id"]: record for record in symbols}
-    high_risk_symbols = tuple(
-        next((symbol_id for symbol_id in group if symbol_id in symbols_by_id), "")
-        for group in HIGH_RISK_SYMBOL_GROUPS
-    )
     absent_high_risk = [
-        " | ".join(group)
-        for group, found in zip(HIGH_RISK_SYMBOL_GROUPS, high_risk_symbols, strict=True)
-        if not found
+        symbol_id for symbol_id in HIGH_RISK_SYMBOLS if symbol_id not in symbols_by_id
     ]
     if absent_high_risk:
         raise ValueError("高风险入口不存在或已改名: " + ", ".join(absent_high_risk))
     undocumented_high_risk = sorted(
-        symbol_id for symbol_id in high_risk_symbols if not symbols_by_id[symbol_id]["documented"]
+        symbol_id for symbol_id in HIGH_RISK_SYMBOLS if not symbols_by_id[symbol_id]["documented"]
     )
     module_rows = [
         {
@@ -540,7 +508,7 @@ def build_report(source_root: Path, *, revision: str | None = None) -> dict[str,
             "public_exports": sum(len(names) for names in exports.values()),
             "public_contract_types": len(public_contract_types),
             "undocumented_public_behavior": len(undocumented_exports),
-            "high_risk_callables": len(high_risk_symbols),
+            "high_risk_callables": len(HIGH_RISK_SYMBOLS),
             "undocumented_high_risk_callables": len(undocumented_high_risk),
             "package_dependency_edges": len(package_edges),
         },

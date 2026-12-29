@@ -23,7 +23,7 @@ def is_terminal(stream: TextIO) -> bool:
     """
     try:
         return stream.isatty()
-    except (AttributeError, ValueError):
+    except AttributeError, ValueError:
         return False
 
 

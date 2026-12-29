@@ -12,33 +12,21 @@ from pathlib import Path
 import pytest
 
 from harnessix import exec_cli
-from harnessix.product_state.state_owner.owner import product_state_owner
+from harnessix.product_state.owner import product_state_owner
 from harnessix.product_ui import cli as product_cli
 from harnessix.product_ui import data_cli
 from harnessix.product_ui.startup_failure import CLEANUP_COMMAND_LABEL
-from harnessix.session.migration_catalog import current_migration_checksums
 from tests.product_config.conftest import product_config, write_config
-
-# Session库文件头的本产品标识（ASCII“HXSK”）。
-_SESSION_APPLICATION_ID = 0x4858534B
 
 
 def old_state_directory(path: Path) -> Path:
-    """造一个跑过旧版本的状态目录：`runtime/sessions.db`只应用了前 28 个迁移，带状态锚。"""
+    """造一个跑过旧版本的状态目录：会话保存在 `runtime/sessions.db`，带状态锚。"""
     runtime = path / "runtime"
     runtime.mkdir(parents=True, mode=0o700)
     # 产品建状态目录时就收为仅本人可访问；不收紧时预检会另报“状态目录不可写”。
     path.chmod(0o700)
-    checksums = current_migration_checksums()
     with closing(sqlite3.connect(runtime / "sessions.db")) as database, database:
-        database.execute(f"PRAGMA application_id = {_SESSION_APPLICATION_ID}")
-        database.execute(
-            "CREATE TABLE agent_migrations (version INTEGER PRIMARY KEY, checksum TEXT NOT NULL)"
-        )
-        database.executemany(
-            "INSERT INTO agent_migrations VALUES (?, ?)",
-            [(version, checksums[version]) for version in range(1, 29)],
-        )
+        database.execute("CREATE TABLE agent_migrations (version INTEGER, checksum TEXT)")
     with product_state_owner(runtime):
         pass
     return path

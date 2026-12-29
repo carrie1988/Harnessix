@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Final
 
 from harnessix.product_config.product_contracts import ProductPreflightReport
-from harnessix.product_runtime.preflight.actions import NATIVE_SANDBOX_CHECK_ID
+from harnessix.product_runtime.preflight import NATIVE_SANDBOX_CHECK_ID
 
 # 预检修复标识到可照做的中文说明，按配置、运行环境、Action配置、本机沙箱分组；没有登记的标识
 # 只显示标识本身。
@@ -50,8 +50,8 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
         "或者用 --state-directory 指定一个还不存在的新目录，Harnessix 会自动创建"
     ),
     "export_and_delete_old_state": (
-        "这些数据由较早的 Harnessix 版本写入，当前版本不能读取，也不能导出，原数据没有被改动。"
-        "需要保留时，先用写入它们的旧版本运行 harnessix data export 导出；"
+        "这些数据由其他版本的 Harnessix 写入，当前版本不能读取，也不能导出，原数据没有被改动。"
+        "需要保留时，先用写入它们的版本运行 harnessix data export 导出；"
         "然后运行 harnessix data delete 清理这个工作区的数据，"
         "或者用 --state-directory 改用另一个状态目录"
     ),
@@ -63,19 +63,10 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     "fix_action_config": "检查 --action-config 指定的文件能否读取、格式是否正确",
     "inspect_action_capabilities": "先修复上面失败的配置检查，再重新运行 harnessix code doctor",
     "inspect_action_capability": "运行 harnessix code doctor --json 查看该能力的原因码",
-    "enable_action_capability": "该能力在Action配置里被关闭；需要时在配置中开启",
     "install_supported_container_engine": "安装受支持的容器引擎（Docker）",
     "start_container_engine": "启动容器引擎（Docker）后重新运行",
     "install_pinned_container_image": "拉取Action配置里固定版本的容器镜像",
-    "fix_action_profile_limits": "本机无法执行Profile声明的资源限制；调低或删除这些限制",
-    "repair_process_owner": (
-        "本机无法启动受管子进程；确认在普通用户终端里运行，且Python可创建子进程"
-    ),
-    "fix_action_secret_target": "Action配置里的密钥注入目标无效；按文档修正",
-    "update_action_secret_version": "密钥版本已变化；更新Action配置里的密钥版本",
-    "inspect_action_profile": "Profile自检失败；运行 harnessix code doctor --json 查看原因码",
     # 本机沙箱（ADR 0111、ADR 0113）
-    "specify_workspace": "在命令后指定工作区目录，沙箱需要它确定可写范围",
     "run_outside_sandboxed_parent": (
         "Harnessix运行在另一个macOS沙箱里（例如其他工具提供的沙箱终端），macOS不允许嵌套；"
         "请在系统自带的“终端”里直接运行"
@@ -94,11 +85,6 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
         "在容器里运行时改到宿主机上运行"
     ),
     "inspect_bubblewrap": "bubblewrap无法运行测试命令；运行 bwrap --ro-bind / / /bin/true 查看报错",
-    "move_workspace_out_of_protected_paths": (
-        "工作区与受保护目录（如 ~/.ssh、~/.aws）重叠；把项目移到普通目录"
-    ),
-    "reduce_sandbox_write_roots": "沙箱规则过长；减少Profile的write_roots或工作区里的.env文件",
-    "fix_sandbox_paths": "Profile里的路径必须是存在的绝对路径",
 }
 
 # 沙箱检查通过时的结果码到后端的显示名；没有登记的结果码原样显示。

@@ -12,25 +12,19 @@ from typing import Any
 from evalkit.contracts import SESSION_REF, TrialStatus, Usage
 from evalkit.harbor import AgentResult
 
-# 服务方故障码，与产品harnessix.agent.provider_stop.SERVICE_FAILURE_CODES一致（由测试核对）。
-# 解析器在不安装产品的Harbor环境中运行，因此不直接导入产品模块。
+# 服务方故障码，取自产品harnessix.host.timeline对外给出的失败原因（由测试核对）；旧版本的运行
+# 结果里还有provider_provider_internal。解析器在不安装产品的Harbor环境中运行，因此不导入产品模块。
 SERVICE_FAILURE_CODES = frozenset(
     {"provider_provider_internal", "provider_rate_limit", "provider_transport"}
 )
 # 协议运行器导出的本Turn公开事件（逐步记录来源）。
 EVENTS_ARTIFACT = "harnessix_events"
 EVENTS_FILE = "harnessix-events.jsonl"
-# 协议运行器打包的试次状态（会话库与独立密钥），逐步记录从中只读取压缩记录与摘要。
-STATE_ARTIFACT = "harnessix_state"
-STATE_FILE = "harnessix-state.tar.gz"
-# 与evalkit智能体制品上限一致；超限的状态包不登记，导入不因此失败，只缺压缩步骤。
-STATE_ARTIFACT_MAX_BYTES = 32 * 1024 * 1024
 _REFS = (
     "thread_id",
     "turn_id",
     "protocol_reason",
     "runner_error",
-    "transient_read_errors",
     "turn_status",
     "native_failure_category",
     "native_failure_code",
@@ -117,21 +111,12 @@ class HarnessixResultParser:
         )
         files = {
             name: trial_dir / "agent" / filename
-            for name, filename in (
-                ("patch", "patch.diff"),
-                (EVENTS_ARTIFACT, EVENTS_FILE),
-                (STATE_ARTIFACT, STATE_FILE),
-            )
+            for name, filename in (("patch", "patch.diff"), (EVENTS_ARTIFACT, EVENTS_FILE))
         }
         return AgentResult(
             status=status,
             reason=reason,
             usage=usage,
-            artifact_files={
-                name: path
-                for name, path in files.items()
-                if path.is_file()
-                and (name != STATE_ARTIFACT or path.stat().st_size <= STATE_ARTIFACT_MAX_BYTES)
-            },
+            artifact_files={name: path for name, path in files.items() if path.is_file()},
             system_refs=_system_refs(native),
         )

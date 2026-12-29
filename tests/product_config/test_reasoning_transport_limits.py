@@ -1,10 +1,9 @@
-"""服务端默认思考的云端模型由向导写入思考型传输限额（0.10.0b8）；运行时按配置字面使用等待时间。"""
+"""服务端默认思考的云端模型由向导写入思考型传输限额（0.10.0b8）。"""
 
 from __future__ import annotations
 
 from harnessix.product_config.product_contracts import ConfigurationDraft
 from harnessix.product_config.wizard import build_product_config, reasons_by_default
-from harnessix.product_runtime.provider_bundle import default_provider_factory
 
 BAILIAN = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 
@@ -40,19 +39,3 @@ def test_other_cloud_models_keep_the_default_limits() -> None:
         assert profile.io_timeout_seconds == 30
         assert profile.timeout_seconds == 120
         assert profile.max_output_tokens == 4096
-
-
-def test_configured_timeouts_take_effect_literally() -> None:
-    # 负责人2026-11-30决定：配置按字面生效。此前旧向导写下的30秒/120秒在默认思考的模型上被运行时
-    # 静默放宽成180秒/900秒，用户显式写30秒/120秒也会被改掉。
-    provider, profile = _profile(BAILIAN, "qwen3.8-flash")
-    for io_timeout, timeout in ((30.0, 120.0), (60.0, 120.0), (180.0, 900.0)):
-        chosen = profile.model_copy(
-            update={"io_timeout_seconds": io_timeout, "timeout_seconds": timeout}
-        )
-        built = default_provider_factory(provider, chosen, "sk-test-key")
-        assert (built.config.io_timeout_seconds, built.config.timeout_seconds) == (
-            io_timeout,
-            timeout,
-        )
-        assert built.config.max_output_tokens == chosen.max_output_tokens

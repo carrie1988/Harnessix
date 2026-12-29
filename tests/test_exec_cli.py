@@ -17,7 +17,7 @@ from harnessix.exec_cli import (
     approval_policy,
     exec_main,
 )
-from harnessix.product_state.state_owner.owner import product_state_owner
+from harnessix.product_state.owner import product_state_owner
 from harnessix.product_ui.verification import verification_summary as _verification
 from harnessix.protocol.contracts import PublicApprovalRequestContent, PublicItem
 from tests.product_config.conftest import product_config, write_config
@@ -47,17 +47,16 @@ def _request(approval_type: str) -> PublicApprovalRequestContent:
 @pytest.mark.parametrize(
     ("mode", "approval_type", "tool", "expected"),
     [
-        ("manual", "patch_batch", "apply_patch_batch", None),
-        ("manual", "process", "exec_command.workspace", None),
-        ("auto-edit", "patch_batch", "apply_patch_batch", "approved"),
-        ("auto-edit", "process", "exec_command.workspace", None),
-        ("auto", "process", "exec_command.workspace", "approved"),
-        ("auto", "process", "run_profile.public-tests", "approved"),
+        ("manual", "patch_batch", "edit_file", None),
+        ("auto-edit", "patch_batch", "edit_file", "approved"),
+        ("auto", "patch_batch", "delete", "approved"),
+        ("auto-edit", "process", "run_on_host", None),
+        ("auto", "process", "run_on_host", None),
         ("auto", "process", None, None),
-        ("auto", "tool", "git_commit", None),
+        ("auto", "tool", "fetch_url", None),
     ],
 )
-def test_approval_modes_only_auto_approve_edits_and_sandboxed_processes(
+def test_commands_outside_the_sandbox_are_never_approved_automatically(
     mode, approval_type, tool, expected
 ):
     assert approval_policy(mode)(_request(approval_type), tool) == expected
@@ -133,18 +132,18 @@ def test_summary_lists_sandbox_commands_with_their_results_in_call_order():
             {
                 **call,
                 "call_id": first,
-                "tool": "exec_command.testbed",
+                "tool": "execute",
                 "effect_class": "non_idempotent_write",
-                "arguments": {"profile": "testbed", "cmd": "python -m pytest tests/a.py"},
+                "arguments": {"command": "python -m pytest tests/a.py"},
             }
         ),
         _item(
             {
                 **call,
                 "call_id": second,
-                "tool": "exec_command.testbed",
+                "tool": "execute",
                 "effect_class": "non_idempotent_write",
-                "arguments": {"profile": "testbed", "cmd": "python repro.py"},
+                "arguments": {"command": "python repro.py"},
             }
         ),
         _item(
@@ -159,13 +158,13 @@ def test_summary_lists_sandbox_commands_with_their_results_in_call_order():
 
     assert _commands(items) == [
         {
-            "tool": "exec_command.testbed",
+            "tool": "execute",
             "cmd": "python -m pytest tests/a.py",
             "outcome": "failed",
             "returncode": 1,
         },
         {
-            "tool": "exec_command.testbed",
+            "tool": "execute",
             "cmd": "python repro.py",
             "outcome": None,
             "returncode": None,
@@ -182,9 +181,9 @@ def test_summary_lists_commands_outside_the_sandbox_too():
             {
                 **call,
                 "call_id": host,
-                "tool": "host_command.host",
+                "tool": "run_on_host",
                 "effect_class": "non_idempotent_write",
-                "arguments": {"profile": "host", "cmd": "pytest -q"},
+                "arguments": {"command": "pytest -q"},
             }
         ),
         _item(
@@ -207,7 +206,7 @@ def test_summary_lists_commands_outside_the_sandbox_too():
     ]
 
     assert _commands(items) == [
-        {"tool": "host_command.host", "cmd": "pytest -q", "outcome": "succeeded", "returncode": 0}
+        {"tool": "run_on_host", "cmd": "pytest -q", "outcome": "succeeded", "returncode": 0}
     ]
 
 
@@ -255,10 +254,10 @@ def _result(call_id, outcome):
 
 def test_verification_counts_only_checks_after_the_last_successful_edit():
     patch, check, later_patch, failed_patch = uuid4(), uuid4(), uuid4(), uuid4()
-    run = ("exec_command.testbed", {"profile": "testbed", "cmd": "pytest -q"})
+    run = ("execute", {"command": "pytest -q"})
     assert _status(_verification([])) == {"status": "no_changes"}
     tested = [
-        _call(patch, "apply_patch_batch"),
+        _call(patch, "edit_file"),
         _result(patch, "succeeded"),
         _call(check, *run),
         _result(check, "succeeded"),
@@ -269,19 +268,19 @@ def test_verification_counts_only_checks_after_the_last_successful_edit():
     }
     edited_again = [
         *tested,
-        _call(later_patch, "apply_patch_batch"),
+        _call(later_patch, "edit_file"),
         _result(later_patch, "succeeded"),
     ]
     assert _status(_verification(edited_again)) == {"status": "unverified"}
     # 失败的补丁不算改动；失败的检查如实报告。
     rejected = [
         *edited_again[:4],
-        _call(failed_patch, "apply_patch_batch"),
+        _call(failed_patch, "edit_file"),
         _result(failed_patch, "failed"),
     ]
     assert _verification(rejected)["status"] == "passed_after_last_edit"
     failing = [
-        _call(patch, "apply_patch_batch"),
+        _call(patch, "edit_file"),
         _result(patch, "succeeded"),
         _call(check, *run),
         _result(check, "failed"),
@@ -301,16 +300,16 @@ def test_the_approval_prompt_shows_the_exact_command_and_reason():
     command = 'Write-Output "APPROVAL-FIXTURE-B38"\n' + "x" * 300
     call = _call(
         request.call_id,
-        "host_command.host-shell",
-        {"cmd": command, "reason": "按任务要求运行一次", "timeout_seconds": 30},
+        "run_on_host",
+        {"command": command, "reason": "按任务要求运行一次", "timeout": 30},
     )
     text = approval_prompt(_items(_call(uuid4(), "read_file", {"path": "a"}), call), request)
     assert text.splitlines() == [
-        "需要你批准：host_command.host-shell",
+        "需要你批准：run_on_host",
         '  命令：Write-Output "APPROVAL-FIXTURE-B38"',
         "    " + "x" * 300,
         "  理由：按任务要求运行一次",
-        '  参数：{"timeout_seconds": 30}',
+        '  参数：{"timeout": 30}',
         "批准该操作？[y/N] ",
     ]
 
@@ -321,8 +320,8 @@ def test_the_approval_prompt_cannot_hide_the_command_behind_control_characters()
     request = _request("process")
     call = _call(
         request.call_id,
-        "host_command.host-shell",
-        {"cmd": "rm -rf x\r\x1b[2Kls\u202e", "reason": "r"},
+        "run_on_host",
+        {"command": "rm -rf x\r\x1b[2Kls\u202e", "reason": "r"},
     )
     assert "  命令：rm -rf x\\u000d\\u001b[2Kls\\u202e" in approval_prompt(_items(call), request)
 
@@ -331,11 +330,9 @@ def test_the_approval_prompt_lists_the_files_of_an_edit_without_their_contents()
     from harnessix.agent_cli import approval_prompt
 
     request = _request("patch_batch")
-    files = [{"path": "src/a.py", "content": "secret body"}, {"path": "b.md", "content": "x"}]
-    text = approval_prompt(
-        _items(_call(request.call_id, "apply_patch_batch", {"files": files})), request
-    )
-    assert "  文件：src/a.py、b.md" in text and "secret body" not in text
+    arguments = {"file_path": "src/a.py", "old_string": "旧的内容", "new_string": "新的内容"}
+    text = approval_prompt(_items(_call(request.call_id, "edit_file", arguments)), request)
+    assert "  文件：src/a.py" in text
     assert approval_prompt({}, request).endswith("批准该操作？[y/N] ")
 
 
@@ -348,47 +345,6 @@ def test_prompts_go_to_stderr_even_when_quiet(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == "需要你批准：x\n批准该操作？[y/N] "
     assert asked == [()]
-
-
-def test_a_check_whose_last_native_program_failed_is_not_a_pass():
-    """Beta Issue #27：测试失败后又打印了一行，整条命令退出0，此前标成“修改后检查通过”。"""
-    from harnessix.product_config.native_shells import NATIVE_EXIT_NOTE
-
-    patch, check = uuid4(), uuid4()
-    stderr = f"2 failed, 17 passed\n{NATIVE_EXIT_NOTE}1\n"
-    preview = {"stdout": {"text": "TESTEXIT=1\n"}, "stderr": {"text": stderr}}
-    items = [
-        _call(patch, "apply_patch_batch"),
-        _result(patch, "succeeded"),
-        _call(check, "host_command.host-shell", {"cmd": "npm test; Write-Host done"}),
-        _item(
-            {
-                "kind": "tool_result",
-                "call_id": check,
-                "outcome": "succeeded",
-                "output": {"returncode": 0, "diagnostic_preview": preview},
-            }
-        ),
-    ]
-    assert _status(_verification(items)) == {
-        "status": "failed_after_last_edit",
-        "last_check": "npm test; Write-Host done",
-        "failed_check": "npm test; Write-Host done",
-        "last_native_returncode": 1,
-    }
-    # Beta Issue #36：之后一条成功的清理命令不覆盖这次失败，退出码仍来自失败的检查。
-    cleanup = uuid4()
-    cleaned = [
-        *items,
-        _call(cleanup, "host_command.host-shell", {"cmd": "Remove-Item tmp.txt"}),
-        _result(cleanup, "succeeded"),
-    ]
-    assert _status(_verification(cleaned)) == {
-        "status": "failed_after_last_edit",
-        "last_check": "Remove-Item tmp.txt",
-        "failed_check": "npm test; Write-Host done",
-        "last_native_returncode": 1,
-    }
 
 
 class _Stream(io.StringIO):
@@ -435,9 +391,9 @@ def test_the_summary_file_keeps_utf8_text(tmp_path, monkeypatch):
 def test_a_server_that_cannot_start_names_its_reason_in_the_summary(tmp_path, monkeypatch, capsys):
     """App Server启动即退出时，摘要写出它在stderr报告的原因；此前只有`server_closed`，看不出原因。
 
-    这里用真实的App Server子进程：状态目录正被本进程占着，服务端取不到锁就退出。`runtime`目录
-    还不存在，所以`exec`启动前的占用检查（`state_in_use`）放行，失败发生在服务端里。
+    这里用真实的App Server子进程：启动前的检查通过之后，状态目录才被别的进程占用。
     """
+    monkeypatch.setattr("harnessix.exec_cli.state_in_use", lambda *_: False)
     monkeypatch.setenv("PRIMARY_API_KEY", "busy-state-primary")
     monkeypatch.setenv("BACKUP_API_KEY", "busy-state-backup")
     monkeypatch.delenv("HARNESSIX_PRODUCT_STATE_DIRECTORY", raising=False)

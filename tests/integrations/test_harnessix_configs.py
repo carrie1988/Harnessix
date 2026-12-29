@@ -11,7 +11,6 @@ import pytest
 
 from harnessix.product_config.action_contracts import ProductActionConfigV1
 from harnessix.product_config.contracts import ProductConfigV2
-from harnessix.product_runtime.agent_context import build_product_agent_context
 from integrations.harbor import harnessix_configs
 from integrations.harbor.harnessix_configs import (
     CONTEXT_WINDOW_TOKENS,
@@ -55,10 +54,11 @@ def test_eval_overrides_are_the_documented_eval_product_differences():
     assert EVAL_ALLOWED_OVERRIDES == {"completion_guard"}
 
 
-def test_the_harbor_arm_compacts_at_the_product_default_point(tmp_path: Path) -> None:
+def test_the_harbor_arm_compacts_at_the_product_default_point() -> None:
     """评测测到的就是产品默认的压缩点（ADR 0132）：不再为累计Token预算提前到窗口三分之一。
 
     Multilingual正式评测中三分之一档实际在约5.3万Token（窗口的20%）触发，48次压缩约占全场12%的时间。
+    默认压缩点怎样生效由tests/product_runtime/test_server.py核对。
     """
     serialized = product_config(18001)
     assert "compaction" not in json.loads(serialized)
@@ -66,21 +66,6 @@ def test_the_harbor_arm_compacts_at_the_product_default_point(tmp_path: Path) ->
     assert config.compaction == "half_window"
     profile = config.profiles[0]
     assert profile.context_window_tokens == 262_144 and profile.max_output_tokens == 16_384
-    evaluated = build_product_agent_context(
-        tmp_path,
-        max_output_tokens=profile.max_output_tokens,
-        context_window_tokens=profile.context_window_tokens,
-        context_compaction=config.compaction,
-    )
-    product_default = build_product_agent_context(
-        tmp_path,
-        max_output_tokens=profile.max_output_tokens,
-        context_window_tokens=profile.context_window_tokens,
-    )
-    assert evaluated.compaction == product_default.compaction
-    assert evaluated.compaction_window == product_default.compaction_window
-    assert evaluated.compaction.trigger_history_tokens == 393_216
-    assert evaluated.compaction.policy.target_history_tokens == 196_608
 
 
 def test_eval_overrides_reject_fields_outside_the_whitelist():

@@ -116,7 +116,7 @@ class ClientStateStore:
         # 1. 工作区身份指纹。
         try:
             fingerprint = workspace_identity_fingerprint(workspace_identity)
-        except (TypeError, UnicodeError, ValueError):
+        except TypeError, UnicodeError, ValueError:
             raise ProductUIError("client_state_workspace_invalid", "Workspace身份无效") from None
         self._root = Path(state_directory).absolute()
         self._state_path = self._root / "client-state.json"
@@ -196,7 +196,7 @@ class ClientStateStore:
                 updated = operation(current)
             except ProductUIError:
                 raise
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 raise ProductUIError("client_state_invalid", "客户端状态变更不符合合同") from None
             if updated != current:
                 write_state_file(self._root, self._state_path, updated)

@@ -307,7 +307,7 @@ class HarnessixAgent(BaseInstalledAgent):
             await self.exec_as_agent(
                 environment, command=f"rm -f -- {shlex.quote(temporary_input)}", timeout_sec=5
             )
-            await self._export_evidence(environment, base, trial_id)
+            await self._export_patch(environment, base)
 
     async def _head(self, environment: BaseEnvironment) -> str | None:
         """记录运行前的工作区快照（树对象）；工作区不是Git仓库时不导出补丁。"""
@@ -319,25 +319,14 @@ class HarnessixAgent(BaseInstalledAgent):
             return None
         return parse_object_id(getattr(result, "stdout", None))
 
-    async def _export_evidence(
-        self, environment: BaseEnvironment, base: str | None, trial_id: UUID
-    ) -> None:
-        """导出相对基线的完整补丁并归档本次产品状态；失败不改变结果。"""
-        if base is not None:
-            try:
-                await self.exec_as_agent(
-                    environment,
-                    command=patch_command(self.workspace, base, self.environment_logs_dir),
-                    timeout_sec=120,
-                )
-            except RuntimeError:
-                pass
-        logs = shlex.quote(str(self.environment_logs_dir))
-        state = shlex.quote(self.state_directory)
+    async def _export_patch(self, environment: BaseEnvironment, base: str | None) -> None:
+        """导出相对基线的完整补丁；失败不改变结果。"""
+        if base is None:
+            return
         try:
             await self.exec_as_agent(
                 environment,
-                command=f"tar -czf {logs}/harnessix-state.tar.gz -C {state} {trial_id}",
+                command=patch_command(self.workspace, base, self.environment_logs_dir),
                 timeout_sec=120,
             )
         except RuntimeError:
@@ -361,7 +350,7 @@ class HarnessixAgent(BaseInstalledAgent):
             "trial_id"
         ) != str(self.context_id):
             raise ValueError("Harbor协议摘要身份不匹配")
-        for field in ("input_tokens", "output_tokens", "transient_read_errors"):
+        for field in ("input_tokens", "output_tokens"):
             value = result.get(field)
             if value is not None and (type(value) is not int or value < 0):
                 raise ValueError("Harbor协议摘要计数无效")
@@ -380,7 +369,6 @@ class HarnessixAgent(BaseInstalledAgent):
                 "observed_model_steps": result.get("model_steps"),
                 "protocol_reason": result.get("reason"),
                 "runner_error": result.get("runner_error"),
-                "transient_read_errors": result.get("transient_read_errors"),
                 "cost_completeness": "unknown",
                 "usage_source": "agent_protocol_turn",
                 "usage_completeness": "unknown",
@@ -393,7 +381,6 @@ class HarnessixAgent(BaseInstalledAgent):
                 "approval_mode": result.get("approval_mode"),
                 "auto_approvals": result.get("auto_approvals"),
                 "patch_exported": (self.logs_dir / "patch.diff").is_file(),
-                "state_exported": (self.logs_dir / "harnessix-state.tar.gz").is_file(),
                 "events_exported": (self.logs_dir / _EVENTS).is_file(),
                 "external_boundary": self.external_boundary,
                 "workspace_modes_normalized": self.normalize_workspace_modes,

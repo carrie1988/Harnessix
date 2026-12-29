@@ -6,30 +6,17 @@ Textual的单行Input对粘贴只取`splitlines()[0]`，三个平台的终端都
 
 from __future__ import annotations
 
-from pathlib import Path
 from uuid import uuid4
 
 from textual import events
 from textual.app import App, ComposeResult
 from textual.widgets import Input
 
-from harnessix.agent.runtime import AgentRuntime
-from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
-from harnessix.models.scripted import ScriptedProvider
-from harnessix.product_ui.app import ProductApp
-from harnessix.product_ui.controller import ProductController, StartRequest
 from harnessix.product_ui.interaction_screens import SteerScreen
 from harnessix.product_ui.interactions import ActiveTurnControl, TurnBinding
 from harnessix.product_ui.paste_input import PasteAwareInput, clear_input
-from harnessix.product_ui.session import RecoverableAgentSession
-from harnessix.product_ui.state_store import ClientStateStore
-from harnessix.protocol.requests import SQLiteProtocolRequestStore
-from harnessix.sdk import InProcessAgentTransport
-from harnessix.session.sqlite import SQLiteSessionStore
-from harnessix.thread.models import TextContent
-from tests.agent.helpers import answer
 from tests.helpers import wait_until
+from tests.product_ui.driving import until_turn
 
 ISSUE = "HARNESSIX-FIRST-LINE\r\nHARNESSIX-SECOND-LINE\r\nHARNESSIX-THIRD-LINE"
 EXPECTED = "HARNESSIX-FIRST-LINE\nHARNESSIX-SECOND-LINE\nHARNESSIX-THIRD-LINE"
@@ -75,42 +62,23 @@ async def test_two_pastes_are_numbered_and_a_deleted_one_is_dropped() -> None:
         assert field.value == "" and field.full_value == ""
 
 
-async def test_the_task_box_sends_the_whole_paste_to_the_agent(tmp_path: Path) -> None:
+async def test_the_task_box_sends_the_whole_paste_to_the_agent(product, model) -> None:
     """真实的产品界面：粘贴三行后按Enter，Agent收到的用户消息是完整的三行。"""
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    sessions = SQLiteSessionStore(tmp_path / "sessions.db")
-    requests = SQLiteProtocolRequestStore(sessions.path)
-    provider = ScriptedProvider([answer("好的")])
-    async with AgentRuntime(sessions, provider) as runtime:
-
-        def transport() -> InProcessAgentTransport:
-            service = AgentApplicationService(
-                runtime, sessions, requests, workspace=workspace.resolve()
-            )
-            return InProcessAgentTransport(AgentProtocolServer(service))
-
-        with ClientStateStore(
-            tmp_path / "client", workspace_identity=str(workspace.resolve())
-        ) as store:
-            controller = ProductController(RecoverableAgentSession(store, transport))
-            app = ProductApp(controller, StartRequest(workspace=str(workspace)))
-            async with app.run_test(size=(120, 30)) as pilot:
-                composer = app.query_one("#composer", PasteAwareInput)
-                await wait_until(lambda: not composer.disabled)
-                composer.focus()
-                await _paste(pilot, composer, ISSUE)
-                assert composer.value == "[粘贴的文本 #1：3 行]"
-                await pilot.press("enter")
-                await wait_until(lambda: bool(provider.requests))
-                await wait_until(lambda: composer.value == "")
-    sent = [
-        part.content.text
-        for part in provider.requests[0].history
-        if isinstance(getattr(part, "content", None), TextContent)
-        and part.content.kind == "user_message"
-    ]
-    assert sent == [EXPECTED]
+    model.steps = ["好的"]
+    with product.controller() as controller:
+        app = product.app(controller)
+        async with app.run_test(size=(120, 30)) as pilot:
+            composer = app.query_one("#composer", PasteAwareInput)
+            await wait_until(lambda: not composer.disabled)
+            composer.focus()
+            await _paste(pilot, composer, ISSUE)
+            assert composer.value == "[粘贴的文本 #1：3 行]"
+            await pilot.press("enter")
+            await wait_until(lambda: bool(model.requests))
+            await wait_until(lambda: composer.value == "")
+            await until_turn(controller, "completed")
+    sent = [m["content"] for m in model.requests[0].messages if m["role"] == "user"]
+    assert EXPECTED in str(sent[-1]).replace("\\n", "\n")
 
 
 async def test_the_steer_dialog_sends_the_whole_paste() -> None:

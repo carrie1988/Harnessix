@@ -206,8 +206,10 @@ def test_a_missing_file_and_a_failed_read_are_told_apart(
 ) -> None:
     """0.10.0b39 Windows：几个进程同时首次启动，读配置偶尔失败，却提示“还没有配置模型”。"""
     from harnessix.product_config import codec
-    from harnessix.product_runtime.preflight.configuration import _read
-    from harnessix.product_runtime.preflight.support import PreflightRecorder
+    from harnessix.product_runtime.preflight import (
+        ProductPreflightRequest,
+        run_product_preflight,
+    )
 
     with pytest.raises(KernelError) as missing:
         codec.read_product_config_bytes(tmp_path / "absent.json")
@@ -234,8 +236,16 @@ def test_a_missing_file_and_a_failed_read_are_told_apart(
         raise KernelError("product_config_unavailable", "busy")
 
     monkeypatch.setattr(codec, "_read_once", always_busy)
-    recorder = PreflightRecorder(lambda: 0.0)
-    assert _read(path, recorder) is None
-    (check,) = recorder.ordered()
+    request = ProductPreflightRequest(
+        mode="doctor",
+        config_path=path,
+        action_config_path=None,
+        profile_id=None,
+        workspace=tmp_path,
+        state_directory=tmp_path / "state",
+        git_executable=None,
+    )
+    checks = {item.check_id: item for item in run_product_preflight(request).checks}
+    check = checks["product_config_file"]
     assert check.code == "product_config_unavailable"
     assert check.remediation_id == "retry_config_read"  # 不是run_configure

@@ -10,272 +10,28 @@
   "required_module_docstrings": true,
   "required_public_behavior_docstrings": true,
   "required_high_risk_callable_docstrings": true,
-  "approved_oversized_files": {
-    "src/harnessix/context/sources.py": 765,
-    "src/harnessix/processes/supervisor.py": 651
-  },
+  "approved_oversized_files": {},
   "approved_oversized_symbols": {
-    "harnessix.agent.argument_normalization:_with_missing_closers": {
-      "kind": "function",
-      "max_lines": 23,
-      "max_decision_complexity": 15
-    },
-    "harnessix.agent.call_repair:_anchored_sha256": {
-      "kind": "function",
-      "max_lines": 18,
-      "max_decision_complexity": 14
-    },
-    "harnessix.agent.call_repair:_repair_patch_file": {
-      "kind": "function",
-      "max_lines": 28,
-      "max_decision_complexity": 16
-    },
-    "harnessix.agent.compaction_runner:CompactionCoordinator": {
-      "kind": "class",
-      "max_lines": 431
-    },
-    "harnessix.agent.compaction_runner:CompactionCoordinator._run_compaction": {
-      "kind": "function",
-      "max_lines": 84,
-      "max_decision_complexity": 8
-    },
-    "harnessix.agent.model_input_budget:model_input_token_upper_bound": {
-      "kind": "function",
-      "max_lines": 46,
-      "max_decision_complexity": 21
-    },
-    "harnessix.agent.model_sampling:ModelSampler": {
-      "kind": "class",
-      "max_lines": 279
-    },
-    "harnessix.agent.planning:planning_history_anchors": {
-      "kind": "function",
-      "max_lines": 46,
-      "max_decision_complexity": 20
-    },
-    "harnessix.agent.runtime:AgentRuntime": {
-      "kind": "class",
-      "max_lines": 190
-    },
-    "harnessix.agent.session_baseline:baseline_loss_notice": {
-      "kind": "function",
-      "max_lines": 25,
-      "max_decision_complexity": 13
-    },
-    "harnessix.agent.session_baseline:mark_pre_existing": {
-      "kind": "function",
-      "max_lines": 36,
-      "max_decision_complexity": 19
-    },
-    "harnessix.agent.telemetry:KernelTelemetry": {
-      "kind": "class",
-      "max_lines": 217
-    },
-    "harnessix.agent.telemetry:KernelTelemetry.operation": {
-      "kind": "function",
-      "max_lines": 70,
-      "max_decision_complexity": 13
-    },
-    "harnessix.agent.tool_execution:ToolCallExecutor": {
-      "kind": "class",
-      "max_lines": 346
-    },
     "harnessix.agent_cli:ThinAgentCLI": {
       "kind": "class",
-      "max_lines": 238
-    },
-    "harnessix.app_server.server:AgentProtocolServer": {
-      "kind": "class",
-      "max_lines": 148
+      "max_lines": 234
     },
     "harnessix.app_server.service:AgentApplicationService": {
       "kind": "class",
-      "max_lines": 372
-    },
-    "harnessix.artifacts.action_output_store:publish_action_output": {
-      "kind": "function",
-      "max_lines": 79,
-      "max_decision_complexity": 6
-    },
-    "harnessix.artifacts.action_review_store:publish_action_review": {
-      "kind": "function",
-      "max_lines": 80,
-      "max_decision_complexity": 7
-    },
-    "harnessix.artifacts.sqlite:SQLiteArtifactStore": {
-      "kind": "class",
-      "max_lines": 327
-    },
-    "harnessix.context.sources:EnvironmentContextSource": {
-      "kind": "class",
-      "max_lines": 108
-    },
-    "harnessix.context.sources:EnvironmentContextSource.__init__": {
-      "kind": "function",
-      "max_lines": 32,
-      "max_decision_complexity": 13
-    },
-    "harnessix.context.sources:GitContextSource": {
-      "kind": "class",
-      "max_lines": 101
-    },
-    "harnessix.context.sources:GitContextSource.observe": {
-      "kind": "function",
-      "max_lines": 78,
-      "max_decision_complexity": 13
-    },
-    "harnessix.context.sources:ProjectInstructionSource": {
-      "kind": "class",
-      "max_lines": 142
-    },
-    "harnessix.context.sources:ProjectInstructionSource._observe_sync": {
-      "kind": "function",
-      "max_lines": 59,
-      "max_decision_complexity": 14
-    },
-    "harnessix.context.sources:SourcedContextEngine": {
-      "kind": "class",
-      "max_lines": 102
-    },
-    "harnessix.context.sources:SourcedContextEngine.prepare": {
-      "kind": "function",
-      "max_lines": 67,
-      "max_decision_complexity": 12
-    },
-    "harnessix.delivery.store:SQLiteWorkspaceTransactionStore": {
-      "kind": "class",
-      "max_lines": 291
-    },
-    "harnessix.execution.store:SQLiteExecutionPlanStore": {
-      "kind": "class",
-      "max_lines": 128
-    },
-    "harnessix.mcp.runtime:McpClientConnection": {
-      "kind": "class",
-      "max_lines": 210
-    },
-    "harnessix.mcp.store:SQLiteMcpStore": {
-      "kind": "class",
-      "max_lines": 264
-    },
-    "harnessix.models._anthropic_stream:AnthropicStream": {
-      "kind": "class",
-      "max_lines": 193
-    },
-    "harnessix.models._bounded_http:BoundedStream._iterate": {
-      "kind": "function",
-      "max_lines": 46,
-      "max_decision_complexity": 22
-    },
-    "harnessix.models._chat_stream:ChatStream": {
-      "kind": "class",
-      "max_lines": 150
-    },
-    "harnessix.models.anthropic:AnthropicProvider": {
-      "kind": "class",
-      "max_lines": 141
-    },
-    "harnessix.models.anthropic:AnthropicProvider.stream": {
-      "kind": "function",
-      "max_lines": 95,
-      "max_decision_complexity": 25
-    },
-    "harnessix.models.openai_chat:OpenAIChatProvider": {
-      "kind": "class",
-      "max_lines": 206
-    },
-    "harnessix.models.openai_chat:OpenAIChatProvider.stream": {
-      "kind": "function",
-      "max_lines": 107,
-      "max_decision_complexity": 27
-    },
-    "harnessix.observability.opentelemetry:OpenTelemetryObservability": {
-      "kind": "class",
-      "max_lines": 111
-    },
-    "harnessix.processes.posix_owner:_Owner": {
-      "kind": "class",
-      "max_lines": 402
-    },
-    "harnessix.processes.posix_owner:_Owner._event_loop": {
-      "kind": "function",
-      "max_lines": 39,
-      "max_decision_complexity": 22
-    },
-    "harnessix.processes.runtime:HostProcessRuntime": {
-      "kind": "class",
-      "max_lines": 207
-    },
-    "harnessix.processes.supervision_store:SQLiteProcessLeaseStore": {
-      "kind": "class",
-      "max_lines": 184
-    },
-    "harnessix.processes.supervisor:PosixProcessSupervisor": {
-      "kind": "class",
-      "max_lines": 271
-    },
-    "harnessix.processes.supervisor:PosixProcessSupervisor._start_bound": {
-      "kind": "function",
-      "max_lines": 116,
-      "max_decision_complexity": 20
-    },
-    "harnessix.processes.supervisor:SupervisedProcess": {
-      "kind": "class",
-      "max_lines": 194
-    },
-    "harnessix.processes.windows_conpty:spawn_conpty": {
-      "kind": "function",
-      "max_lines": 136,
-      "max_decision_complexity": 20
-    },
-    "harnessix.processes.windows_owner:_Owner": {
-      "kind": "class",
-      "max_lines": 341
-    },
-    "harnessix.processes.windows_owner:_Owner._event_loop": {
-      "kind": "function",
-      "max_lines": 30,
-      "max_decision_complexity": 17
-    },
-    "harnessix.product_actions.action_composition:_compose_product_actions": {
-      "kind": "function",
-      "max_lines": 98,
-      "max_decision_complexity": 8
+      "max_lines": 278
     },
     "harnessix.product_config.endpoint_probe:probe_chat_endpoint": {
       "kind": "function",
       "max_lines": 77,
       "max_decision_complexity": 15
     },
-    "harnessix.product_actions.process_action:ProductProcessActionExecutor": {
-      "kind": "class",
-      "max_lines": 112
-    },
-    "harnessix.product_runtime.server:_serve_product_stdio": {
-      "kind": "function",
-      "max_lines": 69,
-      "max_decision_complexity": 2
-    },
-    "harnessix.product_runtime.server:run_product_stdio": {
-      "kind": "function",
-      "max_lines": 88,
-      "max_decision_complexity": 13
-    },
-    "harnessix.product_config.store:SQLiteProductConfigStore": {
-      "kind": "class",
-      "max_lines": 340
-    },
-    "harnessix.product_actions.task_dependencies:TaskDependencyEnvironments": {
-      "kind": "class",
-      "max_lines": 134
-    },
     "harnessix.product_ui.app:ProductApp": {
       "kind": "class",
-      "max_lines": 154
+      "max_lines": 153
     },
     "harnessix.product_ui.controller:ProductController": {
       "kind": "class",
-      "max_lines": 331
+      "max_lines": 324
     },
     "harnessix.product_ui.session:RecoverableAgentSession": {
       "kind": "class",
@@ -285,85 +41,19 @@
       "kind": "class",
       "max_lines": 105
     },
-    "harnessix.protocol.requests:SQLiteProtocolRequestStore": {
-      "kind": "class",
-      "max_lines": 150
-    },
-    "harnessix.sandbox.container:ContainerCommandBuilder": {
-      "kind": "class",
-      "max_lines": 210
-    },
-    "harnessix.sandbox.process_runtime:ContainerProcessRuntime": {
-      "kind": "class",
-      "max_lines": 132
-    },
     "harnessix.sdk.agent_client:AgentClient": {
       "kind": "class",
       "max_lines": 297
-    },
-    "harnessix.session.sqlite:SQLiteSessionStore": {
-      "kind": "class",
-      "max_lines": 305
-    },
-    "harnessix.skills.runtime:SkillRegistry": {
-      "kind": "class",
-      "max_lines": 439
-    },
-    "harnessix.skills.store:SQLiteSkillStore": {
-      "kind": "class",
-      "max_lines": 189
-    },
-    "harnessix.tools.runtime:CodingToolRuntime": {
-      "kind": "class",
-      "max_lines": 268
-    },
-    "harnessix.tools.workspace:Workspace": {
-      "kind": "class",
-      "max_lines": 108
-    },
-    "harnessix.trusted_actions.router:TrustedActionRouter": {
-      "kind": "class",
-      "max_lines": 182
-    },
-    "harnessix.trusted_actions.store:SQLiteActionAuditStore": {
-      "kind": "class",
-      "max_lines": 196
-    },
-    "harnessix.workspace.leases:WorkspaceLeaseStore": {
-      "kind": "class",
-      "max_lines": 124
-    },
-    "harnessix.workspace.snapshot:_PosixRoot": {
-      "kind": "class",
-      "max_lines": 105
-    },
-    "harnessix.workspace.windows:WindowsWorkspaceRoot": {
-      "kind": "class",
-      "max_lines": 204
     }
   },
   "approved_package_dependencies": [
     "__main__->cli",
-    "agent->artifacts",
-    "agent->context",
-    "agent->domain",
-    "agent->models",
-    "agent->observability",
-    "agent->session",
-    "agent->thread",
-    "agent->tools",
     "agent_cli->protocol",
     "agent_cli->sdk",
-    "app_server->agent",
-    "app_server->artifacts",
+    "app_server->coding",
     "app_server->domain",
+    "app_server->host",
     "app_server->protocol",
-    "app_server->session",
-    "app_server->thread",
-    "artifacts->domain",
-    "artifacts->processes",
-    "artifacts->session",
-    "artifacts->thread",
     "cli->agent_cli",
     "cli->exec_cli",
     "cli->licensing",
@@ -371,279 +61,66 @@
     "cli->product_state",
     "cli->product_ui",
     "cli->smoke",
-    "context->artifacts",
-    "context->domain",
-    "context->thread",
-    "context->tools",
-    "delivery->domain",
-    "delivery->execution",
-    "delivery->patches",
-    "delivery->sqlite_database",
-    "delivery->thread",
-    "delivery->tools",
-    "delivery->trusted_actions",
-    "delivery->workspace",
+    "coding->product_config",
+    "coding->protocol",
+    "coding->sandbox",
     "exec_cli->agent_cli",
     "exec_cli->product_config",
     "exec_cli->product_runtime",
     "exec_cli->product_ui",
     "exec_cli->protocol",
     "exec_cli->sdk",
-    "execution->domain",
-    "execution->sqlite_database",
-    "execution->tools",
-    "execution->workspace",
-    "file_lock->domain",
-    "mcp->domain",
-    "mcp->execution",
-    "mcp->sandbox",
-    "mcp->secrets",
-    "mcp->sqlite_database",
-    "mcp->thread",
-    "mcp->tools",
-    "mcp->trusted_actions",
-    "models->agent",
+    "host->coding",
+    "host->domain",
+    "host->models",
+    "host->product_config",
+    "host->protocol",
+    "host->sandbox",
     "models->domain",
-    "models->thread",
-    "observability->domain",
-    "patches->domain",
-    "patches->tools",
-    "processes->artifacts",
-    "processes->domain",
-    "processes->execution",
-    "processes->secrets",
-    "processes->sqlite_database",
-    "processes->tools",
-    "processes->workspace",
-    "product_actions->agent",
-    "product_actions->artifacts",
-    "product_actions->context",
-    "product_actions->delivery",
-    "product_actions->domain",
-    "product_actions->execution",
-    "product_actions->mcp",
-    "product_actions->processes",
-    "product_actions->product_config",
-    "product_actions->product_state",
-    "product_actions->sandbox",
-    "product_actions->secrets",
-    "product_actions->session",
-    "product_actions->skills",
-    "product_actions->thread",
-    "product_actions->tools",
-    "product_actions->trusted_actions",
-    "product_actions->workspace",
     "product_config->domain",
-    "product_config->execution",
-    "product_config->file_lock",
     "product_config->models",
-    "product_config->processes",
     "product_config->sandbox",
-    "product_config->sqlite_database",
-    "product_config->tools",
-    "product_config->trusted_actions",
-    "product_config->workspace",
-    "product_runtime->agent",
     "product_runtime->app_server",
-    "product_runtime->artifacts",
-    "product_runtime->context",
-    "product_runtime->delivery",
+    "product_runtime->coding",
     "product_runtime->domain",
+    "product_runtime->host",
     "product_runtime->models",
-    "product_runtime->processes",
-    "product_runtime->product_actions",
     "product_runtime->product_config",
     "product_runtime->product_state",
     "product_runtime->protocol",
     "product_runtime->sandbox",
-    "product_runtime->secrets",
-    "product_runtime->session",
-    "product_runtime->thread",
-    "product_runtime->tools",
-    "product_runtime->workspace",
-    "product_state->artifacts",
-    "product_state->delivery",
     "product_state->domain",
-    "product_state->execution",
-    "product_state->file_lock",
-    "product_state->processes",
+    "product_state->host",
     "product_state->product_config",
-    "product_state->session",
-    "product_state->sqlite_database",
-    "product_state->thread",
-    "product_state->trusted_actions",
-    "product_state->workspace",
-    "product_ui->agent",
+    "product_ui->coding",
     "product_ui->domain",
-    "product_ui->file_lock",
+    "product_ui->host",
     "product_ui->models",
-    "product_ui->product_actions",
     "product_ui->product_config",
     "product_ui->product_runtime",
     "product_ui->product_state",
     "product_ui->protocol",
     "product_ui->sdk",
-    "product_ui->thread",
-    "protocol->agent",
-    "protocol->artifacts",
-    "protocol->domain",
-    "protocol->sqlite_database",
-    "protocol->thread",
-    "sandbox->domain",
-    "sandbox->execution",
-    "sandbox->processes",
-    "sandbox->secrets",
-    "sandbox->tools",
-    "sandbox->workspace",
     "sdk->app_server",
     "sdk->protocol",
-    "secrets->domain",
-    "secrets->execution",
-    "secrets->workspace",
-    "session->domain",
-    "session->file_lock",
-    "session->sqlite_database",
-    "session->thread",
-    "skills->domain",
-    "skills->execution",
-    "skills->secrets",
-    "skills->sqlite_database",
-    "skills->thread",
-    "skills->tools",
-    "skills->trusted_actions",
-    "skills->workspace",
-    "smoke->agent",
     "smoke->domain",
+    "smoke->host",
     "smoke->models",
-    "smoke->session",
-    "smoke->thread",
-    "sqlite_database->domain",
-    "thread->artifacts",
-    "thread->context",
-    "thread->domain",
-    "thread->tools",
-    "tools->artifacts",
-    "tools->domain",
-    "tools->processes",
-    "tools->sandbox",
-    "tools->thread",
-    "tools->workspace",
-    "trusted_actions->agent",
-    "trusted_actions->artifacts",
-    "trusted_actions->delivery",
-    "trusted_actions->domain",
-    "trusted_actions->execution",
-    "trusted_actions->processes",
-    "trusted_actions->sqlite_database",
-    "trusted_actions->thread",
-    "trusted_actions->tools",
-    "trusted_actions->workspace",
-    "workspace->domain",
-    "workspace->sqlite_database",
-    "workspace->tools"
+    "smoke->product_config",
+    "smoke->product_runtime",
+    "smoke->protocol",
+    "smoke->sdk"
   ],
-  "approved_dependency_cycles": [
-    [
-      "agent",
-      "models"
-    ],
-    [
-      "artifacts",
-      "context",
-      "execution",
-      "processes",
-      "sandbox",
-      "secrets",
-      "session",
-      "thread",
-      "tools",
-      "workspace"
-    ],
-    [
-      "delivery",
-      "trusted_actions"
-    ]
-  ],
+  "approved_dependency_cycles": [],
   "public_api": {
     "harnessix": [],
     "harnessix.app_server": [
       "AgentApplicationService",
       "AgentProtocolServer",
       "AgentServiceError",
-      "ConnectionState",
-      "ScopedProtocolArtifactReader"
-    ],
-    "harnessix.context": [
-      "AsyncContextPlanner",
-      "CompactionRuntimeConfig",
-      "ContextBuildInput",
-      "ContextConsistencySnapshot",
-      "ContextEngine",
-      "ContextFragment",
-      "ContextFragmentDecision",
-      "ContextFragmentKind",
-      "ContextInspection",
-      "ContextInspectionRecord",
-      "ContextInspectionV2",
-      "ContextInspectionV3",
-      "ContextLimits",
-      "ContextPlanner",
-      "ContextPreparationError",
-      "ContextPrepared",
-      "ContextSource",
-      "ContextSourceDocument",
-      "ContextSourceDocumentSnapshot",
-      "ContextSourceError",
-      "ContextSourceObservation",
-      "ContextSourceSnapshot",
-      "ContextTrust",
-      "EnvironmentContextSource",
-      "GitContextSource",
-      "ModelHistoryInspection",
-      "ModelHistoryInspectionRecord",
-      "ModelHistoryInspectionV2",
-      "PreparedContext",
-      "ProjectInstructionSource",
-      "SourcedContextEngine",
-      "ToolResultViewDecision",
-      "ToolResultViewPolicy",
-      "WorkspaceContextSource",
-      "estimate_tokens"
-    ],
-    "harnessix.mcp": [
-      "HarnessixMcpServer",
-      "MCP_PROTOCOL_VERSION",
-      "McpActionGateway",
-      "McpCallAfterSendError",
-      "McpCatalogSnapshot",
-      "McpClientConnection",
-      "McpConnectionEvent",
-      "McpConnectionSnapshot",
-      "McpContainerStdioTarget",
-      "McpExportedTool",
-      "McpInProcessTarget",
-      "McpServerIdentity",
-      "McpToolArguments",
-      "McpToolCallOutput",
-      "McpToolSnapshot",
-      "McpTrustedToolPolicy",
-      "SQLiteMcpStore",
-      "build_mcp_action_definition",
-      "static_mcp_resource_resolver",
-      "validate_mcp_arguments"
-    ],
-    "harnessix.observability": [
-      "NoOpObservability",
-      "Observability",
-      "ObservabilitySpan",
-      "SpanKind",
-      "bind_log_context",
-      "build_observability",
-      "configure_logging",
-      "trace_log_fields"
+      "ConnectionState"
     ],
     "harnessix.product_config": [
-      "ConfigAuditEvent",
       "ConfigurationDiagnostic",
       "ConfigurationDiagnosticReport",
       "ConfigurationDraft",
@@ -658,7 +135,6 @@
       "ProductPreflightReport",
       "ProfileSelection",
       "ProviderDefinition",
-      "ProviderFallbackDecision",
       "SecretReference",
       "build_product_config",
       "write_product_config"
@@ -741,13 +217,9 @@
       "JsonRpcRequest",
       "JsonRpcSuccessResponse",
       "ProtocolDecodeError",
-      "ProtocolRequestClaim",
-      "ProtocolRequestError",
-      "ProtocolRequestRecord",
       "PublicEvent",
       "PublicItemDelta",
       "QuestionRespondParams",
-      "SQLiteProtocolRequestStore",
       "ThreadArchiveParams",
       "ThreadCreateParams",
       "ThreadForkParams",
@@ -762,11 +234,6 @@
       "TurnSteerParams",
       "TurnView",
       "decode_client_frame",
-      "project_event",
-      "project_replay",
-      "project_thread",
-      "project_turn",
-      "request_fingerprint",
       "validate_server_output"
     ],
     "harnessix.sdk": [
@@ -775,41 +242,6 @@
       "AgentTransport",
       "InProcessAgentTransport",
       "SubprocessAgentTransport"
-    ],
-    "harnessix.skills": [
-      "SKILL_LOAD_TOOL",
-      "SKILL_RESOURCE_TOOL",
-      "SQLiteSkillStore",
-      "SkillAccessEvent",
-      "SkillActionGateway",
-      "SkillCatalogSnapshot",
-      "SkillContent",
-      "SkillDiscoveryIssue",
-      "SkillLoadInput",
-      "SkillManifestSnapshot",
-      "SkillNameConflict",
-      "SkillRegistry",
-      "SkillResourceContent",
-      "SkillResourceReadInput",
-      "SkillSource",
-      "SkillSourceSnapshot",
-      "build_skill_action_definitions"
-    ],
-    "harnessix.trusted_actions": [
-      "ActionAuditEvent",
-      "ActionExecutionOutcome",
-      "ActionPlanningContext",
-      "ActionRoutePlan",
-      "ActionRouteSnapshot",
-      "CanonicalActionResource",
-      "CodingActionInvocation",
-      "DefaultCodingRiskPolicy",
-      "ExtensionActionPort",
-      "ResolvedAction",
-      "SQLiteActionAuditStore",
-      "TrustedActionDefinition",
-      "TrustedActionRouter",
-      "TrustedToolBinding"
     ]
   }
 }

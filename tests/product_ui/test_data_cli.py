@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from harnessix.product_state.state_owner.owner import product_state_owner
+from harnessix.product_state.owner import product_state_owner
 from harnessix.product_ui import data_cli
 from harnessix.product_ui.data_cli import (
     _all_threads,
@@ -338,7 +338,8 @@ def test_export_and_diagnostics_say_to_quit_the_running_session_first(
     现在直接说明会话被占用、先按Ctrl+Q退出；不启动读取会话的服务端。修改前这里是server_closed。"""
     workspace, state = tmp_path / "repo", tmp_path / "state"
     workspace.mkdir()
-    (state / "runtime").mkdir(parents=True)
+    state.mkdir(mode=0o700)
+    (state / "runtime").mkdir(mode=0o700)
     monkeypatch.setattr(data_cli, "_doctor", lambda arguments: {"ready": True})
     started: list[object] = []
     monkeypatch.setattr(data_cli, "_client", lambda *args: started.append(args))

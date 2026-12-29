@@ -24,8 +24,7 @@ from harnessix.product_config.codec import (
     read_product_config_bytes,
 )
 from harnessix.product_config.zero_config import zero_config_action_config
-from harnessix.sandbox.native_contracts import HostSandboxProbeV2
-from harnessix.sandbox.native_probe import probe_native_sandbox
+from harnessix.sandbox.probe import SandboxStatus, sandbox_status
 
 
 def decode_product_action_config_bytes(body: bytes) -> ProductActionConfigV1:
@@ -53,7 +52,7 @@ def decode_product_action_config_bytes(body: bytes) -> ProductActionConfigV1:
         raise KernelError(
             "product_action_config_size", "Product Action配置为空或超过字节上限"
         ) from None
-    except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
+    except UnicodeError, json.JSONDecodeError, ValueError, RecursionError:
         raise KernelError(
             "product_action_config_invalid", "Product Action配置JSON或领域契约无效"
         ) from None
@@ -61,7 +60,7 @@ def decode_product_action_config_bytes(body: bytes) -> ProductActionConfigV1:
         if raw.get("spec_version") != "harnessix.product-action-config/v1":
             raise ValueError("unsupported version")
         return ProductActionConfigV1.model_validate_json(text, strict=True)
-    except (ValidationError, ValueError, TypeError):
+    except ValidationError, ValueError, TypeError:
         raise KernelError(
             "product_action_config_invalid", "Product Action配置JSON或领域契约无效"
         ) from None
@@ -131,7 +130,7 @@ def load_product_action_config(
     *,
     zero_config: bool = False,
     environ: Mapping[str, str] | None = None,
-    sandbox_probe: Callable[[], HostSandboxProbeV2] = probe_native_sandbox,
+    sandbox: Callable[[], SandboxStatus] = sandbox_status,
 ) -> ProductActionConfigSnapshot:
     """安全加载外部Action配置；省略路径时返回版本化内建配置快照。
 
@@ -142,7 +141,7 @@ def load_product_action_config(
         path: Action配置文件；None表示使用内建配置。
         zero_config: 没有配置文件时，是否按本机能力生成带命令工具的配置。
         environ: 零配置探测Shell所用的环境；None表示进程环境。
-        sandbox_probe: 探测本机沙箱能力的函数，测试时替换。
+        sandbox: 探测本机沙箱能力的函数，测试时替换。
 
     Returns:
         配置快照：文件来源记下文件原字节的摘要；内建来源（含零配置）记下规范JSON的摘要。
@@ -157,7 +156,7 @@ def load_product_action_config(
     if path is None:
         if zero_config:
             current = os.environ if environ is None else environ
-            config = zero_config_action_config(current, probe=sandbox_probe)
+            config = zero_config_action_config(current, sandbox=sandbox)
             return product_action_config_snapshot(config)
         return product_action_config_snapshot(build_product_action_config())
     try:

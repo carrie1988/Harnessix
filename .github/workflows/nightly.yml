@@ -1,8 +1,7 @@
-# 每日慢测试工作流：运行 CI 跳过的 `nightly` 标记用例（标记在 `tests/conftest.py` 中登记）。
+# 每日长时间运行测试：真实的服务进程配上立即回复的模型，测量每步开销、长会话、多会话与强行结束后重启。
 # 结果不参与发布前提（`release.yml` 只核对 `ci.yml` 的运行）。
 name: Nightly
 
-# 每次推送的CI跳过标记为nightly的用例（单项耗时数分钟的容量用例），这里每天在main上补跑（Linux与macOS）。
 on:
   # 每天 UTC 18:00（北京时间次日 02:00）运行一次；定时触发在默认分支上运行。
   schedule:
@@ -15,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  slow-tests:
+  host-benchmark:
     runs-on: ${{ matrix.os }}
     # 每个任务最长 90 分钟。
     timeout-minutes: 90
@@ -23,16 +22,20 @@ jobs:
       # 一个任务失败时不取消其他任务。
       fail-fast: false
       matrix:
-        # Linux 与 macOS 各 1 个任务，不分片：nightly 用例只有几项，分片后有的分片收集不到用例，pytest 以退出码 5 结束。
         os: [ubuntu-latest, macos-latest]
     steps:
-      # 取完整 Git 历史，与 CI 的测试环境一致。
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
-      # 只运行 `nightly` 标记的用例（`-m nightly`），跳过治理测试；临时目录放在 Runner 临时目录下（理由见 `ci.yml` 的 python 任务）。
-      - run: uv run pytest -n auto --durations=20 -m nightly --ignore=tests/governance --basetemp="$RUNNER_TEMP/pytest"
+      # 命令沙箱使用 bubblewrap，理由见 `ci.yml` 的 python 任务。
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+        if: ${{ runner.os == 'Linux' }}
+      # 结果超过 `scripts/host_benchmark.py` 中的上限时失败。
+      - run: uv run python -m scripts.host_benchmark steps=300 turns=300 sessions=300 restarts=10

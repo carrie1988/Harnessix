@@ -19,22 +19,14 @@ def test_failed_turn_shows_its_own_help() -> None:
     item = current_error_help(None, "failed", "provider_authentication")
     assert item is not None and item.title == "模型服务拒绝了 API Key"
     assert "doctor --probe-model" in item.action
-    unknown = current_error_help(None, "interrupted", "uncertain_effect")
-    assert unknown is not None and unknown.title == "操作结果无法确认"
-
-
-def test_rollback_of_an_old_version_patch_says_why_and_how_to_undo_by_hand() -> None:
-    """ADR 0200：0.10.0b40及更早版本记录的修改无法复核时，F1说明不能回滚以及手动还原的办法。"""
-    item = current_error_help(None, "failed", "workspace_patch_recorded_by_old_version")
-    assert item is not None and item.title == "这次修改由旧版本记录，不能回滚"
-    assert "0.10.0b40" in item.cause and "没有被改动" in item.impact
-    assert "git diff" in item.action
+    broken = current_error_help(None, "failed", "provider_internal")
+    assert broken is not None and "网络" not in broken.cause + broken.action
 
 
 def test_context_exhaustion_says_how_to_go_on() -> None:
     """Beta Issue #3：上下文耗尽后只有一行原始报错，没有说该新建会话、窗口太小该怎么改。"""
-    item = current_error_help(None, "failed", "context_budget_exceeded")
-    assert item is not None and item.title == "会话内容放不进上下文窗口"
+    item = current_error_help(None, "failed", "provider_context_overflow")
+    assert item is not None and item.title == "会话内容超出模型的上下文长度"
     assert "--context-window-tokens" in item.action and "选中这个会话" in item.action
     assert "Ctrl+N" in item.action
     assert "保留" in item.impact
@@ -45,13 +37,6 @@ def test_malformed_model_output_says_that_continuing_works() -> None:
     item = current_error_help(None, "failed", "provider_invalid_provider_output")
     assert item is not None and item.title == "模型返回的内容不完整或格式不对"
     assert "继续" in item.action
-
-
-def test_a_slow_history_check_says_how_to_go_on() -> None:
-    """Beta Issue #8：context_artifact_timeout落到通用说明，没有说可以继续或新建会话。"""
-    item = current_error_help(None, "failed", "context_artifact_timeout")
-    assert item is not None and item.title == "核对会话记录超时"
-    assert "继续" in item.action and "Ctrl+N" in item.action
 
 
 def test_unknown_turn_failure_is_generic_and_does_not_echo_the_code() -> None:

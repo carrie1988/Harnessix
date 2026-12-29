@@ -1,6 +1,6 @@
 """一次性无头执行：按产品配置启动App Server，运行单个Turn，输出机器可读的结果摘要。
 
-审批模式只决定由谁回应审批请求；每个决定仍经App Server写入可信动作审计。沙箱、网络与凭据边界
+审批模式只决定由谁回应审批请求；每个决定都写入会话记录。沙箱、网络与凭据边界
 由产品与Action配置决定，审批模式不能放宽它们。
 """
 
@@ -22,7 +22,7 @@ from uuid import UUID, uuid4
 
 from harnessix.agent_cli import ApprovalOutcome, ApprovalPolicy, ThinAgentCLI
 from harnessix.product_config.cli_json import print_json
-from harnessix.product_runtime.preflight.runner import run_product_preflight
+from harnessix.product_runtime.preflight import run_product_preflight
 from harnessix.product_ui.cli import (
     _action_config,
     _chain_pricing,
@@ -57,14 +57,12 @@ from harnessix.protocol.contracts import (
     ThreadView,
     TurnView,
 )
+from harnessix.protocol.tool_names import COMMANDS, RUN_ON_HOST
 from harnessix.sdk import AgentClient, AgentSDKError, SubprocessAgentTransport
 
-# 审批由谁回应：manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准沙箱内的进程调用。
+# 审批由谁回应：manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准容器中的检查；
+# 沙箱内的命令本来就不需要审批，沙箱外的命令总是交给人。
 ApprovalMode = Literal["manual", "auto-edit", "auto"]
-# 只在容器沙箱内执行的进程类工具；其他工具始终需要人工确认。
-_SANDBOXED_PROCESS_TOOL_PREFIXES = ("exec_command.", "run_profile.")
-# 摘要列出的命令：沙箱内外的命令都以`cmd`给出命令文本；run_profile按Profile名运行，不列。
-_LISTED_COMMAND_PREFIXES = ("exec_command.", "host_command.")
 
 # 进程退出码：Turn完成；Turn以其他状态结束；需要人工输入而无法继续；启动前未就绪
 # （工作区未受信、预检不通过或参数不可用）；与App Server的SDK层错误。
@@ -81,7 +79,7 @@ EXIT_INTERNAL = 4
 
 
 def approval_policy(mode: ApprovalMode) -> ApprovalPolicy:
-    """manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准沙箱内进程调用。
+    """manual全部交给人；auto-edit自动批准工作区补丁；auto再自动批准容器中的检查。
 
     Args:
         mode: 审批模式。
@@ -91,13 +89,13 @@ def approval_policy(mode: ApprovalMode) -> ApprovalPolicy:
     """
 
     def decide(content: PublicApprovalRequestContent, tool: str | None) -> ApprovalOutcome | None:
-        """按审批模式、审批种类与工具名决定一个请求；`tool`为`None`时不视为沙箱内进程。"""
+        """按审批模式、审批种类与工具名决定一个请求。"""
         if mode == "manual":
             return None
         if content.approval_type == "patch_batch":
             return "approved"
-        sandboxed = tool is not None and tool.startswith(_SANDBOXED_PROCESS_TOOL_PREFIXES)
-        if mode == "auto" and content.approval_type == "process" and sandboxed:
+        contained = tool not in {None, RUN_ON_HOST}
+        if mode == "auto" and content.approval_type == "process" and contained:
             return "approved"
         return None
 
@@ -253,7 +251,7 @@ def _changed_paths(workspace: Path, git_executable: str | None) -> list[str] | N
         completed = subprocess.run(
             command, capture_output=True, check=False, env=environment, timeout=60
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return None
     if completed.returncode != 0:
         return None
@@ -282,16 +280,14 @@ def _commands(items: Sequence[PublicItem]) -> list[dict[str, Any]]:
     commands = []
     for item in items:
         call = item.content
-        if not isinstance(call, PublicToolCallContent) or not call.tool.startswith(
-            _LISTED_COMMAND_PREFIXES
-        ):
+        if not isinstance(call, PublicToolCallContent) or call.tool not in COMMANDS:
             continue
         result = results.get(call.call_id)
         output = result.output if result is not None else None
         commands.append(
             {
                 "tool": call.tool,
-                "cmd": call.arguments.get("cmd"),
+                "cmd": call.arguments.get("command"),
                 "outcome": None if result is None else result.outcome,
                 "returncode": output.get("returncode") if isinstance(output, dict) else None,
             }

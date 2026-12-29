@@ -10,7 +10,7 @@ import stat
 from collections.abc import Sequence
 from typing import NoReturn
 
-from harnessix.models._json import strict_json
+from harnessix.product_config.codec import decode_bounded_config_json
 from harnessix.smoke.contracts import SmokeConfig, SmokeReport
 from harnessix.smoke.runner import run_smoke
 
@@ -58,7 +58,7 @@ def _read_config(path: str) -> SmokeConfig:
         raw = source.read(16385)
     if len(raw) > 16384:
         raise ValueError("配置超过上限")
-    return SmokeConfig.model_validate(strict_json(raw.decode("utf-8")))
+    return SmokeConfig.model_validate(decode_bounded_config_json(raw)[1])
 
 
 def main(argv: Sequence[str]) -> None:
@@ -100,7 +100,7 @@ def main(argv: Sequence[str]) -> None:
     try:
         try:
             config = _read_config(arguments.config)
-        except (OSError, ValueError, RecursionError):
+        except OSError, ValueError, RecursionError:
             report = SmokeReport(reason="configuration_invalid")
             exit_code = 2
         else:

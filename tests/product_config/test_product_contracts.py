@@ -16,7 +16,6 @@ from harnessix.product_config.product_contracts import (
     ProductPreflightCheck,
     ProductPreflightReport,
     configuration_write_receipt_digest,
-    product_preflight_report_digest,
 )
 
 _DIGEST_A = "a" * 64
@@ -51,7 +50,7 @@ def _preflight_report(
     configuration: ConfigurationDiagnosticReport | None,
     checks: tuple[ProductPreflightCheck, ...],
 ) -> ProductPreflightReport:
-    candidate = ProductPreflightReport.model_construct(
+    return ProductPreflightReport(
         mode="doctor",
         platform="posix",
         workspace_fingerprint="c" * 64,
@@ -65,11 +64,6 @@ def _preflight_report(
             and all(item.status == "passed" for item in checks if item.requirement == "required")
         ),
         generated_at=_NOW,
-        report_sha256="0" * 64,
-    )
-    return ProductPreflightReport(
-        **candidate.model_dump(exclude={"report_sha256"}),
-        report_sha256=product_preflight_report_digest(candidate),
     )
 
 
@@ -154,20 +148,12 @@ def test_product_preflight_ready_ignores_advisory_but_not_required_failure() -> 
         remediation_id="inspect_workspace",
         duration_ms=0,
     )
-    invalid_candidate = report.model_copy(
-        update={
-            "checks": (advisory_failure, required_failure),
-            "report_sha256": "0" * 64,
-        }
-    )
+    changed = report.model_copy(update={"checks": (advisory_failure, required_failure)})
     with pytest.raises(ValidationError):
-        ProductPreflightReport(
-            **invalid_candidate.model_dump(exclude={"report_sha256"}),
-            report_sha256=product_preflight_report_digest(invalid_candidate),
-        )
+        ProductPreflightReport(**changed.model_dump())
 
 
-def test_product_preflight_binds_configuration_identity_and_digest() -> None:
+def test_product_preflight_binds_configuration_identity() -> None:
     report = _preflight_report(
         configuration=_configuration_report(),
         checks=(
@@ -185,9 +171,4 @@ def test_product_preflight_binds_configuration_identity_and_digest() -> None:
         ProductPreflightReport(
             **report.model_dump(exclude={"config_sha256"}),
             config_sha256=_DIGEST_B,
-        )
-    with pytest.raises(ValidationError):
-        ProductPreflightReport(
-            **report.model_dump(exclude={"report_sha256"}),
-            report_sha256=_DIGEST_A,
         )

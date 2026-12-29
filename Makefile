@@ -6,7 +6,7 @@
 # 注意：配方（以 Tab 开头的行）里的 `#` 行会交给 Shell 执行，注释只写在第 0 列。
 
 # 下列目标都不对应同名文件，每次调用都执行配方。
-.PHONY: install format lint readability comments structure ratchet quality documentation contracts taskpacks supply-chain typecheck test check run spec
+.PHONY: install format lint readability comments structure ratchet quality documentation contracts supply-chain typecheck test check run spec
 
 # 质量棘轮的基线提交。为空（默认）时与 `origin/main` 的分叉点（`git merge-base HEAD origin/main`）
 # 比较，即本分支合入时 main 一侧的状态；需要与指定提交比较时写 `make quality BASE=<提交>`。
@@ -34,16 +34,16 @@ lint:
 readability:
 	uv run python scripts/readability_report.py --check --quiet
 
-# 源码注释门禁（`docs/governance/documentation-standard.md` 第 15 节）：`src/harnessix` 与两个评测包里的
+# 源码注释门禁（`docs/governance/documentation-standard.md` 第 15 节）：`src/harnessix` 与评测包里的
 # 每个函数、类、字段、常量和模块级变量都要有完整注释；有任何缺失时列出问题并失败。
 comments:
 	uv run python scripts/code_comment_check.py
 
-# 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块搬家后的旧名、模型协议种类只在
-# `harnessix.models` 登记，以及可读性、注释检查器和质量棘轮自身的测试。这些测试也在 CI 的 governance
+# 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、已删除的旧包不再出现，
+# 以及可读性、注释检查器和质量棘轮自身的测试。这些测试也在 CI 的 governance
 # 任务中随 `tests/governance` 运行。
 structure:
-	uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py tests/governance/test_provider_kind_registry.py
+	uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py
 
 # 质量棘轮（ADR 0190 第3版）：与基线提交比较，可读性阈值与批准清单、例外清单、检查器豁免集合和
 # ruff/mypy 设置只能收紧；有放宽且没有本次新增的例外登记时失败。基线见上面的 `BASE`。
@@ -63,11 +63,6 @@ documentation:
 contracts:
 	uv run python scripts/generate_specs.py --check
 
-# 任务包门禁：由 `benchmarks/taskpacks/harnessix-engineering-v2` 重新生成内置 Task Pack，
-# 与 `packages/harnessix-evals/src/harnessix_evals/taskpacks/engineering-v2` 逐文件比较，不一致时失败。
-taskpacks:
-	uv run python scripts/generate_engineering_task_pack.py --check
-
 # 供应链门禁，依次执行：
 # 1. 许可证报告与 `governance/license-scan-v2.json` 一致且无违规；
 # 2. SBOM 与 `governance/sbom.cyclonedx.json` 一致且通过 Schema 校验；
@@ -81,16 +76,16 @@ supply-chain:
 	uv build --offline --wheel --out-dir dist/secret-gate
 	uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
 
-# mypy 严格模式检查产品源码与 `packages/` 下两个评测包的源码（严格模式见 `pyproject.toml` 的 `[tool.mypy]`）。
+# mypy 严格模式检查产品源码与评测（范围见 `pyproject.toml` 的 `[tool.mypy]`）。
 typecheck:
-	uv run mypy src packages/evalkit/src packages/harnessix-evals/src
+	uv run mypy
 
-# 运行全部测试（`tests/`），单进程串行，包含标记为 nightly 的慢用例。
+# 运行全部测试（`tests/`），单进程串行。
 test:
 	uv run pytest
 
 # 提交前的完整检查：先执行代码质量门禁（`quality`），再按顺序执行其余门禁与全部测试，任何一步失败即停止。
-check: quality documentation contracts taskpacks supply-chain test
+check: quality documentation contracts supply-chain test
 
 # 在当前目录启动产品终端界面（等同于运行 `harnessix code`）。
 run:

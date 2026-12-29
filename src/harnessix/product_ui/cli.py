@@ -35,11 +35,10 @@ from harnessix.product_config.product_contracts import (
     ProductPreflightReport,
 )
 from harnessix.product_config.zero_config import zero_config_wanted
-from harnessix.product_runtime.preflight.runner import (
+from harnessix.product_runtime.preflight import (
     ProductPreflightRequest,
     run_product_preflight,
 )
-from harnessix.product_ui.activation import activation_arguments
 from harnessix.product_ui.approval_automation import ApprovalAutomation
 from harnessix.product_ui.approval_rules import CommandRules, rules_path
 from harnessix.product_ui.contracts import workspace_identity_fingerprint
@@ -66,8 +65,7 @@ if TYPE_CHECKING:
 def _start_parser() -> argparse.ArgumentParser:
     """构造打开终端界面（`harnessix code [WORKSPACE]`）的参数解析器。
 
-    `--expected-active-*`是配置切换的比较前提，原样传给Agent Server；没有给出时由`activation`
-    读出当前活动指针。
+    `--expected-active-*`是用户认为正在使用的配置，原样传给Agent Server核对；没有给出时不核对。
 
     Returns:
         新的解析器；参数不合法时它的`parse_args`以退出码2结束进程。
@@ -131,7 +129,7 @@ def _workspace(value: str) -> Path:
     """
     try:
         path = Path(value).resolve(strict=True)
-    except (OSError, RuntimeError, ValueError):
+    except OSError, RuntimeError, ValueError:
         raise ProductUIError("product_workspace_invalid", "产品Workspace不可用") from None
     if not path.is_dir():
         raise ProductUIError("product_workspace_invalid", "产品Workspace不是目录")
@@ -185,11 +183,11 @@ def _chain_pricing(config: Path, profile: str | None) -> Literal["free", "unknow
 
     try:
         snapshot = load_product_config(config)
-    except (OSError, ValueError, KernelError):
+    except OSError, ValueError, KernelError:
         return "unknown"
     try:
         return snapshot.config.chain_pricing(profile)
-    except (KeyError, ValueError):
+    except KeyError, ValueError:
         return "unknown"
 
 
@@ -232,7 +230,7 @@ def _probe_model(arguments: argparse.Namespace) -> list[EndpointProbe]:
             for source in config.secret_sources
             if source.secret == provider.credential
         )
-    except (OSError, ValueError, KernelError, StopIteration, KeyError):
+    except OSError, ValueError, KernelError, StopIteration, KeyError:
         return [EndpointProbe("config", "failed", "产品配置不可读或缺少活动Profile", 0.0)]
     if not provider_kind_traits(provider.kind).chat_completions:
         return [EndpointProbe("endpoint", "warning", "仅支持探测OpenAI兼容端点", 0.0)]
@@ -277,8 +275,7 @@ def _server_command(
 ) -> tuple[str, ...]:
     """拼出启动Agent Server子进程的命令行（用当前解释器运行`harnessix agent-server`）。
 
-    没有Action配置而零配置条件满足时加`--zero-config-actions`，与预检用的是同一判定。末尾附上
-    配置切换的前提参数（见`activation`）。
+    没有Action配置而零配置条件满足时加`--zero-config-actions`，与预检用的是同一判定。
 
     `exec`与`data`也用它拼命令：启动参数必须与`harnessix code`一致，否则状态目录会因配置变化
     拒绝打开。
@@ -290,9 +287,9 @@ def _server_command(
         workspace: 工作区的真实路径。
         runtime_state: Agent Server的运行状态目录（状态目录下的`runtime`）。
         git_executable: 绑定的Git可执行文件；None表示不传`--git-executable`。
-        expected_active_sha256: 用户显式给出的上一活动配置摘要；None表示由`activation`读出。
-        expected_active_profile: 用户显式给出的上一活动Profile；None含义同上。
-        expected_active_action_sha256: 用户显式给出的上一活动Action配置摘要；None含义同上。
+        expected_active_sha256: 用户认为正在使用的配置摘要；None表示不核对。
+        expected_active_profile: 用户认为正在使用的Profile；None表示不核对。
+        expected_active_action_sha256: 用户认为正在使用的Action配置摘要；None表示不核对。
         unattended: 为真时加`--unattended`（无人值守的`exec`）。
 
     Returns:
@@ -321,8 +318,13 @@ def _server_command(
         command.extend(("--git-executable", git_executable))
     if unattended:
         command.append("--unattended")
-    explicit = (expected_active_sha256, expected_active_profile, expected_active_action_sha256)
-    command.extend(activation_arguments(runtime_state, explicit))
+    for flag, value in (
+        ("--expected-active-sha256", expected_active_sha256),
+        ("--expected-active-profile", expected_active_profile),
+        ("--expected-active-action-sha256", expected_active_action_sha256),
+    ):
+        if value is not None:
+            command.extend((flag, value))
     return tuple(command)
 
 
@@ -394,7 +396,7 @@ def _render_preflight(report: ProductPreflightReport) -> str:
     labels = {"passed": "通过", "failed": "警告" if report.ready else "失败", "skipped": "跳过"}
     lines = [
         f"Harnessix Code检查结论：{'可启动' if report.ready else '不可启动'}",
-        f"模式：{report.mode}；平台：{report.platform}；报告摘要：{report.report_sha256}",
+        f"模式：{report.mode}；平台：{report.platform}",
     ]
     for check in report.checks:
         remediation = _remediation_suffix(check.remediation_id)
@@ -425,7 +427,7 @@ def _preflight_request(
     workspace = Path(arguments.workspace).absolute()
     try:
         workspace_identity = workspace.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         workspace_identity = workspace
     state_root = (
         Path(arguments.state_directory).absolute()

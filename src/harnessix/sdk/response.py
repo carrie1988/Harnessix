@@ -116,7 +116,7 @@ def _decode_response(
         )
         _validate_response_json_budget(value)
         return _parse_envelope(value)
-    except (json.JSONDecodeError, RecursionError, ValidationError, ValueError):
+    except json.JSONDecodeError, RecursionError, ValidationError, ValueError:
         raise AgentSDKError("invalid_response", "App Server Response不符合协议合同") from None
 
 
@@ -223,5 +223,5 @@ def _validate_result[ProtocolOutput: ProtocolModel](
             "App Server Result不符合协议合同",
             path=_result_validation_path(error),
         ) from None
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         raise AgentSDKError("invalid_result", "App Server Result无法按协议解析") from None

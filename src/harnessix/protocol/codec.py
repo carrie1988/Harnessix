@@ -165,7 +165,7 @@ def decode_client_frame(
             parse_constant=_reject_constant,
         )
         _bounded_json(value)
-    except (json.JSONDecodeError, RecursionError, ValueError):
+    except json.JSONDecodeError, RecursionError, ValueError:
         raise ProtocolDecodeError(-32700, "parse_error", "JSON解析失败") from None
     # 第5步：数组顶层即JSON-RPC Batch，协议不支持。
     if not isinstance(value, Mapping):

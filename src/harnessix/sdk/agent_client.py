@@ -696,10 +696,8 @@ class AgentClient:
             决定落盘后的Turn快照。
 
         Raises:
-            AgentSDKError: `approval_expired`——决定晚于Turn时限，
-                这一轮仍停在等待审批（`approval_response.respond_approval_or_close_expired`封装了随
-                后的收尾）；`approval_mismatch`——指纹或调用与待决审批不符；`approval_not_found`；
-                `invalid_params`——审批人使用了系统保留前缀。
+            AgentSDKError: `approval_mismatch`——指纹与待决审批不符；`approval_not_found`；
+                `approval_closed`——审批已经有了其他决定；`invalid_params`——审批人使用了系统保留前缀。
         """
         result = _validate_result(
             TurnResult,
@@ -815,7 +813,7 @@ class AgentClient:
         结果里只有`replay`是可靠的：下一次调用以`replay.scanned_through`作为`after_cursor`。
         `deltas`是只供即时显示的文本增量，可能丢失（此时`live_gap=True`），最终正文以
         `item_finished`事件为准。增量里还混有思考预览（用
-        `harnessix.protocol.delta_streams.is_reasoning_delta`区分）；客户端开启了
+        `harnessix.protocol.live_streams.is_reasoning_delta`区分）；客户端开启了
         `generation_progress`时还有生成进度行。
 
         Args:

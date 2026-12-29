@@ -307,7 +307,7 @@ def _render_literal(node: ast.expr) -> str:
     """
     try:
         value = ast.literal_eval(node)
-    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+    except ValueError, TypeError, SyntaxError, MemoryError, RecursionError:
         return ast.unparse(node)
     return value if isinstance(value, str) else repr(value)
 

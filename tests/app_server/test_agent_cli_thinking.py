@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
-from harnessix.agent.reasoning_preview import reasoning_item_id
 from harnessix.agent_cli import ThinAgentCLI
 from harnessix.protocol.contracts import (
     ItemPublicEvent,
@@ -21,6 +20,7 @@ from harnessix.protocol.contracts import (
     PublicToolCallContent,
     TurnStatePublicEvent,
 )
+from harnessix.protocol.live_streams import reasoning_item_id
 from tests.app_server.test_agent_cli import ScriptedConsole
 
 THREAD, TURN, REPLY = uuid4(), uuid4(), uuid4()

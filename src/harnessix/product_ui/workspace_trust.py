@@ -41,7 +41,7 @@ def _load(store: Path) -> tuple[Path, ...]:
 
     try:
         document = json.loads(store.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return ()
     if not isinstance(document, dict) or document.get("spec_version") != _SPEC_VERSION:
         return ()
@@ -144,7 +144,7 @@ def confirm_workspace_trust(
     print(_notice(workspace), file=sys.stderr)
     try:
         answer = read_answer("信任此目录并继续吗？[y/N]: ")
-    except (EOFError, KeyboardInterrupt):
+    except EOFError, KeyboardInterrupt:
         return False
     if answer.strip().lower() not in {"y", "yes"}:
         return False

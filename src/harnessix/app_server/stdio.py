@@ -70,7 +70,7 @@ class _StdioReader:
                 self._put_future = future
             try:
                 future.result()
-            except (concurrent.futures.CancelledError, RuntimeError):
+            except concurrent.futures.CancelledError, RuntimeError:
                 return
             finally:
                 with self._future_lock:
@@ -156,7 +156,7 @@ class _StdioWriter:
                     self._take_future = future
                 try:
                     frame = future.result()
-                except (concurrent.futures.CancelledError, RuntimeError):
+                except concurrent.futures.CancelledError, RuntimeError:
                     return
                 finally:
                     with self._future_lock:
@@ -363,7 +363,7 @@ async def run_stdio(
         while line := await _read_until_stopping(reader, writer, stopping):
             if server.state is not ConnectionState.READY:
                 # 握手完成之前逐帧串行处理：确认通知只有在`initialize`的结果提交之后处理才会
-                # 生效（见`AgentProtocolServer._notification`）。
+                # 生效。
                 await send_all(await server.process_frame(line))
                 continue
             if slots is None:

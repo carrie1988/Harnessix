@@ -49,7 +49,7 @@ async def test_instruction_never_enters_shell_command_or_agent_log(tmp_path: Pat
     assert uploaded[0][1].startswith("/tmp/harnessix-input-")
     commands = [call.kwargs["command"] for call in instance.exec_as_agent.await_args_list]
     assert all(instruction not in command for command in commands)
-    head, run, cleanup, patch, state = commands
+    head, run, cleanup, patch = commands
     assert "read-tree HEAD" in head and head.count("write-tree") == 1
     assert "--trial-id" in run and "--state-directory" in run
     assert "--action-config /opt/harnessix/actions.json" in run
@@ -62,7 +62,6 @@ async def test_instruction_never_enters_shell_command_or_agent_log(tmp_path: Pat
     assert 'GIT_INDEX_FILE="$scratch/index"' in patch and "mktemp -d" in patch
     assert f"diff --binary {'a' * 40} " in patch
     assert patch.endswith("exit $status") and "/patch.diff" in patch
-    assert state.startswith("tar -czf ") and "harnessix-state.tar.gz" in state
 
 
 async def test_external_boundary_is_asserted_only_for_the_app_server_run(tmp_path: Path) -> None:
@@ -124,20 +123,20 @@ async def test_network_isolation_wraps_the_whole_turn_only_when_enabled(
     await instance.run("fix it", SimpleNamespace(upload_file=AsyncMock()), AgentContext())
     if enabled:
         assert events[0] == "offline trial-project True" and events[-1] == "online"
-        assert len(events) == 2 + 5
+        assert len(events) == 2 + 4
     else:
         assert not any(event.startswith(("offline", "online")) for event in events)
 
 
 async def test_runner_keeps_time_to_finish_after_its_own_deadline(tmp_path: Path) -> None:
-    """客户端到期后的收尾（取消3秒+证据重放30秒+关停4秒）要在Harbor杀进程之前做完。"""
+    """客户端到期后的收尾（取消并读到结束30秒+关停4秒）要在Harbor杀进程之前做完。"""
     instance = agent(tmp_path, approval_mode="auto", timeout_seconds=3600)
     instance.exec_as_agent = AsyncMock(return_value=SimpleNamespace(stdout="a" * 40 + "\n"))
     await instance.run("fix it", SimpleNamespace(upload_file=AsyncMock()), AgentContext())
     calls = instance.exec_as_agent.await_args_list
     run = next(call for call in calls if "--trial-id" in call.kwargs["command"])
     assert "--timeout-seconds 3600" in run.kwargs["command"]
-    assert run.kwargs["timeout_sec"] >= 3600 + 3 + 30 + 4
+    assert run.kwargs["timeout_sec"] >= 3600 + 30 + 4
     assert run.kwargs["timeout_sec"] < 3900  # 仍在Harbor整段Agent上限之内，补丁导出不被挤掉
 
 

@@ -554,7 +554,7 @@ def _ask(prompt: str) -> str:
     """
     try:
         return input(prompt).strip()
-    except (EOFError, KeyboardInterrupt):
+    except EOFError, KeyboardInterrupt:
         raise ProductUIError("product_configure_interrupted", "配置向导已中断") from None
 
 

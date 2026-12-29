@@ -10,6 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Annotated
+
+from pydantic import Field
+
+# SHA-256 摘要的格式：64 位小写十六进制。
+Revision = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
 def digest(value: object) -> str:

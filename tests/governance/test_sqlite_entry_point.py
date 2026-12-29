@@ -1,45 +1,17 @@
-"""同步SQLite连接只在`harnessix.sqlite_database`里打开；例外逐个登记，清单只减不增。"""
-
-from __future__ import annotations
+"""任务、对话与审批都存在 PostgreSQL 中，产品自己只在登记过的地方使用 SQLite。"""
 
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "src" / "harnessix"
-_CONNECT = re.compile(r"\bsqlite3\.connect\(")
-
-# 例外及原因。条目对应的文件不再直接打开连接时，本测试失败，要求把条目删掉。
-_ALLOWED = {
-    "sqlite_database.py": "连接入口本身",
-    "product_state/state_backup/operations.py": "停机备份：源库只读、目标库临时，设置与运行时不同",
-}
+SOURCE = Path(__file__).resolve().parents[2] / "src/harnessix"
+# 使用 SQLite 的文件与原因。
+_ALLOWED = {"product_runtime/cli.py": "保存每次启动使用的配置，供日后核对"}
 
 
-def _direct_connections() -> set[str]:
-    return {
+def test_sqlite_is_used_only_where_registered() -> None:
+    used = {
         path.relative_to(SOURCE).as_posix()
         for path in SOURCE.rglob("*.py")
-        if "__pycache__" not in path.parts and _CONNECT.search(path.read_text(encoding="utf-8"))
+        if re.search(r"\bsqlite3\b", path.read_text(encoding="utf-8"))
     }
-
-
-def test_only_registered_modules_open_sqlite_connections_directly() -> None:
-    assert _direct_connections() - set(_ALLOWED) == set()
-
-
-def test_the_exception_list_has_no_stale_entries() -> None:
-    assert set(_ALLOWED) - _direct_connections() == set()
-
-
-def test_stores_do_not_repeat_connection_settings() -> None:
-    repeated = [
-        path.relative_to(SOURCE).as_posix()
-        for path in SOURCE.rglob("*.py")
-        if "__pycache__" not in path.parts
-        and path.name != "sqlite_database.py"
-        and re.search(r"PRAGMA (busy_timeout = 5000|journal_mode = WAL)", path.read_text("utf-8"))
-        # sessions.db的异步连接自行处理WAL切换（ADR 0021）。
-        and path.relative_to(SOURCE).as_posix() != "session/sqlite.py"
-    ]
-    assert repeated == []
+    assert used == set(_ALLOWED)

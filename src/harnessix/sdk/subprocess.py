@@ -38,7 +38,7 @@ def _frame_id(frame: bytes) -> str | int:
     """
     try:
         wire = json.loads(frame)
-    except (json.JSONDecodeError, UnicodeDecodeError):
+    except json.JSONDecodeError, UnicodeDecodeError:
         raise AgentSDKError("invalid_request", "Request不是有效JSON") from None
     if not isinstance(wire, dict):
         raise AgentSDKError("invalid_request", "Request必须是JSON对象")
@@ -376,7 +376,7 @@ class _ResponseRouter:
             self.fail(error.code, error.message)
         except ValueError:
             self.fail("invalid_response", "App Server Response超过字节上限")
-        except (OSError, RuntimeError):
+        except OSError, RuntimeError:
             self.fail("server_closed", "App Server响应读取失败")
         else:
             message = _STREAM_CLOSED if closed_message is None else await closed_message()
@@ -507,7 +507,7 @@ class _ChildProcess:
             try:
                 process.stdin.write(frame)
                 await process.stdin.drain()
-            except (BrokenPipeError, ConnectionResetError, OSError):
+            except BrokenPipeError, ConnectionResetError, OSError:
                 raise AgentSDKError("server_closed", "App Server输入流写入失败") from None
 
     async def shutdown(self, graceful_seconds: float, terminate_seconds: float) -> None:
@@ -528,7 +528,7 @@ class _ChildProcess:
                 process.stdin.close()
                 try:
                     await process.stdin.wait_closed()
-                except (BrokenPipeError, ConnectionResetError, OSError):
+                except BrokenPipeError, ConnectionResetError, OSError:
                     pass
         await _wait_for_exit(process, graceful_seconds, terminate_seconds)
         if self.reader_task is not None:

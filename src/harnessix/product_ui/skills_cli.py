@@ -1,34 +1,46 @@
-"""`harnessix skills list`：命令行入口，清单内容由产品配置层生成。"""
-
-from __future__ import annotations
+"""`harnessix skills list`：列出 Agent 可以使用的 Skill，以及没有采用的文件与原因。"""
 
 import argparse
 from collections.abc import Sequence
 from pathlib import Path
 
-from harnessix.product_actions.skill_diagnostics import list_product_skills
+from harnessix.coding.skills import SkillSurvey, survey_skills, user_skills
 
 
-def _parser() -> argparse.ArgumentParser:
-    """构造`harnessix skills`的参数解析器：子命令`list [工作区]`，工作区默认当前目录。
+def skills_main(argv: Sequence[str] | None = None) -> None:
+    """列出一个工作区中可以使用的 Skill。
 
-    Returns:
-        新的解析器。
+    Args:
+        argv: 命令行参数；None 表示当前进程的。
     """
     parser = argparse.ArgumentParser(prog="harnessix skills", description="查看可用的 Skill")
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="列出 Agent 启动时可用的 Skill")
     listing.add_argument("workspace", nargs="?", type=Path, default=Path.cwd())
-    return parser
+    workspace = parser.parse_args(argv).workspace.resolve()
+    documented = (user_skills(), workspace / ".harnessix" / "skills")
+    print("\n".join(_lines(survey_skills(workspace), documented)))
 
 
-def skills_main(argv: Sequence[str] | None = None) -> None:
-    """`harnessix skills list`的入口：逐行打印Agent在该工作区启动时可用的Skill。
-
-    清单与Agent启动时使用相同的来源和解析规则，不读写状态库。
+def _lines(survey: SkillSurvey, documented: Sequence[Path]) -> list[str]:
+    """生成清单。
 
     Args:
-        argv: 子命令及其参数；省略时取`sys.argv[1:]`。
+        survey: 查找的结果。
+        documented: 建议用户使用的目录，不存在时也列出。
+
+    Returns:
+        各行文字。
     """
-    arguments = _parser().parse_args(argv)
-    print("\n".join(list_product_skills(arguments.workspace)))
+    others = [path for path in survey.directories if path.resolve() not in documented]
+    own = [skill for skill in survey.skills if skill.scope != "built-in"]
+    lines = [f"Skill 目录：{path}" for path in documented]
+    lines += [f"Skill 目录：{path}" for path in others if "site-packages" not in path.parts]
+    lines += [
+        f"{skill.name}  [{skill.scope}]  {skill.description}"
+        + ("（被同名的 Skill 取代）" if skill.replaced else "")
+        for skill in survey.skills
+    ]
+    if not own:
+        lines.append("没有你安装的 Skill。")
+    return lines + [f"未采用：{problem}" for problem in survey.problems]

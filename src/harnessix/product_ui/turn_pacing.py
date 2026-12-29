@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 
 from textual.app import App
 
-from harnessix.product_runtime.wrap_up import WRAP_UP_STEER
 from harnessix.product_ui.controller import (
     ProductController,
     ProductControllerState,
@@ -33,6 +32,7 @@ from harnessix.product_ui.turn_checkpoint import (
     ActiveTimeMeter,
     checkpoint_minutes,
 )
+from harnessix.protocol.wrap_up import WRAP_UP_STEER
 
 if TYPE_CHECKING:
     from harnessix.product_ui.interaction_presenter import InteractionPresenter

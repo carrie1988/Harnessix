@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 import logging
 import os
@@ -7,9 +5,19 @@ import os
 import pytest
 
 from harnessix.cli import main
-from harnessix.smoke import cli, runner
-from harnessix.smoke.contracts import SmokeReport
-from tests.smoke.helpers import CANARY, WireFactory, config
+from harnessix.smoke import cli
+from harnessix.smoke.contracts import SmokeConfig, SmokeReport
+
+CANARY = "fixture-SECRET-CANARY"
+
+
+def config():
+    return SmokeConfig(
+        provider="openai_chat",
+        base_url="https://smoke.invalid/v1",
+        model="fixture-model",
+        api_key_env="HARNESSIX_SMOKE_TEST_KEY",
+    )
 
 
 def invoke(argv, capsys):
@@ -105,32 +113,35 @@ def test_nonregular_config_rejected_without_blocking(kind, tmp_path, capsys):
     )
 
 
-@pytest.mark.parametrize("provider", ["openai_chat", "anthropic"])
-@pytest.mark.parametrize("scenario", ["text", "tool", "approval"])
-def test_cli_actual_sdk_offline_success_with_logging_disabled(
-    provider, scenario, tmp_path, capsys, monkeypatch
+@pytest.mark.parametrize(("passes", "exit_code"), [(True, 0), (False, 1)])
+def test_logging_is_silenced_during_the_run_and_restored(
+    passes, exit_code, tmp_path, capsys, monkeypatch
 ):
-    cfg = config(provider, scenario=scenario)
     path = tmp_path / "config.json"
-    path.write_text(cfg.model_dump_json())
-    factory = WireFactory()
-    monkeypatch.setenv(cfg.api_key_env, CANARY)
-    monkeypatch.delenv("OPENAI_CUSTOM_HEADERS", raising=False)
-    monkeypatch.delenv("ANTHROPIC_CUSTOM_HEADERS", raising=False)
+    path.write_text(config().model_dump_json())
     previous = logging.root.manager.disable
+    report = SmokeReport(
+        provider="openai_chat",
+        scenario="text",
+        reason="passed" if passes else "check_failed",
+        turn_status="completed",
+        attempts_started=1,
+        tool_calls=0,
+        usage_complete=True,
+        content_verified=True,
+        replay_verified=True,
+    )
 
-    def substitute(checked):
+    async def fake_run(*args, **kwargs):
         assert logging.root.manager.disable == logging.CRITICAL
         logging.getLogger("smoke.test").critical(CANARY)
-        return factory(checked)
+        return report
 
-    monkeypatch.setattr(runner, "_create_sdk_provider", substitute)
+    monkeypatch.setattr(cli, "run_smoke", fake_run)
     code, output = invoke(["--config", str(path), "--allow-network"], capsys)
-    assert code == 0 and not output.err
-    report = SmokeReport.model_validate_json(output.out)
-    assert report.reason == "passed"
+    assert code == exit_code and not output.err
+    assert SmokeReport.model_validate_json(output.out) == report
     assert logging.root.manager.disable == previous
-    assert factory.closed and factory.sdk._client.is_closed()
 
 
 @pytest.mark.parametrize(

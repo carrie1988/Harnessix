@@ -68,7 +68,7 @@ def declared_notice_members(
             result.append(matches[0])
     except LicenseEvidenceError:
         raise
-    except (UnicodeError, ValueError, TypeError):
+    except UnicodeError, ValueError, TypeError:
         raise LicenseEvidenceError("license_metadata_invalid") from None
     return result
 
@@ -119,7 +119,7 @@ def metadata_facts(
             declared, source = "UNKNOWN", "review_required"
     except LicenseEvidenceError:
         raise
-    except (UnicodeError, ValueError, TypeError, KeyError):
+    except UnicodeError, ValueError, TypeError, KeyError:
         raise LicenseEvidenceError("license_metadata_invalid") from None
     return {
         "metadata_version": version,

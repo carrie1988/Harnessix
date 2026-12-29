@@ -73,7 +73,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 def read_json(path: Path) -> dict:
     try:
         document = json.loads(read_input(path), object_pairs_hook=_unique_keys)
-    except (UnicodeError, json.JSONDecodeError):
+    except UnicodeError, json.JSONDecodeError:
         raise LicenseEvidenceError("license_json_invalid") from None
     if not isinstance(document, dict):
         raise LicenseEvidenceError("license_json_invalid")
@@ -138,7 +138,7 @@ def locked_inventory(lock_path: Path, project_path: Path) -> tuple[dict, list[Lo
             raise LicenseEvidenceError("license_lock_invalid")
     except LicenseEvidenceError:
         raise
-    except (KeyError, TypeError, ValueError, UnicodeError, InvalidVersion):
+    except KeyError, TypeError, ValueError, UnicodeError, InvalidVersion:
         raise LicenseEvidenceError("license_lock_invalid") from None
     return project, sorted(archives, key=lambda a: (a.name, a.version, a.url))
 

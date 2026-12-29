@@ -14,14 +14,14 @@ import json
 import logging
 import os
 import sys
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
-from functools import partial
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
 from harnessix.agent_cli import ApprovalPolicy
-from harnessix.exec_cli import ApprovalMode, approval_policy
+from harnessix.exec_cli import ApprovalMode, NeedsHumanInput, approval_policy
 from harnessix.product_ui.git_detection import detected_git_executable
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
@@ -30,12 +30,16 @@ from harnessix.protocol.contracts import (
     PublicApprovalRequestContent,
     PublicBudget,
     PublicEvent,
-    PublicItem,
+    PublicQuestionRequestContent,
+    PublicTextContent,
     PublicToolCallContent,
+    PublicToolResultContent,
     ThreadView,
+    TurnStatePublicEvent,
     TurnView,
 )
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, SubprocessAgentTransport
+from harnessix.sdk.event_pages import read_event_page
 
 try:  # 任务容器内：与本脚本一同上传到同一目录
     import model_relay
@@ -43,164 +47,110 @@ except ImportError:  # 仓库内以包方式导入（测试）
     from integrations.harbor import model_relay
 
 _TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
-# 终态后完整重放本Turn的期限；长Turn事件多，3秒不足以读完。
-_EVIDENCE_REPLAY_SECONDS = 30
+# 取消后等待Turn真正结束的期限；正在运行的命令要先被终止，结果与终态才会写成事件。
+_SETTLE_SECONDS = 30
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-# App Server每次读取都在10秒期限内重新认证整段Session历史；任务命令占满容器CPU配额时会超出期限。
-# 这只说明此刻读不到，Turn仍在服务端运行。
-_TRANSIENT_READ_CODES = frozenset({"publication_history_timeout"})
-# 事件页超过协商的消息字节上限（response_too_large）或公开数据保护扫描的资源上限
-# （public_output_limit）时，服务端拒绝整页；页长更小即可读出。
-_OVERSIZED_PAGE_CODES = frozenset({"response_too_large", "public_output_limit"})
+
+type SaveEvent = Callable[[PublicEvent], object]
 
 
 @dataclass
-class ReadRetry:
-    """只读查询遇到瞬时认证超时即退避重试；absorbed记录被重试吸收的错误次数。
+class _Trial:
+    """正在进行的Turn，以及从它的事件中得到的摘要。
 
-    默认窗口覆盖一条命令的最长运行时间（评测配置900秒）再加一分钟：CPU争抢来自任务命令本身，
-    不会长于命令期限；超出窗口仍按协议错误结束。整题期限另行约束。
+    事件是唯一依据：审批请求、终态、成功的工具数与最终回答都来自同一条事件流，收到即交给save，
+    因此试次在任何时刻中断，此前的证据都已经保存。
     """
 
-    window_seconds: float = 960.0
-    first_delay_seconds: float = 1.0
-    max_delay_seconds: float = 30.0
-    absorbed: int = 0
+    client: AgentClient
+    trial_id: UUID
+    turn: TurnView
+    thread_id: UUID
+    decide: ApprovalPolicy
+    actor: str
+    save: SaveEvent
+    status: str = "accepted"
+    cursor: int = 0
+    page_size: int = 64
+    stopping: bool = False
+    approvals: int = 0
+    tools_succeeded: int = 0
+    answer_digest: str | None = None
+    tools: dict[UUID, str] = field(default_factory=dict)
 
-    async def __call__[T](self, read: Callable[[], Awaitable[T]]) -> T:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.window_seconds
-        delay = self.first_delay_seconds
-        while True:
-            try:
-                return await read()
-            except AgentSDKError as error:
-                remaining = deadline - loop.time()
-                if error.code not in _TRANSIENT_READ_CODES or remaining <= 0:
-                    raise
-            self.absorbed += 1
-            await asyncio.sleep(min(delay, remaining))
-            delay = min(delay * 2, self.max_delay_seconds)
+    @property
+    def finished(self) -> bool:
+        return self.status in _TERMINAL
 
+    async def follow(self) -> None:
+        """处理事件直到Turn结束；遇到策略不能回应的审批或提问时抛出NeedsHumanInput。"""
+        while not self.finished:
+            page, self.page_size = await read_event_page(
+                lambda limit: self.client.next_events(
+                    self.thread_id, after_cursor=self.cursor, wait_ms=1000, limit=limit
+                ),
+                self.page_size,
+            )
+            for event in page.replay.events:
+                self.cursor = event.cursor
+                if event.turn_id == self.turn.turn_id:
+                    self.save(event)
+                    await self._handle(event)
+            self.cursor = max(self.cursor, page.replay.scanned_through)
 
-@dataclass
-class EventPages:
-    """事件分页读取：服务端拒绝超限的事件页时减半页长重读，此后保持缩小（同产品CLI的分页策略）。
+    async def stop(self) -> None:
+        """取消Turn并读到它结束；限期内没有结束的，摘要如实写明没有确认终态。"""
+        self.stopping = True
+        try:
+            async with asyncio.timeout(_SETTLE_SECONDS):
+                await self.client.cancel_turn(
+                    self.thread_id, self.turn.turn_id, request_id=f"harbor-{self.trial_id}-cancel"
+                )
+                await self.follow()
+        except (AgentSDKError, TimeoutError):
+            pass
 
-    单个事件受max_output_chars约束，远小于消息上限，页长减到1必能读出。
-    """
+    async def refresh(self) -> None:
+        """读取Turn最新的步数、用量与失败原因。"""
+        try:
+            async with asyncio.timeout(_SETTLE_SECONDS):
+                self.turn = (await self.client.get_thread(self.thread_id)).latest_turn or self.turn
+        except (AgentSDKError, TimeoutError):
+            pass
 
-    limit: int = 64
+    async def _handle(self, event: PublicEvent) -> None:
+        if isinstance(event.data, TurnStatePublicEvent):
+            self.status = event.data.status
+        if not isinstance(event.data, ItemPublicEvent):
+            return
+        content = event.data.item.content
+        if event.data.type == "item_started":
+            if isinstance(content, PublicApprovalRequestContent) and not self.stopping:
+                await self._respond(content)
+            elif isinstance(content, PublicQuestionRequestContent) and not self.stopping:
+                raise NeedsHumanInput
+        elif isinstance(content, PublicToolCallContent):
+            self.tools[content.call_id] = content.tool
+        elif isinstance(content, PublicToolResultContent):
+            self.tools_succeeded += content.outcome == "succeeded"
+        elif isinstance(content, PublicTextContent) and content.kind == "assistant_message":
+            self.answer_digest = hashlib.sha256(content.text.encode()).hexdigest()
 
-    async def read[T](
-        self, fetch: Callable[..., Awaitable[T]], /, *args: object, **kwargs: object
-    ) -> T:
-        while True:
-            try:
-                return await fetch(*args, **kwargs, limit=self.limit)
-            except AgentSDKError as error:
-                if error.code not in _OVERSIZED_PAGE_CODES or self.limit == 1:
-                    raise
-                self.limit //= 2
-
-
-def _runner_error(error: Exception) -> str:
-    code = getattr(error, "code", None)
-    return type(error).__name__ + (f":{code}" if isinstance(code, str) else "")
-
-
-def _record(events: tuple[PublicEvent, ...], items: dict[UUID, PublicItem]) -> None:
-    for event in events:
-        if isinstance(event.data, ItemPublicEvent):
-            items[event.data.item.item_id] = event.data.item
-
-
-async def _catch_up(
-    client: AgentClient,
-    thread_id: UUID,
-    cursor: int,
-    items: dict[UUID, PublicItem],
-    reads: ReadRetry,
-    pages: EventPages,
-) -> int:
-    """读到当前末尾，保证审批请求及其工具调用都已记录。"""
-    while True:
-        page = await reads(
-            partial(pages.read, client.replay_events, thread_id, after_cursor=cursor)
+    async def _respond(self, request: PublicApprovalRequestContent) -> None:
+        outcome = self.decide(request, self.tools.get(request.call_id))
+        if outcome is None:
+            raise NeedsHumanInput
+        await self.client.respond_approval(
+            ApprovalRespondParams(
+                request_id=f"harbor-{self.trial_id}-approval-{request.approval_id}",
+                thread_id=self.thread_id,
+                turn_id=self.turn.turn_id,
+                approval_id=request.approval_id,
+                fingerprint=request.request_fingerprint,
+                decision=PublicApprovalDecision(outcome=outcome, actor=self.actor),
+            )
         )
-        _record(page.events, items)
-        if not page.has_more:
-            return max(cursor, page.scanned_through)
-        if page.scanned_through <= cursor:
-            raise AgentSDKError("replay_stalled", "协议重放未推进")
-        cursor = page.scanned_through
-
-
-def _pending_approval(
-    items: dict[UUID, PublicItem], submitted: set[UUID]
-) -> tuple[PublicApprovalRequestContent, str | None] | None:
-    content = next(
-        (
-            item.content
-            for item in reversed(tuple(items.values()))
-            if isinstance(item.content, PublicApprovalRequestContent)
-            and item.content.decision is None
-            and item.content.approval_id not in submitted
-        ),
-        None,
-    )
-    if content is None:
-        return None
-    tool = next(
-        (
-            item.content.tool
-            for item in items.values()
-            if isinstance(item.content, PublicToolCallContent)
-            and item.content.call_id == content.call_id
-        ),
-        None,
-    )
-    return content, tool
-
-
-async def _completed_evidence(
-    client: AgentClient,
-    thread_id: UUID,
-    turn_id: UUID,
-    pages: EventPages,
-    events: list[PublicEvent] | None = None,
-) -> dict:
-    """完整重放本次Turn：摘要只保留完成回答摘要和成功工具计数；events收集本Turn全部公开事件。"""
-    cursor = 0
-    succeeded = set()
-    answer_digest = None
-    async with asyncio.timeout(_EVIDENCE_REPLAY_SECONDS):
-        while True:
-            page = await pages.read(client.replay_events, thread_id, after_cursor=cursor)
-            for event in page.events:
-                if event.turn_id == turn_id and events is not None:
-                    events.append(event)
-                if event.turn_id != turn_id or event.data.type != "item_finished":
-                    continue
-                item = event.data.item
-                content = item.content
-                if (
-                    item.status == "completed"
-                    and content.kind == "tool_result"
-                    and content.outcome == "succeeded"
-                ):
-                    succeeded.add(item.item_id)
-                if item.status == "completed" and content.kind == "assistant_message":
-                    answer_digest = hashlib.sha256(content.text.encode()).hexdigest()
-            if not page.has_more:
-                return {
-                    "protocol_evidence_complete": True,
-                    "tool_results_succeeded": len(succeeded),
-                    "final_assistant_sha256": answer_digest,
-                }
-            if page.scanned_through <= cursor:
-                raise AgentSDKError("replay_stalled", "协议重放未推进")
-            cursor = page.scanned_through
+        self.approvals += 1
 
 
 async def drive_protocol_trial(
@@ -212,122 +162,67 @@ async def drive_protocol_trial(
     trial_id: UUID,
     approval_mode: ApprovalMode = "manual",
     policy: ApprovalPolicy | None = None,
-    events: list[PublicEvent] | None = None,
-    read_retry: ReadRetry | None = None,
+    save: SaveEvent = lambda event: None,
 ) -> dict:
     """驱动一次显式试次；策略不能回应的审批或提问即取消，超时清理有界且不重试任务。
 
-    events非None时收集本Turn的全部公开事件，供逐步记录使用（只在Turn确认终态后收集）。
-    执行中的只读查询按read_retry重试瞬时认证超时；协议失败时记下错误类型与代码。
+    save逐条收到本Turn的公开事件，供逐步记录使用。协议失败时记下错误类型与代码。
     """
-
     thread: ThreadView | None = None
-    turn: TurnView | None = None
-    reason = "protocol_error"
-    runner_error: str | None = None
-    turn_terminal_confirmed = False
-    cancelled = False
-    decide = policy or approval_policy(approval_mode)
-    reads = read_retry or ReadRetry()
-    pages = EventPages()
-    items: dict[UUID, PublicItem] = {}
-    submitted: set[UUID] = set()
-    initialized = False
+    trial: _Trial | None = None
+    reason, runner_error, initialized = "protocol_error", None, False
     try:
         async with asyncio.timeout(budget.timeout_seconds):
             await client.initialize()
             initialized = True
-            pages.limit = min(pages.limit, client.initialized.limits.max_replay_events)
             thread = await client.create_thread(workspace, request_id=f"harbor-{trial_id}-thread")
             turn = await client.start_turn(
-                thread.thread_id,
-                instruction,
-                request_id=f"harbor-{trial_id}-turn",
-                budget=budget,
+                thread.thread_id, instruction, request_id=f"harbor-{trial_id}-turn", budget=budget
             )
-            thread_id = thread.thread_id
-            cursor = 0
-            while True:
-                thread = await reads(partial(client.get_thread, thread_id))
-                turn = thread.latest_turn
-                if turn is None:
-                    raise AgentSDKError("missing_turn", "协议未返回本次Turn")
-                if turn.status in _TERMINAL:
-                    reason = turn.status
-                    turn_terminal_confirmed = True
-                    break
-                awaiting_decided = False
-                if turn.status == "waiting_approval":
-                    cursor = await _catch_up(client, thread_id, cursor, items, reads, pages)
-                    pending = _pending_approval(items, submitted)
-                    outcome = decide(*pending) if pending else None
-                    if pending and outcome:
-                        content = pending[0]
-                        await client.respond_approval(
-                            ApprovalRespondParams(
-                                request_id=f"harbor-{trial_id}-approval-{content.approval_id}",
-                                thread_id=thread.thread_id,
-                                turn_id=turn.turn_id,
-                                approval_id=content.approval_id,
-                                fingerprint=content.request_fingerprint,
-                                decision=PublicApprovalDecision(
-                                    outcome=outcome, actor=f"harnessix-harbor:{approval_mode}"
-                                ),
-                            )
-                        )
-                        submitted.add(content.approval_id)
-                        continue
-                    # 已回应的审批在Turn推进前仍显示waiting_approval，此时等待事件而不是放弃。
-                    awaiting_decided = pending is None and bool(submitted)
-                if turn.status in {"waiting_approval", "waiting_input"} and not awaiting_decided:
-                    reason = "intervention_required"
-                    break
-                page = await reads(
-                    partial(
-                        pages.read, client.next_events, thread_id, after_cursor=cursor, wait_ms=1000
-                    )
-                )
-                _record(page.replay.events, items)
-                cursor = max(cursor, page.replay.scanned_through)
+            trial = _Trial(
+                client=client,
+                trial_id=trial_id,
+                turn=turn,
+                thread_id=thread.thread_id,
+                decide=policy or approval_policy(approval_mode),
+                actor=f"harnessix-harbor:{approval_mode}",
+                save=save,
+            )
+            await trial.follow()
+            reason = trial.status
     except TimeoutError:
         reason = "deadline_exceeded"
+    except NeedsHumanInput:
+        reason = "intervention_required"
     except AgentSDKError as error:
         # App Server未完成初始化即失败：产品没有运行过任务，属于环境或安装问题。
         reason = "protocol_error" if initialized else "server_unavailable"
         runner_error = _runner_error(error)
-    except asyncio.CancelledError:
-        cancelled = True
     finally:
-        if thread is not None and (turn is None or turn.status not in _TERMINAL):
-            try:
-                async with asyncio.timeout(3):
-                    current = await client.get_thread(thread.thread_id)
-                    if current.latest_turn is not None:
-                        turn = await client.cancel_turn(
-                            thread.thread_id,
-                            current.latest_turn.turn_id,
-                            request_id=f"harbor-{trial_id}-cancel",
-                        )
-                        turn_terminal_confirmed = turn.status in _TERMINAL
-            except (AgentSDKError, TimeoutError):
-                pass
-    if cancelled:
-        raise asyncio.CancelledError
-    evidence = {
-        "protocol_evidence_complete": False,
-        "tool_results_succeeded": None,
-        "final_assistant_sha256": None,
-    }
-    if thread is not None and turn is not None and turn_terminal_confirmed:
-        try:
-            collected: list[PublicEvent] = []
-            evidence = await _completed_evidence(
-                client, thread.thread_id, turn.turn_id, pages, collected
-            )
-            if events is not None:
-                events.extend(collected)
-        except (AgentSDKError, TimeoutError):
-            pass
+        if trial is not None and not trial.finished:
+            await trial.stop()
+    if trial is not None:
+        await trial.refresh()
+    return _summary(trial_id, reason, runner_error, approval_mode, thread, trial)
+
+
+def _runner_error(error: Exception) -> str:
+    """异常类型；SDK的说明可以公开，一并写出，其中有服务端退出的原因。"""
+    explained = f":{error}" if isinstance(error, AgentSDKError) else ""
+    return type(error).__name__ + explained
+
+
+def _summary(
+    trial_id: UUID | str,
+    reason: str,
+    runner_error: str | None,
+    approval_mode: ApprovalMode,
+    thread: ThreadView | None = None,
+    trial: _Trial | None = None,
+) -> dict:
+    """试次摘要；没有得到的内容写null，不用零代替。"""
+    turn = trial.turn if trial else None
+    finished = trial is not None and trial.finished
     return {
         "spec_version": "harnessix.harbor-protocol-result/v1",
         "trial_id": str(trial_id),
@@ -344,39 +239,12 @@ async def drive_protocol_trial(
         "usage_source": "agent_protocol_turn",
         "usage_completeness": "unknown",
         "cost_completeness": "unknown",
-        "turn_terminal_confirmed": turn_terminal_confirmed,
+        "turn_terminal_confirmed": finished,
+        "protocol_evidence_complete": finished,
         "approval_mode": approval_mode,
-        "auto_approvals": len(submitted),
-        "transient_read_errors": reads.absorbed,
-        **evidence,
-    }
-
-
-def unavailable_result(arguments: argparse.Namespace, error: Exception) -> dict:
-    """App Server或转发未能启动时仍写出完整摘要，避免空文件让Harbor整个Job中断。"""
-    return {
-        "spec_version": "harnessix.harbor-protocol-result/v1",
-        "trial_id": arguments.trial_id,
-        "reason": "server_unavailable",
-        "runner_error": _runner_error(error),
-        "thread_id": None,
-        "turn_id": None,
-        "turn_status": None,
-        "failure_category": None,
-        "failure_code": None,
-        "model_steps": None,
-        "input_tokens": None,
-        "output_tokens": None,
-        "usage_source": "agent_protocol_turn",
-        "usage_completeness": "unknown",
-        "cost_completeness": "unknown",
-        "turn_terminal_confirmed": False,
-        "approval_mode": arguments.approval_mode,
-        "auto_approvals": 0,
-        "transient_read_errors": 0,
-        "protocol_evidence_complete": False,
-        "tool_results_succeeded": None,
-        "final_assistant_sha256": None,
+        "auto_approvals": trial.approvals if trial else 0,
+        "tool_results_succeeded": trial.tools_succeeded if trial and finished else None,
+        "final_assistant_sha256": trial.answer_digest if trial and finished else None,
     }
 
 
@@ -453,34 +321,35 @@ async def _drive(arguments: argparse.Namespace, instruction: str) -> dict:
         graceful_shutdown_timeout_seconds=2.0,
         terminate_timeout_seconds=2.0,
     )
-    events: list[PublicEvent] = []
     result: dict | None = None
-    try:
-        async with AgentClient(transport) as client:
-            result = await drive_protocol_trial(
-                client,
-                workspace=arguments.workspace,
-                instruction=instruction,
-                budget=budget,
-                trial_id=UUID(arguments.trial_id),
-                approval_mode=arguments.approval_mode,
-                events=events,
-            )
-    except AgentSDKError:
-        # 关闭已退出的App Server也会报错；已得到的试次结果不能因此丢失。
-        if result is None:
-            raise
-    if arguments.events_output is not None and events:
-        _write_events(Path(arguments.events_output), events)
+    with _event_log(arguments.events_output) as save:
+        try:
+            async with AgentClient(transport) as client:
+                result = await drive_protocol_trial(
+                    client,
+                    workspace=arguments.workspace,
+                    instruction=instruction,
+                    budget=budget,
+                    trial_id=UUID(arguments.trial_id),
+                    approval_mode=arguments.approval_mode,
+                    save=save,
+                )
+        except AgentSDKError:
+            # 关闭已退出的App Server也会报错；已得到的试次结果不能因此丢失。
+            if result is None:
+                raise
     return result
 
 
-def _write_events(path: Path, events: list[PublicEvent]) -> None:
-    """本Turn公开事件逐行写入0600文件；已存在即失败，不覆盖。"""
+@contextmanager
+def _event_log(path: str | None) -> Iterator[SaveEvent]:
+    """本Turn公开事件逐行写入0600文件，收到即落盘；已存在即失败，不覆盖。"""
+    if path is None:
+        yield lambda event: None
+        return
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-        for event in events:
-            output.write(event.model_dump_json() + "\n")
+    with os.fdopen(descriptor, "w", encoding="utf-8", buffering=1) as output:
+        yield lambda event: output.write(event.model_dump_json() + "\n")
 
 
 def main() -> None:
@@ -517,7 +386,13 @@ def main() -> None:
             try:
                 result = asyncio.run(_run(arguments, instruction))
             except (AgentSDKError, OSError, ValueError) as error:
-                result = unavailable_result(arguments, error)
+                # App Server或转发未能启动时仍写出完整摘要，空文件会让Harbor整个Job中断。
+                result = _summary(
+                    arguments.trial_id,
+                    "server_unavailable",
+                    _runner_error(error),
+                    arguments.approval_mode,
+                )
             json.dump(result, output)
         raise SystemExit(0 if result["reason"] == "completed" else 1)
     except (AgentSDKError, OSError, ValueError):

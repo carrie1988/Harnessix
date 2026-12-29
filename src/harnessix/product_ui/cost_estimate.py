@@ -124,7 +124,7 @@ def chain_list_price(config: Path, profile: str | None) -> ListPrice | None:
     try:
         snapshot = load_product_config(config)
         chain = snapshot.config.profile_chain(profile)
-    except (OSError, ValueError, KeyError, KernelError):
+    except OSError, ValueError, KeyError, KernelError:
         return None
     if len(chain) != 1:
         return None
@@ -148,7 +148,7 @@ def chain_model_name(config: Path, profile: str | None) -> str | None:
     try:
         snapshot = load_product_config(config)
         return snapshot.config.profile_chain(profile)[0].model
-    except (OSError, ValueError, KeyError, IndexError, KernelError):
+    except OSError, ValueError, KeyError, IndexError, KernelError:
         return None
 
 

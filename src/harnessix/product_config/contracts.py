@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from typing import Final, Literal, Self
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from pydantic import AwareDatetime, ConfigDict, Field, field_validator, model_validator
 
+from harnessix.domain.digests import Revision, digest
 from harnessix.domain.models import ContractModel
-from harnessix.execution.contracts import canonical_digest
 from harnessix.models.config import (
     LOOPBACK_HOSTS,
     LoopbackProxyUrl,
@@ -20,7 +19,6 @@ from harnessix.models.config import (
 )
 from harnessix.product_config import profile_options as options
 from harnessix.product_config.runtime_options import ServiceFailureRetries, WorkspaceReadTimeout
-from harnessix.tools.contracts import Revision
 
 # 端点已求证的思考开关格式：DashScope发送enable_thinking，DeepSeek发送thinking.type，
 # vLLM发送chat_template_kwargs.enable_thinking（交给Qwen3系对话模板）。
@@ -36,16 +34,10 @@ ThinkingMode = Literal["tool_steps", "every_step", "off"]
 # SWE-bench v40实测单步推理可达1.35万Token，低于该值时推理易用满输出而截断。
 THINKING_MIN_OUTPUT_TOKENS = 16_384
 # 请求封装在模型上下文窗口中的固定预留，单位与`context_window_tokens`相同（模型的真实Token）。
-# `context_budget`用 窗口 − 输出上限 − 本预留 换算Context输入上限。另有一处按数值使用：
-# `ProductContextBudget.context_limits`把它加进合成的`ContextLimits`窗口（UTF-8字节输入上限 +
-# 输出Token + 本值），只为与`ContextLimits`两项默认开销之和（512 + 1024）抵消，不表示字节数。
+# 用于校验窗口能否容纳两倍的（输出上限加本预留），以及换算压缩的位置。
 CONTEXT_OVERHEAD_TOKENS: Final = 1536
-ContextCompaction = Literal["half_window", "third_window"]  # 声明窗口时的压缩点，见context_budget
-# 配置审计事件的种类：loaded是某份配置快照第一次存入状态库，activated是活动配置或活动Profile
-# 发生切换。migrated是已删除的`harnessix config migrate`命令记录v1到v2迁移时写的种类，当前版本
-# 不再写它；这个取值与`ConfigAuditEvent.migration_receipt_sha256`字段仍是状态库审计事件格式与
-# 事件摘要的一部分，所以保留在合同里，格式不变。
-ConfigAuditOperation = Literal["loaded", "activated", "migrated"]
+# 声明窗口时，历史达到窗口的多少就压缩。
+ContextCompaction = Literal["half_window", "third_window"]
 # 一项配置诊断检查的结论：`passed`表示通过，`failed`表示未通过。
 DiagnosticStatus = Literal["passed", "failed"]
 # 一项配置诊断检查的对象种类；与subject_id、code一起构成检查在报告里的排序键。
@@ -102,8 +94,8 @@ class SecretReference(ProductConfigContract):
         return _single_line(value)
 
 
-# 一份凭据从哪个环境变量读取。配置文件只保存变量名；值在运行时由
-# runtime.environment_secret_provider从进程环境读出，不进入配置文件和配置快照。
+# 一份凭据从哪个环境变量读取。配置文件只保存变量名；值在启动时从进程环境读出，不进入配置文件和
+# 配置快照。
 class EnvironmentSecretSourceConfig(ProductConfigContract):
     # 这条来源提供的凭据（名称与版本）。
     secret: SecretReference
@@ -112,8 +104,8 @@ class EnvironmentSecretSourceConfig(ProductConfigContract):
 
 
 # 一个模型服务端点：协议种类、地址、凭据引用，以及该端点在请求格式上的特殊约定（见各字段）。
-# 由配置向导（wizard.build_product_config）生成，也可以由用户手写；运行时由
-# runtime.default_provider_factory按它和ModelProfile构造模型Provider。
+# 由配置向导（wizard.build_product_config）生成，也可以由用户手写；启动时由
+# host.models按它和ModelProfile创建模型。
 # 校验保证：base_url是HTTPS或本机回环HTTP，声明self_hosted时才接受内网明文地址；
 # 不是Chat Completions协议的端点（例如Anthropic）不带OpenAI专属选项；声明思考协议时输出Token参数
 # 必须是max_tokens；
@@ -159,7 +151,7 @@ class ProviderDefinition(ProductConfigContract):
     @classmethod
     def valid_base_url(cls, data: object) -> object:
         """校验并规范化base_url；是否接受内网明文地址取决于同一对象上的self_hosted。"""
-        return with_validated_base_url(data, private_network_field="self_hosted")
+        return with_validated_base_url(data)
 
     @model_validator(mode="after")
     def provider_options(self) -> Self:
@@ -261,12 +253,12 @@ class ModelProfile(ProductConfigContract):
             parallel_tool_calls=False,
         )
     )
-    # 本Profile失败时依次改用的Profile；切换条件见runtime.SafeFallbackProvider。
+    # 本Profile失败时依次改用的Profile；只在还没有输出内容时切换。
     fallback_profiles: tuple[str, ...] = Field(default=(), max_length=5)
     # 单次请求的输出上限，单位是Provider的输出Token，范围 1 到 1000000，默认 4096。
     max_output_tokens: int = Field(default=4096, ge=1, le=1_000_000)
-    # 模型上下文窗口，单位是模型的真实Token；None表示未声明，Context上限沿用固定值（见
-    # `profile_options.ContextWindowTokens`与`context_budget`）。
+    # 模型上下文窗口，单位是模型的真实Token；None表示未声明，由Agent核心按模型决定
+    # 何时压缩。
     context_window_tokens: options.ContextWindowTokens = None
     # 单次请求的总时限，单位是秒，取值 (0, 3600]，默认 120。
     timeout_seconds: float = Field(default=120, gt=0, le=3600)
@@ -275,10 +267,10 @@ class ModelProfile(ProductConfigContract):
     # 一次模型请求在这个Profile上最多尝试几次；配置了service_failure_retries时以后者为准。
     max_attempts: int = Field(default=2, ge=1, le=6)
     # 重试等待的基数，单位是秒，取值 0 到 10，默认 0.5。第`n`次尝试（从 0 计）失败后等待
-    # max(基数 × 2^n, 服务端`Retry-After`秒数，后者最多 60)（`models._provider_io`）。
+    # max(基数 × 2^n, 服务端`Retry-After`秒数，后者最多 60)。
     retry_delay_seconds: float = Field(default=0.5, ge=0, le=10)
-    # 以下四项是单次请求的传输上限：请求体、响应体、单个SSE帧的字节数，SSE帧（和网络分块）的个数。
-    # 默认值：请求体与响应体各 2 MiB，单个SSE帧 256 KiB，帧（分块）10000 个。
+    # 以下四项曾用来限制单次请求与响应的大小。现在传输由官方SDK负责，这些值不再生效，只为读取已有
+    # 的配置文件保留。
     max_request_bytes: int = Field(default=2_097_152, ge=1024, le=16_777_216)
     max_response_bytes: int = Field(default=2_097_152, ge=1024, le=16_777_216)  # 1 KiB～16 MiB
     max_frame_bytes: int = Field(default=262_144, ge=128, le=1_048_576)  # 128 字节～1 MiB
@@ -580,9 +572,9 @@ def product_config_digest(config: ProductConfigV2) -> str:
         config: 已通过校验的配置；不写入文件的默认值不参与摘要。
 
     Returns:
-        64 个小写十六进制字符的SHA-256摘要（`canonical_digest`的编码规则）。
+        64 个小写十六进制字符的SHA-256摘要（`digest`的编码规则）。
     """
-    return canonical_digest(config.model_dump(mode="json", warnings="error"))
+    return digest(config.model_dump(mode="json", warnings="error"))
 
 
 # 一次读入的配置及其两个摘要：source_sha256是配置文件原始字节的SHA-256，config_sha256是解析后
@@ -644,9 +636,7 @@ def profile_selection_digest(selection: ProfileSelection) -> str:
     Returns:
         64 个小写十六进制字符的SHA-256摘要。
     """
-    return canonical_digest(
-        selection.model_dump(mode="json", exclude={"selection_sha256"}, warnings="error")
-    )
+    return digest(selection.model_dump(mode="json", exclude={"selection_sha256"}, warnings="error"))
 
 
 # 配置诊断里的一项检查结果：对哪个对象（scope加subject_id）做了哪项检查（code），是否通过。
@@ -701,114 +691,7 @@ def diagnostic_report_digest(report: ConfigurationDiagnosticReport) -> str:
     Returns:
         64 个小写十六进制字符的SHA-256摘要。
     """
-    return canonical_digest(
-        report.model_dump(mode="json", exclude={"report_sha256"}, warnings="error")
-    )
-
-
-# 状态库里配置审计链的一环：某份配置被保存或被激活。只由SQLiteProductConfigStore
-# 在写事务里追加；sequence从1连续递增，每个事件记下前一个事件的摘要，读取时整条链重新核对。
-# 校验保证：第一个事件没有前驱摘要、其余都有；只有activated带Profile与切换前的活动配置
-# （首次激活时为空）；只有migrated带迁移收据摘要；摘要与内容相符。当前版本只写loaded与activated，
-# migrated及其收据摘要字段的含义见`ConfigAuditOperation`。
-class ConfigAuditEvent(ProductConfigContract):
-    # 合同版本标识，固定为`harnessix.config-audit-event/v1`。
-    spec_version: Literal["harnessix.config-audit-event/v1"] = "harnessix.config-audit-event/v1"
-    sequence: int = Field(ge=1)  # 在审计链中的序号，从 1 开始连续递增
-    operation: ConfigAuditOperation  # 事件种类
-    config_sha256: Revision  # 事件涉及的配置快照的`config_sha256`
-    # 被激活的Profile；只有`activated`事件带它，其余为None。
-    profile_id: str | None = Field(default=None, pattern=_IDENTIFIER)
-    # 切换前活动配置的`config_sha256`；只有`activated`事件可以带，首次激活时为None。
-    previous_active_sha256: Revision | None = None
-    # 切换前的活动Profile；与`previous_active_sha256`同时为None或同时有值。
-    previous_active_profile: str | None = Field(default=None, pattern=_IDENTIFIER)
-    # 迁移收据的`receipt_sha256`；只有`migrated`事件带它，其余为None。当前版本写入的事件恒为None，
-    # 字段保留是因为它进入`digest`的计算（见`ConfigAuditOperation`）。
-    migration_receipt_sha256: Revision | None = None
-    # 链上前一个事件的digest；第一个事件为None。
-    previous_digest: Revision | None = None
-    occurred_at: AwareDatetime  # 事件发生的时间（带时区）
-    digest: Revision  # 除本字段外全部内容的规范摘要（`config_audit_event_digest`）
-
-    @model_validator(mode="after")
-    def valid_event(self) -> Self:
-        """各可选字段只在对应的操作种类上出现，链位置与前驱摘要一致，摘要与内容相符。"""
-        previous_complete = (self.previous_active_sha256 is None) == (
-            self.previous_active_profile is None
-        )
-        if (
-            (self.sequence == 1) != (self.previous_digest is None)
-            or (self.operation == "activated") != (self.profile_id is not None)
-            or (self.operation == "migrated") != (self.migration_receipt_sha256 is not None)
-            or not previous_complete
-            or (self.operation != "activated" and self.previous_active_sha256 is not None)
-            or self.digest != config_audit_event_digest(self)
-        ):
-            raise ValueError("配置审计事件不一致")
-        return self
-
-
-def config_audit_event_digest(event: ConfigAuditEvent) -> str:
-    """计算配置审计事件除`digest`外全部内容的规范摘要。
-
-    Args:
-        event: 审计事件；可以是`model_construct`构造、尚未校验的候选对象。
-
-    Returns:
-        64 个小写十六进制字符的SHA-256摘要。
-    """
-    return canonical_digest(event.model_dump(mode="json", exclude={"digest"}, warnings="error"))
-
-
-# 一次从主Profile改用回退Profile的决定，是状态库里另一条独立Hash链（Fallback链）的一环。
-# 由SafeFallbackProvider在切换前经SQLiteProductConfigStore.record_fallback写入：写入失败就不切换。
-# 两个exposed字段固定为False，表示切换发生时没有任何响应内容或工具调用到达过调用方。
-# 校验保证：来源与目标Profile不同，链位置与前驱摘要一致，摘要与内容相符。
-class ProviderFallbackDecision(ProductConfigContract):
-    # 合同版本标识，固定为`harnessix.provider-fallback-decision/v1`。
-    spec_version: Literal["harnessix.provider-fallback-decision/v1"] = (
-        "harnessix.provider-fallback-decision/v1"
-    )
-    sequence: int = Field(ge=1)  # 在Fallback链中的序号，从 1 开始连续递增
-    config_sha256: Revision  # 切换时使用的配置快照的`config_sha256`
-    thread_id: UUID  # 发生切换的模型请求所属的Thread
-    turn_id: UUID  # 发生切换的模型请求所属的Turn
-    step: int = Field(ge=1)  # 发生切换的模型请求的`ModelRequest.step`，从 1 开始
-    from_profile: str = Field(pattern=_IDENTIFIER)  # 失败的Profile
-    from_provider: str = Field(pattern=_IDENTIFIER)  # 失败Profile引用的端点
-    to_profile: str = Field(pattern=_IDENTIFIER)  # 改用的回退Profile
-    to_provider: str = Field(pattern=_IDENTIFIER)  # 回退Profile引用的端点
-    # 触发切换的失败分类：`transport`传输失败，`rate_limit`限流，`provider_internal`服务端内部错误。
-    failure_code: Literal["transport", "rate_limit", "provider_internal"]
-    response_exposed: Literal[False] = False  # 固定为False，含义见类注释
-    tool_call_exposed: Literal[False] = False  # 固定为False，含义见类注释
-    previous_digest: Revision | None = None  # 链上前一个决策的`digest`；第一个决策为None
-    occurred_at: AwareDatetime  # 作出决策的时间（带时区）
-    digest: Revision  # 除本字段外全部内容的规范摘要（`provider_fallback_decision_digest`）
-
-    @model_validator(mode="after")
-    def valid_decision(self) -> Self:
-        """来源与目标Profile不同，链位置与前驱摘要一致，摘要与内容相符。"""
-        if (
-            self.from_profile == self.to_profile
-            or (self.sequence == 1) != (self.previous_digest is None)
-            or self.digest != provider_fallback_decision_digest(self)
-        ):
-            raise ValueError("Provider Fallback决策不一致")
-        return self
-
-
-def provider_fallback_decision_digest(decision: ProviderFallbackDecision) -> str:
-    """计算Fallback决策除`digest`外全部内容的规范摘要。
-
-    Args:
-        decision: Fallback决策；可以是`model_construct`构造、尚未校验的候选对象。
-
-    Returns:
-        64 个小写十六进制字符的SHA-256摘要。
-    """
-    return canonical_digest(decision.model_dump(mode="json", exclude={"digest"}, warnings="error"))
+    return digest(report.model_dump(mode="json", exclude={"report_sha256"}, warnings="error"))
 
 
 def build_profile_selection(

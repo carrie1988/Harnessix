@@ -1,7 +1,7 @@
 """模型请求进行中的生成阶段与用量估算：只用于显示，请求结束后以服务商报回的用量为准。
 
 服务商在请求结束时才报回用量；一次请求可能持续几分钟，其间Token与费用一直不变，界面看起来像卡住。
-这里从生成进度流（按类别累计的字节数，见agent/generation_progress.py）估算本次请求已经生成了多少，
+这里从生成进度流（按类别累计的字节数，见 protocol/live_streams.py）估算本次请求已经生成了多少，
 并用上一次请求的用量估算本次请求的输入。估算按字节数换算，与实际值有偏差，界面一律标明“约”。
 """
 
@@ -10,21 +10,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from harnessix.agent.generation_progress import GenerationCounts, latest_counts
 from harnessix.product_ui.projection import ProductViewState
+from harnessix.protocol.live_streams import GenerationCounts, latest_counts
+from harnessix.protocol.tool_names import EDITS
 
-# 与上下文预算换算模型窗口时相同的口径（`product_runtime.context_budget`）：约3个UTF-8字节折合
+# 约3个UTF-8字节折合
 # 1个Provider Token（中文一字约1个，英文与代码约4个字符1个）。
 UTF8_BYTES_PER_TOKEN: Final = 3
-# 修改文件的工具：模型正在生成它的参数时，阶段显示为“正在生成修改内容”。
-_PATCH_TOOL: Final = "apply_patch_batch"
 # 工具调用开始后参数只到了开头这么多字节：服务端在把参数攒到写完才整段发出（ADR 0166），
 # 例如vLLM与百炼只先发出`{"files": `。逐段返回参数的服务几秒内就会超过这个数。
 HELD_BACK_PREFIX_BYTES: Final = 64
-# 请求进行中的生成阶段：`thinking`只有思考输出；`editing`正在生成`apply_patch_batch`的参数；
+# 请求进行中的生成阶段：`thinking`只有思考输出；`editing`正在生成修改文件的参数；
 # `calling`正在生成其他工具的参数；`replying`正在生成回复正文。
 GenerationPhase = Literal["thinking", "editing", "calling", "replying"]
-# 失败尝试的类别（agent/generation_progress.py发布的固定词）到界面说明。
+# 失败尝试的类别（见 `protocol.live_streams`）到界面说明。
 _FAILURE_TEXT: Final = {
     "network": "网络中断或超时",
     "rate_limit": "被限流",
@@ -125,7 +124,7 @@ def compacting(view: ProductViewState | None) -> bool:
 def in_flight_request(view: ProductViewState | None) -> InFlightRequest | None:
     """当前Turn正在调用模型且已有生成内容（或工具调用已开始）时给出估算；否则返回None。
 
-    阶段判定：有工具参数或工具名时，工具是`apply_patch_batch`为`editing`，否则为`calling`；
+    阶段判定：有工具参数或工具名时，是修改文件的工具为`editing`，否则为`calling`；
     否则有正文为`replying`；否则为`thinking`。工具调用阶段且参数不超过`HELD_BACK_PREFIX_BYTES`
     字节时`arguments_held_back`为真（服务端写完参数才整段返回，ADR 0166）。
 
@@ -143,7 +142,7 @@ def in_flight_request(view: ProductViewState | None) -> InFlightRequest | None:
         return None
     phase: GenerationPhase = "thinking"
     if counts.arguments or counts.tool:
-        phase = "editing" if counts.tool == _PATCH_TOOL else "calling"
+        phase = "editing" if counts.tool in EDITS else "calling"
     elif counts.text:
         phase = "replying"
     return InFlightRequest(

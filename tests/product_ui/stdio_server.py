@@ -1,35 +1,22 @@
-"""为Product UI纵向测试提供真实JSONL子进程，不参与发行物构建。"""
-
-from __future__ import annotations
+"""真实的产品服务进程，只有模型是写好的。由界面测试启动，不参与发行。"""
 
 import asyncio
 import sys
 from pathlib import Path
 
-from harnessix.agent.runtime import AgentRuntime
+from agentweft.testing.models import ScriptedModel
+
 from harnessix.app_server.server import AgentProtocolServer
-from harnessix.app_server.service import AgentApplicationService
 from harnessix.app_server.stdio import run_stdio
-from harnessix.models.scripted import FakeProvider
-from harnessix.protocol.requests import SQLiteProtocolRequestStore
-from harnessix.session.sqlite import SQLiteSessionStore
+from harnessix.host.postgres import embedded_postgres
+from tests.host.sessions import running_service
 
 
-async def _serve(database: Path, workspace: Path) -> None:
-    sessions = SQLiteSessionStore(database)
-    workspace_root = await asyncio.to_thread(workspace.resolve, strict=True)
-    async with AgentRuntime(sessions, FakeProvider("stdio恢复完成")) as runtime:
-        service = AgentApplicationService(
-            runtime,
-            sessions,
-            SQLiteProtocolRequestStore(sessions.path),
-            workspace=workspace_root,
-        )
-        await run_stdio(
-            AgentProtocolServer(service),
-            sys.stdin.buffer,
-            sys.stdout.buffer,
-        )
+async def _serve(state: Path, workspace: Path) -> None:
+    """处理协议请求直到输入结束。"""
+    model = ScriptedModel(always="stdio恢复完成")
+    async with embedded_postgres(state) as dsn, running_service(dsn, workspace, model) as service:
+        await run_stdio(AgentProtocolServer(service), sys.stdin.buffer, sys.stdout.buffer)
 
 
 if __name__ == "__main__":

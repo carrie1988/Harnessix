@@ -354,7 +354,7 @@ class RecoverableAgentSession:
                     and 1 <= command.allocated_state_revision <= state.state_revision
                     and command.sequence < state.next_command_sequence
                 )
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 valid_identity = False
             if not valid_identity:
                 raise ProductUIError("client_command_invalid", "命令身份不属于当前客户端")

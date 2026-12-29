@@ -42,7 +42,6 @@ def prepare(request: JsonRpcRequest, *, is_new: bool = True) -> bytes | Prepared
         is_new=is_new,
         limits=ProtocolLimits(),
         methods=("thread/get",),
-        artifact_pages=True,
         version="test-server",
     )
 
@@ -94,7 +93,6 @@ def test_initialize_reports_mcp_servers_that_did_not_start() -> None:
         is_new=True,
         limits=ProtocolLimits(),
         methods=("thread/get",),
-        artifact_pages=True,
         version="test-server",
         unavailable_mcp_servers=unavailable,
     )
@@ -110,35 +108,10 @@ def test_initialize_reports_mcp_servers_that_did_not_start() -> None:
         unavailable
     )
     assert json.loads(default.frame)["result"]["unavailableMcpServers"] == []
+    assert json.loads(default.frame)["result"]["skippedMcpTools"] == []
     # 旧服务端的握手结果没有这个字段：新客户端按“全部连上”读取。
     older = {key: value for key, value in wire.items() if key != "unavailableMcpServers"}
     assert InitializeResult.model_validate_json(json.dumps(older)).unavailable_mcp_servers == ()
-
-
-def test_initialize_reports_mcp_tools_that_were_skipped() -> None:
-    # ADR 0127第3版：连上的Server里定义不合规的工具被跳过，握手结果带上它们，客户端据此提示用户。
-    skipped = (
-        SkippedMcpTool(server_id="github", tool="create_issue", reason="mcp_tool_schema_invalid"),
-    )
-    response = prepare_initialization(
-        initialize_request(),
-        is_new=True,
-        limits=ProtocolLimits(),
-        methods=("thread/get",),
-        artifact_pages=True,
-        version="test-server",
-        skipped_mcp_tools=skipped,
-    )
-
-    assert isinstance(response, PreparedInitialization)
-    wire = json.loads(response.frame)["result"]
-    assert wire["skippedMcpTools"] == [
-        {"serverId": "github", "tool": "create_issue", "reason": "mcp_tool_schema_invalid"}
-    ]
-    assert InitializeResult.model_validate_json(json.dumps(wire)).skipped_mcp_tools == skipped
-    # 旧服务端的握手结果没有这个字段：新客户端按“没有跳过”读取。
-    older = {key: value for key, value in wire.items() if key != "skippedMcpTools"}
-    assert InitializeResult.model_validate_json(json.dumps(older)).skipped_mcp_tools == ()
 
 
 @pytest.mark.parametrize("tool", ["", "1abc", "bad name", "x" * 129, "名字"])

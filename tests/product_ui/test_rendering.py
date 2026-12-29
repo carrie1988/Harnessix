@@ -280,22 +280,15 @@ def test_a_user_cancel_reads_as_a_notice_not_an_error() -> None:
     ] == [("错误", "模型超时（model_timeout）")]
     wrong_key = transcript_lines(view("provider_authentication", "Provider 返回结构化失败"))
     assert wrong_key[0].text.startswith("模型服务拒绝了 API Key")
-    unknown = transcript_lines(view("uncertain_effect", "存在未知效果，禁止自动重放"))
-    assert unknown[0].role == "错误" and unknown[0].text.startswith("操作结果无法确认")
-    assert "uncertain_effect" not in unknown[0].text
-    # MCP工具的效果在工作区之外：除了看工作区改动，还要说明到对应的服务里确认。
-    assert "git status" in unknown[0].text and "MCP 工具" in unknown[0].text
     # Beta反馈HX-05：连接失败只说检查网络，没有说怎样接着做。
     dropped = transcript_lines(view("provider_transport", "Provider 返回结构化失败"))
     assert dropped[0].text.startswith("连不上模型服务，请检查网络或代理设置")
     assert "直接发送“继续”就能接着做" in dropped[0].text
     # Beta Issue #3：上下文耗尽只显示内部说明和错误码，没有恢复办法。
-    exhausted = transcript_lines(
-        view("context_budget_exceeded", "Runtime 或用户必选指令超过可用 Context 输入预算")
-    )
-    assert exhausted[0].role == "错误" and "context_budget_exceeded" not in exhausted[0].text
-    # Windows实测（Issue #3评论）：调大窗口后重新打开，原会话可以继续，这是首选的办法。
-    assert "调大窗口" in exhausted[0].text and "在这个会话里继续" in exhausted[0].text
+    exhausted = transcript_lines(view("provider_context_overflow", "内容超出模型的上下文长度"))
+    assert exhausted[0].role == "错误" and "context_overflow" not in exhausted[0].text
+    # Issue #3评论：改正窗口后重新打开，原会话可以继续，这是首选的办法。
+    assert "核对配置的窗口" in exhausted[0].text and "在这个会话里继续" in exhausted[0].text
     assert "--context-window-tokens" in exhausted[0].text
     assert "Ctrl+N 新建会话" in exhausted[0].text
     # Beta Issue #1：模型输出不合规时同样要说明怎样接着做。
@@ -304,10 +297,9 @@ def test_a_user_cancel_reads_as_a_notice_not_an_error() -> None:
     )
     assert malformed[0].text.startswith("模型服务返回的内容不完整或格式不对")
     assert "直接发送“继续”就能接着做" in malformed[0].text
-    # Beta Issue #8：核对会话记录超时只显示内部说明，没有恢复办法。
-    slow = transcript_lines(view("context_artifact_timeout", "模型历史Artifact验证超过时间上限"))
-    assert slow[0].text.startswith("核对会话记录超时") and "context_artifact" not in slow[0].text
-    assert "发送“继续”" in slow[0].text and "Ctrl+N 新建会话" in slow[0].text
+    # 步数与Token都会用完，不能只说Token。
+    spent = transcript_lines(view("budget_exceeded", "模型调用次数达到上限 100"))
+    assert "模型调用次数或 Token 上限" in spent[0].text and "“继续”" in spent[0].text
 
 
 def test_a_discarded_partial_reply_leaves_no_empty_line() -> None:

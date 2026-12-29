@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 
-from harnessix.execution.contracts import canonical_digest
+from harnessix.domain.digests import Revision, digest
 from harnessix.models.config import (
     LOOPBACK_HOSTS,
     LoopbackProxyUrl,
@@ -15,7 +15,6 @@ from harnessix.models.config import (
     provider_kind_traits,
     with_validated_base_url,
 )
-from harnessix.product_config.action_contracts import ProductActionCapabilityReport
 from harnessix.product_config.contracts import (
     ConfigurationDiagnosticReport,
     ProductConfigContract,
@@ -24,12 +23,10 @@ from harnessix.product_config.contracts import (
 )
 from harnessix.product_config.profile_options import ThinkingBudgetTokens, ThinkingEffortOption
 from harnessix.product_config.runtime_options import ServiceFailureRetries
-from harnessix.tools.contracts import Revision
 
 # 预检的两种用途：startup是启动Agent Server前的把关，doctor是用户主动运行的诊断。
 PreflightMode = Literal["startup", "doctor"]
-# 预检运行的宿主平台：`posix`是macOS与Linux，`windows`是Windows
-# （由`preflight.support.native_platform`归一化）。
+# 预检运行的宿主平台：`posix`是macOS与Linux，`windows`是Windows。
 PreflightPlatform = Literal["posix", "windows"]
 # 一项预检检查所属的类别，按检查对象划分：配置文件与配置诊断、Profile、可选依赖、凭据、Workspace、
 # 产品状态目录、平台读取端口、终端界面、Git、Trusted Action。
@@ -121,7 +118,7 @@ class ConfigurationDraft(ProductConfigContract):
     @classmethod
     def valid_base_url(cls, data: object) -> object:
         """校验并规范化base_url；是否接受内网明文地址取决于同一对象上的self_hosted。"""
-        return with_validated_base_url(data, private_network_field="self_hosted")
+        return with_validated_base_url(data)
 
     @field_validator("secret_version")
     @classmethod
@@ -184,9 +181,7 @@ def configuration_write_receipt_digest(receipt: ConfigurationWriteReceipt) -> st
     Returns:
         64 个小写十六进制字符的SHA-256摘要。
     """
-    return canonical_digest(
-        receipt.model_dump(mode="json", exclude={"receipt_sha256"}, warnings="error")
-    )
+    return digest(receipt.model_dump(mode="json", exclude={"receipt_sha256"}, warnings="error"))
 
 
 class ProductPreflightCheck(ProductConfigContract):
@@ -204,7 +199,7 @@ class ProductPreflightCheck(ProductConfigContract):
         default=None,
         pattern=r"^[a-z][a-z0-9_]{1,127}$",
     )
-    # 检查耗时，单位是毫秒，0 到 300000；时钟出错时记 0（`preflight.support.PreflightRecorder`）。
+    # 检查耗时，单位是毫秒，0 到 300000；时钟出错时记 0。
     duration_ms: int = Field(ge=0, le=300_000)
 
 
@@ -226,21 +221,17 @@ class ProductPreflightReport(ProductConfigContract):
     configuration: ConfigurationDiagnosticReport | None = None
     # 已加载的Action配置快照的摘要；没有Action配置时为None。
     action_config_sha256: Revision | None = None
-    # Action能力报告；没有时为None。
-    actions: ProductActionCapabilityReport | None = None
     # 各项检查结果，1 到 64 项，按`check_id`升序且不重复。
     checks: tuple[ProductPreflightCheck, ...] = Field(min_length=1, max_length=64)
     ready: bool  # 就绪结论，条件见`valid_report`
     generated_at: AwareDatetime  # 生成报告的时间（带时区，UTC）
-    report_sha256: Revision  # 除本字段外全部内容的规范摘要（`product_preflight_report_digest`）
 
     @model_validator(mode="after")
     def valid_report(self) -> Self:
-        """核对报告自洽：检查项、绑定关系、就绪结论与摘要。
+        """核对报告自洽：检查项、绑定关系与就绪结论。
 
         要求：检查按`check_id`排序且唯一；带配置诊断时配置摘要与所选Profile同诊断一致，
-        不带时两者都为空；带Action能力报告时Action配置摘要与它一致；`ready`当且仅当有配置
-        诊断、诊断就绪且全部required检查通过；摘要与内容相符。
+        不带时两者都为空；`ready`当且仅当有配置诊断、诊断就绪且全部required检查通过。
         """
         check_ids = [item.check_id for item in self.checks]
         has_sorted_unique_checks = check_ids == sorted(check_ids) and len(set(check_ids)) == len(
@@ -249,9 +240,7 @@ class ProductPreflightReport(ProductConfigContract):
         if (
             not has_sorted_unique_checks
             or not _is_configuration_bound(self)
-            or not _is_action_config_bound(self)
             or self.ready != _expected_ready(self)
-            or self.report_sha256 != product_preflight_report_digest(self)
         ):
             raise ValueError("产品Preflight报告不一致")
         return self
@@ -277,18 +266,6 @@ def _is_configuration_bound(report: ProductPreflightReport) -> bool:
     )
 
 
-def _is_action_config_bound(report: ProductPreflightReport) -> bool:
-    """判断Action配置摘要是否与嵌入的Action能力报告一致；没有能力报告时不要求。
-
-    Args:
-        report: 待核对的预检报告。
-
-    Returns:
-        没有Action能力报告，或`action_config_sha256`等于能力报告的`config_sha256`时为真。
-    """
-    return report.actions is None or report.action_config_sha256 == report.actions.config_sha256
-
-
 def _expected_ready(report: ProductPreflightReport) -> bool:
     """按报告内容推出应有的就绪结论。
 
@@ -303,18 +280,4 @@ def _expected_ready(report: ProductPreflightReport) -> bool:
         configuration is not None
         and configuration.ready
         and all(item.status == "passed" for item in report.checks if item.requirement == "required")
-    )
-
-
-def product_preflight_report_digest(report: ProductPreflightReport) -> str:
-    """计算预检报告除`report_sha256`外全部内容的规范摘要。
-
-    Args:
-        report: 预检报告；可以是`model_construct`构造、尚未校验的候选对象。
-
-    Returns:
-        64 个小写十六进制字符的SHA-256摘要。
-    """
-    return canonical_digest(
-        report.model_dump(mode="json", exclude={"report_sha256"}, warnings="error")
     )

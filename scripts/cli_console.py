@@ -13,6 +13,6 @@ def configure_utf8_console() -> None:
         if callable(reconfigure):
             try:
                 reconfigure(encoding="utf-8")
-            except (OSError, ValueError):
+            except OSError, ValueError:
                 # 已关闭或无法重配的宿主流保留原行为，不替换测试/嵌入式捕获流。
                 pass

@@ -12,11 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from uuid import UUID
 
-from harnessix.agent.generation_progress import (
-    compaction_progress_item_id,
-    generation_progress_item_id,
-)
-from harnessix.agent.reasoning_preview import reasoning_item_id
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.protocol.contracts import (
     EventsNextResult,
@@ -32,6 +27,11 @@ from harnessix.protocol.contracts import (
     TurnStartedPublicEvent,
     TurnStatePublicEvent,
     UsagePublicEvent,
+)
+from harnessix.protocol.live_streams import (
+    compaction_progress_item_id,
+    generation_progress_item_id,
+    reasoning_item_id,
 )
 
 # 记住最近多少个已应用事件的游标与身份（单位：个），用来发现重读的页里同一游标对应了不同的

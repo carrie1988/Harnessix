@@ -18,7 +18,7 @@ from integrations.harbor.result_parsers import (
 )
 from integrations.harnessix_eval.harbor_parser import HarnessixResultParser
 from tests.evalkit.builders import HARBOR_REWARD, Trial, harbor_job, harbor_plan
-from tests.integrations.test_harnessix_eval import native
+from tests.integrations.harbor_results import native
 
 DONE = datetime(2026, 11, 8, 12, 0, tzinfo=UTC)
 AGENT_EXIT = "NonZeroAgentExitCodeError"

@@ -1,13 +1,13 @@
 # 持续集成工作流：每次推送分支和每个 Pull Request 都运行。
 # 任务按职责拆开并行，互不阻挡，各自单独报告结果：
-# - python：Linux 全量功能测试（两个 Python 版本 × 6 片）；
+# - python：Linux 全量功能测试（2 片）；
 # - lint：代码质量合入门禁（main 的必需检查）：ruff 格式与静态检查、mypy、可读性策略、源码注释、结构门禁测试、
 #   质量棘轮；
 # - governance：文档、接口描述、Secret 扫描门禁与全部治理测试；
 # - supply-chain：许可证与 SBOM 门禁；
-# - coding-tools-macos：macOS 上的工具、沙箱、执行相关测试（5 片）；
-# - windows-git-native-material、windows-trusted-execution：Windows 原生验收；
-# - container-sandbox：真实 Docker 容器沙箱测试与工程 Task Pack 完整离线 Suite；
+# - coding-tools-macos：macOS 上的全部功能测试（2 片），包含 Seatbelt 沙箱；
+# - windows-trusted-execution：Windows 上的全部功能测试；
+# - container-sandbox：需要真实 Docker 的测试，包括 10 道工程题的完整离线评测；
 # - documentation：按改动路径检查文档同步规则并渲染改动文档中 Mermaid 图的差异文档门禁。
 # 发布工作流 `release.yml` 的发布前提要求某次运行中除 `windows-trusted-execution` 以外的任务全部成功。
 # 所有第三方 Action 都固定到完整提交 SHA（`tests/governance/test_supply_chain.py` 检查），行尾注释是对应的版本号。
@@ -36,10 +36,9 @@ jobs:
       # 一片失败时不取消其他片，一次运行就能看到全部失败。
       fail-fast: false
       matrix:
-        # 同时在支持的最低版本 3.12 和 3.13 上运行。
-        python-version: ["3.12", "3.13"]
-        # 全量测试按文件拆成6片并行（tests/conftest.py的--shard，慢文件按实测耗时均摊），每片各自用满4核。
-        shard: [1, 2, 3, 4, 5, 6]
+        python-version: ["3.14"]
+        # 按文件拆片并行（tests/conftest.py的--shard，慢文件按实测耗时均摊），每片各自用满4核。
+        shard: [1, 2]
     steps:
       # 取完整 Git 历史（`fetch-depth: 0`）：测试与门禁会读取历史提交，例如按 `git show <提交>:<路径>` 核对冻结证据。
       # 本文件其他任务的 checkout 使用同样的设置。
@@ -52,21 +51,14 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # 按 `uv.lock` 安装全部依赖；锁文件与 `pyproject.toml` 不一致时失败（与 `make install` 相同）。
       - run: uv sync --locked --all-extras --dev
+      # 命令沙箱使用 bubblewrap。Ubuntu 24.04 默认禁止普通用户创建用户命名空间，沙箱需要它。
+      - run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
       # 临时目录不放在/tmp：bubblewrap用私有挂载覆盖/tmp，真实沙箱测试的HOME会被遮住。
-      # -n auto按CPU核数并行（GitHub托管Linux为4核），单进程约需1小时40分。
-      # 标记为nightly的容量用例（单项数分钟）不在这里跑，见nightly.yml。
-      # `tests/governance` 由 governance 任务运行，这里跳过；`--durations=20` 在日志末尾列出最慢的 20 个用例。
-      - run: uv run pytest -n auto --durations=20 -m "not nightly" --ignore=tests/governance --shard ${{ matrix.shard }}/6 --basetemp="$RUNNER_TEMP/pytest"
-      # 以下三个离线示例只需在每个 Python 版本上运行一次，放在第 1 片：
-      # 搜索后按 revision 读取并回答（固定决策夹具，不调用真实模型）。
-      - run: uv run python -m examples.kernel_search
-        if: ${{ matrix.shard == 1 }}
-      # 搜索记录超过预览长度后仍可分页读取（固定离线 Provider）。
-      - run: uv run python -m examples.kernel_artifacts
-        if: ${{ matrix.shard == 1 }}
-      # 受信宿主进程验收（不启用模型 Shell，不执行仓库代码）。
-      - run: uv run python -m examples.host_process
-        if: ${{ matrix.shard == 1 }}
+      # `tests/governance` 由 governance 任务运行，这里跳过；`--durations` 列出每项用例的耗时，用来生成分片表。
+      - run: uv run pytest -n auto --durations=0 --durations-min=1 --ignore=tests/governance --shard ${{ matrix.shard }}/2 --basetemp="$RUNNER_TEMP/pytest"
 
   # 代码质量合入门禁（ADR 0190 第3版）：main 的分支保护把本任务列为必需状态检查，任何一步失败的变更都不能合入。
   # 结构与可读性相关的门禁都在这一个任务里，与本地 `make quality` 运行同一组命令
@@ -80,7 +72,7 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
       # ruff 格式检查，同 `make lint`。
       - run: uv run ruff format --check .
@@ -89,7 +81,7 @@ jobs:
       - run: uv run ruff check .
         if: ${{ !cancelled() }}
       # mypy 严格模式，检查范围与 `make typecheck` 相同。
-      - run: uv run mypy src packages/evalkit/src packages/harnessix-evals/src
+      - run: uv run mypy
         if: ${{ !cancelled() }}
       # 可读性与结构门禁（`governance/readability-policy-v1.json`）：文件、类、函数的大小与复杂度，
       # 依赖边与依赖环，公共导出快照，同 `make readability`。
@@ -98,9 +90,9 @@ jobs:
       # 源码注释门禁：函数、类、字段、常量和模块级变量都要有完整注释，同 `make comments`。
       - run: uv run python scripts/code_comment_check.py
         if: ${{ !cancelled() }}
-      # 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、模块旧名、模型协议种类只在
-      # `harnessix.models` 登记，以及可读性、注释检查器和质量棘轮自身的测试，同 `make structure`。
-      - run: uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py tests/governance/test_provider_kind_registry.py
+      # 结构门禁测试：单位命名、词汇层依赖方向、SQLite 单一连接入口、已删除的旧包不再出现，
+      # 以及可读性、注释检查器和质量棘轮自身的测试，同 `make structure`。
+      - run: uv run pytest tests/governance/test_unit_names.py tests/governance/test_module_layers.py tests/governance/test_sqlite_entry_point.py tests/governance/test_vocabulary_layer.py tests/governance/test_readability_policy.py tests/governance/test_code_comments.py tests/governance/test_quality_ratchet.py
         if: ${{ !cancelled() }}
       # 质量棘轮：与基线提交相比，阈值、批准清单、例外清单和 ruff/mypy 设置只能收紧，同 `make ratchet`。
       # 基线：Pull Request 用目标分支的基线提交；推送用推送前的分支头（`github.event.before`）。新分支的
@@ -123,7 +115,7 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
       # 全部文档的元数据、链接与 Mermaid 结构门禁，同 `make documentation`。
       - run: uv run python scripts/documentation_check.py
@@ -155,7 +147,7 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
       # 由 `uv.lock`、`pyproject.toml` 与许可证证据重新计算报告，与 `governance/license-scan-v2.json` 逐字节比较。
       - run: uv run python scripts/license_scan.py --check
@@ -164,147 +156,45 @@ jobs:
       - run: uv run python scripts/sbom_generate.py --check
         if: ${{ !cancelled() }}
 
-  # macOS 上的测试：工具、Artifact、Patch、进程、沙箱（Seatbelt）、Secret、交付、MCP、Skill、产品配置与终端界面等目录，
-  # 以及 Session 存储与 Benchmark 测试。
+  # macOS 上的全部功能测试，包含 Seatbelt 沙箱与 macOS 系统代理。
   coding-tools-macos:
     runs-on: macos-latest
     strategy:
       fail-fast: false
       matrix:
-        # 与Linux相同按文件分片；托管macOS最多同时跑5个任务，所以是5片。只需跑一遍的步骤放在第1片。
-        shard: [1, 2, 3, 4, 5]
+        # 与Linux相同按文件分片。只需跑一遍的步骤放在第1片。
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
       # Secret 扫描器与治理命令行中文输出在 macOS 上的测试。
       - run: uv run pytest tests/governance/test_secret_scan.py tests/governance/test_cli_console.py
         if: ${{ matrix.shard == 1 }}
-      # 在 macOS 上离线构建 Wheel 并扫描实际发行物；这两步没有限定分片，5 片都会执行。
+      # 在 macOS 上离线构建 Wheel 并扫描实际发行物；这两步没有限定分片，每片都会执行。
       - run: uv build --offline --wheel --out-dir dist/secret-gate
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
-      # Session 存储与认证存储测试，整目录运行，不分片。
-      - run: uv run pytest tests/session tests/agent/test_authenticated_store.py
-        if: ${{ matrix.shard == 1 }}
-      # Benchmark 与 Soak 相关测试，整目录运行，不分片。
-      - run: uv run pytest tests/benchmarks
-        if: ${{ matrix.shard == 1 }}
-      # 列出的测试目录按文件分成 5 片并行；不运行 nightly 用例。
-      - run: uv run pytest -n auto --durations=20 -m "not nightly" --shard ${{ matrix.shard }}/5 tests/tools tests/artifacts tests/patches tests/processes tests/evals tests/context tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_state tests/product_actions tests/product_runtime tests/product_ui
-      # 以下离线示例只在第 1 片运行；`examples.kernel_files`（对真实临时文件的只读 Kernel 验收）只在 macOS 上运行。
-      - run: uv run python -m examples.kernel_files
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.kernel_search
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.kernel_artifacts
-        if: ${{ matrix.shard == 1 }}
-      - run: uv run python -m examples.host_process
-        if: ${{ matrix.shard == 1 }}
-
-  windows-git-native-material:
-    # Windows原生回执与Git读取工具的独立验收；失败不忽略。
-    # 发布前提要求这个任务成功（只有 `windows-trusted-execution` 被排除）。
-    name: Windows Git 原生验收 (${{ matrix.group }})
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # 每组一个任务；`selectors` 是传给 pytest 的测试文件与用例 ID（带方括号参数的用例 ID 加引号）。
-        # 当前只有 `authenticated-raw` 一组：原生进程回执、原始输出回执与 Git 只读端口的离线契约。
-        include:
-          - group: authenticated-raw
-            selectors: >-
-              tests/processes/test_windows_raw_receipt.py
-              tests/processes/test_raw_output_receipt.py
-              tests/processes/test_raw_receipt_supervision.py
-              tests/tools/test_git_read_port_offline.py
-              tests/delivery/test_cas_write_authority.py
-    steps:
-      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
-        with:
-          python-version: "3.12"
-      - run: uv sync --locked --all-extras --dev
-      # `-vv` 逐个列出用例；`faulthandler_timeout=60`：单个用例超过 60 秒时打印全部线程的调用栈，便于定位挂起；
-      # 整步限时 5 分钟。
-      - name: 验证原生Git回执与只读观察
-        run: >-
-          uv run pytest ${{ matrix.selectors }} -vv -o faulthandler_timeout=60
-        timeout-minutes: 5
+      - run: uv run pytest -n auto --durations=20 --ignore=tests/governance --shard ${{ matrix.shard }}/2
 
   windows-trusted-execution:
-    # Windows运行Workspace、Job Object Process、Sandbox/Secret与受管Git交付契约。
-    # 发布前提不计入这个任务（`release.yml` 按任务名排除，见 `docs/operations/release.md`）：最后一步的 Windows
-    # 完整测试集有存量失败，在 1.0 前清零；排除整个任务后，前面各步的结果也不阻挡发布。
+    # Windows 上的全部功能测试。Windows 没有本机沙箱，与沙箱有关的用例自动跳过。
+    # 发布前提不计入这个任务（`release.yml` 按任务名排除，见 `docs/operations/release.md`）：Windows 仍是预览支持。
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
-      # 以下各组原生验收都用 `-vv -o faulthandler_timeout=60`：逐个列出用例，单个用例超过 60 秒时打印线程调用栈；
-      # 每步限时 10 分钟。这一步经 `PYTEST_ADDOPTS` 传入同样的参数，并多列出最慢的 10 个用例。
-      - name: 验证原生NTFS文件事务与审批编码写链
-        env:
-          PYTEST_ADDOPTS: "-vv -o faulthandler_timeout=60 --durations=10"
-        run: >-
-          uv run pytest tests/delivery/test_windows_filesystem.py
-          tests/delivery/test_windows_io_contracts.py
-          tests/delivery/test_trusted_action_patch.py
-          tests/product_actions/test_product_patch_rollback.py
-          tests/product_runtime/test_product_rollback_sdk.py
-          tests/product_runtime/test_server_and_cli.py::test_product_server_sdk_approves_review_and_applies_workspace_patch
-        timeout-minutes: 10
-      # 原生Git只读工具的读取、取消回收与Owner回执，以及参数反馈与Windows回执合同。
-      - name: 验证原生Git读取与取消回收
-        run: >-
-          uv run pytest tests/tools/test_windows_git.py
-          tests/tools/test_argument_feedback.py
-          tests/tools/test_git_platform_contracts.py
-          tests/processes/test_windows_owner_lifecycle.py
-          tests/processes/test_output_binary_contracts.py
-          tests/processes/test_windows_receipt_contracts.py
-          tests/processes/test_receipt_snapshot_transition.py
-          tests/processes/test_windows_supervisor.py::test_windows_fast_exit_keeps_verified_job_and_original_status
-          tests/product_runtime/test_preflight.py::test_windows_doctor_accepts_native_git_without_creating_process_state
-          tests/product_state/test_product_backup_files_windows.py
-          tests/product_state/test_session_key_windows.py
-          tests/workspace/test_windows_private_security_contracts.py
-          tests/product_runtime/test_server_and_cli.py::test_windows_product_sdk_git_diff_uses_private_redacted_owner
-          -vv -o faulthandler_timeout=60
-        timeout-minutes: 10
-      - name: 验证原生产品重启与State创建边界
-        run: >-
-          uv run pytest tests/benchmarks/test_soak_restart_child.py
-          tests/benchmarks/test_soak_restart.py -vv -o faulthandler_timeout=60
-        timeout-minutes: 10
-      - name: 验证原生完整业务状态备份与观察者边界
-        run: >-
-          uv run pytest tests/product_state/test_product_state_backup.py
-          tests/product_state/test_state_fixture_readiness.py
-          -vv -o faulthandler_timeout=60
-        timeout-minutes: 10
-      - name: 验证原生完整业务状态恢复与元数据边界
-        run: >-
-          uv run pytest
-          tests/product_state/test_product_state_restore.py
-          tests/product_state/test_windows_metadata_contracts.py
-          -vv -o faulthandler_timeout=60
-        timeout-minutes: 10
-      # 在 Windows 上运行可读性与文档门禁。
-      - run: uv run python scripts/readability_report.py --check --quiet
-      - run: uv run python scripts/documentation_check.py
       # 确认产品包在 Windows 上可以导入。
       - run: uv run python -c "import harnessix"
       # 在 Windows 上离线构建 Wheel 并扫描实际发行物，各限时 2 分钟。
@@ -312,57 +202,31 @@ jobs:
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
-      - run: uv run pytest tests/session tests/agent/test_authenticated_store.py
-      - run: uv run pytest tests/benchmarks
-      # Windows 完整测试集：存量失败在 1.0 前清零；单个用例超过 120 秒时打印线程调用栈，整步限时 30 分钟。
-      - run: uv run pytest tests/governance tests/unit tests/execution tests/workspace tests/sandbox tests/secrets tests/delivery tests/trusted_actions tests/mcp tests/skills tests/product_config tests/product_state tests/product_actions tests/product_runtime tests/product_ui tests/tools/test_windows_native_runtime.py tests/processes/test_supervision_contracts.py tests/processes/test_supervision_store.py tests/processes/test_windows_input.py tests/processes/test_windows_supervisor.py -o faulthandler_timeout=120
+      # 单个用例超过 120 秒时打印全部线程的调用栈，便于定位挂起。
+      - run: uv run pytest -n auto --durations=20 --ignore=tests/governance -o faulthandler_timeout=120
         timeout-minutes: 30
 
-  # 真实 Docker 容器测试：容器沙箱、产品 Process Profile、Task Pack Profile 与执行，以及工程 Task Pack 完整离线 Suite。
   container-sandbox:
     runs-on: ubuntu-latest
-    # 测试与离线 Suite 使用的镜像，全部按摘要固定，镜像内容不随标签变化。
-    # `HARNESSIX_TEST_CONTAINER_IMAGE`（busybox）供容器沙箱与 Process Profile 测试使用；
-    # Node 与 Python 镜像是工程 Task Pack 的 JavaScript、Python 任务镜像，与 `scripts/generate_engineering_task_pack.py`
-    # 中 `_IMAGE_BY_LANGUAGE` 的摘要相同。
+    # 需要真实 Docker 的测试。工程题的检查镜像在 `benchmarks/engineering/task.py` 中按摘要固定，这里的两个摘要与它相同；
+    # `HARNESSIX_TEST_CONTAINER_IMAGE` 同时是运行这些测试的开关。
     env:
-      HARNESSIX_TEST_CONTAINER_IMAGE: busybox@sha256:9db7b59979c38555a39def84a31fb98b5296952f9e3afd4f6f11f05b07adfab0
+      HARNESSIX_TEST_CONTAINER_IMAGE: python@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
       HARNESSIX_TEST_NODE_IMAGE: node@sha256:1b2479dd35a99687d6638f5976fd235e26c5b37e8122f786fcd5fe231d63de5b
-      HARNESSIX_TEST_PYTHON_IMAGE: python@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
-      # 先拉取三个镜像，后续测试与离线 Suite 运行时不再下载镜像。
+      # 先拉取镜像：产品运行容器时从不下载镜像。
       - run: |
           docker pull "$HARNESSIX_TEST_CONTAINER_IMAGE"
           docker pull "$HARNESSIX_TEST_NODE_IMAGE"
-          docker pull "$HARNESSIX_TEST_PYTHON_IMAGE"
-      - run: >-
-          uv run pytest
-          tests/integration/test_container_sandbox.py
-          tests/integration/test_product_process_profile.py
-          tests/integration/test_task_pack_profiles.py
-          tests/integration/test_task_pack_execution.py
-      # 用录制的模型输出在固定 Container 中运行工程 Task Pack 的全部 20 个 Trial；
-      # 工作目录与证据目录都放在 Runner 临时目录下。
-      - name: 运行20 Trial完整离线Suite
-        run: >-
-          uv run python scripts/run_engineering_offline_suite.py
-          --work-root "${RUNNER_TEMP}/harnessix-offline-suite-work"
-          --evidence-root "${RUNNER_TEMP}/harnessix-offline-suite-evidence"
-      # 上传离线 Suite 发布的脱敏证据；证据目录为空时这一步失败；保留 14 天。
-      - name: 上传脱敏离线Suite证据
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: harnessix-engineering-offline-suite-${{ github.sha }}
-          path: ${{ runner.temp }}/harnessix-offline-suite-evidence
-          if-no-files-found: error
-          retention-days: 14
+      # 10 道工程题各两次：脚本化的模型给出参考解，产品在真实容器中检查，框架判分。
+      - run: uv run pytest tests/coding/test_containers.py tests/evaluation
 
   # 差异文档门禁：在全部文档的静态检查之外，按本次推送或 Pull Request 改动的路径检查文档同步规则
   # （生产源码变化必须同步现行模块设计，重大变化必须有变更设计），并用 mermaid-cli 实际渲染改动文档中的 Mermaid 图。
@@ -374,7 +238,7 @@ jobs:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: uv sync --locked --all-extras --dev
       # Mermaid 渲染器 mermaid-cli 需要 Node.js；安装固定版本 11.6.0。
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0

@@ -20,7 +20,6 @@ from harnessix.product_config.contracts import (
     ProductConfigV2,
     product_config_digest,
 )
-from harnessix.workspace.snapshot import SecureWorkspaceReader
 
 # 配置文件的三项上限：字节数、JSON嵌套深度、节点（对象、数组与标量）总数。
 # 配置是不可信输入，先按这组预算拒绝，再交给合同校验；Action配置文件沿用同一预算。
@@ -152,7 +151,7 @@ def decode_product_config_bytes(body: bytes) -> ProductConfigV2:
         text, raw = decode_bounded_config_json(body)
     except BoundedConfigSizeError:
         raise KernelError("product_config_size", "产品配置为空或超过字节上限") from None
-    except (UnicodeError, json.JSONDecodeError, ValueError, RecursionError):
+    except UnicodeError, json.JSONDecodeError, ValueError, RecursionError:
         raise KernelError("product_config_invalid", "产品配置JSON或领域契约无效") from None
     version = raw.get("spec_version")
     if _is_unsupported_config_version(version):
@@ -166,7 +165,7 @@ def decode_product_config_bytes(body: bytes) -> ProductConfigV2:
             # 使用 JSON 校验路径保留 strict 模式，同时允许 JSON Array 映射为不可变 Tuple。
             return ProductConfigV2.model_validate_json(text, strict=True)
         raise ValueError("unsupported version")
-    except (UnicodeError, json.JSONDecodeError, ValidationError, ValueError, RecursionError):
+    except UnicodeError, json.JSONDecodeError, ValidationError, ValueError, RecursionError:
         raise KernelError("product_config_invalid", "产品配置JSON或领域契约无效") from None
 
 
@@ -232,7 +231,7 @@ def _private_file(path: Path) -> tuple[int, ...] | None:
 
 
 def read_product_config_bytes(path: str | Path) -> bytes:
-    """读出配置文件的全部字节：经不跟随链接的读取器读取，大小不超过配置上限。
+    """读出配置文件的全部字节：不跟随符号链接，大小不超过配置上限。
 
     POSIX上还要求文件由当前用户独占（权限0600、没有硬链接），并核对读取前后文件没有变化。
     “无法安全读取”与“读取期间变化”先在2秒内重试，仍失败才报出；其他错误立即报出。
@@ -254,7 +253,7 @@ def read_product_config_bytes(path: str | Path) -> bytes:
         raise KernelError("product_config_unavailable", "产品配置路径无效")
     try:
         parent = candidate.parent.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         raise KernelError("product_config_unavailable", "产品配置目录不可用") from None
     target = parent / candidate.name
     if not os.path.lexists(target):
@@ -263,7 +262,7 @@ def read_product_config_bytes(path: str | Path) -> bytes:
     deadline = time.monotonic() + _TRANSIENT_READ_SECONDS
     while True:
         try:
-            return _read_once(parent, candidate.name, target)
+            return _read_once(target)
         except KernelError as error:
             if error.code not in _TRANSIENT_READ_CODES or time.monotonic() >= deadline:
                 raise
@@ -274,31 +273,38 @@ def read_product_config_bytes(path: str | Path) -> bytes:
 # Windows上偶尔打不开这个目录（共享冲突）或读到替换中的文件；短暂重试后再如实失败。
 _TRANSIENT_READ_CODES = frozenset({"product_config_unavailable", "product_config_changed"})
 _TRANSIENT_READ_SECONDS = 2.0  # 上面两种失败的重试总时长，单位是秒
+# 不跟随符号链接，遇到管道不等待。Windows 没有这两个标志，但需要指明按二进制读取。
+_READ_FLAGS = (
+    os.O_RDONLY
+    | getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_BINARY", 0)
+)
 
 
-def _read_once(parent: Path, name: str, target: Path) -> bytes:
+def _read_once(target: Path) -> bytes:
     """读一次配置文件；读取前后各取一次文件指纹，不一致即报`product_config_changed`。
 
     Args:
-        parent: 配置文件父目录的真实路径。
-        name: 配置文件名。
-        target: 配置文件路径（`parent / name`），用来取指纹。
+        target: 配置文件，父目录已解析符号链接。
 
     Returns:
         配置文件的全部字节。
 
     Raises:
-        KernelError: `product_config_size`，超过字节上限；`product_config_unavailable`，读取器
-            拒绝读取；`product_config_changed`，读取前后指纹不同；以及`_private_file`的错误。
+        KernelError: `product_config_size`，超过字节上限；`product_config_unavailable`，
+            打不开，或是符号链接、管道等；`product_config_changed`，读取前后指纹不同；以及`_private_file`的错误。
     """
     before = _private_file(target)
     try:
-        with SecureWorkspaceReader(parent) as reader:
-            body = reader.read_file(name, max_bytes=MAX_PRODUCT_CONFIG_BYTES)
-    except KernelError as error:
-        if error.code == "workspace_snapshot_limit":
-            raise KernelError("product_config_size", "产品配置超过字节上限") from None
+        with open(os.open(target, _READ_FLAGS), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise KernelError("product_config_unavailable", "产品配置不是普通文件")
+            body = file.read(MAX_PRODUCT_CONFIG_BYTES + 1)
+    except OSError:
         raise KernelError("product_config_unavailable", "产品配置无法安全读取") from None
+    if len(body) > MAX_PRODUCT_CONFIG_BYTES:
+        raise KernelError("product_config_size", "产品配置超过字节上限")
     after = _private_file(target)
     if before is not None and before != after:
         raise KernelError("product_config_changed", "产品配置在读取期间发生变化")

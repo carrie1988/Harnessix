@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from harnessix.execution.contracts import canonical_digest
+from harnessix.domain.digests import digest
 
 # 用户级MCP配置的文件名，位于`~/.harnessix/`下（见`mcp_config_path`）。
 MCP_CONFIG_FILENAME = "mcp.json"
@@ -266,7 +266,7 @@ def mcp_definition_fingerprint(
         64 位小写十六进制的规范摘要。
     """
 
-    return canonical_digest(
+    return digest(
         {
             "spec_version": "harnessix.mcp-server-definition/v1",
             "server_id": definition.server_id,

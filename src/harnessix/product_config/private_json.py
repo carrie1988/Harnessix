@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
-from harnessix.file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
+from harnessix.domain.file_lock import acquire_exclusive_file_lock, release_exclusive_file_lock
 
 # 持锁的只是一次读写（毫秒级）；等这么久仍拿不到，说明另一个进程卡住了。
 LOCK_WAIT_SECONDS: Final = 10.0

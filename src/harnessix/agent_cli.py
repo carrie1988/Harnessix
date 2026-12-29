@@ -6,7 +6,6 @@ import argparse
 import asyncio
 import json
 import sys
-import time
 import unicodedata
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Literal, Protocol, cast
@@ -35,9 +34,8 @@ from harnessix.protocol.contracts import (
     TurnStatePublicEvent,
     TurnView,
 )
-from harnessix.protocol.delta_streams import is_reasoning_delta
+from harnessix.protocol.live_streams import is_reasoning_delta
 from harnessix.sdk.agent_client import AgentClient, AgentSDKError, SubprocessAgentTransport
-from harnessix.sdk.approval_response import respond_approval_or_close_expired
 from harnessix.sdk.event_pages import read_event_page
 
 # Turn的终态；最新Turn到达其中之一时停止跟随。
@@ -49,27 +47,8 @@ ApprovalOutcome = Literal["approved", "rejected"]
 ApprovalPolicy = Callable[[PublicApprovalRequestContent, str | None], ApprovalOutcome | None]
 
 
-# 宿主系统策略（如本机沙箱内命令）在审批发布后随即自动决定；先等这段时间再交给人，避免抢答。
-# 单位秒：3 秒。
-SYSTEM_DECISION_GRACE_SECONDS = 3.0
-
-
-def _is_in_grace_period(pending_since: dict[UUID, float], approval_id: UUID) -> bool:
-    """首次看到该待审批项后的宽限期内返回True。
-
-    Args:
-        pending_since: 审批标识到首次看到它的单调时钟时刻（秒）；本函数在首次调用时登记。
-        approval_id: 待审批项的标识。
-
-    Returns:
-        距首次看到不足`SYSTEM_DECISION_GRACE_SECONDS`秒时返回True，否则返回False。
-    """
-    seen = pending_since.setdefault(approval_id, time.monotonic())
-    return time.monotonic() - seen < SYSTEM_DECISION_GRACE_SECONDS
-
-
 def _choose_event_wait_milliseconds(turn: object) -> int:
-    """等待人工或系统决定时缩短事件等待，以便宽限期结束后及时提示。
+    """等待用户时缩短事件等待，提问没有得到有效回答时可以很快再问。
 
     Args:
         turn: 最新Turn的视图；只读取它的`status`属性。
@@ -132,15 +111,14 @@ def _find_tool_call(
 
 
 # 审批提示里总是完整显示的文本参数：每项是（参数名，显示标签），按显示顺序排列。
-_LABELLED_ARGUMENTS = (("cmd", "命令"), ("reason", "理由"), ("profile", "Profile"))
+_LABELLED_ARGUMENTS = (("command", "命令"), ("reason", "理由"), ("file_path", "文件"))
 
 
 def _build_argument_lines(arguments: dict[str, JsonValue]) -> list[str]:
     """生成审批提示里列出工具参数的各行；已显示的参数会从`arguments`里逐项取走。
 
-    显示顺序：先是`cmd`、`reason`、`profile`中值为非空字符串的项，完整显示，多行文本的续行缩进
-    4 个空格；其次是`files`列表里各项的`path`；剩下的参数合成一行JSON，超过
-    `_APPROVAL_ARGUMENTS_CHARS`个字符时截断。所有文本都先经过`_escape_invisible_characters`。
+    显示顺序：先是`_LABELLED_ARGUMENTS`中的项，完整显示，多行文本的续行缩进 4 个空格；剩下的参数
+    合成一行JSON，超过`_APPROVAL_ARGUMENTS_CHARS`个字符时截断。所有文本都先经过`_escape_invisible_characters`。
 
     Args:
         arguments: 工具调用参数的副本；本函数会从中取走已显示的键。
@@ -155,10 +133,6 @@ def _build_argument_lines(arguments: dict[str, JsonValue]) -> list[str]:
             lines.append(
                 f"  {label}：" + _escape_invisible_characters(value).replace("\n", "\n    ")
             )
-    files = arguments.pop("files", None)
-    if isinstance(files, list):
-        paths = [str(item.get("path")) for item in files if isinstance(item, dict)]
-        lines.append("  文件：" + _escape_invisible_characters("、".join(paths)))
     if arguments:
         lines.append(
             "  参数：" + _escape_invisible_characters(_format_remaining_arguments(arguments))
@@ -513,8 +487,6 @@ class ThinAgentCLI:
         self._completed_text: set[UUID] = set()
         # 本连接已提交过回应的审批标识。
         self._submitted_approvals: set[UUID] = set()
-        # 审批标识到首次看到它的单调时钟时刻（秒），用于宽限期。
-        self._pending_since: dict[UUID, float] = {}
         # 本连接已提交过回答的提问标识。
         self._submitted_questions: set[UUID] = set()
         # 事件页因公开投影超限被拒后缩小的页长；None表示用协议协商的页长。
@@ -672,8 +644,8 @@ class ThinAgentCLI:
     async def _answer_pending(self, thread: ThreadView) -> bool:
         """回应最新Turn正在等待的审批或提问；提交了回应时返回True。
 
-        审批先交给策略；策略不决定时，过了宽限期才显示内容并询问用户。提问则列出选项并
-        读取回答，输入序号时换成对应的选项文本，空回答不提交。
+        审批先交给策略；策略不决定时，显示内容并询问用户。提问则列出选项并读取回答，输入序号时
+        换成对应的选项文本，空回答不提交。
 
         Args:
             thread: 当前Thread视图。
@@ -696,21 +668,18 @@ class ThinAgentCLI:
         步骤：
         1. 找到最近收到、尚未决定、本连接也还没提交过回应的审批请求；没有时返回False。
         2. 审批策略做出决定时，以`actor`的名义提交。
-        3. 策略不决定时，首次看到该请求后的`SYSTEM_DECISION_GRACE_SECONDS`秒内返回False，
-           留给宿主系统策略自动决定；过了宽限期才输出diff与审批提示，按用户的输入以
-           `human_actor`的名义提交。
-        4. 提交后记下该审批，之后不再重复提交。服务端以`approval_expired`拒绝时，
-           `respond_approval_or_close_expired`续跑同一Turn，使它以时限失败结束。
+        3. 策略不决定时，输出diff与审批提示，按用户的输入以`human_actor`的名义提交。
+        4. 提交后记下该审批，之后不再重复提交。
 
         Args:
             thread: 当前Thread视图。
             turn: 正在等待审批的最新Turn。
 
         Returns:
-            提交了回应（含过期后续跑）时返回True，否则返回False。
+            提交了回应时返回True，否则返回False。
 
         Raises:
-            AgentSDKError: 提交失败且不是`approval_expired`时抛出。
+            AgentSDKError: 提交失败时抛出。
         """
         approval_item = _find_pending_approval_item(self._items, self._submitted_approvals)
         if approval_item is None:
@@ -718,13 +687,10 @@ class ThinAgentCLI:
         content = cast(PublicApprovalRequestContent, approval_item.content)  # 已按类型筛选
         outcome, actor = self._policy_decision(content), self.actor
         if outcome is None:
-            if _is_in_grace_period(self._pending_since, content.approval_id):
-                return False
             await self._render_artifact(thread.thread_id, approval_item)
             reply = await self.console.prompt(approval_prompt(self._items, content))
             outcome, actor = _parse_typed_decision(reply), self.human_actor
-        await respond_approval_or_close_expired(
-            self.client,
+        await self.client.respond_approval(
             ApprovalRespondParams(
                 request_id=f"cli-approval-{content.approval_id}",
                 thread_id=thread.thread_id,

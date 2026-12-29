@@ -25,72 +25,7 @@ from types import ModuleType
 ROOT = Path(__file__).parents[2]
 
 # (源文件, 接收值的字段名): 不改名的原因。字段存的是 UTF-8 字节数，名字沿用旧名。
-KEPT_CONTRACT_FIELDS: dict[tuple[str, str], str] = {
-    (
-        "src/harnessix/context/engine.py",
-        "available_input_tokens",
-    ): "ContextInspection v1–v3 字段，写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/context/engine.py",
-        "history_tokens",
-    ): "ContextInspection v1–v3 字段，写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/context/engine.py",
-        "tool_tokens",
-    ): "ContextInspection v1–v3 字段，写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/context/engine.py",
-        "instruction_tokens",
-    ): "ContextInspection v1–v3 字段，写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/agent/compaction_calibration.py",
-        "target_history_tokens",
-    ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/agent/compaction_calibration.py",
-        "max_summary_input_tokens",
-    ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/agent/compaction_calibration.py",
-        "trigger_history_tokens",
-    ): "CompactionRuntimeConfig 字段，spec compaction-runtime-v1 与公开 API，D1",
-    (
-        "src/harnessix/product_runtime/context_budget.py",
-        "target_history_tokens",
-    ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/product_runtime/context_budget.py",
-        "summary_reserve_tokens",
-    ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/product_runtime/context_budget.py",
-        "max_summary_input_tokens",
-    ): "CompactionPolicy 字段，随压缩计划写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/product_runtime/context_budget.py",
-        "trigger_history_tokens",
-    ): "CompactionRuntimeConfig 字段，spec compaction-runtime-v1 与公开 API，D1",
-    (
-        "src/harnessix/context/compaction.py",
-        "source_history_tokens",
-    ): "CompactionPlan 字段，随 CompactionPlanned 写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/context/compaction.py",
-        "retained_history_tokens",
-    ): "CompactionPlan 字段，随 CompactionPlanned 写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/context/compaction.py",
-        "summary_input_tokens",
-    ): "CompactionPlan 字段，随 CompactionPlanned 写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/context/compaction_window.py",
-        "history_tokens",
-    ): "CompactionWindow 字段，随 CompactionWindowActivated 写入 sessions.db 与 spec，D1",
-    (
-        "src/harnessix/agent/compaction_runner.py",
-        "candidate_history_tokens",
-    ): "CompactionSummarized 事件字段，写入 sessions.db 与 spec，D1",
-}
+KEPT_CONTRACT_FIELDS: dict[tuple[str, str], str] = {}
 
 
 def _checker() -> ModuleType:

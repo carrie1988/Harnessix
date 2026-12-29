@@ -19,10 +19,11 @@ from pathlib import Path
 from typing import Any
 
 from harnessix.domain.errors import KernelError
+from harnessix.host.postgres import EmbeddedPostgres
 from harnessix.product_config.cli_json import print_json
-from harnessix.product_runtime.preflight.runner import run_product_preflight
-from harnessix.product_state.state_format.inspection import require_current_state_format
-from harnessix.product_state.state_owner.owner import product_state_owner, state_owner_anchor
+from harnessix.product_runtime.preflight import run_product_preflight
+from harnessix.product_state.owner import owner_lock_path, state_lock
+from harnessix.product_state.version import require_current_state
 from harnessix.product_ui.cli import (
     _default_config,
     _default_state_directory,
@@ -119,7 +120,7 @@ def is_state_directory(path: Path) -> bool:
         path.is_dir()
         and not path.is_symlink()
         and runtime.is_dir()
-        and state_owner_anchor(runtime).is_dir()
+        and owner_lock_path(runtime).parent.is_dir()
     )
 
 
@@ -231,8 +232,9 @@ def delete_workspace_state(root: Path, fingerprint: str, *, confirm: str) -> Non
             return
         # 持锁期间删除锁目录以外的全部数据；Windows不能删除仍被打开的锁文件和被固定的目录，
         # 释放锁后再删除锁目录与工作区目录本身（2026-11-11 Windows实机：此前一律删除失败）。
-        anchor = state_owner_anchor(runtime).name
-        with product_state_owner(runtime):
+        anchor = owner_lock_path(runtime).parent.name
+        with state_lock(runtime) as state_root:
+            EmbeddedPostgres(state_root).discard()
             for entry in target.iterdir():
                 if entry.name != anchor:
                     _remove(entry)
@@ -439,11 +441,11 @@ def _require_current_state(runtime: Path) -> None:
         runtime: 状态目录下的`runtime`子目录；不存在时没有任何数据，直接返回。
 
     Raises:
-        ProductUIError: `product_state_version_unsupported`——消息写明哪个Store由旧版本写入，以及
+        ProductUIError: `product_state_version_unsupported`——消息写明哪项数据由旧版本写入，以及
             用原版本导出、再用`harnessix data delete`清理的做法。
     """
     try:
-        require_current_state_format(runtime)
+        require_current_state(runtime)
     except KernelError as error:
         raise ProductUIError(error.code, error.message) from None
 

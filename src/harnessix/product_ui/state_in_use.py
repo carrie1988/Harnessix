@@ -10,7 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from harnessix.domain.errors import KernelError
-from harnessix.product_state.state_owner.owner import product_state_owner
+from harnessix.product_state.owner import state_lock
 
 
 def state_in_use(runtime: Path) -> bool:
@@ -25,12 +25,12 @@ def state_in_use(runtime: Path) -> bool:
         锁被另一个进程持有时为True；`runtime`不存在或锁可取得时为False。
 
     Raises:
-        KernelError: 取锁的其他失败（`product_state_owner_unavailable`等），原样抛出。
+        KernelError: 取锁的其他失败，原样抛出。
     """
     if not runtime.is_dir():
         return False
     try:
-        with product_state_owner(runtime):
+        with state_lock(runtime):
             return False
     except KernelError as error:
         if error.code == "product_state_busy":

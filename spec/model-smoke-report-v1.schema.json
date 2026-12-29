@@ -16,65 +16,28 @@
       "title": "FailureCategory",
       "type": "string"
     },
-    "ResponseFailed": {
+    "ProviderFailure": {
       "additionalProperties": false,
       "properties": {
-        "type": {
-          "const": "response_failed",
-          "default": "response_failed",
-          "title": "Type",
-          "type": "string"
-        },
         "code": {
-          "enum": [
-            "invalid_request",
-            "authentication",
-            "rate_limit",
-            "quota",
-            "content_policy",
-            "provider_internal",
-            "transport",
-            "invalid_provider_output",
-            "context_overflow",
-            "cancelled",
-            "unknown"
-          ],
+          "pattern": "^[a-z0-9_]{1,128}$",
           "title": "Code",
           "type": "string"
         },
         "retryable": {
-          "default": false,
           "title": "Retryable",
           "type": "boolean"
         }
       },
       "required": [
-        "code"
+        "code",
+        "retryable"
       ],
-      "title": "ResponseFailed",
+      "title": "ProviderFailure",
       "type": "object"
-    },
-    "TurnStatus": {
-      "enum": [
-        "accepted",
-        "preparing_context",
-        "calling_model",
-        "executing_tools",
-        "waiting_approval",
-        "waiting_action",
-        "finalizing",
-        "cancelling",
-        "completed",
-        "failed",
-        "cancelled",
-        "interrupted"
-      ],
-      "title": "TurnStatus",
-      "type": "string"
     }
   },
   "additionalProperties": false,
-  "description": "仅输出固定枚举与计数，不接受供应商任意字符串。",
   "properties": {
     "spec_version": {
       "const": "harnessix.model-smoke-report/v1",
@@ -129,7 +92,6 @@
         "passed",
         "network_not_enabled",
         "configuration_invalid",
-        "dependency_missing",
         "runtime_failed",
         "check_failed",
         "internal_error",
@@ -141,13 +103,15 @@
     "turn_status": {
       "anyOf": [
         {
-          "$ref": "#/$defs/TurnStatus"
+          "pattern": "^[a-z_]{1,64}$",
+          "type": "string"
         },
         {
           "type": "null"
         }
       ],
-      "default": null
+      "default": null,
+      "title": "Turn Status"
     },
     "failure_category": {
       "anyOf": [
@@ -163,7 +127,7 @@
     "provider_failure": {
       "anyOf": [
         {
-          "$ref": "#/$defs/ResponseFailed"
+          "$ref": "#/$defs/ProviderFailure"
         },
         {
           "type": "null"

@@ -1,6 +1,6 @@
 """工作区的命令免询问规则（ADR 0128）：内置只读命令，加用户保存的“以后不再询问”前缀。
 
-规则只对沙箱外命令（host_command.*）生效，保存在本机该工作区的状态目录里，不进入代码仓库；
+规则只对沙箱外的命令生效，保存在本机该工作区的状态目录里，不进入代码仓库；
 `harnessix code approvals`可以查看和撤销。无人值守的exec不使用这些规则。
 """
 
@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from harnessix.product_actions.command_rules import (
+from harnessix.product_config.private_json import serialized_update, write_private_json
+from harnessix.product_ui.command_rules import (
     ShellFamily,
     allowed_relative_path,
     read_only_paths,
@@ -21,13 +22,11 @@ from harnessix.product_actions.command_rules import (
     rule_prefix,
     simple_command,
 )
-from harnessix.product_config.private_json import serialized_update, write_private_json
 from harnessix.product_ui.interactions import PendingApproval
+from harnessix.protocol.tool_names import RUN_ON_HOST
 
 # 规则文件的格式版本；版本不符的文件按没有规则处理。
 _SPEC_VERSION: Final = "harnessix.approval-rules/v1"
-# 沙箱外命令工具名的前缀；只有这类工具的进程审批适用本模块的规则。
-_HOST_COMMAND_PREFIX: Final = "host_command."
 # 一个工作区最多读取和保存的规则条数（所有Shell合计）。
 MAX_RULES: Final = 200
 # 内置只读命令自动放行时写入审批记录的原因。
@@ -70,7 +69,7 @@ def _entries(store: Path) -> list[Any]:
     """
     try:
         document = json.loads(store.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return []
     if not isinstance(document, dict) or document.get("spec_version") != _SPEC_VERSION:
         return []
@@ -152,18 +151,17 @@ def host_command(pending: PendingApproval) -> str | None:
         pending: 当前待决审批。
 
     Returns:
-        进程审批且工具名以`host_command.`开头时，参数里`cmd`的字符串；其他审批、参数不是JSON
-        对象或没有字符串`cmd`时为None。
+        命令文本；不是沙箱外命令的审批时为 None。
     """
 
-    if pending.approval_type != "process" or not pending.tool.startswith(_HOST_COMMAND_PREFIX):
+    if pending.approval_type != "process" or pending.tool != RUN_ON_HOST:
         return None
     try:
         arguments = json.loads(pending.arguments_json)
     except ValueError:
         return None
-    cmd = arguments.get("cmd") if isinstance(arguments, dict) else None
-    return cmd if isinstance(cmd, str) else None
+    command = arguments.get("command") if isinstance(arguments, dict) else None
+    return command if isinstance(command, str) else None
 
 
 @dataclass(slots=True)
@@ -256,6 +254,6 @@ class CommandRules:
         try:
             root = Path(os.path.realpath(self.workspace))
             relative = Path(os.path.realpath(root / path)).relative_to(root)
-        except (OSError, ValueError):
+        except OSError, ValueError:
             return False
         return allowed_relative_path(relative.as_posix())

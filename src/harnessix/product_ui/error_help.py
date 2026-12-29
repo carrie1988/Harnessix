@@ -185,30 +185,13 @@ _TURN_HELP: Final = {
         ),
         ProductErrorHelp(
             "provider_context_overflow",
-            "对话超出模型的上下文长度",
-            "会话累积的内容超过了模型能处理的长度。",
+            "会话内容超出模型的上下文长度",
+            "会话快到上限时会自动压缩。仍然超出，多半是配置的窗口大于模型实际支持的长度，"
+            "或者一次读入的内容太多。",
             _KEPT,
-            "按 Ctrl+N 新建会话，简要说明之前的进展后继续。",
-            _DIAGNOSTICS,
-        ),
-        ProductErrorHelp(
-            "context_budget_exceeded",
-            "会话内容放不进上下文窗口",
-            "会话累积的历史、工具说明和必要指令，超过了配置的上下文窗口留给输入的部分；"
-            "窗口较小、任务较长或读入了很大的文件时更容易遇到。",
-            _KEPT,
-            "模型支持更大的窗口时：按 Ctrl+Q 退出，重新运行 harnessix code configure 把 "
-            "--context-window-tokens 调大（如 131072），再打开 Harnessix，选中这个会话发送“继续”。"
-            "不能调大时，按 Ctrl+N 新建会话，简要说明之前的进展后继续。",
-            _DIAGNOSTICS,
-        ),
-        ProductErrorHelp(
-            "context_artifact_timeout",
-            "核对会话记录超时",
-            "每次请求模型之前，Harnessix 会核对会话里保存的命令和工具输出；输出累积很多、"
-            "或电脑一时很忙时，核对超过了 5 秒的时限。",
-            _KEPT,
-            "可以先发送“继续”；再次出现时，按 Ctrl+N 新建会话，简要说明之前的进展后继续。",
+            "先核对窗口：按 Ctrl+Q 退出，重新运行 harnessix code configure，把 "
+            "--context-window-tokens 改成模型实际支持的长度，再打开 Harnessix，选中这个会话发送"
+            "“继续”。窗口没有问题时，按 Ctrl+N 新建会话，简要说明之前的进展后继续。",
             _DIAGNOSTICS,
         ),
         ProductErrorHelp(
@@ -221,17 +204,9 @@ _TURN_HELP: Final = {
             _DIAGNOSTICS,
         ),
         ProductErrorHelp(
-            "provider_max_output_tokens",
-            "模型单次输出达到长度上限",
-            "一次要生成的内容太长。",
-            _KEPT,
-            "让 Agent 分步完成，或把任务拆小后重新发送。",
-            _DIAGNOSTICS,
-        ),
-        ProductErrorHelp(
             "budget_exceeded",
-            "本轮 Token 用量达到上限",
-            "任务较大，本轮用量超过了设定的上限。",
+            "本轮用量达到上限",
+            "任务较大，本轮的模型调用次数或 Token 用量达到了上限。",
             _KEPT,
             "直接发送“继续”开始新一轮；需要时在配置里调高上限。",
             _DIAGNOSTICS,
@@ -244,29 +219,8 @@ _TURN_HELP: Final = {
             "直接发送“继续”开始新一轮；需要时在配置里调高上限。",
             _DIAGNOSTICS,
         ),
-        ProductErrorHelp(
-            "workspace_patch_recorded_by_old_version",
-            "这次修改由旧版本记录，不能回滚",
-            "要撤销的修改由 0.10.0b40 或更早的版本记录，当前版本无法复核它，所以不能自动回滚。",
-            "本轮已停止；工作区文件没有被改动。",
-            "需要撤销时，用 git diff 查看这个文件的改动并手动还原（例如 git checkout -- 文件），"
-            "再告诉 Agent 当前情况并继续。",
-            _DIAGNOSTICS,
-        ),
-        ProductErrorHelp(
-            "uncertain_effect",
-            "操作结果无法确认",
-            "某个修改、命令或 MCP 工具调用执行时被取消、超时或中断，或者结果没能确认。",
-            "Harnessix 不会自动重做这一步，以免重复执行。",
-            "修改文件或运行命令的，先用 git status、git diff 查看工作区的实际改动；"
-            "调用 MCP 工具的，它的效果在工作区之外，到对应的服务里确认。"
-            "然后告诉 Agent 当前情况并继续。",
-            _DIAGNOSTICS,
-        ),
     )
 }
-# 内核里模型服务内部错误的错误码是provider_provider_internal，与provider_internal共用一条。
-_TURN_HELP["provider_provider_internal"] = _TURN_HELP["provider_internal"]
 # 任务以没有登记的错误码结束时的通用条目；不回显错误码或服务返回的原文。
 _TURN_FAILED: Final = ProductErrorHelp(
     "turn_failed",

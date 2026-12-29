@@ -10,9 +10,8 @@ from dataclasses import dataclass, field
 from typing import Final, Literal
 from uuid import UUID
 
-from harnessix.product_actions.command_rules import rule_label
-from harnessix.product_runtime.wrap_up import WRAP_UP_TEXTS
 from harnessix.product_ui.approval_rules import CommandRules, host_command
+from harnessix.product_ui.command_rules import rule_label
 from harnessix.product_ui.errors import ProductUIError
 from harnessix.product_ui.interaction_service import InteractionService
 from harnessix.product_ui.interactions import (
@@ -28,6 +27,7 @@ from harnessix.protocol.contracts import (
     PublicToolCallContent,
     PublicToolResultContent,
 )
+from harnessix.protocol.wrap_up import WRAP_UP_TEXTS
 
 # 修改文件类的审批：可以整体“自动接受修改”，不按具体调用逐条记忆。
 EDIT_APPROVAL_TYPES: Final = frozenset({"patch_batch"})
@@ -35,7 +35,7 @@ EDIT_APPROVAL_TYPES: Final = frozenset({"patch_batch"})
 AUTO_APPROVAL_REASON: Final = "用户已选择在本会话自动批准此类操作"
 # 本轮已要求收尾后，界面自动拒绝仍在等待的审批时写入审批记录的原因（ADR 0148第3版）。
 WRAP_UP_REJECTION_REASON: Final = "你已要求收尾，这次操作不再执行"
-# MCP Server明确报告错误时工具结果的公开错误码（与`trusted_actions.public_outcomes`一致）。
+# MCP Server明确报告错误时工具结果的公开错误码（与`coding.actions`一致）。
 MCP_ERROR_RESULT_CODE: Final = "mcp_tool_error"
 
 

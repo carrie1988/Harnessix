@@ -13,8 +13,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from harnessix.domain.errors import KernelError
+from harnessix.domain.file_lock import acquire_exclusive_file_lock
 from harnessix.domain.models import utc_now
-from harnessix.file_lock import acquire_exclusive_file_lock
 from harnessix.models.config import LOOPBACK_HOSTS, provider_kind_traits
 from harnessix.product_config.codec import (
     canonical_product_config_bytes,
@@ -535,7 +535,7 @@ def _prepare_private_parent(path: Path) -> Path:
         ):
             raise OSError
         return parent.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except OSError, RuntimeError:
         raise KernelError(
             "product_config_permissions",
             "产品配置目录权限或身份不安全",
@@ -719,7 +719,7 @@ def current_config_digest(target: Path) -> str | None:
 
     try:
         return hashlib.sha256(read_product_config_bytes(target)).hexdigest()
-    except (OSError, KernelError):
+    except OSError, KernelError:
         return None
 
 
