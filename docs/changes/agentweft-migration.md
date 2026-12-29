@@ -1,0 +1,264 @@
+---
+doc_type: change-design
+status: current
+version: 1
+code_revision: ee8e34a34c767824d4581457b7b1c233bd9cc52f
+owners: [core]
+modules: [coding, host, sandbox, app_server, product_runtime, product_state, product_config, product_ui, sdk, models]
+related_adrs:
+  - docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md
+related_tests:
+  - tests/coding/test_confinement.py
+  - tests/coding/test_containers.py
+  - tests/host/test_turns.py
+  - tests/host/test_embedded_postgres.py
+  - tests/host/test_windows_postgres.py
+  - tests/app_server/test_server.py
+  - tests/product_ui/test_app.py
+supersedes: []
+---
+
+# Agent 核心换成 dcode、运行底座换成 AgentWeft
+
+本文写给评审这次改动的人和以后维护它的人：改了什么，哪些功能保持不变，哪些有差别，怎样验证，出问题时怎样退回。
+选型的理由见 [ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)，现在的实现见[架构说明](../architecture.md)。
+
+## 1. 变更摘要
+
+| 项目 | 内容 |
+|---|---|
+| 当前问题 | 约 8.2 万行源码中，大部分是通用能力：执行内核、工具、补丁、审批账本、进程监督、MCP、Skill、上下文压缩、会话存储、评测 |
+| 目标结果 | 通用能力改用 dcode 与 AgentWeft，自己只维护编程产品特有的部分；功能对齐，性能与解决率不劣化 |
+| 影响模块 | 新增 `coding`、`host`、`sandbox`；`app_server`、`product_runtime`、`product_state`、`models` 重写；界面、协议、SDK、配置保留 |
+| 兼容级别 | 命令行、协议、SDK、配置兼容；旧会话、旧备份与内部 Python 包不兼容 |
+| 发布与回滚单元 | 整体发布。旧版本在分支 `maintenance/0.10` |
+
+## 2. 需求背景与证据
+
+产品负责人的要求：对齐全部功能；性能与业务指标不劣化；代码复杂度下降，可读性、可维护、可扩展、观测与评测明显变好；
+尽量复用 dcode 已有的能力。
+
+| 指标（不计空行与注释） | 之前 | 之后 |
+|---|---:|---:|
+| 源码行数 | 82,080 | 17,871 |
+| 类 | 988 | 280 |
+| 函数 | 5,026 | 1,302 |
+| 分支复杂度合计 | 18,679 | 4,425 |
+| 单个函数的最高复杂度 | 26 | 18 |
+| 参数超过 6 个的函数 | 139 | 5 |
+| 跨包依赖 | 198 | 62 |
+| 依赖环 | 3 | 0 |
+| 超过长度上限的文件 | 2 | 0 |
+
+模型接入由 3,091 行降到 169 行；MCP 与 Skill 的 3,572 行改由 dcode 提供；评测由 1,881 行降到 723 行。
+
+## 3. 设计目标、非目标与验收标准
+
+| 目标 | 验收标准 | 结果 |
+|---|---|---|
+| 功能对齐 | 第 7 节逐项核对；保留的测试全部通过 | 对外接口全部一致，差别见 7.3 |
+| 产品自身的开销不增加 | `python -m scripts.host_benchmark` 不超过上限；每步耗时不高于旧版 | 达到，见第 9 节 |
+| 解决率不劣化 | 新旧版本在同一批任务上配对运行，解决率最多低 10 个百分点 | 正式评测还没有完成 |
+| 耗时不劣化 | 同一次评测，单题耗时的中位数最多慢 2 分钟 | 正式评测还没有完成 |
+| 复杂度下降 | 上一节的指标全部下降 | 达到 |
+
+不在范围内：导入旧会话；改变界面、协议与审批规则；为 Windows 增加沙箱。
+
+## 4. 之前的实现与根因
+
+```mermaid
+flowchart LR
+    UI[界面、SDK] --> AS[app_server]
+    AS --> K[自研执行内核]
+    K --> T[工具、补丁、审批账本]
+    K --> C[压缩、Skill、MCP]
+    K --> P[进程监督]
+    K & T & P --> DB[(多个 SQLite)]
+```
+
+- 通用能力全部自研，每增加一种情况（新的模型接口、新的平台）都要改内核、存储与恢复三处。
+- 审批、补丁与进程各有自己的账本，恢复时要互相核对，代码量大部分花在这里。
+- 每一步都要重写历史，步骤越多越慢。
+
+## 5. 方案与变更后的总体架构
+
+```mermaid
+flowchart LR
+    UI[界面、命令行、SDK<br/>保留] --> AS[app_server<br/>同一套协议]
+    AS --> H[host<br/>会话、数据库]
+    H --> AW[AgentWeft<br/>任务、检查点、审批、事件]
+    AW --> CO[coding<br/>审批、限额、撤销、插话]
+    CO --> D[dcode<br/>模型循环、工具、压缩、Skill、MCP]
+    CO --> SB[sandbox<br/>读写范围]
+    H & AW --> PG[(内嵌 PostgreSQL)]
+```
+
+保留的部分与新核心只在 `app_server.service.AgentApplicationService` 相接：一轮对话是 AgentWeft 的一个任务。
+
+候选方案与取舍见 [ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md#候选方案)。
+
+## 6. 正常与恢复的时序
+
+```mermaid
+sequenceDiagram
+    participant U as 界面
+    participant S as app_server
+    participant H as host
+    participant A as coding 与 dcode
+    U->>S: turn/start
+    S->>H: 登记这一轮，提交任务
+    H->>A: 领取并执行
+    A->>S: 需要审批
+    S-->>U: 显示差异或命令
+    U->>S: 批准
+    A->>A: 登记调用，再执行
+    A-->>U: 事件与结果
+```
+
+```mermaid
+sequenceDiagram
+    participant A as coding 与 dcode
+    participant DB as 数据库
+    participant N as 重新启动的服务
+    A->>DB: 登记：开始执行命令
+    Note over A: 服务被强行结束
+    N->>DB: 读取没有结束的任务与检查点
+    N->>N: 发现命令已经登记，不再执行
+    N->>N: 告诉模型先检查现状，再继续
+```
+
+## 7. 接口设计与数据变更
+
+### 7.1 对外接口
+
+从新旧两份源码中取出接口的定义逐项比较，旧版为提交 `e1ea8af7`：
+
+| 接口 | 旧版 | 新版 | 结果 |
+|---|---:|---:|---|
+| 命令与子命令 | 29 | 29 | 相同 |
+| 用户可用的命令行参数 | 72 | 72 | 相同 |
+| 界面按键 | 14 | 14 | 相同 |
+| 协议方法 | 18 | 18 | 相同，仍为 Agent Protocol v2 |
+| SDK `AgentClient` 的方法 | 19 | 19 | 相同 |
+| 产品配置字段 | 49 | 49 | 相同，其中 6 项不再生效，只为读取旧配置保留 |
+| 执行配置字段 | 43 | 43 | 相同 |
+| 环境变量 `HARNESSIX_*` | 8 | 8 | 相同 |
+
+旧版另有 4 个参数与 1 个环境变量只供它自己的辅助进程使用，随这些进程一起删除。
+
+### 7.2 功能
+
+| 功能 | 现在由谁提供 | 与之前相比 |
+|---|---|---|
+| 终端界面、`exec`、`thread` 命令、SDK | 保留 | 相同 |
+| 会话：新建、恢复、分叉、归档、导出 | `host` | 相同；7 天前的一轮不能再分叉 |
+| 审批、已保存的规则、自动接受修改、无人值守 | 保留规则，`coding` 执行 | 相同 |
+| 读取、搜索、修改、删除文件 | dcode | 工具名改变；每个文件单独审批 |
+| 撤销 | `coding` | 每次撤销一个文件的一次修改，保留 7 天 |
+| 命令沙箱 | `sandbox` | macOS 与 Linux 相同；Linux 要求 `bubblewrap` |
+| 沙箱外命令、容器命令 | `coding` | 相同，工具名改变 |
+| Git | 命令中直接使用 | 不再有专用的 Git 工具；`.git` 在沙箱中只读，提交要经批准 |
+| Skill、`AGENTS.md` | dcode | 增加 `.agents/skills` 与 `.claude/skills`；同名时只用一份 |
+| MCP | dcode | 信任规则相同；同时启动，先查找再调用 |
+| 上下文压缩 | dcode | 时机相同，摘要的写法不同 |
+| 计划、提问、中途插话、收尾 | dcode 与 `coding` | 相同 |
+| 模型切换、备用模型、重试、思考模式 | `coding.chat` 与官方 SDK | 相同 |
+| 子代理、读取网页、搜索网页 | dcode | 新增 |
+| 数据备份、恢复、清理、诊断 | `product_state` | 相同；备份格式升为 v2 |
+| 观测 | AgentWeft | 改为标准的 OpenTelemetry，默认不发送 |
+| 评测 | `agentweft_eval` | 先冻结计划，再执行、判分、给出结论 |
+
+### 7.3 用户能感到的差别
+
+| 差别 | 原因与处理 |
+|---|---|
+| 旧会话不导入，旧备份不能恢复 | 两种核心的历史格式不同；升级前用旧版导出，步骤见[升级说明](../operations/upgrade-and-rollback.md) |
+| 需要 Python 3.14；Linux 需要 glibc 2.34 | AgentWeft 与内嵌数据库的要求；`uv` 会准备 Python |
+| 安装体积由 77 MB 增到约 350 MB，每个工作区多约 130 MB 内存 | 内嵌数据库与 dcode 的依赖 |
+| 没有跨多个文件的原子修改 | dcode 逐个文件修改；差异与审批也逐个文件 |
+| 工具名称与部分错误原文改变，后者是英文 | 来自 dcode；对照表见[更新记录](../../CHANGELOG.md) |
+| 分叉与撤销有 7 天期限 | 检查点占用空间大，结束 7 天后清理；对话记录一直保留 |
+| 多个会话同时执行时受一个处理器核心限制 | 全部会话在一个进程中；日常一到两个会话不受影响 |
+| `/etc/passwd` 中没有当前用户时不能启动 | PostgreSQL 的要求；启动时说明处理办法 |
+
+### 7.4 数据结构
+
+| 数据 | 之前 | 之后 |
+|---|---|---|
+| 会话、各轮、审批、修改 | 多个 SQLite 文件 | 每个工作区一个 PostgreSQL，表见 [`host/schema.sql`](../../src/harnessix/host/schema.sql) |
+| 对话过程 | 自研的事件表 | AgentWeft 的任务事件，不保存第二份 |
+| 上下文 | 每一步重写 | LangGraph 检查点，结束 7 天后清理，每个会话最近一轮保留 |
+| 界面设置、审批规则、MCP 信任、产品配置 | 用户目录中的 JSON 文件 | 不变 |
+| 备份 | v1，含本机密钥 | v2，不含密钥 |
+
+## 8. 状态、事务、并发与幂等
+
+- 任务的状态、领取、租约与检查点由 AgentWeft 管理，本项目不再有自己的状态机。
+- 有副作用的调用先登记再执行；登记过而没有结果的，恢复后不再执行。
+- 说明的追加与一轮的结束用同一行锁排队：要么模型一定会读到，要么追加时就被拒绝。
+- 会改变状态的请求带有编号，重复提交只生效一次。
+- 一个状态目录同一时间只有一个进程使用。
+
+## 9. 安全、可观测性与性能
+
+安全边界不变：读写范围、审批与密钥处理见[威胁模型](../threat-model.md)。新增的内容是内嵌数据库：macOS 与 Linux 用目录权限
+保护本机套接字，Windows 用随机端口与随机密码。
+
+观测改为标准的 OpenTelemetry：设置接收地址后发送模型调用与工具调用的耗时、令牌数与是否成功，不含对话、代码与密钥；默认
+不发送。错误码基本沿用旧版，变化列在[更新记录](../../CHANGELOG.md)中。
+
+| 性能（模型立即回复，同一台机器） | 旧版 | 新版 |
+|---|---|---|
+| 一轮中每一步的耗时 | 202 ms，随步骤增加升到 349 ms | 114 ms，不随步骤增加 |
+| 强行结束后重新可用 | 没有同口径数据 | 2.6 秒，命令重做 0 次 |
+
+## 10. 核心流程
+
+```text
+提交一轮:
+    在同一个事务中登记这一轮
+    提交任务，以这一轮的编号去重
+执行工具调用:
+    查出工具的性质
+    需要审批时等待用户决定
+    有副作用时先登记；已经登记过则告诉模型先检查
+    执行，遮盖密钥，保存结果
+模型准备结束:
+    还有没读到的说明时继续
+    看起来没有做完时提示继续，次数有上限
+```
+
+## 11. 实施切片
+
+| 顺序 | 内容 | 验证 |
+|---|---|---|
+| 1 | 新核心、运行底座与服务，界面不变 | 旧测试逐项对照后迁移 |
+| 2 | 删除旧核心、旧测试与自建评测 | 质量棘轮与依赖检查 |
+| 3 | 文档改为描述新实现 | 文档门禁 |
+| 4 | Windows 使用同一套核心 | Windows 上运行同一批测试 |
+| 5 | AgentWeft 发布到 PyPI，改用正式版本 | 许可证与 SBOM 检查 |
+| 6 | 正式评测，切换主干 | 第 3 节的标准 |
+
+## 12. 源码与测试映射
+
+| 变更点 | 源码 | 测试 |
+|---|---|---|
+| 组装 dcode | [`coding/agent.py`](../../src/harnessix/coding/agent.py) | [`test_turns.py`](../../tests/host/test_turns.py) |
+| 审批、只执行一次 | [`coding/supervision.py`](../../src/harnessix/coding/supervision.py) | [`test_turns.py`](../../tests/host/test_turns.py) |
+| 会话与任务 | [`host/engine.py`](../../src/harnessix/host/engine.py)、[`host/store.py`](../../src/harnessix/host/store.py) | [`test_turns.py`](../../tests/host/test_turns.py)、[`test_retention.py`](../../tests/host/test_retention.py) |
+| 内嵌数据库 | [`host/postgres.py`](../../src/harnessix/host/postgres.py) | [`test_embedded_postgres.py`](../../tests/host/test_embedded_postgres.py)、[`test_windows_postgres.py`](../../tests/host/test_windows_postgres.py) |
+| 沙箱 | [`sandbox/confinement.py`](../../src/harnessix/sandbox/confinement.py) | [`test_confinement.py`](../../tests/coding/test_confinement.py) |
+| 协议 | [`app_server/service.py`](../../src/harnessix/app_server/service.py) | [`test_server.py`](../../tests/app_server/test_server.py) |
+
+## 13. 风险、部署与回退
+
+- 发布前提：CI 全部任务通过，正式评测达到第 3 节的标准，AgentWeft 已经发布到 PyPI。任何一项不满足就不切换主干。
+- 回滚：安装上一个 0.10 版本。新旧版本的数据目录互不识别，旧数据没有被改动，可以直接继续使用；新版本中的会话在旧版本中
+  看不到，需要时先导出。
+- dcode 与 AgentWeft 的版本在 `uv.lock` 中固定。升级它们时要重新运行全部测试与工程题评测。
+
+## 14. 实现偏差与最终结论
+
+- 原计划把任务与审批的更多能力加进 AgentWeft，实际上它已有的能力足够，没有为本项目修改它的行为。
+- 旧版的测试分片不再需要：已经没有耗时特别长的测试文件，一个任务并行执行即可，分片脚本与权重文件已删除。
+- 正式评测完成后在这里补上结论，并把本文状态改为 `historical`。

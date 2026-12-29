@@ -51,7 +51,7 @@ Agent 的核心换成开源的 dcode（`deepagents-code`），任务、检查点
 
 - 工程任务与 SWE-bench Multilingual 对比改用 AgentWeft 的评测工具：先冻结计划，再执行、判分与给出结论，见[测试与评测规范](docs/testing-and-evals.md)
 - `python -m scripts.host_benchmark` 测量启动、多步、多轮、多会话与强行结束后重启，取代原来的长时间稳定性测试；每晚在 Linux 与 macOS 上运行
-- 源码（不计空行与注释）由约 8.2 万行降到约 1.8 万行，跨包依赖由 198 条降到 63 条，不再有依赖环
+- 源码（不计空行与注释）由约 8.2 万行降到约 1.8 万行，跨包依赖由 198 条降到 62 条，不再有依赖环
 
 ## 0.10.0b65（2026-12-08）
 
