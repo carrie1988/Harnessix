@@ -73,7 +73,8 @@ def test_a_backup_contains_everything_including_empty_directories(state: Path) -
     assert "postgres/data/pg_notify" in manifest.contents.directories
     assert measure(target / "state", _soon()) == measure(state, _soon()) == manifest.contents
     assert (target / ".gitignore").read_text() == "*\n"
-    assert (target.stat().st_mode & 0o077) == 0
+    if os.name == "posix":
+        assert (target.stat().st_mode & 0o077) == 0
     # 准备备份的临时目录没有留下。
     assert {path.name for path in state.parent.iterdir()} == {
         *("state", "backup"),

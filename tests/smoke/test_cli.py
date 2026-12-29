@@ -100,7 +100,10 @@ def test_bad_config_never_echoes_content(raw, tmp_path, capsys):
     assert SmokeReport.model_validate_json(output.out).reason == "configuration_invalid"
 
 
-@pytest.mark.parametrize("kind", ["missing", "directory", "fifo"])
+_FIFO = pytest.param("fifo", marks=pytest.mark.skipif(os.name == "nt", reason="没有命名管道文件"))
+
+
+@pytest.mark.parametrize("kind", ["missing", "directory", _FIFO])
 def test_nonregular_config_rejected_without_blocking(kind, tmp_path, capsys):
     path = tmp_path / CANARY
     if kind == "directory":
@@ -184,7 +187,7 @@ def test_config_is_read_where_the_platform_has_no_nonblocking_flag(tmp_path, cap
     path = tmp_path / "config.json"
     path.write_text(cfg.model_dump_json())
     monkeypatch.delenv(cfg.api_key_env, raising=False)
-    monkeypatch.delattr(os, "O_NONBLOCK")
+    monkeypatch.delattr(os, "O_NONBLOCK", raising=False)
     code, output = invoke(["--config", str(path), "--allow-network"], capsys)
     assert (
         code == 1 and SmokeReport.model_validate_json(output.out).reason == "configuration_invalid"

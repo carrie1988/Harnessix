@@ -59,6 +59,7 @@ async def test_data_survives_a_backup_and_a_restore(state: Path, tmp_path: Path)
     assert await _notes(state) == ["一"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows 的数据都在状态目录中")
 async def test_discarding_removes_what_is_kept_outside_the_state(state: Path) -> None:
     await _note(state, "一")
     server = workspace_postgres(state)

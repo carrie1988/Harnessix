@@ -152,12 +152,14 @@ def _keep_private(directory: Path) -> None:
         )
         user = listing.stdout.strip().rsplit(",", 1)[-1].strip('"')
         grants = [f"*{account}:(OI)(CI)F" for account in (user, _SYSTEM_ACCOUNT)]
-        subprocess.run(
-            [system / "icacls.exe", directory, "/inheritance:r", "/grant:r", *grants],
-            capture_output=True,
-            check=True,
-            creationflags=_NO_WINDOW,
-        )
+        # 先恢复成沿用上级目录的权限，否则有些沿用来的权限没有标记，第二步不会去掉它们。
+        for options in (["/reset"], ["/inheritance:r", "/grant:r", *grants]):
+            subprocess.run(
+                [system / "icacls.exe", directory, *options],
+                capture_output=True,
+                check=True,
+                creationflags=_NO_WINDOW,
+            )
     except subprocess.CalledProcessError as error:
         raise OSError(f"不能设置数据库目录的访问权限: {directory}") from error
 

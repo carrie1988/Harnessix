@@ -1,5 +1,6 @@
 """编程 Agent 的系统指令，以及从工作区读取的项目说明。"""
 
+import os
 from datetime import date
 from pathlib import Path
 
@@ -23,6 +24,13 @@ _COMMANDS = """\
 - Commands run in a new shell at the working directory, so do not cd there first. If any part of a
   pipeline fails, the whole command fails. The exit code is returned with the output: do not append
   echo $? or || true, which hides failures.
+"""
+# Windows 上能执行命令时的说明，代替上一段。
+_POWERSHELL = """\
+- Commands run in PowerShell on Windows, not bash: use PowerShell syntax and cmdlets. Each command
+  starts in a new shell at the working directory, so do not cd there first. Chain commands with ';'
+  because && may be unavailable. The exit code is returned with the output, and an earlier native
+  program that failed is reported at the end.
 """
 # 命令不在沙箱中执行时的说明。
 _DIRECT = """\
@@ -80,7 +88,8 @@ def instructions(
             f"\nThis run ends after {unattended_steps} model calls, at once and without a final"
             " answer. Have your work in place and finish before then.\n"
         )
-    commands = "" if confined is None else _COMMANDS + (_SANDBOX if confined else _DIRECT)
+    shell = _POWERSHELL if os.name == "nt" else _COMMANDS
+    commands = "" if confined is None else shell + (_SANDBOX if confined else _DIRECT)
     environment = _ENVIRONMENT + commands + (_ON_HOST if host_commands else "")
     about = f"\n### Identity\n\n{identity}\n"
     return "".join((upstream, about, environment, _GIT, "\n", _PRACTICES, ending))

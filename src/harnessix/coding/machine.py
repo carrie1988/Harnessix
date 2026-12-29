@@ -18,6 +18,7 @@ from deepagents.backends.protocol import (
 )
 
 from harnessix.coding.powershell import Script
+from harnessix.coding.tool_paths import from_tool_path
 from harnessix.sandbox.confinement import (
     SANDBOX_RETRIES,
     Boundary,
@@ -147,7 +148,7 @@ class Machine(LocalShellBackend):
         Raises:
             PermissionError: 不能读取。
         """
-        path = super()._resolve_path(key)
+        path = super()._resolve_path(from_tool_path(key))
         _refuse(self.boundary.refuses_reading(path.resolve()))
         return path
 
@@ -256,7 +257,7 @@ class _Editing(FilesystemBackend):
         Raises:
             PermissionError: 不能修改。
         """
-        path = super()._resolve_path(key)
+        path = super()._resolve_path(from_tool_path(key))
         _refuse(self.boundary.refuses_writing(path.resolve()))
         return path
 

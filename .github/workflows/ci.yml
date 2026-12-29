@@ -189,9 +189,12 @@ jobs:
         timeout-minutes: 2
       - run: uv run python scripts/secret_scan.py --artifact-dir dist/secret-gate
         timeout-minutes: 2
-      # 单个用例超过 120 秒时打印全部线程的调用栈，便于定位挂起。
+      # 单个用例超过 120 秒时打印全部线程的调用栈，便于定位挂起。服务进程总是以 UTF-8 模式运行
+      # （`src/harnessix/sdk/subprocess.py`），许多用例在测试进程中运行服务，因此这里同样打开。
       - run: uv run pytest -n auto --durations=20 --ignore=tests/governance -o faulthandler_timeout=120
         timeout-minutes: 30
+        env:
+          PYTHONUTF8: "1"
 
   container-sandbox:
     runs-on: ubuntu-latest

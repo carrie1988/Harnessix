@@ -33,7 +33,7 @@ async def events(product, model, tmp_path) -> list[PublicEvent]:
     return read_events(path)
 
 
-def test_calls_are_listed_in_order_with_their_results(events) -> None:
+async def test_calls_are_listed_in_order_with_their_results(events) -> None:
     steps = steps_of(events)
     assert [(step.kind, step.name, step.outcome) for step in steps] == [
         ("model", "model", "ok"),
@@ -45,7 +45,7 @@ def test_calls_are_listed_in_order_with_their_results(events) -> None:
     assert steps[3].arguments == {"command": "exit 3"}
 
 
-def test_every_moment_belongs_to_one_step(events) -> None:
+async def test_every_moment_belongs_to_one_step(events) -> None:
     """依次执行时，模型调用从上一步结束开始计时，各步相加就是整轮的时间。"""
     steps = steps_of(events)
     started = next(event for event in events if event.data.type == "turn_started")
@@ -54,7 +54,7 @@ def test_every_moment_belongs_to_one_step(events) -> None:
     assert sum(step.duration_ms for step in steps) == pytest.approx(elapsed, rel=0.2)
 
 
-def test_a_call_without_a_result_is_not_a_step(events) -> None:
+async def test_a_call_without_a_result_is_not_a_step(events) -> None:
     finished = [event for event in events if event.data.type == "item_finished"]
     call = next(event for event in finished if event.data.item.content.kind == "tool_call")
     before = [event for event in events if event.cursor <= call.cursor]

@@ -76,7 +76,7 @@ async def test_context_continues(session, model) -> None:
 
 async def test_requests_only_grow_at_the_end(opened, model, workspace) -> None:
     """前面的内容不变，模型服务才能复用缓存，否则每一步都要重新处理整段历史。"""
-    (workspace / "a.txt").write_text("甲")
+    (workspace / "a.txt").write_text("甲", encoding="utf-8")
     read = call_tool("read_file", file_path=str(workspace / "a.txt"))
     model.steps = [read, call_tool("execute", command="echo 1"), "是甲", read, "还是甲"]
     async with opened(confine=direct, trusted=True) as session:
@@ -102,13 +102,13 @@ async def test_edit_needs_approval(session, model, workspace) -> None:
     assert refused.value.code == "approval_closed"
     turn = await session.finished(turn)
     assert turn.status == "completed", turn
-    assert path.read_text() == "内容\n"
+    assert path.read_text(encoding="utf-8") == "内容\n"
     assert [item.content.outcome for item in session.items("tool_result")] == ["succeeded"]
 
 
 async def test_relative_paths_start_from_the_workspace(session, model, workspace) -> None:
     (workspace / "src").mkdir()
-    (workspace / "src/a.txt").write_text("甲\n")
+    (workspace / "src/a.txt").write_text("甲\n", encoding="utf-8")
     model.steps = [
         call_tool("ls", path="src"),
         call_tool("read_file", file_path="src/a.txt"),
@@ -123,12 +123,12 @@ async def test_relative_paths_start_from_the_workspace(session, model, workspace
     assert [result.error for result in results] == [None] * 4
     assert str(workspace / "src/a.txt") in str(results[0].output)
     assert str(workspace / "src/a.txt") in str(results[3].output)
-    assert (workspace / "src/a.txt").read_text() == "乙\n"
+    assert (workspace / "src/a.txt").read_text(encoding="utf-8") == "乙\n"
 
 
 @pytest.mark.parametrize("path", ["../secret.txt", "~/secret.txt"])
 async def test_relative_paths_cannot_leave_the_workspace(session, model, workspace, path) -> None:
-    (workspace.parent / "secret.txt").write_text("机密")
+    (workspace.parent / "secret.txt").write_text("机密", encoding="utf-8")
     model.steps = [call_tool("read_file", file_path=path), "读不到"]
     await session.ask("读文件")
     result = session.items("tool_result")[0].content
@@ -177,7 +177,7 @@ async def test_edits_can_be_undone_one_by_one(session, model, workspace) -> None
     await _approve_all(session, "写 a.txt 再改一次", 2)
     (diff,) = await _approve_all(session, "撤销", 1)
     assert "-二\n+一\n" in diff
-    assert path.read_text() == "一\n"
+    assert path.read_text(encoding="utf-8") == "一\n"
     (diff,) = await _approve_all(session, "再撤销", 1)
     assert "+++ /dev/null" in diff
     assert not path.exists()
@@ -187,7 +187,7 @@ async def test_edits_can_be_undone_one_by_one(session, model, workspace) -> None
 
 async def test_a_file_changed_since_the_edit_is_not_undone(session, model, workspace) -> None:
     path, other = workspace / "a.txt", workspace / "b.txt"
-    other.write_text("用户的内容")
+    other.write_text("用户的内容", encoding="utf-8")
     model.steps = [
         call_tool("write_file", file_path=str(path), content="一"),
         "写好了",
@@ -196,9 +196,12 @@ async def test_a_file_changed_since_the_edit_is_not_undone(session, model, works
         "不能撤销",
     ]
     await _approve_all(session, "写 a.txt", 1)
-    path.write_text("用户又改了")
+    path.write_text("用户又改了", encoding="utf-8")
     await _approve_all(session, "撤销", 0)
-    assert (path.read_text(), other.read_text()) == ("用户又改了", "用户的内容")
+    assert (path.read_text(encoding="utf-8"), other.read_text(encoding="utf-8")) == (
+        "用户又改了",
+        "用户的内容",
+    )
     changed, untouched = (item.content.error for item in session.items("tool_result")[-2:])
     assert "又有变化" in changed.message and "没有用文件工具修改过" in untouched.message
 
@@ -234,7 +237,7 @@ async def test_command_runs_in_sandbox(opened, model, workspace) -> None:
     async with opened(confine=direct, trusted=True) as session:
         turn = await session.ask("执行")
     assert turn.status == "completed", turn
-    assert (workspace / "made.txt").read_text() == "hi\n"
+    assert (workspace / "made.txt").read_text(encoding="utf-8") == "hi\n"
     (result,) = session.items("tool_result")
     assert result.content.output["returncode"] == 3
     assert "done" in result.content.output["output"]
@@ -302,7 +305,7 @@ async def test_nothing_new_starts_after_the_user_asks_to_wrap_up(
     opened, model, workspace, asked_at
 ) -> None:
     """要求收尾时模型往往正在生成下一步：其中的修改与命令不再执行，之后也不提供工具。"""
-    (workspace / "a.txt").write_text("甲")
+    (workspace / "a.txt").write_text("甲", encoding="utf-8")
     gated = GatedModel(model)
     calls = [
         call_tool("read_file", file_path=str(workspace / "a.txt")).tool_calls[0],
@@ -454,7 +457,7 @@ async def test_waiting_approval_survives_restart(opened, model, workspace) -> No
         await after.decide(turn, again, "approved")
         turn = await after.finished(turn)
     assert turn.status == "completed", turn
-    assert path.read_text() == "内容"
+    assert path.read_text(encoding="utf-8") == "内容"
     assert [item.content.outcome for item in after.items("tool_result")] == ["succeeded"]
 
 
@@ -468,7 +471,7 @@ async def test_an_approval_can_be_answered_right_after_restart(opened, model, wo
     async with opened(thread_id=before.thread_id) as after:
         await after.decide(turn, asked, "approved")
         assert (await after.finished(turn)).status == "completed"
-    assert path.read_text() == "内容"
+    assert path.read_text(encoding="utf-8") == "内容"
 
 
 async def test_running_turn_is_cancelled_on_exit(opened, model) -> None:
@@ -578,7 +581,7 @@ async def test_secrets_in_tool_results_reach_neither_the_model_nor_the_record(
     opened, model
 ) -> None:
     encoded = base64.b64encode(b"sk-very-secret").decode()
-    model.steps = [call_tool("execute", command=f"echo 开头 sk-very-secret {encoded}"), "好"]
+    model.steps = [call_tool("execute", command=f"echo '开头 sk-very-secret {encoded}'"), "好"]
     async with opened(confine=direct, trusted=True) as session:
         await session.ask("执行")
     # 密钥是模型自己写在命令里的，只核对结果。
@@ -662,7 +665,7 @@ async def test_no_notice_when_no_model_call_is_left(opened, model) -> None:
 
 
 async def test_subagent_calls_are_recorded(opened, model, workspace) -> None:
-    (workspace / "a.txt").write_text("暗号 7788")
+    (workspace / "a.txt").write_text("暗号 7788", encoding="utf-8")
     model.steps = [
         call_tool("task", description="找出暗号", subagent_type="general-purpose"),
         call_tool("read_file", file_path=str(workspace / "a.txt")),
@@ -683,7 +686,7 @@ async def test_subagent_calls_are_recorded(opened, model, workspace) -> None:
 
 
 async def test_an_unfinished_subagent_goes_on(session, model, workspace) -> None:
-    (workspace / "a.txt").write_text("暗号 7788")
+    (workspace / "a.txt").write_text("暗号 7788", encoding="utf-8")
     model.steps = [
         call_tool("task", description="找出暗号", subagent_type="general-purpose"),
         "接下来读取文件：",
@@ -699,8 +702,8 @@ async def test_an_unfinished_subagent_goes_on(session, model, workspace) -> None
 
 
 async def test_parallel_calls(opened, model, workspace) -> None:
-    (workspace / "a.txt").write_text("甲")
-    (workspace / "b.txt").write_text("乙")
+    (workspace / "a.txt").write_text("甲", encoding="utf-8")
+    (workspace / "b.txt").write_text("乙", encoding="utf-8")
     calls = [
         call_tool("read_file", file_path=str(workspace / name)).tool_calls[0]
         for name in ("a.txt", "b.txt")

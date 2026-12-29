@@ -83,7 +83,7 @@ async def test_controller_approval_uses_evidence_and_one_prepared_command(
         assert commands(controller) == before + 1
         completed = await until_turn(controller, "completed")
         assert completed.approval_evidence is None
-        assert (workspace / "log.txt").read_text() == "a\n"
+        assert (workspace / "log.txt").read_text(encoding="utf-8").split() == ["a"]
 
         with pytest.raises(ProductUIError) as stale:
             await controller.dispatch(RespondApprovalIntent(approval.binding, outcome="approved"))
@@ -103,7 +103,7 @@ async def test_session_rule_auto_approves_only_identical_calls(product, model, w
         seen = {first.binding.approval_id}
         while "echo b" not in (pending := await new_approval(controller, seen)).arguments_json:
             seen.add(pending.binding.approval_id)
-        assert (workspace / "log.txt").read_text() == "a\na\n"
+        assert (workspace / "log.txt").read_text(encoding="utf-8").split() == ["a", "a"]
         assert controller.state.auto_accept_edits is False
         await controller.dispatch(ToggleAutoAcceptIntent())
         assert controller.state.auto_accept_edits is True

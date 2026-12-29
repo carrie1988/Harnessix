@@ -1,6 +1,7 @@
 """测试用的会话：像界面一样通过应用服务操作。"""
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from harnessix.host.engine import BoundModel, running_engine
 from harnessix.host.records import SavedRecords
 from harnessix.host.store import Store
 from harnessix.host.timeline import turn_view
+from harnessix.product_config.native_shells import POWERSHELL_ARGUMENTS, windows_powershell
 from harnessix.protocol.contracts import (
     ApprovalRespondParams,
     EventsNextParams,
@@ -38,6 +40,8 @@ from harnessix.sandbox.confinement import Boundary, Confine
 CLIENT = UUID(int=1)
 # 等待任务的上限，超过说明任务卡住了。
 _PATIENCE_S = 15.0
+# 解释命令的程序，Windows 上是 PowerShell。
+_SHELL = (str(windows_powershell(os.environ)), *POWERSHELL_ARGUMENTS) if os.name == "nt" else SHELL
 _FINISHED = {"completed", "failed", "cancelled"}
 
 
@@ -189,7 +193,7 @@ async def running_service(
         confine,
         timeout_s=60,
         output_bytes=1_000_000,
-        shell=SHELL,
+        shell=_SHELL,
     )
     machine.prepare()
     database = Database(dsn)

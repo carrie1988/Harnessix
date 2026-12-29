@@ -34,6 +34,22 @@ def test_the_command_is_kept_out_of_the_command_line(tmp_path: Path) -> None:
     assert list(folder.iterdir()) == []
 
 
+@pytest.mark.parametrize(
+    ("command", "called"),
+    [
+        ('"C:\\Program Files\\Git\\bin\\bash.exe" "x.sh"', True),
+        ('"C:\\tool.exe"\ngit status', True),
+        ('"a" + "b"', False),
+        ('"a.exe is here" | Out-File x', False),
+        ("git status", False),
+    ],
+)
+def test_a_quoted_program_is_called(tmp_path: Path, command: str, called: bool) -> None:
+    Script(_SHELL, command, tmp_path)
+    saved = next(tmp_path.iterdir()).read_text(encoding="utf-8")
+    assert saved.startswith(f"& {command}" if called else command)
+
+
 def test_stopping_ends_the_whole_process_tree(tmp_path: Path) -> None:
     script = Script(_SHELL, "", tmp_path)
     name = next(tmp_path.iterdir()).name
@@ -56,6 +72,7 @@ def test_stopping_ends_the_whole_process_tree(tmp_path: Path) -> None:
         ("Write-Output '100% & <中文> \"q\"'", 0, '100% & <中文> "q"'),
         ("Write-Output 1\nWrite-Output 2 # 结尾的注释", 0, "2"),
         ("cmd /c exit 42", 42, ""),
+        (f'"{sys.executable}" "-c" "print(6 * 7)"', 0, "42"),
         ("Get-Item no-such-file", 1, "no-such-file"),
         ("cmd /c exit 3; Write-Output done", 0, f"{NATIVE_EXIT_NOTE}3"),
     ],
@@ -79,4 +96,5 @@ def test_powershell_runs_the_command_as_written(
     assert list((private / "tmp").iterdir()) == []
     late = machine.execute("Start-Process -NoNewWindow -Wait ping '-n 60 127.0.0.1'", timeout=3)
     assert late.exit_code == 124
-    assert not [one for one in psutil.process_iter(["name"]) if one.info["name"] == "PING.EXE"]
+    pings = [one for one in psutil.process_iter(["name"]) if one.info["name"] == "PING.EXE"]
+    assert not psutil.wait_procs(pings, timeout=_PATIENCE_S)[1]

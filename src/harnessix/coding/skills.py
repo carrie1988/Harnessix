@@ -1,6 +1,7 @@
 """Skill：写给模型的任务说明。查找与解析由 dcode 完成，这里只确定位置，并把结果告诉用户。"""
 
 import logging
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -67,7 +68,14 @@ def _share_user_skills() -> None:
     link = HOME / "agent" / "skills"
     make_private_directories(user_skills())
     make_private_directories(link.parent)
-    if not link.exists(follow_symlinks=False):
+    if link.exists(follow_symlinks=False):
+        return
+    if sys.platform == "win32":
+        # 目录联接的作用相同，但普通用户也能创建；创建符号链接需要特殊权限。
+        import _winapi
+
+        _winapi.CreateJunction(str(user_skills()), str(link))
+    else:
         link.symlink_to(user_skills(), target_is_directory=True)
 
 

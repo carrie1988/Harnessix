@@ -14,7 +14,8 @@ from pathlib import Path
 if os.name == "posix":
     os.environ.setdefault("UV_CACHE_DIR", str(Path.home() / ".cache" / "uv"))
 _HOME = tempfile.TemporaryDirectory(prefix="hx-", dir="/tmp" if os.name == "posix" else None)
-os.environ["HOME"] = _HOME.name
+# Windows 用后一个变量确定用户目录。
+os.environ["HOME"] = os.environ["USERPROFILE"] = _HOME.name
 
 import pytest  # noqa: E402
 

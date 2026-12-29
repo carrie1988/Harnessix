@@ -178,7 +178,7 @@ async def test_approval_only_accepts_a_person(product, model) -> None:
         # 只保留带冒号的前缀；评测适配器使用的“harnessix-harbor:”照常接受。
         await client.respond_approval(answer("harnessix-harbor:auto"))
         await wait_for_turn_status(client, thread.thread_id, "completed")
-    assert path.read_text() == "内容"
+    assert path.read_text(encoding="utf-8") == "内容"
 
 
 async def test_questions_are_not_enabled(product) -> None:

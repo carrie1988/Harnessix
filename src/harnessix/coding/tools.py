@@ -112,10 +112,12 @@ async def mcp_tools(
         }
         for server in servers
     }
-    # dcode 只接受文件。参数中可能有密钥，因此读取后立即删除。
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=private, encoding="utf-8") as file:
+    # dcode 只接受文件。参数中可能有密钥，因此读取后立即删除；Windows 上写完关闭之后才能再次打开。
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".json", dir=private, encoding="utf-8", delete_on_close=False
+    ) as file:
         json.dump({"mcpServers": connections}, file)
-        file.flush()
+        file.close()
         tools, manager, found = await get_mcp_tools(file.name)
     try:
         yield McpTools(tools, found)

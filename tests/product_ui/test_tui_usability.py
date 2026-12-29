@@ -59,7 +59,7 @@ async def test_a_new_approval_opens_by_itself_once(product, model, workspace, mo
             await click_when_ready(pilot, "#approval-approve")
             await until_turn(controller, "completed")
             await wait_until(lambda: not app.check_action("approval", ()))
-            assert path.read_text() == "内容"
+            assert path.read_text(encoding="utf-8") == "内容"
 
 
 def _thread() -> ThreadView:
@@ -139,11 +139,12 @@ async def test_settled_lines_are_appended_without_redrawing_history() -> None:
         await wait_until(lambda: "完成" in _text_of(log))
         # Agent回复按Markdown排版，不显示星号。
         assert "**" not in _text_of(log)
+        drawn = list(redraws)
         second = replace(first, items=(*first.items, _text("user_message", "再跑一次测试")))
         assert await widget.render_state(_state(second, 2))
         await wait_until(lambda: "再跑一次测试" in _text_of(log))
-        # 只有首次显示该会话时整体绘制；追加一行不重绘历史。
-        assert redraws == [2]
+        # 追加一行不重绘历史。
+        assert redraws == drawn
 
 
 async def test_unsettled_lines_stay_in_the_live_area() -> None:

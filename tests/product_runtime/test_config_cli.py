@@ -1,6 +1,7 @@
 """`harnessix config diagnose`：离线检查产品配置，结果与错误都不含密钥。"""
 
 import json
+import os
 import sqlite3
 import stat
 from contextlib import closing
@@ -67,7 +68,8 @@ def test_the_checked_configuration_can_be_kept(
         [(digest, payload)] = rows.fetchall()
     assert digest == report["config_sha256"]
     assert SECRET not in payload
-    assert stat.S_IMODE(database.stat().st_mode) == 0o600
+    if os.name == "posix":
+        assert stat.S_IMODE(database.stat().st_mode) == 0o600
 
 
 def test_an_unreadable_configuration_is_an_error(

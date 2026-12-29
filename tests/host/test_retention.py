@@ -82,4 +82,4 @@ async def test_old_edits_can_no_longer_be_undone(opened, model, workspace) -> No
     async with opened(thread_id=before.thread_id) as after:
         assert (await after.ask("撤销")).status == "completed"
         (result,) = [item.content for item in after.items("tool_result")][-1:]
-    assert result.outcome == "failed" and (workspace / "a.txt").read_text() == "新"
+    assert result.outcome == "failed" and (workspace / "a.txt").read_text(encoding="utf-8") == "新"

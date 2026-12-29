@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -446,6 +447,8 @@ class _ChildProcess:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                         limit=self.max_message_bytes + 1,
+                        # Windows上的默认编码随系统语言变化，会读错UTF-8编码的命令输出与文件。
+                        env={**os.environ, "PYTHONUTF8": "1"},
                     )
                 except OSError:
                     raise AgentSDKError("server_start_failed", "App Server子进程启动失败") from None

@@ -27,6 +27,7 @@ from harnessix.coding.machine import Machine
 from harnessix.coding.previews import Preview, current_preview
 from harnessix.coding.records import Records
 from harnessix.coding.results import hide_secrets, plan_of, public_result, succeeded
+from harnessix.coding.tool_paths import from_tool_path, to_tool_path
 from harnessix.coding.transcript import Transcript, fingerprint
 from harnessix.coding.undo import undoing
 from harnessix.protocol.contracts import (
@@ -416,7 +417,7 @@ class _Call:
 
 
 def _in_workspace(request: ToolCallRequest, workspace: Path) -> ToolCallRequest:
-    """把相对路径改为工作区中的绝对路径，dcode 会把 `src/a.py` 当作 `/src/a.py`。
+    """把路径改为文件工具接受的绝对路径。dcode 会把 `src/a.py` 当作 `/src/a.py`。
 
     Args:
         request: 文件工具的调用请求。
@@ -427,7 +428,7 @@ def _in_workspace(request: ToolCallRequest, workspace: Path) -> ToolCallRequest:
     """
     call, arguments = request.tool_call, request.tool_call["args"]
     paths = {
-        name: str(workspace / value)
+        name: to_tool_path(workspace / from_tool_path(value))
         for name in _PATHS
         if isinstance(value := arguments.get(name), str) and not value.startswith("~")
     }

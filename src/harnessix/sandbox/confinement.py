@@ -24,6 +24,12 @@ _CREDENTIALS = (
     # Linux 的密钥环与浏览器。
     *(".local/share/keyrings", ".mozilla", ".config/google-chrome", ".config/chromium"),
     *(".config/microsoft-edge", ".config/BraveSoftware"),
+    # Windows 的凭据管理器、浏览器、命令历史，以及上面几种工具在 Windows 上的位置。
+    *("AppData/Roaming/Microsoft/Credentials", "AppData/Local/Microsoft/Credentials"),
+    *("AppData/Roaming/Microsoft/Protect", "AppData/Local/Microsoft/Vault", "_netrc"),
+    *("AppData/Local/Google/Chrome", "AppData/Local/Microsoft/Edge", "AppData/Roaming/Mozilla"),
+    *("AppData/Local/BraveSoftware", "AppData/Roaming/GitHub CLI", "AppData/Roaming/gcloud"),
+    "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine",
 )
 # 可以传给命令的环境变量。Worker 的环境中有模型密钥与数据库口令，因此只列出允许的。
 _INHERITED = frozenset(

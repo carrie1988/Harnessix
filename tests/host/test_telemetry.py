@@ -38,7 +38,7 @@ def exporting(spans: InMemorySpanExporter, measures: InMemoryMetricReader) -> It
 async def test_a_turn_is_measured_without_its_content(
     session, model, workspace, spans, measures
 ) -> None:
-    (workspace / "notes.txt").write_text(_SECRET_TEXT)
+    (workspace / "notes.txt").write_text(_SECRET_TEXT, encoding="utf-8")
     model.steps = [
         call_tool("read_file", file_path=str(workspace / "notes.txt")),
         f"文件内容是{_SECRET_TEXT}",

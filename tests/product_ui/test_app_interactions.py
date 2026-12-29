@@ -81,7 +81,7 @@ async def test_product_app_completes_approval_modal_flow(product, model, workspa
             await click_when_ready(pilot, "#approval-approve")
             await until_turn(controller, "completed")
 
-            assert path.read_text() == "内容"
+            assert path.read_text(encoding="utf-8") == "内容"
             assert commands(controller) == 4
 
 
