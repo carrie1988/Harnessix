@@ -17,38 +17,37 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, ToolMes
 
 from harnessix.coding.chat import was_cut_off
 from harnessix.coding.supervision import Turn, in_main_agent
+from harnessix.protocol.host_notices import STOPPED_EARLY
 from harnessix.protocol.tool_names import COMMANDS, EDITS, READS
 
-# 提示的开头，据此识别已经发出的提示。
-_MARK = "[Harnessix host notice] "
 # 最后一次回复会作为本轮的结果，因此要求它是完整的答复，并保持用户指定的格式。
 _FULL_ANSWER = "give your complete final answer in the format the user asked for"
 # 回复达到输出上限而被截断。
 _TRUNCATED = (
-    f"{_MARK}Your last response reached the output token limit and was cut off, so nothing in it"
+    f"{STOPPED_EARLY} reached the output token limit and was cut off, so nothing in it"
     " ran. Do not repeat it. Keep each response short, and split a large file or command into"
     " several smaller tool calls."
 )
 # 回复没有文字也没有工具调用。
 _EMPTY = (
-    f"{_MARK}Your last response had no text and no tool call, so nothing ran. If the task is"
+    f"{STOPPED_EARLY} had no text and no tool call, so nothing ran. If the task is"
     f" finished, {_FULL_ANSWER}. Otherwise continue with the next tool call."
 )
 # 把工具调用写成了正文。
 _CALL_AS_TEXT = (
-    f"{_MARK}Your last response was a tool call or a data record written as text, so nothing ran."
+    f"{STOPPED_EARLY} was a tool call or a data record written as text, so nothing ran."
     " Make the call now through the tool interface. If the task is already complete,"
     f" {_FULL_ANSWER}."
 )
 # 只宣布了下一步，没有调用工具。
 _ANNOUNCED = (
-    f"{_MARK}Your last response announced a next step but had no tool call, so nothing ran and it"
+    f"{STOPPED_EARLY} announced a next step but had no tool call, so nothing ran and it"
     " would end the task. Make the tool calls for that step now. If the task is already complete,"
     f" {_FULL_ANSWER}."
 )
 # 准备结束，但还没有修改过文件。
 _NOTHING_CHANGED = (
-    f"{_MARK}Your last response had no tool call, so it would end the task, but the file tools have"
+    f"{STOPPED_EARLY} had no tool call, so it would end the task, but the file tools have"
     " not changed any file yet. If the task still needs a code change, continue with tool calls. If"
     f" it is already complete, {_FULL_ANSWER}."
 )
@@ -253,7 +252,7 @@ def _is_notice(message: AnyMessage) -> bool:
     Returns:
         是提示为 True。
     """
-    return isinstance(message, HumanMessage) and message.text.startswith(_MARK)
+    return isinstance(message, HumanMessage) and message.text.startswith(STOPPED_EARLY)
 
 
 def _consecutive_notices(messages: Sequence[AnyMessage]) -> int:

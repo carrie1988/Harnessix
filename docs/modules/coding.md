@@ -21,7 +21,7 @@ supersedes: []
 ## 模块摘要
 
 [`src/harnessix/coding`](../../src/harnessix/coding/) 用 dcode 完成一轮对话。提示词、工具、上下文压缩、Skill、MCP
-与模型循环都来自 dcode；本包只补充它没有的行为：审批、对外记录、限额、撤销、中途插话，以及没做完就停下时继续。
+与模型循环都来自 dcode；本包只补充它没有的行为：审批、对外记录、限额、撤销、中途插话、没做完就停下时继续，以及告诉模型它看不出来的现状。
 
 - 上游：[`host`](host.md) 启动任务，`product_ui` 与 `app_server` 经 `Desk` 回答审批、追加说明。
 - 下游：dcode、AgentWeft 的公开接口、[`sandbox`](sandbox.md)。
@@ -49,12 +49,13 @@ flowchart LR
     Dcode --> TS[ToolSupervision<br/>审批、只执行一次、记录]
     Dcode --> ST[Steering<br/>插话与收尾]
     Dcode --> CO[Continuing<br/>没做完时继续]
+    Dcode --> NO[Notices<br/>告诉模型现状]
     TS --> Machine[Machine<br/>文件与沙箱命令]
     TS <--> Desk[Desk<br/>等待用户的决定]
     MS & TS --> Transcript[Transcript<br/>公开事件]
 ```
 
-四个中间件各管一件事，同时装在主 Agent 与子 Agent 上；只属于主 Agent 的行为用 `supervision.in_main_agent` 判断。
+五个中间件各管一件事，同时装在主 Agent 与子 Agent 上；只属于主 Agent 的行为用 `supervision.in_main_agent` 判断。
 
 ## 一次修改文件的时序
 
@@ -110,6 +111,19 @@ sequenceDiagram
 | 读取或搜索超时 | 只让这一次调用失败，建议缩小范围 |
 | 用户要求收尾 | 不再执行修改与命令，请模型直接总结 |
 
+## 主动告诉模型的事
+
+`Notices` 在模型调用之前把提示写入对话，每条在一轮中只给一次，只给主 Agent。提示记录在公开事件中，来源标为
+`harnessix`；界面不显示，因为它们不需要用户处理。
+
+| 时机 | 内容 | 为什么需要 |
+|---|---|---|
+| 会话的第一次模型调用之前 | 工作区已有的未提交改动，最多列出 64 个文件 | 模型分不清是谁改的，收尾清理时可能还原用户的改动 |
+| 上一轮被用户取消，这一轮不是重试 | 不要接着做上一轮的事 | 对话中看不出上一轮是被取消的 |
+| 模型调用次数或令牌剩一半、四分之一、只够收尾（10 次或十分之一） | 剩余的数量与建议 | 到达上限时立即停止，模型需要提前收尾 |
+
+时间限额在无人值守时由 dcode 提醒。
+
 ## 安全与权限
 
 - 文件工具与沙箱命令使用同一个读写范围，见 [`sandbox`](sandbox.md)。
@@ -131,6 +145,7 @@ sequenceDiagram
 | 行为 | 测试 |
 |---|---|
 | 没做完就停下 | [`tests/coding/test_continuing.py`](../../tests/coding/test_continuing.py) |
+| 主动告诉模型的事 | [`tests/host/test_notices.py`](../../tests/host/test_notices.py) |
 | 模型接口、重试、工具参数修复 | [`tests/coding/test_chat.py`](../../tests/coding/test_chat.py)、[`tests/coding/test_arguments.py`](../../tests/coding/test_arguments.py) |
 | 沙箱攻击用例 | [`tests/coding/test_confinement.py`](../../tests/coding/test_confinement.py) |
 | 容器命令，包括在真实容器中尝试越界 | [`tests/coding/test_containers.py`](../../tests/coding/test_containers.py) |
@@ -142,9 +157,10 @@ sequenceDiagram
 ## 源码阅读顺序
 
 1. [`contracts.py`](../../src/harnessix/coding/contracts.py)：一轮对话是什么。
-2. [`agent.py`](../../src/harnessix/coding/agent.py)：怎样组装 dcode 与四个中间件。
+2. [`agent.py`](../../src/harnessix/coding/agent.py)：怎样组装 dcode 与五个中间件。
 3. [`supervision.py`](../../src/harnessix/coding/supervision.py)：审批与只执行一次。
-4. [`continuing.py`](../../src/harnessix/coding/continuing.py)、[`steering.py`](../../src/harnessix/coding/steering.py)。
+4. [`continuing.py`](../../src/harnessix/coding/continuing.py)、[`notices.py`](../../src/harnessix/coding/notices.py)、
+   [`steering.py`](../../src/harnessix/coding/steering.py)。
 5. [`transcript.py`](../../src/harnessix/coding/transcript.py)：公开事件如何产生。
 
 ## 限制

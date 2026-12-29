@@ -30,6 +30,7 @@ from harnessix.protocol.contracts import (
     PublicToolResultContent,
     ThreadView,
 )
+from harnessix.protocol.host_notices import STOPPED_EARLY
 
 # 工具调用被运行时拒绝（不执行）的原因码到中文说明；键是`PublicToolCallRejectionContent.reason`
 # 的全部取值，查不到会抛出`KeyError`。
@@ -229,7 +230,9 @@ def _text_lines(item: PublicItem, content: PublicTextContent) -> tuple[Transcrip
         # 断开后作废的半截回复（ADR 0144第5版）或失败时尚无正文：没有可显示的内容。
         return ()
     if content.origin == "harnessix":
-        return (TranscriptLine(item.item_id, "提示", _CONTINUED),)
+        # 其余提示只是告诉模型现状，用户不需要知道。
+        stopped = content.text.startswith(STOPPED_EARLY)
+        return (TranscriptLine(item.item_id, "提示", _CONTINUED),) if stopped else ()
     return (TranscriptLine(item.item_id, _TEXT_ROLES[content.kind], content.text),)
 
 

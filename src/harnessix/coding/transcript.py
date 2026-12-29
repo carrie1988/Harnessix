@@ -122,6 +122,11 @@ class Transcript:
         elif content["kind"] == "user_message" and content["text"] in WRAP_UP_TEXTS:
             self.wrapping_up = True
 
+    @property
+    def tokens(self) -> int:
+        """已经用掉的令牌，输入与输出合计。"""
+        return sum(self._reported)
+
     def identify(self, label: str) -> UUID:
         """推导本轮中一条记录的编号。
 

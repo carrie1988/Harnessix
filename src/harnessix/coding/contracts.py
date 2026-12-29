@@ -32,6 +32,7 @@ class Task(BaseModel):
         prompt: 用户的要求。
         limits: 本轮限额。
         continues: 接着哪个任务的上下文继续；会话的第一轮为 None。
+        after_cancellation: 接着的任务被用户取消了，而这一轮不是重试它。
     """
 
     thread_id: UUID
@@ -39,6 +40,7 @@ class Task(BaseModel):
     prompt: str
     limits: Limits = Limits()
     continues: UUID | None = None
+    after_cancellation: bool = False
 
 
 class Report(BaseModel):

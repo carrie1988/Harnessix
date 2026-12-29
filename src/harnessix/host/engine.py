@@ -108,12 +108,15 @@ class Engine:
         Args:
             turn: 已经登记的一轮。
         """
+        previous = await self.store.resumable(turn["thread_id"])
+        cancelled = previous is not None and previous["state"] == "cancelled"
         task = Task(
             thread_id=turn["thread_id"],
             turn_id=turn["turn_id"],
             prompt=turn["prompt"],
             limits=Limits.model_validate(turn["limits"]),
-            continues=await self.store.resumable_run(turn["thread_id"]),
+            continues=previous["run_id"] if previous else None,
+            after_cancellation=cancelled and turn["retry_of"] is None,
         )
         key = str(task.turn_id)
         ticket = await self.services.admission.accept(_OWNER, _INSTANCE, task, key)

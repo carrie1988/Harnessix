@@ -1,5 +1,9 @@
-"""自动提示模型继续时，界面用一行中文交代，不显示成用户的发言，也不显示英文原文。"""
+"""自动给模型的提示：没做完就停下时，界面用一行中文交代；只是说明现状的不显示。"""
 
+import subprocess
+from pathlib import Path
+
+import pytest
 from agentweft.testing.models import ScriptedModel
 
 from harnessix.product_ui.controller import SubmitPromptIntent
@@ -24,3 +28,27 @@ async def test_a_notice_is_shown_as_a_hint(product: Product, model: ScriptedMode
         ("提示", "模型没有做完就停下了，已提示它继续"),
         ("Harnessix", "已完成"),
     ]
+
+
+@pytest.fixture
+def changed_repository(workspace: Path) -> None:
+    """工作区是有未提交改动的仓库。"""
+    subprocess.run(["git", "init", "-q", str(workspace)], check=True)
+    (workspace / "a.txt").touch()
+
+
+@pytest.mark.usefixtures("changed_repository")
+async def test_facts_told_to_the_model_are_not_shown(
+    product: Product, model: ScriptedModel
+) -> None:
+    model.steps = ["看完了"]
+    with product.controller() as controller:
+        await controller.start(product.request())
+        try:
+            await controller.dispatch(SubmitPromptIntent("看看"))
+            state = await until_turn(controller, "completed")
+            shown = [(line.role, line.text) for line in transcript_lines(state.thread_view)]
+        finally:
+            await controller.close()
+    assert "?? a.txt" in str(model.requests[0].messages)
+    assert shown == [("你", "看看"), ("Harnessix", "看完了")]

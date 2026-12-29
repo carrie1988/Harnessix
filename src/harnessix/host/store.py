@@ -248,18 +248,18 @@ class Store:
             "SELECT * FROM harnessix.turn_views WHERE finished_at IS NULL AND run_id IS NOT NULL"
         )
 
-    async def resumable_run(self, thread_id: UUID) -> UUID | None:
-        """找到会话中最近一个保存了上下文的任务。启动前就取消的任务没有上下文。
+    async def resumable(self, thread_id: UUID) -> dict[str, Any] | None:
+        """找到会话中最近保存了上下文的一轮。启动前就取消的一轮没有上下文。
 
         Args:
             thread_id: 会话。
 
         Returns:
-            任务；会话还没有上下文时为 None。
+            这一轮与它的执行情况；会话还没有上下文时为 None。
         """
         rows = await self.database.call(
-            f"SELECT run_id FROM harnessix.turns t WHERE thread_id = %s AND {HAS_CONTEXT}"
+            f"SELECT * FROM harnessix.turn_views t WHERE thread_id = %s AND {HAS_CONTEXT}"
             " ORDER BY position DESC LIMIT 1",
             thread_id,
         )
-        return rows[0]["run_id"] if rows else None
+        return rows[0] if rows else None

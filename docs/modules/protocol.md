@@ -61,6 +61,7 @@ flowchart LR
 | [`codec.py`](../../src/harnessix/protocol/codec.py) | 把一行输入解码成请求或通知 |
 | [`live_streams.py`](../../src/harnessix/protocol/live_streams.py) | 思考、生成进度与压缩进度三种预览的编号与格式 |
 | [`tool_names.py`](../../src/harnessix/protocol/tool_names.py) | 工具对外显示的名称 |
+| [`host_notices.py`](../../src/harnessix/protocol/host_notices.py) | 自动给模型的提示的固定开头 |
 | [`wrap_up.py`](../../src/harnessix/protocol/wrap_up.py) | “请收尾”的固定用语 |
 | [`artifact_limits.py`](../../src/harnessix/protocol/artifact_limits.py) | 审批时读取完整差异的上限 |
 

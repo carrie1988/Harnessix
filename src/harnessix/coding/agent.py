@@ -38,6 +38,7 @@ from harnessix.coding.contracts import Report, Task
 from harnessix.coding.deadline import Deadline
 from harnessix.coding.desk import Desk
 from harnessix.coding.machine import Machine
+from harnessix.coding.notices import Notices
 from harnessix.coding.prompts import Project, instructions
 from harnessix.coding.records import Records
 from harnessix.coding.steering import Steering
@@ -224,6 +225,7 @@ class CodingAgent:
             [ModelFallbackMiddleware(*others, fallback_on=_can_switch_model)] if others else []
         )
         return [
+            Notices(turn),
             Steering(turn),
             Continuing(run, turn, strict=self.bench.strict),
             ModelSupervision(turn),
