@@ -60,8 +60,13 @@ class Notices(AgentMiddleware[Any, Any, Any]):
         """
         if not in_main_agent():
             return None
-        started = self.turn.transcript.steps > 0
-        due = self._on_budget() if started else await self._at_start()
+        transcript = self.turn.transcript
+        if transcript.steps == 0:
+            return await self._say(state, await self._at_start())
+        due = self._on_budget()
+        # 次数用完时立即中止，不会经过 `aafter_model` 的检查，因此最后几次调用之前都检查。
+        if transcript.task.limits.max_steps - transcript.steps <= _FINAL_CALLS:
+            due["lost"] = await self.existing.lost(state["messages"])
         return await self._say(state, due)
 
     @hook_config(can_jump_to=["model"])

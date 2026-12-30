@@ -149,6 +149,19 @@ async def test_the_agent_is_told_when_it_removed_earlier_changes(
     assert _GONE in str(model.requests[2].messages[-1])
 
 
+async def test_removed_changes_are_noticed_before_the_calls_run_out(
+    opened, model: ScriptedModel, repository: Path
+) -> None:
+    (repository / "b.txt").write_text("用户加的", encoding="utf-8")
+    look = call_tool("ls", path=str(repository))
+    model.steps = [call_tool("execute", command="rm b.txt"), look, look]
+    async with opened(trusted=True) as session:
+        budget = PublicBudget(**(_LIMITS | {"max_steps": 3}))
+        assert (await session.ask("清理", budget=budget)).status == "failed"
+        assert [_GONE in notice for notice in notices(session)].count(True) == 1
+    assert [_GONE in str(request.messages) for request in model.requests] == [False, True, True]
+
+
 @pytest.mark.parametrize(
     ("commands", "expected"),
     [
