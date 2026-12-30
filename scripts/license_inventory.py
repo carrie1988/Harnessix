@@ -7,6 +7,7 @@ import io
 import os
 import ssl
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -22,6 +23,7 @@ if not __package__:
 
 from scripts.cli_console import configure_utf8_console
 from scripts.license_contracts import (
+    MAX_ARCHIVE_BYTES,
     LicenseEvidenceError,
     LockedArchive,
     blob_record,
@@ -94,6 +96,19 @@ def download_archive(archive: LockedArchive) -> bytes:
     return result
 
 
+def _sibling_links(body: bytes) -> dict[str, str]:
+    """列出TAR中指向同一目录内文件的符号链接；指向其他位置的一律不处理。"""
+
+    with tarfile.open(fileobj=io.BytesIO(body), mode="r:") as archive:
+        return {
+            entry.name: str(PurePosixPath(entry.name).with_name(entry.linkname))
+            for entry in archive
+            if entry.issym()
+            and entry.linkname
+            and PurePosixPath(entry.linkname).name == entry.linkname
+        }
+
+
 def archive_evidence(body: bytes, archive: LockedArchive) -> tuple[dict, dict[str, bytes]]:
     """每个Archive独立校验，再保留原METADATA/PKG-INFO与候选许可证文本。"""
 
@@ -154,8 +169,12 @@ def archive_evidence(body: bytes, archive: LockedArchive) -> tuple[dict, dict[st
                 metadata.append(member)
         if len(metadata) != 1:
             raise LicenseEvidenceError("license_metadata_count")
-        required = declared_notice_members(selected[metadata[0]], archive.kind, metadata[0], names)
-        missing = set(required) - selected.keys()
+        links = _sibling_links(body) if kind == "tar" else {}
+        available = names | {link for link, target in links.items() if target in names}
+        required = declared_notice_members(
+            selected[metadata[0]], archive.kind, metadata[0], available
+        )
+        missing = {links.get(member, member) for member in required} - selected.keys()
         if missing:
             # License-File可声明AUTHORS或任意文件名；不能只按LICENSE后缀猜测范围。
             members = (
@@ -170,6 +189,8 @@ def archive_evidence(body: bytes, archive: LockedArchive) -> tuple[dict, dict[st
                     selected[member] = content
             if missing - selected.keys():
                 raise LicenseEvidenceError("license_declared_notice_missing")
+        # 有的源码包用链接指向旁边的许可证文件，内容取自它指向的成员。
+        selected |= {member: selected[links[member]] for member in required if member in links}
     except ScanIncompleteError:
         raise LicenseEvidenceError("license_archive_invalid") from None
     blobs = {digest(content): content for content in selected.values()}
@@ -191,7 +212,7 @@ def collect_inventory(
     """四个有界Worker采集全部锁定文件；缺件/失败/取消均保留旧索引并阻断。"""
 
     snapshot = read_input(lock)
-    _, archives = locked_inventory(lock, project)
+    _, archives, _ = locked_inventory(lock, project)
     _safe_directory(cache)
     _safe_directory(directory / "blobs")
     stopped, guard = threading.Event(), threading.Lock()
@@ -205,7 +226,7 @@ def collect_inventory(
             raise LicenseEvidenceError("license_collection_cancelled")
         cached = cache / archive.sha256
         if cached.exists() or cached.is_symlink():
-            body = read_input(cached, cap=32 * 1024**2)
+            body = read_input(cached, cap=MAX_ARCHIVE_BYTES)
         elif fetch:
             body = download_archive(archive)
             write_atomic(cached, body)

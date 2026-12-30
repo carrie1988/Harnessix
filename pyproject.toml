@@ -1,16 +1,16 @@
 # Harnessix Code 产品包的项目定义文件。
 # 使用方：
 # - `uv sync`、`uv lock` 按本文件解析依赖，结果固定在 `uv.lock`；
-# - `uv build`（构建后端 hatchling）按本文件构建发布到 PyPI 的 Wheel；
+# - `uv build`（构建后端 hatchling）按本文件构建随 GitHub Release 发布的 Wheel；
 # - pytest、ruff、mypy 读取本文件里对应的 `[tool.*]` 段；
 # - `scripts/release_check.py` 核对 `version` 与版本标签、`CHANGELOG.md` 一致；
 # - `scripts/sbom_generate.py` 与 `scripts/license_scan.py` 把本文件的 SHA-256 写入
 #   `governance/sbom.cyclonedx.json` 与 `governance/license-scan-v2.json`。改动本文件（包括只改注释）后
 #   必须重新运行这两个脚本生成报告，否则 `make supply-chain` 与 CI 的 supply-chain 任务中的 `--check` 失败。
 
-# 发布到 PyPI 的包元数据。
+# 写入安装包的元数据。
 [project]
-# PyPI 项目名，也是 `uv tool install harnessix` 安装时使用的名字。
+# 安装后的包名，也是 `uv tool upgrade harnessix` 等命令使用的名字。
 name = "harnessix"
 # 产品版本号，使用 PEP 440 规范形式（预览期为 `0.10.0bN`）。发布时版本标签必须等于 `v` 加这个值，
 # `CHANGELOG.md` 必须有同名小节（见 `docs/operations/release.md`）。改动后要运行 `uv lock`，
@@ -24,11 +24,12 @@ license = "AGPL-3.0-only"
 # 随 Wheel 分发的许可证文件。
 license-files = ["LICENSE"]
 authors = [{ name = "Zhang Jinhui" }]
-# 安装产品时一定安装的运行时依赖，使 `uv tool install harnessix` 一条命令装好后即可运行 `harnessix code`。
+# 安装产品时一定安装的运行时依赖，装好后即可运行 `harnessix code`。
 # 模型、MCP、Skill 与 Agent 相关的库由 AgentWeft 与 dcode 带入，版本由它们决定，这里不重复声明。
 dependencies = [
     # 运行底座与 Agent 核心：可恢复任务、审批、观测，以及 dcode（`coding`）。
-    "agentweft[runtime,agents,coding]",
+    # 从 GitHub 安装，用提交编号固定内容；PyPI 不接受这种来源，因此 Harnessix 也只在 GitHub 上发布。
+    "agentweft[runtime,agents,coding] @ git+https://github.com/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#subdirectory=packages/agentweft",
     # 本机数据库：随包自带 PostgreSQL 可执行文件，用户不需要另外安装。
     "pixeltable-pgserver==0.7.2",
     # Windows 上结束超时命令启动的全部进程；数据库包也依赖它。
@@ -43,7 +44,8 @@ dependencies = [
 [dependency-groups]
 dev = [
     # 评测 Harnessix：冻结计划、配对执行、判分与结论（`benchmarks/engineering`、`integrations/harbor`）。
-    "agentweft-eval",
+    # 与 AgentWeft 使用同一个提交。
+    "agentweft-eval @ git+https://github.com/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#subdirectory=packages/evaluation",
     # 发布与许可证脚本（`release_check.py`、`license_contracts.py`、`license_decisions.py`）解析版本号。
     "packaging>=26.3,<27",
     "mypy>=1.17,<2",
@@ -65,16 +67,11 @@ dev = [
 [project.scripts]
 harnessix = "harnessix.cli:main"
 
-# AgentWeft 尚未发布到 PyPI，按提交安装。发布 Harnessix 之前必须先发布 AgentWeft，因为 PyPI 不接受 Git 依赖。
-[tool.uv.sources]
-agentweft = { git = "https://github.com/carrie1988/wenyu-ai", rev = "d8cd48b1ffab82d26c2c232697eb8ced053b0dd6", subdirectory = "packages/agentweft" }
-agentweft-eval = { git = "https://github.com/carrie1988/wenyu-ai", rev = "d8cd48b1ffab82d26c2c232697eb8ced053b0dd6", subdirectory = "packages/evaluation" }
-
 [tool.uv]
 # 只有 dcode 自带的终端界面需要 langgraph-cli。剔除它，就不会带入 Elastic 许可的 langgraph-api。
 override-dependencies = ["langgraph-cli ; sys_platform == 'never'"]
 
-# PyPI 项目页上显示的链接。
+# 安装包元数据中的项目链接。
 [project.urls]
 Homepage = "https://github.com/carrie1988/Harnessix"
 Repository = "https://github.com/carrie1988/Harnessix"
@@ -84,6 +81,10 @@ Issues = "https://github.com/carrie1988/Harnessix/issues"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# 允许依赖写成 GitHub 地址。
+[tool.hatch.metadata]
+allow-direct-references = true
 
 # Wheel 只打包产品源码 `src/harnessix`；`packages/` 下的 `evalkit` 不进入产品 Wheel（ADR 0120）。
 [tool.hatch.build.targets.wheel]

@@ -28,7 +28,7 @@ supersedes: []
 ## 1. 适用范围
 
 - 主干代码的 Agent 核心已经换成 dcode，运行底座换成 AgentWeft（[ADR 0214](../adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)），
-  **尚未发布到 PyPI**。已经发布的 `0.10.0b65` 及更早版本使用旧核心，在分支 `maintenance/0.10` 维护。
+  从 GitHub 安装，不发布到 PyPI。PyPI 上的 `0.10.0b65` 及更早版本使用旧核心，在分支 `maintenance/0.10` 维护。
 - 支持 macOS 与 Linux，Windows 是预览支持，没有命令沙箱。
 - 没有平台安装器、自动更新器与代码签名。
 
@@ -38,7 +38,7 @@ supersedes: []
 |---|---|---|
 | Python | 3.14 | 全部；`uv` 可以自动准备 |
 | [uv](https://docs.astral.sh/uv/) | 能读取当前 `uv.lock` 的版本 | 安装依赖与构建 |
-| Git | 系统可用的版本 | 获取源码；安装 AgentWeft（目前按 Git 提交安装）；Agent 使用 Git 时也需要 |
+| Git | 系统可用的版本 | 获取源码；安装 AgentWeft（从 GitHub 按提交安装）；Agent 使用 Git 时也需要 |
 | Linux | glibc 2.34 以上，并安装 `bubblewrap` | 内嵌数据库与命令沙箱 |
 | Docker 或 Podman | 可选 | 只有执行配置使用容器时需要 |
 
@@ -102,14 +102,14 @@ uv pip install --python ./venv/bin/python --require-hashes --no-deps --offline -
 
 最后一条应显示包版本，以及新环境中的安装位置。
 
-- AgentWeft 单独列在 `framework.txt`：uv 不支持为 Git 来源写哈希，由提交编号确定内容。它发布到 PyPI 之后，与其他依赖一样核对哈希。
+- AgentWeft 单独列在 `framework.txt`：uv 不支持为 Git 来源写哈希，由提交编号确定内容。
 - 自己计算的哈希只证明安装的就是刚构建的文件，不证明来源。使用别人给的安装包时，先核对发布页给出的 SHA-256。
 
 ### 5.1 安装包的边界
 
 - 安装包只含 `src/harnessix`，不含 Git、容器引擎、沙箱程序与模型密钥。
 - 所有功能都在基础依赖中，没有可选依赖组；`harnessix[tui]` 等旧写法只会得到一条警告。
-- 不接受 Git 依赖的地方（例如 PyPI）目前不能发布这个安装包，见[发布流程](release.md)。
+- 安装包中写明了 AgentWeft 的 GitHub 地址与提交，`uv` 与 `pip` 安装时自动获取，因此安装时需要 Git，并能访问 GitHub。
 
 ### 5.2 源码制品与验证制品边界
 
@@ -165,5 +165,5 @@ uv pip install --python ./venv/bin/python --require-hashes --no-deps --offline -
 
 ## 10. 限制
 
-- 发布新版本之前必须先发布 AgentWeft，因为 PyPI 不接受 Git 依赖。
+- 不发布到 PyPI，因为 PyPI 不接受来自 GitHub 的依赖。
 - 没有安装器、自动更新、代码签名与正式的容器镜像。

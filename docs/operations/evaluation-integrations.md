@@ -127,7 +127,7 @@ uv venv integrations/harbor/.venv --python 3.12
 uv pip install --python integrations/harbor/.venv/bin/python -r integrations/harbor/requirements.txt
 ```
 
-离线安装包的依赖清单用 `uv export --frozen --no-dev --no-emit-project` 导出。其中的 AgentWeft 在发布到 PyPI 之前是 Git 依赖，
+离线安装包的依赖清单用 `uv export --frozen --no-dev --no-emit-project` 导出。其中的 AgentWeft 是 Git 依赖，
 不带哈希，需要先构建成 Wheel。
 
 ### 隔离与资源

@@ -13,6 +13,7 @@ if not __package__:
 from scripts.cli_console import configure_utf8_console
 from scripts.license_contracts import (
     EvidenceBlobs,
+    FirstPartyPackage,
     LicenseEvidenceError,
     LockedArchive,
     canonical_bytes,
@@ -43,7 +44,7 @@ def _archive_decision(
         raise LicenseEvidenceError("license_inventory_identity_mismatch")
     metadata = blobs.read(record["metadata"])
     notices = record["notices"]
-    if not isinstance(notices, list) or not 1 <= len(notices) <= 128:
+    if not isinstance(notices, list) or len(notices) > 128:
         raise LicenseEvidenceError("license_notice_missing")
     names = [item["member"] for item in notices]
     if len(names) != len(set(names)):
@@ -57,6 +58,8 @@ def _archive_decision(
     status, reason, canonical = decide(expression, policy, excepted)
     if signals and not excepted:
         status, reason = "violation", "license_notice_review_required"
+    if not notices and review_id is None:
+        status, reason = "violation", "license_notice_missing"
     return {
         **archive.identity(),
         **facts,
@@ -69,6 +72,15 @@ def _archive_decision(
         "notices": notices,
         "notice_review_signals": signals,
     }
+
+
+def _first_party_decisions(packages: Sequence[FirstPartyPackage], policy: dict) -> list[dict]:
+    """自有仓库按政策中登记的许可证放行；没有登记的仓库一律阻断。"""
+
+    registered = policy.get("first_party", {})
+    if any(package.repository not in registered for package in packages):
+        raise LicenseEvidenceError("license_source_unsupported")
+    return [{**vars(package), "license": registered[package.repository]} for package in packages]
 
 
 def _build_report(
@@ -87,8 +99,9 @@ def _build_report(
     frozen = {
         path: read_input(path) for path in (lock_path, project_path, index_path, license_path)
     }
-    project, archives = locked_inventory(lock_path, project_path)
+    project, archives, packages = locked_inventory(lock_path, project_path)
     validate_policy(policy)
+    first_party = _first_party_decisions(packages, policy)
     index = read_json(index_path)
     if (
         index.get("spec_version") != "harnessix.license-evidence/v2"
@@ -136,7 +149,8 @@ def _build_report(
             "license": project["license"],
             "license_file_sha256": digest(frozen[license_path]),
         },
-        "package_count": len({archive.name for archive in archives}) + 1,
+        "first_party": first_party,
+        "package_count": len({archive.name for archive in archives}) + len(first_party) + 1,
         "archive_count": len(entries),
         "violation_count": len(violations),
         "entries": entries,

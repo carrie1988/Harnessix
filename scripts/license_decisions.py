@@ -129,6 +129,10 @@ def metadata_facts(
     }
 
 
+# 政策文件允许的字段。
+_POLICY_KEYS = {
+    *("spec_version", "review", "allow", "deny", "allow_exceptions", "reviews", "first_party"),
+}
 _REVIEW_KEYS = {"review_id", "expression", "basis", "binding"}
 
 
@@ -167,7 +171,7 @@ def validate_policy(policy: dict) -> None:
 
     if (
         policy.get("spec_version") != "harnessix.license-policy/v2"
-        or set(policy) - {"spec_version", "review", "allow", "deny", "allow_exceptions", "reviews"}
+        or set(policy) - _POLICY_KEYS
         or not isinstance(policy.get("reviews", []), list)
     ):
         raise LicenseEvidenceError("license_policy_invalid")
@@ -186,6 +190,9 @@ def validate_policy(policy: dict) -> None:
                     raise LicenseEvidenceError("license_policy_invalid")
             except InvalidLicenseExpression:
                 raise LicenseEvidenceError("license_policy_invalid") from None
+    first_party = policy.get("first_party", {})
+    if not isinstance(first_party, dict) or set(first_party.values()) - set(policy["allow"]):
+        raise LicenseEvidenceError("license_policy_invalid")
     if set(policy["allow"]) & set(policy["deny"]):
         raise LicenseEvidenceError("license_policy_invalid")
     for review in policy.get("reviews", []):
@@ -262,7 +269,8 @@ def decide(
         return "violation", "license_expression_denied", canonical
     if not atoms or any(atom not in policy["allow"] and atom not in excepted for atom in atoms):
         return "violation", "license_expression_not_allowed", canonical
-    if any(pair not in policy.get("allow_exceptions", []) for pair in exceptions):
+    allowed = policy.get("allow_exceptions", [])
+    if any(pair not in allowed and pair.split()[0] not in excepted for pair in exceptions):
         return "violation", "license_exception_not_allowed", canonical
     if any(atom in excepted for atom in atoms):
         return "allow", "license_archive_exception_allowed", canonical
@@ -307,8 +315,11 @@ def reviewed_expression(
     if not matches:
         return facts["declared_license"], facts["declaration_source"], None, ()
     review = matches[0]
+    # 上游明确声明的许可证只能补充（例如附带的其他组件），不能去掉或换成别的。
+    explicit = facts["declaration_source"] == "license_expression"
+    declared = _expression_atoms(facts["declared_license"]) if explicit else []
     if (
-        facts["declaration_source"] == "license_expression"
+        set(declared) - set(_expression_atoms(review["expression"]))
         or not review.get("basis")
         or not review.get("review_id")
     ):

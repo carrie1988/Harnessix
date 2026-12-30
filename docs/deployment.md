@@ -156,7 +156,7 @@ harnessix data delete --workspace /path/to/repo --confirm <指纹>
 
 ## 11. 限制
 
-- 新核心尚未发布到 PyPI，须先发布 AgentWeft。
+- 从 GitHub 安装，不发布到 PyPI；安装时要能访问 GitHub。
 - 一个服务进程中的多个会话共用一个处理器核心。
 - 没有安装器、自动更新、代码签名与正式的容器镜像；仓库中的 `Dockerfile` 目前不能构建，见[安装与制品](operations/installation.md#6-开发命令镜像)。
 - 旧版本的会话与备份不能读取。

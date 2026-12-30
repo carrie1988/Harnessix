@@ -9,7 +9,9 @@ Agent 的核心换成开源的 dcode（`deepagents-code`），任务、检查点
 
 - **旧会话不会导入。** 升级前用旧版本运行 `harnessix data export <工作区> --output <文件>` 导出需要保留的会话。升级后遇到旧数据时会
   报告 `product_state_version_unsupported` 并给出清理命令，不读取也不改动旧数据。步骤见[升级说明](docs/operations/upgrade-and-rollback.md)
-- **需要 Python 3.14。** 使用 `uv tool install --python 3.14 harnessix`；3.12、3.13 与 3.15 都不能安装
+- **改为从 GitHub 安装，不再发布到 PyPI。** 先运行 `uv tool uninstall harnessix`，再运行
+  `uv tool install --python 3.14 git+https://github.com/carrie1988/Harnessix`。电脑上要有 Git，并能访问 GitHub。PyPI 上的 `0.10.0b65` 是使用旧核心的最后一个版本
+- **需要 Python 3.14。** 3.12、3.13 与 3.15 都不能安装
 - **Linux 需要 glibc 2.34 以上**，例如 Ubuntu 22.04、Debian 12
 - **Windows 仍是预览支持。** 没有命令沙箱，除只读命令和已保存规则的命令外逐条批准；需要沙箱时在 WSL2 中按 Linux 使用
 - 安装后约占 350 MB；每个打开的工作区有一个内嵌的 PostgreSQL，约占 130 MB 内存。它只能从本机访问，不需要另外安装或管理

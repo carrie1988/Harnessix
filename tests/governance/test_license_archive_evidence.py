@@ -37,7 +37,7 @@ def _policy() -> dict:
 
 
 def _wheel(
-    metadata: bytes, notice: bytes = b"Public MIT notice", extra: dict | None = None
+    metadata: bytes, notice: bytes | None = b"Public MIT notice", extra: dict | None = None
 ) -> bytes:
     import io
     import zipfile
@@ -45,7 +45,8 @@ def _wheel(
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("sample-1.0.dist-info/METADATA", metadata)
-        archive.writestr("sample-1.0.dist-info/licenses/LICENSE", notice)
+        if notice is not None:
+            archive.writestr("sample-1.0.dist-info/licenses/LICENSE", notice)
         for name, content in (extra or {}).items():
             archive.writestr(name, content)
     return buffer.getvalue()
@@ -333,24 +334,54 @@ def test_exception_must_name_an_unallowed_atom_of_its_own_expression(
         build_report(lock, policy)
 
 
+def test_review_can_add_bundled_components_to_an_explicit_license(tmp_path: Path) -> None:
+    from scripts.license_contracts import read_json
+
+    notice = b"GNU GENERAL PUBLIC LICENSE\nVersion 3\n"
+    lock, evidence, identity = _fixture(tmp_path, _wheel(_metadata(), notice=notice))
+    policy = _policy()
+    assert build_report(lock, policy)["violation_count"] == 1
+    record = read_json(evidence / "index.json")["entries"][0]
+    review = _review(identity, record, "MIT AND GPL-3.0-only WITH GCC-exception-3.1")
+    policy["reviews"] = [review | {"excepted_atoms": ["GPL-3.0-only"]}]
+    entry = build_report(lock, policy)["entries"][0]
+    assert (entry["status"], entry["reason"]) == ("allow", "license_archive_exception_allowed")
+
+
+def test_archive_without_any_notice_needs_a_review(tmp_path: Path) -> None:
+    from scripts.license_contracts import read_json
+
+    metadata = _metadata().replace(b"License-File: LICENSE\n", b"")
+    metadata = metadata.replace(b"License-Expression: MIT\n", b"")
+    lock, evidence, identity = _fixture(tmp_path, _wheel(metadata, notice=None))
+    policy = _policy()
+    assert build_report(lock, policy)["violations"][0]["reason"] == "license_notice_missing"
+    record = read_json(evidence / "index.json")["entries"][0]
+    policy["reviews"] = [_review(identity, record, "MIT")]
+    assert build_report(lock, policy)["violation_count"] == 0
+
+
+def _review(identity: dict, record: dict, expression: str) -> dict:
+    """绑定到一个发行文件的人工登记。"""
+    return {
+        "review_id": "sample-1.0",
+        "expression": expression,
+        "basis": "公开测试收据，不构成实际许可判断。",
+        "binding": {
+            **identity,
+            "metadata_sha256": record["metadata"]["sha256"],
+            "notice_sha256": sorted(n["sha256"] for n in record["notices"]),
+        },
+    }
+
+
 def test_explicit_spdx_cannot_be_replaced_by_review(tmp_path: Path) -> None:
     from scripts.license_contracts import LicenseEvidenceError, read_json
 
     lock, evidence, identity = _fixture(tmp_path)
     record = read_json(evidence / "index.json")["entries"][0]
     policy = _policy()
-    policy["reviews"] = [
-        {
-            "review_id": "bad-review",
-            "expression": "Apache-2.0",
-            "basis": "测试非法覆盖",
-            "binding": {
-                **identity,
-                "metadata_sha256": record["metadata"]["sha256"],
-                "notice_sha256": sorted(n["sha256"] for n in record["notices"]),
-            },
-        }
-    ]
+    policy["reviews"] = [_review(identity, record, "Apache-2.0")]
     with pytest.raises(LicenseEvidenceError, match="license_review_invalid"):
         build_report(lock, policy)
 
@@ -518,10 +549,12 @@ def test_tar_ignores_unrelated_links_but_never_follows_license_links(tmp_path: P
     from scripts.license_contracts import LicenseEvidenceError, LockedArchive, digest
     from scripts.license_inventory import archive_evidence
 
-    for linked_license in (False, True):
+    # 许可证链接到压缩包以外时阻断；链接到旁边的文件时取那个文件的内容。
+    outside = "../../private"
+    for linked_license, target in ((False, outside), (True, outside), (True, "COPY")):
         buffer = io.BytesIO()
         with tarfile.open(fileobj=buffer, mode="w") as archive:
-            files = {"sample-1.0/PKG-INFO": _metadata()}
+            files = {"sample-1.0/PKG-INFO": _metadata(), "sample-1.0/COPY": b"Public notice"}
             if not linked_license:
                 files["sample-1.0/LICENSE"] = b"Public notice"
             for name, content in files.items():
@@ -532,7 +565,7 @@ def test_tar_ignores_unrelated_links_but_never_follows_license_links(tmp_path: P
                 "sample-1.0/LICENSE" if linked_license else "sample-1.0/CHANGELOG"
             )
             entry.type = tarfile.SYMTYPE
-            entry.linkname = "../../private"
+            entry.linkname = target
             archive.addfile(entry)
         body = gzip.compress(buffer.getvalue())
         locked = LockedArchive(
@@ -544,12 +577,16 @@ def test_tar_ignores_unrelated_links_but_never_follows_license_links(tmp_path: P
             digest(body),
             len(body),
         )
-        if linked_license:
+        if linked_license and target != "COPY":
             with pytest.raises(LicenseEvidenceError, match="license_declared_notice_missing"):
                 archive_evidence(body, locked)
         else:
             record, blobs = archive_evidence(body, locked)
-            assert len(record["notices"]) == 1 and len(blobs) == 2
+            members = {item["member"] for item in record["notices"]}
+            assert "sample-1.0/LICENSE" in members and set(blobs.values()) == {
+                _metadata(),
+                b"Public notice",
+            }
 
 
 def test_evidence_budget_and_cached_size_are_shared(
@@ -633,3 +670,77 @@ def test_input_group_change_during_report_is_not_complete(
     monkeypatch.setattr(license_scan, "locked_inventory", changed)
     with pytest.raises(LicenseEvidenceError, match="license_inputs_changed"):
         build_report(lock, _policy())
+
+
+_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+_FRAMEWORK = f"https://github.com/owner/framework?subdirectory=packages%2Fcore&rev={_COMMIT}"
+
+
+def _with_framework(lock: Path, source: str) -> None:
+    """在锁文件中加入一个来自 GitHub 的包，并让证据索引与新的锁文件对应。"""
+    import json
+
+    from scripts.license_contracts import canonical_bytes, digest
+
+    package = f'[[package]]\nname="framework"\nversion="0.1.0"\nsource={{git="{source}"}}\n'
+    lock.write_text(lock.read_text(encoding="utf-8") + package, encoding="utf-8")
+    index = lock.parent / "governance/license-evidence-v2/index.json"
+    document = json.loads(index.read_bytes()) | {"lock_sha256": digest(lock.read_bytes())}
+    index.write_bytes(canonical_bytes(document))
+
+
+def test_registered_repository_is_reported_with_its_commit_and_license(tmp_path: Path) -> None:
+    from scripts.license_scan import build_report
+
+    lock, _, _ = _fixture(tmp_path)
+    _with_framework(lock, f"{_FRAMEWORK}#{_COMMIT}")
+    report = build_report(lock, _policy() | {"first_party": {"owner/framework": "MIT"}})
+    assert report["first_party"] == [
+        {
+            "name": "framework",
+            "version": "0.1.0",
+            "repository": "owner/framework",
+            "directory": "packages/core",
+            "commit": _COMMIT,
+            "license": "MIT",
+        }
+    ]
+    assert (report["package_count"], report["violation_count"]) == (3, 0)
+
+
+@pytest.mark.parametrize(
+    ("source", "registered"),
+    [
+        (f"{_FRAMEWORK}#{_COMMIT}", {"owner/other": "MIT"}),
+        # 分支与标签可以移动，不能确定内容。
+        (f"https://github.com/owner/framework?branch=main#{_COMMIT}", {"owner/framework": "MIT"}),
+        (
+            f"https://example.com/owner/framework?rev={_COMMIT}#{_COMMIT}",
+            {"owner/framework": "MIT"},
+        ),
+    ],
+)
+def test_other_git_sources_are_blocked(tmp_path: Path, source: str, registered: dict) -> None:
+    from scripts.license_contracts import LicenseEvidenceError
+    from scripts.license_scan import build_report
+
+    lock, _, _ = _fixture(tmp_path)
+    _with_framework(lock, source)
+    with pytest.raises(LicenseEvidenceError, match="license_source_unsupported"):
+        build_report(lock, _policy() | {"first_party": registered})
+
+
+def test_registered_license_must_be_allowed_and_match_the_installed_framework() -> None:
+    import json
+    from importlib.metadata import metadata
+
+    from scripts.license_contracts import LicenseEvidenceError
+    from scripts.license_decisions import validate_policy
+
+    with pytest.raises(LicenseEvidenceError, match="license_policy_invalid"):
+        validate_policy(_policy() | {"first_party": {"owner/framework": "GPL-3.0-only"}})
+    root = Path(__file__).resolve().parents[2]
+    policy = json.loads((root / "governance/license-policy-v2.json").read_bytes())
+    registered = policy["first_party"]["carrie1988/wenyu-ai"]
+    for name in ("agentweft", "agentweft-eval"):
+        assert metadata(name)["License-Expression"] == registered

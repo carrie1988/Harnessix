@@ -20,8 +20,8 @@ wheels = [
 
 [[package]]
 name = "agentweft"
-version = "0.1.0.dev0"
-source = { git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fagentweft&rev=d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#d8cd48b1ffab82d26c2c232697eb8ced053b0dd6" }
+version = "0.1.0"
+source = { git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fagentweft&rev=054a55f9513d477231161c306aa80553f7d47d46#054a55f9513d477231161c306aa80553f7d47d46" }
 dependencies = [
     { name = "pydantic" },
 ]
@@ -51,7 +51,7 @@ runtime = [
 [[package]]
 name = "agentweft-eval"
 version = "0.1.0"
-source = { git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fevaluation&rev=d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#d8cd48b1ffab82d26c2c232697eb8ced053b0dd6" }
+source = { git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fevaluation&rev=054a55f9513d477231161c306aa80553f7d47d46#054a55f9513d477231161c306aa80553f7d47d46" }
 dependencies = [
     { name = "agentweft", extra = ["runtime"] },
     { name = "httpx2" },
@@ -791,7 +791,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "agentweft", extras = ["runtime", "agents", "coding"], git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fagentweft&rev=d8cd48b1ffab82d26c2c232697eb8ced053b0dd6" },
+    { name = "agentweft", extras = ["runtime", "agents", "coding"], git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fagentweft&rev=054a55f9513d477231161c306aa80553f7d47d46" },
     { name = "pixeltable-pgserver", specifier = "==0.7.2" },
     { name = "psutil", specifier = ">=7,<8" },
     { name = "pydantic", specifier = ">=2.14,<3" },
@@ -800,7 +800,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "agentweft-eval", git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fevaluation&rev=d8cd48b1ffab82d26c2c232697eb8ced053b0dd6" },
+    { name = "agentweft-eval", git = "https://github.com/carrie1988/wenyu-ai?subdirectory=packages%2Fevaluation&rev=054a55f9513d477231161c306aa80553f7d47d46" },
     { name = "mypy", specifier = ">=1.17,<2" },
     { name = "packaging", specifier = ">=26.3,<27" },
     { name = "pytest", specifier = ">=8.4,<9" },

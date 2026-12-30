@@ -18,8 +18,12 @@ from packaging.version import InvalidVersion, Version
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.locked_sources import PYPI, pinned_github
 from scripts.secret_scan import _read_file
 from scripts.secret_scan_contracts import ScanBudget, ScanIncompleteError, ScanLimits
+
+# 单个发行文件的上限；目前最大的是 pillow 的源码包，约 44 MiB。
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 
 
 class LicenseEvidenceError(ValueError):
@@ -40,6 +44,17 @@ class LockedArchive:
 
     def identity(self) -> dict[str, object]:
         return self.__dict__.copy()
+
+
+@dataclass(frozen=True)
+class FirstPartyPackage:
+    """来自自有仓库的包，由提交编号确定内容；没有发行文件，许可证在政策中按仓库登记。"""
+
+    name: str
+    version: str
+    repository: str
+    directory: str
+    commit: str
 
 
 def digest(body: bytes) -> str:
@@ -80,8 +95,10 @@ def read_json(path: Path) -> dict:
     return document
 
 
-def locked_inventory(lock_path: Path, project_path: Path) -> tuple[dict, list[LockedArchive]]:
-    """固定当前PyPI锁合同；拒绝自有包冒名、重复身份、未知来源或没有Archive。"""
+def locked_inventory(
+    lock_path: Path, project_path: Path
+) -> tuple[dict, list[LockedArchive], list[FirstPartyPackage]]:
+    """固定当前锁合同；拒绝自有包冒名、重复身份、未知来源或没有Archive。"""
 
     try:
         lock = tomllib.loads(read_input(lock_path).decode("utf-8"))
@@ -91,7 +108,7 @@ def locked_inventory(lock_path: Path, project_path: Path) -> tuple[dict, list[Lo
             raise LicenseEvidenceError("license_lock_invalid")
         root_name, root_version = project["name"], project["version"]
         Version(root_version)
-        archives, seen, hashes, roots = [], set(), set(), 0
+        archives, first_party, seen, hashes, roots = [], [], set(), set(), 0
         for package in packages:
             name, version, source = package["name"], package["version"], package["source"]
             if not isinstance(name, str) or canonicalize_name(name, validate=True) != name:
@@ -107,7 +124,10 @@ def locked_inventory(lock_path: Path, project_path: Path) -> tuple[dict, list[Lo
                     raise LicenseEvidenceError("license_root_identity_mismatch")
                 roots += 1
                 continue
-            if source != {"registry": "https://pypi.org/simple"}:
+            if found := pinned_github(source):
+                first_party.append(FirstPartyPackage(name, version, **found))
+                continue
+            if source != PYPI:
                 raise LicenseEvidenceError("license_source_unsupported")
             items = [("wheel", item) for item in package.get("wheels", [])]
             if "sdist" in package:
@@ -125,7 +145,7 @@ def locked_inventory(lock_path: Path, project_path: Path) -> tuple[dict, list[Lo
                     or parsed.fragment
                     or not re.fullmatch(r"sha256:[0-9a-f]{64}", sha)
                     or type(size) is not int
-                    or not 0 < size <= 32 * 1024 * 1024
+                    or not 0 < size <= MAX_ARCHIVE_BYTES
                 ):
                     raise LicenseEvidenceError("license_archive_invalid")
                 if sha in hashes:
@@ -140,7 +160,7 @@ def locked_inventory(lock_path: Path, project_path: Path) -> tuple[dict, list[Lo
         raise
     except KeyError, TypeError, ValueError, UnicodeError, InvalidVersion:
         raise LicenseEvidenceError("license_lock_invalid") from None
-    return project, sorted(archives, key=lambda a: (a.name, a.version, a.url))
+    return project, sorted(archives, key=lambda a: (a.name, a.version, a.url)), first_party
 
 
 def blob_record(body: bytes, member: str) -> dict:

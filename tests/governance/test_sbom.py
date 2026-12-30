@@ -145,7 +145,7 @@ def test_cli_check_works_without_dist_or_installed_project(tmp_path: Path) -> No
     lock, project = _inputs(tmp_path)
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("sbom_generate.py", "cli_console.py"):
+    for name in ("sbom_generate.py", "cli_console.py", "locked_sources.py"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
     shutil.copytree(SCHEMA_ROOT, tmp_path / "governance/schemas/cyclonedx-1.5")
     expected = tmp_path / "governance/sbom.cyclonedx.json"

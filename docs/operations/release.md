@@ -20,7 +20,9 @@ supersedes: []
 
 ## 1. 适用范围
 
-本文说明 Harnessix Code 如何发布到 PyPI 和 GitHub Release。用户安装方式见[用户手册](user-manual.md)。
+本文说明 Harnessix Code 如何发布 GitHub Release。用户安装方式见[用户手册](user-manual.md)。
+
+新核心不发布到 PyPI：AgentWeft 从 GitHub 安装，PyPI 不接受这种依赖。PyPI 上的 `0.10.0b65` 是使用旧核心的最后一个版本。
 
 发布由推送版本标签触发，全程在 GitHub Actions 中自动完成，无需人工审批，仓库里不保存任何上传密钥：
 
@@ -29,8 +31,7 @@ flowchart LR
     Tag[推送标签 vX] --> Gate[发布前提]
     Gate --> Build[构建并扫描Wheel]
     Build --> Smoke[三平台全新安装冒烟]
-    Smoke --> PyPI[上传PyPI]
-    PyPI --> Release[创建GitHub Release]
+    Smoke --> Release[创建GitHub Release]
 ```
 
 | 阶段 | 内容 | 失败时 |
@@ -38,7 +39,6 @@ flowchart LR
 | 发布前提 | 标签等于 `v` 加 `pyproject.toml` 中的版本；`CHANGELOG.md` 有该版本小节且已写明发布日期；标签指向的提交在 `main` 上；该提交的 CI 已有一次通过，见第 1.1 节 | 停止，不构建 |
 | 构建 | 只构建一次 Wheel，扫描制品中的密钥，核对文件名并记录 SHA-256 | 停止 |
 | 冒烟 | 在 Ubuntu、macOS、Windows 上用 `uv tool install` 安装同一个 Wheel，运行 `harnessix --help` 和 `harnessix license` | 停止 |
-| 上传 | 用 PyPI 可信发布（OIDC）上传，并由官方 Action 生成来源证明（PEP 740） | 可重新运行该任务 |
 | GitHub Release | 附上 Wheel、`SHA256SUMS` 和该版本的 CHANGELOG 小节；预发布版本标为 Pre-release | 可重新运行该任务 |
 
 ### 1.1 必须通过的 CI 任务
@@ -60,17 +60,13 @@ flowchart LR
 
 全部任务与冒烟都使用 Python 3.14。
 
-### 1.2 先发布 AgentWeft
+### 1.2 AgentWeft 的版本
 
-Harnessix 依赖的 AgentWeft 目前按 Git 提交安装（`pyproject.toml` 的 `[tool.uv.sources]`）。PyPI 不接受 Git 依赖，用户安装 Wheel
-时也找不到这个版本，因此第一次发布新核心之前必须：
+`pyproject.toml` 用 GitHub 地址与提交编号固定 AgentWeft，这个地址会写入 Wheel，用户安装时由 `uv` 或 `pip` 自动获取。升级 AgentWeft 时：
 
-1. 把 AgentWeft 发布到 PyPI，许可证随安装包提供；
-2. 把 `pyproject.toml` 中的依赖改为已发布的版本，删除 `agentweft` 的 Git 来源；
-3. 重新锁定依赖，重新生成 SBOM 与许可证报告；
-4. 在没有源码的环境中安装 Wheel，确认能够解析全部依赖。
-
-只用于开发的 `agentweft-eval` 不进入 Wheel，可以继续使用 Git 来源。
+1. 把 `agentweft` 与 `agentweft-eval` 改为同一个新的提交，它必须已经合入 AgentWeft 的主干；
+2. 重新锁定依赖，重新生成 SBOM 与许可证报告；
+3. 运行全部测试；Agent 的行为有变化时重新评测。
 
 ### 1.3 发布新核心之前的评测
 
@@ -81,33 +77,11 @@ Harnessix 依赖的 AgentWeft 目前按 Git 提交安装（`pyproject.toml` 的 
 
 以下设置只需做一次，必须由项目所有者本人完成。
 
-### 2.1 PyPI
-
-1. 注册 [PyPI](https://pypi.org) 账号并开启双重验证（上传要求）。
-2. 打开 Account settings → Publishing → Add a new pending publisher，选择 GitHub，填写：
-
-   | 字段 | 值 |
-   |---|---|
-   | PyPI Project Name | `harnessix` |
-   | Owner | `carrie1988` |
-   | Repository name | `Harnessix` |
-   | Workflow name | `release.yml` |
-   | Environment name | `pypi` |
-
-   首次发布成功后，待定发布者会自动转为该项目的正式可信发布者，项目名归属于该账号。
-
-### 2.2 GitHub
-
-在仓库 Settings → Environments 中新建环境 `pypi`：
-
-- **Required reviewers：** 不设置，发布全自动进行。
-- **Deployment branches and tags：** 选择 Selected branches and tags，添加规则 `v*`，类型选 **Tag**（选成 Branch 时，推送标签触发的上传会被拒绝）。
-
-建议再用仓库规则集（Settings → Rules → Rulesets）限制只有维护者能创建 `v*` 标签，因为推送标签即发布。
+用仓库规则集（Settings → Rules → Rulesets）限制只有维护者能创建 `v*` 标签，因为推送标签即发布。
 
 ## 3. 每次发布的步骤
 
-1. **确定版本号。** 预览期使用 `0.10.0b2` 这类预发布号，正式版从 `1.0.0` 开始。版本号必须是 PEP 440 规范形式，且在 PyPI 上从未用过。
+1. **确定版本号。** 预览期使用 `0.10.0b2` 这类预发布号，正式版从 `1.0.0` 开始。版本号必须是 PEP 440 规范形式，且从未用过。
 2. **更新版本相关文件：**
 
    ```bash
@@ -132,30 +106,29 @@ Harnessix 依赖的 AgentWeft 目前按 Git 提交安装（`pyproject.toml` 的 
    git push origin v0.10.0b2
    ```
 
-5. **等待自动发布。** 在 Actions 页面查看这次 Release 运行，全部通过即已上传 PyPI 并创建 GitHub Release。
-6. **验证。** 在一台没有装过的机器上运行 `uv tool install --python 3.14 harnessix==0.10.0b2`，再按用户手册运行一次 `harnessix code doctor`，并完成一个小任务。国内镜像通常在数分钟到数小时内同步。
+5. **等待自动发布。** 在 Actions 页面查看这次 Release 运行，全部通过即已创建 GitHub Release。
+6. **验证。** 在一台没有装过的机器上运行 `uv tool install --python 3.14 git+https://github.com/carrie1988/Harnessix@v0.10.0b2`，再按用户手册运行一次 `harnessix code doctor`，并完成一个小任务。
 
 ## 4. 失败与重试
 
 | 情况 | 处理 |
 |---|---|
 | CI 还没跑完就推了标签 | 等 CI 通过后，在 Actions 页面重新运行这次 Release |
-| 发布前提、构建或冒烟失败 | 尚未上传。修复后删除远端标签（`git push origin :refs/tags/vX`）再重新打；或者直接使用新版本号 |
-| 上传因网络等原因失败 | 重新运行失败的任务 |
-| 上传成功后发现问题 | **同一版本号不能再次上传。** 在 PyPI 项目页将该版本标为 Yank，修复后发布新版本号 |
+| 发布前提、构建或冒烟失败 | 尚未发布。修复后删除远端标签（`git push origin :refs/tags/vX`）再重新打；或者直接使用新版本号 |
+| 发布后发现问题 | 不要移动标签或替换文件。在 Release 说明中写明问题，修复后发布新版本号 |
 | GitHub Release 创建失败 | 重新运行该任务；若已部分创建，先删除该 Release 再重跑 |
 
 ## 5. 安全
 
-- 只有上传任务拥有 `id-token: write` 权限，且运行在只允许 `v*` 标签的 `pypi` 环境中；其他任务只读，创建 GitHub Release 的任务额外拥有 `contents: write`。
+- 只有创建 GitHub Release 的任务拥有 `contents: write`，其他任务只读。
 - 发布没有人工审批，把关依靠发布前提（主线、CI、CHANGELOG）和三平台冒烟；能推送 `v*` 标签就等于能发布。
-- 不使用长期 API Token，PyPI 只信任本仓库 `release.yml` 在 `pypi` 环境中签发的身份。
 - 所有 Action 固定到完整提交 SHA。
-- 上传的只有 Wheel。源代码按 AGPL-3.0-only 在 GitHub 公开，`harnessix license` 给出源码地址。
+- 附上的只有 Wheel 与它的摘要。源代码按 AGPL-3.0-only 在 GitHub 公开，`harnessix license` 给出源码地址。
 
 ## 6. 回退
 
-PyPI 上的版本不能覆盖。需要撤回时，在 PyPI 项目管理页将其 Yank：已固定该版本的安装仍可用，新安装不再选中它。用户可以用 `uv tool install harnessix==<旧版本>` 回到旧版本。Beta 阶段不保证旧版本能读取新版本写下的数据，见[升级说明](upgrade-and-rollback.md)。
+已经发布的版本不修改。用户可以用 `uv tool install --python 3.14 git+https://github.com/carrie1988/Harnessix@v<旧版本>` 回到之前的版本；旧核心的版本用
+`uv tool install harnessix==0.10.0b65` 安装。Beta 阶段不保证旧版本能读取新版本写下的数据，见[升级说明](upgrade-and-rollback.md)。
 
 ## 7. 源码映射
 

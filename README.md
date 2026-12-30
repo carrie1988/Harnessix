@@ -61,8 +61,8 @@ Harnessix Code 根据任务描述自主完成读代码、改代码、运行测�
 **前置条件：** 已安装 [uv](https://docs.astral.sh/uv/)，并持有一个模型服务的 API Key（或自托管模型的端点地址）。
 
 ```bash
-# 1. 安装（国内网络可追加 --index-url https://mirrors.huaweicloud.com/repository/pypi/simple）
-uv tool install --python 3.14 harnessix
+# 1. 安装（需要 Git；国内网络可追加 --index-url https://mirrors.huaweicloud.com/repository/pypi/simple 加速其余依赖）
+uv tool install --python 3.14 git+https://github.com/carrie1988/Harnessix
 
 # 2. 配置模型：按向导选择服务商和模型
 harnessix code configure

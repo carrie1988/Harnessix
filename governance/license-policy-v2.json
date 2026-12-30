@@ -23,6 +23,9 @@
     "CC-BY-NC-4.0",
     "CC-BY-NC-SA-4.0"
   ],
+  "first_party": {
+    "carrie1988/wenyu-ai": "Apache-2.0"
+  },
   "review": "仅准许明确SPDX原子；AND与OR均要求所有原子获准。未知声明、受限正文复核信号和没有精确Archive绑定的人工结论阻断发布。",
   "reviews": [
     {

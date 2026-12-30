@@ -120,6 +120,7 @@ sequenceDiagram
 | 差异无法读取或摘要不符 | 不能批准，只能拒绝 |
 | 一轮失败 | 显示原因与处理办法，按 F1 看详细说明 |
 | MCP 服务没有启动 | 状态栏提示，按 F1 看原因 |
+| 依赖缺失或损坏 | 提示运行 `uv tool upgrade --reinstall harnessix`，按原来的来源重装；`uv tool install harnessix` 会从 PyPI 装回旧核心 |
 
 模型服务的错误显示固定的中文说明，不回显服务返回的内容。
 

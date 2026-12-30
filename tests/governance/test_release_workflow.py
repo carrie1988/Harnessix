@@ -108,17 +108,12 @@ def test_release_runs_only_for_version_tags_with_read_only_default() -> None:
     assert workflow["concurrency"]["cancel-in-progress"] is False
 
 
-def test_only_the_publish_job_can_mint_a_pypi_identity() -> None:
+def test_releases_go_to_github_only() -> None:
     jobs = _workflow()["jobs"]
-    holders = [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})]
-    assert holders == ["publish"]
-    publish = jobs["publish"]
-    assert publish["permissions"] == {"id-token": "write"}
-    assert publish["environment"]["name"] == "pypi"
-    assert publish["needs"] == ["gate", "build", "smoke"]
-    upload = publish["steps"][-1]
-    assert upload["uses"].startswith("pypa/gh-action-pypi-publish@")
-    assert upload["with"] == {"packages-dir": "dist/"}
+    assert list(jobs) == ["gate", "build", "smoke", "github-release"]
+    assert not [name for name, job in jobs.items() if "id-token" in job.get("permissions", {})]
+    writers = [name for name, job in jobs.items() if "write" in job.get("permissions", {}).values()]
+    assert writers == ["github-release"]
 
 
 def test_release_waits_for_ci_mainline_and_three_platform_smoke() -> None:
@@ -143,5 +138,6 @@ def test_release_waits_for_ci_mainline_and_three_platform_smoke() -> None:
     assert "secret_scan.py --artifact-dir dist" in build
     assert 'release_check.py wheel --dist dist --version "$VERSION"' in build
     release = jobs["github-release"]
-    assert release["needs"] == ["gate", "build", "publish"]
+    assert release["needs"] == ["gate", "build", "smoke"]
+    assert "sha256sum --check" in release["steps"][-1]["run"]
     assert release["permissions"] == {"contents": "write"}

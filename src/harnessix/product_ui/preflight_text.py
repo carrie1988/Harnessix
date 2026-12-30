@@ -29,7 +29,7 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     "select_profile": "用 --profile 选择配置文件里存在的Profile",
     "install_provider_extra": (
         "模型服务的依赖随 Harnessix 一起安装，缺少时重新安装即可，"
-        "例如 uv tool install --reinstall harnessix"
+        "例如 uv tool upgrade --reinstall harnessix"
     ),
     "set_environment_secret": "在环境变量里设置配置文件声明的密钥后重新启动",
     "use_long_self_hosted_key": (
@@ -40,7 +40,7 @@ _REMEDIATION_TEXT: Final[Mapping[str, str]] = {
     "use_supported_platform": "该能力只支持macOS与Linux",
     "install_tui_extra": (
         "终端界面依赖（Textual）随 Harnessix 一起安装，缺少时重新安装即可，"
-        "例如 uv tool install --reinstall harnessix"
+        "例如 uv tool upgrade --reinstall harnessix"
     ),
     "inspect_workspace": "确认工作区目录存在且可读写，或在命令后指定其他工作区目录",
     "choose_state_directory": "用 --state-directory 指定一个可写的状态目录",

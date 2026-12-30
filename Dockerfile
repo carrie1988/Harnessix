@@ -1,6 +1,6 @@
 # 从当前源码树构建一个只包含 Harnessix 产品命令行的容器镜像（仓库根目录执行 `docker build .`）。
 # 镜像以非 root 用户运行 `harnessix` 命令，不监听任何端口；不带参数启动时打印 `harnessix --help`。
-# 发布流程只上传 Wheel 到 PyPI，不构建也不推送这个镜像（见 `docs/operations/release.md`）。
+# 发布流程只在 GitHub Release 中附上 Wheel，不构建也不推送这个镜像（见 `docs/operations/release.md`）。
 # 构建上下文的排除规则见 `.dockerignore`。
 
 # 基础镜像：官方 Python 3.14 精简版，与 `pyproject.toml` 的 `requires-python` 下限一致。标签未固定摘要。
@@ -11,6 +11,8 @@ FROM python:3.14-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Git 用来安装 AgentWeft，Agent 处理仓库时也需要。
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
 # 创建固定 UID 10001 的普通用户 `harnessix` 及其主目录（产品默认把配置与状态放在 `~/.harnessix`）。
 RUN useradd --create-home --uid 10001 harnessix
 WORKDIR /app

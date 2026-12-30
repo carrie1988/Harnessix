@@ -208,4 +208,4 @@ sequenceDiagram
 - 多个会话同时执行时，吞吐受一个处理器核心限制。
 - 没有跨多个文件的原子修改。
 - 旧版本的会话与备份不能读取。
-- AgentWeft 尚未发布到 PyPI，发布 Harnessix 之前需要先解决。
+- AgentWeft 从 GitHub 按提交安装，因此 Harnessix 也只在 GitHub 上发布，不发布到 PyPI。

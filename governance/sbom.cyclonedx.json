@@ -32,7 +32,7 @@
       "version": "1.2.0"
     },
     {
-      "bom-ref": "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/agentweft",
+      "bom-ref": "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/agentweft",
       "externalReferences": [
         {
           "type": "vcs",
@@ -40,12 +40,12 @@
         }
       ],
       "name": "agentweft",
-      "purl": "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/agentweft",
+      "purl": "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/agentweft",
       "type": "library",
-      "version": "0.1.0.dev0"
+      "version": "0.1.0"
     },
     {
-      "bom-ref": "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/evaluation",
+      "bom-ref": "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/evaluation",
       "externalReferences": [
         {
           "type": "vcs",
@@ -53,7 +53,7 @@
         }
       ],
       "name": "agentweft-eval",
-      "purl": "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/evaluation",
+      "purl": "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/evaluation",
       "type": "library",
       "version": "0.1.0"
     },
@@ -11493,11 +11493,11 @@
         "pkg:pypi/pydantic@2.14.4",
         "pkg:pypi/uvicorn@0.58.0"
       ],
-      "ref": "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/agentweft"
+      "ref": "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/agentweft"
     },
     {
       "dependsOn": [
-        "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/agentweft",
+        "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/agentweft",
         "pkg:pypi/httpx2@2.18.2",
         "pkg:pypi/langsmith@0.18.3",
         "pkg:pypi/numpy@2.6.0",
@@ -11506,7 +11506,7 @@
         "pkg:pypi/opentelemetry-sdk@1.46.2",
         "pkg:pypi/pydantic@2.14.4"
       ],
-      "ref": "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/evaluation"
+      "ref": "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/evaluation"
     },
     {
       "dependsOn": [
@@ -11819,8 +11819,8 @@
     },
     {
       "dependsOn": [
-        "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/agentweft",
-        "pkg:github/carrie1988/wenyu-ai@d8cd48b1ffab82d26c2c232697eb8ced053b0dd6#packages/evaluation",
+        "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/agentweft",
+        "pkg:github/carrie1988/wenyu-ai@054a55f9513d477231161c306aa80553f7d47d46#packages/evaluation",
         "pkg:pypi/mypy@1.20.2",
         "pkg:pypi/packaging@26.3",
         "pkg:pypi/pixeltable-pgserver@0.7.2",
@@ -12652,11 +12652,11 @@
       },
       {
         "name": "harnessix:lock_sha256",
-        "value": "488b33a6536cb2e94ec1d612bb784c9409f3104681b5a0132b58566fe8bae590"
+        "value": "e16886b23328e08d3472b799f9ab0baf93261537679bb1eb92839d2988688f26"
       },
       {
         "name": "harnessix:project_sha256",
-        "value": "eb18250d816bbde9d832fa9b1028efc26ce07c81632033c38e60bd2fb68b2661"
+        "value": "9afc03524c6ea5cb7339cbfd859d9ea71ebe7c75bc910f184ba69230492a1700"
       }
     ]
   },

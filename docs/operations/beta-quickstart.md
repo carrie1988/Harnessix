@@ -31,12 +31,12 @@ Harnessix Code 目前是预览版，不是正式商用版本，不提供任何�
 **安装：**
 
 ```bash
-uv tool install --python 3.14 harnessix
+uv tool install --python 3.14 git+https://github.com/carrie1988/Harnessix
 ```
 
 `--python 3.14` 让 uv 为 Harnessix 准备它需要的 Python 3.14，不影响你电脑上已有的其他版本。
 
-国内下载慢时加镜像：`uv tool install --python 3.14 harnessix --index-url https://mirrors.huaweicloud.com/repository/pypi/simple`。镜像同步新版本可能有数小时延迟。
+电脑上要有 Git。国内下载慢时在命令后加 `--index-url https://mirrors.huaweicloud.com/repository/pypi/simple`，从镜像下载其余依赖；Harnessix 与 AgentWeft 从 GitHub 下载，访问不了时先设置代理。
 
 **配置模型：**
 

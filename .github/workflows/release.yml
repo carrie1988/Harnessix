@@ -1,10 +1,10 @@
-# 发布工作流：推送 `v*` 版本标签时运行，把产品 Wheel 发布到 PyPI 并创建 GitHub Release。
-# 五个任务按顺序依赖：gate → build → smoke → publish → github-release，任一任务失败后其后的任务都不运行。
+# 发布工作流：推送 `v*` 版本标签时运行，创建 GitHub Release 并附上产品 Wheel。不发布到 PyPI：AgentWeft 从 GitHub 安装，PyPI 不接受这种依赖。
+# 四个任务按顺序依赖：gate → build → smoke → github-release，任一任务失败后其后的任务都不运行。
 # 完整流程、一次性设置与失败重试见 `docs/operations/release.md`；工作流形状由 `tests/governance/test_release_workflow.py` 测试。
 name: Release
 
 # 推送版本标签（如v0.10.0b1）即发布：核对版本与主线、确认该提交的CI全部通过，构建并扫描唯一Wheel，
-# 在三平台全新安装冒烟，再经pypi环境（只允许v*标签）用可信发布上传PyPI，最后创建GitHub Release；全程无人工审批。
+# 在三平台全新安装冒烟，最后创建GitHub Release；全程无人工审批。
 on:
   push:
     tags:
@@ -74,7 +74,7 @@ jobs:
             exit 1
           fi
 
-  # 只构建一次 Wheel：后续冒烟、上传与 GitHub Release 都使用这一个文件，并按 SHA-256 核对它没有变化。
+  # 只构建一次 Wheel：后续冒烟与 GitHub Release 都使用这一个文件，并按 SHA-256 核对它没有变化。
   build:
     name: 构建并扫描Wheel
     needs: gate
@@ -154,38 +154,10 @@ jobs:
           uv tool run --from "$wheel" harnessix --help
           uv tool run --from "$wheel" harnessix license
 
-  # 用 PyPI 可信发布（OIDC，无长期 API Token）上传 Wheel。
-  publish:
-    name: 发布到PyPI
-    needs: [gate, build, smoke]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # 运行在 GitHub 环境 `pypi` 中：该环境只允许 `v*` 标签部署，PyPI 只信任本仓库 `release.yml` 在这个环境中签发的身份。
-    environment:
-      name: pypi
-      url: https://pypi.org/project/harnessix/${{ needs.gate.outputs.version }}/
-    # 只有这个任务拥有 `id-token: write`，用于向 PyPI 换取上传凭据。
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: harnessix-release-wheel
-          path: dist
-      # 上传前再核对一次 SHA-256，确认上传的就是冒烟通过的那个 Wheel。
-      - name: 上传前再次核对摘要
-        env:
-          WHEEL_SHA256: ${{ needs.build.outputs.wheel-sha256 }}
-        run: echo "$WHEEL_SHA256  $(ls dist/*.whl)" | sha256sum --check
-      # 官方上传 Action；同时生成来源证明（PEP 740）。同一版本号在 PyPI 上只能上传一次。
-      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: dist/
-
   # 创建 GitHub Release，附上 Wheel、`SHA256SUMS` 和 CHANGELOG 中本版本的小节。
   github-release:
     name: 创建GitHub Release
-    needs: [gate, build, publish]
+    needs: [gate, build, smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # `contents: write` 用于创建 Release 并上传附件。
@@ -212,6 +184,8 @@ jobs:
         run: |
           wheel="dist/harnessix-$VERSION-py3-none-any.whl"
           echo "$WHEEL_SHA256  $(basename "$wheel")" > dist/SHA256SUMS
+          # 上传前再核对一次，确认附上的就是冒烟通过的那个 Wheel。
+          (cd dist && sha256sum --check SHA256SUMS)
           uv run python scripts/release_check.py notes --version "$VERSION" --output "$RUNNER_TEMP/notes.md"
           flags=(--verify-tag --title "Harnessix Code $VERSION" --notes-file "$RUNNER_TEMP/notes.md")
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
