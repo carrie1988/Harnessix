@@ -44,6 +44,8 @@ POLICY_VERSION = "harnessix.approval/v3"
 _TOOL_VERSION = "dcode"
 # 上次执行中断、结果不明时告诉模型的内容。
 _INTERRUPTED = "上次执行在中途中断，不确定是否已经完成。请先检查现状，再决定是否重做。"
+# 模型调用了没有提供给它的工具。不能请用户批准一次无法执行的调用。
+_NOT_OFFERED = "现在没有这个工具，不要再调用它，请改用提供的工具。"
 # 文件工具中表示路径的参数。
 _PATHS = ("file_path", "path")
 # 用户要求收尾后仍然提出的修改与命令得到的结果。
@@ -246,7 +248,9 @@ class ToolSupervision(AgentMiddleware[Any, Any, Any]):
         if name in READS | EDITS:
             request = _in_workspace(request, self.turn.machine.boundary.workspace)
         call = _Call(request, _requested_by(transcript, request), self.turn.rules.of(name))
-        if name in EDITS:
+        if request.tool is None and call.nature.approval:
+            result: ToolMessage | Command[Any] = call.refused(_NOT_OFFERED, "tool_unavailable")
+        elif name in EDITS:
             async with self._deciding:
                 result = await self._edit(call, handler)
         elif call.nature.approval:

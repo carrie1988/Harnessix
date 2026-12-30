@@ -596,10 +596,11 @@ async def test_secrets_in_tool_results_reach_neither_the_model_nor_the_record(
     ("name", "arguments", "hint"),
     [
         ("no_such_tool", "{}", "no_such_tool is not a valid tool"),
+        ("run_in_container", '{"command": "ls"}', "现在没有这个工具"),
         ("read_file", '{"file_path": ', "参数不是 JSON 对象，请重新调用"),
         ("read_file", '{"path": "a.txt"}', "file_path"),
     ],
-    ids=["unknown-tool", "broken-json", "missing-argument"],
+    ids=["unknown-tool", "tool-not-offered", "broken-json", "missing-argument"],
 )
 async def test_an_invalid_tool_call_is_corrected_by_the_model(
     session, model, name, arguments, hint
