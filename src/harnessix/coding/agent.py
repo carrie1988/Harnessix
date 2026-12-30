@@ -225,8 +225,9 @@ class CodingAgent:
             [ModelFallbackMiddleware(*others, fallback_on=_can_switch_model)] if others else []
         )
         return [
-            Notices(turn),
+            # 模型准备结束时从后往前检查；Steering 放在最前，它确认之后就不再接受追加的说明。
             Steering(turn),
+            Notices(turn),
             Continuing(run, turn, strict=self.bench.strict),
             ModelSupervision(turn),
             ToolSupervision(turn, read_timeout_s=self.bench.read_timeout_s),

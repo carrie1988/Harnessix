@@ -113,16 +113,20 @@ sequenceDiagram
 
 ## 主动告诉模型的事
 
-`Notices` 在模型调用之前把提示写入对话，每条在一轮中只给一次，只给主 Agent。提示记录在公开事件中，来源标为
-`harnessix`；界面不显示，因为它们不需要用户处理。
+`Notices` 在模型调用之前与准备结束时把提示写入对话，每条在一轮中只给一次，只给主 Agent。提示记录在公开事件中，
+来源标为 `harnessix`；界面不显示，因为它们不需要用户处理。
 
 | 时机 | 内容 | 为什么需要 |
 |---|---|---|
 | 会话的第一次模型调用之前 | 工作区已有的未提交改动，最多列出 64 个文件 | 模型分不清是谁改的，收尾清理时可能还原用户的改动 |
+| 模型准备结束，但上面列出的改动已被还原或删除 | 列出文件，要求恢复；不能恢复时在总结中说明 | 开始时的提示不一定被遵守，用户必须知道文件没有了 |
 | 上一轮被用户取消，这一轮不是重试 | 不要接着做上一轮的事 | 对话中看不出上一轮是被取消的 |
 | 模型调用次数或令牌剩一半、四分之一、只够收尾（10 次或十分之一） | 剩余的数量与建议 | 到达上限时立即停止，模型需要提前收尾 |
 
 时间限额在无人值守时由 dcode 提醒。
+
+已有改动的检查只能事后发现：没有入库的文件删除后无法恢复，只能如实告诉用户。有了新的提交或换了分支时不检查，因为
+不能根据 `git status` 判断改动去了哪里；改成别的内容也不算丢失。每个文件在整个会话中只提示一次。
 
 ## 安全与权限
 
@@ -160,6 +164,7 @@ sequenceDiagram
 2. [`agent.py`](../../src/harnessix/coding/agent.py)：怎样组装 dcode 与五个中间件。
 3. [`supervision.py`](../../src/harnessix/coding/supervision.py)：审批与只执行一次。
 4. [`continuing.py`](../../src/harnessix/coding/continuing.py)、[`notices.py`](../../src/harnessix/coding/notices.py)、
+   [`existing_changes.py`](../../src/harnessix/coding/existing_changes.py)、
    [`steering.py`](../../src/harnessix/coding/steering.py)。
 5. [`transcript.py`](../../src/harnessix/coding/transcript.py)：公开事件如何产生。
 

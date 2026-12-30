@@ -1,4 +1,4 @@
-"""主动告诉模型的事：开始前已有的改动、上一轮已取消、限额快用完。"""
+"""主动告诉模型的事：开始前已有的改动、它们后来不见了、上一轮已取消、限额快用完。"""
 
 import subprocess
 from pathlib import Path
@@ -19,6 +19,7 @@ _LIMITS = {
     "max_tool_calls_per_step": 8,
 }
 _CHANGED, _CANCELLED = "already had the uncommitted changes", "cancelled the previous task"
+_GONE = "those changes are gone now"
 
 
 def git(workspace: Path, *command: str) -> None:
@@ -70,6 +71,79 @@ async def test_a_long_list_of_changes_is_shortened(
     (notice,) = notices(session)
     assert "The list is incomplete" in notice
     assert len(notice.splitlines()) == 65
+
+
+async def test_new_files_are_listed_one_by_one_with_their_real_names(
+    session: Session, model: ScriptedModel, repository: Path
+) -> None:
+    (repository / "资料").mkdir()
+    (repository / "资料" / "说明.txt").touch()
+    model.steps = ["好"]
+    await session.ask("看看")
+    assert notices(session)[0].splitlines()[1:] == ["?? 资料/说明.txt"]
+
+
+async def test_the_agent_is_told_when_it_removed_earlier_changes(
+    opened, model: ScriptedModel, repository: Path
+) -> None:
+    (repository / "a.txt").write_text("用户改的", encoding="utf-8")
+    (repository / "b.txt").write_text("用户加的", encoding="utf-8")
+    remove = call_tool("delete", file_path=str(repository / "b.txt"))
+    model.steps = [remove, "清理好了", "b.txt 被我误删，无法恢复", "不客气"]
+    async with opened() as session:
+        turn = await session.start("清理")
+        await session.decide(turn, await session.approval(), "approved")
+        assert (await session.finished(turn)).status == "completed"
+        assert notices(session)[1].splitlines()[1:] == ["b.txt"]
+        # 每个文件只提示一次，之后的各轮不再重复。
+        await session.ask("谢谢")
+        assert [_GONE in notice for notice in notices(session)] == [False, True]
+    assert _GONE in str(model.requests[2].messages[-1])
+
+
+@pytest.mark.parametrize(
+    ("commands", "expected"),
+    [
+        (["checkout", "--", "a.txt"], ["a.txt"]),
+        (["rm", "-qf", "a.txt"], ["a.txt"]),
+        (["add", "-A"], []),
+        # 提交之后改动仍在历史中。
+        (["commit", "-qam", "second"], []),
+    ],
+)
+async def test_what_counts_as_removed(
+    session: Session, model: ScriptedModel, repository: Path, commands: list, expected: list
+) -> None:
+    (repository / "a.txt").write_text("用户改的", encoding="utf-8")
+    model.steps = ["第一轮", "第二轮", "说明"]
+    await session.ask("看看")
+    git(repository, *commands)
+    await session.ask("继续")
+    found = [notice.splitlines()[1:] for notice in notices(session) if _GONE in notice]
+    assert found == ([expected] if expected else [])
+
+
+async def test_restoring_a_file_the_user_deleted_counts_as_removed(
+    session: Session, model: ScriptedModel, repository: Path
+) -> None:
+    (repository / "a.txt").unlink()
+    model.steps = ["第一轮", "第二轮", "说明"]
+    await session.ask("看看")
+    git(repository, "checkout", "--", "a.txt")
+    await session.ask("继续")
+    assert notices(session)[1].splitlines()[1:] == ["a.txt"]
+
+
+async def test_a_turn_without_calls_left_still_completes(
+    session: Session, model: ScriptedModel, repository: Path
+) -> None:
+    (repository / "b.txt").write_text("用户加的", encoding="utf-8")
+    model.steps = ["第一轮", "第二轮"]
+    await session.ask("看看")
+    (repository / "b.txt").unlink()
+    turn = await session.ask("继续", budget=PublicBudget(**(_LIMITS | {"max_steps": 1})))
+    assert turn.status == "completed"
+    assert not any(_GONE in notice for notice in notices(session))
 
 
 async def test_nothing_to_announce_in_a_clean_or_plain_workspace(

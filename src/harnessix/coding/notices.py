@@ -1,15 +1,16 @@
-"""主动告诉模型它自己看不出来的事：开始前已有的改动、上一轮已取消、限额快用完。
+"""主动告诉模型它自己看不出来的事：开始前已有的改动、它们后来不见了、上一轮已取消、限额快用完。
 
 每条提示在一轮中只给一次，写入对话后不再改动，模型服务因此可以继续使用前面内容的缓存。
 时间限额由 dcode 提醒，这里只管模型调用次数与令牌。
 """
 
-import re
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage
+from langchain.agents.middleware.types import hook_config
+from langchain_core.messages import AIMessage, HumanMessage
 
+from harnessix.coding.existing_changes import ExistingChanges
 from harnessix.coding.supervision import Turn, in_main_agent
 from harnessix.protocol.host_notices import HOST_NOTICE
 
@@ -18,26 +19,6 @@ _CANCELLED = (
     f"{HOST_NOTICE}The user cancelled the previous task before it finished. Do not resume it"
     " unless the latest message asks for that; respond to the latest message."
 )
-# 会话开始前已有的改动。模型分不清是谁改的，收尾清理时可能把用户的改动还原。
-_CHANGES = (
-    f"{HOST_NOTICE}Before this session started, the workspace already had the uncommitted changes"
-    " listed below (git status --short). They are not your changes. Leave these files as they"
-    " are: do not revert, delete or clean them up, unless the user asks you to change them."
-)
-# 改动太多，没有全部列出时的补充。
-_MORE_CHANGES = (
-    " The list is incomplete: treat any other modified or untracked file that you did not create"
-    " or change yourself as pre-existing too."
-)
-# 列出改动的命令。不使用仓库自己指定的监视程序，也不改写索引。
-_STATUS = "git --no-optional-locks -c core.fsmonitor=false status --short -- ."
-# 大仓库可能很慢，超过这个时长就不列出。
-_STATUS_TIMEOUT_S = 30
-# `git status --short` 的一行：两个状态字符，一个空格，然后是路径。其余是 git 的警告。
-_CHANGE = re.compile(r"[ MTADRCU?!]{2} \S")
-# 最多列出多少改动。
-_MAX_CHANGES, _MAX_CHANGE_CHARS = 64, 4000
-
 # 限额剩到一半时的建议。
 _HALF = (
     "About half of the budget is used. Decide what is still needed to finish and verify the work,"
@@ -56,7 +37,7 @@ _FINAL_CALLS, _FINAL_TOKENS = 10, 0.1
 
 
 class Notices(AgentMiddleware[Any, Any, Any]):
-    """在模型调用之前加入到期的提示，只给主 Agent。"""
+    """在模型调用之前与准备结束时加入提示，只给主 Agent。"""
 
     def __init__(self, turn: Turn) -> None:
         """指定所属的一轮对话。
@@ -65,6 +46,7 @@ class Notices(AgentMiddleware[Any, Any, Any]):
             turn: 共用对象。
         """
         self.turn = turn
+        self.existing = ExistingChanges(turn.machine)
 
     async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         """加入还没有给过的提示。
@@ -78,17 +60,54 @@ class Notices(AgentMiddleware[Any, Any, Any]):
         """
         if not in_main_agent():
             return None
+        started = self.turn.transcript.steps > 0
+        due = self._on_budget() if started else await self._at_start()
+        return await self._say(state, due)
+
+    @hook_config(can_jump_to=["model"])
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        """模型准备结束时，检查开始前已有的改动是否还在，不在时让它处理。
+
+        Args:
+            state: 对话状态。
+            runtime: 上游传入，没有使用。
+
+        Returns:
+            加入的提示与跳转目标；可以结束时为 None。
+        """
+        reply = state["messages"][-1]
+        if not in_main_agent() or not isinstance(reply, AIMessage) or reply.tool_calls:
+            return None
+        transcript = self.turn.transcript
+        limits = transcript.task.limits
+        spent = transcript.steps >= limits.max_steps or transcript.tokens >= limits.max_tokens
+        # 限额已经用完或不能再调用工具时，不再提示，按完成处理。
+        if spent or transcript.wrapping_up:
+            return None
+        lost = await self.existing.lost(state["messages"])
+        said = await self._say(state, {"lost": lost})
+        return said | {"jump_to": "model"} if said else None
+
+    async def _say(self, state: Any, due: dict[str, HumanMessage | None]) -> dict[str, Any] | None:
+        """把本轮还没有给过的提示加入对话。
+
+        Args:
+            state: 对话状态。
+            due: 提示，键是它在本轮中的名称；None 表示不需要提示。
+
+        Returns:
+            加入的消息；没有新的提示时为 None。
+        """
         transcript, messages = self.turn.transcript, []
         seen = {message.id for message in state["messages"]}
-        due = self._on_budget() if transcript.steps else await self._at_start()
-        for topic, text in due.items():
+        for topic, notice in due.items():
             notice_id = transcript.identify(f"notice:{topic}")
-            if str(notice_id) not in seen:
-                await transcript.said(notice_id, text, origin="harnessix")
-                messages.append(HumanMessage(text, id=str(notice_id)))
+            if notice and str(notice_id) not in seen:
+                await transcript.said(notice_id, notice.text, origin="harnessix")
+                messages.append(notice.model_copy(update={"id": str(notice_id)}))
         return {"messages": messages} if messages else None
 
-    async def _at_start(self) -> dict[str, str]:
+    async def _at_start(self) -> dict[str, HumanMessage | None]:
         """得出一轮开始时的提示。
 
         Returns:
@@ -96,26 +115,11 @@ class Notices(AgentMiddleware[Any, Any, Any]):
         """
         task = self.turn.transcript.task
         if task.after_cancellation:
-            return {"cancelled": _CANCELLED}
+            return {"cancelled": HumanMessage(_CANCELLED)}
         # 接着之前的对话时，工作区里可能已经有 Agent 自己的改动。
-        changes = await self._changes() if task.continues is None else []
-        if not changes:
-            return {}
-        listed = "\n".join(changes[:_MAX_CHANGES])[:_MAX_CHANGE_CHARS]
-        complete = listed == "\n".join(changes)
-        return {"changes": f"{_CHANGES}{'' if complete else _MORE_CHANGES}\n{listed}"}
+        return {"changes": await self.existing.found()} if task.continues is None else {}
 
-    async def _changes(self) -> list[str]:
-        """列出工作区中没有提交的改动。
-
-        Returns:
-            每个文件一行；没有改动、不是 Git 仓库或无法读取时为空。
-        """
-        done = await self.turn.machine.aexecute(_STATUS, timeout=_STATUS_TIMEOUT_S)
-        lines = done.output.splitlines() if done.exit_code == 0 else []
-        return [line for line in lines if _CHANGE.match(line)]
-
-    def _on_budget(self) -> dict[str, str]:
+    def _on_budget(self) -> dict[str, HumanMessage | None]:
         """得出剩余限额到达的关口。
 
         Returns:
@@ -135,4 +139,5 @@ class Notices(AgentMiddleware[Any, Any, Any]):
         facts = f"{calls} of {limits.max_steps} model calls"
         if tokens_left <= 1 / 2:
             facts += f" and {tokens:,} of {limits.max_tokens:,} tokens"
-        return {stage: f"{HOST_NOTICE}Budget checkpoint: {facts} are left. {advice}"}
+        text = f"{HOST_NOTICE}Budget checkpoint: {facts} are left. {advice}"
+        return {stage: HumanMessage(text)}
