@@ -128,7 +128,7 @@ uv pip install --python ./venv/bin/python --require-hashes --no-deps --offline -
 ## 6. 开发命令镜像
 
 [`Dockerfile`](../../Dockerfile) 用来构建一个只含命令行的镜像，以普通用户（UID 10001）运行，不监听端口，不属于发行物。
-**它还没有适配新核心，目前不能构建**：基础镜像仍是 Python 3.12，并且 `pip` 无法安装尚未发布的 AgentWeft。
+在仓库根目录运行 `docker build -t harnessix .`；构建时从 GitHub 安装 AgentWeft，镜像约 790 MB。
 
 在自己的容器中运行产品时：使用 Python 3.14 与 glibc 2.34 以上的基础镜像；运行用户要在 `/etc/passwd` 中；把状态目录放在
 持久卷上；命令由外层容器隔离时，见[平台说明](platforms.md)。
