@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from agentweft.testing.models import ScriptedModel, call_tool
 
+from harnessix.coding import existing_changes
 from harnessix.protocol.contracts import PublicBudget, TurnRetryParams
 from harnessix.protocol.host_notices import HOST_NOTICE
 from tests.host.sessions import Session
@@ -34,6 +35,17 @@ def notices(session: Session) -> list[str]:
     return [
         content.text.removeprefix(HOST_NOTICE) for content in said if content.origin == "harnessix"
     ]
+
+
+def lost(notice: str) -> dict[str, str]:
+    """取出提示中不见了的文件，以及副本中的内容；没有副本时内容为空。
+
+    含空格的名称是否加引号取决于 git 的版本，这里去掉。
+    """
+    lines = [line.removesuffix(")").partition(" (copy: ") for line in notice.splitlines()[1:]]
+    return {
+        name.strip('"'): copy and Path(copy).read_text(encoding="utf-8") for name, _, copy in lines
+    }
 
 
 @pytest.fixture
@@ -83,18 +95,54 @@ async def test_new_files_are_listed_one_by_one_with_their_real_names(
     assert notices(session)[0].splitlines()[1:] == ["?? 资料/说明.txt"]
 
 
+async def test_removed_changes_can_be_restored_from_copies(
+    session: Session, model: ScriptedModel, repository: Path
+) -> None:
+    (repository / "资料").mkdir()
+    contents = {"a.txt": "用户改的", "b c.txt": "用户加的", "资料/说明.txt": "说明", ".env": "K=1"}
+    for name, content in contents.items():
+        (repository / name).write_text(content, encoding="utf-8")
+    model.steps = ["第一轮", "第二轮", "说明"]
+    await session.ask("看看")
+    git(repository, "checkout", "--", "a.txt")
+    git(repository, "clean", "-qfd")
+    await session.ask("继续")
+    # 不能提供给模型的 `.env` 只列出名称，不保存副本。
+    assert lost(notices(session)[1]) == {
+        "a.txt": "用户改的",
+        ".env": "",
+        "b c.txt": "用户加的",
+        "资料/说明.txt": "说明",
+    }
+
+
+async def test_copies_are_limited_in_size_and_number(
+    opened, model: ScriptedModel, repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(existing_changes, "_MAX_COPY_BYTES", 8)
+    monkeypatch.setattr(existing_changes, "_KEPT_SESSIONS", 2)
+    (repository / "big.txt").write_text("超过上限的内容", encoding="utf-8")
+    (repository / "small.txt").write_text("小", encoding="utf-8")
+    model.steps = ["好"] * 3
+    for _ in range(3):
+        async with opened() as session:
+            await session.ask("看看")
+    kept = repository.parent / "private" / "existing"
+    assert [path.name for path in kept.rglob("*.txt")] == ["small.txt"] * 2
+
+
 async def test_the_agent_is_told_when_it_removed_earlier_changes(
     opened, model: ScriptedModel, repository: Path
 ) -> None:
     (repository / "a.txt").write_text("用户改的", encoding="utf-8")
     (repository / "b.txt").write_text("用户加的", encoding="utf-8")
     remove = call_tool("delete", file_path=str(repository / "b.txt"))
-    model.steps = [remove, "清理好了", "b.txt 被我误删，无法恢复", "不客气"]
+    model.steps = [remove, "清理好了", "b.txt 被我误删，已经恢复", "不客气"]
     async with opened() as session:
         turn = await session.start("清理")
         await session.decide(turn, await session.approval(), "approved")
         assert (await session.finished(turn)).status == "completed"
-        assert notices(session)[1].splitlines()[1:] == ["b.txt"]
+        assert lost(notices(session)[1]) == {"b.txt": "用户加的"}
         # 每个文件只提示一次，之后的各轮不再重复。
         await session.ask("谢谢")
         assert [_GONE in notice for notice in notices(session)] == [False, True]
@@ -119,7 +167,7 @@ async def test_what_counts_as_removed(
     await session.ask("看看")
     git(repository, *commands)
     await session.ask("继续")
-    found = [notice.splitlines()[1:] for notice in notices(session) if _GONE in notice]
+    found = [[*lost(notice)] for notice in notices(session) if _GONE in notice]
     assert found == ([expected] if expected else [])
 
 
@@ -131,7 +179,7 @@ async def test_restoring_a_file_the_user_deleted_counts_as_removed(
     await session.ask("看看")
     git(repository, "checkout", "--", "a.txt")
     await session.ask("继续")
-    assert notices(session)[1].splitlines()[1:] == ["a.txt"]
+    assert lost(notices(session)[1]) == {"a.txt": ""}
 
 
 async def test_a_turn_without_calls_left_still_completes(
