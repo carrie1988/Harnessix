@@ -310,14 +310,21 @@ class HarnessixAgent(BaseInstalledAgent):
             await self._export_patch(environment, base)
 
     async def _head(self, environment: BaseEnvironment) -> str | None:
-        """记录运行前的工作区快照（树对象）；工作区不是Git仓库时不导出补丁。"""
+        """记录运行前的工作区快照（树对象）；工作区不是Git仓库时不导出补丁。
+
+        快照成功却认不出对象ID时立即报错：继续运行只会得到一次没有补丁、不能判分的结果。
+        """
         try:
             result = await self.exec_as_agent(
                 environment, command=workspace_tree_command(self.workspace), timeout_sec=120
             )
         except RuntimeError:
             return None
-        return parse_object_id(getattr(result, "stdout", None))
+        output = getattr(result, "stdout", None)
+        base = parse_object_id(output)
+        if base is None:
+            raise ValueError(f"无法识别工作区快照：{str(output)[:200]}")
+        return base
 
     async def _export_patch(self, environment: BaseEnvironment, base: str | None) -> None:
         """导出相对基线的完整补丁；失败不改变结果。"""

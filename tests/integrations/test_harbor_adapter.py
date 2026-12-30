@@ -64,6 +64,18 @@ async def test_instruction_never_enters_shell_command_or_agent_log(tmp_path: Pat
     assert patch.endswith("exit $status") and "/patch.diff" in patch
 
 
+async def test_an_unreadable_baseline_stops_the_trial_before_the_agent_starts(
+    tmp_path: Path,
+) -> None:
+    """继续运行只会得到一次没有补丁、不能判分的结果。"""
+    instance = agent(tmp_path)
+    instance.exec_as_agent = AsyncMock(return_value=SimpleNamespace(stdout="warning: CRLF\n"))
+    with pytest.raises(ValueError, match="工作区快照"):
+        await instance.run("fix it", SimpleNamespace(upload_file=AsyncMock()), AgentContext())
+    commands = [call.kwargs["command"] for call in instance.exec_as_agent.await_args_list]
+    assert not any("--trial-id" in command for command in commands)
+
+
 async def test_external_boundary_is_asserted_only_for_the_app_server_run(tmp_path: Path) -> None:
     instance = agent(tmp_path, approval_mode="auto", external_boundary=True)
     instance.exec_as_agent = AsyncMock(return_value=SimpleNamespace(stdout="a" * 40 + "\n"))

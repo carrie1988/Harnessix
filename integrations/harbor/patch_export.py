@@ -28,10 +28,13 @@ def _index_from_workspace(quoted: str) -> str:
 
 
 def workspace_tree_command(workspace: str) -> str:
-    """输出当前工作区快照的树对象ID。"""
+    """输出当前工作区快照的树对象ID。
+
+    Harbor把标准错误并入标准输出，`git add`的提示（如换行符转换）会混进对象ID，因此丢弃。
+    """
     quoted = shlex.quote(workspace)
     return (
-        f"{_index_from_workspace(quoted)} && git -C {quoted} write-tree; "
+        f"{{ {_index_from_workspace(quoted)}; }} 2>/dev/null && git -C {quoted} write-tree; "
         'status=$?; rm -rf "$scratch"; exit $status'
     )
 

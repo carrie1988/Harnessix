@@ -133,7 +133,7 @@ def read_response(folder: Path, root: Path) -> Response:
         执行结果。
 
     Raises:
-        Unreachable: 任务容器或模型服务的故障，可以重跑。
+        Unreachable: 任务容器或模型服务的故障，或没有导出补丁，可以重跑。
     """
     found = next(folder.glob("job/*/result.json"), None)
     if found is None:
@@ -143,14 +143,15 @@ def read_response(folder: Path, root: Path) -> Response:
     native = (agent.get("metadata") or {}).get("harnessix") or {}
     failure = _failure(result, native)
     patch = trial / "agent" / "patch.diff"
-    output: dict[str, JsonValue] | None = None
-    if patch.exists():
-        body = patch.read_bytes()
-        output = {
-            "patch": str(patch.relative_to(root)),
-            "sha256": hashlib.sha256(body).hexdigest(),
-            "bytes": len(body),
-        }
+    # 没有改动时补丁是空文件；文件不存在说明导出失败，官方不能判分，也不能算作没有解决。
+    if not patch.exists():
+        raise Unreachable("没有导出补丁")
+    body = patch.read_bytes()
+    output: dict[str, JsonValue] = {
+        "patch": str(patch.relative_to(root)),
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "bytes": len(body),
+    }
     usage = Usage(
         input_tokens=native.get("observed_input_tokens", agent.get("n_input_tokens")),
         output_tokens=native.get("observed_output_tokens", agent.get("n_output_tokens")),

@@ -179,7 +179,7 @@ uv run --frozen python -m evalkit report \
 ```
 
 - 只接受 Harbor 0.25.0 已经结束、没有自动重试的运行，而且必须覆盖计划中的全部题目与重复次数；缺失的结果保留在分母中。
-- 基础设施与模型服务的故障记为 `infra_error`，可以重跑；审批中止、用完预算与 Agent 自身的失败记为 `system_error`。
+- 基础设施与模型服务的故障、没有导出补丁都记为 `infra_error`，可以重跑；审批中止、用完预算与 Agent 自身的失败记为 `system_error`。
 - `consistency` 逐题列出两个判分器不一致的地方。
 - 两次运行按题配对比较得分与耗时，用 [`compare_runs.py`](../../integrations/harbor/compare_runs.py)。
 

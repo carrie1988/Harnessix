@@ -101,6 +101,16 @@ def test_a_failure_of_the_agent_counts_but_keeps_its_patch(save, tmp_path, resul
 
 @pytest.mark.parametrize(
     "result",
+    [_result(), _result("failed", _EXIT, native_failure_code="budget_exhausted")],
+)
+def test_a_missing_patch_is_not_held_against_the_agent(save, tmp_path, result) -> None:
+    """micropython-13569：导出失败时官方不能判分，应当重跑。"""
+    with pytest.raises(Unreachable):
+        read_response(save(result, patch=None), tmp_path)
+
+
+@pytest.mark.parametrize(
+    "result",
     [
         _result("server_unavailable", _EXIT),
         _result("failed", _EXIT, native_failure_code="provider_transport"),

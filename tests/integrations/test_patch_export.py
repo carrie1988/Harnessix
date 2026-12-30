@@ -65,6 +65,14 @@ def test_patch_includes_new_files_and_leaves_the_index_alone(tmp_path: Path) -> 
     assert git(repo, "status", "--short").splitlines() == [" M a.py", "?? new.py"]
 
 
+def test_git_warnings_do_not_hide_the_baseline(tmp_path: Path) -> None:
+    """micropython-13569：Harbor把换行符转换的警告并入标准输出，认不出基线就不会导出补丁。"""
+    repo = committed_repo(tmp_path, {".gitattributes": "* text=auto\n", "a.py": "a = 1\n"})
+    (repo / "windows.txt").write_bytes(b"one\r\ntwo\r\n")
+    merged = bash(f"( {workspace_tree_command(str(repo))} ) 2>&1")
+    assert parse_object_id(merged) == snapshot(repo)
+
+
 def test_changes_present_before_the_agent_started_are_not_in_the_patch(tmp_path: Path) -> None:
     """镜像自带的未跟踪构建产物与已修改的依赖清单不是智能体的改动（gin-4003、preact-2927）。"""
     repo = committed_repo(tmp_path, {"lock.json": "v1\n", "src.go": "x\n"})
