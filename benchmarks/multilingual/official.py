@@ -20,7 +20,13 @@ from agentweft_eval.evidence import Evidence
 from benchmarks.multilingual.settings import Settings
 
 # 官方报告中有结论的分类。其他分类（出错、没有完成）不写判定，结论会是待验证。
-_VERDICTS = {"resolved_ids": True, "unresolved_ids": False, "empty_patch_ids": False}
+# 有歧义的失败（如补丁使测试卡死而超时）官方同时列在出错中，按没有解决计。
+_VERDICTS = {
+    "resolved_ids": True,
+    "unresolved_ids": False,
+    "empty_patch_ids": False,
+    "ambiguous_failure_ids": False,
+}
 
 
 def patches(evidence: Evidence, jobs: Path) -> dict[Slot, str]:

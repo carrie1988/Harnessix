@@ -165,6 +165,7 @@ summary = {{"protocol_reason": "completed", "observed_input_tokens": 1}}
 }}))
 """
 # 代替官方判分：内容为 `good` 的补丁能解决。
+# `task-01` 的其他补丁使测试超时，与官方一样同时列为出错和有歧义。
 _SWEBENCH = """#!{python}
 import json, pathlib, sys
 arguments = sys.argv[1:]
@@ -172,10 +173,17 @@ rows = [json.loads(line) for line in open(arguments[arguments.index("-p") + 1])]
 assert [row["instance_id"] for row in rows] == [
     arguments[i + 1] for i, value in enumerate(arguments) if value == "-i"
 ]
-report = {{"resolved_ids": [], "unresolved_ids": [], "error_ids": []}}
+kinds = ("resolved_ids", "unresolved_ids", "error_ids", "ambiguous_failure_ids")
+report = {{kind: [] for kind in kinds}}
 for row in rows:
-    kind = "resolved_ids" if row["model_patch"] == "good" else "unresolved_ids"
-    report[kind].append(row["instance_id"])
+    name = row["instance_id"]
+    if row["model_patch"] == "good":
+        report["resolved_ids"].append(name)
+    elif name == "task-01":
+        report["error_ids"].append(name)
+        report["ambiguous_failure_ids"].append(name)
+    else:
+        report["unresolved_ids"].append(name)
 folder = pathlib.Path(arguments[arguments.index("--report-dir") + 1])
 (folder / "report.json").write_text(json.dumps(report))
 """
@@ -219,7 +227,7 @@ async def test_two_versions_are_compared_by_the_official_result(
 ) -> None:
     declared, evidence = suite.SUITE, Evidence(tmp_path / "evidence")
     evidence.freeze(declared.plan())
-    assert await run(declared, evidence) == 20 * 2 * 3
+    assert await run(declared, evidence) == 20 * 2 * 5
 
     monkeypatch.setattr(sys, "argv", ["official", str(evidence.root)])
     official.main()
@@ -228,7 +236,7 @@ async def test_two_versions_are_compared_by_the_official_result(
     solved = {arm: 0 for arm in ("candidate", "baseline")}
     for trial in report.trials:
         solved[trial.slot.arm_id] += trial.passed("resolved") is True
-    assert solved == {"candidate": 60, "baseline": 0}
+    assert solved == {"candidate": 100, "baseline": 0}
     # 旧版本没有给出补丁的执行没有官方判定，不能当作已经判过。
     unjudged = {t.slot.item_id for t in report.trials if t.passed("resolved") is None}
     assert unjudged == {"task-00"}

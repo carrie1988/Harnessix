@@ -59,7 +59,7 @@ def comparison(settings: Settings) -> Suite:
     return Suite(
         name="harnessix-multilingual",
         dataset=settings.cases,
-        dataset_version="round2-dev",
+        dataset_version="dev60",
         candidate=_arm("candidate", settings.candidate, settings),
         baseline=_arm("baseline", settings.baseline, settings),
         graders=(
@@ -70,7 +70,7 @@ def comparison(settings: Settings) -> Suite:
             Criterion(name="resolved", metric=Metric.PASS_RATE, grader_id="resolved", margin=0.1),
             Criterion(name="duration", metric=Metric.LATENCY_MS, quantile=0.5, margin=120_000),
         ),
-        attempts=3,
+        attempts=5,
         concurrency=settings.concurrency,
         timeout_s=_BUDGET["timeout_seconds"] + _FINISHING_S + _PREPARING_S,
     )
