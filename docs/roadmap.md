@@ -1,7 +1,7 @@
 ---
 doc_type: roadmap
 status: current
-version: 266
+version: 267
 code_revision: c6c58b690095bb5be493144a8f9c89f13b4b74f3
 owners:
   - core
@@ -39,7 +39,7 @@ supersedes: []
 
 ## 1. 路线图原则
 
-Harnessix Code通过研究Codex、OpenCode、Claude Code等主流Coding Agent的架构、公开行为和可核验实现思路，独立设计并实现面向真实软件工程任务的、本地优先、模型无关、安全可控、可恢复、可审计、可评测、可扩展的生产级Coding Agent。系统必须在真实代码仓库中稳定完成理解、规划、修改、执行、验证、审查和交付闭环，并具备完整的协议契约、失败语义、持久化、可观测性、安全边界、兼容升级、真实评测和产品发布能力。
+Harnessix Code 是面向真实软件工程任务的生产级 Coding Agent：本地优先、模型无关、安全可控、可恢复、可审计、可评测、可扩展。Agent 核心采用开源的 dcode，运行底座采用 AgentWeft，产品部分由 Harnessix 独立设计和实现，定义见[产品章程](product-charter.md)第1节。系统必须在真实代码仓库中稳定完成理解、规划、修改、执行、验证、审查和交付闭环，并具备完整的协议契约、失败语义、持久化、可观测性、安全边界、兼容升级、真实评测和产品发布能力。
 
 Harnessix Code 1.0不是POC、功能演示或仅供二次开发的Runtime库，而是以大量独立终端用户可安装并长期使用为目标的本地优先正式商用版本；首版本仅交付macOS（macOS only），Linux和Windows版本交付已从当前任务中取消。“大量用户”指大量相互独立的本地实例，不表示1.0包含集中式多租户云控制面；远程Sandbox、云任务和分布式Agent Worker按真实需求在1.x评估。原产品与平台目标见[ADR 0062](adr/0062-local-first-v1-commercial-boundary.md)和[ADR 0063](adr/0063-windows-v1-platform-support.md)，历史决策保留，当前交付范围按下述调整执行。
 

@@ -1,7 +1,7 @@
 ---
 doc_type: product-charter
 status: current
-version: 7
+version: 8
 code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
@@ -24,11 +24,11 @@ supersedes: []
 
 ## 1. 产品定义
 
-**Harnessix Code**通过研究Codex、OpenCode、Claude Code等主流Coding Agent的架构、公开行为和可核验实现思路，独立设计并实现面向真实软件工程任务的、本地优先、模型无关、安全可控、可恢复、可审计、可评测、可扩展的生产级Coding Agent。
+**Harnessix Code** 是面向真实软件工程任务的生产级 Coding Agent：本地优先、模型无关、安全可控、可恢复、可审计、可评测、可扩展。Agent 核心采用开源的 dcode，任务的持久化、恢复、观测与评测采用 AgentWeft；界面、协议、SDK、审批规则、沙箱策略和会话数据管理由 Harnessix 独立设计和实现。选择这一结构的原因见 [ADR 0214](adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md)。
 
 它面向真实软件仓库完成理解、规划、修改、命令执行、验证、审查和结果交付，并把模型推理、上下文管理、工具执行、权限审批、会话恢复和副作用治理纳入同一个可观测、可测试的运行时。1.0不是POC、功能演示或仅供二次开发的Runtime库，而是能够正式安装、升级、诊断和长期使用的商业版本。
 
-仓库名、Python 包名和 CLI 命令继续使用 `Harnessix` / `harnessix`。原有Framework-agnostic Action HTTP/Worker产品已经退役；其中Policy、Approval、持久效果、`UNKNOWN`和Reconcile语义由Harnessix Code内部Trusted Action Runtime继续演进。
+仓库名、Python 包名和 CLI 命令继续使用 `Harnessix` / `harnessix`。原有的 Action HTTP/Worker 产品已经退役。它对副作用的要求仍然有效：有副作用的操作先登记再执行，中断后不重复执行，由 Agent 先检查现状再继续。
 
 ## 2. 目标用户
 
@@ -136,9 +136,9 @@ Harnessix Code 1.0 必须满足：
 
 项目完成后应能够被准确描述为：
 
-> 独立设计并实现生产级 Coding Agent Runtime，包含持久 Agent Loop、Provider 抽象、上下文压缩、代码工具、进程与沙箱、权限审批、MCP/Skills、双向事件协议和自动化评测；通过内置Trusted Action Runtime进一步解决高风险副作用的幂等、恢复与对账问题。
+> 基于开源 Agent 核心 dcode 与 AgentWeft 框架实现的本机 Coding Agent 产品：独立设计并实现终端界面、会话协议与 SDK、权限审批、命令沙箱策略、会话管理和备份恢复；有副作用的操作先登记再执行，中断后不重复执行；质量由自动化测试和预先冻结计划的对比评测把关。
 
-这一定义同时体现 Coding Agent 的完整性和 Harnessix 独有的执行治理能力。
+这一定义说明了产品的完整能力，也区分了复用的部分和 Harnessix 自己实现的部分。
 
 ## 附：许可证提示的源码说明（2026-11-29）
 
