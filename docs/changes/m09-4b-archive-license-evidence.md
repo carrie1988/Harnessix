@@ -287,6 +287,30 @@ MCP的Windows条件依赖引入`pywin32 312`。其12个Wheel实际包含`adodbap
 - 证据重新采集为811个Archive；`license_scan.py --check`通过，0违规。这不是法务结论，P1-15法务评审照常进行，
   评审可把例外原子移入白名单，或要求替换依赖。
 
+### 7.1b 2026-12-30处置：换成AgentWeft与dcode之后的依赖
+
+核心换成dcode后，锁文件变为165个第三方组件、996个Archive，另有2个自有组件。证据全部重新采集，逐件核对锁定SHA与大小。
+用户同意下列处置，拒绝策略本身不变，最终结论由法务确认：
+
+- 白名单增加ISC、0BSD、CC0-1.0、Unlicense、MIT-CMU；WITH例外增加`Apache-2.0 WITH LLVM-exception`（wasmtime）。
+- 元数据没有写清楚、但原文是宽松许可证的，逐件登记收据：fastmcp-slim、prompt-toolkit、pyasn1-modules、pyperclip、
+  sqlite-vec、textual-speedups、tiktoken。其中fastmcp-slim、sqlite-vec与textual-speedups的发行件没有附带正文，依据上游仓库的固定提交。
+- 限制较多的，按精确Archive登记窄例外：
+
+| 组件 | 件数 | 例外原子 | 带入方 |
+|---|---:|---|---|
+| psycopg、psycopg-binary、psycopg-pool | 15 | `LGPL-3.0-only` | AgentWeft |
+| bsdiff4 | 31 | `BSD-Protection` | dcode |
+| numpy | 18 | `GPL-3.0-or-later`（带GCC运行库例外）、`BSD-3-Clause-Open-MPI`，Windows件另有`LicenseRef-MSVC-Runtime` | 评测工具，仅开发依赖 |
+| pillow（Windows件） | 6 | `GPL-2.0-or-later`、`FTL`，任选其一 | dcode |
+| zstandard（源码包） | 1 | `GPL-2.0-only`，与BSD-3-Clause任选其一 | LangSmith SDK |
+| pywin32 | 3 | 沿用7.1a的收据 | MCP SDK |
+
+bsdiff4的元数据只写BSD，原文却写明核心文件`core.c`沿用BSD Protection License：可以使用和原样分发，修改后公开源码的，
+整体须沿用该许可证，与GPL类许可证不兼容。Harnessix不修改、不分发它，因此只登记例外；若以后随镜像或安装包一起分发依赖，
+须重新评估它与psycopg。
+google-re2与旧版pywin32的收据随锁文件变化失效，已删除。
+
 ### 7.2 部署、兼容、回退与复核
 
 ```bash

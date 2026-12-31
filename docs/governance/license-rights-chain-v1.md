@@ -1,7 +1,7 @@
 ---
 doc_type: governance
 status: current
-version: 4
+version: 5
 code_revision: 1f483ceb267fe2d15ca4d53f794184fd6aa76ecc
 owners:
   - core
@@ -19,8 +19,8 @@ supersedes: []
 ## 1. 审查范围与结论
 
 本技术审查登记自有许可、商业授权、贡献声明、商标及第三方原字节证据。当前[策略v2](../../governance/license-policy-v2.json)
-与[报告v2](../../governance/license-scan-v2.json)绑定全部777个锁定Archive，pywin32 12件包含附属LGPL正文复核信号，
-保持真实发布阻断。扫描器能完整读取证据不代表不存在许可冲突，也不代表全部贡献权利或分发义务已核实。
+与[报告v2](../../governance/license-scan-v2.json)绑定全部996个锁定Archive，0项违规；其中74件附带限制较多的许可证，
+按精确Archive放行（第3节）。扫描通过不代表不存在许可冲突，也不代表全部贡献权利或分发义务已核实。
 元数据与原通知字段、收据和失败语义见[详细设计](../changes/m09-4b-archive-license-evidence.md)。
 
 ## 2. 自有许可证与商业授权
@@ -37,16 +37,16 @@ supersedes: []
 ## 3. 第三方组件权利链
 
 [`license_scan.py`](../../scripts/license_scan.py)离线核验精确版本、Registry、每个Wheel/sdist身份与元数据/通知原字节，
-不读本机安装元数据。[原字节库存](../../governance/license-evidence-v2/index.json)覆盖73个第三方组件的777个发行件，
-包含全部平台/Extra/开发锁范围。colorama两件旧声明各自有精确Archive收据；不再以包名覆盖平台条件包。
-pywin32元数据的`PSF`与实际adodbapi附属LGPL正文不能被等同为纯PSF结论，12件均保持失败关闭。
+不读本机安装元数据。[原字节库存](../../governance/license-evidence-v2/index.json)覆盖165个第三方组件的996个发行件，
+包含全部平台/Extra/开发锁范围；另有2个自有组件（AgentWeft与其评测工具，Apache-2.0）按仓库登记。
+psycopg、bsdiff4、pywin32、pillow、zstandard与numpy共74件附带限制较多的许可证，逐件登记收据后放行，
+处置过程见[详细设计](../changes/m09-4b-archive-license-evidence.md)第7.1a与7.1b节。拒绝策略本身没有放宽。
 
 [SBOM](../../governance/sbom.cyclonedx.json)继续由[生成器](../../scripts/sbom_generate.py)形成pre-build全集，
-本次仅显式登记既有packaging 26.3开发依赖边并同步锁/库存摘要，没有升级第三方版本。
 [历史v1报告](../../governance/license-scan-v1.json)保留供旧提交复核，不再是当前CLI或发布输入。
 Archive元数据声明与采集目录不能证明所有文件级义务或商业权利已经完成。
 
-[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)已补充`httpx2`与`httpx2-jsfetch`：二者由Anthropic Python SDK传递引入（Pydantic维护的HTTPX延续项目，BSD-3-Clause），产品Anthropic适配器直接使用`httpx2`，但此前通知文件仅登记HTTPX。内置Eval数据的三个派生Benchmark Archive各自携带完整`LICENSE`与`PROVENANCE.md`，上游许可证与固定Revision可复核。
+[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)列出直接依赖、主要间接依赖与限制较多的组件。内置Eval数据的三个派生Benchmark Archive各自携带完整`LICENSE`与`PROVENANCE.md`，上游许可证与固定Revision可复核。
 
 ## 4. 持续门禁
 

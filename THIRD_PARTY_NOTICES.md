@@ -6,21 +6,26 @@ Harnessix Code依赖第三方开源组件。各组件仍由各自权利人所有
 
 | 组件 | 主要用途 | 上游许可证 | 上游项目 |
 |---|---|---|---|
-| aiosqlite | SQLite异步访问 | MIT | [omnilib/aiosqlite](https://github.com/omnilib/aiosqlite) |
-| HTTPX | HTTP客户端 | BSD-3-Clause | [encode/httpx](https://github.com/encode/httpx) |
-| MCP Python SDK | Model Context Protocol Client/Server与stdio传输 | MIT | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) |
+| AgentWeft | 运行底座：可恢复任务、审批、观测与编程Agent | Apache-2.0 | [carrie1988/wenyu-ai](https://github.com/carrie1988/wenyu-ai) |
+| pixeltable-pgserver | 本机数据库，随包自带PostgreSQL可执行文件（PostgreSQL License） | Apache-2.0 | [pixeltable/pixeltable-pgserver](https://github.com/pixeltable/pixeltable-pgserver) |
+| psutil | 结束超时命令启动的全部进程 | BSD-3-Clause | [giampaolo/psutil](https://github.com/giampaolo/psutil) |
 | Pydantic | 数据模型与校验 | MIT | [pydantic/pydantic](https://github.com/pydantic/pydantic) |
-| PyYAML | Skill Frontmatter安全YAML解析 | MIT | [yaml/pyyaml](https://github.com/yaml/pyyaml) |
+| Textual | 终端界面 | MIT | [Textualize/textual](https://github.com/Textualize/textual) |
 
-## 可选运行依赖
+## 主要间接依赖
+
+由AgentWeft带入，版本由它决定。
 
 | 组件 | 主要用途 | 上游许可证 | 上游项目 |
 |---|---|---|---|
+| dcode（deepagents-code）、Deep Agents | 编程Agent核心 | MIT | [langchain-ai/deepagents](https://github.com/langchain-ai/deepagents) |
+| LangGraph、LangChain | Agent运行时与模型接口 | MIT | [langchain-ai/langgraph](https://github.com/langchain-ai/langgraph)、[langchain-ai/langchain](https://github.com/langchain-ai/langchain) |
+| MCP Python SDK | Model Context Protocol客户端与服务端 | MIT | [modelcontextprotocol/python-sdk](https://github.com/modelcontextprotocol/python-sdk) |
+| OpenAI Python | OpenAI兼容接口的模型调用 | Apache-2.0 | [openai/openai-python](https://github.com/openai/openai-python) |
+| Anthropic Python | Anthropic接口的模型调用 | MIT | [anthropics/anthropic-sdk-python](https://github.com/anthropics/anthropic-sdk-python) |
 | OpenTelemetry Python | Trace与Metrics | Apache-2.0 | [open-telemetry/opentelemetry-python](https://github.com/open-telemetry/opentelemetry-python) |
-| OpenAI Python | OpenAI-compatible Provider SDK | Apache-2.0 | [openai/openai-python](https://github.com/openai/openai-python) |
-| Anthropic Python | Anthropic Provider SDK | MIT | [anthropics/anthropic-sdk-python](https://github.com/anthropics/anthropic-sdk-python) |
-| HTTPX2 | Anthropic适配器直接使用的HTTP客户端（HTTPX延续项目） | BSD-3-Clause | [pydantic/httpx2](https://github.com/pydantic/httpx2) |
-| httpx2-jsfetch | HTTPX2的可选传输依赖（Pyodide/JS fetch） | BSD-3-Clause | [pydantic/httpx2](https://github.com/pydantic/httpx2) |
+| psycopg | 连接PostgreSQL | LGPL-3.0-only | [psycopg/psycopg](https://github.com/psycopg/psycopg) |
+| bsdiff4 | 压缩解释器快照 | BSD-2-Clause与BSD Protection License | [ilanschnell/bsdiff4](https://github.com/ilanschnell/bsdiff4) |
 
 ## 构建校验Schema
 
@@ -46,12 +51,20 @@ Harnessix生产实现依赖，也不代表上游项目当前行为。
 
 Git、系统Shell、搜索工具、Container Runtime、WSL2和Docker Desktop等外部程序不由Harnessix Code发行包捆绑，其安装、使用和许可证由对应平台与用户环境管理。
 
-## 精确发行物原字节证据与当前阻断
+## 精确发行物原字节证据与例外
 
-[`license-evidence-v2/index.json`](governance/license-evidence-v2/index.json)登记73个锁定第三方组件的777份发行件，
+[`license-evidence-v2/index.json`](governance/license-evidence-v2/index.json)登记165个锁定第三方组件的996份发行件，
 对应METADATA/PKG-INFO、声明许可证和候选通知原字节保存在同目录blobs中，完整版权与许可文本未改写。
 [报告v2](governance/license-scan-v2.json)提供每件身份及策略结果，不替代实际发行内容和完整义务审查。
-开发工具`packaging 26.3`用于SPDX表达式解析，明确登记为直接开发依赖，元数据声明为Apache-2.0 OR BSD-2-Clause。
 
-Windows条件依赖`pywin32 312`实际包含adodbapi的LGPL-2.1正文，不能以元数据PSF概括其全部附属内容。
-当前策略保持拒绝，12个锁定Wheel均阻断发布；依赖替换或精确例外与分发义务评审完成前不得认定全部依赖获准。
+下列组件的许可证限制较多，只按精确发行件放行，换版本须重新核对。它们由依赖带入，Harnessix不修改、不随包分发，
+用户安装时从PyPI获取。以后若把依赖打进镜像或安装包一起分发，须重新评估这些义务。
+
+| 组件 | 限制较多的部分 | 放行理由 |
+|---|---|---|
+| psycopg、psycopg-binary、psycopg-pool | LGPL-3.0-only | 以普通导入方式使用，用户可以自行替换版本 |
+| bsdiff4 | 核心代码为BSD Protection License：修改后公开源码的，整体须沿用该许可证 | 没有修改它 |
+| pywin32（仅Windows） | 附带的adodbapi为LGPL-2.1 | mcp只调用其他模块，没有使用adodbapi |
+| pillow（Windows件） | 附带的FreeType在FTL与GPL-2.0-or-later之间任选其一 | 可以选FTL |
+| zstandard（源码包） | 附带的zstd在BSD-3-Clause与GPL-2.0-only之间任选其一 | 可以选BSD-3-Clause |
+| numpy | 附带GCC运行库，GPL-3.0带运行库例外条款 | 例外条款允许分发；它只是开发依赖，用户不会安装 |

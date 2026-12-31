@@ -6,6 +6,7 @@ import json
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from pathlib import Path
 
 from scripts.license_decisions import decide
@@ -68,14 +69,23 @@ def test_license_and_logic_requires_all_parts() -> None:
 
 
 def test_committed_license_report_passes_only_through_archive_bound_reviews() -> None:
-    # pywin32按精确Archive登记窄例外（2026-11-10用户决定），拒绝策略本身不变。
+    # 限制较多的发行件按精确Archive登记窄例外（2026-11-10、2026-12-30用户决定），拒绝策略本身不变。
     completed = _run("scripts.license_scan", "--check")
     report = json.loads((ROOT / "governance/license-scan-v2.json").read_bytes())
     assert completed.returncode == 0, completed.stderr
     assert report["violation_count"] == 0
     excepted = [e for e in report["entries"] if e["reason"] == "license_archive_exception_allowed"]
-    assert {e["name"] for e in excepted} == {"pywin32"} and len(excepted) == 12
-    assert all(e["review_id"] and e["notice_review_signals"] for e in excepted)
+    assert Counter(e["name"] for e in excepted) == {
+        "bsdiff4": 31,
+        "numpy": 18,
+        "pillow": 6,
+        "psycopg": 2,
+        "psycopg-binary": 11,
+        "psycopg-pool": 2,
+        "pywin32": 3,
+        "zstandard": 1,
+    }
+    assert all(e["review_id"] for e in excepted)
 
 
 def test_secret_rules_hit_sensitive_and_miss_benign(tmp_path: Path) -> None:

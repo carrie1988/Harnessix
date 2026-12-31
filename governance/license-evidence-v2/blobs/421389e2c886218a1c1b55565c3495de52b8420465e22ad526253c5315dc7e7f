@@ -1,0 +1,226 @@
+Metadata-Version: 2.5
+Name: deepagents-code
+Version: 0.2.30
+Summary: Terminal coding agent built on the Deep Agents SDK - works with any model, with persistent memory, customizable skills, subagents, and approval controls.
+Project-URL: Homepage, https://www.langchain.com/dcode
+Project-URL: Documentation, https://docs.langchain.com/oss/deepagents/code/overview
+Project-URL: Repository, https://github.com/langchain-ai/deepagents
+Project-URL: Issues, https://github.com/langchain-ai/deepagents/issues
+Project-URL: Changelog, https://github.com/langchain-ai/deepagents/blob/main/libs/code/CHANGELOG.md
+Project-URL: Twitter, https://x.com/langchain_oss
+Project-URL: Slack, https://www.langchain.com/join-community
+Project-URL: Reddit, https://www.reddit.com/r/LangChain/
+Author: LangChain
+Maintainer: LangChain
+License: MIT
+License-File: LICENSE
+Keywords: agents,ai,cli,deep-agent,langchain,langgraph,llm,terminal
+Classifier: Development Status :: 4 - Beta
+Classifier: Environment :: Console
+Classifier: Intended Audience :: Developers
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.14
+Classifier: Topic :: Scientific/Engineering :: Artificial Intelligence
+Classifier: Topic :: Software Development :: Libraries :: Python Modules
+Classifier: Topic :: Terminals
+Requires-Python: <3.15,>=3.14
+Requires-Dist: aiosqlite>=0.22.1
+Requires-Dist: anyio>=4.14.2
+Requires-Dist: deepagents-acp<1.0.0,>=0.1.1
+Requires-Dist: deepagents==0.7.56
+Requires-Dist: fastmcp>=4.0.0b4
+Requires-Dist: filelock<4.4,>=4.3.0
+Requires-Dist: genai-prices<0.4.0,>=0.3.0
+Requires-Dist: httpx2>=2.5.0
+Requires-Dist: httpx>=0.28.1
+Requires-Dist: langchain-anthropic<2.0.0,>=1.9.2
+Requires-Dist: langchain-core<2.0.0,>=1.9.6
+Requires-Dist: langchain-google-genai<5.0.0,>=4.4.3
+Requires-Dist: langchain-openai<2.0.0,>=1.8.11
+Requires-Dist: langchain-quickjs<0.5.0,>=0.4.3
+Requires-Dist: langchain<2.0.0,>=1.7.1
+Requires-Dist: langgraph-checkpoint-sqlite<4.0.0,>=3.2.0
+Requires-Dist: langgraph-cli[inmem]<1.0.0,>=0.5.2
+Requires-Dist: langgraph-sdk<1.0.0,>=0.4.17
+Requires-Dist: langsmith>=0.18.2
+Requires-Dist: markdownify>=1.2.3
+Requires-Dist: mcp>=2.0.0
+Requires-Dist: packaging>=26.2
+Requires-Dist: pillow>=13.0.0
+Requires-Dist: prompt-toolkit>=3.0.53
+Requires-Dist: pydantic<3.0.0,>=2.13.0
+Requires-Dist: pyperclip>=1.11.0
+Requires-Dist: python-dotenv>=1.2.2
+Requires-Dist: pyyaml>=6.0.3
+Requires-Dist: requests>=2.34.2
+Requires-Dist: rich>=15.0.0
+Requires-Dist: tavily-python>=0.7.26
+Requires-Dist: textual-autocomplete>=4.0.6
+Requires-Dist: textual-speedups>=0.2.1
+Requires-Dist: textual<9.0.0,>=8.2.8
+Requires-Dist: tomli-w>=1.2.0
+Requires-Dist: uuid-utils>=0.17.0
+Provides-Extra: agentcore
+Requires-Dist: langchain-agentcore-codeinterpreter<1.0.0,>=0.0.8; extra == 'agentcore'
+Provides-Extra: all-providers
+Requires-Dist: aiohttp>=3.14.3; extra == 'all-providers'
+Requires-Dist: langchain-anthropic<2.0.0,>=1.9.2; extra == 'all-providers'
+Requires-Dist: langchain-aws<2.0.0,>=1.10.4; extra == 'all-providers'
+Requires-Dist: langchain-baseten<1.0.0,>=0.2.7; extra == 'all-providers'
+Requires-Dist: langchain-cohere<1.0.0,>=0.6.0; extra == 'all-providers'
+Requires-Dist: langchain-deepseek<2.0.0,>=1.2.1; extra == 'all-providers'
+Requires-Dist: langchain-fireworks<2.0.0,>=1.8.3; extra == 'all-providers'
+Requires-Dist: langchain-google-genai<5.0.0,>=4.4.3; extra == 'all-providers'
+Requires-Dist: langchain-google-vertexai<4.0.0,>=3.3.0; extra == 'all-providers'
+Requires-Dist: langchain-groq<2.0.0,>=1.2.1; extra == 'all-providers'
+Requires-Dist: langchain-huggingface<2.0.0,>=1.3.0; extra == 'all-providers'
+Requires-Dist: langchain-ibm<2.0.0,>=1.1.2; extra == 'all-providers'
+Requires-Dist: langchain-litellm<2.0.0,>=0.12.0; extra == 'all-providers'
+Requires-Dist: langchain-meta<2.0.0,>=0.5.0; extra == 'all-providers'
+Requires-Dist: langchain-mistralai<2.0.0,>=1.2.1; extra == 'all-providers'
+Requires-Dist: langchain-nvidia-ai-endpoints<2.0.0,>=1.5.0; extra == 'all-providers'
+Requires-Dist: langchain-ollama<2.0.0,>=1.2.0; extra == 'all-providers'
+Requires-Dist: langchain-openai<2.0.0,>=1.8.11; extra == 'all-providers'
+Requires-Dist: langchain-openrouter<2.0.0,>=0.3.1; extra == 'all-providers'
+Requires-Dist: langchain-perplexity<2.0.0,>=1.5.0; extra == 'all-providers'
+Requires-Dist: langchain-together<2.0.0,>=0.4.0; extra == 'all-providers'
+Requires-Dist: langchain-xai<2.0.0,>=1.4.1; extra == 'all-providers'
+Provides-Extra: all-sandboxes
+Requires-Dist: langchain-agentcore-codeinterpreter<1.0.0,>=0.0.8; extra == 'all-sandboxes'
+Requires-Dist: langchain-daytona>=0.0.10; extra == 'all-sandboxes'
+Requires-Dist: langchain-modal>=0.0.9; extra == 'all-sandboxes'
+Requires-Dist: langchain-nvidia-openshell>=0.1.1; extra == 'all-sandboxes'
+Requires-Dist: langchain-runloop>=0.0.8; extra == 'all-sandboxes'
+Requires-Dist: langchain-vercel-sandbox>=0.0.3; extra == 'all-sandboxes'
+Provides-Extra: anthropic
+Requires-Dist: langchain-anthropic<2.0.0,>=1.9.2; extra == 'anthropic'
+Provides-Extra: baseten
+Requires-Dist: langchain-baseten<1.0.0,>=0.2.7; extra == 'baseten'
+Provides-Extra: bedrock
+Requires-Dist: langchain-aws<2.0.0,>=1.10.4; extra == 'bedrock'
+Provides-Extra: cohere
+Requires-Dist: langchain-cohere<1.0.0,>=0.6.0; extra == 'cohere'
+Provides-Extra: daytona
+Requires-Dist: langchain-daytona>=0.0.10; extra == 'daytona'
+Provides-Extra: deepseek
+Requires-Dist: langchain-deepseek<2.0.0,>=1.2.1; extra == 'deepseek'
+Provides-Extra: fireworks
+Requires-Dist: langchain-fireworks<2.0.0,>=1.8.3; extra == 'fireworks'
+Provides-Extra: google-genai
+Requires-Dist: langchain-google-genai<5.0.0,>=4.4.3; extra == 'google-genai'
+Provides-Extra: groq
+Requires-Dist: langchain-groq<2.0.0,>=1.2.1; extra == 'groq'
+Provides-Extra: huggingface
+Requires-Dist: langchain-huggingface<2.0.0,>=1.3.0; extra == 'huggingface'
+Provides-Extra: ibm
+Requires-Dist: langchain-ibm<2.0.0,>=1.1.2; extra == 'ibm'
+Provides-Extra: litellm
+Requires-Dist: langchain-litellm<2.0.0,>=0.12.0; extra == 'litellm'
+Provides-Extra: media
+Requires-Dist: av>=18.0.0; extra == 'media'
+Requires-Dist: pillow>=13.0.0; extra == 'media'
+Provides-Extra: meta
+Requires-Dist: langchain-meta<2.0.0,>=0.5.0; extra == 'meta'
+Provides-Extra: mistralai
+Requires-Dist: langchain-mistralai<2.0.0,>=1.2.1; extra == 'mistralai'
+Provides-Extra: modal
+Requires-Dist: langchain-modal>=0.0.9; extra == 'modal'
+Provides-Extra: nvidia
+Requires-Dist: aiohttp>=3.14.3; extra == 'nvidia'
+Requires-Dist: langchain-nvidia-ai-endpoints<2.0.0,>=1.5.0; extra == 'nvidia'
+Provides-Extra: ollama
+Requires-Dist: langchain-ollama<2.0.0,>=1.2.0; extra == 'ollama'
+Provides-Extra: openai
+Requires-Dist: langchain-openai<2.0.0,>=1.8.11; extra == 'openai'
+Provides-Extra: openrouter
+Requires-Dist: langchain-openrouter<2.0.0,>=0.3.1; extra == 'openrouter'
+Provides-Extra: openshell
+Requires-Dist: langchain-nvidia-openshell>=0.1.1; extra == 'openshell'
+Provides-Extra: perplexity
+Requires-Dist: langchain-perplexity<2.0.0,>=1.5.0; extra == 'perplexity'
+Provides-Extra: quickjs
+Provides-Extra: runloop
+Requires-Dist: langchain-runloop>=0.0.8; extra == 'runloop'
+Provides-Extra: together
+Requires-Dist: langchain-together<2.0.0,>=0.4.0; extra == 'together'
+Provides-Extra: vercel
+Requires-Dist: langchain-vercel-sandbox>=0.0.3; extra == 'vercel'
+Provides-Extra: vertex
+Requires-Dist: langchain-google-vertexai<4.0.0,>=3.3.0; extra == 'vertex'
+Provides-Extra: xai
+Requires-Dist: langchain-xai<2.0.0,>=1.4.1; extra == 'xai'
+Description-Content-Type: text/markdown
+
+# 🧠🤖 Deep Agents Code
+
+[![PyPI - Version](https://img.shields.io/pypi/v/deepagents-code?label=%20)](https://pypi.org/project/deepagents-code/#history)
+[![PyPI - License](https://img.shields.io/pypi/l/deepagents-code)](https://opensource.org/licenses/MIT)
+[![PyPI - Downloads](https://img.shields.io/pepy/dt/deepagents-code)](https://pypistats.org/packages/deepagents-code)
+[![Twitter](https://img.shields.io/twitter/url/https/twitter.com/langchain_oss.svg?style=social&label=Follow%20%40LangChain)](https://x.com/langchain_oss)
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/langchain-ai/deepagents/main/libs/code/images/tui.png" alt="Deep Agents Code" width="600"/>
+</p>
+
+## Quick Install
+
+```bash
+curl -LsSf https://langch.in/dcode | bash
+```
+
+```bash
+# With model provider extras
+# OpenAI, Anthropic, and Gemini are included by default
+curl -LsSf https://langch.in/dcode | DEEPAGENTS_CODE_EXTRAS="nvidia,ollama" bash
+```
+
+Run:
+
+```bash
+dcode
+```
+
+## 🤔 What is this?
+
+The fastest way to start using Deep Agents. `deepagents-code` is a pre-built coding agent in your terminal — similar to Claude Code or Cursor — powered by any LLM that supports tool calling. One install command and you're up and running, no code required.
+
+**What `deepagents-code` adds on top of the SDK:**
+
+- **Interactive TUI** — rich terminal interface with streaming responses
+- **Conversation resume** — pick up where you left off across sessions
+- **Web search** — ground responses in live information
+- **Remote sandboxes** — run code in isolated environments (LangSmith, AgentCore, Daytona, Modal, Runloop, & more)
+- **Persistent memory** — agent remembers context across conversations
+- **Custom skills** — extend the agent with your own slash commands
+- **Headless mode** — run non-interactively for scripting and CI
+- **Human-in-the-loop** — approve or reject tool calls before execution
+
+## 🔒 Security model
+
+By default, `dcode` trusts the directory you run it in. Human-in-the-loop approval gates model-requested tool calls, but project artifacts are read before any approval prompt.
+
+Do not run `dcode` in a directory you do not trust without a sandbox backend. For untrusted repositories, use a [remote sandbox](https://docs.langchain.com/oss/python/deepagents/code/remote-sandboxes) so execution is isolated from your machine. Running `dcode` in a directory lets that directory's files shape execution. See [`THREAT_MODEL.md`](https://github.com/langchain-ai/deepagents/blob/main/libs/code/THREAT_MODEL.md) for details.
+
+## 📖 Resources
+
+- **[Documentation](https://docs.langchain.com/deepagents-code)**
+- **[Changelog](https://github.com/langchain-ai/deepagents/blob/main/libs/code/CHANGELOG.md)**
+- **[Source code](https://github.com/langchain-ai/deepagents/tree/main/libs/code)**
+- **[Deep Agents SDK](https://github.com/langchain-ai/deepagents)** — underlying agent harness
+- [LangChain Academy](https://academy.langchain.com/) — Comprehensive, free courses on LangChain libraries and products, made by the LangChain team.
+- [Code of Conduct](https://github.com/langchain-ai/langchain/?tab=coc-ov-file) — community guidelines and standards
+
+## 📕 Releases & Versioning
+
+See our [Releases](https://docs.langchain.com/oss/python/release-policy) and [Versioning](https://docs.langchain.com/oss/python/versioning) policies.
+
+## 💁 Contributing
+
+As an open-source project in a rapidly developing field, we are extremely open to contributions, whether it be in the form of a new feature, improved infrastructure, or better documentation.
+
+For local setup, see the [Development Guide](https://github.com/langchain-ai/deepagents/blob/main/libs/code/DEVELOPMENT.md). For contribution policy, see the [Contributing Guide](https://docs.langchain.com/oss/python/contributing/overview).
+
+## 🤝 Acknowledgements
+
+This project was primarily inspired by Claude Code, and initially was largely an attempt to see what made Claude Code general purpose, and make it even more so.

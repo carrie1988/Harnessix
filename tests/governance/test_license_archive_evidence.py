@@ -442,7 +442,7 @@ def test_root_cli_check_is_readonly_and_fails_without_the_archive_exception(
     root = Path(__file__).resolve().parents[2]
     committed = json.loads((root / "governance/license-scan-v2.json").read_bytes())
     policy = json.loads((root / "governance/license-policy-v2.json").read_bytes())
-    policy["reviews"] = [r for r in policy["reviews"] if r["binding"]["name"] != "pywin32"]
+    policy["reviews"] = [r for r in policy["reviews"] if "excepted_atoms" not in r]
     stripped = tmp_path / "policy.json"
     stripped.write_text(json.dumps(policy), encoding="utf-8")
     output = tmp_path / "report.json"
@@ -456,8 +456,9 @@ def test_root_cli_check_is_readonly_and_fails_without_the_archive_exception(
     )
     assert run.returncode == 1 and output.read_bytes() == b"{}\n"
     assert committed["violation_count"] == 0
-    blocked = {e["name"] for e in committed["entries"] if e["notice_review_signals"]}
-    assert blocked == {"pywin32"}
+    restricted = [e for e in committed["entries"] if e["notice_review_signals"]]
+    assert restricted
+    assert {e["reason"] for e in restricted} == {"license_archive_exception_allowed"}
 
 
 @pytest.mark.parametrize(
