@@ -35,8 +35,8 @@ supersedes: []
 
 - **读者**：所有贡献者，以及在本仓库中编写或修改代码的 AI 编码会话。AI 会话在修改代码前先读完本文件，
   提交前运行第 10 节列出的门禁。
-- **范围**：`src/harnessix` 的产品代码受第 10 节全部门禁约束；`benchmarks/`、`integrations/` 与 `packages/evalkit` 受 ruff
-  约束，mypy 与源码注释门禁覆盖其中的一部分（见第 10.1 节）；`scripts/` 与 `tests/` 受 ruff 约束。命名、结构与注释规则
+- **范围**：`src/harnessix` 的产品代码受第 10 节全部门禁约束；`benchmarks/` 与 `integrations/` 受 ruff
+  约束，mypy 覆盖其中的一部分（见第 10.1 节）；`scripts/` 与 `tests/` 受 ruff 约束。命名、结构与注释规则
   对全部代码适用，门禁没有覆盖的由评审检查。
 - **与其他文档的关系**：注释的必写内容与格式以[文档工程规范](documentation-standard.md)第 15 节为准，
   本文件不重复；文档本身的写法见该规范第 1～14 节。
@@ -139,7 +139,7 @@ Provider 报告的真实 Token 数；按 UTF-8 字节数估算的值写作 `_utf
 3. **一级包依赖**：新增一级包依赖边要在可读性策略中显式登记，由评审判断方向是否正确；依赖环只减不增。
 4. **会话数据只存 PostgreSQL**：由 `harnessix.host` 读写。可以使用 `sqlite3` 的文件登记在
    `tests/governance/test_sqlite_entry_point.py`，目前只有 `product_runtime/cli.py`（保存启动配置）；新增需要按第 10.3 节批准。
-5. **评测代码不进入产品包**：产品源码不导入 `benchmarks/`、`integrations/` 与 `packages/`。
+5. **评测代码不进入产品包**：产品源码不导入 `benchmarks/` 与 `integrations/`。
 6. **模型协议种类只在 `harnessix.models` 登记**（[ADR 0201](../adr/0201-provider-kinds-are-registered-only-in-the-models-package.md)）：
    需要按协议区别对待时查 `models.config.PROVIDER_KIND_TRAITS` 里的特征，不在各处比较协议种类的字面量。例外只有
    `host.models.chat_model`：它是创建模型的唯一入口，按协议选择对应的类。这一条由评审检查。

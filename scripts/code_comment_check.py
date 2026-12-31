@@ -20,8 +20,7 @@
 
     python scripts/code_comment_check.py [根目录 ...] [--list]
 
-不带根目录时检查 `src/harnessix`、`packages/harnessix-evals/src/harnessix_evals`
-与 `packages/evalkit/src`。有问题时退出码为 1；`--list` 逐条打印问题，否则只
+不带根目录时检查 `src/harnessix`。有问题时退出码为 1；`--list` 逐条打印问题，否则只
 打印按问题类别与顶层包汇总的数量。
 """
 
@@ -36,12 +35,8 @@ from pathlib import Path
 
 # 仓库根目录：本脚本位于 `<根>/scripts/` 下。
 ROOT = Path(__file__).resolve().parents[1]
-# 默认检查的源码根目录：产品包与仓库内的两个评测包。
-DEFAULT_ROOTS = (
-    ROOT / "src" / "harnessix",
-    ROOT / "packages" / "harnessix-evals" / "src" / "harnessix_evals",
-    ROOT / "packages" / "evalkit" / "src",
-)
+# 默认检查的源码根目录：产品包。
+DEFAULT_ROOTS = (ROOT / "src" / "harnessix",)
 # 解析合同类继承链时总是扫描的根目录：评测包里的合同类会继承产品包里的基类。
 CONTRACT_RESOLUTION_ROOTS = (ROOT / "src" / "harnessix",)
 # 合同类的根基类：继承其中任意一个（直接或间接）的类，其文档字符串会进入 JSON Schema。

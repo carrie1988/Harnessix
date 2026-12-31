@@ -1,6 +1,6 @@
 """任务环境的系统信息：智能体实际运行的系统与架构，连同评测主机的系统，写入试次的agent/environment.json。
 
-导入后进入executor_refs，Langfuse据此生成userId“系统@版本 · 系统 · 架构”（2026-11-16用户决定）。
+用于事后核对结果是在什么系统上得到的。
 - 运行时：适配器在安装阶段于任务容器内探测一次（不计入智能体耗时）；失败不影响试次，只缺这份记录。
 - 补读：在加入运行时探测之前开跑、没有这份记录的试次，用任务镜像在断网的一次性容器里执行同一探测，
   记为source=task_image。用法：python -m integrations.harbor.environment_facts --run-dir <运行目录>
@@ -17,7 +17,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-# 与evalkit.harbor的ENVIRONMENT_FILE、ENVIRONMENT_SPEC一致（由测试核对）；适配器不导入evalkit。
+# 格式编号沿用以前的名称，新旧证据可以用同一种方式读取。
 ENVIRONMENT_FILE = "environment.json"
 ENVIRONMENT_SPEC = "evalkit.agent-environment/v1"
 # 只读os-release与uname，POSIX sh即可执行；缺失的字段输出空行，固定5行。

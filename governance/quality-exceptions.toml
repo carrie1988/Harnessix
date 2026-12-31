@@ -69,3 +69,17 @@ check = "sqlite_entry_point._ALLOWED"
 entry = "product_runtime/cli.py"
 adr = "docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md"
 approved_by = "产品负责人"
+
+# ADR 0214：两个旧评测包已经删除，注释门禁不再列出它们的目录；其余代码的检查范围不变
+# （产品负责人 2026-12-30 批准删除这两个包和只为它们服务的配置）。
+[[exceptions]]
+check = "comment_check.DEFAULT_ROOTS"
+entry = "ROOT / 'packages' / 'evalkit' / 'src'"
+adr = "docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md"
+approved_by = "产品负责人"
+
+[[exceptions]]
+check = "comment_check.DEFAULT_ROOTS"
+entry = "ROOT / 'packages' / 'harnessix-evals' / 'src' / 'harnessix_evals'"
+adr = "docs/adr/0214-agent-core-is-dcode-on-the-agentweft-runtime.md"
+approved_by = "产品负责人"

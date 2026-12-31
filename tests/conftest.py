@@ -28,7 +28,7 @@ _MAX_ID_CHARS = 200
 
 if os.name == "nt":
     # 评测在 Linux 容器中运行，这些工具只用于 Linux 与 macOS。
-    collect_ignore = ["evalkit", "integrations"]
+    collect_ignore = ["integrations"]
 
     def pytest_asyncio_loop_factories(item: pytest.Item) -> dict[str, object]:
         """与产品一致：使用数据库的一方用 Selector 循环，启动服务进程的一方用默认循环。"""

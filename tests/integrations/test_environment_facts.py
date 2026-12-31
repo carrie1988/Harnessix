@@ -1,4 +1,4 @@
-"""任务环境系统信息：探测输出解析、运行时记录不影响试次、补读只补缺失的试次，并与evalkit导入约定一致。"""
+"""任务环境系统信息：探测输出解析、运行时记录不影响试次、补读只补缺失的试次。"""
 
 from __future__ import annotations
 
@@ -7,19 +7,12 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from evalkit import harbor as evalkit_harbor
-
 from integrations.harbor import environment_facts
 from integrations.harbor.environment_facts import ENVIRONMENT_FILE, backfill, record_environment
 
 facts = environment_facts.environment_facts
 
 DEBIAN = "Debian GNU/Linux\n12\nDebian GNU/Linux 12 (bookworm)\nLinux\nx86_64\n"
-
-
-def test_file_name_and_spec_match_the_evalkit_import() -> None:
-    assert ENVIRONMENT_FILE == evalkit_harbor.ENVIRONMENT_FILE
-    assert environment_facts.ENVIRONMENT_SPEC == evalkit_harbor.ENVIRONMENT_SPEC
 
 
 def test_probe_output_is_parsed_from_its_last_five_lines() -> None:

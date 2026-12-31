@@ -86,7 +86,7 @@ build-backend = "hatchling.build"
 [tool.hatch.metadata]
 allow-direct-references = true
 
-# Wheel 只打包产品源码 `src/harnessix`；`packages/` 下的 `evalkit` 不进入产品 Wheel（ADR 0120）。
+# Wheel 只打包产品源码 `src/harnessix`，评测代码不进入安装包。
 [tool.hatch.build.targets.wheel]
 packages = ["src/harnessix"]
 
@@ -102,9 +102,8 @@ addopts = "-q"
 asyncio_mode = "auto"
 # 异步 Fixture 默认使用测试函数级的事件循环，不在测试之间共享循环。
 asyncio_default_fixture_loop_scope = "function"
-# evalkit不进入产品锁文件与SBOM，测试直接从源码目录导入（ADR 0120）。
-# 第一项 `.`（仓库根目录）使测试能以 `scripts.<模块名>` 导入 `scripts/` 下的脚本。
-pythonpath = [".", "packages/evalkit/src"]
+# 仓库根目录：测试以 `scripts.<模块名>`、`integrations.<模块名>` 导入产品包以外的代码。
+pythonpath = ["."]
 testpaths = ["tests"]
 
 # ruff 格式化与静态检查的公共设置（`make format`、`make lint` 与 CI 的 lint 任务使用）。
@@ -125,12 +124,11 @@ extend-exclude = [
     "docs/validation/r3-authenticated-host-integration-2026-10-02-v1/validate_documents.py",
 ]
 
-# 评测适配与 evalkit 在评测机的 Python 3.12 环境中运行（见 `packages/evalkit/pyproject.toml`）。
+# 评测适配在评测机的 Python 3.12 环境中运行（见 `integrations/harbor/requirements.txt`）。
 [tool.ruff.per-file-target-version]
 # 历史验证脚本保持当时的 Python 版本，不改写。
 "docs/validation/**" = "py312"
 "integrations/**" = "py312"
-"packages/evalkit/**" = "py312"
 
 # 启用的 ruff 规则集：`ASYNC`（异步代码中的阻塞调用）、`B`（bugbear 常见缺陷）、`E`（pycodestyle 错误）、
 # `F`（pyflakes：未定义名字、未使用的导入）、`I`（导入排序）、`UP`（改用目标 Python 版本的新语法）。

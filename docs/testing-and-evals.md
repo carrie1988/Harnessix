@@ -56,7 +56,7 @@ supersedes: []
 | 宿主 | [`tests/host`](../tests/host/) | 真实的 PostgreSQL、执行引擎与 dcode，模型的回复是写好的 | 审批、撤销、插话、取消、重新启动与限额 |
 | 产品 | [`tests/app_server`](../tests/app_server/)、[`tests/product_runtime`](../tests/product_runtime/)、[`tests/product_state`](../tests/product_state/)、[`tests/smoke`](../tests/smoke/) | 从产品配置启动完整的服务，部分用例使用真实的子进程 | 协议、预检、备份、恢复与强行结束 |
 | 界面 | [`tests/product_ui`](../tests/product_ui/)、[`test_exec_cli.py`](../tests/test_exec_cli.py) | 真实的按键与终端布局 | 显示、操作与断线恢复 |
-| 评测程序 | [`tests/evaluation`](../tests/evaluation/)、[`tests/evalkit`](../tests/evalkit/)、[`tests/integrations`](../tests/integrations/) | 写好的模型回复与历史结果 | 任务能执行，判分正确 |
+| 评测程序 | [`tests/evaluation`](../tests/evaluation/)、[`tests/integrations`](../tests/integrations/) | 写好的模型回复与历史结果 | 任务能执行，判分正确 |
 | 治理 | [`tests/governance`](../tests/governance/) | 仓库本身 | 结构、文档、发布流程与供应链 |
 
 ```mermaid

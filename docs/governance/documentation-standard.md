@@ -365,7 +365,7 @@ DOC-1.5结束时，仓库内189份Markdown均已完成标准YAML元数据和生�
 ### 15.3 门禁
 
 [`scripts/code_comment_check.py`](../../scripts/code_comment_check.py)按 15.1 前四行的规则检查
-`src/harnessix` 与 `packages/evalkit/src`，
+`src/harnessix`，
 [`tests/governance/test_code_comments.py`](../../tests/governance/test_code_comments.py)要求问题数为 0。
 门禁只能确认注释存在、参数与字段逐个出现；内容是否准确、具体，由评审按 15.1 判断。检查器不能确认的
 内容（函数体内的阶段注释、配置文件注释）同样适用本节，在评审清单中检查。

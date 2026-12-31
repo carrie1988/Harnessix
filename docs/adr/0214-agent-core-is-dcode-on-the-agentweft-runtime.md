@@ -55,23 +55,28 @@ supersedes: []
 
 ## 已批准的质量规则变化
 
-`scripts/quality_ratchet.py --base e1ea8af7` 只报告一项放宽：
+`scripts/quality_ratchet.py --base e1ea8af7` 报告的放宽都已登记到 `governance/quality-exceptions.toml`：
 
 | 检查项 | 条目 | 旧 | 新 |
 |---|---|---|---|
 | `sqlite_entry_point._ALLOWED` | `product_runtime/cli.py` | 不在清单中 | 在清单中 |
+| `comment_check.DEFAULT_ROOTS` | `packages/evalkit/src`、`packages/harnessix-evals/src/harnessix_evals` | 要检查 | 目录已删除，不再列出 |
+
+第一项：
 
 - 用途：`harnessix config diagnose --state-database <文件>` 把每次启动使用的配置保存到用户指定的 SQLite 文件。旧版经
   统一的连接入口写入，该入口随会话存储一起删除。
 - 为什么不整改：参数的含义就是 SQLite 文件，改用别的格式会破坏现有用法；为一处写入重建连接入口只会增加代码。
-- 总数从 2 处降到 1 处，已登记到 `governance/quality-exceptions.toml`。
+- 总数从 2 处降到 1 处。
 - 收回条件：以后取消这个参数时，同时删除登记。
+
+第二项只是去掉已经不存在的目录，其余代码的检查范围不变。
 
 跨包依赖由 198 条降到 62 条，依赖环由 3 个降到 0 个。
 
 ## 后果
 
-1. **复杂度下降。** 源码由 82,080 行降到约 17,700 行，类由 988 个降到约 280 个，函数由 5,026 个降到约 1,250 个，
+1. **复杂度下降。** 源码由 82,080 行降到约 18,100 行，类由 988 个降到约 280 个，函数由 5,026 个降到约 1,320 个，
    没有超过 600 行的文件。
 2. **可恢复性提高。** 服务被强行结束后，下次启动从检查点继续，已开始的命令不重做。
 3. **要求 Python 3.14 与 glibc 2.34 以上。** 安装体积由 77 MB 增到约 348 MB，数据库常驻约 129 MB 内存。

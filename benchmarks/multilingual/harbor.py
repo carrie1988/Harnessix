@@ -103,7 +103,7 @@ class HarborTarget:
             **os.environ,
             **self.harbor.variables,
             **{"HARBOR_TELEMETRY": "0", "LITELLM_LOCAL_MODEL_COST_MAP": "True", "TZ": "UTC"},
-            "PYTHONPATH": f"{self.code}{os.pathsep}{self.code / 'packages/evalkit/src'}",
+            "PYTHONPATH": str(self.code),
         }
         with (folder / "harbor.log").open("wb") as log:
             process = await asyncio.create_subprocess_exec(

@@ -1,8 +1,8 @@
 ---
 doc_type: deployment-design
 status: current
-version: 12
-code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
+version: 13
+code_revision: e8b29d6f532ba39de3907d2716c668e270ad0e7e
 owners: [core]
 modules: [evals, observability, sdk]
 related_adrs:
@@ -13,16 +13,11 @@ related_adrs:
 related_tests:
   - tests/evaluation/test_multilingual.py
   - tests/evaluation/test_steps.py
-  - tests/evalkit/test_harbor.py
-  - tests/evalkit/test_langfuse.py
   - tests/integrations/product/test_harbor_protocol.py
-  - tests/integrations/product/test_harnessix_steps.py
   - tests/integrations/test_harbor_adapter.py
-  - tests/integrations/test_harbor_pipeline.py
   - tests/integrations/test_harnessix_configs.py
   - tests/integrations/test_network_isolation.py
   - tests/integrations/test_model_relay.py
-  - tests/integrations/test_official_grader.py
   - tests/integrations/test_swebench_tasks.py
 supersedes: []
 ---
@@ -35,7 +30,8 @@ supersedes: []
 |---|---|
 | 检查一次改动是否让工程任务退步 | [`benchmarks/engineering`](../../benchmarks/engineering/)，只需要 Docker，见[测试与评测规范](../testing-and-evals.md) |
 | 比较 Harnessix 两个版本的解决率与耗时 | [`benchmarks/multilingual`](../../benchmarks/multilingual/)，见第 2 节 |
-| 与其他编程 Agent 比较，或者重新读取以前的运行 | 旧流水线 [`pipeline.py`](../../integrations/harbor/pipeline.py) 与 [`evalkit`](../../packages/evalkit/)，见第 5 节 |
+| 与 mini-swe-agent 比较 | 用 Harbor 直接运行 [`evidence_agents.py`](../../integrations/harbor/evidence_agents.py) 中的 `MiniSweAgentOffline`，再用官方的 `swebench eval` 判分，只有得分与耗时 |
+| 重新读取 2026-12-28 以前的运行 | 当时的流水线与 `evalkit` 保留在 `maintenance/0.10` 分支 |
 
 前两种由 AgentWeft 的评测工具冻结计划、执行、判分并给出结论。它们都不进入产品安装包。
 
@@ -122,7 +118,7 @@ python -m agentweft_eval report benchmarks.multilingual.suite:SUITE /data/eviden
 | 离线安装包 | [`build_bundle.py`](../../integrations/harbor/build_bundle.py)：包含 Python 3.14、产品 Wheel 与带哈希的全部依赖 |
 | 产品配置 | [`harnessix_configs.py`](../../integrations/harbor/harnessix_configs.py)：由产品的配置向导生成，只允许覆盖登记过的字段 |
 
-以上脚本在仓库根目录运行，需要 `PYTHONPATH="$PWD:$PWD/packages/evalkit/src"`，各自支持 `--help`。
+以上脚本在仓库根目录运行，需要 `PYTHONPATH="$PWD"`，各自支持 `--help`。
 
 Harbor 环境：
 
@@ -157,37 +153,7 @@ uv pip install --python integrations/harbor/.venv/bin/python -r integrations/har
 
 产品模型不能由 Harbor 的 `--model` 指定，只能写在产品配置中。Harbor 的重试次数固定为 0。
 
-## 5. 旧流水线与 evalkit
-
-保留它是为了与 mini-swe-agent 等系统比较，以及重新读取以前的运行。新的版本对比使用第 2 节的方法。
-
-```bash
-export PYTHONPATH="$PWD:$PWD/packages/evalkit/src"
-P=integrations/harbor/.venv/bin/python
-$P integrations/harbor/pipeline.py freeze --help   # 冻结计划，写出各组别的 Harbor 配置
-$P integrations/harbor/pipeline.py run --help      # 运行一个组别
-$P integrations/harbor/pipeline.py finish --help   # 导入、官方判分并生成报告
-```
-
-也可以单独使用 evalkit：
-
-```bash
-uv run --frozen python -m evalkit import-harbor \
-  --plan plan.json --arm harnessix --job-directory evidence/jobs/completed-job \
-  --evidence-root evidence --source-timezone UTC \
-  --parser integrations.harnessix_eval.harbor_parser:HarnessixResultParser \
-  --output trials.json
-uv run --frozen python -m evalkit report \
-  --plan plan.json --trials trials.json --evidence-root evidence \
-  --grader harbor-reward=evalkit.harbor:HarborRewardGrader --output run-report.json
-```
-
-- 只接受 Harbor 0.25.0 已经结束、没有自动重试的运行，而且必须覆盖计划中的全部题目与重复次数；缺失的结果保留在分母中。
-- 基础设施与模型服务的故障、没有导出补丁都记为 `infra_error`，可以重跑；审批中止、用完预算与 Agent 自身的失败记为 `system_error`。
-- `consistency` 逐题列出两个判分器不一致的地方。
-- 两次运行按题配对比较得分与耗时，用 [`compare_runs.py`](../../integrations/harbor/compare_runs.py)。
-
-## 6. 发送到 Langfuse
+## 5. 本机 Langfuse
 
 [Compose 文件](../../integrations/langfuse/compose.yaml)部署一套只监听本机 3300 端口的 Langfuse，镜像由
 [镜像锁](../../integrations/langfuse/images.lock.json)固定。凭据在首次启动时生成，保存在状态目录的 `credentials.env`（0600），
@@ -201,36 +167,24 @@ uv run --frozen python integrations/langfuse/local_stack.py up \
 `stop` 停止服务并保留数据。不能访问 Docker Hub 时，用 `pull-images --mirror <镜像源主机>` 拉取并核对镜像，再以
 `up --image-source local` 启动。
 
-第 2 节的结果只保存在证据目录。旧流水线的报告用 evalkit 发送：
+评测结果只保存在证据目录，不发送到 Langfuse。它用来接收产品自身的链路：发送方式见[可观测说明](../modules/observability.md)，
+接收地址与认证写法见 Langfuse 的 OpenTelemetry 文档（第 8 节）。链路不含题目与回答的正文。
 
-```bash
-uv run --frozen python -m evalkit export --report run-report.json --output langfuse-export.json \
-  --allow-network --langfuse-base-url http://127.0.0.1:3300 --verify --readback-report readback.json
-```
+## 6. 结果的使用规则
 
-不加 `--allow-network` 时只生成本地文件。凭据从 `LANGFUSE_PUBLIC_KEY`、`LANGFUSE_SECRET_KEY` 读取；远端地址必须使用 HTTPS。
-`--verify` 会读回全部记录逐项核对，一致时才返回 `verified`。重复发送使用相同的编号，不会产生重复记录。
-
-是否发送题目与回答的正文由运行计划决定，默认只发送元数据。
-
-## 7. 结果的使用规则
-
-1. 先冻结计划再运行；事后由已有结果推出的计划标记为 `backfilled`，不能当作事先登记的证据。
+1. 先冻结计划再运行，不根据已有结果补写计划。
 2. 失败、缺失与无效的用例保留在分母中，不能只报告成功的部分。
 3. 原始文件不修改；补丁、事件与判分都登记摘要，内容改变即拒绝。
 4. 费用未知时记为未知，不补成 0，也不重新估价。
 5. 用例不足 20 个时，AgentWeft 只给出“待验证”。
 
-## 8. 限制
+## 7. 限制
 
-- [`run_acceptance.py`](../../integrations/harbor/run_acceptance.py) 的离线验收矩阵目前不能运行：它的夹具镜像使用 Python 3.12，而
-  产品需要 3.14，依赖清单中的 AgentWeft 也还没有发布。
 - 只对照 Harbor 0.25.0 验证过；升级时先核对安装、运行与结果的接口。
 - 模型调用的开始时间由上一步的结束时间推算，因为协议不公开发出请求的时刻。
 
-## 9. 外部接口
+## 8. 外部接口
 
 - [Harbor 自定义 Agent](https://docs.harborframework.com/agents/custom-agents)
 - [Harbor 独立判分](https://docs.harborframework.com/tasks/separate-verifier)
 - [Langfuse 接收 OpenTelemetry](https://langfuse.com/integrations/native/opentelemetry)
-- [Langfuse 评分更新](https://langfuse.com/faq/all/tracing-data-updates)

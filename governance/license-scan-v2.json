@@ -37315,7 +37315,7 @@
   "lock_sha256": "e16886b23328e08d3472b799f9ab0baf93261537679bb1eb92839d2988688f26",
   "package_count": 168,
   "policy_sha256": "63061b09acf915abfd44f31784f580dc0f3e87b5a93a09735ae0b0d2b8b42ecc",
-  "project_sha256": "9afc03524c6ea5cb7339cbfd859d9ea71ebe7c75bc910f184ba69230492a1700",
+  "project_sha256": "0ffbd62ca9f78429476c2ee5ddcc45efea0ce8c644d706329c0e3b278d2aa4d0",
   "root": {
     "license": "AGPL-3.0-only",
     "license_file_sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee",
