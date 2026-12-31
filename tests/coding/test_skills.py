@@ -1,5 +1,7 @@
 """查找 Skill：同名时工作区优先，写错的文件说明原因。"""
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -55,3 +57,18 @@ def test_unusable_skills_are_explained(directories: tuple[Path, Path], tmp_path:
     assert "broken" not in {skill.name for skill in survey.skills}
     assert any("必须是大写的 SKILL.md" in problem for problem in survey.problems)
     assert any("broken" in problem for problem in survey.problems)
+
+
+def test_instances_starting_together_share_the_user_skills(tmp_path, monkeypatch) -> None:
+    together = threading.Barrier(8)
+
+    def start(_: int) -> None:
+        together.wait()
+        skills.skill_directories(tmp_path)
+
+    with ThreadPoolExecutor(together.parties) as instances:
+        for number in range(20):
+            home = tmp_path / str(number) / "dcode"
+            monkeypatch.setattr(skills, "HOME", home)
+            list(instances.map(start, range(together.parties)))
+            assert (home / "agent" / "skills").samefile(home.parent / "skills")

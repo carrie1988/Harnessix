@@ -3,7 +3,7 @@
 import logging
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -68,15 +68,15 @@ def _share_user_skills() -> None:
     link = HOME / "agent" / "skills"
     make_private_directories(user_skills())
     make_private_directories(link.parent)
-    if link.exists(follow_symlinks=False):
-        return
-    if sys.platform == "win32":
-        # 目录联接的作用相同，但普通用户也能创建；创建符号链接需要特殊权限。
-        import _winapi
+    # 已经存在时不改动，包括同时启动的另一个实例刚刚创建的。
+    with suppress(FileExistsError):
+        if sys.platform == "win32":
+            # 目录联接的作用相同，但普通用户也能创建；创建符号链接需要特殊权限。
+            import _winapi
 
-        _winapi.CreateJunction(str(user_skills()), str(link))
-    else:
-        link.symlink_to(user_skills(), target_is_directory=True)
+            _winapi.CreateJunction(str(user_skills()), str(link))
+        else:
+            link.symlink_to(user_skills(), target_is_directory=True)
 
 
 def skill_directories(workspace: Path) -> list[tuple[Path, str]]:
