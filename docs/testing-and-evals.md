@@ -1,7 +1,7 @@
 ---
 doc_type: test-and-eval-design
 status: current
-version: 52
+version: 53
 code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
@@ -174,8 +174,8 @@ uv run python -m scripts.host_benchmark starts=5 steps=100 turns=200 sessions=20
 ```
 
 包括反复启动、一轮中的许多步、一个会话中的许多轮、许多会话，以及反复强行结束。超过
-[`host_benchmark.py`](../scripts/host_benchmark.py) 中的 `LIMITS` 时退出码为 1。上限约为实测值的三倍，用来发现明显的退步。不能以 root 运行，
-Windows 上只能运行 `starts`。
+[`host_benchmark.py`](../scripts/host_benchmark.py) 中的 `LIMITS` 时退出码为 1。上限约为实测值的三倍，用来发现明显的退步；每步与每轮
+看中位数，不受共享机器偶尔变慢的影响。不能以 root 运行，Windows 上只能运行 `starts`。
 
 ### 6.4 模型冒烟
 

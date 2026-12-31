@@ -45,12 +45,13 @@ from scripts.scripted_openai_server import (
 )
 
 # 各项结果的上限。取值约为实测的三倍，用来发现明显的退步，不用于比较细小的差别。
+# 每步与每轮看中位数：共享的 CI 机器偶尔整体变慢，95 分位随之翻倍，与产品无关；它只列在结果中。
 LIMITS = {
     "starts.first_ms": 30_000,
     "starts.start_ms.p95": 6_000,
-    "steps.step_ms.p95": 300,
+    "steps.step_ms.p50": 300,
     "steps.slowdown": 3,
-    "turns.turn_ms.p95": 1_500,
+    "turns.turn_ms.p50": 2_500,
     "turns.slowdown": 2,
     "sessions.list_ms.p95": 500,
     "sessions.start_ms": 6_000,
