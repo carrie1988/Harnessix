@@ -1,7 +1,7 @@
 ---
 doc_type: change-design
 status: current
-version: 1
+version: 2
 code_revision: ee8e34a34c767824d4581457b7b1c233bd9cc52f
 owners: [core]
 modules: [coding, host, sandbox, app_server, product_runtime, product_state, product_config, product_ui, sdk, models]
@@ -259,6 +259,7 @@ sequenceDiagram
 
 - 切换主干的前提：CI 全部任务通过。发布的前提：正式评测达到第 3 节的标准。原计划两项都满足才切换主干，2026-12-30 产品负责人
   决定先切换、不打发布标签；正式评测没有通过时，主干恢复为旧版本。旧版本的代码在 `maintenance/0.10` 分支。
+- 主干已于 2026-12-30 切换（`6e43107c`）。主干的版本号为 `0.11.0.dev0`，与使用旧核心的 `0.10.0b65` 区分。
 - 回滚：安装上一个 0.10 版本。新旧版本的数据目录互不识别，旧数据没有被改动，可以直接继续使用；新版本中的会话在旧版本中
   看不到，需要时先导出。
 - dcode 与 AgentWeft 的版本在 `uv.lock` 中固定。升级它们时要重新运行全部测试与工程题评测。

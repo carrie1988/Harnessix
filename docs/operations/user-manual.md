@@ -1,7 +1,7 @@
 ---
 doc_type: deployment-design
 status: current
-version: 2
+version: 3
 code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
@@ -23,7 +23,7 @@ supersedes: []
 
 # Harnessix Code 用户手册
 
-适用版本：`0.10.0b65`（预览版）
+适用版本：`0.11.0.dev0`（主干上的开发版，尚未发布）
 
 > **当前是预览版，不是正式商用版本，不提供任何担保。** 请只在可以通过 Git 回退的仓库里使用，并且只处理你有权发送给模型服务商的代码。
 

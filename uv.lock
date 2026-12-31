@@ -764,7 +764,7 @@ wheels = [
 
 [[package]]
 name = "harnessix"
-version = "0.10.0b65"
+version = "0.11.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "agentweft", extra = ["agents", "coding", "runtime"] },

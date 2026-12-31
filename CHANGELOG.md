@@ -3,7 +3,7 @@
 ## 未发布
 
 Agent 的核心换成开源的 dcode（`deepagents-code`），任务、检查点、审批与观测由 AgentWeft 提供（ADR 0214）。界面、命令行、协议、SDK、
-配置、审批规则与沙箱策略继续由 Harnessix 提供。0.10 的旧核心保存在 `maintenance/0.10` 分支。
+配置、审批规则与沙箱策略继续由 Harnessix 提供。0.10 的旧核心保存在 `maintenance/0.10` 分支。发布之前，主干的版本号为 `0.11.0.dev0`。
 
 ### 升级之前
 

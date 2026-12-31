@@ -1,7 +1,7 @@
 ---
 doc_type: deployment-design
 status: current
-version: 25
+version: 26
 code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
@@ -81,7 +81,7 @@ make check                             # 全部门禁与测试
 
 ## 5. 构建安装包并按锁定的依赖安装
 
-当前包版本为`0.10.0b65`，安装包文件名是`harnessix-0.10.0b65-py3-none-any.whl`。版本号在正式发布新核心时提高。
+当前包版本为`0.11.0.dev0`，安装包文件名是`harnessix-0.11.0.dev0-py3-none-any.whl`。`.dev0` 表示主干上还没有发布的版本，正式发布时改为发布版本号。
 
 下面的命令在仓库根目录执行，把安装包装进一个与源码无关的新环境，全部依赖核对哈希。目录必须还不存在。
 

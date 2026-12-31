@@ -1,7 +1,7 @@
 ---
 doc_type: deployment-design
 status: current
-version: 3
+version: 4
 code_revision: c5d5a59e28baa42900fa9dd81f5bf607c9c9e2e0
 owners:
   - core
@@ -82,6 +82,7 @@ flowchart LR
 ## 3. 每次发布的步骤
 
 1. **确定版本号。** 预览期使用 `0.10.0b2` 这类预发布号，正式版从 `1.0.0` 开始。版本号必须是 PEP 440 规范形式，且从未用过。
+   两次发布之间，主干使用下一个版本的 `.dev0`，例如 `0.11.0.dev0`，使 `harnessix --version` 能区分主干与已发布的版本；它不用于发布。
 2. **更新版本相关文件：**
 
    ```bash
